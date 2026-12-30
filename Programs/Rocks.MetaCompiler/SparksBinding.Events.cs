@@ -16,10 +16,10 @@ internal static partial class SparksBinding
     {
         // 판정 순서는 필드(CheckField)와 같다: EditorOnly 타입 → 노출하지 않은 타입 → EditorOnly 이벤트 → asset 종류.
         string symbol = owner.Name + "::" + field.Name;
-        if (owner.EditorOnly)
+        if (IsHiddenEditorOnly(owner))
         {
             throw new MetadataException($"{symbol}: an event of the EditorOnly type {owner.Name} cannot be visible to Sparks", "RMC2607",
-                "Editor-only types are not in shipping builds; remove ScriptAssignable from the event.").At(field.Site);
+                "Only EditorOnly classes that declare ScriptExtensible are visible to Sparks; remove ScriptAssignable from the event.").At(field.Site);
         }
 
         if (!owner.ScriptType)

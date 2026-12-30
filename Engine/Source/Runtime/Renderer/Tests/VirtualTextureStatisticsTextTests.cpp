@@ -94,6 +94,31 @@ TEST(VirtualTextureStatisticsText_AlignsToTheRight) {
     CHECK(canvas.Lines()[0].x == 0);
 }
 
+// 칸으로 나눈 페이지 테이블이 있을 때만 한 줄이 는다. 자리가 없어 키우지 못한 칸은 주황이다.
+TEST(VirtualTextureStatisticsText_AdaptiveCells) {
+    render::VirtualTextureStatistics counts;
+    counts.cellTableTexels = 1000;
+    counts.cellTableTexelsUsed = 359;
+    counts.cells = 5;
+    counts.cellsGrown = 4;
+    counts.cellsShrunk = 3;
+    render::VirtualTextureStatisticsReport report;
+    report.statistics = &counts;
+    const uint32 refusals[] = {0, 2};
+    for (const uint32 refused : refusals) {
+        counts.cellsRefused = refused;
+        render::PostCanvasText canvas;
+        REQUIRE(render::AddVirtualTextureStatisticsText(canvas, Screen, report) == 7);
+        CHECK(TextOf(canvas, 6) ==
+              (refused == 0
+                   ? StringView("Adaptive cells 5, page tables 35% used, grown 4, shrunk 3, no "
+                                "room 0")
+                   : StringView("Adaptive cells 5, page tables 35% used, grown 4, shrunk 3, no "
+                                "room 2")));
+        CHECK(IsWarning(canvas, 6) == (refused != 0));
+    }
+}
+
 // 만들지 못한 페이지와 모자란 풀은 주황이다. 다 적지 못한 풀은 수만 적는다.
 TEST(VirtualTextureStatisticsText_WarnsAndCountsTheRest) {
     constexpr usize Count = render::VirtualTextureStatisticsMaxPools;

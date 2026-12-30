@@ -122,6 +122,38 @@ ContentHash MakeState(uint8 first) noexcept {
     return state;
 }
 
+// 저장하는 것만 견준다. 낡음은 까닭을 나누지 않는다.
+bool SameBrushStages(const TerrainComponentEditData& left,
+                     const TerrainComponentEditData& right) noexcept {
+    const Array<TerrainBrushStageData>& a = left.merged.brushStages;
+    const Array<TerrainBrushStageData>& b = right.merged.brushStages;
+    if (a.Size() != b.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < a.Size(); ++index) {
+        if (a[index].layer != b[index].layer || a[index].heightState != b[index].heightState ||
+            a[index].weightState != b[index].weightState ||
+            a[index].heightInput != b[index].heightInput ||
+            a[index].StaleKinds() != b[index].StaleKinds() ||
+            !SamePlane(a[index].heights, b[index].heights) ||
+            a[index].weights.Size() != b[index].weights.Size()) {
+            return false;
+        }
+
+        for (usize entry = 0; entry < a[index].weights.Size(); ++entry) {
+            const TerrainBrushStageWeights& first = a[index].weights[entry];
+            const TerrainBrushStageWeights& second = b[index].weights[entry];
+            if (first.layerInfo != second.layerInfo || first.input != second.input ||
+                !SamePlane(first.weights, second.weights)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 // 순서에 맞는 패치 행 둘이다: 같은 레벨에서 높이를 바꾼 것과, 로드되지 않은 레벨에서 빠진 것.
 bool AddAppliedPatches(TerrainComponentEditData& data) noexcept {
     TerrainAppliedPatch applied;
@@ -160,6 +192,31 @@ bool FillPlane8(Array<uint8>& plane, usize count, uint32 seed) noexcept {
     }
 
     return true;
+}
+
+// brush 결과 행 둘이다: 높이와 칠 layer 둘(뒤의 것은 입력과 같은 결과)을 바꾼 것과, 아직 결과 없이
+// 높이가 낡은 것.
+bool AddBrushStages(TerrainComponentEditData& data) noexcept {
+    const usize count = data.VertexCount();
+    TerrainBrushStageData done;
+    done.layer = MakeGuid(40, 1);
+    done.heightState = MakeState(61);
+    done.weightState = MakeState(62);
+    done.heightInput = MakeState(63);
+    TerrainBrushStageWeights changed;
+    changed.layerInfo = MakeAssetId(10, 2);
+    changed.input = MakeState(64);
+    TerrainBrushStageWeights same;
+    same.layerInfo = MakeAssetId(10, 1);
+    same.input = MakeState(65);
+    TerrainBrushStageData waiting;
+    waiting.layer = MakeGuid(40, 2);
+    waiting.staleStates = TerrainMergeKind::Heightmap;
+    return FillPlane16(done.heights, count, 67) && FillPlane16(done.inputHeights, count, 71) &&
+           FillPlane8(changed.weights, count, 73) && FillPlane8(changed.inputWeights, count, 79) &&
+           done.weights.TryPushBack(Move(changed)) && done.weights.TryPushBack(Move(same)) &&
+           data.merged.brushStages.TryPushBack(Move(done)) &&
+           data.merged.brushStages.TryPushBack(Move(waiting));
 }
 
 // 모든 선택 평면을 쓰는 편집 소스: layer 둘(하나는 height alpha), 칠 layer 셋(하나는 alpha),
@@ -246,7 +303,14 @@ constexpr usize PatchCountOffset = GrassFlagOffset + 1;
 constexpr usize FirstPatchOffset = PatchCountOffset + 4;
 // 패치 행 하나다: GUID 넷, 마커, 해시 둘.
 constexpr usize PatchRowSize = 4 * GuidSize + 1 + 2 * ContentHash::Bytes;
-constexpr usize FullSize = FirstPatchOffset;
+
+// 패치가 없을 때의 brush 결과 자리다. 행 하나는 GUID, 마커, 해시 셋, 높이(있으면), 칠 layer 수와
+// 칠 layer마다 GUID, 마커, 해시, weight(있으면)다.
+constexpr usize StageCountOffset = FirstPatchOffset;
+constexpr usize FirstStageOffset = StageCountOffset + 4;
+constexpr usize StageHeightsOffset = GuidSize + 1 + 3 * ContentHash::Bytes;
+constexpr usize StagePaintSize = GuidSize + 1 + ContentHash::Bytes;
+constexpr usize FullSize = FirstStageOffset;
 
 uint32 ReadU32At(const Array<uint8>& bytes, usize offset) noexcept {
     return static_cast<uint32>(bytes[offset]) | (static_cast<uint32>(bytes[offset + 1]) << 8) |
@@ -487,7 +551,8 @@ TEST(Terrain_EditDataFormatRoundTrip) {
     }
 }
 
-// 판 7의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커·grass map 마커·패치 수.
+// 판 8의 byte 배치: 헤더, 빈 layer 목록, 병합 평면, 칠 layer 수, 이웃 마커, grass map 마커, 패치
+// 수, brush 결과 수.
 TEST(Terrain_EditDataFormatLayout) {
     SystemAllocator allocator;
     auto created = TerrainComponentEditData::TryCreate(SmallComponentQuads);
@@ -495,16 +560,17 @@ TEST(Terrain_EditDataFormatLayout) {
     Array<uint8> bytes(allocator);
     REQUIRE(WriteBytes(created.Value(), bytes));
     constexpr usize MergedSize = 2 * SmallVertexCount + SmallVertexCount + SmallVertexCount;
-    REQUIRE(bytes.Size() == HeaderSize + 4 + MergedSize + 4 + 1 + 1 + 4);
+    REQUIRE(bytes.Size() == HeaderSize + 4 + MergedSize + 4 + 1 + 1 + 4 + 4);
     CHECK(bytes[0] == 'T' && bytes[1] == 'N' && bytes[2] == 'E' && bytes[3] == 'D');
-    CHECK(bytes[VersionOffset] == 7 && bytes[VersionOffset + 1] == 0);
+    CHECK(bytes[VersionOffset] == 8 && bytes[VersionOffset + 1] == 0);
     CHECK(bytes[PendingOffset] == 0 && bytes[PendingOffset + 1] == 0);
     CHECK(bytes[ComponentQuadsOffset] == SmallComponentQuads &&
           bytes[ComponentQuadsOffset + 1] == 0);
     // 병합 높이 32768 = 0x8000 little-endian.
     CHECK(bytes[FirstLayerOffset] == 0x00 && bytes[FirstLayerOffset + 1] == 0x80);
-    // 이웃 마커, grass map 있음 마커, 패치 수다.
-    CHECK(bytes[bytes.Size() - 6] == 0 && bytes[bytes.Size() - 5] == 0);
+    // 이웃 마커, grass map 있음 마커, 패치 수, brush 결과 수다.
+    CHECK(bytes[bytes.Size() - 10] == 0 && bytes[bytes.Size() - 9] == 0);
+    CHECK(ReadU32At(bytes, bytes.Size() - 8) == 0);
     CHECK(ReadU32At(bytes, bytes.Size() - 4) == 0);
 
     // 이웃 마커는 있는 방향의 bit다.
@@ -567,6 +633,7 @@ TEST(Terrain_EditDataFormatFullLayout) {
     CHECK(Plane16At(bytes, CornerEdgeOffset + GuidSize, 1, 47));
     CHECK(bytes[GrassFlagOffset] == 0);
     CHECK(ReadU32At(bytes, PatchCountOffset) == 0);
+    CHECK(ReadU32At(bytes, StageCountOffset) == 0);
 }
 
 // 적용한 패치의 배치와 왕복이다. 판 4에는 없으므로 빈 목록으로 읽는다.
@@ -579,7 +646,7 @@ TEST(Terrain_EditDataFormatPatches) {
     REQUIRE(cloned && SameEditData(data, cloned.Value()));
     Array<uint8> bytes(allocator);
     REQUIRE(WriteBytes(data, bytes));
-    REQUIRE(bytes.Size() == FirstPatchOffset + 2 * PatchRowSize);
+    REQUIRE(bytes.Size() == FirstPatchOffset + 2 * PatchRowSize + 4);
     CHECK(ReadU32At(bytes, PatchCountOffset) == 2);
     const usize second = FirstPatchOffset + PatchRowSize;
     CHECK(GuidAt(bytes, second, 30, 2));
@@ -637,6 +704,150 @@ TEST(Terrain_EditDataFormatPatches) {
     CHECK(old.Value().merged.patches.IsEmpty());
     data.merged.patches.Clear();
     CHECK(SameEditData(data, old.Value()));
+}
+
+// brush 결과의 배치와 왕복이다. 입력 평면은 저장하지 않고, 낡은 까닭은 따로 돌아온다. 판 7에는
+// 없으므로 빈 목록으로 읽는다.
+TEST(Terrain_EditDataFormatBrushStages) {
+    SystemAllocator allocator;
+    TerrainComponentEditData data;
+    REQUIRE(BuildFullEditData(SmallComponentQuads, data));
+    REQUIRE(AddBrushStages(data));
+    data.merged.brushStages[0].staleInputs = TerrainMergeKind::Weightmap;
+    REQUIRE(data.Validate());
+    auto cloned = data.TryClone();
+    REQUIRE(cloned && SameBrushStages(data, cloned.Value()));
+    const TerrainBrushStageData& copy = cloned.Value().merged.brushStages[0];
+    CHECK(SamePlane(copy.inputHeights, data.merged.brushStages[0].inputHeights));
+    CHECK(SamePlane(copy.weights[0].inputWeights,
+                    data.merged.brushStages[0].weights[0].inputWeights));
+    CHECK(copy.staleInputs == TerrainMergeKind::Weightmap);
+    CHECK(copy.staleStates == TerrainMergeKind::None);
+
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteBytes(data, bytes));
+    constexpr usize FirstPaint = FirstStageOffset + StageHeightsOffset + Plane16Size + 4;
+    constexpr usize SecondPaint = FirstPaint + StagePaintSize + Plane8Size;
+    constexpr usize SecondStage = SecondPaint + StagePaintSize;
+    REQUIRE(bytes.Size() == SecondStage + StageHeightsOffset + 4);
+    CHECK(ReadU32At(bytes, StageCountOffset) == 2);
+    CHECK(GuidAt(bytes, FirstStageOffset, 40, 1));
+    constexpr usize FirstFlags = FirstStageOffset + GuidSize;
+    // 높이 평면이 있고 weight의 입력이 낡았다.
+    CHECK(bytes[FirstFlags] == 6);
+    CHECK(bytes[FirstFlags + 1] == 61);
+    CHECK(bytes[FirstFlags + 1 + ContentHash::Bytes] == 62);
+    CHECK(bytes[FirstFlags + 1 + 2 * ContentHash::Bytes] == 63);
+    CHECK(Plane16At(bytes, FirstStageOffset + StageHeightsOffset, SmallVertexCount, 67));
+    CHECK(ReadU32At(bytes, FirstPaint - 4) == 2);
+    CHECK(GuidAt(bytes, FirstPaint, 10, 2));
+    CHECK(bytes[FirstPaint + GuidSize] == 1 && bytes[FirstPaint + GuidSize + 1] == 64);
+    CHECK(Plane8At(bytes, FirstPaint + StagePaintSize, SmallVertexCount, 73));
+    CHECK(GuidAt(bytes, SecondPaint, 10, 1));
+    CHECK(bytes[SecondPaint + GuidSize] == 0 && bytes[SecondPaint + GuidSize + 1] == 65);
+    CHECK(GuidAt(bytes, SecondStage, 40, 2));
+    CHECK(bytes[SecondStage + GuidSize] == 8);
+    CHECK(ReadU32At(bytes, SecondStage + StageHeightsOffset) == 0);
+
+    auto read = TerrainEditDataFormat::TryRead(bytes.View());
+    REQUIRE(read);
+    CHECK(SameEditData(data, read.Value()));
+    REQUIRE(SameBrushStages(data, read.Value()));
+    const Array<TerrainBrushStageData>& stages = read.Value().merged.brushStages;
+    CHECK(stages[0].inputHeights.IsEmpty() && stages[0].weights[0].inputWeights.IsEmpty());
+    CHECK(stages[0].staleInputs == TerrainMergeKind::Weightmap);
+    CHECK(stages[0].staleStates == TerrainMergeKind::None);
+    CHECK(stages[1].staleInputs == TerrainMergeKind::None);
+    CHECK(stages[1].staleStates == TerrainMergeKind::Heightmap);
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytes(read.Value(), again));
+    CHECK(SamePlane(bytes, again));
+
+    const auto errorAfter = [&](usize offset, uint8 value) noexcept {
+        Array<uint8> changed(allocator);
+        if (!changed.TryAppend(bytes.View())) {
+            return ErrorCode::OutOfMemory;
+        }
+
+        changed[offset] = value;
+        return ReadError(changed);
+    };
+    CHECK(errorAfter(FirstFlags, 31) == ErrorCode::None);
+    CHECK(errorAfter(FirstFlags, 38) == ErrorCode::CorruptData);
+    CHECK(errorAfter(FirstPaint + GuidSize, 3) == ErrorCode::CorruptData);
+    // 둘째 행이 비었다, 두 행의 layer가 같다, 칠 layer가 겹친다. GUID의 낮은 쪽이 다르다.
+    CHECK(errorAfter(SecondStage + GuidSize, 0) == ErrorCode::CorruptData);
+    CHECK(errorAfter(SecondStage + 8, 1) == ErrorCode::CorruptData);
+    CHECK(errorAfter(SecondPaint + 8, 2) == ErrorCode::CorruptData);
+    CHECK(errorAfter(SecondPaint + 8, 7) == ErrorCode::None);
+
+    for (usize length = StageCountOffset; length < bytes.Size(); ++length) {
+        auto cut = TerrainEditDataFormat::TryRead(Span<const uint8>(bytes.Data(), length));
+        if (cut || cut.Error() != ErrorCode::CorruptData) {
+            CHECK(false);
+            break;
+        }
+    }
+
+    // 판 7은 brush 결과의 수까지 없다.
+    Array<uint8> older(allocator);
+    REQUIRE(older.TryAppend(Span<const uint8>(bytes.Data(), StageCountOffset)));
+    older[VersionOffset] = 7;
+    auto old = TerrainEditDataFormat::TryRead(older.View());
+    REQUIRE(old);
+    CHECK(SameEditData(data, old.Value()));
+    CHECK(old.Value().merged.brushStages.IsEmpty());
+}
+
+// 어긋난 brush 결과는 쓰지 않는다.
+TEST(Terrain_EditDataBrushStageRules) {
+    const auto errorAfter = [](auto&& change) noexcept {
+        TerrainComponentEditData data;
+        if (!BuildFullEditData(SmallComponentQuads, data) || !AddBrushStages(data)) {
+            return ErrorCode::OutOfMemory;
+        }
+
+        change(data.merged.brushStages[0], data.merged.brushStages[1]);
+        auto valid = data.Validate();
+        return valid ? ErrorCode::None : valid.Error();
+    };
+    using Row = TerrainBrushStageData;
+    CHECK(errorAfter([](Row&, Row&) noexcept {}) == ErrorCode::None);
+    CHECK(errorAfter([](Row& done, Row&) noexcept { done.layer = Guid{}; }) ==
+          ErrorCode::InvalidArgument);
+    CHECK(errorAfter([](Row& done, Row& waiting) noexcept { waiting.layer = done.layer; }) ==
+          ErrorCode::InvalidArgument);
+    CHECK(errorAfter([](Row& done, Row&) noexcept { done.layer = MakeGuid(41, 1); }) ==
+          ErrorCode::InvalidArgument);
+    CHECK(errorAfter([](Row&, Row& waiting) noexcept {
+              waiting.staleStates = TerrainMergeKind::None;
+          }) == ErrorCode::InvalidArgument);
+    // 충돌은 brush의 결과가 아니다.
+    CHECK(errorAfter([](Row&, Row& waiting) noexcept {
+              waiting.staleInputs = TerrainMergeKind::Collision;
+          }) == ErrorCode::InvalidArgument);
+    CHECK(errorAfter([](Row& done, Row&) noexcept { (void)done.heights.TryResize(3); }) ==
+          ErrorCode::InvalidArgument);
+    CHECK(errorAfter([](Row& done, Row&) noexcept { (void)done.inputHeights.TryResize(3); }) ==
+          ErrorCode::InvalidArgument);
+    // 평면이 빈 것은 입력과 같은 결과다.
+    CHECK(errorAfter([](Row& done, Row&) noexcept { done.heights.Clear(); }) == ErrorCode::None);
+    // 상태가 없으면 결과도 없다.
+    CHECK(errorAfter([](Row& done, Row&) noexcept { done.heightState = ContentHash{}; }) ==
+          ErrorCode::InvalidArgument);
+    CHECK(errorAfter([](Row& done, Row&) noexcept { done.weightState = ContentHash{}; }) ==
+          ErrorCode::InvalidArgument);
+    CHECK(errorAfter([](Row& done, Row&) noexcept { done.weights[0].layerInfo = AssetId{}; }) ==
+          ErrorCode::InvalidArgument);
+    CHECK(errorAfter([](Row& done, Row&) noexcept {
+              done.weights[0].layerInfo = done.weights[1].layerInfo;
+          }) == ErrorCode::InvalidArgument);
+    CHECK(errorAfter([](Row& done, Row&) noexcept {
+              (void)done.weights[0].weights.TryResize(3);
+          }) == ErrorCode::InvalidArgument);
+    CHECK(errorAfter([](Row& done, Row&) noexcept {
+              (void)done.weights[0].inputWeights.TryResize(3);
+          }) == ErrorCode::InvalidArgument);
 }
 
 // 판 2에는 줄의 소스 지형이 없다. 줄은 읽고 소스는 모름(null)으로 둔다.
@@ -713,7 +924,7 @@ TEST(Terrain_EditDataFormatOwner) {
     REQUIRE(unknown);
     CHECK(unknown.Value().owner == TerrainEditDataOwner{});
     CHECK(unknown.Value().componentSizeQuads == data.componentSizeQuads);
-    REQUIRE(MakeOlderTerrainEditData(bytes.View(), 6, older));
+    REQUIRE(MakeOlderTerrainEditData(Span<const uint8>(bytes.Data(), StageCountOffset), 6, older));
     auto olderRead = TerrainEditDataFormat::TryRead(older.View());
     REQUIRE(olderRead);
     CHECK(SameEditData(data, olderRead.Value()));

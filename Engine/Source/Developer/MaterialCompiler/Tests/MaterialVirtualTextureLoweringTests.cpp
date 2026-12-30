@@ -855,6 +855,77 @@ TEST(MaterialVirtualTexture_GeneratedSource) {
     CHECK(!HasPart(none.text.View(), "VirtualTextureMaterial.rsh"));
 }
 
+// adaptive의 읽기: UV가 두 float로 나뉘고, 좌표를 이으면 낮은 쪽이 0이고, 화면 미분은 두 쪽을 더한
+// 것이다. 원문은 adaptive의 함수만 부른다.
+TEST(MaterialVirtualTexture_AdaptiveReads) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    // view의 mip bias가 없는 모바일에서 모양을 본다.
+    MaterialTranslationTarget target = GroundTarget();
+    target.isMobile = true;
+    for (bool hasCoordinates : {false, true}) {
+        for (MipMode mode : {MipMode::None, MipMode::MipLevel, MipMode::DerivativeWorld}) {
+            GraphFixture fixture(env);
+            auto properties = GroundSample(VirtualTextureContent::BaseColor, mode);
+            properties.virtualTexture.assetId = AssetId{AdaptiveId};
+            properties.adaptive = true;
+            const Guid node = AddSample(fixture, properties);
+            if (hasCoordinates) {
+                fixture.Connect(fixture.Add("Material.Constant2"), "Result", node, "Coordinates");
+            }
+
+            if (mode == MipMode::DerivativeWorld) {
+                fixture.Connect(AddFloat3(fixture, 0.1f), "Result", node, "DDX");
+                fixture.Connect(AddFloat3(fixture, 0.2f), "Result", node, "DDY");
+            }
+
+            GroundToAo(fixture, node, Property::BaseColor);
+            MaterialTranslation out(env.allocator);
+            REQUIRE(TranslateGrounds(fixture, out, Traits(), target));
+            REQUIRE(out.succeeded);
+            const IrValue* load = FindOp(out, IrOp::VirtualTextureLoad);
+            REQUIRE(load != nullptr);
+            const IrValue& uv = ValueOf(out, load->operands[1]);
+            CHECK(uv.type == IrFloat(4));
+            CHECK((uv.op == IrOp::VirtualTextureUv) == !hasCoordinates);
+            if (hasCoordinates) {
+                CHECK(FloatOf(uv, 2) == 0.0f && FloatOf(uv, 3) == 0.0f);
+            }
+
+            const IrValue& gradients = ValueOf(out, load->operands[2]);
+            CHECK(gradients.type == IrFloat(4));
+            // 좌표를 이어도 자동 mip은 그 좌표의 화면 미분을 쓴다. 상수의 미분도 접지 않는다.
+            const bool isScreen = mode == MipMode::None;
+            CHECK(CountOps(out, IrOp::Ddx) == (isScreen ? 1u : 0u));
+            CHECK(CountOps(out, IrOp::Ddy) == (isScreen ? 1u : 0u));
+            if (isScreen) {
+                // 앞의 둘이 (ddx 높은 쪽 + ddx 낮은 쪽)이다.
+                REQUIRE(gradients.op == IrOp::Append);
+                const IrValue& sum = ValueOf(out, gradients.operands[0]);
+                REQUIRE(sum.op == IrOp::Add);
+                CHECK(ValueOf(out, sum.operands[0]).op == IrOp::Swizzle);
+                CHECK(ValueOf(out, sum.operands[1]).op == IrOp::Swizzle);
+                CHECK(sum.operands[0] != sum.operands[1]);
+            }
+        }
+    }
+
+    GraphFixture written(env);
+    auto properties = GroundSample(VirtualTextureContent::BaseColor);
+    properties.virtualTexture.assetId = AssetId{AdaptiveId};
+    properties.adaptive = true;
+    GroundToAo(written, AddSample(written, properties), Property::BaseColor);
+    MaterialTranslation out(env.allocator);
+    MaterialGeneratedSource source(env.allocator);
+    REQUIRE(GenerateGrounds(written, out, source));
+    const StringView text = source.text.View();
+    CHECK(HasPart(text, "MaterialAdaptiveVirtualTextureUv("));
+    CHECK(HasPart(text, "LoadMaterialAdaptiveVirtualTexture(MaterialTexture0, "
+                        "MaterialTexture0Constants[0], "));
+    CHECK(!HasPart(text, "MaterialVirtualTextureUv("));
+    CHECK(!HasPart(text, "LoadMaterialVirtualTexture("));
+}
+
 // 기울기를 직접 계산하는 판에서 이웃 자리의 읽기는 피드백을 적지 않는다. 요청은 픽셀 자신의
 // 자리에서 한 번이다.
 TEST(MaterialVirtualTexture_NeighborsWriteNoFeedback) {

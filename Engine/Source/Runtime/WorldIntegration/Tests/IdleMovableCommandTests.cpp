@@ -77,6 +77,8 @@ struct ListRig : SceneRig {
     }
 
     bool Place() noexcept {
+        // 머티리얼을 읽는 동안에는 인스턴스가 packet에 실리지 않는다.
+        resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
         for (usize index = 0; index < 3; ++index) {
             meshes[index] = AddMesh(actors[index]);
             if (meshes[index].IsNull()) {

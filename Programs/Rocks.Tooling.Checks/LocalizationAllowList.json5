@@ -818,6 +818,7 @@
     {symbol: "SubtitleEntry", name: "comment", reason: "author note shown only in the editor (UE FString Comment), not translated"},
     {symbol: "SubtitleUiSettings", name: "widget", reason: "path or URL, not translated"},
     {symbol: "SwitchProperties", name: "description", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "TerrainBrushLayer", name: "layerName", reason: "paint layer name a script brush looks up (identifier, UE FName), not shown as text"},
     {symbol: "TerrainSettings", name: "defaultLayerInfoObject", reason: "path or URL, not translated"},
     {symbol: "TerrainSettings", name: "defaultTerrainMaterial", reason: "path or URL, not translated"},
     {symbol: "TouchControl", name: "altKey", reason: "identifier (saved name of an input key), not shown as text"},

@@ -7,43 +7,17 @@
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
 #include <EditorBackend/WorldEditing/ActorLabels.h>
-#include <Object/ObjectRegistry.h>
-#include <Object/TypeLease.h>
-#include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/World.h>
+
+#include "ActorLabelText.h"
 
 namespace rocks::editor {
 
 namespace {
 
-// base의 끝 숫자로 읽는 최대 자릿수다(UE int32). 더 길면 숫자가 없는 것으로 본다.
-constexpr usize ActorLabelMaxIndexDigits = 9;
-
-// label 끝의 숫자 자리 수다(앞부분은 label에서 그만큼 뺀 것).
-usize ActorLabelIndexDigits(StringView label) noexcept {
-    usize digits = 0;
-    const char* data = label.Data();
-    while (digits < label.ByteCount()) {
-        const char ch = data[label.ByteCount() - 1 - digits];
-        if (ch < '0' || ch > '9') {
-            break;
-        }
-
-        ++digits;
-    }
-
-    return digits;
-}
-
 // MakeUniqueActorLabel이 끝 숫자로 읽는 최대 자릿수다(uint64가 넘치지 않는 자릿수 — 10^19 < 2^64).
 constexpr usize ActorLabelScanMaxDigits = 19;
-
-// label이 빈 Actor의 이름이다: 타입의 도구 이름, 없으면 타입 이름(Outliner 행 이름과 같은 규칙).
-StringView ActorLabelTypeText(const TypeSchema& schema) noexcept {
-    const Span<const char> text = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
-    return StringView(text.Data(), text.Size());
-}
 
 // MakeUniqueActorLabel이 Actor를 한 번 훑으며 모으는 것이다(label은 빌린 안에서만 본다).
 struct ActorLabelScan {
@@ -88,52 +62,6 @@ Result<void> ActorLabelNote(ActorLabelScan& scan, StringView name) noexcept {
     return value > scan.start ? scan.numbers->TryPushBack(value) : Result<void>::Success();
 }
 
-// actor의 보이는 이름을 scan에 더한다(label이 비면 타입 도구 이름 — 없으면 타입 이름).
-Result<void> ActorLabelNoteActor(World& world, ObjectHandle actor, ActorLabelScan& scan) noexcept {
-    Result<void> noted = Result<void>::Success();
-    bool empty = false;
-    auto read = world.With<Actor>(actor, [&](Actor& value) noexcept {
-        const StringView label = value.Label();
-        empty = label.IsEmpty();
-        if (!empty) {
-            noted = ActorLabelNote(scan, label);
-        }
-    });
-    if (!read) {
-        return read;
-    }
-
-    if (!empty || !noted) {
-        return noted;
-    }
-
-    auto lease = world.Objects().AcquireType(world.Access(), actor);
-    if (!lease) {
-        return Result<void>::Failure(lease.Error());
-    }
-
-    return ActorLabelNote(scan, ActorLabelTypeText(lease.Value().Schema()));
-}
-
-// prefix 뒤에 index의 10진 숫자를 붙여 out에 쓴다.
-Result<void> ActorLabelFormat(StringView prefix, uint64 index, String& out) noexcept {
-    // uint64 10진 최대 자릿수다.
-    constexpr usize MaxUint64Digits = 20;
-    char digits[MaxUint64Digits];
-    usize count = 0;
-    do {
-        digits[MaxUint64Digits - 1 - count] = static_cast<char>('0' + index % 10);
-        index /= 10;
-        ++count;
-    } while (index != 0);
-
-    if (auto assigned = out.TryAssign(prefix); !assigned) {
-        return assigned;
-    }
-
-    return out.TryAppend(StringView(digits + MaxUint64Digits - count, count));
-}
-
 } // namespace
 
 Result<void> MakeUniqueActorLabel(World& world, StringView base, ObjectHandle ignore,
@@ -145,15 +73,9 @@ Result<void> MakeUniqueActorLabel(World& world, StringView base, ObjectHandle ig
 
     // 끝 숫자를 떼어 그 다음부터, 없으면 1 다음부터다(UE SetActorLabelUnique — 첫 결과는 2).
     Array<uint64> numbers(out.GetAllocator());
-    ActorLabelScan scan{.base = base, .prefix = base, .numbers = &numbers};
-    const usize digits = ActorLabelIndexDigits(base);
-    if (digits != 0 && digits <= ActorLabelMaxIndexDigits) {
-        scan.prefix = StringView(base.Data(), base.ByteCount() - digits);
-        scan.start = 0;
-        for (usize at = base.ByteCount() - digits; at < base.ByteCount(); ++at) {
-            scan.start = scan.start * 10 + static_cast<uint64>(base.Data()[at] - '0');
-        }
-    }
+    const detail::ActorLabelParts parts = detail::SplitActorLabel(base);
+    ActorLabelScan scan{
+        .base = base, .prefix = parts.prefix, .start = parts.index, .numbers = &numbers};
 
     // Actor를 한 번 훑는다(UE FCachedActorLabels 대응 — 이름을 모아 두지 않고 필요한 것만 본다).
     Result<void> collected = Result<void>::Success();
@@ -162,7 +84,8 @@ Result<void> MakeUniqueActorLabel(World& world, StringView base, ObjectHandle ig
             return;
         }
 
-        collected = ActorLabelNoteActor(world, actor, scan);
+        collected = detail::VisitShownActorLabel(
+            world, actor, [&scan](StringView name) noexcept { return ActorLabelNote(scan, name); });
     });
     if (!collected) {
         return collected;
@@ -194,7 +117,8 @@ Result<void> MakeUniqueActorLabel(World& world, StringView base, ObjectHandle ig
         ++vacant;
     }
 
-    if (auto formatted = ActorLabelFormat(scan.prefix, scan.start + 1 + vacant, out); !formatted) {
+    if (auto formatted = detail::FormatActorLabel(scan.prefix, scan.start + 1 + vacant, out);
+        !formatted) {
         out.Clear();
         return formatted;
     }
@@ -209,20 +133,8 @@ Result<void> MakeUniqueActorLabel(World& world, StringView base, ObjectHandle ig
 
 Result<void> ReadActorDisplayName(World& world, ObjectHandle actor, String& out) noexcept {
     out.Clear();
-    Result<void> copied = Result<void>::Success();
-    auto read = world.With<Actor>(
-        actor, [&](Actor& value) noexcept { copied = out.TryAssign(value.Label()); });
-    if (!read) {
-        return read;
-    }
-
-    if (!copied || !out.IsEmpty()) {
-        return copied;
-    }
-
-    auto lease = world.Objects().AcquireType(world.Access(), actor);
-    return lease ? out.TryAssign(ActorLabelTypeText(lease.Value().Schema()))
-                 : Result<void>::Failure(lease.Error());
+    return detail::VisitShownActorLabel(
+        world, actor, [&out](StringView name) noexcept { return out.TryAssign(name); });
 }
 
 } // namespace rocks::editor

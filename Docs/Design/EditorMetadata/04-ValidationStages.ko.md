@@ -70,7 +70,7 @@ MetaCompiler(헤더 파서·Clang 둘 다 — 지정자 해석은 `Specifiers.cs
 
 - **MetaCompiler:** `Rocks.ToolTests`의 meta 시험에 지정자마다 양성(생성 블록 golden)·음성(진단 코드·위치) 사례. 편집 조건은 3.2절 표의 칸마다 하나 이상. 헤더 파서 모드와 Clang 모드가 같은 결과(기존 shadow 비교 경로).
 - **런타임:** 블록 등록 복사·null 빌드, 기본 표시 이름 표(1.4절 예 전부와 `_`·숫자·머리글자 경계), 숫자 범위 결합 규칙 표(UE NPP 규칙 1–4를 칸마다), `ClampToEditRange`(정수 8종·실수·NaN 거부), 편집 조건 평가, 단위 환산 왕복(UE `UnitConversion.cpp` 계수와 대조).
-- **기본값과 범위:** 필드 기본값은 생성자·멤버 초기화가 정하므로 MetaCompiler가 모른다(헤더 앞단은 정수 상수 식만 평가한다 — `HeaderFrontEnd.cs:233`). 그래서 실행 중 검사다: `CheckEditDefaults(TypeRegistry&)`가 등록된 타입마다 클래스 기본값 레코드(struct는 기본 생성 값)를 읽어 강제 범위 밖 기본값을 진단으로 돌려준다(CU1e). EngineTests 시험 하나가 엔진 모듈 타입 전부에 돌려 위반이 없음을 단언한다(이관한 모듈의 실수를 잡는다).
+- **기본값과 범위:** 필드 기본값은 생성자·멤버 초기화가 정하므로 MetaCompiler가 모른다(헤더 앞단은 정수 상수 식만 평가한다 — `HeaderFrontEnd.cs:233`). 그래서 실행 중 검사다: `CheckEditDefaults(TypeRegistry&)`가 등록된 타입마다 클래스 기본값 레코드(struct는 기본 생성 값)를 읽어 강제 범위 밖 기본값을 진단으로 돌려준다(CU1e). EngineTests 시험 하나가 엔진 모듈 타입 전부에 돌려 위반이 없음을 단언한다(이관한 모듈의 실수를 잡는다). Registry 컨테이너(`ObjectRefArray`·`StructRefArray`·`ObjectRefMap`)를 담은 struct는 경로의 시작 위치가 될 수 없으므로(`Object/PathTarget.h`) 값 자리 풀기(`ResolveValueLocation`)로 수 멤버의 주소를 얻어 읽는다. 예: `CompositeFontDesc::fallbackTypeface.scalingFactor`. 그런 struct 안의 `Optional<struct>` 멤버는 set 여부를 물을 길이 없어, 안에 범위가 있으면 Unsupported 위반으로 드러난다(조용히 건너뛰지 않는다).
 
 ### 4.5 엔진 필드 이관
 

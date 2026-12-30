@@ -19335,6 +19335,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 output.displayColor = targetTexture;
             } else if (display != nullptr &&
                        (!display->swapChain.IsNull() || !display->texture.IsNull())) {
+                if (!display->swapChain.IsNull() && !display->texture.IsNull()) {
+                    Log::Error(LogRenderer,
+                               "Renderer display target has both a swap chain and a texture; "
+                               "give only one. The view is not displayed");
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
                 if (display->format != displayFormat) {
                     Log::Error(LogRenderer,
                                "Renderer display target format {Format} is not the "

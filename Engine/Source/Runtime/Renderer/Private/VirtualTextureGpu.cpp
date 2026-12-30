@@ -13,6 +13,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualTextureCells.h>
 #include <RendererShaders/VirtualTextureShaderParameters.h>
 #include <RendererShaders/VirtualTextureShaderParameters.shaderparams.h>
 #include <RendererShaders/VirtualTextureShaderTypes.h>
@@ -93,11 +94,16 @@ bool IsHandleReady(const RenderHandleTable& handles, RenderHandle handle) noexce
     return state && state.Value() == RenderResourceState::Ready;
 }
 
+VirtualTextureTableExtent TableExtentOf(const VirtualTextureDesc& desc) noexcept {
+    return MakeVirtualTextureTableExtent(desc.columns, desc.rows, desc.maxLevel, desc.isAdaptive);
+}
+
 graphics::TextureDesc PageTableDesc(const VirtualTextureDesc& desc) noexcept {
+    const VirtualTextureTableExtent extent = TableExtentOf(desc);
     graphics::TextureDesc texture;
-    texture.width = desc.columns;
-    texture.height = desc.rows;
-    texture.mipLevels = desc.maxLevel + 1;
+    texture.width = extent.width;
+    texture.height = extent.height;
+    texture.mipLevels = extent.mips;
     texture.format = PageTableFormat;
     texture.usage = graphics::TextureUsage::RenderTarget;
     return texture;
@@ -755,7 +761,7 @@ Result<void> VirtualTextureGpu::OpenPageTable(const SceneGpuFrame& frame,
 
     if (!texture.pageTable.IsNull()) {
         GraphImportOptions options;
-        options.mipLevels = texture.desc.maxLevel + 1;
+        options.mipLevels = TableExtentOf(texture.desc).mips;
         auto imported = frame.graph.ImportTexture(texture.pageTable, PageTableLabel, options);
         if (!imported) {
             return Result<void>::Failure(imported.Error());
@@ -828,7 +834,7 @@ Result<void> VirtualTextureGpu::ProduceTiles(const SceneGpuFrame& frame,
 
 Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
                                                 TextureState& texture) noexcept {
-    if (!texture.pageTable.IsNull() && !system_.Pages(texture.id)->HasChanges()) {
+    if (!texture.pageTable.IsNull() && !system_.HasTableChanges(texture.id)) {
         return Result<void>::Success();
     }
 
@@ -848,7 +854,7 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
         }
 
         for (uint32 index = 0; index < count; ++index) {
-            editWords_[index * WordsPerEdit] = edits_.edits[index].page.Key();
+            editWords_[index * WordsPerEdit] = edits_.edits[index].place.Key();
             editWords_[index * WordsPerEdit + 1] = edits_.edits[index].entry;
         }
 
@@ -899,15 +905,16 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
         record.failures = tableFailures_.Counter();
     }
 
-    for (uint32 mip = 0; mip <= texture.desc.maxLevel; ++mip) {
+    const VirtualTextureTableExtent extent = TableExtentOf(texture.desc);
+    for (uint32 mip = 0; mip < extent.mips; ++mip) {
         record.edits = edits_.CountForMip(mip);
         if (record.edits == 0 && !edits_.clear) {
             // 더 거친 mip에는 고칠 것이 없다.
             break;
         }
 
-        const uint32 width = graphics::MipExtent(texture.desc.columns, mip);
-        const uint32 height = graphics::MipExtent(texture.desc.rows, mip);
+        const uint32 width = graphics::MipExtent(extent.width, mip);
+        const uint32 height = graphics::MipExtent(extent.height, mip);
         record.viewport = graphics::Viewport{
             0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
         record.scissor = graphics::ScissorRect{0, 0, width, height};
@@ -1089,7 +1096,7 @@ Result<VirtualTextureBinding> VirtualTextureGpu::Binding(const SceneGpuFrame& fr
     }
 
     // 이 프레임에 고치지 못한 테이블은 없거나, 이미 다른 페이지가 쓰는 타일을 가리킬 수 있다.
-    const bool stale = texture->pageTable.IsNull() || system_.Pages(id)->HasChanges();
+    const bool stale = texture->pageTable.IsNull() || system_.HasTableChanges(id);
     const UpdatedScene* const updated = FindUpdated(texture->desc.scene);
     if (updated == nullptr ? stale : updated->hasFailed) {
         return Out::Success(binding);

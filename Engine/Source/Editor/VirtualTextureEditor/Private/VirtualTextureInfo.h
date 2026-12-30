@@ -27,7 +27,8 @@ namespace rocks::editor {
 // 예: 256칸에 256 texel이면 "64 KiTexels"다.
 Text VirtualTextureSizeText(const RuntimeVirtualTextureValues& values) noexcept;
 
-// 긴 쪽의 페이지 테이블 칸 수다.
+// 페이지 테이블 텍스처의 긴 쪽과 메모리다(모든 mip). 예: "256 (341.4 KB)". adaptive면 전체의 타일
+// 수가 아니라 나눠 쓰는 텍스처의 크기다.
 Text VirtualTexturePageTableText(const RuntimeVirtualTextureValues& values) noexcept;
 
 // 종류가 정했거나 사용자가 정한 우선순위의 이름이다. 오류: 열거자의 표시 이름을 만들지 못함.

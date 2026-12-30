@@ -10,8 +10,20 @@ namespace {
 
 // UE가 볼륨 크기의 아래로 두는 값이다.
 constexpr double SmallestVolumeSize = 0.0001;
+// 이보다 타일이 적으면(log2) adaptive여도 칸으로 나누지 않는다(UE GMinAdaptiveSize).
+constexpr uint32 MinCellTileCountLog2 = 11;
 // 비의 log2를 반올림할 때 첫 단계로 올라가는 비(√2)다.
 constexpr double AspectRoundUp = 1.4142135623730951;
+
+uint32 LongAxisLog2(IntVec2 tiles) noexcept {
+    const int32 longest = math::Max(tiles.x, tiles.y);
+    uint32 log2 = 0;
+    while (log2 < VirtualTextureMaxAdaptiveTileCountLog2 && (int32{1} << log2) < longest) {
+        ++log2;
+    }
+
+    return log2;
+}
 
 bool IsKnownTileSize(VirtualTextureTileSize size) noexcept {
     switch (size) {
@@ -56,9 +68,21 @@ const char* RuntimeVirtualTextureIssueName(RuntimeVirtualTextureIssue issue) noe
     return "Unknown";
 }
 
+uint32 RuntimeVirtualTextureMaxTileCountLog2(const RuntimeVirtualTextureValues& values) noexcept {
+    return values.isAdaptive ? VirtualTextureMaxAdaptiveTileCountLog2
+                             : VirtualTextureMaxTileCountLog2;
+}
+
+uint32 AdaptiveVirtualTextureCellLevels(IntVec2 tiles) noexcept {
+    // UE GetPageTableSize의 테이블 한 변(2^10, 2^11, 2^12)을 넷으로 나눈 것이다. 그래서 칸 하나는
+    // 테이블의 1/16을 넘지 않는다.
+    const uint32 countLog2 = LongAxisLog2(tiles);
+    return countLog2 < MinCellTileCountLog2 ? 0 : countLog2 <= 14 ? 8 : countLog2 <= 17 ? 9 : 10;
+}
+
 RuntimeVirtualTextureIssue
 CheckRuntimeVirtualTexture(const RuntimeVirtualTextureValues& values) noexcept {
-    if (values.tileCountLog2 > VirtualTextureMaxTileCountLog2 ||
+    if (values.tileCountLog2 > RuntimeVirtualTextureMaxTileCountLog2(values) ||
         values.removeLowMips > VirtualTextureMaxRemovedLowMips) {
         return RuntimeVirtualTextureIssue::Range;
     }
@@ -78,7 +102,8 @@ CheckRuntimeVirtualTexture(const RuntimeVirtualTextureValues& values) noexcept {
 IntVec2 RuntimeVirtualTextureTiles(const RuntimeVirtualTextureValues& values, double volumeSizeX,
                                    double volumeSizeY, int32 countBias) noexcept {
     const int64 wanted = static_cast<int64>(values.tileCountLog2) + countBias;
-    const int64 countLog2 = math::Clamp<int64>(wanted, 0, VirtualTextureMaxTileCountLog2);
+    const int64 countLog2 =
+        math::Clamp<int64>(wanted, 0, RuntimeVirtualTextureMaxTileCountLog2(values));
     const double x = math::Max(math::Abs(volumeSizeX), SmallestVolumeSize);
     const double y = math::Max(math::Abs(volumeSizeY), SmallestVolumeSize);
     const bool wide = x >= y;
@@ -95,13 +120,9 @@ IntVec2 RuntimeVirtualTextureTiles(const RuntimeVirtualTextureValues& values, do
 
 uint32 RuntimeVirtualTextureMaxLevel(const RuntimeVirtualTextureValues& values,
                                      IntVec2 tiles) noexcept {
-    const int32 longest = math::Max(tiles.x, tiles.y);
-    uint32 level = 0;
-    while (level < VirtualTextureMaxTileCountLog2 && (int32{1} << level) < longest) {
-        ++level;
-    }
-
-    return level > values.removeLowMips ? level - values.removeLowMips : 0;
+    const uint32 whole = LongAxisLog2(tiles);
+    const uint32 level = whole > values.removeLowMips ? whole - values.removeLowMips : 0;
+    return values.isAdaptive ? math::Max(level, AdaptiveVirtualTextureCellLevels(tiles)) : level;
 }
 
 VirtualTexturePriority

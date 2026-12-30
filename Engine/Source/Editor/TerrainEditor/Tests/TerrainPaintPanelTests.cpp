@@ -56,14 +56,14 @@ TEST(TerrainPaintPanel_RowsFollowTool) {
     PaintPanelScene scene(env);
     REQUIRE(scene.StartPaint(env));
     TerrainEditMode& mode = *scene.Mode();
-    REQUIRE(scene.Rows().RootCount() == 5);
+    REQUIRE(scene.Rows().RootCount() == 6);
     CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
     CHECK(scene.HasCategory(1, "Tool Settings", {{"paintStrength", "targetValue"}}));
     CHECK(scene.HasCategory(2, "Brush Settings",
                             {{"BrushRadius", "paintFalloff", "paintWithoutMoving"}}));
     CHECK(scene.HasEditLayers(3));
     CHECK(scene.HasCategory(
-        4, "Target Layers",
+        5, "Target Layers",
         {{"restriction", "exclusiveMode", "layerInfoFolder", "Layers", "LayerList"}}));
     // 켜는 체크 상자는 그 줄 앞에 있다.
     ui::PropertyGridItem item;
@@ -73,7 +73,7 @@ TEST(TerrainPaintPanel_RowsFollowTool) {
     REQUIRE(mode.SetTool(TerrainToolKind::PaintSmooth) && scene.Update());
     CHECK(
         scene.HasCategory(1, "Tool Settings", {{"paintStrength", "smoothRadius", "detailScale"}}));
-    CHECK(scene.HasCategory(4, "Target Layers",
+    CHECK(scene.HasCategory(5, "Target Layers",
                             {{"restriction", "layerInfoFolder", "Layers", "LayerList"}}));
     REQUIRE(mode.SetTool(TerrainToolKind::PaintFlatten) && scene.Update());
     CHECK(scene.HasCategory(1, "Tool Settings", {{"paintStrength", "paintFlattenMode"}}));
@@ -144,7 +144,7 @@ TEST(TerrainPaintPanel_NoLimitNotice) {
     TerrainPaintValues values = scene.Paint();
     values.restriction = TerrainPaintingRestriction::LayerCount;
     REQUIRE(scene.Document().SetPaint(values, "Test") && scene.Update());
-    CHECK(scene.HasCategory(4, "Target Layers",
+    CHECK(scene.HasCategory(5, "Target Layers",
                             {{"restriction", "exclusiveMode", "NoLimitNotice", "layerInfoFolder",
                               "Layers", "LayerList"}}));
     CHECK(Part<ui::NoticeBox>(scene.MakeCell("NoLimitNotice")) != nullptr);

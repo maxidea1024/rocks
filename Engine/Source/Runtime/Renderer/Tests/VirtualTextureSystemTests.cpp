@@ -33,8 +33,8 @@ VirtualTextureDesc DescOf(VirtualTexturePoolId pool, uint32 columns, uint32 rows
 
 VirtualTextureRegion RegionOf(float minX, float minY, float maxX, float maxY) noexcept {
     VirtualTextureRegion region;
-    region.min = Vec2{minX, minY};
-    region.max = Vec2{maxX, maxY};
+    region.min = Vec2d(minX, minY);
+    region.max = Vec2d(maxX, maxY);
     return region;
 }
 
@@ -140,7 +140,7 @@ TEST(VirtualTextureSystemRejectsBadShapes) {
     CHECK(errorOf(DescOf(test.pool, 3, 4, 0)) == ErrorCode::InvalidArgument);
     CHECK(errorOf(DescOf(test.pool, 0, 4, 0)) == ErrorCode::InvalidArgument);
     CHECK(errorOf(DescOf(test.pool, 8, 8, 4)) == ErrorCode::InvalidArgument);
-    CHECK(errorOf(DescOf(test.pool, VirtualTextureMaxPagesPerAxis * 2, 1, 12)) ==
+    CHECK(errorOf(DescOf(test.pool, VirtualTextureMaxTableSide * 2, 1, 12)) ==
           ErrorCode::InvalidArgument);
     CHECK(errorOf(DescOf(VirtualTexturePoolId{}, 8, 8, 3)) == ErrorCode::StaleHandle);
     VirtualTextureDesc negative = DescOf(test.pool, 8, 8, 3);

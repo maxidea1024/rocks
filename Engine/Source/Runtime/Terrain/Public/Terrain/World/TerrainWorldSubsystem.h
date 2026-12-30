@@ -43,6 +43,7 @@ class TerrainRegion;
 struct TerrainMaterialParameterValue;
 struct SceneTerrainTarget;
 #if ROCKS_WITH_EDITOR_DATA
+class TerrainBrush;
 class TerrainPatchComponent;
 class TerrainPatchImageSource;
 class TerrainSplineMeshesActor;
@@ -91,7 +92,7 @@ public:
     // 놓을 grass나 견줄 Polyte 묶음이 남았으면 화면이 가만히 있어도 편집 World의 프레임을 이어
     // 간다.
     bool WantsEditorFrame() const noexcept override {
-        return grass_.HasPendingWork() || HasGrassMapsPending() ||
+        return grass_.HasPendingWork() || HasGrassMapsPending() || HasBrushesPending() ||
                (world_ != nullptr && polyte_.HasPendingWork(*world_, renderInputSerial_));
     }
 
@@ -244,6 +245,10 @@ public:
     // TerrainMergeKind::Weightmap)
     bool HasMergeRequests(const Guid& terrainGuid, TerrainMergeKind kinds) const noexcept;
 
+    // component에 남은 병합 예약이다(지형 전체 예약을 합친다). 색인에 없으면 None이다. 저장
+    // hook이 byte에 적고(5.4절 "남은 병합의 저장"), 거듭 예약하지 않으려는 쪽이 본다.
+    TerrainMergeKind PendingMergeOf(const TerrainComponent& component) const noexcept;
+
     // 지형의 재저장 목록(TerrainInfo::ModifiedProxyCount)을 비운다(5.7절 TN2d5 — UE
     // ULandscapeInfo::MarkModifiedPackagesAsDirty의 비우기). 에디터 병합 처리기가 목록 proxy의
     // 패키지를 dirty로 둔 뒤 부른다. 지형이 없으면 NotFound다. 그 지형의 TerrainInfo::
@@ -329,6 +334,18 @@ public:
         patchesWantingLayer_.Clear();
     }
 
+    // World에 등록된 스크립트 brush 모두다(18.4절 — 등록 순). 붙지 않았거나 숨긴 것도 들어 있다.
+    // 저장하지 않는 Actor는 없다. 등록과 해제가 무효로 한다.
+    Span<const ObjectHandle> Brushes() const noexcept {
+        return brushes_.View();
+    }
+
+    // brush가 들고 나거나 붙은 곳, 순서, 바꾸는 종류가 바뀔 때마다 오르는 번호다. 자리와 Sparks
+    // 필드는 여기에 들지 않는다.
+    uint64 BrushSerial() const noexcept {
+        return brushSerial_;
+    }
+
     // 텍스처 패치에 텍스처의 값을 주는 곳이다(15.5절). null이면 텍스처를 읽는 패치를 병합하지
     // 못한다. images는 빌리기만 한다: 없애기 전에 null로 바꾼다.
     //
@@ -402,6 +419,12 @@ public:
     // WantsEditorFrame이 참이라 화면이 가만히 있어도 프레임이 이어진다.
     void SetGrassMapsPending(bool isPending) noexcept {
         grassMapsPending_ = isPending;
+    }
+
+    // 그릴 스크립트 brush나 기다리는 결과가 남았음을 알린다(에디터의 TerrainEditorBrushes).
+    // 프레임은 위와 같다.
+    void SetBrushesPending(bool isPending) noexcept {
+        brushesPending_ = isPending;
     }
 
     // World 질의다(2.7절 TN2c2b·4.4절 — UE ULandscapeInfo·ALandscapeProxy 질의). 지금 높이 소스는
@@ -490,6 +513,7 @@ private:
     friend class TerrainGrassSystem;
     friend class TerrainPolyteSystem;
 #if ROCKS_WITH_EDITOR_DATA
+    friend class TerrainBrush;
     friend class TerrainPatchComponent;
     friend class TerrainSplineMeshesActor;
 
@@ -504,6 +528,14 @@ private:
 
     void NotePatchChanged() noexcept {
         ++patchSerial_;
+    }
+
+    // brush를 넣고 뺀다. 자리를 못 잡으면 Error 로그를 남기고 넣지 않는다.
+    void RegisterBrush(const TerrainBrush& brush) noexcept;
+    void UnregisterBrush(const TerrainBrush& brush) noexcept;
+
+    void NoteBrushChanged() noexcept {
+        ++brushSerial_;
     }
 #endif
 
@@ -540,6 +572,14 @@ private:
     void ProxyMaterialParameterChanged(ObjectHandle proxy,
                                        const TerrainMaterialParameterValue& value, bool canApply,
                                        uint64 previousRevision, uint64 revision) noexcept;
+
+    bool HasBrushesPending() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        return brushesPending_;
+#else
+        return false;
+#endif
+    }
 
     bool HasGrassMapsPending() const noexcept {
 #if ROCKS_WITH_EDITOR_DATA
@@ -626,9 +666,6 @@ private:
     // 비운 테이블을 owner의 targetLayers로 채운다.
     void FillLayers(TerrainInfo& info, const TerrainProxy& owner) noexcept;
 
-    // component에 남은 병합 예약이다(지형 전체 예약을 합친다). 색인에 없으면 None이다. 저장
-    // hook이 byte에 적는다(5.4절 "남은 병합의 저장").
-    TerrainMergeKind PendingMergeOf(const TerrainComponent& component) const noexcept;
     // 편집 소스에 읽힌 남은 병합을 예약으로 옮긴다. component가 색인에 없으면 그대로 둔다.
     void TakeSavedPendingMerge(TerrainInfo& info, TerrainComponent& component) noexcept;
     // 색인에서 뺄 component의 예약을 편집 소스에 되돌린다.
@@ -669,11 +706,14 @@ private:
     Array<ObjectHandle> patchesWantingLayer_{TerrainAllocator()};
     uint64 patchSerial_ = 0;
     TerrainPatchImageSource* patchImages_ = nullptr;
+    Array<ObjectHandle> brushes_{TerrainAllocator()};
+    uint64 brushSerial_ = 0;
     uint64 restoredMergeSerial_ = 0;
     uint64 grassInputSerial_ = 0;
     // 마지막으로 준 병합 번호다(TerrainInfo::MergedRevision).
     uint64 mergedRevision_ = 0;
     bool grassMapsPending_ = false;
+    bool brushesPending_ = false;
 #endif
     // GUID 순이다(GuidLess — 순회가 결정적).
     Array<UniquePtr<TerrainInfo>> infos_{TerrainAllocator()};

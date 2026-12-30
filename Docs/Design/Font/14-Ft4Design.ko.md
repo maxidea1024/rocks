@@ -1,6 +1,6 @@
 ## 14. FT4 세부 설계(임포트와 쿠킹)
 
-기준: UE 5.8 `UFontFileImportFactory`·`UFontFactory`(`EF` 5108–5300행), 이 문서의 5장. 5장과 다르게 정한 것은 14.9절에 모았다. 상태: FT4a–FT4d 구현(빌드·시험 실행 전), FT4e·FT4f 남음.
+기준: UE 5.8 `UFontFileImportFactory`·`UFontFactory`(`EF` 5108–5300행), 이 문서의 5장. 5장과 다르게 정한 것은 14.9절에 모았다. 상태: FT4a–FT4f 구현, 고른 시험과 갤러리 화면 확인 끝(개정 9).
 
 ### 14.1 지금 상태
 

@@ -123,6 +123,8 @@ public:
     }
 
 private:
+    // 카드에 찍는 상자들이다. 기둥은 스킨 메시라 간접 메시가 없다.
+    static constexpr rocks::uint32 BoxCount = 2;
     // 바닥은 바꾸지 않는다.
     static constexpr rocks::uint32 FirstSwapped = 1;
     static constexpr rocks::uint32 SwappedCount = MeshUpdateSceneObjectCount - FirstSwapped;
@@ -130,6 +132,7 @@ private:
 
     bool SwapsNow(rocks::uint32 frame, bool& failed) const noexcept;
     bool RequestPrepares(rocks::render::SceneChangeList& changes) noexcept;
+    void FillIndirectMeshes(rocks::render::SceneChangeList& changes) noexcept;
     void FillPose(rocks::uint32 frame, bool swaps,
                   rocks::render::SceneChangeList& changes) noexcept;
     rocks::render::RenderInstanceId IdOf(rocks::uint32 object) const noexcept;
@@ -150,6 +153,7 @@ private:
     rocks::render::RenderInstanceMeshUpdate updates_[SwappedCount];
     rocks::render::RenderInstanceId removes_[SwappedCount];
     rocks::render::RenderInstanceAdd adds_[MeshUpdateSceneObjectCount];
+    rocks::render::RenderInstanceIndirectMesh indirectMeshes_[BoxCount];
     rocks::render::RenderInstanceTransform moved_;
     rocks::render::RenderSkinBone bones_[SkinnedSceneBones];
     rocks::render::RenderSkinBone previousBones_[SkinnedSceneBones];

@@ -1,7 +1,6 @@
 #include "MaterialSceneVolumeLightmap.h"
 
 #include "MaterialSceneSpecifiedCapture.h"
-#include "MaterialSceneStoredColor.h"
 
 #include <Core/Math/Color.h>
 #include <Core/Math/Float3Packed.h>
@@ -906,14 +905,14 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                               const VolumeLightmapSceneVolume& part,
                               const VolumeLightmapSceneSkySh& sky,
                               const VolumeLightmapScenePreshadows& preshadows, const Vec3d& origin,
-                              bool layered, bool readsMasks, DecalCheck check) noexcept {
+                              SurfaceStorage storage, bool readsMasks, DecalCheck check) noexcept {
     using namespace material_scene_volume_lightmap_cpp;
     const auto at = [&frames](Frame frame, usize pixel) noexcept {
         return PixelAt(frames[static_cast<usize>(frame)], pixel);
     };
     const Vec3d emissive(Emissive, Emissive, Emissive);
     const Vec3d diffuse = BaseColor * (1.0 - Metallic);
-    const LayeredStoredDiffuse storedDiffuse(BaseColor, Metallic);
+    const StoredDiffuse storedDiffuse(BaseColor, Metallic, storage);
     const Vec3d skyIrradiance = VolumeLightmapSceneSkyIrradiance();
     const Vec3d skyDiffuse(skyIrradiance.x * diffuse.x, skyIrradiance.y * diffuse.y,
                            skyIrradiance.z * diffuse.z);
@@ -981,7 +980,7 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                 // 하늘 프레임은 SkyBaked를 뺀 차이라 볼륨 확산과 하늘 반사가 빠진다.
                 // 볼륨을 읽는 물체의 하늘빛은 base pass가 저장하기 전의 확산색으로 더한다.
                 const Vec3d stored = at(Frame::SkyDynamic, pixel) - skyBase;
-                const Vec3d dynamic = layered ? storedDiffuse.Restore(stored, skyDiffuse) : stored;
+                const Vec3d dynamic = storedDiffuse.Restore(stored, skyDiffuse);
                 const double skyRatio = VolumeLightmapSceneSkyRatio(sample, sky, false);
                 skyDynamic = math::Max(skyDynamic, RelativeError(dynamic, skyDiffuse));
                 const Vec3d lowQuality = at(Frame::SkyLowQuality, pixel) - skyBase;

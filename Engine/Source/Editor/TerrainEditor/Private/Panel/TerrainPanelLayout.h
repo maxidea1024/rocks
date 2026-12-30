@@ -57,6 +57,7 @@ class TerrainEditLayerSection;
 class TerrainHeightDropperButton;
 class TerrainLayerFileRows;
 class TerrainNewLayerRows;
+class TerrainScriptBrushSection;
 class TerrainLayerSection;
 struct TerrainSplineOptions;
 
@@ -185,6 +186,9 @@ private:
         bool hasRegionGrid = false;
         // Splines 도구인데 지형에 spline layer가 없다. 만드는 단추가 보인다.
         bool lacksSplineLayer = false;
+        // Script Brush 도구인데 brush를 놓을 수 없다. 클래스 칸이 꺼진다. 고른 클래스가 있으면 비울
+        // 수 있게 켜 둔다(레벨을 고칠 수 없을 때는 끈다).
+        bool blocksScriptBrush = false;
 
         friend bool operator==(const Shape&, const Shape&) noexcept = default;
     };
@@ -294,7 +298,10 @@ private:
     // Target Layers 묶음이다.
     Result<void> AddLayerRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
     // Edit Layers 묶음이다. 보일 때가 아니면 아무 일도 없다. 묶음의 자리는 부른 차례다.
+    // 고른 edit layer의 스크립트 brush 목록도 함께 더한다(18.10.2절).
     Result<void> AddEditLayerRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    // Script Brush 도구의 클래스 칸이다(18.10.1절).
+    Result<void> AddScriptBrushRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddRampRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
     Result<void> AddMirrorRows(editor::InspectorLayoutBuilder& layout,
                                StringView category) noexcept;
@@ -488,6 +495,7 @@ private:
     // Target Layers 묶음의 목록이다. 모드를 놓으면 null이다.
     SharedPtr<TerrainLayerSection> layers_;
     SharedPtr<TerrainEditLayerSection> editLayers_;
+    SharedPtr<TerrainScriptBrushSection> scriptBrushes_;
     // Import/Export 도구의 칠 layer 줄이다. 모드를 놓으면 null이다.
     SharedPtr<TerrainLayerFileRows> fileRows_;
     SharedPtr<TerrainNewLayerRows> newRows_;
