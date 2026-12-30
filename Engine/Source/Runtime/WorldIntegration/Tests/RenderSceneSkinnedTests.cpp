@@ -16,11 +16,6 @@ using rocks::test::skinned_mesh_component_tests_file::HeroAsset;
 using rocks::test::skinned_mesh_component_tests_file::SettingsFixture;
 using rocks::test::skinned_mesh_component_tests_file::SkinnedAssets;
 
-// 마지막 BuildFrame의 첫 packet 변경이다.
-const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
-    return frame.packets[0].changes;
-}
-
 TEST(WorldIntegration_RenderSceneSendsSkinnedPoses) {
     SceneRig rig;
     REQUIRE(rig.Begin());

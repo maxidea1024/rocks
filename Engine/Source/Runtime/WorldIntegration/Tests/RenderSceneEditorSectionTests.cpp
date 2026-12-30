@@ -30,10 +30,6 @@ constexpr uint8 NotOutlined = render::RenderSectionNotOutlined;
 constexpr uint32 SelectionBits =
     render::RenderInstanceEditorSelected | render::RenderInstanceEditorSubdued;
 
-const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
-    return frame.packets[0].changes;
-}
-
 // 상태가 세 섹션의 값과 같은가다(값이 모두 0이면 목록이 비어 있어야 한다).
 bool States(Span<const uint8> states, uint8 first, uint8 second, uint8 third) noexcept {
     if (first == 0 && second == 0 && third == 0) {

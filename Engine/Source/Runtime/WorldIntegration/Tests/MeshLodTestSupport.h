@@ -30,15 +30,6 @@ constexpr uint64 MaxFailedAttempts = 64;
 // 실패한 프레임 뒤 LOD를 모두 바꾸고 놓을 것을 놓기까지 넉넉한 프레임 수다.
 constexpr int32 RecoveryFrames = 6;
 
-inline const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
-    return frame.packets[0].changes;
-}
-
-inline bool KeepsInstances(const RenderSceneFrame& frame) noexcept {
-    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty() &&
-           Changes(frame).meshUpdates.IsEmpty();
-}
-
 // 인스턴스 하나를 둔 채 메시만 바꾼다(EngineRuntime 30.9.7절).
 inline bool Swaps(const RenderSceneFrame& frame) noexcept {
     return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty() &&

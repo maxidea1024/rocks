@@ -21,17 +21,6 @@ using rocks::test::skinned_mesh_component_tests_file::SkinnedAssets;
 constexpr AssetId ReplacementMaterial{Guid{0x5253525000000000ull, 1}};
 constexpr AssetId ReplacementMesh{Guid{0x5253525000000000ull, 2}};
 
-// 마지막 BuildFrame의 첫 packet 변경이다.
-const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
-    return frame.packets[0].changes;
-}
-
-// 인스턴스를 넣고 빼거나 메시를 바꾸는 변경이 없는지다.
-bool KeepsInstances(const RenderSceneFrame& frame) noexcept {
-    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty() &&
-           Changes(frame).meshUpdates.IsEmpty();
-}
-
 // MaterialAsset으로 그리는 메시 하나를 렌더러에 보낸 장면이다.
 struct ReplaceRig : SceneRig {
     bool Show(MaterialRenderState state = MaterialRenderState::Ready) noexcept {

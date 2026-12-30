@@ -894,4 +894,15 @@ inline bool Accept(SceneRig& rig) noexcept {
     return true;
 }
 
+// 마지막 BuildFrame의 첫 packet 변경이다.
+inline const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
+    return frame.packets[0].changes;
+}
+
+// 인스턴스를 넣고 빼거나 메시를 바꾸는 변경이 없는지다.
+inline bool KeepsInstances(const RenderSceneFrame& frame) noexcept {
+    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty() &&
+           Changes(frame).meshUpdates.IsEmpty();
+}
+
 } // namespace rocks::test::render_scene_test_support
