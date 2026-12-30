@@ -205,6 +205,22 @@ if (args.Length == 1 && args[0] == "--unity-profile-command")
     }
 }
 
+// 공개 헤더 검사 시험만 돌린다(작은 fixture 하나라 몇 초다).
+if (args.Length == 1 && args[0] == "--public-header-checks")
+{
+    var temporary = Path.Combine(Path.GetTempPath(), "Rocks header checks " + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(temporary);
+    try
+    {
+        await PublicHeaderCheckTests.RunAsync(await NativeToolchains.DiscoverAsync(), temporary);
+        return 0;
+    }
+    finally
+    {
+        Directory.Delete(temporary, recursive: true);
+    }
+}
+
 // 전체 실행: --root <저장소> [--compiler <clang-cl>] [--jobs <개수>]. --jobs는 이 시험이 부르는 엔진·SDK·게임 빌드의 동시 작업 수다(없으면
 // 빌드 도구의 기본값). 엔진 전체 빌드가 여러 번 들어 있어 다른 작업과 함께 도는 컴퓨터에서 줄여 쓴다.
 var options = new Dictionary<string, string>(StringComparer.Ordinal);
