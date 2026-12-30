@@ -148,6 +148,7 @@
 | 이름으로 객체를 찾는 코드가 첫 객체만 맞고 둘째부터 찾지 못한다 | 7.58 |
 | 시험 에셋을 더하고 쿠킹했는데 장면이 그 에셋을 찾지 못한다 | 7.59 |
 | 머티리얼 하나 때문에 쿠킹이 `InvalidArgument`로 끝난다 | 7.60 |
+| WARP에서 프레임 생성을 켜면 프로그램이 죽는다 | 7.61 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1065,6 +1066,13 @@
 
 - **원인:** `.rmaterial`의 `usage.vertexInputs`에 없는 이름이 있다. 이 문제를 본 때는 `InstancedStaticMesh`였다. 인스턴스 묶음은 `StaticMesh` 정점 입력으로 그리므로 따로 적지 않는다.
 - **고침:** 없는 이름을 지우고 다시 임포트한 뒤 쿠킹한다. 쓸 수 있는 이름은 `MaterialSchema/VertexInputUsage.h`에 있다.
+
+### 7.61 WARP에서 프레임 생성을 켜면 프로그램이 죽는다
+
+- **증상:** `--graphics=d3d12-warp`로 띄운 창에서 `render.frame_generation=1`이면 첫 생성 프레임에서 접근 위반(`0xC0000005`)으로 끝난다. 앞에 Error도 없고 검증 계층도 조용하다.
+- **원인:** WARP의 셰이더 컴파일러 결함이다. 보간의 pyramid pass 둘(`FrameInterpolationMotionPyramid`, `FrameInterpolationFillPyramid`)을 CPU 코드로 바꾸다가 `D3D10Warp!ComputeShaderTransformer::CompactThreadLoopVariables`에서 죽는다. `D3D10Warp.dll` 10.0.26100.10248에서 보았다. 하드웨어 장치는 이 컴파일러를 쓰지 않는다.
+- **확인한 방법:** 디버거로 pass의 묶음 수를 0으로 바꿔 하나씩 껐다. 두 pyramid를 함께 끄면 끝까지 돌고, 하나만 켜도 죽는다. 덤프의 함수 이름은 Microsoft 공개 심볼(`srv*<폴더>*https://msdl.microsoft.com/download/symbols`)로 보았다.
+- **피하는 법:** 쿠킹한 셰이더로 창에서 프레임 생성을 보는 일은 실제 그래픽 카드로 한다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
