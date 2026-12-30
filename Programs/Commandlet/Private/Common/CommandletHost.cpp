@@ -340,13 +340,10 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
 
     // 여러 worktree가 함께 쓰는 셰이더 폴더다(Docs/Design/AssetSystem 9.2.2절). 캐시를 여는
     // 명령보다 먼저 정한다.
-    String sharedShaders(allocator);
-    if (auto applied = ApplySharedShaderNuggetVariable(sharedShaders); !applied) {
+    String sharedShaderProblem(allocator);
+    if (!ApplySharedShaderNuggetVariable(sharedShaderProblem)) {
         StringBuilder<512> line(allocator);
-        (void)line.TryAppendFormat(
-            "InvalidSetting: {}: '{}' must be an absolute folder path ({})\n",
-            StringView(SharedShaderNuggetVariable), sharedShaders.View(),
-            ErrorCodeName(applied.Error()));
+        (void)line.TryAppendFormat("InvalidSetting: {}\n", sharedShaderProblem.View());
         if (output.write) {
             (void)output.write(output.context, CommandletStream::Error, line.View());
         }

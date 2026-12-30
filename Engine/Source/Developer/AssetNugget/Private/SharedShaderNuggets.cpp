@@ -35,27 +35,14 @@ StringView SharedShaderNuggetPath() noexcept {
     return StringView(sharedShaderNuggetPath, sharedShaderNuggetPathBytes);
 }
 
-Result<void> ApplySharedShaderNuggetVariable(String& value) noexcept {
-    value.Clear();
+Result<void> ApplySharedShaderNuggetVariable(String& problem) noexcept {
     char text[SharedShaderNuggetPathMaxBytes + 1];
     usize bytes = 0;
-    if (const platform::FileStatus read = platform::ReadEnvironmentVariable(
-            SharedShaderNuggetVariable, text, sizeof(text), bytes);
-        !read) {
-        return read.code == platform::FileCode::NotFound
-                   ? Result<void>::Success()
-                   : Result<void>::Failure(FileErrorCode(read));
-    }
-
-    if (bytes == 0) {
-        return Result<void>::Success();
-    }
-
-    if (auto assigned = value.TryAssign(StringView(text, bytes)); !assigned) {
-        return assigned;
-    }
-
-    return SetSharedShaderNuggetPath(value.View());
+    const platform::FileStatus read =
+        platform::ReadEnvironmentVariable(SharedShaderNuggetVariable, text, sizeof(text), bytes);
+    return nugget_detail::ApplySharedShaderNuggetText(read ? ErrorCode::None : FileErrorCode(read),
+                                                      read ? StringView(text, bytes) : StringView(),
+                                                      problem);
 }
 
 } // namespace rocks
