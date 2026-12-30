@@ -33,9 +33,9 @@ namespace Rocks.Build.Descriptors;
 /// <summary>
 /// 모듈 종류다(Docs/Design/BuildTargets 3.3절 BD4). 들어가는 타깃은 <see cref="ModuleTypeRules.Allows"/>다: Runtime은 모든 타깃, Developer는
 /// Release 출시 타깃(Game·Client·Server)을 뺀 곳, Editor는 Editor 타깃과 CompileWithEditor Program, ServerOnly는 Client를 뺀 곳, ClientOnly는
-/// Server를 뺀 곳이다.
+/// Server를 뺀 곳, UncookedOnly는 에디터 데이터가 있는 곳(<see cref="TargetKind.HasEditorData"/> — 쿠킹 전 에셋에만 있는 형식·노드의 모듈)이다.
 /// </summary>
-public enum ModuleType { Runtime, Developer, Editor, ServerOnly, ClientOnly }
+public enum ModuleType { Runtime, Developer, Editor, ServerOnly, ClientOnly, UncookedOnly }
 
 /// <summary>
 /// 모듈을 올리는 시점이다(UE ELoadingPhase의 일부, Docs/Design/ModuleLoader 3.3절). 기본은 Default다. 값 순서가 단계 순서이고 Core

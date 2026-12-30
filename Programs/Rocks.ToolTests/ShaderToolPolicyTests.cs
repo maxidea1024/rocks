@@ -221,6 +221,13 @@ internal static class ShaderToolPolicyTests
         Verify.That(plugin.Count == 1 && plugin[0].Rule == "release-developer-module" && plugin[0].Module == "Importer",
             "plugin Developer module reached by a Release target escaped: " + string.Join('\n', plugin));
 
+        // UncookedOnly 모듈(플러그인의 머티리얼 노드 등)도 출시 실행 파일에 들어가지 않는다(3.3절 개정 56).
+        NativeModuleInput[] uncooked = [.. modules, importer with { Type = Rocks.Build.Descriptors.ModuleType.UncookedOnly }];
+        IReadOnlyList<ReleaseViolation> nodes = ReleaseExclusion.Analyze(uncooked, ReleaseExclusion.DeveloperModules(uncooked),
+            [("Game", ["Game", "Importer"])], NativePlatform.Windows);
+        Verify.That(nodes.Count == 1 && nodes[0].Rule == "release-developer-module" && nodes[0].Module == "Importer",
+            "plugin UncookedOnly module reached by a Release target escaped: " + string.Join('\n', nodes));
+
         // 종류 칸과 Group 폴더가 다르면(Configure 재정의가 종류를 잃음) module-type-group이다. 플러그인 경로는 기술자가 정하므로 보지 않는다.
         var directories = new Dictionary<string, string>(StringComparer.Ordinal) { ["Cooker"] = "Engine/Source/Developer/Cooker" };
         IReadOnlyList<CheckFailure> mismatches = ReleaseExclusion.GroupMismatches(typed, directories);

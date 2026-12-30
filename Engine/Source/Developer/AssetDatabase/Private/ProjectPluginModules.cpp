@@ -14,12 +14,13 @@ using asset_database_detail::CopyPluginError;
 
 constexpr PluginResolveContext ModulePluginContext = MakeToolPluginContext();
 
-// 에셋 타입을 정의할 수 있는, 엔진이 스스로 올리는 모듈인지다.
+// 에셋 타입이나 그래프 노드를 정의할 수 있는, 엔진이 스스로 올리는 모듈인지다.
 bool StartsWithProject(const ModuleDescriptor& module) noexcept {
-    const bool runtime = module.type == DescriptorModuleType::Runtime ||
-                         module.type == DescriptorModuleType::ClientOnly ||
-                         module.type == DescriptorModuleType::ServerOnly;
-    return runtime && module.loadingPhase != DescriptorLoadingPhase::None &&
+    const bool definesContent = module.type == DescriptorModuleType::Runtime ||
+                                module.type == DescriptorModuleType::ClientOnly ||
+                                module.type == DescriptorModuleType::ServerOnly ||
+                                module.type == DescriptorModuleType::UncookedOnly;
+    return definesContent && module.loadingPhase != DescriptorLoadingPhase::None &&
            EnabledPluginSet::IncludesModule(module, ModulePluginContext);
 }
 

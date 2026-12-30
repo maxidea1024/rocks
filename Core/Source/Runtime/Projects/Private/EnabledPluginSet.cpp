@@ -457,6 +457,9 @@ bool EnabledPluginSet::IncludesModule(const ModuleDescriptor& module,
     case DescriptorModuleType::ClientOnly:
         typeAllowed = target != DescriptorTargetType::Server;
         break;
+    case DescriptorModuleType::UncookedOnly:
+        typeAllowed = target == DescriptorTargetType::Editor;
+        break;
     }
 
     // 에디터 데이터는 Editor 타깃에만 있다(CompileWithEditor Program은 이 문맥이 나타내지 않는다).

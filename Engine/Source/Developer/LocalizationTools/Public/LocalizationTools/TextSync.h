@@ -87,7 +87,7 @@ struct TextSyncText {
 enum class TextDomainUse : uint8 {
     // 출시 게임에 들어갈 수 있는 모듈이다(Runtime·ServerOnly·ClientOnly).
     Game,
-    // Release 게임에 들어가지 않는 모듈이다(Developer·Editor·Programs). 원문 언어 파일 머리에
+    // Release 게임에 들어가지 않는 모듈이다(Developer·Editor·UncookedOnly·Programs). 원문 언어 파일 머리에
     // `use: "tools"`(TextCatalogUseTools)를 적고 게임 쿠킹은 그 문구를 뺀다.
     Tools
 };

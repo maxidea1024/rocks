@@ -17,15 +17,17 @@ namespace Rocks.Build;
 /// </summary>
 public static class ModuleTypeRules
 {
-    // MayDependOn이 훑는 타깃 종류다. Program은 CompileWithEditor를 켠 것과 끈 것 둘이다(WithEditorData는 포함 표에 영향이 없다).
+    // MayDependOn이 훑는 타깃 종류다. Program은 기본과, CompileWithEditor나 WithEditorData를 켠 것까지 셋이다.
     private static readonly TargetKind[] AllKinds =
     [
-        .. Enum.GetValues<TargetType>().Select(type => new TargetKind(type)), new TargetKind(TargetType.Program, CompileWithEditor: true)
+        .. Enum.GetValues<TargetType>().Select(type => new TargetKind(type)), new TargetKind(TargetType.Program, CompileWithEditor: true),
+        new TargetKind(TargetType.Program, WithEditorData: true)
     ];
 
     /// <summary>
     /// type의 모듈이 이 타깃·구성에 들어가는가(3.1절 표)다. Developer는 Game·Client·Server의 Release에서 빠지고, Editor는 Editor 타깃과
-    /// <c>CompileWithEditor</c> Program에만, ServerOnly는 Client에서, ClientOnly는 Server에서 빠진다.
+    /// <c>CompileWithEditor</c> Program에만, ServerOnly는 Client에서, ClientOnly는 Server에서 빠진다. UncookedOnly는 에디터
+    /// 데이터가 있는 타깃에만 든다(구성과 무관).
     /// </summary>
     public static bool Allows(TargetKind target, NativeConfiguration configuration, ModuleType type) =>
         ExclusionReason(target, configuration, type) is null;
@@ -46,6 +48,8 @@ public static class ModuleTypeRules
         ModuleType.ServerOnly when target.Type == TargetType.Client => "ServerOnly modules are not built in Client targets",
         ModuleType.ClientOnly when target.Type == TargetType.Server => "ClientOnly modules are not built in Server targets",
         ModuleType.ServerOnly or ModuleType.ClientOnly => null,
+        ModuleType.UncookedOnly when target.HasEditorData => null,
+        ModuleType.UncookedOnly => "UncookedOnly modules are built only in targets with editor data",
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Unknown module type.")
     };
 

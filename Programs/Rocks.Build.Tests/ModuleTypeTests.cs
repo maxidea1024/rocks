@@ -3,23 +3,23 @@ using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 /// <summary>
-/// 모듈 type(Docs/Design/BuildTargets 3.1·3.3절 BS2b)이다: 포함 표(다섯 종류 × Program 속성 × 구성), 표에서 계산한 의존 규칙이 3.3절 의존
+/// 모듈 type(Docs/Design/BuildTargets 3.1·3.3절 BS2b)이다: 포함 표(여섯 종류 × Program 속성 × 구성), 표에서 계산한 의존 규칙이 3.3절 의존
 /// 표와 같음, 빌드 입력의 도달 검사(엔진·SDK 모듈).
 /// </summary>
 internal static class ModuleTypeTests
 {
     public static void Run(NativeBuildRequest request, Action<string> pass)
     {
-        // 포함 표: 행은 타깃 종류(Program은 속성 둘), 열은 Runtime·Developer·Editor·ServerOnly·ClientOnly, 값은 Debug/Release 포함 여부다.
+        // 포함 표: 행은 타깃 종류(Program은 속성 둘), 열은 Runtime·Developer·Editor·ServerOnly·ClientOnly·UncookedOnly, 값은 Debug/Release 포함 여부다.
         (TargetKind Kind, string Expected)[] table =
         [
-            (new(TargetType.Game), "11 10 00 11 11"),
-            (new(TargetType.Client), "11 10 00 00 11"),
-            (new(TargetType.Server), "11 10 00 11 00"),
-            (new(TargetType.Editor), "11 11 11 11 11"),
-            (new(TargetType.Program), "11 11 00 11 11"),
-            (new(TargetType.Program, CompileWithEditor: true), "11 11 11 11 11"),
-            (new(TargetType.Program, WithEditorData: true), "11 11 00 11 11")
+            (new(TargetType.Game), "11 10 00 11 11 00"),
+            (new(TargetType.Client), "11 10 00 00 11 00"),
+            (new(TargetType.Server), "11 10 00 11 00 00"),
+            (new(TargetType.Editor), "11 11 11 11 11 11"),
+            (new(TargetType.Program), "11 11 00 11 11 00"),
+            (new(TargetType.Program, CompileWithEditor: true), "11 11 11 11 11 11"),
+            (new(TargetType.Program, WithEditorData: true), "11 11 00 11 11 11")
         ];
         foreach ((TargetKind kind, string expected) in table)
         {
@@ -43,7 +43,9 @@ internal static class ModuleTypeTests
             ModuleTypeRules.ExclusionReason(new(TargetType.Program), NativeConfiguration.Debug, ModuleType.Editor) ==
             "Editor modules are not built in Program targets without CompileWithEditor" &&
             ModuleTypeRules.ExclusionReason(new(TargetType.Game), NativeConfiguration.Debug, ModuleType.Editor) ==
-            "Editor modules are not built in Game targets", "exclusion reasons");
+            "Editor modules are not built in Game targets" &&
+            ModuleTypeRules.ExclusionReason(new(TargetType.Program), NativeConfiguration.Debug, ModuleType.UncookedOnly) ==
+            "UncookedOnly modules are built only in targets with editor data", "exclusion reasons");
         pass("module types: inclusion table for the five target types, Program properties and configurations");
 
         // 의존 표(3.3절, BD25)를 포함 표에서 계산한 결과와 대조한다.
@@ -53,7 +55,9 @@ internal static class ModuleTypeTests
             [ModuleType.Developer] = [ModuleType.Runtime, ModuleType.Developer],
             [ModuleType.Editor] = Enum.GetValues<ModuleType>(),
             [ModuleType.ServerOnly] = [ModuleType.Runtime, ModuleType.ServerOnly],
-            [ModuleType.ClientOnly] = [ModuleType.Runtime, ModuleType.ClientOnly]
+            [ModuleType.ClientOnly] = [ModuleType.Runtime, ModuleType.ClientOnly],
+            [ModuleType.UncookedOnly] =
+                [ModuleType.Runtime, ModuleType.Developer, ModuleType.ServerOnly, ModuleType.ClientOnly, ModuleType.UncookedOnly]
         };
         foreach ((ModuleType from, ModuleType[] expected) in dependable)
         {
@@ -96,6 +100,8 @@ internal static class ModuleTypeTests
         Reach(new(TargetType.Program), NativeConfiguration.Debug, ModuleType.Editor, "without CompileWithEditor");
         Reach(new(TargetType.Program, CompileWithEditor: true), NativeConfiguration.Release, ModuleType.Editor, null);
         Reach(new(TargetType.Program), NativeConfiguration.Release, ModuleType.Developer, null);
+        Reach(new(TargetType.Game), NativeConfiguration.Debug, ModuleType.UncookedOnly, "UncookedOnly modules are built only in targets with editor data");
+        Reach(new(TargetType.Program, WithEditorData: true), NativeConfiguration.Release, ModuleType.UncookedOnly, null);
         pass("module types: the build input rejects reached modules of a type the target and configuration do not include");
     }
 

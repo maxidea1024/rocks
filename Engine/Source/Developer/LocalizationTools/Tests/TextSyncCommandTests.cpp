@@ -163,6 +163,13 @@ TEST(TextSyncCommand_MarksToolModules) {
                   "{\"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", "
                   "\"friendlyName\": \"Zed\", \"modules\": ["
                   "{\"name\": \"ZedMod\", \"type\": \"Developer\"}]}\n");
+    scratch.Write("Engine/Plugins/Group/Yam/Yam.rocksplugin",
+                  "{\"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", "
+                  "\"friendlyName\": \"Yam\", \"modules\": ["
+                  "{\"name\": \"YamNodes\", \"type\": \"UncookedOnly\"}]}\n");
+    scratch.Write("Engine/Plugins/Group/Yam/Source/YamNodes/YamNodes.Build.cs", rules);
+    scratch.Write("Engine/Plugins/Group/Yam/Source/YamNodes/YamNodes.cpp",
+                  "auto y = Loc(\"YamNodes.X\", \"X\");\n");
     scratch.Write("Proj/Proj.rocksproject",
                   "{\"fileVersion\": 1, \"engineVersion\": \"0.1\", \"modules\": ["
                   "{\"name\": \"Game\", \"type\": \"ClientOnly\"}, "
@@ -181,6 +188,7 @@ TEST(TextSyncCommand_MarksToolModules) {
     const StringView tools[] = {"Engine/Content/Localization/en/Beta.json5",
                                 "Engine/Content/Localization/en/Dev.json5",
                                 "Engine/Content/Localization/en/Tool.json5",
+                                "Engine/Plugins/Group/Yam/Content/Localization/en/YamNodes.json5",
                                 "Engine/Plugins/Group/Zed/Content/Localization/en/ZedMod.json5",
                                 "Proj/Content/Localization/en/GameEditor.json5"};
     for (const StringView path : tools) {

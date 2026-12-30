@@ -12,12 +12,13 @@ namespace rocks {
 class ModuleLoader;
 class ProjectLayout;
 
-// 프로젝트가 켠 플러그인의 실행 모듈 이름을 모은다(Docs/Design/UiToolkit/53-Ut6Completion/
+// 프로젝트가 켠 플러그인의 모듈 이름을 모은다(Docs/Design/UiToolkit/53-Ut6Completion/
 // 53.07-Uh3Design.ko.md 53.7.5절 6항 b, Docs/Design/BuildTargets 3.10절 2항): 플러그인이 정의한
 // 에셋 타입이 있어야 그 패키지를 열고 쿠킹한다. 프로젝트를 여는 도구(에셋 명령, 에디터 원천 세션)가
 // AssetTypeSession::SetExtraModules에 넘긴다. 문맥은 UE 쿠커(에디터 프로세스)처럼 Editor
-// 타깃·호스트 플랫폼·이 빌드의 구성이고, 형식은 Runtime·ClientOnly·ServerOnly다(Developer·Editor
-// 모듈과 loadingPhase None은 빼고, 임포터 플러그인은 호스트가 따로 등록한다).
+// 타깃·호스트 플랫폼·이 빌드의 구성이고, 형식은 Runtime·ClientOnly·ServerOnly와, 쿠킹 전 에셋에만
+// 있는 형식·노드의 UncookedOnly다(Developer·Editor 모듈과 loadingPhase None은 빼고, 임포터
+// 플러그인은 호스트가 따로 등록한다).
 //
 // 사용 예:
 //   ProjectPluginModules plugins(allocator);
