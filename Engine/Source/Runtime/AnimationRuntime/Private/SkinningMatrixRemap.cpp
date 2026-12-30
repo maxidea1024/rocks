@@ -1,7 +1,9 @@
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/SkinningMatrices.h>
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
 
 // LOD가 바뀐 프레임의 이전 skinning 행렬이다(Docs/Design/EngineRuntime 30.9.7절 ML5c).
 namespace rocks {
@@ -9,6 +11,10 @@ namespace rocks {
 namespace {
 
 constexpr usize NotMapped = ~usize(0);
+
+// 행렬식이 세 행 길이의 곱에 견주어 이보다 작으면 납작한 행렬로 본다. float로 구한 행렬이라 한 축의
+// 크기가 0이어도 행렬식은 0이 아닌 반올림 오차가 된다.
+constexpr double FlatMatrixRatio = 1.0e-5;
 
 // 오름차순인 본 목록에서 bone의 자리다. 없으면 NotMapped다.
 usize FindMappedBone(Span<const uint16> boneMap, uint32 bone) noexcept {
@@ -46,6 +52,14 @@ SkinningMatrix SkinningMatrixOf(const Mat4& source) noexcept {
     }
 
     return matrix;
+}
+
+// 뒤집어도 믿을 수 있는지다. 길이로 나누어 보므로 고르게 작은 본은 뒤집을 수 있다.
+bool HasVolume(const Mat4& matrix) noexcept {
+    const Vec3d x(matrix.Row(0).Xyz());
+    const Vec3d y(matrix.Row(1).Xyz());
+    const Vec3d z(matrix.Row(2).Xyz());
+    return math::Abs(Dot(x, Cross(y, z))) > FlatMatrixRatio * x.Length() * y.Length() * z.Length();
 }
 
 } // namespace
@@ -87,10 +101,11 @@ void RemapPreviousSkinningMatrices(const PoseSkeleton& skeleton, Span<const Tran
             SkinningMatrix now[1];
             ComputeSkinningMatrices(skeleton, component, inverseBindMatrices, ancestor, visibility,
                                     now);
-            // 숨긴 본이나 크기가 0인 본은 뒤집을 수 없다.
-            const Result<Mat4> inverse = MatrixOf(now[0]).TryInverse();
+            // 숨긴 본이나 한 축이라도 크기가 0인 본은 뒤집을 수 없다.
+            const Mat4 drawn = MatrixOf(now[0]);
+            const Result<Mat4> inverse = drawn.TryInverse();
             movedAncestor = mapped;
-            isMotionValid = inverse.IsOk();
+            isMotionValid = inverse.IsOk() && HasVolume(drawn);
             motion = isMotionValid ? inverse.Value() * MatrixOf(former.matrices[mapped])
                                    : Mat4::Identity();
         }

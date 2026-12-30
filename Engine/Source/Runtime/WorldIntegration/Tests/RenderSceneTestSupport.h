@@ -247,7 +247,7 @@ struct FakeResources final : public RenderSceneResources {
             skinned = meshDesc;
             skinned.boneCount = skinnedBoneCount;
             skinned.influencesPerVertex = render::RenderMeshInfluencesLow;
-            skinned.morphTargetCount = mesh.lod + 1;
+            skinned.morphTargetCount = mesh.lod == morphlessLod ? 0 : mesh.lod + 1;
             skinned.polyte = mesh.lod == 0 ? skinnedPolyte : nullptr;
             out.desc = &skinned;
         }
@@ -618,6 +618,8 @@ struct FakeResources final : public RenderSceneResources {
     AssetId waitingAsset{};
     // 이 LOD만 section이 둘이다(머티리얼 slot 0·1).
     uint32 twoSectionLod = NumericLimits<uint32>::Max();
+    // 스킨 메시의 이 LOD에는 morph target이 없다.
+    uint32 morphlessLod = NumericLimits<uint32>::Max();
     // null이 아니면 이 머티리얼의 요청은 NotFound다.
     AssetId missingMaterial{};
     uint32 lightmapTexCoordIndex = 0;

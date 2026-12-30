@@ -110,8 +110,8 @@ usize RenderSceneSubsystem::MarkMeshSwaps() noexcept {
                                 SkinnedLodPreload& preload) noexcept {
         // 이 packet이 빼는 행에는 맡기지 않는다. 다음 Prepare가 새 행으로 맡긴다.
         const Primitive* drawn = DrawnPrimitiveOf(component);
-        const bool keepsRow =
-            drawn != nullptr && drawn->addSent && drawn->instance == preload.prepareRow;
+        const bool keepsRow = drawn != nullptr && drawn->addSent && !drawn->removeInFlight &&
+                              drawn->instance == preload.prepareRow;
         preload.meshPrepare.Mark(preload.awaitsPrepare && keepsRow && IsPreloadSendable(preload));
     });
 

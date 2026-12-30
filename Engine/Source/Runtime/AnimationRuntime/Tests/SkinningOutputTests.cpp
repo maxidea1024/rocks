@@ -510,6 +510,24 @@ TEST(SkinningOutput_RemapPrevious) {
                                   handOnly, {}, Span<const SkinningMatrix>(now, 1),
                                   {coarse, coarseBefore}, Span<SkinningMatrix>(previous, 1));
     CHECK(isSame(previous[0], now[0]));
+
+    // 한 축만 0이고 기준 자세가 돌아가 있으면 반올림 때문에 행렬식이 0이 아니다. 그래도 뒤집지
+    // 않는다. 고르게 작은 본은 뒤집는다.
+    const Transform3f tilted(
+        Quat::FromUnitAxisAngle(Vec3(1.0f, 2.0f, 3.0f) / math::Sqrt(14.0f), 0.7f), Vec3::Zero(),
+        Vec3::One());
+    memcpy(assets.inverseBind.Data() + Arm * SkinnedInverseBindMatrixBytes, tilted.ToMatrix().m,
+           SkinnedInverseBindMatrixBytes);
+    assets.component[Arm].scale = Vec3(1.0f, 1.0f, 0.0f);
+    RemapPreviousSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                  handOnly, {}, Span<const SkinningMatrix>(now, 1),
+                                  {coarse, coarseBefore}, Span<SkinningMatrix>(previous, 1));
+    CHECK(isSame(previous[0], now[0]));
+    assets.component[Arm].scale = Vec3::Splat(0.001f);
+    RemapPreviousSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                  handOnly, {}, Span<const SkinningMatrix>(now, 1),
+                                  {coarse, coarseBefore}, Span<SkinningMatrix>(previous, 1));
+    CHECK(!isSame(previous[0], now[0]));
 }
 
 // morph: driven 표, morph 아닌 target, 커브 없는 target, 문턱, clamp, 음수.

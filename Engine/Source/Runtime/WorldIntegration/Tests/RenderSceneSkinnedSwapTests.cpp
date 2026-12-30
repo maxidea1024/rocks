@@ -125,6 +125,24 @@ struct SkinnedSwapRig : SkinnedLodRig {
         });
     }
 
+    // 다음 Tick이 skinning을 다시 구한다.
+    bool Refresh() noexcept {
+        return Skinned(component, [](SkeletalMeshComponent& mesh) noexcept {
+            (mesh.*(&DiscardAccess::MarkSkinningDirty))();
+            return true;
+        });
+    }
+
+    // 자세의 이전 행렬이 그 컴포넌트가 가진 것인지다.
+    bool HasFormerBones(ObjectHandle mesh, const render::RenderSkinPose& pose) noexcept {
+        return Skinned(mesh, [&pose](SkeletalMeshComponent& value) noexcept {
+            const Span<const SkinningMatrix> previous = value.SkinningHistory().Previous();
+            return previous.Size() == 2 && pose.previousBones.Size() == 2 &&
+                   memcmp(previous.Data(), pose.previousBones.Data(),
+                          previous.Size() * sizeof(SkinningMatrix)) == 0;
+        });
+    }
+
     bool AssignSecond(AssetId material) noexcept {
         SoftObjectRef<MaterialBase> next(allocator);
         return next.TryAssign(material, {}).IsOk() &&
@@ -173,6 +191,41 @@ TEST(WorldIntegration_SkinnedSwapWaitsForEveryMember) {
     }
 }
 
+// leader의 LOD를 따르지 않는 follower는 자기 준비만 기다린다. leader도 그 follower를 기다리지
+// 않는다.
+TEST(WorldIntegration_SkinnedSwapIgnoringFollowerGoesAlone) {
+    SkinnedSwapRig rig;
+    REQUIRE(rig.Show() && rig.ShowFollower());
+    REQUIRE(rig.Skinned(rig.follower, [](SkeletalMeshComponent& mesh) noexcept {
+        mesh.SetIgnoreLeaderPoseComponentLod(true);
+        return true;
+    }));
+    REQUIRE(rig.Run(3));
+    REQUIRE(rig.Requests(SkinnedDistances[SwapFarLod], 2));
+    const usize leader = rig.requests[0].id == rig.instance ? 0u : 1u;
+    REQUIRE(rig.requests[leader].id == rig.instance);
+    const render::RenderInstanceId own = rig.requests[1 - leader].id;
+    REQUIRE(own != rig.instance);
+    rig.requests[1 - leader].source->Finish();
+    CHECK(rig.Waits(1));
+    REQUIRE(rig.Step());
+    REQUIRE(Swaps(rig.frame));
+    CHECK(Changes(rig.frame).meshUpdates[0].id == own);
+    CHECK(rig.Lod(rig.component) == 0 && rig.Lod(rig.follower) == SwapFarLod);
+    CHECK(rig.Waits(2));
+    CHECK(rig.Users(HeroAsset) == 2 && rig.Users(VillainAsset) == 1);
+    CHECK(rig.requests[leader].source->IsWaiting());
+
+    rig.requests[leader].source->Finish();
+    CHECK(rig.Waits(1));
+    REQUIRE(rig.Step());
+    REQUIRE(Swaps(rig.frame));
+    CHECK(Changes(rig.frame).meshUpdates[0].id == rig.instance);
+    CHECK(rig.Lod(rig.component) == SwapFarLod && rig.Lod(rig.follower) == SwapFarLod);
+    CHECK(rig.Waits(2));
+    CHECK(rig.Users(HeroAsset) == 1 && rig.Users(VillainAsset) == 1);
+}
+
 // 멈춘 World는 LOD를 바꾸지 못한다. 준비한 것을 렌더러가 놓지 않게 다시 요청하고, 그 답은
 // 기다리지 않는다.
 TEST(WorldIntegration_SkinnedSwapHoldsPrepareWhilePaused) {
@@ -194,7 +247,7 @@ TEST(WorldIntegration_SkinnedSwapHoldsPrepareWhilePaused) {
     rig.ticks = true;
     REQUIRE(rig.Step());
     CHECK(Swaps(rig.frame) && rig.Lod(rig.component) == SwapFarLod);
-    CHECK(rig.Waits(1));
+    CHECK(rig.Waits(2));
     // 마지막 요청은 답이 없었다. 쓴 뒤에는 거둔다.
     CHECK(!rig.requests[2].source->IsWaiting());
     CHECK(rig.Users(HeroAsset) == 1);
@@ -390,12 +443,7 @@ TEST(WorldIntegration_SkinnedSwapSendsFormerPose) {
             CHECK(pose.previousMorphWeights[m0] == 0.25f);
             CHECK(pose.previousMorphWeights[1] == 0.0f &&
                   pose.previousMorphWeights[2 - m0] == 0.0f);
-            CHECK(rig.Skinned(rig.component, [&pose](SkeletalMeshComponent& mesh) noexcept {
-                const Span<const SkinningMatrix> previous = mesh.SkinningHistory().Previous();
-                return previous.Size() == 2 &&
-                       memcmp(previous.Data(), pose.previousBones.Data(),
-                              previous.Size() * sizeof(SkinningMatrix)) == 0;
-            }));
+            CHECK(rig.HasFormerBones(rig.component, pose));
         } else {
             CHECK(pose.previousBones.IsEmpty() && pose.previousMorphWeights.IsEmpty());
         }
@@ -407,6 +455,62 @@ TEST(WorldIntegration_SkinnedSwapSendsFormerPose) {
         CHECK(Changes(rig.frame).skinPoses[0].id == rig.instance &&
               Changes(rig.frame).skinPoses[0].previousBones.IsEmpty() &&
               Changes(rig.frame).skinPoses[0].previousMorphWeights.IsEmpty());
+    }
+}
+
+// follower도 자기가 지난 프레임에 그린 행렬과 가중치를 싣는다.
+TEST(WorldIntegration_SkinnedSwapSendsFollowerFormerPose) {
+    constexpr uint32 MovingBone = 1;
+    SkinnedSwapRig rig;
+    REQUIRE(rig.Show() && rig.ShowFollower());
+    REQUIRE(rig.Requests(SkinnedDistances[SwapFarLod], 2));
+    rig.FinishAll();
+    // 본을 숨겼다가 풀어 지난 행렬과 지금 행렬을 다르게 한다.
+    REQUIRE(rig.SetWeight(0.25f) &&
+            rig.Skinned(rig.component, [](SkeletalMeshComponent& mesh) noexcept {
+                return mesh.HideBone(MovingBone).IsOk();
+            }));
+    REQUIRE(rig.Waits(1) && Changes(rig.frame).skinPoses.Size() == 2);
+    REQUIRE(rig.SetWeight(0.5f) &&
+            rig.Skinned(rig.component, [](SkeletalMeshComponent& mesh) noexcept {
+                return mesh.UnHideBone(MovingBone).IsOk();
+            }));
+    REQUIRE(rig.Step());
+    REQUIRE(Changes(rig.frame).meshUpdates.Size() == 2 && Changes(rig.frame).skinPoses.Size() == 2);
+    CHECK(Changes(rig.frame).skinPoses[0].id != Changes(rig.frame).skinPoses[1].id);
+    for (const render::RenderSkinPose& pose : Changes(rig.frame).skinPoses) {
+        const ObjectHandle mesh = pose.id == rig.instance ? rig.component : rig.follower;
+        REQUIRE(pose.bones.Size() == 2 && rig.HasFormerBones(mesh, pose));
+        CHECK(memcmp(&pose.bones[MovingBone], &pose.previousBones[MovingBone],
+                     sizeof(render::RenderSkinBone)) != 0);
+        REQUIRE(pose.morphWeights.Size() == 3 && pose.previousMorphWeights.Size() == 3);
+        CHECK(pose.morphWeights[0] == 0.5f && pose.previousMorphWeights[0] == 0.25f);
+    }
+}
+
+// morph target이 없는 LOD와 있는 LOD 사이에서도 뼈의 움직임은 잇는다.
+TEST(WorldIntegration_SkinnedSwapCrossesMorphlessLod) {
+    SkinnedSwapRig rig;
+    REQUIRE(rig.ready);
+    rig.resources.morphlessLod = 0;
+    // 방금 만든 사본이라 아직 아무도 읽지 않는다.
+    SkinnedMeshLodInfo& morphless = const_cast<SkinnedMeshShared&>(*rig.lods).lods[0];
+    morphless.morphTargets.Clear();
+    morphless.morphDriven.Clear();
+    REQUIRE(rig.Show() && rig.SetWeight(0.5f));
+    for (const int32 lod : {SwapFarLod, 0}) {
+        REQUIRE(rig.Requests(SkinnedDistances[lod]));
+        rig.FinishAll();
+        REQUIRE(rig.Refresh() && rig.Waits(1) && Changes(rig.frame).skinPoses.Size() == 1);
+        REQUIRE(rig.Step() && Swaps(rig.frame) && Changes(rig.frame).skinPoses.Size() == 1);
+        CHECK(rig.Lod(rig.component) == lod);
+        const render::RenderSkinPose& pose = Changes(rig.frame).skinPoses[0];
+        CHECK(rig.HasFormerBones(rig.component, pose));
+        const usize targets = lod == 0 ? 0 : 3;
+        REQUIRE(pose.morphWeights.Size() == targets && pose.previousMorphWeights.Size() == targets);
+        CHECK(targets == 0 ||
+              (pose.morphWeights[0] == 0.5f && pose.previousMorphWeights[0] == 0.5f));
+        REQUIRE(rig.Waits(3));
     }
 }
 
