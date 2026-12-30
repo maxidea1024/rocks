@@ -11,9 +11,10 @@
 // NuggetCacheSettings::sharedShaderPath로 넘긴다. 캐시를 여는 쪽은 아무것도 하지 않아도 된다.
 //
 // 사용 예(실행 파일의 시작 — 다른 스레드가 캐시를 열기 전):
-//   String value(allocator);
-//   if (auto applied = ApplySharedShaderNuggetVariable(value); !applied) {
-//       // value에 거부한 값이 있다.
+//   String problem(allocator);
+//   if (auto applied = ApplySharedShaderNuggetVariable(problem); !applied) {
+//       // problem을 보인다: "ROCKS_SHADER_NUGGET_PATH: 'Shaders' must be an absolute folder path
+//       // (InvalidArgument)"
 //   }
 namespace rocks {
 
@@ -32,8 +33,8 @@ ROCKS_ASSETNUGGET_API Result<void> SetSharedShaderNuggetPath(StringView path) no
 ROCKS_ASSETNUGGET_API StringView SharedShaderNuggetPath() noexcept;
 
 // 환경 변수 SharedShaderNuggetVariable을 읽어 경로로 정한다. 변수가 없거나 비면 아무것도 바꾸지
-// 않고 성공이다. value에는 변수의 값을 둔다(진단 — 변수가 없거나 읽지 못했으면 빈 값). 오류:
+// 않고 성공이다. 실패하면 problem에 변수 이름, 값, 까닭을 적은 한 줄을 둔다(성공하면 빈 값). 오류:
 // SetSharedShaderNuggetPath의 오류, 변수를 읽지 못한 오류, 할당 실패.
-ROCKS_ASSETNUGGET_API Result<void> ApplySharedShaderNuggetVariable(String& value) noexcept;
+ROCKS_ASSETNUGGET_API Result<void> ApplySharedShaderNuggetVariable(String& problem) noexcept;
 
 } // namespace rocks

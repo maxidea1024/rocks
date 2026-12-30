@@ -1,4 +1,5 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
+#include "../Private/NuggetPath.h"
 
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetFileSystemBackend.h>
@@ -445,6 +446,31 @@ TEST(NuggetSharedShaders_ProcessPathReachesTheSettings) {
     CHECK(read.IsOk() && read.Value().sharedShaderPath.View() == folders.shared.View());
     REQUIRE(SetSharedShaderNuggetPath(StringView()));
     CHECK(SharedShaderNuggetPath().IsEmpty());
+}
+
+// 환경 변수가 없거나 비면 아무것도 바꾸지 않는다. 받지 못한 값은 까닭을 적고 앞 경로를 둔다.
+TEST(NuggetSharedShaders_VariableNamesItsProblem) {
+    using nugget_detail::ApplySharedShaderNuggetText;
+    SharedFolders folders("shared-shader-variable");
+    REQUIRE(folders.ready);
+    String problem(folders.allocator);
+    CHECK(ApplySharedShaderNuggetText(ErrorCode::NotFound, StringView(), problem));
+    CHECK(SharedShaderNuggetPath().IsEmpty() && problem.IsEmpty());
+    REQUIRE(ApplySharedShaderNuggetText(ErrorCode::None, folders.shared.View(), problem));
+    CHECK(SharedShaderNuggetPath() == folders.shared.View() && problem.IsEmpty());
+    CHECK(ApplySharedShaderNuggetText(ErrorCode::None, StringView(), problem));
+    CHECK(SharedShaderNuggetPath() == folders.shared.View());
+
+    CHECK(ApplySharedShaderNuggetText(ErrorCode::None, "Shaders", problem).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(problem.View() == "ROCKS_SHADER_NUGGET_PATH: 'Shaders' must be an absolute folder path "
+                            "(InvalidArgument)");
+    CHECK(ApplySharedShaderNuggetText(ErrorCode::CapacityExceeded, StringView(), problem).Error() ==
+          ErrorCode::CapacityExceeded);
+    CHECK(problem.View() == "ROCKS_SHADER_NUGGET_PATH: the value could not be read, it can be at "
+                            "most 4095 bytes long (CapacityExceeded)");
+    CHECK(SharedShaderNuggetPath() == folders.shared.View());
+    REQUIRE(SetSharedShaderNuggetPath(StringView()));
 }
 
 } // namespace nugget_shared_shader_tests_file

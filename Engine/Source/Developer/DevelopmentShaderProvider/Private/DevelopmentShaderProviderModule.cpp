@@ -128,13 +128,11 @@ private:
     // 여러 worktree가 함께 쓰는 셰이더 폴더를 환경 변수에서
     // 받는다(Docs/Design/AssetSystem 9.2.2절). 잘못된 값이면 공유하지 않고 계속한다.
     void ReadSharedShaderFolder() noexcept {
-        String value(allocator_);
-        if (auto applied = ApplySharedShaderNuggetVariable(value); !applied) {
+        String problem(allocator_);
+        if (auto applied = ApplySharedShaderNuggetVariable(problem); !applied) {
             Log::Error(LogDevelopmentShaderProviderModule,
-                       "The environment variable {Variable} was rejected: '{Value}' must be an "
-                       "absolute folder path ({Error}); compiled shaders are not shared",
-                       StringView(SharedShaderNuggetVariable), value.View(),
-                       ErrorCodeName(applied.Error()));
+                       "Compiled shaders are not shared between projects ({Error}): {Problem}",
+                       ErrorCodeName(applied.Error()), problem.View());
         }
     }
 
