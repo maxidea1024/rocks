@@ -323,7 +323,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 viewport 장면 재료다(37장 37.13절 1): 바깥 테이블 바로 뒤·레벨 재료 앞에 만들어 편집
     // World보다 나중에, 표보다 먼저 부순다(연결 World가 먼저 빠진다). 시작은 소스 Start 바로 뒤다.
     ShellSceneConnection sceneConnection(allocator, *args.modules, assets.Types(), assets.Names(),
-                                         scenes, outerSubsystems);
+                                         scenes, outerSubsystems, &font);
     // 편집 World Sparks의 에셋 리터럴·필드 값은 저작 색인이 답한다(ScriptRuntime 51장 ea-D5). 편집
     // session보다 나중에 부순다.
     const ScriptAssetIndexLookup sparksAssetLookup(allocator, assets.Session().Service().Index());
@@ -401,10 +401,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
     tryout.SetScreen(&scenes, &tryoutViewports);
-    // 게임 글자는 셸과 셰이퍼, 글꼴을 나눠 쓴다(53.5a절).
-    tryout.SetGameUi(
-        {.renderer = &renderer, .vectorImages = &icons, .shaper = labelShaper, .font = &font},
-        &sceneConnection);
+    // 게임 글자의 셰이퍼는 장면 연결이 준다(53.5a절). 연결이 서지 못하면 셸의 셰이퍼로 그린다.
+    tryout.SetGameUi({.renderer = &renderer, .vectorImages = &icons, .shaper = labelShaper},
+                     &sceneConnection);
     if (auto named =
             tryout.SetWindowNames(args.projectName, graphics::BackendName(args.graphicsBackend));
         !named) {
@@ -1094,6 +1093,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.settings != nullptr) {
         windows.SetFontRasterPolicySource(
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ui::ReadUiFontRasterPolicy));
+        windows.SetFontUnloadFacesSource(
+            Delegate<bool()>::CreateStatic(&ui::ReadUiFontUnloadFacesOnFlush));
         windows.SetHangulWrappingSource(
             Delegate<text::HangulWrapping()>::CreateStatic(&ui::ReadUiHangulWrapping));
         windows.SetAccessibilityEnabledSource(
@@ -2135,8 +2136,7 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
 
     // 텍스처 편집기의 그리기 서비스다(TextureEditor 7.2절).
     ShellTexturePreview textures(allocator, scenes, processor.TexturePreview());
-    // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구
-    // 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
+    // 글꼴 구성은 도구 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
     if (!fonts_) {
         auto made = UniquePtr<ui::ToolFontSet>::TryMake(allocator, allocator);
         if (!made) {
@@ -2166,7 +2166,17 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
         return ExitCode(ShellExit::FontsFailed);
     }
 
-    if (auto initialized = font.Initialize(Move(backend.Value()), fonts_->Spec()); !initialized) {
+    // 에디터는 화면에 글자가 많아 더 큰 atlas를 쓴다(UE SlateRenderingManager와 같은 크기).
+    const text::GlyphCacheSettings glyphs{.alphaAtlasSize = text::EditorAlphaAtlasSize,
+                                          .distanceFieldAtlasSize =
+                                              text::EditorDistanceFieldAtlasSize};
+    auto initialized = font.Initialize(Move(backend.Value()), fonts_->Spec(), glyphs);
+    if (initialized) {
+        // 도구 글꼴 파일의 오류를 시작할 때 안다.
+        initialized = font.OpenAllFaces();
+    }
+
+    if (!initialized) {
         Log::Error(LogEditorFramework, "The shell font could not be initialized ({Error})",
                    ErrorCodeName(initialized.Error()));
         return ExitCode(ShellExit::FontsFailed);

@@ -145,6 +145,29 @@ TEST(InstanceLodBatch_HitProxyKnowsTheLod) {
     }
 }
 
+// 간접 메시(53.14.7절)에는 LOD가 없다. 모든 자리를 그 메시로 한 번씩 그린다.
+TEST(InstanceLodBatch_IndirectMeshDrawsEveryInstance) {
+    InstanceLodBench bench;
+    REQUIRE(bench.ready && bench.Fill() && bench.SelectFrom(-50.0));
+    const render::RenderInstanceIndirectMesh indirect{
+        GroupId(0), LodMeshIds[2], LodList().lods[2].sectionMaterials, {}};
+    SceneChangeList changes;
+    changes.indirectMeshes = Span<const render::RenderInstanceIndirectMesh>(&indirect, 1);
+    REQUIRE(bench.Apply(changes));
+    bench.ClearDraws();
+    REQUIRE(render::AppendInstanceBatches(
+        bench.scene, bench.gpu, DrawRows(Rows), MeshPass::BasePass, 1024, bench.allocator,
+        bench.indices, bench.batches, false, nullptr, 0, nullptr, 0, nullptr, 0, true));
+    for (const uint32 slot : LiveSlots) {
+        CHECK(bench.DrawsOf(slot, LodMeshIds[2], 0) == 1);
+        CHECK(bench.DrawsOf(slot, LodMeshIds[0], 0) == 0);
+        CHECK(bench.DrawsOf(slot, LodMeshIds[1], 0) == 0);
+    }
+
+    // 화면은 그대로 고른 LOD를 그린다.
+    REQUIRE(bench.Build(Selected(bench), MeshPass::BasePass) && DrawsChosenLodsOnce(bench));
+}
+
 // 묶음 하나가 정렬 단위이고 그 안은 LOD 순이다.
 TEST(InstanceLodBatch_TranslucentGroupSortsAsOne) {
     SystemAllocator allocator;
@@ -265,6 +288,42 @@ TEST(InstanceLodScene_MaskedLodFollowsInstanceValues) {
     REQUIRE(bench.SendLods(GroupId(0), list.View()) && bench.Apply(SceneChangeList{}));
     REQUIRE(bench.scene.ShapeFrame(0) < bench.frame && sendRandom(0.75f));
     CHECK(bench.scene.ShapeFrame(0) == bench.frame);
+}
+
+// 행을 유지한 채 메시를 바꾸면 첫 LOD가 새 메시인 목록만 쓴다. 다른 목록은 남겨 두었다가 메시가
+// 돌아오면 다시 쓴다.
+TEST(InstanceLodScene_MeshUpdatesMatchTheList) {
+    InstanceLodBench bench;
+    REQUIRE(bench.ready && bench.Fill());
+    const LodList list;
+    const auto sendMesh = [&bench, &list](uint32 order,
+                                          Span<const render::RenderInstanceLods> lists) noexcept {
+        render::RenderInstanceMeshUpdate update;
+        update.id = GroupId(0);
+        update.mesh = LodMeshIds[order];
+        update.sectionMaterials = list.lods[order].sectionMaterials;
+        SceneChangeList changes;
+        changes.meshUpdates = Span<const render::RenderInstanceMeshUpdate>(&update, 1);
+        changes.instanceLods = lists;
+        return bench.Apply(changes);
+    };
+    REQUIRE(sendMesh(2, {}));
+    CHECK(bench.scene.DrawLodCount(0) == 1 && !bench.scene.SelectsInstanceLods(0));
+    CHECK(bench.scene.LodDrawItems(0, 0)[0].mesh == LodMeshIds[2]);
+    CHECK(bench.scene.InstanceLods().Lods(0).Size() == 3);
+
+    REQUIRE(sendMesh(0, {}));
+    CHECK(bench.scene.DrawLodCount(0) == 3 && bench.scene.SelectsInstanceLods(0));
+    CHECK(bench.scene.LodDrawItems(0, 2)[0].mesh == LodMeshIds[2]);
+    CHECK(bench.scene.ShapeFrame(0) == bench.frame);
+
+    // 새 메시와 그 목록이 함께 왔다.
+    const render::RenderInstanceLods coarser{GroupId(0),
+                                             Span<const RenderInstanceLod>(&list.lods[1], 2)};
+    REQUIRE(sendMesh(1, Span<const render::RenderInstanceLods>(&coarser, 1)));
+    CHECK(bench.scene.DrawLodCount(0) == 2 && bench.scene.SelectsInstanceLods(0));
+    CHECK(bench.scene.LodDrawItems(0, 1)[0].mesh == LodMeshIds[2]);
+    CHECK(bench.scene.ContractViolations() == 0);
 }
 
 // 기다리는 섹션, 하늘 섹션, 메시와 머티리얼의 사용자는 모든 LOD를 세고 함께 놓는다.

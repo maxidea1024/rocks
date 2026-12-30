@@ -15,6 +15,9 @@ ROCKS_SHADER_TYPE_NAME(PolyteRasterArgsComputeType, "PolyteRasterArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterSoftwareComputeType, "PolyteRasterSoftwareCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwareVertexType, "PolyteRasterHardwareVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwarePixelType, "PolyteRasterHardwarePixel");
+// 하드웨어로 그리는 voxel cluster다(10.6.3절).
+ROCKS_SHADER_TYPE_NAME(PolyteRasterVoxelVertexType, "PolyteRasterVoxelVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteRasterVoxelPixelType, "PolyteRasterVoxelPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterCountComputeType, "PolyteMaterialClusterCountCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterArgsComputeType, "PolyteMaterialClusterArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterListComputeType, "PolyteMaterialClusterListCompute");
@@ -31,6 +34,9 @@ ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterPixelType, "PolyteMaterialRasterPixel
 // 그림자의 고정 기능 칸과 머티리얼 칸이다(5.8.2절). 뒤의 둘은 정점 입력 Polyte의 머티리얼 셰이더다.
 ROCKS_SHADER_TYPE_NAME(PolyteShadowDepthVertexType, "PolyteShadowDepthVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowDepthPixelType, "PolyteShadowDepthPixel");
+// 그림자의 voxel 칸이다(10.6.5절).
+ROCKS_SHADER_TYPE_NAME(PolyteVoxelShadowVertexType, "PolyteVoxelShadowVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteVoxelShadowPixelType, "PolyteVoxelShadowPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialVertexType, "PolyteShadowMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialPixelType, "PolyteShadowMaterialPixel");
 // custom depth, 집기, 선택 깊이의 고정 기능 칸과 머티리얼 칸이다(5.8.3절).
@@ -38,6 +44,11 @@ ROCKS_SHADER_TYPE_NAME(PolyteViewDepthVertexType, "PolyteViewDepthVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteViewDepthPixelType, "PolyteViewDepthPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteHitProxyPixelType, "PolyteHitProxyPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteEditorSelectionPixelType, "PolyteEditorSelectionPixel");
+// custom depth, 집기, 선택 깊이의 voxel 칸이다(10.6.5절).
+ROCKS_SHADER_TYPE_NAME(PolyteVoxelViewDepthVertexType, "PolyteVoxelViewDepthVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteVoxelViewDepthPixelType, "PolyteVoxelViewDepthPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteVoxelHitProxyPixelType, "PolyteVoxelHitProxyPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteVoxelEditorSelectionPixelType, "PolyteVoxelEditorSelectionPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteViewDepthMaterialVertexType, "PolyteViewDepthMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteViewDepthMaterialPixelType, "PolyteViewDepthMaterialPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteHitProxyMaterialPixelType, "PolyteHitProxyMaterialPixel");
@@ -55,6 +66,8 @@ ROCKS_SHADER_TYPE_NAME(PolyteTileListComputeType, "PolyteTileListCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteVisualizePixelType, "PolyteVisualizePixel");
 ROCKS_SHADER_TYPE_NAME(PolyteOverdrawVertexType, "PolyteOverdrawVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteOverdrawPixelType, "PolyteOverdrawPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteOverdrawVoxelVertexType, "PolyteOverdrawVoxelVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteOverdrawVoxelPixelType, "PolyteOverdrawVoxelPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteFallbackVertexType, "PolyteFallbackVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteFallbackPixelType, "PolyteFallbackPixel");
 

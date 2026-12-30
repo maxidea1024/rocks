@@ -19,7 +19,7 @@ bool IsWhitespace(char32_t codePoint) noexcept {
 struct FaceRun {
     usize start = 0;
     usize length = 0;
-    BackendFace* face = nullptr;
+    FontFaceId face = {};
     float scalingFactor = 1.0f;
 };
 
@@ -63,7 +63,10 @@ Result<void> ShapeDirectionalRun(TextBackend& backend, ResolvedCompositeFont& fo
             selection.face = faceRuns[faceRuns.Size() - 1].face;
             selection.scalingFactor = faceRuns[faceRuns.Size() - 1].scalingFactor;
         } else {
-            selection = font.Select(first, options.typeface, options.style, options.fallback);
+            selection = font.Select(first, options.typeface, options.fallback);
+            if (selection.face.IsNull()) {
+                return Result<void>::Failure(selection.error);
+            }
         }
 
         if (faceRuns.Size() != 0 && faceRuns[faceRuns.Size() - 1].face == selection.face &&
@@ -84,8 +87,9 @@ Result<void> ShapeDirectionalRun(TextBackend& backend, ResolvedCompositeFont& fo
     // 순서로 낸다.
     for (usize step = 0; step < faceRuns.Size(); ++step) {
         const FaceRun& run = faceRuns[rightToLeft ? faceRuns.Size() - 1 - step : step];
-        if (run.face == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotFound);
+        auto face = font.Faces().Open(run.face);
+        if (!face) {
+            return Result<void>::Failure(face.Error());
         }
 
         const StringView text(utf8.Data() + run.start, run.length);
@@ -107,8 +111,12 @@ Result<void> ShapeDirectionalRun(TextBackend& backend, ResolvedCompositeFont& fo
         }
 
         runGlyphs.Clear();
-        if (auto shaped = run.face->Shape(request, runGlyphs); !shaped) {
+        if (auto shaped = face.Value()->Shape(request, runGlyphs); !shaped) {
             return shaped;
+        }
+
+        for (ShapedGlyph& glyph : runGlyphs) {
+            glyph.face = run.face;
         }
 
         if (auto appended =

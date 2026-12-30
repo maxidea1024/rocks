@@ -23,6 +23,8 @@ constexpr ContextId UiFontSettingContext{0x5549464f4e545354, 1};
 constexpr StringView EnableName = "ui.font.distance_field_enable";
 constexpr StringView ModeName = "ui.font.distance_field_mode";
 constexpr StringView LevelName = "ui.font.distance_field_level";
+constexpr StringView UnloadName = "ui.font.unload_face_data_on_flush";
+constexpr StringView AsyncName = "ui.font.async_lazy_load";
 constexpr StringView HangulName = "ui.text.hangul_wrapping";
 
 // 초기화한 설정 문맥 하나다. 소멸 순서: 문맥 → Registry → pool → 형식.
@@ -88,6 +90,34 @@ TEST(UiWindowHost_FontSettingsReadThePolicy) {
     const text::FontRasterPolicy level = scene.Assign(LevelName, "3");
     CHECK(level.level == text::HighFontDistanceFieldLevel && level.enabled);
     CHECK(!scene.Assign(EnableName, "false").enabled);
+}
+
+// ui.font.unload_face_data_on_flush의 기본은 참이다(UE Slate.UnloadFreeTypeDataOnFlush).
+TEST(UiWindowHost_FontSettingsReadTheUnloadOnFlush) {
+    UiFontSettingScene scene;
+    REQUIRE(ui::RegisterUiFontSettings(*scene.config));
+    REQUIRE(scene.config->Sync());
+    const auto read = [&scene]() noexcept {
+        const cvar::SnapshotBinding bound{scene.config->Acquire()};
+        return ui::ReadUiFontUnloadFacesOnFlush();
+    };
+    CHECK(read());
+    (void)scene.Assign(UnloadName, "false");
+    CHECK(!read());
+}
+
+// ui.font.async_lazy_load의 기본은 거짓이다(UE Slate.Font.AsyncLazyLoad).
+TEST(UiWindowHost_FontSettingsReadTheAsyncLazyLoad) {
+    UiFontSettingScene scene;
+    REQUIRE(ui::RegisterUiFontSettings(*scene.config));
+    REQUIRE(scene.config->Sync());
+    const auto read = [&scene]() noexcept {
+        const cvar::SnapshotBinding bound{scene.config->Acquire()};
+        return ui::ReadUiFontAsyncLazyLoad();
+    };
+    CHECK(!read());
+    (void)scene.Assign(AsyncName, "true");
+    CHECK(read());
 }
 
 // ui.text.hangul_wrapping: 기본은 단어 단위, 0만 음절 단위이고 다른 값은 UE처럼 단어 단위다.

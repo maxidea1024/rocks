@@ -15,12 +15,14 @@
 
 namespace rocks {
 
+class AnimationAttributeBlender;
 class AnimationBindContext;
 class AnimationEvaluateContext;
 class AnimationGraphBinding;
 class AnimationStateMachineContext;
 class AnimationTransitionStack;
 class AnimationUpdateContext;
+class PoseChannels;
 struct PoseBlendProfile;
 
 } // namespace rocks
@@ -206,8 +208,8 @@ private:
     void UpdateInputs(AnimationUpdateContext& update, const Settings& machine) noexcept;
     // index보다 뒤에 같은 전이가 또 있는지다.
     bool IsRepeated(uint32 index) const noexcept;
-    // 지금까지의 결과에 목적지 상태의 자세와 커브를 섞는다.
-    Result<void> BlendTransition(const AnimationEvaluateContext& context, const Settings& machine,
+    // 지금까지의 결과에 목적지 상태의 자세와 커브와 속성을 섞는다.
+    Result<void> BlendTransition(AnimationEvaluateContext& context, const Settings& machine,
                                  const Shared& shared, const AnimationActiveTransition& active,
                                  AnimationTransitionStack& stack) noexcept;
     // first에서 second로 섞는다. out은 first와 같은 버퍼여도 된다.
@@ -215,6 +217,11 @@ private:
                     const Shared& shared, const AnimationActiveTransition& active,
                     Span<const Transform3f> first, Span<const Transform3f> second,
                     Span<Transform3f> out) noexcept;
+    // 커브와 속성을 first에서 second로 alpha만큼 섞는다. byBone이면 속성은 BlendPoses가
+    // boneWeights_에 적은 가중으로 섞는다. out은 first여도 된다.
+    Result<void> BlendChannels(AnimationAttributeBlender& blender, bool byBone, float alpha,
+                               const PoseChannels& first, const PoseChannels& second,
+                               PoseChannels& out) noexcept;
 
     Array<StateRecord> states_;
     // 찾기의 스택이다. 분기점의 수보다 하나 많은 자리를 잡아 둔다.

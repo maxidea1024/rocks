@@ -36,6 +36,9 @@ struct PolyteBinding {
     PolytePageRequestBoard requests;
     // culling이 계층을 내려가는 단계 수다.
     uint32 maxHierarchyDepth = 0;
+    // voxel cluster를 가진 메시가 있다. 없으면 voxel을 그리는 pass와 목록을 만들지
+    // 않는다(10.6.1절).
+    bool hasVoxels = false;
 };
 
 // Polyte의 GPU 버퍼다: page 버퍼와 계층·메시·잎 bit 표를 갖고 CPU 상태(RendererPolyte)를 따라

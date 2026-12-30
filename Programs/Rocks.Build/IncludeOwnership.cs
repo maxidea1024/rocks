@@ -1,10 +1,13 @@
+using System.Collections.Concurrent;
 using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
 /// <summary>
-/// include 소유 모듈 검사다(Docs/Design/BuildTargets 3.5절 BD11·BS1b). 성공한 빌드의 컴파일 액션마다 의존 기록(<c>&lt;obj&gt;.deps</c> — 이번
-/// 실행에서 게시했거나 증분 검증한 기록)의 헤더가 그 소스에 보이는지 본다.
+/// include 소유 모듈 검사다(Docs/Design/BuildTargets 3.5절 BD11·BS1b). 끝난 컴파일 액션마다 의존 기록(<c>&lt;obj&gt;.deps</c> — 이번 실행에서
+/// 게시했거나 증분 검증한 기록)의 헤더가 그 소스에 보이는지 본다. 액션 하나는 <see cref="Check"/>가 보고(여러 스레드가 함께 불러도 된다),
+/// 빌드 끝에 <see cref="Collect"/>가 계획 순서로 모은다. 컴파일 전의 사전 검사(<see cref="IncludePreflight"/>)는 같은 소유·보임 규칙을
+/// <see cref="ViewOf"/>·<see cref="Judge"/>로 쓴다.
 /// <list type="bullet">
 /// <item>소유: 경로를 담는 가장 긴 모듈 폴더(<see cref="NativeModuleInput.ModuleDirectory"/>)의 모듈이다(여러 모듈이 같은 폴더면 그 모두 —
 /// 하나라도 보이면 된다. 예: Launch 시험 프로그램 셋이 Programs/LaunchTests를 함께 쓴다). 영역은 public include 디렉터리(공개),
@@ -19,15 +22,16 @@ namespace Rocks.Build;
 /// </list>
 /// 공개 헤더 검사 모듈(<see cref="NativeModuleInput.PublicHeaderCheckOf"/>)의 기록으로 대상 모듈의 쓰지 않는 공개 의존을 알린다.
 /// </summary>
-internal static class IncludeOwnership
+internal sealed class IncludeOwnership
 {
     // 실패 문구에 싣는 위반 줄의 최대 수다(나머지는 수만 적는다).
     public const int MaxReportedViolations = 40;
 
-    // 소유 영역이다.
-    private enum Area { Public, Tests, Private }
+    /// <summary>소유 영역이다.</summary>
+    internal enum Area { Public, Tests, Private }
 
-    private sealed record Owner(IReadOnlyList<string> Modules, Area Area)
+    /// <summary>헤더를 소유한 모듈(같은 폴더를 쓰는 모듈이 여럿이면 그 모두)과 영역이다.</summary>
+    internal sealed record Owner(IReadOnlyList<string> Modules, Area Area)
     {
         public string Name => string.Join("/", Modules);
     }
@@ -40,134 +44,189 @@ internal static class IncludeOwnership
     /// </summary>
     public sealed record Result(IReadOnlyList<string> Violations, int ViolationCount, IReadOnlyList<string> Notices, string ReportPath);
 
-    public static Result Check(NativeBuildRequest request, IReadOnlyList<NativeAction> actions)
+    /// <summary>위반 하나다. Viewer(보는 쪽)와 Header가 같으면 같은 원인이다. Text는 보고하는 한 줄이다.</summary>
+    internal sealed record Violation(string Viewer, string Header, string Text);
+
+    /// <summary>보임이 같은 소스들이다(모듈 하나, 소스 묶음 하나, 또는 PCH 하나). Name은 문구에 쓰는 보는 쪽 이름이다.</summary>
+    internal sealed class View(string key, string name, Visibility visible)
     {
-        var modules = new Dictionary<string, NativeModuleInput>(StringComparer.OrdinalIgnoreCase);
+        public string Key => key;
+
+        public string Name => name;
+
+        public Visibility Visible => visible;
+    }
+
+    // 액션 하나의 기록 검사 결과다. Seen은 공개 헤더 검사 액션이 본 소유 모듈이다(쓰지 않는 공개 의존 알림 — 다른 액션은 비어 있다).
+    private sealed record ActionCheck(IReadOnlyList<Violation> Violations, IReadOnlyCollection<string> Seen);
+
+    private readonly NativeBuildRequest request;
+    private readonly IReadOnlyList<NativeAction> actions;
+    private readonly Dictionary<string, NativeModuleInput> modules = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, NativeAction> byId;
+    private readonly OwnerMap owners;
+    // 보임은 (모듈, 소스 묶음 폴더) 또는 PCH마다 한 번 계산한다.
+    private readonly ConcurrentDictionary<string, Lazy<View>> views = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Lazy<ActionCheck>> checks = new(StringComparer.Ordinal);
+    // PCH 기록의 경로다(그 PCH를 쓰는 모든 액션이 함께 쓴다).
+    private readonly ConcurrentDictionary<string, Lazy<HashSet<string>?>> pchPaths = new(StringComparer.Ordinal);
+
+    public IncludeOwnership(NativeBuildRequest request, IReadOnlyList<NativeAction> actions)
+    {
+        this.request = request;
+        this.actions = actions;
         foreach (NativeModuleInput module in request.Modules)
         {
             modules.TryAdd(module.Name, module);
         }
 
-        var owners = new OwnerMap(request, modules);
-        var byId = actions.ToDictionary(action => action.Id, StringComparer.Ordinal);
-        var records = new Dictionary<string, IReadOnlyList<DependencyEntry>?>(StringComparer.Ordinal);
-        IReadOnlyList<DependencyEntry>? Record(NativeAction action)
-        {
-            if (!records.TryGetValue(action.Id, out IReadOnlyList<DependencyEntry>? entries))
-            {
-                entries = action.DependencyRecord is string path ? DependencyRecord.Read(path) : null;
-                records[action.Id] = entries;
-            }
+        owners = new OwnerMap(request, modules);
+        byId = actions.ToDictionary(action => action.Id, StringComparer.Ordinal);
+    }
 
-            return entries;
+    /// <summary>
+    /// 이 액션의 소스에 보이는 것이다. 검사하지 않는 액션(컴파일·PCH가 아니거나 의존 기록이 없거나 모르는 모듈)은 null이다.
+    /// </summary>
+    public View? ViewOf(NativeAction action)
+    {
+        if (action.Kind is not ("Compile" or "Pch") || action.DependencyRecord is null || !modules.TryGetValue(action.Module, out NativeModuleInput? module))
+        {
+            return null;
         }
 
-        var violations = new List<string>();
-        void Report(string subject, string path, Owner owner, string viewer)
+        if (action.Kind == "Pch")
         {
+            // 모듈 PCH(PrivatePchHeader — 그 모듈의 컴파일 인자로 만든다)는 모듈의 보임, 공유 PCH는 제공 모듈의 공개 환경(제공 모듈과 그 공개
+            // closure의 공개 영역, 제공 모듈 자신은 세 영역)이다. 두 PCH는 Id 모양이 같아 헤더 철자로 가린다.
+            return views.GetOrAdd("pch|" + action.Id, key => new(() =>
             {
-                violations.Add($"{subject}: includes {path}, which is in the {owner.Area.ToString().ToLowerInvariant()} area of module {owner.Name}; " +
-                    $"it is not visible to {viewer}.");
+                bool modulePch = module.PrivatePchHeader is string spelling && action.Source is string header &&
+                    header.Replace('\\', '/').EndsWith("/" + spelling.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase);
+                return new View(key, (modulePch ? "the PCH of module " : "the shared PCH of module ") + module.Name,
+                    modulePch ? Visibility.OfModule(module, modules, owners) : Visibility.OfPublicEnvironment(module, modules));
+            })).Value;
+        }
+
+        SourceGroup? group = action.SourceMembers.Count == 0 ? null : SourceGroups.Of(module, action.SourceMembers[0], request.RootDirectory);
+        return views.GetOrAdd("module|" + module.Name + "|" + group?.Directory, key => new(() => group is null
+            ? new View(key, "module " + module.Name, Visibility.OfModule(module, modules, owners))
+            : new View(key, $"the {group.Target} source group of module {module.Name}", Visibility.OfGroup(module, group, modules, owners)))).Value;
+    }
+
+    /// <summary><paramref name="path"/>가 이 소스들에 보이지 않으면 그 소유다. 보이거나 소유가 없는 경로면 null이다.</summary>
+    public Owner? Judge(View view, string path) =>
+        owners.Of(path) is { } owner && !view.Visible.Grants(path) && !view.Visible.Allows(owner) ? owner : null;
+
+    /// <summary>위반 한 줄이다. <paramref name="chain"/>은 소스와 헤더 사이의 헤더들이다(사전 검사만 안다).</summary>
+    public Violation Describe(string subject, string path, Owner owner, View view, IReadOnlyList<string> chain)
+    {
+        string header = Display(path);
+        return new(view.Name, header, $"{subject}: includes {header}, which is in the {owner.Area.ToString().ToLowerInvariant()} area of module " +
+            $"{owner.Name}; it is not visible to {view.Name}{(chain.Count == 0 ? "" : " (via " + string.Join(" -> ", chain) + ")")}.");
+    }
+
+    /// <summary>
+    /// 끝난 액션 하나의 의존 기록을 검사해 위반을 돌려준다(같은 액션은 한 번만 읽는다). 이 액션이 쓰는 PCH 액션도 끝나 있어야 한다. 기록이
+    /// 없거나 깨졌으면 검사를 건너뛰지 않고 위반이다.
+    /// </summary>
+    public IReadOnlyList<Violation> Check(NativeAction action) => Checked(action).Violations;
+
+    private ActionCheck Checked(NativeAction action) => checks.GetOrAdd(action.Id, _ => new(() => Examine(action))).Value;
+
+    private ActionCheck Examine(NativeAction action)
+    {
+        if (ViewOf(action) is not { } view)
+        {
+            return new([], []);
+        }
+
+        if (DependencyRecord.Read(action.DependencyRecord!) is not { } entries)
+        {
+            return new([new(view.Name, action.DependencyRecord!, $"{action.Id}: the dependency record {action.DependencyRecord} is missing or unreadable, " +
+                "so its includes cannot be checked.")], []);
+        }
+
+        // 공유 PCH 입력은 PCH 액션이 따로 본다.
+        HashSet<string>[] excluded = [.. action.Dependencies.Select(PchPaths).OfType<HashSet<string>>()];
+        bool headerCheck = action.Kind == "Compile" && modules[action.Module].PublicHeaderCheckOf is not null;
+        string subject = action.Kind == "Pch" || action.SourceMembers.Count == 0 ? action.Id : Display(action.SourceMembers[0]);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var violations = new List<Violation>();
+        foreach (string path in entries.Select(entry => entry.Path))
+        {
+            if (excluded.Any(paths => paths.Contains(path)) || owners.Of(path) is not { } owner || view.Visible.Grants(path))
+            {
+                continue;
+            }
+
+            if (headerCheck)
+            {
+                seen.UnionWith(owner.Modules);
+                seen.UnionWith(owners.PublicOwnersOutsideFolders(path));
+            }
+
+            if (!view.Visible.Allows(owner))
+            {
+                violations.Add(Describe(subject, path, owner, view, []));
             }
         }
 
-        // 공개 헤더 검사 대상 모듈마다 검사 기록에서 본 소유 모듈이다(쓰지 않는 공개 의존 알림).
+        return new(violations, seen);
+    }
+
+    // id가 PCH 액션이면 그 기록의 경로다. 아니거나 기록이 없으면 null이다.
+    private HashSet<string>? PchPaths(string id) => pchPaths.GetOrAdd(id, key => new(() =>
+        byId.TryGetValue(key, out NativeAction? action) && action.Kind == "Pch" && action.DependencyRecord is string path && DependencyRecord.Read(path) is { } entries
+            ? entries.Select(entry => entry.Path).ToHashSet(NativeToolchains.PathComparer) : null)).Value;
+
+    /// <summary>
+    /// 빌드의 결과를 모은다. <paramref name="preflight"/>는 사전 검사의 위반, <paramref name="finished"/>는 성공한 액션의 Id다. 위반은 사전 검사
+    /// 다음에 계획 순서로 놓고 사전 검사가 이미 말한 것(보는 쪽과 헤더가 같은 것)은 뺀다. 위반이 있으면 보고 파일을 쓰고 없으면 지운다. 쓰지
+    /// 않는 공개 의존 알림은 모든 액션이 끝난 빌드(<paramref name="complete"/>)만 낸다.
+    /// </summary>
+    public Result Collect(IReadOnlyList<Violation> preflight, IReadOnlySet<string> finished, bool complete)
+    {
+        var reported = preflight.Select(violation => (violation.Viewer, violation.Header)).ToHashSet();
+        string[] violations =
+        [
+            .. preflight.Select(violation => violation.Text),
+            .. actions.Where(action => finished.Contains(action.Id)).SelectMany(Check)
+                .Where(violation => !reported.Contains((violation.Viewer, violation.Header))).Select(violation => violation.Text)
+        ];
+        string report = Path.Combine(request.OutputDirectory, ReportFileName);
+        if (violations.Length == 0)
+        {
+            File.Delete(report);
+        }
+        else
+        {
+            AtomicFile.WriteIfChanged(report, string.Join("\n", violations) + "\n");
+        }
+
+        return new([.. violations.Take(MaxReportedViolations)], violations.Length, complete ? UnusedPublicDependencies() : [], report);
+    }
+
+    // 쓰지 않는 공개 의존: 공개 헤더 검사 기록에 공개 의존 D가 소유한 헤더가 하나도 없다. 모듈 폴더가 없는 의존(소유를 정할 수 없다)과
+    // 서드파티는 빼고, 간접 include도 쓴 것으로 센다. 리플렉션이 없는 모듈 M의 공개 의존 D가 리플렉션 모듈이거나 리플렉션 모듈에 닿으면
+    // 리플렉션 등록 사슬이 쓰는 것으로 본다: M의 소비 모듈의 생성 소스가 M을 건너 D 쪽 리플렉션 모듈의 등록 함수를 부르므로(M에는 등록
+    // 함수가 없다) 그 모듈이 소비 모듈에 보여야 한다(Docs/Design/BuildTargets 3.5절 BS3b).
+    private IReadOnlyList<string> UnusedPublicDependencies()
+    {
         var seenByCheck = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        // 보임은 (모듈, 소스 묶음 폴더)마다 한 번 계산한다.
-        var visibilities = new Dictionary<string, (Visibility Visible, string Viewer)>(StringComparer.OrdinalIgnoreCase);
         foreach (NativeAction action in actions)
         {
-            if (action.Kind != "Compile" || action.DependencyRecord is null || !modules.TryGetValue(action.Module, out NativeModuleInput? module))
+            if (action.Kind == "Compile" && ViewOf(action) is not null && modules[action.Module].PublicHeaderCheckOf is string checkedModule)
             {
-                continue;
-            }
-
-            // 성공한 빌드의 컴파일 액션에는 기록이 있어야 한다(게시했거나 증분 검증했다). 없거나 깨졌으면 검사를 건너뛰지 않고 실패한다.
-            if (Record(action) is not { } entries)
-            {
-                violations.Add($"{action.Id}: the dependency record {action.DependencyRecord} is missing or unreadable, so its includes cannot be checked.");
-                continue;
-            }
-
-            // 공유 PCH 입력은 PCH 액션이 따로 본다.
-            var excluded = new HashSet<string>(NativeToolchains.PathComparer);
-            foreach (string dependency in action.Dependencies)
-            {
-                if (byId.TryGetValue(dependency, out NativeAction? pch) && pch.Kind == "Pch" && Record(pch) is { } pchEntries)
-                {
-                    excluded.UnionWith(pchEntries.Select(entry => entry.Path));
-                }
-            }
-
-            string first = action.SourceMembers.Count == 0 ? "" : action.SourceMembers[0];
-            SourceGroup? group = first.Length == 0 ? null : SourceGroups.Of(module, first, request.RootDirectory);
-            string key = module.Name + "|" + group?.Directory;
-            if (!visibilities.TryGetValue(key, out (Visibility Visible, string Viewer) cached))
-            {
-                cached = group is null
-                    ? (Visibility.OfModule(module, modules, owners), "module " + module.Name)
-                    : (Visibility.OfGroup(module, group, modules, owners), $"the {group.Target} source group of module {module.Name}");
-                visibilities[key] = cached;
-            }
-
-            (Visibility visible, string viewer) = cached;
-            HashSet<string>? seen = null;
-            if (module.PublicHeaderCheckOf is string checkedModule)
-            {
-                if (!seenByCheck.TryGetValue(checkedModule, out seen))
+                if (!seenByCheck.TryGetValue(checkedModule, out HashSet<string>? seen))
                 {
                     seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     seenByCheck[checkedModule] = seen;
                 }
-            }
 
-            foreach (DependencyEntry entry in entries)
-            {
-                if (excluded.Contains(entry.Path) || owners.Of(entry.Path) is not { } owner || visible.Grants(entry.Path))
-                {
-                    continue;
-                }
-
-                seen?.UnionWith(owner.Modules);
-                seen?.UnionWith(owners.PublicOwnersOutsideFolders(entry.Path));
-                if (!visible.Allows(owner))
-                {
-                    Report(Display(request, first.Length == 0 ? action.Id : first), Display(request, entry.Path), owner, viewer);
-                }
+                seen.UnionWith(Checked(action).Seen);
             }
         }
 
-        // PCH 액션: 모듈 PCH(PrivatePchHeader — 그 모듈의 컴파일 인자로 만든다)는 모듈의 보임, 공유 PCH는 제공 모듈의 공개 환경(제공 모듈과 그
-        // 공개 closure의 공개 영역, 제공 모듈 자신은 세 영역)이다. 두 PCH는 Id 모양이 같아 헤더 철자로 가린다.
-        foreach (NativeAction action in actions.Where(action => action.Kind == "Pch"))
-        {
-            if (!modules.TryGetValue(action.Module, out NativeModuleInput? provider))
-            {
-                continue;
-            }
-
-            if (Record(action) is not { } entries)
-            {
-                violations.Add($"{action.Id}: the dependency record {action.DependencyRecord} is missing or unreadable, so its includes cannot be checked.");
-                continue;
-            }
-
-            bool modulePch = provider.PrivatePchHeader is string spelling && action.Source is string header &&
-                header.Replace('\\', '/').EndsWith("/" + spelling.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase);
-            Visibility visible = modulePch ? Visibility.OfModule(provider, modules, owners) : Visibility.OfPublicEnvironment(provider, modules);
-            foreach (DependencyEntry entry in entries)
-            {
-                if (owners.Of(entry.Path) is { } owner && !visible.Grants(entry.Path) && !visible.Allows(owner))
-                {
-                    Report(action.Id, Display(request, entry.Path), owner, (modulePch ? "the PCH of module " : "the shared PCH of module ") + provider.Name);
-                }
-            }
-        }
-
-        // 쓰지 않는 공개 의존: 공개 헤더 검사 기록에 공개 의존 D가 소유한 헤더가 하나도 없다. 모듈 폴더가 없는 의존(소유를 정할 수 없다)과
-        // 서드파티는 빼고, 간접 include도 쓴 것으로 센다. 리플렉션이 없는 모듈 M의 공개 의존 D가 리플렉션 모듈이거나 리플렉션 모듈에 닿으면
-        // 리플렉션 등록 사슬이 쓰는 것으로 본다: M의 소비 모듈의 생성 소스가 M을 건너 D 쪽 리플렉션 모듈의 등록 함수를 부르므로(M에는 등록
-        // 함수가 없다) 그 모듈이 소비 모듈에 보여야 한다(Docs/Design/BuildTargets 3.5절 BS3b).
         bool Reflective(NativeModuleInput module) => module.Metadata.Count != 0 || module.ReflectionSources.Count != 0;
         bool ReachesReflection(string name) =>
             LinkClosure.Reachable([name], modules).Any(reached => modules.TryGetValue(reached, out NativeModuleInput? value) && Reflective(value));
@@ -189,26 +248,15 @@ internal static class IncludeOwnership
             }
         }
 
-        IReadOnlyList<string> notices = unused.Count == 0 ? [] : ["Unused public dependencies (no public header includes them): " + string.Join("; ", unused)];
-        string report = Path.Combine(request.OutputDirectory, ReportFileName);
-        if (violations.Count == 0)
-        {
-            File.Delete(report);
-        }
-        else
-        {
-            AtomicFile.WriteIfChanged(report, string.Join("\n", violations) + "\n");
-        }
-
-        return new([.. violations.Take(MaxReportedViolations)], violations.Count, notices, report);
+        return unused.Count == 0 ? [] : ["Unused public dependencies (no public header includes them): " + string.Join("; ", unused)];
     }
 
-    // 루트 기준 경로(루트 밖이면 그대로)다.
-    private static string Display(NativeBuildRequest request, string path) =>
+    /// <summary>문구에 쓰는 루트 기준 경로(루트 밖이면 그대로)다.</summary>
+    public string Display(string path) =>
         DirectoryPath.IsAtOrUnder(path, request.RootDirectory) ? Path.GetRelativePath(request.RootDirectory, path).Replace('\\', '/') : path;
 
     // 경로 → 소유 모듈·영역이다(한 빌드 안에서 캐시한다).
-    private sealed class OwnerMap
+    internal sealed class OwnerMap
     {
         private readonly string root;
         private readonly string output;
@@ -218,7 +266,7 @@ internal static class IncludeOwnership
         private readonly List<(string Directory, string Module)> outsidePublic = [];
         private readonly Dictionary<string, string[]> publicDirectories = new(StringComparer.OrdinalIgnoreCase);
         private readonly IReadOnlyDictionary<string, NativeModuleInput> modules;
-        private readonly Dictionary<string, Owner?> cache = new(NativeToolchains.PathComparer);
+        private readonly ConcurrentDictionary<string, Owner?> cache = new(NativeToolchains.PathComparer);
 
         public OwnerMap(NativeBuildRequest request, IReadOnlyDictionary<string, NativeModuleInput> modules)
         {
@@ -270,16 +318,7 @@ internal static class IncludeOwnership
                     folders.Any(folder => Under(DirectoryPath.Full(directory), folder.Directory)))];
         }
 
-        public Owner? Of(string path)
-        {
-            if (!cache.TryGetValue(path, out Owner? owner))
-            {
-                owner = Find(path);
-                cache[path] = owner;
-            }
-
-            return owner;
-        }
+        public Owner? Of(string path) => cache.GetOrAdd(path, Find);
 
         private Owner? Find(string path)
         {
@@ -332,7 +371,7 @@ internal static class IncludeOwnership
     }
 
     // 한 소스(또는 PCH)에 보이는 모듈과 영역이다.
-    private sealed class Visibility
+    internal sealed class Visibility
     {
         // 세 영역이 모두 보이는 모듈, 공개·시험 영역이 보이는 모듈, 공개 영역만 보이는 모듈, include 허가 폴더다.
         private readonly HashSet<string> all = new(StringComparer.OrdinalIgnoreCase);

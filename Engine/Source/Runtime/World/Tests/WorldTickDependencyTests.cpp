@@ -425,6 +425,33 @@ TEST(WorldTick_SkippedEdgesCanBeRemoved) {
     REQUIRE(world.Shutdown());
 }
 
+// 대상을 읽는 기능의 간선은 프레임워크가 건 같은 간선과 따로 떼고, 순환이면 걸지 않는다.
+TEST(WorldTick_TargetEdgesAreSeparate) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    const ObjectHandle first = fixture.Spawn('A');
+    const ObjectHandle second = fixture.Spawn('B');
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    for (const TickEdgeSource source : {TickEdgeSource::Framework, TickEdgeSource::Target}) {
+        REQUIRE(world.AddTickPrerequisite({first}, {second}, source));
+    }
+
+    REQUIRE(world.RemoveTickPrerequisite({first}, {second}, TickEdgeSource::Target));
+    CHECK(world.RemoveTickPrerequisite({first}, {second}, TickEdgeSource::Target).Error() ==
+          ErrorCode::NotFound);
+    CHECK(fixture.Frame("BuAuAlBl"));
+
+    // 서로를 대상으로 하면 뒤에 건 것은 앞의 것이 없어질 때 걸린다.
+    REQUIRE(world.AddTickPrerequisite({second}, {first}, TickEdgeSource::Target));
+    CHECK(fixture.Frame("BuAuAlBl"));
+    REQUIRE(world.RemoveTickPrerequisite({first}, {second}, TickEdgeSource::Framework));
+    CHECK(fixture.Frame("AuBuAlBl"));
+    REQUIRE(world.Shutdown());
+}
+
 // 막던 길의 가운데 있던 객체가 없어져도 걸린다.
 TEST(WorldTick_SkippedEdgesReturnWhenAnObjectIsDestroyed) {
     Fixture fixture;

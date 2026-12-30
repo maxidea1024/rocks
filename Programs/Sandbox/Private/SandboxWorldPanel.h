@@ -21,8 +21,8 @@ namespace sandbox {
 
 using namespace rocks;
 
-// 패널의 위젯이다. 트리는 OnInitializeTree가 코드로 짓는다. 글꼴이 없는 빌드
-// (SandboxFonts::IsSupported가 거짓)는 글자를 뺀다.
+// 패널의 위젯이다. 트리는 OnInitializeTree가 코드로 짓는다. 글자는 셰이퍼가 온 뒤
+// 화면을 처음 만들 때 더한다. 글꼴을 읽지 못한 실행에는 글자가 없다.
 //
 // 스레드: 게임 lane이다.
 class SandboxWorldPanel final : public ui::UserWidget {
@@ -39,15 +39,19 @@ public:
 
 protected:
     Result<void> OnInitializeTree(ObjectRegistry& objects) noexcept override;
+    void OnPreConstruct() noexcept override;
 
 private:
     // 단추 클릭 — 횟수를 올리고 램프 색과 횟수 글자를 바꾼다(실패는 Error 로그).
     void Press() noexcept;
     Result<void> ShowPresses() noexcept;
+    // 제목, 누른 횟수, 단추의 글자를 더한다.
+    Result<void> AddTexts() noexcept;
 
     ObjectRegistry* objects_ = nullptr;
     ObjectHandle lamp_{};
-    // 횟수 글자다. 글꼴이 없는 빌드에서는 null이다.
+    ObjectHandle button_{};
+    // 횟수 글자다. 글자를 더하기 전에는 null이다.
     ObjectHandle count_{};
     uint32 presses_ = 0;
 };

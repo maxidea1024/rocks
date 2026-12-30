@@ -416,7 +416,7 @@ internal static class ThirdPartyKindTests
         }
     }
 
-    private static void WriteHeadersFixture(TemporaryDirectory fixture, Func<string, string> change, bool recordPragmas = true)
+    internal static void WriteHeadersFixture(TemporaryDirectory fixture, Func<string, string> change, bool recordPragmas = true)
     {
         if (!File.Exists(fixture.FilePath(HeadersUpstream + "/LICENSE.md")))
         {

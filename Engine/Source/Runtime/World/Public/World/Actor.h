@@ -237,6 +237,10 @@ public:
     // 소유 Actor를 바꾼다. null은 소유자 없음이다. 이 World의 살아 있는 Actor가 아니면 StaleHandle,
     // 소유 고리(자기 자신 포함)는 InvalidArgument(Error 로그)다. World 장부 밖 객체는
     // InvalidArgument다.
+    //
+    // 서버에서는 받는 연결도 바꾼다. 소유한 Spatial Actor는 거리와 무관하게 그 연결에 가고, 거기에
+    // 붙어 있거나 그것이 붙은 Spatial Actor도 함께 간다. 적의 차에 붙인 폭탄을 소유하면 그 차가
+    // 어디서나 보인다. 원하지 않으면 붙은 것의 소유자를 정하지 않는다.
     Result<void> SetOwner(ObjectHandle owner) noexcept;
 
     // 이 Actor를 만든 원인(보통 Pawn — UE Instigator)이다. 게임 논리 참조다.
@@ -621,8 +625,8 @@ public:
     // --- 복제(Docs/Design/GameNetworking 6.23절) ---
     // 바꾸는 함수는 서버에서 부른다. 서버에서 받은 Actor에 부르면 InvalidArgument이고 경고를
     // 남긴다. 서버와 클라이언트가 함께 도는 코드에서는 HasAuthority로 가른다. World 밖이면
-    // SetReplicated와 SetReplicateTransform만 되고 나머지는 InvalidArgument, 파괴 대기면
-    // Destroyed다.
+    // SetReplicated, SetReplicateTransform, SetReplicationFilter, SetReplicationFilterData만 되고
+    // 나머지는 InvalidArgument, 파괴 대기면 Destroyed다.
 
     // 복제 설정이다. 클래스 기본값은 생성자가 PrimaryReplication으로 정한다.
     const ActorReplication& Replication() const noexcept {
@@ -646,6 +650,26 @@ public:
     // 사용 예:
     //   (void)SetReplicateTransform(false);
     Result<void> SetReplicateTransform(bool replicated) noexcept;
+
+    // 어느 연결이 받을지 바꾼다(ActorReplication::filter). filterName은 Custom일 때 쓰는, NetHost에
+    // 등록한 필터의 이름이다. 다른 filter면 주지 않는다. filterData는 그대로 둔다. 계속 받을
+    // 연결에서는 끊기지 않는다. 바꾼 뒤에 부른 RPC는 새로 정한 연결에 간다. 바꾸는 순간 이미 보낸
+    // 것은 거둘 수 없다. 오류는 SetReplicated와 같다.
+    //
+    // 사용 예(은신을 켜고 끈다):
+    //   (void)SetReplicationFilter(NetFilterKind::Custom, stealthFilter_);
+    //   ...
+    //   (void)SetReplicationFilter(NetFilterKind::Spatial);
+    Result<void> SetReplicationFilter(NetFilterKind filter, Name filterName = {}) noexcept;
+
+    // 필터에 줄 값을 정하고 다시 묻게 한다(ActorReplication::filterData). 같은 값이어도 묻는다.
+    // 값을 게임이 가진 표의 자리로 쓰면, 표를 고친 뒤 같은 값으로 불러 알린다. 부르지 않으면
+    // 필터가 몇 패스 만에 묻는지(net::NetFilter::SlicePasses)만큼 늦는다. 오류는 SetReplicated와
+    // 같다.
+    //
+    // 사용 예:
+    //   (void)SetReplicationFilterData(teamNumber); // 1부터다. 0은 정하지 않은 것이다
+    Result<void> SetReplicationFilterData(uint32 filterData) noexcept;
 
     // 복제를 끝낸다(UE AActor::TearOff). keepOnClients가 참이면 클라이언트는 지금 모습의 Actor를
     // 갖고 있고 서버는 더 보내지 않는다. 거짓이면 클라이언트에서도 지운다. 복제하지 않는 Actor면
@@ -779,6 +803,13 @@ public:
     virtual bool CanBeBaseForCharacter(ObjectHandle pawn) const noexcept {
         (void)pawn;
         return true;
+    }
+
+    // 이 World에 있는 PlayerController가 조종하는 Actor인지다. 기본은 거짓이고 Pawn이 답한다. 원격
+    // 플레이어의 Pawn은 그 Controller가 없는 클라이언트에서 거짓이다(UE
+    // GetInstigatorController<APlayerController>).
+    virtual bool HasPlayerController() const noexcept {
+        return false;
     }
 
     // 애니메이션의 root motion을 이 Actor가 직접 가져다 쓰는지다(기본 거짓 —

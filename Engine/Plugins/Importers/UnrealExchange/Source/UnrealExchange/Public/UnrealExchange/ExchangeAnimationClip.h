@@ -7,6 +7,7 @@
 #include <Core/Text/String.h>
 #include <Curves/TangentCurve.h>
 #include <Object/ObjectRegistry.h>
+#include <UnrealExchange/ExchangeAttributeValues.h>
 #include <UnrealExchange/ExchangeMeshSource.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
@@ -41,7 +42,7 @@ public:
     ExchangeAnimationClip& operator=(const ExchangeAnimationClip&) = delete;
 
     // input으로 명세를 만든다(7.2절): 설정 번역(ExchangeAnimSequenceSettings.h 표) → 원본(비율·
-    // 프레임·본 트랙) → 커브·변환 커브 → 이벤트·이벤트 트랙·동기 마커 → 재생 설정.
+    // 프레임·본 트랙) → 커브·변환 커브·속성 → 이벤트·이벤트 트랙·동기 마커 → 재생 설정.
     // replaceSettingsOnReimport는 참이다. 한 객체에 한 번만 부른다.
     //
     // 경고: 번역의 UnsupportedSetting(detail = 표 행 번호, 모르는 키 ExchangeUnknownSettingDetail),
@@ -87,6 +88,8 @@ private:
     Array<ClipImportCurve> curves_;
     Array<TangentCurve> transformChannels_;
     Array<ClipImportTransformCurve> transformCurves_;
+    Array<ExchangeAttributeValues> attributeValues_;
+    Array<ClipImportAttribute> attributes_;
     Array<ClipImportEvent> events_;
     Array<ClipImportSyncMarker> syncMarkers_;
     Array<StringView> eventTracks_;

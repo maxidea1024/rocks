@@ -150,13 +150,14 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
       sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lodViews_(allocator),
       lodViewIds_(allocator), lodViewsKept_(allocator), textureViewpoints_(allocator),
-      textureUses_(allocator), meshLods_(allocator), lodPreloads_(allocator),
-      polyteBlockers_(allocator), lodMembers_(allocator), lights_(allocator),
-      freeLights_(allocator), lightIdGenerations_(allocator), freeLightIds_(allocator),
-      lightRemoves_(allocator), captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
-      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
-      visualizerLines_(allocator), visualizerForegroundLines_(allocator),
-      visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
+      measuredMeshes_(allocator), textureUses_(allocator), meshLods_(allocator),
+      lodPreloads_(allocator), polyteBlockers_(allocator), lodMembers_(allocator),
+      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
+      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
+      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
+      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
+      visualizerForegroundLines_(allocator), visualizerPoints_(allocator),
+      visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
       editorOutlines_(allocator), editorSections_(allocator), stationaryLightOverlap_(allocator),
@@ -2539,7 +2540,8 @@ Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& p
             out.id = primitive.instance;
             out.bones =
                 Span<const render::RenderSkinBone>(copiedBones.Value().Data(), bones.Size());
-            out.teleport = false;
+            out.teleport =
+                primitive.poseSent && component.DiscardsMotionAfter(primitive.poseFrameSent);
             out.morphWeights = copiedWeights.Value();
             primitive.poseInFlight = true;
             primitive.poseFrameInFlight = component.SkinningFrame();

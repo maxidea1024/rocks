@@ -207,6 +207,17 @@ struct RefreshRig {
                    .IsOk();
     }
 
+    // 에셋 객체 owner의 hardList[index]를 target으로 바꾼다.
+    bool ReplaceHard(ObjectHandle owner, usize index, ObjectHandle target) noexcept {
+        ObjectRegistry& registry = rig.manager->Registry();
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto borrow = registry.ResolveForWrite<TestAsset>(access, owner);
+        return borrow && registry
+                             .SetReferenceAt(access, owner, borrow.Value().Get().Value()->hardList,
+                                             index, target)
+                             .IsOk();
+    }
+
     TestPreparer preparer;
     CookedManifest initial;
     ManagerRig rig;
@@ -1088,6 +1099,32 @@ TEST(AssetManagerRefresh_DiscardObserverHearsTwice) {
     CHECK(notices.assets.Size() == 3);
     CHECK(refresh.rig.UnitCount() == 0);
     REQUIRE(refresh.rig.manager->RemoveDiscardObserver(observer.Value()));
+}
+
+// 로드한 뒤 참조를 바꾸면 새 대상이 의존 목록 뒤에 붙는다. 옛 대상은 다른 것이 붙잡아 상주일 때만
+// 남는다.
+TEST(AssetManagerRefresh_DependenciesAfterAReferenceChange) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RefreshRig refresh(env);
+    REQUIRE(refresh.Start(BuildChain, {1, 2, 3, 4, 5, 6}));
+    const AssetLease two = refresh.Load(2);
+    AssetLease three = refresh.Load(3);
+    const AssetLease six = refresh.Load(6);
+    REQUIRE(two.IsValid() && three.IsValid() && six.IsValid());
+    REQUIRE(refresh.ReplaceHard(two.Object(), 0, six.Object()));
+    REQUIRE(refresh.Drain());
+    Array<AssetLease> direct(env.allocator);
+    REQUIRE(refresh.rig.manager->AppendLoadedHardDependencies(two, direct));
+    REQUIRE(direct.Size() == 2);
+    CHECK(direct[0].Asset() == FixedId(3) && direct[1].Asset() == FixedId(6));
+
+    direct.Clear();
+    three = AssetLease();
+    REQUIRE(refresh.Drain());
+    CHECK(refresh.CountPackages().packages == 2);
+    REQUIRE(refresh.rig.manager->AppendLoadedHardDependencies(two, direct));
+    CHECK(direct.Size() == 1 && direct[0].Asset() == FixedId(6));
 }
 
 // 지난 판 lease의 의존 목록은 그 판이 실제로 가리키는 패키지이고, 새 판의 목록과 섞이지 않는다.

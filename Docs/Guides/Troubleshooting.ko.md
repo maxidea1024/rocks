@@ -76,6 +76,7 @@
 | 바닥에 딱 맞게 놓인 상자가 들어 올려지지 않는다. 평평한 메시 바닥에서 벽 같은 법선이 나온다 | 5.14 |
 | 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다 | 5.15 |
 | Deferred에서만 평평한 면이 통째로 검어지거나 지형에 마름모 무늬의 그림자가 흩어진다 | 5.16 |
+| 라이트맵만 있고 볼륨 라이트맵이 없는 장면에서 구운 물체에 얼룩진 그림자가 생긴다 | 5.17 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -88,6 +89,7 @@
 | `Fullscreen`으로 저장한 뒤 시작하자마자 화면이 멈추고 앱이 최소화된다 | 6.10 |
 | 간접광을 끄거나 SVOTI로 두면 반사가 디더처럼 깨진다. 간접광을 껐는데 반사가 Radia로 보인다 | 6.11 |
 | World Position Offset이 있는 스플라인 메시가 가만히 있어도 번지거나 잔상이 남는다. 장면 SM의 velocity만 실패한다 | 6.12 |
+| 카메라를 세워 두었는데 Radia의 밝기가 몇 초 뒤 갑자기 바뀐다. 금속의 반사가 지글거린다. Reflections 보기가 출렁인다 | 6.13 |
 | glTF 메시가 90도 돌아가 있거나 요철이 뒤집혔다 | 7.1 |
 | 쿠킹이나 셰이더 시험이 멈춘 듯하다 | 7.2 |
 | 빌드가 오류 없이 종료 코드 1로 끝난다 | 7.3 |
@@ -120,7 +122,7 @@
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
-| 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다 | 7.33 |
+| 빌드가 `Include ownership check failed`로 실패한다(컴파일 전이나 뒤) | 7.33 |
 | 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
 | policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다 | 7.35 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
@@ -137,8 +139,17 @@
 | GPU 장치가 끊겼는데(`Destroyed`) 로그에 이유가 없다 | 7.47 |
 | 빌드가 `파일 이름이나 확장명이 너무 깁니다`로 멈춘다 | 7.48 |
 | 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다 | 7.49 |
-
 | 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`, 조명 굽기가 `IGN017`로 실패한다 | 7.50 |
+| `PublicHeaderChecks_*`만 "undefined template 'rocks::detail::SetterAccess<…>'"로 컴파일되지 않는다 | 7.51 |
+| `EngineTests`를 직접 돌리면 셰이더 워커 시험만 실패한다 | 7.52 |
+| 경고나 오류의 수를 세는 시험이 묶어 돌릴 때만 실패한다 | 7.53 |
+| 에디터에서 부른 함수가 바꾼 객체를 관찰자가 보지 못하고, 실행 취소에 앞 값이 없다 | 7.54 |
+| 광선 추적 반사를 켜면 첫 프레임에서 화면이 멈추거나 장치가 끊긴다 | 7.55 |
+| Sparks 디버거가 시작을 시키고 바로 떠나면 게임이 첫 레벨 앞에서 멈춘 채 남는다 | 7.56 |
+| 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다 | 7.57 |
+| 이름으로 객체를 찾는 코드가 첫 객체만 맞고 둘째부터 찾지 못한다 | 7.58 |
+| 시험 에셋을 더하고 쿠킹했는데 장면이 그 에셋을 찾지 못한다 | 7.59 |
+| 머티리얼 하나 때문에 쿠킹이 `InvalidArgument`로 끝난다 | 7.60 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -158,6 +169,7 @@
 | "Multiple Values"로 바뀐 숫자 칸에 새 값을 쳐도 그 값이 버려진다 | 8.17 |
 | 격자나 타임라인을 누른 뒤에는 `Left`·`Right` 단축키가 듣지 않고 초점만 옮겨진다 | 8.18 |
 | 블렌드 격자에서 표본을 끄는 사이 실행 취소하면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고친 뒤 내용이 사라진다 | 8.19 |
+| 글자를 그리다가 `ft_hash_num_lookup`에서 접근 위반으로 죽는다 | 8.20 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -449,14 +461,17 @@
 
 - **원인:** CPU가 붐비면 제출 fence를 돌려받는 것이 늦어 칸이 모자랐다.
 - **고침:** 칸을 늘리고, 모자라면 가장 오래된 제출을 기다린다.
-- **따로 남은 문제:** 장치 손실(드라이버 기록 `TEX FORMAT`)과 깨진 3D 장면은 원인을 확정하지 못했고 지금은 재현되지 않는다. GTX 1060(드라이버 560.94)에서만 보았다.
+- **따로 남은 문제:** 장치 손실(드라이버 기록 `TEX FORMAT`)과 깨진 3D 장면은 원인을 확정하지 못했다. 가끔만 나고, GTX 1060(드라이버 560.94)에서만 보았다.
   - **모양:** HUD는 멀쩡하고 3D 장면에만 블록 모양 잡음과 대각선 줄이 나온다. 같은 장면이 D3D12, D3D11, lavapipe에서는 정상이었다.
   - **깨지던 때:** 2026-12-27 23:43부터 12-28 00:10 사이. Sandbox의 월드 패널 장면을 `--graphics=vulkan`으로 돌리면 다른 GPU 작업 없이도 16번 중 13번 깨졌다. 장치 손실 네 번은 다른 GPU 시험과 겹쳤을 때 났다. 그날은 03:19부터 드라이버 오류(`nvlddmkm` 13·153)가 여러 번 있었다.
   - **정상인 때:** 2026-12-28에 사용자가 그래픽 드라이버와 dwm을 다시 시작한 뒤. 같은 장면이 41번 모두 정상이고 드라이버 오류도 없었다(커밋 1265120e4b와 그 앞 빌드 33번, ui-main 12-28 빌드 8번).
   - **추정:** 앞선 장치 손실 뒤에 드라이버 상태가 나빴던 것으로 보인다. 깨지던 ui-main 빌드와 정상인 ui-main 빌드는 Vulkan 코드가 제출 fence 칸 처리만 다르다. 깨지던 실행 파일이 남아 있지 않아 같은 파일로 견주지는 못했다.
   - **아니었던 것:** `render.graph.transient_aliasing=0`으로 꺼도 나아지지 않았다. 검증 계층과 동기화 검증의 위반은 0이다.
+  - **다시 난 때:** 2026-12-30 13:13. Sandbox `--self-test`의 월드 화면 Vulkan 캡처(반사 캡처를 처음 그린 프레임 5–6)에서 장치를 잃었다. 다른 GPU 시험은 없었다. 같은 화면이 lavapipe에서는 정상이고 검증 메시지도 없었다.
+  - **가능성이 낮은 것:** 묶인 텍스처가 없을 때 셰이더가 선언한 차원과 상관없이 2D 흰 텍스처를 대신 묶는 길(`BoundTexture`, `SetTexture`). lavapipe로 같은 장면을 돌리며 중단점을 걸었더니 한 번도 지나지 않았다. 1060에서는 확인하지 않았다.
   - **다시 보면:** 먼저 System 기록에서 `nvlddmkm` 오류를 찾는다. 있으면 드라이버를 다시 시작하고(`Win+Ctrl+Shift+B`) 같은 실행 파일로 다시 돌린다. 그래도 깨지면 코드 문제이므로 그 실행 파일과 쿠킹 결과를 지우지 않고 남긴다.
   - **주의:** 손실이 나면 같은 GPU를 쓰던 다른 시험도 실패할 수 있다. 반복해서 돌리는 스크립트는 첫 손실에서 멈추게 한다.
+  - **주의:** `--self-test-device=d3d12`를 줘도 `--self-test`는 월드 화면 시험의 Vulkan 자식을 띄운다. 빼려면 `--renderer-self-test`를 쓰거나 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
 
 ### 5.4 GPU trace에 빠진 프레임이 많다
 
@@ -540,11 +555,19 @@
 - **고침:** `BindMaterial`이 먼저 `MaterialDraw::textureSamplerSlots`의 자리를 비운다. `MaterialDraw`를 새로 채우는 코드는 이 칸도 채워야 한다.
 - **스펙:** [구운 조명 그리기](../Design/Renderer/30-RS7Design/30.06-BakedLighting.ko.md) 30.6.4절.
 
-### 5.16 Deferred에서만 평평한 면이 통째로 검어지거나 지형에 마름모 무늬의 그림자가 흩어진다
+### 5.16 Deferred에서만 평평한 면이 통째로 검어지거나 지형에 마름모 무늬나 삼각형 경계를 따라가는 검은 선이 생긴다
 
 - **원인:** contact shadow(광원의 `contactShadowLength`)가 깊이를 texel 하나로 반올림해 읽는다. 비스듬히 본 면에서는 반 픽셀의 깊이 차이가 광선이 면에서 뜬 높이보다 커서 면이 자기를 가린다. 해를 향한 면에서도 일어난다. UE의 식에도 있는 오차다.
 - **확인한 방법:** 같은 화면을 `--set=render.contact_shadows=0`으로 찍으면 사라진다. 그림자 맵의 설정을 바꿔도 그대로다. Forward+에는 불투명 표면의 contact shadow가 없어 나타나지 않는다.
-- **고침:** 셰이더가 시작 면보다 앞에 있는 깊이만 가림으로 친다(Renderer 34.2절 "시작 면", 개정 912). 고친 뒤에도 보이면 셰이더를 다시 쿠킹했는지 본다.
+- **고침:** 셰이더가 시작 면보다 앞에 있는 깊이만 가림으로 친다(Renderer 34.2절 "시작 면", 개정 912). 삼각형 경계의 선은 맞은 면의 깊이를 광선이 지나는 자리에서 비교하고("맞은 면", 개정 915) 완만하게 이어진 이웃 면을 가림으로 치지 않아 없앤다("이어진 면", 개정 916). 그 뒤에 능선에 남던 점은 빛이 면을 스치는 자리와 바로 옆 픽셀을 따로 다루어 없앤다("스치는 빛"·"이웃 texel", 개정 917). 깊이 꺾인 골에 남는 어두운 픽셀은 실제로 지는 그림자다. 고친 뒤에도 보이면 셰이더를 다시 쿠킹했는지 본다.
+
+### 5.17 라이트맵만 있고 볼륨 라이트맵이 없는 장면에서 구운 물체에 얼룩진 그림자가 생긴다
+
+- **조건:** 볼륨 라이트맵이 꺼졌거나 태양의 채널이 0이 아니고, 움직이는 물체가 구운 물체 가까이에 있다.
+- **원인:** 움직이는 물체가 정적 그림자를 받으려고 그리는 깊이 지도(preshadow)를 구운 물체의 픽셀도 읽는다. 그 물체 자신이 지도에 들어 있는데 깊이 bias가 0이어서 자기 표면에 가려졌다.
+- **고침:** 정적 물체도 읽을 수 있는 장면에서는 자기 그림자와 같은 깊이 bias와 전이 폭을 쓴다(`ShadowSetup.cpp`).
+- **확인한 방법:** renderer self test의 장면 OS가 D3D12와 Vulkan에서 통과한다. 시험은 `ObjectShadowTests.cpp`다.
+- **스펙:** [구운 조명 30.6.6절](../Design/Renderer/30-RS7Design/30.06-BakedLighting.ko.md)
 
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
@@ -643,6 +666,27 @@
 - **교훈:** 기능 둘을 합친 뒤에는 두 기능의 장면 시험을 모두 돌린다. 장면 SM은 합친 묶음에서 돌리지 않았다.
 - **스펙:** [스플라인 메시](../Design/Renderer/56-SplineMeshDesign.ko.md) 56.10.4절.
 
+### 6.13 카메라를 세워 두어도 화면이 출렁인다(Radia, 금속, Reflections 보기)
+
+서로 다른 원인 넷이 섞여 있다. 먼저 간접광을 끄고, 다음에 반사를 꺼서 가른다.
+
+- **Radia의 밝기가 4–5초 뒤 갑자기 바뀐다.**
+  - 원인: 셰이더는 그 자리의 가장 고운 surface cache 페이지를 읽는데, 쓰였다는 기록은 원한 단계의 페이지에만 남았다. 읽고 있는 페이지가 `keep_unused_frames`(256프레임) 뒤에 버려졌다. UE 5.8도 같은 구조다.
+  - 고침: 읽은 페이지도 따로 적는다(Renderer 개정 821).
+- **금속의 반사가 지글거린다(간접광 끔, TAA).**
+  - 원인: 화면 공간 반사의 노이즈 주기를 8에서 32프레임으로 늘린 뒤(6.11), 반사 전용 시간 필터가 느린 성분을 다 지우지 못했다.
+  - 고침: 필터가 새 프레임을 섞는 비율을 1/8에서 1/16으로 낮췄다(Renderer 개정 821). 일부만 준다. 주기를 되돌리면 6.11의 그물무늬가 다시 생긴다.
+- **Radia를 켜면 화면 전체가 늘 조금씩 울렁거린다.**
+  - 원인: 화면 probe의 자리가 프레임마다 바뀌고 10프레임만 쌓는다(UE와 같다). `render.radia.probe.fixed_jitter=0`으로 자리를 고정하면 블록의 표준편차가 0.359에서 0.169로 준다.
+  - 상태: 고치지 않았다. `render.radia.probe.temporal.max_frames=20`이면 흔들림의 상위 1%가 4.4에서 3.2로 줄지만, 움직이는 물체의 잔상을 아직 재지 않아 기본값은 10이다. DLSS를 켜면 눈에 띄지 않는다(사용자 확인).
+- **Reflections 보기에서만 심하게 출렁이고 밝아진다.**
+  - 원인: 이 보기는 모든 표면을 완전한 거울로 바꾼다. 화면 공간 반사가 지난 프레임의 결과를 읽으므로 거울끼리 빛이 쌓인다(평균 70.6에서 1000프레임 뒤 82). 보통 화면(Lit)의 평균은 97프레임 동안 76.43–76.44였다.
+  - 상태: 보기의 특성이라 고치지 않는다.
+- **고친 뒤(2026-12-29):** 급변은 일곱 번 중 한 번도 나지 않았다. 금속의 지글거림은 TAA에서 8–24% 줄었을 뿐이고 TSR에서는 그대로다. 손잡이 같은 가는 금속 선의 깜박임은 반사가 아니라 TAA·TSR의 jitter 때문이라 반사를 꺼도 남는다.
+- **가리는 법:** `--fixed-frame-delta`와 `--capture-video`로 카메라를 세운 프레임을 받아 픽셀마다 변화를 잰다. 급변은 1초로는 보이지 않으므로 300프레임 넘게 받는다. GTX 1060(3GB)의 1080p Radia는 메모리가 넘쳐 느려지므로 1280x720으로 잰다.
+- **교훈:** 노이즈의 주기를 바꾸면 그것을 거르는 필터도 함께 잰다. 캐시의 사용 기록은 요청한 것이 아니라 읽은 것으로 남긴다.
+- **스펙:** [RS10 설계](../Design/Renderer/34-RS10Design.ko.md) 34.2절, [surface cache 되먹임](../Design/Renderer/37-RadiaDesign/37.05l-RD5b-SurfaceFeedback.ko.md) 4.1절.
+
 ### 7.1 glTF 메시가 90도 돌아가 있거나 요철이 뒤집혔다
 
 - **원인:** 임포터의 축 변환이 UE와 달랐고, 노멀 맵의 초록 채널을 뒤집지 않았다. 시험이 틀린 값을 기대값으로 고정하고 있어 통과했다.
@@ -657,8 +701,8 @@
 
 ### 7.3 빌드가 오류 없이 종료 코드 1로 끝난다
 
-- **원인:** 빌드가 도는 동안 같은 worktree의 파일이 바뀌었다. 소스 편집, 에셋 임포트, 쿠킹이 모두 해당한다.
-- **고침:** 한 worktree에서는 빌드, 임포트, 쿠킹, 편집을 차례로 한다. 로그의 마지막 `Native build:` 줄과 종료 코드를 함께 본다.
+- **원인:** 빌드가 도는 동안 같은 worktree의 파일이 바뀌었다. 소스 편집, 에셋 임포트, 쿠킹이 모두 해당한다. 같은 worktree에서 도는 시험도 그렇다. 시험이 저장소 안에 만들었다 지우는 임시 폴더를 빌드가 바뀐 입력으로 본다.
+- **고침:** 한 worktree에서는 빌드, 시험, 임포트, 쿠킹, 편집을 차례로 한다. 로그의 마지막 `Native build:` 줄과 종료 코드를 함께 본다.
 
 ### 7.4 셰이더를 고친 뒤 renderer self test가 옛 결과를 낸다
 
@@ -757,6 +801,7 @@
 - **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
 - **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
 - **다른 고침:** 타입만 구분하면 되는 표는 `&GeneratedType<T>::Schema` 대신 `&TypeOf<T>`를 담으면 `constexpr`로 둘 수 있다(예: `InputCurveAssets.cpp`).
+- **열거형은:** `TypeOf`가 없으므로 `GeneratedType<E>::Schema()`를 부르는 함수 템플릿을 헤더에 두고 그 주소를 담는다(예: `RigNodePin.h`의 `RigEnumSchemaOf`, `CVarEnum.h`의 `ReflectedEnumSchema`).
 - **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
 
 ### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
@@ -846,11 +891,11 @@
 - **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
 - **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
 
-### 7.33 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다
+### 7.33 빌드가 `Include ownership check failed`로 실패한다(컴파일 전이나 뒤)
 
-- **증상:** 컴파일 오류는 없는데 네이티브 빌드가 끝에서 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
-- **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 소유 모듈 검사는 컴파일이 모두 끝난 뒤 실제 include 기록으로 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b).
-- **확인한 방법:** plan-only, 문법 검사, policy는 모두 통과했다. 이 셋으로는 찾을 수 없고 네이티브 빌드에서만 나온다.
+- **증상:** 컴파일 오류는 없는데 네이티브 빌드가 실패한다. 확실한 위반이면 아무것도 컴파일하지 않고 처음에 실패하고(`Not run: the include ownership check failed first.`), 전처리 조건 안의 include처럼 미리 알 수 없는 위반이면 컴파일이 끝난 뒤 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
+- **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 검사는 컴파일 전에 소스의 `#include`를 따라가며 한 번, 컴파일 뒤에 실제 include 기록으로 한 번 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b·BS1c).
+- **확인한 방법:** `build ... --plan-only on`이 위반을 `note: Include ownership: ...`으로 알린다(컴파일하지 않고 미리 볼 수 있다). 조건 안의 include는 네이티브 빌드에서만 나온다. 문법 검사와 policy는 이 위반을 보지 않는다.
 - **고침:** 시험이면 `Programs/FoundationTests/FoundationTests.Build.cs`의 `TestGroupModules`에서 그 시험이 속한 모듈의 목록에 헤더의 소유 모듈을 더한다. 시험이 아닌 소스면 그 모듈의 `Build.cs`에 의존을 더한다. 고친 뒤에는 `Rocks.Engine.Rules.csproj`를 먼저 다시 빌드한다. 시험에 새 include를 더할 때는 그 헤더의 모듈이 목록에 있는지 미리 본다.
 
 ### 7.34 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다
@@ -969,6 +1014,74 @@
 - **확인한 방법:** 두 폴더에 있는 exe의 시각을 견줬다. 옛 `ShaderCompileWorker.exe`의 이름을 바꾸자 셰이더 단계가 모두 통과했다. 옛 `IgnisWorker.exe`의 이름도 바꾸자 조명 단계까지 모두 통과했다.
 - **고침:** Core의 `FindCompanionProgram`이 두 자리를 모두 보고 나중에 쓴 파일을 고른다. 고치기 전의 실행 파일이면 옛 워커의 이름을 바꾼다.
 - **스펙:** [선행 타깃](../Design/BuildTargets/03-Design/03.11-PrerequisiteTargets.ko.md) 3.11절.
+
+### 7.51 `PublicHeaderChecks_*`만 "implicit instantiation of undefined template 'rocks::detail::SetterAccess<…>'"로 컴파일되지 않는다
+
+- **증상:** 모듈의 .cpp는 모두 컴파일되는데 헤더를 하나씩 컴파일하는 검사만 실패한다. 오류는 `Object.h`를 가리키고, note에 `ROCKS_NET_DIRTY`가 나온다.
+- **원인:** 헤더 안의 함수 본문에서 `ROCKS_NET_DIRTY(field)`를 불렀다. 이 매크로는 그 클래스의 생성 헤더(`*.generated.h`)에 있는 정의를 쓴다. .cpp가 생성 헤더를 먼저 include하면 컴파일되지만, 헤더만 따로 컴파일하면 정의가 없다.
+- **고침:** 본문을 .cpp로 옮기고 그 파일에서 생성 헤더를 include한다. 예는 `NetLoadActors.cpp`다.
+
+### 7.52 `EngineTests`를 직접 돌리면 셰이더 워커 시험만 실패한다
+
+- **증상:** `ShaderWorkerChannel_*`와 `ShaderWorkerProtocol_HeaderAndToolTable`이 `AddFormat("D3D12_SM6")`나 `LoadShaderFormatDefinition`에서 실패한다. 워커는 새로 지은 것이다.
+- **원인:** 셰이더 형식 폴더를 저장소 기준의 상대 경로로 읽는데, 저장소가 아닌 폴더에서 실행 파일을 불렀다.
+- **확인한 방법:** 같은 실행 파일을 저장소 맨 위 폴더에서 다시 부르자 모두 통과했다.
+- **고침:** 저장소(worktree)의 맨 위 폴더에서 실행한다.
+
+### 7.53 경고나 오류의 수를 세는 시험이 묶어 돌릴 때만 실패한다
+
+- **증상:** 혼자 돌리면 통과하는 시험이, 다른 시험과 한 프로세스에서 돌리면 로그 수가 모자라 실패한다.
+- **원인:** "처음 한 번만 알림" 표시가 프로세스에 하나다. 앞의 시험이 이미 써 버렸다.
+- **고침:** 표시를 그 객체(World, 연결, 서버)로 옮긴다. 옮길 수 없으면 시험이 표시를 되돌리고 시작한다.
+
+### 7.54 에디터에서 부른 함수가 바꾼 객체를 관찰자가 보지 못하고, 실행 취소에 앞 값이 없다
+
+- **증상:** 버튼 함수가 `World::With`로 다른 객체를 바꾸면 값은 바뀌는데 `EditorWriteObserver::OnBeforeWrite`가 불리지 않는다. 시험은 `WorldEditorButtonChange_ActorLocationTellsTheRootComponent`에서 드러났다.
+- **원인:** 편집 호출 구간에서는 `ObjectRegistry`가 객체를 빌려주기 전에 관찰자에게 알린다. 새로 더한 빌리는 길(주소를 함께 주는 `Resolve`, `ResolveMany`)이 이 알림을 하지 않았다.
+- **고침:** 두 길도 잠그기 전에 `NoteEditorBorrow`를 부른다. 시험은 `EditorWriteObserver_AddressLoansAreTold`다.
+- **더할 때 볼 것:** `ObjectRegistry`에 빌리는 함수를 더하면 `editorWriteObserver_`가 있을 때 빌려줄 객체를 모두 알려야 한다.
+
+### 7.55 광선 추적 반사를 켜면 첫 프레임에서 화면이 멈추거나 장치가 끊긴다
+
+- **증상:** 옵션에서 Reflections를 Ray Traced로 고르면 화면이 멈춘다. WARP에서는 오류 없이 한 프레임이 끝나지 않는다. RTX 3070 Ti에서는 GI와 반사를 함께 켠 첫 프레임에 장치가 끊겼다.
+- **조건:** 히트를 한 번만 비추는 경로(`max_bounces` 1)다. 스택 배치에 따라 달라지므로 빌드 구성이나 컴파일러가 바뀌면 우연히 괜찮을 수 있다.
+- **원인:** `AddHitLighting`이 `radia_probe::Recorder`에 상수를 임시 값으로 넘겼다. `Recorder`는 상수를 참조로 보관하므로 `Add`가 읽을 때는 이미 사라졌고, 그 스택 자리를 바로 뒤에 만든 이름표가 덮었다. 셰이더가 읽은 광원 수가 약 36억이 되어 광원 루프가 끝나지 않았다. 3070 Ti에서 장치가 끊긴 것도 이 때문으로 보이며, 그 카드에서 고친 판을 확인해야 확정된다.
+- **확인한 방법:** WARP에서 멈춘 프로세스를 `cdb -pv`로 붙어 `.dump /ma`로 떴다. 광원 루프의 번호는 약 3천만이었고, 상수 자리에는 `forwardLight_lightData`, `rayScene`, `rayGeometries`를 가리키는 `StringView` 셋이 있었다. 라이팅 룸 320x180에서 고치기 전에는 29분이 넘어도 첫 반사 프레임이 끝나지 않았고, 고친 뒤에는 99초에 24프레임을 오류 없이 그렸다.
+- **고침:** 상수를 지역 변수로 두고 넘긴다. `Recorder`에 `const Constants&&`를 받는 생성자를 `= delete`로 두어 임시 값을 넘기면 컴파일되지 않는다.
+- **아니었던 것:** 셰이더 변환이 느린 것(멈춘 스레드가 셰이더를 실행하고 있었다), 간접 dispatch의 묶음 수가 큰 것(묶음 번호가 10초 동안 바뀌지 않았다), 광선 자체가 끝나지 않는 것.
+
+### 7.56 Sparks 디버거가 시작을 시키고 바로 떠나면 게임이 첫 레벨 앞에서 멈춘 채 남는다
+
+- **증상:** `script.debug_wait`를 켠 게임이나 시험 `ScriptDebugSubsystem_WaitsOnlyBeforeTheFirstWorld`가 드물게 끝나지 않는다(시험을 되풀이하면 115–240회에 한 번쯤). 게임 스레드는 `ScriptDebugController::WaitForStart`에서 기다리고, 붙어 있는 디버거는 없다.
+- **원인:** 디버거의 `start` 요청과 연결이 끊긴 알림을 게임이 큐에서 한꺼번에 꺼냈다. 끊김을 처리하면서 방금 받은 `start`의 표시도 지워, 새 디버거를 끝없이 기다렸다.
+- **확인한 방법:** 시험 `ScriptDebugController_StartThenLeaveEndsTheWait`가 두 알림이 모두 큐에 든 뒤에만 게임이 큐를 보게 해 같은 상황을 매번 만든다.
+- **고침:** `start`를 받으면 그 기다림이 끝난다. 그 뒤에 연결이 끊겨도 다시 기다리지 않는다. `start`를 보내지 않고 떠난 디버거는 붙지 않은 것과 같아, 전처럼 다음 디버거를 기다린다.
+- **스펙:** [Sparks 디버거](../Design/SparksDebugger.ko.md) 5.2절.
+
+### 7.57 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다
+
+- **증상:** `GetSubsystem<T>()`가 EngineModular나 RocksStrata에서만 `nullptr`이다. EngineTests는 통과한다. 예: 메시가 덮어쓴 머티리얼의 물리 재질이 비어 `MeshMaterial_OverrideResolvesThroughLoader`가 실패했다.
+- **원인:** 타입의 번호를 템플릿 안의 전역 주소로 정한다. DLL마다 그 전역이 따로 있어 같은 타입의 번호가 달라진다.
+- **확인한 방법:** 같은 시험이 EngineTests에서는 통과하고 EngineModularTests에서만 실패한다. 타입의 헤더에 `ROCKS_DECLARE_NATIVE_TYPE_KEY`가 없다.
+- **고침:** 다른 모듈이 찾는 타입의 헤더에 `ROCKS_DECLARE_NATIVE_TYPE_KEY`, cpp에 `ROCKS_DEFINE_NATIVE_TYPE_KEY`를 둔다. 예는 `BodyMaterialResolverSubsystem`이다. 시험만 다른 DLL에서 찾는 타입(디버그 표시의 상태)도 같다.
+
+### 7.58 이름으로 객체를 찾는 코드가 첫 객체만 맞고 둘째부터 찾지 못한다
+
+- **증상:** Actor의 컴포넌트를 차례로 돌며 이름을 견주는데, 찾는 것이 첫 컴포넌트일 때만 찾는다. 예: `ControlRigComponent`의 잇기가 둘째 컴포넌트부터 이어지지 않았다.
+- **원인:** `ObjectRegistry::GetName`은 `out`을 비우지 않고 뒤에 붙인다. 같은 `String`을 반복에서 다시 쓰면 앞 이름이 남아 `ArmHand`처럼 이어진 글과 견준다.
+- **확인한 방법:** 컴포넌트가 둘 이상인 Actor로 시험하면 늘 실패한다.
+- **고침:** 부르기 전에 `name.Clear()`를 부르거나, 반복 안에서 새 `StringBuilder`를 만든다.
+
+### 7.59 시험 에셋을 더하고 쿠킹했는데 장면이 그 에셋을 찾지 못한다
+
+- **증상:** 쿠킹은 성공하고, 화면 시험만 에셋을 읽지 못해 실패한다.
+- **원인:** 새 폴더가 쿠킹 목록에 없다. `alwaysCook`에 든 폴더와, 거기서 참조한 에셋만 쿠킹한다. 시험이 이름으로 여는 에셋은 아무도 참조하지 않는다.
+- **고침:** 프로젝트의 `Config/CookSettings.json5`에서 `alwaysCook`에 그 폴더를 더하고 다시 쿠킹한다. Sandbox는 `Programs/Sandbox/TestContent/Config/CookSettings.json5`다.
+
+### 7.60 머티리얼 하나 때문에 쿠킹이 `InvalidArgument`로 끝난다
+
+- **원인:** `.rmaterial`의 `usage.vertexInputs`에 없는 이름이 있다. 이 문제를 본 때는 `InstancedStaticMesh`였다. 인스턴스 묶음은 `StaticMesh` 정점 입력으로 그리므로 따로 적지 않는다.
+- **고침:** 없는 이름을 지우고 다시 임포트한 뒤 쿠킹한다. 쓸 수 있는 이름은 `MaterialSchema/VertexInputUsage.h`에 있다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
@@ -1096,6 +1209,14 @@
 - **고침:** `AnimationBlendEdits`는 끄는 동안 다시 읽지 않는다. 놓을 때 에셋의 세대가 달라졌으면 끌던 것을 버리고 알린다. 마지막에 읽지 못한 에셋은 `CanEdit`이 거짓이다. 컴포지션의 `AnimationCompositionEdits`도 같다.
 - **확인한 방법:** 두 경우의 시험을 더했다(`AnimationBlendEditsTests.cpp`, `AnimationCompositionEditsTests.cpp`).
 - **스펙:** [AnimationBlend 10.6.1절](../Design/AnimationBlend/10-EditorDetail/10.06-DetailsSave.ko.md)
+
+### 8.20 글자를 그리다가 `ft_hash_num_lookup`에서 접근 위반으로 죽는다
+
+- **증상:** 호출 스택의 맨 위가 `ft_hash_num_lookup`, 그 아래가 `af_latin_hints_apply`다.
+- **조건:** 자동 힌팅(`Auto`·`AutoLight`)이나 자체 힌팅이 없는 글꼴에서, 글꼴 라이브러리의 할당이 실패했거나 글꼴에 유니코드 문자 맵이 없을 때다.
+- **원인:** FreeType 2.15.0의 결함이다. 자동 힌팅은 글리프에서 문자를 찾는 해시를 만들다 실패해도 그 오류를 버리고, 만들지 못한 해시를 그대로 읽는다. 같은 파일에서 초기화에 실패한 해시의 해제와 크기를 늘리지 못한 해시도 깨진다.
+- **확인한 방법:** 할당을 하나씩 실패시키는 시험 `TextLayoutBackend_FontsSurviveEveryAllocationFailure`가 고치기 전에는 접근 위반으로 끝난다. 화면에서 본 증상은 아니다.
+- **고침:** `src/base/fthash.c`가 없는 해시와 테이블을 빈 것으로 다루고, 늘리지 못하면 옛 테이블을 남긴다. `Engine/Source/ThirdParty/FreeType/ThirdParty.json`의 `modifications`에 적었다. FreeType 판을 올릴 때 이 고침이 아직 필요한지 본다.
 
 ## 3. 항목을 더하는 방법
 

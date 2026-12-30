@@ -23,6 +23,8 @@ private:
     };
 
     Result<void> Fail(ErrorCode error, const char* reason) noexcept;
+    // 원소 단위로 보내지 않는 컨테이너가 상한을 넘는지다.
+    Result<void> CheckContainer(uint64 maxBits, bool holdsText) noexcept;
     Result<void> AddSourceField(const NetValueShape& shape, uint32 source) noexcept;
     Result<void> AddField(const FieldInput& input) noexcept;
     Result<uint8> FindOrAddGroup(StringView name) noexcept;
@@ -42,6 +44,7 @@ private:
     NetSchema& schema_;
     NetSchemaFailure& failure_;
     bool numberedObjects_ = false;
+    bool arguments_ = false;
 };
 
 } // namespace rocks::net

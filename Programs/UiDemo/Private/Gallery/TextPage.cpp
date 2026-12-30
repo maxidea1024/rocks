@@ -1,5 +1,6 @@
 #include "TextPage.h"
 
+#include "GalleryMaterials.h"
 #include "Markdown/MarkdownSection.h"
 #include "RichText/RichTextSection.h"
 
@@ -9,6 +10,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 namespace rocks::ui::gallery {
 
@@ -449,10 +451,94 @@ Result<SharedPtr<Element>> MakeParagraphTable(GalleryContext& context) noexcept 
     return Result<SharedPtr<Element>>::Success(grid.Value());
 }
 
+// 글꼴 에셋 견본이다(Docs/Design/Font 14.7절): 문자 셋을 섞은 글을 두 크기와 외곽선으로 보인다.
+// 쿠킹이 없으면 안내 글자 한 줄이다.
+Result<SharedPtr<Element>> MakeFontAssetTable(GalleryContext& context,
+                                              FontAssetSample& sample) noexcept {
+    Allocator& allocator = context.allocator;
+    auto grid = SharedPtr<Grid>::TryMake(allocator, allocator);
+    if (!grid) {
+        return Result<SharedPtr<Element>>::Failure(grid.Error());
+    }
+
+    uint32 row = 0;
+    const auto add = [&](StringView name, StringView usage,
+                         const SharedPtr<TextLabel>& label) noexcept {
+        auto spec = MakeText(context, usage, SmallFont, ColorRef::Specified(LabelColor));
+        return spec ? AddRow(context, *grid.Value(), row++, name, spec.Value(), label)
+                    : Result<void>::Failure(spec.Error());
+    };
+    GalleryMaterials* materials = context.materials;
+    if (materials == nullptr || materials->FontSource() == UiFontSourceId::None) {
+        auto notice = MakeText(context, "Cook Programs/UiDemo/GalleryContent to see font assets",
+                               NormalFont, ColorRef::Specified(LabelColor));
+        if (!notice) {
+            return Result<SharedPtr<Element>>::Failure(notice.Error());
+        }
+
+        if (auto added = add("GalleryFont", "FontStyle::font", notice.Value()); !added) {
+            return Result<SharedPtr<Element>>::Failure(added.Error());
+        }
+
+        sample.notice = true;
+        return Result<SharedPtr<Element>>::Success(grid.Value());
+    }
+
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text,
+                                                     materials->FontSource());
+    if (!shaper) {
+        return Result<SharedPtr<Element>>::Failure(shaper.Error());
+    }
+
+    sample.shaper = shaper.Value();
+    const UiAssetKey font = materials->AssetKey(GalleryAsset::Font);
+    const FontOutline outline{.size = SampleOutlineSize,
+                              .color = ColorRef::Specified(SampleOutlineColor)};
+
+    struct Row {
+        const char* name;
+        const char* usage;
+        FontStyle style;
+        SharedPtr<TextLabel>* label;
+    };
+
+    const Row rows[] = {{"GalleryFont 10",
+                         "FontStyle::font = GalleryFont",
+                         {.size = NormalFontSize, .font = font},
+                         &sample.normal},
+                        {"GalleryFont 14",
+                         "FontStyle::font, size 14",
+                         {.size = LargeFontSize, .font = font},
+                         &sample.large},
+                        {"GalleryFont 14 - outline",
+                         "FontStyle::font, outline 2",
+                         {.size = LargeFontSize, .outline = outline, .font = font},
+                         &sample.outlined}};
+    for (const Row& entry : rows) {
+        auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+        if (!label) {
+            return Result<SharedPtr<Element>>::Failure(label.Error());
+        }
+
+        if (auto bound = label.Value()->BindText(
+                Text::FromValue(context.strings.Get("sample.bidi")), sample.shaper, entry.style);
+            !bound) {
+            return Result<SharedPtr<Element>>::Failure(bound.Error());
+        }
+
+        *entry.label = label.Value();
+        if (auto added = add(entry.name, entry.usage, label.Value()); !added) {
+            return Result<SharedPtr<Element>>::Failure(added.Error());
+        }
+    }
+
+    return Result<SharedPtr<Element>>::Success(grid.Value());
+}
+
 } // namespace
 
-Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context,
-                                         GalleryRichTextSamples& richText) noexcept {
+Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context, GalleryRichTextSamples& richText,
+                                         FontAssetSample& fontAsset) noexcept {
     Allocator& allocator = context.allocator;
     auto page = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
     auto columns = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
@@ -511,6 +597,10 @@ Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context,
         if (auto result = section(entry.title, MakeFontTable(context, entry.rows)); !result) {
             return Result<SharedPtr<Element>>::Failure(result.Error());
         }
+    }
+
+    if (auto result = section("FONT ASSET", MakeFontAssetTable(context, fontAsset)); !result) {
+        return Result<SharedPtr<Element>>::Failure(result.Error());
     }
 
     if (auto result = section("PARAGRAPH", MakeParagraphTable(context)); !result) {

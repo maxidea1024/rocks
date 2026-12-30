@@ -6,7 +6,7 @@
 
 그래프에서 고른 노드의 속성을 Details 탭에서 보고 고친다(MED6). 상수 값, 텍스처, 파라미터 이름이 모두 여기서 바뀐다.
 
-상태: 개정 5(2026-12-23 — ME2d 구현, ME2 끝).
+상태: 개정 6(2026-12-30 — 7.6절 머티리얼의 Usage). ME2는 개정 5(2026-12-23)에서 끝났다.
 
 ### 7.1 확인한 사실
 
@@ -78,3 +78,20 @@
 | ME2d | 끄는 동안 반영(MED22) | `GraphNodeEditing_Drag*` 시험 다섯(따라 바뀜·undo 하나, 취소, 다른 쪽 끌기, 밖에서 취소, 편집기가 먼저 사라짐)과 self-check(끄는 동안 노드의 값이 바뀌고 취소하면 돌아옴) |
 
 주석 상자 속성도 같은 길로 보인다(NodeGraph 11.4.12절 GD-V100). 파라미터 묶음(`group`) 후보 목록은 ME7이다.
+
+### 7.6 머티리얼의 Usage
+
+고른 노드가 없을 때 Details는 머티리얼을 보인다. 그 가운데 Usage 분류의 `usage.vertexInputs`는 정점 입력 이름의 배열이라, 이름을 외워 직접 적어야 했고 틀린 이름도 그대로 들어갔다.
+
+- **MED121 Usage는 사용 대상마다 체크 상자 한 줄이다.** UE의 `bUsedWith*` 속성과 같다. 저장 형식은 그대로다(배열에 이름이 있으면 켜짐).
+  - **줄.** 사람이 고르는 사용 대상 열 가지다: Skeletal Mesh, Morph Targets, Clothing, Spline Mesh, Terrain, Plume Sprites, Plume Ribbons, Plume Mesh Particles, Render Target, Static Mesh. 이름은 "Used with Skeletal Mesh"처럼 적는다. 인스턴스 창의 사용 대상 묶음(15.5절)과 같은 표를 쓴다. `Polyte`는 쿠커가 정하므로 없다.
+  - **Static Mesh는 고급 줄이다.** UE의 `bUsedWithStaticMesh`가 `AdvancedDisplay`다.
+  - **UserInterface 머티리얼은 Static Mesh만 보인다.** UE `FMaterialDetailCustomization`과 같다. 영역을 바꾸면 바로 따라 바뀐다. 숨긴 줄의 값은 지우지 않는다.
+  - **표에 없는 이름**이 배열에 있으면 그 이름 그대로 한 줄을 보인다. 끄면 배열에서 빠진다. 조용히 숨기면 무엇 때문에 셰이더가 늘었는지 알 수 없다. 이름은 `Name`처럼 ASCII 대소문자를 가리지 않으므로 `staticmesh`는 Static Mesh 줄이다.
+  - **편집.** 한 번 누르면 undo 하나다. 켜면 배열 끝에 더하고, 끄면 같은 이름을 모두 뺀다. 이미 그 상태면 기록을 남기지 않는다.
+  - **되돌리기 화살표의 기준**은 새 머티리얼이다(Static Mesh만 켜짐 — UE 기본값과 같다). 클래스 기본값은 빈 배열이라 쓰지 않는다.
+  - **복사·붙여넣기**는 보통 bool 칸과 같은 글(`true`·`false`)이다.
+  - **읽기 전용 문서**에서는 줄이 꺼진다.
+- **구조.** UE처럼 창마다 거는 배치다(`AssetDetailsArgs::instanceLayouts`). `MaterialUsageLayout`이 `usage` 필드의 행을 숨기고 자기 줄을 넣는다. 사용자 정의 행만 남은 분류는 맨 뒤로 가므로 `SortCategories`로 7.4절 앞의 순서(Material, Layered Surface, Usage)를 지킨다. 창이 문서를 놓기 전에 배치도 문서를 놓는다.
+- **자동으로 켜지 않는다.** UE의 `bAutomaticallySetUsageInEditor`에 대응하는 설정은 없다. 쿠커가 참조에서 사용 대상을 더하기 때문이다(MaterialSystem 8.4절). 그래서 툴팁은 직접 켜야 하는 경우를 적는다: 코드가 실행 중에 붙이는 머티리얼, 유도하지 않는 Render Target.
+- **시험.** `MaterialUsageLayout_*`: 줄의 이름과 순서, 켜기·끄기·undo 하나, 같은 값, 되돌리기, 표에 없는 이름, 대소문자만 다른 이름, 영역에 따른 보임, 복사·붙여넣기, 읽기 전용, 문서를 놓은 뒤. 화면은 창의 self-check가 `MaterialUsages.ppm`으로 남긴다.

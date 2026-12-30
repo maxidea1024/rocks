@@ -206,6 +206,8 @@ Text ImportReasonText(const AssetBrowserImportFailure& failure) noexcept {
         return UnsavedReasonText;
     case AssetBrowserImportFailureReason::Locked:
         return ImportLockedReasonText();
+    case AssetBrowserImportFailureReason::EditInProgress:
+        return ImportEditOpenReasonText();
     case AssetBrowserImportFailureReason::LeftInTrash:
         return Text::Format(LeftInTrashReasonText,
                             {{"Trash", Text::FromValue(failure.detail.View())}});
@@ -324,6 +326,8 @@ void AssetBrowserDialogPrompter::CloseOpen() noexcept {
             importOptions_->Detach();
             importOptions_.Reset();
         }
+
+        applyAll_.Reset();
     }
 }
 
@@ -515,6 +519,34 @@ AssetBrowserDialogPrompter::ShowCustom(ui::CustomDialog::Args&& args,
     return shown;
 }
 
+Result<void> AssetBrowserDialogPrompter::MakeApplyToAll(const Text& text, bool checked) noexcept {
+    auto check = SharedPtr<ui::CheckBox>::TryMake(allocator_, allocator_);
+    if (!check) {
+        return Result<void>::Failure(check.Error());
+    }
+
+    auto label = ui::MakePlainLabel(allocator_, shaper_, text, ui::NormalFontSize);
+    if (!label) {
+        return Result<void>::Failure(label.Error());
+    }
+
+    auto made = check.Value()->AddLabel(label.Value());
+    if (made && checked) {
+        made = check.Value()->SetState(ui::CheckState::Checked);
+    }
+
+    if (made) {
+        applyAll_ = check.Value();
+    }
+
+    return made;
+}
+
+bool AssetBrowserDialogPrompter::TakeApplyToAll() noexcept {
+    const SharedPtr<ui::CheckBox> check = Move(applyAll_);
+    return check && check->GetState() == ui::CheckState::Checked;
+}
+
 Result<SharedPtr<ui::Element>> AssetBrowserDialogPrompter::MakeImportConflictContent(
     const AssetBrowserImportConflict& conflict) noexcept {
     auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
@@ -564,18 +596,7 @@ void AssetBrowserDialogPrompter::ResolveImportConflict(const AssetBrowserImportC
                                           : Result<void>::Success();
     // 남은 파일이 있을 때만 "Apply to all remaining"이 있다(23장 STD53).
     if (shown && conflict.more) {
-        auto check = SharedPtr<ui::CheckBox>::TryMake(allocator_, allocator_);
-        auto label = ui::MakePlainLabel(allocator_, shaper_, ApplyAllText, ui::NormalFontSize);
-        shown = !check   ? Result<void>::Failure(check.Error())
-                : !label ? Result<void>::Failure(label.Error())
-                         : Result<void>::Success();
-        if (shown) {
-            shown = check.Value()->AddLabel(label.Value());
-        }
-
-        if (shown) {
-            applyAll_ = check.Value();
-        }
+        shown = MakeApplyToAll(ApplyAllText, false);
     }
 
     if (shown) {
@@ -630,8 +651,7 @@ void AssetBrowserDialogPrompter::HandleImportClosed(int32 result) noexcept {
         break;
     }
 
-    chosen.applyToAll = applyAll_ && applyAll_->GetState() == ui::CheckState::Checked;
-    applyAll_.Reset();
+    chosen.applyToAll = TakeApplyToAll();
     (void)answer.ExecuteIfBound(chosen);
 }
 
@@ -712,12 +732,17 @@ void AssetBrowserDialogPrompter::ChooseImportOptions(
     const AssetBrowserImportOptionsQuestion& question, ImportOptionsCallback&& onAnswer) noexcept {
     CloseOpen();
     importOptions_.Reset();
+    applyAll_.Reset();
     auto view = SharedPtr<AssetImportOptionsView>::TryMake(allocator_, allocator_, shaper_);
     Result<void> shown = !view            ? Result<void>::Failure(view.Error())
                          : !EnsureToken() ? Result<void>::Failure(ErrorCode::OutOfMemory)
                                           : Result<void>::Success();
     if (shown) {
         shown = view.Value()->Initialize(question);
+    }
+
+    if (shown && question.canApplyToAll) {
+        shown = MakeApplyToAll(question.options->applyToAllLabel, question.applyToAll);
     }
 
     if (shown) {
@@ -734,6 +759,7 @@ void AssetBrowserDialogPrompter::ChooseImportOptions(
             {.title = question.options->title.Clone(),
              .content = view.Value(),
              .buttons = buttons,
+             .beforeButtons = applyAll_,
              .scrollBoxMaxHeight = ImportOptionsMaxHeight},
             ui::CustomDialog::ClosedCallback::CreateWeakLambda(
                 token_, [this](int32 result) noexcept { HandleImportOptionsClosed(result); }));
@@ -744,6 +770,7 @@ void AssetBrowserDialogPrompter::ChooseImportOptions(
     }
 
     if (!shown) {
+        applyAll_.Reset();
         Log::Warning(LogAssetBrowser,
                      "The Asset Browser could not show the import options ({Error}); the import "
                      "is canceled",
@@ -771,6 +798,7 @@ void AssetBrowserDialogPrompter::HandleImportOptionsClosed(int32 result) noexcep
     open_.Reset();
     ImportOptionsCallback answer = Move(pendingImportOptions_);
     const SharedPtr<AssetImportOptionsView> view = Move(importOptions_);
+    const bool applyToAll = TakeApplyToAll();
     if (!view) {
         (void)answer.ExecuteIfBound(AssetBrowserImportOptionsAnswer{});
         return;
@@ -778,8 +806,14 @@ void AssetBrowserDialogPrompter::HandleImportOptionsClosed(int32 result) noexcep
 
     // 답한 뒤 동작이 options를 놓는다. 닫은 창은 다음 프레임에 빠지므로 내용이 먼저 놓는다.
     view->Detach();
-    (void)answer.ExecuteIfBound(AssetBrowserImportOptionsAnswer{
-        .proceed = result == int32{ImportOptionsImportButton}, .sequence = view->IsSequence()});
+    (void)answer.ExecuteIfBound(
+        AssetBrowserImportOptionsAnswer{.proceed = result == int32{ImportOptionsImportButton},
+                                        .sequence = view->IsSequence(),
+                                        .applyToAll = applyToAll});
+}
+
+ui::CheckBox* AssetBrowserDialogPrompter::ApplyToAllCheck() const noexcept {
+    return open_ ? applyAll_.Get() : nullptr;
 }
 
 AssetImportOptionsView* AssetBrowserDialogPrompter::OpenImportOptions() const noexcept {

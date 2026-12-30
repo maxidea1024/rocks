@@ -78,7 +78,7 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 
 셰이딩 pass가 하지 않는 일이 둘 있다. Masked의 버림은 래스터가 이미 했으므로 다시 버리지 않는다. pixel depth offset도 래스터가 옮긴 깊이를 남겼으므로 `SV_Depth`를 내지 않는다. 이 pass의 깊이 대상은 머티리얼 깊이라 내면 bin 시험이 깨진다.
 
-**자원.** visibility buffer와 page는 메시 pass의 공용 파라미터가 아니라 `PolyteSurfaceParameters`로 따로 바인딩한다(PYD29). 이름 있는 버퍼 자리 가운데 정적 메시가 쓰지 않는 넷(skin, morph, cloth, 지형)을 page, 보이는 cluster 목록, bin 상태, 타일 목록이 다시 쓴다. Vulkan의 raw 버퍼 상한(셰이더마다 넷) 안에서 픽셀 셰이더와 정점 셰이더가 둘씩 쓴다. GPU 머티리얼은 보통 pass와 Polyte pass의 자원 표를 하나씩 가진다.
+**자원.** visibility buffer와 page는 메시 pass의 공용 파라미터가 아니라 `PolyteSurfaceParameters`로 따로 바인딩한다(PYD29). 이름 있는 버퍼 자리 가운데 정적 메시가 쓰지 않는 넷(skin, morph, cloth, 지형)을 page, 보이는 cluster 목록, bin 상태, 타일 목록이 다시 쓴다. Vulkan의 raw 버퍼 상한(셰이더마다 넷) 안에서 픽셀 셰이더와 정점 셰이더가 둘씩 쓴다. 섹션 표(`polyteSections`)와 blue noise(`polyteBlueNoise`)는 voxel(10.7절)이 UV 밀도와 법선 표본에 쓴다. GPU 머티리얼은 보통 pass와 Polyte pass의 자원 표를 하나씩 가진다.
 
 이웃 픽셀의 법선과 반사 벡터는 노멀맵을 다시 읽지 않는다. 정점 법선의 변화를 이 픽셀의 최종 법선에 더해 편다. 이 값은 텍스처 좌표가 반사 벡터나 픽셀 법선에서 나온 때(예: 반사 벡터로 cube 읽기)의 mip을 정하는 데만 쓰인다.
 
@@ -173,7 +173,7 @@ UE의 Primitives는 넣지 않는다. Rocks의 GPU Scene 행은 프리미티브�
 
 ### 6.5.1 Overdraw
 
-고른 cluster를 모두 한 번 더 그린다. `R16Float` 대상에 삼각형마다 1을 더하고(blend 더하기) 깊이는 보지 않는다. 정점은 하드웨어 래스터와 같은 식이고, 소프트웨어로 그렸던 cluster와 머티리얼 래스터 섹션(변위를 더하지 않은 자리)도 든다. 숨긴 섹션과 버리는 쪽 면은 빠진다. Main과 Post를 합친 간접 그리기 인자는 `PolyteRasterArgsCompute`가 같은 버퍼의 셋째 자리에 적는다.
+고른 cluster를 모두 한 번 더 그린다. `R16Float` 대상에 삼각형마다 1을 더하고(blend 더하기) 깊이는 보지 않는다. 정점은 하드웨어 래스터와 같은 식이고, 소프트웨어로 그렸던 cluster와 머티리얼 래스터 섹션(변위를 더하지 않은 자리)도 든다. 숨긴 섹션과 버리는 쪽 면은 빠진다. voxel cluster는 맞은 brick마다 1을 더한다(10.8절). Main과 Post를 합친 간접 그리기 인자는 `PolyteRasterArgsCompute`가 같은 버퍼의 셋째 자리에 적는다.
 
 UE는 래스터할 때 원자 연산으로 세므로 모든 래스터 셰이더에 판이 하나씩 더 있다. Rocks는 이 종류를 볼 때만 따로 그린다(PYD46). Masked가 버린 픽셀도 세는 점이 다르다.
 
@@ -200,7 +200,7 @@ UE는 래스터할 때 원자 연산으로 세므로 모든 래스터 셰이더�
 
 | 묶음 | 값 |
 |---|---|
-| culling | 본 인스턴스와 다시 본 인스턴스, 노드, cluster 후보, 보이는 cluster(소프트웨어, 하드웨어), 그 삼각형 수(소프트웨어, 하드웨어), 변위를 나눈 pass 하나에서 가장 많았던 patch와 작은 삼각형(9.4절), 목록이 넘친 횟수 |
+| culling | 본 인스턴스와 다시 본 인스턴스, 노드, cluster 후보, 보이는 cluster(소프트웨어, 하드웨어), 그 삼각형 수(소프트웨어, 하드웨어), voxel cluster와 brick(10.8절), 변위를 나눈 pass 하나에서 가장 많았던 patch와 작은 삼각형(9.4절), 목록이 넘친 횟수 |
 | 스트리밍 | 메시와 준비된 메시, 루트 page, 올라온 스트리밍 page, 요청한 page, 읽는 page, 지금까지 내린 page, 포기한 page, 화질 배율 |
 
 삼각형 수는 보이는 목록에 넣을 때 cluster의 삼각형 수를 더한 카운터 둘이다. 화면이 여럿이면 카운터는 프레임마다 하나씩 돌아가며 읽으므로(5.5.4절) 마지막에 읽은 화면의 값이다. 몇 프레임 늦다.

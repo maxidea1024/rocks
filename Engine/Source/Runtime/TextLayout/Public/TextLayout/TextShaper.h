@@ -18,7 +18,6 @@ struct ShapeOptions {
     float size = 24.0f;
     float scale = 1.0f;
     StringView typeface = {};
-    FontStyleRequest style = {};
     FontFallback fallback = FontFallback::All;
     TextShapingMethod method = TextShapingMethod::Auto;
     TextBaseDirection direction = TextBaseDirection::Auto;
@@ -30,8 +29,8 @@ struct ShapeOptions {
 };
 
 // utf8을 shaping해 out에 시각 순서 글리프를 쓴다(out은 먼저 비운다). 잘못된 UTF-8·크기·배율 0
-// 이하는 InvalidArgument, backend 오류는 그 오류다. font의 culture를 경계 규칙과 HarfBuzz 언어로
-// 쓴다.
+// 이하는 InvalidArgument, backend 오류와 쓸 face를 하나도 열지 못한 오류는 그 오류다. font의
+// culture를 경계 규칙과 HarfBuzz 언어로 쓴다.
 ROCKS_TEXTLAYOUT_API Result<void> ShapeText(TextBackend& backend, ResolvedCompositeFont& font,
                                             StringView utf8, const ShapeOptions& options,
                                             Array<ShapedGlyph>& out) noexcept;

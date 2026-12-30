@@ -92,7 +92,9 @@ public static class InstalledSdk
     // 엔진 항목을 쓴다. 이전 SDK는 목록이 없어 엔진 항목을 쓸 수 없으므로 버전 불일치로 알린다).
     // 18: SdkConfiguration에 Server 변형 추가(Docs/Design/BuildTargets 3.7절 BS7b — 이전 SDK는 구성 칸 모양이 달라 엄격한 읽기가 실패하므로 버전
     // 불일치로 알린다).
-    internal const int ManifestVersion = 18;
+    // 19: Licenses/<Lib>/에 그 라이브러리의 manifest(ThirdParty.json)를 더한다(Docs/Design/Font/15-Ft7Design.ko.md 15.8절 — 게임 빌드가 고지 파일을
+    // 만든다. 이전 SDK에는 없으므로 버전 불일치로 알린다).
+    internal const int ManifestVersion = 19;
 
     /// <summary>
     /// SDK 타깃에서 도달하는 모듈만 고른다. 규칙 로더는 모든 모듈 규칙을 읽으므로 타깃이 쓰지 않는(빌드되지 않은)
@@ -104,6 +106,24 @@ public static class InstalledSdk
         // 실행 중 적재 모듈도 SDK에 싣는다(게임 실행 파일이 함께 링크한다 — Docs/Design/ModuleLoader 3.8절).
         HashSet<string> reached = LinkClosure.Reachable(targets, byName);
         return modules.Where(module => reached.Contains(module.Name)).ToArray();
+    }
+
+    /// <summary>
+    /// 제품(Game·Client·Server) 타깃의 실행 파일 옆에 서드파티 고지 파일을 쓰고 경로를 돌려준다(Docs/Design/Font/15-Ft7Design.ko.md 15.8절).
+    /// 제품이 아니거나, 실행 파일이 없거나, 고지할 것이 없으면 null이다. compose는 들어간 모듈의 이름을 받아 내용을 만든다.
+    /// </summary>
+    internal static string? PublishNotices(TargetType type, string output, IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<string> targets,
+        Func<IReadOnlyCollection<string>, byte[]?> compose)
+    {
+        if (type is not (TargetType.Game or TargetType.Client or TargetType.Server))
+        {
+            return null;
+        }
+
+        IReadOnlyList<NativeModuleInput> linked = Reachable(modules, targets);
+        return linked.Any(module => module.Kind == NativeModuleKind.Executable)
+            ? ThirdPartyNotices.Publish(Path.Combine(output, "bin"), compose([.. linked.Select(module => module.Name)]))
+            : null;
     }
 
     // SDK가 나를 수 있는 모듈인가다. 외부 prebuilt 라이브러리와 원시 link 인자는 ABI·배포 규칙이 정해지지 않아 거부한다. 원시 compile 인자는
@@ -835,6 +855,8 @@ public static class InstalledSdk
         {
             return 1;
         }
+
+        PublishNotices(rules.Target.Type, output, plan.Modules, targets, linked => ThirdPartyNotices.FromSdk(sdk, linked));
 
         // Sparks compile action은 게시 뒤다: 입력 대조 창 밖이라 ID 발급이 manifest를 써도 빌드가 실패하지 않는다(Docs/Design/ScriptRuntime/
         // 33-EI6d.ko.md 32.83절 d-D1, 32.86절 e2-D8). 엔진 schema는 타깃이 링크한 SDK 변형의 것이다.

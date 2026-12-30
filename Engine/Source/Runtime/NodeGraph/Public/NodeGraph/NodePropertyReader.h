@@ -63,6 +63,9 @@ public:
     Result<float> ReadFloat(StringView field, float fallback) noexcept;
     Result<double> ReadDouble(StringView field, double fallback) noexcept;
     Result<Guid> ReadGuid(StringView field, Guid fallback) noexcept;
+    // Optional<float> 필드다. 기록되지 않았으면 비어 있다. 오류: wire가 F32의 Optional이 아니면
+    // TypeMismatch, 값의 손상은 CorruptData.
+    Result<Optional<float>> ReadOptionalFloat(StringView field) noexcept;
     // String·Name 필드의 원문이다(입력 바이트를 빌린다). 기록되지 않았으면 빈 문자열이다.
     Result<StringView> ReadText(StringView field) noexcept;
 
@@ -83,6 +86,9 @@ public:
     // Guid 배열 필드의 원소를 out 끝에 더한다. 기록되지 않았으면 더하지 않는다. 오류: wire가 Guid
     // 원소 배열이 아니면 TypeMismatch, 원소 수가 필드 상한을 넘으면 CapacityExceeded, 할당 실패.
     Result<void> ReadGuidArray(StringView field, Array<Guid>& out) noexcept;
+
+    // double 배열 필드의 원소를 out 끝에 더한다. 오류는 ReadGuidArray와 같다(원소 wire는 F64).
+    Result<void> ReadDoubleArray(StringView field, Array<double>& out) noexcept;
 
     // String·Name 배열 필드의 원소 원문을 out 끝에 더한다(입력 바이트를 빌린다). 오류는
     // ReadGuidArray와 같다(원소 wire는 String).

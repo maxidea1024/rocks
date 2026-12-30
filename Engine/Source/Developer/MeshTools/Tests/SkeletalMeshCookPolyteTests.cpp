@@ -218,6 +218,67 @@ TEST(SkeletalMeshCookPolyte_Nuggets) {
     CHECK(processor.PolyteBuilds() == polyteBuilds);
 }
 
+// Voxelize로 쿠킹한 스킨 메시는 brick마다 본의 영향을 가진다. 틀린 설정은 진단을 남기고
+// 실패한다(Docs/Design/Polyte 10.5절).
+TEST(SkeletalMeshCookPolyte_Voxels) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakePolyteSphere(scene, 77));
+    scene.profile.polyte = true;
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        value.virtualGeometry.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
+        value.virtualGeometry.voxelLevel = 1;
+        value.virtualGeometry.numRays = 16;
+        return true;
+    }));
+    SkeletalMeshCookProcessor processor;
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const SkeletalMesh* const mesh = CookAndLoad(scene, processor, out, loaded);
+    const Package* const package = scene.LoadedPackage(loaded);
+    REQUIRE(mesh != nullptr && package != nullptr);
+    const MeshPolyte& polyte = mesh->polyte;
+    REQUIRE(polyte.IsPresent() && polyte.HasVoxels());
+    CHECK(polyte.boneCount == 2);
+    uint32 bricks = 0;
+    uint32 lower = 0;
+    uint32 wrong = 0;
+    for (const BulkDataRef& ref : polyte.pages) {
+        Array<uint32> words(scene.allocator);
+        REQUIRE(ReadWords(*package, ref, words));
+        auto page = PolytePageView::Open(words.View(), polyte.sectionCount, polyte.boneCount);
+        REQUIRE(page);
+        for (uint32 number = 0; number < page.Value().ClusterCount(); ++number) {
+            const PolytePageCluster cluster = page.Value().Cluster(number);
+            wrong += cluster.brickCount != 0 && cluster.influences == 0 ? 1 : 0;
+            for (uint32 index = 0; index < cluster.brickCount; ++index) {
+                float total = 0.0f;
+                for (uint32 at = 0; at < cluster.influences; ++at) {
+                    const PolytePageInfluence influence =
+                        page.Value().Influence(cluster, index, at);
+                    total += influence.weight;
+                    wrong += influence.bone > 1 ? 1 : 0;
+                    lower += influence.bone == 0 && influence.weight > 0.5f ? 1 : 0;
+                }
+
+                ++bricks;
+                wrong += math::Abs(total - 1.0f) > 0.01f ? 1 : 0;
+            }
+        }
+    }
+
+    CHECK(bricks != 0 && bricks == polyte.brickCount && wrong == 0);
+    // 두 본이 구를 절반씩 움직이므로 brick도 두 본에 나뉜다.
+    CHECK(lower != 0 && lower < bricks);
+
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        value.virtualGeometry.voxelLevel = -1;
+        return true;
+    }));
+    CookOut failed(scene.allocator);
+    CHECK(!scene.Cook(processor, failed) &&
+          failed.failure.code == AssetDiagnosticCode::InvalidSetting);
+}
+
 // LOD 0을 줄이고 본을 빼면 Polyte도 그 결과로 만든다. LOD 너겟이 적중해 LOD 0을 다시 빌드해도
 // 같다. 뒤 LOD는 같은 LOD 0을 줄인다.
 TEST(SkeletalMeshCookPolyte_FollowsTheReducedLod) {

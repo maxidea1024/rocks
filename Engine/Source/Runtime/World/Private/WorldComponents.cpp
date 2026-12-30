@@ -980,7 +980,7 @@ Result<void> World::RecordComponent(ObjectHandle actor, ObjectHandle component) 
     ComponentRecord entry;
     entry.component = component;
     entry.actor = actor;
-    entry.netClass = HasOwnNetFields(component, false);
+    entry.netClass = HasOwnNetMembers(component, false);
     auto indexed = componentRecords_.Insert(component.slot, entry);
     if (!indexed) {
         return Result<void>::Failure(indexed.Error());

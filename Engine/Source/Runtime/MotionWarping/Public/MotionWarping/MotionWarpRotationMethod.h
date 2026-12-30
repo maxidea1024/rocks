@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 남은 회전을 시간에 나누는 방법이다(Docs/Design/MotionWarping 3.4절 — UE
 // EMotionWarpRotationMethod).
+ROCKS_ENUM()
 enum class MotionWarpRotationMethod : uint8 {
     // 남은 시간에 고르게 나눈다.
     Slerp = 0,

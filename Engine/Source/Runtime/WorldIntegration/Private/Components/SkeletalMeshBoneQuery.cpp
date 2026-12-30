@@ -59,7 +59,7 @@ Result<void> BuildEveryBone(const PoseSkeleton& skeleton, Allocator& allocator,
 
 SkeletalMeshBoneQuery::SkeletalMeshBoneQuery(Allocator& allocator) noexcept
     : bones(allocator), required(allocator), local(allocator), component(allocator),
-      curves(allocator) {
+      channels(allocator) {
 }
 
 Result<void> SkeletalMeshBoneQuery::Prepare(const SkinnedMeshShared& mesh,
@@ -137,8 +137,8 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
         return prepared;
     }
 
-    if (forceRefPose_ ||
-        (!hasClipBinding_ && !hasCompositions && !playsGraph && !runsPostProcess)) {
+    if (forceRefPose_ || (!HasGivenPose() && !hasClipBinding_ && !hasCompositions && !playsGraph &&
+                          !runsPostProcess)) {
         for (usize index = 0; index < bones.Size(); ++index) {
             out[index] = mesh->bones.ReferenceComponent()[bones[index]];
         }
@@ -149,18 +149,18 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
     // 단일 클립의 커브는 후처리 그래프가 자세에 쓸 때만 구한다.
     const bool usesBaseCurves = PoseReadsCurves();
     constexpr bool IsQuery = true;
-    auto evaluated = playsGraph
-                         ? EvaluateAnimationGraph(*mesh, query.required, IsQuery,
-                                                  query.local.View(), query.curves)
-                         : EvaluateLocalPose(*mesh, query.required, query.local.View(),
-                                             query.component.View(), query.curves, usesBaseCurves);
+    auto evaluated =
+        playsGraph ? EvaluateAnimationGraph(*mesh, query.required, IsQuery, query.local.View(),
+                                            query.channels)
+                   : EvaluateLocalPose(*mesh, query.required, query.local.View(),
+                                       query.component.View(), query.channels, usesBaseCurves);
     // 화면의 자세와 같은 순서다(allowAnimCurveEvaluation은 후처리 앞의 커브만 막는다).
     if (!allowAnimCurveEvaluation_) {
-        query.curves.Clear();
+        query.channels.curves.Clear();
     }
 
     if (evaluated && runsPostProcess) {
-        evaluated = QueryPostProcess(*mesh, query.required, query.local.View(), query.curves);
+        evaluated = QueryPostProcess(*mesh, query.required, query.local.View(), query.channels);
     }
 
     if (!evaluated) {

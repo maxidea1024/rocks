@@ -40,6 +40,8 @@ internal sealed class ParsedType(ParsedTypeKind kind, string arguments, string q
 
     public List<ParsedAccessor> Accessors { get; } = [];
 
+    public List<ParsedRpcSender> RpcSenders { get; } = [];
+
     public List<ParsedEnumerator> Enumerators { get; } = [];
 
     public List<(string Name, int Line)> UnannotatedDataMembers { get; } = [];

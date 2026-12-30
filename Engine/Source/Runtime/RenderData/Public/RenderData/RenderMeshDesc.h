@@ -10,6 +10,7 @@
 #include <RenderData/RenderMeshCards.h>
 #include <RenderData/RenderMeshDistanceField.h>
 #include <RenderData/RenderMeshPolyte.h>
+#include <RenderData/RenderMeshShapeKey.h>
 
 // 렌더 메시 기술이다(Docs/Design/Renderer 22.5절). 게임 lane이 버퍼를 렌더 lane에 올린
 // 뒤(PostResource) 메시 추가 명령으로 넘긴다. 정점 stream의 location은 21.5절 표다(0 위치 필수, 1
@@ -139,6 +140,8 @@ struct RenderMeshDesc {
     // Radia 카드다(Renderer 37.5f절 RD3b — 거리장이 있는 메시만, 없으면 null). 가리키는 값은 추가를
     // 적용할 때 복사한다.
     const RenderMeshCardsDesc* cards = nullptr;
+    // 거리장과 카드의 열쇠다. 같은 열쇠로 더한 메시들은 그 둘을 나눠 쓴다. 비우면 메시마다 따로다.
+    RenderMeshShapeKey shapeKey;
     // Polyte다(Docs/Design/Polyte 4.1절, 없으면 null). 있으면 위의 stream과 section은 Polyte를 쓰지
     // 않는 경로가 그리는 대체 메시다. 스킨 메시는 morph와 천 섹션이 없을 때만 가진다(8.1절).
     // 가리키는 값은 추가를 적용할 때 복사한다.

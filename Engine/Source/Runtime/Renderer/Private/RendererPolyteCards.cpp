@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Renderer/PolyteListGpu.h>
+#include <Renderer/PolyteShadowView.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/SceneGpuFrame.h>
 
@@ -55,7 +56,8 @@ Result<void> RendererGpu::AddPolyteCards(const SceneGpuFrame& frame,
     inputs.everyBin = true;
     // 카드는 다시 찍을 때까지 남는다.
     inputs.mustCount = true;
-    auto lists = polyteCardLists_.AddLists(frame, renderer_->Polyte().Settings(), inputs);
+    auto lists = polyteCardLists_.AddLists(
+        frame, PolyteCardSettingsOf(renderer_->Polyte().Settings()), inputs);
     if (!lists) {
         return Result<void>::Failure(lists.Error());
     }

@@ -94,7 +94,7 @@ namespace Rocks.Build.Cli
                 SparksCommand.Name => SparksCommand.Options,
                 // 설치 SDK 내보내기는 데스크톱만이다: platform·android-*·ios-*·adb가 표에 없어 파싱이 거부한다.
                 "sdk" => new HashSet<string>(["root", "target", "configuration", "configurations", "output", "compiler", "rules", "jobs", "destination", "register", SdkExportCommand.VariantsOption, SdkExportCommand.EditorTargetOption, SdkExportCommand.ServerTargetOption, MetadataLayout.VerifySourcesOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
-                "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, MetadataLayout.VerifySourcesOption, PlanOnlyOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
+                "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 // 미리 빌드한 바이너리를 사용자 저장소에 받는다(build·test는 받지 않는다, Docs/Design/ShaderSystem 8절 2항).
                 "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "windows-sdk"], StringComparer.Ordinal),
                 // bootstrap한 도구 파일의 BLAKE3를 manifest에 기록한다(Docs/Design/ContentHash.ko.md 4.1.3절).
@@ -195,6 +195,7 @@ namespace Rocks.Build.Cli
             }
 
             Timing(options);
+            bool headerChecks = Switch(options, PublicHeaderChecks.Option);
             // 파일 하나 컴파일(Docs/Design/ProjectFiles.ko.md 7.4절)은 build 전용이고 계획만·묶음 실측과 함께 쓰지 않는다. 출력을 만지기 전에 알린다.
             bool singleFile = options.ContainsKey(SingleFileCommand.Option);
             if (singleFile && (args[0] != "build" || profile is not null || options.GetValueOrDefault(PlanOnlyOption, "off") == "on"))
@@ -464,6 +465,8 @@ namespace Rocks.Build.Cli
 
                 var modules = plan.Modules.ToList();
                 var targets = buildRoots.ToList();
+                // native 단계의 증거에 남길 공개 헤더 검사 여부다. 검사가 없는 타깃이면 비어 있다.
+                string[] headerCheckArguments = [];
                 if (profile is not null)
                 {
                     int index = modules.FindIndex(module => string.Equals(module.Name, profile.Module, StringComparison.OrdinalIgnoreCase));
@@ -509,8 +512,12 @@ namespace Rocks.Build.Cli
                         throw new ArgumentException($"Target {rules.Target.Name}: CheckPublicHeaders needs a Monolithic target.");
                     }
 
-                    // 모듈마다 자기 공개 환경만으로 공개 헤더를 컴파일한다(BD9 — BS1a).
-                    targets.AddRange(PublicHeaderChecks.Add(modules, targets, output, toolchain));
+                    // 모듈마다 자기 공개 환경만으로 공개 헤더를 컴파일한다(BD9 — BS1a). --header-checks off면 만들지 않고 그 사실을 남긴다(BS1d).
+                    headerCheckArguments = ["--" + PublicHeaderChecks.Option, headerChecks ? "on" : "off"];
+                    if (headerChecks)
+                    {
+                        targets.AddRange(PublicHeaderChecks.Add(modules, targets, output, toolchain));
+                    }
                 }
 
                 // --plan-only on(build 전용): 메타 생성과 계획까지만 하고 compile_commands.json·묶음 파일을 쓴 뒤 끝낸다. 아무것도
@@ -537,14 +544,35 @@ namespace Rocks.Build.Cli
                 }, cancellationToken);
                 // 벽시계는 native 단계가 끝난 바로 이 자리에서 잡는다(뒤의 출력·보고서 쓰기를 넣지 않는다).
                 TimeSpan nativeElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(nativeStart);
+                string? headerCheckNotice = headerCheckArguments.Length != 0 && !headerChecks ? PublicHeaderChecks.SkippedNotice(targetName) : null;
                 if (result.PlanOnly)
                 {
+                    if (headerCheckNotice is not null)
+                    {
+                        Console.WriteLine(headerCheckNotice);
+                    }
+
+                    foreach (string planNotice in result.Notices)
+                    {
+                        Console.WriteLine("note: " + planNotice);
+                    }
+
+                    foreach (NativeBuildPhase planPhase in result.Phases)
+                    {
+                        evidence.RecordStep("native." + planPhase.Name, ["Rocks.Build", targetName, planPhase.Name], 0, planPhase.Duration);
+                    }
+
                     Console.WriteLine($"Plan only: wrote {result.CompilationDatabasePath} and {result.UnityBatches} unity batch file(s); no action was run.");
                     await evidence.FinishAsync("Plan only: no action was run.");
                     return 0;
                 }
 
                 Print(result);
+                if (headerCheckNotice is not null)
+                {
+                    Console.WriteLine(headerCheckNotice);
+                }
+
                 // Visual Studio 프로젝트 파일 낡음 경고(Docs/Design/ProjectFiles.ko.md 9절). 생성기 모델과 같은 조건(Windows 호스트, PCH 켬,
                 // 기본 출력, IDE 구성)일 때만 비교한다 — Android·--pch off 빌드의 논리 명령은 IDE 모델과 다르고, --output·Coverage 빌드는
                 // 프로젝트 파일이 가리키는 출력이 아니다.
@@ -556,7 +584,7 @@ namespace Rocks.Build.Cli
                 }
 
                 AtomicFile.WriteIfChanged(Path.Combine(output, "action-report.json"), JsonSerializer.Serialize(result, JsonOptions));
-                evidence.RecordStep("native", ["Rocks.Build", targetName, configuration.ToString()], result.Succeeded ? 0 : 1, nativeElapsed);
+                evidence.RecordStep("native", ["Rocks.Build", targetName, configuration.ToString(), .. headerCheckArguments], result.Succeeded ? 0 : 1, nativeElapsed);
                 foreach (NativeBuildPhase phase in result.Phases)
                 {
                     evidence.RecordStep("native." + phase.Name, ["Rocks.Build", targetName, phase.Name], 0, phase.Duration);
@@ -606,6 +634,11 @@ namespace Rocks.Build.Cli
                         InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result);
                 }
 
+                string? notices = args[0] is "build" or "test" && profile is null
+                    ? InstalledSdk.PublishNotices(rules.Target.Type, output, plan.Modules, targets,
+                        linked => ThirdPartyNotices.FromRepository(root, linked))
+                    : null;
+
                 // Android APK 프로그램(AndroidPackage)은 링크한 lib<이름>.so를 APK로 묶는다(Docs/Design/AndroidPlatform.ko.md 7절).
                 if (android)
                 {
@@ -615,7 +648,7 @@ namespace Rocks.Build.Cli
                         string[] javaDirectories = [.. InstalledSdk.Reachable(plan.Modules, [apkModule.Name])
                             .Select(module => module.AndroidJavaDirectory).OfType<string>()];
                         string apk = await AndroidPackager.PackageAsync(apkModule, result.ModuleOutputs[apkModule.Name], javaDirectories, output,
-                            Path.Combine(root, "Engine", "Content", "Localization"), androidAbi, androidApi, configuration, cancellationToken);
+                            Path.Combine(root, "Engine", "Content", "Localization"), androidAbi, androidApi, configuration, notices, cancellationToken);
                         Console.WriteLine($"Android package: {apk}");
                     }
                 }
@@ -628,7 +661,7 @@ namespace Rocks.Build.Cli
                                  result.ModuleOutputs.ContainsKey(module.Name)))
                     {
                         string bundle = await IosPackager.PackageAsync(root, appModule, result.ModuleOutputs[appModule.Name], toolchain, configuration,
-                            engineVersion, cancellationToken);
+                            engineVersion, notices, cancellationToken);
                         Console.WriteLine($"iOS app bundle: {bundle}");
                         if (iosRun)
                         {
@@ -893,7 +926,7 @@ namespace Rocks.Build.Cli
 
         internal static Dictionary<string, string> Parse(string[] args)
         {
-            var allowed = new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "destination", "sdk", "project", "platform", "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, "library", "store", "mirror", "offline", MetadataLayout.VerifySourcesOption, PlanOnlyOption, .. BuildModeOptions, "windows-sdk", RequireVerifiedToolchainOption, .. UnityProfileCommand.Options, .. ProjectFilesCommand.Options, .. SdkCommands.Options, .. SdkExportCommand.Options, .. NewProjectCommand.Options, .. SparksCommand.Options, SingleFileCommand.Option], StringComparer.Ordinal);
+            var allowed = new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "destination", "sdk", "project", "platform", "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, "library", "store", "mirror", "offline", MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, .. BuildModeOptions, "windows-sdk", RequireVerifiedToolchainOption, .. UnityProfileCommand.Options, .. ProjectFilesCommand.Options, .. SdkCommands.Options, .. SdkExportCommand.Options, .. NewProjectCommand.Options, .. SparksCommand.Options, SingleFileCommand.Option], StringComparer.Ordinal);
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var index = 0; index < args.Length; index += 2)
             {

@@ -17,6 +17,9 @@ Vec3d StraightLimbBend(const Vec3d& limbDirection, const Quatd& startRotation) n
 // 처음과 end를 잇는 선에서 가장 멀리 벗어난 관절이다. 가운데 관절이 없으면 0이다.
 usize FarthestFromLine(Span<const Vec3d> joints, const Vec3d& end, double& distance) noexcept;
 
+// 관절 count개인 사슬을 굽힐 때 joint번을 미는 거리다. 이미 충분히 굽었으면 0이다.
+double StraightChainPush(usize joint, usize count, double offset, double chainLength) noexcept;
+
 // 거의 곧은 사슬의 가운데 관절을 direction으로 조금 민다. 길이를 맞춰 가며 접는 풀이(FABRIK)는
 // 직선에 놓인 관절을 직선 밖으로 내보내지 못한다. offset은 지금 벗어난 거리다. 이미 충분히 굽었으면
 // 그대로 둔다. 뼈의 길이는 지키지 않으므로 미리 재 두어야 한다.

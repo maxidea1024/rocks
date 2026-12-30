@@ -154,8 +154,9 @@ void NetClientLevels::Finish(Level& level) noexcept {
     for (const uint32 index : level.bound) {
         NetClientReplication::Slot* slot = owner_->FindSlot(index);
         if (slot != nullptr && slot->level == level.serial) {
-            // 떼어 내라는 것을 이미 받았으면 권한 쪽이 그 번호를 다시 쓸 수 있다.
-            owner_->Loosen(index, *slot, !slot->detaching);
+            // 떼어 내거나 없애라는 것을 이미 받았으면 권한 쪽이 그 번호를 다시 쓸 수 있다. 없앨
+            // 것도 레벨과 함께 없어진다.
+            owner_->Loosen(index, *slot, !slot->detaching && !slot->doomed);
         }
     }
 }
@@ -366,7 +367,8 @@ Result<void> NetClientLevels::ReadClosed(Level& level, const NetValueContext& co
         for (const uint32 index : owner_->queue_) {
             NetClientReplication::Slot& slot = *owner_->FindSlot(index);
             slot.forced = slot.detaching && slot.level == level.serial && !level.IsGone();
-            any = any || slot.forced;
+            // 없앨 것의 RPC도 레벨이 있는 동안 돈다.
+            any = any || slot.forced || (slot.doomed && slot.level == level.serial);
         }
 
         return any;
@@ -392,11 +394,14 @@ Result<void> NetClientLevels::ReadClosed(Level& level, const NetValueContext& co
             slot->level = 0;
         } else if (slot->stale) {
             owner_->ResetSlot(index, *slot);
+        } else if (slot->doomed) {
+            owner_->EndDoomed(index, *slot);
         } else {
             owner_->Loosen(index, *slot, false);
         }
     }
 
+    owner_->TellRemovals();
     level.bound.Empty();
     EraseFinished();
     return Result<void>::Success();
@@ -609,13 +614,13 @@ Result<void> NetClientLevels::PrepareSlots(const Level& level, const NetPlacedOb
             }
 
             NetClientReplication::Slot& slot = *place.Value();
-            const bool free = slot.parts.IsEmpty() || slot.kept || slot.detaching;
+            const bool free = slot.parts.IsEmpty() || slot.kept || slot.detaching || slot.doomed;
             if (!free || slot.claimedIn == owner_->frame_) {
                 return Result<void>::Failure(ErrorCode::CorruptData);
             }
 
             slot.claimedIn = owner_->frame_;
-            apply = owner_->MustApplyBeforeReuse(slot) || apply;
+            apply = owner_->MustApplyBeforeReuse(slot) || slot.doomed || apply;
         }
     }
 
@@ -623,7 +628,7 @@ Result<void> NetClientLevels::PrepareSlots(const Level& level, const NetPlacedOb
         late != nullptr && !level.IsGone() ? owner_->host_->FindPlaced(*late) : ObjectHandle{};
     // 번호를 비우거나 이 객체를 놓아야 하는 것이다.
     const auto blocks = [&](const NetClientReplication::Slot& slot) noexcept {
-        return slot.detaching &&
+        return (slot.detaching || slot.doomed) &&
                (slot.claimedIn == owner_->frame_ ||
                 (!root.IsNull() && owner_->store_.Object(slot.parts[0].ref) == root));
     };
@@ -634,11 +639,20 @@ Result<void> NetClientLevels::PrepareSlots(const Level& level, const NetPlacedOb
     if (apply) {
         owner_->ApplyGroup(NetClientReplication::Reach::All, context);
         bool forced = false;
-        for (const uint32 index : owner_->queue_) {
+        for (usize entry = 0; entry < owner_->queue_.Size();) {
+            const uint32 index = owner_->queue_[entry];
             NetClientReplication::Slot& slot = *owner_->FindSlot(index);
+            if (slot.doomed && blocks(slot)) {
+                owner_->EndDoomed(index, slot); // queue_에서도 빠진다
+                continue;
+            }
+
             slot.forced = blocks(slot);
             forced = forced || slot.forced;
+            ++entry;
         }
+
+        owner_->TellRemovals();
 
         if (forced) {
             owner_->ForceRelease(context); // 그래도 남으면 지금 값으로 놓는다
@@ -739,7 +753,7 @@ Result<void> NetClientLevels::TryBind(Level& level, const Binding& binding) noex
             continue;
         }
 
-        owner_->store_.SetObject(part.ref, parts[number]);
+        owner_->SetMade(index, part.ref, parts[number]);
         part.made = true;
         part.finished = true;
         owner_->WatchPart(slot, part);
@@ -800,7 +814,7 @@ void NetClientLevels::Tell(const Level& level, const NetPlacedObject& placed, Ne
 
     ++owner_->progress_;
     if (end == NetMemberEnd::Detached) {
-        owner_->host_->Detach(NetObjectId{}, root);
+        owner_->host_->Detach(NetObjectId{}, root, false);
     } else {
         owner_->host_->Destroy(NetObjectId{}, root, NetDestroyReason::Destroyed);
     }

@@ -382,8 +382,14 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                      Array<InstanceBatch>& batches, bool movingOnly,
                                      Array<uint32>* candidates, uint32 candidateGroup,
                                      const InstanceScreenSizeLimit* sizeLimit, uint32 hiddenFlags,
-                                     ParticleDrawTable* particles,
-                                     uint32 skippedSectionStates) noexcept {
+                                     ParticleDrawTable* particles, uint32 skippedSectionStates,
+                                     bool indirectMeshes) noexcept {
+    // 간접 메시에는 LOD가 없다.
+    ROCKS_ASSERT(!indirectMeshes ||
+                 (pass == MeshPass::BasePass && skippedSectionStates == 0 && rows.lods == nullptr));
+    const auto itemsOf = [&scene, indirectMeshes](uint32 row, uint32 order) noexcept {
+        return indirectMeshes ? scene.IndirectDrawItems(row) : scene.LodDrawItems(row, order);
+    };
     Array<BatchEntry> entries(scratch);
     uint32 nextCandidate = 0;
     for (const uint32 row : rows.rows) {
@@ -412,7 +418,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             const RowInstances drawn(scene, gpuScene, rows.instances, row, candidate, movingOnly,
                                      lods.Current());
             FacingSplitter splitter(drawn);
-            const Span<const DrawItemKey> items = scene.LodDrawItems(row, order);
+            const Span<const DrawItemKey> items = itemsOf(row, order);
             for (usize item = 0; item < items.Size(); ++item) {
                 const DrawItemKey& key = items[item];
                 if (key.pass != pass ||
@@ -524,7 +530,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         }
 
         const BatchEntry& first = entries[begin];
-        const DrawItemKey& key = scene.LodDrawItems(first.sceneRow, first.lod)[first.item];
+        const DrawItemKey& key = itemsOf(first.sceneRow, first.lod)[first.item];
         InstanceBatch batch{
             pass,         key.mesh,    static_cast<graphics::CullMode>(entries[begin].cull),
             key.material, key.section, static_cast<uint32>(indices.Size()),

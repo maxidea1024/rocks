@@ -52,7 +52,10 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/PlatformBase/Private/Win64/CrashHelper.h",
         "Core/Source/Runtime/ReflectionText/Private/TextAssignInternal.h",
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeFieldReader.h",
+        "Engine/Source/Developer/AssetDatabase/Private/AssetImportCompanionPath.h",
         "Engine/Source/Developer/AssetDatabase/Private/AssetImportInspect.h",
+        // 시험이 하위 face의 entry 이름 규칙을 직접 본다(Font 14.4절).
+        "Engine/Source/Developer/FontTools/Private/FontEntryNames.h",
         "Engine/Source/Developer/SparksTools/Private/DapFollowedProcesses.h",
         "Engine/Source/Developer/TerrainTools/Private/Patch/TerrainPatchBase.h",
         "Engine/Source/Developer/TerrainTools/Private/ScriptBrush/TerrainBrushStageInputs.h",
@@ -86,12 +89,17 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetReplication/Private/NetOriginWire.h",
         "Engine/Source/Runtime/NetReplication/Private/NetPartialReferences.h",
         "Engine/Source/Runtime/NetReplication/Private/NetPlacedNames.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetRpcArguments.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetRpcRates.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetRpcWire.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetSendOrder.h",
         "Engine/Source/Runtime/NetReplication/Private/NetStateWire.h",
         "Engine/Source/Runtime/NetReplication/Private/NetTokenTable.h",
         "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeClient.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeServer.h",
         "Engine/Source/Runtime/NetGame/Private/NetPlacedParts.h",
+        "Engine/Source/Runtime/NetGame/Private/NetPlacementWriter.h",
         "Engine/Source/Runtime/NetGame/Private/NetPrefabStore.h",
         "Engine/Source/Runtime/NetGame/Private/NetRosterText.h",
         "Engine/Source/Runtime/NetGame/Private/NetSchemaCompare.h",
@@ -115,6 +123,26 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Renderer/Private/RendererSimpleElements.h",
         "Engine/Source/Runtime/ScriptGame/Private/ScriptDirectorAssets.h",
         "Engine/Source/Runtime/ScriptGame/Private/ScriptHeldAssets.h",
+        "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/UnrealRigFunctions.h",
+        "Engine/Source/Developer/MaterialCompiler/Private/Translation/UsesTextureMips.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshUvDensityCook.h",
+        "Engine/Source/Developer/SparksTools/Private/LspText.h",
+        "Engine/Source/Runtime/EnginePlume/Private/PlumeMeshUvMapping.h",
+        "Engine/Source/Runtime/EnginePlume/Private/PlumeSkinningDataCache.h",
+        "Engine/Source/Runtime/EnginePlume/Private/PlumeUvMappingCache.h",
+        "Engine/Source/Runtime/EnginePlume/Private/PlumeUvQuadTree.h",
+        "Engine/Source/Runtime/EnginePlume/Private/PlumeUvTriangleSearch.h",
+        "Engine/Source/Runtime/EnginePlume/Private/SkeletalMeshPortMeshFill.h",
+        "Engine/Source/Runtime/EnginePlume/Private/SkeletalMeshPortTransforms.h",
+        "Engine/Source/Runtime/EnginePlume/Private/StaticMeshPortMeshData.h",
+        "Engine/Source/Runtime/EnginePlume/Private/StaticMeshPortTransforms.h",
+        "Engine/Source/Runtime/Renderer/Private/RecordedTextureImport.h",
+        "Engine/Source/Runtime/Renderer/Private/TextureContents.h",
+        "Engine/Source/Runtime/TextureStreaming/Private/ResidencyMath.h",
+        "Engine/Source/Runtime/WorldIntegration/Private/Materials/MaterialTextureScales.h",
+        "Engine/Source/Runtime/WorldIntegration/Private/Materials/MaterialTextureUsers.h",
+        "Engine/Source/Runtime/WorldIntegration/Private/Rendering/TerrainTargetPlan.h",
+        "Engine/Source/Runtime/WorldIntegration/Private/Rendering/TerrainTextureEdits.h",
         // 시험이 문화권 CVar를 직접 등록한다(EngineModular 링크).
         "Engine/Source/Runtime/TextCatalog/Private/TextCatalogSettings.h",
         // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
@@ -210,9 +238,34 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/ProceduralMesh/Private/RuntimeCollisionCookSubsystem.h",
         "Engine/Source/Runtime/ProceduralMesh/Private/RuntimeCollisionCookTestHooks.h",
         "Engine/Source/Runtime/ProceduralMesh/Private/SolidShapeChecks.h",
-        // 시험이 애니메이션 예산의 배분을 World 없이 돌린다(AnimationBudget 5.1절 — EngineModular 링크).
+        // 시험이 Motion Warping의 CVar를 직접 등록한다(MotionWarping 4.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/MotionWarpingWorld/Private/MotionWarpingSettings.h",
+        // 시험이 화면 크기로 정하는 pose 간격을 World 없이 돌린다(AnimationBudget 6.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldIntegration/Private/Components/PoseUpdateRate.h",
+        // 시험이 애니메이션 예산의 배분과 묶음을 World 없이 돌리고, CVar를 등록하고, 시계를 바꾸고, 디버그 글을 만든다(AnimationBudget 5.1절 — EngineModular 링크).
+        "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetClock.h",
+        "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetDebugText.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetEntry.h",
+        "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetGroups.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetPlanner.h",
+        "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetSettings.h",
+        "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetTrace.h",
+        // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).
+        "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeRigGraphHash.h",
+        // 시험이 Control Rig 노드의 CVar를 등록하고 디버그 기록과 표시를 직접 돌린다(ControlRig 11.7절 — EngineModular 링크).
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigAnimationSettings.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugRecorder.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugSubsystem.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugView.h",
+        // 시험이 기억한 답을 그래프 없이 묻는다(ControlRig 11.8절 — EngineModular 링크).
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigAnswer.h",
+        // 시험이 컴포넌트와 요소의 자리, 가중, 입력 쓰기를 World 없이 돌리고 rig의 표를 World에 넣는다(ControlRig 12.8절 — EngineModular 링크).
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDriverSubsystem.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigElementValue.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigInputWriter.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigLinkMath.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigMeshPose.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigMoveCheck.h",
         // 시험이 클립 리타깃 명령의 인수와 게임 값 읽기를 직접 돌린다(PoseRetarget 6.5절 — EngineModular 링크).
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/ClipRetargetArguments.h",
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/RetargetGameValueText.h",
@@ -381,6 +434,8 @@ public static partial class PolicyChecks
         "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
         // 시험이 라이트맵 항목의 깊은 복사를 직접 돌린다.
         "Engine/Source/Runtime/StaticLightingWorld/Private/LevelLightingCopy.h",
+        // 시험이 typeface 이름 테이블을 따로 만들어 가득 찬 때를 본다(UiToolkit 53.21.3절).
+        "Engine/Source/Runtime/UiCore/Private/Styles/TypefaceNameTable.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
         // 시험이 에셋을 만들지 않고 파일 해석과 메시 변환만 직접 본다(GltfDocumentTests·GltfGeometryTests·UsdGeometryTests).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",

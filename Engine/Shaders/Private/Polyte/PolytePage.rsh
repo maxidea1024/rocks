@@ -15,7 +15,10 @@ struct PolyteCluster {
     uint page;
     uint vertexCount;
     uint triangleCount;
-    // page 처음부터 센 word 자리다.
+    // voxel cluster의 brick 수다. 0이면 삼각형 cluster다. voxel cluster는 정점 하나가 voxel 하나이고 삼각형이 없다
+    // (10.4절). brick은 PolyteVoxel.rsh로 읽는다.
+    uint brickCount;
+    // page 처음부터 센 word 자리다. voxel cluster면 brick 자료의 자리다.
     uint positionPlace;
     uint trianglePlace;
     int3 positionMin;
@@ -68,10 +71,14 @@ PolyteCluster LoadPolyteCluster(ByteAddressBuffer pages, uint place) {
     const uint precision = grid.w;
     PolyteCluster cluster;
     cluster.page = page;
-    cluster.vertexCount = ((counts.x >> PolyteVertexCountShift) & PolyteVertexCountMask) + 1u;
-    cluster.triangleCount = ((counts.y >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1u;
+    const bool voxels = (counts.x & PolyteVoxels) != 0u;
+    const uint items = ((counts.y >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1u;
+    cluster.vertexCount = voxels ? counts.y & PolyteOffsetMask
+                                 : ((counts.x >> PolyteVertexCountShift) & PolyteVertexCountMask) + 1u;
+    cluster.triangleCount = voxels ? 0u : items;
+    cluster.brickCount = voxels ? items : 0u;
     cluster.positionPlace = counts.x & PolyteOffsetMask;
-    cluster.trianglePlace = counts.y & PolyteOffsetMask;
+    cluster.trianglePlace = voxels ? 0u : counts.y & PolyteOffsetMask;
     cluster.positionMin = int3(grid.xyz);
     cluster.positionBits =
         uint3(precision, precision >> PolytePositionBitsShift, precision >> (PolytePositionBitsShift * 2u)) &
@@ -111,7 +118,7 @@ float3 LoadPolytePosition(ByteAddressBuffer pages, PolyteCluster cluster, uint v
     return position;
 }
 
-// 삼각형이 든 섹션 번호다.
+// 삼각형(voxel cluster는 brick)이 든 섹션 번호다.
 uint LoadPolyteSection(ByteAddressBuffer pages, PolyteCluster cluster, uint triangleIndex) {
     uint section = 0u;
     if ((cluster.sections.x & PolyteSectionTable) != 0u) {
@@ -141,7 +148,7 @@ uint LoadPolyteSection(ByteAddressBuffer pages, PolyteCluster cluster, uint tria
 uint PolyteSectionRangeCount(PolyteCluster cluster) {
     const uint first = cluster.sections.y & PolyteInlineLengthMask;
     const uint second = (cluster.sections.y >> PolyteInlineLengthShift) & PolyteInlineLengthMask;
-    const uint inlineCount = first + second < cluster.triangleCount ? 3u : second != 0u ? 2u : 1u;
+    const uint inlineCount = first + second < cluster.triangleCount + cluster.brickCount ? 3u : second != 0u ? 2u : 1u;
     return (cluster.sections.x & PolyteSectionTable) != 0u
                ? (cluster.sections.x >> PolyteSectionCountShift) & PolyteSectionCountMask
                : inlineCount;

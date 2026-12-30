@@ -37,8 +37,8 @@
 | PY12 | 변위 tessellation([9장](09-Displacement.ko.md)). PY12a–f는 9.10절 | PY11 |
 | PY12g | 화면 크기로 고르는 LOD가 Polyte로 그리는 스킨 메시를 LOD 0에 둔다(8.1.1절, PYD57·PYD68) | PY11c, EngineRuntime 30.9절 ML3 |
 | PY13 | 스플라인 메시: 지형 세션이 CM6b5로 끝냈다(Renderer 56.10절) | PY10 |
-| PY14 | voxel | 따로 설계 |
-| PY15 | assembly | 따로 설계 |
+| PY14 | voxel([10장](10-Voxel.ko.md)). PY14a–f는 10.10절 | PY12 |
+| PY15 | 조립 메시([11장](11-Assembly.ko.md)). PY15a–g는 11.10절, 결정 PYD79–는 11.11절 | PY14 |
 | PY16 | 반투명 | 따로 설계 |
 
 PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 화면을 검증할 수 있다. PY10a부터는 화면이 요청한 page만 올리고, 앞 단계의 화면 시험은 `load_all_pages`로 돈다. 빌드와 화면 시험은 PY1–PY3, PY4–PY7, PY8–PY10 세 묶음으로 한다.
@@ -76,7 +76,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - 어느 pass를 컴파일하는지(CPU, PY8): 머티리얼의 WPO, pixel depth offset, Masked, 반응성, offset마다 머티리얼 래스터와 velocity의 `Polyte` 판이 있어야 할 때만 있는지 보고, 묶음에 하나가 빠지면 대체 메시로 가는지 본다.
 - 그림자(PY9a): CPU 시험은 시전 물체를 나누는 규칙(그림자만 드리우는 물체, 묶음의 view 조건, 정적 몫과 움직임 몫), 뒤집은 투영, page가 올라올 때 달라지는 서명을 본다. 목록은 `RunPolyteMaterialClusterChecks`에 view가 둘인 경우를 더해 (view, 칸)마다 CPU로 센 집합과 견준다. 장면 PY에는 그림자 있는 방향광과 spot, point를 하나씩 켠 판을 더해 벽에 드리운 그림자를 보통 메시와 견준다. 캐시를 켜고 한 프레임 더 그린 것도 같아야 한다.
 - custom depth와 선택(PY9b): CPU 시험은 행을 나누는 규칙(custom depth를 켠 것만, 스텐실 키마다 view, 선택의 양면 플래그, 숨긴 행, 보통 메시로 남는 행)을 본다. 장면 PY에는 custom depth·스텐실, 집기 값, 선택 코드를 보통 메시와 픽셀마다 견주는 판을 더한다. 어느 pass를 컴파일하는지의 시험에도 네 타입을 더한다.
-- Radia 카드 캡처(PY9c): CPU 시험은 찍을 행을 나누는 규칙(Polyte 행은 묶음이 없고 bin 목록이 있음, view 조건, 준비되지 않은 행)과 카드 카메라의 culling view를 본다. `RunPolyteMaterialClusterChecks`에 `PolyteListEveryBin`을 켠 경우를 더한다. 장면 PY에는 두 구의 카드를 찍어 atlas 넷을 보통 메시와 texel마다 견주는 판을 더한다.
+- Radia 카드 캡처(PY9c): CPU 시험은 찍을 행을 나누는 규칙(Polyte 행은 묶음이 없고 bin 목록이 있음, view 조건, 준비되지 않은 행)과 카드 카메라의 culling view를 본다. `RunPolyteMaterialClusterChecks`에 `PolyteListEveryBin`을 켠 경우를 더한다. 장면 PY에는 두 구의 카드를 찍어 atlas 넷을 보통 메시와 texel마다 견주는 판을 더한다. 이 판의 구는 성기고 둘 다 tangent를 저장한다. 카드는 오차가 1 texel인 단계를 고르므로 고운 구에서는 보통 메시와 다른 삼각형을 찍고, 성긴 삼각형의 UV에서 만든 tangent는 정점의 것과 9도까지 다르다.
 - 셰이딩 bin(CPU, PY7b): 같은 키는 같은 번호, 섹션이 없어지면 번호를 다시 씀, 플래그만 바뀐 행도 다시 올림, 넘침. Sandbox `RunPolyteShadingChecks`: 타일 목록에 적힌 (타일, bin)의 집합이 머티리얼 깊이를 CPU로 센 것과 정확히 같고 겹친 것이 없다. 스텐실은 받는 bin의 보이는 픽셀에만 선다.
 - 자가 검사 장면 PY {76}(PY7c): 구 둘을 보통 메시와 Polyte로 그려 GBuffer와 장면 색을 픽셀마다 견준다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는 tangent를 UV에서 만들며 음수 배율로 눌린 변환이다. 구마다 위 반구는 `M_PolyteAttributes`, 아래 반구는 엔진 기본 머티리얼이다. 광원은 없고, Polyte는 원래 삼각형을 그대로 고르게 한다. GBuffer 저장과 Layered 저장을 모두 본다. `M_PolyteAttributes`는 UV 둘, 정점 색, tangent 공간 법선, `Ddx`와 `Ddy`를 GBuffer의 다른 자리에 그대로 내보내므로 속성 하나가 틀리면 어느 것인지 바로 드러난다. 기울기는 emissive로 견준다. 두 그림은 프레임 번호가 8로 나눠 같은 나머지인 프레임에서 읽는다. Layered 저장이 프레임마다 다른 잡음으로 값을 흩기 때문이다.
 - 인스턴스 묶음(RSI3c): 장면 PY의 움직임, 그림자, 편집, 카드 그림을 묶음으로 한 번씩 더 그린다(Renderer 55.8절). `RunPolyteCullChecks`에는 끝 거리와 최소 거리가 있는 묶음, 그리고 bounds 중심이 원점에서 떨어진 인스턴스가 있다.
@@ -160,6 +160,13 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD69 | 저장한 tangent의 축은 격자의 정수로 고른다 | 3장. 팔면체 격자에는 x와 z의 크기가 같은 법선이 많다. float로 견주면 컴파일러와 장치마다 답이 갈려 정점의 tangent가 엉뚱한 쪽을 본다 |
 | PYD70 | 화면 밖의 변은 1토막이고, WPO 한도가 없는 patch는 버리지 않는다 | 9.3.4절. 깊이가 `near`로 눌린 뒤쪽 변이 목록을 다 쓴다. UE처럼 바탕 자리로 버리면 멀리 밀려 화면에 들어온 표면이 사라진다 |
 | PYD71 | UV 이음매를 지켜 줄이고, 오차가 두 배를 넘을 때만 넘는다 | 2.2절. UE처럼 늘 넘으면 새 정점의 UV가 조각 밖으로 나가 다른 조각의 색이 찍힌다. 갑판 승무원의 소매에서 드러났다. 이음매가 있는 묶음은 두 번 줄이므로 빌드가 그만큼 길다 |
+| PYD72 | Radia 카드의 상세도는 화면의 `render.polyte.max_pixels_per_edge`를 따르지 않는다 | 5.8.4절. UE는 `r.Nanite.MaxPixelsPerEdge`와 카드의 배율을 곱한다. 그러면 화면 상세도를 낮출 때 카드에서 가는 발광 띠가 사라져 GI가 어두워진다 |
+| PYD73 | voxel cluster는 삼각형 cluster와 같은 머리, page, 번호를 쓴다(brick = 삼각형 자리, voxel = 정점 자리) | 10.2절, 10.4절. 계층 노드, 스트리밍, visibility 부호화를 바꾸지 않는다. 한도는 brick 128, voxel 1024다 |
+| PYD74 | 묶음마다 삼각형의 오차와 voxel 크기를 견줘 작은 쪽을 고른다. 크기를 키우는 횟수에 상한이 있다 | 10.3.1절. 고르기는 UE와 같다. 상한은 끝나지 않는 쿠킹을 막는 안전장치다 |
+| PYD75 | NDF와 가림을 정점 색이 아니라 속성의 자기 자리에 둔다. `voxelOpacity`는 래스터가 확률로 시험한다 | 10.3.5절, 10.6.3절. UE는 정점 색의 A와 B를 덮어써 그 색을 쓰는 머티리얼이 달라지고, 가림은 저장만 하고 그리지 않는다 |
+| PYD76 | 대체 메시와 자른 계층의 잎은 삼각형 cluster만으로 만든다 | 10.5절. UE의 brick마다 삼각형 하나는 가까이서 흩어진 조각으로 보인다. 대체 메시는 가까이서도 쓴다 |
+| PYD77 | 스플라인 메시의 voxel은 brick마다 곡선 단면의 변환 하나로 옮긴다 | 10.6.1절. voxel을 그리지 않고 삼각형에서 멈추면 page가 덜 올라온 동안 인스턴스가 사라진다. UE는 휘지 않은 자리에 그린다 |
+| PYD78 | 셰이딩은 `BasePass.Polyte` 안의 갈래이고 셰이더 수를 늘리지 않는다 | 10.7절. voxel인지는 cluster마다 다르고 한 타일에 섞인다. 나누면 머티리얼마다 셰이더와 타일 목록이 하나씩 는다 |
 
 ## 7.4 선행 요구
 

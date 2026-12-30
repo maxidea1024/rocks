@@ -4,7 +4,10 @@
 #include "NetWorldReplicationTestSupport.h"
 
 #include <Core/Math/RandomStream.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetTransport/NetPacketWriter.h>
+#include <NetTransport/NetReliableChannel.h>
+#include <TestSupport/Test.h>
 
 // 세션 없이 서버 World와 클라이언트 World를 잇는 시험 도구다(Docs/Design/GameNetworking 6.24절).
 namespace rocks::net::test {
@@ -82,6 +85,67 @@ struct OtherClient {
 
 private:
     uint64 packet_ = 0;
+};
+
+// 서버의 신뢰 메시지를 바로 읽힌다.
+class DirectMessages final : public NetMessageSender {
+public:
+    DirectMessages(ClientWorld& client, Allocator& allocator) noexcept
+        : client_(client), delivered(allocator) {
+    }
+
+    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+        const auto read = client_.receiver->ReadMessage(message, nullptr);
+        if (!read) {
+            error = read.Error();
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        CHECK(delivered.TryPushBack(++next_));
+        return Result<uint32>::Success(next_);
+    }
+
+    NetMessageRoom MessageRoom() const noexcept override {
+        return NetMessageRoom{.now = NetMaxReliableMessageBytes,
+                              .largest = NetMaxReliableMessageBytes};
+    }
+
+private:
+    ClientWorld& client_;
+    uint32 next_ = 0;
+
+public:
+    Array<uint32> delivered;
+    ErrorCode error = ErrorCode::None;
+};
+
+// 클라이언트가 알리는 레벨을 바로 읽힌다.
+class DirectReports final : public NetMessageSender {
+public:
+    DirectReports(ServerWorld& server, uint32 connection) noexcept
+        : server_(server), connection_(connection) {
+    }
+
+    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+        NetFrameOutcome read = NetFrameOutcome::Retry;
+        // 메모리가 모자라면 서버가 반영한 데부터 같은 메시지를 다시 읽는다.
+        for (uint32 round = 0; round < 3 && read == NetFrameOutcome::Retry; ++round) {
+            read = server_.Server().Levels().ReadReport(connection_, message, nullptr);
+        }
+
+        CHECK(read == NetFrameOutcome::Accepted);
+        return Result<uint32>::Success(++next_);
+    }
+
+    NetMessageRoom MessageRoom() const noexcept override {
+        return NetMessageRoom{.now = NetMaxReliableMessageBytes,
+                              .largest = NetMaxReliableMessageBytes};
+    }
+
+private:
+    ServerWorld& server_;
+    uint32 connection_;
+    uint32 next_ = 0;
 };
 
 // 도착할지 아직 모르는 패킷 하나다.

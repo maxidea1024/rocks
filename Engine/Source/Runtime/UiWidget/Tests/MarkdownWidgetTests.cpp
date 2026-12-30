@@ -28,6 +28,12 @@ public:
         return ShapeRuns(allocator_, label, view.source, run, {.defaultFont = {.size = size}});
     }
 
+    Result<void> ShapeStyled(TextLabel& label, StringView resolved,
+                             const FontStyle& style) noexcept override {
+        const TextShapeRun run[] = {{.byteEnd = resolved.ByteCount(), .font = style}};
+        return ShapeRuns(allocator_, label, resolved, run, {.defaultFont = style});
+    }
+
     Result<void> ShapeRuns(Allocator& allocator, TextLabel& label, StringView plain,
                            Span<const TextShapeRun> runs,
                            const ParagraphShapeOptions& options) noexcept override {

@@ -296,6 +296,7 @@ bool RayOpacityCache::Offer(uint32 slot, uint32 wordCapacity, RayOpacityJob& out
 
 void RayOpacityCache::Accept(const RayOpacityJob& job) noexcept {
     RayOpacitySlot& table = slots_[job.slot];
+    table.isUnevaluable = false;
     evaluated_ += uint64{job.triangleCount} * CellsPerTriangleOf(job.key, job.level);
     table.evaluatedFrame = frame_;
     if (job.firstTriangle == 0) {
@@ -318,6 +319,30 @@ void RayOpacityCache::Accept(const RayOpacityJob& job) noexcept {
     } else if (table.ready) {
         sweep.cursor = job.slot;
     }
+}
+
+void RayOpacityCache::Decline(const RayOpacityJob& job, bool isImpossible) noexcept {
+    slots_[job.slot].isUnevaluable = isImpossible;
+}
+
+bool RayOpacityCache::IsSettled(const RayOpacityRef& ref) const noexcept {
+    if (!Holds(ref)) {
+        return false;
+    }
+
+    const RayOpacitySlot& table = slots_[ref.slot];
+    return table.ready || table.level == 0 || table.isUnevaluable;
+}
+
+bool RayOpacityCache::HasUnfinishedTables(uint32 wordLimit) const noexcept {
+    for (const RayOpacitySlot& table : slots_) {
+        if (table.serial != 0 && table.request == request_ && table.level != 0 && !table.ready &&
+            !table.isUnevaluable && uint64{table.words.first} + table.words.count <= wordLimit) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void RayOpacityCache::ResetBuilds() noexcept {

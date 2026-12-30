@@ -51,7 +51,8 @@ internal static class ModuleDescriptor
     // 대조한다). OnReplicated는 싣지 않는다(기반의 함수표에서 물려받는다).
     // 26: 함수 flag ScriptIo(효과 `io` — Docs/Design/SparksRelease.ko.md 7.3절). 파생 모듈의 상속 함수가 flag를 잃지 않는다.
     // 27: 클래스 flag NoDefaultRoot(스크립트 파생이 기본 뿌리를 받지 않음 — Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D2). 파생 모듈이 상속한다.
-    internal const int DescriptorSchema = 27;
+    // 28: 함수 net(RPC 지정자)과 매개변수의 값 지정자(Docs/Design/GameNetworking 8.10절). 파생 모듈이 물려받은 것까지 클래스의 RPC를 센다.
+    internal const int DescriptorSchema = 28;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
@@ -466,10 +467,10 @@ internal static class ModuleDescriptor
 
     // 클래스의 자기 리플렉션 함수 항목이다(상속 함수는 기반 클래스 항목에 있다). flags는 Static → Const → Pure → EditorOnly → ReturnsResult →
     // ScriptCallable → Notify → ScriptGetter → ScriptSetter → ScriptOverridable → ScriptAbstract → Cheat → Authority → ScriptIo 순서다.
-    private static readonly string[] FunctionKeys = ["name", "id", "toolName", "flags", "parameters", "result", "scriptName", "interfaceFunction", "interface", "help"];
+    private static readonly string[] FunctionKeys = ["name", "id", "toolName", "flags", "parameters", "result", "scriptName", "interfaceFunction", "interface", "help", "net"];
 
-    // 함수 매개변수 칸(name과 필드와 같은 형식 칸 넷)과 반환 칸(형식 칸 넷)이다.
-    private static readonly string[] ParameterKeys = ["name", "value", "element", "key", "maxElements"];
+    // 함수 매개변수 칸(name, 필드와 같은 형식 칸 넷, 복제 지정자 net — RPC의 것만, 없으면 null)과 반환 칸(형식 칸 넷)이다.
+    private static readonly string[] ParameterKeys = ["name", "value", "element", "key", "maxElements", "net"];
 
     private static readonly string[] ResultKeys = ["value", "element", "key", "maxElements"];
 
@@ -860,6 +861,7 @@ internal static class ModuleDescriptor
                 json.WriteString("name", slot.Name);
                 WriteSlotType(json, slot);
                 json.WriteNumber("maxElements", slot.IsCounted ? slot.MaxElements : 0);
+                NetSpecifiers.Write(json, slot);
                 json.WriteEndObject();
             }
 
@@ -881,6 +883,7 @@ internal static class ModuleDescriptor
             json.WriteString("interfaceFunction", function.InterfaceFunction);
             json.WriteString("interface", function.InterfaceType);
             json.WriteString("help", function.Spec.Help);
+            RpcSpecifiers.Write(json, function.Spec.Rpc);
             json.WriteEndObject();
         }
 
@@ -1589,8 +1592,9 @@ internal static class ModuleDescriptor
                 throw Invalid($"cheat flags or help of {owner}::{name}");
             }
 
+            RpcFunctionSpec rpc = RpcSpecifiers.Read(function, flags, Invalid);
             SourceSite site = new(descriptorPath, 1);
-            FieldModel Slot(JsonElement slot, string slotName)
+            FieldModel Slot(JsonElement slot, string slotName, NetFieldSpec? net = null)
             {
                 SlotType slotType = ReadSlotType(slot, ValueKindProperty.Field, Invalid);
                 if (slotType.Kind is StaticArrayRules.StaticArray or "InstancedStruct" or "PropertyBag" or "ObjectReference" ||
@@ -1606,7 +1610,7 @@ internal static class ModuleDescriptor
                     Name = slotName,
                     Owner = owner,
                     NativeSpelling = "",
-                    Spec = new(false, false, "", "") { MaxElements = slotType.MaxElements },
+                    Spec = new(false, false, "", "") { MaxElements = slotType.MaxElements, Net = net ?? NetFieldSpec.None },
                     Kind = slotType.Kind,
                     ElementKind = slotType.ElementKind,
                     KeyKind = slotType.KeyKind,
@@ -1633,7 +1637,8 @@ internal static class ModuleDescriptor
                     ScriptEffects = flags.Contains("ScriptIo") ? ["io"] : [],
                     Cheat = cheat,
                     Authority = flags.Contains("Authority"),
-                    Help = help
+                    Help = help,
+                    Rpc = rpc
                 },
                 IsStatic = flags.Contains("Static"),
                 IsConst = flags.Contains("Const"),
@@ -1660,7 +1665,14 @@ internal static class ModuleDescriptor
                     throw Invalid($"parameter name in {owner}::{name}: {parameterName}");
                 }
 
-                model.Parameters.Add(Slot(parameter, parameterName));
+                // 지정자는 RPC의 매개변수에만 있다(원본 선언의 RMC3513).
+                NetFieldSpec net = NetSpecifiers.Read(parameter, true, Invalid, out _);
+                if (!net.IsEmpty && !rpc.IsRpc)
+                {
+                    throw Invalid($"network specifiers of a parameter in {owner}::{name}");
+                }
+
+                model.Parameters.Add(Slot(parameter, parameterName, net));
             }
 
             JsonElement result = function.GetProperty("result");

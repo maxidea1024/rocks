@@ -7,6 +7,8 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/ShaderSet.h>
+#include <RendererShaders/OpticalFlowShaderParameters.h>
+#include <RendererShaders/OpticalFlowShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatFacts.h>
@@ -359,6 +361,30 @@ inline constexpr ShaderTypeDesc ParticleMeshProbe =
 inline constexpr ShaderTypeDesc SuperResolutionProbe =
     EngineShaderComputeProbeType("EngineShaderSuperResolutionProbe", "SuperResolutionProbe",
                                  "/Plugin/EngineShaderTests/PostProcess/SuperResolutionProbes.rsf");
+
+// groupshared 경로를 강제한 optical flow 검색(Docs/Design/Renderer 57.5절 FG1b)이다. 파라미터는
+// 엔진 CS OpticalFlowSearchCompute와 같고, 같은 형식에서만 컴파일한다.
+constexpr bool OpticalFlowBackends(rocks::shader::VertexInputTypeId, uint32,
+                                   const rocks::shader::ShaderFormatFacts& format) noexcept {
+    return format.backend == rocks::shader::ShaderBackend::D3D12 ||
+           format.backend == rocks::shader::ShaderBackend::Vulkan;
+}
+
+inline constexpr rocks::shader::ShaderParameterLayout OpticalFlowSearchLayouts[] = {
+    rocks::shader::ShaderParameterLayoutOf<rocks::render::OpticalFlowConstants>(),
+    rocks::shader::ShaderParameterLayoutOf<rocks::render::OpticalFlowSearchParameters>()};
+
+constexpr ShaderTypeDesc MakeOpticalFlowSearchProbe() noexcept {
+    ShaderTypeDesc desc =
+        EngineShaderComputeProbeType("EngineShaderOpticalFlowSearchProbe", "OpticalFlowSearchProbe",
+                                     "/Plugin/EngineShaderTests/PostProcess/OpticalFlowProbes.rsf");
+    desc.requiredFeatures = rocks::shader::ShaderFeatureCompute;
+    desc.shouldCompile = &OpticalFlowBackends;
+    desc.parameterLayouts = OpticalFlowSearchLayouts;
+    return desc;
+}
+
+inline constexpr ShaderTypeDesc OpticalFlowSearchProbe = MakeOpticalFlowSearchProbe();
 
 // 그룹 연산 probe의 그룹 스레드 수(PROBE_GROUP_SIZE 값 순서)다.
 inline constexpr rocks::uint32 GroupOperationProbeSizes[] = {64, 256, 100};

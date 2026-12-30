@@ -286,7 +286,7 @@ uint64 MeasureVoxelInstance(VoxelMeasureContext& context, const VoxelPageUpdate&
 
     uint64 cost = 0;
     uint32 lastSection = NumericLimits<uint32>::Max();
-    for (const DrawItemKey& item : context.scene.DrawItems(instance.row)) {
+    for (const DrawItemKey& item : context.scene.IndirectDrawItems(instance.row)) {
         if (!IsVoxelizedPass(item.pass) || item.section == lastSection ||
             item.section >= mesh.sections.Size()) {
             continue;
@@ -331,7 +331,7 @@ uint64 MeasureVoxelPage(void* user, const VoxelPageUpdate& page) noexcept {
     }
 
     for (const uint32 row : context.rows) {
-        const RenderMesh* mesh = context.meshes.Find(context.scene.Mesh(row));
+        const RenderMesh* mesh = context.meshes.Find(context.scene.IndirectMesh(row));
         if (mesh == nullptr) {
             continue;
         }
@@ -449,7 +449,8 @@ bool MakeVoxelRowPose(const RenderScene& scene, uint32 row, const RenderMaterial
 
     pose.localToWorld = scene.LocalToWorld(row);
     pose.bounds = VoxelRowBounds(scene, row);
-    pose.mesh = scene.Mesh(row);
+    pose.mesh = scene.IndirectMesh(row);
+    pose.indirectStamp = scene.IndirectStamp(row);
     const VoxelRowKeys keys = MakeVoxelRowKeys(scene, row, materials);
     pose.sectionKey = keys.sectionKey;
     pose.materialKey = keys.materialKey;
@@ -720,7 +721,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(
         if (state.motion.IsFollowed(row) ||
             ((isGroup ? state.groups.IsTracked(row) : state.rows.IsTracked(row)) &&
              scene.DirtyFrame(row) > state.seenSceneFrame)) {
-            const RenderMesh* const mesh = meshes.Find(scene.Mesh(row));
+            const RenderMesh* const mesh = meshes.Find(scene.IndirectMesh(row));
             const RenderLocalBounds local = isGroup ? scene.InstanceGroup(row)->LocalBounds()
                                             : mesh != nullptr ? mesh->bounds
                                                               : RenderLocalBounds{};
@@ -1015,7 +1016,8 @@ Result<void> RendererGpu::AddVoxelViewPasses(
                 }
             }
 
-            const RenderMesh* mesh = meshes.Find(scene.Mesh(row));
+            const RenderMeshId meshId = scene.IndirectMesh(row);
+            const RenderMesh* mesh = meshes.Find(meshId);
             const RenderVertexStreamDesc* position = nullptr;
             if (mesh != nullptr) {
                 for (const RenderVertexStreamDesc& stream : mesh->streams) {
@@ -1031,7 +1033,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(
                     Log::Error(LogRenderer,
                                "Voxel cone tracing skips render mesh {Index}:{Generation}: it has "
                                "no Float3 position stream",
-                               scene.Mesh(row).slot.index, scene.Mesh(row).slot.generation);
+                               meshId.slot.index, meshId.slot.generation);
                 }
 
                 continue;
@@ -1085,8 +1087,9 @@ Result<void> RendererGpu::AddVoxelViewPasses(
 
                     section.firstInstance = static_cast<uint32>(state.instances.Size() - 1);
                     section.instanceCount = 1;
-                    placed = AppendVoxelizeSections(scene.DrawItems(row), *mesh, &localToVoxel,
-                                                    section, state.clusterHits, state.sections);
+                    placed =
+                        AppendVoxelizeSections(scene.IndirectDrawItems(row), *mesh, &localToVoxel,
+                                               section, state.clusterHits, state.sections);
                 });
             if (!placed) {
                 return placed;
@@ -1096,8 +1099,8 @@ Result<void> RendererGpu::AddVoxelViewPasses(
                 section.instanceCount =
                     static_cast<uint32>(state.instances.Size()) - section.firstInstance;
                 if (auto appended =
-                        AppendVoxelizeSections(scene.DrawItems(row), *mesh, nullptr, section,
-                                               state.clusterHits, state.sections);
+                        AppendVoxelizeSections(scene.IndirectDrawItems(row), *mesh, nullptr,
+                                               section, state.clusterHits, state.sections);
                     !appended) {
                     return appended;
                 }
@@ -1842,9 +1845,9 @@ Result<void> RendererGpu::BuildVoxelMaterialBatches(
 
         const uint32 begin = static_cast<uint32>(batches.Size());
         const usize firstCandidate = indices.Size();
-        auto appended = AppendInstanceBatches(scene, gpuScene, drawn, MeshPass::BasePass,
-                                              renderer_->MaxInstanceIndices(), *allocator_, indices,
-                                              batches, false, &candidates);
+        auto appended = AppendInstanceBatches(
+            scene, gpuScene, drawn, MeshPass::BasePass, renderer_->MaxInstanceIndices(),
+            *allocator_, indices, batches, false, &candidates, 0, nullptr, 0, nullptr, 0, true);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }

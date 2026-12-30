@@ -189,6 +189,9 @@ public:
     // 거리장을 줌 InvalidArgument, 할당 실패).
     Result<void> TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                 LinearColor color, int32 layer, bool useGlyphColor = true) noexcept;
+    // 글리프 텍스처를 비운 뒤 다시 찾지 못해 그리지 않은 글리프의 프로세스 누계다(진단·시험 —
+    // Docs/Design/Font 13.3절). 첫 실패만 Warning을 남긴다.
+    static uint64 GlyphResolveFailures() noexcept;
     // glyphs의 외곽선 글리프를 color 한 색으로 기록한다(Docs/Design/UiToolkit 45.2절 6항 — UE
     // 외곽선 pass). 원본(source.resolver)이 있는 글리프마다 outline으로 resolve한다. 배율 규칙은
     // TryAddGlyphRun과 같다: 축 정렬 등배율 변환이고 1/16 단위로 맞춘 배율이 1이 아니면 그

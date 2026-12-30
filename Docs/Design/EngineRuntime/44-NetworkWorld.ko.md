@@ -11,7 +11,7 @@
 | 44.1 | 고정 누적 속도 | NW11 |
 | 44.2 | 네트워크 엔진 단계 여섯 | NW4(수신·송신), NW11(나머지) |
 | 44.3 | 고정 스텝마다 물리 결과 반영 | NW13 전 |
-| 44.4 | `NetHost` 소유와 World 연결, 한 Engine에 GameInstance 여럿 | NW4(소유·연결), NW14(여럿) |
+| 44.4 | `NetHost` 소유와 World 연결, 한 Engine에 GameInstance 여럿 | NW4(소유·연결), NW17(여럿) |
 | 44.5 | 접속·로그인·끊김 | NW4·NW6, 재접속 NW16 |
 | 44.6 | 클라이언트 World의 시작 | NW6 |
 | 44.7 | 월드 전환 이어받기 | NW16 |
@@ -34,13 +34,14 @@
 
 ### 44.2 네트워크 엔진 단계(15.4절)
 
-`EngineStage`에 여섯 자리를 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다.
+`EngineStage`에 일곱 자리를 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다.
 
 | 자리 | 언제 | 문맥 phase | pause 중 |
 |---|---|---|---|
 | `NetReceive` | 시계 진행 뒤, `ScriptInput` 앞 | PrePhysics | 돈다 |
 | `NetReconcile` | `NetReceive` 바로 뒤 | PrePhysics | 돈다(판단은 콜백) |
 | `NetInterpolate` | `NetReconcile` 바로 뒤 | PrePhysics | 돈다(판단은 콜백) |
+| `NetStarted` | 시작 처리 바로 뒤, `CrowdUpdate`와 PrePhysics Tick 항목 앞 | PrePhysics | 돈다 |
 | `NetStepBegin` | 고정 스텝마다 맨 앞, `ScriptFixedResume` 앞 | Physics(그 스텝 문맥) | 고정 스텝이 없어 돌지 않는다 |
 | `NetStepEnd` | 고정 스텝마다 맨 뒤 | Physics(그 스텝 문맥) | 돌지 않는다 |
 | `NetSend` | `LevelStreaming` 뒤, GC 조각 앞 | PreRender | 돈다 |
@@ -48,7 +49,8 @@
 - 앞의 세 자리는 시작 처리보다 앞이다. 그래서 `NetReceive`가 복제로 만든 Actor는 같은 프레임 시작 처리에서 `OnStart`를 받고, 첫 가변 Tick은 보간된 관찰 객체를 본다.
 - 고정 스텝 하나의 순서: `NetStepBegin` → `ScriptFixedResume` → 사용자 Fixed hook → 미룬 kinematic 반영 → `PhysicsSimulate` → (44.3절을 켠 World만) `PhysicsResults` → `NetStepEnd`.
 - `NetSend`가 `LevelStreaming` 뒤라 그 프레임에 편입한 레벨의 복제 객체도 같은 프레임에 등록하고 보낼 수 있다. `NetSend` 콜백은 게임 객체를 만들거나 파괴하지 않는다. 이 구간에 worker가 게임 객체를 읽는다(게임 네트워킹 2.4절).
-- 여섯 자리 모두 World가 Initialized(BeginPlay 전)인 프레임에도 돈다. 클라이언트 World는 복제로 GameState를 받아야 시작하기 때문이다(44.6절).
+- `NetStarted`는 받은 Actor의 RPC를 그 Actor의 `OnStart` 뒤, 첫 Tick 앞에 돌리는 자리다(게임 네트워킹 8.15절). 곧 시작할 것인지는 `World::WaitsToStart`가 답한다. 외부 언어의 시작 함수가 멈춰 있는 것(시작 보류)도 기다리는 것으로 답한다. 꺼진 채 첫 시작 처리를 지난 것은 언제 시작할지 모르므로 기다리지 않는다. 콜백이 Spawn한 Actor는 다음 프레임의 시작 처리에서 시작한다.
+- 일곱 자리 모두 World가 Initialized(BeginPlay 전)인 프레임에도 돈다. 클라이언트 World는 복제로 GameState를 받아야 시작하기 때문이다(44.6절).
 - `NetStepBegin`·`NetStepEnd`와 스텝마다의 `PhysicsResults`도 문맥에 스텝 번호와 스텝 수를 채운다. 지금 `World::RunEngineStage`는 `PhysicsSimulate`·`ScriptFixedResume`에만 채운다.
 - 실패 집계, 진단 시간, 스크립트 변경 지연 창은 15.4절 규칙을 그대로 따른다. 열거 값은 `LevelStreaming` 뒤, `Count` 앞에 더한다.
 
@@ -90,15 +92,15 @@
 - 호출은 `OnInstanceTick` 안, 곧 World Tick 밖이다. 그래서 `OpenWorld`가 바로 실행된다.
 - 결과 보고(`ReportResult`)와 보충(`OpenBackfill`·`CloseBackfill`)은 게임이 부르는 API라 `NetInstanceSubsystem`에 둔다. GameInstance에 전달 함수를 만들지 않는다.
 
-**인스턴스 여럿.** 플레이어 호스팅(서버와 클라이언트를 한 프로세스에), Tryout 다중 클라이언트, `NetBot`의 `full` 방식에 쓴다. Engine의 client는 지금처럼 하나이고, `GameInstanceClient`가 인스턴스 목록을 가진다.
+**인스턴스 여럿.** 개발용 프로세스 안 서버(Tryout과 시험에서 서버와 클라이언트를 한 프로세스에), Tryout 다중 클라이언트, `NetBot`의 `full` 방식에 쓴다. Engine의 client는 지금처럼 하나이고, `GameInstanceClient`가 인스턴스 목록을 가진다.
 
-- `GameInstanceClient::AddInstance(const GameInstanceConfig&) → Result<ObjectHandle>`, `RemoveInstance(ObjectHandle)`. 생성자에 준 설정의 인스턴스가 주 인스턴스이고 `Instance()`·`WithInstance`는 그대로 주 인스턴스를 뜻한다. 주 인스턴스는 `RemoveInstance`로 없앨 수 없다. 플레이어 호스팅에서 주 인스턴스는 화면을 가진 클라이언트 쪽이고 서버 인스턴스를 나중에 더한다.
+- `GameInstanceClient::AddInstance(const GameInstanceConfig&) → Result<ObjectHandle>`, `RemoveInstance(ObjectHandle)`. 생성자에 준 설정의 인스턴스가 주 인스턴스이고 `Instance()`·`WithInstance`는 그대로 주 인스턴스를 뜻한다. 주 인스턴스는 `RemoveInstance`로 없앨 수 없다. 서버를 함께 둘 때 주 인스턴스는 화면을 가진 클라이언트 쪽이고 서버 인스턴스를 나중에 더한다.
 - World Tick 안에서 부른 추가·제거는 `WrongContext`다. 추가는 18.2절 표의 ①–⑦을 그 인스턴스에 대해 실행하고, 실패하면 역순으로 정리한다. 설정은 인스턴스가 복사해 가진다.
 - 인스턴스마다 따로인 것: `NetMode`, 시간 정책, 현재 World와 미룬 `OpenWorld` 요청, LocalPlayer 목록, GameInstance·LocalPlayer Subsystem, World 바깥 조회 창, `NetHost`, CVar의 네트워크 역할. 같이 쓰는 것: Engine과 EngineSubsystem, 엔진 Registry, 이름 pool, 태그 사전, 에셋.
-- 순서: `OnEngineTick`은 인스턴스를 만든 순서, `OnEngineShutdown`은 역순이다. World Tick은 지금처럼 **World를 만든 순서**다. 플레이어 호스팅에서는 클라이언트가 서버의 승인을 받은 뒤 세션 World를 열므로 처음에는 서버 World가 앞이고, 월드 전환 뒤에도 서버가 먼저 연다. 어느 쪽이 앞이든 결과는 맞아야 한다. 바뀌는 것은 프레임 하나의 지연뿐이다.
+- 순서: `OnEngineTick`은 인스턴스를 만든 순서, `OnEngineShutdown`은 역순이다. World Tick은 지금처럼 **World를 만든 순서**다. 서버를 함께 둔 프로세스에서는 클라이언트가 서버의 승인을 받은 뒤 세션 World를 열므로 처음에는 서버 World가 앞이고, 월드 전환 뒤에도 서버가 먼저 연다. 어느 쪽이 앞이든 결과는 맞아야 한다. 바뀌는 것은 프레임 하나의 지연뿐이다.
 - **표시 없는 서버 World.** 설정의 World Subsystem 목록에서 빼는 것으로는 모자란다. `moduleSubsystems`가 켜지면 로드된 모듈이 내놓은 목록(렌더 장면·오디오 포함)이 뒤에 붙는다. `WorldSubsystemType`에 `presentation` 표지를 더해 `RenderSceneSubsystem`·`AudioWorldSubsystem`처럼 화면과 소리만을 위한 형이 스스로 밝히고, `NetMode::DedicatedServer` 인스턴스는 두 목록을 합칠 때 그 형을 뺀다. 설정이 직접 넣은 것도 뺀다. 렌더와 오디오 컴포넌트는 Subsystem이 없으면 상태를 만들지 않는다. 월드 스트리밍은 서버 모드를 쓴다([월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9절).
-- 콘솔 명령은 주 인스턴스를 대상으로 한다. 다른 인스턴스를 고르는 방법은 NW14에서 정한다.
-- **`NetMode::ListenServer` 삭제(확인 대기).** 한 World가 서버와 클라이언트를 겸하지 않는다는 결정(게임 네트워킹 NWD3)을 따른다. 사용자 확인 항목(게임 네트워킹 11.6절 Q2)이라 확인된 뒤 열거 값과 `NetModeName`에서 지운다. 지금 이 값을 쓰는 실행 경로는 없다.
+- 콘솔 명령은 주 인스턴스를 대상으로 한다. 다른 인스턴스를 고르는 방법은 NW17에서 정한다.
+- **`NetMode::ListenServer` 삭제.** 한 World가 서버와 클라이언트를 겸하지 않는다는 결정(게임 네트워킹 NWD3)을 따른다. 플레이어 호스팅도 두지 않으므로(NWD146) 열거 값과 `NetModeName`에서 지웠다(2026-12-29). `WorldStreamingMode::AllCells`도 쓰는 곳이 없어져 함께 지웠다.
 
 ### 44.5 접속·로그인·끊김(19–21장)
 
@@ -184,7 +186,8 @@
 | ID | 결정 | 이유 |
 |---|---|---|
 | ERD170 | 누적 배율과 멈춤은 `TimeStepPolicy`가 아니라 `GameClock` 상태 | 44.1절 |
-| ERD171 | 네트워크 자리 여섯, 등록은 `NetHost`, Initialized World에서도 실행 | 44.2절 |
+| ERD171 | 네트워크 자리 일곱(ERD252로 하나 더함), 등록은 `NetHost`, Initialized World에서도 실행 | 44.2절 |
+| ERD252 | `NetStarted`를 따로 둔다 | `NetReceive`는 시작 처리 앞이라 받은 RPC가 `OnStart`보다 먼저 돌고, 시작 알림 안에서 돌리면 같은 묶음의 다른 Actor가 시작 전이다 |
 | ERD172 | 스텝마다 물리 결과 반영은 World 단위로 켜고 기본은 끔 | 단독 실행의 비용과 이벤트 시점을 바꾸지 않는다 |
 | ERD173 | `GameInstanceClient`가 인스턴스 여럿을 가진다. Engine의 client는 하나 | Engine의 수명 계약(18.2절)을 바꾸지 않는다 |
 | ERD174 | 화면·소리만을 위한 World Subsystem은 스스로 표지를 달고 서버 인스턴스가 뺀다 | 렌더·오디오가 이미 Subsystem 유무로 붙고, 목록은 모듈이 자동으로 더하므로 설정에서 빼는 것으로는 모자란다 |
@@ -232,7 +235,7 @@
 
 NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, **c2**는 `NetGame` 모듈(`NetInstanceSubsystem`·`NetHost`·`NetPlayer`), **c3**은 명령·CVar·통계다. c2와 c3은 [게임 네트워킹 5.11절](../GameNetworking/05-Session.ko.md)에 적는다.
 
-**엔진 단계.** `NetReceive`와 `NetSend` 둘만 더한다. 나머지 넷은 쓰는 쪽이 생기는 NW11에서 더한다.
+**엔진 단계.** `NetReceive`와 `NetSend` 둘만 더한다. `NetStepBegin`은 NW7b에서 더했고 서버 World만 등록한다. `NetStarted`는 NW7c에서 더했고 서버에 접속한 World만 등록한다. 나머지 셋은 쓰는 쪽이 생기는 NW11에서 더한다.
 
 **GameInstance Subsystem hook.** 셋 다 `GameInstance&`를 받는다. Subsystem은 GameInstance 포인터를 남길 수 없는데 `OnInstanceTick`은 `OpenWorld`를 불러야 한다.
 
@@ -285,6 +288,7 @@ NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, 
 | `Starting` | Actor와 그 component의 `OnStart` 앞. Actor마다 한 번. 꺼진 Actor는 첫 시작 처리에서 받고 켜질 때 다시 받지 않는다 |
 | `Started` | Actor가 `Playing`이 된 뒤. 앞의 `Started`와 같다 |
 | `Ending` | 정리 hook 앞. `Starting`을 받은 Actor면 시작하지 않았어도 온다. World API 밖에서 파괴된 Actor면 객체에 접근할 수 없다 |
+| `Ended` | `Ending`을 알린 Actor의 `OnDestroy`까지 돈 뒤, component를 놓고 기록을 지우기 앞. hook이 Actor의 기록을 없애 정리가 일찍 끝나도 `Ending`과 짝으로 꼭 온다. 그때는 객체에 접근할 수 없다. `Ending`과 `Ended` 사이의 소유·복제 설정·component 변경은 알리지 않는다(NW7) |
 | `OwnerChanged` | `Starting`과 `Ending` 사이에 소유자가 바뀐 뒤 |
 | `ComponentAdded` | `Starting`과 `Ending` 사이에 더한 component의 등록과 `OnAwake`가 끝난 뒤 |
 | `ComponentRemoving` | `Starting`과 `Ending` 사이에 component 하나를 정리하기 앞. World API 밖에서 파괴된 것도 온다. 그때는 객체에 접근할 수 없다. 다른 component의 `OnAwake`가 더한 component는 먼저 끝나므로 `ComponentAdded`도 먼저 온다 |
@@ -294,6 +298,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | 알림 | 시점 |
 |---|---|
 | `ReplicationChanged` | 복제 설정(`Actor::Replication`)이 바뀌었거나 `SetReplicated(true)`가 끝낸 복제를 다시 켠 뒤 |
+| `ReplicationFilterRepeated` | `Actor::SetReplicationFilterData`가 이미 있던 값을 다시 정한 뒤(NW8e1). 필터가 보는 게임의 자료가 바뀌었다는 뜻이다. 값이 바뀌었으면 `ReplicationChanged`만 온다 |
 | `ReplicationStopped` | `Actor::StopReplication` 뒤. `keepOnClients`가 함께 온다 |
 | `SubobjectAdded`·`SubobjectRemoved` | 함께 복제할 객체를 목록에 넣거나 뺀 뒤. 객체는 이미 없을 수 있다 |
 | `ComponentReplicationChanged` | `Component::SetReplicated`나 `SceneComponent::SetReplicateTransform`이 값을 바꾼 뒤(NW6d5d). `OnAwake`가 끝난 component만이다. 그 전에 바꾼 것은 `ComponentAdded`에서 읽는다. `OnEnable`이나 스크립트의 Awake·Enable에서 바꾸면 `ComponentAdded`보다 먼저 온다 |
@@ -326,7 +331,7 @@ ST10d1b(RocksStrata 54장)가 더하는 알림은 다음과 같다.
 | `World::IsActorHeldByServer(actor)` | 서버에서 받았고 서버가 아직 놓지 않았다. 이쪽 엔진이 스스로 없애지 않는다 |
 | `World::DestroyFinishedComponent(component)` | 할 일을 마친 component를 엔진이 없앤다. 서버가 놓지 않은 Actor의, 서버에서 받은 component면 남긴다 |
 | `World::SetComponentReceived(component, bool)`·`IsComponentReceived(component)` | 서버에서 받는 component인가. 클라이언트의 복제 계층이 적는다. 받지 않은 Actor의 것을 켜면 `InvalidArgument`다. 클래스로 가르지 않는 까닭은 필드 없는 component도 복제할 수 있기 때문이다(게임 네트워킹 6.35절) |
-| `World::ReleaseReceivedActor(actor)` | 서버가 복제를 끝내고 이쪽에 남겼다. 수명을 지금부터 센다. 메모리가 없으면 `OutOfMemory`이고 다시 부르면 된다 |
+| `World::ReleaseReceivedActor(actor, keepNetObjects = false)` | 서버가 복제를 끝내고 이쪽에 남겼다. 수명을 지금부터 센다. 메모리가 없으면 `OutOfMemory`이고 다시 부르면 된다. `keepNetObjects`면 받은 소유 객체를 놓지 않고, 부른 쪽이 `DropNetObject`로 하나씩 놓는다. 그 객체에 온 RPC가 시작을 기다릴 때 쓴다(게임 네트워킹 8.15절) |
 | `World::DidActorFail(actor)` | `FinishSpawning`이 실패해 World가 없애는 중이다. 정리가 끝나면 거짓이다 |
 | `World::DidComponentFail(component)` | 등록, `OnAwake`, Tick 설정, 외부 통로의 시작에 실패해 정리를 기다린다. 정리가 끝나면 거짓이다 |
 | `World::NewNetObject`·`DropNetObject`·`HoldsNetObject` | Component가 아닌 부분을 Actor 아래에 만들고(이름은 component처럼 자동으로 붙인다) Actor가 없어지거나 서버가 놓을 때까지 살려 둔다. World를 닫는 데 방해가 되지 않게 Actor 레코드가 갖는다. `Actor`나 `Component`를 물려받은 타입이면 `InvalidArgument`다(World의 장부에 들어야 한다) |
@@ -340,14 +345,16 @@ ST10d1b(RocksStrata 54장)가 더하는 알림은 다음과 같다.
 | 함수 | 뜻 |
 | --- | --- |
 | `World::TrackActorTransform(actor, ActorTransformTracking)` | `None`·`Own`·`WithParent`. 루트의 배치가 바뀌면 표시한다. `WithParent`는 부모에서 전해진 것도 표시한다. 루트를 바꾸면 따라간다 |
-| `World::TakeMovedActors(out)` | 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 각 항목은 명시한 순간이동이 있었는지를 함께 준다. 표시는 Actor 레코드의 bit이고, 목록에 넣지 못한 것이 있었으면 레코드를 훑어 꺼낸다 |
+| `World::TakeMovedActors(out)` | 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 각 항목은 명시한 순간이동이 있었는지(`teleported`), Actor 자신의 배치가 바뀌었는지(`ownMoved`), 그 가운데 순간이동이 있었는지(`ownTeleported`)를 함께 준다. 뒤의 둘이 거짓이면 부모가 움직였을 뿐이다. 표시는 Actor 레코드의 bit이고, 목록에 넣지 못한 것이 있었으면 레코드를 훑어 꺼낸다 |
 | `World::SetSpawnTransform(actor, transform)` | `FinishSpawning` 전에 루트의 월드 위치를 정한다. 끝낸 Actor면 `InvalidArgument` |
 | `SceneComponent::WorldTransformOrComponents()` | 월드 transform이다. 행렬을 나눌 수 없으면 성분별 근사다. 실패하지 않는다 |
 | `World::SetActorMovedByServer(actor, bool)`·`IsActorMovedByServer(actor)` | 위치를 서버에서 받는다. 바꾸면 body의 운동 종류를 다시 정한다. 끄면 용접되지 않은 채 붙어 있던 시뮬레이션 루트를 뗀다 |
 | `World::TakeRerootedActors(out)` | 지난번 뒤로 받은 배치를 잃은 받은 Actor를 꺼내고 비운다: 루트가 바뀜, 재생성, 부모의 파괴 때문에 엔진이 뗌. 목록에 넣지 못한 것은 레코드의 bit를 훑어 꺼낸다 |
 | `SceneComponent::ApplyReceivedPlacement(const ReceivedPlacement&)` | `{parent, socket, transform, absolute 셋, welded, teleport}`를 한 번에 쓴다. 부모가 null이면 월드 값이다. Mobility를 검사하지 않고 통지와 겹침 갱신은 한 번이다. 새 부모가 자기 아래에 있으면 `InvalidArgument`다(고리를 푸는 것은 부르는 쪽이다). 실패하면 배치는 바뀌지 않는다 |
 | `World::SetReceivedVelocity(actor, velocity)` | 받은 속도를 루트와 그 루트를 옮기는 이동 component에 준다. 서버가 옮기지 않는 동안이면 시뮬레이션하는 body에도 준다 |
-| `World::MarkActorMoved(actor, teleported)` | 추적하는 Actor를 움직인 것으로 적는다. 꺼냈지만 다루지 못한 것과 다음에도 봐야 할 것(멈추는 순간의 속도)에 쓴다. 메모리가 없어도 잃지 않는다 |
+| `World::MarkActorMoved(actor, teleported)` | 추적하는 Actor를 스스로 움직인 것으로 적는다. 다음에도 봐야 할 것(멈추는 순간의 속도)에 쓴다. 메모리가 없어도 잃지 않는다 |
+| `World::MarkActorMoved(const MovedActor&)` | 꺼냈지만 다루지 못한 것을 꺼낸 그대로 되돌려 적는다 |
+| `World::TakeActorTeleport(actor)` | 아직 꺼내지 않은 순간이동 둘(`teleported`, `ownTeleported`)을 돌려주고 지운다. 이동은 남는다 |
 | `SceneComponent::DetachInPlace()` | 월드 자리를 지키며 뗀다. Mobility를 검사하지 않고 실패하지 않는다. ERD210과 같은 길이다 |
 | `World::NewNetObject`·`DropNetObject`·`HoldsNetObject` | 44.14절의 것이다. 서버도 `NetTransform`에 쓴다 |
 

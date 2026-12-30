@@ -5,6 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Meta/EditorMetadata.h>
 #include <Meta/FieldNetMeta.h>
+#include <Meta/FunctionNetMeta.h>
 
 namespace rocks {
 
@@ -865,6 +866,13 @@ inline constexpr uint32 NotifyIndexNone = NumericLimits<uint32>::Max();
 // 복제 번호가 없음을 나타낸다(TypeLease::NetFieldIndex — 복제 필드가 아니다).
 inline constexpr uint32 NetFieldIndexNone = NumericLimits<uint32>::Max();
 
+// 기반을 합친 클래스 하나의 RPC 수 상한이다(Docs/Design/GameNetworking 8.10절 — 메타 컴파일러
+// RMC3516, 넘으면 등록 InvalidArgument).
+inline constexpr uint32 MaxTypeRpcs = 256;
+
+// RPC 번호가 없음을 나타낸다(TypeLease::NetRpcIndex — RPC가 아니다).
+inline constexpr uint32 NetRpcIndexNone = NumericLimits<uint32>::Max();
+
 // 한 함수의 매개변수 수 상한이다(UE UFunction::NumParms와 같이 작은 정수 — 등록 검사·생성 검사).
 inline constexpr usize MaxFunctionParameters = 16;
 
@@ -886,7 +894,8 @@ inline constexpr uint32 KnownParameterFlags = (1u << 1) - 1;
 // 함수 매개변수·반환 하나다(Docs/Design/FunctionReflection.ko.md 3절). value·element·key는
 // FieldSchema와 같은 규칙이다(단일 값·컨테이너). flags는 ParameterFlags, maxElements는 컨테이너
 // 원소 상한(그 밖은 0), offset은 호출 frame 안 위치다. 반환은 name이 비고, 반환이 없는
-// 함수(void·Result<void>)의 result는 value.kind가 Opaque다.
+// 함수(void·Result<void>)의 result는 value.kind가 Opaque다. net은 RPC 매개변수의 값 지정자다
+// (ROCKS_PARAMETER — Docs/Design/GameNetworking 8.10절, 없으면 null).
 struct ParameterSchema {
     Span<const char> name;
     ValueType value{};
@@ -895,6 +904,7 @@ struct ParameterSchema {
     uint32 flags = 0;
     uint32 maxElements = 0;
     uint32 offset = 0;
+    const FieldNetMeta* net = nullptr;
 };
 
 // 리플렉션 함수 하나다(UE UFunction 대응 — Docs/Design/FunctionReflection.ko.md 3절). id는
@@ -902,7 +912,8 @@ struct ParameterSchema {
 // 비면 name), flags는 FunctionFlags, parameters는 선언 순서, frameSize·frameAlignment는 생성 호출
 // frame(매개변수·결과·결과 오류 코드를 담는 struct)의 크기·정렬이다. help는 치트 함수(Cheat)의 콘솔
 // 도움말이다(실행 schema에 남는다 — FunctionReflection FD12, 치트가 아니면 비어 있어야 하고 출시
-// 빌드에서는 생성 코드가 비운다, UTF-8, MaxHelpBytes 이하). 등록이 깊게 복사한다.
+// 빌드에서는 생성 코드가 비운다, UTF-8, MaxHelpBytes 이하). net이 있으면 RPC다(Docs/Design/
+// GameNetworking 8.10절). 등록이 깊게 복사한다.
 struct FunctionSchema {
     Guid id;
     Span<const char> name;
@@ -913,6 +924,7 @@ struct FunctionSchema {
     uint32 frameSize = 0;
     uint32 frameAlignment = 0;
     Span<const char> help{};
+    const FunctionNetMeta* net = nullptr;
 };
 
 // 선언 subobject 항목의 flag다(SubobjectSchema::flags — Docs/Design/Prefab 10.2절).

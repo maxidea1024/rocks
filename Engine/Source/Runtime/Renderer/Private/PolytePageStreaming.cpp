@@ -87,6 +87,7 @@ struct PolytePageStreaming::Mesh {
     Array<uint32> missingParts;
     uint32 sectionCount = 0;
     uint32 format = 0;
+    bool voxels = false;
     uint32 firstNode = 0;
     // 0번 page의 요청 번호다.
     uint32 firstRequest = 0;
@@ -272,6 +273,7 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
                   (desc.tangentBits << PolyteMeshTangentBitsShift) |
                   (desc.texCoordChannels << PolyteMeshUvChannelsShift) |
                   ((desc.colors ? 1u : 0u) << PolyteMeshColorsShift);
+    mesh.voxels = desc.voxels;
     mesh.firstNode = nodes.Value();
     mesh.firstRequest = requests.Value();
     mesh.meshIndex = meshIndex;
@@ -379,6 +381,16 @@ uint32 PolytePageStreaming::MaxHierarchyDepth() const noexcept {
     }
 
     return depth;
+}
+
+bool PolytePageStreaming::HasVoxels() const noexcept {
+    for (const UniquePtr<Mesh>& mesh : meshes_) {
+        if (mesh != nullptr && mesh->ready && mesh->voxels) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 자리를 모두 놓고 아무것도 올라오지 않은 상태로 되돌린다.

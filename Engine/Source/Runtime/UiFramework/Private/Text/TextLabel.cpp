@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Localization/CultureRules.h>
 #include <Platform/Fatal.h>
+#include <TextLayout/FontFaceData.h>
 #include <TextLayout/IdentifierBreaks.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Text/DottedLine.h>
@@ -71,7 +72,7 @@ void AddIdentifierBreaks(StringView source, Array<text::TextCluster>& clusters) 
 TextLabel::TextLabel(Allocator& allocator) noexcept
     : Element(allocator), allocator_(allocator), source_(allocator), clusters_(allocator),
       glyphs_(allocator), layout_(allocator), positioned_(allocator), visualGlyphStarts_(allocator),
-      decorations_(allocator), visibleRuns_(allocator), markers_(allocator) {
+      decorations_(allocator), visibleRuns_(allocator), markers_(allocator), fontUses_(allocator) {
     SetVisibility(Visibility::SelfHitTestInvisible);
 }
 
@@ -159,16 +160,8 @@ Result<void> TextLabel::SetShapedText(StringView source, Span<const text::TextCl
     }
 
     source_ = Move(string);
-    // ShapeValue 기억은 그 호출이 셰이핑을 마친 뒤 다시 적는다(다른 경로의 글자는 기억하지 않는다).
-    valueShaper_ = nullptr;
-    // 묶인 문구 밖에서 글자를 바꾸면(성공했을 때만) 묶음을 푼다(다음 언어 전환에 옛 Text로
-    // 되돌아가지 않게).
-    if (!shapingBound_ && boundText_.IsValid()) {
-        boundText_.Reset();
-        boundShaper_.Reset();
-        provisional_ = false;
-    }
-
+    ForgetTextOrigin();
+    textPending_ = false;
     clusters_ = Move(newClusters);
     selectionBegin_ = 0;
     selectionEnd_ = 0;
@@ -179,6 +172,68 @@ Result<void> TextLabel::SetShapedText(StringView source, Span<const text::TextCl
     rightToLeft_ = rightToLeft;
     InvalidateLayout();
     return Result<void>::Success();
+}
+
+void TextLabel::ForgetTextOrigin() noexcept {
+    fontUses_.Clear();
+    // ShapeValue 기억은 그 호출이 셰이핑을 마친 뒤 다시 적는다(다른 경로의 글자는 기억하지 않는다).
+    valueShaper_ = nullptr;
+    // 묶인 문구 밖에서 글자를 바꾸면(성공했을 때만) 묶음을 푼다(다음 언어 전환에 옛 Text로
+    // 되돌아가지 않게).
+    if (!shapingBound_ && boundText_.IsValid()) {
+        boundText_.Reset();
+        boundShaper_.Reset();
+        provisional_ = false;
+    }
+}
+
+Result<void> TextLabel::SetPendingText(StringView source) noexcept {
+    if (auto valid = source.ValidateUtf8(); !valid) {
+        return valid;
+    }
+
+    String string(allocator_);
+    if (auto stored = string.TryAssign(source); !stored) {
+        return stored;
+    }
+
+    source_ = Move(string);
+    ForgetTextOrigin();
+    textPending_ = true;
+    clusters_.Clear();
+    glyphs_.Clear();
+    layout_ = text::TextLayoutModel(allocator_);
+    positioned_.Clear();
+    visualGlyphStarts_.Clear();
+    decorations_.Clear();
+    visibleRuns_.Clear();
+    markers_.Clear();
+    elided_ = false;
+    selectionBegin_ = 0;
+    selectionEnd_ = 0;
+    lineHeight_ = 0;
+    baseline_ = 0;
+    rightToLeft_ = false;
+    InvalidateLayout();
+    return Result<void>::Success();
+}
+
+void TextLabel::HoldFontUses(Array<SharedPtr<FontUse>>&& uses) noexcept {
+    fontUses_ = Move(uses);
+}
+
+Array<SharedPtr<FontUse>> TextLabel::TakeFontUses() noexcept {
+    return Move(fontUses_);
+}
+
+void TextLabel::RetryPendingText(TextShaper& shaper, ErrorCode error) const noexcept {
+    if (textPending_ && text::IsRetryableFontError(error)) {
+        shaper.RequestReshape();
+    }
+}
+
+bool TextLabel::IsTextPending() const noexcept {
+    return textPending_;
 }
 
 Result<void> TextLabel::SetSelectionRange(usize begin, usize end, ColorRef color,
@@ -1264,6 +1319,12 @@ void TextLabel::ApplyTextContext(const UiHostServices& host) noexcept {
             host.TextContext().IsValid() ? host.TextContext() : TextContextSnapshot::Source());
     }
 
+    // 공유한 표지는 다른 레이블이 먼저 풀었을 수도 있으므로 표지가 바뀐 때가 아니라 준비됐는지를
+    // 본다.
+    if (elisionWaitsForMarker_ && ellipsisMarker_ && !ellipsisMarker_->textPending_) {
+        InvalidateArrangement();
+    }
+
     if (!boundText_.IsValid()) {
         return;
     }
@@ -1296,6 +1357,7 @@ Result<void> TextLabel::ShapeBound(const TextContextSnapshot& context, bool forc
                    ErrorCodeName(resolved.Error()));
         text = held.SourcePattern();
         if (text.IsEmpty()) {
+            RetryPendingText(*shaper, resolved.Error());
             return Result<void>::Failure(resolved.Error());
         }
     }
@@ -1311,6 +1373,7 @@ Result<void> TextLabel::ShapeBound(const TextContextSnapshot& context, bool forc
         if (!mapped) {
             Log::Error(LogTextLabel, "A bound text label could not be transformed: {Error}",
                        ErrorCodeName(mapped.Error()));
+            RetryPendingText(*shaper, mapped.Error());
             return mapped;
         }
 

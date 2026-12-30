@@ -3,7 +3,8 @@
 // 크기로 래스터 방식을 골라 보이는 목록에 넣는다. Main에서 가려진 것은 Post의 후보가 된다.
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
 
-void EmitPolyteCluster(PolyteItem item, bool hardware, uint triangleCount) {
+// counts는 cluster 머리의 처음 두 word다.
+void EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
     const uint capacity = PolyteCull.polyteCapacity.z;
     uint total = 0u;
     polyteState.InterlockedAdd(PolyteStateVisible * 4u, 1u, total);
@@ -12,8 +13,22 @@ void EmitPolyteCluster(PolyteItem item, bool hardware, uint triangleCount) {
         polyteState.InterlockedAdd((hardware ? PolyteStateHardware : PolyteStateSoftware) * 4u, 1u, at);
         polyteVisible.Store3(PolyteItemOffset(at, capacity, hardware),
                              uint3(item.row, item.target, item.view | (hardware ? PolyteItemHardware : 0u)));
-        polyteState.InterlockedAdd((hardware ? PolyteStateHardwareTriangles : PolyteStateSoftwareTriangles) * 4u,
-                                   triangleCount);
+        // voxel cluster면 brick의 수다.
+        const uint primitives = ((counts.y >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1u;
+        if ((counts.x & PolyteVoxels) == 0u) {
+            polyteState.InterlockedAdd((hardware ? PolyteStateHardwareTriangles : PolyteStateSoftwareTriangles) * 4u,
+                                       primitives);
+        } else {
+            polyteState.InterlockedAdd(PolyteStateVoxelClusters * 4u, 1u);
+            polyteState.InterlockedAdd(PolyteStateBricks * 4u, primitives);
+            if (hardware) {
+                // 하드웨어 목록에 든 것만 적으므로 용량을 넘지 않는다.
+                uint draw = 0u;
+                polyteState.InterlockedAdd(PolyteStateHardwareVoxels * 4u, 1u, draw);
+                polyteVisible.Store((capacity * PolyteItemWords + draw * PolyteVoxelDrawWords) * 4u,
+                                    capacity - 1u - at);
+            }
+        }
     }
 }
 
@@ -84,9 +99,8 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
                 // 뼈나 곡선이 늘린 모서리도 소프트웨어 래스터의 한계를 넘지 않아야 한다.
                 const float edge = largestAxis * bend.maxStretch *
                                    (f16tof32(center.w >> 16u) * posed.stretch + posed.spread) * view.hardwareScale;
-                const uint counts = polytePages.Load(header + PolyteClusterTriangleWord * 4u);
                 EmitPolyteCluster(item, box.crossesNear || projected < edge,
-                                  ((counts >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1u);
+                                  polytePages.Load2(header + PolyteClusterVertexWord * 4u));
             } else if (box.occluded && !post) {
                 PushPolyteClusters(item, 1u, true);
             }

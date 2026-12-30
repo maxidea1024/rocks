@@ -3,8 +3,10 @@
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Text/StringView.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Controller.h>
+#include <Gameplay/GameScreenState.h>
 #include <Gameplay/PlayerInputInterceptor.h>
 #include <Gameplay/PlayerSceneView.h>
 #include <Input/InputState.h>
@@ -53,6 +55,26 @@ public:
     // Controller는 위치로 죽지 않는다, Docs/Design/WorldSettings 3.4.4절).
     void FellOutOfWorld() noexcept override {
     }
+
+    // ---- 서버의 콘솔(Docs/Design/GameNetworking 8.18절) ----
+
+    // 콘솔 한 줄의 최대 byte 수와, 서버의 답 하나의 최대 byte 수다.
+    static constexpr uint32 MaxServerCommandBytes = 1024;
+    static constexpr uint32 MaxServerReplyBytes = 16'000;
+
+    // 서버에서 콘솔 줄을 돌려 달라고 한다(SendServerCommand로 부른다). 서버는 확인된 계정의 권한을
+    // 보고, 결과를 ShowServerReply로 돌려준다. 콘솔에서는 net.server.exec가 이것을 부른다.
+    //
+    // 사용 예(관리자 화면의 단추):
+    //   controller.SendServerCommand("net.kick 3 Too many team kills");
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10)
+    void RunServerCommand(ROCKS_PARAMETER(NetMaxCount = 1024) StringView line) noexcept;
+    ROCKS_RPC_SENDER(SendServerCommand, PlayerController::RunServerCommand)
+
+    // 서버의 답이다. 줄마다 로그에 쓰므로 콘솔 화면에 보인다.
+    ROCKS_FUNCTION(Rpc = "OwnerClient", Reliable)
+    void ShowServerReply(ROCKS_PARAMETER(NetMaxCount = 16000) StringView text) noexcept;
+    ROCKS_RPC_SENDER(SendServerReply, PlayerController::ShowServerReply)
 
     // ---- 월드 스트리밍 소스(Docs/Design/WorldStreaming 2.6.3절) ----
 
@@ -104,6 +126,11 @@ public:
 
     const Vec3d& StreamingOrigin() const noexcept {
         return streamingOrigin_;
+    }
+
+    // SetStreamingOrigin이 자리를 받은 횟수다. 같은 자리로 다시 정한 것도 안다. 권한 쪽에만 있다.
+    uint32 StreamingOriginCount() const noexcept {
+        return streamingOriginCount_;
     }
 
     // 카메라가 갱신된 적이 있으면 카메라 시점, 아니면 보는 대상(없으면 조종 Pawn)의 눈 시점이다.
@@ -178,6 +205,26 @@ public:
     // 닿아 있는 손가락의 자리다. 닿아 있지 않으면 거짓이다.
     bool HitResultUnderFinger(uint32 finger, const QueryFilter& filter, bool traceComplex,
                               HitResult& hit) const noexcept;
+
+    // 마우스 커서의 자리다(UE GetMousePosition). 게임 화면 왼쪽 위가 (0, 0)인 pixel이고, 화면을
+    // 나눠도 화면 전체 기준이다. PlayerInput()과 달리 메뉴나 게임 UI가 입력을 가져간 동안에도
+    // 맞는다. 커서 자리를 모르면(커서가 화면을 벗어남, 화면이 없음, 이 기기의 플레이어가 아님)
+    // 거짓이고 x·y를 바꾸지 않는다. 값은 프레임 시작의 것이다. 게임 스레드 전용이다.
+    //
+    // 사용 예(화면에서 커서가 있는 비율):
+    //   float x = 0.0f;
+    //   float y = 0.0f;
+    //   int32 width = 0;
+    //   int32 height = 0;
+    //   controller.GetViewportSize(width, height);
+    //   if (controller.GetMousePosition(x, y) && width > 0 && height > 0) {
+    //       Aim(x / static_cast<float>(width), y / static_cast<float>(height));
+    //   }
+    bool GetMousePosition(float& x, float& y) const noexcept;
+    // 게임 화면 전체의 pixel 크기다(UE GetViewportSize). 화면을 나눠도 이 플레이어의 자리가 아니라
+    // 전체다(자리는 SceneView()의 rectSize다). 화면이 없으면(헤드리스·서버, 배치 전, 이 기기의
+    // 플레이어가 아님) 둘 다 0이다.
+    void GetViewportSize(int32& x, int32& y) const noexcept;
 
     // 연결된 Player다(엔진 Registry handle, 없으면 null — 접속 끊김). 클라이언트에서는 OnStart 때
     // 아직 없을 수 있다. OnStart에서 찾지 말고 ControllerComponent::OnReceivedPlayer를 쓴다.
@@ -389,6 +436,11 @@ public:
         gestures_.Reset();
     }
 
+    // 게임 화면의 상태를 넣는다(GameInstance::SetGameScreen이 부른다).
+    void SetGameScreen(const GameScreenState& screen) noexcept {
+        gameScreen_ = screen;
+    }
+
     // 터치 제스처 인식(Pinch·Rotate·Flick — Docs/Design/TouchInput.ko.md 5.1절)을 켜고 끈다. 명시로
     // 정하면 설정 input.enable_gesture_recognizer(기본 꺼짐 — UE bEnableGestureRecognizer)보다
     // 우선한다. 켜면 TickPlayerInput 단계에서 입력 스냅숏 다음에 돈다. 끄면 진행 중인 제스처를
@@ -458,6 +510,7 @@ public:
     void ClearPlayer() noexcept {
         player_ = {};
         hasSceneView_ = false;
+        gameScreen_ = {};
         inputSource_ = nullptr;
         gamepad_ = 0;
         actionInput_.SetUserSettings(nullptr);
@@ -642,6 +695,7 @@ private:
     ROCKS_NATIVE() bool inputEvaluationFailing_ = false;
     ROCKS_NATIVE() PlayerSceneView sceneView_;
     ROCKS_NATIVE() bool hasSceneView_ = false;
+    ROCKS_NATIVE() GameScreenState gameScreen_;
     // 모르는 clickKeys 이름을 한 번 알렸다.
     ROCKS_NATIVE() bool warnedClickKey_ = false;
     // 마우스와 손가락마다 지금 가리키는 것이다(들어옴을 보낸 대상).
@@ -661,6 +715,7 @@ private:
     bool hasStreamingOrigin_ = false;
     ROCKS_PROPERTY(ReadOnly, Replicated, Transient, Name = "streamingOrigin")
     Vec3d streamingOrigin_{};
+    ROCKS_NATIVE() uint32 streamingOriginCount_ = 0;
     // 이어 둔 Pawn과, 게임에 조종한다고 알린 Pawn이다.
     ROCKS_NATIVE() ObjectHandle linkedPawn_;
     ROCKS_NATIVE() ObjectHandle announcedPawn_;

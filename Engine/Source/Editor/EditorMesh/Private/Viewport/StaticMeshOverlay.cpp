@@ -41,6 +41,9 @@ constexpr TextLiteral PolyteTrianglesText =
     Loc("StaticMeshEditor.Stats.PolyteTriangles", "Polyte Triangles: {Count}");
 constexpr TextLiteral PolyteClustersText =
     Loc("StaticMeshEditor.Stats.PolyteClusters", "Polyte Clusters: {Count}");
+constexpr TextLiteral PolyteVoxelsText =
+    Loc("StaticMeshEditor.Stats.PolyteVoxels",
+        "Polyte Voxels: {Voxels} in {Bricks} bricks and {Clusters} clusters");
 constexpr TextLiteral FallbackTrianglesText =
     Loc("StaticMeshEditor.Stats.FallbackTriangles", "Fallback Triangles: {Count}");
 constexpr TextLiteral FallbackVerticesText =
@@ -147,11 +150,17 @@ Result<void> StaticMeshOverlay::BuildCountLines(const StaticMeshStats& stats) no
     const bool polyte = stats.polyte.HasValue();
     Result<void> added = Result<void>::Success();
     if (polyte) {
-        added = AddLine(PolyteTrianglesText.Format({{"Count", stats.polyte.Value().triangleCount}}),
-                        false);
+        const MeshDrawPolyte& counts = stats.polyte.Value();
+        added = AddLine(PolyteTrianglesText.Format({{"Count", counts.triangleCount}}), false);
         if (added) {
-            added = AddLine(
-                PolyteClustersText.Format({{"Count", stats.polyte.Value().clusterCount}}), false);
+            added = AddLine(PolyteClustersText.Format({{"Count", counts.clusterCount}}), false);
+        }
+
+        if (added && counts.voxelClusterCount != 0) {
+            added = AddLine(PolyteVoxelsText.Format({{"Voxels", counts.voxelCount},
+                                                     {"Bricks", counts.brickCount},
+                                                     {"Clusters", counts.voxelClusterCount}}),
+                            false);
         }
     }
 

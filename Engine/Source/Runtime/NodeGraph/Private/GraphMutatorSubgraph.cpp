@@ -442,11 +442,9 @@ Result<void> GraphMutatorCore::RemoveGraphTree(Guid graphId, bool keepUndeletabl
         return Fail(GraphCommandReason::GraphMissing, graphId);
     }
 
-    // 주인이 있는 도메인 그래프에는 지울 수 없는 노드가 늘 있다(상태 그래프의 출력). 그 그래프와 그
-    // 아래에서는 삭제 불가를 보지 않는다(10.2절).
-    const bool domainOwned =
-        graph->role == GraphRole::DomainDefined && !SubgraphIsZero(graph->ownerNode);
-    const bool keep = keepUndeletable && !domainOwned;
+    // 도메인 그래프에는 지울 수 없는 노드가 늘 있다(상태 그래프의 출력, 함수의 시작). 그 그래프와
+    // 그 아래에서는 삭제 불가를 보지 않는다(10.2절).
+    const bool keep = keepUndeletable && graph->role != GraphRole::DomainDefined;
     if (keep) {
         // 경계 노드는 그래프와 함께만 지워지므로 뺀다(10.1절).
         for (const GraphNode& node : graph->nodes) {

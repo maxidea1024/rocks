@@ -2,18 +2,20 @@
 
 #include <AnimationGraph/AnimationValueType.h>
 #include <Base/Types.h>
+#include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Platform/Memory.h>
 
 namespace rocks {
 
+class NamePool;
 struct AnimationGraphValue;
 
 // 실행 중의 값 하나다(Docs/Design/AnimationGraph 13.2절). 12바이트이고 타입을 갖지 않는다. 읽는
 // 쪽이 타입을 안다. 프로그램을 로드할 때 핀의 타입을 모두 확인하므로 실행 중에는 다시 보지 않는다.
 //
 // 기본값은 어느 타입으로 읽어도 0, 거짓, 빈 이름이다. 이름은 비교에 필요한 것만 담는다. 한 NamePool
-// 안에서는 Name의 ==와 결과가 같고, 원문은 되찾을 수 없다.
+// 안에서는 Name의 ==와 결과가 같다. 원문이 필요하면 FindName으로 되찾는다.
 //
 // 사용 예(값 노드의 계산 함수):
 //   outputs[0] = AnimationValueSlot::FromFloat(inputs[0].AsFloat() + inputs[1].AsFloat());
@@ -64,6 +66,10 @@ public:
     constexpr float AsFloat() const noexcept {
         return Component(0);
     }
+
+    // FromName에 준 이름과 ==인 이름이다. names는 그 이름을 만든 pool이다. 프레임마다 부르지 말고
+    // 값이 바뀔 때만 부른다(pool을 잠근다). 오류: NamePool::TryFindIdentity의 오류.
+    ROCKS_ANIMATIONGRAPH_API Result<Name> FindName(const NamePool& names) const noexcept;
 
     // 벡터의 성분이다. index는 ComponentCount보다 작아야 한다.
     constexpr float Component(uint32 index) const noexcept {

@@ -295,6 +295,84 @@ usize TypeLease::NetFieldAt(uint32 number) const noexcept {
     return record->netFields[number];
 }
 
+uint32 TypeLease::NetRpcCount() const noexcept {
+    const auto* record = static_cast<TypeRegistry::Record*>(record_);
+    if (!record) {
+        platform::Fatal("TypeLease::NetRpcCount called on an empty lease");
+    }
+
+    return record->netRpcCount;
+}
+
+uint32 TypeLease::NetRpcIndex(Guid functionId) const noexcept {
+    const auto* record = static_cast<TypeRegistry::Record*>(record_);
+    if (!record) {
+        platform::Fatal("TypeLease::NetRpcIndex called on an empty lease");
+    }
+
+    usize low = 0;
+    usize high = record->netRpcCount;
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        const uint32 number = record->netRpcOrder[middle];
+        const Guid id = record->netRpcs[number]->id;
+        if (id == functionId) {
+            return number;
+        }
+
+        if (id.high < functionId.high || (id.high == functionId.high && id.low < functionId.low)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return NetRpcIndexNone;
+}
+
+const FunctionSchema& TypeLease::NetRpcAt(uint32 number) const& noexcept {
+    const auto* record = static_cast<TypeRegistry::Record*>(record_);
+    if (!record || number >= record->netRpcCount) {
+        platform::Fatal("TypeLease::NetRpcAt called on an empty lease or out of range");
+    }
+
+    return *record->netRpcs[number];
+}
+
+const RuntimeFunctionOps& TypeLease::NetRpcOps(uint32 number) const& noexcept {
+    const FunctionSchema* wanted = &NetRpcAt(number);
+    for (const auto* record = static_cast<TypeRegistry::Record*>(record_); record != nullptr;
+         record = record->base) {
+        const Span<const FunctionSchema> functions = record->schema.functions;
+        for (usize index = 0; index < functions.Size(); ++index) {
+            if (&functions[index] == wanted) {
+                return record->ops.functions[index];
+            }
+        }
+    }
+
+    platform::Fatal("TypeLease::NetRpcOps found no type that declares the RPC");
+}
+
+const TypeSchema& TypeLease::NetRpcOwner(uint32 number) const& noexcept {
+    const FunctionSchema* wanted = &NetRpcAt(number);
+    for (const auto* record = static_cast<TypeRegistry::Record*>(record_); record != nullptr;
+         record = record->base) {
+        for (const FunctionSchema& function : record->schema.functions) {
+            if (&function == wanted) {
+                return record->schema;
+            }
+        }
+    }
+
+    platform::Fatal("TypeLease::NetRpcOwner found no type that declares the RPC");
+}
+
+Result<TypeLease> TypeLease::AcquireValueType(TypeId type, TypeKind kind) const noexcept {
+    return owner_ != nullptr ? owner_->AcquireValueType(type, kind)
+                             : Result<TypeLease>::Failure(ErrorCode::InvalidArgument);
+}
+
 const RuntimeEventOps* TypeLease::EventOps(usize schemaIndex) const& noexcept {
     const auto* record = static_cast<TypeRegistry::Record*>(record_);
     if (!record || record->kind != TypeKind::Class || schemaIndex >= record->schema.fields.Size()) {

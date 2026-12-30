@@ -101,7 +101,7 @@ struct EngineHostOptions {
     rocks::uint64 showcaseTourStart = 0;
     // 공중 항모 데모의 투어가 시작 단추를 기다린다(`--showcase-wait-start`).
     bool showcaseWaitStart = false;
-    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–6)으로 연 채 시작한다(`--graphics-menu <1-6>` —
+    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–10)으로 연 채 시작한다(`--graphics-menu <1-10>` —
     // capture에도 보인다). 0이면 닫힌 채다.
     rocks::uint32 graphicsMenu = 0;
     // 그래픽스 옵션의 값을 하나씩 적용해 보고 끝낸다(`--graphics-options-check` —
@@ -162,8 +162,8 @@ struct EngineHostOptions {
     // 창 모드의 렌더 경로다(Docs/Design/RenderBase 18.5절 1항, `--graphics=`·`--no-render`).
     bool render = true;
     screen::ScreenBackend graphics = screen::ScreenBackend::Auto;
-    // API 검증 계층을 켠다(`--graphics-validation`).
-    bool graphicsValidation = false;
+    // API 검증 계층이다(`--graphics-validation`, `--gpu-validation`).
+    screen::ScreenValidation graphicsValidation = screen::ScreenValidation::Off;
     // 창 모드의 시작 화면(스플래시)을 띄우지 않는다(`--no-splash`, Docs/Design/SplashScreen 4절).
     bool noSplash = false;
     // 창을 화면에 띄우지 않는다(`--hidden-window` — 그리기·capture는 그대로 돌고 시작 화면도 없다).

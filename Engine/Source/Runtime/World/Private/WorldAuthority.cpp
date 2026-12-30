@@ -5,6 +5,7 @@
 
 #include <Core/Move.h>
 #include <Core/Text/NameComponent.h>
+#include <Platform/Fatal.h>
 
 namespace rocks {
 
@@ -75,14 +76,14 @@ Result<void> World::DestroyFinishedComponent(ObjectHandle component) noexcept {
     return DestroyComponent(component);
 }
 
-Result<void> World::ReleaseReceivedActor(ObjectHandle actor) noexcept {
+Result<void> World::ReleaseReceivedActor(ObjectHandle actor, bool keepNetObjects) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
     record->netReleased = true;
-    if (record->netHeld) {
+    if (record->netHeld && !keepNetObjects) {
         record->netHeld.Reset();
         // 파괴가 아니어도 회수할 것이 생겼다. 도는 중인 수집은 이미 표시했을 수 있다.
         gcPending_ = true;
@@ -235,15 +236,29 @@ bool World::HoldsNetObject(ObjectHandle actor, ObjectHandle object) const noexce
     return false;
 }
 
-bool World::HasOwnNetFields(ObjectHandle object, bool actor) noexcept {
+usize World::CountNetObjects(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->netHeld ? record->netHeld->Size() : 0;
+}
+
+ObjectHandle World::GetNetObject(ObjectHandle actor, usize index) const noexcept {
+    return index < CountNetObjects(actor) ? (*FindActorRecord(actor)->netHeld)[index].Handle()
+                                          : ObjectHandle{};
+}
+
+bool World::HasOwnNetMembers(ObjectHandle object, bool actor) noexcept {
+    // 파생 타입의 표는 base의 것을 앞에 두고 늘기만 하므로 합만 견줘도 된다.
+    const auto count = [](const TypeLease& type) noexcept {
+        return type.NetFieldCount() + type.NetRpcCount();
+    };
     auto type = objects_.AcquireType(Access(), object);
-    const uint32 fields = type ? type.Value().NetFieldCount() : 0;
-    if (fields == 0) {
+    const uint32 members = type ? count(type.Value()) : 0;
+    if (members == 0) {
         return false;
     }
 
-    uint32& shared = actor ? actorNetFields_ : componentNetFields_;
-    if (shared == UnknownNetFields) {
+    uint32& shared = actor ? actorNetMembers_ : componentNetMembers_;
+    if (shared == UnknownNetMembers) {
         auto base = objects_.AcquireRegisteredType(Access(), actor ? ObjectTypeIdOf<Actor>()
                                                                    : ObjectTypeIdOf<Component>());
         if (!base) {
@@ -251,14 +266,33 @@ bool World::HasOwnNetFields(ObjectHandle object, bool actor) noexcept {
             platform::Fatal("World could not find the Actor or Component type of its own object");
         }
 
-        shared = base.Value().NetFieldCount();
+        shared = count(base.Value());
     }
 
-    return fields > shared;
+    return members > shared;
+}
+
+void World::SetDedicatedServer(bool value) noexcept {
+    isDedicatedServer_ = value;
+    ApplyRpcWorld();
+}
+
+void World::SetHasAuthority(bool authority) noexcept {
+    hasAuthority_ = authority;
+    ApplyRpcWorld();
+}
+
+void World::ApplyRpcWorld() noexcept {
+    const RpcWorldKind kind = !hasAuthority_       ? RpcWorldKind::Client
+                              : isDedicatedServer_ ? RpcWorldKind::Server
+                                                   : RpcWorldKind::Standalone;
+    if (!objects_.SetRpcWorld(Access(), kind, this)) {
+        platform::Fatal("The role of a World was changed outside its owner thread");
+    }
 }
 
 void World::NoteActorNetClass(ObjectHandle actor) noexcept {
-    const bool replicated = HasOwnNetFields(actor, true);
+    const bool replicated = HasOwnNetMembers(actor, true);
     if (ActorRecord* record = FindActorRecord(actor)) {
         record->netClass = replicated;
         record->netBundle = record->netBundle || replicated;

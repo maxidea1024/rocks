@@ -72,7 +72,7 @@ struct CurveScene : PlayScene {
 
     // 없는 커브는 −1이다.
     float Curve(StringView name) noexcept {
-        return poseCurves.Get(N(name), -1.0f);
+        return poseChannels.curves.Get(N(name), -1.0f);
     }
 
     AnimationValueRef amount;
@@ -125,7 +125,7 @@ TEST(AnimationGraphCurves_ModifyAddsMissingCurves) {
     // 없던 커브는 0에서 시작하고, 이름은 대소문자를 가리지 않는다.
     CHECK(Near(scene.Curve("Frown"), 0.5f, PlayTolerance));
     CHECK(Near(scene.Curve("Smile"), 0.625f, PlayTolerance));
-    CHECK(scene.poseCurves.Size() == 3);
+    CHECK(scene.poseChannels.curves.Size() == 3);
 }
 
 // 핀의 값은 갱신에서 읽는다.
@@ -141,7 +141,7 @@ TEST(AnimationGraphCurves_ValuesAreReadByTheUpdate) {
     // 물어보는 평가도 같다.
     AnimationGraphEvaluation query;
     query.isQuery = true;
-    REQUIRE(scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseCurves, query));
+    REQUIRE(scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseChannels, query));
     CHECK(scene.Curve("Smile") == 3.0f && scene.BuffersAreFree());
 }
 
@@ -154,9 +154,10 @@ TEST(AnimationGraphCurves_WithoutCurvesThePoseStays) {
     remove.Remove(true, {});
     for (CurveScene* scene : {&modify, &remove}) {
         REQUIRE(scene->Start() && scene->Run());
-        REQUIRE(
-            scene->graph->Evaluate(scene->clips.required, scene->pose, scene->poseCurves, options));
-        CHECK(scene->poseCurves.Size() == 0 && scene->X() == 2.0f && scene->BuffersAreFree());
+        REQUIRE(scene->graph->Evaluate(scene->clips.required, scene->pose, scene->poseChannels,
+                                       options));
+        CHECK(scene->poseChannels.curves.Size() == 0 && scene->X() == 2.0f &&
+              scene->BuffersAreFree());
     }
 }
 
@@ -182,7 +183,7 @@ TEST(AnimationGraphCurves_OverflowKeepsTheCurve) {
     });
     (void)overflow.PlayClip(0);
     REQUIRE(overflow.Start() && overflow.Update(0.125) && overflow.Evaluate());
-    CHECK(overflow.poseCurves.Get(overflow.N("Smile")) == Large);
+    CHECK(overflow.poseChannels.curves.Get(overflow.N("Smile")) == Large);
     CHECK(overflow.graph->TakeInvalidValue());
 }
 
@@ -200,26 +201,26 @@ TEST(AnimationGraphCurves_RemoveAndKeep) {
     CurveScene keep;
     keep.Remove(true, names);
     REQUIRE(keep.Start() && keep.Run());
-    CHECK(keep.Curve("Smile") == 0.5f && keep.poseCurves.Size() == 1);
+    CHECK(keep.Curve("Smile") == 0.5f && keep.poseChannels.curves.Size() == 1);
 }
 
 TEST(AnimationGraphCurves_EmptyLists) {
     CurveScene remove;
     remove.Remove(false, {});
     REQUIRE(remove.Start() && remove.Run());
-    CHECK(remove.poseCurves.Size() == 2);
+    CHECK(remove.poseChannels.curves.Size() == 2);
 
     CurveScene keep;
     keep.Remove(true, {});
     REQUIRE(keep.Start() && keep.Run());
-    CHECK(keep.poseCurves.Size() == 0);
+    CHECK(keep.poseChannels.curves.Size() == 0);
 
     CurveScene modify;
     (void)modify.t.Pose(AnimationModifyCurvesNodeKey, {2}, {modify.t.Constant(1.0f)});
     modify.ModifyProperties(AnimationCurveModifyMode::Blend, {});
     (void)modify.PlayClip(0);
     REQUIRE(modify.Start() && modify.Run());
-    CHECK(modify.Curve("Smile") == 0.5f && modify.poseCurves.Size() == 2);
+    CHECK(modify.Curve("Smile") == 0.5f && modify.poseChannels.curves.Size() == 2);
 }
 
 TEST(AnimationGraphCurves_BadPropertiesDoNotLoad) {
