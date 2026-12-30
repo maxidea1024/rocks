@@ -331,6 +331,14 @@ TEST(AnimationNodePaste_LongNames) {
         longest.View().LeftBytesAtCodePoint(AnimationMaxNameBytes - Letter.ByteCount())));
     REQUIRE(expected.TryAppend("_1"));
     CHECK(scene.TextIs(scene.New(state), "name", expected.View()));
+
+    // 줄인 이름도 있으면 다음 수다.
+    REQUIRE(scene.Paste(machine, {&state, 1}, machine));
+    expected.Clear();
+    REQUIRE(expected.TryAppend(
+        longest.View().LeftBytesAtCodePoint(AnimationMaxNameBytes - Letter.ByteCount())));
+    REQUIRE(expected.TryAppend("_2"));
+    CHECK(scene.TextIs(scene.New(state), "name", expected.View()));
 }
 
 } // namespace animation_node_paste_tests

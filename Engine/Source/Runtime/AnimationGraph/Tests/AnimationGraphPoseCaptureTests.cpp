@@ -418,14 +418,15 @@ TEST(AnimationGraphPoseCapture_RepeatedTransitionKeepsTheLast) {
     const Key keys[] = {MainKey(4), MainKey(5), MainKey(6)};
     CHECK(Near(scene.Step(0.25), 0.0f, PlayTolerance));
     scene.On(scene.toB);
-    const float first = scene.Step(0.125);
+    const float first = scene.Step(0.25);
     scene.Off(scene.toB);
     scene.On(scene.toA);
+    // 돌아가는 전이는 0.25초에 끝난다. 끝나기 전에 다시 간다.
     (void)scene.Step(0.125);
     scene.Off(scene.toA);
     scene.On(scene.toB);
     REQUIRE(Ask(*scene.graph, keys));
-    const float x = scene.Step(0.125);
+    const float x = scene.Step(0.0625);
     CHECK(first > 0.0f && x > 0.0f && x < 8.0f);
     REQUIRE(IsState(*scene.graph, keys[1], State::Captured));
     // 마지막 전이의 출발은 앞의 전이들을 섞은 자세라 A의 0이 아니다.

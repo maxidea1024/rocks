@@ -66,8 +66,32 @@ struct SlotTagsScene {
         }
     }
 
+    // slot을 적은 레이어 기록 하나의 태그를 sink에 모은다. 컴포넌트의 함수로는 줄 수 없는 이름을
+    // 볼 때 쓴다: 편집 중에 비워 둔 것과, 저장하는 이름의 상한보다 긴 것이다.
+    bool CollectStored(StringView slot, LevelNodeTagSink& sink) noexcept {
+        const TypeSchema& schema = GeneratedType<AnimationSlotLayer>::Schema();
+        Guid field;
+        for (const FieldSchema& each : schema.fields) {
+            if (StringView(each.name.Data(), each.name.Size()) == "slot") {
+                field = each.id;
+            }
+        }
+
+        RecordBuilder builder(env.allocator, schema.id, schema.version);
+        const Span<const uint8> bytes(reinterpret_cast<const uint8*>(slot.Data()),
+                                      slot.ByteCount());
+        if (!builder.AddField(field, WireType::String, bytes)) {
+            return false;
+        }
+
+        auto record = builder.Build();
+        return record &&
+               CollectLevelRecordTags(env.allocator, hooks, static_cast<uint32>(WireType::Record),
+                                      record.Value().View(), sink)
+                   .IsOk();
+    }
+
     // slots마다 레이어를 가진 컴포넌트를 놓고, 저장할 때와 같은 기록의 태그를 sink에 모은다.
-    // 이름이 빈 레이어는 슬롯을 정하지 않은 것이다.
     bool Collect(Span<const StringView> slots, LevelNodeTagSink& sink) noexcept {
         auto actor = world->SpawnActor<StaticMeshActor>();
         if (!actor) {
@@ -78,15 +102,12 @@ struct SlotTagsScene {
         Array<AnimationSlotLayer> layers(env.allocator);
         for (const StringView slot : slots) {
             AnimationSlotLayer layer(env.allocator);
-            if (!slot.IsEmpty()) {
-                const auto name = env.names.TryIntern(slot);
-                if (!name) {
-                    return false;
-                }
-
-                layer.slot = name.Value();
+            const auto name = env.names.TryIntern(slot);
+            if (!name) {
+                return false;
             }
 
+            layer.slot = name.Value();
             if (!layers.TryPushBack(Move(layer))) {
                 return false;
             }
@@ -126,15 +147,14 @@ TEST(SkeletalMeshSlotTags_NameTheSlots) {
     REQUIRE(scene.ready);
 
     // 레이어가 없거나 슬롯을 정하지 않은 컴포넌트다.
-    const StringView unnamed[] = {""};
     LevelNodeTagSink empty(scene.env.allocator);
-    REQUIRE((scene.Collect({}, empty) && scene.Collect(unnamed, empty)));
+    REQUIRE((scene.Collect({}, empty) && scene.CollectStored("", empty)));
     CHECK(empty.Tags().IsEmpty());
     REQUIRE((scene.Finish(empty) && empty.Tags().Size() == 1));
     CHECK(empty.Tags()[0].key.View() == AnimationSlotLayerTagKey &&
           empty.Tags()[0].value.View() == NoAnimationSlotTagValue);
 
-    const StringView body[] = {"DefaultSlot", "UpperBody", ""};
+    const StringView body[] = {"DefaultSlot", "UpperBody"};
     const StringView face[] = {"Face", "DefaultSlot"};
     LevelNodeTagSink used(scene.env.allocator);
     REQUIRE((scene.Collect(body, used) && scene.Collect(face, used) && scene.Finish(used)));
@@ -173,16 +193,15 @@ TEST(SkeletalMeshSlotTags_LongNamesAreUnreadable) {
         REQUIRE(longest.TryAppend("s"));
     }
 
-    const StringView fits[] = {longest.View()};
     LevelNodeTagSink kept(scene.env.allocator);
-    REQUIRE((scene.Collect(fits, kept) && kept.Tags().Size() == 1));
+    REQUIRE((scene.CollectStored(longest.View(), kept) && kept.Tags().Size() == 1));
     CHECK(kept.Tags()[0].value.View() == longest.View());
 
     String tooLong(scene.env.allocator);
     REQUIRE((tooLong.TryAssign(longest.View()) && tooLong.TryAppend("s")));
-    const StringView names[] = {tooLong.View(), "Face"};
     LevelNodeTagSink sink(scene.env.allocator);
-    REQUIRE((scene.Collect(names, sink) && scene.Finish(sink) && sink.Tags().Size() == 2));
+    REQUIRE((scene.CollectStored(tooLong.View(), sink) && scene.CollectStored("Face", sink) &&
+             scene.Finish(sink) && sink.Tags().Size() == 2));
     CHECK(sink.Tags()[0].key.View() == AnimationSlotLayerTagKey &&
           sink.Tags()[0].value.View() == "Face");
     CHECK(sink.Tags()[1].key.View() == AnimationSlotUnreadableTagKey);

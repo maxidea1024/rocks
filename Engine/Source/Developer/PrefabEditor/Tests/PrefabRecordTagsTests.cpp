@@ -7,6 +7,7 @@
 #include <LevelAssets/LevelMeshBatchActor.h>
 #include <LevelAssetsEditor/LevelRecordTags.h>
 #include <Meta/TypeSchema.h>
+#include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabPlacement.h>
 #include <PrefabEditor/PrefabEditSession.h>
 #include <PrefabEditor/PrefabPlacementRecordTags.h>
@@ -46,6 +47,8 @@ constexpr const char* GroupCopyPath = "/Game/Prefabs/RecordGroupCopy";
 constexpr Guid VanishedRecordNode{0x52454354ull, 1};
 // variant에 더한 컴포넌트의 NodeGuid다.
 constexpr Guid AddedEntriesNode{0x52454354ull, 2};
+// 본문의 액터에 붙인 컴포넌트의 NodeGuid다.
+constexpr Guid BodyEntriesNode{0x52454354ull, 3};
 constexpr const char* NoRecordHookNeedle = "have no record tag hook";
 
 // 배치 장면에 CommandContainerEntry의 태그 hook과 배치 hook을 건 것이다.
@@ -106,15 +109,24 @@ struct RecordScene {
         return ObjectHandle{};
     }
 
+    // roots를 본문으로 저장한다. added는 거기 붙인 컴포넌트다.
+    PrefabSaveInput Body(Span<const ObjectHandle> roots, ObjectHandle added) noexcept {
+        bodyGuids = GuidFill{PrefabInstanceId{}, added, BodyEntriesNode};
+        PrefabSaveInput input = save.Input({}, roots);
+        input.guids = PrefabNodeGuids{&GuidFill::Lookup, &bodyGuids};
+        return input;
+    }
+
     // 원소가 5와 7인 컴포넌트를 가진 Holder prefab을 저장한다.
     bool SaveHolder() noexcept {
         const ObjectHandle actor = save.Spawn<SaveActor>();
-        if (AddEntries(actor, {5, 7}).IsNull() || !save.NewPrefab(HolderId, HolderPath)) {
+        const ObjectHandle component = AddEntries(actor, {5, 7});
+        if (component.IsNull() || !save.NewPrefab(HolderId, HolderPath)) {
             return false;
         }
 
         const ObjectHandle roots[] = {actor};
-        return save.Save(save.Input({}, roots), HolderId).IsOk() &&
+        return save.Save(Body(roots, component), HolderId).IsOk() &&
                Editor().DestroyActor(actor).IsOk() && Editor().Settle().IsOk();
     }
 
@@ -168,6 +180,7 @@ struct RecordScene {
     SaveScene save;
     AssetTypeHookRegistration numberTags;
     AssetTypeHookRegistration placementTags;
+    GuidFill bodyGuids{};
     bool ready = false;
 };
 
@@ -245,7 +258,7 @@ TEST(PrefabRecordTags_BodyValues) {
     const ObjectHandle component = scene.AddEntries(actor, {7, 5, 7});
     REQUIRE(!component.IsNull());
     const ObjectHandle roots[] = {actor};
-    REQUIRE(scene.save.Save(scene.save.Input({}, roots)));
+    REQUIRE(scene.save.Save(scene.Body(roots, component)));
     CHECK(scene.Tagged(OuterId, {"5", "7"}));
     const PrefabAsset* asset = scene.save.Asset(OuterId);
     REQUIRE((asset != nullptr && asset->recordTags.Size() == 2));
@@ -255,7 +268,7 @@ TEST(PrefabRecordTags_BodyValues) {
 
     // hook이 없으면 태그도 없다. 같은 본문의 contentRevision은 같다.
     scene.numberTags.Release();
-    REQUIRE(scene.save.Save(scene.save.Input({}, roots)));
+    REQUIRE(scene.save.Save(scene.Body(roots, component)));
     CHECK(scene.save.Asset(OuterId)->recordTags.IsEmpty());
     CHECK(scene.save.Asset(OuterId)->contentRevision == revision);
 
@@ -263,7 +276,7 @@ TEST(PrefabRecordTags_BodyValues) {
     REQUIRE(again);
     REQUIRE(scene.Editor().With<CommandContainerProbeComponent>(
         component, [](CommandContainerProbeComponent& value) noexcept { value.entries.Clear(); }));
-    REQUIRE(scene.save.Save(scene.save.Input({}, roots)));
+    REQUIRE(scene.save.Save(scene.Body(roots, component)));
     CHECK(scene.Tagged(OuterId, {NoNumberValue}));
 
     bool editorOnly = false;
@@ -285,9 +298,10 @@ TEST(PrefabRecordTags_MeshBatchPrefab) {
         scene.Editor().With<LevelMeshBatchActor>(actor, [](LevelMeshBatchActor& value) noexcept {
             return value.sourceLevel.TryAssign(FixedId(LevelId), "");
         }));
-    REQUIRE(!scene.AddEntries(actor, {5}).IsNull());
+    const ObjectHandle component = scene.AddEntries(actor, {5});
+    REQUIRE(!component.IsNull());
     const ObjectHandle roots[] = {actor};
-    REQUIRE(scene.save.Save(scene.save.Input({}, roots)));
+    REQUIRE(scene.save.Save(scene.Body(roots, component)));
     CHECK(scene.save.Asset(OuterId)->meshBatchSource == FixedId(LevelId));
     CHECK(scene.Tagged(OuterId, {"5"}));
 }
@@ -436,19 +450,19 @@ TEST(PrefabRecordTags_HookErrorsRefuseTheSave) {
     const ObjectHandle component = scene.AddEntries(actor, {5});
     REQUIRE(!component.IsNull());
     const ObjectHandle roots[] = {actor};
-    REQUIRE((scene.save.Save(scene.save.Input({}, roots)) && scene.save.side.Save()));
+    REQUIRE((scene.save.Save(scene.Body(roots, component)) && scene.save.side.Save()));
     CHECK(scene.Tagged(OuterId, {"5"}) && scene.Tagged(LevelId, {"5"}));
 
     constexpr int32 Failing = static_cast<int32>(FailingNumber);
     REQUIRE(scene.SetEntries(component, {Failing}));
-    CheckRefused(scene.save, scene.save.Input({}, roots), OuterId, ErrorCode::Cancelled,
+    CheckRefused(scene.save, scene.Body(roots, component), OuterId, ErrorCode::Cancelled,
                  AssetDiagnosticCode::None, "failing record tag hook");
     CHECK(scene.save.side.Save().Error() == ErrorCode::Cancelled);
     CHECK(scene.save.Asset(OuterId)->recordTags.Size() == 1);
     CHECK(scene.Tagged(OuterId, {"5"}) && scene.Tagged(LevelId, {"5"}));
 
     REQUIRE(scene.SetEntries(component, {6}));
-    REQUIRE((scene.save.Save(scene.save.Input({}, roots)) && scene.save.side.Save()));
+    REQUIRE((scene.save.Save(scene.Body(roots, component)) && scene.save.side.Save()));
     CHECK(scene.Tagged(OuterId, {"6"}) && scene.Tagged(LevelId, {"6"}));
 }
 

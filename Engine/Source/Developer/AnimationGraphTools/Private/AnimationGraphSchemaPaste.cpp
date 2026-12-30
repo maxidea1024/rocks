@@ -50,19 +50,28 @@ struct PastedName {
 // base가 names와 겹치지 않을 때까지 뒤에 수를 붙인다. 이름의 상한을 넘으면 base를 줄인다.
 Result<void> MakePastedName(Span<const String> names, StringView base,
                             StringBuilder<>& out) noexcept {
-    for (usize kept = base.ByteCount();;) {
-        if (auto made = nodegraph::MakeUniqueNodeName(names, base.LeftBytesAtCodePoint(kept), out);
-            !made) {
-            return made;
+    if (auto made = nodegraph::MakeUniqueNodeName(names, base, out);
+        !made || out.View().ByteCount() <= AnimationMaxNameBytes) {
+        return made;
+    }
+
+    // 줄인 이름이 비어 있어도 수를 붙인다. 이름이 바뀐 까닭이 보인다. 이름 N개면 N + 1번 안에
+    // 끝난다.
+    for (uint32 number = 1;; ++number) {
+        usize digits = 1;
+        for (uint32 rest = number; rest >= 10; rest /= 10) {
+            ++digits;
         }
 
-        const usize length = out.View().ByteCount();
-        if (length <= AnimationMaxNameBytes || kept == 0) {
+        out.Clear();
+        const StringView kept = base.LeftBytesAtCodePoint(AnimationMaxNameBytes - 1 - digits);
+        if (auto formatted = out.TryAppendFormat("{}_{}", kept, number); !formatted) {
+            return formatted;
+        }
+
+        if (!nodegraph::IsNodeNameTaken(names, out.View())) {
             return Result<void>::Success();
         }
-
-        const usize excess = length - AnimationMaxNameBytes;
-        kept = kept > excess ? kept - excess : 0;
     }
 }
 

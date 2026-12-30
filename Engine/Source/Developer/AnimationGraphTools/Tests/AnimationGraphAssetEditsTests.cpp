@@ -442,7 +442,7 @@ TEST(AnimationGraphAssetEdits_ChangesPlayers) {
     CHECK(scene.Uses(blend, "blend", RunId));
 }
 
-// 없어진 핀의 선은 끊긴다. 그 수를 알린다.
+// 없어진 핀과 그 선은 고아 핀으로 남는다. 앞의 그래프를 다시 고르면 돌아온다.
 TEST(AnimationGraphAssetEdits_ChangesCalls) {
     ToolsEnv env;
     REQUIRE(env.ready);
@@ -468,8 +468,13 @@ TEST(AnimationGraphAssetEdits_ChangesCalls) {
     AnimationDroppedAsset plain = Dropped(Kind::Graph, "AG_Plain", OtherCalledGraphId);
     plain.signature = &empty;
     REQUIRE(scene.Drop(On(call), {plain}, Action::Change));
-    CHECK(scene.Uses(call, "graph", OtherCalledGraphId) && scene.lost == 1);
-    CHECK(scene.SourceOf(call, "Base") == Guid{});
+    CHECK(scene.Uses(call, "graph", OtherCalledGraphId) && scene.lost == 0);
+    CHECK(scene.SourceOf(call, "Base") == pose);
+    REQUIRE(scene.document.Node(call).retainedPins.Size() == 1);
+    CHECK(scene.document.Node(call).retainedPins[0].key == env.N("Base"));
+    REQUIRE(scene.Drop(On(call), {graph}, Action::Change));
+    CHECK(scene.SourceOf(call, "Base") == pose && scene.lost == 0);
+    CHECK(scene.document.Node(call).retainedPins.IsEmpty());
 
     REQUIRE(scene.Drop(On(layer), {graph}, Action::Change));
     CHECK(scene.Uses(layer, "graph", CalledGraphId));

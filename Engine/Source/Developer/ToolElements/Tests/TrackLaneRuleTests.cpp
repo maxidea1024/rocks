@@ -105,6 +105,8 @@ TEST(ToolElements_TrackLaneMarkerLine) {
 // 줄 0은 번호를 모으는 줄이다. 글자는 4 px, 1초는 40 px이다.
 TEST(ToolElements_TrackLaneJoinsMarkers) {
     TrackBench bench;
+    // 눈금은 화면의 아래(60 px)까지, 표시의 세로선은 마지막 줄의 아래(40 px)까지다.
+    bench.tracks.laneCount = 2;
     bench.tracks.styles[0].hasMarkers = true;
     bench.tracks.styles[0].joinsMarkers = true;
     const auto add = [&](uint64 id, double time, StringView name, StringView tip) noexcept {
@@ -118,7 +120,7 @@ TEST(ToolElements_TrackLaneJoinsMarkers) {
     CHECK(IsNamed(bench, 1, 40, 62) && !bench.view->NameBox(TrackItemId{2}) &&
           !bench.view->NameBox(TrackItemId{3}) && IsNamed(bench, 4, 200, 214));
     // 세로선이 없다.
-    CHECK(!bench.Paints({40, 0}, {1, 60}) && !bench.Paints({200, 0}, {1, 60}));
+    CHECK(!bench.Paints({40, 0}, {1, 40}) && !bench.Paints({200, 0}, {1, 40}));
 
     // 모은 것의 툴팁은 시간 순서로 잇는다. 하나면 이름과 시간이다.
     REQUIRE(bench.Send(PointerEventType::Move, {50, 10}));
@@ -686,6 +688,7 @@ TEST(ToolElements_TrackLaneInsertMark) {
 // 줄의 글은 항목이 없어도, 옆으로 넘겨도 왼쪽 끝에 있다. 소스가 그리는 줄에도 있다.
 TEST(ToolElements_TrackLaneCaptions) {
     TrackBench bench;
+    bench.drawsText = true;
     REQUIRE(bench.Make());
     const auto count = [&](float left) noexcept {
         PaintList list(bench.allocator);

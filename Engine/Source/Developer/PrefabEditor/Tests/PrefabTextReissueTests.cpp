@@ -5,6 +5,7 @@
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Prefab/PrefabBody.h>
 #include <WorldTestFixtures/CommandContainerFixture.generated.h>
 #include <WorldTestFixtures/DuplicateTextFixture.generated.h>
 #include "PrefabSessionOneLevelTestScene.h"
@@ -28,6 +29,8 @@ constexpr const char* ReissueLeafPath = "/Game/Prefabs/ReissueLeaf";
 constexpr Guid ReissueNestedSlot{0x52495353ull, 1};
 // 본문과 중첩 구성이 함께 있는 시험의 Leaf 배치다.
 constexpr Guid ReissueSharedSlot{0x52495353ull, 2};
+// 본문 Actor에 더한 컴포넌트의 NodeGuid다.
+constexpr Guid ReissueEntriesNode{0x52495353ull, 3};
 // hook 문맥에 넘길 남의 id다(대표 id와 다름).
 constexpr uint64 ReissueStrangerId = 5863;
 constexpr TextId ReissueTitleId{0x7e5b, 1};
@@ -302,7 +305,11 @@ TEST(PrefabAsset_ReissueChosenBodyTextIds) {
     const Guid firstEntity = EntityOf(world, first);
     const Guid secondEntity = EntityOf(world, second);
     const ObjectHandle roots[] = {first, second};
-    REQUIRE(save.Save(save.Input({}, roots)));
+    PrefabSaveInput input = save.Input({}, roots);
+    input.guids.nodeGuid = [](ObjectHandle, void*) noexcept {
+        return Result<Guid>::Success(ReissueEntriesNode);
+    };
+    REQUIRE(save.Save(input));
     REQUIRE(world.DestroyActor(first) && world.DestroyActor(second));
     REQUIRE(world.Settle());
     const PrefabAsset* asset = save.Asset(OuterId);

@@ -661,14 +661,16 @@ TEST(AnimationConditionText_EveryAllocationFailureIsReported) {
     ToolsEnv env;
     REQUIRE(env.ready);
     ConditionScene scene(env);
-    const TextField fields[] = {{"machine", "Main"}, {"state", "Run"}};
-    const Guid weight = scene.document.AddTo(scene.graph, AnimationStateWeightNodeKey,
-                                             WithText(env, AnimationStateWeightNodeKey, fields));
+    // 연산은 두 겹까지만 적으므로 이름을 적는 노드는 And에 바로 잇는다.
+    const TextField fields[] = {{"syncGroup", "Walk"}, {"previous", "Left"}, {"next", "Right"}};
+    const Guid between =
+        scene.document.AddTo(scene.graph, AnimationSyncBetweenMarkersNodeKey,
+                             WithText(env, AnimationSyncBetweenMarkersNodeKey, fields));
     const Guid compare = scene.Make("Animation.Greater.Float");
-    scene.Link(weight, compare, "A");
+    scene.Link(scene.Float("Speed"), compare, "A");
     scene.document.SetPin(compare, "B", env.FloatValue(0.5f));
-    scene.Show(scene.Join("Animation.And", scene.Bool("Grounded"), compare));
-    REQUIRE(scene.Reads("Grounded and (State Weight(Main, Run) > 0.5)"));
+    scene.Show(scene.Join("Animation.And", between, compare));
+    REQUIRE(scene.Reads("Between Sync Markers(Walk, Left, Right) and (Speed > 0.5)"));
 
     const nodegraph::GraphReadView view(scene.document.document, env.documentNodes.Registry());
     const auto describe = [&](Allocator& allocator, AnimationConditionText& out) noexcept {

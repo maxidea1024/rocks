@@ -131,7 +131,7 @@ TEST(SkeletalMeshDebugPose_HoldsTheOwnPlayback) {
 // 받은 morph의 차례가 그리는 LOD와 달라도 같은 이름에 들어간다. 자기 override는 쓰지 않는다.
 TEST(SkeletalMeshDebugPose_MorphsFollowNames) {
     ShownRig rig;
-    REQUIRE(rig.ready && rig.UseMeshPost({}, -1, 2));
+    REQUIRE(rig.ready && rig.assets.AllowEveryLod() && rig.UseMeshPost({}, -1, 2));
     const Name first = rig.N("m0");
     REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
         return c.SetMorphTarget(first, 1.0f).IsOk() && c.SetForcedLodModel(1).IsOk();
