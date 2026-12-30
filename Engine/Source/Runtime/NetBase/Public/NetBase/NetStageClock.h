@@ -34,6 +34,8 @@ struct NetStageTimes {
     uint64 workNs[NetStageCount] = {};
     // 가장 많을 때 함께 일한 스레드의 수다. 나눠 돈 것이 없으면 0이다.
     uint32 workers = 0;
+    // 나눠 도는 일을 부동소수점 환경을 고쳐 돈 횟수다(NetJobTimes::repaired).
+    uint32 repaired = 0;
     // 패킷을 만드는 데 가장 오래 걸린 연결 하나다. 진단 단계가 NetStatDetailed보다 낮으면 0이다.
     uint64 longestConnectionNs = 0;
     // 네트워크 할당기에 청한 수다. 위와 같을 때만 있다.
@@ -110,6 +112,7 @@ public:
         if (isRunning_) {
             current_.workNs[static_cast<usize>(stage)] += times.workNs;
             current_.workers = times.workers > current_.workers ? times.workers : current_.workers;
+            current_.repaired += times.repaired;
         }
     }
 

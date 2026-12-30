@@ -89,6 +89,11 @@ void PrintTable(const BenchOptions& options, const NetLoadSummary& result,
     printf("  worst run: %.0f allocations, %.0f starved, ticks too long %.0f (network alone "
            "%.0f)\n",
            faults.allocations, faults.starved, faults.frameOverruns, faults.networkOverruns);
+    printf("  last run: %llu fields quantized, %llu of them by jobs, at most %u threads, %llu "
+           "repaired\n",
+           static_cast<unsigned long long>(totals.fieldsQuantized),
+           static_cast<unsigned long long>(totals.fieldsShared), totals.mostWorkers,
+           static_cast<unsigned long long>(totals.repairedRuns));
     printf("  plaintext hash %016llx\n", static_cast<unsigned long long>(totals.plaintextHash));
     if (load.scene == NetLoadScene::Steady) {
         printf("  goal (network p99 <= %.0f ms, memory <= %.0f MiB, none of the worst): %s\n",
@@ -146,10 +151,14 @@ void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
     printf(",\"totalMiB\":%.3f,\"storeMiB\":%.3f,\"objectMiB\":%.3f,\"connectionMiB\":%.3f,"
            "\"bytesPerSecondPerConnection\":%.1f,\"meanScope\":%.1f,\"pending\":%.0f,"
            "\"allocations\":%.0f,\"starved\":%.0f,\"overruns\":%.0f,\"networkOverruns\":%.0f,"
+           "\"fieldsQuantized\":%llu,\"fieldsShared\":%llu,\"workers\":%u,\"repaired\":%llu,"
            "\"goal\":\"%s\"}\n",
            result.totalMiB, result.storeMiB, result.objectMiB, result.connectionMiB,
            result.bytesPerSecond, result.meanScope, result.pending, faults.allocations,
-           faults.starved, faults.frameOverruns, faults.networkOverruns, GoalName(load, result));
+           faults.starved, faults.frameOverruns, faults.networkOverruns,
+           static_cast<unsigned long long>(totals.fieldsQuantized),
+           static_cast<unsigned long long>(totals.fieldsShared), totals.mostWorkers,
+           static_cast<unsigned long long>(totals.repairedRuns), GoalName(load, result));
 }
 
 bool RunScene(ModuleLoader& modules, const BenchOptions& options) noexcept {

@@ -62,9 +62,8 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick, const NetValueCo
     EnterStage(NetStage::SendCapture);
     // 중간에 실패해도 그 앞의 객체는 이 순번으로 담겼다. 순번을 쓴 것으로 치고 담긴 것을 보낸다.
     const auto captured = capture_.Capture(++revision_, WithReferences(context), jobs);
-    lastCapture_ = captured ? captured.Value() : NetCaptureResult{};
     if (stages_ != nullptr) {
-        stages_->NoteWork(NetStage::SendCapture, lastCapture_.work);
+        stages_->NoteWork(NetStage::SendCapture, capture_.LastResult().work);
     }
 
     EnterStage(NetStage::SendApply);

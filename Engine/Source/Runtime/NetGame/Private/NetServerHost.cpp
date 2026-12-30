@@ -626,6 +626,7 @@ void NetServerHost::RecordStages(const AllocationStats& memory) noexcept {
     const uint64 written = times.WorkNs(NetStage::SendWrite);
     host.Record(StatTickWriteWorkMs, static_cast<double>(written) * MsPerNs);
     host.Record(StatTickWorkers, static_cast<double>(times.workers));
+    host.Add(StatTickRepaired, times.repaired);
     host.Record(StatTickWriteLongestMs, static_cast<double>(times.longestConnectionNs) * MsPerNs);
     host.Record(StatMemTickAllocs, static_cast<double>(times.allocations));
     host.Set(StatMemTotalBytes, static_cast<double>(memory.liveBytes));

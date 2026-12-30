@@ -90,6 +90,8 @@ struct Seen {
     uint32 lost = 0;         // 잃거나 늦은 패킷
     uint32 large = 0;        // 신뢰 메시지
     uint32 slowestQuiet = 0; // 조용해진 뒤 끝날 때까지의 패스
+    uint64 sharedFields = 0; // 작업이 양자화한 필드
+    uint64 keptFields = 0;   // 게임 스레드가 양자화한 필드
     uint32 manyJobs = 0;     // 양자화의 작업이 둘 이상이던 패스
     uint32 manyBatches = 0;  // 양자화의 묶음이 둘 이상이던 패스
 };
@@ -1379,6 +1381,8 @@ private:
         failing_.DisableFailure();
         CHECK((passed || passed.Error() == ErrorCode::OutOfMemory));
         seen.shortages += passed ? 0 : 1;
+        seen.sharedFields += Server().LastCapture().shared;
+        seen.keptFields += Server().LastCapture().fields - Server().LastCapture().shared;
         seen.manyJobs += Server().LastCapture().jobs > 1 ? 1 : 0;
         seen.manyBatches += Server().LastCapture().batches > 1 ? 1 : 0;
         server.Judge();
@@ -2100,6 +2104,8 @@ void Add(Seen& all, const Seen& one) noexcept {
     all.shortages += one.shortages;
     all.lost += one.lost;
     all.large += one.large;
+    all.sharedFields += one.sharedFields;
+    all.keptFields += one.keptFields;
     all.manyJobs += one.manyJobs;
     all.manyBatches += one.manyBatches;
     all.slowestQuiet = math::Max(all.slowestQuiet, one.slowestQuiet);
@@ -2143,6 +2149,7 @@ TEST(NetServerWhole_RandomChangesKeepThePromises) {
     CHECK((all.blocks > 17'000 && all.stays > 4'000 && all.stops > 11'000));
     CHECK((all.asks > 3'000 && all.levels > 8'500));
     CHECK((all.manyJobs > 150 && all.manyBatches > 50));
+    CHECK((all.sharedFields > 3'000 && all.keptFields > 1'500));
     // 조용해진 뒤 끝나는 데 걸리는 패스다. 한도(QuietLimit)는 넉넉하므로 따로 본다.
     CHECK(all.slowestQuiet < 80);
 }

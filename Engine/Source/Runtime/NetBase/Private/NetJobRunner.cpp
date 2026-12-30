@@ -56,12 +56,23 @@ struct NetJobRun {
     Allocator* allocator = nullptr;
     uint64 base = 0; // netJob의 Run 번호
     uint32 workers = 1;
-    // 부른 스레드의 부동소수점 환경이다. 다르면 같은 값이 다른 byte가 된다.
-    bool isExact = platform::IsDeterministicFloatingPointEnvironment();
     // Parallel에서 지금 쓰이는 worker 번호와 한 번이라도 쓰인 번호다.
     uint64 busy = 0;
     uint64 used = 0;
     uint64 workNs = 0;
+    // 부동소수점 환경이 달라 고쳐 돈 횟수다.
+    uint32 repaired = 0;
+
+    // 스레드마다 환경이 다르면 같은 값이 다른 byte가 된다. 드라이버나 미들웨어가 바꿔 놓은
+    // 스레드에서도 정한 환경으로 돌고, 끝나면 되돌린다.
+    template <class Function>
+    void RunExactly(Function&& function) noexcept {
+        using Stored = RemoveReferenceT<Function>;
+        if (platform::RunWithDeterministicFloatingPoint(
+                [](void* context) noexcept { (*static_cast<Stored*>(context))(); }, &function)) {
+            platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&repaired, uint32{1});
+        }
+    }
 
     void Call(usize index, uint32 worker) noexcept {
         netJob = base | (index + 1);
@@ -86,13 +97,12 @@ struct NetJobRun {
     void RunBatch(usize begin, usize end) noexcept {
         const uint32 worker = TakeWorker();
         const uint64 startNs = platform::MonotonicNanoseconds();
-        ROCKS_ASSERT(platform::IsDeterministicFloatingPointEnvironment() == isExact);
-        {
+        RunExactly([&]() noexcept {
             const NetJobScope scope(*allocator);
             for (usize index = begin; index < end; ++index) {
                 Call(index, worker);
             }
-        }
+        });
 
         platform::AtomicFetchAdd(&workNs, platform::MonotonicNanoseconds() - startNs);
         platform::AtomicFetchOr(&used, uint64{1} << worker);
@@ -102,11 +112,12 @@ struct NetJobRun {
 
 void RunInOrder(void* context) noexcept {
     NetJobRun& run = *static_cast<NetJobRun*>(context);
-    ROCKS_ASSERT(platform::IsDeterministicFloatingPointEnvironment() == run.isExact);
-    const NetJobScope scope(*run.allocator);
-    for (usize index = 0; index < run.count; ++index) {
-        run.Call(index, 0);
-    }
+    run.RunExactly([&]() noexcept {
+        const NetJobScope scope(*run.allocator);
+        for (usize index = 0; index < run.count; ++index) {
+            run.Call(index, 0);
+        }
+    });
 }
 
 // ParallelFor가 helper마다 만드는 작은 함수의 자리다. 부른 스레드만 받아 가고, helper가 모두 끝난
@@ -249,16 +260,20 @@ void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
         (void)ParallelFor(*scheduler_, memory, count,
                           [&run](usize begin, usize end) noexcept { run.RunBatch(begin, end); },
                           {.maxHelpers = run.workers - 1});
-        times_ = {.workNs = run.workNs, .workers = platform::PlatformMath::PopCount64(run.used)};
+        times_ = {.workNs = run.workNs,
+                  .workers = platform::PlatformMath::PopCount64(run.used),
+                  .repaired = run.repaired};
         return;
     }
     case NetJobMode::Serial:
         RunInOrder(&run);
         break;
     case NetJobMode::Shuffled: {
-        const NetJobScope scope(*run.allocator);
         RandomStream random(seed_, ++runs_);
-        RunShuffled(run, random);
+        run.RunExactly([&]() noexcept {
+            const NetJobScope scope(*run.allocator);
+            RunShuffled(run, random);
+        });
         break;
     }
     case NetJobMode::Elsewhere: {
@@ -273,7 +288,9 @@ void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
     }
     }
 
-    times_ = {.workNs = platform::MonotonicNanoseconds() - startNs, .workers = 1};
+    times_ = {.workNs = platform::MonotonicNanoseconds() - startNs,
+              .workers = 1,
+              .repaired = run.repaired};
 }
 
 bool NetJobClaim::IsMine() const noexcept {

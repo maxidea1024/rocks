@@ -191,7 +191,7 @@ struct NetRpcPeer {
 
 // 서버의 복제가 객체 수에 비례해 쓰는 메모리다. 전체는 NetAllocationStats로 본다.
 struct NetReplicationMemory {
-    // 객체의 양자화한 상태다. 연결이 함께 쓴다.
+    // 객체의 양자화한 상태와 그것을 담는 데 쓰는 목록이다. 연결이 함께 쓴다.
     usize storeBytes = 0;
     // 모든 연결의 레코드, 보낼 것, 관심의 표를 더한 것이다.
     usize connectionBytes = 0;
@@ -599,9 +599,9 @@ public:
                                                     const NetValueContext& context,
                                                     NetJobRunner* jobs = nullptr) noexcept;
 
-    // 마지막 BeginPass가 담은 것이다. 실패했으면 모두 0이다.
+    // 마지막으로 담은 패스의 것이다. 도중에 오류로 끝났으면 그때까지의 것이다.
     const NetCaptureResult& LastCapture() const noexcept {
-        return lastCapture_;
+        return capture_.LastResult();
     }
 
     // 양자화를 나누는 크기를 줄인다(NetStateCapture::LimitBatches). 시험이 쓴다.
@@ -1730,7 +1730,6 @@ private:
     const NetSchemaTable* table_;
     NetStateStore store_;
     NetStateCapture capture_;
-    NetCaptureResult lastCapture_;
     NetGroupSet groups_;
     NetFilterSet filters_;
     NetInterest interest_;

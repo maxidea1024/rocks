@@ -5,9 +5,11 @@
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <Object/SoftObjectRef.h>
+#include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -1003,6 +1005,163 @@ TEST(NetValue_ReferencesThatCannotBeWrittenYetStay) {
     const TypeId none{};
     CHECK((classes.Send(&none, &receivedKind) && receivedKind == TypeId{}));
     CHECK(stats.Total(StatReplApplyRejected) == 2);
+}
+
+// 부동소수점 환경을 바꾼 채 function()을 부르고 되돌린다.
+template <class Function>
+void WithSettings(uint64 change, Function&& function) noexcept {
+    const uint64 usual = platform::detail::ReadFloatingPointControl();
+    platform::detail::WriteFloatingPointControl(usual | change);
+    function();
+    platform::detail::WriteFloatingPointControl(usual);
+}
+
+// 필드 하나를 싣고 풀어 글로 쓴 것이다.
+struct Carried {
+    uint8 wire[64] = {};
+    usize bits = 0;
+    uint8 state[64] = {};
+    bool accepted = false;
+    char text[256] = {};
+    alignas(double) uint8 value[4 * sizeof(double)] = {};
+};
+
+// 서버 상태는 이미 담겨 있다. 쓰기·읽기·되돌리기·글이 모두 지금 스레드의 환경에서 불린다.
+void Carry(FieldRig& rig, NetAudience audience, Carried& out) noexcept {
+    NetBitWriter writer(out.wire);
+    rig.schema->Write(0, rig.Server(), writer, audience, rig.context);
+    out.bits = writer.BitPosition();
+    uint8 again[sizeof(out.wire)] = {};
+    NetBitWriter since(again);
+    rig.schema->WriteSince(0, rig.Server(), 0, since, audience, rig.context);
+    CHECK(since.BitPosition() == out.bits);
+    CHECK(platform::MemoryCompare(again, out.wire, sizeof(again)) == 0);
+    NetBitReader reader(writer.View());
+    rig.schema->ReleaseState(rig.Client());
+    rig.schema->InitializeState(rig.Client());
+    out.accepted =
+        rig.schema->Read(0, reader, rig.Client(), audience, rig.context) && !reader.HasFailed();
+    platform::MemoryCopy(out.state, rig.Client().Data(), rig.schema->StateSize());
+    CHECK(rig.schema->Dequantize(0, rig.Client(), out.value, rig.context));
+    SystemAllocator system;
+    StringBuilder<> text(system);
+    CHECK(rig.schema->DescribeValue(0, rig.Server(), audience, &rig.references, {}, text));
+    REQUIRE(text.View().ByteCount() <= sizeof(out.text));
+    platform::MemoryCopy(out.text, text.View().Data(), text.View().ByteCount());
+}
+
+// 다른 라이브러리가 반올림을 바꿔 놓은 쪽도 같은 bit를 싣고, 옳은 레코드를 받아들인다. 그러지
+// 않으면 클라이언트가 정상 레코드를 손상으로 보고 끊는다.
+TEST(NetValue_CarryingIgnoresTheFloatingPointSettings) {
+    const FieldNetMeta ranged{.predicted = true,
+                              .hasRange = true,
+                              .realMinimum = 0.0,
+                              .realMaximum = 0.1,
+                              .precision = 0.001};
+    const FieldNetMeta scale{.quantize = NetQuantizeMode::Scale};
+    const FieldNetMeta predictedStep{.predicted = true, .precision = 0.1};
+    const FieldNetMeta full{.quantize = NetQuantizeMode::Full};
+    const FieldNetMeta predicted{.predicted = true};
+    const float largest = 0.1F;
+    const Vec3d tiny(1.0e-39, 1.0e-39, 3.0e-39);
+    const Vec3d place(10.2503, -3.7498, 1234.56789);
+    const float denormal = 1.0e-40F;
+    const Quaternion<float> turn =
+        Quaternion<float>(0.1F, -0.4F, 0.3F, 0.7F).TryNormalize().Value();
+    const auto shape = [](const FieldNetMeta& meta, NetMathType math) noexcept {
+        return NetValueShape{.id = {1, 0},
+                             .name = "value",
+                             .kind =
+                                 math == NetMathType::None ? ValueKind::Float32 : ValueKind::Struct,
+                             .math = math,
+                             .net = &meta};
+    };
+    struct Case {
+        NetValueShape shape;
+        const void* value;
+    };
+    for (const Case& entry : {Case{shape(ranged, NetMathType::None), &largest},
+                              Case{shape(scale, NetMathType::Vec3d), &tiny},
+                              Case{shape(predictedStep, NetMathType::Vec3d), &place},
+                              Case{shape(full, NetMathType::None), &denormal},
+                              Case{shape(predicted, NetMathType::Quat), &turn}}) {
+        FieldRig rig(entry.shape);
+        REQUIRE(rig.schema);
+        REQUIRE(rig.schema->Quantize(0, entry.value, rig.Server(), rig.context));
+        for (const NetAudience audience : {NetAudience::Controller, NetAudience::Observer}) {
+            Carried expected;
+            Carry(rig, audience, expected);
+            CHECK(expected.accepted);
+            for (const uint64 change :
+                 {platform::detail::RoundTowardZeroBits(), platform::detail::FlushToZeroBit(),
+                  platform::detail::DenormalsAreZeroBit()}) {
+                Carried changed;
+                WithSettings(change, [&]() noexcept { Carry(rig, audience, changed); });
+                CHECK(changed.accepted);
+                CHECK(changed.bits == expected.bits);
+                CHECK(platform::MemoryCompare(changed.wire, expected.wire, sizeof(expected.wire)) ==
+                      0);
+                CHECK(platform::MemoryCompare(changed.state, expected.state,
+                                              sizeof(expected.state)) == 0);
+                CHECK(platform::MemoryCompare(changed.value, expected.value,
+                                              sizeof(expected.value)) == 0);
+                CHECK(platform::MemoryCompare(changed.text, expected.text, sizeof(expected.text)) ==
+                      0);
+            }
+        }
+    }
+}
+
+// schema를 만드는 것, 그 해시와 첫 상태, 따로 세는 필드 해시도 환경에 달리지 않는다.
+TEST(NetValue_SchemaIgnoresTheFloatingPointSettings) {
+    // 0이 범위 밖이면 첫 상태는 범위의 끝을 float로 반올림한 것이다.
+    const FieldNetMeta low{.predicted = true,
+                           .hasRange = true,
+                           .realMinimum = 0.1,
+                           .realMaximum = 1.0,
+                           .precision = 0.01};
+    // 해시에 드는 끝이 비정규 수다.
+    const FieldNetMeta tiny{
+        .hasRange = true, .realMinimum = 1.0e-310, .realMaximum = 1.0, .precision = 0.01};
+    // 폭이 double을 넘으므로 받지 않는다. 0 쪽으로 반올림하면 유한한 수가 된다.
+    const FieldNetMeta wide{
+        .hasRange = true, .realMinimum = -1.0e308, .realMaximum = 1.0e308, .precision = 1.0e300};
+    const auto shape = [](const FieldNetMeta& meta, ValueKind kind) noexcept {
+        return NetValueShape{.id = {1, 0}, .name = "value", .kind = kind, .net = &meta};
+    };
+    const uint64 changes[] = {platform::detail::RoundTowardZeroBits(),
+                              platform::detail::FlushToZeroBit(),
+                              platform::detail::DenormalsAreZeroBit()};
+    for (const NetValueShape& made :
+         {shape(low, ValueKind::Float32), shape(tiny, ValueKind::Float64)}) {
+        FieldRig rig(made);
+        REQUIRE(rig.schema);
+        const uint32 field = rig.schema->FieldHash(0);
+        for (const uint64 change : changes) {
+            uint32 changedField = 0;
+            ContentHash changedHash;
+            bool sameState = false;
+            WithSettings(change, [&]() noexcept {
+                changedField = rig.schema->FieldHash(0);
+                FieldRig again(made);
+                REQUIRE(again.schema);
+                changedHash = again.schema->Hash();
+                sameState = platform::MemoryCompare(again.Server().Data(), rig.Server().Data(),
+                                                    rig.schema->StateSize()) == 0;
+            });
+            CHECK(changedField == field);
+            CHECK(changedHash == rig.schema->Hash());
+            CHECK(sameState);
+        }
+    }
+
+    const NetValueShape refused = shape(wide, ValueKind::Float64);
+    CHECK(FieldRig(refused).error == ErrorCode::InvalidArgument);
+    for (const uint64 change : changes) {
+        ErrorCode error = ErrorCode::None;
+        WithSettings(change, [&]() noexcept { error = FieldRig(refused).error; });
+        CHECK(error == ErrorCode::InvalidArgument);
+    }
 }
 
 TEST(NetValue_NameIgnoresPaddingBytes) {

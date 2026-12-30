@@ -16,7 +16,7 @@ class NetServerReplication;
 class NetStateCapture;
 
 // 권한 쪽의 참조 변환이다(Docs/Design/GameNetworking 6.9·6.17절). 필드의 값을 상태로 담을 때 쓰고,
-// 모든 연결이 함께 쓰는 토큰의 표를 갖는다. 게임 스레드에서만 쓴다. 상태를 쓰는 쪽은
+// 모든 연결이 함께 쓰는 토큰의 표를 갖는다. 고치는 것은 게임 스레드만 한다. 상태를 쓰는 쪽은
 // NetTokenWriter다.
 class NetServerReferences final : public NetPartialReferences {
 public:
@@ -74,6 +74,10 @@ public:
     uint32 VerifyPlaced() noexcept;
 
     Result<NetObjectReference> FindObject(ObjectHandle object, bool allowPlaced) noexcept override;
+    NetObjectReference FindNoted(ObjectHandle object) const noexcept override;
+    bool IsNotedName(Name name) const noexcept override;
+    bool IsNotedAsset(AssetId asset) const noexcept override;
+    bool IsNotedClass(TypeId type) const noexcept override;
     bool HasObject(const NetObjectReference& reference) noexcept override;
     void NoteAsset(AssetId asset) noexcept override;
     void NoteClass(TypeId type) noexcept override;

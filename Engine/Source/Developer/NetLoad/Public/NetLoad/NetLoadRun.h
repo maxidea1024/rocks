@@ -90,6 +90,11 @@ struct NetLoadTotals {
     uint64 rpcsEnqueued = 0;
     uint64 rpcsConfirmed = 0;
     uint64 rpcsUnreliableSent = 0;
+    // 서버가 양자화한 필드와, 그 가운데 작업이 담은 것이다.
+    uint64 fieldsQuantized = 0;
+    uint64 fieldsShared = 0;
+    // 부동소수점 환경이 달라 고쳐 돈 횟수다.
+    uint64 repairedRuns = 0;
     // 망의 조건이 버린 것이다. 접속할 때부터 센다.
     uint64 droppedDatagrams = 0;
     // 등록된 객체의 수다: 재기 시작할 때, 가장 많았을 때, 끝날 때.
@@ -114,6 +119,8 @@ struct NetLoadTotals {
     // 보낼 차례가 밀린 객체가 가장 많은 연결의 그 수다.
     uint32 mostStarved = 0;
     uint32 mostPending = 0;
+    // 한 tick의 일을 함께 한 스레드의 수다.
+    uint32 mostWorkers = 0;
     // 맵의 한 변(cm)이다.
     double mapSide = 0.0;
 };

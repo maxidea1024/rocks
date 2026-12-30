@@ -2,11 +2,14 @@
 #include "NetValueTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/RandomStream.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetJobRunner.h>
 #include <NetBase/Tests/NetJobWorkers.h>
+#include <Base/NumericLimits.h>
 #include <NetReplication/NetStateCapture.h>
+#include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Process.h>
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/NFailAllocator.h>
@@ -97,7 +100,28 @@ public:
         return plain.TextOf(name);
     }
 
+    NetObjectReference FindNoted(ObjectHandle object) const noexcept override {
+        return knows && !plain.missingObjects
+                   ? NetObjectReference{.object = NetObjectId(object.slot + 1, 0),
+                                        .part = object.generation}
+                   : NetObjectReference{};
+    }
+
+    bool IsNotedName(Name) const noexcept override {
+        return knows;
+    }
+
+    bool IsNotedAsset(AssetId) const noexcept override {
+        return knows;
+    }
+
+    bool IsNotedClass(TypeId) const noexcept override {
+        return knows;
+    }
+
     PlainReferences plain;
+    // 거짓이면 표에 아직 아무것도 없는 것처럼 군다.
+    bool knows = false;
     void (*onFind)(void* user) noexcept = nullptr;
     void* user = nullptr;
 };
@@ -159,6 +183,30 @@ struct Rig {
     NetStateCapture capture{registry, access, schemas, store};
 };
 
+enum class PlainWork : uint8 {
+    Left,
+    Same,
+    Changed
+};
+
+// 작업이 필드 하나에 하는 일이다. 가리키는 대상의 기록은 보지 않는다.
+struct PlainMaker {
+    explicit PlainMaker(usize targets = 4) noexcept {
+        REQUIRE(cell.targets.TryReserve(targets));
+    }
+
+    PlainWork Make(const NetSchema& schema, usize field, const void* value, Span<uint8> state,
+                   const NetReferenceCodec* known = nullptr) noexcept {
+        if (!schema.QuantizePlain(field, value, known, cell)) {
+            return PlainWork::Left;
+        }
+
+        return schema.AdoptPlain(field, cell, state) ? PlainWork::Changed : PlainWork::Same;
+    }
+
+    NetPlainCell cell;
+};
+
 bool IsPlain(const NetSchema& schema, StringView name, StringView field) noexcept {
     for (usize index = 0; index < schema.Fields().Size(); ++index) {
         if (schema.Fields()[index].name == field) {
@@ -172,8 +220,8 @@ bool IsPlain(const NetSchema& schema, StringView name, StringView field) noexcep
     return false;
 }
 
-// 무엇을 worker가 양자화해도 되는지는 허용 목록이다. 표를 고치거나 할당하는 것은 하나도 들지
-// 않는다.
+// 무엇을 worker가 해 볼 수 있는지는 허용 목록이다. 할당하는 것은 하나도 들지 않는다. 참조와 이름은
+// 표가 이미 알 때만 worker가 담지만 목록에는 든다.
 TEST(NetSchema_PlainFieldsAreOnAList) {
     ReplicationTypes types;
     Rig rig(types);
@@ -186,31 +234,46 @@ TEST(NetSchema_PlainFieldsAreOnAList) {
         CHECK(IsPlain(fields, "ReplicatedModel", name));
     }
 
-    for (const StringView name : {StringView("title"), StringView("scores"), StringView("tags"),
-                                  StringView("names"), StringView("lastHit"), StringView("hits"),
-                                  StringView("caption"), StringView("partner")}) {
+    for (const StringView name :
+         {StringView("title"), StringView("scores"), StringView("tags"), StringView("names"),
+          StringView("lastHit"), StringView("hits"), StringView("caption")}) {
         CHECK(!IsPlain(fields, "ReplicatedModel", name));
     }
 
+    CHECK(IsPlain(fields, "ReplicatedModel", "partner"));
+
     auto references = rig.Make<ReplicatedReferences>();
     const NetSchema& names = rig.store.Type(rig.Add(references.Handle()))->Schema();
-    CHECK(IsPlain(names, "ReplicatedReferences", "count"));
     for (const StringView name :
-         {StringView("target"), StringView("members"), StringView("named"), StringView("title"),
-          StringView("tags"), StringView("history"), StringView("icon"), StringView("kind")}) {
+         {StringView("count"), StringView("target"), StringView("title"), StringView("kind")}) {
+        CHECK(IsPlain(names, "ReplicatedReferences", name));
+    }
+
+    for (const StringView name : {StringView("members"), StringView("named"), StringView("tags"),
+                                  StringView("history"), StringView("icon")}) {
         CHECK(!IsPlain(names, "ReplicatedReferences", name));
     }
 
     auto links = rig.Make<ReplicatedLinks>();
-    CHECK(rig.store.Type(rig.Add(links.Handle()))->Schema().PlainFields() == 0);
+    const NetSchema& strong = rig.store.Type(rig.Add(links.Handle()))->Schema();
+    CHECK((IsPlain(strong, "ReplicatedLinks", "target") &&
+           IsPlain(strong, "ReplicatedLinks", "pair")));
+    for (const StringView name :
+         {StringView("members"), StringView("named"), StringView("slots"), StringView("byKind")}) {
+        CHECK(!IsPlain(strong, "ReplicatedLinks", name));
+    }
+
     auto inventory = rig.Make<ReplicatedInventory>();
     const NetSchema& items = rig.store.Type(rig.Add(inventory.Handle()))->Schema();
     CHECK(items.PlainFields() == uint64{1} << 5); // coins만이다
 }
 
 struct Named {
+    explicit Named(Allocator& allocator) noexcept : name(allocator) {
+    }
+
     int32 first = 0;
-    Name name;
+    String name;
 };
 
 // 깊이 든 것, 크기의 경계, 번호의 경계다.
@@ -233,13 +296,15 @@ TEST(NetSchema_PlainFieldsHaveLimits) {
     CHECK(plainOf(array(byte, rocks::detail::ContainerOpsOf<uint8[256]>(), 256)));
     CHECK(!plainOf(array(byte, rocks::detail::ContainerOpsOf<uint8[257]>(), 257)));
 
+    const FieldNetMeta few{.maxCount = 32};
     const NetValueShape members[] = {{.id = {10, 1},
                                       .name = "first",
                                       .kind = ValueKind::Int32,
                                       .address = &MemberAddress<&Named::first>},
                                      {.id = {10, 2},
                                       .name = "name",
-                                      .kind = ValueKind::Name,
+                                      .kind = ValueKind::Utf8String,
+                                      .net = &few,
                                       .address = &MemberAddress<&Named::name>}};
     const auto structure = [&](usize count) noexcept {
         return NetValueShape{.id = {1, 0},
@@ -283,12 +348,13 @@ TEST(NetSchema_PlainQuantizingGivesTheSameState) {
     REQUIRE(stats.TryInitialize(NetStatScope::Host));
     rig.context.stats = &stats;
     uint64 clampedCount = 0;
+    PlainMaker maker;
     for (const int32 value : {0, 3, 3, 9, 9, 7, -5, -100, 0}) {
         const auto usual = rig.schema->Quantize(0, &value, rig.Server(), rig.context);
         REQUIRE(usual);
-        bool clamped = false;
-        const bool changed = rig.schema->QuantizePlain(0, &value, rig.Client(), clamped);
-        CHECK(changed == usual.Value());
+        const PlainWork made = maker.Make(*rig.schema, 0, &value, rig.Client());
+        const bool clamped = maker.cell.clamped;
+        CHECK(made == (usual.Value() ? PlainWork::Changed : PlainWork::Same));
         CHECK(clamped == (value > 5 || value < -5));
         CHECK(rig.schema->IsSame(0, rig.Server(), rig.Client()));
         clampedCount += clamped ? 1 : 0;
@@ -298,6 +364,238 @@ TEST(NetSchema_PlainQuantizingGivesTheSameState) {
     rig.schema->NoteClamped(0, rig.context);
     CHECK(rig.schema->ClampedCount(0) == clampedCount + 1);
     CHECK(stats.Total(StatQuantizeClamped) == clampedCount + 1);
+}
+
+// 형식마다 까다로운 값을 두 함수로 담아 상태의 byte를 견준다. 하나의 상태를 이어 쓰므로 앞의 값이
+// 남아도 드러난다.
+TEST(NetSchema_PlainQuantizingAgreesOnEveryForm) {
+    ReplicationTypes types;
+    Rig rig(types);
+    auto root = rig.Make<ReplicatedModel>();
+    ReplicatedModel& model = rig.Get(root);
+    const NetTypeSchema& type = *rig.store.Type(rig.Add(root.Handle()));
+    const NetSchema& schema = type.Schema();
+    Array<uint64> usualState(types.allocator);
+    Array<uint64> plainState(types.allocator);
+    REQUIRE(usualState.TryResize(schema.StateSize() / sizeof(uint64) + 1));
+    REQUIRE(plainState.TryResize(schema.StateSize() / sizeof(uint64) + 1));
+    const Span<uint8> usual(reinterpret_cast<uint8*>(usualState.Data()), schema.StateSize());
+    const Span<uint8> plain(reinterpret_cast<uint8*>(plainState.Data()), schema.StateSize());
+    schema.InitializeState(usual);
+    schema.InitializeState(plain);
+    const double nan = platform::PlatformMath::QuietNaN<double>();
+    const double infinite = 1.0 / platform::PlatformMath::Sqrt(0.0);
+    const double reals[] = {0.0,  -0.0,   1.0,      -1.0, 0.005,     123.456, -98765.4321,
+                            1e30, -1e-30, infinite, 0.5,  -infinite, nan,     3.0};
+    constexpr usize Count = sizeof(reals) / sizeof(reals[0]);
+    uint32 checked = 0;
+    uint32 clampedCount = 0;
+    PlainMaker maker;
+    for (usize turn = 0; turn < Count * Count; ++turn) {
+        const double x = reals[turn % Count];
+        const double y = reals[turn / Count];
+        const double z = reals[(turn * 5 + 3) % Count];
+        const auto small = [](double value) noexcept { return static_cast<float>(value); };
+        model.health = static_cast<int32>(turn * 37) - 2'000;
+        model.ammo = static_cast<uint16>(turn * 1'001);
+        model.team = turn % 2 == 0 ? NumericLimits<int32>::Min() : static_cast<int32>(turn);
+        model.alertness = small(x);
+        model.stance = static_cast<ReplicatedStance>(turn % 7 == 6 ? 200 : turn % 4);
+        model.velocity = Vec3d(x, y, z);
+        model.aim = Vec3(small(y), small(x), small(z));
+        model.facing = Quat(small(x), small(y), small(z), turn % 3 == 0 ? 0.0f : 1.0f);
+        model.look = Rotator<double>(x, y, z);
+        model.placement.translation = {z, x, y};
+        model.placement.scale = {y, z, x};
+        if (turn % 3 == 0) {
+            model.marker.Reset();
+        } else {
+            model.marker = Vec3(small(x), small(y), 1.0f);
+        }
+
+        model.slots[turn % 3] = static_cast<uint8>(turn);
+        model.splitHit.damage = static_cast<int32>(turn * 11);
+        model.splitHit.point = Vec3(small(z), small(z), small(y));
+        for (uint64 rest = schema.PlainFields(); rest != 0; rest &= rest - 1) {
+            const usize field = platform::PlatformMath::CountTrailingZeros64(rest);
+            const void* value = type.Value(model, field);
+            const uint64 before = schema.ClampedCount(field);
+            const auto expected = schema.Quantize(field, value, usual, rig.context);
+            REQUIRE(expected);
+            const uint64 after = schema.ClampedCount(field);
+            const PlainWork made = maker.Make(schema, field, value, plain);
+            const bool clamped = maker.cell.clamped;
+            CHECK(made == (expected.Value() ? PlainWork::Changed : PlainWork::Same));
+            CHECK((clamped == (after != before) && schema.ClampedCount(field) == after));
+            const NetValueNode& node = schema.FieldNode(field);
+            CHECK(memcmp(usual.Data() + node.stateOffset, plain.Data() + node.stateOffset,
+                         node.stateSize) == 0);
+            ++checked;
+            clampedCount += clamped ? 1 : 0;
+        }
+    }
+
+    CHECK((checked >= Count * Count * 12 && clampedCount > 100));
+}
+
+// 표가 모르는 참조나 이름이나 클래스가 하나라도 있으면 상태도 센 수도 건드리지 않고 남긴다. 표가
+// 알면 Quantize와 같은 상태와 같은 대상이다.
+TEST(NetSchema_PlainQuantizingLeavesWhatNeedsATable) {
+    ReplicationTypes types;
+    Rig rig(types);
+    auto root = rig.Make<ReplicatedReferences>();
+    ReplicatedReferences& value = rig.Get(root);
+    const NetStateRef ref = rig.Add(root.Handle());
+    const NetTypeSchema& type = *rig.store.Type(ref);
+    const Span<uint8> state = rig.store.State(ref);
+    Array<uint8> kept(types.allocator);
+    REQUIRE(kept.TryAppend(state));
+    PlainMaker maker;
+    const auto make = [&](StringView name, const NetReferenceCodec* known = nullptr) noexcept {
+        const usize field = rig.FieldOf(ref, name);
+        return maker.Make(type.Schema(), field, type.Value(value, field), state, known);
+    };
+    for (const StringView name : {StringView("target"), StringView("title"), StringView("kind")}) {
+        CHECK(make(name) == PlainWork::Same);
+    }
+
+    value.target = WeakObjectRef<Object>(root.Handle());
+    value.title = types.names.TryIntern("Captain").Value();
+    value.kind = ClassRef<ReplicatedModel>(TypeIdOf<ReplicatedModel>());
+    for (const StringView name : {StringView("target"), StringView("title"), StringView("kind")}) {
+        CHECK(make(name) == PlainWork::Left);
+        CHECK(make(name, &rig.references) == PlainWork::Left);
+    }
+
+    CHECK(memcmp(kept.Data(), state.Data(), state.Size()) == 0);
+    CHECK(rig.stats.Total(StatQuantizeRejected) == 0);
+
+    // 대상을 적을 자리가 없거나, 번호가 없는 대상이면 표를 알아도 남긴다.
+    rig.references.knows = true;
+    const usize target = rig.FieldOf(ref, "target");
+    PlainMaker full(0);
+    CHECK(full.Make(type.Schema(), target, type.Value(value, target), state, &rig.references) ==
+          PlainWork::Left);
+    rig.references.plain.missingObjects = true;
+    CHECK(make("target", &rig.references) == PlainWork::Left);
+    rig.references.plain.missingObjects = false;
+    CHECK(memcmp(kept.Data(), state.Data(), state.Size()) == 0);
+
+    Array<uint64> usualState(types.allocator);
+    REQUIRE(usualState.TryResize(state.Size() / sizeof(uint64) + 1));
+    const Span<uint8> usual(reinterpret_cast<uint8*>(usualState.Data()), state.Size());
+    type.Schema().InitializeState(usual);
+    Array<NetReferenceTarget> targets(types.allocator);
+    NetValueContext context = rig.context;
+    context.targets = &targets;
+    for (const StringView name : {StringView("target"), StringView("title"), StringView("kind")}) {
+        const usize field = rig.FieldOf(ref, name);
+        targets.Clear();
+        REQUIRE(type.Schema().Quantize(field, type.Value(value, field), usual, context));
+        CHECK(make(name, &rig.references) == PlainWork::Changed);
+        CHECK(type.Schema().IsSame(field, usual, state));
+        REQUIRE(maker.cell.targets.Size() == targets.Size());
+        CHECK((targets.IsEmpty() || targets[0] == maker.cell.targets[0]));
+    }
+}
+
+struct Mixture {
+    int32 score = 0;
+    AssetId asset{};
+    WeakObjectRef<Object> members[3];
+    Optional<WeakObjectRef<Object>> leader;
+};
+
+// 일부만 찬 배열과 Optional, 에셋, 잘린 멤버가 한 필드에 섞인 것이다. 표가 다 알면 작업의 상태와
+// 대상이 Quantize의 것과 같고, 하나라도 모르면 앞의 멤버까지 아무것도 남기지 않는다.
+TEST(NetSchema_PlainQuantizingAgreesOnMixedReferences) {
+    REQUIRE(TryRegisterNetReplicationStats());
+    const FieldNetMeta range{
+        .hasRange = true, .integerMinimum = static_cast<uint64>(int64{-5}), .integerSpan = 10};
+    const NetValueShape reference{.kind = ValueKind::WeakObjectReference};
+    const Span<const NetValueShape> one(&reference, 1);
+    const NetValueShape members[] = {
+        {.id = {10, 1},
+         .name = "score",
+         .kind = ValueKind::Int32,
+         .net = &range,
+         .address = &MemberAddress<&Mixture::score>},
+        {.id = {10, 2},
+         .name = "asset",
+         .kind = ValueKind::AssetId,
+         .address = &MemberAddress<&Mixture::asset>},
+        {.id = {10, 3},
+         .name = "members",
+         .kind = ValueKind::StaticArray,
+         .container = rocks::detail::ContainerOpsOf<WeakObjectRef<Object>[3]>(),
+         .elementCount = 3,
+         .address = &MemberAddress<&Mixture::members>,
+         .children = one},
+        {.id = {10, 4},
+         .name = "leader",
+         .kind = ValueKind::Optional,
+         .container = rocks::detail::ContainerOpsOf<Optional<WeakObjectRef<Object>>>(),
+         .address = &MemberAddress<&Mixture::leader>,
+         .children = one},
+    };
+    const NetValueShape shape{.id = {1, 0},
+                              .name = "mixture",
+                              .kind = ValueKind::Struct,
+                              .type = {20, 1},
+                              .children = Span<const NetValueShape>(members, 4)};
+    FieldRig rig(shape);
+    REQUIRE((rig.schema && rig.schema->PlainFields() == 1));
+    HookedReferences known;
+    Array<NetReferenceTarget> targets(NetAllocator());
+    rig.context.targets = &targets;
+    PlainMaker maker;
+    RandomStream random{7};
+    const auto pick = [&random]() noexcept {
+        const uint32 number = random.NextUInt32Below(5);
+        return number == 0 ? WeakObjectRef<Object>()
+                           : WeakObjectRef<Object>(ObjectHandle{3, number, 1});
+    };
+    Mixture value;
+    uint32 filled = 0;
+    for (uint32 turn = 0; turn < 500; ++turn) {
+        value.score = random.NextInt32InRange(-10, 10);
+        value.asset = turn % 3 == 0 ? AssetId{} : AssetId{Guid{turn % 5 + 1, 2}};
+        for (WeakObjectRef<Object>& member : value.members) {
+            member = pick();
+        }
+
+        value.leader.Reset();
+        if (turn % 2 == 0) {
+            value.leader = pick();
+        }
+
+        targets.Clear();
+        const auto usual = rig.schema->Quantize(0, &value, rig.Server(), rig.context);
+        REQUIRE(usual);
+        // 모르는 것이 있으면 그대로다.
+        known.knows = false;
+        uint8 kept[NetPlainStateBytes];
+        memcpy(kept, rig.Client().Data(), sizeof(kept));
+        const bool isEmpty = targets.IsEmpty() && value.asset.IsNull();
+        if (!isEmpty) {
+            CHECK(maker.Make(*rig.schema, 0, &value, rig.Client(), &known) == PlainWork::Left);
+            CHECK(memcmp(kept, rig.Client().Data(), sizeof(kept)) == 0);
+        }
+
+        known.knows = true;
+        const PlainWork made = maker.Make(*rig.schema, 0, &value, rig.Client(), &known);
+        CHECK(made == (usual.Value() ? PlainWork::Changed : PlainWork::Same));
+        CHECK(rig.schema->IsSame(0, rig.Server(), rig.Client()));
+        CHECK(maker.cell.clamped == (value.score < -5 || value.score > 5));
+        REQUIRE(maker.cell.targets.Size() == targets.Size());
+        for (usize index = 0; index < targets.Size(); ++index) {
+            CHECK(targets[index] == maker.cell.targets[index]);
+        }
+
+        filled += targets.Size() == 4 ? 1 : 0;
+    }
+
+    CHECK(filled > 50);
 }
 
 // 묶음은 객체 4,096개다. 바로 앞뒤와, 묶음의 처음과 끝과 작업 하나 전부가 없어진 것을 본다.
@@ -322,6 +620,11 @@ TEST(NetStateCapture_BatchesMeetAtTheirEdges) {
         CHECK(first.Value().jobs == (count + JobObjects - 1) / JobObjects);
         CHECK(first.Value().batches == (count > BatchObjects ? 2u : 1u));
         CHECK((first.Value().work.workers >= 1 && first.Value().work.workNs != 0));
+        // 제목(문자열)과 표식(Array)과 맞은 곳(Array가 든 구조체)만 남긴다.
+        const NetSchema& schema = rig.store.Type(refs[0])->Schema();
+        const uint32 plain = platform::PlatformMath::PopCount64(schema.PlainFields());
+        CHECK((plain > 3 && first.Value().shared == count * plain));
+        CHECK(first.Value().fields == count * schema.Fields().Size());
 
         // 두 번째 패스에는 하나 걸러 바뀐다. 없어진 것은 마지막 값으로 남고, 새것은 값을 담기 전에
         // 없어져 빠진다.
@@ -452,11 +755,13 @@ TEST(NetStateCapture_DelayedNewObjectsSendEveryField) {
     CHECK(system.Stats().liveAllocations == 0);
 }
 
-// 자리를 하나라도 잡지 못하면 아무것도 하지 않고, 다음 패스에 모두 담는다.
+// 작업의 자리를 하나도 잡지 못하면 아무것도 하지 않고, 다음 패스에 모두 담는다. 하나라도 있으면
+// 묶음이 작아질 뿐 모두 담는다.
 TEST(NetStateCapture_JobsThatCannotBeMadeChangeNothing) {
     constexpr uint32 Count = 200;
     ReplicationTypes types;
     uint32 failures = 0;
+    uint32 shorter = 0;
     for (uint32 attempt = 1;; ++attempt) {
         SystemAllocator system;
         NFailAllocator failing(system);
@@ -472,7 +777,13 @@ TEST(NetStateCapture_JobsThatCannotBeMadeChangeNothing) {
         const auto first = rig.capture.Capture(1, rig.context);
         failing.DisableFailure();
         if (first) {
-            break;
+            CHECK((rig.store.DirtyCount() == 0 && rig.capture.Changed().Size() == Count));
+            if (first.Value().batches == 1) {
+                break;
+            }
+
+            ++shorter;
+            continue;
         }
 
         ++failures;
@@ -483,7 +794,8 @@ TEST(NetStateCapture_JobsThatCannotBeMadeChangeNothing) {
         CHECK(rig.capture.Changed().Size() == Count);
     }
 
-    CHECK(failures >= 5); // 목록 하나와 작업 넷이다
+    // 바뀐 것의 목록과 첫 작업이 없으면 실패다. 둘째부터 넷째까지는 없어도 된다.
+    CHECK((failures >= 2 && failures <= 4 && shorter >= 3));
 }
 
 // 앞 묶음이 담는 동안 다른 World의 문맥이 열려 다음 묶음을 빌리지 못한다. 앞의 것은 나가고 나머지는
@@ -522,6 +834,9 @@ TEST(NetStateCapture_ABatchThatCannotBeReadStaysMarked) {
     CHECK(rig.capture.Capture(1, rig.context).Error() == ErrorCode::WrongContext);
     opener.scope.Reset();
     CHECK((rig.capture.Changed().Size() == 8 && rig.store.DirtyCount() == 1));
+    // 실패한 패스가 한 일도 남는다.
+    CHECK((rig.capture.LastResult().objects == 8 && rig.capture.LastResult().batches == 2));
+    CHECK(rig.capture.LastResult().work.workNs != 0);
     CHECK((rig.store.Creation(refs[7]) == 1 && rig.store.Creation(refs[8]) == NetRevisionPending));
     auto rest = rig.capture.Capture(2, rig.context);
     REQUIRE(rest);
@@ -545,6 +860,143 @@ TEST(NetStateCapture_ABatchThatCannotBeReadStaysMarked) {
     for (uint32 index = 0; index < Count; ++index) {
         CHECK(rig.store.FieldRevisions(refs[index])[count] == (index < 4 ? 3u : 4u));
     }
+}
+
+// 담는 동안 다른 World의 문맥이 열려도 없어진 객체인지는 물을 수 있다. 첫 상태가 없는 객체의 표시를
+// 끄고 남겨 두면 영영 나가지도 빠지지도 않는다.
+TEST(NetStateCapture_LostObjectsLeaveUnderAnotherContext) {
+    ReplicationTypes types;
+    Rig rig(types);
+    struct Opener {
+        SystemAllocator allocator;
+        UniquePtr<ObjectAccessScope> scope;
+    } opener;
+    auto first = rig.Make<ReplicatedReferences>();
+    auto lost = rig.Make<ReplicatedReferences>();
+    rig.Get(first).target = WeakObjectRef<Object>(first.Handle());
+    (void)rig.Add(first.Handle());
+    const NetStateRef ref = rig.Add(lost.Handle());
+    REQUIRE(rig.registry.RequestDestroy(rig.access, lost.Handle()));
+    rig.references.user = &opener;
+    rig.references.onFind = [](void* user) noexcept {
+        auto& self = *static_cast<Opener*>(user);
+        auto opened = UniquePtr<ObjectAccessScope>::TryMake(self.allocator,
+                                                            ObjectAccessContext{{0x4e534a42, 2}});
+        CHECK(opened);
+        self.scope = Move(opened.Value());
+    };
+    REQUIRE(rig.capture.Capture(1, rig.context));
+    CHECK(opener.scope);
+    rig.references.onFind = nullptr;
+    opener.scope.Reset();
+    CHECK((rig.capture.LostCount() == 1 && !rig.store.Contains(ref)));
+}
+
+// 가리키던 것을 비우면 가리키던 기록도 사라진다. 남으면 그 대상의 번호가 생기거나 없어질 때마다 이
+// 필드를 헛되이 다시 읽고, 없는 대상을 기다린다고 알린다. 작업은 기록이 그대로일 때만 담는다.
+TEST(NetStateCapture_ClearedReferencesAreForgotten) {
+    ReplicationTypes types;
+    Rig rig(types);
+    auto root = rig.Make<ReplicatedReferences>();
+    auto target = rig.Make<ReplicatedWriter>();
+    ReplicatedReferences& value = rig.Get(root);
+    const NetStateRef ref = rig.Add(root.Handle());
+    const usize field = rig.FieldOf(ref, "target");
+    uint32 revision = 0;
+    const auto point = [&](ObjectHandle object) noexcept {
+        value.target = WeakObjectRef<Object>(object);
+        rig.capture.MarkAllDirty(root.Handle());
+        const auto done = rig.capture.Capture(++revision, rig.context);
+        CHECK(done);
+        return done ? done.Value().shared : 0;
+    };
+    for (uint32 turn = 0; turn < 4; ++turn) {
+        // 없는 대상은 상태가 null과 같다. 상태만 견주면 기록이 남은 것을 모른다.
+        const bool isMissing = turn % 2 != 0;
+        rig.references.plain.missingObjects = isMissing;
+        rig.references.knows = turn >= 2;
+        const uint32 pointing = point(target.Handle());
+        const uint32 again = point(target.Handle());
+        CHECK(again == pointing + (rig.references.knows && !isMissing ? 1 : 0));
+        CHECK(point(root.Handle()) == pointing); // 대상이 바뀌면 기록을 고쳐야 한다
+        CHECK(point(target.Handle()) == pointing);
+        CHECK(rig.capture.FieldsWithoutTarget(ref).Test(field) == isMissing);
+        rig.capture.MarkUsers(target.Handle());
+        CHECK(rig.store.IsDirty(ref));
+        CHECK(point({}) == pointing); // 기록을 지워야 한다
+        CHECK(rig.capture.FieldsWithoutTarget(ref).IsEmpty());
+        CHECK((rig.store.FieldRevisions(ref)[field] == revision) == !isMissing);
+        rig.capture.MarkUsers(target.Handle());
+        CHECK(!rig.store.IsDirty(ref));
+        CHECK(point({}) == pointing + 1); // 이제 고칠 것이 없다
+    }
+}
+
+// 붙었다 떨어지는 객체와 붙은 채 남은 객체가 섞여도, 나눈 것과 한 스레드의 것이 같은 순번이다.
+TEST(NetStateCapture_ReferencesComeAndGoInOnePass) {
+    constexpr uint32 Count = 30;
+    ReplicationTypes types;
+    NetJobWorkers workers(3);
+    Rig alone(types);
+    Rig together(types);
+    NetJobRunner jobs;
+    jobs.SetWorkers(&workers.scheduler);
+    alone.capture.LimitBatches(1, 1);
+    together.capture.LimitBatches(4, 3);
+    Rig* const rigs[] = {&alone, &together};
+    RootRef<ReplicatedReferences> roots[2][Count];
+    NetStateRef refs[2][Count];
+    for (uint32 side = 0; side < 2; ++side) {
+        for (uint32 index = 0; index < Count; ++index) {
+            roots[side][index] = rigs[side]->Make<ReplicatedReferences>();
+            refs[side][index] = rigs[side]->Add(roots[side][index].Handle());
+        }
+    }
+
+    uint32 left = 0;
+    uint32 shared[2] = {};
+    for (uint32 pass = 1; pass < 80; ++pass) {
+        const bool knows = pass >= 40; // 뒤의 절반은 표가 모두 안다
+        NetCaptureResult results[2];
+        for (uint32 side = 0; side < 2; ++side) {
+            for (uint32 index = 0; index < Count; ++index) {
+                if ((pass * 7 + index * 5) % 4 == 0) {
+                    continue;
+                }
+
+                ReplicatedReferences& value = rigs[side]->Get(roots[side][index]);
+                const uint32 at = (pass * 13 + index * 3) % (Count * 2);
+                value.target = at < Count ? WeakObjectRef<Object>(roots[side][at].Handle())
+                                          : WeakObjectRef<Object>();
+                value.count = static_cast<int32>(pass / 3);
+                rigs[side]->capture.MarkAllDirty(roots[side][index].Handle());
+            }
+
+            rigs[side]->references.knows = knows;
+            auto done =
+                rigs[side]->capture.Capture(pass, rigs[side]->context, side == 0 ? nullptr : &jobs);
+            REQUIRE(done);
+            results[side] = done.Value();
+        }
+
+        shared[knows ? 1 : 0] += results[1].shared;
+
+        CHECK((results[0].fields == results[1].fields && results[0].shared == results[1].shared));
+        CHECK(results[0].unchanged == results[1].unchanged);
+        const usize target = alone.FieldOf(refs[0][0], "target");
+        for (uint32 index = 0; index < Count; ++index) {
+            const Span<const uint32> one = alone.store.FieldRevisions(refs[0][index]);
+            const Span<const uint32> other = together.store.FieldRevisions(refs[1][index]);
+            for (usize field = 0; field < one.Size(); ++field) {
+                CHECK(one[field] == other[field]);
+            }
+
+            left +=
+                one[target] == pass && !alone.Get(roots[0][index]).target.Handle().IsNull() ? 1 : 0;
+        }
+    }
+
+    CHECK((left > 200 && shared[1] > shared[0]));
 }
 
 // 여러 객체의 여러 필드가 한 패스에 처음 잘리고 거절된다. 알리는 순서와 센 수는 나누는 방법과
@@ -585,7 +1037,10 @@ TEST(NetStateCapture_ClampsAreReportedInOrder) {
             (void)rig.Add(roots[index].Handle());
         }
 
-        REQUIRE(rig.capture.Capture(1, rig.context, &jobs));
+        const auto first = rig.capture.Capture(1, rig.context, &jobs);
+        REQUIRE(first);
+        CHECK((first.Value().shared >= Count * 12 &&
+               first.Value().shared == rig.stats.Total(StatReplQuantizedShared)));
         CHECK(rig.stats.Total(StatQuantizeClamped) == Count + 5 + 3);
         CHECK(rig.stats.Total(StatQuantizeRejected) == 4);
         if (turn == 0) {
@@ -660,6 +1115,39 @@ TEST(NetStateCapture_JobsAllocateNothing) {
     CHECK(workNs > lastNs);
 }
 
+// 부른 스레드의 부동소수점 환경이 달라도 같은 값이 같은 상태가 되고, 고쳐 돈 묶음을 센다.
+TEST(NetStateCapture_ChangedFloatingPointSettingsDoNotChangeTheState) {
+    ReplicationTypes types;
+    Rig rig(types);
+    rig.capture.LimitBatches(1, 2);
+    RootRef<ReplicatedModel> roots[5];
+    for (RootRef<ReplicatedModel>& root : roots) {
+        root = rig.Make<ReplicatedModel>();
+        ReplicatedModel& model = rig.Get(root);
+        model.velocity = Vec3d(0.123456789, -98.7654321, 1.0 / 3.0);
+        model.look = Rotator<double>(12.3456789, 45.678, -170.0001);
+        // 게임 스레드가 담는 것이다.
+        model.lastHit.point = Vec3(0.123456f, -77.7777f, 1.0f / 3.0f);
+        (void)rig.Add(root.Handle());
+    }
+
+    REQUIRE(rig.capture.Capture(1, rig.context));
+    CHECK((rig.capture.Changed().Size() == 5 && rig.capture.LastResult().work.repaired == 0));
+    for (const RootRef<ReplicatedModel>& root : roots) {
+        rig.capture.MarkAllDirty(root.Handle());
+    }
+
+    const uint64 usual = platform::detail::ReadFloatingPointControl();
+    platform::detail::WriteFloatingPointControl(usual | platform::detail::RoundTowardZeroBits());
+    const auto done = rig.capture.Capture(2, rig.context);
+    const auto missed = rig.capture.VerifyDirty(1, rig.context);
+    platform::detail::WriteFloatingPointControl(usual);
+    REQUIRE((done && missed));
+    CHECK(missed.Value() == 0);
+    CHECK((done.Value().batches == 3 && done.Value().work.repaired == 3));
+    CHECK((rig.capture.Changed().IsEmpty() && done.Value().unchanged == done.Value().fields));
+}
+
 // 담는 동안 표시하거나 더하거나 빼면 멈춘다. 조용히 잃은 변경은 나중에 찾을 수 없다.
 enum class Meddling : uint8 {
     Nothing,
@@ -671,6 +1159,8 @@ enum class Meddling : uint8 {
     CaptureNow,
     Finish,
     Capture,
+    MarkMissing,
+    LimitBatches,
 };
 
 struct Probe {
@@ -688,6 +1178,8 @@ constexpr Probe Probes[] = {
     {"net-capture-capture-now", Meddling::CaptureNow},
     {"net-capture-finish", Meddling::Finish},
     {"net-capture-capture", Meddling::Capture},
+    {"net-capture-mark-missing", Meddling::MarkMissing},
+    {"net-capture-limit-batches", Meddling::LimitBatches},
 };
 
 constexpr int ProbeFinished = 3;
@@ -729,6 +1221,12 @@ struct Meddler {
             break;
         case Meddling::Capture:
             (void)capture.Capture(9, rig->context);
+            break;
+        case Meddling::MarkMissing:
+            capture.MarkMissing([](ObjectHandle) noexcept { return true; });
+            break;
+        case Meddling::LimitBatches:
+            capture.LimitBatches(1, 1);
             break;
         }
     }
