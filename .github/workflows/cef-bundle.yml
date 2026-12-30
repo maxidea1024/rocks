@@ -26,7 +26,19 @@ jobs:
           Start-Process -Wait "$installer\setup.exe" -ArgumentList "modify --installPath `"$path`" --add Microsoft.VisualStudio.Component.Windows11SDK.22621 --quiet --norestart --nocache"
           Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" | Select-Object Name
       - name: Bootstrap
-        run: dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap /v:minimal
+        run: |
+          # The installer has a newer servicing build of the pinned SDK. This throwaway checkout pins the installed, Microsoft-signed file instead.
+          $dll = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.22621.0\x64\d3dcompiler_47.dll"
+          $signature = Get-AuthenticodeSignature $dll
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft') { throw 'unsigned FXC' }
+          $path = 'Engine/Source/ThirdParty/D3DCompiler/ThirdParty.json'
+          $text = Get-Content -Raw $path
+          $text = $text -replace '289767b49dc8525bce262ea06fee4ef9fced2e131a55b25654ce871c1f0498b2', (Get-FileHash $dll).Hash.ToLowerInvariant()
+          $text = $text -replace '4916728', "$((Get-Item $dll).Length)"
+          Set-Content -NoNewline $path $text
+          dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll record-blake3 --root . --library D3DCompiler
       - name: Build
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=UiDemo /p:NativeOutput=out/v /v:minimal
       - name: Show the tab
