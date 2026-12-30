@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 219 | 2026-12-30 | 21장 RT4: `RenderSceneSubsystem::RequestSurfaceMaterialTrace`. 지형 grass map의 요청 줄을 template `ReadbackRequestQueue`로 뽑아 함께 쓴다. 올라오는 mip을 기다리지 않는 `MissingMips::Ignore`. 21.7절에 앞 인스턴스, 런타임 메시가 숨긴 섹션, 준비하지 못한 메시, 잃은 장치의 규칙을 적었다. 렌더러의 그리기(RT3b)가 없으면 답이 오지 않으므로 따로 올리지 않는다 |
 | 218 | 2026-12-30 | 21장 RT3을 둘로 나누고 앞쪽(RT3a)을 구현했다: 셰이더 특성 `usesSurfaceMaterialTrace`(버전 27), `SurfaceMaterialTracePass.rsf`, RenderData `RenderSurfaceMaterialTrace`. 엔진 기본 머티리얼은 이 pass를 컴파일하지 않는다 |
 | 217 | 2026-12-30 | 21장 RT2: 노드 `RenderTrace.PhysicalMaterialOutput`과 플러그인 `RenderTrace`. 노드 모듈은 새 모듈 종류 `UncookedOnly`다(BuildTargets 개정 56). 임포터 기술자에 `loadingPhase` `None`을 적는 안은 에디터의 glTF·USD 가져오기를 없애므로 버렸다 |
 | 216 | 2026-12-30 | 21장 RT1: 출력마다의 물리 재질. 출력 종류의 `assetField`, 참조 표 `referencedPhysicalMaterials`·`layerPhysicalMaterials`(Hard), 쿠킹 데이터 `MaterialArtifact::physicalMaterialOutputs`, `MaterialRenderInfo::physicalMaterialOutputs`. `MPQ-PhysicalMaterial`을 지웠다. 번역 값 10, 너겟 0x15, 키 배치 14, 처리기 6(인스턴스 7)이라 모든 머티리얼을 다시 쿠킹한다. 생성 원문은 바뀌지 않는다 |

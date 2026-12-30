@@ -14,6 +14,7 @@
 #include <RenderData/EditorPickInstanceSlot.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderSimpleElements.h>
+#include <RenderData/RenderSurfaceMaterialTrace.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
 #include <RenderBase/RenderHandle.h>
@@ -25,7 +26,11 @@
 #include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
 #include <WorldIntegration/Rendering/MeshLodTable.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
-#include <WorldIntegration/Rendering/TerrainGrassMapQueue.h>
+#include <WorldIntegration/Rendering/ReadbackRequestQueue.h>
+#include <WorldIntegration/Rendering/SceneSurfaceMaterialTrace.h>
+#include <WorldIntegration/Rendering/SceneSurfaceMaterialTraceResult.h>
+#include <WorldIntegration/Rendering/SurfaceMaterialTraceEntry.h>
+#include <WorldIntegration/Rendering/TerrainGrassMapEntry.h>
 #include <WorldIntegration/Rendering/TerrainPolyteLinks.h>
 #include <WorldIntegration/Rendering/VirtualTextureLodLists.h>
 #include <WorldIntegration/Rendering/VirtualTextureVolumeSender.h>
@@ -452,6 +457,30 @@ public:
         return static_cast<uint32>(terrainTextures_.Count());
     }
 
+    // --- 표면의 물리 재질(Docs/Design/MaterialSystem 21.7절 — UE RenderTrace) ---
+    // 광선이 처음 맞는 메시 표면에서 머티리얼의 물리 재질 출력을 읽어 달라고 한다. 0이 아닌 번호를
+    // 주고, 취소하지 않으면 TakeSurfaceMaterialTrace에 결과가 꼭 하나 나온다(보통 몇 프레임 뒤).
+    // 물리 재질 출력이 없는 표면은 가리지 않는다. 화면에 그리는 LOD의 표면이 대상이다.
+    //
+    // 오류: 렌더 연결이 없으면(전용 서버 포함) NotFound, 컴포넌트가 없거나 방향의 길이가 0이거나
+    // 거리가 0보다 크지 않거나 유한하지 않은 값이면 InvalidArgument, 할당 실패. 표면에서 답을
+    // 얻지 못한 까닭은 결과의 error로 나온다.
+    //
+    // 사용 예(게임 코드는 RenderTrace 플러그인을 쓴다):
+    //   auto request = scene->RequestSurfaceMaterialTrace(
+    //       {.components = Span<const ObjectHandle>(&hit.component, 1),
+    //        .start = hit.traceStart, .direction = hit.traceEnd - hit.traceStart});
+    //   ... 프레임마다 ...
+    //   SceneSurfaceMaterialTraceResult result;
+    //   while (scene->TakeSurfaceMaterialTrace(result)) {
+    //       if (result.error == ErrorCode::None && result.hit) { ... result.physicalMaterial ... }
+    //   }
+    Result<uint32> RequestSurfaceMaterialTrace(const SceneSurfaceMaterialTrace& wanted) noexcept;
+    // 요청을 버린다(결과가 나오지 않는다). 모르는 번호면 무동작이다.
+    void CancelSurfaceMaterialTrace(uint32 request) noexcept;
+    // 끝난 결과 하나를 옮기고 참을 준다. 없으면 거짓이다.
+    bool TakeSurfaceMaterialTrace(SceneSurfaceMaterialTraceResult& out) noexcept;
+
     // 라이트맵이 없는 정적 메시가 구우면 받을 라이트맵의 크기를 답하는 함수를
     // 건다(Docs/Design/Ignis 14.19.3절 — 편집 보기 모드 Lightmap Density가 보인다). 기본값이면 묻지
     // 않고 모두 0이다(게임). 다음 Prepare가 모든 정적 메시를 다시 묻는다.
@@ -516,7 +545,16 @@ public:
                                        render::RendererFramePacket& packet) noexcept;
     // grass map 결과 하나를 받는다. 이 월드가 기다리는 요청이 아니면 거짓이다.
     bool DeliverTerrainGrassMap(uint32 request, ErrorCode error, Span<const uint8> pixels) noexcept;
-    // lane이 통지를 잃었다. 보낸 grass map과 render target 그리기 요청을 끝낸다.
+    // 기다리는 표면 물리 재질 요청을 packet에 싣거나 끝낸다. packet.changes를 만든 뒤에 부른다.
+    // 오류: arena 할당 실패.
+    Result<void> BuildSurfaceMaterialTraces(FrameArena& arena,
+                                            render::RendererFramePacket& packet) noexcept;
+    // 그 결과 하나를 받는다. 이 월드가 기다리는 요청이 아니면 거짓이다.
+    bool DeliverSurfaceMaterialTrace(uint32 request, ErrorCode error,
+                                     Span<const uint8> pixel) noexcept;
+    // 장치를 잃었다. 끝나지 않은 표면 물리 재질 요청을 Destroyed로 끝낸다.
+    void LoseSurfaceMaterialTraces() noexcept;
+    // lane이 통지를 잃었다. 보낸 grass map, 표면 물리 재질, render target 그리기 요청을 끝낸다.
     void NoteNoticesLost() noexcept;
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
     Result<void> Prepare() noexcept;
@@ -1226,6 +1264,20 @@ private:
     Result<Span<const uint8>> BuildSectionStates(FrameArena& arena, const Primitive& primitive,
                                                  const EditorSections* sections) const noexcept;
 
+    using TerrainGrassMapQueue = ReadbackRequestQueue<TerrainGrassMapEntry>;
+    using SurfaceMaterialTraceQueue = ReadbackRequestQueue<SurfaceMaterialTraceEntry>;
+
+    // component의 물리 재질 출력이 있는 섹션을 entry와 draws에 더한다. 장면에 없는 component와
+    // 숨긴 섹션은 건너뛴다. 오류: 아직 읽는 메시나 머티리얼이 있으면 NotReady, 준비에 실패한
+    // 머티리얼이 있으면 DependencyFailed, 그리기가 SurfaceMaterialTraceMaxDraws개를 넘으면
+    // CapacityExceeded, 할당 실패.
+    Result<void> AppendSurfaceTraceDraws(FrameArena& arena, ObjectHandle component,
+                                         SurfaceMaterialTraceEntry& entry,
+                                         Array<render::RenderSurfaceTraceDraw>& draws) noexcept;
+    // entry가 이번 packet에서 그릴 목록이다(arena). 오류: 위의 오류, 그릴 것이 없으면 Unsupported.
+    Result<Span<const render::RenderSurfaceTraceDraw>>
+    BuildSurfaceTraceDraws(FrameArena& arena, SurfaceMaterialTraceEntry& entry) noexcept;
+
     // 지형 삽입 텍스처 하나다(키는 handle slot — RenderTextureRef 값과 같다).
     struct TerrainTexture {
         render::RenderHandle handle;
@@ -1292,7 +1344,7 @@ private:
 
     // 요청이 그릴 데이터가 요청한 때의 것이고 이번 packet까지 보내면 렌더러에 있는가다. 아니면
     // 요청을 끝낼 오류다.
-    Result<void> CheckGrassMapRequest(const TerrainGrassMapQueue::Entry& request) noexcept;
+    Result<void> CheckGrassMapRequest(const TerrainGrassMapEntry& request) noexcept;
     // component가 LOD 0에 그리는 머티리얼과, 그것이 런타임 머티리얼이면 값의 번호다(아니면 0).
     static const SceneMaterialRef& GrassMapMaterial(const TerrainEntry& entry) noexcept;
     uint64 GrassMapMaterialVersion(const TerrainEntry& entry) const noexcept;
@@ -1526,6 +1578,7 @@ private:
     TerrainEditorDisplaySender terrainEditorDisplays_;
     TerrainPolyteLinks terrainPolyteLinks_;
     TerrainGrassMapQueue terrainGrassMaps_;
+    SurfaceMaterialTraceQueue surfaceMaterialTraces_;
     VirtualTextureVolumeSender virtualTextureVolumes_;
     // 등록된 볼륨 컴포넌트다. 연결과 상관없이 남는다.
     Array<ObjectHandle> virtualTextureVolumeComponents_;

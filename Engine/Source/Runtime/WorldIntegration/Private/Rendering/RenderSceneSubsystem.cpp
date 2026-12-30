@@ -164,9 +164,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       lightmapTexels_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
       terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator),
       terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
-      terrainGrassMaps_(allocator), virtualTextureVolumes_(allocator),
-      virtualTextureVolumeComponents_(allocator), virtualTextureLods_(allocator),
-      decalRemoves_(allocator) {
+      terrainGrassMaps_(allocator), surfaceMaterialTraces_(allocator),
+      virtualTextureVolumes_(allocator), virtualTextureVolumeComponents_(allocator),
+      virtualTextureLods_(allocator), decalRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -286,6 +286,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         removes_.Clear();
         removesInFlight_ = 0;
         ClearTerrain();
+        surfaceMaterialTraces_.FinishAll(ErrorCode::NotReady);
         virtualTextureVolumes_.Clear();
         ClearLights();
         ReleaseVisualizers();
@@ -2663,6 +2664,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
     // 요청은 프레임마다 새로 받는다(거부된 packet의 요청도 다시 싣지 않는다 — 48.9절 2).
     sparseVolumeTextureRequests_.Clear();
     CommitTerrain(accepted);
+    surfaceMaterialTraces_.Commit(accepted);
     virtualTextureVolumes_.Commit(accepted);
     CommitLights(accepted);
 }

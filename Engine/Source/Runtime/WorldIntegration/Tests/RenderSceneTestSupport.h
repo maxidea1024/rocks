@@ -151,6 +151,8 @@ struct FakeResources final : public RenderSceneResources {
         uint64 revision = 1;
         // Ready 머티리얼의 텍스처 칸이다(desc의 textures와 같은 순서).
         Span<const AssetId> textures;
+        // Ready 머티리얼의 물리 재질 출력마다의 재질이다.
+        Span<const AssetId> physicalOutputs;
         // 텍스처 칸을 읽는 배율이다. 비어 있으면 모든 칸을 메시 UV 0 그대로 읽는다.
         Span<const MaterialTextureScale> textureScales;
         // 텍스처의 큰 mip이 다 올라온 때의 번호와, 머티리얼의 모양이 텍스처에 달렸는지다.
@@ -328,6 +330,7 @@ struct FakeResources final : public RenderSceneResources {
         out.textureScales = !ready                           ? Span<const MaterialTextureScale>{}
                             : entry->textureScales.IsEmpty() ? PlainScales(entry->textures.Size())
                                                              : entry->textureScales;
+        out.physicalMaterialOutputs = ready ? entry->physicalOutputs : Span<const AssetId>{};
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
         out.subsurfaceProfileSettings = Span<const material::SubsurfaceProfileSettings>(
