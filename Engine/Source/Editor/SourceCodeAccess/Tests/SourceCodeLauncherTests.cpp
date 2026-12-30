@@ -124,7 +124,7 @@ TEST(SourceCodeLauncher_RejectsBadLaunches) {
           ErrorCode::InvalidArgument);
     CHECK(LauncherErrorOf(launcher.Launch(MissingLauncherExecutable, one)) == ErrorCode::NotFound);
     CHECK(LauncherErrorOf(launcher.OpenWithDefaultApp("")) == ErrorCode::InvalidArgument);
-    if (ROCKS_PLATFORM_WINDOWS) {
+    if (ROCKS_PLATFORM_WINDOWS || ROCKS_PLATFORM_MAC) {
         CHECK(LauncherErrorOf(launcher.OpenWithDefaultApp(MissingLauncherSource)) ==
               ErrorCode::NotFound);
     } else {
