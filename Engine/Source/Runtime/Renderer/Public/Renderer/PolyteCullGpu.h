@@ -45,10 +45,11 @@ struct PolyteCullOutput {
     // 하드웨어로 그릴 voxel cluster의 번호가 이어진다.
     GraphBuffer state;
     GraphBuffer visible;
-    // culling이 읽은 GPU Scene 항목, skin 자료, InstanceCustomData, view 표다. 래스터가 같은 것을
-    // 읽는다.
+    // culling이 읽은 GPU Scene 항목, skin 자료, 붙임 표, InstanceCustomData, view 표다. 래스터가
+    // 같은 것을 읽는다.
     GraphBufferView scene;
     GraphBufferView skin;
+    GraphBufferView attachments;
     GraphBufferView instanceCustomData;
     GraphBufferView views;
     PolyteCullCapacity capacity;

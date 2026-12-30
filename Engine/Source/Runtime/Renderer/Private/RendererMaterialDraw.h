@@ -65,6 +65,7 @@ inline constexpr uint32 PolyteTileListSlot = TerrainDataSlot;
 inline constexpr uint32 PolyteSectionsSlot = ParticleDataSlot;
 inline constexpr uint32 PolyteTessellationReadSlot = 17;
 inline constexpr uint32 PolyteDisplacementSlot = 18;
+inline constexpr uint32 PolyteAttachmentsSlot = 19;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");

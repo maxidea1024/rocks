@@ -8,6 +8,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <PolyteData/PolyteTables.h>
 #include <Renderer/RenderMeshPolyteData.h>
 #include <Renderer/RendererLog.h>
@@ -28,6 +29,8 @@ constexpr uint32 PolyteMaxSceneNodes =
 constexpr uint32 PolyteMaxRequests = polyte_layout::PolyteNodeRequestMask + 1u;
 constexpr uint32 PolyteMaxGroupPages =
     NumericLimits<uint32>::Max() >> polyte_layout::PolyteNodeRequestCountShift;
+// GPU Scene 항목이 표의 자리를 float로 갖는다. 이보다 큰 정수는 그대로 적히지 않는다.
+constexpr uint32 PolyteMaxAttachmentElements = 1u << 24u;
 // 화질을 낮춘 채로 이만큼의 요청이 이어지면 한 번 알린다(60 Hz에서 10초).
 constexpr uint32 PolyteReducedReportUpdates = 600;
 
@@ -41,6 +44,10 @@ static_assert(polyte_layout::PolyteRootPageWords / polyte_layout::PolyteClusterW
 uint32 NodePlacesOf(const PolyteTableCounts& counts) noexcept {
     return counts.nodes +
            (counts.nodeBoneWords + PolyteHierarchyNodeWords - 1) / PolyteHierarchyNodeWords;
+}
+
+uint32 AttachmentElementsOf(Span<const uint32> words) noexcept {
+    return static_cast<uint32>(words.Size() / PolyteAttachmentRowWords);
 }
 
 uint32 PolytePlace(uint32 unit, uint32 cluster) noexcept {
@@ -89,6 +96,8 @@ struct PolytePageStreaming::Mesh {
     uint32 format = 0;
     bool voxels = false;
     uint32 firstNode = 0;
+    // 붙임 표의 첫 원소다. 표가 비었으면 뜻이 없다.
+    uint32 firstAttachmentElement = 0;
     // 0번 page의 요청 번호다.
     uint32 firstRequest = 0;
     uint32 meshIndex = 0;
@@ -120,10 +129,11 @@ struct PolytePageStreaming::Read {
 PolytePageStreaming::PolytePageStreaming(Allocator& allocator) noexcept
     : allocator_(&allocator), pages_(allocator), meshes_(allocator), freeRows_(allocator),
       rowOfMesh_(allocator), reads_(allocator), nodeRanges_(allocator, PolyteMaxSceneNodes),
-      requestRanges_(allocator, PolyteMaxRequests), hierarchy_(allocator), leaves_(allocator),
-      meshRows_(allocator), dirtyNodes_(allocator), dirtyLeaves_(allocator),
-      dirtyMeshes_(allocator), uploads_(allocator), uploadData_(allocator), wanted_(allocator),
-      victims_(allocator) {
+      requestRanges_(allocator, PolyteMaxRequests),
+      attachmentRanges_(allocator, PolyteMaxAttachmentElements), hierarchy_(allocator),
+      leaves_(allocator), meshRows_(allocator), attachments_(allocator), dirtyNodes_(allocator),
+      dirtyLeaves_(allocator), dirtyMeshes_(allocator), dirtyAttachments_(allocator),
+      uploads_(allocator), uploadData_(allocator), wanted_(allocator), victims_(allocator) {
 }
 
 PolytePageStreaming::~PolytePageStreaming() noexcept {
@@ -266,6 +276,12 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
         return Result<void>::Failure(requests.Error());
     }
 
+    if (auto placed = PlaceAttachments(mesh); !placed) {
+        nodeRanges_.Free(nodes.Value(), nodePlaces);
+        requestRanges_.Free(requests.Value(), counts.pages);
+        return placed;
+    }
+
     using namespace polyte_layout;
     mesh.sectionCount = desc.sectionCount;
     mesh.format = (static_cast<uint32>(desc.positionPrecision) + PolytePrecisionBias) |
@@ -334,6 +350,46 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
     return Result<void>::Success();
 }
 
+Result<void> PolytePageStreaming::PlaceAttachments(Mesh& mesh) noexcept {
+    const Span<const uint32> words = mesh.tables.AttachmentWords();
+    const uint32 elements = AttachmentElementsOf(words);
+    if (elements == 0) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = dirtyAttachments_.Reserve(elements); !reserved) {
+        return reserved;
+    }
+
+    auto first = attachmentRanges_.Allocate(elements);
+    if (!first) {
+        return Result<void>::Failure(first.Error());
+    }
+
+    if (attachments_.Size() < attachmentRanges_.Size()) {
+        if (auto grown = attachments_.TryResize(attachmentRanges_.Size()); !grown) {
+            attachmentRanges_.Free(first.Value(), elements);
+            return grown;
+        }
+    }
+
+    mesh.firstAttachmentElement = first.Value();
+    platform::MemoryCopy(attachments_.Data() + mesh.firstAttachmentElement, words.Data(),
+                         words.Size() * sizeof(uint32));
+    for (uint32 element = 0; element < elements; ++element) {
+        (void)dirtyAttachments_.Mark(mesh.firstAttachmentElement + element);
+    }
+
+    return Result<void>::Success();
+}
+
+void PolytePageStreaming::FreeAttachments(const Mesh& mesh) noexcept {
+    const uint32 elements = AttachmentElementsOf(mesh.tables.AttachmentWords());
+    if (elements != 0) {
+        attachmentRanges_.Free(mesh.firstAttachmentElement, elements);
+    }
+}
+
 void PolytePageStreaming::Untrack(uint32 meshIndex) noexcept {
     const uint32 row = RowOf(meshIndex);
     if (row == NoPolyteMesh) {
@@ -354,6 +410,7 @@ void PolytePageStreaming::Untrack(uint32 meshIndex) noexcept {
     ReleasePages(mesh);
     nodeRanges_.Free(mesh.firstNode, NodePlacesOf(mesh.tables.Counts()));
     requestRanges_.Free(mesh.firstRequest, mesh.tables.Counts().pages);
+    FreeAttachments(mesh);
     mesh.tracked = false;
     ++releasing_;
     if (mesh.reads == 0) {
@@ -363,6 +420,15 @@ void PolytePageStreaming::Untrack(uint32 meshIndex) noexcept {
 
 uint32 PolytePageStreaming::RowOf(uint32 meshIndex) const noexcept {
     return meshIndex < rowOfMesh_.Size() ? rowOfMesh_[meshIndex] : NoPolyteMesh;
+}
+
+uint32 PolytePageStreaming::AttachmentsOf(uint32 row) const noexcept {
+    if (row >= meshes_.Size() || meshes_[row] == nullptr || !meshes_[row]->tracked ||
+        meshes_[row]->tables.AttachmentWords().IsEmpty()) {
+        return 0;
+    }
+
+    return meshes_[row]->firstAttachmentElement + 1;
 }
 
 bool PolytePageStreaming::IsReady(uint32 row) const noexcept {
@@ -452,9 +518,10 @@ Result<void> PolytePageStreaming::Update() noexcept {
     }
 
     // 도중에 실패해도 이미 바꾼 것은 올릴 수 있게 구간을 만든다.
-    DirtyElementList* lists[] = {&dirtyNodes_, &dirtyLeaves_, &dirtyMeshes_};
-    const usize sizes[] = {nodeRanges_.Size(), leaves_.Size(), meshRows_.Size()};
-    for (uint32 index = 0; index < 3; ++index) {
+    DirtyElementList* lists[] = {&dirtyNodes_, &dirtyLeaves_, &dirtyMeshes_, &dirtyAttachments_};
+    const usize sizes[] = {nodeRanges_.Size(), leaves_.Size(), meshRows_.Size(),
+                           attachmentRanges_.Size()};
+    for (uint32 index = 0; index < 4; ++index) {
         auto built = lists[index]->BuildRanges(static_cast<uint32>(sizes[index]));
         if (updated && !built) {
             updated = Result<void>::Failure(built.Error());
@@ -1209,6 +1276,7 @@ void PolytePageStreaming::MarkUploaded() noexcept {
     dirtyNodes_.Clear();
     dirtyLeaves_.Clear();
     dirtyMeshes_.Clear();
+    dirtyAttachments_.Clear();
 }
 
 PolyteStreamingStats PolytePageStreaming::Stats() const noexcept {

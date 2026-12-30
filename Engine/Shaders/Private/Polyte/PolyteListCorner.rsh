@@ -9,7 +9,7 @@
 #include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
-#include "/Engine/Private/Polyte/PolyteSkin.rsh"
+#include "/Engine/Private/Polyte/PolytePose.rsh"
 #include "/Engine/Shared/PolyteShadingLayout.h"
 
 struct PolyteListCorner {
@@ -47,14 +47,15 @@ PolyteListCorner LoadPolyteListCorner(uint vertexId, uint instanceId) {
                 MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
                                     cameraPositionHigh, cameraPositionLow, (float4x4)0);
             const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
-            const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+            const PolytePose pose =
+                LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
             precise const float3 local = DeformPolytePosition(
-                deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corner, pose.current));
+                deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corner, pose));
             result.visible = true;
             result.row = draw.row;
             result.section = section;
             result.state = state;
-            result.side = PolyteCullSideOf(state, draw.flags, PolyteIsFlipped(draw.row, deform));
+            result.side = PolyteCullSideOf(state, draw.flags, PolyteIsFlipped(draw.row, deform, pose.mirrored));
             result.translatedWorldPosition = PolyteTranslatedPosition(transform, local);
         }
     }

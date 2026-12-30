@@ -357,6 +357,14 @@ bool PolyteTestRenderer::IsStreaming() const noexcept {
     return stats.rootPages + stats.streamingPages < pageCount_;
 }
 
+void PolyteTestRenderer::LinkAttachments(Array<ShaderFloat4>& scene) const noexcept {
+    for (usize first = 0; first < scene.Size(); first += render::GpuSceneInstanceFloat4Count) {
+        const uint32 row = static_cast<uint32>(scene[first + render::GpuSceneWorldOffsetFloat4].z);
+        scene[first + render::GpuSceneBoundsPadFloat4].z =
+            row == 0 ? 0.0f : static_cast<float>(polyte_.Streaming().AttachmentsOf(row - 1));
+    }
+}
+
 bool PolyteTestRenderer::LoadEveryPage() noexcept {
     for (uint32 frame = 0; frame < MaxPolyteLoadFrames; ++frame) {
         const bool ran = RunFrame([](const render::SceneGpuFrame&) noexcept { return true; });

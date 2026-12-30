@@ -33,7 +33,9 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWorldOffsetFloat4 = 11;
 // x = culling이 bounds를 축마다 늘리는 길이(cm)다. WPO의 최대 변위에 머티리얼 변위가 미는 길이를
 // 더한 값이라(Docs/Design/Polyte 9.5절) WPO를 자르는 한도로 쓰면 안 된다. y = skinned 인스턴스의
-// skin 헤더 번호 + 1이다(아니면 0 — Docs/Design/Polyte 8.5절, 정수값 float). 나머지는 0이다.
+// skin 헤더 번호 + 1이다(아니면 0 — Docs/Design/Polyte 8.5절, 정수값 float). z =
+// 조립 메시의 붙임 표가 시작하는 원소 + 1이다(아니면 0 — 같은 문서 11.4.1절, 정수값 float).
+// 나머지는 0이다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsPadFloat4 = 12;
 // 라이트맵 행의 배치다(30.6.3절 RS7e1). GpuSceneInstanceFlagLightmap이 있는 인스턴스 행의 바로 다음
 // 행이고, float4 0의 w에 GpuSceneInstanceFlagFree를 두어 인스턴스가 아님을 알린다. 0 = x 그림자

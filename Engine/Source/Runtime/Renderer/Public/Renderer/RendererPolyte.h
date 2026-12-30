@@ -43,7 +43,8 @@ public:
         return settings_;
     }
 
-    // PolytePageStreaming::Track·Untrack·RowOf다. 켜져 있지 않아도 메시마다 부른다.
+    // PolytePageStreaming::Track·Untrack·RowOf와, 그 행의 AttachmentsOf다. 켜져 있지 않아도
+    // 메시마다 부른다.
     Result<void> TrackMesh(uint32 meshIndex, const RenderMeshPolyteDesc& desc) noexcept {
         return streaming_.Track(meshIndex, desc);
     }
@@ -54,6 +55,10 @@ public:
 
     uint32 RowOf(uint32 meshIndex) const noexcept {
         return streaming_.RowOf(meshIndex);
+    }
+
+    uint32 AttachmentsOf(uint32 meshIndex) const noexcept {
+        return streaming_.AttachmentsOf(streaming_.RowOf(meshIndex));
     }
 
     // 켤지 정하고, 켜져 있으면 스트리밍을 한 번 갱신한다. 한 렌더러 프레임에 장면이 여럿이면 첫

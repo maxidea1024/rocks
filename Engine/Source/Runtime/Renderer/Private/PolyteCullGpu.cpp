@@ -56,6 +56,7 @@ graphics::PipelineBindingNames PolyteCullNames() noexcept {
     names.bufferViews[7] = PolyteInstanceGroupsName;
     names.bufferViews[8] = PolyteInstanceCustomDataName;
     names.bufferViews[9] = PolyteSkinName;
+    names.bufferViews[10] = PolyteAttachmentsName;
     names.writableBuffers[0] = PolyteStateName;
     names.writableBuffers[1] = PolyteNodesName;
     names.writableBuffers[2] = PolyteClustersName;
@@ -209,6 +210,7 @@ Result<PolyteCullOutput> PolyteCullGpu::AddMain(const SceneGpuFrame& frame,
     output.visible = lists_.visible;
     output.scene = lists_.scene;
     output.skin = lists_.skin;
+    output.attachments = inputs.meshes->attachments;
     output.instanceCustomData = lists_.instanceCustomData;
     output.views = lists_.views;
     output.capacity = lists_.capacity;
@@ -337,6 +339,7 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     radia_lighting::GraphViews views(graph);
     parameters->polyteScene.view = lists_.scene;
     parameters->polyteSkin.view = lists_.skin;
+    parameters->polyteAttachments.view = lists_.meshes->attachments;
     parameters->polyteCandidates.view = lists_.candidates;
     parameters->polyteViews.view = lists_.views;
     parameters->polytePages.view = lists_.meshes->pages;

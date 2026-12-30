@@ -867,7 +867,8 @@ Result<void> Renderer::AddMeshes(const SceneChangeList& changes, usize& consumed
             added = polyte_.TrackMesh(add.id.slot.index, *polyte);
             polyteTracked = static_cast<bool>(added);
             if (added) {
-                meshes_.SetPolyteRow(add.id, polyte_.RowOf(add.id.slot.index));
+                meshes_.SetPolyteRow(add.id, polyte_.RowOf(add.id.slot.index),
+                                     polyte_.AttachmentsOf(add.id.slot.index));
             }
         }
 

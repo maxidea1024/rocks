@@ -73,6 +73,7 @@ ROCKS_SHADER_TYPE_NAME(PolyteFallbackPixelType, "PolyteFallbackPixel");
 
 inline constexpr char PolyteSceneName[] = "polyteScene";
 inline constexpr char PolyteSkinName[] = "polyteSkin";
+inline constexpr char PolyteAttachmentsName[] = "polyteAttachments";
 inline constexpr char PolyteCandidatesName[] = "polyteCandidates";
 inline constexpr char PolyteViewsName[] = "polyteViews";
 inline constexpr char PolytePagesName[] = "polytePages";

@@ -14,6 +14,7 @@
 #include "/Engine/Shared/PolyteLayout.h"
 #include "/Engine/Generated/RendererShaders/PolyteCullConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteCullParameters.rsh"
+#include "/Engine/Private/Polyte/PolyteAttachment.rsh"
 #include "/Engine/Private/Polyte/PolyteCullBend.rsh"
 #include "/Engine/Private/Polyte/PolyteSkin.rsh"
 
@@ -27,6 +28,8 @@ struct PolyteItem {
     uint row;
     uint target;
     uint view;
+    // 붙임 번호 + 1이다(0이면 붙임에 속하지 않는다).
+    uint attachment;
 };
 
 struct PolyteView {
@@ -205,7 +208,13 @@ PolyteItem DecodePolyteItem(uint3 words) {
     item.row = words.x;
     item.target = words.y;
     item.view = words.z & PolyteItemViewMask;
+    item.attachment = (words.z >> PolyteItemAttachmentShift) & PolyteItemAttachmentMask;
     return item;
+}
+
+// DecodePolyteItem이 푸는 word 셋이다. target은 item의 것 대신 적는 값이다.
+uint3 EncodePolyteItem(PolyteItem item, uint target) {
+    return uint3(item.row, target, item.view | (item.attachment << PolyteItemAttachmentShift));
 }
 
 // 노드 하나를 넣는다. 자리가 없으면 버린다(합계 카운터가 용량을 넘어 CPU가 안다).
@@ -216,7 +225,7 @@ void PushPolyteNode(PolyteItem item, bool toPost) {
     if (total < capacity) {
         uint at = 0u;
         polyteState.InterlockedAdd((toPost ? PolyteStatePostNodes : PolyteStateMainNodes) * 4u, 1u, at);
-        polyteNodes.Store3(PolyteItemOffset(at, capacity, toPost), uint3(item.row, item.target, item.view));
+        polyteNodes.Store3(PolyteItemOffset(at, capacity, toPost), EncodePolyteItem(item, item.target));
     }
 }
 
@@ -232,7 +241,7 @@ void PushPolyteClusters(PolyteItem item, uint count, bool toPost) {
         [loop]
         for (uint index = 0u; index < accepted; ++index) {
             polyteClusters.Store3(PolyteItemOffset(first + index, capacity, toPost),
-                                  uint3(item.row, item.target + index, item.view));
+                                  EncodePolyteItem(item, item.target + index));
         }
     }
 }

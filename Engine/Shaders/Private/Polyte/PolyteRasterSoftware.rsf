@@ -182,11 +182,12 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
     if (used && cluster.brickCount == 0u) {
         const PolyteTransform transform = LoadPolyteTransform(draw);
         const float2 size = float2(PolyteRaster.polyteRasterSize.xy);
-        const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+        const PolytePose pose =
+            LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
         [loop]
         for (uint vertex_ = thread; vertex_ < cluster.vertexCount; vertex_ += PolyteRasterGroupSize) {
             precise const float3 local = DeformPolytePosition(
-                deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, vertex_, pose.current));
+                deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, vertex_, pose));
             const float4 clip = PolyteClipPosition(transform, local);
             const float3 device = clip.xyz / clip.w;
             const float2 pixel = float2(device.x * 0.5 + 0.5, device.y * -0.5 + 0.5) * size;
@@ -197,7 +198,9 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
 
     GroupMemoryBarrierWithGroupSync();
     if (used) {
-        const bool flipped = PolyteIsFlipped(draw.row, deform);
+        const bool flipped =
+            PolyteIsFlipped(draw.row, deform,
+                            PolyteAttachmentIsMirrored(polyteScene, polyteAttachments, draw.row, draw.attachment));
         [loop]
         for (uint index = thread; index < cluster.triangleCount; index += PolyteRasterGroupSize) {
             const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));

@@ -55,6 +55,8 @@ struct RenderMesh {
     Array<RenderMeshClothSection> clothSections;
     // PolytePageStreaming의 행이다(없으면 NoPolyteMesh).
     uint32 polyteRow = NoPolyteMesh;
+    // PolytePageStreaming::AttachmentsOf다(조립 메시가 아니면 0).
+    uint32 polyteAttachments = 0;
     // 정점이 바뀔 수 있어 인스턴스가 bounds 갱신을 받는다(Docs/Design/DynamicMesh 4.4절).
     bool hasDynamicVertices = false;
     // 섹션마다 UV 밀도 넷을 half로 담은 uint 둘이다(Shared/PolyteVisibilityLayout.h의 배치). 메시에
@@ -101,8 +103,9 @@ public:
         return Find(id) != nullptr;
     }
 
-    // 메시가 등록된 Polyte 행이다(살아 있는 id 전제 — 아니면 Fatal). Add 바로 뒤에 부른다.
-    void SetPolyteRow(RenderMeshId id, uint32 row) noexcept;
+    // 메시가 등록된 Polyte 행과 그 붙임 표의 자리(PolytePageStreaming::AttachmentsOf)다(살아 있는
+    // id 전제 — 아니면 Fatal). Add 바로 뒤에 부른다.
+    void SetPolyteRow(RenderMeshId id, uint32 row, uint32 attachments) noexcept;
 
     // 인스턴스 사용자 수를 올리고 내린다(살아 있는 id 전제 — 아니면 Fatal).
     void AddUser(RenderMeshId id) noexcept;

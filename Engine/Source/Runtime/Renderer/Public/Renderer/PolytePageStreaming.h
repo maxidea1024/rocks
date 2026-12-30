@@ -65,7 +65,7 @@ struct PolyteStreamingStats {
 //   (void)streaming.Track(meshIndex, desc);       // 메시 추가
 //   (void)streaming.SetRequests(words);           // 다 읽은 요청 판마다
 //   (void)streaming.Update();                     // 프레임마다 GPU 갱신 전 한 번
-//   ... Uploads·Hierarchy·Leaves·MeshRows를 올린다 ...
+//   ... Uploads·Hierarchy·Leaves·MeshRows·Attachments를 올린다 ...
 //   streaming.MarkUploaded();
 //
 // 스레드: 렌더 lane 전용이다. 소스의 complete만 아무 스레드에서 온다.
@@ -122,6 +122,10 @@ public:
 
     // 메시의 행이다(없으면 NoPolyteMesh). MeshRows의 번호와 같다.
     uint32 RowOf(uint32 meshIndex) const noexcept;
+
+    // 행의 붙임 표가 Attachments에서 시작하는 원소 + 1이다. 조립 메시가 아니거나 모르는 행이면
+    // 0이다. GPU Scene 항목이 이 값을 갖는다. 메시를 놓을 때까지 바뀌지 않는다.
+    uint32 AttachmentsOf(uint32 row) const noexcept;
 
     // 루트 page가 올라와 그릴 수 있는가다. 마지막 Update의 결과다.
     bool IsReady(uint32 row) const noexcept;
@@ -190,6 +194,16 @@ public:
         return dirtyMeshes_.Ranges();
     }
 
+    // 조립 메시의 붙임 표를 이어 둔 것이다(PolyteAttachmentTable.h의 word 그대로). 구간은 float4
+    // 단위다. 조립 메시가 하나도 없었으면 비어 있다.
+    Span<const shader::ShaderFloat4> Attachments() const noexcept {
+        return attachments_.View();
+    }
+
+    Span<const ElementRange> DirtyAttachments() const noexcept {
+        return dirtyAttachments_.Ranges();
+    }
+
     // PolytePages가 가져야 할 칸(PolyteStreamingPageWords) 수다.
     uint32 SlotCount() const noexcept {
         return pages_.SlotCount();
@@ -240,6 +254,9 @@ private:
     Result<void> TrimPool() noexcept;
     // 스트리밍 page의 자리다. 빈 자리가 없으면 내려서 만든다. 오류: CapacityExceeded, 할당 실패.
     Result<uint32> TakeStreamingUnit() noexcept;
+    // 메시의 붙임 표를 놓을 자리를 잡고 복사한다. 오류: CapacityExceeded, 할당 실패(그대로).
+    Result<void> PlaceAttachments(Mesh& mesh) noexcept;
+    void FreeAttachments(const Mesh& mesh) noexcept;
     void EncodeRow(uint32 row, const Mesh& mesh) noexcept;
     // page 하나를 올리는 데 드는 배열 자리를 미리 잡는다. 그 뒤의 올리기는 실패하지 않는다.
     Result<void> ReserveInstall(const Mesh& mesh, uint32 page) noexcept;
@@ -268,12 +285,15 @@ private:
     Array<UniquePtr<Read>> reads_;
     ElementRangeAllocator nodeRanges_;
     ElementRangeAllocator requestRanges_;
+    ElementRangeAllocator attachmentRanges_;
     Array<uint32> hierarchy_;
     Array<uint32> leaves_;
     Array<shader::ShaderUint4> meshRows_;
+    Array<shader::ShaderFloat4> attachments_;
     DirtyElementList dirtyNodes_;
     DirtyElementList dirtyLeaves_;
     DirtyElementList dirtyMeshes_;
+    DirtyElementList dirtyAttachments_;
     Array<PolytePageUpload> uploads_;
     Array<uint8> uploadData_;
     uint32 liveMeshes_ = 0;

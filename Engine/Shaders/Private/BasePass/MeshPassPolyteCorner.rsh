@@ -1,5 +1,5 @@
 // 머티리얼 셰이더로 Polyte 삼각형을 그리는 pass가 함께 쓰는 정점 읽기다(Docs/Design/Polyte 5.7.2절과 5.8절).
-// polytePages, polyteVisibleRead, polyteBinStateRead, polyteSections를 선언하는 파라미터 묶음과 MeshPassCommon.rsh를
+// polytePages, polyteAttachments, polyteVisibleRead, polyteBinStateRead, polyteSections를 선언하는 파라미터 묶음과 MeshPassCommon.rsh를
 // 먼저 include한다.
 //
 // 그리기 하나가 목록 하나다: MeshDraw.instanceListOffset이 목록의 줄 번호, MeshDraw.vertexInputRecord가 셰이딩 bin
@@ -69,10 +69,13 @@ bool IsMeshPassPolyteSection(uint state, uint bin) {
 #endif
 }
 
-// 앞면이 도는 방향이 반대인가다. 음수 배율과, 곡선이 거울상으로 시작하는 것 가운데 하나만 참일 때다(Renderer 56.5절 —
-// PolyteDeform.rsh의 PolyteIsFlipped와 같다). 변위로 민 삼각형도 같은 규칙이다.
-bool IsMeshPassPolyteFlipped(GpuSceneInstance instance) {
-    const bool negative = (instance.flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
+// 앞면이 도는 방향이 반대인가다. 음수 배율, 거울상으로 시작하는 곡선, 거울상으로 놓은 부품 가운데 참인 것이 홀수일 때다
+// (Renderer 56.5절 — PolyteDeform.rsh의 PolyteIsFlipped와 같다). 변위로 민 삼각형도 같은 규칙이다.
+bool IsMeshPassPolyteFlipped(PolyteDrawCluster draw) {
+    const GpuSceneInstance instance = LoadGpuSceneInstance(draw.row);
+    const bool mirrored =
+        PolyteAttachmentIsMirrored(sceneResources_instanceData, polyteAttachments, draw.row, draw.attachment);
+    const bool negative = ((instance.flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u) != mirrored;
     if (StaticMeshBends(instance)) {
         return negative != (SplineMeshFacingSign(LoadSplineMesh(instance, false)) < 0.0);
     }
@@ -155,7 +158,7 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
     const uint index = patch.x & PolyteVisibilityTriangleMask;
     const uint section = LoadPolyteSection(polytePages, cluster, index);
     const uint state = MeshPassPolyteSectionState(draw.row, section);
-    const bool flipped = IsMeshPassPolyteFlipped(LoadGpuSceneInstance(draw.row));
+    const bool flipped = IsMeshPassPolyteFlipped(draw);
     const float3 weights = PolytePatchWeights(PolyteMicroCorner(
         patch.yzw, factors, PolytePatchCount(factors), micro & PolyteMicroTriangleMask, vertexId % 3u));
     MeshPassPolyteCorner result = (MeshPassPolyteCorner)0;
@@ -195,7 +198,7 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
         const uint section = LoadPolyteSection(polytePages, cluster, index);
         const uint state = MeshPassPolyteSectionState(draw.row, section);
         if (IsMeshPassPolyteSection(state, bin)) {
-            const bool flipped = IsMeshPassPolyteFlipped(LoadGpuSceneInstance(draw.row));
+            const bool flipped = IsMeshPassPolyteFlipped(draw);
             result.visible = true;
             result.row = draw.row;
             result.section = section;

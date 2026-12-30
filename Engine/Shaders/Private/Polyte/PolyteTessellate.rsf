@@ -16,7 +16,7 @@
 #include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolyteDisplacementTable.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
-#include "/Engine/Private/Polyte/PolyteSkin.rsh"
+#include "/Engine/Private/Polyte/PolytePose.rsh"
 #include "/Engine/Private/Polyte/PolyteTessellation.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
 #include "/Engine/Shared/PolyteShadingLayout.h"
@@ -95,14 +95,15 @@ PolyteBaseTriangle LoadPolyteBaseTriangle(PolyteDrawCluster draw, PolyteCluster 
     base.scale = PolyteLargestScale(transform.column0.xyz, transform.column1.xyz, transform.column2.xyz);
     base.always = (draw.flags & PolyteAlwaysVisible) != 0u;
     base.clipsNear = (viewFlags & (PolyteViewOrtho | PolyteViewNoNearClip)) == 0u;
-    const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+    const PolytePose pose =
+        LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
     const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
     const uint3 corners = LoadPolyteTriangle(polytePages, cluster, surface & PolyteVisibilityTriangleMask);
     [unroll]
     for (uint corner = 0u; corner < 3u; ++corner) {
         base.positions[corner] = PolyteTranslatedPosition(
             transform, DeformPolytePosition(deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster,
-                                                                            corners[corner], pose.current)));
+                                                                            corners[corner], pose)));
     }
 
     return base;

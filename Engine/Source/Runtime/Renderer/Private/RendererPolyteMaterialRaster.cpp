@@ -105,6 +105,7 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
 
     radia_lighting::GraphViews views(graph);
     polyte->polytePages.view = inputs.view->meshes->pages;
+    polyte->polyteAttachments.view = drawn.culled.attachments;
     polyte->polyteVisibleRead.view = views.Read(drawn.culled.visible);
     polyte->polyteBinStateRead.view = views.Read(clusters.bins);
     polyte->polyteSections.view = inputs.view->sections;

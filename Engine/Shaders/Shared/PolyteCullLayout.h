@@ -63,7 +63,8 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteAlwaysVisible = 1u << 31u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteWritesVelocity = 1u << 30u;
 // 모든 섹션을 양면으로 그린다(그림자만 — RenderInstanceCastShadowTwoSided). 이것도 그대로 넘긴다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsTwoSided = 1u << 29u;
-// 노드, cluster 후보, 보이는 cluster: GPU Scene 행 | 플래그, 가리키는 것, view 번호 | 플래그다.
+// 노드, cluster 후보, 보이는 cluster: GPU Scene 행 | 플래그, 가리키는 것, view 번호(0) | 붙임 번호 + 1(12) |
+// 플래그다. 붙임은 조립 메시의 부품 하나를 놓은 자리이고(11장), 바탕 메시나 위 단계의 것이면 0이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemWords = 3u;
 // 노드 항목이 가리키는 것: 노드 번호 | 볼 자식의 bit(28)다. cluster 항목은 cluster 자리다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemNodeMask = (1u << 28u) - 1u;
@@ -71,6 +72,8 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteItemChildShift = 28u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemAllChildren = 15u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteMaxCullViews = 4096u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemViewMask = PolyteMaxCullViews - 1u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteItemAttachmentShift = 12u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteItemAttachmentMask = 65535u;
 // 보이는 cluster를 하드웨어로 그린다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemHardware = 1u << 31u;
 // 하드웨어로 그릴 voxel cluster의 목록(Docs/Design/Polyte 10.6.2절)이다. 보이는 cluster 목록 뒤에 이어지며
@@ -128,6 +131,11 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteCullGroupSize = 64u;
 ROCKS_SHADER_STATIC_ASSERT(PolyteViewFloat4Count ==
                                PolyteViewCullCameras + PolyteViewCullCameraLimit,
                            "the distance cameras are the last rows of a view");
+ROCKS_SHADER_STATIC_ASSERT(PolyteMaxCullViews == 1u << PolyteItemAttachmentShift,
+                           "the attachment follows the view number in an item");
+ROCKS_SHADER_STATIC_ASSERT(((PolyteItemAttachmentMask << PolyteItemAttachmentShift) &
+                            PolyteItemHardware) == 0u,
+                           "the attachment must not reach the item flags");
 ROCKS_SHADER_STATIC_ASSERT(PolyteStateBricks < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 

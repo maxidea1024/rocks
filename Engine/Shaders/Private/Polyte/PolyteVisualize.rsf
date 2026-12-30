@@ -75,12 +75,14 @@ uint PolyteVisualizeSection(PolyteDrawCluster draw, PolyteCluster cluster, uint 
 // 해시가 색이 되는 종류의 값이다. 같은 값은 같은 색이다.
 uint PolyteVisualizeKey(PolyteDrawCluster draw, uint triangleIndex, uint mode) {
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
-    uint key = HashCombine(HashPcg(draw.place), draw.row);
+    // 조립 메시는 같은 cluster를 붙임마다 그린다.
+    const uint owner = HashCombine(draw.row, draw.attachment);
+    uint key = HashCombine(HashPcg(draw.place), owner);
     if (mode == PolyteVisualizeTriangles) {
         key = HashCombine(key, triangleIndex);
     } else if (mode == PolyteVisualizeGroups) {
         const uint header = PolytePageHeaderWords + (draw.place & PolytePlaceClusterBits) * PolyteClusterWords;
-        key = HashCombine(HashPcg(polytePages.Load(cluster.page + (header + PolyteClusterGroupWord) * 4u)), draw.row);
+        key = HashCombine(HashPcg(polytePages.Load(cluster.page + (header + PolyteClusterGroupWord) * 4u)), owner);
     } else if (mode == PolyteVisualizeInstances) {
         key = draw.row;
     } else if (mode == PolyteVisualizePages) {

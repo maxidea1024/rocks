@@ -46,6 +46,7 @@ void PolyteInstanceCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_
         item.row = candidate.x;
         item.target = 0u;
         item.view = candidate.y;
+        item.attachment = 0u;
         const uint base = (item.row & PolyteRowMask) * GpuSceneInstanceFloat4Count;
         const uint meshRow = (uint)polyteScene[base + GpuSceneWorldOffsetFloat4].z;
         const uint2 mesh = meshRow != 0u ? polyteMeshes[max(meshRow, 1u) - 1u].xy : uint2(0u, 0u);

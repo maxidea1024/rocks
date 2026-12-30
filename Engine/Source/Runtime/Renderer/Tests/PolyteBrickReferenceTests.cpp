@@ -33,7 +33,7 @@ constexpr usize BrickCenter = 45 * 160 + 80;
 struct BrickScene {
     explicit BrickScene(Allocator& allocatorIn)
         : allocator(allocatorIn), page(allocatorIn), scene(allocatorIn), custom(allocatorIn),
-          skin(allocatorIn), sections(allocatorIn), pixels(allocatorIn) {
+          skin(allocatorIn), attachments(allocatorIn), sections(allocatorIn), pixels(allocatorIn) {
         REQUIRE(pixels.TryResize(BrickPixels));
         Look(1000.0f, Vec3(1.0f, 1.0f, 1.0f));
     }
@@ -87,6 +87,7 @@ struct BrickScene {
         inputs.boneCount = boneCount;
         inputs.scene = scene.View();
         inputs.skin = skin.View();
+        inputs.attachments = attachments.View();
         inputs.instanceCustomData = custom.View();
         inputs.sections = sections.View();
         inputs.view = &view;
@@ -130,6 +131,7 @@ struct BrickScene {
     Array<shader::ShaderFloat4> scene;
     Array<shader::ShaderFloat4> custom;
     Array<shader::ShaderFloat4> skin;
+    Array<shader::ShaderFloat4> attachments;
     Array<uint32> sections;
     Array<uint64> pixels;
     uint32 visible[layout::PolyteItemWords] = {};
@@ -396,6 +398,53 @@ TEST(PolyteBrickReference_FollowsSectionsAndBones) {
     scene.skin[0].z = 4.0f;
     CHECK(DrawPolyteReference(scene.Inputs(), allocator, scene.pixels.View()).Error() ==
           ErrorCode::CorruptData);
+}
+
+// 붙임으로 놓은 brick은 인스턴스를 그 변환으로 놓은 것과 같다. 거울과 기울임, 가림이 있어도 같다.
+TEST(PolyteBrickReference_FollowsTheAttachment) {
+    SystemAllocator allocator;
+    BrickScene scene(allocator);
+    scene.Straighten();
+    Array<TestBrick> bricks(allocator);
+    AppendSparseCube(bricks);
+    for (TestBrick& brick : bricks) {
+        brick.coverage = 140;
+    }
+
+    TestVoxels settings{20.0f};
+    settings.coverage = true;
+    scene.Fill(settings, bricks.View());
+    // 부품의 x, y, z축이 놓이는 방향과 옮기는 자리다. y를 뒤집고 z를 기울인다.
+    const Vec3 axes[3] = {Vec3(0.9f, 0.5f, 0.0f), Vec3(0.4f, -1.1f, 0.2f), Vec3(0.1f, 0.3f, 1.2f)};
+    const Vec3 at(40.0f, -15.0f, 10.0f);
+    const auto columnsOf = [&](uint32 row) noexcept {
+        const auto part = [row](const Vec3& value) noexcept {
+            return row == 0 ? value.x : row == 1 ? value.y : value.z;
+        };
+        return shader::ShaderFloat4{part(axes[0]), part(axes[1]), part(axes[2]), part(at)};
+    };
+    REQUIRE(scene.attachments.TryResize(layout::PolyteAttachmentFloat4Count));
+    for (uint32 row = 0; row < 3; ++row) {
+        scene.attachments[row] = columnsOf(row);
+    }
+
+    scene.attachments[layout::PolyteAttachmentInfoFloat4] =
+        shader::ShaderFloat4{-1.5f, 0.0f, 0.0f, 0.0f};
+    scene.scene[GpuSceneBoundsPadFloat4].z = 1.0f;
+    scene.Draw();
+    const uint32 straight = scene.Covered();
+    scene.visible[2] = 1u << layout::PolyteItemAttachmentShift;
+    CHECK(!scene.Compare().IsMatch());
+    scene.Draw();
+    CHECK(scene.Compare().IsMatch());
+    CHECK(scene.Covered() > 200 && scene.Covered() != straight);
+
+    scene.visible[2] = 0;
+    for (uint32 row = 0; row < 3; ++row) {
+        scene.scene[GpuSceneCurrentMatrixFloat4 + row] = columnsOf(row);
+    }
+
+    CHECK(scene.Compare().IsMatch());
 }
 
 // 휜 brick은 이웃과 끝이 맞닿고, 정점을 휜 자리에서 조금만 벗어난다.

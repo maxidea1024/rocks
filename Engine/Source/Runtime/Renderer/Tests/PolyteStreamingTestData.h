@@ -94,7 +94,8 @@ private:
 // 렌더러가 올리는 대로 따라가는 GPU 자원의 사본이다. 바뀐 구간만 옮기므로 구간이 빠지면 틀린다.
 struct GpuMirror {
     explicit GpuMirror(Allocator& allocator) noexcept
-        : pages(allocator), hierarchy(allocator), leaves(allocator), rows(allocator) {
+        : pages(allocator), hierarchy(allocator), leaves(allocator), rows(allocator),
+          attachments(allocator) {
     }
 
     // 갱신 결과를 옮기고 MarkUploaded를 부른다. all이면 표를 통째로 옮긴다(새 버퍼).
@@ -104,6 +105,22 @@ struct GpuMirror {
     Array<uint32> hierarchy;
     Array<uint32> leaves;
     Array<shader::ShaderUint4> rows;
+    Array<shader::ShaderFloat4> attachments;
+};
+
+// 자리마다 mesh의 어느 page가 올라와 있는지 내용으로 찾는다.
+class MirrorPages {
+public:
+    MirrorPages(const GpuMirror& gpu, const StreamedMesh& mesh);
+
+    // unit에서 시작하는 page의 번호다. mesh의 것이 아니면 시험이 실패한다.
+    uint32 PageOf(uint32 unit);
+
+private:
+    const GpuMirror& gpu_;
+    const StreamedMesh& mesh_;
+    // 자리마다 page 번호 + 1이다. 아직 찾지 않았으면 0이다.
+    Array<uint32> known_;
 };
 
 // 자리 place에 있는 cluster의 삼각형을 corners에 더한다(삼각형마다 셋).

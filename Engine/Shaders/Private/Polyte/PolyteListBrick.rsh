@@ -40,9 +40,10 @@ PolyteListBrick LoadPolyteListBrick(uint vertexId, uint instanceId, float4x4 toC
         const uint state = PolyteSectionState(draw.row, section);
         const PolyteVoxelCluster voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
         const PolyteBrick brick = LoadPolyteBrick(polytePages, cluster, index);
-        const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+        const PolytePose pose =
+            LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
         const PolyteBrickPlacement placement = LoadPolyteBrickPlacement(
-            polytePages, polyteSkin, cluster, brick, index, voxels.size, draw.row, pose.current, false);
+            polytePages, polyteSkin, cluster, brick, index, voxels.size, draw.row, pose, false);
         const PolyteTransform transform =
             MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
                                 cameraPositionHigh, cameraPositionLow, toClip);

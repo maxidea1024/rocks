@@ -108,7 +108,8 @@ struct PolyteSceneBench {
                 meshes.Add(renderer_test::BoxMeshId(1), mesh.desc).IsOk() &&
                 polyte.TrackMesh(0, desc).IsOk();
         if (ready) {
-            meshes.SetPolyteRow(renderer_test::BoxMeshId(), polyte.RowOf(0));
+            meshes.SetPolyteRow(renderer_test::BoxMeshId(), polyte.RowOf(0),
+                                polyte.AttachmentsOf(0));
         }
     }
 

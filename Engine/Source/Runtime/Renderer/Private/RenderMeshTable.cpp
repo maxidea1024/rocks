@@ -418,6 +418,7 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
     mesh.morphOffsets = desc.morphOffsets;
     mesh.morphEntries = desc.morphEntries;
     mesh.polyteRow = NoPolyteMesh;
+    mesh.polyteAttachments = 0;
     mesh.hasDynamicVertices = desc.hasDynamicVertices;
     generations_[index] = id.slot.generation;
     alive_[index] = true;
@@ -446,12 +447,13 @@ const RenderMesh* RenderMeshTable::Find(RenderMeshId id) const noexcept {
     return IsLive(id) ? &meshes_[id.slot.index] : nullptr;
 }
 
-void RenderMeshTable::SetPolyteRow(RenderMeshId id, uint32 row) noexcept {
+void RenderMeshTable::SetPolyteRow(RenderMeshId id, uint32 row, uint32 attachments) noexcept {
     if (!IsLive(id)) {
         platform::Fatal("RenderMeshTable::SetPolyteRow called with a mesh id that is not live");
     }
 
     meshes_[id.slot.index].polyteRow = row;
+    meshes_[id.slot.index].polyteAttachments = attachments;
 }
 
 void RenderMeshTable::AddUser(RenderMeshId id) noexcept {

@@ -45,6 +45,7 @@ graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
     names.bufferViews[PolyteSectionsSlot] = PolyteSectionsName;
     names.bufferViews[PolyteTessellationReadSlot] = PolyteTessellationReadName;
     names.bufferViews[PolyteDisplacementSlot] = PolyteDisplacementName;
+    names.bufferViews[PolyteAttachmentsSlot] = PolyteAttachmentsName;
     // 다층 저장의 base pass는 이 자리를 자기 이미지로 바꾼다.
     names.writableTextures[0] = PolyteVisibilityName;
     return names;

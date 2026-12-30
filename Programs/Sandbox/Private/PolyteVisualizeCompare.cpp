@@ -119,6 +119,8 @@ struct VisualizeCluster {
     uint32 row = 0;
     uint32 place = 0;
     uint32 group = 0;
+    // 붙임 번호 + 1이다.
+    uint32 attachment = 0;
     bool hardware = false;
     bool voxels = false;
     // 같은 섹션이 이어지는 구간의 수다.
@@ -159,6 +161,8 @@ bool FindCluster(const PolyteVisualizeImage& image, uint32 code,
     cluster.row = image.visible[item] & layout::PolyteRowMask;
     cluster.place = image.visible[item + 1];
     cluster.hardware = (image.visible[item + 2] & layout::PolyteItemHardware) != 0;
+    cluster.attachment = image.visible[item + 2] >> layout::PolyteItemAttachmentShift &
+                         layout::PolyteItemAttachmentMask;
     const usize header =
         usize{cluster.place >> layout::PolytePlaceUnitShift} * layout::PolyteRootPageWords +
         layout::PolytePageHeaderWords +
@@ -197,14 +201,14 @@ const Vec3d* FixedColorOf(PolyteVisualization mode, const VisualizeCluster& clus
 // 같으면 색도 같아야 하는 값이다.
 uint64 KeyOf(const PolyteVisualizeImage& image, const VisualizeCluster& cluster,
              uint32 code) noexcept {
-    const uint64 row = uint64{cluster.row} << 32;
     switch (image.mode) {
     case PolyteVisualization::Triangles:
         return code;
     case PolyteVisualization::Clusters:
         return code >> layout::PolyteVisibilityTriangleBits;
     case PolyteVisualization::Groups:
-        return row | cluster.group;
+        // 시험의 행은 몇 개뿐이라 겹치지 않는다.
+        return uint64{cluster.row} << 48 | uint64{cluster.attachment} << 32 | cluster.group;
     case PolyteVisualization::Instances:
         return cluster.row;
     case PolyteVisualization::Pages:

@@ -87,6 +87,7 @@ graphics::PipelineBindingNames FixedBindingNames() noexcept {
     names.bufferViews[5] = PolyteBinRemapName;
     names.bufferViews[6] = PolyteSkinName;
     names.bufferViews[7] = PolyteInstanceCustomDataName;
+    names.bufferViews[8] = PolyteAttachmentsName;
     return names;
 }
 
@@ -407,6 +408,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     radia_lighting::GraphViews views(graph);
     fixed->polyteScene.view = lists.culled.scene;
     fixed->polyteSkin.view = lists.culled.skin;
+    fixed->polyteAttachments.view = lists.culled.attachments;
     fixed->polyteInstanceCustomData.view = lists.culled.instanceCustomData;
     fixed->polytePages.view = polyte_.Binding()->pages;
     fixed->polyteSections.view = inputs.sections;
@@ -424,6 +426,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     }
 
     materials->polytePages.view = fixed->polytePages.view;
+    materials->polyteAttachments.view = fixed->polyteAttachments.view;
     materials->polyteVisibleRead.view = fixed->polyteVisibleRead.view;
     materials->polyteBinStateRead.view = fixed->polyteBinStateRead.view;
     materials->polyteSections.view = fixed->polyteSections.view;

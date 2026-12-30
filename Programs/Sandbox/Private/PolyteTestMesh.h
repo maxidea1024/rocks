@@ -44,6 +44,13 @@ public:
     bool BuildVoxels(const PolyteTestShape& shape,
                      const rocks::PolyteVoxelSettings& voxels) noexcept;
 
+    // base에 부품들을 번갈아 count번 놓은 조립 메시다(Docs/Design/Polyte 11장). 부품은 줄이고,
+    // 돌리고, 기울여 반지름 100 cm 공 안에 놓으며 셋 가운데 하나는 거울상이다. base에 본이 있으면
+    // 붙임도 본을 둘씩 따라간다. 부품의 본은 보지 않는다. voxels를 켰는데 voxel cluster가 없으면
+    // 거짓이다.
+    bool BuildAssembly(const PolyteTestShape& base, rocks::Span<const PolyteTestShape* const> parts,
+                       rocks::uint32 count, const rocks::PolyteVoxelSettings& voxels) noexcept;
+
     // 준 메시를 빌드한다. 섹션 번호는 sectionCount보다 작다.
     bool Build(const rocks::PolyteDagInput& input, rocks::uint32 sectionCount,
                const rocks::PolyteEncodeSettings& settings) noexcept;
@@ -68,6 +75,8 @@ public:
 private:
     bool Build(const PolyteTestShape& shape, bool explicitTangents,
                const rocks::PolyteVoxelSettings& voxels) noexcept;
+    bool Encode(const rocks::PolyteDag& dag, rocks::uint32 sectionCount,
+                const rocks::PolyteEncodeSettings& settings) noexcept;
 
     rocks::Allocator* allocator_;
     rocks::PolyteEncodedMesh encoded_;

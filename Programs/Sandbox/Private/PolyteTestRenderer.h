@@ -140,6 +140,10 @@ public:
         return polyte_.RowOf(slot) + 1;
     }
 
+    // scene의 항목마다 그 메시의 붙임 표를 잇는다. 조립 메시가 아니면 0이다. 메시를 모두 Track한
+    // 뒤에 부른다.
+    void LinkAttachments(rocks::Array<rocks::shader::ShaderFloat4>& scene) const noexcept;
+
     // 올린 page를 자리에 놓은 사본이다.
     rocks::Span<const rocks::uint32> Pages() const noexcept {
         return pages_.View();

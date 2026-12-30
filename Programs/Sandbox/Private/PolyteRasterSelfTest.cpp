@@ -75,6 +75,8 @@ struct RasterCase {
     float pixelsPerEdge = 1.0f;
     // 다발마다 본이 움직인다(10.4.4절). 두 메시가 모두 스킨 메시다.
     bool skinned = false;
+    // 잎 다발이 구와 잎 다발을 붙인 조립 메시다(11장).
+    bool assembly = false;
 };
 
 struct RasterImage {
@@ -118,6 +120,8 @@ private:
     bool Read(const Exported& from, RasterImage& out) noexcept;
     // 보이는 voxel cluster와 brick의 카운터가 목록과 같은가다.
     void CompareVoxelCounters(const RasterImage& image) noexcept;
+    // 조립 메시면 붙임의 삼각형과 voxel을 모두 그렸고, 아니면 붙임이 없는가다.
+    void CheckAttachments(const RasterCase& drawn, const RasterImage& image) noexcept;
     void Compare(const RasterCase& drawn, const RasterImage& image) noexcept;
     uint32 CountHoles(const RasterCase& drawn, Span<const uint64> pixels) const noexcept;
 
@@ -247,6 +251,7 @@ bool PolyteRasterRun::AddInstances(const RasterCase& drawn,
     view_ = MakePolyteTestView(drawn.ortho);
     view_.raster = drawn.mode;
     view_.occlusion = drawn.hidden;
+    renderer_.LinkAttachments(scene_);
     // 가림의 잡음이 프레임을 읽는지 0이 아닌 값으로 본다.
     view_.noiseFrame = drawn.voxels ? 5 : 0;
     return true;
@@ -402,6 +407,39 @@ void PolyteRasterRun::CompareVoxelCounters(const RasterImage& image) noexcept {
                       "the voxel counters match the visible clusters");
 }
 
+void PolyteRasterRun::CheckAttachments(const RasterCase& drawn, const RasterImage& image) noexcept {
+    const Span<const uint32> pages = renderer_.Pages();
+    uint32 triangles = 0;
+    uint32 voxels = 0;
+    for (const uint64 pixel : image.pixels) {
+        const uint32 number = static_cast<uint32>(pixel) >> layout::PolyteVisibilityTriangleBits;
+        if (number == 0) {
+            continue;
+        }
+
+        const uint32* const item = &image.visible[usize{number - 1} * layout::PolyteItemWords];
+        if (item[2] >> layout::PolyteItemAttachmentShift == 0) {
+            continue;
+        }
+
+        const usize header =
+            usize{item[1] >> layout::PolytePlaceUnitShift} * layout::PolyteRootPageWords +
+            layout::PolytePageHeaderWords +
+            usize{item[1] & layout::PolytePlaceClusterBits} * layout::PolyteClusterWords;
+        const bool brick =
+            (pages[header + layout::PolyteClusterVertexWord] & layout::PolyteVoxels) != 0;
+        ++(brick ? voxels : triangles);
+    }
+
+    if (drawn.assembly) {
+        printf("    %s Polyte raster %s: %u triangle and %u voxel pixels of attached parts\n",
+               test_.backend, drawn.name, triangles, voxels);
+    }
+
+    (void)test_.Check(drawn.assembly == (triangles > 0) && drawn.assembly == (voxels > 0),
+                      "only an assembly draws attached parts, as triangles and as voxels");
+}
+
 void PolyteRasterRun::Compare(const RasterCase& drawn, const RasterImage& image) noexcept {
     const uint32 software = image.state[layout::PolyteStateSoftware];
     const uint32 hardware = image.state[layout::PolyteStateHardware];
@@ -416,6 +454,8 @@ void PolyteRasterRun::Compare(const RasterCase& drawn, const RasterImage& image)
     inputs.scene = scene_.View();
     inputs.skin = drawn.skinned ? skin_.Values() : Span<const ShaderFloat4>();
     inputs.instanceCustomData = custom_.View();
+    inputs.assembly = drawn.assembly;
+    inputs.attachments = renderer_.Polyte().Streaming().Attachments();
     inputs.sections = Span<const uint32>(RasterSections);
     inputs.view = &view_;
     inputs.visible = image.visible.View();
@@ -427,6 +467,7 @@ void PolyteRasterRun::Compare(const RasterCase& drawn, const RasterImage& image)
     }
 
     CompareVoxelCounters(image);
+    CheckAttachments(drawn, image);
     const render::PolyteRasterMismatch& mismatch = compared.Value();
     if (drawn.voxels) {
         const uint32 hardwareVoxels = image.state[layout::PolyteStateHardwareVoxels];
@@ -521,6 +562,63 @@ void RunPolyteVoxelRaster(PolyteTestLog& test, graphics::Device& device, Allocat
                      "the renderer released every voxel source");
 }
 
+// 구와 잎 다발을 붙인 조립 메시다. 붙임에는 거울상과 기울인 것이 있다.
+void RunPolyteAssemblyRaster(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
+                             render::ShaderSet& set, bool skinned) noexcept {
+    constexpr uint32 Attachments = 24;
+    PolyteTestShape base(allocator);
+    PolyteTestShape sphere(allocator);
+    PolyteTestShape leaves(allocator);
+    PolyteTestMesh plain(allocator);
+    PolyteTestMesh covered(allocator);
+    PolyteVoxelSettings voxels;
+    voxels.enabled = true;
+    voxels.level = 1;
+    PolyteVoxelSettings opacity = voxels;
+    opacity.opacity = true;
+    const PolyteTestShape* const parts[] = {&sphere, &leaves};
+    // 바탕이 성겨 안쪽의 부품이 보인다.
+    if (!test.Check(base.MakeLeaves(400, 12.0f) && (!skinned || base.AddBones()) &&
+                        sphere.MakeSphere(48, 96) && leaves.MakeLeaves(1000, 12.0f) &&
+                        plain.BuildAssembly(base, parts, Attachments, voxels) &&
+                        covered.BuildAssembly(base, parts, Attachments, opacity),
+                    "the assemblies are built")) {
+        return;
+    }
+
+    PolyteRasterRun run(test, device, allocator, set);
+    if (run.Open(set, plain, covered)) {
+        const RasterCase cases[] = {
+            {"assembly mixed", false, PolyteRasterMode::Auto, false, true, 1.0f, false, true},
+            {"assembly software", false, PolyteRasterMode::Software, false, true, 1.0f, false,
+             true},
+            {"assembly hardware", false, PolyteRasterMode::Hardware, false, true, 1.0f, false,
+             true},
+            {"assembly in the second pass", false, PolyteRasterMode::Auto, true, true, 1.0f, false,
+             true},
+            {"orthographic assembly", true, PolyteRasterMode::Auto, false, true, 1.0f, false,
+             true}};
+        const RasterCase skinnedCases[] = {
+            {"skinned assembly mixed", false, PolyteRasterMode::Auto, false, true, 1.0f, true,
+             true},
+            {"skinned assembly software", false, PolyteRasterMode::Software, false, true, 1.0f,
+             true, true},
+            {"skinned assembly hardware", false, PolyteRasterMode::Hardware, false, true, 1.0f,
+             true, true},
+            {"skinned assembly in the second pass", false, PolyteRasterMode::Auto, true, true, 1.0f,
+             true, true}};
+        RasterImage image(allocator);
+        for (const RasterCase& drawn :
+             skinned ? Span<const RasterCase>(skinnedCases) : Span<const RasterCase>(cases)) {
+            run.Run(drawn, image);
+        }
+    }
+
+    run.Close();
+    (void)test.Check(plain.IsReleased() && covered.IsReleased(),
+                     "the renderer released every assembly");
+}
+
 } // namespace
 
 uint32 RunPolyteRasterChecks(const char* name, graphics::Device& device,
@@ -567,6 +665,8 @@ uint32 RunPolyteRasterChecks(const char* name, graphics::Device& device,
 
     RunPolyteVoxelRaster(test, device, allocator, *set, false);
     RunPolyteVoxelRaster(test, device, allocator, *set, true);
+    RunPolyteAssemblyRaster(test, device, allocator, *set, false);
+    RunPolyteAssemblyRaster(test, device, allocator, *set, true);
     (void)test.Check(large.IsReleased() && small.IsReleased(),
                      "the renderer released every source");
     (void)test.Check(device.ValidationErrorCount() == validationBefore, "no validation errors");

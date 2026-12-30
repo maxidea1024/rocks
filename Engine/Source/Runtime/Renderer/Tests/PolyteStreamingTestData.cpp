@@ -122,6 +122,7 @@ void GpuMirror::Upload(render::PolytePageStreaming& streaming, bool all) {
     follow(hierarchy, streaming.Hierarchy(), streaming.DirtyHierarchy(), layout::PolyteNodeWords);
     follow(leaves, streaming.Leaves(), streaming.DirtyLeaves(), 1);
     follow(rows, streaming.MeshRows(), streaming.DirtyMeshRows(), 1);
+    follow(attachments, streaming.Attachments(), streaming.DirtyAttachments(), 1);
     streaming.MarkUploaded();
 }
 
@@ -306,28 +307,32 @@ uint32 CheckClosed(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh) {
     return finest;
 }
 
+MirrorPages::MirrorPages(const GpuMirror& gpu, const StreamedMesh& mesh)
+    : gpu_(gpu), mesh_(mesh), known_(gpu.pages.GetAllocator()) {
+    CHECK(known_.TryResize(gpu.pages.Size() / layout::PolyteRootPageWords));
+}
+
+uint32 MirrorPages::PageOf(uint32 unit) {
+    uint32& known = known_[unit];
+    const usize start = usize{unit} * layout::PolyteRootPageWords;
+    for (uint32 page = 0; known == 0 && page < mesh_.PageCount(); ++page) {
+        const Span<const uint8> bytes = mesh_.PageBytes(page);
+        const bool fits =
+            start * sizeof(uint32) + bytes.Size() <= gpu_.pages.Size() * sizeof(uint32);
+        const bool same =
+            fits && platform::MemoryEquals(gpu_.pages.Data() + start, bytes.Data(), bytes.Size());
+        known = same ? page + 1 : 0;
+    }
+
+    CHECK(known != 0);
+    return known - 1;
+}
+
 uint32 CheckCovered(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh) {
     Allocator& allocator = gpu.pages.GetAllocator();
     polyte_test::EncodedCover cover(allocator);
     cover.Build(mesh.encoded, mesh.sections);
-    // 자리마다 어느 page가 올라와 있는지는 내용으로 안다.
-    Array<uint32> pageOfUnit(allocator);
-    CHECK(pageOfUnit.TryResize(gpu.pages.Size() / layout::PolyteRootPageWords));
-    const auto pageOf = [&](uint32 unit) {
-        uint32& known = pageOfUnit[unit];
-        for (uint32 page = 0; known == 0 && page < mesh.PageCount(); ++page) {
-            const Span<const uint8> bytes = mesh.PageBytes(page);
-            const usize start = usize{unit} * layout::PolyteRootPageWords;
-            known =
-                start * sizeof(uint32) + bytes.Size() <= gpu.pages.Size() * sizeof(uint32) &&
-                        platform::MemoryEquals(gpu.pages.Data() + start, bytes.Data(), bytes.Size())
-                    ? page + 1
-                    : 0;
-        }
-
-        CHECK(known != 0);
-        return known - 1;
-    };
+    MirrorPages pages(gpu, mesh);
     constexpr float Errors[] = {0.0f, 0.05f, 0.5f, 5.0f, 50.0f, 1.0e6f};
     uint32 finest = 0;
     for (const float error : Errors) {
@@ -335,7 +340,7 @@ uint32 CheckCovered(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh) 
         SelectMirrorCut(gpu, row, error, mesh, cut);
         CHECK(!cut.drawn.IsEmpty());
         for (const MirrorCut::Drawn& drawn : cut.drawn) {
-            cover.Draw(pageOf(drawn.unit), drawn.cluster, drawn.attachment);
+            cover.Draw(pages.PageOf(drawn.unit), drawn.cluster, drawn.attachment);
         }
 
         (void)cover.CheckAndClear();
