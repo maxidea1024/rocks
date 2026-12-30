@@ -25,6 +25,7 @@
 
 namespace rocks {
 
+class TerrainBrushStageSet;
 class TerrainCollisionSource;
 class TerrainInfo;
 class TerrainPaintLayerSource;
@@ -86,6 +87,8 @@ struct TerrainWorldMergeState {
     // 결과에 적을 패치다. 숨긴 layer의 것도 든다. 패치 layer도, 적힌 패치도 없으면 null이다
     // (15.7절).
     const TerrainPatchSet* appliedPatches = nullptr;
+    // 이 지형의 스크립트 brush의 단이다(18.5절). null이 아니다.
+    const TerrainBrushStageSet* brushStages = nullptr;
     Array<TerrainWorldMergeEntry> entries{TerrainAllocator()};
     HashMap<ObjectHandle, usize> indices{TerrainAllocator()};
     ErrorCode firstError = ErrorCode::None;

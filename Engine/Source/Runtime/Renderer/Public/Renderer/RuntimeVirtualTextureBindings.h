@@ -79,7 +79,8 @@ public:
 
     void CloseScene() noexcept;
 
-    // texture를 content의 배치로 읽는 slot에 묶을 것이다. 오류: 그래프의 오류, 할당 실패.
+    // texture를 content와 isAdaptive의 배치로 읽는 slot에 묶을 것이다. 배치가 다르면 비어 있는
+    // 것이다. 오류: 그래프의 오류, 할당 실패.
     Result<RuntimeVirtualTextureBinding> Find(RenderGraph& graph, RenderVirtualTextureId texture,
                                               VirtualTextureContent content,
                                               bool isAdaptive) noexcept;
@@ -98,6 +99,7 @@ private:
     struct Entry {
         RenderVirtualTextureId texture;
         VirtualTextureContent content = VirtualTextureContent::BaseColor;
+        bool isAdaptive = false;
         RuntimeVirtualTextureBinding binding;
     };
 

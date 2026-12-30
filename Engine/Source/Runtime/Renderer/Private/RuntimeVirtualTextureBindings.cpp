@@ -119,8 +119,9 @@ RuntimeVirtualTextureBindings::Find(RenderGraph& graph, RenderVirtualTextureId t
         }
 
         const Entry& found = *entry.Value();
-        // 에셋에 adaptive가 생길 때까지(VT8) 가상 텍스처는 모두 보통 페이지 테이블이다.
-        isMismatched = found.binding.isBound && (found.content != content || isAdaptive);
+        // 페이지 테이블의 배치가 다르면 셰이더가 엉뚱한 칸을 읽는다.
+        isMismatched =
+            found.binding.isBound && (found.content != content || found.isAdaptive != isAdaptive);
         if (found.binding.isBound && !isMismatched) {
             ++boundCount_;
             return ResultType::Success(found.binding);
@@ -204,6 +205,7 @@ RuntimeVirtualTextureBindings::Prepare(RenderGraph& graph,
             }
 
             entry.content = surface->shape.values.content;
+            entry.isAdaptive = surface->shape.values.isAdaptive;
             entry.binding.pageTable = found.Value().pageTable;
             for (uint32 layer = 0; layer < VirtualTextureMaxLayers; ++layer) {
                 const GraphTexture& used = found.Value().layers[layer];

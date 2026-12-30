@@ -18,5 +18,5 @@ public sealed class ScriptGame : EngineModuleRules
     // ContentHashing: the BLAKE3 file hash of each module file (the list's fileHash). Config: the script.program_file boot variable
     // (e-D5). AssetRuntime: the cooked manifest row and file check of the cooked program (Docs/Design/SparksRelease.ko.md section 5). ScriptRuntime: the revision comparison that shares unchanged modules between program generations (EI6e3b review M1). The bridges and their engine subsystems (EngineAssets, EngineAudio, SaveGame, WorldSave): the session extensions (e-D6).
     protected override string[] PrivateDependencies =>
-        ["AssetRuntime", "ContentHashing", "Config", "ScriptRuntime", "ScriptAssets", "ScriptInput", "ScriptAudio", "ScriptPrefab", "ScriptRendering", "ScriptSave", "ScriptStreaming", "EngineAssets", "EngineAudio", "SaveGame", "WorldSave"];
+        ["AssetRuntime", "ContentHashing", "Config", "ScriptRuntime", "ScriptAssets", "ScriptInput", "ScriptAudio", "ScriptPrefab", "ScriptRendering", "ScriptSave", "ScriptStreaming", "ScriptTerrain", "EngineAssets", "EngineAudio", "SaveGame", "WorldSave"];
 }

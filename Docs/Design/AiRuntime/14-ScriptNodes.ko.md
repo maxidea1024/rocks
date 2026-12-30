@@ -368,7 +368,7 @@ UE와 다른 점(정리): (1) tick을 구현하지 않은 스크립트 노드도
 
 구현일 2026-12-23. 규칙은 14.15절이고, 여기에는 자리와 순서만 적는다.
 
-**파일.** 스크립트 기반 `Public/Ai/Eqs/Script/`(`EnvQueryScriptObject`·`EnvQueryScriptContext`·`EnvQueryScriptGenerator`, 호출 상태 `EnvQueryScriptCall`·`EnvQueryScriptCallState`), 에셋 노드 `Public/Ai/Eqs/Generators/EnvQueryGeneratorScript.h`, 실행 `Private/Eqs/Script/`. BT 노드와 함께 쓰는 재정의 함수 찾기는 `Private/ScriptOverridable.h`, 노드별 값 쓰기는 `Private/ScriptNodeValues.h`로 뗐다.
+**파일.** 스크립트 기반 `Public/Ai/Eqs/Script/`(`EnvQueryScriptObject`·`EnvQueryScriptContext`·`EnvQueryScriptGenerator`, 호출 상태 `EnvQueryScriptCall`·`EnvQueryScriptCallState`), 에셋 노드 `Public/Ai/Eqs/Generators/EnvQueryGeneratorScript.h`, 실행 `Private/Eqs/Script/`. BT 노드와 함께 쓰는 재정의 함수 찾기는 ObjectRuntime의 `<Object/ScriptOverridable.h>`, 노드별 값 쓰기는 `Private/ScriptNodeValues.h`로 뗐다.
 
 **객체.** `EnvQueryScriptInstance`가 객체 하나를 `RootRef`로 쥔다. 만들 때 `prepare`가 노드별 값을 쓰고(Awake 전), 없어질 때 호출 상태를 비운 뒤 `DestroyScriptObject`로 끝낸다. 부를 때는 객체의 호출 상태에 질의·context·담을 배열을 채우고, 끝나면 앞의 상태로 되돌린다. 그래서 생성기가 같은 질의의 context를 준비하는 겹친 호출에도 맞다.
 

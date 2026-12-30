@@ -107,6 +107,27 @@ ExtendedFloat3 ExtendedScale(ExtendedFloat3 a, float s) {
     return NormalizeExtended(product, low);
 }
 
+// 확장 정밀도 벡터와 float 벡터의 내적이다(high, low).
+float2 ExtendedDot(ExtendedFloat3 a, float3 b) {
+    float3 products;
+    float3 errors;
+    TwoProduct(a.high.x, b.x, products.x, errors.x);
+    TwoProduct(a.high.y, b.y, products.y, errors.y);
+    TwoProduct(a.high.z, b.z, products.z, errors.z);
+    float partial;
+    float partialError;
+    TwoSum(products.x, products.y, partial, partialError);
+    float sum;
+    float sumError;
+    TwoSum(partial, products.z, sum, sumError);
+    precise const float low = (partialError + sumError) + ((errors.x + a.low.x * b.x) + (errors.y + a.low.y * b.y)) +
+                              (errors.z + a.low.z * b.z);
+    float high;
+    float rest;
+    TwoSum(sum, low, high, rest);
+    return float2(high, rest);
+}
+
 // float 하나로 줄인다(high + low를 반올림).
 float3 ExtendedToFloat3(ExtendedFloat3 a) {
     return a.high + a.low;

@@ -28,6 +28,8 @@ enum class TerrainEditBlock : uint8 {
     LayerSplines,
     // 종류가 직접 고치는 것을 받지 않는다.
     LayerUnsupported,
+    // 종류가 스크립트 brush를 받지 않는다. Script Brush 도구만의 까닭이다(18.10.1절).
+    LayerRefusesBrushes,
     // spline layer가 숨었거나 잠겼다. Splines 도구만의 까닭이다(8.12.5절). 고른 layer는 상관없다.
     SplinesHidden,
     SplinesLocked,

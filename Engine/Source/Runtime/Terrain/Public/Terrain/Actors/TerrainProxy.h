@@ -555,6 +555,10 @@ public:
     Result<void> ResendRenderValues() noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 사본을 다른 지형으로 만든다(Docs/Design/Terrain 19.5절): terrainGuid와 component의 편집
+    // 데이터가 가리키는 edit layer의 GUID를 새로 짓고, 이웃 지형의 경계와 Polyte 묶음을 비운다.
+    Result<void> OnDuplicated(ActorDuplicateContext& context) noexcept override;
+
     // Tryout World 복제가 렌더 자료(공유 텍스처와 component마다의 자리)를 싣는 hook 짝이다
     // (Docs/Design/Terrain 3.10.3절 "Tryout", <Object/NativeEditData.h>). 직접 부르지 않는다 —
     // AppendNativeEditData·ApplyNativeEditData가 부른다.

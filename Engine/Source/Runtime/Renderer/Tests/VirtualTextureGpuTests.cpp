@@ -314,6 +314,43 @@ TEST(VirtualTextureGpu_DrawsLockedPagesThenBinds) {
     CHECK(bench.feedback.constants.virtualTextureFeedbackSelection.x == 16);
 }
 
+// 전체가 16384²페이지여도 테이블 텍스처는 1024²이고, 거친 페이지는 거친 쪽의 mip에만 그린다.
+TEST(VirtualTextureGpu_AdaptiveTableIsSmall) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    VirtualTextureDesc desc;
+    desc.scene = GpuScene;
+    desc.columns = 1u << 14;
+    desc.rows = 1u << 14;
+    desc.maxLevel = 14;
+    desc.isAdaptive = true;
+    desc.producer = &producer;
+    auto added = bench.textures.Add(bench.graphs.device, SmallLayout(), desc, bench.graphs.frame);
+    REQUIRE(added);
+    const VirtualTextureId id = added.Value();
+    REQUIRE(bench.Frame(id));
+    CHECK(producer.pages.Size() == 1);
+    // level 8–14의 일곱 mip과 간접 값 하나다.
+    CHECK(bench.Draws() >= 7 && bench.Draws() <= 8);
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.Draws() == 0);
+    REQUIRE(bench.binding.ready);
+    CHECK(bench.binding.constants.pages.x == 16384.0f);
+    CHECK(bench.binding.constants.pool.w == 8.0f);
+
+    // 칸 안의 페이지를 미리 부르면 칸이 자리를 갖고 간접 값도 그린다.
+    VirtualTextureRegion region;
+    region.max = Vec2d{1.0 / 4096.0, 1.0 / 4096.0};
+    REQUIRE(bench.textures.Preload(id, region, 2).IsOk());
+    REQUIRE(bench.Frame(id));
+    CHECK(producer.pages.Size() == 2);
+    CHECK(bench.Draws() >= 2);
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.binding.ready);
+    CHECK(bench.graphs.device.ValidationErrorCount() == 0);
+}
+
 TEST(VirtualTextureGpu_DrawsOnlyTheMipsThatChanged) {
     Bench bench;
     REQUIRE(bench.opened);
@@ -321,7 +358,7 @@ TEST(VirtualTextureGpu_DrawsOnlyTheMipsThatChanged) {
     const VirtualTextureId id = bench.Add(producer);
     REQUIRE(bench.Frame(id));
     VirtualTextureRegion region;
-    region.max = Vec2{0.5f, 0.5f};
+    region.max = Vec2d(0.5, 0.5);
     REQUIRE(bench.textures.Preload(id, region, 1).IsOk());
     REQUIRE(bench.Frame(id));
     CHECK(producer.pages.Size() == 2);
@@ -355,7 +392,7 @@ TEST(VirtualTextureGpu_RedoesPagesOfAGraphThatDidNotRun) {
     REQUIRE(bench.Frame(id));
     REQUIRE(bench.Frame(id));
     VirtualTextureRegion region;
-    region.max = Vec2{0.25f, 0.25f};
+    region.max = Vec2d(0.25, 0.25);
     REQUIRE(bench.textures.Preload(id, region, 0).IsOk());
     const IntVec2 views[] = {IntVec2(64, 32)};
     CHECK(!bench.Frame(id, views, false));
@@ -382,7 +419,7 @@ TEST(VirtualTextureGpu_WritesTheTableAgainAfterAPassFails) {
     REQUIRE(bench.binding.ready);
 
     VirtualTextureRegion region;
-    region.max = Vec2{0.25f, 0.25f};
+    region.max = Vec2d(0.25, 0.25);
     REQUIRE(bench.textures.Preload(id, region, 0).IsOk());
     bench.graphs.device.SetDrawConstantFailure(0);
     (void)bench.Frame(id);
@@ -409,7 +446,7 @@ TEST(VirtualTextureGpu_UpdatesTheTableWithoutMemoryForPages) {
     settings.budget.lockedPages = 4096;
     bench.textures.SetSettings(settings);
     VirtualTextureRegion region;
-    region.max = Vec2{0.25f, 0.25f};
+    region.max = Vec2d(0.25, 0.25);
     REQUIRE(bench.textures.Preload(id, region, 0).IsOk());
     bench.textureMemory.FailOnAttempt(1);
     REQUIRE(bench.Frame(id, none));

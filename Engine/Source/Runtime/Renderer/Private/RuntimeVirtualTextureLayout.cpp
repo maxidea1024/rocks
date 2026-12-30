@@ -1,5 +1,7 @@
 #include <Renderer/RuntimeVirtualTextureLayout.h>
 
+#include <Base/Checked.h>
+#include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Graphics/Device.h>
@@ -232,7 +234,8 @@ uint64 RuntimeVirtualTextureByteCount(const VirtualTexturePoolLayout& layout, In
         count += columns * rows;
     }
 
-    return count * bytesPerTile;
+    uint64 bytes = 0;
+    return TryMultiply(count, bytesPerTile, bytes) ? bytes : NumericLimits<uint64>::Max();
 }
 
 } // namespace rocks::render
