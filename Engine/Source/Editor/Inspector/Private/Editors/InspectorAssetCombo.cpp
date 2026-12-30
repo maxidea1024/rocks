@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -18,10 +19,8 @@ constexpr TextLiteral AssetComboCurrentHeading =
     Loc("Inspector.Asset.CurrentAsset", "Current Asset");
 constexpr TextLiteral AssetComboEditText = Loc("Inspector.Asset.Edit", "Edit");
 constexpr TextLiteral AssetComboEditToolTip = Loc("Inspector.Asset.EditToolTip", "Edit this asset");
-constexpr TextLiteral AssetComboCopyText = Loc("Inspector.Asset.Copy", "Copy");
 constexpr TextLiteral AssetComboCopyToolTip =
     Loc("Inspector.Asset.CopyToolTip", "Copies the asset to the clipboard");
-constexpr TextLiteral AssetComboPasteText = Loc("Inspector.Asset.Paste", "Paste");
 constexpr TextLiteral AssetComboPasteToolTip =
     Loc("Inspector.Asset.PasteToolTip", "Pastes an asset from the clipboard to this field");
 constexpr TextLiteral AssetComboClearText = Loc("Inspector.Asset.Clear", "Clear");
@@ -98,14 +97,14 @@ Result<SharedPtr<ui::Element>> InspectorAssetCombo::MakeMenu() noexcept {
              .toolTip = Text(AssetComboEditToolTip)});
     }
 
-    menu.AddEntry(AssetComboCopyText,
+    menu.AddEntry(ui::CommonText::Copy,
                   {.execute = Delegate<void()>::CreateLambda([state]() noexcept { state->Copy(); }),
                    .canExecute = Delegate<bool()>::CreateLambda(
                        [state]() noexcept { return state->CanCopy(); }),
                    .icon = ui::icons::Copy,
                    .toolTip = Text(AssetComboCopyToolTip)});
     menu.AddEntry(
-        AssetComboPasteText,
+        ui::CommonText::Paste,
         {.execute = Delegate<void()>::CreateLambda([state]() noexcept { state->Paste(); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([state]() noexcept { return state->CanPaste(); }),

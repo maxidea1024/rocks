@@ -72,6 +72,7 @@
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::editor {
 
@@ -141,7 +142,6 @@ constexpr TextLiteral MaterialEditorPlatformStatsToolTip =
         "Shows or hides the stats and compilation errors of the current Material for multiple "
         "platforms");
 
-constexpr TextLiteral MaterialEditorApplyText = Loc("MaterialEditor.Commands.Apply", "Apply");
 constexpr TextLiteral MaterialEditorApplyToolTip =
     Loc("MaterialEditor.Commands.ApplyToolTip",
         "Apply changes to original material and its use in the world.");
@@ -264,7 +264,7 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
     {MaterialEditorStatsCommand, MaterialEditorStatsCommandText, MaterialEditorStatsToolTip},
     {MaterialEditorPlatformStatsCommand, MaterialEditorPlatformStatsCommandText,
      MaterialEditorPlatformStatsToolTip},
-    {MaterialEditorApplyCommand, MaterialEditorApplyText, MaterialEditorApplyToolTip},
+    {MaterialEditorApplyCommand, ui::CommonText::Apply, MaterialEditorApplyToolTip},
     {MaterialEditorLivePreviewCommand, MaterialEditorLivePreviewText,
      MaterialEditorLivePreviewToolTip},
     {MaterialEditorRealtimeNodesCommand, MaterialEditorRealtimeNodesText,
