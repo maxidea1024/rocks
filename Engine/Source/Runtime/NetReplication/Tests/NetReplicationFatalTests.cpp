@@ -1,5 +1,6 @@
 #include "NetReplicationTestSupport.h"
 
+#include <NetBase/NetJobRunner.h>
 #include <Platform/Process.h>
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/ProcessProbe.h>
@@ -44,6 +45,7 @@ enum class Outer : uint8 {
     Group, // 부른 쪽이 연 Registry의 통지 묶음
     Allow, // NetFilter
     Weigh, // NetPrioritizer
+    Job,   // NetJobRunner의 작업
 };
 
 struct Probe {
@@ -77,6 +79,9 @@ constexpr Probe Probes[] = {
     {"net-replication-remove-in-weigh", Outer::Weigh, Inner::Clear},
     {"net-replication-interest-in-weigh", Outer::Weigh, Inner::RequestPlace},
     {"net-replication-look-in-weigh", Outer::Weigh, Inner::Look},
+    {"net-replication-remove-in-job", Outer::Job, Inner::Clear},
+    {"net-replication-interest-in-job", Outer::Job, Inner::RequestPlace},
+    {"net-replication-look-in-job", Outer::Job, Inner::Look},
     {"net-replication-read-in-group", Outer::Group, Inner::ReadState},
     {"net-replication-message-in-group", Outer::Group, Inner::ReadMessage},
     {"net-replication-apply-in-group", Outer::Group, Inner::ApplyPending},
@@ -308,6 +313,18 @@ void EnterTwice(const Probe& probe, int& result) noexcept {
         server.replication.RemoveFilter(name.Value());
         break;
     }
+    case Outer::Job: {
+        // 연결을 쓰는 작업이 부르는 게임 코드(NetPrioritizer)도 이 규칙을 따른다.
+        const ChangingRule rule(server, connection.Value(), probe.inner);
+        REQUIRE(server.replication.TryReserveWriters(1));
+        NetJobRunner jobs;
+        jobs.SetElsewhere();
+        jobs.Run(1, [&](usize, uint32) noexcept {
+            (void)rule.Weigh(NetFilterConnection{}, NetPriorityObject{});
+        });
+        reentry.looked = rule.looked && !server.replication.IsSending();
+        break;
+    }
     }
 
     host.onCall = nullptr;
@@ -370,7 +387,7 @@ TEST(NetReplication_ChangingItFromItsOwnCallsIsFatal) {
             run.exit.kind == platform::ProcessExitKind::Exited && run.exit.code == ProbeFinished;
         const char* message = "NetClientReplication was changed from a function that it called";
         if (probe.outer == Outer::Send || probe.outer == Outer::Allow ||
-            probe.outer == Outer::Weigh) {
+            probe.outer == Outer::Weigh || probe.outer == Outer::Job) {
             message = "NetServerReplication was changed from a NetMessageSender";
         } else if (probe.outer == Outer::Group) {
             message = "NetClientReplication was changed inside a NotifyGroup";

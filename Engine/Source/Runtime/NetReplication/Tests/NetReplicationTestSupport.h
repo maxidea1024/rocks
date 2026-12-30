@@ -419,6 +419,9 @@ private:
 // 패킷 하나를 만든다. 보낼 것이 없으면 bytes가 0이다.
 void WritePacket(ServerSide& server, uint32 connection, TestPacket& packet,
                  usize capacity = TestPacketBytes, usize ledgerItems = TestLedgerItems) noexcept;
+// NetJobRunner의 작업 안에서 부르는 것이다. TryReserveWriters를 먼저, FinishWrites를 뒤에 부른다.
+void WritePacketAs(ServerSide& server, uint32 worker, uint32 connection, TestPacket& packet,
+                   usize capacity = TestPacketBytes) noexcept;
 
 // 받는 쪽에 넣는다. 오류가 없으면 None이다.
 ErrorCode ReadPacket(ClientSide& client, Span<const uint8> body) noexcept;

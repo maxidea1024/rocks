@@ -241,6 +241,45 @@ TEST(NetHostFilter_FailedAddsAreUndone) {
     CHECK(failures == 2);
 }
 
+// 연결을 쓰는 작업의 자리를 잡지 못하면 상태만 멈춘다. 접속은 남고, 메모리가 생기면 잃은 것 없이
+// 이어진다.
+TEST(NetHostFilter_StateWaitsForTheMemoryOfItsJobs) {
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    ScopedNetAllocatorOverride memory(failing);
+    GameRule open(Rule::Open);
+    open.isOpen = true;
+    Table table(NetMode::DedicatedServer);
+    GameLogCounter logs(system);
+    REQUIRE(table.Start());
+    JoinAndStart(table, 0);
+    JoinAndStart(table, 1);
+    NetHost& host = table.Host();
+    REQUIRE(host.AddFilter(Named(table, "Open"), open));
+    const ObjectHandle hidden = SpawnHidden(table, "Open", 0);
+    table.Run(10);
+    NetServerReplication& replication = *host.ServerReplication();
+    const NetObjectId id = replication.Find(hidden);
+    const uint32 link = LinkAt(table, 0);
+    REQUIRE(replication.RecordState(link, id) == NetRecordState::Present);
+    const uint32 before = logs.errors;
+    host.ServerSession()->Endpoint().Jobs().SetShuffled(1, 4);
+    CHECK(table.Current()->DestroyActor(hidden));
+    const uint32 frames = table.peers[0].frames;
+    for (uint32 frame = 0; frame < 20; ++frame) {
+        failing.FailFromAttempt(1);
+        table.Step();
+        failing.DisableFailure();
+    }
+
+    CHECK((logs.errors == before + 1 && table.peers[0].frames == frames));
+    CHECK(replication.RecordState(link, id) == NetRecordState::Destroying);
+    CHECK((table.peers[0].closed == 0 && table.peers[1].closed == 0));
+    table.Run(10);
+    CHECK((table.peers[0].frames > frames && logs.errors == before + 1));
+    CHECK(replication.RecordState(link, id) == NetRecordState::None);
+}
+
 // 필터를 모두 넘기지 못한 World는 열리지 않는다. 빠진 채 열리면 그것을 쓰는 Actor가 보이지 않는다.
 TEST(NetHostFilter_WorldsOpenWithEveryFilter) {
     SystemAllocator system;
