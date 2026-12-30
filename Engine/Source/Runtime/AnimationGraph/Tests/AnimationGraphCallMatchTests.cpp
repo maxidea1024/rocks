@@ -133,8 +133,9 @@ bool SamePose(const CallScene& left, const CallScene& right) noexcept {
 }
 
 bool SameCurve(CallScene& left, CallScene& right, StringView name) noexcept {
-    return left.poseCurves.Size() == right.poseCurves.Size() &&
-           left.poseCurves.Get(left.N(name), -1.0f) == right.poseCurves.Get(right.N(name), -1.0f);
+    return left.poseChannels.curves.Size() == right.poseChannels.curves.Size() &&
+           left.poseChannels.curves.Get(left.N(name), -1.0f) ==
+               right.poseChannels.curves.Get(right.N(name), -1.0f);
 }
 
 bool SameRootMotion(const CallScene& left, const CallScene& right) noexcept {

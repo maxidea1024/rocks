@@ -4205,6 +4205,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::RootMotionModifierFixture",
+      "id": "0bbb82dde56545dd9fec9a66e57cc71c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::RpcActor",
       "id": "690e982fdec142428b0e00a4ed035fa1",
       "aliases": [],

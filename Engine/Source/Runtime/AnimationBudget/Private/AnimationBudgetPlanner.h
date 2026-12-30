@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AnimationBudgetEntry.h"
+#include "AnimationBudgetForce.h"
 
 #include <AnimationBudget/AnimationBudgetParameters.h>
 #include <AnimationBudget/AnimationBudgetStats.h>
@@ -28,6 +29,8 @@ public:
         // 배분기 밖에서 쓴 애니메이션 시간이다(ms). 예산에서 뺀다.
         float externalMs = 0.0f;
         uint64 index = 0;
+        // 켜져 있으면 정한 간격과 줄인 일 대신 이 값을 쓴다.
+        AnimationBudgetForce force = {};
     };
 
     explicit AnimationBudgetPlanner(Allocator& allocator) noexcept
@@ -53,6 +56,12 @@ private:
 
     // 이번 프레임에 계산할지와 보간 비율을 정한다.
     void Schedule(Span<AnimationBudgetEntry> entries, const Frame& frame) noexcept;
+
+    // frame.force가 정한 간격을 원하는 간격으로 한다. 바로 바뀐다.
+    void ForceRates(Span<AnimationBudgetEntry> entries, const AnimationBudgetForce& force) noexcept;
+
+    // 억지로 정한 값을 끈 첫 프레임에 정한 간격으로 바로 돌아가고, 줄인 일을 모두 되돌린다.
+    void EndForcing(Span<AnimationBudgetEntry> entries) noexcept;
 
     // 일을 줄이거나 되돌린다.
     void UpdateReducedWork(Span<AnimationBudgetEntry> entries, const Frame& frame) noexcept;
@@ -80,6 +89,8 @@ private:
     float pressure_ = 0.0f;
     float framePressure_ = 0.0f;
     bool isEmergency_ = false;
+    // 앞 프레임에 간격을 억지로 정했다.
+    bool wasForced_ = false;
     int32 reducedWorkWait_ = 0;
 };
 

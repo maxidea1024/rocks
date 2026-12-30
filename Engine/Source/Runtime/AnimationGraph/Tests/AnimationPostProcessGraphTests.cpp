@@ -18,9 +18,9 @@ constexpr float GivenX = 7.0f;
 constexpr float GivenCurve = 0.5f;
 
 struct InputScene : CallScene {
-    InputScene() noexcept : given(Memory()), curves(Memory()) {
+    InputScene() noexcept : given(Memory()), channels(Memory()) {
         REQUIRE(AddHold(1.0f) && given.TryResize(PlayBoneCount) &&
-                curves.TrySet(N("smile"), GivenCurve));
+                channels.curves.TrySet(N("smile"), GivenCurve));
         given[Child].translation = Vec3(GivenX, 10.0f, 0.0f);
     }
 
@@ -28,13 +28,13 @@ struct InputScene : CallScene {
     float EvaluateGiven(double seconds) noexcept {
         AnimationGraphEvaluation options;
         options.input.local = given.View();
-        options.input.curves = &curves;
-        CHECK(Update(seconds) && graph->Evaluate(clips.required, pose, poseCurves, options));
+        options.input.channels = &channels;
+        CHECK(Update(seconds) && graph->Evaluate(clips.required, pose, poseChannels, options));
         return X();
     }
 
     Array<Transform3f> given;
-    CurveSet curves;
+    PoseChannels channels;
 };
 
 // 주 그래프의 입력 pose 노드가 준 자세와 커브를 낸다. 주지 않으면 참조 pose다.
@@ -44,8 +44,8 @@ TEST(AnimationPostProcessGraph_InputPose) {
     (void)scene.InputPose("Pose");
     REQUIRE(scene.Start());
     CHECK(scene.EvaluateGiven(0.125) == GivenX);
-    CHECK(scene.poseCurves.Get(scene.N("smile")) == GivenCurve && scene.BuffersAreFree());
-    CHECK(scene.Slide(0.125) == 0.0f && scene.poseCurves.Size() == 0);
+    CHECK(scene.poseChannels.curves.Get(scene.N("smile")) == GivenCurve && scene.BuffersAreFree());
+    CHECK(scene.Slide(0.125) == 0.0f && scene.poseChannels.curves.Size() == 0);
 
     // 준 자세를 다른 자세와 섞는다.
     InputScene mixed;

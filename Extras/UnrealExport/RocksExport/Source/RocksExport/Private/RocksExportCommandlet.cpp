@@ -5,6 +5,7 @@
 #include "RocksExportSelfTest.h"
 #include "RocksExporter.h"
 #include "RocksMaterialBaker.h"
+#include "RocksRigNodeList.h"
 
 URocksExportCommandlet::URocksExportCommandlet()
 {
@@ -39,6 +40,19 @@ int32 URocksExportCommandlet::Main(const FString& Params)
 
 		UE_LOG(LogRocksExport, Display, TEXT("Self test %s (%d failures, %d not run)"), bPassed ? TEXT("passed") : TEXT("failed"), Errors.Num(), NotRun.Num());
 		return bPassed ? 0 : 1;
+	}
+
+	if (const FString* RigNodes = Values.Find(TEXT("RigNodes")))
+	{
+		FString Error;
+		if (RigNodes->IsEmpty() || !FRocksRigNodeList::Save(*RigNodes, Error))
+		{
+			UE_LOG(LogRocksExport, Error, TEXT("-RigNodes failed: %s"), RigNodes->IsEmpty() ? TEXT("the file path is empty") : *Error);
+			return 1;
+		}
+
+		UE_LOG(LogRocksExport, Display, TEXT("Wrote the rig node list to %s"), **RigNodes);
+		return 0;
 	}
 
 	if (Switches.Contains(TEXT("Closure")) && Switches.Contains(TEXT("NoClosure")))
@@ -90,7 +104,7 @@ int32 URocksExportCommandlet::Main(const FString& Params)
 
 	if (Options.Selections.IsEmpty() || Options.OutputDirectory.IsEmpty())
 	{
-		UE_LOG(LogRocksExport, Error, TEXT("Usage: -run=RocksExport -Assets=<path>[,<path>...] -Out=<bundle directory> [-Closure|-NoClosure] [-BakeMaterials [-BakeSize=<n>]] | -SelfTest"));
+		UE_LOG(LogRocksExport, Error, TEXT("Usage: -run=RocksExport -Assets=<path>[,<path>...] -Out=<bundle directory> [-Closure|-NoClosure] [-BakeMaterials [-BakeSize=<n>]] | -RigNodes=<file> | -SelfTest"));
 		return 1;
 	}
 

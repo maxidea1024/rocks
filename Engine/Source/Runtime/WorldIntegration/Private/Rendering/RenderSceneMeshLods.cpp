@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -11,6 +12,7 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Textures/TextureViewpoint.h>
 
+#include "../PoseUpdateRateSettings.h"
 #include "../RenderLodSettings.h"
 
 // 화면 크기로 메시 LOD를 고른다(Docs/Design/EngineRuntime 30.9절 ML2·ML3). 정적 메시는 고른 LOD를
@@ -113,6 +115,23 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
     return Result<void>::Success();
 }
 
+void RenderSceneSubsystem::MeasureMeshes() noexcept {
+    // 그린 view가 없으면 아무 메시도 보이지 않았다.
+    if (lodViews_.IsEmpty()) {
+        return;
+    }
+
+    const double margin = pose_update_rate_settings::VisibilityMargin();
+    for (const ObjectHandle mesh : measuredMeshes_) {
+        (void)world_->With<SkinnedMeshComponent>(
+            mesh, [this, margin](SkinnedMeshComponent& component) noexcept {
+                const ComponentBounds& bounds = component.Bounds();
+                component.SetRenderedScreenSize(static_cast<float>(ShownMeshScreenSize(
+                    lodViews_.View(), bounds.origin, bounds.sphereRadius, margin)));
+            });
+    }
+}
+
 void RenderSceneSubsystem::ClearLodViews() noexcept {
     lodViews_.Clear();
     lodViewIds_.Clear();
@@ -127,6 +146,7 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
     forcedLod_ = forcedLod;
     ++lodSerial_;
     lodFailed_ = false;
+    measuredMeshes_.Clear();
     const uint32 count = static_cast<uint32>(primitives_.Size());
     for (uint32 index = 0; index < count; ++index) {
         Primitive& primitive = primitives_[index];
@@ -251,6 +271,12 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
 
             self.current = component.RenderLod();
             follows = component.FollowsLeaderLod();
+            if (component.WantsRenderedScreenSize() &&
+                !measuredMeshes_.TryPushBack(primitive.component)) {
+                // 재지 못한 메시는 가까이 있는 것으로 본다.
+                component.SetRenderedScreenSize(NumericLimits<float>::Max());
+            }
+
             if (follows) {
                 return true;
             }

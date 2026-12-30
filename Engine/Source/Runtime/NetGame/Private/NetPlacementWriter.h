@@ -42,7 +42,7 @@ class NetTransform;
 //   placements.Take();   // 패스마다, 상태를 담기 앞. 받는 연결을 맞추며 새로 없을 때까지
 //   placements.Update(); // 꺼낸 것을 쓴다
 //   placements.Drop(actor, transform.Value()); // 등록을 푼 뒤
-class NetPlacementWriter {
+class ROCKS_NETGAME_API NetPlacementWriter {
 public:
     // source와 interest는 이것보다 오래 산다.
     NetPlacementWriter(World& world, NetServerReplication& replication,

@@ -1,4 +1,5 @@
 #include <Animation/Tests/ClipTestSupport.h>
+#include <Animation/Tests/EventSettingsTestSupport.h>
 
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationTypeHooks.h>
@@ -163,7 +164,8 @@ struct CookScene {
     bool EditorUntouched() noexcept {
         const AnimationClip* value = Clip();
         return value != nullptr && value->playback.sampleCount == 0 &&
-               value->playback.trackToBone.IsEmpty() && value->playback.tracks.IsEmpty();
+               value->playback.trackToBone.IsEmpty() && value->playback.tracks.IsEmpty() &&
+               value->playback.attributes.IsEmpty();
     }
 
     asset_test::AssetEnv env;
@@ -240,6 +242,36 @@ TEST(AnimationClipCook_CookedPackage) {
     REQUIRE(loaded != nullptr);
     CHECK(loaded->source.boneTracks.IsEmpty() && loaded->events.Size() == 2 && loaded->loop);
     CHECK(scene.EditorUntouched());
+}
+
+// 속성: 스켈레톤에 없는 본의 것은 빠지고 본 트랙의 경고에 이어 알린다. 가상 본의 것은 남는다.
+TEST(AnimationClipCook_CooksAttributes) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    Array<ClipAttributeTrack>& attributes = scene.Clip()->source.attributes;
+    REQUIRE(AddFloatAttribute(scene.env.names, "root", "Glow", 1.0f, attributes) &&
+            AddFloatAttribute(scene.env.names, "Tail", "Glow", 2.0f, attributes) &&
+            AddFloatAttribute(scene.env.names, "VB spine_head", "Glow", 3.0f, attributes));
+    AnimationClipCookProcessor processor;
+    CookOut out(scene.env.allocator);
+    REQUIRE(scene.CookAndLoad(processor, out));
+    REQUIRE(CountWarnings(out, AssetDiagnosticCode::UnknownBoneTrack) == 2);
+    CHECK(out.warnings[0].setting == TailTrack && out.warnings[1].setting == 1);
+    ClipPlayback playback(scene.env.allocator);
+    REQUIRE(scene.ValidateLoaded(playback));
+    REQUIRE(playback.attributes.Size() == 2);
+    CHECK(playback.attributes[0].bone == Intern(scene.env.names, "root") &&
+          playback.attributes[0].numbers[0] == 1.0f);
+    CHECK(playback.attributes[1].bone == Intern(scene.env.names, "VB spine_head") &&
+          playback.attributes[1].numbers[0] == 3.0f);
+    CHECK(scene.EditorUntouched() && scene.Clip()->source.attributes.Size() == 3);
+
+    // 규칙을 어긴 속성은 쿠킹하지 않는다.
+    attributes[2].times[0] = -1.0f;
+    CookOut broken(scene.env.allocator);
+    CHECK(!scene.Cook(processor, broken) &&
+          broken.failure.code == AssetDiagnosticCode::InvalidClipData &&
+          broken.failure.detail == 2);
 }
 
 // 대상 프로파일 목표 비율: Mobile 덮어쓰기 15 fps면 표본 16개로 다시 샘플링한다.
@@ -439,6 +471,43 @@ TEST(AnimationClipCook_Registration) {
     REQUIRE(found);
     CHECK(found.Value() == &processor &&
           processor.Identity().processor == AnimationClipCookProcessorId.processor);
+}
+
+// 이벤트의 설정이 규칙을 어기면 쿠킹하지 않는다. 값은 스켈레톤을 풀기 전에, 본은 푼 뒤에 본다.
+TEST(AnimationClipCook_EventSettingsRule) {
+    CookScene scene;
+    REQUIRE(scene.ready && event_settings_test::RegisterSettings(scene.env.modules));
+    ClipEvent event;
+    // 이벤트는 시간 순서여야 한다. 끝 가까이에 둔다.
+    event.time = 0.99f;
+    Array<ClipEvent>& events = scene.Clip()->events;
+    const usize index = events.Size();
+    REQUIRE(event_settings_test::AddAim(scene.env.types, scene.env.source->ObjectAllocator(), event,
+                                        Intern(scene.env.names, "nowhere")) &&
+            events.TryPushBack(Move(event)));
+    const AnimationClipCookProcessor processor;
+    CookOut free(scene.env.allocator);
+    REQUIRE(scene.Cook(processor, free));
+
+    const event_settings_test::RuleScope rule(TypeIdOf<event_settings_test::AimEventSettings>(),
+                                              &event_settings_test::CheckAim);
+    REQUIRE(rule.added);
+    const auto rejects = [&] {
+        CookOut out(scene.env.allocator);
+        const ErrorCode error = scene.Cook(processor, out).Error();
+        return error == ErrorCode::InvalidArgument &&
+               out.failure.code == AssetDiagnosticCode::InvalidClipData &&
+               out.failure.detail == index && out.sink.Bytes().IsEmpty() && scene.EditorUntouched();
+    };
+    CHECK(rejects());
+    event_settings_test::AimEventSettings& aim =
+        *events[index].settings.Get<event_settings_test::AimEventSettings>();
+    aim.target = Intern(scene.env.names, "spine");
+    aim.strength = 0.0f;
+    CHECK(rejects());
+    aim.strength = 1.0f;
+    CookOut accepted(scene.env.allocator);
+    CHECK(scene.Cook(processor, accepted));
 }
 
 } // namespace animation_clip_cook_tests_file

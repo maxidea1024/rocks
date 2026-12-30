@@ -53,3 +53,7 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | IK7a, IK7b | 양쪽 | **구현(2026-12-28, 개정 91)** IK rig 추출, 설정 읽기 도구, 임포터 `unreal_ik_rig`(25.1절) | IkRig IK3 |
 | RTG9a, RTG9b | 양쪽 | **구현(2026-12-28, 개정 92)** 리타기터 추출, 임포터 `unreal_ik_retargeter`(26.1절) | IK7a, IK7b, PoseRetarget RTG6d |
 | IK7c | 양쪽 | **구현(2026-12-28, 개정 92)** golden 묶음 `GoldenRetarget.rxbundle`과 UE 자세 비교(12.3절, 26.7절) | IK7a, IK7b, RTG9a, RTG9b |
+| CTR13a | UE | **구현(2026-12-30, 개정 111)** 추출과 노드 목록(28.3절) | ControlRig CTR10 |
+| CTR13b | Rocks | **구현(2026-12-29, 개정 102)** 임포터 `unreal_control_rig`와 계층, 컨트롤, 커넥터, 변수(28.4절, 28.5절) | CTR13a의 형식 |
+| CTR13c | Rocks | **구현(2026-12-29, 개정 105)** 그래프 변환의 뼈대: 식, 읽는 때, 이벤트와 흐름, 변수, 배열, 옮기지 못한 노드(28.6절–28.9절) | CTR13b |
+| CTR13d–CTR13g | 양쪽 | **구현(2026-12-30, 개정 107–111)** 노드 표, 함수, 조립 rig, 재임포트 알림, golden(28.1절) | CTR13c |

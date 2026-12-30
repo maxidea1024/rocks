@@ -122,6 +122,9 @@ inline constexpr uint32 ComponentVirtualTextureAssetSlot =
 inline constexpr uint32 ComponentPoseRetargetAssetSlot =
     ComponentPostProcessLayerAssetSlotFirst + ComponentAnimationLayerAssetSlotCount;
 
+// 컨트롤 rig 에셋 slot이다(ControlRigComponent — ControlRig 12.1절).
+inline constexpr uint32 ComponentControlRigAssetSlot = ComponentPoseRetargetAssetSlot + 1;
+
 static_assert(ComponentMaterialSlotFirst > ComponentPreviewBaseClipAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 

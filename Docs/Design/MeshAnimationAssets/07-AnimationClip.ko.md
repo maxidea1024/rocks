@@ -45,6 +45,7 @@ ClipSourceData {
                                   scale       BulkDataRef(Vec3 float, 1 또는 키 수) }>   // bone 이름 순 정렬
   curves      : Array<ClipCurve { name Name, flags ClipCurveFlags, curve TangentCurve }>
   transformCurves : Array<ClipTransformCurve { name Name, flags, translation TangentCurve[3], rotation TangentCurve[3], scale TangentCurve[3] }>
+  attributes      : Array<ClipAttributeTrack>   // 본에 붙은 애니메이션 속성
 }
 ```
 
@@ -54,7 +55,7 @@ ClipSourceData {
 - **상수 트랙.** 성분 하나의 모든 키가 비트 단위로 같으면 키 1개로 줄인다(손실 없음).
 - 트랙은 본 이름으로 스켈레톤과 맞춘다. 가상 본 이름도 받는다(UE는 전체 계층 기준으로 검증한다 — AnimSequencerController.cpp:1496-1502). 스켈레톤에 없는 본의 트랙은 임포트 때 `UnknownBoneTrack` 경고를 내고 보존한다. 빌드는 무시한다.
 - 커브는 Curves 모듈 `TangentCurve`(UE `FRichCurve` 대응, [커브 데이터](../CurveData/README.ko.md))를 그대로 쓴다. 키 시간은 float 초다(UE도 시퀀서 채널에서 `FRichCurve`로 줄 때 float 초로 바꾼다 — AnimSequencerHelpers.cpp:13-28). `ClipCurveFlags`는 UE `AACF_*`(AnimCurveTypes.h:41-57) 가운데 `Editable`·`Metadata`·`Disabled`를 둔다.
-- animated bone attribute(UE `FAnimationAttributeIdentifier`)는 후속이다. 임포트 때 개수만 경고한다.
+- 애니메이션 속성(UE `FAnimationAttributeIdentifier`)의 구조와 규칙은 [애니메이션 런타임 10.2절](../AnimationRuntime/10-Attributes.ko.md)이 정한다. 가져오기는 이름 순으로 복사하고, 재임포트하면 모두 새것으로 바꾼다([Unreal 교환](../UnrealExchange/07-AnimationClip.ko.md) 7.2절 9번).
 
 ### 7.3 이벤트
 
@@ -74,6 +75,7 @@ ClipPlaybackData {
   trackToBone   : Array<uint16>    // 쿠킹 트랙 → 스켈레톤 본 번호(스켈레톤에 없는 트랙은 빠진다)
   tracks        : BulkDataRef      // 트랙별 성분 3개, 각 성분은 상수(1키) 또는 sampleCount 키, float
   curves        : 원본 그대로(TangentCurve)
+  attributes    : Array<ClipAttributeTrack>   // 스켈레톤에 없는 본의 것을 빼고 이어지는 같은 값을 줄인 것
 }
 ```
 
@@ -107,7 +109,7 @@ MA6a 구현(`Animation` 모듈의 클립 클래스·원본·쿠킹 데이터, Co
 1. **모듈.** `AnimationTools`(6.6절)에 둔다: `AnimationTools/AnimationTypeHooks.h`(Build hook 등록), `AnimationTools/AnimationClipCook.h`(처리기). `AnimationTools`는 `AssetCooker`에 공개 의존한다(MeshTools와 같다). 제품 명령(`CommandletHost`) 연결은 텍스처 처리기 하나만 받는 지금 구조를 여러 처리기로 넓히는 일과 함께 MA7이 한다(메시 처리기 둘도 같다).
 2. **Build 의존(7.1절 · 7.5절 2).** `RegisterAnimationTypeHooks(state, table, tokens)`(AssetTypeHookSetup 모양)가 `AnimationAsset`에 buildDependencies hook을 건다: `skeleton`이 비어 있지 않으면 그 AssetId를 Build 의존으로 더한다. `additive.basePoseClip`은 Hard로 둔다(7.1절 — 쿠킹 v1은 차이를 미리 계산하지 않는다). 기준 pose로 쓰는 클립(`AnimationClipBaseClip`)은 `AnimationClip` hook이 Build 의존으로도 더한다(AnimationComposition 4.3절 — 이 클립을 쓰는 컴포지션이 기준 클립의 스켈레톤을 검증하므로 기준이 바뀌면 다시 쿠킹해야 한다). 그래서 스켈레톤 콘텐츠가 바뀌면(재임포트 병합 등) 쿠커가 클립의 build key·cookKey를 바꿔 다시 쿠킹한다(AssetSystem 10.2절 결정 5). UE도 애니메이션 파생 데이터 키에 스켈레톤 Guid·가상 본 Guid를 넣는다(AnimSequence.cpp:278-279).
 3. **처리기 `AnimationClipCookProcessor`**(TypeIdOf<AnimationClip>()): 대표 에셋 타입 확인(`TypeMismatch`) → 읽기 Borrow 안에서 `ValidateAnimationClip`(위반은 그 진단, 6.7.3절과 같이 detail = index) → `skeleton` 참조 풀기(비었거나 풀리지 않으면 `MissingDependency`·InvalidArgument) → `LoadClipSource`(PackageBulkSource 원본 — MeshSource와 같은 오버로드를 더한다. 위반은 그 진단) → `BuildClipPlayback`(목표 비율 = `targetFrameRate.Resolve(프로파일 id Name)`, 클립 보간 방식) → `StoreClipPlayback`(메모리 bulk) → 쓰기 Borrow에서 `playback`을 채우고(`tracks`는 쿠킹 bulk로 옮긴 ref) 기본 처리기처럼 쿠킹 패키지를 쓴 뒤(bulk 정렬은 프로파일 값 — 스트리밍 덩어리가 아니다) 에디터 객체의 `playback`을 비운다(성공·실패 모두 — 정적 메시 처리기와 같다).
-   - 경고: `BuildClipPlayback`의 `UnknownBoneTrack`마다 경고(setting = 원본 트랙 번호), 쿠킹에 넣지 않은 사용 중 변환 커브가 있으면 `UnsupportedSetting` 경고 하나(setting = 그 수).
+   - 경고: `BuildClipPlayback`의 `UnknownBoneTrack`마다 경고(setting = 원본 트랙 번호, 이어서 속성 번호), 쿠킹에 넣지 않은 사용 중 변환 커브가 있으면 `UnsupportedSetting` 경고 하나(setting = 그 수).
    - 장치 없는 프로파일(전용 서버)도 `playback`을 그대로 쓴다(root motion·이벤트·소켓 계산이 서버에서 쓴다 — UE도 기본값(`bStripAnimationDataOnDedicatedServer` 거짓 — 프로젝트 설정으로 뺄 수 있다)으로 전용 서버에 애니메이션을 남긴다).
    - **너겟은 쓰지 않는다(v1).** 재샘플링·상수 접기는 원본 크기에 비례하는 싼 계산이고 결과는 cookKey가 이미 Build 의존까지 담아 증분 쿠킹이 다시 쓰지 않는다. 압축(ACL — 7.4절)이 생기면 그 단계에서 너겟(bucket `animation`, 지역 키 = 원본 정체성 + 클립 설정 + 목표 비율 + 스켈레톤 본 이름 목록)을 더한다. 버린 대안: 지금 너겟을 두기(키에 스켈레톤 본 목록을 넣는 설계 비용에 비해 절약이 없다).
    - 오류 목록은 정적 메시 처리기(5.5.2절)와 같은 모양이다(진단 코드 + ErrorCode, 할당 실패는 진단 None).
@@ -116,11 +118,11 @@ MA6a 구현(`Animation` 모듈의 클립 클래스·원본·쿠킹 데이터, Co
 
 #### 7.6.2 MA6b2 — 임포트 서비스
 
-1. **API.** `AnimationTools/AnimationClipImport.h`의 `ImportAnimationClip(context, output, spec, failure)`. 명세는 원본(비율·프레임 수·본 트랙 — 이름과 성분 배열·커브·변환 커브), 이벤트(속성 수 포함 — 0보다 크면 `EventPropertiesDropped` 경고)·동기 마커·이벤트 트랙 이름, 설정(보간·rateScale·loop·root motion·additive(기준 클립 AssetId)·목표 비율과 플랫폼별 값·retargetSource), 스켈레톤 AssetId(필수), animated attribute 수(0보다 크면 경고 — 7.2절)다.
+1. **API.** `AnimationTools/AnimationClipImport.h`의 `ImportAnimationClip(context, output, spec, failure)`. 명세는 원본(비율·프레임 수·본 트랙 — 이름과 성분 배열·커브·변환 커브), 이벤트(속성 수 포함 — 0보다 크면 `EventPropertiesDropped` 경고)·동기 마커·이벤트 트랙 이름, 설정(보간·rateScale·loop·root motion·additive(기준 클립 AssetId)·목표 비율과 플랫폼별 값·retargetSource), 스켈레톤 AssetId(필수), 애니메이션 속성(`ClipImportAttribute` — 본, 이름, 타입 순으로 둔다), 옮기지 못한 속성의 수(0보다 크면 경고)다.
 2. **검증·저장.** 모두 저장 전에 본다(5.5.3절 3과 같은 원칙): 원본(`ValidateClipSource`)·클립 설정(`ValidateAnimationClip` 규칙)·스켈레톤 참조(`OpenAsset`, 타입 Skeleton)·기준 클립 참조(타입 AnimationClip, 자기 자신 거부). 스켈레톤에 없는 트랙은 `UnknownBoneTrack` 경고를 내고 보존한다(7.2절). 이벤트·동기 마커는 정렬해 넣는다(`SortClipEvents`·`SortClipSyncMarkers`).
 3. **재임포트 보존.** 원본은 새 값이다. 이벤트·동기 마커·이벤트 트랙·설정(보간·rateScale·loop·root motion·additive·목표 비율·retargetSource)은 보존한다(UE 재임포트가 notify·설정을 지키는 것과 같다). `replaceSettingsOnReimport`면 명세 값이다. 스켈레톤 참조는 명세 값이다.
 4. **시험.** 정적·스킨 메시 임포트 시험과 같은 범위(필드·bulk 왕복, 새 임포트 교체, 재임포트 보존, 검증 실패 코드·detail·순서) + 경고 셋.
 5. **구현에서 정한 점(착수 전 — 2026-11-26).**
    - 명세 struct는 한 파일 하나다: `ClipImportTrack{bone, translation·rotation·scale span}`, `ClipImportCurve{name, editable·metadata·disabled, curve(TangentCurve*)}`, `ClipImportTransformCurve{name, 표시 셋, channels span(9)}`, `ClipImportEvent{ClipEvent 필드(이름은 문자열), droppedProperties}`, `ClipImportSyncMarker`, `ClipImportRate{profile, rate}`, `ClipImportAdditive{type, basePose, basePoseClip AssetId, basePoseFrame}`, `AnimationClipImportSpec`. 커브는 `TangentCurve::TryCopyFrom`으로 복사한다.
-   - 순서: output이 AnimationClip(`TypeMismatch`) → 스켈레톤 id가 비면 `InvalidSetting`(detail 0) → 트랙 이름 intern(실패 `InvalidSetting`, detail = 트랙)·원본 만들기·`ValidateClipSource`(위반 그 진단, detail = index) → 커브·이벤트·동기 마커·이벤트 트랙·retargetSource·플랫폼 키 intern(`InvalidSetting`) → 참조(스켈레톤 Skeleton — `TypeMismatch` detail 0, 기준 클립 AnimationClip — detail 1, 자기 자신은 문맥이 InvalidArgument) → 필드 쓰기(재임포트 보존) → 이벤트·마커 정렬 → `ValidateAnimationClip`(위반 그 진단 — 보존한 이벤트가 새 길이를 넘어도 여기서 실패한다. `replaceSettingsOnReimport`로 명세 값을 쓰면 된다) → 경고(스켈레톤에 없는 트랙마다 `UnknownBoneTrack` detail = 정렬 전 트랙 번호, 버린 이벤트 속성 합이 0보다 크면 `EventPropertiesDropped` detail = 합, animated attribute 수가 0보다 크면 `UnsupportedSetting` detail = 수) → `StoreClipSource`·bulk 넘기기 → `playback` 비움. 원본 bulk는 검증이 끝난 뒤에만 넘긴다.
-   - 재임포트 보존(3)은 이벤트·동기 마커·이벤트 트랙·보간·rateScale·loop·root motion·additive(기준 클립 포함)·목표 비율·retargetSource이고, 보존하면 명세의 그 값은 만들지도 검증하지도 않는다(지워진 기준 클립 에셋 때문에 재임포트가 실패하지 않게 — 리뷰 반영). 원본·스켈레톤은 명세 값이다. 커브·변환 커브는 명세 것에 옛 커브 가운데 같은 이름이 없는 것을 더한다(UE Interchange `bDeleteExistingCustomAttributeCurves`·`bDeleteExistingMorphTargetCurves` 기본 거짓 — 편집기에서 만든 커브가 재임포트로 사라지지 않는다, 리뷰 반영). 플랫폼 키는 None으로 접히는 문자열을 거부한다(`Resolve`가 None을 보지 않는다).
+   - 순서: output이 AnimationClip(`TypeMismatch`) → 스켈레톤 id가 비면 `InvalidSetting`(detail 0) → 트랙 이름 intern(실패 `InvalidSetting`, detail = 트랙)·원본 만들기·`ValidateClipSource`(위반 그 진단, detail = index) → 커브·이벤트·동기 마커·이벤트 트랙·retargetSource·플랫폼 키 intern(`InvalidSetting`) → 참조(스켈레톤 Skeleton — `TypeMismatch` detail 0, 기준 클립 AnimationClip — detail 1, 자기 자신은 문맥이 InvalidArgument) → 필드 쓰기(재임포트 보존) → 이벤트·마커 정렬 → `ValidateAnimationClip`(위반 그 진단 — 보존한 이벤트가 새 길이를 넘어도 여기서 실패한다. `replaceSettingsOnReimport`로 명세 값을 쓰면 된다) → 경고(스켈레톤에 없는 트랙마다 `UnknownBoneTrack` detail = 정렬 전 트랙 번호, 버린 이벤트 속성 합이 0보다 크면 `EventPropertiesDropped` detail = 합, 옮기지 못한 속성의 수가 0보다 크면 `UnsupportedSetting` detail = 수) → `StoreClipSource`·bulk 넘기기 → `playback` 비움. 원본 bulk는 검증이 끝난 뒤에만 넘긴다.
+   - 재임포트 보존(3)은 이벤트·동기 마커·이벤트 트랙·보간·rateScale·loop·root motion·additive(기준 클립 포함)·목표 비율·retargetSource이고, 보존하면 명세의 그 값은 만들지도 검증하지도 않는다(지워진 기준 클립 에셋 때문에 재임포트가 실패하지 않게 — 리뷰 반영). 원본·스켈레톤은 명세 값이다. 커브·변환 커브는 명세 것에 옛 커브 가운데 같은 이름이 없는 것을 더한다(UE Interchange `bDeleteExistingCustomAttributeCurves`·`bDeleteExistingMorphTargetCurves` 기본 거짓 — 편집기에서 만든 커브가 재임포트로 사라지지 않는다, 리뷰 반영). 애니메이션 속성은 편집기에서 만들지 않으므로 모두 명세의 것으로 바꾼다. 플랫폼 키는 None으로 접히는 문자열을 거부한다(`Resolve`가 None을 보지 않는다).

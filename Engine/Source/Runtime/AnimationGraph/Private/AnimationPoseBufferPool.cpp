@@ -37,7 +37,7 @@ Result<uint32> AnimationPoseBufferPool::Acquire(uint32 boneCount) noexcept {
     const uint32 index = free_.Last();
     (void)free_.TryPopBack();
     readers_[index] = 1;
-    Buffer(index).Curves().Clear();
+    Buffer(index).Channels().Clear();
     ROCKS_ASSERT(Buffer(index).Local().Size() == boneCount);
     return Result<uint32>::Success(index);
 }

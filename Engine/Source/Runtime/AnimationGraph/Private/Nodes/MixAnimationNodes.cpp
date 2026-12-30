@@ -13,6 +13,7 @@
 #include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlend.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeight.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseBlend.h>
@@ -96,7 +97,14 @@ public:
         AnimationPoseBuffer& result = *output.Value();
         BlendTwoPoses(result.Local(), other.Local(), 1.0f - weightOfB_,
                       context.Required().Evaluate(), result.Local());
-        return LerpCurvesTo(result.Curves(), other.Curves(), weightOfB_);
+        PoseChannels& channels = result.Channels();
+        if (auto blended = LerpCurvesTo(channels.curves, other.Channels().curves, weightOfB_);
+            !blended) {
+            return blended;
+        }
+
+        return BlendAnimationAttributes(channels.attributes, other.Channels().attributes,
+                                        weightOfB_);
     }
 
 private:

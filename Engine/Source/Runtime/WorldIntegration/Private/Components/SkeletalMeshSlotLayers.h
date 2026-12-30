@@ -1,10 +1,11 @@
 #pragma once
 
+#include <AnimationRuntime/Attributes/AnimationAttributeBlender.h>
 #include <AnimationRuntime/BoneMaskWeight.h>
 #include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
 #include <AnimationRuntime/Composition/AnimationSlotScratch.h>
-#include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/PerBoneBlendScratch.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -17,6 +18,7 @@ namespace rocks {
 class AnimationCompositionPlayer;
 class RootMotionAccumulator;
 struct AnimationSlotLayer;
+struct AnimationSlotOptions;
 struct SkinnedMeshShared;
 
 // 컴포지션 재생을 슬롯 레이어 순서로 pose에 덮는다(Docs/Design/AnimationComposition 7.2절). 본
@@ -26,8 +28,8 @@ struct SkinnedMeshShared;
 //   if (auto ready = layers.Prepare(mesh, component.SlotLayers()); !ready) { return ready; }
 //   auto covered = layers.SkipCovered(player);
 //   if (!covered) { return ...; }
-//   if (!covered.Value()) { /* local과 curves에 바탕을 계산한다 */ }
-//   if (auto done = layers.Evaluate(mesh, required, player, locksRoot, local, curves); !done) {
+//   if (!covered.Value()) { /* local과 channels에 바탕을 계산한다 */ }
+//   if (auto done = layers.Evaluate(mesh, required, player, options, local, channels); !done) {
 //       // covered였으면 바탕을 계산해 쓴다.
 //   }
 //
@@ -53,22 +55,24 @@ public:
     bool Covers(Name slot) const noexcept;
 
     // 뒤의 레이어가 온몸을 모두 덮어 보이지 않는 앞 레이어를 찾는다. 다음 Evaluate는 보이는
-    // 레이어부터 평가한다. 바탕까지 모두 가려졌으면 참이고, 그때 Evaluate는 local과 curves의 앞선
-    // 내용을 쓰지 않는다. 오류: 할당 실패.
+    // 레이어부터 평가한다. 바탕까지 모두 가려졌으면 참이고, 그때 Evaluate는 local과 커브의 앞선
+    // 내용을 쓰지 않는다. 속성은 평가하지 않는 본의 것이 남으므로 부르는 쪽이 비운다. 오류: 할당
+    // 실패.
     //
     // 계약(ROCKS_ASSERT): Prepare가 성공했다.
     Result<bool> SkipCovered(const AnimationCompositionPlayer& player) noexcept;
 
-    // player의 재생을 레이어 순서로 local과 curves에 덮는다. required의 평가 목록 칸만 바꾼다.
-    // SkipCovered를 부른 뒤 player를 바꾸지 않고 부른다.
-    // locksRoot면 rootMotion.enable을 켠 클립의 root를 고정한다.
-    // 오류: 할당 실패. 그때 local과 curves는 끝난 레이어까지의 결과다. SkipCovered가 참이었으면
+    // player의 재생을 레이어 순서로 local과 channels에 덮는다. required의 평가 목록 칸만
+    // 바꾼다. SkipCovered를 부른 뒤 player를 바꾸지 않고 부른다. options는 클립을 평가하는
+    // 방식이다.
+    // 오류: 할당 실패. 그때 local과 channels는 끝난 레이어까지의 결과다. SkipCovered가 참이었으면
     // 정해지지 않으므로 부르는 쪽이 바탕을 계산한다.
     //
     // 계약(ROCKS_ASSERT): 같은 mesh로 Prepare가 성공했고 local의 길이는 메시 본 수다.
     Result<void> Evaluate(const SkinnedMeshShared& mesh, const RequiredBones& required,
-                          const AnimationCompositionPlayer& player, bool locksRoot,
-                          Span<Transform3f> local, CurveSet& curves) noexcept;
+                          const AnimationCompositionPlayer& player,
+                          const AnimationSlotOptions& options, Span<Transform3f> local,
+                          PoseChannels& channels) noexcept;
 
     // player가 이번 프레임에 모은 root motion을 화면에 보이는 비율로 motion에 섞는다(8.3절). 뒤의
     // 레이어가 덮은 만큼 앞 레이어의 몫이 줄고, 가지만 덮는 레이어는 root 본의 가중만큼만 덮는다.
@@ -92,11 +96,15 @@ private:
     // mask의 가중이 있는 본과 그 조상, 가상 본의 대상을 marks에 표시한다.
     Result<void> MarkMaskBones(const SkinnedMeshShared& mesh, Span<const BoneMaskWeight> mask,
                                Span<uint8> marks) noexcept;
-    // 마스크를 쓰는 레이어의 pose_와 curves_를 local과 curves에 본별로 블렌드한다. required는 그
-    // 레이어에 필요한 본이다.
+    // 마스크를 쓰는 레이어의 pose_와 channels_를 local과 channels에 본별로 블렌드한다. required는
+    // 그 레이어에 필요한 본이다.
     Result<void> BlendMasked(const SkinnedMeshShared& mesh, const RequiredBones& required,
                              const Layer& layer, Span<Transform3f> local,
-                             CurveSet& curves) noexcept;
+                             PoseChannels& channels) noexcept;
+    // 속성의 몫이다. required 밖의 본은 channels의 속성을 그대로 둔다.
+    Result<void> BlendMaskedAttributes(const RequiredBones& required,
+                                       Span<const BoneMaskWeight> mask,
+                                       const AnimationAttributeSet& base) noexcept;
 
     Array<Layer> layers_;
     // 마스크를 쓰는 레이어마다 메시 본 수만큼 이어 둔다.
@@ -118,8 +126,9 @@ private:
     // 슬롯 하나의 결과와, 그것을 본별로 블렌드한 결과다.
     Array<Transform3f> pose_;
     Array<Transform3f> blended_;
-    CurveSet curves_;
-    CurveSet blendedCurves_;
+    PoseChannels channels_;
+    PoseChannels blendedChannels_;
+    AnimationAttributeBlender attributeBlender_;
     AnimationSlotScratch scratch_;
     PerBoneBlendScratch blendScratch_;
 };
