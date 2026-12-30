@@ -1,5 +1,6 @@
 #include "NetServerReferences.h"
 
+#include "NetOriginWire.h"
 #include "NetReplicationLog.h"
 
 #include <Core/Text/NamePool.h>
@@ -81,6 +82,8 @@ Result<NetObjectReference> NetServerReferences::FindPlaced(ObjectHandle object) 
     if (auto seen = placed_.See(number.Value(), object); !seen) {
         return Found::Failure(seen.Error());
     }
+
+    Note(NetToken::Of(name.Value()));
 
     return Found::Success(NetObjectReference{.part = number.Value()});
 }
@@ -205,9 +208,39 @@ void NetServerReferences::WarnUnreplicated(ObjectHandle object) noexcept {
 }
 
 Result<void> NetServerReferences::CheckName(Name name) noexcept {
-    return tokens_.Contains(NetToken::Of(name))
-               ? Result<void>::Success()
-               : ValidateNameFieldToken(names_, name, NetAllocator());
+    const NetToken token = NetToken::Of(name);
+    if (tokens_.Find(token) != 0) {
+        return Result<void>::Success();
+    }
+
+    auto valid = ValidateNameFieldToken(names_, name, NetAllocator());
+    if (valid) {
+        Note(token);
+    }
+
+    return valid;
+}
+
+void NetServerReferences::Note(const NetToken& token) noexcept {
+    if (isChecking_ || token.kind == NetTokenKind::None) {
+        return;
+    }
+
+    if (tokens_.FindOrAdd(token) == 0 && stats_ != nullptr) {
+        stats_->Add(StatReplTokensFull);
+    }
+}
+
+void NetServerReferences::NoteAsset(AssetId asset) noexcept {
+    Note(NetToken::Of(NetTokenKind::Asset, asset.value));
+}
+
+void NetServerReferences::NoteClass(TypeId type) noexcept {
+    Note(NetToken::Of(NetTokenKind::Class, type));
+}
+
+void NetServerReferences::NoteOrigin(const NetObjectOrigin& origin) noexcept {
+    Note(PrefabToken(origin));
 }
 
 } // namespace rocks::net

@@ -105,6 +105,8 @@ private:
     RuntimeReferenceOwner& Owner() noexcept;
     Result<NetStateBlock*> AllocateBlock(uint32 count, usize size) noexcept;
     void FreeBlock(NetStateBlock* block) noexcept;
+    // 담은 에셋을 번호의 표를 가진 쪽에 알린다. 없으면 아무것도 하지 않는다.
+    void NoteAsset(AssetId asset) noexcept;
     Result<void> NoteTarget(const NetReferenceTarget& target) noexcept;
     Result<void> StoreBytes(Span<const uint8> bytes, uint8* cell) noexcept;
 

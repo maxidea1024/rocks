@@ -167,7 +167,7 @@ constinit NetStat StatReplTokenBytes{
 constinit NetStat StatReplTokensFull{
     "net.repl.tokens_full", NetStatKind::Counter,
     NetStatScope::Host,     NetStatAlways,
-    NetStatUnit::Count,     "Names, assets and classes sent without a number, table full"};
+    NetStatUnit::Count,     "Names, assets and classes captured without a number, table full"};
 
 constinit NetStat StatReplPlacedNames{
     "net.repl.placed_names", NetStatKind::Gauge,

@@ -6,6 +6,7 @@
 
 #include <Core/Containers/HashSet.h>
 #include <NetBase/NetStatBlock.h>
+#include <NetReplication/NetObjectOrigin.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <Object/ObjectAccessContext.h>
 
@@ -35,9 +36,18 @@ public:
         return indexBits_;
     }
 
-    // 이 토큰의 번호다. 없으면 더한다. 표가 찼거나 메모리가 없으면 0이다.
-    uint32 NumberOf(const NetToken& token) noexcept {
-        return tokens_.FindOrAdd(token);
+    // 이 토큰의 번호다. 표에 더하지 않는다. 0이면 담을 때 표가 찼거나 메모리가 없었다. 여러 작업이
+    // 함께 부른다.
+    uint32 NumberOf(const NetToken& token) const noexcept {
+        return tokens_.Find(token);
+    }
+
+    // 객체의 출처에 번호를 준다. 객체를 등록할 때 부른다.
+    void NoteOrigin(const NetObjectOrigin& origin) noexcept;
+
+    // 담지 않고 견주기만 하는 동안에는 번호를 주지도 세지도 않는다(net.debug.verify_dirty).
+    void SetChecking(bool isChecking) noexcept {
+        isChecking_ = isChecking;
     }
 
     // 값을 담는 동안의 것을 여기에 센다. null이면 세지 않는다.
@@ -65,11 +75,15 @@ public:
 
     Result<NetObjectReference> FindObject(ObjectHandle object, bool allowPlaced) noexcept override;
     bool HasObject(const NetObjectReference& reference) noexcept override;
+    void NoteAsset(AssetId asset) noexcept override;
+    void NoteClass(TypeId type) noexcept override;
     Result<void> CheckName(Name name) noexcept override;
 
 private:
     static constexpr uint64 NoRevision = NumericLimits<uint64>::Max();
 
+    // 번호를 준다. 표가 찼거나 메모리가 없으면 세고, 그 값은 내용으로 나간다.
+    void Note(const NetToken& token) noexcept;
     // 저장된 이름으로 가리킨다. 가리킬 수 없으면 null이다. 오류: OutOfMemory.
     Result<NetObjectReference> FindPlaced(ObjectHandle object) noexcept;
     // 복제하지 않는 타입의 객체면 타입마다 한 번 알린다.
@@ -80,6 +94,7 @@ private:
     ObjectAccessContext access_;
     const NetSchemaTable* table_;
     NetTokenTable tokens_;
+    bool isChecking_ = false;
     NetStatBlock* stats_ = nullptr;
     HashSet<TypeId> warned_;
     NetPlacedDirectory* directory_;

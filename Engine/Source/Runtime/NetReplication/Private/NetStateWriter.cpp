@@ -5,7 +5,7 @@
 
 namespace rocks::net {
 
-NetStateWriter::NetStateWriter(NetServerReferences& shared, NamePool* names) noexcept
+NetStateWriter::NetStateWriter(const NetServerReferences& shared, NamePool* names) noexcept
     : tokens(shared, names), records(NetAllocator()), calls(NetAllocator()), sums(NetAllocator()),
       traffic(NetAllocator()) {
 }

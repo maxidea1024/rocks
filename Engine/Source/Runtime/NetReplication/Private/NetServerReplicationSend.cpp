@@ -765,7 +765,7 @@ NetServerReplication::WriteMessage(Connection& connection, uint32 index, NetMess
                                           .indexBits = indexBits_});
     // 메시지는 잃지 않으므로 확정된 곳에서 이어 싣는다. 그러면 앞의 갱신을 잃어도 다시 보낼 것이
     // 없다.
-    writer.tokens.BeginFrame(connection.knownTokens, context.stats);
+    writer.tokens.BeginFrame(connection.knownTokens);
     writer.tokens.BeginRecord(NetMaxTokens);
     Record based = record;
     based.sent = record.acked;

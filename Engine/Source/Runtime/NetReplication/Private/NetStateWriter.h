@@ -12,7 +12,7 @@ namespace rocks::net {
 // 연결 하나에 상태를 쓰는 동안의 것이다(Docs/Design/GameNetworking 7.35절). 함께 도는 작업마다
 // 하나이고, 어느 연결의 것도 아니다. 다음 연결을 쓰기 시작하면 앞의 것은 뜻이 없다.
 struct NetStateWriter {
-    NetStateWriter(NetServerReferences& shared, NamePool* names) noexcept;
+    NetStateWriter(const NetServerReferences& shared, NamePool* names) noexcept;
 
     // 패킷 하나를 할당 없이 쓰게 한다. 보낼 순서의 자리는 연결이 아는 객체를 따라 늘린다
     // (NetServerReplication::TryReserveQueues). 오류: OutOfMemory.

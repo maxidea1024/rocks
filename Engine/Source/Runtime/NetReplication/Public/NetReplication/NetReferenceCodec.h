@@ -56,7 +56,15 @@ public:
         return reference;
     }
 
-    // 보낼 수 있는 이름인지다. 아니면 그 이유다.
+    // 값을 상태로 담는 쪽이 이름, 에셋, 클래스마다 알린다. 번호의 표를 가진 쪽은 이때 번호를 준다.
+    // 상태를 쓸 때에는 표를 읽기만 한다.
+    virtual void NoteAsset(AssetId) noexcept {
+    }
+
+    virtual void NoteClass(TypeId) noexcept {
+    }
+
+    // 보낼 수 있는 이름인지다. 아니면 그 이유다. 성공하면 위와 같이 번호도 준다.
     virtual Result<void> CheckName(Name name) noexcept = 0;
     virtual void WriteName(NetBitWriter& writer, Name name) noexcept = 0;
     virtual Result<Name> ReadName(NetBitReader& reader) noexcept = 0;

@@ -1342,7 +1342,7 @@ private:
 TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
     ReplicationTypes types;
     Simulation::Seen total;
-    for (uint64 seed = 1; seed <= 60; ++seed) {
+    for (uint64 seed = 1; seed <= 120; ++seed) {
         auto simulation = UniquePtr<Simulation>::TryMake(types.allocator, types, seed);
         REQUIRE(simulation);
         for (uint32 round = 0; round < 3; ++round) {

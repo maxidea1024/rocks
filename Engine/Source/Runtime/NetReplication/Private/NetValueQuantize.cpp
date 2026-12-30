@@ -70,6 +70,12 @@ RuntimeReferenceOwner& NetValueOps::Owner() noexcept {
     return owner_;
 }
 
+void NetValueOps::NoteAsset(AssetId asset) noexcept {
+    if (context_.references != nullptr) {
+        context_.references->NoteAsset(asset);
+    }
+}
+
 Result<NetStateBlock*> NetValueOps::AllocateBlock(uint32 count, usize size) noexcept {
     ROCKS_ASSERT(size <= NumericLimits<uint32>::Max());
     auto memory = allocator_.Allocate(sizeof(NetStateBlock) + size, alignof(NetStateBlock));
@@ -185,9 +191,18 @@ Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
         real_cell::Quantize(node, value, cell, clamped_);
         break;
     case NetValueForm::Guid:
+        platform::MemoryCopy(cell, value, sizeof(Guid));
+        break;
     case NetValueForm::Asset:
+        platform::MemoryCopy(cell, value, sizeof(Guid));
+        NoteAsset(Load<AssetId>(value));
+        break;
     case NetValueForm::Class:
         platform::MemoryCopy(cell, value, sizeof(Guid));
+        if (context_.references != nullptr) {
+            context_.references->NoteClass(Load<TypeId>(value));
+        }
+
         break;
     case NetValueForm::Name: {
         const auto name = Load<rocks::Name>(value);
@@ -236,6 +251,7 @@ Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
         }
 
         Store(cell + offsetof(NetSoftCell, asset), soft.asset);
+        NoteAsset(soft.asset);
         return StoreBytes(AsBytes(soft.objectPath.View()), cell + offsetof(NetSoftCell, path));
     }
     case NetValueForm::Struct:
