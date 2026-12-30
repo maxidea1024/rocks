@@ -93,6 +93,11 @@ struct ContactDepthDeltas {
     double Smaller() const noexcept {
         return math::Abs(after) < math::Abs(before) ? after : before;
     }
+
+    // 면의 기울기(셰이더 ContactShadowSlope)다.
+    double Slope() const noexcept {
+        return IsPeak() ? 0.0 : Smaller();
+    }
 };
 
 // 셰이더 DeviceDepthDeltas다. view 사각형 밖의 이웃은 쓰지 않고 반대쪽 차이를 대신 준다.
@@ -118,11 +123,42 @@ ContactDepthDeltas ContactDeltas(const ContactShadowReferenceInputs& inputs, Int
     return ContactDepthDeltas{beforeDelta, afterDelta};
 }
 
-// 시작 면의 한 축 기울기(셰이더 ContactShadowStartSlope)다.
-double ContactStartSlope(const ContactShadowReferenceInputs& inputs, IntVec2 texel, IntVec2 axis,
-                         double startDepth) noexcept {
-    const ContactDepthDeltas deltas = ContactDeltas(inputs, texel, axis, startDepth);
-    return deltas.IsPeak() ? 0.0 : deltas.Smaller();
+// texel 하나로 세운 면이다: view 공간의 위치와 카메라 쪽 법선(셰이더 ContactShadowViewPosition·
+// ContactShadowViewNormal)이다.
+struct ContactFacet {
+    Vec3d position;
+    Vec3d normal;
+};
+
+ContactFacet ContactFacetAt(const ContactShadowReferenceInputs& inputs, IntVec2 texel,
+                            double deviceZ, double slopeX, double slopeY) noexcept {
+    const double ndcX = (texel.x + 0.5 - inputs.viewRectMin.x) / inputs.viewRectSize.x * 2.0 - 1.0;
+    const double ndcY = 1.0 - (texel.y + 0.5 - inputs.viewRectMin.y) / inputs.viewRectSize.y * 2.0;
+    const ContactVec4 view = ContactMul(ContactVec4{ndcX, ndcY, deviceZ, 1.0}, inputs.clipToView);
+    const double changeX = slopeX * 0.5 * inputs.viewRectSize.x;
+    const double changeY = slopeY * -0.5 * inputs.viewRectSize.y;
+    const double plane[4] = {-changeX, -changeY, 1.0, changeX * ndcX + changeY * ndcY - deviceZ};
+    double normal[3] = {};
+    for (int32 row = 0; row < 3; ++row) {
+        for (int32 column = 0; column < 4; ++column) {
+            normal[row] += inputs.viewToClip.At(row, column) * plane[column];
+        }
+    }
+
+    const Vec3d direction(normal[0], normal[1], normal[2]);
+    return ContactFacet{Vec3d(view.x / view.w, view.y / view.w, view.z / view.w),
+                        direction * (1.0 / direction.Length())};
+}
+
+// 맞은 면이 시작 면과 이어진 한 표면인가(셰이더 ContactShadowJoined)의 여유다: 음수면 이어진
+// 면이고, 두 조건 가운데 더 크게 벗어난 값이다. GPU와 갈릴 수 있는 폭을 error에 쓴다.
+double ContactJoinedExcess(const ContactFacet& start, const ContactFacet& hit,
+                           double& error) noexcept {
+    const Vec3d toHit = hit.position - start.position;
+    const double distance = toHit.Length();
+    error = ContactHitMargin + ContactDepthFloatError * hit.position.Length() / distance;
+    return math::Max(ContactShadowJoinedCosine - Dot(start.normal, hit.normal),
+                     Dot(hit.normal, toHit) / distance - ContactShadowJoinedBelowSine);
 }
 
 // 45도 깊이(셰이더 ContactShadowDiagonalDepth)다.
@@ -135,10 +171,8 @@ Vec2d ContactDiagonalDepth(const ContactShadowReferenceInputs& inputs, double de
 
 // 맞은 texel의 중심에서 offset 떨어진 자리까지 한 축의 깊이 변화(셰이더
 // ContactShadowSurfaceDelta)다. GPU의 texel 좌표와 float 오차로 달라질 수 있는 폭을 error에 더한다.
-double ContactSurfaceDelta(const ContactShadowReferenceInputs& inputs, IntVec2 texel, IntVec2 axis,
-                           double centerDepth, double offset, double limit,
+double ContactSurfaceDelta(const ContactDepthDeltas& deltas, double offset, double limit,
                            double& error) noexcept {
-    const ContactDepthDeltas deltas = ContactDeltas(inputs, texel, axis, centerDepth);
     if (deltas.IsPeak()) {
         return 0.0;
     }
@@ -187,9 +221,11 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
         ContactTexel(ContactPixel(start.x, start.y, inputs), inputs, ambiguous);
     const float startDepth = ContactDepth(inputs, startTexel);
     const double slopeX =
-        ContactStartSlope(inputs, startTexel, IntVec2(1, 0), static_cast<double>(startDepth));
+        ContactDeltas(inputs, startTexel, IntVec2(1, 0), static_cast<double>(startDepth)).Slope();
     const double slopeY =
-        ContactStartSlope(inputs, startTexel, IntVec2(0, 1), static_cast<double>(startDepth));
+        ContactDeltas(inputs, startTexel, IntVec2(0, 1), static_cast<double>(startDepth)).Slope();
+    const ContactFacet startFacet =
+        ContactFacetAt(inputs, startTexel, static_cast<double>(startDepth), slopeX, slopeY);
     // 광선이 시작 면 위로 뜨는 깊이다(ndc y는 위가 +, texel y는 아래가 +). 빛이 뚫고 지나는
     // 모델은 면 뒤로 들어가는 광선에 시작 면을 보지 않는다. 반투명 표면은 깊이 버퍼에 없어 늘 보지
     // 않는다.
@@ -213,7 +249,8 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
         const float texelDepth = ContactDepth(inputs, texel);
         if (texelDepth != startDepth || hairNoShadowLight) {
             const double sampleDepth = static_cast<double>(texelDepth);
-            // 세 판정은 모두 양수면 통과다: 비교 허용 안, 시작 면보다 앞, 맞은 면보다 뒤.
+            // 네 판정은 모두 양수면 통과다: 비교 허용 안, 시작 면보다 앞, 맞은 면보다 뒤, 이어진
+            // 면이 아님.
             const double window = tolerance - math::Abs(sample.z - sampleDepth + tolerance);
             const double offsetX = texel.x - startTexel.x;
             const double offsetY = texel.y - startTexel.y;
@@ -224,27 +261,38 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
                 selfRise, Vec2d(offsetX * enteringRise.x, offsetY * enteringRise.y).Length());
             const double rise = aboveStart - (entersStartPlane ? steepRise : selfRise);
             const Vec2d diagonal = ContactDiagonalDepth(inputs, sampleDepth);
+            const ContactDepthDeltas deltasX =
+                ContactDeltas(inputs, texel, IntVec2(1, 0), sampleDepth);
+            const ContactDepthDeltas deltasY =
+                ContactDeltas(inputs, texel, IntVec2(0, 1), sampleDepth);
             double behindEdge = edge;
             const double surfaceDepth =
                 sampleDepth +
-                ContactSurfaceDelta(inputs, texel, IntVec2(1, 0), sampleDepth,
-                                    math::Clamp(pixel.x - texel.x - 0.5, -0.5, 0.5),
+                ContactSurfaceDelta(deltasX, math::Clamp(pixel.x - texel.x - 0.5, -0.5, 0.5),
                                     math::Max(tolerance, diagonal.x), behindEdge) +
-                ContactSurfaceDelta(inputs, texel, IntVec2(0, 1), sampleDepth,
-                                    math::Clamp(pixel.y - texel.y - 0.5, -0.5, 0.5),
+                ContactSurfaceDelta(deltasY, math::Clamp(pixel.y - texel.y - 0.5, -0.5, 0.5),
                                     math::Max(tolerance, diagonal.y), behindEdge);
             const double behind = surfaceDepth - sample.z;
+            // 시작 texel에 다시 맞으면(그림자 없는 광원의 Hair) 면이 하나라 이어진 면이다.
+            double apartEdge = 0.0;
+            const double apart =
+                texel == startTexel
+                    ? -1.0
+                    : ContactJoinedExcess(startFacet,
+                                          ContactFacetAt(inputs, texel, sampleDepth,
+                                                         deltasX.Slope(), deltasY.Slope()),
+                                          apartEdge);
             // 하나가 확실히 아니면 다른 것이 경계에 걸려도 결과가 같다.
-            const bool surfacesPass = rise > 0.0 && behind > 0.0;
-            const bool surfacesMiss = rise <= -edge || behind <= -behindEdge;
-            const bool surfacesClear = rise >= edge && behind >= behindEdge;
+            const bool surfacesPass = rise > 0.0 && behind > 0.0 && apart > 0.0;
+            const bool surfacesMiss = rise <= -edge || behind <= -behindEdge || apart <= -apartEdge;
+            const bool surfacesClear = rise >= edge && behind >= behindEdge && apart >= apartEdge;
             bool uncertain = testsSurfaces && !surfacesMiss && !surfacesClear;
             if (entersUncertain) {
                 // 광선이 시작 면과 나란하면 어느 쪽 규칙을 쓰는지가 갈린다.
-                const bool eitherPass =
-                    transmits || (aboveStart > selfRise - edge && behind > -behindEdge);
-                const bool bothPass =
-                    aboveStart >= (transmits ? selfRise : steepRise) + edge && behind >= behindEdge;
+                const bool eitherPass = transmits || (aboveStart > selfRise - edge &&
+                                                      behind > -behindEdge && apart > -apartEdge);
+                const bool bothPass = aboveStart >= (transmits ? selfRise : steepRise) + edge &&
+                                      behind >= behindEdge && apart >= apartEdge;
                 uncertain = eitherPass && !bothPass;
             }
 

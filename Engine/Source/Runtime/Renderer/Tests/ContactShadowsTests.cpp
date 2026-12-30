@@ -1,5 +1,6 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderData/MaterialEnums.h>
 #include <RenderData/RenderLightDesc.h>
@@ -312,8 +313,8 @@ float CreasedPlaneZ(int32 x, double crease, double first, double second) noexcep
 // 픽셀을 가린다.
 TEST(ContactShadows_ReferenceKeepsAConcaveCreaseLit) {
     constexpr double FirstSlope = 0.01;
-    constexpr double SecondSlope = 0.05;
-    constexpr double LightRise = 0.055;
+    constexpr double SecondSlope = 0.08;
+    constexpr double LightRise = 0.085;
     constexpr float RiseZ = 0.1f;
     constexpr int32 RaisedFirst = 10;
     SystemAllocator allocator;
@@ -357,8 +358,8 @@ TEST(ContactShadows_ReferenceKeepsAConcaveCreaseLit) {
 // 광선이 시작 면 뒤로 들어가면(기하가 빛을 등짐) 완만하게 꺾인 옆 면은 가리지 않고, 45도(이
 // view에서 픽셀마다 0.125)보다 가파르게 솟은 물체는 가린다.
 TEST(ContactShadows_ReferenceEnteringRayIgnoresAGentleCrease) {
-    constexpr double FirstSlope = 0.05;
-    constexpr double SecondSlope = 0.09;
+    constexpr double FirstSlope = 0.04;
+    constexpr double SecondSlope = 0.12;
     constexpr int32 Raised = 10;
     SystemAllocator allocator;
     ContactTestInputs data(allocator);
@@ -391,6 +392,123 @@ TEST(ContactShadows_ReferenceEnteringRayIgnoresAGentleCrease) {
 
     CHECK(blocked[Raised - 1]);
     CHECK(!blocked[0]);
+}
+
+// 이어진 면(34.2절): 완만하게(17도) 꺾인 옆 면은 광선이 그 면을 뚫어도 가리지 않고, 23도 꺾인 면은
+// 가린다. 각도는 원근 화면의 기울기가 아니라 view 공간의 각도라 시작 면이 카메라에 어떻게 기울어
+// 있어도 같다.
+TEST(ContactShadows_ReferenceJoinedSurfaceStaysLit) {
+    constexpr double NearPlane = 10.0;
+    constexpr double SurfaceDepth = 100.0;
+    constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
+    constexpr int32 Receiver = 5;
+    constexpr double Crease = 7.0;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    Mat4d projection = Mat4d::Identity();
+    projection.At(2, 2) = 0.0;
+    projection.At(2, 3) = 1.0;
+    projection.At(3, 2) = NearPlane;
+    projection.At(3, 3) = 0.0;
+    Mat4d inverse = Mat4d::Identity();
+    inverse.At(2, 2) = 0.0;
+    inverse.At(2, 3) = 1.0 / NearPlane;
+    inverse.At(3, 2) = 1.0;
+    inverse.At(3, 3) = 0.0;
+    const auto screenAt = [](double pixel) noexcept {
+        return pixel / ContactTestWidth * 2.0 - 1.0;
+    };
+    // 꺾인 자리를 지나고 화면에서 angle(라디안)만큼 카메라 쪽으로 기운 면의 깊이다.
+    const auto depthAt = [&](double pixel, double angle) noexcept {
+        const double slope = math::Tan(angle);
+        return SurfaceDepth * (1.0 + screenAt(Crease) * slope) / (1.0 + screenAt(pixel) * slope);
+    };
+    for (const double startDegrees : {-25.0, 0.0, 25.0}) {
+        for (const double foldDegrees : {17.0, 23.0}) {
+            const double start = startDegrees * DegreesToRadians;
+            const double fold = foldDegrees * DegreesToRadians;
+            for (int32 x = 0; x < ContactTestWidth; ++x) {
+                const double pixel = x + 0.5;
+                const double depth = depthAt(pixel, pixel < Crease ? start : start + fold);
+                data.deviceZ[x] = static_cast<float>(NearPlane / depth);
+            }
+
+            render::ContactShadowLight light = ShadowedLight();
+            const double sun = start + fold * 0.5;
+            light.direction = Vec3d(math::Cos(sun), 0.0, -math::Sin(sun));
+            light.length = -70.0f;
+            render::ContactShadowReferenceInputs inputs = data.Inputs();
+            inputs.translatedWorldToClip = projection;
+            inputs.viewToClip = projection;
+            inputs.clipToView = inverse;
+            inputs.clipToTranslatedWorld = inverse;
+            bool blocked = false;
+            for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+                inputs.frameIndexMod8 = frame;
+                CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                            data.ambiguous.View()));
+                blocked = blocked || data.occlusion[Receiver] > 0.0f;
+            }
+
+            CHECK(blocked == (foldDegrees > 20.0));
+        }
+    }
+}
+
+// 바닥에 놓인 낮은 판은 윗면이 바닥과 나란하지만 시작점이 그 윗면보다 아래라 이어진 면이
+// 아니다. 판의 그림자가 남는다. 판에서 멀어 3도 안이면 가리지 않는다.
+TEST(ContactShadows_ReferenceKeepsTheShadowOfALowSlab) {
+    constexpr int32 Receiver = 5;
+    constexpr double LightRise = 0.004;
+    constexpr float SlabZ = 0.03f;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    render::ContactShadowLight light = ShadowedLight();
+    light.direction = SlantedLight(LightRise, ContactTestPixel);
+    const auto blocks = [&](int32 slabFirst) noexcept {
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            data.deviceZ[x] = x >= slabFirst ? ContactTestFloorZ + SlabZ : ContactTestFloorZ;
+        }
+
+        render::ContactShadowReferenceInputs inputs = data.Inputs();
+        bool blocked = false;
+        for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+            inputs.frameIndexMod8 = frame;
+            CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                        data.ambiguous.View()));
+            blocked = blocked || data.occlusion[Receiver] > 0.0f;
+        }
+
+        return blocked;
+    };
+    CHECK(blocks(Receiver + 2));
+    CHECK(blocks(Receiver + 4));
+    CHECK(!blocks(Receiver + 5));
+}
+
+// 꺾인 각도가 20도의 바로 위와 아래면 결과가 분명하고, 20도면 GPU와 갈릴 수 있다고 표시한다.
+TEST(ContactShadows_ReferenceMarksTheJoinedLimit) {
+    constexpr int32 Receiver = 5;
+    constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    const auto run = [&](double foldDegrees) noexcept {
+        const double slope = math::Tan(foldDegrees * DegreesToRadians) * ContactTestPixel;
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            data.deviceZ[x] = CreasedPlaneZ(x, Receiver + 1.0, 0.0, slope);
+        }
+
+        render::ContactShadowLight light = ShadowedLight();
+        light.direction = SlantedLight(slope * 0.5, ContactTestPixel);
+        CHECK(data.Run(light));
+        return data.occlusion[Receiver] > 0.0f;
+    };
+    CHECK(!run(19.0));
+    CHECK(data.ambiguous[Receiver] == 0);
+    (void)run(20.0);
+    CHECK(data.ambiguous[Receiver] != 0);
+    CHECK(run(21.0));
+    CHECK(data.ambiguous[Receiver] == 0);
 }
 
 // 45도 깊이는 투영에서 구한다. 먼 면이 가까운 원근(near 10, far 100)에서 device Z 0.05인 바닥의
@@ -455,8 +573,8 @@ TEST(ContactShadows_ReferenceDiagonalDepthFollowsTheProjection) {
 TEST(ContactShadows_ReferenceMovesTheHitDepthAlongBothAxes) {
     constexpr double AcrossSlope = 0.02;
     constexpr double FirstSlope = 0.01;
-    constexpr double SecondSlope = 0.05;
-    constexpr double LightRise = 0.075;
+    constexpr double SecondSlope = 0.08;
+    constexpr double LightRise = 0.105;
     constexpr float RiseZ = 0.1f;
     constexpr int32 RaisedFirst = 10;
     SystemAllocator allocator;
@@ -595,12 +713,12 @@ TEST(ContactShadows_ReferenceMarksAmbiguousDecisions) {
             data.deviceZ[x] = static_cast<float>(0.5 + slope * along);
         }
     };
-    fillRamp(0.03);
-    light.direction = SlantedLight(0.03, ContactTestPixel);
+    fillRamp(0.06);
+    light.direction = SlantedLight(0.06, ContactTestPixel);
     CHECK(data.Run(light));
     CHECK(data.ambiguous[Receiver] != 0);
-    expect(inputs, 0.031, false, false);
-    expect(inputs, 0.029, true, false);
+    expect(inputs, 0.061, false, false);
+    expect(inputs, 0.059, true, false);
 
     // device Z가 world 깊이의 1/10000인 직교 view다. 광선은 면보다 float 몇 칸만 뒤에 있다.
     constexpr double DepthScale = 1.0e-4;
@@ -608,8 +726,8 @@ TEST(ContactShadows_ReferenceMarksAmbiguousDecisions) {
     inputs.viewToClip.At(2, 2) = DepthScale;
     inputs.clipToView.At(2, 2) = 1.0 / DepthScale;
     inputs.clipToTranslatedWorld.At(2, 2) = 1.0 / DepthScale;
-    fillRamp(3.0e-6);
-    expect(inputs, 2.8e-6 / DepthScale, true, true);
+    fillRamp(6.0e-6);
+    expect(inputs, 5.8e-6 / DepthScale, true, true);
 }
 
 // 한 픽셀 폭인 물체(양옆이 모두 먼 배경)도 옆의 가림을 받는다. 배경의 깊이가 왼쪽과 오른쪽 가운데
