@@ -43,6 +43,12 @@ SpawnPart(rocks::World& world, rocks::AssetId mesh, const rocks::Transform& at,
           rocks::ObjectHandle parent = {},
           const rocks::Rotator<double>& rate = rocks::Rotator<double>()) noexcept;
 
+// 움직이지 않는 부품 하나를 둔다. 둔 뒤에는 자리와 메시를 바꾸지 못한다. 렌더러는 이런 물체의
+// 점광원과 면 광원 그림자를 한 번 그려 보관하고, 움직일 수 있는 물체의 그림자는 프레임마다 다시
+// 그린다. 충돌은 끈다. 메시가 없으면(null) 아무것도 두지 않고 null root다.
+rocks::Result<rocks::ObjectHandle> SpawnFixedPart(rocks::World& world, rocks::AssetId mesh,
+                                                  const rocks::Transform& at) noexcept;
+
 // 그림자 없는 점광원이다. 색, 광도(cd), 비추는 반지름과 광원의 반지름(cm)이다.
 struct Lamp {
     rocks::LinearColor color;

@@ -7065,7 +7065,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     polyteShadowLists_.BeginFrame(sceneFrame, PolyteShadowSettingsOf(renderer_->Polyte().Settings(),
                                                                      renderer_->ShadowConfig()));
     polyteViewLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
-    polyteCardLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
+    polyteCardLists_.BeginFrame(sceneFrame, PolyteCardSettingsOf(renderer_->Polyte().Settings()));
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {
@@ -18595,6 +18595,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         const ViewLensDistortion& distortion = lensDistortion.Value();
+        output.lensDistortionLut = distortion.lut;
 
         // 편집 hit proxy·picking·선택 깊이(49.4·49.5절 SP-RN2 — UE hit proxy pass·
         // EditorSelectionDepth): 출력 크기 대상(1표본)에 jitter 없는 편집 View 블록으로 그린다.
@@ -19155,6 +19156,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        static_cast<float>(view.view.tanHalfFov[1]));
                 // RCAS 세기와 반투명 앞 장면 색(50.6절 UP2d)이다.
                 post.upscalerSharpness = math::Clamp(view.view.post.upscalerSharpness, 0.0f, 1.0f);
+                post.dlssModel = view.view.post.dlssModel;
                 post.preTranslucencyColor = output.preTranslucencyColor;
                 post.separateTranslucency = defersAfterDof ? afterDofColor : GraphTexture{};
                 // 왜곡하지 않는 프레임에도 준다(앞 프레임의 이력이 왜곡됐을 수 있다).

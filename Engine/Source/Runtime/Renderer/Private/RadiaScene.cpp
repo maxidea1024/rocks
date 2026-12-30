@@ -1031,6 +1031,11 @@ Result<void> RadiaScene::SelectDetailPages(const RadiaSceneInput& input) noexcep
         return counted;
     }
 
+    // 원한 단계가 거칠어도 읽는 것은 가장 고운 페이지다. 그것이 묵어서 버려지면 화면이 바뀐다.
+    for (const uint32 page : feedbackPages_.ReadPages()) {
+        cache_.MarkRead(page, input.frame);
+    }
+
     const double elements =
         static_cast<double>(math::Max(feedback_.Size() / RadiaFeedbackElementBytes, usize{1}));
     for (const RadiaFeedbackPage& wanted : feedbackPages_.Pages()) {

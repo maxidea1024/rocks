@@ -1,6 +1,7 @@
 #include <Renderer/UpscalerComputePass.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
 #include <Platform/Memory.h>
@@ -259,6 +260,59 @@ Result<GraphTextureView> UpscalerWriteView(RenderGraph& graph, GraphTexture text
     desc.firstMip = mip;
     desc.mipCount = 1;
     return graph.CreateTextureView(texture, desc);
+}
+
+Result<void> AddUpscalerClear(RenderGraph& graph, UpscalerClearList& list, GraphTexture texture,
+                              uint32 width, uint32 height, const ClearValue& value,
+                              uint32 mip) noexcept {
+    if (list.count >= UpscalerMaxClears) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto view = UpscalerWriteView(graph, texture, mip);
+    if (!view) {
+        return Result<void>::Failure(view.Error());
+    }
+
+    UpscalerClear& clear = list.clears[list.count++];
+    clear.view = view.Value();
+    clear.value = value;
+    clear.region.width = math::Max(width >> mip, 1u);
+    clear.region.height = math::Max(height >> mip, 1u);
+    return Result<void>::Success();
+}
+
+Result<void> AddUpscalerClearPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                  TraceScopeName& name, const char* what,
+                                  UpscalerClearList* list) noexcept {
+    if (list->count == 0) {
+        return Result<void>::Success();
+    }
+
+    GraphPassAccesses accesses(graph);
+    for (uint32 index = 0; index < list->count; ++index) {
+        accesses.TextureView(list->clears[index].view, graphics::ResourceAccess::UavCompute);
+    }
+
+    ShaderSet* set = &shaders;
+    PipelineCache* pipelines = &cache;
+    auto added = graph.AddPass(
+        name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [set, pipelines, what, list](GraphPassContext& pass) noexcept {
+            for (uint32 index = 0; index < list->count; ++index) {
+                const UpscalerClear& clear = list->clears[index];
+                auto cleared =
+                    ClearWritableTexture(pass.Device(), pass.Commands(), *set, *pipelines,
+                                         pass.View(clear.view), clear.value, clear.region);
+                if (!cleared && platform::AtomicFetchAdd(&list->failures, 1u) == 0) {
+                    Log::Error(LogRenderer,
+                               "Renderer {Pass} could not clear its history or work textures "
+                               "({Error}); this frame's output is undefined",
+                               what, ErrorCodeName(cleared.Error()));
+                }
+            }
+        });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
 } // namespace rocks::render

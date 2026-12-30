@@ -5,9 +5,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
-#include <Core/Text/NamePool.h>
 #include <Platform/PlatformMath.h>
-#include <World/Materials/RenderMaterialScene.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 
@@ -50,33 +48,9 @@ constexpr double VaporDensity = 0.55;
 constexpr double FlameStrength = 11.0;
 constexpr double BurnerGlow = 1.8;
 
-rocks::Result<void> Intern(rocks::World& world, rocks::StringView parameter,
-                           rocks::Name& name) noexcept {
-    rocks::NamePool* names = world.Objects().Names();
-    if (names == nullptr) {
-        return rocks::Result<void>::Failure(rocks::ErrorCode::NotReady);
-    }
-
-    auto made = names->TryIntern(parameter);
-    if (!made) {
-        return rocks::Result<void>::Failure(made.Error());
-    }
-
-    name = made.Value();
-    return rocks::Result<void>::Success();
-}
-
 rocks::Result<void> Hide(rocks::World& world, rocks::ObjectHandle mesh) noexcept {
     return world.With<rocks::MeshComponent>(
         mesh, [](rocks::MeshComponent& component) noexcept { component.SetVisibility(false); });
-}
-
-// 메시의 머티리얼 값을 바꾼다. 머티리얼이 아직 없으면(material이 null) 아무것도 하지 않는다.
-rocks::Result<void> SetScalar(rocks::World& world, rocks::RuntimeMaterialId material,
-                              rocks::Name name, double value) noexcept {
-    return material.IsNull() ? rocks::Result<void>::Success()
-                             : world.GetRenderMaterialScene()->SetScalar(material, name,
-                                                                         static_cast<float>(value));
 }
 
 // mesh를 pose에 scale(m)로 두고 보인다.
@@ -104,7 +78,7 @@ rocks::Result<void> SkyCarrierBoost::SetJet(rocks::World& world,
         flames_[flameCount_++] = jet.exhausts[index];
     }
 
-    return Intern(world, "Strength", strength_);
+    return SkyCarrierMaterialName(world, "Strength", strength_);
 }
 
 rocks::Result<void> SkyCarrierBoost::AddWave(rocks::World& world,
@@ -113,9 +87,9 @@ rocks::Result<void> SkyCarrierBoost::AddWave(rocks::World& world,
         return rocks::Result<void>::Failure(rocks::ErrorCode::InvalidArgument);
     }
 
-    auto made = Intern(world, "Shift", shift_);
+    auto made = SkyCarrierMaterialName(world, "Shift", shift_);
     if (made) {
-        made = Intern(world, "Mist", mist_);
+        made = SkyCarrierMaterialName(world, "Mist", mist_);
     }
 
     if (made) {
@@ -127,7 +101,7 @@ rocks::Result<void> SkyCarrierBoost::AddWave(rocks::World& world,
 
 rocks::Result<void> SkyCarrierBoost::SetVapor(rocks::World& world,
                                               rocks::ObjectHandle mesh) noexcept {
-    auto made = Intern(world, "Amount", amount_);
+    auto made = SkyCarrierMaterialName(world, "Amount", amount_);
     if (made) {
         vapor_ = mesh;
     }
@@ -166,12 +140,13 @@ rocks::Result<void> SkyCarrierBoost::Update(rocks::World& world, const rocks::Ve
         const double strength = left * rocks::math::SmoothStep(0.0, 0.08, age);
         auto drawn = Draw(world, waves_[index], pose, rocks::Vec3d(1.0, radius, radius));
         if (drawn) {
-            drawn = SetScalar(world, material.Value(), shift_,
-                              rocks::math::Min(far * wave.shift, radius * WaveReach) * strength);
+            drawn = SetSkyCarrierScalar(world, material.Value(), shift_,
+                                        rocks::math::Min(far * wave.shift, radius * WaveReach) *
+                                            strength);
         }
 
         if (drawn) {
-            drawn = SetScalar(world, material.Value(), mist_, wave.mist * strength);
+            drawn = SetSkyCarrierScalar(world, material.Value(), mist_, wave.mist * strength);
         }
 
         if (!drawn) {
@@ -197,10 +172,10 @@ rocks::Result<void> SkyCarrierBoost::Update(rocks::World& world, const rocks::Ve
             drawn = Draw(world, vapor_, pose,
                          rocks::Vec3d(VaporLength, VaporRadius, VaporRadius) * grown);
             if (drawn) {
-                drawn =
-                    SetScalar(world, material.Value(), amount_,
-                              VaporDensity * rocks::math::SmoothStep(VaporStart, VaporPeak, since) *
-                                  (1.0 - gone));
+                drawn = SetSkyCarrierScalar(
+                    world, material.Value(), amount_,
+                    VaporDensity * rocks::math::SmoothStep(VaporStart, VaporPeak, since) *
+                        (1.0 - gone));
             }
         }
 
@@ -217,7 +192,7 @@ rocks::Result<void> SkyCarrierBoost::Update(rocks::World& world, const rocks::Ve
             return rocks::Result<void>::Failure(material.Error());
         }
 
-        if (auto lit = SetScalar(world, material.Value(), strength_, strength); !lit) {
+        if (auto lit = SetSkyCarrierScalar(world, material.Value(), strength_, strength); !lit) {
             return lit;
         }
     }
