@@ -17811,6 +17811,8 @@ bool DrawMeshUpdateScene(graphics::Device& device, Allocator& allocator,
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle color;
         render::RenderHandle velocity;
+        // 이전 프레임이 없는 첫 프레임에는 velocity 출력이 없다(22.9절 RA8).
+        const bool hasVelocity = step != 0;
         if (ok) {
             render::RenderGraph graph(graphDesc);
             Array<render::RendererSceneOutput> outputs(allocator);
@@ -17819,13 +17821,17 @@ bool DrawMeshUpdateScene(graphics::Device& device, Allocator& allocator,
                  gpu.AddScenePasses(device, handles, graph, cache, MeshUpdateSceneId, outputs,
                                     frameRetired)
                      .IsOk() &&
-                 outputs.Size() == 1 && !outputs[0].velocity.IsNull();
+                 outputs.Size() == 1 && outputs[0].velocity.IsNull() != hasVelocity;
             if (ok) {
                 auto colorHandle = graph.ExportTexture(outputs[0].sceneColor);
-                auto velocityHandle = graph.ExportTexture(outputs[0].velocity);
                 color = colorHandle ? colorHandle.Value() : render::RenderHandle{};
+                ok = colorHandle.IsOk();
+            }
+
+            if (ok && hasVelocity) {
+                auto velocityHandle = graph.ExportTexture(outputs[0].velocity);
                 velocity = velocityHandle ? velocityHandle.Value() : render::RenderHandle{};
-                ok = colorHandle.IsOk() && velocityHandle.IsOk();
+                ok = velocityHandle.IsOk();
             }
 
             ok = ok && graph.Execute().IsOk();
@@ -17839,7 +17845,8 @@ bool DrawMeshUpdateScene(graphics::Device& device, Allocator& allocator,
         Array<uint8> colorBytes(allocator);
         Array<uint8> velocityBytes(allocator);
         ok = ok && ReadExported(device, handles, color, pixels * 4 * sizeof(uint16), colorBytes) &&
-             ReadSceneVelocity(device, handles, velocity, pixels, velocityBytes) &&
+             (hasVelocity ? ReadSceneVelocity(device, handles, velocity, pixels, velocityBytes)
+                          : velocityBytes.TryResize(pixels * 2 * sizeof(uint16)).IsOk()) &&
              append(run.color, colorBytes) && append(run.velocity, velocityBytes);
         Check(ok, "scene MU draws and reads back its frame");
         RetireHandle(device, handles, color, removals);
