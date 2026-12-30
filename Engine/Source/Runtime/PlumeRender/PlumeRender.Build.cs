@@ -18,10 +18,10 @@ public sealed class PlumeRender : EngineModuleRules
 
     // World: the WorldSubsystem base. EnginePlume: the PlumeSceneBridge interface, the Plume World subsystem and the effect component.
     // WorldIntegration: the RenderSceneSubsystem particle rows and the RenderParticleSource interface. RenderData: the particle frame and the
-    // local bounds of a row.
-    protected override string[] PublicDependencies => ["World", "EnginePlume", "WorldIntegration", "RenderData"];
+    // local bounds of a row. Plume: the renderer state keeps read binding values and the pixel coverage mode (public header types); the
+    // scene side also reads the instance tick serial, emitter particle buffers and sprite layouts.
+    protected override string[] PublicDependencies => ["World", "EnginePlume", "WorldIntegration", "RenderData", "Plume"];
 
-    // Plume: the system instance tick count and bounds the scene side reads. ModuleLoader: the module start context that finds the World
-    // subsystem catalog.
-    protected override string[] PrivateDependencies => ["Plume", "ModuleLoader"];
+    // ModuleLoader: the module start context that finds the World subsystem catalog.
+    protected override string[] PrivateDependencies => ["ModuleLoader"];
 }

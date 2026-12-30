@@ -249,6 +249,15 @@ public:
         return data_;
     }
 
+    // 인스턴스를 더할 때 쓴 공유 값이다(인스턴스가 없으면 null). SystemData와 다르면 인스턴스가 옛
+    // 실행 설정으로 돈다(자산이 바뀐 뒤 다시 활성하기 전 — 장면 표현은 그동안 렌더러 값을 새로 읽지
+    // 않는다. 인스턴스가 tick하면 읽은 값이 낡아 묶음을 내지 않고, 일시정지로 tick 표지가 그대로면
+    // 앞서 읽은 값으로 낸다 — Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.5절
+    // 건너뛰기 3·4).
+    const PlumeSystemRuntimeData* InstanceSystemData() const noexcept {
+        return effectData_;
+    }
+
     // 활성한다(UE Activate·ActivateInternal 단계 — 8.22.5절). reset이면 이미 돌고 있어도 처음부터
     // 다시 돈다. 준비 전이면 준비 뒤로 미룬다. 로드 실패는 경고·무동작, subsystem 없음은
     // 무동작(둘 다 autoDestroy면 파괴 요청), 인스턴스를 더하지 못하면 경고 뒤 완료 처리다.

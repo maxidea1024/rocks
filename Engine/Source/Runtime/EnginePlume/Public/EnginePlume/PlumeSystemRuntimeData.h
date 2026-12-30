@@ -9,6 +9,7 @@
 #include <Core/Text/String.h>
 #include <Core/TypeKey.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <EnginePlume/PlumeRendererDrawSlot.h>
 #include <EnginePlume/PlumeRuntimeLightRenderer.h>
 #include <EnginePlume/PlumeRuntimeMeshRenderer.h>
 #include <EnginePlume/PlumeRuntimeRibbonRenderer.h>
@@ -87,6 +88,9 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
     Array<PlumeRuntimeRibbonRenderer> ribbonRenderers;
     Array<PlumeRuntimeMeshRenderer> meshRenderers;
     Array<PlumeRuntimeLightRenderer> lightRenderers;
+    // 시스템 그리기 순서다(위 넷의 렌더러 전부를 sortOrderHint·emitter·renderer 순 — 10.18.5절,
+    // PUD425). Sprite 원소의 drawOrder가 이 목록 안 자리다.
+    Array<PlumeRendererDrawSlot> rendererDrawOrder;
     // 포트 근원 차례의 실행 객체(User 자리 null)와 settings.ports가 가리키는 테이블이다(9.10.7절).
     Array<UniquePtr<PlumePortRuntime>> portRuntimes;
     Array<const PlumePortRuntime*> portTable;
@@ -107,13 +111,14 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
 // 오류(Error 로그 하나와 함께 — compiled는 소비된다): system·names 없음 InvalidArgument, 이미터 판
 // 수(= slot 수)와 compiled 이미터 수가 다름·찾지 못한 판(nullptr) CorruptData, 시스템
 // 또는 이미터 fixedBounds가 min > max·비유한 InvalidArgument, fixedTick 비유한·warmup 수 음수·
-// warmup 간격 비유한 InvalidArgument, User 매개변수 저장 형식 오류(LoadPlumeParameters와 같은
-// 코드 — 모르는 타입 NotFound, 크기·값 CorruptData, 중복 AlreadyExists 등), emitterRenderers가
-// 비었는데 판에 렌더러가 있음·수가 slot 수와 다름·null 렌더러 InvalidArgument, 포트 근원이 있는데
-// registry·access 없음 InvalidArgument, portObjects 수가 근원 수와 다름·Object 근원 자리 null·User
-// 근원 자리에 객체·User 근원 이름의 DataPort 매개변수나 기본 객체 없음·포트 객체 class가 근원
-// 타입과 다름 CorruptData, 포트 객체 읽기(AcquireType·Resolve)·MakeRuntime 오류, 할당 실패
-// OutOfMemory.
+// warmup 간격 비유한 InvalidArgument, Sprite SubUV 수 비유한·int32 밖 InvalidArgument·cutout 정점
+// 수가 프레임마다 0·4·8로 나뉘지 않음 CorruptData(PUD434), User 매개변수 저장 형식
+// 오류(LoadPlumeParameters와 같은 코드 — 모르는 타입 NotFound, 크기·값 CorruptData, 중복
+// AlreadyExists 등), emitterRenderers가 비었는데 판에 렌더러가 있음·수가 slot 수와 다름·null 렌더러
+// InvalidArgument, 포트 근원이 있는데 registry·access 없음 InvalidArgument, portObjects 수가 근원
+// 수와 다름·Object 근원 자리 null·User 근원 자리에 객체·User 근원 이름의 DataPort 매개변수나 기본
+// 객체 없음·포트 객체 class가 근원 타입과 다름 CorruptData, 포트 객체
+// 읽기(AcquireType·Resolve)·MakeRuntime 오류, 할당 실패 OutOfMemory.
 ROCKS_ENGINEPLUME_API Result<SharedPtr<PlumeSystemRuntimeData>>
 MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled, const PlumeSystemRuntimeInput& input,
                            Allocator& allocator) noexcept;

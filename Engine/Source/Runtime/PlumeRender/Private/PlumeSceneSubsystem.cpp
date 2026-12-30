@@ -2,14 +2,18 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Move.h>
 #include <EnginePlume/EffectComponent.generated.h>
 #include <EnginePlume/EffectComponent.h>
+#include <EnginePlume/PlumeSystemRuntimeData.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/Rendering/WantsRenderScenePrimitive.h>
 
 #include "PlumeRenderLog.h"
+#include "PlumeRendererStates.h"
+#include "PlumeSpriteFrameBuilder.h"
 
 // Plume 장면 표현이다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4절 PU6c2 —
 // UE FNiagaraSceneProxy 등록·post-tick 경계 갱신 NC:1767–1780).
@@ -40,7 +44,7 @@ constexpr usize PlumeSceneOptionalDependencyCount = 2;
 } // namespace
 
 PlumeSceneSubsystem::PlumeSceneSubsystem(Allocator& allocator) noexcept
-    : proxies_(allocator), indexOf_(allocator) {
+    : allocator_(allocator), proxies_(allocator), indexOf_(allocator) {
 }
 
 PlumeSceneSubsystem::~PlumeSceneSubsystem() noexcept = default;
@@ -65,6 +69,12 @@ WorldSubsystemType PlumeSceneSubsystem::Type() noexcept {
 }
 
 Result<void> PlumeSceneSubsystem::Initialize(World& world) noexcept {
+    auto sprites = UniquePtr<PlumeSpriteFrameBuilder>::TryMake(allocator_, allocator_);
+    if (!sprites) {
+        return Result<void>::Failure(sprites.Error());
+    }
+
+    sprites_ = Move(sprites.Value());
     world_ = &world;
     return Result<void>::Success();
 }
@@ -145,11 +155,11 @@ Result<void> PlumeSceneSubsystem::AddEffect(ObjectHandle component) noexcept {
         return Result<void>::Failure(inserted.Error());
     }
 
-    EffectSceneProxy proxy;
+    EffectSceneProxy proxy(allocator_);
     proxy.component = component;
     proxy.primitive = primitive;
     // 용량을 잡아 두어 실패하지 않는다.
-    (void)proxies_.TryPushBack(proxy);
+    (void)proxies_.TryPushBack(Move(proxy));
     return Result<void>::Success();
 }
 
@@ -189,6 +199,34 @@ void PlumeSceneSubsystem::OnEffectTicked(ObjectHandle component) noexcept {
     }
 }
 
+void PlumeSceneSubsystem::ReadRendererValues(EffectSceneProxy& proxy,
+                                             const EffectComponent& effect) noexcept {
+    const SharedPtr<const PlumeSystemRuntimeData>& data = effect.SystemData();
+    const PlumeSystemInstance* instance = effect.Instance();
+    // 인스턴스가 컴포넌트의 지금 실행 설정이 아닌 옛 설정으로 돌면 읽지 않는다. 그동안 표현은 앞서
+    // 읽은 설정·값을 그대로 두고, 묶음은 건너뛰기 3·4대로 낸다(10.18.5절).
+    if (!data || instance == nullptr || effect.InstanceSystemData() != data.Get()) {
+        return;
+    }
+
+    if (proxy.data.Get() != data.Get()) {
+        proxy.data = data;
+        if (auto built = PlumeBuildRendererStates(*data, defaultPixelCoverage_, proxy.renderers);
+            !built) {
+            proxy.data = SharedPtr<const PlumeSystemRuntimeData>();
+            Log::Warning(LogPlumeRender,
+                         "Effect component #{Slot} renderer states were not made ({Error}); it is "
+                         "not drawn until its next tick",
+                         proxy.component.slot, ErrorCodeName(built.Error()));
+            return;
+        }
+    }
+
+    // 이 tick 뒤 첫 build가 buildSerial_ + 1이다.
+    PlumeReadRendererStates(*data, *instance, buildSerial_ + 1, proxy.renderers);
+    proxy.readTickSerial = instance->TickSerial();
+}
+
 void PlumeSceneSubsystem::UpdateTickedProxy(EffectSceneProxy& proxy) noexcept {
     const double worldDelta = static_cast<double>(plume_->FrameDeltaSeconds());
     const uint64 frameIndex = plume_->FrameIndex();
@@ -207,6 +245,7 @@ void PlumeSceneSubsystem::UpdateTickedProxy(EffectSceneProxy& proxy) noexcept {
                 return;
             }
 
+            ReadRendererValues(proxy, effect);
             if (effect.UpdateSceneBounds(worldDelta, frameIndex)) {
                 next = effect.SceneBounds();
                 send = true;
@@ -225,10 +264,47 @@ void PlumeSceneSubsystem::UpdateTickedProxy(EffectSceneProxy& proxy) noexcept {
     }
 }
 
-Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena&, Span<const render::ViewDesc>,
-                                                 render::RenderParticleFrame&) noexcept {
-    // Sprite 묶음은 PU6c3에서 낸다(10.18.5절).
-    return Result<void>::Success();
+Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const render::ViewDesc>,
+                                                 render::RenderParticleFrame& out) noexcept {
+    if (plume_ == nullptr || world_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    sprites_->Clear();
+    ++buildSerial_;
+    for (const EffectSceneProxy& proxy : proxies_) {
+        // 1. 행이 아직 실리지 않음(null 행 포함).
+        const render::RenderInstanceId object = scene_->ParticleInstanceOf(proxy.primitive);
+        if (object.slot.IsNull() || !proxy.data || proxy.renderers.IsEmpty()) {
+            continue;
+        }
+
+        Result<void> added = Result<void>::Success();
+        (void)world_->With<EffectComponent>(proxy.component, [&](EffectComponent& effect) noexcept {
+            // 2. 실효 그리기 거짓, 3. 인스턴스 없음·옛 실행 설정으로 돎, 4. 이 인스턴스의 값을
+            // 아직 읽지 않음(첫 tick 전 — 다시 만든 인스턴스 포함).
+            const PlumeSystemInstance* instance = effect.Instance();
+            if (!effect.IsRenderingEffective() || instance == nullptr ||
+                effect.InstanceSystemData() != proxy.data.Get() ||
+                instance->TickSerial() != proxy.readTickSerial) {
+                return;
+            }
+
+            PlumeSpriteBatchInput input;
+            input.object = object;
+            input.data = proxy.data.Get();
+            input.instance = instance;
+            input.renderers = proxy.renderers.View();
+            input.componentOrigin = effect.WorldLocation();
+            input.buildSerial = buildSerial_;
+            added = sprites_->Add(input);
+        });
+        if (!added) {
+            return added;
+        }
+    }
+
+    return sprites_->Write(arena, out, overflowReported_);
 }
 
 const EffectSceneProxy* PlumeSceneSubsystem::FindEffect(ObjectHandle component) const noexcept {
@@ -237,15 +313,14 @@ const EffectSceneProxy* PlumeSceneSubsystem::FindEffect(ObjectHandle component) 
 }
 
 void PlumeSceneSubsystem::RemoveProxyAt(uint32 index) noexcept {
-    const EffectSceneProxy removed = proxies_[index];
     if (scene_ != nullptr) {
-        scene_->RemovePrimitive(removed.primitive);
+        scene_->RemovePrimitive(proxies_[index].primitive);
     }
 
-    (void)indexOf_.Erase(removed.component);
+    (void)indexOf_.Erase(proxies_[index].component);
     const uint32 last = static_cast<uint32>(proxies_.Size() - 1);
     if (index != last) {
-        proxies_[index] = proxies_[last];
+        proxies_[index] = Move(proxies_[last]);
         if (uint32* moved = indexOf_.Find(proxies_[index].component)) {
             *moved = index;
         }

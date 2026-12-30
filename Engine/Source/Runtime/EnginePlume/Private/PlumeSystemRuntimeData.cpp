@@ -2,6 +2,8 @@
 
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/Compiler.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -51,8 +53,8 @@ PlumeSystemRuntimeData::PlumeSystemRuntimeData(Allocator& allocator) noexcept
     : name(allocator), emitters(allocator), userParameters(allocator), userNames(allocator),
       userBytes(allocator), boundsCalculators(allocator), boundsNames(allocator),
       spriteRenderers(allocator), ribbonRenderers(allocator), meshRenderers(allocator),
-      lightRenderers(allocator), portRuntimes(allocator), portTable(allocator),
-      userPortRuntimes(allocator), userPorts(allocator) {
+      lightRenderers(allocator), rendererDrawOrder(allocator), portRuntimes(allocator),
+      portTable(allocator), userPortRuntimes(allocator), userPorts(allocator) {
 }
 
 PlumeSystemRuntimeData::~PlumeSystemRuntimeData() = default;
@@ -249,19 +251,94 @@ Result<void> CheckSlotRenderers(const PlumeSystemRuntimeInput& input) noexcept {
     return Result<void>::Success();
 }
 
-// 렌더러 하나의 layout을 runtime 원소로 풀어 list에 더한다(종류별 같은 꼴 — 10.12.5·10.14.5절).
-template <class Runtime, class Properties>
-Result<void> RuntimeLayout(const Properties& properties, usize slot, usize index,
+// SubUV 축 하나의 프레임 수다(10.13.1절 규칙 — 비유한·int32 밖이면 거짓, 1보다 작으면 1).
+bool RuntimeSubImagesOf(double value, int32& frames) noexcept {
+    if (!math::IsFinite(value) || !math::TryTruncToInt32(value, frames)) {
+        return false;
+    }
+
+    frames = math::Max(frames, 1);
+    return true;
+}
+
+// Sprite 그리기 설정을 복사한다(10.18.5절 — 저장 값 그대로, SubUV 수와 프레임당 cutout 정점 수는
+// 정해 둠). 오류(Error 로그 하나와 함께 — PUD434): SubUV 수 비유한·int32 밖 InvalidArgument, cutout
+// 정점 수가 프레임마다 0·4·8로 나뉘지 않음 CorruptData, OutOfMemory.
+Result<void> RuntimeSpriteDraw(const PlumeSpriteRendererProperties& sprite, StringView label,
+                               PlumeSpriteDrawSettings& out) noexcept {
+    out.sourceMode = sprite.sourceMode;
+    out.alignment = sprite.alignment;
+    out.facing = sprite.facing;
+    out.pivotInUvSpace = sprite.pivotInUvSpace;
+    out.macroUvRadius = sprite.macroUvRadius;
+    out.removeHmdRollInVr = sprite.removeHmdRollInVr;
+    out.castShadows = sprite.castShadows;
+#if ROCKS_WITH_EDITOR_DATA
+    out.includeInHitProxy = sprite.includeInHitProxy;
+#endif
+    out.pixelCoverageMode = sprite.pixelCoverageMode;
+    out.pixelCoverageBlend = sprite.pixelCoverageBlend;
+    out.minFacingCameraBlendDistance = sprite.minFacingCameraBlendDistance;
+    out.maxFacingCameraBlendDistance = sprite.maxFacingCameraBlendDistance;
+    out.sortMode = sprite.sortMode;
+    out.sortOnlyWhenTranslucent = sprite.sortOnlyWhenTranslucent;
+    out.sortPrecision = sprite.sortPrecision;
+    out.subImageBlend = sprite.subImageBlend;
+    out.enableCameraDistanceCulling = sprite.enableCameraDistanceCulling;
+    out.minCameraDistance = sprite.minCameraDistance;
+    out.maxCameraDistance = sprite.maxCameraDistance;
+    out.rendererVisibility = sprite.rendererVisibility;
+    out.motionVectorSetting = sprite.motionVectorSetting;
+    if (!RuntimeSubImagesOf(sprite.subImageSize.x, out.subImagesX) ||
+        !RuntimeSubImagesOf(sprite.subImageSize.y, out.subImagesY)) {
+        Log::Error(LogEnginePlume,
+                   "Plume sprite renderer {Renderer} SubUV size ({X}, {Y}) is not finite or does "
+                   "not fit int32",
+                   label, sprite.subImageSize.x, sprite.subImageSize.y);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize frames = static_cast<usize>(out.subImagesX) * static_cast<usize>(out.subImagesY);
+    const usize vertices = sprite.cutoutVertices.Size();
+    const usize perFrame = vertices / frames;
+    if (vertices % frames != 0 || (perFrame != 0 && perFrame != 4 && perFrame != 8)) {
+        Log::Error(LogEnginePlume,
+                   "Plume sprite renderer {Renderer} has {Vertices} cutout vertices for {Frames} "
+                   "SubUV frames; expected 0, 4 or 8 per frame",
+                   label, vertices, frames);
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    out.cutoutVertexCount = static_cast<uint32>(perFrame);
+    out.cutoutVertices.Clear();
+    if (auto reserved = out.cutoutVertices.TryReserve(vertices); !reserved) {
+        return reserved;
+    }
+
+    for (const Vec2& vertex : sprite.cutoutVertices) {
+        (void)out.cutoutVertices.TryPushBack(vertex);
+    }
+
+    return Result<void>::Success();
+}
+
+// Sprite 렌더러 하나를 푼다: layout(RuntimeLayout과 같음) 다음 그리기 설정 사본이다(10.18.5절).
+// 오류: layout 오류, RuntimeSpriteDraw 오류.
+Result<void> RuntimeSprite(const PlumeSpriteRendererProperties& sprite, usize slot, usize index,
                            const PlumeCompiledEmitterData& compiled,
                            const PlumeRendererBindingContext& context, StringView label,
-                           Array<Runtime>& list) noexcept {
-    Runtime runtime(list.GetAllocator());
+                           Array<PlumeRuntimeSpriteRenderer>& list) noexcept {
+    PlumeRuntimeSpriteRenderer runtime(list.GetAllocator());
     runtime.emitter = static_cast<uint32>(slot);
     runtime.renderer = static_cast<uint32>(index);
-    runtime.sortOrderHint = properties.sortOrderHint;
-    if (auto built = runtime.layout.Build(properties, compiled.particleLayout, context, label);
+    runtime.sortOrderHint = sprite.sortOrderHint;
+    if (auto built = runtime.layout.Build(sprite, compiled.particleLayout, context, label);
         !built) {
         return built;
+    }
+
+    if (auto copied = RuntimeSpriteDraw(sprite, label, runtime.settings); !copied) {
+        return copied;
     }
 
     return list.TryPushBack(Move(runtime));
@@ -547,6 +624,99 @@ Result<void> RuntimeLightReaders(const PlumeDataSetLayout& instanceLayout,
     return Result<void>::Success();
 }
 
+// Sprite 렌더러마다 매개변수·enabled·보이기 tag binding 리더를 만든다(10.18.5절 — Light와 같은
+// 규칙, 보이기 tag는 속성 정책).
+// 오류: OutOfMemory, 엔진 타입 등록 오류.
+Result<void> RuntimeSpriteReaders(const PlumeDataSetLayout& instanceLayout,
+                                  Span<const PlumeSimUserParameter> users,
+                                  Array<PlumeRuntimeSpriteRenderer>& sprites) noexcept {
+    for (PlumeRuntimeSpriteRenderer& sprite : sprites) {
+        if (auto built = sprite.parameters.Build(sprite.layout.ParameterBindings(),
+                                                 PlumeRendererParameterPolicy::Attribute,
+                                                 instanceLayout, users);
+            !built) {
+            return built;
+        }
+
+        const PlumeRendererParameterBinding& enabled = sprite.layout.EnabledBinding();
+        const usize enabledCount = enabled.name.IsEmpty() ? 0 : 1;
+        if (auto built = sprite.enabled.Build(
+                Span<const PlumeRendererParameterBinding>(&enabled, enabledCount),
+                PlumeRendererParameterPolicy::Enabled, instanceLayout, users);
+            !built) {
+            return built;
+        }
+
+        const PlumeRendererParameterBinding& tag = sprite.layout.VisibilityTagBinding();
+        const usize tagCount = tag.name.IsEmpty() ? 0 : 1;
+        if (auto built = sprite.visibilityTag.Build(
+                Span<const PlumeRendererParameterBinding>(&tag, tagCount),
+                PlumeRendererParameterPolicy::Attribute, instanceLayout, users);
+            !built) {
+            return built;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 종류별 목록의 렌더러를 그리기 순서 목록에 더한다.
+template <class Runtime>
+Result<void> RuntimeDrawSlots(const Array<Runtime>& list,
+                              Array<PlumeRendererDrawSlot>& order) noexcept {
+    for (const Runtime& runtime : list) {
+        PlumeRendererDrawSlot slot;
+        slot.emitter = runtime.emitter;
+        slot.renderer = runtime.renderer;
+        slot.sortOrderHint = runtime.sortOrderHint;
+        if (auto pushed = order.TryPushBack(slot); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 시스템 그리기 순서를 만들고 Sprite 원소에 자리를 적는다(10.18.5절, PUD425 — sortOrderHint
+// 오름차순, 같으면 emitter·renderer 순이라 순서가 늘 정해진다). 오류: OutOfMemory.
+Result<void> RuntimeDrawOrder(PlumeSystemRuntimeData& data) noexcept {
+    Array<PlumeRendererDrawSlot>& order = data.rendererDrawOrder;
+    order.Clear();
+    if (auto reserved = order.TryReserve(data.spriteRenderers.Size() + data.ribbonRenderers.Size() +
+                                         data.meshRenderers.Size() + data.lightRenderers.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    (void)RuntimeDrawSlots(data.spriteRenderers, order);
+    (void)RuntimeDrawSlots(data.ribbonRenderers, order);
+    (void)RuntimeDrawSlots(data.meshRenderers, order);
+    (void)RuntimeDrawSlots(data.lightRenderers, order);
+    algo::Sort(order.View(),
+               [](const PlumeRendererDrawSlot& a, const PlumeRendererDrawSlot& b) noexcept {
+                   if (a.sortOrderHint != b.sortOrderHint) {
+                       return a.sortOrderHint < b.sortOrderHint;
+                   }
+
+                   if (a.emitter != b.emitter) {
+                       return a.emitter < b.emitter;
+                   }
+
+                   return a.renderer < b.renderer;
+               });
+    for (PlumeRuntimeSpriteRenderer& sprite : data.spriteRenderers) {
+        for (usize index = 0; index < order.Size(); ++index) {
+            if (order[index].emitter == sprite.emitter &&
+                order[index].renderer == sprite.renderer) {
+                sprite.drawOrder = static_cast<uint32>(index);
+                break;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 이미터 slot 하나의 렌더러를 푼다(10.12.5·10.14.5·10.14.6절 — UE CacheFromCompiledData·
 // CreateBoundsCalculator). Dynamic 경계면 켜진 렌더러의 경계 서술과 그 이름을 calculators·names에,
 // 켜진 이미터의 켜진 Sprite·Ribbon·Mesh·Light 렌더러는 layout을 풀어 data의 종류별 목록에 더한다.
@@ -611,7 +781,7 @@ RuntimeRenderers(const PlumeSystemRuntimeInput& input, usize slot,
 
         Result<void> built = Result<void>::Success();
         if (const PlumeSpriteRendererProperties* sprite = renderer.AsSprite()) {
-            built = RuntimeLayout(*sprite, slot, index, compiled, context, label.View(),
+            built = RuntimeSprite(*sprite, slot, index, compiled, context, label.View(),
                                   data.spriteRenderers);
         } else if (const PlumeRibbonRendererProperties* ribbon = renderer.AsRibbon()) {
             built = RuntimeRibbon(*ribbon, slot, index, compiled, context, label.View(),
@@ -755,6 +925,16 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
                                           data.meshRenderers);
         !readers) {
         return MakeResult::Failure(readers.Error());
+    }
+
+    if (auto readers = RuntimeSpriteReaders(consumed.instanceLayout, data.userParameters.View(),
+                                            data.spriteRenderers);
+        !readers) {
+        return MakeResult::Failure(readers.Error());
+    }
+
+    if (auto ordered = RuntimeDrawOrder(data); !ordered) {
+        return MakeResult::Failure(ordered.Error());
     }
 
     data.compiled = Move(consumed);
