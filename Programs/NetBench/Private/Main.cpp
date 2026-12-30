@@ -8,11 +8,11 @@
 // 네트워킹 부하 측정 도구다(Docs/Design/GameNetworking 7.34절). 장면마다 여러 번 돌려 가운데 값을
 // 낸다. 같은 seed의 실행끼리 봇이 받은 평문이 다르면 결과를 내지 않고 실패한다.
 //
-// 사용: NetBench [--scene steady|burst|busy|crowd]... [--runs N] [--json] [--connections N]
+// 사용: NetBench [--scene steady|burst|busy|crowd|mixed]... [--runs N] [--json] [--connections N]
 //   [--actors N] [--movers N] [--neighbors N] [--map-side <cm>] [--burst N] [--crowd N]
 //   [--crowd-movers N] [--tick-rate N] [--warm N] [--ticks N] [--send-rate N] [--seed N]
 //   [--set <CVar>=<값>]...
-// --scene이 없으면 넷을 모두 돌린다. --json은 표 대신 장면마다 한 줄을 쓴다.
+// --scene이 없으면 모두 돌린다. --json은 표 대신 장면마다 한 줄을 쓴다.
 namespace {
 
 using namespace rocks;

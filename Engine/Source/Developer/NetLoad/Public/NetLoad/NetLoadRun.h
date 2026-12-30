@@ -25,11 +25,14 @@ enum class NetLoadScene : uint8 {
     Busy,
     // Steady에 더해, 접속자 모두가 매 tick 바뀌는 5,000개 속에 모여 있다.
     Crowd,
+    // Steady와 수는 같지만 움직이는 것이 넷에 하나씩 다르다: 포탑이 도는 탈것, 거기 붙어 가만히
+    // 있는 것, 거기 붙어 걷는 것, 원을 그리며 도는 것. 모두 속도가 있다.
+    Mixed,
 };
 
-inline constexpr usize NetLoadSceneCount = 4;
+inline constexpr usize NetLoadSceneCount = 5;
 
-// "steady", "burst", "busy", "crowd"다.
+// "steady", "burst", "busy", "crowd", "mixed"다.
 ROCKS_NETLOAD_API StringView NetLoadSceneName(NetLoadScene scene) noexcept;
 
 struct NetLoadSetting {
