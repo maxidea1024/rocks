@@ -797,7 +797,16 @@ ModuleLoader::~ModuleLoader() noexcept {
 }
 
 bool ModuleLoader::OnLoaderThread() const noexcept {
-    return platform::CurrentThreadId() == loaderThread_;
+    return platform::CurrentThreadId() == AtomicLoad<MemoryOrder::Acquire>(&loaderThread_);
+}
+
+void ModuleLoader::AdoptCurrentThread() noexcept {
+    if (loadDepth_ != 0 || shutdownInProgress_) {
+        platform::Fatal("ModuleLoader::AdoptCurrentThread called while modules are starting or "
+                        "shutting down");
+    }
+
+    AtomicStore<MemoryOrder::Release>(&loaderThread_, platform::CurrentThreadId());
 }
 
 usize ModuleLoader::IndexOf(StringView name) const noexcept {
@@ -819,10 +828,8 @@ bool ModuleLoader::RejectStart(ModuleLoadReport& report, StringView requested,
         WriteReportName(report, report.failed, requested);
         WriteReportText(report, report.stage, phase ? "StartPhase" : "Load");
         WriteReportText(report, report.message,
-                        phase ? "Loading phase {} must be started on the thread that created the "
-                                "module loader"
-                              : "Module {} must be loaded on the thread that created the module "
-                                "loader",
+                        phase ? "Loading phase {} must be started on the module loader thread"
+                              : "Module {} must be loaded on the module loader thread",
                         requested);
         return true;
     }
@@ -1298,8 +1305,7 @@ ModuleLoadReport ModuleLoader::AttachTypeRegistrar(ModuleTypeRegistrar& registra
         report.code = ModuleLoadCode::WrongThread;
         WriteReportText(report, report.stage, "AttachTypeRegistrar");
         WriteReportText(report, report.message,
-                        "A type registrar must be attached on the thread that created the module "
-                        "loader");
+                        "A type registrar must be attached on the module loader thread");
         return report;
     }
 

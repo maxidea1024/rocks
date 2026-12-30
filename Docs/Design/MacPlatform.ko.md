@@ -59,7 +59,7 @@ UE와 같이 메인 스레드와 게임 스레드를 나눈다(MD1). Cocoa는 �
   2. 게임 스레드(`platform::Thread`, 이름 "GameThread")를 띄워 본문을 돌린다. 스택은 UE와 같이 Debug 64 MB, 그 밖 128 MB다(`CocoaThread.cpp:11–16`, 이름 있는 상수). macOS 보조 스레드 기본값 512 KB로는 지금 8 MB 주 스레드에서 돌던 본문을 감당하지 못한다.
   3. 메인 스레드는 `[NSApp run]`을 돈다.
   4. 본문이 돌아오면 게임 스레드는 "메인 스레드 닫힘" 표시를 세운다. 그다음 마지막 동작으로 메인 큐에 정지 블록(`[NSApp stop:]`와 빈 이벤트 하나)을 넣고 끝난다.
-  5. 메인 스레드는 run loop를 빠져나와 게임 스레드를 join하고 본문 반환값을 돌려준다. 그 뒤 Launch 정리(모듈 내리기 등)는 메인 스레드에서 돈다.
+  5. 메인 스레드는 run loop를 빠져나와 게임 스레드를 join하고 본문 반환값을 돌려준다. 그 뒤 Launch 정리는 메인 스레드에서 돈다. 모듈은 게임 스레드가 시작하고 내린다([모듈 로더](ModuleLoader/03-Design/03.17-LoaderThreadHandover.ko.md) 3.17절).
 - **Quit:**
   - Quit 메뉴(Cmd+Q)는 `terminate:`가 아니라 delegate의 `requestQuit:`로 `launch::RequestTermination()`만 부른다. 엔진이 다음 프레임에 정상 종료하고, 호스트가 돌아온 뒤 Launch 정리까지 돈다.
   - 시스템 종료 요청(로그아웃·재시동·Dock 종료)의 `applicationShouldTerminate:`는 종료 요청 다리로 잇고 늘 `NSTerminateLater`를 돌려준다(UE `LaunchMac.cpp:229–242`). AppKit은 응답을 모달 run loop에서 기다리므로 `[NSApp stop:]`으로는 바깥 run이 돌아오지 않는다. 그래서 본문이 끝나면 메인 큐의 정지 블록이 `replyToApplicationShouldTerminate:YES`로 응답하고, `applicationWillTerminate:`가 게임 스레드를 join한 뒤 본문 종료 코드로 `exit`한다.
