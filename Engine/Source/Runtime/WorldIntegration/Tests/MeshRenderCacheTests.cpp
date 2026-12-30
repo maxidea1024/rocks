@@ -184,6 +184,7 @@ struct MeshRig {
     static bool FillPolyte(MeshPolyte& polyte, FieldKind kind, const BulkDataRef& tables,
                            const BulkDataRef& root, const BulkDataRef& page) noexcept {
         polyte.positionPrecision = -2;
+        polyte.fallbackError = 0.75f;
         polyte.normalBits = 9;
         polyte.texCoordChannels = 1;
         polyte.sectionCount = 1;
@@ -1003,7 +1004,8 @@ TEST(WorldIntegration_MeshRenderCachePolyte) {
     REQUIRE(polyte != nullptr);
     CHECK(polyte->counts.pages == 3 && polyte->counts.rootPages == 1 && polyte->counts.parts == 3);
     CHECK(polyte->positionPrecision == -2 && polyte->normalBits == 9 &&
-          polyte->texCoordChannels == 1 && polyte->sectionCount == 1 && !polyte->colors);
+          polyte->texCoordChannels == 1 && polyte->sectionCount == 1 && !polyte->colors &&
+          polyte->fallbackError == 0.75f);
     REQUIRE(polyte->pageBytes.Size() == 3);
     REQUIRE(polyte->uvDensities.Size() == MeshUvDensityChannels);
     CHECK(polyte->uvDensities[0] == 32.0f && polyte->uvDensities[1] == 0.0f);

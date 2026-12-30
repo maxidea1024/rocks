@@ -51,6 +51,7 @@
 #include "MaterialSceneRayHit.h"
 #include "MaterialSceneRayMask.h"
 #include "MaterialSceneRayShadow.h"
+#include "MaterialSceneRayShadowPolyte.h"
 #include "MaterialSceneRibbons.h"
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneShadowQuality.h"
@@ -13554,9 +13555,11 @@ struct PolyteSceneMesh {
     PolyteTestMesh polyte;
 };
 
+// ordinaryScale은 보통 메시(대체 메시)의 위치에만 곱한다.
 bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
                          Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
-                         PolyteScenePushed ordinary, PolyteSceneMesh& out) noexcept {
+                         PolyteScenePushed ordinary, PolyteSceneMesh& out,
+                         float ordinaryScale = 1.0f) noexcept {
     const bool skinned = PolyteSceneIsSkinned(kind);
     const bool leaves = PolyteSceneHasLeaves(kind);
     const bool baked = kind == PolyteSceneMeshKind::Baked;
@@ -13624,7 +13627,7 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
             vertex.boneWeights[part] = static_cast<uint8>(shape.boneWeights[at]);
         }
 
-        vertex.position = shape.positions[index];
+        vertex.position = shape.positions[index] * ordinaryScale;
         for (uint32 channel = 0; channel < PolyteTestShape::TexCoordChannels; ++channel) {
             const Vec2& uv = shape.texCoords[channel * count + index];
             vertex.texCoords[channel * 2] = uv.x;
@@ -17735,6 +17738,196 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
         RetireHandle(device, handles, handle, removals);
     }
 }
+
+#if SANDBOX_POLYTE_BUILD
+// 대체 메시와 어긋난 Polyte 구들의 광선 추적 그림자(RayScene 7.3.1절,
+// MaterialSceneRayShadowPolyte.h)를 그리고 대조한다.
+void RunRayShadowPolyteScene(graphics::Device& device, Allocator& allocator,
+                             render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                             render::ShaderSet& projectShaders,
+                             const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                             const MaterialMesh& cube,
+                             Array<render::RenderHandle>& removals) noexcept {
+    using Object = RayShadowPolyteObject;
+    using Image = RayShadowPolyteImage;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    bool ok = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+              gpu.InstallMaterialContext(handles).IsOk();
+    Check(ok, "the scene RS Polyte renderer opens with its material context");
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    render::PolyteCaps polyteCaps = render::PolyteCapsOf(device);
+    polyteCaps.deferredShaders = gpu.HasDeferredShaders();
+    renderer.SetRaySceneCaps(rayCaps);
+    renderer.SetPolyteCaps(polyteCaps);
+    const bool draws =
+        ok && rayCaps.supported && polyteCaps.supported && polyteCaps.deferredShaders;
+    if (ok && !draws) {
+        printf("    scene RS Polyte skipped: the device does not trace rays or draw Polyte\n");
+    }
+
+    // 큰 대체 메시와 꼭 맞는 대체 메시다.
+    PolyteSceneMesh meshes[] = {PolyteSceneMesh(allocator), PolyteSceneMesh(allocator)};
+    const float scales[] = {RayShadowPolyteFallbackScale, 1.0f};
+    render::RenderMeshPolyteDesc polyteDescs[2];
+    render::RenderMeshAdd meshAdds[3];
+    uint32 pageCount = 0;
+    for (uint32 index = 0; ok && draws && index < 2; ++index) {
+        ok = MakePolyteSceneMesh(device, handles, allocator, true, PolyteSceneMeshKind::Static,
+                                 PolyteScenePushed::Formula, meshes[index], scales[index]);
+        Check(ok, "the scene RS Polyte meshes are built");
+        if (ok) {
+            polyteDescs[index] = meshes[index].polyte.Desc();
+            polyteDescs[index].fallbackError = index == 0 ? RayShadowPolyteFallbackError : 0.0f;
+            pageCount += meshes[index].polyte.PageCount();
+            meshAdds[index].id = render::RenderMeshId{SlotHandle{index, 1}};
+            meshAdds[index].desc = PolyteSceneMeshDescOf(meshes[index], polyteDescs[index], true);
+            const double radius = 100.0 * scales[index];
+            meshAdds[index].desc.bounds.extent = Vec3d::Splat(radius);
+            meshAdds[index].desc.bounds.sphereRadius = radius;
+        }
+    }
+
+    meshAdds[2] = {render::RenderMeshId{SlotHandle{2, 1}}, MeshDescOf(cube, false)};
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    render::RenderInstanceAdd objects[RayShadowPolyteObjects];
+    render::RenderMaterialId materials[RayShadowPolyteObjects][PolyteTestShape::SectionCount];
+    for (uint32 index = 0; index < RayShadowPolyteObjects; ++index) {
+        const Object object = static_cast<Object>(index);
+        for (render::RenderMaterialId& material : materials[index]) {
+            material = MaterialIdOf(object == Object::Subsurface ? TestMaterial::Subsurface
+                                    : object == Object::TwoSided ? TestMaterial::LitTwoSided
+                                                                 : TestMaterial::LitConstant);
+        }
+
+        const uint32 mesh = object == Object::Cube ? 2u : object == Object::Exact ? 1u : 0u;
+        render::RenderInstanceAdd& add = objects[index];
+        add.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        add.desc.mesh = meshAdds[mesh].id;
+        add.desc.localToWorld = RayShadowPolyteTransform(object);
+        add.desc.actorWorldPosition = add.desc.localToWorld.GetTranslation();
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(
+            materials[index], object == Object::Cube ? 1u : PolyteTestShape::SectionCount);
+        add.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    }
+
+    const render::ViewDesc view = MakeRayShadowPolyteView();
+    const render::RenderLightId light{SlotHandle{0, 1}};
+    RayShadowPolyteImages images(allocator);
+    constexpr uint32 MaxLoadFrames = 32;
+    constexpr uint32 ImageCount = static_cast<uint32>(Image::Count);
+    uint32 next = 0;
+    for (uint32 step = 0; ok && draws && next < ImageCount && step < MaxLoadFrames + ImageCount;
+         ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const Image image = static_cast<Image>(next);
+        const render::RendererSystemSettings settings = RayShadowPolyteSettings(image);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        const render::RenderLightAdd lightAdd{light, RayShadowPolyteLight(image)};
+        const render::RenderLightUpdate lightUpdate{light, lightAdd.desc};
+        render::RendererFramePacket packet;
+        packet.scene = RayShadowPolyteSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = objects;
+        } else if (image == Image::Unshadowed) {
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&lightAdd, 1);
+        } else if (image > Image::Unshadowed) {
+            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&lightUpdate, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool loaded = false;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, RayShadowPolyteSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, RayShadowPolyteSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            const render::PolyteStreamingStats stats = renderer.Polyte().Streaming().Stats();
+            loaded = ok && stats.rootPages + stats.streamingPages == pageCount;
+            Check(!loaded || renderer.Views()[0].polyte.candidates.Size() ==
+                                 static_cast<uint32>(Object::Cube),
+                  "scene RS Polyte draws its spheres with Polyte");
+            auto handle = ok ? graph.ExportTexture(outputs[0].sceneColor)
+                             : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+            exported = handle ? handle.Value() : render::RenderHandle{};
+            ok = handle.IsOk() && graph.Execute().IsOk();
+            if (!ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+        }
+
+        ok = device.WaitIdle().IsOk() && ok;
+        // page가 모두 올라올 때까지는 첫 화면을 되풀이한다.
+        if (ok && loaded) {
+            ok = ReadExported(device, handles, exported,
+                              static_cast<usize>(RayShadowPolyteSceneSize.x) *
+                                  RayShadowPolyteSceneSize.y * 4 * sizeof(uint16),
+                              images.Of(image));
+            ++next;
+        }
+
+        Check(ok, "scene RS Polyte draws and reads back its frame");
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    if (ok && draws) {
+        Check(next == ImageCount, "scene RS Polyte loads every page and draws every image");
+        if (next == ImageCount) {
+            CheckRayShadowPolyteScene(images, &Check);
+        }
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const PolyteSceneMesh& mesh : meshes) {
+        for (const render::RenderHandle handle : {mesh.vertices, mesh.indices}) {
+            if (!handle.IsNull()) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+    }
+}
+#endif
 
 // 장면 MU(인스턴스를 유지한 메시 교체 — 53.14절 FU14, MaterialSceneMeshUpdate.h)를 한 방법으로 그려
 // 프레임마다 읽는다. 끝까지 그렸으면 참이다.
@@ -36012,6 +36205,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     RunRayShadowScene(device, allocator, handles, *resources.Shaders(),
                                       *resources.ProjectShaders(),
                                       cooked.Host().SharedConstantSlots(), content, cube, removals);
+#if SANDBOX_POLYTE_BUILD
+                    RunRayShadowPolyteScene(device, allocator, handles, *resources.Shaders(),
+                                            *resources.ProjectShaders(),
+                                            cooked.Host().SharedConstantSlots(), content, cube,
+                                            removals);
+#endif
                 }
 
                 // 장면 MU(인스턴스를 유지한 메시 교체 — 53.14절 FU14).

@@ -6,7 +6,7 @@
 |---|---|---|
 | `PolytePages` | page 내용. raw 버퍼 | 스트리밍 page는 `render.polyte.streaming.pool_mb`(기본 512)까지, 루트 page는 따로 더한다. 합은 장치의 `storageBufferBytes`를 넘지 못한다 |
 | `PolyteHierarchy` | 모든 메시의 계층 노드(노드마다 uint4 열여섯)와 스킨 메시의 본 목록(8.3절) | 필요에 따라 자란다 |
-| `PolyteMeshes` | 메시마다 uint4 하나: 계층의 첫 노드, 계층 깊이, 섹션 수, 형식 | 필요에 따라 자란다 |
+| `PolyteMeshes` | 메시마다 uint4 하나: 계층의 첫 노드, 계층 깊이, 대체 메시의 오차(cm, float의 bit), 형식 | 필요에 따라 자란다 |
 | `PolyteLeaves` | cluster마다 "지금은 잎" bit 하나(4.4절) | `PolytePages`와 함께 자란다 |
 
 한 묶음의 조각은 이어진 page에 있으므로 잎 칸 하나가 page 범위를 바로 적는다. 범위 표는 두지 않는다.

@@ -107,7 +107,8 @@ RayShadowTraceConstants MakeRayShadowTraceConstants(const RayShadowLight& light,
         shader::ShaderFloat4{settings.normalBias, settings.selfIntersectionDistance,
                              settings.subsurfaceDistance, light.sourceScale};
     constants.rayShadowFade =
-        shader::ShaderFloat4{settings.subsurfaceFadeStart, settings.subsurfaceFadeEnd, 0.0f, 0.0f};
+        shader::ShaderFloat4{settings.subsurfaceFadeStart, settings.subsurfaceFadeEnd,
+                             settings.polyteErrorScale, settings.polyteErrorMaxDistance};
     return constants;
 }
 
@@ -143,6 +144,15 @@ Result<void> OpenRayShadow(Allocator& allocator, ShaderSet& shaders,
         }
     }
 
+    // Polyte가 없는 집합에는 이 CS만 없다. 그때 그림자는 고정 거리를 쓴다.
+    if (auto stage =
+            OpenRayShadowStage(allocator, shaders, slots, RayShadowSurfaceErrorComputeType,
+                               shader::ShaderParameterLayoutOf<RayShadowSurfaceErrorParameters>(),
+                               RayShadowSurfaceErrorNames(), opened.surfaceError);
+        !stage && stage.Error() != ErrorCode::NotFound) {
+        return stage;
+    }
+
     out = Move(opened);
     return Result<void>::Success();
 }
@@ -167,6 +177,19 @@ Result<RayShadowTargets> AddRayShadowPasses(RenderGraph& graph, PipelineCache& c
                                         : ErrorCode::OutOfMemory);
     }
 
+    auto surfaceError = AddRayShadowSurfaceErrorPass(graph, cache, shaders, opened, inputs);
+    if (!surfaceError) {
+        return Out::Failure(surfaceError.Error());
+    }
+
+    // 어긋남이 없는 view는 배율 0으로 알리고, 셰이더가 읽지 않는 자리에 깊이를 묶는다.
+    RayShadowSettings settings = inputs.settings;
+    if (surfaceError.Value().IsNull()) {
+        settings.polyteErrorScale = 0.0f;
+    }
+
+    parameters->rayShadowSurfaceError.texture =
+        surfaceError.Value().IsNull() ? inputs.depth : surfaceError.Value();
     parameters->rayScene.view = inputs.scene.scene;
     parameters->rayGeometries.view = inputs.scene.geometries;
     parameters->rayTriangles.view = inputs.scene.triangles;
@@ -180,7 +203,7 @@ Result<RayShadowTargets> AddRayShadowPasses(RenderGraph& graph, PipelineCache& c
     parameters->rayShadowDistanceOutput.view = distance.Value().write;
     for (uint32 layer = 0; layer < layers; ++layer) {
         const RayShadowTraceConstants constants =
-            MakeRayShadowTraceConstants(inputs.lights[layer], layer, inputs.settings);
+            MakeRayShadowTraceConstants(inputs.lights[layer], layer, settings);
         if (auto traced = engine_compute::AddSharedDispatch(
                 graph, cache, shaders, opened.trace.pass.entry, *opened.trace.pass.map,
                 RayShadowStageNames(RayShadowMaskOutputName, RayShadowDistanceOutputName),
@@ -196,8 +219,8 @@ Result<RayShadowTargets> AddRayShadowPasses(RenderGraph& graph, PipelineCache& c
 }
 
 Result<GraphTexture> CreateRayShadowMaskEmpty(RenderGraph& graph) noexcept {
-    // 광선을 추적하지 않는 장치도 만든다. OpenGL ES는 RG16Float에 쓰지 못하므로 마스크의 형식을 쓰지
-    // 않는다. 셰이더는 폭만 보고 값을 읽지 않는다.
+    // 광선을 추적하지 않는 장치도 만든다. OpenGL ES는 RG16Float에 쓰지 못하므로 마스크의 형식을
+    // 쓰지 않는다. 셰이더는 폭만 보고 값을 읽지 않는다.
     return post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA16Float,
                                       "RayShadowMaskEmpty",
                                       graphics::TextureDimension::Texture2DArray);

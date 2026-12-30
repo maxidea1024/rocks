@@ -217,8 +217,8 @@ ROCKS_POLYTE_CONSTANT PolytePlaceClusterBits = (1u << 12u) - 1u;
 // PolyteLeaves: 자리 하나에 이만큼의 word를 둔다. cluster의 bit는 (자리 × 이 수) word부터 page 안
 // 번호만큼 뒤다. bit가 서면 더 자세한 cluster가 올라와 있지 않으므로 오차가 커도 그린다.
 ROCKS_POLYTE_CONSTANT PolyteLeafWordsPerUnit = 11u;
-// PolyteMeshes: 메시마다 uint4 하나 — 계층의 첫 노드, 계층 깊이(0이면 올라오지 않았다), 섹션 수,
-// 형식이다. 형식은 위치 정밀도 + 20(0) | 법선 bit 수(6) | tangent 각 bit 수(10) | UV 채널 수(14) |
+// PolyteMeshes: 메시마다 uint4 하나 — 계층의 첫 노드, 계층 깊이(0이면 올라오지 않았다), 대체 메시의
+// 오차(cm, float의 bit), 형식이다. 형식은 위치 정밀도 + 20(0) | 법선 bit 수(6) | tangent 각 bit 수(10) | UV 채널 수(14) |
 // 색 있음(18)이다.
 ROCKS_POLYTE_CONSTANT PolyteMeshNormalBitsShift = 6u;
 ROCKS_POLYTE_CONSTANT PolyteMeshTangentBitsShift = 10u;

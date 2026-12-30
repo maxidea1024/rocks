@@ -4144,6 +4144,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ray_scene::TraceSampleComputeDesc,
     &ray_scene::VisualizeComputeDesc,
     &ray_scene::ShadowTraceComputeDesc,
+    &ray_scene::ShadowSurfaceErrorComputeDesc,
     &ray_scene::ShadowSurfaceComputeDesc,
     &ray_scene::ShadowPrepareComputeDesc,
     &ray_scene::ShadowFilterComputeDesc,
