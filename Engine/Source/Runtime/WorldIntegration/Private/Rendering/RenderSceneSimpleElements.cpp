@@ -768,8 +768,39 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
 #endif
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (result) {
+        result = AppendPlainSelectionLines();
+    }
+#endif
+
     return result;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> RenderSceneSubsystem::AppendPlainSelectionLines() noexcept {
+    // SceneComponent의 칸도 편집 World에만 있다. Tryout World를 골라도 그리지 않는다.
+    if (editorSelections_.IsEmpty() || world_->Kind() != WorldKind::Editor) {
+        return Result<void>::Success();
+    }
+
+    visualizerShapeLines_.Clear();
+    editorSelections_.ForEach(
+        [this](const ObjectHandle& component, const EditorSelection& selection) noexcept {
+            if (!selection.drawsLines) {
+                return;
+            }
+
+            (void)world_->With<Component>(component, [this](const Component& value) noexcept {
+                if (value.IsRegistered() &&
+                    !world_->IsActorTemporarilyHiddenInEditor(value.GetOwner())) {
+                    value.AppendEditorSelectionLines(visualizerShapeLines_);
+                }
+            });
+        });
+    return VisualizerMoveLines(visualizerShapeLines_, visualizerLines_, visualizerForegroundLines_);
+}
+#endif
 
 Result<void> RenderSceneSubsystem::NoteEditorPickFrame(uint64 frame) noexcept {
     if (frame == 0) {

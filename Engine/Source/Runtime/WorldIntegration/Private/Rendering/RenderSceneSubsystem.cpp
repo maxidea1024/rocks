@@ -607,6 +607,15 @@ void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
         }
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (world_ != nullptr &&
+        !world_->With<SceneComponent>(component, [](SceneComponent&) noexcept {})) {
+        (void)world_->With<Component>(component, [&next](const Component& value) noexcept {
+            next.drawsLines = value.HasEditorSelectionLines();
+        });
+    }
+#endif
+
     // 번호는 여기서 정하지 않는다. 선택이 한꺼번에 바뀌는 도중에는 곧 빌 번호를
     // 모른다(BuildChanges).
     Result<void> stored = outlined ? editorOutlines_.AddUser(next.group) : Result<void>::Success();
