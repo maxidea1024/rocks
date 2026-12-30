@@ -53,6 +53,13 @@ void NetServerReplication::RequireNotSending() const noexcept {
     }
 }
 
+void NetServerReplication::RequireReadable(const Connection* connection) noexcept {
+    if (connection != nullptr && !connection->claim.IsMine()) {
+        platform::Fatal("The state of another connection was read from a NetFilter, a "
+                        "NetPrioritizer or a job that judges or writes the connections");
+    }
+}
+
 NetInterest& NetServerReplication::Interest() noexcept {
     RequireNotSending();
     return interest_;
@@ -313,10 +320,12 @@ bool NetServerReplication::IsTableFull(uint32 connection) const noexcept {
 }
 
 void NetServerReplication::SetKeepsPages(bool isKept) noexcept {
+    RequireNotSending();
     keepsPages_ = isKept;
 }
 
 void NetServerReplication::LimitPages(uint32 chunks) noexcept {
+    RequireNotSending();
     pageChunks_ = chunks;
     interest_.LimitPages(chunks);
     for (const UniquePtr<Connection>& connection : connections_) {
@@ -1813,6 +1822,7 @@ void NetServerReplication::ConfirmUntouched() noexcept {
 }
 
 NetReplicationMemory NetServerReplication::Memory() const noexcept {
+    NetJobRunner::RequireOutsideJob("NetServerReplication::Memory was read from a job");
     NetReplicationMemory used;
     used.storeBytes = store_.MemoryBytes();
     for (const UniquePtr<Connection>& connection : connections_) {
@@ -1927,6 +1937,7 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
 }
 
 void NetServerReplication::SetLogNumber(uint32 connection, uint32 shown) noexcept {
+    RequireNotSending();
     if (Connection* known = ConnectionOf(connection); known != nullptr) {
         known->shown = shown;
     }
@@ -2250,6 +2261,7 @@ bool NetServerReplication::IsRequiredFor(uint32 connection, NetObjectId id) cons
 
 uint32 NetServerReplication::SentRevision(uint32 connection, NetObjectId id) const noexcept {
     const Connection* target = ConnectionOf(connection);
+    RequireReadable(target);
     const Record* record =
         target != nullptr && IsRegistered(id) ? FindRecord(*target, id.Index()) : nullptr;
     return record != nullptr ? record->sent : 0;
@@ -2257,6 +2269,7 @@ uint32 NetServerReplication::SentRevision(uint32 connection, NetObjectId id) con
 
 NetRecordState NetServerReplication::RecordState(uint32 connection, NetObjectId id) const noexcept {
     const Connection* target = ConnectionOf(connection);
+    RequireReadable(target);
     if (target == nullptr || id.IsNull() || id.Index() >= slots_.Size() ||
         slots_[id.Index()].generation != id.Generation()) {
         return NetRecordState::None;
@@ -2287,6 +2300,7 @@ NetRpcPeer NetServerReplication::RpcPeerOf(uint32 connection, NetObjectId id) co
 
 bool NetServerReplication::IsSettled(uint32 connection) const noexcept {
     const Connection* target = ConnectionOf(connection);
+    RequireReadable(target);
     if (target == nullptr) {
         return true;
     }

@@ -18,13 +18,15 @@ namespace {
 
 using JobInvoke = void (*)(void* body, usize index, uint32 worker) noexcept;
 
-// 도는 본문이다. 0이면 본문 밖이다. 위 절반은 Run의 번호이고 아래 절반은 본문의 번호 + 1이다.
+// 도는 본문이다. 0이면 본문 밖이다. 아래 JobBits는 본문의 번호 + 1이고 그 위는 Run의 번호다. Run의
+// 번호는 40 bit라 초당 천 번을 돌아도 34년 동안 겹치지 않는다.
+constexpr uint32 JobBits = 24;
 thread_local constinit uint64 netJob = 0;
 // 도는 본문이 받은 worker 번호다. 본문 안에서만 뜻이 있다.
 thread_local constinit uint32 netJobWorker = 0;
 
 // 프로세스의 Run마다 하나씩 오른다. NetJobClaim이 앞 Run의 것을 알아본다.
-constinit uint32 netRunCount = 0;
+constinit uint64 netRunCount = 0;
 
 // 본문 여럿을 잇달아 도는 동안의 문맥이다. 어느 방식이든 같다.
 class NetJobScope {
@@ -51,7 +53,7 @@ struct NetJobRun {
     JobInvoke invoke = nullptr;
     usize count = 0;
     Allocator* allocator = nullptr;
-    uint64 base = 0; // netJob의 위 절반
+    uint64 base = 0; // netJob의 Run 번호
     uint32 workers = 1;
     // Parallel에서 지금 쓰이는 worker 번호와 한 번이라도 쓰인 번호다.
     uint64 busy = 0;
@@ -221,12 +223,12 @@ void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
         return;
     }
 
-    if (count >= NumericLimits<uint32>::Max()) {
+    if (count >= uint64{1} << JobBits) {
         platform::Fatal("NetJobRunner::Run was given more jobs than it can number");
     }
 
     NetJobRun run{.body = body, .invoke = invoke, .count = count, .allocator = &NetAllocator()};
-    run.base = uint64{platform::AtomicFetchAdd(&netRunCount, 1u) + 1} << 32;
+    run.base = (platform::AtomicFetchAdd(&netRunCount, uint64{1}) + 1) << JobBits;
     run.workers = WorkerCount();
     const uint64 startNs = platform::MonotonicNanoseconds();
     switch (mode_) {
@@ -269,6 +271,10 @@ void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
     times_ = {.workNs = platform::MonotonicNanoseconds() - startNs, .workers = 1};
 }
 
+bool NetJobClaim::IsMine() const noexcept {
+    return netJob == 0 || platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&job_) == netJob;
+}
+
 void NetJobClaim::Take(const char* message) noexcept {
     if (netJob == 0) {
         return;
@@ -276,7 +282,7 @@ void NetJobClaim::Take(const char* message) noexcept {
 
     // 둘이 함께 들어와도 하나는 다른 것을 본다.
     const uint64 previous = platform::AtomicExchange(&job_, netJob);
-    if (previous != netJob && previous >> 32 == netJob >> 32) {
+    if (previous != netJob && previous >> JobBits == netJob >> JobBits) {
         platform::Fatal(message);
     }
 }

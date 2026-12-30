@@ -31,7 +31,12 @@ enum class Inner : uint8 {
     Clear,
     RequestPlace,
     Destructor,
-    Look, // 읽는 함수는 불러도 된다
+    ReadRecord,   // 다른 연결의 상태를 읽는다
+    ReadInterest, // 연결의 거리 판정을 읽는다
+    Judge,        // 다른 worker의 번호로 판정한다
+    Write,        // 다른 worker의 번호로 쓴다
+    WriteAgain,   // 두 작업이 한 연결을 쓴다
+    Look,         // 읽는 함수는 불러도 된다
 };
 
 // 들어가 있던 함수다. 필드 통지는 frame을 다 쓴 뒤에 오지만 그때도 아직 안이다.
@@ -75,12 +80,18 @@ constexpr Probe Probes[] = {
     {"net-replication-look-in-send", Outer::Send, Inner::Look},
     {"net-replication-remove-in-filter", Outer::Allow, Inner::Clear},
     {"net-replication-interest-in-filter", Outer::Allow, Inner::RequestPlace},
+    {"net-replication-record-in-filter", Outer::Allow, Inner::ReadRecord},
+    {"net-replication-judged-in-filter", Outer::Allow, Inner::ReadInterest},
     {"net-replication-look-in-filter", Outer::Allow, Inner::Look},
     {"net-replication-remove-in-weigh", Outer::Weigh, Inner::Clear},
     {"net-replication-interest-in-weigh", Outer::Weigh, Inner::RequestPlace},
+    {"net-replication-record-in-weigh", Outer::Weigh, Inner::ReadRecord},
     {"net-replication-look-in-weigh", Outer::Weigh, Inner::Look},
     {"net-replication-remove-in-job", Outer::Job, Inner::Clear},
     {"net-replication-interest-in-job", Outer::Job, Inner::RequestPlace},
+    {"net-replication-judge-as-another", Outer::Job, Inner::Judge},
+    {"net-replication-write-as-another", Outer::Job, Inner::Write},
+    {"net-replication-write-twice", Outer::Job, Inner::WriteAgain},
     {"net-replication-look-in-job", Outer::Job, Inner::Look},
     {"net-replication-read-in-group", Outer::Group, Inner::ReadState},
     {"net-replication-message-in-group", Outer::Group, Inner::ReadMessage},
@@ -117,6 +128,12 @@ struct Reentry {
         case Inner::Destructor:
             client.Reset();
             break;
+        case Inner::ReadRecord:
+        case Inner::ReadInterest:
+        case Inner::Judge:
+        case Inner::Write:
+        case Inner::WriteAgain:
+            break; // 권한 쪽에만 있다
         case Inner::Look:
             looked = replication.ObjectCount() != 0;
             break;
@@ -156,8 +173,9 @@ private:
 // 묻는 동안 복제를 바꾼다.
 class ChangingRule final : public NetFilter, public NetPrioritizer {
 public:
-    ChangingRule(ServerSide& server, uint32 connection, Inner inner) noexcept
-        : server_(server), connection_(connection), inner_(inner) {
+    // readsOwn이면 Look이 connection의 상태도 읽는다. 그 연결을 맡은 작업 안에서만 읽어도 된다.
+    ChangingRule(ServerSide& server, uint32 connection, Inner inner, bool readsOwn) noexcept
+        : server_(server), connection_(connection), inner_(inner), readsOwn_(readsOwn) {
     }
 
     bool Allows(const NetFilterConnection&, const NetFilterObject&) const noexcept override {
@@ -179,12 +197,23 @@ private:
             server_.replication.RemoveConnection(connection_);
         } else if (inner_ == Inner::RequestPlace) {
             server_.replication.Interest().ForceFull(connection_);
+        } else if (inner_ == Inner::ReadRecord) {
+            (void)server_.replication.RecordState(connection_ + 1, server_.replication.IdAt(1));
+        } else if (inner_ == Inner::ReadInterest) {
+            const NetServerReplication& replication = server_.replication;
+            (void)replication.Interest().IsNear(connection_, 1);
+        } else if (readsOwn_) {
+            const NetServerReplication& replication = server_.replication;
+            (void)replication.LinkCounts(connection_);
+            (void)replication.IsSettled(connection_);
+            (void)replication.RecordState(connection_, replication.IdAt(1));
         }
     }
 
     ServerSide& server_;
     uint32 connection_;
     Inner inner_;
+    bool readsOwn_;
 };
 
 // Fatal이 나면 돌아오지 않는다.
@@ -289,7 +318,7 @@ void EnterTwice(const Probe& probe, int& result) noexcept {
     }
     case Outer::Allow:
     case Outer::Weigh: {
-        const ChangingRule rule(server, connection.Value(), probe.inner);
+        const ChangingRule rule(server, connection.Value(), probe.inner, true);
         auto name = server.registry.Names()->TryIntern("Rule");
         REQUIRE(name);
         const bool isFilter = probe.outer == Outer::Allow;
@@ -306,8 +335,16 @@ void EnterTwice(const Probe& probe, int& result) noexcept {
             server.context);
         REQUIRE(made);
         server.replication.NotePlace(made.Value(), nullptr, false);
+        if (probe.inner == Inner::ReadRecord) {
+            REQUIRE(server.replication.AddConnection(0));
+        }
+
         server.Pass();
-        WritePacket(server, connection.Value(), reentry.packet, WholePacket);
+        REQUIRE(server.replication.TryReserveWriters(1));
+        NetJobRunner jobs;
+        jobs.Run(1, [&](usize, uint32 worker) noexcept {
+            WritePacketAs(server, worker, connection.Value(), reentry.packet, WholePacket);
+        });
         reentry.looked = rule.looked && !server.replication.IsSending();
         server.replication.SetPrioritizer(nullptr);
         server.replication.RemoveFilter(name.Value());
@@ -315,9 +352,36 @@ void EnterTwice(const Probe& probe, int& result) noexcept {
     }
     case Outer::Job: {
         // 연결을 쓰는 작업이 부르는 게임 코드(NetPrioritizer)도 이 규칙을 따른다.
-        const ChangingRule rule(server, connection.Value(), probe.inner);
+        const ChangingRule rule(server, connection.Value(), probe.inner, false);
         REQUIRE(server.replication.TryReserveWriters(1));
         NetJobRunner jobs;
+        if (probe.inner == Inner::Judge) {
+            class Open final : public NetInterestGates {
+            public:
+                bool IsOpen(uint32, uint32) const noexcept override {
+                    return true;
+                }
+
+                bool HasCells(uint32, uint32, bool) const noexcept override {
+                    return true;
+                }
+            };
+
+            const Open gates;
+            NetInterest interest;
+            REQUIRE((interest.TryCover(2) && interest.TryAddConnection(1) &&
+                     interest.TryReserveJudges(2)));
+            jobs.Run(
+                1, [&](usize, uint32 worker) noexcept { interest.JudgeOne(1, worker + 1, gates); });
+        } else if (probe.inner == Inner::Write || probe.inner == Inner::WriteAgain) {
+            const bool isTwice = probe.inner == Inner::WriteAgain;
+            REQUIRE(server.replication.TryReserveWriters(2));
+            jobs.Run(isTwice ? 2 : 1, [&](usize, uint32 worker) noexcept {
+                WritePacketAs(server, isTwice ? worker : worker + 1, connection.Value(),
+                              reentry.packet, WholePacket);
+            });
+        }
+
         jobs.SetElsewhere();
         jobs.Run(1, [&](usize, uint32) noexcept {
             (void)rule.Weigh(NetFilterConnection{}, NetPriorityObject{});
@@ -391,6 +455,26 @@ TEST(NetReplication_ChangingItFromItsOwnCallsIsFatal) {
             message = "NetServerReplication was changed from a NetMessageSender";
         } else if (probe.outer == Outer::Group) {
             message = "NetClientReplication was changed inside a NotifyGroup";
+        }
+
+        switch (probe.inner) {
+        case Inner::ReadRecord:
+            message = "The state of another connection was read from a NetFilter";
+            break;
+        case Inner::ReadInterest:
+            message = "NetServerReplication::Interest was read from a NetFilter";
+            break;
+        case Inner::Judge:
+            message = "NetInterest::JudgeOne was given the number of another worker";
+            break;
+        case Inner::Write:
+            message = "NetServerReplication::WriteStateAs was given the number of another worker";
+            break;
+        case Inner::WriteAgain:
+            message = "Two jobs of one send wrote the state of the same connection";
+            break;
+        default:
+            break;
         }
 
         const bool reported = strstr(error, message) != nullptr;

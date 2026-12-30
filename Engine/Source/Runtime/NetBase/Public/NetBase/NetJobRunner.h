@@ -114,6 +114,9 @@ class ROCKS_NETBASE_API NetJobClaim {
 public:
     void Take(const char* message) noexcept;
 
+    // 본문 밖이거나, 이 본문이 Take한 것인가. 다른 본문이 쓰고 있을 수 있는 것을 읽기 앞에 본다.
+    bool IsMine() const noexcept;
+
 private:
     uint64 job_ = 0;
 };

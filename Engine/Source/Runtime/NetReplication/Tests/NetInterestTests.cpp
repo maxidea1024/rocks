@@ -1326,6 +1326,50 @@ TEST(NetInterest_FailedListsEndOnlyThatConnection) {
     CHECK((!interest.HasFailed(3) && countNear(3) == Many && countNear(2) == Few));
 }
 
+// worker마다의 자리를 잡은 뒤에 는 객체도 모든 자리가 판정한다.
+TEST(NetInterest_EveryJudgeCoversNewObjects) {
+    class Open final : public NetInterestGates {
+    public:
+        bool IsOpen(uint32, uint32) const noexcept override {
+            return true;
+        }
+
+        bool HasCells(uint32, uint32, bool) const noexcept override {
+            return true;
+        }
+    };
+
+    constexpr uint32 Judges = 4;
+    const Open gates;
+    const Vec3d here[] = {{0.0, 0.0, 0.0}};
+    NetInterest interest;
+    REQUIRE((interest.TryCover(10) && interest.TryReserveJudges(Judges)));
+    for (uint32 number = 1; number <= Judges; ++number) {
+        REQUIRE(interest.TryAddConnection(number));
+        interest.SetViews(number, here);
+    }
+
+    uint64 nowMs = 0;
+    for (const uint32 count : {10u, 1'000u, 5'000u}) {
+        REQUIRE(interest.TryCover(count));
+        const uint32 last = count - 1;
+        interest.Fill(last, true);
+        interest.SetRange(last, 1'000.0, true);
+        interest.SetRoot(last, last);
+        CHECK(interest.SetPlace(last, here[0], false));
+        interest.StartJudge({.nowMs = nowMs += 100, .tickMs = 100.0});
+        for (uint32 number = 1; number <= Judges; ++number) {
+            interest.JudgeOne(number, number - 1, gates);
+        }
+
+        interest.FinishJudge();
+        interest.EndPass();
+        for (uint32 number = 1; number <= Judges; ++number) {
+            CHECK((interest.IsNear(number, last) && !interest.HasFailed(number)));
+        }
+    }
+}
+
 // 가질 수 있는 자리를 다 쓴 연결이다. 메모리가 없는 것과 같이 멈추고 까닭만 다르다.
 TEST(NetInterest_FullTablesFailTheConnection) {
     constexpr uint32 Objects = 32 * NetInterestPageSlots + 10;

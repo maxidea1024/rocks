@@ -133,11 +133,11 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
         notes.AddIf(record->messageInFlight, "message in flight");
         notes.AddIf(record->blocked, "blocked: too large to send");
         notes.AddIf(HasConfirmed(*ConnectionOf(number), index), "up to date");
-        if (slots_[index].filter == NetObjectFilter::Spatial && !IsSending()) {
+        if (slots_[index].filter == NetObjectFilter::Spatial) {
             notes.AddIf(interest_.IsNear(number, index), "near");
         }
 
-        notes.AddIf(!IsSending() && IsLeaving(number, index), "leaving");
+        notes.AddIf(IsLeaving(number, index), "leaving");
     }
 
     out.Append("\n");
@@ -285,6 +285,10 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
                                                   const NetObjectTextOptions& options,
                                                   const NetValueContext& context,
                                                   StringBuilderBase& out) noexcept {
+    if (IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     const uint32 index = id.Index();
     if (id.IsNull() || !(IdAt(index) == id)) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -322,7 +326,7 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
         }
     }
 
-    if (slot.filter == NetObjectFilter::Spatial && slot.state == SlotState::Live && !IsSending()) {
+    if (slot.filter == NetObjectFilter::Spatial && slot.state == SlotState::Live) {
         DescribeRoot(index, out);
     }
 
@@ -354,6 +358,10 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
 
 Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shownConnection,
                                                  StringBuilderBase& out) const noexcept {
+    if (IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     const Connection* target = ConnectionOf(connection);
     if (target == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -415,12 +423,14 @@ Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shown
 }
 
 void NetServerReplication::SetTrafficDetail(bool detailed) noexcept {
+    RequireNotSending();
     if (meter_) {
         meter_->SetDetailed(detailed);
     }
 }
 
 void NetServerReplication::AdvanceTraffic(uint64 nowNs) noexcept {
+    RequireNotSending();
     if (meter_) {
         meter_->Advance(nowNs, traffic_.View());
         for (const UniquePtr<Connection>& connection : connections_) {
@@ -433,6 +443,10 @@ void NetServerReplication::AdvanceTraffic(uint64 nowNs) noexcept {
 
 Result<void> NetServerReplication::DescribeTraffic(NetTrafficView view, uint32 connection,
                                                    StringBuilderBase& out) const noexcept {
+    if (IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     const Connection* target = ConnectionOf(connection);
     if (!meter_ || (connection != 0 && target == nullptr)) {
         return Result<void>::Failure(ErrorCode::NotFound);

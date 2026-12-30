@@ -410,7 +410,8 @@ public:
     ROCKS_NETREPLICATION_API void SetPrioritizer(const NetPrioritizer* prioritizer) noexcept;
 
     // NetMessageSender, NetFilter, NetPrioritizer를 부르는 중이거나 연결의 상태를 쓰는 작업
-    // 안이다. 이것을 바꾸는 함수는 Fatal이다.
+    // 안이다. 이것을 바꾸는 함수는 Fatal이고, 진단은 판정하는 중이라고만 답한다. 작업 안이면 그
+    // 작업이 맡지 않은 연결의 상태를 읽는 함수도 Fatal이다.
     bool IsSending() const noexcept {
         return sending_ || NetJobRunner::IsInJob();
     }
@@ -677,6 +678,9 @@ public:
     ROCKS_NETREPLICATION_API NetInterest& Interest() noexcept;
 
     const NetInterest& Interest() const noexcept {
+        NetJobRunner::RequireOutsideJob(
+            "NetServerReplication::Interest was read from a NetFilter, a NetPrioritizer or a job "
+            "that judges or writes the connections");
         return interest_;
     }
 
@@ -1289,6 +1293,9 @@ private:
 
     // sender, 필터, 우선순위 안에서 부른 것이면 Fatal이다.
     void RequireNotSending() const noexcept;
+    // 연결의 상태를 밖에 내주는 함수가 부른다. 작업 안에서 그 작업이 맡지 않은 연결을 읽으면
+    // Fatal이다. 다른 작업이 고치고 있을 수 있다.
+    static void RequireReadable(const Connection* connection) noexcept;
     void EnterStage(NetStage stage) noexcept {
         if (stages_ != nullptr) {
             (void)stages_->Enter(stage);
