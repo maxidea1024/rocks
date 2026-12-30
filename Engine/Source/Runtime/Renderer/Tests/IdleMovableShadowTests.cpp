@@ -82,8 +82,9 @@ struct IdleBench {
         view.outputSize = IntVec2(1280, 720);
     }
 
+    // direction은 광원 쪽을 향하므로 spot은 아래를 비춘다. 물체는 광원 아래에 놓는다.
     static Vec3d PlaceOf(uint32 index) noexcept {
-        return Vec3d(1000.0 + 20.0 * index, 0.0, 1200.0);
+        return Vec3d(1000.0 + 20.0 * index, 0.0, 0.0);
     }
 
     // flags마다 물체 하나를 놓는다.
@@ -250,7 +251,7 @@ TEST(IdleMovableShadow_MovingStartsOver) {
     bench.Configure(2.0f, 1000);
     REQUIRE(bench.Start({Movable, Movable}));
     REQUIRE(bench.Run(90));
-    REQUIRE(bench.Move(1, Vec3d(1100.0, 40.0, 1200.0)));
+    REQUIRE(bench.Move(1, Vec3d(1100.0, 40.0, 0.0)));
     REQUIRE(bench.Run(50));
     REQUIRE(bench.Report().casterCount == 1);
     CHECK(bench.Report().casters[0].instance == Instance(0));
@@ -310,7 +311,10 @@ TEST(IdleMovableShadow_LongFrames) {
     REQUIRE(bench.Start({Movable}));
     REQUIRE(bench.Step(5.0));
     CHECK(bench.Report().casterCount == 1);
-    REQUIRE(bench.Move(0, Vec3d(1040.0, 40.0, 1200.0)));
+    REQUIRE(bench.Move(0, Vec3d(1040.0, 40.0, 0.0)));
+    // 움직인 뒤의 첫 표시는 이 긴 프레임이 남기고, 다음 프레임이 그것으로 판단한다.
+    REQUIRE(bench.Step(5.0));
+    CHECK(bench.Report().casterCount == 0);
     REQUIRE(bench.Step(5.0));
     CHECK(bench.Report().casterCount == 1);
 }
@@ -376,7 +380,8 @@ TEST(IdleMovableShadow_PointFacesCountAsPairs) {
     REQUIRE(bench.Start({Movable}, render::RenderLightKind::Point));
     // 면 셋이 만나는 모서리 쪽에 둔다.
     REQUIRE(bench.Move(0, bench.light.position + Vec3d(300.0, 300.0, 300.0)));
-    REQUIRE(bench.Run(80));
+    // 옮기기 전부터 잰 첫 번째 셈에는 없다. 1초 뒤에 다시 셀 때까지 흘린다.
+    REQUIRE(bench.Run(150));
     REQUIRE(bench.Report().casterCount == 1);
     CHECK(bench.Report().casters[0].views == 3 && bench.Report().drawCount == 3);
 }
@@ -394,7 +399,7 @@ TEST(IdleMovableShadow_ReportKeepsTheLargest) {
 
     REQUIRE(bench.Start(flags, render::RenderLightKind::Point));
     REQUIRE(bench.Move(Count - 1, bench.light.position + Vec3d(300.0, 300.0, 300.0)));
-    REQUIRE(bench.Run(80));
+    REQUIRE(bench.Run(150));
     const RenderIdleMovableList& report = bench.Report();
     CHECK(report.casterCount == Count && report.drawCount > Count);
     REQUIRE(report.listedCount == RenderIdleMovableList::MaxCasters);
