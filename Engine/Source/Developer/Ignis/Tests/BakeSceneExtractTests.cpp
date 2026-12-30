@@ -549,7 +549,8 @@ TEST(BakeSceneExtract_LightmapResolutionDiagnostics) {
 }
 
 // 14.8.7절 라이트맵 UV 진단: UV 채널이 없는 메시는 컴포넌트마다 IGN002 detail 2(할당 없음), 겹친
-// 라이트맵 UV는 (메시, LOD)마다 IGN003 하나, 좌표 번호 3인 UV 1채널 메시는 IGN031 detail 1과 채널
+// 라이트맵 UV는 (메시, LOD)마다 IGN003 하나, UV가 없어 생성에 실패한 채널(모두 0)은 (메시, LOD)마다
+// IGN002 detail 3 하나(할당은 그대로), 좌표 번호 3인 UV 1채널 메시는 IGN031 detail 1과 채널
 // 0 굽기다.
 TEST(BakeSceneExtract_LightmapUvDiagnostics) {
     {
@@ -592,6 +593,29 @@ TEST(BakeSceneExtract_LightmapUvDiagnostics) {
         PrintDiagnostics(result);
         CHECK(result.status == BakeExtractStatus::Ok);
         CHECK(CountCode(result, IgnisDiagnosticCode::LightmapUvOverlap) == 1);
+        CHECK(result.scene.allocations.Size() == CornellInstances);
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        BakeTestMeshSpec spec;
+        spec.uvs = BakeTestUvs::None;
+        spec.generateLightmapUvs = true;
+        spec.lightMapCoordinateIndex = 1;
+        auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(made));
+        fixture.mesh = made.Value();
+        REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Ok);
+        CHECK(CountCode(result, IgnisDiagnosticCode::LightmapUvMissing) == 1);
+        CHECK(CountCode(result, IgnisDiagnosticCode::LightmapUvOverlap) == 0);
+        const BakeDiagnostic* empty = FindCode(result, IgnisDiagnosticCode::LightmapUvMissing);
+        REQUIRE(empty != nullptr);
+        CHECK(empty->detail == 3);
         CHECK(result.scene.allocations.Size() == CornellInstances);
     }
 

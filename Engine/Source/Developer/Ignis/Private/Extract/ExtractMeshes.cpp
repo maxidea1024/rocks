@@ -378,8 +378,8 @@ Result<void> DecideInstanced(ExtractState& state, uint32 componentNumber) noexce
 }
 
 // 컴포넌트 하나의 인스턴스와 진단을 만든다(14.8.4절 메시 인스턴스 3·4항 — 첫 해당 조건에서
-// 멈춘다). reportedBad는 (메시, LOD)마다 IGN003을 이미 냈는지이고 badBase[메시]가 그 메시 LOD 0의
-// 자리다.
+// 멈춘다). reportedBad는 (메시, LOD)마다 IGN003이나 빈 채널의 IGN002를 이미 냈는지이고
+// badBase[메시]가 그 메시 LOD 0의 자리다.
 Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<uint8>& reportedBad,
                              const Array<usize>& badBase) noexcept {
     const MeshComponent& component = state.meshComponents[componentNumber];
@@ -466,6 +466,16 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
                 const uint32 checkedMesh =
                     mesh.straightMesh == MeshAsset::NotBent ? component.mesh : mesh.straightMesh;
                 uint8& reported = reportedBad[badBase[checkedMesh] + lod];
+                if (check.status == LightmapUvCheckStatus::NoArea && reported == 0) {
+                    reported = 1;
+                    if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::LightmapUvMissing,
+                                                   IgnisDiagnosticSeverity::Warning,
+                                                   component.component, component.key, MissingArea);
+                        !added) {
+                        return added;
+                    }
+                }
+
                 if (check.status == LightmapUvCheckStatus::Bad && reported == 0) {
                     reported = 1;
                     const uint64 detail =

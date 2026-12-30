@@ -62,6 +62,11 @@ TEST(BakeDiagnosticText_FillsArguments) {
     diagnostic.detail = static_cast<uint64>(int64{-3});
     CHECK(ShowsAs(diagnostic, "The lightmap resolution -3 is outside 0-4096."));
 
+    diagnostic.code = IgnisDiagnosticCode::LightmapUvMissing;
+    diagnostic.detail = 3;
+    CHECK(ShowsAs(diagnostic, "The lightmap coordinates of the mesh cover no area, so its lightmap "
+                              "stays empty."));
+
     diagnostic.code = IgnisDiagnosticCode::LightmapUvOverlap;
     diagnostic.detail = (uint64{12} << bake_extract::DiagnosticCauseShift) | 5;
     CHECK(ShowsAs(diagnostic, "The lightmap coordinates of the mesh overlap or leave the 0-1 "

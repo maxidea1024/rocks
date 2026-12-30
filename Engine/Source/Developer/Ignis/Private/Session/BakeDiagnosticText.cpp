@@ -128,6 +128,10 @@ Text LightmapUvText(uint64 detail) noexcept {
     case bake_extract::MissingResolution:
         return Loc("Ignis.Diagnostic.LightmapResolutionZero",
                    "The lightmap resolution is 0, so the component gets no lightmap.");
+    case bake_extract::MissingArea:
+        return Loc("Ignis.Diagnostic.LightmapUvNoArea",
+                   "The lightmap coordinates of the mesh cover no area, so its lightmap stays "
+                   "empty.");
     default:
         return Loc("Ignis.Diagnostic.LightmapUvMissing",
                    "The mesh has no lightmap coordinates in the selected UV channel, so the "
