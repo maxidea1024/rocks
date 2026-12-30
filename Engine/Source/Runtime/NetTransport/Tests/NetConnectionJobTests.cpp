@@ -1,5 +1,6 @@
 #include "NetJobTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>

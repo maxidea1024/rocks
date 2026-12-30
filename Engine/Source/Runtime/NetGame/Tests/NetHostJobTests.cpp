@@ -1,5 +1,6 @@
 #include "NetGameRpcTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetSocket/NetConditionSimulator.h>
