@@ -780,6 +780,23 @@ TEST(PolyteAssembly_TrimsPartsTogether) {
     large.axisZ = large.axisZ * 6.0f;
     PolyteDag whole(allocator);
     REQUIRE(BuildPolyteAssembly(tree.Input(), whole));
+    // 화면에서도 놓은 크기로 잰다. 크게 놓은 것은 부품에 적힌 오차보다 크게 보인다.
+    uint32 placedClusters = 0;
+    ForViews(whole, allocator, [&](const PolyteCutView& view, const PolyteCut& cut) {
+        for (usize index = 0; index < cut.clusters.Size(); ++index) {
+            const PolyteCluster& cluster = whole.set.clusters[cut.clusters[index]];
+            // 잎보다 자세한 것은 없으므로 잎은 허용 오차를 넘을 수 있다.
+            if (cut.attachments[index] != 0 || cluster.generatingGroup == PolyteNoGroup) {
+                continue;
+            }
+
+            const Placement placement(large);
+            CHECK(PolytePixelError(view, placement.Sphere(cluster.lodSphere),
+                                   placement.Length(cluster.lodError)) <= view.maxPixelError);
+            ++placedClusters;
+        }
+    });
+    CHECK(placedClusters > 0);
     constexpr float Errors[] = {2.0f, 10.0f, 60.0f};
     uint64 previous = whole.leafTriangles;
     for (const float error : Errors) {
