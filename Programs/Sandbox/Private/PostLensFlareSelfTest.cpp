@@ -416,19 +416,50 @@ bool ComposeFlares(const Context& context) noexcept {
     return true;
 }
 
-void Compare(const Image& result, const Image& expected, double tolerance,
-             const char* what) noexcept {
+// 정답 그림에서 (x, y) 둘레 radius 픽셀 안의 가장 작은 값과 가장 큰 값이다.
+struct Range {
+    double low = 0.0;
+    double high = 0.0;
+};
+
+Range NeighborRange(const Image& expected, int32 x, int32 y, uint32 channel,
+                    int32 radius) noexcept {
+    const IntVec2 size = expected.Size();
+    Range range;
+    range.low = range.high = expected.At(x, y, channel);
+    for (int32 row = math::Max(y - radius, 0); row <= math::Min(y + radius, size.y - 1); ++row) {
+        for (int32 column = math::Max(x - radius, 0); column <= math::Min(x + radius, size.x - 1);
+             ++column) {
+            const double value = expected.At(column, row, channel);
+            range.low = math::Min(range.low, value);
+            range.high = math::Max(range.high, value);
+        }
+    }
+
+    return range;
+}
+
+// radius가 0보다 크면 그만큼 옮겨진 그림도 받는다: 값이 이웃의 범위를 벗어난 만큼이 오차다.
+void Compare(const Image& result, const Image& expected, double tolerance, const char* what,
+             int32 radius = 0) noexcept {
     const IntVec2 size = expected.Size();
     double peak = 0.0;
     double worst = 0.0;
+    bool finite = true;
     IntVec2 where(0, 0);
     for (int32 y = 0; y < size.y; ++y) {
         for (int32 x = 0; x < size.x; ++x) {
             for (uint32 channel = 0; channel < 3; ++channel) {
                 const double value = expected.At(x, y, channel);
-                const double error = math::Abs(result.At(x, y, channel) - value);
+                const Range range = NeighborRange(expected, x, y, channel, radius);
+                const double actual = result.At(x, y, channel);
+                const double error = actual >= range.low && actual <= range.high ? 0.0
+                                     : actual < range.low ? range.low - actual
+                                                          : actual - range.high;
                 peak = math::Max(peak, value);
-                if (!(error <= worst)) {
+                // NaN은 이 비교에서 거짓이다.
+                finite = finite && error >= 0.0;
+                if (error > worst) {
                     worst = error;
                     where = IntVec2(x, y);
                 }
@@ -436,7 +467,7 @@ void Compare(const Image& result, const Image& expected, double tolerance,
         }
     }
 
-    const bool matches = worst <= peak * tolerance && peak > 0.0;
+    const bool matches = finite && worst <= peak * tolerance && peak > 0.0;
     if (!matches) {
         printf("    worst %.6f of peak %.6f at (%d, %d): %.6f %.6f %.6f, expected %.6f %.6f %.6f\n",
                worst, peak, where.x, where.y, result.At(where.x, where.y, 0),
@@ -491,10 +522,12 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
     Check(DrawBokeh(context, bokeh, cellSize) > 4, "the case has bright texels");
     Compare(images.blur, images.expected, tolerance, "the bokeh image matches the CPU reference");
     if (cellSize > 1) {
-        // 묶어도 texel마다 그린 그림과 같아 보여야 한다.
+        // 묶어도 texel마다 그린 그림과 같아 보여야 한다. 묶으면 보케의 자리가 칸 절반까지 옮겨져서,
+        // 가장자리가 또렷한 보케는 테두리 픽셀의 값이 크게 다르다.
+        const int32 shift = cellSize / 2;
         (void)DrawBokeh(context, bokeh, 1);
         Compare(images.blur, images.expected, tolerance + GroupingTolerance,
-                "grouping texels keeps the bokeh image");
+                "grouping texels keeps the bokeh image", shift);
     }
 
     if (ComposeFlares(context)) {

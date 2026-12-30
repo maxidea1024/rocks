@@ -7,6 +7,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
+#include <RenderGraph/CopyTextureRegionPass.h>
 #include <Renderer/OpticalFlow.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +19,8 @@ namespace {
 using namespace rocks;
 using frame_generation_test::Pattern;
 using post_test::Image;
+
+TraceScopeName SceneChangeCopyName("Sandbox.OpticalFlowTestSceneChange");
 
 uint32 opticalFlowFailures = 0;
 const char* opticalFlowBackend = "";
@@ -168,10 +171,25 @@ private:
             return false;
         }
 
+        // 장면 바뀜은 이력이라 AddPasses가 이미 내보냈다. 그래프는 한 텍스처를 한 번만 내보내므로
+        // 복사본을 읽는다.
+        const IntVec2 changeSize(static_cast<int32>(render::OpticalFlowSceneChangeWidth), 1);
+        graphics::TextureDesc copyDesc;
+        copyDesc.width = render::OpticalFlowSceneChangeWidth;
+        copyDesc.height = 1;
+        copyDesc.format = graphics::PixelFormat::R32Uint;
+        copyDesc.usage = graphics::TextureUsage::Sampled;
+        auto change = graph.CreateTexture(copyDesc, "OpticalFlowTestSceneChange");
+        graphics::TextureCopyRegion whole;
+        whole.size = changeSize;
+        if (!change || !render::AddCopyTextureRegionPass(
+                           graph, SceneChangeCopyName, change.Value(), engine.Value().sceneChange,
+                           Span<const graphics::TextureCopyRegion>(&whole, 1))) {
+            return false;
+        }
+
         self.frameIndex = engine.Value().frameIndex;
-        return captures.AddUint(
-                   engine.Value().sceneChange, self.sceneChange_,
-                   IntVec2(static_cast<int32>(render::OpticalFlowSceneChangeWidth), 1)) &&
+        return captures.AddUint(change.Value(), self.sceneChange_, changeSize) &&
                captures.AddShortPair(engine.Value().flow, self.flow, engine.Value().flowSize) &&
                captures.AddShortPair(forced.Value().flow, self.forcedFlow, forced.Value().flowSize);
     }
