@@ -252,7 +252,7 @@ int Usage() noexcept {
             "--renderer-self-test | --splash-self-test | --showcase-self-test | --hud-self-test | "
             "[--self-test-device=<d3d12|d3d12-warp|d3d11|d3d11-warp|opengl-es|"
             "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] "
-            "[--self-test-scenes=<SCENE,...>] | "
+            "[--self-test-scenes=<SCENE|CHECKS,...>] | "
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
