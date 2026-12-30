@@ -3,6 +3,7 @@
 #include "ScreenRayNoise.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector2.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/MaterialEnums.h>
 #include <RenderData/RenderLightDesc.h>
@@ -53,18 +54,22 @@ double ContactFrac(double value) noexcept {
     return value - platform::PlatformMath::Floor(value);
 }
 
-// ndc xy가 가리키는 버퍼 texel(셰이더 ContactShadowTexel)과 경계 근처 여부다.
-IntVec2 ContactTexel(double ndcX, double ndcY, const ContactShadowReferenceInputs& inputs,
+// ndc xy가 가리키는 버퍼 픽셀 좌표(셰이더 ContactShadowPixel)다.
+Vec2d ContactPixel(double ndcX, double ndcY, const ContactShadowReferenceInputs& inputs) noexcept {
+    return Vec2d(inputs.viewRectMin.x + (ndcX * 0.5 + 0.5) * inputs.viewRectSize.x,
+                 inputs.viewRectMin.y + (0.5 - ndcY * 0.5) * inputs.viewRectSize.y);
+}
+
+// 픽셀 좌표의 버퍼 texel(셰이더 ContactShadowTexel)과 경계 근처 여부다.
+IntVec2 ContactTexel(const Vec2d& pixel, const ContactShadowReferenceInputs& inputs,
                      bool& nearEdge) noexcept {
-    const double x = inputs.viewRectMin.x + (ndcX * 0.5 + 0.5) * inputs.viewRectSize.x;
-    const double y = inputs.viewRectMin.y + (0.5 - ndcY * 0.5) * inputs.viewRectSize.y;
-    const double fx = ContactFrac(x);
-    const double fy = ContactFrac(y);
+    const double fx = ContactFrac(pixel.x);
+    const double fy = ContactFrac(pixel.y);
     nearEdge = nearEdge || fx < ContactTexelMargin || fx > 1.0 - ContactTexelMargin ||
                fy < ContactTexelMargin || fy > 1.0 - ContactTexelMargin;
-    return IntVec2(math::Clamp(static_cast<int32>(platform::PlatformMath::Floor(x)), 0,
+    return IntVec2(math::Clamp(static_cast<int32>(platform::PlatformMath::Floor(pixel.x)), 0,
                                inputs.bufferSize.x - 1),
-                   math::Clamp(static_cast<int32>(platform::PlatformMath::Floor(y)), 0,
+                   math::Clamp(static_cast<int32>(platform::PlatformMath::Floor(pixel.y)), 0,
                                inputs.bufferSize.y - 1));
 }
 
@@ -72,19 +77,33 @@ float ContactDepth(const ContactShadowReferenceInputs& inputs, IntVec2 texel) no
     return inputs.deviceZ[static_cast<usize>(texel.y) * inputs.bufferSize.x + texel.x];
 }
 
-// 시작 면의 한 축 기울기(셰이더 ContactShadowStartSlope)다. 두 이웃 가운데 가운데와 가까운 쪽을
-// 쓰고, view 사각형 밖의 이웃은 쓰지 않는다. 두 이웃보다 모두 앞에 있으면 0이다.
-double ContactStartSlope(const ContactShadowReferenceInputs& inputs, IntVec2 texel, IntVec2 axis,
-                         double startDepth) noexcept {
+// 한 축으로 앞 texel에서 가운데까지, 가운데에서 뒤 texel까지의 깊이 차이다.
+struct ContactDepthDeltas {
+    double before = 0.0;
+    double after = 0.0;
+
+    // 두 이웃보다 모두 앞에 있는가(한 픽셀 폭의 물체일 수 있다)다.
+    bool IsPeak() const noexcept {
+        return before > 0.0 && after < 0.0;
+    }
+
+    double Smaller() const noexcept {
+        return math::Abs(after) < math::Abs(before) ? after : before;
+    }
+};
+
+// 셰이더 DeviceDepthDeltas다. view 사각형 밖의 이웃은 쓰지 않고 반대쪽 차이를 대신 준다.
+ContactDepthDeltas ContactDeltas(const ContactShadowReferenceInputs& inputs, IntVec2 texel,
+                                 IntVec2 axis, double centerDepth) noexcept {
     const IntVec2 before = texel - axis;
     const IntVec2 after = texel + axis;
     const bool hasBefore = before.x >= inputs.viewRectMin.x && before.y >= inputs.viewRectMin.y;
     const bool hasAfter = after.x < inputs.viewRectMin.x + inputs.viewRectSize.x &&
                           after.y < inputs.viewRectMin.y + inputs.viewRectSize.y;
     double beforeDelta =
-        hasBefore ? startDepth - static_cast<double>(ContactDepth(inputs, before)) : 0.0;
+        hasBefore ? centerDepth - static_cast<double>(ContactDepth(inputs, before)) : 0.0;
     double afterDelta =
-        hasAfter ? static_cast<double>(ContactDepth(inputs, after)) - startDepth : 0.0;
+        hasAfter ? static_cast<double>(ContactDepth(inputs, after)) - centerDepth : 0.0;
     if (!hasBefore) {
         beforeDelta = afterDelta;
     }
@@ -93,11 +112,43 @@ double ContactStartSlope(const ContactShadowReferenceInputs& inputs, IntVec2 tex
         afterDelta = beforeDelta;
     }
 
-    if (beforeDelta > 0.0 && afterDelta < 0.0) {
+    return ContactDepthDeltas{beforeDelta, afterDelta};
+}
+
+// 시작 면의 한 축 기울기(셰이더 ContactShadowStartSlope)다.
+double ContactStartSlope(const ContactShadowReferenceInputs& inputs, IntVec2 texel, IntVec2 axis,
+                         double startDepth) noexcept {
+    const ContactDepthDeltas deltas = ContactDeltas(inputs, texel, axis, startDepth);
+    return deltas.IsPeak() ? 0.0 : deltas.Smaller();
+}
+
+// 45도 깊이(셰이더 ContactShadowDiagonalDepth)다.
+Vec2d ContactDiagonalDepth(const ContactShadowReferenceInputs& inputs, double deviceZ) noexcept {
+    const double change =
+        math::Abs(inputs.viewToClip.At(2, 2) - deviceZ * inputs.viewToClip.At(2, 3)) * 2.0;
+    return Vec2d(change / (math::Abs(inputs.viewToClip.At(0, 0)) * inputs.viewRectSize.x),
+                 change / (math::Abs(inputs.viewToClip.At(1, 1)) * inputs.viewRectSize.y));
+}
+
+// 맞은 texel의 중심에서 offset 떨어진 자리까지 한 축의 깊이 변화(셰이더
+// ContactShadowSurfaceDelta)다. GPU의 texel 좌표와 float 오차로 달라질 수 있는 폭을 error에 더한다.
+double ContactSurfaceDelta(const ContactShadowReferenceInputs& inputs, IntVec2 texel, IntVec2 axis,
+                           double centerDepth, double offset, double limit,
+                           double& error) noexcept {
+    const ContactDepthDeltas deltas = ContactDeltas(inputs, texel, axis, centerDepth);
+    if (deltas.IsPeak()) {
         return 0.0;
     }
 
-    return math::Abs(afterDelta) < math::Abs(beforeDelta) ? afterDelta : beforeDelta;
+    const double bent = math::Min(offset * deltas.before, offset * deltas.after);
+    const double nearest = offset * deltas.Smaller();
+    const double difference = math::Abs(deltas.after - deltas.before);
+    error += ContactTexelMargin * math::Max(math::Abs(deltas.before), math::Abs(deltas.after));
+    if (math::Abs(difference - limit) < ContactHitMargin * limit) {
+        error += math::Abs(nearest - bent);
+    }
+
+    return difference <= limit ? bent : nearest;
 }
 
 // 빛이 표면을 뚫고 지나는 모델인가(셰이더 ContactShadowTransmits)다.
@@ -129,7 +180,8 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
     const double stepSize = 1.0 / static_cast<double>(ContactShadowSteps);
     const double tolerance =
         math::Abs(depthZ - start.z) * stepSize * ContactShadowCompareToleranceScale;
-    const IntVec2 startTexel = ContactTexel(start.x, start.y, inputs, ambiguous);
+    const IntVec2 startTexel =
+        ContactTexel(ContactPixel(start.x, start.y, inputs), inputs, ambiguous);
     const float startDepth = ContactDepth(inputs, startTexel);
     const double slopeX =
         ContactStartSlope(inputs, startTexel, IntVec2(1, 0), static_cast<double>(startDepth));
@@ -140,31 +192,62 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
     // 않는다.
     const double rayRise = step.z - step.x * 0.5 * inputs.viewRectSize.x * slopeX +
                            step.y * 0.5 * inputs.viewRectSize.y * slopeY;
-    const bool testsStartPlane = !inputs.materialRule && (!transmits || rayRise > 0.0);
-    const bool startPlaneUncertain =
-        !inputs.materialRule && transmits && math::Abs(rayRise) < ContactHitMargin * tolerance;
+    const bool entersStartPlane = rayRise < 0.0;
+    const bool testsSurfaces = !inputs.materialRule && (!transmits || !entersStartPlane);
+    const bool entersUncertain =
+        !inputs.materialRule && math::Abs(rayRise) < ContactHitMargin * tolerance;
+    // 시작 면 뒤로 들어가는 광선이 texel 하나마다 요구하는 높이다(34.2절 "맞은 면").
+    const Vec2d enteringRise = ContactDiagonalDepth(inputs, static_cast<double>(startDepth));
+    const double edge = ContactHitMargin * tolerance;
     double sampleTime = (dither - 0.5) * stepSize + stepSize;
     for (uint32 index = 0; index < ContactShadowSteps; ++index) {
         const Vec3d sample = start + step * sampleTime;
+        const Vec2d pixel = ContactPixel(sample.x, sample.y, inputs);
         bool texelEdge = false;
-        const IntVec2 texel = ContactTexel(sample.x, sample.y, inputs, texelEdge);
+        const IntVec2 texel = ContactTexel(pixel, inputs, texelEdge);
         ambiguous = ambiguous || texelEdge;
-        const float sampleDepth = ContactDepth(inputs, texel);
-        if (sampleDepth != startDepth || hairNoShadowLight) {
-            const double difference = sample.z - static_cast<double>(sampleDepth);
-            const double margin = math::Abs(difference + tolerance) - tolerance;
-            const double startPlane = static_cast<double>(startDepth) +
-                                      (texel.x - startTexel.x) * slopeX +
-                                      (texel.y - startTexel.y) * slopeY;
-            const double rise = static_cast<double>(sampleDepth) - startPlane -
-                                tolerance * ContactShadowSelfPlaneScale;
-            const double edge = ContactHitMargin * tolerance;
-            // 두 판정 가운데 하나가 확실히 아니면 다른 하나가 경계에 걸려도 결과가 같다.
-            ambiguous = ambiguous ||
-                        (math::Abs(margin) < edge && (!testsStartPlane || rise > -edge)) ||
-                        (testsStartPlane && math::Abs(rise) < edge && margin < edge) ||
-                        (startPlaneUncertain && rise < edge && margin < edge);
-            if (margin < 0.0 && (!testsStartPlane || rise > 0.0)) {
+        const float texelDepth = ContactDepth(inputs, texel);
+        if (texelDepth != startDepth || hairNoShadowLight) {
+            const double sampleDepth = static_cast<double>(texelDepth);
+            // 세 판정은 모두 양수면 통과다: 비교 허용 안, 시작 면보다 앞, 맞은 면보다 뒤.
+            const double window = tolerance - math::Abs(sample.z - sampleDepth + tolerance);
+            const double offsetX = texel.x - startTexel.x;
+            const double offsetY = texel.y - startTexel.y;
+            const double aboveStart =
+                sampleDepth - static_cast<double>(startDepth) - offsetX * slopeX - offsetY * slopeY;
+            const double selfRise = tolerance * ContactShadowSelfPlaneScale;
+            const double steepRise = math::Max(
+                selfRise, Vec2d(offsetX * enteringRise.x, offsetY * enteringRise.y).Length());
+            const double rise = aboveStart - (entersStartPlane ? steepRise : selfRise);
+            const Vec2d diagonal = ContactDiagonalDepth(inputs, sampleDepth);
+            double behindEdge = edge;
+            const double surfaceDepth =
+                sampleDepth +
+                ContactSurfaceDelta(inputs, texel, IntVec2(1, 0), sampleDepth,
+                                    math::Clamp(pixel.x - texel.x - 0.5, -0.5, 0.5),
+                                    math::Max(tolerance, diagonal.x), behindEdge) +
+                ContactSurfaceDelta(inputs, texel, IntVec2(0, 1), sampleDepth,
+                                    math::Clamp(pixel.y - texel.y - 0.5, -0.5, 0.5),
+                                    math::Max(tolerance, diagonal.y), behindEdge);
+            const double behind = surfaceDepth - sample.z;
+            // 하나가 확실히 아니면 다른 것이 경계에 걸려도 결과가 같다.
+            const bool surfacesPass = rise > 0.0 && behind > 0.0;
+            const bool surfacesMiss = rise <= -edge || behind <= -behindEdge;
+            const bool surfacesClear = rise >= edge && behind >= behindEdge;
+            bool uncertain = testsSurfaces && !surfacesMiss && !surfacesClear;
+            if (entersUncertain) {
+                // 광선이 시작 면과 나란하면 어느 쪽 규칙을 쓰는지가 갈린다.
+                const bool eitherPass =
+                    transmits || (aboveStart > selfRise - edge && behind > -behindEdge);
+                const bool bothPass =
+                    aboveStart >= (transmits ? selfRise : steepRise) + edge && behind >= behindEdge;
+                uncertain = eitherPass && !bothPass;
+            }
+
+            const bool passes = !testsSurfaces || surfacesPass;
+            ambiguous = ambiguous || (window > -edge && uncertain) ||
+                        (math::Abs(window) < edge && (passes || uncertain));
+            if (window > 0.0 && passes) {
                 hit = texel;
                 const bool onScreen =
                     -1.0 < sample.x && sample.x < 1.0 && -1.0 < sample.y && sample.y < 1.0;

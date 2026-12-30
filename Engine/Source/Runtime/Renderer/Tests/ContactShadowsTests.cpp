@@ -296,6 +296,154 @@ TEST(ContactShadows_ReferenceIgnoresTheNeighborView) {
     }
 }
 
+// 두 면이 오목하게 만나는 골짜기의 깊이다(픽셀마다 crease 앞은 first, 뒤는 second씩 앞으로 온다).
+float CreasedPlaneZ(int32 x, double crease, double first, double second) noexcept {
+    const double at = static_cast<double>(x) - crease;
+    return static_cast<float>(0.2 + (at < 0.0 ? first : second) * at);
+}
+
+// 골짜기에서 옆 면은 시작 면보다 앞에 있지만, 두 면보다 가파르게 뜨는 광선은 가려지지 않는다. 꺾인
+// 자리가 texel의 어디든, 광선이 버퍼의 어느 쪽으로 가든 같다. 골짜기 위로 솟은 두 픽셀은 여전히 앞
+// 픽셀을 가린다.
+TEST(ContactShadows_ReferenceKeepsAConcaveCreaseLit) {
+    constexpr double FirstSlope = 0.01;
+    constexpr double SecondSlope = 0.05;
+    constexpr double LightRise = 0.055;
+    constexpr float RiseZ = 0.1f;
+    constexpr int32 RaisedFirst = 10;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    for (const bool mirrored : {false, true}) {
+        const auto at = [&](int32 x) noexcept { return mirrored ? ContactTestWidth - 1 - x : x; };
+        render::ContactShadowLight light = ShadowedLight();
+        light.direction = SlantedLight(LightRise, ContactTestPixel);
+        light.direction.x = mirrored ? -light.direction.x : light.direction.x;
+        for (const double crease : {6.1, 6.3, 6.5, 6.8, 7.0, 7.2, 7.4}) {
+            bool blocked[ContactTestWidth] = {};
+            for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+                for (int32 x = 0; x < ContactTestWidth; ++x) {
+                    data.deviceZ[at(x)] = CreasedPlaneZ(x, crease, FirstSlope, SecondSlope);
+                }
+
+                render::ContactShadowReferenceInputs inputs = data.Inputs();
+                inputs.frameIndexMod8 = frame;
+                CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                            data.ambiguous.View()));
+                for (int32 x = 0; x < ContactTestWidth; ++x) {
+                    CHECK(data.occlusion[x] == 0.0f);
+                }
+
+                data.deviceZ[at(RaisedFirst)] += RiseZ;
+                data.deviceZ[at(RaisedFirst + 1)] += RiseZ;
+                CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                            data.ambiguous.View()));
+                for (int32 x = 0; x < ContactTestWidth; ++x) {
+                    blocked[x] = blocked[x] || data.occlusion[at(x)] > 0.0f;
+                }
+            }
+
+            CHECK(blocked[RaisedFirst - 1]);
+            CHECK(blocked[RaisedFirst - 2]);
+            CHECK(!blocked[0]);
+        }
+    }
+}
+
+// 광선이 시작 면 뒤로 들어가면(기하가 빛을 등짐) 완만하게 꺾인 옆 면은 가리지 않고, 45도(이
+// view에서 픽셀마다 0.125)보다 가파르게 솟은 물체는 가린다.
+TEST(ContactShadows_ReferenceEnteringRayIgnoresAGentleCrease) {
+    constexpr double FirstSlope = 0.05;
+    constexpr double SecondSlope = 0.09;
+    constexpr int32 Raised = 10;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    render::ContactShadowLight light = ShadowedLight();
+    light.direction = SlantedLight(EnteringRise, ContactTestPixel);
+    bool blocked[ContactTestWidth] = {};
+    for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            data.deviceZ[x] = CreasedPlaneZ(x, 7.0, FirstSlope, SecondSlope);
+        }
+
+        render::ContactShadowReferenceInputs inputs = data.Inputs();
+        inputs.frameIndexMod8 = frame;
+        CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                    data.ambiguous.View()));
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            CHECK(data.occlusion[x] == 0.0f);
+        }
+
+        for (int32 x = Raised; x < ContactTestWidth; ++x) {
+            data.deviceZ[x] += 0.2f;
+        }
+
+        CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                    data.ambiguous.View()));
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            blocked[x] = blocked[x] || data.occlusion[x] > 0.0f;
+        }
+    }
+
+    CHECK(blocked[Raised - 1]);
+    CHECK(!blocked[0]);
+}
+
+// 45도 깊이는 투영에서 구한다. 먼 면이 가까운 원근(near 10, far 100)에서 device Z 0.05인 바닥의
+// 45도 깊이는 픽셀마다 약 0.020이다. 먼 면을 빼고 구하면 0.006이라 0.012 솟은 곳도 가림이 된다.
+TEST(ContactShadows_ReferenceDiagonalDepthFollowsTheProjection) {
+    constexpr double NearPlane = 10.0;
+    constexpr double FarPlane = 100.0;
+    constexpr float FloorZ = 0.05f;
+    constexpr int32 Receiver = 4;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    Mat4d projection = Mat4d::Identity();
+    projection.At(2, 2) = -NearPlane / (FarPlane - NearPlane);
+    projection.At(2, 3) = 1.0;
+    projection.At(3, 2) = NearPlane * FarPlane / (FarPlane - NearPlane);
+    projection.At(3, 3) = 0.0;
+    Mat4d inverse = Mat4d::Identity();
+    inverse.At(2, 2) = 0.0;
+    inverse.At(2, 3) = 1.0 / projection.At(3, 2);
+    inverse.At(3, 2) = 1.0;
+    inverse.At(3, 3) = -projection.At(2, 2) / projection.At(3, 2);
+    const auto worldAt = [&](double pixel, double deviceZ) noexcept {
+        const double depth = projection.At(3, 2) / (deviceZ - projection.At(2, 2));
+        return Vec3d((pixel / ContactTestWidth * 2.0 - 1.0) * depth, 0.0, depth);
+    };
+    const Vec3d start = worldAt(Receiver + 0.5, FloorZ);
+    render::ContactShadowLight light = ShadowedLight();
+    // 광선은 화면에서 여덟 픽셀쯤 가고 바닥보다 조금 뒤로 들어간다.
+    light.direction = (worldAt(Receiver + 8.5, 0.045) - start).TryNormalize().Value();
+    light.length = -70.0f;
+    const auto blocks = [&](float rise) noexcept {
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            data.deviceZ[x] = x > Receiver ? FloorZ + rise : FloorZ;
+        }
+
+        render::ContactShadowReferenceInputs inputs = data.Inputs();
+        inputs.translatedWorldToClip = projection;
+        inputs.viewToClip = projection;
+        inputs.clipToView = inverse;
+        inputs.clipToTranslatedWorld = inverse;
+        bool blocked = false;
+        for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+            inputs.frameIndexMod8 = frame;
+            CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                        data.ambiguous.View()));
+            blocked = blocked || data.occlusion[Receiver] > 0.0f;
+        }
+
+        return blocked;
+    };
+    CHECK(!blocks(0.012f));
+    CHECK(blocks(0.03f));
+
+    // 바닥과 나란한 광선은 들어가지 않으므로 낮게 솟은 곳에도 가려진다.
+    light.direction = Vec3d(1.0, 0.0, 0.0);
+    CHECK(blocks(0.012f));
+}
+
 // 한 픽셀 폭인 물체(양옆이 모두 먼 배경)도 옆의 가림을 받는다. 배경의 깊이가 왼쪽과 오른쪽 가운데
 // 어느 쪽이 가까워도 같다.
 TEST(ContactShadows_ReferenceShadowsAOnePixelReceiver) {

@@ -24,7 +24,8 @@ namespace rocks::render {
 inline constexpr uint32 ContactShadowSteps = 8;
 inline constexpr double ContactShadowCompareToleranceScale = 2.0;
 // 읽은 깊이가 시작 면보다 앞이라고 볼 최소 차이(비교 허용에 곱한다)다. 시작 면보다 앞이 아닌
-// 깊이는 가리지 않는다(UE에는 없다 — 34.2절).
+// 깊이는 가리지 않는다(UE에는 없다 — 34.2절). 맞은 면의 두 문턱은 투영 행렬에서 구하므로 상수가
+// 없다.
 inline constexpr double ContactShadowSelfPlaneScale = 0.05;
 // 동적 그림자가 없는 광원의 Hair 묵시 길이(화면 배율 곱)와 Eye 길이(world cm)다(UE).
 inline constexpr double ContactShadowHairScreenLength = 0.2;
