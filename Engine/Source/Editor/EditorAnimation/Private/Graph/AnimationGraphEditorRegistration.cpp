@@ -114,6 +114,8 @@ Result<void> AnimationGraphEditorRegistration::Register(const Shell& shell,
 }
 
 void AnimationGraphEditorRegistration::Release() noexcept {
+    // 답을 기다리는 만들기를 먼저 끝낸다.
+    pending_.Reset();
     frame_.Reset();
     // 편집기를 놓으면 host가 열린 창의 내용을 놓는다. 내용이 노드 등록부를 쓰므로 먼저다.
     editor_.Reset();
@@ -153,9 +155,19 @@ Result<void> AnimationGraphEditorRegistration::RegisterKind(const Shell& shell,
     }
 
     kind_ = Move(kind.Value());
+    if (!pending_) {
+        auto pending = SharedPtr<AssetBrowsingToken>::TryMake(allocator_);
+        if (!pending) {
+            return Result<void>::Failure(pending.Error());
+        }
+
+        pending_ = Move(pending.Value());
+    }
+
     const SkeletonAssetCreateServices services{.allocator = allocator_,
                                                .extensions = shell.extensions,
-                                               .notifications = shell.notifications};
+                                               .notifications = shell.notifications,
+                                               .pending = pending_};
     auto creation = shell.kinds.RegisterCreation(
         {.type = type,
          .displayName = Text(KindText),

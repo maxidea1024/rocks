@@ -340,7 +340,7 @@ UE 근거는 `PE/SAnimCurveMetadataEditor.cpp`, `AnimCurveMetadata.h`, `EditorAn
 1. **탭.** 오른쪽 위 묶음에서 Morph Target Previewer 뒤의 "Anim Curves"다. 위에서부터 단추 줄("Add Curve", 도움말 "Add a new curve metadata entry"), 거르기 단추와 찾기 칸, 목록이다. 스킨 메시의 배치 판을 6으로 올린다. 처음에는 Skeleton Tree가 앞에 있다. "Find/Replace Curves..."와 메뉴의 "Find Curve Uses"(F3)는 MX9h3이 더한다.
 2. **목록.** 이름 차례(대소문자 무시)다. 여럿을 고를 수 있고, 고른 것은 이름으로 남는다. 열은 다음과 같다.
    - "Curve Name": 이름을 칸 안에서 고친다. 찾는 글을 강조한다.
-   - "Type": 켜고 끄는 아이콘 둘("MorphTarget", "Material")이다. 열의 도움말은 "The type of the curve (e.g. morph target, material)."이다. 누른 행만 바꾼다(UE와 같다).
+   - "Type": 켜고 끄는 아이콘 둘("MorphTarget", "Material")이다. 켜진 것은 줄의 글자색(고른 줄에서는 흰색)이고 꺼진 것은 흐리다. 열의 도움말은 "The type of the curve (e.g. morph target, material)."이다. 누른 행만 바꾼다(UE와 같다).
    - "Bones": 연결 본의 수다("The number of bones linked to this curve.").
    - "Max LOD": 숫자다("The max LOD this curve is used with.").
 3. **거르기.** 거르기 단추의 메뉴 묶음 "Curve Filters"에 "Morph Target"("Show morph target curves")과 "Material"("Show material curves")이 있다. 켠 것이 있으면 그 표시가 하나라도 있는 커브만 보인다. 찾는 글과 함께 건다. UE는 표시로 거르면 찾는 글을 무시한다(결함으로 보고 따르지 않는다). 켠 거르기가 있으면 단추에 표시가 난다. 숨은 커브는 고른 채로 남지만 메뉴와 키는 보이는 것만 다룬다. 이름 바꾸기도 고른 것 가운데 보이는 것이 하나면 된다. Ctrl로 고를 때도 숨은 것은 남고, 그냥 누르거나 Shift로 고르면 버린다(소켓 트리와 같다). 더하거나 붙이거나 이름을 바꾼 커브가 가려지면 거르기와 찾는 글을 비운다.

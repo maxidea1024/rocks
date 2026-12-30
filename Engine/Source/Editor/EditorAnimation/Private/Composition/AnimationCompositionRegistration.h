@@ -31,6 +31,7 @@ namespace rocks::editor {
 class AnimationCompositionWindow;
 class AnimationSkeletonPreferences;
 class AnimationTimelinePreferences;
+class AssetBrowsingToken;
 class AssetKindRegistry;
 class EditorCommands;
 class EditorNotifications;
@@ -114,6 +115,8 @@ private:
     CommandSetToken commandsToken_;
     MenuOwnerToken menuOwner_;
     ShellExtensionToken editor_;
+    // 스켈레톤을 고르거나 이름을 짓는 중인 새 에셋이다. 만들기 재료가 약하게 가리킨다.
+    SharedPtr<AssetBrowsingToken> pending_;
 };
 
 } // namespace rocks::editor

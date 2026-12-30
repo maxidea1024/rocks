@@ -13,6 +13,7 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
+#include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
@@ -125,6 +126,8 @@ private:
     SharedPtr<HapticPreview> preview_;
     ShellExtensionToken frame_;
     ShellExtensionToken tryout_;
+    // 이름을 짓는 중인 새 입력 컨텍스트다. 만드는 함수가 이 등록을 부른다.
+    AssetBrowsingToken naming_;
 };
 
 } // namespace rocks::editor

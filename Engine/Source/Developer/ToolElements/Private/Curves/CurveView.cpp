@@ -425,16 +425,25 @@ void CurveView::Fit(bool selected, bool fitTime, bool fitValue) noexcept {
     }
 
     // 맞추지 않는 축과 키가 없어 잴 수 없는 축은 그대로다.
-    FitTo(fitTime && time ? *time : space_.Time(), fitValue && value ? *value : space_.Value());
+    if (!fitTime) {
+        time = {};
+    }
+
+    if (!fitValue) {
+        value = {};
+    }
+
+    FitTo(time, value);
 }
 
-void CurveView::FitTo(const Interval<double>& time, const Interval<double>& value) noexcept {
+void CurveView::FitTo(const Optional<Interval<double>>& time,
+                      const Optional<Interval<double>>& value) noexcept {
     const double height = static_cast<double>(space_.Size().y);
-    // 키가 없어 지금 범위를 그대로 받은 축은 여백을 더하지 않는다.
+    // 키의 범위가 지금 범위와 같아도 맞추는 축이면 여백을 더한다(경계의 키가 잘리지 않게).
     const Interval<double> nextTime =
-        time == space_.Time() ? time : PaddedView(time, space_.Time(), height);
+        time ? PaddedView(*time, space_.Time(), height) : space_.Time();
     const Interval<double> nextValue =
-        value == space_.Value() ? value : PaddedView(value, space_.Value(), height);
+        value ? PaddedView(*value, space_.Value(), height) : space_.Value();
     if (space_.SetView(nextTime, nextValue)) {
         fitPending_ = false;
         ViewChanged();

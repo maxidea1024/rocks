@@ -108,6 +108,34 @@ TEST(EditorAnimation_BlendRegistrationRegistersTheKindCreationsAndEditor) {
     CHECK(HasNothing(bench));
 }
 
+// 이름을 짓는 사이에 등록을 놓으면 그 뒤에 지은 이름으로 만들지 않는다.
+TEST(EditorAnimation_BlendReleaseEndsTheNaming) {
+    BlendEditorBench bench;
+    REQUIRE(bench.ready);
+    AnimationBlendRegistration registration(bench.screen.allocator);
+    REQUIRE(registration.Register(ShellOf(bench), {}) && bench.kinds.Creations().Size() == 2);
+    bench.kinds.Creations()[0].desc.begin.Execute(
+        {.owner = *bench.root, .browsing = bench.browsing, .folder = "/Game"});
+    const AssetId picked[] = {FixedId(OtherSkeletonId)};
+    bench.picked.onConfirmed.Execute(picked);
+    REQUIRE(bench.browser.begun == 1 && bench.browser.create.IsBound());
+    registration.Release();
+    const auto late = bench.browser.create.Execute(
+        {.path = "/Game/Late", .type = ObjectTypeIdOf<AnimationBlend>()});
+    CHECK(late.Error() == ErrorCode::Cancelled);
+    CHECK(bench.assets.assets.Entry("/Game/Late") == nullptr);
+
+    // 다시 올리면 다시 만든다.
+    REQUIRE(registration.Register(ShellOf(bench), {}) && bench.kinds.Creations().Size() == 2);
+    bench.kinds.Creations()[0].desc.begin.Execute(
+        {.owner = *bench.root, .browsing = bench.browsing, .folder = "/Game"});
+    bench.picked.onConfirmed.Execute(picked);
+    REQUIRE(bench.browser.begun == 2 && bench.browser.create.IsBound());
+    CHECK(bench.browser.create.Execute(
+        {.path = "/Game/Again", .type = ObjectTypeIdOf<AnimationBlend>()}));
+    registration.Release();
+}
+
 // 편집기가 이미 있으면 먼저 올린 종류, 만드는 방법, 툴바 묶음을 모두 놓는다.
 TEST(EditorAnimation_BlendRegistrationRollsBackOnClash) {
     BlendEditorBench bench;

@@ -202,6 +202,10 @@ TEST(EditorAnimation_CompositionRegistrationAddsTheClipMenu) {
     CHECK(bench.browser.begun == 1 && bench.browser.name.View() == "Walk_Composition");
     anchor.Value()->DisconnectMenu();
     registration.Release();
+    // 놓은 뒤에 지은 이름으로는 만들지 않는다.
+    const auto late = bench.browser.create.Execute({.path = "/Game/Late"});
+    CHECK(late.Error() == ErrorCode::Cancelled);
+    CHECK(bench.assets.assets.Entry("/Game/Late") == nullptr);
 }
 
 } // namespace animation_composition_registration_tests_file

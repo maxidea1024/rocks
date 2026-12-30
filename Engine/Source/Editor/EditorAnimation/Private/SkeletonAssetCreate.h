@@ -2,9 +2,11 @@
 
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
+#include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
 #include <EditorFramework/Shell/AssetCreationDesc.h>
 #include <Localization/Loc.h>
@@ -17,11 +19,14 @@ namespace rocks::editor {
 class EditorNotifications;
 class ShellExtensions;
 
-// 스켈레톤을 쓰는 새 에셋을 만들 셸 재료다. 셸이 끝날 때까지 산다.
+// 스켈레톤을 쓰는 새 에셋을 만들 재료다. 참조는 셸이 끝날 때까지 산다. 열린 메뉴의 명령에 복사되어
+// 등록보다 오래 남을 수 있다.
 struct SkeletonAssetCreateServices {
     Allocator& allocator;
     const ShellExtensions& extensions;
     EditorNotifications& notifications;
+    // 고르거나 이름을 짓는 동안 토큰을 둘 자리다. 등록이 쥐고, 놓으면 새 요청을 시작하지 않는다.
+    WeakPtr<AssetBrowsingToken> pending{};
 };
 
 // 에셋 종류마다 다른 것이다.
