@@ -23,7 +23,7 @@ namespace rocks::net {
 //   NetRpcArguments received;
 //   if (auto read = received.TryRead(rpc, reader, context); !read) { return read; }
 //   received.Store(call, context); // call.Prepare() 뒤에
-class NetRpcArguments {
+class ROCKS_NETREPLICATION_API NetRpcArguments {
 public:
     NetRpcArguments() noexcept;
     ~NetRpcArguments();
