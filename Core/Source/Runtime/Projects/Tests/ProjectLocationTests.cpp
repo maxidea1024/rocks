@@ -6,9 +6,9 @@
 #include <Projects/ProjectLocation.h>
 #include <TestSupport/Test.h>
 
-// 프로젝트 폴더 찾기 시험이다(Docs/Design/RocksStrata 30장): 위로 올라가는 FindProjectFrom과, 사람이
-// 준 경로 그대로 푸는 ResolveProjectArgument(기술자 파일·폴더·끝 '/'·없는 파일·기술자 아닌 파일·
-// 빈 인자·구분자 없는 상대 기술자).
+// 프로젝트 폴더 찾기 시험이다(Docs/Design/RocksStrata 30장): 위로 올라가는 FindProjectFrom과,
+// 사람이 준 경로 그대로 푸는 ResolveProjectArgument(기술자 파일·폴더·끝 '/'·없는 파일·기술자 아닌
+// 파일· 빈 인자·구분자 없는 상대 기술자).
 using namespace rocks;
 using namespace rocks::projects_test;
 

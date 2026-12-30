@@ -71,9 +71,9 @@ ROCKS_SUBSURFACE_FLOAT SubsurfaceDualSpecularOpacityThreshold = 0.1f;
 ROCKS_SUBSURFACE_FLOAT SubsurfaceDualSpecularFadeScale = 10.0f;
 ROCKS_SUBSURFACE_FLOAT SubsurfaceDualSpecularMinRoughness = 0.02f;
 
-// View 상수 viewFlags의 subsurface bit다(32.6.13절 RS9b2a). DualSpecular: profile 반사가 atlas의 이중
-// lobe다(Deferred view — UE FORWARD_SHADING 0, 그 view의 반투명 pass 포함). Forward+ view는 단일
-// lobe다. Scattering: 산란 분리·재합성이 켜진 view다(RS9b2b).
+// View 상수 viewFlags의 subsurface bit다(32.6.13절 RS9b2a). DualSpecular: profile 반사가 atlas의
+// 이중 lobe다(Deferred view — UE FORWARD_SHADING 0, 그 view의 반투명 pass 포함). Forward+ view는
+// 단일 lobe다. Scattering: 산란 분리·재합성이 켜진 view다(RS9b2b).
 ROCKS_SUBSURFACE_UINT SubsurfaceViewDualSpecular = 1;
 ROCKS_SUBSURFACE_UINT SubsurfaceViewScattering = 2;
 
@@ -114,8 +114,8 @@ inline constexpr float SubsurfaceTransmissionPoissonDisk[SubsurfaceTransmissionS
 };
 
 // point 광원 투과(32.7절 RS9b2c2 — UE TransmissionThickness.ush:171–223)다: 표본 수, 소광 배율(UE
-// ExtinctionScale × 10 / LightInvRadius — 두께 cm × 소광 × 10), 표본 방향이 Z축과 거의 평행할 때 cross 축을
-// (1, 0, 0)으로 바꾸는 |d.z| 한계(32.6.13절 — UE는 0을 정규화해 NaN)다.
+// ExtinctionScale × 10 / LightInvRadius — 두께 cm × 소광 × 10), 표본 방향이 Z축과 거의 평행할 때
+// cross 축을 (1, 0, 0)으로 바꾸는 |d.z| 한계(32.6.13절 — UE는 0을 정규화해 NaN)다.
 ROCKS_SUBSURFACE_UINT SubsurfacePointTransmissionSampleCount = 5;
 ROCKS_SUBSURFACE_FLOAT SubsurfacePointExtinctionScale = 10.0f;
 ROCKS_SUBSURFACE_FLOAT SubsurfacePointAxisParallelLimit = 0.999f;
@@ -124,12 +124,11 @@ ROCKS_SUBSURFACE_FLOAT SubsurfacePointAxisParallelLimit = 0.999f;
 #if defined(ROCKS_SHADER_MODEL_MAJOR)
 static const float2 SubsurfacePointTransmissionDisk[] = {
 #else
-inline constexpr float SubsurfacePointTransmissionDisk[SubsurfacePointTransmissionSampleCount][2] = {
+inline constexpr float SubsurfacePointTransmissionDisk[SubsurfacePointTransmissionSampleCount][2] =
+    {
 #endif
-    ROCKS_SUBSURFACE_POINT(0.000000f, 2.500000f),
-    ROCKS_SUBSURFACE_POINT(2.377641f, 0.772542f),
-    ROCKS_SUBSURFACE_POINT(1.469463f, -2.022543f),
-    ROCKS_SUBSURFACE_POINT(-1.469463f, -2.022542f),
+    ROCKS_SUBSURFACE_POINT(0.000000f, 2.500000f),  ROCKS_SUBSURFACE_POINT(2.377641f, 0.772542f),
+    ROCKS_SUBSURFACE_POINT(1.469463f, -2.022543f), ROCKS_SUBSURFACE_POINT(-1.469463f, -2.022542f),
     ROCKS_SUBSURFACE_POINT(-2.377641f, 0.772543f),
 };
 #undef ROCKS_SUBSURFACE_POINT

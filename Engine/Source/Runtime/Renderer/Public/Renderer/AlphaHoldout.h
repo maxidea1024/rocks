@@ -21,10 +21,11 @@ constexpr bool PrimitiveAlphaHoldoutEnabled(bool support, bool propagateAlpha, b
     return support && propagateAlpha && allowed && !reflectionCapture;
 }
 
-// 환경 holdout view 표지다(46.6절 HO3 — UE EnvironmentComponentsFlags, SceneRendering.cpp:1743–1775).
-// 인자 셋은 장면에 그 환경(하늘 대기·볼륨 구름·height fog)이 있고 holdout인가다. view가 holdout을
-// 허용하지 않거나(ViewDesc::allowPrimitiveAlphaHoldout) 반사·하늘빛 capture view면 0이다(UE
-// capture view 소비자는 view holdout 켬·360 방식 아님으로 거른다 — 결과가 같다).
+// 환경 holdout view 표지다(46.6절 HO3 — UE EnvironmentComponentsFlags,
+// SceneRendering.cpp:1743–1775). 인자 셋은 장면에 그 환경(하늘 대기·볼륨 구름·height fog)이 있고
+// holdout인가다. view가 holdout을 허용하지 않거나(ViewDesc::allowPrimitiveAlphaHoldout) 반사·하늘빛
+// capture view면 0이다(UE capture view 소비자는 view holdout 켬·360 방식 아님으로 거른다 — 결과가
+// 같다).
 //
 // 예: EnvironmentHoldoutViewFlags(false, false, true, true, false) == ViewFlagHeightFogHoldout.
 constexpr uint32 EnvironmentHoldoutViewFlags(bool skyAtmosphereHoldout, bool volumetricCloudHoldout,
@@ -51,8 +52,8 @@ enum class EnvironmentAlphaBlend : uint8 {
 };
 
 // 방식의 색 attachment blend다.
-constexpr graphics::ColorTargetBlend EnvironmentAlphaBlendState(
-    EnvironmentAlphaBlend mode) noexcept {
+constexpr graphics::ColorTargetBlend
+EnvironmentAlphaBlendState(EnvironmentAlphaBlend mode) noexcept {
     graphics::ColorTargetBlend blend;
     blend.enable = true;
     blend.sourceColor = graphics::BlendFactor::One;
@@ -98,9 +99,10 @@ constexpr EnvironmentAlphaBlend SkyAtmosphereAlphaBlendFor(uint32 viewFlags) noe
 }
 
 // 볼륨 구름 VRT 합성 blend다(44.5f절 VC6i — UE VolumetricRenderTarget.cpp:1052–1063). 셰이더 출력은
-// (휘도, 투과 T)이고 색은 늘 dst = rgb + dst × T(One·SrcAlpha)다. 전파 view(ViewFlagPropagateAlpha)면
-// 알파도 a × T(Zero·SrcAlpha — 구름이 배경을 가린다)로 쓰고, 아니면 RGB만 쓴다. holdout 덮개를
-// 알파에 더하는 두 번째 합성(UE Mode 3 전용)은 VolumetricCloudHoldoutComposeBlend다(44.5g절 VC8e2).
+// (휘도, 투과 T)이고 색은 늘 dst = rgb + dst × T(One·SrcAlpha)다. 전파
+// view(ViewFlagPropagateAlpha)면 알파도 a × T(Zero·SrcAlpha — 구름이 배경을 가린다)로 쓰고, 아니면
+// RGB만 쓴다. holdout 덮개를 알파에 더하는 두 번째 합성(UE Mode 3 전용)은
+// VolumetricCloudHoldoutComposeBlend다(44.5g절 VC8e2).
 //
 // 예: VolumetricCloudComposeBlendFor(ViewFlagPropagateAlpha).writeMask == ColorWriteMask::All.
 constexpr graphics::ColorTargetBlend VolumetricCloudComposeBlendFor(uint32 viewFlags) noexcept {
@@ -123,10 +125,10 @@ constexpr graphics::ColorTargetBlend VolumetricCloudComposeBlendFor(uint32 viewF
 
 // 볼륨 구름이 holdout 덮개를 누적하는가다(44.5g절 VC8e2 — UE bAccumulateAlphaHoldOut,
 // VolumetricCloudRendering.cpp:2844–2849): 볼륨 렌더 타깃 Mode 3 ∧ view holdout 켬
-// (ViewFlagPrimitiveAlphaHoldout) ∧ 하늘 대기·볼륨 구름·height fog holdout bit 하나라도. 참이면 추적
-// CS가 덮개(R16Float — 구름 holdout이면 1 − 평균 투과율, 대기·안개 holdout이면 AP·안개가 가린 몫)를
-// 쓰고, 합성 뒤 덮개 합성(VolumetricCloudHoldoutComposeBlend)이 장면 알파에 더한다. 직접 배치(반사·
-// 하늘빛 capture)는 호출하는 쪽이 거른다.
+// (ViewFlagPrimitiveAlphaHoldout) ∧ 하늘 대기·볼륨 구름·height fog holdout bit 하나라도. 참이면
+// 추적 CS가 덮개(R16Float — 구름 holdout이면 1 − 평균 투과율, 대기·안개 holdout이면 AP·안개가 가린
+// 몫)를 쓰고, 합성 뒤 덮개 합성(VolumetricCloudHoldoutComposeBlend)이 장면 알파에 더한다. 직접
+// 배치(반사· 하늘빛 capture)는 호출하는 쪽이 거른다.
 //
 // 예: VolumetricCloudAccumulatesHoldout(3, ViewFlagPrimitiveAlphaHoldout |
 // ViewFlagVolumetricCloudHoldout)는 참이고, mode 1이거나 view holdout bit가 없으면 거짓이다.

@@ -12,8 +12,8 @@
 #include <TerrainEditor/TerrainBrushRenderer.h>
 #include <TestSupport/Test.h>
 
-// GPU 대신 메모리에 그리는 스크립트 brush의 접점이다(Docs/Design/Terrain 18.12절). 요청은 부른 자리에서
-// 하고, 묶음은 시험이 Complete를 부를 때 끝난다.
+// GPU 대신 메모리에 그리는 스크립트 brush의 접점이다(Docs/Design/Terrain 18.12절). 요청은 부른
+// 자리에서 하고, 묶음은 시험이 Complete를 부를 때 끝난다.
 namespace rocks::test::terrain_editor {
 
 class MemoryBrushRenderer final : public TerrainBrushRenderer {

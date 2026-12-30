@@ -21,19 +21,19 @@
 
 // GBuffer D(custom data)를 쓰는 shading model의 비트 집합(1 << 번호)이다. 렌더러가 평가하는 모델만
 // 넣는다(RS9a1 — Subsurface·ClearCoat·TwoSidedFoliage·Cloth, RS9b1b3 — SubsurfaceProfile, RS9b5a —
-// Eye, RS9c — Hair, ToonShading TO3 — Toon). 머티리얼 생성 정의 MATERIAL_SHADING_MODELS(같은 비트 집합)와 겹치면
-// GBuffer PS가 D를 쓴다.
+// Eye, RS9c — Hair, ToonShading TO3 — Toon). 머티리얼 생성 정의 MATERIAL_SHADING_MODELS(같은 비트
+// 집합)와 겹치면 GBuffer PS가 D를 쓴다.
 #define SHADINGMODEL_CUSTOM_DATA_MASK                                                              \
     ((1 << SHADINGMODEL_SUBSURFACE) | (1 << SHADINGMODEL_CLEAR_COAT) |                             \
      (1 << SHADINGMODEL_SUBSURFACE_PROFILE) | (1 << SHADINGMODEL_TWOSIDED_FOLIAGE) |               \
      (1 << SHADINGMODEL_CLOTH) | (1 << SHADINGMODEL_EYE) | (1 << SHADINGMODEL_HAIR) |              \
      (1 << SHADINGMODEL_TOON))
 
-// 다층 표면 base pass(Docs/Design/LayeredSurface 8.6절)에서 화소 데이터가 네 단어인 모델(Cloth의 fuzz)과 PS 저장
-// 이미지에 쓰는 모델(넷째 단어, Eye의 산란 데이터)의 비트 집합이다. 나머지 모델은 세 단어 안이다.
+// 다층 표면 base pass(Docs/Design/LayeredSurface 8.6절)에서 화소 데이터가 네 단어인 모델(Cloth의
+// fuzz)과 PS 저장 이미지에 쓰는 모델(넷째 단어, Eye의 산란 데이터)의 비트 집합이다. 나머지 모델은
+// 세 단어 안이다.
 #define SHADINGMODEL_LAYERED_FOUR_WORD_MASK (1 << SHADINGMODEL_CLOTH)
-#define SHADINGMODEL_LAYERED_STORAGE_MASK                                                          \
-    ((1 << SHADINGMODEL_CLOTH) | (1 << SHADINGMODEL_EYE))
+#define SHADINGMODEL_LAYERED_STORAGE_MASK ((1 << SHADINGMODEL_CLOTH) | (1 << SHADINGMODEL_EYE))
 
 // SubsurfaceProfile 표면의 opacity가 이 값 이하이면 DefaultLit로 바꾸고 D를 0으로 둔다(UE
 // SSSS_OPACITY_THRESHOLD_EPS — SubsurfaceProfileCommon.ush:32, SetGBufferForShadingModel

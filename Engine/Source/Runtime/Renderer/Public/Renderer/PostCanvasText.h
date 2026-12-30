@@ -8,8 +8,8 @@
 // 후처리 가시화의 canvas 글자 목록이다(Docs/Design/Renderer 51.4.5절 PP1e1 — UE
 // FCanvas::DrawShadowedString). 줄마다 출력 사각형 기준 픽셀 위치·ASCII 문자열·선형 색을 쌓고,
 // 사슬의 canvas 글자 pass(PostCanvasTextPixel — mini font 8 × 8, 그림자 (1, 1) 검정)가 그린다.
-// 용량은 고정(줄 PostCanvasMaxLines·문자 PostCanvasMaxChars)이고 넘는 줄은 버린다(Dropped — 목록마다
-// 처음 넘칠 때 Warning 한 번).
+// 용량은 고정(줄 PostCanvasMaxLines·문자 PostCanvasMaxChars)이고 넘는 줄은 버린다(Dropped —
+// 목록마다 처음 넘칠 때 Warning 한 번).
 //
 // 사용 예:
 //   render::PostCanvasText canvas;

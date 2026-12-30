@@ -382,8 +382,8 @@ TEST(PlumeCook_ScriptSourceTexts) {
 }
 
 // 새 Text 칸 하나만 주면 다른 Text 칸(changeNote)은 비어 있다(칸을 이름표로 찾는다 — 9.21.14절
-// PUD392, 옛 삼항식은 모르는 칸을 changeNote에 썼다). 폐기 추천 대상 패키지가 아직 없어도 가져오기는
-// 성공한다(soft 참조 — 엔진 원본 34가 35보다 먼저 가져와지는 차례).
+// PUD392, 옛 삼항식은 모르는 칸을 changeNote에 썼다). 폐기 추천 대상 패키지가 아직 없어도
+// 가져오기는 성공한다(soft 참조 — 엔진 원본 34가 35보다 먼저 가져와지는 차례).
 TEST(PlumeCook_ScriptSourceNewTextFields) {
     SourceEnv env;
     REQUIRE(env.ready);

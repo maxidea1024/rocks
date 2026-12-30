@@ -93,7 +93,8 @@ bool Attach(const char* text, const rocks::detail::ModuleManifestData& base,
 // 2 — 엔진 항목은 실행 파일 manifest 폴더, 프로젝트 항목은 프로젝트 manifest 폴더 기준).
 constexpr const char* EnginePluginPath =
     "../Plugins/Importers/Gltf/Binaries/Win64/RocksStrata.modules.json";
-constexpr const char* ProjectPluginPath = "../Plugins/Water/Binaries/Win64/RocksStrata.modules.json";
+constexpr const char* ProjectPluginPath =
+    "../Plugins/Water/Binaries/Win64/RocksStrata.modules.json";
 constexpr const char* ProjectPluginFolder = "D:/Game/Plugins/Water/Binaries/Win64";
 
 // 플러그인 manifest 본문이다(키 여섯 — extra는 최상위에 더할 키).
@@ -312,9 +313,8 @@ TEST(ModuleManifestAttach_ProjectPluginRowsAndEngineEntries) {
 
         // 로더가 읽을 목록(프로젝트 manifest 규칙)도 같은 root 구분이다.
         rocks::detail::ModuleManifestPlugins listed(allocator);
-        REQUIRE(rocks::detail::ListModuleManifestPlugins(StringView(project),
-                                                         "RocksStrata.modules.json", listed,
-                                                         report, true));
+        REQUIRE(rocks::detail::ListModuleManifestPlugins(
+            StringView(project), "RocksStrata.modules.json", listed, report, true));
         CHECK(listed.Count() == 2 && listed.IsEngine(0) && !listed.IsEngine(1));
     }
 

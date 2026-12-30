@@ -470,6 +470,7 @@ public sealed partial record ThirdPartyManifest
             {
                 throw new FormatException($"{item}.role: only a download binary has header and link files ('{path}')");
             }
+
             if (origin == ThirdPartyBinaryOrigin.System)
             {
                 if (role != ThirdPartyFileRole.Tool || path.Contains('/'))

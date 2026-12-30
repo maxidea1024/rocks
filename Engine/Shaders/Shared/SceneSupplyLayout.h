@@ -32,8 +32,8 @@ ROCKS_SCENE_SUPPLY_FLOAT SceneScreenUvOffsetNdcScaleX = 2.0f;
 ROCKS_SCENE_SUPPLY_FLOAT SceneScreenUvOffsetNdcScaleY = -2.0f;
 // SceneTextureLookup이 값을 내는 id다(MaterialSchema SceneTextureId = UE ESceneTextureId — Renderer
 // SceneSupply.cpp가 static_assert로 묶는다). AmbientOcclusion은 화면 AO(없으면 UE 흰 텍스처의 1)다.
-// GBuffer id는 Deferred view만 GBuffer 값을 낸다(Forward+ view는 검정 해독 — UE SystemTextures.Black
-// 대체, 28.7.1절).
+// GBuffer id는 Deferred view만 GBuffer 값을 낸다(Forward+ view는 검정 해독 — UE
+// SystemTextures.Black 대체, 28.7.1절).
 ROCKS_SCENE_SUPPLY_UINT SceneTextureIdSceneDepth = 1;
 ROCKS_SCENE_SUPPLY_UINT SceneTextureIdDiffuseColor = 2;
 ROCKS_SCENE_SUPPLY_UINT SceneTextureIdSpecularColor = 3;
@@ -63,12 +63,14 @@ ROCKS_SCENE_SUPPLY_UINT SceneTextureIdIsFirstPerson = 31;
 ROCKS_SCENE_SUPPLY_UINT SceneTextureGBufferMask =
     (1u << SceneTextureIdDiffuseColor) | (1u << SceneTextureIdSpecularColor) |
     (1u << SceneTextureIdSubsurfaceColor) | (1u << SceneTextureIdBaseColor) |
-    (1u << SceneTextureIdSpecular) | (1u << SceneTextureIdMetallic) | (1u << SceneTextureIdWorldNormal) |
-    (1u << SceneTextureIdWorldTangent) | (1u << SceneTextureIdOpacity) | (1u << SceneTextureIdRoughness) |
-    (1u << SceneTextureIdAnisotropy) | (1u << SceneTextureIdMaterialAO) | (1u << SceneTextureIdDecalMask) |
-    (1u << SceneTextureIdShadingModelColor) | (1u << SceneTextureIdShadingModelId) |
-    (1u << SceneTextureIdStoredBaseColor) | (1u << SceneTextureIdStoredSpecular) |
-    (1u << SceneTextureIdVelocity) | (1u << SceneTextureIdIsFirstPerson);
+    (1u << SceneTextureIdSpecular) | (1u << SceneTextureIdMetallic) |
+    (1u << SceneTextureIdWorldNormal) | (1u << SceneTextureIdWorldTangent) |
+    (1u << SceneTextureIdOpacity) | (1u << SceneTextureIdRoughness) |
+    (1u << SceneTextureIdAnisotropy) | (1u << SceneTextureIdMaterialAO) |
+    (1u << SceneTextureIdDecalMask) | (1u << SceneTextureIdShadingModelColor) |
+    (1u << SceneTextureIdShadingModelId) | (1u << SceneTextureIdStoredBaseColor) |
+    (1u << SceneTextureIdStoredSpecular) | (1u << SceneTextureIdVelocity) |
+    (1u << SceneTextureIdIsFirstPerson);
 // 유전체 F0 배율이다(UE ComputeF0 — DielectricSpecularToF0 = 0.08 × specular).
 ROCKS_SCENE_SUPPLY_FLOAT SceneGBufferDielectricF0Scale = 0.08f;
 // Rocks에 모델이 없는 UE shading model 번호다(ShadingCommon.ush:23·32·33 — 표·IsSubsurfaceModel이
@@ -84,21 +86,21 @@ ROCKS_SCENE_SUPPLY_UINT SceneSubsurfaceModelMask =
 ROCKS_SCENE_SUPPLY_UINT SceneShadingModelColorCount = 13;
 
 // GetShadingModelColor 표다(번호 순 — Unlit 짙은 파랑, DefaultLit 초록, Subsurface 빨강,
-// PreintegratedSkin 갈색, ClearCoat, SubsurfaceProfile 청록, TwoSidedFoliage 파랑, Hair, Cloth, Eye,
-// SingleLayerWater, ThinTranslucent, Substrate). 한 목록을 두 언어가 펼친다.
-#define ROCKS_SCENE_SHADING_MODEL_COLORS(ROW)                                                       \
-    ROW(0.1f, 0.1f, 0.2f)                                                                           \
-    ROW(0.1f, 1.0f, 0.1f)                                                                           \
-    ROW(1.0f, 0.1f, 0.1f)                                                                           \
-    ROW(0.6f, 0.4f, 0.1f)                                                                           \
-    ROW(0.1f, 0.4f, 0.4f)                                                                           \
-    ROW(0.2f, 0.6f, 0.5f)                                                                           \
-    ROW(0.2f, 0.2f, 0.8f)                                                                           \
-    ROW(0.6f, 0.1f, 0.5f)                                                                           \
-    ROW(0.7f, 1.0f, 1.0f)                                                                           \
-    ROW(0.3f, 1.0f, 1.0f)                                                                           \
-    ROW(0.5f, 0.5f, 1.0f)                                                                           \
-    ROW(1.0f, 0.8f, 0.3f)                                                                           \
+// PreintegratedSkin 갈색, ClearCoat, SubsurfaceProfile 청록, TwoSidedFoliage 파랑, Hair, Cloth,
+// Eye, SingleLayerWater, ThinTranslucent, Substrate). 한 목록을 두 언어가 펼친다.
+#define ROCKS_SCENE_SHADING_MODEL_COLORS(ROW)                                                      \
+    ROW(0.1f, 0.1f, 0.2f)                                                                          \
+    ROW(0.1f, 1.0f, 0.1f)                                                                          \
+    ROW(1.0f, 0.1f, 0.1f)                                                                          \
+    ROW(0.6f, 0.4f, 0.1f)                                                                          \
+    ROW(0.1f, 0.4f, 0.4f)                                                                          \
+    ROW(0.2f, 0.6f, 0.5f)                                                                          \
+    ROW(0.2f, 0.2f, 0.8f)                                                                          \
+    ROW(0.6f, 0.1f, 0.5f)                                                                          \
+    ROW(0.7f, 1.0f, 1.0f)                                                                          \
+    ROW(0.3f, 1.0f, 1.0f)                                                                          \
+    ROW(0.5f, 0.5f, 1.0f)                                                                          \
+    ROW(1.0f, 0.8f, 0.3f)                                                                          \
     ROW(1.0f, 1.0f, 0.0f)
 
 #if defined(ROCKS_SHADER_MODEL_MAJOR)
