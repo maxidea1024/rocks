@@ -37,6 +37,9 @@ constexpr IntVec2 BokehSize(8, 8);
 constexpr double Tolerance = 0.02;
 // 화면 전체가 밝으면 한 픽셀에 보케가 수백 겹 쌓여 half 반올림 오차가 커진다.
 constexpr double FloodTolerance = 0.06;
+// 섞을 때 버림을 하는 장치(WARP)는 겹친 수만큼 어두워진다. 같은 차례로 half에 버리며 더한 CPU
+// 계산이 정답보다 13.1% 어둡고 WARP의 결과와 같다.
+constexpr double TruncatingFloodTolerance = 0.15;
 // 칸으로 묶은 그림과 texel마다 그린 그림의 차이다.
 constexpr double GroupingTolerance = 0.05;
 
@@ -518,7 +521,9 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
 
     const Image& bokeh = entry.authored ? images.bokeh : images.builtin;
     const int32 cellSize = constants.flareBlurSize.z;
-    const double tolerance = entry.flood ? FloodTolerance : Tolerance;
+    const double tolerance = !entry.flood             ? Tolerance
+                             : device.Info().software ? TruncatingFloodTolerance
+                                                      : FloodTolerance;
     Check(DrawBokeh(context, bokeh, cellSize) > 4, "the case has bright texels");
     Compare(images.blur, images.expected, tolerance, "the bokeh image matches the CPU reference");
     if (cellSize > 1) {

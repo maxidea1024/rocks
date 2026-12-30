@@ -178,7 +178,8 @@ private:
         copyDesc.width = render::OpticalFlowSceneChangeWidth;
         copyDesc.height = 1;
         copyDesc.format = graphics::PixelFormat::R32Uint;
-        copyDesc.usage = graphics::TextureUsage::Sampled;
+        // Sampled만 켠 그래프 텍스처는 올리기만 받는다.
+        copyDesc.usage = graphics::TextureUsage::Storage;
         auto change = graph.CreateTexture(copyDesc, "OpticalFlowTestSceneChange");
         graphics::TextureCopyRegion whole;
         whole.size = changeSize;
