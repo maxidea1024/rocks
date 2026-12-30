@@ -1,5 +1,5 @@
 name: Cef bundle (temporary)
-# Temporary check of the engine targets with the CEF files. Removed before the merge.
+# Temporary check of the UiDemo web browser tab in a real window. Removed before the merge.
 on:
   push:
     branches: [claude/project-thread-hnqdzk]
@@ -7,37 +7,54 @@ on:
 permissions:
   contents: read
 jobs:
-  macos:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-26]
-    runs-on: ${{ matrix.os }}
+  windows-demo:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      # The macOS build of the base branch is being repaired in PR 6; this check runs on both changes together.
-      - name: Merge the macOS repair
-        run: |
-          git config user.name check && git config user.email check@localhost
-          git fetch origin claude/project-thread-5egtib
-          git merge -X ours --no-edit FETCH_HEAD
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - name: Install ISPC
-        shell: pwsh
-        run: ./Build/InstallIspc.ps1
+      - run: ./Build/InstallIspc.ps1
+      - run: ./Build/InstallLlvm.ps1
+      - name: Install the Windows SDK of the pinned FXC
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $path = & "$installer\vswhere.exe" -latest -products * -property installationPath
+          Start-Process -Wait "$installer\setup.exe" -ArgumentList "modify --installPath `"$path`" --add Microsoft.VisualStudio.Component.Windows11SDK.22621 --quiet --norestart --nocache"
+          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" | Select-Object Name
       - name: Bootstrap
+        run: dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap /v:minimal
+      - name: Build
+        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=UiDemo /p:NativeOutput=out/v /v:minimal
+      - name: Show the tab
         run: |
-          dotnet build Programs/Rocks.Tools.csproj -v q
-          for library in Cef; do
-            dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
-          done
-      - name: Build EngineTests
-        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=EngineTests /p:NativeOutput=out/v /v:minimal
-      - name: Tests
+          $log = "$env:RUNNER_TEMP\demo.log"
+          $demo = Start-Process ./out/v/bin/UiDemo.exe -ArgumentList '"--tab=Web Browser"' -PassThru -RedirectStandardError $log -RedirectStandardOutput "$log.out"
+          foreach ($shot in 1..2) {
+            Start-Sleep 45
+            Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+            $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
+            $graphics = [System.Drawing.Graphics]::FromImage($image)
+            $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+            $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+            $options = [System.Drawing.Imaging.EncoderParameters]::new(1)
+            $options.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]70)
+            $image.Save("$env:RUNNER_TEMP\shot$shot.jpg", $codec, $options)
+            Write-Output "SHOT$shot $($area.Width)x$($area.Height) $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:RUNNER_TEMP\shot$shot.jpg")))"
+          }
+          Get-Process RocksWebHelper -ErrorAction SilentlyContinue | Format-Table Id, WorkingSet64
+          "running: $(-not $demo.HasExited)"
+          [void]$demo.CloseMainWindow()
+          "closed: $($demo.WaitForExit(20000)) code: $($demo.ExitCode)"
+          Start-Sleep 3
+          "helpers left: $(@(Get-Process RocksWebHelper -ErrorAction SilentlyContinue).Count)"
+          Get-Content $log, "$log.out"
+      - name: Self-test
+        if: always()
         run: |
-          ls -l out/v/bin/Cef
-          $(ls out/v/bin/*Tests | head -1) --filter WebBrowser,Chromium
+          ./out/v/bin/UiDemo.exe --self-test
+          exit $LASTEXITCODE
