@@ -152,10 +152,11 @@ ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderH
                                const render::TemporalUpscalerRegistry* upscalers,
                                const render::PathTracingDenoiserRegistry* denoisers) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
-      gpuTimes_(allocator), captured_(allocator), scheduler_(allocator),
+      gpuTimes_(allocator), captured_(allocator), generatedPixels_(allocator),
+      scheduler_(allocator),
       scenes_(allocator, MakeRendererDesc(scheduler_, startup),
               MakeRendererGpuDesc(resources_, startup, upscalers, denoisers)),
-      sceneRetired_(allocator), sceneOutputs_(allocator) {
+      sceneRetired_(allocator), sceneOutputs_(allocator), generation_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
     if (captured_.TryReserve(MaxCaptureSlots)) {
         for (uint32 slot = 0; slot < MaxCaptureSlots; ++slot) {
@@ -314,6 +315,9 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
         upscalerSupport_.Store<platform::MemoryOrder::Release>(support);
         const render::IndirectLightingCaps lighting = scenes_.IndirectLightingSupport(device);
         const render::RaySceneCaps rays = scenes_.RayTracingSupport(device);
+        const bool generates =
+            render::FrameGeneration::QueryCaps(device.Caps(), *resources_.Shaders()) ==
+            render::FrameGenerationSupport::Supported;
         const auto bit = [](ScreenFeature feature, bool on) noexcept {
             return (on ? 1u : 0u) << static_cast<uint32>(feature);
         };
@@ -323,7 +327,8 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
             bit(ScreenFeature::Polyte, render::PolyteCapsOf(device).supported) |
             bit(ScreenFeature::RayTracing, rays.supported) |
             bit(ScreenFeature::RayHitMaterials, rays.hitMaterials) |
-            bit(ScreenFeature::PathTracing, rays.pathTracing));
+            bit(ScreenFeature::PathTracing, rays.pathTracing) |
+            bit(ScreenFeature::FrameGeneration, generates));
     }
 
     // 자기 그래프에 UI pass를 더하므로 집합 판으로 열고 교체는 프레임 처음에 스스로
@@ -370,6 +375,7 @@ void ScreenRenderer::OnLaneStop(render::RenderLaneContext& context) noexcept {
         cache_.Reset();
     }
 
+    CloseFrameGeneration(context);
     if (scenes_.IsOpen()) {
         scenes_.Close(device, sceneRetired_);
         RetireSceneHandles(context);
@@ -437,7 +443,6 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
         return false;
     }
 
-    sceneOutputs_.Clear();
     // 렌더러 후처리 사슬이 대상에 바로 쓴다(Renderer 29.2절 RS6a — 첫 view가 지운다).
     render::RendererDisplayTarget display;
     display.swapChain = target.swapChain;
@@ -522,8 +527,23 @@ void ScreenRenderer::RetireSceneHandles(render::RenderLaneContext& context) noex
     sceneRetired_.Clear();
 }
 
+bool ScreenRenderer::ReadCapture(graphics::Device& device, graphics::TextureHandle texture,
+                                 Array<uint8>& pixels) noexcept {
+    const usize bytes = static_cast<usize>(width_) * height_ * OutputBytesPerPixel;
+    const Result<void> read = pixels.TryResize(bytes)
+                                  ? device.ReadPixels(texture, pixels.View())
+                                  : Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (!read) {
+        // 앞 프레임의 화면이 남아 있으면 그것이 capture로 저장되므로 실패를 드러낸다.
+        Log::Error(LogSandboxScreen, "The screen capture could not be read back: {Error}",
+                   ErrorCodeName(read.Error()));
+    }
+
+    return read.IsOk();
+}
+
 bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::RenderGraph& graph,
-                                 graphics::TextureHandle capture, uint32 slot,
+                                 const ScreenCaptures& captures, uint32 slot,
                                  Span<const render::RendererFramePacket> scenes) noexcept {
     graphics::Device& device = context.Device();
     const uint64 presentsBefore = device.PresentCount();
@@ -557,12 +577,16 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
     ++stats_.framesRendered;
     stats_.presents += graph.Stats().presents;
     stats_.devicePresents += device.PresentCount() - presentsBefore;
-    if (!capture.IsNull() && slot < captured_.Size()) {
+    if (!captures.generated.IsNull()) {
+        (void)ReadCapture(device, captures.generated, generatedPixels_);
+    } else if (!captures.rendered.IsNull()) {
+        // 앞 갈무리의 생성 프레임을 이번 그린 프레임의 짝으로 내지 않는다.
+        generatedPixels_.Clear();
+    }
+
+    if (!captures.rendered.IsNull() && slot < captured_.Size()) {
         Array<uint8>& pixels = captured_[slot];
-        const usize bytes = static_cast<usize>(width_) * height_ * OutputBytesPerPixel;
-        Result<void> read = pixels.TryResize(bytes) ? device.ReadPixels(capture, pixels.View())
-                                                    : Result<void>::Failure(ErrorCode::OutOfMemory);
-        if (read) {
+        if (ReadCapture(device, captures.rendered, pixels)) {
             captureWidth_ = width_;
             captureHeight_ = height_;
             capturedTerrainShadows_[slot] = terrainShadows;
@@ -572,10 +596,6 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
             capturedTerrainRows_[slot] = frameTerrainRows_;
             ++stats_.captures;
             WriteVideoFrame(pixels);
-        } else {
-            // 앞 프레임의 화면이 남아 있으면 그것이 capture로 저장되므로 실패를 드러낸다.
-            Log::Error(LogSandboxScreen, "The screen capture could not be read back: {Error}",
-                       ErrorCodeName(read.Error()));
         }
     }
 
@@ -770,12 +790,13 @@ bool ScreenRenderer::AddScenePasses(render::RenderFrameContext& context, render:
 }
 
 bool ScreenRenderer::AddScene(render::RenderFrameContext& context, render::RenderGraph& graph,
-                              bool hdrWindow, const ScreenPacket& packet,
+                              bool needsLayer, const ScreenPacket& packet,
                               ScreenTarget& target) noexcept {
+    sceneOutputs_.Clear();
     // 장면 층을 만든다. 층이 필요 없으면 target은 스왑체인 그대로다.
     const auto openTarget = [&](graphics::PixelFormat format) noexcept {
         target.layer = {};
-        if (!hdrWindow && format == OutputFormat) {
+        if (!needsLayer && format == OutputFormat) {
             return true;
         }
 
@@ -794,6 +815,7 @@ bool ScreenRenderer::AddScene(render::RenderFrameContext& context, render::Rende
         }
 
         target.layer = created.Value();
+        target.layerFormat = format;
         return true;
     };
     if (packet.inspecting) {
@@ -846,29 +868,40 @@ usize ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::R
 }
 
 graphics::TextureHandle ScreenRenderer::CaptureTexture(render::RenderFrameContext& context,
-                                                       const ScreenPacket& packet) const noexcept {
-    if (packet.capture.IsNull() || captureTargetWidth_ != width_ ||
-        captureTargetHeight_ != height_) {
+                                                       render::RenderHandle handle) const noexcept {
+    if (handle.IsNull() || captureTargetWidth_ != width_ || captureTargetHeight_ != height_) {
         return {};
     }
 
-    auto texture = context.Handles().Texture(packet.capture);
+    auto texture = context.Handles().Texture(handle);
     return texture ? texture.Value() : graphics::TextureHandle{};
 }
 
 bool ScreenRenderer::AddLayerComposite(render::RenderFrameContext& context,
                                        render::RenderGraph& graph, ui::UiWindowLayers& layers,
                                        const ScreenPacket& packet,
-                                       graphics::TextureHandle& capture) noexcept {
-    capture = CaptureTexture(context, packet);
-    if (!capture.IsNull()) {
-        auto imported = graph.ImportTexture(packet.capture, "ScreenCapture");
+                                       ScreenCaptures& captures) noexcept {
+    const auto import = [&](render::RenderHandle handle, const char* name,
+                            render::GraphTexture& layer,
+                            graphics::TextureHandle& capture) noexcept {
+        capture = CaptureTexture(context, handle);
+        if (capture.IsNull()) {
+            return true;
+        }
+
+        auto imported = graph.ImportTexture(handle, name);
         if (!imported || !graph.ExportTexture(imported.Value())) {
             ++stats_.graphFailures;
             return false;
         }
 
-        layers.capture = imported.Value();
+        layer = imported.Value();
+        return true;
+    };
+    if (!import(packet.capture, "ScreenCapture", layers.capture, captures.rendered) ||
+        (!layers.generated.IsNull() && !import(packet.generatedCapture, "ScreenGeneratedCapture",
+                                               layers.generatedCapture, captures.generated))) {
+        return false;
     }
 
     if (auto added = ui_.AddWindowComposite(graph, context.Device(), packet.window, layers);
@@ -892,7 +925,7 @@ graphics::TextureHandle ScreenRenderer::AddCapturePass(render::RenderFrameContex
                                                        render::RenderGraph& graph,
                                                        graphics::SwapChainHandle swapChain,
                                                        const ScreenPacket& packet) noexcept {
-    const graphics::TextureHandle capture = CaptureTexture(context, packet);
+    const graphics::TextureHandle capture = CaptureTexture(context, packet.capture);
     if (capture.IsNull()) {
         return {};
     }
@@ -908,6 +941,105 @@ graphics::TextureHandle ScreenRenderer::AddCapturePass(render::RenderFrameContex
                                    (void)pass.Commands().CopyPassTarget(capture);
                                });
     return added ? capture : graphics::TextureHandle{};
+}
+
+bool ScreenRenderer::SelectWindowOutput(render::RenderFrameContext& context,
+                                        const ScreenPacket& packet,
+                                        graphics::SwapChainColorSpace& colorSpace) noexcept {
+    graphics::Device& device = context.Device();
+    const auto fail = [&](const char* what, ErrorCode error) noexcept {
+        ++stats_.graphFailures;
+        Log::Error(LogSandboxScreen, "{What} could not be selected: {Error}", what,
+                   ErrorCodeName(error));
+        context.ReportFailure(error);
+        return false;
+    };
+    // 표시 방식을 바꾸면 스왑체인이 새로 생기므로 색 공간보다 먼저 정한다.
+    auto mode =
+        ui_.SetWindowPresentMode(packet.window, device,
+                                 generation_.SelectPresentMode(device.Caps(), *resources_.Shaders(),
+                                                               packet.frameGeneration));
+    if (!mode) {
+        return fail("The window presentation", mode.Error());
+    }
+
+    presentMode_ = mode.Value();
+    paced_.Store<platform::MemoryOrder::Relaxed>(presentMode_ ==
+                                                 graphics::SwapChainPresentMode::Paced);
+    if (presentMode_ == graphics::SwapChainPresentMode::Direct) {
+        // SDR 창은 장면 층 없이 그려 AddGeneratedScene에 이르지 않는다.
+        generation_.ReleaseHistory();
+    }
+
+    // 창이 놓인 화면에 맞춰 스왑체인의 색 공간을 정한다(Renderer 51.8.17절).
+    auto selected = ui_.UpdateWindowOutput(packet.window, device);
+    if (!selected) {
+        return fail("The window output", selected.Error());
+    }
+
+    colorSpace = selected.Value();
+    return true;
+}
+
+bool ScreenRenderer::AddGeneratedScene(render::RenderGraph& graph, const ScreenTarget& target,
+                                       graphics::SwapChainColorSpace colorSpace,
+                                       const ScreenPacket& packet,
+                                       ui::UiWindowLayers& layers) noexcept {
+    render::FrameGenerationInputs inputs;
+    inputs.settings = packet.frameGeneration;
+    inputs.presentMode = presentMode_;
+    inputs.sceneLayer = target.layer;
+    inputs.sceneLayerFormat = target.layerFormat;
+    inputs.windowSize = IntVec2(static_cast<int32>(width_), static_cast<int32>(height_));
+    inputs.colorSpace = colorSpace;
+    inputs.sceneOutputs = sceneOutputs_.View();
+    if (scenes_.IsOpen()) {
+        inputs.views = scenes_.GetRenderer().Views();
+    }
+
+    inputs.engineShaders = resources_.Shaders();
+    auto generated = generation_.AddPasses(graph, *cache_, inputs);
+    if (!generated) {
+        ++stats_.graphFailures;
+        return false;
+    }
+
+    layers.generated = generated.Value().color;
+    return true;
+}
+
+bool ScreenRenderer::FinishWindow(render::RenderFrameContext& context, ScreenPacket& packet,
+                                  graphics::SwapChainHandle swapChain, bool executed) noexcept {
+    graphics::Device& device = context.Device();
+    auto finished = ui_.FinishWindowFrame(packet.window, device, executed, Move(packet.ticket));
+    generation_.FinishFrame(executed);
+    generation_.TakeRetiredHandles(sceneRetired_);
+    if (!finished) {
+        ++stats_.graphFailures;
+        Log::Error(LogSandboxScreen, "A finished frame could not be shown: {Error} ({Device})",
+                   ErrorCodeName(finished.Error()), device.LastError());
+        context.ReportFailure(finished.Error());
+        return false;
+    }
+
+    if (!executed) {
+        return true;
+    }
+
+    stats_.pacedFrames += presentMode_ == graphics::SwapChainPresentMode::Paced ? 1u : 0u;
+    generatedFrames_.Store<platform::MemoryOrder::Relaxed>(generation_.Statistics().generated);
+    // 재지 못하는 backend는 Unsupported다.
+    if (auto shown = device.GetPresentStatistics(swapChain)) {
+        render::TraceWindowPresentStatistics(shown.Value());
+    }
+
+    return true;
+}
+
+void ScreenRenderer::CloseFrameGeneration(render::RenderLaneContext& context) noexcept {
+    generation_.Close();
+    generation_.TakeRetiredHandles(sceneRetired_);
+    RetireSceneHandles(context);
 }
 
 void ScreenRenderer::DropSceneFrame(render::RenderLaneContext& context,
@@ -954,13 +1086,8 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
         return;
     }
 
-    // 창이 놓인 화면에 맞춰 스왑체인의 색 공간을 정한다(Renderer 51.8.17절). 첫 pass 전이어야 한다.
-    auto colorSpace = renderer.ui_.UpdateWindowOutput(packet.window, context.Device());
-    if (!colorSpace) {
-        ++renderer.stats_.graphFailures;
-        Log::Error(LogSandboxScreen, "The window output could not be selected: {Error}",
-                   ErrorCodeName(colorSpace.Error()));
-        context.ReportFailure(colorSpace.Error());
+    auto colorSpace = graphics::SwapChainColorSpace::Srgb;
+    if (!renderer.SelectWindowOutput(context, packet, colorSpace)) {
         renderer.DropSceneFrame(context, packet);
         return;
     }
@@ -970,28 +1097,40 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
     render::RenderGraph graph(
         render::MakeRenderGraphDesc(context, *renderer.pool_, &renderer.gpuTimes_));
     ScreenTarget target{swapChain, {}};
-    const bool hdrWindow = colorSpace.Value() != graphics::SwapChainColorSpace::Srgb;
-    bool added = renderer.AddScene(context, graph, hdrWindow, packet, target);
-    graphics::TextureHandle capture;
+    const bool needsLayer = colorSpace != graphics::SwapChainColorSpace::Srgb ||
+                            renderer.presentMode_ == graphics::SwapChainPresentMode::Paced;
+    bool added = renderer.AddScene(context, graph, needsLayer, packet, target);
+    ScreenCaptures captures;
     usize uiFailed = 0;
     if (added && target.IsLayer()) {
         ui::UiWindowLayers layers;
         layers.scene = target.layer;
         uiFailed = renderer.AddUiPasses(context, graph, packet, &layers);
-        added = renderer.AddLayerComposite(context, graph, layers, packet, capture);
+        added = renderer.AddGeneratedScene(graph, target, colorSpace, packet, layers) &&
+                renderer.AddLayerComposite(context, graph, layers, packet, captures);
     } else if (added) {
         uiFailed = renderer.AddUiPasses(context, graph, packet, nullptr);
-        capture = renderer.AddCapturePass(context, graph, swapChain, packet);
+        captures.rendered = renderer.AddCapturePass(context, graph, swapChain, packet);
     }
 
     if (!added) {
         // 그래프 없이 끝나는 프레임도 장면 프레임을 닫는다(SVT 소스·picking 거부 결과).
+        (void)renderer.FinishWindow(context, packet, swapChain, false);
         renderer.DropSceneFrame(context, packet);
         return;
     }
 
-    const bool finished =
-        renderer.FinishFrame(context, graph, capture, packet.captureSlot, packet.scenes);
+    if (auto timed =
+            renderer.ui_.SetWindowInputTime(packet.window, context.Device(), packet.inputTime);
+        !timed) {
+        // 재지 못할 뿐 프레임은 그린다.
+        Log::Debug(LogSandboxScreen, "The input time could not be recorded: {Error}",
+                   ErrorCodeName(timed.Error()));
+    }
+
+    const bool executed =
+        renderer.FinishFrame(context, graph, captures, packet.captureSlot, packet.scenes);
+    const bool finished = renderer.FinishWindow(context, packet, swapChain, executed) && executed;
     // 장면 도우미의 handle(직전 HZB 등)은 이 그래프가 실행된 뒤 회수한다.
     renderer.RetireSceneHandles(context);
     // 그래프가 실패하면 더한 대상도 모두 버려진다.
@@ -1012,6 +1151,7 @@ void WaitSurfaceRelease(render::RenderLaneContext& context, SurfaceReleaseWait&)
 
 void CloseScenesOnLane(render::RenderLaneContext& context, ScenesClose&) noexcept {
     auto& renderer = *static_cast<ScreenRenderer*>(context.Processor());
+    renderer.CloseFrameGeneration(context);
     if (renderer.scenes_.IsOpen()) {
         renderer.scenes_.Close(context.Device(), renderer.sceneRetired_);
         renderer.RetireSceneHandles(context);

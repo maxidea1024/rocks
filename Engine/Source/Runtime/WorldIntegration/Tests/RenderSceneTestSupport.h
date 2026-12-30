@@ -690,7 +690,9 @@ inline bool SetTestMesh(World& world, Allocator& allocator, ObjectHandle mesh,
 inline constexpr usize SceneRigSubsystemCount = 2;
 
 struct SceneRig {
-    SceneRig() noexcept : types(allocator), modules(types, allocator) {
+    // worldSettings는 World들의 설정 문맥이다. rig보다 오래 산다.
+    explicit SceneRig(config::ConfigContext* worldSettings = nullptr) noexcept
+        : types(allocator), modules(types, allocator), settings(worldSettings) {
         registered = RegisterWorldIntegrationTypes(modules).IsOk();
         if (registered) {
             auto token = RegisterNativeClass<SceneActor>(types);
@@ -712,6 +714,7 @@ struct SceneRig {
         desc.context = {0x52534345ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = WorldKind::Game;
+        desc.settings = settings;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, worldGate, types, desc);
         if (created) {
@@ -762,12 +765,13 @@ struct SceneRig {
     }
 
     // 두 번째 월드를 만들어 시작하고 같은 연결을 붙인다(Frame이 함께 Tick한다).
-    bool AttachSecondWorld() noexcept {
+    bool AttachSecondWorld(WorldKind kind = WorldKind::Game) noexcept {
         WorldDesc desc;
         desc.name = "RenderSceneSecond";
         desc.context = {0x52534345ull, 2};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        desc.kind = WorldKind::Game;
+        desc.kind = kind;
+        desc.settings = settings;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created || !created.Value()->Initialize()) {
@@ -843,6 +847,7 @@ struct SceneRig {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
+    config::ConfigContext* settings = nullptr;
     TypeRegistrationToken actorToken{};
     bool registered = false;
     render::testing::RecordingDevice device{allocator};

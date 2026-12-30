@@ -800,7 +800,7 @@ public abstract class TestsModule : ModuleRules
         // (Docs/Design/Renderer section 48.11; TextureTools and AssetDatabase test headers, VdbCodec test file writer).
         // The root motion modifier tests use the recording modifier of WorldTestFixtures (Docs/Design/MotionWarping section 4.1).
         // The spline mesh tests compare the component values with the renderer formulas and the navigation export (Docs/Design/Renderer chapter 56).
-        ["WorldIntegration"] = ["AnimationTestFixtures", "AssetDatabase", "AssetTestFixtures", "Navigation", "Physics", "Renderer", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec", "WorldTestFixtures"],
+        ["WorldIntegration"] = ["AnimationTestFixtures", "AssetDatabase", "AssetTestFixtures", "ConfigTestFixtures", "Navigation", "Physics", "Renderer", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec", "WorldTestFixtures"],
         // The debugger category tests (Docs/Design/AnimationGraph section 20.5) play graphs with the component rigs of the WorldIntegration tests.
         ["AnimationDebug"] = ["Animation", "AnimationGraph", "AnimationRuntime", "Config", "Mesh", "ModuleLoader", "ObjectSerialization", "World"]
     };

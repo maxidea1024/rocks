@@ -344,14 +344,14 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 | 탭 | 옵션 |
 | --- | --- |
 | Display | 품질 묶음(Low–Ultra), 창 모드(Fullscreen, Borderless, Windowed), 모니터(둘 이상 연결된 때만 보인다), 해상도, HDR 출력, 밝기 |
-| FPS | 수직 동기화, 트리플 버퍼(시작은 켬), 미리 보내는 프레임 수(2, 3, 시작은 2), 프레임 상한. 화질이 아니므로 품질 묶음에 들지 않고, 바꿔도 묶음이 Custom이 되지 않는다 |
+| FPS | 수직 동기화, 트리플 버퍼(시작은 켬), 미리 보내는 프레임 수(2, 3, 시작은 2), 프레임 상한, 프레임 생성(Off, AMD FSR, 시작은 Off — Renderer 57.7절). 화질이 아니므로 품질 묶음에 들지 않고, 바꿔도 묶음이 Custom이 되지 않는다 |
 | Scaling | 업스케일러(Off, Rocks TSR, Rocks TAA, FSR, DLSS, XeSS), 품질 모드, 렌더 배율, FSR 선명도, DLSS 모델(Auto, DLSS 4의 K, DLSS 4.5의 M·L), 안티에일리어싱(Off, FXAA, SMAA, TAA, TSR, DLAA, FSR Native AA, XeSS Native AA), SMAA 품질, TSR 품질 |
 | Lighting | 간접광(Off, SVOTI 세 방식, Radia, Ray Traced), SVOTI의 voxel 크기·도달 거리·반사 횟수, Radia 품질, 반사(Off, 화면 공간 네 단계, Radia 세 단계, Ray Traced), AO 세기, 그림자 필터, 그림자 해상도, cascade 수, 그림자 거리, 접촉 그림자 |
 | Ray Tracing | 간접광·반사(Lighting의 줄을 그대로 다시 보인다), 광선 추적 그림자와 그 광선 수·노이즈 제거, 추적하는 반사의 세밀함·튕김 수, Ray Traced 간접광의 세밀함·튕김 수·노이즈 제거, Radia의 광선(거리장, 하드웨어)과 맞은 자리의 조명 |
 | Sky | 구름 켬·끔, 구름 표본 수, 구름 해상도, 구름 그림자, 볼륨 안개, 광선 축, 반투명 조명 볼륨 |
 | Effects | bloom, 렌즈 플레어, 모션 블러, 피사계 심도, 필름 그레인, 색수차, 비네트, 자동 노출 |
 | Detail | 비등방 필터, 그리기 거리, Polyte 켬·끔, Polyte의 삼각형 크기, 가림 제거, 표면 아래 산란, 거친 굴절 |
-| OSD | 화면에 늘 띄울 것: 프레임률, 프레임 시간(ms), 렌더·출력 해상도, 놓을 구석(시작은 왼쪽 위). 모두 끈 채 시작하고 품질 묶음과 상관없다. 오른쪽 구석의 표시는 옵션창이 열린 동안 숨는다 |
+| OSD | 화면에 늘 띄울 것: 프레임률(프레임을 생성하는 동안은 그린 것 / 표시한 것), 프레임 시간(ms), 렌더·출력 해상도, 놓을 구석(시작은 왼쪽 위). 모두 끈 채 시작하고 품질 묶음과 상관없다. 오른쪽 구석의 표시는 옵션창이 열린 동안 숨는다 |
 | Debug | 검증용 화면: Lit, Unlit, Wireframe, Detail Lighting, Lighting Only, Reflections, Polyte(13종), Radia(13종), 거리장(메시, 전역), 후처리(지역 노출, HDR, 피사계 심도, 모션 블러, 재투영, TSR, 색 보정) |
 
 값을 적용하는 길은 셋이다.

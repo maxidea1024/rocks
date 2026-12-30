@@ -48,6 +48,12 @@
 
 namespace rocks {
 
+namespace config {
+
+class ConfigContext;
+
+} // namespace config
+
 struct RenderLightRead;
 struct TerrainTextureEdit;
 struct TextureRenderInfo;
@@ -109,6 +115,20 @@ struct EditorSectionView {
                selectedMaterial < 0 && hiddenSections.IsEmpty();
     }
 };
+
+namespace detail {
+
+// 장면을 다루는 콘솔 명령의 대상이다. 시작한 차례로
+// 잇는다(Private/Rendering/IdleMovableCommands.h).
+struct RenderSceneCommandTarget {
+    RenderSceneSubsystem* scene = nullptr;
+    // 묶지 않았으면 null이다.
+    config::ConfigContext* settings = nullptr;
+    // 바로 앞에 시작한 것이다. 다른 설정 문맥의 것일 수 있다.
+    RenderSceneCommandTarget* previous = nullptr;
+};
+
+} // namespace detail
 
 // 월드의 렌더 장면이다(Docs/Design/Renderer 23.7절 RS0b4b — UE FScene의 게임 쪽 짝). Render 상태를
 // 가진 정적 메시 컴포넌트가 프리미티브로 들어오고, 연결(RenderSceneConnection)이 프레임마다 쌓인
@@ -1422,6 +1442,7 @@ private:
 
     Allocator& allocator_;
     World* world_ = nullptr;
+    detail::RenderSceneCommandTarget commandTarget_{this};
     RenderSceneConnection* connection_ = nullptr;
     // 연결을 붙인 횟수다(ConnectionSerial — 1부터).
     uint64 connectionSerial_ = 0;
