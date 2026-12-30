@@ -30,14 +30,18 @@ bool Near(double value, double expected, double tolerance = 1e-6) noexcept {
 }
 
 struct ContactTestInputs {
-    explicit ContactTestInputs(Allocator& allocator) noexcept
-        : deviceZ(allocator), surfaces(allocator), occlusion(allocator), ambiguous(allocator) {
-        (void)deviceZ.TryResize(ContactTestWidth);
-        (void)surfaces.TryResize(ContactTestWidth);
-        (void)occlusion.TryResize(ContactTestWidth);
-        (void)ambiguous.TryResize(ContactTestWidth);
-        for (int32 x = 0; x < ContactTestWidth; ++x) {
-            const bool occluder = x >= ContactTestOccluderFirst && x <= ContactTestOccluderLast;
+    explicit ContactTestInputs(Allocator& allocator, int32 rowCount = 1) noexcept
+        : deviceZ(allocator), surfaces(allocator), occlusion(allocator), ambiguous(allocator),
+          rows(rowCount) {
+        const int32 count = ContactTestWidth * rows;
+        (void)deviceZ.TryResize(count);
+        (void)surfaces.TryResize(count);
+        (void)occlusion.TryResize(count);
+        (void)ambiguous.TryResize(count);
+        for (int32 x = 0; x < count; ++x) {
+            const int32 column = x % ContactTestWidth;
+            const bool occluder =
+                column >= ContactTestOccluderFirst && column <= ContactTestOccluderLast;
             deviceZ[x] = occluder ? ContactTestOccluderZ : ContactTestFloorZ;
             surfaces[x].shadingModel = static_cast<uint32>(ShadingModel::DefaultLit);
             surfaces[x].casts = true;
@@ -49,11 +53,11 @@ struct ContactTestInputs {
 
     render::ContactShadowReferenceInputs Inputs() const noexcept {
         render::ContactShadowReferenceInputs inputs;
-        inputs.bufferSize = IntVec2(ContactTestWidth, 1);
+        inputs.bufferSize = IntVec2(ContactTestWidth, rows);
         inputs.deviceZ = deviceZ.View();
         inputs.surfaces = surfaces.View();
         inputs.viewRectMin = IntVec2(0, 0);
-        inputs.viewRectSize = IntVec2(ContactTestWidth, 1);
+        inputs.viewRectSize = IntVec2(ContactTestWidth, rows);
         inputs.translatedWorldToClip = Mat4d::Identity();
         inputs.translatedWorldToView = Mat4d::Identity();
         inputs.viewToClip = Mat4d::Identity();
@@ -71,6 +75,7 @@ struct ContactTestInputs {
     Array<render::ContactShadowSurface> surfaces;
     Array<float> occlusion;
     Array<uint8> ambiguous;
+    int32 rows = 1;
 };
 
 // +x를 향한 그림자 directional(world 길이 0.75 — 픽셀 5에서 가림 픽셀까지 닿고 픽셀 0에서는 못
@@ -442,6 +447,169 @@ TEST(ContactShadows_ReferenceDiagonalDepthFollowsTheProjection) {
     // 바닥과 나란한 광선은 들어가지 않으므로 낮게 솟은 곳에도 가려진다.
     light.direction = Vec3d(1.0, 0.0, 0.0);
     CHECK(blocks(0.012f));
+}
+
+// 맞은 면의 깊이는 두 축의 변화를 함께 더한다. 가로로 기울고 세로로 골짜기가 있는 면은 대각선으로
+// 가는 광선을 가리지 않고, 그 위로 솟은 네 픽셀은 앞 픽셀을 가린다. 광선이 버퍼의 어느 쪽으로 가든
+// 같다.
+TEST(ContactShadows_ReferenceMovesTheHitDepthAlongBothAxes) {
+    constexpr double AcrossSlope = 0.02;
+    constexpr double FirstSlope = 0.01;
+    constexpr double SecondSlope = 0.05;
+    constexpr double LightRise = 0.075;
+    constexpr float RiseZ = 0.1f;
+    constexpr int32 RaisedFirst = 10;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator, ContactTestWidth);
+    for (const bool mirrorX : {false, true}) {
+        for (const bool mirrorY : {false, true}) {
+            const auto at = [&](int32 x, int32 y) noexcept {
+                return (mirrorY ? ContactTestWidth - 1 - y : y) * ContactTestWidth +
+                       (mirrorX ? ContactTestWidth - 1 - x : x);
+            };
+            render::ContactShadowLight light = ShadowedLight();
+            // 버퍼의 다음 행은 ndc y가 작은 쪽이다.
+            light.direction = Vec3d(mirrorX ? -ContactTestPixel : ContactTestPixel,
+                                    mirrorY ? ContactTestPixel : -ContactTestPixel, LightRise)
+                                  .TryNormalize()
+                                  .Value();
+            render::ContactShadowReferenceInputs inputs = data.Inputs();
+            bool blocked[ContactTestWidth] = {};
+            for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+                inputs.frameIndexMod8 = frame;
+                for (int32 y = 0; y < ContactTestWidth; ++y) {
+                    for (int32 x = 0; x < ContactTestWidth; ++x) {
+                        data.deviceZ[at(x, y)] =
+                            CreasedPlaneZ(y, 7.3, FirstSlope, SecondSlope) +
+                            static_cast<float>(AcrossSlope * static_cast<double>(x));
+                    }
+                }
+
+                CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                            data.ambiguous.View()));
+                for (const float value : data.occlusion) {
+                    CHECK(value == 0.0f);
+                }
+
+                for (int32 y = RaisedFirst; y < RaisedFirst + 2; ++y) {
+                    for (int32 x = RaisedFirst; x < RaisedFirst + 2; ++x) {
+                        data.deviceZ[at(x, y)] += RiseZ;
+                    }
+                }
+
+                CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                            data.ambiguous.View()));
+                for (int32 x = 0; x < ContactTestWidth; ++x) {
+                    blocked[x] = blocked[x] || data.occlusion[at(x, x)] > 0.0f;
+                }
+            }
+
+            CHECK(blocked[RaisedFirst - 1]);
+            CHECK(blocked[RaisedFirst - 2]);
+            CHECK(!blocked[0]);
+        }
+    }
+}
+
+// 시작 면 뒤로 들어가는 광선이 대각선으로 가면 필요한 높이는 두 축의 길이로 커진다. 45도가 픽셀마다
+// 0.125이므로 대각선 한 픽셀은 약 0.177이다. 0.15 솟은 곳은 가리지 않고 0.2 솟은 곳은 가린다.
+TEST(ContactShadows_ReferenceEnteringRiseUsesTheDiagonalDistance) {
+    constexpr int32 Receiver = 5;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator, ContactTestWidth);
+    render::ContactShadowLight light = ShadowedLight();
+    light.direction = Vec3d(ContactTestPixel, -ContactTestPixel, -0.01).TryNormalize().Value();
+    const auto blocks = [&](float rise) noexcept {
+        for (int32 y = 0; y < ContactTestWidth; ++y) {
+            for (int32 x = 0; x < ContactTestWidth; ++x) {
+                const bool raised = x > Receiver && y > Receiver;
+                data.deviceZ[y * ContactTestWidth + x] =
+                    raised ? ContactTestFloorZ + rise : ContactTestFloorZ;
+            }
+        }
+
+        render::ContactShadowReferenceInputs inputs = data.Inputs();
+        bool blocked = false;
+        for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+            inputs.frameIndexMod8 = frame;
+            CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                        data.ambiguous.View()));
+            blocked = blocked || data.occlusion[Receiver * ContactTestWidth + Receiver] > 0.0f;
+        }
+
+        return blocked;
+    };
+    CHECK(!blocks(0.15f));
+    CHECK(blocks(0.2f));
+}
+
+// 양옆보다 모두 앞에 있는 한 픽셀 폭의 물체는 광선이 픽셀의 어디를 지나든 중심의 깊이로 가린다.
+// step 하나가 한 픽셀이라 모든 프레임에서 물체를 한 번 지난다.
+TEST(ContactShadows_ReferenceKeepsTheDepthOfAOnePixelOccluder) {
+    constexpr int32 Receiver = 5;
+    constexpr double LightRise = 0.03;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    for (int32 x = 0; x < ContactTestWidth; ++x) {
+        data.deviceZ[x] = ContactTestFloorZ;
+    }
+
+    data.deviceZ[Receiver + 3] = ContactTestFloorZ + 0.12f;
+    render::ContactShadowLight light = ShadowedLight();
+    light.direction = SlantedLight(LightRise, ContactTestPixel);
+    light.length = static_cast<float>(-static_cast<double>(render::ContactShadowSteps) *
+                                      Vec3d(ContactTestPixel, 0.0, LightRise).Length());
+    render::ContactShadowReferenceInputs inputs = data.Inputs();
+    for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+        inputs.frameIndexMod8 = frame;
+        CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                    data.ambiguous.View()));
+        CHECK(Near(data.occlusion[Receiver], 0.8));
+    }
+}
+
+// GPU의 float와 갈릴 수 있는 판정만 표시한다: 광선이 시작 면과 나란해 규칙이 갈리는 곳, 광선이 맞은
+// 면 위를 그대로 지나는 곳, 비교 허용이 float 한 칸에 가까운 짧은 광선이다.
+TEST(ContactShadows_ReferenceMarksAmbiguousDecisions) {
+    constexpr int32 Receiver = 5;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    render::ContactShadowLight light = ShadowedLight();
+    const auto expect = [&](const render::ContactShadowReferenceInputs& inputs, double rise,
+                            bool blocked, bool ambiguous) noexcept {
+        light.direction = SlantedLight(rise, ContactTestPixel);
+        CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                    data.ambiguous.View()));
+        CHECK((data.occlusion[Receiver] > 0.0f) == blocked);
+        CHECK((data.ambiguous[Receiver] != 0) == ambiguous);
+    };
+    // 바닥에서 0.1 솟은 픽셀: 뜨는 광선은 가리고 들어가는 광선은 45도 규칙으로 가리지 않는다.
+    render::ContactShadowReferenceInputs inputs = data.Inputs();
+    expect(inputs, 0.0, true, true);
+    expect(inputs, 0.002, true, false);
+    expect(inputs, -0.002, false, false);
+
+    const auto fillRamp = [&](double slope) noexcept {
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            const double along = x > Receiver ? static_cast<double>(x - Receiver) : 0.0;
+            data.deviceZ[x] = static_cast<float>(0.5 + slope * along);
+        }
+    };
+    fillRamp(0.03);
+    light.direction = SlantedLight(0.03, ContactTestPixel);
+    CHECK(data.Run(light));
+    CHECK(data.ambiguous[Receiver] != 0);
+    expect(inputs, 0.031, false, false);
+    expect(inputs, 0.029, true, false);
+
+    // device Z가 world 깊이의 1/10000인 직교 view다. 광선은 면보다 float 몇 칸만 뒤에 있다.
+    constexpr double DepthScale = 1.0e-4;
+    inputs.translatedWorldToClip.At(2, 2) = DepthScale;
+    inputs.viewToClip.At(2, 2) = DepthScale;
+    inputs.clipToView.At(2, 2) = 1.0 / DepthScale;
+    inputs.clipToTranslatedWorld.At(2, 2) = 1.0 / DepthScale;
+    fillRamp(3.0e-6);
+    expect(inputs, 2.8e-6 / DepthScale, true, true);
 }
 
 // 한 픽셀 폭인 물체(양옆이 모두 먼 배경)도 옆의 가림을 받는다. 배경의 깊이가 왼쪽과 오른쪽 가운데

@@ -21,6 +21,9 @@ namespace {
 constexpr double ContactTexelMargin = 1.0e-3;
 constexpr double ContactHitMargin = 1.0e-3;
 constexpr double ContactScreenEdgeMargin = 1.0e-5;
+// 아주 짧은 광선은 비교 허용의 비율이 GPU float 한 칸보다 작아진다. 깊이에 이 비율을 곱한 값(float
+// 약 여덟 칸)을 여유의 하한으로 둔다.
+constexpr double ContactDepthFloatError = 1.0e-6;
 // 광원 데이터 칸 번호(LightGrid.h 24.4절 표)와 Subsurface 감쇠 밀도(UE
 // SubsurfaceDensityFromOpacity)다.
 constexpr uint32 ContactLightPositionRow = 0;
@@ -194,11 +197,12 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
                            step.y * 0.5 * inputs.viewRectSize.y * slopeY;
     const bool entersStartPlane = rayRise < 0.0;
     const bool testsSurfaces = !inputs.materialRule && (!transmits || !entersStartPlane);
-    const bool entersUncertain =
-        !inputs.materialRule && math::Abs(rayRise) < ContactHitMargin * tolerance;
+    const double edge =
+        math::Max(ContactHitMargin * tolerance,
+                  ContactDepthFloatError * math::Max(math::Abs(start.z), math::Abs(end.z)));
+    const bool entersUncertain = !inputs.materialRule && math::Abs(rayRise) < edge;
     // 시작 면 뒤로 들어가는 광선이 texel 하나마다 요구하는 높이다(34.2절 "맞은 면").
     const Vec2d enteringRise = ContactDiagonalDepth(inputs, static_cast<double>(startDepth));
-    const double edge = ContactHitMargin * tolerance;
     double sampleTime = (dither - 0.5) * stepSize + stepSize;
     for (uint32 index = 0; index < ContactShadowSteps; ++index) {
         const Vec3d sample = start + step * sampleTime;
