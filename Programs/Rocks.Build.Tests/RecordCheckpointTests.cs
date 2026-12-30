@@ -35,22 +35,29 @@ internal static class RecordCheckpointTests
         bool unchanged = true;
         Exception? unreadable = null;
         Action during = () => store.Publish(Action("during"), "key");
+        var notices = new List<string>();
         var checkpoints = new RecordCheckpoints(store, _ =>
         {
             during();
             return unreadable is null ? unchanged : throw unreadable;
-        });
+        }, notices.Add);
         checkpoints.Take(CancellationToken.None);
         Check(Saved().SequenceEqual(["first"]) && checkpoints.IsConfirmed("first") && !checkpoints.IsConfirmed("during"),
             "an action that finishes during the check waits for the next one: " + string.Join(", ", Saved()));
+
+        Check(notices is [string saved] && saved.StartsWith("Build records: saved 1 action record(s); the input check took ", StringComparison.Ordinal),
+            "a passed check says what it saved: " + string.Join(" | ", notices));
 
         during = () => { };
         unreadable = new IOException("in use");
         checkpoints.Take(CancellationToken.None);
         Check(!checkpoints.InputsChanged && Saved().SequenceEqual(["first"]), "an unreadable input decides nothing");
+        Check(notices.Count == 2 && notices[1].EndsWith("the next check tries again: in use", StringComparison.Ordinal), "an unreadable input is reported: " + notices[^1]);
         unreadable = null;
         checkpoints.Take(CancellationToken.None);
         Check(Saved().SequenceEqual(["during", "first"]), "the next check keeps it");
+        checkpoints.Take(CancellationToken.None);
+        Check(notices.Count == 4 && notices[3] == "Build records: no action finished since the previous check.", "a turn without new records is reported: " + notices[^1]);
 
         // 확정한 뒤 다시 돈 액션의 새 기록은 확정이 아니다.
         store.Publish(Action("first"), "other key");
