@@ -66,6 +66,11 @@ ROCKS_TARGET_X64_AVX2 inline VecF SqrtF(VecF a) noexcept {
     return _mm256_sqrt_ps(a);
 }
 
+// 결과에 x64(SSE)와 bit가 다를 수 있는 NaN이 있는가다. x64 명령이라 없다.
+ROCKS_TARGET_X64_AVX2 inline bool HasForeignNaN(VecF) noexcept {
+    return false;
+}
+
 ROCKS_TARGET_X64_AVX2 inline VecI CmpLtF(VecF a, VecF b) noexcept {
     return _mm256_castps_si256(_mm256_cmp_ps(a, b, _CMP_LT_OQ));
 }

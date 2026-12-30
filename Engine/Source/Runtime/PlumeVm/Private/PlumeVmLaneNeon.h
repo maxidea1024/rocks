@@ -67,6 +67,12 @@ inline VecF SqrtF(VecF a) noexcept {
     return vsqrtq_f32(a);
 }
 
+// 결과에 x64(SSE)와 bit가 다를 수 있는 NaN이 있는가다. Arm은 signaling NaN을 먼저
+// 고르고 기본 NaN의 부호가 꺼져 있어 NaN이면 다시 구한다(PlumeVmKernelBody.h KeepX64NaN).
+inline bool HasForeignNaN(VecF value) noexcept {
+    return vminvq_u32(vceqq_f32(value, value)) == 0;
+}
+
 inline VecI CmpLtF(VecF a, VecF b) noexcept {
     return vcltq_f32(a, b);
 }

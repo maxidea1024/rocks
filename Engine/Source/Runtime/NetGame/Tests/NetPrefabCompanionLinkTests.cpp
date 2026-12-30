@@ -19,6 +19,7 @@ namespace {
 constexpr CrewMember Truck{.replicated = true};
 constexpr CrewMember Loose[] = {Truck, {}, {}};
 constexpr CrewMember Chain[] = {Truck, {.parent = 0}, {.parent = 1}};
+constexpr CrewMember Fleet[] = {Truck, {.parent = 0}, {.parent = 0}, {.parent = 0}};
 
 NetPlacementMode ModeOf(CrewLink& link, usize index) noexcept {
     return PlacementOf(link.server, link.There(index)).mode;
@@ -159,6 +160,34 @@ TEST(NetPrefabCompanion_LoosensCyclesMadeHere) {
     CHECK(link.HasSameParent(link.There(1)));
     CHECK(ParentOf(link.Client(), RootOf(link.Client(), link.Here(2))).IsNull());
     CHECK((IsQuiet(logs) && link.error == ErrorCode::None));
+}
+
+// 한 frame에 여럿을 옮기면 이쪽이 하나씩 놓는 동안 서버에는 없던 고리가 잠깐 생긴다. 그것을 풀려고
+// 뗀 딸린 것은 받은 값이 그대로여도 고리가 없어지면 다시 붙는다. 놓는 차례가 어떻든 같다.
+TEST(NetPrefabCompanion_ReturnsAfterACycleMadeHere) {
+    constexpr usize Orders[][3] = {{1, 2, 3}, {1, 3, 2}, {2, 1, 3},
+                                   {2, 3, 1}, {3, 1, 2}, {3, 2, 1}};
+    for (const auto& order : Orders) {
+        CrewLink link;
+        link.Open(Fleet);
+        World& world = link.Server();
+        const ObjectHandle truck = link.There(0);
+        const ObjectHandle first = link.There(order[0]);
+        const ObjectHandle second = link.There(order[1]);
+        const ObjectHandle third = link.There(order[2]);
+        AttachActor(world, second, ArmOf(world, third));
+        link.Settle();
+        AttachActor(world, third, ArmOf(world, first));
+        link.Settle();
+        REQUIRE((link.IsPlaced(1) && link.IsPlaced(2) && link.IsPlaced(3)));
+
+        // second < third < first에서 third < first < second로 바꾼다.
+        AttachActor(world, second, ArmOf(world, truck));
+        AttachActor(world, first, ArmOf(world, second));
+        link.Settle();
+        CHECK((link.IsPlaced(1) && link.IsPlaced(2) && link.IsPlaced(3)));
+        CHECK(link.error == ErrorCode::None);
+    }
 }
 
 // 클라이언트에 없는 것에 붙이면 그때의 자리에 서고, 그것이 움직여도 따라가지 않는다. 떼거나 그런

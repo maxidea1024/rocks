@@ -9,9 +9,8 @@
 #define __FMA_X4__
 #endif
 
-#if defined(EMBREE_ARM64)
-#define __FMA_X4__
-#endif
+// Rocks: Arm64 does not define __FMA_X4__. (bound - org) * rdir is exactly 0 for a ray that starts on a flat bound, as in the SSE2 build,
+// while bound * rdir - org * rdir with FMA leaves a rounding error, and the top level of an instanced scene then misses that box.
 
 
 namespace embree
@@ -454,12 +453,9 @@ namespace embree
       const vfloat4 tFarZ  = (vfloat4::load((float*)((const char*)&node->lower_x+ray.farZ )) - ray.org.z) * ray.rdir.z;
 #endif
 
-#if defined(EMBREE_ARM64)
-      const vfloat4 tNear = maxi(tNearX, tNearY, tNearZ, ray.tnear);
-      const vfloat4 tFar = mini(tFarX, tFarY, tFarZ, ray.tfar);
-      const vbool4 vmask = asInt(tNear) <= asInt(tFar);
-      const size_t mask = movemask(vmask);
-#elif defined(__SSE4_1__) && !defined(__AVX512F__) // up to HSW
+      // Rocks: Arm64 compares floats like the SSE2 build. As integers, a far distance of -0 is below a near distance of 0, so a ray that
+      // starts on a flat bound misses it.
+#if defined(__SSE4_1__) && !defined(__AVX512F__) && !defined(EMBREE_ARM64) // up to HSW
       const vfloat4 tNear = maxi(tNearX,tNearY,tNearZ,ray.tnear);
       const vfloat4 tFar  = mini(tFarX ,tFarY ,tFarZ ,ray.tfar);
       const vbool4 vmask = asInt(tNear) > asInt(tFar);
@@ -774,7 +770,7 @@ namespace embree
       const vfloat4 tFarZ  = (upper_z - ray.org.z) * ray.rdir.z;
 #endif
       
-#if (defined(EMBREE_ARM64)) || defined(__SSE4_1__) && !defined(__AVX512F__) // up to HSW
+#if defined(__SSE4_1__) && !defined(__AVX512F__) && !defined(EMBREE_ARM64) // up to HSW
       const vfloat4 tNear = maxi(tNearX,tNearY,tNearZ,ray.tnear);
       const vfloat4 tFar  = mini(tFarX ,tFarY ,tFarZ ,ray.tfar);
       const vbool4 vmask = asInt(tNear) > asInt(tFar);

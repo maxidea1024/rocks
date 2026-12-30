@@ -239,7 +239,7 @@ Rocks Strata 머티리얼 에디터(MaterialEditor 5.3절 — ME1a)의 Viewport�
 Rocks Strata 에셋 편집기 창(MaterialEditor 5.7절 — ME1b)은 창마다 제목 막대 왼쪽에 자기 메뉴 막대가 있다(UE 에셋 편집기 창과 같음). 앞에는 주 메뉴가 주 창 전용(`SetMainMenu`)이었다. ME1b1에서 아래를 구현했다(개정 15).
 
 1. **`UiWindowSet::Add(window, content, title, MainMenuFactory&& makeMenu)`**: 넷째 인자가 그 창의 주 메뉴 공장이다(비면 메뉴 없음). 기존 세 인자 `Add`는 빈 공장으로 부른 것과 같다. 주 창은 이 인자가 비면 지금처럼 `SetMainMenu`의 공장을 쓴다(인자가 있으면 그것을 쓴다).
-2. **자리**: 직접 그린 테두리(Custom)는 제목 막대 왼쪽, System 테두리는 주 창처럼 내용 위 줄이다(UW7c R11). 메뉴 없는 창의 제목 막대는 그대로다.
+2. **자리**: 직접 그린 테두리(Custom)는 제목 막대 왼쪽, System 테두리는 주 창처럼 내용 위 줄이다(UW7c R11). 메뉴 없는 창의 제목 막대는 그대로다. 두 테두리 모두 창 루트는 팝업 호스트(`Overlay` — Custom은 `WindowChrome`)라, 메뉴 없는 System 테두리 창(macOS의 떠 있는 패널·대화상자)에서도 콤보·문맥 메뉴가 열린다(앞에는 내용이 그대로 루트라 `NotFound`로 열리지 않았다).
 3. **가속키**: 창마다 `MenuBar`가 자기 가속키(Alt+글자)를 그 창 명령 목록에 붙이고(`AddWindowCommands`) 창을 빼면 뗀다(UW7c R4). 그래서 창 사이 Alt+글자 충돌이 없다.
 4. **수명**: 공장은 창을 더할 때 한 번 부른다(주 창 공장 규칙과 같다). 실패하면 `Add`가 그 오류로 실패하고 만든 것을 거꾸로 푼다(listener 알림도 없다). 공장이 성공한 뒤 뒤 단계(제목 막대·표면·창 목록)가 실패해도 그 창의 Application은 함께 사라진다. 공장이 창 밖에 만든 것(Strata `ShellMenuBar`처럼 메뉴 막대를 지어 쥐는 소유자)은 부르는 쪽이 `Add` 실패나 창을 뺄 때 버린다(개정 15).
 5. **시험**(EngineTests `UiWindowHost_*`): 두 창에 서로 다른 메뉴가 있을 때 각 창 Alt+F가 자기 메뉴만 연다(`WindowMainMenuAcceleratorsStayInTheirWindow`), 창을 빼면 그 창 가속키가 떨어진다(`RemovedWindowDropsItsMenuAccelerators`), 메뉴 없는 창 제목 막대는 그대로다(`WindowWithoutMenuKeepsItsFrame`), 공장 실패면 창이 없다(`WindowMenuFactoryFailureAddsNoWindow`).
