@@ -17,7 +17,7 @@ constexpr double CountIntervalSeconds = 1.0;
 } // namespace
 
 IdleMovableShadows::IdleMovableShadows(Allocator& allocator) noexcept
-    : report_(allocator), rows_(allocator) {
+    : rows_(allocator), casters_(allocator) {
 }
 
 void IdleMovableShadows::Restart(double gameSeconds, float idleSeconds) noexcept {
@@ -30,15 +30,15 @@ void IdleMovableShadows::Restart(double gameSeconds, float idleSeconds) noexcept
 void IdleMovableShadows::BeginFrame(double gameSeconds, uint64 frame,
                                     const IdleMovableShadowSettings& settings) noexcept {
     isCounting_ = false;
+    isRestarted_ = false;
     if (!IdleMovableShadowsEnabled) {
         return;
     }
 
     if (settings.seconds != idleSeconds_ || gameSeconds < lastSeconds_) {
         Restart(gameSeconds, settings.seconds);
-        report_.casters.Clear();
-        report_.casterCount = 0;
-        report_.drawCount = 0;
+        report_ = {};
+        isRestarted_ = true;
     }
 
     const bool hasAdvanced = markCount_ == 0 || gameSeconds > lastSeconds_;
@@ -70,9 +70,8 @@ void IdleMovableShadows::BeginFrame(double gameSeconds, uint64 frame,
     idleFrame_ = marks_[firstMark_].frame;
     warnDraws_ = settings.draws;
     rows_.Clear();
-    report_.casters.Clear();
-    report_.casterCount = 0;
-    report_.drawCount = 0;
+    report_ = {};
+    report_.isCounted = true;
     isCounting_ = true;
 }
 
@@ -97,7 +96,7 @@ Result<void> IdleMovableShadows::Count(const RenderScene& scene, const ShadowFra
 
     algo::Sort(rows_.View(), [](uint32 left, uint32 right) noexcept { return left < right; });
     // 같은 행이 이어진다. 물체마다 하나로 접으며 앞에서부터 다시 쓴다.
-    Array<IdleMovableShadowCaster>& casters = report_.casters;
+    casters_.Clear();
     for (usize index = 0; index < rows_.Size();) {
         const uint32 row = rows_[index];
         uint32 views = 0;
@@ -107,22 +106,24 @@ Result<void> IdleMovableShadows::Count(const RenderScene& scene, const ShadowFra
         }
 
         const RenderInstanceId instance{SlotHandle{row, scene.Generation(row)}};
-        if (auto pushed = casters.TryPushBack({instance, views}); !pushed) {
-            casters.Clear();
+        if (auto pushed = casters_.TryPushBack({instance, views}); !pushed) {
             return pushed;
         }
     }
 
     report_.drawCount = static_cast<uint32>(rows_.Size());
-    report_.casterCount = static_cast<uint32>(casters.Size());
-    algo::Sort(casters.View(), [](const IdleMovableShadowCaster& left,
-                                  const IdleMovableShadowCaster& right) noexcept {
+    report_.casterCount = static_cast<uint32>(casters_.Size());
+    algo::Sort(casters_.View(), [](const RenderIdleMovable& left,
+                                   const RenderIdleMovable& right) noexcept {
         return left.views != right.views ? left.views > right.views
                                          : left.instance.slot.index < right.instance.slot.index;
     });
-    if (casters.Size() > IdleMovableShadowReport::MaxCasters) {
-        // 줄이기만 하므로 실패하지 않는다.
-        (void)casters.TryResize(IdleMovableShadowReport::MaxCasters);
+    for (const RenderIdleMovable& caster : casters_) {
+        if (report_.listedCount == RenderIdleMovableList::MaxCasters) {
+            break;
+        }
+
+        report_.casters[report_.listedCount++] = caster;
     }
 
     rows_.Clear();

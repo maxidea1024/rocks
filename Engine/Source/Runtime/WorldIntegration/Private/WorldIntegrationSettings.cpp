@@ -5,6 +5,7 @@
 #include "Components/SkinnedMeshSettings.h"
 #include "Physics/RagdollSettings.h"
 #include "RenderLodSettings.h"
+#include "Rendering/IdleMovableCommands.h"
 #include "Rendering/PostProcessDefaultSettings.h"
 #include "Rendering/ShadowSettings.h"
 #include "Rendering/SparseVolumeStreamingSettings.h"
@@ -278,6 +279,10 @@ constinit CVar<float> LocalExposureShadowContrastVar =
 } // namespace post_process_default_settings
 
 Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) noexcept {
+    if (auto registered = detail::RegisterIdleMovableCommands(context); !registered) {
+        return registered;
+    }
+
     return context.Register(
         skinned_mesh_settings::LodBiasVar, skinned_mesh_settings::MorphTargetMaxBlendWeightVar,
         render_lod_settings::ForceLodVar, render_lod_settings::StaticMeshDistanceScaleVar,

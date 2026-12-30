@@ -766,7 +766,7 @@ public abstract class TestsModule : ModuleRules
         // The sparse volume texture test imports OpenVDB files into an editor package, cooks it and streams it through the render cache
         // (Docs/Design/Renderer section 48.11; TextureTools and AssetDatabase test headers, VdbCodec test file writer).
         // The spline mesh tests compare the component values with the renderer formulas and the navigation export (Docs/Design/Renderer chapter 56).
-        ["WorldIntegration"] = ["AnimationTestFixtures", "AssetDatabase", "AssetTestFixtures", "Navigation", "Physics", "Renderer", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec"],
+        ["WorldIntegration"] = ["ConfigTestFixtures", "AnimationTestFixtures", "AssetDatabase", "AssetTestFixtures", "Navigation", "Physics", "Renderer", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec"],
         // The debugger category tests (Docs/Design/AnimationGraph section 20.5) play graphs with the component rigs of the WorldIntegration tests.
         ["AnimationDebug"] = ["Animation", "AnimationGraph", "AnimationRuntime", "Config", "Mesh", "ModuleLoader", "ObjectSerialization", "World"]
     };

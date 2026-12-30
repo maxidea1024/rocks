@@ -1,12 +1,11 @@
 #pragma once
 
-#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
-#include <RenderData/RenderIds.h>
+#include <RenderData/RenderIdleMovableReport.h>
 
 // 움직이지 않는데 Mobility가 Movable인 메시를 찾는다(Docs/Design/Renderer 43.5h절). 그런 메시는
 // local 그림자 캐시의 정적 그림에 들지 못해 프레임마다 다시 그려지지만 화면은 똑같다. 장면마다
@@ -23,34 +22,11 @@ class RenderScene;
 struct ShadowFrame;
 enum class ShadowCacheMode : uint8;
 
-// 세는 구성인가다. Release는 세지 않고 설정도 등록하지 않는다.
-inline constexpr bool IdleMovableShadowsEnabled = ROCKS_BUILD_RELEASE == 0;
-
 struct IdleMovableShadowSettings {
     // 이만큼(게임 초) 모양과 자리가 그대로면 움직이지 않는 것으로 본다. 0이면 세지 않는다.
     float seconds = 10.0f;
     // (물체, 그림자 view) 쌍이 이만큼이면 알린다.
     uint32 draws = 64;
-};
-
-struct IdleMovableShadowCaster {
-    RenderInstanceId instance;
-    // 이 물체를 프레임마다 다시 그린 그림자 view 수다(point 광원은 면마다 하나).
-    uint32 views = 0;
-};
-
-// 마지막으로 센 결과다.
-struct IdleMovableShadowReport {
-    static constexpr usize MaxCasters = 64;
-
-    explicit IdleMovableShadowReport(Allocator& allocator) noexcept : casters(allocator) {
-    }
-
-    // view 수가 많은 것부터, 같으면 인스턴스 번호 순이다. MaxCasters개까지다.
-    Array<IdleMovableShadowCaster> casters;
-    // 전체 물체 수와 (물체, 그림자 view) 쌍의 수다.
-    uint32 casterCount = 0;
-    uint32 drawCount = 0;
 };
 
 // 장면 하나의 진단이다. 렌더 lane 전용이다(동기화 없음).
@@ -85,8 +61,15 @@ public:
     Result<void> Count(const RenderScene& scene, const ShadowFrame& frame,
                        Span<const ShadowCacheMode> modes) noexcept;
 
-    const IdleMovableShadowReport& Report() const noexcept {
+    const RenderIdleMovableList& Report() const noexcept {
         return report_;
+    }
+
+    // 지난 BeginFrame 뒤로 결과가 달라졌을 수 있는가다. 새로 세었거나 처음부터 다시 재기 시작했다.
+    // 다음 BeginFrame을 부르기 전에 읽는다. 세는 프레임에 Count를 부르지 않았으면(캐시를 쓸 local
+    // 그림자가 없다) 결과는 0이다.
+    bool HasNewReport() const noexcept {
+        return isCounting_ || isRestarted_;
     }
 
 private:
@@ -101,8 +84,9 @@ private:
 
     void Restart(double gameSeconds, float idleSeconds) noexcept;
 
-    IdleMovableShadowReport report_;
+    RenderIdleMovableList report_;
     Array<uint32> rows_;
+    Array<RenderIdleMovable> casters_;
     // 오래된 것부터다(원형). 기준 시간보다 오래된 것은 하나만 남긴다.
     Mark marks_[MarkCount + 2];
     uint32 firstMark_ = 0;
@@ -113,6 +97,7 @@ private:
     uint32 warnDraws_ = 0;
     uint64 idleFrame_ = 0;
     bool isCounting_ = false;
+    bool isRestarted_ = false;
     bool isWarned_ = false;
 };
 

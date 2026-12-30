@@ -24,8 +24,8 @@ using namespace rocks;
 
 namespace idle_movable_shadow_tests_file {
 
-using render::IdleMovableShadowReport;
 using render::IdleMovableShadows;
+using render::RenderIdleMovableList;
 using render::RenderInstanceId;
 using render::ShadowCacheMode;
 using render::ShadowViewKind;
@@ -123,6 +123,7 @@ struct IdleBench {
         packet.scene = Scene;
         packet.changes = changes;
         packet.views = Span<const render::ViewDesc>(&view, 1);
+        packet.idleMovableReport = &published;
         if (!renderer.ApplyFrame(packet, renderer.FrameNumber() + 1)) {
             return false;
         }
@@ -165,10 +166,16 @@ struct IdleBench {
         renderer.SetSystemSettings(settings);
     }
 
-    const IdleMovableShadowReport& Report() const noexcept {
+    const RenderIdleMovableList& Report() const noexcept {
         return renderer.FindScene(Scene)->IdleMovables().Report();
     }
 
+    // 게임 lane이 읽는 결과다.
+    render::RenderIdleMovableList Published() const noexcept {
+        return published.Read(Scene.index);
+    }
+
+    render::RenderIdleMovableReport published;
     bool inGameScene = true;
     ShadowCacheMode mode = ShadowCacheMode::Reuse;
     double now = 100.0;
@@ -197,8 +204,8 @@ TEST(IdleMovableShadow_CountsMovableMeshesAfterTheTime) {
     // 표시 간격(기준 시간 ÷ 32)만큼 늦을 수 있다.
     REQUIRE(bench.Run(10));
     CHECK(bench.counts == 1);
-    const IdleMovableShadowReport& report = bench.Report();
-    REQUIRE(report.casterCount == 2 && report.casters.Size() == 2);
+    const RenderIdleMovableList& report = bench.Report();
+    REQUIRE(report.casterCount == 2 && report.listedCount == 2);
     CHECK(report.drawCount == 2);
     CHECK(report.casters[0].instance == Instance(0) && report.casters[0].views == 1);
     CHECK(report.casters[1].instance == Instance(2));
@@ -206,6 +213,34 @@ TEST(IdleMovableShadow_CountsMovableMeshesAfterTheTime) {
     REQUIRE(bench.Run(120));
     CHECK(bench.counts == 3);
     CHECK(bench.Report().casterCount == 2);
+}
+
+// 센 결과는 다음 프레임에 게임 lane으로 간다. 다시 재기 시작하면 세지 않은 것이 된다.
+TEST(IdleMovableShadow_PublishesTheCountToTheGame) {
+    IdleBench bench;
+    REQUIRE(bench.surface.ready);
+    bench.Configure(1.0f, 1000);
+    REQUIRE(bench.Start({Movable, Static, Movable}));
+    REQUIRE(bench.Run(30));
+    CHECK(!bench.Published().isCounted);
+    while (bench.counts == 0) {
+        REQUIRE(bench.Run(1) && bench.now < 110.0);
+    }
+
+    CHECK(!bench.Published().isCounted);
+    REQUIRE(bench.Run(1));
+    const render::RenderIdleMovableList published = bench.Published();
+    REQUIRE(published.isCounted && published.Listed().Size() == 2);
+    CHECK(published.casterCount == 2 && published.drawCount == 2);
+    CHECK(published.casters[0].instance == Instance(0) && published.casters[0].views == 1);
+    CHECK(published.casters[1].instance == Instance(2));
+    // 다음에 셀 때까지 그대로다.
+    REQUIRE(bench.Run(10));
+    CHECK(bench.Published().casterCount == 2);
+    // 끄면 옛 결과를 남기지 않는다.
+    bench.Configure(0.0f, 1000);
+    REQUIRE(bench.Run(2));
+    CHECK(!bench.Published().isCounted);
 }
 
 // 움직인 물체는 그때부터 다시 잰다. 새로 넣은 물체와 같다.
@@ -360,13 +395,13 @@ TEST(IdleMovableShadow_ReportKeepsTheLargest) {
     REQUIRE(bench.Start(flags, render::RenderLightKind::Point));
     REQUIRE(bench.Move(Count - 1, bench.light.position + Vec3d(300.0, 300.0, 300.0)));
     REQUIRE(bench.Run(80));
-    const IdleMovableShadowReport& report = bench.Report();
+    const RenderIdleMovableList& report = bench.Report();
     CHECK(report.casterCount == Count && report.drawCount > Count);
-    REQUIRE(report.casters.Size() == IdleMovableShadowReport::MaxCasters);
+    REQUIRE(report.listedCount == RenderIdleMovableList::MaxCasters);
     CHECK(report.casters[0].instance == Instance(Count - 1) && report.casters[0].views == 3);
-    for (usize index = 1; index < report.casters.Size(); ++index) {
-        const render::IdleMovableShadowCaster& above = report.casters[index - 1];
-        const render::IdleMovableShadowCaster& below = report.casters[index];
+    for (usize index = 1; index < report.listedCount; ++index) {
+        const render::RenderIdleMovable& above = report.casters[index - 1];
+        const render::RenderIdleMovable& below = report.casters[index];
         CHECK(above.views > below.views || (above.views == below.views &&
                                             above.instance.slot.index < below.instance.slot.index));
     }

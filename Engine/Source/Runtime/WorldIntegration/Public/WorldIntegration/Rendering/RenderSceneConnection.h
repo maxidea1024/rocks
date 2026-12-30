@@ -13,6 +13,7 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/TerrainTargetDrawing.h>
 #include <RenderData/RendererFramePacket.h>
+#include <RenderData/RenderIdleMovableReport.h>
 #include <RenderData/RenderPolyteReport.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
@@ -197,6 +198,10 @@ public:
     // 않는다(Docs/Design/Polyte 8.1.1절). 렌더러가 앞 packet들을 적용하며 적은 답이다. 아직 답이
     // 없으면 그린다고 본다.
     render::RenderPolyteUse PolyteUseOf(const RenderSceneSubsystem& world) const noexcept;
+    // 렌더러가 world의 장면에서 마지막으로 센, 움직이지 않는 Movable 메시다(Docs/Design/Renderer
+    // 43.5h절). 아직 세지 않았으면 isCounted가 거짓이다. 물체는 그 뒤에 없어졌을 수 있으므로
+    // RenderSceneSubsystem::FindComponent로 찾는다.
+    render::RenderIdleMovableList IdleMovablesOf(const RenderSceneSubsystem& world) const noexcept;
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
     // 렌더 자원이 에셋을 manager에서 읽는가다. World가 다른 manager를 쓰면(에디터의 Tryout은
@@ -908,14 +913,18 @@ private:
     Array<render::RenderSceneId> removedScenes_;
     // 렌더 lane이 World마다 답을 적는 자리다. 보낸 packet이 가리키므로 연결이 사라질 때 놓고,
     // 떠난 World의 자리(world가 null)는 다음 World가 쓴다.
-    struct PolyteReportSlot {
-        const RenderSceneSubsystem* world = nullptr;
-        UniquePtr<render::RenderPolyteReport> report;
+    struct WorldReports {
+        render::RenderPolyteReport polyte;
+        render::RenderIdleMovableReport idleMovables;
     };
-    Result<void> AttachPolyteReport(const RenderSceneSubsystem& world) noexcept;
-    void DetachPolyteReport(const RenderSceneSubsystem& world) noexcept;
-    const PolyteReportSlot* FindPolyteReport(const RenderSceneSubsystem& world) const noexcept;
-    Array<PolyteReportSlot> polyteReports_;
+    struct WorldReportSlot {
+        const RenderSceneSubsystem* world = nullptr;
+        UniquePtr<WorldReports> reports;
+    };
+    Result<void> AttachReports(const RenderSceneSubsystem& world) noexcept;
+    void DetachReports(const RenderSceneSubsystem& world) noexcept;
+    WorldReports* FindReports(const RenderSceneSubsystem& world) const noexcept;
+    Array<WorldReportSlot> worldReports_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
     // NoteSettledTextures가 마지막으로 본 RenderSceneResources::SettledTextureRevision이다.
