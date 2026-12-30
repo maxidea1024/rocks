@@ -30,6 +30,9 @@
 // 놓은 handle은 TakeRetiredHandles로 넘긴다. 객체는 렌더러 스레드 하나에서 쓴다.
 namespace rocks::render {
 
+// 엔진이 소스로 싣는 FFX 업스케일러의 버전이다(50.1절). 반입을 갱신하면 함께 고친다.
+inline constexpr UpscalerVersion FsrUpscalerVersion{3, 1, 6};
+
 // FSR CS 열의 순서다(FFX 일곱·accumulate 두 판·RCAS). motion 준비·reactive 생성은 공용 입력
 // pass(UpscalerInputPasses — 50.7절 UP3d)다.
 enum class FsrPass : uint32 {

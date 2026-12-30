@@ -560,6 +560,9 @@ struct RendererSceneOutput {
     // 시험·진단용 histogram(행 수)·노출(1×1)·LUT다.
     bool displayed = false;
     GraphTexture displayColor{};
+    // 이 view의 렌즈 왜곡 LUT다(51.7.5절). 왜곡하지 않았으면 비어 있다. 프레임 생성이 휜 화면의
+    // 자리를 곧은 화면으로 옮길 때 읽는다(57.3절 D8).
+    GraphTexture lensDistortionLut{};
     GraphTexture postHistogram{};
     uint32 postHistogramRows = 0;
     GraphTexture postExposure{};

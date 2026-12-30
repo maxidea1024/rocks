@@ -188,7 +188,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 텍스처의 페이지 테이블을 고치는 VS·PS(VirtualTexture 4.2절)와 페이지를 그리는
     // VS·PS(머티리얼 — 6.3절), 압축과 정리 CS(6.5절)가 더해졌다.
     // voxel cluster를 그리는 타입 열(Polyte 10.6절 PY14c–PY14e)이 더해졌다.
-    REQUIRE(types.Size() == 546);
+    // 프레임 생성의 보간 CS 열하나(57.5절 FG2)와 optical flow CS 일곱(57.5절 FG1b)이 더해졌다.
+    REQUIRE(types.Size() == 564);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -736,6 +737,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         const char* format;
         usize hzbPermutations;
         usize fsrCombinations;
+        // 프레임 생성의 보간 CS 열하나와 optical flow CS 일곱(57.5절 — GLES에서 빠진다)이다.
+        usize frameGenerationCombinations;
         // temporal super resolution CS(54.2절 TS2, 54.5절 TS4b — GLES에서 빠진다)다.
         usize superResolutionCombinations;
         // Radia(37장)와 거리장(37.5a–c절) 타입이다. OpenGL에는 없다.
@@ -760,8 +763,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 32, 23, 37, 18, 13, 2, 23, 6, 11},
-                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 32, 23, 37, 18, 13, 2, 23, 6, 11},
+                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -883,11 +886,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             TranslucentHoldoutTypeCount + MsaaPassCombinationCount + RectLightAtlasTypeCount +
             ProfileAtlasTypeCount + VoxelizeTypeCount + LightShaftTypeCount +
             VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount + expected.fsrCombinations +
-            expected.superResolutionCombinations + expected.radiaCombinations +
-            expected.distanceFieldCombinations + expected.polyteCombinations +
-            SkyCloudComposeTypeCount + EditorPickTypeCount + expected.bakedLightingCombinations +
-            DebugPrintTypeCount + DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
-            ConvolutionBloomTypeCount + CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
+            expected.frameGenerationCombinations + expected.superResolutionCombinations +
+            expected.radiaCombinations + expected.distanceFieldCombinations +
+            expected.polyteCombinations + SkyCloudComposeTypeCount + EditorPickTypeCount +
+            expected.bakedLightingCombinations + DebugPrintTypeCount + DepthOfFieldTypeCount +
+            MotionBlurTypeCount + LensTypeCount + ConvolutionBloomTypeCount +
+            CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
             expected.illuminanceMeterStampCombinations + expected.rayTracingCombinations;
         if (combinations.Size() != expectedCount) {

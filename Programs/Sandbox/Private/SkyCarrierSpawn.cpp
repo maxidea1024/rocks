@@ -41,6 +41,45 @@ rocks::Result<void> Attach(rocks::World& world, rocks::ObjectHandle root,
         [parent](rocks::SceneComponent& component) noexcept { return component.AttachTo(parent); });
 }
 
+// 메시 하나를 충돌 없이 두고 그 Actor를 돌려준다.
+rocks::Result<rocks::ObjectHandle> SpawnMesh(rocks::World& world, rocks::AssetId mesh,
+                                             const rocks::Transform& at,
+                                             rocks::ComponentMobility mobility) noexcept {
+    using Spawned = rocks::Result<rocks::ObjectHandle>;
+    auto actor = world.SpawnActorDeferred<rocks::StaticMeshActor>(rocks::SpawnParams::At(at));
+    if (!actor) {
+        return Spawned::Failure(actor.Error());
+    }
+
+    auto root = RootOf(world, actor.Value());
+    if (!root) {
+        return root;
+    }
+
+    rocks::SystemAllocator allocator;
+    rocks::SoftObjectRef<rocks::StaticMesh> reference(allocator);
+    reference.asset = mesh;
+    rocks::Result<void> set = world.With<rocks::StaticMeshComponent>(
+        root.Value(), [&reference, mobility](rocks::StaticMeshComponent& component) noexcept {
+            component.SetMobility(mobility);
+            if (auto quiet = component.SetCollisionProfileName(NoCollisionProfile); !quiet) {
+                return quiet;
+            }
+
+            return component.SetStaticMesh(reference);
+        });
+    if (!set) {
+        (void)world.DestroyActor(actor.Value());
+        return Spawned::Failure(set.Error());
+    }
+
+    if (auto finished = world.FinishSpawning(actor.Value()); !finished) {
+        return Spawned::Failure(finished.Error());
+    }
+
+    return Spawned::Success(actor.Value());
+}
+
 } // namespace
 
 rocks::Result<void> Fail(rocks::ErrorCode code) noexcept {
@@ -82,35 +121,14 @@ rocks::Result<rocks::ObjectHandle> SpawnPart(rocks::World& world, rocks::AssetId
         return Root::Success(rocks::ObjectHandle{});
     }
 
-    auto actor = world.SpawnActorDeferred<rocks::StaticMeshActor>(rocks::SpawnParams::At(at));
+    auto actor = SpawnMesh(world, mesh, at, rocks::ComponentMobility::Movable);
     if (!actor) {
-        return Root::Failure(actor.Error());
+        return actor;
     }
 
     auto root = RootOf(world, actor.Value());
     if (!root) {
         return root;
-    }
-
-    rocks::SystemAllocator allocator;
-    rocks::SoftObjectRef<rocks::StaticMesh> reference(allocator);
-    reference.asset = mesh;
-    rocks::Result<void> set = world.With<rocks::StaticMeshComponent>(
-        root.Value(), [&reference](rocks::StaticMeshComponent& component) noexcept {
-            component.SetMobility(rocks::ComponentMobility::Movable);
-            if (auto quiet = component.SetCollisionProfileName(NoCollisionProfile); !quiet) {
-                return quiet;
-            }
-
-            return component.SetStaticMesh(reference);
-        });
-    if (!set) {
-        (void)world.DestroyActor(actor.Value());
-        return Root::Failure(set.Error());
-    }
-
-    if (auto finished = world.FinishSpawning(actor.Value()); !finished) {
-        return Root::Failure(finished.Error());
     }
 
     if (auto attached = Attach(world, root.Value(), parent); !attached) {
@@ -133,6 +151,20 @@ rocks::Result<rocks::ObjectHandle> SpawnPart(rocks::World& world, rocks::AssetId
     }
 
     return root;
+}
+
+rocks::Result<rocks::ObjectHandle> SpawnFixedPart(rocks::World& world, rocks::AssetId mesh,
+                                                  const rocks::Transform& at) noexcept {
+    if (mesh.IsNull()) {
+        return rocks::Result<rocks::ObjectHandle>::Success(rocks::ObjectHandle{});
+    }
+
+    auto actor = SpawnMesh(world, mesh, at, rocks::ComponentMobility::Static);
+    if (!actor) {
+        return actor;
+    }
+
+    return RootOf(world, actor.Value());
 }
 
 rocks::Result<rocks::ObjectHandle> SpawnLamp(rocks::World& world, const Lamp& lamp,

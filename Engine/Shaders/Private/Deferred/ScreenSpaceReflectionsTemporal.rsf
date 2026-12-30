@@ -13,8 +13,8 @@
 #include "/Engine/Private/PostProcess/PostCommon.rsh"
 #include "/Engine/Shared/VelocityLayout.h"
 
-// AA_LERP 8의 고정 blend다.
-static const float SsrTemporalBlend = 1.0 / 8.0;
+// 새 프레임을 섞는 비율이다. UE(AA_LERP 8)의 반이다(34.2절). C++의 ScreenSpaceReflectionTemporalBlend와 같은 값이다.
+static const float SsrTemporalBlend = 1.0 / 16.0;
 // 필터 Gaussian 계수(UE SetupSampleWeightParameters exp(−2.29 d²), r.TemporalAAFilterSize 1)다.
 static const float SsrTemporalGaussianScale = 2.29;
 // HistoryBlur 배율(UE HistoryBlurAmp)과 선명화 대비 배율(UE LumaContrastFactor 32 × 4 — YCoCg Y는 4배 휘도)이다.
