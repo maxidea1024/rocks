@@ -16,6 +16,7 @@ enum class TextureNodeOp : uint8 {
     Texture,
     Float,
     Color,
+    Vector,
     // 생성
     Noise,
     Shape,
@@ -33,6 +34,25 @@ enum class TextureNodeOp : uint8 {
     Maximum,
     Power,
     Lerp,
+    MultiplyAdd,
+    Dot,
+    Cross,
+    IfThenElse,
+    Absolute,
+    Ceil,
+    Floor,
+    Round,
+    Square,
+    Cube,
+    SquareRoot,
+    CubeRoot,
+    Exponential,
+    Logarithm,
+    Logarithm2,
+    Logarithm10,
+    Clamp,
+    SmoothStep,
+    Trigonometry,
     // 조정
     BrightnessContrast,
     HueSaturation,
@@ -44,6 +64,9 @@ enum class TextureNodeOp : uint8 {
     AutoLevels,
     GradientMap,
     Posterize,
+    RgbToHsv,
+    HsvToRgb,
+    MaterialId,
     // 합성
     Blend,
     NormalBlend,
@@ -71,6 +94,11 @@ enum class TextureNodeOp : uint8 {
 // 노드 하나가 가질 수 있는 핀 수다.
 inline constexpr usize MaxTextureNodeInputs = 12;
 inline constexpr usize MaxTextureNodeOutputs = 4;
+
+// 값 하나를 내는 입력 노드인지다. 값 칸이 이미 결과를 보이므로 그림을 보이지 않는다.
+constexpr bool IsTextureValueNode(TextureNodeOp op) noexcept {
+    return op == TextureNodeOp::Float || op == TextureNodeOp::Color || op == TextureNodeOp::Vector;
+}
 
 struct TextureNodeType {
     // 문서의 노드 종류 이름이다("Texture.<이름>").

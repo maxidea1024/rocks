@@ -8,6 +8,7 @@ Result<void> RunTextureNode(const TextureNodeCall& call, TextureNodeResults resu
     case TextureNodeOp::Texture:
     case TextureNodeOp::Float:
     case TextureNodeOp::Color:
+    case TextureNodeOp::Vector:
         return RunTextureInputNode(call, results[0]);
     case TextureNodeOp::Noise:
         return RunTextureNoiseNode(call, results[0]);
@@ -59,6 +60,29 @@ Result<void> RunTextureNode(const TextureNodeCall& call, TextureNodeResults resu
     case TextureNodeOp::SplitChannels:
     case TextureNodeOp::CombineChannels:
         return RunTextureColorNode(call, results);
+    case TextureNodeOp::MultiplyAdd:
+    case TextureNodeOp::Dot:
+    case TextureNodeOp::Cross:
+    case TextureNodeOp::IfThenElse:
+    case TextureNodeOp::Absolute:
+    case TextureNodeOp::Ceil:
+    case TextureNodeOp::Floor:
+    case TextureNodeOp::Round:
+    case TextureNodeOp::Square:
+    case TextureNodeOp::Cube:
+    case TextureNodeOp::SquareRoot:
+    case TextureNodeOp::CubeRoot:
+    case TextureNodeOp::Exponential:
+    case TextureNodeOp::Logarithm:
+    case TextureNodeOp::Logarithm2:
+    case TextureNodeOp::Logarithm10:
+    case TextureNodeOp::Clamp:
+    case TextureNodeOp::SmoothStep:
+    case TextureNodeOp::Trigonometry:
+    case TextureNodeOp::RgbToHsv:
+    case TextureNodeOp::HsvToRgb:
+    case TextureNodeOp::MaterialId:
+        return RunTextureMathNode(call, results[0]);
     case TextureNodeOp::Blend:
         return RunTextureBlendNode(call, results[0]);
     case TextureNodeOp::Blur:

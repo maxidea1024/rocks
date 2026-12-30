@@ -29,8 +29,10 @@ constexpr GraphPinEnumEntry NoiseEntries[] = {Entry(TextureNoiseKind::Perlin, "P
                                               Entry(TextureNoiseKind::Value, "Value"),
                                               Entry(TextureNoiseKind::Worley, "Worley")};
 constexpr GraphPinEnumEntry ShapeEntries[] = {
-    Entry(TextureShapeKind::Circle, "Circle"), Entry(TextureShapeKind::Rectangle, "Rectangle"),
-    Entry(TextureShapeKind::Polygon, "Polygon"), Entry(TextureShapeKind::Ring, "Ring")};
+    Entry(TextureShapeKind::Circle, "Circle"),     Entry(TextureShapeKind::Rectangle, "Rectangle"),
+    Entry(TextureShapeKind::Polygon, "Polygon"),   Entry(TextureShapeKind::Ring, "Ring"),
+    Entry(TextureShapeKind::Segment, "Segment"),   Entry(TextureShapeKind::Triangle, "Triangle"),
+    Entry(TextureShapeKind::Pentagon, "Pentagon"), Entry(TextureShapeKind::Hexagon, "Hexagon")};
 constexpr GraphPinEnumEntry GradientEntries[] = {
     Entry(TextureGradientKind::Horizontal, "Horizontal"),
     Entry(TextureGradientKind::Vertical, "Vertical"), Entry(TextureGradientKind::Radial, "Radial"),
@@ -44,7 +46,28 @@ constexpr GraphPinEnumEntry BlendEntries[] = {Entry(TextureBlendMode::Normal, "N
                                               Entry(TextureBlendMode::SoftLight, "Soft Light"),
                                               Entry(TextureBlendMode::Darken, "Darken"),
                                               Entry(TextureBlendMode::Lighten, "Lighten"),
-                                              Entry(TextureBlendMode::Difference, "Difference")};
+                                              Entry(TextureBlendMode::Difference, "Difference"),
+                                              Entry(TextureBlendMode::Divide, "Divide"),
+                                              Entry(TextureBlendMode::Step, "Step")};
+constexpr GraphPinEnumEntry BlurEntries[] = {Entry(TextureBlurKind::Gaussian, "Gaussian"),
+                                             Entry(TextureBlurKind::Directional, "Directional"),
+                                             Entry(TextureBlurKind::Radial, "Radial")};
+constexpr GraphPinEnumEntry TrigonometryEntries[] = {
+    Entry(TextureTrigonometryKind::Sine, "Sin"),
+    Entry(TextureTrigonometryKind::Cosine, "Cos"),
+    Entry(TextureTrigonometryKind::Tangent, "Tan"),
+    Entry(TextureTrigonometryKind::ArcSine, "ArcSin"),
+    Entry(TextureTrigonometryKind::ArcCosine, "ArcCos"),
+    Entry(TextureTrigonometryKind::ArcTangent, "ArcTan")};
+constexpr GraphPinEnumEntry CompareEntries[] = {Entry(TextureCompareKind::Greater, "A > B"),
+                                                Entry(TextureCompareKind::GreaterOrEqual, "A >= B"),
+                                                Entry(TextureCompareKind::Less, "A < B"),
+                                                Entry(TextureCompareKind::LessOrEqual, "A <= B"),
+                                                Entry(TextureCompareKind::Equal, "A = B"),
+                                                Entry(TextureCompareKind::NotEqual, "A != B")};
+constexpr GraphPinEnumEntry CompareChannelEntries[] = {
+    Entry(TextureCompareChannels::PerChannel, "Every Channel"),
+    Entry(TextureCompareChannels::Luminance, "Luminance")};
 constexpr GraphPinEnumEntry NormalFormatEntries[] = {
     Entry(TextureNormalFormat::DirectX, "DirectX (Y-)"),
     Entry(TextureNormalFormat::OpenGl, "OpenGL (Y+)")};
@@ -122,6 +145,8 @@ constexpr TextureNodePin FloatOutputs[] = {FloatPin("Output", "Output", 0.0f)};
 constexpr TextureNodePin ColorInputs[] = {ColorPin("Value", "Value", OpaqueWhite)};
 constexpr TextureNodePin ColorOutputs[] = {ColorPin("Output", "Output", OpaqueWhite)};
 
+constexpr TextureNodePin VectorInputs[] = {FloatPin("X", "X", 0.0f), FloatPin("Y", "Y", 0.0f),
+                                           FloatPin("Z", "Z", 0.0f), FloatPin("W", "W", 1.0f)};
 constexpr TextureNodePin NoiseInputs[] = {EnumPin("Kind", "Type", 0, NoiseEntries),
                                           IntegerPin("Scale", "Scale", 8, 1.0f, MaxCells),
                                           IntegerPin("Octaves", "Octaves", 4, 1.0f, 10.0f),
@@ -178,6 +203,28 @@ constexpr TextureNodePin PowerInputs[] = {ImagePin("Base", "Base"),
                                           ImagePin("Exponent", "Exponent", OpaqueWhite)};
 constexpr TextureNodePin LerpInputs[] = {ImagePin("A", "A"), ImagePin("B", "B", OpaqueWhite),
                                          ImagePin("Alpha", "Alpha")};
+
+constexpr TextureNodePin MultiplyAddInputs[] = {
+    ImagePin("A", "A", OpaqueWhite), ImagePin("B", "B", OpaqueWhite), ImagePin("C", "C")};
+constexpr TextureNodePin IfThenElseInputs[] = {
+    ImagePin("A", "A"),
+    ImagePin("B", "B"),
+    ImagePin("Then", "Then", OpaqueWhite),
+    ImagePin("Else", "Else"),
+    EnumPin("Operator", "Operator", 0, CompareEntries),
+    EnumPin("Compare", "Compare", 0, CompareChannelEntries)};
+constexpr TextureNodePin RangeInputs[] = {ImagePin("Image", "Image"), FloatPin("Min", "Min", 0.0f),
+                                          FloatPin("Max", "Max", 1.0f)};
+constexpr TextureNodePin TrigonometryInputs[] = {
+    ImagePin("Image", "Image"), EnumPin("Function", "Function", 0, TrigonometryEntries)};
+constexpr TextureNodePin MaterialIdInputs[] = {
+    ImagePin("Image", "Image"),
+    IntegerPin("Count", "Color Count", 1, 1.0f, 4.0f),
+    ColorPin("ColorA", "Color A", {1.0f, 0.0f, 0.0f, 1.0f}),
+    ColorPin("ColorB", "Color B", {0.0f, 1.0f, 0.0f, 1.0f}),
+    ColorPin("ColorC", "Color C", {0.0f, 0.0f, 1.0f, 1.0f}),
+    ColorPin("ColorD", "Color D", {1.0f, 1.0f, 0.0f, 1.0f}),
+    FloatPin("Tolerance", "Tolerance", 0.05f, 0.0f, 2.0f)};
 
 constexpr TextureNodePin BrightnessContrastInputs[] = {
     ImagePin("Image", "Image"), FloatPin("Brightness", "Brightness", 0.0f, -1.0f, 1.0f),
@@ -245,8 +292,10 @@ constexpr TextureNodePin MirrorInputs[] = {ImagePin("Image", "Image"),
                                            EnumPin("Axis", "Axis", 0, MirrorEntries)};
 constexpr TextureNodePin SeamlessInputs[] = {
     ImagePin("Image", "Image"), FloatPin("Width", "Blend Width", 0.15f, 0.0f, MaxHalfWidth)};
-constexpr TextureNodePin BlurInputs[] = {ImagePin("Image", "Image"),
-                                         FloatPin("Radius", "Radius", 0.01f, 0.0f, 0.25f)};
+constexpr TextureNodePin BlurInputs[] = {
+    ImagePin("Image", "Image"), FloatPin("Radius", "Radius", 0.01f, 0.0f, 0.25f),
+    EnumPin("Kind", "Type", 0, BlurEntries), FloatPin("Angle", "Angle", 0.0f, -FullTurn, FullTurn),
+    VectorPin("Center", "Center", 0.5f, 0.5f)};
 constexpr TextureNodePin WarpInputs[] = {ImagePin("Image", "Image"),
                                          ImagePin("Offset", "Offset", {0.5f, 0.5f, 0.0f, 1.0f}),
                                          FloatPin("Intensity", "Intensity", 0.1f, -2.0f, 2.0f)};
@@ -292,6 +341,9 @@ constexpr TextureNodeType NodeTypes[] = {
      "A number", FloatInputs, FloatOutputs},
     {"Texture.Color", TextureNodeOp::Color, "Color", InputCategory, "constant solid",
      "A single color", ColorInputs, ColorOutputs},
+    {"Texture.Vector", TextureNodeOp::Vector, "Vector", InputCategory,
+     "constant xyzw float4 number", "Four numbers as the four channels of a color", VectorInputs,
+     ColorOutputs},
 
     {"Texture.Noise", TextureNodeOp::Noise, "Noise", GeneratorCategory,
      "perlin value worley cellular fractal", "Fractal noise that tiles", NoiseInputs, ImageOutput},
@@ -330,6 +382,51 @@ constexpr TextureNodeType NodeTypes[] = {
      "Base raised to Exponent. The alpha is the alpha of Base", PowerInputs, ImageOutput},
     {"Texture.Lerp", TextureNodeOp::Lerp, "Lerp", MathCategory, "mix interpolate linear",
      "Goes from A to B by the red channel of Alpha", LerpInputs, ImageOutput},
+    {"Texture.MultiplyAdd", TextureNodeOp::MultiplyAdd, "Multiply Add", MathCategory, "mad",
+     "A * B + C. The alpha is the alpha of A", MultiplyAddInputs, ImageOutput},
+    {"Texture.Dot", TextureNodeOp::Dot, "Dot", MathCategory, "product scalar",
+     "The dot product of the RGB of A and B as a gray image", SumInputs, ImageOutput},
+    {"Texture.Cross", TextureNodeOp::Cross, "Cross", MathCategory, "product vector",
+     "The cross product of the RGB of A and B. The alpha is the alpha of A", SumInputs,
+     ImageOutput},
+    {"Texture.IfThenElse", TextureNodeOp::IfThenElse, "If Then Else", MathCategory,
+     "compare branch select greater less equal",
+     "Then where A and B pass the comparison, Else everywhere else", IfThenElseInputs, ImageOutput},
+    {"Texture.Absolute", TextureNodeOp::Absolute, "Abs", MathCategory, "absolute magnitude",
+     "The distance from zero. The alpha is kept", ImageInputs, ImageOutput},
+    {"Texture.Ceil", TextureNodeOp::Ceil, "Ceil", MathCategory, "round up",
+     "The next whole number. The alpha is kept", ImageInputs, ImageOutput},
+    {"Texture.Floor", TextureNodeOp::Floor, "Floor", MathCategory, "round down",
+     "The previous whole number. The alpha is kept", ImageInputs, ImageOutput},
+    {"Texture.Round", TextureNodeOp::Round, "Round", MathCategory, "nearest whole",
+     "The nearest whole number. The alpha is kept", ImageInputs, ImageOutput},
+    {"Texture.Square", TextureNodeOp::Square, "Square", MathCategory, "power two",
+     "Image * Image. The alpha is kept", ImageInputs, ImageOutput},
+    {"Texture.Cube", TextureNodeOp::Cube, "Cube", MathCategory, "power three",
+     "Image * Image * Image. The alpha is kept", ImageInputs, ImageOutput},
+    {"Texture.SquareRoot", TextureNodeOp::SquareRoot, "Square Root", MathCategory, "sqrt",
+     "The square root. Negative values give zero. The alpha is kept", ImageInputs, ImageOutput},
+    {"Texture.CubeRoot", TextureNodeOp::CubeRoot, "Cube Root", MathCategory, "cbrt",
+     "The cube root. The alpha is kept", ImageInputs, ImageOutput},
+    {"Texture.Exponential", TextureNodeOp::Exponential, "Exp", MathCategory, "power e exponent",
+     "e raised to Image. The alpha is kept", ImageInputs, ImageOutput},
+    {"Texture.Logarithm", TextureNodeOp::Logarithm, "Log", MathCategory, "natural ln",
+     "The natural logarithm. Zero and negative values give zero. The alpha is kept", ImageInputs,
+     ImageOutput},
+    {"Texture.Logarithm2", TextureNodeOp::Logarithm2, "Log 2", MathCategory, "logarithm",
+     "The logarithm of base 2. Zero and negative values give zero. The alpha is kept", ImageInputs,
+     ImageOutput},
+    {"Texture.Logarithm10", TextureNodeOp::Logarithm10, "Log 10", MathCategory, "logarithm",
+     "The logarithm of base 10. Zero and negative values give zero. The alpha is kept", ImageInputs,
+     ImageOutput},
+    {"Texture.Clamp", TextureNodeOp::Clamp, "Clamp", MathCategory, "limit saturate",
+     "Keeps every channel between Min and Max. The alpha is kept", RangeInputs, ImageOutput},
+    {"Texture.SmoothStep", TextureNodeOp::SmoothStep, "Smooth Step", MathCategory, "hermite ease",
+     "A smooth ramp from 0 at Min to 1 at Max. The alpha is kept", RangeInputs, ImageOutput},
+    {"Texture.Trigonometry", TextureNodeOp::Trigonometry, "Trigonometry", MathCategory,
+     "sin cos tan asin acos atan sine wave",
+     "Applies Function to every channel. Angles are radians. The alpha is kept", TrigonometryInputs,
+     ImageOutput},
 
     {"Texture.BrightnessContrast", TextureNodeOp::BrightnessContrast, "Brightness / Contrast",
      AdjustCategory, "", "Contrast scales around 0.5, then Brightness is added",
@@ -357,6 +454,17 @@ constexpr TextureNodeType NodeTypes[] = {
     {"Texture.Posterize", TextureNodeOp::Posterize, "Posterize", AdjustCategory,
      "quantize steps levels", "Reduces every channel to a number of levels", PosterizeInputs,
      ImageOutput},
+    {"Texture.RgbToHsv", TextureNodeOp::RgbToHsv, "RGB to HSV", AdjustCategory,
+     "convert hue saturation value",
+     "Hue, saturation and value as red, green and blue. A full turn of the hue is 1", ImageInputs,
+     ImageOutput},
+    {"Texture.HsvToRgb", TextureNodeOp::HsvToRgb, "HSV to RGB", AdjustCategory,
+     "convert hue saturation value",
+     "Reads red, green and blue as hue, saturation and value. A full turn of the hue is 1",
+     ImageInputs, ImageOutput},
+    {"Texture.MaterialId", TextureNodeOp::MaterialId, "Material ID Mask", AdjustCategory,
+     "color select mask pick id", "White where the image has one of the chosen colors",
+     MaterialIdInputs, ImageOutput},
 
     {"Texture.Blend", TextureNodeOp::Blend, "Blend", FilterCategory,
      "layer composite overlay screen multiply", "Lays Foreground over Background", BlendInputs,
@@ -364,8 +472,11 @@ constexpr TextureNodeType NodeTypes[] = {
     {"Texture.NormalBlend", TextureNodeOp::NormalBlend, "Normal Blend", FilterCategory,
      "combine detail normal", "Adds the slopes of Detail to the normal map Base", NormalBlendInputs,
      ImageOutput},
-    {"Texture.Blur", TextureNodeOp::Blur, "Blur", FilterCategory, "gaussian smooth",
-     "Gaussian blur. Radius is a fraction of the image width", BlurInputs, ImageOutput},
+    {"Texture.Blur", TextureNodeOp::Blur, "Blur", FilterCategory,
+     "gaussian smooth motion directional radial zoom",
+     "Blurs the image evenly, along Angle or away from Center. Radius is a fraction of the image "
+     "width",
+     BlurInputs, ImageOutput},
     {"Texture.Warp", TextureNodeOp::Warp, "Warp", FilterCategory, "distort displace",
      "Moves the image by the red (X) and green (Y) channels of Offset. 0.5 does not move",
      WarpInputs, ImageOutput},

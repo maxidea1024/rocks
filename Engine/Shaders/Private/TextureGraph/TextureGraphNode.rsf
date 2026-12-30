@@ -1,0 +1,36 @@
+// 텍스처 그래프 노드의 계산이다(Docs/Design/TextureGraph.ko.md 6.4절). C++은 TextureGraphGpu 모듈의
+// TextureGraphGpuRunner다.
+//
+// dispatch 하나가 그림 하나를 만든다. 퍼뮤테이션 TEXTURE_GRAPH_FAMILY는 노드의 묶음이고, 묶음 안의
+// 계산은 상수의 번호로 고른다. 노드마다 셰이더를 따로 두면 편집기가 처음 켤 때 컴파일할 것이 60개가
+// 넘기 때문이다.
+//
+// 모든 계산은 CPU 계산(TextureGraphTools/Private/Nodes)과 같은 식이다. 한쪽을 고치면 다른 쪽도 고친다.
+// Sandbox의 self test가 모든 노드를 두 쪽으로 계산해 비교한다.
+#include "/Engine/Private/TextureGraph/TextureGraphInputs.rsh"
+
+#if TEXTURE_GRAPH_FAMILY == 0
+#include "/Engine/Private/TextureGraph/TextureGraphColor.rsh"
+#define SHADE_NODE ShadeColor
+#elif TEXTURE_GRAPH_FAMILY == 1
+#include "/Engine/Private/TextureGraph/TextureGraphGenerate.rsh"
+#define SHADE_NODE ShadeGenerate
+#elif TEXTURE_GRAPH_FAMILY == 2
+#include "/Engine/Private/TextureGraph/TextureGraphPattern.rsh"
+#define SHADE_NODE ShadePattern
+#elif TEXTURE_GRAPH_FAMILY == 3
+#include "/Engine/Private/TextureGraph/TextureGraphFilter.rsh"
+#define SHADE_NODE ShadeFilter
+#else
+#include "/Engine/Private/TextureGraph/TextureGraphSteps.rsh"
+#define SHADE_NODE ShadeStep
+#endif
+
+ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2D<float4> TextureGraphResult;
+
+[numthreads(8, 8, 1)]
+void TextureGraphNodeCompute(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    if (all(dispatchThreadId.xy < Node.pass.xy)) {
+        TextureGraphResult[dispatchThreadId.xy] = SHADE_NODE(Node.pass.z, dispatchThreadId.xy);
+    }
+}

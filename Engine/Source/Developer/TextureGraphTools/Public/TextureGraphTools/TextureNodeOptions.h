@@ -16,8 +16,14 @@ enum class TextureNoiseKind : uint8 {
 enum class TextureShapeKind : uint8 {
     Circle = 0,
     Rectangle = 1,
+    // 변의 수는 Sides다.
     Polygon = 2,
-    Ring = 3
+    Ring = 3,
+    // 가로로 놓인 끝이 둥근 선이다. 굵기는 Thickness다.
+    Segment = 4,
+    Triangle = 5,
+    Pentagon = 6,
+    Hexagon = 7
 };
 
 enum class TextureGradientKind : uint8 {
@@ -37,7 +43,44 @@ enum class TextureBlendMode : uint8 {
     SoftLight = 6,
     Darken = 7,
     Lighten = 8,
-    Difference = 9
+    Difference = 9,
+    Divide = 10,
+    // 배경이 전경보다 어두우면 검정, 아니면 흰색이다.
+    Step = 11
+};
+
+enum class TextureBlurKind : uint8 {
+    Gaussian = 0,
+    // Angle 방향으로 번진다.
+    Directional = 1,
+    // Center에서 멀수록 바깥쪽으로 크게 번진다.
+    Radial = 2
+};
+
+enum class TextureTrigonometryKind : uint8 {
+    Sine = 0,
+    Cosine = 1,
+    Tangent = 2,
+    ArcSine = 3,
+    ArcCosine = 4,
+    ArcTangent = 5
+};
+
+enum class TextureCompareKind : uint8 {
+    Greater = 0,
+    GreaterOrEqual = 1,
+    Less = 2,
+    LessOrEqual = 3,
+    Equal = 4,
+    NotEqual = 5
+};
+
+// If Then Else가 무엇을 비교하는지다.
+enum class TextureCompareChannels : uint8 {
+    // 빨강, 초록, 파랑을 따로 비교해 채널마다 고른다.
+    PerChannel = 0,
+    // 밝기를 비교해 색을 통째로 고른다.
+    Luminance = 1
 };
 
 // 노멀 맵 초록 채널의 방향이다.

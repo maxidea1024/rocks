@@ -147,7 +147,7 @@ bool TextureGraphPreviews::HasBody(const nodegraph::GraphNode& node) const noexc
 
     // 값 하나인 노드는 값 칸이 이미 결과를 보인다.
     const TextureNodeType* type = args_.nodes->Catalog().Find(node.type);
-    return type != nullptr && type->op != TextureNodeOp::Float && type->op != TextureNodeOp::Color;
+    return type != nullptr && !texturegraph::IsTextureValueNode(type->op);
 }
 
 Vec2 TextureGraphPreviews::BodySize() const noexcept {

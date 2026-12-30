@@ -8,6 +8,7 @@
 #include <TextureGraphTools/TextureGraphNodeRegistry.h>
 #include <TextureGraphTools/TextureGraphOutput.h>
 #include <TextureGraphTools/TextureGraphProblem.h>
+#include <TextureGraphTools/TextureGraphProgram.h>
 #include <TextureGraphTools/TextureImage.h>
 #include <TextureGraphTools/TextureImageLoader.h>
 
@@ -73,6 +74,15 @@ public:
     // node나 출력이 없으면 NotFound, 크기 0 InvalidArgument.
     Result<void> Evaluate(Guid node, usize output, uint32 width, uint32 height, TextureImage& out,
                           TextureGraphProblem& problem) noexcept;
+
+    // Evaluate가 계산할 그림을 GPU가 계산할 순서로 out에 쓴다(앞 내용은 지운다). Texture 노드의
+    // 에셋은 여기서 읽어 out에 담는다. 오류는 Evaluate와 같다.
+    //
+    // 사용 예:
+    //   TextureGraphProgram program(allocator);
+    //   (void)evaluator.Record(outputs[0].node, 0, 1024, 1024, program, problem);
+    Result<void> Record(Guid node, usize output, uint32 width, uint32 height,
+                        TextureGraphProgram& out, TextureGraphProblem& problem) noexcept;
 
     // node의 그림을 정하는 것(node와 그 입력 쪽 모든 노드의 종류, 값, 연결)의 지문이다. 같은
     // 실행에서 지문이 같으면 그림이 같으므로 미리보기가 바뀌지 않은 노드를 건너뛴다. Texture 노드가

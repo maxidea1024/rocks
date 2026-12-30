@@ -43,6 +43,11 @@ Result<void> RunTextureInputNode(const TextureNodeCall& call, TextureImage& out)
         return out.TrySetConstant(call.Color(0));
     }
 
+    if (call.op == TextureNodeOp::Vector) {
+        return out.TrySetConstant(
+            LinearColor(call.Float(0), call.Float(1), call.Float(2), call.Float(3)));
+    }
+
     if (call.texture == nullptr || call.texture->IsEmpty()) {
         return out.TrySetConstant(LinearColor::Black());
     }

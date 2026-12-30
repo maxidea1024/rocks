@@ -106,8 +106,7 @@ Result<void> TextureGraphCatalog::RegisterTypes(nodegraph::NodeTypeRegistry& reg
                            .keywords = type.keywords,
                            .tooltip = type.tooltip};
         // 그림을 만드는 노드는 결과를 바로 보인다.
-        descriptor.bodyExpanded =
-            type.op != TextureNodeOp::Float && type.op != TextureNodeOp::Color;
+        descriptor.bodyExpanded = !IsTextureValueNode(type.op);
         auto registered = registry.RegisterNodeType(domain_, descriptor, lease);
         if (!registered) {
             return Result<void>::Failure(registered.Error());

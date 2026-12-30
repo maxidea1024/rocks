@@ -1,5 +1,6 @@
 #include "TextureCellHash.h"
 #include "TextureNodeKernels.h"
+#include "TextureNodeSettings.h"
 #include "TexturePixels.h"
 
 #include <Base/NumericLimits.h>
@@ -19,23 +20,8 @@ constexpr uint32 OffsetYSalt = 0x4B7A70E9u;
 constexpr uint32 ValueSalt = 0x5BD1E995u;
 // 이보다 작은 타일은 그리지 않는다.
 constexpr float MinTileScale = 1.0e-4f;
-
-struct TileSettings {
-    uint32 columns;
-    uint32 rows;
-    float scale;
-    float scaleRandom;
-    float rotation;
-    float rotationRandom;
-    float offsetRandom;
-    float valueRandom;
-    float rowOffset;
-    uint32 seed;
-    // 화소가 속한 칸에서 타일을 찾는 거리(칸 수)다.
-    int32 reach;
-    // 칸 하나의 높이/폭이다. 회전이 타일의 모양을 비틀지 않게 한다.
-    float cellAspect;
-};
+// 타일의 가장자리에 꼭 놓인 화소가 반올림 오차로 갈리지 않게 하는 여유다.
+constexpr float TileEdge = 1.0e-5f;
 
 // 화소 하나의 결과다. 겹친 타일은 밝은 쪽이 이긴다.
 struct TileSample {
@@ -73,7 +59,7 @@ void AddTile(const TextureImage& pattern, const TileSettings& settings, float ce
     const float sine = PlatformMath::Sin(angle);
     const float u = (dx * cosine + dy * sine) / scale + 0.5f;
     const float v = (dy * cosine - dx * sine) / (scale * settings.cellAspect) + 0.5f;
-    if (!(u >= 0.0f && u < 1.0f && v >= 0.0f && v < 1.0f)) {
+    if (!(u >= -TileEdge && u < 1.0f - TileEdge && v >= -TileEdge && v < 1.0f - TileEdge)) {
         return;
     }
 
@@ -111,13 +97,6 @@ struct CellSample {
     // 이웃 칸과의 경계까지의 거리다.
     float edge = 0.0f;
     uint32 id = 0;
-};
-
-struct CellSettings {
-    uint32 columns;
-    uint32 rows;
-    float jitter;
-    uint32 seed;
 };
 
 Vec2 CellPoint(const CellSettings& settings, int64 column, int64 row) noexcept {
@@ -181,30 +160,8 @@ CellSample SampleCells(const CellSettings& settings, float u, float v) noexcept 
 
 Result<void> RunTextureTileSamplerNode(const TextureNodeCall& call,
                                        TextureNodeResults results) noexcept {
-    constexpr float HalfDiagonal = 0.70710678f;
     const TextureImage& pattern = *call.images[0];
-    TileSettings settings{.columns = call.Count(1),
-                          .rows = call.Count(2),
-                          .scale = math::Clamp(call.Float(3), 0.0f, 2.0f),
-                          .scaleRandom = Saturate(call.Float(4)),
-                          .rotation = math::DegreesToRadians(call.Float(5)),
-                          .rotationRandom = Saturate(call.Float(6)),
-                          .offsetRandom = Saturate(call.Float(7)),
-                          .valueRandom = Saturate(call.Float(8)),
-                          .rowOffset = call.Float(9),
-                          .seed = static_cast<uint32>(call.values[10].integer),
-                          .reach = 0,
-                          .cellAspect = 1.0f};
-    settings.cellAspect = static_cast<float>(call.height) * static_cast<float>(settings.columns) /
-                          (static_cast<float>(call.width) * static_cast<float>(settings.rows));
-    // 돌린 타일의 모서리가 닿는 칸까지 본다. 납작한 칸은 긴 변이 이웃 칸을 더 많이 덮는다.
-    constexpr float MaxReach = 4.0f;
-    const float stretch = math::Max(settings.cellAspect, 1.0f / settings.cellAspect);
-    const float extent =
-        settings.scale * HalfDiagonal *
-            (settings.rotation == 0.0f && settings.rotationRandom == 0.0f ? 1.0f : stretch) +
-        settings.offsetRandom * 0.5f - 0.5f;
-    settings.reach = static_cast<int32>(PlatformMath::Ceil(math::Clamp(extent, 0.0f, MaxReach)));
+    const TileSettings settings = TileSettingsOf(call);
     auto colors = ShadeTextureUv(call, results[0], [&](float u, float v) noexcept {
         return SampleTiles(pattern, settings, u, v).color;
     });
@@ -218,14 +175,7 @@ Result<void> RunTextureTileSamplerNode(const TextureNodeCall& call,
 }
 
 Result<void> RunTextureCellsNode(const TextureNodeCall& call, TextureNodeResults results) noexcept {
-    const uint32 scale = call.Count(0);
-    const float rows = static_cast<float>(scale) * static_cast<float>(call.height) /
-                       static_cast<float>(call.width);
-    const CellSettings settings{.columns = scale,
-                                .rows =
-                                    static_cast<uint32>(math::Max(PlatformMath::Round(rows), 1.0f)),
-                                .jitter = Saturate(call.Float(1)),
-                                .seed = static_cast<uint32>(call.values[2].integer)};
+    const CellSettings settings = CellSettingsOf(call);
     auto distances = ShadeTextureUv(call, results[0], [&](float u, float v) noexcept {
         return GrayColor(Saturate(SampleCells(settings, u, v).distance));
     });

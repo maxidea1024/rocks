@@ -185,6 +185,31 @@ Result<void> TextureGraphEvaluator::Evaluate(Guid node, usize output, uint32 wid
     return run.Run(node, output, out);
 }
 
+Result<void> TextureGraphEvaluator::Record(Guid node, usize output, uint32 width, uint32 height,
+                                           TextureGraphProgram& out,
+                                           TextureGraphProblem& problem) noexcept {
+    problem = {};
+    out.passes.Clear();
+    out.images.Clear();
+    if (graph_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (width == 0 || height == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const TextureRowRunner rows(scheduler_, *allocator_);
+    const TextureGraphRun::Settings settings{.graph = *graph_,
+                                             .nodes = *nodes_,
+                                             .loader = loader_,
+                                             .rows = rows,
+                                             .width = width,
+                                             .height = height};
+    TextureGraphRun run(*allocator_, settings, problem);
+    return run.Record(node, output, out);
+}
+
 Result<void> TextureGraphEvaluator::Sign(Guid node, uint64& out,
                                          TextureGraphProblem& problem) noexcept {
     problem = {};
