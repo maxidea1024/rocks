@@ -276,8 +276,18 @@ AnimationGraphUnit::EvaluateInputPose(const AnimationPoseNode& pose, AnimationPo
         output.Local()[bone] = input.local[bone];
     }
 
-    return input.curves != nullptr && options.evaluatesCurves
-               ? OverrideCurves(output.Curves(), *input.curves)
+    if (input.channels == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 주는 쪽은 더 많은 본을 계산했을 수 있다.
+    if (auto copied = output.Channels().attributes.TryAssign(input.channels->attributes, required);
+        !copied) {
+        return copied;
+    }
+
+    return options.evaluatesCurves
+               ? OverrideCurves(output.Channels().curves, input.channels->curves)
                : Result<void>::Success();
 }
 

@@ -142,6 +142,8 @@
 | `EngineTests`를 직접 돌리면 셰이더 워커 시험만 실패한다 | 7.52 |
 | 경고나 오류의 수를 세는 시험이 묶어 돌릴 때만 실패한다 | 7.53 |
 | 에디터에서 부른 함수가 바꾼 객체를 관찰자가 보지 못하고, 실행 취소에 앞 값이 없다 | 7.54 |
+| 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다 | 7.57 |
+| 이름으로 객체를 찾는 코드가 첫 객체만 맞고 둘째부터 찾지 못한다 | 7.58 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -754,6 +756,7 @@
 - **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
 - **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
 - **다른 고침:** 타입만 구분하면 되는 표는 `&GeneratedType<T>::Schema` 대신 `&TypeOf<T>`를 담으면 `constexpr`로 둘 수 있다(예: `InputCurveAssets.cpp`).
+- **열거형은:** `TypeOf`가 없으므로 `GeneratedType<E>::Schema()`를 부르는 함수 템플릿을 헤더에 두고 그 주소를 담는다(예: `RigNodePin.h`의 `RigEnumSchemaOf`, `CVarEnum.h`의 `ReflectedEnumSchema`).
 - **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
 
 ### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
@@ -992,6 +995,20 @@
 - **원인:** 편집 호출 구간에서는 `ObjectRegistry`가 객체를 빌려주기 전에 관찰자에게 알린다. 새로 더한 빌리는 길(주소를 함께 주는 `Resolve`, `ResolveMany`)이 이 알림을 하지 않았다.
 - **고침:** 두 길도 잠그기 전에 `NoteEditorBorrow`를 부른다. 시험은 `EditorWriteObserver_AddressLoansAreTold`다.
 - **더할 때 볼 것:** `ObjectRegistry`에 빌리는 함수를 더하면 `editorWriteObserver_`가 있을 때 빌려줄 객체를 모두 알려야 한다.
+
+### 7.57 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다
+
+- **증상:** `GetSubsystem<T>()`가 EngineModular나 RocksStrata에서만 `nullptr`이다. EngineTests는 통과한다. 예: 메시가 덮어쓴 머티리얼의 물리 재질이 비어 `MeshMaterial_OverrideResolvesThroughLoader`가 실패했다.
+- **원인:** 타입의 번호를 템플릿 안의 전역 주소로 정한다. DLL마다 그 전역이 따로 있어 같은 타입의 번호가 달라진다.
+- **확인한 방법:** 같은 시험이 EngineTests에서는 통과하고 EngineModularTests에서만 실패한다. 타입의 헤더에 `ROCKS_DECLARE_NATIVE_TYPE_KEY`가 없다.
+- **고침:** 다른 모듈이 찾는 타입의 헤더에 `ROCKS_DECLARE_NATIVE_TYPE_KEY`, cpp에 `ROCKS_DEFINE_NATIVE_TYPE_KEY`를 둔다. 예는 `BodyMaterialResolverSubsystem`이다. 시험만 다른 DLL에서 찾는 타입(디버그 표시의 상태)도 같다.
+
+### 7.58 이름으로 객체를 찾는 코드가 첫 객체만 맞고 둘째부터 찾지 못한다
+
+- **증상:** Actor의 컴포넌트를 차례로 돌며 이름을 견주는데, 찾는 것이 첫 컴포넌트일 때만 찾는다. 예: `ControlRigComponent`의 잇기가 둘째 컴포넌트부터 이어지지 않았다.
+- **원인:** `ObjectRegistry::GetName`은 `out`을 비우지 않고 뒤에 붙인다. 같은 `String`을 반복에서 다시 쓰면 앞 이름이 남아 `ArmHand`처럼 이어진 글과 견준다.
+- **확인한 방법:** 컴포넌트가 둘 이상인 Actor로 시험하면 늘 실패한다.
+- **고침:** 부르기 전에 `name.Clear()`를 부르거나, 반복 안에서 새 `StringBuilder`를 만든다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

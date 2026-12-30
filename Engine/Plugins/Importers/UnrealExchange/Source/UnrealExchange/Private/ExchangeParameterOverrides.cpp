@@ -104,7 +104,7 @@ constexpr StringView OverrideKey = "bOverride";
 constexpr StringView SwitchValueKey = "Value";
 constexpr StringView FontValueKey = "FontValue";
 constexpr StringView FontPageKey = "FontPage";
-constexpr StringView ObjectPathKey = "objectPath";
+constexpr StringView ReferencePathKey = "objectPath";
 constexpr StringView ColorKeys[] = {"R", "G", "B", "A"};
 constexpr StringView RocksColorKeys[] = {"r", "g", "b", "a"};
 constexpr StringView VectorKeys[] = {"X", "Y", "Z", "W"};
@@ -626,7 +626,7 @@ bool ValidValue(const OverrideArray& array, JsonValue item) noexcept {
     };
 
     const auto reference = [](JsonValue object) noexcept {
-        return object.IsNull() || exchange_detail::Member(object, ObjectPathKey).IsString();
+        return object.IsNull() || exchange_detail::Member(object, ReferencePathKey).IsString();
     };
 
     switch (array.shape) {
@@ -895,7 +895,7 @@ Result<void> WriteParameterOverrides(JsonValue settings, Span<const ParameterSit
             StringView assetPath;
             const AssetId* asset = nullptr;
             if (assetValue) {
-                assetPath = exchange_detail::Member(assetJson, ObjectPathKey).GetString();
+                assetPath = exchange_detail::Member(assetJson, ReferencePathKey).GetString();
                 asset = references.Find(assetPath);
                 if (asset == nullptr) {
                     if (auto warned = out.Warn(AssetDiagnosticCode::MissingUnrealDependency, detail,

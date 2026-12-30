@@ -137,6 +137,7 @@ UE와 다른 점:
 // 구간 하나의 실행 상태다. 값으로 복사해 저장하고 되돌린다.
 struct MotionWarpWindowState {
     MotionWarpWindowPhase phase = MotionWarpWindowPhase::Waiting;
+    bool isDisabledAhead = false;        // 들어서기 전에 껐다. 들어서면 거짓이 된다
     bool followsMotion = false;          // 3.3절의 방법
     bool hasFacing = false;
     float startedAt = 0.0f;              // 맞추기 시작한 자리(타임라인 초)
@@ -153,4 +154,4 @@ struct MotionWarpWindowState {
 
 ## 3.7 비용
 
-설정이 있는 이벤트가 하나도 없는 재생은 이벤트 목록을 훑지 않는다. 재생 자료를 만들 때 "설정이 있는 이벤트가 있음"을 적어 둔다. AnimationRuntime은 설정의 형식을 모른다. 구간을 지나는 동안에는 구간마다 클립의 root를 여섯 번 안팎으로 읽고, 맞추기 시작할 때마다 열여섯 번 더 읽는다. 기준점이 있으면 구간에 들어갈 때 root와 본을 한 번씩 더 읽는다. 할당하지 않는다. 수치는 MW4에서 잰다.
+설정이 있는 이벤트가 하나도 없는 재생은 이벤트 목록을 훑지 않는다. 재생 자료를 만들 때 "설정이 있는 이벤트가 있음"을 적어 둔다. AnimationRuntime은 설정의 형식을 모른다. 구간을 지나는 동안에는 구간마다 클립의 root를 여섯 번 안팎으로 읽고, 맞추기 시작할 때마다 열여섯 번 더 읽는다. 기준점이 있으면 구간에 들어갈 때 root와 본을 한 번씩 더 읽는다. 할당하지 않는다. 수치는 MW5에서 디버그 표시와 함께 잰다.

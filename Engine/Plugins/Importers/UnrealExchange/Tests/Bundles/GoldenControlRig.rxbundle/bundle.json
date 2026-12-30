@@ -1,0 +1,52 @@
+{
+  "formatVersion": 2,
+  "exporter": {
+    "plugin": "RocksExport",
+    "pluginVersion": "1.0.0",
+    "engineVersion": "5.8.4",
+    "engineCommit": "58902052"
+  },
+  "projectSettings": {
+    "substrate": false,
+    "retainJpegFormat": true
+  },
+  "createdUtc": "2026-12-29T19:32:59Z",
+  "assets": [
+    {
+      "objectPath": "/Game/RxGoldenControlRig/CR_GoldenAim.CR_GoldenAim",
+      "class": "ControlRig",
+      "file": "assets/Game/RxGoldenControlRig/CR_GoldenAim.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenControlRig/CR_GoldenArm.CR_GoldenArm",
+      "class": "ControlRig",
+      "file": "assets/Game/RxGoldenControlRig/CR_GoldenArm.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenControlRig/CR_GoldenBody.CR_GoldenBody",
+      "class": "ControlRig",
+      "file": "assets/Game/RxGoldenControlRig/CR_GoldenBody.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenControlRig/CR_GoldenLibrary.CR_GoldenLibrary",
+      "class": "ControlRig",
+      "file": "assets/Game/RxGoldenControlRig/CR_GoldenLibrary.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenControlRig/CR_GoldenLimb.CR_GoldenLimb",
+      "class": "ControlRig",
+      "file": "assets/Game/RxGoldenControlRig/CR_GoldenLimb.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenControlRig/CR_GoldenLoop.CR_GoldenLoop",
+      "class": "ControlRig",
+      "file": "assets/Game/RxGoldenControlRig/CR_GoldenLoop.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenControlRig/CR_GoldenSpine.CR_GoldenSpine",
+      "class": "ControlRig",
+      "file": "assets/Game/RxGoldenControlRig/CR_GoldenSpine.json"
+    }
+  ],
+  "redirects": []
+}

@@ -202,7 +202,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5e5b3 | Inspector 필드 값 칸 공장(`RegisterField` — UE details customization), `MakeLabeledOptionsCell` |
 | LZ5e5b4 | SettingsEditor 언어 칸 공장: 글자 "{이름} [{자기 이름}]", 설정 패널 selfCheck |
 | LZ5e5c | 빈 값 "None" 언어 고르기 칸(8.4절 "LZ5e5c 구현 규칙" — UE `SCulturePicker` `CanSelectNone`): `InspectorEmptyOption`, 미리보기 게임 언어만 `Offered` |
-| LZ5e5 | 후속: Tryout 창 하위 트리(ST10e), Standalone `--culture=`(Strata Standalone 실행이 생기면) |
+| LZ5e5 | 후속: Tryout 게임 UI의 언어(끝 — Strata ST10e3이 구현, 8.4절과 시험을 맞춤), Standalone `--culture=`(Strata Standalone 실행이 생기면) |
 
 ### 11.2 순서와 선행
 

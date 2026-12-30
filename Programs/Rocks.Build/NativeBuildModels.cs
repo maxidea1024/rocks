@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -784,6 +785,12 @@ public sealed record NativeBuildRequest
     public InputMemo? InputMemo { get; init; }
 
     public int MaxParallelism { get; init; } = 1;
+
+    // 도는 중에 증분 기록을 남기는 때다(RecordCheckpoints). 시험이 때를 정할 때 바꾼다.
+    internal CheckpointSchedule Checkpoints { get; init; } = CheckpointSchedule.Default;
+
+    // 액션의 도구 프로세스를 돌린다. null이면 ProcessRunner다. 시험이 액션 하나를 붙잡아 둘 때 쓴다.
+    internal Func<ProcessSpec, CancellationToken, Task<ProcessResult>>? RunProcess { get; init; }
 
     // 설치 SDK 게임 빌드의 SDK 루트다(그 밖에는 null). 도구 빌드 ID의 경로 키 `sdk:`의 기준이다.
     public string? SdkDirectory { get; init; }

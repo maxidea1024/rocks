@@ -9,6 +9,7 @@
 namespace rocks {
 
 class World;
+struct RootMotionModifierContext;
 
 // root motion으로 Actor를 옮기고 돌릴 양이다(World 공간, 이동은 cm).
 struct RootMotionMove {
@@ -27,6 +28,14 @@ ROCKS_WORLD_API ObjectHandle FindRootMotionProvider(World& world, ObjectHandle a
 // IRootMotionProvider가 아니면 비어 있다.
 ROCKS_WORLD_API Optional<Transform3f> AdvanceRootMotion(World& world, ObjectHandle provider,
                                                         double deltaSeconds) noexcept;
+
+// actor를 옮기기 전에 움직임을 고친다(Docs/Design/MotionWarping 4.1절). Actor의 컴포넌트 목록에서
+// 가장 앞의 켜진 IRootMotionModifier에 맡긴다. 없으면 이동에 context.translationScale만
+// 곱한다. 안에서 게임의 처리기를 부를 수 있으므로, 돌아온 뒤에 Actor와 컴포넌트가 남아 있는지 다시
+// 본다.
+ROCKS_WORLD_API Transform3f ModifyRootMotion(World& world, ObjectHandle actor,
+                                             const RootMotionModifierContext& context,
+                                             const Transform3f& motion) noexcept;
 
 // component 공간의 움직임 motion을 World 공간으로 바꾼다(UE ConvertLocalRootMotionToWorld).
 // component가 움직인 만큼 Actor가 함께 움직인 것으로 보므로, 메시가 Actor의 root에서 떨어져 있거나

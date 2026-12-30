@@ -116,7 +116,8 @@ ROCKS_NETREPLICATION_API NetRpcItem ReadRpcItem(NetBitReader& reader, uint32 ind
                                                 uint32 maxObjects) noexcept;
 
 // 미리 직렬화한 인자의 앞 length bit를 쓴다.
-void WriteRpcBits(NetBitWriter& writer, Span<const uint8> bits, uint32 length) noexcept;
+ROCKS_NETREPLICATION_API void WriteRpcBits(NetBitWriter& writer, Span<const uint8> bits,
+                                           uint32 length) noexcept;
 
 // 레코드에 붙는 것을 앞의 1 bit부터 인자 바로 앞까지 쓴다. object와 stream은 보지 않는다.
 ROCKS_NETREPLICATION_API void WriteRecordRpc(NetBitWriter& writer, const NetRpcItem& item) noexcept;

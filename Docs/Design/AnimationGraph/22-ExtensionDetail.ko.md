@@ -87,6 +87,14 @@ public:
 
 핀의 이름을 만들어 쓰는 노드를 위해 `AnimationNodePinList::JoinText(앞, 뒤)`를 더한다. 두 글자를 이은 글을 목록이 갖고, 목록이 없어질 때까지 유효하다. 지금까지 핀의 글자는 정적 자료나 속성 바이트만 가리킬 수 있어서, `LeftHand.Position`처럼 속성의 이름에서 나온 키를 만들 수 없었다. `Clear`하면 함께 비운다.
 
+다른 모듈의 노드가 읽는 것을 다섯 더한다. 첫 소비자는 [Control Rig 노드](../ControlRig/11-AnimationDetail.ko.md)다.
+
+- `AnimationUpdateContext::WorldSeconds()`: 지금의 월드 시간이다. 갱신에서만 읽는다. 평가에서 쓰려면 노드가 적어 둔다.
+- `AnimationBindContext::CurveNames()`: 스켈레톤의 커브 이름이다. 주는 쪽은 `AnimationGraphMesh::curveNames`에 넣는다. 스킨 메시 컴포넌트는 스켈레톤에 적힌 차례로 채운다. 연결하는 동안만 유효하다.
+- `AnimationValueSlot::FindName(names)`: 이름 칸의 값을 원문이 있는 `Name`으로 되찾는다. 칸은 번호만 담는다. 이름 풀을 한 번 잠그므로 값이 바뀐 때만 부른다.
+- `AnimationGraphEvaluation::shownBones`: 물어볼 때, 화면에 나갈 평가가 계산하는 본이다. `needsEveryBone`인 노드가 있으면 질의는 모든 본을 계산하므로, LOD로 빠진 본까지 읽는 노드는 화면과 다른 답을 한다. 화면과 같은 입력으로 답하려면 이 목록의 본만 읽는다. 비면 `Required()`와 같다.
+- `AnimationGraphEvaluation::collision`: World의 충돌을 묻는 상대다(`CollisionQuery`). `nullptr`이면 노드는 닿지 않은 것으로 본다. 스킨 메시 컴포넌트가 두 그래프의 평가와 질의에 자기 Actor를 무시하는 `ActorCollisionQuery`를 준다. 평가하는 동안만 유효하고, 게임 스레드에서만 묻는다. 타입은 [충돌 데이터 2.5절](../CollisionData.ko.md), 규칙은 [Control Rig 17장](../ControlRig/17-WorldNodes.ko.md)에 있다.
+
 ## 22.4 시험
 
 - 에셋: 커브 에셋과 스켈레톤을 다른 모듈의 에셋처럼 쓰는 시험용 노드로 저장·컴파일·읽기·연결·쿠킹. 타입이 다른 에셋, 등록하지 않은 타입, 없는 에셋, 고르지 않은 칸, 한 에셋을 두 노드가 쓰는 것(실행 자료 하나), 실행 자료의 타입이 다를 때의 연결, 읽기 실패, 할당 실패, 같은 타입에 다른 `read`를 등록하는 것.

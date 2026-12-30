@@ -47,6 +47,8 @@ struct ROCKS_ANIMATIONBUDGET_API AnimationBudgetEntry {
     // 배분에 들었다.
     bool isPlanned = false;
     bool evaluatesPose = false;
+    // 앞의 pose에서 이어지지 않는다. 바로 보이고, 그동안의 움직임을 모션 벡터에 넣지 않는다.
+    bool startsFresh = false;
     float blend = 1.0f;
 
     // 입력을 묶음이 비었을 때로 되돌린다. 번호, 상태, 아직 들어주지 못한 poseRequested는 그대로다.

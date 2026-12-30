@@ -110,6 +110,7 @@ enum class ClipIssue : uint8 {
     EventTrack,             // track이 음수이거나 eventTracks 범위 밖
     EventOrder,             // 이벤트가 (시간, track) 순이 아님
     ImmediateEvent,         // 클립에 즉시 이벤트가 있음(컴포지션에서만 쓴다)
+    EventSettings,          // 이벤트의 설정이 그 타입의 규칙을 어김(문장은 settingsIssue)
     InvalidSyncMarker,      // 동기 마커 이름이 None
     SyncMarkerTime,         // 동기 마커 시간이 비유한이거나 [0, 길이] 밖
     SyncMarkerTrack,        // 동기 마커 track이 음수이거나 eventTracks 범위 밖
@@ -122,8 +123,19 @@ enum class ClipIssue : uint8 {
     IncompatibleTargetFrameRate, // frameCount × 목표/원본이 정수가 아니거나 표본이 상한 초과
     UnknownBoneTrack,            // 경고: 트랙 본이 스켈레톤 본·가상 본에 없음
     // 쿠킹 로드의 스켈레톤 대조(ValidateCookedAnimationClip — 7.6.1절 4, CorruptPackage).
-    TrackBoneIndex,    // trackToBone 본 번호가 스켈레톤 본 수 이상(index = 트랙)
-    DuplicateTrackBone // trackToBone의 같은 본이 두 트랙에 있음(index = 트랙, related = 앞 트랙)
+    TrackBoneIndex,     // trackToBone 본 번호가 스켈레톤 본 수 이상(index = 트랙)
+    DuplicateTrackBone, // trackToBone의 같은 본이 두 트랙에 있음(index = 트랙, related = 앞 트랙)
+    // 애니메이션 속성(ValidateClipAttributes — index는 속성, related는 키의 번호).
+    TooManyAttributes,              // 속성 수 > ClipMaxAttributes(index 없음)
+    InvalidAttributeName,           // 본이나 속성의 이름이 None
+    InvalidAttributeType,           // 모르는 타입
+    DuplicateAttribute,             // 본, 이름, 타입이 앞 속성과 같음(related = 앞 속성)
+    AttributeKeyCount,              // 키가 없거나 너무 많거나 값의 수가 키의 수와 맞지 않음
+    AttributeKeyTime,               // 키의 시각이 [0, 길이] 밖이거나 앞 키보다 늦지 않음
+    NonFiniteAttributeKey,          // 값이 비유한
+    AttributeRotationNotNormalized, // 회전이 정규화되지 않음
+    AttributeTextTooLong,           // 글이 ClipMaxAttributeTextBytes보다 김
+    UnknownAttributeBone            // 경고: 속성의 본이 스켈레톤 본·가상 본에 없음
 };
 
 // 클립 진단이 위치를 가리키지 않을 때의 번호다.
@@ -140,10 +152,13 @@ struct ClipDiagnostic {
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
     ErrorCode error = ErrorCode::None;
     ClipIssue issue = ClipIssue::None;
-    // 처음 걸린 항목 번호(트랙·커브·이벤트·마커)다. 없으면 ClipNoIndex다.
+    // 처음 걸린 항목 번호(트랙·커브·이벤트·마커·속성)다. 없으면 ClipNoIndex다.
     uint32 index = ClipNoIndex;
     // 관련 번호(성분·앞 항목)다. 없으면 ClipNoIndex다.
     uint32 related = ClipNoIndex;
+    // issue가 EventSettings일 때 설정이 어긴 규칙이다(ClipEventSettingsRule의 문장 — 규칙을 등록한
+    // 모듈이 올라가 있는 동안 유효하다). 아니면 null이다.
+    const char* settingsIssue = nullptr;
 };
 
 // diagnostic을 AssetSystem 4.6절 형식으로 옮긴다: code·error는 그대로, asset은 인자, section은 0,

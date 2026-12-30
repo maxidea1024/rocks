@@ -16,8 +16,9 @@ class Package;
 // 컴포지션(Docs/Design/AnimationComposition 4.5절)이 함께 쓴다. ReadAnimationClipData로 만들고 그
 // 뒤 바꾸지 않는다.
 //
-// 수명: 할당기는 이 값보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 동시에 읽어도 된다.
-// 이벤트의 설정은 자기 타입의 등록을 붙잡으므로 이 값은 그 TypeRegistry보다 먼저 사라져야 한다.
+// 수명: 할당기는 이 값과, 평가한 속성의 글이 남은 pose보다 오래 살아야 한다. 스레드: 만든 뒤에는
+// 여러 스레드가 동시에 읽어도 된다. 이벤트의 설정은 자기 타입의 등록을 붙잡으므로 이 값은 그
+// TypeRegistry보다 먼저 사라져야 한다.
 struct AnimationClipData {
     explicit AnimationClipData(Allocator& allocator) noexcept
         : playback(allocator), events(allocator), syncMarkers(allocator),

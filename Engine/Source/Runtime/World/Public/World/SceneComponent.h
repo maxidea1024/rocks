@@ -15,6 +15,7 @@
 #include <Meta/Annotations.h>
 #include <World/ActorPlacement.h>
 #include <World/Component.h>
+#include <World/Physics/TeleportMode.h>
 #include <World/Primitives/RenderVisualizerSlot.h>
 #include <World/ScopedMovementRecord.h>
 
@@ -162,6 +163,8 @@ public:
     // 상대 Transform을 바꾼다. 유한하지 않거나 회전이 단위 quaternion이 아니면 InvalidArgument이며
     // 바꾸지 않는다. 아래 세 함수는 해당 성분만 바꾸며 실패 조건이 같다.
     Result<void> SetRelativeTransform(const Transform& transform) noexcept;
+    // teleport가 None이 아니면 순간 이동이다: 물리 body가 속도를 받지 않는다. 나머지는 위와 같다.
+    Result<void> SetRelativeTransform(const Transform& transform, TeleportMode teleport) noexcept;
     // 부모 기준 위치(cm)다. UE SetRelativeLocation과 같은 단위다. Sparks에는 둘이 쓰기 가능한 계산
     // 속성 RelativeLocation으로 보인다(Docs/Design/SparksBinding.ko.md B37 — setter 함수는 따로
     // 보이지 않고, setter 실패는 host가 원인을 로그로 남기고 값을 그대로 둔다).
@@ -226,6 +229,24 @@ public:
     //   auto relative = volume.TryRelativeTransformForWorld(Transform(rotation, corner, size));
     //   if (relative) { (void)volume.SetRelativeTransform(relative.Value()); }
     Result<Transform> TryRelativeTransformForWorld(const Transform& world) const noexcept;
+
+    // 월드 위치·회전·scale을 한 번에 정한다(UE SetWorldTransform). scale은 WorldScale3D가 world의
+    // 것이 되게 정하므로, 비균일 scale 아래에서 돌아간 컴포넌트에는 shear가 남는다. teleport가
+    // None이 아니면 순간 이동이다: 물리 body가 속도를 받지 않는다. 쓸어 보지 않으며, 겹침은 다른
+    // setter와 같이 갱신한다. 오류: TryRelativeComponentsForWorld의 것, Mobility 위반(23.3절).
+    // 실패하면 바뀌지 않는다.
+    //
+    // 사용 예:
+    //   Transform target = crane.WorldTransformOrComponents();
+    //   target.translation.z += 100.0;
+    //   (void)hook.SetWorldTransform(target);
+    Result<void> SetWorldTransform(const Transform& world,
+                                   TeleportMode teleport = TeleportMode::None) noexcept;
+    // SetWorldTransform이 쓸 상대 Transform이다(바꾸지 않는다). 위치, 회전, scale을 성분마다 따로
+    // 구하므로 TryRelativeTransformForWorld와 달리 기울어지는 부모 아래에서도 성공한다(UE
+    // FTransform::GetRelativeTransform). 월드 행렬까지 같아야 하면 그쪽을 쓴다. 오류: 유한하지 않은
+    // 값·0 quaternion, 부모 frame의 역을 구할 수 없음(부모의 scale이 0) (InvalidArgument).
+    Result<Transform> TryRelativeComponentsForWorld(const Transform& world) const noexcept;
 
     // 월드 scale이다(UE GetComponentTransform().GetScale3D()): 부모 사슬의 상대 scale과 부착 socket
     // scale을 성분별로 곱한다(UE FTransform 합성 — 회전과 무관하게 축별 곱이고 부호를 지킨다).
@@ -661,6 +682,10 @@ protected:
     virtual void OnTransformUpdated() noexcept {
     }
 
+    // 지금 순간 이동으로 옮기는 중이면 그 방식이고, 밖이면 None이다(Docs/Design/PhysicsModule
+    // 7.1.10절). 부모가 순간 이동했을 때 불린 자손의 OnTransformUpdated에서도 같다.
+    static TeleportMode CurrentMoveTeleport() noexcept;
+
     // 가시성(visible·hiddenInGame)이 바뀌었다.
     virtual void OnVisibilityChanged() noexcept {
     }
@@ -911,7 +936,7 @@ private:
     Mat4d ComposeWorldMatrix(const Transform& relative, const Mat4d& parentFrame) const noexcept;
     // 앵커다(anchored_가 아니거나 World 밖이면 단위).
     Transform AnchorTransform() const noexcept;
-    // 앵커 frame의 성분별 합성이다(WorldScale3D·FrameQuaternion용 — 없으면 단위).
+    // 앵커 frame의 성분별 합성이다(FrameScale·FrameQuaternion용 — 없으면 단위).
     Transform AnchorFrameComponents() const noexcept;
     // 부모 frame이 단위가 아닐 수 있다(부모 또는 앵커가 있고 World 장부 안).
     bool HasParentFrame() const noexcept {
@@ -920,6 +945,8 @@ private:
 
     // 앵커를 지운다(부착이 바뀔 때 — 앵커는 그때의 부모 frame 앞 값이다).
     void DropAnchor() noexcept;
+    // 부모 frame scale(부모 월드 scale × socket scale × 앵커 scale)이다. 부모·앵커가 없으면 1이다.
+    Vec3d FrameScale() const noexcept;
     // 부모 frame 회전(부모 회전 × socket 회전 × 앵커 회전)이다. 부모·앵커가 없으면 단위다.
     Quatd FrameQuaternion() const noexcept;
     Result<void> AddChild(ObjectHandle child) noexcept;

@@ -250,15 +250,18 @@ struct TickPoint {
 };
 
 // Tick 의존의 출처다. 같은 간선을 여러 출처가 걸 수 있고, 모든 출처가 뗄 때 간선이 없어진다. 엔진이
-// 거는 자동 간선(Attachment·Framework)은 순환을 만들면 걸지 않고 Warning을 남긴다(사용자 간선은
-// CycleDetected로 거부 — Docs/Design/EngineRuntime 15.3절 ERD2).
+// 거는 자동 간선(Attachment·Framework·Target)은 순환을 만들면 걸지 않고 Warning을 남긴다(사용자
+// 간선은 CycleDetected로 거부 — Docs/Design/EngineRuntime 15.3절 ERD2).
 enum class TickEdgeSource : uint8 {
     // AddTickPrerequisite를 부른 사용자 코드다.
     User = 1 << 0,
     // SceneComponent 부착(자식 hook이 부모의 같은 hook 뒤 — UE AttachToComponent).
     Attachment = 1 << 1,
     // 게임 프레임워크(Controller → Pawn 등, Gameplay 모듈).
-    Framework = 1 << 2
+    Framework = 1 << 2,
+    // 움직이는 대상을 읽는 기능이다(대상을 옮기는 것 → 이 Actor를 옮기는 것, Docs/Design/
+    // MotionWarping 2.2절). 대상을 바꿀 때 Framework가 건 같은 간선을 떼지 않도록 나눈다.
+    Target = 1 << 3
 };
 
 // 사용자 등록이 아닌 엔진 단계의 자리다(Docs/Design/EngineRuntime 15.4절 ERD7·ERD102). 한 프레임의

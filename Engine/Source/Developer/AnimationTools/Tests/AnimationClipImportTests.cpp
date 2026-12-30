@@ -1,9 +1,11 @@
 #include <Animation/Tests/ClipTestSupport.h>
+#include <Animation/Tests/CompositionTestSupport.h>
 #include <Animation/Tests/EventSettingsTestSupport.h>
 
 #include <AnimationTools/AnimationClipImport.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 애니메이션 클립 임포트 서비스 시험이다(Docs/Design/MeshAnimationAssets 7.6.2절): 필드
@@ -225,7 +227,7 @@ struct SpecData {
         spec.targetFrameRatePerPlatform = rates;
         spec.retargetSource = "TPose";
         spec.skeleton = SkeletonAsset;
-        spec.attributeCount = 3;
+        spec.skippedAttributeCount = 3;
     }
 
     Vec3 translations[TestTracks][TestFrames + 1];
@@ -244,8 +246,17 @@ struct SpecData {
 };
 
 struct ImportScene {
-    ImportScene() noexcept {
+    // objects가 있으면 출력의 Registry가 그것으로 할당한다. 이 장면보다 오래 산다.
+    explicit ImportScene(Allocator* objects = nullptr) noexcept {
         ready = env.Ready() && RegisterAnimationTypes(env.modules).IsOk();
+        if (ready && objects != nullptr) {
+            auto registry = composition_test::MakeRegistry(env, *objects, &env.names);
+            ready = registry.IsOk();
+            if (ready) {
+                env.source = Move(registry.Value());
+            }
+        }
+
         ObjectHandle package{};
         clip = ready ? MakeClip(env, 0x7300, PackageKind::Editor, package) : ObjectHandle{};
         baseClip = ready ? MakeClip(env, 0x7301, PackageKind::Editor, package) : ObjectHandle{};
@@ -427,6 +438,113 @@ TEST(AnimationClipImport_NewImportReplaces) {
           clip->targetFrameRate.overrides.IsEmpty());
 }
 
+// 속성은 타입마다 값을 복사하고 본, 이름, 타입 순으로 둔다. 재임포트는 모두 새것으로 바꾼다.
+TEST(AnimationClipImport_Attributes) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    constexpr float Times[] = {0.0f, 0.5f};
+    constexpr float Numbers[] = {1.0f, 2.0f};
+    constexpr int32 Steps[] = {3, 4};
+    constexpr float Place[] = {1.0f, 2.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    const StringView texts[] = {"left", ""};
+    const Span<const float> first(Times, 1);
+    const ClipImportAttribute attributes[] = {
+        {"spine", "Step", AnimationAttributeType::Int, Times, {}, Steps, {}},
+        {"spine", "Foot", AnimationAttributeType::Text, Times, {}, {}, texts},
+        {"spine", "Step", AnimationAttributeType::Float, Times, Numbers, {}, {}},
+        {"root", "Work", AnimationAttributeType::Transform, first, Place, {}, {}},
+    };
+    SpecData data(scene.env.allocator);
+    data.spec.attributes = attributes;
+    {
+        FakeContext context(*scene.env.source, scene.clip, scene.env.allocator);
+        REQUIRE(scene.Import(data.spec, context));
+    }
+
+    const AnimationClip* const clip = scene.Clip();
+    REQUIRE(clip != nullptr && clip->source.attributes.Size() == 4);
+    const Array<ClipAttributeTrack>& made = clip->source.attributes;
+    constexpr usize Order[] = {3, 1, 2, 0};
+    for (usize index = 0; index < made.Size(); ++index) {
+        const ClipImportAttribute& source = attributes[Order[index]];
+        CHECK(made[index].bone == Intern(scene.env.names, source.bone) &&
+              made[index].name == Intern(scene.env.names, source.name) &&
+              made[index].type == source.type && made[index].times.Size() == source.times.Size() &&
+              made[index].numbers.Size() == source.numbers.Size() &&
+              made[index].integers.Size() == source.integers.Size() &&
+              made[index].texts.Size() == source.texts.Size());
+    }
+
+    CHECK(made[0].numbers[2] == 3.0f && made[1].texts[0].View() == "left" &&
+          made[1].texts[1].IsEmpty() && made[2].numbers[1] == 2.0f && made[3].integers[1] == 4 &&
+          made[3].times[1] == 0.5f);
+
+    const auto fails = [&](Span<const ClipImportAttribute> wrong) noexcept {
+        data.spec.attributes = wrong;
+        FakeContext context(*scene.env.source, scene.clip, scene.env.allocator, true);
+        return !scene.Import(data.spec, context) && context.addedBulks == 0 &&
+               context.failCount == 1;
+    };
+    // 겹친 속성, 클립 밖의 키, 이름이 없는 속성이다. 실패한 임포트의 출력은 부르는 쪽이 버린다.
+    const ClipImportAttribute twice[] = {attributes[0], attributes[1], attributes[0]};
+    CHECK(fails(twice));
+    constexpr float Late[] = {0.0f, 1.5f};
+    ClipImportAttribute wrong = attributes[2];
+    wrong.times = Late;
+    CHECK(fails(Span<const ClipImportAttribute>(&wrong, 1)));
+    wrong = attributes[2];
+    wrong.name = "";
+    CHECK(fails(Span<const ClipImportAttribute>(&wrong, 1)));
+
+    data.spec.attributes = Span<const ClipImportAttribute>(attributes, 1);
+    FakeContext context(*scene.env.source, scene.clip, scene.env.allocator, true);
+    REQUIRE(scene.Import(data.spec, context));
+    CHECK(clip->source.attributes.Size() == 1 && clip->source.attributes[0].integers[0] == 3);
+}
+
+// 속성이 있는 임포트는 모든 할당 위치에서 OutOfMemory로 실패하고, 다시 부르면 온전한 결과가 된다.
+TEST(AnimationClipImport_AttributeAllocationFailures) {
+    SystemAllocator objects;
+    test::NFailAllocator failing(objects);
+    ImportScene scene(&failing);
+    REQUIRE(scene.ready);
+    constexpr float Times[] = {0.0f, 0.5f};
+    constexpr float Numbers[] = {1.0f, 2.0f};
+    constexpr int32 Steps[] = {3, 4};
+    // String 안에 담기지 않는 글이라 할당한다.
+    const StringView texts[] = {"a text that is too long to be stored inside the string", "b"};
+    const ClipImportAttribute attributes[] = {
+        {"spine", "Step", AnimationAttributeType::Int, Times, {}, Steps, {}},
+        {"spine", "Foot", AnimationAttributeType::Text, Times, {}, {}, texts},
+        {"root", "Glow", AnimationAttributeType::Float, Times, Numbers, {}, {}},
+    };
+    const auto countFailures = [&](Span<const ClipImportAttribute> given) noexcept {
+        SpecData data(scene.env.allocator);
+        data.spec.attributes = given;
+        data.spec.replaceSettingsOnReimport = true;
+        uint32 failures = 0;
+        for (uint64 attempt = 1;; ++attempt) {
+            FakeContext context(*scene.env.source, scene.clip, scene.env.allocator, failures != 0);
+            failing.FailOnAttempt(attempt);
+            auto imported = scene.Import(data.spec, context);
+            failing.DisableFailure();
+            if (imported) {
+                return failures;
+            }
+
+            CHECK(imported.Error() == ErrorCode::OutOfMemory && context.failCount == 1);
+            ++failures;
+        }
+    };
+    const uint32 without = countFailures({});
+    const uint32 with = countFailures(attributes);
+    // 적어도 목록 둘, 시각 셋, 값 셋, 긴 글 하나가 더 있다.
+    CHECK(with >= without + 9);
+    const AnimationClip* const clip = scene.Clip();
+    REQUIRE(clip != nullptr && clip->source.attributes.Size() == 3);
+    CHECK(clip->source.attributes[1].texts[0].View() == texts[0]);
+}
+
 // 재임포트: 이벤트·마커·이벤트 트랙·재생 설정은 보존하고 원본·커브는 새 값이다. 보존한 이벤트가 새
 // 길이를 넘으면 InvalidClipData로 실패하고, replaceSettingsOnReimport면 명세 값이다.
 TEST(AnimationClipImport_ReimportPreservesEdits) {
@@ -451,6 +569,7 @@ TEST(AnimationClipImport_ReimportPreservesEdits) {
     ClipCurve authored(scene.env.allocator);
     REQUIRE(MakeCurve(scene.env.names, "Authored", authored));
     REQUIRE(clip->source.curves.TryPushBack(Move(authored)));
+    REQUIRE(AddFloatAttribute(scene.env.names, "root", "Glow", 1.0f, clip->source.attributes));
 
     // 명세 설정을 바꾸고 기준 클립을 없는 id로 둬도(보존 모드는 열지 않는다) 성공한다.
     SpecData next(scene.env.allocator);
@@ -484,6 +603,8 @@ TEST(AnimationClipImport_ReimportPreservesEdits) {
     REQUIRE(clip->source.curves.Size() == 2);
     CHECK(clip->source.curves[0].name == Intern(scene.env.names, "Blink") &&
           clip->source.curves[1].name == Intern(scene.env.names, "Authored"));
+    // 속성은 새 원본의 것만 남는다.
+    CHECK(clip->source.attributes.IsEmpty());
 
     // 짧은 원본(10프레임): 보존한 0.75초 이벤트가 길이 밖이다.
     SpecData shorter(scene.env.allocator);
