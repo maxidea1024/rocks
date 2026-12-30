@@ -41,12 +41,24 @@ jobs:
           dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll record-blake3 --root . --library D3DCompiler
       - name: Build
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=UiDemo /p:NativeOutput=out/v /v:minimal
+      - name: Self-test
+        run: |
+          ./out/v/bin/UiDemo.exe --self-test
+          exit $LASTEXITCODE
       - name: Show the tab
         run: |
           $log = "$env:RUNNER_TEMP\demo.log"
-          $demo = Start-Process ./out/v/bin/UiDemo.exe -ArgumentList '"--tab=Web Browser"' -PassThru -RedirectStandardError $log -RedirectStandardOutput "$log.out"
+          $demo = Start-Process ./out/v/bin/UiDemo.exe -ArgumentList '"--tab=Web Browser"' -NoNewWindow -PassThru -RedirectStandardError $log -RedirectStandardOutput "$log.out"
+          foreach ($wait in 1..240) {
+            Start-Sleep 5
+            $demo.Refresh()
+            if ($demo.HasExited -or $demo.MainWindowHandle -ne 0) { break }
+          }
+          "window: $($demo.MainWindowHandle) after $($wait * 5) s"
+          Start-Process cmd -ArgumentList '/c', 'exit' -WindowStyle Hidden
+          (New-Object -ComObject WScript.Shell).AppActivate($demo.Id)
           foreach ($shot in 1..2) {
-            Start-Sleep 45
+            Start-Sleep 20
             Add-Type -AssemblyName System.Drawing, System.Windows.Forms
             $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
             $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
@@ -65,8 +77,3 @@ jobs:
           Start-Sleep 3
           "helpers left: $(@(Get-Process RocksWebHelper -ErrorAction SilentlyContinue).Count)"
           Get-Content $log, "$log.out"
-      - name: Self-test
-        if: always()
-        run: |
-          ./out/v/bin/UiDemo.exe --self-test
-          exit $LASTEXITCODE
