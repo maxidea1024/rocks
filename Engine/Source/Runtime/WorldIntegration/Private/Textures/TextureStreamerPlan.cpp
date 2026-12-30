@@ -1,10 +1,13 @@
 #include "TextureStreamerLog.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Graphics/Device.h>
 #include <RenderBase/RenderLane.h>
+#include <TextureStreaming/SaturatedMath.h>
 #include <WorldIntegration/Textures/TextureStreamer.h>
 
 // 프레임의 순서와 상주 계산이다(Docs/Design/TextureStreaming 5.7.2절).
@@ -16,6 +19,10 @@ namespace {
 // 7–11 ms라(Docs/Design/TextureStreaming 4.10절) 초당 60프레임이면 거둘 때까지 끝난다. 걸린 시간이
 // 아니라 수로 정하므로 결과가 worker의 빠르기에 따라 달라지지 않는다.
 constexpr usize UsesPerExtraTick = 100000;
+
+// 운영체제가 준 장치 메모리를 다시 묻는 간격(Tick)이다. 드라이버를 부르는 일이라 프레임마다 하지
+// 않는다.
+constexpr uint32 DeviceBudgetTicks = 60;
 
 bool AreSame(const ConvexVolume<double>& left, const ConvexVolume<double>& right) noexcept {
     bool same = left.planeCount == right.planeCount;
@@ -55,15 +62,13 @@ streaming::StreamingUseKind PlanKindOf(TextureUseKind kind) noexcept {
         return streaming::StreamingUseKind::Unsized;
     case TextureUseKind::FullMips:
         return streaming::StreamingUseKind::FullMips;
+    case TextureUseKind::FixedSize:
+        return streaming::StreamingUseKind::FixedSize;
     case TextureUseKind::Measured:
         break;
     }
 
     return streaming::StreamingUseKind::Distance;
-}
-
-uint32 AddSaturated(uint32 left, uint32 right) noexcept {
-    return left + math::Min(right, NumericLimits<uint32>::Max() - left);
 }
 
 } // namespace
@@ -76,22 +81,38 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
 
     retryTicks_ -= retryTicks_ != 0 ? 1u : 0u;
     shortTicks_ -= shortTicks_ != 0 ? 1u : 0u;
-    elapsedFrames_ = AddSaturated(elapsedFrames_, 1);
+    elapsedFrames_ = streaming::AddSaturated(elapsedFrames_, 1u);
+    UpdateDeviceBytes();
     const bool stored = StoreInput(input);
     const bool collected = CollectCycle();
     CollectTransfers();
+    if (CheckDeviceLost()) {
+        // 만들 수 있는 것이 없다. 진행 중이던 전송의 결과만 받는다.
+        // 받고 기다리는 쪽에 끝났다고 답한다.
+        StepPins();
+        SettleWatchedUsers();
+        SettleWatchedWorlds();
+        return;
+    }
+
+    StepShortages();
 
     // 내림이 메모리를 먼저 돌려준다. 고정 목표가 자리가 없어 멈췄으면 계획의 올림은 이번에 하지
     // 않는다: 작은 올림이 staging을 계속 나눠 가져 큰 고정 전송이 끝내 시작하지 못하는 일을 막는다.
     // 메모리가 모자라 쉬는 동안에도 올리지 않는다.
     if (collected) {
         CancelRequested();
-        StartRequests(planner_.StreamOuts());
+        FindStuckShrinks();
+        const bool started = StartRequests(planner_.StreamOuts());
+        shrinksLeft_ = !started || planStats_.deferredStreamOuts != 0;
     }
 
     if (StartFixedTransfers() && collected) {
-        StartRequests(planner_.StreamIns());
+        (void)StartRequests(planner_.StreamIns());
     }
+
+    // 여기까지의 실패를 본 뒤, 다음 계산이 기한이 지난 pin을 보기 전이다.
+    StepPins();
 
     if (!cycleRunning_) {
         SettleWatchedUsers();
@@ -99,6 +120,35 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
         if (stored) {
             StartCycle(input);
         }
+    }
+}
+
+void TextureStreamer::UpdateDeviceBytes() noexcept {
+    const bool limited = settings_.poolBytes != NumericLimits<uint64>::Max();
+    uint64 bytes = streaming::UnknownDeviceBytes;
+    if (limited && deviceSettings_.percent != 0) {
+        if (deviceBudgetTicks_ == 0) {
+            deviceBudgetTicks_ = DeviceBudgetTicks;
+            deviceBudgetBytes_ = device_.QueryMemoryBudget();
+        }
+
+        --deviceBudgetTicks_;
+        bytes = deviceBudget_.Update(deviceSettings_, deviceBudgetBytes_,
+                                     device_.QueryMemoryUsage().otherBytes);
+        if (settings_.limitToDevice && deviceBudgetBytes_ == 0 && !deviceBudgetFailureLogged_) {
+            deviceBudgetFailureLogged_ = true;
+            Log::Warning(LogTextureStreamer,
+                         "The graphics device does not report how much video memory is available; "
+                         "render.texture_streaming.limit_to_vram has no effect");
+        }
+    } else {
+        // 다시 켜면 바로 묻는다.
+        deviceBudgetTicks_ = 0;
+    }
+
+    if (bytes != deviceBytes_) {
+        deviceBytes_ = bytes;
+        ++changeSerial_;
     }
 }
 
@@ -178,7 +228,7 @@ bool TextureStreamer::CollectCycle() noexcept {
     cycleRunning_ = false;
     if (cycleError_ != ErrorCode::None) {
         // 물체가 화면을 벗어난 지 지난 프레임을 잃지 않게 다음 계산에 준다.
-        elapsedFrames_ = AddSaturated(elapsedFrames_, cycleElapsedFrames_);
+        elapsedFrames_ = streaming::AddSaturated(elapsedFrames_, cycleElapsedFrames_);
         LogPlanFailure(cycleError_);
         return false;
     }
@@ -186,6 +236,7 @@ bool TextureStreamer::CollectCycle() noexcept {
     planFailureLogged_ = false;
     finishedSerial_ = cycleSerial_;
     planStats_ = planner_.Stats();
+    CollectPins();
     const bool settled = planner_.Cancellations().IsEmpty() && planner_.StreamOuts().IsEmpty() &&
                          planner_.StreamIns().IsEmpty() && planStats_.deferredTransfers == 0;
     // 프레임이 지나 숨은 것이 생긴 계산은 바뀐 것이 없어도 요청을 낸다. 그 요청을 시작하지 못할 수
@@ -213,6 +264,8 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     if (plannedTextures_ == 0) {
         // 스트리밍이 꺼져 있으면 여기다. 정할 것이 없으므로 계산하지 않고, 등록을 훑지도 않는다.
         planStats_ = {};
+        shrinksLeft_ = false;
+        isShrinkStuck_ = false;
         planFailureLogged_ = false;
         settledSerial_ = cycleSerial_;
         elapsedFrames_ = 0;
@@ -220,7 +273,7 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     }
 
     cycleViewpoints_.Clear();
-    if (!cycleViewpoints_.TryAppend(viewpoints_.View())) {
+    if (!cycleViewpoints_.TryAppend(viewpoints_.View()) || !ListCyclePins()) {
         LogPlanFailure(ErrorCode::OutOfMemory);
         return;
     }
@@ -234,13 +287,19 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
 
     streaming::ResidencyInput& plan = cycleInput_;
     plan.viewpoints = cycleViewpoints_.View();
+    plan.pins = cyclePins_.View();
     plan.elapsedFrames = elapsedFrames_;
     plan.nonStreamingBytes = input.nonStreamingBytes;
     plan.fixedBytes = fixedBytes_;
+    plan.deviceBytes = deviceBytes_;
+    // 배운 상한 안으로 줄인 몫이다. 낮추지 않았으면 계획이 스스로 구하는 값과 같다.
+    const streaming::StreamingRoom room = Room();
+    plan.shareLimitBytes = room.shareBytes;
 
     // 작업 하나가 끝까지 계산하므로 계획 안에서는 나누지 않는다.
     streaming::ResidencySettings settings = settings_;
     settings.framesPerUpdate = 1;
+    settings.temporaryBytes = room.temporaryBytes;
     if (auto set = planner_.SetSettings(settings); !set) {
         LogPlanFailure(set.Error());
         return;
@@ -252,8 +311,8 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     cycleRunning_ = true;
     cycleDone_ = false;
     cycleError_ = ErrorCode::None;
-    cycleTicks_ = AddSaturated(settings_.framesPerUpdate,
-                               static_cast<uint32>(uses_.Size() / UsesPerExtraTick));
+    cycleTicks_ = streaming::AddSaturated(settings_.framesPerUpdate,
+                                          static_cast<uint32>(uses_.Size() / UsesPerExtraTick));
     if (scheduler_ != nullptr) {
         // 내지 못하면 거두는 Tick이 바로 계산한다. 결과와 거두는 때는 같다.
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
@@ -324,7 +383,11 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
     streaming::StreamingTextureDesc desc = row->desc.plan;
     const AssetRow& asset = assets_.ElementAt(row->asset);
     // 지형 맵과 멀리 있는 물체를 합친 텍스처의 해상도는 전역 값으로 깎지 않는다.
-    desc.mipBias += desc.terrain || desc.hierarchicalLod ? 0 : mipBias_;
+    desc.globalMipBias = desc.terrain || desc.hierarchicalLod ? 0 : mipBias_;
+    const streaming::TextureMipLimit limit =
+        streaming::SelectTextureMipLimit(row->desc.group, groupLevels_);
+    desc.mipBias = limit.mipBias;
+    desc.groupMaxMips = limit.maxMips;
     // 자리를 모르는 사용자가 있으면 늘 보이는 것으로 친다. 자리를 아는 쓰임은 기록으로 넣는다.
     desc.usedAnywhere = primary && asset.unmeasured != 0;
     if (!row->planned) {
@@ -365,6 +428,8 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
         row->failedMips = 0;
     }
 
+    // 고정 목표였다가 돌아온 등록에도 지난 값이 남지 않게 늘 넣는다.
+    (void)planner_.SetMemoryLimit(row->planHandle, MemoryLimitOf(*row));
     row->descChanged = false;
     row->dirty = false;
     return true;
@@ -416,8 +481,10 @@ bool TextureStreamer::ChangesWithTime() const noexcept {
 }
 
 bool TextureStreamer::IsSettled() const noexcept {
-    return shutDown_ || (settledSerial_ == changeSerial_ && !ChangesWithTime() &&
-                         waitingFixed_.IsEmpty() && transfers_.ActiveCount() == 0);
+    return shutDown_ ||
+           (settledSerial_ == changeSerial_ && !ChangesWithTime() && waitingFixed_.IsEmpty() &&
+            memoryRests_ == 0 && transfers_.ActiveCount() == 0 &&
+            (viewpoints_.IsEmpty() || FixedSizeUsersLeft() == 0));
 }
 
 void TextureStreamer::LogPlanFailure(ErrorCode error) noexcept {
@@ -449,7 +516,8 @@ void TextureStreamer::Shutdown() noexcept {
     // 넘긴 전송이 없으면 lane을 기다리지 않는다. 호스트가 lane을 먼저 멈췄을 수도 있다.
     if (transfers_.ActiveCount() != 0) {
         if (auto drained = lane_.Drain(render::RenderDrainReason::Shutdown); !drained) {
-            // lane에 남은 전송은 끝낼 수 없다. 이어지는 큐의 파괴가 Fatal로 멈춘다.
+            // 비우기 표지를 게시하지 못했다(느린 lane은 끝까지 기다린다). lane에 남은 전송은 끝낼
+            // 수 없으므로 이어지는 큐의 파괴가 Fatal로 멈춘다.
             Log::Error(LogTextureStreamer,
                        "The render lane could not finish the running mip transfers: {Error}",
                        ErrorCodeName(drained.Error()));
@@ -463,7 +531,12 @@ void TextureStreamer::Shutdown() noexcept {
     activeTransfers_.Clear();
     fixedTransferBytes_ = 0;
     fixedBytes_ = 0;
+    tailBytes_ = 0;
+    shrinksLeft_ = false;
+    isShrinkStuck_ = false;
+    memoryRests_ = 0;
     waitingFixed_.Clear();
+    shortTextures_.Clear();
     watchedUsers_.Clear();
     watchedWorlds_.Clear();
     dirtyTextures_.Clear();
@@ -474,6 +547,7 @@ void TextureStreamer::Shutdown() noexcept {
     uses_.Clear();
     users_.Clear();
     assetWorlds_.Clear();
+    pins_.Clear();
     textures_.Clear();
     assets_.Clear();
     assetIndices_.Clear();

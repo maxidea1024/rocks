@@ -425,6 +425,52 @@ TEST(DistanceFieldScene_WantedMipsFollowTheViews) {
     CHECK(bench.objects.WantedMipsOf(bench.objects.ObjectOf(0)) == 1 && wanting(1) == Count);
 }
 
+// 거리장을 나눠 쓰는 LOD로 바꾸면 객체와 올라온 mip이 그대로다(53.14.6절). 다른 거리장을 가진
+// 메시로 바꾸면 그 거리장의 객체로 바뀌고, 거리장이 없는 메시로 바꾸면 빠진다.
+TEST(DistanceFieldScene_SharedFieldStaysAcrossMeshUpdates) {
+    Bench bench;
+    constexpr RenderMeshShapeKey Shape{{1, 2}, {3, 4}};
+    distance_field_test::FieldSource other(bench.allocator, bench.field);
+    REQUIRE(bench.ready && bench.meshes.Add(BoxMeshId(2), bench.mesh.desc) &&
+            bench.meshes.Add(BoxMeshId(3), bench.mesh.desc));
+    bench.streaming.Untrack(0);
+    REQUIRE(bench.streaming.Track(0, bench.field.Desc(&bench.source), Shape));
+    REQUIRE(bench.streaming.Track(1, bench.field.Desc(&bench.source), Shape));
+    REQUIRE(bench.streaming.Track(2, bench.field.Desc(&other)));
+    const RenderInstanceAdd add = InstanceAddOf(0, Mat4d::Identity());
+    REQUIRE(bench.Add(Span<const RenderInstanceAdd>(&add, 1)));
+    REQUIRE(bench.streaming.Update());
+    bench.streaming.MarkUploaded();
+    const uint32 object = bench.objects.ObjectOf(0);
+    REQUIRE(object != NoDistanceFieldObject);
+    const uint32 asset = bench.objects.AssetOf(object);
+    CHECK(asset == bench.streaming.AssetOf(1) && bench.streaming.ResidentMips(asset) == 1);
+
+    RenderInstanceMeshUpdate update;
+    update.id = InstanceId(0);
+    update.mesh = BoxMeshId(1);
+    update.sectionMaterials = add.desc.sectionMaterials;
+    update.flags = add.desc.flags;
+    SceneChangeList changes;
+    changes.meshUpdates = Span<const RenderInstanceMeshUpdate>(&update, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.objects.ObjectOf(0) == object && bench.objects.AssetOf(object) == asset);
+    CHECK(bench.streaming.ResidentMips(asset) == 1);
+
+    update.mesh = BoxMeshId(2);
+    REQUIRE(bench.Apply(changes));
+    REQUIRE(bench.objects.ObjectOf(0) != NoDistanceFieldObject);
+    CHECK(bench.objects.AssetOf(bench.objects.ObjectOf(0)) == bench.streaming.AssetOf(2));
+    // 아무도 쓰지 않는 거리장은 mip을 놓는다.
+    REQUIRE(bench.streaming.Update());
+    CHECK(bench.streaming.ResidentMips(asset) == 0);
+
+    update.mesh = BoxMeshId(3);
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.objects.ObjectOf(0) == NoDistanceFieldObject);
+    other.CompleteAll();
+}
+
 // GPU Scene 행을 늦게 받은 객체는 받은 적용에 다시 올린다.
 TEST(DistanceFieldScene_FillsLateGpuRows) {
     Bench bench(1);

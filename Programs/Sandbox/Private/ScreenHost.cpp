@@ -207,6 +207,17 @@ bool ApplyCameraPath(ScreenCameraPath path, uint64 frame, CameraView& camera) no
         return frame == ScreenPathCutFrame;
     case ScreenCameraPath::CutReference:
         return frame == ScreenPathCutFrame;
+    case ScreenCameraPath::Sweep:
+        if (frame < ScreenPathSweepFrames) {
+            // 0에서 시작해 반 주기에 1이 되고 0으로 돌아온다. 양 끝에서 느려진다.
+            const double turn = static_cast<double>(frame % ScreenPathSweepPeriod) /
+                                static_cast<double>(ScreenPathSweepPeriod);
+            const double reach = 0.5 - 0.5 * math::Cos(math::DegreesToRadians(360.0 * turn));
+            camera.rotation.yaw += ScreenPathSweepYaw * reach;
+            camera.location.x += ScreenPathSweepDistance * reach;
+        }
+
+        return false;
     case ScreenCameraPath::None:
         return false;
     }
@@ -721,6 +732,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.volumetricCloud = render::VolumetricCloudSettingsFromCVars();
         // 그 밖의 실행 중 렌더러 설정(그림자·안개·SSR 등 — Renderer 53.1절 FU1)도 같이 싣는다.
         packet.system = render::RendererSystemSettingsFromCVars();
+        scenes_->SetVirtualTextureTileSettings(packet.system.virtualTexture.TileSettings());
         UpdateHdrOutput();
         contentReadyThisFrame_ = false;
         RenderSceneFrame frame;

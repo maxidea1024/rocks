@@ -236,6 +236,8 @@ private:
     uint32 completedOpacity_ = 0;
     // pass를 다 넣지 못했다. 다음 프레임에 모두 다시 빌드한다.
     bool incomplete_ = false;
+    // 지금 준비하는 장면에 다음 프레임이 이어서 만들 BLAS가 있다.
+    bool hasGeometriesLeft_ = false;
     bool fastBuild_ = false;
     RaySceneStats stats_;
 };

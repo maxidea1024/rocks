@@ -32,7 +32,7 @@ struct RayMeshSource {
 // 객체 하나를 쓴다.
 //
 // 사용 예:
-//   auto number = sources.Find(frame, mesh, imported);       // NotReady나 Unreadable이면 건너뛴다
+//   auto number = sources.Find(frame, mesh, imported);       // IsNumber가 거짓이면 건너뛴다
 //   (void)sources.CreateParameters(graph, base, accesses);   // pass를 넣기 전에 한 번
 //   dispatch.parameters = sources[number.Value()].parameters;
 class RayMeshSources {
@@ -41,16 +41,23 @@ public:
     static constexpr uint32 NotReady = NumericLimits<uint32>::Max();
     // 셰이더가 읽지 못하는 정점 형식이거나 stream이 버퍼 하나에 모여 있지 않다.
     static constexpr uint32 Unreadable = NotReady - 1;
+    // 버퍼를 만들지 못했거나 놓았다. 기다려도 준비되지 않는다.
+    static constexpr uint32 Lost = NotReady - 2;
+
+    // 위의 값이 아니라 메시의 번호인가다.
+    static constexpr bool IsNumber(uint32 value) noexcept {
+        return value < Lost;
+    }
 
     explicit RayMeshSources(Allocator& allocator) noexcept : sources_(allocator) {
     }
 
-    // 메시의 번호나 위의 두 값이다. mesh의 주소는 그래프를 다 만들 때까지 그대로여야 한다. 오류:
+    // 메시의 번호나 위의 세 값이다. mesh의 주소는 그래프를 다 만들 때까지 그대로여야 한다. 오류:
     // 할당·그래프 실패.
     Result<uint32> Find(const SceneGpuFrame& frame, const RenderMesh& mesh,
                         Array<ImportedBuffer>& imported) noexcept;
 
-    // 지형 격자의 번호나 NotReady다.
+    // 지형 격자의 번호나 NotReady, Lost다.
     Result<uint32> FindTerrain(const SceneGpuFrame& frame, const RenderMesh& grid,
                                const RayTerrainGeometry& terrain,
                                Array<ImportedBuffer>& imported) noexcept;

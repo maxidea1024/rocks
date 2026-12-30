@@ -44,9 +44,11 @@ struct MeshDistanceFieldStreaming::Asset {
     RenderMeshDistanceFieldMip mips[RenderMeshDistanceFieldMips];
     uint32 mipCount = 0;
     bool mostlyTwoSided = false;
-    // 메시가 살아 있는가다(거짓이면 객체와 읽기가 끝나는 대로 지운다).
-    bool tracked = true;
+    // 이 행을 쓰는 메시 수다(0이면 객체와 읽기가 끝나는 대로 지운다).
+    uint32 meshes = 1;
+    // 행을 만든 메시와 그 열쇠다(나눠 쓰지 않으면 비어 있다).
     uint32 meshIndex = 0;
+    RenderMeshShapeKey shapeKey;
     Array<uint8> coarsest;
     RenderStreamSource* source = nullptr;
     // 원하는 mip 수(1–3)마다의 객체 수와 전체 객체 수다.
@@ -70,13 +72,32 @@ struct MeshDistanceFieldStreaming::Asset {
     bool Reading() const noexcept {
         return read != nullptr && read->inFlight;
     }
+
+    // 열쇠가 같은 메시가 정말 같은 거리장을 가져왔는가다(소스와 byte는 보지 않는다).
+    bool HasSameField(const RenderMeshDistanceFieldDesc& desc) const noexcept {
+        if (center != desc.center || extent != desc.extent ||
+            mostlyTwoSided != desc.mostlyTwoSided || mipCount != desc.mips.Size() ||
+            coarsest.Size() != desc.coarsestData.Size()) {
+            return false;
+        }
+
+        for (uint32 mip = 0; mip < mipCount; ++mip) {
+            if (mips[mip].brickCount != desc.mips[mip].brickCount ||
+                mips[mip].CellCount() != desc.mips[mip].CellCount()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 };
 
 MeshDistanceFieldStreaming::MeshDistanceFieldStreaming(Allocator& allocator) noexcept
     : allocator_(&allocator), assets_(allocator), freeRows_(allocator), rowOfMesh_(allocator),
-      atlas_(allocator), indirectionRanges_(allocator, MaxDistanceFieldIndirectionElements),
-      indirection_(allocator), assetRows_(allocator), dirtyIndirection_(allocator),
-      dirtyAssets_(allocator), uploadBricks_(allocator), uploadData_(allocator) {
+      rowOfShape_(allocator), atlas_(allocator),
+      indirectionRanges_(allocator, MaxDistanceFieldIndirectionElements), indirection_(allocator),
+      assetRows_(allocator), dirtyIndirection_(allocator), dirtyAssets_(allocator),
+      uploadBricks_(allocator), uploadData_(allocator) {
 }
 
 MeshDistanceFieldStreaming::~MeshDistanceFieldStreaming() noexcept {
@@ -108,19 +129,10 @@ void MeshDistanceFieldStreaming::SetAtlasDepthLimit(uint32 bricks) noexcept {
 }
 
 Result<void> MeshDistanceFieldStreaming::Track(uint32 meshIndex,
-                                               const RenderMeshDistanceFieldDesc& desc) noexcept {
+                                               const RenderMeshDistanceFieldDesc& desc,
+                                               const RenderMeshShapeKey& shapeKey) noexcept {
     if (AssetOf(meshIndex) != NoDistanceFieldAsset) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
-    }
-
-    auto made = UniquePtr<Asset>::TryMake(*allocator_, *allocator_);
-    if (!made) {
-        return Result<void>::Failure(made.Error());
-    }
-
-    Asset& asset = *made.Value();
-    if (auto copied = asset.coarsest.TryAppend(desc.coarsestData); !copied) {
-        return copied;
     }
 
     if (meshIndex >= rowOfMesh_.Size()) {
@@ -131,6 +143,38 @@ Result<void> MeshDistanceFieldStreaming::Track(uint32 meshIndex,
         while (rowOfMesh_.Size() <= meshIndex) {
             (void)rowOfMesh_.TryPushBack(NoDistanceFieldAsset);
         }
+    }
+
+    bool isShareable = !shapeKey.IsNull();
+    if (const uint32* const found = isShareable ? rowOfShape_.Find(shapeKey) : nullptr;
+        found != nullptr) {
+        Asset& shared = *assets_[*found];
+        if (!shared.HasSameField(desc)) {
+            isShareable = false;
+            Log::Error(LogRenderer,
+                       "Mesh {Index} has the shape key of mesh {Other} but a different distance "
+                       "field; it keeps its own copy",
+                       meshIndex, shared.meshIndex);
+        } else if (shared.source == desc.source) {
+            ++shared.meshes;
+            rowOfMesh_[meshIndex] = *found;
+            // 행을 만든 추가의 몫이 남아 있어 소스는 계속 산다.
+            if (desc.source != nullptr) {
+                desc.source->OnRendererReleased();
+            }
+
+            return Result<void>::Success();
+        }
+    }
+
+    auto made = UniquePtr<Asset>::TryMake(*allocator_, *allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    Asset& asset = *made.Value();
+    if (auto copied = asset.coarsest.TryAppend(desc.coarsestData); !copied) {
+        return copied;
     }
 
     // 새 행이면 표와 빈 행 목록의 자리를 함께 잡는다(지울 때 할당하지 않는다).
@@ -155,6 +199,14 @@ Result<void> MeshDistanceFieldStreaming::Track(uint32 meshIndex,
     const uint32 row = freeRows_.Last();
     if (auto marked = MarkAssetDirty(row); !marked) {
         return marked;
+    }
+
+    if (isShareable) {
+        if (auto keyed = rowOfShape_.InsertOrAssign(shapeKey, row); !keyed) {
+            return Result<void>::Failure(keyed.Error());
+        }
+
+        asset.shapeKey = shapeKey;
     }
 
     asset.center = desc.center;
@@ -183,7 +235,16 @@ void MeshDistanceFieldStreaming::Untrack(uint32 meshIndex) noexcept {
 
     Asset& asset = *assets_[row];
     rowOfMesh_[meshIndex] = NoDistanceFieldAsset;
-    asset.tracked = false;
+    if (--asset.meshes != 0) {
+        return;
+    }
+
+    // 사라질 행에 새 메시를 붙이지 않는다. 다른 소스로 온 메시가 열쇠를 이미 가져갔을 수 있다.
+    if (const uint32* const shared = rowOfShape_.Find(asset.shapeKey);
+        shared != nullptr && *shared == row) {
+        (void)rowOfShape_.Erase(asset.shapeKey);
+    }
+
     if (asset.Reading()) {
         asset.read->cancelled = true;
         asset.source->Cancel(asset.read->read);
@@ -598,7 +659,7 @@ Result<void> MeshDistanceFieldStreaming::MarkAssetDirty(uint32 row) noexcept {
 
 bool MeshDistanceFieldStreaming::IsRemovable(const Asset& asset) const noexcept {
     // 올라온 mip은 Update가 먼저 놓는다(표 행도 그때 올린다).
-    return !asset.tracked && asset.objects == 0 && asset.resident == 0 && !asset.Reading();
+    return asset.meshes == 0 && asset.objects == 0 && asset.resident == 0 && !asset.Reading();
 }
 
 void MeshDistanceFieldStreaming::RemoveRow(uint32 row) noexcept {
@@ -614,7 +675,7 @@ void MeshDistanceFieldStreaming::RemoveRow(uint32 row) noexcept {
 void MeshDistanceFieldStreaming::CollectReleased() noexcept {
     for (uint32 row = 0; releasing_ != 0 && row < assets_.Size(); ++row) {
         Asset* asset = assets_[row].Get();
-        if (asset == nullptr || asset->tracked) {
+        if (asset == nullptr || asset->meshes != 0) {
             continue;
         }
 

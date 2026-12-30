@@ -673,7 +673,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         return;
     }
 
-    if (rendererOnly && SelectsMaterialScenes()) {
+    if (rendererOnly && !RendererChecksSelected()) {
         failures +=
             RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
         result.passed = failures == before;
@@ -735,7 +735,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures +=
             RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
         result.passed = failures == before;
-        printf("  [%s] %s\n", result.passed ? "PASS" : "FAIL", name);
+        printf("  [%s] %s%s\n", result.passed ? "PASS" : "FAIL", name,
+               SelectsMaterialScenes() ? ": the renderer checks and the selected scenes" : "");
         return;
     }
 

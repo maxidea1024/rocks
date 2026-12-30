@@ -71,7 +71,7 @@ struct MeshSettingRow {
 };
 
 // 한 묶음의 가장 많은 행 수다.
-inline constexpr usize MeshSettingMaxRows = 17;
+inline constexpr usize MeshSettingMaxRows = 23;
 
 // 묶음의 행이다(화면 차례).
 //

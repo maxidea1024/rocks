@@ -1,5 +1,6 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <GraphicsTypes/PixelFormat.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <TestSupport/Test.h>
@@ -133,14 +134,14 @@ TEST(TextureStreaming_AssetValues) {
         options.revision = 9;
         options.optionalMipsAvailable = true;
         options.useCinematicMips = true;
-        options.mipBias = 1;
         options.assetScale = 0.5f;
         auto made = MakeStreamingTextureDesc(texture, options);
         REQUIRE(made);
         const StreamingTextureDesc& desc = made.Value();
         CHECK(desc.revision == 9 && desc.mipCount == 11 && desc.residentTailMips == 7);
         CHECK(desc.optionalMips == 1 && desc.optionalMipsAvailable);
-        CHECK(desc.streamedMips == 3 && desc.mipBias == 1);
+        CHECK(desc.streamedMips == 3);
+        CHECK(desc.mipBias == 0 && desc.groupMaxMips == 0 && desc.globalMipBias == 0);
         CHECK(desc.cinematicMips == 2 && desc.useCinematicMips);
         CHECK(desc.assetScale == 0.5f && desc.highPriority);
         CHECK(!desc.forceResident && !desc.terrain && !desc.hierarchicalLod && !desc.lightmap);
@@ -154,6 +155,68 @@ TEST(TextureStreaming_AssetValues) {
         REQUIRE(made);
         CHECK(made.Value().cinematicMips == 0 && made.Value().forceResident);
         CHECK(!made.Value().optionalMipsAvailable);
+    });
+}
+
+// 메타의 0 이하는 값이 없는 것이다. 메모리 등급 bias에서 쿠킹이 이미 뺀 몫을 덜어 낸다.
+TEST(TextureStreaming_AssetGroupLimits) {
+    TextureStreamingMeta meta;
+    CHECK(MakeTextureGroupLimits(meta) == TextureGroupLimits{});
+    meta.maxLodSizeLow = 128;
+    meta.maxLodSizeMedium = 256;
+    meta.maxLodSizeHigh = 512;
+    meta.maxLodSizeEpic = 1024;
+    meta.lodBias = 1;
+    meta.lodBiasSmaller = 3;
+    meta.maxLodSizeSmaller = 300;
+    TextureGroupLimits expected{.qualitySizes = {128, 256, 512, 1024},
+                                .smallerSize = 300,
+                                .smallestSize = 300,
+                                .smallerBias = 2,
+                                .smallestBias = 2};
+    CHECK(MakeTextureGroupLimits(meta) == expected);
+    meta.lodBiasSmallest = 4;
+    meta.maxLodSizeSmallest = 100;
+    expected.smallestSize = 100;
+    expected.smallestBias = 3;
+    CHECK(MakeTextureGroupLimits(meta) == expected);
+    // 쿠킹이 더 많이 뺐으면 더 뺄 것이 없다. 음수 bias는 뺀 것이 아니다.
+    meta.lodBias = 5;
+    CHECK(MakeTextureGroupLimits(meta).smallestBias == 0);
+    meta.lodBias = -2;
+    CHECK(MakeTextureGroupLimits(meta).smallerBias == 3);
+}
+
+// 스트리밍하지 않는 텍스처는 메모리 등급과 품질 등급의 상한만큼 위쪽 mip을 건너뛴다.
+TEST(TextureStreaming_TopMipsToSkip) {
+    WithTexture([](Texture& texture) noexcept {
+        TexturePlatformData& data = texture.platformData;
+        data.pixelFormat =
+            static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::RGBA8Unorm));
+        data.streaming.maxLodSizeLow = 256;
+        data.streaming.maxLodSizeSmaller = 128;
+        CHECK(TopMipsToSkip(texture, {}) == 0);
+        CHECK(TopMipsToSkip(texture, {.quality = 0}) == 0);
+        CHECK(TopMipsToSkip(texture, {.maxQuality = 0}) == 2);
+        CHECK(TopMipsToSkip(texture, {.quality = 0, .maxQuality = 3}) == 0);
+        CHECK(TopMipsToSkip(texture, {.maxQuality = 0, .memoryTier = 1}) == 3);
+        // 가장 작은 mip은 남긴다.
+        data.streaming.lodBiasSmaller = 100;
+        CHECK(TopMipsToSkip(texture, {.memoryTier = 1}) == data.numMips - 1);
+        texture.lodGroup = TextureGroup::UI;
+        CHECK(TopMipsToSkip(texture, {.memoryTier = 1}) == 0);
+        texture.lodGroup = TextureGroup::World;
+
+        // BC 텍스처는 가장 큰 mip이 4의 배수인 데까지만이다.
+        data.pixelFormat =
+            static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::BC1Unorm));
+        CHECK(TopMipsToSkip(texture, {.memoryTier = 1}) == data.numMips - 3);
+        data.mips[1].sizeX = 510;
+        data.mips[2].sizeX = 255;
+        CHECK(TopMipsToSkip(texture, {.maxQuality = 0}) == 0);
+
+        CHECK(data.mips.TryPopBack());
+        CHECK(TopMipsToSkip(texture, {.memoryTier = 1}) == 0);
     });
 }
 

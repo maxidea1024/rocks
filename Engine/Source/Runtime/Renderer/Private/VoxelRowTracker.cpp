@@ -35,7 +35,8 @@ void VoxelRowTracker::Reset() noexcept {
 bool VoxelRowTracker::NeedsTrack(const RenderScene& scene, uint32 row, uint64 seenSceneFrame,
                                  bool materialsChanged) const noexcept {
     return materialsChanged || !IsTracked(row) || MaterialPending(row) ||
-           scene.DirtyFrame(row) > seenSceneFrame || scene.ShapeFrame(row) > seenSceneFrame;
+           scene.DirtyFrame(row) > seenSceneFrame || scene.ShapeFrame(row) > seenSceneFrame ||
+           rows_[row].pose.indirectStamp != scene.IndirectStamp(row);
 }
 
 void VoxelRowTracker::MarkAll(const Row& row, VoxelClipmap& clipmap) const noexcept {
@@ -124,6 +125,7 @@ Result<void> VoxelRowTracker::Track(uint32 row, const VoxelRowPose* pose,
         return Result<void>::Success();
     }
 
+    entry.pose.indirectStamp = pose->indirectStamp;
     if (entry.pose.localToWorld == pose->localToWorld) {
         return Result<void>::Success();
     }

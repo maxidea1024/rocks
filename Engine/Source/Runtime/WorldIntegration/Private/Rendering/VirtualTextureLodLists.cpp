@@ -40,6 +40,7 @@ Result<uint32> VirtualTextureLodLists::Create(const VirtualTextureLodSource& sou
 
     list.source = source;
     list.users = 1;
+    list.revision = ++lastRevision_;
     for (uint32 index = 0; index < source.lodCount; ++index) {
         list.lods[index].mesh = RenderMeshKey{source.mesh, source.firstLod + index,
                                               RenderMeshKind::Static, source.version};
@@ -108,6 +109,8 @@ Result<void> VirtualTextureLodLists::Prepare(uint32 list, RenderSceneConnection&
                 !prepared && first) {
                 first = Move(prepared);
             }
+
+            entry.revision = lod.state == LodState::Ready ? ++lastRevision_ : entry.revision;
         }
 
         complete = complete && lod.state != LodState::Loading;
@@ -180,7 +183,7 @@ Result<void> VirtualTextureLodLists::UseMaterials(List& list, Lod& lod,
 
     for (const uint32 slot : slots) {
         SceneMaterialRef material = component.RenderMaterial(slot);
-        auto used = connection.UseMaterial(material);
+        auto used = connection.UseMaterial(material, MaterialUserKind::Measured);
         if (!used && used.Error() != ErrorCode::OutOfMemory) {
             // 없는 머티리얼은 다시 물어도 같다. 화면과 같이 엔진 기본 머티리얼로 그린다.
             Log::Warning(LogVirtualTextureLods,
@@ -194,7 +197,7 @@ Result<void> VirtualTextureLodLists::UseMaterials(List& list, Lod& lod,
 
         if (!used) {
             while (list.materials.Size() > first) {
-                connection.UnuseMaterial(list.materials.Last());
+                connection.UnuseMaterial(list.materials.Last(), MaterialUserKind::Measured);
                 (void)list.materials.TryPopBack();
                 (void)list.materialIds.TryPopBack();
             }
@@ -344,7 +347,7 @@ void VirtualTextureLodLists::Flush(RenderSceneConnection& connection) noexcept {
         }
 
         for (const SceneMaterialRef& material : lists_[index]->materials) {
-            connection.UnuseMaterial(material);
+            connection.UnuseMaterial(material, MaterialUserKind::Measured);
         }
 
         for (const Lod& lod : lists_[index]->lods) {

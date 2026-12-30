@@ -160,7 +160,8 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
     heapNotZeroed_ = SUCCEEDED(device_.TryQueryAs(device8));
 
     // 이름은 진단용이라 읽지 못해도(빈 이름) 장치 생성은 계속한다.
-    auto named = dxgi::AssignAdapterName(adapter.Get(), adapterName_);
+    adapter_ = Move(adapter);
+    auto named = dxgi::AssignAdapterName(adapter_.Get(), adapterName_);
     (void)named;
 
     if (validation_) {
@@ -240,7 +241,7 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
 
     // 장치 능력(GX1)과 형식 능력은 장치 수명 동안 바뀌지 않으므로 한 번 질의해
     // 둔다(Docs/Design/PixelFormat PF3). MSAA 표본 수가 2 이상이면 Multisample 능력이다.
-    caps_ = d3d12::QueryDeviceCaps(device_.Get(), adapter.Get(), featureLevel_);
+    caps_ = d3d12::QueryDeviceCaps(device_.Get(), adapter_.Get(), featureLevel_);
     // Tier 1.1을 알리는 장치가 이 인터페이스를 주지 않으면 광선 추적을 쓰지 않는다.
     caps_.features.rayQuery = caps_.features.rayQuery && SUCCEEDED(device_.TryQueryAs(device5_));
     for (uint32 number = 0; number <= MaxPixelFormatNumber; ++number) {
@@ -598,8 +599,13 @@ Result<void> D3D12Device::Fail(const char* stage, HRESULT result) noexcept {
     (void)assigned;
     failureTruncated_ = CopyStage(stage) || text.Truncated();
     failureResult_ = result;
-    return Result<void>::Failure(timeline_.IsLost() ? ErrorCode::Destroyed
-                                                    : ErrorCode::DependencyFailed);
+    if (timeline_.IsLost()) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    // 메모리가 모자란 것은 덜 쓰면 풀린다. 다른 실패와 구별되어야 부른 쪽이 줄이고 다시 한다.
+    return Result<void>::Failure(result == E_OUTOFMEMORY ? ErrorCode::OutOfMemory
+                                                         : ErrorCode::DependencyFailed);
 }
 
 // 실패한 stage 이름을 report용 칸에 복사한다. 잘렸으면 참이다.
@@ -902,9 +908,11 @@ void* D3D12Device::Scratch(SIZE_T length) const noexcept {
 }
 
 void D3D12Device::RetireObject(ComRef<IUnknown>&& object, int64 srv, int64 rtv, int64 dsv,
-                               SlotHandle heap) noexcept {
+                               SlotHandle heap, CountedDeviceMemory&& counted) noexcept {
     Retired entry;
     entry.object = Move(object);
+    entry.counted = Move(counted);
+    entry.counted.BeginRetiring();
     // 제출된 작업은 모두 signal 뒤에 있으므로 마지막 signal 값이 끝나면 더 쓰지 않는다. 기록
     // 중이면 아직 제출하지 않은 프레임이 쓸 수 있으므로 그 프레임의 signal 값을 EndFrame에서
     // 정한다.

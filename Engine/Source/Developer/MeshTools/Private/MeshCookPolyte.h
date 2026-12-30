@@ -66,12 +66,13 @@ struct PolyteCookQuery {
 bool CooksMeshPolyte(const TargetProfile& profile,
                      const VirtualGeometrySettings& settings) noexcept;
 
-// 두 종류의 메시가 함께 쓰는 설정과 버전을 키에 적는다.
+// 두 종류의 메시가 함께 쓰는 설정과 버전을 키에 적는다. voxel 값은 Voxelize일 때만 적는다.
 void WritePolyteKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& settings) noexcept;
 
-// 쿠킹할 수 없는 설정을 로그로 알린다.
-void ReportPolyteSettings(const CookContext& context,
-                          const VirtualGeometrySettings& settings) noexcept;
+// 빌드할 수 없는 설정을 거른다. 어느 값이 틀렸는지 로그에 남긴다. 오류(진단은 context.failure):
+// 음수인 voxelLevel이나 numRays, 음수이거나 유한하지 않은 rayBackUp은 InvalidSetting.
+Result<void> CheckPolyteSettings(const CookContext& context,
+                                 const VirtualGeometrySettings& settings) noexcept;
 
 // 너겟에서 찾고 없으면 source로 만들어 넣는다. builds는 만든 횟수다(시험 — 너겟 적중이면 오르지
 // 않는다). 만들 수 없는 메시는 경고하고 out이 빈다. 오류(진단은 context.failure): verify 불일치

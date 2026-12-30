@@ -363,8 +363,12 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                      Array<InstanceBatch>& batches, bool movingOnly,
                                      Array<uint32>* candidates, uint32 candidateGroup,
                                      const InstanceScreenSizeLimit* sizeLimit, uint32 hiddenFlags,
-                                     ParticleDrawTable* particles,
-                                     uint32 skippedSectionStates) noexcept {
+                                     ParticleDrawTable* particles, uint32 skippedSectionStates,
+                                     bool indirectMeshes) noexcept {
+    ROCKS_ASSERT(!indirectMeshes || (pass == MeshPass::BasePass && skippedSectionStates == 0));
+    const auto itemsOf = [&scene, indirectMeshes](uint32 row) noexcept {
+        return indirectMeshes ? scene.IndirectDrawItems(row) : scene.DrawItems(row);
+    };
     Array<BatchEntry> entries(scratch);
     uint32 nextCandidate = 0;
     for (const uint32 row : rows.rows) {
@@ -388,7 +392,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         // 입자 항목의 section은 그리기 번호다. 섹션 상태가 없다.
         const uint32 skippedStates =
             scene.Kind(row) == RenderInstanceKind::Particles ? 0u : skippedSectionStates;
-        const Span<const DrawItemKey> items = scene.DrawItems(row);
+        const Span<const DrawItemKey> items = itemsOf(row);
         for (usize item = 0; item < items.Size(); ++item) {
             const DrawItemKey& key = items[item];
             if (key.pass != pass ||
@@ -491,7 +495,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             continue;
         }
 
-        const DrawItemKey& key = scene.DrawItems(entries[begin].sceneRow)[entries[begin].item];
+        const DrawItemKey& key = itemsOf(entries[begin].sceneRow)[entries[begin].item];
         InstanceBatch batch{
             pass,         key.mesh,    static_cast<graphics::CullMode>(entries[begin].cull),
             key.material, key.section, static_cast<uint32>(indices.Size()),

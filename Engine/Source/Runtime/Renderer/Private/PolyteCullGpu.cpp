@@ -40,6 +40,7 @@ TraceScopeName PolyteNoHzbPassName("Renderer.PolyteNoHzb");
 
 constexpr char PolyteCullBoardLabel[] = "PolyteCullCounters";
 constexpr uint64 PolyteItemBytes = uint64{layout::PolyteItemWords} * sizeof(uint32);
+constexpr uint64 PolyteVoxelDrawBytes = uint64{layout::PolyteVoxelDrawWords} * sizeof(uint32);
 
 static_assert(sizeof(PolyteCullCandidate) == layout::PolyteCandidateWords * sizeof(uint32));
 
@@ -211,6 +212,7 @@ Result<PolyteCullOutput> PolyteCullGpu::AddMain(const SceneGpuFrame& frame,
     output.instanceCustomData = lists_.instanceCustomData;
     output.views = lists_.views;
     output.capacity = lists_.capacity;
+    output.hasVoxels = inputs.meshes->hasVoxels;
     output.needsPost = lists_.needsPost;
     return Out::Success(output);
 }
@@ -219,13 +221,18 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
                                         const PolyteCullInputs& inputs) noexcept {
     RenderGraph& graph = frame.graph;
     // 장치가 셰이더 버퍼 하나로 묶을 수 있는 크기를 넘지 않는다.
-    const uint64 deviceItems =
-        math::Min(frame.device.Caps().limits.storageBufferBytes / PolyteItemBytes,
-                  uint64{NumericLimits<uint32>::Max()});
-    const uint32 deviceLimit = static_cast<uint32>(deviceItems);
+    const uint64 deviceBytes = frame.device.Caps().limits.storageBufferBytes;
+    const auto itemLimit = [deviceBytes](uint64 itemBytes) noexcept {
+        return static_cast<uint32>(
+            math::Min(deviceBytes / itemBytes, uint64{NumericLimits<uint32>::Max()}));
+    };
+    const uint32 deviceLimit = itemLimit(PolyteItemBytes);
+    const uint32 voxelWords = inputs.meshes->hasVoxels ? layout::PolyteVoxelDrawWords : 0u;
+    const uint32 visibleLimit =
+        voxelWords == 0 ? deviceLimit : itemLimit(PolyteItemBytes + PolyteVoxelDrawBytes);
     lists_.capacity.nodes = math::Clamp(capacity_.nodes, 1u, deviceLimit);
     lists_.capacity.clusters = math::Clamp(capacity_.clusters, 1u, deviceLimit);
-    lists_.capacity.visible = math::Clamp(capacity_.visible, 1u, deviceLimit);
+    lists_.capacity.visible = math::Clamp(capacity_.visible, 1u, visibleLimit);
     lists_.capacity.material = math::Clamp(capacity_.material, 1u, deviceLimit);
     // 변위의 버퍼 하나에 함께 드는 둘은 PolyteTessellateGpu가 장치 크기에 맞춘다.
     lists_.capacity.patches = math::Max(capacity_.patches, 1u);
@@ -245,7 +252,7 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
          false},
         {&lists_.clusters, uint64{lists_.capacity.clusters} * layout::PolyteItemWords,
          "PolyteClusters", false},
-        {&lists_.visible, uint64{lists_.capacity.visible} * layout::PolyteItemWords,
+        {&lists_.visible, uint64{lists_.capacity.visible} * (layout::PolyteItemWords + voxelWords),
          "PolyteVisible", false},
         {&lists_.postInstances, uint64{lists_.candidateCount} * layout::PolyteCandidateWords,
          "PolytePostInstances", false},

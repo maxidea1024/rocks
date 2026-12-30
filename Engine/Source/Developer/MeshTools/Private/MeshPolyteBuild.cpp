@@ -17,6 +17,9 @@ namespace mesh_polyte_build {
 
 constexpr uint32 NoVertex = MeshNoIndex;
 constexpr float ColorByteMax = 255.0f;
+// 광선은 16개씩 묶어 쏜다.
+constexpr uint32 VoxelRayPacket = 16;
+constexpr uint32 VoxelMaxRays = 1024;
 
 // 계층의 입력으로 옮긴 배열이다.
 struct SourceArrays {
@@ -81,7 +84,8 @@ bool ValidSections(const StaticMeshBuildResult& mesh) noexcept {
     return true;
 }
 
-bool KeepsArea(const VirtualGeometrySettings& settings) noexcept {
+// 대체 메시는 삼각형뿐이므로 Voxelize에서도 넓이를 지킨다(10.5절).
+bool FallbackKeepsArea(const VirtualGeometrySettings& settings) noexcept {
     return settings.shapePreservation != VirtualGeometryShapePreservation::None;
 }
 
@@ -125,7 +129,7 @@ bool ChooseFallback(const VirtualGeometrySettings& settings, const PolyteDag& da
         static_cast<uint32>(static_cast<double>(dag.leafTriangles) * static_cast<double>(percent));
     out.targetError = relativeError * PolyteRelativeErrorUnit(dag);
     out.lerpUvs = settings.lerpUvs;
-    out.preserveArea = KeepsArea(settings);
+    out.preserveArea = FallbackKeepsArea(settings);
     return percent < 1.0f || relativeError > 0.0f || TrimsHierarchy(settings);
 }
 
@@ -430,6 +434,7 @@ Result<void> BuildFallback(const PolyteDag& dag, const StaticMeshBuildResult& me
     }
 
     out.fallback.maxDeviation = fallback.error;
+    out.fallbackError = fallback.error;
     out.hasFallback = true;
     return Result<void>::Success();
 }
@@ -514,7 +519,7 @@ Result<void> FillSkinArrays(const SkinnedMeshBuildResult& mesh, SkinArrays& out)
 Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const SkinArrays& skin,
                             const VirtualGeometrySettings& settings, WorkerScheduler* scheduler,
                             Allocator& temporary, PolyteDag& dag, MeshPolyteBuild& out) noexcept {
-    if (!ValidSections(mesh)) {
+    if (!ValidSections(mesh) || !AreMeshVoxelSettingsValid(settings)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -533,7 +538,10 @@ Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const SkinArrays&
     input.triangleSections = source.sections.View();
     input.explicitTangents = settings.explicitTangents;
     input.lerpUvs = settings.lerpUvs;
-    input.preserveArea = KeepsArea(settings);
+    // voxel 단계의 오차는 부풀리지 않은 삼각형과 견준 것이라 둘을 함께 쓰지 않는다(10.3절).
+    input.preserveArea =
+        settings.shapePreservation == VirtualGeometryShapePreservation::PreserveArea;
+    input.voxels = MeshVoxelSettings(settings);
     input.maxEdgeLengthFactor = math::Max(settings.maxEdgeLengthFactor, 0.0f);
     input.scheduler = scheduler;
     input.scratch = &temporary;
@@ -578,6 +586,31 @@ Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const SkinArrays&
 } // namespace mesh_polyte_build
 
 } // namespace
+
+bool AreMeshVoxelSettingsValid(const VirtualGeometrySettings& settings) noexcept {
+    return settings.shapePreservation != VirtualGeometryShapePreservation::Voxelize ||
+           (settings.voxelLevel >= 0 && settings.numRays >= 0 && settings.rayBackUp >= 0.0f &&
+            math::IsFinite(settings.rayBackUp));
+}
+
+PolyteVoxelSettings MeshVoxelSettings(const VirtualGeometrySettings& settings) noexcept {
+    using namespace mesh_polyte_build;
+    PolyteVoxelSettings voxels;
+    if (settings.shapePreservation != VirtualGeometryShapePreservation::Voxelize) {
+        return voxels;
+    }
+
+    const uint32 rays =
+        math::Clamp(static_cast<uint32>(math::Max(settings.numRays, 0)), 1u, VoxelMaxRays);
+    voxels.enabled = true;
+    voxels.level = static_cast<uint32>(settings.voxelLevel);
+    voxels.rayCount = rays == 1 ? 1 : (rays + VoxelRayPacket - 1) / VoxelRayPacket * VoxelRayPacket;
+    voxels.separable = settings.separable;
+    voxels.rayBackUp = settings.rayBackUp;
+    voxels.normalDistribution = settings.voxelNdf;
+    voxels.opacity = settings.voxelOpacity;
+    return voxels;
+}
 
 Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
                                    const VirtualGeometrySettings& settings,

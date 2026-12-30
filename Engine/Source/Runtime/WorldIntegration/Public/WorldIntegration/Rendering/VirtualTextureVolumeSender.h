@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
@@ -67,6 +68,12 @@ public:
     RequestPreload(render::RenderVirtualTextureVolumeId id, const Box<double>& world,
                    uint32 level) noexcept;
 
+    // textures 가운데 하나를 담는 볼륨마다 Invalidate를 부른다. 물체 하나가 그려 넣은 곳을 다시
+    // 그릴 때 쓴다.
+    void InvalidateTextures(Span<const render::RenderVirtualTextureId> textures,
+                            const Box<double>& world,
+                            render::VirtualTextureInvalidatePriority priority) noexcept;
+
     // 볼륨을 뺀다. 모르는 id(Clear 앞에 받은 것 등)면 무동작이다.
     void Remove(render::RenderVirtualTextureVolumeId id) noexcept;
 
@@ -82,6 +89,24 @@ public:
 
     // 볼륨과 우선순위마다 보내지 못한 채 모아 두는 다시 그리기 상자의 상한이다.
     static constexpr usize MaxInvalidates = 32;
+
+    // 넣은 볼륨마다 visit(id, desc)를 부른다.
+    template <class Visitor>
+    void ForEachLive(Visitor&& visit) const noexcept {
+        for (usize index = 0; index < entries_.Size(); ++index) {
+            const Entry& entry = entries_[index];
+            if (entry.state == EntryState::Live) {
+                visit(render::RenderVirtualTextureVolumeId{SlotHandle{static_cast<uint32>(index),
+                                                                      entry.generation}},
+                      entry.desc);
+            }
+        }
+    }
+
+    // 볼륨을 넣거나 바꾸거나 뺄 때마다 바뀐다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
 
     // 넣은 볼륨의 수다.
     uint32 Count() const noexcept {
@@ -127,6 +152,7 @@ private:
     // 이번 목록에 요청을 실었다.
     bool requestsInFlight_ = false;
     uint64 lastOrder_ = 0;
+    uint64 revision_ = 0;
     uint32 count_ = 0;
 };
 

@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <GraphicsTypes/PixelFormat.h>
 #include <Texture/Texture.h>
 #include <TextureStreaming/StreamingTextureFromAsset.h>
 
@@ -28,6 +29,11 @@ float AssetScaleOf(TextureGroup group, const StreamingTextureOptions& options) n
     default:
         return options.assetScale;
     }
+}
+
+// 메타의 0 이하는 "값이 없음"이다.
+constexpr uint32 ValueOrZero(int32 value) noexcept {
+    return value > 0 ? static_cast<uint32>(value) : 0;
 }
 
 } // namespace
@@ -74,7 +80,6 @@ MakeStreamingTextureDesc(const Texture& texture, const StreamingTextureOptions& 
     desc.optionalMips = data.streaming.numOptionalMips;
     desc.optionalMipsAvailable = options.optionalMipsAvailable;
     desc.streamedMips = data.streaming.numStreamedMips;
-    desc.mipBias = options.mipBias;
     desc.cinematicMips =
         texture.numCinematicMipLevels > 0 ? static_cast<uint32>(texture.numCinematicMipLevels) : 0;
     desc.useCinematicMips = options.useCinematicMips;
@@ -104,6 +109,52 @@ MakeStreamingTextureDesc(const Texture& texture, const StreamingTextureOptions& 
     }
 
     return Made::Success(desc);
+}
+
+TextureGroupLimits MakeTextureGroupLimits(const TextureStreamingMeta& meta) noexcept {
+    const uint32 cooked = ValueOrZero(meta.lodBias);
+    const auto biasOf = [cooked](int32 value) noexcept {
+        const uint32 bias = ValueOrZero(value);
+        return bias > cooked ? bias - cooked : 0;
+    };
+
+    TextureGroupLimits limits;
+    limits.qualitySizes[0] = ValueOrZero(meta.maxLodSizeLow);
+    limits.qualitySizes[1] = ValueOrZero(meta.maxLodSizeMedium);
+    limits.qualitySizes[2] = ValueOrZero(meta.maxLodSizeHigh);
+    limits.qualitySizes[3] = ValueOrZero(meta.maxLodSizeEpic);
+    limits.smallerSize = ValueOrZero(meta.maxLodSizeSmaller);
+    limits.smallestSize =
+        meta.maxLodSizeSmallest > 0 ? ValueOrZero(meta.maxLodSizeSmallest) : limits.smallerSize;
+    limits.smallerBias = biasOf(meta.lodBiasSmaller);
+    limits.smallestBias =
+        meta.lodBiasSmallest > 0 ? biasOf(meta.lodBiasSmallest) : limits.smallerBias;
+    return limits;
+}
+
+uint32 TopMipsToSkip(const Texture& texture, const TextureGroupLevels& levels) noexcept {
+    // UI는 mip을 줄이면 바로 흐려진다.
+    const TexturePlatformData& data = texture.platformData;
+    const auto format = graphics::PixelFormatFromNumber(data.pixelFormat);
+    if (texture.lodGroup == TextureGroup::UI || data.numMips <= 1 ||
+        data.mips.Size() != data.numMips || !format) {
+        return 0;
+    }
+
+    TextureGroupLevels fixed = levels;
+    fixed.quality = -1;
+    const TextureMipLimit limit =
+        SelectTextureMipLimit(MakeTextureGroupLimits(data.streaming), fixed);
+    uint32 skipped = data.numMips - limit.Apply(data.numMips, 1);
+    // BC 텍스처의 가장 큰 mip은 폭과 높이가 블록의 배수여야 한다. 맞는 mip까지 되돌아간다.
+    const graphics::PixelFormatInfo& info = graphics::GetPixelFormatInfo(format.Value());
+    while (skipped != 0 && info.topLevelBlockAligned &&
+           (data.mips[skipped].sizeX % info.blockWidth != 0 ||
+            data.mips[skipped].sizeY % info.blockHeight != 0)) {
+        --skipped;
+    }
+
+    return skipped;
 }
 
 } // namespace rocks::streaming

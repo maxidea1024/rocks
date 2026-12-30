@@ -62,4 +62,15 @@ Result<void> AssignAdapterName(IDXGIAdapter1* adapter, String& name) noexcept {
     return name.TryAssign(StringView(text, converted.length));
 }
 
+uint64 LocalMemoryBudget(IDXGIAdapter1* adapter) noexcept {
+    ComRef<IDXGIAdapter3> adapter3;
+    DXGI_QUERY_VIDEO_MEMORY_INFO memory = {};
+    if (adapter == nullptr || FAILED(adapter->QueryInterface(IID_PPV_ARGS(adapter3.Out()))) ||
+        FAILED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory))) {
+        return 0;
+    }
+
+    return memory.Budget;
+}
+
 } // namespace rocks::graphics::dxgi

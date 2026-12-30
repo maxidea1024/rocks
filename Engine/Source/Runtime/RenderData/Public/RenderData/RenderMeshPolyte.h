@@ -32,6 +32,8 @@ struct RenderMeshPolyteDesc {
     uint32 tangentBits = 0;
     uint32 texCoordChannels = 0;
     bool colors = false;
+    // voxel cluster가 하나라도 있다. 하나도 없는 장면은 voxel을 그리는 pass를 두지 않는다.
+    bool voxels = false;
     // 섹션마다 UV 채널 RenderMeshPolyteUvChannels개의 밀도(UV 1이 덮는 cm)다. 0이면 모른다. 비어
     // 있으면 모두 모르는 것이고, 변위가 읽는 텍스처를 가장 자세한 mip에서 읽는다(9.2절).
     Span<const float> uvDensities;
