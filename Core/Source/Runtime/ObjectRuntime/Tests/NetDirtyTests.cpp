@@ -285,6 +285,7 @@ TEST(NetDirty_RestoredAndAssignedValuesMark) {
     REQUIRE(PathRestoreValue(scene.registry, scene.access, object, path, scene.Int(21)));
     CHECK(notices == 0 && scene.TookOnly(object, type, "gold"));
 
+#if ROCKS_WITH_EDITOR_DATA
     // 분리한 값을 다른 객체에 쓰기와 undo다.
     Allocator& objects = scene.registry.ObjectAllocator();
     DetachedValue box(objects);
@@ -301,6 +302,7 @@ TEST(NetDirty_RestoredAndAssignedValuesMark) {
     const UndoTarget back[] = {{other, fields, boxes, {}, {}}};
     REQUIRE(ApplyUndo(scene.registry, scene.access, back));
     CHECK(scene.Get(otherRoot).gold == 0 && scene.TookOnly(other, type, "gold"));
+#endif
 }
 
 struct WorkerCall {
