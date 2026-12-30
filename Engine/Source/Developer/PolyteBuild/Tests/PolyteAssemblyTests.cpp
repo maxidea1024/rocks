@@ -650,6 +650,27 @@ TEST(PolyteAssembly_FineAttachmentsMergeFirst) {
     }
 
     CHECK(mixed == 0);
+
+    // 거친 붙임과 함께 묶인 cluster는 이미 그만큼 거칠다. 묶는 이웃은 자리로 고르므로 몇은 더
+    // 자세할 수 있다.
+    const float partError = dag.set.clusters[dag.parts[0].clusterCount - 1].lodError;
+    REQUIRE(partError > 0.0f);
+    uint32 together = 0;
+    uint32 coarse = 0;
+    for (uint32 number = dag.FirstMeshGroup(); number < dag.groups.Size(); ++number) {
+        const PolyteClusterGroup& group = dag.groups[number];
+        if (group.attachmentCount == 0) {
+            continue;
+        }
+
+        const PolyteAttachment& first = dag.attachments[dag.Attachments(group)[0]];
+        for (const uint32 child : dag.Children(group)) {
+            ++together;
+            coarse += dag.set.clusters[child].lodError > partError * first.stretch * 0.5f ? 1 : 0;
+        }
+    }
+
+    CHECK(together > 0 && coarse * 2 > together);
 }
 
 // 뿌리가 여럿인 부품은 뿌리의 수만큼 자리를 차지한다: 한 묶음에서 펴는 cluster가 상한을 넘지
