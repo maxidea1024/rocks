@@ -1049,6 +1049,13 @@
       "source": "Time: {Time}",
       "note": "Tooltip of a timeline key without a name."
     },
+    "ToolElements.TrackLanes.MoreMarkers": {
+      "source": "{Count, plural, one {# more} other {# more}}",
+      "note": "Last line of the tooltip of a timeline box that stands for many items. {Count} is how many items are not listed.",
+      "args": {
+        "Count": "number"
+      }
+    },
     "ToolElements.TrackLanes.MoveItems": {
       "source": "Move Items",
       "note": "Undo entry of a timeline."
