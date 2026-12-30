@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <PolyteData/PolyteAttachmentTable.h>
@@ -19,7 +20,7 @@ inline constexpr uint32 PolyteMaxNodes = 65536;
 // 뿌리에서 붙임을 지나 가장 깊은 노드까지의 노드 수의 상한이다.
 inline constexpr uint32 PolyteMaxHierarchyDepth = 32;
 // 묶음에 붙임이 없으면 PolyteGroupRecord의 문이 이 값이다.
-inline constexpr uint32 PolyteNoGate = ~0u;
+inline constexpr uint32 PolyteNoGate = NumericLimits<uint32>::Max();
 
 // cluster 하나의 자리를 uint32 하나에 적는다: page << 12 | page 안 번호다.
 inline constexpr uint32 PolytePlacePageShift = 12;
