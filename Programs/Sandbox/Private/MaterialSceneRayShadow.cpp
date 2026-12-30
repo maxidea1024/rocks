@@ -71,13 +71,13 @@ constexpr uint32 MinimumSoftPixels = 2000;
 constexpr uint32 MinimumPenumbraPixels = 300;
 // 그림자 맵의 화면과의 차이(빛의 평균에 대한 비율)다.
 constexpr double MappedMeanLimit = 0.1;
-// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다. 스펙대로 따로 구현한 CPU
-// 모의실험의 값은 가장 큰 방향광이 0.0348(표준편차 0.0009), 비율은 0.31이다.
+// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다. 스펙대로
+// 따로 구현한 CPU 모의실험의 값은 가장 큰 방향광이 0.0348(표준편차 0.0009), 비율은 0.31이다.
 constexpr double DenoisedShareLimit = 0.35;
 constexpr double DenoisedMeanLimit = 0.04;
 
 bool IsSoft(uint32 light) noexcept {
-    return light >= 3;
+    return light >= 3 && light != RayShadowSceneStationary;
 }
 
 render::RenderLightKind KindOf(uint32 light) noexcept {
@@ -85,13 +85,14 @@ render::RenderLightKind KindOf(uint32 light) noexcept {
         render::RenderLightKind::Directional, render::RenderLightKind::Point,
         render::RenderLightKind::Spot,        render::RenderLightKind::Directional,
         render::RenderLightKind::Point,       render::RenderLightKind::Spot,
-        render::RenderLightKind::Rect};
+        render::RenderLightKind::Rect,        render::RenderLightKind::Directional};
     return Kinds[light];
 }
 
 const char* NameOf(uint32 light) noexcept {
     constexpr const char* Names[RayShadowSceneLights] = {
-        "directional", "point", "spot", "wide directional", "sphere", "wide spot", "rect"};
+        "directional", "point",     "spot", "wide directional",
+        "sphere",      "wide spot", "rect", "stationary directional"};
     return Names[light];
 }
 
@@ -310,6 +311,11 @@ bool BuildRayShadowSceneSteps(bool traces, Array<RayShadowSceneStep>& steps) noe
     };
     bool ok = add(Phase::Unlit, Image::Unlit, 0);
     for (uint32 light = 0; ok && light < RayShadowSceneLights; ++light) {
+        // 광선이 없으면 이 광원의 그림자는 물체별 그림자뿐이라 그림자 맵의 화면과 다르다.
+        if (light == RayShadowSceneStationary && !traces) {
+            continue;
+        }
+
         ok = add(Phase::Unshadowed, Image::Unshadowed, light) &&
              add(Phase::Traced, Image::Traced, light) &&
              add(Phase::Mapped, Image::Mapped, light, true);
@@ -348,6 +354,14 @@ render::RenderLightDesc RayShadowSceneLight(uint32 light, RayShadowScenePhase ph
         desc.color = Vec3d(3.0, 2.5, 2.0);
         desc.dynamicShadowDistance = 1500.0;
         desc.sourceRadius = IsSoft(light) ? SunHalfAngleSine : 0.0f;
+        // 그림자 맵의 화면은 견줄 기준이라 보통 태양으로 그린다.
+        if (light == RayShadowSceneStationary && !mapped) {
+            desc.mobility = render::RenderLightMobility::Stationary;
+            desc.castStaticShadows = true;
+            desc.precomputedValid = true;
+            desc.shadowMapChannel = 0;
+            desc.dynamicShadowDistance = 0.0;
+        }
     } else {
         desc.position = LocalPosition;
         desc.direction = (LocalPosition - LocalTarget).NormalizedOr(Vec3d(0.0, 0.0, 1.0));

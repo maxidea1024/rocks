@@ -1,4 +1,5 @@
 #include <Base/NumericLimits.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/LightmapUvCheck.h>
@@ -91,6 +92,64 @@ TEST(LightmapUvCheck_Overlap) {
                                  {Vec2(0.6f, 0.2f), Vec2(0.7f, 0.2f), Vec2(0.7f, 0.3f)}};
     checked = Check(nested);
     CHECK(checked.status == LightmapUvCheckStatus::Bad && checked.overlapCount == 2);
+}
+
+// 한 변 cells칸인 격자를 [origin, origin + size] 정사각형에 놓는다(칸마다 삼각형 둘). mirrored면
+// 가로로 뒤집는다.
+bool AddGrid(Array<UvTriangle>& out, uint32 cells, float origin, float size,
+             bool mirrored) noexcept {
+    const auto at = [=](uint32 column, uint32 row) noexcept {
+        const float u = static_cast<float>(column) / static_cast<float>(cells);
+        const float v = static_cast<float>(row) / static_cast<float>(cells);
+        return Vec2(origin + size * (mirrored ? 1.0f - u : u), origin + size * v);
+    };
+
+    for (uint32 row = 0; row < cells; ++row) {
+        for (uint32 column = 0; column < cells; ++column) {
+            const Vec2 corner = at(column + 1, row + 1);
+            if (!out.TryPushBack({at(column, row), at(column + 1, row), corner}) ||
+                !out.TryPushBack({at(column, row), corner, at(column, row + 1)})) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 작은 삼각형: 촘촘한 격자 하나는 겹침이 아니고, 같은 자리에 뒤집어 놓은 뒷면을 더하면 모든
+// 삼각형이 겹침이다. 짝 판정의 곱은 1/40⁴ 크기라 이 겹침을 하나도 잡지 못한다. 앞뒷면이 한 chart가
+// 된 얇은 천에서 나온 결함이다.
+TEST(LightmapUvCheck_SmallTrianglesOverlap) {
+    constexpr uint32 Cells = 40;
+    SystemAllocator allocator;
+    Array<UvTriangle> sheet(allocator);
+    REQUIRE(AddGrid(sheet, Cells, 0.01f, 0.98f, false));
+    LightmapUvCheck checked = Check(sheet.View());
+    CHECK(checked.status == LightmapUvCheckStatus::Ok && checked.overlapCount == 0);
+
+    REQUIRE(AddGrid(sheet, Cells, 0.01f, 0.98f, true));
+    checked = Check(sheet.View());
+    CHECK(checked.status == LightmapUvCheckStatus::Bad && checked.outOfBoundsCount == 0);
+    CHECK(checked.overlapCount == checked.triangleCount);
+}
+
+// texel 판정의 문턱: 겹친 몫이 덮은 횟수의 1%보다 작으면 알리지 않고, 크면 겹친 자리의 삼각형만
+// 센다.
+TEST(LightmapUvCheck_TexelOverlapThreshold) {
+    constexpr uint32 Cells = 40;
+    SystemAllocator allocator;
+    Array<UvTriangle> sheet(allocator);
+    REQUIRE(AddGrid(sheet, Cells, 0.0f, 1.0f, false));
+    REQUIRE(AddGrid(sheet, 2, 0.5f, 0.05f, true));
+    LightmapUvCheck checked = Check(sheet.View());
+    CHECK(checked.status == LightmapUvCheckStatus::Ok && checked.overlapCount == 0);
+
+    REQUIRE(AddGrid(sheet, 6, 0.0f, 0.15f, true));
+    checked = Check(sheet.View());
+    CHECK(checked.status == LightmapUvCheckStatus::Bad);
+    // 앞의 작은 조각(칸 2 × 2)과 새 조각(칸 6 × 6)이 각각 두 겹이다.
+    CHECK(checked.overlapCount == 2 * 2 * (2 * 2 + 6 * 6));
 }
 
 // 범위 밖: 성분 하나라도 [−0.001, 1.001] 밖인 삼각형 수다. 경계 안쪽 값은 범위 안이다.

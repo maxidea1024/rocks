@@ -105,7 +105,7 @@ float4 DeferredStaticShadows(uint marks, int2 pixel) {
     return LoadLayeredStaticShadows(layeredSurface, marks, uint2(pixel));
 #else
     float4 shadows = float4(1.0, 1.0, 1.0, 1.0);
-    [branch] if ((marks & (GBufferStaticLightingBit | GBufferSingleSampleShadowBit)) != 0u) {
+    [branch] if ((marks & GBufferStaticLightingMarksMask) != 0u) {
         uint width = 0u;
         uint height = 0u;
         uint layers = 0u;
