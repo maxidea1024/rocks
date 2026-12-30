@@ -180,12 +180,6 @@ public:
     // 재정의한 값이 바뀌면 MarkRenderStateDirtyIfPresent를 부른다.
     virtual SceneMaterialRef RenderMaterial(uint32 slot) const noexcept;
 
-    // 렌더 등록이 싣는 Actor 자리다(머티리얼의 Actor Position 노드). 다른 Actor의 표면을 대신
-    // 그리는 컴포넌트가 그 Actor의 자리로 재정의한다.
-    virtual Vec3d ActorLocationForSceneProxy() const noexcept {
-        return WorldLocation();
-    }
-
     // --- 편집 Wireframe 색(Renderer 42.5c절 RN6c) ---
 
     // mobility별 색이다(UE MeshComponent.cpp:746–767).
@@ -198,7 +192,7 @@ public:
     // 물리 시뮬레이션 중인 Movable, 그 밖의 Movable 순으로 위 색이다. StaticMeshComponent는 재정의
     // 색을 먼저 본다(UE UStaticMeshComponent::GetWireframeColor). 색이 바뀌는 setter(mobility·
     // 재정의)는 render state를 다시 만든다.
-    virtual Color WireframeColorForSceneProxy() const noexcept;
+    Color WireframeColorForSceneProxy() const noexcept override;
 
     // 머티리얼이 양면이 아니어도 뒷면을 그리는가다(UE bDisableBackfaceCulling). 뒷면의 법선은
     // 앞면과 같다. 답이 바뀌면 render state를 다시 만든다.

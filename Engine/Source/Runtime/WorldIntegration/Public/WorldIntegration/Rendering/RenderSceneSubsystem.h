@@ -12,6 +12,8 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/EditorPickInstanceSlot.h>
+#include <RenderData/RenderMeshDesc.h>
+#include <RenderData/RenderParticles.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <RenderData/RendererFramePacket.h>
@@ -24,6 +26,8 @@
 #include <World/Terrain/RenderTerrainScene.h>
 #include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
 #include <WorldIntegration/Rendering/MeshLodTable.h>
+#include <WorldIntegration/Rendering/ParticleMaterialState.h>
+#include <WorldIntegration/Rendering/RenderParticleSource.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <WorldIntegration/Rendering/TerrainGrassMapQueue.h>
 #include <WorldIntegration/Rendering/TerrainPolyteLinks.h>
@@ -46,6 +50,7 @@
 
 namespace rocks {
 
+struct MaterialRenderInfo;
 struct RenderLightRead;
 struct TerrainTextureEdit;
 struct TextureRenderInfo;
@@ -254,6 +259,60 @@ public:
     // 때까지 앞 LOD를 그린다. skinned는 프레임마다 보므로 부르지 않아도 된다. 모르는 id는
     // 무동작이다.
     void MarkLodDirty(RenderPrimitiveId primitive) noexcept;
+
+    // --- 입자 행(Docs/Design/Renderer 23.7절, Docs/Design/Plume 10.18.3절) ---
+    // 입자 물체 하나(RenderInstanceKind::Particles)를 장면에 넣는다. 메시·머티리얼을 기다리지 않아
+    // 바로 보낼 수 있고, 그릴 것은 프레임마다 입자 공급자(SetParticleSource)의 묶음이 정한다. 행
+    // 값(변환·플래그·그리기 거리·custom depth·투명 정렬·선택)은 메시와 같은 PrimitiveComponent
+    // 값으로 읽고, 정적 조명 플래그와 런타임 가상 텍스처는 싣지 않는다(입자에는 구운 조명이 없고,
+    // 입자 묶음은 가상 텍스처 pass에 그리지 않는다 — virtualTextures가 있으면 Warning 한 번).
+    // 변환·제거는 MarkTransformDirty·ResetSceneVelocity·RemovePrimitive를 쓴다. 제거는 대신할 것을
+    // 기다리지 않고 바로 뺀다. 연결이 없으면 null id다. 오류: component가 PrimitiveComponent가
+    // 아님·bounds가 유효하지 않음(비유한·음수 크기) InvalidArgument, 할당 실패.
+    //
+    // 사용 예(효과 컴포넌트의 Render 상태):
+    //   auto added = scene->AddParticlePrimitive(component, bounds);  // CreateSystemState(Render)
+    //   scene->SetParticleBounds(added.Value(), next);                // 경계가 바뀐 tick
+    //   scene->RemovePrimitive(added.Value());                        // DestroySystemState(Render)
+    Result<RenderPrimitiveId>
+    AddParticlePrimitive(ObjectHandle component, const render::RenderLocalBounds& bounds) noexcept;
+    // 입자 행의 local bounds(cm)를 바꾼다. 추가 전이면 추가 값을, 추가 뒤면 다음 packet의
+    // boundsUpdates를 바꾼다(한 프레임 여러 번은 마지막 값). packet이 거부되면 다음 packet에 다시
+    // 싣는다. null id(연결 없음)는 아무것도 하지 않는 성공이다. 오류: bounds가 유효하지 않음
+    // InvalidArgument(앞 값이 남는다), 입자 행이 아닌 id·지운 id NotFound.
+    Result<void> SetParticleBounds(RenderPrimitiveId primitive,
+                                   const render::RenderLocalBounds& bounds) noexcept;
+    // 입자 행의 장면 인스턴스다. 추가가 렌더러에 갔거나 이번 BuildFrame packet에 실렸을 때만이고,
+    // 그 전이나 모르는 id면 null이다. 입자 공급자는 null이면 그 물체의 묶음을 내지 않는다.
+    render::RenderInstanceId ParticleInstanceOf(RenderPrimitiveId primitive) const noexcept;
+    // 입자 행이 묶음에 쓸 머티리얼과 덮어쓰기 텍스처를 통째로 바꾼다(칸 번호는 목록 순). 새 목록을
+    // 먼저 잡고, 옛 목록은 새 목록 뒤의 packet이 받아들여진 뒤 놓는다(그동안 그리던 묶음이 놓인
+    // 자원을 가리키지 않는다). 사용은 행이 가진다: 행 제거와 연결 바꿈이 함께 놓는다. null
+    // 머티리얼은 "머티리얼 없음"(엔진 기본)이고 null 텍스처는 덮어쓰지 않는 칸이다. 요청에 실패한
+    // 칸은 Failed다(Warning 한 번). BuildFrame과 Commit 사이와 입자 공급자 안에서 부르면 Fatal이다.
+    // 오류: 입자 행이 아닌 id·지운 id NotFound, 할당 실패(앞 목록이 남는다). null id는 아무것도
+    // 하지 않는 성공이다.
+    Result<void> SetParticleResources(RenderPrimitiveId primitive,
+                                      Span<const SceneMaterialRef> materials,
+                                      Span<const AssetId> textures) noexcept;
+    // 머티리얼 칸 index의 상태와 렌더 id다. Ready는 이번 packet까지 보내면 렌더러가 그 머티리얼을
+    // 가진다는 뜻이다(입자 공급자 안에서 묻는다). 모르는 id·칸은 Pending이다(묶음을 내지 않는다).
+    ParticleMaterialState ParticleMaterialOf(RenderPrimitiveId primitive,
+                                             uint32 index) const noexcept;
+    // 머티리얼 칸 index의 렌더 정보다(매개변수 순 번호·blend·판 번호를 읽는다). 칸이 비었거나
+    // 사용자가 없으면 거짓이다.
+    bool FindParticleMaterial(RenderPrimitiveId primitive, uint32 index,
+                              MaterialRenderInfo& out) const noexcept;
+    // 텍스처 칸 index가 Ready면 정보를 채우고 참이다(아니면 그 덮어쓰기를 싣지 않는다).
+    bool FindParticleTexture(RenderPrimitiveId primitive, uint32 index,
+                             TextureRenderInfo& out) const noexcept;
+    // 이 World의 입자 프레임 공급자를 건다(null이면 뗀다). BuildFrame과 Commit 사이나 공급자 안에서
+    // 바꾸면 Fatal이다. 공급자는 떼기 전까지 살아 있어야 한다.
+    void SetParticleSource(RenderParticleSource* source) noexcept;
+
+    RenderParticleSource* ParticleSource() const noexcept {
+        return particleSource_;
+    }
 
     // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
     // component의 선택 표시를 정한다(선택 깊이·외곽선). 표시는 컴포넌트 handle 테이블에 남아
@@ -515,6 +574,10 @@ public:
 
     // 쌓인 인스턴스 변경(추가·변환·제거)을 arena에 담아 out에 쓴다(전역 메시·머티리얼은 연결 몫).
     Result<void> BuildChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 입자 공급자에게 이번 프레임 입자를 만들게 한다(공급자가 없으면 빈 값 — 10.18.3절). view를
+    // 채우고 SetStreamingViews를 부른 뒤, 단순 요소 앞에서 부른다. 오류: 공급자의 오류.
+    Result<void> BuildParticles(FrameArena& arena, Span<const render::ViewDesc> views,
+                                render::RenderParticleFrame& out) noexcept;
     // 이번 프레임 단순 요소 집합을 arena에 만든다. 프레임마다 다시 만든다(변경이 아니다).
     // - World line batcher(LineBatchSubsystem — 없으면 빈 값, Renderer 39.5d절 RS13d1): 깊이
     // 그룹마다
@@ -848,6 +911,7 @@ private:
     };
 
     Primitive* Find(RenderPrimitiveId primitive) noexcept;
+    const Primitive* Find(RenderPrimitiveId primitive) const noexcept;
     Light* FindLight(SlotHandle light) noexcept;
     Result<render::RenderLightId> AllocateLightId() noexcept;
     void ResolveLights() noexcept;
@@ -894,6 +958,56 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
+
+    // 입자 행의 머티리얼 칸이다. used면 연결 사용자를 잡았다(요청이 실패한 칸은 잡지 않고 failed).
+    struct ParticleMaterialSlot {
+        SceneMaterialRef material;
+        bool used = false;
+        bool failed = false;
+        // Prepare가 정한 상태와 실패를 알렸는지다.
+        ParticleResourceState state = ParticleResourceState::Pending;
+        bool reported = false;
+        // 바꾸기 전에 Ready였던 머티리얼이다(hasPrevious면 사용을 잡았다). 새 머티리얼이 Pending인
+        // 동안 묶음이 이것을 쓰고, Ready·Failed가 되면 놓을 목록으로 넘긴다(PUD431).
+        SceneMaterialRef previous;
+        bool hasPrevious = false;
+    };
+
+    // 입자 행의 텍스처 칸이다. used면 연결 사용자를 잡았다.
+    struct ParticleTextureSlot {
+        AssetId texture;
+        bool used = false;
+    };
+
+    // 입자 행(RenderInstanceKind::Particles — 10.18.3절)의 장면 쪽 값이다. 키는 프리미티브 칸이다.
+    struct ParticleRow {
+        explicit ParticleRow(Allocator& allocator) noexcept
+            : materials(allocator), textures(allocator), staleMaterials(allocator),
+              staleTextures(allocator) {
+        }
+
+        render::RenderLocalBounds bounds;
+        // 다음 packet에 bounds를 실을지와 이번 packet에 실었는지다.
+        bool boundsDirty = false;
+        bool boundsInFlight = false;
+        Array<ParticleMaterialSlot> materials;
+        Array<ParticleTextureSlot> textures;
+        // 바뀐 뒤 아직 놓지 않은 옛 사용이다(다음 받아들여진 packet 뒤에 놓는다).
+        Array<SceneMaterialRef> staleMaterials;
+        Array<AssetId> staleTextures;
+        bool virtualTextureReported = false;
+    };
+
+    ParticleRow* FindParticleRow(RenderPrimitiveId primitive) noexcept;
+    const ParticleRow* FindParticleRow(RenderPrimitiveId primitive) const noexcept;
+    // 입자 행 칸 하나의 머티리얼 상태를 정한다(실패는 Warning 한 번).
+    void PrepareParticleMaterials(ParticleRow& row, ObjectHandle component) noexcept;
+    // 입자 행이 잡은 사용을 모두 놓을 목록에 넘기고 표에서 뺀다.
+    void ReleaseParticleRow(uint32 index) noexcept;
+    // 받아들여진 packet 뒤 옛 사용을 놓을 목록에 넘기고, 거부되면 bounds를 다시 싣게 한다.
+    void CommitParticleRows(bool accepted) noexcept;
+    // 이번 packet의 입자 행 bounds 갱신 수다(BuildChanges가 bounds 배열 크기에 더한다).
+    usize ParticleBoundsCapacity() const noexcept;
 
     // 스킨 메시가 다음에 그릴 LOD의 자원이다(EngineRuntime 30.9.4절).
     struct SkinnedLodPreload {
@@ -1253,6 +1367,11 @@ private:
     // 놓기로 했지만 아직 놓지 않은 사용자다(FlushReleasedUses).
     Array<RenderMeshKey> releasedMeshes_;
     Array<SceneMaterialRef> releasedMaterials_;
+    Array<AssetId> releasedTextures_;
+    // 입자 행(10.18.3절 — 키는 프리미티브 칸)과 프레임 공급자, 공급자를 부르는 중인지다.
+    HashMap<uint32, ParticleRow> particleRows_;
+    RenderParticleSource* particleSource_ = nullptr;
+    bool buildingParticles_ = false;
     Array<uint32> instanceGenerations_;
     // 인스턴스 index → 프리미티브 index다(FindComponent — 할당 때 정한다).
     Array<uint32> instancePrimitives_;

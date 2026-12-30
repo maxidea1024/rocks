@@ -18,6 +18,7 @@
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+#include <WorldIntegration/Rendering/WantsRenderScenePrimitive.h>
 
 #include "MeshSlotMaterialMask.h"
 
@@ -619,19 +620,7 @@ bool MeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
 }
 
 bool MeshComponent::WantsRenderPrimitive() const noexcept {
-    // 숨은 컴포넌트는 장면에 넣지 않는다 — 숨은 그림자 caster(castHiddenShadow)는 그림자만 그리게
-    // 넣는다(UE ShouldComponentAddToScene, Renderer 26.7절). 숨어도 간접 조명에 기여하는 컴포넌트는
-    // 아무것도 그리지 않게 넣어 거리장 장면만 채운다(Renderer 37.5b절).
-    const bool hiddenCaster = CastsHiddenShadow() && CastsShadow() && CastsDynamicShadow();
-    const bool hiddenContributor =
-        AffectsIndirectLightingWhileHidden() && AffectsDynamicIndirectLighting();
-    if (!(IsVisible() || hiddenCaster || hiddenContributor)) {
-        return false;
-    }
-
-    // 연결이 나중에 붙으면 장면이 모든 Render 상태를 다시 만들게 한다.
-    const auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
-    return scene != nullptr && scene->Connection() != nullptr;
+    return WantsRenderScenePrimitive(*this);
 }
 
 Result<void> MeshComponent::CreateRenderPrimitive(bool hasMesh) noexcept {

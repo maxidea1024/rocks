@@ -129,7 +129,8 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
             PrepareSkinnedLod(primitive);
         }
 
-        if (!owned || isSkinned) {
+        // 입자 행은 메시가 없다(LOD·가상 텍스처 LOD를 고르지 않는다).
+        if (!owned || isSkinned || primitive.kind == render::RenderInstanceKind::Particles) {
             meshLods_.Remove(index);
             continue;
         }
