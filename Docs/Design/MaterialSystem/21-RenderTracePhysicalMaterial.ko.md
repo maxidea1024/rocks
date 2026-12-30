@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-상태: RT1(표와 쿠킹, 개정 216), RT2(노드와 플러그인, 개정 217), RT3a(특성, 셰이더, 요청 형식, 개정 218), RT4(World 쪽 요청 줄, 개정 219)는 **구현 — 빌드 전**이고 나머지는 **설계**. 렌더러의 그리기(RT3b)는 Rendering 세션과 순서를 맞춘 뒤에 구현한다.
+상태: RT1(표와 쿠킹, 개정 216), RT2(노드와 플러그인, 개정 217), RT3a(특성, 셰이더, 요청 형식, 개정 218), RT4(World 쪽 요청 줄, 개정 219), RT5의 모듈과 시험(개정 220)은 **구현 — 빌드 전**이다. 렌더러의 그리기(RT3b)는 **설계**고 Rendering 세션과 순서를 맞춘 뒤에 구현한다. RT5의 Sandbox 장면은 그 뒤다.
 
 ## 21.1 하려는 일
 
@@ -193,7 +193,7 @@ bool TakeSurfaceMaterialTrace(SceneSurfaceMaterialTraceResult& out) noexcept;
 
 ```cpp
 // 사용 예:
-//   auto* traces = GetWorld().FindSubsystem<RenderTraceSubsystem>();
+//   auto* traces = world.GetSubsystem<RenderTraceSubsystem>();
 //   auto request = traces->TraceComponents(
 //       {.components = Span<const ObjectHandle>(&hit.component, 1),
 //        .start = hit.traceStart, .direction = hit.traceEnd - hit.traceStart},
@@ -208,10 +208,12 @@ public:
 ```
 
 - `RenderTraceResult`는 `SceneSurfaceMaterialTraceResult`에 물리 재질의 `surfaceType`을 더한 값이다(`HitResult`와 같은 두 값). UE의 사용자 값(`int64`)은 두지 않는다: 람다가 잡으면 된다.
-- 결과는 서브시스템의 tick에서 온다. `TraceComponents` 안에서 부르지 않는다. delegate 안에서 다시 요청하거나 취소해도 된다.
-- CVar `render_trace.enabled`(기본 거짓 — UE와 같다). 거짓이면 `Unsupported`이고, 처음 한 번 CVar의 이름을 담은 Warning을 남긴다.
+- 결과는 서브시스템의 tick에서 온다. `TraceComponents` 안에서 부르지 않는다. 멈춘 World에서는 다시 움직일 때 온다. delegate 안에서 다시 요청하거나 취소해도 된다.
+- `TraceComponents`의 오류: CVar가 꺼졌으면 `Unsupported`, 묶지 않은 delegate는 `InvalidArgument`, 렌더 연결이 없는 World(전용 서버)와 끝난 World는 `NotFound`, 그 밖은 21.7절 요청의 오류 그대로다. 실패한 요청의 delegate는 부르지 않는다.
+- CVar `render_trace.enabled`(기본 거짓 — UE와 같다). 거짓이면 `Unsupported`이고, World마다 처음 한 번 CVar의 이름을 담은 Warning을 남긴다.
 - World가 끝나면 남은 요청을 취소하고 delegate를 부르지 않는다. 에디터 World에서는 돌지 않는다(UE와 같다). Tryout World에서는 돈다.
-- 물리 재질의 값(마찰, 표면 종류)은 `AssetId`로 읽는다. 머티리얼의 Hard 참조라 메시가 있는 동안 로드돼 있다.
+- 물리 재질의 값(마찰, 표면 종류)은 `AssetId`로 읽는다. 머티리얼의 Hard 참조라 메시가 있는 동안 로드돼 있다. 답이 오기 전에 메시가 사라져 재질이 내려갔으면 Warning을 남기고 기본 표면 종류로 답한다. `physicalMaterial`의 id는 그대로 둔다. 답은 맞고 표면 종류만 모르기 때문이다.
+- 요청 줄(21.7절)의 답은 꺼내는 쪽이 하나다. 이 서브시스템이 있는 World에서 `RenderSceneSubsystem::TakeSurfaceMaterialTrace`를 직접 부르면 안 된다.
 
 ## 21.9 에디터와 교환
 
@@ -229,7 +231,7 @@ public:
 | RT4 | 21.7절: 요청 줄 template, `RenderSceneSubsystem` | 머티리얼 |
 | RT5 | `RenderTrace` 모듈, Sandbox 장면 | 머티리얼 |
 
-RT1은 모든 머티리얼을 다시 쿠킹하므로 RT3a의 특성과 같은 묶음에 넣는다. RT4는 요청 형식만 있으면 되므로 RT3b보다 먼저 해도 된다. RT1–RT5를 한 묶음으로 올려도 된다.
+RT1은 모든 머티리얼을 다시 쿠킹하므로 RT3a의 특성과 같은 묶음에 넣는다. RT4는 요청 형식만 있으면 되므로 RT3b보다 먼저 해도 된다. RT1–RT5를 한 묶음으로 올려도 된다. RT4와 RT5를 RT3b 없이 올리면 안 된다: 요청에 답이 오지 않는다.
 
 ## 21.11 시험
 
