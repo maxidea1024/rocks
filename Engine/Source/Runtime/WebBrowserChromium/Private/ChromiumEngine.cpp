@@ -173,6 +173,9 @@ Result<void> ChromiumEngine::Initialize() noexcept {
     const PathField paths[] = {
         {&settings.browser_subprocess_path, layout.helper, true},
         {&settings.framework_dir_path, layout.framework, false},
+        // macOS의 부모·자식 프로세스는 주 묶음 식별자로 만든 이름으로 서로 찾는다. 게임 실행 파일은
+        // 묶음이 아닐 수 있으므로 두 쪽이 같은 프레임워크 묶음을 쓰게 한다.
+        {&settings.main_bundle_path, layout.framework, false},
         {&settings.resources_dir_path, layout.resources, true},
         {&settings.locales_dir_path, layout.locales, false},
     };
