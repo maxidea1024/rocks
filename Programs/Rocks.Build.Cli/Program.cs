@@ -822,9 +822,10 @@ namespace Rocks.Build.Cli
                     {
                         var command = new[] { HostTool(root, "Rocks.ToolTests") }.Concat(check).ToArray();
                         var checkStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                        // 제한은 멈춘 검사를 끊는 장치다. meta는 시험마다 MetaCompiler·Clang을 띄워 3코어 macOS
-                        // 러너에서 병렬로도 9분 넘게 걸리므로(128건) 다른 검사보다 넉넉히 둔다.
-                        TimeSpan checkLimit = check[0] == "meta" ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(10);
+                        // 제한은 멈춘 검사를 끊는 장치다. meta는 시험마다 MetaCompiler·Clang을 띄우고 실행 하나가 AST JSON을 두 벌
+                        // (에디터·게임 조합) 읽어 CPU를 25초 가까이 쓴다. 3–4코어 CI 러너에서 30분을 넘겨도 멈춘 것이 아니므로 다른 검사보다
+                        // 넉넉히 둔다(탐침 하나의 멈춤은 MetaTests.ProbeTimeout이 끊는다).
+                        TimeSpan checkLimit = check[0] == "meta" ? TimeSpan.FromMinutes(90) : TimeSpan.FromMinutes(10);
                         var tested = await ProcessRunner.RunAsync(new("dotnet", command, root, toolchain.Environment, Timeout: checkLimit,
                             OnOutputLine: Console.WriteLine, OnErrorLine: Console.Error.WriteLine), cancellationToken);
                         evidence.RecordStep(check[0], command, tested.ExitCode, System.Diagnostics.Stopwatch.GetElapsedTime(checkStart), tests: true);

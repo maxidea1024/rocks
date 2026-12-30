@@ -566,7 +566,7 @@ internal sealed partial class ClangAstParser
     // column은 Clang처럼 1부터 센 줄 안 byte 위치이며 파일 offset으로 한 번 바꿔 비교한다. 같은 AST로 레코드 색인을 만들어
     // NATIVE 재귀 검사(RMC2205)와 같은 규칙으로 원소의 강한 참조 경로를 계산한다 — 경로가 없으면 Array 실패의 원인이 참조가
     // 아니므로(이동·소멸 noexcept 위반 등) 호출자가 Clang 원문을 유지한다.
-    internal FailedArrayField? FindFieldAt(string json, string file, int line, int column)
+    internal FailedArrayField? FindFieldAt(ReadOnlyMemory<byte> json, string file, int line, int column)
     {
         if (!File.Exists(file) || line < 1 || column < 1)
         {
