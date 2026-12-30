@@ -22,10 +22,10 @@ public sealed class RocksStrataProgram : ModuleRules
             // and runs the text-sync command (section 40.14 TS1).
             // Graphics backends are picked at run time through the backend registry (Docs/Design/RocksStrata section 16.12, --graphics=).
             // Feature modules register their panels as shell extensions (section 22, StrataFeatureModules in Main.cpp).
-            // The engine runtime reflection modules after VulkanGraphics are carried like UE's editor carries the engine runtime modules: the host
+            // The engine runtime reflection modules after MetalGraphics are carried like UE's editor carries the engine runtime modules: the host
             // starts them after the shell and before the feature modules (StrataRuntimeModules in StrataModules.cpp), and the command mode registers their
             // types (section 40.14 item 7). TerrainMaterial (Developer) registers the terrain material nodes the same way (Docs/Design/Terrain 14.6.3).
-            DynamicModules = ["EditorFramework", "EditorViewport", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorTextureGraph", "EditorAudio", "EditorThumbnails", "EditorProceduralMesh", "EditorAnimation", "TranslationEditor", "EditorInputActions", "LevelMeshBatchingEditor", "EditorCurves", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics",
+            DynamicModules = ["EditorFramework", "EditorViewport", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorTextureGraph", "EditorAudio", "EditorThumbnails", "EditorProceduralMesh", "EditorAnimation", "TranslationEditor", "EditorInputActions", "LevelMeshBatchingEditor", "EditorCurves", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics", "MetalGraphics",
                 "Abilities", "AbilityCues", "AbilityFeatures", "Ai", "AnimationDebug", "DynamicMeshFramework", "EngineAudio", "EnginePlume", "GameFeatures", "GameplayAudio", "GameplayDebugger", "GameplayInteractions", "GameplayStateTree", "ModularGameplay", "NetGame", "Plume", "PlumeSchema", "ProceduralMesh", "SaveGame", "ScriptRuntime", "ScriptWorld", "SmartObjects", "StateTree", "StaticLighting", "StaticLightingWorld", "SubtitleUi", "Terrain", "TerrainMaterial", "UiBudgetModels", "UiScreens", "UiWidget", "UiWorld", "WorldConditions", "WorldIntegration", "WorldStreaming"]
         };
     }

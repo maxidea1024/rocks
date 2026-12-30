@@ -796,6 +796,32 @@ PLUME_VM_KERNEL inline VecI Compute3(VecI a, VecI b, VecI c) noexcept {
     }
 }
 
+// ---- NaN bit(7.13절) ----
+
+// lane 연산 결과의 NaN bit를 x64와 같게 한다. NaN이 있는 묶음만 lane마다 스칼라 식(NaN 규칙이 x64와
+// 같다)으로 다시 구한다. 위 kernel은 계산이 만든 NaN의 bit를 읽지 않으므로(bit를 읽는 값은
+// 입력이거나 비교로 NaN을 거른 값) NaN이 아닌 lane은 이미 같다.
+template <PlumeVmOp Op>
+PLUME_VM_KERNEL inline VecI KeepX64NaN(VecI result, VecI a, VecI b, VecI c) noexcept {
+    if constexpr (PlumeVmComputesFloat(Op)) {
+        if (HasForeignNaN(AsF(result))) [[unlikely]] {
+            alignas(32) uint32 lanesA[LaneWidth];
+            alignas(32) uint32 lanesB[LaneWidth];
+            alignas(32) uint32 lanesC[LaneWidth];
+            StoreI(lanesA, a);
+            StoreI(lanesB, b);
+            StoreI(lanesC, c);
+            for (uint32 lane = 0; lane < LaneWidth; ++lane) {
+                lanesA[lane] = PlumeVmComputeScalar(Op, lanesA[lane], lanesB[lane], lanesC[lane]);
+            }
+
+            return LoadI(lanesA);
+        }
+    }
+
+    return result;
+}
+
 // ---- 명령 실행 ----
 
 PLUME_VM_KERNEL inline uint32 Step(uint16 word) noexcept {
@@ -808,7 +834,8 @@ PLUME_VM_KERNEL void Run1(const PlumeVmChunkContext& context, const uint16* word
     const uint32 stepA = Step(words[0]);
     uint32* out = PlumeVmRegister(context, words[1]);
     for (uint32 row = 0; row < context.laneRows; row += LaneWidth) {
-        StoreI(out + row, Compute1<Op>(LoadI(a)));
+        const VecI valueA = LoadI(a);
+        StoreI(out + row, KeepX64NaN<Op>(Compute1<Op>(valueA), valueA, valueA, valueA));
         a += stepA;
     }
 }
@@ -821,7 +848,9 @@ PLUME_VM_KERNEL void Run2(const PlumeVmChunkContext& context, const uint16* word
     const uint32 stepB = Step(words[1]);
     uint32* out = PlumeVmRegister(context, words[2]);
     for (uint32 row = 0; row < context.laneRows; row += LaneWidth) {
-        StoreI(out + row, Compute2<Op>(LoadI(a), LoadI(b)));
+        const VecI valueA = LoadI(a);
+        const VecI valueB = LoadI(b);
+        StoreI(out + row, KeepX64NaN<Op>(Compute2<Op>(valueA, valueB), valueA, valueB, valueB));
         a += stepA;
         b += stepB;
     }
@@ -837,7 +866,11 @@ PLUME_VM_KERNEL void Run3(const PlumeVmChunkContext& context, const uint16* word
     const uint32 stepC = Step(words[2]);
     uint32* out = PlumeVmRegister(context, words[3]);
     for (uint32 row = 0; row < context.laneRows; row += LaneWidth) {
-        StoreI(out + row, Compute3<Op>(LoadI(a), LoadI(b), LoadI(c)));
+        const VecI valueA = LoadI(a);
+        const VecI valueB = LoadI(b);
+        const VecI valueC = LoadI(c);
+        StoreI(out + row,
+               KeepX64NaN<Op>(Compute3<Op>(valueA, valueB, valueC), valueA, valueB, valueC));
         a += stepA;
         b += stepB;
         c += stepC;
@@ -861,7 +894,9 @@ PLUME_VM_KERNEL void RunRandom(const PlumeVmChunkContext& context, const uint16*
         if constexpr (Integer) {
             StoreI(out + row, FloatToInt(MulF(random, CvtIF(value))));
         } else {
-            StoreI(out + row, AsI(MulF(random, AsF(value))));
+            const VecI factor = AsI(random);
+            StoreI(out + row,
+                   KeepX64NaN<PlumeVmOp::Mul>(AsI(MulF(random, AsF(value))), factor, value, value));
         }
 
         a += stepA;

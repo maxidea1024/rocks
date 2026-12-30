@@ -19,6 +19,10 @@ constexpr float DlssQualityRatios[UpscalerQualityModeCount] = {0.0f,   1.0f, 1.5
 // Performance 2.3, UltraPerformance 3).
 constexpr float XeSSQualityRatios[UpscalerQualityModeCount] = {0.0f, 1.0f, 1.7f, 2.0f, 2.3f, 3.0f};
 
+// MetalFX 품질 모드 비율이다(Apple은 모드를 정하지 않는다 — FSR과 같은 표).
+constexpr float MetalFxQualityRatios[UpscalerQualityModeCount] = {0.0f, 1.0f, 1.5f,
+                                                                  1.7f, 2.0f, 3.0f};
+
 // 방식 하나를 쓸 수 없는 이유다(쓸 수 있으면 None).
 TemporalUpscalerUnavailableReason
 UpscalerUnavailable(TemporalUpscalerMethod method, const PostSettings& post,
@@ -115,6 +119,11 @@ float XeSSUpscaleRatio(UpscalerQualityMode mode) noexcept {
     return index < UpscalerQualityModeCount ? XeSSQualityRatios[index] : 0.0f;
 }
 
+float MetalFxUpscaleRatio(UpscalerQualityMode mode) noexcept {
+    const uint32 index = static_cast<uint32>(mode);
+    return index < UpscalerQualityModeCount ? MetalFxQualityRatios[index] : 0.0f;
+}
+
 Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,
                                               UpscalerQualityMode mode) noexcept {
     if (static_cast<uint32>(method) >= TemporalUpscalerMethodCount ||
@@ -134,6 +143,8 @@ Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,
         return Result<float>::Success(1.0f / DlssUpscaleRatio(mode));
     case TemporalUpscalerMethod::XeSS:
         return Result<float>::Success(1.0f / XeSSUpscaleRatio(mode));
+    case TemporalUpscalerMethod::MetalFx:
+        return Result<float>::Success(1.0f / MetalFxUpscaleRatio(mode));
     }
 
     return Result<float>::Failure(ErrorCode::InvalidArgument);
@@ -174,6 +185,8 @@ const char* TemporalUpscalerMethodName(TemporalUpscalerMethod method) noexcept {
         return "Dlss";
     case TemporalUpscalerMethod::XeSS:
         return "XeSS";
+    case TemporalUpscalerMethod::MetalFx:
+        return "MetalFx";
     case TemporalUpscalerMethod::SuperResolution:
         return "SuperResolution";
     }

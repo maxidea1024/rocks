@@ -374,7 +374,7 @@ TEST(Plume_SystemPackageRoundTrip) {
     // 이미터 자리 둘(둘째는 꺼짐).
     const ObjectHandle emitters[] = {fire, smoke};
     const char* const names[] = {"Fire", "Smoke"};
-    REQUIRE(asset_test::WithBorrow<PlumeSystem>(registry, system, [&](PlumeSystem& value) noexcept {
+    const auto fillEmitters = [&](PlumeSystem& value) noexcept {
         for (usize index = 0; index < 2; ++index) {
             auto added = registry.AddElement(access, system, value.emitters);
             if (!added) {
@@ -399,7 +399,8 @@ TEST(Plume_SystemPackageRoundTrip) {
         }
 
         return true;
-    }));
+    };
+    REQUIRE(asset_test::WithBorrow<PlumeSystem>(registry, system, fillEmitters));
 
     // User 매개변수(객체·포트 값은 같은 패키지 안 객체).
     PlumeParameterStore user;

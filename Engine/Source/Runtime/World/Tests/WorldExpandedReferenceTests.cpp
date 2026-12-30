@@ -243,7 +243,7 @@ TEST(WorldExpandedReference_SaveCheckBuildsRows) {
     REQUIRE(!part.IsNull());
     auto marker = world.AddComponent<EditorMarkerComponent>(expanded);
     REQUIRE(marker);
-    REQUIRE(world.With<ExpandedReferenceProbe>(probe, [&](ExpandedReferenceProbe& value) noexcept {
+    const auto refer = [&](ExpandedReferenceProbe& value) noexcept {
         value.single = WeakObjectRef<Object>(expanded);
         value.locked = WeakObjectRef<Object>(part);
         REQUIRE(value.list.TryPushBack(WeakObjectRef<Object>()));
@@ -252,7 +252,8 @@ TEST(WorldExpandedReference_SaveCheckBuildsRows) {
 #if ROCKS_WITH_EDITOR_DATA
         value.editorWeak = WeakObjectRef<Object>(part);
 #endif
-    }));
+    };
+    REQUIRE(world.With<ExpandedReferenceProbe>(probe, refer));
 
     Array<LevelDiagnostic> found(env.allocator);
     Array<LevelExpandedReference> rows(env.allocator);

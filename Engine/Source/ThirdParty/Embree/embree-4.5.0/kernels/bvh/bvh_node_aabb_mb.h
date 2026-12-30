@@ -19,7 +19,7 @@ namespace embree
     struct Create
     {
       template<typename BuildRecord>
-      __forceinline NodeRef operator() (BuildRecord* children, const size_t num, const FastAllocator::CachedAllocator& alloc) const
+      __forceinline NodeRef operator() (BuildRecord* children [[maybe_unused]], const size_t num [[maybe_unused]], const FastAllocator::CachedAllocator& alloc) const
       {
         AABBNodeMB_t* node = (AABBNodeMB_t*) alloc.malloc0(sizeof(AABBNodeMB_t),NodeRef::byteNodeAlignment); node->clear();
         return NodeRef::encodeNode(node);
@@ -29,7 +29,7 @@ namespace embree
     struct Set
     { 
       template<typename BuildRecord>
-      __forceinline NodeRecordMB operator() (const BuildRecord& precord, const BuildRecord* crecords, NodeRef ref, NodeRecordMB* children, const size_t num) const
+      __forceinline NodeRecordMB operator() (const BuildRecord& precord [[maybe_unused]], const BuildRecord* crecords [[maybe_unused]], NodeRef ref, NodeRecordMB* children, const size_t num) const
       {
 #if defined(DEBUG)
         // check that empty children are only at the end of the child list
@@ -56,7 +56,7 @@ namespace embree
       __forceinline SetTimeRange(BBox1f tbounds) : tbounds(tbounds) {}
       
       template<typename BuildRecord>
-      __forceinline NodeRecordMB operator() (const BuildRecord& precord, const BuildRecord* crecords, NodeRef ref, NodeRecordMB* children, const size_t num) const
+      __forceinline NodeRecordMB operator() (const BuildRecord& precord [[maybe_unused]], const BuildRecord* crecords [[maybe_unused]], NodeRef ref, NodeRecordMB* children, const size_t num) const
       {
         AABBNodeMB_t* node = ref.getAABBNodeMB();
         

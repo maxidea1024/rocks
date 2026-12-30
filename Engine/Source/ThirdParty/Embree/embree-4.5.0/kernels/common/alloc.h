@@ -33,7 +33,7 @@ namespace embree
     /*! Per thread structure holding the current memory block. */
     struct __aligned(64) ThreadLocal
     {
-      ALIGNED_CLASS_(64);
+      ALIGNED_CLASS_(64)
     public:
 
       /*! Constructor for usage with ThreadLocalData */
@@ -121,7 +121,7 @@ namespace embree
     /*! Two thread local structures. */
     struct __aligned(64) ThreadLocal2
     {
-      ALIGNED_CLASS_(64);
+      ALIGNED_CLASS_(64)
     public:
 
       __forceinline ThreadLocal2()
@@ -255,7 +255,7 @@ namespace embree
 
     struct CachedAllocator
     {
-      __forceinline CachedAllocator(void* ptr)
+      __forceinline CachedAllocator(void* ptr [[maybe_unused]])
         : alloc(nullptr), talloc0(nullptr), talloc1(nullptr) 
       {
         assert(ptr == nullptr);
@@ -559,7 +559,7 @@ namespace embree
     }
 
     /* special allocation only used from morton builder only a single time for each build */
-    void* specialAlloc(size_t bytes)
+    void* specialAlloc(size_t bytes [[maybe_unused]])
     {
       assert(freeBlocks.load() != nullptr && freeBlocks.load()->getBlockAllocatedBytes() >= bytes);
       return freeBlocks.load()->ptr();

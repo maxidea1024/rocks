@@ -1,0 +1,18 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "Apple MetalFX",
+  "description": "Apple MetalFX temporal scaler as the MetalFX temporal upscaler (Metal on macOS). Uses the MetalFX system framework; no SDK download.",
+  "category": "Rendering",
+  "enabledByDefault": false,
+  "modules": [
+    {
+      "name": "AppleMetalFXUpscaler",
+      "type": "Runtime",
+      "loadingPhase": "Default",
+      "platforms": ["MacOS"]
+    }
+  ],
+  "platforms": ["MacOS"]
+}

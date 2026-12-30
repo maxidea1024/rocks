@@ -17,7 +17,7 @@ namespace embree
            
       __forceinline CurvePrecalculations1() {}
 
-      __forceinline CurvePrecalculations1(const Ray& ray, const void* ptr)
+      __forceinline CurvePrecalculations1(const Ray& ray, const void* ptr [[maybe_unused]])
       {
         depth_scale = rsqrt(dot(ray.dir,ray.dir));
         LinearSpace3fa space = frame(depth_scale*ray.dir);

@@ -184,7 +184,7 @@ namespace embree
         },
 
         /* lambda function that updates BVH nodes */
-        [&](const BVHBuilderBinnedSAH::BuildRecord& precord, const BVHBuilderBinnedSAH::BuildRecord* crecords, void* node, void** children, const size_t N) -> void* {
+        [&](const BVHBuilderBinnedSAH::BuildRecord& precord [[maybe_unused]], const BVHBuilderBinnedSAH::BuildRecord* crecords [[maybe_unused]], void* node, void** children, const size_t N) -> void* {
           setNodeChildren(node,children, (unsigned int)N,userPtr);
           return node;
         },
@@ -303,7 +303,7 @@ namespace embree
         },
 
         /* lambda function that updates BVH nodes */
-        [&] (const BVHBuilderBinnedFastSpatialSAH::BuildRecord& precord, const BVHBuilderBinnedFastSpatialSAH::BuildRecord* crecords, void* node, void** children, const size_t N) -> void* {
+        [&] (const BVHBuilderBinnedFastSpatialSAH::BuildRecord& precord [[maybe_unused]], const BVHBuilderBinnedFastSpatialSAH::BuildRecord* crecords [[maybe_unused]], void* node, void** children, const size_t N) -> void* {
           setNodeChildren(node,children, (unsigned int)N,userPtr);
           return node;
         },

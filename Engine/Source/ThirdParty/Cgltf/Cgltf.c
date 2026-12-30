@@ -28,6 +28,10 @@ static char* RocksCgltfCopy(char* destination, const char* source) {
     return (char*)memcpy(destination, source, length);
 }
 
+// The fortified macOS headers define the string functions as macros.
+#undef fopen
+#undef strncpy
+#undef strcpy
 #define fopen RocksCgltfOpen
 #define strncpy RocksCgltfCopyBounded
 #define strcpy RocksCgltfCopy
