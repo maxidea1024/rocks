@@ -18,6 +18,11 @@ extern ROCKS_NETGAME_API constinit NetStat StatTickOverrun;
 extern ROCKS_NETGAME_API constinit NetStat StatTickNetworkMs;
 // 그것을 NetStage마다 나눈 것이다. 첨자가 NetStage다. 합이 위와 같다.
 extern ROCKS_NETGAME_API constinit NetStat StatTickStageMs[NetStageCount];
+// 나눠 도는 단계에서 스레드마다 일한 시간을 더한 것이다. 그 단계의 길이로 나누면 몇 스레드의 몫을
+// 했는지다.
+extern ROCKS_NETGAME_API constinit NetStat StatTickWriteWorkMs;
+// 그 tick에 가장 많을 때 함께 일한 스레드의 수다. 게임 스레드도 센다.
+extern ROCKS_NETGAME_API constinit NetStat StatTickWorkers;
 // 패킷을 만드는 데 가장 오래 걸린 연결 하나다.
 extern ROCKS_NETGAME_API constinit NetStat StatTickWriteLongestMs;
 // 그 tick에 네트워크 할당기에 청한 수다. 들고 나는 것이 없으면 0이어야 한다. 다른 스레드가 그사이

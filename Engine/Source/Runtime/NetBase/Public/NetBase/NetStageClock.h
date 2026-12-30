@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <NetBase/NetJobRunner.h>
 #include <Platform/Clock.h>
 
 // 한 tick의 네트워크 일이 어디에서 시간을 쓰는지 재는
@@ -28,6 +29,11 @@ inline constexpr usize NetStageCount = static_cast<usize>(NetStage::Count);
 // tick 하나의 값이다.
 struct NetStageTimes {
     uint64 elapsedNs[NetStageCount] = {};
+    // 여러 스레드가 나눠 도는 단계에서 스레드마다 일한 시간을 더한 것이다. 나눠 돌지 않는 단계는
+    // 0이다.
+    uint64 workNs[NetStageCount] = {};
+    // 가장 많을 때 함께 일한 스레드의 수다. 나눠 돈 것이 없으면 0이다.
+    uint32 workers = 0;
     // 패킷을 만드는 데 가장 오래 걸린 연결 하나다. 진단 단계가 NetStatDetailed보다 낮으면 0이다.
     uint64 longestConnectionNs = 0;
     // 네트워크 할당기에 청한 수다. 위와 같을 때만 있다.
@@ -35,6 +41,10 @@ struct NetStageTimes {
 
     uint64 ElapsedNs(NetStage stage) const noexcept {
         return elapsedNs[static_cast<usize>(stage)];
+    }
+
+    uint64 WorkNs(NetStage stage) const noexcept {
+        return workNs[static_cast<usize>(stage)];
     }
 
     uint64 TotalNs() const noexcept {
@@ -93,6 +103,14 @@ public:
     void NoteConnection(uint64 elapsedNs) noexcept {
         current_.longestConnectionNs =
             elapsedNs > current_.longestConnectionNs ? elapsedNs : current_.longestConnectionNs;
+    }
+
+    // stage에서 나눠 돈 것 하나다.
+    void NoteWork(NetStage stage, const NetJobTimes& times) noexcept {
+        if (isRunning_) {
+            current_.workNs[static_cast<usize>(stage)] += times.workNs;
+            current_.workers = times.workers > current_.workers ? times.workers : current_.workers;
+        }
     }
 
     void NoteAllocations(uint64 count) noexcept {

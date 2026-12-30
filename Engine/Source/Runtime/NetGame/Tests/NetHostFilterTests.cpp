@@ -251,6 +251,7 @@ TEST(NetHostFilter_StateWaitsForTheMemoryOfItsJobs) {
     open.isOpen = true;
     Table table(NetMode::DedicatedServer);
     GameLogCounter logs(system);
+    table.config.gcWorkers = 0; // 있으면 worker마다의 자리를 이미 잡아 두었다
     REQUIRE(table.Start());
     JoinAndStart(table, 0);
     JoinAndStart(table, 1);

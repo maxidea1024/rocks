@@ -3,10 +3,17 @@
 #include <Base/Types.h>
 #include <Core/Traits.h>
 
+namespace rocks {
+class WorkerScheduler;
+} // namespace rocks
+
 // 네트워크의 일을 나눠 도는 곳이 모두 거치는 실행기다(Docs/Design/GameNetworking 7.33절).
 namespace rocks::net {
 
 enum class NetJobMode : uint8 {
+    // 부른 스레드와 SetWorkers가 준 worker가 나눠 돈다. worker가 없으면 Serial과 같다. 평소의
+    // 것이다.
+    Parallel,
     // 부른 스레드에서 번호 순으로 돈다.
     Serial,
     // 부른 스레드에서 seed가 정한 순서와 worker 번호로 돈다. 순서에 기대는 곳을 시험이 찾는다.
@@ -16,18 +23,33 @@ enum class NetJobMode : uint8 {
     Elsewhere,
 };
 
+// Run 하나를 돈 결과다.
+struct NetJobTimes {
+    // 본문에서 보낸 시간을 스레드마다 더한 것이다.
+    uint64 workNs = 0;
+    // 가장 많을 때 함께 돌던 스레드의 수다. 돈 것이 없으면 0이다.
+    uint32 workers = 0;
+};
+
 // 서로 얽히지 않은 일 여럿을 돌린다. 어느 방식이든 결과가 같아야 한다.
 //
 //   runner.Run(connections.Size(), [&](usize index, uint32 worker) noexcept {
 //       connections[index]->BuildPackets(writers[worker]);
 //   });
 //
-// 본문은 TaskLane::Worker로 돌고, 네트워크 할당기는 부른 스레드의 것이다. 본문 안에서 Run을 다시
-// 부르면 Fatal이다. 한 스레드가 쓴다.
+// 본문은 TaskLane::Worker로 돌고, 네트워크 할당기는 부른 스레드의 것이다(그래서 여러 스레드를 받는
+// 할당기여야 한다). 본문 안에서 Run을 다시 부르면 Fatal이다. Run은 할당하지 않는다. 한 스레드가
+// 쓴다.
 class ROCKS_NETBASE_API NetJobRunner {
 public:
     static constexpr uint32 MaxWorkers = 64;
 
+    // Parallel이 나눠 줄 scheduler다. nullptr이면 부른 스레드가 모두 한다. 빌리는 것이라 그
+    // scheduler가 끝나기 앞에 nullptr로 되돌린다. worker의 수는 이때 읽는다. 다른 방식에서는 적어
+    // 두기만 한다.
+    void SetWorkers(WorkerScheduler* scheduler) noexcept;
+
+    void SetParallel() noexcept;
     void SetSerial() noexcept;
     // workers는 1부터 MaxWorkers까지로 자른다.
     void SetShuffled(uint64 seed, uint32 workers) noexcept;
@@ -38,8 +60,11 @@ public:
     }
 
     // 본문이 받는 worker 번호는 이보다 작다. worker마다 둘 것의 수다.
-    uint32 WorkerCount() const noexcept {
-        return workers_;
+    uint32 WorkerCount() const noexcept;
+
+    // 마지막 Run의 것이다.
+    const NetJobTimes& LastTimes() const noexcept {
+        return times_;
     }
 
     // [0, count)의 번호마다 body(usize index, uint32 worker)를 한 번씩 부르고, 모두 끝나면
@@ -69,10 +94,28 @@ private:
 
     void RunErased(usize count, void* body, Invoke invoke) noexcept;
 
+    WorkerScheduler* scheduler_ = nullptr;
+    NetJobTimes times_;
     uint64 seed_ = 0;
     uint64 runs_ = 0; // Shuffled가 부를 때마다 다른 순서를 쓴다
-    uint32 workers_ = 1;
-    NetJobMode mode_ = NetJobMode::Serial;
+    uint32 parallelWorkers_ = 1;
+    uint32 shuffledWorkers_ = 1;
+    NetJobMode mode_ = NetJobMode::Parallel;
+};
+
+// Run 하나에서 본문 하나만 써야 하는 것(연결 하나의 상태)에 둔다. 다른 본문이 들어오면 Fatal이다.
+// 함께 돌지 않아도 드러나므로 Serial에서도 찾는다.
+//
+//   void Write(Connection& connection) noexcept {
+//       connection.claim.Take("Two jobs wrote one connection");
+//
+// 본문 밖에서 부르면 아무것도 하지 않는다.
+class ROCKS_NETBASE_API NetJobClaim {
+public:
+    void Take(const char* message) noexcept;
+
+private:
+    uint64 job_ = 0;
 };
 
 } // namespace rocks::net

@@ -4,6 +4,7 @@
 #include <Core/Traits.h>
 #include <NetBase/NetJobRunner.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/Tests/NetJobWorkers.h>
 #include <NetReplication/NetDeepConst.h>
 #include <NetReplication/NetFilter.h>
 #include <Platform/PlatformMath.h>
@@ -33,14 +34,17 @@ static_assert(IsSameV<decltype(DeclVal<const Borrowed&>().Get()), const int32*>)
 static_assert(IsSameV<decltype(*DeclVal<const Borrowed&>()), const int32&>);
 static_assert(IsSameV<decltype(DeclVal<Borrowed&>().operator->()), int32*>);
 
-// 0은 번호 순이고, 1과 2는 섞은 순서, 3은 다른 스레드다.
-constexpr uint32 Modes = 4;
+// 0은 번호 순이고, 1과 2는 섞은 순서, 3은 다른 스레드, 4는 worker 넷이다.
+constexpr uint32 Modes = 5;
 
-void SetMode(NetJobRunner& jobs, uint32 mode) noexcept {
+void SetMode(NetJobRunner& jobs, uint32 mode, NetJobWorkers& workers) noexcept {
+    jobs.SetWorkers(&workers.scheduler);
     if (mode == 1 || mode == 2) {
         jobs.SetShuffled(mode * 7'919, mode * 2);
     } else if (mode == 3) {
         jobs.SetElsewhere();
+    } else if (mode == 4) {
+        jobs.SetParallel();
     } else {
         jobs.SetSerial();
     }
@@ -51,7 +55,7 @@ struct JobRig {
     explicit JobRig(uint32 mode, const NetServerReplicationDesc& desc = {}, uint32 count = 12,
                     uint32 clients = Clients) noexcept
         : server(types, desc), roots(types.allocator), ids(types.allocator), clientCount(clients) {
-        SetMode(jobs, mode);
+        SetMode(jobs, mode, workers);
         for (uint32 at = 0; at < clients; ++at) {
             Join(at);
         }
@@ -111,6 +115,7 @@ struct JobRig {
 
     ReplicationTypes types;
     ServerSide server;
+    NetJobWorkers workers{4};
     NetJobRunner jobs;
     UniquePtr<ClientSide> clients[Clients];
     uint32 connections[Clients] = {};
@@ -238,7 +243,8 @@ TEST(NetServerJobs_OddWeightsAreReportedInOrder) {
 
     Broken broken;
     SystemAllocator system;
-    String texts[Modes] = {String(system), String(system), String(system), String(system)};
+    String texts[Modes] = {String(system), String(system), String(system), String(system),
+                           String(system)};
     for (uint32 mode = 0; mode < Modes; ++mode) {
         JobRig rig(mode);
         LogCounter logs(rig.types.allocator, &texts[mode]);

@@ -837,6 +837,7 @@ bool NetConnection::WriteContent(NetPacketWriter& packet, uint32 worker) noexcep
 }
 
 void NetConnection::BuildPackets(uint32 worker, bool isDetailed) noexcept {
+    claim_.Take("Two jobs of one send built the packets of the same connection");
     const bool isBuilt =
         state_ == NetConnectionState::Open || state_ == NetConnectionState::Closing;
     if (!isBuilt || isFinishing_) {

@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <NetBase/NetJobRunner.h>
+#include <NetBase/Tests/NetJobWorkers.h>
 #include <NetTestFixtures/NetConnectionBed.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <Platform/Process.h>
@@ -169,11 +170,17 @@ struct Reader final : public NetConnectionClient {
     uint32 frames = 0;
 };
 
-void SetMode(NetJobRunner& runner, uint32 mode) noexcept {
+// 0은 번호 순, 1은 섞은 순서, 2는 다른 스레드, 3은 worker 넷이다.
+constexpr uint32 Modes = 4;
+
+void SetMode(NetJobRunner& runner, uint32 mode, NetJobWorkers& workers) noexcept {
+    runner.SetWorkers(&workers.scheduler);
     if (mode == 1) {
         runner.SetShuffled(11, 4);
     } else if (mode == 2) {
         runner.SetElsewhere();
+    } else if (mode == 3) {
+        runner.SetParallel();
     } else {
         runner.SetSerial();
     }
@@ -275,7 +282,8 @@ void CheckFatal(const char* scenario, const char* message) {
 // 결말과 알림은 한 번씩, 연결 순으로 온다.
 TEST(NetConnectionJobs_ConnectionsFinishInOrderAfterTheirFates) {
     SystemAllocator system;
-    for (uint32 mode = 0; mode < 3; ++mode) {
+    NetJobWorkers workers(4);
+    for (uint32 mode = 0; mode < Modes; ++mode) {
         Writer server(system);
         Reader client;
         NetConnectionBed bed;
@@ -284,7 +292,7 @@ TEST(NetConnectionJobs_ConnectionsFinishInOrderAfterTheirFates) {
         desc.conditions.delayMs = 100.0F;
         REQUIRE((bed.TryInitialize(desc, server, client) && bed.TryConnectAll()));
         server.endpoint = &bed.Server();
-        SetMode(bed.Server().Jobs(), mode);
+        SetMode(bed.Server().Jobs(), mode, workers);
         REQUIRE(bed.RunUntil([&]() noexcept { return IsEveryoneOpen(bed); }, 6 * TicksPerSecond));
         server.isWriting = true;
         bed.Run(TicksPerSecond);
@@ -398,9 +406,10 @@ TEST(NetConnectionJobs_EveryModeSendsTheSamePackets) {
         Array<uint8>(system), Array<uint8>(system), Array<uint8>(system),
         Array<uint8>(system), Array<uint8>(system), Array<uint8>(system),
         Array<uint8>(system), Array<uint8>(system), Array<uint8>(system)};
-    uint64 digests[3] = {};
+    NetJobWorkers workers(4);
+    uint64 digests[Modes] = {};
     Array<NoticeRow> notices(system);
-    for (uint32 mode = 0; mode < 3; ++mode) {
+    for (uint32 mode = 0; mode < Modes; ++mode) {
         Writer server(system);
         Reader client;
         NetConnectionBed bed;
@@ -412,7 +421,7 @@ TEST(NetConnectionJobs_EveryModeSendsTheSamePackets) {
         desc.conditions = NetSimulationPresetConditions(NetSimulationPreset::Mobile);
 #endif
         REQUIRE((bed.TryInitialize(desc, server, client) && bed.TryConnectAll()));
-        SetMode(bed.Server().Jobs(), mode);
+        SetMode(bed.Server().Jobs(), mode, workers);
         const uint64 originNs = bed.NowNs();
         server.isNoting = true;
         server.notesAll = true;

@@ -619,6 +619,7 @@ bool NetServerReplication::WriteStateAs(uint32 worker, uint32 connection, NetPac
         return false;
     }
 
+    target->claim.Take("Two jobs of one send wrote the state of the same connection");
     if (worker >= writers_.Size()) {
         platform::Fatal("NetServerReplication::WriteStateAs needs TryReserveWriters first");
     }

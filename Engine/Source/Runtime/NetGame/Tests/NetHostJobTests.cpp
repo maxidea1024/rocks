@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/UniquePtr.h>
+#include <NetBase/Tests/NetJobWorkers.h>
 #include <NetSocket/NetConditionSimulator.h>
 #include <NetTransport/Tests/NetJobTestSupport.h>
 #include <TestSupport/Test.h>
@@ -18,7 +19,8 @@ namespace {
 
 constexpr uint32 Peers = 6;
 constexpr uint32 Actors = 10;
-constexpr uint32 Modes = 4;
+// 0은 번호 순, 1과 2는 섞은 순서, 3은 다른 스레드, 4는 엔진의 worker다.
+constexpr uint32 Modes = 5;
 constexpr usize LargeBytes = 6'000;
 
 void SetMode(NetJobRunner& jobs, uint32 mode) noexcept {
@@ -26,10 +28,22 @@ void SetMode(NetJobRunner& jobs, uint32 mode) noexcept {
         jobs.SetShuffled(mode * 104'729, mode * 3);
     } else if (mode == 3) {
         jobs.SetElsewhere();
+    } else if (mode == 4) {
+        jobs.SetParallel();
     } else {
         jobs.SetSerial();
     }
 }
+
+// 접속자와 객체마다 다른 무게다. 작업이 여러 스레드에서 부른다.
+class Weights final : public NetPrioritizer {
+public:
+    double Weigh(const NetFilterConnection& connection,
+                 const NetPriorityObject& object) const noexcept override {
+        return object.engineWeight *
+               (1.0 + (connection.connectionId + object.object.filterData) % 3);
+    }
+};
 
 // 한 실행에서 견줄 것이다.
 struct Outcome {
@@ -57,6 +71,7 @@ struct Hall {
         outcome.log.Clear(); // 시작하는 데 걸린 시간이 적혔다
         originNs = table.network.NowNs();
         SetMode(Endpoint().Jobs(), mode);
+        table.Host().SetPrioritizer(&weights);
         for (uint32 at = 0; at < Peers; ++at) {
             table.Connect(peers[at]);
 #if ROCKS_WITH_NET_SIMULATION
@@ -157,6 +172,7 @@ struct Hall {
     }
 
     SettingsTable settings;
+    Weights weights;
     Table table;
     GameLogCounter logs;
     Outcome& out;
@@ -233,6 +249,106 @@ TEST(NetHostJobs_EveryModeSendsTheSamePackets) {
         CHECK((!outcome.log.IsEmpty() && outcome.log.View() == first.log.View()));
         CHECK(outcome.gameLog.View() == first.gameLog.View());
     }
+}
+
+namespace {
+
+// 부른 스레드를 적는다. meeting이 있으면 모두 모일 때까지 저마다 한 번 기다린다.
+class Witness final : public NetPrioritizer {
+public:
+    explicit Witness(uint32 together) noexcept : meeting_(together) {
+    }
+
+    double Weigh(const NetFilterConnection&,
+                 const NetPriorityObject& object) const noexcept override {
+        thread_local const Witness* waited = nullptr;
+        platform::AtomicFetchAdd(&calls, 1u);
+        if (platform::CurrentThreadId() != home_) {
+            platform::AtomicFetchAdd(&away, 1u);
+        }
+
+        if (isMeeting && waited != this) {
+            waited = this;
+            platform::AtomicFetchAdd(&missed, meeting_.Join() ? 0u : 1u);
+        }
+
+        return object.engineWeight;
+    }
+
+    mutable uint32 calls = 0;
+    mutable uint32 away = 0;
+    mutable uint32 missed = 0;
+    bool isMeeting = false;
+
+private:
+    mutable NetJobMeeting meeting_;
+    uint64 home_ = platform::CurrentThreadId();
+};
+
+} // namespace
+
+// 엔진의 worker가 접속자마다의 일을 정말 함께 한다. 설정을 끄거나 worker가 모두 잡혀 있으면 게임
+// 스레드가 모두 하고, 그동안에도 접속자는 받는다. 한 송신이 끝나면 worker를 쥐고 있지 않는다.
+TEST(NetHostJobs_TheEngineWorkersShareTheConnections) {
+    constexpr uint32 Together = 3;
+    Witness witness(Together);
+    SettingsTable settings;
+    Table table(NetMode::DedicatedServer);
+    table.config.settings = &settings.fixture.Context();
+    table.config.gcWorkers = Together - 1;
+    REQUIRE(table.Start());
+    for (uint32 at = 0; at < Together; ++at) {
+        (void)table.Join(at);
+    }
+
+    REQUIRE(table.RunUntil([&]() noexcept {
+        return table.peers[0].started + table.peers[1].started + table.peers[2].started == Together;
+    }));
+    const ObjectHandle score = SpawnReplicated(table);
+    table.Run(5);
+    table.Host().SetPrioritizer(&witness);
+    NetEndpoint& endpoint = table.Host().ServerSession()->Endpoint();
+    int32 turn = 0;
+    const auto play = [&]() noexcept {
+        const uint32 before = witness.calls;
+        uint32 frames[Together] = {};
+        for (uint32 at = 0; at < Together; ++at) {
+            frames[at] = table.peers[at].frames;
+        }
+
+        SetScore(*table.Current(), score, ++turn);
+        table.Run(5);
+        bool isHeard = witness.calls >= before + Together;
+        for (uint32 at = 0; at < Together; ++at) {
+            isHeard = isHeard && table.peers[at].frames > frames[at];
+        }
+
+        return isHeard && endpoint.Jobs().WorkerCount() == 1;
+    };
+    // 접속자 하나를 맡은 스레드는 다른 둘이 들어올 때까지 나가지 않는다.
+    witness.isMeeting = true;
+    CHECK(play());
+    witness.isMeeting = false;
+    CHECK((witness.missed == 0 && witness.away >= Together - 1));
+    const NetStatBlock& stats = endpoint.Stats().Host();
+    CHECK(stats.Distribution(StatTickWorkers).maximum == Together);
+    CHECK(stats.Distribution(StatTickWriteWorkMs).sum > 0.0);
+
+    settings.Set("net.send.parallel", "false");
+    witness.away = 0;
+    CHECK((play() && witness.away == 0));
+    settings.Set("net.send.parallel", "true");
+    {
+        const NetBusyWorkers busy(*table.Current()->GcScheduler());
+        CHECK((play() && witness.away == 0));
+    }
+
+    // World가 바뀌는 동안의 송신에는 worker가 없다.
+    REQUIRE(table.Open("Arena"));
+    CHECK(endpoint.Jobs().WorkerCount() == 1);
+    table.Run(5);
+    CHECK(endpoint.Jobs().WorkerCount() == 1);
+    table.Host().SetPrioritizer(nullptr);
 }
 
 } // namespace rocks::net::test::net_host_job_tests_file
