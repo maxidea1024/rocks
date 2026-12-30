@@ -18,7 +18,9 @@ enum class LightmapUvCheckStatus : uint8 {
     // 검사 채널이 빌드 결과의 채널 수 밖이다.
     Missing,
     // 삼각형이 없다.
-    NoTriangles
+    NoTriangles,
+    // 모든 삼각형의 UV 넓이가 0이다. 덮는 texel이 없어 라이트맵이 빈다(배치에 실패한 새 채널).
+    NoArea
 };
 
 // 한 LOD의 라이트맵 UV 검사 결과다.
@@ -26,7 +28,7 @@ enum class LightmapUvCheckStatus : uint8 {
 //   수"가 이 값이다), 그 판정이 놓친 삼각형은 texel 판정이 1씩 더한다.
 // - outOfBoundsCount: UV 성분 하나라도 [−0.001, 1.001] 밖인 삼각형 수다.
 // - triangleCount: LOD의 삼각형 수다.
-// Missing·NoTriangles면 두 수는 0이다.
+// Missing·NoTriangles·NoArea면 두 수는 0이다.
 struct LightmapUvCheck {
     LightmapUvCheckStatus status = LightmapUvCheckStatus::Ok;
     uint32 overlapCount = 0;
@@ -42,7 +44,9 @@ struct LightmapUvCheck {
 //   double이다.
 // - 작은 삼각형끼리의 겹침: 512 × 512 격자에서 두 번 이상 덮인 몫이 덮은 횟수의 1%를 넘으면, 그
 //   texel을 나눠 쓰는 삼각형도 겹침이다(UE는 굽는 동안 라이트맵 해상도로 본다).
-// - O(n²)이다(UE와 같다). 결과 캐시는 부르는 쪽(굽기 장면 추출)이 한다.
+// - 겹침도 범위 밖도 없고 모든 삼각형의 UV 넓이가 0이면 NoArea다.
+// - 비용은 삼각형 수 × 큰 삼각형(두 배 넓이가 약 0.054 이상) 수다. 0–1을 벗어나 타일로 깐 UV만 큰
+//   삼각형이 많다. 결과 캐시는 부르는 쪽(굽기 장면 추출)이 한다.
 //
 // 예:
 //   auto checked = CheckLightmapUvs(built, static_cast<uint32>(mesh.lightMapCoordinateIndex));
