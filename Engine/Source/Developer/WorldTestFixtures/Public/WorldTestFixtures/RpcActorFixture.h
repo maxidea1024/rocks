@@ -37,7 +37,7 @@ ROCKS_WORLDTESTFIXTURES_API void CallRpcMomentHook(RpcActor* actor, RpcComponent
                                                    RpcMoment moment) noexcept;
 
 ROCKS_CLASS()
-class RpcActor final : public Actor {
+class ROCKS_WORLDTESTFIXTURES_API RpcActor final : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -165,7 +165,7 @@ private:
 };
 
 ROCKS_CLASS()
-class RpcComponent final : public SceneComponent {
+class ROCKS_WORLDTESTFIXTURES_API RpcComponent final : public SceneComponent {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -202,7 +202,7 @@ public:
 
 // Actor와 함께 복제하는 소유 객체다(6.23절).
 ROCKS_CLASS()
-class RpcItem final : public Object {
+class ROCKS_WORLDTESTFIXTURES_API RpcItem final : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
