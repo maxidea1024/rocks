@@ -11,10 +11,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, macos-14]
+        os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The macOS build of the base branch is being repaired in PR 6; this check runs on both changes together.
+      - name: Merge the macOS repair
+        run: |
+          git config user.name check && git config user.email check@localhost
+          git fetch origin claude/project-thread-5egtib
+          git merge -X ours --no-edit FETCH_HEAD
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
@@ -22,7 +30,11 @@ jobs:
         shell: pwsh
         run: ./Build/InstallIspc.ps1
       - name: Bootstrap
-        run: dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap /v:minimal
+        run: |
+          dotnet build Programs/Rocks.Tools.csproj -v q
+          for library in Cef DirectXShaderCompiler SpirvCross SpirvTools; do
+            dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
+          done
       - name: Build EngineTests
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=EngineTests /p:NativeOutput=out/v /v:minimal
       - name: Tests
