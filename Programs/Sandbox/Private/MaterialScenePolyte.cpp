@@ -144,9 +144,11 @@ static_assert(MinDisplacedRatio > OutlierRatio, "a flat image fails the comparis
 constexpr float DisplacedPixels = 1.0f;
 constexpr float DisplacedShadowPixels = 8.0f;
 
-// 원래 삼각형을 그대로 고르는 값과, 잎 다발이 모두 voxel이 되는 값이다.
+// 원래 삼각형을 그대로 고르는 값과, 잎 다발이 모두 voxel이 되는 값이다. 첫 voxel 단계의 오차
+// 5.2 cm가 이 거리에서 5.3픽셀(1.2배로 놓은 다발은 7.0픽셀)이다. 이보다 작은 값이면 삼각형을
+// 고른다.
 constexpr float FinestPixelsPerEdge = 0.01f;
-constexpr float LeavesPixelsPerEdge = 4.0f;
+constexpr float LeavesPixelsPerEdge = 8.0f;
 // 잎 다발의 voxel과 원본에서 다를 수 있는 폭이다: 덮은 넓이의 비, 평균값, 밝기와 거리의 비다.
 constexpr double LeavesAreaTolerance = 0.15;
 constexpr double LeavesValueTolerance = 0.05;
