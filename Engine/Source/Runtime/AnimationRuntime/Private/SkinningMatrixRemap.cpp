@@ -1,5 +1,6 @@
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/SkinningMatrices.h>
+#include <Base/Types.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
@@ -10,13 +11,11 @@ namespace rocks {
 
 namespace {
 
-constexpr usize NotMapped = ~usize(0);
-
 // 행렬식이 세 행 길이의 곱에 견주어 이보다 작으면 납작한 행렬로 본다. float로 구한 행렬이라 한 축의
 // 크기가 0이어도 행렬식은 0이 아닌 반올림 오차가 된다.
 constexpr double FlatMatrixRatio = 1.0e-5;
 
-// 오름차순인 본 목록에서 bone의 자리다. 없으면 NotMapped다.
+// 오름차순인 본 목록에서 bone의 자리다. 없으면 IndexNone다.
 usize FindMappedBone(Span<const uint16> boneMap, uint32 bone) noexcept {
     usize first = 0;
     usize last = boneMap.Size();
@@ -29,7 +28,7 @@ usize FindMappedBone(Span<const uint16> boneMap, uint32 bone) noexcept {
         }
     }
 
-    return first < boneMap.Size() && boneMap[first] == bone ? first : NotMapped;
+    return first < boneMap.Size() && boneMap[first] == bone ? first : IndexNone;
 }
 
 Mat4 MatrixOf(const SkinningMatrix& source) noexcept {
@@ -74,24 +73,24 @@ void RemapPreviousSkinningMatrices(const PoseSkeleton& skeleton, Span<const Tran
     ROCKS_ASSERT(former.matrices.Size() == former.boneMap.Size());
     ROCKS_ASSERT(current.Size() == boneMap.Size() && out.Size() == boneMap.Size());
     // 마지막으로 구한 조상의 움직임(지금 M⁻¹ × 이전 M)이다. 형제들이 같은 조상을 이어서 쓴다.
-    usize movedAncestor = NotMapped;
+    usize movedAncestor = IndexNone;
     bool isMotionValid = false;
     Mat4 motion = Mat4::Identity();
     for (usize index = 0; index < boneMap.Size(); ++index) {
         const uint32 bone = boneMap[index];
         usize mapped = FindMappedBone(former.boneMap, bone);
-        if (mapped != NotMapped) {
+        if (mapped != IndexNone) {
             out[index] = former.matrices[mapped];
             continue;
         }
 
         out[index] = current[index];
-        for (int32 parent = skeleton.ParentIndex(bone); parent >= 0 && mapped == NotMapped;
+        for (int32 parent = skeleton.ParentIndex(bone); parent >= 0 && mapped == IndexNone;
              parent = skeleton.ParentIndex(static_cast<uint32>(parent))) {
             mapped = FindMappedBone(former.boneMap, static_cast<uint32>(parent));
         }
 
-        if (mapped == NotMapped) {
+        if (mapped == IndexNone) {
             continue;
         }
 
