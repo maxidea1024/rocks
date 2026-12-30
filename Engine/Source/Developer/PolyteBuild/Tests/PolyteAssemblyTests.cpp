@@ -790,6 +790,17 @@ TEST(PolyteAssembly_TrimsPartsTogether) {
         PolyteCut cut(allocator);
         REQUIRE(FindPolyteCut(dag, target, cut));
         CHECK(cut.error < error);
+        // 오차는 놓은 크기로 잰다. 가장 크게 놓은 것도 목표를 지킨다.
+        for (usize index = 0; index < cut.clusters.Size(); ++index) {
+            const double lodError = dag.set.clusters[cut.clusters[index]].lodError;
+            const uint32 number = cut.attachments[index];
+            const double placed =
+                number == PolyteNoAttachment
+                    ? lodError
+                    : Placement(dag.attachments[number].transform).Length(lodError);
+            CHECK(placed < error);
+        }
+
         REQUIRE(TrimPolyteDag(dag, target));
         CheckHierarchy(dag, true);
         CHECK(dag.leafTriangles < previous);
