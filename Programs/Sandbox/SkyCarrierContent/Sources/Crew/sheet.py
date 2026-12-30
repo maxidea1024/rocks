@@ -40,7 +40,7 @@ arm=W[:,[bi[q+s] for q in('UpperArm_','Forearm_','Hand_') for s in 'LR']].sum(1)
 for sd,sx in (('L',1),('R',-1)):
     S,E,R=(np.array(q) for q in (rig.pose.bones['UpperArm_'+sd].head,rig.pose.bones['Forearm_'+sd].head,rig.pose.bones['Forearm_'+sd].tail)); m=(X[:,0]*sx>0); q=((X-E)@(R-E))/((R-E)@(R-E)); u=np.where((q>0)[:,None],(R-E)/np.linalg.norm(R-E),(E-S)/np.linalg.norm(E-S)); t=ss(arm,.35,.75)[:,None]*m[:,None]; axis=axis*(1-t)+u*t; wr=np.where(m,np.maximum(wr,ss(q,.55,1.)*ss(arm,.5,.9)),wr)
 axis/=np.linalg.norm(axis,axis=1,keepdims=True); Z=G[:,2]
-off=arm*(.009-.004*wr)+(1-arm)*np.where(Z<1.33,.004+.018*ss(Z,.98,1.10),.022-.014*ss(Z,1.33,1.44)); X=X+nrm(X)*off[:,None]
+off=arm*(.0045-.001*wr)+(1-arm)*np.where(Z<1.33,.004+.009*ss(Z,.98,1.10),.013-.006*ss(Z,1.33,1.44)); X=X+nrm(X)*off[:,None]
 for _ in range(60): X+=.5*(avg(X)-X)*free; X+=(nrm(X)*(.00022-.00014*arm)[:,None])*free
 S=X
 bm=bmesh.new(); bm.from_mesh(me); bm.verts.ensure_lookup_table()

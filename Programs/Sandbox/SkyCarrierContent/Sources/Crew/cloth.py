@@ -79,7 +79,7 @@ PZ=np.load(H+'/poses.npz'); assert list(PZ['bones'])==names; PM=PZ[role]; assert
 for k,f in enumerate(fr): M[k]=PM[f%N]
 def mix(Wt,m): return np.tensordot(Wt,m.reshape(len(names),16),1).reshape(-1,4,4)
 app=lambda A,p:np.einsum('nij,nj->ni',A,p)[:,:3]
-TH=opt('th',.005); FR=opt('fric',.25); GR=np.array([0,0,-opt('grav',.003)]); mv=np.nonzero(w>0)[0]
+TH=opt('th',.0035); FR=opt('fric',.25); GR=np.array([0,0,-opt('grav',.003)]); mv=np.nonzero(w>0)[0]
 def contact(x,tree,ref):
     p=np.empty((len(mv),3)); nn=np.empty((len(mv),3)); ok=np.zeros(len(mv),bool)
     for k,i in enumerate(mv):

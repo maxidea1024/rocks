@@ -375,13 +375,54 @@ def m_plain(g):
     return "one colour parts: paint, bare metal, rubber, lamps", {}
 
 
-def m_crew(g):
+# The blast of a launch in the clothes of the crew. p is the place on the man at rest (cm, arms hanging, he looks at +Y), lee is how far the
+# cloth looks downwind. The cloth only fills and swings outward: inward it would go through the leg.
+FLUTTER_HEIGHT = """
+float x = abs(p.x);
+float legs = smoothstep(13.0, 30.0, p.z) * (1.0 - smoothstep(66.0, 90.0, p.z)) * (1.0 - smoothstep(28.0, 32.0, x));
+float sleeves = smoothstep(22.0, 27.0, x) * smoothstep(91.0, 101.0, p.z) * (1.0 - smoothstep(122.0, 136.0, p.z));
+float side = p.x > 0.0 ? 1.7 : 0.0;
+float gust = 0.75 + 0.25 * sin(t * 5.3 + side * 2.0);
+float wave = 0.55 * sin(p.z * 0.46 + p.y * 0.21 + t * 34.0 + side + 1.3 * sin(t * 6.1 + side)) + 0.45 * sin(p.z * 0.27 - p.x * 0.33 + t * 25.0 - side);
+return amount * gust * saturate(lee * 0.4 + 0.6) * (legs * 2.2 + sleeves * 1.1) * (0.75 + 0.75 * wave);
+"""
+# The tilt of the shading normal by the slope of that height on the screen, in world space.
+FLUTTER_TILT = """
+float3 r1 = cross(dpy, n), r2 = cross(n, dpx);
+float det = dot(dpx, r1);
+return -sign(det) * (dhx * r1 + dhy * r2) / max(abs(det), 1e-6);
+"""
+
+
+def m_crew_cloth(g):
+    """The clothes: m_crew that the wind moves."""
+    height = lambda p, lee: g.custom("the wind in the cloth, cm", FLUTTER_HEIGHT, "Float1", p=p, lee=lee, t=g.time(), amount=g.scalar_param("Flutter", 0.12))
+
+    def carry(value):
+        """From the vertex to the pixel."""
+        node = g.add("Material.VertexInterpolator")
+        g.link(value, node, "Input")
+        return node["PS"]
+
+    place, normal = g.op("Material.PreSkinnedPosition"), g.vertex_normal()
+    lee = g.dot(normal, g.vector_param("Wind", (-0.94, -0.30, 0.15)))
+    over = height(carry(place), carry(lee))
+    at = g.world_position()
+    tilt = g.custom("slope of the wind waves", FLUTTER_TILT, "Float3", n=normal, dpx=g.ddx(at), dpy=g.ddy(at), dhx=g.ddx(over), dhy=g.ddy(over))
+    comment, properties = m_crew(g, g.transform_vector(tilt, "World", "Tangent"))
+    g.out(WorldPositionOffset=g.mul(normal, height(place, lee)))
+    return comment + ", moved by the wind", {**properties, "traits.maxWorldPositionOffset": 4.0}
+
+
+def m_crew(g, tilt=None):
     """Cloth and gear of the deck crew: baked sheets, and up close the threads of the cloth that no sheet has room for."""
     uv = g.uv()
     orm = texture_param(g, "Orm", "T_CrewCloth_ORM", uv, "Masks")
     normal = texture_param(g, "Normal", "T_CrewCloth_Normal", uv, "Normal")["RGB"]
     weave = g.texture("T_CrewWeave_Normal", g.mul(uv, g.scalar_param("WeaveTiles", CREW_WEAVE_TILES)), "Normal")["RGB"]
     slope = g.mul(g.mask(weave, "rg"), g.scalar_param("Weave", 1.0))
+    if tilt is not None:
+        slope = g.add_(slope, g.mask(tilt, "rg"))
     g.surface("DefaultLit", BaseColor=texture_param(g, "BaseColor", "T_CrewCloth_Shooter_BaseColor", uv, "Color")["RGB"], Metallic=orm["B"],
               Roughness=orm["G"], Specular=g.scalar_param("Specular", 0.5),
               Normal=g.normalize(g.append(g.add_(g.mask(normal, "rg"), slope), g.mask(normal, "b"))))
@@ -620,7 +661,7 @@ def m_course_ring(g):
     return "ring of the flight course", {}
 
 
-PARENTS = {"M_CarrierRotor": m_rotor, "M_CourseRing": m_course_ring, "M_JetFlame": m_flame, "M_JetHaze": m_haze, "M_ShockWave": m_wave, "M_VaporCone": m_vapor, "M_CarrierSurface": m_surface, "M_CarrierPlain": m_plain, "M_CarrierCanopy": m_canopy, "M_CarrierEmblem": m_emblem, "M_CarrierDisplay": m_display, "M_CarrierHud": m_hud, "M_CarrierCarbon": m_carbon, "M_CarrierClouds": m_clouds, "M_CarrierCrew": m_crew}
+PARENTS = {"M_CarrierRotor": m_rotor, "M_CourseRing": m_course_ring, "M_JetFlame": m_flame, "M_JetHaze": m_haze, "M_ShockWave": m_wave, "M_VaporCone": m_vapor, "M_CarrierSurface": m_surface, "M_CarrierPlain": m_plain, "M_CarrierCanopy": m_canopy, "M_CarrierEmblem": m_emblem, "M_CarrierDisplay": m_display, "M_CarrierHud": m_hud, "M_CarrierCarbon": m_carbon, "M_CarrierClouds": m_clouds, "M_CarrierCrew": m_crew, "M_CarrierCrewCloth": m_crew_cloth}
 
 
 # The deck crew: one skinned mesh for three people, who differ in their colours. A sheet of cloth is 3.13 m wide and a
@@ -629,6 +670,7 @@ CREW = "SK_CarrierCrew"
 CREW_ROLES = ("Shooter", "Director", "Checker")
 CREW_SHEETS = {"Cloth": {"Weave": 0.8, "Specular": 0.3}, "Gear": {"Weave": 0.0, "Specular": 0.5}}
 CREW_WEAVE_TILES = 122.0
+CREW_PARENTS = {"Cloth": "M_CarrierCrewCloth", "Gear": "M_CarrierCrew"}
 # Polyte culls by the box of the asset: it has to hold the arms at full stretch, not only the pose of the file (cm).
 CREW_REACH = tuple(f"{side}BoundsExtension.{axis}={reach}" for side, reach in (("positive", 60), ("negative", 60)) for axis in "xyz")
 
@@ -786,7 +828,7 @@ def imports(only):
             path = f"{ROOT}/Materials/MI_Crew{sheet}_{role}"
             if wanted(path):
                 fresh(path)
-                run(instance(f"MI_Crew{sheet}_{role}", "M_CarrierCrew", look, {}, {"BaseColor": f"T_Crew{sheet}_{role}_BaseColor",
+                run(instance(f"MI_Crew{sheet}_{role}", CREW_PARENTS[sheet], look, {}, {"BaseColor": f"T_Crew{sheet}_{role}_BaseColor",
                              "Orm": f"T_Crew{sheet}_ORM", "Normal": f"T_Crew{sheet}_Normal"}))
     path = f"{ROOT}/Meshes/{CREW}"
     if wanted(path):

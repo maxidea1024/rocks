@@ -17,6 +17,15 @@ def smooth_shade(o):
 SH=Vector((.19,.02,1.40)); WR=Vector((.392,-.02,.874)); D=(WR-SH); L=D.length; D/=L
 armt=lambda p:(Vector((abs(p[0]),p[1],p[2]))-SH).dot(D)/L
 def isarm(p): x=abs(p[0]); return p[2]>.69 and ((x>.21 and p[2]<1.28) or (x>.245 and p[2]<1.40))
+def slimmer(mesh,rounds):
+    """The scanned model is a body builder; the upper arms lose up to a sixth of their girth towards the bone, so a sleeve over them is no balloon."""
+    n=len(mesh.vertices); X=np.empty(n*3); mesh.vertices.foreach_get('co',X); X=X.reshape(-1,3); e=np.empty(len(mesh.edges)*2,np.int64); mesh.edges.foreach_get('vertices',e); e=e.reshape(-1,2); deg=np.maximum(np.bincount(e.ravel(),minlength=n),1)
+    a=np.array([float(isarm(p)) for p in X])
+    for _ in range(rounds): a=.5*a+.5*(np.bincount(e[:,0],a[e[:,1]],n)+np.bincount(e[:,1],a[e[:,0]],n))/deg
+    Q=np.c_[np.abs(X[:,0]),X[:,1:]]; J=[np.array(q) for q in ((.180,.012,1.378),(.271,.003,1.140),(.375,-.064,.884))]; best=np.full(n,9.); C=Q.copy(); T=np.zeros(n)
+    for i in (0,1): d=J[i+1]-J[i]; t=np.clip((Q-J[i])@d/(d@d),0,1); c=J[i]+t[:,None]*d; r=np.linalg.norm(Q-c,axis=1); m=r<best; best[m]=r[m]; C[m]=c[m]; T[m]=i+t[m]
+    k=np.interp(T,(0,.15,.35,.65,.9,1.1,1.35),(.03,.11,.16,.15,.11,.06,0))*a; Q+=(C-Q)*k[:,None]; Q[:,0]*=np.where(X[:,0]<0,-1,1); mesh.vertices.foreach_set('co',Q.ravel()); mesh.update()
+slimmer(me,25); slimmer(fine,90)
 def islands(bm):
     seen=set(); r=[]
     for v in bm.verts:
@@ -124,20 +133,25 @@ def patch(name,T,x0,x1,z0,z1,front,h,edge=.006,n=36,rad=.010,puff=0,base=.0005,f
         for i in range(n): bm.faces.new((a[i],a[i+1],b[i+1],b[i]) if front else (b[i],b[i+1],a[i+1],a[i]))
     m=bpy.data.meshes.new(name); bm.to_mesh(m); bm.free(); return m
 # ---- hands and feet
-gl=done('Gloves',cut(fine,lambda p:isarm(p) and armt(p)>.90,2,3,6)); 
-bm=bmesh.new(); bm.from_mesh(gl.data); 
-MCP=[Vector(p) for p in ((.411,-.126,.815),(.420,-.109,.800),(.422,-.090,.798),(.412,-.068,.796))]; JT=[Vector(p) for p in ((.419,-.149,.781),(.420,-.160,.759),(.431,-.127,.762),(.432,-.137,.736),(.430,-.099,.758),(.427,-.107,.731),(.420,-.064,.761),(.424,-.063,.737),(.369,-.135,.837),(.370,-.159,.818))]
-FD=Vector((.12,-.35,-.93)).normalized()
+# A thin leather glove: 1.8 mm over the skin. It covers the nails, folds on the palm side of the joints only and has a seam down both sides of every finger.
+MCP=[Vector(p) for p in ((.411,-.126,.815),(.420,-.109,.800),(.422,-.090,.798),(.412,-.068,.796))]
+JT=[(Vector(p),r) for p,r in (((.419,-.149,.781),1),((.420,-.160,.759),.7),((.431,-.127,.762),1),((.432,-.137,.736),.7),((.430,-.099,.758),1),((.427,-.107,.731),.7),((.420,-.064,.761),1),((.424,-.063,.737),.7),((.369,-.135,.837),.8))]
+TIP=[Vector(p) for p in ((.368,-.178,.806),(.418,-.171,.742),(.433,-.147,.719),(.428,-.116,.713),(.426,-.065,.721))]
+FD=Vector((.12,-.35,-.93)).normalized(); half=lambda p:Vector((abs(p.x),p.y,p.z))
+bm=cut(fine,lambda p:isarm(p) and armt(p)>.90,2,1,6)
+tips=[v for v in bm.verts if min((half(v.co)-t).length for t in TIP)<.021]
+for _ in range(22): bmesh.ops.smooth_vert(bm,verts=tips,factor=.5,use_axis_x=True,use_axis_y=True,use_axis_z=True)
+bm.normal_update()
 def glv(v):
-    p=Vector((abs(v.co.x),v.co.y,v.co.z)); n=Vector((v.normal.x*(1 if v.co.x>0 else -1),v.normal.y,v.normal.z)); o=lerp(.0045,.0034,(armt(p)-.95)/.1); back=ss(.25,.6,n.x)
-    d=min((p-a.lerp(b,clamp((p-a).dot(b-a)/(b-a).length_squared))).length for a,b in zip(MCP,MCP[1:])); o+=.0028*ss(.0215,.0185,d)*back
-    for j in JT:
-        if (p-j).length<.020: t=(p-j).dot(FD); o+=-.0013*(math.exp(-(t/.0016)**2)+.8*math.exp(-((t-.0055)/.0015)**2)+.7*math.exp(-((t+.0055)/.0015)**2))
-    return o+.0011*noise.noise(Vector((p.x*90,p.y*90,p.z*160)))+.0009*noise.noise(p*42)
+    p=half(v.co); n=Vector((v.normal.x*(1 if v.co.x>0 else -1),v.normal.y,v.normal.z)); near=min((p-t).length for t in TIP); o=.0004+.0011*ss(.021,.008,near); out=min((p-m).dot(FD) for m in MCP)
+    for j,r in JT:
+        d=(p-j).length
+        if d<.017: t=(p-j).dot(FD)+.0012*noise.noise(p*150); o-=.0009*r*ss(.1,.6,-n.x)*(math.exp(-(t/.0010)**2)+.6*math.exp(-((t-.0038)/.0009)**2))*ss(.017,.011,d)
+    o+=.0008*math.exp(-(n.x/.14)**2)*ss(.012,.022,out)*ss(.004,.010,near)
+    return o+.0005*noise.noise(Vector((p.x*70,p.y*70,p.z*110)))+.0003*noise.noise(p*190)*ss(.3,-.1,abs(n.x)-.4)
 gd={v:v.co+v.normal*glv(v) for v in bm.verts}
 for v,c in gd.items(): v.co=c
-bm.to_mesh(gl.data); bm.free()
-s=gl.modifiers.new('s','SOLIDIFY'); s.thickness=.0016; s.offset=1; bake(gl)
+gl=done('Gloves',bm); s=gl.modifiers.new('s','SOLIDIFY'); s.thickness=.0014; s.offset=1; bake(gl)
 parts=[]; soles=[]; laces=[]
 for sx in (1,-1):
     P=[v.co.copy() for v in fine.vertices if v.co.x*sx>.02 and v.co.z<.26]
@@ -196,7 +210,7 @@ for v in bt.verts:
         nr=max(r+.002,lerp(r,want,1-ss(.62,.80,z))); f=nr/r; v.co.x=s*max(.006,ax+dx*f); v.co.y=ay+dy*f
 tr=done('Trousers',bt)
 # ---- jersey, tucked into the trousers
-bj=cut(me,lambda p:(isarm(p) and armt(p)<.985) or (not isarm(p) and .93<p.z<1.468+(p.y+.08)*.25),1,34); finer(bj); shell(bj,lambda p:lerp(.015,.0065,armt(p)**2) if isarm(p) else lerp(lerp(.002,.020,(p.z-.98)/.10),.006,(p.z-1.33)/.12)); span(bj,lambda p:.012*ss(.97,1.05,p.z),lambda p:not isarm(p) and p.z>1.0); je=done('Jersey',bj)
+bj=cut(me,lambda p:(isarm(p) and armt(p)<.985) or (not isarm(p) and .93<p.z<1.468+(p.y+.08)*.25),1,34); finer(bj); shell(bj,lambda p:lerp(.008,.005,armt(p)**2) if isarm(p) else lerp(lerp(.002,.020,(p.z-.98)/.10),.006,(p.z-1.33)/.12)); span(bj,lambda p:.012*ss(.97,1.05,p.z),lambda p:not isarm(p) and p.z>1.0); je=done('Jersey',bj)
 def pin(o,fn):
     g=o.vertex_groups.new(name='pin')
     for v in o.data.vertices:
@@ -439,11 +453,11 @@ join('BootSeams',bs)
 # wrist straps of the gloves
 TG=bvh(gl); gs=[]
 for sx in (1,-1):
-    q=[v.co for v in gl.data.vertices if v.co.x*sx>0 and .99<armt(v.co)<1.04]; c=sum(q,Vector())/len(q); ax=Vector((D.x*sx,D.y,D.z)); u=ax.cross(Vector((0,1,0))).normalized(); w=ax.cross(u); P=[];Q=[]
+    q=[v.co for v in gl.data.vertices if v.co.x*sx>0 and .975<armt(v.co)<1.0]; c=sum(q,Vector())/len(q); ax=Vector((D.x*sx,D.y,D.z)); u=ax.cross(Vector((0,1,0))).normalized(); w=ax.cross(u); P=[];Q=[]
     for i in range(65):
         a=2*math.pi*i/64; d=u*math.cos(a)+w*math.sin(a); h=TG.ray_cast(c+d*.09,-d)
         if h[0] and (h[0]-c).length<.06: P.append(h[0]+d*.0004); Q.append(d)
-    if len(P)>40: gs.append(ribbon('g',relax(P,3),Q,.024,.0026))
+    if len(P)>40: gs.append(ribbon('g',relax(P,2),Q,.016,.0016))
     else: print('Error STRAP',len(P),c)
 join('GloveStraps',gs)
 # radio pouch on the belt, at the back of the right hip
