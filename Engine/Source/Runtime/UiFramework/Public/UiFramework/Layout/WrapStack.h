@@ -11,6 +11,10 @@ struct ROCKS_UIFRAMEWORK_API WrapSlot {
     bool forceNewLine = false;
     bool fillEmptySpace = false;
     float fillLineWhenSizeLessThan = 0;
+    // 켜면 줄보다 긴 항목을 줄 길이로 줄인다(UE SWrapBox에는 없다 — 긴 항목은 한도 밖으로 넘친다).
+    // 줄일 수 있는 내용에 쓴다: 말줄임하는 글, 채움 칸이 있는 상자.
+    // 예: 좁은 패널의 체크 상자 줄 — TryAddSlot(check, {.shrinksToLine = true}).
+    bool shrinksToLine = false;
     SlotPlacement placement{};
 
     bool IsValid() const noexcept;
