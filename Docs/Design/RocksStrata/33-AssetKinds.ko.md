@@ -276,7 +276,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - New Folder는 `AssetBrowserActions::CreateFolder`(동작 종류 CreateFolder — 실패 문구 "create a folder at")다. 이름은 `DuplicateNameSequence("NewFolder")` 후보를 차례로 `AddFolder`에 넘기고 AlreadyExists면 다음 후보다. 폴더 카드 문맥 메뉴 Folder 묶음에는 New Folder·New Level(그 폴더 안)이 있다.
    - `/Game` 판정(마운트 뿌리 포함)은 `AssetBrowserGamePath.h`의 `IsAssetBrowserGamePath` 하나다(`ParseLogicalPath`는 뿌리를 받지 않는다).
    - 빈 폴더 이름 바꾸기는 기존 Rename(서비스 Move의 디렉터리 이동)이고 색인 폴더 목록은 같은 호출의 이름 바꾸기 검색이 바꾼다.
-   - self-test `CheckNewFolder`: All·`/Engine` 꺼짐, `/Game` 켜짐, Add 메뉴 열림·캡처 `AssetBrowserAdd.ppm`(직접 확인), NewFolder·NewFolder1, 배치 뒤 이름 편집, 확정하면 SelfTestFolder로 바뀜.
+   - self-test `CheckNewFolder`: All·`/Engine` 꺼짐, `/Game` 켜짐, Add 메뉴 열림·캡처 `AssetBrowserAdd.ppm`(직접 확인), Audio 묶음을 펼친 캡처 `AssetBrowserAddAudio.ppm`, NewFolder·NewFolder1, 배치 뒤 이름 편집, 확정하면 SelfTestFolder로 바뀜.
 8. **ST8d4c 구현 기록**(2026-12-12): 위 5대로 했다. 더한 것:
    - 종류 등록부는 `CanCreate(type)`(정확히 그 타입의 종류에 `create`가 있는지 — 부모 사슬은 보지 않는다, 만들 타입이 정해져야 한다)와 `Create(args)`(없으면 NotFound, 있으면 결과 그대로)를 준다. 시험 `AssetKindRegistry_CreateCallsTheCreatorOfTheKind`.
    - 셸 레벨 종류의 `create`는 `EditorAssetSession::CreateLevel`을 부르고, 실패하면 Error 로그와 오류 창("The level could not be created ({Error}, {Diagnostic}).", `Levels.Error.Create`)을 띄운 뒤 실패를 돌려준다.
