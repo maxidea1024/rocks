@@ -57,35 +57,8 @@ Result<void> BuildFallback(const PolyteDag& dag, const StaticMeshBuildResult& me
     return Result<void>::Success();
 }
 
-// 본의 영향을 본 번호와 가중치로 나눈 것이다. 정적 메시는 비어 있다.
-struct SkinArrays {
-    explicit SkinArrays(Allocator& allocator) noexcept : bones(allocator), weights(allocator) {
-    }
-
-    uint32 influencesPerVertex = 0;
-    uint32 boneCount = 0;
-    Array<uint16> bones;
-    Array<uint16> weights;
-};
-
-Result<void> FillSkinArrays(const SkinnedMeshBuildResult& mesh, SkinArrays& out) noexcept {
-    out.influencesPerVertex = mesh.influencesPerVertex;
-    out.boneCount = static_cast<uint32>(mesh.boneMap.Size());
-    if (!out.bones.TryReserve(mesh.influences.Size()) ||
-        !out.weights.TryReserve(mesh.influences.Size())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (const BoneInfluence& influence : mesh.influences) {
-        (void)out.bones.TryPushBack(influence.boneIndex);
-        (void)out.weights.TryPushBack(influence.weight);
-    }
-
-    return Result<void>::Success();
-}
-
 // 계층을 만들고 적는다. 만들 수 없는 메시면 out.issue를 채우고 성공이다.
-Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const SkinArrays& skin,
+Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const PolyteSkinArrays& skin,
                             const VirtualGeometrySettings& settings, WorkerScheduler* scheduler,
                             Allocator& temporary, PolyteDag& dag, MeshPolyteBuild& out) noexcept {
     if (!HasPolyteSections(mesh) || !AreMeshVoxelSettingsValid(settings)) {
@@ -99,10 +72,7 @@ Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const SkinArrays&
 
     PolyteDagInput input = MeshPolyteDagInput(settings, scheduler, &temporary);
     input.vertices = PolyteVerticesOf(mesh, source);
-    input.vertices.influencesPerVertex = skin.influencesPerVertex;
-    input.vertices.boneCount = skin.boneCount;
-    input.vertices.bones = skin.bones.View();
-    input.vertices.boneWeights = skin.weights.View();
+    SetPolyteSkin(skin, input.vertices);
     input.indices = mesh.indices.View();
     input.triangleSections = source.sections.View();
     PolyteDagIssue dagIssue = PolyteDagIssue::None;
@@ -215,8 +185,8 @@ Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
 
     const StaticMeshBuildResult& shape = out.displaced ? displaced : mesh;
     PolyteDag dag(temporary);
-    if (auto built =
-            BuildHierarchy(shape, SkinArrays(temporary), settings, scheduler, temporary, dag, out);
+    if (auto built = BuildHierarchy(shape, PolyteSkinArrays(temporary), settings, scheduler,
+                                    temporary, dag, out);
         !built || out.issue != PolyteCookIssue::None) {
         return built;
     }
@@ -246,8 +216,8 @@ Result<void> BuildSkinnedMeshPolyte(const SkinnedMeshBuildResult& mesh,
     Allocator& allocator = out.fallback.positions.GetAllocator();
     Allocator& temporary = scratch != nullptr ? *scratch : allocator;
     out = MeshPolyteBuild(allocator);
-    SkinArrays skin(temporary);
-    if (auto filled = FillSkinArrays(mesh, skin); !filled) {
+    PolyteSkinArrays skin(temporary);
+    if (auto filled = FillPolyteSkin(mesh, skin); !filled) {
         return filled;
     }
 

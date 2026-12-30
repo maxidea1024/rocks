@@ -9,7 +9,7 @@
 // 쿠킹이 읽는다(Docs/Design/Polyte 1.4절, 8.4절). voxel 값은 shapePreservation이
 // Voxelize일 때만 쓴다(10.5절). UE가 여기에 두는 DisplacementMaps는
 // StaticMesh::displacementMaps(Docs/Design/Polyte 9.8.1절)이고 NaniteAssemblyData는
-// StaticMesh::assembly다(같은 문서 11.2절).
+// StaticMesh::assembly와 SkeletalMesh::assembly다(같은 문서 11.2절).
 namespace rocks {
 
 // 먼 거리에서 형상을 지키는 방식이다(UE ENaniteShapePreservation — 값 순서가 같다).

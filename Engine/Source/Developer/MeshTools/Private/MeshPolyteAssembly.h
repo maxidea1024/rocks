@@ -7,24 +7,11 @@
 #include <PolyteBuild/PolyteAttachment.h>
 #include <PolyteBuild/PolyteHeightMap.h>
 
+#include "MeshAssemblyHierarchy.h"
 #include "MeshPolyteBuild.h"
 
-// 조립 메시의 계층과 대체 메시, 펼친 메시를 만든다(Docs/Design/Polyte 11.3절·11.7절).
+// 정적 조립 메시의 계층과 대체 메시, 펼친 메시를 만든다(Docs/Design/Polyte 11.3절·11.7절).
 namespace rocks::mesh_cook {
-
-// 대체 메시와 펼친 메시의 삼각형 상한이다. 붙임이 수천 개면 다 편 원본은 수천만 개다.
-inline constexpr uint32 MeshAssemblyMaxTriangles = 2'000'000;
-
-// 펼친 메시의 상대 오차다. 거리장의 칸은 이보다 훨씬 크다.
-inline constexpr float MeshAssemblyExpandedError = 0.1f;
-
-// 부품 하나의 모양이다.
-struct MeshAssemblyPartShape {
-    // 빌드 결과다(변위를 굽는 부품이면 민 것). 삼각형이 없어도 된다.
-    const StaticMeshBuildResult* mesh = nullptr;
-    // 부품의 머티리얼 슬롯 번호마다의 조립 메시 슬롯 번호다. 범위를 넘는 슬롯은 0번이 된다.
-    Span<const uint32> slots;
-};
 
 struct MeshAssemblyShapeInput {
     // 바탕 메시다. 삼각형이 없어도 된다.

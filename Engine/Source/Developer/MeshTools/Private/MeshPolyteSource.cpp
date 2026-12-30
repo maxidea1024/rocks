@@ -70,4 +70,27 @@ bool HasPolyteSections(const StaticMeshBuildResult& mesh) noexcept {
     return true;
 }
 
+Result<void> FillPolyteSkin(const SkinnedMeshBuildResult& mesh, PolyteSkinArrays& out) noexcept {
+    out.influencesPerVertex = mesh.influencesPerVertex;
+    out.boneCount = static_cast<uint32>(mesh.boneMap.Size());
+    if (!out.bones.TryReserve(mesh.influences.Size()) ||
+        !out.weights.TryReserve(mesh.influences.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const BoneInfluence& influence : mesh.influences) {
+        (void)out.bones.TryPushBack(influence.boneIndex);
+        (void)out.weights.TryPushBack(influence.weight);
+    }
+
+    return Result<void>::Success();
+}
+
+void SetPolyteSkin(const PolyteSkinArrays& skin, PolyteSourceVertices& out) noexcept {
+    out.influencesPerVertex = skin.influencesPerVertex;
+    out.boneCount = skin.boneCount;
+    out.bones = skin.bones.View();
+    out.boneWeights = skin.weights.View();
+}
+
 } // namespace rocks::mesh_cook

@@ -96,8 +96,9 @@ Result<void> AppendCopy(uint32 vertex, StaticMeshBuildResult& mesh,
 }
 
 // 줄인 메시의 tangent를 다시 구한다. 꼭짓점마다 다르면 정점을 나눈다(UE는 나누지 않아 UV가 거울처럼
-// 뒤집히는 경계의 tangent가 한쪽 것이 된다).
-Result<void> RebuildTangents(StaticMeshBuildResult& mesh, Allocator& scratch) noexcept {
+// 뒤집히는 경계의 tangent가 한쪽 것이 된다). sources는 정점마다 나누기 전의 정점 번호다.
+Result<void> RebuildTangents(StaticMeshBuildResult& mesh, Allocator& scratch,
+                             Array<uint32>& sources) noexcept {
     Array<Vec3> cornerTangents(scratch);
     Array<float> cornerSigns(scratch);
     if (!cornerTangents.TryResize(mesh.indices.Size()) ||
@@ -114,19 +115,16 @@ Result<void> RebuildTangents(StaticMeshBuildResult& mesh, Allocator& scratch) no
     const uint32 vertices = mesh.VertexCount();
     mesh.tangents.Clear();
     mesh.binormalSigns.Clear();
-    // 정점마다 갈라져 나온 다음 정점과 처음 정점이다.
+    // 정점마다 갈라져 나온 다음 정점이다.
     Array<uint32> nextCopy(scratch);
-    Array<uint32> sources(scratch);
     Array<uint8> assigned(scratch);
     if (!mesh.tangents.TryResize(vertices) || !mesh.binormalSigns.TryResize(vertices) ||
-        !nextCopy.TryResize(vertices) || !sources.TryResize(vertices) ||
-        !assigned.TryResize(vertices)) {
+        !nextCopy.TryResize(vertices) || !assigned.TryResize(vertices)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     for (uint32 vertex = 0; vertex < vertices; ++vertex) {
         nextCopy[vertex] = NoVertex;
-        sources[vertex] = vertex;
     }
 
     for (usize corner = 0; corner < mesh.indices.Size(); ++corner) {
@@ -211,14 +209,25 @@ void FinishSections(StaticMeshBuildResult& mesh) noexcept {
 } // namespace
 
 Result<void> TakePolyteMesh(const PolyteFallbackMesh& built, Span<const MeshBuildSection> sections,
-                            Allocator& scratch, StaticMeshBuildResult& out) noexcept {
+                            Allocator& scratch, StaticMeshBuildResult& out,
+                            Array<uint32>* sources) noexcept {
     using namespace mesh_polyte_mesh;
     if (auto copied = CopyVertices(built, sections, out); !copied) {
         return copied;
     }
 
+    Array<uint32> local(scratch);
+    Array<uint32>& numbers = sources != nullptr ? *sources : local;
+    if (auto sized = numbers.TryResize(out.positions.Size()); !sized) {
+        return sized;
+    }
+
+    for (uint32 vertex = 0; vertex < numbers.Size(); ++vertex) {
+        numbers[vertex] = vertex;
+    }
+
     if (!built.format.tangents) {
-        if (auto made = RebuildTangents(out, scratch); !made) {
+        if (auto made = RebuildTangents(out, scratch, numbers); !made) {
             return made;
         }
     }

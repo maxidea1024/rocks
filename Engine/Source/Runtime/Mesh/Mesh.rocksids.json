@@ -1705,6 +1705,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMesh::assembly",
+      "id": "127cbc93d601438a969d486d66361fbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMesh::boneDrawSize",
       "id": "c0c311725be34895afa29054667f01f8",
       "aliases": [],

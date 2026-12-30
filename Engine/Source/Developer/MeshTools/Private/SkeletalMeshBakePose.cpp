@@ -381,7 +381,7 @@ Span<const Transform> SkeletalMeshBakePoses::PoseOf(uint32 lod) const noexcept {
 bool SkeletalMeshLodBakesPose(const SkeletalMesh& mesh, uint32 lod) noexcept {
     const SkeletalMeshSourceLod& source = mesh.sourceLods[lod];
     if ((source.bakePose.IsNull() && source.bakePoseOverride.IsNull()) ||
-        !ChooseSkeletalLodBuild(mesh, lod).hasInput) {
+        !ChooseSkeletalLodBuild(mesh, lod).IsCooked()) {
         return false;
     }
 

@@ -190,6 +190,18 @@ Result<void> AddObjectBuildDependency(const AssetTypeHookContext& context, Objec
                                                               : sink.Add(id.Value());
 }
 
+// 조립 메시의 부품을 모은다. 빈 handle도 넣는다.
+Result<void> ListAssemblyParts(const MeshAssembly& assembly, Array<ObjectHandle>& out) noexcept {
+    for (usize part = 0; part < assembly.parts.Size(); ++part) {
+        if (!out.TryPushBack(assembly.parts[part].staticMesh.Handle()) ||
+            !out.TryPushBack(assembly.parts[part].skeletalMesh.Handle())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 쿠킹이 삼각형을 읽는 다른 메시다: complex 충돌 메시(그 충돌 LOD를 굽는다 — UE
 // GetPhysicsTriMeshDataCheckComplex)와 거리장 대체 메시(Docs/Design/Renderer 37.5a절). 메시를 미는
 // 높이 그림과 조립 메시의 부품도 원본을 읽는다(Docs/Design/Polyte 9.8.4절·11.7절).
@@ -228,12 +240,8 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
                 }
             }
 
-            const StructRefArray<MeshAssemblyPart>& parts = mesh.assembly.parts;
-            for (usize part = 0; part < parts.Size(); ++part) {
-                if (!polyteInputs.TryPushBack(parts[part].staticMesh.Handle()) ||
-                    !polyteInputs.TryPushBack(parts[part].skeletalMesh.Handle())) {
-                    return Result<void>::Failure(ErrorCode::OutOfMemory);
-                }
+            if (auto listed = ListAssemblyParts(mesh.assembly, polyteInputs); !listed) {
+                return listed;
             }
         }
     }
@@ -255,6 +263,7 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
 // MeshAnimationAssets 6.8.7절 5). 굽는 LOD가 없는 메시는 스켈레톤이 바뀌어도 다시 쿠킹하지 않는다.
 // LOD 설정 에셋을 쓰면 뺄 본은 쿠킹이 에셋에서 다시 정하므로(6.9.3절 4), 굽는지 따지지 않고 메시의
 // 클립을 모두 더한다. 에셋의 클립은 에셋의 hook이 더한다.
+// 조립 메시의 부품도 원본을 읽는다(Docs/Design/Polyte 11.7절).
 Result<void> SkeletalMeshBuildDependencies(const AssetTypeHookContext& context,
                                            AssetDependencySink& sink) noexcept {
     if (auto base = context.CallBaseBuildDependencies(sink); !base) {
@@ -263,6 +272,7 @@ Result<void> SkeletalMeshBuildDependencies(const AssetTypeHookContext& context,
 
     ObjectHandle skeleton;
     ObjectHandle settings;
+    Array<ObjectHandle> parts(context.registry.ObjectAllocator());
     {
         auto borrowed = context.registry.Resolve<SkeletalMesh>(context.access, context.object);
         if (!borrowed) {
@@ -276,6 +286,12 @@ Result<void> SkeletalMeshBuildDependencies(const AssetTypeHookContext& context,
 
         const SkeletalMesh& mesh = *value.Value();
         settings = mesh.lodSettings.Handle();
+        if (mesh.virtualGeometry.enabled) {
+            if (auto listed = ListAssemblyParts(mesh.assembly, parts); !listed) {
+                return listed;
+            }
+        }
+
         for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
             if (settings.IsNull() && !SkeletalMeshLodBakesPose(mesh, lod)) {
                 continue;
@@ -298,6 +314,12 @@ Result<void> SkeletalMeshBuildDependencies(const AssetTypeHookContext& context,
 
     if (auto added = AddObjectBuildDependency(context, settings, sink); !added) {
         return added;
+    }
+
+    for (const ObjectHandle part : parts) {
+        if (auto added = AddObjectBuildDependency(context, part, sink); !added) {
+            return added;
+        }
     }
 
     return AddObjectBuildDependency(context, skeleton, sink);

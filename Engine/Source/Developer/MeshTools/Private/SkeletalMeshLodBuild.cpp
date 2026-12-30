@@ -18,7 +18,7 @@ namespace skeletal_mesh_lod_build {
 // 기준 LOD의 섹션 가운데 lod를 만들 때 빼는 것을 고른다.
 Result<void> FindDroppedSections(const SkeletalMesh& mesh, uint32 lod,
                                  const SkeletalLodBuildChoice& choice, Array<uint8>& out) noexcept {
-    const uint32 sections = choice.data->polygonGroupCount;
+    const uint32 sections = choice.SectionCount();
     if (auto reserved = out.TryReserve(sections); !reserved) {
         return reserved;
     }
@@ -73,7 +73,17 @@ Result<void> Reduce(const SkeletalLodBuildArgs& args, const SkinnedMeshBuildResu
     input.priorityBones = args.plan->priorityBones.View();
     input.prioritySections = args.plan->prioritySections.View();
     input.priorityWeight = args.plan->priorityWeight;
-    input.droppedSections = args.plan->droppedSections.View();
+    // 조립 메시의 앞 LOD에는 부품의 섹션이 뒤에 더 있다. 그 섹션은 빼지 않는다.
+    Array<uint8> dropped(args.scratch != nullptr ? *args.scratch : out.influences.GetAllocator());
+    if (!args.plan->droppedSections.IsEmpty()) {
+        if (!dropped.TryAppend(args.plan->droppedSections.View()) ||
+            (dropped.Size() < base.mesh.sections.Size() &&
+             !dropped.TryResize(base.mesh.sections.Size()))) {
+            return Fail(ErrorCode::OutOfMemory, failure);
+        }
+    }
+
+    input.droppedSections = dropped.View();
     input.scratch = args.scratch;
     auto reduced = ReduceSkinnedMeshLod(input, out);
     return reduced ? Result<void>::Success() : Fail(reduced.Error(), failure);
@@ -186,7 +196,7 @@ Result<void> ReadSkeletalLodPlan(const SkeletalMesh& mesh, uint32 lod,
     out.bonesToRemove.Clear();
     out.clothBones.Clear();
     out.bakePose.Clear();
-    if (!out.choice.hasInput) {
+    if (!out.choice.IsCooked()) {
         return Result<void>::Success();
     }
 
@@ -209,7 +219,7 @@ Result<void> ReadSkeletalLodPlan(const SkeletalMesh& mesh, uint32 lod,
         }
 
         for (const int32 section : source.sectionsToPrioritize) {
-            if (section < 0 || static_cast<uint32>(section) >= out.choice.data->polygonGroupCount) {
+            if (section < 0 || static_cast<uint32>(section) >= out.choice.SectionCount()) {
                 continue;
             }
 

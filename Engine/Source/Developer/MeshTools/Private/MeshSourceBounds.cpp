@@ -1,5 +1,6 @@
 #include "MeshSourceBounds.h"
 
+#include "MeshAssemblyPlacement.h"
 #include "MeshBuildInternal.h"
 #include "SkeletalMeshLodChoice.h"
 #include "StaticMeshLodInputs.h"
@@ -133,7 +134,7 @@ Result<bool> ReadSourceBox(Allocator& allocator, ObjectRegistry& registry,
 // 부품과 그것을 놓은 자리다. 부품을 읽는 동안 메시를 빌린 채 두지 않으려고 옮겨 둔다.
 struct PlacedMesh {
     ObjectHandle mesh{};
-    Transform transform;
+    mesh_cook::MeshPlacement place;
 };
 
 // 조립 메시를 이보다 깊이 따라가지 않는다(쿠킹도 거절한다).
@@ -160,7 +161,8 @@ Result<bool> ReadStaticMeshBase(Allocator& allocator, ObjectRegistry& registry,
             continue;
         }
 
-        const PlacedMesh entry{mesh.assembly.parts[part].staticMesh.Handle(), attachment.transform};
+        const PlacedMesh entry{mesh.assembly.parts[part].staticMesh.Handle(),
+                               mesh_cook::PlacementOf(attachment.transform)};
         if (auto pushed = placed.TryPushBack(entry); !pushed) {
             return Result<bool>::Failure(pushed.Error());
         }
@@ -185,13 +187,109 @@ Result<bool> ReadStaticMeshBase(Allocator& allocator, ObjectRegistry& registry,
     return ReadSourceBox(allocator, registry, access, object, input, box);
 }
 
+// 스킨 조립 메시의 부품과 자리다. 본에 상대적인 자리는 bind pose로 옮긴다(Docs/Design/Polyte
+// 11.6.1절).
+Result<void> ListSkeletalParts(Allocator& allocator, const SkeletalMesh& mesh,
+                               Array<PlacedMesh>& placed) noexcept {
+    if (mesh.assembly.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<Mat4d> bindPoses(allocator);
+    if (auto read = mesh_cook::ReadBindPoses(mesh.bones, bindPoses); !read) {
+        return read;
+    }
+
+    for (const MeshAssemblyAttachment& attachment : mesh.assembly.attachments) {
+        // 틀린 붙임은 쿠킹이 알린다.
+        const auto number = static_cast<usize>(attachment.part);
+        if (attachment.part < 0 || number >= mesh.assembly.parts.Size() ||
+            mesh_cook::FindMeshAssemblyBonesProblem(mesh.bones, attachment.bones.View()) !=
+                nullptr) {
+            continue;
+        }
+
+        const MeshAssemblyPart& part = mesh.assembly.parts[number];
+        PlacedMesh entry;
+        entry.mesh = part.staticMesh.Handle().IsNull() ? part.skeletalMesh.Handle()
+                                                       : part.staticMesh.Handle();
+        entry.place = mesh_cook::PlacementOf(attachment.transform);
+        if (attachment.space == MeshAssemblySpace::BoneRelative) {
+            entry.place = mesh_cook::PlaceOnBones(entry.place, mesh.bones, bindPoses.View(),
+                                                  attachment.bones.View());
+        }
+
+        if (auto pushed = placed.TryPushBack(entry); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> ReadSkeletalMeshBase(Allocator& allocator, ObjectRegistry& registry,
+                                  const ObjectAccessContext& access, ObjectHandle object,
+                                  Box<double>& box, Array<PlacedMesh>& placed) noexcept {
+    auto borrowed = registry.Resolve<SkeletalMesh>(access, object);
+    if (!borrowed) {
+        return Result<bool>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<bool>::Failure(value.Error());
+    }
+
+    const SkeletalMesh& mesh = *value.Value();
+    if (auto listed = ListSkeletalParts(allocator, mesh, placed); !listed) {
+        return Result<bool>::Failure(listed.Error());
+    }
+
+    // 쿠킹은 원본 없는 LOD를 빼고 남은 첫 LOD의 상자를 쓴다.
+    for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
+        const SkeletalLodBuildChoice choice = ChooseSkeletalLodBuild(mesh, lod);
+        if (choice.emptyBase) {
+            break;
+        }
+
+        if (!choice.hasInput) {
+            continue;
+        }
+
+        // 스킨 메시 빌드는 buildScale을 쓰지 않는다(SkinnedMeshBuilder — 보존 필드).
+        SourceBoxInput input;
+        input.data = choice.data;
+        input.degenerateThreshold =
+            choice.settings.removeDegenerates ? choice.settings.thresholdPosition : 0.0f;
+        input.positiveExtension = mesh.positiveBoundsExtension;
+        input.negativeExtension = mesh.negativeBoundsExtension;
+        return ReadSourceBox(allocator, registry, access, object, input, box);
+    }
+
+    return Result<bool>::Success(false);
+}
+
+// 바탕의 상자를 box에, 부품과 자리를 placed에 쓴다.
+Result<bool> ReadMeshBase(Allocator& allocator, ObjectRegistry& registry,
+                          const ObjectAccessContext& access, ObjectHandle object, Box<double>& box,
+                          Array<PlacedMesh>& placed) noexcept {
+    auto type = registry.AcquireType(access, object);
+    if (!type) {
+        return Result<bool>::Failure(type.Error());
+    }
+
+    return type.Value().Id() == TypeIdOf<SkeletalMesh>()
+               ? ReadSkeletalMeshBase(allocator, registry, access, object, box, placed)
+               : ReadStaticMeshBase(allocator, registry, access, object, box, placed);
+}
+
 // 조립 메시는 바탕과, 놓은 자리마다의 부품 상자를 모두 감싼다(Docs/Design/Polyte 11.7절). 부품
 // 패키지는 메시를 열 때 함께 열려 있다.
-Result<bool> ReadStaticMeshTree(Allocator& allocator, ObjectRegistry& registry,
-                                const ObjectAccessContext& access, ObjectHandle object,
-                                uint32 depth, Box<double>& box) noexcept {
+Result<bool> ReadMeshTree(Allocator& allocator, ObjectRegistry& registry,
+                          const ObjectAccessContext& access, ObjectHandle object, uint32 depth,
+                          Box<double>& box) noexcept {
     Array<PlacedMesh> placed(allocator);
-    auto found = ReadStaticMeshBase(allocator, registry, access, object, box, placed);
+    auto found = ReadMeshBase(allocator, registry, access, object, box, placed);
     if (!found || placed.IsEmpty()) {
         return found;
     }
@@ -214,7 +312,7 @@ Result<bool> ReadStaticMeshTree(Allocator& allocator, ObjectRegistry& registry,
         }
 
         Box<double> partBox;
-        auto read = ReadStaticMeshTree(allocator, registry, access, part, depth + 1, partBox);
+        auto read = ReadMeshTree(allocator, registry, access, part, depth + 1, partBox);
         if (!read) {
             return read;
         }
@@ -225,10 +323,10 @@ Result<bool> ReadStaticMeshTree(Allocator& allocator, ObjectRegistry& registry,
             }
 
             for (uint32 corner = 0; corner < 8; ++corner) {
-                const Vec3d point = placed[index].transform.TransformPoint(
-                    Vec3d((corner & 1) != 0 ? partBox.max.x : partBox.min.x,
-                          (corner & 2) != 0 ? partBox.max.y : partBox.min.y,
-                          (corner & 4) != 0 ? partBox.max.z : partBox.min.z));
+                const Vec3d point = mesh_cook::PlacePoint(
+                    placed[index].place, Vec3d((corner & 1) != 0 ? partBox.max.x : partBox.min.x,
+                                               (corner & 2) != 0 ? partBox.max.y : partBox.min.y,
+                                               (corner & 4) != 0 ? partBox.max.z : partBox.min.z));
                 if (!point.IsFinite()) {
                     return Result<bool>::Failure(ErrorCode::InvalidArgument);
                 }
@@ -247,49 +345,15 @@ Result<bool> ReadStaticMeshTree(Allocator& allocator, ObjectRegistry& registry,
     return Result<bool>::Success(any);
 }
 
-Result<bool> ReadStaticMesh(Allocator& allocator, ObjectRegistry& registry,
-                            const ObjectAccessContext& access, ObjectHandle object,
-                            Box<double>& box) noexcept {
-    return ReadStaticMeshTree(allocator, registry, access, object, 0, box);
-}
-
-Result<bool> ReadSkeletalMesh(Allocator& allocator, ObjectRegistry& registry,
-                              const ObjectAccessContext& access, ObjectHandle object,
-                              Box<double>& box) noexcept {
-    auto borrowed = registry.Resolve<SkeletalMesh>(access, object);
-    if (!borrowed) {
-        return Result<bool>::Failure(borrowed.Error());
-    }
-
-    auto value = borrowed.Value().Get();
-    if (!value) {
-        return Result<bool>::Failure(value.Error());
-    }
-
-    const SkeletalMesh& mesh = *value.Value();
-    // 쿠킹은 원본 없는 LOD를 빼고 남은 첫 LOD의 상자를 쓴다.
-    for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
-        const SkeletalLodBuildChoice choice = ChooseSkeletalLodBuild(mesh, lod);
-        if (!choice.hasInput) {
-            continue;
-        }
-
-        // 스킨 메시 빌드는 buildScale을 쓰지 않는다(SkinnedMeshBuilder — 보존 필드).
-        SourceBoxInput input;
-        input.data = choice.data;
-        input.degenerateThreshold =
-            choice.settings.removeDegenerates ? choice.settings.thresholdPosition : 0.0f;
-        input.positiveExtension = mesh.positiveBoundsExtension;
-        input.negativeExtension = mesh.negativeBoundsExtension;
-        return ReadSourceBox(allocator, registry, access, object, input, box);
-    }
-
-    return Result<bool>::Success(false);
+Result<bool> ReadMesh(Allocator& allocator, ObjectRegistry& registry,
+                      const ObjectAccessContext& access, ObjectHandle object,
+                      Box<double>& box) noexcept {
+    return ReadMeshTree(allocator, registry, access, object, 0, box);
 }
 
 } // namespace
 
-const AssetBoundsHook StaticMeshBoundsHook{&ReadStaticMesh};
-const AssetBoundsHook SkeletalMeshBoundsHook{&ReadSkeletalMesh};
+const AssetBoundsHook StaticMeshBoundsHook{&ReadMesh};
+const AssetBoundsHook SkeletalMeshBoundsHook{&ReadMesh};
 
 } // namespace rocks::mesh_source_bounds
