@@ -27,7 +27,8 @@ TEST(MaterialShaderTraits_DerivedFromMathGraph) {
     MaterialShaderTraits traits(env.allocator);
     REQUIRE(MakeMaterialShaderTraits(out, desc, MaterialQualityLevel::High, traits));
     CHECK(traits.blendMode == BlendMode::Masked);
-    CHECK(traits.usesWpo);
+    // WPO가 옮긴 높이도 grass map이 읽는다.
+    CHECK(traits.usesWpo && traits.usesTerrainGrass);
     CHECK(traits.usesPdo);
     CHECK(traits.usesOpacityMask);
     CHECK(traits.castsShadow);

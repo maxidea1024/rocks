@@ -558,6 +558,7 @@ struct FakeResources final : public RenderSceneResources {
     Entry& Ensure(const RenderTargetRef& asset) noexcept {
         Entry* entry = Find(asset);
         if (entry == nullptr) {
+            CHECK(count < MaxEntries);
             entry = &entries[count++];
             entry->asset = asset;
             entry->state = asset == EngineDefaultSurfaceMaterialId ? MaterialRenderState::Ready

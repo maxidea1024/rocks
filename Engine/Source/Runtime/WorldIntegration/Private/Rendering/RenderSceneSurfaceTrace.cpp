@@ -237,10 +237,6 @@ bool RenderSceneSubsystem::DeliverSurfaceMaterialTrace(uint32 request, ErrorCode
     return surfaceMaterialTraces_.Deliver(request, error, pixel);
 }
 
-void RenderSceneSubsystem::LoseSurfaceMaterialTraces() noexcept {
-    surfaceMaterialTraces_.FinishAll(ErrorCode::Destroyed);
-}
-
 // --- 연결 ---
 
 Result<Span<const AssetId>> RenderSceneConnection::FindPhysicalMaterialOutputs(
@@ -256,8 +252,9 @@ Result<Span<const AssetId>> RenderSceneConnection::FindPhysicalMaterialOutputs(
         return Outputs::Success(outputs);
     }
 
-    // 이 머티리얼은 그려야 한다. 화면처럼 지금 올라온 mip으로 읽는다.
-    if (auto drawable = CheckMaterialDrawable(info.Value(), MissingMips::UseResident); !drawable) {
+    // 이 머티리얼은 그려야 한다. 올라오는 mip을 기다리면 멀리 있는 물체에는 답이 끝내 없다(모든
+    // mip을 요구하지 않으므로).
+    if (auto drawable = CheckMaterialDrawable(info.Value(), MissingMips::Ignore); !drawable) {
         return Outputs::Failure(drawable.Error());
     }
 

@@ -158,6 +158,13 @@ void RenderSceneSubsystem::NoteNoticesLost() noexcept {
     renderTargets_.Drawing().LoseSent();
 }
 
+void RenderSceneSubsystem::LoseDevice() noexcept {
+    // grass map을 청한 쪽에는 연결이 떨어진 것과 같다. Destroyed는 지형이 사라졌다는 뜻으로 읽는다.
+    terrainGrassMaps_.FinishAll(ErrorCode::NotReady);
+    surfaceMaterialTraces_.FinishAll(ErrorCode::Destroyed);
+    renderTargets_.Drawing().LoseDevice();
+}
+
 // --- 연결 ---
 
 uint32 RenderSceneConnection::NextTerrainGrassMapRequest() noexcept {
@@ -389,8 +396,7 @@ void RenderSceneConnection::DeliverResults(Span<const render::RenderNotice> noti
     // 장치를 잃으면 lane이 packet을 버리고 결과를 보내지 않는다.
     if (lane_.IsDeviceLost()) {
         for (RenderSceneSubsystem* world : worlds_) {
-            world->RenderTargets().Drawing().LoseDevice();
-            world->LoseSurfaceMaterialTraces();
+            world->LoseDevice();
         }
     }
 

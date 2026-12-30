@@ -187,7 +187,7 @@ bool TakeSurfaceMaterialTrace(SceneSurfaceMaterialTraceResult& out) noexcept;
    - 준비에 실패한 머티리얼이나 저장한 새 판을 준비하지 못한 머티리얼이 있으면 `DependencyFailed`다. 화면에는 엔진 기본 머티리얼이 보이지만, 그 표면의 답은 알 수 없다.
    - 그릴 것이 하나도 없으면 `Unsupported`로 끝낸다. UE는 요청 때 0을 준다.
    - 그리기가 65,536개를 넘으면 `CapacityExceeded`다.
-3. **받은 뒤.** 그리기 번호로 물리 재질을 찾는다. 그리기나 출력의 번호가 요청에 없으면 `CorruptData`다. 연결이 끝나거나 통지를 잃으면 `NotReady`, 장치를 잃으면 `Destroyed`로 끝낸다. 취소한 요청의 결과는 버린다.
+3. **받은 뒤.** 그리기 번호로 물리 재질을 찾는다. 그리기나 출력의 번호가 요청에 없으면 `CorruptData`다. 연결이 끝나거나 통지를 잃으면 `NotReady`, 장치를 잃으면 `Destroyed`로 끝낸다. 장치를 잃을 때 끝나지 않은 지형 grass map 요청은 `NotReady`로 끝낸다. 전에는 답 없이 남았고, 지형 에디터는 `Destroyed`를 지형이 사라진 것으로 읽는다. 취소한 요청의 결과는 버린다.
 
 ## 21.8 플러그인 API
 

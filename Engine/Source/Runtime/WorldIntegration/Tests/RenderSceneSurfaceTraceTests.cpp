@@ -1,4 +1,4 @@
-#include "RenderSceneTestSupport.h"
+#include "SceneMeshTestSupport.h"
 
 #include <Platform/PlatformMath.h>
 #include <Core/Math/MathUtility.h>
@@ -12,7 +12,7 @@ namespace rocks::test {
 
 namespace render_scene_surface_trace_tests_file {
 
-using namespace rocks::test::render_scene_test_support;
+using namespace rocks::test::scene_mesh_test_support;
 
 constexpr AssetId TracedMaterial{Guid{0x5253545200000000ull, 1}};
 constexpr AssetId Rock{Guid{0x5253545200000000ull, 2}};
@@ -91,23 +91,34 @@ struct TraceRig {
         return packet.surfaceMaterialTraces.Size();
     }
 
-    // 렌더 lane처럼 답을 게시하고 호스트처럼 통지를 넘긴다.
-    bool Answer(uint32 request, uint8 draw, uint8 output, uint8 alpha = HitAlpha,
-                ErrorCode error = ErrorCode::None) noexcept {
+    // 렌더 lane처럼 답을 게시한다.
+    bool Post(uint32 request, uint8 draw, uint8 output, uint8 alpha = HitAlpha,
+              ErrorCode error = ErrorCode::None) noexcept {
         const uint8 pixel[] = {draw, 0, output, alpha};
         const Span<const uint8> bytes =
             error == ErrorCode::None ? Span<const uint8>(pixel) : Span<const uint8>();
         auto blob = render::RenderBlob::TryCopy(rig.allocator, bytes);
+        return blob &&
+               rig.lane
+                   .PostReadbackResult(Move(blob.Value()),
+                                       render::EncodeSurfaceMaterialTraceTag({request, error}))
+                   .IsOk();
+    }
+
+    // 호스트처럼 통지를 넘긴다.
+    bool PassNotices() noexcept {
         Array<render::RenderNotice> notices(rig.allocator);
-        if (!blob ||
-            !rig.lane.PostReadbackResult(Move(blob.Value()),
-                                         render::EncodeSurfaceMaterialTraceTag({request, error})) ||
-            !rig.lane.Notices().TakeAll(notices)) {
+        if (!rig.lane.Notices().TakeAll(notices)) {
             return false;
         }
 
         rig.connection->DeliverResults(notices.View());
         return true;
+    }
+
+    bool Answer(uint32 request, uint8 draw, uint8 output, uint8 alpha = HitAlpha,
+                ErrorCode error = ErrorCode::None) noexcept {
+        return Post(request, draw, output, alpha, error) && PassNotices();
     }
 
     // 결과가 하나뿐이고 request의 것이면 그 오류다. 아니면 NoOnlyResult다.
@@ -239,6 +250,131 @@ TEST(WorldIntegration_SurfaceTraceSkipsWhatIsNotDrawn) {
 
     trace.Traced().physicalOutputs = {};
     CHECK(trace.Refusal() == ErrorCode::Unsupported);
+    trace.Traced().physicalOutputs = Outputs;
+
+    // 숨긴 컴포넌트는 렌더 장면에 없다. 다시 보이면 새 인스턴스로 그린다.
+    const auto show = [&trace](bool isVisible) noexcept {
+        return trace.rig.world
+            ->With<StaticMeshComponent>(
+                trace.component,
+                [isVisible](StaticMeshComponent& mesh) noexcept { mesh.SetVisibility(isVisible); })
+            .IsOk();
+    };
+    REQUIRE(show(false));
+    CHECK(trace.Refusal() == ErrorCode::Unsupported);
+    REQUIRE(show(true));
+    CHECK(trace.Request() != 0);
+    CHECK(trace.Send() == 1);
+}
+
+// 끝내 준비하지 못한 메시는 화면에 없으므로 기다리지 않고 건너뛴다.
+TEST(WorldIntegration_SurfaceTraceSkipsFailedMeshes) {
+    TraceRig trace;
+    trace.rig.resources.meshFailed = true;
+    REQUIRE(trace.Begin());
+    REQUIRE(trace.Send() == 0);
+    CHECK(trace.Refusal() == ErrorCode::Unsupported);
+}
+
+// 실행 중 만든 메시가 끈 섹션은 넣지 않는다.
+TEST(WorldIntegration_SurfaceTraceSkipsHiddenMeshSections) {
+    RuntimeMeshScene scene;
+    REQUIRE(scene.Begin());
+    FakeResources::Entry& material = scene.rig.resources.Ensure(TracedMaterial);
+    material.state = MaterialRenderState::Ready;
+    material.physicalOutputs = Outputs;
+    Quad quad(10.0f, 10.0f);
+    const SceneMeshSection sections[] = {{0, 1}, {3, 1}};
+    quad.desc.sections = Span<const SceneMeshSection>(sections);
+    auto made = SceneMesh::TryCreate(quad.desc);
+    REQUIRE(made);
+    const SharedPtr<SceneMesh> mesh = made.Value();
+    REQUIRE(scene.SetMesh(mesh));
+    REQUIRE(scene.rig.world->With<RuntimeMeshComponent>(
+        scene.component, [&scene](RuntimeMeshComponent& value) noexcept {
+            SoftObjectRef<MaterialBase> traced(scene.rig.allocator);
+            traced.asset = TracedMaterial;
+            CHECK(value.SetMaterial(0, traced).IsOk());
+            CHECK(value.SetMaterial(1, traced).IsOk());
+        }));
+    auto* subsystem = scene.rig.world->GetSubsystem<RenderSceneSubsystem>();
+    REQUIRE(subsystem != nullptr);
+    SceneSurfaceMaterialTrace wanted;
+    wanted.components = Span<const ObjectHandle>(&scene.component, 1);
+    wanted.direction = Vec3d(1.0, 0.0, 0.0);
+    REQUIRE(subsystem->RequestSurfaceMaterialTrace(wanted).IsOk());
+    REQUIRE(scene.Build() != nullptr);
+    Span<const render::RenderSurfaceMaterialTraceRequest> sent =
+        scene.frame.packets[0].surfaceMaterialTraces;
+    REQUIRE(sent.Size() == 1);
+    CHECK(sent[0].draws.Size() == 2);
+    REQUIRE(Accept(scene.rig));
+
+    REQUIRE(mesh->SetSectionVisible(0, false));
+    REQUIRE(subsystem->RequestSurfaceMaterialTrace(wanted).IsOk());
+    REQUIRE(scene.Build() != nullptr);
+    sent = scene.frame.packets[0].surfaceMaterialTraces;
+    REQUIRE(sent.Size() == 1);
+    REQUIRE(sent[0].draws.Size() == 1);
+    CHECK(sent[0].draws[0].section == 1);
+    REQUIRE(Accept(scene.rig));
+}
+
+// 그리기 수의 상한까지는 싣고, 하나라도 넘으면 거절한다.
+TEST(WorldIntegration_SurfaceTraceLimitsItsDraws) {
+    TraceRig trace;
+    REQUIRE(trace.Begin());
+    REQUIRE(trace.Send() == 0);
+    // 컴포넌트마다 그리기가 하나다.
+    Array<ObjectHandle> components(trace.rig.allocator);
+    for (uint32 index = 0; index < render::SurfaceMaterialTraceMaxDraws; ++index) {
+        REQUIRE(components.TryPushBack(trace.component));
+    }
+
+    SceneSurfaceMaterialTrace wanted;
+    wanted.components = components.View();
+    wanted.direction = Vec3d(1.0, 0.0, 0.0);
+    REQUIRE(trace.rig.scene->RequestSurfaceMaterialTrace(wanted).IsOk());
+    REQUIRE(trace.Send() == 1);
+    CHECK(trace.draws == render::SurfaceMaterialTraceMaxDraws);
+    trace.rig.scene->CancelSurfaceMaterialTrace(trace.sent.request);
+
+    REQUIRE(components.TryPushBack(trace.component));
+    wanted.components = components.View();
+    auto refused = trace.rig.scene->RequestSurfaceMaterialTrace(wanted);
+    REQUIRE(refused.IsOk());
+    REQUIRE(trace.Send() == 0);
+    CHECK(trace.TakeOnly(refused.Value()) == ErrorCode::CapacityExceeded);
+}
+
+// 한 번에 온 두 월드의 답은 저마다 청한 월드로 간다.
+TEST(WorldIntegration_SurfaceTraceAnswersTheAskingWorld) {
+    TraceRig trace;
+    REQUIRE(trace.Begin());
+    REQUIRE(trace.rig.AttachSecondWorld());
+    ObjectHandle otherActor;
+    const ObjectHandle other =
+        trace.rig.AddMeshTo(*trace.rig.secondWorld, otherActor, TracedMaterial);
+    REQUIRE(!other.IsNull());
+    const uint32 first = trace.Request();
+    SceneSurfaceMaterialTrace wanted;
+    wanted.components = Span<const ObjectHandle>(&other, 1);
+    wanted.direction = Vec3d(1.0, 0.0, 0.0);
+    auto second = trace.rig.secondScene->RequestSurfaceMaterialTrace(wanted);
+    REQUIRE((first != 0 && second.IsOk() && second.Value() != first));
+    RenderSceneFrame frame;
+    REQUIRE((trace.rig.Frame(frame) && frame.packets.Size() == 2));
+    for (const render::RendererFramePacket& packet : frame.packets) {
+        CHECK(packet.surfaceMaterialTraces.Size() == 1);
+    }
+
+    trace.rig.connection->Commit(true);
+    REQUIRE((trace.Post(second.Value(), 0, 2) && trace.Post(first, 0, 1) && trace.PassNotices()));
+    REQUIRE(trace.TakeOnly(first) == ErrorCode::None);
+    CHECK(trace.result.physicalMaterial == Rock && trace.result.component == trace.component);
+    REQUIRE(trace.rig.secondScene->TakeSurfaceMaterialTrace(trace.result));
+    CHECK(trace.result.request == second.Value() && trace.result.error == ErrorCode::None);
+    CHECK(trace.result.physicalMaterial == Snow && trace.result.component == other);
 }
 
 // 머티리얼이 저장한 내용 그대로 그려질 때만 싣는다. 텍스처는 화면처럼 지금 올라온 mip이면 된다.
@@ -334,6 +470,7 @@ TEST(WorldIntegration_SurfaceTraceRejectsBadRequests) {
     TraceRig trace;
     REQUIRE(trace.Begin());
     constexpr double Infinity = platform::PlatformMath::Infinity<double>();
+    const double notANumber = Infinity - Infinity;
     const auto refusal = [&trace](const SceneSurfaceMaterialTrace& wanted) noexcept {
         return trace.rig.scene->RequestSurfaceMaterialTrace(wanted).Error();
     };
@@ -350,11 +487,17 @@ TEST(WorldIntegration_SurfaceTraceRejectsBadRequests) {
     CHECK(refusal(wanted) == ErrorCode::InvalidArgument);
     wanted.direction = Vec3d(Infinity, 0.0, 0.0);
     CHECK(refusal(wanted) == ErrorCode::InvalidArgument);
+    wanted.direction = Vec3d(1.0, notANumber, 0.0);
+    CHECK(refusal(wanted) == ErrorCode::InvalidArgument);
     wanted = valid;
     wanted.start.x = Infinity;
     CHECK(refusal(wanted) == ErrorCode::InvalidArgument);
     wanted = valid;
     wanted.maxDistance = 0.0;
+    CHECK(refusal(wanted) == ErrorCode::InvalidArgument);
+    wanted.maxDistance = -1.0;
+    CHECK(refusal(wanted) == ErrorCode::InvalidArgument);
+    wanted.maxDistance = notANumber;
     CHECK(refusal(wanted) == ErrorCode::InvalidArgument);
     wanted.maxDistance = Infinity;
     CHECK(refusal(wanted) == ErrorCode::InvalidArgument);
@@ -408,10 +551,15 @@ TEST(WorldIntegration_SurfaceTraceEndsWithTheDevice) {
     const uint32 sent = trace.Request();
     REQUIRE(trace.Send() == 1);
     const uint32 waiting = trace.Request();
-    trace.rig.scene->LoseSurfaceMaterialTraces();
+    trace.rig.device.InjectLost();
+    REQUIRE(trace.PassNotices());
     REQUIRE(trace.rig.scene->TakeSurfaceMaterialTrace(trace.result));
     CHECK(trace.result.request == sent && trace.result.error == ErrorCode::Destroyed);
     CHECK(trace.TakeOnly(waiting) == ErrorCode::Destroyed);
+    // 그 뒤의 요청도 끝난다.
+    const uint32 later = trace.Request();
+    REQUIRE(trace.PassNotices());
+    CHECK(trace.TakeOnly(later) == ErrorCode::Destroyed);
 }
 
 } // namespace rocks::test
