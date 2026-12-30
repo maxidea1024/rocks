@@ -127,10 +127,6 @@ uint64 CoreMix(uint64 hash, uint64 value) noexcept {
     return HashCombine(hash, value);
 }
 
-uint64 CoreNameHash(Name name) noexcept {
-    return name.kind == NameKind::Normal ? CoreMix(name.id, name.number) : name.number;
-}
-
 uint64 CoreOpKeyHash(const GraphPatchOp& op) noexcept {
     uint64 hash = static_cast<uint64>(op.kind) + 1;
     hash = CoreMix(hash, op.graph.high);
@@ -141,8 +137,8 @@ uint64 CoreOpKeyHash(const GraphPatchOp& op) noexcept {
     if (op.kind == GraphSlotKind::Edge) {
         hash = CoreMix(hash, op.edgeKey.fromNode.low);
         hash = CoreMix(hash, op.edgeKey.toNode.low);
-        hash = CoreMix(hash, CoreNameHash(op.edgeKey.fromPin));
-        hash = CoreMix(hash, CoreNameHash(op.edgeKey.toPin));
+        hash = CoreMix(hash, Hash<Name>{}(op.edgeKey.fromPin));
+        hash = CoreMix(hash, Hash<Name>{}(op.edgeKey.toPin));
     }
 
     return hash;

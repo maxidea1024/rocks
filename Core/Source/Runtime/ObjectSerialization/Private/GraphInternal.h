@@ -43,10 +43,8 @@ inline constexpr uint32 MaxExternalCount = ExternalReferenceBit - 1;
 inline constexpr usize ExternalCountOffset = 20;
 // 2a의 Name intern 하나에 1단계가 미리 청구하는 상수 몫이다(표시 문자열 byte에 더한다 —
 // Docs/Design/ReflectionExtensions.ko.md 4.1절). 근거: 2a는 값마다 중복 표 조회(byte 해시·비교)를
-// 하고 서로 다른 표시마다 TryIntern(gate 2–3번, base 해시, bucket 사슬 훑기, 새 entry면 할당) 한
-// 번을 한다. 한계: NamePool은 64 bucket 연결 목록이라 사슬 길이가 entry 수 / 64에 비례하고(기본
-// maxEntries 65,536이면 약 1,024) 그 훑기는 이 상수에 들지 않는다 — "1단계 청구가 2a 몫을 덮는다"는
-// pool 크기에 비례하는 그 배수 안에서만 성립한다(pool 자체는 entry·storage 한도로 묶인다).
+// 하고 서로 다른 표시마다 TryIntern(해시, gate 1–2번, 짧은 줄 하나 훑기, 새 entry면 할당) 한 번을
+// 한다. NamePool의 bucket은 이름 수를 따라 늘어 줄의 길이가 pool의 크기에 달려 있지 않다.
 inline constexpr uint64 NameInternWork = 16;
 
 // 그래프 하나의 누적 작업량 예산이다. ArchiveBudget 하나를 모든 Record 트리(값 reader 포함)와

@@ -34,7 +34,7 @@
 
 ### 할당·동시성
 
-첫 구현은 고정 64개 bucket과 단일 gate를 사용한다. 샤드별 병렬 잠금은 계획에 남기되 현재 구현으로 표시하지 않는다. hash 충돌은 바이트 전체 비교로 해결한다. hash는 조회 보조이며 영속 digest나 공격 입력 방어 수단으로 주장하지 않는다. 테스트용 hash mask로 모든 이름의 충돌을 강제한다.
+bucket은 64개에서 시작해 이름을 게시할 때마다 하나씩 늘고 gate는 하나다(`Docs/Design/GameNetworking` 7.34절 "이름 표"). 샤드별 병렬 잠금은 계획에 남기되 현재 구현으로 표시하지 않는다. hash 충돌은 바이트 전체 비교로 해결한다. hash는 조회 보조이며 영속 digest나 공격 입력 방어 수단으로 주장하지 않는다. 테스트용 hash mask로 모든 이름의 충돌을 강제한다.
 
 후보 메모리 예산을 예약한 뒤 allocator 호출과 문자열 복사는 gate 밖에서 수행한다. 게시 직전에 중복을 다시 확인하여 경쟁 intern의 성공 결과는 하나의 identity를 공유한다. 패자 후보와 실패 cleanup까지 active operation으로 유지하여 Shutdown이 먼저 완료되지 않도록 한다. allocator callback의 Stats/Shutdown 재진입을 허용하되 pool 자체 파괴는 금지한다.
 

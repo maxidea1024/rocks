@@ -41,8 +41,8 @@ bool SameStats(const NamePoolStats& left, const NamePoolStats& right) noexcept {
            left.storageBytes == right.storageBytes && left.pendingEntries == right.pendingEntries &&
            left.pendingStorageBytes == right.pendingStorageBytes &&
            left.activeOperations == right.activeOperations &&
-           left.activeLeases == right.activeLeases && left.accepting == right.accepting &&
-           left.reclaiming == right.reclaiming;
+           left.activeLeases == right.activeLeases && left.indexBytes == right.indexBytes &&
+           left.accepting == right.accepting && left.reclaiming == right.reclaiming;
 }
 
 // 전수 대조의 실패를 원문 색인과 함께 기록한다(CHECK는 식만 남긴다). right가 IndexNone이면 색인
@@ -216,7 +216,7 @@ TEST(NameFind_CaseVariantReturnsFirstPublishedDisplay) {
         NamePoolConfig config;
         config.hashMask = mask; // 0이면 모든 이름이 한 bucket에서 충돌한다.
         REQUIRE(pool.Initialize(config));
-        // 첫 표시는 chain 순서(최근 게시가 앞)가 아니라 게시 순서로 정한다.
+        // 첫 표시는 chain 순서가 아니라 게시 순서로 정한다.
         auto upper = pool.TryIntern("ACTOR_7");
         auto lower = pool.TryIntern("actor_7");
         auto mixed = pool.TryIntern("Actor_7");
