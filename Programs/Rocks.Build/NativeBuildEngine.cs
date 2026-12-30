@@ -152,6 +152,8 @@ public sealed class NativeBuildEngine
         int announced = 0;
         var tasks = new Dictionary<string, Task<NativeActionResult>>(StringComparer.Ordinal);
         var slots = new ActionSlots(request.MaxParallelism);
+        // 강제로 꺼진 빌드도 끝낸 액션을 잃지 않게, 확인한 기록을 도는 중에 남긴다(Docs/Design/UnityBuildPch.ko.md 4.5절).
+        var checkpoints = new RecordCheckpoints(store, InputsUnchanged);
         // 공개 헤더 검사는 다른 액션이 기다리지 않을 때만 돈다(Docs/Design/BuildTargets 3.5절 BS1d). 실행 파일이 먼저 나와 시험을 일찍 시작할 수
         // 있다. 검사에 기대는 액션은 없으므로 나머지를 먼저 시작해도 선행 액션이 빠지지 않는다.
         HashSet<string> headerChecks = request.Modules.Where(module => module.PublicHeaderCheckOf is not null).Select(module => module.Name)
@@ -175,8 +177,6 @@ public sealed class NativeBuildEngine
         }
 
         Task announceTargets = AnnounceTargetsAsync();
-        // 강제로 꺼진 빌드도 끝낸 액션을 잃지 않게, 확인한 기록을 도는 중에 남긴다(Docs/Design/UnityBuildPch.ko.md 4.5절).
-        var checkpoints = new RecordCheckpoints(store, InputsUnchanged);
         using var stopCheckpoints = new CancellationTokenSource();
         Task checkpointing = checkpoints.RunAsync(request.Checkpoints, stopCheckpoints.Token);
 
@@ -356,9 +356,10 @@ public sealed class NativeBuildEngine
                 expected = false;
                 await slot;
                 holdsSlot = true;
-                // 사전 검사가 위반을 찾은 빌드는 이미 실패다. 컴파일뿐 아니라 ISPC·archive·link도 실행하지 않는다.
+                // 사전 검사가 위반을 찾았거나 도는 중에 입력이 바뀐 빌드는 이미 실패다. 컴파일뿐 아니라 ISPC·archive·link도 실행하지 않는다.
                 NativeActionResult result = freshness.IsCurrent(action) ? Executor.Current(action)
                     : early.Count != 0 ? Executor.NotRun(action, "Not run: the include ownership check failed first.")
+                    : checkpoints.InputsChanged ? Executor.NotRun(action, "Not run: build inputs changed while the build was running.")
                     : await Executor.RunAsync(request, action, request.OutputDirectory, toolchainKey, store, cancellationToken, request.RunProcess, inputs: inputs);
                 if (result.Succeeded)
                 {

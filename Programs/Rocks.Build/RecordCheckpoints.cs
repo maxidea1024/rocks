@@ -8,7 +8,7 @@ namespace Rocks.Build;
 /// <list type="bullet">
 /// <item>확인을 통과한 기록은 확정이다. 뒤에 입력이 바뀌어도 버리지 않는다.</item>
 /// <item>입력이 달라졌으면 남기지 않고 <see cref="InputsChanged"/>가 참이 되며 더 확인하지 않는다. 그 구간에 끝난 액션은 어느 내용을 읽었는지
-/// 알 수 없다. 입력이 다시 돌아와도 같으므로 빌드는 실패해야 한다.</item>
+/// 알 수 없다. 입력이 다시 돌아와도 같으므로 빌드는 새 액션을 시작하지 않고 실패로 끝낸다.</item>
 /// <item>입력을 읽지 못했으면(다른 프로그램이 잠깐 연 파일 등) 판정하지 않고 다음 차례에 다시 본다.</item>
 /// </list>
 /// 확인은 낮은 우선순위의 스레드 하나에서 돌고 액션을 멈추지 않는다. 사용 예:
@@ -23,8 +23,10 @@ internal sealed class RecordCheckpoints(IncrementalStore store, Func<Cancellatio
 {
     private FrozenDictionary<string, CachedAction> confirmed = FrozenDictionary<string, CachedAction>.Empty;
 
-    /// <summary>확인 중에 입력이 바뀐 것을 보았는가다.</summary>
-    public bool InputsChanged { get; private set; }
+    private volatile bool inputsChanged;
+
+    /// <summary>확인 중에 입력이 바뀐 것을 보았는가다. 도는 액션들이 함께 읽는다.</summary>
+    public bool InputsChanged => inputsChanged;
 
     /// <summary>
     /// 이 액션의 지금 기록이 확인을 통과했는가다. 확인한 뒤에 다시 돈 액션은 새 기록이므로 거짓이다. <see cref="RunAsync"/>가 끝난 뒤에 묻는다.
@@ -71,8 +73,8 @@ internal sealed class RecordCheckpoints(IncrementalStore store, Func<Cancellatio
         {
             if (!Unchanged(stop))
             {
-                InputsChanged = true;
-                Console.Error.WriteLine("Build inputs changed while the build was running, so it will fail. Actions finished before the previous check keep their records.");
+                inputsChanged = true;
+                Console.Error.WriteLine("Build inputs changed while the build was running, so it fails and starts no new action. Actions finished before the previous check keep their records.");
                 return;
             }
 

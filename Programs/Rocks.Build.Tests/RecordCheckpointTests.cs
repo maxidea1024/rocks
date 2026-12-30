@@ -20,7 +20,7 @@ internal static class RecordCheckpointTests
         await CheckKilledBuildAsync(request, Path.Combine(fixture, "killed"));
         pass("record checkpoints: a killed build keeps its finished compiles");
         await CheckChangedInputsAsync(request, Path.Combine(fixture, "changed"));
-        pass("record checkpoints: a changed input drops only the unconfirmed records and fails the build even if it is changed back");
+        pass("record checkpoints: a changed input drops only the unconfirmed records and stops the build even if it is changed back");
     }
 
     private static async Task CheckTakesAsync(string folder)
@@ -131,13 +131,15 @@ internal static class RecordCheckpointTests
         string original = File.ReadAllText(build.LibrarySource);
         File.WriteAllText(build.LibrarySource, original + "int Added() { return 1; }\n");
         build.ReleaseMain();
-        await ReachAsync(build.LinkHeld, running);
+        await ReachAsync(build.ArchiveHeld, running);
         await build.CheckpointAsync();
         File.WriteAllText(build.LibrarySource, original);
-        build.ReleaseLink();
+        build.ReleaseArchive();
         NativeBuildResult failed = await running;
         Check(!failed.Succeeded && failed.Failure!.Contains("inputs changed during the build", StringComparison.Ordinal),
             "an input that changed and came back fails the build: " + failed.Failure);
+        Check(Executed(failed, "Library", "Archive") && !Executed(failed, "App", "Link") && build.Processes == 3,
+            "the running action finishes and no new action starts after the change is seen");
 
         NativeBuildResult repaired = await build.RunAsync();
         Check(repaired.Succeeded && !Executed(repaired, "Library", "Compile") && Executed(repaired, "App", "Compile") && Executed(repaired, "App", "Link"),
@@ -164,7 +166,7 @@ internal static class RecordCheckpointTests
         }
     }
 
-    // Library와 App을 하나씩 도는 작은 빌드다. App의 컴파일과 링크를 붙잡아 두고, 도는 중의 확인을 시험이 부를 때만 하게 한다.
+    // Library와 App을 하나씩 도는 작은 빌드다. App의 컴파일과 Library의 archive를 붙잡아 두고, 도는 중의 확인을 시험이 부를 때만 하게 한다.
     private sealed class HeldBuild
     {
         private readonly NativeBuildRequest request;
@@ -173,9 +175,9 @@ internal static class RecordCheckpointTests
 
         private readonly TaskCompletionSource mainReleased = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        private readonly TaskCompletionSource linkHeld = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource archiveHeld = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        private readonly TaskCompletionSource linkReleased = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource archiveReleased = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // 확인을 하나 시작하게 하는 신호와, 그 확인이 끝난 알림이다.
         private readonly SemaphoreSlim start = new(0);
@@ -215,12 +217,15 @@ internal static class RecordCheckpointTests
         /// <summary>App의 컴파일이 시작하려는 때다(Library의 컴파일은 끝났다).</summary>
         public Task MainHeld => mainHeld.Task;
 
-        /// <summary>App의 링크가 시작하려는 때다.</summary>
-        public Task LinkHeld => linkHeld.Task;
+        /// <summary>Library의 archive가 도는 때다(App의 컴파일도 끝났고 링크만 남았다).</summary>
+        public Task ArchiveHeld => archiveHeld.Task;
+
+        /// <summary>지금까지 시작한 도구 프로세스 수다.</summary>
+        public int Processes => Volatile.Read(ref processes);
 
         public void ReleaseMain() => mainReleased.SetResult();
 
-        public void ReleaseLink() => linkReleased.SetResult();
+        public void ReleaseArchive() => archiveReleased.SetResult();
 
         public Task<NativeBuildResult> RunAsync() => new NativeBuildEngine().BuildAsync(request);
 
@@ -235,9 +240,9 @@ internal static class RecordCheckpointTests
                         mainHeld.SetResult();
                         await mainReleased.Task.WaitAsync(stop);
                         break;
-                    case 4:
-                        linkHeld.SetResult();
-                        await linkReleased.Task.WaitAsync(stop);
+                    case 3:
+                        archiveHeld.SetResult();
+                        await archiveReleased.Task.WaitAsync(stop);
                         break;
                 }
 
