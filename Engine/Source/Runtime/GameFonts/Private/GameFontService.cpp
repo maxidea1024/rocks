@@ -68,6 +68,16 @@ Result<void> StartTextLibraries(AssetManager& assets, AssetId asset) noexcept {
     return opened ? Move(started) : Move(opened);
 }
 
+// 셰이핑을 바꾸는 글자 설정(ui.font.distance_field_*·ui.text.* — 콘솔에서 바꾼 값)과 글꼴 언어를
+// 맞춘다(UiWindowSet과 같은 규칙). 언어를 바꾸지 못하면 이전 언어가 남고 그 오류를 돌려준다.
+Result<void> SyncShapingSettings(FontText& text) noexcept {
+    text.SetRasterPolicy(ReadUiFontRasterPolicy());
+    text.SetHangulWrapping(ReadUiHangulWrapping());
+    const TextContextProvider* provider = DefaultTextContextProvider();
+    return provider != nullptr ? text.SetCulture(provider->Acquire().Culture())
+                               : Result<void>::Success();
+}
+
 } // namespace
 
 // 부수는 순서는 셰이퍼 → 글꼴 → 글꼴 에셋이다(선언의 거꾸로).
@@ -149,6 +159,11 @@ Result<void> GameFontService::Load(UiRenderer& renderer, AssetManager& assets,
         return fail("creating the text backend", backend.Error());
     }
 
+    // 첫 BeginFrame보다 먼저 만든 글자도 다시 셰이핑하지 않게 여기서 맞춘다.
+    if (auto set = SyncShapingSettings(state.text); !set) {
+        return fail("setting the font culture", set.Error());
+    }
+
     if (auto ready = state.text.Initialize(Move(backend.Value()), *engine.spec); !ready) {
         return fail("composing the engine font", ready.Error());
     }
@@ -202,14 +217,9 @@ GameFontService::Changes GameFontService::BeginFrame() noexcept {
     }
 
     FontText& text = state_->text;
-    // 글자 설정(ui.font.*·ui.text.* — 콘솔에서 바꾼 값)과 글꼴 언어를 맞추고, 바뀌었으면 다시
-    // 셰이핑하게 한다(UiWindowSet과 같은 규칙).
-    text.SetRasterPolicy(ReadUiFontRasterPolicy());
-    text.SetHangulWrapping(ReadUiHangulWrapping());
-    if (TextContextProvider* provider = DefaultTextContextProvider(); provider != nullptr) {
-        if (auto set = text.SetCulture(provider->Acquire().Culture()); !set) {
-            changes.error = set.Error();
-        }
+    // 바뀌었으면 셰이핑 세대가 올라 아래에서 알린다.
+    if (auto set = SyncShapingSettings(text); !set) {
+        changes.error = set.Error();
     }
 
     // 다 읽은 글꼴 에셋은 아래 BeginFrame이 반영한다.

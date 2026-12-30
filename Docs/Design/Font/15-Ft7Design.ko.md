@@ -85,7 +85,7 @@ UE에는 기본 글꼴이 둘(UMG의 Roboto 에셋과 Slate 조합)이지만 Roc
 `Load(renderer, assets, use)`의 순서. `use`(`GameFontAssets`)는 기본 글꼴, 엔진 글꼴, ICU 자료의 id이고, 비우면 엔진의 고정 id다. 호스트는 `DefaultGameFont`로 기본 글꼴만 채운다. 설정을 직접 받지 않아 시험이 자기 에셋으로 서비스를 만들 수 있다.
 
 1. `TextLibraryData`를 `LoadBlocking`으로 읽어 `InitializeTextLibraries`에 주고 놓는다.
-2. `UiAssetFonts`를 만들고 `/Engine/Fonts/Roboto`를 미리 읽어 `Acquire`한다. 그 `ResolvedFontSpec`으로 `FontText::Initialize`를 부른다. `FontAssetProvider`는 AssetManager 하나에 하나이므로 따로 만들지 않는다.
+2. `UiAssetFonts`를 만들고 `/Engine/Fonts/Roboto`를 미리 읽어 `Acquire`한다. 셰이핑을 바꾸는 글자 설정과 글꼴 언어를 먼저 맞추고, 그 `ResolvedFontSpec`으로 `FontText::Initialize`를 부른다. 그래야 첫 `BeginFrame`보다 먼저 만든 글자를 다시 셰이핑하지 않는다. `FontAssetProvider`는 AssetManager 하나에 하나이므로 따로 만들지 않는다.
 3. 기본 typeface의 Regular를 연다(`FontText`에 typeface 하나를 여는 함수를 더한다). 손상된 쿠킹을 시작할 때 알리기 위해서다. 나머지 face는 처음 쓸 때 연다.
 4. `defaultFont`가 엔진 글꼴이 아니면 그것도 미리 읽어 `Acquire`하고, 셰이퍼의 기본 글꼴로 정한다.
 
