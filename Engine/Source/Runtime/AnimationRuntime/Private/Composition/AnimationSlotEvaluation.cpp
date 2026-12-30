@@ -1,5 +1,7 @@
 #include "../PoseMath.h"
 
+#include <AnimationRuntime/Attributes/AnimationAttributeBlend.h>
+#include <AnimationRuntime/Attributes/ClipAttributeEvaluation.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
 #include <AnimationRuntime/Composition/AnimationCompositionClipPosition.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
@@ -23,9 +25,9 @@ namespace animation_composition_detail {
 class AnimationSlotEvaluator {
 public:
     AnimationSlotEvaluator(const PoseSkeleton& bones, const RequiredBones& required,
-                           bool extractRootMotion, AnimationSlotScratch& scratch) noexcept
-        : bones_(bones), required_(required), extractRootMotion_(extractRootMotion),
-          scratch_(scratch) {
+                           const AnimationSlotOptions& options,
+                           AnimationSlotScratch& scratch) noexcept
+        : bones_(bones), required_(required), options_(options), scratch_(scratch) {
     }
 
     // 가중 합을 구하고 작업 버퍼를 잡는다.
@@ -38,19 +40,19 @@ public:
 
     // 가산이 아닌 재생과 바탕을 블렌드한다.
     Result<void> Blend(Span<const AnimationSlotPlayback> playbacks, Span<const Transform3f> source,
-                       const CurveSet& sourceCurves, Span<Transform3f> out,
-                       CurveSet& outCurves) noexcept;
+                       const PoseChannels& sourceChannels, Span<Transform3f> out,
+                       PoseChannels& outChannels) noexcept;
 
     // 가산 재생을 순서대로 out에 더한다.
     Result<void> AddAdditives(Span<const AnimationSlotPlayback> playbacks, Span<Transform3f> out,
-                              CurveSet& outCurves) noexcept;
+                              PoseChannels& outChannels) noexcept;
 
     // Blend와 AddAdditives의 본마다 가중이 다른 형태다(7.3절).
     Result<void> BlendByBone(Span<const AnimationSlotPlayback> playbacks,
-                             Span<const Transform3f> source, const CurveSet& sourceCurves,
-                             Span<Transform3f> out, CurveSet& outCurves) noexcept;
+                             Span<const Transform3f> source, const PoseChannels& sourceChannels,
+                             Span<Transform3f> out, PoseChannels& outChannels) noexcept;
     Result<void> AddAdditivesByBone(Span<const AnimationSlotPlayback> playbacks,
-                                    Span<Transform3f> out, CurveSet& outCurves) noexcept;
+                                    Span<Transform3f> out, PoseChannels& outChannels) noexcept;
 
 private:
     static AdditiveType Additive(const AnimationSlotPlayback& playback) noexcept {
@@ -83,18 +85,25 @@ private:
     bool IsRelevantByBone(const AnimationSlotPlayback& playback) const noexcept;
     // 재생 count개의 본별 가중을 합이 1이 되게 나눈다. hasSource면 남은 가중을 count번째에 쓴다.
     void NormalizeBoneWeights(usize count, bool hasSource) noexcept;
-    Result<void> CopySource(Span<const Transform3f> source, const CurveSet& sourceCurves,
-                            Span<Transform3f> out, CurveSet& outCurves) const noexcept;
+    Result<void> CopySource(Span<const Transform3f> source, const PoseChannels& sourceChannels,
+                            Span<Transform3f> out, PoseChannels& outChannels) const noexcept;
 
-    // 재생 하나의 pose와 커브를 작업 버퍼의 at번째에 쓴다.
+    // 재생 count개의 속성과 바탕의 속성을 섞는다. weightOf(번호, 본)은 평가하는 본에서의 가중이고
+    // count번째가 바탕이다.
+    template <typename WeightOf>
+    Result<void> BlendAttributes(usize count, const WeightOf& weightOf,
+                                 const AnimationAttributeSet& source,
+                                 AnimationAttributeSet& out) noexcept;
+
+    // 재생 하나의 pose와 커브와 속성을 작업 버퍼의 at번째에 쓴다.
     Result<void> Evaluate(const AnimationSlotPlayback& playback, usize at) noexcept;
     Result<void> EvaluateClip(const AnimationSlotPlayback& playback,
                               const AnimationCompositionClipPosition& position,
-                              Span<Transform3f> local, CurveSet& curves) noexcept;
+                              Span<Transform3f> local, PoseChannels& channels) noexcept;
 
     const PoseSkeleton& bones_;
     const RequiredBones& required_;
-    bool extractRootMotion_ = false;
+    AnimationSlotOptions options_;
     AnimationSlotScratch& scratch_;
     AnimationSlotWeights weights_;
     bool blendsByBone_ = false;
@@ -138,8 +147,9 @@ Result<void> AnimationSlotEvaluator::Prepare(Span<const AnimationSlotPlayback> p
         return sized;
     }
 
-    while (scratch_.curves.Size() < poseCount) {
-        if (auto added = scratch_.curves.TryPushBack(CurveSet(scratch_.curves.GetAllocator()));
+    while (scratch_.channels.Size() < poseCount) {
+        if (auto added =
+                scratch_.channels.TryPushBack(PoseChannels(scratch_.channels.GetAllocator()));
             !added) {
             return added;
         }
@@ -173,19 +183,61 @@ Result<void> AnimationSlotEvaluator::PrepareBoneWeights(usize blended) noexcept 
 }
 
 Result<void> AnimationSlotEvaluator::CopySource(Span<const Transform3f> source,
-                                                const CurveSet& sourceCurves, Span<Transform3f> out,
-                                                CurveSet& outCurves) const noexcept {
+                                                const PoseChannels& sourceChannels,
+                                                Span<Transform3f> out,
+                                                PoseChannels& outChannels) const noexcept {
     for (const uint16 bone : required_.Evaluate()) {
         out[bone] = source[bone];
     }
 
-    return OverrideCurves(outCurves, sourceCurves);
+    return outChannels.TryAssign(sourceChannels);
+}
+
+template <typename WeightOf>
+Result<void> AnimationSlotEvaluator::BlendAttributes(usize count, const WeightOf& weightOf,
+                                                     const AnimationAttributeSet& source,
+                                                     AnimationAttributeSet& out) noexcept {
+    AnimationAttributeBlender& blender = scratch_.attributeBlender;
+    blender.Begin();
+    for (usize at = 0; at < count; ++at) {
+        if (auto added = blender.TryAdd(
+                scratch_.channels[at].attributes,
+                [&weightOf, at](uint16 bone) noexcept { return weightOf(at, bone); });
+            !added) {
+            return added;
+        }
+    }
+
+    // 평가하지 않는 본은 바탕의 속성만 있다. 그 본의 가중은 읽지 않는다.
+    if (auto added = blender.TryAdd(source,
+                                    [&](uint16 bone) noexcept {
+                                        return required_.Contains(bone) ? weightOf(count, bone)
+                                                                        : 1.0f;
+                                    });
+        !added) {
+        return added;
+    }
+
+    const auto totalOf = [&](uint16 bone) noexcept {
+        if (!required_.Contains(bone)) {
+            return 1.0;
+        }
+
+        double total = 0.0;
+        for (usize at = 0; at <= count; ++at) {
+            total += AnimationAttributeBlender::CountedWeight(weightOf(at, bone));
+        }
+
+        return total;
+    };
+    return blender.TryFinish(totalOf, out);
 }
 
 Result<void> AnimationSlotEvaluator::Blend(Span<const AnimationSlotPlayback> playbacks,
                                            Span<const Transform3f> source,
-                                           const CurveSet& sourceCurves, Span<Transform3f> out,
-                                           CurveSet& outCurves) noexcept {
+                                           const PoseChannels& sourceChannels,
+                                           Span<Transform3f> out,
+                                           PoseChannels& outChannels) noexcept {
     scratch_.blendPoses.Clear();
     scratch_.blendCurves.Clear();
     scratch_.blendWeights.Clear();
@@ -203,28 +255,40 @@ Result<void> AnimationSlotEvaluator::Blend(Span<const AnimationSlotPlayback> pla
 
         // Prepare가 용량을 잡았다.
         (void)scratch_.blendPoses.TryPushBack(PoseAt(at));
-        (void)scratch_.blendCurves.TryPushBack(&scratch_.curves[at]);
+        (void)scratch_.blendCurves.TryPushBack(&scratch_.channels[at].curves);
         (void)scratch_.blendWeights.TryPushBack(weight);
     }
 
-    if (scratch_.blendPoses.IsEmpty()) {
-        return CopySource(source, sourceCurves, out, outCurves);
+    const usize count = scratch_.blendPoses.Size();
+    if (count == 0) {
+        return CopySource(source, sourceChannels, out, outChannels);
     }
 
     // 바탕은 UE처럼 마지막에 더한다. 회전의 반구가 첫 pose를 따르기 때문이다.
     if (animation_runtime_detail::IsRelevantWeight(weights_.source)) {
         (void)scratch_.blendPoses.TryPushBack(source);
-        (void)scratch_.blendCurves.TryPushBack(&sourceCurves);
+        (void)scratch_.blendCurves.TryPushBack(&sourceChannels.curves);
         (void)scratch_.blendWeights.TryPushBack(weights_.source);
     }
 
     BlendPoses(scratch_.blendPoses.View(), scratch_.blendWeights.View(), required_.Evaluate(), out);
-    return BlendCurves(scratch_.blendCurves.View(), scratch_.blendWeights.View(), outCurves);
+    if (auto blended = BlendCurves(scratch_.blendCurves.View(), scratch_.blendWeights.View(),
+                                   outChannels.curves);
+        !blended) {
+        return blended;
+    }
+
+    return BlendAttributes(
+        count,
+        [this, count](usize at, uint16) noexcept {
+            return at == count ? weights_.source : scratch_.blendWeights[at];
+        },
+        sourceChannels.attributes, outChannels.attributes);
 }
 
 Result<void> AnimationSlotEvaluator::AddAdditives(Span<const AnimationSlotPlayback> playbacks,
                                                   Span<Transform3f> out,
-                                                  CurveSet& outCurves) noexcept {
+                                                  PoseChannels& outChannels) noexcept {
     for (const AnimationSlotPlayback& playback : playbacks) {
         const AdditiveType type = Additive(playback);
         const float weight = weights_.Of(playback);
@@ -237,7 +301,14 @@ Result<void> AnimationSlotEvaluator::AddAdditives(Span<const AnimationSlotPlayba
         }
 
         AccumulateAdditive(bones_, out, PoseAt(0), weight, type, required_.Evaluate());
-        if (auto added = AccumulateCurves(outCurves, scratch_.curves[0], weight); !added) {
+        const PoseChannels& channels = scratch_.channels[0];
+        if (auto added = AccumulateCurves(outChannels.curves, channels.curves, weight); !added) {
+            return added;
+        }
+
+        if (auto added = AccumulateAdditiveAnimationAttributes(outChannels.attributes,
+                                                               channels.attributes, weight);
+            !added) {
             return added;
         }
     }
@@ -278,9 +349,9 @@ void AnimationSlotEvaluator::NormalizeBoneWeights(usize count, bool hasSource) n
 
 Result<void> AnimationSlotEvaluator::BlendByBone(Span<const AnimationSlotPlayback> playbacks,
                                                  Span<const Transform3f> source,
-                                                 const CurveSet& sourceCurves,
+                                                 const PoseChannels& sourceChannels,
                                                  Span<Transform3f> out,
-                                                 CurveSet& outCurves) noexcept {
+                                                 PoseChannels& outChannels) noexcept {
     scratch_.blendPoses.Clear();
     scratch_.blendCurves.Clear();
     scratch_.blendWeights.Clear();
@@ -302,21 +373,21 @@ Result<void> AnimationSlotEvaluator::BlendByBone(Span<const AnimationSlotPlaybac
         curveTotal += playback.weight;
         // Prepare가 용량을 잡았다.
         (void)scratch_.blendPoses.TryPushBack(PoseAt(at));
-        (void)scratch_.blendCurves.TryPushBack(&scratch_.curves[at]);
+        (void)scratch_.blendCurves.TryPushBack(&scratch_.channels[at].curves);
         (void)scratch_.blendWeights.TryPushBack(playback.weight);
         (void)scratch_.boneWeightRows.TryPushBack(BoneWeightsAt(at));
     }
 
     const usize count = scratch_.blendPoses.Size();
     if (count == 0) {
-        return CopySource(source, sourceCurves, out, outCurves);
+        return CopySource(source, sourceChannels, out, outChannels);
     }
 
     const bool hasSource = animation_runtime_detail::IsRelevantWeight(weights_.source);
     NormalizeBoneWeights(count, hasSource);
     if (hasSource) {
         (void)scratch_.blendPoses.TryPushBack(source);
-        (void)scratch_.blendCurves.TryPushBack(&sourceCurves);
+        (void)scratch_.blendCurves.TryPushBack(&sourceChannels.curves);
         // UE는 7.1절의 바탕 가중을 쓴다. 가산 재생이 함께 있으면 커브의 가중 합이 1을 넘으므로
         // 따르지 않는다(9장).
         (void)scratch_.blendWeights.TryPushBack(math::Max(1.0f - curveTotal, 0.0f));
@@ -330,12 +401,23 @@ Result<void> AnimationSlotEvaluator::BlendByBone(Span<const AnimationSlotPlaybac
 
     BlendPosesByBone(scratch_.blendPoses.View(), scratch_.boneWeightRows.View(),
                      required_.Evaluate(), out);
-    return BlendCurves(scratch_.blendCurves.View(), scratch_.blendWeights.View(), outCurves);
+    if (auto blended = BlendCurves(scratch_.blendCurves.View(), scratch_.blendWeights.View(),
+                                   outChannels.curves);
+        !blended) {
+        return blended;
+    }
+
+    return BlendAttributes(
+        count,
+        [this, count, hasSource](usize at, uint16 bone) noexcept {
+            return at < count || hasSource ? BoneWeightsAt(at)[bone] : 0.0f;
+        },
+        sourceChannels.attributes, outChannels.attributes);
 }
 
 Result<void> AnimationSlotEvaluator::AddAdditivesByBone(Span<const AnimationSlotPlayback> playbacks,
                                                         Span<Transform3f> out,
-                                                        CurveSet& outCurves) noexcept {
+                                                        PoseChannels& outChannels) noexcept {
     for (const AnimationSlotPlayback& playback : playbacks) {
         const AdditiveType type = Additive(playback);
         if (type == AdditiveType::None || !IsRelevantByBone(playback)) {
@@ -350,7 +432,15 @@ Result<void> AnimationSlotEvaluator::AddAdditivesByBone(Span<const AnimationSlot
                                  BoneWeightsAt(0));
         AccumulateAdditiveByBone(bones_, out, PoseAt(0), BoneWeightsAt(0), type,
                                  required_.Evaluate());
-        if (auto added = AccumulateCurves(outCurves, scratch_.curves[0], playback.weight); !added) {
+        const PoseChannels& channels = scratch_.channels[0];
+        if (auto added = AccumulateCurves(outChannels.curves, channels.curves, playback.weight);
+            !added) {
+            return added;
+        }
+
+        if (auto added = AccumulateAdditiveAnimationAttributesByBone(
+                outChannels.attributes, channels.attributes, BoneWeightsAt(0));
+            !added) {
             return added;
         }
     }
@@ -361,19 +451,20 @@ Result<void> AnimationSlotEvaluator::AddAdditivesByBone(Span<const AnimationSlot
 Result<void> AnimationSlotEvaluator::Evaluate(const AnimationSlotPlayback& playback,
                                               usize at) noexcept {
     const AnimationCompositionData& composition = *playback.composition;
-    CurveSet& curves = scratch_.curves[at];
-    curves.Clear();
+    PoseChannels& channels = scratch_.channels[at];
+    channels.Clear();
     const Optional<AnimationCompositionClipPosition> position = FindAnimationCompositionClip(
         composition.tracks[playback.track], playback.position, playback.atSectionEnd);
     // 세그먼트가 없는 트랙은 앞에서 건너뛰었다.
     ROCKS_ASSERT(position);
-    if (auto evaluated = EvaluateClip(playback, *position, PoseAt(at), curves); !evaluated) {
+    if (auto evaluated = EvaluateClip(playback, *position, PoseAt(at), channels); !evaluated) {
         return evaluated;
     }
 
     // 같은 이름이면 컴포지션의 커브가 클립의 커브를 덮는다(UE Combine).
     for (const ClipCurve& curve : composition.curves) {
-        if (auto set = curves.TrySet(curve.name, curve.curve.Evaluate(playback.position)); !set) {
+        if (auto set = channels.curves.TrySet(curve.name, curve.curve.Evaluate(playback.position));
+            !set) {
             return set;
         }
     }
@@ -384,7 +475,7 @@ Result<void> AnimationSlotEvaluator::Evaluate(const AnimationSlotPlayback& playb
 Result<void> AnimationSlotEvaluator::EvaluateClip(const AnimationSlotPlayback& playback,
                                                   const AnimationCompositionClipPosition& position,
                                                   Span<Transform3f> local,
-                                                  CurveSet& curves) noexcept {
+                                                  PoseChannels& channels) noexcept {
     const AnimationCompositionData& composition = *playback.composition;
     const uint32 index = composition.tracks[playback.track].segments[position.segment].clip;
     const Span<const SharedAnimationClip> clips = composition.clips.View();
@@ -394,41 +485,52 @@ Result<void> AnimationSlotEvaluator::EvaluateClip(const AnimationSlotPlayback& p
     const double seconds =
         math::Min(position.seconds, static_cast<double>(clips[index].data->playLength));
     EvaluateSharedAnimationClip(bones_, required_, clips, bindings, index, seconds,
-                                extractRootMotion_, local, scratch_.component.View(),
+                                options_.extractRootMotion, local, scratch_.component.View(),
                                 scratch_.baseLocal.View());
-    return EvaluateSharedAnimationClipCurves(clips, bindings, index, seconds, curves,
-                                             scratch_.baseCurves);
+    if (auto evaluated = EvaluateSharedAnimationClipCurves(
+            clips, bindings, index, seconds, channels.curves, scratch_.baseChannels.curves);
+        !evaluated) {
+        return evaluated;
+    }
+
+    return EvaluateSharedAnimationClipAttributes(required_, clips, bindings, index, seconds,
+                                                 options_.attributeModes, channels.attributes,
+                                                 scratch_.baseChannels.attributes);
 }
 
 } // namespace animation_composition_detail
 
 Result<void> EvaluateAnimationSlot(const PoseSkeleton& bones, const RequiredBones& required,
                                    Span<const AnimationSlotPlayback> playbacks,
-                                   bool extractRootMotion, Span<const Transform3f> source,
-                                   const CurveSet& sourceCurves, Span<Transform3f> out,
-                                   CurveSet& outCurves, AnimationSlotScratch& scratch) noexcept {
+                                   const AnimationSlotOptions& options,
+                                   Span<const Transform3f> source,
+                                   const PoseChannels& sourceChannels, Span<Transform3f> out,
+                                   PoseChannels& outChannels,
+                                   AnimationSlotScratch& scratch) noexcept {
     ROCKS_ASSERT(source.Size() == bones.BoneCount() && out.Size() == bones.BoneCount());
-    ROCKS_ASSERT(source.Data() != out.Data() && &sourceCurves != &outCurves);
-    animation_composition_detail::AnimationSlotEvaluator evaluator(bones, required,
-                                                                   extractRootMotion, scratch);
+    ROCKS_ASSERT(source.Data() != out.Data() && &sourceChannels != &outChannels);
+    animation_composition_detail::AnimationSlotEvaluator evaluator(bones, required, options,
+                                                                   scratch);
     if (auto prepared = evaluator.Prepare(playbacks); !prepared) {
         return prepared;
     }
 
     if (evaluator.BlendsByBone()) {
-        if (auto blended = evaluator.BlendByBone(playbacks, source, sourceCurves, out, outCurves);
+        if (auto blended =
+                evaluator.BlendByBone(playbacks, source, sourceChannels, out, outChannels);
             !blended) {
             return blended;
         }
 
-        return evaluator.AddAdditivesByBone(playbacks, out, outCurves);
+        return evaluator.AddAdditivesByBone(playbacks, out, outChannels);
     }
 
-    if (auto blended = evaluator.Blend(playbacks, source, sourceCurves, out, outCurves); !blended) {
+    if (auto blended = evaluator.Blend(playbacks, source, sourceChannels, out, outChannels);
+        !blended) {
         return blended;
     }
 
-    return evaluator.AddAdditives(playbacks, out, outCurves);
+    return evaluator.AddAdditives(playbacks, out, outChannels);
 }
 
 } // namespace rocks

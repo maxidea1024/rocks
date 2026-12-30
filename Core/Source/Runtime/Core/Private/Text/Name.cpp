@@ -409,6 +409,33 @@ Result<Name> NamePool::TryFind(StringView source) const noexcept {
     return Result<Name>::Failure(ErrorCode::NotFound);
 }
 
+Result<Name> NamePool::TryFindIdentity(uint64 id, uint32 number) const noexcept {
+    platform::LockGuard lock(gate_);
+    if (state_ != State::Running) {
+        return Result<Name>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (id == 0 && number == 0) {
+        return Result<Name>::Success(Name{});
+    }
+
+    // 비교 identity는 같은 base의 첫 entry의 id이고, 같은 base는 같은 bucket에 있다. None은 entry의
+    // id가 아니므로 bucket을 base의 hash로 찾는다.
+    const StringView none("None");
+    const uint64 key = id != 0 ? id : HashBytes(none, none.ByteCount()) & config_.hashMask;
+    const Entry* first = nullptr;
+    for (const Entry* entry = buckets_[static_cast<usize>(key & (BucketCount - 1))];
+         entry != nullptr; entry = entry->next) {
+        if (entry->comparisonId == id && entry->number == number &&
+            (first == nullptr || entry->id < first->id)) {
+            first = entry;
+        }
+    }
+
+    return first != nullptr ? Result<Name>::Success(TokenFor(*first))
+                            : Result<Name>::Failure(ErrorCode::NotFound);
+}
+
 // gate를 쥔 상태에서 부른다(domain을 읽는다).
 Name NamePool::TokenFor(const Entry& entry) const noexcept {
     return Name{stats_.domain, entry.comparisonId, entry.id, entry.number,

@@ -256,7 +256,7 @@ TEST(NodeGraphOwnership_RemoveUndeletable) {
     REQUIRE(removeCollapsed.RemoveNodes(SampleMain, Span<const Guid>(&SampleCollapsedNode, 1)));
     CHECK(o.Rejects(removeCollapsed, GraphCommandReason::CannotDelete));
 
-    // 주인이 없는 도메인 그래프도 거부한다.
+    // 주인이 없는 도메인 그래프는 늘 있는 노드까지 함께 지운다.
     GraphCommandList orphan(env.allocator);
     REQUIRE(orphan.AddGraph(Id(242), GraphRole::DomainDefined, StateRole, "Orphan"));
     REQUIRE(orphan.AddNode(Id(242), MakeNode(env, Id(243), outputType),
@@ -264,7 +264,12 @@ TEST(NodeGraphOwnership_RemoveUndeletable) {
     REQUIRE(o.m.Run(orphan));
     GraphCommandList removeOrphan(env.allocator);
     REQUIRE(removeOrphan.RemoveGraph(Id(242)));
-    CHECK(o.Rejects(removeOrphan, GraphCommandReason::CannotDelete));
+    const Array<uint8> before = o.m.Bytes();
+    auto gone = o.m.Run(removeOrphan);
+    REQUIRE(gone);
+    CHECK(o.Find(Id(242)) == nullptr);
+    REQUIRE(o.m.mutator.Undo(TestSource, gone.Value()));
+    CHECK(SameBytes(o.m.Bytes(), before));
 }
 
 // 접힌 그래프 안의 기계는 접힌 노드를 지울 때 함께 지워진다. 지울 수 없는 출력이 도메인 그래프

@@ -164,9 +164,12 @@ Result<void> CompositionAssetWriter::Check(ClipRetargetItem& item) noexcept {
                                                      item.compositionIssues);
         });
     for (const AnimationCompositionDiagnostic& found : item.compositionIssues) {
-        Log::Warning(LogClipRetarget, "{}: the new composition cannot play: {} ({}, {})",
+        // 이벤트의 설정이 새 스켈레톤에 없는 본을 가리키는 경우처럼 어긴 규칙이 있으면 함께 적는다.
+        Log::Warning(LogClipRetarget, "{}: the new composition cannot play: {} ({}, {}) {} {}",
                      item.targetPath.View(), AnimationCompositionIssueName(found.issue),
-                     found.index, found.related);
+                     found.index, found.related,
+                     found.clipIssue == ClipIssue::None ? "" : ClipIssueName(found.clipIssue),
+                     found.settingsIssue == nullptr ? "" : found.settingsIssue);
     }
 
     return step;

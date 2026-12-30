@@ -2,7 +2,6 @@
 
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
-#include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Core/Assert.h>
@@ -12,7 +11,7 @@
 namespace rocks {
 
 Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pose& pose,
-                                              CurveSet& curves,
+                                              PoseChannels& channels,
                                               const AnimationGraphEvaluation& options) noexcept {
     ROCKS_ASSERT(unit_);
     const PoseSkeleton& bones = unit_->Binding().Bones();
@@ -23,7 +22,7 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
 
     if (status_ == Status::NeverUpdated) {
         ResetToReferencePose(bones, required.Evaluate(), pose.Local());
-        curves.Clear();
+        channels.Clear();
         return Result<void>::Success();
     }
 
@@ -35,7 +34,7 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
     // 부르는 쪽에 쓰다가 실패하지 않도록 할당하는 일을 먼저 한다.
     const uint32 output = unit_->Record(0).output;
     AnimationPoseBuffer& result = buffers_.Buffer(output);
-    auto written = OverrideCurves(curves, result.Curves());
+    auto written = channels.TryAssign(result.Channels());
     if (written) {
         const Span<Transform3f> out = pose.Local();
         for (const uint16 bone : required.Evaluate()) {
@@ -46,8 +45,8 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
         if (!options.isQuery) {
             // 버퍼는 앞 평가의 커브 자리를 이어받는다.
             CurveSet previous = Move(poseCurves_);
-            poseCurves_ = Move(result.Curves());
-            result.Curves() = Move(previous);
+            poseCurves_ = Move(result.Channels().curves);
+            result.Channels().curves = Move(previous);
         }
     }
 

@@ -7,6 +7,7 @@ class FRocksJsonWriter;
 class FRocksPropertyDumper;
 class UAnimMontage;
 class UAnimSequenceBase;
+struct FAnimatedBoneAttribute;
 struct FAnimLinkableElement;
 struct FRichCurve;
 
@@ -24,6 +25,10 @@ public:
 
 	// 열린 객체에 "curves" 배열을 쓴다.
 	static void WriteFloatCurves(TConstArrayView<FFloatCurve> Curves, FRocksJsonWriter& Writer);
+
+	// 열린 객체에 "attributes" 배열을 쓴다(7.1절 10번). 본, 이름, 타입 순이다. UE가 기본으로 주는 여섯 타입이 아니면
+	// "type"에 struct의 경로를 쓰고 키는 쓰지 않는다. 돌려주는 값은 그런 속성의 수다.
+	static int32 WriteAttributes(TConstArrayView<FAnimatedBoneAttribute> Attributes, FRocksJsonWriter& Writer);
 
 	// 열린 객체에 섹션이나 이벤트의 "linkMethod"와 "linkSlot"(슬롯 이름, 번호가 범위 밖이면 null)을 쓴다.
 	static void WriteLink(const UAnimMontage& Montage, const FAnimLinkableElement& Element, FRocksJsonWriter& Writer);

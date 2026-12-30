@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Animation/ClipAttributeTrack.h>
 #include <Animation/ClipEventSettings.h>
 #include <Animation/Composition/AnimationLinkMethod.h>
 #include <Animation/Skeleton.h>
@@ -247,7 +248,8 @@ struct ClipSourceData {
     ROCKS_GENERATED_BODY()
 
     explicit ClipSourceData(Allocator& allocator) noexcept
-        : boneTracks(allocator), curves(allocator), transformCurves(allocator) {
+        : boneTracks(allocator), curves(allocator), transformCurves(allocator),
+          attributes(allocator) {
     }
 
     ROCKS_PROPERTY() FrameRate frameRate = FrameRate::TryCreate(30, 1).Value();
@@ -256,6 +258,8 @@ struct ClipSourceData {
     ROCKS_PROPERTY() Array<ClipBoneTrack> boneTracks;
     ROCKS_PROPERTY() Array<ClipCurve> curves;
     ROCKS_PROPERTY() Array<ClipTransformCurve> transformCurves;
+    // 애니메이션 속성이다(ValidateClipAttributes의 규칙을 지킨다).
+    ROCKS_PROPERTY() Array<ClipAttributeTrack> attributes;
 };
 
 // 쿠킹 재생 데이터 v1이다(7.4절, 7.5절 10). tracks bulk에 트랙마다 원소 수 uint32 셋(이동·회전·
@@ -265,7 +269,7 @@ struct ClipPlaybackData {
     ROCKS_GENERATED_BODY()
 
     explicit ClipPlaybackData(Allocator& allocator) noexcept
-        : trackToBone(allocator), curves(allocator) {
+        : trackToBone(allocator), curves(allocator), attributes(allocator) {
     }
 
     ROCKS_PROPERTY() FrameRate sampleRate = FrameRate::TryCreate(30, 1).Value();
@@ -275,6 +279,8 @@ struct ClipPlaybackData {
     ROCKS_PROPERTY() Array<uint16> trackToBone;
     ROCKS_PROPERTY() BulkDataRef tracks;
     ROCKS_PROPERTY() Array<ClipCurve> curves;
+    // 스켈레톤의 본이나 가상 본의 속성이다. 본은 이름으로 두고 메시에 묶을 때 번호를 찾는다.
+    ROCKS_PROPERTY() Array<ClipAttributeTrack> attributes;
 };
 
 // 스켈레톤에 묶인 애니메이션 에셋의 추상 기반이다(UE UAnimationAsset). skeleton은 Hard 참조다(Build

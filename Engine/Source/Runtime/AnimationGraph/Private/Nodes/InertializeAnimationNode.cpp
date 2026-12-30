@@ -115,7 +115,9 @@ public:
         frame.componentToWorld = options.componentToWorld;
         frame.attachParent = options.attachParent;
         frame.teleportDistance = options.teleportDistance;
-        return inertializer_.Apply(frame, output.Value()->Local(), output.Value()->Curves());
+        // 속성은 새 동작의 값 그대로다.
+        return inertializer_.Apply(frame, output.Value()->Local(),
+                                   output.Value()->Channels().curves);
     }
 
 private:

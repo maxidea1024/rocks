@@ -139,7 +139,8 @@ Result<void> NetLoadServer::TryPrepareSettings(const NetLoadDesc& desc) noexcept
     }
 
     using Register = Result<void> (*)(config::ConfigContext&) noexcept;
-    constexpr Register registers[] = {
+    // 다른 모듈의 함수 주소는 모듈마다 DLL인 빌드(EngineModular)에서 상수식이 아니다.
+    const Register registers[] = {
         &input::RegisterInputSettings,   &RegisterNetTransportSettings, &RegisterNetSessionSettings,
         &RegisterNetDiagnosticsSettings, &RegisterNetGameSettings,
     };

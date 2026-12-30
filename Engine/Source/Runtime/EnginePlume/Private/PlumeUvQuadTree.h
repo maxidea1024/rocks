@@ -21,7 +21,7 @@ namespace rocks {
 //   tree.VisitElements(Box2<double>(uv, uv), [&](int32 found) noexcept { return keepGoing; });
 //
 // 스레드: 만들기는 한 스레드, 다 만든 뒤에는 여러 스레드가 함께 읽는다(바뀌지 않음).
-class PlumeUvQuadTree final {
+class ROCKS_ENGINEPLUME_API PlumeUvQuadTree final {
 public:
     // UE 매핑 만들기 인자(NiagaraMeshUvMapping.cpp 16)와 중복 넣기 임계(전역 0.25)다.
     static constexpr int32 DefaultNodeCapacity = 8;

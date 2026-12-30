@@ -45,12 +45,14 @@ bool FRocksAnimSequenceExtractor::Extract(UAnimSequence& Sequence, FRocksBundleW
 {
 	using namespace RocksAnimSequenceExtractorPrivate;
 
-	// settings: 데이터 모델은 data에 풀어 쓰므로 덤프에서 뺀다(데이터 모델 객체는 시퀀서 채널을 담아 크다).
+	// settings: 데이터 모델과 속성은 data에 풀어 쓰므로 덤프에서 뺀다(데이터 모델 객체는 시퀀서 채널을 담아 크다).
 	FRocksPropertyDumper Dumper(&Sequence);
 	for (const TCHAR* Name : {TEXT("DataModelInterface"), TEXT("DataModel")})
 	{
 		Dumper.ExcludeProperty(FindFProperty<FProperty>(UAnimSequenceBase::StaticClass(), Name));
 	}
+
+	Dumper.ExcludeProperty(FindFProperty<FProperty>(UAnimSequence::StaticClass(), TEXT("AttributeCurves")));
 
 	FRocksJsonWriter Settings(FRocksJsonWriter::EStyle::Pretty, 1);
 	Dumper.DumpObject(&Sequence, Settings);
@@ -156,6 +158,13 @@ bool FRocksAnimSequenceExtractor::Extract(UAnimSequence& Sequence, FRocksBundleW
 
 	Data.EndArray();
 
+	const int32 Unsupported = FRocksAnimationDataWriter::WriteAttributes(Model->GetAttributes(), Data);
+	if (Unsupported > 0)
+	{
+		OutBody.Diagnostics.Add({TEXT("UnsupportedAttributeType"), RocksExport::SeverityWarning,
+			FString::Printf(TEXT("%d animated bone attributes have a value type that is not exported"), Unsupported)});
+	}
+
 	FRocksAnimationDataWriter::WriteEvents(Sequence, false, Dumper, Data);
 
 	Data.Key(TEXT("syncMarkers"));
@@ -176,12 +185,6 @@ bool FRocksAnimSequenceExtractor::Extract(UAnimSequence& Sequence, FRocksBundleW
 	Data.EndObject();
 	OutBody.Data = Data.FinishFragment();
 	OutBody.References = Dumper.GetReferences();
-
-	if (Model->GetNumberOfAttributes() > 0)
-	{
-		OutBody.Diagnostics.Add({TEXT("AnimatedBoneAttributes"), RocksExport::SeverityInfo,
-			FString::Printf(TEXT("%d animated bone attributes are not exported"), Model->GetNumberOfAttributes())});
-	}
 
 	return true;
 }

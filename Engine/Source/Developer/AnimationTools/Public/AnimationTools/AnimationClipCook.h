@@ -14,13 +14,14 @@
 //   context.cookProcessors = {&RegisterAnimationClipCookProcessors, &clipCook};
 namespace rocks {
 
-// 처리기 정체성이다(출력 배치 — playback 채우기 — 가 바뀌면 버전 Guid를 바꾼다).
+// 처리기 정체성이다(검증 규칙이나 출력 배치 — playback 채우기 — 가 바뀌면 버전 Guid를 바꾼다).
 inline constexpr NuggetProcessorId AnimationClipCookProcessorId{
     Guid{0x524f434b414e4d43ull, 0x0000000000000001ull},
-    Guid{0x524f434b414e4d56ull, 0x0000000000000001ull}};
+    Guid{0x524f434b414e4d56ull, 0x0000000000000003ull}};
 
 // 애니메이션 클립 쿠킹 처리기다(TypeIdOf<AnimationClip>()에 등록). 한 스레드에서 쓴다(쿠킹 실행기와
-// 같다). 경고: 원본 트랙 본이 스켈레톤에 없음 UnknownBoneTrack(setting = 원본 트랙), 쿠킹에 넣지
+// 같다). 경고: 원본 트랙 본이 스켈레톤에 없음 UnknownBoneTrack(setting = 원본 트랙),
+// 속성의 본이 스켈레톤에 없음도 UnknownBoneTrack(setting = 속성 번호 — 트랙의 것 뒤), 쿠킹에 넣지
 // 않은 사용 중 변환 커브 UnsupportedSetting(setting = 그 수).
 //
 // Cook 오류: AnimationClip이 아님 TypeMismatch, 클립 검증 위반 그 진단(InvalidClipData — detail =

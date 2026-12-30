@@ -17,7 +17,7 @@
 namespace rocks::reflection_fixture {
 
 ROCKS_CLASS()
-class RpcModel : public Object {
+class ROCKS_REFLECTIONTESTFIXTURES_API RpcModel : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -96,7 +96,7 @@ protected:
 
 // 기반의 번호가 앞이고 자기 것이 뒤다. RPC 함수는 private여도 된다.
 ROCKS_CLASS()
-class RpcModelChild final : public RpcModel {
+class ROCKS_REFLECTIONTESTFIXTURES_API RpcModelChild final : public RpcModel {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -113,7 +113,7 @@ public:
 
 // 서버로 가는 흐름의 시험 대상이다. 빈도에 걸리지 않게 한도가 넉넉하다. 받은 순서를 log에 적는다.
 ROCKS_CLASS()
-class RpcCommands final : public Object {
+class ROCKS_REFLECTIONTESTFIXTURES_API RpcCommands final : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -220,7 +220,7 @@ private:
 
 // 클라이언트로 가는 흐름의 시험 대상이다. 받은 순서를 log에 적는다.
 ROCKS_CLASS()
-class RpcEvents final : public Object {
+class ROCKS_REFLECTIONTESTFIXTURES_API RpcEvents final : public Object {
     ROCKS_GENERATED_BODY()
 
 public:

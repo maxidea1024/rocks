@@ -8,6 +8,7 @@
 #include <AnimationGraph/Nodes/AnimationNodeLod.h>
 #include <AnimationGraph/Nodes/AnimationNodeWeight.h>
 #include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlend.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeight.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseAdditive.h>
@@ -102,7 +103,15 @@ public:
                                       : AdditiveType::LocalSpace;
         AccumulateAdditive(context.Bones(), output.Value()->Local(), additive.Local(),
                            additiveWeight_, type, context.Required().Evaluate());
-        return AccumulateCurves(output.Value()->Curves(), additive.Curves(), additiveWeight_);
+        PoseChannels& channels = output.Value()->Channels();
+        if (auto added =
+                AccumulateCurves(channels.curves, additive.Channels().curves, additiveWeight_);
+            !added) {
+            return added;
+        }
+
+        return AccumulateAdditiveAnimationAttributes(
+            channels.attributes, additive.Channels().attributes, additiveWeight_);
     }
 
 private:
@@ -149,7 +158,14 @@ public:
             ConvertToAdditive(pose, base.Local(), bones);
         }
 
-        return ConvertCurvesToAdditive(output.Value()->Curves(), base.Curves());
+        PoseChannels& channels = output.Value()->Channels();
+        if (auto converted = ConvertCurvesToAdditive(channels.curves, base.Channels().curves);
+            !converted) {
+            return converted;
+        }
+
+        return ConvertAnimationAttributesToAdditive(channels.attributes,
+                                                    base.Channels().attributes);
     }
 };
 

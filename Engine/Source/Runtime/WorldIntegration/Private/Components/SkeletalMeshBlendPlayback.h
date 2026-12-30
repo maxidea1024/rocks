@@ -15,6 +15,8 @@
 
 namespace rocks {
 
+class AnimationAttributeBlendModeTable;
+class AnimationAttributeSet;
 class CurveSet;
 class PoseSkeleton;
 class RequiredBones;
@@ -98,6 +100,10 @@ public:
                  Span<Transform3f> local) noexcept;
     // 지금 커브를 out에 쓴다. 오류와 계약은 EvaluateAnimationBlendCurves와 같다.
     Result<void> EvaluateCurves(CurveSet& out) noexcept;
+    // 지금 애니메이션 속성을 out에 쓴다. 나머지는 EvaluateAnimationBlendAttributes와 같다.
+    Result<void> EvaluateAttributes(const RequiredBones& required,
+                                    const AnimationAttributeBlendModeTable* modes,
+                                    AnimationAttributeSet& out) noexcept;
 
     // AdvancedSamples의 움직임(component 공간)이다. 없으면 비어 있다. 계약: Bind했다.
     Optional<Transform3f> RootMotion() const noexcept;

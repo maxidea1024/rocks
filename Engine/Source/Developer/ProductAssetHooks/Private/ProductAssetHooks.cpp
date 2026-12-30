@@ -4,6 +4,7 @@
 #include <AnimationGraphTools/AnimationGraphTypeHooks.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AudioAssets/WaveTableBankAssetHooks.h>
+#include <ControlRigTools/ControlRigTypeHooks.h>
 #include <Core/Module/ModuleEntry.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -37,6 +38,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     // 애니메이션 그래프 빌드 의존(AnimationGraph 13.10절 — 클립의 가산 종류, 블렌드의 축 수).
     if (auto registered = RegisterAnimationGraphTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    // 컨트롤 rig의 빌드 의존(Docs/Design/ControlRig 16.7절 — 함수를 가져오는 rig).
+    if (auto registered = RegisterControlRigTypeHooks(state, table, tokens); !registered) {
         return registered;
     }
 

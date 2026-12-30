@@ -786,6 +786,11 @@ void Pawn::Restart() noexcept {
     OnRestart();
 }
 
+bool Pawn::HasPlayerController() const noexcept {
+    return !controller_.IsNull() && HasWorld() &&
+           GetWorld().With<PlayerController>(controller_, [](PlayerController&) noexcept {}).IsOk();
+}
+
 bool Pawn::CanBeBaseForCharacter(ObjectHandle pawn) const noexcept {
     // UE APawn::CanBeBaseForCharacter(Pawn.cpp:241).
     const ObjectHandle root = RootComponent();

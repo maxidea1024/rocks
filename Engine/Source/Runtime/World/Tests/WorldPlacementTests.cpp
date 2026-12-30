@@ -1261,6 +1261,12 @@ TEST(WorldPlacement_TeleportsAreMarked) {
                                       options));
         }));
         CHECK(moves.Only(actor, mode != TeleportMode::None));
+        CHECK(world.With<PrimitiveComponent>(box, [&](PrimitiveComponent& value) noexcept {
+            Transform target = value.WorldTransformOrComponents();
+            target.translation.x += 10.0;
+            CHECK(value.SetWorldTransform(target, mode));
+        }));
+        CHECK(moves.Only(actor, mode != TeleportMode::None));
     }
 }
 
