@@ -8,6 +8,8 @@ namespace rocks::render {
 ROCKS_SHADER_TYPE_NAME(PolyteInstanceCullComputeType, "PolyteInstanceCullCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteNodeCullComputeType, "PolyteNodeCullCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteClusterCullComputeType, "PolyteClusterCullCompute");
+// 위의 셋이 가상 그림자의 view를 고르는가다(0·1 — Docs/Design/VirtualShadows 5.4절).
+inline constexpr char PolyteVirtualShadowsDimension[] = "POLYTE_VIRTUAL_SHADOWS";
 ROCKS_SHADER_TYPE_NAME(PolyteCullArgsComputeType, "PolyteCullArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteCullCountersComputeType, "PolyteCullCountersCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteClearComputeType, "PolyteClearCompute");
@@ -37,6 +39,11 @@ ROCKS_SHADER_TYPE_NAME(PolyteShadowDepthPixelType, "PolyteShadowDepthPixel");
 // 그림자의 voxel 칸이다(10.6.5절).
 ROCKS_SHADER_TYPE_NAME(PolyteVoxelShadowVertexType, "PolyteVoxelShadowVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteVoxelShadowPixelType, "PolyteVoxelShadowPixel");
+// 가상 그림자의 풀에 그리는 고정 기능 칸과 voxel 칸이다(Docs/Design/VirtualShadows 5.4절).
+ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowVertexType, "PolyteVirtualShadowVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowPixelType, "PolyteVirtualShadowPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowVoxelVertexType, "PolyteVirtualShadowVoxelVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowVoxelPixelType, "PolyteVirtualShadowVoxelPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialVertexType, "PolyteShadowMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialPixelType, "PolyteShadowMaterialPixel");
 // custom depth, 집기, 선택 깊이의 고정 기능 칸과 머티리얼 칸이다(5.8.3절).

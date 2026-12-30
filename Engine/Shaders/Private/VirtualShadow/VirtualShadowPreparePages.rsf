@@ -12,13 +12,9 @@ void MarkVirtualShadowRect(uint map, uint mip, uint kind, uint2 page) {
     virtualShadowFlags.InterlockedMax(base + 12u, page.y + 1u);
 }
 
-// 플래그 피라미드의 모든 위 칸에 bits를 더한다. mip마다 자기 크기의 피라미드가 있다.
+// 플래그 피라미드의 모든 위 칸에 bits를 더한다.
 void MarkVirtualShadowFlags(VirtualShadowPageMap map, uint mip, uint2 page, uint bits) {
-    uint base = map.pageFlags;
-    [loop] for (uint before = map.firstMip; before < mip; ++before) {
-        base += VirtualShadowPyramidCells(before);
-    }
-
+    const uint base = VirtualShadowFlagsStart(map, mip);
     [loop] for (uint level = mip; level < VirtualShadowMipCount; ++level) {
         virtualShadowFlags.InterlockedOr((base + VirtualShadowCellOf(mip, level, page)) * 4u, bits);
         page >>= 1u;

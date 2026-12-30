@@ -22,6 +22,8 @@ namespace rocks::render {
 class ShaderSet;
 class VirtualShadowMapList;
 struct LightGridPipelines;
+struct VirtualShadowPageConstants;
+struct VirtualShadowPageParameters;
 
 // 한 프레임의 페이지 관리가 GPU에서 센 수다. 몇 프레임 뒤에 온다.
 struct VirtualShadowPageStats {
@@ -75,6 +77,7 @@ struct VirtualShadowPageBuffers {
 //       ... buffers.requests에 요청을 적는 pass들 ...
 //       auto done = pages.FinishView(frame, coarseMarks);
 //       ... 표를 읽고 그리는 pass들 ...
+//       auto merged = pages.MergeView(frame);
 //   }
 //   auto ended = pages.EndFrame(frame);
 //
@@ -114,6 +117,11 @@ public:
     // marks와 앞서 적은 요청으로 페이지를 주고, 표를 만들고, 새로 그릴 페이지를 초기화한다.
     ROCKS_RENDERER_API Result<void> FinishView(const SceneGpuFrame& frame,
                                                Span<const VirtualShadowPageMark> marks) noexcept;
+
+    // 새로 그린 정적 층을 읽는 층에 합친다(3.6절). FinishView가 준비한 페이지에 다 그린 뒤, 다음
+    // BeginView 앞에 부른다. 오류: FinishView 뒤가 아니거나 두 번 부르면 InvalidArgument, 그 밖에는
+    // 그래프와 할당 오류다.
+    ROCKS_RENDERER_API Result<void> MergeView(const SceneGpuFrame& frame) noexcept;
 
     // 다음 프레임에 넘길 것을 내보낸다. 모든 화면의 FinishView 뒤에 부른다.
     ROCKS_RENDERER_API Result<void> EndFrame(const SceneGpuFrame& frame) noexcept;
@@ -165,6 +173,7 @@ private:
         PostShaderPass link;
         PostShaderPass prepare;
         PostShaderPass init;
+        PostShaderPass merge;
         PostShaderPass stats;
     };
 
@@ -176,6 +185,9 @@ private:
         GraphBuffer flags;
         GraphBuffer state;
         GraphBuffer initPages;
+        // 초기화 pass의 것이다. 합치기가 같은 것을 쓴다. 합칠 것이 없으면 null이다.
+        const VirtualShadowPageParameters* parameters = nullptr;
+        const VirtualShadowPageConstants* constants = nullptr;
     };
 
     struct PendingStats {

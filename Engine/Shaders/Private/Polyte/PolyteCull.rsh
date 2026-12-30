@@ -4,6 +4,10 @@
 // root 상수 PolyteCull: polyteControl = (단계 PolyteCullAll·Main·Post, 인스턴스 후보 수, 만들 인자의 종류, 0이면 첫 구간),
 // polyteCapacity = (노드 목록, cluster 후보 목록, 보이는 cluster 목록의 항목 수, 적을 수 있는 page 요청 번호의
 // 수)이다.
+//
+// POLYTE_VIRTUAL_SHADOWS면 가상 그림자의 view(맵과 mip의 짝 — Docs/Design/VirtualShadows 5.2절)를 고른다. 단계는 늘
+// PolyteCullAll이고, 후보는 PolyteMapCandidateWords, 상자는 그릴 페이지와의 겹침까지 본다. polyteShadowPool.x는 풀의
+// 가로 페이지 수다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -17,6 +21,10 @@
 #include "/Engine/Private/Polyte/PolyteAttachment.rsh"
 #include "/Engine/Private/Polyte/PolyteCullBend.rsh"
 #include "/Engine/Private/Polyte/PolyteSkin.rsh"
+#if POLYTE_VIRTUAL_SHADOWS
+#include "/Engine/Private/Polyte/PolyteWindow.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowOverlap.rsh"
+#endif
 
 // 안쪽 칸을 비교할 때 투영 배율에 곱한다. 안쪽 칸의 구는 잎의 구를 감싸지만 반올림 때문에 잎만 통과하는 일이 없어야 한다.
 static const float PolyteInteriorScale = 1.0 - 1.0 / 1024.0;
@@ -47,6 +55,10 @@ struct PolyteBoxTest {
     // 보이는 자리에 있지만 HZB보다 뒤에 있다.
     bool occluded;
     bool crossesNear;
+#if POLYTE_VIRTUAL_SHADOWS
+    // 그릴 페이지의 범위다(VirtualShadowOverlap::pages).
+    uint4 pages;
+#endif
 };
 
 bool PolyteIsPost() {
@@ -151,24 +163,72 @@ PolyteSkinnedBox PolyteWholeInstanceBox(uint row) {
     return box;
 }
 
+// 상자를 휘고, 행의 여유(WPO와 머티리얼 변위가 옮기는 길이, cm)만큼 늘린다(Renderer 53.5절, Polyte 9.5절).
+void PadPolyteBox(uint row, HzbObject object, PolyteCullBend bend, inout float3 center, inout float3 extent) {
+    BendPolyteBox(bend, center, extent);
+    extent += HzbLocalPad(HzbAxisScale(object),
+                          polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x);
+}
+
+#if POLYTE_VIRTUAL_SHADOWS
+// view가 그리는 맵과 mip이다.
+struct PolyteShadowView {
+    uint map;
+    uint mip;
+    VirtualShadowPageMap data;
+};
+
+PolyteShadowView LoadPolyteShadowView(uint view) {
+    const uint word = (uint)polyteViews[view * PolyteViewFloat4Count + PolyteViewPreviousCameraLow].w;
+    PolyteShadowView result;
+    result.map = word / PolyteViewMapScale;
+    result.mip = word % PolyteViewMapScale;
+    result.data = LoadVirtualShadowMap(result.map);
+    return result;
+}
+
+// 물체를 정적 층에 그리는가다. 정적 층이 없는 맵은 모두 동적 층에 그린다(4.2절).
+bool PolyteDrawsStaticLayer(uint row, VirtualShadowPageMap map) {
+    return (row & PolyteDrawsStatic) != 0u && (map.flags & VirtualShadowMapStaticLayer) != 0u;
+}
+
+// 투영한 상자가 그릴 페이지와 겹치는가다. box는 HzbProjectBox의 결과다. 늘 보이는 물체는 맵 전체를 덮는 것으로 본다.
+VirtualShadowOverlap FindPolyteOverlap(uint row, PolyteShadowView shadow, HzbBox box) {
+    const int size = int(VirtualShadowMapTexels >> shadow.mip);
+    const bool always = (row & PolyteAlwaysVisible) != 0u;
+    const HzbRect rect = HzbRectOf(box, int2(size, size));
+    VirtualShadowOverlap overlap = (VirtualShadowOverlap)0;
+    if (always || (box.between && !box.outside && rect.coversPixel)) {
+        const uint4 texels = always ? uint4(0u, 0u, uint(size - 1), uint(size - 1)) : uint4(rect.pixels);
+        const uint uncached = PolyteDrawsStaticLayer(row, shadow.data) ? VirtualShadowPageStaticUncached
+                                                                      : VirtualShadowPageDynamicUncached;
+        overlap = FindVirtualShadowOverlap(shadow.map, shadow.data, shadow.mip, texels, uncached);
+    }
+
+    return overlap;
+}
+#endif
+
 // 메시 local 상자를 bend로 휘어 현재 화면과 HZB로 본다(UE FBoxCull FrustumHZB). 이미 휜 상자는 NoPolyteCullBend를 준다.
 // item.row에 늘 보임 플래그가 있으면 늘 보인다.
 PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera,
                             PolyteCullBend bend, float3 boxCenter, float3 boxExtent) {
     const uint row = item.row & PolyteRowMask;
     const bool always = (item.row & PolyteAlwaysVisible) != 0u;
-    // WPO와 머티리얼 변위가 옮기는 길이(cm)만큼 상자를 늘린다(Renderer 53.5절, Polyte 9.5절).
-    const float worldPad = polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x;
     float3 center = boxCenter;
     float3 extent = boxExtent;
-    BendPolyteBox(bend, center, extent);
-    extent += HzbLocalPad(HzbAxisScale(object), worldPad);
+    PadPolyteBox(row, object, bend, center, extent);
     const HzbBox box = HzbProjectBox(object, camera, center, extent);
-    const HzbRect rect = HzbRectOf(box, camera.viewSize);
     PolyteBoxTest result;
-    result.visible = always || (box.between && !box.outside && rect.coversPixel);
     result.occluded = false;
     result.crossesNear = always || box.crossesNear;
+#if POLYTE_VIRTUAL_SHADOWS
+    const VirtualShadowOverlap overlap = FindPolyteOverlap(item.row, LoadPolyteShadowView(item.view), box);
+    result.visible = overlap.visible;
+    result.pages = overlap.pages;
+#else
+    const HzbRect rect = HzbRectOf(box, camera.viewSize);
+    result.visible = always || (box.between && !box.outside && rect.coversPixel);
     const uint phase = PolyteCull.polyteControl.x;
     if (result.visible && !always) {
         if (phase == PolyteCullPost) {
@@ -182,8 +242,7 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
             if (bend.deform.bends) {
                 previousCenter = boxCenter;
                 previousExtent = boxExtent;
-                BendPolyteBox(LoadPolyteCullBend(row, true), previousCenter, previousExtent);
-                previousExtent += HzbLocalPad(HzbAxisScale(object), worldPad);
+                PadPolyteBox(row, object, LoadPolyteCullBend(row, true), previousCenter, previousExtent);
             }
 
             const HzbBox previousBox =
@@ -194,6 +253,7 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
                               !HzbRectVisible(polyteHzb, previousRect, previousCamera.hzbSize, previousCamera.hzbMips);
         }
     }
+#endif
 
     return result;
 }

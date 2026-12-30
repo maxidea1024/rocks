@@ -7,10 +7,7 @@ void VirtualShadowInitPagesCompute(uint3 groupId : SV_GroupID, uint3 threadId : 
     const uint item = virtualShadowInitPages.Load(groupId.y * 4u);
     const uint page = item & ((1u << VirtualShadowInitModeShift) - 1u);
     const uint mode = item >> VirtualShadowInitModeShift;
-    const uint row = VirtualShadowPages.virtualShadowPool.y;
-    const uint2 tile = uint2(groupId.x % 4u, groupId.x / 4u);
-    const uint2 texel = uint2(page % row, page / row) * VirtualShadowPageTexels +
-                        tile * VirtualShadowInitTileTexels + threadId.xy;
+    const uint2 texel = VirtualShadowTileTexel(page, groupId.x, threadId.xy);
     uint depth = 0u;
     if (mode == VirtualShadowInitCopyStatic) {
         depth = virtualShadowDepths[uint3(texel, VirtualShadowPoolStaticLayer)];

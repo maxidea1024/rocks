@@ -1,17 +1,20 @@
 // Polyte cluster culling이다(엔진 셰이더 타입 PolyteClusterCullCompute — Docs/Design/Polyte 5.3–5.5절, UE
 // NaniteClusterCulling.usf). 후보마다 thread 하나로 자기 오차가 허용 오차 이하인지(또는 지금은 잎인지)와 상자를 보고, 화면
-// 크기로 래스터 방식을 골라 보이는 목록에 넣는다. Main에서 가려진 것은 Post의 후보가 된다.
+// 크기로 래스터 방식을 골라 보이는 목록에 넣는다. Main에서 가려진 것은 Post의 후보가 된다. 가상 그림자에서는 겹치는 페이지를
+// 창으로 나눠 창마다 항목 하나를 낸다(Docs/Design/VirtualShadows 5.4절).
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
 
-// counts는 cluster 머리의 처음 두 word다.
-void EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
+// counts는 cluster 머리의 처음 두 word다. 넣은 자리를 주고, 용량을 넘었으면 용량을 준다.
+uint EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
     const uint capacity = PolyteCull.polyteCapacity.z;
+    uint place = capacity;
     uint total = 0u;
     polyteState.InterlockedAdd(PolyteStateVisible * 4u, 1u, total);
     if (total < capacity) {
         uint at = 0u;
         polyteState.InterlockedAdd((hardware ? PolyteStateHardware : PolyteStateSoftware) * 4u, 1u, at);
-        polyteVisible.Store3(PolyteItemOffset(at, capacity, hardware),
+        place = hardware ? capacity - 1u - at : at;
+        polyteVisible.Store3(place * (PolyteItemWords * 4u),
                              EncodePolyteItem(item, item.target) |
                                  uint3(0u, 0u, hardware ? PolyteItemHardware : 0u));
         // voxel cluster면 brick의 수다.
@@ -26,12 +29,79 @@ void EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
                 // 하드웨어 목록에 든 것만 적으므로 용량을 넘지 않는다.
                 uint draw = 0u;
                 polyteState.InterlockedAdd(PolyteStateHardwareVoxels * 4u, 1u, draw);
-                polyteVisible.Store((capacity * PolyteItemWords + draw * PolyteVoxelDrawWords) * 4u,
-                                    capacity - 1u - at);
+                polyteVisible.Store((capacity * PolyteItemWords + draw * PolyteVoxelDrawWords) * 4u, place);
+            }
+        }
+    }
+
+    return place;
+}
+
+#if POLYTE_VIRTUAL_SHADOWS
+// 표의 칸이 가리키는 페이지에 무엇인가 그린다고 적는다(3.6절). clean은 VirtualShadow*Clean이다.
+void ClearVirtualShadowClean(uint entry, uint clean) {
+    const uint2 place = uint2(entry >> VirtualShadowTablePageXShift, entry >> VirtualShadowTablePageYShift) &
+                        VirtualShadowTablePageMask;
+    const uint page = place.y * PolyteCull.polyteShadowPool.x + place.x;
+    const uint at = (page * VirtualShadowRecordWords + VirtualShadowRecordState) * 4u;
+    // 대부분 이미 꺼져 있다.
+    if ((virtualShadowRecords.Load(at) & clean) != 0u) {
+        virtualShadowRecords.InterlockedAnd(at, ~clean);
+    }
+}
+
+// cluster가 겹치는 페이지 pages(양 끝을 포함한다)를 창으로 나눠, 그릴 페이지가 있는 창마다 항목 하나를 낸다.
+void EmitPolyteWindows(PolyteItem item, uint4 pages, uint2 counts) {
+    const PolyteShadowView shadow = LoadPolyteShadowView(item.view);
+    const bool toStatic = PolyteDrawsStaticLayer(item.row, shadow.data);
+    const uint draws = toStatic ? VirtualShadowTableDrawStatic : VirtualShadowTableDrawDynamic;
+    const uint uncached = toStatic ? VirtualShadowPageStaticUncached : VirtualShadowPageDynamicUncached;
+    const uint clean = toStatic ? VirtualShadowStaticClean : VirtualShadowDynamicClean;
+    const uint side = VirtualShadowMapPages >> shadow.mip;
+    const uint table = shadow.data.table + VirtualShadowCellOf(shadow.data.firstMip, shadow.mip, uint2(0u, 0u));
+    const uint2 last = pages.zw;
+    const uint span = VirtualShadowSmallWindowPages;
+    // 창이 하나뿐이면 부르는 쪽이 이미 같은 플래그를 보았다.
+    const bool single = all(last - pages.xy < span);
+    [loop] for (uint y = pages.y; y <= last.y; y += span) {
+        [loop] for (uint x = pages.x; x <= last.x; x += span) {
+            const uint4 covered = uint4(x, y, min(uint2(x, y) + (span - 1u), last));
+            if (!single && (GatherVirtualShadowFlags(shadow.data, shadow.mip, covered) & uncached) == 0u) {
+                continue;
+            }
+
+            // 그릴 페이지만 감싸게 줄인다.
+            uint2 low = uint2(side, side);
+            uint2 high = uint2(0u, 0u);
+            [loop] for (uint pageY = covered.y; pageY <= covered.w; ++pageY) {
+                [loop] for (uint pageX = covered.x; pageX <= covered.z; ++pageX) {
+                    const uint entry = virtualShadowTable.Load((table + pageY * side + pageX) * 4u);
+                    if ((entry & draws) != 0u) {
+                        low = min(low, uint2(pageX, pageY));
+                        high = max(high, uint2(pageX, pageY));
+                        ClearVirtualShadowClean(entry, clean);
+                    }
+                }
+            }
+
+            if (low.x <= high.x) {
+                PolyteWindow window;
+                window.page = low;
+                window.pages = high - low + 1u;
+                window.layer = toStatic ? VirtualShadowPoolStaticLayer : VirtualShadowPoolDynamicLayer;
+                window.mip = shadow.mip;
+                window.map = shadow.map;
+                const uint capacity = PolyteCull.polyteCapacity.z;
+                const uint place = EmitPolyteCluster(item, true, counts);
+                if (place < capacity) {
+                    polyteVisible.Store2((PolyteWindowStart(capacity) + place * PolyteWindowWords) * 4u,
+                                         EncodePolyteWindow(window));
+                }
             }
         }
     }
 }
+#endif
 
 // cluster의 상자를 이번 pose로 옮긴다(8.6절, 부품이면 11.5.2절). header는 cluster 머리의 byte 자리, page는 그 page의
 // 첫 byte다.
@@ -105,11 +175,15 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
                 PolyteClusterBox(row, attachment, page, header, asfloat(center.xyz), extent);
             const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent);
             if (box.visible && !box.occluded) {
+                const uint2 counts = polytePages.Load2(header + PolyteClusterVertexWord * 4u);
+#if POLYTE_VIRTUAL_SHADOWS
+                EmitPolyteWindows(item, box.pages, counts);
+#else
                 // 붙임이나 뼈나 곡선이 늘린 모서리도 소프트웨어 래스터의 한계를 넘지 않아야 한다.
                 const float edge = largestAxis * bend.maxStretch *
                                    (f16tof32(center.w >> 16u) * posed.stretch + posed.spread) * view.hardwareScale;
-                EmitPolyteCluster(item, box.crossesNear || projected < edge,
-                                  polytePages.Load2(header + PolyteClusterVertexWord * 4u));
+                EmitPolyteCluster(item, box.crossesNear || projected < edge, counts);
+#endif
             } else if (box.occluded && !post) {
                 PushPolyteClusters(item, 1u, true);
             }

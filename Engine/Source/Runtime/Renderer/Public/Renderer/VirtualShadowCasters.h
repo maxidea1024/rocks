@@ -1,0 +1,106 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Renderer/PolyteRowSource.h>
+#include <Renderer/ShadowCasterRules.h>
+#include <Renderer/VisibleInstances.h>
+
+namespace rocks {
+
+class WorkerScheduler;
+
+} // namespace rocks
+
+namespace rocks::render {
+
+class RenderScene;
+struct RenderViewResult;
+struct VirtualShadowMap;
+
+// 구(중심과 반지름, cm)가 그림자를 드리우는 맵의 bit다(Docs/Design/VirtualShadows 5.2절). maps는
+// 광원 하나의 맵(최대 32개)이고 bit 번호는 그 순번이다. 놓치지 않는 쪽으로만 틀린다. 방향광은 빛이
+// 오는 쪽으로 끝이 없다.
+ROCKS_RENDERER_API uint32 VirtualShadowMapsTouching(Span<const VirtualShadowMap> maps,
+                                                    const Vec3d& center, double radius) noexcept;
+
+// 가상 그림자에 그리는 인스턴스 하나다. 광원마다 이 목록이 하나 있다.
+struct VirtualShadowCaster {
+    // GPU Scene 행 | culling 후보의 플래그(Shared/PolyteCullLayout.h)다.
+    uint32 row = 0;
+    // 그 광원의 맵 가운데 닿는 것의 bit다.
+    uint32 maps = 0;
+};
+
+// 광원 하나에서 그림자를 드리우는 물체를 고르는 규칙이다. 뜻은 atlas
+// 그림자(Renderer::BuildShadows)와 같다.
+struct VirtualShadowCasterRules {
+    // 이 가운데 하나라도 있는 물체(RenderInstanceFlagBits)는 뺀다.
+    uint32 excludedFlags = 0;
+    ShadowCasterSet casters = ShadowCasterSet::All;
+    UnbuiltCasterRule unbuilt = UnbuiltCasterRule::Draw;
+    // 물체의 그리기 거리를 재는 화면이다. 비었으면 거리로 빼지 않는다.
+    Span<const RenderViewResult> distanceViews;
+};
+
+// 광원 하나가 그릴 물체를 고른다. 광원마다 Collect를 부르고 결과를 쓴 뒤 다음 광원에 다시 쓴다.
+//
+// 사용 예(렌더 lane):
+//   VirtualShadowCasters casters(allocator, scene, polyteRows);
+//   for (광원마다) {
+//       (void)casters.Collect(maps.Maps().Slice(first, count), rules, casterRows, scheduler);
+//       ... casters.Polyte()를 PolyteMapCandidate로 옮긴다 ...
+//   }
+class VirtualShadowCasters {
+public:
+    // scene과 polyte는 이 값보다 오래 살아야 한다.
+    ROCKS_RENDERER_API VirtualShadowCasters(Allocator& allocator, const RenderScene& scene,
+                                            const PolyteRowSource& polyte) noexcept;
+
+    // maps는 광원 하나의 맵이다. rows는 그림자를 드리우는 장면 행(오름차순)으로, 광원과 상관없는
+    // 규칙(살아 있음, 그림자를 드리움, 인스턴스가 있음)을 이미 통과한 것이다. 오류: 할당
+    // 실패(목록이 빈다).
+    ROCKS_RENDERER_API Result<void> Collect(Span<const VirtualShadowMap> maps,
+                                            const VirtualShadowCasterRules& rules,
+                                            Span<const uint32> rows,
+                                            WorkerScheduler& scheduler) noexcept;
+
+    // Polyte로 그리는 인스턴스다.
+    Span<const VirtualShadowCaster> Polyte() const noexcept {
+        return polyteCasters_.View();
+    }
+
+    // 보통 메시로 그리는 장면 행이다(오름차순).
+    Span<const uint32> MeshRows() const noexcept {
+        return meshRows_.View();
+    }
+
+private:
+    struct Row {
+        uint32 row = 0;
+        uint32 maps = 0;
+    };
+
+    Result<void> SelectRows(Span<const VirtualShadowMap> maps,
+                            const VirtualShadowCasterRules& rules,
+                            Span<const uint32> rows) noexcept;
+    Result<void> AppendPolyte(const Row& entry) noexcept;
+
+    Allocator* allocator_;
+    const RenderScene* scene_;
+    const PolyteRowSource* source_;
+    // Polyte로 그리는 행과 그 가운데 묶음의 행이다.
+    Array<Row> polyteRows_;
+    Array<uint32> groupRows_;
+    Array<uint32> meshRows_;
+    VisibleInstances chunks_;
+    // chunks_.chunks와 나란한 맵의 bit다.
+    Array<uint32> chunkMaps_;
+    Array<VirtualShadowCaster> polyteCasters_;
+};
+
+} // namespace rocks::render

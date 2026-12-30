@@ -38,6 +38,11 @@ struct alignas(16) PolyteCullParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceGroups;
     // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
+    // 가상 그림자의 맵 자료, 페이지 플래그, 페이지 표다(Shared/VirtualShadowPageLayout.h). 가상
+    // 그림자의 view를 고를 때만 있다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowFlags;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
     // Main은 이전 프레임의, Post는 현재의 furthest 피라미드다.
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteHzb;
     // 카운터, 노드 목록, cluster 후보 목록, 보이는 cluster 목록, 보류한 인스턴스, 간접 dispatch
@@ -48,6 +53,8 @@ struct alignas(16) PolyteCullParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteVisible;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polytePostInstances;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteArguments;
+    // 가상 그림자의 페이지 기록이다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowRecords;
     // 카운터를 CPU로 보내는 판이다.
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
@@ -57,11 +64,12 @@ struct alignas(16) PolyteCullParameters {
         polytePageRequests;
 };
 
-// 그 상수다(32 byte — 뜻은 Polyte/PolyteCull.rsh).
+// 그 상수다(48 byte — 뜻은 Polyte/PolyteCull.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "PolyteCull", RootConstants)
 struct alignas(16) PolyteCullConstants {
     shader::ShaderUint4 polyteControl;
     shader::ShaderUint4 polyteCapacity;
+    shader::ShaderUint4 polyteShadowPool;
 };
 
 // 래스터 셰이더들의 자원이다(5.5절). 셰이더마다 저마다 일부만 쓴다.
@@ -201,7 +209,28 @@ struct alignas(16) PolyteListDrawParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
 };
 
-// 그 상수다(16 byte — 뜻은 Polyte/PolyteShadowDepth.rsf와 Polyte/PolyteListBrick.rsh).
+// 같은 목록을 가상 그림자의 풀에 그리는 자원이다(Docs/Design/VirtualShadows 5.4절).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteVirtualShadowResources")
+struct alignas(16) PolyteVirtualShadowParameters {
+    // PolyteListDrawParameters와 같은 것이다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
+    // 맵 자료와 페이지 표(Shared/VirtualShadowPageLayout.h), 깊이의 풀이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
+    GraphTextureUavParameter<shader::ShaderRWTexture2DArray<uint32, shader::ShaderImageR32ui>>
+        virtualShadowDepths;
+};
+
+// 그 상수다(16 byte — 뜻은 Polyte/PolyteListItem.rsh와 Polyte/PolyteListBrick.rsh,
+// Polyte/PolyteVirtualShadow.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "PolyteListDraw", RootConstants)
 struct alignas(16) PolyteListDrawConstants {
     shader::ShaderUint4 polyteListDrawControl;

@@ -96,3 +96,10 @@ uint VirtualShadowTableEntry(uint page) {
     return VirtualShadowTableHere | VirtualShadowTableAny | ((page % row) << VirtualShadowTablePageXShift) |
            ((page / row) << VirtualShadowTablePageYShift);
 }
+
+// 풀의 page에서 tile번째 타일(가로세로 VirtualShadowInitTileTexels)의 thread가 맡는 texel이다.
+uint2 VirtualShadowTileTexel(uint page, uint tile, uint2 thread) {
+    const uint row = VirtualShadowPages.virtualShadowPool.y;
+    return uint2(page % row, page / row) * VirtualShadowPageTexels +
+           uint2(tile % 4u, tile / 4u) * VirtualShadowInitTileTexels + thread;
+}

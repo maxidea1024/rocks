@@ -21,6 +21,16 @@ namespace rocks::render {
 
 struct PolyteBinding;
 struct SceneGpuFrame;
+struct VirtualShadowPageBuffers;
+
+// 가상 그림자의 풀에 그릴 cluster를 고르는 입력이다(Docs/Design/VirtualShadows 5.4절).
+struct PolyteVirtualShadowInputs {
+    // VirtualShadowPagesGpu::BeginView의 결과다. FinishView 뒤의 pass로 넣는다.
+    const VirtualShadowPageBuffers* pages = nullptr;
+    // 풀의 가로 페이지 수(VirtualShadowPoolRowPages)다.
+    uint32 rowPages = 0;
+    Span<const PolyteMapCandidate> candidates;
+};
 
 // culling 한 번의 입력이다. 모두 이 그래프의 것이다.
 struct PolyteCullInputs {
@@ -37,6 +47,9 @@ struct PolyteCullInputs {
     Span<const PolyteCullView> views;
     // 이전 프레임의 furthest HZB다. null이면 가림을 보지 않고, 그때는 Post가 없다.
     GraphTextureView previousHzb;
+    // null이 아니면 candidates와 previousHzb 대신 이것을 본다. views는 맵과 mip의 짝이다
+    // (PolyteVirtualShadowView.h). OpenVirtualShadows가 성공했어야 한다.
+    const PolyteVirtualShadowInputs* virtualShadows = nullptr;
 };
 
 // culling의 결과다. 만든 그래프에서만 쓴다. 배치는 Shared/PolyteCullLayout.h다.
@@ -55,6 +68,9 @@ struct PolyteCullOutput {
     PolyteCullCapacity capacity;
     // 고른 메시들에 voxel cluster가 있을 수 있다.
     bool hasVoxels = false;
+    // 가상 그림자의 페이지 창이 visible에서 시작하는 word다. 보이는 목록의 번호 차례로
+    // PolyteWindowWords씩이다. 다른 view에서는 0이다.
+    uint32 windowStart = 0;
     // Post를 불러야 한다(가림을 보았다).
     bool needsPost = false;
 
@@ -85,8 +101,16 @@ public:
     // 엔진 셰이더에서 CS들을 연다. 오류: 집합에 없으면 NotFound, 할당 실패.
     Result<void> Open(ShaderSet& shaders) noexcept;
 
+    // 가상 그림자의 view를 고르는 CS들을 연다. Open 뒤에 부른다. 오류: 이 장치의 집합에 없으면
+    // NotFound, 할당 실패.
+    Result<void> OpenVirtualShadows(ShaderSet& shaders) noexcept;
+
     bool IsOpen() const noexcept {
         return shaders_.counters.map != nullptr;
+    }
+
+    bool HasVirtualShadows() const noexcept {
+        return virtualShadow_.clusters.map != nullptr;
     }
 
     // Main pass들을 넣는다. 오류: views가 비었거나 너무 많거나, 후보의 view가 범위 밖이거나, 묶음
@@ -129,10 +153,15 @@ public:
     }
 
 private:
-    struct Shaders {
+    // view를 보는 CS들이다. 가상 그림자의 것이 따로 있다.
+    struct ViewShaders {
         PostShaderPass instances;
         PostShaderPass nodes;
         PostShaderPass clusters;
+    };
+
+    struct Shaders {
+        ViewShaders view;
         PostShaderPass arguments;
         PostShaderPass counters;
     };
@@ -153,9 +182,17 @@ private:
         GraphBufferView views;
         const PolyteBinding* meshes = nullptr;
         PolyteCullCapacity capacity;
+        // 가상 그림자의 자원이다. rowPages가 0이면 쓰지 않는다.
+        GraphBufferView shadowMaps;
+        GraphBuffer shadowFlags;
+        GraphBuffer shadowTable;
+        GraphBuffer shadowRecords;
+        uint32 shadowRowPages = 0;
         uint32 candidateCount = 0;
         bool needsPost = false;
     };
+
+    Result<void> OpenViewShaders(ShaderSet& shaders, uint32 permutation, ViewShaders& out) noexcept;
 
     Result<void> CreateLists(const SceneGpuFrame& frame, const PolyteSettings& settings,
                              const PolyteCullInputs& inputs) noexcept;
@@ -164,6 +201,7 @@ private:
 
     Allocator* allocator_;
     Shaders shaders_;
+    ViewShaders virtualShadow_;
     Lists lists_;
     PolyteCullCapacity capacity_;
     PolyteCullCounters counters_;

@@ -5,6 +5,8 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/VirtualShadowCasters.h>
+#include <Renderer/VirtualShadowMapList.h>
 #include <Task/ParallelFor.h>
 
 namespace rocks::render {
@@ -75,12 +77,42 @@ bool MayBeInRange(const RenderInstanceGroupValues& values, const ChunkBox& box, 
     return true;
 }
 
-// rows의 묶음마다 인스턴스가 있는 chunk를 test(GroupCells, ChunkBox)로 거른다.
+// 그림자를 보는 화면 cameras 가운데 하나라도 상자 안의 인스턴스를 거리로 빼지 않는가다.
+bool MayBeInShadowRange(const GroupCells& entry, const ChunkBox& box,
+                        Span<const RenderViewResult> cameras) noexcept {
+    const RenderInstanceGroupValues& values = entry.group->Values();
+    bool inRange = cameras.IsEmpty() || !DependsOnViewDistance(values);
+    for (usize index = 0; index < cameras.Size() && !inRange; ++index) {
+        const RenderView& view = cameras[index].view;
+        inRange =
+            MayBeInRange(values, box, entry.origin - view.cameraLocation, view.viewDistanceScale);
+    }
+
+    return inRange;
+}
+
+// chunk를 감싸는 world 구다. WPO 변위 한도를 더한다.
+struct ChunkSphere {
+    Vec3d center;
+    double radius = 0.0;
+};
+
+ChunkSphere SphereOf(const GroupCells& entry, const ChunkBox& box) noexcept {
+    const Vec3d extent = (box.maximum - box.minimum) * 0.5 + Vec3d(entry.pad, entry.pad, entry.pad);
+    return ChunkSphere{entry.origin + (box.minimum + box.maximum) * 0.5, extent.Length()};
+}
+
+// rows의 묶음마다 인스턴스가 있는 chunk를 test(GroupCells, ChunkBox)로 거른다. test의 답은 bit이고
+// 0이면 뺀다. bits가 있으면 고른 chunk의 답을 나란히 담는다.
 template <typename Test>
 Result<void> SelectChunks(const RenderScene& scene, Span<const uint32> rows,
                           WorkerScheduler& scheduler, Allocator& scratch, VisibleInstances& out,
-                          const Test& test) noexcept {
+                          const Test& test, Array<uint32>* bits = nullptr) noexcept {
     out.Clear();
+    if (bits != nullptr) {
+        bits->Clear();
+    }
+
     Array<GroupCells> groups(scratch);
     usize cells = 0;
     for (const uint32 row : rows) {
@@ -102,7 +134,7 @@ Result<void> SelectChunks(const RenderScene& scene, Span<const uint32> rows,
         return Result<void>::Success();
     }
 
-    Array<uint8> selected(scratch);
+    Array<uint32> selected(scratch);
     if (auto sized = selected.TryResize(cells); !sized) {
         return sized;
     }
@@ -131,10 +163,10 @@ Result<void> SelectChunks(const RenderScene& scene, Span<const uint32> rows,
 
                 const GroupCells& entry = groups[low];
                 const uint32 chunk = static_cast<uint32>(cell - entry.firstCell);
-                selected[cell] = entry.group->OccupiedMask(chunk) != 0 &&
-                                         test(entry, BoxOf(entry.group->Chunk(chunk)))
-                                     ? 1
-                                     : 0;
+                selected[cell] =
+                    entry.group->OccupiedMask(chunk) != 0
+                        ? static_cast<uint32>(test(entry, BoxOf(entry.group->Chunk(chunk))))
+                        : 0u;
             }
         },
         options);
@@ -143,13 +175,17 @@ Result<void> SelectChunks(const RenderScene& scene, Span<const uint32> rows,
     }
 
     usize count = 0;
-    for (const uint8 flag : selected) {
-        count += flag;
+    for (const uint32 answer : selected) {
+        count += answer != 0 ? 1u : 0u;
     }
 
     Result<void> reserved = out.groups.TryReserve(groups.Size());
     if (reserved) {
         reserved = out.chunks.TryReserve(count);
+    }
+
+    if (reserved && bits != nullptr) {
+        reserved = bits->TryReserve(count);
     }
 
     if (!reserved) {
@@ -166,6 +202,10 @@ Result<void> SelectChunks(const RenderScene& scene, Span<const uint32> rows,
             }
 
             (void)out.chunks.TryPushBack(VisibleInstanceChunk{chunk, result.instanceCount});
+            if (bits != nullptr) {
+                (void)bits->TryPushBack(selected[entry.firstCell + chunk]);
+            }
+
             result.instanceCount += static_cast<uint32>(
                 platform::PlatformMath::PopCount64(entry.group->OccupiedMask(chunk)));
         }
@@ -228,25 +268,30 @@ Result<void> SelectShadowInstances(const RenderScene& scene, const ShadowViewSet
                                    Span<const uint32> rows, WorkerScheduler& scheduler,
                                    Allocator& scratch, VisibleInstances& out) noexcept {
     const Span<const RenderViewResult> cameras = ShadowInstanceDistanceViews(distanceViews);
+    return SelectChunks(scene, rows, scheduler, scratch, out,
+                        [&setup, cameras](const GroupCells& entry, const ChunkBox& box) noexcept {
+                            const ChunkSphere sphere = SphereOf(entry, box);
+                            return MayBeInShadowRange(entry, box, cameras) &&
+                                   ShadowCasterOverlaps(setup, sphere.center, sphere.radius);
+                        });
+}
+
+Result<void> SelectVirtualShadowInstances(const RenderScene& scene,
+                                          Span<const VirtualShadowMap> maps,
+                                          Span<const RenderViewResult> distanceViews,
+                                          Span<const uint32> rows, WorkerScheduler& scheduler,
+                                          Allocator& scratch, VisibleInstances& out,
+                                          Array<uint32>& chunkMaps) noexcept {
+    const Span<const RenderViewResult> cameras = ShadowInstanceDistanceViews(distanceViews);
     return SelectChunks(
         scene, rows, scheduler, scratch, out,
-        [&setup, cameras](const GroupCells& entry, const ChunkBox& box) noexcept {
-            bool inRange = cameras.IsEmpty() || !DependsOnViewDistance(entry.group->Values());
-            for (usize index = 0; index < cameras.Size() && !inRange; ++index) {
-                const RenderView& view = cameras[index].view;
-                inRange = MayBeInRange(entry.group->Values(), box,
-                                       entry.origin - view.cameraLocation, view.viewDistanceScale);
-            }
-
-            if (!inRange) {
-                return false;
-            }
-
-            const Vec3d pad(entry.pad, entry.pad, entry.pad);
-            const Vec3d extent = (box.maximum - box.minimum) * 0.5 + pad;
-            const Vec3d center = entry.origin + (box.minimum + box.maximum) * 0.5;
-            return ShadowCasterOverlaps(setup, center, extent.Length());
-        });
+        [maps, cameras](const GroupCells& entry, const ChunkBox& box) noexcept {
+            const ChunkSphere sphere = SphereOf(entry, box);
+            return MayBeInShadowRange(entry, box, cameras)
+                       ? VirtualShadowMapsTouching(maps, sphere.center, sphere.radius)
+                       : 0u;
+        },
+        &chunkMaps);
 }
 
 } // namespace rocks::render

@@ -190,7 +190,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // voxel cluster를 그리는 타입 열(Polyte 10.6절 PY14c–PY14e)이 더해졌다.
     // 가상 그림자의 페이지 관리 CS 아홉(VirtualShadows 3장 VS2)이 더해졌다.
     // 화면 화소의 페이지 요청 CS(3.4절)가 더해졌다.
-    REQUIRE(types.Size() == 556);
+    // 가상 그림자에 Polyte를 그리는 VS·PS 넷(5.4절)과 두 층을 합치는 CS(3.6절)가 더해졌다.
+    REQUIRE(types.Size() == 561);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -746,8 +747,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 형식에만 있다.
         usize rayTracingCombinations;
         usize distanceFieldCombinations;
-        // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절).
+        // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절). voxel을 그리는
+        // 타입은 열이다(10.6절).
         usize polyteCombinations;
+        // 가상 그림자의 CS 열하나, Polyte를 풀에 그리는 VS·PS 넷, Polyte culling CS 셋의 가상
+        // 그림자 판이다(VirtualShadows 3·5장). Polyte와 같은 형식에만 있다.
+        usize virtualShadowCombinations;
         usize heterogeneousVolumeCombinations;
         usize sparseVolumeTextureCombinations;
         // illuminance 계 stamp PS(51.4.5절 PP1e4 — GBuffer D 판은 색 대상 다섯이라 GLES에서
@@ -762,8 +767,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 32, 23, 37, 18, 13, 2, 23, 6, 11},
-                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 32, 23, 47, 18, 18, 13, 2, 23, 6, 11},
+                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -887,9 +892,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount + expected.fsrCombinations +
             expected.superResolutionCombinations + expected.radiaCombinations +
             expected.distanceFieldCombinations + expected.polyteCombinations +
-            SkyCloudComposeTypeCount + EditorPickTypeCount + expected.bakedLightingCombinations +
-            DebugPrintTypeCount + DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
-            ConvolutionBloomTypeCount + CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
+            expected.virtualShadowCombinations + SkyCloudComposeTypeCount + EditorPickTypeCount +
+            expected.bakedLightingCombinations + DebugPrintTypeCount + DepthOfFieldTypeCount +
+            MotionBlurTypeCount + LensTypeCount + ConvolutionBloomTypeCount +
+            CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
             expected.illuminanceMeterStampCombinations + expected.rayTracingCombinations;
         if (combinations.Size() != expectedCount) {

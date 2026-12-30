@@ -71,6 +71,16 @@ uint VirtualShadowCellOf(uint firstMip, uint mip, uint2 page) {
            page.y * (VirtualShadowMapPages >> mip) + page.x;
 }
 
+// mip의 플래그 피라미드가 시작하는 자리다. mip마다 자기 크기의 피라미드가 있다.
+uint VirtualShadowFlagsStart(VirtualShadowPageMap map, uint mip) {
+    uint start = map.pageFlags;
+    [loop] for (uint before = map.firstMip; before < mip; ++before) {
+        start += VirtualShadowPyramidCells(before);
+    }
+
+    return start;
+}
+
 // 점을 맵의 clip 좌표로 옮긴다.
 float4 VirtualShadowClipOf(uint map, float3 position) {
     const uint base = map * VirtualShadowMapWords;

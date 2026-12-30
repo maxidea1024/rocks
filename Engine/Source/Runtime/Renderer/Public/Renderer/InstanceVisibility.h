@@ -28,6 +28,7 @@ namespace rocks::render {
 struct RenderViewResult;
 struct ShadowViewGroup;
 struct ShadowViewSetup;
+struct VirtualShadowMap;
 
 // ParallelFor batch 하나의 최소 chunk 수다.
 inline constexpr usize InstanceVisibilityMinBatchChunks = 1024;
@@ -67,5 +68,13 @@ SelectShadowInstances(const RenderScene& scene, const ShadowViewSetup& setup,
                       Span<const RenderViewResult> distanceViews, Span<const uint32> rows,
                       WorkerScheduler& scheduler, Allocator& scratch,
                       VisibleInstances& out) noexcept;
+
+// 광원 하나의 가상 그림자 맵(maps, 최대 32개)에 그림자를 드리우는 chunk를 고른다. chunkMaps는
+// out.chunks와 나란한, 그 chunk가 닿는 맵의 bit(순번)다. 나머지는 SelectShadowInstances와 같다.
+ROCKS_RENDERER_API Result<void>
+SelectVirtualShadowInstances(const RenderScene& scene, Span<const VirtualShadowMap> maps,
+                             Span<const RenderViewResult> distanceViews, Span<const uint32> rows,
+                             WorkerScheduler& scheduler, Allocator& scratch, VisibleInstances& out,
+                             Array<uint32>& chunkMaps) noexcept;
 
 } // namespace rocks::render

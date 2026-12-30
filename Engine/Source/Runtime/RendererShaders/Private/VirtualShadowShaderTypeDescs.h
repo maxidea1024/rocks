@@ -22,21 +22,14 @@ inline constexpr shader::ShaderParameterLayout RequestLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<VirtualShadowRequestParameters>()};
 
-// 풀에 원자 연산으로 깊이를 쓰는 셰이더와 함께 있어야 뜻이 있다. 그래서 Polyte와 픽셀 storage가
-// 있는 형식만이다(결정 VSD5).
-inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
-                          const shader::ShaderFormatFacts& format) noexcept {
-    return polyte::FormatHasPolyte(format) &&
-           (format.features & shader::ShaderFeaturePixelStorage) != 0;
-}
-
 constexpr shader::ShaderTypeDesc
 MakePageType(const shader::ShaderTypeName& type, const char* path,
              Span<const shader::ShaderParameterLayout> layouts = PageLayouts) noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         type, path, type.name, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = layouts;
-    desc.shouldCompile = &ShouldCompile;
+    // 풀에 깊이를 쓰는 셰이더와 함께 있어야 뜻이 있다.
+    desc.shouldCompile = &polyte::ShouldCompileVirtualShadow;
     desc.requiredFeatures = shader::ShaderFeatureCompute;
     return desc;
 }
@@ -61,6 +54,9 @@ inline constexpr shader::ShaderTypeDesc PreparePagesDesc =
                  "/Engine/Private/VirtualShadow/VirtualShadowPreparePages.rsf");
 inline constexpr shader::ShaderTypeDesc InitPagesDesc = MakePageType(
     VirtualShadowInitPagesComputeType, "/Engine/Private/VirtualShadow/VirtualShadowInitPages.rsf");
+inline constexpr shader::ShaderTypeDesc MergePagesDesc =
+    MakePageType(VirtualShadowMergePagesComputeType,
+                 "/Engine/Private/VirtualShadow/VirtualShadowMergePages.rsf");
 inline constexpr shader::ShaderTypeDesc StatsDesc = MakePageType(
     VirtualShadowStatsComputeType, "/Engine/Private/VirtualShadow/VirtualShadowStats.rsf");
 inline constexpr shader::ShaderTypeDesc RequestDesc =

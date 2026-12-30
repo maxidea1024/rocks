@@ -39,6 +39,7 @@ TraceScopeName AllocatePassName("Renderer.VirtualShadowAllocatePages");
 TraceScopeName LinkPassName("Renderer.VirtualShadowLinkPages");
 TraceScopeName PreparePassName("Renderer.VirtualShadowPreparePages");
 TraceScopeName InitPassName("Renderer.VirtualShadowInitPages");
+TraceScopeName MergePassName("Renderer.VirtualShadowMergePages");
 TraceScopeName StatsPassName("Renderer.VirtualShadowStats");
 
 constexpr char RecordsLabel[] = "VirtualShadowRecords";
@@ -205,6 +206,7 @@ Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
                                 {&VirtualShadowLinkPagesComputeType, &opened.link},
                                 {&VirtualShadowPreparePagesComputeType, &opened.prepare},
                                 {&VirtualShadowInitPagesComputeType, &opened.init},
+                                {&VirtualShadowMergePagesComputeType, &opened.merge},
                                 {&VirtualShadowStatsComputeType, &opened.stats}};
     for (const Request& request : requests) {
         auto pass =
@@ -442,6 +444,7 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
     step_ = Step::Idle;
     inputs_ = inputs;
     runIndex_ = 0;
+    run_ = Run{};
     if (auto prepared = PreparePool(frame); !prepared) {
         return prepared;
     }
@@ -506,6 +509,7 @@ Result<VirtualShadowPageBuffers> VirtualShadowPagesGpu::BeginView(const SceneGpu
                                         : initPages.Error());
     }
 
+    run_ = Run{};
     run_.view = view;
     run_.maps = maps.Value();
     run_.requests = requests.Value();
@@ -623,6 +627,11 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
                                                      numbers_.previousFrameFirst, numbers_.expired};
     constants.virtualShadowFrame = shader::ShaderUint4{
         run_.view, inputs_.frame, static_cast<uint32>(inputs_.maps->Remaps().Size()), flags};
+    auto kept = graph.Arena().TryNew<VirtualShadowPageConstants>(constants);
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
     Recorder recorder(frame, constants);
     if (!marks.IsEmpty()) {
         recorder.Dispatch(
@@ -649,7 +658,13 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
                           run_.state, layout::VirtualShadowStateArguments * sizeof(uint32)});
     recorder.Dispatch(shaders_.stats, pageParameters, StatsPassName, ComputeGroupCount{1, 1, 1});
     order_ = order.Value();
-    return recorder.Status();
+    if (auto recorded = recorder.Status(); !recorded) {
+        return recorded;
+    }
+
+    run_.parameters = pageParameters;
+    run_.constants = kept.Value();
+    return Result<void>::Success();
 }
 
 Result<void> VirtualShadowPagesGpu::FinishView(const SceneGpuFrame& frame,
@@ -666,6 +681,20 @@ Result<void> VirtualShadowPagesGpu::FinishView(const SceneGpuFrame& frame,
     ++runIndex_;
     step_ = Step::Frame;
     return Result<void>::Success();
+}
+
+Result<void> VirtualShadowPagesGpu::MergeView(const SceneGpuFrame& frame) noexcept {
+    using namespace virtual_shadow_pages_gpu;
+    if (step_ != Step::Frame || run_.parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Recorder recorder(frame, *run_.constants);
+    recorder.Dispatch(shaders_.merge, run_.parameters, MergePassName, ComputeGroupCount{},
+                      engine_compute::IndirectGroups{
+                          run_.state, layout::VirtualShadowStateArguments * sizeof(uint32)});
+    run_.parameters = nullptr;
+    return recorder.Status();
 }
 
 Result<void> VirtualShadowPagesGpu::EndFrame(const SceneGpuFrame& frame) noexcept {

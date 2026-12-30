@@ -44,6 +44,11 @@ public:
         return rows_.count != 0;
     }
 
+    // 이 행의 첫 GPU 행이다. 묶음은 자리 번호만큼 뒤에 있다. HasRows일 때만 뜻이 있다.
+    uint32 FirstRow() const noexcept {
+        return rows_.first;
+    }
+
     bool IsGroup() const noexcept {
         return group_ != nullptr;
     }

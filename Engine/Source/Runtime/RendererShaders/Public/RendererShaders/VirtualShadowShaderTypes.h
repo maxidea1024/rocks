@@ -14,6 +14,7 @@ ROCKS_SHADER_TYPE_NAME(VirtualShadowAllocatePagesComputeType, "VirtualShadowAllo
 ROCKS_SHADER_TYPE_NAME(VirtualShadowLinkPagesComputeType, "VirtualShadowLinkPagesCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowPreparePagesComputeType, "VirtualShadowPreparePagesCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowInitPagesComputeType, "VirtualShadowInitPagesCompute");
+ROCKS_SHADER_TYPE_NAME(VirtualShadowMergePagesComputeType, "VirtualShadowMergePagesCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowStatsComputeType, "VirtualShadowStatsCompute");
 // 화면 화소의 요청(3.4절)이다.
 ROCKS_SHADER_TYPE_NAME(VirtualShadowRequestComputeType, "VirtualShadowRequestCompute");
