@@ -505,6 +505,15 @@ bool DockManager::FlashTab(StringView id) noexcept {
 
 void DockManager::RebuildChildren() noexcept {
     SyncTabWellHiding();
+    // 머리를 뒤로 보내면 입력 경로에 없는 초점을 놓는다. 경로를 비우기 전에 해야 다른 칸의 초점이
+    // 남는다.
+    for (const Node& node : nodes_) {
+        for (usize k = 0; node.kind == Kind::Stack && k < node.tabs.Size(); ++k) {
+            StaticElementCast<DockTabHeader>(*tabs_[node.tabs[k]].header)
+                .SetForeground(k == node.selected);
+        }
+    }
+
     visible_.Clear();
     for (auto it = nodes_.begin(); it != nodes_.end(); ++it) {
         const Node& node = *it;
@@ -513,12 +522,8 @@ void DockManager::RebuildChildren() noexcept {
         }
 
         // 숨긴 묶음의 머리는 노출하지 않는다(탭 끌기 시작 자리 없음 — UE와 같다).
-        for (usize k = 0; k < node.tabs.Size(); ++k) {
-            const auto& header = tabs_[node.tabs[k]].header;
-            StaticElementCast<DockTabHeader>(*header).SetForeground(k == node.selected);
-            if (!node.hideTabWell) {
-                (void)visible_.TryPushBack(header);
-            }
+        for (usize k = 0; !node.hideTabWell && k < node.tabs.Size(); ++k) {
+            (void)visible_.TryPushBack(tabs_[node.tabs[k]].header);
         }
 
         (void)visible_.TryPushBack(tabs_[node.tabs[node.selected]].content);
