@@ -244,6 +244,15 @@ struct RenderInstanceDesc {
     // 수와 같아야 한다(다르거나 모르는 bit면 계약 위반 — 그 추가를 거부). 추가와 함께 주면 첫
     // 프레임부터 숨은 섹션이 비치지 않는다. 장면이 복사한다(packet arena 수명).
     Span<const uint8> sectionStates;
+    // section 순 Polyte 대체 머티리얼이다(UE Nanite Override Material — Docs/Design/Polyte 12장).
+    // Polyte로 그릴 때만 sectionMaterials 대신 쓴다. 비면 대체가 없다. 아니면 수가 메시 section
+    // 수와 같아야 하고(다르면 그 추가를 거부), null인 칸은 sectionMaterials의 것을 쓴다.
+    // Particles와 RenderInstancePolyteOnly는 비운다. 장면이 복사한다(packet arena 수명).
+    //
+    // 사용 예: 첫 section만 Polyte에서 다른 머티리얼로 그린다.
+    //   const RenderMaterialId polyteMaterials[] = {maskedLeaf, {}};
+    //   desc.polyteSectionMaterials = polyteMaterials;
+    Span<const RenderMaterialId> polyteSectionMaterials;
 };
 
 struct RenderMeshAdd {
@@ -301,6 +310,9 @@ struct RenderInstanceMeshUpdate {
     // 구운 조명은 LOD마다 다르다. 규칙은 RenderInstanceDesc와 같다.
     RenderStaticLightingDesc staticLighting;
     RenderUnbuiltLightmapDesc unbuiltLightmap;
+    // 새 메시의 Polyte 대체 머티리얼이다. 규칙은 RenderInstanceDesc와 같고, 비면 앞의 대체를
+    // 없앤다.
+    Span<const RenderMaterialId> polyteSectionMaterials = {};
 };
 
 // 간접 조명이 표면을 읽을 때 그릴 메시다(Docs/Design/Renderer 53.14.7절). Radia 카드 캡처와

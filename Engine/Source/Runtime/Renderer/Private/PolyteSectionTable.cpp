@@ -231,7 +231,7 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
     const BasePassDrawState drawState = BasePassDrawStateOf(scene.Flags(sceneRow));
     const bool drawsBackFaces = scene.DrawsBackFaces(sceneRow);
     uint32 shaded = 0;
-    for (const DrawItemKey& item : scene.DrawItems(sceneRow)) {
+    for (const DrawItemKey& item : scene.PolyteDrawItems(sceneRow)) {
         if (item.pass == MeshPass::BasePass) {
             // 항목은 섹션 차례이고 섹션마다 하나다. 사이의 섹션은 base pass에 그리지 않는다.
             for (; shaded < item.section; ++shaded) {

@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderPolyteReport.h>
+#include <Renderer/PolyteOverrideRules.h>
 #include <Renderer/PolytePageStreaming.h>
 #include <Renderer/PolyteSectionTable.h>
 #include <Renderer/PolyteSettings.h>
@@ -83,6 +84,10 @@ public:
     // 지금 스킨 메시를 Polyte로 그릴 수 있는가다(8.1.1절). Polyte 메시가 없어도 답한다. view의
     // 조건은 보지 않는다.
     RenderPolyteUse Use() const noexcept;
+
+    // 장면이 Polyte 대체 머티리얼을 쓰는 규칙이다(Docs/Design/Polyte 12.3.3절). Polyte 메시가
+    // 없어도 답한다.
+    PolyteOverrideRules OverrideRules() const noexcept;
 
     // page 버퍼가 가질 수 있는 칸 수다(장치 상한).
     uint32 PageSlotLimit() const noexcept;

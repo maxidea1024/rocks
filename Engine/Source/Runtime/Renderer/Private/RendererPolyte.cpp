@@ -44,6 +44,11 @@ RenderPolyteUse RendererPolyte::Use() const noexcept {
                            settings_.allowMasked};
 }
 
+PolyteOverrideRules RendererPolyte::OverrideRules() const noexcept {
+    return PolyteOverrideRules{IsUsable() && settings_.materialOverrides, settings_.allowMasked,
+                               settings_.allowSkinned};
+}
+
 uint32 RendererPolyte::PageSlotLimit() const noexcept {
     return static_cast<uint32>(math::Min(caps_.maxBufferBytes, PolyteMaxPageBufferBytes) /
                                PolyteSlotBytes);
