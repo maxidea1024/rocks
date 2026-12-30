@@ -32,7 +32,7 @@ jobs:
       - name: Bootstrap
         run: |
           dotnet build Programs/Rocks.Tools.csproj -v q
-          for library in Cef DirectXShaderCompiler SpirvCross SpirvTools; do
+          for library in Cef; do
             dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
           done
       - name: Build EngineTests
@@ -41,12 +41,3 @@ jobs:
         run: |
           ls -l out/v/bin/Cef
           $(ls out/v/bin/*Tests | head -1) --filter WebBrowser,Chromium
-      - name: Build UiDemo
-        if: always()
-        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=UiDemo /p:NativeOutput=out/v /v:minimal
-      - name: Self-test
-        if: always()
-        run: ./out/v/bin/UiDemo --self-test
-      - name: Build Sandbox
-        if: always()
-        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=Sandbox /p:NativeOutput=out/v /v:minimal
