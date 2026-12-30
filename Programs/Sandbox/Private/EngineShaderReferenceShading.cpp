@@ -788,7 +788,9 @@ Double3 SggxVisibleSample(const Double3& v, const Double3& a, double u0, double 
 // Polyte voxel의 법선 분포다(Docs/Design/Polyte 10.7절): 평평한 잎, 고른 분포, 줄기.
 void RunSggxProbes(ProbeContext& context) noexcept {
     constexpr uint32 BigSide = 1024;
-    constexpr uint32 SubSamples = 8;
+    // 비스듬히 본 좁은 분포(축 비 4, θ 1.5)는 극의 칸 안에서도 pdf가 크게 변한다. 8이면 기대값의
+    // 적분 오차가 χ² 한계를 넘는다(배정밀도 기준 표본도 같다).
+    constexpr uint32 SubSamples = 32;
     constexpr uint32 Fine = NormalBins * SubSamples;
     const double thetas[] = {0.2, 1.0, 1.5, 1.0};
     const float axes[][3] = {

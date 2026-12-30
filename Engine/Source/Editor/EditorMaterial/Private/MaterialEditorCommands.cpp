@@ -226,12 +226,15 @@ struct UnrelatedOption {
 
 ui::CommandAction MaterialUnrelatedOptionAction(const WeakPtr<MaterialGraphTools>& weak,
                                                 const UnrelatedOption& option) noexcept {
-    return {.execute = Delegate<void()>::CreateLambda([weak, option]() noexcept {
-                if (const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak)) {
-                    GraphHideUnrelated& unrelated = tools->Unrelated();
-                    (unrelated.*option.set)(!(unrelated.*option.isOn)());
-                }
-            }),
+    // 멤버 함수 포인터는 macOS·Linux ABI에서 16 byte라 option을 통째로 담으면 Delegate의 inline
+    // 저장을 넘는다. 쓰는 것만 담는다.
+    return {.execute = Delegate<void()>::CreateLambda(
+                [weak, isOn = option.isOn, set = option.set]() noexcept {
+                    if (const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak)) {
+                        GraphHideUnrelated& unrelated = tools->Unrelated();
+                        (unrelated.*set)(!(unrelated.*isOn)());
+                    }
+                }),
             .canExecute =
                 Delegate<bool()>::CreateLambda([weak, needsChain = option.needsChain]() noexcept {
                     const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak);

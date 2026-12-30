@@ -12,7 +12,7 @@ namespace embree
   namespace isa
   {
 
-    void InstanceIntersector1::intersect(const Precalculations& pre, RayHit& ray, RayQueryContext* context, const InstancePrimitive& prim)
+    void InstanceIntersector1::intersect(const Precalculations& pre [[maybe_unused]], RayHit& ray, RayQueryContext* context, const InstancePrimitive& prim)
     {
       const Instance* instance = prim.instance;
 
@@ -37,7 +37,7 @@ namespace embree
       }
     }
     
-    bool InstanceIntersector1::occluded(const Precalculations& pre, Ray& ray, RayQueryContext* context, const InstancePrimitive& prim)
+    bool InstanceIntersector1::occluded(const Precalculations& pre [[maybe_unused]], Ray& ray, RayQueryContext* context, const InstancePrimitive& prim)
     {
       const Instance* instance = prim.instance;
       
@@ -100,7 +100,7 @@ namespace embree
       return false;
     }
 
-    void InstanceIntersector1MB::intersect(const Precalculations& pre, RayHit& ray, RayQueryContext* context, const InstancePrimitive& prim)
+    void InstanceIntersector1MB::intersect(const Precalculations& pre [[maybe_unused]], RayHit& ray, RayQueryContext* context, const InstancePrimitive& prim)
     {
       const Instance* instance = prim.instance;
       
@@ -126,7 +126,7 @@ namespace embree
       }
     }
     
-    bool InstanceIntersector1MB::occluded(const Precalculations& pre, Ray& ray, RayQueryContext* context, const InstancePrimitive& prim)
+    bool InstanceIntersector1MB::occluded(const Precalculations& pre [[maybe_unused]], Ray& ray, RayQueryContext* context, const InstancePrimitive& prim)
     {
       const Instance* instance = prim.instance;
       
@@ -189,7 +189,7 @@ namespace embree
     }
     
     template<int K>
-    void InstanceIntersectorK<K>::intersect(const vbool<K>& valid_i, const Precalculations& pre, RayHitK<K>& ray, RayQueryContext* context, const InstancePrimitive& prim)
+    void InstanceIntersectorK<K>::intersect(const vbool<K>& valid_i, const Precalculations& pre [[maybe_unused]], RayHitK<K>& ray, RayQueryContext* context, const InstancePrimitive& prim)
     {
       vbool<K> valid = valid_i;
       const Instance* instance = prim.instance;
@@ -217,7 +217,7 @@ namespace embree
     }
 
     template<int K>
-    vbool<K> InstanceIntersectorK<K>::occluded(const vbool<K>& valid_i, const Precalculations& pre, RayK<K>& ray, RayQueryContext* context, const InstancePrimitive& prim)
+    vbool<K> InstanceIntersectorK<K>::occluded(const vbool<K>& valid_i, const Precalculations& pre [[maybe_unused]], RayK<K>& ray, RayQueryContext* context, const InstancePrimitive& prim)
     {
       vbool<K> valid = valid_i;
       const Instance* instance = prim.instance;
@@ -248,7 +248,7 @@ namespace embree
     }
     
     template<int K>
-    void InstanceIntersectorKMB<K>::intersect(const vbool<K>& valid_i, const Precalculations& pre, RayHitK<K>& ray, RayQueryContext* context, const InstancePrimitive& prim)
+    void InstanceIntersectorKMB<K>::intersect(const vbool<K>& valid_i, const Precalculations& pre [[maybe_unused]], RayHitK<K>& ray, RayQueryContext* context, const InstancePrimitive& prim)
     {
       vbool<K> valid = valid_i;
       const Instance* instance = prim.instance;
@@ -276,7 +276,7 @@ namespace embree
     }
 
     template<int K>
-    vbool<K> InstanceIntersectorKMB<K>::occluded(const vbool<K>& valid_i, const Precalculations& pre, RayK<K>& ray, RayQueryContext* context, const InstancePrimitive& prim)
+    vbool<K> InstanceIntersectorKMB<K>::occluded(const vbool<K>& valid_i, const Precalculations& pre [[maybe_unused]], RayK<K>& ray, RayQueryContext* context, const InstancePrimitive& prim)
     {
       vbool<K> valid = valid_i;
       const Instance* instance = prim.instance;

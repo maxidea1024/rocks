@@ -15,7 +15,7 @@ namespace embree
     
     struct Create
     {
-      __forceinline NodeRef operator() (const FastAllocator::CachedAllocator& alloc, size_t numChildren = 0) const
+      __forceinline NodeRef operator() (const FastAllocator::CachedAllocator& alloc, size_t numChildren [[maybe_unused]] = 0) const
       {
         AABBNode_t* node = (AABBNode_t*) alloc.malloc0(sizeof(AABBNode_t),NodeRef::byteNodeAlignment); node->clear();
         return NodeRef::encodeNode(node);
@@ -44,7 +44,7 @@ namespace embree
     struct Set2
     {
       template<typename BuildRecord>
-      __forceinline NodeRef operator() (const BuildRecord& precord, const BuildRecord* crecords, NodeRef ref, NodeRef* children, const size_t num) const
+      __forceinline NodeRef operator() (const BuildRecord& precord [[maybe_unused]], const BuildRecord* crecords [[maybe_unused]], NodeRef ref, NodeRef* children, const size_t num) const
       {
 #if defined(DEBUG)
         // check that empty children are only at the end of the child list
@@ -66,7 +66,7 @@ namespace embree
       : allocator(allocator), prims(prims) {}
       
       template<typename BuildRecord>
-      __forceinline NodeRef operator() (const BuildRecord& precord, const BuildRecord* crecords, NodeRef ref, NodeRef* children, const size_t num) const
+      __forceinline NodeRef operator() (const BuildRecord& precord, const BuildRecord* crecords [[maybe_unused]], NodeRef ref, NodeRef* children, const size_t num) const
       {
 #if defined(DEBUG)
         // check that empty children are only at the end of the child list

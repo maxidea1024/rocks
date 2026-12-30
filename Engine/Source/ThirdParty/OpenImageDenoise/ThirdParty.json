@@ -102,7 +102,7 @@
     "api/api.cpp": "9d231dfcecfa15ffbb5c08c3ea70c3344c5378eb1024a55c3c0180b46c7406fa",
     "common/common.cpp": "476a6bd938dae98d6388142fd113f51383758d71b0d4a0409fef7fd2d23901d9",
     "common/common.h": "608e6de97dc8b09fda452f66c59dcd65f541e20dda8f38fbe3ef2e3e340796f6",
-    "common/half.cpp": "08306156a41b4276b48938a69dac903d8daa4828ec4274cafc40b6d29adafde0",
+    "common/half.cpp": "591fa63bd1fe27f1a11c656f2d33d04c4ec3917bae9112f8e94ded77bbf25de3",
     "common/half.h": "eef1466b7d9359364d1e12d345382292fd0a886d9f730c9020bcac165fb0f6e1",
     "common/oidn_utils.cpp": "3282d08a1f8b764453cc471c0e9c0786fc490adce16a6db3c5e9efa063a6e3c3",
     "common/oidn_utils.h": "ac397f73fac57af1560a815130841b42fb832f73dbebb99d6605f4f4a50fc3b5",
@@ -224,7 +224,7 @@
     "devices/cpu/vec.isph": "894e6588635d32043916a0cd3c829d92889ee0a3ee021a5d4845668befacbc24",
     "include/OpenImageDenoise/config.h": "a05b61f51e90c8a9ec3d9bce6b29125c4c938ae3d97ab43469825b382837ec27",
     "include/OpenImageDenoise/oidn.h": "ddc1d15aac1ae3632e1d101976799d7ef62eafcdff46ee2387e1c57a8ce26354",
-    "include/OpenImageDenoise/oidn.hpp": "5bb445d4600b32a204115b80d0d27a58033cac8386a1a7df245c5db6727beeed",
+    "include/OpenImageDenoise/oidn.hpp": "d6a3821153735619377875ef1e0f33cc72473b817074b622ab413fd8e12922d6",
     "weights/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "weights/rtlightmap_dir.cpp": "99d4a1467bdab63c6c4796e334310493fd0bd7730cf9c59d6452ad48f6428ff8",
     "weights/rtlightmap_dir.h": "de1d98d00631ddcc2d3c4df148e3695dd03be82a37c4c116ce315d493ed40a73",
@@ -346,6 +346,11 @@
       "file": "api/api.cpp",
       "upstreamSha256": "373d962cf62a94e4f2bcd1be97ca095bb1280539e54287bbacfd3185bc72cd7c",
       "reason": "Add oidnSetDeviceParallelFor, the caller's parallel loop."
+    },
+    {
+      "file": "common/half.cpp",
+      "upstreamSha256": "08306156a41b4276b48938a69dac903d8daa4828ec4274cafc40b6d29adafde0",
+      "reason": "Mark the anonymous structs, which are a language extension, with __extension__ (gnu-anonymous-struct and nested-anon-types warnings)."
     },
     {
       "file": "common/platform.h",
@@ -511,6 +516,11 @@
       "file": "include/OpenImageDenoise/oidn.h",
       "upstreamSha256": "f59758986a79ed60739a9a7a13a39a99cc6c4b35a04d9135769480124fa1f0af",
       "reason": "Declare oidnSetDeviceParallelFor, the caller's parallel loop."
+    },
+    {
+      "file": "include/OpenImageDenoise/oidn.hpp",
+      "upstreamSha256": "5bb445d4600b32a204115b80d0d27a58033cac8386a1a7df245c5db6727beeed",
+      "reason": "Mark the anonymous structs, which are a language extension, with __extension__ (gnu-anonymous-struct and nested-anon-types warnings)."
     },
     {
       "file": "weights/rtlightmap_dir.cpp",

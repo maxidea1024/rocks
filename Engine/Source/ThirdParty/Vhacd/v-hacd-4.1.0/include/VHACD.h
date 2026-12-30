@@ -7059,7 +7059,7 @@ void VHACDImpl::Release()
     delete this;
 }
 
-bool VHACDImpl::ComputeCenterOfMass(double centerOfMass[3]) const
+bool VHACDImpl::ComputeCenterOfMass(double centerOfMass [[maybe_unused]][3]) const
 {
     bool ret = false;
 

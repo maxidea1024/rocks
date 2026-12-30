@@ -219,7 +219,7 @@ namespace embree
     }
 
     template<class vfloat>
-      __forceinline vfloat eval(const size_t i, const vfloat& uu, const vfloat& vv, const Vec4<vfloat>& u_n, const Vec4<vfloat>& v_n) const
+      __forceinline vfloat eval(const size_t i, const vfloat& uu [[maybe_unused]], const vfloat& vv [[maybe_unused]], const Vec4<vfloat>& u_n, const Vec4<vfloat>& v_n) const
       {
         const vfloat curve0_x = v_n[0] * vfloat(matrix[0][0][i]) + v_n[1] * vfloat(matrix[1][0][i]) + v_n[2] * vfloat(matrix[2][0][i]) + v_n[3] * vfloat(matrix[3][0][i]);
         const vfloat curve1_x = v_n[0] * vfloat(matrix[0][1][i]) + v_n[1] * vfloat(matrix[1][1][i]) + v_n[2] * vfloat(matrix[2][1][i]) + v_n[3] * vfloat(matrix[3][1][i]);

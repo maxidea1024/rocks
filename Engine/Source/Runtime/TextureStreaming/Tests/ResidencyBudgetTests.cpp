@@ -122,6 +122,33 @@ TEST(TextureStreaming_TerrainAndHlodAreNeverDropped) {
     CHECK(fixture.Get(forcedTexture).budgetedMips == 1);
 }
 
+// 큰 것을 깎고 남은 예산은 그 앞에 깎은 작은 것에 돌아간다. 처음 올리는 것이든 다 올라와 있던
+// 것이든 같다. 그러지 않으면 같은 자리에서 본 그림이 그때까지의 이력에 달린다.
+TEST(TextureStreaming_DroppedMipsReturnRegardlessOfResidency) {
+    const StreamingTextureDesc small = SquareTexture(10, 1);
+    const StreamingTextureDesc large = SquareTexture(11, 1);
+    for (const bool wasResident : {false, true}) {
+        Fixture fixture;
+        // 우선순위가 같으면 번호가 작은 것부터 깎는다.
+        const auto first = fixture.Add(small, wasResident ? 10 : 1);
+        const auto second = fixture.Add(large, wasResident ? 11 : 1);
+        fixture.Use(first, UseToward(Front, 512.0f));
+        fixture.Use(second, UseToward(Front, 1024.0f));
+        fixture.Look(Front);
+        REQUIRE((fixture.Get(first).idealMips == 10 && fixture.Get(second).idealMips == 11));
+        REQUIRE(fixture.Get(first).retentionPriority == fixture.Get(second).retentionPriority);
+
+        // 작은 것을 깎아도 모자라 큰 것까지 깎는다. 큰 것의 자리에 작은 것이 도로 들어간다.
+        fixture.Configure(PoolOf(small.BytesFor(9) + large.BytesFor(11) - 1));
+        fixture.Run();
+        CHECK(fixture.Get(first).budgetedMips == 10);
+        CHECK(fixture.Get(second).budgetedMips == 10);
+        CHECK(fixture.planner.Stats().budgetedBytes == small.BytesFor(10) + large.BytesFor(10));
+        CHECK(fixture.planner.Stats().droppedMips == 1);
+        CHECK(fixture.planner.Stats().keptMips == 0);
+    }
+}
+
 TEST(TextureStreaming_ResidentMipsAreKeptWhileTheyFit) {
     Fixture fixture;
     const StreamingTextureDesc desc = SquareTexture(11);

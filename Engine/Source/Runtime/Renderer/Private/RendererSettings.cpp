@@ -119,9 +119,9 @@ constinit CVar<int32> TemporalUpsamplingVar =
 constinit CVar<int32> TemporalUpscalerVar =
     cvar::Var("render.temporal_upscaler", 0)
         .Help("Temporal upscaler of the host scene views when anti-aliasing is temporal AA: "
-              "built-in (0), FSR (1), DLSS (2) or XeSS (3). An unavailable upscaler falls back to "
-              "the built-in temporal AA with one warning per view.")
-        .Range(0, 3);
+              "built-in (0), FSR (1), DLSS (2), XeSS (3) or MetalFX (4). An unavailable upscaler "
+              "falls back to the built-in temporal AA with one warning per view.")
+        .Range(0, 4);
 
 constinit CVar<int32> UpscalerQualityVar =
     cvar::Var("render.upscaler_quality", 0)

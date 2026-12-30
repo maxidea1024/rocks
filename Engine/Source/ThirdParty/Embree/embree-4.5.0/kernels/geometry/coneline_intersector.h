@@ -161,7 +161,7 @@ namespace embree
                                             Ray& ray,
                                             RayQueryContext* context,
                                             const LineSegments* geom,
-                                            const Precalculations& pre,
+                                            const Precalculations& pre [[maybe_unused]],
                                             const Vec4vf<M>& v0i, const Vec4vf<M>& v1i,
                                             const vbool<M>& cL, const vbool<M>& cR,
                                             const Epilog& epilog)
@@ -192,7 +192,7 @@ namespace embree
                                             RayK<K>& ray, size_t k,
                                             RayQueryContext* context,
                                             const LineSegments* geom,
-                                            const Precalculations& pre,
+                                            const Precalculations& pre [[maybe_unused]],
                                             const Vec4vf<M>& v0i, const Vec4vf<M>& v1i,
                                             const vbool<M>& cL, const vbool<M>& cR,
                                             const Epilog& epilog)
