@@ -144,9 +144,6 @@ Voxel MakeVoxel(int32 x, int32 y, int32 z, double coverage, uint32 section = 0) 
 }
 
 } // namespace
-} // namespace polyte_voxel_parts_tests_file
-
-using namespace polyte_voxel_parts_tests_file;
 
 TEST(PolyteVoxelFill_FindsEveryCellOfATriangle) {
     SystemAllocator allocator;
@@ -735,3 +732,5 @@ TEST(PolyteVoxelSource_InterpolatesNormals) {
         folded.source.NormalAt(folded.source.PointAt(other.triangle, Vec3d(0.0, -1.0, 0.0)));
     CHECK(math::Abs(math::Abs(fallback.x) - 1.0) < 1.0e-9);
 }
+
+} // namespace polyte_voxel_parts_tests_file

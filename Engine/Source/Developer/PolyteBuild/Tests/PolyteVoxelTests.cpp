@@ -196,9 +196,6 @@ PolyteCutView FarView(double error) noexcept {
 }
 
 } // namespace
-} // namespace polyte_voxel_tests_file
-
-using namespace polyte_voxel_tests_file;
 
 TEST(PolyteVoxel_LeavesShrinkToOneCluster) {
     SystemAllocator allocator;
@@ -524,3 +521,5 @@ TEST(PolyteVoxel_FailedAllocationsLeaveTheResult) {
     REQUIRE(BuildPolyteDag(input, dag));
     CHECK(SameDag(expected, dag));
 }
+
+} // namespace polyte_voxel_tests_file

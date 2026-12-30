@@ -12,6 +12,7 @@ namespace layout = polyte_layout;
 
 static_assert(PolyteCullViewRows == layout::PolyteViewFloat4Count);
 static_assert(PolyteCullCameraCount == layout::PolyteViewCullCameraLimit);
+static_assert(PolyteNoiseFrames == layout::PolyteNoiseFrameCount);
 
 // 픽셀 한계의 아래 한계다. 0이면 모든 메시가 가장 자세한 단계로 간다.
 constexpr float PolyteMinPixelLimit = 0.01f;

@@ -5,7 +5,6 @@
 #include <Core/Math/IntVector.h>
 #include <Renderer/PolyteSettings.h>
 #include <ShaderCore/ShaderParameterTypes.h>
-#include <Shared/PolyteCullLayout.h>
 
 // Polyte culling이 읽는 view 하나와 그 표의 행이다(Docs/Design/Polyte 5.2절, 배치는
 // Shared/PolyteCullLayout.h).
@@ -43,8 +42,8 @@ enum class PolyteRasterMode : uint8 {
     Hardware
 };
 
-// PolyteCullView::noiseFrame이 처음으로 돌아가는 프레임 수다.
-inline constexpr uint32 PolyteNoiseFrames = polyte_layout::PolyteNoiseFrameCount;
+// PolyteCullView::noiseFrame이 처음으로 돌아가는 프레임 수다(PolyteNoiseFrameCount).
+inline constexpr uint32 PolyteNoiseFrames = 1024;
 
 // 인스턴스의 그리기 거리를 재는 카메라 수의 상한이다(MaxShadowCullCameras와 같다).
 inline constexpr usize PolyteCullCameraCount = 4;
