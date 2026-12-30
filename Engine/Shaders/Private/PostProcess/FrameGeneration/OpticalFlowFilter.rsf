@@ -1,0 +1,23 @@
+// optical flow 거르기 CS다(엔진 셰이더 타입 OpticalFlowFilterCompute — Docs/Design/Renderer 57.5절 FG1b,
+// FidelityFX v1.1.4 ffx_opticalflow_filter_optical_flow_pass_v5.hlsl). 둘레 3×3 가운데 나머지와의 거리 합이 가장
+// 작은 움직임을 고른다. 16×4 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/OpticalFlowConstants.rsh"
+#include "/Engine/Generated/RendererShaders/OpticalFlowFilterParameters.rsh"
+#include "/Engine/Private/PostProcess/FrameGeneration/OpticalFlowCallbacks.rsh"
+
+FfxInt32x2 LoadPreviousOpticalFlow(FfxInt32x2 position) {
+    return LoadOpticalFlowVector(opticalFlowUnfiltered, position);
+}
+
+void StoreOpticalFlow(FfxInt32x2 position, FfxInt32x2 motion) {
+    opticalFlowTarget[position] = motion;
+}
+
+#include "/ThirdParty/FidelityFXFrameGeneration/opticalflow/ffx_opticalflow_filter_optical_flow_v5.h"
+
+[numthreads(16, 4, 1)]
+void OpticalFlowFilterCompute(int2 dispatchThreadId : SV_DispatchThreadID, int2 groupThreadId : SV_GroupThreadID,
+                              int2 groupId : SV_GroupID, int groupIndex : SV_GroupIndex) {
+    FilterOpticalFlow(dispatchThreadId, groupThreadId, groupId, groupIndex);
+}

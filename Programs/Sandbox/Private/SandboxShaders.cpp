@@ -71,7 +71,8 @@ const ShaderTypeDesc* const Types[] = {
     &ParticleSpriteProbe,
     &ParticleRibbonProbe,
     &ParticleMeshProbe,
-    &SuperResolutionProbe};
+    &SuperResolutionProbe,
+    &OpticalFlowSearchProbe};
 #undef SANDBOX_VERTEX
 #undef SANDBOX_PIXEL
 #undef SANDBOX_COMPUTE

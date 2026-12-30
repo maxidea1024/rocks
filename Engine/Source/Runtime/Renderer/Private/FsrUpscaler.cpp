@@ -3,8 +3,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <Platform/Atomics.h>
-#include <RenderBase/ClearResources.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/RenderView.h>
@@ -59,8 +57,6 @@ static_assert(RendererSceneColorFormat == FsrUpscaledFormat,
 // spd mip 사슬에서 셰이더가 UAV로 쓰는 마지막 mip이다(FFX SpdStore — mip 5까지).
 constexpr uint32 FsrSpdStoredMips = 6;
 constexpr uint32 FsrSpdLumaMip = 5;
-// 한 지우기 pass가 지우는 view의 최대 수다(오래 사는 아홉, 매 프레임 넷, spd mip 사슬 최대 열둘).
-constexpr uint32 FsrMaxClears = 32;
 // frame info 초기값(FFX — 노출 −1, 직전 노출 1)이다.
 constexpr float FsrFrameInfoInitialExposure = -1.0f;
 constexpr float FsrFrameInfoInitialPreviousExposure = 1.0f;
@@ -204,67 +200,6 @@ graphics::PipelineBindingNames FsrBindingNames(FsrPass pass) noexcept {
     return names;
 }
 
-// 지우기 하나다.
-struct FsrClear {
-    GraphTextureView view;
-    ClearValue value;
-    WritableTextureRegion region;
-};
-
-// 한 pass로 모은 지우기 목록이다(프레임 arena).
-struct FsrClearList {
-    FsrClear clears[FsrMaxClears];
-    uint32 count = 0;
-    uint32 failures = 0;
-};
-
-Result<void> AddFsrClear(RenderGraph& graph, FsrClearList& list, GraphTexture texture, uint32 width,
-                         uint32 height, const ClearValue& value, uint32 mip = 0) noexcept {
-    if (list.count >= FsrMaxClears) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    auto view = UpscalerWriteView(graph, texture, mip);
-    if (!view) {
-        return Result<void>::Failure(view.Error());
-    }
-
-    FsrClear& clear = list.clears[list.count++];
-    clear.view = view.Value();
-    clear.value = value;
-    clear.region.width = math::Max(width >> mip, 1u);
-    clear.region.height = math::Max(height >> mip, 1u);
-    return Result<void>::Success();
-}
-
-Result<void> AddFsrClearPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                             FsrClearList* list) noexcept {
-    GraphPassAccesses accesses(graph);
-    for (uint32 index = 0; index < list->count; ++index) {
-        accesses.TextureView(list->clears[index].view, graphics::ResourceAccess::UavCompute);
-    }
-
-    ShaderSet* set = &shaders;
-    PipelineCache* pipelines = &cache;
-    auto added = graph.AddPass(
-        FsrClearPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
-        [set, pipelines, list](GraphPassContext& pass) noexcept {
-            for (uint32 index = 0; index < list->count; ++index) {
-                const FsrClear& clear = list->clears[index];
-                auto cleared =
-                    ClearWritableTexture(pass.Device(), pass.Commands(), *set, *pipelines,
-                                         pass.View(clear.view), clear.value, clear.region);
-                if (!cleared && platform::AtomicFetchAdd(&list->failures, 1u) == 0) {
-                    Log::Error(LogRenderer,
-                               "Renderer FSR could not clear its history or work textures "
-                               "({Error}); this frame's upscale is undefined",
-                               ErrorCodeName(cleared.Error()));
-                }
-            }
-        });
-    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
-}
-
 // 절반 크기(최소 1)다 — FFX SPD mip 1 자원 크기.
 uint32 FsrHalf(int32 size) noexcept {
     return math::Max(static_cast<uint32>(size) / 2, 1u);
@@ -305,6 +240,7 @@ UpscalerCaps FsrUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const noex
     out.needsPreTranslucencyColor = true;
     out.minFraction = FsrMinFraction;
     out.maxFraction = FsrMaxFraction;
+    out.version = FsrUpscalerVersion;
     return out;
 }
 
@@ -660,12 +596,12 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
 
     // 지우기(50.6절 UP2c — 새 자원은 모두, reset은 FFX처럼 accumulation·luma 둘과 frame info, 매
     // 프레임 reconstructed depth·spd 원자·spd mip 사슬·new locks).
-    auto clears = graph.Arena().TryNew<FsrClearList>();
+    auto clears = graph.Arena().TryNew<UpscalerClearList>();
     if (!clears) {
         return ResultType::Failure(ErrorCode::OutOfMemory);
     }
 
-    FsrClearList& clearList = *clears.Value();
+    UpscalerClearList& clearList = *clears.Value();
     const ClearValue zero = ClearValue::Float(0.0f, 0.0f, 0.0f, 0.0f);
     const ClearValue zeroUint = ClearValue::Uint(0, 0, 0, 0);
     const ClearValue frameInfoReset = ClearValue::Float(
@@ -683,38 +619,41 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
         const bool single = kind == FsrPersistentTexture::FrameInfo;
         const uint32 width = single ? 1u : (upscaled ? upscaleWidth : maxWidth);
         const uint32 height = single ? 1u : (upscaled ? upscaleHeight : maxHeight);
-        if (auto added = AddFsrClear(graph, clearList, persistent[index], width, height,
-                                     single ? frameInfoReset : zero);
+        if (auto added = AddUpscalerClear(graph, clearList, persistent[index], width, height,
+                                          single ? frameInfoReset : zero);
             !added) {
             return ResultType::Failure(added.Error());
         }
     }
 
     Result<void> clearAdded =
-        AddFsrClear(graph, clearList, reconstructed.Value(), maxWidth, maxHeight, zeroUint);
+        AddUpscalerClear(graph, clearList, reconstructed.Value(), maxWidth, maxHeight, zeroUint);
     if (clearAdded) {
-        clearAdded = AddFsrClear(graph, clearList, spdAtomic.Value(), 1, 1, zeroUint);
+        clearAdded = AddUpscalerClear(graph, clearList, spdAtomic.Value(), 1, 1, zeroUint);
     }
 
     if (clearAdded) {
         clearAdded =
-            AddFsrClear(graph, clearList, newLocks.Value(), upscaleWidth, upscaleHeight, zero);
+            AddUpscalerClear(graph, clearList, newLocks.Value(), upscaleWidth, upscaleHeight, zero);
     }
 
     if (clearAdded && !defaultMask.IsNull()) {
-        clearAdded = AddFsrClear(graph, clearList, defaultMask, extentWidth, extentHeight, zero);
+        clearAdded =
+            AddUpscalerClear(graph, clearList, defaultMask, extentWidth, extentHeight, zero);
     }
 
     for (uint32 mip = 0; clearAdded && mip < spdMipCount; ++mip) {
         clearAdded =
-            AddFsrClear(graph, clearList, spdMips.Value(), halfWidth, halfHeight, zero, mip);
+            AddUpscalerClear(graph, clearList, spdMips.Value(), halfWidth, halfHeight, zero, mip);
     }
 
     if (!clearAdded) {
         return ResultType::Failure(clearAdded.Error());
     }
 
-    if (auto added = AddFsrClearPass(graph, cache, set, clears.Value()); !added) {
+    if (auto added =
+            AddUpscalerClearPass(graph, cache, set, FsrClearPassName, "FSR", clears.Value());
+        !added) {
         return ResultType::Failure(added.Error());
     }
 

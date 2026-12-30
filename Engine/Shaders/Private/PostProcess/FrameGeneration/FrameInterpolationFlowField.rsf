@@ -1,0 +1,38 @@
+// optical flow field CS다(엔진 셰이더 타입 FrameInterpolationFlowFieldCompute — Docs/Design/Renderer 57.5절 FG2,
+// FidelityFX v1.1.4 ffx_frameinterpolation_optical_flow_vector_field_pass.hlsl). 블록의 움직임을 둘레와 섞어 고르고
+// 가운데 시각의 블록에 쓴다. 8×8 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationFlowFieldParameters.rsh"
+
+#define INTERPOLATION_LOAD_COLORS
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationCallbacks.rsh"
+
+// 블록의 움직임(창 픽셀)을 창의 UV로 바꾼다. 텍스처 밖은 0이다.
+FfxFloat32x2 LoadOpticalFlow(FfxInt32x2 position) {
+    uint width = 0u;
+    uint height = 0u;
+    interpolationFlow.GetDimensions(width, height);
+    const int2 motion =
+        IsInsideSize(position, int2(width, height)) ? interpolationFlow.Load(int3(position, 0)) : int2(0, 0);
+    return float2(motion) / float2(DisplaySize());
+}
+
+// FFX1은 이 값을 읽지만 결과에 쓰지 않는다.
+FfxFloat32 LoadOpticalFlowConfidence(FfxInt32x2 position) {
+    return 1.0;
+}
+
+void UpdateOpticalflowMotionVectorField(FfxInt32x2 position, FfxUInt32x2 packed) {
+    InterlockedMax(interpolationFlowFieldXTarget[position], packed.x);
+    InterlockedMax(interpolationFlowFieldYTarget[position], packed.y);
+}
+
+#include "/ThirdParty/FidelityFXFrameGeneration/frameinterpolation/ffx_frameinterpolation_optical_flow_vector_field.h"
+
+[numthreads(8, 8, 1)]
+void FrameInterpolationFlowFieldCompute(uint3 id : SV_DispatchThreadID) {
+    if (IsInsideSize(int2(id.xy), GetOpticalFlowSize2())) {
+        computeOpticalFlowVectorField(int2(id.xy));
+    }
+}

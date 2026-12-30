@@ -253,6 +253,7 @@ void IntelXeSSUpscaler::Initialize(IntelXeSSLibrary* library,
 
     xess_version_t version{};
     (void)functions_.getVersion(&version);
+    caps_.version = render::UpscalerVersion{version.major, version.minor, version.patch};
     DestroyHandle(probe);
     caps_.supported = true;
     Log::Info(LogIntelXeSS,

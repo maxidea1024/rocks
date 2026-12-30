@@ -409,6 +409,56 @@ void SlotWaitScenario(RenderLaneMode mode) noexcept {
     CHECK(device.PendingRetireCount() == 0);
 }
 
+// slot이 셋이어도 상한이 2이면 두 프레임 앞의 GPU 완료를 기다리고, 상한을 3으로 올리면 기다리지
+// 않는다.
+void FramesInFlightScenario(RenderLaneMode mode) noexcept {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    device.HoldCompletions(true);
+    TestProcessor processor;
+    GatePump pump;
+    pump.device = &device;
+    RenderLaneConfig config = MakeConfig(mode, processor);
+    config.frameSlots = 3;
+    config.pump = {&GatePump::Pump, &pump};
+    RenderLane lane(allocator, device);
+    CHECK(lane.SetFramesInFlight(2).Error() == ErrorCode::ShuttingDown);
+    REQUIRE(lane.Start(config));
+    CHECK(lane.FramesInFlight() == 3);
+    CHECK(lane.SetFramesInFlight(1).Error() == ErrorCode::InvalidArgument);
+    CHECK(lane.SetFramesInFlight(4).Error() == ErrorCode::InvalidArgument);
+    CHECK(lane.FramesInFlight() == 3);
+    REQUIRE(lane.SetFramesInFlight(2));
+    CHECK(lane.FramesInFlight() == 2);
+    for (uint32 frame = 0; frame < 2; ++frame) {
+        auto ticket = lane.BeginFrame();
+        REQUIRE(ticket);
+        REQUIRE(lane.SubmitFrame(Move(ticket.Value()), ScenePacket{}, &DrawScene));
+    }
+
+    CHECK(lane.Stats().slotWaits == 0);
+    // 세 번째 slot은 비어 있지만 첫 프레임이 GPU에 남아 있다.
+    pump.armed = true;
+    auto third = lane.BeginFrame();
+    REQUIRE(third);
+    CHECK(pump.opened);
+    CHECK(lane.Stats().slotWaits == 1);
+    CHECK(third.Value().SlotIndex() == 2);
+    REQUIRE(lane.SubmitFrame(Move(third.Value()), ScenePacket{}, &DrawScene));
+
+    // 둘째와 셋째가 GPU에 남아 있다. 상한이 3이면 넷째는 첫 프레임의 slot을 바로 받는다.
+    REQUIRE(lane.SetFramesInFlight(3));
+    auto fourth = lane.BeginFrame();
+    REQUIRE(fourth);
+    CHECK(lane.Stats().slotWaits == 1);
+    CHECK(fourth.Value().SlotIndex() == 0);
+    lane.AbandonFrame(Move(fourth.Value()));
+    REQUIRE(lane.Drain(RenderDrainReason::Test));
+    device.CompleteAll();
+    CHECK(lane.Shutdown());
+    CHECK(device.PendingRetireCount() == 0);
+}
+
 // 엔진 종료 hook으로 렌더 lane 종료 순서(5.5절)를 잇는다(CP6).
 class LaneHooks final : public EngineLoopHooks {
 public:
@@ -599,6 +649,11 @@ TEST(RenderLane_InlineAndThreadModesProduceTheSameDeviceCalls) {
 TEST(RenderLane_ThirdSlotWaitsForGpuCompletionWhilePumping) {
     SlotWaitScenario(RenderLaneMode::Inline);
     SlotWaitScenario(RenderLaneMode::Thread);
+}
+
+TEST(RenderLane_FramesInFlightLimitsTheSlots) {
+    FramesInFlightScenario(RenderLaneMode::Inline);
+    FramesInFlightScenario(RenderLaneMode::Thread);
 }
 
 TEST(RenderLane_OnlyRegisteredTypesCrossTheLane) {
