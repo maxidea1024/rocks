@@ -322,6 +322,10 @@ public:
         uint64 hudUiOnlyUntilFrame = 0;
         // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기로 바꾼다.
         uint64 resizeAtFrame = 0;
+        // 시험용: 장면이 준비된 프레임에서 센 크기 바꾸기와 설정 바꾸기다(EngineHostOptions와
+        // 같다).
+        uint64 resizeAfterSceneReady = 0;
+        Span<const EngineSettingStep> settingSteps;
         // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — 사람이 창을 건드려도
         // 카메라가 시작점에 머문다). 시험이 넣는 키(injectKeyAtFrame)는 그대로 넘긴다.
         bool ignoreInput = false;
@@ -584,8 +588,13 @@ public:
             engine.RequestExit();
         }
 
+        ApplySettingSteps(engine);
         if (options_.window != nullptr) {
-            if (options_.resizeAtFrame != 0 && pumped_ == options_.resizeAtFrame) {
+            const bool resizesAfterReady =
+                options_.resizeAfterSceneReady != 0 && sceneReadyFrame_ != 0 &&
+                pumped_ == sceneReadyFrame_ + options_.resizeAfterSceneReady;
+            if (resizesAfterReady ||
+                (options_.resizeAtFrame != 0 && pumped_ == options_.resizeAtFrame)) {
                 if (auto resized =
                         options_.window->SetClientSize(ResizeTestWidth, ResizeTestHeight);
                     !resized) {
@@ -1053,6 +1062,25 @@ private:
         if (terrainReadyExitFrame_ != 0 && pumped_ == terrainReadyExitFrame_) {
             terrainReadyExitRequested_ = true;
             engine.RequestExit();
+        }
+    }
+
+    // 장면이 준비된 뒤 정한 프레임에 설정을 바꾼다(`--set-after-scene-ready`).
+    void ApplySettingSteps(Engine& engine) noexcept {
+        for (const EngineSettingStep& step : options_.settingSteps) {
+            if (sceneReadyFrame_ == 0 || pumped_ != sceneReadyFrame_ + step.frame) {
+                continue;
+            }
+
+            config::ConfigContext* const settings = engine.Settings();
+            auto changed = settings != nullptr
+                               ? settings->AddAssignment(config::ConfigLayer::Console,
+                                                         "scene-ready-step", step.name, step.value)
+                               : Result<void>::Failure(ErrorCode::NotReady);
+            if (!changed) {
+                Log::Error(LogSandboxHost, "The test could not set {Name} to {Value}: {Error}",
+                           step.name, step.value, ErrorCodeName(changed.Error()));
+            }
         }
     }
 
@@ -2078,6 +2106,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     hookOptions.injectKeyAtFrames[1] = options.injectKeyAtFrames[1];
     hookOptions.hudUiOnlyUntilFrame = options.hudUiOnlyUntilFrame;
     hookOptions.resizeAtFrame = options.resizeAtFrame;
+    hookOptions.resizeAfterSceneReady = options.resizeAfterSceneReady;
+    hookOptions.settingSteps =
+        Span<const EngineSettingStep>(options.settingSteps, options.settingStepCount);
     hookOptions.ignoreInput = options.ignoreInput;
     hookOptions.logInput = options.logInput;
     hookOptions.window = window.Get();

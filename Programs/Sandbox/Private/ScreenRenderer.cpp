@@ -579,6 +579,9 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
     stats_.devicePresents += device.PresentCount() - presentsBefore;
     if (!captures.generated.IsNull()) {
         (void)ReadCapture(device, captures.generated, generatedPixels_);
+    } else if (!captures.rendered.IsNull()) {
+        // 앞 갈무리의 생성 프레임을 이번 그린 프레임의 짝으로 내지 않는다.
+        generatedPixels_.Clear();
     }
 
     if (!captures.rendered.IsNull() && slot < captured_.Size()) {
@@ -963,6 +966,11 @@ bool ScreenRenderer::SelectWindowOutput(render::RenderFrameContext& context,
     presentMode_ = mode.Value();
     paced_.Store<platform::MemoryOrder::Relaxed>(presentMode_ ==
                                                  graphics::SwapChainPresentMode::Paced);
+    if (presentMode_ == graphics::SwapChainPresentMode::Direct) {
+        // SDR 창은 장면 층 없이 그려 AddGeneratedScene에 이르지 않는다.
+        generation_.ReleaseHistory();
+    }
+
     // 창이 놓인 화면에 맞춰 스왑체인의 색 공간을 정한다(Renderer 51.8.17절).
     auto selected = ui_.UpdateWindowOutput(packet.window, device);
     if (!selected) {

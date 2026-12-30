@@ -29,10 +29,25 @@ constexpr double SameMaxRatio = 0.0001;
 constexpr int32 StillTolerance = 8;
 constexpr double StillMaxRatio = 0.02;
 
+// 도는 카메라의 생성 프레임과 앞뒤 그린 프레임의 차이는 두 그린 프레임 차이의 이만큼까지다. 한쪽의
+// 복사본이면 다른 쪽과의 차이가 1이다. 끈 실행의 앞 프레임과 견주므로 1에 가까운 값은
+// 반올림만으로도 1보다 작아질 수 있다.
+constexpr double BetweenMaxRatio = 0.8;
+
 constexpr const char* TurnOn = "--set=render.frame_generation=1";
 constexpr const char* TurnOff = "--set=render.frame_generation=0";
 // 표시 색의 dither는 자리와 프레임마다 다르다. 8 bit로 반올림하면 보이지 않을 만큼 줄인다.
 constexpr const char* NoDither = "--set=render.post_processing.quantization_dither_bits=16";
+// 노출은 GPU가 끝낸 것만 거두므로 pre-exposure가 바뀌는 프레임이 실행 속도에 달린다. 고정한다.
+constexpr const char* FixedPreExposure = "--set=render.eye_adaptation.pre_exposure_override=1";
+// Paced로 여러 장을 내보낸 뒤에 창 크기를 바꾼다.
+constexpr const char* ResizeFrame = "20";
+// 켠 창을 껐다가 다시 켠다. Rejoined는 찍기 한 프레임 앞에서 켜므로 찍는 프레임이 생성되고,
+// Restarted는 찍는 프레임에 켜므로 이력이 없어 생성되지 않아야 한다.
+constexpr const char* TurnOffStep = "20:render.frame_generation=0";
+constexpr const char* RejoinStep = "57:render.frame_generation=1";
+constexpr const char* RestartStep = "58:render.frame_generation=1";
+static_assert(SettleFrames == 58);
 
 enum ShotIndex : usize {
     StillOff,
@@ -43,6 +58,8 @@ enum ShotIndex : usize {
     TurningBefore,
     TurningOff,
     TurningOn,
+    Rejoined,
+    Restarted,
     ShotCount
 };
 
@@ -54,6 +71,14 @@ struct Shot {
     bool validates = false;
     // 앞 그린 프레임을 찍는다.
     bool isBefore = false;
+    // 도중에 껐다가 이 단계에서 다시 켠다.
+    const char* turnOnStep = nullptr;
+    // 찍는 프레임에 생성 프레임이 없어야 한다.
+    bool lacksGenerated = false;
+
+    bool HasGenerated() const noexcept {
+        return generates && !lacksGenerated;
+    }
 };
 
 constexpr Shot Shots[ShotCount] = {
@@ -64,7 +89,13 @@ constexpr Shot Shots[ShotCount] = {
     {.name = "resized-on", .generates = true, .resizes = true},
     {.name = "turning-before", .turns = true, .isBefore = true},
     {.name = "turning-off", .turns = true},
-    {.name = "turning-on", .generates = true, .turns = true}};
+    {.name = "turning-on", .generates = true, .turns = true},
+    {.name = "rejoined", .generates = true, .turns = true, .turnOnStep = RejoinStep},
+    {.name = "restarted",
+     .generates = true,
+     .turns = true,
+     .turnOnStep = RestartStep,
+     .lacksGenerated = true}};
 
 struct Difference {
     // 어느 채널이든 허용보다 크게 다른 픽셀의 비율이다.
@@ -99,6 +130,22 @@ Difference Compare(const raster::RasterImage& left, const raster::RasterImage& r
     result.ratio = static_cast<double>(different) / static_cast<double>(pixels);
     result.mean = static_cast<double>(sum) / static_cast<double>(pixels * 3);
     return result;
+}
+
+usize CountOf(StringView text, StringView part) noexcept {
+    usize count = 0;
+    for (usize start = 0; start < text.ByteCount();) {
+        const StringView rest = text.SliceBytes(start, text.ByteCount() - start);
+        const usize found = rest.Find(part, StringComparison::CaseSensitive);
+        if (found == StringView::NotFound) {
+            break;
+        }
+
+        ++count;
+        start += found + part.ByteCount();
+    }
+
+    return count;
 }
 
 bool Report(bool passed, const char* what, double value) noexcept {
@@ -143,9 +190,17 @@ private:
             passed = Report(ratio <= SameMaxRatio, what, ratio) && passed;
         };
         same(StillOn, StillOff, "keeps the rendered frame of a still view");
-        same(StillValidated, StillOff, "keeps the rendered frame under graphics validation");
+        if (isValidated_) {
+            same(StillValidated, StillOff, "keeps the rendered frame under graphics validation");
+        } else {
+            printf("  [NOT RUN] engine host: frame generation under graphics validation (it is not "
+                   "installed)\n");
+        }
+
         same(ResizedOn, ResizedOff, "keeps the rendered frame after a resize");
         same(TurningOn, TurningOff, "keeps the rendered frame of a turning view");
+        same(Rejoined, TurningOff, "keeps the rendered frame after it is turned off and on");
+        same(Restarted, TurningOff, "keeps the rendered frame while it starts again");
         for (const usize index : {StillOn, StillValidated, ResizedOn}) {
             const double ratio =
                 Compare(generated_[index].image, rendered_[index].image, StillTolerance).ratio;
@@ -154,23 +209,24 @@ private:
                      passed;
         }
 
-        // 도는 카메라의 생성 프레임은 앞뒤 어느 그린 프레임과도 두 프레임의 차이보다 가깝다. 한쪽의
-        // 복사본이면 다른 쪽과의 차이가 두 프레임의 차이와 같다.
+        passed = CheckBetween(TurningOn) && passed;
+        return CheckBetween(Rejoined) && passed;
+    }
+
+    // 도는 카메라의 생성 프레임은 앞뒤 어느 그린 프레임과도 두 프레임의 차이보다 뚜렷이 가깝다.
+    bool CheckBetween(usize index) const noexcept {
         const raster::RasterImage& before = rendered_[TurningBefore].image;
-        const raster::RasterImage& after = rendered_[TurningOn].image;
-        const raster::RasterImage& between = generated_[TurningOn].image;
+        const raster::RasterImage& after = rendered_[index].image;
+        const raster::RasterImage& between = generated_[index].image;
         const double step = Compare(before, after, SameTolerance).mean;
         const double toBefore = Compare(between, before, SameTolerance).mean;
         const double toAfter = Compare(between, after, SameTolerance).mean;
-        printf("    turning view: mean difference %.4f between rendered frames, %.4f and %.4f to "
-               "the generated one\n",
-               step, toBefore, toAfter);
-        passed = Report(step > 0.0 && toBefore > 0.0 && toAfter > 0.0 && toBefore < step &&
-                            toAfter < step,
-                        "generates a picture between two rendered frames",
-                        step > 0.0 ? math::Max(toBefore, toAfter) / step : 0.0) &&
-                 passed;
-        return passed;
+        printf("    %s: mean difference %.4f between rendered frames, %.4f and %.4f to the "
+               "generated one\n",
+               Shots[index].name, step, toBefore, toAfter);
+        const double worst = step > 0.0 ? math::Max(toBefore, toAfter) / step : 1.0;
+        return Report(toBefore > 0.0 && toAfter > 0.0 && worst <= BetweenMaxRatio,
+                      "generates a picture between two rendered frames", worst);
     }
 
     bool RunShot(usize index) noexcept {
@@ -200,7 +256,8 @@ private:
               StringView("--no-splash"), StringView("--ignore-input"),
               StringView("--graphics=d3d12"), cooked.View(), StringView("--frames"), limit.View(),
               StringView("--capture"), image.View(), StringView("--capture-after-scene-ready"),
-              frames.View(), StringView(NoDither), StringView(shot.generates ? TurnOn : TurnOff)}) {
+              frames.View(), StringView(NoDither), StringView(FixedPreExposure),
+              StringView(shot.generates ? TurnOn : TurnOff)}) {
             add(text);
         }
 
@@ -215,8 +272,15 @@ private:
         }
 
         if (shot.resizes) {
-            add("--resize-at-frame");
-            add("1");
+            add("--resize-after-scene-ready");
+            add(ResizeFrame);
+        }
+
+        if (shot.turnOnStep != nullptr) {
+            add("--set-after-scene-ready");
+            add(TurnOffStep);
+            add("--set-after-scene-ready");
+            add(shot.turnOnStep);
         }
 
         if (shot.validates) {
@@ -239,8 +303,17 @@ private:
             return false;
         }
 
-        const bool ran = child.exited && child.code == 0 && !child.isTruncated &&
-                         !logged("[Error]") && !logged("[Fatal]") &&
+        // 생성 프레임을 담지 못한 실행은 그것만 Error로 남기고 실패 코드로 끝난다.
+        const bool ended = shot.lacksGenerated
+                               ? child.code == 1 && CountOf(child.stderrText, "[Error]") == 1 &&
+                                     logged("No generated frame was captured")
+                               : child.code == 0 && !logged("[Error]");
+        if (shot.validates) {
+            // 장치를 만들 때 남기는 줄이다.
+            isValidated_ = logged("(validation true");
+        }
+
+        const bool ran = child.exited && ended && !child.isTruncated && !logged("[Fatal]") &&
                          !logged("[Warning][Graphics.D3D12.Validation]") &&
                          !logged("Frame generation") && !logged("cannot use paced presentation");
         if (!ran) {
@@ -251,7 +324,7 @@ private:
         }
 
         if (!LoadPng(allocator_, image.CString(), rendered_[index]) ||
-            (shot.generates && !LoadPng(allocator_, between.CString(), generated_[index]))) {
+            (shot.HasGenerated() && !LoadPng(allocator_, between.CString(), generated_[index]))) {
             printf("  [FAIL] engine host: frame generation %s: a capture is missing\n", shot.name);
             return false;
         }
@@ -262,6 +335,7 @@ private:
     Allocator& allocator_;
     StringView root_;
     bool isUnsupported_ = false;
+    bool isValidated_ = false;
     Array<raster::DecodeResult> rendered_;
     Array<raster::DecodeResult> generated_;
 };

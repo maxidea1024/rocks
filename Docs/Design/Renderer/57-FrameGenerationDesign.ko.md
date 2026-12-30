@@ -160,10 +160,11 @@
   - UiRender `UiLaneRenderer`: 창의 스왑체인을 갖고 있으므로 표시 방식, 표시 쌍 빌리기, 두 번 합성, 표시 요청을 맡는다.
 - **호스트가 부르는 차례**(렌더 lane, 프레임마다).
   1. `ResizeWindowSurface(창, 크기)`를 부른다. 크기가 같으면 아무 일도 없지만, 앞서 크기·색 공간·표시 방식을 바꾸다 실패한 창은 여기서 스왑체인을 다시 만든다. 그러지 않으면 사용자가 창 크기를 바꿀 때까지 화면이 빈다.
-  2. `FrameGeneration::SelectPresentMode(장치 능력, 셰이더, 설정)`이 준 방식을 `SetWindowPresentMode(창, 방식)`에 넘긴다. 같으면 아무 일도 없다. 바꾸지 못하거나 `Paced`인 창의 합성 파이프라인을 만들지 못하면 `Direct`로 두고 Warning을 한 번 남긴다. 설정을 껐다 켜거나 UI 셰이더를 다시 읽으면 다시 해 본다.
+  2. `FrameGeneration::SelectPresentMode(장치 능력, 셰이더, 설정)`이 준 방식을 `SetWindowPresentMode(창, 방식)`에 넘긴다. 같으면 아무 일도 없다. 바꾸지 못하거나 `Paced`인 창의 합성 파이프라인을 만들지 못하면 `Direct`로 두고 Warning을 한 번 남긴다. 되돌리기까지 실패한 스왑체인은 그 자리에서 한 번 더 만든다. 설정을 껐다 켜거나 UI 셰이더를 다시 읽으면 다시 해 본다.
   3. `UpdateWindowOutput(창)`으로 색 공간을 정한다.
   4. 장면 층에 장면을 그리고 `AddPasses(…, &layers)`로 UI 층을 쌓는다.
   5. `FrameGeneration::AddPasses(그래프, 장면 층, 장면 출력, view 결과)` → `layers.generated`.
+     창이 `Direct`면 `ReleaseHistory()`를 부른다. SDR 창은 층 없이 그려 여기에 이르지 않으므로, 부르지 않으면 끈 동안에도 이력이 메모리에 남고 다시 켠 첫 프레임이 끄기 전 그림과 섞인다.
   6. `AddWindowComposite(그래프, 창, layers)`: `Paced`면 쌍을 빌려 B(그린 프레임)와 A(생성 프레임, 있을 때만)에 합치고, `Direct`면 지금처럼 백버퍼에 합친다.
   7. `SetWindowInputTime(창, inputTime)`으로 입력 시각을 알리고 그래프를 실행한다. `Direct`의 present는 그래프 안에서 일어나므로 실행하기 전에 알린다.
   8. `FinishWindowFrame(창, 성공, 표)`: 성공이면 `PresentPaced`, 실패면 쌍과 입력 시각을 버린다. 표는 `PacedFrameTicket`이다(아래 "줄이기"). `FrameGeneration::FinishFrame(성공)`도 부른다. 그래프가 돌지 않으면 이력이 쓰이지 않은 텍스처를 가리키므로 놓는다.
@@ -204,7 +205,7 @@
 - **트렁크와의 차례.** Graphics·RenderGraph·UiRender·Renderer의 것은 트렁크를 합치기 전에 만든다. Sandbox 호스트에 잇는 것, 전체 화면 전환 시험, `--capture-generated`는 합친 뒤에 한다(트렁크가 같은 파일을 바꾸었다).
 - **데모 옵션.** SkyCarrier 옵션창의 FPS 탭에 `Frame Generation`(Off · AMD FSR) 줄을 더한다. 기본은 Off다. 쓸 수 없는 장치에서는 고르지 못하고 까닭을 보인다. OSD는 생성 프레임이 있는 동안 `60 / 120 fps`처럼 그린 프레임과 표시한 프레임을 함께 보인다.
 - **Sandbox 연결(개정 841).** `ScreenHost::BeginInput`이 게임 프레임의 첫 단계(창 메시지를 읽기 앞)에서 기다리고 입력 시각을 적는다. `ScreenRenderer`가 위의 차례를 부른다. 장면을 그리지 않는 화면 시험은 설정을 읽지 않으므로 늘 `Direct`다. 종료할 때는 장면 도우미를 닫는 작업에서 이력을 함께 놓는다. 그 뒤로 미루면 lane 자원을 닫을 때 회수할 것이 남는다. Strata의 Tryout은 아직 잇지 않았다.
-- **창 시험.** `FrameGenerationScreenTest`가 시험 장면을 자식 엔진으로 그린다: 켠 창의 그린 프레임이 끈 창과 1/255 안에서 같고(멈춘 카메라, 도는 카메라, 크기를 바꾼 창, 검증 계층), 멈춘 장면의 생성 프레임이 그린 프레임과 같고, 도는 카메라의 생성 프레임이 앞뒤 두 그린 프레임 모두와 그 둘의 차이보다 가깝다. Sandbox의 전체 화면은 창 크기와 모니터 해상도를 바꾸는 것이라 스왑체인에는 크기 바꾸기와 같다.
+- **창 시험.** `FrameGenerationScreenTest`가 시험 장면을 자식 엔진으로 그린다: 켠 창의 그린 프레임이 끈 창과 1/255 안에서 같고(멈춘 카메라, 도는 카메라, 크기를 바꾼 창, 검증 계층), 멈춘 장면의 생성 프레임이 그린 프레임과 같고, 도는 카메라의 생성 프레임과 앞뒤 두 그린 프레임의 차이가 그 둘의 차이의 0.8배 안이다. 크기는 `Paced`로 여러 장을 내보낸 뒤에 바꾼다(`--resize-after-scene-ready`). 도중에 껐다 켠 창(`--set-after-scene-ready`)은 켠 첫 프레임에 생성 프레임이 없고 그다음 프레임부터 생성한다. Sandbox의 전체 화면은 창 크기와 모니터 해상도를 바꾸는 것이라 스왑체인에는 크기 바꾸기와 같다.
 
 ### 57.8 단계
 

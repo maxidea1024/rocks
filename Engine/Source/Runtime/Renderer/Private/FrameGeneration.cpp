@@ -308,9 +308,13 @@ void FrameGeneration::FinishFrame(bool executed) noexcept {
     }
 }
 
-void FrameGeneration::Close() noexcept {
+void FrameGeneration::ReleaseHistory() noexcept {
     framePending_ = false;
     history_.Release();
+}
+
+void FrameGeneration::Close() noexcept {
+    ReleaseHistory();
     interpolation_.Reset();
 }
 

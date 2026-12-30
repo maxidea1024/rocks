@@ -35,6 +35,17 @@ struct EnginePadInjection {
 // `--inject-pad-after-hud-ready`를 받는 횟수다.
 inline constexpr rocks::usize MaxEnginePadInjections = 16;
 
+// 장면이 준비된 뒤 바꿀 설정 하나다(`--set-after-scene-ready N:<이름>=<값>`). 글자는 명령줄을
+// 가리킨다.
+struct EngineSettingStep {
+    rocks::uint64 frame = 0;
+    rocks::StringView name;
+    rocks::StringView value;
+};
+
+// `--set-after-scene-ready`를 받는 횟수다.
+inline constexpr rocks::usize MaxEngineSettingSteps = 8;
+
 // 실행 이름이다(모듈 이름 — Game 타깃 `Sandbox`, 소스 모드 Program 타깃 `SandboxSource`).
 // 충돌 보고 프로그램 이름·로그 호스트 이름·시작 단계 보정 대상 이름이 이것이라 두 실행의 값이
 // 섞이지 않는다(Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md 39.3절 3).
@@ -153,6 +164,14 @@ struct EngineHostOptions {
     // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기(1000×600)로 바꾼다
     // (`--resize-at-frame N` — Docs/Design/Renderer 29.8절 RS6c resize 뒤 대조).
     rocks::uint64 resizeAtFrame = 0;
+    // 시험용: 장면이 준비된 프레임 R에서 이만큼 지난 프레임에 창 크기를 위와 같이 바꾼다
+    // (`--resize-after-scene-ready N` — Docs/Design/Renderer 57.7절). 0이면 쓰지 않는다. 2 이상이고
+    // captureAfterSceneReady가 있어야 한다(Main이 확인한다).
+    rocks::uint64 resizeAfterSceneReady = 0;
+    // 시험용: R에서 frame만큼 지난 프레임의 처음에 설정을 바꾼다(`--set-after-scene-ready
+    // N:<이름>=<값>` — Docs/Design/Renderer 57.7절). 같은 조건이다.
+    EngineSettingStep settingSteps[MaxEngineSettingSteps];
+    rocks::usize settingStepCount = 0;
     // 시험용: 기본 맵의 정육면체 꼭짓점에 디버그 글자를 띄운다(`--debug-text` — Docs/Design/
     // EngineRuntime 45.10절). 글자는 게임 HUD가 있어야 보인다.
     bool debugText = false;
