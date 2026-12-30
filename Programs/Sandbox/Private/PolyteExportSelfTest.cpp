@@ -389,7 +389,7 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
     constexpr uint32 Sections[] = {AnimatedState, AnimatedState};
     render::PolyteSettings settings = renderer_.Polyte().Settings();
     // 가까운 다발도 voxel이 되게 한다.
-    settings.maxPixelsPerEdge = drawn.voxels ? 4.0f : settings.maxPixelsPerEdge;
+    settings.maxPixelsPerEdge = drawn.voxels ? 16.0f : settings.maxPixelsPerEdge;
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
     auto groups = UploadNoInstanceValues(graph);
     auto custom = render::UploadFloat4Buffer(graph, custom_.View(), "PolyteTestCurves");
