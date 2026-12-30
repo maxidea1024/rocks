@@ -2,7 +2,7 @@
 
 머티리얼이나 머티리얼 인스턴스는 Polyte로 그릴 때만 쓸 다른 머티리얼을 지정할 수 있다. UE의 Nanite Override Material이다. 예를 들어 원래 머티리얼은 반투명 잎이고, 대체 머티리얼은 Masked 잎이다. Polyte를 그리는 화면은 Masked 잎을 Polyte로 그리고, 그 밖의 화면은 반투명 잎을 대체 메시로 그린다.
 
-상태: 설계(PYD89). 값과 쿠킹, 가져오기, 편집기(PY17a)는 구현했다. 렌더러(PY17b)와 게임 쪽(PY17c)도 구현했고 빌드와 시험은 아직이다. Sandbox 장면(PY17d)은 아직이다.
+상태: 설계(PYD89). 값과 쿠킹, 가져오기, 편집기(PY17a)는 구현했다. 렌더러(PY17b), 게임 쪽(PY17c), Sandbox 장면(PY17d)도 구현했고 빌드와 시험은 아직이다.
 
 ## 12.1 값과 찾는 규칙
 
@@ -142,4 +142,4 @@
 | Renderer | 반투명 원본과 Opaque 대체인 물체가 Deferred view의 `Translucent`, `Distortion`, `TranslucentVelocity`, 앞층 반사 묶음과 반투명 그림자에 없고, Forward+ view에는 있다. 물과 Volume 영역 원본도 같다. 두 view를 함께, 번갈아 그린다 |
 | 거리장·카드 | 대체가 준비되기 전과 후, 설정을 끈 뒤의 포함 여부. Deferred view가 없는 프레임에도 카드 항목이 대체 머티리얼이다. 두 view를 번갈아 그려도 다시 찍지 않는다 |
 | PolyteSectionTable | bin과 양면, 변위, 머티리얼 래스터 비트가 대체 머티리얼의 것이다 |
-| Sandbox 장면 | 같은 물체를 Deferred view와 Forward+ view로 그린다. 앞은 대체 머티리얼의 색, 뒤는 원래 머티리얼의 색이다. 설정을 끄면 둘 다 원래 색이다. 그림자 하나는 두 마스크가 다른 물체로 본다 |
+| Sandbox 장면 PO(`MaterialScenePolyteOverride`) | 장면 PY의 두 구와 벽을 Deferred view와 Forward+ view로 그린다. 왼쪽 구는 반투명을 불투명으로, 오른쪽 구의 위 반구는 Masked를 불투명으로 대신하고 아래 반구에는 대체가 없다. 같은 장면을 원래 머티리얼만, 대체 머티리얼만, 둘 다 주고 그려 그림끼리 견준다. 둘 다 준 그림은 Deferred에서 대체만 준 것과, Forward+에서 원래 것만 준 것과 같다. 설정을 끄면 둘 다 원래 것과 같다. 원래와 대체의 그림이 다른 것도 확인한다. 두 view를 함께 그리는 프레임에는 그림자가 하나라(12.2절) 그림자는 경로마다 따로 그려 본다 |

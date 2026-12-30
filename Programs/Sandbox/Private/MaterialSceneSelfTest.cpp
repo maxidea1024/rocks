@@ -30,6 +30,7 @@
 #include "MaterialSceneMeshUpdate.h"
 #include "MaterialSceneParticles.h"
 #include "MaterialScenePolyte.h"
+#include "MaterialScenePolyteOverride.h"
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneDynamicMesh.h"
 #include "MaterialSceneProceduralMesh.h"
@@ -14349,6 +14350,282 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
         const render::RenderHandle buffers[] = {mesh.vertices, mesh.indices, same.vertices,
                                                 same.indices};
         for (const render::RenderHandle handle : buffers) {
+            if (!handle.IsNull()) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+    }
+}
+
+// 장면 PO의 물체가 섹션마다 쓰는 머티리얼이다(MaterialScenePolyteOverride.h). null이면 대체가 없다.
+render::RenderMaterialId PolyteOverrideMaterial(uint32 object, uint32 section,
+                                                bool replacement) noexcept {
+    if (object == 0) {
+        return MaterialIdOf(replacement ? TestMaterial::PolyteAttributes
+                                        : TestMaterial::Translucent);
+    }
+
+    if (object < PolyteSceneObjects && section == 0) {
+        return MaterialIdOf(replacement ? TestMaterial::PolyteMotion : TestMaterial::PolyteMasked);
+    }
+
+    return replacement ? render::RenderMaterialId{} : EngineDefaultMaterialId;
+}
+
+// 장면 PO를 한 가지 머티리얼 목록으로 그려 읽는다. lists가 Both이면 이어서 대체를 쓰지 않게 하고
+// 그린 그림을 disabled에 읽는다. 장치가 Polyte를 그리지 못하면 skipped가 참이다.
+bool DrawPolyteOverrideScene(graphics::Device& device, Allocator& allocator,
+                             render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                             render::ShaderSet& projectShaders,
+                             const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                             PolyteSceneMesh (&meshes)[PolyteSceneObjects],
+                             const PolyteOverrideRun& run, PolyteOverrideLists lists,
+                             Array<render::RenderHandle>& removals, PolyteOverrideImages& images,
+                             PolyteOverrideImages& disabled, bool& skipped) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene PO renderer opens with its material context");
+    const auto close = [&](bool result) noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        return result;
+    };
+    if (!opened) {
+        return close(false);
+    }
+
+    render::PolyteCaps caps = render::PolyteCapsOf(device);
+    caps.deferredShaders = gpu.HasDeferredShaders();
+    if (!caps.supported || !caps.deferredShaders) {
+        skipped = true;
+        return close(true);
+    }
+
+    renderer.SetDistanceFieldCaps(gpu.DistanceFieldCapsFor(device));
+    renderer.SetPolyteCaps(caps);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    render::RenderMeshPolyteDesc polyteDescs[PolyteSceneObjects];
+    render::RenderMeshAdd meshAdds[PolyteSceneObjects];
+    uint32 pageCount = 0;
+    for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
+        polyteDescs[index] = meshes[index].polyte.Desc();
+        pageCount += meshes[index].polyte.PageCount();
+        meshAdds[index].id = render::RenderMeshId{SlotHandle{index, 1}};
+        meshAdds[index].desc = PolyteSceneMeshDescOf(meshes[index], polyteDescs[index], true);
+    }
+
+    render::RenderInstanceAdd instances[PolyteOverrideSceneInstances];
+    render::RenderMaterialId sectionMaterials[PolyteOverrideSceneInstances]
+                                             [PolyteTestShape::SectionCount];
+    render::RenderMaterialId polyteMaterials[PolyteOverrideSceneInstances]
+                                            [PolyteTestShape::SectionCount];
+    for (uint32 index = 0; index < PolyteOverrideSceneInstances; ++index) {
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[index % PolyteSceneObjects].id;
+        instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        instance.desc.localToWorld = PolyteSceneTransform(PolyteSceneCase::Still, index, 0);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
+            const render::RenderMaterialId original = PolyteOverrideMaterial(index, section, false);
+            const render::RenderMaterialId replacement =
+                PolyteOverrideMaterial(index, section, true);
+            const bool replaces =
+                lists == PolyteOverrideLists::Replacement && !replacement.IsNull();
+            sectionMaterials[index][section] = replaces ? replacement : original;
+            polyteMaterials[index][section] = replacement;
+        }
+
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(
+            sectionMaterials[index], PolyteTestShape::SectionCount);
+        if (lists == PolyteOverrideLists::Both) {
+            instance.desc.polyteSectionMaterials = Span<const render::RenderMaterialId>(
+                polyteMaterials[index], PolyteTestShape::SectionCount);
+        }
+    }
+
+    render::RenderLightAdd light;
+    light.id = render::RenderLightId{SlotHandle{0, 1}};
+    light.desc = PolyteSceneLight(0, run.shadows);
+    render::ViewDesc views[2];
+    const uint32 viewCount = PolyteOverrideViewCount(run);
+    for (uint32 index = 0; index < viewCount; ++index) {
+        views[index] = MakePolyteOverrideView(run, index);
+    }
+
+    // 머티리얼 셰이더의 잡음과 page를 올리는 프레임이 그림을 가르지 않게, 주기의 마지막 프레임에
+    // 읽는다.
+    constexpr uint32 MaxFrames = 32;
+    const usize imageBytes =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y) * 8;
+    const uint32 pictures = lists == PolyteOverrideLists::Both ? 2 : 1;
+    uint64 frame = FirstFrame;
+    bool ok = true;
+    for (uint32 picture = 0; ok && picture < pictures; ++picture) {
+        const bool usesOverrides = picture == 0;
+        PolyteOverrideImages& target = usesOverrides ? images : disabled;
+        const render::RendererSystemSettings settings = PolyteOverrideSettings(usesOverrides);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        bool finished = false;
+        for (uint32 step = 0; ok && !finished && step < MaxFrames; ++step) {
+            ++frame;
+            gpu.CollectSceneReadbacks(device, PolyteOverrideSceneId);
+            render::RendererFramePacket packet;
+            packet.scene = PolyteOverrideSceneId;
+            packet.views = Span<const render::ViewDesc>(views, viewCount);
+            if (picture == 0 && step == 0) {
+                packet.changes.materialAdds =
+                    Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+                packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+                packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+                packet.changes.meshAdds =
+                    Span<const render::RenderMeshAdd>(meshAdds, PolyteSceneObjects);
+                packet.changes.adds =
+                    Span<const render::RenderInstanceAdd>(instances, PolyteOverrideSceneInstances);
+                packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+            }
+
+            render::RenderGraphDesc graphDesc;
+            graphDesc.device = &device;
+            graphDesc.handles = &handles;
+            graphDesc.pool = &pool;
+            graphDesc.arena = &arena;
+            graphDesc.frame = frame;
+            Array<render::RenderHandle> frameRetired(allocator);
+            render::RenderHandle exported[2];
+            {
+                render::RenderGraph graph(graphDesc);
+                Array<render::RendererSceneOutput> outputs(allocator);
+                ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                     gpu.UploadScene(device, handles, PolyteOverrideSceneId).IsOk() &&
+                     gpu.AddScenePasses(device, handles, graph, cache, PolyteOverrideSceneId,
+                                        outputs, frameRetired)
+                         .IsOk() &&
+                     outputs.Size() == viewCount;
+                Check(ok, "scene PO applies, uploads and adds the scene passes");
+                const render::PolyteStreamingStats stats = renderer.Polyte().Streaming().Stats();
+                const bool loaded = stats.rootPages + stats.streamingPages == pageCount;
+                finished = ok && step % PolyteScenePhases == PolyteScenePhases - 1 &&
+                           (!run.deferred || loaded);
+                for (uint32 index = 0; finished && ok && index < viewCount; ++index) {
+                    const bool deferred = views[index].renderPath == render::RenderPath::Deferred;
+                    Check(renderer.Views()[index].polyte.candidates.Size() ==
+                              PolyteOverrideCandidates(deferred, lists, usesOverrides),
+                          "scene PO draws with Polyte the objects whose chosen materials allow it");
+                    auto handle = graph.ExportTexture(outputs[index].sceneColor);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                    Check(ok, "scene PO exports the scene color");
+                }
+
+                auto executed =
+                    ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+                Check(executed.IsOk(), "the scene PO graph executes");
+                if (!executed && ok) {
+                    printf("    graph error: %.*s\n",
+                           static_cast<int>(graph.LastError().ByteCount()),
+                           graph.LastError().Data());
+                }
+
+                ok = executed.IsOk();
+            }
+
+            Check(device.WaitIdle().IsOk(), "the device finishes the scene PO frame");
+            for (uint32 index = 0; finished && ok && index < viewCount; ++index) {
+                const bool deferred = views[index].renderPath == render::RenderPath::Deferred;
+                ok = ReadExported(device, handles, exported[index], imageBytes,
+                                  deferred ? target.deferred : target.forward);
+                Check(ok, "scene PO the scene color reads back");
+            }
+
+            for (const render::RenderHandle handle : exported) {
+                if (!handle.IsNull()) {
+                    RetireHandle(device, handles, handle, removals);
+                }
+            }
+
+            for (const render::RenderHandle handle : frameRetired) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        Check(finished || !ok, "scene PO loads every Polyte page");
+        ok = ok && finished;
+    }
+
+    return close(ok);
+}
+
+// 장면 PO(Polyte 대체 머티리얼 — Docs/Design/Polyte 12.7절)의 그림을 모두 대조한다.
+void RunPolyteOverrideScene(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            Array<render::RenderHandle>& removals) noexcept {
+    PolyteSceneMesh meshes[PolyteSceneObjects] = {PolyteSceneMesh(allocator),
+                                                  PolyteSceneMesh(allocator)};
+    bool built = true;
+    for (PolyteSceneMesh& mesh : meshes) {
+        built = built &&
+                MakePolyteSceneMesh(device, handles, allocator, true, PolyteSceneMeshKind::Static,
+                                    PolyteScenePushed::Formula, mesh);
+    }
+
+    Check(built, "the scene PO meshes are built");
+    bool skipped = false;
+    for (const PolyteOverrideRun& run : PolyteOverrideRuns) {
+        PolyteOverrideImages images[] = {PolyteOverrideImages(allocator),
+                                         PolyteOverrideImages(allocator),
+                                         PolyteOverrideImages(allocator)};
+        static_assert(sizeof(images) / sizeof(images[0]) ==
+                      static_cast<usize>(PolyteOverrideLists::Count));
+        PolyteOverrideImages disabled(allocator);
+        bool drawn = built;
+        for (uint32 list = 0;
+             drawn && !skipped && list < static_cast<uint32>(PolyteOverrideLists::Count); ++list) {
+            drawn = DrawPolyteOverrideScene(device, allocator, handles, engineShaders,
+                                            projectShaders, slots, content, meshes, run,
+                                            static_cast<PolyteOverrideLists>(list), removals,
+                                            images[list], disabled, skipped);
+        }
+
+        if (skipped) {
+            printf("    scene PO: skipped, the device cannot draw Polyte\n");
+            break;
+        }
+
+        if (drawn) {
+            CheckPolyteOverrideScene(images[static_cast<uint32>(PolyteOverrideLists::Original)],
+                                     images[static_cast<uint32>(PolyteOverrideLists::Replacement)],
+                                     images[static_cast<uint32>(PolyteOverrideLists::Both)],
+                                     disabled, run, &Check);
+        }
+    }
+
+    for (const PolyteSceneMesh& mesh : meshes) {
+        for (const render::RenderHandle handle : {mesh.vertices, mesh.indices}) {
             if (!handle.IsNull()) {
                 RetireHandle(device, handles, handle, removals);
             }
@@ -35962,6 +36239,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                        cooked.Host().SharedConstantSlots(), content, kind,
                                        removals);
                     }
+                }
+
+                // 장면 PO(Polyte 대체 머티리얼 — Docs/Design/Polyte 12.7절).
+                if (MaterialSceneSelected("PO")) {
+                    RunPolyteOverrideScene(device, allocator, handles, *resources.Shaders(),
+                                           *resources.ProjectShaders(),
+                                           cooked.Host().SharedConstantSlots(), content, removals);
                 }
 
 #endif
