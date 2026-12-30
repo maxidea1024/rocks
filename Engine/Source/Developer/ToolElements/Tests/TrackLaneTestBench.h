@@ -253,30 +253,6 @@ public:
     Interval<double> paintedTime{0, 0};
 };
 
-// 글 하나를 8×8 px 그림 하나로 그린다. 다른 대역은 그림이 없어 글을 그렸는지 볼 수 없다.
-class DrawnTextShaper final : public TextShaper {
-public:
-    Result<void> ShapeStyled(TextLabel& label, StringView resolved,
-                             const FontStyle&) noexcept override {
-        return Draw(label, resolved);
-    }
-
-    Result<void> Shape(TextLabel& label, const Text& text, float) noexcept override {
-        TextPersistentView view;
-        auto got = text.TryGetPersistentForm(view);
-        return got ? Draw(label, view.source) : Move(got);
-    }
-
-private:
-    static constexpr float DrawnSize = 8;
-
-    static Result<void> Draw(TextLabel& label, StringView source) noexcept {
-        const text::TextCluster cluster[] = {{.byteEnd = source.ByteCount(), .advance = DrawnSize}};
-        const LabelGlyph glyph[] = {{0, {{}, {DrawnSize, DrawnSize}, {1, 1}, {{}, {1, 1}}}}};
-        return label.SetShapedText(source, cluster, glyph, DrawnSize, false);
-    }
-};
-
 // 400×60 픽셀에 0–10초, 10 fps다: 1초 = 40 px, 한 프레임 = 4 px. 20 px 행 넷 가운데 셋이 보인다.
 // 행 0: 막대 1(1–4초)과 막대 2(5–6초). 행 1: 키 10(1초)·11(2초)·12(3초). 행 2: 읽기 전용 막대
 // 3(1–2초).
