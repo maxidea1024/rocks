@@ -42,6 +42,9 @@ constexpr TextLiteral MorphTargetText =
 constexpr TextLiteral MaterialText = Loc("AnimationGraphEditor.Curves.Filter.Material", "Material");
 
 constexpr float PartGap = 4.0f;
+// 탭이 좁아도 남기는 폭이다.
+constexpr float MinimumSearchWidth = 80.0f;
+constexpr float MinimumSourceWidth = 60.0f;
 
 void WarnPanel(const Result<void>& result, StringView action) noexcept {
     if (!result) {
@@ -190,12 +193,18 @@ Result<void> AnimationGraphCurvesPanel::BuildColumn() noexcept {
     }
 
     Result<void> ready =
-        top.Value()->TryAddSlot(search_, {.rule = ui::StackSizeRule::Fill,
+        top.Value()->TryAddSlot(search_, {.rule = ui::StackSizeRule::FillContent,
+                                          .minSize = MinimumSearchWidth,
                                           .before = PartGap,
                                           .after = PartGap,
                                           .alignment = ui::StackAlignment::Center});
     ready = ready ? top.Value()->TryAddSlot(
-                        source_, {.after = PartGap, .alignment = ui::StackAlignment::Center})
+                        // 넓으면 제 폭이고 좁으면 검색 칸과 함께 줄어든다.
+                        source_, {.rule = ui::StackSizeRule::FillContent,
+                                  .weight = 0.0f,
+                                  .minSize = MinimumSourceWidth,
+                                  .after = PartGap,
+                                  .alignment = ui::StackAlignment::Center})
                   : Move(ready);
     ready = ready ? top.Value()->TryAddSlot(
                         clear_, {.after = PartGap, .alignment = ui::StackAlignment::Center})

@@ -337,6 +337,10 @@ Result<void> AnimationGraphPoseWatchList::ShowEmptyText(const TextLiteral& text)
     return ui::BindPlainLabel(*empty_, args_.shaper, Text(text), ui::NormalFontSize);
 }
 
+void AnimationGraphPoseWatchList::MarkSeen() noexcept {
+    newest_ = math::Max(newest_, NewestOrder());
+}
+
 uint64 AnimationGraphPoseWatchList::NewestOrder() const noexcept {
     uint64 newest = 0;
     if (isReleased_) {

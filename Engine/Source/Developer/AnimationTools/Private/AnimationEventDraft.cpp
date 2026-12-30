@@ -440,7 +440,9 @@ void AnimationEventDraft::FitToLength(double length, double frame) noexcept {
     for (ClipEvent& event : events_) {
         const double start = event.time;
         const double duration = event.duration;
-        if (!(start + duration > length)) {
+        // 유한하지 않은 값은 사용자가 고칠 때까지 그대로 둔다.
+        if (!math::IsFinite(event.time) || !math::IsFinite(event.duration) ||
+            !(start + duration > length)) {
             continue;
         }
 

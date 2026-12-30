@@ -910,13 +910,14 @@ void AnimationGraphWindow::Update() noexcept {
         return;
     }
 
+    // 탭의 제목이 에셋의 이름을 쓴다.
+    ShowAssetName();
     // 사라진 그래프의 탭을 먼저 없앤다. 나머지는 활성 캔버스를 본다.
     tabs_.Update();
     checker_.Update();
     ShowCheck();
     applying_->Update();
     ShowLive();
-    ShowAssetName();
     members_->Update();
     nodeDetails_.Update();
     actions_->Update();
@@ -937,7 +938,8 @@ void AnimationGraphWindow::Update() noexcept {
 
 bool AnimationGraphWindow::NeedsUpdate() const noexcept {
     return !released_ && applying_ &&
-           (tabs_.NeedsUpdate() || checker_.NeedsUpdate() || checker_.CheckCount() != shownCheck_ ||
+           (!isNamed_ || namedRevision_ != assets_->Revision() || tabs_.NeedsUpdate() ||
+            checker_.NeedsUpdate() || checker_.CheckCount() != shownCheck_ ||
             applying_->NeedsUpdate() || NeedsLive() || members_->NeedsUpdate() ||
             nodeDetails_.NeedsUpdate() || actions_->NeedsUpdate() || preview_->NeedsUpdate() ||
             previewParameters_->NeedsUpdate() || NeedsCurves() || NeedsPoseWatch() ||

@@ -177,14 +177,22 @@ void AnimationGraphWindow::RevealNode(Guid graph, Guid node) noexcept {
 }
 
 void AnimationGraphWindow::UpdatePoseWatch() noexcept {
-    if (docks_->IsActiveInGroup(AnimationGraphEditorPoseWatchTab)) {
+    const bool isShown = docks_->IsActiveInGroup(AnimationGraphEditorPoseWatchTab);
+    if (isShown && !isPoseWatchShown_) {
+        // 탭이 가려져 있던 동안 켠 것은 고르지 않는다.
+        poseWatch_->MarkSeen();
+    }
+
+    isPoseWatchShown_ = isShown;
+    if (isShown) {
         poseWatch_->Update();
     }
 }
 
 bool AnimationGraphWindow::NeedsPoseWatch() const noexcept {
-    return watching_->NeedsUpdate() ||
-           (docks_->IsActiveInGroup(AnimationGraphEditorPoseWatchTab) && poseWatch_->NeedsUpdate());
+    const bool isShown = docks_->IsActiveInGroup(AnimationGraphEditorPoseWatchTab);
+    return watching_->NeedsUpdate() || isPoseWatchShown_ != isShown ||
+           (isShown && poseWatch_->NeedsUpdate());
 }
 
 Result<void> AnimationGraphWindow::BuildSkeletonTree(const AnimationGraphWindowArgs& args,

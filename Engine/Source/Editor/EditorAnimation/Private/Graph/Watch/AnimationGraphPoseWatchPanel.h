@@ -41,6 +41,8 @@ public:
     // 바뀐 것이 있으면 목록을 맞춘다. 탭이 보일 때만 부른다.
     void Update() noexcept;
     bool NeedsUpdate() const noexcept;
+    // 지금까지 켠 것을 새것으로 보지 않는다. 탭이 다시 보일 때 Update 앞에 부른다.
+    void MarkSeen() noexcept;
 
     AnimationGraphPoseWatchList* List() const noexcept {
         return list_.Get();
@@ -72,6 +74,7 @@ private:
     uint64 shownWatches_ = 0;
     uint64 shownNames_ = 0;
     uint64 shownStates_ = 0;
+    bool isReleased_ = false;
 };
 
 } // namespace rocks::editor

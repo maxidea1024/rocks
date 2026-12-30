@@ -154,9 +154,16 @@ Result<void> AnimationGraphPoseWatchPanel::BuildColumn() noexcept {
 // --- 갱신 ---
 
 bool AnimationGraphPoseWatchPanel::NeedsUpdate() const noexcept {
-    return column_ && (shownWatches_ != watching_->Watches().Revision() ||
-                       shownNames_ != watching_->Names().Revision() ||
-                       shownStates_ != watching_->Poses().StateRevision());
+    return column_ && !isReleased_ &&
+           (shownWatches_ != watching_->Watches().Revision() ||
+            shownNames_ != watching_->Names().Revision() ||
+            shownStates_ != watching_->Poses().StateRevision());
+}
+
+void AnimationGraphPoseWatchPanel::MarkSeen() noexcept {
+    if (list_ && !isReleased_) {
+        list_->MarkSeen();
+    }
 }
 
 void AnimationGraphPoseWatchPanel::Update() noexcept {
@@ -171,6 +178,7 @@ void AnimationGraphPoseWatchPanel::Update() noexcept {
 }
 
 void AnimationGraphPoseWatchPanel::Release() noexcept {
+    isReleased_ = true;
     if (list_) {
         list_->Release();
     }

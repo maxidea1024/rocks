@@ -352,6 +352,21 @@ TEST(AnimationEventDraft_FitsToLength) {
     CHECK(scene.draft.Events()[3].time == 0.0f && scene.draft.Events()[3].duration == 0.015625f);
 }
 
+// 유한하지 않은 값은 사용자가 고칠 때까지 남는다.
+TEST(AnimationEventDraft_FitKeepsNumbersToRepair) {
+    EventScene scene;
+    REQUIRE(scene.ready);
+    constexpr float Infinite = platform::PlatformMath::Infinity<float>();
+    const ClipEvent events[] = {MakeEvent(Infinite, 0.0f, 0), MakeEvent(0.5f, Infinite, 0),
+                                MakeEvent(3.0f, 0.0f, 0)};
+    REQUIRE(scene.draft.Read(Span<const ClipEvent>(events, 3), {}));
+    scene.draft.FitToLength(1.0, Frame);
+    const Span<const ClipEvent> fitted = scene.draft.Events();
+    CHECK(fitted[0].time == Infinite && fitted[0].duration == 0.0f);
+    CHECK(fitted[1].time == 0.5f && fitted[1].duration == Infinite);
+    CHECK(fitted[2].time == 1.0f);
+}
+
 TEST(AnimationEventDraft_AllocationFailures) {
     SystemAllocator allocator;
     test::NFailAllocator failing(allocator);

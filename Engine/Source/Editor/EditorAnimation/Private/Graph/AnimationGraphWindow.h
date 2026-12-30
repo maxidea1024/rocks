@@ -435,6 +435,8 @@ private:
     SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<AnimationSkeletonTreeTab> skeletonTree_;
     SharedPtr<AnimationGraphPoseWatchPanel> poseWatch_;
+    // 지난 갱신 때 Pose Watch 탭이 보였는지다.
+    bool isPoseWatchShown_ = false;
     SharedPtr<ui::DockManager> docks_;
     SharedPtr<ui::CommandList> commands_;
     // 마지막으로 보인 검사의 번호와 진단의 번호다.
