@@ -4,8 +4,6 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/SkeletonModel.h"
-
 #include <Animation/BoneHierarchy.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
@@ -16,6 +14,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <SkeletonView/SkeletonModel.h>
 
 // 순수한 Skeleton 모델·거르기·고르기 시험의 재료다(Docs/Design/MeshEditor 17.3절).
 namespace rocks::skeleton_model_test {

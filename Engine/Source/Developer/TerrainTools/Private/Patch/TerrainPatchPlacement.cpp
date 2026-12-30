@@ -263,13 +263,41 @@ Result<void> PatchBindCreated(World& world, ObjectHandle patch, const TerrainSet
     return Result<void>::Success();
 }
 
+// patch가 붙은 지형도 objects에 있는지다.
+Result<bool> PatchCameWithTerrain(World& world, ObjectHandle patch,
+                                  Span<const ObjectHandle> objects) noexcept {
+    auto terrain = TerrainPatchBinding::FindTerrain(world, patch);
+    if (!terrain) {
+        return Result<bool>::Failure(terrain.Error());
+    }
+
+    for (const ObjectHandle object : objects) {
+        if (!terrain.Value().IsNull() && object == terrain.Value()) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
 Result<void> PatchPlaceOne(World& world, const TerrainWorldSubsystem& subsystem,
-                           const CreatedPatch& created, const TerrainSettings& settings,
-                           TerrainChangeSink& sink) noexcept {
+                           const CreatedPatch& created, Span<const ObjectHandle> objects,
+                           const TerrainSettings& settings, TerrainChangeSink& sink) noexcept {
     // 복사본도 붙인다(UE와 같다): 원본의 지형이 없는 레벨에 붙여 넣었을 수 있다. 이미 붙었으면
     // 아무것도 쓰지 않는다.
     if (auto bound = PatchBindCreated(world, created.patch, settings, sink); !bound) {
         return bound;
+    }
+
+    if (created.isCopy) {
+        auto together = PatchCameWithTerrain(world, created.patch, objects);
+        if (!together) {
+            return Result<void>::Failure(together.Error());
+        }
+
+        if (together.Value()) {
+            return Result<void>::Success();
+        }
     }
 
     TerrainPatchChange change;
@@ -310,7 +338,7 @@ Result<usize> TerrainPatchPlacement::PlaceCreated(World& world, Span<const Objec
     usize count = 0;
     ErrorCode first = ErrorCode::None;
     for (const CreatedPatch& patch : patches) {
-        auto placed = PatchPlaceOne(world, *subsystem, patch, settings, sink);
+        auto placed = PatchPlaceOne(world, *subsystem, patch, created, settings, sink);
         if (placed) {
             ++count;
             continue;

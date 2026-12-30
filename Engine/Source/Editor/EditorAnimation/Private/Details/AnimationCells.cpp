@@ -138,9 +138,11 @@ struct CheckCellState {
         }
 
         const Optional<bool> value = cell.read.Execute();
-        check->SetEnabled(value.HasValue() && IsEnabled(cell.enabled));
-        WarnNotShown(
-            check->SetState(value && *value ? ui::CheckState::Checked : ui::CheckState::Unchecked));
+        const bool isMixed = !value && IsMixed(cell.mixed);
+        check->SetEnabled((value || isMixed) && IsEnabled(cell.enabled));
+        WarnNotShown(check->SetState(isMixed           ? ui::CheckState::Indeterminate
+                                     : value && *value ? ui::CheckState::Checked
+                                                       : ui::CheckState::Unchecked));
     }
 
     void Change(bool value) noexcept {

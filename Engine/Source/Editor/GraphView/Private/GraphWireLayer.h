@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GraphHoverFade.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/SlotArray.h>
@@ -15,12 +17,6 @@
 #include <SpatialIndex/BoundsGrid2.h>
 #include <UiCore/Element.h>
 
-namespace rocks::ui {
-
-class UiTimer;
-
-} // namespace rocks::ui
-
 namespace rocks::editor {
 
 // 연결선 표의 한 줄이다(캔버스가 동기화·배치에서 채운다).
@@ -33,6 +29,8 @@ struct GraphWireEntry {
     uint64 sequence = 0;
     // 강조 전 모양이다(끝 노드를 다시 채우면 다시 정한다). SetLook으로 바꾼다.
     GraphWireLook look;
+    // 끈 노드에 닿아 있다. 활동을 묻지 않는다.
+    bool isDisabled = false;
     // 두 끝점(그래프 좌표)이다. placed는 두 끝 핀을 모두 찾았는지다.
     Vec2 graphStart{};
     Vec2 graphEnd{};
@@ -206,8 +204,6 @@ private:
     bool Emphasized(const GraphWireEntry& wire) const noexcept;
     Result<void> PaintSignal(ui::PaintList& list, GraphWireEntry& wire, Span<const float> history,
                              int32 layer) const noexcept;
-    void StartFade() noexcept;
-    void StepFade() noexcept;
 
     // 그리기가 모양·선분 캐시를 고친다(const OnPaint).
     mutable SlotArray<GraphWireEntry> wires_;
@@ -232,9 +228,7 @@ private:
     bool emphasisImmediate_ = false;
     GraphWireForm form_;
     float darkFraction_ = 0.0f;
-    // 강조 대상이 바뀐 프레임 시각(초)이다.
-    double hoverStart_ = 0.0;
-    SharedPtr<ui::UiTimer> fadeTimer_;
+    GraphHoverFade fade_;
 };
 
 } // namespace rocks::editor

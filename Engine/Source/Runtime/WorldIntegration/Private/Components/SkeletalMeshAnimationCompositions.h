@@ -90,6 +90,9 @@ public:
     Result<void> CopyLinkOverrides(AnimationCompositionHandle handle,
                                    Array<AnimationCompositionLink>& out) const noexcept;
     AnimationCompositionHandle Active(Name slotGroup) const noexcept;
+    // 로드한 컴포지션의 자료다. 오류: 로드하는 중 NotReady, 항목이 없음 NotFound, 클립의 항목
+    // TypeMismatch.
+    Result<SharedPtr<const AnimationCompositionShared>> Loaded(AssetId asset) const noexcept;
     // 끝나지 않은 재생을 시작한 순서로, 이어서 로드를 기다리는 재생을 요청한 순서로 out에 담는다.
     // out은 시작할 때 비운다. 오류: 할당 실패.
     Result<void> CollectHandles(Array<AnimationCompositionHandle>& out) const noexcept;
@@ -218,6 +221,10 @@ public:
     void CheckPlayingSlots(SkeletalMeshComponent& owner) noexcept;
 
 private:
+    // 컴포지션을 pose에 덮을 레이어다. 미리 보기 슬롯이 있으면 그것 하나다.
+    static Span<const AnimationSlotLayer>
+    ShownSlotLayers(const SkeletalMeshComponent& owner) noexcept;
+
     // 항목이 가리키는 에셋의 종류다.
     enum class AssetKind : uint8 {
         Composition,

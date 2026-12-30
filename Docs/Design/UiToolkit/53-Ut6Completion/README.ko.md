@@ -83,7 +83,11 @@
   - 개정 80(Tryout 화면의 IME 구현 — 53.19절): 화면이 초점을 잃으면 게임 편집 칸의 초점도 지워진다는 점과 창을 없앨 때의 확정을 고쳐 적었다. 조합 중에 눌러 확정한 처리기가 편집 칸을 버리면 다시 켜지 않는다. IME를 끄는 도중 켠 문맥을 지킨다(19.2절).
   - 개정 81(53.20절 — 스크롤 영역 안의 초점 이동): Tab·방향키·게임패드로 옮긴 초점이 보이게 스크롤하고, 방향키가 가려진 항목까지 간다(`Element::ScrollsAlong`). 짧은 트랙의 손잡이는 트랙의 절반까지 줄어든다.
   - 개정 82(53.12.4절): `TrackLaneView`의 처리기는 실행되는 동안에도 빈 것으로 뗄 수 있다. 메뉴나 두 번 누르기가 창을 닫으면 창이 처리기를 떼는데, 실행 중인 `Delegate`에 대입하면 치명적 오류였다. 같은 일을 하는 요소는 `ToolElements/Editing/ReplaceHandler.h`를 쓴다.
-  - 개정 86(53.12.4절): `TimeRuler`, `TrackLaneView`, `CurveView`는 쓰지 않는 키에 `KeyReply::Unhandled`를 준다. 기본 처리(`Element::OnKeyEvent`)는 초점을 받는 요소에서 화살표와 `Tab`을 초점 이동으로 바꿔, 창의 `Left`·`Right` 단축키가 듣지 않았다. UE의 `SCurveEditorPanel::OnKeyDown`도 `FReply::Unhandled`다. 아무도 쓰지 않은 키는 그대로 초점을 옮긴다. 개정 83–85는 애니메이션 편집기의 다음 묶음에 있다.
+  - 개정 83(53.12.8절): `TimeRuler::SetHandlesPlayheadKeys`를 더한다. 창의 명령이 화살표와 `Home`, `End`로 재생을 옮기는 화면(컴포지션 편집기)은 눈금 줄의 키를 끈다. 눈금을 긁은 뒤 초점이 눈금 줄에 남아도 같은 키가 같은 일을 한다. 가운데 긁기를 취소할 때 화면을 다시 평가하게 하던 것을 고쳤다.
+  - 개정 84(53.12.8절): `TrackLaneView::SetOnClick`을 더한다. 수정 키 없이 왼쪽을 누르고 끌지 않고 떼면 알린다. 선택이 바뀐 것과 사용자가 누른 것을 가려야 하는 화면(컴포지션 편집기의 섹션 미리 보기)이 쓴다.
+  - 개정 85(53.12.3·53.12.8절): 고칠 수 없는 `TangentCurve`를 읽기만 하는 `FixedCurveSource`와 줄의 왼쪽 끝에 적는 글 `TrackLaneSource::LaneCaption`을 더한다. 애니메이션 컴포지션 편집기의 커브 줄이 쓴다.
+  - 개정 86(53.12.4절): `TimeRuler`, `TrackLaneView`, `CurveView`는 쓰지 않는 키에 `KeyReply::Unhandled`를 준다. 기본 처리(`Element::OnKeyEvent`)는 초점을 받는 요소에서 화살표와 `Tab`을 초점 이동으로 바꿔, 창의 `Left`·`Right` 단축키가 듣지 않았다. UE의 `SCurveEditorPanel::OnKeyDown`도 `FReply::Unhandled`다. 아무도 쓰지 않은 키는 그대로 초점을 옮긴다.
+  - 개정 87(53.12.8절): 겹치는 표시를 화면이 모으는 줄 `TrackLane::joinsMarkers`와, 값 축만 모든 키에 맞추는 `CurveView::FitAllValues`를 더한다. 애니메이션 컴포지션 편집기의 Timing 줄과 Curve Editor 탭이 쓴다.
   - 개정 88(53.12.8절): 트랙 항목에 툴팁과 아이콘 색을 더하고, `ReadSnapTimes`가 누른 항목을 받는다. 애니메이션 컴포지션 편집기의 섹션과 세그먼트가 쓴다.
   - 개정 89(53.21절 — 글꼴 에셋 고르기, FT3e 설계): `FontStyle`이 `UiAssetKey`로 글꼴 에셋을 가리키고, `FontText`가 소스(`UiFontSource`)에서 조합 글꼴을 받는다. 읽는 동안은 준비 중으로 두고, 읽지 못하면 호스트 기본 글꼴로 그리고 알린다. 구현 전이다.
   - 개정 90(53.21절 교차 검증 반영): 준비 중인 편집 칸의 키, 줄 높이의 준비 중, 기록의 상태를 바꾸는 때, 레이블이 쥐는 글꼴 사용권, 소스마다 세는 세대, 언어 바꾸기의 만들기·바꾸기 나누기를 정했다.

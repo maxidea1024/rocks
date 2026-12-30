@@ -280,6 +280,8 @@ float4 ProbeApproximationFloat(uint f, uint s, uint c) {
             picked = scaled.high;
         } else if (s == 4u) {
             picked = scaled.low;
+        } else if (s == 5u) {
+            picked = float3(ExtendedDot(world, ProbeVector(c, 13u)), 0.0);
         }
 
         result = float4(picked, 0.0);

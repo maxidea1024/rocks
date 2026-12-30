@@ -1,0 +1,54 @@
+// 땅에 구덩이를 파고 둘레를 돋우는 지형 brush다(Docs/Design/Terrain 18장 TN15s6). Actor의 자리가
+// 가운데다. Shape은 /Game/Terrain/M_TerrainCrater다. Affect Weights를 켜고 Affected Layers를 고르면
+// 구덩이 안을 그 칠 layer로 칠한다.
+class CraterBrush : TerrainBrush {
+    // 구덩이의 가장자리까지의 거리(cm)다.
+    @edit var Radius: float = 6000.0;
+    // 가운데의 깊이(cm)다.
+    @edit var Depth: float = 2500.0;
+    // 둘레가 솟는 높이(cm)다.
+    @edit var RimHeight: float = 700.0;
+    // 구덩이 안을 칠하는 세기(0–1)다.
+    @edit var PaintStrength: float = 1.0;
+    @edit var Shape: MaterialBase?;
+    var Paint: DynamicMaterial? = null;
+    var InputTarget: RenderTarget? = null;
+    var OutputTarget: RenderTarget? = null;
+
+    override fn ReceiveRenderLayer(layer: TerrainBrushLayer): Result<void> {
+        let source = Shape ?? return;
+        if (Paint == null) {
+            Paint = World.Rendering.CreateMaterial(source);
+        }
+
+        // 정점 좌표의 가운데와 반지름을 UV로 바꾼다. texel의 가운데가 정점이다.
+        let area = layer.Area;
+        let width = float(area.SizeX);
+        let height = float(area.SizeY);
+        let center = area.ToWorld.InverseTransformPosition(Location);
+        let scale = area.ToWorld.Scale;
+        Paint?.SetScalar("CenterU", (center.X + 0.5) / width);
+        Paint?.SetScalar("CenterV", (center.Y + 0.5) / height);
+        Paint?.SetScalar("RadiusU", Math.Max(Radius / Math.Abs(scale.X), 0.01) / width);
+        Paint?.SetScalar("RadiusV", Math.Max(Radius / Math.Abs(scale.Y), 0.01) / height);
+
+        var dig: float = 0.0;
+        var rim: float = 0.0;
+        var cover: float = 0.0;
+        if (layer.Target == TerrainBrushTarget.Height) {
+            dig = Depth;
+            rim = RimHeight;
+        } else if (layer.Target == TerrainBrushTarget.Weight) {
+            cover = Math.Clamp(PaintStrength, 0.0, 1.0);
+        }
+
+        Paint?.SetScalar("Depth", dig);
+        Paint?.SetScalar("RimHeight", rim);
+        Paint?.SetScalar("PaintStrength", cover);
+
+        InputTarget = Input();
+        OutputTarget = Output();
+        Paint?.SetRenderTarget("Input", InputTarget);
+        OutputTarget?.Draw(Paint);
+    }
+}

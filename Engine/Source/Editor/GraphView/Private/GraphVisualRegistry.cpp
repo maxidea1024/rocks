@@ -101,6 +101,21 @@ Result<void> GraphVisualRegistry::SetNodeTitleColor(Name domain, Name type,
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> GraphVisualRegistry::SetNodeShape(Name domain, Name type,
+                                               const GraphNodeShape& shape) noexcept {
+    if (type == Name() || !math::IsFinite(shape.cornerRadius) || shape.cornerRadius < 0.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    DomainEntry* entry = FindMutable(domain);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto stored = entry->shapes.InsertOrAssign(type, shape);
+    return stored ? Result<void>::Success() : Result<void>::Failure(stored.Error());
+}
+
 Result<void> GraphVisualRegistry::SetPinColor(Name domain, Name type, nodegraph::PinKey pinKey,
                                               LinearColor color,
                                               GraphPinColorState state) noexcept {
@@ -198,6 +213,12 @@ LinearColor GraphVisualRegistry::NodeTitleColor(Name domain, Name type) const no
 
     const LinearColor* color = entry->titleColors.Find(type);
     return color != nullptr ? *color : entry->visuals.nodeTitleColor;
+}
+
+GraphNodeShape GraphVisualRegistry::NodeShape(Name domain, Name type) const noexcept {
+    const DomainEntry* entry = Find(domain);
+    const GraphNodeShape* shape = entry != nullptr ? entry->shapes.Find(type) : nullptr;
+    return shape != nullptr ? *shape : GraphNodeShape{};
 }
 
 LinearColor GraphVisualRegistry::WireColor(Name domain, nodegraph::PinKind kind,

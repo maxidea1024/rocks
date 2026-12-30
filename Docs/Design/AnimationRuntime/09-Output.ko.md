@@ -54,12 +54,16 @@ class SkinningMatrixHistory {
     void Clear() noexcept;                                // 현재·이전 비움, 첫 프레임 전으로(메시 교체)
     Span<const SkinningMatrix> Current() const noexcept;
     Span<const SkinningMatrix> Previous() const noexcept;
+    bool IsPreviousCopied() const noexcept;               // Previous()가 현재를 복사한 것인가
 };
+void RemapPreviousSkinningMatrices(skeleton, component, inverseBind, boneMap, visibility, current,
+                                   const FormerSkinningMatrices& former, Span<SkinningMatrix> out) noexcept;
 ```
 
 - UE는 이전 본 행렬 버퍼와 revision을 두고(`FSkeletalMeshObjectGPUSkin`), 이전 revision이 바로 앞이 아니면(`GPUSkinVertexFactory.h:375` — 차이 > 1) 현재를 쓰고, bone map이 바뀌면 현재를 복사한다(`CopyPreviousTransforms`). Rocks: 이전은 첫 프레임이 아니고, 본 수·`layoutKey`(호출자가 메시·LOD bone map마다 다른 값 — LOD 바꿈이면 바뀐다)가 지난 프레임과 같고, frame이 지난 frame + 1(갱신을 건너뛴 컴포넌트 — UE 갱신 주기 낮춤의 `DuplicateCurrentToPrevious`)이고, 무효 요청이 없을 때만 쓴다.
 - `InvalidatePrevious`는 다음 `EndFrame`까지 남는다(게임플레이 순간 이동은 애니메이션 프레임 앞에서 일어난다).
 - UE `UpdatePrevious`(render state 재생성·한 프레임 여러 번 갱신 때 이전 component 변환·이전 visibility로 이전 행렬을 다시 계산 — `SkinnedMeshComponent.cpp:1166·1343`, `SkeletalRender.cpp:579–585`)는 이전 pose를 들고 있는 CM7이 맡는다. 통로는 `RewritePrevious()`다: `BeginFrame`과 `EndFrame` 사이에서만 부르고(계약 — assert), 이전을 현재 길이로 맞춰(BeginFrame이 용량을 잡았다 — 할당하지 않는다) 쓸 Span을 주고 이전을 쓸 수 있다고 표시한다(`EndFrame`이 현재로 덮지 않는다). 호출자는 이전 pose로 `ComputeSkinningMatrices`를 그 Span에 부른다. 무효 요청이 있으면 빈 Span이다(이번 프레임 이전 = 현재 — UE 큐 끝이 `ClearMotionVector`면 이전을 다시 쓰지 않는다, `SkinnedMeshComponent.cpp:1159`).
+- `RemapPreviousSkinningMatrices`는 LOD가 바뀐 프레임에 지난 프레임의 행렬(`former` — 앞 LOD의 bone map과 행렬)을 새 bone map으로 옮긴다. 결과를 `RewritePrevious()`의 Span에 쓴다. 규칙은 EngineRuntime 30.9.7절 ML5c의 2–3번이다. `IsPreviousCopied()`는 `Previous()`에 지난 프레임의 움직임이 없는지를 알려 준다.
 - `ReopenFrame()`(한 프레임 두 번째 갱신 — CM7 38.7절): `EndFrame` 뒤·다음 `BeginFrame` 전에만 부른다(계약 — assert). 호출자가 현재를 다시 채우고 `EndFrame`을 부른다. 이번 이전이 현재 복사였거나(이어지지 않은 프레임) 끝낸 뒤 무효 요청이 왔으면 다시 쓴 현재로 이전을 채운다(이전 = 현재 계약 유지 — UE `DuplicateCurrentToPrevious` `SkinnedMeshComponent.cpp:1154–1190`). 이어진 이전은 그대로다. 끝낸 뒤 온 무효 요청은 다시 연 프레임에 적용되고 지워진다(다시 열지 않으면 다음 프레임에 적용).
 - `Clear()`: 현재·이전을 비우고 첫 프레임 전으로 돌린다(메시 교체 — 렌더 몫 없는 메시로 바뀌면 옛 메시 행렬이 남지 않는다).
 - 렌더러에는 `Current()`·`Previous()`를 같은 길이로 넘긴다(R18 — 같은 버퍼의 다른 구간).
@@ -90,8 +94,9 @@ UE `FAnimInstanceProxy`의 morph 커브 분류(`AnimInstanceProxy.cpp:3594–360
 - 소켓: 본에 붙은 소켓(이동·회전·크기 합성), 본 없는 소켓(항등).
 - skinning 행렬: 기준 pose면 모든 행렬이 항등(InvBind × 기준 = I), 손 계산 한 본(회전 + 이동 + 크기), 회전·크기가 있는 inverse bind, 회전·크기가 있는 부모 아래 숨은 본, bone map 순서(뒤섞인 부분 목록), 숨은 본(부모 이동만·크기 0), 숨은 부모 아래 숨은 본(조상 이동), 루트 숨김(그대로), 열 배치(c_i).
 - 이력: 첫 프레임 이전 = 현재, 둘째 프레임 이전 = 첫 현재, 본 수 늘어남·줄어듦·layoutKey 바뀜·프레임 건너뜀 → 이전 = 현재, `InvalidatePrevious`(BeginFrame 앞·뒤, 다음 프레임은 다시 이어짐), 두 배열 각각의 할당 실패(그대로).
+- LOD가 바뀐 프레임: 두 배치에 있는 본(자리가 다름), 앞 배치에 없는 본(조상을 따라감), 새 배치에 조상이 없음, 앞 배치에 조상이 없음, 숨긴 조상, 크기 0인 조상.
 - morph: driven 표(이름 맞춤·빈 morphCurves), morph 아닌 target 무시, 커브 없는 target, 문턱(정확히 1e-8 → 0), clamp(±max)·음수.
 
 ## 9.5 단계·파일
 
-AR6 하나로 한다. 파일: `SocketTransform.h`·`SkinningMatrix.h`·`BoneVisibility.h`·`SkinningMatrices.h`(`ComputeSkinningMatrices`)·`SkinningMatrixHistory.h`·`MorphTargetWeights.h`, 구현 `Private/SkinningOutput.cpp`(한 파일), 시험 `SkinningOutputTests.cpp`. 형식(9.2·9.3)은 렌더 세션(RS12)에 알린다.
+AR6 하나로 한다. 파일: `SocketTransform.h`·`SkinningMatrix.h`·`BoneVisibility.h`·`SkinningMatrices.h`(`ComputeSkinningMatrices`)·`SkinningMatrixHistory.h`·`MorphTargetWeights.h`, 구현 `Private/SkinningOutput.cpp`(LOD가 바뀐 프레임은 `Private/SkinningMatrixRemap.cpp`), 시험 `SkinningOutputTests.cpp`. 형식(9.2·9.3)은 렌더 세션(RS12)에 알린다.

@@ -49,24 +49,13 @@ Result<void> ReadTracks(const AnimationComposition& composition,
     return Result<void>::Success();
 }
 
-// 이벤트를 복사하고 허용 오차만큼 길이를 넘은 시간과 끝을 길이로 맞춘다. 재생 위치는 길이에서
-// 멈춘다.
 Result<void> ReadEvents(Span<const ClipEvent> events, float length,
                         Array<ClipEvent>& out) noexcept {
     if (auto copied = CopyClipEvents(events, out); !copied) {
         return copied;
     }
 
-    for (ClipEvent& event : out) {
-        event.time = math::Min(event.time, length);
-        event.duration = math::Min(event.duration, length - event.time);
-        // 뺄셈의 반올림 때문에 끝이 다시 길이를 넘을 수 있다. 오차는 구간의 마지막 자리 안이다.
-        if (static_cast<double>(event.time) + static_cast<double>(event.duration) >
-            static_cast<double>(length)) {
-            event.duration = math::NextDown(event.duration);
-        }
-    }
-
+    FitAnimationCompositionEvents(out.View(), length);
     return Result<void>::Success();
 }
 

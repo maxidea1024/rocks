@@ -6,9 +6,7 @@
 
 #include "../EditorMeshLog.h"
 #include "SkeletonBonePose.h"
-#include "SkeletonDraw.h"
 #include "SkeletonEditing.h"
-#include "SkeletonPose.h"
 #include "SkeletonSocketMotion.h"
 #include "SkeletonState.h"
 
@@ -19,6 +17,8 @@
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <SkeletonView/SkeletonDraw.h>
+#include <SkeletonView/SkeletonPose.h>
 
 namespace rocks::editor {
 

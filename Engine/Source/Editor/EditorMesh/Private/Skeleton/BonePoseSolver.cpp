@@ -1,11 +1,11 @@
 #include "BonePoseSolver.h"
 
 #include "BoneOffsetMath.h"
-#include "SkeletonPose.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
+#include <SkeletonView/SkeletonPose.h>
 
 namespace rocks::editor {
 

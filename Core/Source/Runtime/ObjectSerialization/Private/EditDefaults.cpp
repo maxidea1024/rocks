@@ -7,11 +7,13 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
+#include <Object/ValueLocation.h>
 #include <ObjectSerialization/ClassDefaults.h>
 
 // 편집 기본값 범위 검사다(Docs/Design/EditorMetadata 4.4절). 클래스는 기본값 레코드를 되돌리기
 // 계획(detail::PlanDefaultValues — ReadOnly 포함)으로 풀어 값마다, struct는 기본 생성 값을 경로
-// 읽기로 검사한다.
+// 읽기로 검사한다. Registry 컨테이너를 담은 struct는 경로의 시작 위치가 될 수 없어 값 자리로
+// 읽는다.
 namespace rocks {
 
 namespace {
@@ -214,12 +216,79 @@ Result<void> CheckClassDefaults(ObjectRegistry& registry, const TypeLease& lease
     return Result<void>::Success();
 }
 
-// struct 값(target의 prefix 경로)의 멤버를 재귀로 검사한다. editors는 바깥 struct 멤버들의 범위다.
+// address의 kind 수를 out에 담는다. kind가 수가 아니면 거짓이다.
+bool ReadNumberAt(ValueKind kind, const void* address, FieldValue& out) noexcept {
+    out.kind = kind;
+    switch (kind) {
+    case ValueKind::Int8:
+        out.signedInteger = *static_cast<const int8*>(address);
+        return true;
+    case ValueKind::Int16:
+        out.signedInteger = *static_cast<const int16*>(address);
+        return true;
+    case ValueKind::Int32:
+        out.signedInteger = *static_cast<const int32*>(address);
+        return true;
+    case ValueKind::Int64:
+        out.signedInteger = *static_cast<const int64*>(address);
+        return true;
+    case ValueKind::UInt8:
+        out.unsignedInteger = *static_cast<const uint8*>(address);
+        return true;
+    case ValueKind::UInt16:
+        out.unsignedInteger = *static_cast<const uint16*>(address);
+        return true;
+    case ValueKind::UInt32:
+        out.unsignedInteger = *static_cast<const uint32*>(address);
+        return true;
+    case ValueKind::UInt64:
+        out.unsignedInteger = *static_cast<const uint64*>(address);
+        return true;
+    case ValueKind::Float32:
+        out.float32 = *static_cast<const float*>(address);
+        return true;
+    case ValueKind::Float64:
+        out.float64 = *static_cast<const double*>(address);
+        return true;
+    default:
+        return false;
+    }
+}
+
+// lease가 가리키는 struct의 기본 생성 값(storage)에서 path의 수를 읽는다. target은 같은 값의 경로
+// 시작 위치다. Registry 컨테이너(ObjectRefArray·StructRefArray·ObjectRefMap)를 담은 struct는 경로가
+// 시작 위치로 받지 않으므로(Object/PathTarget.h) 컨테이너를 지나지 않는 멤버의 주소를 바로 푼다.
+Result<void> ReadStructNumber(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              const PathTarget& target, const TypeLease& lease, void* storage,
+                              PropertyPath path, FieldValue& out) noexcept {
+    if (!lease.Struct().ContainsReferenceArray()) {
+        return PathRead(registry, access, target, path, out);
+    }
+
+    ValueLocation location;
+    if (auto resolved = ResolveValueLocation(registry.Types(), lease, path, {}, location);
+        !resolved) {
+        return resolved;
+    }
+
+    // 런타임 struct의 수는 C++ 값의 주소가 없다(칸에 있다).
+    if (location.SlotAccess() != nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const void* address = ResolveValueSteps(location.Steps(), storage);
+    return address != nullptr && ReadNumberAt(location.Kind(), address, out)
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+// struct 값(lease 형식의 storage, target의 prefix 경로)의 멤버를 재귀로 검사한다. editors는 바깥
+// struct 멤버들의 범위다.
 Result<void> CheckStructMembers(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                const PathTarget& target, StructView view, TypeId type,
-                                PathStep* steps, usize depth, const FieldEditorMeta** editors,
-                                usize editorCount, Allocator& scratch,
-                                Array<EditDefaultViolation>& out) noexcept {
+                                const PathTarget& target, const TypeLease& lease, void* storage,
+                                StructView view, PathStep* steps, usize depth,
+                                const FieldEditorMeta** editors, usize editorCount,
+                                Allocator& scratch, Array<EditDefaultViolation>& out) noexcept {
     if (view.IsEmpty() || depth >= MaxPropertyPathSteps) {
         return Result<void>::Success();
     }
@@ -239,13 +308,14 @@ Result<void> CheckStructMembers(ObjectRegistry& registry, const ObjectAccessCont
 
         const StructView inner = view.FieldStruct(index);
         if (!inner.IsEmpty()) {
-            // unset Optional<struct> 멤버는 들어갈 값이 없다.
+            // unset Optional<struct> 멤버는 들어갈 값이 없다. Registry 컨테이너를 담은 struct의
+            // 것은 set 여부를 물을 수 없어 Unsupported 위반으로 드러난다.
             if (member.value.kind == ValueKind::Optional) {
                 auto set = PathIsOptionalSet(registry, access, target,
                                              PropertyPath{Span<const PathStep>(steps, depth + 1)});
                 if (!set) {
                     if (auto added = AddEditDefaultViolation(
-                            out, type, Span<const PathStep>(steps, depth + 1), set.Error());
+                            out, lease.Id(), Span<const PathStep>(steps, depth + 1), set.Error());
                         !added) {
                         return added;
                     }
@@ -258,8 +328,8 @@ Result<void> CheckStructMembers(ObjectRegistry& registry, const ObjectAccessCont
                 }
             }
 
-            if (auto nested = CheckStructMembers(registry, access, target, inner, type, steps,
-                                                 depth + 1, editors, count, scratch, out);
+            if (auto nested = CheckStructMembers(registry, access, target, lease, storage, inner,
+                                                 steps, depth + 1, editors, count, scratch, out);
                 !nested) {
                 return nested;
             }
@@ -273,8 +343,10 @@ Result<void> CheckStructMembers(ObjectRegistry& registry, const ObjectAccessCont
 
         const Span<const PathStep> path(steps, depth + 1);
         FieldValue value(scratch);
-        if (auto read = PathRead(registry, access, target, PropertyPath{path}, value); !read) {
-            if (auto added = AddEditDefaultViolation(out, type, path, read.Error()); !added) {
+        if (auto read = ReadStructNumber(registry, access, target, lease, storage,
+                                         PropertyPath{path}, value);
+            !read) {
+            if (auto added = AddEditDefaultViolation(out, lease.Id(), path, read.Error()); !added) {
                 return added;
             }
 
@@ -283,7 +355,7 @@ Result<void> CheckStructMembers(ObjectRegistry& registry, const ObjectAccessCont
 
         if (auto checked = CheckEditDefaultValue(scratch, value,
                                                  Span<const FieldEditorMeta* const>(editors, count),
-                                                 type, path, out);
+                                                 lease.Id(), path, out);
             !checked) {
             return checked;
         }
@@ -316,8 +388,8 @@ Result<void> CheckStructDefaults(ObjectRegistry& registry, const ObjectAccessCon
     const PathTarget target = PathTarget::Value(lease, view, memory.Value(), scratch);
     PathStep steps[MaxPropertyPathSteps];
     const FieldEditorMeta* editors[MaxPropertyPathSteps];
-    auto checked = CheckStructMembers(registry, access, target, view, lease.Id(), steps, 0, editors,
-                                      0, scratch, out);
+    auto checked = CheckStructMembers(registry, access, target, lease, memory.Value(), view, steps,
+                                      0, editors, 0, scratch, out);
     ops.destroy(memory.Value());
     (void)scratch.Deallocate(memory.Value());
     return checked;

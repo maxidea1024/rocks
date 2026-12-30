@@ -32,6 +32,7 @@ run asset-new TerrainLayerInfo /Game/Terrain/LI_Snow layerName=Snow physicalMate
 run asset-import /Game/Terrain/M_TerrainMountain "$src/M_TerrainMountain.rmaterial" --asset-id=02a50e13-ea8b-5ea0-a91e-6726f9502cce
 run asset-import /Game/Terrain/M_TerrainGap "$src/M_TerrainGap.rmaterial" --asset-id=b00ff9f3-9c20-5f6a-9a80-ede6b801230b
 run asset-import /Game/Terrain/M_TerrainWeights "$src/M_TerrainWeights.rmaterial" --asset-id=da057af8-0ce7-568c-abce-3fd282523864
+run asset-import /Game/Terrain/M_TerrainCrater "$src/M_TerrainCrater.rmaterial" --asset-id=12cfc560-a08f-5cd6-b8fe-9b41164c8555
 run asset-import /Game/Terrain/M_TerrainGrassBlade "$src/M_TerrainGrassBlade.rmaterial" --asset-id=a44e871b-316e-5792-ba26-9364dbe9a92a
 run asset-import /Game/Terrain/M_TerrainStone "$src/M_TerrainStone.rmaterial" --asset-id=62a35609-8769-50f4-ba9b-fce25b23bb10
 run asset-import /Game/Terrain/SM_TerrainGrassShort "$src/SM_TerrainGrassShort.glb" --asset-id=b8de6d2c-7070-5cbf-b41d-cab66ca688db

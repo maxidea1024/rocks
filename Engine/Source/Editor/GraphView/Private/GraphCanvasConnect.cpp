@@ -1,7 +1,9 @@
+#include "GraphArrowLayer.h"
 #include "GraphConnectFeedback.h"
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
 #include "GraphPinPressRules.h"
+#include "GraphTipBox.h"
 #include "GraphViewIcons.h"
 #include "GraphViewLog.h"
 #include "GraphWireLayer.h"
@@ -12,12 +14,8 @@
 #include <Localization/Loc.h>
 #include <NodeGraphTools/GraphBreakLinks.h>
 #include <UiCore/Styles/CoreIcons.h>
-#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Popups/TextToolTip.h>
-#include <UiFramework/Popups/ToolTip.h>
-#include <UiFramework/Text/PlainLabel.h>
-#include <UiFramework/Text/TextLabel.h>
 
 // 캔버스의 연결 drag다(Docs/Design/NodeGraph 11.4절 NG5d1·NG5d2 — UE SGraphPin::OnPinMouseDown·
 // FDragConnection·SGraphPanel 미리보기 선·연결선 누름). GraphCanvas.cpp·GraphCanvasGestures.cpp에서
@@ -27,8 +25,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 피드백 줄의 아이콘과 문구 사이 간격이다(패널 px).
-constexpr float GraphConnectFeedbackIconGap = 6.0f;
 // 피드백 줄 사이 간격이다(패널 px).
 constexpr float GraphConnectFeedbackRowGap = 4.0f;
 
@@ -119,7 +115,7 @@ bool GraphCanvas::IsConnectStart(const GraphPinRef& pin) const noexcept {
 
 ui::PointerReply GraphCanvas::PressPin(const ui::PointerEvent& event, const GraphPinRef& pin,
                                        Vec2 local) noexcept {
-    const bool readOnly = model_.Get() == nullptr || model_->IsReadOnly();
+    const bool readOnly = IsReadOnly();
     const GraphPointerModifiers modifiers{ControlDown(event.userId), ShiftDown(event.userId),
                                           AltDown(event.userId)};
     Array<nodegraph::GraphEdge> edges(allocator_);
@@ -199,7 +195,7 @@ Result<void> GraphCanvas::CollectOppositePins(Span<const nodegraph::GraphEdge> e
 
 Optional<ui::PointerReply> GraphCanvas::PressWire(const ui::PointerEvent& event,
                                                   const GraphHit& hit, Vec2 local) noexcept {
-    const bool readOnly = model_.Get() == nullptr || model_->IsReadOnly();
+    const bool readOnly = IsReadOnly();
     const GraphPointerModifiers modifiers{ControlDown(event.userId), ShiftDown(event.userId),
                                           AltDown(event.userId)};
     const GraphWirePress press = WirePressFor(modifiers, readOnly);
@@ -441,6 +437,7 @@ ui::PointerReply GraphCanvas::BeginConnect(Span<const GraphPinRef> pins,
     leftGesture_ = LeftGesture::Connect;
     connectCursor_ = local;
     connectStale_ = false;
+    connectRefused_ = false;
     connectCheckWarned_ = false;
     connectFeedbackWarned_ = false;
     // 끄는 동안은 hover 강조를 쓰지 않는다(미리보기 선과 흐림이 대신 알린다).
@@ -462,7 +459,10 @@ void GraphCanvas::MoveConnect(Vec2 local) noexcept {
         ApplyAllConnectDims();
     }
 
-    UpdateConnectTarget(ResolveConnectTarget(hit), restarted);
+    const bool refused = RefusesConnect(hit);
+    const bool changed = refused != connectRefused_;
+    connectRefused_ = refused;
+    UpdateConnectTarget(ResolveConnectTarget(hit), restarted || changed);
     // 미리보기 선 끝과 피드백 자리는 배치가 정한다.
     InvalidateArrangement();
     InvalidatePaint();
@@ -488,6 +488,7 @@ void GraphCanvas::UpdateConnectTarget(const Optional<GraphPinRef>& target, bool 
 void GraphCanvas::BuildFeedback(Span<const GraphPinRef> starts,
                                 const Optional<GraphPinRef>& target) noexcept {
     connectChecks_.Clear();
+    const bool placesNode = CanPlaceNode() && !connectRefused_;
     Array<GraphConnectLine> lines(allocator_);
     Result<void> built = Result<void>::Success();
     // 도메인 거부 사유는 읽기 안에서 schema로 푼다(GD-V50 — 읽지 못하면 근사 문구).
@@ -532,15 +533,14 @@ void GraphCanvas::BuildFeedback(Span<const GraphPinRef> starts,
 
             const nodegraph::GraphSchema* schema =
                 read.Value().Registry().FindSchema(read.Value().Document().domain);
-            built =
-                BuildConnectFeedback(connectChecks_.View(), true, CanPlaceNode(), schema, lines);
+            built = BuildConnectFeedback(connectChecks_.View(), true, placesNode, schema, lines);
             builtInRead = true;
         }
     }
 
     if (!builtInRead) {
-        built = BuildConnectFeedback(connectChecks_.View(), static_cast<bool>(target),
-                                     CanPlaceNode(), nullptr, lines);
+        built = BuildConnectFeedback(connectChecks_.View(), static_cast<bool>(target), placesNode,
+                                     nullptr, lines);
     }
 
     if (!built) {
@@ -549,6 +549,10 @@ void GraphCanvas::BuildFeedback(Span<const GraphPinRef> starts,
                      ErrorCodeName(built.Error()));
     }
 
+    ShowConnectLines(lines);
+}
+
+void GraphCanvas::ShowConnectLines(Array<GraphConnectLine>& lines) noexcept {
     connectMessages_.Clear();
     connectTexts_.Clear();
     const bool reserved =
@@ -593,55 +597,19 @@ void GraphCanvas::RebuildConnectFeedback() noexcept {
         const float textSize = ui::ToolTipTextSize(*this);
         for (usize index = 0; index < connectMessages_.Size(); ++index) {
             const auto message = static_cast<GraphConnectMessage>(connectMessages_[index]);
-            auto row = SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_,
-                                                          ui::StackDirection::Horizontal);
-            auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-            if (!row || !icon) {
-                return Result<SharedPtr<ui::Element>>::Failure(!row ? row.Error() : icon.Error());
+            auto line =
+                MakeGraphTipLine(allocator_, shaper_, ConnectIconBrush(ConnectMessageIcon(message)),
+                                 connectTexts_[index], textSize);
+            if (!line) {
+                return line;
             }
 
-            if (auto brushed =
-                    icon.Value()->SetStyleBrush(ConnectIconBrush(ConnectMessageIcon(message)));
-                !brushed) {
-                return Result<SharedPtr<ui::Element>>::Failure(brushed.Error());
-            }
-
-            icon.Value()->SetDesiredSize(ui::icons::Icon16);
-            auto label = ui::MakePlainLabel(allocator_, shaper_, connectTexts_[index], textSize);
-            if (!label) {
-                return Result<SharedPtr<ui::Element>>::Failure(label.Error());
-            }
-
-            ui::StackSlot iconSlot;
-            iconSlot.alignment = ui::StackAlignment::Center;
-            ui::StackSlot labelSlot;
-            labelSlot.alignment = ui::StackAlignment::Center;
-            labelSlot.before = GraphConnectFeedbackIconGap;
-            Result<void> added = row.Value()->TryAddSlot(icon.Value(), iconSlot);
-            if (added) {
-                added = row.Value()->TryAddSlot(label.Value(), labelSlot);
-            }
-
-            if (added) {
-                added = column.Value()->TryAddChild(row.Value());
-            }
-
-            if (!added) {
+            if (auto added = column.Value()->TryAddChild(line.Value()); !added) {
                 return Result<SharedPtr<ui::Element>>::Failure(added.Error());
             }
         }
 
-        auto tip = SharedPtr<ui::ToolTip>::TryMake(allocator_, allocator_);
-        if (!tip) {
-            return Result<SharedPtr<ui::Element>>::Failure(tip.Error());
-        }
-
-        if (auto constructed = tip.Value()->Construct({.content = column.Value()}); !constructed) {
-            return Result<SharedPtr<ui::Element>>::Failure(constructed.Error());
-        }
-
-        tip.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-        return Result<SharedPtr<ui::Element>>::Success(tip.Value());
+        return MakeGraphTipBox(allocator_, column.Value());
     };
 
     auto box = build();
@@ -659,6 +627,30 @@ void GraphCanvas::RebuildConnectFeedback() noexcept {
     }
 }
 
+bool GraphCanvas::AcceptsConnect(const nodegraph::GraphReadView& view,
+                                 const GraphPinRef& pin) noexcept {
+    // 놓으면 이을 수 있는 것만 잇는다(UE는 시작 핀 하나라도 막으면 흐린다, 개선).
+    for (const GraphPinRef& start : connectPins_) {
+        auto check = CheckConnectPins(view, start, pin);
+        if (!check) {
+            if (!connectCheckWarned_) {
+                connectCheckWarned_ = true;
+                Log::Warning(LogGraphView,
+                             "A graph canvas could not check a pin connection ({Error})",
+                             ErrorCodeName(check.Error()));
+            }
+
+            return true;
+        }
+
+        if (check.Value().Allowed()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void GraphCanvas::ApplyConnectDims(const nodegraph::GraphReadView& view,
                                    GraphNodeElement& element) noexcept {
     element.ClearPinDimming();
@@ -667,6 +659,15 @@ void GraphCanvas::ApplyConnectDims(const nodegraph::GraphReadView& view,
     }
 
     const GraphNodeContent& content = element.Content();
+    if (content.form != GraphNodeForm::Box) {
+        // 핀의 그림이 없다. 테두리 노드는 노드를 통째로 흐리게 하고, 연결 노드는 대상이 아니다.
+        if (content.form == GraphNodeForm::Border) {
+            ApplyBorderDim(view, element);
+        }
+
+        return;
+    }
+
     const nodegraph::PinDirection directions[] = {nodegraph::PinDirection::Input,
                                                   nodegraph::PinDirection::Output};
     for (const nodegraph::PinDirection direction : directions) {
@@ -678,31 +679,7 @@ void GraphCanvas::ApplyConnectDims(const nodegraph::GraphReadView& view,
                 continue;
             }
 
-            // 시작 핀 가운데 하나라도 이을 수 있으면 흐리지 않는다(놓으면 그것만 잇는다 — UE는 시작
-            // 핀 하나라도 막으면 흐린다, 개선).
-            bool connectable = false;
-            for (const GraphPinRef& start : connectPins_) {
-                auto check = CheckConnectPins(view, start, pin);
-                if (!check) {
-                    if (!connectCheckWarned_) {
-                        connectCheckWarned_ = true;
-                        Log::Warning(LogGraphView,
-                                     "A graph canvas could not check a pin connection ({Error})",
-                                     ErrorCodeName(check.Error()));
-                    }
-
-                    // 판정하지 못한 핀은 흐리지 않는다(놓을 때 다시 판정한다).
-                    connectable = true;
-                    break;
-                }
-
-                if (check.Value().Allowed()) {
-                    connectable = true;
-                    break;
-                }
-            }
-
-            if (!connectable) {
+            if (!AcceptsConnect(view, pin)) {
                 element.SetPinDimmed(direction, index, true);
             }
         }
@@ -782,6 +759,7 @@ void GraphCanvas::ApplyVisibleConnectDims() noexcept {
 
         entry.dimEpoch = connectDimEpoch_;
         ApplyConnectDims(view, *entry.element);
+        ApplyNodeOpacity(id, entry);
     }
 }
 
@@ -804,10 +782,11 @@ void GraphCanvas::DiscardConnect() noexcept {
     connectMessages_.Clear();
     connectTexts_.Clear();
     connectStale_ = false;
+    connectRefused_ = false;
     if (markTarget_) {
         // 핀 표시의 판정 상자도 함께 사라지므로 핀 툴팁을 되돌린다.
         markTarget_.Reset();
-        UpdatePinToolTip();
+        UpdateToolTip();
     }
 
     if (!had) {
@@ -818,6 +797,7 @@ void GraphCanvas::DiscardConnect() noexcept {
     for (const Guid& id : connectDimmed_) {
         if (NodeEntry* entry = nodes_.Find(id)) {
             entry->element->ClearPinDimming();
+            ApplyNodeOpacity(id, *entry);
             entry->dimEpoch = 0;
         }
     }
@@ -825,6 +805,10 @@ void GraphCanvas::DiscardConnect() noexcept {
     connectDimmed_.Clear();
     if (wireLayer_.Get() != nullptr) {
         (void)wireLayer_->SetPreviewWires({});
+    }
+
+    if (arrowLayer_.Get() != nullptr) {
+        (void)arrowLayer_->SetPreviews({});
     }
 
     if (overlayLayer_.Get() != nullptr) {
@@ -875,7 +859,14 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
         // 옮기기는 끊기를 commit한 뒤 부른다(GD-V41 — UE도 끊긴 뒤 메뉴).
         const Vec2 graphPoint = view_.PanelToGraph(local);
         const bool stale = connectStale_;
+        const bool refused = RefusesConnect(hit);
         ResetLeftGesture();
+        if (refused) {
+            // 이을 핀이 없는 노드 위다. 빈 곳이 아니므로 메뉴도 끊기도 없다(GD-V168).
+            finishMove(false);
+            return;
+        }
+
         if (moving && !MoveKeepsLinkEnds(model, movedNodes.View())) {
             Log::Info(LogGraphView,
                       "A graph canvas pin link move ended away from a pin; the node needs both "
@@ -1108,11 +1099,7 @@ GraphWireLook GraphCanvas::ConnectStartLook(const GraphPinRef& pin) const noexce
         false, false, row.inactive);
 }
 
-void GraphCanvas::PlaceConnectPreview() noexcept {
-    if (leftGesture_ != LeftGesture::Connect || wireLayer_.Get() == nullptr) {
-        return;
-    }
-
+void GraphCanvas::PlaceWirePreview() noexcept {
     Array<GraphPreviewWire> previews(allocator_);
     if (auto reserved = previews.TryReserve(connectPins_.Size()); !reserved) {
         Log::Warning(LogGraphView,
@@ -1138,6 +1125,16 @@ void GraphCanvas::PlaceConnectPreview() noexcept {
         Log::Warning(LogGraphView,
                      "A graph canvas could not place its connection preview ({Error})",
                      ErrorCodeName(set.Error()));
+    }
+}
+
+void GraphCanvas::PlaceConnectPreview() noexcept {
+    if (leftGesture_ != LeftGesture::Connect || wireLayer_.Get() == nullptr) {
+        return;
+    }
+
+    if (!PlaceArrowPreview()) {
+        PlaceWirePreview();
     }
 
     if (overlayLayer_.Get() != nullptr && !connectPins_.IsEmpty()) {

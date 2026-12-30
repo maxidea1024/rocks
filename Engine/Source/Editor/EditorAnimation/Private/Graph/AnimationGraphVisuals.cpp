@@ -4,6 +4,8 @@
 
 #include "AnimationGraphVisuals.h"
 
+#include "AnimationGraphNodeIcons.h"
+
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
@@ -37,6 +39,10 @@ constexpr LinearColor InertializeTitle{0.0f, 0.1f, 0.2f, 1.0f};
 constexpr LinearColor CallTitle{0.2f, 0.2f, 0.8f, 1.0f};
 constexpr LinearColor LayerTitle{0.2f, 0.07f, 0.6f, 1.0f};
 constexpr LinearColor PoseTitle{0.0f, 0.0f, 0.0f, 1.0f};
+// 상태와 입구의 회색이다(UE SGraphNodeAnimState의 제목 바탕). 분기점과 별칭은 UE의 본문 색이다.
+constexpr LinearColor StateTitle{0.6f, 0.6f, 0.6f, 1.0f};
+constexpr LinearColor JunctionTitle{0.38f, 0.45f, 0.21f, 1.0f};
+constexpr LinearColor AliasTitle{0.45f, 0.33f, 0.37f, 1.0f};
 // 클립과 기준 자세의 색은 UE도 sRGB byte로 적는다.
 constexpr Color ClipTitleBytes{200, 100, 100, 255};
 
@@ -44,6 +50,10 @@ struct TitleRow {
     StringView key;
     LinearColor color;
 };
+
+// 테두리 노드의 모서리다.
+constexpr float StateCornerRadius = 7.0f;
+constexpr float JunctionCornerRadius = 2.0f;
 
 constexpr TitleRow TitleRows[] = {
     {AnimationOutputNodeKey, ResultTitle},
@@ -111,13 +121,33 @@ LinearColor AnimationGraphTitleColor(const AnimationNodeType& type) noexcept {
     case AnimationNodeKind::Value:
         return ValueTitle;
     case AnimationNodeKind::State:
-    case AnimationNodeKind::StateJunction:
-    case AnimationNodeKind::StateAlias:
     case AnimationNodeKind::StateEntry:
     case AnimationNodeKind::StateTransition:
-        return GraphDefaultNodeTitleColor;
+        return StateTitle;
+    case AnimationNodeKind::StateJunction:
+        return JunctionTitle;
+    case AnimationNodeKind::StateAlias:
+        return AliasTitle;
     default:
         return PoseTitle;
+    }
+}
+
+GraphNodeShape AnimationGraphNodeShape(AnimationNodeKind kind) noexcept {
+    using namespace animation_graph_visuals;
+    switch (kind) {
+    case AnimationNodeKind::State:
+        return {GraphNodeForm::Border, StateCornerRadius, icons::AnimationState};
+    case AnimationNodeKind::StateJunction:
+        return {GraphNodeForm::Border, JunctionCornerRadius, icons::AnimationStateJunction};
+    case AnimationNodeKind::StateAlias:
+        return {GraphNodeForm::Border, GraphPillCornerRadius, icons::AnimationStateAlias};
+    case AnimationNodeKind::StateEntry:
+        return {GraphNodeForm::Border, JunctionCornerRadius, icons::AnimationStateEntry};
+    case AnimationNodeKind::StateTransition:
+        return {.form = GraphNodeForm::Link, .icon = icons::AnimationTransition};
+    default:
+        return {};
     }
 }
 
@@ -152,6 +182,15 @@ MakeAnimationGraphVisuals(Allocator& allocator, const AnimationGraphCatalog& cat
         if (auto set = visuals.Value()->SetNodeTitleColor(catalog.Domain(), type,
                                                           AnimationGraphTitleColor(node.type));
             !set) {
+            return Made::Failure(set.Error());
+        }
+
+        const GraphNodeShape shape = AnimationGraphNodeShape(node.type.kind);
+        if (shape.form == GraphNodeForm::Box) {
+            continue;
+        }
+
+        if (auto set = visuals.Value()->SetNodeShape(catalog.Domain(), type, shape); !set) {
             return Made::Failure(set.Error());
         }
     }

@@ -6,8 +6,13 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <Inspector/InspectorClassLayout.h>
+#include <Inspector/InspectorValueEditors.h>
 #include <Object/InstancedStruct.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <WorldTestFixtures/InspectorPathRowFixture.generated.h>
 
 // 필드의 보통 행을 제자리에서 꾸미는 EditField 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 16
@@ -27,6 +32,7 @@ using editor::InspectorLayoutBuilder;
 using editor::InspectorSource;
 using inspector_test_fixture::Describe;
 using inspector_test_fixture::Fixture;
+using inspector_test_fixture::InspectorTestShaper;
 using world_fixture::InspectorPathEntry;
 using world_fixture::InspectorPathProbeComponent;
 using world_fixture::InspectorProbeRange;
@@ -379,6 +385,95 @@ TEST(InspectorFieldEdit_InstancedMembers) {
     CHECK(logs.Take() == 2u);
     REQUIRE(bench.source.Rebuild().IsOk());
     CHECK(logs.Take() == 0u);
+}
+
+// makeAfterValue는 그 필드의 값 칸 뒤에만 붙는다. 빈 결과면 값 칸 그대로이고, 값 칸이 없는 배열
+// 머리와 이웃 행에는 붙지 않는다. 칸마다 새로 만들고, 실패는 칸의 실패다.
+TEST(InspectorFieldEdit_AfterValue) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!probe.IsNull());
+
+    struct AfterLayout {
+        Result<void> Customize(InspectorLayoutBuilder& layout) noexcept {
+            const StringView paths[] = {"plain", "single.limits.low", "entries"};
+            for (const StringView path : paths) {
+                InspectorFieldEdit edit;
+                edit.makeAfterValue =
+                    editor::InspectorRowFactory::CreateRaw(this, &AfterLayout::Make);
+                if (auto edited = layout.EditField(path, Move(edit)); !edited) {
+                    return edited;
+                }
+            }
+
+            return Result<void>::Success();
+        }
+
+        Result<SharedPtr<ui::Element>> Make(Allocator& allocator) noexcept {
+            ++calls;
+            last.Reset();
+            if (error != ErrorCode::None) {
+                return Result<SharedPtr<ui::Element>>::Failure(error);
+            }
+
+            if (isEmpty) {
+                return Result<SharedPtr<ui::Element>>::Success({});
+            }
+
+            auto made = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+            if (!made) {
+                return Result<SharedPtr<ui::Element>>::Failure(made.Error());
+            }
+
+            last = made.Value();
+            return Result<SharedPtr<ui::Element>>::Success(made.Value());
+        }
+
+        SharedPtr<ui::Element> last;
+        uint32 calls = 0;
+        bool isEmpty = false;
+        ErrorCode error = ErrorCode::None;
+    } layout;
+    EditBench bench(fixture, layout);
+    InspectorSource& source = bench.source;
+    editor::InspectorValueEditors editors(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultValueEditors(editors).IsOk());
+    auto shaper = SharedPtr<InspectorTestShaper>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(shaper.IsOk());
+    source.SetValueEditors(&editors, editor::InspectorUiContext{.shaper = shaper.Value()});
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+
+    const uint64 plain = bench.Key("Paths/plain");
+    REQUIRE(plain != 0u);
+    auto row = source.MakeValueElement(Describe(source, plain), fixture.allocator);
+    REQUIRE(row.IsOk() && row.Value());
+    CHECK(layout.calls == 1u);
+    REQUIRE(ui::ElementCast<ui::HorizontalStack>(row.Value().Get()) != nullptr);
+    REQUIRE(row.Value()->ChildCount() == 2u);
+    CHECK(ui::ElementCast<ui::NumericEntryBox>(row.Value()->ChildAt(0)) != nullptr);
+    CHECK(row.Value()->ChildAt(1) == layout.last.Get());
+
+    auto member = source.MakeValueElement(Describe(source, bench.Key("Paths/single/limits/low")),
+                                          fixture.allocator);
+    REQUIRE(member.IsOk() && member.Value());
+    CHECK(layout.calls == 2u && layout.last && layout.last->Parent() == member.Value().Get());
+
+    REQUIRE(source.MakeValueElement(Describe(source, bench.Key("Paths/rare")), fixture.allocator)
+                .IsOk());
+    (void)source.MakeValueElement(Describe(source, bench.Key("Paths/entries")), fixture.allocator);
+    CHECK(layout.calls == 2u);
+
+    layout.isEmpty = true;
+    auto alone = source.MakeValueElement(Describe(source, plain), fixture.allocator);
+    REQUIRE(alone.IsOk() && alone.Value());
+    CHECK(layout.calls == 3u);
+    CHECK(ui::ElementCast<ui::NumericEntryBox>(alone.Value().Get()) != nullptr);
+
+    layout.error = ErrorCode::NotReady;
+    CHECK(source.MakeValueElement(Describe(source, plain), fixture.allocator).Error() ==
+          ErrorCode::NotReady);
 }
 
 // 같은 필드의 경로 행 자신은 제 기록을 따르고 보통 행만 꾸민다. 경로 행의 자식인 필드는 꾸민다.

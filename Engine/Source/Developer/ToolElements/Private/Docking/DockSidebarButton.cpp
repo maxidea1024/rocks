@@ -93,6 +93,18 @@ Result<void> DockSidebarButton::Initialize(Args&& args) noexcept {
     return built;
 }
 
+Result<void> DockSidebarButton::SetText(const Text& text) noexcept {
+    if (!label_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto shown = BindPlainLabel(*label_, shaper_, text, FontStyle{}.size); !shown) {
+        return shown;
+    }
+
+    return SetTextToolTip(*this, allocator_, shaper_, text);
+}
+
 Result<void> DockSidebarButton::SetIcon(VectorImageKey icon) noexcept {
     if (icon.IsNull()) {
         if (icon_) {

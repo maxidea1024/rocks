@@ -405,9 +405,9 @@ bool PolyteMaterialClusterRun::AddPasses(const render::SceneGpuFrame& frame,
     inputs.candidates = drawn.columns ? bothViews_.View() : candidates_.View();
     inputs.views = Span<const render::PolyteCullView>(views_, drawn.columns ? ClusterViews : 1u);
     inputs.previousHzb = drawn.twoStages ? wall.Value() : render::GraphTextureView{};
-    // 가까운 다발도 voxel이 되게 한다.
+    // 가까운 다발(약 5 m)도 voxel이 되게 한다. 거친 단계의 칸은 몇 cm다.
     render::PolyteSettings settings = renderer_.Polyte().Settings();
-    settings.maxPixelsPerEdge = drawn.voxels ? 4.0f : settings.maxPixelsPerEdge;
+    settings.maxPixelsPerEdge = drawn.voxels ? 16.0f : settings.maxPixelsPerEdge;
     auto culled = culling_.AddMain(frame, settings, inputs);
     if (!test_.Check(culled.IsOk() && !culled.Value().IsEmpty(), "the culling is recorded") ||
         !test_.Check(culled.Value().hasVoxels == drawn.voxels,

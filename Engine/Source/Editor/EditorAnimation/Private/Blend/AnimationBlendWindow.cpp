@@ -73,6 +73,8 @@ constexpr TextLiteral NotPlayableText =
 
 constexpr TextLiteral OpenClipFailedText =
     Loc("AnimationBlendEditor.Clip.OpenFailed", "The animation clip could not be opened");
+constexpr TextLiteral NoClipEditorText =
+    Loc("AnimationBlendEditor.Clip.NoEditor", "Animation clips have no editor.");
 constexpr TextLiteral BrowseClipFailedText =
     Loc("AnimationBlendEditor.Clip.BrowseFailed",
         "The animation clip could not be shown in the Asset Browser");
@@ -332,6 +334,10 @@ Result<void> AnimationBlendWindow::BuildDocks(const AnimationBlendWindowArgs& ar
     area.SetTextShaper(shaper_);
     Result<void> ready = RegisterTabs(area);
     if (ready) {
+        ready = BuildSkeletonTree(args, area);
+    }
+
+    if (ready) {
         ready = PlaceTabs(area);
     }
 
@@ -413,7 +419,13 @@ Result<void> AnimationBlendWindow::PlaceTabs(ui::DockManager& area) noexcept {
     }
 
     if (ready) {
-        ready = area.DockAtEdge(AnimationBlendDetailsTab, ui::DockSide::Left, SideShare);
+        ready = area.DockAtEdge(AnimationBlendSkeletonTreeTab, ui::DockSide::Left, SideShare);
+    }
+
+    if (ready) {
+        // 나중에 넣은 Details가 앞에 온다.
+        ready = area.Dock(AnimationBlendDetailsTab, AnimationBlendSkeletonTreeTab,
+                          ui::DockSide::Center);
     }
 
     if (ready) {
@@ -620,13 +632,15 @@ Result<void> AnimationBlendWindow::AskBeforeSave(AssetEditorCloseReply&& reply) 
 
 void AnimationBlendWindow::OpenClip(AssetId clip) noexcept {
     using namespace animation_blend_window;
-    const auto opened = kinds_ != nullptr ? kinds_->Open(ObjectTypeIdOf<AnimationClip>(), clip)
-                                          : Result<void>::Failure(ErrorCode::NotReady);
-    if (!opened) {
-        Log::Warning(LogEditorAnimation, "The animation clip {Clip} could not be opened ({Error})",
-                     clip, ErrorCodeName(opened.Error()));
-        Notify(Text(OpenClipFailedText), Text::FromValue(ErrorCodeName(opened.Error())), true);
+    const TypeId type = ObjectTypeIdOf<AnimationClip>();
+    if (kinds_ != nullptr && kinds_->CanOpen(type)) {
+        // 실패는 여는 쪽이 알린다(AssetOpener).
+        (void)kinds_->Open(type, clip);
+        return;
     }
+
+    Log::Warning(LogEditorAnimation, "Nothing can open the animation clip {Clip}", clip);
+    Notify(Text(OpenClipFailedText), Text(NoClipEditorText), true);
 }
 
 void AnimationBlendWindow::BrowseClip(AssetId clip) noexcept {

@@ -75,6 +75,8 @@ constexpr ui::VectorImageKey PanelToolIcon(TerrainToolKind kind) noexcept {
         return ui::VectorImageKey::FromPath("Terrain/Resize");
     case TerrainToolKind::Splines:
         return ui::VectorImageKey::FromPath("Terrain/Splines");
+    case TerrainToolKind::ScriptBrush:
+        return ui::VectorImageKey::FromPath("Terrain/ScriptBrush");
     case TerrainToolKind::Sculpt:
         return ui::VectorImageKey::FromPath("Terrain/Sculpt");
     case TerrainToolKind::Erase:
@@ -250,6 +252,10 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
     }
 
     if (built) {
+        built = BuildScriptBrushNotice();
+    }
+
+    if (built) {
         built = BuildToolModes();
     }
 
@@ -292,6 +298,16 @@ Result<void> TerrainEditorPanel::BuildPatchNotice() noexcept {
     }
 
     return built ? patches_->TryAddSlot(fixPatches_, PanelPaddedSlot()) : Move(built);
+}
+
+Result<void> TerrainEditorPanel::BuildScriptBrushNotice() noexcept {
+    auto notice = SharedPtr<ui::NoticeBox>::TryMake(allocator_, allocator_, shaper_);
+    if (!notice) {
+        return Result<void>::Failure(notice.Error());
+    }
+
+    scriptBrushNotice_ = notice.Value();
+    return scriptBrushNotice_->Initialize({.kind = ui::NoticeKind::Warning});
 }
 
 Result<void> TerrainEditorPanel::BuildToolModes() noexcept {
@@ -394,6 +410,10 @@ Result<void> TerrainEditorPanel::BuildStack() noexcept {
     auto built = stack.Value()->TryAddSlot(notice_, PanelPaddedSlot());
     if (built) {
         built = stack.Value()->TryAddSlot(patches_, {});
+    }
+
+    if (built) {
+        built = stack.Value()->TryAddSlot(scriptBrushNotice_, PanelPaddedSlot());
     }
 
     if (built) {
@@ -544,12 +564,21 @@ Result<void> TerrainEditorPanel::RefreshNotice() noexcept {
     // 편집할 수 없는 까닭이 먼저다.
     const usize unassigned = block == TerrainEditBlock::None ? mode_->UnassignedPatchCount() : 0;
     patches_->SetVisibility(PanelShown(unassigned != 0));
+    const Optional<TerrainEditNotice> brush = block == TerrainEditBlock::None
+                                                  ? mode_->ScriptBrushNotice()
+                                                  : Optional<TerrainEditNotice>();
+    scriptBrushNotice_->SetVisibility(PanelShown(brush.HasValue()));
     if (block != TerrainEditBlock::None) {
         return notice_->SetMessage(TerrainEditBlockText(block));
     }
 
-    return unassigned != 0 ? patchNotice_->SetMessage(mode_->UnassignedPatchesText())
-                           : Result<void>::Success();
+    auto shown = unassigned != 0 ? patchNotice_->SetMessage(mode_->UnassignedPatchesText())
+                                 : Result<void>::Success();
+    if (shown && brush) {
+        shown = scriptBrushNotice_->SetKind(brush->kind);
+    }
+
+    return shown && brush ? scriptBrushNotice_->SetMessage(brush->message) : Move(shown);
 }
 
 Result<void> TerrainEditorPanel::RefreshToolModes() noexcept {

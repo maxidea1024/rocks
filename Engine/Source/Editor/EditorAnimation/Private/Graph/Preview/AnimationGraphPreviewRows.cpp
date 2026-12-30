@@ -4,6 +4,7 @@
 
 #include "AnimationGraphPreviewRows.h"
 
+#include "../../AssetName.h"
 #include "../../EditorAnimationLog.h"
 #include "AnimationGraphPreview.h"
 
@@ -13,7 +14,10 @@
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Localization/Loc.h>
+#include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
 #include <UiFramework/Controls/SuggestionTextBox.h>
+
+#include <Base/InitializerList.h>
 
 // 줄의 구조와 값이다. 칸은 AnimationGraphPreviewRowCells.cpp에 있다.
 namespace rocks::editor {
@@ -22,11 +26,31 @@ namespace animation_graph_preview_rows {
 
 constexpr TextLiteral ParametersText =
     Loc("AnimationGraphEditor.PreviewParameters.Parameters", "Parameters");
+constexpr TextLiteral OuterGraphText =
+    Loc("AnimationGraphEditor.PreviewParameters.OuterGraph", "Outer Graph: {Graph}",
+        {.note = "The animation graph chosen under Preview In. The edited graph plays in one of "
+                 "its layers."});
 constexpr TextLiteral UnreadableText = Loc("AnimationGraphEditor.PreviewParameters.Unreadable",
                                            "This graph could not be read; see Messages");
+// 고른 그래프는 이 그래프의 컴파일에 들지 않아 Messages에 나오지 않는다.
+constexpr TextLiteral UnreadableChoiceText =
+    Loc("AnimationGraphEditor.PreviewParameters.UnreadableChoice", "This graph could not be read");
+constexpr TextLiteral LayerText = Loc("AnimationGraphEditor.PreviewParameters.Layer", "Graph");
+constexpr TextLiteral LayerToolTip =
+    Loc("AnimationGraphEditor.PreviewParameters.LayerToolTip",
+        "The graph that the preview plays in this Layer node. Clear it to play the default graph "
+        "of the node. This does not change the asset.");
 constexpr TextLiteral PinNoteText =
     Loc("AnimationGraphEditor.PreviewParameters.PinNote",
         "A pin of the calling node sets this value. This is the value the graph last received.");
+constexpr TextLiteral FollowNoteText =
+    Loc("AnimationGraphEditor.PreviewParameters.FollowNote",
+        "This is the current value of the debug target. Choose Preview as the debug target to "
+        "change the preview values.");
+constexpr TextLiteral AroundNoteText =
+    Loc("AnimationGraphEditor.PreviewParameters.AroundNote",
+        "The edited graph plays inside this layer. Choose another layer under Preview In to change "
+        "this one.");
 constexpr TextLiteral RequestGroupText =
     Loc("AnimationGraphEditor.PreviewParameters.RequestTransition", "Request Transition");
 constexpr TextLiteral RequestNameText =
@@ -44,20 +68,23 @@ constexpr TextLiteral RequestLifetimeToolTip =
 constexpr StringView GroupId = "Parameters";
 constexpr StringView ParameterId = "Parameters/Value";
 constexpr StringView UnreadableId = "Parameters/Unreadable";
+constexpr StringView LayerId = "Parameters/Graph";
 constexpr StringView RequestGroupId = "RequestTransition";
 constexpr StringView RequestNameId = "RequestTransition/Name";
 constexpr StringView RequestLifetimeId = "RequestTransition/Lifetime";
 
-// 키는 종류, 묶음, 묶음 안의 번호를 잇는다. 묶음의 번호는 다시 읽어도 같아 펼침이 남는다.
+// 키는 그래프, 종류, 묶음, 묶음 안의 번호를 잇는다. 묶음의 번호는 다시 읽어도 같아 펼침이 남는다.
+constexpr uint32 PartShift = 62;
 constexpr uint32 KindShift = 56;
 constexpr uint32 ScopeShift = 24;
 
-constexpr uint64 MakeKey(uint32 kind, uint32 scope, uint32 index) noexcept {
-    return (static_cast<uint64>(kind) + 1) << KindShift | static_cast<uint64>(scope) << ScopeShift |
-           index;
+constexpr uint64 MakeKey(uint32 kind, uint32 scope, uint32 index,
+                         AnimationGraphPreviewPart part = AnimationGraphPreviewPart::Own) noexcept {
+    return static_cast<uint64>(part) << PartShift | (static_cast<uint64>(kind) + 1) << KindShift |
+           static_cast<uint64>(scope) << ScopeShift | index;
 }
 
-// 보이지 않는 묶음의 줄 번호다.
+// 줄이 없는 묶음의 번호다.
 constexpr uint32 NoRow = NumericLimits<uint32>::Max();
 
 constexpr double MillisecondsPerSecond = 1000.0;
@@ -90,7 +117,9 @@ ui::PropertyGridValueWidth WidthOf(AnimationValueType type) noexcept {
 
 AnimationGraphPreviewRows::AnimationGraphPreviewRows(Allocator& allocator, Args&& args) noexcept
     : allocator_(allocator), args_(Move(args)), cells_(allocator), table_(allocator),
-      pinNote_(animation_graph_preview_rows::PinNoteText), requestName_(allocator),
+      pinNote_(animation_graph_preview_rows::PinNoteText),
+      followNote_(animation_graph_preview_rows::FollowNoteText),
+      aroundNote_(animation_graph_preview_rows::AroundNoteText), requestName_(allocator),
       requestLifetime_(animation_graph_preview_rows::DefaultLifetime()) {
 }
 
@@ -114,7 +143,49 @@ bool AnimationGraphPreviewRows::IsDragging() const noexcept {
 
 bool AnimationGraphPreviewRows::NeedsSync() const noexcept {
     return args_.preview && !IsDragging() &&
-           !(shape_ && *shape_ == args_.preview->Tree().ShapeRevision());
+           (!shape_ || *shape_ != args_.preview->Tree().ShapeRevision() ||
+            issues_ != args_.preview->LayerIssueRevision() || !(outer_ == LookOuter()) ||
+            !IsSameHidden());
+}
+
+Optional<AnimationGraphPreviewRows::OuterShape>
+AnimationGraphPreviewRows::LookOuter() const noexcept {
+    const AnimationGraphPreviewOuter::Content* const shown = args_.preview->ShownOuter();
+    if (shown == nullptr) {
+        return {};
+    }
+
+    return OuterShape{.revision = args_.preview->Outer().Revision(),
+                      .shape = shown->tree.ShapeRevision(),
+                      .issues = shown->layers.IssueRevision()};
+}
+
+bool AnimationGraphPreviewRows::PlaysAnother(
+    const AnimationGraphPreviewGroup& group) const noexcept {
+    if (!group.isLayer || !args_.preview->IsFollowing()) {
+        return false;
+    }
+
+    const AssetId played = args_.preview->PlayedLayer(group.path);
+    return !played.IsNull() && !(played == group.graph);
+}
+
+bool AnimationGraphPreviewRows::IsSameHidden() const noexcept {
+    const Span<const AnimationGraphPreviewGroup> groups = args_.preview->Tree().Groups();
+    usize seen = 0;
+    for (uint32 index = 0; index < groups.Size(); ++index) {
+        if (!PlaysAnother(groups[index])) {
+            continue;
+        }
+
+        if (seen == table_.hidden.Size() || table_.hidden[seen] != index) {
+            return false;
+        }
+
+        ++seen;
+    }
+
+    return seen == table_.hidden.Size();
 }
 
 bool AnimationGraphPreviewRows::Sync() noexcept {
@@ -124,6 +195,8 @@ bool AnimationGraphPreviewRows::Sync() noexcept {
 
     // 실패해도 다음 변경까지 되풀이하지 않는다.
     shape_ = args_.preview->Tree().ShapeRevision();
+    issues_ = args_.preview->LayerIssueRevision();
+    outer_ = LookOuter();
     Table next(allocator_);
     if (auto collected = Collect(next); !collected) {
         Log::Error(LogEditorAnimation, "The preview parameters could not be shown ({Error})",
@@ -155,26 +228,91 @@ Result<void> AnimationGraphPreviewRows::AddChild(Table& table, Row&& row) noexce
 }
 
 Result<void> AnimationGraphPreviewRows::Collect(Table& out) const noexcept {
-    auto collected = AddGroups(args_.preview->Tree().Groups(), out);
-    return collected ? AddRequest(out) : Move(collected);
+    const AnimationGraphPreview& preview = *args_.preview;
+    const Span<const AnimationGraphPreviewGroup> groups = preview.Tree().Groups();
+    for (uint32 index = 0; index < groups.Size(); ++index) {
+        if (PlaysAnother(groups[index])) {
+            if (auto added = out.hidden.TryPushBack(index); !added) {
+                return added;
+            }
+        }
+    }
+
+    auto collected = AddGroups(
+        {.groups = groups, .values = *preview.FindValues(AnimationGraphPreviewPart::Own)}, out);
+    collected = collected ? AddRequest(out) : Move(collected);
+    const AnimationGraphPreviewOuter::Content* const outer = preview.ShownOuter();
+    if (!collected || outer == nullptr) {
+        return collected;
+    }
+
+    return AddGroups({.part = AnimationGraphPreviewPart::Outer,
+                      .groups = outer->tree.Groups(),
+                      .values = outer->values,
+                      .replaced = preview.Outer().LayerGroup()},
+                     out);
 }
 
-Result<void> AnimationGraphPreviewRows::AddGroups(Span<const AnimationGraphPreviewGroup> groups,
-                                                  Table& out) const noexcept {
+bool AnimationGraphPreviewRows::HasLines(const Source& source, uint32 group) noexcept {
+    const AnimationGraphPreviewGroup& own = source.groups[group];
+    if (source.replaced == 0 || !own.isShown) {
+        return own.isShown;
+    }
+
+    if (group == source.replaced) {
+        return false;
+    }
+
+    if (own.isLayer || !own.isReadable || !own.parameters.IsEmpty()) {
+        return true;
+    }
+
+    // 안쪽 묶음은 늘 뒤에 있다.
+    for (uint32 index = group + 1; index < source.groups.Size(); ++index) {
+        if (source.groups[index].parent == group && HasLines(source, index)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> AnimationGraphPreviewRows::NameGroup(const Source& source, uint32 group,
+                                                  String& out) const noexcept {
+    const AnimationGraphPreviewGroup& own = source.groups[group];
+    if (group != 0 || source.part == AnimationGraphPreviewPart::Own) {
+        return out.TryAssign(own.label.View());
+    }
+
+    // 이름을 바꾸는 동안에는 잠시 없다. 이름 없이 보인다.
+    const Result<void> read = args_.preview->ReadName(own.graph, out);
+    return read || read.Error() != ErrorCode::OutOfMemory ? Result<void>::Success()
+                                                          : Result<void>::Failure(read.Error());
+}
+
+Result<void> AnimationGraphPreviewRows::AddGroups(const Source& source, Table& out) const noexcept {
+    using namespace animation_graph_preview_rows;
+    const Span<const AnimationGraphPreviewGroup> groups = source.groups;
+    const bool isOwn = source.part == AnimationGraphPreviewPart::Own;
     Array<uint32> groupRows(allocator_);
     for (uint32 index = 0; index < groups.Size(); ++index) {
         const AnimationGraphPreviewGroup& group = groups[index];
-        // 이 그래프의 범주에는 부르는 노드의 것이 들지 않는다. 자기 줄이 없으면 두지 않는다.
-        const bool isKept =
-            index == 0 ? !group.isReadable || !group.parameters.IsEmpty() : group.isShown;
-        uint32 row = animation_graph_preview_rows::NoRow;
+        // 이 그래프의 범주에는 부르는 노드의 것이 들지 않는다. 자기 줄이 없으면 두지 않는다. 바깥
+        // 그래프는 모두 한 범주에 든다.
+        const bool isInside = index != 0 && (!isOwn || group.parent != 0);
+        const bool isOuterGone = isInside && ((isOwn && out.hidden.Contains(group.parent)) ||
+                                              groupRows[group.parent] == NoRow);
+        const bool isKept = index == 0 && isOwn ? !group.isReadable || !group.parameters.IsEmpty()
+                                                : HasLines(source, index) && !isOuterGone;
+        uint32 row = NoRow;
         if (isKept) {
             Row made(allocator_);
-            made.key = GroupKey(group.scope);
+            made.key = GroupKey(source.values.FirstScope(group.scope), source.part);
             made.kind = RowKind::Group;
-            made.isRoot = index == 0 || group.parent == 0;
+            made.isRoot = !isInside;
+            made.target.part = source.part;
             made.target.scope = group.scope;
-            if (auto named = made.label.TryAssign(group.label.View()); !named) {
+            if (auto named = NameGroup(source, index, made.label); !named) {
                 return named;
             }
 
@@ -199,11 +337,11 @@ Result<void> AnimationGraphPreviewRows::AddGroups(Span<const AnimationGraphPrevi
 
     const Array<uint32>& kept = groupRows;
     for (uint32 index = 0; index < groups.Size(); ++index) {
-        if (groupRows[index] == animation_graph_preview_rows::NoRow) {
+        if (groupRows[index] == NoRow) {
             continue;
         }
 
-        if (auto filled = FillGroup(groups, index, kept.View(), out); !filled) {
+        if (auto filled = FillGroup(source, index, kept.View(), out); !filled) {
             return filled;
         }
     }
@@ -211,36 +349,51 @@ Result<void> AnimationGraphPreviewRows::AddGroups(Span<const AnimationGraphPrevi
     return Result<void>::Success();
 }
 
-Result<void> AnimationGraphPreviewRows::FillGroup(Span<const AnimationGraphPreviewGroup> groups,
-                                                  uint32 group, Span<const uint32> groupRows,
+Result<void> AnimationGraphPreviewRows::FillGroup(const Source& source, uint32 group,
+                                                  Span<const uint32> groupRows,
                                                   Table& out) const noexcept {
     using namespace animation_graph_preview_rows;
-    const AnimationGraphPreviewGroup& source = groups[group];
+    const AnimationGraphPreviewGroup& shown = source.groups[group];
+    const bool isOwn = source.part == AnimationGraphPreviewPart::Own;
     const uint32 first = static_cast<uint32>(out.children.Size());
-    if (!source.isReadable) {
+    if (shown.isLayer) {
+        if (auto added = AddLayer(source, group, out); !added) {
+            return added;
+        }
+    }
+
+    const bool isHidden = isOwn && out.hidden.Contains(group);
+    if (!shown.isReadable && !isHidden) {
         Row unread(allocator_);
-        unread.key = MakeKey(static_cast<uint32>(RowKind::Unreadable), source.scope, 0);
+        unread.key = MakeKey(static_cast<uint32>(RowKind::Unreadable), shown.scope, 0, source.part);
         unread.kind = RowKind::Unreadable;
+        unread.target.part = source.part;
+        unread.layer.isChosen = !(shown.graph == shown.defaultGraph);
         if (auto added = AddChild(out, Move(unread)); !added) {
             return added;
         }
     }
 
-    for (uint32 index = 0; index < source.parameters.Size(); ++index) {
-        const AnimationGraphPreviewParameter& parameter = source.parameters[index];
+    for (uint32 index = 0; !isHidden && index < shown.parameters.Size(); ++index) {
+        const AnimationGraphPreviewParameter& parameter = shown.parameters[index];
         auto name = args_.names->Acquire(parameter.name);
         if (!name) {
             return Result<void>::Failure(name.Error());
         }
 
+        // 이 그래프를 끼운 Layer 노드의 핀도 값을 정한다.
+        const bool isPin = parameter.isPin || (isOwn && group == 0 && outer_ &&
+                                               args_.preview->Outer().HasPin(parameter.name));
         Row made(allocator_);
-        made.key = MakeKey(static_cast<uint32>(RowKind::Parameter), source.scope, index);
+        made.key =
+            MakeKey(static_cast<uint32>(RowKind::Parameter), shown.scope, index, source.part);
         made.kind = RowKind::Parameter;
-        made.target = {.scope = source.scope,
+        made.target = {.part = source.part,
+                       .scope = shown.scope,
                        .name = parameter.name,
                        .type = parameter.type,
-                       .path = source.path,
-                       .isPin = parameter.isPin};
+                       .path = shown.path,
+                       .isPin = isPin};
         made.toolTip = parameter.toolTip.Clone();
         auto added = made.label.TryAssign(name.Value().View());
         if (added) {
@@ -251,12 +404,13 @@ Result<void> AnimationGraphPreviewRows::FillGroup(Span<const AnimationGraphPrevi
             return added;
         }
 
-        out.hasPins = out.hasPins || parameter.isPin;
+        out.hasPins = out.hasPins || isPin;
     }
 
     // 이 그래프의 부르는 노드는 저마다 범주다. 그 안의 것만 묶음으로 든다.
-    for (uint32 index = group + 1; group != 0 && index < groups.Size(); ++index) {
-        if (groups[index].parent == group && groupRows[index] != NoRow) {
+    const bool holdsGroups = group != 0 || !isOwn;
+    for (uint32 index = group + 1; holdsGroups && index < source.groups.Size(); ++index) {
+        if (source.groups[index].parent == group && groupRows[index] != NoRow) {
             if (auto added = out.children.TryPushBack(groupRows[index]); !added) {
                 return added;
             }
@@ -267,6 +421,23 @@ Result<void> AnimationGraphPreviewRows::FillGroup(Span<const AnimationGraphPrevi
     row.firstChild = first;
     row.childCount = static_cast<uint32>(out.children.Size()) - first;
     return Result<void>::Success();
+}
+
+Result<void> AnimationGraphPreviewRows::AddLayer(const Source& source, uint32 group,
+                                                 Table& out) const noexcept {
+    const AnimationGraphPreviewGroup& shown = source.groups[group];
+    Row made(allocator_);
+    made.key = LayerKey(source.values.FirstScope(shown.scope), source.part);
+    made.kind = RowKind::Layer;
+    made.layer = {.part = source.part,
+                  .place = shown.place,
+                  .path = shown.path,
+                  .defaultGraph = shown.defaultGraph,
+                  .graph = shown.graph,
+                  .isChosen = !args_.preview->ChosenLayer(shown.place, source.part).IsNull(),
+                  .isAroundOwn = source.part == AnimationGraphPreviewPart::Outer &&
+                                 args_.preview->Outer().IsAroundLayer(group)};
+    return AddChild(out, Move(made));
 }
 
 Result<void> AnimationGraphPreviewRows::AddRequest(Table& out) const noexcept {
@@ -301,8 +472,15 @@ Result<void> AnimationGraphPreviewRows::AddRequest(Table& out) const noexcept {
 
 // --- 키 ---
 
-uint64 AnimationGraphPreviewRows::GroupKey(uint32 scope) noexcept {
-    return animation_graph_preview_rows::MakeKey(static_cast<uint32>(RowKind::Group), scope, 0);
+uint64 AnimationGraphPreviewRows::GroupKey(uint32 scope, AnimationGraphPreviewPart part) noexcept {
+    return animation_graph_preview_rows::MakeKey(static_cast<uint32>(RowKind::Group), scope, 0,
+                                                 part);
+}
+
+uint64 AnimationGraphPreviewRows::LayerKey(uint32 firstScope,
+                                           AnimationGraphPreviewPart part) noexcept {
+    return animation_graph_preview_rows::MakeKey(static_cast<uint32>(RowKind::Layer), firstScope, 0,
+                                                 part);
 }
 
 uint64 AnimationGraphPreviewRows::RequestKey() noexcept {
@@ -318,11 +496,11 @@ uint64 AnimationGraphPreviewRows::RequestLifetimeKey() noexcept {
                                                  0);
 }
 
-uint64 AnimationGraphPreviewRows::ParameterKey(uint32 scope, Name name,
-                                               AnimationValueType type) const noexcept {
+uint64 AnimationGraphPreviewRows::ParameterKey(uint32 scope, Name name, AnimationValueType type,
+                                               AnimationGraphPreviewPart part) const noexcept {
     for (const Row& row : table_.rows) {
-        if (row.kind == RowKind::Parameter && row.target.scope == scope &&
-            row.target.name == name && row.target.type == type) {
+        if (row.kind == RowKind::Parameter && row.target.part == part &&
+            row.target.scope == scope && row.target.name == name && row.target.type == type) {
             return row.key;
         }
     }
@@ -373,22 +551,56 @@ bool AnimationGraphPreviewRows::Describe(uint64 key, ui::PropertyGridItem& out) 
         out.internalName = row->label.View();
         out.displayName =
             row->label.IsEmpty() ? Text(ParametersText) : Text::FromValue(row->label.View());
+        if (row->isRoot && row->target.part == AnimationGraphPreviewPart::Outer) {
+            const Text graph = out.displayName.text.Clone();
+            out.displayName = OuterGraphText.Format({{"Graph", graph}});
+        }
+
         break;
     case RowKind::Parameter:
         out.persistId = ParameterId;
         out.internalName = row->label.View();
         out.displayName = Text::FromValue(row->label.View());
         out.toolTip = row->toolTip.Clone();
-        out.toolTipNote = row->target.isPin ? &pinNote_ : nullptr;
+        if (row->target.isPin) {
+            out.toolTipNote = &pinNote_;
+        } else if (args_.preview && args_.preview->IsFollowing()) {
+            out.toolTipNote = &followNote_;
+        }
+
         out.valueWidth = WidthOf(row->target.type);
-        out.readOnly = row->target.isPin;
-        out.differsFromDefault = !row->target.isPin && IsGiven(row->target);
+        out.readOnly = !CanWrite(row->target);
+        out.differsFromDefault = CanWrite(row->target) && IsGiven(row->target);
         break;
     case RowKind::Unreadable:
         out.persistId = UnreadableId;
-        out.displayName = UnreadableText;
+        // Messages에는 이 그래프를 컴파일한 것만 있다.
+        out.displayName =
+            row->layer.isChosen || row->target.part == AnimationGraphPreviewPart::Outer
+                ? UnreadableChoiceText
+                : UnreadableText;
         out.readOnly = true;
         break;
+    case RowKind::Layer: {
+        const bool isFollowing = args_.preview && args_.preview->IsFollowing();
+        out.persistId = LayerId;
+        out.displayName = LayerText;
+        out.toolTip = LayerToolTip;
+        if (isFollowing) {
+            out.toolTipNote = &followNote_;
+        } else if (row->layer.isAroundOwn) {
+            out.toolTipNote = &aroundNote_;
+        }
+
+        out.valueWidth = ui::PropertyGridAssetValueWidth;
+        out.readOnly = !args_.preview || isFollowing || row->layer.isAroundOwn;
+        out.differsFromDefault = !out.readOnly && row->layer.isChosen;
+        if (args_.preview && !isFollowing) {
+            out.nameWarning = args_.preview->LayerIssue(row->layer.place, row->layer.part);
+        }
+
+        break;
+    }
     case RowKind::RequestGroup:
         out.kind = ui::PropertyGridItemKind::Category;
         out.persistId = RequestGroupId;
@@ -418,8 +630,11 @@ void AnimationGraphPreviewRows::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (row->kind == RowKind::Parameter) {
-        args_.preview->ResetValue(row->target.scope, row->target.name, row->target.type);
+    if (row->kind == RowKind::Parameter && CanWrite(row->target)) {
+        args_.preview->ResetValue(row->target.scope, row->target.name, row->target.type,
+                                  row->target.part);
+    } else if (row->kind == RowKind::Layer && !args_.preview->IsFollowing()) {
+        args_.preview->ChooseLayer(row->layer.place, {}, row->layer.part);
     } else if (row->kind == RowKind::RequestLifetime) {
         requestLifetime_ = animation_graph_preview_rows::DefaultLifetime();
         ++requestRevision_;
@@ -438,9 +653,21 @@ bool AnimationGraphPreviewRows::InitialExpansion(const ui::PropertyGridItem& ite
 
 // --- 값 ---
 
+bool AnimationGraphPreviewRows::CanWrite(const Target& target) const noexcept {
+    return !target.isPin && args_.preview && !args_.preview->IsFollowing();
+}
+
+Delegate<bool()> AnimationGraphPreviewRows::AskCanWrite(const SharedPtr<Cell>& cell) noexcept {
+    return Delegate<bool()>::CreateLambda([weak = WeakFromThis(), cell]() noexcept {
+        const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock();
+        return self && self->CanWrite(cell->target);
+    });
+}
+
 bool AnimationGraphPreviewRows::IsGiven(const Target& target) const noexcept {
-    return args_.preview &&
-           args_.preview->Values().Find(target.name, target.type, target.scope) != nullptr;
+    const AnimationGraphPreviewValues* const values =
+        args_.preview ? args_.preview->FindValues(target.part) : nullptr;
+    return values != nullptr && values->Find(target.name, target.type, target.scope) != nullptr;
 }
 
 Optional<AnimationGraphValue> AnimationGraphPreviewRows::Read(const Target& target) const noexcept {
@@ -448,30 +675,37 @@ Optional<AnimationGraphValue> AnimationGraphPreviewRows::Read(const Target& targ
         return {};
     }
 
-    if (target.isPin) {
-        return args_.preview->PlayedValue(target.path, target.name, target.type);
+    if (target.isPin || args_.preview->IsFollowing()) {
+        return args_.preview->PlayedValue(target.path, target.name, target.type, target.part);
+    }
+
+    const AnimationGraphPreviewValues* const values = args_.preview->FindValues(target.part);
+    const AnimationGraphPreviewTree* const tree = args_.preview->FindTree(target.part);
+    if (values == nullptr || tree == nullptr) {
+        return {};
     }
 
     if (const AnimationGraphValue* const given =
-            args_.preview->Values().Find(target.name, target.type, target.scope)) {
+            values->Find(target.name, target.type, target.scope)) {
         return *given;
     }
 
     const AnimationGraphPreviewParameter* const declared =
-        args_.preview->Tree().Find(target.scope, target.name, target.type);
+        tree->Find(target.scope, target.name, target.type);
     return declared != nullptr ? Optional<AnimationGraphValue>(declared->defaultValue)
                                : Optional<AnimationGraphValue>();
 }
 
 bool AnimationGraphPreviewRows::IsDeclared(const Target& target) const noexcept {
-    return args_.preview &&
-           args_.preview->Tree().Find(target.scope, target.name, target.type) != nullptr;
+    const AnimationGraphPreviewTree* const tree =
+        args_.preview ? args_.preview->FindTree(target.part) : nullptr;
+    return tree != nullptr && tree->Find(target.scope, target.name, target.type) != nullptr;
 }
 
 void AnimationGraphPreviewRows::WriteAxis(const Target& target, uint32 axis,
                                           double value) noexcept {
     const Optional<AnimationGraphValue> now = Read(target);
-    if (!now || !IsDeclared(target)) {
+    if (!now || !IsDeclared(target) || !CanWrite(target)) {
         return;
     }
 
@@ -483,25 +717,29 @@ void AnimationGraphPreviewRows::WriteAxis(const Target& target, uint32 axis,
         *axes[axis] = static_cast<float>(value);
     }
 
-    args_.preview->GiveValue(target.scope, target.name, target.type, next);
+    args_.preview->GiveValue(target.scope, target.name, target.type, next, target.part);
 }
 
 void AnimationGraphPreviewRows::WriteBool(const Target& target, bool value) noexcept {
-    if (IsDeclared(target)) {
+    if (IsDeclared(target) && CanWrite(target)) {
         AnimationGraphValue next;
         next.boolValue = value;
-        args_.preview->GiveValue(target.scope, target.name, target.type, next);
+        args_.preview->GiveValue(target.scope, target.name, target.type, next, target.part);
     }
 }
 
 void AnimationGraphPreviewRows::WriteName(const Target& target, StringView text) noexcept {
-    if (IsDeclared(target)) {
-        args_.preview->GiveNameValue(target.scope, target.name, text.TrimAscii());
+    if (IsDeclared(target) && CanWrite(target)) {
+        args_.preview->GiveNameValue(target.scope, target.name, text.TrimAscii(), target.part);
     }
 }
 
 Result<void> AnimationGraphPreviewRows::ReadNameText(const Target& target,
                                                      String& out) const noexcept {
+    if (args_.preview->IsFollowing()) {
+        return args_.preview->PlayedNameText(target.path, target.name, out, target.part);
+    }
+
     const Optional<AnimationGraphValue> value = Read(target);
     if (!value) {
         return Result<void>::Success();
@@ -519,9 +757,12 @@ void AnimationGraphPreviewRows::Drag(const SharedPtr<Cell>& cell, AnimationCellD
     }
 
     dragged_ = {};
-    // 준 적이 없던 값이면 취소한 뒤에도 기본값을 따라간다.
-    if (step == AnimationCellDrag::Canceled && !cell->wasGiven && args_.preview) {
-        args_.preview->ResetValue(cell->target.scope, cell->target.name, cell->target.type);
+    // 준 적이 없던 값이면 취소한 뒤에도 기본값을 따라간다. 끄는 동안 다른 캐릭터를 따라 하기
+    // 시작했어도 이 창의 값은 되돌린다.
+    if (step == AnimationCellDrag::Canceled && !cell->wasGiven && !cell->target.isPin &&
+        args_.preview) {
+        args_.preview->ResetValue(cell->target.scope, cell->target.name, cell->target.type,
+                                  cell->target.part);
     }
 }
 

@@ -13567,6 +13567,7 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
     PolyteTestShape shape(allocator);
     PolyteTestShape pushed(allocator);
     constexpr uint32 DisplacedParts = 8;
+    const bool isCoarse = kind == PolyteSceneMeshKind::Coarse;
     if (displaced && (!coarse.MakeSphere(16, 32) || !shape.MakeDisplaced(coarse, DisplacedParts) ||
                       (baked && !BakePolyteDisplacement(coarse, pushed)))) {
         return false;
@@ -13574,7 +13575,8 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
 
     Array<PolyteSceneVertex> vertices(allocator);
     if ((leaves && !shape.MakeLeaves(3000, 12.0f)) ||
-        (!leaves && !displaced && !shape.MakeSphere(64, 128)) || (skinned && !shape.AddBones())) {
+        (!leaves && !displaced && !shape.MakeSphere(isCoarse ? 10 : 64, isCoarse ? 20 : 128)) ||
+        (skinned && !shape.AddBones())) {
         return false;
     }
 
@@ -14253,8 +14255,11 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
     PolyteSceneMesh meshes[PolyteSceneMeshCount] = {
         PolyteSceneMesh(allocator), PolyteSceneMesh(allocator), PolyteSceneMesh(allocator)};
     bool built = true;
+    // 왼쪽 물체는 tangent를 저장하고 오른쪽은 삼각형의 UV에서 만든다. 성긴 구는 둘 다 저장한다.
+    // 삼각형이 18도를 차지해, 만든 tangent가 정점의 것과 9도까지 다르기 때문이다.
+    const bool storesTangents = kind == PolyteSceneMeshKind::Coarse;
     for (uint32 index = 0; built && index < PolyteSceneObjects; ++index) {
-        built = MakePolyteSceneMesh(device, handles, allocator, index == 0, kind,
+        built = MakePolyteSceneMesh(device, handles, allocator, index == 0 || storesTangents, kind,
                                     PolyteScenePushed::Formula, meshes[index]);
     }
 
@@ -16742,6 +16747,10 @@ void RunRayMaskScene(graphics::Device& device, Allocator& allocator,
     view.bufferSize = view.renderSize;
     view.post.antiAliasing = render::AntiAliasingMethod::None;
     view.post.ambientOcclusionIntensity = 0.0f;
+    if (!caps.supported) {
+        printf("    scene RM: skipped, the device cannot trace rays\n");
+    }
+
     bool ready = opened && caps.supported;
     for (uint32 step = 0; ready && step < RayMaskSceneFrames; ++step) {
         const uint64 frame = FirstFrame + step;
@@ -17445,6 +17454,10 @@ void RunRayHitScene(graphics::Device& device, Allocator& allocator,
     run.size = SceneSize;
     // 광선을 쏘는 장치라면 시험 콘텐츠의 쿠킹에 히트의 셰이더가 있어야 한다.
     Check(!caps.supported || caps.hitMaterials, "scene RH finds the ray hit shaders in the cook");
+    if (!caps.supported) {
+        printf("    scene RH: skipped, the device cannot trace rays\n");
+    }
+
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
@@ -17760,6 +17773,9 @@ bool DrawMeshUpdateScene(graphics::Device& device, Allocator& allocator,
     // 그림자의 이력이 프레임을 넘지 않게 잡음 제거를 끄고, 카드는 바뀐 프레임에 모두 찍는다.
     render::RendererSystemSettings settings;
     settings.rayShadows.denoiser.enabled = false;
+    // 한 프레임에 메시 하나만 가속 구조를 만든다. 상한이 넉넉하면 새 메시도 나타난 프레임에 다
+    // 만들어, 준비하지 않고 바꿔도 그림자가 빠지지 않는다. 큰 장면에서는 상한에 밀린다.
+    settings.rayScene.buildTrianglesPerFrame = 1;
     settings.radia.keepScene = true;
     settings.radia.captureFactor = 1.0f;
     settings.radia.refreshFraction = 0.0f;
@@ -19224,8 +19240,10 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
         printf("    scene VL %s at (%.0f, %.0f, %.0f)\n",
                path == render::RenderPath::Deferred ? "Deferred" : "Forward+", origin.x, origin.y,
                origin.z);
-        CheckVolumeLightmapScene(images, base, part, sky, preshadows, origin, layeredStorage,
-                                 readsMasks, &Check);
+        CheckVolumeLightmapScene(
+            images, base, part, sky, preshadows, origin,
+            SurfaceStorageOf(path == render::RenderPath::Deferred, layeredStorage), readsMasks,
+            &Check);
         CheckVolumeLightmapSceneSamples(images, base, part, origin, path, &Check);
         CheckVolumeLightmapSceneFog(images, base, fogVolume, origin, readsMasks, &Check);
     }
@@ -24751,6 +24769,10 @@ void RunTerrainRayScene(graphics::Device& device, Allocator& allocator,
     Check(opened, "the scene RT renderer opens with its material context");
     const render::RaySceneCaps caps = gpu.RaySceneCapsFor(device);
     renderer.SetRaySceneCaps(caps);
+    if (!caps.supported) {
+        printf("    scene RT: skipped, the device cannot trace rays\n");
+    }
+
     out.traces = caps.supported;
     out.shadesHits = caps.supported && caps.hitMaterials;
     out.size = SceneSize;
@@ -35932,7 +35954,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     constexpr PolyteSceneMeshKind PolyteMeshKinds[] = {
                         PolyteSceneMeshKind::Static,    PolyteSceneMeshKind::Skinned,
                         PolyteSceneMeshKind::Displaced, PolyteSceneMeshKind::Baked,
-                        PolyteSceneMeshKind::Leaves,    PolyteSceneMeshKind::SkinnedLeaves};
+                        PolyteSceneMeshKind::Leaves,    PolyteSceneMeshKind::SkinnedLeaves,
+                        PolyteSceneMeshKind::Coarse};
                     for (const PolyteSceneMeshKind kind : PolyteMeshKinds) {
                         RunPolyteScene(device, allocator, handles, *resources.Shaders(),
                                        *resources.ProjectShaders(),

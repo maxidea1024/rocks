@@ -30,6 +30,9 @@ using Direction = AnimationPreviewDirection;
 using Kind = AnimationPreviewKind;
 
 constexpr uint64 Domain = 0x50524556544553ull;
+constexpr double RangeStart = 0.25;
+constexpr double RangeEnd = 0.75;
+constexpr StringView StillReason = "The time does not move";
 
 class FakePlayback final : public AnimationPreviewControl, public AnimationPreviewTimeline {
 public:
@@ -102,6 +105,10 @@ public:
         return canPlay && canSeek;
     }
 
+    Text WhyStill() const noexcept override {
+        return isStill ? Text::FromValue(StillReason) : Text();
+    }
+
     double Position() const noexcept override {
         return position;
     }
@@ -110,6 +117,15 @@ public:
         ++seeks;
         position = to;
         isPlaying = false;
+    }
+
+    // 재생하는 구간이 전체가 아닌 것처럼 0과 1이 아닌 자리로 간다.
+    void ToStart() noexcept override {
+        Seek(RangeStart);
+    }
+
+    void ToEnd() noexcept override {
+        Seek(RangeEnd);
     }
 
     Text PositionText() const noexcept override {
@@ -151,6 +167,7 @@ public:
     bool hasRootMotion = true;
     bool canPlay = true;
     bool canSeek = true;
+    bool isStill = false;
     bool isPlaying = false;
     bool isLooping = true;
     bool isPostProcessShown = true;
@@ -187,6 +204,10 @@ struct CommandsBench {
         return list.IsChecked(AnimationPreviewCommandId(Domain, command));
     }
 
+    Text Describe(Command command) const noexcept {
+        return list.Describe(AnimationPreviewCommandId(Domain, command));
+    }
+
     bool Run(Command command) const noexcept {
         return list.Execute(AnimationPreviewCommandId(Domain, command));
     }
@@ -213,7 +234,10 @@ TEST(EditorAnimation_PreviewCommandsByKind) {
         }
 
         CHECK(bench.Has(Command::Restart) == !isTimeline);
-        CHECK(bench.Has(Command::PlayPause) && bench.Has(Command::StepForward));
+        CHECK(bench.Has(Command::PlayPause) && bench.Has(Command::StepForward) &&
+              bench.Has(Command::Events));
+        // 놓은 미리 보기에는 보일 이벤트가 없다.
+        CHECK(!bench.IsEnabled(Command::Events) && !bench.IsChecked(Command::Events));
         for (const Command command :
              {Command::PlayForward, Command::PlayReverse, Command::StepBackward, Command::ToStart,
               Command::ToEnd, Command::Loop, Command::RootMotionLoopAndReset}) {
@@ -241,9 +265,9 @@ TEST(EditorAnimation_PreviewCommandsPlayBothWays) {
     CHECK(!playback.isPlaying);
 
     REQUIRE(bench.Run(Command::ToEnd));
-    CHECK(playback.position == 1.0);
+    CHECK(playback.position == RangeEnd);
     REQUIRE(bench.Run(Command::ToStart));
-    CHECK(playback.position == 0.0);
+    CHECK(playback.position == RangeStart);
     REQUIRE(bench.Run(Command::StepForward) && bench.Run(Command::StepForward) &&
             bench.Run(Command::StepBackward));
     CHECK(playback.steps == 1);
@@ -260,6 +284,22 @@ TEST(EditorAnimation_PreviewCommandsPlayBothWays) {
     for (const Command command :
          {Command::PlayPause, Command::PlayForward, Command::PlayReverse, Command::Loop}) {
         CHECK(bench.IsEnabled(command));
+    }
+}
+
+// 재생해도 시간이 가지 않으면 재생만 꺼지고 까닭을 툴팁에 보인다.
+TEST(EditorAnimation_PreviewCommandsTellWhyTimeIsStill) {
+    const CommandsBench bench(Kind::Timeline);
+    REQUIRE(bench.ready);
+    for (const bool isStill : {false, true}) {
+        bench.playback->isStill = isStill;
+        for (const Command command :
+             {Command::PlayPause, Command::PlayForward, Command::PlayReverse}) {
+            CHECK(bench.IsEnabled(command) == !isStill);
+            CHECK(ShowsAs(bench.Describe(command), StillReason) == isStill);
+        }
+
+        CHECK(bench.IsEnabled(Command::ToEnd) && bench.IsEnabled(Command::Loop));
     }
 }
 

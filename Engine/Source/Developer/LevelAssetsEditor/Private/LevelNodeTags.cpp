@@ -1,23 +1,17 @@
 // 레벨 본문 노드의 색인 태그 수집이다(Docs/Design/Terrain 3.10.4절 TN4d).
-#include <AssetRuntime/PackageTags.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
-#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelNodeTags.h>
 #include <Object/TypeLease.h>
+
+#include "LevelTagKeys.h"
 
 namespace rocks {
 
 namespace level_node_tags {
 
 constexpr LogCategory LogLevelNodeTags{"LevelAssets"};
-
-// 레벨·패키지 저장이 스스로 내는 태그 키인지다.
-bool IsReservedNodeTagKey(StringView key) noexcept {
-    return key.StartsWith(LevelReservedTagPrefix) || key.StartsWith(AssetBundleTagPrefix) ||
-           key == LevelLightingDataTagKey;
-}
 
 } // namespace level_node_tags
 
@@ -80,7 +74,7 @@ Result<void> CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable
     }
 
     for (const LevelNodeTag& tag : sink.Tags()) {
-        if (level_node_tags::IsReservedNodeTagKey(tag.key.View())) {
+        if (level_detail::IsReservedLevelTagKey(tag.key.View())) {
             Log::Error(LogLevelNodeTags,
                        "A level object tag uses the reserved key '{Key}' (value '{Value}', "
                        "asset {Asset})",

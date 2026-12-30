@@ -1,6 +1,7 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -227,6 +228,19 @@ Result<void> SkeletalMeshComponent::CopyAnimationCompositionLinkOverrides(
                                   : Result<void>::Failure(ErrorCode::StaleHandle);
 }
 
+Result<SharedPtr<const AnimationCompositionShared>>
+SkeletalMeshComponent::LoadedAnimationComposition(AssetId composition) const noexcept {
+    return animationCompositions_
+               ? animationCompositions_->Loaded(composition)
+               : Result<SharedPtr<const AnimationCompositionShared>>::Failure(ErrorCode::NotFound);
+}
+
+Optional<AnimationCompositionPlaySource> SkeletalMeshComponent::FindAnimationCompositionSource(
+    AnimationCompositionHandle handle) const noexcept {
+    return animationCompositions_ ? animationCompositions_->Player().FindSource(handle)
+                                  : Optional<AnimationCompositionPlaySource>();
+}
+
 AnimationCompositionHandle
 SkeletalMeshComponent::ActiveAnimationComposition(Name slotGroup) const noexcept {
     return animationCompositions_ ? animationCompositions_->Active(slotGroup)
@@ -266,6 +280,30 @@ void SkeletalMeshComponent::OnSlotLayersAssigned() noexcept {
         animationCompositions_->OnSlotLayersChanged();
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SkeletalMeshComponent::SetPreviewSlot(Name slot) noexcept {
+    const Name current = previewSlotLayers_.IsEmpty() ? Name{} : previewSlotLayers_[0].slot;
+    if (slot == current) {
+        return Result<void>::Success();
+    }
+
+    if (slot.IsNone()) {
+        previewSlotLayers_.Clear();
+    } else if (previewSlotLayers_.IsEmpty()) {
+        AnimationSlotLayer layer(previewSlotLayers_.GetAllocator());
+        layer.slot = slot;
+        if (auto added = previewSlotLayers_.TryPushBack(Move(layer)); !added) {
+            return added;
+        }
+    } else {
+        previewSlotLayers_[0].slot = slot;
+    }
+
+    OnSlotLayersAssigned();
+    return Result<void>::Success();
+}
+#endif
 
 void SkeletalMeshComponent::OnSkinnedMeshSettled() noexcept {
     // 같은 자료로 다시 시작하는 그래프의 구간 이벤트가 앞의 것과 이어지지 않게 먼저 끝낸다.

@@ -102,6 +102,118 @@ TEST(ToolElements_TrackLaneMarkerLine) {
     CHECK(!bench.Paints({40, 0}, {1, 40}) && IsNamed(bench, 1, 40, 70));
 }
 
+// 줄 0은 번호를 모으는 줄이다. 글자는 4 px, 1초는 40 px이다.
+TEST(ToolElements_TrackLaneJoinsMarkers) {
+    TrackBench bench;
+    // 눈금은 화면의 아래(60 px)까지, 표시의 세로선은 마지막 줄의 아래(40 px)까지다.
+    bench.tracks.laneCount = 2;
+    bench.tracks.styles[0].hasMarkers = true;
+    bench.tracks.styles[0].joinsMarkers = true;
+    const auto add = [&](uint64 id, double time, StringView name, StringView tip) noexcept {
+        FakeItem item{TrackItemId{id}, 0, TrackItemKind::Marker, time, time, false, name};
+        item.toolTip = tip;
+        return bench.tracks.Add(item);
+    };
+    // 상자는 이름 하나면 14 px이고, 셋째는 앞의 둘이 "1–2"(22 px)로 넓어져 닿는다.
+    REQUIRE(add(3, 1.5, "3", "Third") && add(1, 1.0, "1", "First") && add(2, 1.3, "2", "Second") &&
+            add(4, 5.0, "4", "") && bench.MakeView());
+    CHECK(IsNamed(bench, 1, 40, 62) && !bench.view->NameBox(TrackItemId{2}) &&
+          !bench.view->NameBox(TrackItemId{3}) && IsNamed(bench, 4, 200, 214));
+    // 세로선이 없다.
+    CHECK(!bench.Paints({40, 0}, {1, 40}) && !bench.Paints({200, 0}, {1, 40}));
+
+    // 모은 것의 툴팁은 시간 순서로 잇는다. 하나면 이름과 시간이다.
+    REQUIRE(bench.Send(PointerEventType::Move, {50, 10}));
+    auto tip = bench.view->MakeToolTip();
+    const TextLabel* const label = tip ? FindTrackTipLabel(tip.Value().Get()) : nullptr;
+    CHECK(label != nullptr && label->GetText() == "First\nSecond\nThird");
+
+    // 고르거나 끌 수 없다. 누르면 빈 곳이다.
+    CHECK(IsHit(bench.Hit(50, 10), 1));
+    int32 empty = 0;
+    bench.view->SetOnClick(TrackLaneView::ClickHandler::CreateLambda(
+        [&](const PointerEvent&, double, const TrackHit& hit) noexcept {
+            empty += hit.id == TrackItemId::None ? 1 : 0;
+        }));
+    REQUIRE(bench.Click({50, 10}));
+    CHECK(empty == 1 && bench.view->SelectedCount() == 0);
+    REQUIRE(bench.Drag({30, 18}, {230, 2}));
+    REQUIRE(bench.view->SelectAll());
+    CHECK(bench.view->SelectedCount() == 0 && bench.Start(1) == 1.0 && bench.log.begun == 0);
+
+    // 옆으로 넘겨 앞의 표시가 화면 밖에 있어도 같은 것끼리 모인다.
+    REQUIRE(bench.scale->SetRange({1.4, 11.4}) && bench.Paint());
+    CHECK(IsNamed(bench, 1, -16, 6) && !bench.view->NameBox(TrackItemId{3}));
+    // 확대하면 갈라진다.
+    REQUIRE(bench.scale->SetRange({1, 3}) && bench.Paint());
+    CHECK(IsNamed(bench, 1, 0, 14) && IsNamed(bench, 2, 60, 74) && IsNamed(bench, 3, 100, 114));
+}
+
+TEST(ToolElements_TrackLaneJoinsManyMarkers) {
+    TrackBench bench;
+    bench.tracks.styles[0].hasMarkers = true;
+    bench.tracks.styles[0].joinsMarkers = true;
+    // 같은 자리의 열둘이다. 툴팁은 열 줄과 나머지의 수다.
+    constexpr uint64 Count = 12;
+    for (uint64 id = 1; id <= Count; ++id) {
+        REQUIRE(bench.tracks.Add({TrackItemId{id}, 0, TrackItemKind::Marker, 9.0, 9.0, false,
+                                  id == Count ? StringView("9") : StringView("1")}));
+    }
+
+    // 오른쪽 끝에 걸쳐 왼쪽으로 넘어가면 앞의 것을 덮으므로 함께 모은다.
+    REQUIRE(bench.tracks.Add({TrackItemId{20}, 0, TrackItemKind::Marker, 9.8, 9.8, false, "Z"}));
+    REQUIRE(bench.MakeView());
+    CHECK(IsNamed(bench, 1, 360, 382) && !bench.view->NameBox(TrackItemId{20}));
+    REQUIRE(bench.Send(PointerEventType::Move, {370, 10}));
+    auto tip = bench.view->MakeToolTip();
+    const TextLabel* const label = tip ? FindTrackTipLabel(tip.Value().Get()) : nullptr;
+    CHECK(label != nullptr && label->GetText() == "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n3 more");
+}
+
+// 색이 같으면 그 색이고 섞이면 회색이다. 오른쪽 누르기와 두 번 누르기도 빈 곳으로 간다.
+TEST(ToolElements_TrackLaneJoinedMarkerColorAndClicks) {
+    TrackBench bench;
+    bench.tracks.styles[0].hasMarkers = true;
+    bench.tracks.styles[0].joinsMarkers = true;
+    const auto add = [&](uint64 id, double time, StringView name, ThemeSlot color) noexcept {
+        FakeItem item{TrackItemId{id}, 0, TrackItemKind::Marker, time, time, false, name};
+        item.color = ColorRef::FromTheme(color);
+        return bench.tracks.Add(item);
+    };
+    REQUIRE(add(1, 1.0, "1", ThemeSlot::AccentBlue) && add(2, 1.1, "2", ThemeSlot::AccentBlue) &&
+            add(3, 5.0, "3", ThemeSlot::AccentBlue) && add(4, 5.1, "4", ThemeSlot::AccentPink) &&
+            bench.MakeView());
+    // left에서 시작하는 상자 가운데 color의 RGB로 그린 것이 있는지다.
+    const auto isPainted = [&](float left, ThemeSlot color) noexcept {
+        PaintList list(bench.allocator);
+        CHECK(bench.view->OnPaint(list, 0));
+        const LinearColor expected = list.Theme().Get(color);
+        for (const PaintBox& box : list.Boxes()) {
+            if (Near(box.geometry.render.Apply({0, 0}).x, left) && Near(box.color.r, expected.r) &&
+                Near(box.color.g, expected.g) && Near(box.color.b, expected.b)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    CHECK(isPainted(40, ThemeSlot::AccentBlue) && !isPainted(40, ThemeSlot::AccentGray));
+    CHECK(isPainted(200, ThemeSlot::AccentGray) && !isPainted(200, ThemeSlot::AccentBlue));
+
+    int32 empty = 0;
+    const auto count = [&](const PointerEvent&, double, const TrackHit& hit) noexcept {
+        empty += hit.id == TrackItemId::None ? 1 : 0;
+    };
+    bench.view->SetOnRightClick(TrackLaneView::ClickHandler::CreateLambda(count));
+    bench.view->SetOnDoubleClick(TrackLaneView::ClickHandler::CreateLambda(count));
+    REQUIRE(bench.Click({50, 10}, input::MouseButton::Right));
+    CHECK(empty == 1 && bench.view->SelectedCount() == 0);
+    PointerEvent twice{PointerEventType::Down, {50, 10}};
+    twice.clickCount = 2;
+    REQUIRE(bench.app.RoutePointer(twice));
+    CHECK(empty == 2 && bench.view->SelectedCount() == 0);
+}
+
 TEST(ToolElements_TrackLaneKeyNames) {
     TrackBench bench;
     bench.tracks.styles[1].keyNames = true;
@@ -452,6 +564,54 @@ TEST(ToolElements_TrackLaneDoubleClick) {
     CHECK(calls == 2);
 }
 
+TEST(ToolElements_TrackLaneClick) {
+    TrackBench bench;
+    REQUIRE(bench.Make());
+    int32 calls = 0;
+    double time = -1;
+    TrackHit clicked;
+    const auto listen = [&]() noexcept {
+        bench.view->SetOnClick(TrackLaneView::ClickHandler::CreateLambda(
+            [&](const PointerEvent&, double at, const TrackHit& hit) noexcept {
+                ++calls;
+                time = at;
+                clicked = hit;
+            }));
+    };
+    listen();
+    // 누를 때가 아니라 뗄 때 알린다.
+    REQUIRE(bench.Send(PointerEventType::Down, {100, 10}));
+    CHECK(calls == 0 && bench.Selected(1));
+    REQUIRE(bench.Send(PointerEventType::Up, {100, 10}));
+    CHECK(calls == 1 && Near(time, 2.5) && IsHit(clicked, 1));
+    // 이미 고른 것을 다시 눌러도, 읽기 전용 항목도, 빈 곳도 알린다.
+    REQUIRE(bench.Click({100, 10}));
+    CHECK(calls == 2);
+    REQUIRE(bench.Click({60, 50}));
+    CHECK(calls == 3 && IsHit(clicked, 3));
+    REQUIRE(bench.Click({300, 30}));
+    CHECK(calls == 4 && IsHit(clicked, 0) && Near(time, 7.5));
+
+    // 끌기, 끌 수 없는 항목을 끌려 한 것, 취소, 오른쪽, 수정 키는 누름이 아니다.
+    REQUIRE(bench.Drag({100, 10}, {140, 10}) && bench.Drag({60, 50}, {100, 50}) &&
+            bench.Drag({300, 25}, {340, 35}));
+    REQUIRE(bench.Click({140, 10}, input::MouseButton::Right));
+    REQUIRE(bench.Send(PointerEventType::Down, {140, 10}) && bench.Tap(input::Key::Escape) &&
+            bench.Send(PointerEventType::Up, {140, 10}));
+    REQUIRE(bench.Key(input::Key::LeftShift) && bench.Click({140, 10}) && bench.Click({300, 30}) &&
+            bench.Key(input::Key::LeftShift, false));
+    CHECK(calls == 4);
+
+    // 처리기는 실행되는 동안에 뗄 수 있다.
+    bench.view->SetOnClick(TrackLaneView::ClickHandler::CreateLambda(
+        [&](const PointerEvent&, double, const TrackHit&) noexcept {
+            ++calls;
+            bench.view->SetOnClick({});
+        }));
+    REQUIRE(bench.Click({140, 10}) && bench.Click({140, 10}));
+    CHECK(calls == 5);
+}
+
 TEST(ToolElements_TrackLaneTellsTheDraggedTime) {
     TrackBench bench;
     REQUIRE(bench.Make());
@@ -523,6 +683,44 @@ TEST(ToolElements_TrackLaneInsertMark) {
     ++bench.tracks.revision;
     REQUIRE(bench.Paint());
     CHECK(!bench.view->FindLane({100, 30}) && bench.view->FindTime({100, 30}));
+}
+
+// 줄의 글은 항목이 없어도, 옆으로 넘겨도 왼쪽 끝에 있다. 소스가 그리는 줄에도 있다.
+TEST(ToolElements_TrackLaneCaptions) {
+    TrackBench bench;
+    bench.drawsText = true;
+    REQUIRE(bench.Make());
+    const auto count = [&](float left) noexcept {
+        PaintList list(bench.allocator);
+        CHECK(bench.view->OnPaint(list, 0));
+        usize found = 0;
+        for (const PaintBox& box : list.Boxes()) {
+            const Vec2 at = box.geometry.render.Apply({0, 0});
+            // 항목이 없는 둘째 줄(20–40 px)의 왼쪽 끝이다.
+            found += at.x < left && at.y >= 20 && at.y + box.geometry.size.y <= 40 ? 1u : 0u;
+        }
+
+        return found;
+    };
+    bench.tracks.items.Clear();
+    ++bench.tracks.revision;
+    REQUIRE(bench.Paint());
+    const usize empty = count(200);
+    bench.tracks.captionLane = 1;
+    ++bench.tracks.revision;
+    REQUIRE(bench.Paint());
+    const usize shown = count(200);
+    CHECK(shown > empty);
+    REQUIRE(bench.scale->SetRange({5, 6}) && bench.Paint());
+    CHECK(count(200) == shown);
+    bench.tracks.styles[1].sourcePainted = true;
+    ++bench.tracks.revision;
+    REQUIRE(bench.Paint());
+    CHECK(count(200) == shown);
+    bench.tracks.captionLane = 0;
+    ++bench.tracks.revision;
+    REQUIRE(bench.Paint());
+    CHECK(count(200) == empty);
 }
 
 TEST(ToolElements_TrackLaneSourcePaints) {

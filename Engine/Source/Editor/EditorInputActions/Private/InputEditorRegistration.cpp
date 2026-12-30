@@ -123,6 +123,7 @@ Result<void> InputEditorRegistration::Register(const Shell& shell,
 }
 
 void InputEditorRegistration::Release() noexcept {
+    naming_.Reset();
     menuOwner_.Reset();
     // 종류의 미리듣기가 preview_를 부르므로 종류를 먼저 놓는다.
     for (AssetKindToken& kind : kinds_) {
@@ -445,7 +446,7 @@ void InputEditorRegistration::CreateContextFrom(Span<const AssetId> actions,
         auto chosen = SharedPtr<Array<AssetId>>::TryMake(allocator_, allocator_);
         done = chosen ? chosen.Value()->TryAppend(actions) : Result<void>::Failure(chosen.Error());
         if (done) {
-            done = browsing->BeginCreate(
+            auto begun = browsing->BeginCreate(
                 {.folder = folder.View(),
                  .name = name.View(),
                  .type = ObjectTypeIdOf<input::InputContext>(),
@@ -453,6 +454,11 @@ void InputEditorRegistration::CreateContextFrom(Span<const AssetId> actions,
                      [this, kept = chosen.Value()](const AssetCreateArgs& args) noexcept {
                          return CreateContext(args.path, kept->View());
                      })});
+            if (begun) {
+                naming_ = Move(begun.Value());
+            } else {
+                done = Result<void>::Failure(begun.Error());
+            }
         }
     } else if (done) {
         done = folder.TryAppend("/");

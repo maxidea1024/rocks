@@ -1,10 +1,10 @@
 #include "AnimationCompositionSelection.h"
 
 #include "../EditorAnimationLog.h"
+#include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
-#include "AnimationCompositionItem.h"
-#include "AnimationCompositionTracks.h"
+#include "AnimationCompositionWorkspace.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -12,21 +12,10 @@
 
 namespace rocks::editor {
 
-namespace animation_composition_selection {
-
-void ShowAllRows(AnimationTimelineView& timeline, AnimationCompositionTracks& tracks) noexcept {
-    timeline.ClearFilter();
-    tracks.ShowAllRows();
-    timeline.Lanes().Refresh();
-}
-
-} // namespace animation_composition_selection
-
 Result<void> ReadAnimationCompositionSelection(const ui::TrackLaneView& lanes,
                                                const AnimationCompositionEdits& edits,
                                                AnimationCompositionSelection& out) noexcept {
-    out.sections.Clear();
-    out.segments.Clear();
+    out.Clear();
     Result<void> done = Result<void>::Success();
     lanes.ForEachSelected([&](ui::TrackItemId id) noexcept {
         const uint32 number = NumberOfTrackItem(id);
@@ -34,15 +23,19 @@ Result<void> ReadAnimationCompositionSelection(const ui::TrackLaneView& lanes,
             return;
         }
 
-        if (KindOfTrackItem(id) == AnimationCompositionItemKind::Section) {
+        if (KindOfTrackItem(id) == AnimationTimelineItemKind::Section) {
             const Optional<uint32> section = edits.FindSection(number);
             done = section ? out.sections.TryPushBack(*section) : Move(done);
-        } else if (KindOfTrackItem(id) == AnimationCompositionItemKind::Segment) {
+        } else if (KindOfTrackItem(id) == AnimationTimelineItemKind::Segment) {
             const auto segment = edits.FindSegment(number);
             done = segment ? out.segments.TryPushBack(*segment) : Move(done);
+        } else if (KindOfTrackItem(id) == AnimationTimelineItemKind::Event) {
+            const Optional<uint32> event = edits.FindEvent(number);
+            done = event ? out.events.TryPushBack(*event) : Move(done);
         }
     });
     out.sections.Sort();
+    out.events.Sort();
     // 줄의 세그먼트는 시작 순서로 놓여 있다.
     out.segments.Sort([](const AnimationCompositionSegmentIndex& left,
                          const AnimationCompositionSegmentIndex& right) noexcept {
@@ -51,50 +44,21 @@ Result<void> ReadAnimationCompositionSelection(const ui::TrackLaneView& lanes,
     return done;
 }
 
-void SelectAnimationCompositionItems(AnimationTimelineView& timeline,
-                                     AnimationCompositionTracks& tracks,
-                                     Span<const ui::TrackItemId> items) noexcept {
-    if (items.IsEmpty()) {
-        return;
+AnimationCompositionSelection
+ReadAnimationCompositionSelection(const AnimationCompositionWorkspace& workspace,
+                                  Allocator& allocator) noexcept {
+    AnimationCompositionSelection picked(allocator);
+    // 다시 읽어야 번호가 지금 에셋의 자리를 가리킨다.
+    (void)workspace.edits->Revision();
+    if (auto read = ReadAnimationCompositionSelection(workspace.timeline->Lanes(), *workspace.edits,
+                                                      picked);
+        !read) {
+        Log::Warning(LogEditorAnimation, "The selected timeline items could not be read: {Error}",
+                     ErrorCodeName(read.Error()));
+        picked.Clear();
     }
 
-    ui::TrackLaneView& lanes = timeline.Lanes();
-    lanes.Refresh();
-    ui::TrackItem item;
-    for (const ui::TrackItemId id : items) {
-        if (!tracks.FindItem(id, item)) {
-            animation_composition_selection::ShowAllRows(timeline, tracks);
-            break;
-        }
-    }
-
-    ui::SelectMode mode = ui::SelectMode::Replace;
-    for (const ui::TrackItemId id : items) {
-        if (auto selected = lanes.Select(id, mode); !selected) {
-            Log::Warning(LogEditorAnimation, "The timeline item could not be selected: {Error}",
-                         ErrorCodeName(selected.Error()));
-            return;
-        }
-
-        mode = ui::SelectMode::Add;
-    }
-
-    if (const auto lane = tracks.FindItem(items[0], item)) {
-        timeline.RevealLane(lane.Value());
-        timeline.RevealTime(item.start);
-    }
-}
-
-void ShowAnimationCompositionTrack(AnimationTimelineView& timeline,
-                                   AnimationCompositionTracks& tracks, uint32 track) noexcept {
-    timeline.Lanes().Refresh();
-    if (!tracks.LaneOfTrack(track)) {
-        animation_composition_selection::ShowAllRows(timeline, tracks);
-    }
-
-    if (const Optional<usize> lane = tracks.LaneOfTrack(track)) {
-        timeline.RevealLane(*lane);
-    }
+    return picked;
 }
 
 } // namespace rocks::editor

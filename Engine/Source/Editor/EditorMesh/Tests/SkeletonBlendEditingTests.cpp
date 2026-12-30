@@ -2,10 +2,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/SkeletonBlendProfiles.h"
 #include "SkeletonSocketEditTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <SkeletonView/SkeletonBlendProfiles.h>
 
 // 스킨 메시 창의 블렌드 프로필 편집 시험이다(Docs/Design/MeshEditor 17.9절 MX9e3): 만들기, 이름
 // 바꾸기, 지우기, 값과 자손까지, 바뀐 것이 없음, 고칠 수 없는 것.

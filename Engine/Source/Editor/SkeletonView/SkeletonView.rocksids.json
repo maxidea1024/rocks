@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::SkeletonViewSettings::boneDrawMode",
+      "id": "c050873866b9405d96bc97d24c4462f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SkeletonViewSettings::flattenWhenFiltering",
+      "id": "dc983db5e26948169a178b304521cd5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SkeletonViewSettings::hideParentsWhenFiltering",
+      "id": "56e3af5be60543d8bc4982b48b23cfe4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SkeletonViewSettings::localAxesMode",
+      "id": "8aba70e9ad5e463f8373a8ad4aed108a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SkeletonViewSettings::multiColorBones",
+      "id": "1936fa13da634821a5a27fddb3ddb441",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SkeletonViewSettings::showBoneIndex",
+      "id": "3d7fd18dad6344bb890d585ad2ce53a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::BoneDrawMode",
+      "id": "ec72cfdf47fc412ebedd26a6e3cb297d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::LocalAxesMode",
+      "id": "59ba9cb333b6447ba70a44ceb5b1efeb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SkeletonViewSettings",
+      "id": "c3f1a21db8834a45b7809245c7bf516b",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

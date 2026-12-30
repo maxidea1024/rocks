@@ -47,7 +47,9 @@ internal sealed class RecordCheckpoints(IncrementalStore store, Func<Cancellatio
             while (!InputsChanged)
             {
                 await schedule.Next(stop);
-                await Task.Factory.StartNew(() => TakeInBackground(stop), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                // 이어지는 코드(여기와, 이 작업을 기다리는 빌드의 끝)가 우선순위를 낮춘 스레드에서 돌지 않게 한다.
+                await Task.Factory.StartNew(() => TakeInBackground(stop), CancellationToken.None,
+                    TaskCreationOptions.LongRunning | TaskCreationOptions.RunContinuationsAsynchronously, TaskScheduler.Default);
                 schedule.Taken?.Invoke();
             }
         }
@@ -56,10 +58,11 @@ internal sealed class RecordCheckpoints(IncrementalStore store, Func<Cancellatio
         }
     }
 
-    // 자기 스레드에서만 부른다(우선순위를 바꾼다).
+    // 자기 스레드에서만 부른다(우선순위를 바꾼다). 취소되면 빌드의 끝이 이 확인을 기다리므로 우선순위를 되돌려 곧 끝나게 한다.
     private void TakeInBackground(CancellationToken stop)
     {
         Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+        using CancellationTokenRegistration hurry = stop.Register(thread => ((Thread)thread!).Priority = ThreadPriority.Normal, Thread.CurrentThread);
         Take(stop);
     }
 

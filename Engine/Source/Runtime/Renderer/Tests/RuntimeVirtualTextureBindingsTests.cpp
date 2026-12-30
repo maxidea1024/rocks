@@ -176,6 +176,42 @@ TEST(RuntimeVirtualTextureBindings_GiveTheTextureOfTheScene) {
     CHECK(bench.graphs.device.ValidationErrorCount() == 0);
 }
 
+// 칸으로 나누는 가상 텍스처는 그렇게 읽는 slot에만 묶는다.
+TEST(RuntimeVirtualTextureBindings_AdaptiveReadsAdaptive) {
+    Bench bench;
+    RuntimeVirtualTextureBindings bindings(bench.graphs.allocator);
+    RenderVirtualTextureVolumeDesc volume = VolumeDesc();
+    volume.values.isAdaptive = true;
+    REQUIRE(bench.opened && bench.Add(volume) && bench.Frames(2));
+    REQUIRE(bench.Frame([&](const SceneGpuFrame& frame) noexcept {
+        bindings.BeginGraph(frame.number);
+        bindings.OpenScene(frame, FirstScene, bench.runtimeTextures, bench.textures);
+        auto adaptive = bindings.Find(frame.graph, Texture, BaseColor, true);
+        auto plain = bindings.Find(frame.graph, Texture, BaseColor, false);
+        REQUIRE(adaptive && plain);
+        CHECK(adaptive.Value().isBound && !adaptive.Value().isMismatched);
+        CHECK(!plain.Value().isBound && plain.Value().isMismatched);
+        bindings.CloseScene();
+    }));
+}
+
+// 거꾸로 보통의 가상 텍스처는 칸으로 나눈 것을 읽는 slot에 묶지 않는다.
+TEST(RuntimeVirtualTextureBindings_PlainReadsPlain) {
+    Bench bench;
+    RuntimeVirtualTextureBindings bindings(bench.graphs.allocator);
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(2));
+    REQUIRE(bench.Frame([&](const SceneGpuFrame& frame) noexcept {
+        bindings.BeginGraph(frame.number);
+        bindings.OpenScene(frame, FirstScene, bench.runtimeTextures, bench.textures);
+        auto adaptive = bindings.Find(frame.graph, Texture, BaseColor, true);
+        auto plain = bindings.Find(frame.graph, Texture, BaseColor, false);
+        REQUIRE(adaptive && plain);
+        CHECK(!adaptive.Value().isBound && adaptive.Value().isMismatched);
+        CHECK(plain.Value().isBound && !plain.Value().isMismatched);
+        bindings.CloseScene();
+    }));
+}
+
 // 할당에 실패하면 오류를 돌려주고, 다음 부르기는 온전하다.
 TEST(RuntimeVirtualTextureBindings_ReportAllocationFailures) {
     Bench bench;

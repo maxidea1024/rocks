@@ -1,3 +1,4 @@
+#include <Renderer/VirtualTextureCells.h>
 #include <Renderer/VirtualTextureSampling.h>
 
 #include "PowerOfTwo.h"
@@ -9,15 +10,19 @@ MakeVirtualTextureLookupConstants(const VirtualTextureDesc& desc,
                                   const VirtualTexturePoolLayout& layout, IntVec2 poolTiles,
                                   uint32 space, float mipBias, uint32 maxAnisotropy) noexcept {
     const float padded = static_cast<float>(layout.PaddedTileSize());
+    const bool usesCells = desc.isAdaptive && UsesVirtualTextureCells(desc.columns, desc.rows);
+    const uint32 cellLevels =
+        usesCells ? MakeVirtualTextureTableLayout(desc.columns, desc.rows).cellLevels : 0;
     VirtualTextureLookupConstants constants{};
     constants.pages =
         shader::ShaderFloat4{static_cast<float>(desc.columns), static_cast<float>(desc.rows),
                              static_cast<float>(desc.maxLevel), mipBias};
     constants.tile = shader::ShaderFloat4{static_cast<float>(layout.tileSize), padded,
                                           static_cast<float>(space), 1.0f};
-    constants.pool = shader::ShaderFloat4{1.0f / (static_cast<float>(poolTiles.x) * padded),
-                                          1.0f / (static_cast<float>(poolTiles.y) * padded),
-                                          static_cast<float>(maxAnisotropy), 0.0f};
+    constants.pool =
+        shader::ShaderFloat4{1.0f / (static_cast<float>(poolTiles.x) * padded),
+                             1.0f / (static_cast<float>(poolTiles.y) * padded),
+                             static_cast<float>(maxAnisotropy), static_cast<float>(cellLevels)};
     return constants;
 }
 

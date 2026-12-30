@@ -42,6 +42,58 @@ Result<uint64> RenderTargetReadQueue::Request(render::RenderHandle texture,
     return Result<uint64>::Success(nextNumber_++);
 }
 
+Result<uint64> RenderTargetReadQueue::RequestHeld(render::RenderHandle texture,
+                                                  const graphics::TextureDesc& desc,
+                                                  uint32 mipLevel, uint32 layer) noexcept {
+    auto number = Request(texture, desc, mipLevel, layer);
+    if (number) {
+        entries_.Last().state = State::Held;
+    }
+
+    return number;
+}
+
+Result<void> RenderTargetReadQueue::PostHeld(uint64 number) noexcept {
+    for (Entry& entry : entries_) {
+        if (entry.number != number) {
+            continue;
+        }
+
+        if (entry.state == State::Held) {
+            Post(entry);
+        }
+
+        return entry.state == State::Failed ? Result<void>::Failure(entry.error)
+                                            : Result<void>::Success();
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> RenderTargetReadQueue::Check(uint64 number) const noexcept {
+    using Checked = Result<void>;
+    if (shutDown_) {
+        return Checked::Failure(ErrorCode::ShuttingDown);
+    }
+
+    for (const Entry& entry : entries_) {
+        if (entry.number != number) {
+            continue;
+        }
+
+        switch (entry.state) {
+        case State::Done:
+            return Checked::Success();
+        case State::Failed:
+            return Checked::Failure(entry.error);
+        default:
+            return Checked::Failure(ErrorCode::NotReady);
+        }
+    }
+
+    return Checked::Failure(ErrorCode::NotFound);
+}
+
 void RenderTargetReadQueue::Post(Entry& entry) noexcept {
     auto posted =
         lane_.RequestReadback(entry.texture, RenderTargetReadbackTag, entry.mipLevel, entry.layer);
@@ -63,8 +115,16 @@ void RenderTargetReadQueue::PostAll() noexcept {
 
 void RenderTargetReadQueue::PostReadsOf(render::RenderHandle texture) noexcept {
     for (Entry& entry : entries_) {
-        if (entry.state == State::Queued && entry.texture == texture) {
+        if (entry.texture != texture) {
+            continue;
+        }
+
+        if (entry.state == State::Queued) {
             Post(entry);
+        } else if (entry.state == State::Held) {
+            // 앞선 쓰기가 끝나기 전에 텍스처가 없어진다. 지금 읽으면 틀린 내용이다.
+            entry.error = ErrorCode::StaleHandle;
+            entry.state = State::Failed;
         }
     }
 }
@@ -150,7 +210,7 @@ Result<RenderTargetRead> RenderTargetReadQueue::Take(uint64 number) noexcept {
             continue;
         }
 
-        if (entry.state == State::Queued || entry.state == State::Posted) {
+        if (entry.state != State::Done && entry.state != State::Failed) {
             return Taken::Failure(ErrorCode::NotReady);
         }
 

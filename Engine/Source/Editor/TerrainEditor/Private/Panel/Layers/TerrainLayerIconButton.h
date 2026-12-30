@@ -28,8 +28,10 @@ Result<SharedPtr<ui::Button>> MakeTerrainLayerIconButton(Allocator& allocator,
                                                          ui::VectorImageKey icon,
                                                          const Text& toolTip) noexcept;
 
-// MakeTerrainLayerIconButton이 만든 단추의 그림을 바꾼다. 다른 단추면 InvalidArgument다.
-Result<void> SetTerrainLayerButtonIcon(ui::Button& button, ui::VectorImageKey icon) noexcept;
+// MakeTerrainLayerIconButton이 만든 단추의 그림을 바꾼다. 꺼진 상태는 opacity를 낮춰 보인다. 다른
+// 단추면 InvalidArgument다.
+Result<void> SetTerrainLayerButtonIcon(ui::Button& button, ui::VectorImageKey icon,
+                                       float opacity = 1.0f) noexcept;
 
 } // namespace rocks
 

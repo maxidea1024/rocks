@@ -295,6 +295,18 @@ TEST(ToolElements_CurveViewPansZoomsAndFits) {
     CHECK(Near(bench.view->Space().Time().min, 0.5) && Near(bench.view->Space().Time().max, 9.5));
     CHECK(Near(bench.view->Space().Value().min, -0.25));
     CHECK(bench.view->SetView({1, 0}, {0, 1}).Error() == ErrorCode::InvalidArgument);
+    // 보던 범위가 마침 키의 범위와 같아도 여백을 둔다. 맞추지 않는 축은 그대로다.
+    REQUIRE(bench.view->SetView({2, 8}, {-0.5, 0.5}));
+    bench.view->FitAll();
+    CHECK(Near(bench.view->Space().Time().min, 0.5) && Near(bench.view->Space().Time().max, 9.5));
+    CHECK(Near(bench.view->Space().Value().min, -0.75));
+    CHECK(Near(bench.view->Space().Value().max, 0.75));
+    REQUIRE(bench.view->SetView({2, 8}, {-0.5, 0.5}));
+    bench.view->ClearSelection();
+    bench.view->FitTime();
+    CHECK(Near(bench.view->Space().Time().min, 0.5) && Near(bench.view->Space().Time().max, 9.5));
+    CHECK(Near(bench.view->Space().Value().min, -0.5) &&
+          Near(bench.view->Space().Value().max, 0.5));
 }
 
 TEST(ToolElements_CurveViewFitsAfterTheFirstLayout) {

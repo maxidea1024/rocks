@@ -8,6 +8,7 @@
 #include <NodeGraph/GraphIdMapping.h>
 #include <NodeGraph/GraphMenu.h>
 #include <NodeGraph/GraphMenuSink.h>
+#include <NodeGraph/GraphPasteContext.h>
 #include <NodeGraph/GraphPinValue.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodeNameCheck.h>
@@ -140,11 +141,11 @@ public:
 
     // 붙인 노드가 문서에 들어가기 전에 속성을 고친다(9.4절 GD-V147 — 겹치지 않아야 하는
     // 이름·식별자, 함께 붙인 노드를 가리키는 필드. UE PostCopyNode). view는 붙이기 전 문서이고
-    // nodes[i]는 ids[i]의 새 노드다(조각 순서, id는 이미 새 것). 고칠 수 있는 것은
+    // nodes[i]는 context.ids[i]의 새 노드다(조각 순서, id는 이미 새 것). 고칠 수 있는 것은
     // properties뿐이다. 새 식별자는 source에서 받는다. 속성을 읽지 못한 노드는 그대로 둔다. 기본은
     // 아무것도 고치지 않는다. 오류: 할당 실패·새 id 실패(붙여넣기 전체가 실패한다).
     virtual Result<void> AdjustPastedNodes(const GraphReadView& view,
-                                           Span<const GraphIdMapping> ids, GraphIdSource& source,
+                                           const GraphPasteContext& context, GraphIdSource& source,
                                            Allocator& allocator,
                                            Span<GraphNode> nodes) const noexcept;
 

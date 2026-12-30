@@ -545,22 +545,22 @@
       "source": "2 lights"
     },
     "LevelEditor.Viewport.PageLevelFive": {
-      "source": "Mip level 5 or 11"
+      "source": "Mip level 5, 11 or 17"
     },
     "LevelEditor.Viewport.PageLevelFour": {
-      "source": "Mip level 4 or 10"
+      "source": "Mip level 4, 10 or 16"
     },
     "LevelEditor.Viewport.PageLevelOne": {
-      "source": "Mip level 1 or 7"
+      "source": "Mip level 1, 7, 13 or 19"
     },
     "LevelEditor.Viewport.PageLevelThree": {
-      "source": "Mip level 3 or 9"
+      "source": "Mip level 3, 9 or 15"
     },
     "LevelEditor.Viewport.PageLevelTwo": {
-      "source": "Mip level 2 or 8"
+      "source": "Mip level 2, 8, 14 or 20"
     },
     "LevelEditor.Viewport.PageLevelZero": {
-      "source": "Mip level 0, 6 or 12"
+      "source": "Mip level 0, 6, 12 or 18"
     },
     "LevelEditor.Viewport.RebuildLighting": {
       "source": "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt objects}})",

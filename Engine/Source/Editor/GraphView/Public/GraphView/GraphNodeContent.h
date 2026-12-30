@@ -5,8 +5,10 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
 #include <GraphView/GraphNodeControls.h>
+#include <GraphView/GraphNodeForm.h>
 #include <GraphView/GraphNodeInnerPins.h>
 #include <GraphView/GraphNodePinValue.h>
+#include <GraphView/GraphNodePresentation.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphDocument.h>
@@ -71,6 +73,14 @@ struct GraphNodeContent {
     LinearColor titleColor;
     // 점으로 그리는 재경유인지다(11.4.15절 GD-V121 — 입력 하나와 출력 하나를 갖는다).
     bool reroute = false;
+    // 보이는 꼴이다(11.4.23절 GD-V167). 등록한 꼴을 쓸 수 없는 노드는 상자다.
+    GraphNodeForm form = GraphNodeForm::Box;
+    // 핀의 수가 등록한 꼴과 맞지 않아 상자로 보인다. 캔버스가 노드마다 한 번 알린다.
+    bool formMismatch = false;
+    // 테두리 노드의 모서리다(GraphNodeShape::cornerRadius).
+    float cornerRadius = 0.0f;
+    // 아이콘과 그 밖에 노드마다 다른 모양이다. 상자면 쓰지 않는다.
+    GraphNodePresentation presentation;
     Array<GraphNodePinContent> inputs;
     Array<GraphNodePinContent> outputs;
     // 연결이 있는데 숨긴 핀이다. 이 핀의 연결선은 그리지 않는다.
@@ -102,6 +112,8 @@ struct GraphNodeContent {
     // 본문을 그래프가 바뀔 때마다 다시 만들지다(NodeLayout::bodyLive — 본문이 없는 노드는 거짓).
     bool bodyLive = false;
     Vec2 bodySize{};
+    // 실행 칸의 크기다(11.4.24절 — GraphNodeLiveContentSource). 0이면 없다.
+    Vec2 liveSize{};
     // 말풍선이다(NodeLayout::bubble·bubbleVisible).
     Text bubble;
     bool bubbleVisible = false;
@@ -113,6 +125,11 @@ struct GraphNodeContent {
     uint32 nestedIssueCount = 0;
     nodegraph::GraphDiagnosticSeverity nestedIssueSeverity =
         nodegraph::GraphDiagnosticSeverity::Info;
+
+    // 제목을 보이는 꼴인가다. 재경유 점과 연결 노드는 그림만 있다.
+    bool ShowsTitle() const noexcept {
+        return !reroute && form != GraphNodeForm::Link;
+    }
 };
 
 } // namespace rocks::editor

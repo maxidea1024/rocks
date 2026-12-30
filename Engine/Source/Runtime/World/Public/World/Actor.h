@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Rotator.h>
@@ -34,6 +35,7 @@ struct LevelStripAccess;
 struct EntityRemapAccess;
 } // namespace detail
 
+class ActorDuplicateContext;
 class SceneComponent;
 
 // World에 배치되는 게임플레이 객체의 기반이다. World가 생성하고 Level이 소유하며, Actor는 자기
@@ -490,6 +492,39 @@ public:
     virtual bool IsListedInOutliner() const noexcept {
         return true;
     }
+
+    // 편집기가 이 Actor를 복제해도 되는지다(UE AActor::ShouldExport — Docs/Design/RocksStrata/
+    // 59-ActorDuplicate.ko.md STD424). 기본은 Outliner에 보이고 레벨 스크립트가 아닌 Actor다.
+    // World가 하나만 있다고 보는 Actor와, 혼자서는 뜻이 없는 다른 Actor의 일부(지형의 region)가
+    // 거짓으로 재정의한다. 주인이 AppendDuplicateParts로 부르면 거짓이어도 함께 복제된다.
+    virtual bool CanBeDuplicated() const noexcept {
+        return IsListedInOutliner() && !IsLevelScript();
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 이 Actor를 복제할 때 반드시 함께 복제할, 이 Actor의 일부인 Actor를 out 끝에 더한다(지형의
+    // region — Docs/Design/Terrain 19.3절). 부착한 자식은 일부가 아니다. World를 바꾸지 않는다.
+    // 둘이 같은 Actor를 일부라고 하거나 같은 것을 두 번 더하면 복제가 실패한다. 오류를 돌려주면
+    // 복제가 실패한다.
+    //
+    // 사용 예:
+    //   Result<void> Board::AppendDuplicateParts(Array<ObjectHandle>& out) const noexcept {
+    //       return out.TryAppend(tiles_.View());
+    //   }
+    virtual Result<void> AppendDuplicateParts(Array<ObjectHandle>& out) const noexcept {
+        (void)out;
+        return Result<void>::Success();
+    }
+
+    // 이 Actor가 방금 만든 사본일 때, 필드와 부착과 자리와 이름을 모두 쓴 뒤 등록하기 앞에 한 번
+    // 부른다(Docs/Design/Terrain 19.3절). 이 Actor의 component보다 먼저다. 복제하면 새 값이어야
+    // 하는 것을 고친다. World에 Actor나 component를 더하거나 빼지 않는다. 파생은 기반을 부른다.
+    // 오류면 복제 전체가 실패한다. undo와 redo는 부르지 않는다.
+    virtual Result<void> OnDuplicated(ActorDuplicateContext& context) noexcept {
+        (void)context;
+        return Result<void>::Success();
+    }
+#endif
 
     // viewport에서 이 Actor의 그림을 눌렀을 때 고를 Actor다(Docs/Design/RocksStrata 42.9절 4).
     // 기본은 자신이다. 다른 Actor가 만들어 보이는 Actor(지형 spline의 메시)가 만든 Actor를

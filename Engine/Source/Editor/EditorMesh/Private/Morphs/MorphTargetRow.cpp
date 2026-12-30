@@ -1,7 +1,6 @@
 #include "MorphTargetRow.h"
 
 #include "../EditorMeshLog.h"
-#include "../Skeleton/SkeletonNameHighlight.h"
 #include "MorphTargetList.h"
 #include "MorphTargetState.h"
 
@@ -11,6 +10,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Loc.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <SkeletonView/SkeletonNameHighlight.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/SpinBox.h>

@@ -802,28 +802,35 @@ Result<void> RenderSceneSubsystem::NoteEditorPickFrame(uint64 frame) noexcept {
     }
 
     entry->frame = frame;
+    entry->build = changesBuilt_;
     return Result<void>::Success();
+}
+
+const RenderSceneSubsystem::VisualizerPickFrame*
+RenderSceneSubsystem::FindPickFrame(uint64 frame) const noexcept {
+    // 0은 적지 못한 칸이다.
+    if (frame == 0) {
+        return nullptr;
+    }
+
+    for (const VisualizerPickFrame& entry : visualizerPickFrames_) {
+        if (entry.frame == frame) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
 }
 
 Optional<ObjectHandle>
 RenderSceneSubsystem::FindVisualizerComponent(uint64 frame, uint32 element) const noexcept {
-    if (frame == 0 || element == 0) {
+    const VisualizerPickFrame* entry = FindPickFrame(frame);
+    if (entry == nullptr || element == 0 || element > entry->components.Size() ||
+        entry->components[element - 1].IsNull()) {
         return NullOpt;
     }
 
-    for (const VisualizerPickFrame& entry : visualizerPickFrames_) {
-        if (entry.frame != frame) {
-            continue;
-        }
-
-        if (element > entry.components.Size() || entry.components[element - 1].IsNull()) {
-            return NullOpt;
-        }
-
-        return Optional<ObjectHandle>(entry.components[element - 1]);
-    }
-
-    return NullOpt;
+    return Optional<ObjectHandle>(entry->components[element - 1]);
 }
 
 Result<void> RenderSceneSubsystem::BuildSimpleElements(

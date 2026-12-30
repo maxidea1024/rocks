@@ -1,5 +1,6 @@
 #include <Animation/AnimationClip.generated.h>
 #include <AnimationRuntime/MorphTargetWeights.h>
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
@@ -16,19 +17,21 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "PoseUpdateRate.h"
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshAttributeModes.h"
 #include "SkeletalMeshBlendPlayback.h"
 #include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshDebugCurves.h"
+#include "SkeletalMeshDebugPose.h"
 #include "SkeletalMeshGivenPose.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshInertialPose.h"
 #include "SkeletalMeshPostProcess.h"
 #include "SkeletalMeshPreviewBase.h"
 #include "SkeletalMeshPreviewPose.h"
-#include "PoseUpdateRate.h"
 #include "SkeletalMeshShownPose.h"
 
 namespace rocks {
@@ -45,10 +48,10 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       clipExtraBones_(allocator), clipComponentBones_(allocator), clipEventHits_(allocator),
       blendEventHits_(allocator), clipEvents_(allocator), clipAllBones_(allocator),
       clipCurveValues_(allocator), clipChannels_(allocator), rootMotionSources_(allocator),
-      morphOverrideNames_(allocator), morphOverrideValues_(allocator),
-      previousMorphWeights_(allocator), bodies_(allocator), bodyBones_(allocator),
-      bodyWeights_(allocator), bodySimulating_(allocator), bodyScales_(allocator),
-      bodyInstanceSettings_(allocator), bodySceneMaterials_(allocator),
+      previewSlotLayers_(allocator), morphOverrideNames_(allocator),
+      morphOverrideValues_(allocator), previousMorphWeights_(allocator), bodies_(allocator),
+      bodyBones_(allocator), bodyWeights_(allocator), bodySimulating_(allocator),
+      bodyScales_(allocator), bodyInstanceSettings_(allocator), bodySceneMaterials_(allocator),
       bodyOverrideAssets_(allocator), bodyOverrideValues_(allocator),
       bodyOverrideStates_(allocator), bodyOverrideIndices_(allocator), constraints_(allocator),
       constraintValues_(allocator), boneBodies_(allocator), animationPose_(allocator),
@@ -235,6 +238,13 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
         return;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (debugPose_) {
+        WriteDebugMorphs(*shared, targets, weights);
+        return;
+    }
+#endif
+
     float maxWeight = 0.0f;
     bool hasMaxWeight = false;
     // 커브 갈래(38.10절 CM7e2 — UE RefreshMorphTargets의 anim instance 커브): morph 커브인 target에
@@ -255,7 +265,7 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
     // follower는 자기 커브 대신 leader 커브다(자기 pose를 평가하지 않는다).
     const ObjectHandle leader = LeaderPoseComponent();
     if (leader.IsNull()) {
-        applyCurves(ShownChannels().curves);
+        applyCurves(ShownCurves());
     }
 
     // follower는 leader override가 먼저다(UE UpdateFollowerComponent :2486–2515). leader가
@@ -266,7 +276,7 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
                 // UE bPropagateCurvesToFollowers: leader 커브를 follower morph에 쓴다(38.10절
                 // CM7e3 — follower는 자기 pose를 평가하지 않아 자기 커브가 없다).
                 if (component.propagateCurvesToFollowers_) {
-                    applyCurves(component.ShownChannels().curves);
+                    applyCurves(component.ShownCurves());
                 }
 
                 ApplyMorphOverrides(component.morphOverrideNames_.View(),

@@ -10,7 +10,8 @@ internal static class MetaProbeIdentity
     private static readonly string[] SparksBindingTypes =
         ["rocks::Asset", "probe::Mood", "probe::Secret", "probe::Cut", "probe::Sound", "probe::Thing", "probe::Sealed", "probe::Internal",
             "probe::Again", "probe::Vec3d", "probe::Both", "probe::Sword", "probe::Label", "probe::Empty", "probe::Bell", "probe::Quiet", "probe::Note",
-            "rocks::tags::Tag", "rocks::tags::TagSet", "probe::Gun", "probe::Rack", "probe::Order", "probe::Rush", "probe::Ticket", "probe::Sheet", "probe::Lone"];
+            "rocks::tags::Tag", "rocks::tags::TagSet", "probe::Gun", "probe::Rack", "probe::Order", "probe::Rush", "probe::Ticket", "probe::Sheet", "probe::Lone",
+            "probe::Brush", "probe::Stamp"];
 
     // Sparks binding 시험의 필드다.
     private static readonly string[] SparksBindingFields =
@@ -26,7 +27,7 @@ internal static class MetaProbeIdentity
             "probe::Thing::level", "rocks::tags::Tag::id", "rocks::tags::TagSet::tags", "probe::Thing::marker", "probe::Thing::traits",
             "probe::Thing::markers", "probe::Thing::byName", "probe::Thing::maybe", "probe::Thing::sets", "probe::Thing::kinds",
             "probe::Thing::byId", "probe::Thing::counts", "probe::Rack::kind", "probe::Thing::rack", "probe::Order::amount", "probe::Order::hidden",
-            "probe::Rush::hurry", "probe::Ticket::number"];
+            "probe::Rush::hurry", "probe::Ticket::number", "probe::Brush::size"];
 
     // 리플렉션 함수 시험(MetaTests.Functions)의 함수다.
     private static readonly string[] FunctionNames =
