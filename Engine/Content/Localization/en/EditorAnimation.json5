@@ -14,6 +14,9 @@
     "AnimationBlendEditor.Clip.BrowseFailed": {
       "source": "The animation clip could not be shown in the Asset Browser"
     },
+    "AnimationBlendEditor.Clip.NoEditor": {
+      "source": "Animation clips have no editor."
+    },
     "AnimationBlendEditor.Clip.OpenFailed": {
       "source": "The animation clip could not be opened"
     },
@@ -23,6 +26,9 @@
     "AnimationBlendEditor.Create.Failed": {
       "source": "The animation blend could not be created"
     },
+    "AnimationBlendEditor.Details.Analysis": {
+      "source": "Analysis"
+    },
     "AnimationBlendEditor.Details.AnalyzeSamples": {
       "source": "Analyze {Count, plural, one {# Sample} other {# Samples}}",
       "args": {
@@ -31,6 +37,9 @@
     },
     "AnimationBlendEditor.Details.AnalyzeSamplesToolTip": {
       "source": "Analyze all samples"
+    },
+    "AnimationBlendEditor.Details.AxisSettings": {
+      "source": "Axis Settings"
     },
     "AnimationBlendEditor.Details.BlendSamples": {
       "source": "Blend Samples"
@@ -435,10 +444,6 @@
     "AnimationBlendEditor.Sample.Animation": {
       "source": "Animation"
     },
-    "AnimationBlendEditor.Sample.Duplicate": {
-      "source": "Duplicate",
-      "note": "Button that copies a blend sample to the values measured from its animation."
-    },
     "AnimationBlendEditor.Sample.DuplicateToolTip": {
       "source": "Duplicate this sample and place it at the analyzed position"
     },
@@ -528,6 +533,9 @@
     },
     "AnimationCompositionEditor.Clip.BrowseFailed": {
       "source": "The animation clip could not be shown"
+    },
+    "AnimationCompositionEditor.Clip.NoEditor": {
+      "source": "Animation clips have no editor."
     },
     "AnimationCompositionEditor.Clip.OpenFailed": {
       "source": "The animation clip could not be opened"
@@ -625,7 +633,7 @@
       "note": "Choice of the next section: the composition ends after this section."
     },
     "AnimationCompositionEditor.Details.NothingSelected": {
-      "source": "Select a section or a segment to see its details"
+      "source": "Select a section, a segment or an event to see its details"
     },
     "AnimationCompositionEditor.Details.PlayRate": {
       "source": "Play Rate"
@@ -707,6 +715,9 @@
     "AnimationCompositionEditor.Edit.Failed": {
       "source": "The animation composition could not be changed."
     },
+    "AnimationCompositionEditor.Edit.MixedKinds": {
+      "source": "Select only events or only segments."
+    },
     "AnimationCompositionEditor.Edit.NameTaken": {
       "source": "The name, slot or section time is already used in the composition."
     },
@@ -731,6 +742,9 @@
     "AnimationCompositionEditor.Edit.UnknownAnimation": {
       "source": "Unknown Animation",
       "note": "Name of a copied animation that does not exist."
+    },
+    "AnimationCompositionEditor.Events.NoLength": {
+      "source": "Add an animation to a slot before you add an event."
     },
     "AnimationCompositionEditor.Issue.BaseClip": {
       "source": "The base pose clip of the additive animation is missing or uses a different skeleton."
@@ -881,6 +895,39 @@
     "AnimationCompositionEditor.Notice.ShortTrack": {
       "source": "This track ends before the longest track. It holds its last pose until the end."
     },
+    "AnimationCompositionEditor.Preview.Empty": {
+      "source": "Add an animation to see the preview"
+    },
+    "AnimationCompositionEditor.Preview.HasIssues": {
+      "source": "The composition has problems. Fix them to see the preview"
+    },
+    "AnimationCompositionEditor.Preview.LastValid": {
+      "source": "Preview is showing the last valid composition"
+    },
+    "AnimationCompositionEditor.Preview.MeshFailed": {
+      "source": "The preview mesh could not be loaded; see the log"
+    },
+    "AnimationCompositionEditor.Preview.MissingAsset": {
+      "source": "The composition uses an asset that no longer exists"
+    },
+    "AnimationCompositionEditor.Preview.NoMesh": {
+      "source": "No skeletal mesh uses this skeleton"
+    },
+    "AnimationCompositionEditor.Preview.NoSkeleton": {
+      "source": "The skeleton of this composition is missing"
+    },
+    "AnimationCompositionEditor.Preview.NotSaved": {
+      "source": "Save the composition to see the preview"
+    },
+    "AnimationCompositionEditor.Preview.PlayFailed": {
+      "source": "The composition could not be played; see the log"
+    },
+    "AnimationCompositionEditor.Preview.UpdateFailed": {
+      "source": "The preview could not be updated; see the log"
+    },
+    "AnimationCompositionEditor.Preview.ZeroRate": {
+      "source": "The Rate Scale of this composition is 0, so its time does not move"
+    },
     "AnimationCompositionEditor.Question.DeleteSyncSlot": {
       "source": "The composition takes its sync markers from the slot ''{Slot}''. If you delete the slot, the sync markers come from the first track.\n\nDo you want to delete the slot?"
     },
@@ -935,6 +982,50 @@
     "AnimationCompositionEditor.Section.ToolTip": {
       "source": "{Name}\nTime: {Time}"
     },
+    "AnimationCompositionEditor.Sections.Clear": {
+      "source": "Clear",
+      "note": "Button. It removes all links between the sections of a composition."
+    },
+    "AnimationCompositionEditor.Sections.ClearToolTip": {
+      "source": "Removes all links between the sections."
+    },
+    "AnimationCompositionEditor.Sections.Continues": {
+      "source": "The next section is {Name}. Click to choose another section."
+    },
+    "AnimationCompositionEditor.Sections.CreateDefault": {
+      "source": "Create Default",
+      "note": "Button. It links the sections of a composition in the order they are placed."
+    },
+    "AnimationCompositionEditor.Sections.CreateDefaultToolTip": {
+      "source": "Links the sections in the order they are placed. The last section ends the composition."
+    },
+    "AnimationCompositionEditor.Sections.Ends": {
+      "source": "The composition ends after this section. Click to choose the next section."
+    },
+    "AnimationCompositionEditor.Sections.NoName": {
+      "source": "None",
+      "note": "A section that has no name."
+    },
+    "AnimationCompositionEditor.Sections.None": {
+      "source": "None",
+      "note": "Item in the list of next sections: no section follows."
+    },
+    "AnimationCompositionEditor.Sections.PreviewAll": {
+      "source": "Preview All",
+      "note": "Button. It plays every section in the order they are placed."
+    },
+    "AnimationCompositionEditor.Sections.PreviewAllToolTip": {
+      "source": "Previews every section in the order they are placed. The links are ignored."
+    },
+    "AnimationCompositionEditor.Sections.PreviewRow": {
+      "source": "Previews the sections of this row from the start."
+    },
+    "AnimationCompositionEditor.Sections.PreviewSection": {
+      "source": "Selects this section and previews it with the sections of this row."
+    },
+    "AnimationCompositionEditor.Sections.Repeats": {
+      "source": "This section repeats. Click to choose the next section."
+    },
     "AnimationCompositionEditor.Segment.BrowseToAsset": {
       "source": "Browse to Asset"
     },
@@ -975,6 +1066,9 @@
     "AnimationCompositionEditor.Slot.Last": {
       "source": "A composition needs at least one slot."
     },
+    "AnimationCompositionEditor.Slot.Manager": {
+      "source": "Slot Manager..."
+    },
     "AnimationCompositionEditor.Slot.Name": {
       "source": "Slot Name",
       "note": "Menu of a slot row. It lists the slots of the skeleton."
@@ -994,6 +1088,12 @@
     "AnimationCompositionEditor.Slot.OtherGroupLabel": {
       "source": "{Slot} (another slot group)",
       "note": "A slot in the menu. Choosing it causes a problem that must be fixed later."
+    },
+    "AnimationCompositionEditor.Slot.Preview": {
+      "source": "Preview Slot"
+    },
+    "AnimationCompositionEditor.Slot.PreviewToolTip": {
+      "source": "Shows this slot on the whole body in the viewport. The composition is not changed."
     },
     "AnimationCompositionEditor.Slot.RootMotion": {
       "source": "Set as Root Motion Source"
@@ -1044,11 +1144,65 @@
     "AnimationCompositionEditor.Tab.AssetDetails": {
       "source": "Asset Details"
     },
+    "AnimationCompositionEditor.Tab.CurveEditor": {
+      "source": "Curve Editor"
+    },
     "AnimationCompositionEditor.Tab.Details": {
       "source": "Details"
     },
+    "AnimationCompositionEditor.Tab.Sections": {
+      "source": "Composition Sections"
+    },
     "AnimationCompositionEditor.Tab.Timeline": {
       "source": "Timeline"
+    },
+    "AnimationCompositionEditor.Tab.Viewport": {
+      "source": "Viewport"
+    },
+    "AnimationCompositionEditor.Timeline.FollowHint": {
+      "source": "Hold Shift to preview the position",
+      "note": "Shown in the status bar while an animation event is dragged on the timeline."
+    },
+    "AnimationCompositionEditor.Timing.Event": {
+      "source": "{Number}. Event ''{Name}'': {Time} (frame {Frame})"
+    },
+    "AnimationCompositionEditor.Timing.EventBegin": {
+      "source": "{Number}. Start of event ''{Name}'': {Time} (frame {Frame})"
+    },
+    "AnimationCompositionEditor.Timing.EventEnd": {
+      "source": "{Number}. End of event ''{Name}'': {Time} (frame {Frame})"
+    },
+    "AnimationCompositionEditor.Timing.Failed": {
+      "source": "The timing could not be read. See the log for details."
+    },
+    "AnimationCompositionEditor.Timing.ImmediateEvent": {
+      "source": "{Number}. Immediate event ''{Name}'': {Time} (frame {Frame})"
+    },
+    "AnimationCompositionEditor.Timing.ImmediateEventBegin": {
+      "source": "{Number}. Start of immediate event ''{Name}'': {Time} (frame {Frame})"
+    },
+    "AnimationCompositionEditor.Timing.ImmediateEventEnd": {
+      "source": "{Number}. End of immediate event ''{Name}'': {Time} (frame {Frame})"
+    },
+    "AnimationCompositionEditor.Timing.InClip": {
+      "source": "{Text}, in {Clip} (slot {Slot})",
+      "note": "Added to the timing of an event that is in an animation clip, not in the composition. {Text} is the number, name and time of the event."
+    },
+    "AnimationCompositionEditor.Timing.NotReady": {
+      "source": "The timing cannot be shown until the segments, sections, and events with issues are fixed."
+    },
+    "AnimationCompositionEditor.Timing.Row": {
+      "source": "Timing",
+      "note": "Name of the timeline row that numbers events and sections in the order they happen, and of the button that opens its menu."
+    },
+    "AnimationCompositionEditor.Timing.RowToolTip": {
+      "source": "The order in which sections start and events happen.\nWithin one frame, the game calls immediate events first."
+    },
+    "AnimationCompositionEditor.Timing.Section": {
+      "source": "{Number}. Section ''{Name}'': {Time} (frame {Frame})"
+    },
+    "AnimationCompositionEditor.Timing.TooMany": {
+      "source": "There are too many events to show their timing."
     },
     "AnimationCompositionEditor.Track.Header": {
       "source": "Composition"
@@ -1066,6 +1220,491 @@
     "AnimationCompositionEditor.Track.SlotMenu": {
       "source": "Slot",
       "note": "Button on a slot row of the timeline. It opens the menu of the slot."
+    },
+    "AnimationCurves.Commands.CannotEdit": {
+      "source": "The asset cannot be edited now."
+    },
+    "AnimationCurves.Commands.NotAsked": {
+      "source": "The curves were not changed because the question could not be shown."
+    },
+    "AnimationCurves.Editor.Hint": {
+      "source": "Select a curve to edit",
+      "note": "Shown in the Curve Editor while it shows no curve."
+    },
+    "AnimationCurves.Editor.Selection": {
+      "source": "Selection",
+      "note": "Menu heading above the actions on the selected curves."
+    },
+    "AnimationCurves.Editor.Stop": {
+      "source": "Stop Editing",
+      "note": "Menu item. It takes the selected curves out of the Curve Editor."
+    },
+    "AnimationCurves.Editor.StopToolTip": {
+      "source": "Takes the selected curves out of the Curve Editor. The asset keeps them."
+    },
+    "AnimationCurves.Menu.Add": {
+      "source": "Add Curve…"
+    },
+    "AnimationCurves.Menu.AddMetadata": {
+      "source": "Add Metadata…"
+    },
+    "AnimationCurves.Menu.AddMetadataToolTip": {
+      "source": "Adds a curve that has the value 1 for the whole length. Use it to mark the asset with a name."
+    },
+    "AnimationCurves.Menu.AddToolTip": {
+      "source": "Adds a curve. Its value changes over time and can drive materials, morph targets and game code."
+    },
+    "AnimationCurves.Menu.Curve": {
+      "source": "Curve",
+      "note": "Menu section with the commands of one animation curve."
+    },
+    "AnimationCurves.Menu.Curves": {
+      "source": "Curves",
+      "note": "Menu section with the commands of the row above the curves."
+    },
+    "AnimationCurves.Menu.Edit": {
+      "source": "Edit Curve"
+    },
+    "AnimationCurves.Menu.EditToolTip": {
+      "source": "Shows the keys of the curve in the Curve Editor."
+    },
+    "AnimationCurves.Menu.Metadata": {
+      "source": "Curve Metadata",
+      "note": "Menu section with the commands of a curve that is only a named flag."
+    },
+    "AnimationCurves.Menu.Options": {
+      "source": "Options"
+    },
+    "AnimationCurves.Menu.Remove": {
+      "source": "Remove Curve"
+    },
+    "AnimationCurves.Menu.RemoveAll": {
+      "source": "Remove All Curves"
+    },
+    "AnimationCurves.Menu.RemoveMetadata": {
+      "source": "Remove Metadata"
+    },
+    "AnimationCurves.Menu.ToCurve": {
+      "source": "Convert to Curve"
+    },
+    "AnimationCurves.Menu.ToCurveToolTip": {
+      "source": "Makes the value editable over time."
+    },
+    "AnimationCurves.Menu.ToMetadata": {
+      "source": "Convert to Metadata"
+    },
+    "AnimationCurves.Menu.ToMetadataToolTip": {
+      "source": "Removes the keys. The curve then has the value 1 for the whole length."
+    },
+    "AnimationCurves.Problem.BadName": {
+      "source": "This name cannot be used."
+    },
+    "AnimationCurves.Problem.CannotEdit": {
+      "source": "The asset cannot be edited now."
+    },
+    "AnimationCurves.Problem.NoName": {
+      "source": "Enter a name for the curve."
+    },
+    "AnimationCurves.Problem.UsedName": {
+      "source": "Another curve already has this name."
+    },
+    "AnimationCurves.Question.RemoveAll": {
+      "source": "Do you want to remove all {Count} curves of this asset?"
+    },
+    "AnimationCurves.Question.RemoveTimeStretch": {
+      "source": "The curve ''{Curve}'' is the time stretch curve of this asset. If you remove it, the asset has no time stretch curve.\n\nDo you want to remove the curve?"
+    },
+    "AnimationCurves.Question.Title": {
+      "source": "Animation Curves"
+    },
+    "AnimationCurves.Question.ToMetadata": {
+      "source": "If you convert the curve ''{Curve}'' to metadata, its {Count} keys are removed.\n\nDo you want to convert the curve?"
+    },
+    "AnimationCurves.Track.Disabled": {
+      "source": "This curve is disabled. It is not played."
+    },
+    "AnimationCurves.Track.Header": {
+      "source": "Curves ({Count})",
+      "note": "Name of the timeline row above the curves. {Count} is the number of curves."
+    },
+    "AnimationCurves.Track.HeaderMenu": {
+      "source": "Curves",
+      "note": "Button on the row above the curves of the timeline. It opens a menu."
+    },
+    "AnimationCurves.Track.Menu": {
+      "source": "Curve",
+      "note": "Button on a curve row of the timeline. It opens the menu of the curve."
+    },
+    "AnimationCurves.Track.Metadata": {
+      "source": "Metadata",
+      "note": "Shown on the timeline row of a curve that is only a named flag."
+    },
+    "AnimationEvents.Details.Chance": {
+      "source": "Chance"
+    },
+    "AnimationEvents.Details.ChanceToolTip": {
+      "source": "How likely the event is to fire: 0 is never and 1 is always."
+    },
+    "AnimationEvents.Details.Duration": {
+      "source": "Duration"
+    },
+    "AnimationEvents.Details.DurationToolTip": {
+      "source": "How long the event lasts, in seconds."
+    },
+    "AnimationEvents.Details.Event": {
+      "source": "Event: {Name}"
+    },
+    "AnimationEvents.Details.Events": {
+      "source": "{Count, plural, one {# Event} other {# Events}}",
+      "note": "Header of the details of the selected animation events.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationEvents.Details.FilterLod": {
+      "source": "Filter LOD"
+    },
+    "AnimationEvents.Details.FilterLodToolTip": {
+      "source": "The event does not fire at this LOD or a lower-detail one."
+    },
+    "AnimationEvents.Details.FilterType": {
+      "source": "Filter Type"
+    },
+    "AnimationEvents.Details.FilterTypeToolTip": {
+      "source": "What can keep the event from firing. LOD skips it on distant characters."
+    },
+    "AnimationEvents.Details.FirstSlot": {
+      "source": "First Slot"
+    },
+    "AnimationEvents.Details.Immediate": {
+      "source": "Immediate"
+    },
+    "AnimationEvents.Details.ImmediateToolTip": {
+      "source": "Calls the handlers at the exact time of the event. If a handler jumps to another section, the rest of the frame plays there."
+    },
+    "AnimationEvents.Details.Issue": {
+      "source": "Issue"
+    },
+    "AnimationEvents.Details.Link": {
+      "source": "Link",
+      "note": "Properties that decide how an event follows the segment under it."
+    },
+    "AnimationEvents.Details.LinkMethod": {
+      "source": "Link Method"
+    },
+    "AnimationEvents.Details.LinkMethodToolTip": {
+      "source": "How the event follows the segment under it when segments move: Absolute keeps the time, Relative keeps the distance to the start of the segment, and Proportional keeps the place within it."
+    },
+    "AnimationEvents.Details.LinkSlot": {
+      "source": "Link Slot"
+    },
+    "AnimationEvents.Details.LinkSlotToolTip": {
+      "source": "The slot track whose segments the event follows."
+    },
+    "AnimationEvents.Details.ManySettings": {
+      "source": "Select one event to edit its settings"
+    },
+    "AnimationEvents.Details.Name": {
+      "source": "Name"
+    },
+    "AnimationEvents.Details.NameToolTip": {
+      "source": "The name that handlers of the event look for."
+    },
+    "AnimationEvents.Details.OnDedicatedServer": {
+      "source": "On Dedicated Server"
+    },
+    "AnimationEvents.Details.OnDedicatedServerToolTip": {
+      "source": "The event also fires on a dedicated server."
+    },
+    "AnimationEvents.Details.OnFollower": {
+      "source": "On Follower"
+    },
+    "AnimationEvents.Details.OnFollowerToolTip": {
+      "source": "The event also fires when the animation follows another one in a sync group."
+    },
+    "AnimationEvents.Details.Settings": {
+      "source": "Settings"
+    },
+    "AnimationEvents.Details.Time": {
+      "source": "Time"
+    },
+    "AnimationEvents.Details.TimeToolTip": {
+      "source": "When the event fires, in seconds."
+    },
+    "AnimationEvents.Details.Trigger": {
+      "source": "Trigger",
+      "note": "Properties that decide when an animation event fires."
+    },
+    "AnimationEvents.Details.TriggerWeight": {
+      "source": "Minimum Trigger Weight"
+    },
+    "AnimationEvents.Details.TriggerWeightToolTip": {
+      "source": "The event does not fire while the weight of the animation is lower."
+    },
+    "AnimationEvents.Details.Type": {
+      "source": "Type"
+    },
+    "AnimationEvents.Details.TypeToolTip": {
+      "source": "The kind of the event, which selects the handler that runs. It can be empty."
+    },
+    "AnimationEvents.Edit.ClipboardFailed": {
+      "source": "The clipboard could not be read."
+    },
+    "AnimationEvents.Edit.CopyFailed": {
+      "source": "The events could not be copied."
+    },
+    "AnimationEvents.Edit.ImmediateCleared": {
+      "source": "Animations have no immediate events. The pasted events are normal events."
+    },
+    "AnimationEvents.Edit.PasteDamaged": {
+      "source": "The copied events cannot be read."
+    },
+    "AnimationEvents.Edit.PasteVersion": {
+      "source": "The events were copied with another version of the editor."
+    },
+    "AnimationEvents.Edit.SettingsNotCopied": {
+      "source": "The events could not be copied because the settings of an event cannot be written as text."
+    },
+    "AnimationEvents.Edit.TooManyTracks": {
+      "source": "The asset cannot have that many event tracks."
+    },
+    "AnimationEvents.Event.None": {
+      "source": "None",
+      "note": "Shown for an animation event that has neither a name nor a type."
+    },
+    "AnimationEvents.Event.ToolTip.Immediate": {
+      "source": "Immediate: runs at the exact time, before the rest of the frame is played."
+    },
+    "AnimationEvents.Event.ToolTip.Range": {
+      "source": "Start: {Start}, length: {Length}"
+    },
+    "AnimationEvents.Event.ToolTip.Time": {
+      "source": "Time: {Time}"
+    },
+    "AnimationEvents.Event.ToolTip.Type": {
+      "source": "Type: {Type}"
+    },
+    "AnimationEvents.Menu.Add": {
+      "source": "Add Event…"
+    },
+    "AnimationEvents.Menu.AddRanged": {
+      "source": "Add Ranged Event…"
+    },
+    "AnimationEvents.Menu.AddRangedToolTip": {
+      "source": "Adds an event with a duration. It starts at this time and is one frame long."
+    },
+    "AnimationEvents.Menu.AddToolTip": {
+      "source": "Adds an event at this time."
+    },
+    "AnimationEvents.Menu.AddTrack": {
+      "source": "Add Event Track"
+    },
+    "AnimationEvents.Menu.Delete": {
+      "source": "Delete Event"
+    },
+    "AnimationEvents.Menu.Duration": {
+      "source": "Duration"
+    },
+    "AnimationEvents.Menu.DurationInFrames": {
+      "source": "Duration in Frames"
+    },
+    "AnimationEvents.Menu.Event": {
+      "source": "Event",
+      "note": "Menu section with the commands of the selected animation events."
+    },
+    "AnimationEvents.Menu.Frame": {
+      "source": "Event Frame"
+    },
+    "AnimationEvents.Menu.Immediate": {
+      "source": "Make Immediate"
+    },
+    "AnimationEvents.Menu.ImmediateToolTip": {
+      "source": "Calls the handlers at the exact time of the event. If a handler jumps to another section, the rest of the frame plays there. Immediate events cost more than normal events."
+    },
+    "AnimationEvents.Menu.InsertTrack": {
+      "source": "Insert Event Track"
+    },
+    "AnimationEvents.Menu.InsertTrackToolTip": {
+      "source": "Adds an event track above this one."
+    },
+    "AnimationEvents.Menu.LastTrack": {
+      "source": "The last event track cannot be removed."
+    },
+    "AnimationEvents.Menu.PasteAtOriginalTime": {
+      "source": "Paste at Original Time"
+    },
+    "AnimationEvents.Menu.PasteAtOriginalTimeToolTip": {
+      "source": "Pastes the copied events at the times that they were copied from."
+    },
+    "AnimationEvents.Menu.RemoveTrack": {
+      "source": "Remove Event Track"
+    },
+    "AnimationEvents.Menu.RemoveTrackToolTip": {
+      "source": "Removes the track. Its events move to the track next to it."
+    },
+    "AnimationEvents.Menu.Replace": {
+      "source": "Replace with…"
+    },
+    "AnimationEvents.Menu.ReplaceToolTip": {
+      "source": "Changes the names of the selected events. Everything else is kept."
+    },
+    "AnimationEvents.Menu.Time": {
+      "source": "Event Time"
+    },
+    "AnimationEvents.Menu.Track": {
+      "source": "Event Track",
+      "note": "Menu section with the commands of a row that holds animation events."
+    },
+    "AnimationEvents.Menu.TracksFull": {
+      "source": "The asset cannot have more event tracks."
+    },
+    "AnimationEvents.Menu.TriggerWeight": {
+      "source": "Minimum Trigger Weight",
+      "note": "The event does not fire while the weight of the animation is lower."
+    },
+    "AnimationEvents.Problem.BadName": {
+      "source": "This name cannot be used."
+    },
+    "AnimationEvents.Problem.CannotEdit": {
+      "source": "The asset cannot be edited now."
+    },
+    "AnimationEvents.Problem.NoName": {
+      "source": "Enter a name for the event."
+    },
+    "AnimationEvents.Track.BadName": {
+      "source": "This name cannot be used."
+    },
+    "AnimationEvents.Track.Header": {
+      "source": "Events ({Count})",
+      "note": "Name of the timeline row above the event tracks. {Count} is the number of events."
+    },
+    "AnimationEvents.Track.Menu": {
+      "source": "Track",
+      "note": "Button on an event row of the timeline. It opens the menu of the track."
+    },
+    "AnimationEvents.Track.NoName": {
+      "source": "Enter a name for the track."
+    },
+    "AnimationGraphEditor.AssetDrop.Assign": {
+      "source": "Set the asset to {New}",
+      "note": "Shown while an asset is dragged over a node without one."
+    },
+    "AnimationGraphEditor.AssetDrop.AssignLosing": {
+      "source": "Set the asset to {New}. {Count, plural, one {# connection} other {# connections}} will be removed.",
+      "note": "Shown while a graph is dragged over a node that calls no graph.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationGraphEditor.AssetDrop.BecomesAdditive": {
+      "source": "{New} is a mesh space additive blend and the blend of this node is not"
+    },
+    "AnimationGraphEditor.AssetDrop.Change": {
+      "source": "Change {Old} to {New}",
+      "note": "Shown while an asset is dragged over a node that uses another asset."
+    },
+    "AnimationGraphEditor.AssetDrop.ChangeLosing": {
+      "source": "Change {Old} to {New}. {Count, plural, one {# connection} other {# connections}} will be removed.",
+      "note": "Shown while a graph is dragged over a node that calls another graph.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationGraphEditor.AssetDrop.Composition": {
+      "source": "Game code plays animation compositions on a slot. They cannot be placed in a graph."
+    },
+    "AnimationGraphEditor.AssetDrop.Connect": {
+      "source": "Create {Node} for {Name} and connect it",
+      "note": "Shown while an asset is dragged over a pin. Node is a node type."
+    },
+    "AnimationGraphEditor.AssetDrop.Create": {
+      "source": "Create {Node} for {Name}",
+      "note": "Shown while an asset is dragged over a graph. Node is a node type."
+    },
+    "AnimationGraphEditor.AssetDrop.CreateMany": {
+      "source": "Create {Count, plural, one {# node} other {# nodes}}",
+      "note": "Shown while several assets are dragged over a graph.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationGraphEditor.AssetDrop.CreateState": {
+      "source": "Create state {Name}",
+      "note": "Shown while an asset is dragged over a state machine."
+    },
+    "AnimationGraphEditor.AssetDrop.CreateStates": {
+      "source": "Create {Count, plural, one {# state} other {# states}}",
+      "note": "Shown while several assets are dragged over a state machine.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationGraphEditor.AssetDrop.Edit.Change": {
+      "source": "Change Node Asset"
+    },
+    "AnimationGraphEditor.AssetDrop.Edit.Place": {
+      "source": "Place Assets"
+    },
+    "AnimationGraphEditor.AssetDrop.Failed": {
+      "source": "The assets could not be placed"
+    },
+    "AnimationGraphEditor.AssetDrop.Folder": {
+      "source": "Folders cannot be placed in an animation graph"
+    },
+    "AnimationGraphEditor.AssetDrop.Missing": {
+      "source": "{Name} no longer exists"
+    },
+    "AnimationGraphEditor.AssetDrop.Node.AimOffset": {
+      "source": "Aim Offset"
+    },
+    "AnimationGraphEditor.AssetDrop.Node.Blend": {
+      "source": "Play Blend"
+    },
+    "AnimationGraphEditor.AssetDrop.Node.Clip": {
+      "source": "Play Clip"
+    },
+    "AnimationGraphEditor.AssetDrop.Node.Graph": {
+      "source": "Call Graph"
+    },
+    "AnimationGraphEditor.AssetDrop.NodeUsesOther": {
+      "source": "This node does not use this type of asset"
+    },
+    "AnimationGraphEditor.AssetDrop.NotHere": {
+      "source": "This graph cannot have pose nodes"
+    },
+    "AnimationGraphEditor.AssetDrop.NotPlayable": {
+      "source": "Only animation clips, animation blends and animation graphs can be placed here"
+    },
+    "AnimationGraphEditor.AssetDrop.NotPoseInput": {
+      "source": "Assets can only be placed on pose inputs"
+    },
+    "AnimationGraphEditor.AssetDrop.OneOnly": {
+      "source": "Only one asset can be placed here"
+    },
+    "AnimationGraphEditor.AssetDrop.OtherSkeleton": {
+      "source": "{Name} uses a different skeleton"
+    },
+    "AnimationGraphEditor.AssetDrop.SameAsset": {
+      "source": "Already uses {Name}"
+    },
+    "AnimationGraphEditor.AssetDrop.StateUsesOther": {
+      "source": "The output of this state is connected to a node that does not use this type of asset"
+    },
+    "AnimationGraphEditor.AssetDrop.StopsBeingAdditive": {
+      "source": "The blend of this node is a mesh space additive blend and {New} is not"
+    },
+    "AnimationGraphEditor.AssetDrop.Unchecked": {
+      "source": "The graphs {Name} calls could not be read"
+    },
+    "AnimationGraphEditor.AssetDrop.UnreadableAsset": {
+      "source": "{Name} could not be read",
+      "note": "The dragged asset cannot be placed in the graph."
+    },
+    "AnimationGraphEditor.AssetDrop.UnreadableAssets": {
+      "source": "The dragged assets could not be read"
+    },
+    "AnimationGraphEditor.AssetDrop.UnreadableGraph": {
+      "source": "This animation graph could not be read"
     },
     "AnimationGraphEditor.Close.Apply": {
       "source": "Apply the changes to {Name} before closing?\nIf you choose No, the changes are lost."
@@ -1137,11 +1776,47 @@
     "AnimationGraphEditor.Commands.ConvertToSampleClipToolTip": {
       "source": "Replaces the selected nodes with nodes that sample the clip at a given time."
     },
+    "AnimationGraphEditor.Commands.CreateSelfTransition": {
+      "source": "Create Self Transition"
+    },
+    "AnimationGraphEditor.Commands.CreateSelfTransitionToolTip": {
+      "source": "Adds a state alias and a transition that enters this state again."
+    },
     "AnimationGraphEditor.Commands.CurveWires": {
       "source": "Curve"
     },
     "AnimationGraphEditor.Commands.CurveWiresToolTip": {
       "source": "Draws wires as curves."
+    },
+    "AnimationGraphEditor.Commands.DebugNone": {
+      "source": "None"
+    },
+    "AnimationGraphEditor.Commands.DebugNoneToolTip": {
+      "source": "Does not show the running state on the nodes."
+    },
+    "AnimationGraphEditor.Commands.DebugPreview": {
+      "source": "Preview"
+    },
+    "AnimationGraphEditor.Commands.DebugPreviewToolTip": {
+      "source": "Shows on the nodes what the character in the viewport of this window is playing."
+    },
+    "AnimationGraphEditor.Commands.DisableTransition": {
+      "source": "Disable Transition"
+    },
+    "AnimationGraphEditor.Commands.DisableTransitionToolTip": {
+      "source": "Makes the state machine ignore the selected transitions."
+    },
+    "AnimationGraphEditor.Commands.EditBlendGraph": {
+      "source": "Edit Blend Graph"
+    },
+    "AnimationGraphEditor.Commands.EditBlendGraphToolTip": {
+      "source": "Opens the graph that blends the two states. Creates it if there is none."
+    },
+    "AnimationGraphEditor.Commands.EnableTransition": {
+      "source": "Enable Transition"
+    },
+    "AnimationGraphEditor.Commands.EnableTransitionToolTip": {
+      "source": "Lets the state machine use the selected transitions again."
     },
     "AnimationGraphEditor.Commands.Find": {
       "source": "Find"
@@ -1173,6 +1848,24 @@
     "AnimationGraphEditor.Commands.RefreshPinsToolTip": {
       "source": "Updates the pins to match the called animation graph."
     },
+    "AnimationGraphEditor.Commands.ReverseTransition": {
+      "source": "Reverse Transition"
+    },
+    "AnimationGraphEditor.Commands.ReverseTransitionToolTip": {
+      "source": "Swaps the start and the end of the selected transitions. Conditions and settings stay the same."
+    },
+    "AnimationGraphEditor.Commands.SetActiveState": {
+      "source": "Set Active State"
+    },
+    "AnimationGraphEditor.Commands.SetActiveStateToolTip": {
+      "source": "Makes the running state machine enter this state now. The asset does not change."
+    },
+    "AnimationGraphEditor.Commands.TogglePoseWatch": {
+      "source": "Toggle Pose Watch"
+    },
+    "AnimationGraphEditor.Commands.TogglePoseWatchToolTip": {
+      "source": "Draws the poses of the selected nodes in the viewport, or stops drawing them. The asset does not change."
+    },
     "AnimationGraphEditor.Compile.Applied": {
       "source": "Compile this graph. All changes are already used in levels and Tryout."
     },
@@ -1203,11 +1896,139 @@
     "AnimationGraphEditor.Create.Failed": {
       "source": "The animation graph could not be created"
     },
+    "AnimationGraphEditor.Curves.ClearOverrides": {
+      "source": "Clear Overrides"
+    },
+    "AnimationGraphEditor.Curves.ClearOverridesToolTip": {
+      "source": "Return every overridden curve to the weight of the animation"
+    },
+    "AnimationGraphEditor.Curves.Column.Name": {
+      "source": "Curve Name"
+    },
+    "AnimationGraphEditor.Curves.Column.OverrideToolTip": {
+      "source": "Whether this window sets the weight of the curve."
+    },
+    "AnimationGraphEditor.Curves.Column.Type": {
+      "source": "Type"
+    },
+    "AnimationGraphEditor.Curves.Column.TypeToolTip": {
+      "source": "What the curve drives: a morph target, a material, or both."
+    },
+    "AnimationGraphEditor.Curves.Column.Weight": {
+      "source": "Weight"
+    },
+    "AnimationGraphEditor.Curves.Column.WeightToolTip": {
+      "source": "The current weight of the curve."
+    },
+    "AnimationGraphEditor.Curves.Empty": {
+      "source": "No curves match the search and filters"
+    },
+    "AnimationGraphEditor.Curves.Filter.Active": {
+      "source": "Active"
+    },
+    "AnimationGraphEditor.Curves.Filter.Heading": {
+      "source": "Curve Filters"
+    },
+    "AnimationGraphEditor.Curves.Filter.Material": {
+      "source": "Material"
+    },
+    "AnimationGraphEditor.Curves.Filter.MorphTarget": {
+      "source": "Morph Target"
+    },
+    "AnimationGraphEditor.Curves.OverrideToolTip": {
+      "source": "Whether this window sets the weight of the curve instead of the animation. The asset is not changed."
+    },
+    "AnimationGraphEditor.Curves.Search": {
+      "source": "Search Curves"
+    },
+    "AnimationGraphEditor.Curves.Source.Output": {
+      "source": "Output Curves",
+      "note": "Shows the curves of the character instead of the curves of one watched node."
+    },
+    "AnimationGraphEditor.Curves.Source.ToolTip": {
+      "source": "Previewing ''{Name}''",
+      "note": "Name is Output Curves or the name of a node."
+    },
+    "AnimationGraphEditor.Curves.Type.Material": {
+      "source": "Material"
+    },
+    "AnimationGraphEditor.Curves.Type.MorphTarget": {
+      "source": "Morph Target"
+    },
+    "AnimationGraphEditor.Curves.WeightToolTip": {
+      "source": "The weight of this curve. Changing it turns Override on."
+    },
+    "AnimationGraphEditor.DebugTarget.Busy": {
+      "source": "The game is busy. Open this menu again."
+    },
+    "AnimationGraphEditor.DebugTarget.Heading": {
+      "source": "Debug Target"
+    },
+    "AnimationGraphEditor.DebugTarget.InOuter": {
+      "source": "{Name} (in {Outer})",
+      "note": "Name is the animation graph that another window edits. Its preview plays that graph inside the graph Outer."
+    },
+    "AnimationGraphEditor.DebugTarget.InOuterPath": {
+      "source": "{Name} (in {Outer}) / {Path}",
+      "note": "The same as InOuter. Path is the names of the graph nodes, such as Upper / Aim."
+    },
+    "AnimationGraphEditor.DebugTarget.ListFailed": {
+      "source": "The debug targets could not be listed"
+    },
+    "AnimationGraphEditor.DebugTarget.None": {
+      "source": "No Debug Target"
+    },
+    "AnimationGraphEditor.DebugTarget.Player": {
+      "source": "Tryout {Number} / {Name}",
+      "note": "A character of one of several players that run in the editor."
+    },
+    "AnimationGraphEditor.DebugTarget.Preview": {
+      "source": "Preview",
+      "note": "The preview character of this window is the debug target. Shown on a toolbar button."
+    },
+    "AnimationGraphEditor.DebugTarget.ToolTip": {
+      "source": "Chooses the character whose running state is shown on the nodes."
+    },
+    "AnimationGraphEditor.DebugTarget.TryoutHeading": {
+      "source": "Tryout",
+      "note": "The heading of the characters of the games that run in the editor."
+    },
+    "AnimationGraphEditor.DebugTarget.WindowsHeading": {
+      "source": "Other Graph Windows",
+      "note": "The heading of the preview characters of other animation graph windows."
+    },
+    "AnimationGraphEditor.Details.AliasFailed": {
+      "source": "The states of the alias could not be changed"
+    },
+    "AnimationGraphEditor.Details.BlendGraph": {
+      "source": "Blend Graph"
+    },
+    "AnimationGraphEditor.Details.Condition": {
+      "source": "Condition"
+    },
     "AnimationGraphEditor.Details.DefaultValue": {
       "source": "Default Value"
     },
+    "AnimationGraphEditor.Details.EditAliasStates": {
+      "source": "Edit State Alias"
+    },
+    "AnimationGraphEditor.Details.EditCondition": {
+      "source": "Edit Condition"
+    },
+    "AnimationGraphEditor.Details.EditConditionToolTip": {
+      "source": "Opens the graph that decides when this transition can be taken."
+    },
+    "AnimationGraphEditor.Details.Enabled": {
+      "source": "Enabled"
+    },
+    "AnimationGraphEditor.Details.EnabledToolTip": {
+      "source": "A disabled transition is ignored, as if it were not in the state machine."
+    },
     "AnimationGraphEditor.Details.HideParameterPin": {
       "source": "Hide Parameter Pin"
+    },
+    "AnimationGraphEditor.Details.IgnoredCondition": {
+      "source": "The condition graph is ignored"
     },
     "AnimationGraphEditor.Details.InputPose": {
       "source": "Input Pose"
@@ -1218,11 +2039,17 @@
     "AnimationGraphEditor.Details.Inputs": {
       "source": "Inputs"
     },
+    "AnimationGraphEditor.Details.JunctionBlend": {
+      "source": "The transition out of the junction sets the blend and the notifications."
+    },
     "AnimationGraphEditor.Details.LockedNameToolTip": {
       "source": "Each node needs its own name. Select one node to change its name."
     },
     "AnimationGraphEditor.Details.Name": {
       "source": "Name"
+    },
+    "AnimationGraphEditor.Details.NoBlendGraph": {
+      "source": "The graph that blends the two states could not be created; see the log"
     },
     "AnimationGraphEditor.Details.NoBlendMask": {
       "source": "The skeleton has no blend mask named {Name}."
@@ -1245,6 +2072,9 @@
     "AnimationGraphEditor.Details.NoStateMachine": {
       "source": "This graph has no state machine named {Name}."
     },
+    "AnimationGraphEditor.Details.NoStates": {
+      "source": "This state machine has no states"
+    },
     "AnimationGraphEditor.Details.Parameter": {
       "source": "Parameter"
     },
@@ -1263,8 +2093,17 @@
     "AnimationGraphEditor.Details.RecursiveCall": {
       "source": "An animation graph cannot call itself"
     },
+    "AnimationGraphEditor.Details.SelectAll": {
+      "source": "Select All"
+    },
+    "AnimationGraphEditor.Details.SelectAllToolTip": {
+      "source": "Selects or clears every state in the list. States added later are not selected. Turn on All States to include them."
+    },
     "AnimationGraphEditor.Details.ShowParameterPin": {
       "source": "Show Parameter Pin"
+    },
+    "AnimationGraphEditor.Details.TransitionFailed": {
+      "source": "The transitions could not be changed"
     },
     "AnimationGraphEditor.Details.Type": {
       "source": "Type"
@@ -1277,6 +2116,50 @@
     },
     "AnimationGraphEditor.Details.UnreadableGraph": {
       "source": "The animation graph could not be read; see the log"
+    },
+    "AnimationGraphEditor.Live.ActiveTime": {
+      "source": "Active for {Seconds}s",
+      "note": "How long a state of a state machine has been the current one, in seconds."
+    },
+    "AnimationGraphEditor.Live.BlendPosition": {
+      "source": "{Position} played",
+      "note": "How much of a blend space has played, as a percentage. Shown above a node, so keep it short."
+    },
+    "AnimationGraphEditor.Live.ClipTime": {
+      "source": "{Position} / {Length}s",
+      "note": "The current time and the length of a playing clip, in seconds. Shown above a node, so keep it short."
+    },
+    "AnimationGraphEditor.Live.OldVersion": {
+      "source": "The target runs an older version of this graph",
+      "note": "A warning over an animation graph whose debug target was started before the last changes were applied."
+    },
+    "AnimationGraphEditor.Live.PinNotEvaluated": {
+      "source": "Not evaluated",
+      "note": "The animation graph is running but did not need the value of this pin."
+    },
+    "AnimationGraphEditor.Live.PinValue": {
+      "source": "Value: {Value}",
+      "note": "The current value of a pin while the animation graph runs."
+    },
+    "AnimationGraphEditor.Live.PlaybackFollowsComposition": {
+      "source": "A composition leads this sync group",
+      "note": "Says why the playback position of a clip cannot be changed."
+    },
+    "AnimationGraphEditor.Live.PlaybackPausedToolTip": {
+      "source": "Frame {Frame} ({Seconds}s)\nThe game is paused. The change applies when it resumes.",
+      "note": "The current frame and the current time in seconds of a clip in a paused game."
+    },
+    "AnimationGraphEditor.Live.PlaybackPosition": {
+      "source": "Playback Position",
+      "note": "The slider in an animation graph node that shows and changes the current time of the playing clip."
+    },
+    "AnimationGraphEditor.Live.PlaybackToolTip": {
+      "source": "Frame {Frame} ({Seconds}s)",
+      "note": "The current frame and the current time in seconds of a playing clip."
+    },
+    "AnimationGraphEditor.Live.SyncLeader": {
+      "source": "{Group} (leader)",
+      "note": "The sync group of a playing clip that leads the group."
     },
     "AnimationGraphEditor.Members.Add": {
       "source": "Add"
@@ -1348,10 +2231,10 @@
       "source": "Change Parameter Type"
     },
     "AnimationGraphEditor.Members.Edit.Cut": {
-      "source": "Cut"
+      "source": "Cut Member"
     },
     "AnimationGraphEditor.Members.Edit.Delete": {
-      "source": "Delete"
+      "source": "Delete Member"
     },
     "AnimationGraphEditor.Members.Edit.Duplicate": {
       "source": "Duplicate Parameter"
@@ -1366,7 +2249,7 @@
       "source": "Add Parameter Node"
     },
     "AnimationGraphEditor.Members.Edit.Rename": {
-      "source": "Rename"
+      "source": "Rename Member"
     },
     "AnimationGraphEditor.Members.EditFailed": {
       "source": "The graph was not changed"
@@ -1523,6 +2406,82 @@
     "AnimationGraphEditor.PinMenu.RemovePosePinToolTip": {
       "source": "Removes this pose and its value from the node."
     },
+    "AnimationGraphEditor.PoseWatch.ColorToolTip": {
+      "source": "Changes the color of the drawn pose."
+    },
+    "AnimationGraphEditor.PoseWatch.Column.ColorToolTip": {
+      "source": "The color of the drawn pose."
+    },
+    "AnimationGraphEditor.PoseWatch.Column.Graph": {
+      "source": "Graph"
+    },
+    "AnimationGraphEditor.PoseWatch.Column.Name": {
+      "source": "Pose Watch"
+    },
+    "AnimationGraphEditor.PoseWatch.Column.Visible": {
+      "source": "Visibility"
+    },
+    "AnimationGraphEditor.PoseWatch.Column.VisibleToolTip": {
+      "source": "Whether the pose is drawn in the viewport."
+    },
+    "AnimationGraphEditor.PoseWatch.Delete": {
+      "source": "Delete Pose Watch"
+    },
+    "AnimationGraphEditor.PoseWatch.DeleteToolTip": {
+      "source": "Stops watching the selected poses. The nodes are not changed."
+    },
+    "AnimationGraphEditor.PoseWatch.Empty": {
+      "source": "Right-click a pose node in the graph and choose Toggle Pose Watch",
+      "note": "Shown in the empty Pose Watch tab. Toggle Pose Watch is the name of a menu command."
+    },
+    "AnimationGraphEditor.PoseWatch.GoToNode": {
+      "source": "Go to Node"
+    },
+    "AnimationGraphEditor.PoseWatch.GoToNodeToolTip": {
+      "source": "Opens the graph and shows the node."
+    },
+    "AnimationGraphEditor.PoseWatch.Hide": {
+      "source": "Hide"
+    },
+    "AnimationGraphEditor.PoseWatch.HideToolTip": {
+      "source": "Stops drawing the selected poses. The nodes stay in the list."
+    },
+    "AnimationGraphEditor.PoseWatch.NoMatch": {
+      "source": "No matching pose watches"
+    },
+    "AnimationGraphEditor.PoseWatch.NoTarget": {
+      "source": "No debug target is selected"
+    },
+    "AnimationGraphEditor.PoseWatch.NotEvaluated": {
+      "source": "This pose watch is disabled because it is not being evaluated"
+    },
+    "AnimationGraphEditor.PoseWatch.OtherVersion": {
+      "source": "The character does not play this version of the graph"
+    },
+    "AnimationGraphEditor.PoseWatch.Search": {
+      "source": "Search Pose Watches"
+    },
+    "AnimationGraphEditor.PoseWatch.Show": {
+      "source": "Show"
+    },
+    "AnimationGraphEditor.PoseWatch.ShowToolTip": {
+      "source": "Draws the selected poses in the viewport."
+    },
+    "AnimationGraphEditor.PoseWatch.ToggleVisibleToolTip": {
+      "source": "Click to toggle visibility"
+    },
+    "AnimationGraphEditor.PoseWatch.Waiting": {
+      "source": "Waiting for the character to update"
+    },
+    "AnimationGraphEditor.PoseWatch.WatchSelectedNodes": {
+      "source": "Watch Selected Nodes"
+    },
+    "AnimationGraphEditor.PoseWatch.WatchSelectedNodesToolTip": {
+      "source": "Watches the poses of the selected nodes while they are selected."
+    },
+    "AnimationGraphEditor.Preview.Following": {
+      "source": "The viewport shows the debug target. Choose Preview as the debug target to play the preview."
+    },
     "AnimationGraphEditor.Preview.GiveValueFailed": {
       "source": "The preview value could not be changed"
     },
@@ -1532,14 +2491,29 @@
     "AnimationGraphEditor.Preview.LastValid": {
       "source": "Preview is showing the last valid graph"
     },
+    "AnimationGraphEditor.Preview.LayerFailed": {
+      "source": "The graphs of the layers could not be changed"
+    },
+    "AnimationGraphEditor.Preview.LayerNotPlayed": {
+      "source": "The graph chosen for a layer does not play"
+    },
     "AnimationGraphEditor.Preview.MeshFailed": {
       "source": "The preview mesh could not be loaded; see the log"
     },
     "AnimationGraphEditor.Preview.MissingAsset": {
       "source": "The graph uses an asset that no longer exists"
     },
+    "AnimationGraphEditor.Preview.MissingOuter": {
+      "source": "The graph chosen under Preview In"
+    },
     "AnimationGraphEditor.Preview.NoMesh": {
       "source": "No skeletal mesh uses this skeleton"
+    },
+    "AnimationGraphEditor.Preview.NoOuterLayer": {
+      "source": "{Outer} has no layer named {Layer}; previewing this graph alone"
+    },
+    "AnimationGraphEditor.Preview.NoOuterLayerChosen": {
+      "source": "No layer of {Outer} is chosen; previewing this graph alone"
     },
     "AnimationGraphEditor.Preview.NoSkeleton": {
       "source": "Choose a skeleton in the Details panel"
@@ -1550,6 +2524,22 @@
     "AnimationGraphEditor.Preview.NotSaved": {
       "source": "Save the graph to see the preview"
     },
+    "AnimationGraphEditor.Preview.OuterErrors": {
+      "source": "{Outer} has errors; previewing this graph alone"
+    },
+    "AnimationGraphEditor.Preview.OuterFailed": {
+      "source": "The preview settings could not be changed"
+    },
+    "AnimationGraphEditor.Preview.OuterRecursive": {
+      "source": "{Outer} uses this graph around the layer {Layer}; previewing this graph alone"
+    },
+    "AnimationGraphEditor.Preview.OuterRejected": {
+      "source": "{Outer} cannot play this graph in the layer {Layer}: {Reason}",
+      "note": "Reason is a sentence without a period."
+    },
+    "AnimationGraphEditor.Preview.OuterUnreadable": {
+      "source": "{Outer} could not be read; previewing this graph alone"
+    },
     "AnimationGraphEditor.Preview.PlayFailed": {
       "source": "The graph could not be played; see the log"
     },
@@ -1558,6 +2548,76 @@
     },
     "AnimationGraphEditor.Preview.RestartFailed": {
       "source": "The preview could not be started again"
+    },
+    "AnimationGraphEditor.PreviewIn.ChooseGraphFirst": {
+      "source": "Choose the animation graph to preview in first."
+    },
+    "AnimationGraphEditor.PreviewIn.Graph": {
+      "source": "Preview In"
+    },
+    "AnimationGraphEditor.PreviewIn.GraphToolTip": {
+      "source": "The animation graph that the preview plays. This graph plays in one of its layers. If nothing is chosen, the preview plays this graph alone."
+    },
+    "AnimationGraphEditor.PreviewIn.Layer": {
+      "source": "Layer"
+    },
+    "AnimationGraphEditor.PreviewIn.LayerToolTip": {
+      "source": "The Layer node that plays this graph in the preview."
+    },
+    "AnimationGraphEditor.PreviewIn.NoLayers": {
+      "source": "The chosen animation graph has no Layer node that can play this graph."
+    },
+    "AnimationGraphEditor.PreviewIn.Title": {
+      "source": "Animation Graph"
+    },
+    "AnimationGraphEditor.PreviewParameters.AroundNote": {
+      "source": "The edited graph plays inside this layer. Choose another layer under Preview In to change this one."
+    },
+    "AnimationGraphEditor.PreviewParameters.FollowNote": {
+      "source": "This is the current value of the debug target. Choose Preview as the debug target to change the preview values."
+    },
+    "AnimationGraphEditor.PreviewParameters.Layer": {
+      "source": "Graph"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerExtraInput": {
+      "source": "{Graph} takes the pose {Input}, but this node does not have that input"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerLoadFailed": {
+      "source": "{Graph} could not be loaded ({Error})"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerMissingAsset": {
+      "source": "The chosen graph"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerMissingParameter": {
+      "source": "{Graph} does not have the parameter {Parameter} that this node sets"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerNoLayer": {
+      "source": "The playing graph does not have this Layer node"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerParameterType": {
+      "source": "The parameter {Parameter} of {Graph} has another type than the pin of this node"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerRecursive": {
+      "source": "{Graph} calls a graph that this node is in, so the layer cannot play it"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerRejected": {
+      "source": "{Graph} could not be used ({Error})"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerSkeleton": {
+      "source": "{Graph} is for another skeleton"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerTooDeep": {
+      "source": "With {Graph}, animation graphs call each other too deeply"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerTooMany": {
+      "source": "With {Graph}, too many animation graphs play at once"
+    },
+    "AnimationGraphEditor.PreviewParameters.LayerToolTip": {
+      "source": "The graph that the preview plays in this Layer node. Clear it to play the default graph of the node. This does not change the asset."
+    },
+    "AnimationGraphEditor.PreviewParameters.OuterGraph": {
+      "source": "Outer Graph: {Graph}",
+      "note": "The animation graph chosen under Preview In. The edited graph plays in one of its layers."
     },
     "AnimationGraphEditor.PreviewParameters.Parameters": {
       "source": "Parameters"
@@ -1595,8 +2655,17 @@
     "AnimationGraphEditor.PreviewParameters.Unreadable": {
       "source": "This graph could not be read; see Messages"
     },
+    "AnimationGraphEditor.PreviewParameters.UnreadableChoice": {
+      "source": "This graph could not be read"
+    },
     "AnimationGraphEditor.Question.Title": {
       "source": "Animation Graph Editor"
+    },
+    "AnimationGraphEditor.Tab.AssetBrowser": {
+      "source": "Asset Browser"
+    },
+    "AnimationGraphEditor.Tab.Curves": {
+      "source": "Curves"
     },
     "AnimationGraphEditor.Tab.Details": {
       "source": "Details"
@@ -1613,6 +2682,9 @@
     "AnimationGraphEditor.Tab.Messages": {
       "source": "Messages"
     },
+    "AnimationGraphEditor.Tab.PoseWatch": {
+      "source": "Pose Watch"
+    },
     "AnimationGraphEditor.Tab.PreviewParameters": {
       "source": "Preview Parameters"
     },
@@ -1625,14 +2697,56 @@
     "AnimationGraphEditor.ToolBar.WiresToolTip": {
       "source": "Choose how wires are drawn"
     },
+    "AnimationGraphEditor.ToolTip.Disabled": {
+      "source": "Disabled",
+      "note": "The state machine ignores this transition"
+    },
+    "AnimationGraphEditor.ToolTip.IgnoredCondition": {
+      "source": "The condition graph is ignored"
+    },
+    "AnimationGraphEditor.ToolTip.JunctionGraph": {
+      "source": "{Name} junction",
+      "note": "Label on a small picture of the junction's graph. Name is the junction's name"
+    },
+    "AnimationGraphEditor.ToolTip.MoreStates": {
+      "source": "{Count, plural, one {and # more state} other {and # more states}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationGraphEditor.ToolTip.PrioritizedTransition": {
+      "source": "{From} to {To} (Priority {Priority})",
+      "note": "A transition between two animation states and the order in which it is checked"
+    },
+    "AnimationGraphEditor.ToolTip.StateGraph": {
+      "source": "{Name} state",
+      "note": "Label on a small picture of the state's graph. Name is the state's name"
+    },
+    "AnimationGraphEditor.ToolTip.Transition": {
+      "source": "{From} to {To}",
+      "note": "A transition between two animation states. Example: Walk to Run"
+    },
+    "AnimationNames.Picker.Create": {
+      "source": "Create ''{Name}''",
+      "note": "Row of a name list. It makes a new name from the typed text."
+    },
+    "AnimationNames.Picker.Search": {
+      "source": "Search or enter a new name"
+    },
     "AnimationPreview.Commands.ApplyPreviewMesh": {
       "source": "Apply to Asset"
     },
     "AnimationPreview.Commands.ApplyPreviewMeshToolTip": {
-      "source": "Saves the current preview mesh in this asset."
+      "source": "Saves the current preview mesh in this asset. The mesh must be in a content folder that this asset can reference."
     },
     "AnimationPreview.Commands.CustomSpeedToolTip": {
       "source": "Set the animation playback speed to assigned custom speed"
+    },
+    "AnimationPreview.Commands.Events": {
+      "source": "Events"
+    },
+    "AnimationPreview.Commands.EventsToolTip": {
+      "source": "Show the names of the events that fire while the preview plays"
     },
     "AnimationPreview.Commands.Loop": {
       "source": "Loop"
@@ -1800,6 +2914,15 @@
     "AnimationPreview.Show.SceneElementsHeading": {
       "source": "Scene Elements"
     },
+    "AnimationPreview.SkeletonTree.NoMesh": {
+      "source": "No preview mesh."
+    },
+    "AnimationPreview.SkeletonTree.Title": {
+      "source": "Skeleton Tree"
+    },
+    "AnimationPreview.SkeletonTree.Unreadable": {
+      "source": "The preview mesh could not be read."
+    },
     "AnimationPreview.Speed.Custom": {
       "source": "xCustom"
     },
@@ -1810,6 +2933,260 @@
     "AnimationPreview.UpdateFailed": {
       "source": "The preview could not be updated"
     },
+    "AnimationSlots.AddGroup": {
+      "source": "Add Group"
+    },
+    "AnimationSlots.AddGroupToolTip": {
+      "source": "Adds a slot group to the skeleton."
+    },
+    "AnimationSlots.AddSlot": {
+      "source": "Add Slot"
+    },
+    "AnimationSlots.AddSlotToolTip": {
+      "source": "Adds a slot to the selected slot group."
+    },
+    "AnimationSlots.Ask.Delete": {
+      "source": "Delete slot {Name}?"
+    },
+    "AnimationSlots.Ask.DeleteGroup": {
+      "source": "Delete slot group {Name} and its slots?"
+    },
+    "AnimationSlots.Ask.Levels": {
+      "source": "{Count, plural, one {# level has} other {# levels have}} slot layers that use the slots to be removed, possibly for another skeleton: {Assets}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationSlots.Ask.Limits": {
+      "source": "Levels and prefabs are checked as they were last saved. Slot names in game code are not checked."
+    },
+    "AnimationSlots.Ask.List": {
+      "source": "{First}, {Second}",
+      "note": "Joins the names of assets in a list."
+    },
+    "AnimationSlots.Ask.More": {
+      "source": "{Names}, and {Count} more",
+      "note": "The names of some assets and the number of the remaining ones."
+    },
+    "AnimationSlots.Ask.Move": {
+      "source": "Move slot {Name} to slot group {Group}?"
+    },
+    "AnimationSlots.Ask.Paragraphs": {
+      "source": "{First}\n\n{Second}"
+    },
+    "AnimationSlots.Ask.Prefabs": {
+      "source": "{Count, plural, one {# prefab has} other {# prefabs have}} slot layers that use the slots to be removed, possibly for another skeleton: {Assets}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationSlots.Ask.Rename": {
+      "source": "Rename slot {Name} to {NewName}?"
+    },
+    "AnimationSlots.Ask.Split": {
+      "source": "{Count, plural, one {# animation composition} other {# animation compositions}} will use slots of more than one group and cannot be played until this is fixed: {Assets}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationSlots.Ask.Title": {
+      "source": "Change Slots"
+    },
+    "AnimationSlots.Ask.UncheckedAssets": {
+      "source": "{Count, plural, one {# animation asset} other {# animation assets}} could not be checked: {Assets}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationSlots.Ask.UncheckedFiles": {
+      "source": "{Count, plural, one {# asset file} other {# asset files}} could not be read.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationSlots.Ask.UncheckedLevels": {
+      "source": "Slot layers could not be checked in {Count, plural, one {# level} other {# levels}}.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationSlots.Ask.UncheckedPrefabs": {
+      "source": "Slot layers could not be checked in {Count, plural, one {# prefab} other {# prefabs}}.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationSlots.Ask.UnknownAsset": {
+      "source": "(unknown asset)"
+    },
+    "AnimationSlots.Blocked.Delete": {
+      "source": "Slot {Name} is in use and cannot be deleted."
+    },
+    "AnimationSlots.Blocked.DeleteGroup": {
+      "source": "Slot group {Name} has slots that are in use and cannot be deleted."
+    },
+    "AnimationSlots.Blocked.Rename": {
+      "source": "Slot {Name} is in use and cannot be renamed."
+    },
+    "AnimationSlots.Drop.Move": {
+      "source": "Move to {Group}"
+    },
+    "AnimationSlots.Drop.OtherSkeleton": {
+      "source": "The slot belongs to another skeleton"
+    },
+    "AnimationSlots.Drop.ReadOnly": {
+      "source": "The skeleton cannot be changed"
+    },
+    "AnimationSlots.Drop.SameGroup": {
+      "source": "The slot is already in this group"
+    },
+    "AnimationSlots.Loss": {
+      "source": "Slots that are still in use were removed"
+    },
+    "AnimationSlots.LossDetail": {
+      "source": "{Count, plural, one {# animation asset uses} other {# animation assets use}} a slot that the skeleton no longer has.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "AnimationSlots.Menu.AddGroup": {
+      "source": "Add Group"
+    },
+    "AnimationSlots.Menu.AddGroupToolTip": {
+      "source": "Adds a slot group to the skeleton."
+    },
+    "AnimationSlots.Menu.AddSlot": {
+      "source": "Add Slot"
+    },
+    "AnimationSlots.Menu.AddSlotToolTip": {
+      "source": "Adds a slot to this slot group."
+    },
+    "AnimationSlots.Menu.Delete": {
+      "source": "Delete Slot"
+    },
+    "AnimationSlots.Menu.DeleteGroup": {
+      "source": "Delete Slot Group"
+    },
+    "AnimationSlots.Menu.DeleteGroupToolTip": {
+      "source": "Deletes the slot group and its slots."
+    },
+    "AnimationSlots.Menu.DeleteToolTip": {
+      "source": "Deletes the slot."
+    },
+    "AnimationSlots.Menu.Group": {
+      "source": "Slot Group Actions"
+    },
+    "AnimationSlots.Menu.Manager": {
+      "source": "Slot Manager Actions"
+    },
+    "AnimationSlots.Menu.NoName": {
+      "source": "None"
+    },
+    "AnimationSlots.Menu.Rename": {
+      "source": "Rename Slot"
+    },
+    "AnimationSlots.Menu.RenameToolTip": {
+      "source": "Renames the slot. If the skeleton is imported again, its source file adds the old name again."
+    },
+    "AnimationSlots.Menu.SetGroup": {
+      "source": "Set Slot Group to"
+    },
+    "AnimationSlots.Menu.SetGroupToolTip": {
+      "source": "Moves the slot to another slot group."
+    },
+    "AnimationSlots.Menu.Slot": {
+      "source": "Slot Actions"
+    },
+    "AnimationSlots.Name.Group": {
+      "source": "Group Name"
+    },
+    "AnimationSlots.Name.Slot": {
+      "source": "Slot Name"
+    },
+    "AnimationSlots.NoSkeleton": {
+      "source": "Choose a skeleton to manage its slots.",
+      "note": "Shown in the Slot Manager while the asset has no skeleton."
+    },
+    "AnimationSlots.NotChanged": {
+      "source": "The slots were not changed"
+    },
+    "AnimationSlots.OpenToolTip": {
+      "source": "Opens the Slot Manager to edit the slots and slot groups of the skeleton."
+    },
+    "AnimationSlots.Problem.BadName": {
+      "source": "Enter a valid name"
+    },
+    "AnimationSlots.Problem.Missing": {
+      "source": "The slot or slot group no longer exists"
+    },
+    "AnimationSlots.Problem.NameTaken": {
+      "source": "A slot or slot group already has this name. Uppercase and lowercase letters are treated as the same."
+    },
+    "AnimationSlots.Problem.Other": {
+      "source": "The slots could not be checked or changed ({Error})"
+    },
+    "AnimationSlots.Problem.ReadOnly": {
+      "source": "The skeleton, or this slot, cannot be changed"
+    },
+    "AnimationSlots.ReadOnlyToolTip": {
+      "source": "The skeleton is read-only."
+    },
+    "AnimationSlots.SaveFirst.Question": {
+      "source": "This asset uses slots that are not in the saved file of the skeleton {Skeleton}. Save the skeleton first?"
+    },
+    "AnimationSlots.SaveFirst.Title": {
+      "source": "Save Skeleton"
+    },
+    "AnimationSlots.SaveToolTip": {
+      "source": "Saves the skeleton."
+    },
+    "AnimationSlots.SearchHint": {
+      "source": "Slot name filter..."
+    },
+    "AnimationSlots.Title": {
+      "source": "Slot Manager"
+    },
+    "AnimationSlots.Tree.Group": {
+      "source": "(Group) {Name}"
+    },
+    "AnimationSlots.Tree.NoName": {
+      "source": "None",
+      "note": "Shown in place of the name of a slot or slot group that has no name."
+    },
+    "AnimationSlots.Tree.Slot": {
+      "source": "(Slot) {Name}"
+    },
+    "AnimationSlots.Unreadable": {
+      "source": "The slots of the skeleton could not be read."
+    },
+    "AnimationSlots.Uses.Content": {
+      "source": "Uses the slot"
+    },
+    "AnimationSlots.Uses.NoEditor": {
+      "source": "This type of asset has no editor."
+    },
+    "AnimationSlots.Uses.NoneLeft": {
+      "source": "None of these assets uses the slot any more. Click Retry to make the change."
+    },
+    "AnimationSlots.Uses.OpenFailed": {
+      "source": "The asset could not be opened"
+    },
+    "AnimationSlots.Uses.Retry": {
+      "source": "Retry",
+      "note": "Button. It tries the blocked change of the animation slots again."
+    },
+    "AnimationSlots.Uses.Save": {
+      "source": "Save Listed",
+      "note": "Button. It saves the assets that need saving."
+    },
+    "AnimationSlots.Uses.SavedFile": {
+      "source": "Needs saving",
+      "note": "The asset no longer uses the slot, but its saved file still does."
+    },
+    "AnimationSlots.Uses.Steps": {
+      "source": "Add the new slot, change these assets to use it, and then change or delete the old slot. Double-click an asset to open it.",
+      "note": "Shown above the assets that keep an animation slot from being renamed or deleted."
+    },
     "AnimationTimeline.Options": {
       "source": "Options"
     },
@@ -1818,6 +3195,15 @@
     },
     "AnimationTimeline.Options.Seconds": {
       "source": "Seconds"
+    },
+    "AnimationTimeline.Options.ShowCurveKeys": {
+      "source": "Show Curve Keys"
+    },
+    "AnimationTimeline.Options.ShowCurveKeysToolTip": {
+      "source": "Shows the keys on the curves of the timeline."
+    },
+    "AnimationTimeline.Options.SnapEvents": {
+      "source": "Events"
     },
     "AnimationTimeline.Options.SnapFrames": {
       "source": "Frames"
@@ -1833,6 +3219,25 @@
     },
     "AnimationTimeline.Options.TimeFormat": {
       "source": "Time Format"
+    },
+    "AnimationTimeline.Options.TimingEventEnds": {
+      "source": "Ranged Event Ends"
+    },
+    "AnimationTimeline.Options.TimingEvents": {
+      "source": "Events"
+    },
+    "AnimationTimeline.Options.TimingImmediateEvents": {
+      "source": "Immediate Events"
+    },
+    "AnimationTimeline.Options.TimingInTracks": {
+      "source": "Show Numbers in Tracks"
+    },
+    "AnimationTimeline.Options.TimingSections": {
+      "source": "Sections"
+    },
+    "AnimationTimeline.Options.TimingShow": {
+      "source": "Show",
+      "note": "Heading above what the Timing row shows."
     },
     "AnimationTimeline.Options.ToolTip": {
       "source": "What dragged items snap to, and how time is shown."

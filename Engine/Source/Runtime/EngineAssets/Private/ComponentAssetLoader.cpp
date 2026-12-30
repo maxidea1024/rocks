@@ -376,8 +376,12 @@ Result<bool> ComponentAssetLoader::AcquireResident(ObjectHandle component, uint3
     watch.Note(*manager_, asset);
     auto lease = manager_->AcquireResidentLease(asset);
     if (!lease) {
-        return lease.Error() == ErrorCode::NotReady ? Result<bool>::Success(false)
-                                                    : Result<bool>::Failure(lease.Error());
+        // 편집기에서는 처음 쓰는 에셋이 아직 로더 테이블에 없다(NotFound). 정말 없는 에셋인지는
+        // 뒤에 부르는 Request가 가린다.
+        const ErrorCode error = lease.Error();
+        return error == ErrorCode::NotReady || error == ErrorCode::NotFound
+                   ? Result<bool>::Success(false)
+                   : Result<bool>::Failure(error);
     }
 
     const Key key{component, slot};
