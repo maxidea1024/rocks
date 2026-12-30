@@ -1,0 +1,44 @@
+// 보간의 진단 그림 CS다(엔진 셰이더 타입 FrameInterpolationVisualizeCompute — Docs/Design/Renderer 57.5절 FG2,
+// render.frame_generation.visualize 2·3). 생성 프레임 자리에 가운데 시각의 움직임이나 가림 마스크를 그린다. 장면
+// 사각형 밖은 이번 장면이다. 8×8 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationVisualizeParameters.rsh"
+
+#define INTERPOLATION_LOAD_MOTION_FIELD
+#define INTERPOLATION_LOAD_PYRAMID
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationCallbacks.rsh"
+
+// options.w의 값이다(C++ FrameInterpolationView).
+static const uint InterpolationViewMotion = 1u;
+// 색이 끝까지 가는 움직임(두 장면 사이, 창 픽셀)이다. 움직이지 않으면 회색이다.
+static const float InterpolationViewMotionRange = 64.0;
+
+float3 MotionColor(float2 uv) {
+    VectorFieldEntry field;
+    LoadInpaintedGameFieldMv(uv, field);
+    // field에는 움직임의 절반이 있다.
+    const float2 pixels = field.fMotionVector * 2.0 * float2(InterpolationRectSize());
+    // 원래 움직임이 없어 둘레에서 채운 자리는 파랗다.
+    return float3(saturate(0.5 + 0.5 * pixels / InterpolationViewMotionRange), field.bInPainted ? 1.0 : 0.5);
+}
+
+[numthreads(8, 8, 1)]
+void FrameInterpolationVisualizeCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 position = int2(id.xy);
+    if (!IsInsideSize(position, DisplaySize())) {
+        return;
+    }
+
+    float3 color = interpolationCurrentColor.Load(int3(position, 0)).rgb;
+    const int2 local = position - InterpolationRectBase();
+    if (IsInsideSize(local, InterpolationRectSize())) {
+        const float2 uv = (float2(local) + 0.5) / float2(InterpolationRectSize());
+        // 마스크는 앞 프레임에서 보이면 빨강, 이번 프레임에서 보이면 초록이다. 둘 다 아니면 검정이고 채운다.
+        color = FrameInterpolation.options.w == InterpolationViewMotion
+                    ? MotionColor(uv)
+                    : float3(interpolationDisocclusion.SampleLevel(interpolationDisocclusionSampler, uv, 0).xy, 0.0);
+    }
+
+    interpolationOutputTarget[position] = float4(color, 1.0);
+}

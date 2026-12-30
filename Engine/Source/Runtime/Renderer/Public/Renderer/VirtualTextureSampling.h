@@ -19,7 +19,7 @@ struct alignas(16) VirtualTextureLookupConstants {
     shader::ShaderFloat4 pages;
     // 타일 크기, 테두리를 더한 타일 크기, 공간 번호, 켜짐(0·1)이다.
     shader::ShaderFloat4 tile;
-    // 풀 텍스처 크기의 역수 xy, 비등방의 상한, 0이다.
+    // 풀 텍스처 크기의 역수 xy, 비등방의 상한, 칸 하나의 level 수(칸으로 나누지 않으면 0)다.
     shader::ShaderFloat4 pool;
 };
 

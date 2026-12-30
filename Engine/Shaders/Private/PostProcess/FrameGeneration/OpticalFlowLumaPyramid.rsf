@@ -1,0 +1,15 @@
+// optical flow luma pyramid CS다(엔진 셰이더 타입 OpticalFlowLumaPyramidCompute — Docs/Design/Renderer 57.5절
+// FG1b, FidelityFX v1.1.4 ffx_opticalflow_compute_luminance_pyramid_pass.hlsl). SPD 한 번으로 1–6단을 쓴다.
+// 묶음 하나(256 thread)가 0단의 64×64 픽셀을 맡는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/OpticalFlowConstants.rsh"
+#include "/Engine/Generated/RendererShaders/OpticalFlowLumaPyramidParameters.rsh"
+
+#define OPTICAL_FLOW_LUMA_PYRAMID
+#include "/Engine/Private/PostProcess/FrameGeneration/OpticalFlowCallbacks.rsh"
+#include "/ThirdParty/FidelityFXFrameGeneration/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h"
+
+[numthreads(256, 1, 1)]
+void OpticalFlowLumaPyramidCompute(int2 groupId : SV_GroupID, int groupIndex : SV_GroupIndex) {
+    ComputeOpticalFlowInputPyramid(groupId, groupIndex);
+}

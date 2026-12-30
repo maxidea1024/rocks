@@ -60,6 +60,7 @@ Result<bool> SubtreeRecord::RemapObjects(const ObjectRemapTable& table) noexcept
     // 먼저 되살리거나 다시 이을 객체가 끝났는지 모두 본다(Destroyed면 아무것도 바꾸지 않는다).
     // 없음 쪽 항목은 owner가 바뀌어도 되살릴 수 없다 — 붙잡은 슬롯은 (Outer, 이름)으로 맞춰
     // 되살리므로 새 Outer 아래에서는 같은 handle이 되지 않는다(15.13절 4).
+    // 끊어 둔 참조의 owner는 없음 쪽 노드라 표에 없다. 값 안의 ended handle은 null이 된다.
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
         if (table.IsEnded(entry->root) || table.IsEnded(entry->owner) ||
             (!entry->present && !table.Fresh(entry->owner).IsNull()) ||
@@ -73,7 +74,7 @@ Result<bool> SubtreeRecord::RemapObjects(const ObjectRemapTable& table) noexcept
         return attached;
     }
 
-    bool changed = attached.Value();
+    bool changed = links_.RemapObjects(table) || attached.Value();
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         bool entryChanged = MapSubtreeHandle(entry->root, table);
         entryChanged = MapSubtreeHandle(entry->owner, table) || entryChanged;

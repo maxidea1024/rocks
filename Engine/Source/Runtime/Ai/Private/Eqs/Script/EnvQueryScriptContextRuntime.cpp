@@ -1,5 +1,4 @@
 #include "../../AiLog.h"
-#include "../../ScriptOverridable.h"
 #include "EnvQueryScriptContextRuntime.h"
 
 #include <Ai/AiTypes.h>
@@ -9,6 +8,7 @@
 #include <Ai/Eqs/Items/EnvQueryItemTypePoint.h>
 #include <Ai/Eqs/Script/EnvQueryScriptContext.generated.h>
 #include <Ai/Eqs/Script/EnvQueryScriptContext.h>
+#include <Object/ScriptOverridable.h>
 #include <Object/ScriptProxy.h>
 #include <Object/TypeRegistry.h>
 #include <World/Actor.generated.h>

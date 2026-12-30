@@ -26,4 +26,9 @@ ROCKS_RENDERER_API PolyteCullView PolyteShadowViewOf(const ShadowViewSetup& setu
 ROCKS_RENDERER_API PolyteSettings PolyteShadowSettingsOf(const PolyteSettings& settings,
                                                          const ShadowSettings& shadows) noexcept;
 
+// Radia 카드를 찍을 때의 설정이다(Docs/Design/Polyte 5.8.4절). 화면의 상세도
+// (render.polyte.max_pixels_per_edge)를 따르지 않고 모서리를 페이지의 texel 하나에 맞춘다. 화면의
+// 상세도를 낮춰도 장면의 빛은 그대로다.
+ROCKS_RENDERER_API PolyteSettings PolyteCardSettingsOf(const PolyteSettings& settings) noexcept;
+
 } // namespace rocks::render

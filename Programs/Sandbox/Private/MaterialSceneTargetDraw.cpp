@@ -450,10 +450,19 @@ constexpr uint32 TargetCaseCount =
 constexpr uint32 TargetResentCases = 2;
 constexpr uint32 TargetFirstChainCase = 3;
 constexpr uint32 TargetLastChainCase = 4;
-// 대상의 자리다: 시험마다 하나, mip을 만드는 것, 화면이 읽는 것.
+// 복사하는 프레임이 다시 쓰는 시험의 자리다(값, 받는 것 둘, 형식이 다른 것).
+constexpr uint32 CopySourceCase = 2;
+constexpr uint32 CopyFirstCase = 0;
+constexpr uint32 CopySecondCase = 1;
+constexpr uint32 CopyWideCase = 19;
+static_assert(TargetCases[CopySourceCase].use == TargetUse::Values &&
+                  TargetCases[CopyWideCase].format == PixelFormat::RGBA32Float,
+              "The copied targets are found by their place in TargetCases");
+// 대상의 자리다: 시험마다 하나, mip을 만드는 것, 화면이 읽는 것, mip을 만드는 것에 복사하는 것.
 constexpr uint32 ChainTarget = TargetCaseCount;
 constexpr uint32 ScreenTarget = TargetCaseCount + 1;
-constexpr uint32 TargetTextureCount = TargetCaseCount + 2;
+constexpr uint32 ChainSourceTarget = TargetCaseCount + 2;
+constexpr uint32 TargetTextureCount = TargetCaseCount + 3;
 // 한 프레임의 요청 수의 상한이다.
 constexpr uint32 TargetMaxRequests = TargetTextureCount + TargetResentCases + 3;
 
@@ -465,6 +474,9 @@ graphics::TextureDesc TargetTextureDesc(uint32 target) noexcept {
         desc.width = ChainSize;
         desc.height = ChainSize;
         desc.mipLevels = ChainMips;
+    } else if (target == ChainSourceTarget) {
+        desc.width = ChainSize;
+        desc.height = ChainSize;
     } else if (target == ScreenTarget) {
         desc.width = ScreenSize;
         desc.height = ScreenSize;
@@ -615,6 +627,22 @@ public:
         AddClear(ScreenTarget, ScreenColor);
         render::RendererFramePacket packet;
         AddViews(packet);
+        return Draw(packet) && Receive();
+    }
+
+    // 그린 대상을 옮긴다. 옮긴 뒤 소스에 덮어 그리므로 차례가 바뀌면 값이 다르다.
+    bool RunCopyFrame() noexcept {
+        BeginFrame();
+        AddCopy("copy", CopyFirstCase, CopySourceCase, ErrorCode::None);
+        AddDraw("draw over the copied target", CopySourceCase, TargetUse::Constant,
+                ErrorCode::None);
+        AddCopy("copy of a copy", CopySecondCase, CopyFirstCase, ErrorCode::None);
+        AddCopy("copy onto itself", CopySecondCase, CopySecondCase, ErrorCode::InvalidArgument);
+        AddCopy("copy of another format", CopySecondCase, CopyWideCase, ErrorCode::InvalidArgument);
+        AddCopy("copy of another size", CopySecondCase, ScreenTarget, ErrorCode::InvalidArgument);
+        AddDraw("chain source", ChainSourceTarget, TargetUse::Values, ErrorCode::None);
+        AddCopy("copy into a mip target", ChainTarget, ChainSourceTarget, ErrorCode::None);
+        render::RendererFramePacket packet;
         return Draw(packet) && Receive();
     }
 
@@ -857,18 +885,24 @@ private:
         requestCount_ = 0;
     }
 
+    render::RenderTargetDrawTarget DrawTargetOf(uint32 target) const noexcept {
+        const graphics::TextureDesc desc = TargetTextureDesc(target);
+        render::RenderTargetDrawTarget out;
+        out.texture = render::RenderTextureRef{targets_[target].slot};
+        out.format = desc.format;
+        out.width = desc.width;
+        out.height = desc.height;
+        out.mips = desc.mipLevels;
+        return out;
+    }
+
     void AddRequest(const char* name, uint32 target, TargetUse use, uint64 number,
                     ErrorCode expected) noexcept {
-        const graphics::TextureDesc desc = TargetTextureDesc(target);
         render::RenderTargetDrawRequest& request = requests_[requestCount_];
         request = render::RenderTargetDrawRequest{};
         request.number = number;
-        request.target.texture = render::RenderTextureRef{targets_[target].slot};
-        request.target.format = desc.format;
-        request.target.width = desc.width;
-        request.target.height = desc.height;
-        request.target.mips = desc.mipLevels;
-        request.generatesMips = desc.mipLevels > 1;
+        request.target = DrawTargetOf(target);
+        request.generatesMips = request.target.mips > 1;
         request.material = TargetMaterialIdOf(use);
         request.time = static_cast<float>(TargetTimeOf(target));
         request.realTime = request.time * 2.0f;
@@ -888,6 +922,14 @@ private:
         request.material = {};
         request.color = LinearColor(static_cast<float>(color[0]), static_cast<float>(color[1]),
                                     static_cast<float>(color[2]), static_cast<float>(color[3]));
+    }
+
+    void AddCopy(const char* name, uint32 target, uint32 source, ErrorCode expected) noexcept {
+        AddDraw(name, target, TargetUse::Count, expected);
+        render::RenderTargetDrawRequest& request = requests_[requestCount_ - 1];
+        request.kind = render::RenderTargetDrawKind::Copy;
+        request.source = DrawTargetOf(source);
+        request.material = {};
     }
 
     // 첫 packet에 머티리얼, plane과 그 인스턴스를 싣는다. 인스턴스는 GPU 장면의 첫 행이고 단위
@@ -1132,13 +1174,19 @@ bool CheckDrawnTargets(TargetDrawSceneRunner& runner) noexcept {
     return ok;
 }
 
-bool CheckMipTarget(TargetDrawSceneRunner& runner) noexcept {
+bool CheckMipTarget(TargetDrawSceneRunner& runner, TargetExpected expected) noexcept {
     bool ok = true;
     for (uint32 mip = 0; mip < ChainMips; ++mip) {
-        ok = runner.CheckTarget(ChainTarget, mip, "mip target", &ExpectConstant) && ok;
+        ok = runner.CheckTarget(ChainTarget, mip, "mip target", expected) && ok;
     }
 
     return ok;
+}
+
+bool CheckCopiedTargets(TargetDrawSceneRunner& runner) noexcept {
+    bool ok = runner.CheckTarget(CopyFirstCase, 0, "copy", &ExpectValues);
+    ok = runner.CheckTarget(CopySecondCase, 0, "copy of a copy", &ExpectValues) && ok;
+    return runner.CheckTarget(CopySourceCase, 0, "copied target", &ExpectConstant) && ok;
 }
 
 void RunFrames(TargetDrawSceneRunner& runner, void (*check)(bool, const char*) noexcept) noexcept {
@@ -1159,13 +1207,23 @@ void RunFrames(TargetDrawSceneRunner& runner, void (*check)(bool, const char*) n
     }
 
     check(CheckDrawnTargets(runner), "materials drawn to render targets match the CPU values");
-    check(CheckMipTarget(runner), "the mips of a drawn target follow its last draw");
+    check(CheckMipTarget(runner, &ExpectConstant),
+          "the mips of a drawn target follow its last draw");
     check(runner.CheckViews(DrawColor), "the views read a render target drawn in the same frame");
     const bool cleared = runner.RunScreenFrame();
     check(cleared, "scene TD clears a target that a view reads");
     const double screen[3] = {ScreenColor[0], ScreenColor[1], ScreenColor[2]};
     check(cleared && runner.CheckViews(screen),
           "the views read a render target cleared in the same frame");
+    const bool copied = runner.RunCopyFrame();
+    check(copied, "scene TD copies targets in order and reports a copy that does not fit");
+    if (!copied) {
+        return;
+    }
+
+    check(CheckCopiedTargets(runner), "a copied render target keeps the values it had at the copy");
+    // 고르게 느는 값은 평균을 내도 그 mip의 UV와 같다.
+    check(CheckMipTarget(runner, &ExpectValues), "the mips of a copied target follow the copy");
 }
 
 } // namespace

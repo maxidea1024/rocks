@@ -91,11 +91,13 @@
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
 //                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
 //                                  RS6d3 — TAA 시퀀스)
-//                                  --graphics=<auto|d3d12|d3d11|vulkan|opengl>는 창 렌더 경로의
-//                                  장치다(기본 auto — D3D12 → Vulkan → OpenGL ES),
-//                                  --graphics-validation은 API 검증 계층을 켜고, --no-render는 렌더
-//                                  없이 창만 연다 (Docs/Design/RenderBase 18.5절). 창 모드는 엔진이
-//                                  설 때까지 시작 화면(스플래시)을 띄우고 --no-splash는 끈다
+//                                  --graphics=<auto|d3d12|d3d12-warp|d3d11|vulkan|opengl>는 창 렌더
+//                                  경로의 장치다(기본 auto — D3D12 → Vulkan → OpenGL ES,
+//                                  d3d12-warp는 소프트웨어 장치라 아주 느리다),
+//                                  --graphics-validation은 API 검증 계층을, --gpu-validation은
+//                                  D3D12의 GPU 기반 검증까지 켜고(아주 느리다), --no-render는
+//                                  렌더 없이 창만 연다(Docs/Design/RenderBase 18.5절). 창 모드는
+//                                  엔진이 설 때까지 시작 화면(스플래시)을 띄우고 --no-splash는 끈다
 //                                  (Docs/Design/SplashScreen 4절). --hidden-window는 창과 시작
 //                                  화면을 화면에 띄우지 않고 같은 일을 한다(자동 시험·캡처)
 //                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
@@ -104,8 +106,8 @@
 //                                  --showcase sky-carrier는 공중 항모 데모 맵이다(Docs/Design/
 //                                  SkyCarrierDemo.ko.md): 쿠킹은 Programs/Sandbox/
 //                                  SkyCarrierContent, --sky는 같이 줄 수 없고, --showcase-focus는
-//                                  시점 이름(wide·front·side·stern·belly·fan·deck·lifter·sun)
-//                                  이다.
+//                                  시점 이름(wide·front·side·stern·belly·fan·deck·lifter·sun·
+//                                  shooter·director·checker)이다.
 //                                  --showcase terrain-holes는 지형 구멍 장면이다(Docs/Design/
 //                                  Terrain 14.7.4절 — --editor-source·--window가 있어야 한다).
 //                                  --capture를 주면 구멍과 충돌, 캐시한 그림자를 판정하고 스스로
@@ -134,7 +136,7 @@
 //                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
 //                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
 //                                  같이 줄 수 없다)
-//                                  --graphics-menu <1-9>는 공중 항모 데모의 그래픽스 옵션창을
+//                                  --graphics-menu <1-10>은 공중 항모 데모의 그래픽스 옵션창을
 //                                  그 탭으로 연 채 시작한다(capture에도 보인다)
 //                                  --graphics-choice "<option>=<value>"는 옵션창에 보이는 이름의
 //                                  값을 고른 채 시작한다(예 "Global Illumination=SVOTI Diffuse")
@@ -251,7 +253,8 @@ int Usage() noexcept {
             "[--self-test-scenes=<SCENE,...>] | "
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
-            "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
+            "[--graphics=auto|d3d12|d3d12-warp|d3d11|vulkan|opengl] [--graphics-validation] "
+            "[--gpu-validation] "
             "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--log-input] "
             "[--fixed-frame-delta] [--fixed-frame-rate N] [--hud] [--inventory] "
             "[--conversation=dialogue|chat|subtitles] [--hud-only] "
@@ -273,7 +276,7 @@ int Usage() noexcept {
             "--showcase-focus <name> [--showcase-focus-recolor]] | "
             "--showcase sky-carrier|lighting-room [--showcase-tour "
             "[--showcase-tour-start <seconds>] [--showcase-wait-start] | --showcase-focus <name>] "
-            "[--graphics-menu <1-9>] [--graphics-options-check] "
+            "[--graphics-menu <1-10>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]... | --showcase terrain-holes | "
             "--showcase terrain-mountain | --showcase terrain-display | "
             "--showcase texture-streaming|texture-streaming-whole] [--radia-view <1-13>] "
@@ -571,6 +574,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             hudSelfTest = true;
         } else if (Is(argument, "--gpu-validation")) {
             gpuValidation = true;
+            options.graphicsValidation = sandbox::screen::ScreenValidation::Gpu;
         } else if (Is(argument, "--window")) {
             options.window = true;
         } else if (Is(argument, "--no-splash")) {
@@ -642,7 +646,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--no-render")) {
             options.render = false;
         } else if (Is(argument, "--graphics-validation")) {
-            options.graphicsValidation = true;
+            // --gpu-validation은 이것을 품으므로 되돌리지 않는다.
+            if (options.graphicsValidation == sandbox::screen::ScreenValidation::Off) {
+                options.graphicsValidation = sandbox::screen::ScreenValidation::Api;
+            }
         } else if (argument.StartsWith("--self-test-device=",
                                        rocks::StringComparison::CaseSensitive)) {
             constexpr rocks::usize PrefixBytes = sizeof("--self-test-device=") - 1;

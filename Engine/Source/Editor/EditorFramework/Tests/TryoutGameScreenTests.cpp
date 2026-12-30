@@ -3,6 +3,7 @@
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Math/IntVector.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
 #include <Gameplay/Controller.generated.h>
@@ -12,6 +13,8 @@
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
 #include <TestSupport/Test.h>
 #include <World/Streaming/StreamingSource.h>
 #include <World/World.h>
@@ -88,6 +91,24 @@ Optional<PlayerSceneView> SceneViewOf(TryoutSession& session) noexcept {
         });
     });
     return seen;
+}
+
+// 첫 플레이어의 PlayerController가 아는 게임 화면 크기다(찾지 못하면 음수).
+IntVec2 ViewportSizeOf(TryoutSession& session) noexcept {
+    IntVec2 size(-1, -1);
+    (void)session.Client()->WithInstance([&size](GameInstance& instance) noexcept {
+        ObjectHandle controller;
+        (void)instance.WithLocalPlayer(instance.LocalPlayerAt(0), [&](LocalPlayer& player) {
+            controller = player.PlayerControllerHandle();
+        });
+        World* const world = instance.CurrentWorld();
+        if (world != nullptr) {
+            (void)world->With<PlayerController>(controller, [&size](PlayerController& value) {
+                value.GetViewportSize(size.x, size.y);
+            });
+        }
+    });
+    return size;
 }
 
 // 조종을 놓을 수 있는 레벨 viewport 자리다.
@@ -267,6 +288,7 @@ TEST(TryoutGameScreen_SharesTheSceneViewWithTheGame) {
         REQUIRE(session.Step());
         screen.Update(*session.Client());
         CHECK(screen.HasCamera() && !SceneViewOf(session));
+        CHECK(ViewportSizeOf(session) == IntVec2(0, 0));
 
         REQUIRE(screen.View()->Arrange(ui::Geometry::Root({640.0f, 360.0f}, {})));
         REQUIRE(session.Step());
@@ -274,6 +296,7 @@ TEST(TryoutGameScreen_SharesTheSceneViewWithTheGame) {
         const Optional<PlayerSceneView> seen = SceneViewOf(session);
         REQUIRE(seen.HasValue());
         CHECK(seen->rectMin == Vec2() && seen->rectSize == Vec2(640.0f, 360.0f));
+        CHECK(ViewportSizeOf(session) == IntVec2(640, 360));
         CHECK(seen->origin == screen.Camera()->view.location && seen->cursorOverWorld);
         Vec3d start;
         Vec3d direction;
@@ -284,9 +307,16 @@ TEST(TryoutGameScreen_SharesTheSceneViewWithTheGame) {
         REQUIRE(screen.Eject());
         screen.Update(*session.Client());
         CHECK(!SceneViewOf(session));
+        // 화면 크기는 장면을 보여 주지 않아도 남는다.
+        CHECK(ViewportSizeOf(session) == IntVec2(640, 360));
         screen.Possess();
         screen.Update(*session.Client());
         CHECK(SceneViewOf(session).HasValue());
+
+        REQUIRE(screen.View()->Arrange(ui::Geometry::Root({320.0f, 200.0f}, {})));
+        REQUIRE(session.Step());
+        screen.Update(*session.Client());
+        CHECK(ViewportSizeOf(session) == IntVec2(320, 200));
 
         screen.Close();
         session.RequestStop();

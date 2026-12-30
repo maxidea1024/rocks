@@ -100,6 +100,18 @@ constexpr TextLiteral EditLayerBottomLockedText =
     Loc("TerrainEditor.EditLayers.BottomLocked",
         "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Destination layer ''{Base}'' is "
         "currently locked");
+constexpr TextLiteral EditLayerTopBrushesText =
+    Loc("TerrainEditor.EditLayers.TopHasBrushes",
+        "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Layer ''{Layer}'' contains "
+        "script brushes");
+constexpr TextLiteral EditLayerBottomBrushesText =
+    Loc("TerrainEditor.EditLayers.BottomHasBrushes",
+        "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Layer ''{Base}'' contains script "
+        "brushes");
+constexpr TextLiteral EditLayerBrushesUpdatingText =
+    Loc("TerrainEditor.EditLayers.BrushesUpdating",
+        "Cannot collapse all layers. The script brushes have not finished updating. Wait for them, "
+        "or hide or remove the ones that fail.");
 constexpr TextLiteral EditLayerAllAwayText =
     Loc("TerrainEditor.EditLayers.AllCannotBeCollapsedAway",
         "Cannot collapse all layers onto layer ''{Base}''. The type of layer ''{Type}'' doesn't "
@@ -260,6 +272,12 @@ Text TerrainEditLayerRefusalText(TerrainEditLayerAction action, TerrainEditLayer
         return collapse(EditLayerTopLockedText);
     case TerrainEditLayerRefusal::BottomLocked:
         return collapse(EditLayerBottomLockedText);
+    case TerrainEditLayerRefusal::TopHasBrushes:
+        return collapse(EditLayerTopBrushesText);
+    case TerrainEditLayerRefusal::BottomHasBrushes:
+        return collapse(EditLayerBottomBrushesText);
+    case TerrainEditLayerRefusal::BrushesUpdating:
+        return Text(EditLayerBrushesUpdatingText);
     case TerrainEditLayerRefusal::SingleLayerKindExists:
     case TerrainEditLayerRefusal::Hidden:
     case TerrainEditLayerRefusal::ReservedForSplines:

@@ -2,12 +2,14 @@
 
 #include "SubtreeRecord.h"
 
+#include "ImportExternals.h"
+#include "StructuralGraphLimits.h"
+
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
-#include <Object/FieldCodecHooks.h>
 #include <Object/NativeEditData.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
@@ -28,15 +30,6 @@
 namespace rocks::editor::detail {
 
 namespace {
-
-// 스냅샷의 강한 외부 참조는 모두 import로 쓴다(17.5절 — Admit: 들어오는 강한 참조를 끊은 뒤라
-// 바깥 대상은 살아 있는 객체다).
-struct ImportAllExternals final : FieldCodecHooks {
-    Result<ExternalAdmission>
-    AdmitExternalReference(const ExternalReferenceInfo&) noexcept override {
-        return Result<ExternalAdmission>::Success(ExternalAdmission::Import);
-    }
-};
 
 // 회수가 끝나 붙잡힌 노드인지다(아니면 회수 대기 — 외부 Borrow 등).
 bool IsReclaimed(World& world, ObjectHandle node) noexcept {
@@ -182,7 +175,7 @@ Result<void> CheckSubobjectPlace(World& world, ObjectHandle start) noexcept {
 
 SubtreeRecord::SubtreeRecord(Allocator& allocator, World& world, Kind kind, Roots roots) noexcept
     : allocator_(allocator), world_(world), kind_(kind), roots_(roots), attach_(allocator, world),
-      entries_(allocator), objects_(allocator), covered_(allocator) {
+      links_(allocator, world), entries_(allocator), objects_(allocator), covered_(allocator) {
 }
 
 StringView SubtreeRecord::RootNoun() const noexcept {
@@ -404,6 +397,7 @@ void SubtreeRecord::RestoreOrders(const SubtreeEntry& entry) noexcept {
 Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
     ImportAllExternals hooks;
     ObjectGraphSaveOptions options;
+    options.limits = MakeStructuralGraphLimits();
     options.externals = GraphExternalPolicy::Admit;
     options.weakExternals = GraphWeakExternalPolicy::Import;
     options.writeNodeTable = true;
@@ -520,9 +514,92 @@ Result<void> SubtreeRecord::RebuildObjects() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> SubtreeRecord::CollectRootNodes(Array<RootNode>& out) const noexcept {
+    out.Clear();
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        const SubtreeEntry& entry = *entries_[index];
+        if (!entry.present || entry.lost) {
+            continue;
+        }
+
+        if (auto reserved = out.TryReserve(out.Size() + entry.nodes.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const ObjectHandle node : entry.nodes) {
+            (void)out.TryPushBack(RootNode{node, static_cast<uint32>(index)}); // 예약했다
+        }
+    }
+
+    algo::Sort(out.View(), [](const RootNode& left, const RootNode& right) noexcept {
+        return ObjectHandleLess(left.handle, right.handle);
+    });
+    return Result<void>::Success();
+}
+
+Result<void> SubtreeRecord::CheckRootLinks() noexcept {
+    if (entries_.Size() < 2) {
+        return Result<void>::Success();
+    }
+
+    Array<RootNode> nodes(allocator_);
+    if (auto collected = CollectRootNodes(nodes); !collected) {
+        return collected;
+    }
+
+    return RootLinks::Check(allocator_, world_, nodes.View());
+}
+
+void SubtreeRecord::CutRootLinks() noexcept {
+    if (kind_ != Kind::Spawn || entries_.Size() < 2) {
+        return;
+    }
+
+    Array<RootNode> nodes(allocator_);
+    Result<void> cut = CollectRootNodes(nodes);
+    bool linked = false;
+    for (usize index = 0; cut && index < entries_.Size(); ++index) {
+        const SubtreeEntry& entry = *entries_[index];
+        for (const ObjectHandle target : entry.strongImports) {
+            const uint32 root = RootOf(nodes.View(), target);
+            linked = linked || (entry.present && !entry.lost && root != OutsideRoots &&
+                                root != static_cast<uint32>(index));
+        }
+    }
+
+    if (cut && !linked) {
+        return;
+    }
+
+    if (cut) {
+        cut = links_.Cut(nodes.View());
+    }
+
+    // 끊은 값으로 다시 찍는다(강한 import와 고정이 바뀐다).
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (cut && entry->present && !entry->lost) {
+            cut = Snapshot(*entry);
+        }
+    }
+
+    if (!cut) {
+        Log::Warning(LogEditorBackend,
+                     "References between {Count} actors created together could not be cut "
+                     "({Error}); redo may not restore them",
+                     entries_.Size(), ErrorCodeName(cut.Error()));
+    }
+}
+
 Result<void> SubtreeRecord::Detach() noexcept {
     // 부착을 먼저 뒤 상태로 옮긴다(처음 삭제 때는 이미 그 상태다 — redo 다시 적용). 실패는 항목별
     // Warning이고 없애기는 계속한다(World가 남은 부착을 기록 없이 끊고, undo가 전 상태로 되붙인다).
+    // 생성 기록은 지금 부착이 되살릴 상태다(같은 Transaction에서 만든 뒤 바뀌었을 수 있다).
+    if (kind_ == Kind::Spawn) {
+        if (auto refreshed = attach_.RefreshCurrent(); !refreshed) {
+            return refreshed;
+        }
+    }
+
     const Result<void> reattached = attach_.MoveAll(true);
     const ErrorCode attachError = reattached ? ErrorCode::None : reattached.Error();
     if (!AnyPresent()) {
@@ -556,6 +633,8 @@ Result<void> SubtreeRecord::Detach() noexcept {
         attach_.ResetMoved();
         return prepared;
     }
+
+    CutRootLinks();
 
     ErrorCode firstError = ErrorCode::None;
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
@@ -670,6 +749,10 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
     ErrorCode firstError = ErrorCode::None;
     ObjectHandle failedOwner{};
     bool anyFailed = false;
+    // 아직 되살리지 않은 것을 가리키는 이벤트 연결이다. 모두 되살린 뒤 잇는다.
+    Array<GraphDeferredEvent> events(allocator_);
+    // 스냅샷을 쓸 때와 같은 한도다.
+    const ObjectGraphLimits limits = MakeStructuralGraphLimits();
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
             continue;
@@ -698,6 +781,8 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
         // PreEditUndo → Serialize → PostEditUndo 순서).
         SubtreeNativeRestore native{world_, entry->nodes.View(), entry->nativeData.View()};
         WorldRestoreLoaded loaded;
+        loaded.deferredEvents = &events;
+        loaded.limits = &limits;
         if (!entry->nativeData.IsEmpty()) {
             loaded.function = &ReadSubtreeNativeData;
             loaded.user = &native;
@@ -770,6 +855,12 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
         // 적용 안 회수에도 산다). 다른 종류는 비었다.
         entry->presentPin = Move(revivedRoot);
     }
+
+    if (auto linked = links_.Restore(); !linked && firstError == ErrorCode::None) {
+        firstError = linked.Error();
+    }
+
+    (void)BindDeferredEvents(world_.Objects(), world_.Access(), events.View(), true);
 
     // 되살린 뒤 부착을 전 상태로 옮긴다(되살리지 못한 노드가 낀 항목은 항목별 실패다).
     const Result<void> reattached = attach_.MoveAll(false);
@@ -989,9 +1080,12 @@ Result<RootRef<Object>> SubtreeRecord::RestoreSubobject(SubtreeEntry& entry,
     ObjectAccessScope scope(world_.Access());
     // WorldOnly 생성 키를 주지 않는다 — 장부 형 노드는 로드가 거부한다(40.13절 2).
     ObjectGraphLoadOptions options;
+    options.limits = *loaded.limits;
     options.baseOuter = entry.owner;
     options.imports = entry.imports.View();
     options.revive = &entry.hold;
+    options.keepUnresolvedEventBindings = true;
+    options.deferredEvents = loaded.deferredEvents;
     auto root = LoadObjectGraph(allocator_, objects, objects.Types(), world_.Access(),
                                 entry.snapshot.View(), Move(options));
     if (!root) {

@@ -25,6 +25,13 @@ struct EventBindingEntry {
     bool resolved;
 };
 
+// 바인딩 대상이 살아 있는지다(파괴 요청·붙잡힌 슬롯은 아니다).
+bool IsBindingTargetAlive(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle target) noexcept {
+    auto lifecycle = registry.InspectLifecycle(access, target);
+    return lifecycle && lifecycle.Value() == ObjectLifecycle::Alive;
+}
+
 Result<void> CollectEventBinding(void* user, ObjectHandle target, Guid functionId,
                                  bool resolved) noexcept {
     return static_cast<Array<EventBindingEntry>*>(user)->TryPushBack(
@@ -303,8 +310,11 @@ Result<void> DecodeEventBindings(const FieldView& field, FieldDecodeContext& con
 
 usize BindPendingEvents(ObjectRegistry& registry, const ObjectAccessContext& access,
                         Span<const ObjectHandle> nodes, Span<const PendingEventBinding> pending,
-                        FieldCodecHooks* hooks, bool keepUnresolved) noexcept {
+                        FieldCodecHooks* hooks, bool keepUnresolved,
+                        Array<GraphDeferredEvent>* deferred) noexcept {
     usize bound = 0;
+    // 마지막으로 미룬 (노드, 이벤트)다. 보류 목록은 노드와 필드마다 이어져 있다.
+    const PendingEventBinding* lastDeferred = nullptr;
     for (const PendingEventBinding& binding : pending) {
         if (binding.node >= nodes.Size() || binding.ops == nullptr) {
             continue;
@@ -314,6 +324,18 @@ usize BindPendingEvents(ObjectRegistry& registry, const ObjectAccessContext& acc
         auto lifecycle = registry.InspectLifecycle(access, publisher);
         if (!lifecycle || lifecycle.Value() != ObjectLifecycle::Alive) {
             continue;
+        }
+
+        if (deferred != nullptr) {
+            const bool follows = lastDeferred != nullptr && lastDeferred->node == binding.node &&
+                                 lastDeferred->ops == binding.ops;
+            if (follows || !IsBindingTargetAlive(registry, access, binding.target)) {
+                if (deferred->TryPushBack(GraphDeferredEvent{publisher, binding.ops->fieldId,
+                                                             binding.target, binding.functionId})) {
+                    lastDeferred = &binding;
+                    continue;
+                }
+            }
         }
 
         auto made = binding.ops->bind(*binding.ops, registry, access, publisher, binding.target,
@@ -364,3 +386,45 @@ usize BindPendingEvents(ObjectRegistry& registry, const ObjectAccessContext& acc
 }
 
 } // namespace rocks::graph_detail
+
+namespace rocks {
+
+usize BindDeferredEvents(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         Span<const GraphDeferredEvent> events, bool keepUnresolved) noexcept {
+    usize bound = 0;
+    for (const GraphDeferredEvent& event : events) {
+        if (!graph_detail::IsBindingTargetAlive(registry, access, event.publisher) ||
+            !graph_detail::IsBindingTargetAlive(registry, access, event.target)) {
+            continue;
+        }
+
+        auto lease = registry.AcquireType(access, event.publisher);
+        if (!lease) {
+            continue;
+        }
+
+        const usize index = lease.Value().FieldIndex(event.field);
+        const RuntimeEventOps* ops =
+            index < lease.Value().Schema().fields.Size() ? lease.Value().EventOps(index) : nullptr;
+        if (ops == nullptr) {
+            continue;
+        }
+
+        auto made =
+            ops->bind(*ops, registry, access, event.publisher, event.target, event.functionId);
+        if (made) {
+            ++bound;
+            continue;
+        }
+
+        if (keepUnresolved &&
+            (made.Error() == ErrorCode::NotFound || made.Error() == ErrorCode::TypeMismatch)) {
+            (void)ops->keepUnresolved(*ops, registry, access, event.publisher, event.target,
+                                      event.functionId);
+        }
+    }
+
+    return bound;
+}
+
+} // namespace rocks

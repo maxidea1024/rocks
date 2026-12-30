@@ -15,12 +15,16 @@ namespace rocks {
 // - AlphaBlend: alpha 평면의 마커로 lerp·min·max·더하기(절차 layer).
 // - Excluded: 앞 값 그대로이고 Premultiplied 묶음에서도 빠진다. 패치가 바꾸지 않는 칠
 //   layer다(15.6절 — UE renderer가 켜지 않은 target layer).
+// - Replace: 앞 값을 이 값으로 바꾼다. 스크립트 brush의 결과다(18.5절). 앞 값을 8 bit로 반올림한
+//   것이 이 값과 같으면 앞의 16 bit 값을 그대로 둔다: brush는 8 bit를 받으므로, 바꾸지 않은 정점의
+//   아래 자리를 잃지 않는다. edit layer alpha를 보지 않고 Premultiplied 묶음에서 빠진다.
 enum class TerrainWeightBlendMode : uint8 {
     Additive,
     Subtractive,
     Passthrough,
     AlphaBlend,
     Excluded,
+    Replace,
 };
 
 } // namespace rocks

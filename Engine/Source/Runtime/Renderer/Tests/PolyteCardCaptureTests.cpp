@@ -1,11 +1,13 @@
 #include "PolyteSceneBench.h"
 #include "RadiaTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/PolyteCullView.h>
 #include <Renderer/PolyteRowSource.h>
 #include <Renderer/PolyteSettings.h>
+#include <Renderer/PolyteShadowView.h>
 #include <Renderer/RadiaCaptureDraws.h>
 #include <Renderer/RadiaCardView.h>
 #include <Renderer/RadiaMeshCardTable.h>
@@ -167,4 +169,19 @@ TEST(PolyteCardCapture_CullViewMatchesTheTexels) {
     const uint32 flags = static_cast<uint32>(rows[polyte_layout::PolyteViewForward].w);
     CHECK((flags & polyte_layout::PolyteViewOrtho) != 0);
 }
+
+// 화면의 상세도를 바꿔도 카드는 texel 하나에 맞춘다. 스트리밍이 낮춘 화질은 따른다: 그 페이지는
+// 실제로 없다.
+TEST(PolyteCardCapture_DetailIgnoresTheScreenSetting) {
+    for (const float pixels : {0.5f, 1.0f, 4.0f}) {
+        PolyteSettings settings;
+        settings.maxPixelsPerEdge = pixels;
+        settings.streamingQuality = 0.5f;
+        const PolyteSettings card = PolyteCardSettingsOf(settings);
+        CHECK(card.maxPixelsPerEdge == 1.0f);
+        CHECK(card.streamingQuality == 0.5f);
+        CHECK(card.enabled == settings.enabled);
+    }
+}
+
 } // namespace polyte_card_capture_tests_file

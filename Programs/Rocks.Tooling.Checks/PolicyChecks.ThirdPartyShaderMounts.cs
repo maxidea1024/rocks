@@ -8,8 +8,9 @@ public static partial class PolicyChecks
     /// <summary>C++ 서드파티 셰이더 mount 표(<c>EngineThirdPartyShaderDirectories</c>)가 있는 헤더의 저장소 상대 경로다.</summary>
     public const string ShaderSourceTreeHeader = "Engine/Source/Developer/ShaderCompiler/Public/ShaderCompiler/ShaderSourceTree.h";
 
-    // 표 항목 {"/ThirdParty/<이름>", "<엔진 폴더 기준 디렉터리>"}이다.
-    private static readonly Regex ThirdPartyShaderMountEntry = Pattern("\\{\\s*\"(/ThirdParty/[^\"]*)\"\\s*,\\s*\"([^\"]*)\"\\s*\\}");
+    // 표 항목 {"/ThirdParty/<이름>", "<엔진 폴더 기준 디렉터리>"}이다. 긴 경로는 clang-format이 이어진 문자열로 나누므로
+    // 둘째 자리는 이어진 문자열을 모두 받아 합친다(C++의 문자열 이어 붙이기와 같다).
+    private static readonly Regex ThirdPartyShaderMountEntry = Pattern("\\{\\s*\"(/ThirdParty/[^\"]*)\"\\s*,\\s*(?:\"([^\"]*)\"\\s*)+\\}");
 
     /// <summary>
     /// 엔진 서드파티 셰이더 mount 표(<see cref="ShaderSourceTreeHeader"/>의 <c>EngineThirdPartyShaderDirectories</c>)가 패키징 목록
@@ -29,7 +30,7 @@ public static partial class PolicyChecks
         List<(string VirtualRoot, string Directory, int Line)> entries = [];
         foreach (Match match in ThirdPartyShaderMountEntry.Matches(text))
         {
-            entries.Add((match.Groups[1].Value, match.Groups[2].Value, 1 + text.AsSpan(0, match.Index).Count('\n')));
+            entries.Add((match.Groups[1].Value, string.Concat(match.Groups[2].Captures.Select(part => part.Value)), 1 + text.AsSpan(0, match.Index).Count('\n')));
         }
 
         IReadOnlyList<string> packaged = EngineThirdPartyShaderSources.Directories;

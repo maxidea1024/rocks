@@ -40,7 +40,7 @@ constexpr float GearSize = 52.0f;
 constexpr float GearIconSize = 28.0f;
 constexpr float OsdGap = 16.0f;
 constexpr float OsdStep = 26.0f;
-constexpr float PanelWidth = 820.0f;
+constexpr float PanelWidth = 920.0f;
 constexpr float PanelHeight = 724.0f;
 constexpr float PanelRadius = 30.0f;
 // 톱니 단추 위에 놓이게 가운데에서 올린다.
@@ -59,7 +59,7 @@ constexpr float RowTop = 156.0f;
 constexpr float RowStep = 42.0f;
 constexpr float RowHeight = 38.0f;
 constexpr float LabelX = 44.0f;
-constexpr float PreviousX = 436.0f;
+constexpr float PreviousX = 480.0f;
 constexpr float NextX = PanelWidth - LabelX;
 constexpr float ArrowSize = 34.0f;
 constexpr float ArrowIconSize = 20.0f;
@@ -70,7 +70,8 @@ constexpr float FootHeight = 40.0f;
 constexpr float FootGap = 14.0f;
 
 constexpr usize LabelLetters = 26;
-constexpr usize ValueLetters = 26;
+constexpr usize ValueLetters = 30;
+constexpr usize TabLetters = 12;
 constexpr usize StatsLetters = 24;
 constexpr usize SizesLetters = 44;
 
@@ -286,7 +287,7 @@ Result<void> SkyCarrierGraphicsMenu::BuildPanel() noexcept {
             SharedPtr<ui::Button> button;
             made = AddButton(*panel_, TabSlot(tab), 0.5f * TabHeight, Command::Tab, tab, 0, button);
             if (made) {
-                made = AddLine(*panel_, 10, corner, 0.5f, tabs_[tab]);
+                made = AddLine(*panel_, TabLetters, corner, 0.5f, tabs_[tab]);
             }
         }
     }
@@ -472,7 +473,8 @@ void SkyCarrierGraphicsMenu::FindRows() noexcept {
     const auto options = SkyCarrierGraphicsOptions();
     optionCount_ = 0;
     for (usize option = 0; option < options.Size() && optionCount_ < MaxRows; ++option) {
-        if (options[option].tab == tab_ && graphics_.IsShown(option)) {
+        if ((options[option].tab == tab_ || options[option].alsoIn == tab_) &&
+            graphics_.IsShown(option)) {
             options_[optionCount_++] = option;
         }
     }
@@ -658,7 +660,10 @@ void SkyCarrierGraphicsMenu::WriteRows() noexcept {
                 value.color = Gold;
             }
 
-            row.value.Write(described.choices[choice].label, Vec2(middle, y), value);
+            char letters[ValueLetters];
+            FixedStringBuilder label{Span<char>(letters)};
+            graphics_.WriteLabel(option, choice, label);
+            row.value.Write(label.View(), Vec2(middle, y), value);
             continue;
         }
 

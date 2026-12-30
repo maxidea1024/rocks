@@ -72,6 +72,9 @@ ROCKS_TERRAIN_API uint32 ConsoleGrassMapRebuildSerial() noexcept;
 // 15.8절). 쓰는 법은 위와 같다.
 ROCKS_TERRAIN_API uint32 ConsoleFixPatchBindingsSerial() noexcept;
 ROCKS_TERRAIN_API uint32 ConsoleForgetMissingPatchesSerial() noexcept;
+
+// 콘솔 명령 terrain.update_brushes를 부른 횟수다(18.7절). 쓰는 법은 위와 같다.
+ROCKS_TERRAIN_API uint32 ConsoleUpdateBrushesSerial() noexcept;
 #endif
 
 } // namespace rocks::terrain

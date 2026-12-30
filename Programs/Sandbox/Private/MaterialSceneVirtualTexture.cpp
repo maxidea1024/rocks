@@ -57,6 +57,10 @@ constexpr double LevelVolumeSize = 3840.0;
 constexpr double VolumeHeight = 800.0;
 constexpr uint32 KindTileCountLog2 = 4;
 constexpr uint32 LevelTileCountLog2 = 5;
+// 페이지 테이블을 칸으로 나누는 LevelC다. 타일 하나의 크기는 다른 것과 같다. 그래서 읽는 값도 같다.
+constexpr uint32 AdaptiveTileCountLog2 = 11;
+constexpr double AdaptiveVolumeSize =
+    LevelVolumeSize * (uint32{1} << (AdaptiveTileCountLog2 - LevelTileCountLog2));
 
 // 쓰는 판은 읽는 판보다 넓다. 읽는 판의 가장자리에서 빈 texel이 섞이지 않는다.
 constexpr double WriterSize = 480.0;
@@ -80,6 +84,7 @@ enum class TextureUse : uint32 {
     FirstKind = 0,
     LevelA = VirtualTextureKindCount,
     LevelB,
+    // adaptive다.
     LevelC,
     // level 2와 3의 페이지는 칸보다 넓다. 그 페이지를 원하는 판은 이웃 판과 다른 것을 읽는다.
     LevelD,
@@ -535,10 +540,13 @@ private:
         }
 
         for (uint32 index = 0; index < LevelTextureCount; ++index) {
-            const uint32 level = static_cast<uint32>(TextureUse::LevelA) + index;
-            AddVolume(static_cast<TextureUse>(level), VirtualTextureContent::Mask4,
-                      VirtualTextureSceneCenter, Quatd::Identity(), LevelVolumeSize,
-                      LevelTileCountLog2);
+            const auto level =
+                static_cast<TextureUse>(static_cast<uint32>(TextureUse::LevelA) + index);
+            const bool isAdaptive = level == TextureUse::LevelC;
+            AddVolume(level, VirtualTextureContent::Mask4, VirtualTextureSceneCenter,
+                      Quatd::Identity(), isAdaptive ? AdaptiveVolumeSize : LevelVolumeSize,
+                      isAdaptive ? AdaptiveTileCountLog2 : LevelTileCountLog2);
+            volumes_[static_cast<uint32>(level)].desc.values.isAdaptive = isAdaptive;
         }
 
         AddVolume(TextureUse::Height, VirtualTextureContent::WorldHeight,

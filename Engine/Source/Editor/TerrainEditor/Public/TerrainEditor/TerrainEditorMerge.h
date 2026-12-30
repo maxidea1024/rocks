@@ -16,6 +16,8 @@
 #include <Object/EditObjects.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/World/TerrainMergeKind.h>
+#include <TerrainEditor/TerrainEditorBrushBindings.h>
+#include <TerrainEditor/TerrainEditorBrushes.h>
 #include <TerrainEditor/TerrainEditorComponentWatch.h>
 #include <TerrainEditor/TerrainEditorGroupWatch.h>
 #include <TerrainEditor/TerrainEditorPatchBindings.h>
@@ -167,6 +169,8 @@ public:
     // - 아니면: 새 예약 마커나 미룸 마커가 켜져 있을 때만, 열린 Transaction이 없으면 기록 없는
     //   구간에서 처리한다(있으면 닫기 직전 처리에 맡긴다). 구간이 열리지 않으면 Debug로 다음
     //   프레임에 다시 한다. 실패는 Warning이고 다시 하지 않는다(다음 조작·닫기·저장 전이 한다).
+    // - 이어서 스크립트 brush의 끝난 결과를 넣거나 다음 단을 시작한다(18.6절). 여기서 예약한 병합은
+    //   다음 프레임에 처리한다.
     // - 이어서 마지막 처리 뒤 새 렌더 예약이 있으면 렌더 자료를 만든다(병합 여부와 상관없다).
     void Tick() noexcept;
 
@@ -310,6 +314,16 @@ public:
         return patchBindings_;
     }
 
+    // 스크립트 brush를 붙이고 검사하는 곳이다(18.9절).
+    TerrainEditorBrushBindings& BrushBindings() noexcept {
+        return brushBindings_;
+    }
+
+    // 스크립트 brush를 그려 결과를 넣는 곳이다(18.6절). 그리는 쪽은 부르는 쪽이 정한다.
+    TerrainEditorBrushes& Brushes() noexcept {
+        return brushes_;
+    }
+
     void ClearMissingPatchLevels() noexcept {
         missingPatchLevels_.Clear();
     }
@@ -337,6 +351,9 @@ private:
     // 지형 패치의 변화를 본다(15.7절). 끄는 동안에는 설정이 켜졌을 때만 본다. 나머지는
     // CheckGroups와 같다.
     bool CheckPatches(bool retryFailed = false) noexcept;
+
+    // 스크립트 brush와 저장된 결과를 견준다(18.7절). 끄는 동안에는 보지 않는다. 예약했으면 참이다.
+    bool CheckBrushes() noexcept;
 
     // 병합 예약이 있는 지형의 GUID를 out에 담는다(먼저 비운다). 할당 실패는 Error 로그와 그
     // 오류다.
@@ -477,6 +494,8 @@ private:
     // 병합에서 패치가 빠진 레벨이다(MissingPatchLevels).
     Array<AssetId> missingPatchLevels_{TerrainAllocator()};
     TerrainEditorPatchBindings patchBindings_;
+    TerrainEditorBrushBindings brushBindings_;
+    TerrainEditorBrushes brushes_;
     // 메시가 바뀐 spline 점의 연결이다. splines_보다 먼저 맞춘다.
     TerrainEditorSplineSockets sockets_;
     TerrainEditorSplineUpdate splines_;

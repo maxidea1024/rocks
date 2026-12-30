@@ -36,7 +36,8 @@ AcquireGraphSwapChain(graphics::Device& device, const graphics::SwapChainPassDes
 
 Result<void> AcquireTransientHeaps(GraphState& state) noexcept {
     for (TransientHeapPlan& plan : state.transientHeaps) {
-        auto acquired = state.pool->AcquireTransientHeap(plan.kind, plan.capacity, state.frame);
+        auto acquired =
+            state.pool->AcquireTransientHeap(plan.kind, plan.capacity, plan.asyncUse, state.frame);
         if (!acquired) {
             return Result<void>::Failure(RecordGraphError(state, acquired.Error(), false,
                                                           "transient heap allocation failed ({})",
@@ -1256,12 +1257,14 @@ Result<void> FinishGraph(FrameArena& arena, GraphState& state, bool success) noe
         resource.allocated = false;
     }
 
-    // transient heap을 돌려준다(RG5). 다음 그래프는 두 queue의 이 마지막 사용이 끝난 뒤에 받는다.
+    // transient heap을 돌려준다(RG5). compute 지점은 async compute가 heap을 썼을 때만 적는다(다음
+    // 그래프는 그 완료를 기다린다).
     for (TransientHeapPlan& plan : state.transientHeaps) {
         if (plan.pool != GraphIndexNone) {
-            state.pool->ReleaseTransientHeap(
-                plan.pool, lastUse,
-                state.device->LastSubmittedFence(graphics::QueueKind::AsyncCompute), state.frame);
+            const graphics::GpuFencePoint computeUse =
+                plan.asyncUse ? state.device->LastSubmittedFence(graphics::QueueKind::AsyncCompute)
+                              : graphics::GpuFencePoint{};
+            state.pool->ReleaseTransientHeap(plan.pool, lastUse, computeUse, state.frame);
             plan.pool = GraphIndexNone;
         }
     }

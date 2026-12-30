@@ -185,9 +185,21 @@ TEST(VirtualTextureInfo_SizeUnits) {
                 "512 KiTexels"));
     CHECK(Reads(VirtualTextureSizeText(ValuesOf(12, VirtualTextureTileSize::Texels256)),
                 "1 MiTexels"));
-    CHECK(Reads(VirtualTexturePageTableText(ValuesOf(0, VirtualTextureTileSize::Texels64)), "1"));
-    CHECK(
-        Reads(VirtualTexturePageTableText(ValuesOf(12, VirtualTextureTileSize::Texels64)), "4096"));
+    // 칸 하나가 4 byte이고 모든 mip을 센다.
+    CHECK(Reads(VirtualTexturePageTableText(ValuesOf(0, VirtualTextureTileSize::Texels64)),
+                "1 (0.1 KB)"));
+    CHECK(Reads(VirtualTexturePageTableText(ValuesOf(12, VirtualTextureTileSize::Texels64)),
+                "4096 (85.3 MB)"));
+
+    // adaptive면 전체가 아니라 테이블 텍스처의 크기다. 타일이 적으면 나누지 않는다.
+    RuntimeVirtualTextureValues adaptive = ValuesOf(16, VirtualTextureTileSize::Texels256);
+    adaptive.isAdaptive = true;
+    CHECK(Reads(VirtualTextureSizeText(adaptive), "16 MiTexels"));
+    CHECK(Reads(VirtualTexturePageTableText(adaptive), "2048 (21.3 MB)"));
+    adaptive.tileCountLog2 = 20;
+    CHECK(Reads(VirtualTexturePageTableText(adaptive), "4096 (85.3 MB)"));
+    adaptive.tileCountLog2 = 10;
+    CHECK(Reads(VirtualTexturePageTableText(adaptive), "1024 (5.3 MB)"));
 }
 
 TEST(VirtualTextureInfo_ByteUnits) {
@@ -257,7 +269,7 @@ TEST(VirtualTextureDetails_RowsFollowEdits) {
     REQUIRE(before.TryAssign(memory->GetText()));
     REQUIRE((size != nullptr && table != nullptr && layers != nullptr && priority != nullptr));
     CHECK(size->GetText() == "64 KiTexels");
-    CHECK(table->GetText() == "256");
+    CHECK(table->GetText() == "256 (341.4 KB)");
     CHECK(layers->GetText() == "BC3UnormSrgb, BC3Unorm");
     CHECK(priority->GetText() == "High");
 
@@ -272,7 +284,7 @@ TEST(VirtualTextureDetails_RowsFollowEdits) {
     }
 
     CHECK(size->GetText() == "256 KiTexels");
-    CHECK(table->GetText() == "1024");
+    CHECK(table->GetText() == "1024 (5.3 MB)");
     CHECK(layers->GetText() == "R16Unorm");
     CHECK(priority->GetText() == "Low");
     REQUIRE(bench.Row("Memory")->visible.Execute());
@@ -280,7 +292,7 @@ TEST(VirtualTextureDetails_RowsFollowEdits) {
 
     // 만들 수 없는 값이면 셀 것이 없다.
     bench.Change([](RuntimeVirtualTexture& texture) noexcept {
-        texture.tileCountLog2 = VirtualTextureMaxTileCountLog2 + 1;
+        texture.tileCountLog2 = VirtualTextureMaxAdaptiveTileCountLog2 + 1;
     });
     CHECK(!bench.Row("VirtualTextureSize")->visible.Execute());
     CHECK(!bench.Row("Layers")->visible.Execute());

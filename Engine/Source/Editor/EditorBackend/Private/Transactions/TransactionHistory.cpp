@@ -1686,6 +1686,17 @@ void TransactionHistory::RestoreRemoved() noexcept {
 void TransactionHistory::ReleaseRemoved() noexcept {
     // 버리는 Transaction의 구조 단계가 덮던 handle을 남은 기록이 다시 쥔다(17.11절 c2 재검토).
     const bool refresh = HasStructuralIn(removedOld_) || HasStructuralIn(removedRedo_);
+    // 오래되어 버리는 것은 알리지 않는다. 혼자서 예산을 넘은 것은 방금 한 편집일 수 있다.
+    for (const UniquePtr<Transaction>& transaction : removedOld_) {
+        if (transaction->SnapshotBytes() > limits_.maxSnapshotBytes) {
+            Log::Warning(LogEditorBackend,
+                         "\"{Title}\" can no longer be undone: it holds {Bytes} bytes and the undo "
+                         "history keeps at most {Limit}",
+                         transaction->Title(), transaction->SnapshotBytes(),
+                         limits_.maxSnapshotBytes);
+        }
+    }
+
     removedOld_.Clear();
     removedRedo_.Clear();
     removedUndone_ = 0;

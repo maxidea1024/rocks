@@ -234,7 +234,11 @@ struct EngineThirdPartyShaderDirectory {
 inline constexpr EngineThirdPartyShaderDirectory EngineThirdPartyShaderDirectories[] = {
     // FidelityFX SDK v2.4.0의 FSR 3.1 GPU 헤더(Docs/Design/Renderer 50.6절 UP2a).
     {"/ThirdParty/FidelityFX",
-     "Source/ThirdParty/FidelityFX/fidelityfx-sdk-v2.4.0/Kits/FidelityFX"}};
+     "Source/ThirdParty/FidelityFX/fidelityfx-sdk-v2.4.0/Kits/FidelityFX"},
+    // FidelityFX SDK v1.1.4의 optical flow·프레임 보간 GPU 헤더(Docs/Design/Renderer 57.5절 FG1a).
+    // 두 루트의 ffx_core.h는 include guard 이름이 같아 .rsf 하나는 둘 중 하나만 include한다.
+    {"/ThirdParty/FidelityFXFrameGeneration", "Source/ThirdParty/FidelityFXFrameGeneration/"
+                                              "fidelityfx-sdk-v1.1.4/sdk/include/FidelityFX/gpu"}};
 
 // 엔진 셰이더 원문을 mount한다: /Engine(engineDirectory/Shaders)과
 // EngineThirdPartyShaderDirectories의 모든 루트. 엔진 셰이더를 컴파일하는 곳(Development

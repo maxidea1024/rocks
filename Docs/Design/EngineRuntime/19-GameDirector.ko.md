@@ -33,6 +33,11 @@
 - 경기 상태 기계(UE `AGameMode`의 MatchState — WaitingToStart·InProgress·WaitingPostMatch)는 후속이다. GameDirector는 `AGameModeBase` 범위다.
 - 네트워크 접속 승인·원격 플레이어 Login·끊김과 재접속 hook은 [44.5절](44-NetworkWorld.ko.md), 월드 전환 이어받기는 44.7절이다(설계만).
 - **PlayerStart 선택.** `PlayerStart : Actor`(배치 표지, root Transform만). `FindPlayerStart`는 이름 일치(`options`의 `?start=`) → PlayerStart 중 **Spawn 순번**(World가 Actor마다 매기는 단조 증가 번호 — `populate` 순서가 그대로 남는다. Level `actors_`는 순서를 보장하지 않으므로 쓰지 않는다 — 7.2절)이 가장 작은 것 → 원점이다. UE `ChoosePlayerStart`는 겹치지 않은 자리 중 무작위를 쓴다. Rocks는 재현성(결정적 시험)을 위해 첫 번째로 두고(문서화된 차이, 무작위가 필요하면 파생이 재정의), 겹침 판정은 물리 질의(CR16)가 생기기 전에는 하지 않는다.
+- **PlayerStart 목록**(2026-12-30, ERD267). `PlayerStart`는 프레임워크 PostAwake에서 `GameplayWorldSubsystem::PlayerStarts`에 들고 EndPlay에서 빠진다. `FindPlayerStart`는 World의 Actor 대신 이 목록만 보므로 접속 비용이 Actor 수와 무관하다. 고르는 규칙은 위와 같고 목록의 순서에는 기대지 않는다. 목록에는 파괴를 요청했지만 아직 정리되지 않은 것이 남을 수 있어 고를 때 거른다. 이 Subsystem이 없는 World와 게임 hook이 돌지 않는 편집 World에서는 전처럼 Actor에서 찾는다. `FindPlayerStart`를 재정의하는 게임도 이 목록을 쓴다.
+
+| 결정 | 내용 | 이유 |
+|---|---|---|
+| ERD267 | PlayerStart가 스스로 목록에 들고 난다 | 객체 10만 개인 서버에서 접속 한 번에 약 7 ms가 이 순회였다(Networking 측정). UE의 `TActorIterator<APlayerStart>`도 클래스별 목록만 돈다 |
 
 ### 19.3 클래스 선택과 생성 조건
 
@@ -94,7 +99,7 @@ S11은 Controller·Pawn 없이 되는 범위다. Login·RestartPlayer·Logout·`
 - InitGame이 FinishSpawning 전, GameState가 Director OnAwake에서 생성·등록.
 - StartPlay → HandleBeginPlay → DispatchBeginPlay 순서, dispatcher 계약 위반(미호출·중복) 진단.
 - PlayerState를 직접 spawn했을 때 GameState 등록·제거와 playerId 순번(S11). Controller가 만드는 경로·Pawn 파괴에도 유지·Controller 파괴 때 제거는 S12 시험이다.
-- PlayerStart 선택 규칙(이름 일치 → Spawn 순번 최소 → 원점), Level 배열 순서와 무관.
+- PlayerStart 선택 규칙(이름 일치 → Spawn 순번 최소 → 원점), Level 배열 순서와 무관. 목록에 들고 나는 시점(`GameFramework_PlayerStartListFollowsLifetime`).
 
 ### 19.9 구경만 하는 플레이어(RocksStrata ST10d2b, 2026-12-27)
 

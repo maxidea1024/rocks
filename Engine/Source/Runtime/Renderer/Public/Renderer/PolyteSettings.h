@@ -23,7 +23,7 @@ struct PolyteSettings {
     // 값으로 나눈 것이 실제 한계다(4.5절).
     float streamingQuality = 1.0f;
     // 모서리 하나가 이만큼의 픽셀이 되는 cluster를 고른다. 작을수록 자세하다(UE
-    // r.Nanite.MaxPixelsPerEdge).
+    // r.Nanite.MaxPixelsPerEdge). Radia 카드는 이 값을 따르지 않고 늘 1이다(PolyteCardSettingsOf).
     float maxPixelsPerEdge = 1.0f;
     // 모서리가 이보다 긴 cluster는 하드웨어로 그린다(UE r.Nanite.MinPixelsPerEdgeHW).
     float minPixelsPerEdgeHardware = 32.0f;
