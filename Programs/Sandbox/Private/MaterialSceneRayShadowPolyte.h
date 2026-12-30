@@ -16,7 +16,7 @@
 // 메시가 같다.
 namespace sandbox {
 
-inline constexpr rocks::render::RenderSceneId RayShadowPolyteSceneId{86, 1, 0};
+inline constexpr rocks::render::RenderSceneId RayShadowPolyteSceneId{88, 1, 0};
 inline constexpr rocks::IntVec2 RayShadowPolyteSceneSize{320, 96};
 
 // 물체다. Cube만 보통 메시다.
