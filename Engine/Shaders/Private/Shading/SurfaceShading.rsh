@@ -121,15 +121,17 @@ struct ShadingParameters {
     float2 irisCausticCode;
     // 물체별 그림자 받기(ObjectShadowReceiver*)다. MakeShadingParameters는 받지 않음이고 불투명 조명 pass가 채운다.
     uint objectShadowReceiver;
-    // 구운 정적 그림자 채널 넷이다(1 = 빛 — Docs/Design/Renderer 30.6.7절 RS7e2b). 아래 두 표지가 모두 거짓이면 읽지
-    // 않는다.
+    // 구운 정적 그림자 채널 넷이다(1 = 빛 — Docs/Design/Renderer 30.6.7절 RS7e2b). 아래에서 채널을 말하는 표지가 모두
+    // 거짓이면 읽지 않는다.
     float4 staticShadows;
     // 화소의 정적 조명 표지다(StaticLighting/StaticLightingMarks.rsh — 30.6.10절 RS7e4). MakeShadingParameters는 거짓이고
     // 불투명 조명 pass가 채운다. 차례로 채널 넷이 모두 유효함(라이트맵 화소), Stationary sky light의 확산을 base pass가
-    // 이미 다룸, 채널 0만 directional의 한 점 그림자로 유효함이다.
+    // 이미 다룸, 채널 0만 directional의 한 점 그림자로 유효함, 채널 0이 볼륨 라이트맵의 태양 가림임(30.6.6절 "볼륨이
+    // 메우는 몫")이다.
     bool hasStaticShadowMask;
     bool hasBakedSkyDiffuse;
     bool hasSingleSampleShadow;
+    bool hasVolumeSunShadow;
     // 구운 확산이 앞면에 준 빛의 휘도다(Docs/Design/Renderer 30.6.8절 RS7e3). 구운 조명이 있는 view에서 반사 capture와
     // 섞는 데 쓴다. MakeShadingParameters는 0이고 불투명 조명 pass가 채운다.
     float indirectIrradiance;
@@ -223,6 +225,7 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.hasStaticShadowMask = false;
     shading.hasBakedSkyDiffuse = false;
     shading.hasSingleSampleShadow = false;
+    shading.hasVolumeSunShadow = false;
     shading.indirectIrradiance = 0.0;
 #if LAYERED_SLAB_SHADING
     shading.slab = DefaultLayeredSlab();
