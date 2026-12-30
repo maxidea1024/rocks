@@ -1,4 +1,5 @@
 #include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::ui {
 
@@ -38,7 +39,7 @@ Result<SharedPtr<TextLabel>> EditableText::AddHint(const Text& value,
     label.Value()->SetColor(ColorRef{ColorSource::Foreground});
     (void)label.Value()->SetRenderOpacity(style_.hintOpacity);
     // 좁은 칸에서는 잘린 글자 대신 줄임표로 끝난다(22.5절 — 숫자 칸의 "Multiple Values").
-    ready = EnableEllipsis(*label.Value(), allocator, shaper_, size);
+    ready = EnableEllipsis(*label.Value(), allocator, shaper_, font);
     if (!ready) {
         return Result<SharedPtr<TextLabel>>::Failure(ready.Error());
     }
