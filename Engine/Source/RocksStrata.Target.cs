@@ -16,9 +16,10 @@ public sealed class RocksStrataTarget : TargetRules
     // The editor carries the engine importer plugins like UE's editor. UnrealExchange is off by default (enabledByDefault false); the editor turns it
     // on so its importer and its reflection types are present (Docs/Design/RocksStrata section 40.14 item 7, text-sync metadata). The two UI samples
     // are off by default as well. The editor turns them on so that text-sync finds their reflection types and writes their source texts, and so that
-    // it can open projects that enable them; without them the sample panels have no translatable names.
+    // it can open projects that enable them; without them the sample panels have no translatable names. RenderTrace adds its material node to
+    // the material editor (Docs/Design/MaterialSystem section 21.4).
     public override IReadOnlyList<PluginReference> Plugins =>
-        [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true)];
+        [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true)];
 
     // The development shader provider starts ShaderCompileWorker (Docs/Design/ShaderSystem section 16.1 SSD19). The worker is built before the
     // editor with its own rules and output (Docs/Design/BuildTargets section 3.11); the editor finds it in the sibling output. SparksCli is the

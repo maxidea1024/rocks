@@ -55,16 +55,21 @@ UE의 결함 여섯은 옮기지 않는다.
 
 | 모듈 | 형 | 내용 |
 |---|---|---|
-| `RenderTraceMaterial` | Developer | 노드와 lowering. `RegisterMaterialNodes`로 등록한다(지형 `TerrainMaterial`과 같다) |
+| `RenderTraceMaterial` | UncookedOnly | 노드와 lowering. `RegisterMaterialNodes`로 등록한다(지형 `TerrainMaterial`과 같다) |
 | `RenderTrace` | Runtime | 요청 서브시스템(21.8절) |
 
-**도구가 이 모듈을 시작하는 길(RT2의 선행).** 프로젝트를 여는 도구는 프로젝트가 켠 플러그인의 모듈을 시작하지만(`ProjectPluginModules`), 지금은 Runtime·ClientOnly·ServerOnly 모듈뿐이다. 이대로면 노드가 등록되지 않고, 머티리얼은 경고 하나만 남기고 출력 없이 쿠킹된다.
+**도구가 이 모듈을 시작하는 길(RT2의 선행).** 노드가 등록되지 않은 도구는 이 노드를 모르는 노드로 읽는다. 그러면 경고 하나만 남고 머티리얼이 출력 없이 쿠킹된다. 도구가 모듈을 시작하는 길은 둘이다.
 
-- `StartsWithProject`가 Developer 모듈도 받는다. Editor 모듈은 지금처럼 뺀다. 이 함수를 쓰는 곳은 모두 쿠킹하거나 편집하는 도구라 문맥은 그대로다.
-- 호스트가 따로 등록하는 모듈은 기술자에 `"loadingPhase": "None"`을 적어 지금 동작을 지킨다: `GltfImporter`, `UsdImporter`, `UnrealExchange`, 표본 플러그인의 도구 모듈 둘.
-- 도구 실행 파일이 모듈을 링크해야 한다. `Commandlet`, `RocksStrata`, 시험 타깃, Sandbox가 `RenderTrace` 플러그인을 참조한다. 링크하지 않은 도구는 지금처럼 `NotLinked` 경고를 낸다.
+- **단계로 시작.** 에디터, Sandbox, `asset-cook`은 실행 파일에 링크된 모듈을 `loadingPhase` 순서로 모두 시작한다. `asset-cook`은 셰이더 타입 등록부를 채우려고 프로젝트를 열기 전에 한다. 링크만 하면 등록된다.
+- **프로젝트의 목록으로 시작.** 그 밖의 에셋 명령과 에셋 원천 세션은 에셋 타입 모듈과 프로젝트가 켠 플러그인의 모듈만 시작한다(`ProjectPluginModules`). 이 목록은 Runtime·ClientOnly·ServerOnly 모듈뿐이었다.
 
-플러그인을 끈 프로젝트에서 이 노드는 지금의 공통 규칙대로 Warning이다("Node type … is not registered"). 출력이 없는 머티리얼로 쿠킹되고, 요청은 `Unsupported`로 끝난다. UE도 클래스가 없는 노드를 로드 경고와 함께 버린다.
+그래서 모듈 종류 `UncookedOnly`([BuildTargets 3.3절](../BuildTargets/03-Design/03.03-ModuleTypes.ko.md), 개정 56)를 더하고 `StartsWithProject`가 받는다. UE가 에디터 노드 모듈에 쓰라고 정한 종류다. Developer 모듈은 지금처럼 뺀다: 임포터는 호스트가 등록한다.
+
+임포터의 기술자에 `"loadingPhase": "None"`을 적고 Developer 모듈을 모두 받는 안은 버렸다. 에디터는 `GltfImporter`와 `UsdImporter`를 단계로 시작하고, 두 모듈은 그때 자기 임포터를 `AssetImporterSetRegistry`에 올린다. `None`이면 에디터에서 glTF와 USD 가져오기가 사라진다.
+
+도구 실행 파일이 모듈을 링크해야 한다. `Commandlet`, `RocksStrata`, `SandboxSource`, 시험 타깃 `EngineTests`와 `EngineModular`가 `RenderTrace` 플러그인을 참조한다. 게임 타깃 `Sandbox`에는 이 모듈이 들어가지 않으므로 Runtime 모듈이 생기는 RT5에서 참조한다. 링크하지 않은 도구는 지금처럼 `NotLinked` 경고를 낸다.
+
+이 노드가 등록되지 않은 도구에서는 공통 규칙대로 Warning이다("Node type … is not registered"). 출력이 없는 머티리얼로 쿠킹되고, 요청은 `Unsupported`로 끝난다. UE도 클래스가 없는 노드를 로드 경고와 함께 버린다. 단계로 시작하는 도구에서는 프로젝트가 플러그인을 켜지 않아도 노드가 등록된다. 그 프로젝트의 게임에는 `RenderTrace` Runtime 모듈이 없으므로 요청할 수 없고, 남는 것은 쓰지 않는 출력뿐이다.
 
 **노드 `RenderTrace.PhysicalMaterialOutput`.** 화면 이름은 "Physical Material Output", 메뉴 범주는 "Render Trace"다.
 
@@ -77,8 +82,8 @@ struct RenderTracePhysicalMaterialInput {
 };
 ```
 
-- 속성은 `inputs` 배열 하나다. 핀은 배열 순서의 float 동적 핀이고, 표시 이름은 물리 재질의 이름이다(비면 `None`).
-- 오류: 재질 없음 "Physical material not set.", 연결 없음 "Input missing"(공통 `MaterialCustomOutputMissing::Error`), 17번째 입력.
+- 속성은 `inputs` 배열 하나다. 핀은 배열 순서의 float 동적 핀이고, 표시 이름은 `Input 1`부터 세는 번호다. UE는 물리 재질의 이름을 쓰지만, 핀 계산은 에셋을 읽지 않는다(지형 출력 노드와 같다). 물리 재질의 이름은 속성 창에 보인다.
+- 오류: 재질 없음 "Physical material not set.", 없는 에셋이나 다른 클래스 "Physical material is missing or is not a PhysicalMaterial asset"(`MaterialSourceProvider::HasPhysicalMaterial` — 번역 키에도 든다), 연결 없음 "Input missing"(공통 `MaterialCustomOutputMissing::Error`), 17번째 입력.
 - 추가 출력 이름은 `RenderTracePhysicalMaterial`, 정의 이름은 `RENDER_TRACE_PHYSICAL_MATERIAL`이다. 지형 출력 이름 `PhysicalMaterial`과 달라야 한다: 그 이름은 지형 셰이더를 켠다(`usesTerrainGrass`).
 - 함수 안에 있어도 출력이다(6.12절의 공통 규칙). UE는 함수 안의 노드가 목록을 채우지 못해 아무 일도 하지 않는다. 노드가 둘이면 공통 오류("The material can contain only one …")다.
 
@@ -88,10 +93,10 @@ struct RenderTracePhysicalMaterialInput {
 
 1. **표.** `Material::renderTracePhysicalMaterials`(지금은 빈 자리와 TODO)를 지우고 `ObjectRefArray<PhysicalMaterial> referencedPhysicalMaterials`를 둔다. `MaterialInstance`에는 `layerPhysicalMaterials`를 둔다(레이어 스택을 덮은 인스턴스의 몫 — `layerTextures`와 같다). 값이 있던 에셋은 쿠킹이 막혀 있었으므로 옮길 데이터가 없다.
 2. **채우기.** `SyncMaterialReferences`의 표가 여덟이 된다. 역할 `PhysicalMaterial`의 참조를 (역할, AssetId) 순으로 한 번씩 담는다. 지형 머티리얼의 물리 재질도 함께 든다: 역할로만 고르는 규칙이 단순하고, 그 재질은 충돌 데이터가 어차피 로드한다. 역할의 의존은 Build에서 Hard로 바뀐다.
-3. **번역 결과.** `MaterialArtifact`에 `Array<uint32> physicalMaterialOutputs`를 더한다. 칸 i는 출력 i의 표 번호다. 쿠킹은 번역이 준 에셋이 표에 있는지 대조한다(없으면 텍스처와 같은 오류). `ValidateMaterialArtifact`는 칸이 16개를 넘으면 `CorruptData`를 준다. 번호의 범위는 번호를 푸는 `MaterialRenderCache`가 보고, 표의 크기 이상이면 머티리얼이 `CorruptData`로 실패한다. 구조 검사를 부르는 렌더러와 UI는 이 번호를 읽지 않고 표도 갖고 있지 않아서다.
+3. **번역 결과.** `MaterialArtifact`에 `Array<uint32> physicalMaterialOutputs`를 더한다. 칸 i는 출력 i의 표 번호다. 쿠킹은 번역이 준 에셋이 표에 있는지 대조한다(없으면 텍스처와 같은 오류). 쿠킹 대상(형식, 품질)마다의 artifact가 모두 같은 목록이어야 하고 다르면 쿠킹이 실패한다: 읽는 쪽이 첫 artifact의 목록을 쓴다. `ValidateMaterialArtifact`는 칸이 16개를 넘으면 `CorruptData`를 준다. 번호의 범위는 번호를 푸는 `MaterialRenderCache`가 보고, 표의 크기 이상이면 머티리얼이 `CorruptData`로 실패한다. 구조 검사를 부르는 렌더러와 UI는 이 번호를 읽지 않고 표도 갖고 있지 않아서다.
 4. **읽기.** `ResolveMaterialReferenceTables`가 물리 재질 표도 푼다. 번호 공간은 다른 표와 같다: 루트의 표 뒤에 인스턴스 사슬의 표를 차례로 잇는다. `MaterialRenderInfo`에 `Span<const AssetId> physicalMaterialOutputs`(출력 번호 순)를 더한다.
 5. **선행.** `MaterialPrerequisiteCheck`에서 이 항목을 뺀다. 이 선행을 내는 곳이 더 없으므로 `MPQ-PhysicalMaterial`도 지운다(enum, 이름 표, 19.4.1절의 행). 뒤의 값은 하나씩 당긴다: 이 값은 저장하지 않고 진단과 에셋에는 이름이나 진단 코드만 남는다.
-6. **키.** 물리 재질의 내용은 번역에 들지 않는다(지금과 같다). Hard 의존이라 물리 재질을 바꾸면 머티리얼의 cookKey가 바뀌고 셰이더는 캐시에서 다시 쓴다(`physicalMaterial`과 같다).
+6. **키.** 물리 재질의 내용은 번역에 들지 않는다(지금과 같다). 그 에셋이 있는지는 번역 키에 든다(없으면 21.4절의 오류다). Hard 의존이라 물리 재질을 바꾸면 머티리얼의 cookKey가 바뀌고 셰이더는 캐시에서 다시 쓴다(`physicalMaterial`과 같다).
 7. **버전.** 번역 결과와 번역 너겟에 값이 생기므로 `MaterialArtifact` 형식, 번역 너겟, 처리기 버전을 올린다. 21.6절의 특성 때문에 `MaterialShaderTraitsVersion`도 오른다. 모든 머티리얼을 다시 쿠킹하는 변경이라 같은 값을 올리는 다른 묶음과 함께 넣는다. 번호: 번역 값 10(칸 16개, 물리 재질은 15번), 너겟 0x15, 키 배치 14, 머티리얼 처리기 6, 인스턴스 처리기 7. 키에는 종류의 `assetField`도 든다. 지형 grass 재질의 해시는 새 참조 테이블을 빼고 센다.
 
 ## 21.6 렌더러
@@ -216,7 +221,7 @@ public:
 | 단계 | 내용 | 맡는 곳 |
 |---|---|---|
 | RT1 | 21.4절의 `assetField`, 21.5절의 표와 쿠킹, 선행 지우기 | 머티리얼 |
-| RT2 | 도구가 플러그인의 Developer 모듈을 시작하기, 플러그인과 `RenderTraceMaterial`(노드, 안정 id), UnrealExchange, 노드 목록의 상태 | 머티리얼 |
+| RT2 | 모듈 종류 `UncookedOnly`와 도구가 그 모듈을 시작하기, 플러그인과 `RenderTraceMaterial`(노드, 안정 id), UnrealExchange, 노드 목록의 상태 | 머티리얼 |
 | RT3 | 21.6절: 특성, 셰이더, RenderData 형식, 그리기 | 머티리얼(Rendering과 순서 조율 — [Renderer 17장](../Renderer/17-Stages.ko.md)에 행 추가) |
 | RT4 | 21.7절: 요청 줄 template, `RenderSceneSubsystem` | 머티리얼 |
 | RT5 | `RenderTrace` 모듈, Sandbox 장면 | 머티리얼 |
@@ -225,7 +230,7 @@ RT1은 모든 머티리얼을 다시 쿠킹하므로 RT3의 특성과 같은 묶
 
 ## 21.11 시험
 
-1. **노드(RT2).** 핀이 배열 순서대로 나오고 이름을 바꿔도 연결이 남는다. 재질 없음, 연결 없음, 17개, 노드 둘은 각각 오류다. 16개는 된다. 함수 안의 노드도 출력이 된다. 플러그인을 끈 세션에서는 Warning이고 출력이 없다. 프로젝트가 켠 플러그인의 Developer 모듈을 쿠킹 세션이 시작하고, `loadingPhase`가 `None`인 임포터는 시작하지 않는다.
+1. **노드(RT2).** 핀이 배열 순서대로 나오고 이름을 바꿔도 연결이 남는다. 재질 없음, 연결 없음, 17개, 노드 둘은 각각 오류다. 16개는 된다. 함수 안의 노드도 출력이 된다. 노드가 등록되지 않은 세션에서는 Warning이고 출력이 없다. 프로젝트가 켠 플러그인의 UncookedOnly 모듈을 에셋 세션이 시작하고, Developer 모듈(임포터)은 시작하지 않는다.
 2. **등록(RT1).** `assetField`가 동적 출력이 아닌 곳, 없는 참조, 다른 역할에 있으면 등록 실패다. `assetField`를 둔 둘째 종류도 실패다.
 3. **표와 쿠킹(RT1).** 같은 재질을 두 입력에 준 머티리얼은 표에 하나, 출력에 둘이다. 이 노드를 담은 함수 둘을 품질 switch의 두 입력에 이으면 "노드 둘" 오류다(번역은 switch의 값과 관계없이 함수를 모두 펼친다). 노드가 든 레이어를 다른 재질의 레이어로 바꾼 인스턴스는 자기 목록을 갖는다. 레이어를 덮은 인스턴스는 사슬을 이은 표로 푼다. 물리 재질을 바꾸면 cookKey가 바뀌고 셰이더는 다시 컴파일하지 않는다. 지형 머티리얼의 `physicalMaterialOutputs`는 비어 있다. 모르는 노드가 있으면 표에 있던 참조가 남는다.
 4. **특성(RT3).** 이 출력만 있고 WPO가 없는 머티리얼은 `usesSurfaceMaterialTrace`가 참이고 `usesTerrainGrass`는 거짓이다(WPO가 있으면 둘째도 참이다). 지형 출력은 반대다. 셰이더 묶음에 이 pass가 특성이 참일 때만 있다.

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::RenderTracePhysicalMaterialInput::id",
+      "id": "0501cbf8f64d46cb8882c075b9653f3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTracePhysicalMaterialInput::physicalMaterial",
+      "id": "752fd7224375404abccd5ffe09146a8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RenderTracePhysicalMaterialOutputProperties::inputs",
+      "id": "f99b3b94678f4f35b8898b98b6f809d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RenderTracePhysicalMaterialInput",
+      "id": "ac7d70f3cda54329ad44b92791b9b0e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RenderTracePhysicalMaterialOutputProperties",
+      "id": "1cd35dff814f46299b04c89bfeb581c9",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

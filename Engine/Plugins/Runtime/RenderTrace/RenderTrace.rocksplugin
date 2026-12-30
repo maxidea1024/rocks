@@ -1,0 +1,12 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "0.1",
+  "friendlyName": "Render Trace",
+  "description": "Finds the physical material that a surface material shows at a point: a material output node with one weight per physical material.",
+  "category": "Physics",
+  "enabledByDefault": false,
+  "modules": [
+    { "name": "RenderTraceMaterial", "type": "UncookedOnly" }
+  ]
+}

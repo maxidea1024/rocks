@@ -108,6 +108,28 @@ TEST(AssetPluginModules_StartsEnabledPlugin) {
     }
 }
 
+// UncookedOnly 모듈(머티리얼 노드)도 프로젝트를 여는 명령이 시작한다. 빠지면 그 노드를 쓰는
+// 머티리얼이 출력 없이 쿠킹된다(Docs/Design/MaterialSystem 21.4절).
+TEST(AssetPluginModules_StartsUncookedOnlyModule) {
+    SystemAllocator allocator;
+    CommandScene scene("asset-plugin-uncooked");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.WriteFile("Scene.rocksproject",
+                            "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { "
+                            "\"name\": \"RenderTrace\", \"enabled\": true } ] }\n"));
+    PluginRun run(allocator);
+    run.context.typeModule = StringView();
+    EditSession session(run.context);
+    const int32 opened = run.Open(scene.root.Root(), session);
+    CHECK(run.Error().IsEmpty());
+    REQUIRE(opened == 0);
+    REQUIRE(session.plugins.Linked().Size() == 1);
+    CHECK(session.plugins.Linked()[0] == "RenderTraceMaterial");
+    constexpr StringView Properties = "RenderTracePhysicalMaterialOutputProperties";
+    CHECK(static_cast<bool>(session.types.Types().AcquireByToolName(
+        Span<const char>(Properties.Data(), Properties.ByteCount()))));
+}
+
 // 켠 플러그인의 모듈이 실행 파일에 없으면 경고 줄을 쓰고 세션은 열린다(에셋 타입이 없는 플러그인을
 // 켠 프로젝트가 모든 명령에서 막히지 않게).
 TEST(AssetPluginModules_NotLinkedModuleWarns) {
@@ -115,8 +137,8 @@ TEST(AssetPluginModules_NotLinkedModuleWarns) {
     CommandScene scene("asset-plugin-not-linked");
     REQUIRE(scene.ready);
     PluginRun run(allocator);
-    // Runtime뿐 아니라 ClientOnly·ServerOnly 모듈도 모은다(UE 에디터 쿠커와 같다).
-    const StringView kinds[] = {"Runtime", "ClientOnly", "ServerOnly"};
+    // Runtime뿐 아니라 ClientOnly·ServerOnly·UncookedOnly 모듈도 모은다(UE 에디터 쿠커와 같다).
+    const StringView kinds[] = {"Runtime", "ClientOnly", "ServerOnly", "UncookedOnly"};
     for (const StringView kind : kinds) {
         REQUIRE(WriteGhostPlugin(scene, false, kind));
         REQUIRE(scene.WriteFile("Scene.rocksproject",
