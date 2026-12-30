@@ -333,25 +333,24 @@ struct SkinnedLodRig : LodRig {
         return lod ? lod.Value() : -1;
     }
 
-    // 다음 두 프레임 안에 lod로 바뀌는지다: 준비를 확인한 프레임, 컴포넌트가 바꾼 프레임이다.
-    // instances는 함께 바뀌는 메시 수다.
+    // 다음 세 프레임에 lod로 바뀌는지다: 렌더러에 준비를 맡긴 프레임, 끝난 것을 보고 컴포넌트에
+    // 알린 프레임, 컴포넌트가 바꾼 프레임이다. instances는 함께 바뀌는 메시 수다.
     bool SwitchesTo(int32 lod, usize instances = 1) noexcept {
         RenderSceneFrame frame;
-        if (!StaysFor(1) || !ViewFrame(frame)) {
+        if (!StaysFor(2) || !ViewFrame(frame)) {
             return false;
         }
 
-        // 새 인스턴스는 새 LOD의 자세를 같은 packet에 갖는다.
+        // 행을 둔 채 메시를 바꾸고, 새 LOD의 자세 하나를 같은 packet에 싣는다.
         const render::SceneChangeList& changes = Changes(frame);
-        bool switched = changes.adds.Size() == instances && changes.removes.Size() == instances &&
-                        Lod(component) == lod;
-        for (const render::RenderInstanceAdd& add : changes.adds) {
+        bool switched = changes.adds.IsEmpty() && changes.removes.IsEmpty() &&
+                        changes.meshUpdates.Size() == instances && Lod(component) == lod;
+        for (const render::RenderInstanceMeshUpdate& update : changes.meshUpdates) {
             usize poses = 0;
             for (const render::RenderSkinPose& pose : changes.skinPoses) {
-                poses +=
-                    pose.id == add.id && pose.morphWeights.Size() == static_cast<usize>(lod) + 1
-                        ? 1u
-                        : 0u;
+                poses += pose.id == update.id ? 1u : 0u;
+                switched = switched && (pose.id != update.id ||
+                                        pose.morphWeights.Size() == static_cast<usize>(lod) + 1);
             }
 
             switched = switched && poses == 1;

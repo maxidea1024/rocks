@@ -13,7 +13,6 @@
 #include <Object/ObjectHandle.h>
 #include <RenderData/EditorPickInstanceSlot.h>
 #include <RenderData/RenderIds.h>
-#include <RenderData/RenderMeshPrepare.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
@@ -25,6 +24,7 @@
 #include <World/Terrain/RenderTerrainScene.h>
 #include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
 #include <WorldIntegration/Rendering/MeshLodTable.h>
+#include <WorldIntegration/Rendering/MeshPrepareRequest.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <WorldIntegration/Rendering/TerrainGrassMapQueue.h>
 #include <WorldIntegration/Rendering/TerrainPolyteLinks.h>
@@ -58,6 +58,7 @@ class RuntimeMaterialRenderCache;
 class TextureUseRecorder;
 class MeshComponent;
 class SceneMesh;
+class SkinnedMeshComponent;
 class StaticMeshComponent;
 
 // 렌더 프리미티브 id다(월드 안 — 컴포넌트가 Render 상태로 갖는다).
@@ -652,7 +653,8 @@ private:
 
     struct Primitive {
         explicit Primitive(Allocator& allocator) noexcept
-            : materials(allocator), materialIds(allocator) {
+            : materials(allocator), materialIds(allocator), poseWeightsSent(allocator),
+              poseWeightsInFlight(allocator) {
         }
 
         PrimitiveState state = PrimitiveState::Free;
@@ -676,15 +678,9 @@ private:
         // 이번 packet에 메시 교체를 실었다. 앞은 행을 물려받을 것이고 뒤는 물려줄 것이다.
         bool swapInFlight = false;
         bool swapOutInFlight = false;
-        // 교체하기 전에 새 메시를 광선 장면에 준비해 달라는 요청이다(Swapping일 때만 있다 —
-        // EngineRuntime 30.9.7절). 이번 packet에 실었는지도 갖는다.
-        SharedPtr<render::RenderMeshPrepare> meshPrepare;
-        bool meshPrepareInFlight = false;
-        // 준비가 끝났는지와, 그 뒤 교체하지 못한 채 지난 Prepare 수다. 마지막으로 다시 요청한 때의
-        // 수도 갖는다.
-        bool meshPrepared = false;
-        uint32 preparedFrames = 0;
-        uint32 renewedFrames = 0;
+        // 교체하기 전의 준비 요청이다. Swapping일 때만 있다. 스킨 메시의 것은 SkinnedLodPreload에
+        // 있다.
+        MeshPrepareRequest meshPrepare;
         // 이 행의 메시를 마지막으로 교체한 packet의 차례다(changesBuilt_, 0 = 교체한 적 없음).
         uint64 meshBuild = 0;
         // 장면 인스턴스의 종류다(AddPrimitive가 컴포넌트 형으로 정한다).
@@ -738,6 +734,10 @@ private:
         uint64 poseFrameSent = 0;
         bool poseInFlight = false;
         uint64 poseFrameInFlight = 0;
+        // 그 자세와 함께 실은 morph 가중치다. 메시를 바꾸는 프레임의 이전 값이 된다(EngineRuntime
+        // 30.9.7절 ML5c).
+        Array<float> poseWeightsSent;
+        Array<float> poseWeightsInFlight;
         // 천 렌더 갱신(천 14.3절 CX8c): 마지막으로 본 결과 출처·revision, 받아들여질 때까지 남는
         // teleport, 이번 packet에 실은 teleport, 잘못된 결과 Warning을 냈는지다.
         ObjectHandle clothSourceSeen;
@@ -1088,6 +1088,7 @@ private:
 
         RenderMeshKey mesh{};
         bool meshUsed = false;
+        render::RenderMeshId meshId;
         // 올리지 못하는 LOD다. 원하는 LOD나 메시가 바뀔 때까지 다시 하지 않는다.
         bool failed = false;
         // 마지막으로 필요했던 PrepareMeshLods다(lodSerial_).
@@ -1097,6 +1098,11 @@ private:
         // 다음에 그릴 크기로 텍스처를 미리 올리게 하는 기록과, 그것을 기다린 프레임 수다.
         TextureUserRecord textures;
         uint32 textureWaitFrames = 0;
+        // 다른 것이 모두 준비된 뒤 렌더러에 맡기는 준비와, 그것을 요청한 행이다. awaitsPrepare가
+        // 거짓이면 새로 요청하지 않는다.
+        MeshPrepareRequest meshPrepare;
+        render::RenderInstanceId prepareRow;
+        bool awaitsPrepare = false;
     };
 
     // LOD 0의 Polyte를 쓰지 못하게 하는 것이다(Docs/Design/Polyte 8.1.1절). 다른 LOD를 그리는
@@ -1166,6 +1172,13 @@ private:
     void ReleasePreload(SkinnedLodPreload& preload) noexcept;
     // preload의 텍스처를 적고, 아직 기다려야 하는지 본다(AwaitsTextures와 같은 규칙).
     bool AwaitsPreloadTextures(ObjectHandle component, SkinnedLodPreload& preload) noexcept;
+    // 그려진 행이 preload의 메시로 바뀔 준비를 렌더러에 맡기고, 아직 기다려야 하는지 본다. 끝난
+    // 뒤에는 바꿀 때까지 준비한 것을 붙잡는다. 나머지가 모두 준비된 Prepare마다 부른다.
+    bool AwaitsPreloadPrepare(ObjectHandle component, SkinnedLodPreload& preload) noexcept;
+    // 렌더러가 preload의 메시와 머티리얼을 아는가다.
+    bool IsPreloadSendable(const SkinnedLodPreload& preload) const noexcept;
+    // 준비에 실패한 머티리얼은 null이다(엔진 기본 머티리얼로 그린다).
+    render::RenderMaterialId PreloadMaterialId(const SceneMaterialRef& material) const noexcept;
     // 메모리가 모자라 LOD를 바꾸지 못했다고 알린다. 모두 되는 프레임이 올 때까지 한 번만 적는다.
     void ReportLodFailure(ObjectHandle component, ErrorCode error) noexcept;
     void ClearMeshLods() noexcept;
@@ -1220,8 +1233,10 @@ private:
     usize MarkMeshSwaps() noexcept;
     // MarkMeshSwaps가 정한 준비 요청을 싣는다. 오류: 할당 실패.
     Result<void> BuildMeshPrepares(FrameArena& arena, render::SceneChangeList& out) noexcept;
-    // 기다리던 요청을 거두고 준비를 처음으로 되돌린다.
-    static void CancelMeshPrepare(Primitive& primitive) noexcept;
+    // 컴포넌트의 자세가 아직 primitive의 LOD로 구한 것이 아닌가다.
+    bool AwaitsSkinPose(const Primitive& primitive) const noexcept;
+    // primitive의 값을 받을 렌더러의 행이다. 이번에 교체하면 물려받을 행이다.
+    render::RenderInstanceId RowOf(const Primitive& primitive) const noexcept;
     void CommitMeshSwaps(bool accepted) noexcept;
     // id와 렌더러에 있는 상태를 predecessor에서 옮긴다.
     void CompleteMeshSwap(uint32 index) noexcept;
@@ -1326,6 +1341,11 @@ private:
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
     Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
                                render::RenderSkinPose& out) noexcept;
+    // drawn이 그리던 행의 메시를 바꾸는 자세에, 지난 프레임의 자세를 새 메시의 본 배치와 morph
+    // 순서로 채운다. 움직임이 이어지지 않으면 비워 둔다. 오류: arena 할당 실패.
+    static Result<void> BuildFormerPose(FrameArena& arena, const Primitive& drawn, uint32 lod,
+                                        const SkinnedMeshComponent& component,
+                                        render::RenderSkinPose& out) noexcept;
     // 천 섹션이 있는 skinned 프리미티브(SkeletalMeshComponent)의 천 갱신을 out에 채운다(실었으면
     // 참 — 천 14.3절 CX8c, 매 packet). 오류: 할당 실패.
     Result<bool> BuildClothUpdate(FrameArena& arena, Primitive& primitive,

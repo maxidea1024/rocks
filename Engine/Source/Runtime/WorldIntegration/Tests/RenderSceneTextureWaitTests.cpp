@@ -359,7 +359,8 @@ TEST(WorldIntegration_TextureWaitLimitsSkinned) {
         REQUIRE(rig.Run(1));
     }
 
-    CHECK(frames >= WaitFrames && frames <= WaitFrames + 2);
+    // 상한 뒤에 준비를 맡기고, 알리고, 바꾼다.
+    CHECK(frames >= WaitFrames && frames <= WaitFrames + 3);
     REQUIRE(rig.Run(2));
     CHECK(rig.recorded.LiveCount() == 1);
 

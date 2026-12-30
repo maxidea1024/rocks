@@ -8,7 +8,7 @@
 
 // 렌더 장면의 skinned 프리미티브 시험이다(Docs/Design/Renderer 38.5d절 RS12d2): 메시
 // 키(LOD·Skinned)와 인스턴스 kind, 새 skinning frame만 pose로 싣기, 받아들여지지 않은 packet 뒤
-// 다시 싣기, 예측 LOD가 바뀌면 인스턴스 제거 + 새 LOD 메시 추가.
+// 다시 싣기, 예측 LOD가 바뀌면 인스턴스를 둔 채 새 LOD의 메시와 자세로 교체.
 namespace rocks::test::render_scene_skinned_tests_file {
 
 using namespace rocks::test::render_scene_test_support;
@@ -121,21 +121,21 @@ TEST(WorldIntegration_RenderSceneSendsSkinnedPoses) {
         rig.connection->Commit(true);
     }
 
-    // 예측 LOD 2: 옛 인스턴스 제거, LOD 2 메시 추가, 새 인스턴스와 morph 셋의 pose.
+    // 예측 LOD 2: 인스턴스를 둔 채 LOD 2 메시로 바꾸고, morph 셋의 pose를 함께 싣는다.
     REQUIRE(IsTrue(rig.world->With<SkeletalMeshComponent>(
         mesh, [&](SkeletalMeshComponent& component) noexcept {
             return component.SetForcedLodModel(3).IsOk();
         })));
     REQUIRE(rig.Frame(frame));
     CHECK(rig.resources.lastMeshKey.lod == 2);
-    REQUIRE(Changes(frame).removes.Size() == 1);
-    CHECK(Changes(frame).removes[0] == instance);
-    REQUIRE(Changes(frame).adds.Size() == 1);
-    CHECK(Changes(frame).adds[0].desc.kind == render::RenderInstanceKind::SkinnedMesh);
+    CHECK(Changes(frame).removes.IsEmpty() && Changes(frame).adds.IsEmpty());
+    REQUIRE(Changes(frame).meshAdds.Size() == 1 && Changes(frame).meshUpdates.Size() == 1);
+    CHECK(Changes(frame).meshUpdates[0].id == instance &&
+          Changes(frame).meshUpdates[0].mesh == Changes(frame).meshAdds[0].id);
     REQUIRE(Changes(frame).skinPoses.Size() == 1);
-    CHECK(Changes(frame).skinPoses[0].id == Changes(frame).adds[0].id &&
+    CHECK(Changes(frame).skinPoses[0].id == instance &&
           Changes(frame).skinPoses[0].morphWeights.Size() == 3);
-    CHECK((Changes(frame).adds[0].desc.flags & render::RenderInstanceNoPolyte) == 0);
+    CHECK((Changes(frame).meshUpdates[0].flags & render::RenderInstanceNoPolyte) == 0);
     rig.connection->Commit(true);
 
     // Polyte를 끄는 두 설정은 같은 플래그다(Docs/Design/Polyte 8.1절).

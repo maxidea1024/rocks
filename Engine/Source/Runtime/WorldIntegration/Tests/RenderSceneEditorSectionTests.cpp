@@ -303,7 +303,7 @@ TEST(WorldIntegration_RenderSceneEditorSectionsResendAndExpire) {
     REQUIRE(rig.Settle());
 }
 
-// skinned LOD가 바뀌면 새 인스턴스 추가에 새 LOD의 섹션 → 슬롯 표로 푼 상태를 싣는다(슬롯 강조가
+// skinned LOD가 바뀌면 메시 교체에 새 LOD의 섹션 → 슬롯 표로 푼 상태를 싣는다(슬롯 강조가
 // 이어진다).
 TEST(WorldIntegration_RenderSceneEditorSectionsFollowLod) {
     SceneRig rig;
@@ -345,8 +345,8 @@ TEST(WorldIntegration_RenderSceneEditorSectionsFollowLod) {
             return component.SetForcedLodModel(3).IsOk();
         })));
     REQUIRE(rig.Frame(frame));
-    REQUIRE(Changes(frame).adds.Size() == 1);
-    const Span<const uint8> states = Changes(frame).adds[0].desc.sectionStates;
+    REQUIRE(Changes(frame).adds.IsEmpty() && Changes(frame).meshUpdates.Size() == 1);
+    const Span<const uint8> states = Changes(frame).meshUpdates[0].sectionStates;
     REQUIRE(states.Size() == 2);
     CHECK(states[0] == 0 && states[1] == NotOutlined);
     CHECK(Changes(frame).sectionStateUpdates.IsEmpty());

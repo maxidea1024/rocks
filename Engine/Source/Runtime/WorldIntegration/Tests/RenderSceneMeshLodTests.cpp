@@ -622,8 +622,8 @@ TEST(WorldIntegration_SkinnedLodHoldsPreloadUntilTick) {
     rig.ticks = true;
     RenderSceneFrame frame;
     REQUIRE(rig.ViewFrame(frame));
-    CHECK(Changes(frame).adds.Size() == 2 && Changes(frame).removes.Size() == 2 &&
-          Changes(frame).skinPoses.Size() == 2);
+    CHECK(Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty());
+    CHECK(Changes(frame).meshUpdates.Size() == 2 && Changes(frame).skinPoses.Size() == 2);
     REQUIRE(Accept(rig));
     CHECK(rig.Lod(rig.component) == 2 && rig.Lod(follower) == 2);
     REQUIRE(rig.Run(2));
@@ -654,15 +654,18 @@ TEST(WorldIntegration_SkinnedLodFollowsDistanceWithoutTicks) {
     CHECK(rig.StaysFor(2));
     CHECK(rig.Lod(rig.component) == 0 && rig.Users(HeroAsset) == 2);
     rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    // 렌더러에 준비를 맡긴 다음 프레임에 바꾼다.
+    CHECK(rig.StaysFor(1));
     RenderSceneFrame frame;
     REQUIRE(rig.ViewFrame(frame));
-    CHECK(Switches(frame) && rig.Lod(rig.component) == 2);
+    CHECK(Swaps(frame) && rig.Lod(rig.component) == 2);
     REQUIRE(Accept(rig));
     CHECK(rig.StaysFor(2));
 
     REQUIRE(rig.MoveCamera(SkinnedDistances[1]));
+    CHECK(rig.StaysFor(1));
     REQUIRE(rig.ViewFrame(frame));
-    CHECK(Switches(frame) && rig.Lod(rig.component) == 1);
+    CHECK(Swaps(frame) && rig.Lod(rig.component) == 1);
     REQUIRE(Accept(rig));
     REQUIRE(rig.Run(2));
     CHECK(rig.Users(HeroAsset) == 1 && rig.Users(MaterialAsset) == 1);
@@ -742,8 +745,8 @@ TEST(WorldIntegration_StaticLodRecoversFromAllocationFailure) {
 }
 
 TEST(WorldIntegration_SkinnedLodRecoversFromAllocationFailure) {
-    // 카메라를 옮긴 프레임 뒤, 올리기 시작하는 프레임과 바꾸는 프레임이다.
-    for (const int32 before : {0, 1}) {
+    // 카메라를 옮긴 프레임 뒤, 올리고 준비를 맡기는 프레임과 바꾸는 프레임이다.
+    for (const int32 before : {0, 2}) {
         uint64 attempt = 1;
         for (bool failed = true; failed && attempt < MaxFailedAttempts; ++attempt) {
             SkinnedLodRig rig;

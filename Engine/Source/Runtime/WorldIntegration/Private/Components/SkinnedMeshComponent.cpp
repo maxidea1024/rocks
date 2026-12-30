@@ -518,8 +518,8 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
 SkinnedMeshComponent::SkinnedMeshComponent(Allocator& allocator) noexcept
     : MeshComponent(allocator), skinnedAsset_(allocator), skinCacheUsage_(allocator),
       physicsAssetOverride_(allocator), componentSpace_(allocator), boneVisibility_(allocator),
-      skinningHistory_(allocator), morphWeights_(allocator), followers_(allocator),
-      leaderBoneMap_(allocator), followerVisibility_(allocator) {
+      skinningHistory_(allocator), formerMatrices_(allocator), morphWeights_(allocator),
+      followers_(allocator), leaderBoneMap_(allocator), followerVisibility_(allocator) {
     // UE SkinnedMeshComponent.cpp:480 CanCharacterStepUpOn = ECB_Owner.
     canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Owner;
     // UE SkinnedMeshComponent.cpp:505 SetCanEverAffectNavigation(false).
@@ -741,6 +741,8 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
     renderLod_ = 0;
     skinningHistory_.Clear();
     hasSkinningFrame_ = false;
+    formerMatrices_.Clear();
+    formerMatricesLod_ = NoFormerLod;
     morphWeights_.Clear();
     (void)UpdateLodStatus();
     RemapMorphWeights(-1);
@@ -1064,10 +1066,13 @@ Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
     if (sameFrame) {
         // 이전이 이번 현재 복사였으면 EndFrame이 다시 쓴 현재로 다시 채운다(9.2.1절).
         skinningHistory_.ReopenFrame();
-    } else if (auto begun = skinningHistory_.BeginFrame(static_cast<uint32>(info.boneMap.Size()),
-                                                        layout, frame);
-               !begun) {
-        return begun;
+    } else {
+        KeepFormerMatrices(layout, frame);
+        if (auto begun = skinningHistory_.BeginFrame(static_cast<uint32>(info.boneMap.Size()),
+                                                     layout, frame);
+            !begun) {
+            return begun;
+        }
     }
 
     const PoseSkeleton& bones = loaded_->bones;
@@ -1077,12 +1082,69 @@ Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
         renderStatic_ ? Span<const BoneVisibility>{} : BoneVisibilityStates();
     ComputeSkinningMatrices(bones, pose, loaded_->inverseBindMatrices.View(), info.boneMap.View(),
                             visibility, skinningHistory_.Current());
+    if (formerMatricesLod_ != NoFormerLod) {
+        const SkinnedMeshLodInfo& former = loaded_->lods[static_cast<usize>(formerMatricesLod_)];
+        const Span<SkinningMatrix> previous = skinningHistory_.RewritePrevious();
+        if (previous.IsEmpty()) {
+            // 이 frame의 움직임을 버렸다. 다시 갱신해도 되살리지 않는다.
+            formerMatricesLod_ = NoFormerLod;
+        } else {
+            RemapPreviousSkinningMatrices(
+                bones, pose, loaded_->inverseBindMatrices.View(), info.boneMap.View(), visibility,
+                skinningHistory_.Current(), {former.boneMap.View(), formerMatrices_.View()},
+                previous);
+        }
+    }
+
     skinningHistory_.EndFrame();
 
     skinningFrame_ = frame;
     skinningLayout_ = layout;
     hasSkinningFrame_ = true;
     return Result<void>::Success();
+}
+
+void SkinnedMeshComponent::KeepFormerMatrices(uint64 layout, uint64 frame) noexcept {
+    // 한 frame에 LOD가 두 번 바뀌면 처음 둔 것이 지난 frame에 그린 것이다.
+    if (formerMatricesLod_ != NoFormerLod && formerMatricesFrame_ == frame) {
+        return;
+    }
+
+    formerMatricesLod_ = NoFormerLod;
+    const bool isSameMesh = (skinningLayout_ >> SkinningLayoutLodBits) == loaded_->generation;
+    if (!hasSkinningFrame_ || layout == skinningLayout_ || !isSameMesh) {
+        return;
+    }
+
+    // 지난 갱신이 바로 앞 frame이면 그 현재이고, 이 frame이면 그 이전이다. 그 밖이면 이어지지
+    // 않는다.
+    const SkinningMatrixHistory& history = skinningHistory_;
+    Span<const SkinningMatrix> drawn;
+    if (skinningFrame_ + 1 == frame) {
+        drawn = history.Current();
+    } else if (skinningFrame_ == frame && !history.IsPreviousCopied()) {
+        drawn = history.Previous();
+    }
+
+    const int32 lod = SkinningLod();
+    if (drawn.IsEmpty() || drawn.Size() != loaded_->lods[static_cast<usize>(lod)].boneMap.Size()) {
+        return;
+    }
+
+    formerMatrices_.Clear();
+    if (auto kept = formerMatrices_.TryAppend(drawn); !kept) {
+        if (!formerMatricesReported_) {
+            formerMatricesReported_ = true;
+            Log::Warning(LogSkinnedMeshLoad,
+                         "Skinned mesh {Asset} has no motion in the frame its LOD changed: {Error}",
+                         skinnedAsset_.asset, ErrorCodeName(kept.Error()));
+        }
+
+        return;
+    }
+
+    formerMatricesLod_ = lod;
+    formerMatricesFrame_ = frame;
 }
 
 bool SkinnedMeshComponent::IsOnDedicatedServer() const noexcept {

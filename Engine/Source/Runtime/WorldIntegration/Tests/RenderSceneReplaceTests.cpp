@@ -545,10 +545,11 @@ TEST(WorldIntegration_RenderSceneReplaceSkinnedLodWaits) {
 
     rig.resources.meshReady = true;
     REQUIRE(rig.Frame(frame));
-    REQUIRE(Changes(frame).removes.Size() == 1 && Changes(frame).adds.Size() == 1);
-    CHECK(Changes(frame).removes[0] == instance);
+    CHECK(Changes(frame).removes.IsEmpty() && Changes(frame).adds.IsEmpty());
+    REQUIRE(Changes(frame).meshUpdates.Size() == 1);
+    CHECK(Changes(frame).meshUpdates[0].id == instance);
     REQUIRE(Changes(frame).skinPoses.Size() == 1);
-    CHECK(Changes(frame).skinPoses[0].id == Changes(frame).adds[0].id);
+    CHECK(Changes(frame).skinPoses[0].id == instance);
     rig.connection->Commit(true);
 }
 

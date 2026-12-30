@@ -960,7 +960,7 @@ void RenderSceneSubsystem::MarkLodDirty(RenderPrimitiveId id) noexcept {
 
 void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
     // 렌더러는 기다리는 요청의 메시와 머티리얼을 쥐고 있다. 놓기 전에 거둔다.
-    CancelMeshPrepare(primitive);
+    primitive.meshPrepare.Cancel();
     if (connection_ == nullptr) {
         return;
     }
@@ -1407,8 +1407,15 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
     }
 
     // 미리 올려 둔 LOD는 적으므로 가리지 않고 다시 적는다.
-    lodPreloads_.ForEach([](const ObjectHandle&, SkinnedLodPreload& preload) noexcept {
+    lodPreloads_.ForEach([&](const ObjectHandle&, SkinnedLodPreload& preload) noexcept {
         preload.textures.usesDirty = true;
+        for (const SceneMaterialRef& material : preload.materials) {
+            // 살아났거나 고친 머티리얼로 새로 준비한다.
+            if (!material.IsNull() && listed(swap.materials, LoggedMaterialAsset(material))) {
+                preload.meshPrepare.Cancel();
+                break;
+            }
+        }
     });
     RefreshFailedTerrain(swap);
     for (Light& light : lights_) {
@@ -1927,7 +1934,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     usize meshSwap = 0;
     usize skinnedCount = 0;
     for (const Primitive& primitive : primitives_) {
-        skinnedCount += primitive.state == PrimitiveState::Live &&
+        skinnedCount += (primitive.state == PrimitiveState::Live || primitive.swapInFlight) &&
                                 primitive.kind == render::RenderInstanceKind::SkinnedMesh
                             ? 1u
                             : 0u;
@@ -1992,8 +1999,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
+        // 메시를 바꾸는 행에는 새 메시의 것만 싣는다.
         if (primitive.kind == render::RenderInstanceKind::SkinnedMesh &&
-            (primitive.addSent || needsAdd)) {
+            (sendsValues || needsAdd || needsSwap)) {
             if (auto built = BuildSkinPose(arena, primitive, poses.Value()[pose]); !built) {
                 return Result<void>::Failure(built.Error());
             } else if (built.Value()) {
@@ -2217,7 +2225,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         if (needsSwap) {
             render::RenderInstanceMeshUpdate& entry = swaps.Value()[meshSwap++];
-            entry.id = primitives_[primitive.predecessor].instance;
+            entry.id = RowOf(primitive);
             entry.mesh = primitive.meshId;
             entry.sectionMaterials = sectionMaterials;
             entry.sectionStates = sectionStates;
@@ -2573,6 +2581,9 @@ Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& p
         return Result<bool>::Success(false);
     }
 
+    // 메시를 바꾸면 렌더러가 자세를 비운다. 그 행에 마지막으로 보낸 것은 옛 프리미티브가 안다.
+    const bool isSwap = primitive.swapInFlight;
+    const Primitive& drawn = isSwap ? primitives_[primitive.predecessor] : primitive;
     Result<bool> built = Result<bool>::Success(false);
     (void)world_->With<SkinnedMeshComponent>(
         primitive.component, [&](SkinnedMeshComponent& component) noexcept {
@@ -2581,7 +2592,8 @@ Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& p
             const Span<const SkinningMatrix> bones = component.SkinningHistory().Current();
             const Span<const float> weights = component.MorphWeights();
             if (!component.HasSkinningFrame() ||
-                (primitive.poseSent && component.SkinningFrame() == primitive.poseFrameSent) ||
+                (!isSwap && primitive.poseSent &&
+                 component.SkinningFrame() == primitive.poseFrameSent) ||
                 static_cast<uint32>(component.SkinningLod()) != primitive.mesh.lod ||
                 bones.Size() != info.desc->boneCount ||
                 weights.Size() != info.desc->morphTargetCount) {
@@ -2598,19 +2610,77 @@ Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& p
                 return;
             }
 
+            primitive.poseWeightsInFlight.Clear();
+            if (auto kept = primitive.poseWeightsInFlight.TryAppend(weights); !kept) {
+                built = Result<bool>::Failure(kept.Error());
+                return;
+            }
+
             platform::MemoryCopy(copiedBones.Value().Data(), bones.Data(),
                                  bones.Size() * sizeof(render::RenderSkinBone));
-            out.id = primitive.instance;
+            out.id = RowOf(primitive);
             out.bones =
                 Span<const render::RenderSkinBone>(copiedBones.Value().Data(), bones.Size());
-            out.teleport =
-                primitive.poseSent && component.DiscardsMotionAfter(primitive.poseFrameSent);
+            out.teleport = drawn.poseSent && component.DiscardsMotionAfter(drawn.poseFrameSent);
             out.morphWeights = copiedWeights.Value();
+            if (isSwap) {
+                if (auto former = BuildFormerPose(arena, drawn, primitive.mesh.lod, component, out);
+                    !former) {
+                    built = Result<bool>::Failure(former.Error());
+                    return;
+                }
+            }
+
             primitive.poseInFlight = true;
             primitive.poseFrameInFlight = component.SkinningFrame();
             built = Result<bool>::Success(true);
         });
     return built;
+}
+
+Result<void> RenderSceneSubsystem::BuildFormerPose(FrameArena& arena, const Primitive& drawn,
+                                                   uint32 lod,
+                                                   const SkinnedMeshComponent& component,
+                                                   render::RenderSkinPose& out) noexcept {
+    // 마지막으로 보낸 자세의 바로 다음 frame이고, 물체의 이전 변환도 지우지 않을 때만 이어진다.
+    const Span<const SkinningMatrix> bones = component.SkinningHistory().Previous();
+    if (!drawn.poseSent || component.SkinningFrame() != drawn.poseFrameSent + 1 || out.teleport ||
+        drawn.velocityReset || drawn.velocityResetInFlight || bones.Size() != out.bones.Size()) {
+        return Result<void>::Success();
+    }
+
+    auto copiedBones = arena.TryNewArray<render::RenderSkinBone>(bones.Size());
+    auto weights = arena.TryNewArray<float>(out.morphWeights.Size());
+    if (!copiedBones || !weights) {
+        return Result<void>::Failure(!copiedBones ? copiedBones.Error() : weights.Error());
+    }
+
+    for (usize index = 0; index < out.morphWeights.Size(); ++index) {
+        weights.Value()[index] = out.morphWeights[index];
+    }
+
+    platform::MemoryCopy(copiedBones.Value().Data(), bones.Data(),
+                         bones.Size() * sizeof(render::RenderSkinBone));
+    // 같은 이름의 가중치를 옮긴다. 앞 LOD에 없던 target은 이전 = 지금이다.
+    const SkinnedMeshShared* mesh = component.LoadedSkinnedMesh();
+    if (mesh != nullptr && drawn.mesh.lod < mesh->lods.Size() && lod < mesh->lods.Size()) {
+        const auto& from = mesh->lods[drawn.mesh.lod].morphTargets;
+        const auto& to = mesh->lods[lod].morphTargets;
+        const bool isKnown = from.Size() == drawn.poseWeightsSent.Size();
+        for (usize index = 0; isKnown && index < math::Min(to.Size(), weights.Value().Size());
+             ++index) {
+            for (usize source = 0; source < from.Size() && !to[index].name.IsNone(); ++source) {
+                if (from[source].name == to[index].name) {
+                    weights.Value()[index] = drawn.poseWeightsSent[source];
+                    break;
+                }
+            }
+        }
+    }
+
+    out.previousBones = copiedBones.Value();
+    out.previousMorphWeights = weights.Value();
+    return Result<void>::Success();
 }
 
 Result<bool> RenderSceneSubsystem::BuildClothUpdate(FrameArena& arena, Primitive& primitive,
@@ -2660,7 +2730,7 @@ Result<bool> RenderSceneSubsystem::BuildClothUpdate(FrameArena& arena, Primitive
                 primitive.clothSourceSeen = clothScratch_.source;
             }
 
-            out.id = primitive.instance;
+            out.id = RowOf(primitive);
             out.teleport = primitive.clothTeleportPending;
             primitive.clothInFlight = true;
             primitive.clothTeleportInFlight = out.teleport;
@@ -2703,6 +2773,10 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         if (accepted && primitive.poseInFlight) {
             primitive.poseSent = true;
             primitive.poseFrameSent = primitive.poseFrameInFlight;
+            // 두 배열의 용량을 번갈아 쓴다.
+            Array<float> spare = Move(primitive.poseWeightsSent);
+            primitive.poseWeightsSent = Move(primitive.poseWeightsInFlight);
+            primitive.poseWeightsInFlight = Move(spare);
         }
 
         if (accepted && primitive.clothInFlight && primitive.clothTeleportInFlight) {
