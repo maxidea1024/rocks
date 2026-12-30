@@ -172,3 +172,4 @@
 - 개정 112(2026-12-28): 16.6절 SSD106 — 쿠킹의 셰이더 라이브러리 단계가 쿠킹 scheduler로 준비와 너겟 요청을 나눠 한다. 전에는 job마다의 전처리를 주 스레드 혼자 차례로 했다.
 - 개정 113(2026-12-29): 5.2절 — 스트리밍 텍스처의 명시 LOD helper를 구현했다(TextureStreaming 5.8.1절). helper를 쓸 수 없는 읽기는 워커가 아니라 머티리얼 번역이 찾는다. mip을 바꾸는 식의 공용 헤더 `TextureResidentMip.h`를 `Engine/Shaders/Shared`에 더했다.
 - 개정 114(2026-12-29): 16.6절 SSD107 — 쿠킹의 셰이더 라이브러리 단계가 job·적중 수와 단계별 시간을 로그 한 줄로 남긴다.
+- 개정 115(2026-12-30): 12.1절 — 장치 요구 `VULKAN_FRAGMENT_STORES`(Vulkan `fragmentStoresAndAtomics`)를 더하고 `VULKAN_SM5`에 넣었다([가상 그림자 VSD13](../VirtualShadows/05-Raster.ko.md)). 이 기능이 없는 장치는 `VULKAN_SM5`를 고르지 않는다. `VULKAN_ANDROID`는 그대로다. 형식 정의가 바뀌므로 `VULKAN_SM5`의 셰이더 너겟은 다시 만든다.

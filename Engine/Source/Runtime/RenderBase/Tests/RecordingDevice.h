@@ -866,6 +866,12 @@ public:
         uint8 clearStencil = 0;
     };
 
+    // 마지막으로 시작한 pass(BeginPass)의 PassDesc::emptyExtent다(렌더 타깃이 있는 pass와 compute·
+    // 복사 기록은 0).
+    const graphics::PassExtent& LastEmptyExtent() const noexcept {
+        return emptyExtent_;
+    }
+
     // pass 시작마다의 깊이 attachment를 시작한 순서대로 준다(compute 기록은 넣지 않는다).
     Span<const PassDepthTarget> PassDepthTargets() const noexcept {
         return passDepthTargets_.View();
@@ -1106,6 +1112,7 @@ private:
     // 지금 pass의 색·깊이 attachment다(영역 복사의 규칙).
     graphics::TextureHandle passAttachments_[graphics::MaxColorTargets + 1];
     uint32 passAttachmentCount_ = 0;
+    graphics::PassExtent emptyExtent_;
     // queue마다 QueueWait로 기다린 상대 queue 값의 최댓값이다(QueueKind 순번).
     uint64 waited_[2] = {};
     Array<QueueUse> textureUses_;

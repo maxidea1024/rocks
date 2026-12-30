@@ -1,6 +1,7 @@
 #include "VulkanDeviceImpl.h"
 #include "VulkanFormats.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 
@@ -40,6 +41,9 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     limits.pipelineUavs = NotApplicableLimit;
     limits.boundDescriptorSets = device.maxBoundDescriptorSets;
     limits.colorAttachments = device.maxColorAttachments;
+    limits.emptyPassExtent =
+        math::Min(math::Min(device.maxFramebufferWidth, device.maxFramebufferHeight),
+                  math::Min(device.maxViewportDimensions[0], device.maxViewportDimensions[1]));
     limits.pixelOutputs = device.maxFragmentCombinedOutputResources;
     limits.viewports = enabledFeatures_.multiViewport == VK_TRUE ? device.maxViewports : 1u;
     limits.constantBufferBytes = device.maxUniformBufferRange;
@@ -115,7 +119,8 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
         properties_.apiVersion < RequestedApiVersion ? properties_.apiVersion : RequestedApiVersion;
     features.shaderDeviceRequirements =
         (apiVersion >= VK_API_VERSION_1_1 ? shader::DeviceRequiresVulkan1_1 : 0u) |
-        (features.dualSourceBlend ? shader::DeviceRequiresVulkanDualSrcBlend : 0u);
+        (features.dualSourceBlend ? shader::DeviceRequiresVulkanDualSrcBlend : 0u) |
+        (features.pixelStores ? shader::DeviceRequiresVulkanFragmentStores : 0u);
 }
 
 const DeviceCaps& VulkanDevice::Caps() const noexcept {

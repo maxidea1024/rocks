@@ -1,6 +1,8 @@
 #include "VulkanDeviceImpl.h"
 #include "VulkanFormats.h"
 
+#include <Graphics/EmptyPass.h>
+
 // 패스 attachment(BeginPass, RenderBase 4.4절 GX4)다: MRT·깊이 attachment의 render pass 열쇠, 시작
 // 전이, framebuffer 캐시, 닫았다 다시 여는 render pass(Docs/Design/VulkanGraphics.ko.md 8절).
 namespace rocks::graphics::vulkan {
@@ -351,8 +353,19 @@ Result<CommandContext*> VulkanDevice::BeginPass(const PassDesc& pass) noexcept {
                     "pass has more color attachments than the device supports");
     }
 
+    const char* emptyDetail = nullptr;
+    if (auto empty =
+            CheckEmptyPass(caps_.limits, pass.emptyExtent,
+                           pass.colorCount != 0 || !pass.depth.texture.IsNull(), emptyDetail);
+        !empty) {
+        return fail(empty.Error(), emptyDetail);
+    }
+
     // attachment 확인: 살아 있는 텍스처, view 아님, 용도, 같은 크기·표본 수, 중복 없음.
+    // 렌더 타깃이 없으면 emptyExtent가 크기다(compute·복사 기록은 0).
     Target target;
+    target.width = pass.emptyExtent.width;
+    target.height = pass.emptyExtent.height;
     bool sized = false;
     const auto check = [&](TextureHandle handle, bool depth, uint32 mip,
                            uint32 slice) noexcept -> ErrorCode {
@@ -543,7 +556,7 @@ Result<CommandContext*> VulkanDevice::BeginPass(const PassDesc& pass) noexcept {
     }
 
     const uint32 viewCount = pass.colorCount + (hasDepth ? 1u : 0u);
-    if (viewCount != 0) {
+    if (target.width != 0) {
         auto renderPass = RenderPassFor(target.key);
         if (!renderPass) {
             return Result<CommandContext*>::Failure(renderPass.Error());

@@ -1,6 +1,7 @@
 #include "MetalDeviceImpl.h"
 
 #include <Graphics/ConstantBuffer.h>
+#include <Graphics/EmptyPass.h>
 #include <Platform/Memory.h>
 
 // 프레임·패스 시작과 제출, 명령 기록(CommandContext)이다. 기록은 command buffer 하나에 render
@@ -205,6 +206,14 @@ Result<CommandContext*> MetalDevice::BeginPass(const PassDesc& pass) noexcept {
     if (pass.colorCount > caps_.limits.colorAttachments) {
         return fail(ErrorCode::Unsupported,
                     "pass has more color attachments than the device supports");
+    }
+
+    const char* emptyDetail = nullptr;
+    if (auto empty = CheckEmptyPass(caps_.limits, pass.emptyExtent,
+                                    pass.colorCount != 0 || !pass.depth.texture.IsNull(),
+                                    emptyDetail);
+        !empty) {
+        return fail(empty.Error(), emptyDetail);
     }
 
     // attachment 확인: 살아 있는 텍스처, view 아님, 용도, 같은 크기·표본 수, 중복 없음.

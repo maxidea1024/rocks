@@ -921,6 +921,7 @@ Result<void> ExecutePass(RenderGraph& graph, FrameArena& arena, GraphState& stat
             // attachment는 장치 BeginPass로 붙인다(색 MRT·깊이·load·mip·slice, 전이는 장치가 낸다).
             graphics::PassDesc desc;
             desc.colorCount = record.target.colorCount;
+            desc.emptyExtent = record.target.emptyExtent;
             for (uint32 index = 0; index < record.target.colorCount; ++index) {
                 const GraphColorTarget& color = record.target.colors[index];
                 graphics::ColorAttachment& attachment = desc.colors[index];

@@ -1,5 +1,7 @@
 #include "D3D11DeviceImpl.h"
 
+#include <Graphics/EmptyPass.h>
+
 // GX3·GX4 명령 기록이다: 파이프라인 고정 기능 상태, compute 파이프라인·dispatch, 패스
 // attachment(BeginPass), 간접 그리기·dispatch, viewport·scissor·스텐실 기준, 버퍼·텍스처 복사,
 // UAV clear. D3D11은 드라이버가 자원 상태와 hazard를 관리하므로 전이를 내지 않는다(GX5).
@@ -262,6 +264,14 @@ Result<CommandContext*> D3D11Device::BeginPass(const PassDesc& pass) noexcept {
     if (pass.colorCount > caps_.limits.colorAttachments) {
         return fail(ErrorCode::Unsupported,
                     "pass has more color attachments than the device supports");
+    }
+
+    const char* emptyDetail = nullptr;
+    if (auto empty =
+            CheckEmptyPass(caps_.limits, pass.emptyExtent,
+                           pass.colorCount != 0 || !pass.depth.texture.IsNull(), emptyDetail);
+        !empty) {
+        return fail(empty.Error(), emptyDetail);
     }
 
     // attachment 확인: 살아 있는 텍스처, view 아님, 용도, 같은 크기·표본 수, 중복 없음.

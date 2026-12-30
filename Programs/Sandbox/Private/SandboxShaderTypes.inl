@@ -20,6 +20,8 @@ SANDBOX_PIXEL_REQUIRES(MsaaPatternPS, "MsaaPattern.rsf", "PatternPS",
                        ::rocks::shader::ShaderFeatureSampleRateShading)
 SANDBOX_PIXEL_REQUIRES(PixelStorageMarkPS, "PixelStorage.rsf", "MarkPS",
                        ::rocks::shader::ShaderFeaturePixelStorage)
+SANDBOX_PIXEL_REQUIRES(PixelStorageMarkOnlyPS, "PixelStorage.rsf", "MarkOnlyPS",
+                       ::rocks::shader::ShaderFeaturePixelStorage)
 SANDBOX_COMPUTE_IF(ImageAtomic64ClearCS, "ImageAtomic64.rsf", "ClearCS", Image64Formats)
 SANDBOX_PIXEL_REQUIRES_IF(ImageAtomic64MarkPS, "ImageAtomic64.rsf", "MarkPS",
                           ::rocks::shader::ShaderFeaturePixelStorage, Image64Formats)

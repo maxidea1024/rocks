@@ -850,7 +850,8 @@ public:
     // (readOnly면 DepthRead)로 전이하고 load 동작을 한다. viewport·scissor는 대상 전체, 스텐실
     // 기준은 0이다. 실패: stale handle StaleHandle, 용도·크기 불일치·colorCount >
     // MaxColorTargets·같은 텍스처 중복 InvalidArgument, colorCount > DeviceLimits::colorAttachments
-    // Unsupported, 기록 중 Busy, 장치 손실 Destroyed.
+    // Unsupported, 렌더 타깃 없는 패스의 규칙 위반은 CheckEmptyPass(EmptyPass.h)의 오류, 기록 중
+    // Busy, 장치 손실 Destroyed.
     virtual Result<CommandContext*> BeginPass(const PassDesc& pass) noexcept = 0;
 
     // RenderTarget 텍스처 하나에 clear로 기록을 시작한다(BeginPass의 간단한 형태).

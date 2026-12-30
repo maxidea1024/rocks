@@ -118,6 +118,7 @@ DeviceCaps QueryDeviceCaps(ID3D12Device* device, IDXGIAdapter1* adapter,
     limits.pipelineUavs = uavs;
     limits.boundDescriptorSets = NotApplicableLimit;
     limits.colorAttachments = D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT;
+    limits.emptyPassExtent = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
     limits.viewports = D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     limits.constantBufferBytes = D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;
     // Rocks 루트 상수 계약(ShaderSystem 7.2절 2항, 32 DWORD)이다.
