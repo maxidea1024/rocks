@@ -8,9 +8,11 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Controls/Button.h>
 
 // 에셋 선택기 대화상자의 답과 토큰 시험이다(Docs/Design/RocksStrata 33.12절 10 STD451, 33.13절 4).
-// 선택기는 받은 설정을 적어 두는 빈 틀이다.
+// 선택기는 받은 설정을 적어 두고, 실제 선택기의 검색 칸처럼 초점을 받는 단추 하나다. 고른 것이
+// 없으면 Open이 꺼져 있어 대화상자에서 처음 초점을 받을 것이 선택기뿐이다.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace shell_asset_browsing_picker_tests_file {
@@ -38,9 +40,13 @@ struct PickerBench {
                  [this](const editor::AssetPickerArgs&, AssetPickerConfig&& config) noexcept {
                      using Made = Result<SharedPtr<ui::Element>>;
                      shown = Move(config);
-                     auto box = SharedPtr<ui::SizeBox>::TryMake(env.allocator, env.allocator);
-                     return box ? Made::Success(SharedPtr<ui::Element>(box.Value()))
-                                : Made::Failure(box.Error());
+                     auto search = SharedPtr<ui::Button>::TryMake(env.allocator, env.allocator);
+                     if (!search) {
+                         return Made::Failure(search.Error());
+                     }
+
+                     picker = search.Value();
+                     return Made::Success(SharedPtr<ui::Element>(search.Value()));
                  }),
              .lease = {}});
         if (!made || !factory || !dialogs.Make()) {
@@ -78,6 +84,12 @@ struct PickerBench {
         shown.onConfirmed.Execute(ids);
     }
 
+    // 대화상자 창의 초점이 선택기에 있는지다.
+    bool PickerHasFocus() const noexcept {
+        const SharedPtr<ui::Element> made = picker.Lock();
+        return made && dialogs.dialogApp.GetFocus(0).Get() == made.Get();
+    }
+
     // 받은 함수가 남아 있는지다. 함수마다 probe를 하나 쥔다.
     bool HoldsCallbacks() const noexcept {
         return probe.UseCount() > 1;
@@ -89,6 +101,7 @@ struct PickerBench {
     ShellExtensions extensions;
     ShellAssetBrowsing browsing;
     AssetPickerConfig shown{};
+    WeakPtr<ui::Element> picker{};
     SharedPtr<int32> probe;
     AssetId last{};
     int32 chosen = 0;
@@ -115,6 +128,7 @@ TEST(ShellAssetBrowsing_PickerAnswersOnce) {
     REQUIRE(bench.dialogs.DialogFrame());
     const auto again = bench.Open();
     REQUIRE(again && again.Value().IsActive() && bench.dialogs.DialogFrame());
+    CHECK(bench.PickerHasFocus());
     REQUIRE(bench.dialogs.Key(input::Key::Escape));
     CHECK(bench.chosen == 1 && bench.cancelled == 1);
     CHECK(!again.Value().IsActive() && !bench.HoldsCallbacks());
