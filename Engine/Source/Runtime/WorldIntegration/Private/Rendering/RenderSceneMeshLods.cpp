@@ -41,6 +41,13 @@ bool DrawsPolyteViews(const render::ViewDesc& view) noexcept {
            view.renderMode != render::RenderMode::PathTracing;
 }
 
+// 간접 조명이 메시의 표면을 읽는 view인가다. 렌더러는 쓸 수 없는 방식을 Radia나 voxel로 낮추므로
+// 어느 방식이든 요청이 있으면 읽는 것으로 본다.
+bool ReadsIndirectMeshes(const render::ViewDesc& view) noexcept {
+    return view.radiaVisualization != render::RadiaVisualization::None ||
+           view.post.dynamicGlobalIlluminationMethod != render::DynamicGiMethod::None;
+}
+
 } // namespace
 
 void RenderSceneSubsystem::KeepLodView(render::ViewId view) noexcept {
@@ -99,6 +106,7 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
         MeshLodView made = MeshLodViewOf(view);
         made.drawsPolyte = DrawsPolyteViews(view);
         made.isPathTraced = view.renderMode == render::RenderMode::PathTracing;
+        made.readsIndirectMeshes = ReadsIndirectMeshes(view);
         (void)lodViews_.TryPushBack(made);
         (void)lodViewIds_.TryPushBack(view.id);
         (void)lodViewsKept_.TryPushBack(false);
@@ -139,6 +147,8 @@ void RenderSceneSubsystem::ClearLodViews() noexcept {
     lodViewsKept_.Clear();
     textureViewpoints_.Clear();
     lodViewsDrawPolyte_ = true;
+    indirectMeshesNeeded_ = false;
+    indirectIdleFrames_ = 0;
 }
 
 void RenderSceneSubsystem::PrepareMeshLods() noexcept {
@@ -148,6 +158,7 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
     ++lodSerial_;
     lodFailed_ = false;
     measuredMeshes_.Clear();
+    UpdateIndirectMeshNeed();
     const uint32 count = static_cast<uint32>(primitives_.Size());
     for (uint32 index = 0; index < count; ++index) {
         Primitive& primitive = primitives_[index];
@@ -164,6 +175,7 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
         }
 
         PrepareVirtualTextureLods(index, waiting || primitive.lodDirty);
+        PrepareIndirectMesh(index, waiting || primitive.lodDirty);
         primitive.lodDirty = primitive.lodDirty || forcedChanged;
         // 인스턴스 묶음은 묶음의 경계로 고르지 않는다: 가까운 인스턴스까지 거친 LOD가 된다
         // (43.12절). 컴포넌트가 정한 LOD 하나를 쓴다.

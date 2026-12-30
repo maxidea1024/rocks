@@ -166,7 +166,7 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
       terrainGrassMaps_(allocator), virtualTextureVolumes_(allocator),
       virtualTextureVolumeComponents_(allocator), virtualTextureLods_(allocator),
-      decalRemoves_(allocator) {
+      indirectMeshes_(allocator), decalRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -269,6 +269,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
             if (primitive.state != PrimitiveState::Free) {
                 ReleaseUses(primitive);
                 ReleaseVirtualTextureLods(primitive);
+                ReleaseIndirectMesh(primitive);
                 primitive.state = PrimitiveState::Free;
             }
         }
@@ -469,6 +470,7 @@ Result<uint32> RenderSceneSubsystem::AllocatePrimitive(ObjectHandle component,
 void RenderSceneSubsystem::FreePrimitive(uint32 index) noexcept {
     ReleaseUses(primitives_[index]);
     ReleaseVirtualTextureLods(primitives_[index]);
+    ReleaseIndirectMesh(primitives_[index]);
     primitives_[index].state = PrimitiveState::Free;
     primitives_[index].superseded = false;
     (void)freePrimitives_.TryPushBack(index);
@@ -808,18 +810,17 @@ void RenderSceneSubsystem::SetEditorSections(ObjectHandle component,
 }
 
 Result<Span<const uint8>>
-RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const Primitive& primitive,
+RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const SceneMesh* runtimeMesh,
+                                         const RenderMeshKey& mesh,
                                          const EditorSections* sections) const noexcept {
     using States = Result<Span<const uint8>>;
-    const SceneMesh* const runtimeMesh = primitive.sceneMesh.Get();
     MeshRenderInfo info;
     usize count = 0;
     if (runtimeMesh != nullptr) {
         const bool allVisible = runtimeMesh->VisibilityRevision() == 0;
         count = sections == nullptr && allVisible ? 0 : runtimeMesh->SectionCount();
-    } else if (sections != nullptr && connection_ != nullptr &&
-               connection_->FindMesh(primitive.mesh, info)) {
-        // Live 프리미티브는 메시를 잡고 있어 늘 찾는다(못 찾으면 상태 없이 보낸다).
+    } else if (sections != nullptr && connection_ != nullptr && connection_->FindMesh(mesh, info)) {
+        // 보내는 메시는 사용자를 잡고 있어 늘 찾는다(못 찾으면 상태 없이 보낸다).
         count = info.sectionMaterialIndices.Size();
     }
 
@@ -837,8 +838,7 @@ RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const Primitive& pri
         // 실행 중 메시는 섹션 번호가 곧 슬롯이다.
         const usize slot =
             runtimeMesh != nullptr ? section : usize{info.sectionMaterialIndices[section]};
-        uint32 state =
-            sections != nullptr ? sections->StateOf(primitive.mesh.lod, section, slot) : 0u;
+        uint32 state = sections != nullptr ? sections->StateOf(mesh.lod, section, slot) : 0u;
         if (runtimeMesh != nullptr &&
             !runtimeMesh->IsSectionVisible(static_cast<uint32>(section))) {
             state |= render::RenderSectionHidden;
@@ -1005,6 +1005,7 @@ void RenderSceneSubsystem::FlushReleasedUses() noexcept {
     releasedMaterials_.Clear();
     releasedMeshes_.Clear();
     virtualTextureLods_.Flush(*connection_);
+    indirectMeshes_.Flush(*connection_);
 }
 
 bool RenderSceneSubsystem::AwaitsMeshLoad(ObjectHandle component) const noexcept {
@@ -1018,11 +1019,14 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     const bool lodOnly = reason == RestartReason::LodChanged &&
                          (primitives_[index].IsDrawn() || primitives_[index].canRestorePredecessor);
     const bool clothReported = primitives_[index].clothInvalidReported;
-    // LOD만 바뀐 물체는 가상 텍스처의 그림이 같다. 새 인스턴스도 같은 목록을 쓴다.
+    // LOD만 바뀐 물체는 가상 텍스처의 그림과 간접 메시가 같다. 새 인스턴스도 같은 것을 쓴다.
     const uint32 virtualTextureLods =
         reason == RestartReason::LodChanged
             ? virtualTextureLods_.AddUser(primitives_[index].virtualTextureLods)
             : VirtualTextureLodLists::None;
+    const uint32 indirectMesh = reason == RestartReason::LodChanged
+                                    ? indirectMeshes_.AddUser(primitives_[index].indirectMesh)
+                                    : VirtualTextureLodLists::None;
     const uint32 generation = primitives_[index].generation;
     const ObjectHandle component = primitives_[index].component;
     const render::RenderInstanceKind kind = primitives_[index].kind;
@@ -1046,11 +1050,13 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
             FreeInstance(primitives_[index]);
             ReleaseUses(primitives_[index]);
             ReleaseVirtualTextureLods(primitives_[index]);
+            ReleaseIndirectMesh(primitives_[index]);
         }
     } else {
         FreeInstance(primitives_[index]);
         ReleaseUses(primitives_[index]);
         ReleaseVirtualTextureLods(primitives_[index]);
+        ReleaseIndirectMesh(primitives_[index]);
     }
 
     Primitive& primitive = primitives_[index];
@@ -1063,6 +1069,7 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     primitive.canRestorePredecessor = lodOnly;
     primitive.clothInvalidReported = clothReported;
     primitive.virtualTextureLods = virtualTextureLods;
+    primitive.indirectMesh = indirectMesh;
 }
 
 void RenderSceneSubsystem::RestartIfLodChanged(uint32 index) noexcept {
@@ -1117,6 +1124,7 @@ void RenderSceneSubsystem::RestorePredecessor(Primitive& primitive) noexcept {
     const uint32 drawnGeneration = drawn.generation;
     ReleaseUses(primitive);
     ReleaseVirtualTextureLods(primitive);
+    ReleaseIndirectMesh(primitive);
     primitive = Move(drawn);
     primitive.generation = generation;
     primitive.superseded = false;
@@ -1375,6 +1383,7 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
         }
 
         NoteVirtualTextureLodsRefreshed(primitives_[index], swap);
+        NoteIndirectMeshRefreshed(primitives_[index], swap);
     }
 
     // 머티리얼의 새 판은 다른 텍스처를 쓸 수 있다. 다시 시작한 것도 옛 모습이 남아 있는 동안 센다.
@@ -1963,7 +1972,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             meshSectionsChanged ||
             (sendsValues && readsEditor && sectionRevision != primitive.sectionRevisionSent);
         if (needsAdd || needsSwap || needsSections) {
-            auto states = BuildSectionStates(arena, primitive, sections);
+            auto states =
+                BuildSectionStates(arena, primitive.sceneMesh.Get(), primitive.mesh, sections);
             if (!states) {
                 return Result<void>::Failure(states.Error());
             }
@@ -2319,6 +2329,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     }
 
     if (auto built = BuildVirtualTextureLods(arena, out); !built) {
+        return built;
+    }
+
+    if (auto built = BuildIndirectMeshes(arena, out); !built) {
         return built;
     }
 
@@ -2718,6 +2732,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         }
 
         CommitVirtualTextureLods(primitive, accepted);
+        CommitIndirectMesh(primitive, accepted);
         primitive.groupInFlight = false;
         primitive.selectionUpdateInFlight = false;
         primitive.sectionUpdateInFlight = false;

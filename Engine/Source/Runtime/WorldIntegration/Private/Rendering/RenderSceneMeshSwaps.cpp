@@ -226,6 +226,9 @@ void RenderSceneSubsystem::CompleteMeshSwap(uint32 index) noexcept {
     primitive.splineDirty = former.splineDirty;
     primitive.virtualTextureLodsSent = former.virtualTextureLodsSent;
     former.virtualTextureLodsSent = VirtualTextureLodLists::None;
+    primitive.indirectMeshSent = former.indirectMeshSent;
+    primitive.indirectSectionsSent = former.indirectSectionsSent;
+    former.indirectMeshSent = VirtualTextureLodLists::None;
     primitive.selectionSent = primitive.selectionInFlight;
     primitive.sectionRevisionSent = primitive.sectionRevisionInFlight;
     primitive.visibilityRevisionSent = primitive.visibilityRevisionInFlight;

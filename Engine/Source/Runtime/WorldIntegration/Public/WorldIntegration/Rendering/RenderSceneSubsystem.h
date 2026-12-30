@@ -779,6 +779,15 @@ private:
         bool virtualTextureLodsInFlight = false;
         // 목록을 새로 만들 차례다(실패했던 머티리얼이 살아났거나 메모리가 모자랐다).
         bool virtualTextureLodsStale = false;
+        // 간접 조명이 표면을 읽을 때 그릴 LOD(EngineRuntime 30.9.7절 ML5d)다. 위와 같이 쓰려는 것과
+        // 렌더러가 갖고 있는 것이고 LOD는 하나다.
+        uint32 indirectMesh = VirtualTextureLodLists::None;
+        uint32 indirectMeshSent = VirtualTextureLodLists::None;
+        bool indirectMeshInFlight = false;
+        bool indirectMeshStale = false;
+        // 함께 보낸 섹션 상태의 판(EditorSections::revision)이다.
+        uint64 indirectSectionsSent = 0;
+        uint64 indirectSectionsInFlight = 0;
         // sceneMesh의 구간 보이기 판 번호다. 섹션 값과 함께 섹션 상태에 싣는다.
         uint64 visibilityRevisionSent = 0;
         uint64 visibilityRevisionInFlight = 0;
@@ -1175,6 +1184,21 @@ private:
     Result<void> BuildVirtualTextureLods(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void CommitVirtualTextureLods(Primitive& primitive, bool accepted) noexcept;
     void ReleaseVirtualTextureLods(Primitive& primitive) noexcept;
+    // --- 간접 메시(RenderSceneIndirectMeshes.cpp — EngineRuntime 30.9.7절 ML5d) ---
+    // 간접 메시가 필요한지와 LOD를 고르는 값을 정한다. PrepareIndirectMesh보다 먼저 부른다.
+    void UpdateIndirectMeshNeed() noexcept;
+    // changed면 컴포넌트가 바뀌었을 수 있어 어느 LOD를 쓸지 다시 본다.
+    void PrepareIndirectMesh(uint32 index, bool changed) noexcept;
+    // source를 쥔다. 대신할 앞 인스턴스의 것이 같으면 그것을 쓴다. 오류: 할당 실패.
+    Result<void> ChooseIndirectMesh(Primitive& primitive, const VirtualTextureLodSource& source,
+                                    const StaticMeshComponent& component) noexcept;
+    // 실패했던 머티리얼이 살아났으면 새로 잡게 한다.
+    void NoteIndirectMeshRefreshed(Primitive& primitive, const RenderResourceSwap& swap) noexcept;
+    // 이번 packet에 실어야 하는가다. 추가를 실은 뒤에 부른다.
+    bool SendsIndirectMesh(const Primitive& primitive) const noexcept;
+    Result<void> BuildIndirectMeshes(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    void CommitIndirectMesh(Primitive& primitive, bool accepted) noexcept;
+    void ReleaseIndirectMesh(Primitive& primitive) noexcept;
     // 실행 중 만든 메시(MeshComponent::RuntimeMesh)를 잡고 준비됐는지 본다.
     bool PrepareRuntimeMesh(MeshComponent& component, const SharedPtr<SceneMesh>& mesh,
                             Primitive& primitive) noexcept;
@@ -1317,10 +1341,11 @@ private:
                                   const EditorSections* sections = nullptr) const noexcept;
     // 렌더러가 받아들인 살아 있는 인스턴스의 프리미티브다(아니면 null).
     const Primitive* FindInstance(render::RenderInstanceId instance) const noexcept;
-    // sections를 프리미티브의 지금 메시 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. 실행
-    // 중 메시가 끈 구간도 숨긴다(DynamicMesh 4.4절). 켜진 bit가 없으면 비어 있다. 오류: arena 할당
-    // 실패.
-    Result<Span<const uint8>> BuildSectionStates(FrameArena& arena, const Primitive& primitive,
+    // sections를 mesh의 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. runtimeMesh가 있으면
+    // mesh 대신 그것의 섹션이고, 끈 구간도 숨긴다(DynamicMesh 4.4절). 켜진 bit가 없으면 비어 있다.
+    // 오류: arena 할당 실패.
+    Result<Span<const uint8>> BuildSectionStates(FrameArena& arena, const SceneMesh* runtimeMesh,
+                                                 const RenderMeshKey& mesh,
                                                  const EditorSections* sections) const noexcept;
 
     // 지형 삽입 텍스처 하나다(키는 handle slot — RenderTextureRef 값과 같다).
@@ -1678,6 +1703,13 @@ private:
     // 등록된 볼륨 컴포넌트다. 연결과 상관없이 남는다.
     Array<ObjectHandle> virtualTextureVolumeComponents_;
     VirtualTextureLodLists virtualTextureLods_;
+    // 간접 메시다. 목록마다 LOD가 하나다. 필요한지, 읽는 view 없이 지난 Prepare 수, LOD를 고른
+    // 목표, 이번 Prepare에 모두 다시 봐야 하는지를 함께 둔다.
+    VirtualTextureLodLists indirectMeshes_;
+    bool indirectMeshesNeeded_ = false;
+    uint32 indirectIdleFrames_ = 0;
+    float indirectTargetScreenSize_ = 0.0f;
+    bool indirectMeshesChanged_ = false;
     // 삽입 텍스처의 내용이 바뀔 때마다 오른다(머티리얼이 어느 것을 읽는지는 모른다).
     uint64 terrainTextureSerial_ = 0;
     // decal 제거다(Renderer 30.5절 RS7d — id는 광원 id 공간에서 받는다, 렌더러 테이블은 따로).

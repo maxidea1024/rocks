@@ -118,6 +118,12 @@ constinit CVar<float> SkeletalMeshRadiusScaleVar =
         .Help("Scale of the screen radius used to select skeletal mesh LODs, 0.25 to 1 (UE "
               "r.SkeletalMeshLODRadiusScale).");
 
+constinit CVar<float> IndirectMeshTargetScreenSizeVar =
+    cvar::Var("render.radia.surface_cache.mesh_target_screen_size",
+              DefaultIndirectMeshTargetScreenSize)
+        .Help("Indirect lighting draws the coarsest mesh LOD whose screen size is at least this "
+              "value (UE r.LumenScene.SurfaceCache.MeshTargetScreenSize).");
+
 int32 ForcedLod() noexcept {
     const int32 value = CanReadSettings() ? ForceLodVar.Get() : DefaultForceLod;
     return value < 0 ? DefaultForceLod : value;
@@ -129,6 +135,11 @@ float StaticMeshDistanceScale() noexcept {
 
 float SkeletalMeshRadiusScale() noexcept {
     return CanReadSettings() ? SkeletalMeshRadiusScaleVar.Get() : DefaultSkeletalMeshRadiusScale;
+}
+
+float IndirectMeshTargetScreenSize() noexcept {
+    return CanReadSettings() ? IndirectMeshTargetScreenSizeVar.Get()
+                             : DefaultIndirectMeshTargetScreenSize;
 }
 
 } // namespace render_lod_settings
@@ -354,6 +365,7 @@ Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) no
         pose_update_rate_settings::DebugForceInterpolationVar, render_lod_settings::ForceLodVar,
         render_lod_settings::StaticMeshDistanceScaleVar,
         render_lod_settings::SkeletalMeshRadiusScaleVar,
+        render_lod_settings::IndirectMeshTargetScreenSizeVar,
         shadow_settings::ForceSingleSampleStationaryVar,
         sparse_volume_streaming_settings::RequestMipBiasVar, ragdoll_settings::RagdollEnabledVar,
         skeletal_mesh_cloth_settings::ClothEnabledVar,
