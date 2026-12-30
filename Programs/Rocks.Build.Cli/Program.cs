@@ -539,6 +539,16 @@ namespace Rocks.Build.Cli
                 TimeSpan nativeElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(nativeStart);
                 if (result.PlanOnly)
                 {
+                    foreach (string planNotice in result.Notices)
+                    {
+                        Console.WriteLine("note: " + planNotice);
+                    }
+
+                    foreach (NativeBuildPhase planPhase in result.Phases)
+                    {
+                        evidence.RecordStep("native." + planPhase.Name, ["Rocks.Build", targetName, planPhase.Name], 0, planPhase.Duration);
+                    }
+
                     Console.WriteLine($"Plan only: wrote {result.CompilationDatabasePath} and {result.UnityBatches} unity batch file(s); no action was run.");
                     await evidence.FinishAsync("Plan only: no action was run.");
                     return 0;
