@@ -328,6 +328,7 @@ void MetalDevice::QueryCaps() noexcept {
     features.vertexStores = false;
     features.pixelStores = false;
     features.hdrOutput = false;
+    features.nativeInterop = true;
     features.resourceBindingTier = 0;
     features.shaderModel = 50;
     features.shaderDeviceRequirements = 0;

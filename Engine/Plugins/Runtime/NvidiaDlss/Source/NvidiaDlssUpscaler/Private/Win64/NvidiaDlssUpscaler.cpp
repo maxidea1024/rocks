@@ -107,6 +107,7 @@ const char* NativeApiName(graphics::NativeApi api) noexcept {
         return "D3D12";
     case graphics::NativeApi::Vulkan:
         return "Vulkan";
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         break;
     }
@@ -257,6 +258,7 @@ void NvidiaDlssUpscaler::Initialize(const NvidiaDlssIdentity* identity) noexcept
             reinterpret_cast<PFN_vkGetInstanceProcAddr>(native_.getInstanceProcAddr),
             reinterpret_cast<PFN_vkGetDeviceProcAddr>(native_.getDeviceProcAddr), &featureInfo_);
         break;
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         Log::Info(LogNvidiaDlss, "NVIDIA DLSS is unsupported: no native graphics API");
         return;
@@ -281,6 +283,7 @@ void NvidiaDlssUpscaler::Initialize(const NvidiaDlssIdentity* identity) noexcept
     case graphics::NativeApi::Vulkan:
         result = NVSDK_NGX_VULKAN_GetCapabilityParameters(&parameters_);
         break;
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         break;
     }
@@ -344,6 +347,7 @@ void NvidiaDlssUpscaler::Shutdown() noexcept {
         case graphics::NativeApi::Vulkan:
             (void)NVSDK_NGX_VULKAN_DestroyParameters(parameters_);
             break;
+        case graphics::NativeApi::Metal:
         case graphics::NativeApi::None:
             break;
         }
@@ -362,6 +366,7 @@ void NvidiaDlssUpscaler::Shutdown() noexcept {
         case graphics::NativeApi::Vulkan:
             (void)NVSDK_NGX_VULKAN_Shutdown1(static_cast<VkDevice>(native_.device));
             break;
+        case graphics::NativeApi::Metal:
         case graphics::NativeApi::None:
             break;
         }
@@ -465,6 +470,7 @@ void NvidiaDlssUpscaler::ReleaseFeature(NVSDK_NGX_Handle* handle) noexcept {
     case graphics::NativeApi::Vulkan:
         result = NVSDK_NGX_VULKAN_ReleaseFeature(handle);
         break;
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         break;
     }
@@ -785,6 +791,7 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
                 static_cast<VkDevice>(native_.device), static_cast<VkCommandBuffer>(list),
                 DlssNodeMask, DlssNodeMask, &context.handle, parameters_, &create);
             break;
+        case graphics::NativeApi::Metal:
         case graphics::NativeApi::None:
             result = NVSDK_NGX_Result_Fail;
             break;
@@ -862,6 +869,7 @@ void NvidiaDlssUpscaler::Evaluate(render::GraphPassContext& pass,
                                                   context.handle, parameters_, &params);
             break;
         }
+        case graphics::NativeApi::Metal:
         case graphics::NativeApi::None:
             result = NVSDK_NGX_Result_Fail;
             break;

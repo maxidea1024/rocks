@@ -33,6 +33,7 @@
 // - MetalResources.mm: 스왑체인·버퍼·버퍼 view·텍스처·view·셰이더·파이프라인·샘플러·상수
 // 버퍼·Retire
 // - MetalFrame.mm: 프레임·패스 시작과 제출, 기록(CommandContext)
+// - MetalNative.mm: 외부 SDK(MetalFX)의 native 접근
 // - MetalUpload.mm: 업로드 기록·ring·staging·readback·WaitIdle
 namespace rocks::graphics::metal {
 
@@ -294,6 +295,7 @@ public:
 
     // --- Device ---
 
+    Result<NativeDevice> GetNativeDevice() const noexcept override;
     DeviceInfo Info() const noexcept override;
     const DeviceCaps& Caps() const noexcept override;
     uint32 GetPixelFormatSampleCounts(PixelFormat format) const noexcept override;
@@ -484,6 +486,10 @@ private:
     Result<uint64> WriteTimestamp() noexcept override;
     void PushMarker(StringView name) noexcept override;
     void PopMarker() noexcept override;
+    // native 접근이다(MetalNative.mm).
+    Result<NativeTexture> GetNativeTexture(TextureHandle texture) noexcept override;
+    Result<NativeCommands> BeginNativeCommands() noexcept override;
+    void EndNativeCommands() noexcept override;
 
     // --- 기록 도우미(MetalFrame.mm) ---
 
@@ -715,6 +721,8 @@ private:
     SplitTransitionTracker splits_;
     DeviceShaderTable shaders_;
     bool recording_ = false;
+    // 외부 기록이 열려 있다(BeginNativeCommands).
+    bool nativeOpen_ = false;
     // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 1–16·장치 한도로 자른 값, gate_ 아래).
     uint32 defaultMaxAnisotropy_ = DefaultDeviceMaxAnisotropy;
     bool validation_ = false;
