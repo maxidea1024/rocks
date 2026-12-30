@@ -7,6 +7,7 @@
 #include <Core/Containers/SlotArray.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
+#include <Graphics/CountedDeviceMemory.h>
 #include <Graphics/Device.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
@@ -102,6 +103,8 @@ struct BufferRecord {
     // placed 버퍼(CreatePlacedBuffer)면 그 transient heap이다. 메모리는 heap 소유라 memory는 비어
     // 있고, 회수 뒤 heap의 placed 수를 줄인다.
     SlotHandle heap;
+    // 차지하는 장치 메모리다. placed 자원은 heap이 세므로 비어 있다.
+    CountedDeviceMemory counted;
 };
 
 // handle이 Retire됐지만 view가 아직 쓰는 버퍼다.
@@ -110,6 +113,7 @@ struct OrphanBuffer {
     MemoryAllocation memory;
     uint32 viewCount = 0;
     SlotHandle heap;
+    CountedDeviceMemory counted;
 };
 
 // transient heap(GX12)이다. VkDeviceMemory 하나를 placed 자원이 offset으로 나눠 쓴다. 회수 대기
@@ -122,6 +126,7 @@ struct TransientHeapRecord {
     // 아직 파괴되지 않은 placed 자원 수다(살아 있거나 회수 대기 중인 것).
     uint32 placedCount = 0;
     bool retirePending = false;
+    CountedDeviceMemory counted;
 };
 
 // 버퍼 view(GX2)다. typed는 VkBufferView, 구조화·raw는 (buffer, offset, range)를 descriptor에 쓴다.
@@ -202,6 +207,8 @@ struct TextureRecord {
     // placed 텍스처(CreatePlacedTexture)면 그 transient heap이다(BufferRecord::heap). 상태는
     // Unknown(UNDEFINED)으로 시작하고, 획득 전이(acquire)는 이전 메모리 쓰기를 모두 기다린다.
     SlotHandle heap;
+    // 차지하는 장치 메모리다. placed 텍스처와 view는 비어 있다.
+    CountedDeviceMemory counted;
 };
 
 // 기록에서 되찾은 텍스처 설정이다(공용 검사에 넘긴다 — 용도와 샘플러는 넣지 않는다).
@@ -438,6 +445,8 @@ struct Retired {
     // present가 쓰던 객체다. fence 뒤에도 present의 semaphore 대기가 남을 수 있으므로 파괴 전에
     // queue idle을 기다린다.
     bool presentIdle = false;
+    // 이 기록이 사라질 때 장치 메모리의 합에서 빠진다.
+    CountedDeviceMemory counted;
 };
 
 // 제출 fence 칸이다. 관찰 스레드가 token으로 붙잡는 동안(watcherHold) reset하지 않는다.
@@ -640,6 +649,9 @@ public:
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
+    Result<uint64> TextureAllocationBytes(const TextureDesc& desc) const noexcept override;
+    DeviceMemoryUsage QueryMemoryUsage() const noexcept override;
+    uint64 QueryMemoryBudget() const noexcept override;
     uint64 PresentCount() const noexcept override;
     // --- transient heap·placed 자원(GX12, VulkanTransient.cpp) ---
     Result<TransientHeapHandle>
@@ -1174,6 +1186,11 @@ private:
     mutable platform::Mutex memoryGate_;
     MemoryManager memory_;
 
+    // 만든 자원이 차지하는 장치 메모리다(QueryMemoryUsage). 자원 기록들이 가리키므로 표보다 먼저
+    // 선언한다.
+    DeviceMemoryCounter memoryCounter_;
+    // VK_EXT_memory_budget을 켰다.
+    bool memoryBudgetExtension_ = false;
     SlotArray<BufferRecord> buffers_;
     SlotArray<TextureRecord> textures_;
     SlotArray<PipelineRecord> pipelines_;

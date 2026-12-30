@@ -15,12 +15,14 @@
 
 #include "DepthOfFieldShaderTypeDescs.h"
 #include "DistanceFieldTraceShaderTypeDescs.h"
+#include "FrameInterpolationShaderTypeDescs.h"
 #include "GlobalDistanceFieldTerrainShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
 #include "BloomShaderTypeDescs.h"
 #include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
+#include "OpticalFlowShaderTypeDescs.h"
 #include "PathTracingShaderTypeDescs.h"
 #include "PolyteShaderTypeDescs.h"
 #include "RadiaLightingShaderTypeDescs.h"
@@ -4252,12 +4254,20 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::RasterSoftwareComputeDesc,
     &polyte::RasterHardwareVertexDesc,
     &polyte::RasterHardwarePixelDesc,
+    &polyte::RasterVoxelVertexDesc,
+    &polyte::RasterVoxelPixelDesc,
     &polyte::ShadowDepthVertexDesc,
     &polyte::ShadowDepthPixelDesc,
     &polyte::ViewDepthVertexDesc,
     &polyte::ViewDepthPixelDesc,
     &polyte::HitProxyPixelDesc,
     &polyte::EditorSelectionPixelDesc,
+    &polyte::VoxelShadowVertexDesc,
+    &polyte::VoxelShadowPixelDesc,
+    &polyte::VoxelViewDepthVertexDesc,
+    &polyte::VoxelViewDepthPixelDesc,
+    &polyte::VoxelHitProxyPixelDesc,
+    &polyte::VoxelEditorSelectionPixelDesc,
     &polyte::MaterialClusterCountComputeDesc,
     &polyte::MaterialClusterArgsComputeDesc,
     &polyte::MaterialClusterListComputeDesc,
@@ -4277,6 +4287,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::VisualizePixelDesc,
     &polyte::OverdrawVertexDesc,
     &polyte::OverdrawPixelDesc,
+    &polyte::OverdrawVoxelVertexDesc,
+    &polyte::OverdrawVoxelPixelDesc,
     &polyte::FallbackVertexDesc,
     &polyte::FallbackPixelDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
@@ -4476,6 +4488,26 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &fsr::AccumulateComputeDesc,
     &fsr::RcasComputeDesc,
     &fsr::GenerateReactiveComputeDesc,
+    // 프레임 생성 보간(57.5절 FG2)이다.
+    &frame_interpolation::PrepareComputeDesc,
+    &frame_interpolation::SetupComputeDesc,
+    &frame_interpolation::MiddleDepthComputeDesc,
+    &frame_interpolation::MotionFieldComputeDesc,
+    &frame_interpolation::MotionPyramidComputeDesc,
+    &frame_interpolation::FlowFieldComputeDesc,
+    &frame_interpolation::DisocclusionComputeDesc,
+    &frame_interpolation::BlendComputeDesc,
+    &frame_interpolation::FillPyramidComputeDesc,
+    &frame_interpolation::FillComputeDesc,
+    &frame_interpolation::VisualizeComputeDesc,
+    // 프레임 생성 optical flow(57.5절 FG1b)다.
+    &optical_flow::PrepareLumaComputeDesc,
+    &optical_flow::LumaPyramidComputeDesc,
+    &optical_flow::SceneHistogramComputeDesc,
+    &optical_flow::SceneChangeComputeDesc,
+    &optical_flow::SearchComputeDesc,
+    &optical_flow::FilterComputeDesc,
+    &optical_flow::UpscaleComputeDesc,
     // temporal super resolution(54.2절 TS2)이다.
     &super_resolution::DilateVelocityComputeDesc,
     &super_resolution::DecimateHistoryComputeDesc,

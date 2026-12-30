@@ -43,6 +43,14 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     return names;
 }
 
+// 셰이더가 받는 칸 수와 플래그다. 메인 view는 0이다.
+uint32 ColumnWordOf(const PolyteMaterialClusterInputs& inputs) noexcept {
+    return inputs.columns == 0
+               ? 0u
+               : inputs.columns | (inputs.everyBin ? layout::PolyteListEveryBin : 0u) |
+                     (inputs.voxels ? layout::PolyteListVoxels : 0u);
+}
+
 uint64 RowCountOf(const PolyteMaterialClusterInputs& inputs) noexcept {
     return inputs.columns != 0 ? uint64{inputs.viewCount} * inputs.columns : inputs.binLimit;
 }
@@ -104,7 +112,8 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
 
     if (inputs.meshes == nullptr || inputs.sections.IsNull() || inputs.rasterArguments.IsNull() ||
         (inputs.columns != 0 && inputs.binRemap.IsNull()) ||
-        inputs.columns >= polyte_layout::PolyteListEveryBin ||
+        inputs.columns >= polyte_layout::PolyteListVoxels ||
+        (inputs.columns == 1 && inputs.voxels && !inputs.everyBin) ||
         rowCount >= NumericLimits<uint32>::Max() / polyte_layout::PolyteBinArgumentWords) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
@@ -159,9 +168,7 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
 
     PolyteMaterialClusterConstants constants{};
     constants.polyteMaterialClusterSizes = shader::ShaderUint4{
-        rows, listCapacity, culled.capacity.visible,
-        inputs.columns |
-            (inputs.columns != 0 && inputs.everyBin ? polyte_layout::PolyteListEveryBin : 0u)};
+        rows, listCapacity, culled.capacity.visible, polyte_material_cluster::ColumnWordOf(inputs)};
     const auto dispatch = [&](const PostShaderPass& pass,
                               const PolyteMaterialClusterParameters* parameters,
                               ComputeGroupCount groups, TraceScopeName& name,

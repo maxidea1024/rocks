@@ -3,6 +3,7 @@
 #include "PostDepthOfFieldCVars.h"
 #include "PostBloomCVars.h"
 #include "DisplayOutputCVars.h"
+#include "FrameGenerationCVars.h"
 #include "PostColorCVars.h"
 #include "PostAntiAliasingCVars.h"
 #include "PostLensCVars.h"
@@ -133,6 +134,13 @@ constinit CVar<float> FsrSharpnessVar =
         .Help("FSR sharpening (RCAS) strength from 0 to 1; 0 turns it off and leaves only the tone "
               "map sharpen (UE r.FidelityFX.FSR3.Sharpness).")
         .Range(0.0f, 1.0f);
+
+constinit CVar<int32> DlssModelVar =
+    cvar::Var("render.dlss.model", 0)
+        .Help("Model of the DLSS temporal upscaler: chosen by the SDK for each quality mode (0), K "
+              "(1), L (2) or M (3). L and M cost more on GeForce RTX 20 and 30 cards. A change "
+              "starts a new history.")
+        .Range(0, 3);
 
 constinit CVar<int32> PropagateAlphaVar =
     cvar::Var("render.post_processing.propagate_alpha", 0)
@@ -535,26 +543,37 @@ constinit CVar<int32> SvtStreamingRequestSizeGranularityVar =
 namespace texture_streaming = texture_streaming_cvars_detail;
 
 // 텍스처 품질 묶음이다(UE BaseScalability.ini [TextureQuality@0..Cine]의 r.MaxAnisotropy와
-// r.Streaming.PoolSize·Boost). UE의 r.Streaming.MipBias는 예산이 모자랄 때 깎아도 되는 mip의
-// 수다. Rocks의 상주 계획은 그런 한도 없이 예산에 맞추므로 등급이 정하지 않는다.
+// r.Streaming.PoolSize·LimitPoolSizeToVRAM·Boost·MaxNumTexturesToStreamPerFrame). UE의
+// r.Streaming.MipBias는 예산이 모자랄 때 깎아도 되는 mip의 수다. Rocks의 상주 계획은 그런 한도 없이
+// 예산에 맞추므로 등급이 정하지 않는다.
 constinit cvar::CVarGroup TextureQualityGroup =
     cvar::Group("quality.texture", DefaultTextureQualityLevel)
         .Help("Texture scalability (UE TextureQuality)")
         .Level(0, {{MaxAnisotropyVar, 1},
                    {texture_streaming::PoolSizeVar, 400},
-                   {texture_streaming::BoostVar, 0.3f}})
+                   {texture_streaming::LimitToVramVar, true},
+                   {texture_streaming::BoostVar, 0.3f},
+                   {texture_streaming::MaxUploadsVar, 1}})
         .Level(1, {{MaxAnisotropyVar, 2},
                    {texture_streaming::PoolSizeVar, 600},
-                   {texture_streaming::BoostVar, 1.0f}})
+                   {texture_streaming::LimitToVramVar, true},
+                   {texture_streaming::BoostVar, 1.0f},
+                   {texture_streaming::MaxUploadsVar, 0}})
         .Level(2, {{MaxAnisotropyVar, 4},
                    {texture_streaming::PoolSizeVar, 800},
-                   {texture_streaming::BoostVar, 1.0f}})
+                   {texture_streaming::LimitToVramVar, true},
+                   {texture_streaming::BoostVar, 1.0f},
+                   {texture_streaming::MaxUploadsVar, 0}})
         .Level(3, {{MaxAnisotropyVar, 8},
                    {texture_streaming::PoolSizeVar, 1000},
-                   {texture_streaming::BoostVar, 1.0f}})
+                   {texture_streaming::LimitToVramVar, false},
+                   {texture_streaming::BoostVar, 1.0f},
+                   {texture_streaming::MaxUploadsVar, 0}})
         .Level(4, {{MaxAnisotropyVar, 8},
                    {texture_streaming::PoolSizeVar, 3000},
-                   {texture_streaming::BoostVar, 1.0f}});
+                   {texture_streaming::LimitToVramVar, false},
+                   {texture_streaming::BoostVar, 1.0f},
+                   {texture_streaming::MaxUploadsVar, 0}});
 
 constinit cvar::BootCVar<int32> LightGridPixelSizeVar =
     cvar::Boot("render.light_grid.pixel_size", static_cast<int32>(LightGridDefaultPixelSize))
@@ -2047,6 +2066,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         return registered;
     }
 
+    if (auto registered = RegisterFrameGenerationCVars(context); !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterRendererSystemCVars(context); !registered) {
         return registered;
     }
@@ -2063,7 +2086,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::ScreenPercentageVar,
         renderer_settings_detail::TemporalUpsamplingVar,
         renderer_settings_detail::TemporalUpscalerVar, renderer_settings_detail::UpscalerQualityVar,
-        renderer_settings_detail::FsrSharpnessVar, renderer_settings_detail::PropagateAlphaVar,
+        renderer_settings_detail::FsrSharpnessVar, renderer_settings_detail::DlssModelVar,
+        renderer_settings_detail::PropagateAlphaVar,
         renderer_settings_detail::QuantizationDitherBitsVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
@@ -2733,6 +2757,10 @@ UpscalerQualityMode UpscalerQualitySetting() noexcept {
 
 float FsrSharpnessSetting() noexcept {
     return renderer_settings_detail::FsrSharpnessVar.Get();
+}
+
+DlssModel DlssModelSetting() noexcept {
+    return static_cast<DlssModel>(renderer_settings_detail::DlssModelVar.Get());
 }
 
 bool PropagateAlphaSetting() noexcept {

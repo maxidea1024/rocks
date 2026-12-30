@@ -4,18 +4,19 @@
 
 namespace rocks::ui {
 
-TextLabelWidget::TextLabelWidget(Allocator& allocator) noexcept : allocator_(allocator) {
+TextLabelWidget::TextLabelWidget(Allocator& allocator) noexcept
+    : font_(allocator), allocator_(allocator) {
 }
 
 Result<void> TextLabelWidget::Shape(TextLabel& label, const Text& value,
-                                    float size) const noexcept {
+                                    const FontStyle& font) const noexcept {
     if (!value.IsValid()) {
-        return label.SetShapedText({}, {}, {}, size, false);
+        return label.SetShapedText({}, {}, {}, font.size, false);
     }
 
     SharedPtr<TextLabel> marker;
     if (ellipsis_ && shaper_) {
-        auto shapedMarker = MakeEllipsisMarker(allocator_, shaper_, size);
+        auto shapedMarker = MakeEllipsisMarker(allocator_, shaper_, font);
         if (!shapedMarker) {
             return Result<void>::Failure(shapedMarker.Error());
         }
@@ -24,8 +25,9 @@ Result<void> TextLabelWidget::Shape(TextLabel& label, const Text& value,
     }
 
     // 글자는 레이블에 묶는다(창 언어를 따른다). 외곽선은 묶음 양식에 실어 다시 풀 때도 유지한다.
-    auto shaped = shaper_ ? label.BindText(value, shaper_,
-                                           FontStyle{.size = size, .outline = label.GetOutline()})
+    FontStyle style = font;
+    style.outline = label.GetOutline();
+    auto shaped = shaper_ ? label.BindText(value, shaper_, style)
                           : Result<void>::Failure(ErrorCode::NotReady);
     if (shaped) {
         // 말줄임을 켜면 여러 줄 끝 말줄임이다(Docs/Design/UiToolkit 9.1절 UW4o).
@@ -59,8 +61,14 @@ Result<SharedPtr<Element>> TextLabelWidget::BuildElement(ObjectRegistry& objects
         return Result<SharedPtr<Element>>::Failure(tree.Error());
     }
 
+    const auto style = ToFontStyle(font_, fontSize_);
+    if (!style) {
+        return Result<SharedPtr<Element>>::Failure(style.Error());
+    }
+
+    fontStyle_ = style.Value();
     shaper_ = tree.Value().Get().Value()->FindTextShaper(objects);
-    auto shaped = Shape(*label.Value(), text_, fontSize_);
+    auto shaped = Shape(*label.Value(), text_, fontStyle_);
     if (!shaped) {
         shaper_.Reset();
         return Result<SharedPtr<Element>>::Failure(shaped.Error());
@@ -74,7 +82,7 @@ Result<void> TextLabelWidget::SetText(const Text& text) noexcept {
     Text copy = text.Clone();
 
     if (auto live = CachedElement()) {
-        auto shaped = Shape(StaticElementCast<TextLabel>(*live), text, fontSize_);
+        auto shaped = Shape(StaticElementCast<TextLabel>(*live), text, fontStyle_);
         if (!shaped) {
             return shaped;
         }
@@ -96,10 +104,14 @@ Result<void> TextLabelWidget::SetFontSize(float size) noexcept {
 
     if (fontSize_ != size) {
         if (auto live = CachedElement()) {
-            auto shaped = Shape(StaticElementCast<TextLabel>(*live), text_, size);
+            FontStyle style = fontStyle_;
+            style.size = size;
+            auto shaped = Shape(StaticElementCast<TextLabel>(*live), text_, style);
             if (!shaped) {
                 return shaped;
             }
+
+            fontStyle_ = style;
         }
 
         fontSize_ = size;
@@ -107,6 +119,38 @@ Result<void> TextLabelWidget::SetFontSize(float size) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> TextLabelWidget::SetFont(const WidgetFont& font) noexcept {
+    if (font == font_) {
+        return Result<void>::Success();
+    }
+
+    const auto style = ToFontStyle(font, fontSize_);
+    if (!style) {
+        return Result<void>::Failure(style.Error());
+    }
+
+    WidgetFont copy(font_.typeface.GetAllocator());
+    if (auto copied = copy.TryAssign(font); !copied) {
+        return copied;
+    }
+
+    if (auto live = CachedElement()) {
+        auto shaped = Shape(StaticElementCast<TextLabel>(*live), text_, style.Value());
+        if (!shaped) {
+            return shaped;
+        }
+
+        fontStyle_ = style.Value();
+    }
+
+    font_ = Move(copy);
+    return Result<void>::Success();
+}
+
+const WidgetFont& TextLabelWidget::GetFont() const noexcept {
+    return font_;
 }
 
 Result<void> TextLabelWidget::SetEllipsis(bool enabled) noexcept {
@@ -117,7 +161,7 @@ Result<void> TextLabelWidget::SetEllipsis(bool enabled) noexcept {
     if (auto live = CachedElement()) {
         SharedPtr<TextLabel> marker;
         if (enabled && shaper_) {
-            auto shaped = MakeEllipsisMarker(allocator_, shaper_, fontSize_);
+            auto shaped = MakeEllipsisMarker(allocator_, shaper_, fontStyle_);
             if (!shaped) {
                 return Result<void>::Failure(shaped.Error());
             }

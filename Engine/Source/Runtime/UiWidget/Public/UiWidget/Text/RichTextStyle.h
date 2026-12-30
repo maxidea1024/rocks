@@ -3,6 +3,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <UiWidget/Text/WidgetFont.h>
 #include <UiWidget/Text/WidgetTypeface.h>
 
 namespace rocks::ui {
@@ -14,11 +15,16 @@ ROCKS_STRUCT()
 struct ROCKS_UIWIDGET_API RichTextStyle {
     ROCKS_GENERATED_BODY()
 
-    explicit RichTextStyle(Allocator& allocator) noexcept : name(allocator) {
+    explicit RichTextStyle(Allocator& allocator) noexcept : name(allocator), font(allocator) {
     }
 
     ROCKS_PROPERTY(Edit, Category = "Style", Help = "Name the text uses to apply this style.")
     String name;
+    // 켜면 바깥 글꼴의 에셋·typeface·자간·기울임을 모두 font로 바꾼다. overrideTypeface와
+    // overrideItalic은 그 뒤에 적용한다.
+    ROCKS_PROPERTY(Edit, Category = "Style", DisplayName = "Override Font")
+    bool overrideFont = false;
+    ROCKS_PROPERTY(Edit, Category = "Style", EnableIf = "overrideFont") WidgetFont font;
     ROCKS_PROPERTY(Edit, Category = "Style", DisplayName = "Override Typeface")
     bool overrideTypeface = false;
     ROCKS_PROPERTY(Edit, Category = "Style", EnableIf = "overrideTypeface")

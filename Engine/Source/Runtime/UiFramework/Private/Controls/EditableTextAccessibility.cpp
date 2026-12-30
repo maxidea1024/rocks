@@ -23,7 +23,9 @@ Result<void> EditableText::GetAccessibleValue(AccessibleValue& value) const noex
 }
 
 Result<bool> EditableText::GetAccessibleTextContent(AccessibleTextContent& content) const noexcept {
-    if (password_ || !label_ || !shaper_ || label_->Layout().Lines().IsEmpty()) {
+    // 글꼴을 기다리는 동안에는 줄이 없지만 글은 준다.
+    if (password_ || !label_ || !shaper_ ||
+        (label_->Layout().Lines().IsEmpty() && !label_->IsTextPending())) {
         return Result<bool>::Success(false);
     }
 
@@ -56,6 +58,10 @@ AccessibleActions EditableText::GetAccessibleActions() const noexcept {
 }
 
 void EditableText::RevealRange(usize begin, usize end) noexcept {
+    if (IsTextPending()) {
+        return;
+    }
+
     const auto first = label_->CaretPosition(begin, false);
     // 줄 끝에서 끝나는 구간이 다음 줄까지 보이게 하지 않는다.
     const auto last = label_->CaretPosition(end, end > begin);

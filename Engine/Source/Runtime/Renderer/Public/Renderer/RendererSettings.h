@@ -58,6 +58,8 @@
 // - render.fsr.sharpness(실행 중 변경, 0–1, 기본 0): FSR RCAS 세기다(50.6절 UP2d — UE
 //   r.FidelityFX.FSR3.Sharpness). 0이면 RCAS를 끄고 사슬 tone map sharpen만 둔다. 호스트가
 //   PostSettings::upscalerSharpness에 준다.
+// - render.dlss.model(실행 중 변경, 0–3, 기본 0): DLSS의 모델이다(50.8a절 — 0 SDK가 정함, 1 K, 2 L,
+//   3 M). 호스트가 PostSettings::dlssModel에 준다.
 // - render.post_processing.propagate_alpha(실행 중 변경, 0·1, 기본 0): 장면 색 알파(배경 보임)를
 //   TAA·tone map·FXAA·upscale을 거쳐 출력 알파로 넘긴다(46.4절 HO1 — UE
 //   r.PostProcessing.PropagateAlpha). 0이면 출력 알파는 1이다. 호스트가
@@ -163,6 +165,9 @@
 //   열이다(51.8.15절 PP5d1 — UE r.HDR.*·r.TonemapperGamma, 이름·기본·범위는
 //   Private/DisplayOutputCVars.cpp). 호스트가 FillViewDisplayOutput으로 ViewDesc::displayOutput에
 //   준다.
+// - render.frame_generation(실행 중 변경, 0–1, 기본 0)·render.frame_generation.visualize(실행 중
+//   변경, 0–2, 기본 0): 창의 프레임 생성이다(57.7절 FG4 — 0 끔, 1 FSR. 가시화는 0 장면, 1 움직임,
+//   2 가림). 호스트가 FillFrameGenerationSettings로 프레임 packet에 담는다.
 // - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
 //   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
 //   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
@@ -202,12 +207,15 @@
 // - quality.texture(품질 묶음, 등급 0–4, 기본 3): 텍스처 품질 등급이다(UE TextureQuality —
 //   BaseScalability.ini). 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼친다. 그래서 묶음을
 //   적용한 시작 값은 8이다(UE 기본 scalability Epic과 같다). 텍스처 스트리밍의 풀
-//   (render.texture_streaming.pool_size_mb — 400·600·800·1000·3000)과 배율(…boost — 등급 0만
-//   0.3)도 정한다.
+//   (render.texture_streaming.pool_size_mb — 400·600·800·1000·3000)과 풀을 장치에 남은 메모리로
+//   줄일지(…limit_to_vram — 등급 0–2만 켬), 배율(…boost — 등급 0만 0.3), 프레임당 올림 수
+//   (…max_uploads_per_frame — 등급 0만 1)도 정한다.
 // - render.texture_streaming.*(실행 중 변경): 텍스처 스트리밍의 켬·끔, 풀, 전송 상한, 배율이다
 //   (Docs/Design/TextureStreaming 5.7.5절). 호스트가 프레임마다
 //   TextureStreamingSettingsFromCVars로 읽어 텍스처 캐시(TextureStreamer::ApplySettings)에
-//   준다.
+//   준다. 콘솔 명령 retry_failed는 읽지 못한 텍스처를 다시 읽게 한다.
+// - render.texture_group.*: 텍스처 그룹의 등급별 최대 크기 가운데 쓸 것을 고른다(같은 문서
+//   5.10.2절). quality_level만 실행 중에 바꾼다. memory_tier는 기기 프로필이 정한다.
 // - quality.anti_aliasing(품질 묶음, 등급 0–4, 기본 3): super resolution의 이력 크기·형식·갱신
 //   품질·깜박임 판정·재투영 field·이력 되살리기를 정한다(54.10절 TS5e — UE AntiAliasingQuality).
 //
@@ -221,6 +229,7 @@ class ConfigContext;
 
 namespace rocks::render {
 
+struct FrameGenerationSettings;
 struct PostChainInputs;
 struct TextureStreamingSettings;
 
@@ -243,8 +252,8 @@ inline constexpr int32 DefaultAntiAliasingQualityLevel = 3;
 // RendererLaneScenes::SetMaxAnisotropy에 준다(CVar snapshot이 있는 스레드).
 ROCKS_RENDERER_API uint32 MaxAnisotropySetting() noexcept;
 
-// 설정 render.texture_streaming.* 값이다(TextureStreaming 5.7.5절, 등록 전이면 기본값). 게임
-// lane에서 읽어 TextureStreamer::ApplySettings에 준다.
+// 설정 render.texture_streaming.*와 render.texture_group.* 값이다(TextureStreaming 5.7.5·5.10.2절,
+// 등록 전이면 기본값). 게임 lane에서 읽어 TextureStreamer::ApplySettings에 준다.
 ROCKS_RENDERER_API TextureStreamingSettings TextureStreamingSettingsFromCVars() noexcept;
 
 // 설정 render.sparse_volume_texture 값이다(0·1, 기본 1 — Renderer 48.8절 4, UE
@@ -322,6 +331,9 @@ ROCKS_RENDERER_API UpscalerQualityMode UpscalerQualitySetting() noexcept;
 
 // 설정 render.fsr.sharpness 값이다(0–1, 등록 전이면 기본값 0 — 끔).
 ROCKS_RENDERER_API float FsrSharpnessSetting() noexcept;
+
+// 설정 render.dlss.model 값이다(등록 전이면 기본값 Auto).
+ROCKS_RENDERER_API DlssModel DlssModelSetting() noexcept;
 
 // 설정 render.post_processing.propagate_alpha 값이다(등록 전이면 기본값 — 끔, 46.4절 HO1). 호스트가
 // PostSettings::propagateAlpha에 준다.
@@ -443,6 +455,10 @@ ROCKS_RENDERER_API void FillViewColorSettings(ViewColorSettings& out) noexcept;
 // 놓인 화면이고, null이면 HDR 출력을 자동으로 고르지 않는다.
 ROCKS_RENDERER_API void FillViewDisplayOutput(ViewDisplayOutput& out,
                                               const graphics::SwapChainDisplay* display) noexcept;
+// 설정 render.frame_generation·frame_generation.visualize 값을 담는다(57.7절 FG4 — 등록 전이면
+// 기본값이다). 게임 lane이 읽어 프레임 packet에 싣는다.
+ROCKS_RENDERER_API void FillFrameGenerationSettings(FrameGenerationSettings& out) noexcept;
+
 // 설정 render.hdr.enable 값이다. 호스트가 창의 스왑체인을 HDR로 바꿀지 정한다.
 ROCKS_RENDERER_API bool HdrOutputSetting() noexcept;
 // 설정 render.hdr.paper_white 값(nit)이다. 창 합성의 장면 흰색이다(51.8.17절).

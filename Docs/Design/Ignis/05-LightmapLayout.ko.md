@@ -57,12 +57,12 @@ res = overrideLightMapRes ? overriddenLightMapRes : StaticMesh.lightMapResolutio
 
 ### 5.6 검사기
 
-굽기 전(4장 BakeScene 만들기 — IG3)에 라이트맵 UV를 검사한다. 메시 에디터의 검사 표시는 Strata 몫이다. 검사 규칙은 UE `UStaticMesh::CheckLightMapUVs`(`EN/Private/StaticMesh.cpp:9826`)와 같다.
+굽기 전(4장 BakeScene 만들기 — IG3)에 라이트맵 UV를 검사한다. 메시 에디터의 검사 표시는 Strata 몫이다. 검사 규칙은 UE `UStaticMesh::CheckLightMapUVs`(`EN/Private/StaticMesh.cpp:9826`)와 같고, Lightmass가 굽는 동안 하는 texel 겹침 판정(14.7.4절)을 더한다.
 
 | 결과 | 조건 | 진단 |
 | --- | --- | --- |
 | 없음 | `lightMapCoordinateIndex` 채널이 없음 | IGN002 Warning(가림만) |
-| 겹침 | 두 삼각형의 라이트맵 UV가 겹침(UE 점-삼각형 판정, 외적 곱 ≥ 0.001 — 14.7.4절) | IGN003 Warning, 겹친 삼각형 비율 |
+| 겹침 | 두 삼각형의 라이트맵 UV가 겹침(UE 점-삼각형 판정, 외적 곱 ≥ 0.001. 또는 두 번 덮인 texel이 1%를 넘음 — 14.7.4절) | IGN003 Warning, 겹친 삼각형 비율 |
 | 범위 밖 | UV가 [0, 1] 밖 | IGN003 Warning |
 | 삼각형 없음 | LOD 0에 삼각형 없음 | 건너뜀 |
 

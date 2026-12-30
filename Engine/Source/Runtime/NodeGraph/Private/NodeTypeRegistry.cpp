@@ -28,12 +28,8 @@ bool RegistryPinValid(const PinDescriptor& pin, uint32 typeCount) noexcept {
            (pin.type == UnresolvedPinType || pin.type < typeCount);
 }
 
-uint64 RegistryNameHash(Name name) noexcept {
-    return HashCombine(name.kind == NameKind::Normal ? name.id : 0, name.number);
-}
-
 uint64 RegistryTypeKey(Name domain, Name type) noexcept {
-    return HashCombine(RegistryNameHash(domain), RegistryNameHash(type));
+    return HashCombine(Hash<Name>{}(domain), Hash<Name>{}(type));
 }
 
 } // namespace

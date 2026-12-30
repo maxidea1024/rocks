@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <Engine/Engine.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <Font/Font.generated.h>
 #include <HostConfig/HostSettings.h>
 #include <Material/EngineMaterialIds.h>
 #include <Material/Material.generated.h>
@@ -16,7 +17,9 @@
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <UiWorld/MakeUiMaterialDesc.h>
+#include <UiWindowHost/Text/FontText.h>
 #include <UiWorld/UiAssetBrushes.h>
+#include <UiWorld/UiAssetFonts.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
@@ -36,12 +39,10 @@ static_assert(sizeof(GalleryMaterialPaths) / sizeof(GalleryMaterialPaths[0]) ==
                   static_cast<usize>(GalleryMaterial::Count),
               "Every gallery material needs a content path");
 
-// 갤러리 에셋 brush 경로다(GalleryAsset 순 — 41.16절 10항).
+// 갤러리 에셋 경로다(GalleryAsset 순 — 41.16절 10항).
 constexpr StringView GalleryAssetPaths[] = {
-    "/Game/Textures/T_UiSample", "/Game/Materials/M_UiProgress", "/Game/Textures/T_UiGlassDrop"};
-// 미리 상주시키는 텍스처다(StartAssetBrushes).
-constexpr GalleryAsset ResidentGalleryTextures[] = {GalleryAsset::SampleTexture,
-                                                    GalleryAsset::GlassDropTexture};
+    "/Game/Textures/T_UiSample", "/Game/Materials/M_UiProgress", "/Game/Textures/T_UiGlassDrop",
+    "/Game/Fonts/GalleryFont"};
 static_assert(sizeof(GalleryAssetPaths) / sizeof(GalleryAssetPaths[0]) ==
                   static_cast<usize>(GalleryAsset::Count),
               "Every gallery asset needs a content path");
@@ -92,6 +93,11 @@ void GalleryMaterials::Release() noexcept {
     // MaterialRenderCache.h 수명 계약). 해석기에 붙은 Application이 남았으면 해석기 소멸이
     // Fatal이다 (호스트가 먼저 뗀다).
     settledWaits_.Clear();
+    // 글꼴도 엔진 종료 전에 놓는다. FontText에 붙은 채면 소스 소멸이 Fatal이다(호스트가 먼저 뗀다).
+    if (fonts_) {
+        fonts_->Shutdown();
+    }
+
     if (assetBrushes_) {
         assetBrushes_->Shutdown();
     }
@@ -125,6 +131,7 @@ void GalleryMaterials::Release() noexcept {
         (void)engine_->Shutdown();
     }
 
+    fonts_.Reset();
     assetBrushes_.Reset();
     materialCache_.Reset();
     textureCache_.Reset();
@@ -353,6 +360,22 @@ NamePool* GalleryMaterials::Names() noexcept {
     return loaded_ ? &engine_->Names() : nullptr;
 }
 
+Result<void> GalleryMaterials::KeepResident(GalleryAsset asset, TypeId type) noexcept {
+    const uint32 index = static_cast<uint32>(asset);
+    AssetRequest request;
+    request.id = assets_[index];
+    request.expectedType = type;
+    auto lease =
+        engine_->GetSubsystem<EngineAssetsSubsystem>()->Manager().LoadBlocking(request, LoadReason);
+    if (!lease) {
+        Log::Error(LogUiDemo, "Gallery asset {Path} could not load ({Error})",
+                   GalleryAssetPaths[index], ErrorCodeName(lease.Error()));
+        return Result<void>::Failure(lease.Error());
+    }
+
+    return leases_.TryPushBack(Move(lease.Value()));
+}
+
 Result<void> GalleryMaterials::StartAssetBrushes(LaneUiRenderer& renderer, render::RenderLane& lane,
                                                  graphics::Device& device) noexcept {
     EngineAssetsSubsystem* assets = engine_->GetSubsystem<EngineAssetsSubsystem>();
@@ -367,23 +390,28 @@ Result<void> GalleryMaterials::StartAssetBrushes(LaneUiRenderer& renderer, rende
         }
     }
 
-    // 텍스처를 미리 상주시킨다 — 캐시 요청이 상주 revive가 되어 IO를 시간으로 기다리지 않는다
-    // (41.16절 10항, 머티리얼 M_UiProgress는 위에서 이미 쥐었다).
-    for (const GalleryAsset texture : ResidentGalleryTextures) {
-        const uint32 index = static_cast<uint32>(texture);
-        AssetRequest request;
-        request.id = assets_[index];
-        request.expectedType = GeneratedType<Texture2D>::Id();
-        auto lease = manager.LoadBlocking(request, LoadReason);
-        if (!lease) {
-            Log::Error(LogUiDemo, "Gallery asset {Path} could not load", GalleryAssetPaths[index]);
-            return Result<void>::Failure(lease.Error());
-        }
-
-        if (auto kept = leases_.TryPushBack(Move(lease.Value())); !kept) {
-            return kept;
-        }
+    // 텍스처와 글꼴을 미리 상주시킨다 — 뒤의 요청이 상주 revive가 되어 IO를 시간으로 기다리지
+    // 않는다(41.16절 10항, 머티리얼 M_UiProgress는 위에서 이미 쥐었다).
+    if (auto kept = KeepResident(GalleryAsset::SampleTexture, GeneratedType<Texture2D>::Id());
+        !kept) {
+        return kept;
     }
+
+    if (auto kept = KeepResident(GalleryAsset::GlassDropTexture, GeneratedType<Texture2D>::Id());
+        !kept) {
+        return kept;
+    }
+
+    if (auto kept = KeepResident(GalleryAsset::Font, GeneratedType<Font>::Id()); !kept) {
+        return kept;
+    }
+
+    auto fonts = UniquePtr<UiAssetFonts>::TryMake(allocator_, allocator_, manager);
+    if (!fonts) {
+        return Result<void>::Failure(fonts.Error());
+    }
+
+    fonts_ = Move(fonts.Value());
 
     auto textures =
         UniquePtr<TextureRenderCache>::TryMake(allocator_, allocator_, manager, lane, device);
@@ -421,6 +449,34 @@ UiAssetKey GalleryMaterials::AssetKey(GalleryAsset which) const noexcept {
                : UiAssetKey{};
 }
 
+Result<void> GalleryMaterials::AttachFonts(FontText& text) noexcept {
+    if (!loaded_ || !fonts_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (fontText_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    auto added = text.AddFontSource(*fonts_);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    fontText_ = &text;
+    fontSource_ = added.Value();
+    return Result<void>::Success();
+}
+
+void GalleryMaterials::DetachFonts() noexcept {
+    if (fontText_ != nullptr) {
+        fontText_->RemoveFontSource(fontSource_);
+    }
+
+    fontText_ = nullptr;
+    fontSource_ = UiFontSourceId::None;
+}
+
 bool GalleryMaterials::Tick(GalleryAssetWait wait) noexcept {
     if (!loaded_ || !assetBrushes_ || lane_ == nullptr) {
         return false;
@@ -432,6 +488,8 @@ bool GalleryMaterials::Tick(GalleryAssetWait wait) noexcept {
     if (auto pumped = manager.Pump(); !pumped) {
         Log::Error(LogUiDemo, "Gallery asset pump failed: {Error}", ErrorCodeName(pumped.Error()));
     }
+
+    const bool loadingFonts = fonts_->Update();
 
     // 업로드 기다림은 결정적으로 끝내야 하는 SettleAssets만 한다. 배경 갱신은 기다리지 않는다 — UI
     // 스레드가 매 걸음 렌더 lane과 직렬화되지 않게, 늦은 통지는 다음 걸음이 받는다.
@@ -465,7 +523,7 @@ bool GalleryMaterials::Tick(GalleryAssetWait wait) noexcept {
     textureCache_->ReleaseRetired(replaced);
     RunSettledWaits();
     // 만들고 있는 새 판이 있으면 쉬지 않는다(통지를 받아야 바꾼다).
-    return loading || textureCache_->NextCount() != 0;
+    return loading || loadingFonts || textureCache_->NextCount() != 0;
 }
 
 Result<void> GalleryMaterials::SettleAssets() noexcept {
@@ -479,8 +537,7 @@ Result<void> GalleryMaterials::SettleAssets() noexcept {
         }
     }
 
-    Log::Error(LogUiDemo, "Gallery asset brushes are still loading after {Ticks} ticks",
-               MaxSettleTicks);
+    Log::Error(LogUiDemo, "Gallery assets are still loading after {Ticks} ticks", MaxSettleTicks);
     return Result<void>::Failure(ErrorCode::NotReady);
 }
 

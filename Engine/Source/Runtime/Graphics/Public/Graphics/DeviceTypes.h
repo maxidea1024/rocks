@@ -170,16 +170,43 @@ constexpr PixelFormat SwapChainBufferFormat(SwapChainColorSpace colorSpace) noex
                                                    : SwapChainFormat(colorSpace);
 }
 
+// 스왑체인의 버퍼 수의 범위다(SwapChainDesc::bufferCount).
+inline constexpr uint32 MinSwapChainBuffers = 2;
+inline constexpr uint32 MaxSwapChainBuffers = 3;
+
+constexpr bool IsValidSwapChainBufferCount(uint32 count) noexcept {
+    return count >= MinSwapChainBuffers && count <= MaxSwapChainBuffers;
+}
+
 struct SwapChainDesc {
     NativeSurface surface;
     uint32 width = 0;
     uint32 height = 0;
     // 수직 동기화로 present한다.
     bool vsync = true;
+    // 표시와 그리기가 돌려 쓰는 버퍼 수다(MinSwapChainBuffers–MaxSwapChainBuffers). 3이면 화면에
+    // 나갈 차례를 기다리는 그림이 있어도 다음 그림을 그릴 버퍼가 남아 GPU가 덜 논다. 대신 그림 한
+    // 장의 메모리를 더 쓰고, 수직 동기화에서 입력이 한 프레임까지 더 늦게 보일 수 있다. D3D12와
+    // D3D11의 Direct가 쓴다. Vulkan은 늘 3개를 요청하고, 나머지 backend는 OS가 정한다. 범위 밖이면
+    // 만들기가 InvalidArgument다.
+    uint32 bufferCount = MinSwapChainBuffers;
     // 창이나 화면이 받지 않으면 만들기가 Unsupported다(SDR로 바꾸지 않는다). 있는 스왑체인은
     // Device::SetSwapChainColorSpace로 바꾼다.
     SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
 };
+
+// 스왑체인을 내보내는 방식이다(Renderer 57.6절).
+enum class SwapChainPresentMode : uint8 {
+    // 백버퍼에 그리고 EndFrame이 내보낸다(BeginFrame).
+    Direct,
+    // 장치가 준 텍스처에 생성 프레임과 그린 프레임을 그리고 표시 스레드가 간격을 맞춰
+    // 내보낸다(AcquirePacedFrame·PresentPaced).
+    Paced
+};
+
+constexpr bool IsValidSwapChainPresentMode(SwapChainPresentMode mode) noexcept {
+    return mode <= SwapChainPresentMode::Paced;
+}
 
 // 스왑체인의 창이 놓인 화면이다(Renderer 51.8.16절 PP5d2). 화면이 알리지 않은 값은 기본값이다.
 struct SwapChainDisplay {
@@ -580,6 +607,9 @@ struct TextureDesc {
     //   device.CopyTextureMips(grown.Value(), 1, current, 0, currentMips);
     //   device.UploadTextureFromStaging(grown.Value(), 0, staging, 0);
     bool deferredContents = false;
+    // mip을 스트리밍하는 텍스처다. 장치가 그 메모리를 따로 센다(DeviceMemoryUsage::
+    // streamedTextureBytes). 만드는 방법과 그리는 결과는 바꾸지 않는다.
+    bool isStreamed = false;
 };
 
 // 초기 픽셀 없이 만드는 텍스처인가다(TakesInitialPixels가 거짓인 용도이거나 deferredContents:
@@ -1338,6 +1368,51 @@ struct GpuFencePoint {
     bool operator==(const GpuFencePoint&) const noexcept = default;
 };
 
+// Paced 스왑체인이 빌려준 표시 텍스처 쌍이다(Device::AcquirePacedFrame). 둘 다 스왑체인
+// 크기이고 형식은 SwapChainBufferFormat(colorSpace)이며 RenderTarget이다. 형식이 말하듯 셰이더가
+// 부호화한 값을 쓴다(SwapChainEncoding::Raw와 같은 값). 장치가 소유하므로 Retire하지 않는다.
+struct PacedFrame {
+    // 앞 프레임과 이번 프레임 가운데의 그림이다. 먼저 나간다.
+    TextureHandle generated;
+    // 이번 프레임이다.
+    TextureHandle rendered;
+};
+
+class PacedFrameGate;
+
+// 빌린 쌍을 내보내는 요청이다(Device::PresentPaced).
+struct PacedPresentDesc {
+    // 쌍을 다 그린 graphics queue의 지점이다(EndFrame이 돌려준 값).
+    GpuFencePoint ready;
+    // 거짓이면 generated를 쓰지 않고 rendered만 바로 내보낸다.
+    bool hasGenerated = false;
+    // 이 프레임이 입력을 읽은 시각(ns, platform::MonotonicNanoseconds)이다. 모르면 0이다.
+    uint64 inputTime = 0;
+    // null이 아니면 두 그림의 표시가 끝난 뒤(실패해도) 표시 스레드가 Return을 한 번 부른다.
+    // PresentPaced가 성공했을 때만이다. 스왑체인보다 오래 살아야 한다.
+    PacedFrameGate* gate = nullptr;
+    // 내보낸 차례대로 백버퍼를 그대로 복사받는 텍스처다(시험·갈무리용). [0]이 먼저 나간 그림이고,
+    // hasGenerated가 거짓이면 [0]만 쓴다. 창과 크기·형식이 같은 RenderTarget이어야 한다. null이면
+    // 복사하지 않는다. 표시가 끝난 뒤(스왑체인을 다시 만들거나 놓은 뒤)에 읽는다. 그때까지 그
+    // 텍스처를 다른 기록에 쓰지 않는다.
+    TextureHandle captures[2];
+};
+
+// 스왑체인의 표시 기록이다(Device::GetPresentStatistics). 표시 방식을 바꾸면 0부터 다시 센다.
+// Direct는 generatedPresents와 pacingError가 늘 0이다.
+struct PresentStatistics {
+    uint64 generatedPresents = 0;
+    uint64 renderedPresents = 0;
+    // 마지막으로 간격을 맞춘 표시가 목표보다 늦은 시간(ns)이다.
+    uint64 pacingError = 0;
+    // 마지막 그린 프레임이 입력을 읽고 나서 Present가 돌아올 때까지 걸린 시간(ns)이다. 입력 시각이
+    // 없었으면 0이다.
+    uint64 inputToPresent = 0;
+    // 입력을 읽고 나서 그 그림이 화면에 나올 때까지 걸린 시간(ns)이다. 화면에 나온 시각이 알려진
+    // 마지막 프레임의 값이다. 화면이 시각을 알리지 않으면(합성기를 거치는 창, 찢김 허용) 0이다.
+    uint64 inputToDisplay = 0;
+};
+
 // fence 완료 통지 함수다(Device::NotifyFence). result는 완료면 None, 장치 손실이면 Destroyed, 완료
 // 전에 장치가 닫히면 ShuttingDown이다. 장치의 관찰 스레드나 NotifyFence를 부른 스레드에서 불리므로
 // 짧게 끝내고 장치 API(스레드 안전 fence API 제외)를 부르지 않는다.
@@ -1396,6 +1471,19 @@ struct ReadbackRequest {
     ReadbackHandle handle;
     GpuFencePoint completion;
     uint64 bytes = 0;
+};
+
+// 장치가 만들어 아직 해제하지 않은 자원이 차지하는 장치 메모리다(Device::QueryMemoryUsage). 놓은
+// 자원은 fence가 끝나 실제로 해제될 때 빠진다. 장치가 스스로 센 값이라 드라이버와 다른 프로그램의
+// 몫은 들지 않는다. 스왑체인의 화면 버퍼와 시스템 메모리(업로드 ring, staging, readback, 상수)도
+// 세지 않는다.
+struct DeviceMemoryUsage {
+    // TextureDesc::isStreamed로 만든 텍스처다. 해제를 기다리는 것도 든다.
+    uint64 streamedTextureBytes = 0;
+    // 그 가운데 놓았지만 fence를 기다리는 것이다.
+    uint64 retiringStreamedBytes = 0;
+    // 그 밖의 텍스처, 버퍼, transient heap, 가속 구조다.
+    uint64 otherBytes = 0;
 };
 
 // 업로드 경로 진단이다(RenderBase GX8).

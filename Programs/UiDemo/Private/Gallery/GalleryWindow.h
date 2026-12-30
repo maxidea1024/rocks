@@ -7,6 +7,7 @@
 #include "DragDrop/DragDropPage.h"
 #include "EditorParts/EditorPartsPage.h"
 #include "EffectsPage.h"
+#include "FontAssetSample.h"
 #include "LayoutPage.h"
 #include "GameUi/GameUiPage.h"
 #include "Lists/ListsPage.h"
@@ -135,6 +136,8 @@ public:
     OutputLogView* OutputLog() const noexcept;
     // Text 탭 리치 텍스트 견본이다(Docs/Design/UiToolkit 27.13절 — self-test 접근자).
     GalleryRichTextSamples& RichText() noexcept;
+    // Text 탭 글꼴 에셋 견본이다(Docs/Design/Font 14.7절 — self-test 접근자).
+    const FontAssetSample& FontAssets() const noexcept;
     // 끌어 놓기 탭 견본이다(Docs/Design/UiToolkit 29.6절 — self-test 접근자).
     const DragDropPage& DragDrop() const noexcept;
     // 차트 탭 견본이다(Docs/Design/UiToolkit 30.5절 — self-test 접근자).
@@ -203,6 +206,7 @@ private:
     Delegate<void()> openProjectSettings_;
     config::ConfigContext* config_ = nullptr;
     GalleryRichTextSamples richText_;
+    FontAssetSample fontAssets_;
 };
 
 } // namespace rocks::ui::gallery

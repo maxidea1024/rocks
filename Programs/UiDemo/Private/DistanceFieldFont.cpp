@@ -60,6 +60,10 @@ Result<void> InitializeDistanceFieldFont(Allocator& allocator, FontText& font,
         return initialized;
     }
 
+    if (auto opened = font.OpenAllFaces(); !opened) {
+        return opened;
+    }
+
     // 정책은 견본이 정한다(거리장 설정이 켜진 face만 거리장이다).
     text::FontRasterPolicy policy;
     policy.mode = text::FontRasterMode::Msdf;

@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <PolyteData/PolytePageView.h>
@@ -134,6 +135,7 @@ TEST(MeshPolyteBuild_FallbackKeepsTheMeshShape) {
           fallback.texCoordChannels == 2 && fallback.texCoords.Size() == vertices * 2);
     CHECK(fallback.bounds.boxMin.x == 0.0 && fallback.bounds.boxMax.x == Cells * CellSize);
     CHECK(fallback.maxDeviation > 0.0f && fallback.maxDeviation < 5.0f);
+    CHECK(built.fallbackError == fallback.maxDeviation);
 
     // 섹션의 차례와 값은 원본과 같고 빈 섹션도 남는다.
     REQUIRE(fallback.sections.Size() == 3);
@@ -226,7 +228,7 @@ TEST(MeshPolyteBuild_FollowsTheSettings) {
     settings.fallbackPercentTriangles = 1.0f;
     MeshPolyteBuild whole(allocator);
     REQUIRE(build(settings, whole));
-    CHECK(!whole.hasFallback && whole.fallback.indices.IsEmpty());
+    CHECK(!whole.hasFallback && whole.fallback.indices.IsEmpty() && whole.fallbackError == 0.0f);
     settings.fallbackTarget = VirtualGeometryFallbackTarget::RelativeError;
     settings.fallbackRelativeError = 0.0f;
     MeshPolyteBuild exact(allocator);
@@ -267,6 +269,138 @@ TEST(MeshPolyteBuild_FollowsTheSettings) {
           stored.encoded.positionPrecision == 6);
     for (const Vec3& tangent : stored.fallback.tangents) {
         CHECK(tangent.x > 0.5f);
+    }
+}
+
+// Voxelize는 voxel 단계를 만들고, 대체 메시는 삼각형으로 남는다. 넓이를 지키는 축소와 함께 쓰지
+// 않는다. 설정 여섯은 저마다 결과를 바꾼다(Docs/Design/Polyte 10.5절).
+TEST(MeshPolyteBuild_Voxelizes) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult mesh(allocator);
+    REQUIRE(MakeHill(mesh));
+    using Preservation = VirtualGeometryShapePreservation;
+    VirtualGeometrySettings settings = Settings();
+    settings.shapePreservation = Preservation::Voxelize;
+    settings.voxelLevel = 1;
+    settings.numRays = 16;
+    MeshPolyteBuild base(allocator);
+    REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, base));
+    REQUIRE(base.issue == PolyteCookIssue::None);
+    CHECK(base.encoded.voxelClusterCount != 0 &&
+          base.encoded.voxelClusterCount < base.encoded.clusterCount);
+    CHECK(base.encoded.brickCount >= base.encoded.voxelClusterCount &&
+          base.encoded.voxelCount >= base.encoded.brickCount);
+    CHECK(base.leafTriangles == Cells * Cells * 2);
+    REQUIRE(base.hasFallback);
+    CHECK(base.fallback.indices.Size() / 3 <= base.leafTriangles / 10 &&
+          !base.fallback.indices.IsEmpty());
+
+    // 적은 수와 page를 읽어 센 수가 같다.
+    uint32 voxelClusters = 0;
+    uint32 bricks = 0;
+    uint32 voxels = 0;
+    for (const PolyteEncodedPage& page : base.encoded.pages) {
+        auto opened = PolytePageView::Open(base.encoded.PageWords(page), 3);
+        REQUIRE(opened);
+        for (uint32 index = 0; index < opened.Value().ClusterCount(); ++index) {
+            const PolytePageCluster cluster = opened.Value().Cluster(index);
+            voxelClusters += cluster.brickCount != 0 ? 1 : 0;
+            bricks += cluster.brickCount;
+            voxels += cluster.brickCount != 0 ? cluster.vertexCount : 0;
+        }
+    }
+
+    CHECK(voxelClusters == base.encoded.voxelClusterCount && bricks == base.encoded.brickCount &&
+          voxels == base.encoded.voxelCount);
+
+    // 광선 수는 16의 배수로 올린다.
+    const auto same = [&](const VirtualGeometrySettings& changed) noexcept {
+        MeshPolyteBuild built(allocator);
+        CHECK(BuildStaticMeshPolyte(mesh, changed, nullptr, nullptr, built));
+        CHECK(built.issue == PolyteCookIssue::None);
+        return SameValues(built.encoded.pageWords, base.encoded.pageWords);
+    };
+    VirtualGeometrySettings changed = settings;
+    changed.numRays = 2;
+    CHECK(same(changed));
+    void (*const changes[])(VirtualGeometrySettings&) = {
+        [](VirtualGeometrySettings& value) { value.numRays = 17; },
+        [](VirtualGeometrySettings& value) { value.voxelLevel = 2; },
+        [](VirtualGeometrySettings& value) { value.separable = true; },
+        [](VirtualGeometrySettings& value) { value.rayBackUp = 4.0f; },
+        [](VirtualGeometrySettings& value) { value.voxelNdf = false; },
+        [](VirtualGeometrySettings& value) { value.voxelOpacity = true; },
+        [](VirtualGeometrySettings& value) {
+            value.shapePreservation = Preservation::PreserveArea;
+        },
+    };
+    for (const auto change : changes) {
+        changed = settings;
+        change(changed);
+        CHECK(!same(changed));
+    }
+}
+
+TEST(MeshPolyteBuild_VoxelSettings) {
+    VirtualGeometrySettings settings = Settings();
+    // Voxelize가 아니면 값을 보지 않는다.
+    settings.voxelLevel = -1;
+    settings.numRays = -5;
+    settings.rayBackUp = platform::PlatformMath::QuietNaN<float>();
+    CHECK(AreMeshVoxelSettingsValid(settings) && !MeshVoxelSettings(settings).enabled);
+    settings.shapePreservation = VirtualGeometryShapePreservation::PreserveArea;
+    CHECK(AreMeshVoxelSettingsValid(settings) && !MeshVoxelSettings(settings).enabled);
+
+    settings = Settings();
+    settings.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
+    settings.voxelLevel = 3;
+    settings.separable = true;
+    settings.rayBackUp = 2.0f;
+    settings.voxelNdf = false;
+    settings.voxelOpacity = true;
+    CHECK(AreMeshVoxelSettingsValid(settings));
+    const PolyteVoxelSettings voxels = MeshVoxelSettings(settings);
+    CHECK(voxels.enabled && voxels.level == 3 && voxels.rayCount == 64 && voxels.separable &&
+          voxels.rayBackUp == 2.0f && !voxels.normalDistribution && voxels.opacity);
+    settings.separable = false;
+    settings.voxelNdf = true;
+    settings.voxelOpacity = false;
+    const PolyteVoxelSettings other = MeshVoxelSettings(settings);
+    CHECK(!other.separable && other.normalDistribution && !other.opacity);
+    const struct {
+        int32 rays;
+        uint32 expected;
+    } cases[] = {{0, 1},       {1, 1},       {2, 16},
+                 {16, 16},     {17, 32},     {1009, 1024},
+                 {1024, 1024}, {5000, 1024}, {NumericLimits<int32>::Max(), 1024}};
+    for (const auto& item : cases) {
+        settings.numRays = item.rays;
+        CHECK(MeshVoxelSettings(settings).rayCount == item.expected);
+    }
+
+    // 틀린 값은 빌드도 거절한다.
+    SystemAllocator allocator;
+    StaticMeshBuildResult mesh(allocator);
+    REQUIRE(MakeHill(mesh));
+    void (*const breaks[])(VirtualGeometrySettings&) = {
+        [](VirtualGeometrySettings& value) { value.voxelLevel = -1; },
+        [](VirtualGeometrySettings& value) { value.numRays = -1; },
+        [](VirtualGeometrySettings& value) { value.rayBackUp = -0.5f; },
+        [](VirtualGeometrySettings& value) {
+            value.rayBackUp = platform::PlatformMath::QuietNaN<float>();
+        },
+        [](VirtualGeometrySettings& value) {
+            value.rayBackUp = platform::PlatformMath::Infinity<float>();
+        },
+    };
+    for (const auto change : breaks) {
+        VirtualGeometrySettings broken = Settings();
+        broken.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
+        change(broken);
+        CHECK(!AreMeshVoxelSettingsValid(broken));
+        MeshPolyteBuild built(allocator);
+        CHECK(BuildStaticMeshPolyte(mesh, broken, nullptr, nullptr, built).Error() ==
+              ErrorCode::InvalidArgument);
     }
 }
 

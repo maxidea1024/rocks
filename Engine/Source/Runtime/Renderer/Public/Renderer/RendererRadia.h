@@ -75,8 +75,9 @@ public:
     }
 
     // RadiaMeshCardTable::Track·Untrack이다. 켜져 있지 않아도 메시마다 부른다.
-    Result<void> TrackMesh(uint32 meshIndex, const RenderMeshCardsDesc& desc) noexcept {
-        return meshes_.Track(meshIndex, desc);
+    Result<void> TrackMesh(uint32 meshIndex, const RenderMeshCardsDesc& desc,
+                           const RenderMeshShapeKey& shapeKey = {}) noexcept {
+        return meshes_.Track(meshIndex, desc, shapeKey);
     }
 
     void UntrackMesh(uint32 meshIndex) noexcept {

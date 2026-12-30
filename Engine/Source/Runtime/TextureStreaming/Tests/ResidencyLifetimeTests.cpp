@@ -10,15 +10,6 @@ namespace texture_streaming_lifetime_tests_file {
 using namespace rocks::streaming;
 using namespace rocks::streaming::residency_test;
 
-namespace {
-
-template <class T>
-bool FailsWith(const Result<T>& result, ErrorCode expected) noexcept {
-    return !result && result.Error() == expected;
-}
-
-} // namespace
-
 TEST(TextureStreaming_StaleHandlesAreRejected) {
     Fixture fixture;
     const auto texture = fixture.Add(SquareTexture(5));

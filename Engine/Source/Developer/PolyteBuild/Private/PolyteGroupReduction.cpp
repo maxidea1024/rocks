@@ -6,6 +6,7 @@
 #include "PolyteAreaKeeping.h"
 #include "PolyteClusterAppend.h"
 #include "PolyteMergedReduction.h"
+#include "PolyteVoxelGroup.h"
 #include "PolyteWorkMesh.h"
 
 namespace rocks::polyte_build {
@@ -185,12 +186,8 @@ Result<void> ReduceMerged(const WorkMesh& work, const ReductionWeights& weights,
     return Result<void>::Success();
 }
 
-} // namespace polyte_group_reduction
-
-} // namespace
-
-Result<void> ReducePolyteGroup(const GroupReductionInput& input, GroupReduction& out) noexcept {
-    using namespace polyte_group_reduction;
+// 자식이 모두 삼각형인 묶음을 삼각형으로 줄인다.
+Result<void> ReduceTriangles(const GroupReductionInput& input, GroupReduction& out) noexcept {
     Allocator& allocator = out.parents.clusters.GetAllocator();
     out.parents.format = input.set->format;
     WorkMesh work(allocator);
@@ -246,6 +243,35 @@ Result<void> ReducePolyteGroup(const GroupReductionInput& input, GroupReduction&
     }
 
     out.reduced = true;
+    return Result<void>::Success();
+}
+
+} // namespace polyte_group_reduction
+
+} // namespace
+
+Result<void> ReducePolyteGroup(const GroupReductionInput& input, GroupReduction& out) noexcept {
+    const bool voxels = input.voxels != nullptr && input.voxels->enabled;
+    bool allTriangles = true;
+    for (const uint32 child : input.children) {
+        allTriangles = allTriangles && !input.set->clusters[child].IsVoxels();
+    }
+
+    if (allTriangles &&
+        (!voxels || input.voxels->level == 0 || input.voxels->level > input.level + 1)) {
+        if (auto done = polyte_group_reduction::ReduceTriangles(input, out); !done) {
+            return done;
+        }
+    }
+
+    if (voxels) {
+        // 삼각형이 있으면 그 오차보다 작은 voxel만 값어치가 있다.
+        const float limit = out.reduced ? out.error : PolyteRootError;
+        if (auto done = VoxelizeGroup(input, limit, out); !done) {
+            return Result<void>::Failure(done.Error());
+        }
+    }
+
     return Result<void>::Success();
 }
 

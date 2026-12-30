@@ -217,9 +217,12 @@ Result<void> RenderLane::Start(const RenderLaneConfig& config) noexcept {
         return started;
     }
 
+    framesInFlight_ = config.frameSlots;
+
     {
         platform::LockGuard lock(gate_);
         config_ = config;
+        config_.hangTimeoutMs = HangTimeoutFor(config.hangTimeoutMs, device_.Info().software);
         config_.thread.name = threadName_;
         for (uint32 index = 0; index < MaxFrameSlots; ++index) {
             arenas_[index] = Move(arenas[index]);
@@ -406,13 +409,16 @@ void RenderLane::WriteStall(void* lane) noexcept {
 }
 
 template <class Ready>
-Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
+Result<void> RenderLane::WaitUntil(HangPolicy policy, Ready&& ready) noexcept {
     if (!IsGameThread()) {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
     uint64 start = platform::MonotonicNanoseconds();
     bool startupReported = false;
+    // 다음에 상한을 넘겼다고 볼 대기 시간이다. 계속 기다리는 대기는 알릴 때마다 두 배로 늘린다.
+    uint64 hangMs = config_.hangTimeoutMs;
+    uint64 hungMs = 0;
     // 다음에 lane의 위치를 남길 때까지의 대기 시간이다. 0이면 남기지 않는다.
     uint64 stallMs = config_.stallReportMs;
     uint64 stalledMs = 0;
@@ -422,6 +428,14 @@ Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
         if (stalledMs != 0) {
             ReportStall(stalledMs);
             stalledMs = 0;
+        }
+
+        if (hungMs != 0) {
+            Log::Error(LogRenderLane,
+                       "The render lane has not finished its work for {Waited} ms; the game lane "
+                       "keeps waiting because what the lane uses may be released next",
+                       hungMs);
+            hungMs = 0;
         }
 
         if (startupReported) {
@@ -477,10 +491,19 @@ Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
         }
 
         if (config_.hangTimeoutMs != 0) {
-            if (elapsedMs >= config_.hangTimeoutMs) {
+            if (elapsedMs >= hangMs) {
                 if (startupDone_) {
                     ++stats_.hangReports;
-                    return Result<void>::Failure(ErrorCode::DependencyFailed);
+                    if (policy == HangPolicy::Fail) {
+                        return Result<void>::Failure(ErrorCode::DependencyFailed);
+                    }
+
+                    hungMs = elapsedMs;
+                    while (hangMs <= elapsedMs) {
+                        hangMs *= 2;
+                    }
+
+                    continue;
                 }
 
                 // 시작 작업은 셰이더 캐시가 비었으면 엔진 셰이더를 모두 컴파일한다. 상한을 넘겨도
@@ -491,7 +514,7 @@ Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
                 continue;
             }
 
-            const uint64 remaining = config_.hangTimeoutMs - elapsedMs;
+            const uint64 remaining = hangMs - elapsedMs;
             if (remaining < slice) {
                 slice = static_cast<uint32>(remaining);
             }
@@ -514,8 +537,9 @@ Result<void> RenderLane::WaitReady() noexcept {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
-    auto waited =
-        WaitUntil([this]() noexcept { return startupDone_ || failure_ != ErrorCode::None; });
+    auto waited = WaitUntil(HangPolicy::KeepWaiting, [this]() noexcept {
+        return startupDone_ || failure_ != ErrorCode::None;
+    });
     if (!waited) {
         return waited;
     }
@@ -523,6 +547,27 @@ Result<void> RenderLane::WaitReady() noexcept {
     platform::LockGuard lock(gate_);
     const ErrorCode error = startupError_ != ErrorCode::None ? startupError_ : failure_;
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+}
+
+Result<void> RenderLane::SetFramesInFlight(uint32 count) noexcept {
+    // 시작 전에는 게임 lane 스레드가 아직 정해지지 않았으므로 실행 여부를 스레드보다 먼저 본다.
+    {
+        platform::LockGuard lock(gate_);
+        if (!running_) {
+            return Result<void>::Failure(ErrorCode::ShuttingDown);
+        }
+    }
+
+    if (!IsGameThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (count < MinFrameSlots || count > config_.frameSlots) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    framesInFlight_ = count;
+    return Result<void>::Success();
 }
 
 Result<FrameTicket> RenderLane::BeginFrame() noexcept {
@@ -550,6 +595,11 @@ Result<FrameTicket> RenderLane::BeginFrame() noexcept {
     }
 
     uint32 slot = 0;
+    // 상한만큼 앞선 프레임의 slot이다. 상한이 slot 수와 같으면 slot과 같다.
+    uint32 oldest = 0;
+    const auto isFree = [this, &slot, &oldest]() noexcept {
+        return slots_[slot].phase == SlotPhase::Free && slots_[oldest].phase == SlotPhase::Free;
+    };
     {
         platform::LockGuard lock(gate_);
         if (startupError_ != ErrorCode::None || failure_ != ErrorCode::None) {
@@ -558,14 +608,17 @@ Result<FrameTicket> RenderLane::BeginFrame() noexcept {
         }
 
         slot = static_cast<uint32>((nextFrame_ - 1) % config_.frameSlots);
-        if (slots_[slot].phase != SlotPhase::Free) {
+        oldest = static_cast<uint32>((nextFrame_ - 1 + config_.frameSlots - framesInFlight_) %
+                                     config_.frameSlots);
+        if (!isFree()) {
             ++stats_.slotWaits;
         }
     }
 
-    // 빈 slot이 없으면 가장 오래된 slot(다음 차례)의 GPU 완료를 기다린다.
-    auto freed = WaitUntil([this, slot]() noexcept {
-        return slots_[slot].phase == SlotPhase::Free || failure_ != ErrorCode::None;
+    // 빈 slot이 없거나 상한에 닿았으면 가장 오래된 프레임의 GPU 완료를 기다린다. 프레임은 순서대로
+    // 끝나므로 두 slot이 비면 그보다 앞선 프레임도 모두 끝났다.
+    auto freed = WaitUntil(HangPolicy::Fail, [this, &isFree]() noexcept {
+        return isFree() || failure_ != ErrorCode::None;
     });
     if (!freed) {
         return Result<FrameTicket>::Failure(freed.Error());
@@ -715,6 +768,8 @@ void RenderLane::OnSlotFence(ErrorCode result, void* context) noexcept {
         }
 
         --lane.outstandingNotifies_;
+        // 잠금을 놓으면 기다리던 쪽이 lane을 파괴할 수 있으므로 깨우는 것도 잠금 안에서 한다.
+        lane.changed_.NotifyAll();
     }
 
     // 멈춘 듯한 화면의 원인을 로그로 가른다(RenderBase 5.7절). 되풀이되면 드문드문 적는다.
@@ -727,7 +782,6 @@ void RenderLane::OnSlotFence(ErrorCode result, void* context) noexcept {
                      (record.finishedAt - record.startedAt) / NanosecondsPerMillisecond,
                      (now - record.finishedAt) / NanosecondsPerMillisecond);
     }
-    lane.changed_.NotifyAll();
 }
 
 void RenderLane::PushInbox(const InboxItem& item) noexcept {
@@ -1325,7 +1379,8 @@ bool RenderLane::IsReached(LaneMarker marker) const noexcept {
 }
 
 Result<void> RenderLane::WaitMarker(LaneMarker marker) noexcept {
-    return WaitUntil([this, marker]() noexcept { return markerReached_ >= marker.sequence; });
+    return WaitUntil(HangPolicy::KeepWaiting,
+                     [this, marker]() noexcept { return markerReached_ >= marker.sequence; });
 }
 
 Result<void> RenderLane::Drain(RenderDrainReason reason) noexcept {
@@ -1390,7 +1445,7 @@ Result<void> RenderLane::WaitFramesIdle() noexcept {
         return Result<void>::Success();
     }
 
-    auto idle = WaitUntil([this]() noexcept {
+    auto idle = WaitUntil(HangPolicy::KeepWaiting, [this]() noexcept {
         for (uint32 index = 0; index < config_.frameSlots; ++index) {
             if (slots_[index].phase == SlotPhase::Queued ||
                 slots_[index].phase == SlotPhase::Processed) {
@@ -1429,7 +1484,8 @@ Result<uint64> RenderLane::DrainRetires() noexcept {
         return Result<uint64>::Failure(reached.Error());
     }
 
-    auto drained = WaitUntil([this]() noexcept { return stats_.retiresPending == 0; });
+    auto drained = WaitUntil(HangPolicy::KeepWaiting,
+                             [this]() noexcept { return stats_.retiresPending == 0; });
     if (!drained) {
         return Result<uint64>::Failure(drained.Error());
     }
@@ -1513,7 +1569,8 @@ Result<void> RenderLane::Stop() noexcept {
 
     // 6단계: 남은 lane 작업과 장치 fence 통지를 모두 끝낸다.
     Result<void> outcome = Drain(RenderDrainReason::Shutdown);
-    auto settled = WaitUntil([this]() noexcept { return outstandingNotifies_ == 0; });
+    auto settled =
+        WaitUntil(HangPolicy::KeepWaiting, [this]() noexcept { return outstandingNotifies_ == 0; });
     if (!settled && outcome) {
         outcome = Move(settled);
     }

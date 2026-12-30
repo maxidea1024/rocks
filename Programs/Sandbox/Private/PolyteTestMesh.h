@@ -39,6 +39,11 @@ public:
     // tangent는 담지 않는다.
     bool Build(const PolyteTestShape& shape, bool explicitTangents) noexcept;
 
+    // 위와 같고, 거친 단계를 voxel로 만든다(Docs/Design/Polyte 10장). tangent는 담지 않는다. voxel
+    // cluster가 하나도 없으면 거짓이다.
+    bool BuildVoxels(const PolyteTestShape& shape,
+                     const rocks::PolyteVoxelSettings& voxels) noexcept;
+
     // 준 메시를 빌드한다. 섹션 번호는 sectionCount보다 작다.
     bool Build(const rocks::PolyteDagInput& input, rocks::uint32 sectionCount,
                const rocks::PolyteEncodeSettings& settings) noexcept;
@@ -61,6 +66,9 @@ public:
     }
 
 private:
+    bool Build(const PolyteTestShape& shape, bool explicitTangents,
+               const rocks::PolyteVoxelSettings& voxels) noexcept;
+
     rocks::Allocator* allocator_;
     rocks::PolyteEncodedMesh encoded_;
     rocks::Array<rocks::uint32> tables_;

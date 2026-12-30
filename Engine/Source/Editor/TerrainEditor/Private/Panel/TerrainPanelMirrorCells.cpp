@@ -12,6 +12,7 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks {
 
@@ -21,7 +22,6 @@ constexpr TextLiteral MirrorButtonsName = Loc("TerrainEditor.Panel.Mirror.Apply"
 constexpr TextLiteral MirrorRecenterText = Loc("TerrainEditor.Panel.Mirror.Recenter", "Recenter");
 constexpr TextLiteral MirrorRecenterTip = Loc("TerrainEditor.Panel.Mirror.Recenter.ToolTip",
                                               "Center the mirror point on the current terrain");
-constexpr TextLiteral MirrorApplyText = Loc("TerrainEditor.Panel.Mirror.ApplyButton", "Apply");
 constexpr TextLiteral MirrorApplyTip =
     Loc("TerrainEditor.Panel.Mirror.ApplyButton.ToolTip",
         "Apply the mirror operation to the current terrain edit layer");
@@ -60,7 +60,7 @@ TerrainPanelLayout::MakeMirrorButtons(Allocator& allocator) noexcept {
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
     auto recenter = MakeButton(allocator, Text(MirrorRecenterText), Text(MirrorRecenterTip), false,
                                &TerrainPanelLayout::PressRecenterMirror);
-    auto apply = MakeButton(allocator, Text(MirrorApplyText), Text(MirrorApplyTip), false,
+    auto apply = MakeButton(allocator, Text(ui::CommonText::Apply), Text(MirrorApplyTip), false,
                             &TerrainPanelLayout::PressApplyMirror);
     if (!row || !recenter || !apply) {
         return ElementResult::Failure(!row        ? row.Error()

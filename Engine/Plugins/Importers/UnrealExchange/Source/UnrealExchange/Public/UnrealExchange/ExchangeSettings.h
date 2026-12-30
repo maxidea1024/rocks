@@ -62,8 +62,9 @@ enum class ExchangeSettingKind : uint8 {
     // UX4b1a).
     EnumMap,
     // 값 struct의 멤버를 members 표로 형제 키에 쓴다(출력 키는 멤버 행의 rocksKey — UE FIntPoint
-    // `{X, Y}` → userTextureDivisorX·Y, UX4b1a). 멤버 행은 Same·Enum·EnumMap만이다. 멤버 표에 없는
-    // 멤버와 EnumMap 멤버의 Rocks에 없는 값은 UnsupportedSetting(detail = 그 행 번호)이다.
+    // `{X, Y}` → userTextureDivisorX·Y, UX4b1a). 멤버 행은
+    // Same·Enum·EnumMap·Reference·Ignore만이다. 멤버 표에 없는 멤버와 EnumMap 멤버의 Rocks에 없는
+    // 값은 UnsupportedSetting(detail = 그 행 번호)이다.
     Flatten,
     // 설정이 아닌 UE 멤버 — 버린다.
     Ignore,
@@ -129,7 +130,7 @@ struct ExchangeSettingInput {
 // objectPath 객체도 아님, 배열·객체 종류 불일치, PerPlatformFloat·PerQualityFloat의 Default가
 // 없거나 항목 모양이 다름, Flatten 값이 객체가 아님 — 덤프 내용) CorruptData, 행 표의
 // 결함(Unsupported 기본값 텍스트가 JSON이 아님, 최상위 행의 group이 groups 수보다 큼, 멤버 표 행의
-// group이 0이 아님, Flatten 멤버가 Same·Enum· EnumMap이 아니거나 group이 있음) InvalidArgument,
+// group이 0이 아님, Flatten 멤버가 허용하는 종류가 아니거나 group이 있음) InvalidArgument,
 // writer 오류(중복 키·깊이 등 — writer는 실패 상태), 할당 실패. 실패하면 writer·warnings 결과를
 // 버린다.
 ROCKS_UNREALEXCHANGE_API Result<void>

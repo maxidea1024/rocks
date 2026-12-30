@@ -275,9 +275,6 @@
     "TerrainEditor.EditLayers.Menu.Data": {
       "source": "Data"
     },
-    "TerrainEditor.EditLayers.Menu.Delete": {
-      "source": "Delete"
-    },
     "TerrainEditor.EditLayers.Menu.DoubleClick": {
       "source": "Dbl-Click"
     },
@@ -286,9 +283,6 @@
     },
     "TerrainEditor.EditLayers.Menu.Layers": {
       "source": "Edit Layers"
-    },
-    "TerrainEditor.EditLayers.Menu.Rename": {
-      "source": "Rename"
     },
     "TerrainEditor.EditLayers.Menu.Show": {
       "source": "Show Selected"
@@ -875,9 +869,6 @@
     "TerrainEditor.Panel.Mirror.Apply": {
       "source": "Apply Mirror"
     },
-    "TerrainEditor.Panel.Mirror.ApplyButton": {
-      "source": "Apply"
-    },
     "TerrainEditor.Panel.Mirror.ApplyButton.ToolTip": {
       "source": "Apply the mirror operation to the current terrain edit layer"
     },
@@ -991,9 +982,6 @@
     },
     "TerrainEditor.Panel.Region.Snap.Vertex": {
       "source": "Vertex"
-    },
-    "TerrainEditor.Panel.Resize.Apply": {
-      "source": "Apply"
     },
     "TerrainEditor.Panel.Resize.Apply.ToolTip": {
       "source": "Replace the terrain with one that has the new component size. The heights, paint layers and edit layers are kept."

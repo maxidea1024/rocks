@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/RichTextMarkup.h>
+#include <TextLayout/FontFaceData.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -117,11 +118,11 @@ Result<void> RichText::SetTextStyle(const TextStyle& style) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 말줄임 표지는 기본 글꼴 크기로 만든다 — 크기가 바뀌면 표지도 새로 만든다.
+    // 말줄임 표지는 기본 글꼴로 만든다 — 글꼴이 바뀌면 표지도 새로 만든다.
     SharedPtr<TextLabel> marker;
     if (label_ && shaper_ && overflow_ != TextOverflow::Clip &&
-        style.font.size != style_.font.size) {
-        auto shaped = MakeEllipsisMarker(allocator_, shaper_, style.font.size);
+        !style.font.SameShaping(style_.font)) {
+        auto shaped = MakeEllipsisMarker(allocator_, shaper_, style.font);
         if (!shaped) {
             return Result<void>::Failure(shaped.Error());
         }
@@ -192,7 +193,7 @@ Result<void> RichText::SetOverflow(TextOverflow overflow) noexcept {
     }
 
     if (overflow != TextOverflow::Clip) {
-        auto marker = MakeEllipsisMarker(allocator_, shaper_, style_.font.size);
+        auto marker = MakeEllipsisMarker(allocator_, shaper_, style_.font);
         if (!marker) {
             return Result<void>::Failure(marker.Error());
         }
@@ -264,6 +265,10 @@ usize RichText::ClusterCount() const noexcept {
     return label_ ? label_->ShapedClusters().Size() : 0;
 }
 
+bool RichText::IsTextPending() const noexcept {
+    return label_ && label_->IsTextPending();
+}
+
 usize RichText::ObjectCount() const noexcept {
     return objects_.Size();
 }
@@ -293,6 +298,10 @@ void RichText::WarnOnce(StringView name, StringView message) noexcept {
 RichText::ResolvedStyle RichText::Resolve(const RichTextRunStyle& style) const noexcept {
     ResolvedStyle resolved;
     resolved.font = style_.font;
+    if (style.font) {
+        resolved.font.font = *style.font;
+    }
+
     if (style.typeface) {
         resolved.font.typeface = *style.typeface;
     }
@@ -384,7 +393,8 @@ Result<void> RichText::ResolveSource(String& out) const noexcept {
 }
 
 void RichText::ApplyTextContext(const UiHostServices&) noexcept {
-    if (!initialized_ || !label_ || !shaper_ || !text_.IsValid()) {
+    // 글자를 정한 적이 없어도 빈 줄의 높이는 글꼴을 따르므로 세대를 본다.
+    if (!initialized_ || !label_ || !shaper_) {
         return;
     }
 
@@ -392,6 +402,7 @@ void RichText::ApplyTextContext(const UiHostServices&) noexcept {
     if (auto resolved = ResolveSource(source); !resolved) {
         Log::Error(LogRichText, "The rich text could not be resolved for its window: {Error}",
                    ErrorCodeName(resolved.Error()));
+        RetryPendingText(resolved.Error());
         return;
     }
 
@@ -416,7 +427,12 @@ void RichText::ApplyTextContext(const UiHostServices&) noexcept {
 Result<void> RichText::RebuildFrom(StringView source) noexcept {
     bool labelTouched = false;
     auto built = BuildFrom(source, labelTouched);
-    if (built || !labelTouched) {
+    if (built) {
+        return built;
+    }
+
+    RetryPendingText(built.Error());
+    if (!labelTouched) {
         return built;
     }
 
@@ -428,6 +444,12 @@ Result<void> RichText::RebuildFrom(StringView source) noexcept {
     }
 
     return built;
+}
+
+void RichText::RetryPendingText(ErrorCode error) noexcept {
+    if (shownPending_ && text::IsRetryableFontError(error)) {
+        shaper_->RequestReshape();
+    }
 }
 
 Result<void> RichText::BuildRuns(Span<const Segment> segments, Span<const ResolvedStyle> resolved,
@@ -467,9 +489,7 @@ Result<void> RichText::ShapeLabel(StringView plain, Span<const TextShapeRun> run
                                   Span<ObjectRecord> objects) noexcept {
     Result<void> shaped = Result<void>::Success();
     if (plain.IsEmpty()) {
-        auto height = shaper_->MeasureLineHeight(allocator_, defaultFont.size);
-        shaped = height ? label_->SetShapedText({}, {}, {}, height.Value(), false)
-                        : Result<void>::Failure(height.Error());
+        shaped = shaper_->ShapeEmptyLine(allocator_, *label_, defaultFont);
     } else {
         shaped = shaper_->ShapeRuns(allocator_, *label_, plain, runs, {.defaultFont = defaultFont});
     }
@@ -478,6 +498,15 @@ Result<void> RichText::ShapeLabel(StringView plain, Span<const TextShapeRun> run
         Log::Warning(LogRichText, "Rich text could not be shaped: {Error}",
                      ErrorCodeName(shaped.Error()));
         return shaped;
+    }
+
+    // 글꼴을 기다리는 동안에는 객체의 자리가 없다(Arrange가 숨긴다). 준비되면 다시 만든다.
+    if (label_->IsTextPending()) {
+        for (ObjectRecord& object : objects) {
+            object.cluster = MaxSize;
+        }
+
+        return Result<void>::Success();
     }
 
     // 객체 클러스터를 찾고(그 원문 위치에서 시작하는 클러스터), 가운데 정렬 객체를 문단 값으로
@@ -517,6 +546,20 @@ Result<void> RichText::ShapeLabel(StringView plain, Span<const TextShapeRun> run
 }
 
 Result<void> RichText::RestoreLabel() noexcept {
+    // 앞 글자가 글꼴을 기다리던 것이면 그 상태로 돌린다(장식과 링크 표도 비어 있다). 세대를
+    // 기억하지 않았으므로 다음 문구 적용이 다시 만든다.
+    if (shownPending_) {
+        Array<SharedPtr<FontUse>> uses = label_->TakeFontUses();
+        auto pending = label_->SetPendingText(plain_.View());
+        // 실패하면 레이블은 새 글자 그대로이므로 그 글꼴의 사용권도 그대로여야 한다.
+        label_->HoldFontUses(Move(uses));
+        if (pending) {
+            InvalidateLayout();
+        }
+
+        return pending;
+    }
+
     Array<TextShapeRun> runs(allocator_);
     auto restored = BuildRuns(segments_.View(), resolved_.View(), objects_.View(), runs);
     if (restored) {
@@ -989,6 +1032,7 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     clusterLinks_ = Move(clusterLinks);
     baseDecorations_ = Move(baseDecorations);
     shownFont_ = style_.font;
+    shownPending_ = label_->IsTextPending();
     // 마크업을 바꾸면 hover·누름을 지운다(툴팁도 다시 단다 — 앞 링크의 툴팁이 남지 않게).
     hoveredLink_ = MaxSize;
     pressedLink_ = MaxSize;

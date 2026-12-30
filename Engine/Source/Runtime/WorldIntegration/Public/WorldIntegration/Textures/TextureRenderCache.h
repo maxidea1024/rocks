@@ -22,6 +22,7 @@
 #include <WorldIntegration/Textures/RenderTargetReads.h>
 #include <WorldIntegration/Textures/RenderTargetSource.h>
 #include <WorldIntegration/Textures/RuntimeRenderTargetStore.h>
+#include <WorldIntegration/Textures/TextureAllocationSizes.h>
 #include <WorldIntegration/Textures/TexturePlatformDataVisitor.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 #include <WorldIntegration/Textures/TextureStreamer.h>
@@ -162,7 +163,8 @@ public:
         return static_cast<uint32>(retired_.Size());
     }
 
-    // 스트리밍하지 않는 장치 텍스처가 쓰는 바이트다(진단). streamer에 등록한 텍스처와 render
+    // 스트리밍하지 않는 장치 텍스처가 쓰는 바이트다(진단). 장치가 할당 크기를 답하면 그 값이고,
+    // 아니면 쿠킹 바이트다. streamer에 등록한 텍스처와 render
     // target은 뺀다.
     uint64 NonStreamingBytes() const noexcept {
         return nonStreamingBytes_;
@@ -253,6 +255,32 @@ public:
     // 호스트에서는 다음 Update가 올린다.
     void PostRenderTargetReads() noexcept;
 
+    // 곧 필요한 텍스처의 mip을 미리 올리고, 놓을 때까지 지킨다(Docs/Design/TextureStreaming
+    // 5.10.4절). 컷신이나 캡처를 준비할 때 쓴다. 예산에 자리가 없으면 올리지 않고 그렇다고 답한다.
+    // 텍스처를 불러오지는 않으므로 쓰는 쪽이 Acquire도 한다. 모든 mip이 꼭 있어야 하는 쪽은 pin
+    // 대신 Full 사용자가 된다.
+    //
+    //   auto pin = textures.Pin({.texture = asset, .mips = 11, .priority = 10});
+    //   // 프레임마다:
+    //   switch (textures.PinStatus(pin.Value()).state) {
+    //   case TexturePinState::Ready: 시작한다. break;
+    //   case TexturePinState::Rejected: 자리가 없다. 기다리거나 그대로 시작한다. break;
+    //   ...
+    //   }
+    //   textures.Unpin(pin.Value());
+    //
+    // 오류: TextureStreamer::Pin과 같다.
+    Result<TexturePinId> Pin(const TexturePinDesc& desc) noexcept {
+        return streamer_.Pin(desc);
+    }
+    // 놓는다. mip은 자리가 모자랄 때 내려간다. 죽은 id는 무시한다.
+    void Unpin(TexturePinId pin) noexcept {
+        streamer_.Unpin(pin);
+    }
+    // pin의 지금 상태다. 스트리밍하지 않는 텍스처(UI, cube, render target 등)는 올라왔으면 Ready,
+    // 불러오지 못했거나 GPU에 올리지 않는 것이면 Failed다. 만들 때 뺀 mip은 세지 않는다.
+    TexturePinStatus PinStatus(TexturePinId pin) const noexcept;
+
     // 상주 mip을 정하는 streamer다. 스트리밍을 켜고 끄거나, 설정과 사용 기록을 넣는 데 쓴다. 등록과
     // Tick과 Shutdown은 캐시가 하므로 부르지 않는다.
     TextureStreamer& Streamer() noexcept {
@@ -316,9 +344,6 @@ private:
         UniquePtr<StreamedTextureDesc> pending;
         // streamer의 등록이다. 스트리밍하지 않으면 null이다.
         StreamedTextureId streamed;
-        // Streamed 사용자가 스트리밍을 끈 채로 기다릴 mip 수다. 선택 mip은 세지 않는다.
-        // 스트리밍하는 판만 채운다.
-        uint32 requiredMips = 0;
         // streamer에 준 고정 목표다.
         uint32 fixedMips = 0;
         // 마지막으로 실패한 전송의 오류다.
@@ -503,6 +528,7 @@ private:
     AssetManager& manager_;
     render::RenderLane& lane_;
     graphics::Device& device_;
+    TextureAllocationSizes sizes_;
     MipProvider mips_;
     TextureStreamer streamer_;
     // 텍스처 에셋이나 실행 중 render target마다 하나다.

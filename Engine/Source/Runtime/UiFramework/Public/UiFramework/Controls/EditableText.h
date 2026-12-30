@@ -48,7 +48,9 @@ public:
     ~EditableText() noexcept override;
 
     // 글자 레이블 자식을 만들고 처음 글자로 셰이핑한다. 한 번만 부른다.
+    // fontSize만 주면 호스트 기본 글꼴의 Regular다.
     Result<void> Initialize(StringView text, float fontSize) noexcept;
+    Result<void> Initialize(StringView text, const FontStyle& font) noexcept;
 
     // 프로그램에 의한 교체다. 한 줄 편집에 줄바꿈이 있으면 InvalidArgument이고 바꾸지 않는다.
     Result<void> SetText(StringView text) noexcept;
@@ -56,8 +58,22 @@ public:
     // 본문이 비었을 때만 보이는 안내문이다. 복사·선택·IME 입력에는 포함되지 않는다.
     Result<void> SetHintText(const Text& hint) noexcept;
     const Text& HintText() const noexcept;
+    // 글꼴을 바꾼다(안내문도 같은 글꼴이다). 조합 중이면 미리보기를 새 글꼴로 다시 셰이핑한다.
+    // 크기가 0 이하이거나 유한하지 않은 값, 무효 외곽선은 InvalidArgument다. 실패하면 앞 글꼴
+    // 그대로다.
+    //
+    // 글꼴 에셋을 아직 읽는 중이면 글자를 그리지 않는다(IsTextPending — Docs/Design/UiToolkit
+    // 53.21.4절). 그동안 입력·붙여 넣기·전체 선택·고른 글 지우기·되돌리기는 되고, 글자 자리를
+    // 알아야 하는 이동 키·고른 글이 없는 지우기·누름은 아무것도 바꾸지 않는다.
+    //
+    // 사용 예:
+    //   (void)name->SetFont({.typeface = Typeface::First, .size = 24, .font = titleFontKey});
+    Result<void> SetFont(const FontStyle& font) noexcept;
+    const FontStyle& Font() const noexcept;
+    // 크기만 바꾼다(SetFont와 같다).
     Result<void> SetFontSize(float size) noexcept;
     float FontSize() const noexcept;
+    bool IsTextPending() const noexcept;
     // 비밀번호는 화면에 가림 문자로 표시하고 복사·잘라내기·편집 이력·IME를 막는다.
     Result<void> SetPassword(bool password) noexcept;
     bool IsPassword() const noexcept;
@@ -196,18 +212,18 @@ private:
         usize caret;
     };
 
-    Result<SharedPtr<TextLabel>> AddHint(const Text& text, float size) noexcept;
+    Result<SharedPtr<TextLabel>> AddHint(const Text& text, const FontStyle& font) noexcept;
     void PublishHint(SharedPtr<TextLabel> hint) noexcept;
     Result<void> ApplyStyle(const EditableTextStyle& style) noexcept;
     void NotifyStateChanged() noexcept;
     // 확정 글자로 셰이핑한다(조합 중이면 버린다).
-    Result<void> Shape(StringView text, float size, bool password) noexcept;
-    Result<void> ShapePassword(StringView text, float size) noexcept;
+    Result<void> Shape(StringView text, const FontStyle& font, bool password) noexcept;
+    Result<void> ShapePassword(StringView text, const FontStyle& font) noexcept;
     // 글자를 셰이핑만 한다(조합 상태를 건드리지 않는다 — 미리보기용).
-    Result<void> ShapeText(StringView text, float size, bool password) noexcept;
+    Result<void> ShapeText(StringView text, const FontStyle& font, bool password) noexcept;
     // 레이블만 셰이핑한다(빈 줄·가림 글자·글자 — ShapeText와 글꼴 언어 변경의 공용). 성공하면
     // 셰이퍼 세대를 기억한다.
-    Result<void> ShapeLabel(StringView text, float size, bool password) noexcept;
+    Result<void> ShapeLabel(StringView text, const FontStyle& font, bool password) noexcept;
     // 조합 중이면 미리보기를 버리고 조합 전 선택으로 돌린 뒤 IME 조합을 취소한다.
     void AbandonComposition() noexcept;
     // 붙여 넣거나 IME가 넣는 글자의 줄바꿈을 맞춘다(CRLF·CR → LF, 한 줄이면 공백).
@@ -217,6 +233,7 @@ private:
     usize ByteOffset(uint32 index) const noexcept;
     // [begin, end)이 보이게 조금만 스크롤한다. 다 들어가지 않으면 처음을 보인다.
     void RevealRange(usize begin, usize end) noexcept;
+    // begin이 end보다 뒤면 아무것도 바꾸지 않는다.
     void Replace(usize begin, usize end, StringView insertion) noexcept;
     void Paste(usize begin, usize end, StringView text) noexcept;
     void RestoreHistory(bool redo) noexcept;
@@ -250,8 +267,13 @@ private:
     void ExtendUnitSelection(usize begin, usize end) noexcept;
     // caret 깜박임을 처음부터 다시 센다(22.5절).
     void MarkInteraction() noexcept;
-    // 빈 글자의 줄 높이다(셰이퍼로 잰 글꼴 줄 높이 — 없거나 실패하면 글꼴 크기, 22.5절).
-    float EmptyLineHeight(float size) noexcept;
+    // 레이블을 빈 줄로 둔다(셰이퍼로 잰 글꼴 줄 높이 — 셰이퍼가 없거나 재지 못하면 글꼴 크기,
+    // 22.5절). 글꼴을 아직 읽는 중이면 준비 중인 빈 글자다.
+    Result<void> ShapeEmptyLine(const FontStyle& font) noexcept;
+    // pos가 든 클러스터의 끝이다(이미 경계거나 글꼴을 기다리면 그대로).
+    usize ClusterEndAt(usize pos) const noexcept;
+    // 글꼴이 준비된 뒤 caret과 선택의 양 끝을 클러스터 경계에 맞춘다.
+    void SnapSelectionToClusters() noexcept;
     // caret 폭(px)이다(UE CalculateCaretWidth — 줄 높이 기준).
     float CaretWidth() const noexcept;
     // 다음 배치에서 caret을 보이게 스크롤한다(22.7절).
@@ -300,7 +322,7 @@ private:
     Vec2 contentSize_{};
     Vec2 viewSize_{};
     bool followCaret_ = true;
-    float fontSize_ = 16;
+    FontStyle font_{.size = 16};
     Vec4 padding_{};
     bool composing_ = false;
     // 보이는 글자가 바뀔 때마다 커진다(AccessibleTextRevision).
@@ -333,9 +355,8 @@ private:
     usize unitBegin_ = 0;
     usize unitEnd_ = 0;
     CaretBlink blink_;
-    // 잰 빈 줄 높이와 그 글꼴 크기다(크기가 바뀌면 다시 잰다).
-    float emptyLineHeight_ = 0;
-    float emptyLineSize_ = 0;
+    // 빈 줄 높이를 재지 못한 글꼴이다.
+    Optional<FontStyle> failedEmptyLine_{};
     // 레이블을 마지막으로 셰이핑한 셰이퍼 세대다(TextShaper::ShapingGeneration — 다르면 글꼴
     // 언어가 바뀐 것이라 문구 적용 훅이 다시 셰이핑한다).
     uint64 shapedGeneration_ = 0;

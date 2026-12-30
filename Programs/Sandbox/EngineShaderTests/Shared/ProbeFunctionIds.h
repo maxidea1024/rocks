@@ -104,6 +104,7 @@ ENGINE_SHADER_PROBE(SurfaceDefaults, 308u)
 ENGINE_SHADER_PROBE(ShadingParameters, 309u)
 ENGINE_SHADER_PROBE(VndfSample, 310u)
 ENGINE_SHADER_PROBE(VndfPdfGrid, 311u)
+ENGINE_SHADER_PROBE(SggxSample, 312u)
 
 // --- Compute(ComputeProbes.rsf, Docs/Design/EngineShaders 14.2절) ---
 ENGINE_SHADER_PROBE(DivideRoundUp, 400u)

@@ -37,12 +37,15 @@
 #include <ShaderCompiler/ModuleShaderCookRegistrySource.h>
 #include <ShaderCompiler/ShaderCompileCommandlet.h>
 #include <TraceAnalysis/TraceModel.h>
+#include <TextLayoutBackend/InspectFontFile.h>
 #include <TextureTools/TextureCook.h>
 #include <TextureTools/TextureImport.h>
 #include <TraceAnalysis/TraceReport.h>
 #include <UiAssetTools/UiValidateCommandlet.h>
 #include <UiConversationSampleTools/ConversationSampleContentCommandlet.h>
 #include <UiInventorySampleTools/InventorySampleContentCommandlet.h>
+#include <UiSampleContent/EngineFontContentCommandlet.h>
+#include <UiSampleContent/GalleryContentCommandlet.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
 #include <GltfImporter/GltfImporterSet.h>
 #include <UsdImporter/UsdImporterSet.h>
@@ -78,6 +81,7 @@ Result<void> RegisterHostImporters(void* state, AssetImporterTable& table,
     }
 
     auto& importers = *static_cast<HostImporters*>(state);
+    importers.product.font.SetInspector(&text::InspectFontFile);
     if (auto product = RegisterProductImporters(&importers.product, table, tokens); !product) {
         return product;
     }
@@ -477,6 +481,20 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered =
         registry.Register({"ui-sample-content", "Write the Sandbox HUD widget asset and save it.",
                            &RunUiSampleContentCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({UiGalleryContentCommandName,
+                                    "Write the font sample assets of the UiDemo gallery.",
+                                    &RunUiGalleryContentCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({EngineFontContentCommandName,
+                                    "Write the default font assets of the engine.",
+                                    &RunEngineFontContentCommand, &assetContext});
     if (!registered) {
         return 1;
     }

@@ -25,6 +25,17 @@ bool SkyCarrierTourSortieAt(double seconds, SkyCarrierSortieLeg& leg, double& le
 // 투어 시작에서 seconds 뒤의 자세다. origin은 항모 원점의 월드 위치(cm)다.
 ShowcaseTourPose SkyCarrierTourPoseAt(const rocks::Vec3d& origin, double seconds) noexcept;
 
+// 갑판 승무원 한 사람을 찍는 고정 시점이다(DOF). 투어의 seconds부터 시간은 그대로 흐르고 카메라만
+// 서 있으므로, 같은 인자로 실행하면 언제나 같은 동작이 찍힌다.
+struct SkyCarrierPortrait {
+    double seconds;
+    ShowcaseTourPose pose;
+};
+
+// name(shooter·director·checker)의 시점을 out에 채우고 참이다. 모르는 이름이면 거짓이다.
+bool SkyCarrierPortraitOf(rocks::StringView name, const rocks::Vec3d& origin,
+                          SkyCarrierPortrait& out) noexcept;
+
 // 위 경로를 따라가는 투어 카메라다(켜고 끄기는 ShowcaseTourCamera).
 class SkyCarrierTourCamera final : public ShowcaseTourCamera {
     ROCKS_NATIVE_TYPE(SkyCarrierTourCamera, rocks::Actor, 0x2d96f1b83ac74e05ull,
@@ -42,6 +53,12 @@ public:
     // 부상 연출을 맡는 SkyCarrierMotion이다(첫 장면의 시각을 알린다).
     void SetMotion(rocks::ObjectHandle motion) noexcept {
         motion_ = motion;
+    }
+
+    // 카메라를 pose에 세워 둔다. 투어의 시각과 갑판의 연기는 그대로 흐른다.
+    void SetStill(const ShowcaseTourPose& pose) noexcept {
+        still_ = true;
+        stillPose_ = pose;
     }
 
     // 투어를 움직인 뒤 그 장면의 설정(구름 표본 간격, Radia의 빠른 카메라)을 넣는다.
@@ -63,6 +80,8 @@ private:
 
     rocks::Vec3d origin_;
     rocks::ObjectHandle motion_;
+    bool still_ = false;
+    ShowcaseTourPose stillPose_;
     // 설정을 넣어 둔 구간이다. -1이면 넣은 것이 없다.
     rocks::int32 settingsLeg_ = -1;
 };

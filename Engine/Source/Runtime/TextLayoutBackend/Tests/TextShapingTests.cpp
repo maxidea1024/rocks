@@ -1,5 +1,6 @@
 #include "TextLibrariesTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <TextLayout/LineBreaks.h>
@@ -46,7 +47,9 @@ constexpr const char* GrinningFace = "\xF0\x9F\x98\x80";
 
 struct Fixture {
     SystemAllocator allocator;
-    UniquePtr<text::TextBackend> backend;
+    UniquePtr<text::FontFaceCache> faces;
+    // faces가 소유한다.
+    text::TextBackend* backend = nullptr;
 
     bool Create() noexcept {
         if (!textlayouttest::EnsureTextLibraries()) {
@@ -58,7 +61,13 @@ struct Fixture {
             return false;
         }
 
-        backend = Move(created.Value());
+        auto made = text::FontFaceCache::TryCreate(allocator, Move(created.Value()));
+        if (!made) {
+            return false;
+        }
+
+        faces = Move(made.Value());
+        backend = &faces->Backend();
         return true;
     }
 
@@ -78,7 +87,7 @@ struct Fixture {
         const text::CompositeTypefaceEntry entry[] = {
             {.name = "Regular", .face = {.data = Load(path), .hinting = hinting}}};
         auto font =
-            text::ResolvedCompositeFont::TryCreate(allocator, *backend, {.defaultTypeface = entry});
+            text::ResolvedCompositeFont::TryCreate(allocator, *faces, {.defaultTypeface = entry});
         return font ? Move(font.Value()) : UniquePtr<text::ResolvedCompositeFont>();
     }
 };
@@ -177,7 +186,7 @@ TEST(TextLayoutBackend_LineBreaksLeaveOtherScriptsAlone) {
 TEST(TextLayoutBackend_BoundariesUseIcuData) {
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -203,7 +212,7 @@ TEST(TextLayoutBackend_BoundariesUseIcuData) {
 TEST(TextLayoutBackend_BidiRunsInVisualOrder) {
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -240,8 +249,8 @@ TEST(TextLayoutBackend_BidiRunsInVisualOrder) {
 TEST(TextLayoutBackend_ShapeLigaturesAndMethods) {
     Fixture fixture;
     CHECK(fixture.Create());
-    auto font = fixture.backend.Get() != nullptr ? fixture.Single(RobotoPath)
-                                                 : UniquePtr<text::ResolvedCompositeFont>();
+    auto font = fixture.backend != nullptr ? fixture.Single(RobotoPath)
+                                           : UniquePtr<text::ResolvedCompositeFont>();
     CHECK(font.Get() != nullptr);
     if (font.Get() == nullptr) {
         return;
@@ -279,7 +288,7 @@ TEST(TextLayoutBackend_ShapeLigaturesAndMethods) {
 TEST(TextLayoutBackend_ShapeArabicAndMixedFaces) {
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -306,7 +315,7 @@ TEST(TextLayoutBackend_ShapeArabicAndMixedFaces) {
     const text::CodePointRange hangul[] = {HangulSyllables};
     const text::CompositeSubTypeface subs[] = {{.typeface = korean, .ranges = hangul}};
     auto mixed = text::ResolvedCompositeFont::TryCreate(
-        fixture.allocator, *fixture.backend, {.defaultTypeface = latin, .subTypefaces = subs});
+        fixture.allocator, *fixture.faces, {.defaultTypeface = latin, .subTypefaces = subs});
     CHECK(static_cast<bool>(mixed));
     if (mixed) {
         Array<text::ShapedGlyph> glyphs(fixture.allocator);
@@ -320,7 +329,7 @@ TEST(TextLayoutBackend_ShapeArabicAndMixedFaces) {
 TEST(TextLayoutBackend_ShapeBitmapStrikeAdvance) {
     Fixture fixture;
     CHECK(fixture.Create());
-    if (fixture.backend.Get() == nullptr) {
+    if (fixture.backend == nullptr) {
         return;
     }
 
@@ -355,8 +364,8 @@ TEST(TextLayoutBackend_ShapeBitmapStrikeAdvance) {
 TEST(TextLayoutBackend_ShapeRejectsBadInput) {
     Fixture fixture;
     CHECK(fixture.Create());
-    auto font = fixture.backend.Get() != nullptr ? fixture.Single(RobotoPath)
-                                                 : UniquePtr<text::ResolvedCompositeFont>();
+    auto font = fixture.backend != nullptr ? fixture.Single(RobotoPath)
+                                           : UniquePtr<text::ResolvedCompositeFont>();
     if (font.Get() == nullptr) {
         return;
     }

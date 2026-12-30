@@ -51,6 +51,10 @@ struct TourFocus {
     TourKey at;
 };
 
+// 주기장 장면의 렌즈다: 조리개를 활짝 연 중형 카메라의 망원이라 초점 밖이 크게 흐려진다.
+constexpr double ParkAperture = 1.2;
+constexpr double ParkSensorWidth = 50.0;
+
 // 장면 하나다: 카메라와 바라보는 점이 저마다 다섯 점을 지나는 곡선(Catmull-Rom)이다.
 struct TourShot {
     double seconds;
@@ -60,15 +64,46 @@ struct TourShot {
     // 초점이 있으면 focusCount개를 차례로 옮겨 간다. 없으면 화면 전체가 또렷하다.
     const TourFocus* focus = nullptr;
     rocks::uint32 focusCount = 0;
+    double aperture = ParkAperture;
+    double exposureBias = 0.0;
 };
 
-// 주기장 장면의 렌즈다: 조리개를 활짝 연 중형 카메라의 망원이라 초점 밖이 크게 흐려진다.
-constexpr double ParkAperture = 1.2;
-constexpr double ParkSensorWidth = 50.0;
 // 전투기 기수에 맞췄다가 뒤의 강습기로 옮기고, 다시 앞의 조종석으로 돌아온다.
 constexpr TourFocus ParkFocus[] = {{0.0, 0.0, {1330.0, 1130.0, 215.0}},
                                    {5.6, 1.6, {-1650.0, -1200.0, 260.0}},
                                    {10.2, 1.3, {1000.0, 1120.0, 290.0}}};
+
+// 발진 장교 클로즈업의 렌즈다: 사람만 또렷하고 뒤의 전투기는 흐리다. 사람이 앞뒤로 조금 움직여도
+// 초점을 벗어나지 않게 주기장보다 조리개를 조인다.
+constexpr double SaluteAperture = 4.0;
+constexpr double LungeAperture = 2.8;
+// 얼굴과 옷이 하늘보다 어두워 묻히지 않게 씬보다 밝게 찍는다(EV).
+constexpr double CrewExposureBias = 1.3;
+constexpr TourFocus SaluteFocus[] = {{0.0, 0.0, {1412.0, 282.0, 165.0}}};
+constexpr TourFocus LungeFocus[] = {{0.0, 0.0, {1490.0, 262.0, 120.0}}};
+
+// 인물 시점이다. 때는 투어의 시각이고 자리는 항모 기준 cm다. 모두 갑판 장면이 나오기 전후라 배가
+// 떠오른 뒤이고 출격 앞이다. 해가 우현 앞쪽에 있으므로 카메라는 사람의 우현 쪽에 서서 볕이 드는
+// 앞모습을 찍고, 치켜든 손까지 화면에 담는다.
+struct Portrait {
+    rocks::StringView name;
+    double seconds;
+    double fieldOfView;
+    double aperture;
+    TourKey eye;
+    TourKey target;
+};
+
+constexpr double PortraitExposureBias = 1.0;
+
+constexpr Portrait Portraits[] = {
+    // 출력 올림 신호다.
+    {"shooter", 70.5, 46.0, 1.6, {1595.0, 510.0, 150.0}, {1450.0, 260.0, 164.0}},
+    // 두 팔을 머리 위에서 엇갈려 전투기를 세운다.
+    {"director", 57.3, 46.0, 1.6, {2038.0, 522.0, 150.0}, {2150.0, 220.0, 169.0}},
+    // 엄지를 든다.
+    {"checker", 68.7, 46.0, 1.6, {365.0, 605.0, 150.0}, {270.0, 330.0, 164.0}},
+};
 
 constexpr TourShot Shots[] = {
     // 구름 바다 위에서 기다린다. 불빛이 번지고 꼬리날개와 함교가 먼저 나오고, 배가 카메라보다 높이
@@ -111,20 +146,56 @@ constexpr TourShot Shots[] = {
       {-2300.0, 3480.0, -300.0},
       {-4300.0, 3520.0, -250.0},
       {-6000.0, 2600.0, 200.0}}},
-    // 갑판 위를 사람 눈높이로 지나며 주기된 전투기와 드론을 본다. 해가 화면에 있으므로 시선은
-    // 우현에서 함수 쪽으로 한 방향으로만 천천히 돈다(되돌면 해가 흔들려 보인다).
-    {12.0,
-     75.0,
-     {{-4300.0, 420.0, 330.0},
-      {-3020.0, 392.0, 250.0},
-      {-1750.0, 325.0, 207.0},
-      {-430.0, 215.0, 187.0},
-      {1000.0, 60.0, 185.0}},
-     {{-1420.0, 3200.0, 150.0},
-      {125.0, 2850.0, 165.0},
-      {1670.0, 2380.0, 185.0},
-      {3240.0, 1760.0, 203.0},
-      {4900.0, 960.0, 210.0}}},
+    // 갑판 위를 사람 눈높이로 지나며 사출을 준비하는 전투기와 승무원에게 다가간다. 해가 화면에
+    // 있으므로 시선은 우현에서 함수 쪽으로 한 방향으로만 천천히 돈다(되돌면 해가 흔들려 보인다).
+    {5.2,
+     70.0,
+     {{-2750.0, 380.0, 240.0},
+      {-2200.0, 345.0, 218.0},
+      {-1650.0, 290.0, 200.0},
+      {-1100.0, 215.0, 190.0},
+      {-560.0, 120.0, 185.0}},
+     {{-250.0, 1900.0, 150.0},
+      {250.0, 1640.0, 155.0},
+      {750.0, 1390.0, 160.0},
+      {1220.0, 1150.0, 165.0},
+      {1650.0, 920.0, 170.0}}},
+    // 발진 장교 클로즈업의 앞 컷이다(DOF). 그는 우현의 조종사에게 경례하므로 기수 쪽에서 앞모습을
+    // 찍는다. 앞 장면, 뒤 컷과 더한 길이(12초)를 지켜야 뒤 장면이 곡의 박자에 맞는다.
+    {2.5,
+     18.5,
+     {{1902.0, 642.0, 158.0},
+      {1897.0, 638.0, 158.0},
+      {1892.0, 634.0, 157.5},
+      {1887.0, 630.0, 157.0},
+      {1882.0, 626.0, 157.0}},
+     {{1395.0, 282.0, 150.0},
+      {1395.0, 282.0, 150.0},
+      {1395.0, 282.0, 150.0},
+      {1395.0, 282.0, 150.0},
+      {1395.0, 282.0, 150.0}},
+     SaluteFocus,
+     sizeof(SaluteFocus) / sizeof(SaluteFocus[0]),
+     SaluteAperture,
+     CrewExposureBias},
+    // 뒤 컷이다. 무릎을 꿇어 앞을 가리키면, 흐린 배경에서 전투기가 튀어 나간다. 선 자세부터 꿇은
+    // 자세까지 한 화면에 들어오므로 시선은 거의 움직이지 않는다.
+    {4.3,
+     26.0,
+     {{2034.0, -150.0, 126.0},
+      {2027.0, -145.0, 124.0},
+      {2020.0, -140.0, 122.0},
+      {2013.0, -135.0, 120.0},
+      {2006.0, -130.0, 118.0}},
+     {{1494.0, 280.0, 110.0},
+      {1496.0, 280.0, 108.0},
+      {1498.0, 280.0, 105.0},
+      {1500.0, 280.0, 103.0},
+      {1502.0, 280.0, 102.0}},
+     LungeFocus,
+     sizeof(LungeFocus) / sizeof(LungeFocus[0]),
+     LungeAperture,
+     CrewExposureBias},
     // 주기장 근접 장면이다. 망원으로 전투기 기수 너머 강습기를 보며 초점을 앞뒤로 옮긴다(DOF).
     {12.0,
      22.0,
@@ -290,11 +361,31 @@ ShowcaseTourPose SkyCarrierTourPoseAt(const rocks::Vec3d& origin, double seconds
     pose.rotation = rocks::Rotator<double>::FromDirection(look);
     pose.fieldOfView = shot.fieldOfView;
     if (shot.focusCount > 0) {
-        pose.lens = {FocusAt(shot, seconds, eye, look * (1.0 / look.Length())), ParkAperture,
-                     ParkSensorWidth};
+        pose.lens = {FocusAt(shot, seconds, eye, look * (1.0 / look.Length())), shot.aperture,
+                     ParkSensorWidth, shot.exposureBias};
     }
 
     return pose;
+}
+
+bool SkyCarrierPortraitOf(rocks::StringView name, const rocks::Vec3d& origin,
+                          SkyCarrierPortrait& out) noexcept {
+    for (const Portrait& portrait : Portraits) {
+        if (portrait.name != name) {
+            continue;
+        }
+
+        const rocks::Vec3d eye = At(portrait.eye);
+        const rocks::Vec3d look = At(portrait.target) - eye;
+        out.seconds = portrait.seconds;
+        out.pose.location = origin + eye;
+        out.pose.rotation = rocks::Rotator<double>::FromDirection(look);
+        out.pose.fieldOfView = portrait.fieldOfView;
+        out.pose.lens = {look.Length(), portrait.aperture, ParkSensorWidth, PortraitExposureBias};
+        return true;
+    }
+
+    return false;
 }
 
 rocks::Result<ShowcaseTourPose> SkyCarrierTourCamera::PoseAt(double seconds) noexcept {
@@ -312,7 +403,8 @@ rocks::Result<ShowcaseTourPose> SkyCarrierTourCamera::PoseAt(double seconds) noe
         }
     }
 
-    return rocks::Result<ShowcaseTourPose>::Success(SkyCarrierTourPoseAt(origin_, seconds));
+    return rocks::Result<ShowcaseTourPose>::Success(
+        still_ ? stillPose_ : SkyCarrierTourPoseAt(origin_, seconds));
 }
 
 void SkyCarrierTourCamera::OnTick(const rocks::TickContext& context) noexcept {
@@ -368,7 +460,7 @@ double SkyCarrierTourCamera::LapSeconds() const noexcept {
 }
 
 bool SkyCarrierTourCamera::CutsBetween(double from, double to) const noexcept {
-    return SkyCarrierTourShotAt(from) != SkyCarrierTourShotAt(to);
+    return !still_ && SkyCarrierTourShotAt(from) != SkyCarrierTourShotAt(to);
 }
 
 bool SkyCarrierTourCamera::CutsOnStart(double seconds) const noexcept {

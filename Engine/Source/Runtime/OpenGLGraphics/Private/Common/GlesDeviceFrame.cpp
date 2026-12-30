@@ -244,8 +244,7 @@ Result<void> GlesDevice::ReadPixels(TextureHandle handle, Span<uint8> out) noexc
 
     // RenderTarget 저장소의 첫 행이 이미지 위쪽이므로 뒤집지 않고 읽는다. sRGB 형식도 저장된
     // 값(인코딩된 byte)을 그대로 읽는다.
-    const TextureRecord copy = *record;
-    return ReadColorLevel(copy, 0, 0, out);
+    return ReadColorLevel(*record, 0, 0, out);
 }
 
 void GlesDevice::StartPass(const PassDesc& pass) noexcept {

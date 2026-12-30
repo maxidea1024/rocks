@@ -51,7 +51,25 @@ public:
     // 모자란 텍스처, 끝낸 뒤, 죽은 id도 참이다. 필요한 크기는 상주 계산이 정하므로 더한 직후에는
     // 거짓일 수 있다. 물체가 오래 바뀌지 않는 일을 막으려면 부르는 쪽이 기다리는 프레임 수에
     // 상한을 둔다.
+    // FixedSize 쓰임이 있는 사용자는 다르다: 자기 크기만큼만 기다리고, 그 크기 안에서 mip 수가 바뀔
+    // 때마다 다시 기다린다.
     virtual bool IsUserSettled(TextureUserId user, TextureUserId replaced) noexcept = 0;
+
+    // user가 FixedSize로 쓰는 텍스처를 다시 그려야 하는가다. 한 번 그려 두고 오래 쓰는 그림(가상
+    // 텍스처의 페이지)이 묻는다. 사용자를 더할 때와 참을 받을 때 그린 것으로 친다.
+    // 참인 때는 둘이다.
+    // - 그린 뒤로 mip이 늘었다.
+    // - 그린 뒤로 mip이 줄었다가 그만큼 또는 그 위로 돌아왔다. 줄어 있던 동안 그린 곳이 흐리다.
+    // 둘 다 자기 크기까지만 본다. 사용자의 텍스처가 모두 자리 잡은 뒤에 한 번만 참이고, 참을 주면
+    // 그렸다고 적는다. 줄기만 했거나 덜 돌아왔으면 거짓이다. 죽은 id도 거짓이다.
+    //
+    //   if (recorder.SharperRevision() != seen) {
+    //       seen = recorder.SharperRevision();
+    //       ...그림마다: if (recorder.TakeSharperTextures(user)) { 다시 그린다. }
+    //   }
+    virtual bool TakeSharperTextures(TextureUserId user) noexcept = 0;
+    // TakeSharperTextures가 참이 될 사용자가 생길 때마다 바뀐다. 같으면 묻지 않아도 된다.
+    virtual uint64 SharperRevision() const noexcept = 0;
 
     // 자리를 모르는 사용자(데칼, 후처리, UI 머티리얼 등)를 하나 더하고 뺀다. 오류: null
     // InvalidArgument, 끝낸 뒤 ShuttingDown, 할당 실패 OutOfMemory. 없는 것을 빼면 무시한다.

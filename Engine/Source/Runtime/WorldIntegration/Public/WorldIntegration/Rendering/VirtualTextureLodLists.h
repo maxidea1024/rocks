@@ -96,6 +96,28 @@ public:
         return false;
     }
 
+    // 준비된 LOD마다 visit(메시, 섹션 머티리얼)을 부른다. list가 None이면 무동작이다.
+    template <class Visitor>
+    void ForEachReadyLod(uint32 list, Visitor&& visit) const noexcept {
+        if (list == None) {
+            return;
+        }
+
+        const List& entry = *lists_[list];
+        for (const Lod& lod : entry.lods) {
+            if (lod.state == LodState::Ready) {
+                visit(lod.mesh, Span<const SceneMaterialRef>(
+                                    entry.materials.Data() + lod.firstMaterial, lod.materialCount));
+            }
+        }
+    }
+
+    // ForEachReadyLod가 줄 것이 달라질 때마다 바뀐다. 목록마다 달라서 같은 번호를 다시 쓰는 목록도
+    // 구분한다. None은 0이다.
+    uint64 RevisionOf(uint32 list) const noexcept {
+        return list != None ? lists_[list]->revision : 0;
+    }
+
     // 끝난 목록의 메시와 머티리얼이 모두 렌더러에 갔거나 이번 packet에 실렸는가다.
     bool IsSendable(uint32 list, const RenderSceneConnection& connection) const noexcept;
 
@@ -137,6 +159,7 @@ private:
 
         VirtualTextureLodSource source;
         uint32 users = 0;
+        uint64 revision = 0;
         bool complete = false;
         Array<Lod> lods;
         // 잡은 것만 있다. 머티리얼이 없거나 잡을 수 없는 섹션은 null이고, 실패한 머티리얼은 id만
@@ -162,6 +185,7 @@ private:
     // 사용자가 없어 Flush를 기다리는 목록이다.
     uint32 releasedCount_ = 0;
     uint32 liveCount_ = 0;
+    uint64 lastRevision_ = 0;
 };
 
 } // namespace rocks

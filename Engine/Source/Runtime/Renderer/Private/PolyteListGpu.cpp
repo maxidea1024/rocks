@@ -85,6 +85,9 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
         return Out::Success(out);
     }
 
+    // 색을 쓰는 pass는 칸을 더하지 않고 같은 셰이더가 삼각형과 voxel을 가른다(5.8.4절).
+    out.hasVoxelColumn = out.culled.hasVoxels && !inputs.everyBin;
+    out.columns += out.hasVoxelColumn ? 1u : 0u;
     const auto arguments = arguments_.AddArguments(frame, out.culled);
     if (!arguments) {
         return Out::Failure(arguments.Error());
@@ -104,10 +107,11 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     list.meshes = inputs.meshes;
     list.sections = inputs.sections;
     list.rasterArguments = arguments.Value();
-    list.columns = inputs.columns;
+    list.columns = out.columns;
     list.viewCount = static_cast<uint32>(inputs.views.Size());
     list.binRemap = out.binRemap;
     list.everyBin = inputs.everyBin;
+    list.voxels = out.culled.hasVoxels;
     const auto clusters = clusters_.AddClusters(frame, list);
     if (!clusters) {
         return Out::Failure(clusters.Error());

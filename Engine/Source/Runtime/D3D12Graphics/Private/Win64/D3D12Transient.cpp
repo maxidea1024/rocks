@@ -56,6 +56,23 @@ bool PlacedRangesOverlap(const PlacedRange& first, const PlacedRange& second) no
 // GetResourceAllocationInfo가 잘못된 설정에 돌려주는 크기다.
 constexpr uint64 InvalidAllocationBytes = NumericLimits<uint64>::Max();
 
+// heap이 그래픽 메모리에서 늦게 밀려나게 한다. 하위 16비트는 같은 등급 안의 순서이고 큰 heap이
+// 앞선다(크기 / 10 MiB — Windows의 기본 순서와 같다). 실패하면 기본 우선순위로 둔다.
+void PreferResidency(ID3D12Device* device, ID3D12Pageable* heap, uint64 bytes) noexcept {
+    ComRef<ID3D12Device1> device1;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(device1.Out())))) {
+        return;
+    }
+
+    constexpr uint64 SizeStep = 10ull << 20;
+    constexpr uint64 MaxSizeRank = 0xffffu;
+    const uint64 steps = bytes / SizeStep;
+    const uint32 rank = static_cast<uint32>(steps < MaxSizeRank ? steps : MaxSizeRank);
+    const auto priority = static_cast<D3D12_RESIDENCY_PRIORITY>(
+        static_cast<uint32>(D3D12_RESIDENCY_PRIORITY_HIGH) | rank);
+    (void)device1->SetResidencyPriority(1, &heap, &priority);
+}
+
 } // namespace
 
 // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation).
@@ -89,11 +106,11 @@ D3D12Device::CreateTransientHeap(const TransientHeapDesc& desc) noexcept {
     record.kind = desc.kind;
     const HRESULT created = device_->CreateHeap(&heapDesc, IID_PPV_ARGS(record.heap.Out()));
     if (FAILED(created)) {
-        auto failed = Fail("CreateHeap (transient heap)", created);
-        return Result<TransientHeapHandle>::Failure(
-            created == E_OUTOFMEMORY ? ErrorCode::OutOfMemory : failed.Error());
+        return FailWith<TransientHeapHandle>("CreateHeap (transient heap)", created);
     }
 
+    record.counted = CountedDeviceMemory(memoryCounter_, desc.bytes, false);
+    PreferResidency(device_.Get(), record.heap.Get(), desc.bytes);
     auto added = heaps_.TryAdd(Move(record));
     if (!added) {
         return Result<TransientHeapHandle>::Failure(added.Error());
@@ -120,7 +137,7 @@ void D3D12Device::RetireTransientHeap(TransientHeapHandle handle) noexcept {
         return;
     }
 
-    Defer(Move(record->heap), -1, -1);
+    Defer(Move(record->heap), -1, -1, -1, {}, Move(record->counted));
     auto removed = heaps_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -137,6 +154,40 @@ void D3D12Device::ReleasePlacement(SlotHandle slot) noexcept {
         auto removed = heaps_.TryRemove(slot);
         (void)removed;
     }
+}
+
+CountedDeviceMemory D3D12Device::CountMemory(const D3D12_RESOURCE_DESC& resource,
+                                             bool isStreamed) noexcept {
+    // 이미 만든 자원과 같은 설정이라 크기를 모른다는 답은 오지 않는다. 오면 세지 않는다.
+    const D3D12_RESOURCE_ALLOCATION_INFO info = device_->GetResourceAllocationInfo(0, 1, &resource);
+    return CountedDeviceMemory(memoryCounter_,
+                               info.SizeInBytes != InvalidAllocationBytes ? info.SizeInBytes : 0,
+                               isStreamed);
+}
+
+// 스레드 안전하다(아래 GetTexturePlacement와 같다). 이쪽은 Sampled 텍스처도 답한다.
+Result<uint64> D3D12Device::TextureAllocationBytes(const TextureDesc& desc) const noexcept {
+    // 초기 픽셀이 필요한 텍스처도 크기만 물을 수 있다.
+    TextureDesc empty = desc;
+    empty.deferredContents = desc.usage == TextureUsage::Sampled;
+    const TextureDescCheck check = CheckTextureDesc(empty, 0);
+    if (check.code != ErrorCode::None) {
+        return Result<uint64>::Failure(check.code);
+    }
+
+    const D3D12_RESOURCE_DESC resource = TextureResourceFor(empty);
+    const D3D12_RESOURCE_ALLOCATION_INFO info = device_->GetResourceAllocationInfo(0, 1, &resource);
+    return info.SizeInBytes != InvalidAllocationBytes
+               ? Result<uint64>::Success(info.SizeInBytes)
+               : Result<uint64>::Failure(ErrorCode::Unsupported);
+}
+
+DeviceMemoryUsage D3D12Device::QueryMemoryUsage() const noexcept {
+    return memoryCounter_.Usage();
+}
+
+uint64 D3D12Device::QueryMemoryBudget() const noexcept {
+    return dxgi::LocalMemoryBudget(adapter_.Get());
 }
 
 // 스레드 안전하다(장치 생성 뒤 바뀌지 않는 표와 GetResourceAllocationInfo만 쓴다).
@@ -305,8 +356,14 @@ bool D3D12Device::ActivatePlaced(SlotHandle heap, SlotHandle resource,
         }
     }
 
-    // 이미 활성이면 그 뒤 이 구간을 다른 자원이 쓰지 않았으므로 메모리가 그대로다.
-    if (acquired == nullptr || acquired->active) {
+    if (acquired == nullptr) {
+        return false;
+    }
+
+    // 이미 활성이면 그 뒤 이 구간을 다른 자원이 쓰지 않았으므로 메모리가 그대로다. 텍스처는 추적한
+    // 상태의 전이와 UAV barrier가 앞 기록과의 순서를 맞춘다. 버퍼는 추적이 기록마다 새로 시작하므로
+    // 활성이어도 barrier를 내 앞 기록의 사용을 기다린다(RenderBase 8절 "프레임 사이 heap 재사용").
+    if (acquired->active && record->kind != TransientHeapKind::Buffers) {
         return false;
     }
 

@@ -5,6 +5,7 @@
 #include "SandboxSky.h"
 #include "ScreenHost.h"
 #include "StreamingCellsView.h"
+#include "TextureStreamingCaptureOptions.h"
 
 #include <Base/Guid.h>
 #include <Core/Math/Transform.h>
@@ -34,6 +35,17 @@ struct EnginePadInjection {
 
 // `--inject-pad-after-hud-ready`를 받는 횟수다.
 inline constexpr rocks::usize MaxEnginePadInjections = 16;
+
+// 장면이 준비된 뒤 바꿀 설정 하나다(`--set-after-scene-ready N:<이름>=<값>`). 글자는 명령줄을
+// 가리킨다.
+struct EngineSettingStep {
+    rocks::uint64 frame = 0;
+    rocks::StringView name;
+    rocks::StringView value;
+};
+
+// `--set-after-scene-ready`를 받는 횟수다.
+inline constexpr rocks::usize MaxEngineSettingSteps = 8;
 
 // 실행 이름이다(모듈 이름 — Game 타깃 `Sandbox`, 소스 모드 Program 타깃 `SandboxSource`).
 // 충돌 보고 프로그램 이름·로그 호스트 이름·시작 단계 보정 대상 이름이 이것이라 두 실행의 값이
@@ -100,7 +112,7 @@ struct EngineHostOptions {
     rocks::uint64 showcaseTourStart = 0;
     // 공중 항모 데모의 투어가 시작 단추를 기다린다(`--showcase-wait-start`).
     bool showcaseWaitStart = false;
-    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–6)으로 연 채 시작한다(`--graphics-menu <1-6>` —
+    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–10)으로 연 채 시작한다(`--graphics-menu <1-10>` —
     // capture에도 보인다). 0이면 닫힌 채다.
     rocks::uint32 graphicsMenu = 0;
     // 그래픽스 옵션의 값을 하나씩 적용해 보고 끝낸다(`--graphics-options-check` —
@@ -153,6 +165,14 @@ struct EngineHostOptions {
     // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기(1000×600)로 바꾼다
     // (`--resize-at-frame N` — Docs/Design/Renderer 29.8절 RS6c resize 뒤 대조).
     rocks::uint64 resizeAtFrame = 0;
+    // 시험용: 장면이 준비된 프레임 R에서 이만큼 지난 프레임에 창 크기를 위와 같이 바꾼다
+    // (`--resize-after-scene-ready N` — Docs/Design/Renderer 57.7절). 0이면 쓰지 않는다. 2 이상이고
+    // captureAfterSceneReady가 있어야 한다(Main이 확인한다).
+    rocks::uint64 resizeAfterSceneReady = 0;
+    // 시험용: R에서 frame만큼 지난 프레임의 처음에 설정을 바꾼다(`--set-after-scene-ready
+    // N:<이름>=<값>` — Docs/Design/Renderer 57.7절). 같은 조건이다.
+    EngineSettingStep settingSteps[MaxEngineSettingSteps];
+    rocks::usize settingStepCount = 0;
     // 시험용: 기본 맵의 정육면체 꼭짓점에 디버그 글자를 띄운다(`--debug-text` — Docs/Design/
     // EngineRuntime 45.10절). 글자는 게임 HUD가 있어야 보인다.
     bool debugText = false;
@@ -161,8 +181,8 @@ struct EngineHostOptions {
     // 창 모드의 렌더 경로다(Docs/Design/RenderBase 18.5절 1항, `--graphics=`·`--no-render`).
     bool render = true;
     screen::ScreenBackend graphics = screen::ScreenBackend::Auto;
-    // API 검증 계층을 켠다(`--graphics-validation`).
-    bool graphicsValidation = false;
+    // API 검증 계층이다(`--graphics-validation`, `--gpu-validation`).
+    screen::ScreenValidation graphicsValidation = screen::ScreenValidation::Off;
     // 창 모드의 시작 화면(스플래시)을 띄우지 않는다(`--no-splash`, Docs/Design/SplashScreen 4절).
     bool noSplash = false;
     // 창을 화면에 띄우지 않는다(`--hidden-window` — 그리기·capture는 그대로 돌고 시작 화면도 없다).
@@ -172,6 +192,9 @@ struct EngineHostOptions {
     // 경로와 frames가 있어야 한다). 상태 패널은 끄고, captureFrame 번째 프레임부터 매 프레임
     // capture해 실행 뒤 마지막 것을 RGBA8 PNG로 쓴다(쓰지 못하면 실행 실패).
     const char* capturePath = nullptr;
+    // 생성 프레임의 PNG 경로다(`--capture-generated <path>`, Docs/Design/Renderer 57.7절).
+    // capturePath와 함께 쓰고, 담는 프레임도 같다. 생성한 프레임이 하나도 없으면 실행 실패다.
+    const char* captureGeneratedPath = nullptr;
     // 엔진의 최종 소리를 captureAudioSeconds초 녹음할 float WAV 경로다(`--capture-audio <wav>
     // --capture-audio-seconds N` — AudioEngineSubsystem::StartOutputCapture). 오디오 장치가
     // 준비되면 시작하고 파일을 쓴 뒤 엔진을 끝낸다. 시작하지 못했거나 그 전에 끝나면 실행 실패다.
@@ -216,14 +239,13 @@ struct EngineHostOptions {
     // captureAfterSceneReady가 있어야 한다(Main이 확인한다). 셀을 내리거나 올리지 못하면 실행
     // 실패(1)다.
     StreamingCellsView streamingCells = StreamingCellsView::None;
-    // 0이 아니면 장면이 준비된 뒤 텍스처 스트리밍의 mip을 이만큼 내렸다가 다시 올리고, 그때부터 K
-    // 프레임 뒤에 capture한다(`--texture-streaming-lower` — Docs/Design/TextureStreaming 5.9.2절).
-    // captureAfterSceneReady가 있어야 하고 streamingCells와 같이 쓰지 않는다(Main이 확인한다).
-    rocks::uint64 textureStreamingLower = 0;
-    // null이 아니면 찍은 프레임의 텍스처마다 mip 수를 이 파일에 쓴다(`--texture-streaming-report` —
-    // TextureStreamingCapture::WriteReport). 그 프레임에 스트리밍이 가라앉아 있지 않으면 실행
-    // 실패(1)다. captureAfterSceneReady가 있어야 한다.
-    const char* textureStreamingReport = nullptr;
+    // 장면이 준비된 뒤 텍스처 스트리밍을 움직이고 보고를 쓰는 일이다(Docs/Design/TextureStreaming
+    // 5.9.2·5.10.7절): `--texture-streaming-lower`, `--texture-streaming-sweep`,
+    // `--texture-streaming-pin`, `--texture-streaming-report`. 일을 마친 뒤부터 K 프레임을 세어
+    // 찍고, 찍은 프레임에 스트리밍이 가라앉아 있지 않으면 보고를 쓰는 실행은 실패(1)다.
+    // captureAfterSceneReady가 있어야 하고 streamingCells와 같이 쓰지 않는다. 앞의 셋은 많아야
+    // 하나이고, 왕복은 cameraPath와 같이 쓰지 않는다(Main이 확인한다).
+    TextureStreamingCaptureOptions textureStreaming;
     // 볼륨 라이트맵의 표본을 구로 보인다(`--volume-lightmap-samples` —
     // Docs/Design/Ignis 14.17.7절). 볼륨은 장면이 준비된 뒤에도 올라올 수 있으므로,
     // captureAfterSceneReady와 함께 쓰면 장면이 기다리는 것이 없을 때부터 K를 센다.

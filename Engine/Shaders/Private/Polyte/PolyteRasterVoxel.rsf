@@ -1,0 +1,26 @@
+// Polyte voxel cluster의 하드웨어 래스터다(엔진 셰이더 타입 PolyteRasterVoxelVertex·PolyteRasterVoxelPixel —
+// Docs/Design/Polyte 10.6.3절). 인스턴스 하나가 voxel 그리기 목록의 cluster 하나이고, brick마다 화면 사각형 하나를 그린다.
+// 맞은 칸은 PS가 픽셀 광선으로 찾는다.
+#include "/Engine/Private/Polyte/PolyteRasterBrickQuad.rsh"
+
+void PolyteRasterVoxelVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID,
+                             out float4 position : SV_Position, out PolyteVoxelVaryings varyings) {
+    const uint at = polyteStateRead.Load(PolyteStateMainHardwareVoxels * 4u) + instanceId;
+    const uint list = PolyteRaster.polyteRasterSize.z * PolyteItemWords;
+    const uint visible = polyteVisibleRead.Load((list + at * PolyteVoxelDrawWords) * 4u);
+    const PolyteVoxelCorner corner = LoadPolyteVoxelCorner(visible, vertexId);
+    position = corner.position;
+    varyings = corner.varyings;
+}
+
+// 사각형의 깊이가 brick의 가장 가까운 자리라 장면 깊이 시험이 보이는 칸을 버리지 않는다.
+[earlydepthstencil]
+void PolyteRasterVoxelPixel(float4 position : SV_Position, PolyteVoxelVaryings varyings) {
+    // visibility buffer는 view 사각형만 갖는다.
+    const uint origin = PolyteRaster.polyteRasterSize.w;
+    const uint2 pixel = uint2(position.xy) - uint2(origin & 0xFFFFu, origin >> 16u);
+    const float device = TracePolyteVoxelCorner(varyings, pixel);
+    if (device >= 0.0) {
+        InterlockedMax(polyteVisibility[pixel], EncodePolyteSurface(device, varyings.brick.brick.x));
+    }
+}

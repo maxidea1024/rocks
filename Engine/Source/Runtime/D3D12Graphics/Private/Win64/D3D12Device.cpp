@@ -6,6 +6,14 @@
 
 namespace rocks::graphics::d3d12 {
 
+namespace {
+
+// 기록 저장소를 기다린 일은 처음 몇 번과 그 뒤 일정한 횟수마다만 로그에 남긴다.
+constexpr uint64 AllocatorWaitReports = 8;
+constexpr uint64 AllocatorWaitEvery = 600;
+
+} // namespace
+
 D3D12Device::D3D12Device(Allocator& allocator) noexcept
     : adapterName_(allocator), lastError_(allocator), buffers_(allocator), textures_(allocator),
       pipelines_(allocator), swapChains_(allocator), heaps_(allocator), retired_(allocator),
@@ -27,11 +35,21 @@ D3D12Device::~D3D12Device() {
     if (!ownership_.IsOwner() && !ownership_.Acquire()) {
         platform::Fatal("graphics device destroyed while another thread owns it");
     }
+    // 표시 스레드는 graphics fence를 기다리므로 관찰 스레드보다 먼저 끝낸다.
+    for (SwapChainRecord& record : swapChains_) {
+        record.presenter.Reset();
+    }
+
     // 초기화가 staging pool 전에 실패했으면 아무것도 제출하지 않았다(WaitIdle의 회수가 pool을
     // 쓰므로 부르지 않는다).
     if (queue_ && fence_ && fenceEvent_ != nullptr && staging_) {
         auto idle = WaitIdle();
         (void)idle;
+        Log::Info(LogGraphicsD3D12,
+                  "D3D12 used {Allocators} graphics and {ComputeAllocators} compute command "
+                  "allocators; recording waited {Waits} and {ComputeWaits} times for one",
+                  allocators_.Size(), computeAllocators_.Size(), allocatorWaits_,
+                  computeAllocatorWaits_);
     }
     // 모든 제출이 끝났거나(WaitIdle) 장치가 제거되어 관찰 스레드가 곧 빠져나온다.
     timeline_.StopWatcher();
@@ -89,6 +107,13 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
         return Fail("CreateDXGIFactory2", factoryCreated);
     }
 
+    ComRef<IDXGIFactory5> factory5;
+    BOOL tearing = FALSE;
+    allowTearing_ = SUCCEEDED(factory_.TryQueryAs(factory5)) &&
+                    SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                                                            &tearing, sizeof(tearing))) &&
+                    tearing != FALSE;
+
     ComRef<IDXGIAdapter1> adapter;
     if (!desc.preferSoftware) {
         ComRef<IDXGIFactory6> factory6;
@@ -135,7 +160,8 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
     heapNotZeroed_ = SUCCEEDED(device_.TryQueryAs(device8));
 
     // 이름은 진단용이라 읽지 못해도(빈 이름) 장치 생성은 계속한다.
-    auto named = dxgi::AssignAdapterName(adapter.Get(), adapterName_);
+    adapter_ = Move(adapter);
+    auto named = dxgi::AssignAdapterName(adapter_.Get(), adapterName_);
     (void)named;
 
     if (validation_) {
@@ -215,7 +241,7 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
 
     // 장치 능력(GX1)과 형식 능력은 장치 수명 동안 바뀌지 않으므로 한 번 질의해
     // 둔다(Docs/Design/PixelFormat PF3). MSAA 표본 수가 2 이상이면 Multisample 능력이다.
-    caps_ = d3d12::QueryDeviceCaps(device_.Get(), adapter.Get(), featureLevel_);
+    caps_ = d3d12::QueryDeviceCaps(device_.Get(), adapter_.Get(), featureLevel_);
     // Tier 1.1을 알리는 장치가 이 인터페이스를 주지 않으면 광선 추적을 쓰지 않는다.
     caps_.features.rayQuery = caps_.features.rayQuery && SUCCEEDED(device_.TryQueryAs(device5_));
     for (uint32 number = 0; number <= MaxPixelFormatNumber; ++number) {
@@ -573,8 +599,13 @@ Result<void> D3D12Device::Fail(const char* stage, HRESULT result) noexcept {
     (void)assigned;
     failureTruncated_ = CopyStage(stage) || text.Truncated();
     failureResult_ = result;
-    return Result<void>::Failure(timeline_.IsLost() ? ErrorCode::Destroyed
-                                                    : ErrorCode::DependencyFailed);
+    if (timeline_.IsLost()) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    // 메모리가 모자란 것은 덜 쓰면 풀린다. 다른 실패와 구별되어야 부른 쪽이 줄이고 다시 한다.
+    return Result<void>::Failure(result == E_OUTOFMEMORY ? ErrorCode::OutOfMemory
+                                                         : ErrorCode::DependencyFailed);
 }
 
 // 실패한 stage 이름을 report용 칸에 복사한다. 잘렸으면 참이다.
@@ -714,13 +745,40 @@ Result<uint32> D3D12Device::PickCommandAllocator() noexcept {
     }
     // 소유 스레드만 GPU를 기다린다. 다른 스레드(생성·갱신)는 자리가 없으면 Busy다.
     if (oldest == NumericLimits<uint32>::Max() || !ownership_.IsOwner()) {
+        ReportAllocatorBusy();
         return Result<uint32>::Failure(ErrorCode::Busy);
     }
+    const uint64 start = platform::MonotonicNanoseconds();
     auto waited = WaitFenceOwner(allocators_[oldest].fenceValue);
+    ReportAllocatorWait("graphics", allocatorWaits_, platform::MonotonicNanoseconds() - start);
     if (!waited) {
         return Result<uint32>::Failure(waited.Error());
     }
     return Result<uint32>::Success(oldest);
+}
+
+void D3D12Device::ReportAllocatorWait(const char* queue, uint64& waits, uint64 elapsed) noexcept {
+    ++waits;
+    if (waits > AllocatorWaitReports && waits % AllocatorWaitEvery != 0) {
+        return;
+    }
+
+    Log::Warning(LogGraphicsD3D12,
+                 "Recording waited {Elapsed} us for the GPU ({Count} so far): all {Limit} {Queue} "
+                 "command allocators are in use",
+                 elapsed / 1'000u, waits, MaxCommandAllocators, queue);
+}
+
+void D3D12Device::ReportAllocatorBusy() noexcept {
+    ++allocatorBusy_;
+    if (allocatorBusy_ > AllocatorWaitReports && allocatorBusy_ % AllocatorWaitEvery != 0) {
+        return;
+    }
+
+    Log::Warning(LogGraphicsD3D12,
+                 "Recording failed as Busy ({Count} so far): all {Limit} command allocators are in "
+                 "use and this thread does not wait for the GPU",
+                 allocatorBusy_, MaxCommandAllocators);
 }
 
 // 소유 스레드가 value 완료를 직접 기다린다(업로드·readback·WaitIdle·저장소 재사용).
@@ -850,9 +908,11 @@ void* D3D12Device::Scratch(SIZE_T length) const noexcept {
 }
 
 void D3D12Device::RetireObject(ComRef<IUnknown>&& object, int64 srv, int64 rtv, int64 dsv,
-                               SlotHandle heap) noexcept {
+                               SlotHandle heap, CountedDeviceMemory&& counted) noexcept {
     Retired entry;
     entry.object = Move(object);
+    entry.counted = Move(counted);
+    entry.counted.BeginRetiring();
     // 제출된 작업은 모두 signal 뒤에 있으므로 마지막 signal 값이 끝나면 더 쓰지 않는다. 기록
     // 중이면 아직 제출하지 않은 프레임이 쓸 수 있으므로 그 프레임의 signal 값을 EndFrame에서
     // 정한다.

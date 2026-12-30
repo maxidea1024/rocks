@@ -117,6 +117,31 @@ Vec3d SplineMeshReference::DeformPoint(const Vec3d& point) const noexcept {
     return result;
 }
 
+SplineMeshPlacement SplineMeshReference::PlaceAround(const Vec3d& center,
+                                                     const Vec3d& extent) const noexcept {
+    SplineMeshPlacement placement;
+    placement.center = center;
+    placement.origin = center;
+    const double reach = extent[axis_];
+    if (!bends_ || !(reach > 0.0)) {
+        placement.origin = DeformPoint(center);
+        return placement;
+    }
+
+    const Slice middle = SliceAt(RatioAt(center[axis_]));
+    const Vec3d low = SliceAt(RatioAt(center[axis_] - reach)).origin;
+    const Vec3d high = SliceAt(RatioAt(center[axis_] + reach)).origin;
+    placement.origin = (low + high) * 0.5;
+    placement.axes[axis_] = (high - low) / (reach * 2.0);
+    for (uint32 step = 1; step < 3; ++step) {
+        const uint32 axis = (axis_ + step) % 3;
+        placement.axes[axis] = middle.axes[axis] * middle.scale[axis];
+        placement.origin = placement.origin + placement.axes[axis] * center[axis];
+    }
+
+    return placement;
+}
+
 void SplineMeshReference::BendBox(Vec3d& center, Vec3d& extent) const noexcept {
     if (!bends_) {
         return;

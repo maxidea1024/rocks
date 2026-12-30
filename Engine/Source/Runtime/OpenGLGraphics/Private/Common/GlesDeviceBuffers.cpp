@@ -290,7 +290,8 @@ void GlesDevice::ReleaseViewSource(const BufferViewRecord& view) noexcept {
             RetiredObject entry;
             entry.kind = RetiredKind::Buffer;
             entry.objects[0] = orphan.buffer;
-            Defer(entry);
+            entry.counted = Move(orphan.counted);
+            Defer(Move(entry));
             auto removed = orphanBuffers_.TryRemoveAtSwap(index);
             (void)removed;
         }
@@ -313,7 +314,7 @@ void GlesDevice::Retire(BufferViewHandle handle) noexcept {
         RetiredObject entry;
         entry.kind = RetiredKind::Texture;
         entry.objects[0] = record->texture;
-        Defer(entry);
+        Defer(Move(entry));
     }
 
     ReleaseViewSource(*record);

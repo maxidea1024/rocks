@@ -39,6 +39,8 @@ struct PolyteVisualizeImage {
     rocks::Span<const rocks::uint8> fallback;
     rocks::Color fallbackColor;
     // 음영을 재는 매끈한 구의 GPU Scene 행과, 카메라에서 본 중심(앞, 오른쪽, 위)이다.
+    // 구가 없으면 hasSphere가 거짓이다.
+    bool hasSphere = true;
     rocks::uint32 sphereRow = 0;
     rocks::Vec3d sphereCenter;
 };

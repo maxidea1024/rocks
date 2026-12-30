@@ -5,6 +5,7 @@
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Text/StringBuilder.h>
 #include <Object/ObjectRefs.h>
 #include <PlatformWindow/Window.h>
 
@@ -46,17 +47,20 @@ struct SkyCarrierDebug {
         Radia,
         DistanceField,
         PostProcess,
+        // 1이면 장면을 경로 추적으로 그린다. 보기 모드와 따로 고른다.
+        PathTracing,
         ItemCount
     };
 
-    rocks::uint32 values[ItemCount] = {0, 1, 3, 1, 1};
+    rocks::uint32 values[ItemCount] = {0, 1, 3, 1, 1, 0};
 };
 
 // 장면이 스스로 정한 후처리 값과 고른 값을 저장할 파일이다. 옵션창이 아무것도 고르지 않은 동안
 // 무엇이 켜져 있는지 안다.
 struct SkyCarrierGraphicsStart {
     const char* saveFile = "SkyCarrierGraphics.json";
-    // post.gi(0 끔, 1 SVOTI, 2 Radia)와 post.reflections(0 끔, 1 화면 공간, 2 Radia)다.
+    // post.gi(0 끔, 1 SVOTI, 2 Radia, 3 광선 추적)와 post.reflections(0 끔, 1 화면 공간, 2 Radia,
+    // 3 광선 추적)다.
     float globalIllumination = 0.0f;
     float reflections = 1.0f;
 };
@@ -122,6 +126,10 @@ public:
     bool IsOffered(rocks::usize option, rocks::usize choice) const noexcept;
     // 이 값의 조건(offeredWhen)을 초안에서 먼저 고른다. 조건이 없으면 아무것도 하지 않는다.
     void StageNeeds(rocks::usize option, rocks::usize choice) noexcept;
+    // 창에 보일 이름을 text에 쓴다. 표의 이름에 이 실행에서만 아는 것을 더한다: 업스케일러의
+    // 버전과, 화면 해상도 그대로 돌리는 품질 모드를 그 업스케일러가 부르는 이름(DLSS는 DLAA)이다.
+    void WriteLabel(rocks::usize option, rocks::usize choice,
+                    rocks::FixedStringBuilder& text) const noexcept;
     // 이 장치에서 쓸 수 없는 값이면 그 이유, 아니면 null이다.
     const char* Blocked(rocks::usize option, rocks::usize choice) const noexcept;
 

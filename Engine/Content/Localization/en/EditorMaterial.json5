@@ -140,9 +140,6 @@
     "MaterialEditor.Code.Chosen": {
       "source": "{Platform}, {Quality}"
     },
-    "MaterialEditor.Code.Copy": {
-      "source": "Copy"
-    },
     "MaterialEditor.Code.CopyToolTip": {
       "source": "Copies all HLSL code to the clipboard."
     },
@@ -175,9 +172,6 @@
     },
     "MaterialEditor.Commands.AllNodePreviewsToolTip": {
       "source": "All node previews are updated upon any change to the graph."
-    },
-    "MaterialEditor.Commands.Apply": {
-      "source": "Apply"
     },
     "MaterialEditor.Commands.ApplyToolTip": {
       "source": "Apply changes to original material and its use in the world."

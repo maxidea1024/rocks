@@ -8,6 +8,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
+#include <Gameplay/GameScreenState.h>
 #include <Input/InputEvent.h>
 #include <Input/InputState.h>
 #include <PlatformWindow/Window.h>
@@ -198,6 +199,9 @@ private:
     void RouteStateBeforePress(const ui::PointerEvent& event, Vec2 pixel) noexcept;
     // 게임이 청했으나 화면이나 창이 준비되지 않아 미룬 초점을 준다.
     void GiveRequestedFocus(ui::Application& app) noexcept;
+    // 화면의 크기와 커서를 게임에 넣는다(Docs/Design/EngineRuntime 20.5절). 초점이 없거나 메뉴가
+    // 입력을 가져가도 맞도록 거르기 전에 부른다. 세션 안에서 부른다.
+    void ShareScreen() noexcept;
     // 게임 화면 크기를 게임 UI에 알린다.
     void FitViewport() noexcept;
     // 바뀐 패드 상태를 deferred_ 끝에 더한다. 초점이 없으면 놓은 상태다.
@@ -223,6 +227,8 @@ private:
     GameViewportUiSubsystem* viewports_ = nullptr;
     GameInstanceClient* client_ = nullptr;
     SharedPtr<TryoutGameView> view_;
+    // 거르기 전 이벤트로 따라간 커서다. 크기는 넣을 때 채운다.
+    GameScreenState gameScreen_;
 
     // 게임 프레임 안에서 온 이벤트다. 다음 Pump가 온 차례대로 거른다.
     Array<input::InputEvent> deferred_;

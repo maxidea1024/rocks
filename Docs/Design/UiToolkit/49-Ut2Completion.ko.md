@@ -64,7 +64,7 @@ UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`
         - ppem은 최종 모드가 Msdf면 msdfPpem, 아니면 sdfPpem에서 level로 고른다(1 이하 low, 3 이상 high, 나머지 medium).
       - 정책이 바뀌면 `ShapingGeneration`이 오르고 UiWindowSet이 모든 창의 셰이핑을 무효로 해 다음 배치가 새 방식의 글리프를 쓴다. 같은 정책이면 아무것도 하지 않는다. UE는 모드·해상도 CVar를 FontFace `PostLoad`·`PostEditChangeProperty` 때만 반영하고(`FontFace.cpp` 384–425행 `UpdateDeviceRasterizationSettings` 호출처), 켜기 CVar만 바뀔 때 cache flush를 요청한다(`OnSlateSdfTextEnablementChanged`). Rocks는 세 값 모두 다음 그리기부터 반영한다 — 20.12절 의도한 차이(리뷰 L2).
       - 옛 모드·ppem의 cache 항목은 그대로 남는다(키가 달라 다시 쓰이지 않는다). FontText는 지금 `GlyphCache::AdvanceFrame`을 부르지 않아 프레임 경계 flush가 없다. 그래서 정책 변경이 flush를 요청해도 비워지지 않는다. flush 연결은 UT2 밖으로 남긴다(49.6절).
-      - 프로젝트 설정 `ui.font.distance_field_rasterization`(UE `bEnableDistanceFieldFontRasterization`)은 쿠킹 geometry와 함께 FT3이 더한다. 그 전에는 face 설정과 CVar 둘로 정한다.
+      - 프로젝트 설정(UE `bEnableDistanceFieldFontRasterization`)에 대응하는 설정은 두지 않는다. face 설정과 CVar 둘로 정한다(Font 14.8절).
     - **UO1b2 거리장 글리프 기록.**
       - FontText는 셰이핑 때 face 모드로 `GlyphKey::mode`·`distanceFieldPpem`을 채운다(배율 1, 외곽선 없음).
       - cache가 거리장 글리프를 주면 `PaintGlyph`를 다음처럼 채운다.

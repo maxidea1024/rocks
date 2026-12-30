@@ -1438,11 +1438,12 @@ float ObjectShadowWeight(uint base, float3 P, uint objectReceiver, bool isMasked
 
 // 광원 하나의 구운 그림자 항이다(UE GetShadowTermsBase — DeferredLightingCommon.ush:90–155, 30.6.6절 RS7e2b).
 struct ForwardStaticShadow {
-    // 구운 mask 값이다(mask를 쓰지 않는 광원이나 구운 조명이 없는 화소는 1).
+    // 구운 mask 값이다. mask가 없는 화소면 볼륨 라이트맵의 태양 가림이고, 그것도 없으면 1이다.
     float shadow;
     // directional에서 동적 그림자가 구운 값으로 넘어간 비율이다(0 = 동적, 1 = 구운 값). mask를 쓰지 않으면 0이다.
     float fade;
-    // shadow가 이 화소의 구운 mask인가다. 아니면 구운 물체의 그림자를 그림자 view에서 읽는다(RS7e2c).
+    // shadow가 이 화소의 구운 mask인가다. 아니면 구운 물체의 그림자를 그림자 view에서 읽고, 그 view가 덮지 않은 몫만
+    // shadow다(RS7e2c).
     bool isMasked;
 };
 
@@ -1485,6 +1486,9 @@ ForwardStaticShadow EvaluateForwardStaticShadow(ForwardLight light, ShadingParam
         if (HasForwardStaticShadowMask(light, shading)) {
             result.shadow = dot(shading.staticShadows, light.staticShadowChannel);
             result.isMasked = true;
+        } else if (shading.hasVolumeSunShadow && light.kind == ForwardLightKindDirectional &&
+                   light.staticShadowChannel.x > 0.0) {
+            result.shadow = shading.staticShadows.x;
         }
 
         result.fade = ForwardStaticShadowFade(light, viewDepth);
@@ -1504,7 +1508,8 @@ ForwardStaticShadow EvaluateForwardStaticShadow(ForwardLight light, ShadingParam
 // GetShadowTerms).
 //
 // 정적 항(30.6.6절 RS7e2c)은 구운 mask가 있는 화소면 mask이고, 없으면 구운 물체만 그린 그림자다. 그 그림자는 local이면
-// 동적 view 뒤에 같은 수만큼 있는 view이고, directional이면 물체별 그림자 사이의 preshadow다.
+// 동적 view 뒤에 같은 수만큼 있는 view이고, directional이면 물체별 그림자 사이의 preshadow다. directional에서 preshadow가
+// 덮지 않은 몫은 baked.shadow다(30.6.6절 "볼륨이 메우는 몫").
 float3 ForwardLightShadowTerms(ForwardLight light, float3 P, float3 N, float viewDepth, float NoL,
                                float subsurfaceDensity, ForwardProfileTransmission transmission, bool opticalDepth,
                                bool overBlurCorrection, uint objectReceiver, ForwardStaticShadow baked) {
@@ -1575,6 +1580,10 @@ float3 ForwardLightShadowTerms(ForwardLight light, float3 P, float3 N, float vie
     const uint extras = directional ? objects : (readsStaticViews ? light.shadowCount : 0u);
     const uint firstExtra = light.shadowFirst + light.shadowCount * ShadowViewFloat4Count;
     float2 objectShadow = float2(1.0, 1.0);
+    // 화소를 덮는 정적 그림자의 무게 × 값(x 표면, y SSS), 무게의 합, 무게의 최댓값이다.
+    float2 staticSum = float2(0.0, 0.0);
+    float staticWeight = 0.0;
+    float staticCoverage = 0.0;
     [loop] for (uint step = 0u; step < views + extras; ++step) {
         const bool isExtra = step >= views;
         const uint base =
@@ -1587,7 +1596,9 @@ float3 ForwardLightShadowTerms(ForwardLight light, float3 P, float3 N, float vie
             const float2 value = ShadowViewVisibility(base, P, light, NoL, subsurfaceDensity, transmission,
                                                       opticalDepth, overBlurCorrection);
             if (isStatic) {
-                baseline = min(baseline, lerp(float2(1.0, 1.0), value, weight));
+                staticSum += value * weight;
+                staticWeight += weight;
+                staticCoverage = max(staticCoverage, weight);
                 thickness = min(thickness, lerp(1.0, value.y, weight));
             } else if (isExtra) {
                 objectShadow = min(objectShadow, lerp(float2(1.0, 1.0), value, weight));
@@ -1599,6 +1610,10 @@ float3 ForwardLightShadowTerms(ForwardLight light, float3 P, float3 N, float vie
 
     if (views == 1u && blend > 0.0) {
         shadow = lerp(shadow, float2(1.0, 1.0), blend);
+    }
+
+    if (staticWeight > 0.0) {
+        baseline = lerp(baseline, staticSum / staticWeight, staticCoverage);
     }
 
     // z는 UE TransmissionShadow다: 동적 그림자가 구운 값으로 넘어가는 비율도 받는다. 두께로 쓰는 y는 받지 않는다.
@@ -1662,11 +1677,15 @@ bool LoadRayShadow(ForwardLight light, float4 svPosition, out float2 shadow) {
 
 // 광선 추적 그림자를 구운 항과 합친다(x 표면, y SSS, z 투과 몫 — ForwardLightShadowTerms와 같은 뜻). 광선은 굽지 않은
 // 물체와 구운 물체를 모두 보므로, 구운 mask가 있는 화소만 그 값을 섞거나 곱한다(UE GetShadowTerms — LightAttenuation
-// 자리에 광선의 값이 온다).
+// 자리에 광선의 값이 온다). UE는 mask가 없는 화소에도 거리에 따라 1을 섞어, 먼 이동 물체가 그늘에서 밝다.
 float3 ForwardRayShadowTerms(ForwardLight light, float2 rayShadow, ForwardStaticShadow baked) {
-    const float2 blended = light.kind == ForwardLightKindDirectional
-                               ? lerp(rayShadow, float2(baked.shadow, baked.shadow), baked.fade)
-                               : rayShadow * baked.shadow;
+    float2 blended = rayShadow;
+    if (baked.isMasked) {
+        blended = light.kind == ForwardLightKindDirectional
+                      ? lerp(rayShadow, float2(baked.shadow, baked.shadow), baked.fade)
+                      : rayShadow * baked.shadow;
+    }
+
     return float3(blended.x, rayShadow.y, blended.y);
 }
 #endif
@@ -1830,8 +1849,9 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
 #endif
 #if TOON_SHADING
     } else if (shading.shadingModel == ShadingModelToon) {
-        // 투과율은 거리 기반 그림자(shadow.y)다. 접촉·반투명 그림자는 반사에만 건다(UE).
-        terms = ForwardToonBxDF(bxdfShading, N, V, area, shadow.y, toonRampWeight);
+        // 투과율은 거리 기반 그림자(shadow.y)와 구운 그림자까지 든 투과 몫(shadow.z)의 작은 쪽이다(30.6.6절). 접촉·반투명
+        // 그림자는 반사에만 건다(UE).
+        terms = ForwardToonBxDF(bxdfShading, N, V, area, min(shadow.y, shadow.z), toonRampWeight);
         transmissionShadow = 1.0;
 #endif
     } else {

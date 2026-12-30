@@ -140,8 +140,8 @@ internal static class MetaProbeIdentity
         ["probe::Leaf::low", "probe::Leaf::plain", "probe::Value::zeta", "probe::Value::local", "probe::Value::jump", "probe::Value::aim",
             "probe::Value::open", "probe::Value::gold", .. Enumerable.Range(0, 257).Select(index => $"probe::Value::f{index}")];
 
-    // RPC 시험(MetaTests.Rpc)의 함수다.
-    private static readonly string[] RpcFunctions = ["probe::Value::Aim", "probe::Value::Blink", "probe::Value::Boom", "probe::Value::Plain", "probe::Child::Extra"];
+    // RPC 시험(MetaTests.Rpc)의 함수다. 함께 쓰는 Value::Plain은 EditorButtonFunctions가 등록한다(같은 이름은 한 번만).
+    private static readonly string[] RpcFunctions = ["probe::Value::Aim", "probe::Value::Blink", "probe::Value::Boom", "probe::Child::Extra"];
 
     public static void Create(string path)
     {

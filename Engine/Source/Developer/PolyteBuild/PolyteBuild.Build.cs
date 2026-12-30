@@ -20,7 +20,8 @@ public sealed class PolyteBuild : EngineModuleRules
     protected override string[] PublicDependencies => ["Core", "Task", "PolyteData"];
 
     // MeshReduction: triangle reduction, cluster building and grouping. RenderBase: LcgFractionStream, the random sequence of UE that keeps
-    // the widened edges of foliage cards from looking alike. DeterministicMath: the tangent angle and the size average of the automatic
-    // precision. PolyteData also has the vertex value codec and the page reader, which the tests check the encoder with.
-    protected override string[] PrivateDependencies => ["MeshReduction", "RenderBase", "DeterministicMath"];
+    // the widened edges of foliage cards from looking alike. MeshRepresentation: the ray query of the source mesh that voxels are measured
+    // with. DeterministicMath: the tangent angle and the size average of the automatic precision. PolyteData also has the vertex value codec
+    // and the page reader, which the tests check the encoder with.
+    protected override string[] PrivateDependencies => ["MeshReduction", "MeshRepresentation", "RenderBase", "DeterministicMath"];
 }

@@ -137,6 +137,7 @@ PS는 색 대상 없이 visibility buffer에 `InterlockedMax`한다. 장면 깊�
 | 2 | `PolyteRasterArgsCompute` | 이번 단계에 더해진 두 구간으로 간접 dispatch와 간접 그리기 인자를 만든다. Main의 구간은 0부터이고 Post는 Main이 적어 둔 두 카운터부터다 |
 | 3 | `PolyteRasterSoftwareCompute` | 목록 앞쪽 cluster마다 group 하나 |
 | 4 | `PolyteRasterHardwareVertex`·`Pixel` | 목록 뒤쪽 cluster마다 인스턴스 하나 |
+| 5 | `PolyteRasterVoxelVertex`·`Pixel` | voxel을 가진 메시가 그릴 후보에 있을 때만. 하드웨어 쪽 voxel cluster마다 인스턴스 하나([10.6.3절](10-Voxel.ko.md)) |
 
 Group 수가 65535를 넘을 수 있으므로 인자는 `ComputeDispatch.rsh`의 접기 규칙을 쓴다. 한 번의 래스터는 view 하나다. 그림자처럼 view가 여럿인 경우는 5.8절이다. culling 객체는 한 프레임에 여러 view가 차례로 쓰고, 카운터는 프레임마다 view 하나씩 돌아가며 읽는다.
 
@@ -219,6 +220,8 @@ culling은 view 여럿을 한 번에 받는다(5.2절). HZB가 없으므로 단�
 
 `polyteBinRemap`은 bin 번호를 칸으로 바꾸는 표다. 이 pass에서 머티리얼 셰이더가 필요 없는 bin은 칸 0으로 간다. 예를 들어 그림자는 pixel depth offset을 쓰지 않으므로, 그것만 쓰는 머티리얼은 고정 기능으로 그린다. 칸은 이 호출의 view들이 실제로 쓰고 이 pass의 머티리얼 셰이더가 필요한 bin에만 준다. 그래서 표의 크기가 장면의 머티리얼 수가 아니라 그 수에 비례한다.
 
+voxel을 가진 메시가 있으면 view마다 칸을 하나 더하고 마지막 칸에 voxel cluster를 모은다(10.6.5절).
+
 목록의 끝을 세는 word는 표 뒤에 줄 하나를 더 두고 거기에 둔다. 칸 0도 목록을 갖기 때문이다.
 
 변위 한도가 없는 WPO의 인스턴스는 여기서도 "늘 보임"이다. 그러지 않으면 변위 전의 상자가 그림자 타일이나 화면 밖에 있을 때 안으로 움직인 부분이 빠진다. custom depth를 켰다는 까닭만으로는 세우지 않는다.
@@ -281,11 +284,13 @@ Radia는 이번 프레임에 찍을 카드 페이지마다 직교 카메라로 �
 
 **후보.** `BuildRadiaCaptureDraws`가 찍을 행을 모을 때 나눈다. 묶음의 view 가운데 Polyte를 그리는 것이 있고(PYD37과 같은 조건) 그 행을 Polyte로 그릴 수 있으면, 보통 메시의 묶음 대신 GPU Scene 행과 셰이딩 bin 목록을 적는다. 인스턴스 묶음의 카드는 주인 인스턴스 하나의 행이다.
 
-**view.** 페이지 하나가 culling view 하나다. 카메라는 `RadiaCardView`이고 크기는 페이지의 texel 수라서 삼각형의 모서리가 texel 하나쯤 되게 고른다(UE `NaniteLODScaleFactor` 1). 가림은 보지 않는다. 모든 페이지를 culling 한 번, 목록 한 번으로 고른다. culling 한 번이 받는 view는 4096개이므로, 프레임마다 모두 다시 찍는 설정 등으로 페이지가 그보다 많으면 넘는 물체는 보통 메시로 찍는다.
+**view.** 페이지 하나가 culling view 하나다. 카메라는 `RadiaCardView`이고 크기는 페이지의 texel 수라서 삼각형의 모서리가 texel 하나쯤 되게 고른다(UE `NaniteLODScaleFactor` 1). 이 크기는 화면의 `render.polyte.max_pixels_per_edge`를 따르지 않는다(`PolyteCardSettingsOf`, PYD72). UE는 두 값을 곱하지만, 그러면 화면의 상세도를 낮출 때 카드에서 가는 발광 띠가 단순화로 사라져 장면 전체가 어두워진다. 라이팅 룸에서 4픽셀로 낮추자 발광 띠 둘레의 밝기가 118에서 85로 떨어졌다. 카드는 프레임마다 몇 장만 찍으므로 상세도를 낮춰 얻는 것도 거의 없다(GTX 1060, 라이팅 룸 720p Low에서 4픽셀일 때 프레임당 평균 0.16 ms, 1픽셀일 때 0.17–0.18 ms). 변위 표면을 나누는 크기도 `maxPixelsPerEdge × dicingRate`라서, 화면의 값이 1보다 크면 변위 메시의 카드도 화면보다 잘게 나뉜다. 자리가 모자라 낮춘 화질(4.5절)은 따른다. 가림은 보지 않는다. 모든 페이지를 culling 한 번, 목록 한 번으로 고른다. culling 한 번이 받는 view는 4096개이므로, 프레임마다 모두 다시 찍는 설정 등으로 페이지가 그보다 많으면 넘는 물체는 보통 메시로 찍는다.
 
 **칸.** 이 pass는 깊이만이 아니라 색을 쓰므로 고정 기능 칸이 없다. 섹션마다 자기 머티리얼의 칸에 든다: 목록을 만들 때 `PolyteListEveryBin`을 켜면 깊이를 정하지 않는 머티리얼도 `polyteBinRemap`의 칸으로 간다(PYD41). 칸 0에는 base pass에 그리지 않는 섹션만 남고 그리지 않는다.
 
 **셰이더.** 머티리얼 셰이더 `PolyteRadiaCardVertex`와 `PolyteRadiaCardPixel`이다. 표면 값은 보통 메시의 캡처와 같은 함수(`Radia/RadiaCardSurface.rsh`)다. 그래서 WPO를 더하지 않고 마스크로 버리지 않는다. 거리장이 그렇게 만들어졌기 때문이다. 뒷면은 PS가 섹션마다 버린다. 불투명과 마스크 머티리얼이면 늘 컴파일하고, `Polyte` 판의 다른 pass처럼 빠지면 대체 메시로 간다.
+
+voxel cluster도 같은 칸에 들고, 셰이더가 cluster마다 삼각형과 brick을 가른다(10.6.5절).
 
 **그리기.** 보통 메시의 캡처 pass 뒤에 같은 대상에 이어서 한다(`RendererPolyteListPass.cpp`). 목록과 카운터는 그림자, 장면 view와 따로 갖는다. 그리지 못하면 PYD24를 따르고, 그 카드는 다시 찍기 목록에 넣는다(RDD45).
 

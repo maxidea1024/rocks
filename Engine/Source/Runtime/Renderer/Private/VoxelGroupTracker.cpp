@@ -193,7 +193,7 @@ void VoxelGroupTracker::ReadValues(const RenderScene& scene, uint32 row,
     out.tracked = true;
     out.localToWorld = scene.LocalToWorld(row);
     out.local = scene.LocalBounds(row);
-    out.mesh = scene.Mesh(row);
+    out.mesh = scene.IndirectMesh(row);
     out.worldOffsetExtent = scene.WorldOffsetExtent(row);
     out.generation = scene.Generation(row);
     out.movable = (scene.Flags(row) & RenderInstanceMovable) != 0;

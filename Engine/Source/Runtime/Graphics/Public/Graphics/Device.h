@@ -540,6 +540,76 @@ public:
     virtual Result<void> SetSwapChainColorSpace(SwapChainHandle swapChain,
                                                 SwapChainColorSpace colorSpace) noexcept = 0;
 
+    // 스왑체인을 내보내는 방식을 바꾼다(Renderer 57.6절 — 프레임 생성). 만든 직후는 Direct다. GPU를
+    // 비우고 스왑체인을 다시 만들므로 호출 규칙은 ResizeSwapChain과 같고 내용은 정의되지 않는다.
+    // handle은 그대로다. 지금과 같은 값이면 아무것도 하지 않고 성공이다.
+    //
+    // Paced에서는 BeginFrame이 InvalidArgument다. 대신 프레임마다 쌍을 빌려 두 장을 그린다.
+    // 실패: 없는 값 InvalidArgument, 기록 중이거나 쌍을 빌린 채면 Busy, stale handle StaleHandle,
+    // DeviceFeatures::pacedPresent가 거짓이면 Unsupported. 실패하면 앞 방식을 그대로 쓴다.
+    //
+    // 사용 예:
+    //   device.SetSwapChainPresentMode(swapChain, SwapChainPresentMode::Paced);
+    //   // 프레임마다:
+    //   auto pair = device.AcquirePacedFrame(swapChain);   // 표시가 밀렸으면 기다린다
+    //   ... pair.Value().generated와 rendered에 합성을 기록한다(BeginPass) ...
+    //   auto fence = device.EndFrame();
+    //   device.PresentPaced(swapChain, {.ready = fence.Value(), .hasGenerated = true});
+    virtual Result<void> SetSwapChainPresentMode(SwapChainHandle swapChain,
+                                                 SwapChainPresentMode mode) noexcept {
+        (void)swapChain;
+        (void)mode;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 표시 텍스처 한 쌍을 빌린다. 쌍은 둘이며, 둘 다 표시를 기다리는 중이면 하나가 돌아올 때까지
+    // 기다린다. 소유 스레드에서 기록 밖에 부른다. 크기·색 공간·방식을 바꾸면 앞의 handle은 쓸 수
+    // 없다.
+    // 실패: Direct인 스왑체인 InvalidArgument, 이미 빌렸거나 기록 중이면 Busy, stale handle
+    // StaleHandle. 앞 프레임의 표시가 실패했으면 그 오류(한 번 돌려주고 지운다 — 다시 부르면
+    // 이어진다), 장치 손실 Destroyed.
+    virtual Result<PacedFrame> AcquirePacedFrame(SwapChainHandle swapChain) noexcept {
+        (void)swapChain;
+        return Result<PacedFrame>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 빌린 쌍을 표시 스레드에 넘기고 바로 돌아온다. 생성 프레임, 그린 프레임 차례로 나간다. 표시
+    // 스레드가 두 텍스처의 상태를 스스로 바꾸고 되돌리므로 어느 상태로 끝내도 된다.
+    // 실패: 빌린 쌍이 없거나 ready가 null·다른 queue의 지점 InvalidArgument, 다른 장치의 지점
+    // WrongContext, 갈무리 텍스처의 크기·형식·용도가 다르면 InvalidArgument, 기록 중 Busy, stale
+    // handle StaleHandle, 장치 손실 Destroyed. 실패하면 쌍은 빌린 채다.
+    virtual Result<void> PresentPaced(SwapChainHandle swapChain,
+                                      const PacedPresentDesc& desc) noexcept {
+        (void)swapChain;
+        (void)desc;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 빌린 쌍을 내보내지 않고 돌려준다(그래프가 실패한 프레임). 실패: 빌린 쌍이 없으면
+    // InvalidArgument, stale handle StaleHandle.
+    virtual Result<void> ReleasePacedFrame(SwapChainHandle swapChain) noexcept {
+        (void)swapChain;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 스왑체인의 표시 기록이다. 소유 스레드에서 부른다. 두 표시 방식이 같은 자로 재므로 프레임
+    // 생성의 켬·끔을 비교할 수 있다. 실패: stale handle StaleHandle, 기록하지 않는 backend
+    // Unsupported.
+    virtual Result<PresentStatistics> GetPresentStatistics(SwapChainHandle swapChain) noexcept {
+        (void)swapChain;
+        return Result<PresentStatistics>::Failure(ErrorCode::Unsupported);
+    }
+
+    // Direct 스왑체인의 다음 present가 담은 입력을 읽은 시각(ns, platform::MonotonicNanoseconds)을
+    // 알린다. present 하나에만 쓰고 지운다. Paced는 PacedPresentDesc::inputTime으로 알린다. 소유
+    // 스레드에서 부른다. 실패: Paced인 스왑체인 InvalidArgument, stale handle StaleHandle, 기록하지
+    // 않는 backend Unsupported.
+    virtual Result<void> SetPresentInputTime(SwapChainHandle swapChain, uint64 inputTime) noexcept {
+        (void)swapChain;
+        (void)inputTime;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     // 창이 가장 많이 걸친 화면이다. 창을 옮기거나 OS 설정에서 HDR을 켜고 끄면 값이 바뀌므로
     // 다시 묻는다. 소유 스레드에서 부르고 기록 중에도 된다. 화면의 휘도와 원색은 D3D만 안다.
     // Vulkan은 표면이 HDR10을 받는지만 알리고 나머지는 기본값이다.
@@ -636,6 +706,39 @@ public:
     // UE처럼 AnisotropicLinear로 만든다, DeviceFeatures::anisotropicPointFilter).
     virtual Result<TextureHandle> CreateTexture(const TextureDesc& desc,
                                                 Span<const uint8> pixels) noexcept = 0;
+
+    // --- 장치 메모리(RenderBase 4.4절 GX14, TextureStreaming 5.10.1절) ---
+    //
+    // 사용 예(만들기 전에 자리가 있는지 본다):
+    //   auto bytes = device.TextureAllocationBytes(desc);
+    //   const uint64 needed = bytes ? bytes.Value() : TextureDataBytes(desc);
+    //   const DeviceMemoryUsage usage = device.QueryMemoryUsage();
+    //   const uint64 budget = device.QueryMemoryBudget();
+    //   const bool fits = budget == 0 ||
+    //                     usage.streamedTextureBytes + usage.otherBytes + needed <= budget;
+
+    // desc로 텍스처를 만들면 차지할 바이트다. 만들지 않고 묻기만 한다. 장치가 할당 단위(보통
+    // 64 KiB)로 올린 값이라 mip 데이터의 합보다 크다. 실패: desc가 규칙에 어긋나면
+    // InvalidArgument, 장치가 답할 수 없으면(D3D11, OpenGL ES) Unsupported이고 이때는
+    // TextureDataBytes를 쓴다. 스레드 안전.
+    virtual Result<uint64> TextureAllocationBytes(const TextureDesc& desc) const noexcept {
+        (void)desc;
+        return Result<uint64>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 이 장치가 쓰고 있는 장치 메모리다. 원자 변수를 읽을 뿐이라 프레임마다 불러도 된다. 텍스처를
+    // 만든 스레드가 그것을 알린 뒤에 부르면 그 텍스처가 들어 있다. 세지 않는 backend는 모두 0이다.
+    // 스레드 안전.
+    virtual DeviceMemoryUsage QueryMemoryUsage() const noexcept {
+        return {};
+    }
+
+    // 운영체제가 지금 이 프로세스에 허락한 장치 메모리다(byte). 다른 프로그램이 장치 메모리를 쓰면
+    // 줄어든다. 알 수 없으면 0이다(OpenGL ES). 드라이버에 묻는 호출이라 프레임마다 부르지 않는다.
+    // 스레드 안전.
+    virtual uint64 QueryMemoryBudget() const noexcept {
+        return 0;
+    }
 
     // 이 장치에서 format이 가진 능력이다(Docs/Design/PixelFormat 7·8절, 장치 생성 때 정해지고
     // 바뀌지 않는다). backend가 대응하지 않는 형식은 None이다. 스레드 안전.
@@ -797,7 +900,8 @@ public:
     //
     // 실패: stale handle StaleHandle, load Load인데 그 스왑체인에 그리는 중인 프레임이
     // 없으면(present 뒤·처음·크기 변경 뒤) InvalidArgument, 크기 변경 실패로 버퍼가 없으면
-    // DependencyFailed, 기록 중 Busy, 장치 손실 Destroyed.
+    // DependencyFailed, 기록 중 Busy, 장치 손실 Destroyed. Paced인
+    // 스왑체인(SetSwapChainPresentMode)은 InvalidArgument다.
     virtual Result<CommandContext*> BeginFrame(const SwapChainPassDesc& desc) noexcept = 0;
 
     // 스왑체인의 다음 백버퍼에 clear로 그리기를 시작하고 EndFrame에서 present한다(BeginFrame의

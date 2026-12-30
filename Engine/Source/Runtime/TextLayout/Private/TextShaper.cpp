@@ -3,6 +3,7 @@
 #include "ShapeDirectionalRun.h"
 
 #include <Core/Text/Unicode.h>
+#include <TextLayout/LostFaceRetry.h>
 #include <TextLayout/TextShaper.h>
 #include <TextLayout/Utf8.h>
 
@@ -118,16 +119,19 @@ Result<void> ShapeText(TextBackend& backend, ResolvedCompositeFont& font, String
         return found;
     }
 
-    for (const BidiRun& bidi : bidiRuns.View()) {
-        if (auto shaped = detail::ShapeDirectionalRun(
-                backend, font, utf8, bidi.start, bidi.start + bidi.length, bidi.rightToLeft,
-                graphemeEnds.View(), options, font.Culture(), false, out);
-            !shaped) {
-            return shaped;
+    return RetryLostFaces(font.Faces(), [&]() noexcept -> Result<void> {
+        out.Clear();
+        for (const BidiRun& bidi : bidiRuns.View()) {
+            if (auto shaped = detail::ShapeDirectionalRun(
+                    backend, font, utf8, bidi.start, bidi.start + bidi.length, bidi.rightToLeft,
+                    graphemeEnds.View(), options, font.Culture(), false, out);
+                !shaped) {
+                return shaped;
+            }
         }
-    }
 
-    return Result<void>::Success();
+        return Result<void>::Success();
+    });
 }
 
 } // namespace rocks::text

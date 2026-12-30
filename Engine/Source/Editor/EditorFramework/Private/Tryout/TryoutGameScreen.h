@@ -97,6 +97,11 @@ public:
         ui_.InvalidateGlyphs();
     }
 
+    // 아직 읽는 게임 글꼴이 있는지다(TryoutGameUi::IsLoadingFonts).
+    bool IsLoadingFonts() const noexcept {
+        return ui_.IsLoadingFonts();
+    }
+
     // 셸이 글리프와 아이콘을 올렸다(TryoutGameUi::NoteTexturesUploaded).
     void NoteTexturesUploaded(uint64 beforeUpload) noexcept {
         ui_.NoteTexturesUploaded(beforeUpload);

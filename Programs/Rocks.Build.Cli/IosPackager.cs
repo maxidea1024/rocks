@@ -25,10 +25,11 @@ internal static class IosPackager
 
     /// <summary>
     /// 링크된 <paramref name="executable"/>을 <c>bin/&lt;module&gt;.app</c>으로 묶고 서명해 번들 경로를 돌려준다. 기기 서명 설정이 없으면
-    /// 설정 방법을 담은 <see cref="InvalidOperationException"/>이다.
+    /// 설정 방법을 담은 <see cref="InvalidOperationException"/>이다. <paramref name="notices"/>는 번들 루트에 넣을 서드파티 고지 파일이다
+    /// (없으면 null).
     /// </summary>
     public static async Task<string> PackageAsync(string root, NativeModuleInput module, string executable, NativeToolchain toolchain,
-        NativeConfiguration configuration, EngineVersion version, CancellationToken cancellationToken)
+        NativeConfiguration configuration, EngineVersion version, string? notices, CancellationToken cancellationToken)
     {
         IosPackage package = module.IosPackage ?? throw new ArgumentException($"Module {module.Name} has no IosPackage.");
         string? identity = null;
@@ -58,6 +59,11 @@ internal static class IosPackager
         File.WriteAllText(Path.Combine(bundle, "Info.plist"), InfoPlist(package, module.Name, toolchain.Simulator, version),
             new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(bundle, "PkgInfo"), "APPL????", Encoding.ASCII);
+        if (notices is not null)
+        {
+            File.Copy(notices, Path.Combine(bundle, ThirdPartyNotices.FileName));
+        }
+
         PackageTextFiles.WriteIos(bundle, Path.Combine(root, "Engine", "Content", "Localization"), LocalizedTexts(package));
         if (package.ResourcesDirectory is string resources && Directory.Exists(resources))
         {
