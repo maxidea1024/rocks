@@ -281,6 +281,8 @@ Result<BufferHandle> D3D11Device::CreateBuffer(const BufferDesc& desc,
         return FailWith<BufferHandle>("ID3D11Device::CreateBuffer", created);
     }
 
+    record.counted = CountedDeviceMemory(memoryCounter_, desc.size, false);
+
     auto reserved = ReserveRetireCapacity(1);
     if (!reserved) {
         return Result<BufferHandle>::Failure(reserved.Error());
@@ -444,6 +446,8 @@ Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
                                            : "ID3D11Device::CreateTexture2D",
                                        result);
     }
+
+    record.counted = CountedDeviceMemory(memoryCounter_, size * desc.sampleCount, desc.isStreamed);
 
     if (sampled) {
         result = CreatePlaneView(record, mapping.srv, 0, {0, record.mipLevels, 0, record.slices},
@@ -1061,7 +1065,7 @@ void D3D11Device::Retire(BufferHandle handle) noexcept {
         return;
     }
 
-    Defer(Move(record->buffer));
+    DeferCounted(Move(record->counted), Move(record->buffer));
     auto removed = buffers_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1077,8 +1081,8 @@ void D3D11Device::Retire(TextureHandle handle) noexcept {
         return;
     }
 
-    Defer(Move(record->texture), Move(record->srv), Move(record->rtv), Move(record->dsv),
-          Move(record->readOnlyDsv));
+    DeferCounted(Move(record->counted), Move(record->texture), Move(record->srv), Move(record->rtv),
+                 Move(record->dsv), Move(record->readOnlyDsv));
     auto removed = textures_.TryRemove(handle.slot);
     (void)removed;
 }

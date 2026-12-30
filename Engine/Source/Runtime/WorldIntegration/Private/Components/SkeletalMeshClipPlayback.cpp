@@ -772,7 +772,8 @@ void SkeletalMeshComponent::RestoreReferencePose() noexcept {
     CatchUpShownPose();
     ForgetInertialPose();
 
-    if (!clipPoseApplied_) {
+    // 밖에서 받은 자세는 그만둘 때 지운다.
+    if (!clipPoseApplied_ || debugPose_) {
         return;
     }
 

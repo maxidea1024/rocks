@@ -74,6 +74,10 @@ EditableTextBox::~EditableTextBox() noexcept {
 }
 
 Result<void> EditableTextBox::Initialize(StringView text, float fontSize) noexcept {
+    return Initialize(text, FontStyle{.size = fontSize});
+}
+
+Result<void> EditableTextBox::Initialize(StringView text, const FontStyle& font) noexcept {
     if (editor_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -105,7 +109,7 @@ Result<void> EditableTextBox::Initialize(StringView text, float fontSize) noexce
     }
 
     if (ready) {
-        ready = editor.Initialize(text, fontSize);
+        ready = editor.Initialize(text, font);
     }
 
     if (ready) {

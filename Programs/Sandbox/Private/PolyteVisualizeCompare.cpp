@@ -26,6 +26,8 @@ constexpr double VisualizeMinShade = 0.35;
 constexpr double VisualizeFallbackTint = 0.65;
 constexpr Vec3d VisualizeSoftwareColor{0.05, 0.25, 0.9};
 constexpr Vec3d VisualizeHardwareColor{1.0, 0.35, 0.02};
+constexpr Vec3d VisualizeSoftwareVoxelColor{0.0, 0.7, 0.75};
+constexpr Vec3d VisualizeHardwareVoxelColor{0.95, 0.85, 0.05};
 constexpr Vec3d VisualizeMaskColor{0.0, 1.0, 0.0};
 constexpr Vec3d VisualizeFixedRasterColor{0.1, 0.0, 0.3};
 // 구분 색의 가장 밝은 성분(선형)이다.
@@ -118,7 +120,28 @@ struct VisualizeCluster {
     uint32 place = 0;
     uint32 group = 0;
     bool hardware = false;
+    bool voxels = false;
+    // 같은 섹션이 이어지는 구간의 수다.
+    uint32 sectionRanges = 1;
 };
+
+// PolyteSectionRangeCount(PolytePage.rsh)와 같은 규칙이다. words는 cluster의 머리다.
+uint32 SectionRangesOf(Span<const uint32> words) noexcept {
+    const uint32 sections = words[layout::PolyteClusterSectionWord];
+    const uint32 lengths = words[layout::PolyteClusterSectionWord + 1];
+    const uint32 items =
+        (words[layout::PolyteClusterTriangleWord] >> layout::PolyteTriangleCountShift &
+         layout::PolyteTriangleCountMask) +
+        1;
+    const uint32 first = lengths & layout::PolyteInlineLengthMask;
+    const uint32 second =
+        lengths >> layout::PolyteInlineLengthShift & layout::PolyteInlineLengthMask;
+    if ((sections & layout::PolyteSectionTable) != 0) {
+        return sections >> layout::PolyteSectionCountShift & layout::PolyteSectionCountMask;
+    }
+
+    return first + second < items ? 3u : second != 0 ? 2u : 1u;
+}
 
 // 그리기가 틀리면 code가 목록이나 page 밖을 가리킬 수 있다. 그때는 false다.
 bool FindCluster(const PolyteVisualizeImage& image, uint32 code,
@@ -145,7 +168,10 @@ bool FindCluster(const PolyteVisualizeImage& image, uint32 code,
         return false;
     }
 
-    cluster.group = image.pages[header + layout::PolyteClusterGroupWord];
+    const Span<const uint32> words = image.pages.Slice(header, layout::PolyteClusterWords);
+    cluster.group = words[layout::PolyteClusterGroupWord];
+    cluster.voxels = (words[layout::PolyteClusterVertexWord] & layout::PolyteVoxels) != 0;
+    cluster.sectionRanges = SectionRangesOf(words);
     return true;
 }
 
@@ -153,6 +179,10 @@ bool FindCluster(const PolyteVisualizeImage& image, uint32 code,
 const Vec3d* FixedColorOf(PolyteVisualization mode, const VisualizeCluster& cluster) noexcept {
     switch (mode) {
     case PolyteVisualization::RasterMode:
+        if (cluster.voxels) {
+            return cluster.hardware ? &VisualizeHardwareVoxelColor : &VisualizeSoftwareVoxelColor;
+        }
+
         return cluster.hardware ? &VisualizeHardwareColor : &VisualizeSoftwareColor;
     case PolyteVisualization::Mask:
     case PolyteVisualization::Fallback:
@@ -182,8 +212,8 @@ uint64 KeyOf(const PolyteVisualizeImage& image, const VisualizeCluster& cluster,
     case PolyteVisualization::ShadingBins:
         return image.bins[cluster.row];
     default:
-        // MaterialCount다. 시험 메시의 cluster는 섹션이 하나다.
-        return 0;
+        // MaterialCount다.
+        return cluster.sectionRanges;
     }
 }
 
@@ -329,7 +359,7 @@ bool CompareRow(const PolyteVisualizeImage& image, int32 y, HueTable& hues,
                                      shade > 1.0 + VisualizeShadeTolerance
                                  ? 1u
                                  : 0u;
-        if (cluster.row == image.sphereRow) {
+        if (image.hasSphere && cluster.row == image.sphereRow) {
             const double expected =
                 VisualizeMinShade +
                 (1.0 - VisualizeMinShade) * SphereFacing(image, pixel.inside, pixel.depth);
@@ -368,9 +398,9 @@ void CompareOverdraw(PolyteTestLog& log, Allocator& allocator,
            wrong, static_cast<uint32>(colors.Count()));
     (void)log.Check(covered > 0 && wrong <= covered * VisualizeMaxOverdrawEdgeRatio,
                     "the pixels Polyte covered have an overdraw color");
-    // 구가 겹친 자리와 cluster가 만나는 자리는 두 번 넘게 덮인다.
+    // 물체가 겹친 자리와 cluster가 만나는 자리는 두 번 넘게 덮인다.
     (void)log.Check(colors.Count() > 1 && colors.Count() <= VisualizeMaxOverdrawColors,
-                    "the overdraw counts whole triangles");
+                    "the overdraw counts whole triangles and bricks");
 }
 
 } // namespace
@@ -408,7 +438,8 @@ void ComparePolyteVisualization(PolyteTestLog& log, Allocator& allocator,
                     "what Polyte did not draw keeps the dimmed screen or the reason");
     (void)log.Check(counts.wrongColor == 0, "the same thing has one color");
     (void)log.Check(counts.wrongShade == 0, "the shade stays in its range");
-    (void)log.Check(meanShade <= VisualizeMaxMeanShadeError, "the shade follows the sphere");
+    (void)log.Check(!image.hasSphere || meanShade <= VisualizeMaxMeanShadeError,
+                    "the shade follows the sphere");
     (void)log.Check(hues.FewAreDistinct(), "a few different things have different colors");
     (void)log.Check(
         !HasManyBorders(image.mode) ||

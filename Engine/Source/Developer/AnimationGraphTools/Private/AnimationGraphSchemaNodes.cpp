@@ -23,12 +23,6 @@ namespace rocks {
 namespace {
 
 constexpr StringView SlotNameField = "slot";
-constexpr StringView AllowSelfField = "allowSelf";
-constexpr StringView AliasStatesField = "states";
-
-constexpr bool IsAnimationState(AnimationNodeKind kind) noexcept {
-    return kind == AnimationNodeKind::State || kind == AnimationNodeKind::StateJunction;
-}
 
 // 새 노드의 이름이다. 겹치면 뒤에 번호가 붙는다. 비어 있으면 이름을 주지 않는다.
 StringView NewAnimationNodeName(const AnimationNodeType& type) noexcept {
@@ -136,7 +130,7 @@ Result<void> AnimationGraphSchema::WriteNewNodeProperties(const nodegraph::Graph
     }
 
     if (created->kind == AnimationNodeKind::StateTransition) {
-        if (auto written = writer.WriteBool(AllowSelfField, true); !written) {
+        if (auto written = writer.WriteBool(AnimationTransitionAllowSelfField, true); !written) {
             return written;
         }
     }
@@ -168,7 +162,7 @@ AnimationGraphSchema::RemapNodeReferences(const nodegraph::GraphReadView& view,
     }
 
     Array<Guid> states(scratch_);
-    if (auto read = reader.Value().ReadGuidArray(AliasStatesField, states); !read) {
+    if (auto read = reader.Value().ReadGuidArray(AnimationAliasStatesField, states); !read) {
         return read;
     }
 
@@ -184,13 +178,13 @@ AnimationGraphSchema::RemapNodeReferences(const nodegraph::GraphReadView& view,
         }
     }
 
-    const StringView remapped[] = {AliasStatesField};
+    const StringView remapped[] = {AnimationAliasStatesField};
     nodegraph::NodePropertyWriter writer(scratch_, schema);
     if (auto copied = writer.CopyFieldsExcept(reader.Value(), remapped); !copied) {
         return copied;
     }
 
-    if (auto written = writer.WriteGuidArray(AliasStatesField, states.View().Left(kept));
+    if (auto written = writer.WriteGuidArray(AnimationAliasStatesField, states.View().Left(kept));
         !written) {
         return written;
     }

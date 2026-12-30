@@ -220,9 +220,22 @@ void RendererLaneScenes::CollectViewsToRedraw(Span<const RendererFramePacket> pa
         const RuntimeVirtualTextureProgress progress =
             gpu_.VirtualTextures().Progress(packet.scene);
         const bool hasChanges = HasSceneChanges(packet.changes);
+        // 반사 capture는 프레임마다 몇 개만 찍는다. 이어서 그리지 않는 화면은 남은 것을 찍을
+        // 프레임이 오지 않는다(Docs/Design/Renderer 53.9절).
+        const RenderScene* scene = renderer_.FindScene(packet.scene);
+        const bool hasCapturesLeft =
+            scene != nullptr && scene->ReflectionCaptures().CapturesLeft() != 0;
+        // 메시를 바꾸기 전의 준비와, 상한 때문에 다음 프레임으로 밀린 BLAS와 불투명도 테이블도
+        // 그리는 프레임이 있어야 나아간다(53.14.8절).
+        const RaySceneInstances* rayScene = renderer_.RayScenes().FindScene(packet.scene);
+        const bool hasRaysLeft = (scene != nullptr && scene->HasWaitingMeshPrepares()) ||
+                                 (rayScene != nullptr && rayScene->IsUnfinished());
         for (const ViewDesc& view : packet.views) {
             // 적지 못한 view는 흐린 채로 남을 뿐이다.
-            if (unsettledViews_.Note(view, hasChanges, progress, frameNumber_)) {
+            const bool isUnsettled = unsettledViews_.Note(view, hasChanges, progress, frameNumber_);
+            const bool waitsForWork =
+                (hasCapturesLeft || hasRaysLeft) && !view.realtimeUpdate && !view.id.IsNull();
+            if (isUnsettled || waitsForWork) {
                 (void)viewsToRedraw_.TryPushBack(view.id);
             }
         }

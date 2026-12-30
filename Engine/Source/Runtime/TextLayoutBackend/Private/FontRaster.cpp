@@ -3,6 +3,7 @@
 #include "FontRaster.h"
 
 #include "FontShaping.h"
+#include "FreeTypeErrors.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -38,11 +39,6 @@ constexpr float SkewTolerance = 1.e-8f;
 constexpr int FullGrayLevels = 256;
 constexpr uint32 MaxCoverage = 255;
 constexpr FT_Int ConvertAlignment = 4;
-
-const char* ErrorText(FT_Error error) noexcept {
-    const char* text = FT_Error_String(error);
-    return text != nullptr ? text : "unknown FreeType error";
-}
 
 // UE FMath::RoundToFloat·RoundToInt(0.5 올림)이다.
 float RoundHalfUp(float value) noexcept {
@@ -359,14 +355,14 @@ Result<void> RasterizeLoaded(FT_Library library, FT_Face face, const GlyphRaster
         // 외곽선을 그린 뒤 bearing을 얻으려고 채움을 렌더한다(UE와 같다).
         if (const FT_Error error = FT_Render_Glyph(slot, renderMode); error != FT_Err_Ok) {
             Log::Warning(LogTextLayoutRaster, "Cannot render glyph {Glyph}: {Error}",
-                         request.glyphIndex, ErrorText(error));
-            return Result<void>::Failure(ErrorCode::Unsupported);
+                         request.glyphIndex, FreeTypeErrorText(error));
+            return Result<void>::Failure(FreeTypeErrorCode(error, ErrorCode::Unsupported));
         }
     } else {
         if (const FT_Error error = FT_Render_Glyph(slot, renderMode); error != FT_Err_Ok) {
             Log::Warning(LogTextLayoutRaster, "Cannot render glyph {Glyph}: {Error}",
-                         request.glyphIndex, ErrorText(error));
-            return Result<void>::Failure(ErrorCode::Unsupported);
+                         request.glyphIndex, FreeTypeErrorText(error));
+            return Result<void>::Failure(FreeTypeErrorCode(error, ErrorCode::Unsupported));
         }
 
         if (auto copied = CopyRenderedBitmap(library, slot, out); !copied) {
@@ -396,8 +392,9 @@ Result<void> RasterizeLoaded(FT_Library library, FT_Face face, const GlyphRaster
 
 } // namespace
 
-Result<void> RasterizeGlyph(FT_Library library, FT_Face face, FontHinting hinting,
-                            const GlyphRasterRequest& request, GlyphBitmap& out) noexcept {
+Result<void> RasterizeGlyph(FT_Library library, FT_Face face, const FontFaceData& data,
+                            FontHinting hinting, const GlyphRasterRequest& request,
+                            GlyphBitmap& out) noexcept {
     out.pixels.Clear();
     out.width = 0;
     out.height = 0;
@@ -422,9 +419,12 @@ Result<void> RasterizeGlyph(FT_Library library, FT_Face face, FontHinting hintin
     const FT_Int32 flags = LoadFlags(hinting, request.antialiasing, FT_IS_SCALABLE(face) != 0);
     Result<void> result = Result<void>::Success();
     if (const FT_Error error = FT_Load_Glyph(face, request.glyphIndex, flags); error != FT_Err_Ok) {
-        Log::Warning(LogTextLayoutRaster, "Cannot load glyph {Glyph}: {Error}", request.glyphIndex,
-                     ErrorText(error));
-        result = Result<void>::Failure(ErrorCode::Unsupported);
+        if (data.ReadError() == ErrorCode::None) {
+            Log::Warning(LogTextLayoutRaster, "Cannot load glyph {Glyph}: {Error}",
+                         request.glyphIndex, FreeTypeErrorText(error));
+        }
+
+        result = Result<void>::Failure(FreeTypeErrorCode(error, ErrorCode::Unsupported));
     } else {
         result = RasterizeLoaded(library, face, request, out);
     }

@@ -63,8 +63,9 @@ ROCKS_WORLDINTEGRATION_API bool MakePlatformSampler(const TextureSamplerSettings
 // sizeZ·numMips다(셰이더 크기 질의 — 4.3절). 선택 mip 올림은 텍스처 스트리밍(TS2) 몫이다.
 //
 // firstMip: 결과의 맨 위 mip으로 쓸 원 mip 번호다(텍스처 스트리밍의 상주 mip — TextureStreaming
-// 5.6절). O보다 작으면 O다. 그 위 mip의 bulk는 읽지 않는다. 상주 꼬리는 늘 통째로 두므로 스트리밍
-// mip 수(numMips − residentTailMips)를 넘으면 InvalidArgument다. 스트리밍하지 않는 텍스처는 0이다.
+// 5.6절). O보다 작으면 O다. 그 위 mip의 bulk는 읽지 않는다. 꼬리의 mip이면 꼬리의 나머지만 쓴다
+// (메모리가 적은 기기가 스트리밍하지 않는 텍스처를 줄일 때 — 5.10.2절). numMips 이상이면
+// InvalidArgument다. 건너뛸 것이 없으면 0이다.
 // 사용 예(꼬리만 먼저 만든다):
 //   MakePlatformTextureSource(data, &ReadPackageBulk, &package, converted,
 //                             data.numMips - data.residentTailMips);

@@ -109,7 +109,8 @@ public:
 
     // 다음 세션부터 쓸 게임 UI의 재료를 단다(53.5a절). args.assets는 쓰지 않는다: 셸 장면 연결이
     // 레벨 재료보다 나중에 서므로 세션을 시작할 때 connection의 것을 쓴다(null이면 에셋 없이
-    // 그린다). 모두 이 객체보다 오래 산다.
+    // 그린다). 셰이퍼도 connection의 것을 쓰고, 그것이 없을 때만 args.shaper다(글꼴 에셋 없이
+    // 셸의 글꼴로 그린다). 모두 이 객체보다 오래 산다.
     void SetGameUi(const TryoutGameUiArgs& args, const ShellSceneConnection* connection) noexcept;
 
     // 게임 UI를 그릴 창 집합에 붙는다. 게임 화면이 든 창의 배치가 끝날 때마다 게임 UI를 그린다.
@@ -272,7 +273,8 @@ public:
         return players_.Primary().RunInSession(run);
     }
 
-    Result<void> RunInEverySession(const Delegate<void(Engine&)>& run) noexcept override {
+    Result<void> RunInEverySession(
+        const Delegate<void(Engine&, const ShellTryoutSession&)>& run) noexcept override {
         return players_.RunInEverySession(run);
     }
 

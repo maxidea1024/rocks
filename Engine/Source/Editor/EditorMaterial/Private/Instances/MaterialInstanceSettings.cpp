@@ -39,6 +39,7 @@ constexpr StringView InstanceSettingFields[] = {
     "physicalMaterial",
     "traitOverrides",
     "lightBakeOverrides",
+    "overrideVirtualizedGeometry",
     "virtualizedGeometryOverride",
     "overrideSubsurfaceProfile",
     "subsurfaceProfileOverride",
@@ -138,39 +139,6 @@ struct EffectiveMaterial {
     AssetId polyteMaterial{};
 };
 
-// 사슬에서 처음 만난 Polyte 대체 머티리얼이다(없음으로 덮은 것도 만난 것이다).
-Result<AssetId> FindPolyteMaterial(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle asset,
-                                   const MaterialRootSubstitute& substitute) noexcept {
-    ObjectHandle current = asset;
-    for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
-        if (auto root = registry.Resolve<Material>(access, current)) {
-            auto pointer = root.Value().Get();
-            return pointer ? Result<AssetId>::Success(
-                                 pointer.Value()->virtualizedGeometryOverride.assetId)
-                           : Result<AssetId>::Failure(pointer.Error());
-        }
-
-        auto lease = registry.Resolve<MaterialInstance>(access, current);
-        if (!lease) {
-            return Result<AssetId>::Failure(lease.Error());
-        }
-
-        auto instance = lease.Value().Get();
-        if (!instance) {
-            return Result<AssetId>::Failure(instance.Error());
-        }
-
-        if (instance.Value()->virtualizedGeometryOverride.HasValue()) {
-            return Result<AssetId>::Success(instance.Value()->virtualizedGeometryOverride->assetId);
-        }
-
-        current = substitute.Follow(instance.Value()->parent.Handle());
-    }
-
-    return Result<AssetId>::Failure(ErrorCode::CorruptData);
-}
-
 Result<void> ReadEffectiveMaterial(ObjectRegistry& registry, const ObjectAccessContext& access,
                                    ObjectHandle asset, const MaterialRootSubstitute& substitute,
                                    CookDependencyOpener& opener, EffectiveMaterial& out) noexcept {
@@ -193,7 +161,7 @@ Result<void> ReadEffectiveMaterial(ObjectRegistry& registry, const ObjectAccessC
         out.traits = inputs.traits;
     }
 
-    auto polyte = FindPolyteMaterial(registry, access, asset, substitute);
+    auto polyte = ResolveMaterialPolyteOverride(registry, access, asset, substitute);
     if (!polyte) {
         return Result<void>::Failure(polyte.Error());
     }
@@ -395,9 +363,13 @@ Result<void> ReadMaterialSettings(EditorPackageSet& packages, ObjectHandle insta
         inherited.usesSubsurfaceProfile || UsesProfileShading(out.shadingModel);
     out.isPostProcess = inherited.isPostProcess;
     out.previewMesh = source.preview.mesh;
-    out.overridePolyteMaterial = source.virtualizedGeometryOverride.HasValue();
-    out.polyteMaterial =
-        out.overridePolyteMaterial ? *source.virtualizedGeometryOverride : inherited.polyteMaterial;
+    out.overridePolyteMaterial = source.overrideVirtualizedGeometry;
+    out.polyteMaterial = inherited.polyteMaterial;
+    if (out.overridePolyteMaterial) {
+        out.polyteMaterial = MaterialAssetReference{};
+        out.polyteMaterial.assetId = source.virtualizedGeometryOverride.asset;
+    }
+
     const auto copy = [&](bool isOverridden, ObjectHandle own, const MaterialAssetReference& parent,
                           MaterialAssetReference& field) noexcept {
         if (!isOverridden) {
@@ -475,6 +447,42 @@ Result<void> OpenMaterialSettingAssets(EditorPackageSet& packages,
     return Result<void>::Success();
 }
 
+Result<void> CheckPolyteMaterialSetting(EditorPackageSet& packages, ObjectHandle instance,
+                                        const MaterialInstanceObject& settings) noexcept {
+    const AssetId wanted = settings.polyteMaterial.assetId;
+    if (!settings.overridePolyteMaterial || wanted.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    {
+        // 에셋을 열기 전에 놓는다.
+        auto lease = registry.Resolve<MaterialInstance>(access, instance);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto stored = lease.Value().Get();
+        if (!stored) {
+            return Result<void>::Failure(stored.Error());
+        }
+
+        if (stored.Value()->virtualizedGeometryOverride.asset == wanted) {
+            return Result<void>::Success();
+        }
+    }
+
+    auto opened = OpenMaterialAsset(packages, wanted);
+    if (!opened) {
+        return opened.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                     : Result<void>::Failure(opened.Error());
+    }
+
+    auto material = registry.Resolve<MaterialBase>(access, opened.Value());
+    return material ? Result<void>::Success() : Result<void>::Failure(material.Error());
+}
+
 Result<bool> WriteMaterialSettings(EditorPackageSet& packages, ObjectHandle instance,
                                    const MaterialInstanceObject& settings,
                                    const MaterialSettingAssets& assets) noexcept {
@@ -519,6 +527,14 @@ Result<bool> WriteMaterialSettings(EditorPackageSet& packages, ObjectHandle inst
                                      assets.toonProfile));
     }
 
+    // 켜지 않았으면 비운다(다른 참조와 같다).
+    const AssetId polyteMaterial =
+        settings.overridePolyteMaterial ? settings.polyteMaterial.assetId : AssetId{};
+    if (error == ErrorCode::None && !(target.virtualizedGeometryOverride.asset == polyteMaterial)) {
+        error = target.virtualizedGeometryOverride.TryAssign(polyteMaterial, StringView()).Error();
+        changed = true;
+    }
+
     if (error != ErrorCode::None) {
         return Result<bool>::Failure(error);
     }
@@ -531,6 +547,7 @@ Result<bool> WriteMaterialSettings(EditorPackageSet& packages, ObjectHandle inst
     assign(target.overrideSubsurfaceProfile, settings.overrideSubsurfaceProfile);
     assign(target.overrideSpecularProfile, settings.overrideSpecularProfile);
     assign(target.overrideToonProfile, settings.overrideToonProfile);
+    assign(target.overrideVirtualizedGeometry, settings.overridePolyteMaterial);
     VisitSettings(
         settings, settings, target.traitOverrides, target.lightBakeOverrides,
         [&changed](bool isOverridden, const auto& value, const auto&, auto& field) noexcept {
@@ -538,19 +555,6 @@ Result<bool> WriteMaterialSettings(EditorPackageSet& packages, ObjectHandle inst
         });
     if (!(target.preview.mesh.assetId == settings.previewMesh.assetId)) {
         target.preview.mesh = settings.previewMesh;
-        changed = true;
-    }
-
-    const bool keepsPolyte =
-        target.virtualizedGeometryOverride.HasValue() == settings.overridePolyteMaterial &&
-        (!settings.overridePolyteMaterial ||
-         target.virtualizedGeometryOverride->assetId == settings.polyteMaterial.assetId);
-    if (!keepsPolyte) {
-        target.virtualizedGeometryOverride.Reset();
-        if (settings.overridePolyteMaterial) {
-            target.virtualizedGeometryOverride = settings.polyteMaterial;
-        }
-
         changed = true;
     }
 

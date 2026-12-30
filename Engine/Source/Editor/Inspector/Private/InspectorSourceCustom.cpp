@@ -1,5 +1,6 @@
 #include "InspectorSource.h"
 
+#include "Editors/ValueEditorSupport.h"
 #include "InspectorAssetLookup.h"
 #include "InspectorLog.h"
 #include "InspectorTypeFilters.h"
@@ -12,6 +13,9 @@
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiCore/StackLayout.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
 // 사용자 정의 행·묶음·범주 머리와 다시 짓기 요청이다(Docs/Design/RocksStrata 29장 ST6d 세부 6
@@ -511,6 +515,33 @@ InspectorSource::MakeCustomElement(const InspectorRowFactory& factory, Allocator
     }
 
     return made;
+}
+
+Result<SharedPtr<ui::Element>> InspectorSource::AddAfterValue(const InspectorRowFactory& factory,
+                                                              const SharedPtr<ui::Element>& value,
+                                                              Allocator& allocator) const noexcept {
+    auto after = MakeCustomElement(factory, allocator, false);
+    if (!after) {
+        return after;
+    }
+
+    if (!after.Value()) {
+        return Result<SharedPtr<ui::Element>>::Success(value);
+    }
+
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
+    if (!row) {
+        return Result<SharedPtr<ui::Element>>::Failure(row.Error());
+    }
+
+    auto added = row.Value()->TryAddSlot(value, ui::Fill(1.0f));
+    if (added) {
+        added = row.Value()->TryAddSlot(after.Value(), {.before = InspectorValueButtonGap,
+                                                        .alignment = ui::StackAlignment::Center});
+    }
+
+    return added ? Result<SharedPtr<ui::Element>>::Success(row.Value())
+                 : Result<SharedPtr<ui::Element>>::Failure(added.Error());
 }
 
 Result<SharedPtr<ui::Element>> InspectorSource::MakeNameElement(const ui::PropertyGridItem& item,

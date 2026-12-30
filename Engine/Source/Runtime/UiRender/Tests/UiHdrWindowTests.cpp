@@ -625,10 +625,12 @@ TEST(UiRender_PacedWindowReturnsUnfinishedFrames) {
 TEST(UiRender_PacedWindowRemembersARefusal) {
     HdrBench scene;
     const uint64 presents = scene.bench.device.PresentCount();
+    const uint32 resizes = scene.Resizes();
     REQUIRE(scene.DrawPaced(DrawMode::Layers) == ErrorCode::None);
     CHECK(scene.bench.device.PresentCount() == presents + 1);
+    // 거절한 장치에 남은 스왑체인은 그 프레임에 바로 한 번만 다시 만든다.
+    CHECK(scene.Resizes() == resizes + 1);
     scene.bench.device.SetPacedPresent(true);
-    const uint32 resizes = scene.Resizes();
     REQUIRE(scene.DrawPaced(DrawMode::Layers) == ErrorCode::None);
     CHECK(scene.Resizes() == resizes + 1);
     REQUIRE(scene.DrawPaced(DrawMode::Layers) == ErrorCode::None);

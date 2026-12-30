@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Localization/TextContext.h>
@@ -8,6 +10,7 @@
 #include <UiCore/Element.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiCore/Styles/LabelUnderline.h>
+#include <UiFramework/Text/FontUse.h>
 #include <UiFramework/Text/LabelVisibleRun.h>
 #include <UiFramework/Text/TextOverflow.h>
 #include <UiFramework/Text/TextTransformPolicy.h>
@@ -62,6 +65,23 @@ public:
                                Span<const LabelGlyph> glyphs, float lineHeight, bool rightToLeft,
                                Span<const LabelDecoration> decorations = {},
                                float baseline = 0) noexcept;
+    // 글꼴 에셋을 아직 읽는 중인 글자로 둔다(Docs/Design/UiToolkit 53.21.4절). 원문만 두고
+    // 클러스터·글리프·줄 높이를 비워 크기가 0이고 아무것도 그리지 않는다. 다음 SetShapedText가 이
+    // 상태를 푼다. 묶음(BindText)과 ShapeValue의 기억은 SetShapedText와 같은 규칙이다. 접근성
+    // 글자는 원문 그대로다. 보통 셰이퍼가 부른다. 잘못된 UTF-8은 InvalidArgument, 할당 실패는 그
+    // 오류이고 레이블은 그대로다.
+    Result<void> SetPendingText(StringView source) noexcept;
+    // 지금 글자가 쓰는 글꼴 에셋의 사용권을 쥔다. 셰이퍼가 SetShapedText나 SetPendingText에 성공한
+    // 바로 뒤에 부른다. 두 함수는 앞 사용권을 놓으므로 호스트 기본 글꼴만 쓰면 부르지 않는다.
+    void HoldFontUses(Array<SharedPtr<FontUse>>&& uses) noexcept;
+    // 쥔 사용권을 꺼낸다. 임시 레이블에 셰이핑한 글리프를 다른 레이블로 옮기는 쪽이 함께 옮긴다.
+    //
+    // 사용 예:
+    //   (void)label.SetShapedText(text, clusters.View(), probe.ShapedGlyphs(), height, false);
+    //   label.HoldFontUses(probe.TakeFontUses());
+    Array<SharedPtr<FontUse>> TakeFontUses() noexcept;
+    // 글꼴을 기다리는 중인지다. 크기나 클러스터 수가 0인 까닭이 이것인지 볼 때 쓴다.
+    bool IsTextPending() const noexcept;
     // 클러스터 장식만 바꾼다(배치는 그대로 — 링크 hover·초점 표시). 비우면 장식이 없다. 개수가
     // 클러스터 수와 다르거나 색이 그릴 수 없는 값이면 InvalidArgument다.
     Result<void> SetDecorations(Span<const LabelDecoration> decorations) noexcept;
@@ -136,7 +156,7 @@ public:
     // 그린다. 표시는 전용 셰이핑 결과를 공유한다(여러 레이블이 같은 표지를 쓸 수 있다). 묶인
     // 표지(BindText)는 이 레이블이 문구 적용 훅(ApplyTextContext)에서 다시 풀어 글꼴 언어가 바뀌면
     // 새 글리프로 다시 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4) — 묶이지 않은 표지는
-    // 만든 쪽이 다시 셰이핑한다.
+    // 만든 쪽이 다시 셰이핑한다. 표지의 글꼴을 아직 읽는 중이면 줄이지 않고 자른다(Clip).
     void SetEllipsisMarker(SharedPtr<TextLabel> marker) noexcept;
     // 넘침 정책이다(기본 Clip — UE와 같다). 표지가 없으면 정책과 상관없이 Clip이다.
     //
@@ -157,9 +177,11 @@ public:
     // 묶음이 쪼개지지 않고, 세는 순서는 원문 순서다(RTL 글도 읽는 순서로 나온다). 크기·줄바꿈·판정
     // (HitText)·접근성 글자는 전체 글자 그대로이고 다시 그리기만 한다. 그림자·외곽선·밑줄·취소선·
     // 바탕·선택 바탕도 같은 범위만 그린다. 말줄임 표지는 그 표지가 대신하는 첫 글자의 차례에
-    // 나온다. 글자를 바꿔도 수는 그대로다 — 새 글자를 처음부터 드러내려면 0으로 되돌린다.
+    // 나온다. 글자를 바꿔도 수는 그대로다 — 새 글자를 처음부터 드러내려면 0으로 되돌린다. 글꼴을
+    // 기다리는 동안(IsTextPending)에는 클러스터가 없으므로 그때 다 나왔다고 보지 않는다.
     //
     // 사용 예(1초에 clustersPerSecond개):
+    //   if (label.IsTextPending()) { return; }
     //   shown = math::Min(shown + deltaSeconds * clustersPerSecond, total);
     //   label.SetRevealedClusters(static_cast<usize>(shown));
     //   ...                                   // 다 나왔거나 건너뛰면
@@ -277,6 +299,9 @@ protected:
     void ApplyTextContext(const UiHostServices& host) noexcept override;
 
 private:
+    // 새 글자를 받으며 앞 글자의 글꼴 사용권과 ShapeValue의 기억을 버린다. 셰이핑 밖에서 바꾼
+    // 글자면 묶음도 버린다(SetShapedText·SetPendingText 공용).
+    void ForgetTextOrigin() noexcept;
     // 묶인 문구를 context로 풀어 셰이핑한다(force면 같은 글자여도 셰이핑한다). shown은 레이블이
     // context로 푼 글자(또는 원문 패턴)를 보이게 되면 참이다 — 셰이핑 실패나 보일 패턴이 없는
     // 해석 실패면 거짓이고 레이블은 이전 글자를 가진다.
@@ -284,6 +309,9 @@ private:
     // 붙은 호스트에 문맥이 있으면 그 문맥으로, 아니면 원문 문맥으로 잠정 셰이핑하고 보이게 되면
     // 잠정 표시와 적용 기록을 맞춘다(BindText·SetTransformPolicy 공용).
     Result<void> ShapeBoundForHost(bool force, bool& shown) noexcept;
+    // 글꼴을 기다리던 글자를 셰이퍼에 넘기기 전에 error로 실패했다. 다시 시도할 수 있으면 다음
+    // 프레임에 다시 하게 한다(TextShaper::RequestReshape).
+    void RetryPendingText(TextShaper& shaper, ErrorCode error) const noexcept;
 
     // 말줄임 표지 하나의 자리다(줄 번호와 x). cluster는 표지가 대신하는 첫 논리 클러스터다(그
     // 차례가 되어야 표지를 그린다 — SetRevealedClusters).
@@ -400,6 +428,12 @@ private:
     Array<LabelVisibleRun> visibleRuns_;
     Array<MarkerPlace> markers_;
     bool elided_ = false;
+    // 글꼴을 기다리는 글자다(SetPendingText).
+    bool textPending_ = false;
+    // 글자가 쓰는 글꼴 에셋의 사용권이다(호스트 기본 글꼴만 쓰면 비어 있다).
+    Array<SharedPtr<FontUse>> fontUses_;
+    // 표지의 글꼴을 기다리느라 말줄임하지 못했다. 표지가 준비되면 다시 배치한다.
+    bool elisionWaitsForMarker_ = false;
     // 그리는 클러스터 수다(비면 모두 — SetRevealedClusters).
     Optional<usize> revealed_{};
     // BindText로 묶은 문구·shaper·글꼴 양식이다(묶이지 않았으면 boundText_가 비어 있다).

@@ -43,6 +43,8 @@ Result<void> AddTilePass(RenderGraph& graph, TraceScopeName& scope, const TilePa
     polyte->polyteVisibleRead.view = views.Read(inputs.drawn->culled.visible);
     polyte->polyteBinStateRead.view = views.Read(inputs.tiles->state);
     polyte->polyteTileListRead.view = views.Read(inputs.tiles->tiles);
+    polyte->polyteSections.view = inputs.view->sections;
+    polyte->polyteBlueNoise.view = views.Read(inputs.blueNoise);
     polyte->polyteVisibilityRead.view = views.Read(inputs.drawn->visibility.texture);
     if (auto status = views.Status(); !status) {
         return status;

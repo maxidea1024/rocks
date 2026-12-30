@@ -542,6 +542,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationComposition::previewMesh",
+      "id": "c874c5eb7beb4daf83b355c8c6314382",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationComposition::rateScale",
       "id": "8ae5aff1d5e3438b91c9d32193172f68",
       "aliases": [],

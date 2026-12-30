@@ -59,7 +59,7 @@ TEST(MeshStagedSettings_RowsMatchFields) {
     }
 }
 
-// 종료 기준, 명시 tangent, 대체 메시 목표가 행을 보이거나 감춘다.
+// 종료 기준, 명시 tangent, 대체 메시 목표, 모양 지키기가 행을 보이거나 감춘다.
 TEST(MeshStagedSettings_ShownRows) {
     MeshSettingValues values;
     const auto shown = [&values](MeshSettingGroup group, StringView field) noexcept {
@@ -90,6 +90,16 @@ TEST(MeshStagedSettings_ShownRows) {
     values.polyte.fallbackTarget = VirtualGeometryFallbackTarget::RelativeError;
     CHECK(shown(MeshSettingGroup::Polyte, "fallbackRelativeError"));
     CHECK(!shown(MeshSettingGroup::Polyte, "fallbackPercentTriangles"));
+
+    using Preservation = VirtualGeometryShapePreservation;
+    for (const Preservation shape :
+         {Preservation::None, Preservation::PreserveArea, Preservation::Voxelize}) {
+        values.polyte.shapePreservation = shape;
+        for (const StringView field :
+             {"numRays", "voxelLevel", "rayBackUp", "separable", "voxelNdf", "voxelOpacity"}) {
+            CHECK(shown(MeshSettingGroup::Polyte, field) == (shape == Preservation::Voxelize));
+        }
+    }
 }
 
 // 스킨 메시 축소의 행은 종료 기준마다 UE와 같은 수만 보인다(19.5절 2).

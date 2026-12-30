@@ -30,6 +30,10 @@ bool SelectsMaterialScenes() noexcept {
     return selectedScenes.ByteCount() != 0;
 }
 
+bool RendererChecksSelected() noexcept {
+    return MaterialSceneSelected("CHECKS");
+}
+
 bool MaterialSceneSelected(StringView name) noexcept {
     if (!SelectsMaterialScenes()) {
         return true;

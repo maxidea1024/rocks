@@ -1,3 +1,5 @@
+#include "FontCacheCommands.h"
+
 #include <Config/CVar.h>
 #include <Config/ConfigContext.h>
 #include <UiWindowHost/Text/UiFontSettings.h>
@@ -21,6 +23,18 @@ constinit CVar<int32> DistanceFieldLevelVar =
         .Help("Distance field resolution level of font faces: 1 low, 2 medium, 3 high (UE "
               "UI.SlateSDFText.ResolutionLevel).");
 
+constinit CVar<bool> UnloadFaceDataOnFlushVar =
+    cvar::Var("ui.font.unload_face_data_on_flush", true)
+        .Help("Closes font faces that were not used since the previous flush when the glyph cache "
+              "is flushed (UE Slate.UnloadFreeTypeDataOnFlush).");
+
+constinit CVar<bool> AsyncLazyLoadVar =
+    cvar::Var("ui.font.async_lazy_load", false)
+        .Help("Reads lazily loaded font files in the background; text that needs a font that is "
+              "still being read stays empty until it arrives. Hosts that must measure text "
+              "correctly the first time, such as the editor, ignore it (UE "
+              "Slate.Font.AsyncLazyLoad).");
+
 // UE Localization.HangulTextWrappingMethod의 PerSyllable 값이다(나머지 값은 모두 단어 단위다).
 constexpr int32 HangulWrappingPerSyllable = 0;
 constexpr int32 HangulWrappingPerWord = 1;
@@ -33,8 +47,14 @@ constinit CVar<int32> HangulWrappingVar =
 } // namespace
 
 Result<void> RegisterUiFontSettings(config::ConfigContext& context) noexcept {
-    return context.Register(DistanceFieldEnableVar, DistanceFieldModeVar, DistanceFieldLevelVar,
-                            HangulWrappingVar);
+    if (auto registered =
+            context.Register(DistanceFieldEnableVar, DistanceFieldModeVar, DistanceFieldLevelVar,
+                             UnloadFaceDataOnFlushVar, AsyncLazyLoadVar, HangulWrappingVar);
+        !registered) {
+        return registered;
+    }
+
+    return RegisterFontCacheCommands(context);
 }
 
 text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept {
@@ -43,6 +63,14 @@ text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept {
     policy.mode = DistanceFieldModeVar.Get();
     policy.level = DistanceFieldLevelVar.Get();
     return policy;
+}
+
+bool ReadUiFontUnloadFacesOnFlush() noexcept {
+    return UnloadFaceDataOnFlushVar.Get();
+}
+
+bool ReadUiFontAsyncLazyLoad() noexcept {
+    return AsyncLazyLoadVar.Get();
 }
 
 text::HangulWrapping ReadUiHangulWrapping() noexcept {

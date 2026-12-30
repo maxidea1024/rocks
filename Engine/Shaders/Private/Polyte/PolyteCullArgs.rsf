@@ -11,6 +11,7 @@ void PolyteCullArgsCompute() {
         threads = polyteState.Load(PolyteStatePostInstances * 4u);
         // 래스터는 Post에서 더해진 것만 다시 그린다.
         polyteState.Store2(PolyteStateMainSoftware * 4u, polyteState.Load2(PolyteStateSoftware * 4u));
+        polyteState.Store(PolyteStateMainHardwareVoxels * 4u, polyteState.Load(PolyteStateHardwareVoxels * 4u));
     } else if (kind == PolyteArgsNodes) {
         const uint begin = PolyteCull.polyteControl.w == 0u ? 0u : polyteState.Load(PolyteStateLevelEnd * 4u);
         const uint end = polyteState.Load((post ? PolyteStatePostNodes : PolyteStateMainNodes) * 4u);

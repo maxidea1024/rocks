@@ -7,6 +7,7 @@
 
 #include <ToolElements/Editing/LabelPool.h>
 #include <ToolElements/Editing/ReplaceHandler.h>
+#include <ToolElements/Editing/ViewRange.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Curves/CurveIcons.h>
@@ -31,9 +32,10 @@ constexpr float BarLabelGap = 6;
 constexpr float BarOverscan = 16;
 // 아주 짧은 막대도 보이는 폭이다.
 constexpr float BarMinimumWidth = 2;
-// 표시의 상자 끝과 이름, 키와 이름 사이다.
-constexpr float MarkerLabelGap = 5;
+// 키와 이름 사이다.
 constexpr float KeyNameGap = 3;
+// 줄의 글과 왼쪽 끝 사이다.
+constexpr float CaptionInset = 6;
 // 이름이 가장 넓을 때 아이콘까지의 폭이다.
 constexpr float LongestName = TrackItemIconSize.x + TrackIconGap + TrackNameMaximumWidth;
 
@@ -212,7 +214,7 @@ Result<void> TrackLaneView::ReadLaneTops() noexcept {
         const TrackLane lane = source_->LaneAt(i);
         top +=
             math::IsFinite(lane.height) && lane.height > 0 ? static_cast<double>(lane.height) : 0;
-        if (!lane.hasMarkers || lane.sourcePainted) {
+        if (!lane.hasMarkers || lane.joinsMarkers || lane.sourcePainted) {
             continue;
         }
 
@@ -288,10 +290,19 @@ Result<void> TrackLaneView::ReadShownLanes() noexcept {
         lane.height = static_cast<float>(laneTops_[i + 1] - laneTops_[i]);
         const bool hasNames =
             (lane.style.keyNames || lane.style.hasMarkers) && !lane.style.sourcePainted;
+        const bool joins = lane.style.joinsMarkers && !lane.style.sourcePainted;
         items.Clear();
+        // 모으는 줄은 앞의 표시가 뒤의 것을 당기므로 화면 밖의 것도 모두 읽는다.
         auto read = source_->ReadItems(
-            i, {pixels.range.min - reach - (hasNames ? nameReach : 0), pixels.range.max + reach},
+            i,
+            joins ? Interval<double>(-ViewRangeLimit, ViewRangeLimit)
+                  : Interval<double>(pixels.range.min - reach - (hasNames ? nameReach : 0),
+                                     pixels.range.max + reach),
             items);
+        if (read && joins) {
+            read = JoinMarkers(items);
+        }
+
         for (TrackItem& item : items) {
             // 이름 때문에 더 읽은 범위의 막대는 보이지 않는다.
             if (item.kind == TrackItemKind::Bar && item.end < pixels.range.min - reach) {
@@ -504,10 +515,40 @@ Result<void> TrackLaneView::AddKeyNames(ShownLane& lane) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> TrackLaneView::AddCaption(ShownLane& lane) noexcept {
+    const Text caption = source_->LaneCaption(lane.index);
+    if (caption.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    scratch_.Clear();
+    if (auto resolved = ResolveDisplayText(caption, scratch_);
+        !resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+        return resolved;
+    }
+
+    if (scratch_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto added = labels_->Add(
+        *shaper_, scratch_.View(), fontSize_, ColorRef::FromTheme(ThemeSlot::Foreground),
+        {CaptionInset, lane.top + (lane.height - LaneSeparator) * 0.5f}, {0, 0.5f});
+    if (added) {
+        lane.caption = static_cast<int32>(labels_->Count() - 1);
+    }
+
+    return added;
+}
+
 Result<void> TrackLaneView::BuildLabels() noexcept {
     const ColorRef inBox = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     labels_->Begin();
     for (ShownLane& lane : lanes_) {
+        if (auto added = AddCaption(lane); !added) {
+            return added;
+        }
+
         // 소스가 그리는 줄이다.
         if (lane.style.sourcePainted) {
             continue;

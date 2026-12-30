@@ -6,8 +6,10 @@
 #include <NodeGraph/GraphClone.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/GraphOwnership.h>
+#include <NodeGraph/GraphPasteContext.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/GraphSchema.h>
+#include <NodeGraphTools/GraphFragmentPlacement.h>
 #include <NodeGraphTools/GraphPaste.h>
 #include <Serialization/Record.h>
 
@@ -1078,10 +1080,8 @@ private:
             items_[edge.to].incoming = true;
         }
 
-        const bool sameDocument =
-            !PasteIdZero(options_.targetAsset) && options_.targetAsset == fragment_.sourceAsset;
         const bool reconnect =
-            sameDocument && schema_ != nullptr && schema_->AllowExternalEdgeReconnect();
+            IsSameDocument() && schema_ != nullptr && schema_->AllowExternalEdgeReconnect();
         for (const GraphEdge& edge : fragment_.externalEdges) {
             auto kept = reconnect ? Reconnect(edge) : Result<bool>::Success(false);
             if (!kept) {
@@ -1101,6 +1101,11 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    // 조각을 복사한 문서에 붙이는지다.
+    bool IsSameDocument() const noexcept {
+        return !PasteIdZero(options_.targetAsset) && options_.targetAsset == fragment_.sourceAsset;
     }
 
     // 고른 노드 가운데 옛 id가 old인 남은 노드다.
@@ -1291,38 +1296,76 @@ private:
         return Result<void>::Success();
     }
 
-    // 고른 노드·주석의 왼쪽 위다(없으면 붙이는 위치 그대로). 뺀 노드도 센다 — 노드 하나가 빠져도
+    // 조각의 왼쪽 위다(없으면 붙이는 위치 그대로). 붙이지 못해 뺀 노드도 센다. 노드 하나가 빠져도
     // 남은 노드는 조각 전체가 놓였을 자리에 그대로 놓인다.
     Vec2 Origin() const noexcept {
-        bool any = false;
-        Vec2 origin = options_.position;
-        const auto include = [&](Vec2 position) noexcept {
-            if (!any) {
-                origin = position;
-                any = true;
-                return;
+        const auto placement = MeasureGraphFragment(fragment_, registry_);
+        return placement ? placement->topLeft : options_.position;
+    }
+
+    // 도메인이 함께 붙는 노드 전체를 보고 속성을 고친다(GD-V147). 하위 그래프 안의 노드도 든다.
+    // 다른 에셋에서 온 노드는 그 앞에 한 번 고친다(GD-V185). kept[i]가 nodes[i]의 것이다.
+    Result<void> AdjustNodes(Span<const PasteItem* const> kept, Span<GraphNode> nodes) noexcept {
+        if (schema_ == nullptr) {
+            return Result<void>::Success();
+        }
+
+        const bool isForeign = !PasteIdZero(options_.targetAsset) &&
+                               !PasteIdZero(fragment_.sourceAsset) &&
+                               !(options_.targetAsset == fragment_.sourceAsset);
+        if (isForeign) {
+            if (auto adjusted = schema_->AdjustForeignNodes(
+                    fragment_.sourceAsset, options_.targetAsset, allocator_, nodes);
+                !adjusted) {
+                return adjusted;
+            }
+        }
+
+        Array<GraphIdMapping> ids(allocator_);
+        Array<Guid> nodeGraphs(allocator_);
+        for (const PasteItem* item : kept) {
+            if (auto added = ids.TryPushBack(GraphIdMapping{NodeOf(*item).id, item->newId});
+                !added) {
+                return added;
             }
 
-            origin.x = position.x < origin.x ? position.x : origin.x;
-            origin.y = position.y < origin.y ? position.y : origin.y;
-        };
-
-        for (const GraphFragmentNode& entry : fragment_.nodes) {
-            include(entry.layout.position);
+            if (auto added = nodeGraphs.TryPushBack(Guid(graphs_[item->graph].newId)); !added) {
+                return added;
+            }
         }
 
-        for (const CommentBox& comment : fragment_.comments) {
-            include(comment.position);
+        Array<GraphPasteSubgraph> subgraphs(allocator_);
+        for (usize index = 1; index < graphs_.Size(); ++index) {
+            const PasteGraph& graph = graphs_[index];
+            if (!graph.kept) {
+                continue;
+            }
+
+            const PasteItem& owner = items_[graph.owner];
+            if (auto added = subgraphs.TryPushBack(
+                    GraphPasteSubgraph{.graph = graph.newId,
+                                       .role = graph.head.role,
+                                       .domainRole = graph.head.domainRole,
+                                       .ownerNode = owner.newId,
+                                       .ownerGraph = graphs_[owner.graph].newId});
+                !added) {
+                return added;
+            }
         }
 
-        return origin;
+        const GraphPasteContext context{.graph = options_.graph,
+                                        .isSourceGraph = IsSameDocument() &&
+                                                         options_.graph == fragment_.sourceGraph,
+                                        .ids = ids.View(),
+                                        .nodeGraphs = nodeGraphs.View(),
+                                        .subgraphs = subgraphs.View()};
+        return schema_->AdjustPastedNodes(view_, context, ids_, allocator_, nodes);
     }
 
     Result<void> EmitNodes() noexcept {
         const Vec2 origin = Origin();
         offset_ = Vec2(options_.position.x - origin.x, options_.position.y - origin.y);
         Array<const PasteItem*> kept(allocator_);
-        Array<GraphIdMapping> mapping(allocator_);
         Array<GraphNode> nodes(allocator_);
         for (const PasteItem& item : items_) {
             if (!item.kept) {
@@ -1348,34 +1391,13 @@ private:
                 return added;
             }
 
-            if (auto added = mapping.TryPushBack(GraphIdMapping{NodeOf(item).id, item.newId});
-                !added) {
-                return added;
-            }
-
             if (auto added = nodes.TryPushBack(Move(node)); !added) {
                 return added;
             }
         }
 
-        const bool isForeign = !PasteIdZero(options_.targetAsset) &&
-                               !PasteIdZero(fragment_.sourceAsset) &&
-                               !(options_.targetAsset == fragment_.sourceAsset);
-        if (schema_ != nullptr && isForeign) {
-            if (auto adjusted = schema_->AdjustForeignNodes(
-                    fragment_.sourceAsset, options_.targetAsset, allocator_, nodes.View());
-                !adjusted) {
-                return adjusted;
-            }
-        }
-
-        // 도메인이 함께 붙는 노드 전체를 보고 속성을 고친다(GD-V147). 하위 그래프 안의 노드도 든다.
-        if (schema_ != nullptr) {
-            if (auto adjusted = schema_->AdjustPastedNodes(view_, mapping.View(), ids_, allocator_,
-                                                           nodes.View());
-                !adjusted) {
-                return adjusted;
-            }
+        if (auto adjusted = AdjustNodes(kept.View(), nodes.View()); !adjusted) {
+            return adjusted;
         }
 
         for (usize index = 0; index < nodes.Size(); ++index) {

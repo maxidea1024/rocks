@@ -75,7 +75,7 @@ Build 의존 순환(함수가 자기 자신을 부름, 인스턴스 부모 사�
 | 파일 | 클래스 | 필드 |
 |---|---|---|
 | `MaterialBase.h` | `MaterialBase`(Abstract) | `subsurfaceProfiles : ObjectRefArray<SubsurfaceProfile>`(Hard — Material만 채운다, 12.8절 개정 94)·`specularProfiles`·`toonProfiles`(같은 규칙 — 개정 158·181)·`neuralProfile`(TODO)·`lightBakeSettings`(TODO) |
-| `Material.h` | `Material` | `graph : MaterialGraph`(EditorOnly)·`layout : GraphDocumentLayout`(EditorOnly)·`traits : MaterialTraitsDesc`·`usage : VertexInputUsage`·`parameterCollections`·`physicalMaterial`·`physicalMaterialMask`·`physicalMaterialMap`·`renderTracePhysicalMaterials`(TODO)·`virtualizedGeometryOverride`(TODO)·`preview : MaterialPreviewSettings`(EditorOnly) |
+| `Material.h` | `Material` | `graph : MaterialGraph`(EditorOnly)·`layout : GraphDocumentLayout`(EditorOnly)·`traits : MaterialTraitsDesc`·`usage : VertexInputUsage`·`parameterCollections`·`physicalMaterial`·`physicalMaterialMask`·`physicalMaterialMap`·`renderTracePhysicalMaterials`(TODO)·`virtualizedGeometryOverride : SoftObjectRef<MaterialBase>`·`preview : MaterialPreviewSettings`(EditorOnly) |
 | `MaterialInstance.h` | `MaterialInstance` | `parent`·종류별 override 배열·static override 셋·`traitOverrides : MaterialTraitOverrides`·`lightBakeOverrides`·`overridesLayerStack`·`layers`·`deletedParentLayerIds`(EditorOnly)·물리 재질·profile override(19.11절) |
 | `MaterialFunctionBase.h` | `MaterialFunctionBase`(Abstract, UE `UMaterialFunctionInterface`) | — |
 | `MaterialFunction.h` | `MaterialFunction` | `graph`·`layout`(EditorOnly)·`usage : MaterialFunctionUsage {General, Layer, LayerBlend}`·`exposeToLibrary`·`libraryCategories`·`description`·`userExposedCaption`(모두 EditorOnly) |

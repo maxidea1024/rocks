@@ -152,7 +152,7 @@ Result<void> MakePlatformTextureSource(const TexturePlatformData& data, Platform
         return Corrupt();
     }
 
-    if (firstMip > streamed) {
+    if (firstMip >= count) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -169,7 +169,7 @@ Result<void> MakePlatformTextureSource(const TexturePlatformData& data, Platform
         source.depth = volume ? top.sizeZ : 1u;
     }
 
-    source.residentTailMips = data.residentTailMips;
+    source.residentTailMips = resident <= count - skipped ? resident : count - skipped;
     if (auto reserved = out.mips.TryReserve(count - skipped); !reserved) {
         return reserved;
     }

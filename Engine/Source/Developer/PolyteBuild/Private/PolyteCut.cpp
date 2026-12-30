@@ -13,8 +13,8 @@ namespace {
 
 namespace polyte_cut {
 
-// 오차가 큰 cluster가 앞에 오는 heap이다. 오차가 같으면 번호가 큰 것이 먼저다(같은 묶음에서 나온
-// cluster가 잇달아 나오고 결과가 늘 같다).
+// voxel cluster가 맨 앞이고, 그다음은 오차가 큰 cluster가 앞에 오는 heap이다. 오차가 같으면 번호가
+// 큰 것이 먼저다(같은 묶음에서 나온 cluster가 잇달아 나오고 결과가 늘 같다).
 class ErrorHeap {
 public:
     ErrorHeap(const PolyteDag& dag, Allocator& allocator) noexcept
@@ -65,6 +65,10 @@ public:
 
 private:
     bool Before(uint32 a, uint32 b) const noexcept {
+        if (clusters_[a].IsVoxels() != clusters_[b].IsVoxels()) {
+            return clusters_[a].IsVoxels();
+        }
+
         const float errorA = clusters_[a].lodError;
         const float errorB = clusters_[b].lodError;
         return errorA > errorB || (errorA == errorB && a > b);
@@ -112,6 +116,21 @@ Result<void> Find(const PolyteDag& dag, const PolyteCutTarget& target, Array<uin
         }
     }
 
+    const auto refine = [&]() noexcept -> Result<void> {
+        const PolyteCluster& cluster = dag.set.clusters[heap.Top()];
+        const uint32 group = cluster.generatingGroup;
+        triangles -= cluster.triangleCount;
+        heap.Pop();
+        return expanded[group] == 0 ? open(group) : Result<void>::Success();
+    };
+    // voxel cluster는 목표와 상관없이 모두 펼친다. 삼각형 cluster의 자식은 늘 삼각형이고 voxel
+    // cluster와 같은 묶음에서 나온 것은 모두 voxel이므로, 먼저 펼쳐도 절단면이 어긋나지 않는다.
+    while (!heap.IsEmpty() && dag.set.clusters[heap.Top()].IsVoxels()) {
+        if (auto refined = refine(); !refined) {
+            return refined;
+        }
+    }
+
     cutError = heap.IsEmpty() ? 0.0f : dag.set.clusters[heap.Top()].lodError;
     uint64 targetTriangles = target.triangles;
     bool extended = target.extraTriangles == 0;
@@ -134,13 +153,8 @@ Result<void> Find(const PolyteDag& dag, const PolyteCutTarget& target, Array<uin
         }
 
         cutError = cluster.lodError;
-        const uint32 group = cluster.generatingGroup;
-        triangles -= cluster.triangleCount;
-        heap.Pop();
-        if (expanded[group] == 0) {
-            if (auto opened = open(group); !opened) {
-                return opened;
-            }
+        if (auto refined = refine(); !refined) {
+            return refined;
         }
     }
 
@@ -166,6 +180,8 @@ Result<void> KeepExpanded(const PolyteDag& dag, Span<const uint8> expanded,
     }
 
     out.set.format = dag.set.format;
+    out.set.voxelRoughness = dag.set.voxelRoughness;
+    out.set.voxelCoverage = dag.set.voxelCoverage;
     out.boxMin = dag.boxMin;
     out.boxMax = dag.boxMax;
     out.surfaceArea = dag.surfaceArea;

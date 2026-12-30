@@ -27,6 +27,8 @@ inline constexpr Vec2 GraphConnectFeedbackOffset{16.0f, 16.0f};
 inline constexpr ui::FontStyle GraphCornerTextFont{ui::Typeface::BoldCondensed, 64.0f};
 inline constexpr LinearColor GraphCornerTextColor{0.8f, 0.8f, 0.8f, 0.2f};
 inline constexpr float GraphCornerTextPadding = 10.0f;
+// 왼쪽 위 알림 상자가 가장자리에서 떨어진 거리다(모서리 글과 같다).
+inline constexpr float GraphNoticePadding = 10.0f;
 
 // 캔버스 맨 위 덧층이다(Docs/Design/NodeGraph 11.4절 NG5c GD-V23 — 연결선 층·노드 층 위). marquee
 // 사각형을 흰 1 px 점선으로 그린다(채움 없음 — UE MarqueeSelection). 포인터는 받지 않는다(캔버스가
@@ -69,6 +71,13 @@ public:
         return corner_;
     }
 
+    // 왼쪽 위의 알림 상자를 바꾼다(null이면 지운다). 오류: 자식 더하기 실패(상자는 없는 채다).
+    Result<void> SetNotice(const SharedPtr<ui::Element>& box) noexcept;
+
+    const SharedPtr<ui::Element>& Notice() const noexcept {
+        return notice_;
+    }
+
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
@@ -78,11 +87,13 @@ private:
     // 계속한다).
     Result<void> PlaceFeedback(const ui::Geometry& geometry) noexcept;
     Result<void> PlaceCorner(const ui::Geometry& geometry) noexcept;
+    Result<void> PlaceNotice(const ui::Geometry& geometry) noexcept;
 
     Optional<Box2<float>> marquee_;
     Optional<GraphSliceLine> slice_;
     SharedPtr<ui::Element> feedback_;
     SharedPtr<ui::TextLabel> corner_;
+    SharedPtr<ui::Element> notice_;
     Vec2 feedbackCursor_{};
     bool feedbackLeft_ = false;
 };

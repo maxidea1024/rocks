@@ -19,6 +19,7 @@
 
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshBlendPlayback.h"
+#include "SkeletalMeshDebugPose.h"
 #include "SkeletalMeshGivenPose.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPostProcess.h"
@@ -216,6 +217,11 @@ void SkeletalMeshComponent::ShowAnimationPose() noexcept {
 }
 
 void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
+    // 밖에서 받은 자세를 덮지 않는다. 그만둘 때 다시 평가한다.
+    if (debugPose_) {
+        return;
+    }
+
     CatchUpShownPose();
     if (ComputeAnimationPose()) {
         ShowAnimationPose();

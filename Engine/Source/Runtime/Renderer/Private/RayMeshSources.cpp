@@ -12,9 +12,11 @@ namespace rocks::render {
 
 namespace {
 
-bool IsBufferReady(const SceneGpuFrame& frame, RenderHandle handle) noexcept {
+// Ready, Pending, Failed 가운데 하나다. 놓은 버퍼와 모르는 handle은 Failed다.
+RenderResourceState BufferStateOf(const SceneGpuFrame& frame, RenderHandle handle) noexcept {
     auto state = frame.handles.State(handle);
-    return state && state.Value() == RenderResourceState::Ready;
+    return state && state.Value() != RenderResourceState::Retired ? state.Value()
+                                                                  : RenderResourceState::Failed;
 }
 
 } // namespace
@@ -68,8 +70,13 @@ Result<uint32> RayMeshSources::Import(const SceneGpuFrame& frame, RayMeshSource&
     const RenderHandle vertexHandle =
         terrain ? RenderHandle{} : RenderHandle{mesh.streams[0].buffer.slot};
     const RenderHandle indexHandle{mesh.indices.buffer.slot};
-    if (!IsBufferReady(frame, indexHandle) || (!terrain && !IsBufferReady(frame, vertexHandle))) {
-        return Out::Success(NotReady);
+    const RenderResourceState indexState = BufferStateOf(frame, indexHandle);
+    const RenderResourceState vertexState =
+        terrain ? indexState : BufferStateOf(frame, vertexHandle);
+    if (indexState != RenderResourceState::Ready || vertexState != RenderResourceState::Ready) {
+        const bool isLost =
+            indexState == RenderResourceState::Failed || vertexState == RenderResourceState::Failed;
+        return Out::Success(isLost ? Lost : NotReady);
     }
 
     if (!terrain) {

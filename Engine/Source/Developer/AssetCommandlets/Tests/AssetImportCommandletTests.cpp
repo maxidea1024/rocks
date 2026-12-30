@@ -141,7 +141,8 @@ TEST(AssetImportCommand_Imports) {
     char warn[32] = {};
     FixedStringBuilder warnText{Span<char>(warn)};
     REQUIRE(warnText.TryAppendFormat("{}", static_cast<uint32>(AssetDiagnosticCode::UvOutOfRange)));
-    REQUIRE(text.TryAppend("value=2\noutputs=extra\nwarn=") && text.TryAppend(warnText.View()));
+    REQUIRE(text.TryAppend("value=2\noutputs=extra\ncompanion=_Font\nwarn=") &&
+            text.TryAppend(warnText.View()));
     REQUIRE(scene.WriteFile("Rock.trock", text.View()) && scene.WriteFile("px.png", "value=1") &&
             scene.WriteFile("nx.png", "value=2"));
     ImporterState state;
@@ -157,7 +158,8 @@ TEST(AssetImportCommand_Imports) {
     CHECK(run.Call(args) == 0);
     CHECK(run.captured.out.View().StartsWith("asset-import: /Game/Rock ") &&
           StringView(run.captured.out.View())
-              .Contains("asset-import: output extra /Game/Rock_extra "));
+              .Contains("asset-import: output extra /Game/Rock_extra ") &&
+          StringView(run.captured.out.View()).Contains("asset-import: created /Game/Rock_Font "));
     CHECK(StringView(run.captured.error.View()).Contains("warning ImportWarning"));
     CHECK(scene.Exists("Content/Rock.rasset") && scene.Exists("Content/Rock_extra.rasset") &&
           scene.Exists("Intermediate/AssetIndex.cache") && state.test.calls == 1);

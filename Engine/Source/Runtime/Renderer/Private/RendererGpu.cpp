@@ -5205,6 +5205,17 @@ void RendererGpu::FlushRetiringMaterials(graphics::Device& device, bool all) noe
     }
 }
 
+bool RendererGpu::HasFailedMaterial(RenderMaterialId id) const noexcept {
+    const RenderMaterial* const material = renderer_->Materials().Find(id);
+    const usize row = id.slot.index;
+    if (material == nullptr || row >= materials_.Size() || materials_[row] == nullptr) {
+        return false;
+    }
+
+    const MaterialGpu& entry = *materials_[row];
+    return entry.id == id && entry.revision == material->revision && !entry.ready;
+}
+
 RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                                                        RenderMaterialId id) noexcept {
     const RenderMaterial* found = renderer_->Materials().Find(id);
@@ -9272,6 +9283,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     !planned) {
                     return planned;
                 }
+
+                RenderScene& shadowed = *renderer_->FindScene(scene);
+                if (auto counted = shadowed.IdleMovables().Count(shadowed, shadowFrame,
+                                                                 cachePlan.modes.View());
+                    !counted) {
+                    return counted;
+                }
             }
 
             // Polyte로 그리는 물체다(Docs/Design/Polyte 5.8.2절). 보통 메시를 그린 대상에 잇는다.
@@ -11630,12 +11648,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const auto preparePolyteTiles = [&]() noexcept -> const polyte_bins::TilePassInputs* {
             if (!polyteTilesMade) {
                 polyteTilesMade = true;
-                const auto made =
-                    polyteViews_.AddShadingTiles(sceneFrame, polyteInputs, polyteDrawn,
-                                                 polyteTilePass.bins, view.view.bufferSize);
-                if (made) {
+                const auto make = [&]() noexcept -> Result<void> {
+                    // 머티리얼 문맥이 있으면 늘 있다.
+                    if (systemTextures_.blueNoise.IsNull()) {
+                        return Result<void>::Failure(ErrorCode::NotReady);
+                    }
+
+                    const auto blueNoise = ImportTextureOnce(
+                        device, handles, graph, importedTextures, systemTextures_.blueNoise);
+                    if (!blueNoise) {
+                        return Result<void>::Failure(blueNoise.Error());
+                    }
+
+                    const auto made =
+                        polyteViews_.AddShadingTiles(sceneFrame, polyteInputs, polyteDrawn,
+                                                     polyteTilePass.bins, view.view.bufferSize);
+                    if (!made) {
+                        return Result<void>::Failure(made.Error());
+                    }
+
+                    polyteTilePass.blueNoise = blueNoise.Value();
                     polyteTiles = made.Value();
-                } else {
+                    return Result<void>::Success();
+                };
+                if (const auto made = make(); !made) {
                     renderer_->Polyte().MarkUnavailable(ErrorCodeName(made.Error()));
                 }
             }
@@ -19299,6 +19335,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 output.displayColor = targetTexture;
             } else if (display != nullptr &&
                        (!display->swapChain.IsNull() || !display->texture.IsNull())) {
+                if (!display->swapChain.IsNull() && !display->texture.IsNull()) {
+                    Log::Error(LogRenderer,
+                               "Renderer display target has both a swap chain and a texture; "
+                               "give only one. The view is not displayed");
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
                 if (display->format != displayFormat) {
                     Log::Error(LogRenderer,
                                "Renderer display target format {Format} is not the "

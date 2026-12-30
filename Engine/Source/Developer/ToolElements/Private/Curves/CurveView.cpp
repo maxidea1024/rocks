@@ -360,6 +360,10 @@ void CurveView::FitValue() noexcept {
     Fit(true, false, true);
 }
 
+void CurveView::FitAllValues() noexcept {
+    Fit(false, false, true);
+}
+
 void CurveView::Fit(bool selected, bool fitTime, bool fitValue) noexcept {
     if (!space_.IsValid()) {
         // 첫 배치가 크기를 주면 같은 맞춤을 한다.

@@ -2,9 +2,6 @@
 
 #include "BonePoseSolver.h"
 #include "SkeletonBoneRow.h"
-#include "SkeletonItemRef.h"
-#include "SkeletonPose.h"
-#include "SkeletonPoseSource.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -16,6 +13,9 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <SkeletonView/SkeletonItemRef.h>
+#include <SkeletonView/SkeletonPose.h>
+#include <SkeletonView/SkeletonPoseSource.h>
 #include <ToolElements/Inputs/TransformRow.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <UiFramework/Application/Platform.h>

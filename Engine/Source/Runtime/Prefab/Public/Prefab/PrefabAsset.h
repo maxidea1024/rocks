@@ -5,6 +5,7 @@
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
 #include <Core/Hash/ContentHash.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
@@ -186,6 +187,18 @@ struct PrefabCookedGraph {
     ROCKS_PROPERTY(MaxElements = 65536) Array<uint32> imports;
 };
 
+// 저장한 값에서 모은 색인 태그 하나다(Docs/Design/Prefab 16.44절).
+ROCKS_STRUCT()
+struct PrefabRecordTag {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabRecordTag(Allocator& allocator) noexcept : key(allocator), value(allocator) {
+    }
+
+    ROCKS_PROPERTY() String key;
+    ROCKS_PROPERTY() String value;
+};
+
 // 프리팹 패키지의 대표 에셋이다. Sparks에 타입으로 보인다(필드는 노출하지 않는다 —
 // Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.21절 b3-D4: `World.Spawn(prefab: PrefabAsset,
 // at)`). 사용 예(해석 — PF2d):
@@ -200,7 +213,7 @@ public:
         : nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           assetReferences(allocator),
 #if ROCKS_WITH_EDITOR_DATA
-          editorAssetReferences(allocator), classTypes(allocator),
+          editorAssetReferences(allocator), classTypes(allocator), recordTags(allocator),
 #endif
           softReferences(allocator), base(allocator), overrides(allocator), nested(allocator),
           crossReferences(allocator), aliases(allocator), pathAliases(allocator),
@@ -230,6 +243,9 @@ public:
     // 코드, 하드 에셋을 본다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.4절). 비어 있어도 본문
     // 해석에는 영향이 없다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<Guid> classTypes;
+    // 본문과 override에 저장한 값의 색인 태그다((키, 값) 순·중복 없음 — 저장이 채운다). 본문은 bulk
+    // 안에 있어 태그 hook이 읽지 못하므로 여기에 둔다(Docs/Design/Prefab 16.44절).
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<PrefabRecordTag> recordTags;
 #endif
 #if ROCKS_WITH_EDITOR_DATA
     // 레벨 메시 묶음 prefab이면 묶은 원본 레벨이다(Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md

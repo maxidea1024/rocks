@@ -6,9 +6,7 @@
 #include "SkeletonBoneReduction.h"
 #include "SkeletonCommands.h"
 #include "SkeletonEditing.h"
-#include "SkeletonModel.h"
 #include "SkeletonRetargetTexts.h"
-#include "SkeletonSelection.h"
 #include "SkeletonSocketDragOperation.h"
 #include "SkeletonState.h"
 #include "SkeletonTreeRow.h"
@@ -19,14 +17,14 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonModel.h>
+#include <SkeletonView/SkeletonSelection.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuBuilder.h>
-#include <UiFramework/Menus/MenuContext.h>
-#include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -40,8 +38,6 @@ namespace {
 
 constexpr TextLiteral ItemActionsHeading =
     Loc("SkeletonTree.ItemActionsHeading", "Selected Item Actions");
-constexpr TextLiteral BoneActionsHeading =
-    Loc("SkeletonTree.BoneActionsHeading", "Selected Bone Actions");
 constexpr TextLiteral RetargetHeading =
     Loc("SkeletonTree.RetargetHeading", "Bone Translation Retargeting");
 constexpr TextLiteral BoneReductionHeading =
@@ -79,12 +75,6 @@ constexpr TextLiteral AddVirtualBoneToolTip =
 constexpr TextLiteral PickTargetText = Loc("SkeletonTree.PickTargetBone", "Pick Target Bone...");
 constexpr TextLiteral SocketActionsHeading =
     Loc("SkeletonTree.SocketActionsHeading", "Selected Socket Actions");
-constexpr TextLiteral CopyBoneNamesText = Loc("SkeletonTree.CopyBoneNames", "Copy Bone Names");
-constexpr TextLiteral CopyBoneNamesToolTip =
-    Loc("SkeletonTree.CopyBoneNamesToolTip", "Copy selected bone names to clipboard");
-
-constexpr StringView CopiedNameSeparator = "\r\n";
-
 void WarnTree(const Result<void>& result, StringView action) noexcept {
     if (!result) {
         Log::Warning(LogEditorMesh, "The skeleton tree could not {Action}: {Error}", action,
@@ -100,29 +90,11 @@ using namespace skeleton_tree_edit_file;
 
 // ---- 문맥 메뉴 ----
 
-Result<void> SkeletonTree::BuildContextMenu() noexcept {
-    auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
-    if (!menu) {
-        return Result<void>::Failure(menu.Error());
-    }
-
-    menu.Value()->SetMenuFactory(
-        ui::MenuAnchor::MenuFactory::CreateRaw(this, &SkeletonTree::MakeContextMenu));
-    if (auto added = TryAddChild(menu.Value()); !added) {
-        return added;
-    }
-
-    contextMenu_ = Move(menu.Value());
-    return Result<void>::Success();
+bool SkeletonTree::HasContextMenu() const noexcept {
+    return true;
 }
 
-Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
-    using ElementResult = Result<SharedPtr<ui::Element>>;
-    auto context = ui::MenuContext::ForElement(allocator_, *this, args_.shaper, *contextMenu_);
-    if (!context) {
-        return ElementResult::Failure(context.Error());
-    }
-
+void SkeletonTree::FillContextMenu(ui::MenuBuilder& menu) noexcept {
     usize joints = 0;
     usize virtualBones = 0;
     usize sockets = 0;
@@ -132,7 +104,6 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
     }
 
     // 묶음과 항목의 차례와 있음은 UE와 같다(17.7절 7, 17.9절 MX9e2 5).
-    ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
     const SkeletonCommands& commands = *args_.commands;
     if (sockets != 0 || virtualBones != 0) {
         menu.BeginSection(Text(ItemActionsHeading));
@@ -140,12 +111,7 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
     }
 
     if (joints != 0) {
-        menu.BeginSection(Text(BoneActionsHeading));
-        menu.AddEntry(Text(CopyBoneNamesText),
-                      {.execute = Delegate<void()>::CreateRaw(this, &SkeletonTree::CopyBoneNames),
-                       .canExecute = Delegate<bool()>::CreateLambda(
-                           [this]() noexcept { return CanCopyBoneNames(); }),
-                       .toolTip = Text(CopyBoneNamesToolTip)});
+        AddBoneActions(menu);
         if (joints != virtualBones) {
             commands.AddTo(menu, SkeletalMeshResetBoneTransformsCommand);
         }
@@ -156,7 +122,7 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
             commands.AddTo(menu, SkeletalMeshPasteSocketsToBoneCommand);
         }
 
-        AddVirtualBoneMenu(menu, contextMenu_);
+        AddVirtualBoneMenu(menu, SharedContextMenu());
     }
 
     AddRecursiveBlend(menu);
@@ -185,9 +151,6 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
     if (joints == 0 && sockets == 0) {
         commands.AddTo(menu, GenericPasteCommand);
     }
-
-    auto panel = menu.MakePanel();
-    return panel ? ElementResult::Success(panel.Value()) : ElementResult::Failure(panel.Error());
 }
 
 void SkeletonTree::AddVirtualBoneMenu(ui::MenuBuilder& menu,
@@ -319,85 +282,7 @@ void SkeletonTree::AddSocketPlaceCommand(ui::MenuBuilder& menu) const noexcept {
     }
 }
 
-bool SkeletonTree::CanCopyBoneNames() const noexcept {
-    for (const SkeletonItemRef& picked : State().Selection().Items()) {
-        if (!picked.IsSocket()) {
-            return args_.platform.writeClipboardText != nullptr;
-        }
-    }
-
-    return false;
-}
-
-void SkeletonTree::CopyBoneNames() noexcept {
-    if (!CanCopyBoneNames()) {
-        return;
-    }
-
-    String names(allocator_);
-    Result<void> written = Result<void>::Success();
-    for (const SkeletonItemRef& picked : State().Selection().Items()) {
-        const uint32 item = State().Model().Find(picked);
-        if (picked.IsSocket() || item == NoSkeletonItem) {
-            continue;
-        }
-
-        if (written && !names.IsEmpty()) {
-            written = names.TryAppend(CopiedNameSeparator);
-        }
-
-        if (written) {
-            written = names.TryAppend(State().Model().TextOf(item));
-        }
-    }
-
-    if (written) {
-        written = args_.platform.writeClipboardText(names.View());
-    }
-
-    WarnTree(written, "copy the bone names");
-}
-
-ui::PointerReply SkeletonTree::OnPointerEvent(const ui::PointerEvent& event) noexcept {
-    if (!contextMenu_ || event.source != ui::PointerSource::Mouse ||
-        event.button != input::MouseButton::Right ||
-        (event.type != ui::PointerEventType::Down && event.type != ui::PointerEventType::Up)) {
-        return Element::OnPointerEvent(event);
-    }
-
-    if (event.type == ui::PointerEventType::Down) {
-        return {.handled = true};
-    }
-
-    // 고르지 않은 행이면 그것만 고른다. 고른 행이면 여럿을 그대로 둔다.
-    for (usize index = 0; index < tree_->RowCount(); ++index) {
-        const auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index));
-        if (row == nullptr || !row->GetGeometry().Contains(event.position)) {
-            continue;
-        }
-
-        const uint32 item = keys_.ItemOf(row->Item().key);
-        if (item == NoSkeletonItem) {
-            break;
-        }
-
-        const SkeletonItemRef hit = State().Model().Items()[item].ref;
-        if (!State().Selection().IsSelected(hit)) {
-            WarnTree(State().Selection().SelectOne(hit), "select the item under the pointer");
-        }
-
-        break;
-    }
-
-    ui::AffineTransform2D inverse;
-    if (GetGeometry().render.TryInverse(inverse)) {
-        WarnTree(contextMenu_->OpenAt(inverse.Apply(event.position), event.userId,
-                                      ui::FocusCause::Pointer),
-                 "open its menu");
-    }
-
-    return {.handled = true};
-}
+// ---- 키 ----
 
 ui::KeyReply SkeletonTree::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // 이름이나 값을 치는 동안의 키는 글의 것이다.
@@ -405,23 +290,23 @@ ui::KeyReply SkeletonTree::OnKeyEvent(const ui::KeyEvent& key) noexcept {
         return ui::KeyReply::Handled();
     }
 
-    return Element::OnKeyEvent(key);
+    return SkeletonTreeView::OnKeyEvent(key);
 }
 
 // ---- 이름 바꾸기 ----
 
 void SkeletonTree::BeginRename(const SkeletonItemRef& renamed, uint32 user) noexcept {
-    if (!tree_ || !renamed.IsRenamable() || !Editing().CanEdit(renamed.kind)) {
+    if (List() == nullptr || !renamed.IsRenamable() || !Editing().CanEdit(renamed.kind)) {
         return;
     }
 
     const SkeletonItemRef target = renamed;
     const uint32 item = State().Model().Find(target);
-    if (item != NoSkeletonItem && !filter_.IsVisible(item) && IsSearching()) {
+    if (item != NoSkeletonItem && !Filter().IsVisible(item) && IsSearching()) {
         ClearSearch();
     }
 
-    if (!filter_.IsVisible(item)) {
+    if (!Filter().IsVisible(item)) {
         Log::Warning(LogEditorMesh,
                      "An item is hidden by the filters of the skeleton tree and cannot be renamed");
         return;
@@ -429,7 +314,7 @@ void SkeletonTree::BeginRename(const SkeletonItemRef& renamed, uint32 user) noex
 
     RevealItem(item);
     renaming_ = target;
-    rename_.Begin(tree_, item, user);
+    rename_.Begin(SharedList(), item, user);
 }
 
 bool SkeletonTree::IsEditingName() const noexcept {
@@ -437,8 +322,8 @@ bool SkeletonTree::IsEditingName() const noexcept {
         return true;
     }
 
-    for (usize index = 0; tree_ && index < tree_->RowCount(); ++index) {
-        const auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index));
+    for (usize index = 0; List() != nullptr && index < List()->RowCount(); ++index) {
+        const auto* row = ui::ElementCast<SkeletonTreeRow>(List()->ChildAt(index));
         if (row != nullptr && row->Editor() != nullptr && row->Editor()->IsInEditMode()) {
             return true;
         }
@@ -449,15 +334,15 @@ bool SkeletonTree::IsEditingName() const noexcept {
 
 void SkeletonTree::CancelEditing() noexcept {
     blendHeader_->Cancel();
-    for (usize index = 0; index < tree_->RowCount(); ++index) {
-        if (auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index)); row != nullptr) {
+    for (usize index = 0; index < List()->RowCount(); ++index) {
+        if (auto* row = ui::ElementCast<SkeletonTreeRow>(List()->ChildAt(index)); row != nullptr) {
             row->CancelEditing();
         }
     }
 }
 
 void SkeletonTree::HandleDoubleClicked(uint64 key) noexcept {
-    const uint32 item = keys_.ItemOf(key);
+    const uint32 item = Keys().ItemOf(key);
     if (item == NoSkeletonItem) {
         return;
     }
@@ -475,7 +360,7 @@ void SkeletonTree::HandleEditPicked() noexcept {
     for (const SkeletonItemRef& picked : State().Selection().Items()) {
         const uint32 item = State().Model().Find(picked);
         // 소켓 거르기에 걸러진 것은 찾는 글을 비워도 보이지 않는다.
-        if (item != NoSkeletonItem && !filter_.IsVisible(item) &&
+        if (item != NoSkeletonItem && !Filter().IsVisible(item) &&
             (!picked.IsSocket() ||
              PassesSocketFilter(State().Model().Items()[item], State().SocketFilter()))) {
             ClearSearch();
@@ -497,7 +382,7 @@ void SkeletonTree::ClearSearch() noexcept {
 // ---- 끌어 놓기 ----
 
 ui::PointerReply SkeletonTree::BeginDrag(uint64 key) noexcept {
-    const uint32 item = keys_.ItemOf(key);
+    const uint32 item = Keys().ItemOf(key);
     if (item == NoSkeletonItem) {
         return {};
     }
@@ -524,7 +409,7 @@ ui::DragOverReply SkeletonTree::DragOverRow(uint64 key, const ui::DragEvent& eve
         return ui::DragOverReply::Unhandled;
     }
 
-    const uint32 item = keys_.ItemOf(key);
+    const uint32 item = Keys().ItemOf(key);
     const bool allowed =
         item != NoSkeletonItem &&
         Editing().CanDrop(drag->Socket(), State().Model().Items()[item].ref, event.modifiers.alt);
@@ -543,7 +428,7 @@ bool SkeletonTree::DropOnRow(uint64 key, const ui::DragEvent& event) noexcept {
     }
 
     const SkeletonItemRef socket = drag->Socket();
-    const SkeletonItemRef bone = State().Model().Items()[keys_.ItemOf(key)].ref;
+    const SkeletonItemRef bone = State().Model().Items()[Keys().ItemOf(key)].ref;
     // 실패는 편집이 알린다.
     if (event.modifiers.alt) {
         (void)Editing().DuplicateTo(socket, bone);

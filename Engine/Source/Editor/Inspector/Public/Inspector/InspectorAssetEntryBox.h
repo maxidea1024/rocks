@@ -28,6 +28,8 @@ class InspectorAssetMenu;
 // - accepts: 고를 수 있는 에셋을 타입보다 더 좁힌다(비면 모두). 목록을 열 때 에셋마다 묻고, 고르기·
 // 붙여 넣기·끌어 놓기도 같은 조건을 따른다. 이미 든 값에는 묻지 않는다.
 // - status: current로 말할 수 없는 상태다(비면 늘 Value). InspectorEntryStatus를 본다.
+// - fallback: current가 null일 때 대신 쓰이는 에셋이다(비면 없음). "None" 자리에 그 이름을 흐리게
+// 보인다. 값이 아니므로 비우기·복사·찾아가기는 None과 같다.
 struct InspectorAssetEntryArgs {
     TypeId allowedType{};
     Delegate<AssetId()> current{};
@@ -36,6 +38,7 @@ struct InspectorAssetEntryArgs {
     Delegate<bool()> enabled{};
     Delegate<bool(AssetId)> accepts{};
     Delegate<InspectorEntryStatus()> status{};
+    Delegate<AssetId()> fallback{};
 };
 
 // 값은 칸이 모른다. 값이나 켜짐이 바뀌면 주인이 Refresh를 부른다.

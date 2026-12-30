@@ -99,8 +99,7 @@ RadiaCardShade ShadeRadiaCard(MaterialInputs inputs) {
 }
 #endif
 
-RadiaCardTexel MakeRadiaCardTexel(VertexInputVaryings varyings, bool isFrontFace) {
-    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+RadiaCardTexel MakeRadiaCardTexel(MaterialInputs inputs) {
     const RadiaCardShade shade = ShadeRadiaCard(inputs);
     const bool finite = all(MaterialIsFinite(shade.normal));
     const float3 viewNormal = normalize(mul(float4(shade.normal, 0.0), translatedWorldToView).xyz);

@@ -179,6 +179,12 @@ ui::DragOverReply AnimationGraphMembersView::JudgeDrop(const GraphDropSpot& spot
         return ui::DragOverReply::Unhandled;
     }
 
+    // 파라미터는 노드의 위에 놓을 수 없다. 처리기는 에셋을 위해 노드의 자리도 받는다.
+    if (spot.node) {
+        drag->SetVerdict(ui::DragOverReply::Unhandled);
+        return ui::DragOverReply::Unhandled;
+    }
+
     SyncRows();
     const AnimationGraphMember* const parameter = DraggedParameter(*drag);
     if (parameter == nullptr || !CanPlace(*parameter, spot.graph)) {
@@ -194,11 +200,11 @@ ui::DragOverReply AnimationGraphMembersView::JudgeDrop(const GraphDropSpot& spot
     return ui::DragOverReply::Accept;
 }
 
-bool AnimationGraphMembersView::DropMember(const GraphDropSpot& spot,
+bool AnimationGraphMembersView::DropMember(GraphCanvas& canvas, const GraphDropSpot& spot,
                                            const ui::DragEvent& event) noexcept {
     const auto* drag =
         ui::DragOperationCast<AnimationGraphMemberDragOperation>(event.operation.Get());
-    if (!started_ || drag == nullptr) {
+    if (!started_ || drag == nullptr || spot.node) {
         return false;
     }
 
@@ -246,7 +252,7 @@ bool AnimationGraphMembersView::DropMember(const GraphDropSpot& spot,
              }));
     if (added) {
         // 놓은 노드를 고른다. 캔버스의 알림이 멤버 선택을 푼다.
-        args_.canvas->SetSelection(Span<const Guid>(&placed, 1));
+        canvas.SetSelection(Span<const Guid>(&placed, 1));
     }
 
     return added;

@@ -33,6 +33,7 @@ namespace rocks::graphics::vulkan {
     X(vkGetPhysicalDeviceImageFormatProperties)                                                    \
     X(vkGetPhysicalDeviceFeatures2)                                                                \
     X(vkGetPhysicalDeviceProperties2)                                                              \
+    X(vkGetPhysicalDeviceMemoryProperties2)                                                        \
     X(vkEnumerateDeviceExtensionProperties)                                                        \
     X(vkCreateDevice)                                                                              \
     X(vkGetDeviceProcAddr)

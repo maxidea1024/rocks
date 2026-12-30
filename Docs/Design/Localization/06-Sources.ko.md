@@ -14,12 +14,13 @@ inline constexpr TextLiteral Close = Loc("Common.Close", "Close");
 inline constexpr TextLiteral Yes = Loc("Common.Yes", "Yes");
 inline constexpr TextLiteral No = Loc("Common.No", "No");
 inline constexpr TextLiteral Save = Loc("Common.Save", "Save");
-// 편집 동작 이름: Undo·Redo·Copy·Paste·Delete·Duplicate·Rename
+// 편집 동작 이름: Undo·Redo·Cut·Copy·Paste·SelectAll·Delete·Duplicate·Rename
 }
 ```
 
 - 처음 목록은 LZ2d2에서 중복 원문 grep으로 정했다(9.2d절 LZ2d2 행 — 대화상자 단추와 편집 동작 이름). 서식이 붙는 문구와 문맥마다 번역이 갈릴 수 있는 접두 글자는 넣지 않는다.
 - 서로 다른 키가 같은 원문이고 그 원문이 `CommonText`에 있으면 `text-check`가 공용 상수를 쓰라고 경고한다.
+- 단추·메뉴 항목·명령 이름의 경고는 공용 상수로 바꾼다. 원문이 같아도 언어에 따라 번역이 갈리는 문구는 부품 키를 그대로 두고 경고를 남긴다: 실행 취소 서식의 인자인 작업 이름(`AssetBrowser.Operation.*`·`GraphView.Edit.*`), 다른 문장에 끼우는 글(`AssetBrowser.Drop.Copy`), 창 제목(`AssetBrowser.DeleteFolder.Title`), 메뉴 묶음 머리글(`Gallery.Menu.SaveSection`), 도구 이름(`TerrainEditor.Tool.Delete`), 키보드 키 이름(`KeyChord.Key.Delete`).
 
 ### 6.2 리플렉션 메타데이터
 

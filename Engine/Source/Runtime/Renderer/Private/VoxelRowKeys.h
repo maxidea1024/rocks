@@ -17,7 +17,7 @@ inline bool HasVoxelizedItems(const RenderScene& scene, uint32 row) noexcept {
         return false;
     }
 
-    for (const DrawItemKey& item : scene.DrawItems(row)) {
+    for (const DrawItemKey& item : scene.IndirectDrawItems(row)) {
         if (IsVoxelizedPass(item.pass)) {
             return true;
         }
@@ -39,7 +39,7 @@ inline VoxelRowKeys MakeVoxelRowKeys(const RenderScene& scene, uint32 row,
     constexpr uint64 FnvPrime = 0x0000'0100'0000'01B3ull;
     VoxelRowKeys keys{FnvOffset, FnvOffset};
     const auto add = [](uint64& key, uint64 value) noexcept { key = (key ^ value) * FnvPrime; };
-    for (const DrawItemKey& item : scene.DrawItems(row)) {
+    for (const DrawItemKey& item : scene.IndirectDrawItems(row)) {
         if (IsVoxelizedPass(item.pass)) {
             add(keys.sectionKey,
                 static_cast<uint64>(item.section) * 2u + static_cast<uint64>(item.pass));

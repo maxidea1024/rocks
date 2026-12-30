@@ -4,6 +4,8 @@
 
 #include "../Private/Composition/AnimationCompositionRegistration.h"
 #include "../Private/Composition/AnimationCompositionWindow.h"
+#include "../Private/Composition/Preview/AnimationCompositionPreview.h"
+#include "../Private/Preview/AnimationPreviewCommands.h"
 #include "AnimationCompositionEditorTestBench.h"
 
 #include <EditorAnimation/AnimationCompositionEditorIds.h>
@@ -39,6 +41,7 @@ AnimationCompositionRegistration::Shell ShellOf(CompositionEditorBench& bench) n
             .menus = bench.menus,
             .notifications = bench.notifications,
             .preferences = bench.preferences,
+            .skeletons = bench.skeletons,
             .platform = BlendWindowBench::Clipboard()};
 }
 
@@ -71,6 +74,11 @@ TEST(EditorAnimation_CompositionRegistrationRegistersTheKindAndEditor) {
     REQUIRE(commands != nullptr);
     const auto fit = bench.shell.commands.Bindings().FindByChord({.key = input::Key::F}, *commands);
     CHECK(fit && fit->command == AnimationCompositionZoomToFitCommand);
+    const auto play =
+        bench.shell.commands.Bindings().FindByChord({.key = input::Key::Space}, *commands);
+    CHECK(play &&
+          play->command == AnimationPreviewCommandId(AnimationCompositionEditorCommandDomain,
+                                                     AnimationPreviewCommand::PlayPause));
 
     CHECK(registration.Register(ShellOf(bench), {}).Error() == ErrorCode::AlreadyExists);
     AnimationCompositionRegistration other(bench.screen.allocator);
@@ -96,7 +104,17 @@ TEST(EditorAnimation_CompositionRegistrationMakesWindows) {
     CHECK(content.element.Get() == content.docks.Get());
     REQUIRE(bench.root->TryAddChild(content.element));
     REQUIRE(bench.screen.Paint());
-    CHECK(registration.FindWindow(content.docks.Get()));
+    const SharedPtr<AnimationCompositionWindow> window =
+        registration.FindWindow(content.docks.Get());
+    REQUIRE(window);
+    CHECK(content.commands && content.commands == window->WindowCommands());
+    const AnimationPreviewWindow shown = registration.FindPreviewWindow(content.docks.Get());
+    CHECK(shown.panel && shown.commands == content.commands);
+    CHECK(!registration.FindPreviewWindow(bench.root.Get()).panel);
+    const SharedPtr<ui::Element> viewport = window->Preview()->Viewport();
+    REQUIRE(viewport);
+    CHECK(registration.FindPreview(viewport.Get()));
+    CHECK(!registration.FindPreview(bench.root.Get()) && !registration.FindPreview(nullptr));
     CHECK(!registration.FindWindow(bench.root.Get()) && !registration.FindWindow(nullptr));
 
     // 상태는 그 창의 툴바에만 나온다.
@@ -112,15 +130,31 @@ TEST(EditorAnimation_CompositionRegistrationMakesWindows) {
                                ui::ToolBarKind::Slim);
         CHECK(bench.menus.FillToolBar(AnimationCompositionEditorToolBarName, bar, context));
         auto toolBar = bar.MakeToolBar();
-        return toolBar ? toolBar.Value()->BlockCount() : 0;
+        if (!toolBar || toolBar.Value()->BlockCount() == 0) {
+            return 0;
+        }
+
+        // 이름이 있는 묶음만 센다. 메시 콤보가 처음이고 상태가 끝이다.
+        const usize count = toolBar.Value()->BlockCount();
+        CHECK(ShowsAs(toolBar.Value()->BlockAt(0)->label, "Preview Mesh"));
+        // 둘째 줄이 짧아 알릴 것이 있다.
+        CHECK(ShowsAs(toolBar.Value()->BlockAt(count - 1)->label, "Notice"));
+        usize named = 0;
+        for (usize index = 0; index < count; ++index) {
+            named += toolBar.Value()->BlockAt(index)->label.IsEmpty() ? 0 : 1;
+        }
+
+        return named;
     };
-    CHECK(blocks(true) == 1 && blocks(false) == 0);
+    // Preview Mesh, Apply to Asset, 상태다.
+    CHECK(blocks(true) == 3 && blocks(false) == 0);
 
     content.release.Execute();
     CHECK(bench.detailsMade == 2 && bench.detailsReleased == 2);
     content.release = {};
     content.confirmSave = {};
     CHECK(!registration.FindWindow(content.docks.Get()) && blocks(true) == 0);
+    CHECK(!registration.FindPreview(viewport.Get()));
     CHECK(bench.screen.Paint());
 
     AssetEditorArgs broken = bench.EditorArgs();

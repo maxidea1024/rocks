@@ -63,6 +63,8 @@ struct VoxelRowPose {
     // 정점이 바뀌는 메시(RenderMesh::hasDynamicVertices)면 RenderScene::ShapeFrame이고 아니면
     // 0이다. 변환과 상자가 그대로여도 정점이 바뀌었을 수 있다.
     uint64 vertexFrame = 0;
+    // RenderScene::IndirectStamp다. 비교에 쓰지 않고, 이 행을 다시 볼지(NeedsTrack)만 정한다.
+    uint64 indirectStamp = 0;
     VoxelLayer layer = VoxelLayer::Static;
 };
 
@@ -109,8 +111,8 @@ public:
     // voxel화하는 행을 Track해야 하는가다. 거짓이면 seenSceneFrame 뒤로 바뀐 것이 없다.
     // seenSceneFrame은 지난번에 본 RenderScene::LastFrame이고, materialsChanged는 그 뒤
     // RenderMaterialTable::Revision이 바뀌었는가다. 섹션 숨김과 머티리얼 배정은 ShapeFrame을
-    // 올린다. 머티리얼 자신의 상태(컴파일이 끝남, 블렌드 바뀜)는 행의 프레임을 올리지 않을 수 있어
-    // materialsChanged로만 안다.
+    // 올리고, 간접 메시의 바뀜은 IndirectStamp로 안다. 머티리얼 자신의 상태(컴파일이 끝남, 블렌드
+    // 바뀜)는 행의 프레임을 올리지 않을 수 있어 materialsChanged로만 안다.
     bool NeedsTrack(const RenderScene& scene, uint32 row, uint64 seenSceneFrame,
                     bool materialsChanged) const noexcept;
 

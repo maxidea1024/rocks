@@ -1014,6 +1014,7 @@ TEST(RenderScene_ShadowCasterOftenMoving) {
     movable.flags |= render::RenderInstanceMovable;
     render::RenderInstanceDesc skinned = InstanceDesc(MeshId(1), place);
     skinned.kind = RenderInstanceKind::SkinnedMesh;
+    skinned.flags |= render::RenderInstanceMovable;
     const RenderInstanceAdd adds[] = {
         {Instance(0), fixed}, {Instance(1), movable}, {Instance(2), skinned}};
     RendererFramePacket added = Packet(SceneA);
@@ -1023,6 +1024,10 @@ TEST(RenderScene_ShadowCasterOftenMoving) {
     const RenderScene* scene = renderer.FindScene(SceneA);
     REQUIRE(scene != nullptr);
     REQUIRE(scene->IsRowAlive(0) && scene->IsRowAlive(1) && scene->IsRowAlive(2));
+    // Mobility를 바꾸면 캐시에 드는 물체는 Movable인 정적 메시뿐이다(43.5h절).
+    CHECK(!render::ShadowCasterMovableOnly(*scene, 0));
+    CHECK(render::ShadowCasterMovableOnly(*scene, 1));
+    CHECK(!render::ShadowCasterMovableOnly(*scene, 2));
     CHECK(!render::ShadowCasterOftenMoving(*scene, 0));
     CHECK(render::ShadowCasterOftenMoving(*scene, 1));
     CHECK(render::ShadowCasterOftenMoving(*scene, 2));

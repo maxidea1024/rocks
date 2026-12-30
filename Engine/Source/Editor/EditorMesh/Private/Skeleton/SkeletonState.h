@@ -1,9 +1,6 @@
 #pragma once
 
-#include "SkeletonModel.h"
-#include "SkeletonSelection.h"
 #include "SkeletonSocketPreview.h"
-#include "SkeletonTreeFilter.h"
 #include "SkeletonWatch.h"
 
 #include <Core/Containers/Array.h>
@@ -15,6 +12,9 @@
 #include <Core/Text/Name.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <Object/ObjectHandle.h>
+#include <SkeletonView/SkeletonModel.h>
+#include <SkeletonView/SkeletonSelection.h>
+#include <SkeletonView/SkeletonTreeFilter.h>
 
 namespace rocks::editor {
 

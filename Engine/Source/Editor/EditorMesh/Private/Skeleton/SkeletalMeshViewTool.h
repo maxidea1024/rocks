@@ -1,30 +1,29 @@
 #pragma once
 
 #include "../Clothing/Paint/ClothValueTool.h"
-#include "../Viewport/ViewportNameLabels.h"
 #include "BoneDrawSize.h"
 #include "SkeletalMeshOverlay.h"
 #include "SkeletonBonePose.h"
 #include "SkeletonCommands.h"
 #include "SkeletonEditing.h"
 #include "SkeletonGizmo.h"
-#include "SkeletonItemRef.h"
-#include "SkeletonPose.h"
-#include "SkeletonPoseSource.h"
 
 #include <Base/Types.h>
-#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
-#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
-#include <EditorMesh/BoneDrawMode.h>
-#include <EditorMesh/LocalAxesMode.h>
 #include <EditorViewport/EditorPreviewViewportTool.h>
 #include <Object/ObjectHandle.h>
+#include <SkeletonView/BoneDrawMode.h>
+#include <SkeletonView/LocalAxesMode.h>
+#include <SkeletonView/SkeletonPose.h>
+#include <SkeletonView/SkeletonPoseSource.h>
+#include <SkeletonView/SkeletonViewControl.h>
+#include <SkeletonView/SkeletonViewPainter.h>
+#include <SkeletonView/SkeletonViewPicker.h>
 
 namespace rocks {
 
@@ -52,12 +51,6 @@ class SkeletonViewOptions;
 struct EditorPreviewPick;
 struct SkeletonViewSettings;
 
-// 한 프레임에 그리는 본과 소켓의 선 상한이다. 렌더러가 view마다 받는 단순 요소의 정점 수(1 << 20)
-// 안이다.
-inline constexpr usize SkeletalMeshMaxLines = 400'000;
-// 한 화면에 쓰는 본 이름의 상한이다.
-inline constexpr usize SkeletalMeshMaxBoneNames = 2'000;
-
 // 스킨 메시 viewport의 도구다(Docs/Design/MeshEditor 17.5절 — UE FAnimationViewportClient,
 // FSkeletonSelectionEditMode): 본과 소켓을 그리고, 클릭과 사각형으로 고르고, 고른 것에 카메라를
 // 맞추고, 이름을 쓰고, 고른 소켓과 본을 gizmo로 옮긴다(17.8절 4, 17.13절 5). 천 칠하기 도구를 안에
@@ -74,7 +67,7 @@ inline constexpr usize SkeletalMeshMaxBoneNames = 2'000;
 //   preview_->SetElementPick(...viewTool_->OnPick(pick)...);
 //   ...칠하기 도구를 Release한 뒤, 부수기 전에...
 //   viewTool_->Release();
-class SkeletalMeshViewTool final : public EditorPreviewViewportTool {
+class SkeletalMeshViewTool final : public EditorPreviewViewportTool, public SkeletonViewControl {
 public:
     // 포인터는 Release까지 산다.
     struct StartArgs {
@@ -107,29 +100,25 @@ public:
     // viewport에서 빠지고 빌린 것을 모두 놓는다(여러 번 불러도 된다).
     void Release() noexcept;
 
-    // --- 보기 값 ---
-    // 소켓과 본 이름은 창의 것이고 나머지는 사용자 설정이다(MXD40).
+    // --- SkeletonViewControl --- (Start 전과 Release 뒤에는 Options가 처음 값이다)
 
-    bool AreSocketsShown() const noexcept {
+    bool AreSocketsShown() const noexcept override {
         return socketsShown_;
     }
-    void SetSocketsShown(bool shown) noexcept;
+    void SetSocketsShown(bool shown) noexcept override;
 
-    bool AreBoneNamesShown() const noexcept {
+    bool AreBoneNamesShown() const noexcept override {
         return boneNamesShown_;
     }
-    void SetBoneNamesShown(bool shown) noexcept;
+    void SetBoneNamesShown(bool shown) noexcept override;
 
-    // Start 전과 Release 뒤에는 처음 값이다.
-    SkeletonViewSettings Options() const noexcept;
-    // 사용자 설정에 쓸 수 있는지다.
-    bool CanEditOptions() const noexcept;
-    // 쓰지 못한 까닭은 SkeletonViewOptions가 알린다.
-    void SetBoneDrawMode(BoneDrawMode mode) noexcept;
-    void SetLocalAxesMode(LocalAxesMode mode) noexcept;
-    void ToggleMultiColorBones() noexcept;
+    SkeletonViewSettings Options() const noexcept override;
+    bool CanEditOptions() const noexcept override;
+    void SetBoneDrawMode(BoneDrawMode mode) noexcept override;
+    void SetLocalAxesMode(LocalAxesMode mode) noexcept override;
+    void ToggleMultiColorBones() noexcept override;
 
-    BoneDrawSize& BoneSize() noexcept {
+    BoneDrawSize& BoneSize() noexcept override {
         return boneSize_;
     }
 
@@ -153,7 +142,7 @@ public:
         return overlay_;
     }
 
-    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
+    const SharedPtr<ui::TextShaper>& Shaper() const noexcept override {
         return args_.shaper;
     }
 
@@ -186,11 +175,6 @@ public:
     void OnViewFocusLost() noexcept override;
 
 private:
-    // 클릭한 순간에 그려 둔 메시와 LOD다. 답은 몇 프레임 뒤에 온다.
-    struct PendingClick {
-        Optional<SkeletonPoseKey> mesh{};
-    };
-
     bool IsPainting() const noexcept {
         return args_.paint != nullptr && args_.paint->BlocksPicking();
     }
@@ -204,17 +188,13 @@ private:
     void ReadPose() noexcept;
     // 아무것도 그리지 않는 프레임이다. 이름과 gizmo를 거둔다.
     void ClearView() noexcept;
-    // 본과 소켓을 그리고 그리지 못한 것들(1 << SkeletalMeshLayer)을 skipped에 적는다.
-    Result<void> DrawSkeleton(const SkeletonViewSettings& options, uint32& skipped,
-                              SceneViewElements& out) noexcept;
-    Result<void> DrawSockets(const SkeletonViewSettings& options, SceneViewElements& out) noexcept;
-    // 화면에 쓸 이름을 다시 모은다.
-    void UpdateNames(const EditorViewportProjection& projection, uint32& skipped) noexcept;
-    Result<void> CollectNames(const EditorViewportProjection& projection, uint32& skipped) noexcept;
-    // 그린 요소 id가 가리키는 본이나 소켓이다. 이름을 모르는 본이거나 없는 번호면 빈 값이다.
-    Optional<SkeletonItemRef> ItemOf(uint32 element) const noexcept;
-    // 화면에 있을 수 있는 본이나 소켓의 자리(World)다.
-    Optional<Vec3d> PlaceOf(const SkeletonItemRef& ref) const noexcept;
+    // 지금 자세로 그릴 뼈대다. options는 돌려준 값보다 오래 산다.
+    SkeletonViewFrame FrameOf(const SkeletonViewSettings& options) const noexcept;
+    // 복제해 옮기는 동안 원래 소켓을 제자리에 그린다.
+    Result<void> DrawDuplicated(SceneViewElements& out) noexcept;
+    // 화면에 쓸 이름을 다시 모으고, 너무 많아 쓰지 않은 것을 돌려준다.
+    uint32 UpdateNames(const SkeletonViewFrame& frame,
+                       const EditorViewportProjection& projection) noexcept;
     void WarnPick(ErrorCode error) const noexcept;
 
     Allocator& allocator_;
@@ -236,11 +216,8 @@ private:
 
     SkeletonPose pose_;
     bool readFailed_ = false;
-    // pose_의 관절마다 고른 것과 그리는 것이다.
-    Array<bool> selected_;
-    Array<bool> drawn_;
-    Array<ViewportNameLabel> labels_;
-    Optional<PendingClick> click_{};
+    SkeletonViewPainter painter_;
+    SkeletonViewPicker picker_;
 };
 
 } // namespace rocks::editor

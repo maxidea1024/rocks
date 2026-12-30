@@ -1081,12 +1081,16 @@ void MeshEditorWindow::SetViewCommands(const WeakPtr<MeshEditorWindow>& self,
 
     preview_->Viewport()->SetShowMenu(
         ui::MenuFill::CreateLambda([self, commands, kind = kind_](ui::MenuBuilder& menu) noexcept {
-            if (kind == MeshEditorKind::Skeletal) {
-                FillSkeletalMeshShowMenu(menu, commands, self);
-            } else {
-                FillStaticMeshShowMenu(menu, *commands);
+            const SharedPtr<MeshEditorWindow> window = self.Lock();
+            if (!window) {
+                return Result<void>::Success();
             }
 
+            if (kind == MeshEditorKind::Skeletal) {
+                return FillSkeletalMeshShowMenu(menu, commands, self, window->GetAllocator());
+            }
+
+            FillStaticMeshShowMenu(menu, *commands);
             return Result<void>::Success();
         }));
 }

@@ -31,6 +31,8 @@ constexpr Guid AddNode = Id(12);
 constexpr Guid SequenceNode = Id(13);
 constexpr Guid OutputNode = Id(14);
 constexpr Guid SecondSequence = Id(15);
+constexpr Guid PackNode = Id(16);
+constexpr Guid LengthNode = Id(17);
 
 // NodeGraphTools 로그 문구다(GraphActions.cpp).
 constexpr StringView ProbeWarningTemplate =
@@ -180,18 +182,10 @@ public:
     }
 
     // replaceFlowOutputs: 이미 이은 흐름 출력은 출력 쪽을 바꾼다(K2 exec식 — 끈 출력 핀 끼우기
-    // 시험). convertAll: 모든 연결을 변환 노드 판정으로 낸다(자동 잇기가 받지 않는다). makeAll: 찬
-    // 입력 핀에도 바꾸기 없는 잇기를 낸다(간선 수 한도에 걸린다). convertVectors: Vector 출력을
-    // 다른 타입의 입력에 Add 변환 노드로 잇는다.
+    // 시험). makeAll: 찬 입력 핀에도 바꾸기 없는 잇기를 낸다(간선 수 한도에 걸린다).
+    // convertVectors: Vector 출력을 Float 입력에 Add 변환 노드로 잇는다.
     ConnectVerdict CanConnect(const GraphReadView& view,
                               const ConnectQuery& query) const noexcept override {
-        if (convertAll) {
-            ConnectVerdict verdict;
-            verdict.action = ConnectAction::MakeWithConversion;
-            verdict.conversionNodeType = constantType;
-            return verdict;
-        }
-
         if (makeAll) {
             ConnectVerdict verdict;
             verdict.action = ConnectAction::Make;
@@ -230,7 +224,6 @@ public:
     bool failCollect = false;
     bool addEmptyName = false;
     bool replaceFlowOutputs = false;
-    bool convertAll = false;
     bool makeAll = false;
     bool convertVectors = false;
     PinTypeTable table{Span<const PinTypeInfo>(TestPinTypeInfos, TestPinTypeCount)};
@@ -1174,6 +1167,35 @@ TEST(GraphActions_BuildInsertOnWire) {
     CHECK(converted.Size() == 2u);
 }
 
+// 선에 끼울 때는 변환 노드를 넣지 않으므로, 변환으로만 이어지는 종류는 선의 메뉴에 없다. 같은
+// 핀에서 끌면 있다(11.4.23절 GD-V175).
+TEST(GraphActions_WireMenuLeavesOutConversions) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    const WireInsertTypes types(menu);
+    REQUIRE(types.ready);
+    menu.schema.convertVectors = true;
+    MenuDocument doc(menu);
+    REQUIRE(AddWireNode(menu, doc, PackNode, types.pack, {}));
+    REQUIRE(AddWireNode(menu, doc, LengthNode, menu.length,
+                        {MakeEdge(PackNode, menu.pinV, LengthNode, menu.pinV)}));
+    const GraphMenuPin ends[] = {Pin(PackNode, menu.pinV, PinDirection::Output),
+                                 Pin(LengthNode, menu.pinV, PinDirection::Input)};
+    const auto isOffered = [&](Span<const GraphMenuPin> pins, StringView name, Name type) noexcept {
+        Array<GraphActionEntry> actions(menu.env.allocator);
+        CHECK(CollectGraphActions(doc.Query({0.0f, 0.0f}, pins), menu.env.allocator, actions));
+        const bool isListed = EntryNamed(actions, name).nodeType == type;
+        GraphActionEntry entry = Entry(name, "", "");
+        entry.nodeType = type;
+        auto block = CheckGraphAction(doc.Query({0.0f, 0.0f}, pins), entry, menu.env.allocator);
+        CHECK(block && (block.Value() == GraphActionBlock::None) == isListed);
+        return isListed;
+    };
+    CHECK(!isOffered(ends, "Add", menu.add));
+    CHECK(isOffered(ends, "Vector Length", menu.length));
+    CHECK(isOffered({ends, 1}, "Add", menu.add));
+}
+
 // 여러 간선을 받는 입력 핀은 원래 간선을 먼저 끊고 잇는다. 찬 핀에 바꾸기 없는 잇기를 내는
 // 도메인에서도 끼운다(끼울 간선이 자리를 비운다).
 TEST(GraphActions_BuildInsertOnWireDisconnects) {
@@ -1291,29 +1313,127 @@ TEST(GraphActions_BuildInsertReroute) {
     CHECK(!refused && refused.Error() == ErrorCode::Unsupported);
 }
 
-TEST(GraphActions_ConversionNotAutowired) {
+// 사이에 변환 노드를 넣어야 이어지는 종류도 메뉴에 나오고, 고르면 이어진다(11.4.23절 GD-V175).
+// 바로 이을 핀이 있으면 그 핀이 먼저다.
+TEST(GraphActions_AutowireThroughConversion) {
     MenuEnv menu;
     REQUIRE(menu.ready);
-    menu.schema.convertAll = true;
+    const WireInsertTypes types(menu);
+    REQUIRE(types.ready);
+    // Float 입력이 Vector 입력보다 앞에 있다.
+    const PinDescriptor mixedPins[] = {InputPin(menu.pinA, TestFloatType, "A"),
+                                       InputPin(menu.pinB, TestFloatType, "B"),
+                                       InputPin(menu.pinV, TestVectorType, "V")};
+    NodeTypeDescriptor mixed;
+    mixed.type = menu.Intern("Menu.Mixed");
+    mixed.staticPins = mixedPins;
+    REQUIRE(menu.env.registry.RegisterNodeType(menu.schema.domain, mixed, ModuleLease()));
     MenuDocument doc(menu);
-    // 변환 노드 판정은 자동 잇기가 받지 않으므로 끈 핀 메뉴에 종류가 없다(UE AutowireNewNode).
-    const GraphMenuPin fromOutput[] = {Pin(ConstantA, menu.pinValue, PinDirection::Output)};
-    Array<GraphActionEntry> actions(menu.env.allocator);
-    REQUIRE(CollectGraphActions(doc.Query({0.0f, 0.0f}, fromOutput), menu.env.allocator, actions));
-    CHECK(actions.IsEmpty());
+    REQUIRE(AddWireNode(menu, doc, PackNode, types.pack, {}));
+    const GraphMenuPin fromVector[] = {Pin(PackNode, menu.pinV, PinDirection::Output)};
+    const auto isListed = [&](StringView name, Name type) noexcept {
+        Array<GraphActionEntry> actions(menu.env.allocator);
+        CHECK(
+            CollectGraphActions(doc.Query({0.0f, 0.0f}, fromVector), menu.env.allocator, actions));
+        return EntryNamed(actions, name).nodeType == type;
+    };
 
-    // 직접 고르면 노드만 더하고 잇지 못한 끈 핀을 Info로 남긴다.
-    ToolsLogs logs;
-    REQUIRE(logs.ready);
-    LogInstallScope installed(logs.logs);
     SeededGraphIdSource ids(ActionSeed, ActionAsset);
-    GraphActionEntry entry = Entry("Add", "", "");
-    entry.nodeType = menu.add;
-    GraphCommandList commands(menu.env.allocator);
-    REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, fromOutput), entry, ids,
-                                     menu.env.allocator, commands));
-    CHECK(commands.Size() == 1u);
-    CHECK(logs.Count(LogLevel::Info, UnwiredInfoTemplate) == 1);
+    const auto build = [&](Name type, GraphCommandList& commands) noexcept {
+        GraphActionEntry entry = Entry("Node", "", "");
+        entry.nodeType = type;
+        CHECK(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, fromVector), entry, ids,
+                                       menu.env.allocator, commands));
+    };
+
+    // 변환을 모르는 도메인에서는 Add가 메뉴에 없고, 직접 고르면 노드만 더한다.
+    CHECK(!isListed("Add", menu.add) && isListed("Vector Length", menu.length));
+    {
+        ToolsLogs logs;
+        REQUIRE(logs.ready);
+        LogInstallScope installed(logs.logs);
+        GraphCommandList alone(menu.env.allocator);
+        build(menu.add, alone);
+        CHECK(alone.Size() == 1u);
+        CHECK(logs.Count(LogLevel::Info, UnwiredInfoTemplate) == 1);
+    }
+
+    menu.schema.convertVectors = true;
+    CHECK(isListed("Add", menu.add) && isListed("Vector Length", menu.length));
+    CHECK(!isListed("Constant", menu.constant));
+    {
+        ToolsLogs logs;
+        REQUIRE(logs.ready);
+        LogInstallScope installed(logs.logs);
+        GraphCommandList first(menu.env.allocator);
+        build(menu.add, first);
+        REQUIRE(first.Size() == 2u);
+        const Guid added = first.View()[0].nodeData.id;
+        CHECK(IsConnect(first.View()[1], PackNode, menu.pinV, added, menu.pinA));
+        CHECK(logs.Count(LogLevel::Info, UnwiredInfoTemplate) == 0);
+
+        // 문서에 넣으면 변환 노드가 사이에 생긴다.
+        SeededGraphIdSource mutatorIds(ActionSeed + 1, ActionAsset);
+        GraphMutator mutator(doc.document, doc.layout, menu.env.registry, mutatorIds);
+        REQUIRE(mutator.Initialize());
+        const usize nodes = doc.document.graphs[0].nodes.Size();
+        GraphCommandFailure failure;
+        CHECK(mutator.Execute(TestSource, mutator.Revision(), first, &failure));
+        CHECK(failure.reason == GraphCommandReason::None);
+        CHECK(doc.document.graphs[0].nodes.Size() == nodes + 2);
+        Array<GraphEdge> edges(menu.env.allocator);
+        const GraphReadView after(doc.document, menu.env.registry);
+        REQUIRE(after.CollectEdgesFrom(doc.document.graphs[0], PackNode, menu.pinV, edges));
+        CHECK(edges.Size() == 1u && !(edges[0].toNode == added));
+    }
+
+    GraphCommandList direct(menu.env.allocator);
+    build(mixed.type, direct);
+    REQUIRE(direct.Size() == 2u);
+    CHECK(
+        IsConnect(direct.View()[1], PackNode, menu.pinV, direct.View()[0].nodeData.id, menu.pinV));
+}
+
+// 이미 이어진 핀에서 끌 때다. 바로 이어지면 끼우되 옛 끝이 변환 노드로만 이어지면 옛 끝은 새 노드에
+// 잇지 않는다. 변환 노드로 이으면 끼우지 않고 옛 연결을 바꾼다.
+TEST(GraphActions_AutowireConversionFromLinkedPin) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    const WireInsertTypes types(menu);
+    REQUIRE(types.ready);
+    menu.schema.convertVectors = true;
+    MenuDocument doc(menu, true);
+    REQUIRE(AddWireNode(menu, doc, PackNode, types.pack,
+                        {MakeEdge(PackNode, menu.pinV, OutputNode, menu.pinColor)}));
+    SeededGraphIdSource ids(ActionSeed, ActionAsset);
+    GraphActionEntry entry = Entry("Pack", "", "");
+    entry.nodeType = types.pack;
+
+    const GraphMenuPin fromColor[] = {Pin(OutputNode, menu.pinColor, PinDirection::Input)};
+    GraphCommandList moved(menu.env.allocator);
+    REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, fromColor), entry, ids,
+                                     menu.env.allocator, moved));
+    REQUIRE(moved.Size() == 2u);
+    CHECK(IsConnect(moved.View()[1], moved.View()[0].nodeData.id, menu.pinV, OutputNode,
+                    menu.pinColor));
+
+    const GraphMenuPin fromFilled[] = {Pin(AddNode, menu.pinA, PinDirection::Input)};
+    GraphCommandList replaced(menu.env.allocator);
+    REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, fromFilled), entry, ids,
+                                     menu.env.allocator, replaced));
+    REQUIRE(replaced.Size() == 2u);
+    CHECK(IsConnect(replaced.View()[1], replaced.View()[0].nodeData.id, menu.pinV, AddNode,
+                    menu.pinA));
+    SeededGraphIdSource mutatorIds(ActionSeed + 1, ActionAsset);
+    GraphMutator mutator(doc.document, doc.layout, menu.env.registry, mutatorIds);
+    REQUIRE(mutator.Initialize());
+    GraphCommandFailure failure;
+    CHECK(mutator.Execute(TestSource, mutator.Revision(), replaced, &failure));
+    CHECK(failure.reason == GraphCommandReason::None);
+    const GraphReadView after(doc.document, menu.env.registry);
+    Array<GraphEdge> edges(menu.env.allocator);
+    REQUIRE(after.CollectEdgesFrom(doc.document.graphs[0], ConstantA, menu.pinValue, edges));
+    CHECK(edges.IsEmpty());
 }
 
 // 새 노드 속성(NodeGraph 개정 40 — GD-V45a·GD-V48): 속성 struct가 있는 종류는 schema hook Record로

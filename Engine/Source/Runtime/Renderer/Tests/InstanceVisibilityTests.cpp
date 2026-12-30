@@ -481,6 +481,9 @@ TEST(InstanceVisibility_ShadowCacheKeepsFixedGroups) {
     changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
     REQUIRE(bench.Apply(changes));
     CHECK(render::ShadowCasterOftenMoving(bench.scene, 1));
+    // 거리에 따라 달라지는 묶음은 Mobility를 바꿔도 캐시에 들지 못한다(43.5h절).
+    CHECK(render::ShadowCasterMovableOnly(bench.scene, 1));
+    CHECK(!render::ShadowCasterMovableOnly(bench.scene, 0));
 }
 
 } // namespace instance_visibility_tests_file

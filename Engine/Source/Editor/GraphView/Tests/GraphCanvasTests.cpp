@@ -269,6 +269,33 @@ TEST(GraphView_CanvasCornerText) {
     CHECK(bench.Paint());
 }
 
+// 알림: 왼쪽 위에 뜨고, 누름을 받지 않고, 글을 바꾸면 하나만 남고, 빈 글은 없앤다.
+TEST(GraphView_CanvasNotice) {
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    GraphCanvas& canvas = *bench.canvas;
+    CHECK(canvas.NoticeBox() == nullptr);
+    canvas.SetNotice(Text(Invariant("Old")));
+    REQUIRE(bench.Paint());
+    const ui::Element* box = canvas.NoticeBox();
+    REQUIRE(box != nullptr);
+    CHECK(box->GetVisibility() == ui::Visibility::HitTestInvisible);
+    const auto placed = box->GetGeometry().WindowBounds();
+    REQUIRE(placed);
+    const Box2<float> bounds = placed.Value();
+    CHECK(bounds.min.x > 0.0f && math::Abs(bounds.min.x - bounds.min.y) <= Tolerance);
+    CHECK(bounds.max.x < CanvasViewport.x * 0.5f && bounds.max.y < CanvasViewport.y * 0.5f);
+
+    canvas.SetNotice(Text(Invariant("A longer notice")));
+    REQUIRE(bench.Paint() && canvas.NoticeBox() != nullptr);
+    const auto longer = canvas.NoticeBox()->GetGeometry().WindowBounds();
+    REQUIRE(longer);
+    CHECK(longer.Value().max.x > bounds.max.x && longer.Value().min.x == bounds.min.x);
+    canvas.SetNotice(Text());
+    CHECK(canvas.NoticeBox() == nullptr);
+    CHECK(bench.Paint());
+}
+
 // 보던 그래프가 문서에서 사라지면(더한 그래프의 undo) 다음 배치에서 주 그래프로 돌아간다.
 TEST(GraphView_CanvasReturnsWhenGraphRemoved) {
     CanvasBench bench;

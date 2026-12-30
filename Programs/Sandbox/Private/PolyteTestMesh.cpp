@@ -132,7 +132,18 @@ bool PolyteTestMesh::Build(uint32 rings, uint32 slices) noexcept {
 }
 
 bool PolyteTestMesh::Build(const PolyteTestShape& shape, bool explicitTangents) noexcept {
+    return Build(shape, explicitTangents, PolyteVoxelSettings{});
+}
+
+bool PolyteTestMesh::BuildVoxels(const PolyteTestShape& shape,
+                                 const PolyteVoxelSettings& voxels) noexcept {
+    return Build(shape, false, voxels) && encoded_.voxelClusterCount != 0;
+}
+
+bool PolyteTestMesh::Build(const PolyteTestShape& shape, bool explicitTangents,
+                           const PolyteVoxelSettings& voxels) noexcept {
     PolyteDagInput input;
+    input.voxels = voxels;
     input.vertices = SourceVertices(shape);
     if (!shape.bones.IsEmpty()) {
         input.vertices.influencesPerVertex = PolyteTestShape::InfluencesPerVertex;
@@ -179,6 +190,7 @@ render::RenderMeshPolyteDesc PolyteTestMesh::Desc() noexcept {
     desc.tangentBits = encoded_.tangentBits;
     desc.texCoordChannels = encoded_.format.texCoordChannels;
     desc.colors = encoded_.format.colors;
+    desc.voxels = encoded_.voxelClusterCount != 0;
     desc.uvDensities = uvDensities_.View();
     desc.tables = PolyteWordBytes(tables_.View());
     desc.pageBytes = pageBytes_.View();

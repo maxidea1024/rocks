@@ -2,6 +2,7 @@
 #include <Core/Module/ModuleEntry.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <UiWorld/EngineFontSettings.h>
 #include <UiWorld/InputIconSettings.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
 #include <World/SubsystemCatalogOffer.h>
@@ -13,12 +14,17 @@ namespace {
 
 // UiWorld 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.1절). 시작 때 월드 위젯 Subsystem을
 // World catalog에 올린다(53.11.4절). 입력 아이콘 설정(InputIconSettings·`ui.input.show_keys` —
-// Docs/Design/UiToolkit 51.7절 UG3a 2항)과 UiWorld의 CVar는 호스트가 설정 파일을 읽기 전에 모든
-// 모듈의 RegisterSettings를 부를 때 등록한다. 타입 등록은 RegisterUiWorldTypes다.
+// Docs/Design/UiToolkit 51.7절 UG3a 2항), 엔진 글꼴 설정(Docs/Design/Font 15.5절)과 UiWorld의
+// CVar는 호스트가 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다. 타입
+// 등록은 RegisterUiWorldTypes다.
 class UiWorldModule final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return RegisterInputIconSettings(context);
+        if (auto registered = RegisterInputIconSettings(context); !registered) {
+            return registered;
+        }
+
+        return RegisterEngineFontSettings(context);
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {

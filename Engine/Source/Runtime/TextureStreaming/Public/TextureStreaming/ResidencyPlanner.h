@@ -27,15 +27,18 @@ struct PlannedTexture {
     uint32 requestedMips = 0;
     uint32 failedMips = 0;
     uint32 failedOutMips = 0;
+    TextureMemoryLimit memoryLimit;
     uint32 generation = 0;
     bool alive = false;
 
     // 사용 기록을 마지막으로 더한 계산의 번호다.
     uint64 usesAddedCycle = 0;
 
-    // 여기부터는 계산이 쓰는 값이다. 두 크기는 크기를 아는 기록의 최댓값이다.
+    // 여기부터는 계산이 쓰는 값이다. 앞의 두 크기는 거리로 잰 기록의 최댓값이고, 셋째는 크기를 정한
+    // 기록(FixedSize)의 최댓값이다.
     double hiddenSize = 0.0;
     double visibleSize = 0.0;
+    double fixedSize = 0.0;
     // 기록 가운데 가장 최근에 보인 것이 화면을 벗어난 뒤로 지난 프레임 수다.
     uint32 unseenFrames = NeverSeenFrames;
     // Unsized 기록만의 같은 값이다.
@@ -52,6 +55,10 @@ struct PlannedTexture {
     // loadFully 기록이 있다.
     bool loadsFully = false;
     uint32 missingMips = 0;
+    // 선택 mip까지, 전송의 실패는 빼지 않고 센 최대 mip 수다.
+    uint32 reachableMips = 0;
+    // 승인한 pin 가운데 가장 큰 요구다. 0이면 없다.
+    uint32 pinnedMips = 0;
     bool forcedFull = false;
     // 보이는 쓰임이 있거나 새 기록의 크기를 아직 모른다. 거짓이면 아무도 보지 않는 텍스처다.
     bool isSeen = false;
@@ -147,8 +154,8 @@ public:
 
     // ---- 설정 ----
 
-    // 다음 Begin부터 쓸 설정이다. 풀, 여유분, 임시 상한이 바뀌면 유효 예산도 다음 계산에서 바로
-    // 새로 정한다. 값의 범위가 틀리면 InvalidArgument다.
+    // 다음 Begin부터 쓸 설정이다. 풀, 여유분, 임시 상한, limitToDevice가 바뀌면 유효 예산도 다음
+    // 계산에서 바로 새로 정한다. 값의 범위가 틀리면 InvalidArgument다.
     Result<void> SetSettings(const ResidencySettings& settings) noexcept;
     const ResidencySettings& Settings() const noexcept {
         return settings_;
@@ -190,6 +197,12 @@ public:
     // mips가 상주 mip 수와 같거나, 상주 꼬리보다 작거나, 전체보다 크면 InvalidArgument다.
     Result<void> ReportFailure(StreamingTextureHandle texture, uint32 mips) noexcept;
 
+    // 장치 메모리가 모자라 지금 할 수 없는 것을 적는다. 앞의 값을 대신한다. 실패 기록과 달리 부른
+    // 쪽이 언제 풀지 정하고, ClearFailures가 지우지 않는다. maxMips가 0이 아니면 상주 꼬리 이상,
+    // 전체 이하여야 한다. 틀리면 InvalidArgument다.
+    Result<void> SetMemoryLimit(StreamingTextureHandle texture,
+                                const TextureMemoryLimit& limit) noexcept;
+
     // 전송 실패 기록을 지워 다시 시도하게 한다. 장치를 다시 만든 뒤나 사용자가 다시 시도할 때
     // 부른다.
     Result<void> ClearFailures(StreamingTextureHandle texture) noexcept;
@@ -209,8 +222,9 @@ public:
 
     // 입력을 고정하고 새 계산을 시작한다. 진행 중이던 계산과 앞 계산의 요청 목록은 버린다. 버린
     // 계산이 아직 재지 않은 기록은 그 계산의 elapsedFrames를 세지 않으므로, 화면에서 벗어난 뒤의
-    // 유예가 그만큼 길어진다. 계산이 끝난 뒤에 부르면 잃는 것이 없다. 관찰 지점의 값이 틀리면
-    // InvalidArgument, 메모리가 모자라면 OutOfMemory다.
+    // 유예가 그만큼 길어진다. 계산이 끝난 뒤에 부르면 잃는 것이 없다. 관찰 지점의 값이 틀리거나
+    // pin의 mips가 0이면 InvalidArgument, 메모리가 모자라면 OutOfMemory다. 지운 텍스처의 pin은
+    // 오류가 아니다.
     Result<void> Begin(const ResidencyInput& input) noexcept;
 
     // 계산을 한 조각 나아간다. 마지막 조각이 끝나면 참을 돌려준다. framesPerUpdate번 부르면 끝난다.
@@ -238,6 +252,11 @@ public:
         return cancellations_.View();
     }
 
+    // 마지막 Begin의 pins에 준 답이다. 순서가 같다. 계산이 끝난 뒤 다음 Begin까지 유효하다.
+    Span<const ResidencyPinResult> PinResults() const noexcept {
+        return pinResults_.View();
+    }
+
     // 마지막으로 끝난 계산이 텍스처에 내린 결정이다. 아직 계산에 든 적이 없으면 NotFound, 죽은
     // 핸들은 StaleHandle이다.
     Result<TextureResidency> FindResidency(StreamingTextureHandle texture) const noexcept;
@@ -256,6 +275,7 @@ private:
         uint32 failedMips = 0;
         // 실패한 내림의 가장 작은 mip 수다. 0이면 없다.
         uint32 failedOutMips = 0;
+        TextureMemoryLimit memoryLimit;
         uint32 useCount = 0;
         // 이 텍스처를 쓰는 기록 목록의 첫 자리다.
         uint32 firstUse = NoUse;
@@ -282,7 +302,12 @@ private:
     void UpdateEffectiveBudget() noexcept;
     // 조금 는 몫 available이 충분히 이어졌으면 예산에 돌려준다.
     void GrowBudgetSlowly(uint64 available) noexcept;
+    // pin이 쓸 자리를 정해 승인하고, 승인한 텍스처의 최소 mip을 올린다.
+    void ApprovePins() noexcept;
+    void ApplyPin(detail::PlannedTexture& texture) noexcept;
     void DistributeBudget() noexcept;
+    // 바이트를 더 쓰지 않고 가질 수 있는 mip을 돌려준다.
+    void RestoreFreeMips() noexcept;
     void BuildRequests() noexcept;
     bool IsUnchanged(usize textureIndex) const noexcept;
 
@@ -300,6 +325,10 @@ private:
     // 관찰 지점들의 절두체 평면이다. viewpoints_가 가리킨다.
     Array<Plane<double>> frustumPlanes_;
     Array<uint32> order_;
+    // 이번 계산의 pin과 그 답이다. pinOrder_는 pins_의 자리를 보는 차례로 늘어놓은 것이다.
+    Array<ResidencyPin> pins_;
+    Array<ResidencyPinResult> pinResults_;
+    Array<uint32> pinOrder_;
 
     Array<MipTransferRequest> streamOuts_;
     Array<MipTransferRequest> streamIns_;
@@ -318,6 +347,8 @@ private:
     uint64 cycle_ = 0;
     uint64 nonStreamingBytes_ = 0;
     uint64 fixedBytes_ = 0;
+    uint64 deviceBytes_ = UnknownDeviceBytes;
+    uint64 shareLimitBytes_ = NumericLimits<uint64>::Max();
     uint32 elapsedFrames_ = 0;
     usize expiringUses_ = 0;
     uint32 nextStep_ = 0;
@@ -335,6 +366,7 @@ private:
     uint64 budgetPoolBytes_ = 0;
     uint64 budgetMarginBytes_ = 0;
     uint64 budgetTemporaryBytes_ = 0;
+    bool budgetLimitsToDevice_ = false;
     bool budgetKnown_ = false;
 };
 

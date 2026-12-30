@@ -19,7 +19,7 @@ using rocks::render::testing::RecordingDevice;
 namespace texture_render_cache_target_tests_file {
 
 constexpr uint64 TargetA = 21;
-constexpr uint64 TextureB = 22;
+constexpr uint64 PlainTexture = 22;
 
 // render target의 Error 수다.
 struct RenderTargetLogCapture : LogErrorCapture {
@@ -956,7 +956,7 @@ TEST(WorldIntegration_RenderTargetCacheBesideTextures) {
     constexpr uint64 TextureC = 23;
     // 16×16부터 1×1까지 RGBA8 다섯 mip이다.
     constexpr uint64 WholeBytes = 4 * (256 + 64 + 16 + 4 + 1);
-    TextureNode large{TextureB};
+    TextureNode large{PlainTexture};
     large.side = 16;
     large.sidecar = true;
     TextureNode whole{TextureC};
@@ -965,7 +965,7 @@ TEST(WorldIntegration_RenderTargetCacheBesideTextures) {
     REQUIRE((rig.ready && rig.AddRenderTarget({TargetA}) && rig.AddTexture(large) &&
              rig.AddTexture(whole) && rig.Start()));
     TextureRenderCache& cache = *rig.cache;
-    for (const uint64 id : {TargetA, TextureB, TextureC}) {
+    for (const uint64 id : {TargetA, PlainTexture, TextureC}) {
         REQUIRE(cache.Acquire(FixedId(id)));
     }
 
@@ -976,7 +976,7 @@ TEST(WorldIntegration_RenderTargetCacheBesideTextures) {
     CHECK(cache.Streamer().Stats().textures == 1 && cache.NonStreamingBytes() == WholeBytes);
     REQUIRE(cache.Release(FixedId(TextureC)));
     CHECK(cache.Streamer().Stats().textures == 1 && cache.NonStreamingBytes() == 0);
-    REQUIRE(cache.Release(FixedId(TextureB)));
+    REQUIRE(cache.Release(FixedId(PlainTexture)));
     CHECK(cache.Streamer().Stats().textures == 0);
 }
 
@@ -1046,7 +1046,7 @@ TEST(WorldIntegration_RenderTargetCacheErrors) {
     RenderTargetNode node{TargetA};
     node.supportsStorage = true;
     node.format = RenderTargetTextureFormat::R32Uint;
-    REQUIRE(rig.AddRenderTarget(node) && rig.AddTexture({TextureB}) && rig.Start());
+    REQUIRE(rig.AddRenderTarget(node) && rig.AddTexture({PlainTexture}) && rig.Start());
     TextureRenderCache& cache = *rig.cache;
     const AssetId target = FixedId(TargetA);
     const RenderTargetShape integer = ShapeOf(8, 8, RenderTargetTextureFormat::R32Uint);
@@ -1059,10 +1059,10 @@ TEST(WorldIntegration_RenderTargetCacheErrors) {
     };
     CHECK(errorsAre(target, ErrorCode::NotFound));
     REQUIRE(cache.Acquire(target));
-    REQUIRE(cache.Acquire(FixedId(TextureB)));
+    REQUIRE(cache.Acquire(FixedId(PlainTexture)));
     CHECK(errorsAre(target, ErrorCode::NotReady));
     REQUIRE(rig.RunFrame());
-    CHECK(errorsAre(FixedId(TextureB), ErrorCode::TypeMismatch));
+    CHECK(errorsAre(FixedId(PlainTexture), ErrorCode::TypeMismatch));
 
     auto write = cache.WriteTarget(target);
     REQUIRE(write);
@@ -1081,7 +1081,7 @@ TEST(WorldIntegration_RenderTargetCacheErrors) {
     CHECK(cache.NextCount() == 0 && !rig.InfoOf(TargetA).refreshFailed);
     CHECK(cache.FindRenderTargetShape(target).Value().sizeY == 4);
     REQUIRE(cache.Release(target));
-    REQUIRE(cache.Release(FixedId(TextureB)));
+    REQUIRE(cache.Release(FixedId(PlainTexture)));
 }
 
 // 만들고 다시 읽는 중의 종료는 모든 handle과 lease를 놓는다.

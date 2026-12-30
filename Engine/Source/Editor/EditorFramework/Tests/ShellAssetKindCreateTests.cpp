@@ -6,6 +6,9 @@
 #include <Base/InitializerList.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <Font/Font.generated.h>
+#include <Font/FontFace.generated.h>
+#include <Font/FontModule.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
 #include <PhysicsAssets/PhysicalMaterialMask.generated.h>
@@ -14,7 +17,8 @@
 #include <TestSupport/Test.h>
 
 // 셸 기본 종류의 새 에셋 만들기 시험이다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.12절 13):
-// 물리 재질과 마스크를 기본값으로 만들어 저장한다. 같은 경로에 다시 만들면 다른 이름으로 만든다.
+// 물리 재질과 마스크, 글꼴을 기본값으로 만들어 저장한다. 같은 경로에 다시 만들면 다른 이름으로
+// 만든다.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace shell_asset_kind_create_tests_file {
@@ -30,7 +34,7 @@ using editor::ShellAssetKinds;
 TEST(ShellAssetKinds_CreatesDefaultAssets) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    REQUIRE(RegisterPhysicsAssetsTypes(env.modules));
+    REQUIRE(RegisterPhysicsAssetsTypes(env.modules) && RegisterFontTypes(env.modules));
     SessionScene scene(env, "shell-asset-create-project", "shell-asset-create-engine");
     REQUIRE(scene.Prepare(env, nullptr) && scene.Open(env));
     EditorLevelSessionConfig levelConfig;
@@ -49,7 +53,8 @@ TEST(ShellAssetKinds_CreatesDefaultAssets) {
     };
 
     for (const Case& at : {Case{GeneratedType<PhysicalMaterial>::Id(), "/Game/Rubber"},
-                           Case{GeneratedType<PhysicalMaterialMask>::Id(), "/Game/RubberMask"}}) {
+                           Case{GeneratedType<PhysicalMaterialMask>::Id(), "/Game/RubberMask"},
+                           Case{GeneratedType<Font>::Id(), "/Game/Text"}}) {
         CHECK(registry.CanCreate(at.type));
         auto made = registry.Create({.path = at.path, .type = at.type});
         REQUIRE(made);
@@ -64,6 +69,10 @@ TEST(ShellAssetKinds_CreatesDefaultAssets) {
         entry = scene.Entry(at.path);
         CHECK(entry != nullptr && entry->id == made.Value());
     }
+
+    // 글꼴 파일을 가져와야 생기는 FontFace는 종류는 있어도 새로 만들 수 없다.
+    CHECK(registry.Find(GeneratedType<FontFace>::Id()) != nullptr &&
+          !registry.CanCreate(GeneratedType<FontFace>::Id()));
 }
 
 } // namespace shell_asset_kind_create_tests_file

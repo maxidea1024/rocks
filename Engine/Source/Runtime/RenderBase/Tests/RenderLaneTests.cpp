@@ -781,8 +781,8 @@ TEST(RenderLane_SlowStartIsNotAHang) {
     const RenderLaneStats stats = lane.Stats();
     CHECK(stats.startupWaitReports >= 2);
     CHECK(stats.hangReports == 0);
-    // 상한이 1 ms라 종료 대기는 hang으로 끝날 수 있다. 그래도 lane은 닫힌다.
-    (void)lane.Shutdown();
+    // 종료 대기는 상한(1 ms)을 넘겨도 실패하지 않는다.
+    CHECK(lane.Shutdown());
     CHECK(!lane.Stats().running);
 }
 
@@ -809,8 +809,8 @@ TEST(RenderLane_WaitReadyOutlastsSlowStart) {
     CHECK(started.hangReports == 0);
     CHECK(lane.WaitReady());
     CHECK(lane.Stats().pumpCalls == started.pumpCalls);
-    // 상한이 1 ms라 종료 대기는 hang으로 끝날 수 있다. 그래도 lane은 닫힌다.
-    (void)lane.Shutdown();
+    // 종료 대기는 상한(1 ms)을 넘겨도 실패하지 않는다.
+    CHECK(lane.Shutdown());
     CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
 }
 
@@ -859,6 +859,117 @@ TEST(RenderLane_ReportsWhereAStalledLaneStands) {
     CHECK(lane.Stats().stallReports >= 2);
     CHECK(lane.Stats().hangReports == 0);
     CHECK(lane.Shutdown());
+}
+
+namespace {
+
+// lane을 붙잡는 작업의 처리기다. 대기 진단 상한을 정한 횟수만큼 넘긴 뒤에 놓는다.
+class HeldProcessor final : public RenderLaneProcessor {
+public:
+    static void Hold(RenderLaneContext& context, OrderMark& mark) noexcept {
+        (void)mark;
+        (void)static_cast<HeldProcessor*>(context.Processor())->gate.Wait();
+    }
+
+    // 그리지 않는 프레임이다.
+    static void EmptyFrame(RenderFrameContext& context, OrderMark& mark) noexcept {
+        (void)context;
+        (void)mark;
+    }
+
+    static void Pump(void* context) noexcept {
+        auto& self = *static_cast<HeldProcessor*>(context);
+        if (self.lane->Stats().hangReports >= self.releaseAfter) {
+            self.gate.Signal();
+        }
+    }
+
+    RenderLane* lane = nullptr;
+    uint64 releaseAfter = 0;
+    platform::ManualResetEvent gate;
+};
+
+RenderLaneConfig HeldConfig(HeldProcessor& processor, RenderLane& lane, uint64 releaseAfter) {
+    processor.lane = &lane;
+    processor.releaseAfter = releaseAfter;
+    RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.processor = &processor;
+    config.pump = {&HeldProcessor::Pump, &processor};
+    config.hangTimeoutMs = 1;
+    config.stallReportMs = 0;
+    return config;
+}
+
+} // namespace
+
+// 프레임 slot을 기다리던 BeginFrame은 상한에서 실패한다. 이어서 낸 프레임을 기다리는 대기는 상한을
+// 넘겨도 실패하지 않는다. 호출자가 그 뒤에 프레임이 읽던 메모리를 놓기 때문이다.
+TEST(RenderLane_WaitFramesIdleOutlastsTheHangLimit) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    HeldProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(HeldConfig(processor, lane, 3)));
+    REQUIRE(lane.WaitReady());
+    REQUIRE(lane.PostResource(OrderMark{}, &HeldProcessor::Hold));
+    for (uint32 frame = 0; frame < DefaultFrameSlots; ++frame) {
+        auto ticket = lane.BeginFrame();
+        REQUIRE(ticket);
+        REQUIRE(lane.SubmitFrame(Move(ticket.Value()), OrderMark{}, &HeldProcessor::EmptyFrame));
+    }
+
+    CHECK(lane.BeginFrame().Error() == ErrorCode::DependencyFailed);
+    CHECK(lane.Stats().hangReports == 1);
+    CHECK(lane.Stats().framesProcessed == 0);
+    lane.BlockFrames();
+    CHECK(lane.WaitFramesIdle());
+    const RenderLaneStats stats = lane.Stats();
+    CHECK(stats.hangReports >= 3);
+    CHECK(stats.framesProcessed == DefaultFrameSlots);
+    CHECK(stats.framesCompleted == DefaultFrameSlots);
+    CHECK(lane.Shutdown());
+}
+
+// 표지 대기도 상한을 넘겨 끝까지 기다린다.
+TEST(RenderLane_WaitMarkerOutlastsTheHangLimit) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    HeldProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(HeldConfig(processor, lane, 2)));
+    REQUIRE(lane.WaitReady());
+    REQUIRE(lane.PostResource(OrderMark{}, &HeldProcessor::Hold));
+    auto marker = lane.PostMarker();
+    REQUIRE(marker);
+    CHECK(lane.WaitMarker(marker.Value()));
+    CHECK(lane.IsReached(marker.Value()));
+    CHECK(lane.Stats().hangReports >= 2);
+    CHECK(lane.Shutdown());
+}
+
+// 전체 종료도 붙잡힌 작업이 끝날 때까지 기다려 성공으로 닫는다.
+TEST(RenderLane_ShutdownOutlastsTheHangLimit) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    HeldProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(HeldConfig(processor, lane, 2)));
+    REQUIRE(lane.WaitReady());
+    REQUIRE(lane.PostResource(OrderMark{}, &HeldProcessor::Hold));
+    CHECK(lane.Shutdown());
+    const RenderLaneStats stats = lane.Stats();
+    CHECK(stats.hangReports >= 2);
+    CHECK(stats.tasksPosted == stats.tasksCompleted);
+    CHECK(!stats.running);
+}
+
+// 소프트웨어 장치는 상한이 길다. 끈 것(0)과 더 긴 설정은 그대로다.
+TEST(RenderLane_SoftwareDevicesWaitLongerBeforeReportingAHang) {
+    CHECK(HangTimeoutFor(DefaultHangTimeoutMs, false) == DefaultHangTimeoutMs);
+    CHECK(HangTimeoutFor(DefaultHangTimeoutMs, true) == SoftwareHangTimeoutMs);
+    CHECK(HangTimeoutFor(0, true) == 0);
+    CHECK(HangTimeoutFor(SoftwareHangTimeoutMs + 1, true) == SoftwareHangTimeoutMs + 1);
 }
 
 // 종료 작업(OnLaneStop)이 lane 안에서 게시한 Retire는 게임 lane이 앞서 게시한 마커보다 뒤에 선다.

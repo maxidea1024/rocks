@@ -79,6 +79,8 @@ private:
         PostShaderPass software;
         PostShaderPass hardware;
         uint32 hardwareVertex = NoShaderSetEntry;
+        PostShaderPass voxel;
+        uint32 voxelVertex = NoShaderSetEntry;
     };
 
     Allocator* allocator_;

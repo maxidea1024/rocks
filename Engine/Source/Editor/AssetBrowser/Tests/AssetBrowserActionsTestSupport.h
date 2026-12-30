@@ -30,6 +30,7 @@ struct FakeOptionsAnswer {
     bool proceed = true;
     bool flip = false;
     int32 choice = -1;
+    bool applyToAll = false;
 };
 
 // 답을 미리 정해 두는 가짜 prompter다(defer면 콜백을 쥐고 답하지 않는다).
@@ -138,6 +139,11 @@ public:
         lastFileCount = question.fileCount;
         lastCanSequence = question.canSequence;
         lastSequence = question.sequence;
+        applyOffered += question.canApplyToAll ? 1 : 0;
+        lastCanApply = question.canApplyToAll;
+        lastApply = question.applyToAll;
+        lastSelected = question.options->rows[0].selected;
+        lastDefault = question.options->rows[0].defaultChoice;
         (void)lastSinglePath.TryAssign(question.singlePath);
         (void)lastSequencePath.TryAssign(question.sequencePath);
         // 답이 다 떨어지면 처음 값 그대로 가져온다.
@@ -148,7 +154,9 @@ public:
             question.options->rows[0].selected = static_cast<usize>(answer.choice);
         }
 
-        pendingOptions = {.proceed = answer.proceed, .sequence = answer.flip != question.sequence};
+        pendingOptions = {.proceed = answer.proceed,
+                          .sequence = answer.flip != question.sequence,
+                          .applyToAll = answer.applyToAll};
         if (defer) {
             pendingOptionsAnswer = Move(onAnswer);
             return;
@@ -270,6 +278,12 @@ public:
     usize lastFileCount = 0;
     bool lastCanSequence = false;
     bool lastSequence = false;
+    // "나머지에도 적용"을 물은 횟수와, 마지막 창의 그 확인란과 첫 칸의 처음 모습이다.
+    usize applyOffered = 0;
+    bool lastCanApply = false;
+    bool lastApply = false;
+    usize lastSelected = 0;
+    usize lastDefault = 0;
     Array<FakeOptionsAnswer> optionsAnswers;
     usize nextOptions = 0;
     String lastSinglePath;

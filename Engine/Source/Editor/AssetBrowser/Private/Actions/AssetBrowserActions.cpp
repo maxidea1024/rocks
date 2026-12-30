@@ -166,7 +166,7 @@ AssetBrowserActions::AssetBrowserActions(Allocator& allocator, EditorAssetSessio
                                          AssetBrowserPrompter& prompter) noexcept
     : allocator_(allocator), session_(session), prompter_(prompter), report_(allocator),
       result_(allocator), paths_(allocator), ids_(allocator), referencers_(allocator),
-      folders_(allocator), imports_(allocator), importFolder_(allocator),
+      folders_(allocator), imports_(allocator), importFolder_(allocator), importMemory_(allocator),
       importFailures_(allocator), reimportFile_(allocator), advancedPlan_(allocator),
       advancedPaths_(allocator), advancedTarget_(allocator) {
 }

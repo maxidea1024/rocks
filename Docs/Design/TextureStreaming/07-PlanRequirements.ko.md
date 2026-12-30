@@ -15,5 +15,5 @@
 | 최소 tail pin, 실패 fallback, `TargetReady` 구분 | 4.6절 | UE는 fallback 없음 |
 | 시네마틱 look-ahead·GPU 준비 대기·job에 실제 residency 기록 | 4.6절(TS4) | UE는 preroll 위치·기한 강제 |
 | binding snapshot 논리 크기·명시 LOD·Load 변환 | 5.3·5.8.1절. 명시 LOD는 상주 mip으로 바꾸고, `Load`를 쓰는 텍스처는 전체 상주로 둔다 | UE는 바꾸지 않는다 |
-| 포화 시 전환 여유분·builtin 교체·무한 retry 금지 | 4.5절 포화와 실패, 4.7절 실패 상한 | UE는 1건 예외 |
+| 포화 시 전환 여유분·builtin 교체·무한 retry 금지 | 4.5절 포화와 실패, 5.10.5절(builtin 교체 대신 꼬리로 내림, 결정 T12) | UE는 1건 예외 |
 | 디버그(desired/budgeted/resident·UV 오류·대기·evict 사유·peak·fallback) | 8절 | UE에는 evict 사유·fallback·peak 표시가 없다 |

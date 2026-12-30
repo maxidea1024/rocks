@@ -153,8 +153,7 @@ rocks::Mat4d LightmapSceneTurnedWall() noexcept;
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). 읽지 못하는 형식에서는 태양이 동적
 // 그림자로 벽을 모두 비춘다. readsSkyOcclusion은 그 형식·경로의 셰이더가 하늘 가림을 읽는가다.
 // hasLightmapUvs는 그 형식이 LightmapUvs 노드(SM5부터)를 지원하는가다. 아니면 그 프레임만 견주지
-// 않는다. layered는 다층 저장으로 그렸는가다. 저장한 확산색으로 비춘 빛은 LayeredStoredDiffuse로
-// 되돌린다.
+// 않는다. layered는 다층 저장으로 그렸는가다. 저장한 확산색으로 비춘 빛은 StoredDiffuse로 되돌린다.
 void CheckLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames, bool deferred,
                         bool layered, bool readsMasks, bool readsSkyOcclusion, bool hasLightmapUvs,
                         LightmapSceneVoxelGi voxelGi, DecalCheck check) noexcept;

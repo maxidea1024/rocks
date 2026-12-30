@@ -6,6 +6,7 @@
 #include <AssetCommandlets/AssetIndexCommandlet.h>
 #include <AssetCommandlets/ClassDefaultsCommandlet.h>
 #include <AssetCommandlets/LevelDataCommandlet.h>
+#include <AssetNugget/SharedShaderNuggets.h>
 #include "ContentSignCommandlet.h"
 #include "ScriptModuleCommandlet.h"
 #include "LogCommandlet.h"
@@ -37,12 +38,15 @@
 #include <ShaderCompiler/ModuleShaderCookRegistrySource.h>
 #include <ShaderCompiler/ShaderCompileCommandlet.h>
 #include <TraceAnalysis/TraceModel.h>
+#include <TextLayoutBackend/InspectFontFile.h>
 #include <TextureTools/TextureCook.h>
 #include <TextureTools/TextureImport.h>
 #include <TraceAnalysis/TraceReport.h>
 #include <UiAssetTools/UiValidateCommandlet.h>
 #include <UiConversationSampleTools/ConversationSampleContentCommandlet.h>
 #include <UiInventorySampleTools/InventorySampleContentCommandlet.h>
+#include <UiSampleContent/EngineFontContentCommandlet.h>
+#include <UiSampleContent/GalleryContentCommandlet.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
 #include <GltfImporter/GltfImporterSet.h>
 #include <UsdImporter/UsdImporterSet.h>
@@ -78,6 +82,7 @@ Result<void> RegisterHostImporters(void* state, AssetImporterTable& table,
     }
 
     auto& importers = *static_cast<HostImporters*>(state);
+    importers.product.font.SetInspector(&text::InspectFontFile);
     if (auto product = RegisterProductImporters(&importers.product, table, tokens); !product) {
         return product;
     }
@@ -337,6 +342,19 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
         }
     }
 
+    // 여러 worktree가 함께 쓰는 셰이더 폴더다(Docs/Design/AssetSystem 9.2.2절). 캐시를 여는
+    // 명령보다 먼저 정한다.
+    String sharedShaderProblem(allocator);
+    if (!ApplySharedShaderNuggetVariable(sharedShaderProblem)) {
+        StringBuilder<512> line(allocator);
+        (void)line.TryAppendFormat("InvalidSetting: {}\n", sharedShaderProblem.View());
+        if (output.write) {
+            (void)output.write(output.context, CommandletStream::Error, line.View());
+        }
+
+        return 2;
+    }
+
     const Span<const StringView> args = filtered.View();
     HostSettings settings(allocator);
     AssetCommandContext assetContext{&allocator, &modules};
@@ -477,6 +495,20 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered =
         registry.Register({"ui-sample-content", "Write the Sandbox HUD widget asset and save it.",
                            &RunUiSampleContentCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({UiGalleryContentCommandName,
+                                    "Write the font sample assets of the UiDemo gallery.",
+                                    &RunUiGalleryContentCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({EngineFontContentCommandName,
+                                    "Write the default font assets of the engine.",
+                                    &RunEngineFontContentCommand, &assetContext});
     if (!registered) {
         return 1;
     }

@@ -352,7 +352,7 @@ Core 수학(`CORE/Math/Transform.h`)에 둘을 더한다(사용자 결정 U4).
 구현(B9c1)에서 정한 점(Core API만 — Name 종류·codec·2a intern은 B9c2):
 
 - TryFind의 번호: Rocks pool entry는 번호 접미까지 담은 표시 원문이다. 그래서 base만 같고 번호가 같은 entry가 없으면 NotFound다("Actor"만 있을 때 "Actor_7"). 그런 토큰을 만들면 `Acquire`가 표시를 찾지 못해 StaleHandle이 된다. Map<Name> 키는 모두 그 pool에 intern된 이름이므로 키 조회 의미는 같다(NotFound = 그 키 없음). 번호 있는 None(`None_3`)도 entry가 있어야 찾는다. UE 기본 구성(`UE_FNAME_OUTLINE_NUMBER` 0)은 번호를 FName 밖에 두어 문자열 부분만 찾고, 번호를 entry에 넣는 구성은 접미까지 정확히 찾는다(NameTypes.h:213-222). Rocks는 뒤쪽과 같다.
-- 첫 표시: 같은 비교 identity·번호의 표시 가운데 게시 순번이 가장 작은 entry다(같은 base는 한 bucket이고 bucket 안 id는 게시 순서다). UE `FNamePool::Find`가 정확한 표시를 먼저 찾고 없으면 비교 entry(처음 저장된 표시)를 돌려주는 것과 같다(UnrealNames.cpp:1863-1876). 번호 없는 None 표시 변형은 정적 `None`이 첫 표시다.
+- 첫 표시: 같은 비교 identity·번호의 표시 가운데 게시 순번이 가장 작은 entry다(비교 이름과 번호가 같은 표시는 한 bucket에 있고, id는 게시 순번이다). UE `FNamePool::Find`가 정확한 표시를 먼저 찾고 없으면 비교 entry(처음 저장된 표시)를 돌려주는 것과 같다(UnrealNames.cpp:1863-1876). 번호 없는 None 표시 변형은 정적 `None`이 첫 표시다.
 - 잘못된 UTF-8은 NotFound가 아니라 InvalidArgument다(TryIntern·`TryMakeNameKey`와 같은 오류 — 손상 입력을 "없음"으로 숨기지 않는다).
 - 동시성: gate 한 번 안에서 bucket 하나를 한 번 훑어(byte 일치를 만나면 바로, 아니면 첫 표시) 조회만 하므로 진행 중 연산 수를 늘리지 않고 allocator를 부르지 않는다. 게시 전인 병행 TryIntern의 이름은 NotFound다(후보 할당 중에 멈춘 intern으로 시험이 고정한다). allocator callback 안에서 불러도 gate 밖이라 교착하지 않는다.
 - "번호 없음" 표지: `Name::GetNumber`·`NameTextParts::GetNumber`가 번호 없는 이름에 돌려주는 값을 이름 있는 상수 `Name::NoNumber`(= -1, UE `NAME_NO_NUMBER` 대응)로 두었다. 이 값은 형식 최댓값이 아니다 — 유효한 외부 번호가 0 이상이고 UE도 -1을 쓰므로 음수 하나를 표지로 쓴다.
@@ -375,7 +375,7 @@ Core 수학(`CORE/Math/Transform.h`)에 둘을 더한다(사용자 결정 U4).
 ### 4.1 복원의 intern
 
 - 1단계는 Name 문자열을 검사하고 위치를 산출물에 차례로 기록한다. 2a(`CreateObjects` 사전 확인, Game 스레드)가 대상 Registry의 pool로 모두 intern해 노드별 토큰 표를 만든다(None 문자열은 intern하지 않고 기본 None이다 — 4절 "구현(B9c2)에서 정한 점"). 2단계는 같은 순서로 토큰을 소비한다(마이그레이션 보관본을 차례로 대조하는 지금 방식과 같다 — GraphApply.cpp:101-113). 순서가 어긋나면 InvalidArgument(계약 위반)다.
-- 작업량: 1단계가 Name 수 × (byte + 상수)를 2a 몫으로 미리 청구한다(OF 5.4절 Od2 "사전 확인 비용은 1단계가 청구한 몫이 덮는다"와 같은 방식). 구현(B9c2)의 상수는 `NameInternWork` 16이다(값마다 중복 표 조회, 서로 다른 표시마다 TryIntern 한 번 — gate 2–3번·base 해시·entry 할당). 한계: NamePool은 64 bucket 연결 목록이라 intern 비용이 O(byte + entry 수 / 64)이고(기본 maxEntries 65,536이면 사슬 약 1,024) 사슬 훑기는 상수에 들지 않는다 — "1단계 청구가 2a 몫을 덮는다"는 pool 크기에 비례하는 그 배수 안에서만 성립한다(pool 자체는 entry·storage 한도로 묶인다). 그래프 안 같은 표시의 중복 intern은 하지 않는다.
+- 작업량: 1단계가 Name 수 × (byte + 상수)를 2a 몫으로 미리 청구한다(OF 5.4절 Od2 "사전 확인 비용은 1단계가 청구한 몫이 덮는다"와 같은 방식). 구현(B9c2)의 상수는 `NameInternWork` 16이다(값마다 중복 표 조회, 서로 다른 표시마다 TryIntern 한 번 — 해시·gate 1–2번·entry 할당). NamePool의 bucket은 이름 수를 따라 늘어 intern 비용이 평균 O(byte)이고 pool의 크기에 달려 있지 않다(GameNetworking 7.34절 "이름 표"). 그래프 안 같은 표시의 중복 intern은 하지 않는다.
 - 실패: pool의 CapacityExceeded·OutOfMemory는 2a 실패로 로드를 끝낸다(생성자 실행 전). 손상이 아니므로 A1이 CorruptPackage로 바꾸지 않는다. 이미 intern한 entry는 남는다. pool entry는 pool 수명 자원이고 다시 쓰이므로 누수가 아니다(UE name table도 지우지 않는다). OF 5.7절 2a 실패 목록에 "Name pool 한도"를 더한다.
 - 한 트랜잭션의 여러 Stage(SCC)는 각자 자기 2a에서 intern한다.
 - 관찰 struct(`FieldCodecHooks::ObservedStructs` — 1단계 임시 값으로 넘긴다)는 Name을 (직간접으로) 담을 수 없다. 참조를 담는 struct와 같은 자리에서 InvalidArgument다(OR/FieldCodecHooks.h 관찰 규칙).

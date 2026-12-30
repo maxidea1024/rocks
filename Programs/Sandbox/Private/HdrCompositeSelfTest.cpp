@@ -80,6 +80,15 @@ constexpr Case Cases[] = {
     {.label = "standard range color vision", .colorSpace = Sdr, .colorVision = Corrected},
     {.label = "standard range without a scene", .colorSpace = Sdr, .scene = false}};
 
+// UI가 겹치는 수다. 프레임 생성을 쓰는 SDR 창은 UI를 8 bit 층에 쌓은 뒤 합치므로, 백버퍼에 바로
+// 그린 것과 반올림만큼 다르다(Docs/Design/Renderer 57.7절). 한 겹은 1, 세 겹은 2까지다. 두 값은 이
+// 시험의 색으로 두 길을 모두 계산해 얻은 최대다.
+constexpr int32 MostLayers = 3;
+constexpr Case StackedCases[] = {{.label = "one 8-bit UI layer", .colorSpace = Sdr},
+                                 {.label = "three 8-bit UI layers", .colorSpace = Sdr}};
+constexpr int32 StackedLayers[] = {1, MostLayers};
+constexpr int32 StackedTolerance[] = {1, 2};
+
 struct Context {
     Allocator& allocator;
     render::ShaderSet& set;
@@ -326,6 +335,77 @@ bool BuildLayers(Image& scene, Image& layer) noexcept {
     return true;
 }
 
+// 0–1로 자르고 8 bit로 반올림한 값이다(UNORM 렌더 타깃의 저장).
+double StoreUnorm(double value) noexcept {
+    return floor(math::Clamp(value, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
+}
+
+// 줄 row의 index번째 UI 겹이다. 줄마다 겹의 색과 알파가 다르게 섞인다.
+void StackedLayer(int32 row, int32 index, double (&encoded)[3], double& alpha) noexcept {
+    constexpr int32 Steps[MostLayers] = {1, 5, 7};
+    constexpr int32 Starts[MostLayers] = {0, 3, 6};
+    const int32 patch = (row * Steps[index] + Starts[index]) % GridSize.y;
+    alpha = Alphas[patch % AlphaCount];
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        encoded[channel] = EncodeSrgb(UiColors[patch / AlphaCount][channel]);
+    }
+}
+
+// UI count겹을 8 bit 층에 차례로 섞은 것이다(앞에 곱한 알파).
+void BuildStackedLayer(int32 count, Image& layer) noexcept {
+    for (int32 y = 0; y < GridSize.y; ++y) {
+        double stored[4] = {};
+        for (int32 index = 0; index < count; ++index) {
+            double color[3];
+            double alpha = 0.0;
+            StackedLayer(y, index, color, alpha);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                stored[channel] =
+                    StoreUnorm(color[channel] * alpha + stored[channel] * (1.0 - alpha));
+            }
+
+            stored[3] = StoreUnorm(alpha + stored[3] * (1.0 - alpha));
+        }
+
+        for (int32 x = 0; x < GridSize.x; ++x) {
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                layer.Set(x, y, channel, static_cast<float>(stored[channel]));
+            }
+        }
+    }
+}
+
+// 합친 그림을 같은 UI count겹을 8 bit 백버퍼에 바로 그린 것과 견준다.
+void CompareWithDirectDrawing(int32 count, int32 tolerance, const Image& result) noexcept {
+    int32 worst = 0;
+    for (int32 y = 0; y < GridSize.y; ++y) {
+        for (int32 x = 0; x < GridSize.x; ++x) {
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                double direct =
+                    StoreUnorm(EncodeSrgb(math::Clamp(SceneColors[x][channel], 0.0, 1.0)));
+                for (int32 index = 0; index < count; ++index) {
+                    double color[3];
+                    double alpha = 0.0;
+                    StackedLayer(y, index, color, alpha);
+                    direct = StoreUnorm(color[channel] * alpha + direct * (1.0 - alpha));
+                }
+
+                const double shown = static_cast<double>(result.At(x, y, channel));
+                const int32 steps = static_cast<int32>(math::Abs(shown - direct) * 255.0 + 0.5);
+                if (steps > worst) {
+                    worst = steps;
+                    if (steps > tolerance) {
+                        printf("    scene %d, UI row %d, channel %u: %.5f, drawn directly %.5f\n",
+                               x, y, channel, shown, direct);
+                    }
+                }
+            }
+        }
+    }
+
+    Check(worst <= tolerance, "the 8-bit UI layer matches UI drawn straight into the window");
+}
+
 } // namespace
 
 uint32 RunHdrCompositeChecks(const char* name, graphics::Device& device,
@@ -357,6 +437,20 @@ uint32 RunHdrCompositeChecks(const char* name, graphics::Device& device,
         post_test::Captures captures;
         if (post_test::RunGraph(device, allocator, &AddPasses, &context, captures, &Check)) {
             Compare(context);
+        }
+    }
+
+    for (usize index = 0; index < sizeof(StackedCases) / sizeof(StackedCases[0]); ++index) {
+        const Case& entry = StackedCases[index];
+        caseName = entry.label;
+        settings.blend = entry.blend;
+        settings.transfer = entry.transfer;
+        BuildStackedLayer(StackedLayers[index], layer);
+        Image result(allocator);
+        Context context{allocator, *set, device, composite, entry, settings, scene, layer, result};
+        post_test::Captures captures;
+        if (post_test::RunGraph(device, allocator, &AddPasses, &context, captures, &Check)) {
+            CompareWithDirectDrawing(StackedLayers[index], StackedTolerance[index], result);
         }
     }
 

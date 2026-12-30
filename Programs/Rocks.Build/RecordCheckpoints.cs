@@ -1,4 +1,6 @@
 using System.Collections.Frozen;
+using System.Diagnostics;
+using System.Globalization;
 
 namespace Rocks.Build;
 
@@ -11,7 +13,7 @@ namespace Rocks.Build;
 /// 알 수 없다. 입력이 다시 돌아와도 같으므로 빌드는 새 액션을 시작하지 않고 실패로 끝낸다.</item>
 /// <item>입력을 읽지 못했으면(다른 프로그램이 잠깐 연 파일 등) 판정하지 않고 다음 차례에 다시 본다.</item>
 /// </list>
-/// 확인은 낮은 우선순위의 스레드 하나에서 돌고 액션을 멈추지 않는다. 사용 예:
+/// 확인은 낮은 우선순위의 스레드 하나에서 돌고 액션을 멈추지 않으며, 차례마다 결과와 걸린 시간을 한 줄로 알린다. 사용 예:
 /// <code>
 /// var checkpoints = new RecordCheckpoints(store, stop => InputsUnchanged(stop));
 /// Task running = checkpoints.RunAsync(CheckpointSchedule.Default, stop.Token);
@@ -19,7 +21,8 @@ namespace Rocks.Build;
 /// </summary>
 /// <param name="store">이 빌드의 증분 기록이다.</param>
 /// <param name="inputsUnchanged">입력이 빌드 시작 때와 같은지 확인한다. 토큰이 취소되면 <see cref="OperationCanceledException"/>으로 끝낸다.</param>
-internal sealed class RecordCheckpoints(IncrementalStore store, Func<CancellationToken, bool> inputsUnchanged)
+/// <param name="notice">차례마다 결과 한 줄을 받는다. 없으면 표준 출력에 쓴다.</param>
+internal sealed class RecordCheckpoints(IncrementalStore store, Func<CancellationToken, bool> inputsUnchanged, Action<string>? notice = null)
 {
     private FrozenDictionary<string, CachedAction> confirmed = FrozenDictionary<string, CachedAction>.Empty;
 
@@ -44,7 +47,9 @@ internal sealed class RecordCheckpoints(IncrementalStore store, Func<Cancellatio
             while (!InputsChanged)
             {
                 await schedule.Next(stop);
-                await Task.Factory.StartNew(() => TakeInBackground(stop), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                // 이어지는 코드(여기와, 이 작업을 기다리는 빌드의 끝)가 우선순위를 낮춘 스레드에서 돌지 않게 한다.
+                await Task.Factory.StartNew(() => TakeInBackground(stop), CancellationToken.None,
+                    TaskCreationOptions.LongRunning | TaskCreationOptions.RunContinuationsAsynchronously, TaskScheduler.Default);
                 schedule.Taken?.Invoke();
             }
         }
@@ -53,10 +58,11 @@ internal sealed class RecordCheckpoints(IncrementalStore store, Func<Cancellatio
         }
     }
 
-    // 자기 스레드에서만 부른다(우선순위를 바꾼다).
+    // 자기 스레드에서만 부른다(우선순위를 바꾼다). 취소되면 빌드의 끝이 이 확인을 기다리므로 우선순위를 되돌려 곧 끝나게 한다.
     private void TakeInBackground(CancellationToken stop)
     {
         Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+        using CancellationTokenRegistration hurry = stop.Register(thread => ((Thread)thread!).Priority = ThreadPriority.Normal, Thread.CurrentThread);
         Take(stop);
     }
 
@@ -66,9 +72,11 @@ internal sealed class RecordCheckpoints(IncrementalStore store, Func<Cancellatio
         FrozenDictionary<string, CachedAction> finished = store.Snapshot();
         if (confirmed.Count == finished.Count && finished.All(pair => confirmed.TryGetValue(pair.Key, out CachedAction? kept) && ReferenceEquals(kept, pair.Value)))
         {
+            Notify("no action finished since the previous check.");
             return;
         }
 
+        long started = Stopwatch.GetTimestamp();
         try
         {
             if (!Unchanged(stop))
@@ -79,14 +87,21 @@ internal sealed class RecordCheckpoints(IncrementalStore store, Func<Cancellatio
             }
 
             stop.ThrowIfCancellationRequested();
+            string took = Seconds(started);
             store.Save(finished);
             confirmed = finished;
+            Notify($"saved {finished.Count} action record(s); the input check took {took}.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             // 읽지 못한 입력은 바뀐 것인지 알 수 없고, 쓰지 못한 기록은 다음 차례나 빌드 끝에 다시 쓴다.
+            Notify($"nothing saved after {Seconds(started)}, the next check tries again: {error.Message}");
         }
     }
+
+    private void Notify(string result) => (notice ?? Console.WriteLine)("Build records: " + result);
+
+    private static string Seconds(long started) => string.Create(CultureInfo.InvariantCulture, $"{Stopwatch.GetElapsedTime(started).TotalSeconds:F1} s");
 
     // 없어진 입력은 바뀐 것이다.
     private bool Unchanged(CancellationToken stop)

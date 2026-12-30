@@ -1,5 +1,6 @@
 #include <UiSampleContent/SampleContentWriter.h>
 
+#include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -276,6 +277,19 @@ ObjectRegistry& SampleContentWriter::Objects() const noexcept {
     return session_->service->Packages().Registry();
 }
 
+Result<void> SampleContentWriter::EngineFile(StringView relative, String& out) const noexcept {
+    out.Clear();
+    if (auto appended = out.TryAppend(session_->layout.EngineDirectory()); !appended) {
+        return appended;
+    }
+
+    if (auto appended = out.TryAppend("/"); !appended) {
+        return appended;
+    }
+
+    return out.TryAppend(relative);
+}
+
 Result<ObjectHandle> SampleContentWriter::OpenAsset(AssetId id) noexcept {
     EditorPackageSet& set = session_->service->Packages();
     auto package = set.Open(id);
@@ -284,6 +298,25 @@ Result<ObjectHandle> SampleContentWriter::OpenAsset(AssetId id) noexcept {
     }
 
     return set.Registry().FindChild(set.Access(), package.Value(), StringView());
+}
+
+Result<int32>
+SampleContentWriter::ImportFile(const SampleContentAsset& asset, StringView source,
+                                StringView importer,
+                                Span<const reflection_text::TextAssignment> settings) noexcept {
+    const AssetImportSourceInput sources[] = {{DefaultImportSourceRole, source}};
+    AssetImportResult result(*allocator_);
+    AssetDiagnostic diagnostic;
+    auto imported = session_->service->Import(
+        session_->lock, asset.path, sources, importer, settings, session_->diagnostics, result,
+        &session_->warnings, &diagnostic, AssetImportIds{asset.id, {}});
+    if (auto warned = FlushWarnings(); !warned) {
+        return warned;
+    }
+
+    return imported ? Result<int32>::Success(0)
+                    : WriteFailure(*output_, *allocator_, command_, asset.path,
+                                   session_->diagnostics, diagnostic, imported.Error());
 }
 
 Result<int32> SampleContentWriter::FlushWarnings() noexcept {
@@ -373,10 +406,14 @@ Result<int32> RunSampleContentCommand(const SampleContentCommand& command, void*
         return Write(output, CommandletStream::Output, command.usage, 0);
     }
 
+    if (command.scope == AssetSessionScope::EngineOnly && !parsed.project.IsEmpty()) {
+        return Write(output, CommandletStream::Error, command.usage, 2);
+    }
+
     EditSession session(asset);
     Result<int32> failure = Result<int32>::Success(1);
     if (!OpenSession(output, allocator, command.name, parsed.project, asset.engineDirectory,
-                     parsed.wait, true, session, failure)) {
+                     parsed.wait, true, session, failure, command.scope)) {
         return failure;
     }
 

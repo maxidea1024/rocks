@@ -466,6 +466,7 @@ void ReflectionCaptureTable::SelectCaptures(const ReflectionCapturePlanInputs& i
 
         const usize budget = immediate + inputs.capturesPerFrame;
         if (out.captures.Size() > budget) {
+            capturesLeft_ = static_cast<uint32>(out.captures.Size() - budget);
             (void)out.captures.TryResize(budget);
         }
     }
@@ -535,6 +536,7 @@ Result<void> ReflectionCaptureTable::PlanCaptures(const ReflectionCapturePlanInp
     out.recaptureAll = false;
     out.waitingForTextures = 0;
     out.textureWaitStarted = false;
+    capturesLeft_ = 0;
     auto sorted = BuildSortedRows(inputs.limit, out.shadingRows);
     if (!sorted) {
         return Result<void>::Failure(sorted.Error());

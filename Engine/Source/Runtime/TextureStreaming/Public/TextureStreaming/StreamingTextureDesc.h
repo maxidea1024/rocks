@@ -37,13 +37,17 @@ struct StreamingTextureDesc {
     // 8 아래로 내려가지 않는다.
     int32 streamedMips = -1;
 
-    // 최대 mip 수를 줄이는 값이다. cinematicMips는 시네마틱에서만 쓰는 위쪽 mip의 수이고, 평소에는
-    // mipBias와 함께 뺀다. forceResident와 useCinematicMips를 함께 켠 텍스처에서는 빼지 않는다.
-    uint32 mipBias = 0;
+    // 최대 mip 수를 줄이는 값이다. 적힌 차례로 적용한다. cinematicMips는 시네마틱에서만 쓰는 위쪽
+    // mip의 수이고, forceResident와 useCinematicMips를 함께 켠 텍스처에서는 빼지 않는다. mipBias는
+    // 메모리 등급이 빼는 수, groupMaxMips는 그룹의 최대 크기에서 나온 상한(0이면 없음)이다
+    // (TextureGroupLimits.h의 TextureMipLimit). globalMipBias는 모든 텍스처에서 빼는 전역 설정이다.
     uint32 cinematicMips = 0;
     bool useCinematicMips = false;
+    uint32 mipBias = 0;
+    uint32 groupMaxMips = 0;
+    uint32 globalMipBias = 0;
 
-    // 요구 크기에 곱하는 계수다. 0보다 큰 유한 값이어야 한다.
+    // 화면에서 잰 요구 크기에 곱하는 계수다. 0보다 큰 유한 값이어야 한다.
     float assetScale = DefaultStreamingAssetScale;
 
     // 모든 mip을 요구한다(전역 강제 상주 설정과 Skybox 그룹). 보이는 mip부터 나눠 올리는 것은
@@ -67,13 +71,18 @@ struct StreamingTextureDesc {
     uint64 tieBreaker = 0;
 
     // mip 수마다의 메모리 크기다. mipBytes[M − 1]은 가장 작은 mip부터 M개를 합친 바이트다. 앞의
-    // mipCount개만 읽으며, 0보다 크고 앞의 값보다 작지 않아야 한다.
+    // mipCount개만 읽으며, 0보다 크고 앞의 값보다 작지 않아야 한다. 장치가 할당 단위로 올린 값을
+    // 넣으면 이웃한 값이 같을 수 있다. 계획은 바이트가 줄지 않는 mip만 깎지는 않는다.
     uint64 mipBytes[MaxStreamingMips] = {};
 
     // mip 수 M이 차지하는 바이트다. M은 mipCount 이하여야 하고 0이면 0이다.
     constexpr uint64 BytesFor(uint32 mips) const noexcept {
         return mips == 0 ? 0 : mipBytes[mips - 1];
     }
+
+    // 긴 변이 size texel 이상이 되는 가장 작은 mip 수다. 상주 꼬리와 mipCount 사이로 자른다. 위의
+    // 줄이는 값은 보지 않는다. 예: mip이 11개이면 512 → 10, 513 → 11, 4096 → 11.
+    ROCKS_TEXTURESTREAMING_API uint32 MipsForSize(double size) const noexcept;
 };
 
 // desc가 위 규칙을 지키는지 본다. 어긴 것이 있으면 InvalidArgument다.
