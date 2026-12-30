@@ -831,9 +831,29 @@ Result<void> PropertyGridPropertyRow::SetNameToolTip(const PropertyGridItem& dat
         return Result<void>::Success();
     }
 
+    // 값을 따라가는 화면은 프레임마다 상태를 다시 적용한다.
+    Text help = RowToolTipText(data);
+    if (hasNameToolTip_ && toolTipHelp_.IsIdentical(help) &&
+        toolTipName_.IsIdentical(data.displayName.text)) {
+        return Result<void>::Success();
+    }
+
+    // 실패하면 다음에 다시 단다.
+    hasNameToolTip_ = false;
+    if (auto set = ReplaceNameToolTip(data, help); !set) {
+        return set;
+    }
+
+    toolTipName_ = data.displayName.text.Clone();
+    toolTipHelp_ = Move(help);
+    hasNameToolTip_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> PropertyGridPropertyRow::ReplaceNameToolTip(const PropertyGridItem& data,
+                                                         const Text& help) noexcept {
     Allocator& allocator = grid_->GridAllocator();
     const SharedPtr<TextShaper>& shaper = grid_->SharedShaper();
-    const Text help = RowToolTipText(data);
     if (!name_ || !HasGridText(data.displayName)) {
         return SetTextToolTip(*nameElement_, allocator, shaper, help);
     }
@@ -890,7 +910,6 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
             return faded;
         }
 
-        // 툴팁은 서술마다 다시 단다(글자는 Element가 복사한다 — 원본 글자 수명과 무관).
         if (auto tip = SetNameToolTip(data); !tip) {
             return tip;
         }
@@ -925,6 +944,9 @@ void PropertyGridPropertyRow::Unbind() noexcept {
     arrow_.Reset();
     editCondition_.Reset();
     nameElement_.Reset();
+    toolTipName_.Reset();
+    toolTipHelp_.Reset();
+    hasNameToolTip_ = false;
     columns_.Reset();
     reset_.Reset();
     name_.Reset();

@@ -82,6 +82,11 @@ private:
     // 검색 강조를 이름 레이블에 건다(강조할 행일 때만). 묶인 이름이면 host의 문맥으로 먼저 푼다
     // (host가 없으면 붙은 뒤 ApplyTextContext가 다시 건다).
     Result<void> ApplyNameHighlight(const UiHostServices* host) noexcept;
+    // 이름 칸에 툴팁을 단다(35.20절). 이름이 줄어들어 있으면 여는 순간 전체 이름을 맨 위에 넣는다.
+    // 이름과 도움말이 앞서 단 것과 같으면 그대로 둔다(다시 달면 떠 있는 툴팁이 닫힌다).
+    Result<void> SetNameToolTip(const PropertyGridItem& data) noexcept;
+    // 앞의 툴팁을 help와 data의 이름으로 바꾼다(SetNameToolTip이 부른다).
+    Result<void> ReplaceNameToolTip(const PropertyGridItem& data, const Text& help) noexcept;
     Result<SharedPtr<Splitter>> MakeColumns(PropertyGrid& grid, const SharedPtr<Element>& name,
                                             const SharedPtr<Element>& value,
                                             const SharedPtr<Element>& right) noexcept;
@@ -94,9 +99,11 @@ private:
     SharedPtr<ResetToDefaultButton> reset_;
     SharedPtr<TextLabel> name_;
     // 이름 칸 전체(기본 이름 레이블·원본 이름 공장·배열 원소 "Index [n]")다.
-    // 이름 칸에 툴팁을 단다(35.20절). 이름이 줄어들어 있으면 여는 순간 전체 이름을 맨 위에 넣는다.
-    Result<void> SetNameToolTip(const PropertyGridItem& data) noexcept;
     SharedPtr<Element> nameElement_;
+    // nameElement_에 단 툴팁의 이름과 도움말이다. hasNameToolTip_이 거짓이면 아직 달지 않았다.
+    Text toolTipName_;
+    Text toolTipHelp_;
+    bool hasNameToolTip_ = false;
     SharedPtr<Element> value_;
     SharedPtr<Button> arrayAdd_;
     SharedPtr<Button> arrayClear_;

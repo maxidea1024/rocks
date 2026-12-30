@@ -281,5 +281,7 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 - 이름 위에 커서를 두면 도움말이 뜬다. 이름 레이블이 포인터를 받지 않아, 이름 아래에 글이 붙은 행이 아니면 도움말이 한 번도 뜨지 않았다. 이름 레이블만 포인터를 받게 한다. 누름은 처리하지 않으므로 행으로 올라간다.
 - 이름이 줄어들어 있으면 툴팁 맨 위에 전체 이름을 쓰고, 빈 줄 뒤에 도움말을 쓴다. 도움말이 없으면 이름만 쓴다. UE는 도움말만 보여, 앞부분이 같은 긴 이름들을 구분할 수 없다.
 - 줄었는지는 툴팁을 여는 순간에 본다. 열 폭은 분할선이 바꾼다. 다 보이고 도움말도 없으면 열지 않는다.
+- 배열과 Set 원소의 이름("Index [n]")에는 전체 이름을 붙이지 않는다. 짧은 번호라 말줄임하지 않는다. 도움말만 뜬다.
 - 접근성 설명은 도움말 그대로다. 이름은 접근성 이름이 이미 전한다.
-- 시험: `ToolElements_PropertyGridNameToolTipOpensOnHover`, `ToolElements_PropertyGridNameToolTipShowsTheWholeName`.
+- 상태만 다시 적용할 때(`UpdateItemStates`) 이름과 도움말이 앞서 단 것과 같으면 툴팁을 다시 달지 않는다. 다시 달면 기다리던 툴팁과 떠 있는 툴팁이 모두 닫힌다. World가 도는 동안 Inspector는 거의 프레임마다 상태를 다시 적용하므로, 그대로 두면 툴팁이 뜨지 못한다. 문구가 바뀌면 새로 단다.
+- 시험: `ToolElements_PropertyGridNameToolTipOpensOnHover`, `ToolElements_PropertyGridNameToolTipShowsTheWholeName`, `ToolElements_PropertyGridNameToolTipSurvivesStateUpdates`.
