@@ -84,6 +84,27 @@ internal static class ModularLinkTests
                 "only a macOS executable link reserves the main thread stack: " + link.Outputs[0]);
         }
 
+        // macOS Modular 링크는 쓰지 않는 엔진 모듈의 import를 빼되, 규칙이 선언한 시스템 라이브러리·framework는 쓰지 않아도 남긴다.
+        // Monolithic 링크는 시스템 것만 받으므로 그대로다.
+        if (request.Toolchain.Platform == NativePlatform.MacOS)
+        {
+            NativeModuleInput[] declaring = modules.Select(module => module.Name == "Lib"
+                ? module with { SystemLibraries = ["z"], Frameworks = ["CoreServices"] } : module).ToArray();
+            foreach (NativeLinkType linkType in new[] { NativeLinkType.Modular, NativeLinkType.Monolithic })
+            {
+                bool strips = linkType == NativeLinkType.Modular;
+                foreach (NativeAction link in ActionGraph.Create(modular with { Modules = declaring, LinkType = linkType })
+                    .Actions.Where(action => action.Kind == "Link"))
+                {
+                    string arguments = string.Join(' ', link.Arguments);
+                    Check(arguments.Contains("-Wl,-dead_strip_dylibs", StringComparison.Ordinal) == strips &&
+                        arguments.Contains(strips ? "-Wl,-needed-lz" : "-lz", StringComparison.Ordinal) &&
+                        arguments.Contains(strips ? "-Wl,-needed_framework,CoreServices" : "-framework CoreServices", StringComparison.Ordinal),
+                        $"macOS {linkType} link options for unused libraries: {arguments}");
+                }
+            }
+        }
+
         pass("modular link: one shared library per module, exported calls across modules run");
 
         // export가 빠진 함수는 공유 라이브러리 경계를 넘지 못한다(링크 오류). 같은 소스가 Monolithic에서는 링크된다.

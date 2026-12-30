@@ -746,14 +746,23 @@ internal static class ActionGraph
 
                     finalArguments.AddRange(settingModules
                         .SelectMany(value => value.AdditionalLinkArguments));
+                    // Mach-O 링커는 명령줄의 공유 라이브러리를 기호를 쓰지 않아도 모두 import로 적는다. Modular는 링크 폐포를 모두 넘기므로, 쓰지
+                    // 않는 엔진 모듈은 뺀다(Windows import 라이브러리와 같다). 규칙이 선언한 시스템 라이브러리·framework는 적재 자체가 뜻일 수 있어
+                    // (Objective-C 클래스 등록 등) 쓰지 않아도 남긴다.
+                    bool keepsUnused = mac && request.LinkType == NativeLinkType.Modular;
+                    if (keepsUnused)
+                    {
+                        finalArguments.Add("-Wl,-dead_strip_dylibs");
+                    }
+
                     // 시스템 라이브러리·framework는 이 모듈과 모든 의존 모듈의 선언을 모아 한 번씩 넣는다.
                     finalArguments.AddRange(settingModules
                         .SelectMany(value => value.SystemLibraries).Distinct(StringComparer.Ordinal)
-                        .Select(name => windows ? name + ".lib" : "-l" + name));
+                        .Select(name => windows ? name + ".lib" : keepsUnused ? "-Wl,-needed-l" + name : "-l" + name));
                     foreach (string framework in settingModules
                         .SelectMany(value => value.Frameworks).Distinct(StringComparer.Ordinal))
                     {
-                        finalArguments.AddRange(["-framework", framework]);
+                        finalArguments.AddRange(keepsUnused ? ["-Wl,-needed_framework," + framework] : ["-framework", framework]);
                     }
 
                     if (windows)
