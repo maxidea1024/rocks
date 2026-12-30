@@ -170,6 +170,19 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterFontFaceCookProcessor(&processors.fontFace, table); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterFontCookProcessor(&processors.font, table); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterTextLibraryDataCookProcessor(&processors.textLibraryData, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterPlumeSystemCookProcessor(&processors.plumeSystem, table);
         !registered) {
         return registered;

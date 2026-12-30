@@ -30,6 +30,16 @@ StringView FileExtension(StringView file) noexcept {
     return StringView();
 }
 
+bool Contains(Span<const AssetId> ids, AssetId id) noexcept {
+    for (const AssetId& each : ids) {
+        if (each == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 Result<LogicalPath> ParseImportPath(const ProjectLayout& layout, StringView text,
@@ -49,12 +59,13 @@ Result<void> TakeImportResult(AssetImportResult& result, AssetOperationReport& r
         return assigned;
     }
 
-    if (auto reserved = report.imported.TryReserve(1 + result.outputs.Size()); !reserved) {
+    const usize count = 1 + result.outputs.Size() + result.companions.Size();
+    if (auto reserved = report.imported.TryReserve(count); !reserved) {
         return reserved;
     }
 
     if (ids != nullptr) {
-        if (auto reserved = ids->TryReserve(1 + result.outputs.Size()); !reserved) {
+        if (auto reserved = ids->TryReserve(count); !reserved) {
             return reserved;
         }
 
@@ -62,14 +73,18 @@ Result<void> TakeImportResult(AssetImportResult& result, AssetOperationReport& r
     }
 
     (void)report.imported.TryPushBack(rocks::Move(result.path));
-    for (AssetImportOutput& output : result.outputs) {
-        if (ids != nullptr) {
-            (void)ids->TryPushBack(output.id);
+    const auto take = [&](Array<AssetImportOutput>& outputs) noexcept {
+        for (AssetImportOutput& output : outputs) {
+            if (ids != nullptr) {
+                (void)ids->TryPushBack(output.id);
+            }
+
+            (void)report.imported.TryPushBack(rocks::Move(output.path));
         }
-
-        (void)report.imported.TryPushBack(rocks::Move(output.path));
-    }
-
+    };
+    take(result.outputs);
+    take(result.companions);
+    report.companionCount = result.companions.Size();
     return Result<void>::Success();
 }
 
@@ -209,10 +224,10 @@ Result<void> EditorAssetSession::Import(StringView sourceFile, StringView target
 
     reflection_text::TextDiagnostics diagnostics(*allocator_);
     AssetImportResult result(*allocator_);
-    if (auto imported =
-            service_->Import(scope.Value().Lock(), target.Value().Text(), sources, importer,
-                             choice.options.IsEmpty() ? translation.options.View() : choice.options,
-                             diagnostics, result, &report.warnings, &report.diagnostic);
+    if (auto imported = service_->Import(
+            scope.Value().Lock(), target.Value().Text(), sources, importer,
+            choice.options.IsEmpty() ? translation.options.View() : choice.options, diagnostics,
+            result, &report.warnings, &report.diagnostic, {}, choice.reservedKeys);
         !imported) {
         return imported;
     }
@@ -231,10 +246,10 @@ Result<void> EditorAssetSession::Import(StringView sourceFile, StringView target
     return Result<void>::Success();
 }
 
-Result<void> EditorAssetSession::CloseForReimport(AssetId owner, bool discardChanges,
-                                                  AssetOperationReport& report) noexcept {
-    // 닫을 후보: 주 출력, 그 기록의 출력, 같은 owner의 참조 기록 항목(고아 입양 대상 포함).
-    Array<AssetId> ids(*allocator_);
+Result<void> EditorAssetSession::CollectReimportPackages(AssetId owner,
+                                                         Array<AssetId>& ids) noexcept {
+    // 주 출력, 그 기록의 출력, 같은 owner의 참조 기록 항목(고아 입양 대상 포함).
+    ids.Clear();
     if (auto pushed = ids.TryPushBack(owner); !pushed) {
         return pushed;
     }
@@ -276,7 +291,27 @@ Result<void> EditorAssetSession::CloseForReimport(AssetId owner, bool discardCha
         }
     }
 
-    return ClosePackages(ids.View(), discardChanges, report);
+    return Result<void>::Success();
+}
+
+Result<bool> EditorAssetSession::FindOutsideReferencer(Span<const AssetId> ids, AssetId& target,
+                                                       AssetId& referencer) noexcept {
+    Array<AssetId> referencers(*allocator_);
+    for (const AssetId& id : ids) {
+        if (auto listed = Packages().Referencers(id, referencers); !listed) {
+            return Result<bool>::Failure(listed.Error());
+        }
+
+        for (const AssetId& each : referencers) {
+            if (!Contains(ids, each)) {
+                target = id;
+                referencer = each;
+                return Result<bool>::Success(true);
+            }
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 Result<void> EditorAssetSession::ClosePackages(Span<const AssetId> ids, bool discardChanges,
@@ -295,10 +330,35 @@ Result<void> EditorAssetSession::ClosePackages(Span<const AssetId> ids, bool dis
         }
     }
 
-    for (const AssetId& id : ids) {
+    // ids 밖의 열린 패키지가 가리키면 닫을 수 없다. 하나도 닫기 전에 본다.
+    AssetId target{};
+    AssetId referencer{};
+    auto outside = FindOutsideReferencer(ids, target, referencer);
+    if (!outside) {
+        return Result<void>::Failure(outside.Error());
+    }
+
+    if (outside.Value()) {
+        report.id = target;
+        report.diagnostic.code = AssetDiagnosticCode::ReferencedBy;
+        report.diagnostic.error = ErrorCode::Busy;
+        report.diagnostic.asset = target;
+        report.diagnostic.related = referencer;
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 가리키는 쪽부터 닫는다. 주 출력이 추가 출력을 가리키고 독립 에셋이 주 출력을 가리키므로 ids의
+    // 차례로는 닫을 수 없다.
+    while (true) {
+        auto next = NextToClose(ids);
+        if (!next) {
+            return Result<void>::Failure(next.Error());
+        }
+
+        const AssetId id = next.Value();
         const EditorPackageInfo* info = Packages().Find(id);
         if (info == nullptr) {
-            continue;
+            return Result<void>::Success();
         }
 
         const bool dirty = info->dirty;
@@ -323,8 +383,28 @@ Result<void> EditorAssetSession::ClosePackages(Span<const AssetId> ids, bool dis
         report.closedPackage = true;
         report.discardedEdits = report.discardedEdits || dirty;
     }
+}
 
-    return Result<void>::Success();
+Result<AssetId> EditorAssetSession::NextToClose(Span<const AssetId> ids) noexcept {
+    AssetId blocked;
+    for (const AssetId& id : ids) {
+        if (Packages().Find(id) == nullptr) {
+            continue;
+        }
+
+        auto incoming = Packages().IncomingReferences(id, nullptr);
+        if (!incoming) {
+            return Result<AssetId>::Failure(incoming.Error());
+        }
+
+        if (incoming.Value() == 0) {
+            return Result<AssetId>::Success(id);
+        }
+
+        blocked = blocked.IsNull() ? id : blocked;
+    }
+
+    return Result<AssetId>::Success(blocked);
 }
 
 Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
@@ -349,11 +429,34 @@ Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
     // 서비스가 거부할 재임포트를 먼저 보고(편집을 버리지 않게), 열린 출력을 닫는다(서비스는 열린
     // 출력을 Busy로 거부한다). 색인에 없거나 같은 경로 키 둘이면 서비스가 진단한다.
     if (auto entry = service_->Index().FindByPath(target.Value()); entry) {
+        Array<AssetId> ids(*allocator_);
+        if (auto collected = CollectReimportPackages(entry.Value()->id, ids); !collected) {
+            return collected;
+        }
+
+        // 다른 열린 패키지가 가리켜 닫을 수 없으면 열린 채 한다(Docs/Design/Font 14.6절 4). 그
+        // 함수가 메모리의 기록으로 앞검사를 하므로 파일의 기록을 보는 CheckReimportable보다
+        // 먼저 가른다: 저장하지 않은 재임포트가 원본을 바꿨으면 파일의 원본은 없어도 된다.
+        if (reimportEditing_ != nullptr) {
+            AssetId pointed{};
+            AssetId referencer{};
+            auto outside = FindOutsideReferencer(ids.View(), pointed, referencer);
+            if (!outside) {
+                return Result<void>::Failure(outside.Error());
+            }
+
+            if (outside.Value()) {
+                auto reimported = ReimportOpen(path, newSource, options, *reimportEditing_, report);
+                report.keptOpen = reimported.IsOk();
+                return reimported;
+            }
+        }
+
         if (auto checked = CheckReimportable(*entry.Value(), newSource, report); !checked) {
             return checked;
         }
 
-        if (auto closed = CloseForReimport(entry.Value()->id, discardChanges, report); !closed) {
+        if (auto closed = ClosePackages(ids.View(), discardChanges, report); !closed) {
             return closed;
         }
     }

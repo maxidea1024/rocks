@@ -6,9 +6,10 @@
 |---|---|---|
 | `FontFace` | `UFontFace` | Font |
 | `Font` | `UFont` | Font |
-| `CompositeFontDesc`·`TypefaceDesc`·`TypefaceEntryDesc`·`FallbackFontDesc`·`SubFontDesc` | `FCompositeFont`·`FTypeface`·`FTypefaceEntry`·`FCompositeFallbackFont`·`FCompositeSubFont`(+`FFontData`) | Font |
+| `CompositeFontDesc`·`TypefaceDesc`·`TypefaceEntryDesc`·`FallbackFontDesc`·`FontSubTypeface`(객체) | `FCompositeFont`·`FTypeface`·`FTypefaceEntry`·`FCompositeFallbackFont`·`FCompositeSubFont`(+`FFontData`) | Font |
 | `ResolvedCompositeFont` | `FCompositeFont`의 실행 탐색 쪽(`FCompositeFontCache`) | TextLayout |
 | `FontFaceData` | `FFontFaceData` | TextLayout |
+| `FontFaceCache` · `FontFaceId` | `FCompositeFontCache::FontFaceMap` · `TWeakPtr<FFreeTypeFace>` | TextLayout |
 | `FontInfo` · `FontOutline` | `FSlateFontInfo` · `FFontOutlineSettings` | TextLayout |
 | `TextBackend`(표) · `TextLayoutBackend`(모듈) | `WITH_FREETYPE`·`WITH_HARFBUZZ` 분기의 SlateCore Private 구현 | TextLayout · ClientOnly 모듈 |
 | `UnicodeBlockRanges` | `FUnicodeBlockRange` | TextLayout |
@@ -18,7 +19,7 @@
 | `FontFaceImporter` · `FontCreateMode` | `UFontFileImportFactory` · `EBatchCreateFontAsset` | FontTools |
 | `PrebakedFontBuilder` | `UTrueTypeFontFactory` | FontTools |
 | `FontMeasure` · `ShapedGlyphSequence` · `TextShaper` · `FontCache` | `FSlateFontMeasure` · `FShapedGlyphSequence` · `FSlateTextShaper` · `FSlateFontCache` | TextLayout |
-| 전처리 geometry | `FPreprocessedFontGeometry` | TextLayout |
+| 거리장 geometry(실행 중에 만듦) | `FPreprocessedFontGeometry`(쿠킹) | TextLayout |
 | `ui.font.async_lazy_load` | `Slate.Font.AsyncLazyLoad` | CVar |
 | `ui.font.antialiasing` | `Slate.EnableFontAntiAliasing` | CVar |
 | `ui.text.default_shaping_method` | `Slate.DefaultTextShapingMethod` | CVar |
@@ -27,7 +28,7 @@
 | `ui.font.unload_face_data_on_flush` | `Slate.UnloadFreeTypeDataOnFlush` | CVar |
 | `ui.font.flush_cache` · `ui.font.dump_cache_stats` | `Slate.FlushFontCache` · `Slate.DumpFontCacheStats` | 콘솔 명령 |
 | `ui.font.distance_field_enable` · `ui.font.distance_field_mode` · `ui.font.distance_field_level` | `UI.SlateSDFText.Enable` · `UI.SlateSDFText.RasterizationMode` · `UI.SlateSDFText.ResolutionLevel` | CVar(기기 프로필) |
-| `ui.font.distance_field_rasterization` | `UUserInterfaceSettings::bEnableDistanceFieldFontRasterization` | 프로젝트 설정 |
+| 없음(face `distanceField.enabled`와 `ui.font.distance_field_enable`·`_mode`) | `UUserInterfaceSettings::bEnableDistanceFieldFontRasterization` | 14.8절 |
 | `ui.font.alpha_atlas_size` · `ui.font.color_atlas_size` · `ui.font.distance_field_atlas_size` | `[SlateRenderer] GrayscaleFontAtlasSize`·`ColorFontAtlasSize`·`SdfFontAtlasSize` | Config |
 | 엔진 글꼴 설정(여섯 + 배열) | `UEngine::TinyFont`…`MonospaceFont`·`AdditionalFonts` | Config 엔진 설정 |
 | 머티리얼 `FontSample`·`FontSampleParameter`·`FontSignedDistance` | `UMaterialExpressionFontSample`·`…FontSampleParameter`·`…FontSignedDistance` | Material |
@@ -48,7 +49,8 @@
 | 미리 굽기 입력 | 시스템 글꼴 이름·GDI | FontFace·글꼴 파일·FreeType | FD11 |
 | 미리 굽기 페이지 | Font 하위 Texture2D | 별도 Texture2D 패키지 | FD18 |
 | 미리 굽기 페이지 채널 | A 채널 마스크 | R 채널(`DistanceFieldFont` 규칙) | 5.2절 |
-| 미리 굽기 문자 구간 | 문자열, 파일 와일드카드 | `CodePointRange` 배열, 파일 하나(결과 목록 저장) | 5.2절 |
+| 미리 굽기 옛 방식(`bEnableLegacyMode`) | GDI `TextOut`으로 그리는 선택 | 없음(FreeType만 쓴다) | 5.2절 |
+| 미리 굽기 문자 구간 | 문자열, 파일 와일드카드 | `FontCodePointRange` 배열, 파일 하나(결과 목록 저장) | 5.2절 |
 | sub-font culture | `;` 문자열 | `Array<Name>` | 4.3.1절 |
 | 하위 face마다 entry | 없음(entry 하나) | 선택 `entryPerSubFace` | 5.1절 |
 | 거리장 전처리 시점 | 편집기 | 쿠킹 처리기 | 4.4절 |

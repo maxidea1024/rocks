@@ -14,7 +14,8 @@
       "spdx": "IJG",
       "upstreamExpression": "README.ijg (Independent JPEG Group license) covers the libjpeg code",
       "file": "libjpeg-turbo-3.2.1/README.ijg",
-      "binaryNoticeRequired": true
+      "binaryNoticeRequired": true,
+      "credit": "This software is based in part on the work of the Independent JPEG Group."
     },
     {
       "spdx": "BSD-3-Clause AND Zlib",

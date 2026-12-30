@@ -83,6 +83,12 @@
     "AssetKind.FloatCurveAsset": {
       "source": "Float Curve"
     },
+    "AssetKind.Font": {
+      "source": "Font"
+    },
+    "AssetKind.FontFace": {
+      "source": "Font Face"
+    },
     "AssetKind.LevelAsset": {
       "source": "Level"
     },

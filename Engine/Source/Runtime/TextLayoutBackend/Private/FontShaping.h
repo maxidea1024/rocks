@@ -16,7 +16,7 @@ FT_Int32 LoadFlags(FontHinting hinting, bool antialiasing, bool scalable) noexce
 
 // 크기를 적용한 face로 run을 shaping해 out 뒤에 붙인다. hbFont는 처음 부를 때 만들어 face와 함께
 // 산다.
-Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, FontHinting hinting,
+Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, FontHinting hinting,
                       const ShapeRunRequest& request, Array<ShapedGlyph>& out) noexcept;
 
 } // namespace rocks::text::detail

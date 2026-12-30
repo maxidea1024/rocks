@@ -54,7 +54,8 @@ DT2b는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT
 - 레이블은 Element 트리의 자식이 아니다. Element가 직접 배치하고 그린다(FlameChart의 상자 글자와 같다). 매 프레임 자식을 넣고 빼면 트리의 그리기 계획을 계속 다시 세워야 하기 때문이다.
 - 보일 글자, 자리, 색이 앞과 같으면 다시 그리지 않는다.
 - 카메라 뒤의 글자(clip w가 0 이하)와 화면 밖의 글자는 셰이핑하지 않는다. 왼쪽과 위로 벗어난 글자는 글이 차지할 수 있는 가장 큰 크기로 판정한다. 투영한 자리가 글자의 왼쪽 위이고 픽셀로 올림한다.
-- 글꼴은 셰이퍼의 기본 글꼴 `NormalFontSize`(10)에 `fontScale`을 곱한 크기다. 엔진 글꼴 설정([글꼴 7.5절](../Font/07-Consumers.ko.md))이 생기면 `SmallFont`로 바꾼다.
+- 글꼴은 호스트가 준다. 게임은 엔진 글꼴 설정의 `small`([글꼴 15장](../Font/15-Ft7Design.ko.md))을 쓴다. 크기는 `NormalFontSize`(10)에 `fontScale`을 곱한 값이다.
+- 글꼴을 아직 읽는 중이라 빈 글자가 있으면 그 프레임에는 시간을 재지 않는다. 한 프레임짜리 글자도 글꼴이 준비된 뒤에 보인다.
 - 크기와 자리는 픽셀 기준이다. UI 배율(`uiScale`)이 커져도 글자는 커지지 않는다(UE HUD와 같다). 글자를 픽셀 크기로 셰이핑하고, 놓을 때 UI 배율의 역수를 곱한다. 셰이퍼가 글꼴 크기를 정수 픽셀로 맞추므로 나눈 크기로 셰이핑하면 글자 폭이 어긋난다. 창 크기를 바꾸는 동안 다시 셰이핑하지도 않는다. 편집 화면처럼 모니터 배율을 따라야 하면 호스트가 `textScale`을 준다.
 - 글자는 화면 자리(`rectMin`, `rectSize`)에서 잘린다. 분할 화면의 옆 화면으로 넘치지 않는다.
 - 글꼴 크기는 1,000까지다. 넘는 글자는 빠진다.
@@ -70,13 +71,14 @@ DT2b는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT
 
 #### 게임 화면의 연결(DT2b)
 
-`ui::ShowDebugTexts(world, viewport, shaper)` 함수 하나다. 게임 화면을 가진 호스트가 프레임마다 World Tick 뒤, `GameViewportUi::Record` 전에 한 번 부른다.
+`ui::ShowDebugTexts(world, viewport, shaper, font)` 함수 하나다. 게임 화면을 가진 호스트가 프레임마다 World Tick 뒤, `GameViewportUi::Record` 전에 한 번 부른다.
 
 - 시점은 `WorldWidgetSubsystem::SetPlayerView`로 정한 것을 그대로 쓴다. 호스트가 시점을 두 번 주지 않는다. 시점이 없는 플레이어의 화면은 비운다.
 - 플레이어마다 Element 하나를 `GameViewportUi`가 가진다(`EnsureDebugTextLayer`). 보일 글자가 처음 생길 때 만들고 플레이어 layer와 함께 지운다. 쌓는 차례는 −200으로, 월드 위젯 canvas(−100)보다 아래다.
 - 앞 절의 차례대로 플레이어마다 `DrawSources`를 부르고 바로 보인 뒤, 끝에 `NoteShown()`을 한 번 부른다. 메모리가 모자라 비운 화면이 있으면 부르지 않는다. 한 프레임짜리 글자도 다음 프레임에 다시 보인다. 셰이핑하지 못한 글자는 보인 것으로 친다.
 - 한 플레이어가 실패해도 나머지는 보이고 첫 오류를 돌려준다. 호스트는 실패가 이어지는 동안 Warning을 한 번 남긴다.
 - 글꼴 서비스가 없으면 보일 글자가 있을 때만 `NotReady`다. 글자는 보이지 않은 것으로 남는다.
+- `font`는 글자의 글꼴과 typeface다. 크기는 보지 않는다(글자마다 정한 크기를 쓴다). 게임은 `EngineFontStyle(settings, EngineFontKind::Small, assets)`를 시작할 때 구해 넘긴다([글꼴](../Font/15-Ft7Design.ko.md) 15.5절). 비우면 셰이퍼의 기본 글꼴이다.
 - World가 없거나 `DebugTextSubsystem`이 없으면 화면을 비운다. `WorldWidgetSubsystem`만 없으면 시점을 받을 수 없으므로 비우고, 글자가 있으면 `NotReady`다. World를 바꾸면 다음 호출이 앞 World의 글자를 바꾼다.
 - 공급자가 불리는 동안 플레이어를 빼면 번호가 당겨져 정해 둔 시점이 남은 플레이어와 맞지 않는다. 그 프레임에는 남은 화면을 비운다.
 - Sandbox는 장면을 그린 시점과 창 크기를 준다. 장면을 그리지 않는 프레임에는 시점을 지운다(`ClearPlayerView`). 시점을 정하지 못하면 화면을 비운다. 게임 World의 Subsystem 목록에 `WorldWidgetSubsystem`을 넣는다.

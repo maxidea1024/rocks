@@ -49,6 +49,7 @@ public:
                                        ImportConflictCallback&& onAnswer) noexcept = 0;
     // 가져오기 전에 무엇을 고를지 묻는다(23.10절 — 임포트 창, UE SOpenVDBImportWindow). 고른
     // 후보는 question.options에 쓴다. 창이 닫히면 Cancel이고, 열지 못해도 Warning과 Cancel이다.
+    // question.canApplyToAll이면 나머지 파일에도 같은 답을 쓸지 함께 묻는다.
     virtual void ChooseImportOptions(const AssetBrowserImportOptionsQuestion& question,
                                      ImportOptionsCallback&& onAnswer) noexcept = 0;
     // 임포트·재임포트 실패 줄들을 한 번에 알린다(23장 STD56 — 답 없음, 줄마다 로그 Warning은

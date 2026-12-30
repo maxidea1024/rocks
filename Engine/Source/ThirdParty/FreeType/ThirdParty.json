@@ -14,7 +14,8 @@
       "spdx": "FTL",
       "upstreamExpression": "LICENSE.TXT: FTL OR GPL-2.0-or-later (dual, mutually exclusive); Rocks chooses the FreeType License (docs/FTL.TXT), which requires crediting the FreeType project in the product documentation",
       "file": "freetype-2.15.0/docs/FTL.TXT",
-      "binaryNoticeRequired": true
+      "binaryNoticeRequired": true,
+      "credit": "Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved. This software is based in part on the work of the FreeType Team."
     }
   ],
   "translationUnits": [
@@ -66,6 +67,7 @@
     "freetype-2.15.0/include/freetype/ftsystem.h",
     "freetype-2.15.0/include/freetype/fttypes.h",
     "freetype-2.15.0/include/freetype/tttables.h",
+    "freetype-2.15.0/include/freetype/tttags.h",
     "freetype-2.15.0/include/ft2build.h"
   ],
   "files": {
@@ -233,7 +235,7 @@
     "src/base/ftgloadr.c": "66265634a5fd49d05c53f22c535f6cd8d774028ee6693babb20dde35bfcf75d4",
     "src/base/ftglyph.c": "0420bd19c41022b017e232ecf5aca3b5907642bc214d57b49da3604ee8afd34e",
     "src/base/ftgxval.c": "ccc12a9c0b928dcf1465c07f331b6754602b0059c31e0c1236634489b6c18153",
-    "src/base/fthash.c": "693e5a54b3ce30140975a94a3369dbe706eb1f280c69e80da426d39cc45b94ef",
+    "src/base/fthash.c": "521ac6b87fae1965348ca9112207ee4c65da8bc9d95bab3460470398707af68f",
     "src/base/ftinit.c": "a612a0b7a3c769bc7ac48b2c959b3ecd3c76d42f355c4c611455b56d473ea237",
     "src/base/ftlcdfil.c": "df5c9f2d63b207da730c3de39da2ee181ed5754523b3dc4ac55be57b3505d9a5",
     "src/base/ftmac.c": "3cd4271a5a2f0b237721f9ad760de9a27ce9afaf6b1e034fac1831d665ea06b2",
@@ -550,6 +552,11 @@
       "file": "include/freetype/config/ftstdlib.h",
       "upstreamSha256": "de81744697b6f9f7fe3a49ca320f2a7ea8f2ae905bb96ff161b5b2d1eed25fe2",
       "reason": "ft_strcpy copies with ft_memcpy and ft_strlen instead of strcpy (same result for the non-overlapping strings FreeType copies in sfnt/sfdriver.c), because the Microsoft CRT marks strcpy deprecated and the engine warning rules reject it (-Wdeprecated-declarations). FreeType documents this header as the place to replace standard functions."
+    },
+    {
+      "file": "src/base/fthash.c",
+      "upstreamSha256": "693e5a54b3ce30140975a94a3369dbe706eb1f280c69e80da426d39cc45b94ef",
+      "reason": "Memory shortage and fonts without a Unicode charmap crash the auto-hinter: a failed ft_hash_num_init leaves a hash without a table that ft_hash_num_free walks, a failed rehash loses the old table and keeps the doubled size, and aflatin.c looks glyphs up in a reverse character map that was never built. The hash keeps its old table when it cannot grow, and freeing or searching a missing hash or table does nothing. Covered by TextLayoutBackend_FontsSurviveEveryAllocationFailure."
     }
   ],
   "patch": "Rocks.patch"

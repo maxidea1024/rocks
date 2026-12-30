@@ -81,6 +81,13 @@ if (args.Length == 1 && args[0] == "--sdk-inventory")
     return 0;
 }
 
+// 서드파티 고지 파일을 만드는 조건만 본다(빠른 확인 — 전체 실행에도 들어 있다).
+if (args.Length == 1 && args[0] == "--notices")
+{
+    PublishNoticesTests.Run();
+    return 0;
+}
+
 if (args.Length == 1 && args[0] == "--platform-path-header")
 {
     var native = await NativeToolchains.DiscoverAsync();
@@ -269,6 +276,7 @@ try
     await PackageTextTests.RunAsync(root);
     await AndroidJavaPackageTests.RunAsync(root);
     SdkInventoryTests.Run();
+    PublishNoticesTests.Run();
     await SparksCompileRunnerTests.RunAsync(null);
     TargetDefinitionsTests.Run();
     TestProgramsTests.Run();
@@ -327,10 +335,10 @@ try
             !sdkModules.Single(module => module.GetProperty("Name").GetString() == "Core").GetProperty("ProvidesLaunch").GetBoolean(),
             "Engine SDK manifest does not carry the loading phases and the boot marker");
         var sdkEngine = engineManifest.RootElement.GetProperty("EngineVersion");
-        Require(engineManifest.RootElement.GetProperty("Version").GetInt32() == 18 &&
+        Require(engineManifest.RootElement.GetProperty("Version").GetInt32() == InstalledSdk.ManifestVersion &&
             sdkEngine.GetProperty("Major").GetInt32() == engineVersion.Major && sdkEngine.GetProperty("Minor").GetInt32() == engineVersion.Minor &&
             sdkEngine.GetProperty("Patch").GetInt32() == engineVersion.Patch && sdkEngine.EnumerateObject().Count() == 3,
-            "Engine SDK manifest version 18 does not carry the Build/Build.version engine version: " + sdkEngine.GetRawText());
+            "Engine SDK manifest does not carry the current version and the Build/Build.version engine version: " + sdkEngine.GetRawText());
         // 모듈 type(Docs/Design/BuildTargets 3.3절 BS2b)을 싣는다. 게임 빌드가 SDK 모듈도 타깃·구성의 type 검사를 받는다.
         Require(sdkModules.All(module => module.GetProperty("Type").GetString() is "Runtime" or "Developer" or "Editor" or "ServerOnly" or "ClientOnly") &&
             sdkModules.Single(module => module.GetProperty("Name").GetString() == "Core").GetProperty("Type").GetString() == "Runtime",
@@ -474,6 +482,10 @@ try
     // 실행 모듈 SampleGameLaunch의 실행 파일 이름은 ExecutableName(프로젝트 이름)이다.
     Require(Path.GetFileNameWithoutExtension(initial.ModuleOutputs["SampleGameLaunch"]) == "SampleGame",
         "The game executable must keep the project name: " + initial.ModuleOutputs["SampleGameLaunch"]);
+    // 링크한 서드파티의 고지 파일이 실행 파일 옆에 있다(Docs/Design/Font/15-Ft7Design.ko.md 15.8절).
+    string notices = File.ReadAllText(Path.Combine(Path.GetDirectoryName(initial.ModuleOutputs["SampleGameLaunch"])!, ThirdPartyNotices.FileName));
+    Require(notices.Contains("\nZstd ", StringComparison.Ordinal) && notices.Contains("\nUnicodeData ", StringComparison.Ordinal),
+        "The game notices lack a linked library: " + notices[..Math.Min(notices.Length, 400)]);
     Require(initial.Actions.Count(action => action.Kind == "Pch") == 1 && initial.Actions.Single(action => action.Kind == "Pch").Module == "ObjectRuntime" &&
         initial.Actions.Single(action => action.Kind == "Pch").OutputPath.StartsWith(Path.Combine(game, "out"), StringComparison.OrdinalIgnoreCase),
         "Game build must precompile the SDK's shared PCH header once in its own output: " +
@@ -493,6 +505,8 @@ try
             "The server build compiled an engine module or the Game executable module");
         Require(File.ReadAllText(Path.Combine(serverOutput, "BuildInfo/SampleGameServerLaunch.BuildInfo.cpp")).Contains("return TargetType::Server;", StringComparison.Ordinal),
             "The server BuildInfo does not carry the Server target type");
+        Require(File.ReadAllText(Path.Combine(Path.GetDirectoryName(serverExecutable)!, ThirdPartyNotices.FileName)).Contains("\nZstd ", StringComparison.Ordinal),
+            "The server notices lack a linked library");
         var serverRun = await ProcessRunner.RunAsync(new(serverExecutable, [], game, toolchain.Environment));
         Require(serverRun.ExitCode == 0, $"The dedicated server failed at runtime with {serverRun.ExitCode}");
         string serverLibraries = Path.Combine(sdk, "Configurations", "Debug", "Server", "Libraries");
@@ -1386,7 +1400,7 @@ try
     var sdkManifestPath = Path.Combine(sdk, "rocks-sdk.json");
     var sdkManifestBytes = File.ReadAllBytes(sdkManifestPath);
     var sdkManifestText = File.ReadAllText(sdkManifestPath);
-    Require(sdkManifestText.Contains("\"Version\": 18,", StringComparison.Ordinal), "SDK manifest is not version 18:\n" + sdkManifestText);
+    Require(sdkManifestText.Contains($"\"Version\": {InstalledSdk.ManifestVersion},", StringComparison.Ordinal), "SDK manifest is not the current version:\n" + sdkManifestText);
     SetReadOnly(sdkManifestPath, false);
     try
     {

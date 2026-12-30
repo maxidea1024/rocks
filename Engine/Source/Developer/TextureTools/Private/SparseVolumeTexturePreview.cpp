@@ -19,8 +19,6 @@ using vdb_import::NoSource;
 using vdb_import::SlotOptionNames;
 
 constexpr LogCategory LogSparseVolumePreview{"SparseVolumeImport"};
-// 화면에 보이는 이름의 byte 상한이다(파일의 이름은 길이에 제한이 없다).
-constexpr usize MaxShownBytes = 512;
 constexpr usize LabelBuilderBytes = 128;
 // 소스 후보 목록에서 `<None>` 뒤의 첫 소스 번호다.
 constexpr usize FirstSourceChoice = 1;
@@ -59,23 +57,6 @@ constexpr FormatChoice FormatChoices[] = {
 constexpr StringView FormatPaths[graphics::SparseVolumeAttributeCount] = {"attributesA.format",
                                                                           "attributesB.format"};
 
-// 파일에서 온 글을 보일 수 있는 길이로 자른 것이다. 잘못된 UTF-8이면 fallback이다.
-Text ShownText(StringView value, const Text& fallback) noexcept {
-    if (value.IsEmpty() || !value.IsValidUtf8()) {
-        return fallback.Clone();
-    }
-
-    usize bytes = value.ByteCount();
-    if (bytes > MaxShownBytes) {
-        // 글자 중간에서 자르지 않는다(이어지는 byte는 10xxxxxx다).
-        for (bytes = MaxShownBytes;
-             bytes != 0 && (static_cast<uint8>(value.Data()[bytes]) & 0xC0u) == 0x80u; --bytes) {
-        }
-    }
-
-    return Text::FromValue(value.SliceBytes(0, bytes));
-}
-
 Result<void> AddChoice(AssetImportChoiceList& list, StringView value, Text label) noexcept {
     AssetImportChoice choice(list.choices.GetAllocator());
     if (auto assigned = choice.value.TryAssign(value); !assigned) {
@@ -108,7 +89,7 @@ Result<void> AddChoiceLists(Span<const vdb_import::Source> sources,
             return built;
         }
 
-        if (auto added = AddChoice(names, source.name.View(), ShownText(label.View(), {}));
+        if (auto added = AddChoice(names, source.name.View(), ImportSourceText(label.View(), {}));
             !added) {
             return added;
         }
@@ -195,9 +176,9 @@ Result<void> AddGridTable(const VdbFile& file, AssetImportSourceTable& table) no
 
         const Text unknown = UnknownCell;
         (void)table.cells.TryPushBack(Text::FromValue(number.View()));
-        (void)table.cells.TryPushBack(ShownText(grid.name, unknown));
-        (void)table.cells.TryPushBack(ShownText(grid.typeName, unknown));
-        (void)table.cells.TryPushBack(ShownText(size.View(), unknown));
+        (void)table.cells.TryPushBack(ImportSourceText(grid.name, unknown));
+        (void)table.cells.TryPushBack(ImportSourceText(grid.typeName, unknown));
+        (void)table.cells.TryPushBack(ImportSourceText(size.View(), unknown));
     }
 
     return Result<void>::Success();

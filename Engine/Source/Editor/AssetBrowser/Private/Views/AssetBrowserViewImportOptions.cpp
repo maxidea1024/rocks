@@ -42,6 +42,18 @@ constexpr usize OptionsCheckFileCount = 120;
 constexpr StringView OptionsCheckSequencePath = "/Game/SelfTestSmoke";
 constexpr StringView OptionsCheckSinglePath = "/Game/SelfTestSmoke_0001";
 constexpr StringView OptionsCheckCapture = "AssetImportOptionsDialog.ppm";
+// 두 번째 창은 글꼴 임포터의 창과 같은 모양이다: 안내가 있는 칸 둘과 "나머지에도 적용"이다.
+constexpr StringView OptionsCheckAnswers[] = {"Yes", "No", "Only if Missing"};
+constexpr StringView OptionsCheckFaceColumns[] = {"Index", "Family", "Style"};
+constexpr StringView OptionsCheckFaceCells[] = {
+    "0", "Roboto", "Regular", "1", "Noto Naskh Arabic", "Regular"};
+constexpr StringView OptionsCheckFontPath = "/Game/SelfTestFont";
+constexpr StringView OptionsCheckNoteCapture = "AssetImportFontOptionsDialog.ppm";
+
+Text OptionsCheckNote() noexcept {
+    return Invariant("A font asset groups font faces so that text can use them. Choose No to "
+                     "import only the font face and add it to an existing font asset later.");
+}
 
 Result<void> AddCheckChoices(AssetImportOptionPreview& preview,
                              Span<const StringView> labels) noexcept {
@@ -110,6 +122,43 @@ Result<void> FillCheckPreview(AssetImportOptionPreview& preview) noexcept {
     return filled;
 }
 
+Result<void> FillNotedCheckPreview(AssetImportOptionPreview& preview) noexcept {
+    preview.title = Invariant("Font Import Options");
+    preview.applyToAllLabel = Invariant("Apply to All Font Files");
+    auto filled = AddCheckChoices(preview, OptionsCheckAnswers);
+    for (const StringView label : {"Create Font Asset", "One Entry per Face"}) {
+        if (filled) {
+            filled = preview.AddRow(label, Text::FromValue(label), 0, 1, false);
+        }
+
+        if (filled) {
+            preview.rows[preview.rows.Size() - 1].note = OptionsCheckNote();
+        }
+    }
+
+    AssetImportOptionGroup group;
+    group.title = Invariant("Font Asset");
+    group.rowCount = preview.rows.Size();
+    if (filled) {
+        filled = preview.groups.TryPushBack(Move(group));
+    }
+
+    preview.table.title = Invariant("Faces in the File");
+    for (const StringView column : OptionsCheckFaceColumns) {
+        if (filled) {
+            filled = preview.table.columns.TryPushBack(Text::FromValue(column));
+        }
+    }
+
+    for (const StringView cell : OptionsCheckFaceCells) {
+        if (filled) {
+            filled = preview.table.cells.TryPushBack(Text::FromValue(cell));
+        }
+    }
+
+    return filled;
+}
+
 } // namespace
 
 bool AssetBrowserView::CheckImportOptions(const PanelSelfCheckContext& context) noexcept {
@@ -123,7 +172,9 @@ bool AssetBrowserView::CheckImportOptions(const PanelSelfCheckContext& context) 
         return condition;
     };
     AssetImportOptionPreview preview(allocator_);
-    if (!expect(FillCheckPreview(preview).IsOk() && preview.IsValid(),
+    AssetImportOptionPreview noted(allocator_);
+    if (!expect(FillCheckPreview(preview).IsOk() && preview.IsValid() &&
+                    FillNotedCheckPreview(noted).IsOk() && noted.IsValid(),
                 "the import options of the check are made")) {
         return false;
     }
@@ -179,14 +230,41 @@ bool AssetBrowserView::CheckImportOptions(const PanelSelfCheckContext& context) 
     expect(view->ResetToDefault().IsOk() && view->SetSequence(false).IsOk() &&
                view->PathShown() == OptionsCheckSinglePath,
            "clearing Import Sequence shows the asset of the single file");
-    expect(prompter_->OpenDialog()->PressButton(OptionsCheckImportButton).IsOk() && answers == 1 &&
-               answered.proceed && !answered.sequence && prompter_->OpenDialog() == nullptr,
+    expect(prompter_->ApplyToAllCheck() == nullptr &&
+               prompter_->OpenDialog()->PressButton(OptionsCheckImportButton).IsOk() &&
+               answers == 1 && answered.proceed && !answered.sequence && !answered.applyToAll &&
+               prompter_->OpenDialog() == nullptr,
            "Import answers with the chosen options and closes the window");
 
+    question = {};
+    question.options = &noted;
+    question.singlePath = OptionsCheckFontPath;
+    question.singleHeading = Invariant("Import font face");
+    question.canApplyToAll = true;
+    view = open();
+    if (expect(view != nullptr, "the import options window opens with notes")) {
+        if (context.captureModal.IsBound()) {
+            expect(context.captureModal.Execute(OptionsCheckNoteCapture),
+                   "the import options window with notes is captured");
+        }
+
+        ui::CheckBox* const applyAll = prompter_->ApplyToAllCheck();
+        expect(view->NoteShown(0) == OptionsCheckNote().SourcePattern() && applyAll != nullptr &&
+                   applyAll->GetState() == ui::CheckState::Unchecked &&
+                   applyAll->SetState(ui::CheckState::Checked).IsOk() &&
+                   prompter_->OpenDialog()->PressButton(OptionsCheckImportButton).IsOk() &&
+                   answers == 2 && answered.proceed && answered.applyToAll,
+               "Import answers for the remaining files when the box is checked");
+    }
+
+    question.applyToAll = true;
     view = open();
     if (expect(view != nullptr, "the import options window opens again")) {
+        const ui::CheckBox* const applyAll = prompter_->ApplyToAllCheck();
+        expect(applyAll != nullptr && applyAll->GetState() == ui::CheckState::Checked,
+               "the box starts checked when the earlier answer is asked again");
         expect(prompter_->OpenDialog()->PressButton(OptionsCheckCancelButton).IsOk() &&
-                   answers == 2 && !answered.proceed,
+                   answers == 3 && !answered.proceed,
                "Cancel answers without importing");
     }
 

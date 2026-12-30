@@ -1,7 +1,5 @@
 #include "SandboxWorldPanel.h"
 
-#include "SandboxFonts.h"
-
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Move.h>
@@ -73,7 +71,7 @@ Vec2 CenterOf(const Vec4& box) noexcept {
 class PanelBuilder {
 public:
     PanelBuilder(ObjectRegistry& objects, ui::WidgetTree& tree) noexcept
-        : objects_(objects), tree_(tree) {
+        : objects_(objects), tree_(tree), canvas_(tree.RootWidget()) {
     }
 
     Result<void> MakeRoot() noexcept {
@@ -226,33 +224,50 @@ Result<void> SandboxWorldPanel::OnInitializeTree(ObjectRegistry& objects) noexce
     }
 
     lamp_ = lamp.Value();
-    if constexpr (SandboxFonts::IsSupported()) {
-        auto title = builder.AddLabel(PanelTitleName, PanelTitleBox,
-                                      Text(Loc("Sandbox.WorldPanel.Title", "World panel")),
-                                      PanelTitleFontSize);
-        if (!title) {
-            return Result<void>::Failure(title.Error());
-        }
-
-        auto count = builder.AddLabel(PanelCountName, PanelCountBox, PressesText(presses_),
-                                      PanelTextFontSize);
-        if (!count) {
-            return Result<void>::Failure(count.Error());
-        }
-
-        count_ = count.Value();
-        if (auto captioned =
-                builder.SetCaption(button.Value(), PanelButtonCaptionName,
-                                   Text(Loc("Sandbox.WorldPanel.Press", "Switch the lamp")));
-            !captioned) {
-            return captioned;
-        }
-    }
-
+    button_ = button.Value();
     return builder.With<ui::ButtonWidget>(button.Value(), [this](ui::ButtonWidget& press) noexcept {
         auto added = press.OnClicked().TryAddLambda([this]() noexcept { Press(); });
         return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     });
+}
+
+void SandboxWorldPanel::OnPreConstruct() noexcept {
+    if (auto added = AddTexts(); !added) {
+        Log::Error(LogSandboxWorldPanel, "The world panel could not add its texts: {Error}",
+                   ErrorCodeName(added.Error()));
+    }
+}
+
+Result<void> SandboxWorldPanel::AddTexts() noexcept {
+    ObjectRegistry& objects = *objects_;
+    auto borrowed = objects.ResolveForWrite<ui::WidgetTree>(objects.OwnerAccess(), Tree());
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    // 셰이퍼는 트리를 지은 뒤 첫 화면을 만들기 전에 온다. 없으면 비지 않은 글자를 그리지 못한다.
+    ui::WidgetTree& tree = *borrowed.Value().Get().Value();
+    if (!count_.IsNull() || !tree.FindTextShaper(objects)) {
+        return Result<void>::Success();
+    }
+
+    PanelBuilder builder(objects, tree);
+    auto title =
+        builder.AddLabel(PanelTitleName, PanelTitleBox,
+                         Text(Loc("Sandbox.WorldPanel.Title", "World panel")), PanelTitleFontSize);
+    if (!title) {
+        return Result<void>::Failure(title.Error());
+    }
+
+    auto count =
+        builder.AddLabel(PanelCountName, PanelCountBox, PressesText(presses_), PanelTextFontSize);
+    if (!count) {
+        return Result<void>::Failure(count.Error());
+    }
+
+    count_ = count.Value();
+    return builder.SetCaption(button_, PanelButtonCaptionName,
+                              Text(Loc("Sandbox.WorldPanel.Press", "Switch the lamp")));
 }
 
 void SandboxWorldPanel::Press() noexcept {

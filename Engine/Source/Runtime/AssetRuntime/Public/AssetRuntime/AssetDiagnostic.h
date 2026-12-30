@@ -525,7 +525,15 @@ enum class AssetDiagnosticCode : uint16 {
     // 컴파일되지 않는다(RigUserBroken).
     RigResultChanged,
     RigGraphReplaced,
-    RigUserBroken
+    RigUserBroken,
+    // 글꼴(Docs/Design/Font 14.4·14.5절): 쿠킹이 거부한 Font·FontFace(InvalidFontAsset — 오류, 어긴
+    // 규칙은 로그), 글꼴 파일의 확장자가 내용과 다름(FontExtensionMismatch — 경고, detail =
+    // text::FontFileKind 값), 재임포트에서 하위 face가 줄어듦(FontFaceCountReduced — 경고, detail =
+    // 새 수), 거리장을 만들 수 없는 하위 face(FontFaceNotScalable — 경고, detail = 하위 face 번호).
+    InvalidFontAsset,
+    FontExtensionMismatch,
+    FontFaceCountReduced,
+    FontFaceNotScalable
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

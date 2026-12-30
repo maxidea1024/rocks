@@ -77,6 +77,8 @@ public:
     ui::CheckBox* SequenceCheck() const noexcept;
     ui::Button* ResetButton() const noexcept;
     ui::TextComboBox* ComboAt(usize row) const noexcept;
+    // row 칸 아래의 안내다.
+    StringView NoteShown(usize row) const noexcept;
     usize SourceRowCount() const noexcept;
     AssetImportSourceRow* SourceRowAt(usize index) const noexcept;
 
@@ -104,6 +106,8 @@ private:
     Result<void> BuildGroups() noexcept;
     Result<void> BuildGroup(usize group) noexcept;
     Result<SharedPtr<ui::TextComboBox>> MakeCombo(usize row) noexcept;
+    // row 칸의 안내를 stack 끝에 폭에 맞춰 줄을 나누어 넣는다(안내가 없으면 넣지 않는다).
+    Result<void> AddNote(ui::StackPanel& stack, usize row) noexcept;
     // 후보 목록 list의 choice 문구다(options를 놓았으면 빈 글).
     Text ChoiceLabel(usize list, usize choice) const noexcept;
     Result<void> BuildTable() noexcept;
@@ -131,6 +135,8 @@ private:
     SharedPtr<ui::CheckBox> sequenceCheck_;
     // 칸 번호 순서다(options_->rows와 같다).
     Array<SharedPtr<ui::TextComboBox>> combos_;
+    // 칸 번호 순서다(안내가 없는 칸은 null).
+    Array<SharedPtr<ui::TextLabel>> notes_;
     SharedPtr<ui::HeaderRow> header_;
     Array<SharedPtr<AssetImportSourceRow>> sourceRows_;
     Delegate<void(bool)> onChanged_;

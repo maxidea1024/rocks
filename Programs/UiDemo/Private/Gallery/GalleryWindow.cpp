@@ -280,6 +280,10 @@ GalleryRichTextSamples& GalleryWindow::RichText() noexcept {
     return richText_;
 }
 
+const FontAssetSample& GalleryWindow::FontAssets() const noexcept {
+    return fontAssets_;
+}
+
 const TextInputSamples& GalleryWindow::TextInput() const noexcept {
     return widgets_.textInput;
 }
@@ -342,7 +346,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         return Fail("colors page", colors);
     }
 
-    auto text = BuildTextPage(context_, richText_);
+    auto text = BuildTextPage(context_, richText_, fontAssets_);
     if (!text) {
         return Fail("text page", text);
     }

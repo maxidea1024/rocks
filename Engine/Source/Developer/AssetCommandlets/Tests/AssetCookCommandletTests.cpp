@@ -20,6 +20,7 @@
 #include <AssetRuntime/CookedManifest.h>
 #include <Base/InitializerList.h>
 #include <Platform/File.h>
+#include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <ContentHashing/ContentHasher.h>
@@ -1816,12 +1817,12 @@ namespace {
 
 // 명령 한 번(call — 종료 코드, 함수 오류면 -1)을 failing의 n번째 할당 실패마다 부르고 OutOfMemory로
 // 끝난 수를 돌려준다. 실패가 아니면 종료 코드는 expected이고 표준 출력에 out이 있다. 실패한 시도가
-// 남긴 상태(staging·잠금·임시 파일·너겟)가 다음 시도를 막지 않는다.
+// 남긴 상태(staging·잠금·임시 파일·너겟)가 다음 시도를 막지 않는다. first번째 할당부터 본다.
 template <class Call>
 uint32 SweepCommand(test::NFailAllocator& failing, Run& run, Call&& call, int32 expected,
-                    StringView out) noexcept {
+                    StringView out, uint64 first = 1) noexcept {
     uint32 failures = 0;
-    for (uint64 attempt = 1;; ++attempt) {
+    for (uint64 attempt = first;; ++attempt) {
         failing.FailOnAttempt(attempt);
         const int32 code = call();
         const bool exhausted = failing.Attempts() < attempt;
@@ -1841,40 +1842,152 @@ uint32 SweepCommand(test::NFailAllocator& failing, Run& run, Call&& call, int32 
 
 } // namespace
 
+namespace {
+
+// 할당의 크기와 맞춤을 순서대로 적는다(명령 두 개가 어디서 갈라지는지 찾는다).
+class RecordingAllocator final : public Allocator {
+public:
+    explicit RecordingAllocator(Allocator& allocator) noexcept
+        : sizes(allocator), allocator_(allocator) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        ready = ready && static_cast<bool>(sizes.TryPushBack(bytes * 64 + alignment));
+        return allocator_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return allocator_.Deallocate(address);
+    }
+
+    Array<uint64> sizes;
+    bool ready = true;
+
+private:
+    Allocator& allocator_;
+};
+
+// 할당 실패 전수의 장면이다: 한 번 쿠킹한 프로젝트에서 명령을 worker 없이 부른다(할당을 세는
+// Allocator를 한 스레드만 부르고, 시도마다 스레드를 만들고 닫지 않는다 — 풀의 할당 실패는
+// AssetCommandWorkers_AllocationFailures가 본다).
+struct SweepScene {
+    explicit SweepScene(const char* tag) noexcept
+        : cook(env.allocator, tag), failing(env.allocator) {
+        cook.run.context.workerLimit = 0;
+        ready = env.Ready() && cook.ready && cook.Cook() == 0;
+        cook.run.context.allocator = &failing;
+    }
+
+    ~SweepScene() {
+        cook.run.context.allocator = &env.allocator;
+    }
+
+    // args로 부른 쿠킹이 하는 할당을 sizes에 적는다.
+    bool Record(std::initializer_list<StringView> args, Array<uint64>& sizes) noexcept {
+        RecordingAllocator recording(env.allocator);
+        cook.run.context.allocator = &recording;
+        const int32 code = cook.Cook(args);
+        cook.run.context.allocator = &failing;
+        if (code != 0 || !recording.ready) {
+            return false;
+        }
+
+        sizes = Move(recording.sizes);
+        return true;
+    }
+
+    AssetEnv env;
+    CookScene cook;
+    test::NFailAllocator failing;
+    bool ready = false;
+};
+
+} // namespace
+
 // 할당 실패 전수(14.1.119 후속 1번): 명령 문맥 Allocator의 n번째 할당이 실패하면 명령 함수는
 // OutOfMemory로 실패하고(진단 줄로 바꾸지 않는다 — 호스트가 쓴다), 실패가 없으면 기준과 같은 종료
 // 코드·출력이다. 같은 프로젝트에서 이어 부르므로 실패한 시도의 흔적이 다음 시도를 막지 않는지도
-// 본다. 명령: asset-cook(--verify-nuggets 전체 쿠킹 — 너겟 비교·게시, 그다음 전부 재사용),
-// asset-load-cooked, nugget-gc, class-defaults-dump.
-TEST(AssetCommands_AllocationFailures) {
-    AssetEnv env;
-    REQUIRE(env.Ready());
-    CookScene cook(env.allocator, "command-allocation");
-    REQUIRE(cook.ready);
-    REQUIRE(cook.Cook() == 0);
-    test::NFailAllocator failing(env.allocator);
-    cook.run.context.allocator = &failing;
+// 본다. 명령마다 시험 하나다(나눠 돌릴 수 있게 — 쿠킹은 할당이 8천 번쯤이라 오래 걸린다).
+// asset-cook --verify-nuggets: 전체 쿠킹 — 너겟 비교·게시다.
+TEST(AssetCommands_AllocationFailuresVerifyCook) {
+    SweepScene scene("command-allocation-verify");
+    REQUIRE(scene.ready);
     CHECK(SweepCommand(
-              failing, cook.run, [&]() noexcept { return cook.Cook({"--verify-nuggets"}); }, 0,
+              scene.failing, scene.cook.run,
+              [&]() noexcept { return scene.cook.Cook({"--verify-nuggets"}); }, 0,
               "published targets 2 cooked 2 reused 0 bytes ") > 0);
+}
+
+// asset-cook: 전부 재사용이다. 앞부분(세션 열기, 프로필, 클래스 기본값)은 --verify-nuggets 쿠킹과
+// 같은 할당을 같은 순서로 하고 위 시험이 하나씩 실패시켰으므로, 둘이 갈라지는 할당부터 본다.
+TEST(AssetCommands_AllocationFailuresReuseCook) {
+    SweepScene scene("command-allocation-reuse");
+    REQUIRE(scene.ready);
+    Array<uint64> verify(scene.env.allocator);
+    Array<uint64> reuse(scene.env.allocator);
+    REQUIRE(scene.Record({"--verify-nuggets"}, verify) && scene.Record({}, reuse));
+    usize shared = 0;
+    while (shared < verify.Size() && shared < reuse.Size() && verify[shared] == reuse[shared]) {
+        ++shared;
+    }
+
+    REQUIRE(shared < reuse.Size());
     CHECK(SweepCommand(
-              failing, cook.run, [&]() noexcept { return cook.Cook(); }, 0,
-              "published targets 2 cooked 0 reused 2 bytes 0\n") > 0);
-    const StringView load[] = {cook.project.View(), "--profile=Windows", "/game/rock"};
+              scene.failing, scene.cook.run, [&]() noexcept { return scene.cook.Cook(); }, 0,
+              "published targets 2 cooked 0 reused 2 bytes 0\n", shared + 1) > 0);
+}
+
+TEST(AssetCommands_AllocationFailuresLoadCooked) {
+    SweepScene scene("command-allocation-load");
+    REQUIRE(scene.ready);
+    const StringView load[] = {scene.cook.project.View(), "--profile=Windows", "/game/rock"};
     CHECK(SweepCommand(
-              failing, cook.run,
-              [&]() noexcept { return cook.run.Call(&RunAssetLoadCookedCommand, load); }, 0,
+              scene.failing, scene.cook.run,
+              [&]() noexcept { return scene.cook.run.Call(&RunAssetLoadCookedCommand, load); }, 0,
               " (/Game/Rock) packages 2\n") > 0);
-    const StringView gc[] = {cook.project.View(), "--max-bytes=18446744073709551615",
+}
+
+TEST(AssetCommands_AllocationFailuresNuggetGc) {
+    SweepScene scene("command-allocation-gc");
+    REQUIRE(scene.ready);
+    const StringView gc[] = {scene.cook.project.View(), "--max-bytes=18446744073709551615",
                              "--unused-days=4294967295"};
     CHECK(SweepCommand(
-              failing, cook.run, [&]() noexcept { return cook.run.Call(&RunNuggetGcCommand, gc); },
-              0, "nugget-gc: removed 0 (0 bytes) kept ") > 0);
+              scene.failing, scene.cook.run,
+              [&]() noexcept { return scene.cook.run.Call(&RunNuggetGcCommand, gc); }, 0,
+              "nugget-gc: removed 0 (0 bytes) kept ") > 0);
+}
+
+TEST(AssetCommands_AllocationFailuresClassDefaults) {
+    SweepScene scene("command-allocation-defaults");
+    REQUIRE(scene.ready);
     CHECK(SweepCommand(
-              failing, cook.run,
-              [&]() noexcept { return cook.run.Call(&RunClassDefaultsDumpCommand, {}); }, 0,
+              scene.failing, scene.cook.run,
+              [&]() noexcept { return scene.cook.run.Call(&RunClassDefaultsDumpCommand, {}); }, 0,
               " present ") > 0);
-    cook.run.context.allocator = &env.allocator;
+}
+
+// 명령의 worker 풀: 상한이 0이면 띄우지 않고, 할당이 실패하면 풀 없이(직렬로) 이어 간다.
+TEST(AssetCommandWorkers_AllocationFailures) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CHECK(ScanScheduler(env.allocator, 0).Get() == nullptr);
+    CHECK(CookWorkScheduler(env.allocator, 0).Get() == nullptr);
+    test::NFailAllocator failing(env.allocator);
+    const auto sweep = [&](auto start) noexcept {
+        for (uint64 attempt = 1;; ++attempt) {
+            failing.FailOnAttempt(attempt);
+            const bool started = start();
+            const bool exhausted = failing.Attempts() < attempt;
+            failing.DisableFailure();
+            CHECK(started == (exhausted && platform::LogicalProcessorCount() > 1));
+            if (exhausted) {
+                return;
+            }
+        }
+    };
+    sweep([&]() noexcept { return ScanScheduler(failing, 2).Get() != nullptr; });
+    sweep([&]() noexcept { return CookWorkScheduler(failing, 2).Get() != nullptr; });
 }
 
 namespace {

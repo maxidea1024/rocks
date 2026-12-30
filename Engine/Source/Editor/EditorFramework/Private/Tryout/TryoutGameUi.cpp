@@ -1,5 +1,6 @@
 #include "TryoutGameUi.h"
 
+#include "../Rendering/ShellSceneConnection.h"
 #include "TryoutPlayerView.h"
 
 #include <Core/Move.h>
@@ -8,11 +9,13 @@
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <UiCore/Rendering/UiRenderer.h>
-#include <UiWindowHost/Text/FontText.h>
+#include <UiFramework/Text/TextShaper.h>
+#include <UiWorld/EngineFontSettings.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/ShowDebugTexts.h>
+#include <UiWorld/UiAssetFonts.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
 #include <World/World.h>
 
@@ -45,13 +48,35 @@ Result<void> TryoutGameUi::Attach(Engine& engine, GameViewportUi& viewport) noex
         return resolved;
     }
 
+    shaper_ = args_.shaper;
+    if (args_.connection != nullptr) {
+        const EngineFontSettings* const settings = FindEngineFontSettings(engine.Settings());
+        const AssetManager& assets = *args_.connection->Manager();
+        const ui::UiAssetKey defaultFont{DefaultGameFont(settings, assets).value};
+        // 첫 글자를 쓰기 전에 읽기 시작하고, 글자가 모두 없어져도 놓지 않는다.
+        if (auto held = args_.connection->GameFonts()->Acquire(defaultFont); !held) {
+            Detach();
+            return held;
+        }
+
+        heldFont_ = defaultFont;
+        auto made = args_.connection->MakeGameTextShaper(defaultFont);
+        if (!made) {
+            Detach();
+            return Result<void>::Failure(made.Error());
+        }
+
+        shaper_ = Move(made.Value());
+        debugFont_ = EngineFontStyle(settings, EngineFontKind::Small, assets);
+    }
+
     // 엔진이 스스로 만드는 화면(자막 등)과 월드 위젯이 이 셰이퍼를 쓴다.
     viewports_ = engine.GetSubsystem<GameViewportUiSubsystem>();
     if (viewports_ != nullptr) {
-        viewports_->SetTextShaper(args_.shaper);
+        viewports_->SetTextShaper(shaper_);
     }
 
-    fontGeneration_ = args_.font != nullptr ? args_.font->ShapingGeneration() : 0;
+    fontGeneration_ = shaper_ ? shaper_->ShapingGeneration() : 0;
     return Result<void>::Success();
 }
 
@@ -67,6 +92,13 @@ void TryoutGameUi::Detach() noexcept {
         viewport_ = nullptr;
     }
 
+    shaper_.Reset();
+    debugFont_ = {};
+    if (!heldFont_.IsNull()) {
+        args_.connection->GameFonts()->Release(heldFont_);
+        heldFont_ = {};
+    }
+
     if (!texture_.IsNull()) {
         args_.renderer->ReleaseTexture(texture_);
         texture_ = {};
@@ -76,22 +108,35 @@ void TryoutGameUi::Detach() noexcept {
     height_ = 0;
     world_ = nullptr;
     worldContext_ = {};
+    worldTextStale_ = false;
     drawn_ = false;
 }
 
-void TryoutGameUi::SyncFont() noexcept {
-    if (args_.font == nullptr || args_.font->ShapingGeneration() == fontGeneration_) {
-        return;
+void TryoutGameUi::SyncFont(World* world) noexcept {
+    if (shaper_ && shaper_->ShapingGeneration() != fontGeneration_) {
+        fontGeneration_ = shaper_->ShapingGeneration();
+        viewport_->App().InvalidateTextShaping();
+        worldTextStale_ = true;
     }
 
-    fontGeneration_ = args_.font->ShapingGeneration();
-    viewport_->App().InvalidateTextShaping();
+    // 월드 위젯은 화면마다 Application이 따로다. World를 얻지 못한 프레임이면 다음에 전한다.
+    auto* widgets = worldTextStale_ && world != nullptr
+                        ? world->GetSubsystem<ui::WorldWidgetSubsystem>()
+                        : nullptr;
+    if (widgets != nullptr) {
+        widgets->InvalidateTextShaping();
+        worldTextStale_ = false;
+    }
 }
 
 void TryoutGameUi::InvalidateGlyphs() noexcept {
     if (viewport_ != nullptr) {
         viewport_->InvalidateSurfaces();
     }
+}
+
+bool TryoutGameUi::IsLoadingFonts() const noexcept {
+    return args_.connection != nullptr && args_.connection->GameFonts()->IsLoading();
 }
 
 void TryoutGameUi::NoteTexturesUploaded(uint64 beforeUpload) noexcept {
@@ -170,7 +215,7 @@ Result<void> TryoutGameUi::PlaceWorldContent(World* world, const PlayerCamera* c
     }
 
     // 시점을 정하지 못했으면 앞 프레임의 글자를 지운다.
-    note(ui::ShowDebugTexts(placed ? world : nullptr, *viewport_, args_.shaper));
+    note(ui::ShowDebugTexts(placed ? world : nullptr, *viewport_, shaper_, debugFont_));
     return first;
 }
 
@@ -192,10 +237,10 @@ Result<void> TryoutGameUi::Record(GameInstanceClient& client, const PlayerCamera
         return resized;
     }
 
-    SyncFont();
     World* world = nullptr;
     (void)client.WithInstance(
         [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
+    SyncFont(world);
     // 글자 하나를 놓지 못해도 나머지 UI는 그린다.
     const Result<void> content = PlaceWorldContent(world, camera, size);
     if (auto recorded = viewport_->RecordToTexture(texture_, buffer); !recorded) {

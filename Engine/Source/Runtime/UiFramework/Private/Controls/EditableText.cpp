@@ -3,6 +3,7 @@
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
+#include <TextLayout/FontFaceData.h>
 #include <UiFramework/Application/Application.h>
 
 #include <UiCore/InputMetrics.h>
@@ -14,6 +15,11 @@
 namespace rocks::ui {
 
 namespace {
+
+bool IsValidEditableFont(const FontStyle& font) noexcept {
+    return math::IsFinite(font.size) && font.size > 0 && math::IsFinite(font.skew) &&
+           font.outline.IsValid();
+}
 
 usize SmallerOffset(usize a, usize b) noexcept {
     return a < b ? a : b;
@@ -78,12 +84,16 @@ EditableText::~EditableText() noexcept {
     }
 }
 
-Result<void> EditableText::Initialize(StringView text, float size) noexcept {
+Result<void> EditableText::Initialize(StringView text, float fontSize) noexcept {
+    return Initialize(text, FontStyle{.size = fontSize});
+}
+
+Result<void> EditableText::Initialize(StringView text, const FontStyle& font) noexcept {
     if (label_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!math::IsFinite(size) || size <= 0 ||
+    if (!IsValidEditableFont(font) ||
         (!multiline_ && (text.Contains("\n") || text.Contains("\r")))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -100,7 +110,11 @@ Result<void> EditableText::Initialize(StringView text, float size) noexcept {
         return added;
     }
 
-    auto shaped = Shape(text, size, password_);
+    auto shaped = label_->SetOutline(font.outline);
+    if (shaped) {
+        shaped = Shape(text, font, password_);
+    }
+
     if (shaped) {
         shaped = text_.TryAssign(text);
     }
@@ -113,7 +127,7 @@ Result<void> EditableText::Initialize(StringView text, float size) noexcept {
 
     // Initialize 전에 정한 힌트를 만든다.
     if (shaped && hintText_.IsValid()) {
-        auto hint = AddHint(hintText_, fontSize_);
+        auto hint = AddHint(hintText_, font_);
         if (!hint) {
             return Result<void>::Failure(hint.Error());
         }
@@ -157,7 +171,7 @@ StringView EditableText::GetText() const noexcept {
 
 Result<void> EditableText::ExchangeText(String& next) noexcept {
     if (label_) {
-        auto shaped = Shape(next.View(), fontSize_, password_);
+        auto shaped = Shape(next.View(), font_, password_);
         if (!shaped) {
             return shaped;
         }
@@ -177,7 +191,7 @@ Result<void> EditableText::SetPassword(bool password) noexcept {
     }
 
     if (label_) {
-        auto shaped = Shape(text_.View(), fontSize_, password);
+        auto shaped = Shape(text_.View(), font_, password);
         if (!shaped) {
             return shaped;
         }
@@ -356,10 +370,10 @@ void EditableText::Commit(TextCommitReason reason) noexcept {
     }
 }
 
-Result<void> EditableText::Shape(StringView text, float size, bool password) noexcept {
+Result<void> EditableText::Shape(StringView text, const FontStyle& font, bool password) noexcept {
     // 확정 글자로 셰이핑한다. 조합 중이면 앱이 글자를 바꾼 것이다(바인딩·되돌리기 — 19.2절).
     AbandonComposition();
-    return ShapeText(text, size, password);
+    return ShapeText(text, font, password);
 }
 
 void EditableText::AbandonComposition() noexcept {
@@ -376,29 +390,24 @@ void EditableText::AbandonComposition() noexcept {
     }
 }
 
-Result<void> EditableText::ShapeLabel(StringView text, float size, bool password) noexcept {
+Result<void> EditableText::ShapeLabel(StringView text, const FontStyle& font,
+                                      bool password) noexcept {
     if (!text.IsEmpty() && !shaper_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (text.IsEmpty()) {
-        // 빈 줄도 글꼴의 줄 높이다(글자가 있을 때와 caret 높이·자리가 같다 — 22.5절).
-        auto empty = label_->SetShapedText({}, {}, {}, EmptyLineHeight(size), false);
-        if (!empty) {
-            return empty;
+    // 빈 줄도 글꼴의 줄 높이다(글자가 있을 때와 caret 높이·자리가 같다 — 22.5절).
+    auto shaped = text.IsEmpty() ? ShapeEmptyLine(font)
+                  : password     ? ShapePassword(text, font)
+                                 : shaper_->ShapeStyled(*label_, text, font);
+    if (!shaped) {
+        // 기다리던 칸에는 보이던 글자가 없다. 가림 글자를 만드는 할당처럼 셰이퍼 밖에서 실패해도
+        // 빈 칸으로 굳지 않게 다음 프레임에 다시 한다.
+        if (shaper_ && label_->IsTextPending() && text::IsRetryableFontError(shaped.Error())) {
+            shaper_->RequestReshape();
         }
-    } else if (password) {
-        auto masked = ShapePassword(text, size);
-        if (!masked) {
-            return masked;
-        }
-    } else {
-        Text value = Text::FromValue(text);
 
-        auto shaped = shaper_->Shape(*label_, value, size);
-        if (!shaped) {
-            return shaped;
-        }
+        return shaped;
     }
 
     shapedGeneration_ = shaper_ ? shaper_->ShapingGeneration() : 0;
@@ -412,24 +421,30 @@ void EditableText::ApplyTextContext(const UiHostServices& host) noexcept {
         return;
     }
 
-    // 글꼴 언어가 바뀌었다(9.3절 LZ3f4) — 빈 줄 높이는 새 글꼴로 다시 재고, 보이는 글자를 새
-    // 글리프로 다시 셰이핑한다. 실패하면 이전 글리프를 두고 세대도 그대로라 다음 문구 적용 때
-    // 다시 시도한다.
-    emptyLineHeight_ = 0;
+    // 글꼴 언어가 바뀌었거나 기다리던 글꼴이 준비됐다(9.3절 LZ3f4) — 빈 줄 높이는 새 글꼴로 다시
+    // 재고, 보이는 글자를 새 글리프로 다시 셰이핑한다. 실패하면 이전 글리프를 두고 세대도 그대로라
+    // 다음 문구 적용 때 다시 시도한다.
+    failedEmptyLine_ = {};
+    const bool wasPending = label_->IsTextPending();
     const StringView shown = composing_ ? preview_.View() : text_.View();
-    if (auto reshaped = ShapeLabel(shown, fontSize_, password_); !reshaped) {
+    if (auto reshaped = ShapeLabel(shown, font_, password_); !reshaped) {
         Log::Error(LogEditableText,
-                   "The edited text could not be shaped in the new font language: {Error}",
+                   "The edited text could not be shaped after its fonts changed: {Error}",
                    ErrorCodeName(reshaped.Error()));
         return;
+    }
+
+    if (wasPending) {
+        SnapSelectionToClusters();
     }
 
     InvalidateLayout();
     InvalidatePaint();
 }
 
-Result<void> EditableText::ShapeText(StringView text, float size, bool password) noexcept {
-    if (auto shaped = ShapeLabel(text, size, password); !shaped) {
+Result<void> EditableText::ShapeText(StringView text, const FontStyle& font,
+                                     bool password) noexcept {
+    if (auto shaped = ShapeLabel(text, font, password); !shaped) {
         return shaped;
     }
 
@@ -442,7 +457,7 @@ Result<void> EditableText::ShapeText(StringView text, float size, bool password)
         hint_->SetVisibility(text.IsEmpty() ? Visibility::HitTestInvisible : Visibility::Collapsed);
     }
 
-    fontSize_ = size;
+    font_ = font;
     // 글자가 바뀌었다 — 다음 배치에서 caret을 보이게 한다(UE는 편집마다 PositionToScrollIntoView).
     // 초점 없는 상자는 다시 셰이핑해도 글자 앞을 보인다(22.7a절).
     if (focused_) {
@@ -454,16 +469,24 @@ Result<void> EditableText::ShapeText(StringView text, float size, bool password)
     return Result<void>::Success();
 }
 
-Result<void> EditableText::ShapePassword(StringView text, float size) noexcept {
+Result<void> EditableText::ShapePassword(StringView text, const FontStyle& font) noexcept {
     // 실제 비밀번호를 셰이퍼에 전달하지 않는다. 가림 글리프 하나를 셰이핑하고
     // 원문 UTF-8 경계에 대응시켜 마우스 선택과 삭제가 같은 위치를 사용하게 한다.
     auto& allocator = allocator_;
     TextLabel bullet(allocator);
-    Text value = Invariant("•");
-
-    auto shaped = shaper_->Shape(bullet, value, size);
+    auto shaped = shaper_->ShapeStyled(bullet, "•", font);
     if (!shaped) {
         return shaped;
+    }
+
+    // 글꼴의 사용권은 가림 글리프와 함께 옮긴다.
+    if (bullet.IsTextPending()) {
+        auto waiting = label_->SetPendingText(text);
+        if (waiting) {
+            label_->HoldFontUses(bullet.TakeFontUses());
+        }
+
+        return waiting;
     }
 
     if (bullet.ShapedClusters().Size() != 1) {
@@ -501,7 +524,13 @@ Result<void> EditableText::ShapePassword(StringView text, float size) noexcept {
         }
     }
 
-    return label_->SetShapedText(text, clusters.View(), glyphs.View(), bullet.LineHeight(), false);
+    auto set =
+        label_->SetShapedText(text, clusters.View(), glyphs.View(), bullet.LineHeight(), false);
+    if (set) {
+        label_->HoldFontUses(bullet.TakeFontUses());
+    }
+
+    return set;
 }
 
 TextLabel& EditableText::Label() const noexcept {
@@ -513,7 +542,7 @@ Vec2 EditableText::ComputeDesiredSize(float) const noexcept {
     const Vec2 inset{padding_.x + padding_.z, padding_.y + padding_.w};
     // Initialize 전에는 빈 편집기다.
     if (!label_) {
-        return {inset.x, fontSize_ + inset.y};
+        return {inset.x, font_.size + inset.y};
     }
 
     Vec2 text = label_->GetDesiredSize();
@@ -524,12 +553,12 @@ Vec2 EditableText::ComputeDesiredSize(float) const noexcept {
 
     // caret 폭만큼 오른쪽을 더 둔다(UE가 caret 폭을 여백에 더한다 — SlateEditableTextLayout.cpp
     // 3717–3718행).
-    return {text.x + CaretWidth() + inset.x, math::Max(fontSize_, text.y) + inset.y};
+    return {text.x + CaretWidth() + inset.x, math::Max(font_.size, text.y) + inset.y};
 }
 
 float EditableText::CaretWidth() const noexcept {
     // 줄 높이 기준이다(여러 줄의 전체 높이가 아니다 — UE는 글꼴 최대 글자 높이).
-    const float line = label_ && label_->LineHeight() > 0 ? label_->LineHeight() : fontSize_;
+    const float line = label_ && label_->LineHeight() > 0 ? label_->LineHeight() : font_.size;
     return CaretWidthFor(line);
 }
 
@@ -566,7 +595,8 @@ float EditableText::ViewHeight() const noexcept {
 }
 
 void EditableText::SetScrollOffset(float offset) noexcept {
-    if (!math::IsFinite(offset)) {
+    // 글꼴을 기다리는 동안에는 내용 크기를 모른다. 앞 자리를 그대로 둔다.
+    if (!math::IsFinite(offset) || IsTextPending()) {
         return;
     }
 
@@ -618,7 +648,9 @@ Result<void> EditableText::Arrange(const Geometry& geometry) noexcept {
     const float caretWidth = CaretWidth();
     contentSize_ = {laid.x + caretWidth, laid.y};
     viewSize_ = area;
-    if (followCaret_) {
+    // 글꼴을 기다리는 동안에는 caret 자리도 내용 크기도 없다. 스크롤을 두었다가 준비되면 맞춘다.
+    const bool pending = IsTextPending();
+    if (followCaret_ && !pending) {
         // UE PositionToScrollIntoView(SlateEditableTextLayout.cpp 3596–3631행): 가로는 caret
         // 사각형, 세로는 caret 줄 전체를 보이게 한다. 줄이 보이는 높이보다 크면 줄 위를 맞춘다.
         followCaret_ = false;
@@ -640,7 +672,9 @@ Result<void> EditableText::Arrange(const Geometry& geometry) noexcept {
         }
     }
 
-    ClampScroll();
+    if (!pending) {
+        ClampScroll();
+    }
 
     const AffineTransform2D offset{1, 0, 0, 1, padding_.x - scroll_.x, padding_.y - scroll_.y};
     auto arranged = label_->ArrangeIfNeeded(GetGeometry().MakeChild(area, offset, {}, {}));
@@ -787,15 +821,7 @@ void EditableText::MoveCaret(usize pos, bool extend) noexcept {
     RequestCaretInView();
 
     // 새로 삽입한 코드 포인트가 다음 문자와 한 클러스터로 결합하는 경우 그 끝에 둔다.
-    if (pos != 0 && pos < label_->GetText().ByteCount()) {
-        for (const auto& cluster : label_->ShapedClusters()) {
-            if (cluster.byteEnd >= pos) {
-                pos = cluster.byteEnd;
-                break;
-            }
-        }
-    }
-
+    pos = ClusterEndAt(pos);
     if (caret_ != pos || (!extend && anchor_ != pos)) {
         caret_ = pos;
         if (!extend) {
@@ -805,6 +831,23 @@ void EditableText::MoveCaret(usize pos, bool extend) noexcept {
         InvalidateArrangement();
         InvalidatePaint();
     }
+}
+
+usize EditableText::ClusterEndAt(usize pos) const noexcept {
+    if (pos != 0 && pos < label_->GetText().ByteCount()) {
+        for (const auto& cluster : label_->ShapedClusters()) {
+            if (cluster.byteEnd >= pos) {
+                return cluster.byteEnd;
+            }
+        }
+    }
+
+    return pos;
+}
+
+void EditableText::SnapSelectionToClusters() noexcept {
+    anchor_ = ClusterEndAt(anchor_);
+    caret_ = ClusterEndAt(caret_);
 }
 
 usize EditableText::Adjacent(bool forward) const noexcept {
@@ -871,7 +914,7 @@ usize EditableText::WordStop(bool forward) const noexcept {
 }
 
 void EditableText::Replace(usize begin, usize end, StringView insertion) noexcept {
-    if (readOnly_ || (begin == end && insertion.IsEmpty())) {
+    if (readOnly_ || begin > end || (begin == end && insertion.IsEmpty())) {
         return;
     }
 
@@ -922,7 +965,7 @@ void EditableText::Replace(usize begin, usize end, StringView insertion) noexcep
 void EditableText::CancelComposition() noexcept {
     if (composing_) {
         AbandonComposition();
-        (void)ShapeText(text_.View(), fontSize_, password_);
+        (void)ShapeText(text_.View(), font_, password_);
     }
 }
 
@@ -1044,7 +1087,7 @@ void EditableText::SetText(uint32 begin, uint32 length, Span<const char16_t> tex
         return;
     }
 
-    if (ShapeText(preview_.View(), fontSize_, password_)) {
+    if (ShapeText(preview_.View(), font_, password_)) {
         const usize end = preview_.ByteCount();
         anchor_ = SmallerOffset(anchor_, end);
         caret_ = SmallerOffset(caret_, end);
@@ -1054,7 +1097,7 @@ void EditableText::SetText(uint32 begin, uint32 length, Span<const char16_t> tex
 
 Optional<uint32> EditableText::GetCharacterIndexFromPoint(Vec2 window) const noexcept {
     AffineTransform2D inverse;
-    if (!label_->GetGeometry().render.TryInverse(inverse)) {
+    if (IsTextPending() || !label_->GetGeometry().render.TryInverse(inverse)) {
         return {};
     }
 
@@ -1062,6 +1105,16 @@ Optional<uint32> EditableText::GetCharacterIndexFromPoint(Vec2 window) const noe
 }
 
 bool EditableText::GetTextBounds(uint32 begin, uint32 length, Box2<float>& window) const noexcept {
+    // 글꼴을 기다리는 동안 조합 창은 글자 영역의 왼쪽 위에 둔다.
+    if (IsTextPending()) {
+        const auto& render = GetGeometry().render;
+        const Vec2 a = render.Apply({padding_.x, padding_.y});
+        const Vec2 b = render.Apply({padding_.x, padding_.y + font_.size});
+        window = {{math::Min(a.x, b.x), math::Min(a.y, b.y)},
+                  {math::Max(a.x, b.x), math::Max(a.y, b.y)}};
+        return true;
+    }
+
     const auto first = label_->CaretPosition(ByteOffset(begin), false);
     // 비지 않은 범위의 끝 caret은 앞 줄 쪽이다(soft line 끝에서 끝나는 범위가 다음 줄로 넘어가
     // 여러 줄로 보이지 않게 — UE GetLocationAt(End, false)는 다음 줄 시작으로 본다, 20.12절).
@@ -1127,7 +1180,7 @@ void EditableText::EndComposition() noexcept {
     const usize anchor = anchor_;
     const usize caret = caret_;
     if (readOnly_ || preview_.View() == text_.View()) {
-        (void)ShapeText(text_.View(), fontSize_, password_);
+        (void)ShapeText(text_.View(), font_, password_);
         const usize end = text_.ByteCount();
         MoveCaret(SmallerOffset(anchor, end), false);
         MoveCaret(SmallerOffset(caret, end), true);
@@ -1141,7 +1194,7 @@ void EditableText::EndComposition() noexcept {
     if (!snapshot || !next.TryAssign(preview_.View()) ||
         (!password_ && !undo_.TryEnsureCapacity(undo_.Size() + 1)) || !ExchangeText(next)) {
         // 확정하지 못했다(메모리 부족) — 조합 전 글자로 돌린다.
-        (void)ShapeText(text_.View(), fontSize_, password_);
+        (void)ShapeText(text_.View(), font_, password_);
         MoveCaret(SmallerOffset(preCompositionCaret_, text_.ByteCount()), false);
         preview_.Clear();
         return;
@@ -1286,6 +1339,11 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
         break;
     case Key::Left:
     case Key::Right: {
+        // 글꼴을 기다리는 동안에는 글자 자리를 모른다. 이동 키는 아무것도 바꾸지 않는다.
+        if (IsTextPending()) {
+            break;
+        }
+
         const bool forward = event.key == Key::Right;
         // Ctrl(macOS Cmd)이면 단어 단위다(UE ECursorMoveGranularity::Word — 1067·1087행).
         if (command) {
@@ -1301,17 +1359,18 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
     case Key::End:
     case Key::Up:
     case Key::Down: {
+        const bool vertical = event.key == Key::Up || event.key == Key::Down;
+        if (vertical && !multiline_) {
+            return Element::OnKeyEvent(key);
+        }
+
         auto pos = label_->CaretPosition(caret_, false);
         if (!pos) {
             return KeyReply::Handled();
         }
 
         Vec2 point = pos.Value();
-        if (event.key == Key::Up || event.key == Key::Down) {
-            if (!multiline_) {
-                return Element::OnKeyEvent(key);
-            }
-
+        if (vertical) {
             point.y += (event.key == Key::Up ? -0.5f : 1.5f) * label_->LineStride();
         } else {
             point.x = event.key == Key::Home ? -1.0f : NumericLimits<float>::Max();
@@ -1340,6 +1399,11 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
             break;
         }
 
+        // 지울 클러스터의 경계를 아직 모른다.
+        if (begin == end && IsTextPending()) {
+            break;
+        }
+
         // 선택이 없으면 Ctrl은 앞 단어까지, 아니면 앞 클러스터를 지운다(UE 1240–1255행).
         Replace(begin == end ? (command ? WordStop(false) : Adjacent(false)) : begin, end, {});
         break;
@@ -1347,6 +1411,10 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
         // Shift+Delete는 고른 글을 잘라 낸다(UE 1164행).
         if (extend && begin != end) {
             CopySelection(true);
+            break;
+        }
+
+        if (begin == end && IsTextPending()) {
             break;
         }
 
@@ -1376,8 +1444,85 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
 
 usize EditableText::PointerOffset(Vec2 point) const noexcept {
     AffineTransform2D inverse;
+    if (IsTextPending()) {
+        return caret_;
+    }
+
     return label_->GetGeometry().render.TryInverse(inverse) ? label_->HitText(inverse.Apply(point))
                                                             : caret_;
+}
+
+bool EditableText::IsTextPending() const noexcept {
+    return label_ && label_->IsTextPending();
+}
+
+const FontStyle& EditableText::Font() const noexcept {
+    return font_;
+}
+
+float EditableText::FontSize() const noexcept {
+    return font_.size;
+}
+
+Result<void> EditableText::SetFontSize(float size) noexcept {
+    FontStyle font = font_;
+    font.size = size;
+    return SetFont(font);
+}
+
+Result<void> EditableText::SetFont(const FontStyle& font) noexcept {
+    if (!IsValidEditableFont(font)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (font_ == font) {
+        return Result<void>::Success();
+    }
+
+    if (!label_) {
+        font_ = font;
+        return Result<void>::Success();
+    }
+
+    // 두 글자 모두 새 글꼴로 준비되어야 교체한다. 만들어 둔 힌트는 실패하면 즉시 분리한다.
+    auto hint = AddHint(hintText_, font);
+    if (!hint) {
+        return Result<void>::Failure(hint.Error());
+    }
+
+    const bool wasPending = label_->IsTextPending();
+    const FontOutline outline = label_->GetOutline();
+    // 레이블에 따로 넣은 외곽선(위젯의 SetTextOutline)은 글꼴의 외곽선이 바뀔 때만 덮는다.
+    auto ready =
+        font.outline == font_.outline ? Result<void>::Success() : label_->SetOutline(font.outline);
+    if (ready && !font_.SameShaping(font)) {
+        // 조합 중이면 미리보기를 새 글꼴로 셰이핑한다(조합을 끊지 않는다).
+        ready = composing_ ? ShapeText(preview_.View(), font, password_)
+                           : Shape(text_.View(), font, password_);
+        if (!ready) {
+            if (auto restored = label_->SetOutline(outline); !restored) {
+                Log::Error(LogEditableText,
+                           "The edited text could not restore its font outline: {Error}",
+                           ErrorCodeName(restored.Error()));
+            }
+        }
+    }
+
+    if (!ready) {
+        if (hint.Value()) {
+            (void)RemoveChild(*hint.Value());
+        }
+
+        return ready;
+    }
+
+    font_ = font;
+    if (wasPending) {
+        SnapSelectionToClusters();
+    }
+
+    PublishHint(Move(hint.Value()));
+    return Result<void>::Success();
 }
 
 PointerReply EditableText::OnPointerEvent(const PointerEvent& event) noexcept {
@@ -1410,6 +1555,11 @@ PointerReply EditableText::OnPointerEvent(const PointerEvent& event) noexcept {
 
     if (event.type == PointerEventType::Down && !dragging_ &&
         (event.source != PointerSource::Mouse || event.button == input::MouseButton::Left)) {
+        // 누른 글자를 모르므로 초점만 받는다.
+        if (IsTextPending()) {
+            return {.handled = true};
+        }
+
         pointerAnchor_ = PointerOffset(event.position);
         keepPointerSelection_ = false;
         dragUnit_ = event.clickCount >= LineClickCount   ? SelectionUnit::Line
@@ -1437,14 +1587,18 @@ PointerReply EditableText::OnPointerEvent(const PointerEvent& event) noexcept {
 
     if (dragging_ && dragSource_ == event.source && dragPointer_ == event.pointerId &&
         dragUser_ == event.userId) {
-        if ((event.type == PointerEventType::Move || event.type == PointerEventType::Up) &&
+        // 끄는 도중에 글꼴을 다시 기다리게 되면 선택을 그대로 둔다.
+        const bool selects = !IsTextPending();
+        if (selects &&
+            (event.type == PointerEventType::Move || event.type == PointerEventType::Up) &&
             dragUnit_ != SelectionUnit::Cluster) {
             usize begin = 0;
             usize end = 0;
             if (UnitAt(PointerOffset(event.position), dragUnit_, begin, end)) {
                 ExtendUnitSelection(begin, end);
             }
-        } else if (event.type == PointerEventType::Move || event.type == PointerEventType::Up) {
+        } else if (selects &&
+                   (event.type == PointerEventType::Move || event.type == PointerEventType::Up)) {
             const usize offset = PointerOffset(event.position);
             if (!keepPointerSelection_ || offset != pointerAnchor_) {
                 if (keepPointerSelection_) {
@@ -1526,29 +1680,27 @@ void EditableText::MarkInteraction() noexcept {
     blink_.Restart(*this, focused_);
 }
 
-float EditableText::EmptyLineHeight(float size) noexcept {
-    if (!shaper_) {
-        return size;
-    }
+Result<void> EditableText::ShapeEmptyLine(const FontStyle& font) noexcept {
+    const bool failedBefore = failedEmptyLine_ && failedEmptyLine_->SameShaping(font);
+    if (shaper_ && !failedBefore) {
+        auto shaped = shaper_->ShapeEmptyLine(allocator_, *label_, font);
+        if (shaped) {
+            return shaped;
+        }
 
-    if (emptyLineSize_ == size && emptyLineHeight_ > 0) {
-        return emptyLineHeight_;
-    }
-
-    // 실패도 기억한다 — 같은 크기로 프레임마다 다시 재고 경고를 되풀이하지 않는다(글꼴 크기를
-    // 바꾸면 다시 잰다).
-    auto measured = shaper_->MeasureLineHeight(allocator_, size);
-    emptyLineSize_ = size;
-    if (!measured) {
+        // 실패를 기억한다 — 같은 글꼴로 프레임마다 다시 재고 경고를 되풀이하지 않는다. 글꼴이
+        // 바뀌면 다시 잰다.
+        failedEmptyLine_ = font;
         Log::Warning(LogEditableText,
                      "The empty line height could not be measured ({Error}); using the font size",
-                     ErrorCodeName(measured.Error()));
-        emptyLineHeight_ = size;
-        return size;
+                     ErrorCodeName(shaped.Error()));
+        // 메모리가 모자랐을 뿐이면 다음 프레임에 다시 잰다(세대가 오르면 위 기억을 지운다).
+        if (text::IsRetryableFontError(shaped.Error())) {
+            shaper_->RequestReshape();
+        }
     }
 
-    emptyLineHeight_ = measured.Value();
-    return emptyLineHeight_;
+    return label_->SetShapedText({}, {}, {}, font.size, false);
 }
 
 void EditableText::OnPointerCaptureLost(PointerSource source, uint32 user,
@@ -1623,7 +1775,8 @@ Result<void> EditableText::OnPaintOverlay(PaintList& list, int32 layer) const no
     }
 
     // 문맥 메뉴가 열린 동안은 caret을 그리지 않는다(초점이 메뉴에 있다 — 22.7a절).
-    if (!focused_ || contextMenu_.IsOpen() || !blink_.IsVisible(*this)) {
+    // 글꼴을 기다리는 동안에는 caret 자리가 없다.
+    if (!focused_ || contextMenu_.IsOpen() || IsTextPending() || !blink_.IsVisible(*this)) {
         return Result<void>::Success();
     }
 

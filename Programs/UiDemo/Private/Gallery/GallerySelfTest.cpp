@@ -1,5 +1,6 @@
 #include "GallerySelfTest.h"
 
+#include "FontAssetSelfTest.h"
 #include "GallerySelfTestCode.h"
 #include "GallerySelfTestCurves.h"
 #include "GallerySelfTestDensity.h"
@@ -210,7 +211,9 @@ enum Failure : int {
     CurvesFailed = 320,
     TimelineFailed = 321,
     // 코드 탭이다(53.13.7절).
-    CodeFailed = 322
+    CodeFailed = 322,
+    // 글꼴 에셋 견본이다(Docs/Design/Font 14.7절).
+    FontAssetFailed = 323
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -3314,6 +3317,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery, const SharedPtr<
     if (!VerifyAssetBrushRows(app, *area, gallery.Effects(), materials, clock, viewport)) {
         Log::Error(LogGallerySelfTest, "Asset Brush rows verification failed");
         return AssetBrushRowsFailed;
+    }
+
+    if (!VerifyFontAssets(app, *area, gallery, materials, clock, viewport)) {
+        return FontAssetFailed;
     }
 
     if (!VerifyWebImagesState(gallery.Context())) {
