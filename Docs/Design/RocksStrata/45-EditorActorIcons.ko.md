@@ -4,7 +4,7 @@
 
 ## 45. 뷰포트 액터 아이콘
 
-상태: 개정 4(2026-12-25 — 소리 컴포넌트의 아이콘).
+상태: 개정 5(2026-12-30 — 그림자 채널을 받지 못한 광원의 아이콘, 45.9절 설계). 개정 4(2026-12-25 — 소리 컴포넌트의 아이콘).
 
 메시가 없는 액터(라이트, 안개, 하늘, Player Start, 트리거 등)는 뷰포트에 보이는 것이 없어 클릭으로 고를 수 없다. UE처럼 그 자리에 아이콘을 그리고, 아이콘을 누르면 액터를 고르게 한다. 고르기와 사각형 선택은 42.9절을 그대로 쓴다. billboard는 이미 편집 요소 id를 갖는다(Renderer 49.8절).
 
@@ -28,6 +28,7 @@
 | STD282 | **아이콘은 컴포넌트가 정하고 World가 등록한다.** `SystemStateKind`에 `EditorSprite`를 더한다. SceneComponent는 아이콘이 있고 World가 Editor일 때만 이 상태를 원한다. 등록·해제·다시 만들기·실패 되돌림은 지금 있는 시스템 상태 경로를 그대로 쓴다 | UE처럼 자식 billboard 컴포넌트를 붙임(저장, 복제, 실행 취소, 컴포넌트 목록, 참조 검사에서 모두 빼야 한다), 에디터가 문서 변경마다 모든 액터를 훑음(액터 수만큼 비용이 들고 gizmo를 끄는 동안 걸음마다 돈다) | 확정(권장안) |
 | STD283 | **그림은 `/Engine/Editor/Sprites`의 텍스처 에셋이다.** 원본은 SVG이고 128×128 PNG로 래스터화해 `Engine/SourceArt/Editor/Sprites`에 함께 둔다. AssetId는 고정이다(`World/Editor/EditorSpriteIds.h`). `EngineContent.json5`의 필수 항목에는 넣지 않아 게임 쿠킹에 들어가지 않는다 | 실행 중 SVG를 텍스처로 만듦(렌더 장면의 텍스처 공급 길에 에셋이 아닌 종류가 하나 더 생긴다), UE 텍스처 복사(Rocks 그림이 아니다) | 확정(권장안) |
 | STD284 | **그림의 모양은 Outliner 클래스 아이콘과 같은 선 그림이다.** 뷰포트용은 흰 선 둘레에 어두운 테두리를 둘러 밝은 배경과 어두운 배경에서 모두 보이게 한다 | 색을 칠한 별도 그림(Outliner와 달라 같은 액터로 보이지 않는다), 테두리 없는 흰 선(밝은 하늘 앞에서 사라진다) | 확정(권장안) |
+| STD452 | **그림자 채널을 받지 못한 Stationary 광원은 아이콘이 X 그림으로 바뀐다(45.9절).** 표시는 컴포넌트가 갖고 편집기 셸이 채널을 다시 배정할 때 고친다. X 그림에는 라이트 색을 입히지 않는다 | 렌더 장면이 채널을 계산함(숨긴 광원이 렌더 장면에 없어 답이 틀린다), 종류마다 X 그림을 둠(그림이 넷 늘고 UE와도 다르다), UE처럼 라이트 색을 입힘(파란 광원이면 빨간 X가 검게 된다) | 확정(권장안) |
 | STD285 | **고른 아이콘 색은 렌더의 넓은 sprite 색이 온 뒤에 잇는다.** 그 전에는 Outliner, Inspector, gizmo로 선택을 확인한다 | 1로 자른 색(UE보다 약하고 빨강만 남는다) | 확정(권장안) |
 
 ### 45.3 World 모듈
@@ -75,6 +76,7 @@
 | 단계 | 내용 |
 |---|---|
 | ST9c1d1 | World 상태·가상 함수, 렌더 장면 종류, 그림 에셋, 첫 판 대상, 시험, 실제 에디터 확인 |
+| ST9c1d3 | 그림자 채널을 받지 못한 광원의 아이콘(45.9절 — Ignis 요청 IG-R1) |
 | ST9c1d2 | 방향 화살표(Directional·Spot Light, Player Start, Decal — UE 색과 크기). 같은 `EditorSprite` 상태가 화살표도 낸다 |
 
 ### 45.6 시험
@@ -104,3 +106,40 @@
 | 2 | 2026-12-22 | 구현 세부: 유효 아이콘 함수, 화살표 색 함수와 그리기, 빈 Actor 조건, 늦은 연결, UE와 다른 점 3–5 |
 | 3 | 2026-12-22 | 구현 리뷰 반영: 라이트 아이콘은 라이트 색을 띤다(45.1절 5·45.4절), Sky Light 크기 차이, `AudioComponent`와 `ReverbZoneComponent`가 모르는 상태 종류를 부모로 넘긴다 |
 | 4 | 2026-12-25 | `AudioComponent`의 아이콘 `S_AudioComponent`(AudioSystem 3.63.13절 AU11f1) |
+| 5 | 2026-12-30 | 그림자 채널을 받지 못한 광원의 아이콘(STD452, 45.9절, 단계 ST9c1d3 — Ignis 14.19.9절 요청 IG-R1) |
+
+### 45.9 그림자 채널을 받지 못한 광원(ST9c1d3)
+
+겹치는 Stationary 광원은 정적 그림자 채널 넷을 나눠 쓴다. 다섯째부터는 채널이 없어, 구우면 그 광원의 정적 그림자가 나오지 않는다. 보기 모드 Stationary Light Overlap(Ignis 14.19.4절)을 켜지 않아도 알 수 있게 아이콘을 바꾼다.
+
+**UE.** `ULightComponent::UpdateLightSpriteTexture`(UEn/Components/LightComponent.cpp 877행)가 다음을 모두 만족하는 광원의 그림을 `S_LightError`로 바꾼다: Stationary, `bAffectsWorld`, `CastShadows`, `CastStaticShadows`, 미리보기 채널 없음, 미리보기 World 아님. 채널은 `ReassignStationaryLightChannels`가 레벨을 연 때와 Stationary 광원의 조명이 무효가 될 때 배정한다. 그림은 여느 아이콘처럼 라이트 색을 띤다.
+
+**그림.** `S_LightNoShadowChannel`이다. 흰 선의 전구와 그 위의 빨간 X이고, 모두 어두운 테두리가 있다(STD284). 종류와 상관없이 하나다. 화살표는 그대로 그리므로 Directional과 Spot은 화살표로 구별된다. 크기와 배율, 고르기는 다른 아이콘과 같다.
+
+**컴포넌트(World 모듈).**
+
+- `LightComponent::SetEditorShadowChannelMissing(bool)`과 `IsEditorShadowChannelMissing()`이다. 편집 데이터 빌드에만 있다. 저장, 복제, 실행 취소 대상이 아니다. 기본은 거짓이다.
+- 값이 바뀌면 World의 `RenderVisualizerScene::NotifyVisualizersChanged`를 부른다. Realtime을 끈 화면도 다시 그린다. 같은 값이면 아무것도 하지 않는다.
+- `SceneComponent::DisplayedEditorSprite()`는 새 가상 함수 `EditorSpriteOverride()`를 먼저 묻는다(기본은 null). `LightComponent`가 표시가 켜져 있으면 X 그림을 답한다. 광원마다의 `EditorSprite()`는 타입의 고정 값이라 건드리지 않는다.
+- `LightComponent::EditorSpriteTint()`는 표시가 켜져 있으면 흰색이다.
+
+**배정(편집기 셸).** `ShellLightingViewFeed`가 겹침 보기를 켰는지와 상관없이 채널을 계산한다. 결과를 겹침 보기와 함께 쓴다.
+
+1. 때: 문서의 판이나 `World::LightRevision()`이 바뀐 뒤 문서가 한 프레임 동안 그대로일 때다(지금의 겹침 보기와 같다). gizmo를 끄는 동안에는 계산하지 않고 앞의 표시를 둔다.
+2. 광원 테이블: World의 `LightComponent` handle 목록을 `LightRevision()`이 바뀔 때만 다시 만든다. 편집마다 모든 Actor를 훑지 않는다. 테이블에 살아 있는 Stationary 광원이 없으면 채널 계산을 건너뛴다.
+3. 계산: Ignis의 `AssignPreviewShadowChannels`에 테이블을 넘긴다(광원 목록을 받는 형태를 Ignis에 부탁한다). 굽기와 같은 규칙이다.
+4. 표시: 후보이고 채널이 없으며 `CastsShadows()`인 광원만 켠다. 그림자를 끄고 광원 함수만 있는 광원은 채널을 차지하지만 잃을 그림자가 없으므로 켜지 않는다(UE와 같다). 색이 검정이거나 감쇠 반지름이 0인 광원은 굽기에서 채널을 차지하므로 그대로 센다(UE와 같다).
+5. 거두기: 테이블의 나머지 광원은 모두 끈다. Mobility를 바꾸거나 그림자를 끈 광원이 여기서 풀린다. 계산이 실패하면 앞의 표시를 두고 Warning을 한 번 낸다. 문서가 다시 바뀌면 다시 한다.
+6. 실행 취소나 재생성으로 컴포넌트가 새로 생기면 표시는 거짓에서 시작한다. 그때 문서의 판이 바뀌므로 1이 다시 채운다.
+
+**범위.** 편집 World만이다. Tryout World는 아이콘이 없다. 에셋 편집기의 미리보기 World는 편집 World가 아니라 아이콘이 없다.
+
+**UE와 다른 점.** X 그림에 라이트 색을 입히지 않는다(STD452). 레벨을 연 직후 첫 계산 전에는 X가 아니라 보통 아이콘이다(UE는 채널을 배정하기 전이면 X다).
+
+**시험.**
+
+- World: 표시를 켜면 `DisplayedEditorSprite`가 X 그림이고 색이 흰색이며 화살표는 그대로다. 끄면 종류의 그림과 라이트 색이다. 바뀔 때만 알린다. 표시가 저장과 복제에 들지 않는다.
+- WorldIntegration: 표시를 켠 광원의 sprite가 새 텍스처를 쓰고 요소 id가 그대로다.
+- 셸: 겹친 Stationary 광원 다섯이면 정확히 하나가 켜진다. 그 하나는 `AssignPreviewShadowChannels`가 채널을 주지 않은 광원이다. 멀리 옮기거나, Movable로 바꾸거나, 그림자를 끄면 꺼진다. 다섯 가운데 채널을 가진 것을 지워도 꺼진다. 실행 취소하면 다시 켜진다. 겹침 보기를 켜고 꺼도 표시가 그대로다. 광원 함수만 있는 광원은 켜지 않는다. Stationary 광원이 없는 레벨에서는 계산하지 않는다. 문서가 프레임마다 바뀌는 동안에는 계산하지 않는다.
+- 에셋: `EditorSprites_EngineAssets`가 새 그림을 함께 본다.
+- 화면: self-test의 겹친 광원 장면을 `LightNoShadowChannel.ppm`으로 찍어 X와 색을 눈으로 본다. 파란 광원에서도 X가 빨간색인지 본다.
