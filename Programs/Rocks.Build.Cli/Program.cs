@@ -825,9 +825,8 @@ namespace Rocks.Build.Cli
                         // 제한은 멈춘 검사를 끊는 장치다. meta는 시험마다 MetaCompiler·Clang을 띄워 3코어 macOS
                         // 러너에서 병렬로도 9분 넘게 걸리므로(128건) 다른 검사보다 넉넉히 둔다.
                         TimeSpan checkLimit = check[0] == "meta" ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(10);
-                        var tested = await ProcessRunner.RunAsync(new("dotnet", command, root, toolchain.Environment, Timeout: checkLimit), cancellationToken);
-                        Console.Write(tested.StdOut);
-                        Console.Error.Write(tested.StdErr);
+                        var tested = await ProcessRunner.RunAsync(new("dotnet", command, root, toolchain.Environment, Timeout: checkLimit,
+                            OnOutputLine: Console.WriteLine, OnErrorLine: Console.Error.WriteLine), cancellationToken);
                         evidence.RecordStep(check[0], command, tested.ExitCode, System.Diagnostics.Stopwatch.GetElapsedTime(checkStart), tests: true);
                         if (tested.ExitCode != 0)
                         {
