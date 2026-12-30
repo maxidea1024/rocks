@@ -98,6 +98,8 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 | `PolyteTooManyMaterials` | 한 cluster에 섹션이 64개를 넘는다 |
 | `PolyteTooLarge` | page나 노드가 65536개를 넘거나(0), 위치를 격자에 담을 수 없거나(1), 조립 메시의 노드가 지나치게 깊다(2) |
 | `PolyteUnreducible` | 가장 거친 단계에 cluster가 64개보다 많이 남았다. 만들기는 한다. 떨어진 조각이 많아 멀리서도 비싸다 |
+| `PolyteAssemblyPart` | 조립 메시의 붙임이 거친 단계로 합쳐지지 않아 멀리서도 부품마다 그린다(값은 부품 번호). 값이 0xFFFFFFFF면 아주 작은 부품이 지나치게 많다(11.3절). 만들기는 한다 |
+| `PolyteFallbackLimited` | 조립 메시의 대체 메시를 설정보다 더 줄였다(값은 남긴 비율 %, 11.3.4절) |
 | `PolyteDisplacement` | 빌드할 때 굽는 변위(9.8절)의 경고다. setting 0은 `trimRelativeError`가 0이라 밀지 않음, 1은 높이 텍스처의 sRGB가 켜져 있음, 2는 삼각형이 한도에 이르러 목표 오차 전에 멈춤, 3은 Polyte를 만들 수 없어 밀지 못함 |
 
 `shapePreservation`이 `Voxelize`이면 거친 단계를 voxel로 만든다. 설정과 키, 실패하는 값은 [10.5절](10-Voxel.ko.md)이다.

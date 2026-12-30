@@ -214,6 +214,25 @@ Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName,
         }
     }
 
+    if (!mesh.assembly.IsEmpty()) {
+        if (inputs.IsEmpty()) {
+            LodInput input;
+            input.empty = true;
+            input.screenSize = 1.0f;
+            if (!mesh.sourceLods.IsEmpty()) {
+                input.build = mesh.sourceLods[0].build;
+            }
+
+            if (auto pushed = inputs.TryPushBack(input); !pushed) {
+                return pushed;
+            }
+        }
+
+        for (LodInput& input : inputs) {
+            input.build.generateLightmapUVs = false;
+        }
+    }
+
     // 마지막 LOD를 뺀 경고는 마지막 쿠킹 LOD에 둔다.
     if (selection != nullptr && !inputs.IsEmpty()) {
         for (MeshCookWarning& warning : *selection) {

@@ -1337,6 +1337,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "ImportedMorphDropped";
     case AssetDiagnosticCode::UnknownMaskColors:
         return "UnknownMaskColors";
+    case AssetDiagnosticCode::PolyteAssemblyPart:
+        return "PolyteAssemblyPart";
+    case AssetDiagnosticCode::PolyteFallbackLimited:
+        return "PolyteFallbackLimited";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1516,6 +1520,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::EmptyMesh:
     case AssetDiagnosticCode::ImportedMorphDropped:
     case AssetDiagnosticCode::UnknownMaskColors:
+    case AssetDiagnosticCode::PolyteAssemblyPart:
+    case AssetDiagnosticCode::PolyteFallbackLimited:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

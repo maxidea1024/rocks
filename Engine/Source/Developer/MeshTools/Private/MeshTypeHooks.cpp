@@ -192,7 +192,7 @@ Result<void> AddObjectBuildDependency(const AssetTypeHookContext& context, Objec
 
 // 쿠킹이 삼각형을 읽는 다른 메시다: complex 충돌 메시(그 충돌 LOD를 굽는다 — UE
 // GetPhysicsTriMeshDataCheckComplex)와 거리장 대체 메시(Docs/Design/Renderer 37.5a절). 메시를 미는
-// 높이 그림도 원본을 읽는다(Docs/Design/Polyte 9.8.4절).
+// 높이 그림과 조립 메시의 부품도 원본을 읽는다(Docs/Design/Polyte 9.8.4절·11.7절).
 Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
                                          AssetDependencySink& sink) noexcept {
     if (auto base = context.CallBaseBuildDependencies(sink); !base) {
@@ -201,7 +201,7 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
 
     ObjectHandle complex;
     ObjectHandle replacement;
-    Array<ObjectHandle> heightMaps(context.registry.ObjectAllocator());
+    Array<ObjectHandle> polyteInputs(context.registry.ObjectAllocator());
     {
         auto borrowed = context.registry.Resolve<StaticMesh>(context.access, context.object);
         if (!borrowed) {
@@ -223,8 +223,16 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
         if (mesh.virtualGeometry.enabled) {
             for (usize slot = 0; slot < mesh.displacementMaps.Size(); ++slot) {
                 const ObjectHandle texture = mesh.displacementMaps[slot].texture.Handle();
-                if (auto pushed = heightMaps.TryPushBack(texture); !pushed) {
+                if (auto pushed = polyteInputs.TryPushBack(texture); !pushed) {
                     return pushed;
+                }
+            }
+
+            const StructRefArray<MeshAssemblyPart>& parts = mesh.assembly.parts;
+            for (usize part = 0; part < parts.Size(); ++part) {
+                if (!polyteInputs.TryPushBack(parts[part].staticMesh.Handle()) ||
+                    !polyteInputs.TryPushBack(parts[part].skeletalMesh.Handle())) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
             }
         }
@@ -234,8 +242,8 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
         return added;
     }
 
-    for (const ObjectHandle heightMap : heightMaps) {
-        if (auto added = AddObjectBuildDependency(context, heightMap, sink); !added) {
+    for (const ObjectHandle input : polyteInputs) {
+        if (auto added = AddObjectBuildDependency(context, input, sink); !added) {
             return added;
         }
     }

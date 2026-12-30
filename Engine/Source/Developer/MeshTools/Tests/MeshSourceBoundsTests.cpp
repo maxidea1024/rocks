@@ -9,6 +9,7 @@
 #include <Core/Text/NamePool.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <MeshTools/MeshAssemblyBuilder.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <Object/ModuleRegistration.h>
@@ -196,6 +197,48 @@ TEST(MeshSourceBounds_BakedStaticMesh) {
     REQUIRE(read && read.Value());
     CHECK(SameBox(box, Vec3d(0.0, 0.0, 0.0),
                   Vec3d(QuadSize * bakedScale, QuadSize * bakedScale, 0.0)));
+}
+
+// 조립 메시는 바탕과, 놓은 자리마다의 부품 상자를 감싼다. 바탕이 없거나 부품이 조립 메시여도 된다.
+TEST(MeshSourceBounds_AssembledStaticMesh) {
+    SourceBoundsScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle leaf = scene.Make<StaticMesh>("Leaf");
+    const ObjectHandle branch = scene.Make<StaticMesh>("Branch");
+    const ObjectHandle tree = scene.Make<StaticMesh>("Tree");
+    REQUIRE(!leaf.IsNull() && !branch.IsNull() && !tree.IsNull());
+    const auto fill = [&](StaticMesh& value) noexcept {
+        StaticMeshSourceLod lod(scene.allocator);
+        lod.hasSource = true;
+        return scene.StoreQuad(1.0f, lod.source) && value.sourceLods.TryPushBack(Move(lod)).IsOk();
+    };
+    REQUIRE(scene.Edit<StaticMesh>(leaf, fill) && scene.Edit<StaticMesh>(tree, fill));
+    const auto attach = [&](ObjectHandle owner, ObjectHandle part, const Vec3d& place,
+                            double scale) noexcept {
+        MeshAssemblyBuilder builder(*scene.registry, scene.Access(), owner);
+        Transform transform;
+        transform.translation = place;
+        transform.scale = Vec3d(scale, scale, scale);
+        auto number = builder.AddPart(part, MeshAssemblySlotMerge::SameIndex);
+        return number && builder.AddAttachment(number.Value(), transform).IsOk();
+    };
+    REQUIRE(attach(branch, leaf, Vec3d(0.0, 0.0, 50.0), 1.0));
+    Box<double> box;
+    auto read = scene.Read<StaticMesh>(scene.allocator, branch, box);
+    REQUIRE(read && read.Value());
+    CHECK(SameBox(box, Vec3d(0.0, 0.0, 50.0), Vec3d(QuadSize, QuadSize, 50.0)));
+
+    REQUIRE(attach(tree, branch, Vec3d(1000.0, 0.0, 0.0), 2.0) &&
+            attach(tree, leaf, Vec3d(0.0, -500.0, 0.0), 1.0) &&
+            attach(tree, branch, Vec3d(0.0, 0.0, 0.0), -1.0));
+    read = scene.Read<StaticMesh>(scene.allocator, tree, box);
+    REQUIRE(read && read.Value());
+    CHECK(SameBox(box, Vec3d(-QuadSize, -500.0, -50.0),
+                  Vec3d(1000.0 + 2.0 * QuadSize, 2.0 * QuadSize, 100.0)));
+
+    // 자신을 담으면 끝나지 않으므로 오류다.
+    REQUIRE(attach(branch, tree, Vec3d(0.0, 0.0, 0.0), 1.0));
+    CHECK(!scene.Read<StaticMesh>(scene.allocator, tree, box));
 }
 
 TEST(MeshSourceBounds_SkeletalMesh) {

@@ -212,6 +212,39 @@ Result<void> MergeCut(const PolyteDag& dag, const PolyteCut& cut, Allocator& scr
     return MergePolyteClusters(set, clusters.View(), {}, work);
 }
 
+uint32 CountSections(const WorkMesh& work) noexcept {
+    uint32 count = 0;
+    for (uint32 vertex = 0; vertex < work.VertexCount(); ++vertex) {
+        count = math::Max(count, work.Section(vertex) + 1);
+    }
+
+    return count;
+}
+
+Result<void> Expand(const PolyteDag& dag, const PolyteCutTarget& target, Allocator& scratch,
+                    PolyteFallbackMesh& out) noexcept {
+    out.format = dag.set.format;
+    PolyteCut cut(scratch);
+    if (auto found = FindPolyteCut(dag, target, cut); !found) {
+        return found;
+    }
+
+    WorkMesh work(scratch);
+    if (auto merged = MergeCut(dag, cut, scratch, work); !merged) {
+        return merged;
+    }
+
+    out.error = cut.error;
+    Reduced all(scratch);
+    if (!all.positions.TryAppend(work.positions.View()) ||
+        !all.attributes.TryAppend(work.attributes.View()) ||
+        !all.indices.TryAppend(work.indices.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return WriteSections(work, CountSections(work), all, scratch, out);
+}
+
 Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings, Allocator& scratch,
                    PolyteFallbackMesh& out) noexcept {
     out.format = dag.set.format;
@@ -236,11 +269,7 @@ Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings,
         return Result<void>::Success();
     }
 
-    uint32 sectionCount = 0;
-    for (uint32 vertex = 0; vertex < work.VertexCount(); ++vertex) {
-        sectionCount = math::Max(sectionCount, work.Section(vertex) + 1);
-    }
-
+    const uint32 sectionCount = CountSections(work);
     Reduced reduced(scratch);
     const ReductionWeights weights = ChooseReductionWeights(work, settings.lerpUvs);
     if (auto done = SimplifyToTargets(work, weights, targets, scratch, reduced); !done) {
@@ -266,12 +295,35 @@ Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings,
     return WriteSections(work, sectionCount, reduced, scratch, out);
 }
 
+// settings가 있으면 줄이고 target이 있으면 펼치기만 한다.
 struct Job {
     const PolyteDag* dag = nullptr;
     const PolyteFallbackSettings* settings = nullptr;
+    const PolyteCutTarget* target = nullptr;
+    Allocator* scratch = nullptr;
     PolyteFallbackMesh* out = nullptr;
     Result<void> status = Result<void>::Success();
 };
+
+// job을 정해진 부동소수점 환경에서 하고, 성공하면 out을 바꾼다.
+Result<void> RunJob(Job& job, PolyteFallbackMesh& out) noexcept {
+    PolyteFallbackMesh result(out.positions.GetAllocator());
+    job.out = &result;
+    platform::RunWithDeterministicFloatingPoint(
+        [](void* context) noexcept {
+            auto& run = *static_cast<Job*>(context);
+            Allocator& scratch =
+                run.scratch != nullptr ? *run.scratch : run.out->positions.GetAllocator();
+            run.status = run.settings != nullptr ? Build(*run.dag, *run.settings, scratch, *run.out)
+                                                 : Expand(*run.dag, *run.target, scratch, *run.out);
+        },
+        &job);
+    if (job.status) {
+        out = Move(result);
+    }
+
+    return Move(job.status);
+}
 
 } // namespace polyte_fallback
 
@@ -279,26 +331,20 @@ struct Job {
 
 Result<void> BuildPolyteFallback(const PolyteDag& dag, const PolyteFallbackSettings& settings,
                                  PolyteFallbackMesh& out) noexcept {
-    Allocator& allocator = out.positions.GetAllocator();
-    PolyteFallbackMesh result(allocator);
     polyte_fallback::Job job;
     job.dag = &dag;
     job.settings = &settings;
-    job.out = &result;
-    platform::RunWithDeterministicFloatingPoint(
-        [](void* context) noexcept {
-            auto& build = *static_cast<polyte_fallback::Job*>(context);
-            Allocator& scratch = build.settings->scratch != nullptr
-                                     ? *build.settings->scratch
-                                     : build.out->positions.GetAllocator();
-            build.status = polyte_fallback::Build(*build.dag, *build.settings, scratch, *build.out);
-        },
-        &job);
-    if (job.status) {
-        out = Move(result);
-    }
+    job.scratch = settings.scratch;
+    return polyte_fallback::RunJob(job, out);
+}
 
-    return job.status ? Result<void>::Success() : Result<void>::Failure(job.status.Error());
+Result<void> ExpandPolyteMesh(const PolyteDag& dag, const PolyteCutTarget& target,
+                              Allocator* scratch, PolyteFallbackMesh& out) noexcept {
+    polyte_fallback::Job job;
+    job.dag = &dag;
+    job.target = &target;
+    job.scratch = scratch;
+    return polyte_fallback::RunJob(job, out);
 }
 
 } // namespace rocks

@@ -12,6 +12,7 @@
 #include <MeshTools/StaticMeshCook.h>
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
+#include <PolyteBuild/PolyteAssembly.h>
 #include <PolyteBuild/PolyteDag.h>
 #include <PolyteData/PolytePageView.h>
 
@@ -73,8 +74,8 @@ Result<void> CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     return to.uvDensities.TryAppend(from.uvDensities.View());
 }
 
-// 머리: 버전, 까닭, 루트 cluster 수, 민 메시인지와 그 bounds, shape의 수들과 UV 밀도, page마다 byte
-// 수, 대체 메시가 있는지와 그 배치다.
+// 머리: 버전, 까닭, 루트 cluster 수, 민 메시인지와 그 bounds, 조립 메시의 경고, shape의 수들과 UV
+// 밀도, page마다 byte 수, 대체 메시가 있는지와 그 배치다.
 Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) noexcept {
     out.Clear();
     ByteWriter writer(out);
@@ -85,6 +86,14 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     writer.WriteU8(cooked.displaced ? 1 : 0);
     writer.WriteU8(cooked.displacementTruncated ? 1 : 0);
     PutHeaderBounds(writer, cooked.displacedBox, cooked.displacedRadius);
+    writer.WriteU8(cooked.keptSmallParts ? 1 : 0);
+    writer.WriteU32LE(cooked.limitedFallbackTriangles);
+    writer.WriteU32LE(static_cast<uint32>(cooked.unmergedParts.Size()));
+    for (const MeshUnmergedPart& part : cooked.unmergedParts) {
+        writer.WriteU32LE(part.part);
+        writer.WriteU32LE(part.attachments);
+    }
+
     writer.WriteU32LE(static_cast<uint32>(shape.positionPrecision));
     writer.WriteU32LE(shape.normalBits);
     writer.WriteU32LE(shape.tangentBits);
@@ -145,6 +154,25 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     out.displaced = ReadFlag(reader, valid);
     out.displacementTruncated = ReadFlag(reader, valid);
     ReadHeaderBounds(reader, out.displacedBox, out.displacedRadius);
+    out.keptSmallParts = ReadFlag(reader, valid);
+    out.limitedFallbackTriangles = reader.ReadU32LE();
+    const uint32 unmerged = reader.ReadU32LE();
+    if (!valid || reader.Failed() ||
+        reader.Remaining() < uint64{unmerged} * sizeof(MeshUnmergedPart)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto reserved = out.unmergedParts.TryReserve(unmerged); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    for (uint32 index = 0; index < unmerged; ++index) {
+        MeshUnmergedPart part;
+        part.part = reader.ReadU32LE();
+        part.attachments = reader.ReadU32LE();
+        (void)out.unmergedParts.TryPushBack(part);
+    }
+
     MeshPolyte& shape = out.shape;
     shape.positionPrecision = static_cast<int32>(reader.ReadU32LE());
     shape.normalBits = reader.ReadU32LE();
@@ -425,6 +453,46 @@ void LogBuild(const CookContext& context, const CookedPolyte& cooked, const Mesh
               built.hasFallback ? built.fallback.indices.Size() / 3 : 0);
 }
 
+// 조립 메시의 경고다(11.3절).
+Result<void> WarnAssembly(const CookContext& context, const CookedPolyte& cooked) noexcept {
+    for (const MeshUnmergedPart& part : cooked.unmergedParts) {
+        Log::Warning(LogPolyteCook,
+                     "{Path}: {Attachments} attachments of part {Part} stay at the root of the "
+                     "part and do not merge into coarser levels. A distant view draws all of them",
+                     context.entry->path.View(), part.attachments, part.part);
+        if (auto warned = CookWarn(context, AssetDiagnosticCode::PolyteAssemblyPart, part.part);
+            !warned) {
+            return warned;
+        }
+    }
+
+    if (cooked.keptSmallParts) {
+        Log::Warning(LogPolyteCook,
+                     "{Path}: the parts of {Triangles} or fewer triangles add up to more than "
+                     "{Limit} triangles. Group them into larger parts",
+                     context.entry->path.View(), PolyteBakedPartTriangles, PolyteMaxBakedTriangles);
+        if (auto warned = CookWarn(context, AssetDiagnosticCode::PolyteAssemblyPart,
+                                   NumericLimits<uint32>::Max());
+            !warned) {
+            return warned;
+        }
+    }
+
+    if (cooked.limitedFallbackTriangles == 0) {
+        return Result<void>::Success();
+    }
+
+    Log::Warning(LogPolyteCook,
+                 "{Path}: the fallback mesh keeps {Kept} of {Triangles} triangles, fewer than the "
+                 "settings ask for",
+                 context.entry->path.View(), cooked.limitedFallbackTriangles,
+                 cooked.shape.triangleCount);
+    const uint64 percent = uint64{cooked.limitedFallbackTriangles} * 100 /
+                           math::Max(cooked.shape.triangleCount, uint32{1});
+    return CookWarn(context, AssetDiagnosticCode::PolyteFallbackLimited,
+                    static_cast<uint32>(percent));
+}
+
 Result<void> Warn(const CookContext& context, const CookedPolyte& cooked) noexcept {
     Result<void> warned = Result<void>::Success();
     switch (cooked.issue) {
@@ -452,6 +520,10 @@ Result<void> Warn(const CookContext& context, const CookedPolyte& cooked) noexce
     if (warned && cooked.displacementTruncated) {
         warned = CookWarn(context, AssetDiagnosticCode::PolyteDisplacement,
                           TruncatedDisplacementWarning);
+    }
+
+    if (warned) {
+        warned = WarnAssembly(context, cooked);
     }
 
     return warned ? Result<void>::Success()
@@ -543,6 +615,9 @@ Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& buil
     out.rootClusters = built.rootClusters;
     out.displaced = built.displaced;
     out.displacementTruncated = built.displacementTruncated;
+    out.keptSmallParts = built.keptSmallParts;
+    out.limitedFallbackTriangles = built.limitedFallbackTriangles;
+    out.unmergedParts = Move(built.unmergedParts);
     out.displacedBox = Box<double>(built.displacedBounds.boxMin, built.displacedBounds.boxMax);
     out.displacedRadius = built.displacedBounds.sphereRadius;
     if (auto appended = AppendPolyteTables(encoded, out.tables); !appended) {
