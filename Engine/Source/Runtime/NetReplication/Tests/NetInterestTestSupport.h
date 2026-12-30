@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Core/Memory/SystemAllocator.h>
+#include <NetBase/NetJobRunner.h>
 #include <NetReplication/NetInterest.h>
+#include <Platform/Atomics.h>
 
 namespace rocks::net::test {
 
@@ -45,11 +47,13 @@ public:
     }
 
     bool HasCells(uint32 connection, uint32 root, bool isKept) const noexcept override {
-        ++cellQuestions;
+        platform::AtomicFetchAdd(&cellQuestions, 1u);
         return !missing[connection][root] || (isKept && waiting[connection]);
     }
 
     NetInterest interest;
+    // 있으면 Pass가 연결마다의 판정을 이것의 작업으로 나눈다.
+    NetJobRunner* judges = nullptr;
     mutable uint32 cellQuestions = 0;
     uint32 objects = 0;
     uint32 connections = 0;

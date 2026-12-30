@@ -7,6 +7,7 @@
 #include <NetReplication/NetServerReplication.h>
 #include <Platform/Process.h>
 #include <TestSupport/HostFailure.h>
+#include <Platform/Atomics.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/ProcessProbe.h>
 #include <World/Actor.generated.h>
@@ -31,8 +32,8 @@ class CountingPrioritizer final : public NetPrioritizer {
 public:
     double Weigh(const NetFilterConnection& connection,
                  const NetPriorityObject& object) const noexcept override {
-        ++asked;
-        lastConnection = connection.connectionId;
+        platform::AtomicFetchAdd(&asked, 1u);
+        platform::AtomicStore(&lastConnection, connection.connectionId);
         return object.engineWeight;
     }
 
@@ -215,6 +216,7 @@ TEST(NetHostFilter_FailedAddsAreUndone) {
         GameRule open(Rule::Open);
         open.isOpen = true;
         Table table(NetMode::DedicatedServer);
+        table.config.gcWorkers = 1; // 필터의 자리는 worker마다 있다
         REQUIRE(table.Start());
         JoinAndStart(table, 0);
         NetHost& host = table.Host();
@@ -238,7 +240,7 @@ TEST(NetHostFilter_FailedAddsAreUndone) {
         CHECK(Receives(table, 0, shown));
     }
 
-    CHECK(failures == 2);
+    CHECK(failures >= 2); // 호스트의 것과 복제의 것이다. 복제의 것은 worker마다 는다
 }
 
 // 연결을 쓰는 작업의 자리를 잡지 못하면 상태만 멈춘다. 접속은 남고, 메모리가 생기면 잃은 것 없이

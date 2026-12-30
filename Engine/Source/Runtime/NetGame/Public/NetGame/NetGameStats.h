@@ -20,6 +20,7 @@ extern ROCKS_NETGAME_API constinit NetStat StatTickNetworkMs;
 extern ROCKS_NETGAME_API constinit NetStat StatTickStageMs[NetStageCount];
 // 나눠 도는 단계에서 스레드마다 일한 시간을 더한 것이다. 그 단계의 길이로 나누면 몇 스레드의 몫을
 // 했는지다.
+extern ROCKS_NETGAME_API constinit NetStat StatTickJudgeWorkMs;
 extern ROCKS_NETGAME_API constinit NetStat StatTickWriteWorkMs;
 // 그 tick에 가장 많을 때 함께 일한 스레드의 수다. 게임 스레드도 센다.
 extern ROCKS_NETGAME_API constinit NetStat StatTickWorkers;

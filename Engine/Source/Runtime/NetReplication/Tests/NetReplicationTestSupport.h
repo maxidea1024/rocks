@@ -310,6 +310,8 @@ struct ServerSide {
     ObjectAccessContext access;
     NetServerReplication replication;
     uint32 tick = 0;
+    // 있으면 판정을 이것의 작업으로 나눈다. 어느 방식이든 결과가 같아야 한다.
+    NetJobRunner* judges = nullptr;
     // 패스 사이의 시간이다. 100이면 모든 패스가 전체 판정을 한다.
     double tickMs = 100.0;
     double nowMs = 0.0;

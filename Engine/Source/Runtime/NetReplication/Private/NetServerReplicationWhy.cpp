@@ -368,7 +368,7 @@ void NetServerReplication::AppendReason(StringBuilderBase& out, uint32 connectio
 
 void NetServerReplication::NoteWhyUnknown(uint32 index, uint32 connection,
                                           NetTextNotes& notes) const noexcept {
-    if (sending_) {
+    if (IsSending()) {
         notes.Next().Append("being judged now");
         return;
     }
@@ -746,7 +746,7 @@ Result<void> NetServerReplication::DescribeWhy(NetObjectId id, const NetObjectTe
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (sending_) {
+    if (IsSending()) {
         return out.TryAppend(NetJudgingText);
     }
 
