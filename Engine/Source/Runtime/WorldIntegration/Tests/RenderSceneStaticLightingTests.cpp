@@ -2,6 +2,8 @@
 #include "RenderSceneLitTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/SharedPtr.h>
+#include <RenderData/RenderMeshPrepare.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/SkyLightComponent.generated.h>
@@ -807,6 +809,67 @@ TEST(WorldIntegration_RejectedMeshSwapFollowsLighting) {
                frame.packets[0].changes.meshUpdates.IsEmpty()));
         REQUIRE(rig.subsystem->AttachConnection(nullptr));
     }
+}
+
+// 렌더러의 준비를 기다리는 사이에 그리던 LOD의 구운 조명이 바뀌면 요청을 거두고 빼고 넣는다.
+TEST(WorldIntegration_RelitInstanceCancelsMeshPrepare) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    LitRenderRig rig(env);
+    REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+    const AuthoredLevel source = rig.scene.Author(true);
+    const ObjectHandle authored = rig.AuthorStaticMesh(source);
+    REQUIRE(!authored.IsNull());
+    LitSpec spec = SpecOf(LitAId, 1);
+    spec.instanceKey = rig.scene.AuthoredKey(authored);
+    rig.resources.meshDesc.texCoordCount = 1;
+    rig.resources.shareLightmapLods = true;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const auto forceLod = [&](int32 lod) noexcept {
+        return IsTrue(rig.scene.world->With<StaticMeshComponent>(
+            rig.scene.FindComponent(spec.instanceKey),
+            [lod](StaticMeshComponent& component) noexcept {
+                // 1이 LOD 0이다.
+                return component.SetForcedLodModel(lod + 1).IsOk();
+            }));
+    };
+    const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+        const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+        return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset) && forceLod(1);
+    });
+    REQUIRE(!level.IsNull());
+    // 준비 요청은 LOD를 고를 view가 있는 장면만 한다.
+    const RenderSceneViewSource views = [](void*, World&, Span<render::ViewDesc> out) noexcept {
+        out[0].id = render::ViewId{SlotHandle{0, 1}};
+        out[0].renderSize = IntVec2(100, 100);
+        out[0].bufferSize = IntVec2(100, 100);
+        out[0].outputSize = IntVec2(100, 100);
+        return 1u;
+    };
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame, true, views));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+    const render::RenderInstanceId unlit = frame.packets[0].changes.adds[0].id;
+
+    REQUIRE(forceLod(0));
+    REQUIRE(rig.Frame(frame, true, views));
+    REQUIRE(frame.packets[0].changes.meshPrepares.Size() == 1u);
+    CHECK(frame.packets[0].changes.meshUpdates.IsEmpty());
+    const SharedPtr<render::RenderMeshPrepareSource> prepare =
+        frame.packets[0].changes.meshPrepares[0].source;
+    REQUIRE((prepare && prepare->IsWaiting()));
+
+    MakeTexturesReady(rig.resources);
+    REQUIRE(rig.Frame(frame, true, views));
+    const render::SceneChangeList& changes = frame.packets[0].changes;
+    CHECK(!prepare->IsWaiting());
+    REQUIRE((changes.adds.Size() == 1u && changes.removes.Size() == 1u));
+    CHECK((changes.meshUpdates.IsEmpty() && changes.meshPrepares.IsEmpty()));
+    CHECK(changes.removes[0] == unlit);
+    CHECK(!changes.adds[0].desc.staticLighting.atlas.IsNull());
+    CHECK(rig.subsystem->FindInstanceLod(changes.adds[0].id) == 0u);
+    CHECK(rig.subsystem->LivePrimitives() == 1u);
+    REQUIRE(rig.subsystem->AttachConnection(nullptr));
 }
 
 // 라이트맵을 받은 인스턴스의 packet이 거부되고 그사이 LOD가 바뀌거나 컴포넌트가 렌더 상태를 다시

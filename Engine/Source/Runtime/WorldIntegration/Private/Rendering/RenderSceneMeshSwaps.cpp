@@ -192,8 +192,12 @@ void RenderSceneSubsystem::CommitMeshSwaps(bool accepted) noexcept {
             if (accepted) {
                 primitive.renewedFrames = primitive.preparedFrames;
             } else {
-                // 렌더러가 받지 못한 요청이다. 다음 packet에 새로 싣는다.
-                primitive.meshPrepare.Reset();
+                // 렌더러가 받지 못한 요청이다. 다음 packet에 새로 싣는다. packet을 만들다
+                // 실패했으면 렌더러가 아직 쥐고 있는 앞 요청일 수 있으므로 거두고 놓는다.
+                if (primitive.meshPrepare) {
+                    primitive.meshPrepare->Cancel();
+                    primitive.meshPrepare.Reset();
+                }
             }
         }
 

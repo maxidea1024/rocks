@@ -303,6 +303,39 @@ TEST(WorldIntegration_MeshPrepareGathersForPathTracing) {
     }
 }
 
+// 다시 요청하는 packet을 만들지 못해도 렌더러가 쥔 앞 요청을 거둔다. 거두지 않으면 앞 LOD로
+// 돌아간 뒤 렌더러가 그 메시의 제거를 거부한다.
+TEST(WorldIntegration_MeshPrepareCancelsRenewalOfFailedPacket) {
+    uint64 attempt = 1;
+    bool lostPacket = false;
+    for (bool failed = true; failed && attempt < MaxFailedAttempts; ++attempt) {
+        PrepareRig rig;
+        rig.renderMode = render::RenderMode::PathTracing;
+        REQUIRE(rig.Show() && rig.ShowSecond());
+        REQUIRE(rig.Force(rig.component, 1) && rig.Force(rig.second, 2) && rig.Step());
+        REQUIRE(rig.requests.Size() == 2);
+        const usize first = rig.requests[0].id == rig.instance ? 0u : 1u;
+        rig.requests[first].source->Finish();
+        REQUIRE(rig.Waits(RenewInterval - 1));
+        REQUIRE(rig.Step() && rig.requests.Size() == 3 && rig.requests[2].source->IsWaiting());
+        REQUIRE(rig.Waits(RenewInterval - 1));
+
+        RenderSceneFrame frame;
+        failed = rig.FailingFrame(attempt, frame);
+        lostPacket = lostPacket || frame.packets.IsEmpty();
+        REQUIRE(rig.Force(rig.component, 0) && rig.Force(rig.second, 0) && rig.Step());
+        for (const PrepareRig::Request& request : rig.requests) {
+            CHECK(!request.source->IsWaiting());
+        }
+
+        REQUIRE(rig.Run(RecoveryFrames));
+        CHECK(rig.Draws(rig.instance, 0) && rig.Draws(rig.secondInstance, 0));
+        CHECK(rig.Users(MeshAsset) == 2);
+    }
+
+    CHECK(lostPacket && attempt < MaxFailedAttempts);
+}
+
 // 하나가 끝나지 않아도 상한 뒤에는 끝난 것만 바꾼다. 남은 것은 끝나면 바로 바뀐다.
 TEST(WorldIntegration_MeshPrepareHoldsForALimitedTime) {
     PrepareRig rig;
