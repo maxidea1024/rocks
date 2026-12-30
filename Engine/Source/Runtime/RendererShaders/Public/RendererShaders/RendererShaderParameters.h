@@ -1271,6 +1271,9 @@ struct alignas(16) SingleLayerWaterCompositeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+    // 수면의 screen-space 반사(32.13.5절 RS9d3d — rgb preExposure 곱, a는 덮는 비율)다. SSR이 없는
+    // view는 1×1 0이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> screenSpaceReflections;
     ForwardLightResources forwardLight;
 };
 
@@ -3084,7 +3087,7 @@ struct alignas(16) ScreenSpaceReflectionConstants {
     shader::ShaderFloat4 prevScaleBias;
     // viewport UV → HZB UV 배율 x·y와 그 역 x·y(UE HZBUvFactorAndInvFactor)다.
     shader::ShaderFloat4 hzbUvFactor;
-    // (세기, RoughnessMaskScale, 노출 보정, velocity 없음 1·있음 0)이다.
+    // (세기, RoughnessMaskScale, 노출 보정, 비트 — 1 velocity 없음, 2 물 픽셀만)이다.
     shader::ShaderFloat4 parameters;
     // 장면 사각형(min x·y, 크기 x·y)이다.
     shader::ShaderInt4 rect;

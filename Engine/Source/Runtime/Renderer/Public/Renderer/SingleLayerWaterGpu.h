@@ -43,8 +43,10 @@ OpenSingleLayerWaterComposite(Allocator& allocator, ShaderSet& shaders,
 
 // view 하나의 합성 pass를 넣는다. lighting은 조명 pass 입력과 같은 자원(장면 색·물까지 그린
 // 깊이·GBuffer A·B·C·광원·sky·capture·공유 상수 — gbufferD·화면 AO는 읽지 않는다)이고
-// depthWithoutWater는 물 pass 앞 깊이 복사본(R32Float)이다. 실패: 열지 않은 셰이더·공유 상수
-// 없음·물 없는 깊이 없음 InvalidArgument, 그래프 arena·파이프라인 오류.
+// depthWithoutWater는 물 pass 앞 깊이 복사본(R32Float)이다. lighting.screenSpaceReflections는
+// 수면의 SSR(32.13.5절 RS9d3d)이고, 그리지 않은 view는 CreateScreenSpaceReflectionsEmptyTexture의
+// 1×1 0이다. 실패: 열지 않은 셰이더·공유 상수 없음·물 없는 깊이 없음·SSR 자리 없음 InvalidArgument,
+// 그래프 arena·파이프라인 오류.
 ROCKS_RENDERER_API Result<void>
 AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                  const SingleLayerWaterCompositeShaders& opened,

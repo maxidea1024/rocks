@@ -543,6 +543,27 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
     }
 }
 
+// screen-space 반사가 추적하는 색과 그 텍스처 크기, view 사각형이다. 색이 비었으면 지난 프레임의
+// 것이 없다.
+struct TracedReflectionSource {
+    GraphTexture color{};
+    IntVec2 size;
+    IntVec2 rectMin;
+    IntVec2 rectSize;
+    float preExposureCorrection = 1.0f;
+
+    // 지난 프레임의 색이 없으면 이번 프레임의 장면 색 current(view와 같은 크기)를 추적한다.
+    TracedReflectionSource OrCurrent(GraphTexture current,
+                                     const RenderViewResult& view) const noexcept {
+        if (!color.IsNull()) {
+            return *this;
+        }
+
+        return TracedReflectionSource{current, view.view.bufferSize, view.view.viewRectMin,
+                                      view.view.renderSize, 1.0f};
+    }
+};
+
 // HZB mip 하나의 dispatch다(pass 람다가 값으로 잡는다).
 struct HzbDispatch {
     graphics::PipelineHandle pipeline;
@@ -15386,6 +15407,71 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // screen-space 반사가 추적할 지난 프레임의 색이다. 불투명 표면과 수면(32.13.5절 RS9d3d)이
+        // 함께 쓰므로 view마다 한 번만 찾는다.
+        TracedReflectionSource ssrSource;
+        bool ssrSourceSearched = false;
+        const auto findSsrSource = [&]() noexcept -> Result<void> {
+            if (ssrSourceSearched || view.historyReset) {
+                return Result<void>::Success();
+            }
+
+            ssrSourceSearched = true;
+            const auto take = [&](const TemporalHistoryEntry& entry,
+                                  const TracedHistory& history) noexcept {
+                if (history.color.IsNull()) {
+                    return;
+                }
+
+                ssrSource.color = history.color;
+                ssrSource.size = history.extent;
+                ssrSource.rectMin = history.rectMin;
+                ssrSource.rectSize = history.rectSize;
+                ssrSource.preExposureCorrection =
+                    entry.preExposure > 0.0f ? view.view.preExposure / entry.preExposure : 1.0f;
+            };
+            // SSR 입력 자리의 머티리얼이 만든 색(51.9.6절 PP6c)이 있으면 TAA history 대신 그것을
+            // 추적한다(UE CustomSSRInput).
+            for (const TemporalHistoryEntry& entry : buffers.previousSsrInput) {
+                if (!(entry.view == view.view.id)) {
+                    continue;
+                }
+
+                auto custom = graph.ImportTexture(entry.handle, "ScreenSpaceReflectionInput");
+                if (!custom) {
+                    return Result<void>::Failure(custom.Error());
+                }
+
+                auto straight = StraightenHistory(graph, cache, entry, custom.Value());
+                if (!straight) {
+                    return Result<void>::Failure(straight.Error());
+                }
+
+                take(entry, straight.Value());
+            }
+
+            if (!ssrSource.color.IsNull()) {
+                return Result<void>::Success();
+            }
+
+            for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
+                // 장면 색 추출(RS10d3 — Forward+ SSR 전용)은 읽지 않는다(UE 데스크톱 SSR은 TAA
+                // history만, 없으면 현재 장면 색).
+                if (!(entry.view == view.view.id) || !entry.temporalAA) {
+                    continue;
+                }
+
+                auto straight = TraceTemporalHistory(graph, cache, entry, importedTemporalHistory);
+                if (!straight) {
+                    return Result<void>::Failure(straight.Error());
+                }
+
+                take(entry, straight.Value());
+            }
+
+            return Result<void>::Success();
+        };
+
         // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB·화면 AO 뒤)이다. Unlit·
         // Wireframe 보기 모드는 조명·반사·subsurface를 그리지 않는다(42.5a절 RN6a — GBuffer pass가
         // 장면 색에 unlit 색을 썼다).
@@ -15815,76 +15901,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                          desc_.screenSpaceReflectionQuality)
                     : ScreenSpaceReflectionQuality::Off;
             if (ssrQuality != ScreenSpaceReflectionQuality::Off) {
-                IntVec2 historySize = view.view.bufferSize;
-                IntVec2 historyRectMin = view.view.viewRectMin;
-                IntVec2 historyRectSize = view.view.renderSize;
-                float correction = 1.0f;
-                GraphTexture traced = output.sceneColor;
-                // SSR 입력 자리의 머티리얼이 만든 색(51.9.6절 PP6c)이 있으면 TAA history 대신
-                // 그것을 추적한다(UE CustomSSRInput).
-                bool customInput = false;
-                for (const TemporalHistoryEntry& entry : buffers.previousSsrInput) {
-                    if (!(entry.view == view.view.id) || view.historyReset) {
-                        continue;
-                    }
-
-                    auto custom = graph.ImportTexture(entry.handle, "ScreenSpaceReflectionInput");
-                    if (!custom) {
-                        return Result<void>::Failure(custom.Error());
-                    }
-
-                    auto straight = StraightenHistory(graph, cache, entry, custom.Value());
-                    if (!straight) {
-                        return Result<void>::Failure(straight.Error());
-                    }
-
-                    if (straight.Value().color.IsNull()) {
-                        continue;
-                    }
-
-                    customInput = true;
-                    traced = straight.Value().color;
-                    historySize = straight.Value().extent;
-                    historyRectMin = straight.Value().rectMin;
-                    historyRectSize = straight.Value().rectSize;
-                    correction =
-                        entry.preExposure > 0.0f ? view.view.preExposure / entry.preExposure : 1.0f;
+                if (auto found = findSsrSource(); !found) {
+                    return found;
                 }
 
-                if (!view.historyReset && !customInput) {
-                    for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
-                        // 장면 색 추출(RS10d3 — Forward+ SSR 전용)은 읽지 않는다(UE 데스크톱 SSR은
-                        // TAA history만, 없으면 현재 장면 색).
-                        if (!(entry.view == view.view.id) || !entry.temporalAA) {
-                            continue;
-                        }
-
-                        auto straight =
-                            TraceTemporalHistory(graph, cache, entry, importedTemporalHistory);
-                        if (!straight) {
-                            return Result<void>::Failure(straight.Error());
-                        }
-
-                        if (straight.Value().color.IsNull()) {
-                            continue;
-                        }
-
-                        traced = straight.Value().color;
-                        historySize = straight.Value().extent;
-                        historyRectMin = straight.Value().rectMin;
-                        historyRectSize = straight.Value().rectSize;
-                        correction = entry.preExposure > 0.0f
-                                         ? view.view.preExposure / entry.preExposure
-                                         : 1.0f;
-                    }
-                }
-
+                // history가 없는 프레임은 현재 장면 색을 추적한다(UE와 같다).
+                const TracedReflectionSource source = ssrSource.OrCurrent(output.sceneColor, view);
                 ScreenSpaceReflectionInputs ssrInputs;
                 const bool velocityMissing = output.velocity.IsNull();
                 ssrInputs.setup = ComputeScreenSpaceReflectionSetup(
                     ssrQuality, view.view.post, view.clipToPrevClip, view.view.viewRectMin,
-                    view.view.renderSize, HzbSizeFor(view.view.renderSize), historySize,
-                    historyRectMin, historyRectSize, correction, velocityMissing);
+                    view.view.renderSize, HzbSizeFor(view.view.renderSize), source.size,
+                    source.rectMin, source.rectSize, source.preExposureCorrection, velocityMissing);
                 ssrInputs.depth = lighting.depth;
                 ssrInputs.gbufferA = lighting.gbufferA;
                 ssrInputs.gbufferB = lighting.gbufferB;
@@ -15893,7 +15921,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 ssrInputs.hzb = finalHzb.furthest;
                 // velocity가 없으면 셰이더가 읽지 않는다(마커) — 같은 크기 자원 자리를 채운다.
                 ssrInputs.velocity = velocityMissing ? lighting.gbufferA : output.velocity;
-                ssrInputs.sceneColor = traced;
+                ssrInputs.sceneColor = source.color;
                 ssrInputs.bufferSize = view.view.bufferSize;
                 ssrInputs.bindings = &bindings;
                 auto traced2 = AddScreenSpaceReflectionsPass(graph, cache, *shaders_,
@@ -15904,7 +15932,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 lighting.screenSpaceReflections = traced2.Value();
                 output.screenSpaceReflections = traced2.Value();
-                output.screenSpaceReflectionTraced = traced;
+                output.screenSpaceReflectionTraced = source.color;
                 if (ssrTemporal) {
                     // SSR 시간 필터(34.2절 RS10c — UE ETAAPassConfig::ScreenSpaceReflections): 직전
                     // 출력이 history, 노출은 직전 노출(cut에도 남는다)이다.
@@ -16908,6 +16936,73 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 물이 깊이를 썼다.
             depthReadCopy = GraphTexture{};
 
+            // 수면의 screen-space 반사(32.13.5절 RS9d3d — UE RenderScreenSpaceReflections의
+            // SINGLE_LAYER_WATER)다. 물 GBuffer와 물 깊이에서 쏘고 물 없는 장면의 HZB에 맞힌다.
+            // 불투명 표면이 추적한 Radia 반사를 쓰는 view도 수면은 이것을 쓴다.
+            const auto addWaterReflections =
+                [&](DeferredLightingInputs& water,
+                    GraphTexture colorWithoutWater) noexcept -> Result<void> {
+                const ScreenSpaceReflectionQuality quality =
+                    view.view.lighting && screenSpaceReflectionsOpen_ && !finalHzb.furthest.IsNull()
+                        ? SelectScreenSpaceReflectionQuality(view.view.post,
+                                                             desc_.screenSpaceReflectionQuality)
+                        : ScreenSpaceReflectionQuality::Off;
+                if (quality == ScreenSpaceReflectionQuality::Off) {
+                    if (ssrEmpty.IsNull()) {
+                        auto empty = CreateScreenSpaceReflectionsEmptyTexture(graph);
+                        if (!empty) {
+                            return Result<void>::Failure(empty.Error());
+                        }
+
+                        ssrEmpty = empty.Value();
+                    }
+
+                    water.screenSpaceReflections = ssrEmpty;
+                    return Result<void>::Success();
+                }
+
+                if (auto found = findSsrSource(); !found) {
+                    return found;
+                }
+
+                if (output.gbufferD.IsNull() && gbufferDEmpty.IsNull()) {
+                    auto empty = CreateGBufferDEmptyTexture(graph);
+                    if (!empty) {
+                        return Result<void>::Failure(empty.Error());
+                    }
+
+                    gbufferDEmpty = empty.Value();
+                }
+
+                const TracedReflectionSource source = ssrSource.OrCurrent(colorWithoutWater, view);
+                const bool velocityMissing = output.velocity.IsNull();
+                ScreenSpaceReflectionInputs inputs;
+                inputs.setup = ComputeScreenSpaceReflectionSetup(
+                    quality, view.view.post, view.clipToPrevClip, view.view.viewRectMin,
+                    view.view.renderSize, HzbSizeFor(view.view.renderSize), source.size,
+                    source.rectMin, source.rectSize, source.preExposureCorrection, velocityMissing);
+                inputs.setup.waterOnly = true;
+                inputs.depth = water.depth;
+                inputs.gbufferA = water.gbufferA;
+                inputs.gbufferB = water.gbufferB;
+                inputs.gbufferC = water.gbufferC;
+                inputs.gbufferD = output.gbufferD.IsNull() ? gbufferDEmpty : output.gbufferD;
+                inputs.hzb = finalHzb.furthest;
+                inputs.velocity = velocityMissing ? water.gbufferA : output.velocity;
+                inputs.sceneColor = source.color;
+                inputs.bufferSize = view.view.bufferSize;
+                inputs.bindings = &bindings;
+                auto traced = AddScreenSpaceReflectionsPass(graph, cache, *shaders_,
+                                                            screenSpaceReflections_, inputs);
+                if (!traced) {
+                    return Result<void>::Failure(traced.Error());
+                }
+
+                water.screenSpaceReflections = traced.Value();
+                output.waterScreenSpaceReflections = traced.Value();
+                return Result<void>::Success();
+            };
+
             // Deferred 반사 합성(32.13절 RS9d3c — UE RenderSingleLayerWaterReflections, Forward+는
             // 물 pass가 반사를 더했다)이다.
             if (deferred && !waterCompositeOpen_) {
@@ -16945,6 +17040,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.viewRectMin = view.view.viewRectMin;
                 lighting.renderSize = view.view.renderSize;
                 lighting.bindings = &bindings;
+                if (auto traced = addWaterReflections(lighting, colorTarget); !traced) {
+                    return traced;
+                }
+
                 if (auto added = AddSingleLayerWaterCompositePass(
                         graph, cache, *shaders_, waterComposite_, lighting, depthTarget);
                     !added) {
