@@ -137,8 +137,10 @@ TEST(Terrain_ExportTilesNames) {
                           {"Alps_x2y2.png", "Alps_x2y2.png"},
                           {"D:/Maps_x0_y0/Alps.png", "D:/Maps_x0_y0/Alps.png"},
                           {"D:/Maps/_x0_y0.png", "D:/Maps/_x0_y0.png"},
-                          // 나눌 수 없는 경로는 그대로다.
-                          {"\\\\?\\D:\\Alps_x0_y0.png", "\\\\?\\D:\\Alps_x0_y0.png"},
+                          // 나눌 수 없는 경로는 그대로다. POSIX에서는 '\\'도 이름 글자라 나뉜다.
+                          {"\\\\?\\D:\\Alps_x0_y0.png", ROCKS_PLATFORM_WINDOWS
+                                                            ? "\\\\?\\D:\\Alps_x0_y0.png"
+                                                            : "\\\\?\\D:\\Alps.png"},
                           {"", ""}};
     for (const Case& one : cases) {
         REQUIRE(TerrainExportTiles::RemovePosition(one.file, path));

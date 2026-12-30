@@ -15,7 +15,7 @@
 | `WebBrowserChromium` | CEF 구현. 모듈 Startup이 등록부에 넣고 Shutdown이 뺀다. Windows·macOS 말고는 빈 구현이라 호스트가 조건 없이 모듈을 적는다 | `CEFWebBrowserWindow` |
 | `Cef`(외부 라이브러리) | C API 헤더(커밋)와 실행 파일 묶음(Release) | `ThirdParty/CEF3` |
 
-호스트는 다음 순서로 잇는다. 등록부를 `HostServices`에 올린다. 모듈을 띄운다. 렌더러가 있는 Application에 `WebBrowserPresenter::Attach`를 부른다. 내릴 때는 Application을 닫은 뒤 모듈을 내린다. UiDemo(`DemoWebBrowsers`, "Web Browser" 탭)와 Sandbox(`SandboxGameHud::AttachWebBrowsers`)가 이렇게 한다. Presenter가 없으면 요소는 바탕만 그린다. Rocks Strata는 위젯 형식만 등록하고 페이지는 아직 띄우지 않는다.
+호스트는 다음 순서로 잇는다. 등록부를 `HostServices`에 올린다. 모듈을 띄운다. 렌더러가 있는 Application에 `WebBrowserPresenter::Attach`를 부른다. 루트를 놓기 전이든 뒤든 된다. 내릴 때는 Application을 닫은 뒤 모듈을 내린다. UiDemo(`DemoWebBrowsers`, "Web Browser" 탭)와 Sandbox(`SandboxGameHud::AttachWebBrowsers`)가 이렇게 한다. Presenter가 없으면 요소는 바탕만 그린다. Rocks Strata는 위젯 형식만 등록하고 페이지는 아직 띄우지 않는다.
 
 ### 54.2 요소와 위젯
 
@@ -45,7 +45,7 @@ macOS는 프레임워크와 그 실행 파일 이름을 `Chromium`으로 바꾼�
 ### 54.5 시험
 
 - `UiWebBrowser/Tests`: 가짜 엔진으로 요소·위젯의 배치, 입력, 알림 순서, 다시 붙이기를 본다.
-- `WebBrowserChromium/Tests`: 진짜 CEF로 페이지를 열고 화소와 클릭·글자 입력 결과를 본다.
+- `WebBrowserChromium/Tests`: 진짜 CEF로 페이지를 열고 화소와 클릭·글자·Backspace 입력 결과를 본다. Windows x64와 macOS arm64에서 돌렸다.
 
 ### 54.6 남은 일
 

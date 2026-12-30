@@ -45,8 +45,8 @@ bool IsSameFolder(StringView left, StringView right) noexcept {
 
 // 폴더 하나의 항목을 모은다.
 struct FolderListing {
-    explicit FolderListing(Allocator& allocator) noexcept
-        : folder(allocator), folders(allocator), link(allocator) {
+    FolderListing(platform::FileSystem& fileSystem, Allocator& allocator) noexcept
+        : files(fileSystem), folder(allocator), folders(allocator), link(allocator) {
     }
 
     static bool Visit(const platform::DirectoryEntry& entry, void* context) noexcept {
@@ -62,8 +62,9 @@ struct FolderListing {
             return true;
         }
 
-        // 파일 링크는 빌드 도구도 막지 않는다.
-        if (entry.info.type != platform::FileType::Directory) {
+        // 링크가 아닌 파일은 볼 일이 없다. 링크의 type은 OS마다 달라(POSIX는 폴더 링크도
+        // Directory가 아니다) 아래에서 대상을 본다.
+        if (entry.info.type != platform::FileType::Directory && !entry.info.isLink) {
             return true;
         }
 
@@ -89,6 +90,14 @@ struct FolderListing {
         }
 
         if (entry.info.isLink) {
+            // 파일 링크는 빌드 도구도 막지 않는다. 대상이 없는 링크도 폴더가 아니다.
+            platform::FileInfo target;
+            if (entry.info.type != platform::FileType::Directory &&
+                (!files.Stat(child.View().Data(), child.ByteCount(), target) ||
+                 target.type != platform::FileType::Directory)) {
+                return true;
+            }
+
             // 이 폴더가 패키지면 안의 링크는 여기서 볼 일이 아니다. 다 모은 뒤에 정한다.
             if (link.IsEmpty()) {
                 link = Move(child);
@@ -105,6 +114,7 @@ struct FolderListing {
         return true;
     }
 
+    platform::FileSystem& files;
     String folder;
     usize rootBytes = 0;
     StringView skip;
@@ -144,7 +154,7 @@ Result<bool> CollectPackageFolders(platform::FileSystem& files, StringView proje
 
     while (!pending.IsEmpty()) {
         auto next = pending.TryPopBack();
-        FolderListing listing(allocator);
+        FolderListing listing(files, allocator);
         listing.folder = Move(next.Value());
         listing.rootBytes = project.ByteCount();
         listing.skip = skip;

@@ -46,7 +46,7 @@ index 0000000..052dcb8
 +
 +} // namespace rocks_vhacd
 diff --git a/include/VHACD.h b/include/VHACD.h
-index 6c8b869..ad80834 100644
+index 6c8b869..ebfabd8 100644
 --- a/include/VHACD.h
 +++ b/include/VHACD.h
 @@ -993,8 +993,8 @@ public:
@@ -154,6 +154,15 @@ index 6c8b869..ad80834 100644
  
  VoxelHull::VoxelHull(const VoxelHull& parent,
                       SplitAxis axis,
+@@ -7048,7 +7059,7 @@ void VHACDImpl::Release()
+     delete this;
+ }
+ 
+-bool VHACDImpl::ComputeCenterOfMass(double centerOfMass[3]) const
++bool VHACDImpl::ComputeCenterOfMass(double centerOfMass [[maybe_unused]][3]) const
+ {
+     bool ret = false;
+ 
 @@ -7197,28 +7208,28 @@ void VHACDImpl::CopyInputMesh(const std::vector<VHACD::Vertex>& points,
      m_recipScale = m_scale > double(0.0) ? double(1.0) / m_scale : double(0.0);
  

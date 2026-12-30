@@ -204,7 +204,7 @@ public:
 
     ~MeshThumbnailJob() noexcept override {
         if (desc_.showsBones) {
-            if (auto* lines = stage_.GetWorld().GetSubsystem<LineBatchSubsystem>()) {
+            if (auto* lines = stage_.GetWorld().template GetSubsystem<LineBatchSubsystem>()) {
                 lines->FlushPersistent();
             }
         }

@@ -1,6 +1,7 @@
 #include "StateTreeBindingTestSupport.h"
 #include "StateTreeExecTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/PlatformMath.h>
@@ -190,9 +191,13 @@ TEST(StateTreeBinding_ExecValues) {
     TestDerivedContextValue derived;
     derived.value = DerivedValue;
     derived.extra = DerivedExtra;
-    // 하위 객체 주소가 달라야 reflectedBase 변환을 빠뜨린 것을 잡는다.
-    REQUIRE(static_cast<const void*>(static_cast<const TestContextValue*>(&derived)) !=
-            static_cast<const void*>(&derived));
+    // 하위 객체 주소가 달라야 reflectedBase 변환을 빠뜨린 것을 잡는다. 비리플렉션 base는 비어
+    // 있어야 하므로(생성 코드가 단언한다) Itanium ABI에서는 두 주소가 늘 같다.
+    if (ROCKS_PLATFORM_WINDOWS) {
+        REQUIRE(static_cast<const void*>(static_cast<const TestContextValue*>(&derived)) !=
+                static_cast<const void*>(&derived));
+    }
+
     state_tree_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
     ExecRun run(built.Value(), allocator);

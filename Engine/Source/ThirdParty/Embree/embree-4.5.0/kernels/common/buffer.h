@@ -48,7 +48,7 @@ namespace embree
       device->refInc();
     }
 
-    Buffer(Device* device, size_t numBytes_in, void* ptr_in, void* dptr_in)
+    Buffer(Device* device, size_t numBytes_in, void* ptr_in, void* dptr_in [[maybe_unused]])
       : device(device), numBytes(numBytes_in)
     {
 #if defined(EMBREE_SYCL_SUPPORT)
@@ -210,7 +210,7 @@ namespace embree
 #endif
     }
 
-    __forceinline void setNeedsCommit(bool isModified = true) {
+    __forceinline void setNeedsCommit(bool isModified [[maybe_unused]] = true) {
 #if defined(EMBREE_SYCL_SUPPORT)
       modified = isModified;
 #endif

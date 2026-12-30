@@ -500,7 +500,9 @@ try
     try
     {
         using var child = Process.GetProcessById(childId);
-        childAlive = !child.HasExited;
+        // 강제로 끝난 손자는 부모가 먼저 죽어 init(launchd)이 거둘 때까지 프로세스 목록에 남는다(맥에서 약 1ms). 가짜 손자는 스스로 끝나지
+        // 않으므로, 죽지 않았으면 기다려도 남아 있다.
+        childAlive = !child.WaitForExit(TimeSpan.FromSeconds(5));
     }
     catch (ArgumentException)
     {

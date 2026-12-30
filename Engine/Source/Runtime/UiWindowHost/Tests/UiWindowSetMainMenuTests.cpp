@@ -319,8 +319,8 @@ TEST(UiWindowHost_RemovedWindowDropsItsMenuAccelerators) {
     CHECK(second.opens == 0);
 }
 
-// 메뉴 없이 더한 창은 주 창 공장(SetMainMenu)을 부르지 않는다: OS 테두리면 내용이 그대로 루트다
-// (33.21절 2). OS 테두리 창에 메뉴가 있으면 메뉴 줄이 내용 위에 들어 루트가 바뀐다.
+// 메뉴 없이 더한 창은 주 창 공장(SetMainMenu)을 부르지 않는다: OS 테두리면 루트(팝업 호스트)에
+// 내용만 든다(33.21절 2). OS 테두리 창에 메뉴가 있으면 메뉴 줄이 내용 위에 든다.
 TEST(UiWindowHost_WindowWithoutMenuKeepsItsFrame) {
     MainMenuBench bench;
     REQUIRE(bench.RegisterIcons());
@@ -339,7 +339,14 @@ TEST(UiWindowHost_WindowWithoutMenuKeepsItsFrame) {
 
     auto plain = bench.AddWindow(platform::WindowFrame::System, plainContent.Value(), fake);
     REQUIRE(plain);
-    CHECK(plain.Value()->App().GetRoot().Get() == plainContent.Value().Get());
+    CHECK(plainContent.Value()->Parent() == plain.Value()->App().GetRoot().Get());
+    CHECK(CountMenuProbes(*plain.Value()->App().GetRoot()) == 0);
+    // 주 메뉴가 없는 OS 테두리 창에서도 내용의 콤보·문맥 메뉴가 팝업 층을 붙인다.
+    auto layer = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(layer);
+    CHECK(plainContent.Value()->AttachPopupLayer(
+        {layer.Value(), plainContent.Value(), [](Element&) noexcept {}}));
+    CHECK(layer.Value()->Parent() == plain.Value()->App().GetRoot().Get());
     // 직접 그린 테두리 창은 제목 막대가 생기지만 그 안에 메뉴 자리가 없다.
     auto custom = bench.AddWindow(platform::WindowFrame::Custom, customContent.Value(), fake);
     REQUIRE(custom);

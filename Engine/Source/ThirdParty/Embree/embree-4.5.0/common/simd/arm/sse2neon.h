@@ -670,9 +670,9 @@ FORCE_INLINE void _sse2neon_smp_mb(void)
  * fp0 is the same for fp0 of result.
  */
 #if defined(__aarch64__)
-#define _MN_SHUFFLE(fp3,fp2,fp1,fp0) ( (uint8x16_t){ (((fp3)*4)+0), (((fp3)*4)+1), (((fp3)*4)+2), (((fp3)*4)+3),  (((fp2)*4)+0), (((fp2)*4)+1), (((fp2)*4)+\
+#define _MN_SHUFFLE(fp3,fp2,fp1,fp0) ( uint8x16_t{ (((fp3)*4)+0), (((fp3)*4)+1), (((fp3)*4)+2), (((fp3)*4)+3),  (((fp2)*4)+0), (((fp2)*4)+1), (((fp2)*4)+\
 2), (((fp2)*4)+3),  (((fp1)*4)+0), (((fp1)*4)+1), (((fp1)*4)+2), (((fp1)*4)+3),  (((fp0)*4)+0), (((fp0)*4)+1), (((fp0)*4)+2), (((fp0)*4)+3) } )
-#define _MF_SHUFFLE(fp3,fp2,fp1,fp0) ( (uint8x16_t){ (((fp3)*4)+0), (((fp3)*4)+1), (((fp3)*4)+2), (((fp3)*4)+3),  (((fp2)*4)+0), (((fp2)*4)+1), (((fp2)*4)+\
+#define _MF_SHUFFLE(fp3,fp2,fp1,fp0) ( uint8x16_t{ (((fp3)*4)+0), (((fp3)*4)+1), (((fp3)*4)+2), (((fp3)*4)+3),  (((fp2)*4)+0), (((fp2)*4)+1), (((fp2)*4)+\
 2), (((fp2)*4)+3),  (((fp1)*4)+16+0), (((fp1)*4)+16+1), (((fp1)*4)+16+2), (((fp1)*4)+16+3),  (((fp0)*4)+16+0), (((fp0)*4)+16+1), (((fp0)*4)+16+2), (((fp0)*\
 4)+16+3) } )
 #elif defined(_M_ARM64)
@@ -9457,7 +9457,7 @@ static uint16_t _sse2neon_cmp_word_equal_each(__m128i a,
  * vextq on mtx_T gives: result[i] = mtx_T[0][i] & mtx_T[1][i+1] & ...
  *                                 = mtx[i][0] & mtx[i+1][1] & ... (correct!)
  */
-static uint16_t _sse2neon_aggregate_equal_ordered_8x16(int bound,
+static uint16_t _sse2neon_aggregate_equal_ordered_8x16(int bound [[maybe_unused]],
                                                        int la,
                                                        int lb,
                                                        __m128i mtx[16])
@@ -9631,7 +9631,7 @@ static uint16_t _sse2neon_aggregate_equal_ordered_8x16(int bound,
  * Vectorization approach: transpose matrix FIRST, then apply masking to
  * transposed matrix, then use vextq diagonal extraction.
  */
-static uint16_t _sse2neon_aggregate_equal_ordered_16x8(int bound,
+static uint16_t _sse2neon_aggregate_equal_ordered_16x8(int bound [[maybe_unused]],
                                                        int la,
                                                        int lb,
                                                        __m128i mtx[16])

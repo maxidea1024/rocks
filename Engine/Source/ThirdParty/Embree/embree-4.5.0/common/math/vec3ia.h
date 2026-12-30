@@ -22,7 +22,7 @@ namespace embree
   {
     ALIGNED_STRUCT_(16);
 
-    union {
+    __extension__ union {
       __m128i m128;
       struct { int x,y,z; };
     };
