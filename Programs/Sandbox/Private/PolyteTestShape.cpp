@@ -23,7 +23,8 @@ bool PolyteTestShape::MakeSphere(uint32 rings, uint32 slices) noexcept {
     if (!positions.TryResize(vertexCount) || !normals.TryResize(vertexCount) ||
         !tangents.TryResize(vertexCount) || !binormalSigns.TryResize(vertexCount) ||
         !texCoords.TryResize(vertexCount * TexCoordChannels) || !colors.TryResize(vertexCount) ||
-        !indices.TryReserve(triangles * 3) || !sections.TryReserve(triangles)) {
+        !heights.TryResize(vertexCount) || !indices.TryReserve(triangles * 3) ||
+        !sections.TryReserve(triangles)) {
         return false;
     }
 
@@ -39,6 +40,7 @@ bool PolyteTestShape::MakeSphere(uint32 rings, uint32 slices) noexcept {
             normals[at] =
                 Vec3(math::Cos(around) * width, math::Sin(around) * width, math::Cos(polar));
             positions[at] = normals[at] * 100.0f;
+            heights[at] = normals[at].z;
             tangents[at] = Vec3(-math::Sin(around), math::Cos(around), 0.0f);
             binormalSigns[at] = -1.0f;
             texCoords[at] = Vec2(static_cast<float>(slice) / static_cast<float>(slices), down);
@@ -72,7 +74,8 @@ bool PolyteTestShape::MakeLeaves(uint32 count, float size) noexcept {
     if (!positions.TryResize(vertexCount) || !normals.TryResize(vertexCount) ||
         !tangents.TryResize(vertexCount) || !binormalSigns.TryResize(vertexCount) ||
         !texCoords.TryResize(vertexCount * TexCoordChannels) || !colors.TryResize(vertexCount) ||
-        !indices.TryReserve(usize{count} * 6) || !sections.TryReserve(usize{count} * 2)) {
+        !heights.TryResize(vertexCount) || !indices.TryReserve(usize{count} * 6) ||
+        !sections.TryReserve(usize{count} * 2)) {
         return false;
     }
 
@@ -103,6 +106,7 @@ bool PolyteTestShape::MakeLeaves(uint32 count, float size) noexcept {
             const usize at = usize{first} + corner;
             positions[at] = center + tangent * ((uv.x - 0.5f) * size) + up * ((uv.y - 0.5f) * size);
             normals[at] = normal;
+            heights[at] = center.z * 0.01f;
             tangents[at] = tangent;
             binormalSigns[at] = -1.0f;
             texCoords[at] = uv;
@@ -124,6 +128,53 @@ bool PolyteTestShape::MakeLeaves(uint32 count, float size) noexcept {
     return true;
 }
 
+bool PolyteTestShape::MakeTwoSided(const PolyteTestShape& leaves) noexcept {
+    const uint32 count = leaves.VertexCount();
+    // 뒷면의 정점은 앞면의 정점 뒤에 같은 차례로 놓인다.
+    const usize total = usize{count} * 2;
+    const usize influences = leaves.bones.Size();
+    if (!positions.TryResize(total) || !normals.TryResize(total) || !tangents.TryResize(total) ||
+        !binormalSigns.TryResize(total) || !texCoords.TryResize(total * TexCoordChannels) ||
+        !colors.TryResize(total) || !heights.TryResize(total) || !bones.TryResize(influences * 2) ||
+        !boneWeights.TryResize(influences * 2) || !indices.TryReserve(leaves.indices.Size() * 2) ||
+        !sections.TryReserve(leaves.sections.Size() * 2)) {
+        return false;
+    }
+
+    for (usize at = 0; at < total; ++at) {
+        const usize from = at % count;
+        const float side = at < count ? 1.0f : -1.0f;
+        positions[at] = leaves.positions[from];
+        normals[at] = leaves.normals[from] * side;
+        tangents[at] = leaves.tangents[from];
+        binormalSigns[at] = leaves.binormalSigns[from] * side;
+        colors[at] = leaves.colors[from];
+        heights[at] = leaves.heights[from];
+        for (usize channel = 0; channel < TexCoordChannels; ++channel) {
+            texCoords[channel * total + at] = leaves.texCoords[channel * count + from];
+        }
+    }
+
+    for (usize at = 0; at < influences * 2; ++at) {
+        bones[at] = leaves.bones[at % influences];
+        boneWeights[at] = leaves.boneWeights[at % influences];
+    }
+
+    for (usize triangle = 0; triangle < leaves.sections.Size(); ++triangle) {
+        const uint32* const corners = &leaves.indices[triangle * 3];
+        const uint32 both[6] = {corners[0],         corners[1],         corners[2],
+                                corners[0] + count, corners[2] + count, corners[1] + count};
+        for (const uint32 corner : both) {
+            (void)indices.TryPushBack(corner);
+        }
+
+        (void)sections.TryPushBack(leaves.sections[triangle]);
+        (void)sections.TryPushBack(leaves.sections[triangle]);
+    }
+
+    return true;
+}
+
 bool PolyteTestShape::AddBones() noexcept {
     const usize influences = positions.Size() * InfluencesPerVertex;
     if (!bones.TryResize(influences) || !boneWeights.TryResize(influences)) {
@@ -134,7 +185,7 @@ bool PolyteTestShape::AddBones() noexcept {
     constexpr uint16 WeightSum = 255;
     for (usize vertex = 0; vertex < positions.Size(); ++vertex) {
         const float place =
-            math::Clamp((normals[vertex].z * 0.5f + 0.5f) * Spans, 0.0f, static_cast<float>(Spans));
+            math::Clamp((heights[vertex] * 0.5f + 0.5f) * Spans, 0.0f, static_cast<float>(Spans));
         const uint32 span = math::Min(static_cast<uint32>(place), Spans - 1u);
         const float t = place - static_cast<float>(span);
         const float left = 1.0f - t;

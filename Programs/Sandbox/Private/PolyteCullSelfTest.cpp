@@ -5,6 +5,7 @@
 #if SANDBOX_POLYTE_BUILD
 #include "PolyteTestMesh.h"
 #include "PolyteTestRenderer.h"
+#include "PolyteTestSkin.h"
 #include "PolyteTestSpline.h"
 #include "SandboxShaders.h"
 #include <Base/InitializerList.h>
@@ -89,11 +90,13 @@ public:
     PolyteCullRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
                   render::ShaderSet& shaders) noexcept
         : test_(test), renderer_(test, device, allocator, shaders), culling_(allocator),
-          scene_(allocator), groups_(allocator), custom_(allocator), candidates_(allocator),
-          allocator_(allocator) {
+          scene_(allocator), groups_(allocator), custom_(allocator), skin_(allocator),
+          candidates_(allocator), allocator_(allocator) {
     }
 
-    bool Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small) noexcept;
+    // skinned면 large가 스킨 메시이고 그 인스턴스들의 본이 움직인다.
+    bool Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small,
+              bool skinned = false) noexcept;
     // 한 프레임을 돌리고 GPU가 고른 것을 out에 읽는다.
     bool Step(const PolyteCullCase& drawn, PolyteCullResult& out) noexcept;
     // 읽은 것을 CPU 기준과 견준다. 고른 수를 돌려준다.
@@ -134,12 +137,14 @@ private:
     Array<ShaderFloat4> groups_;
     // 휘는 구들의 값이다(구마다 SplineMeshElementCount개).
     Array<ShaderFloat4> custom_;
+    // 스킨 다발이 없으면 비었다.
+    PolyteTestSkin skin_;
     Array<render::PolyteCullCandidate> candidates_;
     Allocator& allocator_;
 };
 
-bool PolyteCullRun::Open(render::ShaderSet& shaders, PolyteTestMesh& large,
-                         PolyteTestMesh& small) noexcept {
+bool PolyteCullRun::Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small,
+                         bool skinned) noexcept {
     views_[0] = MakePolyteTestView(false);
     views_[1] = MakePolyteTestView(true);
     // 첫 view는 자기 카메라, 둘째 view는 그림자처럼 다른 카메라 둘에서 거리를 잰다.
@@ -150,7 +155,7 @@ bool PolyteCullRun::Open(render::ShaderSet& shaders, PolyteTestMesh& large,
                      static_cast<float>(PolyteTestForward.y) * SecondCullCameraAhead, 0.0f, 0.0f};
     return test_.Check(culling_.Open(shaders).IsOk(), "the culling shaders open") &&
            renderer_.Track(0, large) && renderer_.Track(1, small) &&
-           test_.Check(AddInstances(), "the instances are written");
+           test_.Check((!skinned || skin_.Fill()) && AddInstances(), "the instances are written");
 }
 
 bool PolyteCullRun::AddInstances() noexcept {
@@ -227,6 +232,11 @@ bool PolyteCullRun::AddInstances() noexcept {
             return false;
         }
 
+        if (!skin_.Values().IsEmpty() && instance.mesh == large) {
+            // 하나는 자세가 없다. 처음 모양으로 골라야 한다.
+            PolyteTestSkin::Attach(scene_, row == 1 ? PolyteTestPose::None : PolyteTestPose::Moved);
+        }
+
         scene_[usize{row} * render::GpuSceneInstanceFloat4Count +
                render::GpuSceneBoundsExtentFloat4]
             .w = static_cast<float>(instance.group);
@@ -288,7 +298,10 @@ bool PolyteCullRun::AddPasses(const render::SceneGpuFrame& frame, const PolyteCu
     auto groups = render::UploadFloat4Buffer(frame.graph, groups_.View(), "PolyteTestGroups");
     auto custom = render::UploadFloat4Buffer(frame.graph, custom_.View(), "PolyteTestCurves");
     Array<render::PolyteCullCandidate> candidates(allocator_);
-    bool ok = scene.IsOk() && groups.IsOk() && custom.IsOk();
+    auto skin = skin_.Values().IsEmpty()
+                    ? Result<render::GraphBufferView>::Success(render::GraphBufferView{})
+                    : render::UploadFloat4Buffer(frame.graph, skin_.Values(), "PolyteTestSkin");
+    bool ok = scene.IsOk() && groups.IsOk() && custom.IsOk() && skin.IsOk();
     for (const render::PolyteCullCandidate& candidate : candidates_) {
         if (candidate.view >= drawn.firstView &&
             candidate.view < drawn.firstView + drawn.viewCount) {
@@ -320,6 +333,7 @@ bool PolyteCullRun::AddPasses(const render::SceneGpuFrame& frame, const PolyteCu
     }
 
     inputs.scene = scene.Value();
+    inputs.skin = skin.Value();
     inputs.instanceGroups = groups.Value();
     inputs.instanceCustomData = custom.Value();
     inputs.meshes = renderer_.Binding();
@@ -414,6 +428,7 @@ render::PolyteCullReferenceInputs PolyteCullRun::ReferenceInputs() const noexcep
     inputs.tables.meshes = streaming.MeshRows();
     inputs.tables.leaves = streaming.Leaves();
     inputs.scene = scene_.View();
+    inputs.skin = skin_.Values();
     inputs.instanceGroups = groups_.View();
     inputs.instanceCustomData = custom_.View();
     inputs.candidates = candidates_.View();
@@ -718,7 +733,32 @@ uint32 RunPolyteCullChecks(const char* name, graphics::Device& device,
         run.Close();
     }
 
-    (void)test.Check(large.IsReleased() && small.IsReleased(),
+    // 본이 움직이는 잎 다발이다. 가까운 것도 voxel로 보게 거칠게 고른다.
+    PolyteTestShape leaves(allocator);
+    PolyteTestMesh bundle(allocator);
+    PolyteVoxelSettings voxels;
+    voxels.enabled = true;
+    voxels.level = 1;
+    if (test.Check(leaves.MakeLeaves(3000, 12.0f) && leaves.AddBones() &&
+                       bundle.BuildVoxels(leaves, voxels),
+                   "the skinned voxel mesh is built")) {
+        PolyteCullRun run(test, device, allocator, *set);
+        if (run.Open(*set, bundle, small, true)) {
+            render::PolyteSettings settings;
+            settings.maxPixelsPerEdge = 4.0f;
+            settings.loadAllPages = true;
+            run.Renderer().SetSettings(settings);
+            RunPolyteCullCases(test, run, allocator);
+            PolyteCullResult result(allocator);
+            (void)test.Check(run.Step(PolyteCullCase{}, result) &&
+                                 result.state[layout::PolyteStateVoxelClusters] != 0,
+                             "the skinned bundles are chosen as voxels");
+        }
+
+        run.Close();
+    }
+
+    (void)test.Check(large.IsReleased() && small.IsReleased() && bundle.IsReleased(),
                      "the renderer released every source");
     (void)test.Check(device.ValidationErrorCount() == validationBefore, "no validation errors");
     return test.failures;

@@ -13505,7 +13505,8 @@ struct PolyteSceneMesh {
 bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
                          Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
                          PolyteScenePushed ordinary, PolyteSceneMesh& out) noexcept {
-    const bool skinned = kind == PolyteSceneMeshKind::Skinned;
+    const bool skinned = PolyteSceneIsSkinned(kind);
+    const bool leaves = PolyteSceneHasLeaves(kind);
     const bool baked = kind == PolyteSceneMeshKind::Baked;
     const bool displaced = baked || kind == PolyteSceneMeshKind::Displaced;
     // 변위를 볼 구는 삼각형의 변이 화면에서 16픽셀쯤이라, 나누지 않으면 눈에 띄게 다르다. 가까운
@@ -13520,11 +13521,23 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
     }
 
     Array<PolyteSceneVertex> vertices(allocator);
-    if ((!displaced && !shape.MakeSphere(64, 128)) || (skinned && !shape.AddBones()) ||
-        !out.polyte.Build(baked       ? pushed
-                          : displaced ? coarse
-                                      : shape,
-                          explicitTangents)) {
+    if ((leaves && !shape.MakeLeaves(3000, 12.0f)) ||
+        (!leaves && !displaced && !shape.MakeSphere(64, 128)) || (skinned && !shape.AddBones())) {
+        return false;
+    }
+
+    if (leaves) {
+        PolyteVoxelSettings voxels;
+        voxels.enabled = true;
+        voxels.level = 1;
+        // 보통 메시에는 잎의 뒷면을 더한다. voxel은 어느 쪽에서 보아도 잎을 덮는다.
+        PolyteTestShape faces(allocator);
+        if (!out.polyte.BuildVoxels(shape, voxels) || !faces.MakeTwoSided(shape)) {
+            return false;
+        }
+
+        shape = Move(faces);
+    } else if (!out.polyte.Build(baked ? pushed : displaced ? coarse : shape, explicitTangents)) {
         return false;
     }
 
@@ -13616,7 +13629,7 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
 render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
                                              const render::RenderMeshPolyteDesc& polyte,
                                              bool drawsPolyte) noexcept {
-    const bool skinned = mesh.kind == PolyteSceneMeshKind::Skinned;
+    const bool skinned = PolyteSceneIsSkinned(mesh.kind);
     render::RenderMeshDesc desc;
     // 영향 둘은 스킨 메시만 가진다.
     desc.streams = Span<const render::RenderVertexStreamDesc>(mesh.streams, skinned ? 7u : 5u);
@@ -13647,6 +13660,12 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, PolyteSceneM
                                              uint32 object, uint32 section) noexcept {
     if (object >= PolyteSceneObjects) {
         return EngineDefaultMaterialId;
+    }
+
+    if (PolyteSceneHasLeaves(meshes)) {
+        return section == 0 && scene == PolyteSceneCase::Still
+                   ? MaterialIdOf(TestMaterial::PolyteAttributes)
+                   : EngineDefaultMaterialId;
     }
 
     if (meshes == PolyteSceneMeshKind::Displaced && section == 0) {
@@ -13874,6 +13893,10 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     render::RenderMaterialId sectionMaterials[PolyteSceneMaxInstances]
                                              [PolyteTestShape::SectionCount];
     const uint32 instanceCount = PolyteSceneInstanceCount(run.scene);
+    // 제 메시를 쓰는 벽은 스킨 메시가 아니다.
+    const uint32 skinnedCount = !PolyteSceneIsSkinned(run.meshes)    ? 0u
+                                : PolyteSceneWallHasMesh(run.meshes) ? PolyteSceneObjects
+                                                                     : instanceCount;
     const PolyteSceneGroups groups(run.scene);
     // 묶음의 자리는 저마다 인스턴스다. 거리 밖의 자리도 후보와 Radia 카드에는 든다.
     const uint32 drawnCount = instanceCount * (run.groups ? PolyteSceneGroupSlots : 1u);
@@ -13966,7 +13989,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
         instance.desc.mesh = meshAdds[index % meshCount].id;
-        if (run.meshes == PolyteSceneMeshKind::Skinned) {
+        if (index < skinnedCount) {
             instance.desc.kind = render::RenderInstanceKind::SkinnedMesh;
         }
 
@@ -14013,7 +14036,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         render::RendererFramePacket packet;
         packet.scene = PolyteSceneId;
         const uint32 phase = step % PolyteScenePeriod;
-        const render::ViewDesc view = MakePolyteSceneView(run.scene, phase);
+        const render::ViewDesc view = MakePolyteSceneView(run, phase);
         packet.views = Span<const render::ViewDesc>(&view, 1);
         // hit proxy는 집기 요청이 있는 프레임에만 그린다.
         render::EditorPickRequest pick;
@@ -14024,9 +14047,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             packet.editorPicks = Span<const render::EditorPickRequest>(&pick, 1);
         }
 
-        if (run.meshes == PolyteSceneMeshKind::Skinned &&
-            (step == 0 || run.scene == PolyteSceneCase::Moving)) {
-            for (uint32 index = 0; index < instanceCount; ++index) {
+        if (skinnedCount != 0 && (step == 0 || run.scene == PolyteSceneCase::Moving)) {
+            for (uint32 index = 0; index < skinnedCount; ++index) {
                 poses[index] = PolyteScenePoseOf(run.scene, index, phase);
                 skinPoses[index].id = instances[index].id;
                 skinPoses[index].bones = Span<const render::RenderSkinBone>(
@@ -14034,7 +14056,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 skinPoses[index].teleport = step == 0;
             }
 
-            packet.changes.skinPoses = Span<const render::RenderSkinPose>(skinPoses, instanceCount);
+            packet.changes.skinPoses = Span<const render::RenderSkinPose>(skinPoses, skinnedCount);
         }
 
         if (step == 0) {
@@ -14096,6 +14118,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             finished = ok && phase == PolyteScenePeriod - 1 && (!polyte || loaded);
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
+                images.voxelClusters = gpu.PolyteStatisticsNow().culling.voxelClusters;
                 const render::RenderViewResult& drawn = renderer.Views()[0];
                 const uint32 binCount = PolyteSceneBinCount(run);
                 Check(drawn.polyte.candidates.Size() == (polyte ? drawnCount : 0u) &&
@@ -14256,6 +14279,8 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
 
         if (skipped) {
             printf("    scene PY: skipped %s, the device cannot draw it\n", run.name);
+        } else if (drawn && PolyteSceneHasLeaves(kind)) {
+            CheckPolyteSceneLeaves(polyte, ordinary, run, &Check);
         } else if (drawn) {
             CheckPolyteScene(polyte, ordinary, run, &Check);
             if (run.scene == PolyteSceneCase::Editor) {
@@ -35796,8 +35821,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 // 그림(9.9절).
                 if (MaterialSceneSelected("PY")) {
                     constexpr PolyteSceneMeshKind PolyteMeshKinds[] = {
-                        PolyteSceneMeshKind::Static, PolyteSceneMeshKind::Skinned,
-                        PolyteSceneMeshKind::Displaced, PolyteSceneMeshKind::Baked};
+                        PolyteSceneMeshKind::Static,    PolyteSceneMeshKind::Skinned,
+                        PolyteSceneMeshKind::Displaced, PolyteSceneMeshKind::Baked,
+                        PolyteSceneMeshKind::Leaves,    PolyteSceneMeshKind::SkinnedLeaves};
                     for (const PolyteSceneMeshKind kind : PolyteMeshKinds) {
                         RunPolyteScene(device, allocator, handles, *resources.Shaders(),
                                        *resources.ProjectShaders(),

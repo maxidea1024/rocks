@@ -5,6 +5,7 @@
 #if SANDBOX_POLYTE_BUILD
 #include "PolyteTestMesh.h"
 #include "PolyteTestRenderer.h"
+#include "PolyteTestSkin.h"
 #include "PolyteTestSpline.h"
 #include "SandboxShaders.h"
 #include <Base/InitializerList.h>
@@ -72,6 +73,8 @@ struct RasterCase {
     bool voxels = false;
     // PolyteSettings::maxPixelsPerEdge다. 크면 가까운 다발도 voxel이고 voxel 하나가 여러 픽셀이다.
     float pixelsPerEdge = 1.0f;
+    // 다발마다 본이 움직인다(10.4.4절). 두 메시가 모두 스킨 메시다.
+    bool skinned = false;
 };
 
 struct RasterImage {
@@ -89,8 +92,8 @@ public:
     PolyteRasterRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
                     render::ShaderSet& shaders) noexcept
         : test_(test), renderer_(test, device, allocator, shaders), culling_(allocator),
-          raster_(allocator), scene_(allocator), custom_(allocator), candidates_(allocator),
-          instances_(allocator), allocator_(allocator) {
+          raster_(allocator), scene_(allocator), custom_(allocator), skin_(allocator),
+          candidates_(allocator), instances_(allocator), allocator_(allocator) {
     }
 
     bool Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small) noexcept;
@@ -126,6 +129,7 @@ private:
     Array<ShaderFloat4> scene_;
     // 휘는 구들의 값이다.
     Array<ShaderFloat4> custom_;
+    PolyteTestSkin skin_;
     Array<render::PolyteCullCandidate> candidates_;
     // 지금 장면에 있는 것이다. 차례가 행이다.
     Array<RasterInstance> instances_;
@@ -212,6 +216,10 @@ bool PolyteRasterRun::AddInstances(const RasterCase& drawn,
     custom_.Clear();
     candidates_.Clear();
     instances_.Clear();
+    if (drawn.skinned && !skin_.Fill()) {
+        return false;
+    }
+
     uint32 row = 0;
     for (const RasterInstance& instance : all) {
         if (instance.cut && drawn.mode == PolyteRasterMode::Software) {
@@ -227,6 +235,12 @@ bool PolyteRasterRun::AddInstances(const RasterCase& drawn,
 
         const usize entry = usize{row} * render::GpuSceneInstanceFloat4Count;
         scene_[entry + render::GpuSceneWorldOffsetFloat4].w = static_cast<float>(instance.section);
+        if (drawn.skinned && !instance.bent) {
+            // 넷째마다 자세가 없다. 그래도 처음 모양으로 보여야 한다.
+            PolyteTestSkin::Attach(scene_,
+                                   row % 4 == 3 ? PolyteTestPose::None : PolyteTestPose::Moved);
+        }
+
         ++row;
     }
 
@@ -246,6 +260,8 @@ bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const Raster
     auto custom = render::UploadFloat4Buffer(graph, custom_.View(), "PolyteTestCurves");
     auto sections =
         render::UploadUintBuffer(graph, Span<const uint32>(RasterSections), "PolyteTestSections");
+    auto skin = drawn.skinned ? render::UploadFloat4Buffer(graph, skin_.Values(), "PolyteTestSkin")
+                              : Result<render::GraphBufferView>::Success(render::GraphBufferView{});
     graphics::TextureDesc depthDesc;
     depthDesc.width = static_cast<uint32>(PolyteTestScreen.x);
     depthDesc.height = static_cast<uint32>(PolyteTestScreen.y);
@@ -255,7 +271,8 @@ bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const Raster
     auto target = raster_.CreateTarget(frame, PolyteTestScreen);
     auto closed = MakePolyteTestHzb(graph, view_.current, 1.0f);
     auto open = MakePolyteTestHzb(graph, view_.current, 0.0f);
-    if (!test_.Check(scene && groups && custom && sections && depth && target && closed && open,
+    if (!test_.Check(scene && groups && custom && sections && skin && depth && target && closed &&
+                         open,
                      "the test inputs are made")) {
         return false;
     }
@@ -264,6 +281,7 @@ bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const Raster
     inputs.scene = scene.Value();
     inputs.instanceGroups = groups.Value();
     inputs.instanceCustomData = custom.Value();
+    inputs.skin = skin.Value();
     inputs.meshes = renderer_.Binding();
     inputs.candidates = candidates_.View();
     inputs.views = Span<const render::PolyteCullView>(&view_, 1);
@@ -394,7 +412,9 @@ void PolyteRasterRun::Compare(const RasterCase& drawn, const RasterImage& image)
     render::PolyteRasterReferenceInputs inputs;
     inputs.pages = renderer_.Pages();
     inputs.sectionCount = drawn.voxels ? PolyteTestShape::SectionCount : 1;
+    inputs.boneCount = drawn.skinned ? PolyteTestShape::BoneCount : 0u;
     inputs.scene = scene_.View();
+    inputs.skin = drawn.skinned ? skin_.Values() : Span<const ShaderFloat4>();
     inputs.instanceCustomData = custom_.View();
     inputs.sections = Span<const uint32>(RasterSections);
     inputs.view = &view_;
@@ -456,7 +476,7 @@ void PolyteRasterRun::Close() noexcept {
 }
 
 void RunPolyteVoxelRaster(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
-                          render::ShaderSet& set) noexcept {
+                          render::ShaderSet& set, bool skinned) noexcept {
     PolyteTestShape leaves(allocator);
     PolyteTestMesh plain(allocator);
     PolyteTestMesh covered(allocator);
@@ -465,8 +485,8 @@ void RunPolyteVoxelRaster(PolyteTestLog& test, graphics::Device& device, Allocat
     voxels.level = 1;
     PolyteVoxelSettings opacity = voxels;
     opacity.opacity = true;
-    if (!test.Check(leaves.MakeLeaves(3000, 12.0f) && plain.BuildVoxels(leaves, voxels) &&
-                        covered.BuildVoxels(leaves, opacity),
+    if (!test.Check(leaves.MakeLeaves(3000, 12.0f) && (!skinned || leaves.AddBones()) &&
+                        plain.BuildVoxels(leaves, voxels) && covered.BuildVoxels(leaves, opacity),
                     "the voxel meshes are built")) {
         return;
     }
@@ -482,8 +502,16 @@ void RunPolyteVoxelRaster(PolyteTestLog& test, graphics::Device& device, Allocat
             {"voxels in the second pass", false, PolyteRasterMode::Auto, true, true, 4.0f},
             {"orthographic voxels hardware", true, PolyteRasterMode::Hardware, false, true, 8.0f},
             {"orthographic voxels software", true, PolyteRasterMode::Software, false, true, 4.0f}};
+        const RasterCase skinnedCases[] = {
+            {"skinned voxels mixed", false, PolyteRasterMode::Auto, false, true, 4.0f, true},
+            {"skinned voxels software", false, PolyteRasterMode::Software, false, true, 2.0f, true},
+            {"skinned voxels hardware", false, PolyteRasterMode::Hardware, false, true, 4.0f, true},
+            {"skinned voxels in the second pass", false, PolyteRasterMode::Auto, true, true, 4.0f,
+             true},
+            {"orthographic skinned voxels", true, PolyteRasterMode::Auto, false, true, 8.0f, true}};
         RasterImage image(allocator);
-        for (const RasterCase& drawn : cases) {
+        for (const RasterCase& drawn :
+             skinned ? Span<const RasterCase>(skinnedCases) : Span<const RasterCase>(cases)) {
             run.Run(drawn, image);
         }
     }
@@ -537,7 +565,8 @@ uint32 RunPolyteRasterChecks(const char* name, graphics::Device& device,
         run.Close();
     }
 
-    RunPolyteVoxelRaster(test, device, allocator, *set);
+    RunPolyteVoxelRaster(test, device, allocator, *set, false);
+    RunPolyteVoxelRaster(test, device, allocator, *set, true);
     (void)test.Check(large.IsReleased() && small.IsReleased(),
                      "the renderer released every source");
     (void)test.Check(device.ValidationErrorCount() == validationBefore, "no validation errors");
