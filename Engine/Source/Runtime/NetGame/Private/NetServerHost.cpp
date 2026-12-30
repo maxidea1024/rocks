@@ -677,10 +677,6 @@ void NetServerHost::SendOnce() noexcept {
         HandleSocketFailure(sent.Error());
     }
 
-    if (replication_) {
-        replication_->FinishWrites();
-    }
-
     // 예산이 없으면 WriteFrames가 불리지 않는다. 보낸 뒤에야 이번에 막혔는지를 안다.
     for (const Entry& entry : players_) {
         NetSessionPlayer* player = replication_ && entry.link != 0 && !entry.left
@@ -695,11 +691,13 @@ void NetServerHost::SendOnce() noexcept {
 }
 
 void NetServerHost::ReserveWriters() noexcept {
-    const bool wasReady = canWriteState_;
     const auto reserved =
         replication_->Replication().TryReserveWriters(session_.Endpoint().Jobs().WorkerCount());
     canWriteState_ = reserved.IsOk();
-    if (wasReady && !canWriteState_) {
+    if (canWriteState_) {
+        isShortageTold_ = false;
+    } else if (!isShortageTold_) {
+        isShortageTold_ = true;
         Log::Error(LogNetGame,
                    "There was no memory for the jobs that write the connections: {Error}. No state "
                    "is sent until there is",
@@ -897,6 +895,12 @@ uint32 NetServerHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
     }
 
     return 0;
+}
+
+void NetServerHost::OnFramesWritten() noexcept {
+    if (replication_) {
+        replication_->FinishWrites();
+    }
 }
 
 bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet,

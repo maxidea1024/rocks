@@ -200,7 +200,7 @@ Result<uint32> SumFields(const NetSchema& schema, Span<const uint8> state,
                          const NetFieldMask& fields, NetAudience audience,
                          const NetValueContext& context, Array<uint8>& scratch) noexcept {
     // 대개는 작은 자리로 된다. writer가 자리를 모두 지우므로 큰 자리는 넘칠 때만 쓴다.
-    constexpr usize SmallBytes = 2048;
+    constexpr usize SmallBytes = NetSumScratchBytes;
     // 필드 하나의 상한(NetMaxKeyedBits)에 문자열로 실리는 참조까지 넉넉히 담는다. 그래도 넘치면
     // 넘쳤다는 것만 더한다. 양쪽이 같은 bit를 쓰므로 함께 넘친다.
     constexpr usize LargeBytes = NetMaxKeyedBits / NetBitsPerByte * 2;

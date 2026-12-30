@@ -60,6 +60,10 @@ public:
     // 어디서 부르면 안 되는지다.
     static void RequireOutsideJob(const char* message) noexcept;
 
+    // 본문 안인데 이 본문이 받은 번호가 worker가 아니면 Fatal이다. worker마다 둔 것을 쓰는 함수가
+    // 처음에 부른다. 번호를 잘못 넘기면 함께 도는 다른 본문의 것을 고친다.
+    static void RequireWorker(uint32 worker, const char* message) noexcept;
+
 private:
     using Invoke = void (*)(void* body, usize index, uint32 worker) noexcept;
 

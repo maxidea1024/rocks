@@ -31,7 +31,7 @@ public:
 
     uint32 warnings = 0;
     uint32 errors = 0;
-    // 비어 있지 않으면 이 글이 든 NetGame의 경고는 expected로만 센다.
+    // 비어 있지 않으면 이 글이 든 NetGame의 경고와 오류는 expected로만 센다.
     StringView expectedText;
     uint32 expected = 0;
     // 그 가운데 마지막 것의 글이다.

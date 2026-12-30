@@ -187,6 +187,8 @@ void NetConnection::Close(NetCloseReason reason, StringView text) noexcept {
 }
 
 Result<uint32> NetConnection::TrySendMessage(Span<const uint8> message) noexcept {
+    NetJobRunner::RequireOutsideJob(
+        "NetConnection::TrySendMessage was called while packets are written");
     if (state_ != NetConnectionState::Open || dropping_ || closeAfterMessages_) {
         return Result<uint32>::Failure(ErrorCode::NotReady);
     }
@@ -206,6 +208,8 @@ NetMessageRoom NetConnection::MessageRoom() const noexcept {
 }
 
 void NetConnection::SetMaxSendRate(uint32 bytesPerSecond) noexcept {
+    NetJobRunner::RequireOutsideJob(
+        "NetConnection::SetMaxSendRate was called while packets are written");
     const uint32 limit = accepted_ ? settings_.rate.maximum : settings_.clientMaximumRate;
     const uint32 floor = settings_.rate.minimum < limit ? settings_.rate.minimum : limit;
     maximumRate_ = bytesPerSecond < limit ? bytesPerSecond : limit;
@@ -214,12 +218,15 @@ void NetConnection::SetMaxSendRate(uint32 bytesPerSecond) noexcept {
 }
 
 void NetConnection::CloseAfterMessages(NetCloseReason reason, StringView text) noexcept {
+    NetJobRunner::RequireOutsideJob(
+        "NetConnection::CloseAfterMessages was called while packets are written");
     if (state_ != NetConnectionState::Open || reliable_.QueuedBytes() == 0) {
         Close(reason, text);
         return;
     }
 
-    if (closeAfterMessages_ || dropping_) {
+    // 이 송신에서 끝나기로 했으면 그 까닭이 남는다.
+    if (closeAfterMessages_ || dropping_ || isFinishing_) {
         return;
     }
 

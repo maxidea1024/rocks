@@ -11,6 +11,8 @@ namespace rocks::net {
 namespace {
 
 thread_local constinit bool isInNetJob = false;
+// 도는 본문이 받은 번호다. 본문 안에서만 뜻이 있다.
+thread_local constinit uint32 netJobWorker = 0;
 
 // 본문을 도는 동안의 문맥이다. 어느 방식이든 같다.
 class NetJobScope {
@@ -43,6 +45,7 @@ void RunElsewhere(void* context) noexcept {
     const ElsewhereRun& run = *static_cast<const ElsewhereRun*>(context);
     const NetJobScope scope(*run.allocator);
     for (usize index = 0; index < run.count; ++index) {
+        netJobWorker = 0;
         run.invoke(run.body, index, 0);
     }
 }
@@ -86,6 +89,12 @@ void NetJobRunner::RequireOutsideJob(const char* message) noexcept {
     }
 }
 
+void NetJobRunner::RequireWorker(uint32 worker, const char* message) noexcept {
+    if (isInNetJob && worker != netJobWorker) {
+        platform::Fatal(message);
+    }
+}
+
 void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
     RequireOutsideJob("NetJobRunner::Run was called from the body of another run");
     if (count == 0) {
@@ -108,6 +117,7 @@ void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
     const NetJobScope scope(allocator);
     if (mode_ == NetJobMode::Serial) {
         for (usize index = 0; index < count; ++index) {
+            netJobWorker = 0;
             invoke(body, index, 0);
         }
 
@@ -124,7 +134,8 @@ void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
 
     usize index = random.NextUInt32Below(bound);
     for (usize done = 0; done < count; ++done) {
-        invoke(body, index, random.NextUInt32Below(workers_));
+        netJobWorker = random.NextUInt32Below(workers_);
+        invoke(body, index, netJobWorker);
         index = (index + step) % count;
     }
 }

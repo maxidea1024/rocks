@@ -6,6 +6,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <NetBase/NetJobRunner.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetRpcOutbox.h>
@@ -611,6 +612,8 @@ void NetServerReplication::FinishWrites(NetStatBlock* stats) noexcept {
 
 bool NetServerReplication::WriteStateAs(uint32 worker, uint32 connection, NetPacketWriter& packet,
                                         const NetValueContext& given) const noexcept {
+    NetJobRunner::RequireWorker(
+        worker, "NetServerReplication::WriteStateAs was given the number of another worker");
     Connection* target = ConnectionOf(connection);
     if (target == nullptr || revision_ == 0 || HasFailed(connection)) {
         return false;

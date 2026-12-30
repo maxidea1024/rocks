@@ -47,7 +47,8 @@ GameLogCounter::GameLogCounter(Allocator& allocator) noexcept : logs_(allocator,
 
 Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     const bool ours = event.category == StringView("NetGame");
-    if (ours && event.level == LogLevel::Warning && !expectedText.IsEmpty() &&
+    const bool isProblem = event.level == LogLevel::Warning || event.level == LogLevel::Error;
+    if (ours && isProblem && !expectedText.IsEmpty() &&
         event.message.Contains(expectedText, StringComparison::CaseSensitive)) {
         ++expected;
         Keep(event.message, lastExpected);

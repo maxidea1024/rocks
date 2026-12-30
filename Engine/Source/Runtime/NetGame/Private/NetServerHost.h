@@ -138,6 +138,7 @@ private:
                             NetBitReader& reader) noexcept override;
     bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet,
                      uint32 worker) noexcept override;
+    void OnFramesWritten() noexcept override;
     bool WantsWholePacket(NetSessionPlayer& player) noexcept override;
     NetFrameOutcome OnMessage(NetSessionPlayer& player,
                               Span<const uint8> message) noexcept override;
@@ -223,6 +224,8 @@ private:
     bool listening_ = false;
     // 이번 송신의 작업이 상태를 쓸 자리가 있다.
     bool canWriteState_ = false;
+    // 자리가 없다고 로그에 남겼다. 자리가 생기면 다시 끈다.
+    bool isShortageTold_ = false;
 };
 
 } // namespace rocks::net

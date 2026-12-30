@@ -24,6 +24,7 @@ Recorded Record(NetJobRunner& runner, usize count) noexcept {
     Recorded recorded;
     const Allocator* expected = &NetAllocator();
     runner.Run(count, [&](usize index, uint32 worker) noexcept {
+        NetJobRunner::RequireWorker(worker, "the body was given another number");
         ++recorded.calls[index];
         recorded.order[recorded.count++] = index;
         recorded.largestWorker = worker > recorded.largestWorker ? worker : recorded.largestWorker;

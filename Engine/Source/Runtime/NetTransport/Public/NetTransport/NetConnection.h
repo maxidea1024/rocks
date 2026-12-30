@@ -86,6 +86,12 @@ public:
         return false;
     }
 
+    // 한 송신의 WriteFrames가 모두 끝났다. 송신마다 한 번, 끝점의 스레드에서 불린다. 이 송신에서
+    // 끝나는 연결은 이미 Closed를 알렸고, 통계는 아직 게시하지 않았다. worker마다 센 것을 여기서
+    // 합친다.
+    virtual void OnFramesWritten() noexcept {
+    }
+
     // 다음 패킷에서 신뢰 메시지보다 WriteFrames를 먼저 부를지다. 빈 패킷에만 들어가는 것이 메시지에
     // 밀렸을 때 참이다. 남은 자리에는 메시지가 실린다. 언제나 참이면 메시지가 굶는다.
     virtual bool WantsWholePacket(NetConnection&) noexcept {
