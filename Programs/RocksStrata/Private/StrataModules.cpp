@@ -20,23 +20,15 @@ constexpr int FeatureLoadFailed = 25;
 
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
-constexpr StringView StrataFeatureModules[] = {"AssetBrowser",
-                                               "LevelEditor",
-                                               "Inspector",
-                                               "SettingsEditor",
-                                               "GraphView",
-                                               "VirtualTextureEditor",
-                                               "TerrainEditor",
-                                               "EditorMaterial",
-                                               "EditorMesh",
-                                               "EditorTexture",
-                                               "EditorAudio",
-                                               "EditorThumbnails",
-                                               "EditorProceduralMesh",
-                                               "EditorAnimation",
-                                               "TranslationEditor",
-                                               "EditorInputActions",
-                                               "LevelMeshBatchingEditor",
+constexpr StringView StrataFeatureModules[] = {"AssetBrowser",       "LevelEditor",
+                                               "Inspector",          "SettingsEditor",
+                                               "GraphView",          "VirtualTextureEditor",
+                                               "TerrainEditor",      "EditorMaterial",
+                                               "EditorMesh",         "EditorTexture",
+                                               "EditorTextureGraph", "EditorAudio",
+                                               "EditorThumbnails",   "EditorProceduralMesh",
+                                               "EditorAnimation",    "TranslationEditor",
+                                               "EditorInputActions", "LevelMeshBatchingEditor",
                                                "EditorCurves"};
 
 // 기본으로 켜진 엔진 에디터 플러그인의 모듈이다. 기능 모듈 뒤에 싣고, 플러그인을 끈 빌드에서는(모듈

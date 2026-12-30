@@ -1,0 +1,63 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+#include <TextureGraphTools/TextureImage.h>
+#include <TextureGraphTools/TextureImageLoader.h>
+
+namespace rocks {
+
+class EditorPackageSet;
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+// Texture 노드의 에셋을 열린 에셋 세션에서 읽는다(Docs/Design/TextureGraph.ko.md 7.3절). 저장하지
+// 않은 편집도 보인다. 닫힌 에셋은 잠깐 열었다 닫는다. 한 번 읽은 그림은 쥐고 있어 미리보기가
+// 편집마다 다시 풀지 않는다.
+//
+// 사용 예:
+//   TextureAssetLoader loader(allocator, packages, 1024);
+//   evaluator.SetLoader(&loader);
+//   ... 프레임마다: if (loader.DropChanged()) { 모든 미리보기를 다시 만든다 }
+//
+// 수명: packages는 이 값보다 오래 산다. 소유 스레드 전용이다.
+class TextureAssetLoader final : public texturegraph::TextureImageLoader {
+public:
+    // maxSize보다 큰 그림은 그보다 작아질 때까지 반으로 줄여 쥔다. 0이면 줄이지 않는다.
+    TextureAssetLoader(Allocator& allocator, EditorPackageSet& packages, uint32 maxSize) noexcept;
+
+    // 오류: Texture2D가 아니거나 원본이 없으면 NotFound, 여는 오류, 풀기의 오류, 할당 실패.
+    Result<void> LoadTexture(AssetId texture, texturegraph::TextureImage& out) noexcept override;
+
+    // 읽은 뒤 바뀌었을 수 있는 그림을 버린다. 버린 것이 있으면 참이다.
+    bool DropChanged() noexcept;
+    void Clear() noexcept;
+
+private:
+    struct Entry {
+        explicit Entry(Allocator& allocator) noexcept : image(allocator) {
+        }
+
+        AssetId asset{};
+        // 읽을 때 열려 있던 패키지의 세대에 1을 더한 값이다. 닫혀 있었으면 0이다.
+        uint64 generation = 0;
+        texturegraph::TextureImage image;
+    };
+
+    uint64 GenerationOf(AssetId asset) const noexcept;
+    Result<void> ReadSource(AssetId asset, texturegraph::TextureImage& out) noexcept;
+    Result<void> ReadOpened(AssetId asset, texturegraph::TextureImage& out) noexcept;
+
+    Allocator& allocator_;
+    EditorPackageSet& packages_;
+    uint32 maxSize_;
+    // 마지막으로 본 색인의 revision이다. 저장과 임포트가 올린다.
+    uint64 indexRevision_ = 0;
+    Array<Entry> entries_;
+};
+
+} // namespace rocks::editor
