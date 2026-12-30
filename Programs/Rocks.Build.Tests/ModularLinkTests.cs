@@ -75,6 +75,15 @@ internal static class ModularLinkTests
         NativePlan plan = ActionGraph.Create(modular with { RootDirectory = Path.GetFullPath(modular.RootDirectory) });
         Check(plan.Actions.Where(action => action.Kind == "Compile").All(action => string.Join(" ", action.Arguments)
             .Contains(LinkTypes.MonolithicDefine(NativeLinkType.Modular), StringComparison.Ordinal)), "every Modular compile must define ROCKS_MONOLITHIC=0");
+        // 주 스레드 스택 예약은 실행 파일에만 뜻이 있다.
+        foreach (NativeAction link in plan.Actions.Where(action => action.Kind == "Link"))
+        {
+            bool reserves = link.Arguments.Any(argument => argument.Contains("stack_size", StringComparison.Ordinal));
+            bool executable = link.Outputs[0] == built.ModuleOutputs["App"];
+            Check(reserves == (executable && request.Toolchain.Platform == NativePlatform.MacOS),
+                "only a macOS executable link reserves the main thread stack: " + link.Outputs[0]);
+        }
+
         pass("modular link: one shared library per module, exported calls across modules run");
 
         // export가 빠진 함수는 공유 라이브러리 경계를 넘지 못한다(링크 오류). 같은 소스가 Monolithic에서는 링크된다.

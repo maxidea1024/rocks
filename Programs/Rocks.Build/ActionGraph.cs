@@ -116,6 +116,12 @@ internal static class ActionGraph
     /// </summary>
     public const string WindowsMainThreadStackArgument = "/STACK:12000000";
 
+    /// <summary>
+    /// macOS 실행 파일의 주 스레드 스택 예약이다. Windows의 12000000 byte를 16 KB page로 올림한 12009472다(ld는 page의 배수만 받는다 —
+    /// Docs/Design/CrashHandlingAndLaunch.ko.md 7절 개정 17).
+    /// </summary>
+    public const string MacMainThreadStackArgument = "-Wl,-stack_size,0xB74000";
+
     public static NativePlan Create(NativeBuildRequest request)
     {
         if (request.MaxParallelism < 1)
@@ -831,6 +837,12 @@ internal static class ActionGraph
                             {
                                 finalArguments.Add("-Wl,-u," + (mac ? "_" : "") + ModuleTables.EntryAnchorPrefix + anchor);
                             }
+                        }
+
+                        if (mac && !sharedLibrary)
+                        {
+                            // 실행 파일의 LC_MAIN에만 뜻이 있다. OS 기본 8 MiB는 Debug 빌드의 깊은 재귀가 넘는다.
+                            finalArguments.Add(MacMainThreadStackArgument);
                         }
 
                         if (module.AndroidPackage is not null)
