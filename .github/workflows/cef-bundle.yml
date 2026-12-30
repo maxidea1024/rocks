@@ -1,6 +1,6 @@
 name: Cef bundle (temporary)
 # Temporary: third-party-tools.yml cannot be dispatched because it is not on the default branch. Removed before the merge.
-# Builds the macOS archive (any runner that is free first is enough) and tries the published Windows archive in the engine targets.
+# Tries the published Windows archive in the engine targets.
 on:
   push:
     branches: [claude/project-thread-hnqdzk]
@@ -8,26 +8,6 @@ on:
 permissions:
   contents: read
 jobs:
-  macos-archive:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-15-intel, macos-26]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build
-        run: sh ./Engine/Source/ThirdParty/Cef/Build/Build.sh "$RUNNER_TEMP/rtb" "$RUNNER_TEMP/archives"
-      - name: Check
-        run: |
-          tar -tvf "$RUNNER_TEMP"/archives/*.tar.gz
-          codesign -dv "$RUNNER_TEMP/rtb/stage/redist/Cef/RocksWebHelper" 2>&1
-          codesign -dv "$RUNNER_TEMP/rtb/stage/redist/Cef/Chromium.framework/Chromium" 2>&1 || true
-          cat "$RUNNER_TEMP"/archives/*.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: third-party-Cef-macos-arm64-${{ matrix.os }}
-          path: ${{ runner.temp }}/archives/*
   windows:
     strategy:
       fail-fast: false
@@ -45,7 +25,14 @@ jobs:
       - run: ./Build/InstallIspc.ps1
       - run: ./Build/InstallLlvm.ps1
       - name: Bootstrap
-        run: dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap /v:minimal
+        run: |
+          dotnet build Programs/Rocks.Tools.csproj -v q
+          foreach ($file in Get-ChildItem Engine -Recurse -Filter ThirdParty.json) {
+            $manifest = Get-Content -Raw $file | ConvertFrom-Json
+            if ($manifest.kind -ne 'binary' -or $manifest.name -eq 'D3DCompiler') { continue }
+            dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $manifest.name
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Build
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=${{ matrix.target }} /p:NativeOutput=out/v /v:minimal
       - name: Files
