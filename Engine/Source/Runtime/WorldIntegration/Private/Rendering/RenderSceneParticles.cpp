@@ -179,7 +179,7 @@ Result<void> RenderSceneSubsystem::SetParticleResources(RenderPrimitiveId primit
             continue;
         }
 
-        auto used = connection_->UseMaterial(next.material);
+        auto used = connection_->UseMaterial(next.material, MaterialUserKind::Unmeasured);
         if (!used) {
             Log::Warning(LogRenderSceneParticles,
                          "Material {Asset} could not be requested for the particles of component "
@@ -408,8 +408,8 @@ void RenderSceneSubsystem::ReleaseParticleRow(uint32 index) noexcept {
 
     if (connection_ != nullptr) {
         const auto releaseMaterial = [this](const SceneMaterialRef& material) noexcept {
-            if (!releasedMaterials_.TryPushBack(material)) {
-                connection_->UnuseMaterial(material);
+            if (!releasedParticleMaterials_.TryPushBack(material)) {
+                connection_->UnuseMaterial(material, MaterialUserKind::Unmeasured);
             }
         };
         const auto releaseTexture = [this](AssetId texture) noexcept {
@@ -457,10 +457,10 @@ void RenderSceneSubsystem::CommitParticleRows(bool accepted) noexcept {
         // 옛 사용은 새 목록을 쓴 packet이 받아들여졌으니 놓는다(놓기는 다음 Prepare — 연결의
         // Unuse는 build 창 밖에서). 목록을 늘리지 못하면 다음 Commit에 다시 한다.
         if (!row.staleMaterials.IsEmpty() &&
-            releasedMaterials_.TryEnsureCapacity(releasedMaterials_.Size() +
-                                                 row.staleMaterials.Size())) {
+            releasedParticleMaterials_.TryEnsureCapacity(releasedParticleMaterials_.Size() +
+                                                         row.staleMaterials.Size())) {
             for (const SceneMaterialRef& material : row.staleMaterials) {
-                (void)releasedMaterials_.TryPushBack(material);
+                (void)releasedParticleMaterials_.TryPushBack(material);
             }
 
             row.staleMaterials.Clear();

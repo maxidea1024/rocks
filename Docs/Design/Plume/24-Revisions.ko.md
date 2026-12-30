@@ -287,3 +287,4 @@
 - [24.175 PU6c1 렌더 장면 입자 행 구현](24-Revisions/24.175-Pu6c1ParticleRows.ko.md)
 - [24.176 PU6c2 효과 컴포넌트 장면 연결 구현](24-Revisions/24.176-Pu6c2EffectScene.ko.md)
 - [24.177 PU6c3 Sprite 묶음 구현](24-Revisions/24.177-Pu6c3SpriteBatches.ko.md)
+- [24.178 대표 병합본 병합 맞춤과 PU6c 첫 시험 고침](24-Revisions/24.178-RepMergeFixes.ko.md)

@@ -79,6 +79,12 @@ struct PlumeSceneRig {
     }
 
     ~PlumeSceneRig() {
+        // 받아들이지 않은 packet이 있으면 거부로 끝낸다(BuildFrame과 Commit 사이에 World를 지우면
+        // 행 제거가 Fatal이다).
+        if (building) {
+            connection->Commit(false);
+        }
+
         data = SharedPtr<const PlumeSystemRuntimeData>();
         world.Reset();
         connection.Reset();
@@ -182,12 +188,14 @@ struct PlumeSceneRig {
         }
 
         connection->Update();
-        return connection->BuildFrame(arena, nullptr, nullptr, frame).IsOk();
+        building = connection->BuildFrame(arena, nullptr, nullptr, frame).IsOk();
+        return building;
     }
 
     // 받아들인 뒤 lane 표지를 기다려 Retiring 항목을 놓는다.
     bool Accept() noexcept {
         connection->Commit(true);
+        building = false;
         auto marker = lane.PostMarker();
         if (!marker || !lane.WaitMarker(marker.Value())) {
             return false;
@@ -213,6 +221,8 @@ struct PlumeSceneRig {
     render::testing::RecordingDevice device{allocator};
     render::RenderLane lane{allocator, device};
     bool laneStarted = false;
+    // 마지막 Frame의 packet을 아직 Commit하지 않았다.
+    bool building = false;
     FakeResources resources;
     FrameArena arena{allocator};
     WorldSubsystemType subsystems[PlumeSceneSubsystemSlots];

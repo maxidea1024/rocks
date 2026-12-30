@@ -258,19 +258,19 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       runtimeMaterials_(allocator, &renderTargets_.Store()), postProcessAssets_(allocator),
       staticLighting_(allocator), primitives_(allocator), clothScratch_(allocator),
       freePrimitives_(allocator), heldInstances_(allocator), releasedMeshes_(allocator),
-      releasedMaterials_(allocator), releasedTextures_(allocator), particleRows_(allocator),
+      releasedMaterials_(allocator), releasedTextures_(allocator),
+      releasedParticleMaterials_(allocator), particleRows_(allocator),
       instanceGenerations_(allocator), instancePrimitives_(allocator), freeInstances_(allocator),
       removes_(allocator), sparseVolumeTextureRequests_(allocator), streamingViews_(allocator),
       lodViews_(allocator), lodViewIds_(allocator), lodViewsKept_(allocator),
       textureViewpoints_(allocator), measuredMeshes_(allocator), textureUses_(allocator),
-      meshLods_(allocator),
-      lodPreloads_(allocator), polyteBlockers_(allocator), lodMembers_(allocator),
-      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
-      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
-      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
-      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
-      visualizerForegroundLines_(allocator), visualizerPoints_(allocator),
-      visualizerTriangles_(allocator), visualizerSprites_(allocator),
+      meshLods_(allocator), lodPreloads_(allocator), polyteBlockers_(allocator),
+      lodMembers_(allocator), lights_(allocator), freeLights_(allocator),
+      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
+      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
+      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
+      visualizerLines_(allocator), visualizerForegroundLines_(allocator),
+      visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
       editorOutlines_(allocator), editorSections_(allocator), stationaryLightOverlap_(allocator),
@@ -1118,6 +1118,10 @@ void RenderSceneSubsystem::FlushReleasedUses() noexcept {
         connection_->UnuseMaterial(material, MaterialUserKind::Measured);
     }
 
+    for (const SceneMaterialRef& material : releasedParticleMaterials_) {
+        connection_->UnuseMaterial(material, MaterialUserKind::Unmeasured);
+    }
+
     for (const RenderMeshKey& mesh : releasedMeshes_) {
         connection_->UnuseMesh(mesh);
     }
@@ -1127,6 +1131,7 @@ void RenderSceneSubsystem::FlushReleasedUses() noexcept {
     }
 
     releasedMaterials_.Clear();
+    releasedParticleMaterials_.Clear();
     releasedMeshes_.Clear();
     releasedTextures_.Clear();
     virtualTextureLods_.Flush(*connection_);

@@ -1579,6 +1579,9 @@ private:
     Array<RenderMeshKey> releasedMeshes_;
     Array<SceneMaterialRef> releasedMaterials_;
     Array<AssetId> releasedTextures_;
+    // 입자 행이 놓은 머티리얼이다. 입자는 텍스처 크기를 재지 않아(MaterialUserKind::Unmeasured)
+    // Measured로 놓는 releasedMaterials_와 나눈다.
+    Array<SceneMaterialRef> releasedParticleMaterials_;
     // 입자 행(10.18.3절 — 키는 프리미티브 칸)과 프레임 공급자, 공급자를 부르는 중인지다.
     HashMap<uint32, ParticleRow> particleRows_;
     RenderParticleSource* particleSource_ = nullptr;

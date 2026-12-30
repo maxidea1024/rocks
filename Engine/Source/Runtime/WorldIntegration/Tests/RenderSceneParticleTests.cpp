@@ -439,7 +439,8 @@ TEST(WorldIntegration_RenderSceneParticle_TexturesAndConnectionSwap) {
     REQUIRE(!again.Value().IsNull());
     REQUIRE(rig.scene->SetParticleResources(again.Value(), materials, textures));
     CHECK(otherResources.Ensure(ParticleTexture).users == 1);
-    CHECK(otherResources.Ensure(MaterialAsset).users == 1);
+    // 입자 행은 텍스처 크기를 재지 않는 사용자 하나다(연결은 그 밖에 상주 사용자 하나를 더 잡는다).
+    CHECK(otherResources.Ensure(MaterialAsset).unmeasuredUsers == 1);
     CHECK(rig.resources.Ensure(ParticleTexture).users == 0);
     CHECK(rig.resources.Ensure(MaterialAsset).users == 0);
 
@@ -490,7 +491,7 @@ TEST(WorldIntegration_RenderSceneParticle_PendingSwapKeepsOldMaterial) {
         MaterialRenderInfo info;
         CHECK(rig.scene->FindParticleMaterial(id, 0, info));
         REQUIRE(Accept(rig));
-        CHECK(rig.resources.Ensure(MaterialAsset).users == 1);
+        CHECK(rig.resources.Ensure(MaterialAsset).unmeasuredUsers == 1);
     }
 
     rig.resources.Ensure(ThirdMaterial).state = MaterialRenderState::Ready;
