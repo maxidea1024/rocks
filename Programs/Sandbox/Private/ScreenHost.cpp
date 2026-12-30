@@ -17,8 +17,8 @@
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
-#include <Platform/Clock.h>
 #include <MetalGraphics/MetalDevice.h>
+#include <Platform/Clock.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/ViewResolution.h>
