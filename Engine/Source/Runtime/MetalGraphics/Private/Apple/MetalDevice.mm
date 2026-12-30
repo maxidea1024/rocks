@@ -546,6 +546,15 @@ usize MetalDevice::PendingRetireCount() const noexcept {
     return retired_.Size();
 }
 
+DeviceMemoryUsage MetalDevice::QueryMemoryUsage() const noexcept {
+    return memoryCounter_.Usage();
+}
+
+uint64 MetalDevice::QueryMemoryBudget() const noexcept {
+    // 이 크기를 넘지 않으면 성능이 떨어지지 않는다고 Metal이 알려 주는 working set 상한이다.
+    return static_cast<uint64>([device_.Get() recommendedMaxWorkingSetSize]);
+}
+
 uint64 MetalDevice::PresentCount() const noexcept {
     platform::LockGuard lock(gate_);
     return presents_;
@@ -680,8 +689,11 @@ Result<void> MetalDevice::WaitFenceOwner(uint64 value) noexcept {
     return Result<void>::Success();
 }
 
-void MetalDevice::RetireObjects(ObjRef<id> (&objects)[MaxRetiredObjects]) noexcept {
+void MetalDevice::RetireObjects(ObjRef<id> (&objects)[MaxRetiredObjects],
+                                CountedDeviceMemory&& counted) noexcept {
     Retired entry;
+    entry.counted = Move(counted);
+    entry.counted.BeginRetiring();
     for (usize index = 0; index < MaxRetiredObjects; ++index) {
         entry.objects[index] = Move(objects[index]);
     }

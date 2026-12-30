@@ -8,6 +8,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/SlotArray.h>
 #include <Core/Text/String.h>
+#include <Graphics/CountedDeviceMemory.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GraphicsLog.h>
@@ -44,6 +45,7 @@ struct BufferRecord {
     // Private 저장소다(MetalDevice::shaderBuffersPrivate_). CPU가 contents를 볼 수 없어 읽기는
     // blit이다.
     bool privateStorage = false;
+    CountedDeviceMemory counted;
 };
 
 // 버퍼 view(GX2)다. 구조화·raw view는 버퍼 구간(buffer, offset, bytes), typed view는 버퍼 위의
@@ -68,6 +70,8 @@ struct TextureRecord {
     // 없으므로 그런 텍스처의 swizzle은 이 view가 진다(D3D12처럼 읽기에만 적용). 없으면 texture를
     // 읽는다.
     ObjRef<id<MTLTexture>> sampleView;
+    // 이 텍스처가 차지하는 장치 메모리다(view면 비어 있다).
+    CountedDeviceMemory counted;
     TextureDimension dimension = TextureDimension::Texture2D;
     uint32 width = 0;
     uint32 height = 0;
@@ -204,6 +208,7 @@ struct ReadbackRecord {
 // fence 완료 뒤에 놓을 Objective-C 객체들이다.
 struct Retired {
     ObjRef<id> objects[MaxRetiredObjects];
+    CountedDeviceMemory counted;
     uint64 fenceValue = 0;
     // 아직 실행하지 않은 업로드 기록이 이 자원을 쓸 수 있다.
     bool uploadPending = false;
@@ -391,6 +396,9 @@ public:
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
+    Result<uint64> TextureAllocationBytes(const TextureDesc& desc) const noexcept override;
+    DeviceMemoryUsage QueryMemoryUsage() const noexcept override;
+    uint64 QueryMemoryBudget() const noexcept override;
     uint64 PresentCount() const noexcept override;
 
 private:
@@ -575,15 +583,22 @@ private:
 
     // --- 회수(MetalDevice.mm) ---
 
-    void RetireObjects(ObjRef<id> (&objects)[MaxRetiredObjects]) noexcept;
+    void RetireObjects(ObjRef<id> (&objects)[MaxRetiredObjects],
+                       CountedDeviceMemory&& counted) noexcept;
 
     template <class... T>
     void Defer(ObjRef<T>&&... objects) noexcept {
+        DeferCounted(CountedDeviceMemory(), Move(objects)...);
+    }
+
+    // 장치 메모리를 세는 자원을 넘긴다. 객체를 실제로 놓을 때 counted도 빠진다.
+    template <typename... T>
+    void DeferCounted(CountedDeviceMemory&& counted, ObjRef<T>&&... objects) noexcept {
         static_assert(sizeof...(T) <= MaxRetiredObjects, "too many objects for one retire entry");
         ObjRef<id> list[MaxRetiredObjects];
         usize index = 0;
         ((list[index++] = ObjRef<id>::Adopt(objects.Detach())), ...);
-        RetireObjects(list);
+        RetireObjects(list, Move(counted));
     }
 
     void KeepUntilDestruction(ObjRef<id>&& object) noexcept;
@@ -629,6 +644,9 @@ private:
     Allocator& allocator_;
     String adapterName_;
     String lastError_;
+    // 만든 자원이 차지하는 장치 메모리다(QueryMemoryUsage). 자원 기록들이 가리키므로 표보다 먼저
+    // 선언한다.
+    DeviceMemoryCounter memoryCounter_;
     SlotArray<BufferRecord> buffers_;
     SlotArray<TextureRecord> textures_;
     SlotArray<PipelineRecord> pipelines_;
