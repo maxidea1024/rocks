@@ -21,6 +21,7 @@
 #include <NetReplication/NetStateText.h>
 #include <NetReplication/NetStateStore.h>
 #include <NetReplication/NetTouch.h>
+#include <NetReplication/NetTrafficLog.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetReliableChannel.h>
 
@@ -28,13 +29,13 @@ namespace rocks::net {
 
 class NetFieldReports;
 class NetRpcOutbox;
-class NetSendQueue;
 class NetServerLevels;
 class NetServerReferences;
 class NetSumReferences;
 class NetTextNotes;
 class NetTrafficMeter;
 struct NetSendScore;
+struct NetStateWriter;
 
 // 객체를 어느 연결에 보내는지다. 그룹(NetObjectDesc::group)은 어느 것이든 따로 본다.
 enum class NetObjectFilter : uint8 {
@@ -861,6 +862,7 @@ public:
 private:
     friend class NetRpcOutbox;
     friend class NetServerLevels;
+    friend struct NetStateWriter;
 
     enum class SlotState : uint8 {
         Free,
@@ -1165,15 +1167,21 @@ private:
         NetLinkCounts counts;
         uint32 queuedRevision = 0; // 마지막으로 보낼 순서를 정한 패스다. 없으면 접속한 패스다
         bool hasQueued = false;
+        // 정해 둔 보낼 순서에 없는 것이 생겼다.
+        bool isQueueStale = true;
         // 레코드의 자리를 잡지 못했다. 다시 끄지 않는다(HasFailed).
         bool hasFailed = false;
         bool isTableFull = false; // hasFailed인 까닭이다
+        // 이 연결에 쓴 레코드의 수다. checksumInterval개에 하나씩 합을 싣는다.
+        uint32 checksumCount = 0;
+        // 아직 meter_에 더하지 않은 것이다.
+        NetTrafficLog traffic;
     };
 
     struct Written {
         uint32 index = 0;
         uint32 bits = 0;
-        // NetTrafficMeter에 적어 둔 이 레코드의 필드가 끝나는 곳이다.
+        // Connection::traffic에 적어 둔 이 레코드의 필드가 끝나는 곳이다.
         usize fieldsEnd = 0;
     };
 
@@ -1199,7 +1207,7 @@ private:
 
     // 패킷 하나를 채우는 동안의 것이다(NetServerReplicationPack.cpp).
     struct Packing {
-        uint32 number = 0;
+        NetStateWriter& writer;
         Connection& connection;
         NetPacketWriter& packet;
         const NetValueContext& context;
@@ -1245,7 +1253,11 @@ private:
             (void)stages_->Enter(stage);
         }
     }
+    // 필드의 값을 상태로 담을 때 쓴다.
     NetValueContext WithReferences(const NetValueContext& context) const noexcept;
+    // 상태를 쓸 때 쓴다.
+    static NetValueContext WithReferences(const NetValueContext& context,
+                                          NetStateWriter& writer) noexcept;
     Connection* ConnectionOf(uint32 number) const noexcept;
     // 상대가 아는 객체거나 결말을 기다리는 객체여야 한다. 자리가 없으면 Fatal이다. 모를 수 있는
     // 것은 FindRecord로 먼저 읽는다.
@@ -1452,10 +1464,11 @@ private:
     // 필수 객체가 그룹이나 소유 때문에 가지 못하는 연결을 한 번 알린다.
     void CheckRequired(Connection& connection) noexcept;
     static bool IsValidSchedule(const NetObjectSchedule& schedule) noexcept;
-    void Refresh(Connection& connection, uint32 index) noexcept;
+    // isLosing은 손실을 처리하는 동안이다. 다시 보낼 것이 기다린 만큼 앞서게 한다.
+    void Refresh(Connection& connection, uint32 index, bool isLosing = false) noexcept;
     // 이번 패스에 바뀐 객체를 받는 연결에만 알린다.
     void RefreshChanged() noexcept;
-    void SetPending(Connection& connection, uint32 index, bool on) noexcept;
+    void SetPending(Connection& connection, uint32 index, bool on, bool isLosing = false) noexcept;
     void SetBlocked(Connection& connection, uint32 index, bool on) noexcept;
     // 범위에서 나간 객체를 받는 쪽에 둔 채 멈춘다.
     void Pause(Connection& connection, uint32 index) noexcept;
@@ -1489,10 +1502,10 @@ private:
     // interval은 IntervalOf의 값이다.
     bool IsSendTurn(const Connection& connection, uint32 index, uint32 interval) const noexcept;
     // 이번 패스에 보낼 것이 남았다. 꺼낸 것을 순서에 되돌린 뒤에 묻는다.
-    bool HasUnsent(const Connection& connection) const noexcept;
+    bool HasUnsent(const NetStateWriter& writer, const Connection& connection) const noexcept;
     bool HasRequiredTurn(const Connection& connection) const noexcept;
-    void BuildQueue(Connection& connection) noexcept;
-    bool IsInPacket(uint32 index) const noexcept;
+    void BuildQueue(NetStateWriter& writer, Connection& connection) noexcept;
+    static bool IsInPacket(const NetStateWriter& writer, uint32 index) noexcept;
     // 더는 미룰 까닭이 없는 것을 잊고, 이번에 실을 종류를 고른다. 없으면 DeferredCount다.
     usize PickDeferred(Connection& connection) const noexcept;
     static void Defer(Connection& connection, Deferred kind, uint32 index) noexcept;
@@ -1508,24 +1521,31 @@ private:
     // 상태는 실었지만 RPC가 남은 객체를 돌아가며 싣는다.
     void WriteLeftRpcs(Packing& packing) noexcept;
 
-    WriteOutcome WriteRecord(uint32 number, const Record& record, uint32 index,
-                             NetBitWriter& writer, RpcSpace& rpcs,
+    WriteOutcome WriteRecord(NetStateWriter& writer, Connection& connection, const Record& record,
+                             uint32 index, NetBitWriter& bits, RpcSpace& rpcs,
                              const NetValueContext& context) noexcept;
-    WriteOutcome WriteObject(uint32 number, const Record& record, uint32 index, bool create,
-                             NetBitWriter& writer, const NetValueContext& context) noexcept;
+    WriteOutcome WriteObject(NetStateWriter& writer, Connection& connection, const Record& record,
+                             uint32 index, bool create, NetBitWriter& bits,
+                             const NetValueContext& context) noexcept;
     void WriteStructure(const Slot& slot, NetBitWriter& writer) const noexcept;
     // 레벨에 놓인 객체의 기본 부분 가운데 없는 것이 있는지다.
     static bool LacksBasePart(const Slot& slot) noexcept;
     // allowed가 거짓이면 이번에는 싣지 않는다고 적는다.
-    void WriteSums(uint32 number, const Slot& slot, bool allowed, NetBitWriter& writer) noexcept;
+    void WriteSums(NetStateWriter& writer, Connection& connection, const Slot& slot, bool allowed,
+                   NetBitWriter& bits) noexcept;
     static bool HasRoom(const Connection& connection, const NetMessageRoom& room,
                         usize bytes) noexcept;
-    WriteOutcome WriteMessage(uint32 number, Connection& connection, uint32 index,
-                              NetMessageSender& sender, const NetValueContext& context) noexcept;
-    void CommitWritten(Connection& connection, const NetValueContext& context) noexcept;
-    // [firstField, fieldsEnd)는 NetTrafficMeter에 적어 둔 이 레코드의 필드다.
-    void CommitRecord(Connection& connection, uint32 index, usize bits, usize firstField,
+    WriteOutcome WriteMessage(Connection& connection, uint32 index, NetMessageSender& sender,
+                              const NetValueContext& context) noexcept;
+    void CommitWritten(NetStateWriter& writer, Connection& connection,
+                       const NetValueContext& context) noexcept;
+    // fieldsEnd는 Connection::traffic에 적어 둔 이 레코드의 필드가 끝나는 곳이다.
+    void CommitRecord(NetStateWriter& writer, Connection& connection, uint32 index, usize bits,
                       usize fieldsEnd, const NetValueContext& context) noexcept;
+    // 작업이 센 것을 합친다. 연결의 것은 부르는 쪽이 연결 순으로 meter_에 더한다.
+    void Collect(NetStateWriter& writer) noexcept;
+    // 연결 하나가 객체 count개까지 순서에 넣을 수 있게 한다. 오류: OutOfMemory.
+    Result<void> TryReserveQueues(usize count) noexcept;
     void SettleNothing(Connection& connection, uint32 index) noexcept;
     void ResolveItem(Connection& connection, const NetPacketItem& item, bool delivered) noexcept;
 
@@ -1648,7 +1668,6 @@ private:
     // Registry 슬롯 번호로 찾는 자리다.
     Array<uint32> indexOf_;
     Array<UniquePtr<Connection>> connections_;
-    Array<Written> written_;
     NetSendSettings sendSettings_;
     const NetPrioritizer* prioritizer_ = nullptr;
     // prioritizer_가 유한하지 않은 값을 냈다고 알렸다.
@@ -1657,16 +1676,12 @@ private:
     uint32 filterPass_ = 0;
     // 연결의 값이 바뀌어 다음 JudgePass까지 Custom 객체를 받을 연결을 모른다.
     bool isCustomStale_ = false;
-    // 연결 하나의 Rest를 보내는 순서다. TryInitialize가 만든다. 연결 하나의 패킷을 이어서 쓰므로
-    // 하나로 된다.
-    UniquePtr<NetSendQueue> queue_;
-    // queue_가 어느 연결의 어느 패스의 것인지다. 연결이 0이면 다시 만든다.
-    uint32 queueConnection_ = 0;
-    uint32 queueRevision_ = 0;
+    // 연결의 패킷을 쓰는 작업의 것이다. TryInitialize가 만든다.
+    UniquePtr<NetStateWriter> writer_;
+    // 게임 스레드가 큰 레코드를 쓰는 것이다.
+    UniquePtr<NetStateWriter> largeWriter_;
     // CountScope가 마지막으로 센 연결이다.
     uint32 countedConnection_ = 0;
-    // 손실을 처리하는 동안이다. 다시 보낼 것이 기다린 만큼 앞서게 한다.
-    bool isLosing_ = false;
     // RefreshChanged가 쓰는 bitmap이다. slots_의 자리를 모두 담고, 부르지 않는 동안 비어 있다.
     Array<uint64> changedObjects_;
     // 다음 패스에 바뀐 것으로 칠 자리다. slots_만큼 자리를 잡아 둔다.
@@ -1677,7 +1692,6 @@ private:
     Array<uint32> untouchedCandidates_;
     // 메시지 하나를 만드는 자리다. 처음 쓸 때 잡는다.
     Array<uint8> message_;
-    Array<uint8> sumScratch_;
     Array<NetSchemaTraffic> traffic_;
     // TryInitialize가 만든다.
     UniquePtr<NetTrafficMeter> meter_;
@@ -1694,7 +1708,6 @@ private:
     uint32 maxObjects_ = 0;
     uint32 maxGroups_ = 0;
     uint32 checksumInterval_ = 0;
-    uint32 checksumCount_ = 0;
     uint32 indexBits_ = 0;
     uint32 revision_ = 0;
     // 정리를 마친 NetStateCapture::LostCount()다.

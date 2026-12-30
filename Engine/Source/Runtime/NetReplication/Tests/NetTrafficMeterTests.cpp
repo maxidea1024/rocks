@@ -58,19 +58,19 @@ struct MeterRig {
     void Send(uint32 connection, NetObjectId object, usize bits, bool create = false,
               usize speed = 0, usize rank = 0) noexcept {
         const NetSchema& schema = table.At(writer)->Schema();
-        const usize first = meter.PendingFields();
+        log.SetOn(meter.IsDetailed());
         if (speed != 0) {
-            meter.AddField(writer, FieldOf(schema, "speed"), speed);
-            meter.AddField(writer, FieldOf(schema, "rank"), rank);
+            log.AddField(writer, FieldOf(schema, "speed"), speed);
+            log.AddField(writer, FieldOf(schema, "rank"), rank);
         }
 
-        meter.Commit({.connection = connection,
-                      .object = object,
-                      .schema = writer,
-                      .bits = bits,
-                      .create = create},
-                     first, meter.PendingFields());
-        meter.DropFields(0);
+        log.Commit({.connection = connection,
+                    .object = object,
+                    .schema = writer,
+                    .bits = bits,
+                    .create = create},
+                   log.FieldCount());
+        meter.Take(log);
         ++totals[writer].records;
         totals[writer].creates += create ? 1 : 0;
         totals[writer].bits += bits;
@@ -86,6 +86,7 @@ struct MeterRig {
     uint32 writer = 0;
     Array<NetSchemaTraffic> totals;
     NetTrafficMeter meter;
+    NetTrafficLog log;
     SystemAllocator system;
     StringBuilder<1024> text{system};
 };
@@ -188,19 +189,59 @@ TEST(NetTraffic_DroppedFieldsAreNotCounted) {
     rig.meter.SetDetailed(true);
     rig.Advance(0);
     const uint32 gold = FieldOf(rig.table.At(rig.writer)->Schema(), "gold");
-    rig.meter.AddField(rig.writer, gold, 40);
-    const usize kept = rig.meter.PendingFields();
-    rig.meter.AddField(rig.writer, gold, 4000);
-    rig.meter.DropFields(kept);
-    CHECK(rig.meter.PendingFields() == 1);
-    rig.meter.Commit(
-        {.connection = 1, .object = NetObjectId(1, 1), .schema = rig.writer, .bits = 100}, 0, kept);
-    rig.meter.DropFields(0);
+    const NetTrafficLog::Record record{
+        .connection = 1, .object = NetObjectId(1, 1), .schema = rig.writer, .bits = 100};
+    rig.log.SetOn(true);
+    rig.log.AddField(rig.writer, gold, 40);
+    const usize kept = rig.log.FieldCount();
+    rig.log.AddField(rig.writer, gold, 4000);
+    rig.log.DropFields(kept);
+    CHECK(rig.log.FieldCount() == 1);
+    rig.log.Commit(record, kept);
+    // 보낸 레코드의 것은 되돌리지 않는다.
+    rig.log.AddField(rig.writer, gold, 4000);
+    rig.log.DropFields(0);
+    CHECK(rig.log.FieldCount() == 1);
+    CHECK(!rig.log.IsEmpty());
+    rig.meter.Take(rig.log);
+    CHECK((rig.log.IsEmpty() && rig.log.FieldCount() == 0));
     rig.Advance(Window);
     const StringView text = rig.Describe(NetTrafficView::Fields);
     CHECK(
         Has(text, "      0.1  60.0%        1.0         60.0  ReplicatedWriter (record header)\n"));
     CHECK(Has(text, "      0.0  40.0%        1.0         40.0  ReplicatedWriter.gold\n"));
+}
+
+// 꺼진 동안에는 적지 않고, 적지 못한 레코드의 필드는 다음 레코드에 섞이지 않는다.
+TEST(NetTraffic_LogKeepsRecordsApart) {
+    ReplicationTypes types;
+    NFailAllocator failing(types.allocator);
+    ScopedNetAllocatorOverride scope(failing);
+    MeterRig rig(types);
+    rig.meter.SetDetailed(true);
+    rig.Advance(0);
+    const uint32 gold = FieldOf(rig.table.At(rig.writer)->Schema(), "gold");
+    const auto recordOf = [&](uint32 index, usize bits) noexcept {
+        return NetTrafficLog::Record{
+            .connection = 1, .object = NetObjectId(index, 1), .schema = rig.writer, .bits = bits};
+    };
+    rig.log.AddField(rig.writer, gold, 40);
+    rig.log.Commit(recordOf(1, 100), rig.log.FieldCount());
+    CHECK((rig.log.IsEmpty() && rig.log.FieldCount() == 0));
+
+    rig.log.SetOn(true);
+    rig.log.AddField(rig.writer, gold, 700);
+    failing.FailFromAttempt(1);
+    rig.log.Commit(recordOf(1, 1000), rig.log.FieldCount());
+    failing.DisableFailure();
+    CHECK(!rig.log.IsEmpty());
+    rig.log.AddField(rig.writer, gold, 300);
+    rig.log.Commit(recordOf(2, 1000), rig.log.FieldCount());
+    rig.meter.Take(rig.log);
+    rig.Advance(Window);
+    const StringView text = rig.Describe(NetTrafficView::Fields);
+    CHECK(Has(text, "memory ran out while measuring"));
+    CHECK(Has(text, "      0.3  30.0%        1.0        300.0  ReplicatedWriter.gold\n"));
 }
 
 // 따로 적을 자리가 없는 객체도 합에는 든다.

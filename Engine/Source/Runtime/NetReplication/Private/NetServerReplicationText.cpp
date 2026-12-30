@@ -421,6 +421,11 @@ void NetServerReplication::SetTrafficDetail(bool detailed) noexcept {
 void NetServerReplication::AdvanceTraffic(uint64 nowNs) noexcept {
     if (meter_) {
         meter_->Advance(nowNs, traffic_.View());
+        for (const UniquePtr<Connection>& connection : connections_) {
+            if (connection) {
+                connection->traffic.SetOn(meter_->IsDetailed());
+            }
+        }
     }
 }
 
