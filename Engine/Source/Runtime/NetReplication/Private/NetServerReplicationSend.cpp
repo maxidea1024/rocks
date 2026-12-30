@@ -48,8 +48,8 @@ void CountDeferred(const NetValueContext& context) noexcept {
 
 } // namespace
 
-Result<void> NetServerReplication::BeginPass(uint32 serverTick,
-                                             const NetValueContext& context) noexcept {
+Result<void> NetServerReplication::BeginPass(uint32 serverTick, const NetValueContext& context,
+                                             NetJobRunner* jobs) noexcept {
     RequireNotSending();
     if (revision_ + 1 >= NetRevisionPending) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
@@ -61,7 +61,12 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     references_->RefreshPlaced(capture_);
     EnterStage(NetStage::SendCapture);
     // 중간에 실패해도 그 앞의 객체는 이 순번으로 담겼다. 순번을 쓴 것으로 치고 담긴 것을 보낸다.
-    const auto captured = capture_.Capture(++revision_, WithReferences(context));
+    const auto captured = capture_.Capture(++revision_, WithReferences(context), jobs);
+    lastCapture_ = captured ? captured.Value() : NetCaptureResult{};
+    if (stages_ != nullptr) {
+        stages_->NoteWork(NetStage::SendCapture, lastCapture_.work);
+    }
+
     EnterStage(NetStage::SendApply);
     serverTick_ = serverTick;
     for (const NetStateRef ref : capture_.Changed()) {

@@ -1824,7 +1824,7 @@ void NetServerReplication::ConfirmUntouched() noexcept {
 NetReplicationMemory NetServerReplication::Memory() const noexcept {
     NetJobRunner::RequireOutsideJob("NetServerReplication::Memory was read from a job");
     NetReplicationMemory used;
-    used.storeBytes = store_.MemoryBytes();
+    used.storeBytes = store_.MemoryBytes() + capture_.MemoryBytes();
     for (const UniquePtr<Connection>& connection : connections_) {
         if (!connection) {
             continue;

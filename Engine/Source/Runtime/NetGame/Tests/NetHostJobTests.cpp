@@ -406,9 +406,14 @@ TEST(NetHostJobs_TheEngineWorkersShareTheConnections) {
     CHECK(stats.Distribution(StatTickWorkers).maximum == Together);
     CHECK(stats.Distribution(StatTickWriteWorkMs).sum > 0.0);
     CHECK(stats.Distribution(StatTickJudgeWorkMs).sum > 0.0);
+    CHECK(stats.Distribution(StatTickCaptureWorkMs).sum > 0.0);
+    const auto offered = [&]() noexcept {
+        return table.Host().ServerReplication()->LastCapture().offered;
+    };
+    CHECK(offered() == Together);
 
     settings.Set("net.send.parallel", "false");
-    CHECK((play() && writing.away == 0 && judging.away == 0));
+    CHECK((play() && writing.away == 0 && judging.away == 0 && offered() == 1));
     settings.Set("net.send.parallel", "true");
     {
         const NetBusyWorkers busy(*table.Current()->GcScheduler());

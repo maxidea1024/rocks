@@ -34,6 +34,8 @@ inline constexpr double NetPredictedPrecision = 1.0 / 1024.0;
 inline constexpr uint32 NetPredictedRotationBits = 20;
 // 상태 칸의 정렬이다. 상태 buffer는 이 정렬이어야 한다.
 inline constexpr usize NetStateAlignment = 8;
+// 상태가 이보다 큰 필드는 새 값을 만들 칸을 할당한다. 그래서 평범하지 않다(NetSchema::PlainFields).
+inline constexpr usize NetPlainStateBytes = 256;
 
 // 필드마다 bit 하나다.
 struct NetFieldMask {
@@ -243,6 +245,11 @@ public:
         return predictedFields_;
     }
 
+    // 앞의 필드 64개 가운데 QuantizePlain으로 양자화할 수 있는 것이다. bit가 필드 번호다.
+    uint64 PlainFields() const noexcept {
+        return plainFields_;
+    }
+
     const NetFieldMask& GroupFields(usize group) const noexcept {
         ROCKS_ASSERT(group < NetMaxSchemaGroups);
         return groupFields_[group];
@@ -263,6 +270,17 @@ public:
     ROCKS_NETREPLICATION_API Result<bool> Quantize(usize field, const void* value,
                                                    Span<uint8> state,
                                                    const NetValueContext& context) const noexcept;
+
+    // PlainFields에 든 필드를 Quantize와 같은 결과로 양자화한다. 할당하지 않고 실패하지 않으며,
+    // 잘렸는지를 clamped로 돌려줄 뿐 세지도 알리지도 않는다. 그래서 서로 다른 상태면 여러 스레드가
+    // 함께 부를 수 있다. 부른 쪽이 나중에 한 스레드에서 정한 순서로 NoteClamped를 부른다. 결과는
+    // 상태가 바뀌었는지다.
+    ROCKS_NETREPLICATION_API bool QuantizePlain(usize field, const void* value, Span<uint8> state,
+                                                bool& clamped) const noexcept;
+
+    // 필드의 값이 범위로 잘렸다고 세고, 처음이면 알린다. Quantize는 스스로 부른다.
+    ROCKS_NETREPLICATION_API void NoteClamped(usize field,
+                                              const NetValueContext& context) const noexcept;
 
     // 거절된 값 대신 남은 상태에서, 이제 없는 대상(NetReferenceCodec::HasObject)을 가리키는 객체
     // 참조를 null로 바꾼다. 결과는 바꾼 것이 있는지다.
@@ -372,7 +390,6 @@ private:
     // 필드 하나의 계수 칸 수다: 잘린 횟수, 거절한 횟수, 표시를 놓친 횟수.
     static constexpr usize CounterCount = 3;
 
-    void ReportClamped(usize field, const NetValueContext& context) const noexcept;
     void ReportRejected(usize field, ErrorCode error,
                         const NetValueContext& context) const noexcept;
     // scratch(새 값)로 상태를 바꾼다. 같으면 새 값을 버리고 거짓이다.
@@ -393,6 +410,7 @@ private:
     NetFieldMask otherFields_{};
     NetFieldMask initialFields_{};
     NetFieldMask predictedFields_{};
+    uint64 plainFields_ = 0;
     NetFieldMask groupFields_[NetMaxSchemaGroups] = {};
     usize stateSize_ = 0;
     ContentHash hash_{};

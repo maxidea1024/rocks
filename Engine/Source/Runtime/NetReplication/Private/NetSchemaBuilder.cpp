@@ -336,6 +336,10 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
         return added;
     }
 
+    if (node.isPlain && node.stateSize <= NetPlainStateBytes && index < 64) {
+        schema_.plainFields_ |= uint64{1} << index;
+    }
+
     if (field.condition == NetFieldCondition::InitialOnly) {
         schema_.initialFields_.Set(index);
     }
@@ -443,19 +447,24 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
     case NetValueForm::None:
         return Fail(ErrorCode::Unsupported, "this type cannot be replicated");
     case NetValueForm::Bool:
+        node.isPlain = true;
         SetCell<uint8>(node, 1);
         return Result<void>::Success();
     case NetValueForm::Integer:
     case NetValueForm::RangedInteger:
+        node.isPlain = true;
         return BuildInteger(node, meta);
     case NetValueForm::Enumeration:
+        node.isPlain = true;
         return BuildEnumeration(node);
     case NetValueForm::Real:
     case NetValueForm::Vector:
     case NetValueForm::Rotation:
     case NetValueForm::Angles:
+        node.isPlain = true;
         return BuildReal(node, meta, predicted);
     case NetValueForm::Guid:
+        node.isPlain = true;
         SetCell<rocks::Guid>(node, uint64{2} * NetMaxFieldBits);
         return Result<void>::Success();
     case NetValueForm::Asset:
@@ -694,6 +703,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
     uint32 alignment = 1;
     bool hasBlocks = false;
     bool hasObjects = false;
+    bool isPlain = true;
     for (usize child = 0; child < shape.children.Size(); ++child) {
         const NetValueShape& member = shape.children[child];
         failure_.member = member.name;
@@ -721,6 +731,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
         alignment = built.stateAlignment > alignment ? built.stateAlignment : alignment;
         hasBlocks = hasBlocks || built.hasBlocks;
         hasObjects = hasObjects || built.hasObjects;
+        isPlain = isPlain && built.isPlain;
         if (size > NetMaxStateBytes) {
             return Fail(ErrorCode::CapacityExceeded, "the replicated state is larger than 64 KiB");
         }
@@ -730,6 +741,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
     SetCell(node, AlignUp(static_cast<uint32>(size), alignment), alignment, maxBits);
     node.entrySize = node.stateSize;
     node.hasBlocks = hasBlocks;
+    node.isPlain = isPlain;
     node.hasObjects = hasObjects;
     return Result<void>::Success();
 }
@@ -768,6 +780,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     uint32 alignment = 1;
     bool hasBlocks = false;
     bool hasObjects = false;
+    bool isPlain = true;
     bool holdsText = false;
     for (usize child = 0; child < partCount; ++child) {
         // Map의 키는 문자열 상한만 받는다.
@@ -809,6 +822,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
         alignment = built.stateAlignment > alignment ? built.stateAlignment : alignment;
         hasBlocks = hasBlocks || built.hasBlocks;
         hasObjects = hasObjects || built.hasObjects;
+        isPlain = isPlain && built.isPlain;
     }
 
     if (meta.maxElementBytes != 0 && !holdsText) {
@@ -820,6 +834,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     node.hasObjects = hasObjects;
     if (form == NetValueForm::Optional) {
         node.hasBlocks = hasBlocks;
+        node.isPlain = isPlain;
         SetCell(node, node.entrySize, alignment, 1 + entryBits);
         return Result<void>::Success();
     }
@@ -827,6 +842,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     if (form == NetValueForm::FixedArray) {
         node.maxCount = shape.elementCount;
         node.hasBlocks = hasBlocks;
+        node.isPlain = isPlain;
         const uint64 total = uint64{node.entrySize} * node.maxCount;
         if (total > NetMaxStateBytes) {
             return Fail(ErrorCode::CapacityExceeded, "the replicated state is larger than 64 KiB");
