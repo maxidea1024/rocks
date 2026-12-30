@@ -26,6 +26,7 @@ SANDBOX_COMPUTE_IF(ImageAtomic64ClearCS, "ImageAtomic64.rsf", "ClearCS", Image64
 SANDBOX_PIXEL_REQUIRES_IF(ImageAtomic64MarkPS, "ImageAtomic64.rsf", "MarkPS",
                           ::rocks::shader::ShaderFeaturePixelStorage, Image64Formats)
 SANDBOX_COMPUTE_IF(ImageAtomic64ReadCS, "ImageAtomic64.rsf", "ReadCS", Image64Formats)
+SANDBOX_COMPUTE_IF(VirtualShadowPoolFillCS, "VirtualShadowPool.rsf", "FillCS", Image64Formats)
 SANDBOX_COMPUTE_REQUIRES(AccelerationStructureTraceCS, "AccelerationStructure.rsf", "TraceCS",
                          ::rocks::shader::ShaderFeatureRayQuery)
 

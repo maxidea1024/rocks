@@ -187,6 +187,13 @@ Result<uint32> VirtualShadowMapList::AddClipmap(uint64 lightKey, uint32 view, ui
     return Result<uint32>::Success(index);
 }
 
+void VirtualShadowMapList::SetDetailBias(uint32 light, double bias) noexcept {
+    const Light& target = lights_[light];
+    for (uint32 number = 0; number < target.mapCount; ++number) {
+        maps_[target.firstMap + number].detailBias = bias;
+    }
+}
+
 void VirtualShadowMapList::RemapLight(usize index) noexcept {
     const Light& light = lights_[index];
     const Light* const previous = FindPrevious(light.key, light.viewKey, light.clipmap, index);
@@ -311,6 +318,7 @@ Result<void> VirtualShadowMapList::Finish() noexcept {
         RemapLight(index);
     }
 
+    ++serial_;
     finished_ = true;
     return Result<void>::Success();
 }

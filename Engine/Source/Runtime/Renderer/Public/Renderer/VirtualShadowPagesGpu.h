@@ -1,0 +1,241 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderGraph/GraphTypes.h>
+#include <Renderer/PostShaderPass.h>
+#include <Renderer/ReadbackRing.h>
+#include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowPageRun.h>
+
+namespace rocks::graphics {
+class Device;
+}
+
+namespace rocks::render {
+
+class ShaderSet;
+class VirtualShadowMapList;
+struct LightGridPipelines;
+
+// 한 프레임의 페이지 관리가 GPU에서 센 수다. 몇 프레임 뒤에 온다.
+struct VirtualShadowPageStats {
+    uint32 poolPages = 0;
+    // 그 프레임에 요청된 서로 다른 페이지다(받지 못한 것은 뺀다).
+    uint32 usedPages = 0;
+    // 풀에 없어 새로 준 페이지와, 자리가 없어 받지 못한 요청이다.
+    uint32 newPages = 0;
+    uint32 failedRequests = 0;
+    // 비우거나 정적 층을 복사한 페이지다.
+    uint32 initializedPages = 0;
+};
+
+// 프레임의 입력이다.
+struct VirtualShadowPagesInputs {
+    // Finish한 목록이다. 이 프레임의 EndFrame까지 살아 있어야 한다.
+    const VirtualShadowMapList* maps = nullptr;
+    // 이 프레임에 BeginView를 부를 횟수다.
+    uint32 viewCount = 0;
+    // 풀의 페이지 수(512–16384)다. 바뀌면 풀을 새로 만들고 지난 페이지를 모두 버린다.
+    uint32 poolPages = 0;
+    // 요청되지 않은 페이지를 남기는 프레임 수다.
+    uint32 maxPageAge = 0;
+    uint32 frame = 0;
+    // 앞쪽 합을 구하는 CS들이다.
+    const LightGridPipelines* scans = nullptr;
+};
+
+// 지금 화면의 자원이다. 배치는 Shared/VirtualShadowPageLayout.h다. 이 그래프에서만 쓴다.
+struct VirtualShadowPageBuffers {
+    // 원점을 이 화면의 카메라에서 잰 맵 자료(raw)다.
+    GraphBufferView maps;
+    // 요청과 받는 곳 mask다. BeginView와 FinishView 사이의 pass가 여기에 적는다.
+    GraphBuffer requests;
+    GraphBuffer flags;
+    // 페이지 표, 페이지 기록, 깊이의 풀이다. 표는 이 프레임의 화면들이 함께 쓴다.
+    GraphBuffer table;
+    GraphBuffer records;
+    GraphTexture depths;
+};
+
+// 가상 그림자의 페이지 관리를 GPU에서 한다(Docs/Design/VirtualShadows 3장). 풀, 페이지 기록,
+// 페이지의 차례를 프레임 사이에 갖는다. 규칙의 CPU 기준은 VirtualShadowPageReference다.
+//
+// 사용 예(렌더 lane, 프레임마다):
+//   pages.Collect(device);
+//   pages.RequestReadback(frame);                 // 그래프 기록 전
+//   if (auto begun = pages.BeginFrame(frame, inputs); !begun) { ... }
+//   for (화면마다) {
+//       auto buffers = pages.BeginView(frame, view, cameraLocation);
+//       ... buffers.requests에 요청을 적는 pass들 ...
+//       auto done = pages.FinishView(frame, coarseMarks);
+//       ... 표를 읽고 그리는 pass들 ...
+//   }
+//   auto ended = pages.EndFrame(frame);
+//
+// 도중에 실패한 프레임의 그림자는 쓰지 않는다. 다음 BeginFrame이 풀을 새로 만들어 이어 간다.
+//
+// 스레드: 렌더 lane 전용이다.
+class VirtualShadowPagesGpu {
+public:
+    ROCKS_RENDERER_API explicit VirtualShadowPagesGpu(Allocator& allocator) noexcept;
+    VirtualShadowPagesGpu(const VirtualShadowPagesGpu&) = delete;
+    VirtualShadowPagesGpu& operator=(const VirtualShadowPagesGpu&) = delete;
+
+    // 셰이더를 연다. 오류: 이 장치의 셰이더 집합에 없으면 NotFound(가상 그림자를 쓰지 못하는
+    // 장치).
+    ROCKS_RENDERER_API Result<void> Open(ShaderSet& shaders) noexcept;
+
+    bool IsOpen() const noexcept {
+        return shaders_.mark.map != nullptr;
+    }
+
+    // 다 온 통계를 읽는다. 요청을 받지 못하기 시작하면 Warning을 한 번 낸다.
+    ROCKS_RENDERER_API void Collect(graphics::Device& device) noexcept;
+
+    // 직전 그래프의 통계를 장치에 요청한다. 장치가 기록 중이 아닐 때 부른다.
+    ROCKS_RENDERER_API void RequestReadback(const SceneGpuFrame& frame) noexcept;
+
+    // 풀을 준비하고 표를 비운다. 오류: 열지 않았거나 입력이 틀리면 InvalidArgument, 그 밖에는
+    // 그래프와 할당 오류다.
+    ROCKS_RENDERER_API Result<void> BeginFrame(const SceneGpuFrame& frame,
+                                               const VirtualShadowPagesInputs& inputs) noexcept;
+
+    // 화면 하나의 요청을 받을 준비를 한다. view는 맵 목록에 준 화면 번호다. 번호가 작은 화면부터
+    // 부른다.
+    ROCKS_RENDERER_API Result<VirtualShadowPageBuffers>
+    BeginView(const SceneGpuFrame& frame, uint32 view, const Vec3d& camera) noexcept;
+
+    // marks와 앞서 적은 요청으로 페이지를 주고, 표를 만들고, 새로 그릴 페이지를 초기화한다.
+    ROCKS_RENDERER_API Result<void> FinishView(const SceneGpuFrame& frame,
+                                               Span<const VirtualShadowPageMark> marks) noexcept;
+
+    // 다음 프레임에 넘길 것을 내보낸다. 모든 화면의 FinishView 뒤에 부른다.
+    ROCKS_RENDERER_API Result<void> EndFrame(const SceneGpuFrame& frame) noexcept;
+
+    // 풀과 진행 중인 readback을 놓는다. 다시 BeginFrame을 부를 수 있다.
+    ROCKS_RENDERER_API void Release(graphics::Device& device,
+                                    Array<RenderHandle>& retired) noexcept;
+
+    // 가장 최근에 읽은 통계다.
+    const VirtualShadowPageStats& Stats() const noexcept {
+        return stats_;
+    }
+
+    // 지금 실행의 번호다. BeginView 뒤에 읽는다.
+    const VirtualShadowRunNumbers& Numbers() const noexcept {
+        return numbers_;
+    }
+
+    // 지금 화면의 초기화 목록과 상태다. FinishView 뒤에 읽는다. 시험이 CPU 기준과 견준다.
+    GraphBuffer InitPages() const noexcept {
+        return run_.initPages;
+    }
+
+    GraphBuffer State() const noexcept {
+        return run_.state;
+    }
+
+    // 프레임 사이에 남는 페이지 기록, 페이지의 차례, 깊이의 풀이다. EndFrame 뒤에 읽는다. 풀이
+    // 없으면 null이다.
+    RenderHandle Records() const noexcept {
+        return recordsHandle_;
+    }
+
+    RenderHandle Order() const noexcept {
+        return orderHandle_;
+    }
+
+    RenderHandle Depths() const noexcept {
+        return depthsHandle_;
+    }
+
+private:
+    struct Shaders {
+        PostShaderPass mark;
+        PostShaderPass update;
+        PostShaderPass sort;
+        PostShaderPass count;
+        PostShaderPass allocate;
+        PostShaderPass link;
+        PostShaderPass prepare;
+        PostShaderPass init;
+        PostShaderPass stats;
+    };
+
+    // 화면 하나의 버퍼다.
+    struct Run {
+        uint32 view = 0;
+        GraphBufferView maps;
+        GraphBuffer requests;
+        GraphBuffer flags;
+        GraphBuffer state;
+        GraphBuffer initPages;
+    };
+
+    struct PendingStats {
+        uint32 poolPages = 0;
+        uint32 runs = 0;
+    };
+
+    // 한 프레임이 어디까지 왔는가다.
+    enum class Step : uint8 {
+        Idle,
+        Frame,
+        View
+    };
+
+    void ReleasePool(Array<RenderHandle>& retired) noexcept;
+    Result<void> PreparePool(const SceneGpuFrame& frame) noexcept;
+    Result<void> CreateBoard(const SceneGpuFrame& frame) noexcept;
+    Result<void> RecordRun(const SceneGpuFrame& frame,
+                           Span<const VirtualShadowPageMark> marks) noexcept;
+    void ReadStats(const PendingStats& pending) noexcept;
+    void ReportFailure(const char* what, ErrorCode error) noexcept;
+
+    Allocator* allocator_;
+    Shaders shaders_;
+    VirtualShadowRunCounter runs_;
+
+    // 프레임 사이에 남는 것이다.
+    RenderHandle recordsHandle_;
+    RenderHandle orderHandle_;
+    RenderHandle depthsHandle_;
+    uint32 poolPages_ = 0;
+    uint64 lastSerial_ = 0;
+    // 지난 프레임을 EndFrame까지 마쳤는가다. 아니면 남은 기록을 믿지 않는다.
+    bool complete_ = false;
+
+    // 이 프레임의 것이다.
+    Step step_ = Step::Idle;
+    VirtualShadowPagesInputs inputs_;
+    // 기록과 차례가 아직 없다.
+    bool reset_ = true;
+    uint32 runIndex_ = 0;
+    VirtualShadowRunNumbers numbers_;
+    GraphBuffer table_;
+    GraphBuffer records_;
+    GraphBuffer order_;
+    GraphTexture depths_;
+    GraphBufferView blocks_;
+    GraphBufferView remaps_;
+    GraphTexture board_;
+    GraphTextureView boardView_;
+    Run run_;
+
+    // 통계의 readback이다.
+    RenderHandle boardHandle_;
+    PendingStats boardStats_;
+    SizedReadbackRing readback_;
+    PendingStats pendingStats_[ReadbackRingSize];
+    Array<uint32> words_;
+    VirtualShadowPageStats stats_;
+    bool overflowReported_ = false;
+};
+
+} // namespace rocks::render

@@ -2,7 +2,9 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/Memory.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/VirtualShadowMapData.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowPageReference.h>
 #include <Renderer/VirtualShadowPageRun.h>
@@ -167,6 +169,61 @@ TEST(VirtualShadowMapList_LaysOutMaps) {
     CHECK(maps.Blocks().Size() * VirtualShadowBlockCells == table);
     CHECK(maps.Maps()[7].stepsLeft == 2 && maps.Maps()[9].stepsLeft == 0);
     CHECK(maps.Maps()[7].level == 8 && maps.Maps()[9].level == 10);
+}
+
+// 셰이더가 읽는 맵 자료다(2.4절). 카메라가 원점에서 멀어도 점의 clip이 double로 구한 값과 같다.
+TEST(VirtualShadowMapData_MatchesTheProjection) {
+    SystemAllocator allocator;
+    VirtualShadowMapList maps(allocator);
+    const Vec3d camera(1.0e8, -2.0e8, 5.0e4);
+    maps.Begin(SmallSettings());
+    const auto lamp = maps.AddLocalLight(1, Lamp(camera + Vec3d(300.0, 40.0, 50.0)), 1.0, 300.0);
+    const auto sun = maps.AddClipmap(SunKey, 3, 1, Sun(), camera);
+    REQUIRE(lamp && sun);
+    maps.SetDetailBias(lamp.Value(), -1.5);
+    maps.SetDetailBias(sun.Value(), 0.75);
+    REQUIRE(maps.Finish());
+    CHECK(maps.Serial() == 1);
+    const auto toFloat = [](uint32 word) noexcept {
+        return static_cast<double>(platform::BitCast<float>(word));
+    };
+    const Vec3d offsets[] = {Vec3d(30.0, 20.0, -40.0), Vec3d(-200.0, 150.0, 10.0),
+                             Vec3d(410.0, 35.0, 77.0)};
+    for (usize number = 0; number < maps.Maps().Size(); ++number) {
+        const VirtualShadowMap& map = maps.Maps()[number];
+        uint32 words[VirtualShadowMapWords];
+        EncodeVirtualShadowMap(map, camera, words);
+        for (const Vec3d& offset : offsets) {
+            const double local[4] = {offset.x - toFloat(words[VirtualShadowMapOrigin]),
+                                     offset.y - toFloat(words[VirtualShadowMapOrigin + 1]),
+                                     offset.z - toFloat(words[VirtualShadowMapOrigin + 2]), 1.0};
+            double clip[4] = {};
+            for (uint32 row = 0; row < 4; ++row) {
+                for (uint32 column = 0; column < 4; ++column) {
+                    clip[column] += local[row] * toFloat(words[row * 4 + column]);
+                }
+            }
+
+            const Vec4d expected = VirtualShadowClipOf(map.projection, camera + offset);
+            CHECK(math::Abs(clip[0] - expected.x) < 1.0e-3);
+            CHECK(math::Abs(clip[1] - expected.y) < 1.0e-3);
+            CHECK(math::Abs(clip[2] - expected.z) < 1.0e-3);
+            CHECK(math::Abs(clip[3] - expected.w) < 1.0e-3);
+        }
+
+        CHECK(words[VirtualShadowMapFlags] ==
+              (VirtualShadowMapStaticLayer | (map.clipmap ? VirtualShadowMapClipmap : 0u)));
+        CHECK(words[VirtualShadowMapTable] == map.table &&
+              words[VirtualShadowMapPageFlags] == map.pageFlags &&
+              words[VirtualShadowMapMask] == map.mask);
+        CHECK(words[VirtualShadowMapFirstMip] == map.firstMip);
+        CHECK(static_cast<int32>(words[VirtualShadowMapNext]) == map.nextOffset.x &&
+              static_cast<int32>(words[VirtualShadowMapNext + 1]) == map.nextOffset.y &&
+              words[VirtualShadowMapStepsLeft] == map.stepsLeft);
+        CHECK(toFloat(words[VirtualShadowMapBias]) == (map.clipmap ? 0.75 : -1.5));
+        CHECK(words[VirtualShadowMapView] == (map.clipmap ? 3u : VirtualShadowAllViews));
+        CHECK(!map.clipmap || static_cast<int32>(words[VirtualShadowMapLevel]) == map.level);
+    }
 }
 
 // 지난 맵을 이어 쓰는 규칙이다(4.2절): 그대로면 옮기고, 광원이 바뀌면 놓는다.

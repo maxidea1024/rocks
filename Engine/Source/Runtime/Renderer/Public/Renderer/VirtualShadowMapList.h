@@ -33,6 +33,8 @@ struct VirtualShadowMap {
     uint32 stepsLeft = 0;
     // 이 맵을 쓰는 화면이다.
     uint32 view = VirtualShadowAllViews;
+    // 화소가 읽을 단계나 mip을 고르는 치우침이다(SetDetailBias).
+    double detailBias = 0.0;
     // 페이지 표, 플래그 피라미드, 받는 곳 mask 피라미드의 시작 자리다. mask가 없으면
     // VirtualShadowNone이다.
     uint32 table = 0;
@@ -85,6 +87,11 @@ public:
                                                  const RenderLightDesc& light,
                                                  const Vec3d& camera) noexcept;
 
+    // 화소가 단계나 mip을 고를 때 더할 치우침이다(0이 기본). light는 Add가 준 번호다. 원근 화면의
+    // 방향광은 VirtualShadowClipmapBias, 지역 광원은 설정 + 전역의 합이다. 직교 화면의 방향광은
+    // 설정 + 화면 + 전역의 합이고, 셰이더가 그 값의 내림과 점을 담는 단계 가운데 성긴 쪽을 쓴다.
+    ROCKS_RENDERER_API void SetDetailBias(uint32 light, double bias) noexcept;
+
     // 번호와 자리를 정한다. 표가 상한을 넘으면 먼 광원부터 성기게 한다.
     ROCKS_RENDERER_API Result<void> Finish() noexcept;
 
@@ -115,6 +122,11 @@ public:
     // 표의 상한에 맞추려고 성기게 한 지역 광원의 수다.
     uint32 LoweredLights() const noexcept {
         return loweredLights_;
+    }
+
+    // Finish가 성공할 때마다 하나씩 는다. Remaps는 바로 앞 번호의 맵에서 옮기는 표다.
+    uint64 Serial() const noexcept {
+        return serial_;
     }
 
     // 기억을 모두 버린다. 다음 프레임은 지난 페이지를 하나도 쓰지 않는다.
@@ -156,6 +168,7 @@ private:
     uint32 previousMapCount_ = 0;
     uint32 flagWords_ = 0;
     uint32 loweredLights_ = 0;
+    uint64 serial_ = 0;
     bool finished_ = false;
 };
 
