@@ -129,8 +129,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::MotionWarpComparison",
+      "id": "daf036b4ecb1490b99b3759862392589",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::MotionWarpEventSettings",
       "id": "31ca9d4765214a5db8bee3afb750fbfe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpMeasure",
+      "id": "818d9a5ddef74aa99a1cfbdc0c97f330",
       "aliases": [],
       "retired": false
     },
@@ -152,6 +166,13 @@
       "kind": "type",
       "name": "rocks::MotionWarpRotationType",
       "id": "9075959a57134411b9c14d7849be6feb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpRuleEffect",
+      "id": "138dff8f385149a6a22d7d3e1c8adc8f",
       "aliases": [],
       "retired": false
     },

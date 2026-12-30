@@ -290,6 +290,18 @@ TEST(MotionWarpingDraw_TargetTexts) {
     held.Run(StepsToMiddle);
     CHECK(held.Shows("Ledge: not warping", Ledge, Color::White()));
 
+    DrawScene paused;
+    const MotionWarpCondition always;
+    REQUIRE(paused.ready && paused.SetTarget("Ledge", Ledge) &&
+            paused.Warping([&](MotionWarpingComponent& c) noexcept {
+                CHECK(c.AddTargetRule(paused.N("Ledge"), MotionWarpRuleEffect::KeepAnimation,
+                                      Span<const MotionWarpCondition>(&always, 1))
+                          .IsOk());
+            }) &&
+            paused.Start());
+    paused.Run(StepsToMiddle);
+    CHECK(paused.Shows("Ledge: paused by a rule", Ledge, Color::White()));
+
     DrawScene turning;
     REQUIRE(turning.ready && turning.SetTarget("Ledge", Ledge, 90.0) &&
             turning.Start([](MotionWarpEventSettings& settings) noexcept {

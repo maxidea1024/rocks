@@ -11,6 +11,7 @@
 #include <Core/ScopeExit.h>
 #include <MotionWarping/MotionWarpCompositionAnimation.h>
 #include <MotionWarping/MotionWarpEvaluation.h>
+#include <MotionWarping/MotionWarpRuleOutcome.h>
 #include <MotionWarping/MotionWarpWindowProblem.h>
 #include <MotionWarpingWorld/MotionWarpingComponent.generated.h>
 #include <MotionWarpingWorld/MotionWarpingComponent.h>
@@ -34,6 +35,12 @@
 
 // 한 번의 진행을 고친다(Docs/Design/MotionWarping 4.2, 4.3절).
 namespace rocks {
+
+bool detail::PassesOpenWindow(const MotionWarpStep& step,
+                              const AnimationCompositionRootMotionSource& source) noexcept {
+    return step.state.phase != MotionWarpWindowPhase::Disabled &&
+           PassesMotionWarpWindow(step.window, source.ranges);
+}
 
 namespace motion_warping_update {
 
@@ -112,17 +119,12 @@ bool MotionWarpingComponent::MarkPassingWindows() noexcept {
         return false;
     }
 
-    const auto passes = [](const MotionWarpStep& step,
-                           const AnimationCompositionRootMotionSource& source) noexcept {
-        return step.state.phase != MotionWarpWindowPhase::Disabled &&
-               PassesMotionWarpWindow(step.window, source.ranges);
-    };
     if (replacesAll) {
         // 구간을 지나는 활성 재생 가운데 가장 늦게 시작한 것이 전체를 대신한다.
         for (const AnimationCompositionRootMotionSource& source : advance.sources.View()) {
             for (const MotionWarpStep& step : FindPlayback(source.handle)->steps) {
                 if (source.isActive && source.handle.id > advance.replacing.id &&
-                    passes(step, source)) {
+                    detail::PassesOpenWindow(step, source)) {
                     advance.replacing = source.handle;
                 }
             }
@@ -139,7 +141,7 @@ bool MotionWarpingComponent::MarkPassingWindows() noexcept {
         detail::MotionWarpPlayback& playback = *FindPlayback(source.handle);
         for (usize index = 0; index < playback.steps.Size(); ++index) {
             const MotionWarpStep& step = playback.steps[index];
-            if (passes(step, source)) {
+            if (detail::PassesOpenWindow(step, source)) {
                 isAnyPassing = true;
                 const bool isStarting = step.state.phase == MotionWarpWindowPhase::Waiting;
                 playback.records[index].isStarting = isStarting;
@@ -184,18 +186,26 @@ void MotionWarpingComponent::ReadTargetsForWindows(detail::MotionWarpPlayback& p
             continue;
         }
 
-        const bool follows =
-            targets_[index].follows && !targets_[index].component.Handle().IsNull();
+        const bool follows = IsFollowing(targets_[index]);
         if (follows) {
             ReadTarget(index);
         }
 
+        const detail::MotionWarpTargetState& state = state_->targets[index];
         step.target.exists = true;
-        step.target.follows = follows;
-        step.target.mode = targets_[index].mode;
+        step.target.follows = follows || state.hasJustStopped;
+        step.target.mode = StricterMotionWarpMode(targets_[index].mode, state.ruleMode);
         step.target.location = targets_[index].location;
-        step.target.rotation = state_->targets[index].rotation;
+        step.target.rotation = state.rotation;
     }
+}
+
+bool MotionWarpingComponent::IsWarped(
+    const AnimationCompositionRootMotionSource& source) const noexcept {
+    const detail::MotionWarpAdvance& advance = state_->advance;
+    const bool isUsed =
+        advance.mode != RootMotionMode::Everything || source.handle == advance.replacing;
+    return isUsed && motion_warping_update::FitsMesh(source, advance.shared.Get());
 }
 
 void MotionWarpingComponent::WarnMissedHeights(detail::MotionWarpPlayback& playback,
@@ -246,6 +256,7 @@ Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext&
         return unchanged;
     }
 
+    ApplyTargetRules(placement.actor, context.up);
     const detail::MotionWarpPlacement before = placement;
     const bool startsPath = !IsAnyWindowOpen();
     const bool replacesAll = advance.mode == RootMotionMode::Everything;
@@ -262,7 +273,7 @@ Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext&
             playback->settledSerial = advance.serial;
             playback->isWaitingForMove = false;
             const bool isUsed = !replacesAll || source.handle == advance.replacing;
-            if (!isUsed || !motion_warping_update::FitsMesh(source, advance.shared.Get())) {
+            if (!IsWarped(source)) {
                 SettleMotionWarpWindows(playback->steps.View(), source.ranges, recorder);
             } else {
                 ReadTargetsForWindows(*playback);
@@ -346,6 +357,11 @@ void MotionWarpingComponent::DrawTargets(const RootMotionModifierContext& contex
             detail::MotionWarpDrawnTarget target;
             target.name = settings->target;
             target.phase = step.state.phase;
+            if (const usize index = TargetIndex(settings->target); index < targets_.Size()) {
+                target.isPausedByRule =
+                    state_->targets[index].ruleMode != MotionWarpTargetMode::Warp;
+            }
+
             target.mesh = playback->mesh;
             target.location = step.target.location;
             target.rotation = step.target.rotation;

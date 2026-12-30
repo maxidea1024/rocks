@@ -2,8 +2,12 @@
 // Sparks가 하고, 여기서는 모두 했고 모두 맞았는지와 C++에서 본 목표를 확인한다.
 #include "MotionWarpingScene.h"
 
+#include <MotionWarping/MotionWarpComparison.generated.h>
+#include <MotionWarping/MotionWarpMeasure.generated.h>
+#include <MotionWarping/MotionWarpRuleEffect.generated.h>
 #include <MotionWarping/MotionWarpTargetMode.generated.h>
 #include <MotionWarping/MotionWarpWindowPhase.generated.h>
+#include <MotionWarpingWorld/MotionWarpCondition.generated.h>
 #include <MotionWarpingWorld/MotionWarpOffsetSpace.generated.h>
 #include <MotionWarpingWorld/MotionWarpTargetScriptValue.generated.h>
 #include <ScriptRuntime/Tests/NamedProgramTestSupport.h>
@@ -33,6 +37,16 @@ constexpr StringView Schema =
 { "name": "MotionWarpOffsetSpace", "id": @{MotionWarpOffsetSpace}, "kind": "enum", "cases": ["Target", "TowardOwner", "World"] },
 { "name": "MotionWarpWindowEnd", "id": @{MotionWarpWindowEnd}, "kind": "enum", "cases": ["Reached", "Left", "Interrupted", "Disabled"] },
 { "name": "MotionWarpWindowPhase", "id": @{MotionWarpWindowPhase}, "kind": "enum", "cases": ["Waiting", "Active", "NoTarget", "Paused", "Disabled"] },
+{ "name": "MotionWarpMeasure", "id": @{MotionWarpMeasure}, "kind": "enum", "cases": ["Distance", "HorizontalDistance", "Height", "Angle", "HorizontalAngle"] },
+{ "name": "MotionWarpComparison", "id": @{MotionWarpComparison}, "kind": "enum", "cases": ["Less", "Greater"] },
+{ "name": "MotionWarpRuleEffect", "id": @{MotionWarpRuleEffect}, "kind": "enum", "cases": ["StopFollowing", "DisableWindow", "KeepAnimation", "Hold"] },
+{ "name": "MotionWarpCondition", "id": @{MotionWarpCondition}, "kind": "struct", "constructible": true, "fields": [
+  { "name": "Measure", "id": @{MotionWarpCondition.measure}, "type": "MotionWarpMeasure", "access": "readWrite" },
+  { "name": "Comparison", "id": @{MotionWarpCondition.comparison}, "type": "MotionWarpComparison", "access": "readWrite" },
+  { "name": "Value", "id": @{MotionWarpCondition.value}, "type": "float64", "access": "readWrite" },
+  { "name": "Margin", "id": @{MotionWarpCondition.margin}, "type": "float64", "access": "readWrite" },
+  { "name": "MeasuresComponent", "id": @{MotionWarpCondition.measuresComponent}, "type": "bool", "access": "readWrite" },
+  { "name": "TargetComponent", "id": @{MotionWarpCondition.component}, "type": "SceneComponent?", "access": "readWrite" } ] },
 { "name": "MotionWarpTarget", "id": @{MotionWarpTarget}, "kind": "struct", "fields": [
   { "name": "Name", "id": @{MotionWarpTarget.name}, "type": "string", "access": "readWrite" },
   { "name": "Location", "id": @{MotionWarpTarget.location}, "type": "vec3", "access": "readWrite" },
@@ -55,6 +69,8 @@ constexpr StringView Schema =
   { "name": "DisableActiveWindows", "id": @{MotionWarpingComponent:DisableActiveWindows} },
   { "name": "SetTarget", "id": @{MotionWarpingComponent:ScriptSetTarget}, "parameters": [{"name": "target", "type": "MotionWarpTarget"}], "returns": "Result<void>" },
   { "name": "RemoveTarget", "id": @{MotionWarpingComponent:ScriptRemoveTarget}, "parameters": [{"name": "name", "type": "string"}], "returns": "Result<void>" },
+  { "name": "AddTargetRule", "id": @{MotionWarpingComponent:ScriptAddTargetRule}, "parameters": [{"name": "target", "type": "string"}, {"name": "effect", "type": "MotionWarpRuleEffect"}, {"name": "conditions", "type": "Array<MotionWarpCondition>"}], "returns": "Result<void>" },
+  { "name": "RemoveTargetRules", "id": @{MotionWarpingComponent:ScriptRemoveTargetRules}, "parameters": [{"name": "target", "type": "string"}] },
   { "name": "HasTarget", "id": @{MotionWarpingComponent:ScriptHasTarget}, "parameters": [{"name": "name", "type": "string"}], "returns": "bool", "pure": true },
   { "name": "IsInWindow", "id": @{MotionWarpingComponent:ScriptIsInWindow}, "parameters": [{"name": "name", "type": "string"}], "returns": "bool", "pure": true } ] }
 ] })";
@@ -100,6 +116,19 @@ constexpr StringView Text =
         Expect(warping.RemoveTarget("gone").Error == Error.NotFound);
         Expect(warping.RemoveTarget("").Error == Error.NotFound);
         Expect(!warping.HasTarget("Gone") && !warping.IsInWindow("Ledge"));
+
+        // 하나는 맞지 않으므로 이 규칙은 끝까지 맞지 않는다.
+        let near = MotionWarpCondition(Comparison: MotionWarpComparison.Less, Value: 5000.0,
+                                       MeasuresComponent: true, TargetComponent: Marker);
+        let high = MotionWarpCondition(Measure: MotionWarpMeasure.Height, Value: 5000.0);
+        Expect(warping.AddTargetRule("Ledge", MotionWarpRuleEffect.DisableWindow, [near, high])
+                   .Error == null);
+        Expect(warping.AddTargetRule("Ledge", MotionWarpRuleEffect.Hold,
+                                     [MotionWarpCondition(Value: -1.0)]).Error ==
+               Error.InvalidArgument);
+        Expect(warping.AddTargetRule("", MotionWarpRuleEffect.Hold, [near]).Error ==
+               Error.InvalidArgument);
+        warping.RemoveTargetRules("NeverHeard");
     }
 
     on Source.WindowBegan(window: MotionWarpWindow, target: string) {
@@ -117,6 +146,17 @@ constexpr StringView Text =
     }
 }
 
+class Stopper : Actor {
+    var Source: MotionWarpingComponent? = null;
+
+    on Start() {
+        let warping = Source ?? return;
+        warping.RemoveTargetRules("Ledge");
+        _ = warping.AddTargetRule("Ledge", MotionWarpRuleEffect.DisableWindow,
+                                  [MotionWarpCondition(Value: 1.0)]);
+    }
+}
+
 class Quitter : Actor {
     var Source: MotionWarpingComponent? = null;
 
@@ -130,7 +170,8 @@ class Quitter : Actor {
 
 constexpr StringView Names[] = {"Vaulter",        "Vaulter.Source", "Vaulter.Marker",
                                 "Vaulter.Checks", "Vaulter.Failed", "Vaulter.Begins",
-                                "Vaulter.Ends",   "Quitter",        "Quitter.Source"};
+                                "Vaulter.Ends",   "Quitter",        "Quitter.Source",
+                                "Stopper",        "Stopper.Source"};
 
 constexpr NamedProgram WarpProgram{Text, Names};
 
@@ -184,6 +225,10 @@ private:
                                      {"MotionWarpOffsetSpace", TypeIdOf<MotionWarpOffsetSpace>()},
                                      {"MotionWarpWindowEnd", TypeIdOf<MotionWarpWindowEnd>()},
                                      {"MotionWarpWindowPhase", TypeIdOf<MotionWarpWindowPhase>()},
+                                     {"MotionWarpMeasure", TypeIdOf<MotionWarpMeasure>()},
+                                     {"MotionWarpComparison", TypeIdOf<MotionWarpComparison>()},
+                                     {"MotionWarpRuleEffect", TypeIdOf<MotionWarpRuleEffect>()},
+                                     {"MotionWarpCondition", TypeIdOf<MotionWarpCondition>()},
                                      {"MotionWarpTarget", TypeIdOf<MotionWarpTargetScriptValue>()},
                                      {"MotionWarpWindow", TypeIdOf<MotionWarpWindowInfo>()}};
         const sparks::BytecodeModule* const module = script_runtime::CompileProgram(
@@ -225,7 +270,7 @@ TEST(MotionWarpingScript_TargetsAndNotices) {
     REQUIRE(scene.ready && scene.Apply(Attack, scene.Travel(Forward, {{"Ledge"}})));
     const ObjectHandle vaulter = scene.Start("Vaulter");
     CHECK(scene.FieldIs(vaulter, "Vaulter.Failed", 0));
-    CHECK(scene.FieldIs(vaulter, "Vaulter.Checks", 9));
+    CHECK(scene.FieldIs(vaulter, "Vaulter.Checks", 12));
     CHECK(scene.Warping([&](MotionWarpingComponent& c) noexcept {
         REQUIRE(c.Targets().Size() == 2 && c.FindTarget(scene.N("Hand")) != nullptr);
         const MotionWarpTarget& hand = *c.FindTarget(scene.N("Hand"));
@@ -244,7 +289,17 @@ TEST(MotionWarpingScript_TargetsAndNotices) {
     scene.Run(2);
     CHECK(scene.FieldIs(vaulter, "Vaulter.Begins", 1) && scene.FieldIs(vaulter, "Vaulter.Ends", 1));
     CHECK(scene.FieldIs(vaulter, "Vaulter.Failed", 0));
-    CHECK(scene.FieldIs(vaulter, "Vaulter.Checks", 12));
+    CHECK(scene.FieldIs(vaulter, "Vaulter.Checks", 15));
+
+    // 규칙이 구간을 끈다. 목표는 남는다.
+    REQUIRE(!scene.Play(Attack).IsNull());
+    scene.Run(3);
+    (void)scene.Start("Stopper");
+    CHECK(scene.notices.EndsWith(MotionWarpWindowEnd::Disabled));
+    CHECK(scene.Warping([&](MotionWarpingComponent& c) noexcept {
+        CHECK(c.FindTarget(scene.N("Ledge")) != nullptr);
+        c.RemoveTargetRules(scene.N("Ledge"));
+    }));
 
     REQUIRE(!scene.Play(Attack).IsNull());
     scene.Run(3);
