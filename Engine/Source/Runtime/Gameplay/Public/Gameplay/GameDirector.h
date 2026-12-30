@@ -58,6 +58,10 @@ public:
 protected:
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> sceneRoot;
 
+    // GameplayWorldSubsystem::PlayerStarts에 들고 난다.
+    Result<void> OnFrameworkPostAwake() noexcept final;
+    void OnFrameworkEndPlay(EndPlayReason reason) noexcept final;
+
 private:
     ROCKS_NATIVE() String tag_;
 };

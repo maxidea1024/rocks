@@ -1,6 +1,8 @@
+#include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Optional.h>
 #include <Core/Text/NamePool.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -12,6 +14,7 @@
 #include <Gameplay/PlayerSceneView.h>
 #include <Input/InputState.h>
 #include <Physics/PhysicsWorldSubsystem.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -966,6 +969,152 @@ TEST(PlayerPointer_WorksWhilePaused) {
     fixture.Current().SetPaused(false);
     fixture.Step(TouchOff(LeftPixel));
     CHECK(pointerLog.Take("Ahr Aar Acr "));
+}
+
+// 커서 따라가기: 이동과 자리 있는 단추·휠이 옮기고, 나감이 비우고, 나머지는 그대로 둔다.
+TEST(GameScreenState_TracksTheMouse) {
+    using input::InputEvent;
+    using input::MouseButton;
+    GameScreenState screen;
+    const auto isAt = [&screen](Vec2 at) noexcept {
+        return screen.mousePosition.HasValue() && screen.mousePosition.Value() == at;
+    };
+    CHECK(!screen.mousePosition.HasValue());
+
+    const InputEvent moves[] = {MouseTo(LeftPixel), MouseTo(RightPixel)};
+    screen.TrackMouse(moves);
+    CHECK(isAt(RightPixel));
+    screen.TrackMouse(InputEvent::MouseDown(MouseButton::Left, 3.0f, 4.0f));
+    CHECK(isAt(Vec2(3.0f, 4.0f)));
+    screen.TrackMouse(InputEvent::MouseUp(MouseButton::Left, 5.0f, 6.0f));
+    CHECK(isAt(Vec2(5.0f, 6.0f)));
+    screen.TrackMouse(InputEvent::MouseWheel(1.0f, 7.0f, 8.0f));
+    CHECK(isAt(Vec2(7.0f, 8.0f)));
+    // 잠근 커서의 이동은 잠근 자리다.
+    screen.TrackMouse(InputEvent::MouseMoveRelative(9.0f, 10.0f, 50.0f, 50.0f));
+    CHECK(isAt(Vec2(9.0f, 10.0f)));
+
+    // 자리를 말하지 않거나 마우스가 아니거나 유한하지 않다.
+    const float infinite = platform::PlatformMath::Infinity<float>();
+    const InputEvent others[] = {InputEvent::MouseUp(MouseButton::Left), TouchAt(LeftPixel),
+                                 InputEvent::FocusLost(), InputEvent::CaptureLost(),
+                                 InputEvent::MouseMove(infinite, 1.0f)};
+    screen.TrackMouse(others);
+    CHECK(isAt(Vec2(9.0f, 10.0f)));
+
+    InputEvent leave;
+    leave.type = input::InputEventType::MouseLeave;
+    screen.TrackMouse(leave);
+    CHECK(!screen.mousePosition.HasValue());
+    screen.TrackMouse(MouseTo(LeftPixel));
+    CHECK(isAt(LeftPixel));
+}
+
+// 호스트가 넣은 화면 크기와 커서: 시점과 입력 원천이 없어도 알고, 뒤에 생긴 플레이어와 다시 연
+// World도 받으며, 연결이 끊기면 비운다.
+TEST(PlayerPointer_KnowsTheGameScreen) {
+    // GetMousePosition이 거짓이면 그대로 남는 값이다.
+    constexpr Vec2 Unknown(-7.0f, -9.0f);
+    struct Seen {
+        IntVec2 size{-1, -1};
+        Vec2 mouse;
+        bool found = false;
+    };
+    PointerFixture fixture;
+    fixture.game.gameScreenSize = IntVec2(1280, 720);
+    REQUIRE(fixture.Start());
+    const auto show = [&](IntVec2 size, const Optional<Vec2>& mouse) noexcept {
+        GameScreenState screen;
+        screen.size = size;
+        screen.mousePosition = mouse;
+        return fixture.client->WithInstance(
+            [&screen](GameInstance& instance) noexcept { return instance.SetGameScreen(screen); });
+    };
+    const auto controllerOf = [&](uint32 index) noexcept {
+        auto found = fixture.client->WithInstance([index](GameInstance& instance) noexcept {
+            return instance.WithLocalPlayer(
+                instance.LocalPlayerAt(index),
+                [](LocalPlayer& local) noexcept { return local.PlayerControllerHandle(); });
+        });
+        return found ? found.Value() : ObjectHandle();
+    };
+    const auto sees = [&](ObjectHandle controller) noexcept {
+        Seen seen;
+        seen.mouse = Unknown;
+        CHECK(fixture.Current().With<PlayerController>(
+            controller, [&seen](PlayerController& value) noexcept {
+                value.GetViewportSize(seen.size.x, seen.size.y);
+                seen.found = value.GetMousePosition(seen.mouse.x, seen.mouse.y);
+            }));
+        return seen;
+    };
+    const auto matches = [&](ObjectHandle controller, IntVec2 size,
+                             const Optional<Vec2>& mouse) noexcept {
+        const Seen seen = sees(controller);
+        return seen.size == size && seen.found == mouse.HasValue() &&
+               seen.mouse == (mouse ? mouse.Value() : Unknown);
+    };
+
+    // 호스트가 아직 넣지 않았다. 크기는 설정의 것이고 시점(100x100)의 것이 아니다.
+    CHECK(matches(fixture.controller, IntVec2(1280, 720), {}));
+    REQUIRE(show(IntVec2(1920, 1080), LeftPixel));
+    CHECK(matches(fixture.controller, IntVec2(1920, 1080), LeftPixel));
+
+    // 게임이 받은 이동과 상관없다.
+    fixture.Step(MouseTo(EmptyPixel));
+    CHECK(matches(fixture.controller, IntVec2(1920, 1080), LeftPixel));
+
+    // 틀린 값은 앞 값을 남긴다.
+    const float infinite = platform::PlatformMath::Infinity<float>();
+    CHECK(show(IntVec2(-1, 1080), {}).Error() == ErrorCode::InvalidArgument);
+    CHECK(show(IntVec2(1920, -1), {}).Error() == ErrorCode::InvalidArgument);
+    CHECK(show(IntVec2(10, 10), Vec2(infinite, 0.0f)).Error() == ErrorCode::InvalidArgument);
+    CHECK(show(IntVec2(10, 10), Vec2(0.0f, infinite)).Error() == ErrorCode::InvalidArgument);
+    CHECK(matches(fixture.controller, IntVec2(1920, 1080), LeftPixel));
+
+    // 장면을 그리지 않고 입력 원천이 없어도 안다.
+    REQUIRE(fixture.client->WithInstance([&](GameInstance& instance) noexcept {
+        return instance.ClearLocalPlayerView(fixture.player);
+    }));
+    REQUIRE(fixture.client->WithInstance([&](GameInstance& instance) noexcept {
+        return instance.SetLocalPlayerInput(fixture.player, nullptr);
+    }));
+    fixture.Step();
+    CHECK(matches(fixture.controller, IntVec2(1920, 1080), LeftPixel));
+
+    // 뒤에 더한 플레이어도 화면 전체를 받고, 바뀌면 모두 바뀐다.
+    REQUIRE(fixture.client->WithInstance(
+        [](GameInstance& instance) noexcept { return instance.CreateLocalPlayer(1); }));
+    const ObjectHandle second = controllerOf(1);
+    REQUIRE(!second.IsNull());
+    CHECK(matches(second, IntVec2(1920, 1080), LeftPixel));
+    REQUIRE(show(IntVec2(800, 600), {}));
+    CHECK(matches(fixture.controller, IntVec2(800, 600), {}));
+    CHECK(matches(second, IntVec2(800, 600), {}));
+
+    // 다시 연 World의 새 PlayerController도 받는다.
+    REQUIRE(show(IntVec2(800, 600), RightPixel));
+    MapDesc next;
+    next.name = "AnotherField";
+    REQUIRE(fixture.client->WithInstance(
+        [&next](GameInstance& instance) noexcept { return instance.OpenWorld(next); }));
+    fixture.Step();
+    const ObjectHandle reopened = controllerOf(0);
+    REQUIRE(!reopened.IsNull());
+    CHECK(matches(reopened, IntVec2(800, 600), RightPixel));
+
+    // 연결이 끊기면 모른다.
+    CHECK(fixture.Current().With<PlayerController>(
+        reopened, [](PlayerController& value) noexcept { value.ClearPlayer(); }));
+    CHECK(matches(reopened, IntVec2(0, 0), {}));
+}
+
+// 시작 크기가 음수면 엔진이 켜지지 않는다.
+TEST(PlayerPointer_RejectsANegativeStartingScreen) {
+    PointerFixture fixture;
+    fixture.game.gameScreenSize = IntVec2(-1, 720);
+    CHECK(!fixture.Start());
+    fixture.engine.Reset();
 }
 
 } // namespace rocks::gameplay_player_pointer_tests_file
