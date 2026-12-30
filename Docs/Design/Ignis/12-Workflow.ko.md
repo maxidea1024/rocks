@@ -54,7 +54,7 @@ Commandlet bake-lighting --project=<폴더> --level=<레벨 경로>[,<레벨 경
 | --- | --- | --- |
 | Lightmap Density | texel 밀도 색(이상값 기준 `idealLightmapDensity`) + 격자 | `LightMapDensityShader.usf`(엔진 셰이더 A20) |
 | Lighting Only·Detail Lighting | 라이트맵 결과만 | 같은 이름 view mode |
-| Lightmap UV 겹침 | chart 겹침·padding 부족 texel을 빨강으로 | 메시 에디터 UV 보기 |
+| Lightmap UV 겹침 | chart 겹침·여백 부족 texel을 빨강으로(14.19.7절) | 메시 에디터 UV 보기 |
 | Texel 유효성 | 뒷면 hit 비율로 무효 texel 표시(7.7절) | GPU Lightmass "Visualize irradiance cache"는 다름 — Rocks 추가 |
 | Volume Lightmap | 볼륨 표본점 구와 SH 색 | `VisualizeVolumetricLightmap.usf` |
 | Stationary 채널 | 광원별 채널 번호와 넘침 광원 | UE "Stationary Light Overlap" view mode |
