@@ -243,6 +243,52 @@ TEST(StaticMeshCookAssembly_FlattensNestedAssemblies) {
     }
 }
 
+// 안쪽 부품의 슬롯은 가운데 메시의 대응을 거쳐 쿠킹하는 메시의 슬롯이 된다. 같은 메시라도 슬롯이
+// 다르면 다른 부품이다.
+TEST(StaticMeshCookAssembly_MapsSlotsThroughNestedAssemblies) {
+    AssemblyScene scene;
+    REQUIRE(scene.ready && scene.MakeRoot(224));
+    const ObjectHandle leaf = scene.AddMesh(225, PartRadius);
+    const ObjectHandle bundle = scene.AddMesh(226, 0.0f);
+    REQUIRE(!leaf.IsNull() && !bundle.IsNull());
+    const auto addSlots = [&](ObjectHandle mesh, uint32 count) noexcept {
+        return scene.EditMesh(mesh, [&](StaticMesh& value) noexcept {
+            bool added = true;
+            for (uint32 slot = 0; slot < count; ++slot) {
+                added = added &&
+                        scene.editor->AddElement(scene.EditorAccess(), mesh, value.materialSlots)
+                            .IsOk();
+            }
+
+            return added;
+        });
+    };
+    REQUIRE(addSlots(scene.mesh, 2) && addSlots(bundle, 1));
+    REQUIRE(scene.Attach(bundle, leaf, At(60.0)) && scene.EditMesh(bundle, [](StaticMesh& value) {
+        value.assembly.parts[0].materialSlots[0] = 1;
+        return true;
+    }));
+    REQUIRE(scene.Attach(scene.mesh, bundle, At(100.0)) &&
+            scene.Attach(scene.mesh, leaf, At(-100.0)) &&
+            scene.Edit([](StaticMesh& value) noexcept {
+                value.assembly.parts[0].materialSlots[0] = 0;
+                value.assembly.parts[0].materialSlots[1] = 2;
+                return true;
+            }));
+    CookOut out(scene.allocator);
+    CookContext context = scene.MakeContext(out, &scene.opener);
+    mesh_cook::MeshAssemblyInput assembly(scene.allocator);
+    REQUIRE(mesh_cook::CollectMeshAssembly(context, scene.names, Name(), scene.mesh, assembly));
+    REQUIRE(assembly.parts.Size() == 2 && assembly.attachments.Size() == 2);
+    const mesh_cook::MeshAssemblyPartInput& nested = assembly.parts[0];
+    const mesh_cook::MeshAssemblyPartInput& direct = assembly.parts[1];
+    CHECK(nested.Mesh() == leaf && nested.part == 0 && nested.slots.Size() == 1 &&
+          nested.slots[0] == 2);
+    CHECK(direct.Mesh() == leaf && direct.part == 1 && direct.slots.Size() == 1 &&
+          direct.slots[0] == 0);
+    CHECK(assembly.attachments[0].part == 0 && assembly.attachments[1].part == 1);
+}
+
 // 부품의 변위는 부품에 굽는다.
 TEST(StaticMeshCookAssembly_BakesDisplacedParts) {
     AssemblyScene scene;
