@@ -94,6 +94,7 @@ constexpr NamedProgram BrushSource{.text = BrushProgram, .names = BrushNames};
 
 // 프로그램이 쓰는 엔진 모듈의 선언이다.
 constexpr StringView BrushSchemas[] = {"ScriptRuntime.sparkbind.json5",
+                                       "Collision.sparkbind.json",
                                        "World.sparkbind.json",
                                        "ScriptWorld.sparkbind.json",
                                        "ScriptWorld.sparkbind.json5",
