@@ -1,0 +1,59 @@
+name: Cef bundle (temporary)
+# Temporary: third-party-tools.yml cannot be dispatched because it is not on the default branch. Removed before the pull request.
+on:
+  push:
+    branches: [claude/project-thread-hnqdzk]
+    paths: [.github/workflows/cef-bundle.yml]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            host: windows-x64
+          - os: macos-15
+            host: macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./Engine/Source/ThirdParty/Cef/Build/Build.ps1 -WorkDirectory "${{ runner.temp }}\rtb" -OutputDirectory "${{ runner.temp }}\archives"
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: sh ./Engine/Source/ThirdParty/Cef/Build/Build.sh "${{ runner.temp }}/rtb" "${{ runner.temp }}/archives"
+      - name: Keep archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: third-party-Cef-${{ matrix.host }}
+          path: ${{ runner.temp }}/archives/*
+  publish:
+    # Upload once after both host archives are built (so Release creation does not overlap).
+    if: contains(github.event.head_commit.message, '[publish]')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: third-party-Cef-*
+          path: archives
+          merge-multiple: true
+      - name: Publish release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $manifest = Get-Content -Raw "Engine/Source/ThirdParty/Cef/ThirdParty.json" | ConvertFrom-Json
+          $tag = "third-party-$($manifest.name)-$($manifest.version)-r$($manifest.build.revision)"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --title $tag --notes "Rocks offline tool build: $($manifest.name) $($manifest.version) ($($manifest.build.tag), revision $($manifest.build.revision))."
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $tag --repo $env:GITHUB_REPOSITORY (Get-ChildItem archives -Filter *.tar.gz).FullName
+          exit $LASTEXITCODE
