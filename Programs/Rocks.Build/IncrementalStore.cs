@@ -171,7 +171,7 @@ internal static class AtomicFiles
         try
         {
             File.WriteAllText(temporary, content, new UTF8Encoding(false));
-            File.Move(temporary, path, true);
+            FileReplace.Move(temporary, path);
         }
         finally
         {

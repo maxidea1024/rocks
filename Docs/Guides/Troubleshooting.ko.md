@@ -119,7 +119,7 @@
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
-| 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다 | 7.33 |
+| 빌드가 `Include ownership check failed`로 실패한다(컴파일 전이나 뒤) | 7.33 |
 | 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
 | policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다 | 7.35 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
@@ -136,8 +136,8 @@
 | GPU 장치가 끊겼는데(`Destroyed`) 로그에 이유가 없다 | 7.47 |
 | 빌드가 `파일 이름이나 확장명이 너무 깁니다`로 멈춘다 | 7.48 |
 | 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다 | 7.49 |
-
 | 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`, 조명 굽기가 `IGN017`로 실패한다 | 7.50 |
+| Sparks 디버거가 시작을 시키고 바로 떠나면 게임이 첫 레벨 앞에서 멈춘 채 남는다 | 7.56 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -840,11 +840,11 @@
 - **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
 - **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
 
-### 7.33 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다
+### 7.33 빌드가 `Include ownership check failed`로 실패한다(컴파일 전이나 뒤)
 
-- **증상:** 컴파일 오류는 없는데 네이티브 빌드가 끝에서 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
-- **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 소유 모듈 검사는 컴파일이 모두 끝난 뒤 실제 include 기록으로 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b).
-- **확인한 방법:** plan-only, 문법 검사, policy는 모두 통과했다. 이 셋으로는 찾을 수 없고 네이티브 빌드에서만 나온다.
+- **증상:** 컴파일 오류는 없는데 네이티브 빌드가 실패한다. 확실한 위반이면 아무것도 컴파일하지 않고 처음에 실패하고(`Not run: the include ownership check failed first.`), 전처리 조건 안의 include처럼 미리 알 수 없는 위반이면 컴파일이 끝난 뒤 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
+- **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 검사는 컴파일 전에 소스의 `#include`를 따라가며 한 번, 컴파일 뒤에 실제 include 기록으로 한 번 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b·BS1c).
+- **확인한 방법:** `build ... --plan-only on`이 위반을 `note: Include ownership: ...`으로 알린다(컴파일하지 않고 미리 볼 수 있다). 조건 안의 include는 네이티브 빌드에서만 나온다. 문법 검사와 policy는 이 위반을 보지 않는다.
 - **고침:** 시험이면 `Programs/FoundationTests/FoundationTests.Build.cs`의 `TestGroupModules`에서 그 시험이 속한 모듈의 목록에 헤더의 소유 모듈을 더한다. 시험이 아닌 소스면 그 모듈의 `Build.cs`에 의존을 더한다. 고친 뒤에는 `Rocks.Engine.Rules.csproj`를 먼저 다시 빌드한다. 시험에 새 include를 더할 때는 그 헤더의 모듈이 목록에 있는지 미리 본다.
 
 ### 7.34 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다
@@ -963,6 +963,14 @@
 - **확인한 방법:** 두 폴더에 있는 exe의 시각을 견줬다. 옛 `ShaderCompileWorker.exe`의 이름을 바꾸자 셰이더 단계가 모두 통과했다. 옛 `IgnisWorker.exe`의 이름도 바꾸자 조명 단계까지 모두 통과했다.
 - **고침:** Core의 `FindCompanionProgram`이 두 자리를 모두 보고 나중에 쓴 파일을 고른다. 고치기 전의 실행 파일이면 옛 워커의 이름을 바꾼다.
 - **스펙:** [선행 타깃](../Design/BuildTargets/03-Design/03.11-PrerequisiteTargets.ko.md) 3.11절.
+
+### 7.56 Sparks 디버거가 시작을 시키고 바로 떠나면 게임이 첫 레벨 앞에서 멈춘 채 남는다
+
+- **증상:** `script.debug_wait`를 켠 게임이나 시험 `ScriptDebugSubsystem_WaitsOnlyBeforeTheFirstWorld`가 드물게 끝나지 않는다(시험을 되풀이하면 115–240회에 한 번쯤). 게임 스레드는 `ScriptDebugController::WaitForStart`에서 기다리고, 붙어 있는 디버거는 없다.
+- **원인:** 디버거의 `start` 요청과 연결이 끊긴 알림을 게임이 큐에서 한꺼번에 꺼냈다. 끊김을 처리하면서 방금 받은 `start`의 표시도 지워, 새 디버거를 끝없이 기다렸다.
+- **확인한 방법:** 시험 `ScriptDebugController_StartThenLeaveEndsTheWait`가 두 알림이 모두 큐에 든 뒤에만 게임이 큐를 보게 해 같은 상황을 매번 만든다.
+- **고침:** `start`를 받으면 그 기다림이 끝난다. 그 뒤에 연결이 끊겨도 다시 기다리지 않는다. `start`를 보내지 않고 떠난 디버거는 붙지 않은 것과 같아, 전처럼 다음 디버거를 기다린다.
+- **스펙:** [Sparks 디버거](../Design/SparksDebugger.ko.md) 5.2절.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

@@ -102,6 +102,17 @@ internal static class ExecutorCleanupTests
             }
 
             Check(File.ReadAllText(output) == "old output", "A failed publish must keep the previous output.");
+
+            // 증거·보고 파일(AtomicFile)도 같은 교체를 쓴다.
+            string report = Path.Combine(outputRoot, "report.json");
+            AtomicFile.WriteIfChanged(report, "started");
+            using (var shared = new FileStream(report, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            {
+                Check(AtomicFile.WriteIfChanged(report, "finished"), "A report held open with delete sharing must be replaced.");
+            }
+
+            Check(File.ReadAllText(report) == "finished" && Directory.GetFiles(outputRoot, "*.tmp").Length == 0,
+                "The replaced report must hold the new contents and leave no temporary file.");
         }
     }
 }
