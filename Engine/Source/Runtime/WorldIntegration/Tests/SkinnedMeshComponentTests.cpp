@@ -823,8 +823,8 @@ TEST(SkinnedMesh_PolyteLod) {
 
 // 38.7절 skinning: 렌더 몫 없음은 아무것도 안 함, 첫 갱신은 이전 = 현재, 첫 frame 두 번째 갱신은
 // 이전 = 다시 쓴 현재, 이어진 frame 두 번째 갱신은 이전 유지, renderStatic은 참조 pose·숨김 무시,
-// LOD 바뀜은 이전 = 현재, Tick이 대기 표지를 두 번 쓴다, morph 가중치는 LOD target 수의 0, 렌더 몫
-// 없는 메시로 바꾸면 이력이 빈다.
+// LOD 바뀜은 새 배치로 옮긴 지난 행렬, Tick이 대기 표지를 두 번 쓴다, morph 가중치는 LOD target
+// 수의 0, 렌더 몫 없는 메시로 바꾸면 이력이 빈다.
 TEST(SkinnedMesh_Skinning) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -887,7 +887,7 @@ TEST(SkinnedMesh_Skinning) {
         c.OnTick(tick);
         CHECK(SameMatrix(history.Current()[1], reference) &&
               SameMatrix(history.Previous()[1], reference));
-        // LOD 바뀜: 배치가 달라 이전 = 현재, morph는 새 LOD target 수.
+        // LOD 바뀜: 지난 행렬을 옮긴다(움직이지 않아 이전 = 현재), morph는 새 LOD target 수.
         REQUIRE(c.SetForcedLodModel(3));
         tick.frameIndex = 15;
         c.OnTick(tick);

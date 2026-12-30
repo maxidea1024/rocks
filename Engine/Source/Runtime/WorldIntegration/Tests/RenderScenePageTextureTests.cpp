@@ -114,6 +114,7 @@ struct PageUseRig : TextureUseRig {
 
         invalidates = 0;
         for (const render::RendererFramePacket& packet : frame.packets) {
+            meshSwaps += packet.changes.meshUpdates.Size();
             for (const render::RenderVirtualTextureInvalidate& sent :
                  packet.changes.virtualTextureInvalidates) {
                 ++invalidates;
@@ -144,6 +145,8 @@ struct PageUseRig : TextureUseRig {
     ObjectHandle component{};
     render::RenderVirtualTextureVolumeId volume;
     usize invalidates = 0;
+    // 지금까지 행을 둔 채 바꾼 메시의 수다.
+    usize meshSwaps = 0;
     render::RenderVirtualTextureInvalidate redrawn;
 };
 
@@ -403,6 +406,42 @@ TEST(WorldIntegration_PageTexturesRedrawOnce) {
     rig.recorded.MarkSharper(rig.recorded.PageUser());
     REQUIRE(rig.Next());
     CHECK(rig.invalidates == 2 && rig.StaysQuiet());
+}
+
+// 행을 둔 채 메시를 바꾸면 페이지의 사용자가 이어진다. 새로 만들지 않고 쓰는 텍스처만 고쳐 적는다.
+TEST(WorldIntegration_PageTexturesSurviveMeshSwap) {
+    constexpr int32 SwapFrames = 3;
+    PageUseRig rig;
+    REQUIRE(rig.Open() && rig.UseCoarseLod());
+    // LOD를 고정하면 LOD 목록이 없어 인스턴스의 메시로 적는다.
+    const auto force = [&rig](int32 lod) noexcept {
+        return rig.Edit([lod](StaticMeshComponent& mesh) noexcept {
+            return mesh.SetForcedLodModel(lod + 1).IsOk();
+        });
+    };
+    REQUIRE(force(0) && rig.Show() && rig.Next());
+    CHECK(rig.recorded.Fixes(BaseTexture, PlainSize) &&
+          rig.recorded.UseOf(CoarseTexture, rig.recorded.PageUser()) == nullptr);
+    CHECK(rig.StaysQuiet());
+
+    rig.meshSwaps = 0;
+    rig.recorded.ClearCounts();
+    REQUIRE(force(2));
+    for (int32 round = 0; round < SwapFrames; ++round) {
+        REQUIRE(rig.Next());
+        CHECK(rig.invalidates == 0);
+    }
+
+    CHECK(rig.meshSwaps == 1 && rig.recorded.LiveCount() == 2);
+    // 화면의 사용자만 새로 만들고 옛것을 놓는다.
+    CHECK(rig.recorded.adds == 1 && rig.recorded.removes == 1);
+    CHECK(rig.recorded.Fixes(CoarseTexture, PlainSize) &&
+          rig.recorded.Fixes(BaseTexture, PlainSize));
+    CHECK(rig.StaysQuiet());
+
+    REQUIRE(rig.world->DestroyComponent(rig.component));
+    REQUIRE(rig.Next() && rig.Next() && rig.Next());
+    CHECK(rig.recorded.LiveCount() == 0);
 }
 
 // 적지 못하면 다음 프레임에 다시 적는다. 연결을 떼면 모두 놓고, 다시 붙이면 처음부터 적는다.

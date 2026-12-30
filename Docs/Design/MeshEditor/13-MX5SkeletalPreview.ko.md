@@ -78,7 +78,7 @@ Rocks:
    - 클릭은 섹션 강조를 바꾸고 슬롯 강조만 지운다. 슬롯 격리와 그 섹션의 격리는 남는다(`PickSection`). 누를 수 있는 섹션은 격리로 보이던 섹션이기 때문이다.
    - 요청은 `EditorPreviewViewport`가 맡는다(`SetOnPick`). 마지막 클릭 하나만 기다린다. 새 클릭이나 장면 바꿈이 앞 답을 버리고, 렌더러가 거부했거나 답을 잃은 클릭은 없던 일이다. 실은 프레임이 받아들여지지 않으면 다시 싣고, 답이 올 때까지 다시 그린다.
    - 천을 칠하는 동안에는 고르지 않는다. UE도 칠하기 모드가 선택 모드를 끈다. 도구가 `BlocksPicking`으로 알리고, 클릭할 때와 답이 올 때 모두 본다.
-   - 새 LOD를 기다리며 앞 LOD를 그리는 동안의 답은 다른 LOD의 번호이므로 아무것도 바꾸지 않는다(`RenderSceneSubsystem::FindInstanceLod`). 답이 오는 사이 없어진 인스턴스도 같다. 빈 곳을 누른 것으로 보지 않는다.
+   - 새 LOD를 기다리며 앞 LOD를 그리는 동안의 답은 다른 LOD의 번호이므로 아무것도 바꾸지 않는다(`RenderSceneSubsystem::FindPickedInstanceLod`). 답이 오는 사이 LOD가 바뀌었거나 없어진 인스턴스도 같다. 빈 곳을 누른 것으로 보지 않는다.
 2. **Details.** 섹션 행과 Material Slots 행에 Highlight·Isolate 체크를 더한다. 글과 도움말은 UE 그대로다. 섹션 체크는 그 LOD가 지금 그리는 LOD일 때 뜻이 있다. 다른 LOD의 섹션을 체크하면 미리보기 LOD를 그 LOD로 바꾼다. UE는 LOD가 자동이면 섹션 행이 지금 LOD만 보이므로 이 경우가 없다.
    - 섹션 값은 LOD 번호와 함께 갖는다. 그리는 LOD가 바뀌면 섹션 값 둘을 지운다(슬롯 값은 남는다). 자동은 그릴 수 있는 가장 낮은 LOD다.
    - 스킨 메시의 그릴 수 있는 가장 낮은 LOD는 메시의 Minimum LOD다. UE처럼 그 아래 LOD는 골라도 그리지 않고 Minimum LOD를 그린다(`ComputeMinLod`). 미리보기가 이 값을 창 상태에 주고(`SetMinimumLod`), Details는 그 아래 LOD의 섹션 체크를 끈다.
