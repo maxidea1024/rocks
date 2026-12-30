@@ -105,6 +105,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG-P | 성능 측정(`IgnisBench`), light grid·광선 묶음 등 측정 기반 개선 | IG9 | 8.5절 측정 항목 |
 | IG-U | UE 대조(13.9절), RocksExport 내보내기 | IG7 | 13.9절 |
 | IG-D | 분산 굽기 | IG7 | 1.3절 |
+| IG14 | 중정 장면(Sponza — 13.3.2절). IG14a 메시·텍스처와 Cycles 그림, IG14b 콘텐츠 가져오기와 레벨 저장 도구, IG14c 굽기·쿠킹·화면 | IG7e, IG8 | 13.3.2절 확인 |
 | IG-S | 조명 시나리오 선택(한 번에 한 벌 — 혼합 없음, IGD23)·adaptive probe volume(LT04) | IG8 | 계획 M5·M6 |
 
 - IG-V는 계획 14.10절 필수(progressive preview)라 후속이 아니다. IG7 바로 뒤에 한다.
