@@ -383,12 +383,15 @@ TEST(RayShadowGpu_TraceConstants) {
     settings.subsurfaceDistance = 300.0f;
     settings.subsurfaceFadeStart = 40.0f;
     settings.subsurfaceFadeEnd = 50.0f;
+    settings.polyteErrorScale = 3.0f;
+    settings.polyteErrorMaxDistance = 25.0f;
     RayShadowTraceConstants constants = MakeRayShadowTraceConstants(light, 2, settings);
     CHECK(constants.rayShadowControl.x == 7 && constants.rayShadowControl.y == 4 &&
           constants.rayShadowControl.z == 2 && constants.rayShadowControl.w == 0);
     CHECK(constants.rayShadowBias.x == 0.25f && constants.rayShadowBias.y == 2.0f &&
           constants.rayShadowBias.z == 300.0f && constants.rayShadowBias.w == 1.5f);
-    CHECK(constants.rayShadowFade.x == 40.0f && constants.rayShadowFade.y == 50.0f);
+    CHECK(constants.rayShadowFade.x == 40.0f && constants.rayShadowFade.y == 50.0f &&
+          constants.rayShadowFade.z == 3.0f && constants.rayShadowFade.w == 25.0f);
 
     light.transmission = true;
     CHECK(MakeRayShadowTraceConstants(light, 0, settings).rayShadowControl.w ==
@@ -426,6 +429,8 @@ TEST(RayShadowSettings_FromCVars) {
         {"render.ray_shadows.samples", "4"},
         {"render.ray_shadows.normal_bias", "0.5"},
         {"render.ray_shadows.self_intersection_distance", "3"},
+        {"render.ray_shadows.polyte_error_scale", "1.5"},
+        {"render.ray_shadows.polyte_error_max_distance", "40"},
         {"render.ray_shadows.two_sided", "false"},
         {"render.ray_shadows.accept_first_hit", "false"},
         {"render.ray_shadows.subsurface_distance", "600"},
@@ -451,6 +456,8 @@ TEST(RayShadowSettings_FromCVars) {
     expected.samples = 4;
     expected.normalBias = 0.5f;
     expected.selfIntersectionDistance = 3.0f;
+    expected.polyteErrorScale = 1.5f;
+    expected.polyteErrorMaxDistance = 40.0f;
     expected.twoSided = expected.acceptFirstHit = false;
     expected.subsurfaceDistance = 600.0f;
     expected.subsurfaceFadeStart = 70.0f;

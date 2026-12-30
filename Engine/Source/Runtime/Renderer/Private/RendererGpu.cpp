@@ -14843,6 +14843,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 rayShadow.subsurfaceProfileAtlas = lighting.subsurfaceProfileAtlas;
                 rayShadow.lightData = lighting.lightData;
                 rayShadow.velocity = output.velocity;
+                rayShadow.polyte = &polyteInputs;
+                rayShadow.polyteDrawn = &polyteDrawn;
                 auto rayShadowMask = AddRayShadows(sceneFrame, buffers, scene, view, rayShadow);
                 if (!rayShadowMask) {
                     return Result<void>::Failure(rayShadowMask.Error());
