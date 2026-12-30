@@ -144,6 +144,14 @@ private:
                 count,
                 [this](usize index) noexcept {
                     const PolyteCluster& cluster = dag_.set.clusters[index];
+                    ClusterPiece& piece = pieces_[index];
+                    piece.source = static_cast<uint32>(index);
+                    if (cluster.IsVoxels()) {
+                        piece.voxels = true;
+                        piece.vertexCount = cluster.vertexCount;
+                        return;
+                    }
+
                     uint8 chosen[PolyteClusterMaxTriangles];
                     for (uint32 triangle = 0; triangle < cluster.triangleCount; ++triangle) {
                         chosen[triangle] = static_cast<uint8>(triangle);
@@ -152,8 +160,6 @@ private:
                     WindowOrder order;
                     OrderForWindow(dag_.set.Triangles(cluster), dag_.set.TriangleSections(cluster),
                                    Span<const uint8>(chosen, cluster.triangleCount), order);
-                    ClusterPiece& piece = pieces_[index];
-                    piece.source = static_cast<uint32>(index);
                     Store(order, piece);
                 });
             !ordered) {
@@ -162,7 +168,7 @@ private:
 
         uint64 vertices = 0;
         for (usize index = 0; index < count; ++index) {
-            if (pieces_[index].vertexCount > PolyteClusterMaxVertices) {
+            if (!pieces_[index].voxels && pieces_[index].vertexCount > PolyteClusterMaxVertices) {
                 if (auto split = Split(static_cast<uint32>(index)); !split) {
                     return split;
                 }
@@ -178,6 +184,18 @@ private:
 
         out_.repeatedVertices = stored > vertices ? static_cast<uint32>(stored - vertices) : 0;
         out_.clusterCount = static_cast<uint32>(pieces_.Size());
+        // voxel cluster는 나누지 않으므로 계층의 수가 곧 적는 수다.
+        out_.voxelClusterCount = 0;
+        out_.brickCount = 0;
+        out_.voxelCount = 0;
+        for (const PolyteCluster& cluster : dag_.set.clusters) {
+            if (cluster.IsVoxels()) {
+                ++out_.voxelClusterCount;
+                out_.brickCount += cluster.brickCount;
+                out_.voxelCount += cluster.vertexCount;
+            }
+        }
+
         return Result<void>::Success();
     }
 

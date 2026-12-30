@@ -62,6 +62,23 @@ uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexc
     return flags;
 }
 
+RayOpacityUse RayOpacityUseOf(uint32 sectionFlags, const RenderMaterial* material,
+                              bool pathTraced) noexcept {
+    constexpr uint32 Shading = RayGeometryTranslucent | RayGeometryCastShadow;
+    if (material == nullptr) {
+        return RayOpacityUse::None;
+    }
+
+    if (pathTraced && (sectionFlags & Shading) == Shading) {
+        return RayTransmissionNeeded(material->traits) ? RayOpacityUse::Transmission
+                                                       : RayOpacityUse::None;
+    }
+
+    return (sectionFlags & RayGeometryMasked) != 0 && RayOpacityNeeded(material->traits)
+               ? RayOpacityUse::Mask
+               : RayOpacityUse::None;
+}
+
 uint32 RayGeometryValueOf(uint32 flags, uint32 hitBin) noexcept {
     const uint32 number = hitBin == NoRayHitBin ? 0u : hitBin + 1u;
     return (flags & RayGeometryFlagMask) | number << RayGeometryBinShift;

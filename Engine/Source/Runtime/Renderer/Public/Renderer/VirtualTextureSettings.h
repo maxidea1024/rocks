@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <RenderData/RenderVirtualTextureTileSettings.h>
 #include <RenderData/RenderVirtualTextureVolumeDesc.h>
 
 namespace rocks::render {
@@ -39,11 +40,20 @@ struct RuntimeVirtualTextureSettings {
     int32 tileCountBias[VirtualTextureScalabilityGroupCount] = {};
     VirtualTextureSettings textures;
 
+    // 타일 수를 정하는 값만 뽑는다. 호스트가 RenderSceneConnection에도 준다.
+    RenderVirtualTextureTileSettings TileSettings() const noexcept {
+        RenderVirtualTextureTileSettings tiles;
+        tiles.enabled = enabled;
+        for (uint8 group = 0; group < VirtualTextureScalabilityGroupCount; ++group) {
+            tiles.tileCountBias[group] = tileCountBias[group];
+        }
+
+        return tiles;
+    }
+
     // 볼륨에 더할 값이다. 그룹이 없으면 0이다.
     int32 TileCountBias(uint8 scalabilityGroup) const noexcept {
-        return scalabilityGroup < VirtualTextureScalabilityGroupCount
-                   ? tileCountBias[scalabilityGroup]
-                   : 0;
+        return TileSettings().TileCountBias(scalabilityGroup);
     }
 };
 

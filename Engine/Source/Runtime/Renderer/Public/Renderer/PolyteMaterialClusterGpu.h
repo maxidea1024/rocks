@@ -31,6 +31,9 @@ struct PolyteMaterialClusterInputs {
     GraphBufferView binRemap;
     // columns와 함께 쓴다. 고정 기능 섹션도 binRemap의 칸에 넣는다(5.8.4절).
     bool everyBin = false;
+    // columns와 함께 쓴다. voxel을 가진 메시가 있다(10.6.5절). view의 마지막 칸이 voxel이고
+    // columns는 그 칸을 넣은 수다(2 이상). everyBin이면 voxel도 자기 bin의 칸에 든다.
+    bool voxels = false;
 };
 
 // 변위 표면을 나눈 작은 삼각형이다(9.4절 — PolyteTessellateGpu). 만든 그래프에서만 쓴다.

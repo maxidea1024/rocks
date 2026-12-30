@@ -1,5 +1,6 @@
 #include <Renderer/PolyteRasterReference.h>
 
+#include "PolyteBrickReference.h"
 #include "PolyteReferenceTransform.h"
 #include "PolyteSkinReference.h"
 
@@ -18,6 +19,8 @@ namespace polyte_raster_reference {
 
 namespace layout = polyte_layout;
 using platform::PlatformMath;
+using polyte_reference::BrickCell;
+using polyte_reference::BrickReference;
 using polyte_reference::ClipPosition;
 
 // 정점의 반올림(1/512 픽셀)과 float 계산이 가장자리를 옮길 수 있는 폭이다.
@@ -25,6 +28,8 @@ constexpr double EdgeTolerance = 1.0 / 128.0;
 // 이보다 납작한 삼각형은 반올림이 앞뒤를 바꿀 수 있다.
 constexpr double FacingTolerance = 1.0 / 32.0;
 constexpr double DepthTolerance = 8.0e-6;
+// 광선이 voxel을 이보다 길게(voxel) 지나면 꼭 맞아야 한다. 셰이더는 brick의 양 끝을 조금 줄인다.
+constexpr double VoxelMinChord = 0.2;
 
 // 화면 (x, y, 1)에 곱하는 식이다.
 struct Plane {
@@ -128,16 +133,26 @@ ScreenTriangle MakeScreenTriangle(const ClipPosition (&corners)[3], IntVec2 size
     return triangle;
 }
 
-// 보이는 목록의 삼각형을 차례로 돈다.
+// 픽셀의 아래 word다. element는 cluster 안의 삼각형이나 brick 번호다.
+uint32 SurfaceCode(uint32 place, uint32 element) noexcept {
+    return (place + 1) << layout::PolyteVisibilityTriangleBits | element;
+}
+
+uint64 SurfaceOf(double depth, uint32 code) noexcept {
+    return uint64{platform::BitCast<uint32>(static_cast<float>(depth))} << 32 | code;
+}
+
+// 보이는 목록의 삼각형과 brick을 차례로 돈다.
 class Walker {
 public:
     Walker(const PolyteRasterReferenceInputs& inputs, Allocator& allocator) noexcept
         : inputs_(inputs), pages_(allocator), pageOf_(allocator) {
     }
 
-    // visit(const ScreenTriangle&)를 그려야 할 삼각형마다 부른다.
-    template <typename Visit>
-    Result<void> Run(const Visit& visit) noexcept {
+    // 그려야 할 삼각형마다 triangle(const ScreenTriangle&)을, voxel의 brick마다
+    // brick(const BrickReference&, uint32 code)를 부른다.
+    template <typename VisitTriangle, typename VisitBrick>
+    Result<void> Run(const VisitTriangle& triangle, const VisitBrick& brick) noexcept {
         const usize capacity = inputs_.visible.Size() / layout::PolyteItemWords;
         if (inputs_.softwareClusters > capacity ||
             inputs_.hardwareClusters > capacity - inputs_.softwareClusters) {
@@ -148,7 +163,7 @@ public:
         auto drawn = Result<void>::Success();
         for (uint32 place = 0; drawn && place < capacity; ++place) {
             if (place < inputs_.softwareClusters || place >= back) {
-                drawn = DrawCluster(place, visit);
+                drawn = DrawCluster(place, triangle, brick);
             }
         }
 
@@ -158,8 +173,9 @@ public:
 private:
     Result<const PolytePageView*> FindPage(uint32 unit) noexcept;
 
-    template <typename Visit>
-    Result<void> DrawCluster(uint32 place, const Visit& visit) noexcept;
+    template <typename VisitTriangle, typename VisitBrick>
+    Result<void> DrawCluster(uint32 place, const VisitTriangle& visitTriangle,
+                             const VisitBrick& visitBrick) noexcept;
 
     const PolyteRasterReferenceInputs& inputs_;
     Array<PolytePageView> pages_;
@@ -194,8 +210,9 @@ Result<const PolytePageView*> Walker::FindPage(uint32 unit) noexcept {
     return Out::Success(&pages_[index]);
 }
 
-template <typename Visit>
-Result<void> Walker::DrawCluster(uint32 place, const Visit& visit) noexcept {
+template <typename VisitTriangle, typename VisitBrick>
+Result<void> Walker::DrawCluster(uint32 place, const VisitTriangle& visitTriangle,
+                                 const VisitBrick& visitBrick) noexcept {
     const uint32* item = &inputs_.visible[usize{place} * layout::PolyteItemWords];
     const usize row = item[0] & layout::PolyteRowMask;
     const usize entryPlace = row * GpuSceneInstanceFloat4Count;
@@ -232,6 +249,10 @@ Result<void> Walker::DrawCluster(uint32 place, const Visit& visit) noexcept {
     }
 
     const PolytePageCluster cluster = view.Cluster(number);
+    const bool voxels = cluster.brickCount != 0;
+    // 머티리얼이 깊이를 정하는 섹션도 voxel은 고정 기능이 그린다(10.6.4절).
+    const uint32 skipped =
+        layout::PolyteSectionHidden | (voxels ? 0u : layout::PolyteSectionMaterialRaster);
     for (uint32 range = 0; range < cluster.sectionRangeCount; ++range) {
         const PolyteSectionRange section = view.SectionRange(number, range);
         const usize statePlace = usize{table} + section.section;
@@ -240,12 +261,23 @@ Result<void> Walker::DrawCluster(uint32 place, const Visit& visit) noexcept {
         }
 
         const uint32 state = table != 0 ? inputs_.sections[statePlace - 1] : 0u;
-        if ((state & (layout::PolyteSectionHidden | layout::PolyteSectionMaterialRaster)) != 0) {
+        if ((state & skipped) != 0) {
             continue;
         }
 
         const uint32 end = section.firstTriangle + section.triangleCount;
-        for (uint32 index = section.firstTriangle; index < end; ++index) {
+        for (uint32 index = section.firstTriangle; voxels && index < end; ++index) {
+            const auto brick =
+                BrickReference::Open({*inputs_.view, transform, pose.Value(), bend.Value()}, view,
+                                     cluster, index, item[1]);
+            if (!brick) {
+                return Result<void>::Failure(brick.Error());
+            }
+
+            visitBrick(brick.Value(), SurfaceCode(place, index));
+        }
+
+        for (uint32 index = section.firstTriangle; !voxels && index < end; ++index) {
             uint32 vertices[3] = {};
             view.Triangle(cluster, index, vertices);
             ClipPosition corners[3];
@@ -262,9 +294,9 @@ Result<void> Walker::DrawCluster(uint32 place, const Visit& visit) noexcept {
 
             ScreenTriangle triangle = MakeScreenTriangle(corners, camera.viewSize);
             triangle.front = triangle.front != flipped;
-            triangle.code = (place + 1) << layout::PolyteVisibilityTriangleBits | index;
+            triangle.code = SurfaceCode(place, index);
             if (triangle.front || triangle.flat || (state & layout::PolyteSectionTwoSided) != 0) {
-                visit(triangle);
+                visitTriangle(triangle);
             }
         }
     }
@@ -293,6 +325,19 @@ void VisitPixels(const ScreenTriangle& triangle, int32 width, const Visit& visit
     }
 }
 
+// brick이 덮는 픽셀의 칸마다 visit(픽셀 번호, 칸)을 부른다.
+template <typename Visit>
+void VisitPixels(const BrickReference& brick, int32 width, const Visit& visit) noexcept {
+    for (int32 y = brick.First().y; y < brick.End().y; ++y) {
+        for (int32 x = brick.First().x; x < brick.End().x; ++x) {
+            brick.VisitCells(IntVec2(x, y), [&](const BrickCell& cell) noexcept {
+                visit(static_cast<usize>(y) * static_cast<usize>(width) + static_cast<usize>(x),
+                      cell);
+            });
+        }
+    }
+}
+
 } // namespace polyte_raster_reference
 
 Result<void> DrawPolyteReference(const PolyteRasterReferenceInputs& inputs, Allocator& allocator,
@@ -306,17 +351,22 @@ Result<void> DrawPolyteReference(const PolyteRasterReferenceInputs& inputs, Allo
         pixel = 0;
     }
 
-    Walker walker(inputs, allocator);
-    return walker.Run([&](const ScreenTriangle& triangle) noexcept {
-        VisitPixels(triangle, inputs.view->current.viewSize.x,
-                    [&](usize pixel, double inside, double depth) noexcept {
-                        if (inside >= 0.0 && depth >= 0.0 && depth <= 1.0) {
-                            const uint32 bits =
-                                platform::BitCast<uint32>(static_cast<float>(depth));
-                            out[pixel] = math::Max(out[pixel], uint64{bits} << 32 | triangle.code);
-                        }
-                    });
-    });
+    const int32 width = inputs.view->current.viewSize.x;
+    const auto drawTriangle = [&](const ScreenTriangle& triangle) noexcept {
+        VisitPixels(triangle, width, [&](usize pixel, double inside, double depth) noexcept {
+            if (inside >= 0.0 && depth >= 0.0 && depth <= 1.0) {
+                out[pixel] = math::Max(out[pixel], SurfaceOf(depth, triangle.code));
+            }
+        });
+    };
+    const auto drawBrick = [&](const BrickReference& brick, uint32 code) noexcept {
+        VisitPixels(brick, width, [&](usize pixel, const BrickCell& cell) noexcept {
+            if (cell.chord > 0.0) {
+                out[pixel] = math::Max(out[pixel], SurfaceOf(cell.depth, code));
+            }
+        });
+    };
+    return Walker(inputs, allocator).Run(drawTriangle, drawBrick);
 }
 
 Result<PolyteRasterMismatch> ComparePolyteRaster(const PolyteRasterReferenceInputs& inputs,
@@ -332,21 +382,25 @@ Result<PolyteRasterMismatch> ComparePolyteRaster(const PolyteRasterReferenceInpu
     constexpr uint8 SurfaceFound = 1;
     constexpr uint8 DepthWrong = 2;
     constexpr uint8 Missed = 4;
+    // brick에서는 한 픽셀이 여러 칸을 본다. 어느 하나와 맞으면 된다.
+    constexpr uint8 DepthFound = 8;
+    constexpr uint8 BrickFound = 16;
     Array<uint8> marks(allocator);
     if (!marks.TryResize(pixels.Size())) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
-    Walker walker(inputs, allocator);
-    auto walked = walker.Run([&](const ScreenTriangle& triangle) noexcept {
+    const auto drawnDepth = [&](usize pixel) noexcept {
+        return static_cast<double>(
+            platform::BitCast<float>(static_cast<uint32>(pixels[pixel] >> 32)));
+    };
+    const auto checkTriangle = [&](const ScreenTriangle& triangle) noexcept {
         const double slope = triangle.depth.Slope() * EdgeTolerance;
         VisitPixels(triangle, inputs.view->current.viewSize.x,
                     [&](usize pixel, double inside, double depth) noexcept {
-                        const uint64 value = pixels[pixel];
-                        const double drawn = static_cast<double>(
-                            platform::BitCast<float>(static_cast<uint32>(value >> 32)));
+                        const double drawn = drawnDepth(pixel);
                         const double tolerance = slope + DepthTolerance * math::Abs(depth);
-                        if (static_cast<uint32>(value) == triangle.code) {
+                        if (static_cast<uint32>(pixels[pixel]) == triangle.code) {
                             // 기울기가 무한히 크면 어떤 깊이든 맞다.
                             const bool wrong = math::Abs(drawn - depth) > tolerance;
                             marks[pixel] |= wrong ? SurfaceFound | DepthWrong : SurfaceFound;
@@ -358,7 +412,23 @@ Result<PolyteRasterMismatch> ComparePolyteRaster(const PolyteRasterReferenceInpu
                             marks[pixel] |= Missed;
                         }
                     });
-    });
+    };
+    const auto checkBrick = [&](const BrickReference& brick, uint32 code) noexcept {
+        VisitPixels(brick, inputs.view->current.viewSize.x,
+                    [&](usize pixel, const BrickCell& cell) noexcept {
+                        const double drawn = drawnDepth(pixel);
+                        if (static_cast<uint32>(pixels[pixel]) == code) {
+                            const bool right = math::Abs(drawn - cell.depth) <= cell.tolerance;
+                            marks[pixel] |=
+                                SurfaceFound | BrickFound | (right ? DepthFound : DepthWrong);
+                        }
+
+                        if (cell.chord > VoxelMinChord && cell.depth - cell.tolerance > drawn) {
+                            marks[pixel] |= Missed;
+                        }
+                    });
+    };
+    const auto walked = Walker(inputs, allocator).Run(checkTriangle, checkBrick);
     if (!walked) {
         return Out::Failure(walked.Error());
     }
@@ -367,8 +437,9 @@ Result<PolyteRasterMismatch> ComparePolyteRaster(const PolyteRasterReferenceInpu
     for (usize pixel = 0; pixel < pixels.Size(); ++pixel) {
         const bool drawn = pixels[pixel] != 0;
         mismatch.covered += drawn ? 1u : 0u;
+        mismatch.voxels += (marks[pixel] & BrickFound) != 0 ? 1u : 0u;
         mismatch.wrongSurface += drawn && (marks[pixel] & SurfaceFound) == 0 ? 1u : 0u;
-        mismatch.wrongDepth += (marks[pixel] & DepthWrong) != 0 ? 1u : 0u;
+        mismatch.wrongDepth += (marks[pixel] & (DepthWrong | DepthFound)) == DepthWrong ? 1u : 0u;
         mismatch.missing += (marks[pixel] & Missed) != 0 ? 1u : 0u;
     }
 

@@ -408,4 +408,77 @@ TEST(VirtualTextureVolumeSender_RequestsFollowTheVolume) {
     CHECK(rig.changes.virtualTexturePreloads.IsEmpty());
 }
 
+// 가상 텍스처의 목록으로 다시 그리면 그것을 담는 볼륨에만 실린다. 빠지는 볼륨은 아니다.
+TEST(VirtualTextureVolumeSender_InvalidatesByTexture) {
+    SenderRig rig;
+    auto first = rig.sender.Add(rig.Desc());
+    auto second = rig.sender.Add(rig.Desc());
+    auto other = rig.sender.Add(rig.Desc(OtherSenderTexture));
+    REQUIRE(first && second && other && rig.Build());
+    rig.sender.Commit(true);
+
+    const render::RenderVirtualTextureId wanted[] = {render::RenderVirtualTextureId{SenderTexture}};
+    rig.sender.InvalidateTextures({}, RequestedBox(0.0), NormalPriority);
+    REQUIRE(rig.Build());
+    CHECK(rig.changes.virtualTextureInvalidates.IsEmpty());
+    rig.sender.Commit(true);
+    rig.sender.InvalidateTextures(wanted, RequestedBox(0.0), HighPriority);
+    REQUIRE(rig.Build());
+    REQUIRE(rig.changes.virtualTextureInvalidates.Size() == 2);
+    for (const render::RenderVirtualTextureInvalidate& sent :
+         rig.changes.virtualTextureInvalidates) {
+        CHECK((sent.volume == first.Value() || sent.volume == second.Value()) &&
+              sent.priority == HighPriority && !sent.everything);
+        CHECK(sent.world.min == RequestedBox(0.0).min);
+    }
+
+    rig.sender.Commit(true);
+    rig.sender.Remove(first.Value());
+    rig.sender.InvalidateTextures(wanted, RequestedBox(0.0), NormalPriority);
+    REQUIRE(rig.Build());
+    REQUIRE(rig.changes.virtualTextureInvalidates.Size() == 1);
+    CHECK(rig.changes.virtualTextureInvalidates[0].volume == second.Value());
+}
+
+// 번호는 넣고, 바꾸고, 빼고, 모두 지울 때 달라진다. 보내기와 다시 그리기는 바꾸지 않는다.
+TEST(VirtualTextureVolumeSender_RevisionFollowsVolumes) {
+    SenderRig rig;
+    uint64 seen = rig.sender.Revision();
+    const auto changed = [&]() noexcept {
+        const bool differs = rig.sender.Revision() != seen;
+        seen = rig.sender.Revision();
+        return differs;
+    };
+    const auto live = [&]() noexcept {
+        usize count = 0;
+        rig.sender.ForEachLive(
+            [&count](render::RenderVirtualTextureVolumeId,
+                     const render::RenderVirtualTextureVolumeDesc&) noexcept { ++count; });
+        return count;
+    };
+    const render::RenderVirtualTextureVolumeDesc desc = rig.Desc();
+    auto volume = rig.sender.Add(desc);
+    REQUIRE(volume);
+    CHECK(changed() && live() == 1);
+    REQUIRE(rig.Build());
+    rig.sender.Commit(true);
+    rig.sender.InvalidateAll(volume.Value(), NormalPriority);
+    CHECK(!changed());
+
+    render::RenderVirtualTextureVolumeDesc wider = desc;
+    wider.localToWorld.scale.x = 7.0;
+    rig.sender.Update(volume.Value(), wider);
+    CHECK(changed());
+    rig.sender.Remove(volume.Value());
+    CHECK(changed() && live() == 0);
+    // 빼던 볼륨을 되살린다.
+    auto again = rig.sender.Add(desc);
+    REQUIRE(again);
+    CHECK(changed() && live() == 1);
+    rig.sender.Remove(render::RenderVirtualTextureVolumeId{});
+    CHECK(!changed());
+    rig.sender.Clear();
+    CHECK(changed() && live() == 0);
+}
+
 } // namespace virtual_texture_volume_sender_tests_file

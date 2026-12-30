@@ -189,7 +189,11 @@
 //                                  (unloaded) 내렸다가 다시 올리고(reloaded) 그때부터 K를 센다
 //                                  (Docs/Design/Ignis 14.17.9절). --texture-streaming-lower N은
 //                                  그 프레임 R 뒤에 텍스처의 mip을 N개 내렸다가 다시 올리고
-//                                  그때부터 K를 센다. --texture-streaming-report는 찍은 프레임의
+//                                  그때부터 K를 센다. --texture-streaming-sweep은 R부터 카메라를
+//                                  왕복시키며 메모리를 재고, --texture-streaming-pin은 텍스처에
+//                                  pin을 걸었다가 풀을 줄여 철회시킨 뒤 되돌린다(셋은 많아야 하나,
+//                                  Docs/Design/TextureStreaming 5.10.7절).
+//                                  --texture-streaming-report는 찍은 프레임의
 //                                  텍스처마다 mip 수를 파일로 쓴다(Docs/Design/TextureStreaming
 //                                  5.9.2절).
 //                                  --volume-lightmap-samples는
@@ -256,7 +260,7 @@ int Usage() noexcept {
             "--renderer-self-test | --splash-self-test | --showcase-self-test | --hud-self-test | "
             "[--self-test-device=<d3d12|d3d12-warp|d3d11|d3d11-warp|opengl-es|"
             "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] "
-            "[--self-test-scenes=<SCENE,...>] | "
+            "[--self-test-scenes=<SCENE|CHECKS,...>] | "
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d12-warp|d3d11|vulkan|opengl] [--graphics-validation] "
@@ -271,7 +275,8 @@ int Usage() noexcept {
             "[--preview-placement x y z pitch yaw roll scale] "
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
             "--capture-after-hud-ready K | --capture-after-scene-ready K "
-            "[--streaming-cells unloaded|reloaded] [--texture-streaming-lower <1-16>] "
+            "[--streaming-cells unloaded|reloaded] [--texture-streaming-lower <1-16> | "
+            "--texture-streaming-sweep | --texture-streaming-pin <asset id>] "
             "[--texture-streaming-report <path>] | --capture-after-terrain-ready K]] "
             "[--volume-lightmap-samples] "
             "[--capture-audio <wav> --capture-audio-seconds N] "
@@ -393,6 +398,17 @@ bool ParseLevel(StringView text, StringView& path, StringView& options) noexcept
 
 // --fixed-frame-rate의 상한이다.
 constexpr rocks::uint64 MaxFixedFrameRate = 1000;
+
+// 36자 소문자 AssetId다. null은 받지 않는다.
+bool ParseAssetId(StringView text, rocks::AssetId& asset) noexcept {
+    auto parsed = rocks::AssetId::TryParse(text);
+    if (!parsed || parsed.Value().IsNull()) {
+        return false;
+    }
+
+    asset = parsed.Value();
+    return true;
+}
 
 // 1 이상 10진 정수만 받는다.
 bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
@@ -543,6 +559,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     constexpr rocks::usize MaxSettingArguments = 64;
     StringView settingArguments[MaxSettingArguments];
     rocks::usize settingCount = 0;
+    rocks::uint64 textureStreamingLower = 0;
     bool gpuValidation = false;
     bool engineShaders = false;
     bool cookedShaders = false;
@@ -848,10 +865,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                    ParseStreamingCells(arguments[index + 1], options.streamingCells)) {
             ++index;
         } else if (Is(argument, "--texture-streaming-report") && hasValue) {
-            options.textureStreamingReport = arguments[++index].Data();
+            options.textureStreaming.reportPath = arguments[++index].Data();
         } else if (Is(argument, "--texture-streaming-lower") && hasValue &&
-                   ParseFrames(arguments[index + 1], options.textureStreamingLower) &&
-                   options.textureStreamingLower <= MaxTextureStreamingLower) {
+                   ParseFrames(arguments[index + 1], textureStreamingLower) &&
+                   textureStreamingLower <= MaxTextureStreamingLower) {
+            options.textureStreaming.lowerMips = static_cast<rocks::uint32>(textureStreamingLower);
+            ++index;
+        } else if (Is(argument, "--texture-streaming-sweep")) {
+            options.textureStreaming.sweeps = true;
+        } else if (Is(argument, "--texture-streaming-pin") && hasValue &&
+                   ParseAssetId(arguments[index + 1], options.textureStreaming.pin)) {
             ++index;
         } else if (Is(argument, "--volume-lightmap-samples")) {
             options.volumeLightmapSamples = true;
@@ -1118,11 +1141,17 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    // 텍스처 스트리밍의 보고와 내렸다 올리기도 장면 준비 캡처에만 있다(Docs/Design/TextureStreaming
-    // 5.9.2절). 셀을 움직이는 화면과는 같이 쓰지 않는다.
-    if ((options.textureStreamingReport != nullptr || options.textureStreamingLower != 0) &&
+    // 텍스처 스트리밍의 보고와, 스트리밍을 움직이는 일도 장면 준비 캡처에만 있다
+    // (Docs/Design/TextureStreaming 5.9.2·5.10.7절). 셀을 움직이는 화면과는 같이 쓰지 않는다.
+    // 움직이는 일은 한 실행에 하나이고, 왕복은 카메라를 스스로 움직인다.
+    const sandbox::TextureStreamingCaptureOptions& streaming = options.textureStreaming;
+    const rocks::uint32 streamingRuns = (streaming.lowerMips != 0 ? 1u : 0u) +
+                                        (streaming.sweeps ? 1u : 0u) +
+                                        (streaming.pin.IsNull() ? 0u : 1u);
+    if ((streaming.reportPath != nullptr || streamingRuns != 0) &&
         (options.captureAfterSceneReady == 0 ||
-         options.streamingCells != sandbox::StreamingCellsView::None)) {
+         options.streamingCells != sandbox::StreamingCellsView::None || streamingRuns > 1 ||
+         (streaming.sweeps && options.cameraPath != sandbox::screen::ScreenCameraPath::None))) {
         return Usage();
     }
 

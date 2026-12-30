@@ -56,7 +56,8 @@ struct RadiaSceneInput {
 struct RadiaMeshCards {
     // 카드를 놓은 인스턴스다. terrain이면 row는 RenderTerrainTable의 행이고 slot은 0이다.
     SceneInstance instance;
-    uint32 meshIndex = 0;
+    // 어느 카드를 놓았는가다(RadiaMeshCardSet::serial, 지형이면 0).
+    uint64 cardSerial = 0;
     // 지형이다. 카드는 위(+Z)에서 내려다보는 한 장이고, 표본은 깊이를 견주지 않는다.
     bool terrain = false;
     // 지형의 GPU Scene 행이다(메시는 SceneInstanceGpuRow로 찾는다).
@@ -211,7 +212,8 @@ private:
     struct Group {
         // 후보인 인스턴스다. terrain이면 row는 지형 행이고 slot은 0이다.
         SceneInstance instance;
-        uint32 meshIndex = 0;
+        // 놓을 카드다(RadiaMeshCardSet::serial, 지형이면 0). LOD를 바꿔도 카드가 같으면 그대로다.
+        uint64 cardSerial = 0;
         bool terrain = false;
         // 지형이면 이번 입력의 terrains 번호다(이번 입력에 없으면 NoGroup).
         uint32 terrainIndex = NoGroup;

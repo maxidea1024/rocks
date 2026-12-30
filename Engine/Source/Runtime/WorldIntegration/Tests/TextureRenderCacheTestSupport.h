@@ -18,6 +18,9 @@ namespace rocks::texture_cache_test {
 inline constexpr uint32 Side = 4;
 inline constexpr uint32 MipCount = 3;
 inline constexpr uint32 ResidentTailMips = 2;
+// 스트리밍 시험의 큰 텍스처다. 16 × 16은 mip이 다섯이고, 작은 둘이 꼬리다.
+inline constexpr uint32 LargeSide = 16;
+inline constexpr uint32 LargeMips = 5;
 inline constexpr uint32 Mip0Bytes = Side * Side * 4;
 // 꼬리: mip 1(2×2 = 16 byte) 오프셋 0, mip 2(1×1 = 4 byte) 오프셋 16(16 byte 정렬). 배열과 3D는
 // slice 수와 깊이만큼 길다(TailOffsetOf, TailBytesOf).
@@ -85,6 +88,10 @@ struct TextureNode {
     uint32 seed = 0;
     // 메타에 적는 꼬리의 mip 수다. mip을 놓는 자리는 이 값과 상관없이 늘 작은 mip 둘이 꼬리다.
     uint32 tailMips = ResidentTailMips;
+    // 그룹과, 품질 등급 Low와 메모리 등급 2의 최대 크기다.
+    TextureGroup group = TextureGroup::World;
+    int32 lowSize = -1;
+    int32 smallestSize = -1;
 };
 
 inline uint32 MipDepthOf(const TextureNode& node, uint32 level) noexcept {
@@ -150,6 +157,9 @@ inline bool FillTexture(Texture2D& value, const TextureNode& node, const Texture
     data.numSlices = node.slices;
     data.numMips = mipCount;
     data.streaming.numOptionalMips = node.optionalMips;
+    data.streaming.maxLodSizeLow = node.lowSize;
+    data.streaming.maxLodSizeSmallest = node.smallestSize;
+    value.lodGroup = node.group;
     data.residentTailMips = node.tailMips;
     data.tailBulk = tailRef;
     data.swizzleA = node.alpha;

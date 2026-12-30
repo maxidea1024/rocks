@@ -375,9 +375,8 @@ public:
         // 장면이 준비된 뒤 스트리밍 셀을 내리거나 다시 올린다(`--streaming-cells`). 그때부터 K를
         // 센다.
         StreamingCellsView streamingCells = StreamingCellsView::None;
-        // 장면이 준비된 뒤 텍스처 mip을 내렸다 올리는 수와 보고 파일이다(TextureStreamingCapture).
-        uint32 textureStreamingLower = 0;
-        const char* textureStreamingReport = nullptr;
+        // 장면이 준비된 뒤 텍스처 스트리밍을 움직이는 일과 보고 파일이다.
+        TextureStreamingCaptureOptions textureStreaming;
         // 장면이 기다리는 것이 없을 때부터 K를 센다(볼륨 표본을 찍을 때).
         bool waitForSceneLoads = false;
         // 준비 프레임에 대화 견본을 여는지다(SandboxGameHud::OpenConversation).
@@ -402,8 +401,7 @@ public:
 
     HostLoopBridge(Allocator& allocator, input::InputQueue& queue, const Options& options) noexcept
         : queue_(queue), options_(options), streamingCells_(allocator, options.streamingCells),
-          textureStreaming_(options.textureStreamingLower, options.textureStreamingReport),
-          toGame_(allocator) {
+          textureStreaming_(options.textureStreaming), toGame_(allocator) {
         if (options_.window != nullptr) {
             platform::SetAppLifecycleWake(&platform::WakeMessageWait);
             // 실패하면 ms 단위로 잔다.
@@ -713,9 +711,11 @@ public:
                 // 실패는 streamer가 로그에 적는다. 콘솔에서 바꾼 값은 다음 프레임부터 듣는다.
                 (void)textures_->Cache().Streamer().ApplySettings(
                     render::TextureStreamingSettingsFromCVars());
+                const uint64 started = platform::MonotonicNanoseconds();
                 textures_->Update(sceneConnection_ != nullptr
                                       ? sceneConnection_->TextureViewpoints()
                                       : Span<const streaming::StreamingViewpoint>());
+                textureUpdateNanoseconds_ = platform::MonotonicNanoseconds() - started;
             }
 
             if (brushes_ != nullptr) {
@@ -835,11 +835,12 @@ public:
     // 엔진 종료 hook을 렌더 lane 종료 단계에 잇는다(Docs/Design/RenderBase 5.5절).
     void BeginShutdown(Engine&) noexcept override {
         // 낸 프레임이 끝난 뒤에 캐시를 놓는다. packet의 메시 추가는 캐시가 쥔 section 목록을
-        // 가리킨다.
+        // 가리킨다. 이 대기는 lane이 오래 멈춰 있어도 끝까지 기다린다. 실패는 lane 실패(장치 손실
+        // 등)이고 그때도 낸 프레임은 끝나 있다.
         if (screen_ != nullptr) {
             if (auto finished = screen_->FinishFrames(); !finished) {
                 Log::Error(LogSandboxHost,
-                           "The render lane did not finish its frames at shutdown ({Error})",
+                           "The render lane had failed before its last frames ended ({Error})",
                            ErrorCodeName(finished.Error()));
             }
         }
@@ -1185,15 +1186,15 @@ private:
             return;
         }
 
-        if (options_.textureStreamingLower != 0) {
+        if (textureStreaming_.HasWork()) {
             TextureRenderCache* textures = screen_->TextureCache();
             const bool canMove = textures != nullptr && engine.Settings() != nullptr;
-            auto moved = canMove ? textureStreaming_.Update(*engine.Settings(),
-                                                            textures->Streamer().IsSettled())
-                                 : Result<bool>::Failure(ErrorCode::NotReady);
+            auto moved =
+                canMove ? textureStreaming_.Update(*engine.Settings(), *textures, screen_->Device(),
+                                                   textureUpdateNanoseconds_)
+                        : Result<bool>::Failure(ErrorCode::NotReady);
             if (!moved) {
-                Log::Error(LogSandboxHost,
-                           "The texture mips could not be lowered and raised: {Error}",
+                Log::Error(LogSandboxHost, "The texture streaming run failed: {Error}",
                            ErrorCodeName(moved.Error()));
                 textureStreamingFailed_ = true;
                 engine.RequestExit();
@@ -1202,16 +1203,23 @@ private:
 
             // 되돌아온 화면은 장면 시계를 처음부터 다시 센다. 다른 실행과 같은 프레임 번호에서
             // 찍는다.
-            const bool isRaised = moved.Value();
-            if (isRaised && !textureStreamingRaised_) {
-                textureStreamingRaised_ = true;
+            const bool isDone = moved.Value();
+            if (isDone && !textureStreamingDone_) {
+                textureStreamingDone_ = true;
+                // 다시 센 시계로 왕복을 또 하지 않는다.
+                if (options_.textureStreaming.sweeps) {
+                    screen_->SetCameraPath(screen::ScreenCameraPath::None);
+                }
+
                 screen_->RestartSceneClock();
             }
 
-            if (!isRaised || screen_->ContentFrames() == 0) {
+            if (!isDone || screen_->ContentFrames() == 0) {
                 if (pumped_ == options_.sceneReadyDeadline) {
-                    Log::Error(LogSandboxHost, "Texture streaming did not settle by frame {Frame}",
-                               pumped_);
+                    Log::Error(LogSandboxHost, "Frame {Frame} came while still waiting for {Step}",
+                               pumped_,
+                               isDone ? StringView("the scene to be drawn again")
+                                      : StringView(textureStreaming_.StepName()));
                 }
 
                 return;
@@ -1542,8 +1550,10 @@ private:
     bool streamingCellsFailed_ = false;
     TextureStreamingCapture textureStreaming_;
     bool textureStreamingFailed_ = false;
-    // 내렸던 mip이 다시 다 올라와 장면 시계를 다시 세기 시작했다.
-    bool textureStreamingRaised_ = false;
+    // 찍기 전에 할 일을 마쳐 장면 시계를 다시 세기 시작했다.
+    bool textureStreamingDone_ = false;
+    // 이 프레임에 텍스처 캐시의 갱신이 쓴 시간이다.
+    uint64 textureUpdateNanoseconds_ = 0;
     // 장면이 기다리는 것이 없는 프레임이 이어진 수다(waitForSceneLoads).
     uint32 settledFrames_ = 0;
     VolumeLightmapReport volumeLightmap_;
@@ -2187,8 +2197,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.captureGenerated = options.captureGeneratedPath != nullptr;
         hookOptions.sceneReadyDeadline = options.frames;
         hookOptions.streamingCells = options.streamingCells;
-        hookOptions.textureStreamingLower = static_cast<uint32>(options.textureStreamingLower);
-        hookOptions.textureStreamingReport = options.textureStreamingReport;
+        hookOptions.textureStreaming = options.textureStreaming;
         hookOptions.waitForSceneLoads = options.volumeLightmapSamples;
     }
 
@@ -2353,7 +2362,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
             // 시험용 카메라 경로(--camera-path — Docs/Design/Renderer 29.9절 RS6d3)다.
             if (host) {
-                host.Value()->SetCameraPath(options.cameraPath);
+                host.Value()->SetCameraPath(options.textureStreaming.sweeps
+                                                ? screen::ScreenCameraPath::Sweep
+                                                : options.cameraPath);
                 host.Value()->SetHudOnly(options.hudOnly);
                 host.Value()->SetVolumeLightmapSamplesVisible(options.volumeLightmapSamples);
                 if (sceneReadyCapture) {

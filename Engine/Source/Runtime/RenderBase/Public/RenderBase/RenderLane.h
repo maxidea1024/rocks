@@ -48,6 +48,18 @@ inline constexpr uint32 FrameWaitPumpIntervalMs = 1;
 // 대기 진단 상한의 기본값이다(UE 120초 hang 판정과 같다). 진단 전용이며 0이면 끈다.
 inline constexpr uint32 DefaultHangTimeoutMs = 120000;
 
+// 소프트웨어 장치(WARP, lavapipe)의 대기 진단 상한이다. CPU로 그리는 장면은 한 프레임이 몇 분씩
+// 걸리기도 하므로 기본값으로는 느린 프레임과 멈춘 lane을 가르지 못한다.
+inline constexpr uint32 SoftwareHangTimeoutMs = 1800000;
+
+// 장치에 맞춘 대기 진단 상한이다. 소프트웨어 장치면 적어도 SoftwareHangTimeoutMs고, 0(끔)은
+// 그대로 0이다. RenderLane::Start가 설정값에 적용한다.
+constexpr uint32 HangTimeoutFor(uint32 requestedMs, bool software) noexcept {
+    return software && requestedMs != 0 && requestedMs < SoftwareHangTimeoutMs
+               ? SoftwareHangTimeoutMs
+               : requestedMs;
+}
+
 // 막힌 lane의 위치를 로그에 남기기까지의 기본 대기 시간이다(RenderLaneConfig::stallReportMs).
 inline constexpr uint32 DefaultStallReportMs = 2000;
 
@@ -173,7 +185,9 @@ struct RenderLaneConfig {
     RenderLanePump pump;
     // 프레임 slot마다 하나씩 만드는 프레임 arena 설정이다.
     FrameArenaConfig frameArena;
-    // 대기 진단 상한이다(위 DefaultHangTimeoutMs). 넘으면 hang 계수를 올리고 그 대기가 실패한다.
+    // 대기 진단 상한이다(위 DefaultHangTimeoutMs). 넘으면 hang 계수를 올린다. 프레임 slot을
+    // 기다리던 BeginFrame은 실패하고, 나머지 대기는 Error 로그를 남기고 끝까지 기다린다(뒤이어
+    // lane이 읽던 것을 놓기 때문이다). 소프트웨어 장치면 HangTimeoutFor만큼 늘린다.
     // 시작 작업이 끝나기 전에는 Warning만 남기고 계속 기다린다(처음 실행은 셰이더를 컴파일한다).
     uint32 hangTimeoutMs = DefaultHangTimeoutMs;
     // 게임 lane이 이보다 오래 기다리면 lane 스레드가 서 있는 호출 위치를 로그에 남긴다(5.7절).
@@ -233,6 +247,8 @@ struct RenderLaneStats {
     uint64 slotWaits = 0;
     // 대기 중 메시지 펌프를 부른 횟수다.
     uint64 pumpCalls = 0;
+    // 시작 작업이 끝난 뒤의 대기가 대기 진단 상한을 넘긴 횟수다. 계속 기다리는 대기는 두 배마다
+    // 센다.
     uint64 hangReports = 0;
     // 시작 작업(OnLaneStart)을 기다리다 대기 진단 상한을 넘긴 횟수다. 실패가 아니며 계속 기다린다.
     uint64 startupWaitReports = 0;
@@ -488,12 +504,13 @@ public:
 
     bool IsReached(LaneMarker marker) const noexcept;
 
-    // 표지에 도달할 때까지 기다린다(펌프하며, 게임 lane 전용). 실패: 대기 진단 상한 초과
-    // DependencyFailed, 다른 스레드 WrongThread.
+    // 표지에 도달할 때까지 기다린다(펌프하며, 게임 lane 전용). 성공하면 표지 앞의 작업은 모두
+    // 끝났으므로 그 작업이 읽던 것을 놓아도 된다. 그래서 대기 진단 상한을 넘겨도 실패하지 않고
+    // Error 로그를 남기며 끝까지 기다린다. 실패: 다른 스레드 WrongThread.
     Result<void> WaitMarker(LaneMarker marker) noexcept;
 
     // 전체 비우기다(5.3절 예외 2: 종료·장치 재생성·시험 전용). 지금까지 게시한 lane 작업을 모두
-    // 끝낼 때까지 기다리고 이유를 계측에 남긴다. 게임 lane 전용이다.
+    // 끝낼 때까지 기다리고 이유를 계측에 남긴다. 게임 lane 전용이다. 상한 규칙은 WaitMarker와 같다.
     Result<void> Drain(RenderDrainReason reason) noexcept;
 
     RenderNotices& Notices() noexcept {
@@ -519,11 +536,15 @@ public:
     RenderLaneStats Stats() const noexcept;
 
     // --- 종료 단계(5.5절, 게임 lane 전용, CP6 hook이 차례로 부른다) ---
+    //
+    // 단계가 끝날 때마다 호출자가 lane이 읽던 것을 놓는다. 그래서 대기 진단 상한을 넘겨도 실패하지
+    // 않고 Error 로그를 남기며 끝까지 기다린다.
 
     // 1단계: 새 프레임 packet을 막는다. 이후 BeginFrame은 ShuttingDown이다.
     void BlockFrames() noexcept;
 
-    // 2단계: 모든 프레임 slot의 lane 처리와 GPU 완료를 기다린다(펌프하며).
+    // 2단계: 모든 프레임 slot의 lane 처리와 GPU 완료를 기다린다(펌프하며). 실패는 lane 실패(장치
+    // 손실 등)나 다른 스레드(WrongThread)다. lane 실패일 때도 낸 프레임은 모두 끝나 있다.
     Result<void> WaitFramesIdle() noexcept;
 
     // 3단계(반복): 게시된 Retire를 모두 lane에서 처리하고 그 GPU 완료·회수를 기다린다. 지난
@@ -563,6 +584,14 @@ private:
     };
     friend class RenderLaneContext;
     friend class RenderFrameContext;
+
+    // 대기가 진단 상한을 넘겼을 때 하는 일이다.
+    enum class HangPolicy : uint8 {
+        // DependencyFailed로 끝낸다. 실패해도 호출자가 아무것도 놓지 않는 대기만 쓴다.
+        Fail,
+        // Error 로그를 남기고 계속 기다린다.
+        KeepWaiting
+    };
 
     enum class SlotPhase : uint8 {
         // 비어 있다(GPU 완료 표지까지 끝났다).
@@ -616,10 +645,10 @@ private:
     void RecordFailure(ErrorCode error) noexcept;
     // 펌프하며 ready()(gate_ 안에서 부른다)가 참이 될 때까지 기다린다. Inline 모드면 기다리는 동안
     // fence 완료 통지를 lane 작업으로 처리한다. hangTimeoutMs를 넘으면 시작 작업이 끝나기
-    // 전에는 Warning을 남기고 다시 재고, 끝난 뒤에는 hang 계수를 올리고 DependencyFailed다.
+    // 전에는 Warning을 남기고 다시 재고, 끝난 뒤에는 hang 계수를 올리고 policy를 따른다.
     // 게임 lane 전용이다.
     template <class Ready>
-    Result<void> WaitUntil(Ready&& ready) noexcept;
+    Result<void> WaitUntil(HangPolicy policy, Ready&& ready) noexcept;
     // 쌓인 fence 완료 통지를 처리한다: 장치 회수 → 렌더 통지 게시. 장치를 가진 실행 흐름에서만
     // 한다.
     void ProcessInbox() noexcept;

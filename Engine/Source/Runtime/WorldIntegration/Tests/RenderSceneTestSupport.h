@@ -159,6 +159,8 @@ struct FakeResources final : public RenderSceneResources {
         // 머티리얼이 표면을 bounds 밖으로 밀 수 있는 길이다(MaterialRenderInfo의 같은 이름).
         float worldOffsetReach = 0.0f;
         float displacementReach = 0.0f;
+        // 가상 텍스처의 페이지에 그리는 출력이 있다(MaterialRenderInfo의 같은 이름).
+        bool drawsVirtualTextures = true;
         // 텍스처의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
         bool textureRefreshing = false;
         bool textureRefreshFailed = false;
@@ -356,6 +358,7 @@ struct FakeResources final : public RenderSceneResources {
         out.hasTexturedShape = entry->hasTexturedShape;
         out.worldOffsetReach = entry->worldOffsetReach;
         out.displacementReach = entry->displacementReach;
+        out.drawsVirtualTextures = entry->drawsVirtualTextures;
         return true;
     }
 

@@ -19,15 +19,6 @@ using namespace rocks::polyte_test;
 namespace polyte_dag_tests_file {
 namespace {
 
-double Distance(const Vec3& a, const Vec3& b) noexcept {
-    return (Vec3d(a) - Vec3d(b)).Length();
-}
-
-bool Contains(const PolyteSphere& outer, const PolyteSphere& inner) noexcept {
-    return Distance(outer.center, inner.center) + static_cast<double>(inner.radius) <=
-           static_cast<double>(outer.radius);
-}
-
 uint64 EdgeKey(uint32 from, uint32 to) noexcept {
     return static_cast<uint64>(from) << 32 | to;
 }
@@ -102,65 +93,6 @@ uint32 OpenEdgeCount(const PolyteDag& dag, const PolyteCut& cut, Allocator& allo
     uint32 count = 0;
     ForOpenEdges(mesh, [&](const Vec3&, const Vec3&) noexcept { ++count; });
     return count;
-}
-
-// 계층이 늘 지켜야 하는 것을 확인한다.
-void CheckHierarchy(const PolyteDag& dag) {
-    uint32 leafTriangles = 0;
-    uint32 roots = 0;
-    for (uint32 index = 0; index < dag.set.clusters.Size(); ++index) {
-        const PolyteCluster& cluster = dag.set.clusters[index];
-        CHECK(cluster.triangleCount > 0 && cluster.triangleCount <= PolyteClusterMaxTriangles);
-        CHECK(cluster.vertexCount >= 3 && cluster.vertexCount <= PolyteClusterMaxVertices);
-        REQUIRE(cluster.group < dag.groups.Size());
-        const PolyteClusterGroup& group = dag.groups[cluster.group];
-        CHECK(group.parentLodError >= cluster.lodError);
-        CHECK(Contains(group.lodSphere, cluster.lodSphere));
-        CHECK(Contains(group.sphere, cluster.sphere));
-        bool listed = false;
-        for (const uint32 child : dag.Children(group)) {
-            listed = listed || child == index;
-        }
-
-        CHECK(listed);
-        if (cluster.generatingGroup == PolyteNoGroup) {
-            CHECK(cluster.level == 0 && cluster.lodError == 0.0f);
-            leafTriangles += cluster.triangleCount;
-        } else {
-            const PolyteClusterGroup& source = dag.groups[cluster.generatingGroup];
-            CHECK(cluster.generatingGroup < cluster.group);
-            CHECK(cluster.level == source.level + 1);
-            CHECK(cluster.lodError == source.parentLodError);
-            CHECK(cluster.lodSphere.radius == source.lodSphere.radius);
-            CHECK(cluster.lodSphere.center == source.lodSphere.center);
-            CHECK(index >= source.firstParent && index < source.firstParent + source.parentCount);
-        }
-
-        uint16 last = 0;
-        for (const uint16 section : dag.set.TriangleSections(cluster)) {
-            CHECK(section >= last);
-            last = section;
-        }
-
-        for (const uint8 vertex : dag.set.Triangles(cluster)) {
-            CHECK(vertex < cluster.vertexCount);
-        }
-
-        for (const Vec3& position : dag.set.Positions(cluster)) {
-            CHECK(Distance(position, cluster.sphere.center) <=
-                  static_cast<double>(cluster.sphere.radius));
-        }
-    }
-
-    for (const PolyteClusterGroup& group : dag.groups) {
-        CHECK(group.childCount > 0 && group.childCount <= PolyteGroupMaxClusters);
-        CHECK(group.root == (group.parentCount == 0));
-        CHECK(group.root || group.parentCount < group.childCount);
-        roots += group.root ? group.childCount : 0;
-    }
-
-    CHECK(leafTriangles == dag.leafTriangles);
-    CHECK(roots == dag.rootClusters);
 }
 
 // UV 조각을 놓는 방식이다.

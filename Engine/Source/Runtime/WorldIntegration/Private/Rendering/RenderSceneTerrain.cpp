@@ -7,6 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/DeviceTypes.h>
+#include <Material/EngineMaterialIds.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
@@ -41,6 +42,16 @@ bool TerrainSameHeightmapArea(const render::TerrainRenderDesc& left,
            left.heightmapScaleBias.w == right.heightmapScaleBias.w &&
            left.numSubsections == right.numSubsections &&
            left.subsectionSizeQuads == right.subsectionSizeQuads;
+}
+
+bool IsListed(const Array<AssetId>& assets, AssetId asset) noexcept {
+    for (const AssetId listed : assets) {
+        if (!asset.IsNull() && listed == asset) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 template <class T>
@@ -302,6 +313,16 @@ bool RenderSceneSubsystem::IsKnownTerrainMaterial(const SceneMaterialRef& materi
     return !material.IsRuntime() || runtimeMaterials_.Find(material.runtime) != nullptr;
 }
 
+bool RenderSceneSubsystem::AreSameMaterials(Span<const SceneMaterialRef> left,
+                                            Span<const SceneMaterialRef> right) noexcept {
+    bool same = left.Size() == right.Size();
+    for (usize index = 0; same && index < left.Size(); ++index) {
+        same = left[index] == right[index];
+    }
+
+    return same;
+}
+
 Result<void>
 RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::TerrainRenderDesc& desc,
                                        Span<const SceneMaterialRef> materials) noexcept {
@@ -370,6 +391,15 @@ RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::Terrai
         (void)entry.staleMaterials.TryAppend(entry.materials.View());
         entry.staleUsed = true;
         entry.materialsUsed = false;
+    }
+
+    entry.textures.moved = true;
+    entry.nextTextures.moved = true;
+    entry.pageTextures.moved = true;
+    if (!AreSameMaterials(entry.materials.View(), materials)) {
+        entry.textures.usesDirty = true;
+        entry.nextTextures.usesDirty = true;
+        entry.pageTextures.usesDirty = true;
     }
 
     entry.lodToMaterial.Clear();
@@ -598,7 +628,7 @@ void RenderSceneSubsystem::ReleaseStaleTerrainMaterials(TerrainEntry& entry) noe
     }
 
     for (const SceneMaterialRef& material : entry.staleMaterials) {
-        connection_->UnuseMaterial(material);
+        connection_->UnuseMaterial(material, MaterialUserKind::Measured);
     }
 
     entry.staleMaterials.Clear();
@@ -610,11 +640,16 @@ void RenderSceneSubsystem::ReleaseTerrainMaterials(TerrainEntry& entry) noexcept
         return;
     }
 
+    ReleaseTextureUser(entry.textures);
+    ReleaseTextureUser(entry.nextTextures);
+    ReleaseTextureUser(entry.pageTextures);
+    entry.awaitsTextures = false;
+    entry.textureWaitFrames = 0;
     ReleaseStaleTerrainMaterials(entry);
 
     if (entry.materialsUsed) {
         for (const SceneMaterialRef& material : entry.materials) {
-            connection_->UnuseMaterial(material);
+            connection_->UnuseMaterial(material, MaterialUserKind::Measured);
         }
 
         entry.materialsUsed = false;
@@ -622,7 +657,7 @@ void RenderSceneSubsystem::ReleaseTerrainMaterials(TerrainEntry& entry) noexcept
 
     if (entry.sentUsed) {
         for (const SceneMaterialRef& material : entry.sentMaterials) {
-            connection_->UnuseMaterial(material);
+            connection_->UnuseMaterial(material, MaterialUserKind::Measured);
         }
 
         entry.sentUsed = false;
@@ -632,7 +667,7 @@ void RenderSceneSubsystem::ReleaseTerrainMaterials(TerrainEntry& entry) noexcept
 bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
     ++entry.waitFrames;
     const auto use = [&](const SceneMaterialRef& material, render::RenderMaterialId& out) noexcept {
-        auto used = connection_->UseMaterial(material);
+        auto used = connection_->UseMaterial(material, MaterialUserKind::Measured);
         if (!used) {
             Log::Warning(LogRenderSceneTerrain,
                          "Material {Asset} could not be requested for terrain rendering ({Error}); "
@@ -720,6 +755,21 @@ void RenderSceneSubsystem::RefreshFailedTerrain(const RenderResourceSwap& swap) 
         return false;
     };
     for (TerrainEntry& entry : terrains_) {
+        // 머티리얼의 새 판은 다른 텍스처를 쓸 수 있다. 준비하지 못한 것은 엔진 기본 머티리얼로
+        // 그리므로 그것의 새 판도 본다.
+        for (usize index = 0; entry.live && index < entry.materials.Size(); ++index) {
+            const AssetId asset = LoggedMaterialAsset(entry.materials[index]);
+            const bool isDefault =
+                index >= entry.materialIds.Size() || entry.materialIds[index].IsNull();
+            if (IsListed(swap.materials, asset) || IsListed(swap.refilledMaterials, asset) ||
+                (isDefault && (IsListed(swap.materials, EngineDefaultSurfaceMaterialId) ||
+                               IsListed(swap.refilledMaterials, EngineDefaultSurfaceMaterialId)))) {
+                entry.textures.usesDirty = true;
+                entry.nextTextures.usesDirty = true;
+                entry.pageTextures.usesDirty = true;
+            }
+        }
+
         // 보내기 전(dirty)이면 PrepareTerrain이 프레임마다 다시 본다.
         if (!entry.live || entry.dirty) {
             continue;
@@ -809,7 +859,7 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
         }
 
         // 머티리얼이 모두 정해지고 그 추가가 렌더러에 갔거나 이번 packet에 실린 값만 싣는다.
-        bool sendable = entry.materialsUsed && connection_ != nullptr;
+        bool sendable = entry.materialsUsed && !entry.awaitsTextures && connection_ != nullptr;
         for (usize slot = 0; sendable && slot < entry.materials.Size(); ++slot) {
             MaterialRenderInfo info;
             const SceneMaterialRef material = entry.materials[slot];
@@ -934,10 +984,17 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
         // 렌더러가 새 값을 가졌다: 옛 값의 머티리얼을 놓고 보낼 머티리얼의 사용자를 넘겨받는다.
         if (entry.sentUsed && connection_ != nullptr) {
             for (const SceneMaterialRef& material : entry.sentMaterials) {
-                connection_->UnuseMaterial(material);
+                connection_->UnuseMaterial(material, MaterialUserKind::Measured);
             }
         }
 
+        if (!entry.nextTextures.user.IsNull()) {
+            ReleaseTextureUser(entry.textures);
+            entry.textures = entry.nextTextures;
+            entry.nextTextures = TextureUserRecord{};
+        }
+
+        entry.textureWaitFrames = 0;
         entry.sentMaterials.Clear();
         // 용량은 SetTerrainValues가 확보했다.
         (void)entry.sentMaterials.TryAppend(entry.materials.View());

@@ -9,6 +9,23 @@ namespace rocks::streaming::residency_test {
 
 inline constexpr uint64 Mebibyte = 1024ull * 1024;
 
+// 1024×1024 텍스처의 mip 수와 늘 상주하는 꼬리의 mip 수다.
+inline constexpr uint32 AllMips = 11;
+inline constexpr uint32 TailMips = 4;
+
+template <class T>
+bool FailsWith(const Result<T>& result, ErrorCode expected) noexcept {
+    return !result && result.Error() == expected;
+}
+
+// 여유분 없이 풀 바이트를 그대로 예산으로 쓰는 설정이다.
+inline ResidencySettings PoolOf(uint64 bytes) noexcept {
+    ResidencySettings settings;
+    settings.poolBytes = bytes;
+    settings.marginBytes = 0;
+    return settings;
+}
+
 // 정사각형 텍스처다. 가장 작은 mip이 unit 바이트이고 한 단계마다 네 배다. mip 11, unit 1이면
 // 1024×1024 1 byte/texel 텍스처(약 1.33 MiB)다. 크기 계수는 1이라 요구 크기가 곧 texel 수다.
 inline StreamingTextureDesc SquareTexture(uint32 mips, uint32 tail = 1, uint64 unit = 1) noexcept {
