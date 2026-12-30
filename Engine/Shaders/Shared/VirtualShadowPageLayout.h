@@ -14,7 +14,7 @@ namespace rocks::render::virtual_shadow_layout {
 #endif
 
 // 맵, 뷰, 버퍼 자리가 없다는 뜻이다.
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowNone = 0xFFFFFFFFu;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowNone = ~0u;
 
 // ---- 맵 자료(2.4절): 맵마다 32칸 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapWords = 32u;

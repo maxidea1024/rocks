@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Math/Vector3.h>
 #include <Renderer/VirtualShadowProjection.h>
@@ -65,7 +66,7 @@ inline constexpr double VirtualShadowMaxMaskRadius = 128.0;
 // 표를 만들 가장 또렷한 mip을 [0, 7]에서 고른다. finest는 VirtualShadowFinestMip이다. previous는
 // 지난 프레임의 값(없으면 VirtualShadowNoMip)이다. 또렷해지는 쪽은 바로 따르고, 성겨지는 쪽은 반
 // 단계 넘게 벗어났을 때만 따른다. 값이 오갈 때마다 표의 크기를 바꾸지 않게 한다.
-inline constexpr uint32 VirtualShadowNoMip = 0xffffffffu;
+inline constexpr uint32 VirtualShadowNoMip = NumericLimits<uint32>::Max();
 ROCKS_RENDERER_API uint32 SelectVirtualShadowFirstMip(double finest, uint32 previous) noexcept;
 
 } // namespace rocks::render

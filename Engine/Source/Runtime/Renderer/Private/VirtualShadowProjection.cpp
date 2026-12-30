@@ -11,7 +11,7 @@ using namespace virtual_shadow_layout;
 
 namespace {
 
-void FillBasis(const ShadowBasis& basis, VirtualShadowProjection& out) noexcept {
+void FillProjectionAxes(const ShadowBasis& basis, VirtualShadowProjection& out) noexcept {
     out.axisX = basis.x;
     out.axisY = basis.y;
     out.axisZ = basis.z;
@@ -75,12 +75,12 @@ VirtualShadowProjection MakeVirtualShadowLocalProjection(const RenderLightDesc& 
     VirtualShadowProjection projection;
     projection.origin = light.position;
     if (light.kind != RenderLightKind::Spot) {
-        FillBasis(PointShadowFaceBasis(map), projection);
+        FillProjectionAxes(PointShadowFaceBasis(map), projection);
         projection.nearZ = ShadowPointNear;
         return projection;
     }
 
-    FillBasis(LightShadowBasis(light), projection);
+    FillProjectionAxes(LightShadowBasis(light), projection);
     projection.scale = SpotShadowCotHalfFov(light);
     projection.nearZ = ShadowSpotMinNear;
     return projection;

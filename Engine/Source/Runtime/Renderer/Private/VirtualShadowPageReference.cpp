@@ -1,5 +1,6 @@
 #include <Renderer/VirtualShadowPageReference.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Renderer/VirtualShadowMapList.h>
@@ -137,8 +138,8 @@ Result<void> VirtualShadowPageReference::Mark(const VirtualShadowPageRun& run) n
                 request.detail = request.detail || mark.detail;
                 if (map.mask != layout::VirtualShadowNone) {
                     const uint32 place = map.mask + (y * SideOf(0) + x) * 2;
-                    flags_[place] = ~uint32{0};
-                    flags_[place + 1] = ~uint32{0};
+                    flags_[place] = NumericLimits<uint32>::Max();
+                    flags_[place + 1] = NumericLimits<uint32>::Max();
                 }
             }
         }

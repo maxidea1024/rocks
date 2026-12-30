@@ -16,7 +16,7 @@ namespace {
 // 범위에서는 어차피 잘린다).
 constexpr double MinLogInput = 1.0e-9;
 
-double Log2(double value) noexcept {
+double ClampedLog2(double value) noexcept {
     return platform::PlatformMath::Log2(math::Max(value, MinLogInput));
 }
 
@@ -30,11 +30,12 @@ double VirtualShadowSettingBias(const VirtualShadowResolutionBias& bias, double 
                                 float shadowResolutionScale) noexcept {
     const double alpha = math::Clamp(movement, 0.0, 1.0);
     return math::Lerp(static_cast<double>(bias.still), static_cast<double>(bias.moving), alpha) -
-           Log2(shadowResolutionScale);
+           ClampedLog2(shadowResolutionScale);
 }
 
 double VirtualShadowScreenBias(const RenderView& view) noexcept {
-    return Log2(0.5 / view.viewToClipNoJitter.At(0, 0) * VirtualShadowMapTexels / Width(view));
+    return ClampedLog2(0.5 / view.viewToClipNoJitter.At(0, 0) * VirtualShadowMapTexels /
+                       Width(view));
 }
 
 double VirtualShadowClipmapBias(double settingBias, double screenBias, double poolBias) noexcept {
@@ -42,7 +43,7 @@ double VirtualShadowClipmapBias(double settingBias, double screenBias, double po
 }
 
 int32 VirtualShadowClipmapLevelAt(double distance, double bias) noexcept {
-    return math::FloorToInt32(Log2(distance) + bias);
+    return math::FloorToInt32(ClampedLog2(distance) + bias);
 }
 
 int32 VirtualShadowOrthoClipmapLevelAt(double distance, double settingBias, double screenBias,
@@ -60,7 +61,7 @@ double VirtualShadowLocalMip(const VirtualShadowProjection& projection, double l
                              double pixelSize, double bias) noexcept {
     const double texel =
         VirtualShadowTexelSize(projection, math::Max(lightDepth, projection.nearZ));
-    return Log2(pixelSize / texel) + bias;
+    return ClampedLog2(pixelSize / texel) + bias;
 }
 
 double VirtualShadowFinestMip(const RenderView& view, const RenderLightDesc& light,
