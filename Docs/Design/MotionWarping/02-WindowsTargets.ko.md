@@ -155,47 +155,57 @@ G = 목표의 자리 − A(scale · P의 자리) − E(scale · M의 이동)
 
 ## 2.4 목표의 규칙
 
-게임이 정한 조건이 맞으면 목표를 놓거나 잠시 멈춘다(MW9a, UE의 `MotionWarpingSwitchOffCondition`). 예: 잡기 동작의 상대가 3m 넘게 달아나면 따라가지 않는다. C++ 게임은 `beforeUpdate`에서 스스로 재고 목표를 고쳐도 된다. Sparks에는 그 알림이 없으므로(4.3절) 규칙이 필요하다.
+게임이 정한 조건이 맞으면 목표를 그만 따라가거나, 구간을 끄거나, 잠시 멈춘다(MW9a, UE의 `MotionWarpingSwitchOffCondition`). 예: 잡기 동작의 상대가 3m 넘게 달아나면 따라가지 않는다. C++ 게임은 `beforeUpdate`에서 스스로 재고 목표를 고쳐도 된다. Sparks에는 그 알림이 없으므로(4.3절) 규칙이 필요하다.
 
 ```cpp
-// MotionWarpingWorld/MotionWarpTargetRule.h
+// MotionWarpingWorld/MotionWarpCondition.h
 struct MotionWarpCondition {
     MotionWarpMeasure measure = MotionWarpMeasure::Distance;
     MotionWarpComparison comparison = MotionWarpComparison::Greater;
     double value = 0.0;                      // cm 또는 도
-    WeakObjectRef<SceneComponent> component; // 비어 있으면 목표의 자리를 잰다
+    double margin = 0.0;                     // 풀릴 때 더 지나야 하는 양
+    bool measuresComponent = false;          // 거짓이면 목표의 자리를 잰다
+    WeakObjectRef<SceneComponent> component;
 };
 
-struct MotionWarpTargetRule {
-    Name target;
-    MotionWarpRuleEffect effect = MotionWarpRuleEffect::RemoveTarget;
-    Array<MotionWarpCondition> conditions;   // 모두 맞아야 한다
-};
+// 사용 예: 상대가 3m 넘게 달아나면 그 자리까지만 간다.
+MotionWarpCondition far;
+far.measuresComponent = true;
+far.component = opponentRoot;
+far.value = 300.0;
+warping.RemoveTargetRules(names.opponent);   // 앞 상대에게 단 규칙
+auto added = warping.AddTargetRule(names.opponent, MotionWarpRuleEffect::StopFollowing,
+                                   Span<const MotionWarpCondition>(&far, 1));
 ```
 
 | `measure` | 재는 것 |
 |---|---|
-| `Distance`, `HorizontalDistance`, `Height` | Actor의 자리에서 목표까지의 거리. 위의 방향은 `RootMotionModifierContext::up`이다. `Height`는 절댓값이다 |
-| `Angle`, `HorizontalAngle` | Actor의 앞 방향과 목표를 향하는 방향 사이의 각(0–180도). 수평이면 두 방향에서 위의 성분을 뺀다. 방향을 정할 수 없으면(같은 자리이거나 바로 위) 맞지 않은 것으로 본다 |
+| `Distance`, `HorizontalDistance`, `Height` | Actor의 자리에서 재는 자리까지의 거리. 위의 방향은 `RootMotionModifierContext::up`이다. `Height`는 절댓값이다 |
+| `Angle`, `HorizontalAngle` | Actor의 앞 방향과 재는 자리를 향하는 방향 사이의 각(0–180도). 수평이면 두 방향에서 위의 성분을 뺀다. 거리(수평이면 수평 거리)가 1cm보다 짧거나 앞 방향이 바로 위면 맞지 않은 것으로 본다 |
+
+Actor의 자리는 root의 자리다. 캐릭터는 캡슐의 중심이라 바닥의 목표와는 캡슐의 절반만큼 높이가 다르다. 바닥의 목표에는 `HorizontalDistance`를 쓴다. 목표의 자리는 `locationOffset`을 더한 것이다. 상대와의 거리를 재려면 예처럼 상대의 컴포넌트를 준다. `value`와 같으면 맞지 않은 것이다.
 
 | `effect` | 맞으면 | UE |
 |---|---|---|
-| `StopFollowing` | 목표를 이번에 읽은 자리에 고정한다. 다시 풀리지 않는다 | `CancelFollow` |
-| `RemoveTarget` | 목표와 그 규칙을 없앤다. 구간은 `NoTarget`이 된다 | `CancelWarping` |
+| `StopFollowing` | 따라가는 목표를 이번에 읽은 자리에 고정한다(`follows`를 끈다). 게임이 목표를 다시 줄 때까지 그대로다 | `CancelFollow` |
+| `DisableWindow` | 그 목표를 쓰는 지나는 구간을 끈다. 구간을 벗어날 때까지 다시 켜지지 않고 `windowEnded`(게임이 끔)가 나온다. 목표와 규칙은 남아서 다음 구간에도 쓴다 | `CancelWarping`(목표와 규칙을 없앤다) |
 | `KeepAnimation`, `Hold` | 맞는 동안 목표의 `mode`가 그 값인 것처럼 계산한다(2.2절) | `PauseWarping`, `PauseRootMotion` |
 
 - 한 규칙의 조건은 모두 맞아야 하고, 한 목표의 규칙이 여럿이면 저마다 적용한다. 그래서 AND와 OR를 모두 쓸 수 있다. UE는 조건 둘을 묶는 객체(`CompositeCondition`)를 겹쳐 쓴다.
-- 지나는 구간이 쓰는 목표만 본다. `beforeUpdate` 뒤, 목표를 읽은 다음이고, 재는 자리는 이번 움직임을 쓰기 전의 Actor다. 목표가 없으면 보지 않는다. UE는 root motion이 있는 동안 구간 밖의 목표에도 적용해서, 아직 시작하지 않은 구간의 목표가 없어진다.
-- 한 진행에서 목표마다 한 번만 본다. 여러 구간이나 재생이 같은 목표를 써도 같은 답을 쓴다.
-- 조건의 `component`에는 Tick 순서를 걸지 않는다. 한 프레임 늦은 자리일 수 있다. 액터를 다시 만들면 목표의 컴포넌트처럼 새 것을 가리키게 바꾼다.
-- 순서는 `StopFollowing`, `RemoveTarget`, 멈춤이다. `KeepAnimation`과 `Hold`가 함께 맞으면 `Hold`다. 목표의 `mode`는 바꾸지 않는다. 둘 가운데 더 멈추는 쪽을 쓴다. UE는 조건이 있는 목표의 멈춤 값을 매번 덮어써서 게임이 준 값이 사라진다.
-- 조건의 `component`가 사라졌으면 그 규칙은 맞지 않은 것으로 본다. UE와 같다.
-- `StopFollowing`은 조건이 다른 컴포넌트를 재더라도 목표의 자리에 고정한다. UE는 목표를 그 Actor의 자리로 옮긴다.
-- UE는 각을 구할 때 내적을 자르지 않아 정면에서 NaN이 될 수 있다. 여기서는 `atan2`로 구한다.
+- 이번 진행이 지나는, 끄지 않은 구간이 쓰는 목표만 본다. 때는 `beforeUpdate` 뒤 움직임을 계산하기 전이고, 재는 자리는 이번 움직임을 쓰기 전의 Actor다. 목표마다 한 번만 보므로 여러 구간이나 재생이 같은 목표를 써도 같은 답을 쓴다. 목표가 없으면 보지 않는다. `Everything`에서 전체를 대신하지 않는 재생의 구간도 보지 않는다. UE는 구간 밖의 목표에도 적용해서, 아직 시작하지 않은 구간의 목표가 없어진다.
+- 멈춤이 풀리면 구간은 남은 부분에서 다시 맞추기 시작한다. 문턱에서 맞았다 풀렸다 하면 매번 다시 시작해서 움직임이 구간의 끝으로 몰린다. `margin`을 주면 맞은 규칙은 값이 `margin`만큼 되돌아간 뒤에야 풀린다. 예: `Greater`, 300, `margin` 20이면 300을 넘을 때 멈추고 280 이하에서 풀린다. 구간에 처음 들어서는 진행은 `margin`을 쓰지 않는다.
+- `KeepAnimation`과 `Hold`가 함께 맞으면 `Hold`다. 목표의 `mode`는 바꾸지 않고 둘 가운데 더 멈추는 쪽을 쓴다. UE는 조건이 있는 목표의 멈춤 값을 매번 덮어써서 게임이 준 값이 사라진다.
+- 조건의 컴포넌트가 사라졌으면 그 규칙은 맞지 않은 것으로 본다(UE와 같다). 그 컴포넌트에는 Tick 순서를 걸지 않으므로 한 프레임 늦은 자리일 수 있다. 액터를 다시 만들면 목표의 컴포넌트처럼 새 것을 가리키게 바꾼다.
+- `StopFollowing`은 조건이 다른 컴포넌트를 재더라도 목표의 자리에 고정한다. UE는 목표를 그 Actor의 자리로 옮기고, 목표 자신을 잰 조건이면 목표를 만들 때의 자리로 되돌린다.
+- UE는 Actor가 재는 자리에 있으면 각을 90도로 본다. 여기서는 방향을 알 수 없으므로 맞지 않은 것으로 본다. 각은 작은 각에서도 정확하게 `atan2`로 구한다.
 
 | 함수(컴포넌트) | 하는 일 |
 |---|---|
-| `AddTargetRule(rule)` | 규칙을 더한다. 이름이나 조건이 비었거나, 값이 유한하지 않거나 음수이거나, 각이 180을 넘으면 `InvalidArgument`다. 목표보다 먼저 더해도 된다 |
-| `RemoveTargetRules(name)` | 그 목표의 규칙을 모두 없앤다. 없으면 `NotFound`다 |
+| `AddTargetRule(target, effect, conditions)` | 규칙을 더한다. 목표보다 먼저 더해도 되고, 똑같은 규칙이 이미 있으면 그대로 둔다 |
+| `RemoveTargetRules(target)` | 그 목표의 규칙을 모두 없앤다. 없어도 된다 |
 
-같은 이름의 목표를 다시 줘도 규칙은 남고, `RemoveTarget`과 `RemoveAllTargets`는 규칙도 없앤다(UE와 같다). Sparks도 두 함수를 쓴다. 디버그 표시(4.5절)는 목표의 글자에 맞은 규칙의 효과를 덧붙인다. UE의 `BlueprintableCondition`은 두지 않는다. 직접 재는 게임은 목표를 고치면 된다.
+`AddTargetRule`은 다음이면 `InvalidArgument`이고 앞의 규칙이 남는다: 이름이나 조건이 비었다. `value`나 `margin`이 유한하지 않거나 음수이거나, 각인데 180을 넘는다. 맞은 뒤 풀릴 수 없는 `margin`이다(`Greater`는 `margin`이 0이 아니면 `value`보다 작아야 하고, 각의 `Less`는 `value + margin`이 180보다 작아야 한다). `measuresComponent`인데 컴포넌트가 없거나 등록되지 않았다. 거짓인데 컴포넌트를 줬다.
+
+같은 이름의 목표를 다시 줘도 규칙은 남는다. 그래서 상대를 바꿀 때는 예처럼 먼저 지운다. `RemoveTarget`과 `RemoveAllTargets`는 규칙도 없앤다(UE와 같다). `RemoveTarget`은 목표와 규칙이 둘 다 없을 때만 `NotFound`다.
+
+재기와 판정은 `MotionWarping`의 순수 함수(`MeasureMotionWarp`, `MeetsMotionWarpThreshold`, `MotionWarpRuleOutcome`)다. 예측 이동도 같은 함수를 쓴다(4.4절). UE의 `BlueprintableCondition`은 두지 않는다. 직접 재는 게임은 목표를 고치면 된다.

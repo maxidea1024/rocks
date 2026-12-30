@@ -79,4 +79,5 @@ UE의 실험 기능은 MW9에서 다룬다(1.3절). `MotionWarpingSwitchOffCondi
 | MWD14 | 컴포넌트는 `MotionWarping`이 아니라 `MotionWarpingWorld` 모듈에 둔다 | `MotionWarping`이 `World`를 모르게 지켜야 예측 이동(4.4절)과 에셋 도구가 계산과 설정만 가져다 쓴다 |
 | MWD15 | 고른 Actor만 그리는 단계를 CVar에 두지 않고 컴포넌트의 `Draw Warps`로 한다 | 게임의 World는 편집기에서 고른 Actor를 모른다. IK Rig의 `Draw Goals`와 같은 방식이다 |
 | MWD16 | 속성으로 움직이는 기능은 컴포넌트가 아니라 `SkeletalMeshComponent`의 설정이다 | 메시가 이미 root motion을 준다. 컴포넌트로 두면 기준 공간, 새 자세인지, 어느 메시인지, 누가 이기는지를 따로 물어야 하고, 캐릭터가 아닌 Actor는 움직이지 못한다. UE의 컴포넌트와 이름이 다르다(4.6절) |
-| MWD17 | 목표를 놓는 조건은 객체가 아니라 값의 목록이다. 규칙 안은 AND, 규칙끼리는 OR다 | Sparks가 같은 값을 쓰고, 예측 이동이 같은 입력에서 같은 답을 낸다. 조건 객체를 겹치지 않아도 AND와 OR를 모두 쓴다 |
+| MWD17 | 목표의 규칙은 객체가 아니라 값의 목록이다. 규칙 안은 AND, 규칙끼리는 OR다 | Sparks가 같은 값을 쓰고, 예측 이동이 같은 입력에서 같은 답을 낸다. 조건 객체를 겹치지 않아도 AND와 OR를 모두 쓴다 |
+| MWD18 | 규칙의 `DisableWindow`는 목표를 없애지 않고 지나는 구간을 끈다 | 목표를 없애면 게임이 매 프레임 목표를 다시 줄 때 규칙도 없이 바로 다시 맞춘다. 구간을 끄면 UE처럼 그 구간은 끝까지 꺼져 있고 끝도 알린다(2.4절) |
