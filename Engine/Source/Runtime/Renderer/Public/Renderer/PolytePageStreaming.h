@@ -246,7 +246,9 @@ private:
     Result<void> GrowLeaves() noexcept;
     void PlacePage(Mesh& mesh, uint32 page, uint32 unit, Span<const uint8> bytes) noexcept;
     void LinkGroups(Mesh& mesh, uint32 page) noexcept;
-    void WriteLeafSlot(const Mesh& mesh, uint32 slot, uint32 place) noexcept;
+    void WriteSlot(const Mesh& mesh, uint32 slot, uint32 place) noexcept;
+    // 묶음의 잎 칸과 문을 올라오지 않은 것으로 되돌린다.
+    void CloseGroup(const Mesh& mesh, const PolyteGroupRecord& group) noexcept;
     Result<void> InstallRoots(uint32 row, Mesh& mesh) noexcept;
     Result<void> FinishReads() noexcept;
     // 다 읽은 page를 올리거나 버린다. 읽기 칸을 비워도 되면 참이다.

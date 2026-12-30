@@ -298,12 +298,13 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
             // 안쪽 칸이 가리키는 번호를 메시 안 번호에서 표 전체의 번호로 바꾼다.
             uint32* info = words + PolyteNodeChildInfo + usize{child} * PolyteNodeChildInfoWords;
             info[2] += info[2] != 0 ? firstBoneWord : 0u;
-            if ((info[1] & PolyteNodeInterior) != 0) {
+            const bool gate = (info[1] & PolyteNodeGate) != 0;
+            if ((info[1] & PolyteNodeInterior) != 0 && !gate) {
                 words[PolyteNodeBoxExtent + child * 4 + 3] += mesh.firstNode;
                 continue;
             }
 
-            // 잎 칸의 page 범위는 요청 번호의 범위로 바꾼다.
+            // 잎과 문의 page 범위는 요청 번호의 범위로 바꾼다.
             const uint32 first = info[0] & PolyteNodePageMask;
             const uint32 count = info[0] >> PolyteNodePageCountShift;
             const bool streamed = first + count > counts.rootPages;
@@ -477,7 +478,7 @@ Result<void> PolytePageStreaming::ReserveInstall(const Mesh& mesh, uint32 page) 
         const PolytePartRecord part = mesh.tables.Part(record.firstPart + index);
         const PolyteGroupRecord group = mesh.tables.Group(part.group);
         leafMarks += group.parentCount;
-        nodeMarks += group.partCount;
+        nodeMarks += group.partCount + 1;
     }
 
     if (auto reserved = dirtyLeaves_.Reserve(leafMarks); !reserved) {
@@ -510,12 +511,24 @@ void PolytePageStreaming::PlacePage(Mesh& mesh, uint32 page, uint32 unit,
     }
 }
 
-void PolytePageStreaming::WriteLeafSlot(const Mesh& mesh, uint32 slot, uint32 place) noexcept {
+void PolytePageStreaming::WriteSlot(const Mesh& mesh, uint32 slot, uint32 place) noexcept {
     const uint32 node = mesh.firstNode + slot / polyte_layout::PolyteNodeChildren;
     const uint32 child = slot % polyte_layout::PolyteNodeChildren;
     hierarchy_[usize{node} * PolyteHierarchyNodeWords + polyte_layout::PolyteNodeBoxExtent +
                child * 4 + 3] = place;
     (void)dirtyNodes_.Mark(node);
+}
+
+void PolytePageStreaming::CloseGroup(const Mesh& mesh, const PolyteGroupRecord& group) noexcept {
+    for (uint32 step = 0; step < group.partCount; ++step) {
+        // 붙임만 가진 묶음의 조각은 문 칸을 가리킨다.
+        WriteSlot(mesh, mesh.tables.Part(group.firstPart + step).hierarchySlot,
+                  polyte_layout::PolyteNodeNotLoaded);
+    }
+
+    if (group.gateSlot != PolyteNoGate) {
+        WriteSlot(mesh, group.gateSlot, polyte_layout::PolyteNodeNotLoaded);
+    }
 }
 
 void PolytePageStreaming::LinkGroups(Mesh& mesh, uint32 page) noexcept {
@@ -531,8 +544,16 @@ void PolytePageStreaming::LinkGroups(Mesh& mesh, uint32 page) noexcept {
         const PolyteGroupRecord group = mesh.tables.Group(number);
         for (uint32 step = 0; step < group.partCount; ++step) {
             const PolytePartRecord part = mesh.tables.Part(group.firstPart + step);
-            WriteLeafSlot(mesh, part.hierarchySlot,
+            if (part.clusterCount != 0) {
+                WriteSlot(mesh, part.hierarchySlot,
                           PolytePlace(mesh.pages[part.page].unit, part.firstCluster));
+            }
+        }
+
+        // 부모의 "지금은 잎" bit를 지우는 갱신에서 문도 연다. 따로 열면 부모와 붙임이 함께
+        // 그려지거나 둘 다 빠진다.
+        if (group.gateSlot != PolyteNoGate) {
+            WriteSlot(mesh, group.gateSlot, mesh.firstNode + group.gateChild);
         }
 
         for (const uint32 parent : mesh.tables.Parents(group)) {
@@ -944,10 +965,7 @@ Result<void> PolytePageStreaming::EvictPage(Mesh& mesh, uint32 page) noexcept {
         }
 
         const PolyteGroupRecord group = mesh.tables.Group(number);
-        for (uint32 step = 0; step < group.partCount; ++step) {
-            WriteLeafSlot(mesh, mesh.tables.Part(group.firstPart + step).hierarchySlot,
-                          polyte_layout::PolyteNodeNotLoaded);
-        }
+        CloseGroup(mesh, group);
 
         for (const uint32 parent : mesh.tables.Parents(group)) {
             const uint32 unit = mesh.pages[parent >> PolytePlacePageShift].unit;
@@ -1166,12 +1184,8 @@ void PolytePageStreaming::Reset() noexcept {
 
         ReleasePages(*mesh);
         const PolyteTableCounts& counts = mesh->tables.Counts();
-        for (uint32 part = 0; part < counts.parts; ++part) {
-            const uint32 slot = mesh->tables.Part(part).hierarchySlot;
-            const uint32 node = mesh->firstNode + slot / polyte_layout::PolyteNodeChildren;
-            const uint32 child = slot % polyte_layout::PolyteNodeChildren;
-            hierarchy_[usize{node} * PolyteHierarchyNodeWords + polyte_layout::PolyteNodeBoxExtent +
-                       child * 4 + 3] = polyte_layout::PolyteNodeNotLoaded;
+        for (uint32 group = 0; group < counts.groups; ++group) {
+            CloseGroup(*mesh, mesh->tables.Group(group));
         }
 
         meshRows_[row].y = 0;

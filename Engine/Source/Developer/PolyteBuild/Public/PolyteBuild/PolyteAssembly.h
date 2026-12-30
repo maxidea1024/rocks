@@ -2,12 +2,10 @@
 
 #include <PolyteBuild/PolyteAttachment.h>
 #include <PolyteBuild/PolyteDag.h>
+#include <PolyteData/PolyteAttachmentTable.h>
 
 // 부품을 여러 번 놓은 메시의 계층을 만든다(Docs/Design/Polyte 11.3절, UE NaniteAssemblyBuild.cpp).
 namespace rocks {
-
-// 붙임 수의 상한이다. 그리는 목록이 붙임 번호 + 1을 16 bit에 적는다.
-inline constexpr uint32 PolyteMaxAttachments = 65535;
 
 // 뿌리 cluster가 이보다 많은 부품은 거친 단계로 합치지 않는다. 이웃 붙임과 한 묶음에 들 수 없어
 // 줄지 않는다.

@@ -225,6 +225,111 @@ TEST(PolyteStreaming_StaysClosedWithoutAnyOnePage) {
     }
 }
 
+// 묶음의 page가 다 올라온 갱신에서 문이 열리고, 같은 갱신에서 그 위의 거친 cluster가 물러난다.
+TEST(PolyteStreaming_OpensTheAttachmentsTogether) {
+    SystemAllocator allocator;
+    polyte_test::TestTree tree(allocator);
+    tree.Fill(40, polyte_test::PlacementShape::Any);
+    polyte_test::TestMesh large(allocator);
+    polyte_test::MakeSphere(large, 90, 180);
+    tree.parts[0] = polyte_test::PartInputOf(large);
+    StreamedMesh mesh(allocator);
+    mesh.Build(tree, 2);
+    const uint32 streamed = mesh.PageCount() - mesh.encoded.rootPageCount;
+    REQUIRE(streamed >= 4 && mesh.encoded.attachments.Size() == 80);
+    uint32 lateGates = 0;
+    for (const PolyteGroupRecord& group : mesh.encoded.groups) {
+        const uint32 last = mesh.encoded.parts[group.firstPart].page + group.partCount - 1;
+        lateGates += group.gateSlot != PolyteNoGate && last >= mesh.encoded.rootPageCount ? 1 : 0;
+    }
+
+    REQUIRE(lateGates != 0);
+    // 다른 메시 뒤에 놓아 노드 번호가 0에서 시작하지 않게 한다.
+    StreamedMesh other(allocator);
+    BuildSphere(other, 40);
+    PageSource otherSource(allocator, other);
+    PageSource source(allocator, mesh);
+    REQUIRE(ValidateRenderMeshPolyte(mesh.Desc(&source), mesh.sections));
+    PolytePageStreaming streaming(allocator);
+    streaming.SetLoadAll(true);
+    streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
+    REQUIRE(streaming.Track(5, other.Desc(&otherSource)));
+    REQUIRE(streaming.Track(0, mesh.Desc(&source)));
+    const uint32 row = streaming.RowOf(0);
+    GpuMirror gpu(allocator);
+    REQUIRE(streaming.Update());
+    CHECK(streaming.MaxHierarchyDepth() == mesh.encoded.hierarchyDepth);
+    gpu.Upload(streaming);
+    const uint32 coarse = CheckCovered(gpu, row, mesh);
+    LcgFractionStream random(15);
+    while (!source.pending.IsEmpty()) {
+        source.Complete(static_cast<usize>(random.NextFraction() *
+                                           static_cast<float>(source.pending.Size() - 1)));
+        REQUIRE(streaming.Update());
+        gpu.Upload(streaming);
+        (void)CheckCovered(gpu, row, mesh);
+    }
+
+    otherSource.CompleteAll();
+    for (uint32 round = 0; round < mesh.PageCount(); ++round) {
+        REQUIRE(streaming.Update());
+        gpu.Upload(streaming);
+    }
+
+    MirrorCut finest(allocator);
+    SelectMirrorCut(gpu, row, 0.0f, mesh, finest);
+    CHECK(CheckCovered(gpu, row, mesh) == finest.corners.Size() / 3);
+    CHECK(finest.corners.Size() / 3 > usize{coarse} * 2);
+    CHECK(streaming.Stats().streamingPages ==
+          streamed + other.PageCount() - other.encoded.rootPageCount);
+
+    // 장치를 잃으면 문도 처음부터 다시 연다.
+    streaming.Reset();
+    GpuMirror fresh(allocator);
+    REQUIRE(streaming.Update());
+    fresh.Upload(streaming, true);
+    CHECK(CheckCovered(fresh, row, mesh) == coarse);
+    source.CompleteAll();
+    otherSource.CompleteAll();
+}
+
+// page 하나가 끝까지 오지 않아도 붙임과 거친 단계가 겹치거나 둘 다 빠지지 않는다.
+TEST(PolyteStreaming_CoversAssembliesWithoutAnyOnePage) {
+    SystemAllocator allocator;
+    polyte_test::TestTree tree(allocator);
+    tree.Fill(30, polyte_test::PlacementShape::Any, 21);
+    polyte_test::TestMesh large(allocator);
+    polyte_test::MakeSphere(large, 90, 180);
+    tree.parts[0] = polyte_test::PartInputOf(large);
+    StreamedMesh mesh(allocator);
+    mesh.Build(tree, 2);
+    REQUIRE(mesh.PageCount() > mesh.encoded.rootPageCount + 2);
+    for (uint32 late = mesh.encoded.rootPageCount; late < mesh.PageCount(); ++late) {
+        PageSource source(allocator, mesh);
+        PolytePageStreaming streaming(allocator);
+        streaming.SetLoadAll(true);
+        streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
+        REQUIRE(streaming.Track(0, mesh.Desc(&source)));
+        GpuMirror gpu(allocator);
+        REQUIRE(streaming.Update());
+        gpu.Upload(streaming);
+        for (usize index = source.pending.Size(); index != 0; --index) {
+            if (source.pending[index - 1]->part != late) {
+                source.Complete(index - 1);
+            }
+        }
+
+        REQUIRE(source.pending.Size() == 1);
+        for (uint32 round = 0; round < mesh.PageCount(); ++round) {
+            REQUIRE(streaming.Update());
+            gpu.Upload(streaming);
+        }
+
+        (void)CheckCovered(gpu, streaming.RowOf(0), mesh);
+        source.CompleteAll();
+    }
+}
+
 TEST(PolyteStreaming_RetriesAndGivesUp) {
     SystemAllocator allocator;
     StreamedMesh mesh(allocator);

@@ -66,7 +66,6 @@ Result<void> DagBuilder::Run(bool shrinkRoot) noexcept {
 
         if (joined.Value()) {
             stalled = 0;
-            exhausted = false;
         } else if (stuck) {
             break;
         }

@@ -43,7 +43,7 @@ Result<void> ValidateRenderMeshPolyte(const RenderMeshPolyteDesc& desc,
     if (!IsPolyteFormatValid(desc) || desc.sectionCount != sectionCount || counts.pages == 0 ||
         counts.pages > PolyteMaxPages || counts.rootPages == 0 || counts.rootPages > counts.pages ||
         counts.nodes == 0 || counts.nodes > PolyteMaxNodes ||
-        desc.pageBytes.Size() != counts.pages ||
+        counts.attachments > PolyteMaxAttachments || desc.pageBytes.Size() != counts.pages ||
         desc.tables.Size() != counts.Words() * sizeof(uint32) ||
         (desc.source == nullptr && counts.pages != counts.rootPages) ||
         !AreUvDensitiesValid(desc)) {

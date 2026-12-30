@@ -490,6 +490,7 @@ Result<void> MeasureUvDensities(const StaticMeshBuildResult& mesh, Array<float>&
 PolyteCookIssue IssueOf(PolyteEncodeIssue issue) noexcept {
     return issue == PolyteEncodeIssue::TooLarge        ? PolyteCookIssue::TooLarge
            : issue == PolyteEncodeIssue::PositionRange ? PolyteCookIssue::PositionRange
+           : issue == PolyteEncodeIssue::TooDeep       ? PolyteCookIssue::TooDeep
                                                        : PolyteCookIssue::None;
 }
 

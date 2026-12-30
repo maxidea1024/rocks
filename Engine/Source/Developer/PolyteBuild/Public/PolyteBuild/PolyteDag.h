@@ -139,6 +139,10 @@ struct PolyteDag {
         return parts.IsEmpty() ? 0 : parts.Last().firstGroup + parts.Last().groupCount;
     }
 
+    // 묶음과 cluster를 가진 부품의 번호다. 부품의 것이 아니면 parts.Size()다.
+    ROCKS_POLYTEBUILD_API uint32 PartOfGroup(uint32 group) const noexcept;
+    ROCKS_POLYTEBUILD_API uint32 PartOfCluster(uint32 cluster) const noexcept;
+
     PolyteClusterSet set;
     Array<PolyteClusterGroup> groups;
     Array<uint32> groupClusters;

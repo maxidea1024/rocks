@@ -25,7 +25,7 @@ namespace mesh_cook_polyte {
 
 constexpr LogCategory LogPolyteCook{"MeshCookPolyte"};
 // 너겟 머리의 형식 버전이다(배치가 바뀌면 올린다).
-constexpr uint32 PolyteHeaderVersion = 6;
+constexpr uint32 PolyteHeaderVersion = 7;
 // 이보다 오래 걸린 빌드를 로그에 남긴다.
 constexpr uint64 PolyteSlowBuildNs = 1'000'000'000;
 // 변위를 끝까지 나누지 못한 경고의 setting이다(앞 번호는 MeshDisplacementInput.cpp가 쓴다).
@@ -59,6 +59,9 @@ Result<void> CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     to.nodeCount = from.nodeCount;
     to.nodeBoneWordCount = from.nodeBoneWordCount;
     to.boneCount = from.boneCount;
+    to.subtreeCount = from.subtreeCount;
+    to.attachmentCount = from.attachmentCount;
+    to.influenceRowCount = from.influenceRowCount;
     to.hierarchyDepth = from.hierarchyDepth;
     to.clusterCount = from.clusterCount;
     to.voxelClusterCount = from.voxelClusterCount;
@@ -96,6 +99,9 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     writer.WriteU32LE(shape.nodeCount);
     writer.WriteU32LE(shape.nodeBoneWordCount);
     writer.WriteU32LE(shape.boneCount);
+    writer.WriteU32LE(shape.subtreeCount);
+    writer.WriteU32LE(shape.attachmentCount);
+    writer.WriteU32LE(shape.influenceRowCount);
     writer.WriteU32LE(shape.hierarchyDepth);
     writer.WriteU32LE(shape.clusterCount);
     writer.WriteU32LE(shape.voxelClusterCount);
@@ -133,7 +139,7 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     ByteReader reader(bytes);
     bool valid = reader.ReadU32LE() == PolyteHeaderVersion;
     const uint8 issue = reader.ReadU8();
-    valid = valid && issue <= static_cast<uint8>(PolyteCookIssue::PositionRange);
+    valid = valid && issue <= static_cast<uint8>(PolyteCookIssue::TooDeep);
     out.issue = static_cast<PolyteCookIssue>(issue);
     out.rootClusters = reader.ReadU32LE();
     out.displaced = ReadFlag(reader, valid);
@@ -154,6 +160,9 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     shape.nodeCount = reader.ReadU32LE();
     shape.nodeBoneWordCount = reader.ReadU32LE();
     shape.boneCount = reader.ReadU32LE();
+    shape.subtreeCount = reader.ReadU32LE();
+    shape.attachmentCount = reader.ReadU32LE();
+    shape.influenceRowCount = reader.ReadU32LE();
     shape.hierarchyDepth = reader.ReadU32LE();
     shape.clusterCount = reader.ReadU32LE();
     shape.voxelClusterCount = reader.ReadU32LE();
@@ -240,7 +249,7 @@ bool ValidPages(const CookedPolyte& cooked, const PolyteTablesView& tables) noex
 
         auto opened = PolytePageView::Open(
             cooked.pageWords.View().Slice(static_cast<usize>(first), static_cast<usize>(words)),
-            cooked.shape.sectionCount, cooked.shape.boneCount);
+            cooked.shape.sectionCount, cooked.shape.boneCount, cooked.shape.IsAssembly());
         if (!opened || opened.Value().ClusterCount() != tables.Page(page).clusterCount) {
             return false;
         }
@@ -428,6 +437,9 @@ Result<void> Warn(const CookContext& context, const CookedPolyte& cooked) noexce
     case PolyteCookIssue::PositionRange:
         warned = CookWarn(context, AssetDiagnosticCode::PolyteTooLarge, 1);
         break;
+    case PolyteCookIssue::TooDeep:
+        warned = CookWarn(context, AssetDiagnosticCode::PolyteTooLarge, 2);
+        break;
     case PolyteCookIssue::None:
     case PolyteCookIssue::Empty:
         break;
@@ -515,6 +527,9 @@ Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& buil
     shape.nodeCount = counts.nodes;
     shape.nodeBoneWordCount = counts.nodeBoneWords;
     shape.boneCount = counts.bones;
+    shape.subtreeCount = counts.subtrees;
+    shape.attachmentCount = counts.attachments;
+    shape.influenceRowCount = counts.influenceRows;
     shape.hierarchyDepth = encoded.hierarchyDepth;
     shape.clusterCount = encoded.clusterCount;
     shape.voxelClusterCount = encoded.voxelClusterCount;

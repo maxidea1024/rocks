@@ -999,6 +999,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshPolyte::attachmentCount",
+      "id": "0b95b268ed9e42558c601330aaee2633",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshPolyte::boneCount",
       "id": "dc29fefdd2b44e699f4ea05409129d46",
       "aliases": [],
@@ -1061,6 +1068,13 @@
       "aliases": [
         "rocks::StaticMeshPolyte::hierarchyDepth"
       ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::influenceRowCount",
+      "id": "25535c0cb9614e58bc9a5e00fa2e24b0",
+      "aliases": [],
       "retired": false
     },
     {
@@ -1140,6 +1154,13 @@
       "aliases": [
         "rocks::StaticMeshPolyte::sectionCount"
       ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::subtreeCount",
+      "id": "b34a834267664fcf8deef78ce30d63ed",
+      "aliases": [],
       "retired": false
     },
     {

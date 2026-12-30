@@ -468,6 +468,23 @@ uint32 CheckRange(const PolyteDag& dag, uint32 firstCluster, uint32 lastCluster,
 
 } // namespace
 
+namespace {
+
+// 부품의 뿌리 가운데 가장 큰 오차다.
+float RootError(const PolyteDag& dag, const PolyteAssemblyPart& part) {
+    float error = 0.0f;
+    for (uint32 index = 0; index < part.clusterCount; ++index) {
+        const PolyteCluster& cluster = dag.set.clusters[part.firstCluster + index];
+        if (dag.groups[cluster.group].root) {
+            error = math::Max(error, cluster.lodError);
+        }
+    }
+
+    return error;
+}
+
+} // namespace
+
 void CheckHierarchy(const PolyteDag& dag, bool trimmed) {
     uint32 firstCluster = 0;
     uint32 firstGroup = 0;
@@ -524,6 +541,30 @@ void CheckHierarchy(const PolyteDag& dag, bool trimmed) {
 
     for (const PolyteAttachment& attachment : dag.attachments) {
         CHECK(attachment.stretch == PolyteAttachmentStretch(attachment.transform));
+    }
+
+    // 자식의 오차보다 작은 voxel은 새 모양을 담지 못하고 자리만 차지한다. 붙임의 오차는 늘린 뒤의
+    // 값이다.
+    for (const PolyteClusterGroup& group : dag.groups) {
+        for (uint32 index = 0; index < group.parentCount; ++index) {
+            const PolyteCluster& parent = dag.set.clusters[group.firstParent + index];
+            if (!parent.IsVoxels()) {
+                continue;
+            }
+
+            float childError = 0.0f;
+            for (const uint32 child : dag.Children(group)) {
+                childError = math::Max(childError, dag.set.clusters[child].lodError);
+            }
+
+            for (const uint32 number : dag.Attachments(group)) {
+                const PolyteAttachment& attachment = dag.attachments[number];
+                childError = math::Max(childError, RootError(dag, dag.parts[attachment.part]) *
+                                                       attachment.stretch);
+            }
+
+            CHECK(parent.voxelSize >= childError * 0.999f);
+        }
     }
 
     CHECK(leafTriangles == dag.leafTriangles);

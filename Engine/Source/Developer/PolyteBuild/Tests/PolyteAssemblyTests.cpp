@@ -13,6 +13,7 @@
 #include <TestSupport/Test.h>
 
 #include "../Private/PolytePlacement.h"
+#include "PolyteAssemblyTestData.h"
 #include "PolyteTestMeshes.h"
 
 // 부품을 여러 번 놓은 메시의 계층 시험이다(Docs/Design/Polyte 11.9절).
@@ -23,86 +24,6 @@ namespace polyte_assembly_tests_file {
 namespace {
 
 using polyte_build::Placement;
-
-enum class Shape : uint8 {
-    // 돌리기만 한다.
-    Rotated,
-    // 축마다 다른 배율, 거울, 기울임을 섞는다.
-    Any
-};
-
-PolyteAttachmentTransform RandomTransform(RandomStream& random, float reach, Shape shape) {
-    const float angle = random.NextFloatInRange(0.0f, 2.0f * math::Pi<float>);
-    const float tilt = random.NextFloatInRange(0.0f, 2.0f * math::Pi<float>);
-    const Vec3 x(math::Cos(angle), math::Sin(angle), 0.0f);
-    const Vec3 side(-math::Sin(angle), math::Cos(angle), 0.0f);
-    const Vec3 y = side * math::Cos(tilt) + Vec3::UnitZ() * math::Sin(tilt);
-    PolyteAttachmentTransform transform;
-    transform.axisX = x;
-    transform.axisY = y;
-    transform.axisZ = Cross(x, y);
-    transform.origin =
-        Vec3(random.NextFloatInRange(-1.0f, 1.0f), random.NextFloatInRange(-1.0f, 1.0f),
-             random.NextFloatInRange(-1.0f, 1.0f)) *
-        reach;
-    if (shape == Shape::Any) {
-        transform.axisX = transform.axisX * random.NextFloatInRange(0.5f, 1.5f);
-        transform.axisY = transform.axisY * random.NextFloatInRange(-1.5f, -0.5f) +
-                          transform.axisX * random.NextFloatInRange(-0.5f, 0.5f);
-        transform.axisZ = transform.axisZ * random.NextFloatInRange(0.5f, 1.5f);
-    }
-
-    return transform;
-}
-
-PolyteAssemblyPartInput PartInput(const TestMesh& mesh) noexcept {
-    const PolyteDagInput input = mesh.Input();
-    PolyteAssemblyPartInput part;
-    part.vertices = input.vertices;
-    part.indices = input.indices;
-    part.triangleSections = input.triangleSections;
-    return part;
-}
-
-// 줄기, 가지(구), 잎 다발, 삼각형 둘짜리 카드로 된 나무다.
-struct Tree {
-    explicit Tree(Allocator& allocator) noexcept
-        : trunk(allocator), branch(allocator), leaves(allocator), card(allocator), parts(allocator),
-          attachments(allocator) {
-    }
-
-    // 부품마다 count번씩 놓는다. 번갈아 놓으므로 붙임의 차례에 부품이 섞여 있다.
-    void Fill(uint32 count, Shape shape, uint64 seed = 5) {
-        MakeTorus(trunk, 60, 40);
-        MakeSphere(branch, 20, 40);
-        MakeLeaves(leaves, 300, 30.0f, 6.0f);
-        MakeCards(card, 1);
-        CHECK(parts.TryPushBack(PartInput(branch)) && parts.TryPushBack(PartInput(leaves)) &&
-              parts.TryPushBack(PartInput(card)));
-        RandomStream random(seed);
-        for (uint32 index = 0; index < count * 3; ++index) {
-            PolyteAttachment attachment;
-            attachment.part = index % 3;
-            attachment.transform = RandomTransform(random, 300.0f, shape);
-            CHECK(attachments.TryPushBack(attachment));
-        }
-    }
-
-    PolyteAssemblyInput Input() const noexcept {
-        PolyteAssemblyInput input;
-        input.mesh = trunk.Input();
-        input.parts = parts.View();
-        input.attachments = attachments.View();
-        return input;
-    }
-
-    TestMesh trunk;
-    TestMesh branch;
-    TestMesh leaves;
-    TestMesh card;
-    Array<PolyteAssemblyPartInput> parts;
-    Array<PolyteAttachment> attachments;
-};
 
 template <class T>
 bool Same(const Array<T>& a, const Array<T>& b) noexcept {
@@ -211,8 +132,8 @@ void AddMesh(const TestMesh& mesh, const Placement* placement, Array<PlacedTrian
 
 TEST(PolyteAssembly_HoldsEveryAttachmentOnce) {
     SystemAllocator allocator;
-    Tree tree(allocator);
-    tree.Fill(60, Shape::Any);
+    TestTree tree(allocator);
+    tree.Fill(60, PlacementShape::Any);
     PolyteDag dag(allocator);
     REQUIRE(BuildPolyteAssembly(tree.Input(), dag));
     CheckHierarchy(dag);
@@ -248,8 +169,8 @@ TEST(PolyteAssembly_HoldsEveryAttachmentOnce) {
 
 TEST(PolyteAssembly_LeavesMatchThePlacedParts) {
     SystemAllocator allocator;
-    Tree tree(allocator);
-    tree.Fill(12, Shape::Any, 9);
+    TestTree tree(allocator);
+    tree.Fill(12, PlacementShape::Any, 9);
     PolyteDag dag(allocator);
     REQUIRE(BuildPolyteAssembly(tree.Input(), dag));
     Array<PlacedTriangle> wanted(allocator);
@@ -311,14 +232,14 @@ TEST(PolyteAssembly_MergedSurfacesFaceOutward) {
     SystemAllocator allocator;
     TestMesh ball(allocator);
     MakeSphere(ball, 24, 48);
-    const PolyteAssemblyPartInput part = PartInput(ball);
+    const PolyteAssemblyPartInput part = PartInputOf(ball);
     Array<PolyteAttachment> attachments(allocator);
     RandomStream random(3);
     constexpr uint32 Side = 8;
     constexpr float Step = 1000.0f;
     for (uint32 index = 0; index < Side * Side; ++index) {
         PolyteAttachment attachment;
-        attachment.transform = RandomTransform(random, 0.0f, Shape::Any);
+        attachment.transform = RandomPlacement(random, 0.0f, PlacementShape::Any);
         attachment.transform.origin = Vec3(static_cast<float>(index % Side) * Step,
                                            static_cast<float>(index / Side) * Step, 0.0f);
         CHECK(attachments.TryPushBack(attachment));
@@ -375,12 +296,12 @@ TEST(PolyteAssembly_JoinsWhenTheErrorsMatch) {
     MakeTerrain(ground, 160, 1600.0f, 40.0f);
     TestMesh ball(allocator);
     MakeSphere(ball, 40, 80);
-    const PolyteAssemblyPartInput part = PartInput(ball);
+    const PolyteAssemblyPartInput part = PartInputOf(ball);
     Array<PolyteAttachment> attachments(allocator);
     RandomStream random(21);
     for (uint32 index = 0; index < 40; ++index) {
         PolyteAttachment attachment;
-        attachment.transform = RandomTransform(random, 800.0f, Shape::Rotated);
+        attachment.transform = RandomPlacement(random, 800.0f, PlacementShape::Rotated);
         CHECK(attachments.TryPushBack(attachment));
     }
 
@@ -429,7 +350,8 @@ TEST(PolyteAssembly_HandlesSmallShapes) {
               flat.indices.TryPushBack(2) && flat.sections.TryPushBack(0));
     }
 
-    const PolyteAssemblyPartInput parts[] = {PartInput(card), PartInput(ball), PartInput(flat), {}};
+    const PolyteAssemblyPartInput parts[] = {
+        PartInputOf(card), PartInputOf(ball), PartInputOf(flat), {}};
     PolyteAttachment attachments[4];
     for (uint32 index = 0; index < 4; ++index) {
         attachments[index].part = index;
@@ -483,7 +405,7 @@ TEST(PolyteAssembly_WidensTheVertexFormat) {
         CHECK(ball.colors.TryPushBack(Vec4(0.25f, 0.5f, 0.75f, 1.0f)));
     }
 
-    const PolyteAssemblyPartInput part = PartInput(ball);
+    const PolyteAssemblyPartInput part = PartInputOf(ball);
     PolyteAttachment attachment;
     PolyteAssemblyInput input;
     input.mesh = ground.Input();
@@ -507,26 +429,12 @@ TEST(PolyteAssembly_WidensTheVertexFormat) {
 
 TEST(PolyteAssembly_VerticesFollowTheAttachedBone) {
     SystemAllocator allocator;
-    Tree tree(allocator);
-    tree.Fill(30, Shape::Any, 13);
-    TestSkin skin(allocator);
+    TestTree tree(allocator);
+    tree.Fill(30, PlacementShape::Any, 13);
     constexpr uint32 TrunkBones = 4;
-    constexpr uint32 Bones = 100;
-    skin.Fill(tree.trunk, 2, TrunkBones);
-    for (uint32 index = 0; index < tree.attachments.Size(); ++index) {
-        PolyteAttachment& attachment = tree.attachments[index];
-        attachment.influenceCount = 3;
-        attachment.bones[0] = static_cast<uint16>(TrunkBones + index);
-        attachment.weights[0] = 3000;
-        attachment.bones[1] = 1;
-        attachment.weights[1] = 1000;
-        // 무게가 없는 영향의 본 번호는 보지 않는다.
-        attachment.bones[2] = 65535;
-    }
-
-    PolyteAssemblyInput input = tree.Input();
-    input.mesh = skin.InputOf(tree.trunk);
-    input.mesh.vertices.boneCount = Bones;
+    constexpr uint32 Bones = TrunkBones + 90;
+    tree.FollowBones(TrunkBones, 1);
+    const PolyteAssemblyInput input = tree.Input();
     PolyteDag dag(allocator);
     REQUIRE(BuildPolyteAssembly(input, dag));
     CheckHierarchy(dag);
@@ -555,8 +463,8 @@ TEST(PolyteAssembly_VerticesFollowTheAttachedBone) {
 
 TEST(PolyteAssembly_BytesDoNotDependOnThreads) {
     SystemAllocator allocator;
-    Tree tree(allocator);
-    tree.Fill(40, Shape::Any, 17);
+    TestTree tree(allocator);
+    tree.Fill(40, PlacementShape::Any, 17);
     PolyteAssemblyInput input = tree.Input();
     input.mesh.voxels.enabled = true;
     input.mesh.voxels.rayCount = 8;
@@ -584,13 +492,13 @@ TEST(PolyteAssembly_VoxelsMatchTheFlattenedMesh) {
     SystemAllocator allocator;
     TestMesh leaves(allocator);
     MakeLeaves(leaves, 400, 60.0f, 8.0f);
-    const PolyteAssemblyPartInput part = PartInput(leaves);
+    const PolyteAssemblyPartInput part = PartInputOf(leaves);
     TestMesh flat(allocator);
     Array<PolyteAttachment> attachments(allocator);
     RandomStream random(31);
     for (uint32 index = 0; index < 24; ++index) {
         PolyteAttachment attachment;
-        attachment.transform = RandomTransform(random, 250.0f, Shape::Any);
+        attachment.transform = RandomPlacement(random, 250.0f, PlacementShape::Any);
         CHECK(attachments.TryPushBack(attachment));
         const Placement placement(attachment.transform);
         const auto first = static_cast<uint32>(flat.positions.Size());
@@ -670,13 +578,13 @@ TEST(PolyteAssembly_KeepsPartsWithManyRoots) {
 
     TestMesh ball(allocator);
     MakeSphere(ball, 12, 24);
-    const PolyteAssemblyPartInput parts[] = {PartInput(giant), PartInput(ball)};
+    const PolyteAssemblyPartInput parts[] = {PartInputOf(giant), PartInputOf(ball)};
     Array<PolyteAttachment> attachments(allocator);
     RandomStream random(41);
     for (uint32 index = 0; index < 60; ++index) {
         PolyteAttachment attachment;
         attachment.part = index % 2;
-        attachment.transform = RandomTransform(random, 500.0f, Shape::Rotated);
+        attachment.transform = RandomPlacement(random, 500.0f, PlacementShape::Rotated);
         if (attachment.part == 0) {
             attachment.transform.axisX = attachment.transform.axisX / Huge;
             attachment.transform.axisY = attachment.transform.axisY / Huge;
@@ -703,10 +611,93 @@ TEST(PolyteAssembly_KeepsPartsWithManyRoots) {
              [&](const PolyteCutView&, const PolyteCut& cut) { CheckCovers(dag, cut, allocator); });
 }
 
+// 거친 붙임은 자세한 붙임이 그만큼 거칠어진 뒤에 끼운다. 함께 묶으면 자세한 것이 갑자기 거칠어진다.
+TEST(PolyteAssembly_FineAttachmentsMergeFirst) {
+    SystemAllocator allocator;
+    TestMesh ball(allocator);
+    MakeSphere(ball, 24, 48);
+    const PolyteAssemblyPartInput part = PartInputOf(ball);
+    Array<PolyteAttachment> attachments(allocator);
+    RandomStream random(57);
+    constexpr float Coarse = 30.0f;
+    for (uint32 index = 0; index < 160; ++index) {
+        PolyteAttachment attachment;
+        attachment.transform = RandomPlacement(random, 3000.0f, PlacementShape::Rotated);
+        if (index % 2 != 0) {
+            attachment.transform.axisX = attachment.transform.axisX * Coarse;
+            attachment.transform.axisY = attachment.transform.axisY * Coarse;
+            attachment.transform.axisZ = attachment.transform.axisZ * Coarse;
+        }
+
+        CHECK(attachments.TryPushBack(attachment));
+    }
+
+    PolyteAssemblyInput input;
+    input.parts = Span<const PolyteAssemblyPartInput>(&part, 1);
+    input.attachments = attachments.View();
+    PolyteDag dag(allocator);
+    REQUIRE(BuildPolyteAssembly(input, dag));
+    CheckHierarchy(dag);
+    REQUIRE(dag.rootClusters == 1 && dag.attachments.Size() == attachments.Size());
+    uint32 mixed = 0;
+    for (uint32 number = dag.FirstMeshGroup(); number < dag.groups.Size(); ++number) {
+        uint32 kinds = 0;
+        for (const uint32 attachment : dag.Attachments(dag.groups[number])) {
+            kinds |= dag.attachments[attachment].stretch > Coarse * 0.5f ? 2u : 1u;
+        }
+
+        mixed += kinds == 3u ? 1 : 0;
+    }
+
+    CHECK(mixed == 0);
+}
+
+// 뿌리가 여럿인 부품은 뿌리의 수만큼 자리를 차지한다: 한 묶음에서 펴는 cluster가 상한을 넘지
+// 않는다.
+TEST(PolyteAssembly_CountsEveryRootOfAPart) {
+    SystemAllocator allocator;
+    constexpr float Huge = 1.0e11f;
+    TestMesh giant(allocator);
+    MakeSphere(giant, 16, 32);
+    for (Vec3& position : giant.positions) {
+        position = position * Huge;
+    }
+
+    const PolyteAssemblyPartInput part = PartInputOf(giant);
+    Array<PolyteAttachment> attachments(allocator);
+    RandomStream random(59);
+    for (uint32 index = 0; index < 60; ++index) {
+        PolyteAttachment attachment;
+        attachment.transform = RandomPlacement(random, 500.0f, PlacementShape::Rotated);
+        attachment.transform.axisX = attachment.transform.axisX / Huge;
+        attachment.transform.axisY = attachment.transform.axisY / Huge;
+        attachment.transform.axisZ = attachment.transform.axisZ / Huge;
+        CHECK(attachments.TryPushBack(attachment));
+    }
+
+    PolyteAssemblyInput input;
+    input.mesh.voxels.enabled = true;
+    input.mesh.voxels.level = 1;
+    input.mesh.voxels.rayCount = 4;
+    input.parts = Span<const PolyteAssemblyPartInput>(&part, 1);
+    input.attachments = attachments.View();
+    PolyteDag dag(allocator);
+    REQUIRE(BuildPolyteAssembly(input, dag));
+    CheckHierarchy(dag);
+    REQUIRE(dag.parts.Size() == 1);
+    REQUIRE(dag.parts[0].rootClusters > 2 && dag.parts[0].rootClusters <= PolyteMaxPartRoots);
+    CHECK(dag.parts[0].unmergedAttachments == 0);
+    for (uint32 number = dag.FirstMeshGroup(); number < dag.groups.Size(); ++number) {
+        const PolyteClusterGroup& group = dag.groups[number];
+        const uint32 opened = group.childCount + group.attachmentCount * dag.parts[0].rootClusters;
+        CHECK(group.root || opened <= PolyteGroupMaxClusters);
+    }
+}
+
 TEST(PolyteAssembly_TrimsPartsTogether) {
     SystemAllocator allocator;
-    Tree tree(allocator);
-    tree.Fill(50, Shape::Any, 23);
+    TestTree tree(allocator);
+    tree.Fill(50, PlacementShape::Any, 23);
     // 가장 크게 놓은 것이 부품의 자세함을 정한다.
     PolyteAttachmentTransform& large = tree.attachments[0].transform;
     large.axisX = large.axisX * 6.0f;
@@ -749,8 +740,8 @@ TEST(PolyteAssembly_TrimsPartsTogether) {
 
 TEST(PolyteAssembly_FallbackPlacesTheParts) {
     SystemAllocator allocator;
-    Tree tree(allocator);
-    tree.Fill(20, Shape::Any, 29);
+    TestTree tree(allocator);
+    tree.Fill(20, PlacementShape::Any, 29);
     PolyteDag dag(allocator);
     REQUIRE(BuildPolyteAssembly(tree.Input(), dag));
     constexpr uint32 Targets[] = {600, 20000};
@@ -782,7 +773,7 @@ TEST(PolyteAssembly_RejectsWrongInput) {
     SystemAllocator allocator;
     TestMesh ball(allocator);
     MakeSphere(ball, 8, 16);
-    PolyteAssemblyPartInput part = PartInput(ball);
+    PolyteAssemblyPartInput part = PartInputOf(ball);
     PolyteAttachment attachment;
     PolyteAssemblyInput input;
     input.mesh = ball.Input();
@@ -822,13 +813,13 @@ TEST(PolyteAssembly_RejectsWrongInput) {
     // 부품 자신의 스킨은 받지 않는다.
     part.vertices = skin.InputOf(ball).vertices;
     CHECK(rejected());
-    part = PartInput(ball);
+    part = PartInputOf(ball);
     input.mesh.explicitTangents = true;
     CHECK(rejected());
     input.mesh.explicitTangents = false;
     part.indices = part.indices.Slice(0, part.indices.Size() - 1);
     CHECK(rejected());
-    part = PartInput(ball);
+    part = PartInputOf(ball);
     Array<PolyteAttachment> many(allocator);
     CHECK(many.TryResize(PolyteMaxAttachments + 1));
     input.attachments = many.View();
@@ -840,22 +831,8 @@ TEST(PolyteAssembly_RejectsWrongInput) {
 
 TEST(PolyteAssembly_FailedAllocationsLeaveTheResult) {
     SystemAllocator system;
-    Tree tree(system);
-    MakeSphere(tree.trunk, 6, 12);
-    MakeSphere(tree.branch, 6, 12);
-    MakeLeaves(tree.leaves, 40, 30.0f, 6.0f);
-    MakeCards(tree.card, 1);
-    CHECK(tree.parts.TryPushBack(PartInput(tree.branch)) &&
-          tree.parts.TryPushBack(PartInput(tree.leaves)) &&
-          tree.parts.TryPushBack(PartInput(tree.card)));
-    RandomStream random(47);
-    for (uint32 index = 0; index < 9; ++index) {
-        PolyteAttachment attachment;
-        attachment.part = index % 3;
-        attachment.transform = RandomTransform(random, 200.0f, Shape::Any);
-        CHECK(tree.attachments.TryPushBack(attachment));
-    }
-
+    TestTree tree(system);
+    tree.FillSmall(47);
     PolyteAssemblyInput input = tree.Input();
     input.mesh.voxels.enabled = true;
     input.mesh.voxels.rayCount = 1;

@@ -125,9 +125,14 @@ public:
     // 이상인 본, 합이 1이 아닌 가중치, 정점이 쓰는 본이 빠진 본 목록, 빈 brick, 채운 칸과 크기가
     // 다른 brick, 이어지지 않는 voxel 번호, 양수가 아닌 voxel 크기.
     //
-    // boneCount는 본이 움직이지 않는 메시면 0이다. 그때 영향이 있는 cluster는 틀린 것이다.
-    ROCKS_POLYTEDATA_API static Result<PolytePageView>
-    Open(Span<const uint32> words, uint32 sectionCount, uint32 boneCount = 0) noexcept;
+    // boneCount는 본이 움직이지 않는 메시면 0이다. 그때 영향이 있는 cluster는 틀린 것이다. 본이
+    // 움직이는 메시면 cluster마다 영향이 있어야 한다. 조립 메시(assembly)만 예외다: 부품의
+    // cluster는 붙임의 본을 따르므로 영향이 없다(11장). 어느 것이 부품의 것인지는 page만 보고 알 수
+    // 없다.
+    ROCKS_POLYTEDATA_API static Result<PolytePageView> Open(Span<const uint32> words,
+                                                            uint32 sectionCount,
+                                                            uint32 boneCount = 0,
+                                                            bool assembly = false) noexcept;
 
     ROCKS_POLYTEDATA_API uint32 ClusterCount() const noexcept;
 
@@ -168,7 +173,7 @@ private:
     bool CheckCluster(uint32 index, uint32 sectionCount) const noexcept;
     bool CheckBricks(const PolytePageCluster& cluster) const noexcept;
     bool CheckTriangles(const PolytePageCluster& cluster) const noexcept;
-    bool CheckSkin(uint32 index, uint32 boneCount) const noexcept;
+    bool CheckSkin(uint32 index, uint32 boneCount, bool assembly) const noexcept;
     uint32 Header(uint32 cluster, uint32 word) const noexcept;
     float HeaderFloat(uint32 cluster, uint32 word) const noexcept;
     // place번째 word부터 bit만큼 뒤에서 count(≤ 32) bit를 읽는다.

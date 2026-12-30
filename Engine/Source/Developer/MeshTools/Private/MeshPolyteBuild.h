@@ -28,7 +28,9 @@ enum class PolyteCookIssue : uint8 {
     // page나 계층 노드가 지나치게 많다.
     TooLarge,
     // 메시가 너무 커서 위치를 격자에 담지 못한다.
-    PositionRange
+    PositionRange,
+    // 조립 메시의 노드가 지나치게 깊다.
+    TooDeep
 };
 
 struct MeshPolyteBuild {
