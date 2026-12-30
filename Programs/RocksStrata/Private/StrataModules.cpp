@@ -74,6 +74,7 @@ constexpr StringView StrataRuntimeModules[] = {
     "TerrainMaterial",
     "UiBudgetModels",
     "UiScreens",
+    "UiWebBrowser",
     "UiWidget",
     "UiWorld",
     "WorldConditions",

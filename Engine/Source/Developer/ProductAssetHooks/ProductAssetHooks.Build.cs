@@ -36,7 +36,8 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // AnimationBudget: the budgeted skeletal mesh component of prefabs and levels (Docs/Design/AnimationBudget.ko.md section 3.2).
     // VirtualTextureTypes: the runtime virtual texture asset (Docs/Design/VirtualTexture section 5.1).
     // Font: the font face and font assets (Docs/Design/Font chapter 4).
+    // UiWebBrowser: the web browser widget of widget assets (Docs/Design/UiToolkit/54-WebBrowser.ko.md).
     protected override string[] PrivateDependencies =>
         ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes", "Font", "ControlRigTools", "AnimationBudget", "ControlRigAnimation", "MotionWarping", "MotionWarpingWorld"];
+            "InputActions", "UiScreens", "UiWebBrowser", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes", "Font", "ControlRigTools", "AnimationBudget", "ControlRigAnimation", "MotionWarping", "MotionWarpingWorld"];
 }

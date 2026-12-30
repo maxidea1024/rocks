@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ui::WebBrowserWidget::initialUrl_",
+      "id": "4e4ddb0f1b5a4f3c84a41d7dc5eb42c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WebBrowserWidget::loadCompleted_",
+      "id": "cec5a52ff8f04caeb55466e3b38e998c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WebBrowserWidget::loadFailed_",
+      "id": "74e242a30a024ec4aeb86ca6884ddc9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WebBrowserWidget::popupRequested_",
+      "id": "d0f0af66a264490e8bfecdb76cb54d12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WebBrowserWidget::scriptMessage_",
+      "id": "27e85b152ad14a4a87ecc4efaca22596",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WebBrowserWidget::supportsTransparency_",
+      "id": "2bf3177431d8493f86858c911972be1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WebBrowserWidget::titleChanged_",
+      "id": "617c840f408e4a3cbaa8da4d5d248810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WebBrowserWidget::urlChanged_",
+      "id": "b8d6687b34cb4be8a28f7c831884a646",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WebBrowserWidget",
+      "id": "ae020dbed539411b85efe5cc4e4535c2",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}
