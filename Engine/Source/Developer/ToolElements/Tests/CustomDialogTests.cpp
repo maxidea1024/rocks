@@ -295,6 +295,32 @@ TEST(ToolElements_CustomDialogIgnoresRepeatAndModifiedKeys) {
     CHECK(!fixture.dialog->IsOpen() && fixture.closedResult == 0);
 }
 
+// 요소 초점이 없어도 Enter·Escape를 받는다(20.7절 창 키 대상 — UE SCustomDialog는 SWindow
+// 자신이다). 처음 초점을 받을 단추가 꺼져 있으면 초점 없이 열린다.
+TEST(ToolElements_CustomDialogTakesKeysWithoutFocus) {
+    CustomDialogFixture fixture;
+    REQUIRE(fixture.Make());
+    REQUIRE(fixture.dialog->SetButtonEnabled(0, false));
+    REQUIRE(fixture.Show());
+    REQUIRE(fixture.bench.DialogFrame());
+    REQUIRE(!fixture.bench.dialogApp.GetFocus(0));
+    // 꺼진 Confirm은 눌리지 않는다.
+    REQUIRE(fixture.bench.Key(input::Key::Enter));
+    CHECK(fixture.dialog->IsOpen() && fixture.clicks[0] == 0);
+    REQUIRE(fixture.bench.Key(input::Key::Escape));
+    CHECK(!fixture.dialog->IsOpen() && fixture.closedResult == 2);
+
+    // 창이 OS 초점을 잃었다가 돌아오면(입력 초기화) 초점이 없다. Enter는 Confirm이다.
+    REQUIRE(fixture.dialog->SetButtonEnabled(0, true));
+    REQUIRE(fixture.bench.DialogFrame());
+    REQUIRE(fixture.Show());
+    REQUIRE(fixture.bench.DialogFrame());
+    fixture.bench.dialogApp.ResetInput();
+    REQUIRE(!fixture.bench.dialogApp.GetFocus(0));
+    REQUIRE(fixture.bench.Key(input::Key::Enter));
+    CHECK(!fixture.dialog->IsOpen() && fixture.closedResult == 0);
+}
+
 // 호스트가 CloseModal 없이 창을 빼면(owner 창이 빠짐) 단추 없이 닫힌 것으로 알린다.
 TEST(ToolElements_CustomDialogRemovedByHost) {
     CustomDialogFixture fixture;
