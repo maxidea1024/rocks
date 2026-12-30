@@ -113,6 +113,12 @@ struct TreeScene {
         view = MakeView(1200.0f);
     }
 
+    // streaming은 사라질 때 걸린 읽기를 기다린다. 소스가 쌓아 둔 것을 먼저 끝낸다.
+    ~TreeScene() {
+        source.CompleteAll();
+        otherSource.CompleteAll();
+    }
+
     static PolyteCullView MakeView(float distance) {
         PolyteCullView result = MakeCullView(Vec3(-distance, 0.0f, 0.0f));
         result.current.viewSize = AttachmentViewSize;
