@@ -126,6 +126,7 @@ bool MotionWarpingComponent::EraseTargetRules(Name target) noexcept {
 void MotionWarpingComponent::ApplyTargetRules(const Transform& actor, const Vec3d& up) noexcept {
     for (detail::MotionWarpTargetState& state : state_->targets) {
         state.ruleMode = MotionWarpTargetMode::Warp;
+        state.disablesWindows = false;
         state.hasJustStopped = false;
     }
 
@@ -162,35 +163,34 @@ void MotionWarpingComponent::ApplyTargetRules(const Transform& actor, const Vec3
         // 이미 지나던 구간이 있으면 앞 진행의 답에 이어 margin을 쓴다.
         bool isContinuing = false;
         visitWindows(target.name, [&](detail::MotionWarpPlayback& playback, uint32 step) noexcept {
+            const MotionWarpWindowPhase phase = playback.steps[step].state.phase;
             isUsed = true;
-            isContinuing =
-                isContinuing || playback.steps[step].state.phase != MotionWarpWindowPhase::Waiting;
+            isContinuing = isContinuing || (phase != MotionWarpWindowPhase::Waiting &&
+                                            phase != MotionWarpWindowPhase::Disabled);
         });
         if (!isUsed) {
             continue;
         }
 
         const MotionWarpRuleOutcome outcome = CheckTargetRules(index, viewpoint, isContinuing);
+        detail::MotionWarpTargetState& state = state_->targets[index];
         if (outcome.stopsFollowing && target.follows) {
+            state.hasJustStopped = IsFollowing(target);
             target.follows = false;
-            state_->targets[index].hasJustStopped = true;
             isAnyStopped = true;
         }
 
         if (outcome.disablesWindows) {
-            visitWindows(
-                target.name, [&](detail::MotionWarpPlayback& playback, uint32 step) noexcept {
-                    // 이번에 들어서는 구간은 시작을 알리지 않았으므로 끝도 알리지 않는다.
-                    if (playback.steps[step].state.phase == MotionWarpWindowPhase::Waiting) {
-                        DisableMotionWarpWindowAhead(playback.steps[step]);
-                    } else {
-                        detail::MotionWarpNoticeRecorder recorder(playback, state_->notices);
-                        DisableMotionWarpWindow(playback.steps.View(), step, recorder);
-                    }
-                });
+            // 지나던 구간만 여기서 끈다. 이번에 들어서는 구간은 계산이 들어설 때 끈다.
+            visitWindows(target.name,
+                         [&](detail::MotionWarpPlayback& playback, uint32 step) noexcept {
+                             detail::MotionWarpNoticeRecorder recorder(playback, state_->notices);
+                             DisableMotionWarpWindow(playback.steps.View(), step, recorder);
+                         });
         }
 
-        state_->targets[index].ruleMode = outcome.mode;
+        state.disablesWindows = outcome.disablesWindows;
+        state.ruleMode = outcome.mode;
     }
 
     if (isAnyStopped) {
@@ -214,7 +214,7 @@ MotionWarpRuleOutcome MotionWarpingComponent::CheckTargetRules(usize index,
             isRead = true;
         }
 
-        const bool wasMet = isContinuing && rule.isMet;
+        const bool wasMet = isContinuing && rule.wasMet;
         rule.isMet = true;
         for (const MotionWarpCondition& condition : rule.conditions) {
             const Optional<Vec3d> location =

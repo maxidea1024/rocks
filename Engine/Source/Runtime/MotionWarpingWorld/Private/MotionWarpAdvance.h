@@ -30,7 +30,8 @@ struct MotionWarpAdvance {
     AnimationCompositionHandle replacing;
 };
 
-// source의 이번 진행이 step의 구간을 지나고, 그 구간을 끄지 않았는지다.
+// source의 이번 진행이 step의 구간을 끄지 않은 채로 지나는지다. 끈 구간이라도 벗어났다가 다시
+// 들어서면 참이다.
 bool PassesOpenWindow(const MotionWarpStep& step,
                       const AnimationCompositionRootMotionSource& source) noexcept;
 

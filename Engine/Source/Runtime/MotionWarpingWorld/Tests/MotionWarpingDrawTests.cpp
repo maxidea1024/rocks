@@ -144,6 +144,33 @@ TEST(MotionWarpingDraw_EnabledVariable) {
     REQUIRE(left.Console("motion_warping.enabled false"));
     left.Run(StepsToEnd - StepsToMiddle);
     CHECK(left.notices.Is("UBUE") && left.notices.EndsWith(MotionWarpWindowEnd::Reached));
+
+    // 끈 동안에는 규칙을 보지 않으므로, 켠 뒤에는 끄기 전의 답에 이어 margin을 쓰지 않는다.
+    constexpr double Limit = 300.0;
+    DrawScene ruled;
+    REQUIRE(ruled.ready && ruled.SetTarget("Ledge", Ledge));
+    const ObjectHandle door = ruled.AddMarker(Vec3d());
+    MotionWarpCondition far;
+    far.value = Limit;
+    far.margin = 20.0;
+    far.measuresComponent = true;
+    far.component = WeakObjectRef<SceneComponent>(door);
+    REQUIRE(!door.IsNull() && ruled.Warping([&](MotionWarpingComponent& c) noexcept {
+        CHECK(c.AddTargetRule(ruled.N("Ledge"), MotionWarpRuleEffect::Hold,
+                              Span<const MotionWarpCondition>(&far, 1))
+                  .IsOk());
+    }) && ruled.Start());
+    ruled.Run(StepsToMiddle - 1);
+    const Vec3d held = ruled.Location();
+    REQUIRE(ruled.Place(door, held + AlongX(Limit + 5.0)));
+    ruled.Run(1);
+    CHECK(IsNear(ruled.Location(), held));
+    REQUIRE(ruled.Console("motion_warping.enabled false"));
+    ruled.Run(1);
+    REQUIRE(ruled.Console("motion_warping.enabled true") &&
+            ruled.Place(door, ruled.Location() + AlongX(Limit - 10.0)));
+    ruled.Run(1);
+    CHECK(IsNear(ruled.Location(), Ledge));
 }
 
 #if ROCKS_DEBUG_DRAWING
@@ -212,6 +239,22 @@ TEST(MotionWarpingDraw_BlockedAdvance) {
     REQUIRE(scene.Place(scene.runner.mesh, blocked));
     scene.Run(1);
     CHECK(scene.HasLine(blocked, scene.Location(), Color::Green()));
+    CHECK(scene.HasLine(AlongX(PathStart + 2.0 * StepLength), AlongX(PathStart + 3.0 * StepLength),
+                        Color::Red()));
+}
+
+// 규칙이 지나던 구간을 끈 프레임에도 빨간 길은 앞에서 이어진다.
+TEST(MotionWarpingDraw_DisabledByRule) {
+    DrawScene scene;
+    REQUIRE(scene.ready && scene.SetTarget("Ledge", Ledge) && scene.Start());
+    scene.Run(StepsToMiddle);
+    const MotionWarpCondition always;
+    CHECK(scene.Warping([&](MotionWarpingComponent& c) noexcept {
+        CHECK(c.AddTargetRule(scene.N("Ledge"), MotionWarpRuleEffect::DisableWindow,
+                              Span<const MotionWarpCondition>(&always, 1))
+                  .IsOk());
+    }));
+    scene.Run(1);
     CHECK(scene.HasLine(AlongX(PathStart + 2.0 * StepLength), AlongX(PathStart + 3.0 * StepLength),
                         Color::Red()));
 }

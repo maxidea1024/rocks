@@ -15,8 +15,10 @@ struct MotionWarpTargetRule {
     Name target;
     MotionWarpRuleEffect effect = MotionWarpRuleEffect::StopFollowing;
     Array<MotionWarpCondition> conditions;
-    // 마지막으로 보았을 때 맞았다. 조건의 margin이 본다.
+    // 이번 진행에서 맞았다. 보지 않았으면 거짓이다.
     bool isMet = false;
+    // 바로 앞 진행의 isMet이다. 조건의 margin이 본다.
+    bool wasMet = false;
 };
 
 } // namespace rocks::detail

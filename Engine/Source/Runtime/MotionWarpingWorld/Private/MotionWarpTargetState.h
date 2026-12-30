@@ -15,6 +15,8 @@ struct MotionWarpTargetState {
     bool warnedMissingBone = false;
     // 이번 진행에서 규칙이 멈춘 정도다. Warp면 멈추지 않는다.
     MotionWarpTargetMode ruleMode = MotionWarpTargetMode::Warp;
+    // 이번 진행에서 규칙이 구간을 껐다. 새로 들어서는 구간도 끈 채로 지난다.
+    bool disablesWindows = false;
     // 이번 진행에서 규칙이 따라가기를 멈췄다. 자리가 튄 것으로 보지 않게 이번까지는 따라가는
     // 목표로 계산한다.
     bool hasJustStopped = false;

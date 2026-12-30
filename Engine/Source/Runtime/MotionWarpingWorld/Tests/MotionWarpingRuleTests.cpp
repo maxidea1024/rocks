@@ -74,11 +74,15 @@ struct RuleScene : WarpScene {
         return isFollowing;
     }
 
+    bool JumpTo(float seconds) noexcept {
+        return With([&](SkeletalMeshComponent& c) noexcept {
+            return c.SetAnimationCompositionPosition(handle, seconds, false).IsOk();
+        });
+    }
+
     // 처음부터 다시 지난다.
     bool Rewind() noexcept {
-        return With([&](SkeletalMeshComponent& c) noexcept {
-            return c.SetAnimationCompositionPosition(handle, 0.0f, false).IsOk();
-        });
+        return JumpTo(0.0f);
     }
 
     // 지나는 구간 하나의 단계다. 하나가 아니면 Waiting이다.
@@ -187,6 +191,115 @@ TEST(MotionWarpingRules_DisableWindow) {
     scene.Run(StepsToEnd);
     CHECK(IsNear(scene.Location(), Ledge + Step * StepsToEnd) && scene.notices.Count('B') == 2 &&
           scene.notices.Count('E') == 2);
+}
+
+// 따라갈 컴포넌트가 없는 목표는 고정할 것이 없다. 자리가 튀면 규칙이 없을 때처럼 다시 맞추기
+// 시작한다.
+TEST(MotionWarpingRules_StopFollowingNothing) {
+    struct Path {
+        Vec3d locations[StepsToEnd];
+        double yaws[StepsToEnd] = {};
+    };
+    const auto run = [](bool isRuled, Path& out) noexcept {
+        WarpScene scene;
+        REQUIRE(scene.ready);
+        MutableComposition made = scene.Travel(Forward, {{"Ledge"}});
+        REQUIRE(made);
+        made->events[0].settings.Get<MotionWarpEventSettings>()->rotationTimeRatio = 0.5f;
+        REQUIRE(scene.Apply(Attack, Move(made)));
+        MotionWarpTarget target;
+        target.name = scene.N("Ledge");
+        target.location = Ledge;
+        target.rotation = Rotator<double>(0.0, 40.0, 0.0);
+        target.follows = isRuled;
+        const MotionWarpCondition always = Always();
+        CHECK(scene.Warping([&](MotionWarpingComponent& c) noexcept {
+            CHECK(!isRuled || c.AddTargetRule(target.name, Effect::StopFollowing,
+                                              Span<const MotionWarpCondition>(&always, 1))
+                                  .IsOk());
+            REQUIRE(
+                c.beforeUpdate.TryAddLambda([&](WeakObjectRef<MotionWarpingComponent>) noexcept {
+                    target.location.y += 100.0;
+                    CHECK(c.SetTarget(target).IsOk());
+                }));
+        }));
+        REQUIRE(!scene.Play(Attack).IsNull());
+        for (int index = 0; index < StepsToEnd; ++index) {
+            scene.Run(1);
+            out.locations[index] = scene.Location();
+            out.yaws[index] = scene.Yaw();
+        }
+    };
+    Path ruled;
+    Path plain;
+    run(true, ruled);
+    run(false, plain);
+    for (int index = 0; index < StepsToEnd; ++index) {
+        CHECK(ruled.locations[index] == plain.locations[index] &&
+              ruled.yaws[index] == plain.yaws[index]);
+    }
+}
+
+// 재생의 자리를 옮겨 같은 구간에 다시 들어서면 새로 들어서는 것이다. 끄는 규칙은 시작을 알리지
+// 않은 채로 끄고, margin은 쓰지 않는다.
+TEST(MotionWarpingRules_JumpIntoSameWindow) {
+    constexpr float BeforeWindow = 0.2f;
+    RuleScene off;
+    REQUIRE(off.ready && off.AddRule(Effect::DisableWindow, {FarFrom(off.door)}));
+    off.Run(StepsToMiddle);
+    const Vec3d before = off.Location();
+    REQUIRE(off.Place(off.door, TooFar) && off.JumpTo(BeforeWindow));
+    off.Run(1);
+    CHECK(off.notices.Is("UBUUE") && off.notices.EndsWith(MotionWarpWindowEnd::Left) &&
+          off.Phase() == MotionWarpWindowPhase::Disabled && IsNear(off.Location(), before + Step));
+    off.Run(StepsToEnd);
+    CHECK(off.notices.Count('B') == 1 && off.notices.Count('E') == 1);
+
+    RuleScene held;
+    REQUIRE(held.ready && held.AddRule(Effect::Hold, {FarFrom(held.door, 20.0)}));
+    held.Run(StepsToMiddle - 1);
+    REQUIRE(held.Place(held.door, held.Location() + Vec3d(Limit + 5.0, 0.0, 0.0)));
+    held.Run(1);
+    CHECK(held.Phase() == MotionWarpWindowPhase::Paused);
+    REQUIRE(held.Place(held.door, held.Location() + Vec3d(Limit - 10.0, 0.0, 0.0)) &&
+            held.JumpTo(BeforeWindow));
+    held.Run(1);
+    CHECK(held.Phase() == MotionWarpWindowPhase::Active && held.notices.Count('B') == 2);
+}
+
+// 섹션을 반복하는 재생은 한 진행에서 구간을 마치고 다시 들어선다. 맞는 동안은 다시 들어설 때도
+// 끄고, 풀리면 다음 바퀴부터 맞춘다.
+TEST(MotionWarpingRules_DisableWindowInLoop) {
+    constexpr float SectionEnd = 1.0f;
+    constexpr int StepsToLast = 7;
+    RuleScene scene({{"Ledge", 0.0f, SectionEnd}});
+    REQUIRE(scene.ready && scene.AddRule(Effect::DisableWindow, {FarFrom(scene.door)}) &&
+            scene.With([&](SkeletalMeshComponent& c) noexcept {
+                return c
+                    .SetNextAnimationCompositionSection(scene.handle, scene.N("A"), scene.N("A"))
+                    .IsOk();
+            }));
+    scene.Run(StepsToLast);
+    CHECK(scene.notices.Count('B') == 1 && scene.notices.Count('E') == 0);
+    Vec3d expected = scene.Location() + Step * 2.0;
+    REQUIRE(scene.Place(scene.door, TooFar * 10.0));
+    scene.Run(1, StepSeconds * 2.0);
+    CHECK(scene.notices.Count('B') == 1 && scene.notices.Count('E') == 1 &&
+          scene.notices.EndsWith(MotionWarpWindowEnd::Disabled) &&
+          scene.Phase() == MotionWarpWindowPhase::Disabled && IsNear(scene.Location(), expected));
+
+    // 한 바퀴 돌아 다시 들어설 때도 맞는다.
+    expected = expected + Step * 8.0;
+    scene.Run(1, SectionEnd);
+    CHECK(scene.notices.Count('B') == 1 && scene.notices.Count('E') == 1 &&
+          scene.Phase() == MotionWarpWindowPhase::Disabled && IsNear(scene.Location(), expected));
+
+    REQUIRE(scene.Place(scene.door, scene.Location()));
+    scene.Run(1, SectionEnd);
+    CHECK(scene.notices.Count('B') == 2 && scene.Phase() == MotionWarpWindowPhase::Active);
+    scene.Run(StepsToLast);
+    CHECK(scene.notices.Count('E') == 2 && scene.notices.EndsWith(MotionWarpWindowEnd::Reached) &&
+          IsNear(scene.Location(), Ledge));
 }
 
 // 구간을 한 프레임에 지나도 끈다.

@@ -167,6 +167,11 @@ private:
         const bool isStarting = before == MotionWarpWindowPhase::Waiting;
         if (isStarting) {
             step.state = MotionWarpWindowState();
+            if (step.window.warp != nullptr && step.target.disablesEntry) {
+                step.state.phase = MotionWarpWindowPhase::Disabled;
+                return;
+            }
+
             step.state.startedAt = time;
             step.state.pointInRoot = FindPointInRoot(index);
         }
@@ -374,6 +379,28 @@ bool PassesMotionWarpWindow(const MotionWarpWindow& window,
         if (range.begin < window.end && range.end > window.start && range.begin < range.end) {
             return true;
         }
+    }
+
+    return false;
+}
+
+bool EntersMotionWarpWindow(const MotionWarpStep& step,
+                            Span<const AnimationCompositionRange> ranges) noexcept {
+    using namespace motion_warp_evaluation;
+    // 미리 끈 구간은 처음 들어설 때까지 자리와 상관없이 꺼져 있다.
+    bool isAhead = step.state.isDisabledAhead;
+    bool isInside = step.state.phase != MotionWarpWindowPhase::Waiting;
+    for (const AnimationCompositionRange& range : ranges) {
+        isInside = isInside && (isAhead || IsInside(step.window, range.begin));
+        if (PassesMotionWarpWindow(step.window, Span<const AnimationCompositionRange>(&range, 1))) {
+            if (!isInside) {
+                return true;
+            }
+
+            isAhead = false;
+        }
+
+        isInside = isInside && (isAhead || IsInside(step.window, range.end));
     }
 
     return false;
