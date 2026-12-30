@@ -1,0 +1,96 @@
+#include <Renderer/VirtualShadowDetail.h>
+
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <RenderData/RenderLightDesc.h>
+#include <Renderer/RenderView.h>
+#include <Shared/VirtualShadowLayout.h>
+
+namespace rocks::render {
+
+using namespace virtual_shadow_layout;
+
+namespace {
+
+// 이보다 작은 값의 로그는 이 값의 로그로 한다. 0에서 무한대가 나오지 않게 한다(단계와 mip의
+// 범위에서는 어차피 잘린다).
+constexpr double MinLogInput = 1.0e-9;
+
+double Log2(double value) noexcept {
+    return platform::PlatformMath::Log2(math::Max(value, MinLogInput));
+}
+
+double Width(const RenderView& view) noexcept {
+    return math::Max(static_cast<double>(view.renderSize.x), 1.0);
+}
+
+} // namespace
+
+double VirtualShadowSettingBias(const VirtualShadowResolutionBias& bias, double movement,
+                                float shadowResolutionScale) noexcept {
+    const double alpha = math::Clamp(movement, 0.0, 1.0);
+    return math::Lerp(static_cast<double>(bias.still), static_cast<double>(bias.moving), alpha) -
+           Log2(shadowResolutionScale);
+}
+
+double VirtualShadowScreenBias(const RenderView& view) noexcept {
+    return Log2(0.5 / view.viewToClipNoJitter.At(0, 0) * VirtualShadowMapTexels / Width(view));
+}
+
+double VirtualShadowClipmapBias(double settingBias, double screenBias, double poolBias) noexcept {
+    return math::Max(settingBias + screenBias, 0.0) + math::Max(poolBias, 0.0);
+}
+
+int32 VirtualShadowClipmapLevelAt(double distance, double bias) noexcept {
+    return math::FloorToInt32(Log2(distance) + bias);
+}
+
+int32 VirtualShadowOrthoClipmapLevelAt(double distance, double settingBias, double screenBias,
+                                       double poolBias) noexcept {
+    return math::Max(math::FloorToInt32(settingBias + screenBias + math::Max(poolBias, 0.0)),
+                     VirtualShadowClipmapLevelAt(distance, 0.0));
+}
+
+double VirtualShadowPixelSize(const RenderView& view, double depth) noexcept {
+    const double size = 2.0 / (view.viewToClipNoJitter.At(0, 0) * Width(view));
+    return view.projection == ViewProjection::Orthographic ? size : size * depth;
+}
+
+double VirtualShadowLocalMip(const VirtualShadowProjection& projection, double lightDepth,
+                             double pixelSize, double bias) noexcept {
+    const double texel =
+        VirtualShadowTexelSize(projection, math::Max(lightDepth, projection.nearZ));
+    return Log2(pixelSize / texel) + bias;
+}
+
+double VirtualShadowFinestMip(const RenderView& view, const RenderLightDesc& light,
+                              double bias) noexcept {
+    // 감쇠 구 안의 점 p에서 광원까지의 거리를 q(≤ 반경 r)라 하면, 카메라까지는 D − q 이상이고 맵의
+    // 축으로 잰 깊이는 q 이하다. 그래서 화소 ÷ texel은 q = r에서 가장 작다. view 깊이는
+    // 카메라까지의 거리에 화면 구석의 cos을 곱한 것보다 작지 않다.
+    const VirtualShadowProjection projection = MakeVirtualShadowLocalProjection(light, 0);
+    const double distance = (light.position - view.cameraLocation).Length();
+    const double cornerCosine = 1.0 / math::Sqrt(1.0 + view.tanHalfFov[0] * view.tanHalfFov[0] +
+                                                 view.tanHalfFov[1] * view.tanHalfFov[1]);
+    const double depth =
+        math::Max((distance - light.attenuationRadius) * cornerCosine, view.nearPlane);
+    return VirtualShadowLocalMip(projection, light.attenuationRadius,
+                                 VirtualShadowPixelSize(view, depth), bias);
+}
+
+uint32 SelectVirtualShadowFirstMip(double finest, uint32 previous) noexcept {
+    // 성겨지는 쪽의 여유다.
+    constexpr double Slack = 0.5;
+    const auto clamped = [](double mip) noexcept {
+        return static_cast<uint32>(
+            math::Clamp(math::FloorToInt32(mip), 0, static_cast<int32>(VirtualShadowMipCount) - 1));
+    };
+    const uint32 wanted = clamped(finest);
+    if (previous == VirtualShadowNoMip || wanted <= previous) {
+        return wanted;
+    }
+
+    return math::Max(previous, clamped(finest - Slack));
+}
+
+} // namespace rocks::render

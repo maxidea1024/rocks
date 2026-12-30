@@ -1,0 +1,33 @@
+#include <Renderer/VirtualShadowSettings.h>
+
+#include <Core/Math/MathUtility.h>
+
+namespace rocks::render {
+
+namespace {
+
+float ClampBias(float value) noexcept {
+    return math::IsFinite(value)
+               ? math::Clamp(value, -VirtualShadowMaxResolutionBias, VirtualShadowMaxResolutionBias)
+               : 0.0f;
+}
+
+VirtualShadowResolutionBias ClampBias(const VirtualShadowResolutionBias& bias) noexcept {
+    return {ClampBias(bias.still), ClampBias(bias.moving)};
+}
+
+} // namespace
+
+VirtualShadowSettings ClampVirtualShadowSettings(const VirtualShadowSettings& settings) noexcept {
+    VirtualShadowSettings out = settings;
+    out.maxPages = math::Clamp(settings.maxPages, VirtualShadowMinPages, VirtualShadowMaxPages);
+    out.firstClipmapLevel =
+        math::Clamp(settings.firstClipmapLevel, 0, VirtualShadowMaxClipmapLevel);
+    out.lastClipmapLevel =
+        math::Clamp(settings.lastClipmapLevel, out.firstClipmapLevel, VirtualShadowMaxClipmapLevel);
+    out.directionalBias = ClampBias(settings.directionalBias);
+    out.localBias = ClampBias(settings.localBias);
+    return out;
+}
+
+} // namespace rocks::render
