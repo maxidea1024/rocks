@@ -154,7 +154,7 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
     // 원래 머티리얼과 대체 가운데 무엇으로 그리는지는 view마다 다르므로 둘 다 적는다.
     if (primitive.polyteOverrides != nullptr) {
         sections[count].mesh = &primitive.mesh;
-        sections[count].materials = primitive.polyteOverrides->materials.View();
+        sections[count].materials = primitive.polyteOverrides->shown.View();
         sections[count].drawn = primitive.polyteOverrides->ids.View();
         sections[count].skipsUndrawn = true;
         ++count;

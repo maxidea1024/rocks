@@ -1177,7 +1177,7 @@ bool RenderSceneSubsystem::IsSendable(const Primitive& primitive) const noexcept
     if (overrides != nullptr && primitive.predecessor != NoPrimitive) {
         for (usize section = 0; sendable && section < overrides->ids.Size(); ++section) {
             sendable = overrides->ids[section].IsNull() ||
-                       connection_->IsMaterialSendable(overrides->materials[section]);
+                       connection_->IsMaterialSendable(overrides->shown[section]);
         }
     }
 
@@ -1293,9 +1293,11 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         }
 
         if (Primitive& primitive = primitives_[index];
-            changedRuntimeMaterials_ != nullptr && primitive.usesRuntimeMaterial) {
-            primitive.textures.usesDirty = primitive.textures.usesDirty ||
-                                           HasChangedRuntimeTextures(primitive.materials.View());
+            changedRuntimeMaterials_ != nullptr && primitive.usesRuntimeMaterial &&
+            HasChangedRuntimeTextures(primitive.materials.View())) {
+            primitive.textures.usesDirty = true;
+            // 부모의 Polyte 대체도 이때 물려받는다.
+            primitive.polyteOverridesDirty = true;
         }
 
         if (Primitive& primitive = primitives_[index]; changedRuntimeMaterials_ != nullptr) {

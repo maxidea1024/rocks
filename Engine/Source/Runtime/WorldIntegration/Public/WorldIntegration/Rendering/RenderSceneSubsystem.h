@@ -1155,8 +1155,8 @@ private:
         // 컴포넌트가 그 슬롯에 쓰는 머티리얼이다. 사용자를 하나 잡는다. null이면 메시를 올리지
         // 못했거나 메시에 그릴 Polyte가 없다.
         SceneMaterialRef material;
-        // material 대신 막은 Polyte 대체 머티리얼이다. 사용자를 하나 잡는다. null이면 material이
-        // 막는다.
+        // material의 Polyte 대체 머티리얼이다. 없으면 null이다. 사용자를 하나 잡는다. 로드하지
+        // 못한 것도 잡아야 그 사실이 남는다. 놓으면 다시 로드해 보려고 막은 것을 풀게 된다.
         SceneMaterialRef polyteOverride;
         uint32 slot = 0;
         // 마지막으로 필요했던 PrepareMeshLods다(lodSerial_).
@@ -1250,8 +1250,8 @@ private:
     void CommitVirtualTextureLods(Primitive& primitive, bool accepted) noexcept;
     void ReleaseVirtualTextureLods(Primitive& primitive) noexcept;
     // --- Polyte 대체 머티리얼(RenderScenePolyteOverrides.cpp — Docs/Design/Polyte 12.4절) ---
-    // material을 Polyte로 그릴 때 대신 쓸 머티리얼이다. material이 준비되지 않았거나 대체가 없으면
-    // null이다.
+    // material을 Polyte로 그릴 때 대신 쓸 머티리얼이다. 로드하지 못한 것일 수도 있다. material이
+    // 준비되지 않았거나, 대체가 없거나, 렌더러가 대체를 쓰지 않으면 null이다.
     SceneMaterialRef PolyteOverrideOf(const SceneMaterialRef& material) const noexcept;
     // material의 section을 Polyte로 그릴 때 실제로 쓰는 머티리얼이다. 로드하지 못한 대체는 쓰지
     // 않는다.
@@ -1266,9 +1266,8 @@ private:
     bool PreparePolyteOverrides(Primitive& primitive) noexcept;
     // 대체를 원래 머티리얼에 맞춘다. 오류: 할당 실패(다음 Prepare가 다시 한다).
     Result<void> ChoosePolyteOverrides(Primitive& primitive) noexcept;
-    // 준비된 대체의 렌더 id를 채우고, 모두 정해졌는지 본다. waitsForShaders면 셰이더도 기다린다.
-    bool SettlePolyteOverrides(PolyteOverrideSections& overrides, bool waitsForShaders,
-                               bool& changed) const noexcept;
+    // 셰이더까지 준비된 대체를 쓰게 하고, 모두 정해졌는지 본다.
+    bool SettlePolyteOverrides(PolyteOverrideSections& overrides, bool& changed) const noexcept;
     void ReleasePolyteOverrides(Primitive& primitive) noexcept;
     // 새 판이 나왔거나 살아난 머티리얼을 쓰는 프리미티브가 대체를 다시 고르게 한다.
     void NotePolyteOverridesRefreshed(const RenderResourceSwap& swap) noexcept;

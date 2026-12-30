@@ -532,10 +532,10 @@ bool RenderSceneSubsystem::IsPolyteStillBlocked(ObjectHandle component, const Re
             component, [blocker](SkinnedMeshComponent& value) noexcept {
                 return value.RenderMaterial(blocker->slot) == blocker->material;
             });
-        const SceneMaterialRef& blocking =
-            blocker->polyteOverride.IsNull() ? blocker->material : blocker->polyteOverride;
-        blocks = used && used.Value() && PolyteMaterialOf(blocker->material) == blocking &&
-                 connection_->FindMaterial(blocking, info) && BlocksPolyte(info, allowsMasked);
+        blocks = used && used.Value() &&
+                 PolyteOverrideOf(blocker->material) == blocker->polyteOverride &&
+                 connection_->FindMaterial(PolyteMaterialOf(blocker->material), info) &&
+                 BlocksPolyte(info, allowsMasked);
     }
 
     if (blocks) {
@@ -562,15 +562,18 @@ void RenderSceneSubsystem::BlockSkinnedPolyte(ObjectHandle component, const Rend
         }
 
         blocker.material = material;
-        // 대체가 막으면 둘 다 잡는다. 원래 머티리얼을 놓으면 대체가 무엇인지 알 수 없다.
-        if (const SceneMaterialRef drawn = PolyteMaterialOf(material); drawn != material) {
-            if (auto used = connection_->UseMaterial(drawn, MaterialUserKind::Measured); !used) {
+        // 어느 쪽이 막든 둘 다 잡는다. 원래 머티리얼을 놓으면 대체가 무엇인지 알 수 없고, 대체를
+        // 놓으면 로드하지 못했다는 것을 알 수 없다.
+        if (const SceneMaterialRef polyteOverride = PolyteOverrideOf(material);
+            !polyteOverride.IsNull()) {
+            if (auto used = connection_->UseMaterial(polyteOverride, MaterialUserKind::Measured);
+                !used) {
                 ReleasePolyteBlocker(blocker);
                 ReportLodFailure(component, used.Error());
                 return;
             }
 
-            blocker.polyteOverride = drawn;
+            blocker.polyteOverride = polyteOverride;
         }
     }
 

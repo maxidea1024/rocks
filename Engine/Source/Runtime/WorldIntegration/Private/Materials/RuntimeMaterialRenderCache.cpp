@@ -1380,11 +1380,12 @@ RuntimeMaterialRenderCache::BuildCurrent(Entry& entry,
     }
 
     // 부모가 표면을 미는 거리가 바뀌면 보임을 판단하는 여유가 달라진다. 가상 텍스처에 그리는 출력이
-    // 생기거나 없어지면 페이지에 필요한 텍스처가 달라진다.
+    // 생기거나 없어지면 페이지에 필요한 텍스처가 달라진다. Polyte 대체가 바뀌면 그 텍스처도 쓴다.
     const MaterialRenderInfo& parent = entry.layout.parentInfo;
     changed = changed || entry.info.worldOffsetReach != parent.worldOffsetReach ||
               entry.info.displacementReach != parent.displacementReach ||
-              entry.info.drawsVirtualTextures != parent.drawsVirtualTextures;
+              entry.info.drawsVirtualTextures != parent.drawsVirtualTextures ||
+              entry.info.polyteOverride != parent.polyteOverride;
     if (changed) {
         NoteTextureChange(entry);
     }

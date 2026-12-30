@@ -24,7 +24,8 @@ constexpr LogCategory LogPolyteOverride{"WorldIntegration.PolyteOverride"};
 SceneMaterialRef
 RenderSceneSubsystem::PolyteOverrideOf(const SceneMaterialRef& material) const noexcept {
     MaterialRenderInfo info;
-    const bool isReady = !material.IsNull() && connection_->FindMaterial(material, info) &&
+    const bool isReady = polyteUse_.usesOverrides && !material.IsNull() &&
+                         connection_->FindMaterial(material, info) &&
                          info.state == MaterialRenderState::Ready;
     return isReady && !info.polyteOverride.IsNull() ? SceneMaterialRef(info.polyteOverride)
                                                     : SceneMaterialRef{};
@@ -32,8 +33,7 @@ RenderSceneSubsystem::PolyteOverrideOf(const SceneMaterialRef& material) const n
 
 SceneMaterialRef
 RenderSceneSubsystem::PolyteMaterialOf(const SceneMaterialRef& material) const noexcept {
-    const SceneMaterialRef polyteOverride =
-        polyteUse_.usesOverrides ? PolyteOverrideOf(material) : SceneMaterialRef{};
+    const SceneMaterialRef polyteOverride = PolyteOverrideOf(material);
     if (polyteOverride.IsNull()) {
         return material;
     }
@@ -104,15 +104,13 @@ bool RenderSceneSubsystem::PreparePolyteOverrides(Primitive& primitive) noexcept
     }
 
     PolyteOverrideSections& overrides = *primitive.polyteOverrides;
-    const bool replaces = primitive.predecessor != NoPrimitive;
     if (overrides.isWaiting) {
         bool changed = false;
-        overrides.isWaiting = !SettlePolyteOverrides(overrides, replaces, changed);
+        overrides.isWaiting = !SettlePolyteOverrides(overrides, changed);
         primitive.textures.usesDirty = primitive.textures.usesDirty || changed;
     }
 
-    // 렌더러의 행이 더는 가리키지 않는다.
-    if (!overrides.retired.IsEmpty() && !overrides.HasUnsent()) {
+    if (!overrides.retired.IsEmpty() && overrides.CanReleaseRetired()) {
         for (SceneMaterialRef& material : overrides.retired) {
             ReleasePreloadMaterial(material);
         }
@@ -120,7 +118,7 @@ bool RenderSceneSubsystem::PreparePolyteOverrides(Primitive& primitive) noexcept
         overrides.retired.Clear();
     }
 
-    return !replaces || !overrides.isWaiting;
+    return primitive.predecessor == NoPrimitive || !overrides.isWaiting;
 }
 
 Result<void> RenderSceneSubsystem::ChoosePolyteOverrides(Primitive& primitive) noexcept {
@@ -173,7 +171,6 @@ Result<void> RenderSceneSubsystem::ChoosePolyteOverrides(Primitive& primitive) n
 }
 
 bool RenderSceneSubsystem::SettlePolyteOverrides(PolyteOverrideSections& overrides,
-                                                 bool waitsForShaders,
                                                  bool& changed) const noexcept {
     bool settled = true;
     for (usize section = 0; section < overrides.materials.Size(); ++section) {
@@ -186,16 +183,19 @@ bool RenderSceneSubsystem::SettlePolyteOverrides(PolyteOverrideSections& overrid
         const bool found = connection_->FindMaterial(material, info);
         const bool isReady = found && info.state == MaterialRenderState::Ready;
         const bool failed = found && info.state == MaterialRenderState::Failed;
-        settled = settled && (isReady || failed);
-        if (isReady && waitsForShaders &&
-            connection_->ShaderReadinessOf(material) == RenderSceneShaderReadiness::Waiting) {
+        // 셰이더가 없는 대체를 보내면 렌더러는 컴파일하는 동안 대체 메시로 바꿔 그린다. 그때까지
+        // 앞의 것을 쓴다. 만들지 못한 셰이더는 기다리지 않는다.
+        const bool isUsable = isReady && connection_->ShaderReadinessOf(material) !=
+                                             RenderSceneShaderReadiness::Waiting;
+        if (!isUsable && !failed) {
             settled = false;
+            continue;
         }
 
         const render::RenderMaterialId id =
-            isReady ? connection_->MaterialIdOf(material) : render::RenderMaterialId{};
+            isUsable ? connection_->MaterialIdOf(material) : render::RenderMaterialId{};
         changed = changed || overrides.ids[section] != id;
-        overrides.ids[section] = id;
+        overrides.Show(section, id);
     }
 
     return settled;
@@ -241,10 +241,14 @@ void RenderSceneSubsystem::NotePolyteOverridesRefreshed(const RenderResourceSwap
         }
 
         for (const SceneMaterialRef& material : primitive.polyteOverrides->materials) {
-            const bool isNew = listed(swap.materials, material);
-            primitive.polyteOverridesDirty = primitive.polyteOverridesDirty || isNew;
-            primitive.textures.usesDirty =
-                primitive.textures.usesDirty || isNew || listed(swap.refilledMaterials, material);
+            primitive.polyteOverridesDirty =
+                primitive.polyteOverridesDirty || listed(swap.materials, material);
+        }
+
+        for (const SceneMaterialRef& material : primitive.polyteOverrides->shown) {
+            primitive.textures.usesDirty = primitive.textures.usesDirty ||
+                                           listed(swap.materials, material) ||
+                                           listed(swap.refilledMaterials, material);
         }
     }
 }
@@ -265,7 +269,7 @@ RenderSceneSubsystem::CopyPolyteOverrides(FrameArena& arena, Primitive& primitiv
     bool hasAny = false;
     for (usize section = 0; section < overrides->ids.Size(); ++section) {
         // 렌더러가 아직 모르는 머티리얼은 추가한 뒤에 배정으로 보낸다.
-        const bool sends = connection_->IsMaterialSendable(overrides->materials[section]);
+        const bool sends = connection_->IsMaterialSendable(overrides->shown[section]);
         const render::RenderMaterialId id =
             sends ? overrides->ids[section] : render::RenderMaterialId{};
         copy.Value()[section] = id;
@@ -310,7 +314,7 @@ Result<void> RenderSceneSubsystem::BuildPolyteOverrides(FrameArena& arena,
         for (usize section = 0; section < overrides.ids.Size(); ++section) {
             const render::RenderMaterialId id = overrides.ids[section];
             const bool isKnown =
-                id.IsNull() || connection_->IsMaterialSendable(overrides.materials[section]);
+                id.IsNull() || connection_->IsMaterialSendable(overrides.shown[section]);
             overrides.inFlight[section] = isKnown ? id : overrides.sent[section];
             if (overrides.inFlight[section] != overrides.sent[section]) {
                 entries.Value()[count++] = render::RenderMaterialAssignment{

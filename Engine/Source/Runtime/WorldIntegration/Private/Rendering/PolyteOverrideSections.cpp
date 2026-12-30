@@ -9,6 +9,10 @@ Result<void> PolyteOverrideSections::TryResize(usize sections) noexcept {
         return resized;
     }
 
+    if (auto resized = shown.TryResize(sections); !resized) {
+        return resized;
+    }
+
     for (Array<render::RenderMaterialId>* const list : {&ids, &sent, &inFlight}) {
         if (auto resized = list->TryResize(sections); !resized) {
             return resized;
@@ -26,8 +30,16 @@ Result<void> PolyteOverrideSections::Replace(usize section, const SceneMaterialR
     }
 
     materials[section] = next;
-    ids[section] = render::RenderMaterialId{};
+    if (next.IsNull()) {
+        Show(section, render::RenderMaterialId{});
+    }
+
     return Result<void>::Success();
+}
+
+void PolyteOverrideSections::Show(usize section, render::RenderMaterialId id) noexcept {
+    shown[section] = id.IsNull() ? SceneMaterialRef{} : materials[section];
+    ids[section] = id;
 }
 
 bool PolyteOverrideSections::HasUnsent() const noexcept {

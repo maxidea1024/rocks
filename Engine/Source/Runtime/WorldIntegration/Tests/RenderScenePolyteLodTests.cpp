@@ -386,6 +386,16 @@ static void CheckOverrideDecides(bool hidesUnused) noexcept {
     CHECK(rig.Settles(FarLod, FarLod));
     CHECK(rig.Users(NearOverride) == 1 && rig.Users(NearMaterial) == 1);
 
+    // 로드하지 못한 대체는 없는 것으로 보되 잡아 둔다. 놓으면 다시 로드해 보려고 LOD 0을 되풀이해
+    // 올린다.
+    replacement.polyte = PolyteMaterialSupport::Opaque;
+    CHECK(rig.Settles(FarLod, 0));
+    replacement.state = MaterialRenderState::Failed;
+    CHECK(rig.Settles(FarLod, FarLod));
+    CHECK(rig.Users(NearOverride) == 1 && rig.Users(NearMaterial) == 1);
+    replacement.state = MaterialRenderState::Ready;
+    CHECK(rig.Settles(FarLod, 0));
+
     // 대체를 없애고 저장하면 원래 머티리얼로 판정한다.
     near.polyteOverride = AssetId{};
     near.polyte = PolyteMaterialSupport::Opaque;

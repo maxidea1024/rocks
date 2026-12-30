@@ -1,7 +1,9 @@
 #include "MeshLodTestSupport.h"
+#include "ShaderBundleTestSupport.h"
 #include "TextureUseTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <RenderBase/EngineShaderHost.h>
 #include <RenderData/RenderMeshPolyte.h>
 #include <RenderData/RenderPolyteReport.h>
 #include <TestSupport/Test.h>
@@ -13,6 +15,7 @@ namespace rocks::test {
 namespace render_scene_polyte_material_tests_file {
 
 using namespace rocks::test::mesh_lod_test_support;
+using namespace rocks::test::shader_bundle_test_support;
 using namespace rocks::test::texture_use_test_support;
 
 constexpr AssetId FirstOverride{Guid{0x5253504d00000000ull, 1}};
@@ -250,6 +253,60 @@ TEST(WorldIntegration_PolyteMaterialChangesWithoutNewInstance) {
     CHECK(rig.Users(FirstOverride) == 0 && rig.Users(NextOverride) == 1);
 }
 
+// 셰이더가 아직 없는 대체는 보내지 않는다. 처음 그리는 물체는 그동안 원래 머티리얼로, 대체가 바뀐
+// 물체는 앞의 대체로 그린다.
+TEST(WorldIntegration_PolyteMaterialWaitsForShaders) {
+    // 장면보다 오래 산다(연결이 호스트를 가리킨다).
+    SystemAllocator allocator;
+    render::EngineShaderHost host(allocator);
+    BundleStateProvider provider;
+    BundleDesc drawn(allocator, 1);
+    BundleDesc first(allocator, 2);
+    BundleDesc next(allocator, 3);
+    REQUIRE(drawn.ok && first.ok && next.ok);
+    const uint64 bundles[] = {drawn.bundle, first.bundle, next.bundle};
+    const auto publish = [&](usize count) noexcept {
+        return host.ProjectBundles()
+            .Publish(render::ProjectBundleSource::Provider, StringView(BundleTestFormat),
+                     Span<const uint64>(bundles, count))
+            .IsOk();
+    };
+    REQUIRE(host.AttachProvider(provider) && publish(1));
+
+    PolyteMaterialRig rig;
+    rig.resources.Ensure(EngineDefaultSurfaceMaterialId).desc = &drawn.desc;
+    rig.resources.Ensure(MaterialAsset).desc = &drawn.desc;
+    rig.resources.Ensure(FirstOverride).desc = &first.desc;
+    REQUIRE(rig.Place(MaterialRenderState::Ready));
+    rig.connection->AttachShaderHost(&host);
+    REQUIRE(rig.SendAdd(true));
+    CHECK(rig.added.IsNull() && rig.Quiet());
+
+    REQUIRE(publish(2));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.Assigns(frame, rig.connection->MaterialIdOf(FirstOverride)));
+    rig.connection->Commit(true);
+    CHECK(rig.Quiet());
+
+    FakeResources::Entry& replacement = rig.resources.Ensure(NextOverride);
+    replacement.desc = &next.desc;
+    replacement.state = MaterialRenderState::Ready;
+    rig.resources.Ensure(MaterialAsset).polyteOverride = NextOverride;
+    rig.resources.listedMaterials[0] = MaterialAsset;
+    CHECK(rig.Quiet(ReleaseFrames));
+    CHECK(rig.Users(FirstOverride) == 1 && rig.Users(NextOverride) == 1);
+
+    REQUIRE(publish(3));
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.Assigns(frame, rig.connection->MaterialIdOf(NextOverride)));
+    rig.connection->Commit(true);
+    CHECK(rig.Quiet(ReleaseFrames));
+    CHECK(rig.Users(FirstOverride) == 0 && rig.Users(NextOverride) == 1);
+    rig.connection->AttachShaderHost(nullptr);
+    host.DetachProvider(provider);
+}
+
 // 로드하지 못했던 대체를 고쳐 저장하면 배정을 보낸다.
 TEST(WorldIntegration_PolyteMaterialRecoversAFailedOverride) {
     PolyteMaterialRig rig;
@@ -303,7 +360,7 @@ TEST(WorldIntegration_PolyteMaterialHoldsAReplacement) {
     }
 }
 
-// 런타임 머티리얼은 부모의 대체를 쓴다.
+// 런타임 머티리얼은 부모의 대체를 쓴다. 부모의 새 판이 대체를 바꾸면 따라 바뀐다.
 TEST(WorldIntegration_PolyteMaterialOfARuntimeMaterial) {
     PolyteMaterialRig rig;
     REQUIRE(rig.Open(MaterialRenderState::Ready));
@@ -329,6 +386,12 @@ TEST(WorldIntegration_PolyteMaterialOfARuntimeMaterial) {
     REQUIRE(materials.Size() == 1 && overrides.Size() == 1);
     CHECK(materials[0] != rig.original && overrides[0] == rig.added);
     CHECK(rig.Quiet(ReleaseFrames) && rig.Users(FirstOverride) == 1);
+
+    rig.resources.Ensure(NextOverride).state = MaterialRenderState::Ready;
+    rig.resources.Ensure(MaterialAsset).polyteOverride = NextOverride;
+    rig.resources.listedMaterials[0] = MaterialAsset;
+    REQUIRE(rig.Run(ReleaseFrames));
+    CHECK(rig.Users(FirstOverride) == 0 && rig.Users(NextOverride) == 1);
 }
 
 // 텍스처 스트리밍은 두 머티리얼의 텍스처를 모두 센다. 밀도는 같은 섹션의 것이고, bounds의 여유는
