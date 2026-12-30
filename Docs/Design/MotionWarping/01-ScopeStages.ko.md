@@ -30,7 +30,7 @@
 | `ERootMotionModifierState` | `MotionWarpWindowPhase` |
 | `UMotionWarpingBaseAdapter`, `UMotionWarpingCharacterAdapter`, `ProcessRootMotionPreConvertToWorld` | `IRootMotionModifier`(4.1절) |
 | `FMotionWarpingUpdateContext` | `AnimationCompositionRootMotionSource`(4.2절) |
-| `UAttributeBasedRootMotionComponent` | `AttributeBasedRootMotionComponent` |
+| `UAttributeBasedRootMotionComponent` | `SkeletalMeshComponent::AttributeRootMotion`(4.6절, MWD16) |
 | `UMotionWarpingUtilities::GetMotionWarpingWindowsFromAnimation` | `CollectMotionWarpWindows` |
 
 넣지 않는 것:
@@ -54,7 +54,7 @@
 | MW5(구현, 비용은 재기 전) | 디버그 표시와 CVar(4.5절), 비용 재기(3.7절) | MW4 |
 | MW6 | 네트워크(4.4절): 예측 스텝에서 계산하고 되감기 | MW4, 네트워킹 NW7·NW20 |
 | MW7 | 편집기: 구간의 설정 편집, 미리 보기에 구간의 경로와 목표 그리기 | 컴포지션 편집기(ACM10) |
-| MW8 | `AttributeBasedRootMotionComponent`(4.6절) | 애니메이션 그래프의 속성 |
+| MW8(구현) | 자세의 속성으로 움직이기(4.6절) | MW3, AnimationRuntime AR7 |
 | MW9 | 미룬 실험 기능(1.2절) | MW4. 착수할 때 UE 소스를 다시 본다 |
 
 ## 1.4 결정
@@ -76,3 +76,4 @@
 | MWD13 | 설정의 규칙은 이벤트의 검증이 보는 표에 등록한다. 어기면 쿠킹과 컴포지션의 로드가 실패하고, 저장은 된다 | `Animation`은 설정의 바탕만 알아 규칙을 직접 볼 수 없다. 만들다 만 에셋도 저장해야 한다(AnimationComposition ACD8) |
 | MWD14 | 컴포넌트는 `MotionWarping`이 아니라 `MotionWarpingWorld` 모듈에 둔다 | `MotionWarping`이 `World`를 모르게 지켜야 예측 이동(4.4절)과 에셋 도구가 계산과 설정만 가져다 쓴다 |
 | MWD15 | 고른 Actor만 그리는 단계를 CVar에 두지 않고 컴포넌트의 `Draw Warps`로 한다 | 게임의 World는 편집기에서 고른 Actor를 모른다. IK Rig의 `Draw Goals`와 같은 방식이다 |
+| MWD16 | 속성으로 움직이는 기능은 컴포넌트가 아니라 `SkeletalMeshComponent`의 설정이다 | 메시가 이미 root motion을 준다. 컴포넌트로 두면 기준 공간, 새 자세인지, 어느 메시인지, 누가 이기는지를 따로 물어야 하고, 캐릭터가 아닌 Actor는 움직이지 못한다. UE의 컴포넌트와 이름이 다르다(4.6절) |
