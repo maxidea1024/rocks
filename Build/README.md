@@ -83,6 +83,16 @@ dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Foundation /p:Timing=on       
 
 CLI 옵션은 `--unity on|off`, `--pch on|off`, `--adaptive on|off`, `--timing on|off`다. object는 변형마다 다른 디렉터리(`obj/<모듈>/<변형>/`)에 두므로 옵션을 바꿔도 서로의 결과를 덮지 않는다. 묶인 소스는 PCH와 다른 소스의 include에 기대어 컴파일될 수 있으므로, include를 고친 뒤에는 검증 변형으로 한 번 빌드해 본다(CI가 Windows에서 돈다).
 
+### 공개 헤더 검사 끄기
+
+`CheckPublicHeaders`를 켠 타깃(`EngineTests`, `EditorTests`, `Commandlet`, `Sandbox` 등)은 공개 헤더마다 단독 컴파일을 한 번씩 한다. 같은 작업 트리에서 여러 타깃을 빌드할 때는 한 타깃에서만 켜고 나머지는 끌 수 있다([설계](../Docs/Design/BuildTargets/03-Design/03.05-DependencyVisibility.ko.md) BS1d).
+
+```text
+dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Sandbox /p:HeaderChecks=off    # CLI: build --target Sandbox --header-checks off
+```
+
+기본은 `on`이다. 끄면 빌드 끝에 한 줄로 알리고 `build-evidence.json`의 `native` 단계 명령에 `--header-checks off`가 남는다. 켜고 꺼도 다른 소스는 다시 컴파일되지 않는다. push할 묶음은 고친 공개 헤더에 닿는 타깃에서 한 번은 켜고 빌드한다.
+
 ### 모듈 최적화 재정의
 
 모듈 규칙의 `Optimization`으로 구성의 최적화 여부만 바꾼다(UE `ModuleRules.OptimizeCode` 대응). CRT·디버그 정보·구성 매크로·NDEBUG는 구성을 따르므로 같은 실행 파일 안에서 ABI가 섞이지 않는다.
