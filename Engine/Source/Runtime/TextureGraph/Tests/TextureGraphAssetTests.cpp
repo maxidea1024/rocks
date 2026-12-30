@@ -1,6 +1,7 @@
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <AssetRuntime/Package.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>

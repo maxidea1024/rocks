@@ -26,6 +26,7 @@
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphSessionModel.h>
+#include <Localization/TextContext.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphPinValue.h>
 #include <NodeGraph/GraphReadView.h>
@@ -74,16 +75,18 @@ struct TextureGraphTypes {
 
 struct TextureGraphEditorScene {
     TextureGraphEditorScene(const char* projectTag, const char* engineTag) noexcept
-        : types(env), scene(env, projectTag, engineTag), allocator(env.allocator),
-          extensions(allocator), sets(allocator), commands(allocator), menus(allocator),
-          kinds(allocator, &env.types), documents(allocator), edits(allocator, documents),
+        : types(env), scene(env, projectTag, engineTag),
+          sessionOpen(env.Ready() && types.ready && scene.Prepare(env, nullptr) && scene.Open(env)),
+          allocator(env.allocator), extensions(allocator), sets(allocator), commands(allocator),
+          menus(allocator), kinds(allocator, &env.types), documents(allocator),
+          edits(allocator, documents),
           editing(allocator, scene.session.Packages(), documents, editor::TransactionLimits{},
                   &extensions.AssetPreSave()),
           graphs(allocator, editing, documents), graphCommands(graphs), browsing(allocator),
           app(allocator), registration(allocator) {
         extensions.AttachAssetSession(&scene.session);
-        ready = env.Ready() && types.ready && scene.Prepare(env, nullptr) && scene.Open(env) &&
-                sets.ok && editing.Start() && graphs.Start() && StartCommands() && StartUi();
+        ready = sessionOpen && sets.ok && editing.Start() && graphs.Start() && StartCommands() &&
+                StartUi();
         extensions.AttachGraphEditing(&graphs);
     }
 
@@ -318,6 +321,8 @@ struct TextureGraphEditorScene {
     AssetEnv env;
     TextureGraphTypes types;
     SessionScene scene;
+    // 편집 기반은 열린 세션의 편집 집합을 받는다. 그보다 먼저 연다.
+    bool sessionOpen = false;
     Allocator& allocator;
     editor::ShellExtensions extensions;
     editor::EditorNotifications notifications;
@@ -332,6 +337,7 @@ struct TextureGraphEditorScene {
     editor::GraphCommands graphCommands;
     editor::ShellAssetBrowsing browsing;
     ui::ManualClock clock;
+    SourceTextContextProvider source;
     ui::Application app;
     SharedPtr<editor::test::GraphViewTestShaper> shaper;
     SharedPtr<ui::Overlay> root;
@@ -375,6 +381,7 @@ private:
         }
 
         list = made.Value();
+        app.SetTextContextProvider(&source);
         app.SetClock(clock.Function());
         app.SetRoot(root);
         app.SetNotificationList(list);

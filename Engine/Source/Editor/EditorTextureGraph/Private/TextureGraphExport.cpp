@@ -85,6 +85,7 @@ Result<void> EvaluateOutputs(Allocator& allocator, const TextureGraphExportArgs&
         exported.source.format = exported.format.source;
         exported.source.sizeX = output.width;
         exported.source.sizeY = output.height;
+        exported.source.numSlices = 1;
         texturegraph::TextureImage image(allocator);
         Result<void> done =
             evaluator.Evaluate(output.node, 0, output.width, output.height, image, problem);

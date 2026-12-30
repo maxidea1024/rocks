@@ -290,7 +290,10 @@ void TextureGraphPreviews::Update() noexcept {
     evaluator.SetLoader(&loader_);
     evaluator.SetScheduler(args_.scheduler);
     selectionChanged_ = false;
-    if (auto opened = evaluator.Open(view.Document(), problem_); !opened) {
+    // 다시 볼 것이 없는 그림의 문제는 그대로 둔다.
+    TextureGraphProblem openProblem;
+    if (auto opened = evaluator.Open(view.Document(), openProblem); !opened) {
+        problem_ = openProblem;
         main_.checked = stamp_;
         main_.hasSignature = false;
         ShowFailure(main_, problem_, opened.Error());

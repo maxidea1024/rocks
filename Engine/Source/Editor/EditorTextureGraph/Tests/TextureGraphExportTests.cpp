@@ -109,6 +109,9 @@ TEST(EditorTextureGraph_TextureNodeReadsClosedAsset) {
     editor::TextureGraphPreviews& previews = *scene.window->Previews();
     CHECK(previews.Shown() == node);
     CHECK(previews.Problem().kind == texturegraph::TextureGraphProblemKind::None);
+    texturegraph::TextureImage image(scene.allocator);
+    editor::TextureAssetLoader loader(scene.allocator, scene.Packages(), 0);
+    CHECK(loader.LoadTexture(id, image));
     CHECK(scene.Packages().Find(id) == nullptr);
 
     // 텍스처가 아닌 에셋을 고르면 까닭이 남는다.
