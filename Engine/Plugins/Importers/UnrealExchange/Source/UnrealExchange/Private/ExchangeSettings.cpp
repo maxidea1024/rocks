@@ -500,12 +500,19 @@ Result<void> WriteFlatten(TranslateState& state, const ExchangeSettingRow& row, 
             continue;
         }
 
-        // Flatten 멤버는 값 하나를 쓰는 종류(Same·Enum·EnumMap)이고 묶음이 없어야 한다(행 표의
-        // 결함).
-        if (field->group != 0 ||
-            (field->kind != ExchangeSettingKind::Same && field->kind != ExchangeSettingKind::Enum &&
-             field->kind != ExchangeSettingKind::EnumMap)) {
+        // Flatten 멤버는 값 하나를 쓰는 종류(Same·Enum·EnumMap·Reference)나 Ignore이고 묶음이
+        // 없어야 한다(행 표의 결함).
+        const bool isAllowed = field->kind == ExchangeSettingKind::Same ||
+                               field->kind == ExchangeSettingKind::Enum ||
+                               field->kind == ExchangeSettingKind::EnumMap ||
+                               field->kind == ExchangeSettingKind::Reference ||
+                               field->kind == ExchangeSettingKind::Ignore;
+        if (field->group != 0 || !isAllowed) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (field->kind == ExchangeSettingKind::Ignore) {
+            continue;
         }
 
         if (UnmappedEnum(*field, value.ValueAt(member))) {
