@@ -461,6 +461,60 @@ TEST(PolyteAssembly_VerticesFollowTheAttachedBone) {
     CHECK(fromParts > 100);
 }
 
+// 붙임을 합쳐 만든 brick은 그 자리에 놓인 붙임의 본을 따른다.
+TEST(PolyteAssembly_VoxelsFollowTheAttachedBone) {
+    SystemAllocator allocator;
+    TestTree tree(allocator);
+    tree.Fill(40, PlacementShape::Any, 17);
+    constexpr uint32 TrunkBones = 4;
+    // 붙임마다 본이 다르다.
+    tree.FollowBones(TrunkBones, 1);
+    PolyteAssemblyInput input = tree.Input();
+    input.mesh.voxels.enabled = true;
+    input.mesh.voxels.rayCount = 8;
+    PolyteDag dag(allocator);
+    REQUIRE(BuildPolyteAssembly(input, dag));
+    CheckHierarchy(dag);
+    uint32 followed = 0;
+    for (uint32 index = FirstMeshCluster(dag); index < dag.set.clusters.Size(); ++index) {
+        const PolyteCluster& cluster = dag.set.clusters[index];
+        for (uint32 at = 0; at < cluster.brickCount; ++at) {
+            const PolyteBrick& brick = dag.set.bricks[usize{cluster.firstBrick} + at];
+            if (brick.bone < TrunkBones) {
+                continue;
+            }
+
+            ++followed;
+            REQUIRE(usize{brick.bone} < TrunkBones + tree.attachments.Size());
+            const PolyteAttachment& attachment = tree.attachments[brick.bone - TrunkBones];
+            const PolyteAssemblyPartInput& part = tree.parts[attachment.part];
+            Vec3 partMin = part.vertices.positions[0];
+            Vec3 partMax = partMin;
+            for (const Vec3& position : part.vertices.positions) {
+                partMin = Vec3(math::Min(partMin.x, position.x), math::Min(partMin.y, position.y),
+                               math::Min(partMin.z, position.z));
+                partMax = Vec3(math::Max(partMax.x, position.x), math::Max(partMax.y, position.y),
+                               math::Max(partMax.z, position.z));
+            }
+
+            Vec3 placedMin{};
+            Vec3 placedMax{};
+            Placement(attachment.transform).Box(partMin, partMax, placedMin, placedMax);
+            const float size = cluster.voxelSize;
+            const Vec3 low = Vec3(static_cast<float>(brick.x), static_cast<float>(brick.y),
+                                  static_cast<float>(brick.z)) *
+                             size;
+            // 상자와 brick이 겹친다. 칸 하나는 표면을 찾는 반지름의 여유다.
+            const float reach = size * static_cast<float>(PolyteBrickSide + 1);
+            CHECK(low.x + reach >= placedMin.x && low.x - size <= placedMax.x);
+            CHECK(low.y + reach >= placedMin.y && low.y - size <= placedMax.y);
+            CHECK(low.z + reach >= placedMin.z && low.z - size <= placedMax.z);
+        }
+    }
+
+    CHECK(followed > 20);
+}
+
 TEST(PolyteAssembly_BytesDoNotDependOnThreads) {
     SystemAllocator allocator;
     TestTree tree(allocator);
