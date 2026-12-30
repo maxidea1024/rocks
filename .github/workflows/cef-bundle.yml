@@ -35,7 +35,7 @@ jobs:
           $text = Get-Content -Raw $path
           $text = $text -replace '289767b49dc8525bce262ea06fee4ef9fced2e131a55b25654ce871c1f0498b2', (Get-FileHash $dll).Hash.ToLowerInvariant()
           $text = $text -replace '4916728', "$((Get-Item $dll).Length)"
-          Set-Content -NoNewline $path $text
+          [IO.File]::WriteAllText("$PWD/$path", $text)
           dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll record-blake3 --root . --library D3DCompiler
