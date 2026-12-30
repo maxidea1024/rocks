@@ -394,14 +394,13 @@ struct ChannelRange {
 };
 
 // 하늘 프레임 다섯을 대조한다. 모두 SkyBaked를 뺀 차이라 라이트맵과 하늘 반사가 빠진다.
-void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool readsSkyOcclusion,
-                           DecalCheck check) noexcept {
+void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, const StoredDiffuse& storedDiffuse,
+                           bool readsSkyOcclusion, DecalCheck check) noexcept {
     const Array<uint8>& base = frames[static_cast<usize>(LightmapSceneFrame::SkyBaked)];
     const double weight = SkyLobe(Vec3d(-1.0, 0.0, 0.0)) * (1.0 - Metallic);
     const Vec3d expected(SkyColor.x * SkyLowerColor.x * BaseColor.x * weight,
                          SkyColor.y * SkyLowerColor.y * BaseColor.y * weight,
                          SkyColor.z * SkyLowerColor.z * BaseColor.z * weight);
-    const LayeredStoredDiffuse storedDiffuse(BaseColor, Metallic);
     for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
         const double ratio = readsSkyOcclusion ? ExpectedSkyRatio(side) : 1.0;
         double dynamicError = 0.0;
@@ -424,7 +423,7 @@ void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool
                 // 동적 하늘빛만 저장한 확산색을 쓴다. 라이트맵과 더하는 하늘빛은 base pass가
                 // 저장하기 전의 색으로 더한다.
                 const Vec3d stored = added(LightmapSceneFrame::SkyDynamic);
-                const Vec3d dynamic = layered ? storedDiffuse.Restore(stored, expected) : stored;
+                const Vec3d dynamic = storedDiffuse.Restore(stored, expected);
                 const Vec3d unoccluded = added(LightmapSceneFrame::SkyUnoccluded);
                 const Vec3d recaptured = added(LightmapSceneFrame::SkyRecaptured);
                 const Vec3d occluded = added(LightmapSceneFrame::SkyOccluded);
@@ -1040,9 +1039,9 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
     // 태양 확산만의 휘도다(정반사가 있어 화소는 이보다 밝다).
     const double weight = -LightmapSceneSun(LightmapSceneFrame::Unbaked).direction.x *
                           (1.0 - Metallic) / math::Pi<double>;
-    // 태양은 저장한 확산색을 비춘다. 다층 저장은 원래 색보다 어두운 값을 고르는 화소가 있다.
-    const Vec3d stored =
-        layered ? LayeredStoredDiffuse(BaseColor, Metallic).Lowest() : Vec3d::Splat(1.0);
+    // 태양은 저장한 확산색을 비춘다. 저장한 색은 원래 색보다 어두울 수 있다.
+    const StoredDiffuse storedDiffuse(BaseColor, Metallic, SurfaceStorageOf(deferred, layered));
+    const Vec3d stored = storedDiffuse.Lowest();
     const Vec3d sun(BaseColor.x * SunColor.x * weight * stored.x,
                     BaseColor.y * SunColor.y * weight * stored.y,
                     BaseColor.z * SunColor.z * weight * stored.z);
@@ -1119,7 +1118,7 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool l
 
     check(weakest >= 1.0 - RelativeTolerance,
           "scene LM walls without lightmaps are lit by the sun again");
-    CheckLightmapSceneSky(frames, layered, readsSkyOcclusion, check);
+    CheckLightmapSceneSky(frames, storedDiffuse, readsSkyOcclusion, check);
     CheckLightmapSceneMixing(frames, deferred, readsSkyOcclusion, check);
     CheckLightmapSceneOcclusion(frames, deferred, check);
     if (hasLightmapUvs) {

@@ -26,7 +26,8 @@
 //                                        shaped);
 //
 // 오류: 잘못된 UTF-8·run(byteEnd가 오름차순이 아니거나 끝이 원문 길이와 다름, 크기 0 이하, 객체
-// run이 U+FFFC 하나가 아님, 객체 값이 비유한·음수 폭·ascent + descent < 0)·기본 크기 0 이하는
+// run이 U+FFFC 하나가 아님, 객체 값이 비유한·음수 폭·ascent + descent < 0, run의 글꼴이 다른
+// FontFaceCache의 것)·기본 크기 0 이하는
 // InvalidArgument, 글꼴 metrics를 얻을 face가 없으면 NotFound, backend 오류는 그 오류다.
 namespace rocks::text {
 

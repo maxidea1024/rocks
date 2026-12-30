@@ -45,9 +45,9 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 ### 16.4 공용으로 옮길 것
 
-- **글꼴 묶음:** `DemoFonts`의 구성 부분(ICU 데이터·글꼴 파일 읽기, 코드 포인트 범위별 보조 글꼴, 대체 글꼴로 `CompositeFontSpec` 만들기)을 Developer 모듈 `ToolFontSet`으로 옮긴다. 의존은 TextLayout(형식)·HostConfig(엔진 폴더)·Core(`ReadWholeFile`)다. backend 생성(`InitializeTextLibraries`·`CreateTextBackend` — ClientOnly)은 호출자(UiDemo·`EditorFramework`)가 하고 결과를 넘긴다(Developer는 ClientOnly에 의존할 수 없다 — BD25). 글꼴 파일 목록은 지금 UiDemo 상수(Roboto·나눔고딕·Noto Naskh Arabic·컬러 이모지)이고, 엔진 기본 글꼴 에셋(글꼴 설계 FT3)이 생기면 그것으로 바꾼다. Developer라 Game Release에 시험 글꼴 경로가 실리지 않는다.
+- **글꼴 묶음:** `DemoFonts`의 구성 부분(ICU 데이터·글꼴 파일 읽기, 코드 포인트 범위별 보조 글꼴, 대체 글꼴로 `CompositeFontSpec` 만들기)을 Developer 모듈 `ToolFontSet`으로 옮긴다. 의존은 TextLayout(형식)·HostConfig(엔진 폴더)·Core(`ReadWholeFile`)다. backend 생성(`InitializeTextLibraries`·`CreateTextBackend` — ClientOnly)은 호출자(UiDemo·`EditorFramework`)가 하고 결과를 넘긴다(Developer는 ClientOnly에 의존할 수 없다 — BD25). 글꼴 파일 목록은 지금 UiDemo 상수(Roboto·나눔고딕·Noto Naskh Arabic·컬러 이모지)다. 도구는 쿠킹 결과 없이 떠야 하므로 엔진 글꼴 에셋으로 바꾸지 않는다([글꼴](../Font/15-Ft7Design.ko.md) 15.1절). Developer라 Game Release에 시험 글꼴 경로가 실리지 않는다.
 - **엔진 폴더 기준 파일 읽기:** `FindEngineDirectory` + `ReadWholeFile` 조합을 HostConfig `ReadEngineFile`(`HostConfig/EngineFiles.h`, 상한 인자)로 두고 `ToolFontSet`과 UiDemo `DemoFiles::ReadEngineFile`(얇은 감쌈)이 함께 쓴다(UI 툴킷 33.4절 확인 항목의 답).
-- **ICU 데이터 수명:** `ToolFontSet`은 텍스트 라이브러리를 쓰는 동안 산다. 셸은 셸 모듈 수명 객체(`EditorFrameworkModule`)가 쥐어 `RunShell`이 끝난 뒤 호스트의 엔진 묶음 종료 동안에도 살아 있다. UiDemo는 main 수명이다.
+- **ICU 데이터 수명:** `InitializeTextLibraries`가 복사한다([글꼴](../Font/15-Ft7Design.ko.md) 15.4절). `ToolFontSet`은 그 뒤에 없어도 된다. 셸은 다시 실행할 때 파일을 다시 읽지 않게 모듈(`EditorFrameworkModule`)이 쥔다.
 
 ### 16.5 부트·종료(ST3d)
 

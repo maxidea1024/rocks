@@ -2,6 +2,7 @@
   "schema": 1,
   "kind": "data",
   "name": "TestFontDroidSansMono",
+  "displayName": "Droid Sans Mono",
   "version": "android-4.4_r1",
   "upstreamDirectory": "aosp-android-4.4_r1",
   "source": {
@@ -17,6 +18,9 @@
       "binaryNoticeRequired": true
     }
   ],
+  "embeddedIn": [
+    "GameFonts"
+  ],
   "translationUnits": [],
   "includeDirectories": [],
   "defines": [],
@@ -29,6 +33,6 @@
   },
   "pragmaDirectives": [],
   "notes": [
-    "Fixed test font for the UiDemo widget gallery Mono typeface (Docs/Design/UiToolkit section 16.3): read from the repository, never from fonts installed on the machine. Not shipped in any product; the engine default font asset (font design FT3) replaces it."
+    "Fixed test font for the UiDemo widget gallery Mono typeface (Docs/Design/UiToolkit section 16.3): read from the repository, never from fonts installed on the machine. The engine font asset /Engine/Fonts/Roboto is made from these files and ships with games (Docs/Design/Font/15-Ft7Design.ko.md section 15.3)."
   ]
 }

@@ -123,8 +123,8 @@ public:
     void Poll() noexcept;
 
     // 붙은 디버거가 breakpoint를 다 정할 때까지(`start` 요청) 기다린다. 첫 수명 hook을 부르기 전에
-    // 부른다. 붙은 디버거가 없으면 untilAttached일 때만 붙기를 기다리고, 기다리던 디버거가 떠나도
-    // 같다. 열려 있지 않거나 묶이지 않았으면 바로 돌아온다.
+    // 부른다. 붙은 디버거가 없으면 untilAttached일 때만 붙기를 기다리고, `start`를 보내지 않고
+    // 떠난 디버거는 붙지 않은 것과 같다. 열려 있지 않거나 묶이지 않았으면 바로 돌아온다.
     void WaitForStart(bool untilAttached = true) noexcept;
 
     // 멈춰 있으면 breakpoint를 지우고 이어 가게 한다. 다음 Bind까지 다시 멈추지 않는다. 멈춰 있는

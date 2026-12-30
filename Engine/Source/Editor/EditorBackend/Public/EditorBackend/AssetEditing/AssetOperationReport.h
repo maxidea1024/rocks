@@ -62,6 +62,7 @@ struct AssetOperationReport {
         warnings.Clear();
         path.Clear();
         imported.Clear();
+        companionCount = 0;
         copied.Clear();
         id = AssetId{};
         referencerPaths.Clear();
@@ -70,6 +71,8 @@ struct AssetOperationReport {
         closedPackage = false;
         discardedEdits = false;
         unsavedEdits = false;
+        keptOpen = false;
+        editInProgress = false;
         recorded = false;
         staleRecord = false;
         droppedStep = false;
@@ -83,8 +86,11 @@ struct AssetOperationReport {
     // 결과 경로다: 이름 바꾸기·이동은 새 경로, 복제는 사본 경로, 삭제는 지운 경로(정규화한 논리
     // 경로).
     String path;
-    // 임포트·재임포트가 만든·고친 패키지 경로다(주 출력 먼저, 그다음 추가 출력 — 23장 STD51).
+    // 임포트·재임포트가 만든·고친 패키지 경로다(주 출력 먼저, 그다음 추가 출력, 끝에 독립 에셋 —
+    // 23장 STD51).
     Array<String> imported;
+    // imported의 끝에서 이만큼이 임포트 기록에 묶이지 않는 독립 에셋이다(Docs/Design/Font 14.3절).
+    usize companionCount = 0;
     // AdvancedCopy가 만든 사본이다(항목 차례 — 실패하면 비어 있다).
     Array<AssetCopyResult> copied;
     // 대상 패키지 id다(이동한 것이 패키지면 그 id, 삭제·복제는 지운 것·사본, 임포트는 주 출력 —
@@ -104,6 +110,12 @@ struct AssetOperationReport {
     bool discardedEdits = false;
     // Normal·Force 삭제가 열린 dirty 패키지라 거부했다(Busy — 화면은 버리기를 묻는다).
     bool unsavedEdits = false;
+    // 재임포트가 에셋을 닫지 않고 열린 객체를 고쳤다(다른 열린 패키지가 가리켜 닫을 수 없다). 고친
+    // 것은 저장하지 않은 채 dirty이고 편집 기록(Transaction)으로 되돌린다.
+    bool keptOpen = false;
+    // 끌기나 열린 편집 때문에 열린 채 재임포트를 시작하지 못했다(Busy — 다른 프로세스의 프로젝트
+    // 잠금과 가른다).
+    bool editInProgress = false;
     // 성공한 조작의 단계를 되돌리기 기록부에 남겼다(22.5절 ST8a5a 2 — 휴지통 파일이 없는 삭제·기록
     // 할당 실패면 거짓, 되돌리기·다시 하기 자체는 늘 거짓. 묶음 안이면 대기 기록에 붙었다는
     // 뜻이다).

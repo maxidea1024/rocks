@@ -1,7 +1,6 @@
 #include "ScreenHost.h"
 
 #include "MemoryPlatformTexture.h"
-#include "SandboxFonts.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -11,6 +10,7 @@
 #include <Core/Move.h>
 #include <D3D11Graphics/D3D11Device.h>
 #include <D3D12Graphics/D3D12Device.h>
+#include <GameFonts/GameFontService.h>
 #include <Gameplay/Camera/PlayerCamera.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
@@ -974,6 +974,10 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     return 1;
 }
 
+bool ScreenHost::IsLoadingFonts() const noexcept {
+    return fonts_ != nullptr && fonts_->IsLoading();
+}
+
 bool ScreenHost::IsSceneLoading(World& world) const noexcept {
     const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
     if (scene == nullptr || scenes_ == nullptr || sceneCaches_ == nullptr || cache_ == nullptr) {
@@ -1526,7 +1530,8 @@ void ScreenHost::ShowGameDebugTexts(GameInstanceClient* client, const ScreenView
         }
 
         // 시점을 정하지 못했으면 앞 프레임의 글자를 지운다.
-        auto drawn = ui::ShowDebugTexts(shown ? world : nullptr, *gameViewport_, shaper);
+        auto drawn =
+            ui::ShowDebugTexts(shown ? world : nullptr, *gameViewport_, shaper, debugFont_);
         if (shown) {
             shown = Move(drawn);
         }
@@ -1627,20 +1632,29 @@ Result<void> ScreenHost::PrepareGameViewport(GameInstanceClient* client,
     // 그린다.
     if (fonts_ != nullptr) {
         ui::WorldWidgetSubsystem* const widgets = FindWorldWidgets(client);
-        auto begun = fonts_->BeginFrame();
-        fontError_ = begun ? ErrorCode::None : begun.Error();
-        if (begun && begun.Value().shaping) {
+        const ui::GameFontService::Changes changes = fonts_->BeginFrame();
+        fontError_ = changes.error;
+        worldTextStale_ |= changes.shaping;
+        worldGlyphsStale_ |= changes.glyphs;
+        if (changes.shaping) {
             gameViewport_->App().InvalidateTextShaping();
-            if (widgets != nullptr) {
-                widgets->InvalidateTextShaping();
-            }
         }
 
-        if (begun && begun.Value().glyphs) {
+        if (changes.glyphs) {
             gameViewport_->InvalidateSurfaces();
-            if (widgets != nullptr) {
+        }
+
+        if (widgets != nullptr) {
+            if (worldTextStale_) {
+                widgets->InvalidateTextShaping();
+            }
+
+            if (worldGlyphsStale_) {
                 widgets->InvalidateSurfaces();
             }
+
+            worldTextStale_ = false;
+            worldGlyphsStale_ = false;
         }
     }
 

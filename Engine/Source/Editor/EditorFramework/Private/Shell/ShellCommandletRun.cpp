@@ -132,9 +132,10 @@ Result<int32> RunShellCommandlet(const ShellCommandletArgs& args, CommandletOutp
         auto source = UniquePtr<ShellAssetSource>::TryMake(allocator, allocator, *args.modules,
                                                            assets.Session(), assets.Types(),
                                                            assets.Names(), notifications);
+        // 명령은 게임 화면의 글자를 그리지 않으므로 글꼴 없이 세운다.
         auto connection = UniquePtr<ShellSceneConnection>::TryMake(
             allocator, allocator, *args.modules, assets.Types(), assets.Names(), *rendering.scenes,
-            outerSubsystems);
+            outerSubsystems, nullptr);
         if (!source || !connection) {
             (void)CommandletSceneRendering::ReportAllocation(!source ? source.Error()
                                                                      : connection.Error());

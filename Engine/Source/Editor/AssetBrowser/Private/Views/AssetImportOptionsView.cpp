@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
+#include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Controls/Button.h>
@@ -52,7 +53,8 @@ void WarnImportOptions(const Result<void>& result, StringView what) noexcept {
 AssetImportOptionsView::AssetImportOptionsView(Allocator& allocator,
                                                SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), singlePath_(allocator),
-      sequencePath_(allocator), stacks_(allocator), combos_(allocator), sourceRows_(allocator) {
+      sequencePath_(allocator), stacks_(allocator), combos_(allocator), notes_(allocator),
+      sourceRows_(allocator) {
 }
 
 AssetImportOptionsView::~AssetImportOptionsView() noexcept = default;
@@ -275,6 +277,10 @@ Result<void> AssetImportOptionsView::BuildGroups() noexcept {
         return sized;
     }
 
+    if (auto sized = notes_.TryResize(options_->rows.Size()); !sized) {
+        return sized;
+    }
+
     for (usize at = 0; at < options_->groups.Size(); ++at) {
         if (auto built = BuildGroup(at); !built) {
             return built;
@@ -314,9 +320,16 @@ Result<void> AssetImportOptionsView::BuildGroup(usize group) noexcept {
     // 첫 칸이 이름 없는 칸이면 제목 줄 오른쪽에 둔다(형식 콤보).
     const bool titled = source.rowCount != 0 && options_->rows[source.firstRow].label.IsEmpty();
     auto built = addRow(source.title, source.firstRow, ImportOptionsTitleComboWeight, titled);
+    if (built && titled) {
+        built = AddNote(*stack.Value(), source.firstRow);
+    }
+
     for (usize at = titled ? 1 : 0; built && at < source.rowCount; ++at) {
         const usize option = source.firstRow + at;
         built = addRow(options_->rows[option].label, option, 1, true);
+        if (built) {
+            built = AddNote(*stack.Value(), option);
+        }
     }
 
     return built ? column_->TryAddSlot(stack.Value(), {}) : Move(built);
@@ -362,6 +375,28 @@ Result<SharedPtr<ui::TextComboBox>> AssetImportOptionsView::MakeCombo(usize row)
 
     combos_[row] = combo.Value();
     return Out::Success(combo.Value());
+}
+
+Result<void> AssetImportOptionsView::AddNote(ui::StackPanel& stack, usize row) noexcept {
+    const Text& note = options_->rows[row].note;
+    if (note.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto label = ui::MakePlainLabel(allocator_, shaper_, note, ui::NormalFontSize);
+    if (!label) {
+        return Result<void>::Failure(label.Error());
+    }
+
+    label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    auto built = label.Value()->SetWrapping(ImportOptionsWidth, text::TextAlignment::Left);
+    if (!built) {
+        return built;
+    }
+
+    label.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
+    notes_[row] = label.Value();
+    return stack.TryAddSlot(label.Value(), {});
 }
 
 Text AssetImportOptionsView::ChoiceLabel(usize list, usize choice) const noexcept {
@@ -545,6 +580,10 @@ ui::Button* AssetImportOptionsView::ResetButton() const noexcept {
 
 ui::TextComboBox* AssetImportOptionsView::ComboAt(usize row) const noexcept {
     return row < combos_.Size() ? combos_[row].Get() : nullptr;
+}
+
+StringView AssetImportOptionsView::NoteShown(usize row) const noexcept {
+    return row < notes_.Size() && notes_[row] ? notes_[row]->GetText() : StringView{};
 }
 
 usize AssetImportOptionsView::SourceRowCount() const noexcept {

@@ -1,6 +1,6 @@
 ## 53. UT6 판정과 완성(UH)
 
-- 상태: 개정 88(2026-12-30) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1 끝), UH2 세부 설계(53.6절), UH2a 재생 틀·UH2b 트랙·UH2c 이벤트 트랙 구현(UH2 끝), UH3 세부 설계(53.7절), UH3a1 엔트리 계약·엔트리 클래스, UH3a2 트리 자식·펼침 구현(UH3a 끝), UH3b 항목 차이 반영 구현, UH3c 설계 정정과 나눔, UH3c1 엔트리 template 라이브러리 구현, UH3c2 엔트리 ViewModel 구현, UH3c3 도구 소스·validate 엔트리 검사 구현(UH3c 끝), UH3d 세부 설계, UH3d1 객체 배열 결합 구현, UH3d2 원소 타입·트리 childrenField 구현(UH3d 끝), UH3e 세부 설계와 UI 혼합 공간 결정(UHB), UH3e1 패드 경계 규칙·Sparks 엔트리 구현, UH3e2–UH3e4·UHB 구현(UH3·UHB 끝), UH4·UH5 구현, UH6 세부 설계(53.11절)와 UH6a–UH6e 구현(UH6f HDR은 Renderer PP5d3이 구현), UH7(53.12절)·UH8(53.13절)·UH9(53.14절) 설계와 구현, 목록 행 모양과 창 기본 전경색(53.16절) 구현. UH10 판정(53.15절)은 예산 측정과 Vulkan 확인 몇 가지가 남았다. 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
+- 상태: 개정 90(2026-12-30) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1 끝), UH2 세부 설계(53.6절), UH2a 재생 틀·UH2b 트랙·UH2c 이벤트 트랙 구현(UH2 끝), UH3 세부 설계(53.7절), UH3a1 엔트리 계약·엔트리 클래스, UH3a2 트리 자식·펼침 구현(UH3a 끝), UH3b 항목 차이 반영 구현, UH3c 설계 정정과 나눔, UH3c1 엔트리 template 라이브러리 구현, UH3c2 엔트리 ViewModel 구현, UH3c3 도구 소스·validate 엔트리 검사 구현(UH3c 끝), UH3d 세부 설계, UH3d1 객체 배열 결합 구현, UH3d2 원소 타입·트리 childrenField 구현(UH3d 끝), UH3e 세부 설계와 UI 혼합 공간 결정(UHB), UH3e1 패드 경계 규칙·Sparks 엔트리 구현, UH3e2–UH3e4·UHB 구현(UH3·UHB 끝), UH4·UH5 구현, UH6 세부 설계(53.11절)와 UH6a–UH6e 구현(UH6f HDR은 Renderer PP5d3이 구현), UH7(53.12절)·UH8(53.13절)·UH9(53.14절) 설계와 구현, 목록 행 모양과 창 기본 전경색(53.16절) 구현. UH10 판정(53.15절)은 예산 측정과 Vulkan 확인 몇 가지가 남았다. 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
   - 개정 1: UT5 구현(51장 UG1–UG6 — UG6c 측정은 다음 전체 빌드 멈춤 때)이 끝난 뒤 9장 UT6(완성)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. 바인딩·애니메이션·엔트리 목록·월드 Widget·cache는 기반이 있고 넓힐 것이 남았다. 서식 텍스트는 27장으로 대부분 통과다. 곡선·타임라인·코드 편집 Element와 접근성 OS 다리는 없다. 단계 UH1–UH10을 둔다. 전문 Designer는 Strata ST12로 넘긴다(53.3절 결정 1).
   - 개정 2(UH1 세부 설계 — 53.5절): 지금 단일 ViewModel·한 단계 결합을 UE MVVM 구조로 옮긴다 — 에셋 확장 자료 `ViewModelAssetData`와 인스턴스 확장 `WidgetViewModels`(UE `UMVVMViewClass`·`UMVVMView`), 정의 여럿과 생성 방식 6종(수동·인스턴스 생성·전역 모음·속성 경로·해석기·문맥), 방향 넷·실행 시점 넷(지연·매 프레임은 `Application` 배치 전 대기열 — 엔진 tick이 없는 UiWidget의 UE와 다른 점), 변환 함수·긴 경로·진단 코드. 통지 없는 소스는 UE와 달리 오류로 둔다(40.7절 규칙 유지, 5.5절 문장 고침). 컬렉션 → 목록은 UH3.
   - 개정 3(UH1a1 구현 — 53.5.1절 9항): UH1a를 UH1a1(확장 틀·수동·인스턴스 생성·위젯·자기 소스·옛 구조 이전)과 UH1a2(나머지 생성 방식 넷)로 나눈다. 확장 자료는 클래스마다 사슬을 모아 한 번 Compile해 값 자료(템플릿 확장)를 만들고, 수명 hook은 UE 순서(Destruct만 사용자 먼저), 결합은 Construct에서 실행한다(`Instantiate`의 외부 소스 인자를 없앤다). `Manual`만 늘 설정 가능하고 그 밖은 `settable`(UE `bCreateSetterFunction`)을 따른다.
@@ -85,6 +85,8 @@
   - 개정 82(53.12.4절): `TrackLaneView`의 처리기는 실행되는 동안에도 빈 것으로 뗄 수 있다. 메뉴나 두 번 누르기가 창을 닫으면 창이 처리기를 떼는데, 실행 중인 `Delegate`에 대입하면 치명적 오류였다. 같은 일을 하는 요소는 `ToolElements/Editing/ReplaceHandler.h`를 쓴다.
   - 개정 86(53.12.4절): `TimeRuler`, `TrackLaneView`, `CurveView`는 쓰지 않는 키에 `KeyReply::Unhandled`를 준다. 기본 처리(`Element::OnKeyEvent`)는 초점을 받는 요소에서 화살표와 `Tab`을 초점 이동으로 바꿔, 창의 `Left`·`Right` 단축키가 듣지 않았다. UE의 `SCurveEditorPanel::OnKeyDown`도 `FReply::Unhandled`다. 아무도 쓰지 않은 키는 그대로 초점을 옮긴다. 개정 83–85는 애니메이션 편집기의 다음 묶음에 있다.
   - 개정 88(53.12.8절): 트랙 항목에 툴팁과 아이콘 색을 더하고, `ReadSnapTimes`가 누른 항목을 받는다. 애니메이션 컴포지션 편집기의 섹션과 세그먼트가 쓴다.
+  - 개정 89(53.21절 — 글꼴 에셋 고르기, FT3e 설계): `FontStyle`이 `UiAssetKey`로 글꼴 에셋을 가리키고, `FontText`가 소스(`UiFontSource`)에서 조합 글꼴을 받는다. 읽는 동안은 준비 중으로 두고, 읽지 못하면 호스트 기본 글꼴로 그리고 알린다. 구현 전이다.
+  - 개정 90(53.21절 교차 검증 반영): 준비 중인 편집 칸의 키, 줄 높이의 준비 중, 기록의 상태를 바꾸는 때, 레이블이 쥐는 글꼴 사용권, 소스마다 세는 세대, 언어 바꾸기의 만들기·바꾸기 나누기를 정했다.
 
 | 절 | 내용 |
 |---|---|
@@ -108,3 +110,4 @@
 | [53.18 게임 화면의 텍스트 입력 문맥](53.18-GameTextInput.ko.md) | 게임 화면 편집 칸의 IME 연결, 마커 처리, 떼는 순서 |
 | [53.19 Tryout 화면의 텍스트 입력 문맥](53.19-TryoutTextInput.ko.md) | 창 안 게임 화면의 IME 연결, 좌표 옮기기, 마커를 세션 안에서 처리 |
 | [53.20 스크롤 영역 안의 초점 이동](53.20-ScrollFocus.ko.md) | 옮긴 초점 보이기, 가려진 항목으로 가는 방향 탐색, 짧은 트랙의 손잡이 |
+| [53.21 UI에서 글꼴 에셋 고르기](53.21-FontAssets.ko.md) | 글꼴 지정의 에셋 키와 이름 있는 typeface, 준비 중인 글자, 글꼴 소스, 위젯 속성(FT3e) |

@@ -28,7 +28,7 @@ EditableTextBox* LiveBox(const Widget& widget) noexcept {
 } // namespace
 
 EditableTextWidget::EditableTextWidget(Allocator& allocator) noexcept
-    : text_(allocator), changed_(allocator), committed_(allocator) {
+    : text_(allocator), font_(allocator), changed_(allocator), committed_(allocator) {
     InitDefaultClipping(WidgetClipping::ClipToBounds);
 }
 
@@ -163,6 +163,36 @@ Result<void> EditableTextWidget::SetFontSize(float size) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> EditableTextWidget::SetFont(const WidgetFont& font) noexcept {
+    if (font == font_) {
+        return Result<void>::Success();
+    }
+
+    const auto style = ToFontStyle(font, fontSize_);
+    if (!style) {
+        return Result<void>::Failure(style.Error());
+    }
+
+    WidgetFont copy(font_.typeface.GetAllocator());
+    if (auto copied = copy.TryAssign(font); !copied) {
+        return copied;
+    }
+
+    if (auto* editor = LiveEditor(*this)) {
+        auto applied = editor->SetFont(style.Value());
+        if (!applied) {
+            return applied;
+        }
+    }
+
+    font_ = Move(copy);
+    return Result<void>::Success();
+}
+
+const WidgetFont& EditableTextWidget::GetFont() const noexcept {
+    return font_;
+}
+
 Result<void> EditableTextWidget::SetCaption(const Text& value, bool error) noexcept {
     if (error && !HasBox()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
@@ -286,6 +316,11 @@ Result<SharedPtr<Element>> EditableTextWidget::BuildElement(ObjectRegistry& obje
         return Result<SharedPtr<Element>>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const auto font = ToFontStyle(font_, fontSize_);
+    if (!font) {
+        return Result<SharedPtr<Element>>::Failure(font.Error());
+    }
+
     auto& allocator = objects.ObjectAllocator();
     auto shaper = tree.Value().Get().Value()->FindTextShaper(objects);
     const Platform platform = tree.Value().Get().Value()->FindPlatform(objects);
@@ -301,7 +336,7 @@ Result<SharedPtr<Element>> EditableTextWidget::BuildElement(ObjectRegistry& obje
             return Result<SharedPtr<Element>>::Failure(boxed.Error());
         }
 
-        auto initialized = boxed.Value()->Initialize(text_.View(), fontSize_);
+        auto initialized = boxed.Value()->Initialize(text_.View(), font.Value());
         if (!initialized) {
             return Result<SharedPtr<Element>>::Failure(initialized.Error());
         }
@@ -327,7 +362,7 @@ Result<SharedPtr<Element>> EditableTextWidget::BuildElement(ObjectRegistry& obje
     editor.SetRevertTextOnEscape(revertOnEscape_);
     auto ready = editor.SetPassword(password_);
     if (ready) {
-        ready = editor.SetFontSize(fontSize_);
+        ready = editor.SetFont(font.Value());
     }
 
     if (ready && hintText_.IsValid()) {
@@ -339,7 +374,7 @@ Result<SharedPtr<Element>> EditableTextWidget::BuildElement(ObjectRegistry& obje
     }
 
     if (ready && !box) {
-        ready = editor.Initialize(text_.View(), fontSize_);
+        ready = editor.Initialize(text_.View(), font.Value());
     }
 
     if (ready) {
