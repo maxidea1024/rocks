@@ -46,20 +46,30 @@ Guid BatchFieldId(const TypeSchema& schema, StringView name) noexcept {
     return {};
 }
 
-// 저장한 의존 목록에 있어야 하는 에셋을 모은다.
-class UsedAssetHooks final : public FieldCodecHooks {
+// 저장한 의존 목록에 있어야 하는 에셋의 쓰임을 모은다.
+class SoftUseHooks final : public FieldCodecHooks {
 public:
-    explicit UsedAssetHooks(Array<AssetId>& assets) noexcept : assets_(assets) {
+    explicit SoftUseHooks(Array<WorldBodySoftUse>& uses) noexcept : uses_(uses) {
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
-        return HasFlag(info.effectiveFlags, FieldFlags::EditorOnly)
-                   ? Result<void>::Success()
-                   : assets_.TryPushBack(info.asset);
+        if (HasFlag(info.effectiveFlags, FieldFlags::EditorOnly)) {
+            return Result<void>::Success();
+        }
+
+        WorldBodySoftUse use(uses_.GetAllocator());
+        if (auto assigned = use.value.TryAssign(info.asset, info.objectPath); !assigned) {
+            return assigned;
+        }
+
+        use.lazy = HasFlag(info.effectiveFlags, FieldFlags::LazyLoad);
+        use.plain = !use.lazy;
+        use.required = HasFlag(info.effectiveFlags, FieldFlags::Required);
+        return uses_.TryPushBack(Move(use));
     }
 
 private:
-    Array<AssetId>& assets_;
+    Array<WorldBodySoftUse>& uses_;
 };
 
 Result<uint32> RejectStoredReference(ObjectHandle, bool, void* user) noexcept {
@@ -71,12 +81,12 @@ Result<ObjectHandle> RejectWire(uint32, bool, void*) noexcept {
     return Result<ObjectHandle>::Failure(ErrorCode::CorruptData);
 }
 
-// object의 값을 names만 빼고 record로 만들고, 가리키는 에셋을 usedAssets에 더한다. 다른 객체를
+// object의 값을 names만 빼고 record로 만들고, 가리키는 에셋을 uses에 더한다. 다른 객체를
 // 가리키는 값이나 이벤트 바인딩이 있으면 InvalidArgument다. 사람이 더한 것이라 새 Actor로 옮길 수
 // 없다.
 Result<void> EncodeStored(Allocator& allocator, World& world, ObjectHandle object,
                           Span<const StringView> names, Array<uint8>& out,
-                          Array<AssetId>& usedAssets) noexcept {
+                          Array<WorldBodySoftUse>& uses) noexcept {
     auto type = world.Objects().AcquireType(world.Access(), object);
     if (!type) {
         return Result<void>::Failure(type.Error());
@@ -112,7 +122,7 @@ Result<void> EncodeStored(Allocator& allocator, World& world, ObjectHandle objec
         return Result<void>::Failure(checked.Error());
     }
 
-    UsedAssetHooks hooks(usedAssets);
+    SoftUseHooks hooks(uses);
     options.events = false;
     options.hooks = &hooks;
     auto encoded =
@@ -225,20 +235,20 @@ Result<void> ReadOpened(Allocator& allocator, World& world, Span<const ObjectHan
         }
 
         if (auto encoded =
-                EncodeStored(allocator, world, component, BatchOwnFields, unused, out.usedAssets);
+                EncodeStored(allocator, world, component, BatchOwnFields, unused, out.uses);
             !encoded) {
             return encoded;
         }
     }
 
     if (auto encoded = EncodeStored(allocator, world, actor, Span<const StringView>(ActorOwnFields),
-                                    out.actorRecord, out.usedAssets);
+                                    out.actorRecord, out.uses);
         !encoded) {
         return encoded;
     }
 
     if (auto encoded = EncodeStored(allocator, world, root, Span<const StringView>(RootOwnFields),
-                                    out.rootRecord, out.usedAssets);
+                                    out.rootRecord, out.uses);
         !encoded) {
         return encoded;
     }

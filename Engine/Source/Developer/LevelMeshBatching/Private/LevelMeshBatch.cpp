@@ -7,6 +7,7 @@
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>
 #include <PrefabEditor/PrefabEditing.h>
+#include <WorldBodyEditor/WorldBodyReferences.h>
 
 namespace rocks {
 
@@ -17,22 +18,65 @@ using namespace mesh_batch;
 // 처음 묶은 prefab의 root Actor 노드 번호의 도메인이다(MB2a).
 constexpr StringView RootNodeDomain = "Rocks.LevelMeshBatching.Root.v1";
 
-// 묶음이 쓰는 에셋이 모두 저장된 의존 목록에 있는지다. 저장할 때 없던 에셋은 목록에서 빠지고, 그
-// 뒤 에셋이 생기면 쿠킹이 다시 저장하라며 실패한다.
-bool ListsUsedAssets(const AssetIndex& index, AssetId prefab,
-                     Span<const AssetId> usedAssets) noexcept {
-    auto entry = index.FindById(prefab);
-    if (!entry) {
+// value의 에셋은 있는데 안쪽 객체가 없는지다. 저장은 이런 대상을 Soft 의존으로 남긴다.
+bool IsInnerObjectLost(EditorPackageSet& packages, const SoftObjectRef<>& value) noexcept {
+    if (value.objectPath.ByteCount() == 0) {
         return false;
     }
 
-    for (const AssetId& used : usedAssets) {
-        bool isListed = used == prefab || !index.FindById(used);
-        for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
-            isListed = isListed || dependency.asset == used;
+    ObjectHandle package{};
+    if (const EditorPackageInfo* info = packages.Find(value.asset)) {
+        package = info->package;
+    } else {
+        auto opened = packages.Open(value.asset);
+        if (!opened) {
+            return false;
         }
 
-        if (!isListed) {
+        package = opened.Value();
+    }
+
+    auto object =
+        packages.Registry().FindObject(packages.Access(), package, value.objectPath.View());
+    return !object && object.Error() == ErrorCode::NotFound;
+}
+
+// 저장된 의존 목록이 지금 다시 저장한 것과 같은지다. 저장할 때 없던 에셋은 Soft 의존으로 남는다. 그
+// 뒤 에셋이 생기면 Hard여야 하므로 쿠킹이 다시 저장하라며 실패한다. 판정하지 못하면 거짓이다. 다시
+// 저장하는 쪽이 그 오류를 알린다.
+bool AreDependenciesCurrent(Allocator& allocator, EditorPackageSet& packages, AssetId prefab,
+                            Span<const WorldBodySoftUse> uses) noexcept {
+    const AssetIndex* index = packages.Index();
+    if (index == nullptr) {
+        return false;
+    }
+
+    auto entry = index->FindById(prefab);
+    Array<WorldBodyReferenceRow> rows(allocator);
+    if (!entry ||
+        !ClassifyWorldBodyReferences(allocator, *index, uses, PrefabReferenceRules(prefab), rows)) {
+        return false;
+    }
+
+    for (const WorldBodyReferenceRow& row : rows) {
+        if (row.kind == WorldBodyReferenceKind::None ||
+            row.issue == WorldBodyReferenceIssue::Missing) {
+            continue;
+        }
+
+        bool isListed = false;
+        bool isHard = false;
+        for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
+            if (dependency.asset == row.value.asset) {
+                isListed = true;
+                isHard = isHard || dependency.kind == PackageDependencyKind::Hard;
+            }
+        }
+
+        const bool isCurrent = row.kind == WorldBodyReferenceKind::Hard
+                                   ? isHard || (isListed && IsInnerObjectLost(packages, row.value))
+                                   : isListed;
+        if (!isCurrent) {
             return false;
         }
     }
@@ -41,13 +85,13 @@ bool ListsUsedAssets(const AssetIndex& index, AssetId prefab,
 }
 
 // 저장된 묶음이 지금 원본의 것과 같은지다. 저장하지 못한 새 prefab은 내용이 같아도 아니다.
-bool MatchesStored(const EditorPackageSet& packages, const LevelMeshBatchInput& input,
-                   const StoredBatch& stored, const MeshBatchSet& batches) noexcept {
+bool MatchesStored(Allocator& allocator, EditorPackageSet& packages,
+                   const LevelMeshBatchInput& input, const StoredBatch& stored,
+                   const MeshBatchSet& batches) noexcept {
     const EditorPackageInfo* info = packages.Find(input.prefab);
     return stored.exists && info != nullptr && !info->dirty && !batches.batches.IsEmpty() &&
            stored.sourceLevel == input.sourceLevel && stored.key == batches.key &&
-           packages.Index() != nullptr &&
-           ListsUsedAssets(*packages.Index(), input.prefab, stored.usedAssets.View());
+           AreDependenciesCurrent(allocator, packages, input.prefab, stored.uses.View());
 }
 
 // 원본을 읽어 나눈 결과다. 임시 World는 결과 Actor를 만들 곳이기도 하다.
@@ -135,7 +179,8 @@ Result<void> SaveLevelMeshBatch(Allocator& allocator, EditorPackageSet& packages
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!input.force && MatchesStored(packages, input, prepared.stored, prepared.batches)) {
+    if (!input.force &&
+        MatchesStored(allocator, packages, input, prepared.stored, prepared.batches)) {
         out.isUpToDate = true;
         return Result<void>::Success();
     }
@@ -193,7 +238,7 @@ Result<bool> IsLevelMeshBatchCurrent(Allocator& allocator, EditorPackageSet& pac
         return Result<bool>::Failure(ready.Error());
     }
 
-    out.isUpToDate = MatchesStored(packages, input, prepared.stored, prepared.batches);
+    out.isUpToDate = MatchesStored(allocator, packages, input, prepared.stored, prepared.batches);
     return Result<bool>::Success(out.isUpToDate);
 }
 
