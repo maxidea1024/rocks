@@ -640,6 +640,8 @@ Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
     FlushSealed();
     (void)stages_.Enter(NetStage::SendFinish);
     FinishConnections(isTimed);
+    // 작업이 센 것을 합친 뒤에 게시한다. 그래야 같은 송신의 패킷 수와 함께 나간다.
+    client_->OnFramesWritten();
     RemoveClosed(nowNs);
     (void)publisher_.Update(nowNs);
     if (socketError_ != ErrorCode::None) {

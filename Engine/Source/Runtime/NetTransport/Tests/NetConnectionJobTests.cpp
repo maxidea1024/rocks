@@ -1,7 +1,8 @@
+#include "NetJobTestSupport.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
-#include <Crypto/Private/ChannelTestAccess.h>
 #include <NetBase/NetJobRunner.h>
 #include <NetTestFixtures/NetConnectionBed.h>
 #include <NetTransport/NetPacketWriter.h>
@@ -20,16 +21,6 @@ bool RegisterProcessProbe(const char* mode,
 
 // 연결마다의 패킷을 작업이 만들고, 소켓에 내는 것과 끝냄을 송신의 끝으로 미루는 규칙이다
 // (Docs/Design/GameNetworking 7.35·7.39절).
-namespace rocks::net::detail {
-
-struct NetConnectionTestAccess {
-    static crypto::DatagramSealer& Sealer(NetConnection& connection) noexcept {
-        return connection.session_.send;
-    }
-};
-
-} // namespace rocks::net::detail
-
 namespace rocks::net::test {
 namespace net_connection_job_tests_file {
 namespace {
@@ -42,7 +33,13 @@ constexpr uint64 Millisecond = 1'000'000;
 enum class Notice : uint8 {
     Lost,
     Closed,
-    Closing
+    Closing,
+    Opened,
+    Arrived,
+    Delivered,
+    Unstable,
+    Stable,
+    Written // 연결의 것이 아니다. 송신 하나의 WriteFrames가 모두 끝났다
 };
 
 struct NoticeRow {
@@ -87,17 +84,19 @@ struct Writer final : public NetConnectionClient {
         for (const NetPacketItem& item : fate.items) {
             CHECK(item.id == id);
             ++fates[id];
-            if (isNoting && !fate.delivered) {
-                CHECK(notices.TryPushBack({id, Notice::Lost}));
+            if (isNoting && (!fate.delivered || notesAll)) {
+                CHECK(notices.TryPushBack({id, fate.delivered ? Notice::Arrived : Notice::Lost}));
             }
         }
     }
 
     void OnStateChanged(NetConnection& connection, NetConnectionState state) noexcept override {
         const uint32 id = connection.Id();
-        if (isNoting && state != NetConnectionState::Open) {
-            const bool isClosed = state == NetConnectionState::Closed;
-            CHECK(notices.TryPushBack({id, isClosed ? Notice::Closed : Notice::Closing}));
+        if (isNoting && (state != NetConnectionState::Open || notesAll)) {
+            const Notice notice = state == NetConnectionState::Closed ? Notice::Closed
+                                  : state == NetConnectionState::Open ? Notice::Opened
+                                                                      : Notice::Closing;
+            CHECK(notices.TryPushBack({id, notice}));
         }
 
         if (state == NetConnectionState::Closed && id < MostConnections) {
@@ -112,10 +111,34 @@ struct Writer final : public NetConnectionClient {
             NetConnection* open = endpoint->FindConnection(7);
             CHECK((finishing != nullptr && open != nullptr));
             CHECK(finishing->State() == NetConnectionState::Open);
+            CHECK(finishing->Messages().QueuedBytes() != 0);
             finishing->Close(NetCloseReason::Kicked);
+            finishing->CloseAfterMessages(NetCloseReason::Quit);
             CHECK(finishing->State() == NetConnectionState::Open);
             open->Close(NetCloseReason::Kicked);
             CHECK(open->State() == NetConnectionState::Closing);
+        }
+    }
+
+    void OnFramesWritten() noexcept override {
+        CHECK(!NetJobRunner::IsInJob());
+        if (isNoting) {
+            CHECK(notices.TryPushBack({0, Notice::Written}));
+            // 끝난 연결도 아직 있다. 없애고 통계를 게시하는 것은 이 뒤다.
+            CHECK((closesOthersAt == 0 || endpoint->FindConnection(closesOthersAt) != nullptr));
+        }
+    }
+
+    void OnMessageDelivered(NetConnection& connection, uint32) noexcept override {
+        if (notesAll) {
+            CHECK(notices.TryPushBack({connection.Id(), Notice::Delivered}));
+        }
+    }
+
+    void OnStabilityChanged(NetConnection& connection, bool isUnstable) noexcept override {
+        if (notesAll) {
+            CHECK(notices.TryPushBack(
+                {connection.Id(), isUnstable ? Notice::Unstable : Notice::Stable}));
         }
     }
 
@@ -130,6 +153,8 @@ struct Writer final : public NetConnectionClient {
     uint32 closesOthersAt = 0;
     bool isWriting = false;
     bool isNoting = false;
+    // 잃음과 끝남 말고도 모두 적는다.
+    bool notesAll = false;
     bool isStampedLate = true;
 };
 
@@ -166,9 +191,18 @@ constexpr int ScenarioArgument = 3;
 
 // 작업 안에서 하면 안 되는 일을 한다.
 struct Offender final : public NetConnectionClient {
-    bool WriteFrames(NetConnection& connection, NetPacketWriter&, uint32) noexcept override {
-        if (scenario == "close") {
+    bool WriteFrames(NetConnection& connection, NetPacketWriter&, uint32 worker) noexcept override {
+        if (scenario == "worker") {
+            NetJobRunner::RequireWorker(worker + 1, "another worker");
+        } else if (scenario == "close") {
             connection.Close(NetCloseReason::Quit);
+        } else if (scenario == "message") {
+            const uint8 message[] = {1};
+            (void)connection.TrySendMessage(Span<const uint8>(message));
+        } else if (scenario == "later") {
+            connection.CloseAfterMessages(NetCloseReason::Quit);
+        } else if (scenario == "rate") {
+            connection.SetMaxSendRate(1'000);
         } else if (scenario == "raw") {
             const uint8 raw[] = {200, 1};
             (void)endpoint->TrySendRaw(endpoint->LocalAddress(), Span<const uint8>(raw));
@@ -262,17 +296,11 @@ TEST(NetConnectionJobs_ConnectionsFinishInOrderAfterTheirFates) {
         CHECK(closing->State() == NetConnectionState::Closing);
         // 번호를 끝으로 옮긴 뒤 ACK를 받으면 큰 번호로 풀린다. 받은 뒤, 보내기 바로 앞에 옮긴다.
         REQUIRE(bed.Server().Receive(bed.Tick()));
-        using crypto::detail::ChannelTestAccess;
-        crypto::DatagramSealer& last = detail::NetConnectionTestAccess::Sealer(*exhausted);
-        ChannelTestAccess::SetNextCounter(last, crypto::DatagramCounterLimit);
-        crypto::DatagramSealer& lost = detail::NetConnectionTestAccess::Sealer(*broken);
-        const uint64 counter = lost.NextCounter();
-        {
-            const crypto::DatagramSealer taken = Move(lost);
-            CHECK(!taken.IsEmpty());
-        }
-
-        ChannelTestAccess::SetNextCounter(lost, counter);
+        detail::NetConnectionTestAccess::UseUpNumbers(*exhausted);
+        detail::NetConnectionTestAccess::BreakSealing(*broken);
+        // 보내지 못한 메시지가 있어야 CloseAfterMessages가 미룬다.
+        const uint8 message[] = {1, 2, 3};
+        REQUIRE(broken->TrySendMessage(Span<const uint8>(message)));
         server.isNoting = true;
         server.closesOthersAt = 2;
         REQUIRE(bed.Server().Send(bed.Tick()));
@@ -301,6 +329,9 @@ TEST(NetConnectionJobs_ConnectionsFinishInOrderAfterTheirFates) {
             CHECK(bed.Server().FindConnection(id) == nullptr);
         }
 
+        // 모두 끝난 뒤에 한 번 불린다.
+        REQUIRE(at < server.notices.Size());
+        CHECK((server.notices[at++] == NoticeRow{0, Notice::Written}));
         CHECK(at == server.notices.Size());
         CHECK((server.reasons[2] == NetCloseReason::Kicked &&
                server.reasons[4] == NetCloseReason::InternalError &&
@@ -358,13 +389,16 @@ TEST(NetConnectionJobs_PacketsAreStampedWhenTheyLeave) {
 }
 
 #if ROCKS_WITH_NET_CAPTURE
-// 도는 순서와 스레드가 달라도 연결마다 같은 패킷이 나간다.
+// 도는 순서와 스레드가 달라도 연결마다 같은 패킷이 나가고, 통계와 이벤트의 이력과 알림의 순서도
+// 같다.
 TEST(NetConnectionJobs_EveryModeSendsTheSamePackets) {
     SystemAllocator system;
     Array<uint8> expected[MostConnections] = {
         Array<uint8>(system), Array<uint8>(system), Array<uint8>(system),
         Array<uint8>(system), Array<uint8>(system), Array<uint8>(system),
         Array<uint8>(system), Array<uint8>(system), Array<uint8>(system)};
+    uint64 digests[3] = {};
+    Array<NoticeRow> notices(system);
     for (uint32 mode = 0; mode < 3; ++mode) {
         Writer server(system);
         Reader client;
@@ -378,6 +412,9 @@ TEST(NetConnectionJobs_EveryModeSendsTheSamePackets) {
 #endif
         REQUIRE((bed.TryInitialize(desc, server, client) && bed.TryConnectAll()));
         SetMode(bed.Server().Jobs(), mode);
+        const uint64 originNs = bed.NowNs();
+        server.isNoting = true;
+        server.notesAll = true;
         REQUIRE(bed.RunUntil([&]() noexcept { return IsEveryoneOpen(bed); }, 6 * TicksPerSecond));
         server.isWriting = true;
         for (uint32 step = 0; step < 5; ++step) {
@@ -388,7 +425,12 @@ TEST(NetConnectionJobs_EveryModeSendsTheSamePackets) {
             bed.Run(TicksPerSecond / 2);
         }
 
+        uint64& digest = digests[mode];
+        digest = DigestStats(bed.Server().LaneStats(), 1);
         bed.Server().ForEachConnection([&](NetConnection& connection) noexcept {
+            digest = DigestStats(connection.Stats(), digest);
+            CHECK(connection.Events().Count() != 0);
+            digest = DigestEvents(connection.Events(), originNs, digest);
             Array<uint8> sent(system);
             const NetCaptureRing& ring = connection.Capture();
             for (uint32 index = 0; index < ring.Count(); ++index) {
@@ -411,13 +453,28 @@ TEST(NetConnectionJobs_EveryModeSendsTheSamePackets) {
             CHECK(
                 (sent.Size() == kept.Size() && memcmp(sent.Data(), kept.Data(), sent.Size()) == 0));
         });
+        CHECK(digest == digests[0]);
+        if (mode == 0) {
+            notices = Move(server.notices);
+            CHECK(notices.Size() > 300);
+            continue;
+        }
+
+        REQUIRE(server.notices.Size() == notices.Size());
+        for (usize index = 0; index < notices.Size(); ++index) {
+            CHECK(server.notices[index] == notices[index]);
+        }
     }
 }
 #endif
 
 TEST(NetConnectionJobs_ForbiddenCallsAreFatal) {
     CheckFatal("close", "NetConnection::Close was called while packets are written");
+    CheckFatal("message", "NetConnection::TrySendMessage was called while packets are written");
+    CheckFatal("later", "NetConnection::CloseAfterMessages was called while packets are written");
+    CheckFatal("rate", "NetConnection::SetMaxSendRate was called while packets are written");
     CheckFatal("raw", "NetEndpoint was asked to send while packets are written");
+    CheckFatal("worker", "another worker");
     CheckFatal("nested", "NetJobRunner::Run was called from the body of another run");
 }
 

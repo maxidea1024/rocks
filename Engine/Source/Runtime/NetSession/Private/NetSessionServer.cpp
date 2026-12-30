@@ -326,6 +326,10 @@ bool NetSessionServer::WriteFrames(NetConnection& connection, NetPacketWriter& p
            handler_->WriteFrames(*player, packet, worker);
 }
 
+void NetSessionServer::OnFramesWritten() noexcept {
+    handler_->OnFramesWritten();
+}
+
 bool NetSessionServer::WantsWholePacket(NetConnection& connection) noexcept {
     NetSessionPlayer* player = PlayerOf(connection);
     return player != nullptr && ReceivesContent(*player) && handler_->WantsWholePacket(*player);

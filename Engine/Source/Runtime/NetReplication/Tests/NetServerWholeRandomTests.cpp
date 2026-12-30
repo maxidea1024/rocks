@@ -99,20 +99,27 @@ struct SceneDesc {
     bool keepsPages = false;
     // 있으면 모든 연결의 패킷을 이것의 작업으로 함께 쓴다. 어느 방식이든 같은 패킷이 나가야 한다.
     NetJobRunner* jobs = nullptr;
+    // 레코드 이만큼마다 하나에 상태의 합을 싣고 받는 쪽이 견준다. 0이면 싣지 않는다.
+    uint32 checksumInterval = 0;
+    // 객체와 필드마다 보낸 bit를 잰다. 켜면 작업이 그 기록의 자리를 잡는다.
+    bool measuresFields = false;
 };
 
 class WholeScene {
 public:
     WholeScene(ReplicationTypes& types, const SceneDesc& desc) noexcept
         : types_(types), random_(desc.seed), asks_(desc.asks), jobs_(desc.jobs),
-          host_(types, {.maxObjects = 64, .skipUntouched = desc.seed % 2 == 0}) {
+          measuresFields_(desc.measuresFields), checksum_(desc.checksumInterval != 0),
+          host_(types, {.maxObjects = 64,
+                        .checksumInterval = desc.checksumInterval,
+                        .skipUntouched = desc.seed % 2 == 0}) {
         constexpr double Ticks[] = {100.0, 50.0, 1'000.0 / 60.0};
         constexpr uint32 Refines[] = {66, 66, 0, 250};
         constexpr uint32 Delays[] = {200, 200, 0, 500};
         tickMs_ = Ticks[desc.seed % 3];
         host_.server.tickMs = tickMs_;
         Server().SetKeepsPages(desc.keepsPages);
-        Server().SetTrafficDetail(jobs_ != nullptr);
+        Server().SetTrafficDetail(measuresFields_);
         const uint32 refineMs = Refines[Below(4)];
         const uint32 delayMs = Delays[Below(4)];
         Interest().SetSettings({.cellSize = Below(2) == 0 ? 700.0 : 5'000.0,
@@ -418,7 +425,9 @@ private:
 
     void Join(uint32 at) noexcept {
         Guest& guest = guests_[at];
-        auto rig = UniquePtr<LevelRig>::TryMake(types_.allocator, types_);
+        const NetServerReplicationDesc unused{.maxObjects = 256};
+        const NetClientReplicationDesc reads{.checksum = checksum_};
+        auto rig = UniquePtr<LevelRig>::TryMake(types_.allocator, types_, unused, reads);
         REQUIRE(rig);
         guest.rig = Move(rig.Value());
         auto added = Server().AddConnection(1);
@@ -1390,6 +1399,11 @@ private:
             }
         }
 
+        // 순번이 오르지 않은 두 번째 송신이다. 그 사이에 결말이 와서 보낼 것이 달라졌다.
+        if (jobs_ != nullptr && Below(3) == 0) {
+            SendTogether(isRough);
+        }
+
         return true;
     }
 
@@ -1417,12 +1431,15 @@ private:
         }
 
         CHECK(Server().TryReserveWriters(jobs_->WorkerCount()));
+        const uint64 allocations = failing_.Attempts();
         jobs_->Run(Clients, [&](usize at, uint32 worker) noexcept {
             Guest& guest = guests_[at];
             Fill(guest, [&](TestPacket& packet) noexcept {
                 WritePacketAs(host_.server, worker, guest.connection, packet, LinePacketBytes);
             });
         });
+        // 필드마다의 기록만 작업 안에서 는다.
+        CHECK((measuresFields_ || failing_.Attempts() == allocations));
         Server().FinishWrites(&host_.server.stats);
         for (Guest& guest : guests_) {
             Launch(guest, isRough);
@@ -1982,6 +1999,10 @@ private:
         for (uint32 client = 0; client < Clients; ++client) {
             Guest& guest = guests_[client];
             ClientSide& mine = guest.rig->client;
+            if (mine.stats.Total(StatReplChecksumMismatch) != 0) {
+                return Fail("a sum of the state differs", 0, client);
+            }
+
             uint32 expected = 0;
             for (uint32 at = 0; at < Count; ++at) {
                 const Item& item = items_[at];
@@ -2028,6 +2049,8 @@ private:
     RandomStream random_;
     bool asks_;
     NetJobRunner* jobs_;
+    bool measuresFields_;
+    bool checksum_;
     double tickMs_ = 100.0;
     uint32 full_ = 1;  // 전체 판정 하나는 이 안에 있다(패스)
     uint32 leave_ = 1; // 까닭이 없어진 것이 나가는 데 걸리는 가장 긴 동안이다(패스)
@@ -2125,7 +2148,8 @@ TEST(NetServerWhole_SameSeedsSendTheSameBytes) {
 TEST(NetServerWhole_EveryJobModeSendsTheSameBytes) {
     constexpr uint32 Turns = 5;
     ReplicationTypes types;
-    for (uint32 seed = 1; seed <= 10; ++seed) {
+    usize written = 0;
+    for (uint32 seed = 1; seed <= 12; ++seed) {
         uint64 digests[Turns] = {};
         uint64 stats[Turns] = {};
         String logs[Turns] = {String(types.allocator), String(types.allocator),
@@ -2140,17 +2164,23 @@ TEST(NetServerWhole_EveryJobModeSendsTheSameBytes) {
                 jobs.SetShuffled(uint64{seed} * 31 + turn, turn * 2 - 1);
             }
 
-            auto scene = UniquePtr<WholeScene>::TryMake(
-                types.allocator, types,
-                SceneDesc{.seed = seed * 15'485'863, .asks = false, .jobs = &jobs});
+            auto scene = UniquePtr<WholeScene>::TryMake(types.allocator, types,
+                                                        SceneDesc{.seed = seed * 15'485'863,
+                                                                  .asks = false,
+                                                                  .jobs = &jobs,
+                                                                  .checksumInterval = seed % 3,
+                                                                  .measuresFields = seed % 2 == 0});
             REQUIRE(scene);
             CHECK(scene.Value()->Run(120));
             digests[turn] = scene.Value()->digest;
             stats[turn] = scene.Value()->DigestStats();
             CHECK((digests[turn] != 0 && digests[turn] == digests[0] && stats[turn] == stats[0]));
             CHECK(logs[turn].View() == logs[0].View());
+            written += logs[turn].View().ByteCount();
         }
     }
+
+    CHECK(written != 0); // 견줄 로그가 있었다
 }
 
 } // namespace net_server_whole_random_tests_file

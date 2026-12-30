@@ -280,6 +280,33 @@ TEST(NetHostFilter_StateWaitsForTheMemoryOfItsJobs) {
     CHECK(replication.RecordState(link, id) == NetRecordState::None);
 }
 
+// 첫 송신부터 자리를 잡지 못해도 까닭을 한 번 남긴다. 자리가 생겼다가 다시 없어지면 또 남긴다.
+TEST(NetHostFilter_ShortagesOfTheFirstSendAreLogged) {
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    ScopedNetAllocatorOverride memory(failing);
+    Table table(NetMode::DedicatedServer);
+    GameLogCounter logs(system);
+    logs.expectedText = "There was no memory for the jobs that write the connections";
+    REQUIRE(table.Start());
+    NetJobRunner& jobs = table.Host().ServerSession()->Endpoint().Jobs();
+    const auto starve = [&](uint32 workers) noexcept {
+        jobs.SetShuffled(1, workers);
+        for (uint32 frame = 0; frame < 5; ++frame) {
+            failing.FailFromAttempt(1);
+            table.Step();
+            failing.DisableFailure();
+        }
+    };
+    starve(4);
+    CHECK(logs.expected == 1);
+    table.Run(2);
+    starve(8);
+    CHECK(logs.expected == 2);
+    JoinAndStart(table, 0);
+    CHECK(logs.expected == 2);
+}
+
 // 필터를 모두 넘기지 못한 World는 열리지 않는다. 빠진 채 열리면 그것을 쓰는 Actor가 보이지 않는다.
 TEST(NetHostFilter_WorldsOpenWithEveryFilter) {
     SystemAllocator system;

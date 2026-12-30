@@ -1,6 +1,7 @@
 #include "NetStateWriter.h"
 
 #include "NetServerReferences.h"
+#include "NetStateWire.h"
 
 #include <NetBase/NetMemory.h>
 #include <NetTransport/NetPacketWriter.h>
@@ -24,6 +25,10 @@ Result<void> NetStateWriter::TryInitialize(uint32 schemas, uint32 maxTokens,
 
     if (auto reserved = tokens.TryReserve(maxTokens); !reserved) {
         return reserved;
+    }
+
+    if (auto sized = sums.TryResize(NetSumScratchBytes); !sized) {
+        return sized;
     }
 
     if (auto sized = traffic.TryResize(schemas); !sized) {
