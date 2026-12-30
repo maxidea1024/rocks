@@ -203,6 +203,7 @@ Result<void> NetWorldReplication::RegisterCompanion(ObjectHandle actor) noexcept
     }
 
     if (done) {
+        interestSource_.ApplySettings(actor, registered.Value(), settings.Value(), true);
         auto followed = FollowAudience(actor, registered.Value());
         done = followed ? Result<void>::Success() : Result<void>::Failure(followed.Error());
     }
@@ -217,6 +218,7 @@ Result<void> NetWorldReplication::RegisterCompanion(ObjectHandle actor) noexcept
         return done;
     }
 
+    dependencies_.NoteRegistered(actor);
     CheckEntityFields(actor);
     return done;
 }
@@ -262,6 +264,11 @@ void NetWorldReplication::SyncCompanion(ObjectHandle actor, NetObjectId object) 
     }
 
     // 자기 설정은 붙은 곳이 없을 때 쓴다.
+    if (auto settings =
+            world_.With<Actor>(actor, [](Actor& value) noexcept { return value.Replication(); })) {
+        interestSource_.ApplySettings(actor, object, settings.Value(), false);
+    }
+
     placements_.MarkChanged(actor);
     if (!owners_.Tracks(actor, object) && !owners_.TryTrack(actor, object)) {
         sweep_ = true;
@@ -298,6 +305,26 @@ bool NetWorldReplication::IsOrBecomesCompanion(ObjectHandle actor) const noexcep
     return origin != nullptr && origin->instance->replicated;
 }
 
+bool NetWorldReplication::WillHaveNumber(ObjectHandle object) noexcept {
+    if (!PendingRootOf(object).IsNull()) {
+        return true;
+    }
+
+    const PrefabActorOrigin* origin = net_world_companions_detail::FindCandidate(world_, object);
+    if (origin == nullptr || !replication_.Find(object).IsNull() ||
+        !WhyPrefabRefused(object).IsEmpty()) {
+        return false;
+    }
+
+    // 함께 만든 것 가운데 복제하는 것이 등록되면 딸린 것이 된다.
+    bool will = origin->instance->replicated;
+    for (const ObjectHandle other : origin->instance->actors) {
+        will = will || MayRegister(other);
+    }
+
+    return will;
+}
+
 ObjectHandle NetWorldReplication::LeaderOf(ObjectHandle actor) const noexcept {
     ObjectHandle last = actor;
     ObjectHandle companion;
@@ -324,7 +351,17 @@ Result<bool> NetWorldReplication::FollowAudience(ObjectHandle actor, NetObjectId
     if (const ObjectHandle leader = LeaderOf(actor); !leader.IsNull()) {
         // 아직 등록하지 않았으면 앞의 것을 둔다. 등록하면 붙은 것이 표시된다.
         const NetObjectId from = replication_.Find(leader);
-        return from.IsNull() ? Followed::Success(false) : replication_.CopyAudience(object, from);
+        if (from.IsNull()) {
+            return Followed::Success(false);
+        }
+
+        auto copied = replication_.CopyAudience(object, from);
+        if (!copied) {
+            return copied;
+        }
+
+        const bool regrouped = NoteFollowed(interestSource_.FollowLeader(object, from));
+        return Followed::Success(regrouped || copied.Value());
     }
 
     auto settings =
@@ -334,26 +371,51 @@ Result<bool> NetWorldReplication::FollowAudience(ObjectHandle actor, NetObjectId
                                              : Followed::Failure(settings.Error());
     }
 
-    return replication_.SetAudience(object,
-                                    {.filter = FilterOf(settings.Value()),
-                                     .keepWhenOutOfScope = settings.Value().keepWhenOutOfScope,
-                                     .owner = owners_.FindConnection(actor),
-                                     .group = GroupOf(actor)});
+    auto set = replication_.SetAudience(
+        object, AudienceOf(actor, settings.Value(), owners_.FindConnection(actor)));
+    if (!set) {
+        return set;
+    }
+
+    const bool regrouped = NoteFollowed(interestSource_.FollowRoot(actor, object));
+    return Followed::Success(regrouped || set.Value());
+}
+
+bool NetWorldReplication::NoteFollowed(const NetInterestSource::Followed& followed) noexcept {
+    if (!followed.newRoot.IsNull()) {
+        placements_.MarkAttachedTo(followed.newRoot);
+    }
+
+    return followed.isChanged;
 }
 
 void NetWorldReplication::FollowAudiences() noexcept {
-    for (auto moved = placements_.Take(); moved && !moved.Value().IsEmpty();
-         moved = placements_.Take()) {
+    for (;;) {
+        interestSource_.MarkUngrouped();
+        const auto moved = placements_.Take();
+        if (!moved || moved.Value().IsEmpty()) {
+            return;
+        }
+
         bool complete = true;
         for (const MovedActor& entry : moved.Value()) {
             const NetObjectId object = replication_.Find(entry.actor);
-            if (!replication_.IsCompanion(object)) {
+            if (object.IsNull()) {
                 continue;
             }
 
-            auto changed = FollowAudience(entry.actor, object);
+            const bool isCompanion = replication_.IsCompanion(object);
+            if (entry.isLoose && !isCompanion && placements_.ReadsAtOnce() &&
+                interestSource_.StandsAlone(entry.actor, object)) {
+                ++followsSkipped_;
+                continue; // 거의 모든 이동이다
+            }
+
+            auto changed = isCompanion ? FollowAudience(entry.actor, object)
+                                       : Result<bool>::Success(NoteFollowed(
+                                             interestSource_.FollowRoot(entry.actor, object)));
             if (!changed) {
-                world_.MarkActorMoved(entry.actor, false);
+                world_.MarkActorMoved(entry.actor);
                 complete = false;
             } else if (changed.Value()) {
                 // 여기에 붙은 것은 스스로 움직이지 않았다.

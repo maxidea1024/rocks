@@ -47,6 +47,8 @@ struct NetSendLedgerDesc {
     // 번호를 가리킨다).
     uint32 packetCapacity = 1024;
     uint32 itemCapacity = 8192;
+    // 처음에 갖는 항목의 수다. itemCapacity보다 크면 그만큼이다. 나머지는 TryGrowItems가 늘린다.
+    uint32 firstItems = 2048;
 };
 
 enum class NetAckOutcome : uint8 {
@@ -129,6 +131,10 @@ public:
         pathFirst_ = next_;
     }
 
+    // 항목의 자리를 4분의 1 넘게 쓰고 있으면 두 배로 늘린다(itemCapacity까지). 줄이지 않는다.
+    // ACK를 처리하는 도중에는 부르지 않는다. 오류: OutOfMemory(그대로다. 다음에 다시 부른다).
+    Result<void> TryGrowItems() noexcept;
+
     // 결말이 없는 패킷을 모두 손실로 정한다(연결을 닫을 때).
     void DropAll(NetPacketFateSink& sink) noexcept;
 
@@ -162,6 +168,7 @@ private:
 
     Array<Slot> slots_;
     Array<NetPacketItem> items_;
+    uint32 itemCapacity_ = 0;
     uint64 oldest_ = 0;    // 결말이 없을 수 있는 가장 작은 번호
     uint64 next_ = 0;      // 마지막에 적은 번호 + 1
     uint64 itemBegin_ = 0; // 항목 ring의 누적 위치

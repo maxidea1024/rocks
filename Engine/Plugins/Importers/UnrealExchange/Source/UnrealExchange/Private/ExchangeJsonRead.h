@@ -12,6 +12,20 @@ inline JsonValue Member(JsonValue object, StringView key) noexcept {
     return object.IsObject() ? object.Find(key) : JsonValue();
 }
 
+// 구조 덤프에서 UE 프로퍼티 이름이 name인 값이다. 교환 형식이 뜻을 정한 이름은 덤프가 앞에 '@'를
+// 붙인다(Docs/Design/UnrealExchange 11.5절).
+inline JsonValue DumpedMember(JsonValue dump, StringView name) noexcept {
+    if (name == "blob") {
+        return Member(dump, "@blob");
+    }
+
+    if (name == "objectPath") {
+        return Member(dump, "@objectPath");
+    }
+
+    return Member(dump, name == "subobject" ? StringView("@subobject") : name);
+}
+
 inline bool ReadUInt(JsonValue value, uint64& out) noexcept {
     if (!value.IsNumber()) {
         return false;

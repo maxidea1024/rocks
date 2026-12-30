@@ -14,7 +14,10 @@
 #include <Engine/Engine.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
 #include <NetReplication/NetReplicationMessages.h>
+#include <NetReplication/NetRpc.h>
 #include <NetSession/NetSessionSettings.h>
 #include <NetTransport/NetTransportSettings.h>
 #include <Platform/Clock.h>
@@ -287,6 +290,9 @@ Result<void> NetClientHost::TryStartSession(NetSharedSecret secret) noexcept {
 
 void NetClientHost::ReleaseSession() noexcept {
     if (session_) {
+        // 통계가 세션의 것이다. World는 남을 수 있고, 거기서 부른 RPC는 Registry가 버린다.
+        calls_.Reset();
+        ForwardCheats(false);
         shared_.diagnostics.Remove(session_->Endpoint());
         session_.Reset();
     }
@@ -425,9 +431,31 @@ void NetClientHost::Receive() noexcept {
 
 void NetClientHost::Send() noexcept {
     if (session_ && !sessionClosed_) {
+        PrepareCalls();
         if (auto sent = session_->Send(tick_); !sent) {
             HandleSocketFailure(sent.Error());
         }
+    }
+}
+
+void NetClientHost::PrepareCalls() noexcept {
+    if (!calls_ || closing_) {
+        return;
+    }
+
+    if (const NetCloseReason failure = calls_->Failure(); failure != NetCloseReason::None) {
+        // 까닭은 그것이 난 자리에서 남겼다.
+        CloseSession(failure, failure == NetCloseReason::ReliableOverflow
+                                  ? "Too many reliable RPCs wait for the server"
+                                  : "This game has no memory for a reliable RPC");
+        return;
+    }
+
+    NetConnection* connection = session_->Connection();
+    calls_->BeginPass(shared_.Replication(), connection == nullptr || connection->IsUnstable());
+    if (connection != nullptr) {
+        NetConnectionSender sender(*connection);
+        calls_->SendMessages(sender);
     }
 }
 
@@ -441,6 +469,7 @@ void NetClientHost::HandleSocketFailure(ErrorCode error) noexcept {
         (void)end_.text.TryAssign(closing_ ? closeText_.View()
                                            : StringView("The network connection failed"));
         sessionClosed_ = true;
+        EndCalls(end_.reason);
     }
 }
 
@@ -452,6 +481,25 @@ void NetClientHost::OnJoinAccepted(const NetJoinAccepted&) noexcept {
 void NetClientHost::OnPlayerStart(const NetPlayerStart& start) noexcept {
     // World는 받은 GameState가 시작한다. 여기서는 플레이어를 시작해도 된다는 것만 적는다.
     start_.Allow(start, session_->Endpoint().NowNs());
+    if (calls_) {
+        calls_->SetStarted();
+    }
+}
+
+bool NetClientHost::WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept {
+    return calls_ && calls_->WriteFrames(packet);
+}
+
+void NetClientHost::OnPacketFate(NetConnection&, const NetPacketFate& fate) noexcept {
+    if (calls_) {
+        calls_->OnPacketFate(fate);
+    }
+}
+
+void NetClientHost::OnMessageDelivered(NetConnection&, uint32 sequence) noexcept {
+    if (calls_) {
+        calls_->OnMessageDelivered(sequence);
+    }
 }
 
 NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
@@ -468,7 +516,8 @@ NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
 NetFrameOutcome NetClientHost::OnMessage(NetConnection&, Span<const uint8> message) noexcept {
     const uint8 kind = message.IsEmpty() ? uint8{0} : message[0];
     if (kind != NetLargeRecordMessageKind && kind != NetLevelBlockMessageKind &&
-        kind != NetLevelClosedMessageKind && kind != NetLevelReloadMessageKind) {
+        kind != NetLevelClosedMessageKind && kind != NetLevelReloadMessageKind &&
+        kind != NetRpcMessageKind) {
         return NetFrameOutcome::Rejected;
     }
 
@@ -513,6 +562,10 @@ void NetClientHost::SettleReceiver() noexcept {
                    ErrorCodeName(stateError_));
         CloseSession(NetCloseReason::ProtocolViolation,
                      "The replicated state of the server cannot be read");
+    } else if (receiver_->Replication().HasRpcOverflow()) {
+        // 까닭은 그것이 난 자리에서 남겼다.
+        CloseSession(NetCloseReason::ReliableOverflow,
+                     "Too many reliable RPCs of the server wait for an object to start");
     } else if (receiver_->Replication().HasTypeMismatch()) {
         WriteRosters();
         CloseSession(NetCloseReason::ContentMismatch,
@@ -520,6 +573,88 @@ void NetClientHost::SettleReceiver() noexcept {
     } else if (!CloseWithoutEssential()) {
         RequestMismatched();
         ReportLevels();
+    }
+}
+
+void NetClientHost::RunStarted() noexcept {
+    if (receiver_ != nullptr) {
+        receiver_->RunRpcs(Stats());
+    }
+}
+
+void NetClientHost::ReleaseReceiver() noexcept {
+    if (receiver_ != nullptr) {
+        receiver_->EndRpcs(Stats(), NetRpcDrop::WorldEnded);
+    }
+
+    calls_.Reset();
+    receiver_ = nullptr;
+    ForwardCheats(false);
+}
+
+void NetClientHost::ForwardCheats(bool enabled) noexcept {
+    if (world_ == nullptr || world_->State() == WorldState::Destroyed) {
+        return;
+    }
+
+    // 배포 빌드와 설정 문맥이 없는 엔진에는 치트가 없다.
+    if (auto* cheats = world_->GetSubsystem<CheatSystem>()) {
+        cheats->SetForwarder(enabled ? this : nullptr);
+    }
+}
+
+Result<void> NetClientHost::SendServerLine(StringView line, StringBuilderBase& out) noexcept {
+    if (line.TrimAscii().IsEmpty() ||
+        !IsNetSessionText(line, PlayerController::MaxServerCommandBytes)) {
+        return out.TryAppendFormat("a line for the server must have 1 to {} bytes and no control "
+                                   "characters\n",
+                                   PlayerController::MaxServerCommandBytes);
+    }
+
+    const auto* gameplay = world_ != nullptr && receiver_ != nullptr
+                               ? world_->GetSubsystem<GameplayWorldSubsystem>()
+                               : nullptr;
+    if (gameplay == nullptr || State() != NetHostState::Started) {
+        return out.TryAppend("this game is not playing on a server yet\n");
+    }
+
+    const auto sent = world_->With<PlayerController>(
+        gameplay->ReceivedPlayerController(),
+        [line](PlayerController& controller) noexcept { controller.SendServerCommand(line); });
+    if (!sent) {
+        return out.TryAppend("the server has not given this game a player controller yet\n");
+    }
+
+    const NetRpcDrop drop = calls_ ? calls_->LastDrop() : NetRpcDrop::Disconnected;
+    return drop == NetRpcDrop::None
+               ? out.TryAppend("sent to the server\n")
+               : out.TryAppendFormat("not sent to the server ({})\n", NetRpcDropName(drop));
+}
+
+void NetClientHost::ReportUnconfirmed() const noexcept {
+    StringBuilder<> names(NetAllocator());
+    (void)calls_->Rpcs().DescribePending(names);
+    if (!names.View().IsEmpty()) {
+        Log::Info(LogNetGame,
+                  "The session ended before the server confirmed these reliable RPCs, {Bytes} "
+                  "bytes: {Rpcs}",
+                  calls_->Rpcs().PendingBytes(), names.View());
+    }
+}
+
+void NetClientHost::EndCalls(NetCloseReason reason) noexcept {
+    ForwardCheats(false);
+    if (calls_) {
+        if (IsAbnormalClose(reason)) {
+            ReportUnconfirmed();
+        }
+
+        calls_->Close();
+    }
+
+    // 닫히기로 한 접속의 RPC로 게임 코드를 돌리지 않는다.
+    if (receiver_ != nullptr) {
+        receiver_->EndRpcs(Stats(), NetRpcDrop::Disconnected);
     }
 }
 
@@ -604,6 +739,8 @@ void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
     }
 
     sessionClosed_ = true;
+    EndCalls(end.reason);
+
     // 응답이 없던 주소면 다음 주소로 간다. 답이 있었으면 다른 주소도 같은 서버다.
     retries_ = end.beforeJoin && end.reason == NetCloseReason::Timeout && !handshakeDone_ &&
                end.handshakeReject == NetRejectReason::None && !closing_ &&
@@ -724,9 +861,28 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
         return Attached::Failure(same.Error());
     }
 
+    auto calls = UniquePtr<NetClientCalls>::TryMake(
+        NetAllocator(), world, *receiver.Value(), *session_, tick_,
+        NetClientRpcsDesc{.settings = settings.rpc,
+                          .worldEpoch = desc.worldEpoch,
+                          .firstPacket = session_->Connection()->NextPacketNumber(),
+                          .placed = &receiver.Value()->Placed()});
+    if (!calls) {
+        return Attached::Failure(calls.Error());
+    }
+
+    // 첫 단계 앞의 부름도 남긴다.
+    receiver.Value()->Replication().RpcLog().BeginPass(settings.logRpc,
+                                                       session_->Endpoint().NowNs());
+    if (auto listening = calls.Value()->TryAttach(); !listening) {
+        return Attached::Failure(listening.Error());
+    }
+
     shared_.diagnostics.SetTickRate(accepted.tickRate);
     world_ = &world;
     receiver_ = receiver.Value().Get();
+    calls_ = Move(calls.Value());
+    ForwardCheats(true);
     return receiver;
 }
 
@@ -759,7 +915,7 @@ void NetClientHost::DetachWorld(GameInstance& game, World& world) noexcept {
     }
 
     world_ = nullptr;
-    receiver_ = nullptr;
+    ReleaseReceiver();
     if (openingWorld_ || leftByGame_) {
         return;
     }
@@ -801,6 +957,8 @@ void NetClientHost::CloseSession(NetCloseReason reason, StringView text) noexcep
         closing_ = true;
         closeReason_ = reason;
         (void)closeText_.TryAssign(text);
+        EndCalls(reason);
+
         session_->Disconnect(reason, text);
     }
 }

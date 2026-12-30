@@ -302,6 +302,20 @@ void PrimitiveComponent::SetPhysicsLinearVelocity(const Vec3d& velocity,
     }
 }
 
+Vec3d PrimitiveComponent::CurrentVelocity() const noexcept {
+    if (IsSimulatingPhysics()) {
+        return GetPhysicsLinearVelocity();
+    }
+
+    if (!IsWelded()) {
+        return ComponentVelocity();
+    }
+
+    auto velocity = GetWorld().With<SceneComponent>(
+        weldRoot_, [](SceneComponent& root) noexcept { return root.ComponentVelocity(); });
+    return velocity ? velocity.Value() : Vec3d();
+}
+
 Vec3d PrimitiveComponent::GetPhysicsLinearVelocity() const noexcept {
     // weld면 루트 body 값이다(UE GetBodyInstance() 기본 weld — 7.1.23절).
     Vec3d forwarded = Vec3d::Zero();

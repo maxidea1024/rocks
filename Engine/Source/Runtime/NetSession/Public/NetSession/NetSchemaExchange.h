@@ -78,6 +78,7 @@ enum class NetSchemaDifference : uint8 {
     Changed = 3, // 두 쪽에 다 있지만 해시가 다르다
 };
 
+// 필드 하나나 RPC 하나다.
 struct NetSchemaDiffField {
     StringView name;
     uint32 hash = 0;
@@ -88,11 +89,12 @@ struct NetSchemaDiffType {
     uint64 id = 0;
     // 서버가 모르는 타입(ClientOnly)이면 비어 있다.
     StringView name;
-    // 서버의 필드다. NetSchemaDiff::fields의 [firstField, firstField + fieldCount)다. hasFields가
-    // 거짓이면 싣지 않은 것이고, 필드가 없는 타입과 다르다.
+    // 서버의 필드와 RPC다. NetSchemaDiff::fields의 firstField부터 필드가, 이어서 RPC가 있다.
+    // hasFields가 거짓이면 싣지 않은 것이고, 둘 다 없는 타입과 다르다.
     bool hasFields = false;
     uint32 firstField = 0;
     uint32 fieldCount = 0;
+    uint32 rpcCount = 0;
 };
 
 // 서버의 답이다. 이름은 쓸 때는 타입의 것을, 읽었을 때는 메시지를 가리킨다.
@@ -106,6 +108,10 @@ struct NetSchemaDiff {
 
     Span<const NetSchemaDiffField> FieldsOf(const NetSchemaDiffType& type) const noexcept {
         return fields.View().Slice(type.firstField, type.fieldCount);
+    }
+
+    Span<const NetSchemaDiffField> RpcsOf(const NetSchemaDiffType& type) const noexcept {
+        return fields.View().Slice(usize{type.firstField} + type.fieldCount, type.rpcCount);
     }
 };
 

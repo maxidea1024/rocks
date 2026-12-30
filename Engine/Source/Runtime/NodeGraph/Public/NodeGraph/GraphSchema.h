@@ -103,7 +103,9 @@ public:
     // 도메인 식별이다. 등록 동안 바뀌지 않는다.
     virtual Name Domain() const noexcept = 0;
 
-    // 핀 타입 표다. 등록 동안 바뀌지 않는다.
+    // 핀 타입 표다. 등록 동안 이미 있는 번호의 뜻과 이름은 바뀌지 않는다. 사용자 타입이 있는
+    // 도메인은 노드 종류를 등록하는 스레드에서, 그 종류를 등록하기 전에 끝에 더할 수 있다. 그때
+    // 앞서 받은 Span은 무효가 된다.
     virtual const PinTypeTable& PinTypes() const noexcept = 0;
 
     // 노드 하나의 의미 바이트를 writer에 쓴다(8.4절). writer.WriteNode를 정확히 한 번 부른다.
@@ -371,6 +373,17 @@ public:
     virtual Result<bool> FindPassThroughPins(const GraphReadView& view, const Graph& graph,
                                              const GraphNode& node, Allocator& scratch,
                                              PassThroughPair& out) const noexcept;
+
+    // 다른 에셋에서 복사한 노드를 붙이기 전에 고친다(9.4절 GD-V185 — 예: 비워 두면 자기 에셋을
+    // 뜻하는 필드에 원래 에셋을 적는다). 두 에셋을 모두 알고 서로 다를 때만 AdjustPastedNodes의
+    // 바로 앞에 부른다. nodes는 AdjustPastedNodes의 것과 같고, 고칠 수 있는 것은 properties뿐이다.
+    // 속성을 읽지 못한 노드는 그대로 둔다. 기본은 아무것도 고치지 않는다.
+    //
+    // 인자: sourceAsset은 노드를 복사한 에셋, targetAsset은 붙이는 에셋이다. 오류: 할당
+    // 실패(붙여넣기 전체가 실패한다).
+    virtual Result<void> AdjustForeignNodes(Guid sourceAsset, Guid targetAsset,
+                                            Allocator& allocator,
+                                            Span<GraphNode> nodes) const noexcept;
 };
 
 } // namespace rocks::nodegraph

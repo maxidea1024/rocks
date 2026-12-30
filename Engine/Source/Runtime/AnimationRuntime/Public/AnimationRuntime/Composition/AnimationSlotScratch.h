@@ -1,6 +1,7 @@
 #pragma once
 
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlender.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
@@ -13,9 +14,10 @@ namespace rocks {
 // 수명: 할당기는 이 값보다 오래 살아야 한다. 스레드: 평가 하나가 하나를 쓴다.
 struct AnimationSlotScratch {
     explicit AnimationSlotScratch(Allocator& allocator) noexcept
-        : poses(allocator), component(allocator), baseLocal(allocator), curves(allocator),
-          baseCurves(allocator), blendPoses(allocator), blendCurves(allocator),
-          blendWeights(allocator), boneWeights(allocator), boneWeightRows(allocator) {
+        : poses(allocator), component(allocator), baseLocal(allocator), channels(allocator),
+          baseChannels(allocator), attributeBlender(allocator), blendPoses(allocator),
+          blendCurves(allocator), blendWeights(allocator), boneWeights(allocator),
+          boneWeightRows(allocator) {
     }
 
     // 재생마다 본 수만큼 이어 둔 local pose다.
@@ -23,10 +25,11 @@ struct AnimationSlotScratch {
     Array<Transform3f> component;
     // 가산 클립의 기준 pose다.
     Array<Transform3f> baseLocal;
-    // 재생마다 하나인 커브 묶음이다.
-    Array<CurveSet> curves;
-    CurveSet baseCurves;
-    // 블렌드에 넘기는 목록이다. poses와 curves를 가리킨다.
+    // 재생마다 하나인 커브와 속성이다.
+    Array<PoseChannels> channels;
+    PoseChannels baseChannels;
+    AnimationAttributeBlender attributeBlender;
+    // 블렌드에 넘기는 목록이다. poses와 channels를 가리킨다.
     Array<Span<const Transform3f>> blendPoses;
     Array<const CurveSet*> blendCurves;
     Array<float> blendWeights;

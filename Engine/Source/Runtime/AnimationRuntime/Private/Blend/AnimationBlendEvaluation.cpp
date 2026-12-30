@@ -1,5 +1,6 @@
 #include "../PoseMath.h"
 
+#include <AnimationRuntime/Attributes/ClipAttributeEvaluation.h>
 #include <AnimationRuntime/Blend/AnimationBlendBoneEntries.h>
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
 #include <AnimationRuntime/Blend/AnimationBlendEvaluation.h>
@@ -35,7 +36,16 @@ public:
     Result<void> Curves(const AnimationBlendSamplePlayback& playback, CurveSet& out) noexcept {
         return EvaluateSharedAnimationClipCurves(
             data_.clips.View(), bindings_, data_.samples[playback.sample].clip,
-            playback.travel.endSeconds, out, scratch_.baseCurves);
+            playback.travel.endSeconds, out, scratch_.baseChannels.curves);
+    }
+
+    Result<void> Attributes(const RequiredBones& required,
+                            const AnimationBlendSamplePlayback& playback,
+                            const AnimationAttributeBlendModeTable* modes,
+                            AnimationAttributeSet& out) noexcept {
+        return EvaluateSharedAnimationClipAttributes(
+            required, data_.clips.View(), bindings_, data_.samples[playback.sample].clip,
+            playback.travel.endSeconds, modes, out, scratch_.baseChannels.attributes);
     }
 
 private:
@@ -47,9 +57,11 @@ private:
 // 표본 하나의 본마다의 가중이다(UE BlendPosesTogetherPerBone).
 class SampleBoneWeights {
 public:
-    SampleBoneWeights(float total, Span<const float> boneWeights,
+    SampleBoneWeights(const AnimationBlendPlayer& player,
+                      const AnimationBlendSamplePlayback& playback,
                       Span<const int32> entries) noexcept
-        : total_(total), boneWeights_(boneWeights), entries_(entries) {
+        : total_(playback.weight), boneWeights_(player.BoneWeights(playback.sample)),
+          entries_(entries) {
     }
 
     float Of(uint16 bone) const noexcept {
@@ -109,11 +121,11 @@ Result<void> AnimationBlendScratch::Prepare(const AnimationBlendData& data,
         }
     }
 
-    if (auto reserved = curves.TryReserve(static_cast<uint32>(curveCount)); !reserved) {
+    if (auto reserved = channels.curves.TryReserve(static_cast<uint32>(curveCount)); !reserved) {
         return reserved;
     }
 
-    return baseCurves.TryReserve(static_cast<uint32>(curveCount));
+    return baseChannels.curves.TryReserve(static_cast<uint32>(curveCount));
 }
 
 void EvaluateAnimationBlend(const PoseSkeleton& bones, const RequiredBones& required,
@@ -145,8 +157,8 @@ void EvaluateAnimationBlend(const PoseSkeleton& bones, const RequiredBones& requ
             ConvertToMeshRotation(bones, local, required.Evaluate());
         }
 
-        const animation_blend_evaluation::SampleBoneWeights weights(
-            playback.weight, player.BoneWeights(playback.sample), scratch.boneEntries.View());
+        const animation_blend_evaluation::SampleBoneWeights weights(player, playback,
+                                                                    scratch.boneEntries.View());
         for (const uint16 bone : required.Evaluate()) {
             if (index == 0) {
                 out[bone] = OverwriteWeighted(local[bone], weights.Of(bone));
@@ -181,16 +193,61 @@ Result<void> EvaluateAnimationBlendCurves(const AnimationBlendData& data,
     }
 
     for (usize index = 0; index < count; ++index) {
-        if (auto evaluated = evaluator.Curves(samples[index], scratch.curves); !evaluated) {
+        if (auto evaluated = evaluator.Curves(samples[index], scratch.channels.curves);
+            !evaluated) {
             return evaluated;
         }
 
-        if (auto added = AccumulateCurves(out, scratch.curves, samples[index].weight); !added) {
+        if (auto added = AccumulateCurves(out, scratch.channels.curves, samples[index].weight);
+            !added) {
             return added;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> EvaluateAnimationBlendAttributes(
+    const RequiredBones& required, const AnimationBlendData& data, Span<const ClipBinding> bindings,
+    const AnimationBlendPlayer& player, const AnimationAttributeBlendModeTable* modes,
+    AnimationAttributeSet& out, AnimationBlendScratch& scratch) noexcept {
+    // 전체 가중이 0인 표본도 본별 가중이 남아 있으면 섞는다. 자세와 같다.
+    const Span<const AnimationBlendSamplePlayback> samples = player.Samples();
+    ROCKS_ASSERT(!samples.IsEmpty());
+    animation_blend_evaluation::SampleEvaluator evaluator(data, bindings, scratch);
+    if (samples.Size() == 1) {
+        return evaluator.Attributes(required, samples[0], modes, out);
+    }
+
+    const auto weightsOf = [&](const AnimationBlendSamplePlayback& playback) noexcept {
+        return animation_blend_evaluation::SampleBoneWeights(player, playback,
+                                                             scratch.boneEntries.View());
+    };
+    AnimationAttributeBlender& blender = scratch.attributeBlender;
+    AnimationAttributeSet& sample = scratch.channels.attributes;
+    blender.Begin();
+    for (const AnimationBlendSamplePlayback& playback : samples) {
+        if (auto evaluated = evaluator.Attributes(required, playback, modes, sample); !evaluated) {
+            return evaluated;
+        }
+
+        const auto weights = weightsOf(playback);
+        if (auto added = blender.TryAdd(
+                sample, [&weights](uint16 bone) noexcept { return weights.Of(bone); });
+            !added) {
+            return added;
+        }
+    }
+
+    const auto totalOf = [&](uint16 bone) noexcept {
+        double total = 0.0;
+        for (const AnimationBlendSamplePlayback& playback : samples) {
+            total += AnimationAttributeBlender::CountedWeight(weightsOf(playback).Of(bone));
+        }
+
+        return total;
+    };
+    return blender.TryFinish(totalOf, out);
 }
 
 } // namespace rocks

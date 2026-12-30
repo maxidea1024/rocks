@@ -19,6 +19,8 @@ inline constexpr usize NetMaxSchemaGroups = 8;
 inline constexpr usize NetMaxStateBytes = 64 * 1024;
 // 컨테이너 필드 하나가 가장 클 때의 bit 수 상한이다(2 KiB). 원소가 하나인 Optional에는 걸지 않는다.
 inline constexpr uint64 NetMaxContainerBits = 16 * 1024;
+// RPC의 컨테이너 매개변수의 상한이다(NetRpcMaxLargeBytes).
+inline constexpr uint64 NetMaxArgumentBits = 64 * 1024 * 8;
 // 원소 단위로 복제하는 컨테이너(NetArray·NetList·NetMap·NetSet)의 상한이다. 원소 하나와, 전체를 한
 // 번에 보낼 때의 bit 수다(6.16절).
 inline constexpr uint64 NetMaxKeyedEntryBits = 16 * 1024;
@@ -96,6 +98,9 @@ struct NetSchemaSource {
     // 이 타입의 객체 참조는 복제하는 객체만 가리킨다. 복제하지 않는 것은 레벨에 저장된 것이어도
     // null이다. 붙은 부모처럼, 대상의 자리가 두 쪽에서 같아야 뜻이 있는 필드에 쓴다.
     bool numberedObjects = false;
+    // RPC의 인자다. 한 번 가고 말므로 컨테이너의 상한이 NetMaxContainerBits가 아니라
+    // NetMaxArgumentBits다(8.17절).
+    bool arguments = false;
 };
 
 // 양자화하거나 객체에 쓴 값이 가리킨 대상 하나다(NetReferenceIndex).
@@ -142,6 +147,9 @@ struct NetValueContext {
     // 강한 참조가 있는 필드를 Dequantize할 때 그 값을 가진 객체다(없으면 Fatal). 호출자가 객체의
     // Borrow를 쥔다.
     const RuntimeReferenceOwner* owner = nullptr;
+    // 있으면 상태가 새로 갖는 블록(문자열과 컨테이너)의 byte 수를 더한다. 상대가 보낸 값이 메모리를
+    // 얼마나 쓰는지 셀 때 쓴다.
+    usize* blockBytes = nullptr;
 };
 
 struct NetValueTextOptions {
@@ -188,8 +196,8 @@ public:
         return name_.View();
     }
 
-    // 양쪽 빌드가 같은 배치로 주고받는지 비교하는 값이다. 이름은 들어가지 않는다(그룹 이름은
-    // 들어간다).
+    // 필드의 배치를 줄인 값이다. 이름은 들어가지 않는다(그룹 이름은 들어간다). 두 빌드의 타입을
+    // 견줄 때는 RPC까지 든 NetTypeSchema::Hash를 쓴다.
     const ContentHash& Hash() const noexcept {
         return hash_;
     }

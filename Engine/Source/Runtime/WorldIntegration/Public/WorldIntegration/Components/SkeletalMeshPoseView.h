@@ -7,6 +7,7 @@
 
 namespace rocks {
 
+class AnimationAttributeSet;
 class CurveSet;
 struct SkinnedMeshShared;
 
@@ -21,6 +22,9 @@ struct SkeletalMeshPoseView {
     Span<const uint16> evaluated;
     // 자세와 함께 평가한 커브다. 없으면 nullptr이다.
     const CurveSet* curves = nullptr;
+    // 자세와 함께 평가한 애니메이션 속성이다. 본 번호는 mesh의 것이다. 없으면 nullptr이다. 다른
+    // 메시의 자세를 따르는 메시에도 없다. 본이 달라서 그 메시에서 읽어야 한다.
+    const AnimationAttributeSet* attributes = nullptr;
 
     bool IsReady() const noexcept {
         return static_cast<bool>(mesh);

@@ -80,6 +80,7 @@ using MigrateFn = Result<void> (*)(const NodeMigrationInput&, NodeMigrationResul
 **migration 적용(NG3a).**
 - `GraphMutator::Migrate(source, GraphMigrationReport& report)`: 서술 버전보다 낮은 노드를 그래프 순·노드 순으로 찾아 노드마다 계획하고 바로 적용한다. 다음 노드는 앞 노드를 적용한 상태에서 계획한다(양 끝이 모두 옮겨지는 간선, 여러 노드가 같은 `SinglePerDocument` 종류로 바뀌는 경우 — 먼저 온 노드가 이긴다 — 가 결정적이다). 계획·적용이 실패한 노드(함수 오류·버전 규칙·schema·핀 재정리 실패·단계 상한)는 그 노드의 op만 되돌려 옛 버전으로 두고 보고서에 사유를 적는다. revision을 하나 올리고 원인 Migration 통지 묶음을 보낸다. undo 이력에 넣지 않으므로 그 전에 받은 patch는 모두 낡은 것이 된다(`StaleHandle`). 옮길 노드가 없으면 아무것도 하지 않는다(revision 그대로). bracket이 열려 있으면 `Busy`다.
 - `MigrateGraphDocument(document, layout, registry, report)`: 같은 일을 하는 자유 함수다. 내부에서 임시 `GraphMutator`(새 id를 발급하지 않으므로 늘 실패하는 내부 발급기)를 만들어 `Migrate`를 부르므로 구현은 하나다. 쿠커·headless 열기·commandlet이 쓴다. 그래서 에디터와 쿠커의 결과 바이트·hash가 같다(GT7).
+- `MigratedGraphDocument(document, registry, out)`(개정 90): 저장된 문서를 바꾸지 않는 쪽이 쓴다. 옛 노드가 있으면 `out`에 옮긴 사본을, 없으면 원래 문서를 준다. 배치는 문서의 모양만 담은 것을 안에서 만든다. 쿠킹과 다른 에셋의 서명 읽기가 쓴다. 불변식을 어긴 문서는 그대로 돌려주어 컴파일이 진단하게 한다.
 - 보고서 항목: (그래프, 노드, 옛 종류·버전, 새 종류·버전, 만든 고아 핀 수, 실패 사유 — 성공이면 `None`). 진단 변환은 `GraphDiagnostic`(GD19) 정보·오류 수준이다.
 - **migration 전 노드.** 서술 버전보다 낮은 노드는 핀 목록을 모르는 노드다. GI13은 그 노드의 속성 schema·비활성 허용·동적 핀을 보지 않고, 나머지 불변식 검사는 알 수 없는 종류와 같게 한다(6.3절 GI13 개정). 등록표의 핀 목록 계산(`CollectPins`)도 버전이 서술과 다르면 `NotFound`다. 핀·서술이 필요한 명령(그 노드 쪽 끝의 `Connect`·변환 삽입, `SetNodeProperties`, `SetInputDefault`, `SetEnableState`, `ReorderEdges`)은 `TypeVersion`으로 거부한다. `RemoveNodes`·`Disconnect`·`ResetInputDefault`(핀 목록 없이 값만 지운다 — 알 수 없는 종류와 같다)·`SetLayout`·`MoveNodesToGraph`·`RemoveRetainedPin`과 `InsertEdge`(핀 모르는 끝은 방향만 본다 — 9.4절)는 된다.
 - **붙여넣기.** 조각의 옛 버전 노드는 NG3에서도 진단과 함께 뺀다(`TypeVersion`). 붙여넣기 migration은 문서 밖 노드에 migration 함수를 부를 문맥(`NodeMigrationInput`의 문서·그래프)이 없어서다. 요구가 생기면 붙여넣을 그래프를 문맥으로 하는 계획 도우미를 더한다(9절 6단계·9.4절 개정).
@@ -194,9 +195,9 @@ struct NodeTypeDescriptor {
 
 | 지우는 그래프 | `CanDelete`가 거짓인 노드가 있으면 |
 |---|---|
-| 주인이 있는 도메인 그래프. 주인과 함께 지우든 `RemoveGraph`로 지우든 같다 | 함께 지운다. 상태 그래프의 출력 pose처럼 늘 들어 있기 때문이다 |
+| 도메인 그래프. 주인과 함께 지우든 `RemoveGraph`로 지우든 같고, 주인이 없어도 같다(개정 92) | 함께 지운다. 상태 그래프의 출력 pose나 함수의 시작 노드처럼 늘 들어 있기 때문이다 |
 | 그런 도메인 그래프를 거쳐 닿은 그래프 | 함께 지운다 |
-| 그 밖의 접힌 그래프, 주인이 없는 도메인 그래프 | 지금처럼 `CannotDelete`로 거부한다 |
+| 그 밖의 접힌 그래프 | 지금처럼 `CannotDelete`로 거부한다 |
 
 - `RemoveGraph`: 접힌 그래프는 지금처럼 `GraphReferenced`로 거부한다. 도메인 그래프는 주인이 있어도 지울 수 있다. 전이를 `Custom`에서 다른 방식으로 바꿀 때 전이 그래프만 지운다(UE `AnimStateTransitionNode.cpp:506–517`). 지우면 안 되는 역할은 도메인이 명령을 만들지 않고, 지워졌으면 컴파일러가 오류로 알린다.
 - `AddNode`, `InsertNode`, `MoveNodesToGraph`: 노드를 자기가 가진 그래프 안이나 그 아래에 둘 수 없다(`CollapsedCycle`의 이름을 `OwnerCycle`로 바꾼다). 등록되지 않은 종류와 migration 전 노드도 같다. 목록 끝에도 주인을 따라 올라가 순환이 없는지 다시 본다.

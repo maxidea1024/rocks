@@ -45,6 +45,9 @@ namespace RocksExportSelfTest
 	// 모델 값과 대조하고, settings에 데이터 모델이 없고 추출 전후 덤프가 같은지 본다.
 	void RunAnimationExtraction(TArray<FString>& Errors);
 
+	// 본의 속성(7.1절 10번): 여섯 타입과 사용자 struct를 써서 순서, 타입 이름, 키의 수와 값을 본다.
+	void RunAttributeExtraction(TArray<FString>& Errors);
+
 	// montage와 커브 추출(21.3–21.4절): golden과 같은 내용의 montage를 만들어 트랙·세그먼트(반복, 역재생, 배율 0),
 	// 섹션 연결, 즉시 이벤트, 커브, 클립 참조, 빼는 설정 키를 보고 두 번 추출한 bytes가 같은지 본다.
 	void RunMontageExtraction(TArray<FString>& Errors);
@@ -57,6 +60,13 @@ namespace RocksExportSelfTest
 	// 설정 키, 약한 의존 하나(미리 보기 메시)를 보고, 두 번 추출한 bytes가 같은지와 빈 rig를 본다.
 	void RunIkRigExtraction(TArray<FString>& Errors);
 	void RunIkRetargeterExtraction(TArray<FString>& Errors);
+
+	// Control Rig 추출(28.3절): 작은 rig 둘을 만들어 계층, 변수, 그래프, 올라간 낡은 노드(접은 그래프 안의 것까지), 다른 rig의 함수를
+	// 보고, 조립 rig와 UE가 내놓는 모듈을 추출한다. 두 번 추출한 bytes가 같은지, 원본의 그래프와 패키지가 그대로인지도 본다.
+	void RunControlRigExtraction(TArray<FString>& Errors);
+
+	// rig 노드의 목록(28.3절): 두 번 만든 bytes가 같은지, 낡은 노드와 그 새 노드, 노드와 dispatch의 핀을 본다.
+	void RunRigNodeList(TArray<FString>& Errors);
 
 	// 물리 재질 추출(19.1절): 엔진 기본 물리 재질을 내보내 클래스·1:1 설정 키·SurfaceType 이름·빈 data, 추출 전후 덤프가
 	// 같은지, UPhysicalMaterial 범위 안 분류를 본다.

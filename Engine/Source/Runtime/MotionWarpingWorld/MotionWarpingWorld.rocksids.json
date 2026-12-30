@@ -1,0 +1,243 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpTargetScriptValue::bone",
+      "id": "3d8cddd6175b4431bc60a6d1080050f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpTargetScriptValue::component",
+      "id": "08c0babb1d8b4f83b02825302f6e4b99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpTargetScriptValue::follows",
+      "id": "bc46411d3b364e89a01a84baae701c3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpTargetScriptValue::location",
+      "id": "114bb4e7ff5e490994b7dbe3d2b3b29c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpTargetScriptValue::locationOffset",
+      "id": "bdf23159ee7c4039932874094659fb34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpTargetScriptValue::mode",
+      "id": "8aa71c9811114a569a0d140768d84e24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpTargetScriptValue::name",
+      "id": "f3b9b2e93b974b04be498fc40d45d38c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpTargetScriptValue::offsetSpace",
+      "id": "ea03a9db0e544dc7be9421268fbcde9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpTargetScriptValue::rotation",
+      "id": "77a59c2b5ce74d2db3fd5269c285f1a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpTargetScriptValue::rotationOffset",
+      "id": "c23ba09509914b0fa28b5aee71a8fe4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpWindowInfo::end",
+      "id": "6f2699cc7ee545c2ac43c5cc3fad1b54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpWindowInfo::handle",
+      "id": "721c766dd20a48cf98c1245d0aeb15f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpWindowInfo::isStarting",
+      "id": "ced6792ca4c04a0f88ae3514c8eb07ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpWindowInfo::phase",
+      "id": "763e1b0fda644ef894a2c1838fdfc80d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpWindowInfo::start",
+      "id": "7418b9f875774050a06271c8f5486ff6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpWindowInfo::target",
+      "id": "f7be709da2fd4a8e947cf278d9e0d77c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpingComponent::beforeUpdate",
+      "id": "68e5158136dc4fe6926ec93f5df36f44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpingComponent::drawsWarps",
+      "id": "78aba09116544e75a3892b3561ac0a8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpingComponent::scriptWindowBegan",
+      "id": "1e0c4213652a446f82082196f96397af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpingComponent::scriptWindowEnded",
+      "id": "6fe5c62f04c745cba06d1c517c77661f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpingComponent::usesClipWindows",
+      "id": "807b4202024e4a27a1464267d39577a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpingComponent::windowBegan",
+      "id": "996c0c79bcd6489e8400b6af37608f0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpingComponent::windowEnded",
+      "id": "f9131485d6b149cc97aefd55f2a2bd63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::MotionWarpingComponent::DisableActiveWindows",
+      "id": "d25c51021b164f0e90199ddad3a5a93c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::MotionWarpingComponent::RemoveAllTargets",
+      "id": "147b68fb86824305afb5599b84f8c3dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::MotionWarpingComponent::ScriptHasTarget",
+      "id": "7d33ccd1258243429e3b534cf74efd06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::MotionWarpingComponent::ScriptIsInWindow",
+      "id": "2cfe08218dac41f38c8424b12f266474",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::MotionWarpingComponent::ScriptRemoveTarget",
+      "id": "6eccf000ce434109888dd2243083aa1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::MotionWarpingComponent::ScriptSetTarget",
+      "id": "2bbbbb9672ce4fe6952df49a86facd5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::MotionWarpingComponent::SetDrawsWarps",
+      "id": "5f487c91cf4b49e6865cb5ff1ad80a51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpOffsetSpace",
+      "id": "391fbccedd774f40b2e7ba9d9a6bf175",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpTargetScriptValue",
+      "id": "bf170639b6a74ec6a87bf3b4ff0263e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpWindowInfo",
+      "id": "62a73d4afd6040c495772469575f28b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpingComponent",
+      "id": "21335c05f25a43068586d86b23c60473",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

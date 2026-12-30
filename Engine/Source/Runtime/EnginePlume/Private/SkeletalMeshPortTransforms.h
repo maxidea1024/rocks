@@ -13,9 +13,11 @@ void SkeletalMeshPortReadTransforms(SkeletalMeshPortInstanceData& state, World* 
 
 // 변환 원천으로 지금 변환(행렬 둘·회전·scale)을 채운다. 메시 변환은 componentWorldTransform에
 // tileOffset을 더한 것이다(StaticMesh 포트와 같은 식 — 9.20.5절 "변환").
-void SkeletalMeshPortApplyTransforms(SkeletalMeshPortInstanceData& state) noexcept;
+ROCKS_ENGINEPLUME_API void
+SkeletalMeshPortApplyTransforms(SkeletalMeshPortInstanceData& state) noexcept;
 
 // 지금 변환을 이전 변환 칸 넷에 옮긴다.
-void SkeletalMeshPortKeepPrevious(SkeletalMeshPortInstanceData& state) noexcept;
+ROCKS_ENGINEPLUME_API void
+SkeletalMeshPortKeepPrevious(SkeletalMeshPortInstanceData& state) noexcept;
 
 } // namespace rocks

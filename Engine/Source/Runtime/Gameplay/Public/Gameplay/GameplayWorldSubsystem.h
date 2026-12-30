@@ -10,6 +10,7 @@
 namespace rocks {
 
 class AssetManager;
+class ServerCommandHandler;
 
 // 네트워크 클라이언트 World의 시작 상태다(Docs/Design/EngineRuntime 44.6절).
 enum class ReplicatedBeginPlayState : uint8 {
@@ -49,6 +50,7 @@ struct GameStateRecord {
 struct PlayerControllerRecord {
     ObjectHandle object;
     Vec3d streamingOrigin;
+    uint32 streamingOriginCount = 0;
 };
 
 } // namespace detail
@@ -136,6 +138,16 @@ public:
         return receivedController_;
     }
 
+    // 접속한 사람이 보낸 콘솔 줄을 받을 곳이다. 서버의 네트워크가 건다. null이면 버린다. handler는
+    // 이 World보다 오래 살거나 먼저 뗀다.
+    void SetServerCommandHandler(ServerCommandHandler* handler) noexcept {
+        serverCommands_ = handler;
+    }
+
+    ServerCommandHandler* GetServerCommandHandler() const noexcept {
+        return serverCommands_;
+    }
+
     // 이 World의 GameState다(없으면 null).
     ObjectHandle GameStateHandle() const noexcept {
         return gameState_;
@@ -173,6 +185,7 @@ private:
     uint32 nextJoinedSubsystem_ = 0;
     // Initialize부터 Deinitialize까지 이 Subsystem이 붙은 World다.
     World* world_ = nullptr;
+    ServerCommandHandler* serverCommands_ = nullptr;
     // 클라이언트의 게임 World라 서버의 시작을 기다린다.
     bool waitsForServer_ = false;
     bool populating_ = false;

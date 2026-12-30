@@ -2,6 +2,7 @@
 #include <Core/Move.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Serialization/Archive.h>
+#include <Serialization/OptionalWire.h>
 #include <Serialization/ValueArray.h>
 
 // 노드 속성 Record의 필드 읽기다(Docs/Design/NodeGraph 10.1절, 처음 쓴 곳은
@@ -186,6 +187,36 @@ Result<double> NodePropertyReader::ReadDouble(StringView field, double fallback)
     return value.Value().ReadF64();
 }
 
+Result<Optional<float>> NodePropertyReader::ReadOptionalFloat(StringView field) noexcept {
+    using Read = Result<Optional<float>>;
+    auto found = Find(field);
+    if (!found) {
+        return Read::Failure(found.Error());
+    }
+
+    if (!found.Value()) {
+        return Read::Success(Optional<float>());
+    }
+
+    auto optional = OptionalWireReader::OpenField(*record_, *found.Value(), WireType::F32);
+    if (!optional) {
+        return Read::Failure(optional.Error());
+    }
+
+    Optional<float> value;
+    if (optional.Value().IsSet()) {
+        auto number = optional.Value().Inner().ReadF32();
+        if (!number) {
+            return Read::Failure(number.Error());
+        }
+
+        value = number.Value();
+    }
+
+    auto finished = optional.Value().Finish();
+    return finished ? Read::Success(Move(value)) : Read::Failure(finished.Error());
+}
+
 Result<Guid> NodePropertyReader::ReadGuid(StringView field, Guid fallback) noexcept {
     auto found = Find(field);
     if (!found) {
@@ -314,6 +345,36 @@ Result<void> NodePropertyReader::ReadGuidArray(StringView field, Array<Guid>& ou
 
     for (uint32 index = 0; index < array.Value().Count(); ++index) {
         auto value = array.Value().Elements().ReadGuid();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        if (auto pushed = out.TryPushBack(value.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return array.Value().Finish();
+}
+
+Result<void> NodePropertyReader::ReadDoubleArray(StringView field, Array<double>& out) noexcept {
+    auto found = Find(field);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (!found.Value()) {
+        return Result<void>::Success();
+    }
+
+    auto array = ValueArrayReader::OpenField(*record_, *found.Value(), WireType::F64,
+                                             PropertyFieldMaxElements(*schema_, field));
+    if (!array) {
+        return Result<void>::Failure(array.Error());
+    }
+
+    for (uint32 index = 0; index < array.Value().Count(); ++index) {
+        auto value = array.Value().Elements().ReadF64();
         if (!value) {
             return Result<void>::Failure(value.Error());
         }

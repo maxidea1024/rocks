@@ -1180,6 +1180,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                 ParseFunctions(model, members, qualified, isStruct, Text(node, "tagUsed") == "class" ? "private" : "public", generatedBody);
                 // 생성 setter·getter(ROCKS_SETTER·ROCKS_GETTER — Docs/Design/ChangeNotification.ko.md CN-D13)다.
                 ParseAccessors(model, members, qualified, isStruct);
+                ParseRpcSenders(model, members, qualified, isStruct);
                 if (!isStruct)
                 {
                     ParseUnreflectedFunctions(model, members);

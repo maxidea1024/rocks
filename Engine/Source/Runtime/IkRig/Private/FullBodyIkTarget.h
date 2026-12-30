@@ -4,11 +4,10 @@
 
 namespace rocks {
 
-// 메시에서 찾은 목표 하나다. 캐릭터마다 달라지지 않는다.
+// 목표 하나에서 pose와 상관없는 것이다.
 struct FullBodyIkTarget {
-    // IkBindContext::goals의 번호다.
-    usize goal = 0;
-    uint32 bone = 0;
+    // 표의 노드 번호다(FullBodyIkModel.h).
+    uint32 node = 0;
     // 당기는 막대다. 목표의 본의 풀 부모이고, 맨 위 본이 목표의 본이면 그 본이다.
     usize body = 0;
     // 목표의 본에 막대가 있을 수 있으면 그 번호이고, 없으면 −1이다.
