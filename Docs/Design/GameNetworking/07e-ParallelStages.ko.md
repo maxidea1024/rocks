@@ -88,7 +88,21 @@ NW9의 단계와 시험, 앞뒤로 잰 숫자, 결정과 그 까닭이다. 구�
 - capture는 steady에서 3.9 → 1.45 ms다. 남은 1.45 ms의 대부분은 객체를 빌리는 일과 3걸음(순번과 바뀐 목록)이다. 양자화를 나누어도 일의 합은 한 스레드일 때보다 4분의 1쯤 크다.
 - 켬과 끔, 나누기 앞의 해시가 세 장면 모두 같다.
 - steady에서 한 스레드에 남는 것은 `receive.process` 0.8, prepare 7.1, capture 1.45, apply 2.0으로 11.4 ms쯤이다. 합격선 4 ms까지 남은 것은 거의 prepare와 apply다.
-- **이 장면들은 prepare와 apply의 대표가 아니다.** 부하 시험의 객체는 `SetActorLocation`으로만 움직여 속도가 언제나 0이고, 붙은 객체도 스스로 움직이는 component도 없다. 둘을 설계하기 전에 그런 장면을 부하 시험에 더하고, prepare와 apply 안에서 무엇이 드는지를 표본으로 먼저 잰다. 공통 레코드(7.38절)도 같은 장면으로 재고 정한다.
+- **이 장면들은 prepare의 대표가 아니다.** 객체가 `SetActorLocation`으로만 움직여 속도가 언제나 0이고, 붙은 객체도 스스로 움직이는 component도 없다. 그래서 장면 `mixed`를 더했다(7.34절).
+
+**`mixed`의 기준**(같은 PC와 규모, 세 번씩의 가운데 값, 중앙값 ms): 합 31.1(p99 46.2), **prepare 24.6(p99 37.6)**, capture 1.78(양자화 일의 합 5.7), judge 1.01, apply 1.66, write 1.15. 나눔을 끄면 합 48.6(한 번)이고 해시는 같다. 메모리 155.7 MiB.
+
+prepare는 `steady`의 3.5배다. 300 tick 동안 1 ms마다 뜬 표본에서 네트워크의 게임 스레드 시간(접속과 끝내기를 포함한 전부)에 견준 몫은 이렇다:
+
+| 부분 | `mixed` | `steady` |
+| --- | --- | --- |
+| Actor의 자리 쓰기(`NetPlacementWriter::Update`) | 31% | 32% |
+| 그 가운데 한 번에 쓰는 길(`WriteAtOnce`)과 한 단계씩 읽는 길(`Write`) | 11%, 13% | 22%, 0 |
+| component의 자리 쓰기(`NetComponentWriter::Update`) | 18% | 0 |
+| 거리의 자리 정하기(`NetInterestSource::Finish`) | 9% | 0 |
+| 움직인 것 꺼내기와 받는 쪽이 바뀐 것 따르기(`FollowAudiences`) | 9% | 6% |
+
+자기 시간으로 보면 `World::FindActorRecord`(Actor의 장부를 해시로 찾기) 15%, 객체를 하나씩 빌리고 놓기(`AddBorrow…`·`ReleaseBorrow`) 14%가 가장 크다. 둘 다 같은 객체를 한 패스에 여러 번 다시 찾는 일이다. 접속할 때의 `FindPlayerStart`(전체의 8%)도 앞의 것을 쓰므로 15%가 모두 prepare의 것은 아니다. **나누기 전에 되풀이해서 찾는 일부터 줄인다.** 공통 레코드(7.38절)도 이 장면으로 재고 정한다.
 
 ## 7.44 결정과 까닭
 
