@@ -39,6 +39,10 @@ constexpr StringView StrataFeatureModules[] = {"AssetBrowser",
                                                "LevelMeshBatchingEditor",
                                                "EditorCurves"};
 
+// 기본으로 켜진 엔진 에디터 플러그인의 모듈이다. 기능 모듈 뒤에 싣고, 플러그인을 끈 빌드에서는(모듈
+// 표에 없다) 건너뛴다. 덧붙는 기능이라 싣지 못해도 에디터는 뜬다.
+constexpr StringView StrataPluginModules[] = {"EditorAgent"};
+
 // 에디터가 싣는 엔진 런타임 리플렉션 모듈이다(40.14절 7 — UE 에디터가 엔진 런타임 모듈을 시작
 // 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
 // 갖춰진다. TerrainMaterial은 런타임 모듈이 아니지만 여기서 싣는다: 첫 머티리얼 창과 첫 쿠킹 전에
@@ -81,9 +85,10 @@ constexpr StringView StrataRuntimeModules[] = {
     "WorldStreaming",
 };
 
-// 셸, 런타임, 기능 모듈을 싣는다. loads의 칸은 부르는 쪽이 이 수만큼 잡는다.
+// 셸, 런타임, 기능, 플러그인 모듈을 싣는다. loads의 칸은 부르는 쪽이 이 수만큼 잡는다.
 constexpr usize StrataEditorModuleCount = 1 + Span<const StringView>(StrataRuntimeModules).Size() +
-                                          Span<const StringView>(StrataFeatureModules).Size();
+                                          Span<const StringView>(StrataFeatureModules).Size() +
+                                          Span<const StringView>(StrataPluginModules).Size();
 
 int LoadEditorModules(ModuleLoader& modules, splash::StartupModuleLoads& loads) noexcept {
     loads.Loading(EditorShell::ModuleName);
@@ -118,6 +123,21 @@ int LoadEditorModules(ModuleLoader& modules, splash::StartupModuleLoads& loads) 
                        feature, StringView(featureLoaded.failed), StringView(featureLoaded.stage),
                        StringView(featureLoaded.message));
             return FeatureLoadFailed;
+        }
+    }
+
+    for (const StringView plugin : StrataPluginModules) {
+        if (!modules.State(plugin).HasValue()) {
+            continue;
+        }
+
+        loads.Loading(plugin);
+        const ModuleLoadReport pluginLoaded = modules.Load(plugin);
+        if (!pluginLoaded.IsOk()) {
+            Log::Error(LogRocksStrata,
+                       "The plugin module {Plugin} could not load: {Module} at {Stage}: {Message}",
+                       plugin, StringView(pluginLoaded.failed), StringView(pluginLoaded.stage),
+                       StringView(pluginLoaded.message));
         }
     }
 
