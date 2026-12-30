@@ -45,6 +45,10 @@ __pycache__/
 # Sandbox texture test content (Docs/Design/RenderBase section 18.5 item 7): cook output, locks and caches
 /Programs/Sandbox/TestContent/Saved/
 /Programs/Sandbox/TestContent/Intermediate/
+# Courtyard content (Docs/Design/Ignis 13.3.2): rebuilt by Sources/Sponza, the level tool and bake-lighting
+/Programs/Sandbox/TestContentSponza/Content/
+/Programs/Sandbox/TestContentSponza/Saved/
+/Programs/Sandbox/TestContentSponza/Intermediate/
 # Terrain content: everything that Sources/Terrain/import_terrain.sh imports and the check scripts save
 /Programs/Sandbox/TestContentTerrain/Saved/
 /Programs/Sandbox/TestContentTerrain/Intermediate/

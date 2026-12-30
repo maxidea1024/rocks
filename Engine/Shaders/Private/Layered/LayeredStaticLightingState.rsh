@@ -43,7 +43,7 @@ uint LayeredStaticLightingMarks(uint flags) {
 // 화소의 정적 그림자 채널 넷이다(1 = 빛). 채널을 갖는 표지의 화소만 읽는다. 표지가 없는 화소의 값은 정해지지 않는다.
 float4 LoadLayeredStaticShadows(Texture2DArray<uint> layeredWords, uint marks, uint2 pixel) {
     float4 shadows = float4(1.0, 1.0, 1.0, 1.0);
-    [branch] if ((marks & (GBufferStaticLightingBit | GBufferSingleSampleShadowBit)) != 0u) {
+    [branch] if ((marks & GBufferStaticLightingMarksMask) != 0u) {
         uint width = 0u;
         uint height = 0u;
         uint slices = 0u;
