@@ -606,6 +606,32 @@ public:
 
 void RunD3D12CreateReportProbe(Allocator& allocator) noexcept;
 
+// 이름으로 하나씩 고를 수 있는 렌더러 검사다(--self-test-scenes, Renderer 22.11절).
+struct NamedRendererCheck {
+    const char* name;
+    uint32 (*run)(const char* backend, graphics::Device& device, Allocator& allocator) noexcept;
+};
+
+constexpr NamedRendererCheck NamedRendererChecks[] = {
+    {"HDRCOMPOSITE", &RunHdrCompositeChecks},
+    {"LENSFLARE", &RunPostLensFlareChecks},
+    {"OPTICALFLOW", &RunOpticalFlowChecks},
+    {"FRAMEINTERPOLATION", &RunFrameInterpolationChecks},
+    {"FRAMEGENERATION", &RunFrameGenerationChecks},
+};
+
+uint32 RunNamedRendererChecks(const char* backend, graphics::Device& device,
+                              Allocator& allocator) noexcept {
+    uint32 found = 0;
+    for (const NamedRendererCheck& check : NamedRendererChecks) {
+        if (MaterialSceneSelected(StringView(check.name))) {
+            found += check.run(backend, device, allocator);
+        }
+    }
+
+    return found;
+}
+
 // 한 backend에서 삼각형·사각형을 그려 픽셀을 검사한다.
 void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
                 BackendResult& result,
@@ -674,6 +700,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     }
 
     if (rendererOnly && !RendererChecksSelected()) {
+        failures += RunNamedRendererChecks(name, device, result.triangle.GetAllocator());
         failures +=
             RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
         result.passed = failures == before;
