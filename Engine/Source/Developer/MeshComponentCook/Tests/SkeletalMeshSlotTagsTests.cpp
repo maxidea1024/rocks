@@ -16,6 +16,7 @@
 #include <LevelAssetsEditor/LevelRecordTags.h>
 #include <MeshComponentCook/SkeletalMeshSlotTags.h>
 #include <ObjectSerialization/ObjectRecord.h>
+#include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
@@ -78,9 +79,8 @@ struct SlotTagsScene {
         }
 
         RecordBuilder builder(env.allocator, schema.id, schema.version);
-        const Span<const uint8> bytes(reinterpret_cast<const uint8*>(slot.Data()),
-                                      slot.ByteCount());
-        if (!builder.AddField(field, WireType::String, bytes)) {
+        ArchiveWriter value(env.allocator);
+        if (!value.WriteString(slot) || !builder.AddField(field, WireType::String, value.View())) {
             return false;
         }
 
