@@ -11,7 +11,7 @@ ROCKS_UIWEBBROWSER_API Result<void>
 RegisterWebBrowserTypes(ModuleRegistration& registration) noexcept;
 
 // 웹 페이지를 보여 주는 위젯이다(UE UWebBrowser — Element는 WebBrowserView). 화면에 있는 동안만
-// 페이지가 있고, 화면에서 떼면 닫는다. 웹 엔진 플러그인이 없으면 바탕만 보인다.
+// 페이지가 있고, 화면에서 떼면 닫는다. 웹 페이지 엔진이 없으면 바탕만 보인다.
 //
 // 사용 예:
 //   (void)widget->LoadUrl("https://example.com");

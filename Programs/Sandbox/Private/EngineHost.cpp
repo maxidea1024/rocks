@@ -60,6 +60,7 @@
 #include <UiWorld/UiAssetBrushes.h>
 #include <UiWorld/PlayerScreenUi.h>
 #include <UiWorld/PlayerTouchControls.h>
+#include <WebBrowser/BrowserEngineRegistry.h>
 #include <EngineAudio/AudioEngineHostOptions.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -1796,6 +1797,30 @@ private:
     bool decodersRegistered_ = false;
 };
 
+// 웹 페이지 엔진 자리를 엔진 수명 동안 호스트 서비스에 올린다. WebBrowserChromium 모듈 Startup이
+// 엔진 묶음 시작 때 넣고, HUD가 자기 Application에
+// 잇는다(Docs/Design/UiToolkit/54-WebBrowser.ko.md). AudioHostRegistries와 같은 순서 규칙이다.
+class BrowserHostRegistry {
+public:
+    explicit BrowserHostRegistry(HostServices& services) noexcept
+        : services_(services), registered_(services.Register(browsers_).IsOk()) {
+    }
+
+    ~BrowserHostRegistry() noexcept {
+        if (registered_) {
+            (void)services_.Unregister(browsers_);
+        }
+    }
+
+    BrowserHostRegistry(const BrowserHostRegistry&) = delete;
+    BrowserHostRegistry& operator=(const BrowserHostRegistry&) = delete;
+
+private:
+    HostServices& services_;
+    web::BrowserEngineRegistry browsers_;
+    bool registered_ = false;
+};
+
 // 소리를 실제 시간이 아니라 프레임에 맞춰 렌더하는 오디오 엔진 선택이다(`--capture-audio`와
 // `--fixed-frame-delta`). 장치를 열지 않고 HostLoopBridge가 프레임마다 한 프레임 길이만큼 돌린다.
 // 엔진보다 먼저 선언해 엔진 뒤에 소멸한다.
@@ -1998,6 +2023,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi"),
         MakeSubsystemType<LocalPlayerSubsystem, PlayerTouchControls>("PlayerTouchControls")};
     AudioHostRegistries audioRegistries(modules.Services());
+    BrowserHostRegistry browserRegistry(modules.Services());
     CookedShaderAttachment cooked(shaders::Host());
     UniquePtr<platform::Window> window;
     UniquePtr<platform::GamepadBackend> gamepads;

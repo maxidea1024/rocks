@@ -11,7 +11,8 @@ struct BrowserDesc {
     bool transparent = false;
 };
 
-// 웹 페이지 엔진이다(UE IWebBrowserSingleton). 플러그인이 구현한다. 프로세스에 하나다.
+// 웹 페이지 엔진이다(UE IWebBrowserSingleton). 엔진 모듈(WebBrowserChromium)이 구현한다. 프로세스에
+// 하나다.
 //
 // 스레드: 게임 lane에서만 쓴다.
 class BrowserEngine {

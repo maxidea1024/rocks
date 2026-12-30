@@ -6,13 +6,16 @@ public static partial class PolicyChecks
 {
     /// <summary>
     /// 플랫폼 진입점을 직접 정의해도 되는 파일이다. Launch의 진입점 매크로 정의와, Rocks를 내장한 호스트를 흉내 내는 시험 실행 파일
-    /// (호스트가 자기 진입점에서 RunEmbeddedApplication을 부른다)뿐이다. 새 예외는 이유와 함께 여기에 더한다.
+    /// (호스트가 자기 진입점에서 RunEmbeddedApplication을 부른다), 엔진 없이 따로 빌드하는
+    /// 서드파티 묶음의 프로그램뿐이다. 새 예외는 이유와 함께 여기에 더한다.
     /// </summary>
     public static readonly IReadOnlyList<string> ProcessEntryPointExceptions =
     [
         "Core/Source/Runtime/Launch/Public/Launch/EntryPoint.h",
         "Programs/LaunchTests/Private/Win64/EmbeddedHost.cpp",
         "Programs/LaunchTests/Private/Posix/EmbeddedHost.cpp",
+        // CEF 묶음과 함께 오프라인으로 빌드하는 Chromium 자식 프로세스 프로그램이다. 엔진을 링크하지 않는다.
+        "Engine/Source/ThirdParty/Cef/Build/RocksWebHelper.cpp",
     ];
 
     // 진입점 이름이다(TCHAR 매크로 형태 _tmain·_tWinMain 포함).

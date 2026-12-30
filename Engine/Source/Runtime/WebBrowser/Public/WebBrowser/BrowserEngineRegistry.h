@@ -5,9 +5,9 @@
 
 namespace rocks::web {
 
-// 호스트가 HostServices에 올리는 웹 페이지 엔진 자리다(TemporalUpscalerRegistry와 같은 꼴). 엔진
-// 플러그인의 Startup이 넣고 Shutdown이 뺀다. 화면 호스트는 모듈을 띄운 뒤 Engine으로 읽어
-// WebBrowserPresenter를 붙이고, 모듈을 내리기 전에 Application을 닫는다.
+// 호스트가 HostServices에 올리는 웹 페이지 엔진 자리다(TemporalUpscalerRegistry와 같은 꼴).
+// 엔진 모듈(WebBrowserChromium)의 Startup이 넣고 Shutdown이 뺀다. 화면 호스트는 모듈을 띄운 뒤
+// Engine으로 읽어 WebBrowserPresenter를 붙이고, 모듈을 내리기 전에 Application을 닫는다.
 //
 // 스레드: 로더 스레드에서만 쓴다(HostServices 계약).
 //
@@ -15,7 +15,7 @@ namespace rocks::web {
 //   // 호스트:
 //   web::BrowserEngineRegistry browsers;
 //   (void)loader.Services().Register(browsers);
-//   // 플러그인 Startup:
+//   // 엔진 모듈 Startup:
 //   if (auto* browsers = context.Services().Find<web::BrowserEngineRegistry>()) {
 //       claimed_ = browsers->Claim(engine_);
 //   }
@@ -38,7 +38,7 @@ public:
         }
     }
 
-    // 넣은 엔진이다. 플러그인이 없으면 nullptr이다.
+    // 넣은 엔진이다. 엔진 모듈이 없으면 nullptr이다.
     BrowserEngine* Engine() const noexcept {
         return engine_;
     }

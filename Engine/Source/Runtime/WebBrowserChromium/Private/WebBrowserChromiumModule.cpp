@@ -5,7 +5,7 @@
 #include <ModuleLoader/ModuleStartContext.h>
 #include <WebBrowser/BrowserEngineRegistry.h>
 
-#include "ChromiumEngine.h"
+#include "ChromiumFactory.h"
 #include "ChromiumLog.h"
 
 namespace rocks::web {
@@ -17,23 +17,35 @@ namespace {
 class WebBrowserChromiumModule final : public ModuleImplementation {
 public:
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        registry_ = context.Services().Find<BrowserEngineRegistry>();
-        if (registry_ != nullptr && !registry_->Claim(engine_)) {
-            Log::Warning(LogWebBrowserChromium,
-                         "Another module already provides web pages; Chromium is not registered");
-            registry_ = nullptr;
+        BrowserEngineRegistry* const registry = context.Services().Find<BrowserEngineRegistry>();
+        if (registry == nullptr) {
+            return Result<void>::Success();
         }
 
+        auto engine = MakeChromiumEngine(allocator_);
+        if (!engine) {
+            return engine.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                         : Result<void>::Failure(engine.Error());
+        }
+
+        if (!registry->Claim(*engine.Value())) {
+            Log::Warning(LogWebBrowserChromium,
+                         "Another module already provides web pages; Chromium is not registered");
+            return Result<void>::Success();
+        }
+
+        engine_ = Move(engine.Value());
+        registry_ = registry;
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
         if (registry_ != nullptr) {
-            registry_->Release(engine_);
+            registry_->Release(*engine_);
             registry_ = nullptr;
         }
 
-        engine_.Shutdown();
+        engine_.Reset();
     }
 
     bool SupportsUnload() const noexcept override {
@@ -42,7 +54,7 @@ public:
 
 private:
     SystemAllocator allocator_;
-    ChromiumEngine engine_{allocator_, {}};
+    UniquePtr<BrowserEngine> engine_;
     BrowserEngineRegistry* registry_ = nullptr;
 };
 
