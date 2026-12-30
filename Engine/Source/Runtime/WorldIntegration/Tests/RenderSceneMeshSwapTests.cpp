@@ -66,6 +66,12 @@ struct SwapRig : LodRig {
                Changes(frame).sectionStateUpdates.IsEmpty();
     }
 
+    // 물체 하나를 x로 옮기는지다.
+    static bool MovesTo(const RenderSceneFrame& frame, double x) noexcept {
+        return Changes(frame).transforms.Size() == 1 &&
+               Changes(frame).transforms[0].localToWorld.At(3, 0) == x;
+    }
+
     // instance의 메시만 바꾸는지다.
     bool SwapsInstance(const RenderSceneFrame& frame) const noexcept {
         return Swaps(frame) && Changes(frame).meshUpdates[0].id == instance;
@@ -122,6 +128,7 @@ TEST(WorldIntegration_MeshSwapCarriesNewValues) {
     REQUIRE(Changes(frame).meshRemoves.Size() == 1);
     CHECK(Changes(frame).meshRemoves[0] == rig.firstMesh);
     rig.connection->Commit(true);
+    REQUIRE(rig.Run(1));
     CHECK(rig.Users(MeshAsset) == 1 && rig.Users(SwapSecondMaterial) == 1);
 
     REQUIRE(rig.ForceLod(2));
@@ -132,6 +139,7 @@ TEST(WorldIntegration_MeshSwapCarriesNewValues) {
     REQUIRE(rig.Frame(frame));
     CHECK(Changes(frame).meshRemoves.Size() == 1 && Changes(frame).materialRemoves.Size() == 1);
     rig.connection->Commit(true);
+    REQUIRE(rig.Run(1));
     CHECK(rig.Users(MeshAsset) == 1 && rig.Users(SwapSecondMaterial) == 0);
     CHECK(rig.Draws(2) && rig.Quiet());
 }
@@ -191,7 +199,8 @@ TEST(WorldIntegration_MeshSwapKeepsValuesSentWhileWaiting) {
     CHECK(rig.Draws(1) && rig.Quiet());
 }
 
-// packet을 만든 뒤 받아들여지기 전에 바뀐 이동과 선택은 다음 packet이 같은 행에 싣는다.
+// packet을 만든 뒤 받아들여지기 전에 바뀐 이동과 velocity 지우기, 선택은 다음 packet이 같은 행에
+// 싣는다.
 TEST(WorldIntegration_MeshSwapKeepsChangesMadeBeforeCommit) {
     constexpr double MovedX = 45.0;
     SwapRig rig;
@@ -200,6 +209,10 @@ TEST(WorldIntegration_MeshSwapKeepsChangesMadeBeforeCommit) {
     REQUIRE(rig.Frame(frame));
     REQUIRE(rig.SwapsInstance(frame));
     REQUIRE(rig.MoveTo(MovedX));
+    REQUIRE(rig.Static([](StaticMeshComponent& mesh) noexcept {
+        mesh.ResetSceneVelocity();
+        return true;
+    }));
     rig.scene->SetEditorSelection(rig.component, EditorSelectionMark::Selected);
     rig.connection->Commit(true);
 
@@ -208,6 +221,7 @@ TEST(WorldIntegration_MeshSwapKeepsChangesMadeBeforeCommit) {
     REQUIRE(Changes(frame).transforms.Size() == 1 && Changes(frame).flagUpdates.Size() == 1);
     CHECK(Changes(frame).transforms[0].id == rig.instance);
     CHECK(Changes(frame).transforms[0].localToWorld.At(3, 0) == MovedX);
+    CHECK(Changes(frame).transforms[0].teleport);
     CHECK(Changes(frame).flagUpdates[0].id == rig.instance);
     rig.connection->Commit(true);
     CHECK(rig.Quiet());
@@ -357,18 +371,92 @@ TEST(WorldIntegration_MeshSwapRecoversFailedMaterial) {
     REQUIRE(Changes(frame).meshUpdates[0].sectionMaterials.Size() == 2);
     CHECK(!Changes(frame).meshUpdates[0].sectionMaterials[1].IsNull());
     rig.connection->Commit(true);
-    CHECK(rig.Draws(1) && rig.Quiet());
+    CHECK(rig.Draws(1) && rig.Quiet() && rig.Quiet());
     CHECK(rig.Users(MeshAsset) == 1 && rig.Users(SwapSecondMaterial) == 1);
+}
+
+// 한 점 그림자 CVar는 교체를 기다리는 동안 화면의 행에 가고, 교체를 싣는 packet에서 바뀌면 교체가
+// 싣는다. 거부되면 다음 교체가 다시 싣는다.
+TEST(WorldIntegration_MeshSwapCarriesSingleSampleShadow) {
+    constexpr uint32 SingleSample = render::RenderInstanceSingleSampleStationaryShadow;
+    const StringView name = "render.shadow.force_single_sample_stationary";
+    SwapRig rig;
+    SettingsFixture settings(rig.allocator, rig.types);
+    REQUIRE(settings.ready && rig.Show());
+    rig.resources.waitingLod = 1;
+    REQUIRE(rig.ForceLod(1) && rig.Quiet());
+    REQUIRE(settings.Assign(name, "true"));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(KeepsInstances(frame) && Changes(frame).flagUpdates.Size() == 1);
+    CHECK(Changes(frame).flagUpdates[0].id == rig.instance);
+    CHECK((Changes(frame).flagUpdates[0].flags & SingleSample) != 0);
+    rig.connection->Commit(true);
+
+    rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    REQUIRE(settings.Assign(name, "false"));
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(rig.SwapsInstance(frame));
+        CHECK(SwapRig::SendsNoValues(frame));
+        CHECK((Changes(frame).meshUpdates[0].flags & SingleSample) == 0);
+        rig.connection->Commit(accepted);
+    }
+
+    CHECK(rig.Draws(1) && rig.Quiet());
+}
+
+// picking 결과의 섹션 번호는 그 프레임이 그린 LOD의 것이다. 결과가 오는 사이 메시가 바뀌면 id가
+// 같아도 버린다. 교체를 실은 packet의 결과는 새 LOD의 것이고, 거부된 packet은 메시를 바꾸지 않는다.
+TEST(WorldIntegration_MeshSwapPickKnowsItsLod) {
+    SwapRig rig;
+    REQUIRE(rig.Show());
+    RenderSceneSubsystem& scene = *rig.scene;
+    REQUIRE(scene.NoteEditorPickFrame(1));
+    CHECK(scene.FindPickedInstanceLod(1, rig.instance) == 0u);
+    CHECK(!scene.FindPickedInstanceLod(0, rig.instance).HasValue());
+    CHECK(!scene.FindPickedInstanceLod(2, rig.instance).HasValue());
+    CHECK(!scene.FindPickedInstanceLod(1, render::RenderInstanceId{}).HasValue());
+
+    REQUIRE(rig.ForceLod(1));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(rig.SwapsInstance(frame));
+    REQUIRE(scene.NoteEditorPickFrame(2));
+    rig.connection->Commit(false);
+    CHECK(scene.FindPickedInstanceLod(1, rig.instance) == 0u);
+
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(rig.SwapsInstance(frame));
+    REQUIRE(scene.NoteEditorPickFrame(3));
+    rig.connection->Commit(true);
+    CHECK(!scene.FindPickedInstanceLod(1, rig.instance).HasValue());
+    CHECK(scene.FindPickedInstanceLod(3, rig.instance) == 1u);
+    // 그 뒤의 프레임은 메시를 바꾸지 않았다.
+    REQUIRE(rig.Quiet() && scene.NoteEditorPickFrame(4) && rig.Quiet());
+    CHECK(scene.FindPickedInstanceLod(3, rig.instance) == 1u);
+    CHECK(scene.FindPickedInstanceLod(4, rig.instance) == 1u);
 }
 
 // 바꾸는 프레임의 어느 할당이 실패해도 다음 프레임들이 바꾸고, 잡은 것을 남기지 않는다.
 TEST(WorldIntegration_MeshSwapRecoversFromAllocationFailure) {
+    constexpr double MovedX = 25.0;
     uint64 attempt = 1;
     for (bool failed = true; failed && attempt < MaxFailedAttempts; ++attempt) {
         SwapRig rig;
         REQUIRE(rig.Show() && rig.ForceLod(1));
-        failed = rig.FailingFrame(attempt);
-        REQUIRE(rig.Run(RecoveryFrames));
+        // 실패한 packet의 이동도 잃지 않는다.
+        REQUIRE(rig.MoveTo(MovedX));
+        RenderSceneFrame frame;
+        failed = rig.FailingFrame(attempt, frame);
+        bool hasMoved = !frame.packets.IsEmpty() && SwapRig::MovesTo(frame, MovedX);
+        for (int32 round = 0; round < RecoveryFrames; ++round) {
+            REQUIRE(rig.ViewFrame(frame));
+            hasMoved = hasMoved || SwapRig::MovesTo(frame, MovedX);
+            rig.connection->Commit(true);
+        }
+
+        CHECK(hasMoved);
         CHECK(rig.scene->LivePrimitives() == 1 && rig.scene->PendingPrimitives() == 0);
         CHECK(rig.Users(MeshAsset) == 1 && rig.Users(SwapSecondMaterial) == 1);
         CHECK(rig.resources.lastMeshKey.lod == 1);

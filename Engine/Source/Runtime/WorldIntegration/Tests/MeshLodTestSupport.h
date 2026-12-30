@@ -106,10 +106,18 @@ struct LodRig : SceneRig {
 
     // 장면이 하는 attempt번째 할당 하나가 실패하는 프레임이다. 그만큼 할당하지 않았으면 거짓이다.
     bool FailingFrame(uint64 attempt) noexcept {
-        failOnAttempt = attempt;
         RenderSceneFrame frame;
-        if (ViewFrame(frame)) {
-            connection->Commit(true);
+        return FailingFrame(attempt, frame);
+    }
+
+    // 위와 같고, 보낸 packet을 준다. 만들지 못했으면 비어 있다.
+    bool FailingFrame(uint64 attempt, RenderSceneFrame& frame) noexcept {
+        failOnAttempt = attempt;
+        // 호스트는 만들지 못한 packet도 거부된 것으로 알린다.
+        const bool built = ViewFrame(frame);
+        connection->Commit(built);
+        if (!built) {
+            frame = RenderSceneFrame{};
         }
 
         failOnAttempt = 0;

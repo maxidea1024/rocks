@@ -83,6 +83,7 @@ void RenderSceneSubsystem::CompleteMeshSwap(uint32 index) noexcept {
     primitive.addSent = true;
     primitive.predecessor = NoPrimitive;
     primitive.canRestorePredecessor = false;
+    primitive.meshBuild = changesBuilt_;
 
     // 행에 있는 것은 옛 프리미티브가 보낸 것이다. 아직 보내지 못한 변경도 이어받는다.
     primitive.transformDirty = former.transformDirty;
@@ -93,6 +94,17 @@ void RenderSceneSubsystem::CompleteMeshSwap(uint32 index) noexcept {
     primitive.selectionSent = primitive.selectionInFlight;
     primitive.sectionRevisionSent = primitive.sectionRevisionInFlight;
     primitive.visibilityRevisionSent = primitive.visibilityRevisionInFlight;
+
+    // 페이지의 텍스처 기록도 이어 쓴다. 새로 만들면 텍스처가 선명해진 것으로 보여 페이지를 다시
+    // 그린다. 쓰는 텍스처는 다음 Prepare가 새 메시로 고쳐 적는다.
+    const bool pagesMoved = primitive.pageTextures.moved;
+    primitive.pageTextures = former.pageTextures;
+    primitive.pageTextures.moved = primitive.pageTextures.moved || pagesMoved;
+    primitive.pageTextures.usesDirty = true;
+    primitive.pageLods = former.pageLods;
+    primitive.pageLodsSent = former.pageLodsSent;
+    primitive.drawsPages = former.drawsPages;
+    former.pageTextures = TextureUserRecord{};
 
     // 옛 메시와 머티리얼은 다음 Prepare가 놓는다. id는 더 갖지 않는다.
     former.instance = render::RenderInstanceId{};

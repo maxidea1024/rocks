@@ -890,6 +890,15 @@ RenderSceneSubsystem::FindInstanceLod(render::RenderInstanceId instance) const n
     return found != nullptr ? Optional<uint32>(found->mesh.lod) : NullOpt;
 }
 
+Optional<uint32>
+RenderSceneSubsystem::FindPickedInstanceLod(uint64 frame,
+                                            render::RenderInstanceId instance) const noexcept {
+    const VisualizerPickFrame* noted = FindPickFrame(frame);
+    const Primitive* found = noted != nullptr ? FindInstance(instance) : nullptr;
+    return found != nullptr && found->meshBuild <= noted->build ? Optional<uint32>(found->mesh.lod)
+                                                                : NullOpt;
+}
+
 Optional<ObjectHandle>
 RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance,
                                     render::EditorPickInstanceSlot slot) const noexcept {
@@ -1838,6 +1847,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return Result<void>::Success();
     }
 
+    ++changesBuilt_;
     // 새 인스턴스를 이번에 보내는 것마다 대신하던 옛 인스턴스의 제거를 함께 싣는다.
     for (Primitive& primitive : primitives_) {
         primitive.removeInFlight = false;

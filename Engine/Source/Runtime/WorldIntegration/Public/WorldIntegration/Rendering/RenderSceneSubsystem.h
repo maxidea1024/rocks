@@ -330,8 +330,17 @@ public:
     // 가린다.
     //
     // 사용 예(섹션 클릭 — 앞 LOD의 답은 버린다):
-    //   if (scene->FindInstanceLod(instance) == shownLod) { select(section); }
+    //   if (scene->FindInstanceLod(instance) == shownLod) { ... }
     Optional<uint32> FindInstanceLod(render::RenderInstanceId instance) const noexcept;
+    // frame의 picking이 본 그 인스턴스의 메시 LOD다. LOD가 바뀌어도 인스턴스 id는 그대로일 수
+    // 있어(EngineRuntime 30.9.7절), 늦게 온 결과의 섹션 번호는 FindInstanceLod로 가릴 수 없다. 그
+    // 프레임 뒤에 메시가 바뀌었거나, 그 프레임을 모르거나(NoteEditorPickFrame), 인스턴스가
+    // 지워졌으면 비어 있다. 그런 결과의 섹션 번호는 버린다.
+    //
+    // 사용 예(섹션 클릭):
+    //   if (scene->FindPickedInstanceLod(result.frame, instance) == shownLod) { select(section); }
+    Optional<uint32> FindPickedInstanceLod(uint64 frame,
+                                           render::RenderInstanceId instance) const noexcept;
     // 지형 id(EditorPickResult::terrains — 45.2.13절 TNR1e)의 지형 component다. 규칙은
     // FindComponent와 같다. AddComponent가 null handle로 넣은 지형은 비어 있다.
     Optional<ObjectHandle> FindTerrainComponent(render::RenderTerrainId terrain) const noexcept;
@@ -340,9 +349,10 @@ public:
     // (BuildSimpleElements — 칸 + 1이 EditorPickMaxElementProxies를 넘는 칸은 0, Warning 한 번).
     // 호스트가 picking 요청을 실은 packet의 프레임 번호(FrameTicket::FrameNumber)로 이 함수를
     // 부르면 마지막 BuildFrame이 id를 매긴 때의 칸 → 컴포넌트 테이블(요소를 낸 칸만)을
-    // 고리(VisualizerPickFrameCount칸 — 차면 가장 오래된 것을 버린다)에 남긴다. 그 packet의
-    // BuildFrame 뒤, 다음 BuildFrame 전에 부른다(사이에 World가 바뀌어도 테이블은 빌드 때 것이다).
-    // 오류: 프레임 0 InvalidArgument, 테이블 할당 실패(그 프레임 결과의 요소는 찾지 못한다 —
+    // 고리(VisualizerPickFrameCount칸 — 차면 가장 오래된 것을 버린다)에 남긴다. 어느 packet의
+    // 메시를 보았는지도 남긴다(FindPickedInstanceLod). 그 packet의 BuildFrame 뒤, 다음 BuildFrame
+    // 전에 부른다(사이에 World가 바뀌어도 테이블은 빌드 때 것이다).
+    // 오류: 프레임 0 InvalidArgument, 테이블 할당 실패(그 프레임 결과의 요소와 LOD는 찾지 못한다 —
     // 호출자가 Warning).
     //
     // 사용 예(Strata 클릭 — BuildFrame 뒤 packet.editorPicks를 실은 프레임):
@@ -665,6 +675,8 @@ private:
         // 이번 packet에 메시 교체를 실었다. 앞은 행을 물려받을 것이고 뒤는 물려줄 것이다.
         bool swapInFlight = false;
         bool swapOutInFlight = false;
+        // 이 행의 메시를 마지막으로 교체한 packet의 차례다(changesBuilt_, 0 = 교체한 적 없음).
+        uint64 meshBuild = 0;
         // 장면 인스턴스의 종류다(AddPrimitive가 컴포넌트 형으로 정한다).
         render::RenderInstanceKind kind = render::RenderInstanceKind::StaticMesh;
         RenderMeshKey mesh{};
@@ -1555,8 +1567,12 @@ private:
         }
 
         uint64 frame = 0;
+        // 그 프레임의 packet을 만든 차례다(changesBuilt_).
+        uint64 build = 0;
         Array<ObjectHandle> components;
     };
+
+    const VisualizerPickFrame* FindPickFrame(uint64 frame) const noexcept;
 
     Array<VisualizerPickFrame> visualizerPickFrames_;
     // 마지막 BuildVisualizerElements가 id를 매긴 때의 칸 → 컴포넌트다(요소를 낸 칸만 — 아니면
@@ -1583,6 +1599,8 @@ private:
     HashMap<ObjectHandle, EditorSelection> editorSelections_;
     EditorSelectionOutlineIds editorOutlines_;
     HashMap<ObjectHandle, EditorSections> editorSections_;
+    // BuildChanges를 부른 횟수다. 늦게 온 picking 결과가 본 메시를 가린다.
+    uint64 changesBuilt_ = 0;
     uint64 selectionSerial_ = 0;
     uint64 selectionSerialInFlight_ = 0;
     uint64 selectionSerialSent_ = 0;

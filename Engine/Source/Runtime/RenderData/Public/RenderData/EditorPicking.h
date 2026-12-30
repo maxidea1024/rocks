@@ -116,8 +116,9 @@ struct EditorPickResult {
     Array<RenderTerrainId> terrains;
     // 그 칸 인스턴스의 렌더 메시 섹션 번호다(49.10절 SP-RN2d — UE HActor::SectionIndex). Point:
     // instances와 같은 칸 수의 지도(섹션이 없으면 EditorPickNoSection, 비면 섹션 자료 없음), Rect:
-    // 늘 비었다. 렌더 메시는 LOD 하나라 LOD 번호는 없다. 결과가 오는 사이 LOD가 바뀌면 인스턴스가
-    // 다시 추가돼 generation이 다르므로 옛 섹션 번호를 쓰지 않는다.
+    // 늘 비었다. 렌더 메시는 LOD 하나라 LOD 번호는 없다. 결과가 오는 사이 LOD가 바뀌어도 인스턴스
+    // id는 그대로일 수 있다. 번호가 어느 LOD의 것인지는 렌더 장면이 frame으로 가린다
+    // (RenderSceneSubsystem::FindPickedInstanceLod).
     //
     // 사용 예(클릭한 자리의 섹션 — 가운데 칸):
     //   const usize center = static_cast<usize>(clickY - result.origin.y) * result.size.x +

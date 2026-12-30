@@ -177,9 +177,10 @@ TEST(MeshPreview_ClickIgnoresPreviousLod) {
     REQUIRE(bench.Answer(renderer.body, 1));
     CHECK(state.HighlightedSlot() == 2u && state.Lod() == 1);
 
-    // 답이 오는 사이 새 LOD로 바뀌면 답의 인스턴스는 이미 없다. 빈 곳을 누른 것이 아니다.
+    // 답이 오는 사이 새 LOD로 바뀌면 답은 앞 LOD의 것이다. 빈 곳을 누른 것이 아니다.
     const render::RenderInstanceId previous = renderer.body;
     bench.Click();
+    REQUIRE(bench.Send());
     renderer.resources.waitingLod = NumericLimits<uint32>::Max();
     REQUIRE(renderer.Frame() && renderer.adds == 2u && renderer.body != previous);
     REQUIRE(bench.Answer(previous, 1));

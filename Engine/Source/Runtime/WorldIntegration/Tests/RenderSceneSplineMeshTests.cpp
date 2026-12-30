@@ -401,6 +401,16 @@ TEST(WorldIntegration_RenderSceneSplineMeshSwapKeepsCurve) {
     REQUIRE(rig.Step());
     CHECK(rig.KeepsInstance() && rig.Changes().splineMeshUpdates.IsEmpty());
 
+    // 새 LOD를 기다리는 동안 휜 곡선은 화면의 행에 가고, 바꿀 때 다시 보내지 않는다.
+    rig.resources.waitingLod = 1;
+    REQUIRE(rig.Edit(force(1)) && rig.Step() && rig.KeepsInstance());
+    REQUIRE(rig.Bend(950.0) && rig.Step());
+    REQUIRE(rig.KeepsInstance() && rig.Changes().splineMeshUpdates.Size() == 1);
+    CHECK(rig.Matches());
+    rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    REQUIRE(rig.Step() && rig.Changes().meshUpdates.Size() == 1);
+    CHECK(rig.Changes().splineMeshUpdates.IsEmpty() && rig.Matches());
+
     // packet을 만든 뒤 휜 곡선은 메시를 바꾼 행에 다음 packet으로 간다.
     REQUIRE(rig.Edit(force(0)) && rig.Frame(rig.frame));
     REQUIRE(rig.Changes().meshUpdates.Size() == 1 && rig.Receive());
