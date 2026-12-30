@@ -363,4 +363,4 @@ MXD17·MXD18의 구현 규칙이다. 나누어 만든다: a) 메시 파일 읽�
    - MeshTools(EngineTests): 새 LOD와 있는 LOD, 생성 LOD를 원본으로 바꿈, 슬롯 이름 맞추기와 새 슬롯, 섹션 정보 옮기기, 다른 LOD가 그대로임, 본 검사 넷, 본 번호 바꾸기, 천 다시 붙이기와 빼기, 프로필 옮기기와 빼기, LOD 수 상한, 스킨 LOD가 생성 LOD로 판정되지 않음.
    - AssetDatabase: `.gltf`와 외부 버퍼, 없는 버퍼, 등록 없는 확장자, 루트 밖 파일.
    - EditorMesh: 원본 bulk 두기와 떼기, 할당 실패마다 메시와 실행 취소 기록이 그대로(되돌리기는 창이 연 Transaction의 취소가 맡는다), 콤보 글(정적·스킨)과 첫 항목, 기록이 있을 때 묻지 않음, 파일이 없을 때 물음, 취소, 묻는 동안 LOD가 지워짐, 실행 취소와 다시 하기, 파일 이름 칸, 스킨 단추의 켜짐과 도움말, "+ LODs"의 건너뛰기·일부 실패·취소.
-   - self-test: LOD Import 콤보를 펼친 캡처(`StaticMeshLodImportMenu.ppm`)와, 만든 glTF로 LOD를 하나 넣은 뒤의 LOD 1 범주 캡처(`StaticMeshLodImported.ppm`).
+   - self-test: LOD Import 콤보를 펼친 캡처(`StaticMeshLodImportMenu.ppm`)와, 만든 glTF로 LOD를 하나 넣은 뒤의 LOD 1 범주 캡처(`StaticMeshLodImported.ppm`), 그 범주의 섹션 묶음을 펼친 캡처(`StaticMeshLodSections.ppm` — 머티리얼 칸, Material Slot, 섹션 체크 상자가 겹치지 않는지 본다).
