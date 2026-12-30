@@ -180,6 +180,41 @@ float HalfFloat(uint32 half) noexcept {
                : platform::PlatformMath::HalfToFloat(static_cast<uint16>(half));
 }
 
+// page 하나가 루트이거나 자기이거나 종속인지 본다.
+bool ArrivesBefore(const PolyteEncodedMesh& mesh, uint32 needed, uint32 number) noexcept {
+    const PolyteEncodedPage& page = mesh.pages[number];
+    bool found = needed == number || needed < mesh.rootPageCount;
+    for (uint32 index = 0; index < page.dependencyCount; ++index) {
+        found = found || mesh.pageDependencies[page.firstDependency + index] == needed;
+    }
+
+    return found;
+}
+
+// 묶음의 page가 올라왔으면 부모가 든 묶음이 통째로 올라와 있어야 한다. 부모의 page만 있으면 부모의
+// 묶음을 아직 그리지 못해, 그 위의 거친 cluster와 이 묶음이 겹쳐 그려진다.
+void CheckParentGroups(const PolyteEncodedMesh& mesh) {
+    for (const PolyteGroupRecord& group : mesh.groups) {
+        for (uint32 parent = 0; parent < group.parentCount; ++parent) {
+            const uint32 place = mesh.groupParents[group.firstParent + parent];
+            const PolyteEncodedPage& page = mesh.pages[place >> PolytePlacePageShift];
+            uint32 part = page.firstPart;
+            while (mesh.parts[part].firstCluster + mesh.parts[part].clusterCount <=
+                   (place & PolytePlaceClusterMask)) {
+                ++part;
+            }
+
+            const PolyteGroupRecord& above = mesh.groups[mesh.parts[part].group];
+            for (uint32 index = 0; index < group.partCount; ++index) {
+                for (uint32 step = 0; step < above.partCount; ++step) {
+                    CHECK(ArrivesBefore(mesh, mesh.parts[above.firstPart + step].page,
+                                        mesh.parts[group.firstPart + index].page));
+                }
+            }
+        }
+    }
+}
+
 // page 표와 계층 노드가 서로 맞는지 본다.
 void CheckTables(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator& allocator) {
     CHECK(mesh.rootPageCount >= 1 && mesh.rootPageCount <= mesh.pages.Size());
@@ -208,6 +243,8 @@ void CheckTables(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator&
             CHECK(part.page == mesh.parts[group.firstPart].page + index);
         }
     }
+
+    CheckParentGroups(mesh);
 
     // 뿌리에서 내려가며 칸의 값이 아래 것을 덮는지 본다.
     const uint32 nodes = static_cast<uint32>(mesh.hierarchyWords.Size() / layout::PolyteNodeWords);
