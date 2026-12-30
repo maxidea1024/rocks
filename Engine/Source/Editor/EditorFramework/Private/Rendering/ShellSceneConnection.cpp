@@ -57,7 +57,7 @@ Result<void> ShellSceneStageFailure(StringBuilderBase& stage, StringView name,
 ShellSceneConnection::ShellSceneConnection(Allocator& allocator, ModuleLoader& modules,
                                            TypeRegistry& types, NamePool& names,
                                            ShellSceneRendering& scenes, ShellOuterSubsystems& outer,
-                                           ui::FontText& font) noexcept
+                                           ui::FontText* font) noexcept
     : allocator_(allocator), modules_(modules), types_(types), names_(names), scenes_(scenes),
       outer_(outer), font_(font) {
 }
@@ -235,13 +235,17 @@ Result<void> ShellSceneConnection::Build(AssetPrepareService& service,
 }
 
 Result<void> ShellSceneConnection::BuildGameText() noexcept {
+    if (font_ == nullptr) {
+        return Result<void>::Success();
+    }
+
     auto fonts = UniquePtr<ui::UiAssetFonts>::TryMake(allocator_, allocator_, *manager_);
     if (!fonts) {
         return Result<void>::Failure(fonts.Error());
     }
 
     fonts_ = Move(fonts.Value());
-    auto source = font_.AddFontSource(*fonts_);
+    auto source = font_->AddFontSource(*fonts_);
     if (!source) {
         return Result<void>::Failure(source.Error());
     }
@@ -277,7 +281,10 @@ void ShellSceneConnection::PumpAssets() noexcept {
     // 캐시는 그리기 앞에서 갱신된다. 그 결과를 다음 프레임의 게임 UI가 쓴다.
     brushesLoading_ = brushes_->Update();
     // 창 집합이 이 프레임에 부르는 FontText::BeginFrame이 바뀐 글꼴을 반영한다.
-    (void)fonts_->Update();
+    if (fonts_.Get() != nullptr) {
+        (void)fonts_->Update();
+    }
+
     if (!gcPending_ && lingering_) {
         const double waited = static_cast<double>(platform::MonotonicTicks() - lingerStart_) /
                               static_cast<double>(platform::MonotonicTickFrequency());
@@ -299,7 +306,8 @@ bool ShellSceneConnection::HasPendingWork() const noexcept {
     // 시간은 일이 아니다(다음 프레임에 잰다).
     // 머티리얼 셰이더 컴파일이 끝난 것도 프레임이 알아챈다(37.16절 STD321). render target 그리기도
     // 프레임이 돌아야 끝난다. Realtime이 꺼진 view의 가상 텍스처도 그렇다.
-    return !connection_->IsReady() || gcPending_ || brushesLoading_ || fonts_->IsLoading() ||
+    return !connection_->IsReady() || gcPending_ || brushesLoading_ ||
+           (fonts_.Get() != nullptr && fonts_->IsLoading()) ||
            SceneLoadsInFlight(*connection_, *caches_, *textures_) ||
            connection_->IsWaitingForMaterialShaders() || connection_->HasRenderTargetDraws() ||
            scenes_.IsWaitingForViews();
@@ -315,8 +323,12 @@ ShellSceneConnection::MakeGameTextShaper(ui::UiAssetKey defaultFont) const noexc
         return Result<SharedPtr<ui::TextShaper>>::Failure(ErrorCode::NotReady);
     }
 
-    auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator_, allocator_, font_, fontSource_,
-                                                         defaultFont);
+    if (font_ == nullptr) {
+        return Result<SharedPtr<ui::TextShaper>>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator_, allocator_, *font_,
+                                                         fontSource_, defaultFont);
     if (!shaper) {
         return Result<SharedPtr<ui::TextShaper>>::Failure(shaper.Error());
     }
@@ -401,9 +413,11 @@ void ShellSceneConnection::Teardown() noexcept {
     }
 
     // 게임 글자를 쓰는 Tryout은 먼저 끝났다.
-    font_.RemoveFontSource(fontSource_);
-    fontSource_ = ui::UiFontSourceId::None;
-    fonts_.Reset();
+    if (fonts_.Get() != nullptr) {
+        font_->RemoveFontSource(fontSource_);
+        fontSource_ = ui::UiFontSourceId::None;
+        fonts_.Reset();
+    }
 
     if (caches_.Get() != nullptr) {
         caches_->Shutdown();

@@ -322,7 +322,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 viewport 장면 재료다(37장 37.13절 1): 바깥 테이블 바로 뒤·레벨 재료 앞에 만들어 편집
     // World보다 나중에, 표보다 먼저 부순다(연결 World가 먼저 빠진다). 시작은 소스 Start 바로 뒤다.
     ShellSceneConnection sceneConnection(allocator, *args.modules, assets.Types(), assets.Names(),
-                                         scenes, outerSubsystems, font);
+                                         scenes, outerSubsystems, &font);
     // 편집 World Sparks의 에셋 리터럴·필드 값은 저작 색인이 답한다(ScriptRuntime 51장 ea-D5). 편집
     // session보다 나중에 부순다.
     const ScriptAssetIndexLookup sparksAssetLookup(allocator, assets.Session().Service().Index());

@@ -461,6 +461,8 @@ TEST(UiWindowHost_FlushRedrawsEveryLabel) {
     constexpr usize OtherGlyphs = 5;
     CHECK(CountLiveTextures(renderer, *main.Value()) == MainGlyphs);
     CHECK(CountLiveTextures(renderer, *second.Value()) == OtherGlyphs);
+    // 보관 레이어는 첫 프레임에 표면을 얻고, 다음 프레임에 그 표면으로 바꿔 그린다.
+    REQUIRE(windows.Step());
     auto quiet = windows.Step();
     REQUIRE(quiet);
     CHECK(!quiet.Value());

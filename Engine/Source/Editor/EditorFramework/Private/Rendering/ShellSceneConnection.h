@@ -53,11 +53,14 @@ class ShellSceneRendering;
 //
 // 사용 예(RunWindows):
 //   ShellSceneConnection sceneConnection(allocator, modules, assets.Types(), assets.Names(),
-//                                        scenes, outerSubsystems, font);
+//                                        scenes, outerSubsystems, &font);
 //   ...
 //   assetSource.Start(settings, backend, plugins, scriptProgram);
 //   sceneConnection.Start(assetSource, levels.Session());   // 루프 전 — 레벨이 열리기 전
 //   ...프레임 갱신마다 assetSource.Tick() 바로 뒤 sceneConnection.PumpAssets()...
+//
+// font는 게임 글자를 그릴 글꼴이다. 화면 글자를 그리지 않는 명령(ShellCommandletRun)은 null을 준다.
+// 그러면 게임 글꼴 에셋을 읽지 않고, GameFonts()는 null, MakeGameTextShaper()는 Unsupported다.
 //
 // 수명: 생성자 인자는 이 객체보다 오래 산다(장면 서비스·바깥 표·셸 에셋 재료·원천·글꼴). 레벨
 // 재료(편집 World)보다 먼저 만들어 나중에 부순다 — 소멸이 37.13절 5 순서로 놓는다. 스레드: 셸 UI
@@ -66,7 +69,7 @@ class ShellSceneConnection {
 public:
     ShellSceneConnection(Allocator& allocator, ModuleLoader& modules, TypeRegistry& types,
                          NamePool& names, ShellSceneRendering& scenes, ShellOuterSubsystems& outer,
-                         ui::FontText& font) noexcept;
+                         ui::FontText* font) noexcept;
     // 37.13절 5 순서로 놓는다(남은 제거 프레임을 보내고 lane이 끝낼 때까지 기다리기 → 서비스에서
     // 떼기 → 바깥 표 → 연결 → 캐시 → AssetManager → 준비자 → loader → IO). 남은 연결 World가 있으면
     // 수를 Error로 남긴다(편집 World가 먼저 부서져야 한다).
@@ -109,15 +112,16 @@ public:
     // 이 AssetManager에서 읽는다. 글꼴을 고르지 않은 글자는 defaultFont로 그린다
     // (DefaultGameFont). 그 글꼴이 바뀌어도 셸의 글자는 다시 셰이핑하지 않는다. 셰이퍼와 그것을 쓴
     // 글자가 이 객체보다 먼저 사라져야 한다.
-    // 오류: 서지 않았으면 NotReady, 할당 실패.
+    // 오류: 서지 않았으면 NotReady, 글꼴 없이 만들었으면 Unsupported, 할당 실패.
     Result<SharedPtr<ui::TextShaper>> MakeGameTextShaper(ui::UiAssetKey defaultFont) const noexcept;
 
     // 게임 글자의 글꼴 에셋을 읽는 곳이다. 게임이 도는 동안 기본 글꼴을 쥐어(Acquire) 첫 글자를
-    // 쓰기 전에 읽게 한다. 이 객체보다 먼저 Release한다. 서지 않았으면 null이다.
+    // 쓰기 전에 읽게 한다. 이 객체보다 먼저 Release한다. 서지 않았거나 글꼴 없이 만들었으면
+    // null이다.
     ui::UiAssetFonts* GameFonts() const noexcept;
 
 private:
-    // 게임 글자의 글꼴 소스를 만들어 font_에 붙인다.
+    // 게임 글자의 글꼴 소스를 만들어 font_에 붙인다. 글꼴이 없으면 하는 일이 없다.
     Result<void> BuildGameText() noexcept;
     // 재료를 만드는 순서다. 실패하면 stage에 단계 이름을 쓴다.
     Result<void> Build(AssetPrepareService& service, StringBuilderBase& stage) noexcept;
@@ -132,7 +136,7 @@ private:
     NamePool& names_;
     ShellSceneRendering& scenes_;
     ShellOuterSubsystems& outer_;
-    ui::FontText& font_;
+    ui::FontText* font_;
     bool started_ = false;
     AssetPrepareService* service_ = nullptr;
     AssetPackagePreparer* preparer_ = nullptr;

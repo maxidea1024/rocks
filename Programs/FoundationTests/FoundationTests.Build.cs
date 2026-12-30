@@ -275,7 +275,8 @@ public abstract class TestsModule : ModuleRules
         // The font importer tests (Docs/Design/Font section 14.11) import into the AssetDatabase test scene and open the files with
         // TextLayoutBackend. The cook tests (section 14.5) write packages with the font asset test scene and load them in an asset manager.
         ["FontTools"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "TextLayoutBackend"],
-        ["GameFonts"] = ["AssetTestFixtures", "ContentHashing", "Font", "TextLayoutBackend"],
+        // The game font service tests read the ui.font settings from a Config test fixture context (Docs/Design/Font section 15.6).
+        ["GameFonts"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Font", "TextLayoutBackend"],
         // The atlas cook test opens and saves editor packages with the AssetDatabase test scenes (Tests headers) and cooks the atlas with
         // the texture processor (CurveAssets 4.3, AssetSystem 12.14 A5j2c); the hook tests register the Texture hooks under the atlas hooks.
         ["CurveAtlasTools"] = ["AssetTestFixtures", "AssetDatabase", "AssetCooker", "TargetProfiles", "TextureTools", "CoreTypeBindings", "Curves"],

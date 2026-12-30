@@ -489,7 +489,9 @@ public:
     // 패키지들이고 순서는 정하지 않는다. 언어별 판은 lease의 에셋을 로드할 때 실제로 이은
     // 것이다 — 그 뒤 SetAssetCulture로 언어가 바뀌면 AcquireResidentLease(원본)는 다른 판을
     // 찾지만 이 함수는 그렇지 않다. 로드한 에셋이 닿는 데이터를 올리는 데 쓴다(오디오 준비 —
-    // Docs/Design/AudioSystem 3.60.4절). Pump callback 안에서도 부를 수 있다. Game 스레드.
+    // Docs/Design/AudioSystem 3.60.4절). 로드한 뒤 객체의 참조를 직접 바꿨으면 다음 Pump부터 새
+    // 대상이 뒤에 붙고, 옛 대상은 다른 것이 붙잡아 상주일 때만 남는다. Pump callback 안에서도 부를
+    // 수 있다. Game 스레드.
     //
     // 사용 예:
     //   Array<AssetLease> direct(allocator);

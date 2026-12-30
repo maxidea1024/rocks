@@ -397,6 +397,8 @@ TEST(FontFaceImporter_Reimport) {
     settings.Add("hinting=AutoLight").Add("loadingPolicy=Stream");
     REQUIRE(
         at.service.Set(at.scene.lock, "/Game/Many", settings.list.View(), false, at.diagnostics));
+    // Set이 연 에셋을 닫는다. 열린 에셋의 재임포트는 Busy다.
+    REQUIRE(at.service.Packages().Close(face));
 
     // 손상된 새 원본이면 파일이 그대로다.
     Array<uint8> before(env.allocator);

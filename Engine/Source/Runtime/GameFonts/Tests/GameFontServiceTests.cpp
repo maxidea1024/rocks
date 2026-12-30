@@ -2,6 +2,7 @@
 #include "../../TextLayoutBackend/Tests/TextLibrariesTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Font/TextLibraryData.generated.h>
@@ -13,6 +14,7 @@
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiWindowHost/Text/UiFontSettings.h>
 
 // 게임 글꼴 서비스의 시험이다(Docs/Design/Font 15.6절). 엔진 글꼴·ICU 자료와 같은 모양의 에셋을
 // 쿠킹해 AssetManager로 읽는다. 어느 글꼴로 그렸는지는 글리프의 face 번호로 본다.
@@ -61,6 +63,17 @@ public:
 
     uint32 errors = 0;
     uint32 warnings = 0;
+};
+
+// 게임 스레드의 콘솔 변수다. 글꼴 서비스가 ui.font.*를 읽는다.
+struct ServiceSettings {
+    ServiceSettings() noexcept {
+        if (!RegisterUiFontSettings(fixture.Context()) || !fixture.Context().Sync()) {
+            platform::Fatal("The test font settings did not start");
+        }
+    }
+
+    test::config::ConfigFixture fixture;
 };
 
 struct ServiceLogs {
@@ -219,6 +232,7 @@ bool WaitForShaping(FontManagerRig& rig, GameFontService& fonts) noexcept {
 // 엔진 에셋만으로 글자를 만들고, 부순 뒤 다시 만들 수 있다.
 TEST(GameFontService_DrawsWithTheEngineFont) {
     SystemAllocator allocator;
+    ServiceSettings settings;
     GameFontScene source;
     Array<CookedAsset> assets(allocator);
     REQUIRE(source.Cook(assets));
@@ -258,6 +272,7 @@ TEST(GameFontService_DrawsWithTheEngineFont) {
 // 프로젝트의 기본 글꼴은 글꼴을 고르지 않은 글자에만, 첫 글자부터 쓰인다.
 TEST(GameFontService_UsesTheDefaultFontOfTheProject) {
     SystemAllocator allocator;
+    ServiceSettings settings;
     GameFontScene source;
     Array<CookedAsset> assets(allocator);
     REQUIRE(source.Cook(assets));
@@ -285,6 +300,7 @@ TEST(GameFontService_UsesTheDefaultFontOfTheProject) {
 // 다시 저장한 프로젝트 글꼴로 바꾸고, 다시 셰이핑하라고 알린다. 엔진 글꼴의 글자는 그대로다.
 TEST(GameFontService_FollowsAResavedDefaultFont) {
     SystemAllocator allocator;
+    ServiceSettings settings;
     GameFontScene source;
     GameFontScene resaved(true);
     Array<CookedAsset> before(allocator);
@@ -320,6 +336,7 @@ TEST(GameFontService_FollowsAResavedDefaultFont) {
 // 에셋 언어를 바꾸면 프로젝트 글꼴의 그 언어 판을 쓴다. 여기서는 게임 글꼴이 엔진 글꼴 노릇을 한다.
 TEST(GameFontService_TheDefaultFontFollowsTheAssetCulture) {
     SystemAllocator allocator;
+    ServiceSettings settings;
     GameFontScene source;
     Array<CookedAsset> assets(allocator);
     REQUIRE(source.Cook(assets));
@@ -351,6 +368,7 @@ TEST(GameFontService_TheDefaultFontFollowsTheAssetCulture) {
 // 읽지 못한 프로젝트 글꼴은 한 번 알리고 엔진 글꼴이 된다.
 TEST(GameFontService_AMissingDefaultFontUsesTheEngineFont) {
     SystemAllocator allocator;
+    ServiceSettings settings;
     GameFontScene source;
     Array<CookedAsset> assets(allocator);
     REQUIRE(source.Cook(assets));
@@ -375,6 +393,7 @@ TEST(GameFontService_AMissingDefaultFontUsesTheEngineFont) {
 // 엔진 에셋이 없거나 손상되었으면 시작할 때 알린다. 실패한 서비스는 다시 부를 수 있다.
 TEST(GameFontService_ReportsUnusableEngineAssets) {
     SystemAllocator allocator;
+    ServiceSettings settings;
     GameFontScene source;
     REQUIRE(source.ready);
     Array<uint8> oldLibrary(source.scene.env.allocator);

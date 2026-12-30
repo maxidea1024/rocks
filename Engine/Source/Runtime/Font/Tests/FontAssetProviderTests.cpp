@@ -76,7 +76,7 @@ bool ReadsPart(const text::FontFaceData& data, Span<const uint8> expected, usize
                usize size) noexcept {
     SystemAllocator allocator;
     Array<uint8> bytes(allocator);
-    return bytes.TryResize(size) && data.Read(offset, bytes.View()) &&
+    return bytes.TryResize(size) && data.BeginReads() && data.Read(offset, bytes.View()) &&
            asset_test::SameBytes(bytes.View(), expected.Slice(offset, size));
 }
 

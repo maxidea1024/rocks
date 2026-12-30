@@ -609,7 +609,7 @@ TEST(AssetBrowserImportOptions_MemoryMatchesPaths) {
     memory.Clear();
     CHECK(!memory.Contains(other));
 
-    test::NFailAllocator failing(allocator);
+    rocks::test::NFailAllocator failing(allocator);
     bool remembered = false;
     for (uint64 attempt = 1; !remembered; ++attempt) {
         AssetBrowserImportOptionsMemory kept(failing);

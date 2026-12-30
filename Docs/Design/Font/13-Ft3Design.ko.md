@@ -131,7 +131,7 @@ public:
 
 - `Font` 모듈은 `AssetRuntime`·`Texture`·`TextLayout`에 의존한다. 등록과 `Font.rocksids.json`은 `AudioAssets`와 같은 모양이다.
 - **`FontAssetProvider`** 가 AssetManager 하나에 하나다. FontFace 에셋마다 `FontFaceData`를 하나 두고, 연 소스를 모두 안다. 자료를 에셋 객체에 두지 않는 까닭은 소스를 닫을 주인이 AssetManager보다 먼저 끝나야 하기 때문이다.
-- `Resolve(lease)`는 Font의 lease에서 `AppendLoadedHardDependencies`로 FontFace마다 lease를 얻는다. 언어별 판이 실제로 이어진 그대로 나온다. 조합 기술을 검사하고 이름·구간·culture와 자료를 소유한 `ResolvedFontSpec`을 준다. backend를 모르므로 서버에서도 성공한다.
+- `Resolve(lease)`는 Font의 lease에서 `AppendLoadedHardDependencies`로 FontFace마다 lease를 얻는다. 언어별 판이 실제로 이어진 그대로 나온다. 로드한 뒤 바꾼 face는 다음 `Pump`부터 이 목록에 있고, 그 전에는 `AcquireResidentLease`로 얻는다. 조합 기술을 검사하고 이름·구간·culture와 자료를 소유한 `ResolvedFontSpec`을 준다. backend를 모르므로 서버에서도 성공한다.
 - **읽는 방법은 패키지가 정한다**(위에서부터):
 
 | FontFace 패키지 | 읽기 |

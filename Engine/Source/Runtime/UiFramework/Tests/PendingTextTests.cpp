@@ -337,7 +337,8 @@ TEST(UiFramework_PendingEditableTextTakesInputWithoutPlaces) {
     }
 
     // 한 줄 칸의 위아래 키는 준비된 때처럼 바깥으로 넘긴다.
-    CHECK(!bench.Press(Key::Up).IsHandled() && !bench.Press(Key::Down).IsHandled());
+    CHECK(bench.Press(Key::Up).Navigation() == FocusDirection::Up &&
+          bench.Press(Key::Down).Navigation() == FocusDirection::Down);
 
     // 누름은 초점만 받고 caret을 옮기지 않는다.
     const Vec2 right{90, 5};
@@ -421,16 +422,13 @@ TEST(UiFramework_PendingEditableTextSnapsToClustersWhenReady) {
 // 내용 크기를 모르는 동안 스크롤을 앞으로 되돌리지 않는다.
 TEST(UiFramework_PendingEditableTextKeepsItsScroll) {
     PendingEditBench bench;
-    String text(bench.Memory());
-    // 자동 줄바꿈이 없으므로 줄마다 직접 나눈다. 내용이 창(높이 100)보다 Scrolled 넘게 높다.
-    constexpr uint32 LineCount = 40;
-    for (uint32 i = 0; i < LineCount; ++i) {
-        REQUIRE(text.TryAppend("line\n"));
-    }
-
-    REQUIRE(bench.Build(text.View(), true, true, false, false));
+    REQUIRE(bench.Build("line", true, true, false, false));
     EditableText& editor = *bench.editor;
     constexpr float Scrolled = 40;
+    // 시험 셰이퍼는 줄을 나누지 않으므로 글자를 키운다. 내용이 창보다 Scrolled 넘게 높다.
+    REQUIRE(editor.SetFontSize(2 * EditorBasicsViewport.y));
+    REQUIRE(bench.basics.Frame());
+    REQUIRE(editor.ContentHeight() > editor.ViewHeight() + Scrolled);
     editor.SetScrollOffset(Scrolled);
     REQUIRE(bench.basics.Frame());
     REQUIRE(editor.ScrollOffset() == Scrolled);
@@ -536,7 +534,10 @@ TEST(UiFramework_PendingRichTextHidesInlineObjects) {
     CHECK(!rich.IsTextPending() && rich.ClusterCount() == 4);
     REQUIRE(rich.ObjectBounds(0));
     CHECK(rich.ObjectBounds(0)->min.x == 2 * PendingAdvance);
-    CHECK(bench.boxes->button->GetGeometry().size == Vec2(10, 10));
+    // 버튼의 여백까지 든 크기다.
+    const Vec2 boxSize = bench.boxes->button->GetDesiredSize();
+    CHECK(boxSize.x >= 10 && boxSize.y >= 10);
+    CHECK(bench.boxes->button->GetGeometry().size == boxSize);
 
     REQUIRE(bench.SetReady(false));
     REQUIRE(bench.basics.Frame());

@@ -278,14 +278,14 @@ TEST(FontValidation_DestroyedTargetsAreIssues) {
     CHECK(scene.ready && HasNoIssues(scene));
 
     ObjectRegistry& registry = scene.Registry();
-    REQUIRE(registry.RequestDestroy(registry.OwnerAccess(), doomed));
+    REQUIRE(registry.Discard(registry.OwnerAccess(), doomed));
     CHECK(IssuesAre(scene, {{Kind::EmptySubTypeface, Part::SubTypeface, 0, 0}}));
-    REQUIRE(registry.RequestDestroy(registry.OwnerAccess(), scene.face));
+    REQUIRE(registry.Discard(registry.OwnerAccess(), scene.face));
     CHECK(IssuesAre(scene, {{Kind::UnreadableFace, Part::DefaultTypeface, 0, 0},
                             {Kind::EmptySubTypeface, Part::SubTypeface, 0, 0}}));
     scene.EditFont().cacheType = FontCacheType::Prebaked;
     CHECK(HasNoIssues(scene));
-    REQUIRE(registry.RequestDestroy(registry.OwnerAccess(), scene.page));
+    REQUIRE(registry.Discard(registry.OwnerAccess(), scene.page));
     CHECK(IssuesAre(scene, {{Kind::UnreadablePage, Part::Prebaked, 0, 0}}));
     CHECK(scene.ready);
 }
