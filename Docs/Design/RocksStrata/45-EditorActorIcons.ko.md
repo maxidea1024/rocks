@@ -118,28 +118,35 @@
 
 **컴포넌트(World 모듈).**
 
-- `LightComponent::SetEditorShadowChannelMissing(bool)`과 `IsEditorShadowChannelMissing()`이다. 편집 데이터 빌드에만 있다. 저장, 복제, 실행 취소 대상이 아니다. 기본은 거짓이다.
+- `LightComponent::SetEditorShadowChannelMissing(bool)`과 `IsEditorShadowChannelMissing()`이다. 함수는 편집 데이터 빌드에만 있고, 값의 자리는 `ROCKS_NATIVE()`로 모든 빌드에 둔다(RMC2501). 저장, 복제, 실행 취소 대상이 아니다. 기본은 거짓이다.
 - 값이 바뀌면 World의 `RenderVisualizerScene::NotifyVisualizersChanged`를 부른다. Realtime을 끈 화면도 다시 그린다. 같은 값이면 아무것도 하지 않는다.
 - `SceneComponent::DisplayedEditorSprite()`는 새 가상 함수 `EditorSpriteOverride()`를 먼저 묻는다(기본은 null). `LightComponent`가 표시가 켜져 있으면 X 그림을 답한다. 광원마다의 `EditorSprite()`는 타입의 고정 값이라 건드리지 않는다.
 - `LightComponent::EditorSpriteTint()`는 표시가 켜져 있으면 흰색이다.
 
+**그림이 바뀔 때(WorldIntegration).** 아이콘을 바꾸는 일이 이 단계에서 처음 생긴다.
+
+- 앞 그림을 그리고 있었으면 새 그림이 Ready가 될 때까지 앞 그림을 계속 그린다. 새 그림을 읽지 못하면 앞 그림을 놓고 지금처럼 Warning을 한 번 낸다. Billboard도 같다.
+- 시각화 텍스처를 기다리는 항목이 있으면, 그것이 Ready나 Failed가 된 프레임에 `TakeVisualizersChanged`가 참이다. 셸이 그 장면을 다시 그린다. 이것이 없으면 Realtime을 끈 화면에서는 새로 놓은 액터의 아이콘도 다른 까닭으로 다시 그릴 때까지 나오지 않는다.
+
 **배정(편집기 셸).** `ShellLightingViewFeed`가 겹침 보기를 켰는지와 상관없이 채널을 계산한다. 결과를 겹침 보기와 함께 쓴다.
 
-1. 때: 문서의 판이나 `World::LightRevision()`이 바뀐 뒤 문서가 한 프레임 동안 그대로일 때다(지금의 겹침 보기와 같다). gizmo를 끄는 동안에는 계산하지 않고 앞의 표시를 둔다.
-2. 광원 테이블: World의 `LightComponent` handle 목록을 `LightRevision()`이 바뀔 때만 다시 만든다. 편집마다 모든 Actor를 훑지 않는다. 테이블에 살아 있는 Stationary 광원이 없으면 채널 계산을 건너뛴다.
-3. 계산: Ignis의 `AssignPreviewShadowChannels`에 테이블을 넘긴다(광원 목록을 받는 형태를 더한다). 굽기와 같은 규칙이다.
+1. 때: 문서의 판, `World::LightRevision()`, Level 수 가운데 하나가 지난 계산과 다를 때다. 문서의 판만 다르면 판이 앞 프레임과 같아질 때까지 미룬다(지금의 겹침 보기와 같다). gizmo를 끌다가 멈춘 프레임에는 계산한다. 광원이 새로 들어왔거나 Level 수가 바뀌었으면 기다리지 않는다. 실행 취소로 되살아난 광원의 표시가 한 프레임 비지 않게 하려는 것이다.
+2. 광원 테이블: World의 `LightComponent` handle 목록이다. `LightRevision()`이나 Level 수가 바뀔 때만 다시 만든다. 편집마다 모든 Actor를 훑지 않는다. 테이블에 살아 있는 Stationary 광원이 없으면 채널 계산만 건너뛰고 결과를 빈 것으로 본다.
+3. 계산: Ignis의 `AssignPreviewShadowChannels`에 테이블을 넘긴다(광원 목록을 받는 형태를 더한다). 후보와 거르기는 Ignis가 맡고 굽기와 같다. 끌어 놓기의 미리보기 Actor는 굽기가 빼므로 두 형태 모두 뺀다.
 4. 표시: 후보이고 채널이 없으며 `CastsShadows()`인 광원만 켠다. 그림자를 끄고 광원 함수만 있는 광원은 채널을 차지하지만 잃을 그림자가 없으므로 켜지 않는다(UE와 같다). 색이 검정이거나 감쇠 반지름이 0인 광원은 굽기에서 채널을 차지하므로 그대로 센다(UE와 같다).
-5. 거두기: 테이블의 나머지 광원은 모두 끈다. Mobility를 바꾸거나 그림자를 끈 광원이 여기서 풀린다. 계산이 실패하면 앞의 표시를 두고 Warning을 한 번 낸다. 문서가 다시 바뀌면 다시 한다.
-6. 실행 취소나 재생성으로 컴포넌트가 새로 생기면 표시는 거짓에서 시작한다. 그때 문서의 판이 바뀌므로 1이 다시 채운다.
+5. 거두기: 테이블의 나머지 광원은 모두 끈다. 채널 계산을 건너뛴 때도 끈다. Mobility를 바꾸거나 그림자를 끈 광원이 여기서 풀린다. 계산이 실패하면 앞의 표시를 두고 Warning을 낸다. 같은 입력으로 다시 하지 않는다.
+6. World가 바뀌면 테이블과 지난 계산을 모두 비운다. 두 판은 World마다 처음 값에서 시작하므로 값이 우연히 같을 수 있다. 이 객체가 부서질 때는 켠 표시를 끈다.
+7. 계산한 입력과 겹침 보기에 보낸 상태를 따로 둔다. 편집 없이 보기를 켜도 목록을 보낸다.
 
 **범위.** 편집 World만이다. Tryout World는 아이콘이 없다. 에셋 편집기의 미리보기 World는 편집 World가 아니라 아이콘이 없다.
 
-**UE와 다른 점.** X 그림에 라이트 색을 입히지 않는다(STD452). 레벨을 연 직후 첫 계산 전에는 X가 아니라 보통 아이콘이다(UE는 채널을 배정하기 전이면 X다).
+**UE와 다른 점.** X 그림에 라이트 색을 입히지 않는다(STD452). 레벨을 연 직후 첫 계산 전에는 X가 아니라 보통 아이콘이다(UE는 구운 자료가 없는 광원이면 X다). 세기가 0인 광원은 굽지 않으므로 채널을 다투지 않고 X도 없다(UE는 세기를 보지 않는다). UE는 굽기를 시작할 때도 다시 배정하지만, Rocks는 값이 바뀔 때마다 배정하므로 따로 하지 않는다.
 
 **시험.**
 
 - World: 표시를 켜면 `DisplayedEditorSprite`가 X 그림이고 색이 흰색이며 화살표는 그대로다. 끄면 종류의 그림과 라이트 색이다. 바뀔 때만 알린다. 표시가 저장과 복제에 들지 않는다.
-- WorldIntegration: 표시를 켠 광원의 sprite가 새 텍스처를 쓰고 요소 id가 그대로다.
-- 셸: 겹친 Stationary 광원 다섯이면 정확히 하나가 켜진다. 그 하나는 `AssignPreviewShadowChannels`가 채널을 주지 않은 광원이다. 멀리 옮기거나, Movable로 바꾸거나, 그림자를 끄면 꺼진다. 다섯 가운데 채널을 가진 것을 지워도 꺼진다. 실행 취소하면 다시 켜진다. 겹침 보기를 켜고 꺼도 표시가 그대로다. 광원 함수만 있는 광원은 켜지 않는다. Stationary 광원이 없는 레벨에서는 계산하지 않는다. 문서가 프레임마다 바뀌는 동안에는 계산하지 않는다.
+- WorldIntegration: 표시를 켠 광원의 sprite가 새 텍스처를 쓰고 요소 id가 그대로다. 새 텍스처가 Ready가 되기 전에는 앞 그림이 나온다. 읽지 못하면 그리지 않는다. 처음 읽는 텍스처와 바꾸는 텍스처 모두, Ready나 Failed가 된 뒤 `TakeVisualizersChanged`가 한 번만 참이다. 기다리는 동안 앞 그림으로 되돌리면 새 텍스처를 놓는다.
+- 셸: 겹친 Stationary 광원 다섯이면 정확히 하나가 켜진다. 그 하나는 `AssignPreviewShadowChannels`가 채널을 주지 않은 광원이다. 멀리 옮기거나, Movable로 바꾸거나, 그림자를 끄면 꺼진다. 다섯 가운데 채널을 가진 것을 지워도 꺼진다. 실행 취소하면 다시 켜진다. 겹침 보기를 켜고 꺼도 표시가 그대로다. 광원 함수만 있는 광원은 켜지 않는다. Stationary 광원이 없는 레벨에서는 계산하지 않는다. 문서가 프레임마다 바뀌는 동안에는 계산하지 않는다. 다섯을 한 번에 Movable로 바꾸면 모두 꺼진다. 다른 레벨을 열면 새 레벨의 광원으로 다시 계산한다(두 판의 값이 앞과 같아도). 편집 없이 겹침 보기를 켜도 목록이 간다. 계산을 마치면 `HasPendingWork`가 거짓이다.
+- Ignis: 광원 목록을 받는 형태가 World 전체를 볼 때와 같다. 두 번 든 광원, 죽은 handle, 파괴 대기인 것, 끌어 놓기의 미리보기 Actor를 뺀다.
 - 에셋: `EditorSprites_EngineAssets`가 새 그림을 함께 본다.
 - 화면: self-test의 겹친 광원 장면을 `LightNoShadowChannel.ppm`으로 찍어 X와 색을 눈으로 본다. 파란 광원에서도 X가 빨간색인지 본다.
