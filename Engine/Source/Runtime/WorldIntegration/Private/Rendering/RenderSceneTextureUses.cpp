@@ -118,6 +118,7 @@ void RenderSceneSubsystem::RecordTextureUse(TextureUseRecorder& recorder, Primit
     primitive.textures.usesDirty =
         primitive.textures.usesDirty || lods != primitive.instanceLodsTextureRevision;
     primitive.instanceLodsTextureRevision = lods;
+    NoteIndirectTextures(primitive);
 
     // 인스턴스와 자세는 알리지 않고 bounds를 바꾼다. 적은 것이 있으면 늘 다시 본다.
     const bool changesQuietly =
@@ -148,7 +149,10 @@ void RenderSceneSubsystem::ReportTextureUseFailure(ErrorCode failure) noexcept {
 
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
                                                    Primitive& primitive) noexcept {
-    TextureUserSections sections[1 + 2 * render::RenderMaxInstanceLods];
+    NoteIndirectTextures(primitive);
+    // 그리는 메시, 지금 LOD 목록과 앞에 보낸 목록, 간접 메시와 렌더러가 갖고 있는 앞 간접 메시다.
+    // 카드에 찍히는 텍스처도 화면의 크기만큼 올린다.
+    TextureUserSections sections[3 + 2 * render::RenderMaxInstanceLods];
     // 실행 중 만든 메시는 밀도를 재지 않는다.
     sections[0].mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
     sections[0].materials = primitive.materials.View();
@@ -167,6 +171,10 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
         instanceLods_.ForEachUsedLod(primitive.instanceLodsSent, add);
     }
 
+    ForEachIndirectMesh(
+        primitive, [&](const RenderMeshKey& mesh, Span<const SceneMaterialRef> materials) noexcept {
+            add(mesh, materials, {});
+        });
     return WriteTextureUse(recorder, primitive.component, primitive.kind,
                            Span<const TextureUserSections>(sections, count), primitive.textures);
 }

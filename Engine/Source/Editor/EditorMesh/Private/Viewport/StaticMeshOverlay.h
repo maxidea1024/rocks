@@ -2,7 +2,6 @@
 
 #include "MeshDrawSource.h"
 #include "StaticMeshUvBox.h"
-#include "ViewportNameLabels.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -14,6 +13,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Localization/Text.h>
+#include <SkeletonView/ViewportNameLabels.h>
 #include <UiCore/Element.h>
 
 namespace rocks {

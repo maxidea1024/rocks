@@ -9291,6 +9291,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     !planned) {
                     return planned;
                 }
+
+                RenderScene& shadowed = *renderer_->FindScene(scene);
+                if (auto counted = shadowed.IdleMovables().Count(shadowed, shadowFrame,
+                                                                 cachePlan.modes.View());
+                    !counted) {
+                    return counted;
+                }
             }
 
             // Polyte로 그리는 물체다(Docs/Design/Polyte 5.8.2절). 보통 메시를 그린 대상에 잇는다.
@@ -19336,6 +19343,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 output.displayColor = targetTexture;
             } else if (display != nullptr &&
                        (!display->swapChain.IsNull() || !display->texture.IsNull())) {
+                if (!display->swapChain.IsNull() && !display->texture.IsNull()) {
+                    Log::Error(LogRenderer,
+                               "Renderer display target has both a swap chain and a texture; "
+                               "give only one. The view is not displayed");
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
                 if (display->format != displayFormat) {
                     Log::Error(LogRenderer,
                                "Renderer display target format {Format} is not the "

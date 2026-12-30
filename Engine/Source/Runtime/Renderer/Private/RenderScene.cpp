@@ -272,7 +272,7 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       heterogeneousVolumes_(allocator), virtualTextureVolumes_(allocator),
       virtualTextureRows_(allocator), virtualTexturePreloads_(allocator), meshPrepares_(allocator),
       terrains_(allocator), terrainVirtualTextures_(allocator), volumeLightmaps_(allocator),
-      lightmapTexels_(allocator) {
+      lightmapTexels_(allocator), idleMovables_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {

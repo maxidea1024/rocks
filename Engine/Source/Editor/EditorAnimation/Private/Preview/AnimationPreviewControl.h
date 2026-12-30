@@ -3,6 +3,7 @@
 #include "AnimationPreviewSpeed.h"
 
 #include <Core/Result.h>
+#include <Localization/Text.h>
 
 namespace rocks::editor {
 
@@ -47,6 +48,12 @@ public:
 
     // 재생 단추를 켤지다. 장면이 없으면 거짓이다.
     virtual bool CanPlay() const noexcept = 0;
+    // 재생할 수 없는 까닭이다. 꺼진 재생 단추의 툴팁에 붙는다. 자리가 있는 재생이면 시간줄의 것을
+    // 쓴다. 말할 것이 없으면 빈 글이다.
+    virtual Text WhyStill() const noexcept {
+        return Text();
+    }
+
     virtual bool IsPlaying() const noexcept = 0;
     virtual void SetPlaying(bool isPlaying) noexcept = 0;
     // 멈추고 한 프레임 간다.

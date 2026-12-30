@@ -36,6 +36,7 @@
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPoseTickPlan.h"
 #include "SkeletalMeshPostProcess.h"
+#include "SkeletalMeshDebugPose.h"
 
 // 애니메이션 시간의 진행과 root motion이다(Docs/Design/AnimationComposition 8.3절). 캐릭터 이동이
 // 시간을 먼저 진행하면 컴포넌트의 Tick은 pose 평가와 이벤트만 이어서 한다.
@@ -67,7 +68,7 @@ Transform WorldTransformOf(const SceneComponent& scene) noexcept {
 } // namespace skeletal_mesh_root_motion
 
 bool SkeletalMeshComponent::CanAnimate() const noexcept {
-    return IsRegistered() && enableAnimation_ && !noSkeletonUpdate_ &&
+    return IsRegistered() && enableAnimation_ && !noSkeletonUpdate_ && !debugPose_ &&
            LeaderPoseComponent().IsNull();
 }
 
@@ -84,7 +85,8 @@ bool SkeletalMeshComponent::IsPlayingRootMotion() const noexcept {
     case rocks::RootMotionMode::Everything:
         return true;
     case rocks::RootMotionMode::AnimationCompositionsOnly:
-        return animationCompositions_ && animationCompositions_->HasActiveRootMotion();
+        return IsMovedByAttribute() ||
+               (animationCompositions_ && animationCompositions_->HasActiveRootMotion());
     }
 
     ROCKS_ASSERT(false);
@@ -226,6 +228,8 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
 }
 
 void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {
+    // leader의 pose가 밖에서 받은 자세를 이긴다.
+    debugPose_.Reset();
     clipLocalShown_ = false;
     ForgetInertialPoseHistory();
     // leader도 같은 출처로 Tick을 건다. 새 leader의 것은 남기고, 끊은 뒤에는 평가할 때 다시 건다.
@@ -257,6 +261,7 @@ void SkeletalMeshComponent::OnFollowerTick() noexcept {
     animationAdvance_.motion.Reset();
     keptRootMotion_.Reset();
     ForgetRootMotionSources();
+    StopAttributeMotion();
     if (animationAdvance_.hasEvents) {
         SendAnimationEvents();
     }
@@ -289,6 +294,10 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
 
     // UE ShouldTickPose(:1915): 일시정지면 시간만 진행하지 않는다. 진행은 UE
     // TickAnimation(DeltaTime × GlobalAnimRateScale)이다.
+    const auto isCompositionMoving = [&]() noexcept {
+        return animationCompositions_ && animationCompositions_->HasActiveRootMotion();
+    };
+    const bool wasCompositionMoving = isCompositionMoving();
     bool compositionsAdvanced = false;
     if (animationCompositions_ && CanAnimate() && !pauseAnims_ && plan.advancesCompositions) {
         compositionsAdvanced = animationCompositions_->Advance(
@@ -323,12 +332,21 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
             advance.endsMainEvents = plan.endsMainEvents;
         }
 
-        if (plan.advancesMainPlayback) {
-            AdvancePostProcess(deltaSeconds);
+        const bool movesPostProcess = plan.advancesMainPlayback && AdvancePostProcess(deltaSeconds);
+        if (advance.movesGraph || advance.movesClip || movesPostProcess) {
+            AddAttributeMotionTime(deltaSeconds);
         }
     }
 
     animationAdvance_ = advance;
+    // 이번 진행에서 블렌드 아웃을 시작한 컴포지션은 그때까지의 움직임을 낸다.
+    const bool compositionMoves =
+        isCompositionMoving() || (compositionsAdvanced && wasCompositionMoving);
+    animationAdvance_.motion = AdvanceAttributeMotion(deltaSeconds, compositionMoves);
+    if (animationAdvance_.motion) {
+        return; // 재생의 움직임을 대신한다
+    }
+
     const usize earlierSources = rootMotionSources_.Size();
     // 처리기가 등록을 해제했으면 재생 자료를 더 쥐지 않는다.
     if (compositionsAdvanced && IsRegistered()) {

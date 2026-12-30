@@ -6,9 +6,13 @@
 
 #include "AnimationGraphPreview.h"
 
+#include <AnimationGraph/AnimationGraph.generated.h>
+#include <AnimationGraph/AnimationGraph.h>
 #include <Core/Delegate.h>
 #include <Core/Move.h>
+#include <Inspector/InspectorAssetEntryBox.h>
 #include <Localization/Loc.h>
+#include <Object/NativeClass.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SuggestionTextBox.h>
@@ -56,6 +60,8 @@ AnimationGraphPreviewRows::MakeValueElement(const ui::PropertyGridItem& item,
         return MakeRequestName(allocator);
     case RowKind::RequestLifetime:
         return MakeRequestLifetime(allocator);
+    case RowKind::Layer:
+        return MakeLayer(row->layer, allocator);
     case RowKind::Group:
     case RowKind::Unreadable:
     case RowKind::RequestGroup:
@@ -78,6 +84,94 @@ AnimationGraphPreviewRows::MakeWholeRowElement(const ui::PropertyGridItem& item,
                                return shown.text.Clone();
                            }));
 }
+
+// --- 레이어 ---
+
+AssetId AnimationGraphPreviewRows::ShownLayer(const LayerTarget& target) const noexcept {
+    if (!args_.preview) {
+        return {};
+    }
+
+    return args_.preview->IsFollowing() ? args_.preview->PlayedLayer(target.path, target.part)
+                                        : args_.preview->ChosenLayer(target.place, target.part);
+}
+
+void AnimationGraphPreviewRows::ShowLayerCell(LayerCell& cell,
+                                              InspectorAssetEntryBox& box) const noexcept {
+    const AssetId shown = ShownLayer(cell.target);
+    const bool isFollowing = args_.preview && args_.preview->IsFollowing();
+    const AnimationGraphPreviewTree* const tree =
+        args_.preview ? args_.preview->FindTree(cell.target.part) : nullptr;
+    const uint64 reads = tree != nullptr ? tree->ReadCount() : 0;
+    // 따라 하는 동안 프레임마다 불린다. 에셋의 이름을 찾는 일을 되풀이하지 않는다.
+    if (cell.isShown && cell.shown == shown && cell.wasFollowing == isFollowing &&
+        cell.reads == reads) {
+        return;
+    }
+
+    cell.shown = shown;
+    cell.wasFollowing = isFollowing;
+    cell.reads = reads;
+    cell.isShown = box.Refresh().IsOk();
+}
+
+AnimationGraphPreviewRows::ElementResult
+AnimationGraphPreviewRows::MakeLayer(const LayerTarget& target, Allocator& allocator) noexcept {
+    auto made = SharedPtr<LayerCell>::TryMake(allocator_);
+    if (!made) {
+        return ElementResult::Failure(made.Error());
+    }
+
+    const SharedPtr<LayerCell> cell = Move(made.Value());
+    cell->target = target;
+    const WeakPtr<AnimationGraphPreviewRows> weak = WeakFromThis();
+    auto box = InspectorAssetEntryBox::Make(
+        allocator, args_.ui,
+        {.allowedType = ObjectTypeIdOf<AnimationGraph>(),
+         .current = Delegate<AssetId()>::CreateLambda([weak, cell]() noexcept {
+             const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock();
+             return self ? self->ShownLayer(cell->target) : AssetId{};
+         }),
+         .onChanged = Delegate<void(AssetId)>::CreateLambda([weak, cell](AssetId graph) noexcept {
+             if (const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock();
+                 self && self->args_.preview && !self->args_.preview->IsFollowing()) {
+                 self->args_.preview->ChooseLayer(cell->target.place, graph, cell->target.part);
+                 self->cells_.Refresh();
+             }
+         }),
+         .enabled = Delegate<bool()>::CreateLambda([weak, cell]() noexcept {
+             const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock();
+             return self && self->args_.preview && !self->args_.preview->IsFollowing() &&
+                    !cell->target.isAroundOwn;
+         }),
+         .accepts = Delegate<bool(AssetId)>::CreateLambda([weak, cell](AssetId graph) noexcept {
+             const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock();
+             return self && self->args_.preview &&
+                    self->args_.preview->CanUseLayer(cell->target.place, graph, cell->target.part);
+         }),
+         .fallback = Delegate<AssetId()>::CreateLambda([weak, cell]() noexcept {
+             // 따라 하는 캐릭터가 이 노드를 돌리지 않으면 기본 그래프도 도는 것이 아니다.
+             const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock();
+             return self && self->args_.preview && !self->args_.preview->IsFollowing()
+                        ? cell->target.defaultGraph
+                        : AssetId{};
+         })});
+    if (!box) {
+        return ElementResult::Failure(box.Error());
+    }
+
+    auto followed = cells_.Follow(
+        box.Value(),
+        Delegate<void()>::CreateLambda([weak, cell, box = box.Value().Get()]() noexcept {
+            if (const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock()) {
+                self->ShowLayerCell(*cell, *box);
+            }
+        }));
+    return followed ? ElementResult::Success(Move(box.Value()))
+                    : ElementResult::Failure(followed.Error());
+}
+
+// --- 파라미터 ---
 
 AnimationGraphPreviewRows::ElementResult
 AnimationGraphPreviewRows::MakeParameter(const Target& target, Allocator& allocator) noexcept {
@@ -135,8 +229,7 @@ AnimationGraphPreviewRows::MakeScalar(const SharedPtr<Cell>& cell, Allocator& al
                  self->WriteAxis(cell->target, 0, value);
              }
          }),
-         .enabled =
-             Delegate<bool()>::CreateLambda([cell]() noexcept { return !cell->target.isPin; }),
+         .enabled = AskCanWrite(cell),
          .isInteger = cell->target.type == AnimationValueType::Int,
          .isLive = true,
          .drag = Delegate<void(AnimationCellDrag)>::CreateLambda(
@@ -170,8 +263,7 @@ AnimationGraphPreviewRows::MakeAxes(const SharedPtr<Cell>& cell, Allocator& allo
                      self->WriteAxis(cell->target, axis, value);
                  }
              }),
-         .enabled =
-             Delegate<bool()>::CreateLambda([cell]() noexcept { return !cell->target.isPin; }),
+         .enabled = AskCanWrite(cell),
          .drag = Delegate<void(AnimationCellDrag)>::CreateLambda(
              [weak, cell](AnimationCellDrag step) noexcept {
                  if (const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock()) {
@@ -197,8 +289,7 @@ AnimationGraphPreviewRows::MakeBool(const SharedPtr<Cell>& cell, Allocator& allo
                  self->WriteBool(cell->target, value);
              }
          }),
-         .enabled =
-             Delegate<bool()>::CreateLambda([cell]() noexcept { return !cell->target.isPin; })});
+         .enabled = AskCanWrite(cell)});
 }
 
 AnimationGraphPreviewRows::ElementResult
@@ -221,7 +312,8 @@ AnimationGraphPreviewRows::MakeName(const SharedPtr<Cell>& cell, Allocator& allo
              if (const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock()) {
                  self->WriteName(cell->target, text);
              }
-         })});
+         }),
+         .enabled = AskCanWrite(cell)});
 }
 
 AnimationGraphPreviewRows::ElementResult

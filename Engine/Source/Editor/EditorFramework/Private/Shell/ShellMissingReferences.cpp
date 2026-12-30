@@ -1,6 +1,7 @@
 #include "ShellMissingReferences.h"
 
 #include "ShellAssetEditing.h"
+#include "ShellReferenceLocation.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -203,7 +204,7 @@ Result<void> ShellMissingReferences::Collect(Span<const AssetId> refused) noexce
 }
 
 Result<void> ShellMissingReferences::AddAsset(AssetId id, bool& hasRequired) noexcept {
-    const EditorPackageSet& set = editing_.Assets().Packages();
+    EditorPackageSet& set = editing_.Assets().Packages();
     const EditorPackageInfo* info = set.Find(id);
     if (info == nullptr) {
         return Result<void>::Success();
@@ -225,9 +226,12 @@ Result<void> ShellMissingReferences::AddAsset(AssetId id, bool& hasRequired) noe
         Result<void> built = asset.path.TryAssign(editing_.PathOf(id));
         for (usize at = 0; built && at < references.Size(); ++at) {
             EditorUnresolvedReference& reference = references[at];
+            Text shown = ReferenceLocationText(allocator_, set.Registry(), set.Access(),
+                                               reference.object, reference.location.View());
             built = asset.rows.TryPushBack(
                 MissingReferenceRow{.target = reference.record.target,
                                     .location = Move(reference.location),
+                                    .shownLocation = Move(shown),
                                     .type = TypeNameOf(reference.record.type),
                                     .isRequired = reference.isRequired});
         }
@@ -373,8 +377,8 @@ ShellMissingReferences::AddReferenceRow(ui::VerticalStack& column,
 
         return line.Value()->TryAddSlot(label.Value(), FixedSlot(width, before));
     };
-    auto built = addCell(Text::FromValue(row.location.View()), ReferenceLocationWidth,
-                         ReferenceIndent, ui::ColorSource::Foreground);
+    auto built = addCell(row.shownLocation, ReferenceLocationWidth, ReferenceIndent,
+                         ui::ColorSource::Foreground);
     if (built) {
         built = addCell(row.type, ReferenceTypeWidth, ReferenceColumnGap,
                         ui::ColorSource::SubduedForeground);

@@ -31,7 +31,8 @@ inline constexpr TextLiteral OutlinerHierarchyHeading =
 inline constexpr StringView OutlinerCurrentFolderSection = "CurrentFolder";
 inline constexpr TextLiteral OutlinerCurrentFolderHeading =
     Loc("LevelEditor.Outliner.CurrentFolder", "Current Folder");
-// ActorEdit 묶음의 명령 항목 이름이다(셸 Generic Rename·Delete — 26장 STD89).
+// ActorEdit 묶음의 명령 항목 이름이다(셸 Generic Duplicate·Delete·Rename — 26장 STD89, 61.5절).
+inline constexpr StringView OutlinerDuplicateEntry = "Duplicate";
 inline constexpr StringView OutlinerRenameEntry = "Rename";
 inline constexpr StringView OutlinerDeleteEntry = "Delete";
 

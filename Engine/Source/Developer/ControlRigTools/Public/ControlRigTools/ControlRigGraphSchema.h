@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/Allocator.h>
+#include <NodeGraph/GraphPasteContext.h>
 #include <NodeGraph/GraphPinValue.h>
 #include <NodeGraph/GraphSchema.h>
 
@@ -37,7 +38,7 @@ public:
                                  Array<uint8>& properties) const noexcept override;
     // 붙인 이벤트의 이름이 문서의 것과 겹치면 번호를 붙인다.
     Result<void> AdjustPastedNodes(const nodegraph::GraphReadView& view,
-                                   Span<const nodegraph::GraphIdMapping> ids,
+                                   const nodegraph::GraphPasteContext& context,
                                    nodegraph::GraphIdSource& source, Allocator& allocator,
                                    Span<nodegraph::GraphNode> nodes) const noexcept override;
     // 비워 두면 자기 rig를 뜻하는 부르는 노드에 원래 rig를 적고, 붙이는 rig의 함수면 비운다.

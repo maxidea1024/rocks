@@ -3,7 +3,6 @@
 #include "../EditorMeshLog.h"
 #include "SkeletonBonePose.h"
 #include "SkeletonEditing.h"
-#include "SkeletonSelection.h"
 #include "SkeletonState.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -13,6 +12,7 @@
 #include <EditorMesh/MeshEditorIds.h>
 #include <Input/InputTypes.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonSelection.h>
 #include <UiCore/KeyChord.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Application/Commands.h>

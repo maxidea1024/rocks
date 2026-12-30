@@ -1,6 +1,7 @@
 #include "GraphCommentLayer.h"
 #include "GraphWireLayer.h"
 
+#include <Core/Move.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
 
@@ -23,6 +24,7 @@ Result<void> GraphCanvas::SetFadedItems(Span<const Guid> nodes,
         }
     }
 
+    const HashSet<Guid> before = Move(fadedItems_);
     fadedItems_ = Move(next);
     bool changed = false;
     nodes_.ForEach([&](const Guid& id, NodeEntry& entry) noexcept {
@@ -30,13 +32,13 @@ Result<void> GraphCanvas::SetFadedItems(Span<const Guid> nodes,
             return;
         }
 
-        const float opacity = IsFaded(id) ? GraphFadedOpacity : 1.0f;
-        if (entry.element->GetRenderOpacity() == opacity) {
+        // 돌지 않는 노드처럼 다른 까닭으로 이미 흐리면 투명도는 그대로여도 연결선의 색은 바뀐다.
+        if (before.Contains(id) == IsFaded(id)) {
             return;
         }
 
         changed = true;
-        (void)entry.element->SetRenderOpacity(opacity);
+        ApplyNodeOpacity(id, entry);
         MarkLooksStale(id);
     });
     if (changed && wireLayer_.Get() != nullptr) {
@@ -45,6 +47,7 @@ Result<void> GraphCanvas::SetFadedItems(Span<const Guid> nodes,
         wireLayer_->InvalidatePaint();
     }
 
+    MarkArrowLooksStale();
     ApplyCommentFade();
     return Result<void>::Success();
 }

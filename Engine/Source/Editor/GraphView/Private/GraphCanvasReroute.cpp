@@ -1,3 +1,4 @@
+#include "GraphPinDirection.h"
 #include "GraphWireLayer.h"
 
 #include <Base/InitializerList.h>
@@ -10,11 +11,6 @@
 namespace rocks::editor {
 
 namespace {
-
-nodegraph::PinDirection OtherDirection(nodegraph::PinDirection direction) noexcept {
-    return direction == nodegraph::PinDirection::Input ? nodegraph::PinDirection::Output
-                                                       : nodegraph::PinDirection::Input;
-}
 
 // 간선의 side 쪽 끝 핀이다.
 GraphPinRef EdgeEndPin(const nodegraph::GraphEdge& edge, nodegraph::PinDirection side) noexcept {
@@ -77,7 +73,7 @@ Result<void> GraphCanvas::CollectEmphasisPins(const GraphPinRef& pin,
     out.Clear();
     bool connected = false;
     // 재경유 점이면 들어오는 쪽과 나가는 쪽을 모두 따라간다.
-    const Optional<GraphPinRef> twin = ReroutePin(pin.node, OtherDirection(pin.direction));
+    const Optional<GraphPinRef> twin = ReroutePin(pin.node, OppositePinDirection(pin.direction));
     for (const Optional<GraphPinRef>& start : {Optional<GraphPinRef>(pin), twin}) {
         if (!start) {
             continue;
@@ -105,7 +101,7 @@ Result<void> GraphCanvas::CollectEmphasisPins(const GraphPinRef& pin,
 
             connected = true;
             const Optional<GraphPinRef> next = ReroutePin(
-                EdgeEndPin(edge, OtherDirection(current.direction)).node, current.direction);
+                EdgeEndPin(edge, OppositePinDirection(current.direction)).node, current.direction);
             if (!next || ContainsPin(out.View(), *next)) {
                 continue;
             }
@@ -171,9 +167,10 @@ bool GraphCanvas::UpdateRerouteStart(Vec2 local, const GraphHit& hit) noexcept {
     nodegraph::PinDirection direction = view_.PanelToGraph(local).x >= connectOrigin_.x
                                             ? nodegraph::PinDirection::Output
                                             : nodegraph::PinDirection::Input;
-    // 여느 핀 위면 그 핀에 이을 수 있는 쪽이다. 다른 재경유 위면 끄는 쪽 그대로다.
-    if (hit.kind == GraphHitKind::Pin && RerouteDot(hit.node) == nullptr) {
-        direction = OtherDirection(hit.direction);
+    // 여느 핀 위면 그 핀에 이을 수 있는 쪽이다. 다른 재경유나 테두리 노드 위면 끄는 쪽 그대로다.
+    if (hit.kind == GraphHitKind::Pin && RerouteDot(hit.node) == nullptr &&
+        BorderNode(hit.node) == nullptr) {
+        direction = OppositePinDirection(hit.direction);
     }
 
     const Optional<GraphPinRef> start = ReroutePin(*connectReroute_, direction);
@@ -186,6 +183,18 @@ bool GraphCanvas::UpdateRerouteStart(Vec2 local, const GraphHit& hit) noexcept {
 }
 
 Optional<GraphPinRef> GraphCanvas::ResolveConnectTarget(const GraphHit& hit) const noexcept {
+    // 테두리 노드는 어디에 놓아도 상대 핀이다. 시작한 노드 위는 시작 핀이라 판정도 글도 없다
+    // (GD-V168).
+    if (!connectPins_.IsEmpty() && BorderNode(hit.node) != nullptr) {
+        for (const GraphPinRef& start : connectPins_) {
+            if (start.node == hit.node) {
+                return start;
+            }
+        }
+
+        return BorderPin(hit.node, OppositePinDirection(connectPins_[0].direction));
+    }
+
     if (hit.kind != GraphHitKind::Pin) {
         return {};
     }
@@ -201,7 +210,7 @@ Optional<GraphPinRef> GraphCanvas::ResolveConnectTarget(const GraphHit& hit) con
         }
     }
 
-    return ReroutePin(hit.node, OtherDirection(connectPins_[0].direction));
+    return ReroutePin(hit.node, OppositePinDirection(connectPins_[0].direction));
 }
 
 bool GraphCanvas::ResolveMarkPins(const GraphPinRef& over, GraphPinRef& start,
@@ -219,9 +228,9 @@ bool GraphCanvas::ResolveMarkPins(const GraphPinRef& over, GraphPinRef& start,
     }
 
     if (dotTarget) {
-        target = *ReroutePin(target.node, OtherDirection(start.direction));
+        target = *ReroutePin(target.node, OppositePinDirection(start.direction));
     } else if (dotStart) {
-        start = *ReroutePin(start.node, OtherDirection(target.direction));
+        start = *ReroutePin(start.node, OppositePinDirection(target.direction));
     }
 
     return true;

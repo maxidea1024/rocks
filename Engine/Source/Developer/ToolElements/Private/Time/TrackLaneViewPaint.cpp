@@ -299,8 +299,12 @@ Result<void> TrackLaneView::OnPaint(PaintList& list, int32 layer) const noexcept
 
     for (usize i = 0; painted && i < lanes_.Size(); ++i) {
         const ShownLane& lane = lanes_[i];
+        if (lane.caption >= 0) {
+            painted = labels_->PaintOne(list, static_cast<usize>(lane.caption), layer);
+        }
+
         if (lane.style.sourcePainted) {
-            painted = PaintSourceLane(list, lane, layer);
+            painted = painted ? PaintSourceLane(list, lane, layer) : Move(painted);
             continue;
         }
 

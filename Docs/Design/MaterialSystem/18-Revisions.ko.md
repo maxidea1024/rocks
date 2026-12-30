@@ -4,6 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 215 | 2026-12-30 | 21장: 머티리얼 그래프가 정한 물리 재질을 광선으로 묻는 기능의 설계(UE RenderTrace 플러그인). 노드와 요청 API는 플러그인, 그리기는 렌더러다. 물리 재질은 텍스처와 같은 Hard 참조 표로 갖는다. 코드는 없다 |
+| 214 | 2026-12-30 | 4장·12.8절·19장: Polyte 대체 머티리얼 `virtualizedGeometryOverride`를 Soft 참조로 바꾸고 인스턴스에 `overrideVirtualizedGeometry`를 더한다. 쿠킹이 더는 막지 않는다(설계 [Polyte 12장](../Polyte/12-MaterialOverride.ko.md), 구현 PY17) |
 | 213 | 2026-12-29 | 6.8절: 번역 규칙 버전 16. 런타임 가상 텍스처의 읽기가 adaptive 에셋을 받고(VirtualTexture 11장), 그 UV의 생성 원문이 달라짐. |
 | 212 | 2026-12-29 | 번역 규칙 버전 15: 전체 상주 표시가 런타임 가상 텍스처 slot의 번호를 보통 텍스처의 번호로 읽지 않는다(TextureStreaming 개정 37). 같은 머티리얼의 번역 결과가 달라지므로 올렸다. 12장의 버전 숫자는 개정 211을 가리키게 했다. |
 | 211 | 2026-12-29 | 6.10절, 7.4절: 노드가 정한 mip을 상주한 장치 텍스처의 mip으로 바꾸는 IR `ResidentTextureMip`(109)과 전체 상주 표시 `IrTexture::wholeResident`(TextureStreaming 5.8.1절). 6.13절: Custom HLSL이 생성한 텍스처 이름을 직접 쓰면 오류다. 문맥 값 `PrecomputedAoMask`와 `TangentToWorld`는 픽셀마다 변하는 값이다(UE 선언의 `Zero`를 옮기지 않는다). 번역 규칙 14, 번역 값 버전 9, 너겟 0x14, 공통 계약 2다(트렁크와 합치며 정한 번호). 모든 머티리얼 셰이더를 다시 컴파일한다 |

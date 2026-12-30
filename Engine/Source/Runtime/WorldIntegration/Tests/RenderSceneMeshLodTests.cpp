@@ -114,7 +114,7 @@ TEST(WorldIntegration_StaticLodFollowsComponent) {
     StaticMeshLoadInfo info = rig.MeshInfo();
     info.lodScreenSizes[2] = 2.0f;
     REQUIRE(rig.ApplyMesh(info));
-    CHECK(rig.SwitchesTo(2));
+    CHECK(rig.RebuildsTo(2));
 }
 
 // 고정 LOD, LOD 하나, Polyte 메시, 문턱을 모르는 메시는 화면 크기로 고르지 않는다. 고정을 풀면
@@ -137,24 +137,24 @@ TEST(WorldIntegration_StaticLodSelectsOnlyWhenAutomatic) {
     StaticMeshLoadInfo polyte = rig.MeshInfo();
     polyte.hasPolyte = true;
     REQUIRE(rig.ApplyMesh(polyte));
-    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.RebuildsTo(0));
     CHECK(rig.StaysFor(2));
 
     StaticMeshLoadInfo unknown = rig.MeshInfo();
     unknown.lodScreenSizes.Clear();
     REQUIRE(rig.ApplyMesh(unknown));
-    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.RebuildsTo(0));
     CHECK(rig.StaysFor(2));
 
     StaticMeshLoadInfo single = rig.MeshInfo();
     single.renderLodCount = 1;
     REQUIRE(single.lodScreenSizes.TryResize(1));
     REQUIRE(rig.ApplyMesh(single));
-    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.RebuildsTo(0));
     CHECK(rig.StaysFor(2));
 
     REQUIRE(rig.ApplyMesh(rig.MeshInfo()));
-    CHECK(rig.SwitchesTo(2));
+    CHECK(rig.RebuildsTo(2));
 }
 
 // view가 없는 프레임 뒤에는 앞 LOD를 그대로 둔다. view가 여럿이면 가장 자세한 LOD다.
@@ -622,8 +622,8 @@ TEST(WorldIntegration_SkinnedLodHoldsPreloadUntilTick) {
     rig.ticks = true;
     RenderSceneFrame frame;
     REQUIRE(rig.ViewFrame(frame));
-    CHECK(Changes(frame).adds.Size() == 2 && Changes(frame).removes.Size() == 2 &&
-          Changes(frame).skinPoses.Size() == 2);
+    CHECK(Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty());
+    CHECK(Changes(frame).meshUpdates.Size() == 2 && Changes(frame).skinPoses.Size() == 2);
     REQUIRE(Accept(rig));
     CHECK(rig.Lod(rig.component) == 2 && rig.Lod(follower) == 2);
     REQUIRE(rig.Run(2));
@@ -654,15 +654,18 @@ TEST(WorldIntegration_SkinnedLodFollowsDistanceWithoutTicks) {
     CHECK(rig.StaysFor(2));
     CHECK(rig.Lod(rig.component) == 0 && rig.Users(HeroAsset) == 2);
     rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    // 렌더러에 준비를 맡긴 다음 프레임에 바꾼다.
+    CHECK(rig.StaysFor(1));
     RenderSceneFrame frame;
     REQUIRE(rig.ViewFrame(frame));
-    CHECK(Switches(frame) && rig.Lod(rig.component) == 2);
+    CHECK(Swaps(frame) && rig.Lod(rig.component) == 2);
     REQUIRE(Accept(rig));
     CHECK(rig.StaysFor(2));
 
     REQUIRE(rig.MoveCamera(SkinnedDistances[1]));
+    CHECK(rig.StaysFor(1));
     REQUIRE(rig.ViewFrame(frame));
-    CHECK(Switches(frame) && rig.Lod(rig.component) == 1);
+    CHECK(Swaps(frame) && rig.Lod(rig.component) == 1);
     REQUIRE(Accept(rig));
     REQUIRE(rig.Run(2));
     CHECK(rig.Users(HeroAsset) == 1 && rig.Users(MaterialAsset) == 1);
@@ -742,8 +745,8 @@ TEST(WorldIntegration_StaticLodRecoversFromAllocationFailure) {
 }
 
 TEST(WorldIntegration_SkinnedLodRecoversFromAllocationFailure) {
-    // 카메라를 옮긴 프레임 뒤, 올리기 시작하는 프레임과 바꾸는 프레임이다.
-    for (const int32 before : {0, 1}) {
+    // 카메라를 옮긴 프레임 뒤, 올리고 준비를 맡기는 프레임과 바꾸는 프레임이다.
+    for (const int32 before : {0, 2}) {
         uint64 attempt = 1;
         for (bool failed = true; failed && attempt < MaxFailedAttempts; ++attempt) {
             SkinnedLodRig rig;

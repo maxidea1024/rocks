@@ -2,11 +2,13 @@
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetFileSystemBackend.h>
+#include <AssetNugget/SharedShaderNuggets.h>
 #include <Base/NumericLimits.h>
 #include <Platform/File.h>
 
 // nugget-gc 명령이다(Docs/Design/AssetSystem 13.1절 A6, 9.1절 9·16): 프로젝트 너겟 설정의 로컬
-// backend를 열고 Collect({maxBytes, unusedDays})를 부른다. 잠금은 없다(여러 프로세스가 동시에 써도
+// backend를 열고 Collect({maxBytes, unusedDays})를 부른다. `--shared-shaders`면 프로젝트 대신 여러
+// worktree가 함께 쓰는 셰이더 폴더를 정리한다(9.2.5절). 잠금은 없다(여러 프로세스가 동시에 써도
 // 무해 — 9.1절 9).
 namespace rocks::commandlet_host {
 
@@ -14,13 +16,16 @@ namespace {
 
 constexpr StringView NuggetGcName = "nugget-gc";
 constexpr StringView NuggetGcUsage =
-    "usage: nugget-gc --max-bytes=<n> --unused-days=<n> [--project=<dir>]\n";
+    "usage: nugget-gc --max-bytes=<n> --unused-days=<n> [--project=<dir> | --shared-shaders]\n"
+    "       --shared-shaders needs the environment variable ROCKS_SHADER_NUGGET_PATH\n";
+constexpr StringView NuggetGcSharedShaders = "--shared-shaders";
 constexpr uint64 DecimalBase = 10;
 
 struct NuggetGcArgs {
     StringView project;
     StringView maxBytes;
     StringView unusedDays;
+    bool sharedShaders = false;
     bool help = false;
 };
 
@@ -57,6 +62,11 @@ bool ParseNuggetGc(Span<const StringView> args, NuggetGcArgs& out) noexcept {
     }
 
     for (StringView argument : args) {
+        if (argument == NuggetGcSharedShaders && !out.sharedShaders) {
+            out.sharedShaders = true;
+            continue;
+        }
+
         StringView* const slots[] = {&out.project, &out.maxBytes, &out.unusedDays};
         const StringView names[] = {"--project=", "--max-bytes=", "--unused-days="};
         constexpr usize SlotCount = 3;
@@ -80,7 +90,51 @@ bool ParseNuggetGc(Span<const StringView> args, NuggetGcArgs& out) noexcept {
     }
 
     // 두 옵션 모두 필수다(13.1절 1).
-    return !out.maxBytes.IsEmpty() && !out.unusedDays.IsEmpty();
+    if (out.maxBytes.IsEmpty() || out.unusedDays.IsEmpty()) {
+        return false;
+    }
+
+    return !out.sharedShaders || (out.project.IsEmpty() && !SharedShaderNuggetPath().IsEmpty());
+}
+
+// root의 backend를 열어 정리하고 결과 줄을 쓴다.
+Result<int32> CollectNuggets(Allocator& allocator, CommandletOutput& output, StringView root,
+                             const NuggetCollectOptions& options) noexcept {
+    NuggetSystemClock clock;
+    NuggetFileSystemBackend backend(allocator, platform::PhysicalFileSystem(), root, clock);
+    if (auto opened = backend.Open(); !opened) {
+        return opened.Error() == ErrorCode::OutOfMemory
+                   ? Result<int32>::Failure(opened.Error())
+                   : Fail(output, allocator, NuggetGcName, 1,
+                          "{}: {}: cannot open the nugget cache", ErrorCodeName(opened.Error()),
+                          root);
+    }
+
+    // 읽기 전용(tmp를 만들 수 없는 공유 루트 등)은 지우지 않는다(13.1절 4).
+    if (backend.IsReadOnly()) {
+        return Fail(output, allocator, NuggetGcName, 1,
+                    "Unsupported: {}: the nugget cache is read-only", root);
+    }
+
+    auto collected = backend.Collect(options);
+    if (!collected) {
+        return collected.Error() == ErrorCode::OutOfMemory
+                   ? Result<int32>::Failure(collected.Error())
+                   : Fail(output, allocator, NuggetGcName, 1, "{}: {}: cannot collect",
+                          ErrorCodeName(collected.Error()), root);
+    }
+
+    const NuggetCollectResult& result = collected.Value();
+    StringBuilder<LineBytes> line(allocator);
+    if (auto made = line.TryAppendFormat(
+            "{}: removed {} ({} bytes) kept {} ({} bytes) skipped {} temporaries {}\n",
+            NuggetGcName, result.removed, result.removedBytes, result.kept, result.keptBytes,
+            result.skipped, result.temporaries);
+        !made) {
+        return Result<int32>::Failure(made.Error());
+    }
+
+    return Write(output, CommandletStream::Output, line.View(), 0);
 }
 
 } // namespace
@@ -101,6 +155,11 @@ Result<int32> RunNuggetGcCommand(void* context, Span<const StringView> args,
 
     if (parsed.help) {
         return Write(output, CommandletStream::Output, NuggetGcUsage, 0);
+    }
+
+    const NuggetCollectOptions options{maxBytes, static_cast<uint32>(unusedDays)};
+    if (parsed.sharedShaders) {
+        return CollectNuggets(allocator, output, SharedShaderNuggetPath(), options);
     }
 
     ProjectLayout layout(allocator);
@@ -146,42 +205,7 @@ Result<int32> RunNuggetGcCommand(void* context, Span<const StringView> args,
                           ErrorCodeName(resolved.Error()), layout.Root());
     }
 
-    NuggetSystemClock clock;
-    NuggetFileSystemBackend backend(allocator, files, root.View(), clock);
-    if (auto opened = backend.Open(); !opened) {
-        return opened.Error() == ErrorCode::OutOfMemory
-                   ? Result<int32>::Failure(opened.Error())
-                   : Fail(output, allocator, NuggetGcName, 1,
-                          "{}: {}: cannot open the nugget cache", ErrorCodeName(opened.Error()),
-                          root.View());
-    }
-
-    // 읽기 전용(tmp를 만들 수 없는 공유 루트 등)은 지우지 않는다(13.1절 4).
-    if (backend.IsReadOnly()) {
-        return Fail(output, allocator, NuggetGcName, 1,
-                    "Unsupported: {}: the nugget cache is read-only", root.View());
-    }
-
-    auto collected =
-        backend.Collect(NuggetCollectOptions{maxBytes, static_cast<uint32>(unusedDays)});
-    if (!collected) {
-        return collected.Error() == ErrorCode::OutOfMemory
-                   ? Result<int32>::Failure(collected.Error())
-                   : Fail(output, allocator, NuggetGcName, 1, "{}: {}: cannot collect",
-                          ErrorCodeName(collected.Error()), root.View());
-    }
-
-    const NuggetCollectResult& result = collected.Value();
-    StringBuilder<LineBytes> line(allocator);
-    if (auto made = line.TryAppendFormat(
-            "{}: removed {} ({} bytes) kept {} ({} bytes) skipped {} temporaries {}\n",
-            NuggetGcName, result.removed, result.removedBytes, result.kept, result.keptBytes,
-            result.skipped, result.temporaries);
-        !made) {
-        return Result<int32>::Failure(made.Error());
-    }
-
-    return Write(output, CommandletStream::Output, line.View(), 0);
+    return CollectNuggets(allocator, output, root.View(), options);
 }
 
 } // namespace rocks::commandlet_host

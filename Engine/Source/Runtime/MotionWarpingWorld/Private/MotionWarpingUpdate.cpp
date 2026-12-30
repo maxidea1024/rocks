@@ -11,6 +11,7 @@
 #include <Core/ScopeExit.h>
 #include <MotionWarping/MotionWarpCompositionAnimation.h>
 #include <MotionWarping/MotionWarpEvaluation.h>
+#include <MotionWarping/MotionWarpRuleOutcome.h>
 #include <MotionWarping/MotionWarpWindowProblem.h>
 #include <MotionWarpingWorld/MotionWarpingComponent.generated.h>
 #include <MotionWarpingWorld/MotionWarpingComponent.h>
@@ -35,6 +36,13 @@
 // 한 번의 진행을 고친다(Docs/Design/MotionWarping 4.2, 4.3절).
 namespace rocks {
 
+bool detail::PassesOpenWindow(const MotionWarpStep& step,
+                              const AnimationCompositionRootMotionSource& source) noexcept {
+    return step.state.phase == MotionWarpWindowPhase::Disabled
+               ? EntersMotionWarpWindow(step, source.ranges)
+               : PassesMotionWarpWindow(step.window, source.ranges);
+}
+
 namespace motion_warping_update {
 
 // 높이를 쓰지 않는 이동으로 구간을 지났을 때 이만큼(cm) 넘게 어긋나면 경고한다.
@@ -49,6 +57,14 @@ bool FitsMesh(const AnimationCompositionRootMotionSource& source,
               const SkinnedMeshShared* mesh) noexcept {
     const Array<ClipBinding>& clips = source.binding->clips;
     return mesh != nullptr && !clips.IsEmpty() && clips[0].BoneCount() == mesh->bones.BoneCount();
+}
+
+// 구간이 높이를 목표에 맞추려 하는지다. 방향을 나눴으면 높이는 옆 방향의 빠르기를 따른다.
+bool CorrectsHeight(const MotionWarpEventSettings& settings) noexcept {
+    const MotionWarpPace& pace =
+        settings.separatesSideways ? settings.sidewaysPace : settings.translationPace;
+    return settings.warpTranslation && !settings.ignoreHeight &&
+           pace.source != MotionWarpPaceSource::None;
 }
 
 } // namespace motion_warping_update
@@ -112,17 +128,26 @@ bool MotionWarpingComponent::MarkPassingWindows() noexcept {
         return false;
     }
 
-    const auto passes = [](const MotionWarpStep& step,
-                           const AnimationCompositionRootMotionSource& source) noexcept {
-        return step.state.phase != MotionWarpWindowPhase::Disabled &&
-               PassesMotionWarpWindow(step.window, source.ranges);
-    };
+    // 재생의 자리를 옮겨 벗어난 구간을 먼저 끝낸다. 같은 구간에 다시 들어서면 새로 시작하는 것으로
+    // 보인다.
+    for (const AnimationCompositionRootMotionSource& source : advance.sources.View()) {
+        detail::MotionWarpPlayback& playback = *FindPlayback(source.handle);
+        if (!source.ranges.IsEmpty()) {
+            AnimationCompositionRange here;
+            here.begin = source.ranges[0].begin;
+            here.end = here.begin;
+            detail::MotionWarpNoticeRecorder recorder(playback, state_->notices);
+            SettleMotionWarpWindows(playback.steps.View(),
+                                    Span<const AnimationCompositionRange>(&here, 1), recorder);
+        }
+    }
+
     if (replacesAll) {
         // 구간을 지나는 활성 재생 가운데 가장 늦게 시작한 것이 전체를 대신한다.
         for (const AnimationCompositionRootMotionSource& source : advance.sources.View()) {
             for (const MotionWarpStep& step : FindPlayback(source.handle)->steps) {
                 if (source.isActive && source.handle.id > advance.replacing.id &&
-                    passes(step, source)) {
+                    detail::PassesOpenWindow(step, source)) {
                     advance.replacing = source.handle;
                 }
             }
@@ -139,7 +164,7 @@ bool MotionWarpingComponent::MarkPassingWindows() noexcept {
         detail::MotionWarpPlayback& playback = *FindPlayback(source.handle);
         for (usize index = 0; index < playback.steps.Size(); ++index) {
             const MotionWarpStep& step = playback.steps[index];
-            if (passes(step, source)) {
+            if (detail::PassesOpenWindow(step, source)) {
                 isAnyPassing = true;
                 const bool isStarting = step.state.phase == MotionWarpWindowPhase::Waiting;
                 playback.records[index].isStarting = isStarting;
@@ -184,18 +209,27 @@ void MotionWarpingComponent::ReadTargetsForWindows(detail::MotionWarpPlayback& p
             continue;
         }
 
-        const bool follows =
-            targets_[index].follows && !targets_[index].component.Handle().IsNull();
+        const bool follows = IsFollowing(targets_[index]);
         if (follows) {
             ReadTarget(index);
         }
 
+        const detail::MotionWarpTargetState& state = state_->targets[index];
         step.target.exists = true;
-        step.target.follows = follows;
-        step.target.mode = targets_[index].mode;
+        step.target.follows = follows || state.hasJustStopped;
+        step.target.disablesEntry = state.disablesWindows;
+        step.target.mode = StricterMotionWarpMode(targets_[index].mode, state.ruleMode);
         step.target.location = targets_[index].location;
-        step.target.rotation = state_->targets[index].rotation;
+        step.target.rotation = state.rotation;
     }
+}
+
+bool MotionWarpingComponent::IsWarped(
+    const AnimationCompositionRootMotionSource& source) const noexcept {
+    const detail::MotionWarpAdvance& advance = state_->advance;
+    const bool isUsed =
+        advance.mode != RootMotionMode::Everything || source.handle == advance.replacing;
+    return isUsed && motion_warping_update::FitsMesh(source, advance.shared.Get());
 }
 
 void MotionWarpingComponent::WarnMissedHeights(detail::MotionWarpPlayback& playback,
@@ -207,7 +241,7 @@ void MotionWarpingComponent::WarnMissedHeights(detail::MotionWarpPlayback& playb
         const bool isReached = record.isReached;
         record.isReached = false;
         if (!isReached || context.appliesHeight || record.warnedHeight || !step.goal ||
-            !step.window.warp->warpTranslation || step.window.warp->ignoreHeight) {
+            !motion_warping_update::CorrectsHeight(*step.window.warp)) {
             continue;
         }
 
@@ -247,7 +281,9 @@ Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext&
     }
 
     const detail::MotionWarpPlacement before = placement;
+    // 규칙이 이번에 끄는 구간의 경로도 앞 진행에서 이어진다.
     const bool startsPath = !IsAnyWindowOpen();
+    ApplyTargetRules(placement.actor, context.up);
     const bool replacesAll = advance.mode == RootMotionMode::Everything;
     // 바꾼 재생이 없으면 받은 움직임을 그대로 돌려준다. 구간의 경계에서 나눠 뽑은 것을 다시 이으면
     // 반올림이 달라진다.
@@ -262,7 +298,7 @@ Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext&
             playback->settledSerial = advance.serial;
             playback->isWaitingForMove = false;
             const bool isUsed = !replacesAll || source.handle == advance.replacing;
-            if (!isUsed || !motion_warping_update::FitsMesh(source, advance.shared.Get())) {
+            if (!IsWarped(source)) {
                 SettleMotionWarpWindows(playback->steps.View(), source.ranges, recorder);
             } else {
                 ReadTargetsForWindows(*playback);
@@ -346,6 +382,11 @@ void MotionWarpingComponent::DrawTargets(const RootMotionModifierContext& contex
             detail::MotionWarpDrawnTarget target;
             target.name = settings->target;
             target.phase = step.state.phase;
+            if (const usize index = TargetIndex(settings->target); index < targets_.Size()) {
+                target.isPausedByRule =
+                    state_->targets[index].ruleMode != MotionWarpTargetMode::Warp;
+            }
+
             target.mesh = playback->mesh;
             target.location = step.target.location;
             target.rotation = step.target.rotation;
@@ -383,6 +424,11 @@ Transform3f MotionWarpingComponent::ModifyRootMotion(const RootMotionModifierCon
         state_->advance.Clear();
         state_->isModifying = false;
     };
+    for (detail::MotionWarpTargetRule& rule : state_->rules) {
+        rule.wasMet = rule.isMet;
+        rule.isMet = false;
+    }
+
     if (!CopyAdvance(context.provider)) {
         return unchanged;
     }

@@ -94,6 +94,25 @@ struct GroupLodRig : LodRig {
         return sent && Rests();
     }
 
+    bool SetMinimum(int32 lod) noexcept {
+        return Static([lod](StaticMeshComponent& mesh) noexcept {
+            mesh.SetOverrideMinLod(true);
+            return mesh.SetMinLod(lod).IsOk();
+        });
+    }
+
+    // 다음 프레임이 행을 둔 채 메시만 lod로 바꾸는가다. 목록과 묶음의 값은 보내지 않는다.
+    bool SwapsTo(uint32 lod) noexcept {
+        RenderSceneFrame frame;
+        const bool swapped = ViewFrame(frame) && Swaps(frame) &&
+                             Changes(frame).instanceLods.IsEmpty() &&
+                             Changes(frame).instanceGroupUpdates.IsEmpty();
+        const render::RenderInstanceId id =
+            swapped ? Changes(frame).meshUpdates[0].id : render::RenderInstanceId{};
+        connection->Commit(true);
+        return swapped && scene->FindInstanceLod(id) == lod;
+    }
+
     // 묶음에 관한 것을 아무것도 보내지 않는가다.
     bool Rests() noexcept {
         for (int32 round = 0; round < 2; ++round) {
@@ -255,31 +274,73 @@ TEST(WorldIntegration_GroupLodsSettingsSendValues) {
     CHECK(rig.SendsOnlyValues(Selection::Group, 1.0f));
 }
 
-// 다른 LOD로 고정하면 인스턴스를 그 LOD로 바꾸고 값은 Fixed다. 풀면 돌아온다.
+// 다른 LOD로 고정하면 값을 Fixed로 보내고, 준비가 끝나면 행을 둔 채 그 LOD로 바꾼다. 풀면 돌아온다.
+// 행에 있는 목록은 그대로 쓴다.
 TEST(WorldIntegration_GroupLodsForcedLodSwapsTheInstance) {
     using Selection = render::RenderInstanceLodSelection;
     GroupLodRig rig;
     SettingsFixture settings(rig.allocator, rig.types);
     REQUIRE(settings.ready && rig.ShowGroup());
-    const auto switches = [&rig](const char* lod, uint32 mesh, Selection selection,
-                                 SettingsFixture& target) noexcept {
-        if (!target.Assign("render.force_lod", lod)) {
+    const auto swaps = [&rig](const char* lod, uint32 mesh, Selection selection,
+                              SettingsFixture& target) noexcept {
+        RenderSceneFrame frame;
+        if (!target.Assign("render.force_lod", lod) || !rig.ViewFrame(frame)) {
             return false;
         }
 
-        RenderSceneFrame frame;
-        const bool switched = rig.ViewFrame(frame) && Switches(frame) &&
+        const bool prepares = KeepsInstances(frame) && Changes(frame).meshPrepares.Size() == 1 &&
+                              Changes(frame).instanceLods.IsEmpty() &&
                               rig.SendsValues(frame, selection, 1.0f) &&
-                              Changes(frame).instanceGroupUpdates[0].all;
-        const render::RenderInstanceId next =
-            switched ? Changes(frame).adds[0].id : render::RenderInstanceId{};
+                              !Changes(frame).instanceGroupUpdates[0].all;
         rig.connection->Commit(true);
-        return switched && rig.scene->FindInstanceLod(next) == mesh;
+        return prepares && rig.SwapsTo(mesh);
     };
-    CHECK(switches("1", 1, Selection::Fixed, settings));
+    CHECK(swaps("1", 1, Selection::Fixed, settings));
     CHECK(rig.Rests());
-    CHECK(switches("-1", 0, Selection::Instance, settings));
+    CHECK(swaps("-1", 0, Selection::Instance, settings));
     CHECK(rig.Rests());
+}
+
+// 최소 LOD가 바뀌면 새 메시와 새 목록이 한 packet에 간다. 나눠 보내면 그 사이 모든 인스턴스를 한
+// LOD로 그린다. 거부되면 둘 다 다시 싣는다.
+TEST(WorldIntegration_GroupLodsListComesWithTheSwap) {
+    GroupLodRig rig;
+    REQUIRE(rig.ShowGroup() && rig.SetMinimum(1));
+    CHECK(rig.RequestsPrepare());
+    for (const bool accepted : {false, true}) {
+        RenderSceneFrame frame;
+        REQUIRE(rig.ViewFrame(frame));
+        REQUIRE(Swaps(frame) && rig.Lists(frame, 1, 2));
+        CHECK(Changes(frame).instanceLods[0].id == Changes(frame).meshUpdates[0].id);
+        CHECK(Changes(frame).instanceLods[0].lods[0].mesh == Changes(frame).meshUpdates[0].mesh);
+        CHECK(Changes(frame).instanceGroupUpdates.IsEmpty());
+        rig.connection->Commit(accepted);
+    }
+
+    CHECK(rig.Rests());
+    CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount) - 1);
+    REQUIRE(rig.world->DestroyComponent(rig.component));
+    REQUIRE(rig.Run(3));
+    CHECK(rig.Users(MeshAsset) == 0 && rig.Users(MaterialAsset) == 0);
+}
+
+// 새 목록이 늦으면 메시부터 바꾸고, 목록은 다 정해진 뒤에 같은 행으로 보낸다.
+TEST(WorldIntegration_GroupLodsListFollowsTheSwap) {
+    GroupLodRig rig;
+    REQUIRE(rig.ShowGroup());
+    // 앞 목록이 쥔 LOD를 놓고 새로 올리는 것처럼 LOD 2가 늦는다.
+    rig.resources.waitingLod = 2;
+    REQUIRE(rig.SetMinimum(1));
+    CHECK(rig.RequestsPrepare() && rig.SwapsTo(1));
+    CHECK(rig.Rests());
+
+    rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    RenderSceneFrame frame;
+    REQUIRE(rig.ViewFrame(frame));
+    CHECK(KeepsInstances(frame) && rig.Lists(frame, 1, 2));
+    rig.connection->Commit(true);
+    CHECK(rig.Rests());
+    CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount) - 1);
 }
 
 // 컴포넌트의 고정 LOD가 인스턴스의 메시와 같으면 인스턴스는 그대로다. 그래도 고르는 방법이 바뀐

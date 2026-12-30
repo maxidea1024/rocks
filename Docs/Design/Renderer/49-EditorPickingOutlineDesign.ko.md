@@ -249,7 +249,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
     - 서브시스템이 지금 LOD의 섹션 → 슬롯 표로 섹션 상태를 만든다. 인스턴스가 다시 추가될 때마다(LOD·메시 바뀜) 다시 만들어 `RenderInstanceDesc::sectionStates`에 싣는다. 그래서 슬롯 강조·격리는 LOD가 바뀌어도 이어진다.
     - `selectedSection`·`selectedMaterial`이 있으면 `RenderInstanceEditorSelected`를 함께 켠다. `SetEditorSelection` 값과 따로 두고 합쳐 보낸다. 선택 표시가 있으면 그 표시의 외곽선 묶음을 쓰고, 없으면 강조한 컴포넌트가 묶음 하나를 쓴다(45.2.13절 — 맞닿은 다른 선택과 번호가 다르다). 범위 밖 섹션은 고른 섹션이 없는 것이다(외곽선 없음). 범위 밖 격리는 아무 섹션도 그리지 않는다(UE와 같다 — 다른 번호는 모두 거른다).
     - `lod`가 있으면 섹션 번호 셋(`isolatedSection`·`selectedSection`·`hiddenSections`)은 그 LOD를 그릴 때만 쓴다. 새 LOD를 기다리며 앞 LOD를 그리는 동안에는 격리·숨김이 없고, 강조한 섹션의 외곽선도 없다. 슬롯 값은 그대로 쓴다.
-    - `FindInstanceLod(instance)`는 그 인스턴스가 그리는 LOD다. 호스트가 picking 섹션 번호의 LOD를 가리는 데 쓴다.
+    - `FindInstanceLod(instance)`는 그 인스턴스가 지금 그리는 LOD다. 호스트가 picking 섹션 번호의 LOD를 가릴 때는 `FindPickedInstanceLod(frame, instance)`를 쓴다. LOD가 바뀌어도 id가 그대로일 수 있어(EngineRuntime 30.9.7절), 그 프레임 뒤에 메시가 바뀌었으면 비어 있다.
     - 기본값을 주면 지운다. 지운 컴포넌트의 항목은 선택 표처럼 정리한다.
 13. **비용.** 섹션 대상과 왜곡 복사는 picking 요청이 있는 프레임의 에디터 view에만 있다. 요청이 없으면 0이다.
 14. **Polyte(개정 724).** Polyte로 그린 인스턴스도 같은 결과를 낸다. 표 `PolyteSections`의 줄에 숨김과 외곽선 bit를 함께 올리고(Polyte 6.3절), 집기 PS가 삼각형의 섹션 번호로 섹션 대상을 쓴다(Polyte 5.8.3절). 외곽선 bit만 바뀐 갱신도 그 행을 `ChangedSectionRows()`에 넣는다. 입자 인스턴스는 섹션이 없으므로 섹션 상태를 주면 계약 위반이다. 섹션 상태로 거르는 편집 pass도 입자는 모두 그리고, 집기는 섹션 없음(0)을 쓴다.

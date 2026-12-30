@@ -8,5 +8,7 @@ namespace rocks::ui {
 inline constexpr float LaneSeparator = 1;
 // 아이콘과 이름 사이다.
 inline constexpr float TrackIconGap = 4;
+// 표시의 상자 끝과 이름 사이다.
+inline constexpr float MarkerLabelGap = 5;
 
 } // namespace rocks::ui

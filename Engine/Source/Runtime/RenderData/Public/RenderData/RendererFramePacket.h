@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Meta/LaneTransfer.h>
 #include <RenderData/EditorPicking.h>
+#include <RenderData/RenderIdleMovableReport.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderParticles.h>
 #include <RenderData/RenderPolyteReport.h>
@@ -30,6 +31,8 @@ struct RendererFramePacket {
     Span<const EditorPickRequest> editorPicks;
     // 렌더러가 이 장면의 답을 적는 자리다(Docs/Design/Polyte 8.1.1절). null이면 적지 않는다.
     RenderPolyteReport* polyteReport = nullptr;
+    // 렌더러가 움직이지 않는 Movable을 센 결과를 적는 자리다(43.5h절). null이면 적지 않는다.
+    RenderIdleMovableReport* idleMovableReport = nullptr;
     // grass map을 그릴 지형 component다(55.7절 TNR10 — 결과는 요청마다 readback 통지 하나). view가
     // 없는 packet도 싣는다.
     Span<const RenderTerrainGrassMapRequest> terrainGrassMaps;

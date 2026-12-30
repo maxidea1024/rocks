@@ -38,6 +38,13 @@ public:
     virtual uint64 Revision() noexcept = 0;
     virtual usize LaneCount() const noexcept = 0;
     virtual TrackLane LaneAt(usize lane) const noexcept = 0;
+    // 줄의 왼쪽 끝에 적는 글이다. 옆으로 넘겨도 그 자리에 있다. 항목 대신 줄의 뜻을 적을 때 쓰며,
+    // 항목과 겹치면 항목의 아래에 그린다. 비어 있으면 없다.
+    virtual Text LaneCaption(usize lane) const noexcept {
+        (void)lane;
+        return {};
+    }
+
     // time과 겹치는 항목을 out 끝에 더한다. 뒤의 것이 위에 그려진다. 오류: 할당 실패.
     virtual Result<void> ReadItems(usize lane, const Interval<double>& time,
                                    Array<TrackItem>& out) noexcept = 0;

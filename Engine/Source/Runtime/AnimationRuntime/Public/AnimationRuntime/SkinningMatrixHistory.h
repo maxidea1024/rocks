@@ -82,6 +82,12 @@ public:
         return previous_.View();
     }
 
+    // Previous()가 지난 프레임의 값이 아니라 끝낸 프레임의 현재를 복사한 것인가다. 끝낸 프레임이
+    // 없으면 거짓이다.
+    bool IsPreviousCopied() const noexcept {
+        return previousCopied_;
+    }
+
 private:
     Array<SkinningMatrix> current_;
     Array<SkinningMatrix> previous_;

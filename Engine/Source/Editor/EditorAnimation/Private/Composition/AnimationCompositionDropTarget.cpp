@@ -6,8 +6,10 @@
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
-#include "AnimationCompositionItem.h"
-#include "AnimationCompositionSelection.h"
+#include "../Timeline/AnimationTimelineItem.h"
+#include "../Timeline/AnimationTimelineReveal.h"
+#include "AnimationCompositionRows.h"
+#include "../Timeline/AnimationTimelineRowSource.h"
 #include "AnimationCompositionTracks.h"
 
 #include <Animation/Skeleton.h>
@@ -90,6 +92,7 @@ void AnimationCompositionDropTarget::Stop() noexcept {
     workspace_.shaper.Reset();
     workspace_.edits = nullptr;
     workspace_.tracks = nullptr;
+    workspace_.rows = nullptr;
     workspace_.packages = nullptr;
     read_.Reset();
     clips_.Clear();
@@ -156,17 +159,17 @@ bool AnimationCompositionDropTarget::Drop(const ui::DragEvent& event) noexcept {
             auto placed = InsertAnimationCompositionSegments(
                 draft, plan.spot->track, plan.spot->time, newSlot_, segments_.View(), inserted);
             for (const uint32 id : inserted.ids) {
-                placed =
-                    placed ? items.TryPushBack(ToTrackItemId(AnimationCompositionItemKind::Segment,
-                                                             edits.Numbers().SegmentNumber(id)))
-                           : Move(placed);
+                placed = placed
+                             ? items.TryPushBack(ToTrackItemId(AnimationTimelineItemKind::Segment,
+                                                               edits.Numbers().SegmentNumber(id)))
+                             : Move(placed);
             }
 
             return placed;
         }));
     // 실패는 edits가 알린다. 그 알림이 창을 닫았으면 고를 화면이 없다.
     if (done && workspace_.IsReady()) {
-        SelectAnimationCompositionItems(*workspace_.timeline, *workspace_.tracks, items.View());
+        SelectAnimationTimelineItems(*workspace_.timeline, *workspace_.rows, items.View());
     }
 
     return done.IsOk();
@@ -222,12 +225,17 @@ AnimationCompositionDropTarget::FindSpot(Vec2 position) const noexcept {
     }
 
     const Spot first{.track = 0, .time = math::Max(*time, 0.0)};
+    const Optional<usize> lane = lanes.FindLane(position);
+    // 섹션과 슬롯의 줄은 맨 위에 있다. 그 아래의 이벤트 줄은 클립을 받지 않는다.
+    const bool isOther = lane && *lane >= workspace_.tracks->LaneCount();
     if (workspace_.edits->Draft().TrackCount() <= 1) {
-        return Optional<Spot>(first);
+        return !isOther ? Optional<Spot>(first) : Optional<Spot>();
     }
 
-    const Optional<usize> lane = lanes.FindLane(position);
-    const Optional<uint32> track = lane ? workspace_.tracks->TrackAt(*lane) : Optional<uint32>();
+    const Optional<uint32> number =
+        lane ? FindAnimationCompositionTrack(*workspace_.rows, *lane) : Optional<uint32>();
+    const Optional<uint32> track =
+        number ? workspace_.edits->FindTrack(*number) : Optional<uint32>();
     return track ? Optional<Spot>(Spot{.track = *track, .time = first.time}) : Optional<Spot>();
 }
 
@@ -272,7 +280,11 @@ AnimationCompositionDropTarget::MakePlan(Vec2 position) noexcept {
     }
 
     // 접힌 줄이나 아직 없는 줄이면 보일 곳이 없다.
-    if (const Optional<usize> lane = workspace_.tracks->LaneOfTrack(spot->track)) {
+    const ui::TrackItemId row =
+        spot->track < edits.Draft().TrackCount()
+            ? ToTrackItemId(AnimationTimelineItemKind::Track, edits.TrackNumber(spot->track))
+            : ui::TrackItemId::None;
+    if (const Optional<usize> lane = FindAnimationTimelineRow(*workspace_.rows, row)) {
         lanes.SetInsertMark(*lane, inserted.start);
     } else {
         lanes.ClearInsertMark();

@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/AnimationGraphBinding.h>
 #include <AnimationGraph/AnimationPathTarget.h>
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
 
@@ -63,9 +64,21 @@ SkeletalMeshAnimationLayers::Choose(Span<const SkeletalMeshLayerChange> changes)
         return reserved;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 고른 경로마다 하나까지 생긴다. 버린 경로의 것은 다시 고를 때까지 남는다.
+    if (auto reserved = failures_.TryReserve(failures_.Size() + layers_.Size() + changes.Size());
+        !reserved) {
+        return reserved;
+    }
+#endif
+
     // 여기부터 실패하지 않는다.
     const uint32 group = ++lastGroup_;
     for (const SkeletalMeshLayerChange& change : changes) {
+        if (const SkeletalMeshLayerFailure* const failure = FindFailure(change.path)) {
+            (void)failures_.TryRemoveAt(static_cast<usize>(failure - failures_.Data()));
+        }
+
         SkeletalMeshAnimationLayer* const waiting = Find(change.path, false);
         if (waiting != nullptr && waiting->graph == change.graph) {
             waiting->group = group;
@@ -126,8 +139,40 @@ void SkeletalMeshAnimationLayers::Remove(SkeletalMeshAnimationLayer& layer) noex
     (void)layers_.TryRemoveAt(static_cast<usize>(&layer - layers_.Data()));
 }
 
+void SkeletalMeshAnimationLayers::NoteFailure(
+    [[maybe_unused]] const SkeletalMeshLayerFailure& failure) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    for (SkeletalMeshLayerFailure& noted : failures_) {
+        if (noted.path == failure.path) {
+            noted = failure;
+            return;
+        }
+    }
+
+    (void)failures_.TryPushBack(failure);
+#endif
+}
+
+void SkeletalMeshAnimationLayers::ForgetFailure(Name path, AssetId graph) noexcept {
+    const SkeletalMeshLayerFailure* const failure = FindFailure(path);
+    if (failure != nullptr && failure->graph == graph) {
+        (void)failures_.TryRemoveAt(static_cast<usize>(failure - failures_.Data()));
+    }
+}
+
+const SkeletalMeshLayerFailure* SkeletalMeshAnimationLayers::FindFailure(Name path) const noexcept {
+    for (const SkeletalMeshLayerFailure& failure : failures_) {
+        if (failure.path == path) {
+            return &failure;
+        }
+    }
+
+    return nullptr;
+}
+
 void SkeletalMeshAnimationLayers::Clear() noexcept {
     layers_.Clear();
+    failures_.Clear();
     released_ |= used_;
     used_ = 0;
 }

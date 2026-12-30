@@ -1,5 +1,6 @@
 #include "GraphInnerPinsElement.h"
 #include "GraphNodeBoundsSink.h"
+#include "GraphNodePaintTools.h"
 #include "GraphPinValueEditor.h"
 #include "GraphViewIcons.h"
 #include "GraphViewLog.h"
@@ -20,33 +21,6 @@
 namespace rocks::editor {
 
 namespace {
-
-ui::Geometry BoxGeometry(const ui::Geometry& parent, const Box2<float>& box) noexcept {
-    return parent.MakeChild(box.Size(), ui::AffineTransform2D{1, 0, 0, 1, box.min.x, box.min.y}, {},
-                            {});
-}
-
-LinearColor WithAlpha(LinearColor color, float scale) noexcept {
-    color.a *= scale;
-    return color;
-}
-
-// 노드 로컬 두께를 장치 픽셀의 정수배(최소 1)로 맞춘다(MEG3). 1픽셀보다 얇은 띠는 노드 위치에 따라
-// 사라지고, 1.3픽셀 같은 띠는 노드마다 1픽셀이나 2픽셀로 다르게 보인다. 세로 축 배율로 잰다. 변환이
-// 퇴화했으면 두께를 그대로 돌려준다.
-float GraphNodeWholePixels(const ui::Geometry& geometry, float thickness) noexcept {
-    const float pixelsPerUnit = math::Sqrt(geometry.render.m01 * geometry.render.m01 +
-                                           geometry.render.m11 * geometry.render.m11);
-    if (!(pixelsPerUnit > 0.0f)) {
-        return thickness;
-    }
-
-    return math::Max(1.0f, math::Round(thickness * pixelsPerUnit)) / pixelsPerUnit;
-}
-
-ui::Brush FillBrush(Vec4 radii) noexcept {
-    return ui::Brush::RoundedBox(LinearColor{1, 1, 1, 1}, radii, LinearColor{0, 0, 0, 0}, 0.0f);
-}
 
 Text DisabledText() noexcept {
     return Text(Loc("GraphView.Node.Disabled", "Disabled"));
@@ -261,7 +235,8 @@ Result<void> GraphNodeElement::MakeNestedIssue() noexcept {
 
     // 제목 바탕이 어두워 띠의 바탕색을 그림 색으로 쓴다(띠의 글자색은 경고에서 검다).
     const bool error = content_.nestedIssueSeverity == nodegraph::GraphDiagnosticSeverity::Error;
-    const float size = style_.nestedIssueIconSize;
+    const float size =
+        content_.form == GraphNodeForm::Link ? style_.linkBadgeSize : style_.nestedIssueIconSize;
     auto ready = made.Value()->SetBrush(
         ui::Brush::Vector(error ? ui::icons::Error : ui::icons::Warning, Vec2{size, size},
                           error ? style_.errorRowColor : style_.warningRowColor));
@@ -324,6 +299,7 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     style_ = style;
     ++fillRevision_;
     pinDims_.Clear();
+    nodeDimmed_ = false;
     for (GraphAdvancedArrowState& state : buttonStates_) {
         state = GraphAdvancedArrowState::Normal;
     }
@@ -345,7 +321,7 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     }
 
     const bool disabled = content_.disabled;
-    if (!content_.title.IsEmpty() && !content_.reroute) {
+    if (!content_.title.IsEmpty() && content_.ShowsTitle()) {
         auto made = MakeLabel(content_.title, style_.titleFont, TitleTextColor());
         if (!made) {
             return Result<void>::Failure(made.Error());
@@ -354,7 +330,7 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
         titleLabel_ = made.Value();
     }
 
-    if (!content_.titleDetails.IsEmpty() && !content_.reroute) {
+    if (!content_.titleDetails.IsEmpty() && content_.ShowsTitle()) {
         auto made = MakeLabel(content_.titleDetails, style_.titleDetailsFont, TitleDetailsColor());
         if (!made) {
             return Result<void>::Failure(made.Error());
@@ -406,7 +382,7 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
         return added;
     }
 
-    if (content_.disabledBanner && !content_.reroute) {
+    if (content_.disabledBanner && content_.ShowsTitle()) {
         auto made = MakeLabel(DisabledText(), style_.pinFont, style_.pinTextColor);
         if (!made) {
             return Result<void>::Failure(made.Error());
@@ -502,6 +478,11 @@ void GraphNodeElement::SetSelected(bool selected) noexcept {
     }
 
     selected_ = selected;
+    // 고른 노드는 층이 뒤에 그린다(그리는 차례가 바뀐다).
+    if (Element* parent = Parent(); parent != nullptr) {
+        parent->InvalidateArrangement();
+    }
+
     InvalidatePaint();
 }
 
@@ -627,6 +608,29 @@ Result<void> GraphNodeElement::SetBody(const SharedPtr<ui::Element>& body) noexc
     return Result<void>::Success();
 }
 
+Result<void> GraphNodeElement::SetLiveContent(const SharedPtr<ui::Element>& content) noexcept {
+    if (content.Get() == liveContent_.Get()) {
+        return Result<void>::Success();
+    }
+
+    if (liveContent_) {
+        (void)RemoveChild(*liveContent_);
+        liveContent_ = {};
+    }
+
+    if (!content) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = TryAddChild(content); !added) {
+        return added;
+    }
+
+    liveContent_ = content;
+    ApplyDetail();
+    return Result<void>::Success();
+}
+
 void GraphNodeElement::SetPinCues(const Optional<GraphPinRef>& hovered,
                                   const Optional<GraphPinRef>& marked) noexcept {
     if (hovered == hoveredPinCue_ && marked == markedPinCue_) {
@@ -687,6 +691,7 @@ void GraphNodeElement::SetPinDimmed(nodegraph::PinDirection direction, usize ind
 }
 
 void GraphNodeElement::ClearPinDimming() noexcept {
+    nodeDimmed_ = false;
     if (pinDims_.IsEmpty()) {
         return;
     }
@@ -764,6 +769,13 @@ void GraphNodeElement::ApplyDetail() noexcept {
 
     if (bubbleLabel_) {
         bubbleLabel_->SetVisibility(BubbleShown() ? shown : hidden);
+    }
+
+    // 자리가 없는 동안에는 놓이지 않으므로 숨긴다.
+    if (liveContent_) {
+        const bool hasRoom = content_.liveSize.y > 0.0f;
+        liveContent_->SetVisibility(
+            hasRoom && detail_ >= GraphDetail::Medium ? ui::Visibility::Visible : hidden);
     }
 
     // 제목의 다른 그림처럼 Lowest에서는 숨긴다.
@@ -880,7 +892,11 @@ Vec2 GraphNodeElement::MeasureLayout() const noexcept {
     input.addInputSize = LabelSize(addInputLabel_);
     input.addOutputSize = LabelSize(addOutputLabel_);
     input.bodySize = content_.bodyShown ? content_.bodySize : Vec2{};
+    input.liveSize = content_.liveSize;
     input.reroute = content_.reroute;
+    input.form = content_.form;
+    input.cornerRadius = content_.cornerRadius;
+    input.icon = !content_.presentation.icon.IsNull();
     if (auto laid = ComputeGraphNodeLayout(style_, input, layout_); !laid) {
         Log::Warning(LogGraphView, "A graph node could not lay out its content ({Error})",
                      ErrorCodeName(laid.Error()));
@@ -956,6 +972,12 @@ Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
 
     if (body_ && layout_.hasBody) {
         if (auto placed = body_->Arrange(BoxGeometry(geometry, layout_.body)); !placed) {
+            return placed;
+        }
+    }
+
+    if (liveContent_ && layout_.hasLive) {
+        if (auto placed = liveContent_->Arrange(BoxGeometry(geometry, layout_.live)); !placed) {
             return placed;
         }
     }
@@ -1094,9 +1116,9 @@ Result<void> GraphNodeElement::PaintIssueRow(ui::PaintList& list, int32 layer,
 
     const LinearColor row = IssueIsWarning() ? style_.warningRowColor : style_.errorRowColor;
     // 맨 아래 줄이면 본문처럼 아래 모서리를 둥글게 한다(GD-V34).
-    // 재경유 점은 본문이 없어 네 모서리가 모두 둥글다.
-    const float radius = style_.bodyCornerRadius;
-    const float top = content_.reroute ? radius : 0.0f;
+    // 재경유 점과 연결 노드는 본문이 없어 네 모서리가 모두 둥글다.
+    const float radius = BodyCornerRadius();
+    const float top = content_.ShowsTitle() ? 0.0f : radius;
     const Vec4 corners = layout_.hasAdvancedArrow ? Vec4{} : Vec4{top, top, radius, radius};
     if (auto painted =
             list.TryAddBrush(BoxGeometry(geometry, layout_.error), FillBrush(corners), row, layer);
@@ -1206,13 +1228,13 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     }
 
     const bool disabled = content_.disabled;
-    const float radius = style_.bodyCornerRadius;
-    const Vec4 allCorners{radius, radius, radius, radius};
+    const float radius = layout_.cornerRadius;
+    const Vec4 allCorners = AllCorners(radius);
 
     // 선택 노드는 노드 층의 공통 그림자 대신 자기 그림자와 선택 테두리를 그린다(NG5c — 선택 노드가
     // 위에 그려지므로 그림자도 함께 위로 온다). 그림자·테두리는 LowestDetail에서도 그린다(GD-V17).
     // 재경유 점은 본문이 없어 그림자도 없다(GD-V121).
-    if (selected_ && !content_.reroute && style_.shadowSize > 0.0f) {
+    if (selected_ && content_.ShowsTitle() && style_.shadowSize > 0.0f) {
         ui::PaintBoxShadow shadow;
         shadow.blur = style_.shadowSize;
         shadow.color = style_.shadowColor;
@@ -1226,10 +1248,8 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     if (hovered_ && !selected_ && style_.hoverOutlineWidth > 0.0f) {
         // hover 테두리는 본문 바로 바깥이다(MEG6 — 안쪽으로 그려지는 외곽선이라 두께만큼 넓힌다).
         const float spread = style_.hoverOutlineWidth;
-        const float corner = radius + spread;
         const ui::Brush outline =
-            ui::Brush::RoundedBox(LinearColor{0, 0, 0, 0}, Vec4{corner, corner, corner, corner},
-                                  style_.hoverOutlineColor, style_.hoverOutlineWidth);
+            OutlineBrush(radius + spread, style_.hoverOutlineColor, style_.hoverOutlineWidth);
         if (auto painted = list.TryAddBrush(
                 BoxGeometry(geometry,
                             Box2<float>({-spread, -spread}, {size.x + spread, size.y + spread})),
@@ -1242,10 +1262,8 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     if (selected_) {
         // 외곽선은 상자 안쪽으로 그려지므로 상자를 간격 + 두께만큼 넓힌다.
         const float spread = style_.selectionOutlineGap + style_.selectionOutlineWidth;
-        const float corner = radius + spread;
         const ui::Brush outline =
-            ui::Brush::RoundedBox(LinearColor{0, 0, 0, 0}, Vec4{corner, corner, corner, corner},
-                                  style_.selectionColor, style_.selectionOutlineWidth);
+            OutlineBrush(radius + spread, style_.selectionColor, style_.selectionOutlineWidth);
         if (auto painted = list.TryAddBrush(
                 BoxGeometry(geometry,
                             Box2<float>({-spread, -spread}, {size.x + spread, size.y + spread})),
@@ -1282,6 +1300,14 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
         }
 
         return PaintIssueRow(list, layer, geometry);
+    }
+
+    if (content_.form == GraphNodeForm::Border) {
+        return PaintBorderNode(list, layer, geometry);
+    }
+
+    if (content_.form == GraphNodeForm::Link) {
+        return PaintLinkNode(list, layer, geometry);
     }
 
     // 본문은 노드 전체 모양(네 모서리 둥긂)을 겹치지 않는 영역으로 잘라 칠한다(MEG2·MEG3 — 제목

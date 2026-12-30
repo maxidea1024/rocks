@@ -59,19 +59,6 @@ bool AnimationCompositionInstance::IsFresh(const AnimationCompositionRange& rang
     return !isStart;
 }
 
-AnimationCompositionInstance::EventPoint
-AnimationCompositionInstance::BeginPoint(const AnimationCompositionEventHit& hit) noexcept {
-    EventPoint point;
-    point.position = hit.position;
-    if (hit.inProgress) {
-        point.order = PointOrder::Cut;
-    } else if (hit.afterPosition) {
-        point.order = PointOrder::Leave;
-    }
-
-    return point;
-}
-
 Result<void> AnimationCompositionInstance::FindMoment(double limit) noexcept {
     DropMoment();
     if (!hasImmediateEvents_ || ended_ || IsInterrupted()) {
@@ -191,7 +178,7 @@ AnimationCompositionInstance::FindMomentIn(const AnimationCompositionRange& rang
         ImmediateState* state = isState ? FindState(hit.clip, hit.eventIndex) : nullptr;
         if (state == nullptr) {
             if (!isFired(hit, isState)) {
-                consider(BeginPoint(hit));
+                consider(AnimationCompositionBeginPoint(hit));
             }
 
             continue;
@@ -252,7 +239,8 @@ AnimationCompositionInstance::FindMomentIn(const AnimationCompositionRange& rang
         const ClipEvent& event = EventAt(hit.clip, hit.eventIndex);
         const bool isState = event.duration > 0.0f;
         // 이 자리에서 끝나고 다시 시작하는 구간 이벤트의 시작은 끝을 부른 뒤에 다시 찾는다.
-        if (!event.immediate || isFired(hit, isState) || !(BeginPoint(hit) == *next) ||
+        if (!event.immediate || isFired(hit, isState) ||
+            !(AnimationCompositionBeginPoint(hit) == *next) ||
             (isState && FindState(hit.clip, hit.eventIndex) != nullptr)) {
             continue;
         }
@@ -295,11 +283,10 @@ AnimationCompositionInstance::FindStateEnd(uint32 clip, uint32 eventIndex,
             continue;
         }
 
-        // 잘린 자리에서 다음 반복이 구간의 중간부터 시작하면 이어진 것이다.
-        const EventPoint begin = BeginPoint(hit);
-        const bool resumes = last && !last->reachedEnd && begin == last->point;
         const bool continues =
-            last ? resumes || begin.IsBefore(last->point, forward) : hit.position == range.begin;
+            last ? ContinuesAnimationCompositionHit(AnimationCompositionBeginPoint(hit),
+                                                    last->point, last->reachedEnd, forward)
+                 : hit.position == range.begin;
         if (!continues) {
             break;
         }
@@ -308,16 +295,7 @@ AnimationCompositionInstance::FindStateEnd(uint32 clip, uint32 eventIndex,
             return NullOpt;
         }
 
-        StateEnd end;
-        end.point.position = hit.endPosition;
-        end.reachedEnd = hit.reachedEnd;
-        // 끝에 닿지 못했는데 범위의 끝도 아니면 세그먼트나 반복이 구간을 자른 자리다.
-        if (!hit.reachedEnd) {
-            end.point.order = PointOrder::Cut;
-        } else if (hit.endAfterPosition) {
-            end.point.order = PointOrder::Leave;
-        }
-
+        const StateEnd end{AnimationCompositionEndPoint(hit), hit.reachedEnd};
         if (!last || last->point.IsBefore(end.point, forward)) {
             last = end;
         }

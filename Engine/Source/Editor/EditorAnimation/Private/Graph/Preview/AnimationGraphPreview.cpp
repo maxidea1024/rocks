@@ -4,11 +4,13 @@
 
 #include "AnimationGraphPreview.h"
 
+#include "../../AssetName.h"
 #include "../../EditorAnimationLog.h"
 #include "../../Preview/AnimationPreviewAsset.h"
 #include "../../Preview/AnimationPreviewKind.h"
 #include "../AnimationGraphApplying.h"
 #include "../AnimationGraphChecker.h"
+#include "AnimationGraphLayerIssue.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
@@ -47,11 +49,21 @@ namespace animation_graph_preview {
 constexpr StringView PreviewName = "AnimationGraphPreview";
 constexpr TextLiteral RestartFailedText =
     Loc("AnimationGraphEditor.Preview.RestartFailed", "The preview could not be started again");
+// 지운 에셋이라 이름을 모를 때의 이름이다.
+constexpr TextLiteral MissingOuterText =
+    Loc("AnimationGraphEditor.Preview.MissingOuter", "The graph chosen under Preview In");
+constexpr TextLiteral OuterFailedText =
+    Loc("AnimationGraphEditor.Preview.OuterFailed", "The preview settings could not be changed");
+constexpr TextLiteral FollowingText =
+    Loc("AnimationGraphEditor.Preview.Following",
+        "The viewport shows the debug target. Choose Preview as the debug target to play the "
+        "preview.");
 
 } // namespace animation_graph_preview
 
 AnimationGraphPreview::AnimationGraphPreview(Allocator& allocator) noexcept
-    : allocator_(allocator), values_(allocator), tree_(allocator) {
+    : allocator_(allocator), values_(allocator), layers_(allocator, values_), tree_(allocator),
+      outer_(allocator), curves_(allocator), outerPath_(allocator) {
 }
 
 AnimationGraphPreview::~AnimationGraphPreview() noexcept {
@@ -82,6 +94,7 @@ Result<void> AnimationGraphPreview::Build(AnimationGraphPreviewArgs&& args) noex
     if (auto built = panel.Value()->Build({.editor = &editor,
                                            .name = animation_graph_preview::PreviewName,
                                            .viewports = args_.viewports,
+                                           .skeletons = args_.skeletons,
                                            .asset = AnimationPreviewAssetOf<AnimationGraph>(),
                                            .id = args_.asset,
                                            .notify = Delegate<void(Text&&, Text&&)>::CreateLambda(
@@ -101,8 +114,20 @@ Result<void> AnimationGraphPreview::Build(AnimationGraphPreviewArgs&& args) noex
                                     .nodes = args_.nodes,
                                     .applied = editor.appliedEdits,
                                     .values = &values_,
+                                    .layers = &layers_,
                                     .asset = args_.asset,
                                     .object = args_.object});
+        !started) {
+        return started;
+    }
+
+    if (auto started = outer_.Start({.packages = &assets_->Packages(),
+                                     .nodes = args_.nodes,
+                                     .applied = editor.appliedEdits,
+                                     .edits = editor.details.commands,
+                                     .document = editor.details.document,
+                                     .asset = args_.asset,
+                                     .object = args_.object});
         !started) {
         return started;
     }
@@ -163,6 +188,7 @@ void AnimationGraphPreview::Release() noexcept {
     }
 
     tree_.Stop();
+    outer_.Stop();
     applying_.Reset();
     checker_ = nullptr;
     assets_ = nullptr;
@@ -181,12 +207,15 @@ Result<void> AnimationGraphPreview::Advance(SkeletalMeshComponent& mesh, double 
     Result<void> played = Result<void>::Success();
     if (const SkinnedMeshShared* const shared = mesh.LoadedSkinnedMesh()) {
         played = Play(mesh, *shared);
+        GiveCurves(mesh, *shared);
     }
 
     // 넣지 못했어도 앞의 그래프는 이어진다.
+    // 다른 캐릭터를 보이는 동안 진행하면(다른 창이 이 캐릭터를 본다) 이벤트의 글은 없다.
     Result<void> advanced =
         panel_->Advance(mesh, {.seconds = advance,
-                               .shownSeconds = clock_.IsPlaying() && isRealtime ? seconds : 0.0});
+                               .shownSeconds = clock_.IsPlaying() && isRealtime ? seconds : 0.0,
+                               .showsEvents = !IsFollowing()});
     ++advances_;
     See(mesh);
     return played ? Move(advanced) : Move(played);
@@ -210,27 +239,79 @@ AssetId AnimationGraphPreview::ChooseAsset() noexcept {
 
 Result<void> AnimationGraphPreview::Play(SkeletalMeshComponent& mesh,
                                          const SkinnedMeshShared& shared) noexcept {
+    // 고른 바깥 그래프가 메시의 후처리보다 먼저다.
+    const bool usesOuter = outer_.State() == AnimationGraphOuterState::Ready;
+    const bool isPostProcess = !usesOuter && shared.postProcessGraph == args_.asset;
     if (shared.generation != judgedMesh_) {
         judgedMesh_ = shared.generation;
         // 메시마다 이름의 pool이 다를 수 있다.
         sentValues_.Reset();
-        const bool isPostProcess = shared.postProcessGraph == args_.asset;
-        if (isPostProcess != isPostProcess_) {
-            isPostProcess_ = isPostProcess;
-            put_ = {};
+        if (isPostProcess) {
+            // 컴포넌트가 후처리 그래프에 고른 것을 버린다.
+            layers_.Forget();
         }
     }
 
-    const AssetId graph = ChooseAsset();
-    if (!(graph == put_)) {
+    if (auto moved = MoveTo(mesh, isPostProcess, usesOuter ? outer_.Layer() : Name{}); !moved) {
+        return moved;
+    }
+
+    const AssetId graph = usesOuter ? outer_.Graph() : ChooseAsset();
+    if (mustPut_ || !(graph == put_)) {
         if (auto put = Put(mesh, graph); !put) {
             return put;
         }
     }
 
+    GiveLayers(mesh);
     GiveValues(mesh);
     // 후처리로 보는데 넣은 것이 없으면 메시에 적힌 원래 그래프가 돌지 않게 끈다.
     mesh.SetPostProcessEnabled(isPostProcess_ ? !put_.IsNull() : isPostProcessShown_);
+    return Result<void>::Success();
+}
+
+Result<void> AnimationGraphPreview::MoveTo(SkeletalMeshComponent& mesh, bool isPostProcess,
+                                           Name layer) noexcept {
+    if (isPostProcess == isPostProcess_ && layer == outerLayer_) {
+        return Result<void>::Success();
+    }
+
+    NamePool* const documentNames = assets_->Packages().Registry().Names();
+    NamePool* const meshNames = panel_->NamesOf(mesh);
+    if (documentNames == nullptr || meshNames == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    String path(allocator_);
+    if (!layer.IsNone()) {
+        const auto text = documentNames->Acquire(layer);
+        Result<void> written =
+            text ? path.TryAssign(text.Value().View()) : Result<void>::Failure(text.Error());
+        if (!written) {
+            return written;
+        }
+    }
+
+    if (UsesOuter() && !layer.IsNone()) {
+        // 같은 바깥 그래프의 다른 Layer일 수 있다. 앞의 자리 안쪽에 준 레이어를 거둔다.
+        const auto place = PlaceIn(*meshNames);
+        const Result<void> withdrawn =
+            place ? layers_.Withdraw(
+                        mesh, {.from = *documentNames, .to = *meshNames, .outer = place.Value()})
+                  : Result<void>::Failure(place.Error());
+        if (!withdrawn) {
+            NoteLayerError(withdrawn.Error());
+        }
+    } else {
+        // 주 그래프나 역할이 바뀐다. 다시 넣는다.
+        put_ = {};
+        mustPut_ = true;
+    }
+
+    isPostProcess_ = isPostProcess;
+    outerLayer_ = layer;
+    outerPath_ = Move(path);
+    sentValues_.Reset();
     return Result<void>::Success();
 }
 
@@ -248,37 +329,63 @@ Result<void> AnimationGraphPreview::Put(SkeletalMeshComponent& mesh, AssetId gra
 
     if (put) {
         put_ = graph;
-        // 다른 그래프를 넣으면 컴포넌트가 준 값을 버린다.
+        mustPut_ = false;
+        // 다른 그래프를 넣으면 컴포넌트가 준 값과 고른 레이어를 버린다.
         sentValues_.Reset();
+        layers_.Forget();
+        if (outer_.Current() != nullptr) {
+            outer_.Current()->layers.Forget();
+        }
     }
 
     return put;
 }
 
-void AnimationGraphPreview::GiveValues(SkeletalMeshComponent& mesh) noexcept {
-    // 새 판은 로드한 때 이미 바뀌어 있다. 그 판의 첫 갱신 전에 이름을 맞춘다.
-    if (const AnimationGraphShared* const graph =
-            isPostProcess_ ? mesh.LoadedPostProcessGraph() : mesh.LoadedAnimationGraph()) {
-        values_.NotePlayed(graph->programHash);
+bool AnimationGraphPreview::GivesOwnValues(const SkeletalMeshComponent& mesh) const noexcept {
+    const AnimationGraphPreviewOuter::Content* const outer = PlayedOuter();
+    if (outer == nullptr || PlayedProgram(mesh)) {
+        return true;
     }
 
-    if (sentValues_ && *sentValues_ == values_.Revision()) {
+    // 로드를 기다리는 동안에도 준다. 첫 갱신이 값을 본다. 끼우지 않았거나 거절됐으면 그 자리의
+    // 다른 그래프에 이름이 같은 파라미터가 있을 수 있다.
+    return outer->layers.HasInserted() && OuterIssue() == nullptr;
+}
+
+void AnimationGraphPreview::GiveValues(SkeletalMeshComponent& mesh) noexcept {
+    const AnimationGraphPreviewOuter::Content* const outer = PlayedOuter();
+    const SentValues now{.own = values_.Revision(),
+                         .outer = outer != nullptr ? outer->values.Revision() : 0,
+                         .hasOwn = GivesOwnValues(mesh)};
+    if (sentValues_ && *sentValues_ == now) {
         return;
     }
 
     // 실패해도 다음 변경까지 되풀이하지 않는다.
-    sentValues_ = values_.Revision();
+    sentValues_ = now;
     NamePool* const documentNames = assets_->Packages().Registry().Names();
     NamePool* const meshNames = panel_->NamesOf(mesh);
+    const auto place =
+        meshNames != nullptr ? PlaceIn(*meshNames) : Result<Name>::Failure(ErrorCode::NotReady);
     Array<AnimationGraphParameterValue> given(allocator_);
-    Result<void> sent =
-        documentNames != nullptr && meshNames != nullptr
-            ? values_.Write(
-                  {.from = *documentNames, .to = *meshNames, .isPostProcess = isPostProcess_},
-                  given)
-            : Result<void>::Failure(ErrorCode::NotReady);
+    Array<AnimationGraphParameterValue> own(allocator_);
+    Result<void> sent = documentNames != nullptr && place
+                            ? Result<void>::Success()
+                            : Result<void>::Failure(!place ? place.Error() : ErrorCode::NotReady);
+    if (sent && outer != nullptr) {
+        sent = outer->values.Write({.from = *documentNames, .to = *meshNames}, given);
+    }
+
+    if (sent && now.hasOwn) {
+        sent =
+            values_.Write({.from = *documentNames, .to = *meshNames, .outer = place.Value()}, own);
+        sent = sent ? given.TryAppend(Move(own)) : Move(sent);
+    }
+
+    // 목록 전체를 바꾸는 일이라 둘을 함께 준다.
     if (sent) {
-        sent = mesh.DebugReplaceAnimationParameters(given.View());
+        const Array<AnimationGraphParameterValue>& list = given;
+        sent = mesh.DebugReplaceAnimationParameters(list.View());
     }
 
     if (!sent) {
@@ -293,10 +400,11 @@ void AnimationGraphPreview::See(const SkeletalMeshComponent& mesh) noexcept {
     Played now;
     now.isMeshPending = mesh.IsMeshLoadPending();
     now.isMeshLoaded = mesh.LoadedSkinnedMesh() != nullptr;
-    now.isPlaying = isPostProcess_ ? mesh.IsPostProcessPlaying() : mesh.IsAnimationGraphPlaying();
+    now.isRunning = isPostProcess_ ? mesh.IsPostProcessPlaying() : mesh.IsAnimationGraphPlaying();
+    now.isPlaying = now.isRunning && (!UsesOuter() || PlayedProgram(mesh));
     const bool isPending =
         isPostProcess_ ? mesh.IsPostProcessLoadPending() : mesh.IsAnimationGraphLoadPending();
-    now.isPlayFailed = !put_.IsNull() && now.isMeshLoaded && !isPending && !now.isPlaying;
+    now.isPlayFailed = !put_.IsNull() && now.isMeshLoaded && !isPending && !now.isRunning;
     if (isPostProcess_) {
         const AnimationGraphShared* const graph = mesh.LoadedPostProcessGraph();
         now.hasWrongInputs = graph != nullptr && static_cast<bool>(graph->program) &&
@@ -307,6 +415,106 @@ void AnimationGraphPreview::See(const SkeletalMeshComponent& mesh) noexcept {
         played_ = now;
         isStale_ = true;
     }
+
+    SeeLayers(mesh);
+}
+
+// --- 바깥 그래프 ---
+
+void AnimationGraphPreview::ReadOuter() noexcept {
+    if (!outer_.NeedsRead()) {
+        return;
+    }
+
+    const uint64 before = outer_.Revision();
+    outer_.Read();
+    if (outer_.Revision() != before || !outer_.Graph().IsNull()) {
+        RequestRedraw();
+    }
+}
+
+void AnimationGraphPreview::ReportOuterChange(const Result<void>& chosen) noexcept {
+    if (!chosen) {
+        Notify(Text(animation_graph_preview::OuterFailedText), chosen.Error());
+    }
+
+    isStale_ = true;
+    RequestRedraw();
+}
+
+void AnimationGraphPreview::ChooseOuterGraph(AssetId graph) noexcept {
+    ReportOuterChange(outer_.ChooseGraph(graph));
+}
+
+void AnimationGraphPreview::ChooseOuterLayer(Name layer) noexcept {
+    ReportOuterChange(outer_.ChooseLayer(layer));
+}
+
+const AnimationGraphPreviewOuter::Content* AnimationGraphPreview::ShownOuter() const noexcept {
+    return outer_.State() == AnimationGraphOuterState::Ready && !IsFollowing() ? outer_.Current()
+                                                                               : nullptr;
+}
+
+AnimationGraphPreviewOuter::Content* AnimationGraphPreview::PlayedOuter() const noexcept {
+    return UsesOuter() ? outer_.Current() : nullptr;
+}
+
+const AnimationGraphLayerIssue* AnimationGraphPreview::OuterIssue() const noexcept {
+    const AnimationGraphPreviewOuter::Content* const outer = PlayedOuter();
+    return outer != nullptr && outer_.LayerGroup() != 0
+               ? outer->layers.FindIssue(outer->tree.Groups()[outer_.LayerGroup()].place)
+               : nullptr;
+}
+
+Text AnimationGraphPreview::NameText(Name name) const noexcept {
+    return assets_ != nullptr ? ReadNameText(assets_->Packages(), name) : Text();
+}
+
+Result<void> AnimationGraphPreview::ReadName(AssetId asset, String& out) const noexcept {
+    return assets_ != nullptr ? ReadAssetName(assets_->Packages(), asset, out, allocator_)
+                              : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+// --- 따라 하기 ---
+
+void AnimationGraphPreview::SetFollowing(bool isFollowing) noexcept {
+    if (!panel_ || !panel_->HasScene() || isFollowing == IsFollowing()) {
+        return;
+    }
+
+    if (auto changed = Preview()->SetFollowing(isFollowing); !changed) {
+        Log::Error(LogEditorAnimation,
+                   "The preview of the animation graph {Asset} could not change the character it "
+                   "shows ({Error})",
+                   args_.asset, ErrorCodeName(changed.Error()));
+    }
+
+    panel_->ClearEvents();
+    // 안내 글과 재생 줄이 달라진다.
+    isStale_ = true;
+    RequestRedraw();
+}
+
+bool AnimationGraphPreview::IsFollowing() const noexcept {
+    return Preview() != nullptr && Preview()->IsFollowing();
+}
+
+void AnimationGraphPreview::Follow(const SkeletalMeshComponent& from) noexcept {
+    if (!IsFollowing()) {
+        return;
+    }
+
+    ++advances_;
+    const auto taken = Preview()->Follow(from);
+    const ErrorCode error = taken ? ErrorCode::None : taken.Error();
+    if (error != followError_ && error != ErrorCode::None) {
+        Log::Warning(LogEditorAnimation,
+                     "The preview of the animation graph {Asset} could not follow the debug target "
+                     "({Error})",
+                     args_.asset, ErrorCodeName(error));
+    }
+
+    followError_ = error;
 }
 
 // --- 화면 ---
@@ -318,15 +526,18 @@ void AnimationGraphPreview::Update() noexcept {
 
     isStale_ = false;
     ReadTree();
+    ReadOuter();
     panel_->Update();
     ShowMessage();
+    ReportLayers();
     if (transport_) {
         transport_->Update();
     }
 }
 
 bool AnimationGraphPreview::NeedsUpdate() const noexcept {
-    return Preview() != nullptr && applying_ && (isStale_ || NeedsTree() || panel_->NeedsUpdate());
+    return Preview() != nullptr && applying_ &&
+           (isStale_ || NeedsTree() || outer_.NeedsRead() || panel_->NeedsUpdate());
 }
 
 void AnimationGraphPreview::ShowMessage() noexcept {
@@ -335,20 +546,41 @@ void AnimationGraphPreview::ShowMessage() noexcept {
         return;
     }
 
-    const AnimationGraphPreviewMessage message = ChooseAnimationGraphPreviewMessage(
-        {.mesh = panel_->Meshes().State(),
-         .isMeshFailed = panel_->IsMeshFailed(),
-         .hasErrors = checker_->State() == AnimationGraphCheckState::Errors,
-         .isPlaying = played_.isPlaying,
-         .isPlayFailed = played_.isPlayFailed,
-         .hasWrongInputs = played_.hasWrongInputs,
-         .unshown = applying_->WhyNoPreview()});
-    if (message == message_) {
+    // 따라 하는 동안에는 이 창의 재생이 보이지 않으므로 그 안내도 없다.
+    const AnimationGraphPreviewMessage message =
+        IsFollowing() ? AnimationGraphPreviewMessage::None
+                      : ChooseAnimationGraphPreviewMessage(
+                            {.mesh = panel_->Meshes().State(),
+                             .isMeshFailed = panel_->IsMeshFailed(),
+                             .hasErrors = checker_->State() == AnimationGraphCheckState::Errors,
+                             .isPlaying = played_.isPlaying,
+                             .isPlayFailed = played_.isPlayFailed,
+                             .hasWrongInputs = played_.hasWrongInputs,
+                             .unshown = applying_->WhyNoPreview(),
+                             .outer = outer_.State(),
+                             .isOuterRejected = OuterIssue() != nullptr});
+    if (message == message_ && !NamesOuterGraph(message)) {
         return;
     }
 
     message_ = message;
-    panel_->ShowMessage(AnimationGraphPreviewMessageText(message), IsCenterMessage(message));
+    AnimationGraphOuterNames names;
+    if (NamesOuterGraph(message)) {
+        EditorPackageSet& packages = assets_->Packages();
+        String graph(allocator_);
+        names.graph = ReadName(outer_.Graph(), graph)
+                          ? Text::FromValue(graph.View())
+                          : Text(animation_graph_preview::MissingOuterText);
+        names.layer = NameText(outer_.Layer());
+        if (message == AnimationGraphPreviewMessage::OuterRejected) {
+            // 끼운 것은 미리 보기 사본이다. 이름은 이 그래프의 것이다.
+            AnimationGraphLayerIssue issue = *OuterIssue();
+            issue.graph = args_.asset;
+            names.reason = AnimationGraphLayerIssueText(packages, issue, allocator_);
+        }
+    }
+
+    panel_->ShowMessage(AnimationGraphPreviewMessageText(message, names), IsCenterMessage(message));
 }
 
 void AnimationGraphPreview::Notify(Text&& text, ErrorCode error) noexcept {
@@ -361,10 +593,20 @@ void AnimationGraphPreview::RequestRedraw() noexcept {
     }
 }
 
+void AnimationGraphPreview::KeepPlaying() noexcept {
+    if (Preview() != nullptr) {
+        Preview()->KeepPlaying();
+    }
+}
+
 // --- 재생 ---
 
 bool AnimationGraphPreview::CanPlay() const noexcept {
-    return panel_ && panel_->HasScene();
+    return panel_ && panel_->HasScene() && !IsFollowing();
+}
+
+Text AnimationGraphPreview::WhyStill() const noexcept {
+    return IsFollowing() ? Text(animation_graph_preview::FollowingText) : Text();
 }
 
 void AnimationGraphPreview::SetPlaying(bool isPlaying) noexcept {
@@ -378,7 +620,7 @@ void AnimationGraphPreview::StepForward() noexcept {
 }
 
 bool AnimationGraphPreview::CanRestart() const noexcept {
-    return CanPlay() && played_.isPlaying;
+    return CanPlay() && played_.isRunning;
 }
 
 void AnimationGraphPreview::Restart() noexcept {

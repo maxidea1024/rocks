@@ -486,6 +486,11 @@ private:
     // 셸 에셋 브라우저 연결 검사다(29장 ST6b3d 세부 5): 셸 서비스로 찾아가면 그 에셋이 골라지고
     // SelectedAssets가 그 id를 돌려준다.
     bool CheckBrowsing() noexcept;
+    // 찾아간 에셋을 가리는 형식 필터를 푸는지 본다. 한 폴더에 형식이 다른 색인된 에셋 둘이 있어야
+    // 한다. required면 없을 때 실패하고, 아니면 로그를 남기고 건너뛴다.
+    bool CheckTypeFilterBrowse(bool required) noexcept;
+    // 보기 모델의 at번째 항목이 색인된 에셋이면 그 id, 아니면 빈 id다.
+    AssetId IndexedAssetAt(usize at) const noexcept;
     // self-test 임포트 검사다(23.5절 세부 6 — self-test 프로젝트의 /Game을 바꾼다): 켜짐, 원본 TGA,
     // OS 끌기 판정·놓기, undo·redo·reimport.
     bool CheckImport() noexcept;

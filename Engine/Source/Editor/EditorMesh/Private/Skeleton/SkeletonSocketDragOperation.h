@@ -1,11 +1,11 @@
 #pragma once
 
-#include "SkeletonItemRef.h"
 #include "SkeletonState.h"
 
 #include <Core/Memory/SharedPtr.h>
 #include <EditorFramework/DragDrop/EditorDragOperation.h>
 #include <Localization/Text.h>
+#include <SkeletonView/SkeletonItemRef.h>
 
 namespace rocks::ui {
 

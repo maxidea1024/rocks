@@ -7,6 +7,7 @@
 #include "../Private/Shell/ShellExitPrompts.h"
 #include "../Private/Shell/ShellFolderSaving.h"
 #include "../Private/Shell/ShellLevels.h"
+#include "../Private/Shell/ShellMissingReferences.h"
 #include "../Private/Shell/ShellProgress.h"
 #include "../Private/Shell/ShellReadOnlyBadge.h"
 #include "../Private/Shell/ShellSaveContent.h"
@@ -21,6 +22,7 @@
 #include <EditorFramework/Panels/PanelDrawer.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
+#include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
@@ -808,8 +810,16 @@ struct HostBench {
             });
     }
 
+    // 두 참조의 대상이 없는 에셋 파일을 프로젝트에 둔다.
+    bool WriteBrokenAsset() noexcept {
+        Sources sources(env.allocator);
+        return MakeSources(env, sources) &&
+               WriteContentFile(env.allocator, scene.project, "Hero.rasset", sources.hero.View());
+    }
+
     bool Start(bool registerEditor = true) noexcept {
-        if (!env.Ready() || !scene.Prepare(env, nullptr) || !scene.Open(env) ||
+        if (!env.Ready() || !scene.Prepare(env, nullptr) ||
+            (withBrokenAsset && !WriteBrokenAsset()) || !scene.Open(env) ||
             !CreateAsset(PlainHostPath, GeneratedType<asset_fixture::EditableAsset>::Id(),
                          PlainHostId) ||
             !CreateAsset(GraphHostPath, GeneratedType<EditableGraphAsset>::Id(), GraphHostId) ||
@@ -1115,6 +1125,8 @@ struct HostBench {
         return false;
     }
 
+    // Start 전에 켜면 Hero가 프로젝트에 있다.
+    bool withBrokenAsset = false;
     AssetEnv env;
     SessionScene scene;
     UniquePtr<EditorLevelSession> levels;
@@ -1261,6 +1273,42 @@ TEST(AssetEditorHost_RegisterValidates) {
     CHECK(extensions.AssetEditorName(ProbeType).IsEmpty());
     empty.Value().Reset();
     extensions.SetAssetEditorListener(nullptr);
+}
+
+// self-test의 에셋은 그 타입의 편집기가 만든다. 편집기나 만드는 함수가 없으면 NotFound다.
+TEST(AssetEditorHost_MakesSelfTestSamples) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    HostEditorLog log(allocator);
+    REQUIRE(log.Initialize());
+    constexpr TypeId PlainType{0x48, 0x4};
+    constexpr TypeId SampleType{0x48, 0x5};
+    static constexpr AssetId Mesh{{0x50, 0x1}};
+    static constexpr AssetId Made{{0x50, 0x2}};
+    auto plain =
+        extensions.RegisterAssetEditor(PlainType, {.name = "Plain",
+                                                   .displayName = Invariant("Plain Editor"),
+                                                   .make = MakeHostEditorFactory(log)});
+    auto sample = extensions.RegisterAssetEditor(
+        SampleType, {.name = "Sample",
+                     .displayName = Invariant("Sample Editor"),
+                     .make = MakeHostEditorFactory(log),
+                     .makeSample = editor::AssetEditorSampleMaker::CreateLambda(
+                         [](const editor::AssetEditorSampleArgs& args) noexcept {
+                             return args.path == "/Game/Sample" && args.skeletalMesh == Mesh
+                                        ? Result<AssetId>::Success(Made)
+                                        : Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+                         })});
+    REQUIRE(plain && sample);
+
+    const editor::AssetEditorSampleArgs args{.path = "/Game/Sample", .skeletalMesh = Mesh};
+    const auto made = extensions.MakeAssetEditorSample(SampleType, args);
+    CHECK(made && made.Value() == Made);
+    CHECK(HostErrorOf(extensions.MakeAssetEditorSample(SampleType, {})) ==
+          ErrorCode::InvalidArgument);
+    CHECK(HostErrorOf(extensions.MakeAssetEditorSample(PlainType, args)) == ErrorCode::NotFound);
+    sample.Value().Reset();
+    CHECK(HostErrorOf(extensions.MakeAssetEditorSample(SampleType, args)) == ErrorCode::NotFound);
 }
 
 // 여러 타입이 편집기 하나를 나눠 쓴다(TextureEditor 7.3절): 어느 타입으로 찾아도 같은 편집기고, 빈
@@ -2371,6 +2419,12 @@ TEST(AssetEditorHost_StatusBar) {
     REQUIRE(graph != nullptr && plain != nullptr);
     REQUIRE(graph->statusText != nullptr && graph->progress != nullptr);
     CHECK(graph->statusText->GetText() == "Ready");
+    // 편집기가 바꾼 글은 자기 창에만 보이고, 빈 글이면 돌아온다.
+    REQUIRE(bench.editorLog.window != nullptr);
+    bench.editorLog.window->SetStatusMessage(Invariant("Hold Shift"));
+    CHECK(graph->statusText->GetText() == "Hold Shift" && plain->statusText->GetText() == "Ready");
+    bench.editorLog.window->SetStatusMessage(Text());
+    CHECK(graph->statusText->GetText() == "Ready");
     editor::ShellMenuToolBar* statusToolBar = host.FindStatusToolBar(FixedId(GraphHostId));
     REQUIRE(statusToolBar != nullptr && statusToolBar->Current() != nullptr);
     CHECK(statusToolBar->Current()->BlockCount() == 1);
@@ -2598,6 +2652,35 @@ TEST(AssetEditorHost_SaveQuestion) {
     CHECK(host.Count() == 0);
     REQUIRE(HostAnswer(log, true));
     CHECK(set.Find(graph) != nullptr && set.Find(graph)->dirty);
+}
+
+// 창은 다른 에셋도 저장할 수 있다. 저장 물음은 부르지 않는다. 열려 있지 않은 에셋이면 그 창에
+// 오류를 보인다.
+TEST(AssetEditorHost_SaveAnotherAsset) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withSaveHook = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    EditorPackageSet& set = bench.scene.session.Packages();
+    const AssetId graph = FixedId(GraphHostId);
+    const AssetId link = FixedId(LinkHostId);
+    // 만든 패키지는 열려 있다.
+    REQUIRE(set.Close(link));
+    REQUIRE(host.Open(graph));
+    CHECK(!log.window->CanSaveAsset(link));
+    CHECK(!log.window->SaveAsset(link));
+
+    REQUIRE(set.Open(link));
+    REQUIRE(set.MarkDirty(link));
+    REQUIRE(set.MarkDirty(graph));
+    CHECK(log.window->CanSaveAsset(link));
+    REQUIRE(log.window->SaveAsset(link));
+    CHECK(!set.Find(link)->dirty && set.Find(graph)->dirty);
+
+    // 자기 에셋도 묻지 않고 저장한다.
+    REQUIRE(log.window->SaveAsset(graph));
+    CHECK(log.saveAsks == 0 && !set.Find(graph)->dirty);
 }
 
 // 치던 칸은 묻기 전에 확정된다.
@@ -3120,6 +3203,42 @@ TEST(ShellExitPrompts_AppQuitAsksThroughTheChain) {
     CHECK(scene.log.asks == 1);
     REQUIRE(HostAnswer(scene.log, true));
     CHECK(scene.exits->IsExitConfirmed() && scene.Primary().closeRequested);
+}
+
+// 창이 다른 에셋을 저장하다가 끊긴 참조에 막히면 오류 대신 물음을 연다. 아직 저장하지 않았으므로
+// 거짓이고, 지우고 저장한다고 답하면 저장된다.
+TEST(AssetEditorHost_SaveAnotherAssetAsksAboutMissing) {
+    HostExitBench scene;
+    scene.bench.withBrokenAsset = true;
+    REQUIRE(scene.Start());
+    editor::ShellMissingReferences missing(scene.bench.env.allocator, *scene.bench.editing,
+                                           scene.bench.shaper);
+    scene.bench.host->SetMissingReferences(&missing);
+    EditorPackageSet& set = scene.bench.scene.session.Packages();
+    const AssetId hero = FixedId(HeroId);
+    REQUIRE(set.Open(hero));
+    REQUIRE(set.MarkDirty(hero));
+
+    using Button = editor::MissingReferencesButton;
+    const auto press = [&](Button button) noexcept {
+        ui::CustomDialog* dialog = missing.Dialog();
+        return dialog != nullptr && dialog->PressButton(static_cast<usize>(button)) &&
+               scene.bench.windows.Step();
+    };
+    CHECK(!scene.log.window->SaveAsset(hero));
+    CHECK(missing.IsPrompting() && missing.FindAsset(hero) != nullptr);
+    // 묻는 동안 다시 불러도 물음은 하나다.
+    CHECK(!scene.log.window->SaveAsset(hero));
+    CHECK(set.Find(hero)->dirty);
+    REQUIRE(press(Button::Cancel));
+    CHECK(!missing.IsPrompting() && set.Find(hero)->dirty);
+
+    CHECK(!scene.log.window->SaveAsset(hero));
+    REQUIRE(press(Button::Remove));
+    CHECK(!missing.IsPrompting() && !set.Find(hero)->dirty);
+    CHECK(scene.log.window->SaveAsset(hero));
+    missing.CloseQuestion();
+    scene.bench.host->SetMissingReferences(nullptr);
 }
 
 } // namespace shell_asset_editors_tests_file

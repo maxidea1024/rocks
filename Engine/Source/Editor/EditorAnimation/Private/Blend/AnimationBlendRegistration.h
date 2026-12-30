@@ -23,6 +23,8 @@ class ToolBarBuilder;
 namespace rocks::editor {
 
 class AnimationBlendWindow;
+class AnimationSkeletonPreferences;
+class AssetBrowsingToken;
 class AssetKindRegistry;
 class EditorCommands;
 class EditorNotifications;
@@ -38,7 +40,8 @@ class ShellExtensions;
 // 사용 예(모듈 Startup과 Shutdown):
 //   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
 //                                .commands = shell->Commands(), .menus = shell->Menus(),
-//                                .notifications = shell->Notifications(), .platform = clipboard},
+//                                .notifications = shell->Notifications(), .skeletons = skeletons,
+//                                .platform = clipboard},
 //                               context.Lease());
 //   registration.Release();
 class AnimationBlendRegistration final : public AnimationPreviewFinder {
@@ -50,6 +53,8 @@ public:
         EditorCommands& commands;
         MenuRegistry& menus;
         EditorNotifications& notifications;
+        // 열린 창이 나눠 쓰는 사용자 설정이다.
+        AnimationSkeletonPreferences& skeletons;
         ui::Platform platform{};
         // 미리 보기의 조명 설정을 맡은 모듈이다. 없어도 된다.
         EditorViewportModuleApi* viewports = nullptr;
@@ -87,6 +92,7 @@ private:
     ShellExtensions* extensions_ = nullptr;
     ui::Platform platform_{};
     EditorViewportModuleApi* viewports_ = nullptr;
+    AnimationSkeletonPreferences* skeletons_ = nullptr;
     // 첫 Register가 만들고 다시 올릴 때도 같은 것을 쓴다. 열린 창의 명령 목록이 함께 쥔다.
     SharedPtr<ui::CommandSet> commandSet_;
     // 툴바와 self-test가 독 영역으로 찾는다.
@@ -97,6 +103,8 @@ private:
     CommandSetToken commandsToken_;
     MenuOwnerToken menuOwner_;
     ShellExtensionToken editor_;
+    // 스켈레톤을 고르거나 이름을 짓는 중인 새 에셋이다. 만들기 재료가 약하게 가리킨다.
+    SharedPtr<AssetBrowsingToken> pending_;
 };
 
 } // namespace rocks::editor

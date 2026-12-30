@@ -41,8 +41,11 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class AnimationGraphLiveControl;
+class AnimationGraphPoseWatching;
 class AnimationGraphSignatures;
 class GraphCanvas;
+struct GraphActiveCanvas;
 class GraphViewModel;
 struct GraphContextMenuContext;
 
@@ -56,6 +59,16 @@ enum class AnimationGraphNodeAction : uint8 {
     AddPosePin,
     AddCurvePin,
     RefreshPins,
+    // 여기부터는 상태 기계의 명령이다(25.4절).
+    CreateSelfTransition,
+    ReverseTransition,
+    EnableTransition,
+    DisableTransition,
+    EditBlendGraph,
+    // 도는 상태 기계를 그 상태로 들어가게 한다(26.4절). 문서를 바꾸지 않는다.
+    SetActiveState,
+    // 고른 노드들의 자세를 지켜보거나 그만둔다(28.3절). 문서를 바꾸지 않는다.
+    TogglePoseWatch,
     Count
 };
 
@@ -71,15 +84,22 @@ AnimationGraphNodeActionInfoOf(AnimationGraphNodeAction action) noexcept;
 
 // 재료다. 포인터가 가리키는 것은 Stop까지 산다.
 struct AnimationGraphNodeActionsArgs {
-    WeakPtr<GraphCanvas> canvas{};
+    // 명령은 부를 때의 활성 캔버스에 한다.
+    SharedPtr<GraphActiveCanvas> active{};
     EditorPackageSet* packages = nullptr;
     const AnimationDocumentNodeRegistry* nodes = nullptr;
     // 불린 그래프의 적용한 서명이다.
     const AnimationGraphSignatures* signatures = nullptr;
+    // 도는 그래프를 조작한다. 없으면 SetActiveState가 나오지 않는다.
+    AnimationGraphLiveControl* live = nullptr;
+    // 지켜보는 자세들이다. 없으면 TogglePoseWatch가 나오지 않는다.
+    AnimationGraphPoseWatching* watching = nullptr;
     // 고치는 그래프다.
     AssetId asset{};
     SharedPtr<ui::TextShaper> shaper{};
     Delegate<void(AssetId)> openAsset{};
+    // 문서의 하위 그래프로 들어간다.
+    Delegate<void(Guid)> openGraph{};
     // 창 알림을 띄운다. 글과 보조 글(없으면 빈 Text)이다.
     Delegate<void(Text&&, Text&&, ui::NotificationCompletionState)> notify{};
 };
@@ -89,7 +109,7 @@ struct AnimationGraphNodeActionsArgs {
 //
 // 사용 예:
 //   auto actions = SharedPtr<AnimationGraphNodeActions>::TryMake(allocator, allocator);
-//   (void)actions.Value()->Start({.canvas = canvas, .packages = &packages, .nodes = &nodes, ...});
+//   (void)actions.Value()->Start({.active = active, .packages = &packages, .nodes = &nodes, ...});
 //   if (actions.Value()->CanRun(AnimationGraphNodeAction::AddPosePin)) {
 //       actions.Value()->Run(AnimationGraphNodeAction::AddPosePin);
 //   }
@@ -116,7 +136,8 @@ public:
         return asks_ || question_.IsOpen();
     }
 
-    // node의 메뉴에 action을 두는지다. 노드의 종류만 본다.
+    // node의 메뉴에 action을 두는지다. 노드의 종류를 본다. 상태 기계의 명령은 함께 고른 노드도
+    // 보고, 할 수 없는 것은 두지 않는다. 읽기 전용이어도 둔다(CanRun이 끈다).
     bool IsOffered(AnimationGraphNodeAction action, Guid node) const noexcept;
     // 지금 고른 노드로 할 수 있는지다.
     bool CanRun(AnimationGraphNodeAction action) const noexcept;
@@ -155,14 +176,25 @@ private:
 
     // 지금 고칠 수 있는 모델이다. 없거나 끄는 중이면 null이다.
     SharedPtr<GraphViewModel> EditableModel() const noexcept;
+    // 활성 캔버스다. Stop 뒤에는 비었다.
+    SharedPtr<GraphCanvas> Canvas() const noexcept;
     // 캔버스가 보이는 그래프다.
     Guid ShownGraph() const noexcept;
     // 고른 노드가 하나면 그 노드다. 아니면 빈 id다.
     Guid SingleSelection() const noexcept;
     Result<void> CollectSelection(Array<Guid>& out) const noexcept;
     bool CanRefresh() const noexcept;
+    // node가 하나만 고른 상태이고 볼 대상이 있는지다.
+    bool OffersSetState(Guid node) const noexcept;
+    // nodes로 상태 기계의 명령 action을 할 수 있는지다. 고칠 수 있는지는 보지 않는다.
+    bool SuitsMachineAction(AnimationGraphNodeAction action, Span<const Guid> nodes) const noexcept;
+    // 고른 Custom 전이의 전이 그래프다. 그런 전이가 아니거나 아직 없으면 0이다.
+    Guid SelectedBlendGraph() const noexcept;
 
     void OpenSelectedAsset() noexcept;
+    // 고른 상태마다 자기 전이를 만들거나 고른 전이를 고친다.
+    void EditMachine(AnimationGraphNodeAction action) noexcept;
+    void EditBlendGraph() noexcept;
     void ConvertSelection(AnimationGraphNodeAction action) noexcept;
     void AddInput(AnimationGraphNodeAction action) noexcept;
     // asked_의 노드들의 핀을 맞춘다. 끊기는 선이 있고 isConfirmed가 아니면 다음 Update에 묻는다.

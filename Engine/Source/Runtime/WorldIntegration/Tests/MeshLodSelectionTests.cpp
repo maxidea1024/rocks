@@ -53,6 +53,25 @@ int32 SkinnedLod(double screenSize, int32 currentLod, float scale = 1.0f) noexce
                                 SkinnedSizes, currentLod, scale);
 }
 
+// 목표 이상인 LOD 가운데 가장 거친 것이고, 없으면 처음 LOD다. 문턱의 차례가 뒤집혀도 번호로 고른다.
+TEST(MeshLodSelection_IndirectMesh) {
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 3, 0.15f) == 2);
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 3, 0.25f) == 2);
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 3, 0.3f) == 1);
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 3, 1.0f) == 0);
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 3, 2.0f) == 0);
+    // 처음 LOD보다 자세한 LOD는 고르지 않는다.
+    CHECK(SelectIndirectMeshLod(StaticSizes, 1, 3, 1.0f) == 1);
+    CHECK(SelectIndirectMeshLod(StaticSizes, 2, 3, 0.3f) == 2);
+    // 앞에서부터 LOD 둘만 있다.
+    CHECK(SelectIndirectMeshLod(StaticSizes, 0, 2, 0.15f) == 1);
+    const float reversed[] = {0.1f, 0.05f, 0.5f, 0.02f};
+    CHECK(SelectIndirectMeshLod(reversed, 0, 4, 0.15f) == 2);
+    // 문턱이 없는 LOD는 0이다.
+    CHECK(SelectIndirectMeshLod({}, 0, 3, 0.15f) == 0);
+    CHECK(SelectIndirectMeshLod(Span<const float>(StaticSizes, 1), 0, 3, 0.15f) == 0);
+}
+
 TEST(MeshLodSelection_ScreenSize) {
     const Vec3d center(1000.0, 0.0, 0.0);
     // 90도면 가로 배율이 1이고, 넓은 화면은 세로 배율이 폭 ÷ 높이다. 큰 쪽의 절반이다.

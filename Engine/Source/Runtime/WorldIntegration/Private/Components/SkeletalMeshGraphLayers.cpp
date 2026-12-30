@@ -6,6 +6,7 @@
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/AnimationLayerResult.h>
 #include <AnimationGraph/AnimationPathTarget.h>
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -92,6 +93,7 @@ bool SkeletalMeshGraphPlayback::SetLayerData(
     ROCKS_ASSERT(data && !graph.IsNull());
     SkeletalMeshAnimationLayer* const waiting = layers_.Find(path, false);
     if (waiting != nullptr && waiting->graph == graph) {
+        layers_.ForgetFailure(path, graph);
         waiting->SetData(Move(data));
         return true;
     }
@@ -102,6 +104,7 @@ bool SkeletalMeshGraphPlayback::SetLayerData(
     }
 
     if (!IsPlaying()) {
+        layers_.ForgetFailure(path, graph);
         shown->SetData(Move(data));
         return true;
     }
@@ -117,11 +120,13 @@ bool SkeletalMeshGraphPlayback::SetLayerData(
     if (!skeletal_mesh_graph_layers::IsAccepted(put) &&
         !skeletal_mesh_graph_layers::IsMissing(put)) {
         skeletal_mesh_graph_layers::ReportRejected(asset_, *mesh, *shown, put);
+        NoteRejected(*shown, put);
         shown->rejectedData = Move(data);
         shown->rejectedBinding = Move(binding);
         return true;
     }
 
+    layers_.ForgetFailure(path, graph);
     shown->SetData(Move(data), Move(binding));
     ReapplyLayers(mesh);
     ApplyPathParameters(*mesh);
@@ -149,9 +154,13 @@ bool SkeletalMeshGraphPlayback::PlaceWaitingLayers(
         if (IsAccepted(put)) {
             layer->wasPlaced = true;
             layer->isRejectionReported = false;
-        } else if (!canWait && !layer->isRejectionReported) {
-            layer->isRejectionReported = true;
-            ReportRejected(asset_, *mesh, *layer, put);
+            layers_.ForgetFailure(layer->path, layer->graph);
+        } else if (!canWait) {
+            NoteRejected(*layer, put);
+            if (!layer->isRejectionReported) {
+                layer->isRejectionReported = true;
+                ReportRejected(asset_, *mesh, *layer, put);
+            }
         }
 
         if (!IsAccepted(put) && !canWait && !layer->wasPlaced) {
@@ -183,9 +192,14 @@ void SkeletalMeshGraphPlayback::ReapplyLayers(
         }
 
         // 거부됐던 새 판이 바뀐 바깥에는 맞을 수 있다.
-        if (layer.rejectedData &&
-            IsAccepted(PutLayer(mesh, layer.path, layer.rejectedData, layer.rejectedBinding))) {
-            layer.SetData(Move(layer.rejectedData), Move(layer.rejectedBinding));
+        if (layer.rejectedData) {
+            const auto retried =
+                PutLayer(mesh, layer.path, layer.rejectedData, layer.rejectedBinding);
+            if (IsAccepted(retried)) {
+                layer.SetData(Move(layer.rejectedData), Move(layer.rejectedBinding));
+            } else {
+                NoteRejected(layer, retried);
+            }
         }
 
         // 이미 들어 있으면 무동작이다.
@@ -193,6 +207,11 @@ void SkeletalMeshGraphPlayback::ReapplyLayers(
         if (IsAccepted(put)) {
             layer.wasPlaced = true;
             layer.isRejectionReported = false;
+            // 옛 판이 도는 것이면 새 판을 넣지 못한 까닭이 남는다.
+            if (!layer.rejectedData) {
+                layers_.ForgetFailure(layer.path, layer.graph);
+            }
+
             ++index;
             continue;
         }
@@ -202,6 +221,7 @@ void SkeletalMeshGraphPlayback::ReapplyLayers(
             continue;
         }
 
+        NoteRejected(layer, put);
         if (!layer.isRejectionReported) {
             layer.isRejectionReported = true;
             ReportRejected(asset_, *mesh, layer, put);
@@ -259,6 +279,15 @@ SkeletalMeshGraphPlayback::PutLayer(const SharedPtr<const SkinnedMeshShared>& me
     return put;
 }
 
+void SkeletalMeshGraphPlayback::NoteRejected(const SkeletalMeshAnimationLayer& layer,
+                                             const Result<AnimationLayerResult>& put) noexcept {
+    layers_.NoteFailure({.path = layer.path,
+                         .graph = layer.graph,
+                         .placement = AnimationLayerPlacement::Rejected,
+                         .result = put ? put.Value() : AnimationLayerResult{},
+                         .error = put ? ErrorCode::None : put.Error()});
+}
+
 bool SkeletalMeshGraphPlayback::PassesLayer(Name path) const noexcept {
     const auto target = ResolveAnimationPath(*data_, path, PathRoot());
     return target && target.Value().passesLayer;
@@ -298,6 +327,49 @@ AssetId SkeletalMeshGraphPlayback::ChosenLayer(Name path) const noexcept {
     const SkeletalMeshAnimationLayer* const shown = layers_.Find(path, true);
     return shown != nullptr ? shown->graph : AssetId{};
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AnimationLayerState SkeletalMeshGraphPlayback::DebugLayer(Name path) const noexcept {
+    AnimationLayerState state;
+    const AnimationGraphBinding* const running = IsPlaying() ? Instance().FindGraph(path) : nullptr;
+    if (running != nullptr) {
+        state.playing = running->Data().asset;
+        state.program = running->Data().programHash;
+    }
+
+    if (layers_.Find(path, false) != nullptr) {
+        state.placement = AnimationLayerPlacement::Pending;
+        return state;
+    }
+
+    // 읽지 못하면(할당 실패) 있는 것으로 본다. 아래가 고른 것의 상태를 답한다.
+    const auto exists = IsPlaying() ? Instance().HasLayer(path) : Result<bool>::Success(true);
+    if (exists && !exists.Value()) {
+        // 부르는 노드의 그래프는 레이어의 것이 아니다.
+        state = {};
+        state.placement = AnimationLayerPlacement::NoSuchLayer;
+        return state;
+    }
+
+    if (const SkeletalMeshLayerFailure* const failure = layers_.FindFailure(path)) {
+        state.placement = failure->placement;
+        state.status = failure->result.status;
+        state.name = failure->result.name;
+        state.error = failure->error;
+        return state;
+    }
+
+    if (const SkeletalMeshAnimationLayer* const shown = layers_.Find(path, true)) {
+        const bool isRunning =
+            running != nullptr && running->SharedData().Get() ==
+                                      static_cast<const AnimationGraphData*>(shown->data.Get());
+        state.placement =
+            isRunning ? AnimationLayerPlacement::Playing : AnimationLayerPlacement::Pending;
+    }
+
+    return state;
+}
+#endif
 
 // --- 이벤트의 클립 ---
 

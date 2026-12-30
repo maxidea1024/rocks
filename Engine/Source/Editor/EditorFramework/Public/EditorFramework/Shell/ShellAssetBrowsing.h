@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetInlineCreateArgs.h>
 #include <EditorFramework/Shell/AssetPickerDialogArgs.h>
 #include <EditorFramework/Shell/AssetPickerExtension.h>
@@ -105,9 +106,11 @@ public:
     Result<void> ImportInto(StringView folder) noexcept;
 
     // 주 브라우저에서 새 에셋의 이름을 짓게 한다(33.12절 10 — 에셋 메뉴 Create Material Instance).
-    // ShowAsset과 같이 브라우저를 보이게 한 뒤 provider의 BeginCreate에 넘긴다. 오류: 그래도 걸린
-    // 것이 없으면 NotReady, provider 오류.
-    Result<void> BeginCreate(AssetInlineCreateArgs&& args) noexcept;
+    // ShowAsset과 같이 브라우저를 보이게 한 뒤 provider의 BeginCreate에 넘긴다. 부르는 쪽은 이름을
+    // 지을 때까지 토큰을 쥔다. 놓으면 args.create를 없애고, 결과를 버려도 그렇다. args.create가
+    // 비었으면 토큰은 처음부터 활성이 아니다. 오류: 그래도 걸린 것이 없으면 NotReady, provider
+    // 오류(이미 이름을 짓는 중이면 Busy — 앞 요청은 그대로다).
+    Result<AssetBrowsingToken> BeginCreate(AssetInlineCreateArgs&& args) noexcept;
 
     // 에셋 선택기 재료다(Docs/Design/RocksStrata 33.13절 4 — 셸이 시작 때 한 번 준다). extensions는
     // 선택기 공장 등록부, args는 선택기 재료(lease는 비운다 — 등록부가 채운다)다. 둘 다 이 객체보다
@@ -123,9 +126,12 @@ public:
 
     // owner가 붙은 창 위에 선택기 대화상자를 연다(UE CreateOpenAssetDialog): 제목, 선택기, 단추
     // "Open"(고른 것이 있을 때만 켬)·"Cancel"이고 크기는 AssetPickerDialogSize다. 두 번 누르기·
-    // Enter는 Open이다. 결과는 args의 onChosen·onCancelled로 한 번 받는다. 오류: 선택기 오류,
-    // 대화상자 오류(모달 서비스 없음 NotReady 등) — 실패하면 아무 콜백도 부르지 않는다.
-    Result<void> OpenAssetPicker(const ui::Element& owner, AssetPickerDialogArgs&& args) noexcept;
+    // Enter는 Open이다. 결과는 args의 onChosen·onCancelled로 한 번 받는다. 부르는 쪽은 답을 받을
+    // 때까지 토큰을 쥔다. 놓으면 두 콜백을 없애고(대화상자는 남는다), 결과를 버려도 그렇다. 오류:
+    // 선택기 오류, 대화상자 오류(모달 서비스 없음 NotReady 등) — 실패하면 아무 콜백도 부르지
+    // 않는다.
+    Result<AssetBrowsingToken> OpenAssetPicker(const ui::Element& owner,
+                                               AssetPickerDialogArgs&& args) noexcept;
 
     // 경로 대화상자를 열 수 있는지다(선택기 재료와 경로 선택기 공장이 있고 열려 있지 않음 —
     // Docs/Design/RocksStrata 38장 세부 5).
@@ -168,6 +174,9 @@ private:
     usize IndexOf(const AssetBrowsingProvider& provider) const noexcept;
     // index 자리를 끝(주 provider)으로 옮긴다.
     void MoveToFront(usize index) noexcept;
+    // 선택기 대화상자를 띄우고 답을 request에 넘긴다(OpenAssetPicker의 몸체).
+    Result<void> ShowPickerDialog(const ui::Element& owner, AssetPickerDialogArgs&& args,
+                                  const SharedPtr<AssetBrowsingRequest>& request) noexcept;
     // 걸린 것이 없으면 대체 보이기를 부르고 주 provider 자리를 앞에 낸 뒤 주 provider다(없으면
     // null — ShowAsset·ImportInto 공용).
     AssetBrowsingProvider* RevealPrimary() noexcept;

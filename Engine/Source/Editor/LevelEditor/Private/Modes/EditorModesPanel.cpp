@@ -4,6 +4,7 @@
 #include "../LevelEditorLog.h"
 #include "../LevelEditorTryoutKeys.h"
 #include "../Selection/LevelSelectionDelete.h"
+#include "../Selection/LevelSelectionDuplicate.h"
 #include "../Viewport/LevelViewportTracker.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -96,6 +97,15 @@ Result<void> EditorModesPanel::BuildCommands() noexcept {
          }),
          .deleteSelection = Delegate<void()>::CreateLambda([this]() noexcept {
              deletion_.Run({.source = *context_.levels, .from = *this, .shaper = context_.shaper});
+         }),
+         .canDuplicate = Delegate<bool()>::CreateLambda([this]() noexcept {
+             return context_.levels != nullptr &&
+                    CanDuplicateLevelSelection(context_.allocator, *context_.levels,
+                                               context_.tryout);
+         }),
+         .duplicateSelection = Delegate<void()>::CreateLambda([this]() noexcept {
+             DuplicateLevelSelection(context_.allocator, *context_.levels, args_.tracker,
+                                     context_.notifications);
          })});
     Result<void> mapped = edits_.Map(*list.Value(), *generic);
     if (mapped) {

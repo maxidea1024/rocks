@@ -31,6 +31,7 @@
 #include <Object/ObjectRefs.h>
 #include <Plume/PlumeAgeDriver.h>
 #include <Plume/PlumeAgeUpdateMode.h>
+#include <Plume/PlumeBounds.h>
 #include <Plume/PlumeDataPort.h>
 #include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumeStoredParameter.h>
@@ -38,7 +39,7 @@
 #include <Plume/PlumeUserPortChange.h>
 #include <Plume/PlumeUserPortView.h>
 #include <Plume/PlumeTypeId.h>
-#include <World/SceneComponent.h>
+#include <World/Primitives/PrimitiveComponent.h>
 
 // 위치를 따라가는 효과 컴포넌트다(Docs/Design/Plume/12-GameplayIntegration.ko.md 12.1절,
 // 08-Simulation/08.22-Pu5hWorldAndComponent.ko.md 8.22.5–8.22.7·8.22.12절 — UE UNiagaraComponent).
@@ -51,6 +52,12 @@
 //   world.With<EffectComponent>(component.Value(), [&](EffectComponent& effect) noexcept {
 //       return effect.SetSystem(sparks);   // autoActivate면 준비 뒤 OnStart에서 활성한다
 //   });
+//
+// 렌더: PrimitiveComponent 파생이다(UE UFXSystemComponent : UPrimitiveComponent —
+// Docs/Design/Plume/ 10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4절, PUD421). 기본 충돌
+// profile은 NoCollision, overlap 이벤트 끔, decal 받지 않음이다. World에 장면
+// 표현(PlumeSceneBridge)이 있고 렌더 장면에 보일 때 Render 상태(장면 행 하나)를 가진다.
+// 그림자·custom depth·투명 정렬·그리기 거리·선택은 메시와 같은 PrimitiveComponent 필드다.
 //
 // 수명: 인스턴스는 컴포넌트 해제·SetSystem·ReinitializeSystem·자산 바뀜에서 지운다. 완료는
 // 인스턴스를 지우지 않는다(다시 Activate하면 같은 인스턴스를 재설정한다). subsystem이 없는
@@ -66,6 +73,7 @@ inline constexpr float EffectDefaultMaxTimeBeforeForceUpdateTransform = 5.0f;
 inline constexpr uint8 EffectSoloTickFunction = 0;
 
 class MaterialBase;
+class PlumeSceneBridge;
 class PlumeSystemInstance;
 class PlumeWorldSubsystem;
 class StaticMesh;
@@ -76,7 +84,7 @@ struct EffectArrayPortAccess;
 }
 
 ROCKS_CLASS(DisplayName = "Effect", Category = "Effects")
-class ROCKS_ENGINEPLUME_API EffectComponent final : public SceneComponent {
+class ROCKS_ENGINEPLUME_API EffectComponent final : public PrimitiveComponent {
     ROCKS_GENERATED_BODY()
 
     // 배열 포트 게임 API(EffectArrayPorts.h — Docs/Design/Plume/09-DataPorts/
@@ -175,16 +183,18 @@ public:
     ROCKS_PROPERTY(Edit, Advanced, Category = "Time", Help = "Draw the effect while it seeks.")
     bool canRenderWhileSeeking = true;
 
-    // --- 뒤 단계 필드(PUD170 — 값만 저장, 기본과 다르면 활성 때 경고) ---
-    // 그리기(PU6 렌더러 — UE bRenderingEnabled).
+    // 그리기(UE bRenderingEnabled). 꺼도 시뮬레이션은 돈다. 실효 그리기는 IsRenderingEffective다.
     ROCKS_PROPERTY(Edit, Category = "Rendering",
                    Help = "Draw the effect. Simulation runs either way.")
     bool renderingEnabled = true;
-    // 오래 안 움직인 컴포넌트 변환 강제 갱신 간격(초 — PU6, UE MaxTimeBeforeForceUpdateTransform).
+    // 렌더 경계를 새 시스템 경계로 바꾸는 최대 간격(초 — UE MaxTimeBeforeForceUpdateTransform,
+    // 10.18.4절 경계 규칙). 경계가 커지면 간격과 상관없이 바로 바꾼다.
     ROCKS_PROPERTY(Edit, Advanced, Category = "Rendering", Units = "Seconds",
-                   Help = "Most time before the transform of a still component is refreshed.")
+                   Help = "Most time before the render bounds follow the system bounds.")
     float maxTimeBeforeForceUpdateTransform = EffectDefaultMaxTimeBeforeForceUpdateTransform;
-    // 가림 질의 방식(PU6).
+
+    // --- 뒤 단계 필드(PUD170 — 값만 저장, 기본과 다르면 활성 때 경고) ---
+    // 가림 질의 방식(PU6e 전 Renderer 플래그 — PUR22·PUD427).
     ROCKS_PROPERTY(Edit, Advanced, Category = "Rendering",
                    Help = "Occlusion query mode of the effect.")
     EffectOcclusionQueryMode occlusionQueryMode = EffectOcclusionQueryMode::Default;
@@ -237,6 +247,15 @@ public:
     // 공유 실행 데이터다(준비 전·실패면 빈 값).
     const SharedPtr<const PlumeSystemRuntimeData>& SystemData() const noexcept {
         return data_;
+    }
+
+    // 인스턴스를 더할 때 쓴 공유 값이다(인스턴스가 없으면 null). SystemData와 다르면 인스턴스가 옛
+    // 실행 설정으로 돈다(자산이 바뀐 뒤 다시 활성하기 전 — 장면 표현은 그동안 렌더러 값을 새로 읽지
+    // 않는다. 인스턴스가 tick하면 읽은 값이 낡아 묶음을 내지 않고, 일시정지로 tick 표지가 그대로면
+    // 앞서 읽은 값으로 낸다 — Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.5절
+    // 건너뛰기 3·4).
+    const PlumeSystemRuntimeData* InstanceSystemData() const noexcept {
+        return effectData_;
     }
 
     // 활성한다(UE Activate·ActivateInternal 단계 — 8.22.5절). reset이면 이미 돌고 있어도 처음부터
@@ -475,9 +494,45 @@ public:
     Result<void> SetSkeletalMeshPortFilteredSockets(StringView name,
                                                     Span<const Name> sockets) noexcept;
 
-    // 뒤 단계 setter다(PUD170 — PU6·PU12에서 동작). 지금은 Unsupported이고 필드를 바꾸지 않는다.
+    // 그리기를 켜고 끈다(UE SetRenderingEnabled — 시뮬레이션은 그대로 돈다). 늘 성공한다.
     Result<void> SetRenderingEnabled(bool enabled) noexcept;
+    // 실효 그리기다: renderingEnabled이고 seek 중이 아니거나 canRenderWhileSeeking이다(UE
+    // SetRenderingEnabled_GT, NC:1062–1067). 장면 표현이 묶음을 낼지 정할 때 읽는다.
+    bool IsRenderingEffective() const noexcept;
+    // 뒤 단계 setter다(PUD170 — PU12에서 동작). 지금은 Unsupported이고 필드를 바꾸지 않는다.
     Result<void> SetAllowScalability(bool allow) noexcept;
+
+    // ---- 렌더 경계(EffectComponentRender.cpp — 10.18.4절 경계 규칙, PUD424) ----
+    // tick한 뒤 장면 표현이 부른다(UE PostSystemTick_GameThread의 경계 갱신). frameIndex의 World
+    // 프레임에 처음이면 worldDeltaSeconds를 강제 갱신 시간에 더한다(한 프레임 여러 tick에 한 번).
+    // 새 시스템 경계(PlumeSystemInstance::LocalBounds)가 지금 경계 밖이거나 지금 경계가 없거나 강제
+    // 갱신 시간이 maxTimeBeforeForceUpdateTransform을 넘으면 지금 경계를 바꾸고 참이다(그때
+    // SceneBounds를 행에 보낸다). 인스턴스가 없으면 거짓이다.
+    bool UpdateSceneBounds(double worldDeltaSeconds, uint64 frameIndex) noexcept;
+    // 렌더 행에 보내는 local 경계다(UE CalcBounds, NC:2453–2476): 지금 경계가 있으면 boundsScale로
+    // 키운 것, 없으면 컴포넌트 고정 경계, 없으면 자산 고정 경계, 없으면 원점 중심 반너비 1 cm
+    // 상자(반지름 1). 컴포넌트 경계(TryLocalBounds)와 같은 값이다.
+    ComponentBounds SceneBounds() const noexcept;
+    // 지금 경계다(없으면 무효 — reset 활성이 지운다).
+    const PlumeBounds& CurrentSceneBounds() const noexcept {
+        return sceneBounds_;
+    }
+
+    // 클래스 기본 충돌 profile이다(UE UNiagaraComponent 생성자 NoCollision).
+    StringView DefaultCollisionProfileName() const noexcept override {
+        return StringView(EffectCollisionProfileName);
+    }
+
+    // 렌더 행 wireframe 색이다(UE 프록시 선형 (3, 0, 0)을 sRGB 8 bit로 자른 값 — NC:281).
+    Color WireframeColorForSceneProxy() const noexcept override {
+        return Color(255, 0, 0, 255);
+    }
+
+    // 컴포넌트 경계다(SceneBounds — Actor 경계·편집기 초점이 점이 아니게).
+    bool TryLocalBounds(ComponentBounds& out) const noexcept override;
+
+    // 효과 컴포넌트의 충돌 profile 이름이다.
+    static constexpr const char* EffectCollisionProfileName = "NoCollision";
 
     // 실효 phase다(8.22.6절 표 — 0 PrePhysics … 3 PreRender). 부착 부모 tick 설정을 못 읽으면
     // 경고하고 PrePhysics다(활성·SetTickBehavior·부착이 부른다 — 프레임마다 다시 보는 계산은
@@ -587,6 +642,15 @@ public:
 protected:
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
+    // Render 상태(10.18.4절): 장면 표현(PlumeSceneBridge)이 있으면 늘 원한다(메시와 같다 — 숨김·
+    // 그림자 설정·렌더 연결이 바뀌면 장면이 Render 상태를 다시 만들어 행 여부를 다시 정한다). 행을
+    // 둘지는 장면 표현이 WantsRenderScenePrimitive로 정한다(bridge AddEffect·RemoveEffect). 다른
+    // 종류는 PrimitiveComponent 동작이다.
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    // PrimitiveComponent 동작 뒤 Render 상태가 있으면 장면 표현에 변환 변경을 알린다.
+    void OnTransformUpdated() noexcept override;
     // 시작 전에 활성한 solo 효과의 보조 tick을 건다.
     void OnRegisterTickFunctions() noexcept override;
     // 부착 뒤 phase를 다시 계산한다(떼기는 다음 프레임 처음 — PUD185).
@@ -755,6 +819,12 @@ private:
     // 활성 때 소유 Actor 속도다(못 읽으면 경고 뒤 0 — warmup 첫 tick용, PUD176).
     Vec3d ActivationOwnerVelocity() const noexcept;
     void WarnDeferredFields() noexcept;
+    // 시스템 자산 렌더 덮어쓰기(data_->renderOverrides)를 값이 있는 칸만 컴포넌트 필드에
+    // 쓴다(10.18.4절 — PUD433, stencil 값·mask는 자기 칸으로). 쓸 수 없는 값은 Warning이고 그 칸은
+    // 그대로다.
+    void ApplyRenderOverrides() noexcept;
+    // 장면 표현이다(subsystem이 없거나 bridge가 없으면 null).
+    PlumeSceneBridge* SceneBridge() const noexcept;
     // 실효 phase 계산이다(warn이면 부모 tick 설정을 못 읽을 때·포트 요구가 어긋날 때 경고).
     uint32 ComputePhase(bool warn) const noexcept;
     // tickBehavior Apply다(인스턴스가 없거나 solo면 아무것도 하지 않는다 — PUD184).
@@ -859,6 +929,11 @@ private:
     ROCKS_NATIVE() bool soloTransformWarned_ = false;
     ROCKS_NATIVE() bool soloVelocityWarned_ = false;
     ROCKS_NATIVE() bool soloTickWarned_ = false;
+    // 렌더 경계 상태다(UE CurrLocalBounds·ForceUpdateTransformTime — 10.18.4절). boundsFrame_은
+    // 강제 갱신 시간에 World delta를 마지막으로 더한 프레임 번호 + 1이다(0은 아직).
+    ROCKS_NATIVE() PlumeBounds sceneBounds_;
+    ROCKS_NATIVE() double forceUpdateTime_ = 0.0;
+    ROCKS_NATIVE() uint64 boundsFrame_ = 0;
 };
 
 } // namespace rocks

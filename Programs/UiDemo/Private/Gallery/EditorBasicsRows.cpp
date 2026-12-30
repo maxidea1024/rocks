@@ -1,5 +1,6 @@
 #include "EditorBasicsRows.h"
 
+#include <UiFramework/Text/CommonText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <Localization/Loc.h>
@@ -119,11 +120,11 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
             Optional<VectorImageKey> icon;
         };
         const ActionSample kinds[ActionButtonSampleCount] = {
-            {ActionButtonKind::Default, Loc("Gallery.EditorBasics.Cancel", "Cancel"), {}},
-            {ActionButtonKind::Primary, Loc("Gallery.EditorBasics.Save", "Save"), {}},
+            {ActionButtonKind::Default, ui::CommonText::Cancel, {}},
+            {ActionButtonKind::Primary, ui::CommonText::Save, {}},
             {ActionButtonKind::Positive, Loc("Gallery.EditorBasics.Add", "Add"), {}},
             {ActionButtonKind::NegativeWarning, Loc("Gallery.EditorBasics.Revert", "Revert"), {}},
-            {ActionButtonKind::NegativeError, Loc("Gallery.EditorBasics.Delete", "Delete"), {}},
+            {ActionButtonKind::NegativeError, ui::CommonText::Delete, {}},
             {ActionButtonKind::Simple, Text(), icons::Search}};
         SharedPtr<Element> parts[ActionButtonSampleCount];
         for (usize i = 0; i < ActionButtonSampleCount && status.Ok(); ++i) {

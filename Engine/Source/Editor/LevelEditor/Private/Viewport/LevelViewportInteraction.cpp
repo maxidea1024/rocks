@@ -157,6 +157,15 @@ bool LevelViewportInteraction::OnKey(const EditorViewportKey& key) noexcept {
         return true;
     }
 
+    // 선택을 끄는 동안 새로 누른 Alt는 마우스가 멈춰 있어도 gizmo가 받는다(61장 61.6절). 뗄
+    // 때까지 버린다.
+    if (press_ == PressOwner::Gizmo && !key.repeat &&
+        (key.key == input::Key::LeftAlt || key.key == input::Key::RightAlt) &&
+        gizmo_.OnAltPressed(key.modifiers.control)) {
+        held = {.owner = KeyOwner::Dropped, .user = key.user};
+        return true;
+    }
+
     // 모드의 대상을 끄는 동안 Esc는 끌기 전으로 되돌린다. 단추와 이 키를 뗄 때까지 버린다.
     if (press_ == PressOwner::Gizmo && key.key == input::Key::Escape && gizmo_.CancelTargetDrag()) {
         press_ = PressOwner::Dropped;

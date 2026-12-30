@@ -14,6 +14,7 @@
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/DrawDistance.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/IdleMovableShadows.h>
 #include <Renderer/RenderClothSlot.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/ReflectionCaptureTable.h>
@@ -820,6 +821,15 @@ public:
         return skySceneCapture_;
     }
 
+    // 움직이지 않는 Movable 진단이다(43.5h절 — Renderer와 RendererGpu가 쓴다).
+    IdleMovableShadows& IdleMovables() noexcept {
+        return idleMovables_;
+    }
+
+    const IdleMovableShadows& IdleMovables() const noexcept {
+        return idleMovables_;
+    }
+
     // 지금까지 그리기 항목 키를 다시 만든 행 수다(캐시 관찰 — 시험).
     uint64 DrawItemRebuilds() const noexcept {
         return drawItemRebuilds_;
@@ -1196,6 +1206,7 @@ private:
     RenderVolumeLightmapTable volumeLightmaps_;
     RenderLightmapTexelTable lightmapTexels_;
     SkySceneCaptureState skySceneCapture_;
+    IdleMovableShadows idleMovables_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
     uint32 skinSlotCount_ = 0;
     uint32 liveCount_ = 0;

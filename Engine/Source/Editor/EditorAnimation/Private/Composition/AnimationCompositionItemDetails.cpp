@@ -2,6 +2,7 @@
 
 #include "../Details/AnimationCells.h"
 #include "../Details/NameChoice.h"
+#include "../Events/AnimationEventDetails.h"
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
 
@@ -13,11 +14,6 @@
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
-#include <UiCore/Styles/CoreIcons.h>
-#include <UiCore/Styles/StyleBrush.h>
-#include <UiCore/ThemeColors.h>
-#include <UiFramework/Layout/Frame.h>
-#include <UiFramework/Layout/StackPanel.h>
 
 namespace rocks::editor {
 
@@ -53,8 +49,6 @@ constexpr TextLiteral AnimationText =
     Loc("AnimationCompositionEditor.Details.Animation", "Animation");
 constexpr TextLiteral ResetLengthText =
     Loc("AnimationCompositionEditor.Details.SyncLength", "Sync with Animation Length");
-constexpr Vec2 IssueIconSize{14.0f, 14.0f};
-constexpr float IssueIconGap = 4.0f;
 
 ElementResult NotReady() noexcept {
     return ElementResult::Failure(ErrorCode::NotReady);
@@ -100,11 +94,26 @@ AnimationCompositionItemDetails::AnimationCompositionItemDetails(Allocator& allo
 
 AnimationCompositionItemDetails::~AnimationCompositionItemDetails() noexcept = default;
 
-void AnimationCompositionItemDetails::Start(StartArgs&& args) noexcept {
+Result<void> AnimationCompositionItemDetails::Start(StartArgs&& args) noexcept {
+    if (args.edits == nullptr || args.cells == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto events = SharedPtr<AnimationEventDetails>::TryMake(allocator_, allocator_);
+    auto started = events ? events.Value()->Start({.editing = args.eventEditing,
+                                                   .commands = args.eventCommands,
+                                                   .cells = args.cells})
+                          : Result<void>::Failure(events.Error());
+    if (!started) {
+        return started;
+    }
+
+    events_ = Move(events.Value());
     args_ = Move(args);
     layouts_[0] = {.type = ObjectTypeIdOf<AnimationComposition>(),
                    .customize = Delegate<Result<void>(InspectorLayoutBuilder&)>::CreateRaw(
                        this, &AnimationCompositionItemDetails::Customize)};
+    return Result<void>::Success();
 }
 
 void AnimationCompositionItemDetails::Release() noexcept {
@@ -115,6 +124,12 @@ void AnimationCompositionItemDetails::Release() noexcept {
     args_.couldReplace.Unbind();
     args_.edits = nullptr;
     args_.cells = nullptr;
+    args_.eventEditing = nullptr;
+    args_.eventCommands = nullptr;
+    if (events_) {
+        events_->Release();
+    }
+
     refresh_ = {};
 }
 
@@ -126,18 +141,23 @@ bool AnimationCompositionItemDetails::CanEdit() const noexcept {
 
 Result<bool> AnimationCompositionItemDetails::SetItems(Span<const ui::TrackItemId> items) noexcept {
     using namespace animation_composition_item_details;
+    if (!events_) {
+        return Result<bool>::Failure(ErrorCode::NotReady);
+    }
+
     auto made = SharedPtr<Items>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<bool>::Failure(made.Error());
     }
 
     Items& next = *made.Value();
+    Array<uint32> events(allocator_);
     for (const ui::TrackItemId id : items) {
-        const AnimationCompositionItemKind kind = KindOfTrackItem(id);
-        Array<uint32>* const target = kind == AnimationCompositionItemKind::Section ? &next.sections
-                                      : kind == AnimationCompositionItemKind::Segment
-                                          ? &next.segments
-                                          : nullptr;
+        const AnimationTimelineItemKind kind = KindOfTrackItem(id);
+        Array<uint32>* const target = kind == AnimationTimelineItemKind::Section   ? &next.sections
+                                      : kind == AnimationTimelineItemKind::Segment ? &next.segments
+                                      : kind == AnimationTimelineItemKind::Event   ? &events
+                                                                                   : nullptr;
         if (target == nullptr) {
             continue;
         }
@@ -147,11 +167,17 @@ Result<bool> AnimationCompositionItemDetails::SetItems(Span<const ui::TrackItemI
         }
     }
 
+    // 실패하면 앞의 것이 모두 남는다. 아래의 일은 실패하지 않는다.
+    const auto areEventsChanged = events_->SetEvents(events.View());
+    if (!areEventsChanged) {
+        return Result<bool>::Failure(areEventsChanged.Error());
+    }
+
     next.sections.Sort();
     next.segments.Sort();
     if (items_ && IsSame(items_->sections.View(), next.sections.View()) &&
         IsSame(items_->segments.View(), next.segments.View())) {
-        return Result<bool>::Success(false);
+        return Result<bool>::Success(areEventsChanged.Value());
     }
 
     items_ = made.Value();
@@ -159,7 +185,8 @@ Result<bool> AnimationCompositionItemDetails::SetItems(Span<const ui::TrackItemI
 }
 
 bool AnimationCompositionItemDetails::HasItems() const noexcept {
-    return items_ && !(items_->sections.IsEmpty() && items_->segments.IsEmpty());
+    return items_ &&
+           (!items_->sections.IsEmpty() || !items_->segments.IsEmpty() || events_->HasEvents());
 }
 
 bool AnimationCompositionItemDetails::IsFirstSection(const Items& items) const noexcept {
@@ -242,7 +269,7 @@ void AnimationCompositionItemDetails::Refresh() noexcept {
 
     Shape shape(allocator_);
     // 읽지 못하면 다음에 다시 본다.
-    if (ReadShape(shape) && !(shape == shape_)) {
+    if ((ReadShape(shape) && !(shape == shape_)) || events_->NeedsRebuild()) {
         refresh_.Request();
     }
 }
@@ -282,10 +309,13 @@ Result<void> AnimationCompositionItemDetails::Customize(InspectorLayoutBuilder& 
     shape_ = Move(shape);
     rowUi_ = layout.RowUi();
     refresh_ = layout.RefreshRequest();
-    const StringView order[] = {SectionCategory, SegmentCategory};
+    const StringView order[] = {
+        SectionCategory, SegmentCategory, AnimationEventDetails::EventCategory,
+        AnimationEventDetails::TriggerCategory, AnimationEventDetails::LinkCategory};
     auto done = layout.SortCategories(order);
     done = done && !items_->sections.IsEmpty() ? AddSectionRows(layout) : Move(done);
-    return done && !items_->segments.IsEmpty() ? AddSegmentRows(layout) : Move(done);
+    done = done && !items_->segments.IsEmpty() ? AddSegmentRows(layout) : Move(done);
+    return done ? events_->AddRows(layout) : Move(done);
 }
 
 Text AnimationCompositionItemDetails::SectionTitle() const noexcept {
@@ -338,30 +368,13 @@ AnimationCompositionItemDetails::MakeIssueCell(bool isSection, Allocator& alloca
         return NotReady();
     }
 
-    auto icon = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
-    auto line =
-        SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
-    auto text = args_.cells->MakeText(
+    return args_.cells->MakeIssue(
         allocator, rowUi_,
         Delegate<Text()>::CreateLambda(
             [weak = WeakFromThis(), items = shape_.items, isSection]() noexcept {
                 const SharedPtr<AnimationCompositionItemDetails> self = weak.Lock();
                 return self ? self->IssueText(*items, isSection) : Text();
             }));
-    if (!icon || !line || !text) {
-        return ElementResult::Failure(!text ? text.Error() : ErrorCode::OutOfMemory);
-    }
-
-    icon.Value()->SetDesiredSize(IssueIconSize);
-    auto made = icon.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(ui::icons::Error, IssueIconSize, ui::ThemeSlot::Error));
-    made = made ? line.Value()->TryAddSlot(icon.Value(), {.after = IssueIconGap,
-                                                          .alignment = ui::StackAlignment::Center})
-                : Move(made);
-    made = made ? line.Value()->TryAddSlot(text.Value(), {.rule = ui::StackSizeRule::Fill,
-                                                          .alignment = ui::StackAlignment::Center})
-                : Move(made);
-    return made ? ElementResult::Success(Move(line.Value())) : ElementResult::Failure(made.Error());
 }
 
 Result<void> AnimationCompositionItemDetails::AddIssueRow(InspectorLayoutBuilder& layout,

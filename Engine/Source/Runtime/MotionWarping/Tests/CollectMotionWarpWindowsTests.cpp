@@ -271,16 +271,22 @@ TEST(MotionWarpWindows_CookedSettings) {
     settings->warpTranslation = false;
     settings->ignoreHeight = false;
     settings->alignFeet = false;
-    settings->addedTranslationEasing = BlendEasing::Custom;
-    REQUIRE(settings->addedTranslationCurve.TryAddKey(0.0f, 0.0f) &&
-            settings->addedTranslationCurve.TryAddKey(1.0f, 1.0f));
+    settings->translationPace.easing = BlendEasing::Custom;
+    REQUIRE(settings->translationPace.curve.TryAddKey(0.0f, 0.0f) &&
+            settings->translationPace.curve.TryAddKey(1.0f, 1.0f));
+    settings->separatesSideways = true;
+    settings->sidewaysPace.source = MotionWarpPaceSource::PathLength;
+    settings->sidewaysPace.startRatio = 0.25f;
     settings->maxSpeedRatio = 3.0f;
     settings->warpRotation = false;
     settings->rotationType = MotionWarpRotationType::Facing;
     settings->rotationMethod = MotionWarpRotationMethod::ConstantRate;
-    settings->rotationTimeRatio = 0.5f;
+    settings->rotationPace.endRatio = 0.5f;
     settings->maxRotationRate = 90.0f;
     settings->rotationOffset = Rotator<double>(10.0, 20.0, 30.0);
+    settings->ignoresTilt = true;
+    settings->turnSmoothingMs = 50.0f;
+    settings->maxTurnAngle = 90.0f;
     settings->arriveAtAnimationEnd = true;
     REQUIRE(fixture.Load());
     AnimationCompositionData data(fixture.env.allocator);
@@ -295,11 +301,16 @@ TEST(MotionWarpWindows_CookedSettings) {
           read.pointTransform.translation == Vec3(1.0f, 2.0f, 3.0f) &&
           read.pointBone == fixture.scene.N("spine"));
     CHECK(!read.warpTranslation && !read.ignoreHeight && !read.alignFeet &&
-          read.addedTranslationEasing == BlendEasing::Custom &&
-          read.addedTranslationCurve.Keys().Size() == 2 && read.maxSpeedRatio == 3.0f);
+          read.translationPace.easing == BlendEasing::Custom &&
+          read.translationPace.curve.Keys().Size() == 2 && read.maxSpeedRatio == 3.0f);
+    CHECK(read.separatesSideways && read.sidewaysPace.source == MotionWarpPaceSource::PathLength &&
+          read.sidewaysPace.startRatio == 0.25f && read.sidewaysPace.endRatio == 1.0f);
+    CHECK(read.rotationPace.source == MotionWarpPaceSource::Easing &&
+          read.rotationPace.easing == BlendEasing::Linear && read.ignoresTilt &&
+          read.turnSmoothingMs == 50.0f && read.maxTurnAngle == 90.0f);
     CHECK(!read.warpRotation && read.rotationType == MotionWarpRotationType::Facing &&
           read.rotationMethod == MotionWarpRotationMethod::ConstantRate &&
-          read.rotationTimeRatio == 0.5f && read.maxRotationRate == 90.0f &&
+          read.rotationPace.endRatio == 0.5f && read.maxRotationRate == 90.0f &&
           read.rotationOffset.pitch == 10.0 && read.rotationOffset.yaw == 20.0 &&
           read.rotationOffset.roll == 30.0 && read.arriveAtAnimationEnd);
 }

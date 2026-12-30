@@ -3,7 +3,7 @@
 #include "../../../Runtime/AnimationGraph/Tests/AnimationGraphTestScene.h"
 #include "../Private/Graph/Preview/AnimationGraphPreview.h"
 #include "../Private/Preview/AnimationPreviewCommands.h"
-#include "AnimationGraphCallTestBench.h"
+#include "AnimationGraphMachineTestBench.h"
 #include "AnimationPreviewServicesTestSupport.h"
 
 #include <AnimationGraph/AnimationGraphProgram.h>
@@ -47,7 +47,7 @@ struct PlayedGraphSpec {
     ContentHash programHash{};
 };
 
-struct GraphPreviewBench : PreviewServices, CallBench {
+struct GraphPreviewBench : PreviewServices, MachineWindowBench {
     GraphPreviewBench() noexcept {
         previewWorlds = &host;
         previewModule = &viewports;
@@ -130,7 +130,10 @@ struct GraphPreviewBench : PreviewServices, CallBench {
 
     // 재생하기로 한 그래프의 로드가 끝났다. 멈춘 채 한 프레임을 보낸다.
     bool LoadGraph(const PlayedGraphSpec& spec = {}) noexcept {
-        const SharedPtr<const AnimationGraphShared> shared = MakePlayed(spec);
+        return Load(MakePlayed(spec));
+    }
+
+    bool Load(const SharedPtr<const AnimationGraphShared>& shared) noexcept {
         const AssetId asset = Preview().PlayedAsset();
         const bool isPostProcess = Preview().IsPostProcess();
         return shared && With([&](SkeletalMeshComponent& mesh) noexcept {
@@ -270,29 +273,38 @@ struct GraphPreviewBench : PreviewServices, CallBench {
         return own;
     }
 
+    // 로드한 1초짜리 클립이다. 만들지 못하면 비었다.
+    SharedAnimationClip MakeWalk(bool hasEvents) noexcept {
+        const SharedPtr<const AnimationClipShared> walk = mesh_fixture::MakeAnimatedClip(
+            host.allocator, meshes.skeleton, meshes.Intern("m0"),
+            hasEvents ? meshes.Intern("step") : Name{}, meshes.Intern("swing"));
+        if (!walk) {
+            return {};
+        }
+
+        // 방금 만든 사본이라 아직 아무도 읽지 않는다.
+        const_cast<AnimationClipShared&>(*walk).skeleton = FixedId(SkeletonId);
+        return {.data = SharedPtr<const AnimationClipData>(walk, walk.Get())};
+    }
+
     Guid clip{};
 
 private:
     // 클립 노드와 그 클립이다. rate가 재생 빠르기다.
     bool AddWalk(AnimationGraphShared& graph, animation_graph_test::TableBuilder& t,
                  AnimationValueRef rate, bool hasEvents) noexcept {
-        const SharedPtr<const AnimationClipShared> walk = mesh_fixture::MakeAnimatedClip(
-            host.allocator, meshes.skeleton, meshes.Intern("m0"),
-            hasEvents ? meshes.Intern("step") : Name{}, meshes.Intern("swing"));
-        if (!walk) {
+        SharedAnimationClip walk = MakeWalk(hasEvents);
+        if (!walk.data) {
             return false;
         }
 
-        // 방금 만든 사본이라 아직 아무도 읽지 않는다.
-        const_cast<AnimationClipShared&>(*walk).skeleton = FixedId(SkeletonId);
         const Guid reference = FixedId(WalkId).value;
         (void)t.Pose(AnimationClipNodeKey, {}, {rate, t.Constant(0.0f)});
         t.Properties<AnimationClipNodeProperties>(
             [&](nodegraph::NodePropertyWriter& writer) noexcept {
                 return writer.WriteGuid("clip", reference).IsOk();
             });
-        return graph.clips.TryPushBack(SharedAnimationClip{
-                   .data = SharedPtr<const AnimationClipData>(walk, walk.Get())}) &&
+        return graph.clips.TryPushBack(Move(walk)) &&
                t.tables.references.TryPushBack(
                    AnimationReference{AnimationReferenceKind::Clip, reference});
     }

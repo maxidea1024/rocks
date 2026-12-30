@@ -9,6 +9,8 @@
 
 namespace rocks::editor {
 
+struct ShellTryoutSession;
+
 // 플레이어 여럿을 함께 시작하는 방법이다.
 struct TryoutPlayersStart {
     // 첫 플레이어의 방법이다. 나머지는 이것을 따르되 늘 새 창에서 시작한다. sessionId와
@@ -70,7 +72,8 @@ public:
     void FollowWorlds() noexcept;
 
     // ShellTryoutHost::RunInEverySession이다. 부른 순서는 플레이어 차례다.
-    Result<void> RunInEverySession(const Delegate<void(Engine&)>& run) noexcept;
+    Result<void>
+    RunInEverySession(const Delegate<void(Engine&, const ShellTryoutSession&)>& run) noexcept;
 
     // 하나라도 세션이 있는지다.
     bool HasSession() const noexcept;

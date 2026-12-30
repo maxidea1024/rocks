@@ -254,10 +254,17 @@ protected:
 - **검사**: `SetTargetGrids`는 World 안에서 그 World의 이름 pool이 발급하지 않은 이름을, `SetShapes`는 비유한 수를 거부한다. 이름 없는 주 격자는 `DefaultStreamingGridName`으로 고른다.
 - **진단**: 이름은 비워 둔다. World가 모을 때 `StreamingSource::owner`에 이 컴포넌트를 적고, 버린 소스 경고가 그 번호를 적는다(UE는 Actor 이름을 넣는다).
 - **켜고 끄기**: `streamingSourceEnabled`만 본다. Component의 활성(`SetEnabled`)은 보지 않는다(UE와 같다).
-- **편집**: 여섯 칸 모두 private이고 생성 setter와 통지가 있다([엔진 런타임](../EngineRuntime/README.ko.md) 24.3.10절). 소스를 모을 때 값을 읽으므로 Apply는 없다. 바꾼 값은 다음 판정부터 쓰인다. Sparks에서는 켜기·상태·우선순위와 `targetBehavior`를 바꿀 수 있다. `targetGrids`와 `shapes`는 아직 Sparks에서 읽거나 쓸 수 없다(UE는 `BlueprintReadWrite`).
+- **편집**: 위의 여섯 칸은 모두 private이고 생성 setter와 통지가 있다([엔진 런타임](../EngineRuntime/README.ko.md) 24.3.10절). 소스를 모을 때 값을 읽으므로 Apply는 없다. 바꾼 값은 다음 판정부터 쓰인다. Sparks에서는 켜기·상태·우선순위와 `targetBehavior`를 바꿀 수 있다. `targetGrids`와 `shapes`는 아직 Sparks에서 읽거나 쓸 수 없다(UE는 `BlueprintReadWrite`).
 - **없는 칸**: 층을 고르는 칸은 없다(UE 소스도 층이 아니라 격자를 고른다 — 층은 4.4절 상태 API가 켠다). UE `DebugColor`는 `StreamingSource`에 디버그 색이 없어 두지 않는다. `blockOnSlowLoading`과 `force2D`는 UE 컴포넌트에도 칸이 없어 기본값(거짓)이다.
 - **완료 질의**: `Result<bool> IsStreamingCompleted()`는 4.7.1절 API를 이 소스 하나로 부른다. 지금 자리와 값으로 묻고 셀을 읽기 시작하지 않는다. 소스가 꺼졌거나 스트리밍하는 맵이 없으면 참이다(UE와 같다). Sparks에서도 부른다.
-- **뒤에 하는 것**: 고른 컴포넌트의 범위를 viewport에 그리는 것(UE `DrawVisualization`과 `DefaultVisualizerLoadingRange` 칸)은 에디터에 Component별 표시 그리기가 생긴 뒤에 한다.
+- **고른 범위 그리기**(UE `DrawVisualization`, 편집 데이터 빌드만): 편집 World에서 소유 Actor나 그 Component 가운데 하나를 고르면 범위를 흰 1픽셀 선으로 그린다. 물체에 가리고, 눌러서 고를 수 없다. 꺼진 소스도 그린다(UE와 같다).
+  - **값**: 에디터 전용 칸 `defaultVisualizerLoadingRange`(`int32`, cm, 기본 10,000, 최소 1, 분류 `Debug`)를 격자 로드 범위로 쓴다. 게임 동작은 바꾸지 않고 쿠킹 본문에 없다. 에디터 전용이라 setter와 통지는 없다. UE는 `float`이지만 이 칸이 대신하는 `StreamingGrid::loadingRange`에 맞춰 정수로 한다.
+  - **모양**: 4.4.2절 판정과 같은 식(`MakeStreamingVolume`)을 3D 격자와 이 칸의 값으로 부른다. 구와 360도 이상의 부채꼴은 `ShapeLineList::AddSphere`, 부채꼴은 `AddCappedCone`(반각 = 각 ÷ 2)이다. 반지름이나 각이 0 이하인 모양은 그리지 않는다. UE는 부채꼴을 17장의 호로 촘촘히 그리지만, 여기서는 다른 범위 그림(소리의 감쇠)과 같은 원뿔을 쓴다.
+  - **실제 판정과 다른 것**(UE와 같다): 반지름은 격자의 값이 아니라 이 칸의 값이고 `targetGrids`를 보지 않는다. 기본 격자는 2D라 높이를 보지 않지만 그림은 3D다. 부채꼴의 각은 3D 격자에서도 XY 평면에서만 재므로, 위아래로 기울인 부채꼴의 그림은 판정과 어긋난다. 게임에서 실제 격자의 범위를 보려면 스트리밍 디버그 그리기를 쓴다.
+  - **그리지 않는 때**: 등록되지 않았거나, 소유 Actor를 편집기에서 숨겼거나, 자리나 회전이 비유한 값일 때다. 비유한 선 하나가 있으면 렌더러가 그 프레임의 시각화를 모두 버린다.
+  - **공용 길**: `HasEditorSelectionLines`와 `AppendEditorSelectionLines`를 `SceneComponent`에서 `Component`로 올린다. 지금의 재정의는 바뀌지 않는다. `RenderSceneSubsystem`은 선택 표시를 받을 때 SceneComponent가 아니면서 선을 그리는 것을 그 표시 항목에 적어 두고, 시각화 칸을 다 돈 뒤 그 항목만 그린다. 편집 World에서만 한다. SceneComponent는 지금처럼 자기 시각화 칸에서 그린다.
+  - **다시 그리기**: 레벨 편집기는 문서가 바뀔 때마다, 고른 것이 있으면 다시 그리기를 청한다. Realtime을 꺼도 바꾼 값이 바로 보인다.
+  - **시험**: 모양 없음, 배율·고정 반지름·옮기고 돌린 모양, 360도와 60도의 부채꼴, 각이 0인 모양, 뿌리 없는 Actor, 꺼진 소스, World 밖. 렌더 장면: SceneComponent가 아닌 Component를 고르면 선이 나오고, 표시만 바뀌면 한 번만 나오며, 풀거나 없애거나 Actor를 숨기면 사라짐. 고르기 번호가 없음. Tryout World에서는 그리지 않음.
 - **시험**: 완료 질의(로드 전·뒤, 옮긴 뒤, 끈 뒤), 소유 Actor 자리의 셀을 편입하고 상태·켜기·파괴를 따라감, 칸이 소스에 그대로 옮겨짐, 뿌리 없는 Actor(처음부터·뿌리만 없앤 뒤), Component 활성과 무관, 다른 pool 이름과 비유한 범위 거부, World 종류마다 등록 여부, 칸마다 setter와 undo.
 
 Rocks Strata는 이 모듈을 엔진 런타임 모듈로 싣는다(컴포넌트를 레벨에 놓으려고). 편집 World에는 `WorldStreamingSubsystem`이 없고, 셀 공급자 없이 연 Tryout은 4.1.2절대로 레벨 전체를 편입한 채 돈다.

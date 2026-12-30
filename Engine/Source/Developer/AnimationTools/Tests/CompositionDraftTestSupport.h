@@ -51,7 +51,7 @@ inline AnimationCompositionSegment MakeSegment(uint32 clip, float start, float e
 struct DraftScene {
     DraftScene() noexcept
         : names(allocator), clips(allocator), tracks(allocator), sections(allocator),
-          events(allocator), eventTracks(allocator) {
+          events(allocator), eventTracks(allocator), curves(allocator) {
         ready = names.Initialize().IsOk() && Build();
     }
 
@@ -101,6 +101,13 @@ struct DraftScene {
         return events.TryPushBack(Move(event)).IsOk();
     }
 
+    // 0초에 값이 value인 키 하나를 둔다.
+    bool AddCurve(StringView name, float value) noexcept {
+        ClipCurve curve(allocator);
+        curve.name = N(name);
+        return curve.curve.TryAddKey(0.0f, value).IsOk() && curves.TryPushBack(Move(curve)).IsOk();
+    }
+
     Result<void> Read(AnimationCompositionDraft& draft) noexcept {
         AnimationCompositionDraftInput input;
         input.clips = clips.View();
@@ -108,7 +115,9 @@ struct DraftScene {
         input.sections = sections.View();
         input.events = events.View();
         input.eventTracks = eventTracks.View();
+        input.curves = curves.View();
         input.syncSlot = syncSlot;
+        input.timeStretchCurve = timeStretchCurve;
         input.frame = Frame;
         input.defaultSection = N("Default");
         return draft.Read(input);
@@ -121,7 +130,9 @@ struct DraftScene {
     Array<AnimationCompositionSection> sections;
     Array<ClipEvent> events;
     Array<Name> eventTracks;
+    Array<ClipCurve> curves;
     Name syncSlot{};
+    Name timeStretchCurve{};
     bool ready = false;
 };
 

@@ -102,7 +102,7 @@ struct PaintRig : LodRig {
 
 using namespace render_scene_virtual_texture_lod_tests_file;
 
-// 추가와 같은 packet에 모든 LOD를 싣는다. 카메라가 LOD를 바꾸면 새 인스턴스에 같은 목록을 준다.
+// 추가와 같은 packet에 모든 LOD를 싣는다. 카메라가 LOD를 바꿔도 인스턴스에 있는 목록을 그대로 쓴다.
 TEST(WorldIntegration_VirtualTextureLodsFollowTheInstance) {
     PaintRig rig;
     REQUIRE(rig.ShowPainted());
@@ -110,13 +110,13 @@ TEST(WorldIntegration_VirtualTextureLodsFollowTheInstance) {
     CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount));
     const render::RenderMeshId sent[] = {rig.meshes[0], rig.meshes[1], rig.meshes[2]};
     for (const uint32 lod : {2u, 1u, 0u}) {
-        REQUIRE(rig.MoveCamera(StaticDistances[lod]));
+        REQUIRE(rig.MoveCamera(StaticDistances[lod]) && rig.RequestsPrepare());
         RenderSceneFrame frame;
         REQUIRE(rig.ViewFrame(frame));
-        REQUIRE(Switches(frame) && rig.Remember(frame, 0, MeshLodCount));
-        CHECK(rig.instance == Changes(frame).adds[0].id);
-        CHECK(Changes(frame).adds[0].desc.mesh == sent[lod]);
-        CHECK(rig.meshes[0] == sent[0] && rig.meshes[1] == sent[1] && rig.meshes[2] == sent[2]);
+        REQUIRE(Swaps(frame));
+        CHECK(Changes(frame).instanceLods.IsEmpty());
+        CHECK(rig.instance == Changes(frame).meshUpdates[0].id);
+        CHECK(Changes(frame).meshUpdates[0].mesh == sent[lod]);
         CHECK(Changes(frame).meshAdds.IsEmpty() && Changes(frame).meshRemoves.IsEmpty());
         rig.connection->Commit(true);
         CHECK(rig.Settles());
@@ -138,9 +138,9 @@ TEST(WorldIntegration_VirtualTextureLodsComeAfterTheInstance) {
     CHECK(rig.Settles());
 
     // 기다리는 동안 LOD가 바뀌어도 올리던 것을 이어 간다.
-    REQUIRE(rig.MoveCamera(StaticDistances[1]));
+    REQUIRE(rig.MoveCamera(StaticDistances[1]) && rig.RequestsPrepare());
     REQUIRE(rig.ViewFrame(frame));
-    CHECK(Switches(frame) && Changes(frame).instanceLods.IsEmpty());
+    CHECK(Swaps(frame) && Changes(frame).instanceLods.IsEmpty());
     rig.connection->Commit(true);
     rig.resources.waitingLod = NumericLimits<uint32>::Max();
     CHECK(rig.SendsList(0, MeshLodCount));

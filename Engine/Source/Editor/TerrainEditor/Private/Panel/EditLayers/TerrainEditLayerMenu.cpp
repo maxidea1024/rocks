@@ -30,6 +30,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks {
 
@@ -37,8 +38,6 @@ namespace {
 
 constexpr TextLiteral EditMenuLayersText =
     Loc("TerrainEditor.EditLayers.Menu.Layers", "Edit Layers");
-constexpr TextLiteral EditMenuRenameText = Loc("TerrainEditor.EditLayers.Menu.Rename", "Rename");
-constexpr TextLiteral EditMenuDeleteText = Loc("TerrainEditor.EditLayers.Menu.Delete", "Delete");
 constexpr TextLiteral EditMenuCollapseText =
     Loc("TerrainEditor.EditLayers.Menu.Collapse", "Collapse");
 constexpr TextLiteral EditMenuCollapseAllText =
@@ -140,12 +139,12 @@ void AddEditLayerEntries(ui::MenuBuilder& menu, EditLayerMenuMaker& maker) noexc
     using Commands = TerrainEditLayerCommands;
     using List = TerrainEditLayerListView;
     menu.BeginSection(Text(EditMenuLayersText));
-    maker.Add(Text(EditMenuRenameText), Action::Rename,
+    maker.Add(Text(ui::CommonText::Rename), Action::Rename,
               [](Commands& commands, const Guid& layer, List& list) noexcept {
                   commands.RequestRename(layer);
                   list.ScheduleRename();
               });
-    maker.Add(Text(EditMenuDeleteText), Action::Delete,
+    maker.Add(Text(ui::CommonText::Delete), Action::Delete,
               [](Commands& commands, const Guid& layer, List& list) noexcept {
                   commands.AskDelete(layer, list);
               });

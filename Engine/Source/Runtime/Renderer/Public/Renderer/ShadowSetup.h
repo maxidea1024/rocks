@@ -8,6 +8,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/IdleMovableShadows.h>
 #include <Renderer/LightShadowRule.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowCasterRules.h>
@@ -138,6 +139,8 @@ struct ShadowSettings {
     // Polyte 그림자가 고르는 cluster의 허용 오차를 2^값배로 키운다(Docs/Design/Polyte 5.8.2절, UE
     // r.Shadow.NaniteLODBias).
     float polyteLodBias = 1.0f;
+    // 움직이지 않는 Movable 진단(render.shadow.idle_movable_* — 43.5h절)이다.
+    IdleMovableShadowSettings idleMovables;
     // whole-scene 그림자 캐시(43.5c절 BW3a)다.
     ShadowCacheSettings cache;
     // 굽지 않은 정적 광원의 미리 보기 그림자(30.6.6절 RS7e2)다.

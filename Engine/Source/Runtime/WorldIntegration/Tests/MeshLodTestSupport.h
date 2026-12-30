@@ -30,16 +30,16 @@ constexpr uint64 MaxFailedAttempts = 64;
 // 실패한 프레임 뒤 LOD를 모두 바꾸고 놓을 것을 놓기까지 넉넉한 프레임 수다.
 constexpr int32 RecoveryFrames = 6;
 
-inline const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
-    return frame.packets[0].changes;
+// 인스턴스 하나를 둔 채 메시만 바꾼다(EngineRuntime 30.9.7절).
+inline bool Swaps(const RenderSceneFrame& frame) noexcept {
+    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty() &&
+           Changes(frame).meshUpdates.Size() == 1;
 }
 
-inline bool KeepsInstances(const RenderSceneFrame& frame) noexcept {
-    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty();
-}
-
+// 인스턴스 하나를 빼고 새로 넣는다.
 inline bool Switches(const RenderSceneFrame& frame) noexcept {
-    return Changes(frame).adds.Size() == 1 && Changes(frame).removes.Size() == 1;
+    return Changes(frame).adds.Size() == 1 && Changes(frame).removes.Size() == 1 &&
+           Changes(frame).meshUpdates.IsEmpty();
 }
 
 // 원점 쪽을 보는 카메라가 있는 장면이다.
@@ -70,6 +70,8 @@ struct LodRig : SceneRig {
         view.outputSize = IntVec2(1000, 1000);
         view.renderPath = renderPaths[camera];
         view.renderMode = renderMode;
+        view.post.dynamicGlobalIlluminationMethod = gi;
+        view.radiaVisualization = radiaVisualization;
     }
 
     // 카메라 하나를 원점에서 distance만큼 뗀다. LOD는 다음 프레임부터 이 자리로 고른다.
@@ -196,8 +198,41 @@ struct LodRig : SceneRig {
         return resources.lastMeshKey.lod == 0 && StaysFor(1);
     }
 
-    // 다음 프레임 하나에 옛 LOD를 빼고 lod를 넣는지다.
+    // 바꿀 메시의 준비를 요청하는 프레임 하나를 보내는지다. LOD를 고를 view가 없으면 요청하지
+    // 않으므로 아무것도 보내지 않는다. 받는 렌더러가 없어, 요청은 다음 프레임에 실패로 끝난다.
+    bool RequestsPrepare() noexcept {
+        if (scene->LodViews().IsEmpty()) {
+            return true;
+        }
+
+        RenderSceneFrame frame;
+        const bool requested =
+            ViewFrame(frame) && KeepsInstances(frame) && Changes(frame).meshPrepares.Size() == 1;
+        connection->Commit(true);
+        return requested;
+    }
+
+    // 준비를 요청하고, 그다음 프레임에 인스턴스를 둔 채 메시를 lod로 바꾸는지다.
     bool SwitchesTo(uint32 lod) noexcept {
+        if (!RequestsPrepare()) {
+            return false;
+        }
+
+        RenderSceneFrame frame;
+        if (!ViewFrame(frame)) {
+            return false;
+        }
+
+        const bool swapped = Swaps(frame);
+        const render::RenderInstanceId swappedId =
+            swapped ? Changes(frame).meshUpdates[0].id : render::RenderInstanceId{};
+        connection->Commit(true);
+        return swapped && scene->FindInstanceLod(swappedId) == lod;
+    }
+
+    // 다음 프레임 하나에 옛 인스턴스를 빼고 lod인 새 인스턴스를 넣는지다. 컴포넌트가 렌더 상태를
+    // 다시 만들면 이렇게 바뀐다.
+    bool RebuildsTo(uint32 lod) noexcept {
         RenderSceneFrame frame;
         if (!ViewFrame(frame)) {
             return false;
@@ -221,6 +256,8 @@ struct LodRig : SceneRig {
     render::RenderPath renderPaths[MaxCameras] = {render::RenderPath::ForwardPlus,
                                                   render::RenderPath::ForwardPlus};
     render::RenderMode renderMode = render::RenderMode::Raster;
+    render::DynamicGiMethod gi = render::DynamicGiMethod::None;
+    render::RadiaVisualization radiaVisualization = render::RadiaVisualization::None;
     uint32 viewCount = 0;
     // 첫 카메라는 앞 그림을 남기고 두 번째 카메라만 그린다.
     bool keepsFirstView = false;
@@ -289,25 +326,24 @@ struct SkinnedLodRig : LodRig {
         return lod ? lod.Value() : -1;
     }
 
-    // 다음 두 프레임 안에 lod로 바뀌는지다: 준비를 확인한 프레임, 컴포넌트가 바꾼 프레임이다.
-    // instances는 함께 바뀌는 메시 수다.
+    // 다음 세 프레임에 lod로 바뀌는지다: 렌더러에 준비를 맡긴 프레임, 끝난 것을 보고 컴포넌트에
+    // 알린 프레임, 컴포넌트가 바꾼 프레임이다. instances는 함께 바뀌는 메시 수다.
     bool SwitchesTo(int32 lod, usize instances = 1) noexcept {
         RenderSceneFrame frame;
-        if (!StaysFor(1) || !ViewFrame(frame)) {
+        if (!StaysFor(2) || !ViewFrame(frame)) {
             return false;
         }
 
-        // 새 인스턴스는 새 LOD의 자세를 같은 packet에 갖는다.
+        // 행을 둔 채 메시를 바꾸고, 새 LOD의 자세 하나를 같은 packet에 싣는다.
         const render::SceneChangeList& changes = Changes(frame);
-        bool switched = changes.adds.Size() == instances && changes.removes.Size() == instances &&
-                        Lod(component) == lod;
-        for (const render::RenderInstanceAdd& add : changes.adds) {
+        bool switched = changes.adds.IsEmpty() && changes.removes.IsEmpty() &&
+                        changes.meshUpdates.Size() == instances && Lod(component) == lod;
+        for (const render::RenderInstanceMeshUpdate& update : changes.meshUpdates) {
             usize poses = 0;
             for (const render::RenderSkinPose& pose : changes.skinPoses) {
-                poses +=
-                    pose.id == add.id && pose.morphWeights.Size() == static_cast<usize>(lod) + 1
-                        ? 1u
-                        : 0u;
+                poses += pose.id == update.id ? 1u : 0u;
+                switched = switched && (pose.id != update.id ||
+                                        pose.morphWeights.Size() == static_cast<usize>(lod) + 1);
             }
 
             switched = switched && poses == 1;

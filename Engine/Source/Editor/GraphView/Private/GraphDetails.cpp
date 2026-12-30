@@ -81,6 +81,15 @@ void GraphDetails::Stop() noexcept {
     }
 }
 
+void GraphDetails::SetCanvas(const SharedPtr<GraphCanvas>& canvas) noexcept {
+    if (!running_ || !canvas || canvas.Get() == args_.canvas.Get()) {
+        return;
+    }
+
+    args_.canvas = canvas;
+    OnSelectionChanged();
+}
+
 void GraphDetails::OnSelectionChanged() noexcept {
     if (!running_) {
         return;

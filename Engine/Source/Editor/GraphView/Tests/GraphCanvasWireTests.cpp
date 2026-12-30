@@ -4,6 +4,7 @@
 #include <GraphView/GraphDomainVisuals.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphWireCurve.h>
+#include <GraphView/GraphWireActivity.h>
 #include <GraphView/GraphWireLook.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphValidation.h>
@@ -37,8 +38,6 @@ using ui::PointerEventType;
 namespace {
 
 constexpr float Tolerance = 1e-3f;
-// 비활성 시험 노드(통과 쌍 없는 종류)다.
-constexpr Guid GateNode = Id(96);
 // 퍼뜨린 표본의 보기다(배율 1, 그래프 (−100, −300)이 패널 왼쪽 위).
 constexpr Vec2 SpreadViewOffset{-100.0f, -300.0f};
 // 퍼뜨린 표본에서 화면 밖으로 보낸 노드 자리다.
@@ -163,19 +162,8 @@ bool Hover(CanvasBench& bench, Vec2 at) noexcept {
 TEST(GraphView_CanvasWireLooks) {
     CanvasBench bench;
     TestEnv& env = bench.env;
-    const PinDescriptor gatePins[] = {InputPin(env.pinIn, TestFloatType, "In"),
-                                      OutputPin(env.pinOut, TestFloatType, "Out")};
-    NodeTypeDescriptor gate;
-    gate.type = env.Intern("Test.Gate");
-    gate.staticPins = gatePins;
-    gate.capabilities = DefaultNodeCapabilities | NodeCapabilities::AllowDisable;
-    REQUIRE(env.registry.RegisterNodeType(env.domain, gate, ModuleLease()));
-    GraphNode gateNode = MakeNode(env, GateNode, gate.type);
-    gateNode.enableState = NodeEnableState::Disabled;
-    REQUIRE(bench.sample.Main().nodes.TryPushBack(Move(gateNode)));
-    REQUIRE(bench.sample.layout.graphs[0].nodes.TryPushBack(MakeLayout(env, GateNode, 200, 100)));
-    const GraphEdge gateEdge = MakeEdge(SampleParamB, env.pinValue, GateNode, env.pinIn);
-    REQUIRE(bench.sample.Main().edges.TryPushBack(gateEdge));
+    REQUIRE(bench.AddDisabledGate());
+    const GraphEdge gateEdge = bench.GateEdge();
     // 모델이 표본 문서를 제자리에서 고치므로 간선 수를 먼저 잡는다.
     const usize edgeCount = bench.sample.Main().edges.Size();
     REQUIRE(bench.Make());
@@ -238,7 +226,8 @@ TEST(GraphView_CanvasWireLooks) {
 
     // 켜고 끄기는 닿은 선 모양을 다시 정한다.
     GraphCommandList enable(env.allocator);
-    REQUIRE(enable.SetEnableState(SampleMain, GateNode, NodeEnableState::Enabled));
+    REQUIRE(
+        enable.SetEnableState(SampleMain, editor::test::CanvasGateNode, NodeEnableState::Enabled));
     REQUIRE(bench.model->Execute(enable, Text::FromValue("Enable")).IsSuccess());
     REQUIRE(bench.Paint());
     look = canvas.PaintedWireLook(gateEdge);
@@ -422,6 +411,39 @@ TEST(GraphView_CanvasWireShape) {
 }
 
 // 적중과 hover 강조: 노드 밖 연결선 위면 그 선만 강조하고 같은 출력의 다른 선은 흐린다. 연결된 핀
+// 강조는 활동이 정한 두께를 바꾸지 않고, 적중의 폭은 평소 두께로 센다(11.4.24절 GD-V180).
+TEST(GraphView_CanvasWireWeightHover) {
+    CanvasBench bench;
+    for (GraphNode& node : bench.sample.Main().nodes) {
+        node.enableState = NodeEnableState::Enabled;
+    }
+
+    REQUIRE(MakeSpread(bench));
+    GraphCanvas& canvas = *bench.canvas;
+    TestEnv& env = bench.env;
+    const GraphEdge edge = MakeEdge(SampleParamA, env.pinValue, SampleToggle, env.pinIn);
+    canvas.SetWireActivitySource(
+        editor::GraphWireActivitySource::CreateLambda([](const GraphEdge&) noexcept {
+            return editor::GraphWireActivity{
+                .kind = editor::GraphWireActivityKind::Weight, .level = 1.0f, .history = {}};
+        }));
+    REQUIRE(bench.Paint());
+    const Optional<Vec2> middle = WireMiddle(canvas, edge);
+    REQUIRE(middle && canvas.PaintedWireLook(edge));
+    CHECK(math::Abs(canvas.PaintedWireLook(edge)->thickness -
+                    editor::GraphWeightWireMaxThickness) <= Tolerance);
+    CHECK(canvas.HitTestGraph(*middle).kind == GraphHitKind::Wire);
+    CHECK(canvas.HitTestGraph(*middle + Vec2{0.0f, 4.0f}).kind == GraphHitKind::None);
+
+    REQUIRE(Hover(bench, *middle) && canvas.HoveredWire() && bench.Paint());
+    bench.clock.Advance(editor::GraphWireHoverFadePeriod);
+    REQUIRE(bench.Paint());
+    const GraphWireLook base{OutputColor(canvas, SampleParamA), editor::GraphDataWireThickness};
+    const GraphWireLook lit = ApplyWireEmphasis(base, true, DefaultDarkFraction, 1.0f);
+    CHECK(SameLook(*canvas.PaintedWireLook(edge),
+                   GraphWireLook{lit.color, editor::GraphWeightWireMaxThickness}));
+}
+
 // hover는 닿은 선을 강조하고, 연결 없는 핀은 강조하지 않는다. 연결선 hover 비율은 바로, 핀 hover
 // 비율은 0.75초 뒤 0.6초 동안 오른다.
 TEST(GraphView_CanvasWireHover) {

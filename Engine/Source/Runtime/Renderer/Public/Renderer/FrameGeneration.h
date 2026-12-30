@@ -190,6 +190,11 @@ public:
     // 쌓은 프레임의 성공은 세던 수를 그대로 둔다. 이번에 pass를 넣지 않았으면 아무 일도 없다.
     void FinishFrame(bool executed) noexcept;
 
+    // 이력만 놓는다. 창이 Direct라 장면 층이 없는 프레임은 AddPasses를 부르지 않으므로 호스트가
+    // 대신 부른다. 부르지 않으면 끈 동안에도 창 크기 텍스처가 남고, 다시 켠 첫 프레임이 끄기 전
+    // 그림과 섞인다. 이력이 없으면 아무 일도 없다.
+    void ReleaseHistory() noexcept;
+
     // 이력과 연 셰이더를 놓는다. 셰이더 집합을 부수기 전에 부른다.
     void Close() noexcept;
 

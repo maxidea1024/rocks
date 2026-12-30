@@ -1,7 +1,6 @@
 #include "MorphTargetState.h"
 
 #include "../EditorMeshLog.h"
-#include "../PoolNames.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -14,6 +13,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <MeshTools/Import/MorphTargetImport.h>
 #include <Object/ObjectRegistry.h>
+#include <SkeletonView/PoolNames.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 

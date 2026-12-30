@@ -1,6 +1,9 @@
+#include "NuggetPath.h"
+
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetRequest.h>
 #include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
@@ -8,6 +11,8 @@
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogNuggetCache{"AssetNugget"};
 
 // 값 행과 ValueId의 순서 비교다(행은 ValueId 오름차순).
 struct CacheRowLess {
@@ -254,10 +259,64 @@ Result<void> NuggetCache::Open(const NuggetCacheSettings& settings,
     }
     }
 
+    if (backend_ && !settings.sharedShaderPath.IsEmpty()) {
+        if (auto shared = OpenSharedShaders(settings); !shared) {
+            backend_.Reset();
+            return shared;
+        }
+    }
+
     required_ = settings.required;
     generation_ = settings.generation;
     opened_ = true;
     return Result<void>::Success();
+}
+
+Result<void> NuggetCache::OpenSharedShaders(const NuggetCacheSettings& settings) noexcept {
+    const StringView path = settings.sharedShaderPath.View();
+    if (!nugget_detail::IsAbsoluteNuggetPath(path)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto made = UniquePtr<NuggetFileSystemBackend>::TryMake(*allocator_, *allocator_, *files_, path,
+                                                            *clock_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    Result<void> opened = made.Value()->Open();
+    if (opened && made.Value()->IsReadOnly()) {
+        // 새 결과를 어디에도 남기지 못해 쿠킹마다 다시 컴파일하게 된다.
+        opened = Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (opened) {
+        sharedShaders_ = Move(made.Value());
+        Log::Info(LogNuggetCache, "Compiled shaders are shared through '{Path}'", path);
+        return Result<void>::Success();
+    }
+
+    if (opened.Error() == ErrorCode::OutOfMemory) {
+        return opened;
+    }
+
+    if (settings.required) {
+        Log::Error(LogNuggetCache,
+                   "The shared shader folder '{Path}' could not be opened for writing ({Error})",
+                   path, ErrorCodeName(opened.Error()));
+        return opened;
+    }
+
+    sharedShaderError_ = opened.Error();
+    Log::Warning(LogNuggetCache,
+                 "The shared shader folder '{Path}' could not be opened for writing ({Error}); "
+                 "compiled shaders stay in the project cache",
+                 path, ErrorCodeName(opened.Error()));
+    return Result<void>::Success();
+}
+
+NuggetFileSystemBackend& NuggetCache::BackendOf(StringView bucket) const noexcept {
+    return sharedShaders_ && bucket == NuggetBucketShader ? *sharedShaders_ : *backend_;
 }
 
 bool NuggetCache::IsFailure(ErrorCode error) noexcept {
@@ -606,7 +665,7 @@ NuggetCacheGetResult NuggetCache::Fetch(const NuggetCacheGet& request, bool forR
 
             if (IsHitStatus(result.status) &&
                 HasAnyNuggetPolicy(request.policy, NuggetPolicy::KeepAlive)) {
-                (void)backend_->Touch(request.key);
+                (void)BackendOf(request.bucket).Touch(request.key);
             }
         }
     } else {
@@ -618,7 +677,7 @@ NuggetCacheGetResult NuggetCache::Fetch(const NuggetCacheGet& request, bool forR
         get.skipData = skipData;
         // Memory 항목은 meta까지 쥐므로 backend에는 늘 meta를 청한다(SkipMeta는 아래에서 비운다).
         get.skipMeta = false;
-        NuggetGetResult got = backend_->Get(get);
+        NuggetGetResult got = BackendOf(request.bucket).Get(get);
         result.status = got.status;
         result.error = got.error;
         result.digest = got.digest;
@@ -830,7 +889,7 @@ NuggetCachePutResult NuggetCache::Store(const NuggetCachePut& request, bool forR
     put.values = values.View();
     put.inputs = request.inputs;
     put.meta = request.meta;
-    NuggetPutResult stored = backend_->Put(put);
+    NuggetPutResult stored = BackendOf(request.bucket).Put(put);
     result.status = stored.status;
     result.error = stored.error;
     result.digest = stored.digest;
@@ -990,7 +1049,7 @@ Result<bool> NuggetCache::Reject(StringView bucket, const ContentHash& key,
     }
 
     Count(stats_.rejected);
-    return backend_->Remove(key);
+    return BackendOf(bucket).Remove(key);
 }
 
 NuggetCacheStats NuggetCache::Stats() const noexcept {

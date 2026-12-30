@@ -167,13 +167,17 @@ void RenderSceneSubsystem::NoteInstanceLodsRefreshed(Primitive& primitive,
 }
 
 bool RenderSceneSubsystem::SendsInstanceLods(const Primitive& primitive) const noexcept {
-    if (primitive.state != PrimitiveState::Live || primitive.removeInFlight ||
-        (!primitive.addSent && !primitive.addInFlight)) {
+    // 행을 물려받는 것은 교체와 같은 packet에 싣는다. 다음 packet에 실으면 그 사이 모든 인스턴스를
+    // 새 메시로 그린다. 물려주는 것은 싣지 않는다.
+    const bool isSwap = primitive.swapInFlight;
+    if ((primitive.state != PrimitiveState::Live && !isSwap) || primitive.removeInFlight ||
+        primitive.swapOutInFlight || (!primitive.addSent && !primitive.addInFlight && !isSwap)) {
         return false;
     }
 
-    // 이번에 더하는 인스턴스에는 아직 목록이 없다.
-    const uint32 sent = primitive.addSent ? primitive.instanceLodsSent : InstanceLodLists::None;
+    // 행에 있는 목록은 행을 물려주는 프리미티브가 안다. 이번에 더하는 인스턴스에는 아직 없다.
+    const Primitive& held = isSwap ? primitives_[primitive.predecessor] : primitive;
+    const uint32 sent = held.addSent ? held.instanceLodsSent : InstanceLodLists::None;
     const uint32 list = primitive.instanceLods;
     // 새 목록을 만들지 못했다. 앞에 보낸 목록을 지우지 않고, 다음 프레임에 다시 만들어 보낸다.
     if (list == InstanceLodLists::None && primitive.instanceLodsStale) {
@@ -194,7 +198,7 @@ bool RenderSceneSubsystem::SendsInstanceLods(const Primitive& primitive) const n
     }
 
     const bool isNew =
-        list != sent || instanceLods_.RevisionOf(list) != primitive.instanceLodsRevisionSent;
+        list != sent || instanceLods_.RevisionOf(list) != held.instanceLodsRevisionSent;
     return isNew && instanceLods_.IsSendable(list, *connection_);
 }
 
@@ -226,7 +230,7 @@ Result<void> RenderSceneSubsystem::BuildInstanceLods(FrameArena& arena,
         }
 
         render::RenderInstanceLods& update = updates.Value()[count++];
-        update.id = primitive.instance;
+        update.id = RowOf(primitive);
         // LOD가 모두 실패한 목록은 빈 목록이 되어 앞에 보낸 것을 지운다.
         if (primitive.instanceLods != InstanceLodLists::None) {
             auto built = instanceLods_.Build(arena, primitive.instanceLods);
@@ -247,6 +251,16 @@ Result<void> RenderSceneSubsystem::BuildInstanceLods(FrameArena& arena,
 }
 
 void RenderSceneSubsystem::CommitInstanceLods(Primitive& primitive, bool accepted) noexcept {
+    // 물려받은 행이 갖고 있는 목록은 옛 프리미티브가 보낸 것이다.
+    if (accepted && primitive.swapInFlight) {
+        Primitive& former = primitives_[primitive.predecessor];
+        primitive.instanceLodsSent = former.instanceLodsSent;
+        primitive.instanceLodsRevisionSent = former.instanceLodsRevisionSent;
+        former.instanceLodsSent = InstanceLodLists::None;
+        primitive.textures.usesDirty =
+            primitive.textures.usesDirty || primitive.instanceLodsSent != primitive.instanceLods;
+    }
+
     // 렌더러가 놓은 목록이다. 자원은 다음 Prepare가 뺀다.
     if (accepted && (primitive.instanceLodsInFlight || primitive.addInFlight)) {
         // 다른 목록을 그리던 동안 적은 텍스처를 뺀다.
