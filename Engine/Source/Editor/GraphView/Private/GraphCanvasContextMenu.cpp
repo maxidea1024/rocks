@@ -70,7 +70,6 @@ constexpr TextLiteral ContextBreakNodeLinks =
 constexpr TextLiteral ContextEnableNodes = Loc("GraphView.ContextMenu.EnableNodes", "Enable Nodes");
 constexpr TextLiteral ContextDisableNodes =
     Loc("GraphView.ContextMenu.DisableNodes", "Disable Nodes");
-constexpr TextLiteral ContextDelete = Loc("GraphView.ContextMenu.Delete", "Delete");
 // 이름을 모르는 상대 노드·핀이다(노드 Element가 아직 없을 때).
 constexpr TextLiteral ContextUnknownNode = Loc("GraphView.ContextMenu.UnknownNode", "Node");
 constexpr TextLiteral ContextUnknownPin = Loc("GraphView.ContextMenu.UnknownPin", "Pin");
@@ -543,7 +542,7 @@ void GraphCanvas::AddSelectionEntries(ui::MenuBuilder& menu, bool deletable) noe
     };
     const bool clipboard = clipboard_.text != nullptr;
     if (editable) {
-        menu.AddEntry(Text(ContextDelete),
+        menu.AddEntry(Text(ui::CommonText::Delete),
                       {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
                            const GraphEditResult result = DeleteSelection();
                            if (!result.IsSuccess()) {

@@ -13,6 +13,7 @@
 #include <LevelAssets/LevelAsset.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Notifications/NotificationItem.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::editor {
 
@@ -23,7 +24,6 @@ constexpr TextLiteral AutosaveWarningText =
     Loc("Shell.Autosave.Warning",
         "{Seconds, plural, one {Autosave in # second} other {Autosave in # seconds}}");
 constexpr TextLiteral AutosavePendingText = Loc("Shell.Autosave.Pending", "Autosave pending");
-constexpr TextLiteral AutosaveCancelText = Loc("Shell.Autosave.Cancel", "Cancel");
 constexpr TextLiteral AutosaveCancelTipText = Loc("Shell.Autosave.CancelTip", "Postpone Autosave");
 constexpr TextLiteral AutosaveSaveNowText = Loc("Shell.Autosave.SaveNow", "Save Now");
 constexpr TextLiteral AutosaveSaveNowTipText = Loc("Shell.Autosave.SaveNowTip", "Force Autosave");
@@ -391,7 +391,7 @@ void ShellAutosave::ShowWarning(DateTime now) noexcept {
     info.useSuccessFailIcons = false;
     info.widthOverride = AutosaveNoticeWidth;
     if (!info.buttons.TryPushBack(ui::NotificationButtonInfo{
-            .text = Text(AutosaveCancelText),
+            .text = Text(ui::CommonText::Cancel),
             .toolTip = Text(AutosaveCancelTipText),
             .onClicked =
                 Delegate<void()>::CreateLambda([self]() noexcept { self->Postpone(); })}) ||

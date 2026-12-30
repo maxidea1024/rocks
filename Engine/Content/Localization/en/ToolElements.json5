@@ -214,9 +214,6 @@
       "source": "Curve Editor",
       "note": "Heading of the curve editor shortcuts in the shortcut list."
     },
-    "ToolElements.CurveCommands.Delete": {
-      "source": "Delete"
-    },
     "ToolElements.CurveCommands.DeleteToolTip": {
       "source": "Delete the selected keys."
     },
