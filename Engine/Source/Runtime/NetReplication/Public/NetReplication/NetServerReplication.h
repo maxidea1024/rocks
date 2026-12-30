@@ -1533,8 +1533,8 @@ private:
     static bool IsValidSchedule(const NetObjectSchedule& schedule) noexcept;
     // isLosing은 손실을 처리하는 동안이다. 다시 보낼 것이 기다린 만큼 앞서게 한다.
     void Refresh(Connection& connection, uint32 index, bool isLosing = false) const noexcept;
-    // 이번 패스에 바뀐 객체를 받는 연결에만 알린다.
-    void RefreshChanged() noexcept;
+    // 이번 패스에 바뀐 객체를 받는 연결에만 알린다. 연결을 jobs로 나눈다. null이면 혼자 한다.
+    void RefreshChanged(NetJobRunner* jobs) noexcept;
     void SetPending(Connection& connection, uint32 index, bool on,
                     bool isLosing = false) const noexcept;
     // 너무 커서 보내지 못한다. 기다리던 RPC도 버린다.

@@ -61,6 +61,13 @@ constinit NetStat StatTickJudgeWorkMs{"net.tick.stage.send.judge.work_ms",
                                       NetStatDetailed,
                                       NetStatUnit::Milliseconds,
                                       "Time all threads together took to judge the connections"};
+constinit NetStat StatTickApplyWorkMs{
+    "net.tick.stage.send.apply.work_ms",
+    NetStatKind::Histogram,
+    NetStatScope::Host,
+    NetStatDetailed,
+    NetStatUnit::Milliseconds,
+    "Time all threads together took to queue changed objects for the connections"};
 constinit NetStat StatTickWriteWorkMs{"net.tick.stage.send.write.work_ms",
                                       NetStatKind::Histogram,
                                       NetStatScope::Host,
@@ -248,7 +255,7 @@ Result<void> TryRegisterNetGameStats() noexcept {
         &StatTickNetworkMs,       &StatTickWriteLongestMs,   &StatMemTickAllocs,
         &StatMemTotalBytes,       &StatMemStoreBytes,        &StatMemConnectionBytes,
         &StatTickJudgeWorkMs,     &StatTickWriteWorkMs,      &StatTickWorkers,
-        &StatTickCaptureWorkMs,   &StatTickRepaired};
+        &StatTickCaptureWorkMs,   &StatTickRepaired,         &StatTickApplyWorkMs};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }
