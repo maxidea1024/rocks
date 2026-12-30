@@ -137,7 +137,8 @@ TEST(EditorAnimation_CompositionRegistrationMakesWindows) {
         // 이름이 있는 묶음만 센다. 메시 콤보가 처음이고 상태가 끝이다.
         const usize count = toolBar.Value()->BlockCount();
         CHECK(ShowsAs(toolBar.Value()->BlockAt(0)->label, "Preview Mesh"));
-        CHECK(ShowsAs(toolBar.Value()->BlockAt(count - 1)->label, "Ready"));
+        // 둘째 줄이 짧아 알릴 것이 있다.
+        CHECK(ShowsAs(toolBar.Value()->BlockAt(count - 1)->label, "Notice"));
         usize named = 0;
         for (usize index = 0; index < count; ++index) {
             named += toolBar.Value()->BlockAt(index)->label.IsEmpty() ? 0 : 1;

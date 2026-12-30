@@ -13,12 +13,16 @@
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
+#include <AnimationGraph/AnimationValueType.h>
+#include <AnimationGraph/Nodes/AnimationCallParameter.generated.h>
+#include <AnimationGraph/Nodes/AnimationCallParameter.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Optional.h>
 #include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <NodeGraph/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyWriter.h>
 #include <Object/NativeClass.h>
 
 // 그래프 창에 Asset Browser의 에셋을 끌어 놓는 시험이다(Docs/Design/AnimationGraph 27.2, 27.7절).
@@ -90,6 +94,28 @@ struct DropBench : MachineWindowBench {
         return {.pointer = {ui::PointerEventType::Move, Canvas().GetGeometry().render.Apply(panel)},
                 .modifiers = {},
                 .operation = drag};
+    }
+
+    // 부르는 노드가 graph를 부르고 Float 파라미터 핀 pin 하나를 갖게 한다.
+    bool SetCalledWithValue(AssetId graph, StringView pin) noexcept {
+        const TypeSchema& element = GeneratedType<AnimationCallParameter>::Schema();
+        nodegraph::NodePropertyWriter entry(screen.allocator, element);
+        if (!entry.WriteText("name", pin) || !entry.WriteEnum("type", AnimationValueType::Float)) {
+            return false;
+        }
+
+        auto record = entry.Finish();
+        nodegraph::NodePropertyWriter writer(screen.allocator,
+                                             GeneratedType<AnimationCallGraphProperties>::Schema());
+        if (!record || !writer.WriteText("name", "Upper") ||
+            !writer.WriteGuid("graph", graph.value) ||
+            !writer.WriteRecordArray("parameters", element,
+                                     Span<const Array<uint8>>(&record.Value(), 1))) {
+            return false;
+        }
+
+        auto bytes = writer.Finish();
+        return bytes && SetProperties(call, bytes.Value());
     }
 
     // point 위의 판정과 글이다. 나간 것처럼 끝낸다.
@@ -189,7 +215,8 @@ struct DropBench : MachineWindowBench {
 
     bool Loops(Guid node, bool expected) noexcept {
         return ReadNode(node, [&](nodegraph::NodePropertyReader& reader) noexcept {
-            const auto value = reader.ReadBool("loop", !expected);
+            // 구조체의 기본값과 같으면 적히지 않는다.
+            const auto value = reader.ReadBool("loop", true);
             return value && value.Value() == expected;
         });
     }
@@ -332,16 +359,36 @@ TEST(EditorAnimation_GraphAssetDropRemovesConnections) {
     DropBench bench;
     REQUIRE(bench.OpenCaller());
     const auto plain = bench.Create("/Game/Plain", FixedId(SkeletonId));
-    REQUIRE(plain && bench.AddFromMenu("Play Clip", {-900, 300}));
+    // Called의 Base는 입력 pose인데 노드의 Base는 Float 핀이다.
+    REQUIRE(plain && bench.SetCalledWithValue(plain.Value(), "Base") && bench.Settle());
+    const uint64 lean = bench.AddParameter("Lean");
+    REQUIRE(
+        lean != NoAnimationGraphMemberKey && bench.Drop(lean, EmptySpot) &&
+        bench.Connect(bench.FindNode("Animation.Parameter.Float"), "Value", bench.call, "Base"));
+    const usize edges = bench.EdgeCount();
+    const AssetDragItem called = Item<AnimationGraph>(CalledPath, bench.called);
+    const Vec2 body = bench.BodyOf(bench.call);
+    CHECK(bench.Accepts({called}, body, "Change Plain to Called. 1 connection will be removed."));
+    REQUIRE(bench.DropAssets({called}, body));
+    CHECK(bench.Uses(bench.call, "graph", bench.called) && bench.EdgeCount() == edges - 1);
+    REQUIRE(bench.Undo());
+    CHECK(bench.Uses(bench.call, "graph", plain.Value()) && bench.EdgeCount() == edges);
+}
+
+// 새 그래프에 없는 핀의 선은 앞의 그래프로 돌아올 때를 위해 남는다. 끊긴다고 말하지 않는다.
+TEST(EditorAnimation_GraphAssetDropKeepsMissingPins) {
+    DropBench bench;
+    REQUIRE(bench.OpenCaller());
+    const auto plain = bench.Create("/Game/Plain", FixedId(SkeletonId));
+    REQUIRE(plain && bench.SetCalled(bench.called, "Base") && bench.Settle() &&
+            bench.AddFromMenu("Play Clip", {-900, 300}));
     REQUIRE(bench.Connect(bench.FindNode(AnimationClipNodeKey), "Pose", bench.call, "Base"));
     const usize edges = bench.EdgeCount();
     const AssetDragItem item = Item<AnimationGraph>("/Game/Plain", plain.Value());
     const Vec2 body = bench.BodyOf(bench.call);
-    CHECK(bench.Accepts({item}, body, "Change Called to Plain. 1 connection will be removed."));
+    CHECK(bench.Accepts({item}, body, "Change Called to Plain"));
     REQUIRE(bench.DropAssets({item}, body));
-    CHECK(bench.Uses(bench.call, "graph", plain.Value()) && bench.EdgeCount() == edges - 1);
-    REQUIRE(bench.Undo());
-    CHECK(bench.Uses(bench.call, "graph", bench.called) && bench.EdgeCount() == edges);
+    CHECK(bench.Uses(bench.call, "graph", plain.Value()) && bench.EdgeCount() == edges);
 }
 
 // 끄는 사이 끌고 있는 그래프가 이 그래프를 부르게 됐다. 저장하지 않은 편집이다.
@@ -365,8 +412,9 @@ TEST(EditorAnimation_GraphAssetDropBecomesRecursive) {
                 .IsOk();
         }));
     const usize undos = bench.UndoCount();
+    const auto notices = bench.window.notices;
     CHECK(!bench.Canvas().OnDrop(event) && bench.UndoCount() == undos);
-    CHECK(bench.window.notices == 1 &&
+    CHECK(bench.window.notices == notices + 1 &&
           ShowsAs(bench.window.detail, "An animation graph cannot call itself"));
     CHECK(bench.Canvas().OnDragOver(event) == ui::DragOverReply::Reject);
 }

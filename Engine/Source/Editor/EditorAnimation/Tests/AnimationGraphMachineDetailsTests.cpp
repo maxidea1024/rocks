@@ -211,7 +211,7 @@ TEST(EditorAnimation_TransitionDetailsCondition) {
     CHECK(bench.UndoCount() == undos);
     REQUIRE(bench.AddFromMenu("Not", {-300, 0}));
     REQUIRE(bench.Connect(bench.FindNode("Animation.Not"), "Result",
-                          bench.FindNode(AnimationOutputNodeKey), "Result"));
+                          bench.FindNode(AnimationConditionOutputNodeKey), "Result"));
     REQUIRE(bench.graphWindow->Navigator().GoBack() && bench.Settle());
 
     REQUIRE(bench.ShowNode(bench.transition));

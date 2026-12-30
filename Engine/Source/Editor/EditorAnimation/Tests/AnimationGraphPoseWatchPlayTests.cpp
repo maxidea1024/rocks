@@ -107,8 +107,8 @@ TEST(EditorAnimation_PoseWatchWithoutATarget) {
 
 TEST(EditorAnimation_PoseWatchOfThePostProcess) {
     PoseWatchBench bench;
-    REQUIRE(bench.ready && bench.OpenPlayable() && bench.LoadMesh(bench.graphAsset) &&
-            bench.Preview().IsPostProcess());
+    REQUIRE(bench.ready && bench.OpenPlayable() && bench.MixInputPose(bench.clip) && bench.Save() &&
+            bench.Settle() && bench.LoadMesh(bench.graphAsset) && bench.Preview().IsPostProcess());
     REQUIRE(bench.Load(bench.MakeCompiled()) && bench.Step() && bench.Toggle(bench.clip) &&
             bench.Step());
     CHECK(bench.StateOf(bench.clip) == State::Captured);
@@ -127,7 +127,7 @@ TEST(EditorAnimation_PoseWatchInsideAnotherGraph) {
     bench.SwapWindow();
     bench.graphAsset = idle;
     REQUIRE(bench.Open() && bench.Attach() && bench.Watch() && bench.Frame());
-    REQUIRE(bench.Choose("Aim (in Hero) / In") && bench.Step());
+    REQUIRE(bench.Choose("Aim (in HeroGraph) / Upper / In") && bench.Step());
     const Guid inner = bench.FindNode(AnimationClipNodeKey);
     AnimationGraphPoseWatching& watching = *bench.graphWindow->Watching();
     REQUIRE(ToggleIn(*bench.graphWindow, bench, inner) && bench.Step() && bench.Step());
@@ -204,7 +204,8 @@ TEST(EditorAnimation_PoseWatchOfAnotherWindow) {
     bench.SwapWindow();
     bench.CloseContent();
     bench.SwapWindow();
-    REQUIRE(bench.Step() && bench.Step() && bench.Kind() == Kind::Preview);
+    // 대상이 바뀐 프레임, 자세를 부탁하는 프레임, 다시 그린 자세를 읽는 프레임이다.
+    REQUIRE(bench.Step() && bench.Step() && bench.Step() && bench.Kind() == Kind::Preview);
     REQUIRE(bench.StateOf(bench.clip) == State::Captured);
     CHECK(bench.PoseOf(bench.clip)->key.graph.IsNone());
 }

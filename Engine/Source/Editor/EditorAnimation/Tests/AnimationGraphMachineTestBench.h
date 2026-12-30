@@ -71,6 +71,9 @@ struct PresenterScene {
         graph.id = MachineGraph;
         ready = names.Initialize().IsOk() && nodes.Prepare(&names, nullptr).IsOk() &&
                 document.graphs.TryPushBack(Move(graph)).IsOk();
+        const auto domain = names.TryIntern(AnimationGraphDomainName);
+        ready = ready && domain;
+        document.domain = domain ? domain.Value() : Name{};
     }
 
     ~PresenterScene() noexcept {

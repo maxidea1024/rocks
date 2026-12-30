@@ -148,6 +148,9 @@ TEST(EditorAnimation_SkeletonPickFrames) {
     SkeletonBench bench;
     REQUIRE(bench.OpenPlaying() && bench.Run(AnimationPreviewCommand::PlayPause) &&
             bench.Settle() && bench.Draw());
+    // 장면의 첫 프레임이 메시에 맞춘 뒤라야 고른 것에 맞춘 카메라가 남는다.
+    render::ViewDesc view;
+    (void)bench.Shown().Viewport()->FillSceneView(view, {});
     REQUIRE(bench.Skeleton().Selection().SelectOne(bench.Bone("arm")));
     bench.Skeleton().FrameSelected();
     const auto isCentered = [&bench]() noexcept {
@@ -162,6 +165,8 @@ TEST(EditorAnimation_SkeletonPickFrames) {
     bench.Skeleton().Selection().Clear();
     bench.Skeleton().FrameSelected();
     REQUIRE(bench.Settle());
+    // 캐릭터 전체는 장면의 다음 프레임에 맞춘다.
+    (void)bench.Shown().Viewport()->FillSceneView(view, {});
     const Vec3d whole = bench.View().Navigation().Camera().perspective.location;
     CHECK(math::Abs(whole.x - framed.x) + math::Abs(whole.y - framed.y) +
               math::Abs(whole.z - framed.z) >

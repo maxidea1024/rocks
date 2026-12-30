@@ -40,6 +40,9 @@
 #include <Platform/File.h>
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <UiCore/ManualClock.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/SearchBox.h>
 
 // 애니메이션 그래프 편집기의 등록, 만들기, 저장, 창 시험이 함께 쓰는 장면이다
 // (Docs/Design/AnimationGraph 24장). 블렌드 편집기 장면의 셸 대역과 에셋(스켈레톤, 클립)에 그래프
@@ -191,6 +194,26 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
         }
 
         return screen.Paint();
+    }
+
+    // 검색 칸의 글을 text로 바꿔 친다. SearchBox::SetText는 바뀐 것을 알리지 않는다.
+    bool TypeSearch(ui::SearchBox& search, StringView text) noexcept {
+        ui::EditableText& editor = search.Box()->Editor();
+        if (!screen.app.SetFocus(0, search)) {
+            return false;
+        }
+
+        editor.SelectAllText();
+        bool isTyped = !text.IsEmpty() ||
+                       (screen.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Backspace)) &&
+                        screen.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Backspace)));
+        for (usize index = 0; isTyped && index < text.ByteCount(); ++index) {
+            isTyped = static_cast<bool>(screen.app.RouteKey(
+                0, input::InputEvent::Text(static_cast<uint8>(text.Data()[index]))));
+        }
+
+        clock.Advance(ui::SearchBoxChangeDelaySeconds * 2.0);
+        return isTyped && Frame() && Frame();
     }
 
     const AnimationGraphChecker& Checker() const noexcept {

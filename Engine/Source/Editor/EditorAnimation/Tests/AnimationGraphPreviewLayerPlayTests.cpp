@@ -24,6 +24,7 @@ namespace {
 using Placement = AnimationLayerPlacement;
 
 constexpr uint64 OtherSkeleton = 0x7a51;
+constexpr uint64 MissingGraphId = 0x7a52;
 constexpr StringView SecondName = "Lower";
 constexpr Vec2 SecondSpot{-300, 600};
 constexpr Vec2 MixSpot{-100, 300};
@@ -147,7 +148,7 @@ TEST(EditorAnimation_PreviewLayerIsGivenAgainToANewProgram) {
 TEST(EditorAnimation_PreviewLayersWhileTheDocumentHasErrors) {
     LayerPlayBench bench;
     REQUIRE(bench.PlayLayered());
-    const Guid second = bench.MixLayer(SecondName, {});
+    const Guid second = bench.MixLayer(SecondName, FixedId(MissingGraphId));
     REQUIRE(!(second == Guid{}) && bench.Checker().ErrorCount() != 0 && bench.Step());
     const auto lower = LayerPlayBench::PlaceIn(AnimationGraphPreviewValues::MainScope, second);
     REQUIRE(bench.ChooseLayer(bench.rifle) && bench.ChooseAt(lower, bench.rifle));

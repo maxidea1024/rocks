@@ -83,6 +83,8 @@ TEST(EditorAnimation_CurveCommandsAddFromTheMenu) {
     REQUIRE(add->OpenSubMenuFocused(0) && bench.screen.Paint());
     auto* const picker = CommandsBench::Find<AnimationNamePicker>(bench.view->Parent());
     REQUIRE(picker != nullptr);
+    // 처음에는 치지 않아 고른 것이 없다.
+    picker->SetFilter("smile");
     CHECK(picker->RowCount() == 1 && picker->NameAt(0) == "Smile");
     picker->PickHighlighted();
     REQUIRE(bench.Refresh());

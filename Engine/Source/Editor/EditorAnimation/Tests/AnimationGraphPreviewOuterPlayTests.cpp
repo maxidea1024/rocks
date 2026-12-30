@@ -178,7 +178,7 @@ TEST(EditorAnimation_PreviewOuterRows) {
     REQUIRE(HasOuterRoot(bench) && lines.RootKey(lines.RootCount() - 1) == root);
     ui::PropertyGridItem item;
     REQUIRE(lines.Describe(root, item));
-    CHECK(ShowsAs(item.displayName.text, "Outer Graph: Hero"));
+    CHECK(ShowsAs(item.displayName.text, "Outer Graph: HeroGraph"));
     REQUIRE(lines.ChildCount(root) == 1);
     const uint64 mood = lines.ChildKey(root, 0);
     CHECK(mood == lines.ParameterKey(MainScope, bench.DocumentName("Mood"),
@@ -231,7 +231,7 @@ TEST(EditorAnimation_PreviewOuterBox) {
     REQUIRE(bench.ChooseOuter(bench.hero) && !box->NeedsUpdate());
     CHECK(ShowsAs(box->LayerToolTip(), "The Layer node that plays this graph in the preview."));
     CHECK(box->LayerBox()->IsEnabled());
-    CHECK(inspector_rows_test_support::HasText(box.Get(), "Hero") &&
+    CHECK(inspector_rows_test_support::HasText(box.Get(), "HeroGraph") &&
           inspector_rows_test_support::HasText(box.Get(), "Upper"));
 
     REQUIRE(bench.ChooseOuterLayer("Upper/Deep"));
@@ -253,7 +253,8 @@ TEST(EditorAnimation_PreviewOuterOfAWatchedWindow) {
     bench.SwapWindow();
     bench.graphAsset = idle;
     REQUIRE(bench.Open() && bench.Attach() && bench.Watch() && bench.Frame());
-    REQUIRE(bench.List().Size() == 1 && bench.Choose("Aim (in Hero) / In") && bench.Step());
+    REQUIRE(bench.List().Size() == 1 && bench.Choose("Aim (in HeroGraph) / Upper / In") &&
+            bench.Step());
     CHECK(bench.Kind() == AnimationGraphLiveTargetKind::Window);
     CHECK(bench.Control().Place().path == "Upper/In");
 
@@ -269,7 +270,7 @@ TEST(EditorAnimation_PreviewOuterOfAWatchedWindow) {
     bench.CloseContent();
     bench.graphAsset = hero;
     REQUIRE(bench.Open() && bench.Attach() && bench.Watch() && bench.Frame());
-    REQUIRE(bench.List().Size() == 1 && bench.Choose("Aim (in Hero)"));
+    REQUIRE(bench.List().Size() == 1 && bench.Choose("Aim (in HeroGraph)"));
     CHECK(bench.Control().Place().path.IsEmpty());
 }
 

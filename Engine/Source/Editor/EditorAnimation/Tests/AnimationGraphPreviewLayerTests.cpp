@@ -5,6 +5,7 @@
 #include "AnimationGraphLayerTestBench.h"
 
 #include <Core/Optional.h>
+#include <EditorAnimation/AnimationGraphEditorIds.h>
 #include <Inspector/InspectorAssetEntryBox.h>
 #include <TestSupport/Test.h>
 
@@ -217,7 +218,9 @@ TEST(EditorAnimation_PreviewLayerBecomesRecursive) {
     bench.SwapWindow();
     bench.graphAsset = bench.rifle;
     const bool isEdited = bench.Open() && bench.Attach() &&
-                          !(bench.AddLayer("Back", main) == Guid{}) && bench.Settle();
+                          !(bench.AddLayer("Back", main) == Guid{}) && bench.Settle() &&
+                          bench.content.commands->Execute(AnimationGraphEditorCompileCommand) &&
+                          bench.Settle();
     bench.SwapWindow();
     REQUIRE(isEdited && bench.Step(0.0) && bench.Settle() && bench.Step());
     REQUIRE(bench.Group() != nullptr);

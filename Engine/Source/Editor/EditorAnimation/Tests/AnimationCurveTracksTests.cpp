@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../../GraphView/Tests/GraphViewTestIconProbe.h"
 #include "../Private/Curves/AnimationCurveColor.h"
 #include "AnimationCurveTestSupport.h"
 
@@ -26,6 +27,8 @@ constexpr usize GlowRow = 2;
 // lane의 그림이다. 넓이 100 px이 0–2초다.
 struct Painted {
     explicit Painted(Allocator& allocator) noexcept : list(allocator) {
+        // 받는 쪽이 없으면 키의 그림이 기록되지 않는다.
+        list.SetVectorImageResolver(&icons);
     }
 
     bool Paint(AnimationCurveTracks& tracks, usize lane, Vec2 size = {100, 32},
@@ -33,6 +36,7 @@ struct Painted {
         return tracks.PaintLane(lane, list, ui::Geometry::Root(size, {}), time, 0).IsOk();
     }
 
+    rocks::editor::test::GraphViewTestIconProbe icons;
     ui::PaintList list;
 };
 
@@ -77,14 +81,15 @@ TEST(EditorAnimation_CurveTracksFilterAndCollapse) {
     (void)tracks.Revision();
     REQUIRE(tracks.LaneCount() == 2);
     CHECK(tracks.CurveAt(1) == Optional<uint32>(1u));
-    // 머리 줄의 이름이 맞으면 모두 보인다. 수는 찾지 않는다.
+    // 머리 줄의 이름만 맞으면 머리 줄만 보인다. 수는 찾지 않는다.
     REQUIRE(tracks.SetFilter("curv"));
     (void)tracks.Revision();
-    CHECK(tracks.LaneCount() == 3);
+    CHECK(tracks.LaneCount() == 1);
     REQUIRE(tracks.SetFilter("(2)"));
     (void)tracks.Revision();
     CHECK(tracks.LaneCount() == 0);
     REQUIRE(tracks.SetFilter(""));
+    (void)tracks.Revision();
     tracks.SetCollapsed(0, true);
     (void)tracks.Revision();
     CHECK(tracks.LaneCount() == 1 && tracks.RowAt(0).isCollapsed);
@@ -158,7 +163,8 @@ TEST(EditorAnimation_CurveTracksPaint) {
     }) && bench.Refresh());
     Painted broken(allocator);
     REQUIRE(broken.Paint(bench.curveTracks, SpeedRow));
-    CHECK(broken.list.Boxes().Size() == plain);
+    // 값이 하나도 없으니 선도 없다.
+    CHECK(broken.list.Boxes().IsEmpty());
 }
 
 TEST(EditorAnimation_CurveColorFollowsTheName) {

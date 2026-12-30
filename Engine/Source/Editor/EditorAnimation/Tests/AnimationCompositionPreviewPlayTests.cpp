@@ -292,20 +292,20 @@ TEST(EditorAnimation_CompositionPreviewShowsEventsWhilePlaying) {
     REQUIRE(bench.OpenPlaying({.hasEvents = true}) && bench.SeekTo(0.2) && bench.SeekTo(0.4));
     REQUIRE(RunAndStep(bench, Command::StepBackward));
     const AnimationPreviewEvents& events = bench.Preview().Panel()->Events();
-    CHECK(events.IsEmpty() && !HasText(&bench.Viewport(), "step"));
-    // step은 0.3초에 있다.
+    CHECK(events.IsEmpty() && !bench.Viewport().IsNoticeShown());
+    // step은 0.3초에 있다. 두 줄의 클립이 함께 낸다.
     REQUIRE(bench.SeekTo(0.29) && RunAndStep(bench, Command::PlayPause, PlayFrame));
-    CHECK(!events.IsEmpty() && HasText(&bench.Viewport(), "step"));
+    CHECK(!events.IsEmpty() && HasText(&bench.Viewport(), "step x2"));
 
     // 끄면 떠 있던 것도 바로 사라지고 새로 나지 않는다. 켜면 다시 보인다.
     CHECK(bench.content.commands->IsChecked(CompositionPreviewBench::CommandId(Command::Events)));
     REQUIRE(RunAndStep(bench, Command::Events, PlayFrame));
-    CHECK(events.IsEmpty() && !HasText(&bench.Viewport(), "step"));
+    CHECK(events.IsEmpty() && !bench.Viewport().IsNoticeShown());
     REQUIRE(bench.SeekTo(0.29) && RunAndStep(bench, Command::PlayPause, PlayFrame));
     CHECK(events.IsEmpty());
     REQUIRE(bench.Run(Command::Events) && bench.SeekTo(0.29) &&
             RunAndStep(bench, Command::PlayPause, PlayFrame));
-    CHECK(!events.IsEmpty() && HasText(&bench.Viewport(), "step"));
+    CHECK(!events.IsEmpty() && HasText(&bench.Viewport(), "step x2"));
 }
 
 // 눈금을 긁으면 멈추고 따라온다. 가운데 단추는 자세를 그대로 두고 눈금만 옮긴다.

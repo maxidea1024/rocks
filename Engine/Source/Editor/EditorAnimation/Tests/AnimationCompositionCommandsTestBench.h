@@ -304,11 +304,16 @@ struct CommandsBench {
         return Find<AnimationNamePicker>(view->Parent());
     }
 
-    // 항목의 이름 상자의 가운데(창 좌표)다.
-    Vec2 PlaceOf(ui::TrackItemId id) const noexcept {
-        const auto box = Lanes().NameBox(id);
-        CHECK(box);
-        return Lanes().GetGeometry().render.Apply(box ? (box->min + box->max) * 0.5f : Vec2());
+    // 항목의 이름 상자의 가운데(창 좌표)다. 좁아서 이름이 보이지 않으면 항목의 시작이다.
+    Vec2 PlaceOf(ui::TrackItemId id) noexcept {
+        if (const auto box = Lanes().NameBox(id)) {
+            return Lanes().GetGeometry().render.Apply((box->min + box->max) * 0.5f);
+        }
+
+        ui::TrackItem item;
+        const auto lane = rows.FindItem(id, item);
+        CHECK(lane);
+        return lane ? At(item.start, lane.Value(), 0.5f) : Vec2();
     }
 
     // 초점을 가진 칸의 글을 text로 바꾸고 Enter를 누른다.

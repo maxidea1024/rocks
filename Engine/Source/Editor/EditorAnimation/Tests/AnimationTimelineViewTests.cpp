@@ -315,7 +315,8 @@ TEST(EditorAnimation_TimelineViewFooter) {
     const SharedPtr<ui::SizeBox> second = box();
     REQUIRE(first && second && bench.view->SetFooter(first) && bench.Refresh());
     const Vec2 end = bench.At(*first, 1.0f, 0.5f);
-    CHECK(Near(first->GetGeometry().size.x, 40.0));
+    // Options 왼쪽의 남는 폭을 모두 받는다.
+    CHECK(first->GetGeometry().size.x > 40.0f);
     CHECK(end.x <= bench.At(*bench.view->OptionsButton(), 0.0f, 0.5f).x);
     REQUIRE(bench.view->SetFooter(second) && bench.Refresh());
     CHECK(first->Parent() == nullptr && second->Parent() != nullptr);
@@ -486,10 +487,12 @@ TEST(EditorAnimation_TimelineViewScrollsBothSides) {
     REQUIRE(bench.screen.Paint());
     CHECK(bench.view->Rows()->FindCell(Header) == nullptr);
 
-    bench.view->RevealLane(42);
+    // 섹션과 이벤트와 커브의 줄까지 세어 마지막 줄이다.
+    const usize last = bench.rows.LaneCount() - 1;
+    bench.view->RevealLane(last);
     REQUIRE(bench.screen.Paint());
     CHECK(Near(bench.Lanes().ScrollOffset(), bench.Lanes().MaxScrollOffset()));
-    CHECK(bench.view->Rows()->FindCell(42) != nullptr);
+    CHECK(bench.view->Rows()->FindCell(last) != nullptr);
     // 더 넘길 곳이 없으면 부모에게 남긴다.
     CHECK(!bench.view->Rows()->OnPointerEvent(wheel).handled);
     bench.view->RevealLane(0);

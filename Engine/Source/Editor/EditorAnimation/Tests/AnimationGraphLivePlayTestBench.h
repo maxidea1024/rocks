@@ -53,6 +53,21 @@ struct LivePlayBench : GraphPreviewBench {
                Load(MakeCompiled()) && Step();
     }
 
+    // 결과에 이어진 from을 새 입력 pose와 섞는다. 가중이 0이라 from이 그대로 나온다. 후처리
+    // 그래프의 조건은 결과까지 이어진 입력 pose 하나다.
+    bool MixInputPose(Guid from) noexcept {
+        constexpr Vec2 MixSpot{-100, 300};
+        if (AddInputPose("Base") == NoAnimationGraphMemberKey) {
+            return false;
+        }
+
+        const Guid input = FindNode(AnimationInputPoseNodeKey);
+        const Guid mix = Add("Blend Two Poses", MixSpot);
+        return !(input == Guid{}) && !(mix == Guid{}) &&
+               Connect(mix, "Pose", FindNode(AnimationOutputNodeKey), "Result") &&
+               Connect(from, "Pose", mix, "A") && Connect(input, "Pose", mix, "B");
+    }
+
     // frames 프레임을 진행하고 화면에 보인다.
     bool Run(int32 frames) noexcept {
         for (int32 frame = 0; frame < frames; ++frame) {

@@ -9,6 +9,7 @@
 #include <EditorAnimation/AnimationGraphEditorIds.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonViewCommands.h>
 #include <ToolElements/Docking/DockManager.h>
 
 // 애니메이션 그래프 편집기의 셸 등록 시험이다(Docs/Design/AnimationGraph 24.2절).
@@ -91,7 +92,9 @@ TEST(EditorAnimation_GraphCommandsAndToolBar) {
         previewCommands += HasAnimationPreviewCommand(AnimationPreviewKind::Live, command) ? 1 : 0;
     }
 
-    CHECK(set->Commands().Size() == OwnCommands + NodeCommands + previewCommands);
+    constexpr usize SkeletonCommands = static_cast<usize>(SkeletonViewCommand::Count);
+    CHECK(set->Commands().Size() ==
+          OwnCommands + NodeCommands + SkeletonCommands + previewCommands);
     const ui::CommandInfo* const find = set->Find(AnimationGraphEditorFindCommand);
     REQUIRE(find != nullptr);
     CHECK((find->defaults.primary == ui::KeyChord{.key = input::Key::F, .control = true}));

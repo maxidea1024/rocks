@@ -28,13 +28,15 @@ constexpr int32 SearchFrames = 40;
 
 TEST(EditorAnimation_GraphTargetList) {
     TargetBench bench;
-    REQUIRE(bench.OpenPaused());
+    REQUIRE(bench.OpenPaused() && bench.MixInputPose(bench.clip) && bench.Save() && bench.Settle());
+    const auto post = bench.MakeCompiled();
+    REQUIRE(post);
     CHECK(bench.List().IsEmpty());
     REQUIRE(bench.games.Start() && bench.List().IsEmpty());
     const AssetId outer = FixedId(TargetBench::GameOuterId);
     REQUIRE(!bench.AddHero(0, "Hero", bench.inner).IsNull() &&
             !bench.AddHero(0, "Caller", bench.MakeCaller(outer)).IsNull() &&
-            !bench.AddHero(0, "Late", bench.inner, true).IsNull());
+            !bench.AddHero(0, "Late", post, true).IsNull());
     // 다른 그래프를 재생하는 캐릭터다.
     PlayedGraphSpec spec;
     const auto unrelated = bench.MakePlayed(spec);

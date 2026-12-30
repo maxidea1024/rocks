@@ -141,14 +141,14 @@ TEST(EditorAnimation_PoseWatchTabHidesTemporaryOnes) {
 TEST(EditorAnimation_PoseWatchTabSearches) {
     PanelBench bench;
     REQUIRE(bench.OpenTwo());
-    REQUIRE(bench.Panel().Search()->SetText(" (2) ") && bench.Settle());
+    REQUIRE(bench.TypeSearch(*bench.Panel().Search(), " (2) "));
     CHECK(bench.Lists({bench.second}) && bench.Lines().SearchWords().Size() == 1);
     // 그래프의 이름도 본다. 대소문자는 가리지 않는다.
-    REQUIRE(bench.Panel().Search()->SetText("mOVES") && bench.Settle());
+    REQUIRE(bench.TypeSearch(*bench.Panel().Search(), "mOVES"));
     CHECK(bench.Lines().RootCount() == 2);
-    REQUIRE(bench.Panel().Search()->SetText("nothing") && bench.Settle());
+    REQUIRE(bench.TypeSearch(*bench.Panel().Search(), "nothing"));
     CHECK(bench.Lines().RootCount() == 0 && bench.ShowsEmpty(NoMatchText));
-    REQUIRE(bench.Panel().Search()->SetText("") && bench.Settle());
+    REQUIRE(bench.TypeSearch(*bench.Panel().Search(), ""));
     CHECK(bench.Lines().RootCount() == 2 && bench.HidesEmpty());
 }
 
@@ -164,10 +164,10 @@ TEST(EditorAnimation_PoseWatchTabKeepsTheSelectionAfterSearching) {
     PanelBench bench;
     REQUIRE(bench.OpenTwo() && bench.Toggle(bench.clip) && bench.Step());
     REQUIRE(bench.Lists({bench.second}) && bench.SelectOnlyRow(bench.second));
-    REQUIRE(bench.Panel().Search()->SetText("nothing") && bench.Settle());
+    REQUIRE(bench.TypeSearch(*bench.Panel().Search(), "nothing"));
     REQUIRE(bench.Toggle(bench.clip) && bench.Step());
     CHECK(bench.Lines().RootCount() == 0);
-    REQUIRE(bench.Panel().Search()->SetText("") && bench.Settle());
+    REQUIRE(bench.TypeSearch(*bench.Panel().Search(), ""));
     CHECK(bench.Lines().RootCount() == 2 && !bench.IsRowSelected(bench.clip));
 }
 

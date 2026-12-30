@@ -2665,6 +2665,8 @@ TEST(AssetEditorHost_SaveAnotherAsset) {
     EditorPackageSet& set = bench.scene.session.Packages();
     const AssetId graph = FixedId(GraphHostId);
     const AssetId link = FixedId(LinkHostId);
+    // 만든 패키지는 열려 있다.
+    REQUIRE(set.Close(link));
     REQUIRE(host.Open(graph));
     CHECK(!log.window->CanSaveAsset(link));
     CHECK(!log.window->SaveAsset(link));

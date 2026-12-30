@@ -23,7 +23,7 @@ using namespace rocks::editor::animation_graph_editor_test_support;
 
 namespace {
 
-constexpr StringView NewTabId = "Graph.1";
+constexpr StringView NewTabId = "AnimationGraphEditor.Graph.1";
 constexpr LinearColor ChosenColor{0.25f, 0.5f, 0.75f, 1.0f};
 
 bool HasMark(PoseWatchBench& bench, const GraphTab& tab, Guid node) noexcept {
@@ -87,7 +87,8 @@ TEST(EditorAnimation_PoseWatchFollowsTheSelection) {
     bench.Watching().SetFollowsSelection(true);
     CHECK(bench.IsTemporary(bench.clip) && bench.IsLasting(second) &&
           bench.Watched(bench.output) == nullptr);
-    REQUIRE(bench.Step());
+    // 눈은 화면에 보이는 노드에만 있다.
+    REQUIRE(bench.Canvas().FitAll() && bench.Step() && bench.Step());
     CHECK(HasMark(bench, bench.graphWindow->Tabs().FirstTab(), second));
 
     bench.Canvas().ClearSelection();
@@ -110,12 +111,20 @@ TEST(EditorAnimation_PoseWatchFollowsTheActiveTab) {
     REQUIRE(bench.ready && bench.OpenClip());
     const Guid second = bench.AddClipNode(PoseWatchBench::SecondSpot);
     REQUIRE(second != Guid{} && bench.Toggle(second));
+    const Guid main = bench.Canvas().Graph();
+    REQUIRE(bench.AddFromMenu("State Machine", {-300, 200}) &&
+            bench.DoubleClick(bench.FindNode(AnimationStateMachineNodeKey)));
+    const Guid machine = bench.Canvas().Graph();
+    GraphTabs& tabs = bench.graphWindow->Tabs();
+    REQUIRE(machine != main && tabs.FirstTab().Navigator().Open(main) && bench.Settle());
     bench.Watching().SetFollowsSelection(true);
     REQUIRE(bench.Select(bench.clip) && bench.IsTemporary(bench.clip));
 
-    GraphTabs& tabs = bench.graphWindow->Tabs();
-    REQUIRE(tabs.OpenInNewTab(bench.Canvas().Graph()) && bench.Settle());
-    REQUIRE(tabs.Count() == 2 && bench.Canvas().Selection().IsEmpty());
+    // 이미 보이는 그래프는 새 탭을 만들지 않으므로 다른 그래프로 연 뒤에 옮긴다.
+    REQUIRE(tabs.OpenInNewTab(machine) && bench.Settle() &&
+            tabs.ActiveTab().Navigator().Open(main) && bench.Settle());
+    REQUIRE(tabs.Count() == 2 && bench.Canvas().Graph() == main &&
+            bench.Canvas().Selection().IsEmpty());
     CHECK(bench.Watched(bench.clip) == nullptr && bench.IsLasting(second));
     REQUIRE(bench.ShowNode(second));
     CHECK(HasMark(bench, tabs.ActiveTab(), second));

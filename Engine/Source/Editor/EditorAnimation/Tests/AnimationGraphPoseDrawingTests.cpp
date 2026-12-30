@@ -241,6 +241,7 @@ TEST(EditorAnimation_PoseDrawingSkipsMissingBones) {
     DrawingBench bench;
     REQUIRE(bench.ready && bench.OpenClip() && bench.WatchIn(bench.clip, Red));
     // 마지막 LOD는 뿌리만 쓴다.
+    REQUIRE(bench.meshes.AllowEveryLod());
     const auto loaded =
         bench.meshes.ReadWithLods(bench.host.allocator, 2, 0, FixedId(SkeletonId), true);
     REQUIRE(loaded);
@@ -248,9 +249,9 @@ TEST(EditorAnimation_PoseDrawingSkipsMissingBones) {
     REQUIRE(bench.With([&loaded](SkeletalMeshComponent& mesh) noexcept {
         return mesh.ApplyLoadedSkinnedMesh(mesh.GetSkinnedAsset().asset, loaded).IsOk();
     }));
-    REQUIRE(bench.Shown().SetLod(1) && bench.Step() && bench.Step() && bench.Draw());
+    REQUIRE(bench.Shown().SetLod(0) && bench.Step() && bench.Step() && bench.Draw());
     CHECK(bench.Lines().Size() == PoseLines);
-    REQUIRE(bench.Shown().SetLod(2) && bench.Step() && bench.Step() && bench.Draw());
+    REQUIRE(bench.Shown().SetLod(1) && bench.Step() && bench.Step() && bench.Draw());
     CHECK(bench.Lines().Size() == BoneSphereLines);
 }
 
@@ -259,7 +260,9 @@ TEST(EditorAnimation_PoseDrawingWaitsForTheNewMesh) {
     DrawingBench bench;
     REQUIRE(bench.ready && bench.OpenClip() && bench.WatchIn(bench.clip, Red) && bench.Draw());
     REQUIRE(bench.Lines().Size() == PoseLines);
-    REQUIRE(bench.SetOwnMesh(BearId) && bench.Frame() && bench.Draw());
+    // 에셋의 메시를 바꿔도 보던 메시가 남으므로 미리 보기에서 고른다.
+    bench.Preview().Panel()->ChooseMesh(FixedId(BearId));
+    REQUIRE(bench.Frame() && bench.Draw());
     CHECK(bench.Lines().IsEmpty());
     REQUIRE(bench.Step() && bench.LoadMesh() && bench.Step() && bench.Step() && bench.Draw());
     CHECK(bench.Lines().Size() == PoseLines);

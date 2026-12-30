@@ -608,7 +608,7 @@ TEST(EditorAnimation_PreviewParametersOfAMissingGraph) {
     REQUIRE(bench.SetCalled(FixedId(MissingGraphId)) && bench.Settle());
     const uint32 missing = bench.ScopeOf("Upper");
     REQUIRE(missing != MainScope && missing != upper);
-    const uint64 group = Rows::GroupKey(missing);
+    const uint64 group = Rows::GroupKey(bench.Preview().Values().FirstScope(missing));
     REQUIRE(bench.Lines().ChildCount(group) == 1);
     ui::PropertyGridItem item;
     REQUIRE(bench.Describe(bench.Lines().ChildKey(group, 0), item));

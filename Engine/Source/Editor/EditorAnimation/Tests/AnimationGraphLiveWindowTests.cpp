@@ -25,7 +25,7 @@ namespace {
 using Command = AnimationPreviewCommand;
 using LiveKind = GraphNodeActivityKind;
 
-constexpr StringView NewTabId = "Graph.1";
+constexpr StringView NewTabId = "AnimationGraphEditor.Graph.1";
 
 struct LiveBench : GraphPreviewBench {
     // 지금 문서의 프로그램을 재생하는 창이다. 결과와 클립 하나다.

@@ -74,8 +74,10 @@ TEST(EditorAnimation_GraphWindowOpens) {
     CHECK(!docks.IsOpen(AnimationGraphEditorFindResultsTab));
     CHECK(!docks.IsOpen(AnimationGraphEditorMessagesTab));
     CHECK(!docks.IsOpen(AnimationGraphEditorCurvesTab) &&
-          !docks.IsOpen(AnimationGraphEditorPoseWatchTab) &&
           !docks.IsOpen(AnimationGraphEditorSkeletonTreeTab));
+    // Members 뒤에 겹쳐 있다.
+    CHECK(docks.IsOpen(AnimationGraphEditorPoseWatchTab) &&
+          docks.IsActive(AnimationGraphEditorMembersTab));
     CHECK(bench.NodeCount() == 1 && bench.graphDetailsMade == 1);
     CHECK(bench.graphWindow->TitleBar()->Trail()->CrumbCount() == 1);
     CHECK(bench.Crumb(0) == "Moves");

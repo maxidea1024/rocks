@@ -136,7 +136,8 @@ TEST(EditorAnimation_GraphClosedSessionCannotApply) {
     NamePool other(bench.screen.allocator);
     REQUIRE(other.Initialize());
     REQUIRE(bench.registration.Nodes().Prepare(&other, &bench.graphs));
-    CHECK(bench.Frame() && !bench.registration.NeedsFrames());
+    // 노드를 보이던 Details가 둘째 프레임의 끝에 비므로, 창은 셋째 프레임에 따라온다.
+    CHECK(bench.Frame() && bench.Frame() && bench.Frame() && !bench.registration.NeedsFrames());
 
     Questions questions(bench.Applying());
     CloseReply reply;

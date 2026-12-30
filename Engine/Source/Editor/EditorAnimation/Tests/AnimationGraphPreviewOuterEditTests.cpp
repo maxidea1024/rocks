@@ -33,17 +33,20 @@ TEST(EditorAnimation_PreviewOuterKeepsSwappedNamesApart) {
     REQUIRE(bench.Used("Upper/Recoil") == Optional<float>(1.0f) &&
             bench.Used("Upper/Sway") == Optional<float>(2.0f));
 
-    REQUIRE(bench.EditGraph("parameters", [](AnimationGraph& graph, ObjectHandle) noexcept {
-        if (graph.parameters.Size() != 2) {
-            return false;
-        }
+    // 한 번에 하나씩 바꿔야 값이 이름을 따라간다.
+    const auto rename = [&bench](usize index, StringView name) noexcept {
+        const Name next = bench.DocumentName(name);
+        return bench.EditGraph("parameters", [index, next](AnimationGraph& graph,
+                                                           ObjectHandle) noexcept {
+            if (graph.parameters.Size() != 2) {
+                return false;
+            }
 
-        const Name first = graph.parameters[0].name;
-        graph.parameters[0].name = graph.parameters[1].name;
-        graph.parameters[1].name = first;
-        return true;
-    }));
-    REQUIRE(bench.Step());
+            graph.parameters[index].name = next;
+            return true;
+        }) && bench.Step();
+    };
+    REQUIRE(rename(0, "Other") && rename(1, "Recoil") && rename(0, "Sway"));
     CHECK(bench.Used("Upper/Recoil") == Optional<float>(1.0f) &&
           bench.Used("Upper/Sway") == Optional<float>(2.0f));
     CHECK(bench.HasGiven("Sway", 1.0f) && bench.HasGiven("Recoil", 2.0f));

@@ -148,9 +148,9 @@ TEST(EditorAnimation_CurvesSearchAndFilters) {
     REQUIRE(bench.SetFilter(Filter::Material, false));
 
     // 대소문자와 앞뒤의 빈칸은 가리지 않는다.
-    REQUIRE(bench.Panel().Search()->SetText(" MI ") && bench.Step());
+    REQUIRE(bench.TypeSearch(*bench.Panel().Search(), " MI ") && bench.Step());
     CHECK(bench.Lists({"Smile"}));
-    REQUIRE(bench.Panel().Search()->SetText("") && bench.Step());
+    REQUIRE(bench.TypeSearch(*bench.Panel().Search(), "") && bench.Step());
     CHECK(bench.Lines().RootCount() == 5);
 }
 

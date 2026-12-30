@@ -562,7 +562,7 @@ TEST(InspectorAssetEntry_PickAndClear) {
           ErrorCode::InvalidArgument);
 }
 
-// 값이 비면 대신 쓰이는 에셋의 이름을 보인다. 값이 아니므로 비우거나 복사하거나 찾아갈 수 없다.
+// 값이 비면 대신 쓰이는 에셋의 이름을 보인다. 값이 아니므로 복사하거나 찾아갈 수 없다.
 TEST(InspectorAssetEntry_Fallback) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -579,7 +579,7 @@ TEST(InspectorAssetEntry_Fallback) {
     REQUIRE(made.IsOk());
     InspectorAssetMenu& menu = *made.Value()->Menu();
     CHECK(LabelIs(menu, StringView("Axle")) && menu.ShowsFallback());
-    CHECK(!menu.HasValue() && !menu.CanClear() && !menu.CanCopy() && !menu.CanBrowse());
+    CHECK(!menu.HasValue() && !menu.CanCopy() && !menu.CanBrowse());
     // 같은 에셋이라도 고르면 값이다.
     menu.Pick(FixedId(AxleId));
     CHECK(value == FixedId(AxleId) && !menu.ShowsFallback() && menu.CanBrowse());

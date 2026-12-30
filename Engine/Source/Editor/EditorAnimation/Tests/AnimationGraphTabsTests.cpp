@@ -29,7 +29,7 @@ using namespace animation_graph_editor_test_support;
 
 namespace {
 
-constexpr StringView NewTabId = "Graph.1";
+constexpr StringView NewTabId = "AnimationGraphEditor.Graph.1";
 
 struct TabsWindowBench : MachineWindowBench {
     GraphTabs& Tabs() noexcept {

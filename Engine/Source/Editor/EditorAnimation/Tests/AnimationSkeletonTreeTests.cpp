@@ -104,6 +104,7 @@ TEST(EditorAnimation_SkeletonTreeFollowsTheLod) {
     SkeletonBench bench;
     REQUIRE(bench.ready && bench.Open() && bench.OpenTree());
     // 마지막 LOD는 root만 쓴다.
+    REQUIRE(bench.meshes.AllowEveryLod());
     const auto loaded =
         bench.meshes.ReadWithLods(bench.host.allocator, 2, 0, FixedId(SkeletonId), true);
     REQUIRE(loaded);
@@ -117,9 +118,9 @@ TEST(EditorAnimation_SkeletonTreeFollowsTheLod) {
         return item != NoSkeletonItem && model.Items()[item].required &&
                model.Items()[item].weighted;
     };
-    REQUIRE(bench.Shown().SetLod(1) && bench.Settle());
+    REQUIRE(bench.Shown().SetLod(0) && bench.Settle());
     CHECK(isRequired("root") && isRequired("arm"));
-    REQUIRE(bench.Shown().SetLod(2) && bench.Settle());
+    REQUIRE(bench.Shown().SetLod(1) && bench.Settle());
     CHECK(isRequired("root") && !isRequired("arm"));
     bench.Tree().SetBoneFilter(SkeletonBoneFilter::Lod);
     REQUIRE(bench.Settle());
@@ -127,7 +128,7 @@ TEST(EditorAnimation_SkeletonTreeFollowsTheLod) {
 
     REQUIRE(bench.AddSocket<SkeletalMesh>(AntId, "Hat") && bench.Settle());
     CHECK(bench.HasItem(SkeletonItemKind::MeshSocket, "Hat") && !isRequired("arm"));
-    REQUIRE(bench.Shown().SetLod(1) && bench.Settle());
+    REQUIRE(bench.Shown().SetLod(0) && bench.Settle());
     CHECK(isRequired("arm") && bench.Row(SkeletonItemKind::Bone, "arm") != nullptr);
 }
 

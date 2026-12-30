@@ -9,23 +9,25 @@
 #include <Base/InitializerList.h>
 
 // 창의 그래프를 다른 그래프의 Layer에 끼워 보는 시험의 장면이다(Docs/Design/AnimationGraph 27.5절).
-// 창의 그래프는 Aim이고 바깥 그래프는 Hero다.
+// 창의 그래프는 Aim이고 바깥 그래프는 HeroGraph다.
 namespace rocks::editor::animation_graph_editor_test_support {
 
 struct OuterBench : LayerBench {
     static constexpr StringView AimPath = "/Game/Aim";
-    static constexpr StringView HeroPath = "/Game/Hero";
+    static constexpr StringView HeroPath = "/Game/HeroGraph";
     static constexpr StringView MiddlePath = "/Game/Middle";
     static constexpr StringView InnerLayerName = "Deep";
     static constexpr StringView OwnLayerName = "In";
     // 둘째 노드는 첫 노드와 겹치지 않는 자리에 둔다.
     static constexpr Vec2 SecondSpot{-300, 600};
+    static constexpr Vec2 MixSpot{-100, 300};
 
-    // 파라미터 parameter와, 기본 그래프가 graph인 Layer 노드들이 있는 그래프를 저장한다. 결과에는
-    // 마지막 Layer가 이어진다. 실패하면 null이다.
+    // 파라미터 parameter와, 기본 그래프가 graph인 Layer 노드들이 있는 그래프를 저장한다. Layer가
+    // 둘이면 섞어서 결과에 잇는다. 실패하면 null이다.
     template <class... Layers>
     AssetId MakeOuter(StringView path, StringView parameter, AssetId graph,
                       const Layers&... names) noexcept {
+        static_assert(sizeof...(names) <= 2);
         if (!OpenMembers(path) || AddParameter(parameter) == NoAnimationGraphMemberKey) {
             return {};
         }
@@ -34,12 +36,23 @@ struct OuterBench : LayerBench {
             return {};
         }
 
-        Vec2 at = NodeSpot;
+        Guid first;
         const auto add = [&](StringView name) noexcept {
-            const Guid node = Add("Layer", at);
-            at = SecondSpot;
-            return SetLayer(node, name, graph) &&
-                   Connect(node, "/Pose", FindNode(AnimationOutputNodeKey), "Result");
+            const bool isFirst = first == Guid{};
+            const Guid node = Add("Layer", isFirst ? NodeSpot : SecondSpot);
+            if (!SetLayer(node, name, graph)) {
+                return false;
+            }
+
+            if (isFirst) {
+                first = node;
+                return Connect(node, "/Pose", FindNode(AnimationOutputNodeKey), "Result");
+            }
+
+            const Guid mix = Add("Blend Two Poses", MixSpot);
+            return !(mix == Guid{}) &&
+                   Connect(mix, "Pose", FindNode(AnimationOutputNodeKey), "Result") &&
+                   Connect(first, "/Pose", mix, "A") && Connect(node, "/Pose", mix, "B");
         };
         if (!(add(names) && ...) || !Save() || !Settle()) {
             return {};
@@ -50,7 +63,7 @@ struct OuterBench : LayerBench {
         return made;
     }
 
-    // Hero의 Layer "Upper"는 기본이 Middle이고, Middle의 Layer "Deep"은 기본이 Idle이다. 창의
+    // HeroGraph의 Layer "Upper"는 기본이 Middle이고, Middle의 Layer "Deep"은 기본이 Idle이다. 창의
     // Aim에는 파라미터 Recoil과 클립 하나가 있다. 메시는 로드했다.
     bool OpenAim() noexcept {
         if (!ready || !MakePreviewMeshes(assets)) {
@@ -121,7 +134,7 @@ struct OuterBench : LayerBench {
         return Load(MakeData(Preview().PlayedAsset())) && Step();
     }
 
-    // Hero의 layer에서 창의 그래프가 돈다.
+    // HeroGraph의 layer에서 창의 그래프가 돈다.
     bool PlayInside(StringView layer) noexcept {
         return ChooseOuter(hero) && ChooseOuterLayer(layer) && LoadOuter() &&
                LoadLayer(layer, MakeOwn()) && Settle();

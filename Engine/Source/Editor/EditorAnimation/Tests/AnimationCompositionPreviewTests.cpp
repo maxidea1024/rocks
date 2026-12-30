@@ -69,19 +69,31 @@ bool AddSection(CompositionPreviewBench& bench, StringView name, double time) no
     });
 }
 
+// 세그먼트와, 길이가 0이면 문제가 되는 뒤의 섹션과 이벤트를 모두 뺀다.
 bool RemoveAllSegments(CompositionPreviewBench& bench) noexcept {
-    return bench.Edits()
-               .EditAsset("Remove", AnimationCompositionAssetEdit::CreateLambda(
-                                        [](AnimationComposition& composition) noexcept {
-                                            for (AnimationCompositionSlotTrack& track :
-                                                 composition.slotTracks) {
-                                                track.segments.Clear();
-                                            }
+    return bench.Change("Remove", [](AnimationCompositionDraft& draft) noexcept {
+        Result<void> removed = Result<void>::Success();
+        for (uint32 track = 0; track < draft.TrackCount(); ++track) {
+            while (removed && draft.SegmentCount(track) > 0) {
+                const AnimationCompositionSegmentIndex last{track, draft.SegmentCount(track) - 1};
+                removed =
+                    draft.RemoveSegments(Span<const AnimationCompositionSegmentIndex>(&last, 1));
+            }
+        }
 
-                                            return Result<void>::Success();
-                                        }))
-               .IsOk() &&
-           bench.Settle();
+        while (removed && draft.Sections().Size() > 1) {
+            const uint32 last = static_cast<uint32>(draft.Sections().Size() - 1);
+            removed = draft.RemoveSections(Span<const uint32>(&last, 1));
+        }
+
+        while (removed && !draft.Events().Events().IsEmpty()) {
+            const uint32 last = static_cast<uint32>(draft.Events().Events().Size() - 1);
+            removed = draft.Events().RemoveEvents(Span<const uint32>(&last, 1));
+        }
+
+        draft.ClearSectionLinks();
+        return removed;
+    });
 }
 
 AssetId OwnMesh(CompositionPreviewBench& bench) noexcept {

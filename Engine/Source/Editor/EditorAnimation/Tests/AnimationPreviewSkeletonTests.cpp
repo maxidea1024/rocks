@@ -117,7 +117,9 @@ TEST(EditorAnimation_PreviewSkeletonDrawsTheExtra) {
     CHECK(calls == 1u && left == SkeletonViewMaxLines);
     bench.Skeleton().SetBoneDrawMode(BoneDrawMode::All);
     REQUIRE(bench.Draw());
-    CHECK(calls == 2u && left + bench.Lines() == SkeletonViewMaxLines);
+    // 본마다 넉넉히 잡아 두므로 그린 것보다 많이 줄 수 있다.
+    CHECK(calls == 2u && left < SkeletonViewMaxLines &&
+          left + bench.Lines() <= SkeletonViewMaxLines);
 
     bench.Skeleton().SetExtra(AnimationPreviewSkeleton::Extra::CreateLambda(
         [](const SkeletonPose&, usize, SceneViewElements&) noexcept {
