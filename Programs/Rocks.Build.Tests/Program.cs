@@ -106,11 +106,16 @@ try
 
     // --group <이름>: 고친 묶음 하나만 돌린다(반복 확인용이다 — 전체 실행은 옵션 없이 한다). 요청과 임시 루트(windows-headers는 저장소
     // 루트도)만 쓰는 독립 묶음만 고를 수 있다. 예: dotnet run --project Programs/Rocks.Build.Tests -- --root . --group pch
+    // core는 다른 묶음에 들지 않은 시험이다. core와 나머지 묶음을 프로세스마다 하나씩 함께 돌리면 전체 실행과 같은 시험을 더 빨리 마친다.
+    bool coreOnly = false;
     if (args.Contains("--group"))
     {
         string group = args[Array.IndexOf(args, "--group") + 1];
         switch (group)
         {
+            case "core":
+                coreOnly = true;
+                break;
             case "dependency":
                 await DependencyTests.RunAsync(request, root, Pass);
                 DependencyScopeTests.Run(request, root, Pass);
@@ -150,6 +155,9 @@ try
             case "ownership":
                 await IncludeOwnershipTests.RunAsync(request, root, Pass);
                 break;
+            case "action-order":
+                await ActionOrderTests.RunAsync(request, root, Pass);
+                break;
             case "publish":
                 await ExecutorCleanupTests.RunAsync(request, root);
                 Pass("action output publishing, cleanup and cancellation");
@@ -188,12 +196,15 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: dependency, step-records, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
         }
 
-        Console.WriteLine($"Native build regression groups ({group} only): {passed}, failed: 0");
-        allPassed = true;
-        return 0;
+        if (!coreOnly)
+        {
+            Console.WriteLine($"Native build regression groups ({group} only): {passed}, failed: 0");
+            allPassed = true;
+            return 0;
+        }
     }
 
     await PlatformSelectionTests.RunAsync(request, root);
@@ -376,18 +387,6 @@ try
     await BuildConfigurationTests.RunAsync(request, root);
     Pass("build configurations, ThinLTO, and per-module optimization overrides");
 
-    ObjectiveCppTests.Run(request, root);
-    Pass("Objective-C++ (.mm) translation units: language, ARC-off flags, Apple-only validation");
-
-    await AndroidPackageTests.RunAsync(request);
-    Pass("Android APK executables: validation, shared library link, APK define");
-
-    await IosPackageTests.RunAsync(request);
-    Pass("iOS app bundle executables: validation");
-
-    await CLanguageTests.RunAsync(request, root);
-    Pass("C17 translation units: C++ flag golden, C profile, real build, included .c invalidation");
-
     SystemLibraryTests.Run(request);
     Pass("system libraries and Apple frameworks: platform link form, propagation, validation");
 
@@ -397,52 +396,69 @@ try
     await GeneratedSourceTests.RunAsync(request, root);
     Pass("generated sources: written under <out>/GeneratedSources, linked, incremental, name and content validation");
 
-    await ModuleTableTests.RunAsync(request, root);
-    Pass("module table: rows in dependency order without exempt modules, ROCKS_MODULE_NAME, missing entry link error, case collisions, reserved macro");
-
-    await DynamicModuleTests.RunAsync(request, root);
-    Pass("dynamic modules: monolithic link and module table rows, no include path, back edge allowed, incremental, validation");
-
-    await PluginModuleLinkTests.RunAsync(request, root, Pass);
-
-    // 정밀 헤더 의존(UB0): depfile 파서, 2단 key, 의존 기록, compile identity, 출력 검증 memo. 하위 묶음마다 PASS를 센다.
-    await DependencyTests.RunAsync(request, root, Pass);
-    DependencyScopeTests.Run(request, root, Pass);
-    RedistributableFilesTests.Run(request, root, Pass);
-    StepRecordTests.Run(root, Pass);
-    await ModularLinkTests.RunAsync(request, root, Pass);
-    await ModularManifestTests.RunAsync(request, root, Pass);
-    await IncludeOwnershipTests.RunAsync(request, root, Pass);
-    await TargetKindTests.RunAsync(request, root, repository, Pass);
-    ModuleTypeTests.Run(request, Pass);
-
-    // 유니티 묶기(UB1): 구성 결정성, include 앞 #define 판정, 실제 빌드(__FILE__·제외·논리 명령·변형 디렉터리·정리), 리플렉션 생성 소스 묶기.
-    await UnityTests.RunAsync(request, root, Pass);
-
-    // 정의 헤더·모듈 PCH·작업 파일 분리(UB4). 하위 묶음마다 PASS를 센다.
-    await PchTests.RunAsync(request, root, Pass);
-
-    // IDE 계획 모드와 IntelliSense 모델(Docs/Design/ProjectFiles.ko.md PJ0). 하위 묶음마다 PASS를 센다.
-    await IdePlanTests.RunAsync(request, root, Pass);
-
-    await WindowsHeaderPairTests.RunAsync(request, root, repository, Pass);
-
-    // 묶음 크기 실측(unity-profile)의 조합·프로세스 계측·행 계산.
-    await UnityProfileTests.RunAsync(request, root, Pass);
-
-    await ReflectionSourceTests.RunAsync(request, root);
-    Pass("reflection generated sources: source-less module archive, registration through the declaration, entry module and module types marker, incremental, validation");
-
-    // 빌드 주입 상수(B7): 툴체인 지문·도구 빌드 ID·환경 위생·FP 인자 거부·입력 열거 정리. 하위 묶음마다 PASS를 센다.
-    await BuildInfoTests.RunAsync(request, root, Pass);
-
-    // ISPC 원본(Docs/Design/BuildTargets 3.12절 BS12): 계획 모양·검증·탐색·실제 빌드·증분·생성 헤더 결정성·도구 빌드 ID.
-    await IspcTests.RunAsync(request, root, Pass);
-
     // 긴 명령줄의 response file과 드라이브 루트 경로 포함 판정. 하위 묶음마다 PASS를 센다.
     await ResponseFileTests.RunAsync(request, root, Pass);
     await DirectoryPathTests.RunAsync(request, root, Pass);
     ReflectionHeaderScanTests.Run(root, Pass);
+
+    // --group으로 하나씩 고를 수 있는 묶음이다. 여기에 더하는 시험은 위의 switch에도 더한다(core가 건너뛴다).
+    if (!coreOnly)
+    {
+        ObjectiveCppTests.Run(request, root);
+        Pass("Objective-C++ (.mm) translation units: language, ARC-off flags, Apple-only validation");
+
+        await AndroidPackageTests.RunAsync(request);
+        Pass("Android APK executables: validation, shared library link, APK define");
+
+        await IosPackageTests.RunAsync(request);
+        Pass("iOS app bundle executables: validation");
+
+        await CLanguageTests.RunAsync(request, root);
+        Pass("C17 translation units: C++ flag golden, C profile, real build, included .c invalidation");
+
+        await ModuleTableTests.RunAsync(request, root);
+        Pass("module table: rows in dependency order without exempt modules, ROCKS_MODULE_NAME, missing entry link error, case collisions, reserved macro");
+
+        await DynamicModuleTests.RunAsync(request, root);
+        Pass("dynamic modules: monolithic link and module table rows, no include path, back edge allowed, incremental, validation");
+
+        await PluginModuleLinkTests.RunAsync(request, root, Pass);
+
+        // 정밀 헤더 의존(UB0): depfile 파서, 2단 key, 의존 기록, compile identity, 출력 검증 memo. 하위 묶음마다 PASS를 센다.
+        await DependencyTests.RunAsync(request, root, Pass);
+        DependencyScopeTests.Run(request, root, Pass);
+        RedistributableFilesTests.Run(request, root, Pass);
+        StepRecordTests.Run(root, Pass);
+        await ModularLinkTests.RunAsync(request, root, Pass);
+        await ModularManifestTests.RunAsync(request, root, Pass);
+        await IncludeOwnershipTests.RunAsync(request, root, Pass);
+        await ActionOrderTests.RunAsync(request, root, Pass);
+        await TargetKindTests.RunAsync(request, root, repository, Pass);
+        ModuleTypeTests.Run(request, Pass);
+
+        // 유니티 묶기(UB1): 구성 결정성, include 앞 #define 판정, 실제 빌드(__FILE__·제외·논리 명령·변형 디렉터리·정리), 리플렉션 생성 소스 묶기.
+        await UnityTests.RunAsync(request, root, Pass);
+
+        // 정의 헤더·모듈 PCH·작업 파일 분리(UB4). 하위 묶음마다 PASS를 센다.
+        await PchTests.RunAsync(request, root, Pass);
+
+        // IDE 계획 모드와 IntelliSense 모델(Docs/Design/ProjectFiles.ko.md PJ0). 하위 묶음마다 PASS를 센다.
+        await IdePlanTests.RunAsync(request, root, Pass);
+
+        await WindowsHeaderPairTests.RunAsync(request, root, repository, Pass);
+
+        // 묶음 크기 실측(unity-profile)의 조합·프로세스 계측·행 계산.
+        await UnityProfileTests.RunAsync(request, root, Pass);
+
+        await ReflectionSourceTests.RunAsync(request, root);
+        Pass("reflection generated sources: source-less module archive, registration through the declaration, entry module and module types marker, incremental, validation");
+
+        // 빌드 주입 상수(B7): 툴체인 지문·도구 빌드 ID·환경 위생·FP 인자 거부·입력 열거 정리. 하위 묶음마다 PASS를 센다.
+        await BuildInfoTests.RunAsync(request, root, Pass);
+
+        // ISPC 원본(Docs/Design/BuildTargets 3.12절 BS12): 계획 모양·검증·탐색·실제 빌드·증분·생성 헤더 결정성·도구 빌드 ID.
+        await IspcTests.RunAsync(request, root, Pass);
+    }
 
     string marker = Path.Combine(root, "child.pid");
     string dotnet = NativeEnvironment.FindExecutable("dotnet", toolchain.Environment);
@@ -493,7 +509,7 @@ try
     Check(afterCancel.ExecutedActions == 4, "Cancelled build published cache state");
     Pass("cancellation kills process tree and releases output ownership");
 
-    Console.WriteLine($"Native build regression groups: {passed}, failed: 0");
+    Console.WriteLine($"Native build regression groups{(coreOnly ? " (core only)" : "")}: {passed}, failed: 0");
     allPassed = true;
     return 0;
 }
