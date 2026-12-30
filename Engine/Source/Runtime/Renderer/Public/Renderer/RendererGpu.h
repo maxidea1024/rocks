@@ -482,6 +482,9 @@ struct RendererSceneOutput {
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
     GraphTexture screenSpaceReflectionTraced{};
+    // 수면의 screen-space 반사(32.13.5절 RS9d3d — 물을 그린 Deferred view에서 SSR이 켜졌을 때만)다.
+    // 물이 아닌 픽셀은 0이다.
+    GraphTexture waterScreenSpaceReflections{};
     // SSR 시간 필터 출력(34.2절 RS10c — 그 pass를 돌린 view만, 반사 합성 입력·다음 프레임
     // history)이다.
     GraphTexture screenSpaceReflectionsTemporal{};

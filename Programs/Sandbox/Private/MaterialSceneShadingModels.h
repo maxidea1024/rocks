@@ -658,6 +658,8 @@ struct ShadingModelSceneReadback {
     // 프레임 필터 출력(RGBA16Float)·그 상수, 직전 프레임 필터 출력(history — extent)·직전 노출
     // x(1×1 RGBA32Float — 있을 때만)를 읽는다. 이 판은 TAA history를 읽지 않는다.
     bool ssrTemporalView = false;
+    // 수면 SSR 판(32.13.5절 RS9d3d)이다. ssr에 불투명 표면의 것 대신 수면의 것을 읽는다.
+    bool ssrWater = false;
     bool ssrTemporalPresent = false;
     bool ssrTemporalHistoryPresent = false;
     bool ssrExposurePresent = false;

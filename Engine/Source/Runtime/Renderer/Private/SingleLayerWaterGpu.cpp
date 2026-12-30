@@ -102,7 +102,7 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
                                               const DeferredLightingInputs& lighting,
                                               GraphTexture depthWithoutWater) noexcept {
     if (opened.resourceMap == nullptr || lighting.bindings == nullptr ||
-        depthWithoutWater.IsNull()) {
+        depthWithoutWater.IsNull() || lighting.screenSpaceReflections.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -144,6 +144,7 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
     parameters->gbufferA.texture = lighting.gbufferA;
     parameters->gbufferB.texture = lighting.gbufferB;
     parameters->gbufferC.texture = lighting.gbufferC;
+    parameters->screenSpaceReflections.texture = lighting.screenSpaceReflections;
     parameters->forwardLight.lightData.view = lighting.lightData;
     parameters->forwardLight.lightGrid.view = lighting.lightGrid;
     parameters->forwardLight.shadowAtlas.texture = lighting.shadowAtlas;
@@ -173,6 +174,7 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
         .Texture(lighting.gbufferA, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.gbufferB, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.gbufferC, graphics::ResourceAccess::SrvGraphics)
+        .Texture(lighting.screenSpaceReflections, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.screenAmbientOcclusion, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.screenIndirectIrradiance, graphics::ResourceAccess::SrvGraphics)
         .BufferView(lighting.lightData, graphics::ResourceAccess::SrvGraphics)

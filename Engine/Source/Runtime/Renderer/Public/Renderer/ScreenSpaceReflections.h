@@ -54,6 +54,9 @@ inline constexpr float ScreenSpaceReflectionMinMaxRoughness = 0.01f;
 inline constexpr float ScreenSpaceReflectionMaxMaxRoughness = 1.0f;
 // 상수 control 비트다(셰이더 ScreenSpaceReflections.rsf와 같은 값).
 inline constexpr uint32 ScreenSpaceReflectionFlagNoVelocity = 1u;
+// SingleLayerWater 픽셀만 추적하고 나머지는 0으로 둔다(32.13.5절 RS9d3d — UE
+// SINGLE_LAYER_WATER).
+inline constexpr uint32 ScreenSpaceReflectionFlagWaterOnly = 2u;
 
 // UE ESSRQuality(VisualizeSSR 0은 두지 않는다 — Off가 그 자리다)다.
 enum class ScreenSpaceReflectionQuality : uint8 {
@@ -96,6 +99,9 @@ struct ScreenSpaceReflectionSetup {
     float roughnessMaskScale = 0.0f;
     float preExposureCorrection = 1.0f;
     bool velocityMissing = true;
+    // 수면의 반사를 추적하는 pass인가다(32.13.5절 RS9d3d). ComputeScreenSpaceReflectionSetup은
+    // 거짓으로 둔다. CPU 참조는 이 값을 읽지 않으므로, 물이 아닌 표면은 valid를 거짓으로 준다.
+    bool waterOnly = false;
     // 장면 사각형이다.
     IntVec2 rectMin;
     IntVec2 rectSize;

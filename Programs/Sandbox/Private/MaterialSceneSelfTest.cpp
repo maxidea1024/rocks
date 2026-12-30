@@ -27027,6 +27027,15 @@ const SceneInstance ScreenSpaceReflectionInstances[ScreenSpaceReflectionInstance
      Place(Vec3d(0.5, 0.5, 1.2), Rotator<double>(0.0, 0.0, 0.0), Vec3d(700.0, -150.0, -60.0))},
     {Shape::Cube, TestMaterial::UnlitConstant,
      Place(Vec3d(0.2, 4.0, 1.6), Rotator<double>(0.0, 0.0, 0.0), Vec3d(820.0, 0.0, -40.0))}};
+// 장면 R의 수면 판(32.13.5절 RS9d3d)이다: 거울 바닥 자리에 M_Water를 둔다. 물 밑은 하늘이라 물가
+// 페이드는 1이고 부피의 색은 SSR과 무관하다.
+const SceneInstance WaterReflectionInstances[ScreenSpaceReflectionInstanceCount] = {
+    {Shape::Cube, TestMaterial::Water, ScreenSpaceReflectionInstances[0].localToWorld},
+    ScreenSpaceReflectionInstances[1],
+    ScreenSpaceReflectionInstances[2],
+    ScreenSpaceReflectionInstances[3],
+    ScreenSpaceReflectionInstances[4],
+    ScreenSpaceReflectionInstances[5]};
 // 장면 T(34.2절 RS10e2 — contact shadow)다: 바닥 둘(왼쪽 M_LitConstant, 오른쪽 M_Subsurface — 감쇠
 // 수신자), 그 위 M_LitConstant 큐브 셋(시전, contact 시전 끔, 그림자 맵 없음 — 그림자 맵이 가리지
 // 않아 비시전 세기의 가림이 보인다, 두 바닥에 걸친다)과 뒤 벽이다. 광원은 장면 G directional(먼 쪽
@@ -27739,6 +27748,11 @@ void ReadScreenSpaceReflectionFrame(
     const render::RenderHandle (&exported)[ScreenSpaceReflectionExportCount],
     ShadingModelSceneReadback& out) noexcept {
     const usize pixels = static_cast<usize>(out.size.x) * out.size.y;
+    // AA도 SSR도 없는 비교 판에는 직전 프레임에서 읽을 것이 없다.
+    if (frame + 1 == lastFrame && out.ssrTemporalView && out.ssrCvarQuality == 0) {
+        return;
+    }
+
     if (frame + 1 == lastFrame && out.ssrTemporalView) {
         const render::RendererGpu::ScreenSpaceReflectionHistoryInfo history =
             gpu.LatestScreenSpaceReflectionHistory(scene, view);
@@ -28554,6 +28568,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     // Forward+ SSR 판(RS10d2)은 Forward+ view 깊이만이다(위치를 다시 만든다).
                     const render::GraphTexture ssrTextures[ScreenSpaceReflectionExportCount] = {
                         out.ssrForwardView ? render::GraphTexture{}
+                        : out.ssrWater     ? deferredOutput->waterScreenSpaceReflections
                                            : deferredOutput->screenSpaceReflections,
                         out.ssrForwardView ? forwardOutput->depth : deferredOutput->depth,
                         out.ssrForwardView ? render::GraphTexture{} : deferredOutput->velocity};
@@ -32914,6 +32929,137 @@ void CheckScreenSpaceReflectionComposite(const char* label, const ShadingModelSc
           "scene R SSR visibly changes the composited reflection");
 }
 
+// 장면 R 수면 판의 대조(32.13.5절 RS9d3d)다: 같은 view를 SSR 없이 그린 판과의 차가 물 GBuffer
+// 표면의 CPU 반사 항에 GPU SSR을 얹은 몫과 같다. 물이 아닌 픽셀의 수면 SSR은 모두 0이다.
+void CheckWaterReflectionComposite(const char* label, const ShadingModelSceneReadback& on,
+                                   const ShadingModelSceneReadback& off,
+                                   Allocator& allocator) noexcept {
+    const usize pixelCount = static_cast<usize>(on.size.x) * on.size.y;
+    const auto runReady = [&](const ShadingModelSceneReadback& run) noexcept {
+        return run.present && run.size == on.size && run.pixels.Size() == pixelCount &&
+               run.indirectDeferred.Size() == pixelCount * 8;
+    };
+    const bool ready =
+        runReady(on) && runReady(off) && on.ssr.Size() == pixelCount * 8 &&
+        on.indirectGbufferA.Size() == pixelCount * 4 &&
+        on.indirectGbufferB.Size() == pixelCount * 4 &&
+        on.indirectGbufferC.Size() == pixelCount * 4 && !on.skyCube.IsEmpty() &&
+        on.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float) &&
+        on.view.preExposure == off.view.preExposure;
+    Check(ready,
+          "scene R water frames, their GBuffer, the water SSR and the sky capture read back");
+    if (!ready) {
+        return;
+    }
+
+    Array<uint8> gf(allocator);
+    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight *
+                      graphics::GetPixelFormatInfo(on.preintegratedGfFormat).blockBytes) ||
+        !render::BuildPreintegratedGf(on.preintegratedGfFormat, gf.View())) {
+        Check(false, "the PreintegratedGF table builds");
+        return;
+    }
+
+    Vec4d packed[render::SkyIrradianceElementCount];
+    for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+        float values[4];
+        platform::MemoryCopy(values, on.skyIrradiance.Data() + index * sizeof(values),
+                             sizeof(values));
+        packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
+    }
+
+    const double preExposure = on.view.preExposure;
+    const int32 width = on.size.x;
+    uint32 compared = 0;
+    uint32 mismatches = 0;
+    uint32 visible = 0;
+    uint32 leaked = 0;
+    for (int32 y = 1; y + 1 < on.size.y; ++y) {
+        for (int32 x = 1; x + 1 < width; ++x) {
+            const usize index = static_cast<usize>(y) * width + x;
+            const ShadingModelPixel& pixel = on.pixels[index];
+            bool interior = true;
+            for (int32 dy = -1; dy <= 1; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    interior = interior && on.pixels[index + dy * width + dx].id == pixel.id;
+                }
+            }
+
+            if (!interior) {
+                continue;
+            }
+
+            double channels[4] = {};
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                uint16 half = 0;
+                platform::MemoryCopy(&half, on.ssr.Data() + (index * 4 + channel) * 2, 2);
+                channels[channel] = platform::PlatformMath::HalfToFloat(half);
+            }
+
+            const Vec4d ssr(channels[0], channels[1], channels[2], channels[3]);
+            const bool water =
+                pixel.id != ShadingModelSceneMiss &&
+                pixel.id / 8 < ScreenSpaceReflectionInstanceCount &&
+                WaterReflectionInstances[pixel.id / 8].material == TestMaterial::Water;
+            if (!water) {
+                leaked += ssr.x != 0.0 || ssr.y != 0.0 || ssr.z != 0.0 || ssr.w != 0.0 ? 1u : 0u;
+                continue;
+            }
+
+            render::GBufferTexels texels;
+            platform::MemoryCopy(&texels.a, on.indirectGbufferA.Data() + index * 4, 4);
+            platform::MemoryCopy(texels.b, on.indirectGbufferB.Data() + index * 4, 4);
+            platform::MemoryCopy(texels.c, on.indirectGbufferC.Data() + index * 4, 4);
+            const render::GBufferSurface stored = render::DecodeGBuffer(texels, {});
+            ReferenceSurface surface;
+            surface.shadingModel = static_cast<ShadingModel>(stored.shadingModel);
+            surface.baseColor = Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
+            surface.metallic = stored.metallic;
+            surface.specular = stored.specular;
+            surface.roughness = stored.roughness;
+            const Vec3d normal(stored.normal.x, stored.normal.y, stored.normal.z);
+            const IndirectTerms with = ShadingModelIndirectTerm(
+                on, packed, gf.View(), surface, normal, pixel.toCamera, 1.0, true, ssr);
+            const IndirectTerms without = ShadingModelIndirectTerm(
+                on, packed, gf.View(), surface, normal, pixel.toCamera, 1.0, true);
+            if (!with.valid || !without.valid) {
+                continue;
+            }
+
+            const Vec3d want = (with.total - without.total) * preExposure;
+            const Vec3d lit = ShadingModelColorAt(on.indirectDeferred, index);
+            const Vec3d actual = lit - ShadingModelColorAt(off.indirectDeferred, index);
+            bool same = true;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                same = same && math::Abs(actual[channel] - want[channel]) <=
+                                   2.0 * SkyLightAbsoluteTolerance +
+                                       SkyLightRelativeTolerance * math::Abs(lit[channel]);
+            }
+
+            ++compared;
+            visible += LargestChannel(Vec3d(math::Abs(want.x), math::Abs(want.y),
+                                            math::Abs(want.z))) > 2.0 * SkyLightAbsoluteTolerance
+                           ? 1u
+                           : 0u;
+            if (!same && mismatches++ < 3) {
+                printf("    %s scene R water (%d, %d) adds (%.5f, %.5f, %.5f), CPU (%.5f, %.5f, "
+                       "%.5f), SSR (%.5f, %.5f, %.5f, %.5f)\n",
+                       label, x, y, actual.x, actual.y, actual.z, want.x, want.y, want.z, ssr.x,
+                       ssr.y, ssr.z, ssr.w);
+            }
+        }
+    }
+
+    printf(
+        "    %s scene R water %s: compared %u, mismatches %u, SSR visible %u, outside water %u\n",
+        label, on.ssrTemporalView ? "without history" : "with history", compared, mismatches,
+        visible, leaked);
+    Check(compared >= IndirectMinimumCubePixels, "scene R water composite compares the water");
+    Check(mismatches == 0, "scene R water composite puts the SSR over the sky like the CPU");
+    Check(visible >= SsrCompositeMinimumPixels, "scene R SSR visibly changes the water reflection");
+    Check(leaked == 0, "scene R water SSR is zero outside the water");
+}
+
 // 장면 R GBuffer A.a per-object 비트(34.4절 RS10e1 — UE PerObjectGBufferData)다: contact shadow를
 // 드리우는 인스턴스의 내부 픽셀은 RGB10A2 a(2 bit)가 1(1/3), 시전을 끈 인스턴스(거친 판)와 Unlit은
 // 0이다.
@@ -36583,6 +36729,37 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                                 &Check);
                         CheckScreenSpaceReflectionComposite(name, ssrTemporalRun, ssrOff,
                                                             allocator);
+                    }
+
+                    // 장면 R 수면 판(32.13.5절 RS9d3d)이다: 지난 프레임의 색을 추적하는 TAA view와
+                    // 그것이 없어 이번 장면 색을 추적하는 AA 없는 view를 각각 SSR 끔·켬으로 그린다.
+                    const bool currentColorModes[] = {false, true};
+                    for (const bool currentColor : currentColorModes) {
+                        if (content.materials[static_cast<uint32>(TestMaterial::Water)] ==
+                            nullptr) {
+                            break;
+                        }
+
+                        const UniquePtr<ShadingModelSceneReadback> waterRuns[] = {
+                            NewSceneReadback(allocator), NewSceneReadback(allocator)};
+                        for (uint32 on = 0; on < 2; ++on) {
+                            ShadingModelSceneReadback& run = *waterRuns[on];
+                            run.kind = ShadingModelSceneKind::ScreenSpaceReflections;
+                            run.ssrCvarQuality =
+                                on != 0 ? render::DefaultScreenSpaceReflectionQuality : 0;
+                            run.ssrTemporalView = currentColor;
+                            run.ssrWater = true;
+                            RunShadingModelScene(
+                                device, allocator, handles, *resources.Shaders(),
+                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                content, cube,
+                                Span<const SceneInstance>(WaterReflectionInstances,
+                                                          ScreenSpaceReflectionInstanceCount),
+                                false, false, removals, run);
+                        }
+
+                        CheckWaterReflectionComposite(name, *waterRuns[1], *waterRuns[0],
+                                                      allocator);
                     }
 
                     // 장면 T(contact shadow — 34.2절 RS10e2)다.
