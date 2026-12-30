@@ -94,7 +94,7 @@ public:
 | 채널 | 내용 | 기본 |
 | --- | --- | --- |
 | `net` | 단계 구간: `net.receive`, `net.reconcile`, `net.step.begin`·`end`, `net.interpolate`, `net.send.*`(7.9절 표의 이름) | 켬 |
-| `net.detail` | 연결 작업 하나하나의 구간(연결 번호 인자), 양자화 chunk 구간 | 끔 |
+| `net.detail` | 연결 작업 하나하나의 구간(연결 번호 인자), 양자화 작업의 구간 | 끔 |
 | `net.packet` | 패킷 송수신 mark(연결, 번호, 크기, frame 요약) | 끔 |
 | `net.object` | 객체 생성·파괴·범위 들어옴·떠남 mark | 끔 |
 | `net.rpc` | RPC 송신·실행 mark(이름, 크기) | 끔 |

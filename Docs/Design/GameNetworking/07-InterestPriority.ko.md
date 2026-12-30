@@ -126,7 +126,7 @@ wait           보낼 것이 된 뒤 기다린 패스 수. net.priority.starve_t
 | 순서 | 실행 | 내용 | Trace 구간 |
 | --- | --- | --- | --- |
 | 1 | 게임 스레드 | `NetDirtyBatch` 병합, 등록·해제 반영, 공간 dirty 객체의 위치를 공간 배열로 복사, 격자 칸 갱신, 필터 데이터 갱신, 시점 갱신 | `net.send.prepare` |
-| 2 | 병렬(chunk) | 양자화 패스(6.5절) → "이번 패스에 바뀐 객체" bitmap | `net.send.quantize` |
+| 2 | 병렬(객체 64개씩) | 양자화 패스(6.5·7.37절) → "이번 패스에 바뀐 객체" bitmap | `net.send.quantize` |
 | 3 | 병렬(객체) | 바뀐 객체마다 **공통 레코드**를 직렬화하고(간격 단계마다 하나 — 아래), `NetDelta` 객체는 이력에 사본을 넣는다 | `net.send.preserialize` |
 | 4 | 병렬(연결) | 연결 작업: 범위 갱신(7.1–7.5절) → 보낼 것 갱신 → 우선순위 선별 → 패킷 쓰기 → 봉인 → 송신 목록 | `net.send.connection`(하위: `scope`·`prioritize`·`write`·`seal`) |
 | 5 | 게임 스레드 | 일괄 송신 | `net.send.flush` |
