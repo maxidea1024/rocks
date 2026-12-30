@@ -30,11 +30,11 @@ atlas 그림자는 지금의 자리(base pass 앞)에 남는다. 이 단계는 �
 
 ## 5.3 대상이 없는 pass
 
-하드웨어 래스터는 색이나 깊이 대상 없이 돌고 PS가 풀에 `InterlockedMax`로 쓴다. 지금 `PassDesc`와 render graph는 대상이 하나도 없는 pass를 거절한다. 그래서 Graphics에 이 pass를 더한다(VSD11).
+하드웨어 래스터는 색이나 깊이 대상 없이 돌고 PS가 풀에 `InterlockedMax`로 쓴다. 그래서 Graphics에 대상이 하나도 없는 pass를 더했다(VSD11, [RenderBase GX15](../RenderBase/04-Prerequisites.ko.md)).
 
 | 자리 | 바꿈 |
 |---|---|
-| `PassDesc` | `Extent2D emptyExtent`. 대상이 없을 때의 그리는 범위이고, 대상이 있으면 0이어야 한다 |
+| `PassDesc` | `PassExtent emptyExtent`. 대상이 없을 때의 그리는 범위이고, 대상이 있으면 0이어야 한다 |
 | `DeviceCaps` | `limits.emptyPassExtent`. 0이면 지원하지 않는다 |
 | D3D12 | 대상 없이 묶는다. 한도 16384 |
 | Vulkan | `renderArea`. `maxFramebufferWidth`·`Height`와 `maxViewportDimensions`의 작은 값 |
