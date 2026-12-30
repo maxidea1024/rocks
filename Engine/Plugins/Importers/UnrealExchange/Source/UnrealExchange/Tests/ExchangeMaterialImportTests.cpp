@@ -71,7 +71,7 @@ TEST(UnrealExchangeMaterial_ImportCommand) {
         CHECK(tool.Out("physicalMaterial=/Game/Unreal/Game/RxGolden/PM_Golden"));
         const StringView importInfo[] = {GoldenMaterialAsset, "--import", scene.project.View()};
         CHECK(tool.Info(importInfo) == 0);
-        CHECK(tool.Out("import.importer=unreal_material 3 current") &&
+        CHECK(tool.Out("import.importer=unreal_material 4 current") &&
               tool.Out("import.source.asset="));
 
         // 태그(10.6절 7번)다.
@@ -114,7 +114,7 @@ TEST(UnrealExchangeMaterial_SubstrateBundle) {
         CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
         const StringView importInfo[] = {SubstrateClassicAsset, "--import", scene.project.View()};
         CHECK(tool.Info(importInfo) == 0);
-        CHECK(tool.Out("import.importer=unreal_material 3 current"));
+        CHECK(tool.Out("import.importer=unreal_material 4 current"));
 
         const StringView frontRun[] = {bundle.View(), front.View(), scene.project.View()};
         CHECK(tool.Unreal(frontRun) == 0);
@@ -295,7 +295,7 @@ TEST(UnrealExchangeMaterial_Instance) {
         const StringView importInfo[] = {"/Game/Unreal/Game/RxGolden/MI_Golden", "--import",
                                          scene.project.View()};
         CHECK(tool.Info(importInfo) == 0);
-        CHECK(tool.Out("import.importer=unreal_material_instance 3 current"));
+        CHECK(tool.Out("import.importer=unreal_material_instance 4 current"));
         CHECK(tool.Unreal(golden) == 0);
         CHECK(tool.Out("asset-import-unreal: 0 created, 3 reimported, 0 failed, 0 skipped"));
 
