@@ -27,6 +27,7 @@ class PlacedSwitch final : public Actor {
 
 public:
     explicit PlacedSwitch(Allocator& allocator) noexcept : Actor(allocator), doors(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     ROCKS_PROPERTY(Replicated, Notify, OnReplicated = "OnDoor") WeakObjectRef<Object> door;

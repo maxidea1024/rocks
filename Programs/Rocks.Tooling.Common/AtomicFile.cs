@@ -33,7 +33,8 @@ public static class AtomicFile
         try
         {
             File.WriteAllBytes(temporary, content);
-            File.Move(temporary, path, overwrite: true);
+            // 백신·인덱서가 방금 쓴 대상을 열고 있어도 바꾼다.
+            FileReplace.Move(temporary, path);
             return true;
         }
         finally

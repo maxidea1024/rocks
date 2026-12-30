@@ -22,11 +22,13 @@ struct TerrainTextureEdit {
 
 // component가 텍스처에서 읽는 영역의 첫 texel(mip 0)이다. scaleBias는 heightmapScaleBias나
 // weightmapScaleBias다.
-IntVec2 TerrainAreaTexel(const Vec4& scaleBias, IntVec2 textureSize) noexcept;
+ROCKS_WORLDINTEGRATION_API IntVec2 TerrainAreaTexel(const Vec4& scaleBias,
+                                                    IntVec2 textureSize) noexcept;
 
 // 고친 사각형이 component가 읽는 영역에 닿는지다.
-bool TerrainAreaReads(const render::TerrainRenderDesc& desc, const Vec4& scaleBias,
-                      const TerrainTextureEdit& edit) noexcept;
+ROCKS_WORLDINTEGRATION_API bool TerrainAreaReads(const render::TerrainRenderDesc& desc,
+                                                 const Vec4& scaleBias,
+                                                 const TerrainTextureEdit& edit) noexcept;
 
 // 고친 사각형이 덮는 정점을 edits에 더한다. 영역 밖이면 아무 일도 없다. mip 0을 먼저 넘긴다. 낮은
 // mip은 mip 0에서 만든 것이므로, edits에 이미 있는 정점에서 온 texel뿐이면 넓히지 않는다. 그것까지
@@ -34,8 +36,9 @@ bool TerrainAreaReads(const render::TerrainRenderDesc& desc, const Vec4& scaleBi
 //
 // 사용 예(높이 붓이 올린 사각형):
 //   AddTerrainTextureEdit(desc, desc.heightmapScaleBias, edit, true, pending);
-void AddTerrainTextureEdit(const render::TerrainRenderDesc& desc, const Vec4& scaleBias,
-                           const TerrainTextureEdit& edit, bool movesSurface,
-                           render::RenderTerrainVirtualTextureEdit& edits) noexcept;
+ROCKS_WORLDINTEGRATION_API void
+AddTerrainTextureEdit(const render::TerrainRenderDesc& desc, const Vec4& scaleBias,
+                      const TerrainTextureEdit& edit, bool movesSurface,
+                      render::RenderTerrainVirtualTextureEdit& edits) noexcept;
 
 } // namespace rocks

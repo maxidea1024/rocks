@@ -11,6 +11,8 @@ namespace rocks {
 // 되감을 때 되돌린다.
 struct MotionWarpWindowState {
     MotionWarpWindowPhase phase = MotionWarpWindowPhase::Waiting;
+    // phase가 Disabled이고 아직 들어서지 않았다. 들어섰다가 벗어날 때까지 꺼져 있다.
+    bool isDisabledAhead = false;
     // 이동을 나누는 방법이다(3.3절). 참이면 애니메이션의 움직임을 따라, 거짓이면 곡선을 따라
     // 나눈다.
     bool followsMotion = false;

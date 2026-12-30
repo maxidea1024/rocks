@@ -4,13 +4,13 @@
 
 ## 2.1 모듈
 
-모두 `Engine/Source/Runtime/`에 둔다. 아래로 갈수록 위 모듈에 의존한다. `NetBase`–`NetSession`은 Core 계층 모듈에만 의존해서 엔진 없이 도구 프로그램(relay 서버)이 쓸 수 있다.
+모두 `Engine/Source/Runtime/`에 둔다. 아래로 갈수록 위 모듈에 의존한다. `NetBase`–`NetSession`은 Core 계층 모듈에만 의존해서 엔진 없이 도구 프로그램(매치메이킹 서버)이 쓸 수 있다.
 
 | 모듈 | 내용 | 의존 |
 | --- | --- | --- |
 | `NetBase` | `NetAddress`, bit 단위 reader·writer, tick 타입, 통계 등록부 `NetStats`(10.2절), 캡처 레코드 타입 | Base, Core, TraceCapture |
 | `NetSocket` | UDP 소켓 backend(Win64·Posix·메모리), 일괄 송수신, 조건 시뮬레이터, 호스트 이름 풀기. CVar를 모른다(설정은 구조체로 받고, `net.socket.*`·`net.sim.*` CVar는 소켓을 여는 `NetTransport`가 등록한다) | NetBase, PlatformBase |
-| `NetTransport` | 연결, 패킷 번호·ACK, frame, 신뢰 메시지, 조각, 대역 예산, 경로, rendezvous·relay 프로토콜, 캡처 ring | NetSocket, Crypto, Task, Config |
+| `NetTransport` | 연결, 패킷 번호·ACK, frame, 신뢰 메시지, 조각, 대역 예산, 주소 이동, 캡처 ring | NetSocket, Crypto, Task, Config |
 | `NetSession` | 접속 메시지와 검증·승인, 참가 전 한도, 세션 정보, 상태 질의와 LAN 찾기(5장). 엔진 타입을 모른다(`NetBot`의 `store` 방식과 시험이 엔진 없이 접속한다) | NetTransport, Crypto, Config |
 | `NetMatchClient` | 매치메이킹 메시지, 연결을 구동하는 `MatchClient`·`MatchHostAgent`, 승인 토큰 검증 함수(12장). 엔진 타입을 모른다 | NetTransport, Crypto |
 | `NetReplication` | 복제 객체 등록부, schema, 상태 저장소, 변경 통지, 필터, 우선순위, delta, RPC 전달 | NetSession, ObjectRuntime, MetaSchema, SpatialIndex |
@@ -25,6 +25,7 @@
 | 모듈 | 내용 |
 | --- | --- |
 | `NetTestFixtures` | `NetTestBed`(프로세스 안 서버 + 클라이언트 N, 메모리 소켓, tick 수동 진행 — 11.4절) |
+| `NetLoad` | 부하 장면: 전용 서버 엔진과 엔진 없는 봇을 메모리 소켓으로 잇고 단계마다 잰다(7.34절). `Programs/NetBench`가 쓴다 |
 | `NetCommandlets` | `net-report`(캡처 분석, 10.10절), `net-query`(서버 상태 질의와 LAN 찾기, 10.10절), `match-sim`(대기열 정의 모의 실행, 13.5절), `match-cert`(host 인증서 발급, 12.7절) |
 | `NetMatchService` | 매치메이킹 서버 로직(12·13장). `NetMatchClient`(메시지)까지만 의존한다. 시험·Tryout·봇이 프로세스 안에 띄울 수 있다 |
 
@@ -32,7 +33,6 @@
 
 | 프로그램 | 내용 |
 | --- | --- |
-| `NetRelay` | rendezvous와 relay 서버(4장). `NetTransport`까지만 링크한다 |
 | `NetBot` | 화면 없는 클라이언트 여러 개를 한 프로세스에서 돌리는 부하 도구(10.15절) |
 | `NetMatch` | 매치메이킹 서버(12장). `NetMatchService`를 띄운다 |
 
@@ -46,16 +46,15 @@
 ```text
 GameInstance
 └─ NetHost                     한 게임 세션의 네트워크 끝점(서버 또는 클라이언트). 전역 상태 없음
-   ├─ NetSocket                소켓 하나(서버는 수신 lane 수만큼)
-   ├─ NetPathProvider[]        직접·홀펀칭·relay·플랫폼(4.1절)
+   ├─ NetSocket                소켓 하나
    ├─ NetConnection[]          서버는 클라이언트마다, 클라이언트는 서버 하나
    │  ├─ ChannelSession        봉인·열기 객체(Crypto)
-   │  ├─ NetPath               지금 쓰는 길과 후보
+   │  ├─ NetPathValidator      상대가 주소를 옮겼을 때의 확인(3.10절)
    │  ├─ 신뢰 메시지 상태·대역 예산·RTT
-   │  └─ 연결별 복제 상태      범위, 객체 레코드, 우선순위 누적값
+   │  └─ 연결별 복제 상태      범위, 객체 레코드, 기다린 때와 거리
    ├─ NetObjectRegistry        복제 객체와 NetObjectId
    ├─ NetStateStore            schema별 chunk
-   ├─ NetFilterSet · InterestGrid · NetPrioritizer
+   ├─ NetInterest(격자·묶음·판정) · NetFilter · NetPrioritizer
    ├─ NetClock                 tick 시계
    └─ NetStats                 이 host의 통계 블록
 ```
@@ -69,9 +68,9 @@ GameInstance
 | 타깃 | 서버 코드 | 클라이언트 코드 | 플랫폼 |
 | --- | --- | --- | --- |
 | Server(전용 서버) | 있음 | 없음(`ROCKS_WITH_CLIENT_CODE=0`, `ClientOnly` 모듈 제외) | **Windows x64, Linux x64** |
-| Game(클라이언트) | 있음(플레이어 호스팅용, 2.7절). 프로젝트 설정으로 뺄 수 있다(`ROCKS_WITH_SERVER_CODE=0`) | 있음 | 클라이언트 플랫폼 전부 |
+| Game(클라이언트) | 있음(단독 플레이의 권한 코드). 온라인 전용 게임은 서버 코드를 뺀 `Client` 타깃으로 낸다(`ROCKS_WITH_SERVER_CODE=0`, BuildTargets 3.2절) | 있음 | 클라이언트 플랫폼 전부 |
 | Editor(Strata) | 있음 | 있음 | 에디터 플랫폼 |
-| `NetRelay`·`NetMatch`·`NetBot` | 해당 없음 | 해당 없음 | Windows x64, Linux x64 |
+| `NetMatch`·`NetBot` | 해당 없음 | 해당 없음 | Windows x64, Linux x64 |
 
 - 서버 타깃과 서버용 도구는 Windows·Linux만 만든다(사용자 결정 2026-12-22). macOS 서버 타깃은 만들지 않고 시험하지 않는다. BuildTargets 3.7절의 서버 플랫폼 표를 이에 맞춰 고친다(11.5절).
 - `ROCKS_WITH_SERVER_CODE`는 새 매크로다. 전용 서버만 쓰는 게임이 클라이언트 실행 파일에서 서버 전용 로직을 빼는 데 쓴다(8.6절). 기본값 1.
@@ -81,22 +80,21 @@ GameInstance
 
 | 실행 주체 | 하는 일 | 건드리는 상태 |
 | --- | --- | --- |
-| 수신 lane(`DedicatedLane`, 서버는 `net.recv.lanes` 개) | 일괄 수신 → 종류 분기 → 연결 조회 → 열기(복호) → 연결별 수신 queue에 평문 넣기. handshake 패킷은 쿠키·token bucket 검사 뒤 Task로 넘긴다 | 연결 조회 테이블(읽기 전용 snapshot), 연결의 `DatagramOpener`, 수신 queue(쓰는 쪽), lane 지역 통계 |
-| 게임 스레드 | 수신 queue 비우기와 frame 처리, 세션 처리, 상태 적용, RPC 실행, 송신 준비(dirty 병합·범위 밖 전역 단계), 연결 추가·제거 | 게임 객체, 등록부, 상태 저장소(쓰기) |
+| 수신 lane(`DedicatedLane` 하나, `net.recv.inline 0`일 때) | 일괄 수신 → 도착 시각과 주소를 적어 받은 그대로 줄에 넣기. 게임 스레드가 멈춘 동안의 keep-alive(7.40절) | 소켓의 읽기, 줄(쓰는 쪽), lane 지역 통계. keep-alive는 송신 문을 잡은 동안만 연결의 봉인 상태 |
+| 게임 스레드 | 받은 datagram의 종류 분기, 접속 절차(DH 포함), 연결 조회, 열기(복호), frame 처리, 세션 처리, 상태 적용, RPC 실행, 송신 준비(dirty 병합·범위 밖 전역 단계), 봉인한 datagram의 일괄 송신, 연결의 끝냄과 추가·제거 | 게임 객체, 등록부, 상태 저장소(쓰기), 소켓의 쓰기 |
 | 연결 작업(worker, `ParallelFor`) | 연결 하나의 범위 갱신·우선순위·패킷 쓰기·봉인 | 그 연결의 상태만 쓰고, 상태 저장소·격자는 읽기만 |
 | 양자화 작업(worker) | dirty 객체를 chunk 단위로 양자화 | 자기 chunk만 쓰고, 게임 객체는 읽기만 |
-| 송신 lane | 봉인된 datagram 일괄 송신 | 송신 목록 |
 
 규칙:
 
 - **게임 객체를 worker가 읽는 구간은 `NetSend` 단계뿐이다.** 이 구간에는 게임 스레드가 게임 객체를 바꾸지 않는다. 연결 작업은 게임 객체를 읽지 않고 상태 저장소만 읽는다(1.3절 원칙 4).
 - 수신 시각은 수신 lane이 패킷마다 찍는다. 게임 스레드가 늦어도 RTT와 tick 시계 추정이 흐려지지 않는다.
-- 연결 조회 테이블은 게임 스레드가 새 판을 만들어 atomic 포인터로 바꾼다. 수신 lane은 잠금 없이 읽고, 옛 판은 lane이 한 바퀴 돈 뒤 해제한다.
-- 연결별 수신 queue에는 상한이 있다(`net.conn.recv_queue`, 기본 256 패킷). 게임 스레드가 비우지 못해 차면 새 패킷을 버리고 센다(`net.conn.recv_queue_full`). 버려진 패킷은 ACK되지 않으므로 상대가 손실로 처리한다.
-- **연결의 송신 상태(`DatagramSealer`의 counter 포함)는 연결별 송신 잠금 아래에서만 쓴다.** 평소에 잠금을 잡는 것은 그 연결의 연결 작업(병렬 구간 밖에서는 게임 스레드의 즉시 송신) 하나라 경합이 없다. 게임 스레드가 멈춘 동안의 keep-alive(3.9절)만 송신 lane이 같은 잠금을 잡고 쓴다. 두 스레드가 같은 counter로 봉인하면 nonce가 겹쳐 암호가 깨지므로 잠금 밖 봉인은 금지이고 개발 빌드는 잠금 소유 검사로 잡는다. ACK 상태와 송신 기록은 게임 스레드 단계만 건드린다(lane의 keep-alive는 ACK를 싣지 않고 기록을 남기지 않는다).
+- 연결 조회 테이블은 게임 스레드만 읽고 쓴다. lane은 연결을 모른다(NWD166).
+- 줄(`net.recv.queue`, 기본 4,096 datagram)과 연결별 수신 queue(`net.conn.recv_queue`, 기본 256 패킷)에는 상한이 있다. 차면 새 것을 버리고 센다(`net.socket.recv_queue_full`, `net.conn.recv_queue_full`). 버려진 패킷은 ACK되지 않으므로 상대가 손실로 처리한다.
+- **연결의 봉인(`DatagramSealer`의 counter)과 소켓 쓰기는 끝점의 송신 문을 쥐고만 한다.** 게임 스레드가 연결 작업의 앞부터 소켓에 다 쓸 때까지 쥐고, 그 안에서 연결 하나의 봉인은 작업 하나만 한다. 게임 스레드가 멈춘 동안의 keep-alive(3.9절)만 수신 lane이 같은 문을 잡아 보고 쓴다. 두 스레드가 같은 counter로 봉인하면 nonce가 겹쳐 암호가 깨지므로 문 밖 봉인은 금지이고 개발 빌드는 소유 검사로 잡는다. lane의 keep-alive는 ACK를 싣지 않고 기록을 남기지 않는다. 자세한 규칙은 7.40절이다.
 - 병렬을 끄는 디버그 스위치: `net.send.parallel 0`(연결 작업을 게임 스레드에서 차례로), `net.recv.inline 1`(수신 lane 없이 `NetReceive` 단계에서 직접 수신). 결과는 같아야 하고 시험이 둘을 비교한다(11.4절).
 - 클라이언트도 같은 구조다. 연결이 하나라 연결 작업은 게임 스레드에서 바로 돈다.
-- 단계 나눔: NW2–NW8의 끝점은 수신과 handshake의 DH를 `NetReceive`를 부른 스레드에서 한다(`net.recv.inline 1`과 같은 구성). 코드는 "소켓 → 연결별 수신 queue"와 "queue → frame 처리"로 나눠 두고, 수신 lane·DH Task·송신 lane의 keep-alive는 NW9에서 앞부분만 옮긴다.
+- 단계 나눔: NW2–NW9e의 끝점은 `net.recv.inline 1`과 같은 구성이다. 수신 lane과 keep-alive는 NW9f에서 더한다.
 
 ## 2.5 고정 tick
 
@@ -105,7 +103,7 @@ GameInstance
 - tick 번호 `NetTick`은 서버가 세션을 연 뒤 실행한 고정 스텝 수다. 1부터 세고 0은 "없음"이다. 내부 64 bit, wire 32 bit다(60 Hz로 2년 넘게 돌아야 넘친다). 서버는 wire 범위의 끝에서 1시간분 앞에 닿으면 세션을 `ServerShutdown`으로 닫는다. 넘침을 처리하는 코드 경로는 두지 않는다.
 - **복제 순번**(`NetRevision`)은 tick과 따로 센다. 서버 `NetSend`의 송신 패스가 돌 때마다 1씩 오르고(1부터, 0은 "없음") 필드의 변경 도장과 연결별 송신·확정 위치가 이 번호를 쓴다(6.5·7.10절). tick은 시뮬레이션의 시간축이고 순번은 "무엇을 보냈나"의 축이다. 둘을 나눈 이유: 일시정지 중이거나 고정 스텝이 0번인 frame에 바뀐 값은 tick이 그대로라 tick 도장으로는 "이미 보낸 것"과 구분되지 않는다. 32 bit이고 tick과 같은 규칙으로 넘치기 전에 세션을 닫는다.
 - **전용 서버의 frame은 tick 하나다.** 전용 서버 루프는 tick 간격으로 frame을 돌리고 frame마다 고정 스텝을 한 번 실행한다. 늦으면 쉬지 않고 다음 frame을 돌려 따라잡되 한 번에 `maxCatchUpTicks`(기본 4)까지만 따라잡고 나머지 시간은 버린다(`net.tick.dropped`). 루프는 `DedicatedServer` 모듈의 `ServerLoop`이고, 시작할 때 `net.tick.rate`를 한 번 읽는다. 세션의 tick rate는 CVar가 아니라 이 루프의 값이다. 그래서 프레임당 한 번 반영되는 물리 결과(물리 3.5절)도 전용 서버에서는 tick마다 반영된다.
-- 프로세스 안 서버 World(2.7절)는 호스트 프로세스의 frame 안에서 자기 누적으로 0–N 스텝을 돈다(클라이언트와 같은 규칙). 스텝이 0번인 frame에도 `NetReceive`·`NetSend`는 돈다. 이 World에서는 물리 결과를 고정 스텝마다 반영해야 되감기 이력(9.10절)이 스텝마다 맞는다. 물리 단계에 요청한다(11.5절).
+- 개발용 프로세스 안 서버 World(2.7절)는 그 프로세스의 frame 안에서 자기 누적으로 0–N 스텝을 돈다(클라이언트와 같은 규칙). 스텝이 0번인 frame에도 `NetReceive`·`NetSend`는 돈다. 이 World에서는 물리 결과를 고정 스텝마다 반영해야 되감기 이력(9.10절)이 스텝마다 맞는다. 물리 단계에 요청한다(11.5절).
 - 클라이언트는 화면 frame과 tick이 다르다. 한 frame에 0–N 스텝이 돌고 상한은 `maxSubsteps`(클라이언트 기본 4)다. 넘친 누적은 버리고 tick 시계가 다시 맞춘다(9.1절).
 - 클라이언트의 tick 길이 조절은 스텝 길이(dt)를 바꾸지 않고 **누적 속도**를 바꾼다. `GameClock`의 누적 배율(`SetFixedAccumulationScale`, 기본 1, 범위 0.9–1.1)을 쓴다(엔진 런타임 44장). `PlayerStart` 전에 tick을 돌리지 않는 것은 `SetFixedAccumulationHeld`, 서버 pause는 `SetPaused`다. 시뮬레이션 dt는 늘 `1 / rate`다.
 - 송신 주기는 tick과 따로 둔다. 서버 `net.send.rate`(기본 = tick rate)는 tick rate의 약수여야 하고, 클라이언트 입력 송신은 `net.input.send_interval`(기본 1 tick)이다.
@@ -136,16 +134,14 @@ GameInstance
 | 단독 | `NetHost` 없음 | `Standalone` |
 | 전용 서버 | 서버 `NetHost` | `DedicatedServer` |
 | 클라이언트 | 클라이언트 `NetHost` | `Client` |
-| 플레이어 호스팅 | 한 프로세스에 서버 GameInstance(서버 World + 서버 `NetHost`)와 클라이언트 GameInstance(클라이언트 World + 클라이언트 `NetHost`). 둘은 메모리 소켓으로 잇는다 | 서버 쪽은 `DedicatedServer`, 클라이언트 쪽은 `Client` |
+| 한 프로세스 안의 서버(개발용) | Tryout과 시험만 쓴다. 한 프로세스에 서버 GameInstance(서버 World + 서버 `NetHost`)와 클라이언트 GameInstance 하나 이상. 메모리 소켓으로 잇는다 | 서버 쪽은 `DedicatedServer`, 클라이언트 쪽은 `Client` |
 
-- **한 World가 서버와 클라이언트를 겸하는 형태(UE listen server)는 만들지 않는다(NWD3).** 플레이어가 호스트가 되는 게임은 프로세스 안에 서버 World를 따로 띄운다. 호스트 플레이어도 다른 플레이어와 같은 클라이언트 경로(예측·보간 포함)를 탄다.
-  - 얻는 것: 게임 코드의 경우가 "권한 측"과 "클라이언트" 둘뿐이다. UE에서 listen server에서만 나는 버그 부류(로컬 조종 Pawn이 권한이기도 한 경우의 분기)가 생기지 않는다. 전용 서버로 옮길 때 고칠 것이 없다.
-  - 내는 것: 호스트 기기가 World 둘을 메모리에 두고 시뮬레이션을 두 번 한다. 서버 World는 렌더·오디오 없이 돈다(서버 타깃과 같은 구성 — `WorldStreamingMode::AllCellsWithoutClientOnly`).
-  - 엔진 런타임 18장의 `NetMode::ListenServer` 값과 월드 스트리밍의 listen server 언급은 지운다(11.5절). 기존 문서의 정의를 바꾸는 결정이라 11.6절 확인 항목에 올린다.
-- 프로세스 안 연결은 암호화와 소켓을 건너뛴다(3.11절). 패킷 번호·ACK·frame 코드는 같다.
-- 외부 플레이어는 호스트의 서버 `NetHost`에 4장의 경로(직접·홀펀칭·relay)로 붙는다.
+- **게임 서버는 전용 서버뿐이다(NWD146, 사용자 결정 2026-12-29).** 플레이어의 기기가 서버를 맡지 않는다. 한 World가 서버와 클라이언트를 겸하는 형태(UE listen server)도, 플레이어의 프로세스에 서버 World를 따로 띄워 남을 받는 형태도 만들지 않는다. 플레이어가 여는 방은 전용 서버에 열린다(12.12절).
+  - 얻는 것: 게임 코드의 경우가 "권한 측"과 "클라이언트" 둘뿐이다. 서버가 언제나 공인 주소에 있어 NAT를 뚫을 일이 없다(4장). 플레이어가 권한을 쥐지 않으므로 결과를 믿을 수 있다.
+  - `NetMode`는 `Standalone`·`DedicatedServer`·`Client` 셋이다(엔진 런타임 18장).
+- **한 프로세스 안의 서버**는 개발용이다. 서버 `NetHost`는 `Server`·`Editor`·`Program` 타깃에서 만든다. `Game` 타깃은 개발 구성에서만 되고 배포(Release) 구성이면 서버 World를 열 때 `Unsupported`다. `Game`과 `Program`은 매크로가 같으므로 `build::CurrentTargetType()`으로 가른다. 접속은 메모리 소켓으로 하고 암호화도 그대로 한다. 전용 서버에 붙는 길과 코드가 하나다.
 - Strata의 Tryout은 같은 방법으로 서버 하나와 클라이언트 여럿을 띄운다(10.16절).
-- 엔진 런타임 18장은 지금 한 Engine에 GameInstance 하나와 게임 World 하나를 둔다. 플레이어 호스팅, Tryout 다중 클라이언트, `NetBot`의 `full` 방식은 한 Engine에 GameInstance를 여럿 둬야 하고 인스턴스마다 `NetMode`·World·`NetHost`·CVar 네트워크 역할(8.7절)이 따로다. 18장 개정 요청이다(11.5절).
+- 엔진 런타임 18장은 지금 한 Engine에 GameInstance 하나와 게임 World 하나를 둔다. Tryout 다중 클라이언트와 `NetBot`의 `full` 방식은 한 Engine에 GameInstance를 여럿 둬야 하고 인스턴스마다 `NetMode`·World·`NetHost`·CVar 네트워크 역할(8.7절)이 따로다. 18장 개정 요청이다(11.5절).
 
 ## 2.8 오류 규칙
 

@@ -207,7 +207,8 @@ Result<void> World::AddReplicatedSubobject(ObjectHandle actor, ObjectHandle obje
         return Result<void>::Failure(type.Error());
     }
 
-    if (type.Value().NetFieldCount() == 0 || !IsWithinActor(object, actor)) {
+    const bool isReplicated = type.Value().NetFieldCount() != 0 || type.Value().NetRpcCount() != 0;
+    if (!isReplicated || !IsWithinActor(object, actor)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

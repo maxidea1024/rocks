@@ -30,15 +30,15 @@ uint32 LspOffsetOf(const SourceFile& file, LspPosition position) noexcept;
 // `file` URI를 경로(`/` 구분, Windows 드라이브 `c:/…`, 네트워크 경로 `//서버/공유/…`)로 바꿔 path에
 // 둔다. 값 false는 받지 않는 URI다(scheme이 file이 아님·authority가 서버 이름이 아님·공유 이름
 // 없음·장치 경로 `//./…`·잘못된 percent·UTF-8 아님). 실패: 할당 실패.
-Result<bool> LspPathFromUri(StringView uri, String& path) noexcept;
+ROCKS_SPARKSTOOLS_API Result<bool> LspPathFromUri(StringView uri, String& path) noexcept;
 
 // 경로를 `file` URI로 바꿔 uri에 둔다(segment마다 percent-encoding — 드라이브 `c:`는 `c%3A`, `\`는
 // `/`로, `//서버/…`는 `file://서버/…`). 실패: 할당 실패.
-Result<void> LspUriFromPath(StringView path, String& uri) noexcept;
+ROCKS_SPARKSTOOLS_API Result<void> LspUriFromPath(StringView path, String& uri) noexcept;
 
 // 경로 비교 key다: `\`를 `/`로, 끝 `/`를 떼고, Windows 드라이브 글자와 네트워크 경로의 서버 이름은
 // 소문자(ASCII)로. 실패: 할당 실패.
-Result<void> LspPathKey(StringView path, String& key) noexcept;
+ROCKS_SPARKSTOOLS_API Result<void> LspPathKey(StringView path, String& key) noexcept;
 
 // 사람이 적은 폴더 path의 전체 경로다: 절대 경로는 그대로, 상대 경로는 base 아래(base가 비면 작업
 // 디렉터리 아래)다. 작업 디렉터리를 얻지 못하면 상대 경로 그대로다. 실패: 할당 실패.

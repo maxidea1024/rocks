@@ -16,6 +16,15 @@ struct SkyCarrierFan {
     float lowerScale;
 };
 
+// A deck hand: the clip stands at its own origin and faces +Y. Roles: shooter, director, final
+// checker.
+struct SkyCarrierCrewSpot {
+    float x;
+    float y;
+    float yaw;
+    float scale;
+};
+
 // Origin of an aircraft on the deck, its pitch and its heading in degrees.
 struct SkyCarrierSpot {
     float x;
@@ -128,6 +137,15 @@ inline constexpr SkyCarrierSpot SkyCarrierParkedFighters[] = {
     {-600.0f, -1900.0f, -1.5f, 0.0f, 60.0f}, {1200.0f, -1950.0f, -1.5f, 0.0f, 60.0f},
     {-600.0f, 1950.0f, -1.5f, 0.0f, -60.0f}, {1200.0f, 1950.0f, -1.5f, 0.0f, -60.0f},
     {-5200.0f, 0.0f, -1.5f, 0.0f, 0.0f},
+};
+
+// The fighter of this spot is not parked: the starboard catapult launches it.
+inline constexpr int SkyCarrierCatapultFighter = 1;
+
+inline constexpr SkyCarrierCrewSpot SkyCarrierCrewSpots[] = {
+    {1450.0f, 260.0f, -90.0f, 0.985f},
+    {2150.0f, 220.0f, 50.0f, 1.020f},
+    {270.0f, 330.0f, 0.0f, 1.000f},
 };
 
 inline constexpr SkyCarrierSpot SkyCarrierParkedLifters[] = {

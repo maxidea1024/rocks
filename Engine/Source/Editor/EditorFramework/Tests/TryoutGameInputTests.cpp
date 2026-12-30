@@ -11,6 +11,8 @@
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
 #include <PlatformWindow/Window.h>
 #include <TestSupport/Test.h>
 #include <UiCore/CursorService.h>
@@ -21,6 +23,7 @@
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/PlayerScreenUi.h>
+#include <World/World.h>
 
 // Tryout 게임 화면 입력 시험이다(Docs/Design/RocksStrata 53.5절): 초점 없는 화면은 게임에 입력을
 // 주지 않음, 누름·이동·놓음·키가 다음 게임 프레임에 감, 마지막 단추를 놓을 때까지 잡음, 게임 UI의
@@ -328,6 +331,68 @@ TEST(TryoutGameInput_GivesInputOnlyToAFocusedView) {
     REQUIRE(rig.app.SetFocus(0, SharedPtr<ui::Element>{}));
     REQUIRE(rig.Frame());
     CHECK(!rig.Input().IsFocused() && !rig.State().IsDown(Key::D));
+}
+
+// 게임은 커서 자리와 화면 크기를 초점이 없어도, 게임 UI가 입력을 모두 가져가도 안다
+// (Docs/Design/EngineRuntime 20.5절). 그동안 게임 입력에는 이동이 가지 않는다.
+TEST(TryoutGameInput_TellsTheGameWhereTheMouseIs) {
+    InputRig rig;
+    REQUIRE(rig.Start(true));
+    const auto knows = [&rig](IntVec2 size, const Optional<Vec2>& mouse) noexcept {
+        bool matches = false;
+        (void)rig.session.Client()->WithInstance([&](GameInstance& instance) noexcept {
+            ObjectHandle controller;
+            (void)instance.WithLocalPlayer(instance.LocalPlayerAt(0), [&](LocalPlayer& player) {
+                controller = player.PlayerControllerHandle();
+            });
+            World* const world = instance.CurrentWorld();
+            if (world == nullptr) {
+                return;
+            }
+
+            (void)world->With<PlayerController>(controller, [&](PlayerController& player) {
+                IntVec2 seen;
+                Vec2 at;
+                player.GetViewportSize(seen.x, seen.y);
+                const bool found = player.GetMousePosition(at.x, at.y);
+                matches =
+                    seen == size && found == mouse.HasValue() && (!found || at == mouse.Value());
+            });
+        });
+        return matches;
+    };
+    constexpr IntVec2 Size(static_cast<int32>(ViewSize.x), static_cast<int32>(ViewSize.y));
+    CHECK(knows(Size, {}));
+
+    // 초점이 없다.
+    REQUIRE(rig.Pointer(PointerEventType::Move, PressPoint));
+    REQUIRE(rig.Frame());
+    CHECK(!rig.Input().IsFocused() && !rig.State().HasMousePosition());
+    CHECK(knows(Size, PressPoint));
+
+    // 게임 UI가 입력을 모두 가져간다.
+    REQUIRE(rig.app.SetFocus(0, rig.view));
+    REQUIRE(rig.session.Client()->WithInstance([](GameInstance& instance) noexcept {
+        return instance.WithLocalPlayer(
+            instance.LocalPlayerAt(0), [](LocalPlayer& local) noexcept -> Result<void> {
+                return local.GetSubsystem<PlayerScreenUi>()->SetInputMode(InputModeUiOnly{});
+            });
+    }));
+    REQUIRE(rig.Pointer(PointerEventType::Move, DragPoint));
+    REQUIRE(rig.Frame());
+    CHECK(rig.Input().IsFocused() && !rig.State().HasMousePosition());
+    CHECK(knows(Size, DragPoint));
+
+    // 새 자리와 새 크기를 같은 프레임에 안다.
+    REQUIRE(rig.view->Arrange(ui::Geometry::Root(ViewSize * 2.0f, {})).IsOk());
+    REQUIRE(rig.Pointer(PointerEventType::Move, ViewSize));
+    REQUIRE(rig.Frame());
+    CHECK(knows(IntVec2(Size.x * 2, Size.y * 2), ViewSize));
+
+    // 커서가 화면을 벗어났다.
+    REQUIRE(rig.Pointer(PointerEventType::Move, ViewSize * 3.0f));
+    REQUIRE(rig.Frame());
+    CHECK(knows(IntVec2(Size.x * 2, Size.y * 2), {}));
 }
 
 // 게임패드는 초점을 따르거나, 초점과 상관없이 받거나, 받지 않는다(Docs/Design/RocksStrata 57.4절

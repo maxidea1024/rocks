@@ -152,7 +152,8 @@ internal sealed partial class ClangAstParser
                 }
 
                 string written = parameter.TryGetProperty("type", out JsonElement parameterType) ? Text(parameterType, "qualType") : "";
-                function.Parameters.Add(Slot(function, parameterName, written));
+                object?[]? network = Annotation(parameter, "rocks.parameter");
+                function.Parameters.Add(Slot(function, parameterName, written, Specifiers.Parameter(network is [string text] ? text : null, symbol, parameterName)));
             }
 
             if (function.Parameters.Count > FunctionRules.MaxParameters)
@@ -180,7 +181,7 @@ internal sealed partial class ClangAstParser
     }
 
     // 표지 없는 멤버 함수를 model.UnreflectedFunctions에 더한다(ScriptRuntime 40장 RMC2716·2717 — 헤더 앞단과 같은 범위: 암시 멤버·생성자·소멸자·
-    // 연산자·변환 함수는 뺀다, 함수 템플릿은 넣는다). 매크로가 펼친 멤버(rocks 표지가 붙은 ROCKS_FUNCTION·ROCKS_SETTER·ROCKS_GETTER·생성 표지와
+    // 연산자·변환 함수는 뺀다, 함수 템플릿은 넣는다). 매크로가 펼친 멤버(rocks 표지가 붙은 ROCKS_FUNCTION·ROCKS_SETTER·ROCKS_GETTER·ROCKS_RPC_SENDER·생성 표지와
     // ROCKS_GENERATED_BODY의 rocksReflectedSelf)는 헤더 앞단이 펼치지 않으므로 뺀다(접근자 이름은 SparksBinding이 Accessors에서 더한다).
     private void ParseUnreflectedFunctions(ClassModel model, JsonElement[] members)
     {
@@ -214,13 +215,13 @@ internal sealed partial class ClangAstParser
     private static bool HasAttribute(JsonElement node, string kind) => Children(node).Any(child => Text(child, "kind") == kind);
 
     // 매개변수·반환 칸의 합성 필드다(이름·소유자·쓴 철자 — 값 종류와 대상은 SchemaValidator가 채운다, ID는 쓰지 않는다).
-    private static FieldModel Slot(FunctionModel function, string name, string spelling) => new()
+    private static FieldModel Slot(FunctionModel function, string name, string spelling, NetFieldSpec? net = null) => new()
     {
         Id = "",
         Site = function.Site,
         Name = name,
         Owner = function.Owner,
         NativeSpelling = spelling,
-        Spec = new(false, false, "", "")
+        Spec = new(false, false, "", "") { Net = net ?? NetFieldSpec.None }
     };
 }

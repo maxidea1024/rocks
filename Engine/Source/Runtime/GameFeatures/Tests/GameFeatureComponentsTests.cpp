@@ -135,7 +135,7 @@ TEST(GameFeatureComponents_FirstMapHasThem) {
     CHECK(maps == 2);
 }
 
-// 네 가지 네트워크 모드마다 자기 쪽 항목만 붙는다.
+// 세 가지 네트워크 모드마다 자기 쪽 항목만 붙는다.
 TEST(GameFeatureComponents_EveryNetMode) {
     struct Case {
         NetMode mode;
@@ -143,8 +143,8 @@ TEST(GameFeatureComponents_EveryNetMode) {
     };
 
     for (const Case& item :
-         {Case{NetMode::Standalone, BothSides}, Case{NetMode::ListenServer, BothSides},
-          Case{NetMode::DedicatedServer, ServerSide}, Case{NetMode::Client, ClientSide}}) {
+         {Case{NetMode::Standalone, BothSides}, Case{NetMode::DedicatedServer, ServerSide},
+          Case{NetMode::Client, ClientSide}}) {
         FeatureGame game("componentsmode");
         REQUIRE(AddSides(game));
         game.game.netMode = item.mode;

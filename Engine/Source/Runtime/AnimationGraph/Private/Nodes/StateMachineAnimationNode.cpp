@@ -7,6 +7,7 @@
 #include <AnimationGraph/AnimationGraphBinding.h>
 #include <AnimationGraph/AnimationInertialRequest.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlender.h>
 #include <AnimationRuntime/BoneTransitionWeight.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/Pose.h>
@@ -686,7 +687,7 @@ bool StateMachineNode::IsRepeated(uint32 index) const noexcept {
     return NewestActive(active_[index].transition) != &active_[index];
 }
 
-Result<void> StateMachineNode::BlendTransition(const AnimationEvaluateContext& context,
+Result<void> StateMachineNode::BlendTransition(AnimationEvaluateContext& context,
                                                const Settings& machine, const Shared& shared,
                                                const AnimationActiveTransition& active,
                                                AnimationTransitionStack& stack) noexcept {
@@ -699,14 +700,15 @@ Result<void> StateMachineNode::BlendTransition(const AnimationEvaluateContext& c
     const AnimationPoseBuffer& from = *blend.Value().from;
     AnimationPoseBuffer& out = *blend.Value().out;
     BlendPoses(context, machine, shared, active, from.Local(), target.Local(), out.Local());
-    auto curves = &from == &out
-                      ? LerpCurvesTo(out.Curves(), target.Curves(), active.alpha)
-                      : LerpCurves(out.Curves(), from.Curves(), target.Curves(), active.alpha);
-    if (curves) {
-        stack.EndBlend();
+    if (auto blended =
+            BlendChannels(context.AttributeBlender(), shared.Profile(active.transition) != nullptr,
+                          active.alpha, from.Channels(), target.Channels(), out.Channels());
+        !blended) {
+        return blended;
     }
 
-    return curves;
+    stack.EndBlend();
+    return Result<void>::Success();
 }
 
 void StateMachineNode::BlendPoses(const AnimationEvaluateContext& context, const Settings& machine,
@@ -725,6 +727,40 @@ void StateMachineNode::BlendPoses(const AnimationEvaluateContext& context, const
                                   TransitionProgress(context.Binding(), easing, active.ratio),
                                   bones, boneWeights_.View());
     BlendTwoPosesPerBone(first, second, boneWeights_.View(), bones, out);
+}
+
+Result<void> StateMachineNode::BlendChannels(AnimationAttributeBlender& blender, bool byBone,
+                                             float alpha, const PoseChannels& first,
+                                             const PoseChannels& second,
+                                             PoseChannels& out) noexcept {
+    auto curves = &first == &out ? LerpCurvesTo(out.curves, second.curves, alpha)
+                                 : LerpCurves(out.curves, first.curves, second.curves, alpha);
+    if (!curves) {
+        return curves;
+    }
+
+    // 프로필이 있으면 자세를 섞은 본마다의 가중이다.
+    const auto weightOfSecond = [this, byBone, alpha](uint16 bone) noexcept {
+        return byBone ? boneWeights_[bone] : alpha;
+    };
+    const auto weightOfFirst = [&weightOfSecond](uint16 bone) noexcept {
+        return 1.0f - weightOfSecond(bone);
+    };
+    blender.Begin();
+    if (auto added = blender.TryAdd(first.attributes, weightOfFirst); !added) {
+        return added;
+    }
+
+    if (auto added = blender.TryAdd(second.attributes, weightOfSecond); !added) {
+        return added;
+    }
+
+    return blender.TryFinish(
+        [&](uint16 bone) noexcept {
+            return AnimationAttributeBlender::CountedWeight(weightOfFirst(bone)) +
+                   AnimationAttributeBlender::CountedWeight(weightOfSecond(bone));
+        },
+        out.attributes);
 }
 
 Result<void> StateMachineNode::Evaluate(AnimationEvaluateContext& context, const Settings& machine,

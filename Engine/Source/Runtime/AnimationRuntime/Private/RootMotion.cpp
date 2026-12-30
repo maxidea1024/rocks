@@ -28,30 +28,31 @@ Transform3f RootAt(const ClipBinding& binding, const ClipPlayback& playback, dou
 
 } // namespace
 
+Transform3f ExtractRootTransform(const ClipBinding& binding, const ClipPlayback& playback,
+                                 double seconds, const ClipPoseContext& context,
+                                 const AdditiveClipInput* additive) noexcept {
+    ROCKS_ASSERT(binding.TrackCount() == playback.tracks.Size());
+    const bool asAdditive = additive != nullptr && IsValidAdditive(*additive);
+    Transform3f root = asAdditive ? animation_runtime_detail::AdditiveRootSample(
+                                        binding, playback, seconds, context, *additive)
+                                  : RootAt(binding, playback, seconds, context.interpolation);
+    if (context.rootMotion.useNormalizedScale) {
+        root.scale = Vec3::One();
+    } else if (asAdditive) {
+        // additive scale은 차이값이다(UE AnimSequence.cpp:1641–1645).
+        root.scale = root.scale + Vec3::One();
+    }
+
+    return Transform3f::MultiplyDiscardShear(binding.RootToComponent(), root);
+}
+
 Transform3f ExtractRootMotionFromRange(const ClipBinding& binding, const ClipPlayback& playback,
                                        double startSeconds, double endSeconds,
                                        const ClipPoseContext& context,
                                        const AdditiveClipInput* additive) noexcept {
-    ROCKS_ASSERT(binding.TrackCount() == playback.tracks.Size());
-    const bool asAdditive = additive != nullptr && IsValidAdditive(*additive);
-    Transform3f start = asAdditive ? animation_runtime_detail::AdditiveRootSample(
-                                         binding, playback, startSeconds, context, *additive)
-                                   : RootAt(binding, playback, startSeconds, context.interpolation);
-    Transform3f end = asAdditive ? animation_runtime_detail::AdditiveRootSample(
-                                       binding, playback, endSeconds, context, *additive)
-                                 : RootAt(binding, playback, endSeconds, context.interpolation);
-    if (context.rootMotion.useNormalizedScale) {
-        start.scale = Vec3::One();
-        end.scale = Vec3::One();
-    } else if (asAdditive) {
-        // additive scale은 차이값이다(UE AnimSequence.cpp:1641–1645).
-        start.scale = start.scale + Vec3::One();
-        end.scale = end.scale + Vec3::One();
-    }
-
-    const Transform3f& rootToComponent = binding.RootToComponent();
-    start = Transform3f::MultiplyDiscardShear(rootToComponent, start);
-    end = Transform3f::MultiplyDiscardShear(rootToComponent, end);
+    const Transform3f start =
+        ExtractRootTransform(binding, playback, startSeconds, context, additive);
+    const Transform3f end = ExtractRootTransform(binding, playback, endSeconds, context, additive);
     return end.RelativeToDiscardShear(start);
 }
 

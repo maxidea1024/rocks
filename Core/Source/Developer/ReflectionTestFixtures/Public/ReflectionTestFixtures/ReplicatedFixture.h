@@ -30,8 +30,9 @@
 // ReplicatedLinks는 쓰기 경로마다 변경 표시가 서는지(NetDirtyTests·NetStateTests), 강한 참조와
 // Registry 컨테이너가 받는 쪽에 쓰이는지(NetStrongReferenceTests) 본다.
 // ReplicatedReferences는 상대가 아는 번호로 바꿔 싣는 값을 둔다(NetReferenceTests).
-// ReplicatedInventory는 원소 단위로 복제하는 컨테이너를 둔다(NetContainersTests).
-// ReplicatedListener는 받은 값을 듣는 함수가 불린 것을 시험에 넘긴다(NetApplyOrderTests).
+// ReplicatedBulk는 크기를 정한 레코드를 만든다. ReplicatedInventory는 원소 단위로 복제하는
+// 컨테이너를 둔다(NetContainersTests). ReplicatedListener는 받은 값을 듣는 함수가 불린 것을 시험에
+// 넘긴다(NetApplyOrderTests).
 namespace rocks::reflection_fixture {
 
 ROCKS_ENUM()
@@ -267,6 +268,21 @@ public:
     ROCKS_PROPERTY(Replicated) NetArray<uint8> bytes;
     ROCKS_PROPERTY(Replicated) int32 coins = 0;
     ROCKS_PROPERTY(Replicated, NetMaxCount = 8) NetMap<int32, ReplicatedHit> wounds;
+};
+
+// 레코드의 크기를 byte 단위로 정한다(NetSendLineTests).
+ROCKS_CLASS()
+class ReplicatedBulk : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedBulk(Allocator& allocator) noexcept : load(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated) int32 stamp = 0;
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 2000) Array<uint8> load;
+    // 주인이 아니면 바뀌어도 보낼 것이 없다.
+    ROCKS_PROPERTY(Replicated, NetCondition = "OwnerOnly") int32 secret = 0;
 };
 
 // 이 프로세스에서만 뜻이 있는 값들이다: 약한 참조, 이름, 에셋, 클래스(NetReferenceTests).

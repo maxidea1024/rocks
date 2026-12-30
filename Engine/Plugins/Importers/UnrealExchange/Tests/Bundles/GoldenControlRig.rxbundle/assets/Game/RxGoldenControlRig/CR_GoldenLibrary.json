@@ -1,0 +1,439 @@
+{
+  "objectPath": "/Game/RxGoldenControlRig/CR_GoldenLibrary.CR_GoldenLibrary",
+  "class": "ControlRig",
+  "ueClass": "/Script/ControlRig.ControlRigRuntimeAsset",
+  "dependencies": [
+    {
+      "objectPath": "/ControlRig/Controls/DefaultGizmoLibraryNormalized.DefaultGizmoLibraryNormalized",
+      "class": "ControlRigShapeLibrary",
+      "kind": "soft"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "PreviewSkeletalMesh": null,
+    "SourceHierarchyImport": null,
+    "SourceCurveImport": null,
+    "ShapeLibraries": [
+      {
+        "objectPath": "/ControlRig/Controls/DefaultGizmoLibraryNormalized.DefaultGizmoLibraryNormalized"
+      }
+    ],
+    "RigModuleSettings": {
+      "Identifier": {
+        "Name": "",
+        "Type": "Module"
+      },
+      "Icon": null,
+      "Category": "",
+      "Keywords": "",
+      "Description": "",
+      "ExposedConnectors": []
+    }
+  },
+  "data": {
+    "rigType": "IndependentRig",
+    "elements": [],
+    "variables": [],
+    "graphs": [
+      {
+        "path": "RigVMFunctionLibrary|Curl",
+        "role": "Function",
+        "function": {
+          "name": "Curl",
+          "category": "",
+          "keywords": "",
+          "description": "",
+          "isPublic": true,
+          "isPure": false,
+          "variables": [],
+          "pins": [
+            {
+              "name": "ExecuteContext",
+              "direction": "IO",
+              "type": "FRigVMExecuteContext",
+              "typeObject": "/Script/RigVM.RigVMExecuteContext",
+              "isArray": false,
+              "isExecute": true
+            },
+            {
+              "name": "Item",
+              "direction": "Input",
+              "type": "FRigElementKey",
+              "typeObject": "/Script/ControlRig.RigElementKey",
+              "isArray": false,
+              "value": {
+                "Type": "None",
+                "Name": "None"
+              }
+            },
+            {
+              "name": "Angle",
+              "direction": "Input",
+              "type": "double",
+              "typeObject": "",
+              "isArray": false,
+              "value": 0
+            }
+          ]
+        },
+        "nodes": [
+          {
+            "name": "Bend",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_OffsetTransformForItem",
+            "position": [
+              520,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecutePin",
+                "direction": "IO",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              },
+              {
+                "name": "Item",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false
+              },
+              {
+                "name": "OffsetTransform",
+                "direction": "Input",
+                "type": "FTransform",
+                "typeObject": "/Script/CoreUObject.Transform",
+                "isArray": false,
+                "value": {
+                  "Rotation": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0,
+                    "W": 1
+                  },
+                  "Translation": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  },
+                  "Scale3D": {
+                    "X": 1,
+                    "Y": 1,
+                    "Z": 1
+                  }
+                }
+              },
+              {
+                "name": "Weight",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 1
+              },
+              {
+                "name": "bPropagateToChildren",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": true
+              }
+            ]
+          },
+          {
+            "name": "Entry",
+            "kind": "FunctionEntry",
+            "type": "",
+            "position": [
+              -250,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecuteContext",
+                "direction": "Output",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              },
+              {
+                "name": "Item",
+                "direction": "Output",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false
+              },
+              {
+                "name": "Angle",
+                "direction": "Output",
+                "type": "double",
+                "typeObject": "",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "Return",
+            "kind": "FunctionReturn",
+            "type": "",
+            "position": [
+              250,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecuteContext",
+                "direction": "Input",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              }
+            ]
+          },
+          {
+            "name": "Turn",
+            "kind": "Unit",
+            "type": "/Script/RigVM.RigVMFunction_MathQuaternionFromAxisAndAngle",
+            "position": [
+              260,
+              0
+            ],
+            "pins": [
+              {
+                "name": "Axis",
+                "direction": "Input",
+                "type": "FVector",
+                "typeObject": "/Script/CoreUObject.Vector",
+                "isArray": false,
+                "value": {
+                  "X": 0,
+                  "Y": 1,
+                  "Z": 0
+                }
+              },
+              {
+                "name": "Angle",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false
+              },
+              {
+                "name": "Result",
+                "direction": "Output",
+                "type": "FQuat",
+                "typeObject": "/Script/CoreUObject.Quat",
+                "isArray": false
+              }
+            ]
+          }
+        ],
+        "links": [
+          [
+            "Bend.ExecutePin",
+            "Return.ExecuteContext"
+          ],
+          [
+            "Entry.Angle",
+            "Turn.Angle"
+          ],
+          [
+            "Entry.ExecuteContext",
+            "Bend.ExecutePin"
+          ],
+          [
+            "Entry.Item",
+            "Bend.Item"
+          ],
+          [
+            "Turn.Result",
+            "Bend.OffsetTransform.Rotation"
+          ]
+        ]
+      },
+      {
+        "path": "RigVMModel",
+        "role": "Event",
+        "nodes": [],
+        "links": []
+      }
+    ],
+    "modules": [],
+    "connections": [],
+    "types": [
+      {
+        "path": "/Script/ControlRig.ERigElementType",
+        "kind": "Enum",
+        "values": [
+          {
+            "name": "None",
+            "value": 0
+          },
+          {
+            "name": "Bone",
+            "value": 1
+          },
+          {
+            "name": "Null",
+            "value": 2
+          },
+          {
+            "name": "Space",
+            "value": 2
+          },
+          {
+            "name": "Control",
+            "value": 4
+          },
+          {
+            "name": "Curve",
+            "value": 8
+          },
+          {
+            "name": "Physics",
+            "value": 16
+          },
+          {
+            "name": "Reference",
+            "value": 32
+          },
+          {
+            "name": "Connector",
+            "value": 64
+          },
+          {
+            "name": "Socket",
+            "value": 128
+          },
+          {
+            "name": "All",
+            "value": 239
+          },
+          {
+            "name": "First",
+            "value": 1
+          },
+          {
+            "name": "Last",
+            "value": 128
+          },
+          {
+            "name": "ToResetAfterConstructionEvent",
+            "value": 141
+          },
+          {
+            "name": "TransformTypes",
+            "value": 167
+          },
+          {
+            "name": "ERigElementType_MAX",
+            "value": 240
+          }
+        ]
+      },
+      {
+        "path": "/Script/ControlRig.RigElementKey",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "Type",
+            "type": "ERigElementType",
+            "typeObject": "/Script/ControlRig.ERigElementType",
+            "isArray": false
+          },
+          {
+            "name": "Name",
+            "type": "FName",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/CoreUObject.Quat",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "X",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Y",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Z",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "W",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/CoreUObject.Transform",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "Rotation",
+            "type": "FQuat",
+            "typeObject": "/Script/CoreUObject.Quat",
+            "isArray": false
+          },
+          {
+            "name": "Translation",
+            "type": "FVector",
+            "typeObject": "/Script/CoreUObject.Vector",
+            "isArray": false
+          },
+          {
+            "name": "Scale3D",
+            "type": "FVector",
+            "typeObject": "/Script/CoreUObject.Vector",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/CoreUObject.Vector",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "X",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Y",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Z",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      }
+    ]
+  }
+}

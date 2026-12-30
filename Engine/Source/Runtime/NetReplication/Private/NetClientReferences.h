@@ -2,19 +2,13 @@
 
 #include "NetPartialReferences.h"
 #include "NetPlacedNames.h"
+#include "NetReferenceChecks.h"
 #include "NetTokenTable.h"
 
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetObjectOrigin.h>
 
-#include <Object/ObjectRegistry.h>
-
 namespace rocks::net {
-
-// 다음에 다시 하면 될 수 있는 오류다. 받은 값을 버리지 않는다.
-constexpr bool IsTransient(ErrorCode error) noexcept {
-    return error == ErrorCode::OutOfMemory || error == ErrorCode::Busy;
-}
 
 // 받았지만 쓰지 못한 까닭이다. 로그를 까닭마다 따로 묶는다.
 enum class NetApplyRejection : uint8 {

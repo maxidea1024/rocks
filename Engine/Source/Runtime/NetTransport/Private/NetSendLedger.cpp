@@ -1,6 +1,7 @@
 #include <NetTransport/NetSendLedger.h>
 
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <NetBase/NetMemory.h>
 
 namespace rocks::net {
@@ -18,7 +19,8 @@ NetSendLedger::NetSendLedger() noexcept : slots_(NetAllocator()), items_(NetAllo
 
 Result<void> NetSendLedger::TryInitialize(const NetSendLedgerDesc& desc) noexcept {
     if (desc.packetCapacity == 0 || desc.packetCapacity > LedgerMaxPackets ||
-        (desc.packetCapacity & (desc.packetCapacity - 1)) != 0 || desc.itemCapacity == 0) {
+        (desc.packetCapacity & (desc.packetCapacity - 1)) != 0 || desc.itemCapacity == 0 ||
+        desc.firstItems == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -26,7 +28,41 @@ Result<void> NetSendLedger::TryInitialize(const NetSendLedgerDesc& desc) noexcep
         return sized;
     }
 
-    return items_.TryResize(desc.itemCapacity);
+    itemCapacity_ = desc.itemCapacity;
+    return items_.TryResize(math::Min(desc.firstItems, desc.itemCapacity));
+}
+
+Result<void> NetSendLedger::TryGrowItems() noexcept {
+    const usize size = items_.Size();
+    if (size == itemCapacity_ || (itemEnd_ - itemBegin_) * 4 <= size) {
+        return Result<void>::Success();
+    }
+
+    Array<NetPacketItem> grown(NetAllocator());
+    if (auto sized = grown.TryResize(math::Min(size * 2, usize{itemCapacity_})); !sized) {
+        return sized;
+    }
+
+    // 결말이 없는 것만 처음부터 다시 놓는다. 한 패킷의 것은 이어져 있어야 하는데, 크기가 배수가
+    // 아니면 누적 위치를 그대로 쓸 수 없다.
+    uint64 end = 0;
+    for (uint64 number = oldest_; number < next_; ++number) {
+        Slot* slot = Find(number);
+        if (slot == nullptr || slot->state != SlotState::InFlight) {
+            continue;
+        }
+
+        const uint64 from = slot->firstItem % size;
+        slot->firstItem = end;
+        for (uint32 at = 0; at < slot->itemCount; ++at) {
+            grown[end++] = items_[from + at];
+        }
+    }
+
+    items_ = Move(grown);
+    itemBegin_ = 0;
+    itemEnd_ = end;
+    return Result<void>::Success();
 }
 
 bool NetSendLedger::CanSend(uint64 number, uint32 itemCount) const noexcept {

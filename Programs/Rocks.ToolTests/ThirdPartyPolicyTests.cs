@@ -306,19 +306,27 @@ internal static class ThirdPartyPolicyTests
         {
             // C++ mount 표(ShaderSourceTree.h)는 패키징 목록 EngineThirdPartyShaderSources와 같아야 한다. 맞는 표는 저장소 검사
             // (Policy.RepositoryThirdParty)가 본다. fixture에는 mount할 라이브러리가 없으므로 실패만 본다.
-            string packaged = EngineThirdPartyShaderSources.Directories[0];
-            string name = packaged.Split('/')[2];
-            foreach ((string label, string table) in new[]
+            // 표는 목록 전체로 만든다: 목록과 어긋나지 않아야 항목 검사(가상 루트 이름, 없는 디렉터리)만 실패한다.
+            static string Entry(string name, string directory) => $"{{\"/ThirdParty/{name}\", \"{directory}\"}}";
+            IReadOnlyList<string> packaged = EngineThirdPartyShaderSources.Directories;
+            string[] entries = [.. packaged.Select(directory => Entry(directory.Split('/')[2], directory))];
+            string fake = Entry("Fake", "Source/ThirdParty/Fake/fake-1.0");
+            foreach ((string label, string[] table, string message) in new[]
                      {
-                         ("missing entry", ""),
-                         ("other directory", "{\"/ThirdParty/Fake\", \"Source/ThirdParty/Fake/fake-1.0\"}"),
-                         ("extra entry", $"{{\"/ThirdParty/{name}\", \"{packaged}\"}}, {{\"/ThirdParty/Fake\", \"Source/ThirdParty/Fake/x\"}}"),
-                         ("virtual root of another library", $"{{\"/ThirdParty/Other\", \"{packaged}\"}}"),
-                         ("missing directory", $"{{\"/ThirdParty/{name}\", \"{packaged}\"}}")
+                         ("no entry", [], "must list the same directories"),
+                         ("missing last entry", entries[..^1], "must list the same directories"),
+                         ("other directory", [.. entries[..^1], fake], "must list the same directories"),
+                         ("extra entry", [.. entries, fake], "must list the same directories"),
+                         ("other order", [.. entries.Reverse()], "must list the same directories"),
+                         ("virtual root of another library", [.. entries[..^1], Entry("Other", packaged[^1])], "must mount a directory of the library"),
+                         ("missing directory", entries, "mounts a missing directory"),
+                         // 이어진 문자열로 나눈 경로도 합쳐 읽는다(목록과 같다고 보고 항목 검사까지 간다).
+                         ("missing directory in split literals", [.. entries.Select(entry => entry.Replace("Source/", "Source/\"\n    \"", StringComparison.Ordinal))],
+                             "mounts a missing directory")
                      })
             {
                 ExpectFailure("shader mount: " + label, fixture => fixture.Write(PolicyChecks.ShaderSourceTreeHeader,
-                    "inline constexpr EngineThirdPartyShaderDirectory EngineThirdPartyShaderDirectories[] = {" + table + "};\n"));
+                    "inline constexpr EngineThirdPartyShaderDirectory EngineThirdPartyShaderDirectories[] = {" + string.Join(", ", table) + "};\n"), message);
             }
         });
         suite.Add("Policy.ThirdPartyLicenses", () =>
@@ -920,13 +928,16 @@ internal static class ThirdPartyPolicyTests
         Verify.That(PolicyChecks.ThirdParty(fixture.Root).Count != 0, "third-party data defect escaped audit: " + label);
     }
 
-    private static void ExpectFailure(string label, Action<TemporaryDirectory> inject)
+    // message를 주면 그 문구가 든 실패가 있어야 한다(다른 이유로 실패한 것을 통과로 보지 않는다).
+    private static void ExpectFailure(string label, Action<TemporaryDirectory> inject, string message = "")
     {
         using TemporaryDirectory fixture = new();
         WriteFixture(fixture);
         NoFailures(PolicyChecks.ThirdParty(fixture.Root));
         inject(fixture);
-        Verify.That(PolicyChecks.ThirdParty(fixture.Root).Count != 0, "third-party defect escaped audit: " + label);
+        IReadOnlyList<CheckFailure> failures = PolicyChecks.ThirdParty(fixture.Root);
+        Verify.That(failures.Any(failure => failure.ToString().Contains(message, StringComparison.Ordinal)),
+            $"third-party defect escaped audit: {label} (reported: {string.Join("; ", failures)})");
     }
 
     private static string Replace(string text, string oldValue, string newValue)

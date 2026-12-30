@@ -61,6 +61,10 @@ constinit CVar<bool> SkipContentCheckVar =
         .Help("Let clients join whose levels and prefabs were cooked from other content, or whose "
               "content cannot be compared because it is not cooked. Objects placed in levels may "
               "then be missing or wrong. Applies to servers started afterwards.");
+constinit CVar<bool> LogRpcVar =
+    cvar::Var("net.debug.log_rpc", false)
+        .Help("Log every RPC this game calls, drops or runs, with its arguments. At most 200 lines "
+              "in a second; the rest are only counted.");
 #endif
 
 constexpr NetReplicationSettings Defaults{};
@@ -101,6 +105,127 @@ constinit CVar<int32> AssetWaitWarnVar =
         .Help("Milliseconds after which a client warns that a prefab the server spawned from is "
               "still loading.")
         .Range(0, 3'600'000)
+        .Clamp();
+constinit CVar<double> RpcRateVar =
+    cvar::Var("net.rpc.default_rate", Defaults.rpc.defaultRate)
+        .Help("Calls per second of a Server RPC that does not say its own NetRateLimit. A client "
+              "drops the calls beyond it; a server delays the reliable ones and drops the others.")
+        .Range(0.1, 100'000.0)
+        .Clamp();
+constinit CVar<int32> RpcBurstVar =
+    cvar::Var("net.rpc.default_burst", static_cast<int32>(Defaults.rpc.defaultBurst))
+        .Help("Calls of such an RPC that may come at once.")
+        .Range(1, 1'000'000)
+        .Clamp();
+constinit CVar<double> RpcMaxPerSecondVar =
+    cvar::Var("net.rpc.max_per_second", Defaults.rpc.maxPerSecond)
+        .Help("RPC calls per second that one client may send. Twice as many may come at once.")
+        .Range(1.0, 1'000'000.0)
+        .Clamp();
+constinit CVar<double> RpcMaxBytesVar =
+    cvar::Var("net.rpc.max_bytes_per_second", Defaults.rpc.maxBytesPerSecond)
+        .Help("Bytes of RPC calls per second that one client may send. Twice as many may come at "
+              "once.")
+        .Range(64.0, 100'000'000.0)
+        .Clamp();
+constinit CVar<double> RpcFloodFactorVar =
+    cvar::Var("net.rpc.flood_factor", Defaults.rpc.floodFactor)
+        .Help("A server removes a client that sends this many times more RPC calls than a limit "
+              "allows, two seconds in a row.")
+        .Range(1.0, 1000.0)
+        .Clamp();
+constinit CVar<int32> RpcMaxPendingBytesVar =
+    cvar::Var("net.rpc.max_pending_bytes", static_cast<int32>(Defaults.rpc.maxPendingBytes))
+        .Help("Bytes of reliable RPC calls that may wait for the other side. A connection that "
+              "needs more is closed.")
+        .Range(1024, 64 * 1024 * 1024)
+        .Clamp();
+constinit CVar<int32> RpcMaxLargeBytesVar =
+    cvar::Var("net.rpc.max_large_bytes", static_cast<int32>(Defaults.rpc.maxLargeBytes))
+        .Help("Bytes of arguments that one reliable RPC call may have. A call that does not fit in "
+              "a packet is sent as a message of its own. It may also use no more than half of "
+              "net.rpc.max_pending_bytes. 0 sends only the calls that fit in a packet.")
+        .Range(0, static_cast<int32>(NetRpcMaxLargeBytes))
+        .Clamp();
+constinit CVar<int32> RpcUnreliableLifeVar =
+    cvar::Var("net.rpc.unreliable_life_ms", static_cast<int32>(Defaults.rpc.unreliableLifeMs))
+        .Help("Milliseconds that an unreliable RPC call waits for room in a packet before it is "
+              "dropped. The first try is always made.")
+        .Range(0, 60'000)
+        .Clamp();
+constinit CVar<double> InterestCellSizeVar =
+    cvar::Var("net.interest.cell_size", Defaults.interest.cellSize)
+        .Help("Size in centimeters of the grid cells a server sorts replicated actors into. A "
+              "little more than the usual cull distance is best. It changes only the cost, not "
+              "who receives what.")
+        .Range(1'000.0, 1'000'000.0)
+        .Clamp();
+constinit CVar<int32> InterestRefineVar =
+    cvar::Var("net.interest.refine_ms", static_cast<int32>(Defaults.interest.refineMs))
+        .Help("Milliseconds between two full checks of which actors are near a player. Fast moves "
+              "and new actors are checked every send pass. 0 checks everything every pass.")
+        .Range(0, 1'000)
+        .Clamp();
+constinit CVar<int32> InterestLeaveDelayVar =
+    cvar::Var("net.interest.leave_delay_ms", static_cast<int32>(Defaults.interest.leaveDelayMs))
+        .Help("Milliseconds an actor stays on a client after it is no longer near. It keeps an "
+              "actor at the edge from being created again and again.")
+        .Range(0, 30'000)
+        .Clamp();
+constinit CVar<int32> InterestCellWaitVar =
+    cvar::Var("net.interest.cell_wait_ms", static_cast<int32>(Defaults.interest.cellWaitMs))
+        .Help("Milliseconds an actor that requires a loaded cell stays on a client while the "
+              "client loads a cell that the server has just added. 0 hides the actor until the "
+              "cell is loaded.")
+        .Range(0, 600'000)
+        .Clamp();
+constinit CVar<double> LodNearVar =
+    cvar::Var("net.lod.near", Defaults.send.nearShare)
+        .Help("Share of its cull distance up to which an actor is sent every "
+              "net.lod.near_interval ticks. 1 sends every actor that often.")
+        .Range(0.0, 1.0)
+        .Clamp();
+constinit CVar<double> LodMidVar =
+    cvar::Var("net.lod.mid", Defaults.send.midShare)
+        .Help(
+            "Share of its cull distance up to which an actor is sent every net.lod.mid_interval "
+            "ticks. Farther ones are sent every net.lod.far_interval ticks. Has no effect when it "
+            "is not above net.lod.near.")
+        .Range(0.0, 1.0)
+        .Clamp();
+constinit CVar<int32> LodNearIntervalVar =
+    cvar::Var("net.lod.near_interval", static_cast<int32>(Defaults.send.intervals[0]))
+        .Help("Server ticks between two updates of an actor that is near a player, or that every "
+              "client receives at any distance.")
+        .Range(1, 255)
+        .Clamp();
+constinit CVar<int32> LodMidIntervalVar =
+    cvar::Var("net.lod.mid_interval", static_cast<int32>(Defaults.send.intervals[1]))
+        .Help("Server ticks between two updates of an actor at a middle distance.")
+        .Range(1, 255)
+        .Clamp();
+constinit CVar<int32> LodFarIntervalVar =
+    cvar::Var("net.lod.far_interval", static_cast<int32>(Defaults.send.intervals[2]))
+        .Help("Server ticks between two updates of an actor that is far from a player.")
+        .Range(1, 255)
+        .Clamp();
+constinit CVar<double> PriorityCreateBoostVar =
+    cvar::Var("net.priority.create_boost", Defaults.send.createBoost)
+        .Help("How much earlier an actor that a client does not have yet is sent when the "
+              "bandwidth runs out. 1 treats it like the others.")
+        .Range(0.01, 100.0)
+        .Clamp();
+constinit CVar<double> PriorityRpcBoostVar =
+    cvar::Var("net.priority.rpc_boost", Defaults.send.rpcBoost)
+        .Help("How much earlier an actor with a reliable RPC is sent when the bandwidth runs out. "
+              "1 treats it like the others.")
+        .Range(0.01, 100.0)
+        .Clamp();
+constinit CVar<int32> PriorityStarveVar =
+    cvar::Var("net.priority.starve_ticks", static_cast<int32>(Defaults.send.starvePasses))
+        .Help("Server ticks after which an actor that waits to be sent moves ahead quickly. "
+              "net.priority.starved counts the actors that waited longer.")
+        .Range(1, 10'000)
         .Clamp();
 constinit CVar<bool> RecordGuardsVar =
     cvar::Var("net.debug.record_guards", false)
@@ -147,12 +272,25 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
         ConnectVar, StartTimeoutVar, ServerStartTimeoutVar, OverlayVar, MaxObjectsVar, MaxGroupsVar,
         MaxTokensVar, SkipUntouchedVar, MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar,
         ChecksumVar, VerifyDirtyVar, WarnClientWriteVar, LogApplyVar, FieldStatsVar);
+    if (registered) {
+        registered = context.Register(RpcRateVar, RpcBurstVar, RpcMaxPerSecondVar, RpcMaxBytesVar,
+                                      RpcFloodFactorVar, RpcMaxPendingBytesVar, RpcMaxLargeBytesVar,
+                                      RpcUnreliableLifeVar, InterestCellSizeVar, InterestRefineVar,
+                                      InterestLeaveDelayVar, InterestCellWaitVar);
+    }
+
+    if (registered) {
+        registered = context.Register(LodNearVar, LodMidVar, LodNearIntervalVar, LodMidIntervalVar,
+                                      LodFarIntervalVar, PriorityCreateBoostVar,
+                                      PriorityRpcBoostVar, PriorityStarveVar);
+    }
+
     if (!registered) {
         return registered;
     }
 
 #if !ROCKS_BUILD_RELEASE
-    if (auto development = context.Register(SkipContentCheckVar); !development) {
+    if (auto development = context.Register(SkipContentCheckVar, LogRpcVar); !development) {
         return development;
     }
 #endif
@@ -212,6 +350,9 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.verifyDirty = static_cast<uint32>(VerifyDirtyVar.Get());
     settings.warnClientWrites = WarnClientWriteVar.Get();
     settings.logApply = LogApplyVar.Get();
+#if !ROCKS_BUILD_RELEASE
+    settings.logRpc = LogRpcVar.Get();
+#endif
     settings.fieldStats = FieldStatsVar.Get();
     settings.maxObjects = static_cast<uint32>(MaxObjectsVar.Get());
     settings.maxGroups = static_cast<uint32>(MaxGroupsVar.Get());
@@ -219,6 +360,26 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.skipUntouched = SkipUntouchedVar.Get();
     settings.maxNewNames = static_cast<uint32>(MaxNewNamesVar.Get());
     settings.assetWaitWarnMs = static_cast<uint32>(AssetWaitWarnVar.Get());
+    settings.interest.cellSize = InterestCellSizeVar.Get();
+    settings.interest.refineMs = static_cast<uint32>(InterestRefineVar.Get());
+    settings.interest.leaveDelayMs = static_cast<uint32>(InterestLeaveDelayVar.Get());
+    settings.interest.cellWaitMs = static_cast<uint32>(InterestCellWaitVar.Get());
+    settings.send.nearShare = LodNearVar.Get();
+    settings.send.midShare = LodMidVar.Get();
+    settings.send.intervals[0] = static_cast<uint8>(LodNearIntervalVar.Get());
+    settings.send.intervals[1] = static_cast<uint8>(LodMidIntervalVar.Get());
+    settings.send.intervals[2] = static_cast<uint8>(LodFarIntervalVar.Get());
+    settings.send.createBoost = PriorityCreateBoostVar.Get();
+    settings.send.rpcBoost = PriorityRpcBoostVar.Get();
+    settings.send.starvePasses = static_cast<uint32>(PriorityStarveVar.Get());
+    settings.rpc.defaultRate = RpcRateVar.Get();
+    settings.rpc.defaultBurst = static_cast<uint32>(RpcBurstVar.Get());
+    settings.rpc.maxPerSecond = RpcMaxPerSecondVar.Get();
+    settings.rpc.maxBytesPerSecond = RpcMaxBytesVar.Get();
+    settings.rpc.floodFactor = RpcFloodFactorVar.Get();
+    settings.rpc.maxPendingBytes = static_cast<uint32>(RpcMaxPendingBytesVar.Get());
+    settings.rpc.maxLargeBytes = static_cast<uint32>(RpcMaxLargeBytesVar.Get());
+    settings.rpc.unreliableLifeMs = static_cast<uint32>(RpcUnreliableLifeVar.Get());
     return settings;
 }
 

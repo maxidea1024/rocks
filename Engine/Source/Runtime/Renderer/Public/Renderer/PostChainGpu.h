@@ -409,6 +409,7 @@ struct PostChainInputs {
     float nearPlane = 0.0f;
     Vec2 tanHalfFov;
     float upscalerSharpness = 0.0f;
+    DlssModel dlssModel = DlssModel::Auto;
     GraphTexture preTranslucencyColor{};
     // 업스케일러가 합성할 DOF 뒤 별도 반투명(54.3절 TS3 — UpscaleInputs와 같은 뜻)이다.
     // temporalAdapter가 있는 view만 준다.

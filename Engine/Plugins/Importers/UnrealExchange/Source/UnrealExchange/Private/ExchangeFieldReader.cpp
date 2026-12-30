@@ -156,9 +156,9 @@ Result<void> ExchangeFieldReader::ReadName(JsonValue value, const ExchangeField&
 
     auto interned = context_.names.TryIntern(text);
     if (!interned) {
-        return interned.Error() == ErrorCode::OutOfMemory
-                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
-                   : CorruptField(field);
+        return interned.Error() == ErrorCode::InvalidArgument
+                   ? CorruptField(field)
+                   : Result<void>::Failure(interned.Error());
     }
 
     *static_cast<Name*>(field.value_) = interned.Value();

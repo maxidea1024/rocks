@@ -591,6 +591,27 @@ bool ConfigContext::CheatsAllowed(cvar::CVarScopeId scope) const noexcept {
     return detail::SnapshotCheatsAllowed(current.Get(), scope.value);
 }
 
+bool ConfigContext::HasCheatFlag(StringView name) const noexcept {
+    const ConfigState* state = state_.Get();
+    if (state == nullptr) {
+        return false;
+    }
+
+    if (platform::CurrentThreadId() != state->owner) {
+        platform::Fatal("ConfigContext::HasCheatFlag called from a thread other than the context "
+                        "owner");
+    }
+
+    const cvar::detail::VarDefinition* definition = nullptr;
+    if (const usize setting = state->FindSetting(name); setting != IndexNone) {
+        definition = state->settings[setting]->definition;
+    } else if (const usize command = state->FindCommand(name); command != IndexNone) {
+        definition = state->commands[command]->definition;
+    }
+
+    return definition != nullptr && cvar::HasFlag(definition->flags, cvar::VarFlags::Cheat);
+}
+
 Result<cvar::Index>
 ConfigContext::RegisterDynamic(const DynamicVarDefinition& definition) noexcept {
     ConfigState* state = state_.Get();

@@ -136,9 +136,9 @@ usize NetHandshakeServer::WriteCookieReply(const NetAddress& address, Span<const
     return NetCookieReplyBytes;
 }
 
-usize NetHandshakeServer::Screen(Span<const uint8> hello, usize expectedBytes,
-                                 const NetAddress& address, uint64 nowNs, NetStatBlock& stats,
-                                 Span<uint8> reply, NetHalfOpen*& accepted) noexcept {
+usize NetHandshakeServer::Screen(Span<const uint8> hello, const NetAddress& address, uint64 nowNs,
+                                 NetStatBlock& stats, Span<uint8> reply,
+                                 NetHalfOpen*& accepted) noexcept {
     if (nowNs >= windowStartNs_ + HandshakeWindowNs) {
         // 한 구간을 통째로 건너뛰었으면 지난 1초는 비어 있었다.
         previousWindowCount_ = nowNs < windowStartNs_ + HandshakeWindowNs * 2 ? windowCount_ : 0;
@@ -147,7 +147,7 @@ usize NetHandshakeServer::Screen(Span<const uint8> hello, usize expectedBytes,
         windowStartNs_ = nowNs;
     }
 
-    if (hello.Size() != expectedBytes || hello.Size() < NetHelloContentBytes ||
+    if (hello.Size() != NetMaxDatagramBytes ||
         !IsZero(Span<const uint8>(hello.Data() + NetHelloContentBytes,
                                   hello.Size() - NetHelloContentBytes))) {
         stats.Add(StatHandshakeDroppedFormat);

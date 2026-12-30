@@ -357,6 +357,45 @@ TEST(Renderer_LensFlareBlurConstants) {
     CHECK(Equal(constants.flareBlurShape, 16.0f, 2.0f, 0.25f / 256.0f, 2.0f));
     constants = render::MakeLensFlareBlurConstants(lens, IntVec2(10, 10), bokeh);
     CHECK(Equal(constants.flareBlurShape, 0.4f, 2.0f, 0.25f, 6.0f));
+    CHECK(constants.flareBlurSize.z == 1 && constants.flareBlurSize.w == 10);
+}
+
+// 보케가 크면 texel을 칸으로 묶는다. 묶지 않는 폭의 경계, 나누어떨어지지 않는 크기, 0과 음수 폭을
+// 본다.
+TEST(Renderer_LensFlareCells) {
+    CHECK(render::LensFlareCellSize(0.0f) == 1);
+    CHECK(render::LensFlareCellSize(-5.0f) == 1);
+    CHECK(render::LensFlareCellSize(23.9f) == 1);
+    CHECK(render::LensFlareCellSize(24.0f) == 2);
+    CHECK(render::LensFlareCellSize(137.6f) == 11);
+    CHECK(render::LensFlareCellCount(IntVec2(1720, 720), 1) == IntVec2(1720, 720));
+    CHECK(render::LensFlareCellCount(IntVec2(1720, 720), 11) == IntVec2(157, 66));
+    CHECK(render::LensFlareCellCount(IntVec2(3, 2), 11) == IntVec2(1, 1));
+
+    render::PostLensSettings lens;
+    lens.lensFlareBokehSize = 8.0f;
+    const render::PostLensTexture bokeh = TextureOf(IntVec2(64, 64), 7);
+    const render::LensFlareBlurConstants constants =
+        render::MakeLensFlareBlurConstants(lens, IntVec2(1720, 720), bokeh);
+    CHECK(constants.flareBlurSize.z == 11 && constants.flareBlurSize.w == 157);
+}
+
+// 화면 전체가 문턱을 넘어도 그리는 픽셀(칸 수 × 보케 넓이)은 입력 넓이의 정해진 배수 안이다.
+// 해상도가 커져도 배수가 늘지 않아야 한다(터널을 나오는 프레임이 멈추던 결함, 개정 838).
+TEST(Renderer_LensFlareFillIsBounded) {
+    constexpr IntVec2 Sizes[] = {IntVec2(320, 180),  IntVec2(640, 360),   IntVec2(960, 540),
+                                 IntVec2(1720, 720), IntVec2(1920, 1080), IntVec2(3840, 2160)};
+    for (const IntVec2 size : Sizes) {
+        for (float percent = 1.0f; percent <= 32.0f; percent += 1.0f) {
+            const double width = percent * 0.01 * size.x;
+            const IntVec2 cells = render::LensFlareCellCount(
+                size, render::LensFlareCellSize(static_cast<float>(width)));
+            const double fill = static_cast<double>(cells.x) * cells.y * width * width;
+            const double area = static_cast<double>(size.x) * size.y;
+            // 묶기 직전(폭 24)이 24² = 576배로 가장 크다. 끝 칸의 몫으로 조금 더 준다.
+            CHECK(fill <= area * 640.0);
+        }
+    }
 }
 
 // 상의 크기는 자리 0.5에서 0이고 양쪽으로 커진다. 0.5보다 작으면 뒤집히고, 0.5면 그리지 않는다.

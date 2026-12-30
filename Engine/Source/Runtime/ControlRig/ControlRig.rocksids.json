@@ -1,0 +1,2028 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::connectors",
+      "id": "4babf388b4e740e893781eb28c637ec2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::controls",
+      "id": "74b46fb64c1a4899902d0214cd60da63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::document",
+      "id": "3a4441c0610a4bed9e290f8b61832608",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::elements",
+      "id": "6ac9467e64f248cebabd5286b4d00a4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::layout",
+      "id": "f4af798ad0b04aeb996697c7cf1ea33d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::modules",
+      "id": "6dc2cb9f9ccf4a0b9295959cf9a5196a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::previewMesh",
+      "id": "e4b1a26d7d0345a2a8f57fd76c8a9a42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::program",
+      "id": "a5b4e7b9d1ed4d0183677c4cb36d8b03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::skeletonSource",
+      "id": "9d3e6c9295684068ac92d141ca5bfcb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::variables",
+      "id": "77418224c7684dcfb3f7dd1303f93409",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::description",
+      "id": "11ffe4cc041444258676fff7a0c97fd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::isAfterConstruction",
+      "id": "02d4040fa3a64dac9c4117bf83e0ead2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::isArray",
+      "id": "f9417372a0dc4b74aab8c3b15333d3a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::isOptional",
+      "id": "6474d26ee8824d21bf3e12cfb03f6a08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::isPrimary",
+      "id": "30d8a9ac5dbc42ee9cc14732fb6aef39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::name",
+      "id": "63b03adb7e144a5c9969bd23310d07aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::previewTargets",
+      "id": "69cc7f80cf674fd7b150881f60f5d51c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnector::rules",
+      "id": "6a1c002114044d11a8e7d01c5a2e5052",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::elementKind",
+      "id": "62c976a061a24829be5c5fa935e48047",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::kind",
+      "id": "bf1ecf68f3424c2f9e7d1b8c5526ae1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::maximum",
+      "id": "9564571d5fc44e6293d0db2d13d95cbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::minimum",
+      "id": "b33fb38d601045cd89c6ac4e9d4e047c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::parent",
+      "id": "c95d9dcb59814fd4be07ea4720bbec74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigConnectorRule::tag",
+      "id": "b11ae4af489d4cfd96c12776977fa689",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::isShapeVisible",
+      "id": "24b310de65c14b5f921e6fd4d3722227",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::limits",
+      "id": "cf423c5a286945078be15046ae05ba8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::name",
+      "id": "9de1d62d980b4501b8fa54282fb36817",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::primaryAxis",
+      "id": "ea8e72e47a274b60a55275ac77245100",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::role",
+      "id": "730f1542b9504175b676420fef821cc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::rotationOrder",
+      "id": "4d566c3908a7428595ff145b83e28799",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::shapeColor",
+      "id": "b9704fb7a38e49e0aa985884b572906d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::shapeName",
+      "id": "f04c0a51bd6e44888ec33baf504cf10b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::shapeTransform",
+      "id": "4209e63f9cc549ffab8d47800bf21b75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::type",
+      "id": "0a3c502507054ec39222d31e6dca72dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::value",
+      "id": "a3efb663de5b44fda34566f5e5de4ccc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::isFromSkeleton",
+      "id": "5ed6132d4cfe4bfea3d6bf16b6ccc0b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::kind",
+      "id": "fcd1ee5e0e314bbd9438876822cac6f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::metadata",
+      "id": "a50b9936b9e44e6ab06cdb19697418f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::name",
+      "id": "b12bad678aa84f5b9e8e75871ac59503",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::parents",
+      "id": "78c45ae8e15c4a4a81ae32497cbf1d8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::tags",
+      "id": "8edc1ec1594842c1b878c86bc7bdf989",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::transform",
+      "id": "ee15b5f6f6b44b28b844054b140db72e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLimit::hasMaximum",
+      "id": "0c4095c54fa5495bb99f8bd2c89feca1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLimit::hasMinimum",
+      "id": "e349818650dc46eeb6095e875a221312",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLimit::maximum",
+      "id": "dc006abb4c554cc4b529b4c6ff35c26f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLimit::minimum",
+      "id": "685ffc23b2e14e10a51b5babc8ffd9ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMetadata::isArray",
+      "id": "b4fb11bb30094c29ac9e2a9ff63b54c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMetadata::name",
+      "id": "cef2ccc3e6854850aa1995353e64da9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMetadata::type",
+      "id": "971cbd670b9f48a7a75082d404a71c88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMetadata::value",
+      "id": "51eccb53e3534623872bfffe48e27ad9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleBinding::sourceModule",
+      "id": "c81e3a776917453abde07a76f4d47a3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleBinding::sourceVariable",
+      "id": "eecca3e205c244e9b4be2e9f54b5eb07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleBinding::variable",
+      "id": "0edc111b58e34c47a6882c8d0284fca8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleConnection::connector",
+      "id": "9ca89122c7964c4ea742571cc2df1a8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleConnection::targets",
+      "id": "304a5b20bbe3454a920a0913a35b2891",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::bindings",
+      "id": "45e62b98f57c4a2f8666d1ef0fffacda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::connections",
+      "id": "ed703a0ef5db4c9d9bee376a8144e063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::name",
+      "id": "bda847941d294ff6949f7c9b56981203",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::parent",
+      "id": "9902501005d34b49a9a3f60a35cace03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::rig",
+      "id": "c4b7483a5a1645d6ac463598c0f22dbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleEntry::values",
+      "id": "aa2f4d83c3904ffdb249eaaa55f7adc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleValue::enumType",
+      "id": "07496220f7d64615831dfd8bbe35e200",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleValue::isArray",
+      "id": "49302bb8088a49fc82fe3aa8a20d5974",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleValue::type",
+      "id": "35235ff1adc041d28cd86cbc668d138c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleValue::value",
+      "id": "67b2dad87d9b48d5911752035d8c9142",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigModuleValue::variable",
+      "id": "972a33af120a40c6848f12d2bc6d0bb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigParent::kind",
+      "id": "2abab444076f47b191b6878dcc103698",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigParent::name",
+      "id": "0e5b27cb7f2a4e9f9c6e460e758ef933",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigParent::weight",
+      "id": "161dac767f294cec90714ce6793b54a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigTarget::kind",
+      "id": "637ac9671abe486682da8e7d29d68958",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigTarget::name",
+      "id": "80a1f5f81b5c4730baa95e20dfb634d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigValue::names",
+      "id": "5f11b42de0b4468bb0c24ebf6babff19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigValue::numbers",
+      "id": "b5877fe78ae44125942afd43963efda8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::defaultValue",
+      "id": "735a66ddfa644f7eb793c180c8bfb7fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::enumType",
+      "id": "055c09a0ac52458faaf99f8f774fa4b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::isArray",
+      "id": "fb128c719d9d43d2ad673f1a46afe77a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::isPublic",
+      "id": "599ff7e9264b4fbbb334608a9a582982",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::name",
+      "id": "ea7aa46b52b14dcaa2b0d25e10cc192d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::tooltip",
+      "id": "22776b0694524592939d495b1ee32a8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::type",
+      "id": "d8dd818c5e70408685d979147eca9c67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::hasMaximum",
+      "id": "ea9b94b89d6c437aa09cbaf19a70e405",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::hasMinimum",
+      "id": "af4ffb3cadd241f8b2f6961d4dc4a04b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::primaryAxis",
+      "id": "0672b979c01945578e4a24ecafae9e9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::role",
+      "id": "321b866028f74a67ad7d4ee1e82ebd4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::rotationOrder",
+      "id": "0f419f2eacd44b14a9b796d1c95a67f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAddControlProperties::type",
+      "id": "13cbe30c9fc2440c85d789f2b1cd51e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimConstraintProperties::followsX",
+      "id": "7650d618ed0d477caaade51e3896cbde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimConstraintProperties::followsY",
+      "id": "fd66c83ab3bd4f609cad41596e93c735",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimConstraintProperties::followsZ",
+      "id": "6fb8d3f4cd6045c4bbf8a1010f627ea7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimConstraintProperties::isUpInSpace",
+      "id": "0ccf6c22fc234047acef46ddccd48c7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimConstraintProperties::keepsOffset",
+      "id": "d9b96988ee8641f79213613cc6756f72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimConstraintProperties::rotationOrder",
+      "id": "566bc85378474f79b4dd5d45f0a27491",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimConstraintProperties::upKind",
+      "id": "3c8e04e0340b4ecba15e537d225f94ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimProperties::isTargetInSpace",
+      "id": "69088058853d4ef7a2c26427f276bdc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimProperties::isUpInSpace",
+      "id": "8c42954be3fc44c3a15cb0b096fbf190",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimProperties::targetKind",
+      "id": "32efcd82d6604e77ac2d487431fa8643",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAimProperties::upKind",
+      "id": "e01f541811f046f1b566a00ccd248236",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAlphaInterpolateProperties::clampsResult",
+      "id": "42a45e68bf604e5182a449ef3e0336ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAlphaInterpolateProperties::interpolatesResult",
+      "id": "8663247723284b72b5eaf4eb2207969a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAlphaInterpolateProperties::mapsRange",
+      "id": "d4185460475b4d64b437175e95e6d8bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAttributeProperties::type",
+      "id": "9d68b3cdce974e29bfe36f0ef2e4f31a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigChainReachProperties::isTargetInSpace",
+      "id": "3047cc5f6eae4f30956a507f4e07cb3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigChainReachProperties::targetKind",
+      "id": "45781500608f4f22be25d23f5a53ec20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigChainWaveProperties::curve",
+      "id": "f93a95bfec4d4a8a8d705914dd4f25a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigChainWaveProperties::rotationOrder",
+      "id": "42ca1f3440fe47518a80b07fde28e3ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigCollisionTraceProperties::filter",
+      "id": "e8276a6e1c0d4f69ba07bae3fdb5c21e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigCollisionTraceProperties::traceComplex",
+      "id": "f69fec9bd00d47ac8ad801904d296c5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigConnectionProperties::skipsSocket",
+      "id": "2571d41bb8794549b25d089d89f22b0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigConstraintProperties::followsX",
+      "id": "9acfb915774047458da2b1f1ab1bc379",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigConstraintProperties::followsY",
+      "id": "3b52daa5fdcb487db2cc7b7db3d674a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigConstraintProperties::followsZ",
+      "id": "099d7d15fcc440998cc9678643839add",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigConstraintProperties::keepsOffset",
+      "id": "1a351e76394e46c78358f20e048f1c36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigControlValueProperties::type",
+      "id": "b572cbf12a7640e193ebe00fe003027c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigCurveProperties::curve",
+      "id": "b223a61c121447538fbecd0dd5ed715f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFitChainProperties::alignment",
+      "id": "8256325128914dda8fb0a561e0738956",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFitChainProperties::isPoleInSpace",
+      "id": "1330ea18d96047bcb385e7c186a55ac4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFitChainProperties::poleKind",
+      "id": "5020b729bef04afd85176a16863970aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::allowsStretch",
+      "id": "c89607cdddd347f0bed0eb3845f5b8f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::bones",
+      "id": "38849633b69641d682073a77ea599080",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::excludedBones",
+      "id": "9c41d4d556e341be8b91942568a96140",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::goals",
+      "id": "104df731975c44fb80a16eb6c383c3a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::iterations",
+      "id": "2cb3e953dd434e238118c9caa5c3ca06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::massMultiplier",
+      "id": "00f1498a03b6467a800de9a408b0de04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::maxAngle",
+      "id": "878a336985504d15b5c26c413993afc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::overRelaxation",
+      "id": "432439326fad4782be8a507f4f598235",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::pullChainAlpha",
+      "id": "21ec9389c9604451bfc8010a7e2ed4b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::rootBehavior",
+      "id": "bf7060e1e93c4a8a9ff25a40618a475a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::rootPrePull",
+      "id": "1658ded762a14b388fa0a87707c85d00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::subIterations",
+      "id": "0338956265a0464b817e25cee9881e6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigItemHarmonicsProperties::rotationOrder",
+      "id": "5ed57e19c3044e8ebffd6ca9d6b7d113",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigItemScopeProperties::isWholeRig",
+      "id": "37674c7306b944b8b75403186b82f05d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMakeSplineProperties::frames",
+      "id": "f67fd2bbb9e04bf4b0e7bda0b212b75e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMakeSplineProperties::isClosed",
+      "id": "1a92de3338d143aaa143f14ab7604334",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMakeSplineProperties::limitsLength",
+      "id": "5f48458c2c7b486e8f8c8a863c85c8b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMakeSplineProperties::pointType",
+      "id": "16f7e67b093745a0a9475882d7098622",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMakeSplineProperties::splineType",
+      "id": "065547ce9994423c92a00ee00a6db9f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMetadataProperties::scope",
+      "id": "ba94c88d83fc4d15a46e3d2c5b8ca7f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMetadataProperties::type",
+      "id": "87ab9aaebae046d091febd9041d3915b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMetadataScopeProperties::scope",
+      "id": "bc3d5ccaf3ab4e5b99f77f44ae890b58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigModifyTransformsProperties::mode",
+      "id": "815ecedc64d04955945618769f711818",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigModuleLevelProperties::module",
+      "id": "c198aebc63c74112b6cbe6ff4549051d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigModuleMetadataProperties::module",
+      "id": "6433f3ba169c41528a446666b2cb8d66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigModuleMetadataProperties::type",
+      "id": "e29675b0574145b480d6acb29b7a42a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigNoiseProperties::type",
+      "id": "164384d41c8342ff8e9264c75224e0b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::followsRotationX",
+      "id": "3fb0585b9697496a921c02b8db93bb4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::followsRotationY",
+      "id": "cea9c9cf68d34e2abfa0198bc43066c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::followsRotationZ",
+      "id": "0ba874fc918a423280acde9509691df9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::followsScaleX",
+      "id": "8b491830b341450da099d418a95583d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::followsScaleY",
+      "id": "819df356ff8d4c3983cae036b42fc13b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::followsScaleZ",
+      "id": "fe69e6bf765c4a6ea8d77d44a2fd3eee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::followsTranslationX",
+      "id": "5701e4045a384f2daa022fbd259d2084",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::followsTranslationY",
+      "id": "223177434f064cc3a704be16aac49810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::followsTranslationZ",
+      "id": "54b1f3d2fbca42e1a8fa2c95eb5b1316",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::keepsOffset",
+      "id": "c4e8c6805c92441db903fe958f9a60cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::rotationMix",
+      "id": "610f2d2a81ca4e77bd2b9f174fa397aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentConstraintProperties::rotationOrder",
+      "id": "56d059f593c6422aba21156efdff3c55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentTargetProperties::target",
+      "id": "1966fa38e40748a19efb874ffeaaf095",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentWeightProperties::isPerComponent",
+      "id": "0e63c1a3f0a341e5985bb36ada00a122",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigPinCountProperties::count",
+      "id": "7a18c1fa83c74d66a680992994402cb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigPointsFromChainProperties::isClosed",
+      "id": "57fc50a7b85f4cceaaa108b428155342",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigPoseReaderProperties::isInSpace",
+      "id": "08c3a48a3385437587566dc4053c87f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRandomProperties::type",
+      "id": "6935382850624272ad281c796fca9246",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRbfInterpolateProperties::inputType",
+      "id": "11f9b17dd33343a2a015a081000c35f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRbfInterpolateProperties::kernel",
+      "id": "b390e0f5f1394e538b5c442fb2a9aa45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRbfInterpolateProperties::rotationDistance",
+      "id": "d1f784963cab41b18fb3c4b33d1ed783",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRbfInterpolateProperties::vectorDistance",
+      "id": "a89295b108c74a1685c0feb0a2a906a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRotationConstraintProperties::followsX",
+      "id": "355625ef0bff49ab8893942ce3e42f7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRotationConstraintProperties::followsY",
+      "id": "693dcd6b151747faa1c350bf1ae69586",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRotationConstraintProperties::followsZ",
+      "id": "e6fc32e29b464376a241fdce32119c25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRotationConstraintProperties::keepsOffset",
+      "id": "98bc64bce7ae49f28a5f41d0dfa164a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRotationConstraintProperties::rotationMix",
+      "id": "6ceb9363b3944d80bf28498c85e55468",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRotationConstraintProperties::rotationOrder",
+      "id": "2945050954ba476eaf808de43e3dfba4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRotationMixProperties::rotationMix",
+      "id": "80f9a23d92924eacae76a51c01c9fd23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSampleProperties::maximumSeconds",
+      "id": "f431bb4e31514bbfba43f783a5181503",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSampleProperties::samples",
+      "id": "6a922875941947fc8d2233177562c2c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSampleSplineProperties::ratioBy",
+      "id": "814ddfaf55174874b36692370b0d2460",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSampleSplineProperties::upKind",
+      "id": "91e24450fcea4d3db5649503a6d8bab5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpaceValueProperties::type",
+      "id": "dd154d340dd1410babd2d633608fb96c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSplineConstraintProperties::alignment",
+      "id": "0de5c5d589d04ac99b6f980ac5cec2fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSplineConstraintProperties::ratioBy",
+      "id": "30a1cf45573648359957cca273769e18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkOverTimeProperties::isPoleInSpace",
+      "id": "b149b91283124d81b8055937ab994746",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkOverTimeProperties::keepsLengths",
+      "id": "91aeda2db0914d34b52a61ca3e0f9f94",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkOverTimeProperties::poleKind",
+      "id": "8ae8b5f9239d4946b9195dd81e7ccebd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkProperties::isPoleInSpace",
+      "id": "bc7a49a01023442b83d8d6a0e7672b02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkProperties::iterations",
+      "id": "dc8a34f9edd44a5aad073ee5e1b3a90f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkProperties::keepsLengths",
+      "id": "eb2bfc998c9849d6b1f1d6a60d2e560f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkProperties::poleKind",
+      "id": "346f3af0b53d485eaf638f286b1c116e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringInterpolateProperties::usesCurrent",
+      "id": "f210f87845574855a01816ce66dac91e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneIkProperties::allowsStretch",
+      "id": "55165c3dc1754efb8f0bc149da77cbd6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneIkProperties::hasEnd",
+      "id": "911db1eda5f246e786af72034270b74c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneIkProperties::isPoleInSpace",
+      "id": "d886a1b4ceae44efa839b71aa2022cde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneIkProperties::poleKind",
+      "id": "2351bb56f0574002b90e6305a7330358",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneMathProperties::allowsStretch",
+      "id": "4065298192194a548638dbb032a32471",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneMathProperties::isPoleInSpace",
+      "id": "1d633eb1ca164e249dc8bcaba127311a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneMathProperties::poleKind",
+      "id": "2e10bdd40812484b89d41db7ccc6a2d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRig",
+      "id": "a854d77c5a2442cda00db35e0f3e410a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigConnector",
+      "id": "7531cc0e260348be8333a05a3870f871",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigConnectorRule",
+      "id": "5d16d28543c24e76be870009b4bd5caf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigConnectorRuleKind",
+      "id": "8b4e903ab0864622b371b44ba42fc719",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigControl",
+      "id": "d46839a91f56459b81ddcac2e540ad3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigElement",
+      "id": "181be96211d7440590a982f3a45d9c4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigLimit",
+      "id": "0b1ff28c03e84f8cbb4a007cde9603fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigMetadata",
+      "id": "7d0a687ad08c48589d3eafa08e76eabd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigModuleBinding",
+      "id": "2f0c4bc98edf4484bc71e72eed9737a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigModuleConnection",
+      "id": "2a51ef9736f54d3499adeca118b8a44c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigModuleEntry",
+      "id": "d4a5735cd4c0487da68ed32d3286bf25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigModuleValue",
+      "id": "2d32f70532234a92bca12395631067c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigParent",
+      "id": "e9b00dc4fbc1459e902e7293dce12aa0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigTarget",
+      "id": "b33e49a1986f47758d099b92203013ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigValue",
+      "id": "c9353dc1c4a84b9ebfec06d9fd903a4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigVariable",
+      "id": "56982c61ba1c4653875c73b3cf276d8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigAddControlProperties",
+      "id": "6cae82392a304767a36042b409ae9349",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigAimConstraintProperties",
+      "id": "09eff63b04da404ba13b574eb7c60b33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigAimProperties",
+      "id": "dbba85c9655b41c8a76d2f0b1a1a37b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigAlphaInterpolateProperties",
+      "id": "82d20ca046bd4f35a26edf009f2c6652",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigAttributeProperties",
+      "id": "5f8864ed610b455daaec488b6da0686e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigAttributeType",
+      "id": "872ab5ed85ed4569a7b844cf71d45ff2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigAxis",
+      "id": "5c18e555e2634b64912921d339c15557",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigChainAlignment",
+      "id": "0745006b3ecd462b9791186c4fa159a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigChainReachProperties",
+      "id": "2f3ebcd8876e4bb9af041eb7fc09e488",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigChainWaveProperties",
+      "id": "9774f5d28c874e16802dd0bad41fa65a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigClampShape",
+      "id": "65e7f62e1f234ccfa07ea127fa63169d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigCollisionTraceProperties",
+      "id": "009d25efdc3e4029a3de6c7f7561befb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigConnectionProperties",
+      "id": "831cd5fbf5f9460097e9c403fef05a21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigConstraintProperties",
+      "id": "33369c5877484ecfb9dcb34270b97cf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigControlAxis",
+      "id": "c1c1309325f64904812f189d2a6bf7ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigControlRole",
+      "id": "f8abb1e50fdf4660b90418ca03e99a3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigControlType",
+      "id": "de7504d9ad9144bfb3bfd1a7c0b07a8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigControlValueProperties",
+      "id": "94ae2a543bad4c8c8dd8eb4904a66810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigControlValueType",
+      "id": "0b9df81c07ca47e1834fec8988ec0e8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigCurveProperties",
+      "id": "57382fbf93a14b768eac58367db22417",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigEaseType",
+      "id": "29bf7b8958c849979870bc8793e988bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigElementFilter",
+      "id": "fc1a8e49baf8405a8b86d08f745c2131",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigElementKind",
+      "id": "e5bc8d32a2c246858f3df7a58a1a2063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigFitChainProperties",
+      "id": "56903d60d6364200bb6f31b84de5758f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigFullBodyIkProperties",
+      "id": "b0c7640249844c01b250b692921d6ba3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigItemHarmonicsProperties",
+      "id": "710e5be0ddc24731821c412f6bc99511",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigItemScopeProperties",
+      "id": "c8314c28118e4106975b66504d04a833",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigMakeSplineProperties",
+      "id": "3c4701ad89b14614a9ecec3cd240010e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigMathConstant",
+      "id": "dbb8777bb0564678b4011067e0fa4a21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigMetadataProperties",
+      "id": "51c253974dc94dc29ab666e50e9aa100",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigMetadataScope",
+      "id": "661434624aa24d0382a1ea1623d42e8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigMetadataScopeProperties",
+      "id": "59748333aa3c4da1bf0ed66cee56e1a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigMetadataType",
+      "id": "ab6fe82eb04f4c34a21699999cb86298",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigModifyMode",
+      "id": "3ab2e4e2e7714cc187feb495ab557b6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigModifyTransformsProperties",
+      "id": "2c59a490ac86420dbba49ec4eb79009a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigModuleLevel",
+      "id": "dbc54b7075fe47de87504f35d82c936a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigModuleLevelProperties",
+      "id": "b933cce05eeb40609bce93fcaa32e91b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigModuleMetadataProperties",
+      "id": "13cf533752af4d20ac0cd24076a06610",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigNoiseProperties",
+      "id": "20b8cf90fb1f45ecbd2949816db9e812",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigNoiseType",
+      "id": "e385a6bed38a4a22a0b4161feb12209a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigParentConstraintProperties",
+      "id": "3da61302ba2743cea42fa56fc2386672",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigParentTarget",
+      "id": "711a112b975c4356802adc399d9fe27b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigParentTargetProperties",
+      "id": "82b754ce405a4d4a99d0122bd40094d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigParentWeightProperties",
+      "id": "306d3bd30ae84ca1a50399c4112de92e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigPinCountProperties",
+      "id": "92344cd3eac54ebc8ddd570769cdf717",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigPointsFromChainProperties",
+      "id": "6217fc561e454bfb9b8811930a555f35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigPoleKind",
+      "id": "e2d4979c570d498880088bb971322757",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigPoseReaderProperties",
+      "id": "3480a4f88bfc443182f01e0d0241eb97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRandomProperties",
+      "id": "f4af399af4bd4436bd8848f70c069622",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRandomType",
+      "id": "f6a3015a52cd4883aa3b57344436b55e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRbfInputType",
+      "id": "d3f764b7e4d844bebf1a4a1c4b7fe8b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRbfInterpolateProperties",
+      "id": "1ce59cdc4ec54a20be74aed484fb2022",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRbfKernel",
+      "id": "ad4d4c96a18c41f6b591af40de030348",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRbfRotationDistance",
+      "id": "52bae056bd3e4fa686e133233b59a21a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRbfVectorDistance",
+      "id": "6c8be6a5eab14cebad0c240d810d9aac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRotationConstraintProperties",
+      "id": "482ceb4ddbf146ac914dc0d439140011",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRotationMix",
+      "id": "62d6f944d4704cfbb754734a7268eafa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRotationMixProperties",
+      "id": "2d1fccaadc3149009574bb8e9cc7507e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRotationOrder",
+      "id": "fae80427df77488eb03fe9442d4b6e82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSampleProperties",
+      "id": "4611f758c1ce4e49b7365feebf212f5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSampleSplineProperties",
+      "id": "4b73d2741c604988a2119679a6d893ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpace",
+      "id": "e9e79a60966d4780a0d3e01906513a2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpaceValueProperties",
+      "id": "1b6c506a4db749168022aa45a679bfe8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpaceValueType",
+      "id": "01326f49d94146c98da46c3ec9805551",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplineConstraintProperties",
+      "id": "83f5bfc3629845d7947479592d1770b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplineFrames",
+      "id": "088353fe56d9454d8d6d04b8e5d35e3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplinePointType",
+      "id": "d6ad47ae2f814df0a6b9b73f63629def",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplineRatio",
+      "id": "f190cc7d4d974ae8b3265f4d67314f9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplineType",
+      "id": "0701591fa44245b5aba215444d44e4bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplineUp",
+      "id": "bc45082726194c75b36d1253be18b810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpringIkOverTimeProperties",
+      "id": "e372a33aec7f494c9c2d55ec8cd8f5c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpringIkProperties",
+      "id": "d9110fd857c74384895c6a0ce9d39d92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpringInterpolateProperties",
+      "id": "e315b858498d4173aebc0e270e63dcc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigTargetKind",
+      "id": "d10ff0551a57424890c6e36d6489ac40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigTextMatch",
+      "id": "e987c6db6e8449c99e6bc1a6a8fdeac0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigTwoBoneIkProperties",
+      "id": "544828344bf848dfa7b7ee2c9d317f1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigTwoBoneMathProperties",
+      "id": "80eb82e9ad8a479b9598b22f4a6578c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigValueType",
+      "id": "79161860a0734b28a5d8877c995e7c25",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

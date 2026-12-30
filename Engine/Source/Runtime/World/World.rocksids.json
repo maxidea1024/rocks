@@ -192,6 +192,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ActorReplication::distanceInterval",
+      "id": "5671375dba1743698c1f4c622409c4f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ActorReplication::enabled",
       "id": "ca3d71d0a71c413b98b30ee524476088",
       "aliases": [],
@@ -201,6 +208,20 @@
       "kind": "field",
       "name": "rocks::ActorReplication::filter",
       "id": "8b56758322e04b32ac47f4d7f41174de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::filterData",
+      "id": "99200fb779534e56be46d508186f1b61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::filterName",
+      "id": "be026de8923f45d48ba459baeb17ed0d",
       "aliases": [],
       "retired": false
     },
@@ -229,6 +250,13 @@
       "kind": "field",
       "name": "rocks::ActorReplication::replicateTransform",
       "id": "1de10978d2e744fcacfd1863b86ec6d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::requireLoadedCell",
+      "id": "db9a5797c56a4dbaa736eb6f15164dbc",
       "aliases": [],
       "retired": false
     },
@@ -8713,6 +8741,13 @@
       "kind": "type",
       "name": "rocks::INavLinkCustom",
       "id": "1c93993b2aa6450dbf9d3fabd7ee291a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IRootMotionModifier",
+      "id": "c02a10f551414f3abec18cf2635f2430",
       "aliases": [],
       "retired": false
     },

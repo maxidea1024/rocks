@@ -66,6 +66,8 @@ struct AnimationCompositionDiagnostic {
     ClipIssue clipIssue = ClipIssue::None;
     uint32 index = AnimationCompositionNoIndex;
     uint32 related = AnimationCompositionNoIndex;
+    // clipIssue가 EventSettings일 때 설정이 어긴 규칙이다(ClipDiagnostic::settingsIssue).
+    const char* settingsIssue = nullptr;
 };
 
 // diagnostic을 AssetSystem 4.6절 형식으로 옮긴다: detail은 index(없으면 0)다.

@@ -454,8 +454,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 물리 재질 마스크 원본에 여덟 색이 아닌 픽셀이 있다는 경고다(물리 모듈 14.12절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::UnknownMaskColors);
+    // 마지막 값은 다시 임포트한 rig를 쓰는 rig가 깨졌다는 경고다(UnrealExchange 28.5절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::RigUserBroken);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -496,6 +496,12 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidGameFeatureData));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::ControlRigCompileFailed));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::UntranslatedRigNode));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RigDisabled));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RigResultChanged));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RigGraphReplaced));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RigUserBroken));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityEffect));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidTagEffectTable));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityDefinition));

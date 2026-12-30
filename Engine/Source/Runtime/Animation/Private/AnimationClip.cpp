@@ -1,4 +1,7 @@
 #include "AnimationInternal.h"
+
+#include <Animation/ClipAttributes.h>
+#include <Animation/ClipEventSettingsRule.h>
 #include <Base/Compiler.h>
 #include <Core/Move.h>
 
@@ -96,6 +99,23 @@ Result<void> ValidateEvents(const AnimationClip& clip, double length,
 
 } // namespace
 
+void animation_detail::CheckClipEventSettings(const ClipEvent& event, uint32 index,
+                                              const Skeleton* skeleton,
+                                              ClipIssueSink& issues) noexcept {
+    const char* const broken = FindClipEventSettingsIssue(event, skeleton);
+    if (broken == nullptr) {
+        return;
+    }
+
+    ClipDiagnostic diagnostic;
+    diagnostic.code = AssetDiagnosticCode::InvalidClipData;
+    diagnostic.error = ErrorCode::InvalidArgument;
+    diagnostic.issue = ClipIssue::EventSettings;
+    diagnostic.index = index;
+    diagnostic.settingsIssue = broken;
+    issues.Add(diagnostic);
+}
+
 void animation_detail::CheckClipEvents(Span<const ClipEvent> events, const ClipEventRules& rules,
                                        ClipIssueSink& issues) noexcept {
     const double limit = rules.length + rules.tolerance;
@@ -125,10 +145,22 @@ void animation_detail::CheckClipEvents(Span<const ClipEvent> events, const ClipE
             AddClipIssue(issues, ClipIssue::ImmediateEvent, index);
         }
 
+        CheckClipEventSettings(event, index, rules.skeleton, issues);
+
         if (index != 0 && EventBefore(event, events[index - 1])) {
             AddClipIssue(issues, ClipIssue::EventOrder, index, index - 1);
         }
     }
+}
+
+Result<void> ValidateClipEventSettings(Span<const ClipEvent> events, const Skeleton& skeleton,
+                                       ClipDiagnostic* failure) noexcept {
+    animation_detail::ClipIssueSink issues;
+    for (uint32 index = 0; index < events.Size(); ++index) {
+        animation_detail::CheckClipEventSettings(events[index], index, &skeleton, issues);
+    }
+
+    return issues.First(failure);
 }
 
 ObjectHandle AnimationClipBaseClip(const AnimationClip& clip) noexcept {
@@ -176,6 +208,10 @@ Result<void> ValidateAnimationClip(const AnimationClip& clip, Allocator& scratch
 
     const double length =
         source.frameRate.AsSeconds(FrameTime(FrameNumber(static_cast<int32>(source.frameCount))));
+    if (auto valid = ValidateClipAttributes(source.attributes.View(), length, failure); !valid) {
+        return valid;
+    }
+
     if (auto valid = ValidateEvents(clip, length, failure); !valid) {
         return valid;
     }
@@ -269,6 +305,8 @@ const char* ClipIssueName(ClipIssue issue) noexcept {
         return "EventOrder";
     case ClipIssue::ImmediateEvent:
         return "ImmediateEvent";
+    case ClipIssue::EventSettings:
+        return "EventSettings";
     case ClipIssue::InvalidSyncMarker:
         return "InvalidSyncMarker";
     case ClipIssue::SyncMarkerTime:
@@ -291,6 +329,26 @@ const char* ClipIssueName(ClipIssue issue) noexcept {
         return "DuplicateTrackBone";
     case ClipIssue::UnknownBoneTrack:
         return "UnknownBoneTrack";
+    case ClipIssue::TooManyAttributes:
+        return "TooManyAttributes";
+    case ClipIssue::InvalidAttributeName:
+        return "InvalidAttributeName";
+    case ClipIssue::InvalidAttributeType:
+        return "InvalidAttributeType";
+    case ClipIssue::DuplicateAttribute:
+        return "DuplicateAttribute";
+    case ClipIssue::AttributeKeyCount:
+        return "AttributeKeyCount";
+    case ClipIssue::AttributeKeyTime:
+        return "AttributeKeyTime";
+    case ClipIssue::NonFiniteAttributeKey:
+        return "NonFiniteAttributeKey";
+    case ClipIssue::AttributeRotationNotNormalized:
+        return "AttributeRotationNotNormalized";
+    case ClipIssue::AttributeTextTooLong:
+        return "AttributeTextTooLong";
+    case ClipIssue::UnknownAttributeBone:
+        return "UnknownAttributeBone";
     }
 
     return "Unknown";

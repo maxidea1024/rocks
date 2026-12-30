@@ -1,12 +1,13 @@
 #include "NetSchemaHash.h"
 
 #include <ContentHashing/Blake3Hasher.h>
+#include <NetReplication/NetTypeSchema.h>
 
 namespace rocks::net {
 namespace {
 
 // 표현을 바꾸면 올린다. 다른 판의 빌드끼리는 해시가 달라져 서로 붙지 않는다.
-constexpr uint32 SchemaHashVersion = 3;
+constexpr uint32 SchemaHashVersion = 4;
 
 // 값을 little-endian byte로 이어 넣는다.
 class SchemaHashWriter {
@@ -37,6 +38,10 @@ public:
         Integer(static_cast<uint32>(text.ByteCount()));
         hasher_.Update(
             Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
+    }
+
+    void Hash(const ContentHash& hash) noexcept {
+        hasher_.Update(Span<const uint8>(hash.bytes));
     }
 
     ContentHash Finish() noexcept {
@@ -119,6 +124,43 @@ ContentHash HashNetSchemaField(const NetSchema& schema, usize field) noexcept {
     writer.Integer(SchemaHashVersion);
     HashField(writer, schema, schema.Fields()[field]);
     return writer.Finish();
+}
+
+ContentHash HashNetRpc(const NetRpcSchema& rpc) noexcept {
+    SchemaHashWriter writer;
+    writer.Integer(SchemaHashVersion);
+    writer.Id(rpc.function->id);
+    writer.Integer(static_cast<uint8>(rpc.Net().target));
+    writer.Integer(static_cast<uint8>(rpc.Net().reliable));
+    // 매개변수에는 안정 ID가 없다. 이름을 넣지 않으면 형식이 같은 둘의 순서를 바꾼 빌드가 그대로
+    // 붙어 값이 조용히 뒤바뀐다.
+    for (const ParameterSchema& parameter : rpc.function->parameters) {
+        writer.Text(StringView(parameter.name.Data(), parameter.name.Size()));
+    }
+
+    writer.Hash(rpc.arguments->Hash());
+    return writer.Finish();
+}
+
+ContentHash HashNetType(const NetSchema& fields, Span<const NetRpcSchema> rpcs) noexcept {
+    SchemaHashWriter writer;
+    writer.Integer(SchemaHashVersion);
+    writer.Hash(fields.Hash());
+    writer.Integer(static_cast<uint32>(rpcs.Size()));
+    for (const NetRpcSchema& rpc : rpcs) {
+        writer.Hash(HashNetRpc(rpc));
+    }
+
+    return writer.Finish();
+}
+
+uint32 ShortSchemaHash(const ContentHash& hash) noexcept {
+    uint32 value = 0;
+    for (usize index = 0; index < sizeof(value); ++index) {
+        value |= uint32{hash.bytes[index]} << (index * NetBitsPerByte);
+    }
+
+    return value;
 }
 
 } // namespace rocks::net

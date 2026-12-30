@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::net::NetLoadActor::energy",
+      "id": "323942ea8b374edf9ef81e3b5360936e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetLoadActor::health",
+      "id": "bc70123bb9574ff19ea06f262c6882db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetLoadActor::mode",
+      "id": "68be0236c3af465fa80e441253b793d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetLoadActor::title",
+      "id": "098d8e457765444181980c1b89902135",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::net::NetLoadPawn::Show",
+      "id": "08180e4f34734754bfc75ff69c08c605",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::net::NetLoadPawn::Tell",
+      "id": "3bfd18b335a346e4856e73412bfd478f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::net::NetLoadActor::base",
+      "id": "e2b55e5cc00b4dec9b04edfea43bfe95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::net::NetLoadPawn::base",
+      "id": "c84c0d7c2a404e5aa363c93aa44413a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::net::NetLoadActor",
+      "id": "a84c62625d9543a3b2ae868fdc5a978d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::net::NetLoadPawn",
+      "id": "349351633da74c4ca8ecc65619fbd393",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

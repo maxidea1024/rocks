@@ -6,6 +6,7 @@
 #include <Gameplay/GameDirector.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/GameState.generated.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/Pawn.generated.h>
@@ -220,6 +221,41 @@ TEST(PlayerControllerStreamingSource_NoViewAndEnd) {
     sources.Clear();
     REQUIRE(world.CollectStreamingSources(sources));
     CHECK(sources.IsEmpty());
+}
+
+// 구경만 하는 플레이어도 시작 자리에서 본다(Docs/Design/GameNetworking 6.67절).
+TEST(PlayerControllerStreamingSource_SpectatorsBeginAtAStart) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle controller = fixture.controller;
+    ObjectHandle state;
+    REQUIRE(fixture.Edit([&state](PlayerController& value) noexcept {
+        value.UnPossess();
+        state = value.PlayerStateHandle();
+    }));
+    REQUIRE(world.With<PlayerState>(
+        state, [](PlayerState& value) noexcept { value.SetIsOnlySpectator(true); }));
+    const auto start = [&]() noexcept {
+        REQUIRE(world.With<GameDirector>(world.GetSubsystem<GameplayWorldSubsystem>()->Director(),
+                                         [controller](GameDirector& value) noexcept {
+                                             value.HandleStartingNewPlayer(controller);
+                                         }));
+    };
+    // 시작 자리가 없으면 정하지 않은 채다.
+    start();
+    CHECK(
+        fixture.Edit([](PlayerController& value) noexcept { CHECK(!value.HasStreamingOrigin()); }));
+
+    const Transform at(Quatd::Identity(), Vec3d(StartX, 0.0, 0.0), Vec3d::One());
+    REQUIRE(world.SpawnActor<PlayerStart>(SpawnParams::At(at)));
+    start();
+    CHECK(fixture.Edit([](PlayerController& value) noexcept {
+        CHECK((value.PawnHandle().IsNull() && value.StreamingOrigin().x == StartX));
+    }));
+    Array<StreamingSource> sources(fixture.allocator);
+    REQUIRE(world.CollectStreamingSources(sources));
+    CHECK((sources.Size() == 1 && sources[0].location.x == StartX));
 }
 
 // Pawn이 없는 동안에는 정한 자리에 낸다: 시작 자리, 조종을 놓은 자리, 게임이 정한 자리

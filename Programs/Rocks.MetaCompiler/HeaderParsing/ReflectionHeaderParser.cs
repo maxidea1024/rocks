@@ -8,7 +8,7 @@ namespace Rocks.MetaCompiler;
 /// <list type="bullet">
 /// <item>namespace(inline·중첩 이름·익명), <c>extern "C++"</c>, 클래스·struct·union(리플렉션이 아니어도 본문 안 중첩 표지를 찾는다), enum을 따라간다.</item>
 /// <item>표지 <c>ROCKS_CLASS</c>·<c>ROCKS_STRUCT</c>·<c>ROCKS_ENUM</c> 바로 뒤에는 완전한 정의가 와야 한다. 리플렉션 본문에서는 접근 지정자,
-/// <c>ROCKS_GENERATED_BODY()</c>, <c>ROCKS_PROPERTY</c>·<c>ROCKS_NATIVE</c> 멤버, <c>ROCKS_FUNCTION</c> 함수, <c>ROCKS_SETTER</c>·<c>ROCKS_GETTER</c>를 읽고,
+/// <c>ROCKS_GENERATED_BODY()</c>, <c>ROCKS_PROPERTY</c>·<c>ROCKS_NATIVE</c> 멤버, <c>ROCKS_FUNCTION</c> 함수, <c>ROCKS_SETTER</c>·<c>ROCKS_GETTER</c>·<c>ROCKS_RPC_SENDER</c>를 읽고,
 /// 표지 없는 비정적 데이터 멤버를 따로 모은다(규칙 판정은 호출자 — 같은 문서 2.1절).</item>
 /// <item>그 밖의 선언(함수 정의·생성자 초기화 목록·람다·중괄호 초기화·템플릿)은 끝을 정확히 찾아 건너뛴다.</item>
 /// <item>모르는 구성(표지 뒤 정의 없음, 짝 없는 괄호, 표지 인자 괄호 없음)은 RMC2000이다.</item>
@@ -17,6 +17,8 @@ namespace Rocks.MetaCompiler;
 /// </summary>
 internal sealed partial class ReflectionHeaderParser
 {
+    private const string ParameterMacro = "ROCKS_PARAMETER";
+
     private readonly string file;
 
     private readonly IReadOnlyList<ActiveToken> tokens;
@@ -162,7 +164,11 @@ internal sealed partial class ReflectionHeaderParser
                 case "ROCKS_SETTER" or "ROCKS_GETTER" when owner is not null:
                     ParseAccessor(owner, access);
                     continue;
-                case "ROCKS_PROPERTY" or "ROCKS_NATIVE" or "ROCKS_FUNCTION" or "ROCKS_SETTER" or "ROCKS_GETTER" or "ROCKS_GENERATED_BODY" or "ROCKS_ENUMERATOR":
+                case "ROCKS_RPC_SENDER" when owner is not null:
+                    ParseRpcSender(owner);
+                    continue;
+                case "ROCKS_PROPERTY" or "ROCKS_NATIVE" or "ROCKS_FUNCTION" or "ROCKS_SETTER" or "ROCKS_GETTER" or "ROCKS_RPC_SENDER" or "ROCKS_GENERATED_BODY" or
+                    "ROCKS_ENUMERATOR":
                     throw Error(token.Line, $"{token.Text} outside a reflected class or struct body");
                 case "template" when owner is not null && classScope:
                     ParseMemberTemplate(owner, access);
@@ -542,7 +548,7 @@ internal sealed partial class ReflectionHeaderParser
         bool isVirtual = prefix.Any(token => token.IsIdentifier("virtual"));
         List<CppToken> returns = [.. prefix.Where(token => !(token.Kind == CppTokenKind.Identifier &&
             (token.Text is "static" or "virtual" or "inline" or "constexpr" || ApiMacro().IsMatch(token.Text))))];
-        var parameters = new List<IReadOnlyList<CppToken>>();
+        var parameters = new List<ParsedParameter>();
         var current = new List<CppToken>();
         int depth = 0;
         int angle = 0;
@@ -551,7 +557,7 @@ internal sealed partial class ReflectionHeaderParser
             CppToken token = all[at];
             if (depth == 0 && angle == 0 && token.IsPunctuator(","))
             {
-                parameters.Add(current);
+                parameters.Add(TakeParameterMacro(current));
                 current = [];
                 continue;
             }
@@ -564,12 +570,63 @@ internal sealed partial class ReflectionHeaderParser
 
         if (current.Count != 0 || parameters.Count != 0)
         {
-            parameters.Add(current);
+            parameters.Add(TakeParameterMacro(current));
         }
 
         List<CppToken> trailing = [.. all.Skip(close + 1)];
         owner.Functions.Add(new(arguments, name.Text, returns, isStatic, isVirtual, parameters, trailing, declaration.HasBody, marker.Line, name.Line, access,
             editor));
+    }
+
+    // 매개변수 토큰의 맨 앞에 있는 ROCKS_PARAMETER(…)를 떼어 낸다. 다른 자리의 것은 오류다.
+    private ParsedParameter TakeParameterMacro(List<CppToken> tokens)
+    {
+        string? arguments = null;
+        IReadOnlyList<CppToken> rest = tokens;
+        if (tokens.Count != 0 && tokens[0].IsIdentifier(ParameterMacro))
+        {
+            int depth = 0;
+            int end = 1;
+            while (end < tokens.Count)
+            {
+                depth += tokens[end].IsPunctuator("(") ? 1 : tokens[end].IsPunctuator(")") ? -1 : 0;
+                if (depth == 0)
+                {
+                    break;
+                }
+
+                ++end;
+            }
+
+            if (end >= tokens.Count || !tokens[1].IsPunctuator("("))
+            {
+                throw Error(tokens[0].Line, $"{ParameterMacro} must be followed by '('");
+            }
+
+            arguments = Stringize(tokens.Skip(2).Take(end - 2));
+            rest = [.. tokens.Skip(end + 1)];
+        }
+
+        if (rest.FirstOrDefault(token => token.IsIdentifier(ParameterMacro)) is { Text: not null } misplaced)
+        {
+            throw Error(misplaced.Line, $"{ParameterMacro} must be the first token of a parameter, once");
+        }
+
+        return new(arguments, rest);
+    }
+
+    // ROCKS_RPC_SENDER(name, Class::Function) — 매크로가 선언을 펼치므로 뒤에 ';'가 없다.
+    private void ParseRpcSender(ParsedType owner)
+    {
+        CppToken marker = Current;
+        ++index;
+        string[] parts = ReadArguments(marker).Split(',', StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 || parts.Any(part => part.Length == 0))
+        {
+            throw Error(marker.Line, $"{marker.Text} takes (name, Class::Function)");
+        }
+
+        owner.RpcSenders.Add(new(parts[0], parts[1], marker.Line));
     }
 
     // ROCKS_SETTER(name, field)·ROCKS_GETTER(name, field) — 매크로가 선언(과 getter 본문)을 펼치므로 뒤에 ';'가 없다.
@@ -662,9 +719,15 @@ internal sealed partial class ReflectionHeaderParser
     }
 
     // 멤버 함수 선언 하나를 OtherFunctions에 더한다(이름은 매개변수 괄호 앞 토큰 — 연산자는 'operator' 다음 철자, 소멸자는 '~' 다음 이름).
-    private static void AddMemberFunction(ParsedType owner, Declaration declaration, bool template, string access)
+    private void AddMemberFunction(ParsedType owner, Declaration declaration, bool template, string access)
     {
         List<CppToken> tokens = declaration.Tokens;
+        if (tokens.FirstOrDefault(token => token.IsIdentifier(ParameterMacro)) is { Text: not null } misplaced)
+        {
+            throw new MetadataException("ROCKS_PARAMETER must annotate a parameter of a ROCKS_FUNCTION", "RMC3513",
+                "Its specifiers tell how an RPC argument is sent; put it before a parameter of a ROCKS_FUNCTION(Rpc = …) function.").At(new SourceSite(file, misplaced.Line));
+        }
+
         CppToken name = tokens[declaration.FunctionNameIndex];
         List<CppToken> prefix = [.. tokens.Take(declaration.ParameterOpen - 1)];
         bool deleted = tokens.Skip(declaration.ParameterClose + 1).Select(token => token.Text).SequenceEqual(["=", "delete"]) ||
@@ -720,7 +783,7 @@ internal sealed partial class ReflectionHeaderParser
 
     private string Qualify(string name) => scope.Count == 0 ? name : string.Join("::", scope) + "::" + name;
 
-    // 표지 인자 '(' … ')'를 읽어 문자열화 결과(#__VA_ARGS__)를 돌려준다: 토큰 사이에 공백·줄바꿈이 있었으면 공백 하나, 없었으면 붙인다.
+    // 표지 인자 '(' … ')'를 읽어 문자열화 결과(#__VA_ARGS__)를 돌려준다.
     private string ReadArguments(CppToken marker)
     {
         if (AtEnd || !Current.IsPunctuator("("))
@@ -729,30 +792,39 @@ internal sealed partial class ReflectionHeaderParser
         }
 
         ++index;
-        var text = new StringBuilder();
+        var arguments = new List<CppToken>();
         int depth = 0;
-        bool first = true;
         while (!AtEnd)
         {
             CppToken token = Current;
+            ++index;
             if (token.IsPunctuator(")") && depth == 0)
             {
-                ++index;
-                return text.ToString();
+                return Stringize(arguments);
             }
 
             depth += token.IsPunctuator("(") ? 1 : token.IsPunctuator(")") ? -1 : 0;
-            if (!first && (token.LeadingSpace || token.StartOfLine))
+            arguments.Add(token);
+        }
+
+        throw Error(marker.Line, $"unterminated {marker.Text}(...)");
+    }
+
+    // 전처리기의 #__VA_ARGS__와 같은 문자열이다: 토큰 사이에 공백·줄바꿈이 있었으면 공백 하나, 없었으면 붙인다.
+    private static string Stringize(IEnumerable<CppToken> tokens)
+    {
+        var text = new StringBuilder();
+        foreach (CppToken token in tokens)
+        {
+            if (text.Length != 0 && (token.LeadingSpace || token.StartOfLine))
             {
                 text.Append(' ');
             }
 
             text.Append(token.Text);
-            first = false;
-            ++index;
         }
 
-        throw Error(marker.Line, $"unterminated {marker.Text}(...)");
+        return text.ToString();
     }
 
     private bool IsDefinitionAhead()

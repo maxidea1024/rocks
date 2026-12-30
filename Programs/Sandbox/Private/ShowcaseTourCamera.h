@@ -16,6 +16,8 @@ struct ShowcaseTourLens {
     // 조리개 값(f-stop)과 센서 폭(mm)이다. 시야가 같아도 값이 작거나 센서가 넓으면 더 흐리다.
     double aperture = 2.8;
     double sensorWidth = 36.0;
+    // 이 시점에서 씬의 자동 노출 보정(EV) 대신 쓰는 값이다. 0이면 씬의 값을 그대로 쓴다.
+    double exposureBias = 0.0;
 };
 
 // 투어 카메라의 한 시점 자세다(위치 cm, 회전 도 — UE 좌표, 수평 시야 도).
