@@ -450,6 +450,20 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
         RetireContextHandles(*context);
     }
 
+    // 만든 그래프가 실패했으면 이력 텍스처에 장치 자원이 없다. 이력 없이 다시 만든다.
+    if (context->created) {
+        for (uint32 index = 0; index < FsrPersistentTextureCount; ++index) {
+            if (!graph.CanImport(context->persistent[index])) {
+                Log::Warning(LogRenderer,
+                             "Renderer FSR history texture {Name} has no device resource (the "
+                             "frame that made it failed); the view's history restarts",
+                             FsrPersistentNames[index]);
+                RetireContextHandles(*context);
+                break;
+            }
+        }
+    }
+
     if (!context->created) {
         context->maxRenderSize = IntVec2(math::Max(inputs.renderSize.x, FsrMinMaxRenderSize),
                                          math::Max(inputs.renderSize.y, FsrMinMaxRenderSize));
@@ -470,12 +484,7 @@ Result<GraphTexture> FsrUpscaler::AddPasses(RenderGraph& graph, PipelineCache& c
             auto imported =
                 graph.ImportTexture(context->persistent[index], FsrPersistentNames[index]);
             if (!imported) {
-                Log::Warning(LogRenderer,
-                             "Renderer FSR history texture {Name} could not be imported "
-                             "({Error}); the view's history restarts",
-                             FsrPersistentNames[index], ErrorCodeName(imported.Error()));
-                RetireContextHandles(*context);
-                break;
+                return ResultType::Failure(imported.Error());
             }
 
             persistent[index] = imported.Value();

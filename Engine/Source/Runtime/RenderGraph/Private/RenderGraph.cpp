@@ -841,6 +841,15 @@ Result<GraphTexture> RenderGraph::ImportTexture(RenderHandle handle, const char*
     return Result<GraphTexture>::Success(GraphTexture{imported.Value(), state_->serial});
 }
 
+bool RenderGraph::CanImport(RenderHandle handle) const noexcept {
+    if (state_ == nullptr || state_->executed || handle.IsNull()) {
+        return false;
+    }
+
+    const auto status = state_->handles->State(handle);
+    return status && status.Value() == RenderResourceState::Ready;
+}
+
 uint32 RenderGraph::MipLevels(GraphTexture texture) const noexcept {
     const bool known = state_ != nullptr && texture.graph == state_->serial &&
                        texture.index < state_->resources.Size() &&

@@ -305,6 +305,31 @@ bool GraphSession::Run(AddPassesFunction addPasses, void* user, Captures& captur
     return ok;
 }
 
+bool GraphSession::RunFailing(AddPassesFunction addPasses, void* user) noexcept {
+    bool failed = false;
+    if (arena_.Reset()) {
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device_;
+        graphDesc.handles = &handles_;
+        graphDesc.pool = &pool_;
+        graphDesc.arena = &arena_;
+        graphDesc.frame = ++frame_;
+        render::RenderGraph graph(graphDesc);
+        Captures ignored;
+        const bool added = addPasses(user, graph, cache_, ignored);
+        if (!added) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        const bool missing = !graph.ImportTexture(render::RenderHandle{}, "PostTestMissing");
+        failed = added && missing && !graph.Execute();
+    }
+
+    check_(failed, "the post process graph fails on purpose");
+    return failed;
+}
+
 void GraphSession::Retire(render::RenderHandle handle) noexcept {
     if (handle.IsNull()) {
         return;

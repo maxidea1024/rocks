@@ -77,6 +77,7 @@
 | 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다 | 5.15 |
 | 라이트맵만 있고 볼륨 라이트맵이 없는 장면에서 구운 물체에 얼룩진 그림자가 생긴다 | 5.17 |
 | Polyte 메시에 다가가면 잠깐 두 단계가 겹쳐 보인다 | 5.18 |
+| 그래프가 한 번 실패한 뒤 `... cannot be imported`로 화면이 계속 그려지지 않는다 | 5.19 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -558,6 +559,14 @@
 - **고침:** 부모가 든 묶음의 모든 page를 종속으로 적는다(`PolytePagePlan.cpp`의 `DependOnGroup`). UE의 `CalculatePageDependenciesAndFixups`와 같다. 쿠킹한 표를 열 때도 빠진 종속을 거부한다(`PolyteTablesView::CheckParentGroups`). 옛 쿠킹 결과는 다시 쿠킹한다.
 - **확인한 방법:** `PolyteTables_RejectsMissingDependencies`와 `PolyteEncodeTests.cpp`의 `CheckParentGroups`를 더했다.
 - **스펙:** [Polyte 3장](../Design/Polyte/03-CookedData.ko.md)
+
+### 5.19 그래프가 한 번 실패한 뒤 `... cannot be imported`로 화면이 계속 그려지지 않는다
+
+- **조건:** 렌더 그래프가 한 번 실패했고(까닭은 무엇이든), 그 프레임에 초해상 이력을 새로 만들었다. 첫 프레임이거나 화면 크기를 바꾼 직후다.
+- **원인:** 실패한 그래프가 내보낸 handle은 `Failed`다. 업스케일러가 다음 프레임에 그 이력을 그대로 들였고, 들이지 못한 import는 그 그래프 전체를 실패시킨다. 오류를 받고 이력을 다시 만들려 했지만 그래프는 이미 실패한 뒤라 같은 일이 되풀이됐다. FSR과 voxel cone tracing은 한 프레임을 더 잃고 나서 풀렸다.
+- **고침:** 이력을 들이기 전에 `RenderGraph::CanImport`로 묻고, 없으면 옛 handle을 놓고 이력 없이 시작한다.
+- **확인한 방법:** `RenderGraph_CannotImportExportsOfFailedGraph`와 Sandbox의 `CheckFailedGraph`(그래프 하나를 일부러 실패시키고 다음 프레임을 본다)를 더했다.
+- **스펙:** [RenderBase 7장](../Design/RenderBase/07-RenderGraph.ko.md)
 
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 

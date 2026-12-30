@@ -391,6 +391,18 @@ public:
                                        const GraphImportOptions& options = {}) noexcept;
     Result<GraphBuffer> ImportBuffer(RenderHandle handle, const char* name,
                                      const GraphImportOptions& options = {}) noexcept;
+    // handle의 장치 자원을 지금 들일 수 있는가다(Ready인가). 들이지 못한 import는 그래프 전체를
+    // 실패시키므로, 없으면 새로 만들어 이어 갈 수 있는 자원은 들이기 전에 이것을 묻는다. 지난
+    // 프레임의 그래프가 실패했으면 그 그래프가 내보낸 handle은 Failed이고, 묻지 않고 들이면 그 뒤의
+    // 모든 프레임이 실패한다. null이면 거짓이고, 종류와 모양은 보지 않는다.
+    //
+    // 사용 예(지난 프레임의 결과를 이어 쓴다):
+    //   if (!graph.CanImport(history_)) {
+    //       retired.TryPushBack(history_);   // 옛 handle은 그래프 뒤에 놓는다
+    //       history_ = {};                   // 이번 프레임은 이력 없이 시작한다
+    //   }
+    bool CanImport(RenderHandle handle) const noexcept;
+
     // 이 그래프의 텍스처가 가진 mip 수다(import한 것 포함). 모르는 handle이나 다른 그래프의 것이면
     // 0이다.
     //
