@@ -199,6 +199,7 @@ void NetServerReplication::CheckRequired(Connection& connection) noexcept {
 
 Result<void> NetServerReplication::SetCells(uint32 root,
                                             Span<const NetServerLevelId> levels) noexcept {
+    RequireNotSending();
     ROCKS_ASSERT(interest_.RootOf(root) == root && interest_.HasPlace(root));
     auto options = OptionsOf(slots_[root]);
     if (!options) {
@@ -356,6 +357,7 @@ void NetServerReplication::CountScope(uint32 connection) noexcept {
 
 NetLinkCounts NetServerReplication::LinkCounts(uint32 connection) const noexcept {
     const Connection* target = ConnectionOf(connection);
+    RequireReadable(target);
     if (target == nullptr) {
         return {};
     }
@@ -371,11 +373,13 @@ bool NetServerReplication::IsLeaving(uint32 connection, uint32 index) const noex
 
 const NetScopeHistory* NetServerReplication::ScopeHistoryOf(uint32 connection) const noexcept {
     const Connection* target = ConnectionOf(connection);
+    RequireReadable(target);
     return target != nullptr ? &target->history : nullptr;
 }
 
 bool NetServerReplication::MatchesScope(uint32 connection, NetObjectId id) const noexcept {
     const Connection* target = ConnectionOf(connection);
+    RequireReadable(target);
     const uint32 index = id.Index();
     if (target == nullptr || HasFailed(connection) || id.IsNull() || !(IdAt(index) == id) ||
         slots_[index].state != SlotState::Live) {

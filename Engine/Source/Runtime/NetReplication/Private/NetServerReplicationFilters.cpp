@@ -338,7 +338,8 @@ void NetServerReplication::AskFilters(Connection& connection, uint32 worker,
     const bool asksAll =
         connection.asksFilters || !interest_.HasJudged(number) || interest_.HasJumped(number);
     const bool isTimed = NetFilterSet::IsTimed(filterPass_, number);
-    // 재는 동안 이어서 물은 필터 하나와 그 수다. 필터가 바뀔 때만 시계를 읽는다.
+    // 재는 동안 이어서 물은 필터 하나와 그 수다. 필터가 바뀌거나 묻지 않는 객체를 만날 때만 시계를
+    // 읽는다. 묻지 않고 지나는 시간은 필터의 것이 아니다.
     uint32 timed = 0;
     uint32 timedAsked = 0;
     uint64 startNs = 0;
@@ -356,12 +357,14 @@ void NetServerReplication::AskFilters(Connection& connection, uint32 worker,
         const NetFilterSet::Entry& entry = filters_.At(slot.custom);
         if (slot.judgeAs.Index() != index || entry.filter == nullptr || interest_.IsHeld(index) ||
             HasFailed(number)) {
+            stopTimer();
             return;
         }
 
         const bool isDue = asksAll || slot.asksFilter || interest_.HasLeft(number, index, nowMs) ||
                            SlicePassesLeft(filterPass_, number, index, entry.slicePasses) == 0;
         if (!isDue) {
+            stopTimer();
             return;
         }
 

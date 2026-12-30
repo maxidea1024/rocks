@@ -605,21 +605,25 @@ TEST(NetServerWhy_MismatchesAreTold) {
 
 // 게임이 판정 도중에 물으면 답하지 않는다. 필터와 우선순위와 보내는 쪽이 모두 그렇다.
 struct Asker {
-    // 넷을 모두 묻고, 모두 판정하는 중이라고 했는지 적는다.
+    // 여덟을 모두 묻고, 모두 판정하는 중이라고 했는지 적는다.
     void Ask() const noexcept {
         ++asked;
-        for (uint32 which = 0; which < 4; ++which) {
+        for (uint32 which = 0; which < 8; ++which) {
             StringBuilder<> text(*allocator);
             const auto told = which == 0   ? server->DescribeWhy(id, {.connection = 1}, text)
                               : which == 1 ? server->DescribeScope({.connection = 1}, text)
                               : which == 2 ? server->DescribeGrid({}, text)
-                                           : server->DescribeFilters(text);
+                              : which == 3 ? server->DescribeFilters(text)
+                              : which == 4 ? server->DescribeObject(id, {}, {}, text)
+                              : which == 5 ? server->DescribeState(1, 1, text)
+                              : which == 6 ? server->DescribeInitialSync(1, text)
+                                           : server->DescribeTraffic({}, 1, text);
             isRefused = isRefused && told && text.View() == Judging;
         }
     }
 
     Allocator* allocator = nullptr;
-    const NetServerReplication* server = nullptr;
+    NetServerReplication* server = nullptr;
     NetObjectId id{};
     mutable uint32 asked = 0;
     mutable bool isRefused = true;

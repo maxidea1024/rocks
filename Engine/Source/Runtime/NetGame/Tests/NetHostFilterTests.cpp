@@ -204,6 +204,48 @@ TEST(NetHostFilter_WorksWithoutAServer) {
     CHECK(host.AddFilter(name, team));
 }
 
+// 필터가 묻는 도중에 NetHost의 진단을 불러도 판정하는 중이라고만 답한다.
+TEST(NetHostFilter_NothingIsToldWhileJudging) {
+    class Asking final : public NetFilter {
+    public:
+        bool Allows(const NetFilterConnection& connection,
+                    const NetFilterObject& object) const noexcept override {
+            ++asked;
+            StringBuilder<32> target(NetAllocator());
+            target.AppendFormat("{}",
+                                table->Host().ServerReplication()->Find(object.actor).Index());
+            for (uint32 which = 0; which < 3; ++which) {
+                StringBuilder<> text(NetAllocator());
+                NetHost& host = table->Host();
+                const auto told =
+                    which == 0   ? host.DescribeWhy(target.View(), connection.connectionId, text)
+                    : which == 1 ? host.DescribeObject(target.View(), connection.connectionId, text)
+                                 : host.DescribeScope(connection.connectionId, text);
+                isRefused = isRefused && told &&
+                            text.View() == "the server is choosing what to send; ask again after "
+                                           "this pass\n";
+            }
+
+            return true;
+        }
+
+        Table* table = nullptr;
+        mutable uint32 asked = 0;
+        mutable bool isRefused = true;
+    };
+
+    Asking asking;
+    Table table(NetMode::DedicatedServer);
+    asking.table = &table;
+    table.config.gcWorkers = 0; // NetHost는 게임 스레드에서 쓴다
+    REQUIRE(table.Start());
+    JoinAndStart(table, 0);
+    REQUIRE(table.Host().AddFilter(Named(table, "Asking"), asking));
+    const ObjectHandle shown = SpawnHidden(table, "Asking", 0);
+    table.Run(5);
+    CHECK((asking.asked != 0 && asking.isRefused && Receives(table, 0, shown)));
+}
+
 // 두 곳 어디에 더하다 메모리가 없어도 더하지 않은 것과 같고 다시 더할 수 있다.
 TEST(NetHostFilter_FailedAddsAreUndone) {
     uint32 failures = 0;

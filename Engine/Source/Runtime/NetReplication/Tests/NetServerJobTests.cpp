@@ -362,7 +362,10 @@ TEST(NetServerJobs_JudgingWithoutMemoryStaysOnTheCaller) {
     };
 
     constexpr uint32 Count = 12;
-    for (uint32 mode = 0; mode < Modes; ++mode) {
+    uint32 failures = 0;
+    uint32 mode = 0;
+    for (uint64 attempt = 1; mode < Modes; ++attempt) {
+        REQUIRE(attempt < 100);
         SystemAllocator system;
         NFailAllocator failing(system);
         ScopedNetAllocatorOverride memory(failing);
@@ -403,11 +406,15 @@ TEST(NetServerJobs_JudgingWithoutMemoryStaysOnTheCaller) {
         };
         rig.server.judges = &rig.jobs;
         const bool needsMemory = rig.jobs.WorkerCount() > 1;
-        failing.FailFromAttempt(1);
+        // 관심의 자리만 잡고 필터의 자리를 잡지 못한 때도 있다.
+        failing.FailOnAttempt(attempt);
         CHECK(judge());
         CHECK((failing.Attempts() != 0) == needsMemory);
+        const bool hasFailed = failing.Attempts() >= attempt;
         failing.DisableFailure();
-        CHECK(watcher.away == (mode == 3 ? watcher.calls : 0));
+        CHECK(!hasFailed || watcher.away == 0);
+        CHECK(hasFailed || mode != 3 || watcher.away == watcher.calls);
+        failures += hasFailed ? 1 : 0;
 
         CHECK(judge());
         failing.FailFromAttempt(1);
@@ -418,7 +425,13 @@ TEST(NetServerJobs_JudgingWithoutMemoryStaysOnTheCaller) {
         CHECK(failing.Attempts() == 0);
         failing.DisableFailure();
         server.RemoveFilter(name.Value());
+        if (!hasFailed) {
+            ++mode;
+            attempt = 0;
+        }
     }
+
+    CHECK(failures > 10);
 }
 
 } // namespace net_server_job_tests_file
