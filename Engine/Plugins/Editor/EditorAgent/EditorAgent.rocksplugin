@@ -1,0 +1,16 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "Editor Agent",
+  "description": "Lets AI agents see and edit the open level through the Model Context Protocol.",
+  "category": "Editor",
+  "enabledByDefault": true,
+  "modules": [
+    {
+      "name": "EditorAgent",
+      "type": "Editor",
+      "loadingPhase": "PostEngineInit"
+    }
+  ]
+}

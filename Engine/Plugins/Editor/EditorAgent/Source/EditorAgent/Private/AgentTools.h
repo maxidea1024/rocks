@@ -1,0 +1,102 @@
+#pragma once
+
+#include "AgentChanges.h"
+#include "AgentEditor.h"
+#include "AgentObjectIds.h"
+#include "AgentToolHost.h"
+
+#include <Core/Containers/HashMap.h>
+#include <Core/Diagnostics/RingLogSink.h>
+#include <Core/Memory/Allocator.h>
+#include <EditorBackend/WorldEditing/EditorWorldSourceListener.h>
+
+namespace rocks::editor {
+
+// 에이전트에게 주는 도구들이다(Docs/Design/EditorAgent). 토큰을 아끼려고 도구 수를 적게 두고,
+// 결과는 짧은 줄 글로 쓴다. 모든 결과 끝에 그 에이전트가 마지막으로 본 뒤 바뀐 것(사용자의 편집,
+// 선택, 새 오류)을 붙이므로 에이전트가 상태를 되풀이해 묻지 않아도 된다.
+//
+// 사용 예:
+//   AgentTools tools(allocator);
+//   tools.SetEditor({.levels = services.levels, ...});   // 프레임마다
+//   tools.Call(connection, "state", {}, out);
+//
+// 게임 스레드 전용이다. SetEditor로 준 세션을 부수기 전에 SetEditor({})를 부른다.
+class AgentTools final : public AgentToolHost, private EditorWorldSourceListener {
+public:
+    explicit AgentTools(Allocator& allocator) noexcept;
+    ~AgentTools() noexcept;
+    AgentTools(const AgentTools&) = delete;
+    AgentTools& operator=(const AgentTools&) = delete;
+
+    // 지금 에디터를 알린다. 같으면 아무 일도 없다.
+    void SetEditor(const AgentEditor& editor) noexcept;
+    // 끊긴 연결을 잊는다.
+    void Forget(uint64 connection) noexcept;
+
+    Span<const AgentTool> Tools() const noexcept override;
+    void WriteInstructions(uint64 connection, StringBuilderBase& out) noexcept override;
+    AgentCallStatus Call(uint64 connection, StringView name, JsonValue arguments,
+                         StringBuilderBase& out) noexcept override;
+
+private:
+    // 연결 하나가 어디까지 봤는지다.
+    struct Seen {
+        uint64 cursor = 0;
+        uint64 selection = 0;
+        uint64 log = 0;
+        uint64 world = 0;
+    };
+
+    using Handler = bool (AgentTools::*)(uint64 connection, JsonValue arguments,
+                                         StringBuilderBase& out) noexcept;
+
+    struct Entry {
+        AgentTool tool;
+        Handler handler;
+        bool needsLevel;
+        bool notes; // 결과 뒤에 바뀐 것을 붙이는지다
+    };
+
+    static const Entry Entries[];
+
+    bool State(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
+    bool Find(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
+    bool Get(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
+    bool Edit(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
+    bool Select(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
+    bool Undo(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
+    bool Assets(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
+    bool ReadLog(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
+
+    void WriteDigest(StringBuilderBase& out) noexcept;
+    void WriteActors(StringBuilderBase& out) noexcept;
+    void WriteSelection(StringBuilderBase& out) noexcept;
+    void WriteNotes(uint64 connection, StringBuilderBase& out) noexcept;
+    void WriteObject(ObjectHandle object, bool all, StringBuilderBase& out) noexcept;
+    // connection이 지금까지를 모두 본 것으로 한다.
+    void MarkSeen(uint64 connection) noexcept;
+    Seen SeenBy(uint64 connection) noexcept;
+    // 열린 World를 듣고 있게 한다. 열린 레벨이 없으면 거짓이다.
+    bool Follow() noexcept;
+    bool IsTryoutRunning() const noexcept;
+    ObjectHandle ObjectOf(JsonValue id, StringBuilderBase& why) noexcept;
+    void PullLog() noexcept;
+
+    void OnWorldReleasing(EditorWorldSource& source) noexcept override;
+    void OnWorldChanged(EditorWorldSource& source) noexcept override;
+
+    Allocator& allocator_;
+    AgentEditor editor_{};
+    AgentObjectIds ids_;
+    AgentChanges changes_;
+    HashMap<uint64, Seen> seen_;
+    bool following_ = false;
+    uint64 world_ = 1; // World가 바뀔 때마다 오른다
+    // 로그 기록의 끝쪽이다. 로그 도구와 새 오류 알림이 함께 본다.
+    Array<RingLogEntry> log_;
+    uint64 logEpoch_ = 0;
+    uint64 lastLog_ = 0;
+};
+
+} // namespace rocks::editor
