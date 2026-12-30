@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
@@ -156,6 +157,12 @@ public sealed class NativeBuildEngine
         HashSet<string> headerChecks = request.Modules.Where(module => module.PublicHeaderCheckOf is not null).Select(module => module.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         ILookup<bool, NativeAction> byDeferral = plan.Actions.ToLookup(action => headerChecks.Contains(action.Module));
+        // 미루지 않은 액션마다 아직 끝나지 않은 선행 액션 수다. 0이 되면 그 액션이 곧 자리를 기다린다(ActionSlots.Expect).
+        Dictionary<string, StrongBox<int>> unfinished = byDeferral[false].Where(action => action.Dependencies.Count != 0)
+            .ToDictionary(action => action.Id, action => new StrongBox<int>(action.Dependencies.Distinct(StringComparer.Ordinal).Count()), StringComparer.Ordinal);
+        ILookup<string, StrongBox<int>> followers = byDeferral[false]
+            .SelectMany(action => action.Dependencies.Distinct(StringComparer.Ordinal).Select(id => (Dependency: id, Action: action.Id)))
+            .ToLookup(edge => edge.Dependency, edge => unfinished[edge.Action], StringComparer.Ordinal);
         foreach (NativeAction action in byDeferral[false])
         {
             Start(action, deferred: false);
@@ -322,18 +329,24 @@ public sealed class NativeBuildEngine
 
         async Task<NativeActionResult> RunAsync(NativeAction action, Task<NativeActionResult>[] dependencies, bool deferred)
         {
-            var completed = await Task.WhenAll(dependencies);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (completed.Any(value => !value.Succeeded))
-            {
-                return new(action.Id, action.Module, action.Kind, false, false, -1, "",
-                    "A prerequisite action failed.", action.Outputs[0]);
-            }
-
-            // 의존 작업을 기다리는 동안 실행 슬롯을 보유하지 않아 작은 예산에서도 진척한다.
-            await slots.AcquireAsync(deferred, cancellationToken);
+            // 마지막에 끝난 선행 액션이 이 액션을 자리 배분에 알려 둔다(아래 finally).
+            bool expected = unfinished.ContainsKey(action.Id);
+            bool holdsSlot = false;
             try
             {
+                var completed = await Task.WhenAll(dependencies);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (completed.Any(value => !value.Succeeded))
+                {
+                    return new(action.Id, action.Module, action.Kind, false, false, -1, "",
+                        "A prerequisite action failed.", action.Outputs[0]);
+                }
+
+                // 의존 작업을 기다리는 동안 실행 슬롯을 보유하지 않아 작은 예산에서도 진척한다.
+                Task slot = slots.AcquireAsync(deferred, expected, cancellationToken);
+                expected = false;
+                await slot;
+                holdsSlot = true;
                 // 사전 검사가 위반을 찾은 빌드는 이미 실패다. 컴파일뿐 아니라 ISPC·archive·link도 실행하지 않는다.
                 NativeActionResult result = freshness.IsCurrent(action) ? Executor.Current(action)
                     : early.Count != 0 ? Executor.NotRun(action, "Not run: the include ownership check failed first.")
@@ -347,7 +360,24 @@ public sealed class NativeBuildEngine
             }
             finally
             {
-                slots.Release();
+                // 자리를 돌려주기 전에 알려야 미룬 액션이 그 틈에 자리를 가져가지 않는다. 실패·취소로 끝나도 알린다(받은 쪽이 거둔다).
+                foreach (StrongBox<int> count in followers[action.Id])
+                {
+                    if (Interlocked.Decrement(ref count.Value) == 0)
+                    {
+                        slots.Expect();
+                    }
+                }
+
+                if (expected)
+                {
+                    slots.Withdraw();
+                }
+
+                if (holdsSlot)
+                {
+                    slots.Release();
+                }
             }
         }
     }

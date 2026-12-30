@@ -12,6 +12,7 @@ internal static class ActionOrderTests
     internal static async Task RunAsync(NativeBuildRequest request, string root, Action<string> pass)
     {
         await CheckSlotsAsync();
+        await CheckExpectedAsync();
         pass("action order: deferred actions get a slot only when nothing else waits, and cancelled waiters take none");
         await CheckBuildAsync(request, root);
         pass("action order: public header checks run after the executable is linked");
@@ -20,12 +21,12 @@ internal static class ActionOrderTests
     private static async Task CheckSlotsAsync()
     {
         var slots = new ActionSlots(1);
-        await slots.AcquireAsync(deferred: true, CancellationToken.None);
+        await slots.AcquireAsync(deferred: true, expected: false, CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
-        Task check = slots.AcquireAsync(deferred: true, CancellationToken.None);
-        Task cancelled = slots.AcquireAsync(deferred: false, cancellation.Token);
-        Task first = slots.AcquireAsync(deferred: false, CancellationToken.None);
-        Task second = slots.AcquireAsync(deferred: false, CancellationToken.None);
+        Task check = slots.AcquireAsync(deferred: true, expected: false, CancellationToken.None);
+        Task cancelled = slots.AcquireAsync(deferred: false, expected: false, cancellation.Token);
+        Task first = slots.AcquireAsync(deferred: false, expected: false, CancellationToken.None);
+        Task second = slots.AcquireAsync(deferred: false, expected: false, CancellationToken.None);
         Check(!check.IsCompleted && !cancelled.IsCompleted && !first.IsCompleted && !second.IsCompleted, "one slot is held by one action");
 
         cancellation.Cancel();
@@ -47,8 +48,38 @@ internal static class ActionOrderTests
         slots.Release();
         await check;
         slots.Release();
-        Check(slots.AcquireAsync(deferred: false, CancellationToken.None).IsCompletedSuccessfully &&
-            !slots.AcquireAsync(deferred: false, CancellationToken.None).IsCompleted, "every slot comes back exactly once");
+        Check(slots.AcquireAsync(deferred: false, expected: false, CancellationToken.None).IsCompletedSuccessfully &&
+            !slots.AcquireAsync(deferred: false, expected: false, CancellationToken.None).IsCompleted, "every slot comes back exactly once");
+    }
+
+    // 곧 자리를 기다릴 액션을 알려 두면 그 수만큼의 빈 자리는 미룬 액션에 가지 않는다.
+    private static async Task CheckExpectedAsync()
+    {
+        var slots = new ActionSlots(1);
+        await slots.AcquireAsync(deferred: false, expected: false, CancellationToken.None);
+        Task check = slots.AcquireAsync(deferred: true, expected: false, CancellationToken.None);
+        slots.Expect();
+        slots.Release();
+        Check(!check.IsCompleted, "a deferred action does not take the slot of an action that is about to wait");
+        Check(slots.AcquireAsync(deferred: false, expected: true, CancellationToken.None).IsCompletedSuccessfully, "the expected action gets the slot at once");
+        slots.Release();
+        await check;
+
+        // 알린 액션이 기다리지 않고 끝나거나(선행 실패) 취소되면 자리는 미룬 액션에 돌아간다.
+        slots.Expect();
+        slots.Expect();
+        slots.Release();
+        Task last = slots.AcquireAsync(deferred: true, expected: false, CancellationToken.None);
+        slots.Withdraw();
+        Check(!last.IsCompleted, "one expected action is left");
+        Check(slots.AcquireAsync(deferred: false, expected: true, new CancellationToken(true)).IsCanceled, "a cancelled action takes no slot");
+        await last;
+
+        // 자리가 남으면 미룬 액션도 돈다.
+        var wide = new ActionSlots(2);
+        wide.Expect();
+        Check(wide.AcquireAsync(deferred: true, expected: false, CancellationToken.None).IsCompletedSuccessfully &&
+            !wide.AcquireAsync(deferred: true, expected: false, CancellationToken.None).IsCompleted, "only the expected number of slots is kept free");
     }
 
     private static async Task CheckBuildAsync(NativeBuildRequest request, string root)
