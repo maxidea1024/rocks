@@ -3597,9 +3597,14 @@ uint32 CheckStartupShaderStep() noexcept {
 // 화면 비교 기준이다(RenderBase 8절 — backend 사이·기준 영상 대조): 채널 ±8, 어긋난 픽셀 2% 이하.
 constexpr uint32 WorldScreenChannelTolerance = 8;
 constexpr double WorldScreenMaxMismatchRatio = 0.02;
-// 설정(화면 비율, anti-aliasing 방식)을 바꾼 캡처가 바꾸기 전과 적어도 이만큼 달라야 한다(설정이
-// 실제로 적용됐는지 — 측정: 같은 설정 두 번은 byte까지 같고, 바꾼 것은 가장 작은 150%가 0.049%).
-constexpr double WorldScreenMinScaledDifferenceRatio = 0.0002;
+// 설정(화면 비율, anti-aliasing 방식)이 실제로 적용됐는지 보는 기준이다. 바꾸기 전과 채널 차이가
+// WorldScreenChangedTolerance를 넘는 픽셀이 적어도 WorldScreenMinChangedRatio만큼 있어야 한다. 위의
+// 허용치(8)로는 재지 않는다: TAA와 TSR은 둘 다 기준에 가까워 그만큼 다른 픽셀이 0.008%뿐이다.
+// byte가 다른지로도 재지 않는다: 같은 설정이라도 장면이 준비된 프레임 번호가 다르면 픽셀의 3%까지
+// 1–2만큼 다르다. 측정(Metal, 부하를 주고 되풀이): 같은 설정은 0.0122% 이하, TAA와 TSR은 0.14%,
+// 150%는 0.21%다.
+constexpr uint32 WorldScreenChangedTolerance = 2;
+constexpr double WorldScreenMinChangedRatio = 0.0004;
 // 장면 내용이 준비된 프레임을 0으로 세어 찍는 프레임과, 준비를 기다리는 상한 프레임이다.
 constexpr uint32 WorldScreenFrame = 58;
 constexpr uint32 WorldScreenFrameLimit = 3600;
@@ -3623,13 +3628,13 @@ bool IsSingleColor(const raster::RasterImage& image) noexcept {
     return true;
 }
 
-// 크기가 같은 두 RGBA8 이미지의 픽셀 하나가 어긋났는지(RGB 채널 차이 > 허용)다.
+// 크기가 같은 두 RGBA8 이미지의 픽셀 하나가 어긋났는지(RGB 채널 차이 > tolerance)다.
 bool IsPixelMismatched(const raster::RasterImage& left, const raster::RasterImage& right,
-                       usize pixel) noexcept {
+                       usize pixel, uint32 tolerance = WorldScreenChannelTolerance) noexcept {
     for (usize channel = 0; channel < 3; ++channel) {
         const int32 a = left.pixels[pixel * 4 + channel];
         const int32 b = right.pixels[pixel * 4 + channel];
-        if (static_cast<uint32>(a > b ? a - b : b - a) > WorldScreenChannelTolerance) {
+        if (static_cast<uint32>(a > b ? a - b : b - a) > tolerance) {
             return true;
         }
     }
@@ -3637,8 +3642,9 @@ bool IsPixelMismatched(const raster::RasterImage& left, const raster::RasterImag
     return false;
 }
 
-// 두 RGBA8 이미지의 어긋난 픽셀 비율(RGB 채널 차이 > 허용)이다. 크기가 다르면 1이다.
-double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage& right) noexcept {
+// 두 RGBA8 이미지의 어긋난 픽셀 비율(RGB 채널 차이 > tolerance)이다. 크기가 다르면 1이다.
+double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage& right,
+                     uint32 tolerance = WorldScreenChannelTolerance) noexcept {
     if (left.width != right.width || left.height != right.height || left.width == 0) {
         return 1.0;
     }
@@ -3646,7 +3652,7 @@ double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage&
     usize mismatched = 0;
     const usize pixels = usize{left.width} * left.height;
     for (usize pixel = 0; pixel < pixels; ++pixel) {
-        mismatched += IsPixelMismatched(left, right, pixel) ? 1u : 0u;
+        mismatched += IsPixelMismatched(left, right, pixel, tolerance) ? 1u : 0u;
     }
 
     return static_cast<double>(mismatched) / static_cast<double>(pixels);
@@ -3694,7 +3700,7 @@ uint32 CheckWorldScreen() noexcept {
         usize compareTo;
         bool sameSizeAsFirst;
         bool resize;
-        // 이 항목과 적어도 WorldScreenMinScaledDifferenceRatio만큼 달라야 한다(설정이 실제로
+        // 이 항목과 적어도 WorldScreenMinChangedRatio만큼 달라야 한다(설정이 실제로
         // 적용됐다는 증거 — 없으면 Max).
         usize differFrom = NumericLimits<usize>::Max();
         // 자식 stderr에 있어야 하는 줄(카메라 경로 cut이 장면 view에 들어갔다 — null이면 없음)이다.
@@ -4019,9 +4025,10 @@ uint32 CheckWorldScreen() noexcept {
                        "captured)\n",
                        backend.name, backends[backend.differFrom].name);
             } else {
-                const double ratio = MismatchRatio(decoded.image, other.image);
-                const bool differs = ratio >= WorldScreenMinScaledDifferenceRatio;
-                printf("  [%s] engine host: world screen %s differs from %s (%.4f%% differing "
+                const double ratio =
+                    MismatchRatio(decoded.image, other.image, WorldScreenChangedTolerance);
+                const bool differs = ratio >= WorldScreenMinChangedRatio;
+                printf("  [%s] engine host: world screen %s differs from %s (%.4f%% changed "
                        "pixels)\n",
                        differs ? "PASS" : "FAIL", backend.name, backends[backend.differFrom].name,
                        ratio * 100.0);
@@ -4082,10 +4089,11 @@ uint32 CheckWorldScreen() noexcept {
                 continue;
             }
 
-            const double ratio = MismatchRatio(decoded.image, first.image);
-            const bool scaled = ratio >= WorldScreenMinScaledDifferenceRatio;
+            const double ratio =
+                MismatchRatio(decoded.image, first.image, WorldScreenChangedTolerance);
+            const bool scaled = ratio >= WorldScreenMinChangedRatio;
             printf("  [%s] engine host: world screen %s is %ux%u and differs from %s "
-                   "(%.4f%% differing pixels)\n",
+                   "(%.4f%% changed pixels)\n",
                    scaled ? "PASS" : "FAIL", backend.name, decoded.image.width,
                    decoded.image.height, mainName, ratio * 100.0);
             failures += scaled ? 0u : 1u;
