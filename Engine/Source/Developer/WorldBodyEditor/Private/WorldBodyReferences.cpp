@@ -34,6 +34,23 @@ bool IsListedRepresentative(Span<const TypeId> list, TypeId type) noexcept {
     return false;
 }
 
+// 없는 대상의 의존이다. 본문은 id를 지키므로 Soft로 남겨 색인이 참조를 잃지 않게 한다. EditorOnly
+// 쓰임만 있으면 남기지 않는다(쿠킹에 끌려가지 않게).
+WorldBodyReferenceKind MissingReferenceKind(const WorldBodySoftUse& use) noexcept {
+    return use.plain || use.lazy ? WorldBodyReferenceKind::Soft : WorldBodyReferenceKind::None;
+}
+
+// value를 soft 목록에 더한다.
+Result<void> AddSoftDependency(Allocator& allocator, const SoftObjectRef<>& value,
+                               Array<SoftObjectRef<>>& soft) noexcept {
+    SoftObjectRef<> copy(allocator);
+    if (auto assigned = copy.TryAssign(value); !assigned) {
+        return assigned;
+    }
+
+    return soft.TryPushBack(Move(copy));
+}
+
 // array를 targets로 바꾼다(되돌리기 없음).
 Result<void> AssignReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
                               ObjectHandle owner, ObjectRefArray<Object>& array,
@@ -87,6 +104,7 @@ Result<void> ClassifyWorldBodyReferences(Allocator& allocator, const AssetIndex&
             }
 
             row.issue = WorldBodyReferenceIssue::Missing;
+            row.kind = MissingReferenceKind(use);
             (void)out.TryPushBack(Move(row));
             continue;
         }
@@ -138,14 +156,13 @@ Result<void> ClassifyWorldBodyDependencies(Allocator& allocator, EditorPackageSe
             ++out.missing;
             Log::Warning(LogWorldBodyEditor,
                          "Asset {Asset} references asset {Target} that is not in the asset index; "
-                         "it is left out of the dependencies",
+                         "it is not loaded with the asset until the asset is saved again after the "
+                         "target returns",
                          asset.value, row.value.asset.value);
-            continue;
         }
 
         if (row.kind == WorldBodyReferenceKind::Soft) {
-            SoftObjectRef<> value(allocator);
-            if (!value.TryAssign(row.value) || !out.soft.TryPushBack(Move(value))) {
+            if (!AddSoftDependency(allocator, row.value, out.soft)) {
                 return ReferenceFail<void>(failure, AssetDiagnosticCode::None,
                                            ErrorCode::OutOfMemory, asset, {}, true);
             }
@@ -174,6 +191,22 @@ Result<void> ClassifyWorldBodyDependencies(Allocator& allocator, EditorPackageSe
         auto object = row.value.objectPath.ByteCount() == 0
                           ? registry.FindChild(access, package, StringView())
                           : registry.FindObject(access, package, row.value.objectPath.View());
+        if (!object && object.Error() == ErrorCode::NotFound && !row.required) {
+            // 에셋은 있는데 안쪽 객체가 사라졌다. 없는 대상과 같이 다룬다(LevelPackage 2.4절).
+            ++out.missing;
+            Log::Warning(LogWorldBodyEditor,
+                         "Asset {Asset} references object '{Path}' that asset {Target} no longer "
+                         "contains; it is not loaded with the asset",
+                         asset.value, row.value.objectPath.View(), row.value.asset.value);
+            if (row.kind == WorldBodyReferenceKind::Hard &&
+                !AddSoftDependency(allocator, row.value, out.soft)) {
+                return ReferenceFail<void>(failure, AssetDiagnosticCode::None,
+                                           ErrorCode::OutOfMemory, asset, {}, true);
+            }
+
+            continue;
+        }
+
         if (!object) {
             return ReferenceFail<void>(failure, AssetDiagnosticCode::MissingDependency,
                                        object.Error(), asset, row.value.asset, true);

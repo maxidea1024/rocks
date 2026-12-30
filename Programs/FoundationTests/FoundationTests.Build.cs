@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "TranslationEditor", "LevelMeshBatchingEditor"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "EditorInputActions", "TranslationEditor", "LevelMeshBatchingEditor", "EditorCurves"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -98,6 +98,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSharedShapeSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSleepSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsSweepFaceTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsTriangleMeshSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsWeldSceneTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavCrowdUpstreamTests.cpp",
@@ -288,12 +289,19 @@ public abstract class TestsModule : ModuleRules
         ["EditorMesh"] = ["Animation", "AssetTestFixtures"],
         // The blend edit tests (Docs/Design/AnimationBlend section 10.10) open blend packages with the same session test scene.
         // The blend grid tests record icons with the GraphView test icon probe (GraphViewTestIconProbe.h).
-        ["EditorAnimation"] = ["AssetTestFixtures", "GraphView"],
+        // The event comparison tests (Docs/Design/AnimationComposition section 13.14.3) put the fixture settings into events.
+        ["EditorAnimation"] = ["AnimationTestFixtures", "AssetTestFixtures", "GraphView"],
         // The static mesh draft tests (Docs/Design/DynamicMesh section 4.8) read a component of a physics world, save the asset with the
         // editor asset session test scene of EditorBackend and build it.
         ["DynamicMeshFramework"] = ["ConfigTestFixtures", "MeshTools", "ObjectSerialization", "Physics", "Projects", "ScriptRuntime", "ScriptWorld",
             "SparksCompiler", "SparksTestHost", "Task"],
         ["EditorProceduralMesh"] = ["AssetTestFixtures", "ContentHashing", "MeshTools", "Physics", "Task"],
+        // The curve cell tests (Docs/Design/RocksStrata section 29.8, stage ST6d23) edit the curve sources of a fixture asset in the editor asset
+        // session test scene of EditorBackend.
+        ["EditorCurves"] = ["AssetTestFixtures", "ContentHashing", "CurveAssetsTestFixtures", "GraphView"],
+        // The input asset duplicate tests (Docs/Design/InputActions/09-Editor.ko.md section 9.10) create and copy assets in the editor asset
+        // session test scene of EditorBackend. The mapping row and cell tests measure text with the GraphView test shaper (GraphViewTestShaper.h).
+        ["EditorInputActions"] = ["AssetTestFixtures", "ContentHashing", "EditorBackend", "GraphView"],
         // The mesh batch job tests (Docs/Design/RocksStrata section 56.6) batch levels of the editor level session test scene of EditorBackend.
         ["LevelMeshBatchingEditor"] = ["AssetTestFixtures", "Config", "ContentHashing", "LevelAssetsEditor", "Mesh", "PrefabEditor", "Tags", "WorldIntegration",
             "WorldTestFixtures"],
@@ -363,9 +371,10 @@ public abstract class TestsModule : ModuleRules
         // place a StaticMeshActor and read its root StaticMeshComponent mesh (WorldIntegration — Docs/Design/RocksStrata section 36.3 item 24).
         // The level thumbnail test draws through the shell scene service on a recording device (Docs/Design/RocksStrata section 52.6).
         // The asset drop test fills the viewport scene view, which reads the render CVars of a Config test fixture context (section 42.10).
-        // The shared view test reads the editor view of the effects World subsystem (EnginePlume — section 37.21).
-        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "EnginePlume", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase",
-            "UiRender"],
+        // The level script reference test holds a value deeper than the path limit (Docs/Design/LevelScript section 11.10). The shared view
+        // test reads the editor view of the effects World subsystem (EnginePlume — Docs/Design/RocksStrata section 37.21).
+        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ReflectionTestFixtures", "EnginePlume", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase",
+            "UiRender", "SparksTools", "SourceCodeAccess"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
         // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
         ["LocalizationTools"] = ["ReflectionTestFixtures", "AssetRuntime"],
@@ -419,7 +428,7 @@ public abstract class TestsModule : ModuleRules
         ["LevelMeshBatching"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets", "LevelAssetsEditor",
             "LevelMeshBatchingTestFixtures", "Mesh", "Physics", "PrefabEditor", "WorldIntegration", "WorldTestFixtures"],
         // The level-mesh-batch tests author levels in a project on disk (AssetCommandlets/Tests) with the product asset hooks.
-        ["LevelMeshBatchingCommandlets"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "LevelAssets",
+        ["LevelMeshBatchingCommandlets"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Gameplay", "LevelAssets",
             "LevelAssetsEditor", "Mesh", "Prefab", "PrefabEditor", "ProductAssetHooks", "WorldIntegration"],
         // The clip-retarget tests put the assets of the PoseRetargetTools batch scene into a project on disk (AssetCommandlets/Tests).
         ["PoseRetargetCommandlets"] = ["PoseRetargetTools", "PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetCommandlets", "AssetDatabase",
@@ -688,8 +697,9 @@ public abstract class TestsModule : ModuleRules
         ["Plume"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
         // The EnginePlume runtime data and World subsystem tests convert and run the hand assembled system (PlumeTestFixtures — section 8.22.11);
         // the PU7a renderer tests make mesh renderers and static meshes with the asset test rig (AssetTestFixtures, ContentHashing —
-        // Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md section 10.14.9).
-        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
+        // Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md section 10.14.9). The PU8g5 CollisionQuery port tests trace
+        // against a physics World (Physics — Docs/Design/Plume/09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md section 9.22.8).
+        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics"],
         // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6); the PU8a
         // port tests use the shared fixture ports and save graph owners with the asset test rig (Docs/Design/Plume/09-DataPorts/
         // 09.7-Pu8aPortFoundation.ko.md section 9.7.7).
@@ -704,7 +714,9 @@ public abstract class TestsModule : ModuleRules
         // processor tests (PU5h3b2) write and load cooked packages (ObjectSerialization, AssetTestFixtures, AssetRuntime, ContentHashing), use the nugget cache
         // (AssetNugget) and drive effect components in a World (EnginePlume, EngineAssets, World); the static mesh port cook tests place static mesh
         // actors as the port source (WorldIntegration — Docs/Design/Plume/09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md PU8g3b).
-        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing", "WorldIntegration"],
+        // The PU8g5c CollisionQuery cook tests run cooked systems in a physics World (PhysicsWorldSubsystem — Docs/Design/Plume/09-DataPorts/
+        // 09.22-Pu8g5CollisionQueryPort.ko.md section 9.22.8).
+        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing", "WorldIntegration", "Physics"],
         // The Plume tools tests make mesh renderers and static meshes in an editor package with the asset test rig and count the flipbook
         // warnings with the Plume log capture (PlumeTestFixtures — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md section 10.17.8).
         ["PlumeTools"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
@@ -775,11 +787,17 @@ public abstract class TestsModule : ModuleRules
         // ShellUnsavedEdits.h: the Apply tests drive the shell unsaved edits with the shell test support (Docs/Design/MaterialEditor chapter 12).
         ["EditorMaterial"] = ["AssetRuntime", "EditorFramework"],
         ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
+        // ShellUnsavedEdits.h: the Apply tests and the preview window tests drive the shell unsaved edits with the shell test support
+        // (Docs/Design/AnimationBlend section 10, Docs/Design/AnimationGraph section 23).
+        ["EditorAnimation"] = ["EditorFramework"],
         // The asset drop test gives the viewport a render target through the shell preview renderer bench.
         ["LevelEditor"] = ["AssetRuntime", "EditorFramework"],
         ["EditorThumbnails"] = ["AssetRuntime"],
         ["EditorProceduralMesh"] = ["AssetRuntime"],
+        // InspectorAssetMenu.h: the curve and action cell tests pick assets from the open asset menu of the Inspector.
+        ["EditorInputActions"] = ["AssetRuntime", "Inspector"],
         ["LevelMeshBatchingEditor"] = ["AssetRuntime"],
+        ["EditorCurves"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
         ["EditorAssetSourceHost"] = ["AssetRuntime", "EditorAssetSource"],
@@ -985,8 +1003,10 @@ public abstract class TestsModule : ModuleRules
             TestLayer.Core => [],
             TestLayer.Foundation => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures"],
             // The editor runner also builds an editor world for the structural edit tests (Docs/Design/RocksStrata section 17.11) and test asset
-            // packages for the asset editing tests (section 19.10).
-            TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures"],
+            // packages for the asset editing tests (section 19.10) and edits the curve sources of an asset (section 29.8).
+            // The composition edit tests compare events with the animation fixture settings.
+            TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures",
+                "CurveAssetsTestFixtures", "AnimationTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
                 "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures", "UiWidgetTestFixtures", "GameplayStateTreeTestFixtures",
                 "SaveGameTestFixtures", "WorldConditionsTestFixtures", "SmartObjectsTestFixtures", "ScriptWorldTestFixtures",

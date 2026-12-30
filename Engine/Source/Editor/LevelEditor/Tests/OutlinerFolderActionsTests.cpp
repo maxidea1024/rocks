@@ -9,10 +9,12 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <Object/ClassRef.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/LevelScript.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -295,6 +297,29 @@ TEST(OutlinerFolderActions_DeleteIsOneStep) {
     // 이미 없는 폴더다.
     CHECK(
         !OutlinerFolderActions::Delete(fixture.Target(), fixture.Revision(), folders).IsSuccess());
+}
+
+// 레벨 스크립트가 섞인 선택은 폴더만 지우지 않고 전체를 거부한다. 스크립트의 줄이 검색에 빠져
+// 있어도 문서에는 골라져 있다.
+TEST(OutlinerFolderActions_DeleteRefusesALevelScript) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle loose = fixture.Spawn("Loose");
+    const Guid folder = fixture.CreateInside({});
+    auto script = fixture.world->SetLevelScript(fixture.world->PersistentLevel(),
+                                                ClassRef<LevelScript>::Of<LevelScript>());
+    REQUIRE(!loose.IsNull() && folder != Guid{} && script);
+    const Guid folders[] = {folder};
+    const ObjectHandle selected[] = {loose, script.Value()};
+    REQUIRE(fixture.Select(selected));
+    const usize before = fixture.Undos();
+    const editor::CommandResult refused =
+        OutlinerFolderActions::Delete(fixture.Target(), fixture.Revision(), folders);
+    CHECK(refused.status == CommandStatus::Rejected &&
+          refused.issue == CommandIssue::InvalidTarget);
+    ActorFolderTree tree(fixture.allocator);
+    REQUIRE(fixture.Read(tree));
+    CHECK(tree.Find(folder) != nullptr && fixture.IsAlive(loose) && fixture.Undos() == before);
 }
 
 TEST(OutlinerFolderActions_MoveToRootDetaches) {

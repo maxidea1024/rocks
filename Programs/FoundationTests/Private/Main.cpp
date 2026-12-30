@@ -167,6 +167,20 @@ ModuleLoader& ProcessModules() noexcept {
 uint64 CurrentSeed() noexcept {
     return seed;
 }
+
+bool IsRegistered(const char* name) noexcept {
+    if (name == nullptr || name[0] == '\0') {
+        return false;
+    }
+
+    for (const TestCase* test = first; test != nullptr; test = test->next) {
+        if (strcmp(test->name, name) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
 } // namespace rocks::test
 
 static bool ParseUnsigned(const char* text, rocks::uint64& value) {

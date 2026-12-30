@@ -4,6 +4,7 @@
 #include "MaterialInstanceTestBench.h"
 
 #include <Base/Compiler.h>
+#include <Core/Optional.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <Material/MaterialFunctionBase.generated.h>

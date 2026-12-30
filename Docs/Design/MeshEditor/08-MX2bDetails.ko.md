@@ -205,7 +205,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - 원본 자료가 없는 LOD는 머리에 "Triangles"를 보이지 않는다.
    - 붙여넣은 `generateUpToLodIndex`가 그 LOD 번호보다 작거나 127보다 크면 그 키만 건너뛰고 Warning이다. 행 붙여넣기에 아는 키가 없거나 목록 붙여넣기에 맞는 섹션이 없으면 쓰지 않고 Warning이다.
    - 행 검색 글은 섹션 머티리얼의 에셋 이름이다(PCH `AddCustomRow` — 없으면 행 이름). 그래서 섹션 머티리얼이 바뀌면 다시 짓는다.
-   - 짓기 한 번의 사용자 정의 행 상한(`InspectorMaxCustomRows` 1024)을 넘는 LOD는 섹션 행 대신 "Too many sections to show ({Count})" 행 하나와 Warning이다. 슬롯 행과 다른 LOD는 그대로 보인다. UE에는 상한이 없다.
+   - 짓기 한 번의 사용자 정의 행 상한(`InspectorMaxCustomRows` 2560)을 넘는 LOD는 섹션 행 대신 "Too many sections to show ({Count})" 행 하나와 Warning이다. 슬롯 행과 다른 LOD는 그대로 보인다. UE에는 상한이 없다.
    - 글자 모드인 Generate Up To 칸이 아직 편집되지 않았으면 문서 값을 따라 글도 바꾼다(8.2절 5의 이름 칸과 같은 까닭). 편집 중인 글은 그대로 둔다.
 9. **UE와 다른 점**:
    - 슬롯 번호가 슬롯 수 밖인 섹션: UE는 행을 만들지 않는다(P 5177행, S 2228행 — 화면에서 고칠 수 없다). Rocks는 머티리얼 "None"과 "[{번호}]" 글로 보이고 콤보로 고칠 수 있다.

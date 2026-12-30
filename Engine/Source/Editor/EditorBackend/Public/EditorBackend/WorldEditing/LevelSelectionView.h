@@ -54,8 +54,8 @@ public:
 
     // 옮길 SceneComponent를 out에 담는다(먼저 비운다, 고른 순서 — 47.1절 정규화). 컴포넌트를
     // 골랐으면 그 가운데 SceneComponent만이고, 조상 컴포넌트가 함께 골라진 것은 뺀다. 아니면
-    // Actor의 루트 컴포넌트이고, 조상 Actor가 함께 골라졌거나 루트가 없는 것은 뺀다. Read한 World를
-    // 준다. 오류: 할당 실패 OutOfMemory(out은 비어 있다).
+    // Actor의 루트 컴포넌트이고, 조상 Actor가 함께 골라졌거나 루트가 없는 것과 레벨 스크립트는
+    // 뺀다. Read한 World를 준다. 오류: 할당 실패 OutOfMemory(out은 비어 있다).
     Result<void> ManipulationRoots(World& world, Array<ObjectHandle>& out) const noexcept;
 
 private:

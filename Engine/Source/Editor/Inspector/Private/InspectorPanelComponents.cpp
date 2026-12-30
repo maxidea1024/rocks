@@ -26,6 +26,8 @@
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <World/LevelScript.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/WorldSettings.generated.h>
 
@@ -123,9 +125,15 @@ Result<void> InspectorPanel::BuildAddButton() noexcept {
 
 Result<SharedPtr<ui::Element>> InspectorPanel::MakeAddMenu() noexcept {
     TypeRegistry* types = worldSource_.Types();
-    if (types == nullptr) {
+    World* world = worldSource_.GetWorld();
+    if (types == nullptr || world == nullptr) {
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
+
+    // 레벨 스크립트는 충돌·그리기 컴포넌트를 갖지 못한다(LevelScript LD18 — World가 거부한다).
+    const bool script =
+        world->With<LevelScript>(components_->Actor(), [](LevelScript&) noexcept {}).IsOk();
+    const TypeId excluded = script ? ObjectTypeIdOf<PrimitiveComponent>() : TypeId{};
 
     auto picker = SharedPtr<ComponentPicker>::TryMake(allocator_, allocator_, shaper_, platform_);
     auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *add_);
@@ -133,13 +141,16 @@ Result<SharedPtr<ui::Element>> InspectorPanel::MakeAddMenu() noexcept {
         return Result<SharedPtr<ui::Element>>::Failure(picker ? context.Error() : picker.Error());
     }
 
-    if (auto ready = picker.Value()->Initialize(
-            *types, ComponentPicker::PickedHandler::CreateLambda(
-                        [this](const ComponentCatalogEntry& entry) noexcept {
-                            // 닫은 뒤 더한다 — 초점이 돌아온 다음 이름 편집이 열린다.
-                            add_->Close();
-                            AddComponent(entry);
-                        }));
+    if (auto ready =
+            picker.Value()->Initialize(*types,
+                                       ComponentPicker::PickedHandler::CreateLambda(
+                                           [this](const ComponentCatalogEntry& entry) noexcept {
+                                               // 닫은 뒤 더한다 — 초점이 돌아온 다음 이름 편집이
+                                               // 열린다.
+                                               add_->Close();
+                                               AddComponent(entry);
+                                           }),
+                                       excluded);
         !ready) {
         Log::Warning(LogInspector, "The component list could not be built ({Error})",
                      ErrorCodeName(ready.Error()));

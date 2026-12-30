@@ -96,6 +96,10 @@
       "source": "Deleted Parent Layer Ids",
       "context": "rocks::MaterialInstance::deletedParentLayerIds DisplayName"
     },
+    "21c0c87f-567a-9778-be80-a0000349f844": {
+      "source": "Layer Virtual Textures",
+      "context": "rocks::MaterialInstance::layerVirtualTextures DisplayName"
+    },
     "233ae044-3bde-6a67-d579-1dbd40cdbf8e": {
       "source": "Material Function Base",
       "context": "rocks::MaterialFunctionBase DisplayName"
@@ -372,6 +376,10 @@
       "source": "User Scene Texture Override",
       "context": "rocks::UserSceneTextureOverride DisplayName"
     },
+    "72849fbe-904b-058c-2474-d5f10e8bef4c": {
+      "source": "Value",
+      "context": "rocks::RuntimeVirtualTextureParameterOverride::value DisplayName"
+    },
     "744e412c-5057-e4aa-8481-4cef2c2504a0": {
       "source": "Diffuse Indirect Scale",
       "context": "rocks::ToonProfile::diffuseIndirectScale DisplayName"
@@ -451,6 +459,10 @@
     "9131ac1f-f785-0519-7af1-3b5b4064c88c": {
       "source": "Layout",
       "context": "rocks::MaterialFunction::layout DisplayName"
+    },
+    "91cd9b9a-05ce-5e71-b00c-cbdbd7aceb84": {
+      "source": "Referenced Virtual Textures",
+      "context": "rocks::Material::referencedVirtualTextures DisplayName"
     },
     "932a02ce-f52c-fb7a-ff4c-7d9cc9ac0653": {
       "source": "Referenced Textures",
@@ -608,6 +620,10 @@
       "source": "Settings",
       "context": "rocks::SubsurfaceProfile::settings DisplayName"
     },
+    "b3d4ec2d-2198-e8dc-95c2-3015e71dff39": {
+      "source": "Key",
+      "context": "rocks::RuntimeVirtualTextureParameterOverride::key DisplayName"
+    },
     "bad72e88-974e-8c97-ad09-4feb60133531": {
       "source": "Specular Profile Format",
       "context": "rocks::SpecularProfileFormat DisplayName"
@@ -731,6 +747,10 @@
     "e7dcb155-38a5-d5c4-38b8-0f2bb3e0f4d9": {
       "source": "Static Switch Overrides",
       "context": "rocks::MaterialInstance::staticSwitchOverrides DisplayName"
+    },
+    "e882da6b-47d4-3b5c-27fb-cd8dc5800fb3": {
+      "source": "Runtime Virtual Texture Parameter Override",
+      "context": "rocks::RuntimeVirtualTextureParameterOverride DisplayName"
     },
     "e890cb82-29df-152d-39fb-cff795ae5d15": {
       "source": "Key",

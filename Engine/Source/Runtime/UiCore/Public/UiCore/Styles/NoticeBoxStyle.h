@@ -19,6 +19,8 @@ struct NoticeBoxStyle {
     float padding = NoticeBoxPadding;
     // 아이콘 앞에 padding 말고 더 두는 여백이다(UE 새 프로젝트 창의 (8,4,4,4) 같은 상자).
     float leadingInset = 0.0f;
+    // 글(내용이 있으면 내용) 뒤에 padding 말고 더 두는 여백이다.
+    float trailingInset = 0.0f;
     float iconSize = NoticeBoxIconSize;
     float iconGap = NoticeBoxIconGap;
     float cornerRadius = NoticeBoxCornerRadius;

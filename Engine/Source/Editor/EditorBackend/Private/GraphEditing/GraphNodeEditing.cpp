@@ -289,6 +289,12 @@ Span<const ObjectHandle> GraphNodeEditing::Targets() const noexcept {
     return document_ != nullptr ? document_->Objects() : Span<const ObjectHandle>();
 }
 
+Optional<GraphNodePlace> GraphNodeEditing::FindPlace(ObjectHandle target) const noexcept {
+    const detail::GraphNodeDocument::Entry* const entry =
+        document_ != nullptr ? document_->Find(target) : nullptr;
+    return entry != nullptr ? Optional<GraphNodePlace>(entry->place) : Optional<GraphNodePlace>();
+}
+
 EditDocument& GraphNodeEditing::Document() const noexcept {
     return *document_;
 }

@@ -185,6 +185,21 @@ struct SystemCookShape {
     // 09.21.9-Pu8g4EditorTestsDecisions.ko.md 9.21.12절 "쿠킹·끝에서 끝"). spawnCount와 함께
     // 고른다. 기본 객체는 시험이 둔다. EnginePlume 포트를 먼저 등록한 장면에서만 고른다.
     bool userSkeletalMesh = false;
+    // User.Col(CollisionQueryPort) 선언을 더하고 입자 갱신이 동기 질의(SystemCookCollision* — 상수
+    // 시작·끝·채널)의 CollisionValid·CollisionPosWorld를 Particles.SyncValid·SyncPos에, 비동기
+    // 질의(PreviousFrameQueryID = Particles.QueryId)의 NextFrameQueryID·CollisionValid·
+    // CollisionPosWorld·CollisionMaterialFriction을 Particles.QueryId·AsyncValid·AsyncPos·
+    // AsyncFriction에 쓰는가다(PU8g5c 끝에서 끝·흐름 시험 — 09.22-Pu8g5CollisionQueryPort.ko.md
+    // 9.22.8절). spawnCount와 함께 고른다. 기본 객체는 시험이 둔다. EnginePlume 포트를 먼저 등록한
+    // 장면에서만 고른다.
+    // - collisionSecondCall: 갱신 스크립트의 둘째 비동기 호출이 Particles.QueryId2를 지난 번호로
+    // 받고
+    //   새 번호를 쓴다(한 스크립트 두 호출의 번호 시험).
+    // - collisionSpawnCall: 입자 생성 스크립트의 비동기 호출(지난 번호 0)이 새 번호를
+    //   Particles.SpawnQueryId에 쓴다(생성·갱신 두 스크립트의 번호 시험).
+    bool userCollisionQuery = false;
+    bool collisionSecondCall = false;
+    bool collisionSpawnCall = false;
     // ParticleRead 읽기 자리다(위 SystemCookParticleRead — None이 아니면 secondEmitter도 고른다).
     // 다듬기 끄기는 하지 않는다(다듬기 막기를 보는 모양이다).
     SystemCookParticleRead particleRead = SystemCookParticleRead::None;
@@ -253,6 +268,22 @@ inline constexpr StringView SystemCookSkeletalMeshMemberPin = "SkeletalMesh";
 inline constexpr StringView SystemCookBonePositionName = "Particles.BonePos";
 inline constexpr int32 SystemCookSkeletalMeshBone = 1;
 // PU8f5 ParticleRead 모양의 이름이다(9.16.1절 — 멤버 핀은 UE 첫 입력 이름).
+// PU8g5c CollisionQuery 모양의 이름·상수 입력이다(9.22.2절 — 멤버 핀 CollisionQuery). 질의는
+// 효과 원점 위(시뮬레이션 좌표 Start)에서 아래(End)로 Visibility 채널로 쏜다.
+inline constexpr StringView SystemCookCollisionUserName = "User.Col";
+inline constexpr StringView SystemCookCollisionTypeName = "CollisionQueryPort";
+inline constexpr StringView SystemCookCollisionMemberPin = "CollisionQuery";
+inline constexpr float SystemCookCollisionStart[] = {0.0f, 0.0f, 500.0f};
+inline constexpr float SystemCookCollisionEnd[] = {0.0f, 0.0f, -500.0f};
+inline constexpr int32 SystemCookCollisionChannel = 3;
+inline constexpr StringView SystemCookSyncValidName = "Particles.SyncValid";
+inline constexpr StringView SystemCookSyncPositionName = "Particles.SyncPos";
+inline constexpr StringView SystemCookQueryIdName = "Particles.QueryId";
+inline constexpr StringView SystemCookAsyncValidName = "Particles.AsyncValid";
+inline constexpr StringView SystemCookAsyncPositionName = "Particles.AsyncPos";
+inline constexpr StringView SystemCookAsyncFrictionName = "Particles.AsyncFriction";
+inline constexpr StringView SystemCookSecondQueryIdName = "Particles.QueryId2";
+inline constexpr StringView SystemCookSpawnQueryIdName = "Particles.SpawnQueryId";
 inline constexpr StringView SystemCookParticleReadTypeName = "ParticleReadPort";
 inline constexpr StringView SystemCookParticleReadMemberPin = "Particle Reader";
 inline constexpr StringView SystemCookReadEmitterName = "ReadB";
@@ -554,6 +585,12 @@ struct SystemCookScene {
                                              shape.callVersion);
             emitterDoc.doc.Connect(emitterDoc.map, "Output", call, "Source");
             emitterDoc.doc.Connect(call, "Dest", emitterDoc.particleSpawn, "Source");
+        } else if (shape.collisionSpawnCall) {
+            Need(shape.userCollisionQuery, "collision spawn call needs the collision shape");
+            Guid front = emitterDoc.map;
+            StringView frontPin = "Output";
+            CollisionSpawnCall(emitterDoc.doc, emitterDoc.map, front, frontPin);
+            emitterDoc.doc.Connect(front, frontPin, emitterDoc.particleSpawn, "Source");
         } else {
             emitterDoc.Pass(emitterDoc.particleSpawn);
         }
@@ -562,7 +599,7 @@ struct SystemCookScene {
         particleUpdateNode = emitterDoc.particleUpdate;
         if (shape.emitterPort || shape.userPort || shape.userCurvePort || shape.rendererInfoPort ||
             shape.userExportPort || shape.userStaticMesh || shape.userSkeletalMesh ||
-            shape.particleRead == SystemCookParticleRead::OtherInA) {
+            shape.userCollisionQuery || shape.particleRead == SystemCookParticleRead::OtherInA) {
             Guid front = emitterDoc.map;
             StringView frontPin = "Output";
             if (shape.emitterPort) {
@@ -647,6 +684,11 @@ struct SystemCookScene {
 
             if (shape.userSkeletalMesh) {
                 SkeletalMeshReads(emitterDoc.doc, emitterDoc.map, front, frontPin);
+            }
+
+            if (shape.userCollisionQuery) {
+                CollisionQueryReads(emitterDoc.doc, emitterDoc.map, front, frontPin,
+                                    shape.collisionSecondCall);
             }
 
             if (shape.particleRead == SystemCookParticleRead::OtherInA) {
@@ -770,10 +812,16 @@ struct SystemCookScene {
                           SystemCookPortType(SystemCookSkeletalMeshTypeName));
         }
 
+        if (shape.userCollisionQuery) {
+            Need(shape.spawnCount > 0, "collision query shape needs a spawning emitter");
+            AddObjectUser(SystemCookCollisionUserName,
+                          SystemCookPortType(SystemCookCollisionTypeName));
+        }
+
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
             shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort ||
             shape.userExportPort || shape.userDebugDraw || shape.userStaticMesh ||
-            shape.userSkeletalMesh) {
+            shape.userSkeletalMesh || shape.userCollisionQuery) {
             At<PlumeSystem>(system).cookOptions.trimAttributesOnCook =
                 shape.particleRead != SystemCookParticleRead::None;
         }
@@ -850,6 +898,79 @@ struct SystemCookScene {
         doc.Connect(count, "Count", set, SystemCookMeshCountName);
         doc.Connect(surface, "Position", set, SystemCookMeshPositionName);
         doc.Connect(bone, "Position", set, SystemCookBonePositionName);
+        doc.Connect(front, frontPin, set, "Source");
+        front = set;
+        frontPin = "Dest";
+    }
+
+    // CollisionQuery 호출 call의 멤버 핀(get의 User.Col)과 상수 입력(시작·끝·채널)을 둔다.
+    void CollisionQueryInputs(ScriptDoc& doc, Guid get, Guid call) noexcept {
+        doc.Connect(get, SystemCookCollisionUserName, call, SystemCookCollisionMemberPin);
+        doc.SetValue(call, "TraceStartWorld",
+                     FloatBytes({SystemCookCollisionStart[0], SystemCookCollisionStart[1],
+                                 SystemCookCollisionStart[2]}));
+        doc.SetValue(call, "TraceEndWorld",
+                     FloatBytes({SystemCookCollisionEnd[0], SystemCookCollisionEnd[1],
+                                 SystemCookCollisionEnd[2]}));
+        doc.SetValue(call, "TraceChannel", IntBytes({SystemCookCollisionChannel}));
+    }
+
+    // User.Col의 동기·비동기 질의를 front 사슬 끝에 잇는다(SystemCookShape::userCollisionQuery).
+    // second면 둘째 비동기 호출(Particles.QueryId2)을 더한다.
+    void CollisionQueryReads(ScriptDoc& doc, Guid map, Guid& front, StringView& frontPin,
+                             bool second) noexcept {
+        const PlumeTypeId type = SystemCookPortType(SystemCookCollisionTypeName);
+        const Guid get = doc.MapGet({{SystemCookCollisionUserName, SystemCookCollisionTypeName},
+                                     {SystemCookQueryIdName, "int"}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid sync = PortCall(doc, type, "PerformCollisionQuerySyncCPU");
+        const Guid async = PortCall(doc, type, "PerformCollisionQueryAsyncCPU");
+        CollisionQueryInputs(doc, get, sync);
+        CollisionQueryInputs(doc, get, async);
+        doc.Connect(get, SystemCookQueryIdName, async, "PreviousFrameQueryID");
+        const Guid set = doc.MapSet({{SystemCookSyncValidName, "bool"},
+                                     {SystemCookSyncPositionName, "position"},
+                                     {SystemCookQueryIdName, "int"},
+                                     {SystemCookAsyncValidName, "bool"},
+                                     {SystemCookAsyncPositionName, "position"},
+                                     {SystemCookAsyncFrictionName, "float"}});
+        doc.Connect(sync, "CollisionValid", set, SystemCookSyncValidName);
+        doc.Connect(sync, "CollisionPosWorld", set, SystemCookSyncPositionName);
+        doc.Connect(async, "NextFrameQueryID", set, SystemCookQueryIdName);
+        doc.Connect(async, "CollisionValid", set, SystemCookAsyncValidName);
+        doc.Connect(async, "CollisionPosWorld", set, SystemCookAsyncPositionName);
+        doc.Connect(async, "CollisionMaterialFriction", set, SystemCookAsyncFrictionName);
+        doc.Connect(front, frontPin, set, "Source");
+        front = set;
+        frontPin = "Dest";
+        if (!second) {
+            return;
+        }
+
+        const Guid secondGet =
+            doc.MapGet({{SystemCookCollisionUserName, SystemCookCollisionTypeName},
+                        {SystemCookSecondQueryIdName, "int"}});
+        doc.Connect(map, "Output", secondGet, "Source");
+        const Guid secondAsync = PortCall(doc, type, "PerformCollisionQueryAsyncCPU");
+        CollisionQueryInputs(doc, secondGet, secondAsync);
+        doc.Connect(secondGet, SystemCookSecondQueryIdName, secondAsync, "PreviousFrameQueryID");
+        const Guid secondSet = doc.MapSet({{SystemCookSecondQueryIdName, "int"}});
+        doc.Connect(secondAsync, "NextFrameQueryID", secondSet, SystemCookSecondQueryIdName);
+        doc.Connect(front, frontPin, secondSet, "Source");
+        front = secondSet;
+        frontPin = "Dest";
+    }
+
+    // 입자 생성 스크립트의 비동기 질의(지난 번호 0)를 front 사슬 끝에 잇는다
+    // (SystemCookShape::collisionSpawnCall).
+    void CollisionSpawnCall(ScriptDoc& doc, Guid map, Guid& front, StringView& frontPin) noexcept {
+        const Guid get = doc.MapGet({{SystemCookCollisionUserName, SystemCookCollisionTypeName}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid async = PortCall(doc, SystemCookPortType(SystemCookCollisionTypeName),
+                                    "PerformCollisionQueryAsyncCPU");
+        CollisionQueryInputs(doc, get, async);
+        const Guid set = doc.MapSet({{SystemCookSpawnQueryIdName, "int"}});
+        doc.Connect(async, "NextFrameQueryID", set, SystemCookSpawnQueryIdName);
         doc.Connect(front, frontPin, set, "Source");
         front = set;
         frontPin = "Dest";

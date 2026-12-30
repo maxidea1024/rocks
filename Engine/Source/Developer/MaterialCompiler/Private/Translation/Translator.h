@@ -501,6 +501,9 @@ private:
     // exact가 있으면 그 집합, 없으면 지금 문맥에서 정한 집합(modelsKnown_)이다. 아직 모르면
     // 그래프가 정할 수 있는 집합(lit 전부 또는 Unlit) 가운데 하나라도 활성이면 활성이다.
     bool OutputPinActive(StringView key, const MaterialShadingModelSet* exact) const noexcept;
+    // 비활성인 결과 노드 핀 key를 Masked로 바꾼 조합이 쓰는가다(5.6.1절 개정 209): 불투명 표면의
+    // OpacityMask이고 위쪽에 MasksOpaqueVariant 노드가 있다. 진단은 내지 않는다. 오류: 할당 실패.
+    Result<bool> MaskedVariantUsesPin(const nodegraph::GraphNode& output, StringView key) noexcept;
     // 표면 번역이 정한 shading model 집합이다(UE GetShadingModels — 영역 고정 포함).
     MaterialShadingModelSet ExactShadingModels() const noexcept;
     // V4(단계 — 미분·문맥 값 단계 집합)·V6(문맥 값 영역) 검사다(6.9절).

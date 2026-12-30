@@ -20,6 +20,7 @@
 #include <GraphView/GraphNodeTypeMenu.h>
 #include <GraphView/GraphInnerPinHost.h>
 #include <GraphView/GraphPinValueSink.h>
+#include <GraphView/GraphPinValueWriter.h>
 #include <GraphView/GraphNodeBodySource.h>
 #include <GraphView/GraphNodeButton.h>
 #include <GraphView/GraphNodeControls.h>
@@ -27,6 +28,7 @@
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
 #include <GraphView/GraphSliceLine.h>
+#include <GraphView/GraphSwitch.h>
 #include <GraphView/GraphViewModel.h>
 #include <GraphView/GraphViewStates.h>
 #include <GraphView/GraphViewTransform.h>
@@ -37,9 +39,11 @@
 #include <Localization/Text.h>
 #include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraph/NodeNameCheck.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <NodeGraphTools/GraphArrange.h>
 #include <UiCore/Element.h>
+#include <UiCore/FocusCause.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -51,6 +55,7 @@ class MenuBuilder;
 class MenuPanel;
 class TextLabel;
 class TextShaper;
+class UiTimer;
 
 } // namespace rocks::ui
 
@@ -156,6 +161,13 @@ public:
     // 두 번 누른 노드 id를 받는다.
     using NodeDoubleClickedHandler = Delegate<void(Guid)>;
     using PreviewNodeHandler = Delegate<void(Guid)>;
+    using GraphSwitchedHandler = Delegate<void(const GraphSwitch&)>;
+    // 이동 키와 단추다. 옮겼거나 목록을 열었으면 참이다.
+    using NavigateHandler = Delegate<bool(GraphNavigation)>;
+    // 그 이동을 지금 할 수 있는지다.
+    using CanNavigateHandler = Delegate<bool(GraphNavigation)>;
+    // 호스트 메뉴(OpenMenu)를 채운다.
+    using FillMenuHandler = Delegate<Result<void>(ui::MenuBuilder&)>;
     // 연결 drag를 핀 밖(노드 몸통·빈 곳·연결선)에 놓았다(인자는 놓은 그래프 점과 시작 핀 목록 —
     // 처리기 안에서만 유효하다).
     using ConnectionDropHandler = Delegate<void(Vec2, Span<const GraphPinRef>)>;
@@ -201,8 +213,34 @@ public:
         return graph_;
     }
 
+    // 보이는 그래프가 바뀔 때마다 부른다(11.4.20절 GD-V155). 바뀐 뒤에 부르므로 Graph와 View는 새
+    // 값이다. 처리기는 배치 안에서도 불린다(보던 그래프가 사라졌을 때). 거기서 이 캔버스의 그래프를
+    // 다시 바꾸지 않는다. 캔버스가 쥔다. GraphNavigator가 쓴다.
+    void SetOnGraphSwitched(GraphSwitchedHandler&& handler) noexcept;
+    // 그래프 사이를 옮기는 키와 단추의 처리기다(GD-V157): Page Up·Page Down 명령, 고른 것이 없을
+    // 때의 Backspace, 마우스 엄지 단추, 빈 곳 두 번 누르기. 처리기가 없으면 그 키와 단추는 캔버스가
+    // 받지 않는다. canHandle은 두 명령을 켤지 정한다(비면 언제나 켠다). 꺼진 명령의 키는 캔버스가
+    // 받지 않는다. 캔버스가 쥔다. GraphNavigator가 쓴다.
+    void SetOnNavigate(NavigateHandler&& handler, CanNavigateHandler&& canHandle = {}) noexcept;
+    // 노드의 제목이 문서의 변경 없이 바뀌었을 때 부른다(핀 처리기를 바꾸거나 처리기의 답이
+    // 달라졌다). 노드 제목을 캔버스 밖에 보이는 쪽이 다시 읽는다. 배치 안에서도 부르므로 거기서
+    // 문서를 고치지 않는다. 캔버스가 쥔다. GraphNavigator가 쓴다.
+    void SetOnPresentationChanged(Delegate<void()>&& handler) noexcept;
+    // 처리기에 이동을 부탁한다. 처리기가 없거나, 모델이 없거나, 편집 중이거나, 처리기가 하지
+    // 않았으면 거짓이다.
+    //
+    // 사용 예(도구 모음의 단추):
+    //   (void)canvas->Navigate(GraphNavigation::Parent);
+    bool Navigate(GraphNavigation where) noexcept;
+
     const GraphViewTransform& View() const noexcept {
         return view_;
+    }
+
+    // View가 지금 그래프의 것인지다. 그래프를 바꾼 뒤 첫 배치 전에는 앞 그래프의 보기가 남아
+    // 있다. 보기를 저장하기 전에 묻는다.
+    bool IsViewSettled() const noexcept {
+        return viewGraph_ == graph_;
     }
 
     // 보기를 바꾼다(OnViewChanged를 부른다). 대기 중인 첫 전체 보기는 취소된다.
@@ -281,6 +319,18 @@ public:
     //                               [picker]() noexcept { picker->NotifyClosed(); }));
     Result<void> OpenPopup(Vec2 graphPoint, SharedPtr<ui::Element> content,
                            Delegate<void()>&& onClosed, uint32 user = 0) noexcept;
+    // 그래프 점 자리에 호스트의 메뉴를 연다. 여닫는 규칙과 오류는 OpenPopup과 같고, 항목을 고르면
+    // 메뉴를 닫은 뒤 실행한다. fill은 여는 동안 한 번 부른다. 채운 항목이 없으면 열지 않는다
+    // (NotFound).
+    //
+    // 사용 예:
+    //   (void)canvas->OpenMenu(canvas->PastePoint(),
+    //                          GraphCanvas::FillMenuHandler::CreateRaw(this, &Editor::FillMenu),
+    //                          {});
+    // cause는 메뉴를 연 입력이다. 키로 열었으면 Navigation을 준다(초점 테두리가 보인다).
+    Result<void> OpenMenu(Vec2 graphPoint, FillMenuHandler&& fill, Delegate<void()>&& onClosed,
+                          uint32 user = 0, ui::FocusCause cause = ui::FocusCause::Pointer) noexcept;
+    // 팝업이나 호스트 메뉴를 닫는다.
     void ClosePopup() noexcept;
     bool PopupOpen() const noexcept;
     // 열린 팝업의 내용이다(닫혀 있으면 null — 시험·진단).
@@ -509,7 +559,9 @@ public:
 
     // 도메인 진단 표지를 바꾼다(GD-V19). 띠는 그 노드의 가장 심한 진단을 따르고, 툴팁은 글을 받은
     // 순서로 한 줄씩 모두 적는다(심한 것을 앞에 주면 먼저 보인다). 노드가 없는 진단과 Info는
-    // 버린다. 표지가 바뀐 노드만 다시 채운다. 오류: 할당 실패(표지는 그대로다).
+    // 버린다. 표지가 바뀐 노드만 다시 채운다. 하위 그래프 노드의 진단은 그 그래프의 주인 노드와 그
+    // 위의 주인 노드마다 제목 줄에 작은 그림으로도 보인다(GD-V159 — 다음 배치에서 정한다). 오류:
+    // 할당 실패(표지는 그대로다).
     //
     // 사용 예:
     //   (void)canvas->SetDiagnostics(validator.Diagnostics().View());
@@ -755,7 +807,7 @@ public:
     // 사용 예(목록 패널의 Rename):
     //   (void)canvas->RenameComment(comment);
     bool RenameComment(Guid comment, uint32 user = 0) noexcept;
-    // 고른 주석 하나의 이름을 고친다(F2). CanRenameComment는 노드 없이 주석 하나만 골랐고 고칠 수
+    // 고른 주석 하나의 이름을 고친다. CanRenameComment는 노드 없이 주석 하나만 골랐고 고칠 수
     // 있는지다.
     bool RenameSelectedComment() noexcept;
     bool CanRenameComment() const noexcept;
@@ -765,6 +817,30 @@ public:
     }
 
     ui::EditableTextBox* CommentRenameBox() const noexcept;
+    // 노드의 이름을 고친다(11.4.21절). 제목 글자 자리에 한 줄 글 칸을 열고 user의 초점을 준 뒤 글
+    // 전체를 고른다. 이름과 그 규칙은 도메인이 정한다(GraphSchema::ReadNodeName, BuildNodeRename).
+    // 규칙에 어긋나는 글은 까닭을 칸에 보인다. Enter가 확정(제목 "Rename Node" — 이름을 가리키는
+    // 노드까지 undo 하나)이고, 어긋나면 계속 고친다. 초점 잃음은 바른 이름만 넣고, Esc는 버린다.
+    // 그래프나 모델을 바꾸면 초점 잃음과 같고, 노드가 사라지거나 문서를 다시 읽거나 모델이 닫히면
+    // 버린다. 주석과 노드 가운데 하나만 고친다. 거짓: 고칠 수 없음·고칠 이름이 없는 종류(Info),
+    // 몸짓 중, 노드가 없음·칸을 열지 못함(Warning).
+    //
+    // 화면에서는 F2, 노드 메뉴, 혼자 고른 노드의 제목 글자를 다시 누르기로 연다. 메뉴·팔레트·키와
+    // 클릭으로 만든 노드에서는 저절로 열린다.
+    //
+    // 사용 예(목록 패널의 Rename):
+    //   if (canvas->CanRenameNode(node)) { (void)canvas->RenameNode(node); }
+    bool RenameNode(Guid node, uint32 user = 0) noexcept;
+    bool CanRenameNode(Guid node) const noexcept;
+    // 고른 것 하나의 이름을 고친다(F2 — 노드나 주석).
+    bool RenameSelection() noexcept;
+    bool CanRenameSelection() const noexcept;
+    // 이름을 고치는 중인 노드와 그 글 칸이다(아니면 0·null — 시험·진단).
+    Guid RenamingNode() const noexcept {
+        return renameNode_;
+    }
+
+    ui::EditableTextBox* NodeRenameBox() const noexcept;
     // 화면의 주석 수와 상자·제목 띠다(그래프 좌표 — 화면에 없으면 비었다, 시험·진단). 제목 띠
     // 높이는 측정한 뒤의 값이다.
     usize CommentElementCount() const noexcept;
@@ -1090,6 +1166,13 @@ private:
 
         nodegraph::GraphDiagnosticSeverity severity = nodegraph::GraphDiagnosticSeverity::Info;
         String message;
+        uint32 count = 0;
+    };
+
+    // 노드가 가진 하위 그래프들(더 안쪽까지) 안에 있는 진단의 수와 가장 높은 심각도다.
+    struct NestedIssues {
+        nodegraph::GraphDiagnosticSeverity severity = nodegraph::GraphDiagnosticSeverity::Info;
+        uint32 count = 0;
     };
 
     // 통지에서 모은 간선 더하기·빼기다(다음 배치에서 인접 표에 차례로 반영 — order는 쓰지 않는다).
@@ -1098,6 +1181,11 @@ private:
         nodegraph::GraphEdge edge;
     };
 
+    // 하위 그래프 안의 진단 수를 다음 배치에서 다시 세게 한다.
+    void RequestNestedIssueSync() noexcept;
+    void SyncNestedIssues() noexcept;
+    Result<void> CollectNestedIssues(const nodegraph::GraphDocument& document,
+                                     HashMap<Guid, NestedIssues>& out) const noexcept;
     // 누른 노드 하나를 지운다(재경유의 Alt 누름 — GD-V125). 읽기 전용이면 아무것도 하지 않는다.
     void DeletePressedNode(Guid node) noexcept;
     // 사용자가 지우는 길이다(물은 뒤 같은 길을 다시 간다).
@@ -1321,18 +1409,50 @@ private:
     Result<void> CopyComment(Guid comment, nodegraph::CommentBox& out) const noexcept;
     // 이름 칸을 처음 쓸 때 만든다(GraphCanvasCommentEdit.cpp — GD-V95).
     Result<void> MakeCommentRenameBox() noexcept;
-    // 이름 칸이 열려 있고 초점을 쥐었는지다.
-    bool CommentRenameFocused() const noexcept;
     // 단축키로 만들기다. 만들고 연 이름 칸이 그 키의 글자를 받지 않게 한다.
     void CreateCommentFromKey() noexcept;
     // 이름 칸을 닫는다. commit이면 바뀐 글을 명령 하나로 넣고, returnFocus면 초점을 캔버스로
     // 돌린다. 열려 있지 않으면 아무것도 하지 않는다.
     void CloseCommentRename(bool commit, bool returnFocus) noexcept;
-    // 이름 칸의 콜백을 끊는다(캔버스가 사라지기 전).
-    void DetachCommentRename() noexcept;
     ui::KeyReply OnCommentRenameKey(const ui::KeyEvent& key) noexcept;
+    // 칸을 연 키를 아직 누르고 있는지를 적는다. 그동안 그 키의 글자를 버리고 칸의 IME를 끈다.
+    void SetRenameSwallowText(bool swallow) noexcept;
+    // 열린 칸의 글을 out에 담는다. 조합하던 글자를 먼저 확정한다. 연 뒤에 바뀌지 않았으면
+    // 거짓이다. 오류: 할당 실패.
+    Result<bool> TakeRenameText(ui::EditableTextBox& box, String& out) noexcept;
     // 이름 칸을 주석 제목 자리에 놓는다(주석이 사라졌으면 닫는다).
     Result<void> PlaceCommentRename(const ui::Geometry& geometry) noexcept;
+
+    // 노드 이름 고치기다(GraphCanvasNodeRename.cpp — 11.4.21절). ReadNodeName은 고칠 이름이 없으면
+    // 거짓이다. 오류: NotFound, 읽기·할당 실패.
+    Result<bool> ReadNodeName(Guid node, String& out) const noexcept;
+    bool HasNodeName(Guid node) const noexcept;
+    // 고른 것이 그 노드 하나뿐인지다.
+    bool IsOnlySelected(Guid node) const noexcept;
+    Result<void> MakeNodeRenameBox() noexcept;
+    Result<nodegraph::NodeNameCheck> BuildNodeRename(Guid node, StringView name,
+                                                     nodegraph::GraphCommandList& out) noexcept;
+    // 칸의 글을 검사해 까닭을 보이거나 지운다. 문제가 있으면 거짓이다.
+    bool CheckNodeRename() noexcept;
+    void CloseNodeRename(bool commit, bool returnFocus) noexcept;
+    ui::KeyReply OnNodeRenameKey(const ui::KeyEvent& key) noexcept;
+    // 고치던 노드가 사라졌으면 칸을 닫고 글을 버린다.
+    void DropLostNodeRename(const nodegraph::GraphChange& change) noexcept;
+    // 칸을 노드 제목 자리에 놓는다.
+    Result<void> PlaceNodeRename(const ui::Geometry& geometry) noexcept;
+    // 만든 노드 가운데 고칠 이름이 있는 첫 노드의 칸을 연다.
+    void RenameNewNode(Span<const Guid> added, uint32 user) noexcept;
+    // 이 누름 뒤에 이름을 고쳐야 하는지다(혼자 고른 노드의 제목 글자를 수식키 없이 다시 누름).
+    bool PressesNodeName(const ui::PointerEvent& event, Guid node, Vec2 graphPoint) const noexcept;
+    void StartNodeRenameTimer(Guid node, uint32 user) noexcept;
+    void CancelNodeRenameTimer() noexcept;
+    void OnNodeRenameTimer() noexcept;
+    // 열린 이름 칸(주석이나 노드)을 닫고 예약을 거둔다. 인자는 CloseCommentRename과 같다.
+    void CloseRename(bool commit, bool returnFocus) noexcept;
+    // 이름 칸이 열려 있고 초점을 쥐었는지다.
+    bool RenameFocused() const noexcept;
+    // 이름 칸과 예약의 콜백을 끊는다(캔버스가 사라지기 전).
+    void DetachRename() noexcept;
 
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
@@ -1356,10 +1476,6 @@ private:
                           uint32 user) noexcept override;
     // contextInnerPin_의 메뉴다.
     Result<SharedPtr<ui::Element>> MakeInnerPinMenu(ui::MenuBuilder& menu) noexcept;
-    // 지금 그래프 node의 입력 pin 값 명령을 list에 만든다(거부면 accepted 거짓과 사유 — 원인 로그).
-    GraphPinValueCommit BuildPinValueList(const SharedPtr<GraphViewModel>& model, Guid node,
-                                          Name pin, const nodegraph::GraphPinValue& value,
-                                          nodegraph::GraphCommandList& list) noexcept;
     // 읽지 못한 핀 값을 (노드, 핀)마다 Warning 한 번 남긴다.
     void LogPinValueIssues(const GraphNodeContent& content) noexcept;
 
@@ -1404,6 +1520,8 @@ private:
     // Delete·Cut·Copy·Duplicate 항목이다(노드 메뉴와 주석 메뉴가 함께 쓴다). 읽기 전용이면 Copy만
     // 남는다.
     void AddSelectionEntries(ui::MenuBuilder& menu, bool deletable) noexcept;
+    // Rename 항목이다(F2를 함께 보인다).
+    void AddRenameEntry(ui::MenuBuilder& menu, Delegate<void()>&& rename) noexcept;
     // 확장 처리기를 section으로 부른다.
     void ExtendContextMenu(ui::MenuBuilder& menu, StringView section) noexcept;
     // 문맥 메뉴의 문맥이다(selection은 selectionScratch_를 빌린다).
@@ -1551,6 +1669,18 @@ private:
     bool SelectConnectedNodes(nodegraph::PinDirection direction) noexcept;
     // 선택 노드 사이 연결이 있거나 마우스 아래 핀 대체가 되는지다.
     bool HasStraightenTarget() const noexcept;
+    // GraphEditor 목록에 그래프 이동 명령을 매핑한다(셋에 없으면 Warning).
+    Result<void> MapNavigationCommands(const ui::CommandSet& graphEditor,
+                                       ui::CommandList& list) noexcept;
+    // 이동 키와 단추를 캔버스가 받는지다. 갈 곳이 있는지는 보지 않는다.
+    bool TakesNavigation() const noexcept;
+    // where로 갈 수 있는지 처리기에 묻는다.
+    bool CanNavigate(GraphNavigation where) const noexcept;
+    // 보일 그래프를 바꾸고 cause로 알린다(SetGraph의 본체).
+    Result<void> SwitchGraph(Guid graph, GraphSwitchCause cause) noexcept;
+    // 팝업 자리를 열어 준비한 내용(popupContent_나 popupFill_)을 보인다.
+    Result<void> OpenPopupAnchor(Vec2 graphPoint, Delegate<void()>&& onClosed, uint32 user,
+                                 ui::FocusCause cause) noexcept;
     // GraphEditor 목록에 보기 북마크 명령을 매핑한다(셋에 없으면 Warning).
     Result<void> MapQuickJumpCommands(const ui::CommandSet& graphEditor,
                                       ui::CommandList& list) noexcept;
@@ -1705,6 +1835,9 @@ private:
     GraphPinVisibility pinVisibility_ = GraphPinVisibility::All;
     GraphWireShape wireShape_ = GraphWireShape::Curve;
     HashMap<Guid, DiagnosticMark> diagnostics_;
+    HashMap<Guid, NestedIssues> nestedIssues_;
+    // 진단이나 그래프 구조가 바뀌어 nestedIssues_를 다시 세어야 하는지다(다음 배치에서 센다).
+    bool nestedIssuesPending_ = false;
     HashMap<Guid, NodeEntry> nodes_;
     // 다음 배치에서 볼 노드와 dirty 표지다.
     HashMap<Guid, uint8> dirtyNodes_;
@@ -1762,6 +1895,8 @@ private:
     SharedPtr<GraphViewModel> model_;
     Guid graph_;
     GraphViewTransform view_;
+    // view_가 보이는 그래프다. 그래프를 바꾸고 아직 보기를 정하지 않았으면 graph_와 다르다.
+    Guid viewGraph_;
     GraphViewStates states_;
     GraphCanvasStyle style_;
     Array<GraphGridLine> gridLines_;
@@ -1796,6 +1931,10 @@ private:
     bool shownSelectionLost_ = false;
     SelectionChangedHandler onSelectionChanged_;
     NodeDoubleClickedHandler onNodeDoubleClicked_;
+    GraphSwitchedHandler onGraphSwitched_;
+    NavigateHandler onNavigate_;
+    CanNavigateHandler canNavigate_;
+    Delegate<void()> onPresentationChanged_;
     // 왼쪽 버튼 몸짓 상태다: 누를 때 수식키, 누른 노드와 잡은 자리(그래프 점 − 노드 위치), 움직인
     // 창 거리 합(GD-V21), 직전 창 위치, marquee 두 끝(그래프 좌표), drag 노드와 적용한 차.
     LeftGesture leftGesture_ = LeftGesture::None;
@@ -1828,8 +1967,17 @@ private:
     Guid renameComment_;
     uint32 renameUser_ = 0;
     float renameFontSize_ = 1.0f;
-    // 칸을 연 키의 글자가 아직 올 수 있는지다(OnCommentRenameKey가 버린다).
+    // 칸을 열 때의 글이다. 그대로면 넣지 않는다.
+    String renameText_;
+    // 칸을 연 키의 글자가 아직 올 수 있는지다(ReadGraphRenameKey가 버린다).
     bool renameSwallowText_ = false;
+    // 노드 이름 칸이다. 주석의 칸과 함께 열리지 않으므로 사용자·글자 크기·위 표지를 함께 쓴다.
+    SharedPtr<ui::EditableTextBox> nodeRenameBox_;
+    Guid renameNode_;
+    // 제목 글자를 다시 누른 뒤 이름 칸을 열 때까지의 기다림이다(없으면 비었다).
+    SharedPtr<ui::UiTimer> renameTimer_;
+    Guid timedRenameNode_;
+    uint32 timedRenameUser_ = 0;
     Vec2 dragAnchorStart_{};
     Vec2 dragDelta_{};
     // 누른 자리의 연결선이다(자르기·Shift 클릭 — GD-V128·GD-V129).
@@ -1919,14 +2067,16 @@ private:
     // 호스트 팝업이다: 자리 anchor, 여는 동안만 쥐는 내용, 닫힘 알림.
     SharedPtr<ui::MenuAnchor> popupAnchor_;
     SharedPtr<ui::Element> popupContent_;
+    // OpenMenu가 채울 메뉴다(여는 동안만 있다).
+    FillMenuHandler popupFill_;
     Delegate<void()> popupClosed_;
     Array<Guid> selectionScratch_;
-    // 핀 값(NG5e2)이다: 글 칸 clipboard, 읽기 실패를 남긴 핀, 색 bracket을 연 모델(SetModel 뒤에도
-    // 그 모델에 닫는다).
+    // 핀 값(NG5e2)이다: 글 칸 clipboard, 읽기 실패를 남긴 핀, 값을 쓰는 것(색 bracket은
+    // SetModel 뒤에도 연 모델에 닫는다).
     ui::Platform platform_{};
     // 값을 읽지 못해 Warning을 남긴 핀이다(노드마다 핀 목록 — 같은 핀은 한 번).
     HashMap<Guid, Array<Name>> loggedPinValues_;
-    SharedPtr<GraphViewModel> pinValueModel_;
+    GraphPinValueWriter pinValues_;
     // 편집 명령(NG5f1)이다: 범위 명령 목록, 복사·붙여넣기 문맥, 붙이는 자리(그래프 좌표 — 비면
     // 패널 가운데), Paste 켜짐 질의가 마지막으로 남긴 클립보드 읽기 오류(같은 오류는 한 번만).
     SharedPtr<ui::CommandList> commands_;

@@ -447,6 +447,108 @@ TEST(WorldSubsystem_TickableRunsAtLateUpdateStart) {
     REQUIRE(world.Shutdown());
 }
 
+namespace {
+
+// 15.4절(Plume PUR19) 프레임 끝 hook을 기록한다. doomed가 있으면 LateUpdate 시작 tick에서 그
+// Actor를 파괴한다.
+template <char Tag>
+class FrameEndRecorder : public WorldSubsystem {
+public:
+    bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    void OnTick(World& world, const TickContext&) noexcept override {
+        if (!doomed.IsNull()) {
+            CHECK(world.DestroyActor(doomed).IsOk());
+            doomed = {};
+        }
+    }
+
+    // PreRender priority 1 Tick 함수다(프레임 끝 hook보다 앞이어야 한다).
+    void OnTickFunction(World&, uint8, const TickContext& context) noexcept override {
+        Log(Tag, context.phase == TickPhase::PreRender ? "pr" : "px");
+    }
+
+    void OnFrameEnd(World&, const TickContext& context) noexcept override {
+        Log(Tag, context.paused ? "fp" : "fe");
+        phases += context.phase == TickPhase::PreRender ? 0 : 1;
+    }
+
+    static inline ObjectHandle doomed{};
+    // PreRender가 아닌 문맥으로 불린 수다.
+    static inline uint32 phases = 0;
+};
+
+class FirstFrameEnd final : public FrameEndRecorder<'F'> {};
+class SecondFrameEnd final : public FrameEndRecorder<'G'> {};
+
+const char ScriptEndTag = 'S';
+
+} // namespace
+
+// 15.4절(Plume PUR19): OnFrameEnd는 Tick마다 한 번, 초기화 차례로, 파괴 정리 뒤·ScriptFrameEnd
+// 앞에 불린다. BeginPlay 전 프레임과 pause 중에도 불리고, 편집 프레임에는 불리지 않는다.
+TEST(WorldSubsystem_FrameEndRunsAfterCleanup) {
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, FirstFrameEnd>("FirstFrameEnd"),
+        MakeSubsystemType<WorldSubsystem, SecondFrameEnd>("SecondFrameEnd")};
+    Fixture fixture(types);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.SetEngineStage(EngineStage::ScriptFrameEnd, &RecordStage,
+                                 const_cast<char*>(&ScriptEndTag)));
+    ResetLog();
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(LogIs("FfeGfeSsg"));
+
+    REQUIRE(world.BeginPlay());
+    auto actor = world.SpawnActor<LateActor>();
+    REQUIRE(actor);
+    FirstFrameEnd* first = world.GetSubsystem<FirstFrameEnd>();
+    REQUIRE(first != nullptr);
+    TickFunctionSettings late;
+    late.phase = TickPhase::PreRender;
+    late.priority = 1;
+    late.tickWhenPaused = true;
+    REQUIRE(world.RegisterSubsystemTickFunction(*first, 0, late));
+    ResetLog();
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(LogIs("LstLltFprFfeGfeSsg"));
+
+    // 그 프레임에 파괴한 Actor의 정리가 먼저다(PreRender 항목 뒤 정리, 그 뒤 프레임 끝).
+    FirstFrameEnd::doomed = actor.Value();
+    ResetLog();
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(LogIs("FprLdsFfeGfeSsg"));
+    CHECK(!world.HasActor(actor.Value()));
+
+    world.SetPaused(true);
+    ResetLog();
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(LogIs("FprFfpGfpSsg"));
+    world.SetPaused(false);
+    CHECK(FirstFrameEnd::phases == 0);
+    CHECK(SecondFrameEnd::phases == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 15.4절(Plume PUR19): 편집 프레임(UpdateEditorFrame)에는 OnFrameEnd를 부르지 않는다.
+TEST(WorldSubsystem_FrameEndSkipsEditorFrames) {
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, FirstFrameEnd>("FirstFrameEnd")};
+    Fixture fixture(types, WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ResetLog();
+    REQUIRE(world.UpdateEditorFrame(0.0));
+    REQUIRE(world.UpdateEditorFrame(0.25));
+    CHECK(LogIs(""));
+    REQUIRE(world.Shutdown());
+}
+
 // 16장 ERD250: 편집 프레임을 더 원하는 Subsystem이 있으면 할 일이 남은 것이다. 편집 World에서 돌지
 // 않거나 멈춰서 돌지 않는 것의 요청은 세지 않는다.
 TEST(WorldSubsystem_AsksForEditorFrames) {

@@ -15,6 +15,7 @@
 
 namespace rocks::ui {
 
+class Image;
 class TextLabel;
 class TextShaper;
 
@@ -220,6 +221,7 @@ public:
 private:
     Result<SharedPtr<ui::TextLabel>> MakeLabel(const Text& text, const ui::FontStyle& font,
                                                LinearColor color) noexcept;
+    Result<void> MakeNestedIssue() noexcept;
     void RemoveLabels() noexcept;
     // 편집기를 내용에 맞춘다(같은 핀·kind는 다시 쓰고, 나머지는 끊고 뗀다).
     Result<void> ReconcileEditors() noexcept;
@@ -306,6 +308,8 @@ private:
     SharedPtr<ui::TextLabel> bannerLabel_;
     SharedPtr<ui::TextLabel> errorLabel_;
     SharedPtr<ui::TextLabel> bubbleLabel_;
+    // 하위 그래프 안의 진단 그림이다(툴팁이 있어 적중한다).
+    SharedPtr<ui::Image> nestedIssue_;
     // 입력 핀 줄마다의 값 편집기다(없으면 빈 칸 — 입력 핀 수만큼).
     Array<SharedPtr<GraphPinValueEditor>> editors_;
     bool editorsShown_ = true;

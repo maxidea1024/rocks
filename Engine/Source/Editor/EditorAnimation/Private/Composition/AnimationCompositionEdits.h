@@ -1,0 +1,276 @@
+#pragma once
+
+#include "../AnimationClipProblem.h"
+#include "../AssetSources.h"
+#include "AnimationCompositionItemNumbers.h"
+#include "AnimationCompositionProblem.h"
+#include "AnimationCompositionSegmentState.h"
+
+#include <Animation/AnimationClip.h>
+#include <AnimationTools/AnimationCompositionDraft.h>
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Optional.h>
+#include <Core/Time/FrameRate.h>
+#include <Localization/Text.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks {
+
+class AnimationComposition;
+class EditorPackageSet;
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+class EditDocument;
+
+// 초안을 고치는 함수다. 실패하면 에셋은 그대로다.
+using AnimationCompositionDraftEdit = Delegate<Result<void>(AnimationCompositionDraft&)>;
+
+// 에셋의 필드를 바로 고치는 함수다. 클립, 줄, 섹션, 이벤트는 초안으로 고친다.
+using AnimationCompositionAssetEdit = Delegate<Result<void>(AnimationComposition&)>;
+
+// 열린 컴포지션 에셋 하나를 읽고 고친다(Docs/Design/AnimationComposition 13.14.3절). 트랙 화면의
+// 소스, 명령, 끌어 놓기, Details가 모두 이것으로 고친다. 편집 하나가 실행 취소 한 단계이고, 값이
+// 그대로면 기록하지 않는다. 고치지 못하면 에셋은 그대로이고 Warning과 onFailed로 알린다.
+//
+// 사용 예:
+//   AnimationCompositionEdits edits(allocator);
+//   edits.Start({.document = document, .packages = &packages, .composition = handle,
+//                .onFailed = notify});
+//   (void)edits.Edit("Add Section", AnimationCompositionDraftEdit::CreateLambda(
+//       [&](AnimationCompositionDraft& draft) noexcept {
+//           auto added = draft.AddSection(name, time);
+//           return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+//       }));
+//
+// 값은 떠 온 초안이라 에셋보다 늦을 수 있다. Revision이 바뀐 에셋을 다시 읽는다. 편집은 먼저 다시
+// 읽고 고친다. 편집이 부른 알림(문서, onFailed) 안에서 이 객체를 부수지 않는다. 소유 스레드
+// 전용이다.
+class AnimationCompositionEdits final {
+public:
+    using FailedHandler = Delegate<void(const Text&)>;
+
+    // 포인터는 Release까지 산다. composition은 packages의 열린 AnimationComposition이다. onFailed는
+    // 없어도 된다.
+    struct StartArgs {
+        EditDocument* document = nullptr;
+        EditorPackageSet* packages = nullptr;
+        ObjectHandle composition{};
+        FailedHandler onFailed{};
+    };
+
+    explicit AnimationCompositionEdits(Allocator& allocator) noexcept;
+    ~AnimationCompositionEdits() noexcept;
+
+    AnimationCompositionEdits(const AnimationCompositionEdits&) = delete;
+    AnimationCompositionEdits& operator=(const AnimationCompositionEdits&) = delete;
+
+    // 에셋을 읽는다. 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists, 읽기의 오류(시작하지
+    // 않는다).
+    Result<void> Start(StartArgs&& args) noexcept;
+    // 문서를 놓는다. 값은 마지막 것으로 남고 모든 편집은 실패한다. 끌던 것은 버린다.
+    void Release() noexcept;
+
+    // 에셋이 바뀌었으면 다시 읽고 값의 번호를 돌려준다. 값이 바뀔 때마다 커진다. 끄는 동안에는
+    // 다시 읽지 않는다. 화면이 프레임마다 부른다.
+    uint64 Revision() noexcept;
+
+    // 읽기 전용이거나, 마지막에 읽지 못했거나, Release 뒤면 거짓이다.
+    bool CanEdit() const noexcept;
+
+    // 끄는 묶음이 열려 있는지다(BeginEdit).
+    bool IsEditing() const noexcept {
+        return isEditing_;
+    }
+
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
+    // ---- 읽기 ----
+
+    // 지금 보일 값이다. 끄는 동안에는 아직 에셋에 없는 값이다. 다음 Revision이나 편집까지 산다.
+    // SlotTracks는 비어 있으므로 SegmentCount와 FindSegmentValue로 읽는다.
+    const AnimationCompositionDraft& Draft() const noexcept {
+        return hasMoved_ ? moved_ : read_;
+    }
+
+    // 에셋에 있는 값이다. 끄는 동안에는 끌기 전의 값이다.
+    const AnimationCompositionDraft& Stored() const noexcept {
+        return read_;
+    }
+
+    // 눈금의 frame rate다. 클립들의 것 가운데 가장 크고, 클립이 없으면 30이다.
+    FrameRate TimelineRate() const noexcept {
+        return rate_;
+    }
+
+    // 모든 문제다. 다음 Revision이나 편집까지 산다.
+    Span<const AnimationCompositionProblem> Problems() const noexcept {
+        return problems_.View();
+    }
+
+    // 그 자리의 첫 문제다. 없으면 null이다. 세그먼트에는 그 클립의 문제도 보인다. 번호는 Draft의
+    // 자리다. 다음 Revision이나 편집까지 산다.
+    const AnimationCompositionDiagnostic* FindTrackIssue(uint32 track) const noexcept;
+    const AnimationCompositionDiagnostic* FindSegmentIssue(uint32 track,
+                                                           uint32 segment) const noexcept;
+    const AnimationCompositionDiagnostic* FindSectionIssue(uint32 section) const noexcept;
+    // problem이 그 세그먼트의 것인지다. 클립의 문제면 그 클립을 쓰는 세그먼트 모두의 것이다.
+    bool IsProblemOf(const AnimationCompositionProblem& problem, uint32 track,
+                     uint32 segment) const noexcept;
+    AnimationCompositionSegmentState SegmentState(uint32 track, uint32 segment) const noexcept;
+
+    // 세그먼트가 있는데 가장 긴 줄보다 먼저 끝나는 줄인지다. 문제가 있는 세그먼트가 하나라도 있으면
+    // 거짓이다. 그때의 길이는 믿을 수 없다.
+    bool IsShortTrack(uint32 track) const noexcept;
+    // 어떤 클립의 frame rate가 눈금의 frame rate를 나누지 못하는지다.
+    bool HasUnevenFrameRates() const noexcept;
+
+    // 이름의 글이다. None이거나 Release 뒤면 빈 Text다.
+    Text NameText(Name name) const noexcept;
+    // 클립의 이름이다. 없는 클립이면 빈 Text다.
+    Text ClipName(AssetId clip) const noexcept;
+    // 세그먼트의 클립 이름이다. 없는 클립이면 빈 Text다.
+    Text SegmentName(uint32 track, uint32 segment) const noexcept;
+    AssetId SegmentClip(uint32 track, uint32 segment) const noexcept;
+    // slot이 든 슬롯 그룹의 이름이다. 스켈레톤에 없는 슬롯이면 빈 Text다.
+    Text SlotGroupName(Name slot) const noexcept;
+
+    // 에셋의 나머지 필드를 읽는다. 읽지 못했거나 Release 뒤면 거짓이고 read를 부르지 않는다. read의
+    // 인자는 부르는 동안만 산다.
+    bool ReadComposition(const Delegate<void(const AnimationComposition&)>& read) const noexcept;
+
+    // ---- 항목의 번호(13.14.3절) ----
+
+    // Draft의 항목의 번호다. 편집하고 실행 취소해도 같은 항목이면 같다. 없는 자리면
+    // AnimationCompositionDraft::NoId다.
+    uint32 TrackNumber(uint32 track) const noexcept;
+    uint32 SegmentNumber(uint32 track, uint32 segment) const noexcept;
+    uint32 SectionNumber(uint32 section) const noexcept;
+    // 번호의 항목이 지금 Draft의 어디에 있는지다. 없어졌으면 비어 있다.
+    Optional<uint32> FindTrack(uint32 number) const noexcept;
+    Optional<AnimationCompositionSegmentIndex> FindSegment(uint32 number) const noexcept;
+    Optional<uint32> FindSection(uint32 number) const noexcept;
+    // 번호의 항목이 Stored의 어디에 있는지다. 끄는 동안 Preview에 줄 자리를 찾을 때 쓴다.
+    Optional<AnimationCompositionSegmentIndex> FindStoredSegment(uint32 number) const noexcept;
+    Optional<uint32> FindStoredSection(uint32 number) const noexcept;
+
+    // Edit에 준 함수 안에서 draft에 더한 것의 번호를 미리 안다. 편집이 되면 그 번호가 된다. 인자는
+    // draft의 안쪽 번호(TrackId, SegmentId, SectionId)다.
+    //
+    // 사용 예(넣은 세그먼트를 고른다):
+    //   auto at = draft.InsertSegment(track, time, clip);
+    //   added = edits.Numbers().SegmentNumber(draft.SegmentId(track, at.Value()));
+    const AnimationCompositionItemNumbers& Numbers() const noexcept {
+        return numbers_;
+    }
+
+    // ---- 클립 ----
+
+    // 읽은 에셋의 스켈레톤이다. 고르지 않았거나 읽지 못했으면 null이다.
+    ObjectHandle Skeleton() const noexcept {
+        return skeleton_;
+    }
+
+    // clip을 컴포지션에 놓을 수 있어 보이는지다. 목록을 거를 때 쓰며 패키지를 열지 않는다
+    // (CouldUseAnimationClip). 가산 종류는 줄마다 다르므로 보지 않는다.
+    bool CouldUse(AssetId clip) const noexcept;
+    // 클립의 패키지를 열고 그 클립을 돌려준다. 이미 열려 있으면 그대로다. 오류: Release 뒤
+    // NotReady, 없는 에셋 NotFound, 여는 오류.
+    Result<ObjectHandle> OpenClip(AssetId clip) noexcept;
+    // 컴포지션에 놓을 clip의 값을 out에 읽는다. 놓을 수 없으면 그 까닭이고 out은 그대로다. clip은
+    // packages의 열린 에셋이어야 한다. 길이와 가산 종류는 보지 않는다.
+    AnimationClipProblem ReadClip(ObjectHandle clip, AnimationCompositionDraftClip& out,
+                                  AdditiveType& additiveType) const noexcept;
+    // 줄의 가산 종류를 정하는 세그먼트의 것이다. without을 바꾸는 중이면 그것은 빼고 본다. 정하는
+    // 세그먼트가 없으면 비어 있다.
+    Optional<AdditiveType> TrackAdditiveType(uint32 track,
+                                             const Optional<uint32>& without) const noexcept;
+
+    // ---- 편집 ----
+
+    // 초안을 떠서 edit로 고치고 마무리한 뒤 에셋에 쓴다. title은 실행 취소 목록에 보이는 이름이다.
+    // 오류: 묶음이 열려 있음 Busy, 고칠 수 없음 PermissionDenied, edit·마무리·쓰기의 오류.
+    Result<void> Edit(StringView title, const AnimationCompositionDraftEdit& edit) noexcept;
+    // 초안의 사본에 edit를 해 보고 버린다. 에셋을 고치지 않고 알리지도 않는다. 끄는 동안 놓을 수
+    // 있는지 볼 때 쓴다. 오류는 Edit과 같고, 에셋에 쓰는 오류는 알 수 없다.
+    Result<void> TryEdit(const AnimationCompositionDraftEdit& edit) noexcept;
+    // 에셋의 필드를 edit로 바로 고친다. 값이 바뀌는지는 부르는 쪽이 먼저 본다. 오류: 묶음이 열려
+    // 있음 Busy, 고칠 수 없음 PermissionDenied, edit와 쓰기의 오류.
+    Result<void> EditAsset(StringView title, const AnimationCompositionAssetEdit& edit) noexcept;
+
+    // 마지막 Revision이 읽은 값에서 끄는 묶음을 연다. 그 뒤에 바뀐 에셋이면 EndEdit이 버린다. 이미
+    // 열려 있으면 거짓이다.
+    bool BeginEdit() noexcept;
+    // 묶음을 열 때의 값에 edit를 한 것을 지금 보일 값으로 삼는다. 앞의 Preview에 더하지 않는다.
+    // 에셋에는 EndEdit이 쓴다. 묶이지 않은 edit면 끌기 전의 값이다. 오류: 고칠 수 없음
+    // PermissionDenied, edit의 오류. 실패하면 앞의 값이 남는다. 묶음이 열려 있어야 한다.
+    Result<void> Preview(const AnimationCompositionDraftEdit& edit) noexcept;
+    // 묶음을 닫는다. apply면 보이던 값을 한 단계로 쓴다. 끄는 사이에 에셋이 바뀌었으면 쓰지 않고
+    // 알린다. 묶음이 열려 있어야 한다.
+    void EndEdit(bool apply, StringView title) noexcept;
+
+private:
+    Result<void> Read() noexcept;
+    Result<void> ReadClips(const AnimationComposition& composition,
+                           Array<AnimationCompositionDraftClip>& clips) noexcept;
+    // 진단의 자리를 번호로 바꿔 둔다.
+    Result<void> ReadProblems(const AnimationComposition& composition) noexcept;
+    // 다시 읽는다. 읽지 못하면 비우고 Warning을 남긴다. 그때는 다음에 읽을 때까지 고칠 수 없다.
+    // 묶음이 열린 동안에는 부르지 않는다.
+    void Reload() noexcept;
+    void ClearRead() noexcept;
+    // 지금 고칠 수 있으면 다시 읽고 out에 초안을 뜬다.
+    Result<void> BeginDraft(AnimationCompositionDraft& out) noexcept;
+    // 마무리한 draft가 읽은 것을 고치지 않은 값인지다. 오류: 할당 실패.
+    Result<bool> IsUnchanged(const AnimationCompositionDraft& draft) const noexcept;
+    // draft를 마무리해 에셋에 쓴다.
+    Result<void> Write(StringView title, AnimationCompositionDraft& draft) noexcept;
+    Result<void> WriteDraft(const AnimationCompositionDraft& draft,
+                            Span<const ObjectHandle> clips) noexcept;
+    ErrorCode Fail(StringView title, ErrorCode error) noexcept;
+    // clip번의 문제를 갖는 클립의 번호다. 두 번 든 클립의 문제는 앞의 것에만 있다.
+    uint32 IssueClip(uint32 clip) const noexcept;
+    // problem이 그 세그먼트에 보일 문제인지다.
+    bool IsSegmentProblem(const AnimationCompositionProblem& problem, uint32 number,
+                          uint32 issueClip) const noexcept;
+    Optional<AnimationCompositionSegmentIndex> FindSegmentIn(const AnimationCompositionDraft& draft,
+                                                             uint32 number) const noexcept;
+    Optional<uint32> FindSectionIn(const AnimationCompositionDraft& draft,
+                                   uint32 number) const noexcept;
+    const AnimationCompositionDiagnostic* FindIssue(AnimationCompositionItemKind kind,
+                                                    uint32 number) const noexcept;
+
+    Allocator& allocator_;
+    StartArgs args_{};
+    uint64 revision_ = 0;
+    // 색인의 번호다. 에셋 이름이 바뀐 것을 안다.
+    uint64 indexRevision_ = 0;
+    AssetSources sources_;
+
+    // ---- 읽은 값 ----
+
+    AnimationCompositionDraft read_;
+    // 마지막 읽기가 되었는지다.
+    bool hasRead_ = false;
+    ObjectHandle skeleton_{};
+    FrameRate rate_;
+    // read_의 클립마다의 값이다. 풀리지 않은 클립이면 비어 있다.
+    Array<Optional<AdditiveType>> additiveTypes_;
+    Array<double> frameRates_;
+    Array<AnimationCompositionProblem> problems_;
+    AnimationCompositionItemNumbers numbers_;
+
+    // ---- 열린 묶음 ----
+
+    AnimationCompositionDraft moved_;
+    bool isEditing_ = false;
+    bool hasMoved_ = false;
+};
+
+} // namespace rocks::editor

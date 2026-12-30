@@ -1,6 +1,6 @@
 ## 35. 이름·값 격자 — 디테일 패널 부품(UW4d3 — 9.1절)
 
-- 상태: 개정 13(2026-12-27 — 이름 아래 경고의 줄바꿈). 개정 12(2026-12-24 — 편집 조건 체크 상자의 툴팁과 읽기 전용 행의 체크 상자, 35.18 — RocksStrata 29장 ST6d14). 개정 11(2026-12-26 — 사용자 정의 거르기 `Args::customFilter`, 35.4). 개정 10(2026-12-11 — 값 칸 폭 리뷰 반영 35.17: InstancedStruct 250 이상, 배열·Map 원소 struct 130·500, 빈 Optional 170, Guid 325, 배열 머리 170을 SizeBox 하나로, 최대 NaN도 Error, "고정" 표현 정정). 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
+- 상태: 개정 15(2026-12-29 — 이름 아래 경고가 있는 행의 이름 칸 위아래 여백 4px, RocksStrata 29장 ST6d26). 개정 14(2026-12-28 — 열을 채우는 값 칸, 35.19 — RocksStrata 29장 ST6d23). 개정 13(2026-12-27 — 이름 아래 경고의 줄바꿈). 개정 12(2026-12-24 — 편집 조건 체크 상자의 툴팁과 읽기 전용 행의 체크 상자, 35.18 — RocksStrata 29장 ST6d14). 개정 11(2026-12-26 — 사용자 정의 거르기 `Args::customFilter`, 35.4). 개정 10(2026-12-11 — 값 칸 폭 리뷰 반영 35.17: InstancedStruct 250 이상, 배열·Map 원소 struct 130·500, 빈 Optional 170, Guid 325, 배열 머리 170을 SizeBox 하나로, 최대 NaN도 Error, "고정" 표현 정정). 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
 - 목표: UE 디테일 패널(`SDetailsView`)의 겉모습과 행 동작을 Object 모델 없이 Element로 만든다. 리플렉션 필드 → 행 생성, `FieldHandle`, Transaction 연결은 Rocks Strata ST6 `Inspector`가 이 부품 위에 얹는다. RocksStrata 13장 SO2(겉모습을 ToolElements에 둘지)는 이 장에서 "겉모습은 ToolElements, Object 연결은 Inspector"로 확정한다 — CVar·설정 화면도 같은 격자를 쓴다.
 - 위치: Developer `ToolElements`(RocksStrata 05장 5.1 — 게임 화면이 쓰지 않고 Object 모델에 닿지 않는다). 목록·분할선 보강(35.2)은 UiFramework. rocks-e8 ToolElements 이동 push 뒤 시작한다.
 - 바탕: `TreeView`·`TableRowSource`(UW4w·UW4c), `Splitter`(UW4w), `SearchBox`, `ResetToDefaultButton`·`RotatorInputBox`·`TransformInputBox`(34장), 값 부품 전부(CheckBox·NumericEntryBox·VectorInputBox·ComboBox·EditableTextBox·ColorPickerButton).
@@ -269,3 +269,9 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 - `PropertyGridItem::editConditionToolTip`은 편집 조건 체크 상자의 툴팁이다. 원본이 글을 쥐고, 없으면 툴팁이 없다. 행을 묶을 때 단다.
 - `editConditionWhenReadOnly`가 참이면 읽기 전용 행에서도 체크 상자와 되돌리기를 누를 수 있다. 체크 상자가 그 잠금을 여닫는 행에 쓴다(지형 region의 덮어쓰기). 값 칸과 배열 단추, 붙여넣기는 그대로 잠긴다. 행이 `enabled=false`면 이것과 상관없이 모두 꺼진다.
 - 시험: `ToolElements_PropertyGridEditConditionWhenReadOnly`.
+
+### 35.19 열을 채우는 값 칸(개정 14 — RocksStrata 29장 ST6d23)
+
+- `PropertyGridValueWidth::fills`가 참이면 값 칸이 열을 채운다(UE `ValueContent().HAlign(HAlign_Fill)`). 최대와 내용 폭은 보지 않고, 최소는 그대로다. 넓을수록 좋은 칸에 쓴다(곡선 화면).
+- 원소 메뉴는 채운 폭 안에 든다. 열이 최소보다 좁으면 열 폭으로 준다(35.16절과 같다).
+- 시험: `ToolElements_PropertyGridValueWidthFills`.

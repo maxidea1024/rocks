@@ -60,6 +60,10 @@
       "source": "Standard",
       "context": "rocks::AnimationTransitionMode::Standard DisplayName"
     },
+    "0a615db4-ea0e-c37a-0cdb-592f1a0cbe35": {
+      "source": "Preview Mesh",
+      "context": "rocks::AnimationGraph::previewMesh DisplayName"
+    },
     "0b352e58-3644-f8a5-f0d3-8f8af11eb4fe": {
       "source": "Scale",
       "context": "rocks::AnimationMultiBlendProperties::scale DisplayName"
@@ -93,7 +97,7 @@
       "context": "rocks::AnimationStateJunctionProperties DisplayName"
     },
     "10d4ff1b-5ba6-4f7c-2cab-36b842af4c62": {
-      "source": "Custom Curve",
+      "source": "Custom Blend Curve",
       "context": "rocks::AnimationWeightInput::customCurve DisplayName"
     },
     "112c455f-b730-37dd-b0cb-e0804cda452a": {
@@ -425,7 +429,7 @@
       "context": "Category Weight"
     },
     "5203c5b9-bf73-4662-1ce2-2eb2f2998e75": {
-      "source": "Custom Curve",
+      "source": "Custom Blend Curve",
       "context": "rocks::AnimationSelectBlend::customCurve DisplayName"
     },
     "52a1a011-569f-4647-cdea-34b57deb111d": {
@@ -489,7 +493,7 @@
       "context": "rocks::AnimationSelectByNameProperties DisplayName"
     },
     "5bba9bf2-ec0e-8698-f36c-ba6ac13c86ed": {
-      "source": "Custom Curve",
+      "source": "Custom Blend Curve",
       "context": "rocks::AnimationStateTransitionProperties::customCurve DisplayName"
     },
     "5c29c663-e02f-ee74-087f-cd23ef7b9e50": {
@@ -689,7 +693,7 @@
       "context": "rocks::AnimationStateTransitionProperties::startedEvent DisplayName"
     },
     "7db5aff6-988c-20e1-029b-762cfb5b023b": {
-      "source": "Custom Curve",
+      "source": "Custom Blend Curve",
       "context": "rocks::AnimationRandomEntry::customCurve DisplayName"
     },
     "7dc3109a-fac0-7979-9d47-cbfcdec3bdcd": {

@@ -101,6 +101,18 @@
     "GraphView.Commands.DistributeVerticallyToolTip": {
       "source": "Evenly distributes the selected nodes vertically"
     },
+    "GraphView.Commands.GoToChild": {
+      "source": "Go to Child Graph"
+    },
+    "GraphView.Commands.GoToChildToolTip": {
+      "source": "Lists the graphs inside this graph and opens one"
+    },
+    "GraphView.Commands.GoToParent": {
+      "source": "Go to Parent Graph"
+    },
+    "GraphView.Commands.GoToParentToolTip": {
+      "source": "Opens the graph that contains this graph"
+    },
     "GraphView.Commands.QuickJump": {
       "source": "Quick Jump {Number}"
     },
@@ -157,6 +169,9 @@
     },
     "GraphView.ConnectFeedback.ConversionInvalid": {
       "source": "The conversion node type is not usable"
+    },
+    "GraphView.ConnectFeedback.ConversionReplacing": {
+      "source": "Replace existing input connections through a conversion node"
     },
     "GraphView.ConnectFeedback.Denied": {
       "source": "Cannot connect these pins"
@@ -421,6 +436,13 @@
     "GraphView.MovePinLinks": {
       "source": "Move Pin Links"
     },
+    "GraphView.Navigate.ChildHeading": {
+      "source": "Navigate to Graph",
+      "note": "Menu section heading"
+    },
+    "GraphView.Navigate.ChildToolTip": {
+      "source": "Pick the graph to enter"
+    },
     "GraphView.Node.AddInput": {
       "source": "Add Input"
     },
@@ -432,6 +454,12 @@
     },
     "GraphView.Node.ErrorMark": {
       "source": "ERROR!"
+    },
+    "GraphView.Node.NestedIssues": {
+      "source": "{Count, plural, one {# problem inside} other {# problems inside}}",
+      "args": {
+        "Count": "number"
+      }
     },
     "GraphView.Node.PinsFailed": {
       "source": "Pins could not be computed"
@@ -453,6 +481,21 @@
     },
     "GraphView.NodeBody.Show": {
       "source": "Show Node Preview"
+    },
+    "GraphView.NodeName.Empty": {
+      "source": "The name cannot be empty."
+    },
+    "GraphView.NodeName.InvalidCharacter": {
+      "source": "The name cannot contain ''{Character}''."
+    },
+    "GraphView.NodeName.Reserved": {
+      "source": "This name is reserved."
+    },
+    "GraphView.NodeName.Taken": {
+      "source": "Another node already uses this name."
+    },
+    "GraphView.NodeName.TooLong": {
+      "source": "The name is too long."
     },
     "GraphView.NudgeComment": {
       "source": "Nudge Comment"
@@ -499,6 +542,9 @@
     "GraphView.PinValue.ChangeVector4": {
       "source": "Change Vector4 Pin Value"
     },
+    "GraphView.PinValue.Connected": {
+      "source": "Connected"
+    },
     "GraphView.PinValue.NonFinite": {
       "source": "The value must be a finite number"
     },
@@ -520,11 +566,30 @@
     "GraphView.RenameComment": {
       "source": "Rename Comment"
     },
+    "GraphView.RenameNode": {
+      "source": "Rename Node"
+    },
     "GraphView.ResizeComment": {
       "source": "Resize Comment"
     },
     "GraphView.SliceConnections": {
       "source": "Slice Connections"
+    },
+    "GraphView.TitleBar.Back": {
+      "source": "Back"
+    },
+    "GraphView.TitleBar.BackToolTip": {
+      "source": "Goes back to the graph shown before. Right-click to see the full history."
+    },
+    "GraphView.TitleBar.Forward": {
+      "source": "Forward"
+    },
+    "GraphView.TitleBar.ForwardToolTip": {
+      "source": "Goes forward to the graph shown next. Right-click to see the full history."
+    },
+    "GraphView.TitleBar.UnnamedDocument": {
+      "source": "Graph",
+      "note": "First path crumb of a graph document without a name"
     },
     "GraphView.WireToolTip": {
       "source": "From {From} to {To}",

@@ -44,6 +44,11 @@ inline constexpr Guid GraphSelectUpstreamCommand{GraphEditorCommandDomain, 14};
 inline constexpr Guid GraphAutoArrangeCommand{GraphEditorCommandDomain, 15};
 // 주석 상자를 만든다(UE CreateComment — C, 11.4.12절 GD-V92).
 inline constexpr Guid GraphCreateCommentCommand{GraphEditorCommandDomain, 16};
+// 주인 노드가 있는 그래프로 간다(UE NavigateToParent — Page Up, 11.4.20절 GD-V157). 고른 것이 없을
+// 때의 Backspace도 같지만 Delete의 보조 키와 겹쳐 캔버스가 직접 받는다.
+inline constexpr Guid GraphGoToParentCommand{GraphEditorCommandDomain, 17};
+// 하위 그래프 목록을 연다(UE NavigateToChild — Page Down).
+inline constexpr Guid GraphGoToChildCommand{GraphEditorCommandDomain, 18};
 
 // 보기 북마크다(UE QuickJump·SetQuickJump·ClearQuickJump·ClearAllQuickJumps, 11.4.14절 GD-V120).
 // 번호는 0부터 GraphQuickJumpCount 앞까지다.

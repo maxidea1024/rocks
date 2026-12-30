@@ -4495,22 +4495,16 @@ constexpr uint64 ScreenMappingCountedPackage = 3;
 constexpr uint64 ScreenMappingLaterPackage = 4;
 // 매니페스트에 없는 에셋이다(고정된 실패).
 constexpr uint64 ScreenMappingMissingPackage = 9;
-constexpr uint64 ScreenMappingJumpLow = 0x51;
-constexpr uint64 ScreenMappingMenuLow = 0x52;
-constexpr uint64 ScreenMappingCountedLow = 0x53;
-constexpr uint64 ScreenMappingLaterLow = 0x54;
 
 // 점프 액션(SpaceBar)과 그것을 쓰는 메뉴 컨텍스트(Untracked)·등록 횟수를 세는 컨텍스트·나중에
 // 상주시키는 컨텍스트를 만든다.
 bool ScreenMappingBuild(input_asset_test::InputAssetScene& scene) noexcept {
-    using input_asset_test::Id;
-    const ObjectHandle jump = scene.AddAction(ScreenMappingJumpPackage, Id(ScreenMappingJumpLow),
-                                              input::InputValueType::Boolean);
-    const ObjectHandle menu = scene.AddContext(ScreenMappingMenuPackage, Id(ScreenMappingMenuLow));
-    const ObjectHandle counted =
-        scene.AddContext(ScreenMappingCountedPackage, Id(ScreenMappingCountedLow));
-    const ObjectHandle later =
-        scene.AddContext(ScreenMappingLaterPackage, Id(ScreenMappingLaterLow));
+    using input_asset_test::AssetGuid;
+    const ObjectHandle jump =
+        scene.AddAction(ScreenMappingJumpPackage, input::InputValueType::Boolean);
+    const ObjectHandle menu = scene.AddContext(ScreenMappingMenuPackage);
+    const ObjectHandle counted = scene.AddContext(ScreenMappingCountedPackage);
+    const ObjectHandle later = scene.AddContext(ScreenMappingLaterPackage);
     if (jump.IsNull() || menu.IsNull() || counted.IsNull() || later.IsNull()) {
         return false;
     }
@@ -4526,7 +4520,7 @@ bool ScreenMappingBuild(input_asset_test::InputAssetScene& scene) noexcept {
     const ObjectHandle contexts[] = {menu, counted, later};
     for (ObjectHandle context : contexts) {
         if (!scene.LinkAction(context, jump) ||
-            !scene.AddBinding(context, Id(ScreenMappingJumpLow), "SpaceBar")) {
+            !scene.AddBinding(context, AssetGuid(ScreenMappingJumpPackage), "SpaceBar")) {
             return false;
         }
     }
@@ -4567,7 +4561,7 @@ bool ScreenMappingRebuild(ViewportFixture& fixture, ObjectHandle player) noexcep
 
 // 그 플레이어 PC 평가기의 컨텍스트 칸 세대다(없으면 0 — PC를 풀지 못하면 CHECK가 실패를 적는다).
 uint64 ScreenMappingSerial(ViewportFixture& fixture, ObjectHandle player,
-                           uint64 contextLow) noexcept {
+                           uint64 contextPackage) noexcept {
     uint64 serial = 0;
     bool read = false;
     (void)fixture.client->WithInstance([&](GameInstance& instance) noexcept {
@@ -4582,7 +4576,8 @@ uint64 ScreenMappingSerial(ViewportFixture& fixture, ObjectHandle player,
 
         read = static_cast<bool>(
             world->With<PlayerController>(controller, [&](PlayerController& pc) noexcept {
-                serial = pc.ActionInput().ContextSerial(input_asset_test::Id(contextLow));
+                serial =
+                    pc.ActionInput().ContextSerial(input_asset_test::AssetGuid(contextPackage));
             }));
     });
     CHECK(read);
@@ -4621,8 +4616,8 @@ TEST(UiWorld_ScreenInputMappingFollowsActiveScreens) {
             toGame.Clear();
             return filter.Filter(*fixture.client, fixture.viewport, {}, toGame).IsOk();
         };
-        const auto serial = [&](uint64 contextLow) noexcept {
-            return ScreenMappingSerial(fixture, player, contextLow);
+        const auto serial = [&](uint64 contextPackage) noexcept {
+            return ScreenMappingSerial(fixture, player, contextPackage);
         };
 
         ui::ScreenInputConfig config;
@@ -4631,10 +4626,10 @@ TEST(UiWorld_ScreenInputMappingFollowsActiveScreens) {
         REQUIRE(menu);
         REQUIRE(ScreenMappingSet(fixture, menu.Value(), ScreenMappingMenuPackage, 1));
         REQUIRE(frame());
-        CHECK(serial(ScreenMappingMenuLow) != 0);
+        CHECK(serial(ScreenMappingMenuPackage) != 0);
 
         // 화면 context의 바인딩 키(SpaceBar)는 평가기가 다시 만든 뒤 Sync부터 화면 동작에 맞는다.
-        const Guid jump = input_asset_test::Id(ScreenMappingJumpLow);
+        const Guid jump = input_asset_test::AssetGuid(ScreenMappingJumpPackage);
         uint32 jumps = 0;
         REQUIRE(ScreenActionBind(fixture, menu.Value(), jump, jumps, true));
         PlayerScreenUi* screens = fixture.ScreenUi(player);
@@ -4654,50 +4649,51 @@ TEST(UiWorld_ScreenInputMappingFollowsActiveScreens) {
         REQUIRE(inner);
         REQUIRE(ScreenMappingSet(fixture, inner.Value(), ScreenMappingCountedPackage, 2));
         REQUIRE(frame());
-        CHECK(serial(ScreenMappingMenuLow) == 0);
-        const uint64 innerSerial = serial(ScreenMappingCountedLow);
+        CHECK(serial(ScreenMappingMenuPackage) == 0);
+        const uint64 innerSerial = serial(ScreenMappingCountedPackage);
         CHECK(innerSerial != 0);
         // 바뀌지 않으면 다시 넣지 않는다.
         REQUIRE(frame());
-        CHECK(serial(ScreenMappingCountedLow) == innerSerial);
+        CHECK(serial(ScreenMappingCountedPackage) == innerSerial);
 
         // 같은 에셋·다른 우선순위: 빼고 다시 넣어 새 칸이 된다.
         auto top = fixture.PushScreen(stack.Value(), config);
         REQUIRE(top);
         REQUIRE(ScreenMappingSet(fixture, top.Value(), ScreenMappingCountedPackage, 3));
         REQUIRE(frame());
-        const uint64 topSerial = serial(ScreenMappingCountedLow);
+        const uint64 topSerial = serial(ScreenMappingCountedPackage);
         CHECK(topSerial != 0 && topSerial != innerSerial);
         REQUIRE(fixture.PopScreen(stack.Value(), top.Value()));
         REQUIRE(frame());
-        CHECK(serial(ScreenMappingCountedLow) != 0 && serial(ScreenMappingCountedLow) != topSerial);
+        CHECK(serial(ScreenMappingCountedPackage) != 0 &&
+              serial(ScreenMappingCountedPackage) != topSerial);
         REQUIRE(fixture.PopScreen(stack.Value(), inner.Value()));
         REQUIRE(frame());
-        CHECK(serial(ScreenMappingCountedLow) == 0);
-        CHECK(serial(ScreenMappingMenuLow) != 0);
+        CHECK(serial(ScreenMappingCountedPackage) == 0);
+        CHECK(serial(ScreenMappingMenuPackage) != 0);
 
         // 상주가 아닌 에셋은 상주한 뒤 Sync부터다.
         REQUIRE(ScreenMappingSet(fixture, menu.Value(), ScreenMappingLaterPackage, 1));
         REQUIRE(frame());
-        CHECK(serial(ScreenMappingMenuLow) == 0 && serial(ScreenMappingLaterLow) == 0);
+        CHECK(serial(ScreenMappingMenuPackage) == 0 && serial(ScreenMappingLaterPackage) == 0);
         auto laterLease = scene.Load(ScreenMappingLaterPackage);
         REQUIRE(laterLease);
         REQUIRE(frame());
-        CHECK(serial(ScreenMappingLaterLow) != 0);
+        CHECK(serial(ScreenMappingLaterPackage) != 0);
 
         // 매니페스트에 없는 에셋은 적용하지 않고(Error 한 번) 앞 context는 빠진다.
         REQUIRE(ScreenMappingSet(fixture, menu.Value(), ScreenMappingMissingPackage, 1));
         REQUIRE(frame());
         REQUIRE(frame());
-        CHECK(serial(ScreenMappingLaterLow) == 0);
+        CHECK(serial(ScreenMappingLaterPackage) == 0);
 
         // 다시 상주한 에셋으로 바꾸면 적용한다. 컨테이너를 떼면 빠진다.
         REQUIRE(ScreenMappingSet(fixture, menu.Value(), ScreenMappingMenuPackage, 1));
         REQUIRE(frame());
-        CHECK(serial(ScreenMappingMenuLow) != 0);
+        CHECK(serial(ScreenMappingMenuPackage) != 0);
         CHECK(fixture.Unplace(player, stack.Value()));
         REQUIRE(frame());
-        CHECK(serial(ScreenMappingMenuLow) == 0);
+        CHECK(serial(ScreenMappingMenuPackage) == 0);
     }
 }
 
@@ -4725,7 +4721,7 @@ TEST(UiWorld_ScreenInputMappingMovesToANewController) {
         auto menu = fixture.PushScreen(stack.Value(), config);
         REQUIRE(menu);
         REQUIRE(ScreenMappingSet(fixture, menu.Value(), ScreenMappingMenuPackage, 1));
-        const Guid menuId = input_asset_test::Id(ScreenMappingMenuLow);
+        const Guid menuId = input_asset_test::AssetGuid(ScreenMappingMenuPackage);
 
         PlayerController blocked(fixture.allocator);
         PlayerController first(fixture.allocator);

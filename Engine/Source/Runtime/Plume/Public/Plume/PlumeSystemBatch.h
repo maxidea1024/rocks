@@ -323,6 +323,11 @@ private:
     // 앞 tick(실행·생성 대기) 또는 뒤 tick(실행) 한 번이다. 실패한 인스턴스는 모았다가 반복 뒤
     // 목록에서 빼고 끝낸다(external 참). 묶음이 꺼지면 거짓이다.
     bool TickPorts(float deltaTime, bool post) noexcept;
+    // 프레임 끝 호출이다(호스트 RunPortFrameEnd — 9.22.4절). 꺼진 묶음·FrameEnd 근원이 없는 묶음은
+    // 아무것도 하지 않는다. 실행·생성 대기·일시정지 인스턴스의 살아 있는 FrameEnd 근원을 근원
+    // 차례로 부른다(지운 인스턴스·포트 데이터가 없는 인스턴스는 건너뛴다).
+    void RunPortFrameEnd() noexcept;
+    void FrameEndInstancePorts(PlumeSystemInstance& instance) noexcept;
     // 실행마다 인스턴스별 포트 함수 서술의 행 표를 둔다.
     void SetPortCallRows(bool spawn, int32 firstRow) noexcept;
     // 시스템 스크립트 인스턴스별 포트 함수 감싸기다(UE PerInsFn — 행마다 그 인스턴스 결합으로
@@ -473,6 +478,7 @@ private:
     usize userPortCount_ = 0;
     bool portPreTick_ = false;
     bool portPostTick_ = false;
+    bool portFrameEnd_ = false;
     Array<PlumeVmBoundExternal> spawnExternals_;
     Array<PlumeVmBoundExternal> updateExternals_;
     Array<PortCall> spawnPortCalls_;

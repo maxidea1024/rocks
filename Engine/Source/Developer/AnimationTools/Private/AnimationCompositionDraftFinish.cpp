@@ -347,7 +347,7 @@ Result<void> AnimationCompositionDraft::Finish() noexcept {
     if (next.sections.IsEmpty()) {
         AnimationCompositionSection section;
         section.name = defaultSection_;
-        if (auto added = next.sections.TryPushBack(section); !added) {
+        if (auto added = next.AddSection(section); !added) {
             return added;
         }
     }
@@ -360,6 +360,9 @@ Result<void> AnimationCompositionDraft::Finish() noexcept {
             const AnimationCompositionSection moved = next.sections[back];
             next.sections[back] = next.sections[back - 1];
             next.sections[back - 1] = moved;
+            const uint32 id = next.sectionIds[back];
+            next.sectionIds[back] = next.sectionIds[back - 1];
+            next.sectionIds[back - 1] = id;
         }
     }
 

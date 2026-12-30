@@ -89,7 +89,38 @@ bool SameDesc(const PlumePortClassDesc& left, const PlumePortClassDesc& right) n
            left.functions.Size() == right.functions.Size() &&
            left.memberPinName == right.memberPinName && left.targets == right.targets &&
            left.upgrade == right.upgrade && left.instanceDataSize == right.instanceDataSize &&
-           left.runtime == right.runtime && left.classFlags == right.classFlags;
+           left.runtime == right.runtime && left.classFlags == right.classFlags &&
+           left.issueKinds.Data() == right.issueKinds.Data() &&
+           left.issueKinds.Size() == right.issueKinds.Size() &&
+           left.collectIssues == right.collectIssues;
+}
+
+// 문제 종류 테이블을 본다(09.23-Pu8hExternalPortAndIssues.ko.md 9.23.2절).
+Result<void> CheckIssueKinds(StringView port, const PlumePortClassDesc& desc) noexcept {
+    if (desc.issueKinds.IsEmpty() != (desc.collectIssues == nullptr)) {
+        return Reject(port, StringView(), StringView(),
+                      "the issue kind table and the issue collector must be given together");
+    }
+
+    for (usize index = 0; index < desc.issueKinds.Size(); ++index) {
+        const PlumePortIssueKindDesc& kind = desc.issueKinds[index];
+        if (kind.summary.key.IsEmpty() || kind.message.key.IsEmpty()) {
+            return Reject(port, StringView(), StringView(), "an issue kind text key is empty");
+        }
+
+        if (static_cast<uint8>(kind.severity) > static_cast<uint8>(PlumePortIssueSeverity::Info)) {
+            return Reject(port, StringView(), kind.summary.key, "the issue severity is unknown");
+        }
+
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            if (desc.issueKinds[earlier].kind == kind.kind) {
+                return Reject(port, StringView(), kind.summary.key,
+                              "the issue kind number is used twice");
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool KnownTargets(PlumePortTargets targets) noexcept {
@@ -278,7 +309,7 @@ Result<void> CheckDesc(StringView port, const PlumePortClassDesc& desc) noexcept
         }
     }
 
-    return Result<void>::Success();
+    return CheckIssueKinds(port, desc);
 }
 
 } // namespace
@@ -392,6 +423,15 @@ Result<PlumeTypeId> PlumePortRegistry::Register(TypeRegistry& types,
     return PublishDesc(name, desc, false);
 }
 
+uint32 PlumePortRegistry::PublishedCount() noexcept {
+    return static_cast<uint32>(Published().Size());
+}
+
+PlumeTypeId PlumePortRegistry::PublishedTypeAt(uint32 index) noexcept {
+    const Span<const PortEntry> published = Published();
+    return index < published.Size() ? published[index].type : PlumeTypeId{};
+}
+
 const PlumePortClassDesc* PlumePortRegistry::Find(PlumeTypeId type) noexcept {
     for (const PortEntry& entry : Published()) {
         if (entry.type == type) {
@@ -439,6 +479,22 @@ const PlumePortFunction* PlumePortRegistry::FindFunction(PlumeTypeId type,
 
     for (const PlumePortFunction& entry : desc->functions) {
         if (entry.name == function) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+const PlumePortIssueKindDesc* PlumePortRegistry::FindIssueKind(PlumeTypeId type,
+                                                               uint32 kind) noexcept {
+    const PlumePortClassDesc* desc = Find(type);
+    if (desc == nullptr) {
+        return nullptr;
+    }
+
+    for (const PlumePortIssueKindDesc& entry : desc->issueKinds) {
+        if (entry.kind == kind) {
             return &entry;
         }
     }

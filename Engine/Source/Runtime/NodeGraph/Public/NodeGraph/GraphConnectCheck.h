@@ -28,8 +28,8 @@ enum class ConnectBlock : uint8 {
     SinglePerDocument,
     // 이으면 그래프의 노드 수(MaxGraphNodes) 또는 간선 수(MaxGraphEdges)를 넘는다.
     GraphFull,
-    // 판정이 입력 핀의 기존 간선을 빼지 않는데(Make·MakeReplacingOutput·MakeWithConversion) 입력
-    // 핀이 이미 maxEdges만큼 차 있다.
+    // 판정이 입력 핀의 기존 간선을 빼지 않는데(Make·MakeReplacingOutput) 입력 핀이 이미
+    // maxEdges만큼 차 있다.
     EdgeLimit
 };
 
@@ -50,6 +50,9 @@ struct ConnectCheck {
     // 두 핀이 기본 판정 조건(종류가 같고 타입이 같거나 한쪽이 UnresolvedPinType)을 채우는지다. 끝을
     // 못 찾았으면 거짓이다(화면이 Deny 사유 문구를 고를 때 쓴다).
     bool defaultCompatible = false;
+    // 이으면 입력 핀의 기존 간선이 빠지는지다: 바꾸기 판정(간선이 있을 때)이거나, 변환 판정인데
+    // 입력 핀이 maxEdges만큼 차 있다. 막혔거나 Deny면 거짓이다.
+    bool replacesInput = false;
     // 두 끝이 같은 노드인지다(기본 판정은 Deny — 화면이 Deny 사유 문구를 고를 때 쓴다).
     bool sameNode = false;
 
