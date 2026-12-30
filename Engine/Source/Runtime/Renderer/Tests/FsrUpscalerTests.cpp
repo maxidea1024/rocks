@@ -41,6 +41,7 @@ TEST(FsrUpscaler_MethodAndCaps) {
     CHECK(!caps.distortsLens);
     CHECK(caps.minFraction == 1.0f / 3.0f);
     CHECK(caps.maxFraction == 1.0f);
+    CHECK(caps.version == render::FsrUpscalerVersion);
 }
 
 // 장치 능력 하나라도 없으면 지원이 아니다(OpenGL ES는 확장 형식·typed 읽기가 없다).

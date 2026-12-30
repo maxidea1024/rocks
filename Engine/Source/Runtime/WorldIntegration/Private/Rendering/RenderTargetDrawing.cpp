@@ -29,8 +29,7 @@ bool ReadsTarget(const MaterialRenderInfo& info, const RenderTargetRef& target) 
     const render::RenderMaterialDesc& desc = *info.desc;
     for (const material::MaterialArtifact& artifact : desc.artifacts) {
         for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
-            if (artifact.textures[slot].kind ==
-                material::MaterialTextureKind::SparseVolumeTexture) {
+            if (!material::ReadsReferencedTextures(artifact.textures[slot].kind)) {
                 continue;
             }
 
@@ -729,7 +728,10 @@ Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry,
         return PrepareCopy(entry, target, out);
     }
 
-    if (auto latest = connection_->CheckMaterialIsLatest(entry.material); !latest) {
+    // 한 번 그린 그림이 남으므로 흐린 텍스처로 그리지 않는다. 큰 mip을 읽지 못하는 것은 기다려도
+    // 낫지 않으므로 화면의 물체처럼 있는 mip으로 그린다.
+    auto latest = connection_->RequireLatestMaterial(entry.material, MissingMips::UseResident);
+    if (!latest) {
         return latest;
     }
 
@@ -801,21 +803,39 @@ Result<void> RenderTargetDrawing::Build(FrameArena& arena,
     }
 
     usize count = 0;
+    bool isBlocked = false;
+    // 막힌 뒤에 본 요청의 수다.
+    uint32 blockedCount = 0;
     for (RenderTargetDrawQueue::Entry& entry : queue_.Entries()) {
         if (entry.state != RenderTargetDrawQueue::State::Waiting) {
             continue;
         }
 
-        // 올리기와 읽기는 앞선 요청의 결과가 온 뒤에 RunTransfers가 한다.
+        // 올리기와 읽기는 앞선 요청의 결과가 온 뒤에 RunTransfers가 한다. 그 뒤의 요청도 기다린다.
         if (count == capacity || RenderTargetDrawQueue::IsTransfer(entry.kind)) {
-            break;
+            isBlocked = true;
+        }
+
+        if (isBlocked) {
+            // 다음 packet에 실을 수 없는 요청까지 미리 올리면 맨 앞 요청이나 화면의 텍스처와 예산을
+            // 다툰다.
+            if (blockedCount == RenderTargetDrawQueue::PacketCapacity) {
+                break;
+            }
+
+            ++blockedCount;
+            // 차례가 왔을 때 처음부터 기다리지 않게 텍스처를 미리 올린다. 머티리얼을 그리지 않는
+            // 요청은 null이다.
+            connection_->RequireFullTextures(entry.material);
+            continue;
         }
 
         render::RenderTargetDrawRequest request;
         if (auto prepared = Prepare(entry, request); !prepared) {
             // 앞 요청이 기다리면 뒤 요청도 기다린다.
             if (prepared.Error() == ErrorCode::NotReady) {
-                break;
+                isBlocked = true;
+                continue;
             }
 
             RenderTargetDrawQueue::Fail(entry, prepared.Error());

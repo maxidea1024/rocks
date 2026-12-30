@@ -28,6 +28,7 @@
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <MaterialRuntime/MaterialRuntime.h>
+#include <MaterialSchema/MaterialTextureKind.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <UiCore/Rendering/UiMaterial.h>
@@ -89,8 +90,8 @@ struct MaterialNodePreviews::Drawing {
     uint32 adoptionFrames = 0;
     // 묶음 표에 올렸다.
     bool holdsBundle = false;
-    // 셰이더가 없어 까닭을 보이고 있다.
-    bool refused = false;
+    // 그림 대신 보이고 있는 까닭.
+    Refusal refusal = Refusal::None;
 };
 
 MaterialNodePreviews::MaterialNodePreviews(Allocator& allocator, Args&& args) noexcept
@@ -267,13 +268,22 @@ bool MaterialNodePreviews::NeedsFrames(bool canTranslate) const noexcept {
         case MaterialNodeShaderState::Failed:
         case MaterialNodeShaderState::Stopped:
         case MaterialNodeShaderState::Compiled:
-            if (!state.pending->refused) {
+            if (state.pending->refusal != Refusal::Shader) {
                 return true;
             }
 
             break;
         case MaterialNodeShaderState::Ready:
-            if (TextureStateOf(*state.pending) != MaterialNodeTextureState::Waiting) {
+            switch (TextureStateOf(*state.pending)) {
+            case MaterialNodeTextureState::Waiting:
+                break;
+            case MaterialNodeTextureState::Failed:
+                if (state.pending->refusal != Refusal::Texture) {
+                    return true;
+                }
+
+                break;
+            case MaterialNodeTextureState::Ready:
                 return true;
             }
 
@@ -321,6 +331,11 @@ SharedPtr<MaterialNodePicture> MaterialNodePreviews::FindPicture(Guid node) cons
     return state != nullptr ? state->picture.Lock() : SharedPtr<MaterialNodePicture>{};
 }
 
+StringView MaterialNodePreviews::ProblemPattern(Guid node) const noexcept {
+    const NodeState* state = FindState(node);
+    return state != nullptr && state->hasProblem ? state->problem.SourcePattern() : StringView();
+}
+
 void MaterialNodePreviews::PublishShaders() noexcept {
     if (started_ && args_.bundles.CanPublish()) {
         args_.bundles.Publish();
@@ -333,7 +348,8 @@ bool MaterialNodePreviews::IsSettled() const noexcept {
     }
 
     for (const NodeState& state : states_) {
-        if (IsShown(state) && (state.isStale || (state.pending && !state.pending->refused))) {
+        if (IsShown(state) &&
+            (state.isStale || (state.pending && state.pending->refusal == Refusal::None))) {
             return false;
         }
     }
@@ -704,6 +720,11 @@ MaterialNodePreviews::MakeDrawing(MaterialNodePreview&& preview,
     };
     const material::MaterialArtifact& artifact = drawing.preview.artifacts[0];
     for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
+        // sparse volume texture와 런타임 가상 텍스처의 번호는 다른 표의 것이다.
+        if (!material::ReadsReferencedTextures(artifact.textures[slot].kind)) {
+            continue;
+        }
+
         const uint32 index =
             material::MaterialTextureReference(artifact, drawing.preview.parameters.View(), slot);
         if (index >= references.textures.Size() || !drawing.textures[index].IsNull()) {
@@ -784,17 +805,17 @@ void MaterialNodePreviews::Advance(NodeState& state) noexcept {
     switch (args_.bundles.StateOf(*pending.preview.bundle)) {
     case MaterialNodeShaderState::Waiting:
         // 다시 컴파일하면 까닭도 다시 읽는다.
-        pending.refused = false;
+        pending.refusal = Refusal::None;
         return;
     case MaterialNodeShaderState::Failed:
-        if (!pending.refused) {
-            RefuseShaders(state, ReadShaderProblem(pending));
+        if (pending.refusal != Refusal::Shader) {
+            RefuseForNow(state, Refusal::Shader, ReadShaderProblem(pending));
         }
 
         return;
     case MaterialNodeShaderState::Stopped:
-        if (!pending.refused) {
-            RefuseShaders(state, Text(NodePreviewStoppedText));
+        if (pending.refusal != Refusal::Shader) {
+            RefuseForNow(state, Refusal::Shader, Text(NodePreviewStoppedText));
         }
 
         return;
@@ -802,10 +823,10 @@ void MaterialNodePreviews::Advance(NodeState& state) noexcept {
         // 렌더러는 프레임을 그릴 때 새 셰이더로 바꾼다.
         if (pending.adoptionFrames < NodeShaderAdoptionFrames) {
             ++pending.adoptionFrames;
-            pending.refused = false;
+            pending.refusal = Refusal::None;
             picture->InvalidatePaint();
-        } else if (!pending.refused) {
-            RefuseShaders(state, Text(NodePreviewNotAdoptedText));
+        } else if (pending.refusal != Refusal::Shader) {
+            RefuseForNow(state, Refusal::Shader, Text(NodePreviewNotAdoptedText));
         }
 
         return;
@@ -815,11 +836,17 @@ void MaterialNodePreviews::Advance(NodeState& state) noexcept {
 
     const MaterialNodeTextureState textures = TextureStateOf(pending);
     if (textures == MaterialNodeTextureState::Waiting) {
+        // 앞의 까닭은 지난 것이다. 텍스처가 끝나면 그림이나 새 까닭으로 바뀐다.
+        pending.refusal = Refusal::None;
         return;
     }
 
     if (textures == MaterialNodeTextureState::Failed) {
-        Refuse(state, Text(NodePreviewTextureText));
+        // 텍스처를 쥐고 있어야 회복한 것을 안다.
+        if (pending.refusal != Refusal::Texture) {
+            RefuseForNow(state, Refusal::Texture, Text(NodePreviewTextureText));
+        }
+
         return;
     }
 
@@ -833,6 +860,7 @@ void MaterialNodePreviews::Advance(NodeState& state) noexcept {
     }
 
     pending.brush = Move(brush.Value());
+    pending.refusal = Refusal::None;
     state.hasProblem = false;
     state.problem = Text();
     picture->ShowBrush(pending.brush);
@@ -890,7 +918,10 @@ void MaterialNodePreviews::RemakeBrush(NodeState& state) noexcept {
             picture->Clear();
             DropDrawing(state.shown);
         } else {
-            Refuse(state, Text(NodePreviewTextureText));
+            // 다음 Advance가 까닭을 보이고 텍스처를 기다린다.
+            picture->Clear();
+            state.shown->brush.Reset();
+            state.pending = Move(state.shown);
         }
 
         return;
@@ -920,11 +951,12 @@ Text MaterialNodePreviews::ReadShaderProblem(const Drawing& drawing) const noexc
 }
 
 void MaterialNodePreviews::Refuse(NodeState& state, Text&& problem) noexcept {
-    RefuseShaders(state, Move(problem));
+    RefuseForNow(state, Refusal::Shader, Move(problem));
     DropDrawing(state.pending);
 }
 
-void MaterialNodePreviews::RefuseShaders(NodeState& state, Text&& problem) noexcept {
+void MaterialNodePreviews::RefuseForNow(NodeState& state, Refusal refusal,
+                                        Text&& problem) noexcept {
     state.hasProblem = true;
     state.problem = Move(problem);
     if (const SharedPtr<MaterialNodePicture> picture = state.picture.Lock()) {
@@ -932,7 +964,7 @@ void MaterialNodePreviews::RefuseShaders(NodeState& state, Text&& problem) noexc
     }
 
     if (state.pending) {
-        state.pending->refused = true;
+        state.pending->refusal = refusal;
     }
 
     DropDrawing(state.shown);

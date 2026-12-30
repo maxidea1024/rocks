@@ -424,8 +424,8 @@ TEST(TerrainDuplicate_KeepsEveryPlane) {
     CHECK(scene.editor.EditorErrors() == 0);
 }
 
-// 돌리고 키운 지형을 소수의 자리에서 옮겨 복제해도 region의 자리가 주인과 정확히 맞는다. 남은
-// 병합은 사본에도 남는다.
+// 돌리고 키운 지형을 소수의 자리에서 옮겨 복제해도 region의 자리가 주인과 정확히 맞아 등록이 고칠
+// 것이 없다. 남은 병합은 사본에도 남고, 그 결과가 저장되도록 region을 재저장 목록에 넣는다.
 TEST(TerrainDuplicate_KeepsRegionPlaces) {
     DuplicateScene scene(false);
     REQUIRE(scene.ready);
@@ -441,8 +441,6 @@ TEST(TerrainDuplicate_KeepsRegionPlaces) {
         return root.SetRelativeTransform(place);
     }));
     REQUIRE(AlignTerrainRegionTransform(world, scene.Owner(), scene.Region()));
-    CHECK(scene.editor.scene.Subsystem().RequestFullMerge(OpsTerrainGuid(),
-                                                          TerrainMergeKind::Weightmap));
     const ObjectHandle sources[] = {scene.Owner()};
     for (uint32 step = 1; step <= 16; ++step) {
         const Vec3d offset = Vec3d(100.1, 333.3, 7.7) * static_cast<double>(step);
@@ -454,9 +452,16 @@ TEST(TerrainDuplicate_KeepsRegionPlaces) {
             world.With<SceneComponent>(rootOf(scene.copies[0]), [&](SceneComponent& root) noexcept {
                 CHECK(root.RelativeTransform().translation == place.translation + offset);
             }));
-        CHECK(scene.editor.scene.Subsystem().HasMergeRequests(guid, TerrainMergeKind::Weightmap));
         REQUIRE(scene.editor.History().Undo());
     }
+
+    TerrainWorldSubsystem& subsystem = scene.editor.scene.Subsystem();
+    CHECK(subsystem.RequestFullMerge(OpsTerrainGuid(), TerrainMergeKind::Weightmap));
+    REQUIRE(scene.Duplicate(sources));
+    const Guid pending = scene.GuidOf(scene.copies[0]);
+    REQUIRE(scene.InfoOf(pending) != nullptr && scene.InfoOf(pending)->RegionCount() == 1);
+    CHECK(subsystem.HasMergeRequests(pending, TerrainMergeKind::Weightmap));
+    CHECK(scene.IsModified(pending, scene.InfoOf(pending)->RegionAt(0)));
 }
 
 // 사용자가 지은 region의 이름은 Actor 복제의 규칙대로다. 주인을 가리키지 않는 region은 함께
@@ -731,6 +736,8 @@ TEST(TerrainDuplicate_ResizeLeavesCopy) {
         REQUIRE(world.With<TestTerrainBrush>(brush, [&](TestTerrainBrush& value) noexcept {
             CHECK(value.SetTerrain(ref.Value()));
             CHECK(value.SetEditLayer(OpsLayerGuid(OpsUpper)));
+            // 결과가 낡은 brush가 있으면 크기를 바꿀 수 없다. 여기서는 어디에 붙는지만 본다.
+            CHECK(value.SetAffectsHeight(false));
             return value.MarkPlaced();
         }));
     }

@@ -943,6 +943,11 @@ internal static partial class SchemaValidator
                         FieldModel slot = function.Parameters[index];
                         bool byReference = slot.NativeSpelling.TrimEnd().EndsWith('&');
                         ResolveFunctionSlot(function, slot, false);
+                        if (byReference)
+                        {
+                            function.ReferenceParameters.Add(index);
+                        }
+
                         if (!byReference && slot.NativeSpelling != FunctionRules.StringViewSpelling)
                         {
                             function.ByValueParameters.Add(index);
@@ -1876,6 +1881,7 @@ internal static partial class SchemaValidator
         // 타입 편집 메타 병합이 먼저다(필드 범주 대소문자 검사가 병합한 범주 목록을 본다).
         ValidateTypeEditors(classes, name => classes.TryGetValue(name, out ClassModel? own) ? own : imported.GetValueOrDefault(name));
         NetSpecifiers.Validate(classes.Values.Where(model => !model.IsEnum && !model.Imported).OrderBy(model => model.Name, StringComparer.Ordinal), Find);
+        RpcSpecifiers.Validate(classes.Values.Where(model => (model.IsClass || model.IsInterface) && !model.Imported).OrderBy(model => model.Name, StringComparer.Ordinal), Find);
         ValidateEditorFields(classes, Find, name => classes.TryGetValue(name, out ClassModel? own) ? own : imported.GetValueOrDefault(name), engineModule);
         return new(classes, ordered, imported);
     }

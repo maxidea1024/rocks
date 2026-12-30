@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Crypto/Channel.h>
+#include <NetBase/NetStageClock.h>
 #include <NetBase/NetStatPublisher.h>
 #include <NetSocket/NetSocket.h>
 #include <NetTransport/NetConnection.h>
@@ -57,8 +58,8 @@ protected:
     ~NetEndpointObserver() = default;
 };
 
-// 연결에 속하지 않는 datagram(종류 NetFirstRawDatagramKind 이상)을 받는다. 상태 질의와 홀펀칭,
-// relay가 쓴다. 내용은 인증되지 않았다.
+// 연결에 속하지 않는 datagram(종류 NetFirstRawDatagramKind 이상)을 받는다. 상태 질의가 쓴다.
+// 내용은 인증되지 않았다.
 class NetRawDatagramHandler {
 public:
     // datagram은 비어 있지 않고 이 호출 동안만 유효하다. Receive 안에서 불린다. 이 안에서
@@ -71,7 +72,7 @@ protected:
 };
 
 // 소켓 하나와 그 위의 연결들이다(Docs/Design/GameNetworking 3.3절). handshake, 연결 조회, 송수신
-// 묶음, 닫힌 연결 정리를 맡는다. 게임 서버·클라이언트, relay, 매치메이킹이 이것을 갖는다.
+// 묶음, 닫힌 연결 정리를 맡는다. 게임 서버·클라이언트와 매치메이킹이 이것을 갖는다.
 //
 // 사용 예(서버):
 //   NetEndpointDesc desc;
@@ -178,6 +179,16 @@ public:
         return publisher_;
     }
 
+    // 소켓의 통계(Lane 범위)다.
+    const NetStatBlock& LaneStats() const noexcept {
+        return lane_;
+    }
+
+    // 단계마다의 시간이다. 구간을 여닫고 게시하는 것은 끝점을 가진 쪽이다. 열지 않으면 재지 않는다.
+    NetStageClock& Stages() noexcept {
+        return stages_;
+    }
+
     // 한 번에 하나다. null이면 뗀다.
     void SetObserver(NetEndpointObserver* observer) noexcept {
         observer_ = observer;
@@ -234,6 +245,7 @@ private:
     UniquePtr<Buffers> buffers_;
     NetStatPublisher publisher_;
     NetStatBlock lane_;
+    NetStageClock stages_;
     Array<UniquePtr<NetConnection>> connections_;
     HashMap<uint32, NetConnection*, SeededHash<uint32>> byIndex_;
     Array<UniquePtr<NetReceivedPacket>> packets_;

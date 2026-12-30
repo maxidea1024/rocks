@@ -1,7 +1,11 @@
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 
+#include "FindMaterialTexture.h"
 #include "MaterialTextureExtentOf.h"
+#include "MaterialTextureScales.h"
+#include "MaterialTextureUsers.h"
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -64,8 +68,8 @@ constexpr uint64 TextureProblemBit = 1ull << 63;
 struct RuntimeMaterialRenderCache::Snapshot {
     Snapshot(Allocator& allocator, material::DynamicMaterialInstance&& instance) noexcept
         : values(Move(instance)), textures(allocator), textureExtents(allocator),
-          textureAssets(allocator), textureErrors(allocator), renderTargets(allocator),
-          virtualTextures(allocator), held(allocator) {
+          textureAssets(allocator), textureErrors(allocator), textureScales(allocator),
+          renderTargets(allocator), virtualTextures(allocator), held(allocator) {
     }
 
     material::DynamicMaterialInstance values;
@@ -73,12 +77,18 @@ struct RuntimeMaterialRenderCache::Snapshot {
     Array<render::RenderTextureExtent> textureExtents;
     Array<AssetId> textureAssets;
     Array<ErrorCode> textureErrors;
+    Array<MaterialTextureScale> textureScales;
     Array<RuntimeRenderTargetId> renderTargets;
     // 부모 테이블과, 부모의 가상 텍스처 파라미터마다 하나씩 붙인 런타임 칸이다. 에셋의 id라 읽기를
     // 기다리지 않는다.
     Array<render::RenderVirtualTextureId> virtualTextures;
+    struct HeldTexture {
+        RuntimeMaterialTexture texture;
+        TextureUserKind user = TextureUserKind::Streamed;
+    };
+
     // 이 사본이 사용자를 잡은 텍스처다(부모 칸은 부모가 잡고 있다).
-    Array<RuntimeMaterialTexture> held;
+    Array<HeldTexture> held;
     render::RenderMaterialDesc desc;
     render::LaneMarker marker;
     bool markerSet = false;
@@ -92,6 +102,10 @@ struct RuntimeMaterialRenderCache::Cell {
     uint32 parameter = 0;
     // 그 파라미터를 읽는 셰이더 텍스처의 종류다(어느 artifact도 읽지 않으면 None).
     material::MaterialTextureKind kind = material::MaterialTextureKind::None;
+    // wanted를 잡는 사용자 종류다. 셰이더가 그 파라미터의 모든 mip을 필요로 하면 Full이다.
+    TextureUserKind user = TextureUserKind::Streamed;
+    // shown을 잡은 사용자 종류다. 부모가 바뀌어 user가 바뀐 뒤에도 새로 잡을 때까지 옛것이다.
+    TextureUserKind shownUser = TextureUserKind::Streamed;
     // 저장소가 바라는 값과 지금 보이는 값이다. 둘 다 텍스처 사용자를 하나씩 잡는다.
     RuntimeMaterialTexture wanted;
     RuntimeMaterialTexture shown;
@@ -102,6 +116,8 @@ struct RuntimeMaterialRenderCache::Cell {
     // wanted를 잡지 못했거나 쓸 수 없다(값이 바뀔 때까지 다시 보지 않는다).
     bool rejected = false;
     bool wantedHeld = false;
+    // wanted가 정한 때에 바로 보이지 못했다. 다음에 보이면 늦게 바뀐 것이다(lateTextureRevision).
+    bool late = false;
 };
 
 // 부모 한 판의 파라미터 테이블에 맞춘 배치다: 텍스처 칸과, 저장소의 값을 어디까지 옮겼는지.
@@ -124,12 +140,14 @@ struct RuntimeMaterialRenderCache::Layout {
 
 struct RuntimeMaterialRenderCache::Entry {
     Entry(Allocator& allocator, RuntimeMaterialId ownId, AssetId parentAsset) noexcept
-        : id(ownId), parent(parentAsset), layout(allocator) {
+        : id(ownId), parent(parentAsset), layout(allocator), unmeasuredTextures(allocator) {
     }
 
     RuntimeMaterialId id;
     AssetId parent;
     uint32 users = 1;
+    // users 가운데 텍스처의 크기를 재지 않는 사용자다.
+    uint32 unmeasuredUsers = 0;
     MaterialRenderInfo info;
     // 지금 부모 판의 배치다(부모 정보는 열린 뒤 부모 사용자를 놓을 때까지 유효하다).
     Layout layout;
@@ -142,6 +160,9 @@ struct RuntimeMaterialRenderCache::Entry {
     UniquePtr<Snapshot> held;
     // 보이는 삽입 텍스처의 내용이 바뀐 번호다(RenderMaterialDesc::textureContentRevision).
     uint64 textureContentRevision = 0;
+    // 텍스처의 그림이 늦게 바뀐 번호다(RenderMaterialDesc::lateTextureRevision). 값을 바꾼 쪽은
+    // Update가 새 텍스처를 언제 보일지 모른다.
+    uint64 lateTextureRevision = 0;
     // 지금 사본이 옛 판을 빌린다(새 판으로 다시 만들어야 한다).
     bool rebuildPending = false;
     // 렌더러가 옛 판을 빌린 사본을 쓸 수 있다(새 사본을 받을 때까지).
@@ -152,6 +173,15 @@ struct RuntimeMaterialRenderCache::Entry {
     UniquePtr<Snapshot> accepted;
     UniquePtr<Snapshot> retired;
     bool currentSent = false;
+    // 부모를 MaterialUserKind::Unmeasured로 하나 더 잡았다.
+    bool parentUnmeasured = false;
+    // 재지 않는 사용자를 다시 맞춰야 한다(사용자나 사본의 텍스처가 바뀌었다).
+    bool unmeasuredDirty = false;
+    bool unmeasuredFailureReported = false;
+    // 쓰는 텍스처가 마지막으로 바뀐 때다(RuntimeMaterialRenderCache::textureChangeSerial_).
+    uint64 textureChangeSerial = 0;
+    // 재지 않는 사용자를 하나씩 더해 둔 자기 텍스처다(부모의 것은 부모가 센다).
+    Array<AssetId> unmeasuredTextures;
 };
 
 RuntimeMaterialRenderCache::RuntimeMaterialRenderCache(Allocator& allocator,
@@ -208,9 +238,14 @@ RuntimeMaterialRenderCache::FindEntry(RuntimeMaterialId id) const noexcept {
     return found != nullptr ? found->Get() : nullptr;
 }
 
-Result<void> RuntimeMaterialRenderCache::Acquire(RuntimeMaterialId id) noexcept {
+Result<void> RuntimeMaterialRenderCache::Acquire(RuntimeMaterialId id,
+                                                 MaterialUserKind kind) noexcept {
+    const uint32 unmeasured = kind == MaterialUserKind::Unmeasured ? 1u : 0u;
     if (Entry* existing = FindEntry(id)) {
         ++existing->users;
+        existing->unmeasuredUsers += unmeasured;
+        existing->unmeasuredDirty = existing->unmeasuredDirty || unmeasured != 0;
+        SyncUnmeasured(*existing);
         return Result<void>::Success();
     }
 
@@ -226,24 +261,48 @@ Result<void> RuntimeMaterialRenderCache::Acquire(RuntimeMaterialId id) noexcept 
         return Result<void>::Failure(entry.Error());
     }
 
-    if (auto acquired = resources_.AcquireMaterial(record->parent); !acquired) {
+    // 재지 않는 사용자가 있는 동안의 것은 SyncUnmeasured가 따로 잡는다.
+    if (auto acquired = resources_.AcquireMaterial(record->parent, MaterialUserKind::Measured);
+        !acquired) {
         return acquired;
     }
 
     Entry& made = *entry.Value();
+    made.unmeasuredUsers = unmeasured;
+    made.unmeasuredDirty = unmeasured != 0;
     if (auto inserted = entries_.Insert(id, Move(entry.Value())); !inserted) {
-        resources_.ReleaseMaterial(record->parent);
+        resources_.ReleaseMaterial(record->parent, MaterialUserKind::Measured);
         return Result<void>::Failure(inserted.Error());
     }
 
     // 부모가 이미 준비됐으면 이번 프레임에 바로 그릴 수 있게 한다.
     UpdateEntry(made);
+    SyncUnmeasured(made);
     return Result<void>::Success();
 }
 
-void RuntimeMaterialRenderCache::Release(RuntimeMaterialId id) noexcept {
+void RuntimeMaterialRenderCache::Release(RuntimeMaterialId id, MaterialUserKind kind) noexcept {
     Entry* entry = FindEntry(id);
-    if (entry == nullptr || --entry->users != 0) {
+    if (entry == nullptr) {
+        return;
+    }
+
+    const bool unmeasured = kind == MaterialUserKind::Unmeasured;
+    if ((unmeasured ? entry->unmeasuredUsers : entry->users - entry->unmeasuredUsers) == 0) {
+        // 잡은 종류와 다른 종류로 놓았다. 사용자가 새어 머티리얼이 메모리에 남는다.
+        Log::Error(LogRuntimeMaterial,
+                   "Runtime material {Index} was released as a {Kind} user but has no such user",
+                   id.slot.index, unmeasured ? "unmeasured" : "measured");
+        return;
+    }
+
+    if (unmeasured) {
+        --entry->unmeasuredUsers;
+        entry->unmeasuredDirty = true;
+    }
+
+    if (--entry->users != 0) {
+        SyncUnmeasured(*entry);
         return;
     }
 
@@ -252,6 +311,9 @@ void RuntimeMaterialRenderCache::Release(RuntimeMaterialId id) noexcept {
 }
 
 void RuntimeMaterialRenderCache::ReleaseEntry(Entry& entry) noexcept {
+    entry.unmeasuredUsers = 0;
+    entry.unmeasuredDirty = true;
+    SyncUnmeasured(entry);
     DropSnapshot(entry.current);
     DropSnapshot(entry.accepted);
     DropKept(entry);
@@ -264,10 +326,105 @@ void RuntimeMaterialRenderCache::ReleaseEntry(Entry& entry) noexcept {
     }
 
     DropCells(entry.layout.cells);
-    resources_.ReleaseMaterial(entry.parent);
+    resources_.ReleaseMaterial(entry.parent, MaterialUserKind::Measured);
+}
+
+void RuntimeMaterialRenderCache::SyncUnmeasured(Entry& entry) noexcept {
+    if (!entry.unmeasuredDirty) {
+        return;
+    }
+
+    if (auto counted = CountUnmeasured(entry); !counted) {
+        if (!entry.unmeasuredFailureReported) {
+            entry.unmeasuredFailureReported = true;
+            Log::Warning(LogRuntimeMaterial,
+                         "The textures of a runtime material of {Asset} could not be kept at full "
+                         "resolution: {Error}; this is tried again every frame",
+                         entry.parent, ErrorCodeName(counted.Error()));
+        }
+
+        return;
+    }
+
+    entry.unmeasuredDirty = false;
+    entry.unmeasuredFailureReported = false;
+}
+
+Result<void> RuntimeMaterialRenderCache::CountUnmeasured(Entry& entry) noexcept {
+    const bool wanted = entry.unmeasuredUsers != 0;
+    if (wanted && !entry.parentUnmeasured) {
+        if (auto acquired = resources_.AcquireMaterial(entry.parent, MaterialUserKind::Unmeasured);
+            !acquired) {
+            return acquired;
+        }
+
+        entry.parentUnmeasured = true;
+    } else if (!wanted && entry.parentUnmeasured) {
+        entry.parentUnmeasured = false;
+        resources_.ReleaseMaterial(entry.parent, MaterialUserKind::Unmeasured);
+    }
+
+    TextureUseRecorder* uses = resources_.TextureUses();
+    if (uses == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 렌더러가 그리는 사본과 곧 그릴 사본의 텍스처다. 새것을 먼저 더하고 옛것을 뺀다.
+    Array<AssetId> next(allocator_);
+    if (wanted) {
+        const Snapshot* const shown[] = {entry.current.Get(), entry.accepted.Get(),
+                                         entry.held.Get()};
+        for (const Snapshot* snapshot : shown) {
+            const usize count = snapshot != nullptr ? snapshot->held.Size() : 0;
+            if (auto reserved = next.TryEnsureCapacity(next.Size() + count); !reserved) {
+                return reserved;
+            }
+
+            for (usize index = 0; index < count; ++index) {
+                if (!snapshot->held[index].texture.asset.IsNull()) {
+                    (void)next.TryPushBack(snapshot->held[index].texture.asset);
+                }
+            }
+        }
+    }
+
+    for (usize index = 0; index < next.Size(); ++index) {
+        if (auto added = uses->AddUnmeasuredUser(next[index]); !added) {
+            for (usize taken = 0; taken < index; ++taken) {
+                uses->RemoveUnmeasuredUser(next[taken]);
+            }
+
+            return added;
+        }
+    }
+
+    for (const AssetId& texture : entry.unmeasuredTextures) {
+        uses->RemoveUnmeasuredUser(texture);
+    }
+
+    entry.unmeasuredTextures = Move(next);
+    return Result<void>::Success();
+}
+
+void RuntimeMaterialRenderCache::NoteTextureChange(Entry& entry) noexcept {
+    entry.textureChangeSerial = textureChangeSerial_;
+    hasTextureChanges_ = true;
+}
+
+bool RuntimeMaterialRenderCache::HaveTexturesChanged(RuntimeMaterialId id) const noexcept {
+    const UniquePtr<Entry>* entry = entries_.Find(id);
+    return entry != nullptr && (*entry)->textureChangeSerial == textureChangeSerial_;
+}
+
+void RuntimeMaterialRenderCache::ClearTextureChanges() noexcept {
+    if (hasTextureChanges_) {
+        ++textureChangeSerial_;
+        hasTextureChanges_ = false;
+    }
 }
 
 void RuntimeMaterialRenderCache::DropKept(Entry& entry) noexcept {
+    entry.unmeasuredDirty = true;
     DropSnapshot(entry.held);
     if (entry.kept) {
         DropCells(entry.kept->cells);
@@ -278,20 +435,21 @@ void RuntimeMaterialRenderCache::DropKept(Entry& entry) noexcept {
 void RuntimeMaterialRenderCache::DropCells(Array<Cell>& cells) noexcept {
     for (Cell& cell : cells) {
         if (cell.wantedHeld) {
-            Drop(cell.wanted);
+            Drop(cell.wanted, cell.user);
         }
 
         if (cell.hasShown) {
-            Drop(cell.shown);
+            Drop(cell.shown, cell.shownUser);
         }
     }
 
     cells.Clear();
 }
 
-Result<void> RuntimeMaterialRenderCache::Hold(const RuntimeMaterialTexture& texture) noexcept {
+Result<void> RuntimeMaterialRenderCache::Hold(const RuntimeMaterialTexture& texture,
+                                              TextureUserKind user) noexcept {
     if (const RenderTargetRef cached = texture.Cached(); !cached.IsNull()) {
-        return resources_.AcquireTexture(cached);
+        return resources_.AcquireTexture(cached, user);
     }
 
     if (!texture.lane.IsNull()) {
@@ -306,9 +464,10 @@ Result<void> RuntimeMaterialRenderCache::Hold(const RuntimeMaterialTexture& text
     return Result<void>::Success();
 }
 
-void RuntimeMaterialRenderCache::Drop(const RuntimeMaterialTexture& texture) noexcept {
+void RuntimeMaterialRenderCache::Drop(const RuntimeMaterialTexture& texture,
+                                      TextureUserKind user) noexcept {
     if (const RenderTargetRef cached = texture.Cached(); !cached.IsNull()) {
-        resources_.ReleaseTexture(cached);
+        resources_.ReleaseTexture(cached, user);
         return;
     }
 
@@ -327,8 +486,8 @@ void RuntimeMaterialRenderCache::DropSnapshot(UniquePtr<Snapshot>& snapshot) noe
         return;
     }
 
-    for (const RuntimeMaterialTexture& texture : snapshot->held) {
-        Drop(texture);
+    for (const Snapshot::HeldTexture& held : snapshot->held) {
+        Drop(held.texture, held.user);
     }
 
     snapshot.Reset();
@@ -405,11 +564,12 @@ void RuntimeMaterialRenderCache::NoteRefreshed(const RenderResourceSwap& swap) n
                 if (cell.rejected && replaced(cell.wanted)) {
                     // 쓸 수 없던 텍스처를 고쳤을 수 있다.
                     cell.rejected = false;
+                    cell.late = true;
                     layout.waiting = true;
                 }
 
                 if (cell.hasShown && replaced(cell.shown)) {
-                    RefreshShown(entry, layout, cell);
+                    entry.lateTextureRevision += RefreshShown(entry, layout, cell) ? 1u : 0u;
                     shownChanged = true;
                 }
             }
@@ -446,15 +606,17 @@ void RuntimeMaterialRenderCache::NoteRefreshed(const RenderResourceSwap& swap) n
     });
 }
 
-void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& layout,
+bool RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& layout,
                                               Cell& cell) noexcept {
     TextureRenderInfo info;
-    if (resources_.FindTexture(cell.shown.Cached(), info) && !info.handle.IsNull() &&
+    if (FindTexture(cell.shown.Cached(), cell.shownUser, info) && !info.handle.IsNull() &&
         info.state != TextureRenderState::Failed && ReadsAsFloat(info) &&
         RuntimeTextureFits(cell.kind, info.dimension)) {
         cell.shownRef = render::RenderTextureRef{info.handle.slot};
         cell.shownExtent = MaterialTextureExtentOf(info);
-        return;
+        // 모양이 바뀐 render target은 지워진 채로 온다. 그것으로 페이지를 다시 그리면 있던 그림을
+        // 잃는다. 그 내용이 바뀐 것도 페이지에 알리지 않는다.
+        return !info.isRenderTarget;
     }
 
     if (!layout.kept) {
@@ -468,8 +630,17 @@ void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& 
     }
 
     cell.rejected = cell.rejected || (cell.hasWanted && cell.wanted == cell.shown);
-    Drop(cell.shown);
+    Drop(cell.shown, cell.shownUser);
     cell.hasShown = false;
+    return true;
+}
+
+bool RuntimeMaterialRenderCache::FindTexture(const RenderTargetRef& texture, TextureUserKind user,
+                                             TextureRenderInfo& out) const noexcept {
+    return FindMaterialTexture(user, out,
+                               [&](TextureUserKind kind, TextureRenderInfo& info) noexcept {
+                                   return resources_.FindTexture(texture, kind, info);
+                               });
 }
 
 bool RuntimeMaterialRenderCache::IsRebuildPending(RuntimeMaterialId id) const noexcept {
@@ -515,6 +686,7 @@ void RuntimeMaterialRenderCache::Update() noexcept {
     ApplyLaneContentChanges();
     entries_.ForEach([this](const RuntimeMaterialId&, UniquePtr<Entry>& entry) noexcept {
         UpdateEntry(*entry);
+        SyncUnmeasured(*entry);
     });
 }
 
@@ -597,6 +769,9 @@ void RuntimeMaterialRenderCache::SyncLayout(Entry& entry, Layout& layout,
         for (Cell& cell : layout.cells) {
             const bool loading = ResolveCell(entry, layout, cell);
             layout.waiting = layout.waiting || loading;
+            // 첫 사본은 텍스처를 모두 기다리므로 늦지 않는다. 다 정해지면 다음 변화는 처음부터
+            // 센다.
+            cell.late = loading && (cell.late || static_cast<bool>(entry.current));
         }
     }
 }
@@ -633,6 +808,7 @@ Result<void> RuntimeMaterialRenderCache::Open(Entry& entry,
             }
         }
 
+        cell.user = MaterialTextureParameterUser(desc, cell.parameter);
         if (auto pushed = cells.TryPushBack(cell); !pushed) {
             return Result<void>::Failure(pushed.Error());
         }
@@ -695,23 +871,27 @@ Result<void> RuntimeMaterialRenderCache::CarryCells(Entry& entry, const Material
             // 정한다.
             const bool shows = old.hasShown && cell.kind == old.kind;
             if (copies && shows) {
-                if (auto held = Hold(old.shown); !held) {
+                if (auto held = Hold(old.shown, old.shownUser); !held) {
                     return held;
                 }
             }
 
             const uint32 index = cell.parameter;
             const material::MaterialTextureKind kind = cell.kind;
+            const TextureUserKind user = cell.user;
+            // 새 셰이더가 다른 종류의 사용자를 바라면 wanted를 새로 잡는다. 보이던 것은 옛 종류로
+            // 쥔 채 새것이 준비될 때까지 그린다.
+            const bool keepsWanted = !copies && old.wantedHeld && user == old.user;
             cell = old;
             cell.parameter = index;
             cell.kind = kind;
+            cell.user = user;
             cell.rejected = false;
             cell.hasShown = shows;
-            if (copies) {
-                // 바라는 텍스처의 사용자는 ResolveCell이 다시 잡는다.
-                cell.wantedHeld = false;
-            } else {
-                old.wantedHeld = false;
+            // 옮기지 않은 사용자는 ResolveCell이 다시 잡고, 옛 칸이 놓는다.
+            cell.wantedHeld = keepsWanted;
+            if (!copies) {
+                old.wantedHeld = old.wantedHeld && !keepsWanted;
                 old.hasShown = old.hasShown && !shows;
             }
         }
@@ -901,30 +1081,31 @@ void RuntimeMaterialRenderCache::SyncCells(Layout& layout,
         }
 
         if (cell.wantedHeld) {
-            Drop(cell.wanted);
+            Drop(cell.wanted, cell.user);
         }
 
         cell.wantedHeld = false;
         cell.rejected = false;
+        cell.late = false;
         cell.hasWanted = found != nullptr;
         cell.wanted = found != nullptr ? found->texture : RuntimeMaterialTexture{};
         // 값을 지웠으면 부모 텍스처로 되돌린다. 삽입 텍스처는 주인이 값을 바꾸고 바로 놓을 수
         // 있으므로 새 텍스처를 읽는 동안에도 그리지 않는다.
         if (cell.hasShown && (found == nullptr || !cell.shown.lane.IsNull())) {
-            Drop(cell.shown);
+            Drop(cell.shown, cell.shownUser);
             cell.hasShown = false;
         }
     }
 }
 
-bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
-                                             Cell& cell) noexcept {
-    if (!cell.hasWanted || cell.rejected || (cell.hasShown && cell.shown == cell.wanted)) {
+bool RuntimeMaterialRenderCache::ResolveCell(Entry& entry, Layout& layout, Cell& cell) noexcept {
+    const bool shows = cell.hasShown && cell.shown == cell.wanted && cell.shownUser == cell.user;
+    if (!cell.hasWanted || cell.rejected || shows) {
         return false;
     }
 
     if (!cell.wantedHeld) {
-        if (auto held = Hold(cell.wanted); !held) {
+        if (auto held = Hold(cell.wanted, cell.user); !held) {
             // 할당 실패는 다음 Update에서 다시 한다.
             if (held.Error() == ErrorCode::OutOfMemory) {
                 return true;
@@ -949,12 +1130,13 @@ bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
     graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
     if (const RenderTargetRef cached = cell.wanted.Cached(); !cached.IsNull()) {
         TextureRenderInfo info;
-        const bool found = resources_.FindTexture(cached, info);
-        // 이미 그리고 있으면 올라올 때까지 앞 텍스처를 쓴다. 올리는 중에 바꿨다가 장치가 만들지
-        // 못하면 렌더러가 머티리얼 전체를 그리지 않는다.
-        if (found &&
-            (info.state == TextureRenderState::Loading ||
-             (info.state == TextureRenderState::Uploading && static_cast<bool>(entry.current)))) {
+        const bool found = FindTexture(cached, cell.user, info);
+        // 올라올 때까지 기다린다. 이미 그리고 있으면 앞 텍스처를 쓴다. 올리는 중에 바꿨다가 장치가
+        // 만들지 못하면 렌더러가 머티리얼 전체를 그리지 않는다. render target은 올릴 내용이
+        // 없으므로 앞 텍스처가 없으면 바로 쓴다.
+        if (found && (info.state == TextureRenderState::Loading ||
+                      (info.state == TextureRenderState::Uploading &&
+                       (static_cast<bool>(entry.current) || !info.isRenderTarget)))) {
             return true;
         }
 
@@ -1007,20 +1189,22 @@ bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
         return false;
     }
 
-    if (auto held = Hold(cell.wanted); !held) {
+    if (auto held = Hold(cell.wanted, cell.user); !held) {
         // 다음 Update에서 다시 한다.
         return true;
     }
 
     if (cell.hasShown) {
-        Drop(cell.shown);
+        Drop(cell.shown, cell.shownUser);
     }
 
     cell.shown = cell.wanted;
+    cell.shownUser = cell.user;
     cell.shownRef = reference;
     cell.shownExtent = extent;
     cell.hasShown = true;
     layout.dirty = true;
+    entry.lateTextureRevision += cell.late ? 1u : 0u;
     return false;
 }
 
@@ -1142,9 +1326,9 @@ RuntimeMaterialRenderCache::MakeSnapshot(Entry& entry, const Layout& layout,
             snapshot.textureExtents[slot] = cell.shownExtent;
             snapshot.textureAssets[slot] = cell.shown.asset;
             snapshot.renderTargets[slot] = cell.shown.renderTarget;
-            held = Hold(cell.shown);
+            held = Hold(cell.shown, cell.shownUser);
             if (held) {
-                (void)snapshot.held.TryPushBack(cell.shown);
+                (void)snapshot.held.TryPushBack({cell.shown, cell.shownUser});
             }
         }
     }
@@ -1161,6 +1345,11 @@ RuntimeMaterialRenderCache::MakeSnapshot(Entry& entry, const Layout& layout,
     snapshot.desc.referencedTextureCount = static_cast<uint32>(total);
     snapshot.desc.virtualTextures = snapshot.virtualTextures.View();
     snapshot.desc.textureContentRevision = entry.textureContentRevision;
+    snapshot.desc.lateTextureRevision = entry.lateTextureRevision;
+    if (auto scales = BuildMaterialTextureScales(snapshot.desc, snapshot.textureScales); !scales) {
+        DropSnapshot(made.Value());
+        return Made::Failure(scales.Error());
+    }
 
     return made;
 }
@@ -1171,6 +1360,31 @@ RuntimeMaterialRenderCache::BuildCurrent(Entry& entry,
     auto made = MakeSnapshot(entry, entry.layout, record);
     if (!made) {
         return Result<void>::Failure(made.Error());
+    }
+
+    const Array<AssetId>& textures = made.Value()->textureAssets;
+    bool changed = !entry.current || entry.current->textureAssets.Size() != textures.Size();
+    for (usize index = 0; !changed && index < textures.Size(); ++index) {
+        changed = !(entry.current->textureAssets[index] == textures[index]);
+    }
+
+    if (changed) {
+        entry.unmeasuredDirty = true;
+    }
+
+    // 텍스처가 그대로여도 배율이 바뀌면 필요한 크기가 달라진다.
+    const Array<MaterialTextureScale>& scales = made.Value()->textureScales;
+    changed = changed || entry.current->textureScales.Size() != scales.Size();
+    for (usize index = 0; !changed && index < scales.Size(); ++index) {
+        changed = !(entry.current->textureScales[index] == scales[index]);
+    }
+
+    // 부모가 표면을 미는 거리가 바뀌면 보임을 판단하는 여유가 달라진다.
+    const MaterialRenderInfo& parent = entry.layout.parentInfo;
+    changed = changed || entry.info.worldOffsetReach != parent.worldOffsetReach ||
+              entry.info.displacementReach != parent.displacementReach;
+    if (changed) {
+        NoteTextureChange(entry);
     }
 
     // 받아들여진 사본은 새 것이 받아들여질 때까지 렌더러가 빌린다. 보낸 적 없는 사본은 바로 놓는다.
@@ -1190,6 +1404,7 @@ RuntimeMaterialRenderCache::BuildCurrent(Entry& entry,
     entry.info.desc = &entry.current->desc;
     entry.info.textureAssets = entry.current->textureAssets.View();
     entry.info.textureErrors = entry.current->textureErrors.View();
+    entry.info.textureScales = entry.current->textureScales.View();
     entry.info.renderTargets = entry.current->renderTargets.View();
     return Result<void>::Success();
 }
@@ -1229,6 +1444,7 @@ void RuntimeMaterialRenderCache::MarkSent(RuntimeMaterialId id) noexcept {
 
 void RuntimeMaterialRenderCache::RetireAccepted(Entry& entry) noexcept {
     if (entry.accepted) {
+        entry.unmeasuredDirty = true;
         entry.accepted->next = Move(entry.retired);
         entry.retired = Move(entry.accepted);
         ++unmarkedRetired_;
@@ -1264,6 +1480,7 @@ RuntimeMaterialRenderCache::PrepareHeldValues(RuntimeMaterialId id) noexcept {
 
         DropSnapshot(entry->held);
         entry->held = Move(made.Value());
+        entry->unmeasuredDirty = true;
         layout.dirty = false;
     }
 

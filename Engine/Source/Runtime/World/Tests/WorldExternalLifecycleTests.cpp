@@ -1408,6 +1408,7 @@ TEST(ExternalLifecycle_StartHoldActor) {
     REQUIRE(plain);
     REQUIRE(fixture.Tick());
     CHECK(Logged('a', 'S') && !Logged('a', 'u') && !Logged('a', 'U'));
+    CHECK((world.WaitsToStart(actor.Value()) && !world.WaitsToStart(plain.Value())));
 
     auto tickOn = world.With<Actor>(
         actor.Value(), [](Actor& value) noexcept { return value.SetTickEnabled(true); });
@@ -1415,13 +1416,16 @@ TEST(ExternalLifecycle_StartHoldActor) {
     // Tick 설정 다시 맞추기(편집 효과 — RefreshTicks)도 보류를 지킨다.
     REQUIRE(world.SetTickPhase(actor.Value(), TickPhase::PostPhysics));
     REQUIRE(fixture.SetEnabled(actor.Value(), false));
+    CHECK(!world.WaitsToStart(actor.Value())); // 꺼진 것은 기다리지 않는다
     REQUIRE(fixture.SetEnabled(actor.Value(), true));
     ResetLog();
     REQUIRE(fixture.Tick());
     CHECK(!Logged('a', 'u') && !Logged('a', 'U'));
+    CHECK(world.WaitsToStart(actor.Value()));
 
     CHECK(world.CompleteExternalStart(plain.Value()).Error() == ErrorCode::InvalidArgument);
     REQUIRE(world.CompleteExternalStart(actor.Value()));
+    CHECK(!world.WaitsToStart(actor.Value()));
     CHECK(world.CompleteExternalStart(actor.Value()).Error() == ErrorCode::InvalidArgument);
     ResetLog();
     REQUIRE(fixture.Tick());
@@ -1477,7 +1481,9 @@ TEST(ExternalLifecycle_StartHoldComponentAndDestroy) {
     ResetLog();
     REQUIRE(fixture.Tick());
     CHECK(!Logged('c', 'u') && !Logged('c', 'U'));
+    CHECK((world.WaitsToStart(component.Value()) && !world.WaitsToStart(owner.Value())));
     REQUIRE(world.CompleteExternalStart(component.Value()));
+    CHECK(!world.WaitsToStart(component.Value()));
     ResetLog();
     REQUIRE(fixture.Tick());
     CHECK(LogIs("cucU"));

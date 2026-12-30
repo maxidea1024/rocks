@@ -1,5 +1,4 @@
 #include "AnimationCallPins.h"
-#include "AnimationDocumentMigration.h"
 #include "AnimationValueRecord.h"
 
 #include <AnimationGraph/AnimationGraphRole.h>
@@ -13,6 +12,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Text/Name.h>
 #include <Core/Move.h>
+#include <NodeGraph/GraphMigration.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/NodePropertyReader.h>
 
@@ -360,7 +360,7 @@ Result<void> CollectAnimationCallNodes(const nodegraph::GraphDocument& document,
     using namespace animation_graph_call_nodes;
     out.Clear();
     nodegraph::GraphDocument migrated(allocator);
-    const auto current = MigrateAnimationDocument(document, nodes, migrated);
+    const auto current = nodegraph::MigratedGraphDocument(document, nodes.Registry(), migrated);
     if (!current) {
         return Result<void>::Failure(current.Error());
     }

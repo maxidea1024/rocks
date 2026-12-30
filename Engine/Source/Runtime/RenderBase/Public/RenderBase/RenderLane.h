@@ -378,6 +378,22 @@ public:
         return config_.frameSlots;
     }
 
+    // GPU가 아직 끝내지 않은 프레임을 몇 개까지 두는가다. Start가 frameSlots로 맞춘다. 게임 lane
+    // 전용이다.
+    uint32 FramesInFlight() const noexcept {
+        return framesInFlight_;
+    }
+
+    // 그 상한을 실행 중에 바꾼다(5.3절). 다음 BeginFrame부터 적용된다. 크면 CPU가 늦은 프레임에도
+    // GPU가 일할 것이 남고, 작으면 입력이 화면에 빨리 나온다. slot 수와 GPU 자원은 바뀌지 않으므로
+    // 바꿀 호스트는 큰 쪽의 slot 수로 시작한다. 실패: MinFrameSlots–FrameSlots() 밖
+    // InvalidArgument, 시작 전·종료 뒤 ShuttingDown, 다른 스레드 WrongThread.
+    //
+    //   config.frameSlots = render::MaxFrameSlots;
+    //   lane.Start(config);
+    //   lane.SetFramesInFlight(2);
+    Result<void> SetFramesInFlight(uint32 count) noexcept;
+
     // 장치 자원 내용 갱신 작업이다(6.2절 "갱신", GX8 업로드 ring). lane이 handle의 장치 자원에
     // 업로드를 기록하고, 다음 제출 앞에서 실행된다. 같은 프레임 안의 갱신 순서는 lane FIFO가
     // 지킨다. Ready가 아닌 handle이면 그 갱신은 버리고 LaneFailed 통지를 하지
@@ -396,6 +412,16 @@ public:
     Result<void> UpdateTextureRegion(RenderHandle texture, uint32 mipLevel,
                                      const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
                                      RenderBlob&& pixels) noexcept;
+
+    // 앞서 게시한 자원 작업이 쌓은 업로드를 프레임을 기다리지 않고 제출하고, GPU가 그것을 끝내면
+    // 장치가 staging과 회수 대기 자원을 거두게 한다. 프레임 없이 업로드를 이어 가는 쪽이 부른다:
+    // 창을 최소화해 프레임이 없으면 아무도 제출하지 않아 그 메모리가 돌아오지 않는다. 쌓인 것이
+    // 없으면 거두기만 한다. 제출 실패는 lane 실패로 남는다(Failure). Inline 모드에서는 GPU가 끝난
+    // 뒤의 거두기를 다음 lane 작업이 한다. 실패: 게시 실패는 그 오류다.
+    // 사용 예:
+    //   (void)lane.PostResource(Move(upload), &UploadOnLane);
+    //   (void)lane.SubmitUploads();
+    Result<void> SubmitUploads() noexcept;
 
     // 렌더 타깃 텍스처의 비동기 readback을 요청하고 번호를 돌려준다(GX8). lane이 지금까지의 그리기
     // 뒤에 복사를 제출하고, 그 fence가 끝나면 결과를 보관하고 ReadbackReady 통지(frame = 번호)를
@@ -519,7 +545,7 @@ public:
     Result<void> Shutdown() noexcept;
 
 private:
-    struct RetireWait;
+    struct CompletionWait;
     struct ReadbackWait;
 
     // lane이 보관하는 readback 진행·결과다(readbackGate_ 보호).
@@ -552,7 +578,9 @@ private:
     enum class InboxKind : uint8 {
         FrameCompleted,
         RetireCompleted,
-        ReadbackCompleted
+        ReadbackCompleted,
+        // SubmitUploads의 제출이 끝났다.
+        UploadsCompleted
     };
 
     // fence 완료 통지가 lane에 넘기는 항목이다.
@@ -611,6 +639,8 @@ private:
     // 장치 Retire와 GPU 완료 통지 등록이다(RunRetire와 미룬 Retire가 함께 쓴다).
     void RetireOnDevice(RenderHandle handle,
                         const RenderHandleTable::RetiredResource& retired) noexcept;
+    // 지금까지의 제출이 GPU에서 끝나면 kind의 항목을 통지함에 넣는다.
+    void NotifyWhenComplete(InboxKind kind, RenderHandle handle) noexcept;
     // lease가 남아 미뤘던 Retire 가운데 마지막 lease가 풀린 것을 장치로 넘긴다(lane 작업 끝).
     void FinishDeferredRetires() noexcept;
     void RunReadback(uint64 id, RenderHandle texture, uint32 mipLevel, uint32 layer) noexcept;
@@ -621,7 +651,7 @@ private:
     void PublishTimestamps() noexcept;
     static void OnReadbackFence(ErrorCode result, void* context) noexcept;
     static void OnSlotFence(ErrorCode result, void* context) noexcept;
-    static void OnRetireFence(ErrorCode result, void* context) noexcept;
+    static void OnCompletionFence(ErrorCode result, void* context) noexcept;
 
     Allocator& allocator_;
     graphics::Device& device_;
@@ -631,6 +661,8 @@ private:
     RenderLaneConfig config_;
     char threadName_[platform::MaxThreadNameBytes + 1] = {};
     uint64 gameThread_ = 0;
+    // 게임 lane만 읽고 쓴다.
+    uint32 framesInFlight_ = DefaultFrameSlots;
     // lane 스레드의 번호다(gate_ 보호). Inline 모드와 시작 작업 전에는 0이다.
     uint64 laneThread_ = 0;
     // stallWriter_가 읽는 값이다. 게임 lane이 그 스레드가 돌지 않을 때만 쓴다.

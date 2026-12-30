@@ -1,0 +1,98 @@
+#include "TextureStreamingCVars.h"
+
+#include <RenderData/TextureStreamingSettings.h>
+#include <Renderer/RendererSettings.h>
+
+// 범위는 상주 계획이 받는 값의 범위 안이다. 범위 밖 대입은 거부한다.
+namespace rocks::render {
+
+namespace texture_streaming_cvars_detail {
+
+namespace {
+
+constexpr TextureStreamingSettings Defaults;
+
+} // namespace
+
+constinit CVar<bool> EnableVar =
+    cvar::Var("render.texture_streaming.enable", Defaults.enabled)
+        .Help("Streams texture mips by the size textures are drawn at; false keeps every mip of "
+              "every used texture in memory (UE r.TextureStreaming).");
+
+constinit CVar<int32> PoolSizeVar =
+    cvar::Var("render.texture_streaming.pool_size_mb", static_cast<int32>(Defaults.poolMebibytes))
+        .Help("Memory in MiB that streamed and other textures share; 0 sets no limit (UE "
+              "r.Streaming.PoolSize).")
+        .Range(0, 1 << 20);
+
+constinit CVar<int32> TemporaryVar =
+    cvar::Var("render.texture_streaming.temporary_mb",
+              static_cast<int32>(Defaults.temporaryMebibytes))
+        .Help("Limit in MiB of the new textures that running mip transfers create (UE "
+              "r.Streaming.MaxTempMemoryAllowed).")
+        .Range(1, 1 << 20);
+
+constinit CVar<int32> FramesPerUpdateVar =
+    cvar::Var("render.texture_streaming.frames_per_update",
+              static_cast<int32>(Defaults.framesPerUpdate))
+        .Help(
+            "Frames one update of the texture residency takes. Every 100000 recorded uses add one "
+            "(UE r.Streaming.FramesForFullUpdate).")
+        .Range(1, 1000);
+
+constinit CVar<int32> MipBiasVar =
+    cvar::Var("render.texture_streaming.mip_bias", static_cast<int32>(Defaults.mipBias))
+        .Help("Top mips that streamed textures never load. Terrain maps and hierarchical LOD "
+              "textures keep theirs (UE r.Streaming.MipBias without per texture bias).")
+        .Range(0, 16);
+
+constinit CVar<float> BoostVar =
+    cvar::Var("render.texture_streaming.boost", Defaults.boost)
+        .Help("Scale of the texture size the scene asks for: above 1 loads more mips, below 1 "
+              "fewer (UE r.Streaming.Boost).")
+        .Range(0.01f, 100.0f);
+
+constinit CVar<float> HiddenScaleVar =
+    cvar::Var("render.texture_streaming.hidden_scale", Defaults.hiddenScale)
+        .Help("Scale of the texture size asked for by what is not on screen: 0.5 drops one mip, "
+              "1 ignores visibility (UE r.Streaming.HiddenPrimitiveScale).")
+        .Range(0.01f, 1.0f);
+
+constinit CVar<float> MaxHiddenBoostVar =
+    cvar::Var("render.texture_streaming.max_hidden_boost", Defaults.maxHiddenBoost)
+        .Help("Largest zoom of a view that also raises the size asked for by what is not on "
+              "screen (UE r.Streaming.MaxHiddenPrimitiveViewBoost).")
+        .Range(1.0f, 100.0f);
+
+constinit CVar<float> MaxScreenSizeVar =
+    cvar::Var("render.texture_streaming.max_screen_size", Defaults.maxScreenSize)
+        .Help("Upper limit of the view width in pixels the wanted texture size is computed with; "
+              "0 uses the width of the view (UE r.Streaming.MaxEffectiveScreenSize).")
+        .Range(0.0f, 100000.0f);
+
+} // namespace texture_streaming_cvars_detail
+
+Result<void> RegisterTextureStreamingCVars(config::ConfigContext& context) noexcept {
+    namespace cvars = texture_streaming_cvars_detail;
+    return context.Register(cvars::EnableVar, cvars::PoolSizeVar, cvars::TemporaryVar,
+                            cvars::FramesPerUpdateVar, cvars::MipBiasVar, cvars::BoostVar,
+                            cvars::HiddenScaleVar, cvars::MaxHiddenBoostVar,
+                            cvars::MaxScreenSizeVar);
+}
+
+TextureStreamingSettings TextureStreamingSettingsFromCVars() noexcept {
+    namespace cvars = texture_streaming_cvars_detail;
+    TextureStreamingSettings settings;
+    settings.enabled = cvars::EnableVar.Get();
+    settings.poolMebibytes = static_cast<uint32>(cvars::PoolSizeVar.Get());
+    settings.temporaryMebibytes = static_cast<uint32>(cvars::TemporaryVar.Get());
+    settings.framesPerUpdate = static_cast<uint32>(cvars::FramesPerUpdateVar.Get());
+    settings.mipBias = static_cast<uint32>(cvars::MipBiasVar.Get());
+    settings.boost = cvars::BoostVar.Get();
+    settings.hiddenScale = cvars::HiddenScaleVar.Get();
+    settings.maxHiddenBoost = cvars::MaxHiddenBoostVar.Get();
+    settings.maxScreenSize = cvars::MaxScreenSizeVar.Get();
+    return settings;
+}
+
+} // namespace rocks::render

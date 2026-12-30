@@ -11,6 +11,8 @@
 #include <World/WorldLog.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::BodyMaterialResolverSubsystem)
+
 // body 물리 재질 해석 접점 구현이다(Docs/Design/PhysicsModule 7.1.31절 PH7a2).
 namespace rocks {
 

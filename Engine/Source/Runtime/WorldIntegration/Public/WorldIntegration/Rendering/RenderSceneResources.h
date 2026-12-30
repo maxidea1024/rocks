@@ -9,6 +9,7 @@
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
+#include <WorldIntegration/Textures/TextureUseRecorder.h>
 
 namespace rocks {
 
@@ -80,14 +81,27 @@ public:
     // 거리장 스트리밍 소스의 렌더러 참조다(37.5b절 — 렌더러는 받은 추가마다 소스를 한 번 놓는다).
     virtual void NoteMeshAddSent(const RenderMeshKey& mesh) noexcept = 0;
     virtual void NoteMeshAddUnsent(const RenderMeshKey& mesh) noexcept = 0;
-    virtual Result<void> AcquireMaterial(AssetId material) noexcept = 0;
-    virtual void ReleaseMaterial(AssetId material) noexcept = 0;
+    // kind는 쓰는 쪽이 텍스처의 크기를 TextureUses로 따로 알리는지다(MaterialUserKind). 두 함수에
+    // 같은 값을 준다.
+    virtual Result<void> AcquireMaterial(AssetId material, MaterialUserKind kind) noexcept = 0;
+    virtual void ReleaseMaterial(AssetId material, MaterialUserKind kind) noexcept = 0;
     virtual bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept = 0;
-    // 텍스처 에셋과 실행 중 render target을 함께 받는다.
-    virtual Result<void> AcquireTexture(const RenderTargetRef& texture) noexcept = 0;
-    virtual void ReleaseTexture(const RenderTargetRef& texture) noexcept = 0;
-    virtual bool FindTexture(const RenderTargetRef& texture,
+    // 텍스처 에셋과 실행 중 render target을 함께 받는다. kind는 mip이 덜 올라온 텍스처를 쓸 수
+    // 있는지다(TextureUserKind). 세 함수에 같은 값을 준다. render target은 늘 모든 mip이 있어 어느
+    // 종류든 같다.
+    virtual Result<void> AcquireTexture(const RenderTargetRef& texture,
+                                        TextureUserKind kind) noexcept = 0;
+    virtual void ReleaseTexture(const RenderTargetRef& texture, TextureUserKind kind) noexcept = 0;
+    virtual bool FindTexture(const RenderTargetRef& texture, TextureUserKind kind,
                              TextureRenderInfo& out) const noexcept = 0;
+    // 텍스처를 쓰는 크기를 적는 곳이다(Docs/Design/TextureStreaming 5.7.4절). 스트리밍하지 않는
+    // 자원이면 null이고, 그때 쓰는 쪽은 아무것도 적지 않는다. 수명은 이 자원과 같다.
+    virtual TextureUseRecorder* TextureUses() noexcept = 0;
+    // world가 새로 쓰기 시작한 뒤 큰 mip이 아직 다 올라오지 않은 텍스처의 수와, 다 올라온 마지막
+    // 때의 번호다(TextureStreamer의 SettlingTextures와 SettledRevision). 스트리밍하지 않는 자원이면
+    // 둘 다 0이다. 텍스처마다의 번호는 FindTexture가 준다(TextureRenderInfo::settledRevision).
+    virtual uint32 SettlingTextures(uint32 world) const noexcept = 0;
+    virtual uint64 SettledTextureRevision() const noexcept = 0;
     // render target을 쓰고 읽는 캐시다(RenderTargetScene이 저장소를 붙인다). 쓰기를 받지 않는
     // 자원은 null이다.
     virtual TextureRenderCache* RenderTargetCache() noexcept = 0;

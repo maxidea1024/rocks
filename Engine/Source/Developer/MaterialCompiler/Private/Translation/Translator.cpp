@@ -17,6 +17,7 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Platform/Memory.h>
 
+#include "../FindWholeResidentTextures.h"
 #include "LoweringContext.h"
 #include "LoweringTable.h"
 #include "MergeCollapsedGraphs.h"
@@ -578,6 +579,51 @@ Result<bool> Translator::DescribeOrigin(Guid node, uint32 innerSnapshot, Guid& o
     }
 
     return built ? OriginResult::Success(moved) : OriginResult::Failure(built.Error());
+}
+
+Result<void> Translator::ReportWholeResidentTextures() noexcept {
+    bool streams = false;
+    for (const IrTexture& texture : out_.module.Textures()) {
+        streams = streams || StreamsTextureMips(texture.kind);
+    }
+
+    if (!streams) {
+        return Result<void>::Success();
+    }
+
+    Array<WholeResidentTexture> textures(allocator_);
+    if (auto found = FindWholeResidentTextures(out_.module, textures); !found) {
+        return found;
+    }
+
+    for (const WholeResidentTexture& texture : textures) {
+        // WholeResidentCause 순서다.
+        static constexpr StringView Messages[] = {
+            "Gather reads the largest mip, so the texture is not streamed and all of its mips stay "
+            "in memory",
+            "Custom HLSL reads the texture in a way that needs every mip, so the texture is not "
+            "streamed and all of its mips stay in memory",
+            "Custom HLSL includes or defines can change how textures are read, so the textures of "
+            "this material are not streamed and all of their mips stay in memory"};
+        Name pin;
+        if (!texture.input.IsEmpty()) {
+            auto made = Names().TryIntern(texture.input);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            pin = made.Value();
+        }
+
+        if (auto reported = Report(nodegraph::GraphDiagnosticSeverity::Info,
+                                   MaterialDiagnosticCode::WholeResidentTexture, texture.node, pin,
+                                   Messages[static_cast<usize>(texture.cause)]);
+            !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Translator::CollectExpandedSites() noexcept {
@@ -2477,6 +2523,10 @@ Result<void> Translator::Run() noexcept {
 
     if (auto built = BuildIrModule(builder_, results_.View(), out_.module); !built) {
         return built;
+    }
+
+    if (auto reported = ReportWholeResidentTextures(); !reported) {
+        return reported;
     }
 
     if (auto collected = CollectExpandedSites(); !collected) {

@@ -7,6 +7,7 @@
 #include <AnimationRuntime/BoneMask.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
 #include <AnimationRuntime/Composition/AnimationSlotEvaluation.h>
+#include <AnimationRuntime/Composition/AnimationSlotOptions.h>
 #include <AnimationRuntime/Composition/AnimationSlotWeights.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseBlendPerBone.h>
@@ -27,8 +28,8 @@ namespace skeletal_mesh_slot_layers {
 constexpr LogCategory LogSkeletalMeshSlotLayers{"WorldIntegration.SkeletalMeshSlotLayers"};
 
 // 결과를 넘겨주고 밀려난 버퍼를 다음에 다시 쓰게 한다.
-void SwapCurves(CurveSet& left, CurveSet& right) noexcept {
-    CurveSet kept = Move(left);
+void SwapChannels(PoseChannels& left, PoseChannels& right) noexcept {
+    PoseChannels kept = Move(left);
     left = Move(right);
     right = Move(kept);
 }
@@ -38,8 +39,8 @@ void SwapCurves(CurveSet& left, CurveSet& right) noexcept {
 SkeletalMeshSlotLayers::SkeletalMeshSlotLayers(Allocator& allocator) noexcept
     : layers_(allocator), masks_(allocator), skeletonMask_(allocator), boneMarks_(allocator),
       maskBones_(allocator), layerRequired_(allocator), playbacks_(allocator), pose_(allocator),
-      blended_(allocator), curves_(allocator), blendedCurves_(allocator), scratch_(allocator),
-      blendScratch_(allocator) {
+      blended_(allocator), channels_(allocator), blendedChannels_(allocator),
+      attributeBlender_(allocator), scratch_(allocator), blendScratch_(allocator) {
 }
 
 void SkeletalMeshSlotLayers::Invalidate() noexcept {
@@ -202,8 +203,9 @@ SkeletalMeshSlotLayers::SkipCovered(const AnimationCompositionPlayer& player) no
 Result<void> SkeletalMeshSlotLayers::Evaluate(const SkinnedMeshShared& mesh,
                                               const RequiredBones& required,
                                               const AnimationCompositionPlayer& player,
-                                              bool locksRoot, Span<Transform3f> local,
-                                              CurveSet& curves) noexcept {
+                                              const AnimationSlotOptions& options,
+                                              Span<Transform3f> local,
+                                              PoseChannels& channels) noexcept {
     ROCKS_ASSERT(meshGeneration_ == mesh.generation && local.Size() == mesh.bones.BoneCount());
     ROCKS_ASSERT(firstVisible_ < layers_.Size());
     for (const Layer& layer : layers_.View().Slice(firstVisible_, layers_.Size() - firstVisible_)) {
@@ -229,14 +231,15 @@ Result<void> SkeletalMeshSlotLayers::Evaluate(const SkinnedMeshShared& mesh,
         }
 
         const RequiredBones& needed = layer.isWholeBody ? required : layerRequired_;
-        if (auto evaluated = EvaluateAnimationSlot(mesh.bones, needed, playbacks_.View(), locksRoot,
-                                                   local, curves, pose_.View(), curves_, scratch_);
+        if (auto evaluated =
+                EvaluateAnimationSlot(mesh.bones, needed, playbacks_.View(), options, local,
+                                      channels, pose_.View(), channels_, scratch_);
             !evaluated) {
             return evaluated;
         }
 
         if (!layer.isWholeBody) {
-            if (auto blended = BlendMasked(mesh, needed, layer, local, curves); !blended) {
+            if (auto blended = BlendMasked(mesh, needed, layer, local, channels); !blended) {
                 return blended;
             }
 
@@ -247,7 +250,7 @@ Result<void> SkeletalMeshSlotLayers::Evaluate(const SkinnedMeshShared& mesh,
             local[bone] = pose_[bone];
         }
 
-        skeletal_mesh_slot_layers::SwapCurves(curves, curves_);
+        skeletal_mesh_slot_layers::SwapChannels(channels, channels_);
     }
 
     return Result<void>::Success();
@@ -307,44 +310,74 @@ Result<float> SkeletalMeshSlotLayers::BlendRootMotion(const AnimationComposition
 Result<void> SkeletalMeshSlotLayers::BlendMasked(const SkinnedMeshShared& mesh,
                                                  const RequiredBones& required, const Layer& layer,
                                                  Span<Transform3f> local,
-                                                 CurveSet& curves) noexcept {
+                                                 PoseChannels& channels) noexcept {
     // UE FAnimNode_LayeredBoneBlend의 기본 설정이다: 회전과 scale은 local 공간에서 블렌드하고
     // 커브는 슬롯의 값이 덮는다.
+    const Span<const BoneMaskWeight> mask =
+        masks_.View().Slice(layer.firstMask, mesh.bones.BoneCount());
     const Span<const Transform3f> pose = pose_.View();
     float maxWeight = 0.0f;
     if (auto blended = BlendPosesPerBoneFilter(
-            mesh.bones, local, Span<const Span<const Transform3f>>(&pose, 1),
-            masks_.View().Slice(layer.firstMask, mesh.bones.BoneCount()), PerBoneBlendFlags::None,
-            required.Evaluate(), blended_.View(), Span<float>(&maxWeight, 1), blendScratch_);
+            mesh.bones, local, Span<const Span<const Transform3f>>(&pose, 1), mask,
+            PerBoneBlendFlags::None, required.Evaluate(), blended_.View(),
+            Span<float>(&maxWeight, 1), blendScratch_);
         !blended) {
         return blended;
     }
 
-    const CurveSet* slotCurves = &curves_;
-    if (auto blended = BlendCurvesPerBoneFilter(curves, Span<const CurveSet* const>(&slotCurves, 1),
-                                                Span<const float>(&maxWeight, 1),
-                                                CurveBlendOption::Override, blendedCurves_);
+    const CurveSet* slotCurves = &channels_.curves;
+    if (auto blended = BlendCurvesPerBoneFilter(
+            channels.curves, Span<const CurveSet* const>(&slotCurves, 1),
+            Span<const float>(&maxWeight, 1), CurveBlendOption::Override, blendedChannels_.curves);
         !blended) {
         return blended;
     }
 
     // UE FAnimNode_LayeredBoneBlend의 CurvePoseSourceIndices다: 가지의 본에 연결한 커브는 슬롯의
     // 값만 쓴다. 슬롯에 없으면 앞 결과의 값도 남기지 않는다.
-    const Span<const BoneMaskWeight> mask =
-        masks_.View().Slice(layer.firstMask, mesh.bones.BoneCount());
     for (const AnimationBoneCurve& linked : mesh.linkedCurves) {
         if (mask[linked.bone].weight > 0.0f && required.Contains(linked.bone) &&
-            !curves_.Contains(linked.curve)) {
-            blendedCurves_.Remove(linked.curve);
+            !channels_.curves.Contains(linked.curve)) {
+            blendedChannels_.curves.Remove(linked.curve);
         }
+    }
+
+    if (auto blended = BlendMaskedAttributes(required, mask, channels.attributes); !blended) {
+        return blended;
     }
 
     for (const uint16 bone : required.Evaluate()) {
         local[bone] = blended_[bone];
     }
 
-    skeletal_mesh_slot_layers::SwapCurves(curves, blendedCurves_);
+    skeletal_mesh_slot_layers::SwapChannels(channels, blendedChannels_);
     return Result<void>::Success();
+}
+
+Result<void>
+SkeletalMeshSlotLayers::BlendMaskedAttributes(const RequiredBones& required,
+                                              Span<const BoneMaskWeight> mask,
+                                              const AnimationAttributeSet& base) noexcept {
+    // 줄인 목록 밖의 본에는 슬롯의 속성이 없다. 가중이 있어도 바탕의 것을 쓴다.
+    const auto weightOfSlot = [&](uint16 bone) noexcept {
+        return required.Contains(bone) ? math::Clamp(mask[bone].weight, 0.0f, 1.0f) : 0.0f;
+    };
+    const auto weightOfBase = [&](uint16 bone) noexcept { return 1.0f - weightOfSlot(bone); };
+    attributeBlender_.Begin();
+    if (auto added = attributeBlender_.TryAdd(base, weightOfBase); !added) {
+        return added;
+    }
+
+    if (auto added = attributeBlender_.TryAdd(channels_.attributes, weightOfSlot); !added) {
+        return added;
+    }
+
+    return attributeBlender_.TryFinish(
+        [&](uint16 bone) noexcept {
+            return AnimationAttributeBlender::CountedWeight(weightOfBase(bone)) +
+                   AnimationAttributeBlender::CountedWeight(weightOfSlot(bone));
+        },
+        blendedChannels_.attributes);
 }
 
 } // namespace rocks

@@ -20,9 +20,10 @@ Result<void> MemoryRenderStreamSource::SetParts(Span<const Span<const uint8>> pa
     return Result<void>::Success();
 }
 
-Result<void> MemoryRenderStreamSource::Read(RenderStreamRead& read, bool critical) noexcept {
+Result<void> MemoryRenderStreamSource::Read(RenderStreamRead& read,
+                                            RenderStreamPriority priority) noexcept {
     ++readCount_;
-    criticalReadCount_ += critical ? 1u : 0u;
+    criticalReadCount_ += priority == RenderStreamPriority::Critical ? 1u : 0u;
     const uint64 size = read.destination.Size();
     if (read.part >= parts_.Size() || read.offset > parts_[read.part].Size() ||
         size > parts_[read.part].Size() - read.offset) {

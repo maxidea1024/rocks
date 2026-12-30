@@ -34,14 +34,17 @@ SamplerState VolumeLightmapAmbientSampler;
 // 화소 하나의 표본 입력이다.
 struct StaticLightingSource {
     VolumeLightmapLocation location;
-    bool hasSingleSampleShadow;
+    // 하늘 층의 texel이다. 하늘 가림과 태양의 가림이 함께 있어 화소마다 한 번만 읽는다.
+    float4 sky;
+    // 채널 0인 directional이 보이는 비율이다. 볼륨 밖은 1이다(볼륨 안개와 같은 규칙 — 30.7.3절).
+    float sunVisibility;
 };
 
-// instanceFlags는 GPU Scene 인스턴스의 표시 비트다.
-StaticLightingSource VolumeLightmapSource(float3 translatedWorldPosition, uint instanceFlags) {
+StaticLightingSource VolumeLightmapSource(float3 translatedWorldPosition) {
     StaticLightingSource source;
     source.location = LocateVolumeLightmap(translatedWorldPosition);
-    source.hasSingleSampleShadow = (instanceFlags & GpuSceneInstanceFlagSingleSampleShadow) != 0u;
+    source.sky = SampleVolumeLightmapLayer(source.location, VolumeLightmapSkyLayer);
+    source.sunVisibility = IsInsideVolumeLightmap(translatedWorldPosition) ? source.sky.w : 1.0;
     return source;
 }
 
@@ -84,7 +87,7 @@ StaticLightingSample SampleStaticLighting(StaticLightingSource source) {
     fetched.hasSkyOcclusion = SkyLightingAddedByVolumeLightmap() && SkyLightingAppliesOcclusion();
     fetched.skyBentNormal = float3(0.0, 0.0, 0.0);
     if (fetched.hasSkyOcclusion) {
-        fetched.skyBentNormal = SampleVolumeLightmapSkyBentNormal(location);
+        fetched.skyBentNormal = DecodeVolumeSkyBentNormal(source.sky);
     }
 
     return fetched;
@@ -118,15 +121,10 @@ LightmapLighting StaticIrradiance(StaticLightingSample fetched, float3 worldNorm
     return lighting;
 }
 
-// 화소의 정적 그림자 채널 넷이다(1 = 빛). 볼륨에는 채널 0인 directional의 가림만 있다. 한 점 그림자를 쓰지 않는
-// 인스턴스는 모두 1이다.
+// 화소의 정적 그림자 채널 넷이다(1 = 빛). 볼륨에는 채널 0인 directional의 가림만 있다. 한 점 그림자를 쓰는 인스턴스는
+// 이 값이 mask이고, 나머지는 preshadow가 덮지 않은 몫이다(30.6.6절).
 float4 SampleStaticShadows(StaticLightingSource source) {
-    float4 shadows = float4(1.0, 1.0, 1.0, 1.0);
-    if (source.hasSingleSampleShadow) {
-        shadows.x = SampleVolumeLightmapLayer(source.location, VolumeLightmapSkyLayer).w;
-    }
-
-    return shadows;
+    return float4(source.sunVisibility, 1.0, 1.0, 1.0);
 }
 
 // 화소가 받는 Stationary sky light의 조도 ÷ π다. 볼륨에는 하늘을 굽지 않으므로 라이트맵 품질과 관계없이 더한다.

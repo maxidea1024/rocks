@@ -26,7 +26,7 @@ namespace rocks {
 //
 // 스레드: 만들기는 게임 스레드(포트 tick), 다 만든 뒤에는 바뀌지 않아 VM worker 여럿이 함께 찾는다.
 // 수명: lease를 쥔 동안 정점 창이 그대로다(정점 창 수명 규칙).
-class PlumeMeshUvMapping final {
+class ROCKS_ENGINEPLUME_API PlumeMeshUvMapping final {
 public:
     // 정점 창 하나다(정적 또는 스킨 — 같은 읽기 함수 Index·TexCoord·IndexCount).
     using Vertices = Variant<StaticMeshLodVertices, SkinnedMeshLodVertices>;

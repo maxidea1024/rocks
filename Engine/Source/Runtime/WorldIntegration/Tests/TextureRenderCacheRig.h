@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../AssetRuntime/Tests/CookedSidecarTestSupport.h"
+#include "../../AssetRuntime/Tests/GateStreamedIoTestSupport.h"
 #include "../../AssetRuntime/Tests/LoaderTestSupport.h"
 #include "../../AssetRuntime/Tests/SavedEntriesPreparer.h"
 #include "../../RenderBase/Tests/RecordingDevice.h"
@@ -9,6 +11,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Base/InitializerList.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -26,13 +29,23 @@
 
 namespace rocks::texture_cache_test {
 
+// 장치의 프레임 하나를 끝내는 렌더 lane 작업이다.
+struct FrameEnd {};
+
+} // namespace rocks::texture_cache_test
+
+ROCKS_LANE_TRANSFERABLE(rocks::texture_cache_test::FrameEnd);
+
+namespace rocks::texture_cache_test {
+
 // 쿠킹 텍스처 장면·로더·AssetManager·렌더 lane·캐시다. 파괴 순서: 캐시 Shutdown → AssetManager
 // Shutdown(늦은 callback이 캐시가 살아 있을 때 온다) → 캐시 → AssetManager → lane Shutdown.
 struct TextureRenderCacheRig {
     TextureRenderCacheRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
           files(allocator), paths(allocator), payload(allocator), preparer(allocator),
-          io(allocator), worker(allocator), device(allocator), lane(allocator, device) {
+          io(allocator), streamed(allocator), worker(allocator), device(allocator),
+          lane(allocator, device) {
         ready = RegisterTextureTypes(modules).IsOk() && names.Initialize().IsOk();
         RegistryOptions options;
         options.names = &names;
@@ -59,9 +72,8 @@ struct TextureRenderCacheRig {
     // 텍스처 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다.
     bool AddTexture(const TextureNode& node) noexcept {
         asset_test::TestBulkSource bulk;
-        return AddAsset<Texture2D>(node.id, bulk, [&](Texture2D& value) {
-            return FillTexture(value, node, payload, bulk);
-        });
+        const auto fill = [&](Texture2D& value) { return FillTexture(value, node, payload, bulk); };
+        return AddAsset<Texture2D>(node.id, bulk, fill, node.optionalInstalled);
     }
 
     // 2D render target 패키지 하나를 더한다.
@@ -73,9 +85,11 @@ struct TextureRenderCacheRig {
         });
     }
 
-    // T를 fill(value)로 채운 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다.
+    // T를 fill(value)로 채운 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다. 선택 mip의
+    // 파일은 optionalInstalled일 때만 있다.
     template <class T, class Fill>
-    bool AddAsset(uint64 id, asset_test::TestBulkSource& bulk, Fill&& fill) noexcept {
+    bool AddAsset(uint64 id, asset_test::TestBulkSource& bulk, Fill&& fill,
+                  bool optionalInstalled = false) noexcept {
         ObjectRegistry& registry = *source;
         const ObjectAccessContext access = registry.OwnerAccess();
         auto package =
@@ -92,6 +106,14 @@ struct TextureRenderCacheRig {
 
         PackageWriteOptions options = asset_test::CookedOptions();
         options.bulkSource = &bulk;
+        auto sidecar = sidecars.TryEmplaceBack(allocator);
+        auto optional = optionalSidecars.TryEmplaceBack(allocator);
+        if (!sidecar || !optional) {
+            return false;
+        }
+
+        options.sidecar = &sidecar.Value()->sink;
+        options.optionalSidecar = &optional.Value()->sink;
         Array<uint8> file =
             asset_test::Write(allocator, registry, package.Value().Handle(), options);
         if (file.IsEmpty()) {
@@ -101,6 +123,15 @@ struct TextureRenderCacheRig {
         auto added = manifest.entries.TryEmplaceBack(allocator);
         if (!added || !asset_test::FillLoaderEntry(allocator, *added.Value(), file, id)) {
             return false;
+        }
+
+        if (!sidecars.Last().Fill(root, id, *added.Value()) ||
+            !optionalSidecars.Last().Fill(root, id, *added.Value(), SidecarKind::Optional)) {
+            return false;
+        }
+
+        if (!optionalInstalled) {
+            optionalSidecars.Last().bytes.Clear();
         }
 
         StringBuilder<128> path(allocator);
@@ -119,7 +150,9 @@ struct TextureRenderCacheRig {
     bool AddFiles(const TextureRenderCacheRig& from) noexcept {
         for (usize index = 0; index < from.files.Size(); ++index) {
             if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
-                !preparer.Save(from.manifest.entries[index])) {
+                !preparer.Save(from.manifest.entries[index]) ||
+                !from.sidecars[index].AddTo(io, streamed) ||
+                !from.optionalSidecars[index].AddTo(io, streamed)) {
                 return false;
             }
         }
@@ -171,6 +204,7 @@ struct TextureRenderCacheRig {
         config.registryContext = ContextId{ManagerContextHigh, 1};
         config.registryOptions.names = &names;
         config.preparer = refreshable ? &preparer : nullptr;
+        config.streamedIo = &streamed;
         auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
         if (!made) {
             return false;
@@ -231,6 +265,45 @@ struct TextureRenderCacheRig {
         return true;
     }
 
+    // 스트리밍을 count 프레임 진행한다. 쌓인 읽기를 내보내지는 않는다.
+    void Stream(uint32 count = 1) noexcept {
+        for (uint32 index = 0; index < count; ++index) {
+            (void)cache->Update(input);
+            (void)DeliverNotices();
+            // 실제 장치처럼 프레임이 지나면 업로드를 내고 다 쓴 staging을 되찾는다.
+            CHECK(lane.PostResource(FrameEnd{}, &EndFrameOnLane));
+            (void)DeliverNotices();
+        }
+    }
+
+    // 텍스처와 새 판을 읽고, 더 올리거나 내릴 mip이 없을 때까지 돈다.
+    bool SettleStreaming() noexcept {
+        constexpr uint32 StreamingRounds = 400;
+        for (uint32 round = 0; round < StreamingRounds; ++round) {
+            if (!Settle()) {
+                return false;
+            }
+
+            Stream();
+            // 새 판의 요청과 업로드는 streamer가 아직 모른다.
+            const bool loaded = cache->CountIn(TextureRenderState::Loading) == 0 &&
+                                (cache->NextCount() == 0 || cache->HasReadyNext());
+            if (loaded && cache->Streamer().IsSettled()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // id의 장치 텍스처에 있는 mip 수다. 없으면 0이다.
+    uint32 DeviceMips(uint64 id) noexcept {
+        auto texture = lane.Handles().Texture(InfoOf(id).handle);
+        const graphics::TextureDesc* desc =
+            texture ? device.TextureDescOf(texture.Value()) : nullptr;
+        return desc != nullptr ? desc->mipLevels : 0;
+    }
+
     // 상주 단위 수다(lease를 놓고 Settle하면 0이 된다).
     usize ResidentUnits() noexcept {
         AssetManagerSnapshot snapshot(allocator);
@@ -268,10 +341,11 @@ struct TextureRenderCacheRig {
         return count;
     }
 
-    TextureRenderInfo InfoOf(uint64 id) const noexcept {
+    TextureRenderInfo InfoOf(uint64 id,
+                             TextureUserKind kind = TextureUserKind::Full) const noexcept {
         TextureRenderInfo info;
         info.state = static_cast<TextureRenderState>(0xff);
-        (void)cache->Find(asset_test::FixedId(id), info);
+        (void)cache->Find(asset_test::FixedId(id), info, kind);
         return info;
     }
 
@@ -294,6 +368,11 @@ struct TextureRenderCacheRig {
         }
     }
 
+    static void EndFrameOnLane(render::RenderLaneContext& context, FrameEnd&) noexcept {
+        CHECK(context.Device().SubmitUploads());
+        CHECK(context.Device().WaitIdle());
+    }
+
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
@@ -302,16 +381,21 @@ struct TextureRenderCacheRig {
     CookedManifest manifest;
     Array<Array<uint8>> files;
     Array<String> paths;
+    // files와 같은 순서다. 파일이 없으면 비어 있다.
+    Array<asset_test::CookedSidecar> sidecars{allocator};
+    Array<asset_test::CookedSidecar> optionalSidecars{allocator};
     TexturePayload payload;
     asset_test::SavedEntriesPreparer preparer;
     StringView root = "cooked";
     asset_test::TestPackageIo io;
+    asset_test::GateStreamedIo streamed;
     asset_test::TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
     render::testing::RecordingDevice device;
     render::RenderLane lane;
     bool laneStarted = false;
     UniquePtr<TextureRenderCache> cache;
+    TextureStreamerInput input;
     Array<render::RenderNotice> notices{allocator};
     Array<RuntimeRenderTargetId> changedTargets{allocator};
     bool ready = false;

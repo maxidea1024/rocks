@@ -1,0 +1,29 @@
+// optical flow 늘리기 CS다(엔진 셰이더 타입 OpticalFlowUpscaleCompute — Docs/Design/Renderer 57.5절 FG1b,
+// FidelityFX v1.1.4 ffx_opticalflow_scale_optical_flow_advanced_pass_v5.hlsl). 둘레 네 움직임 가운데 luma가 가장
+// 비슷한 것을 두 배로 늘려 다음(더 고운) 단계의 예측으로 쓴다. 4×4×4 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/OpticalFlowConstants.rsh"
+#include "/Engine/Generated/RendererShaders/OpticalFlowUpscaleParameters.rsh"
+
+#define OPTICAL_FLOW_LOAD_LUMA
+#define OPTICAL_FLOW_LOAD_PREVIOUS_LUMA
+#define OPTICAL_FLOW_LOAD_SCENE_CHANGE
+#include "/Engine/Private/PostProcess/FrameGeneration/OpticalFlowCallbacks.rsh"
+
+FfxInt32x2 LoadOpticalFlow(FfxInt32x2 position) {
+    return LoadOpticalFlowVector(opticalFlowFiltered, position);
+}
+
+void StoreOpticalFlowNextLevel(FfxInt32x2 position, FfxInt32x2 motion) {
+    opticalFlowNextLevelTarget[position] = motion;
+}
+
+#define FFX_OPTICALFLOW_THREAD_GROUP_WIDTH 4
+#define FFX_OPTICALFLOW_THREAD_GROUP_HEIGHT 4
+#define FFX_OPTICALFLOW_THREAD_GROUP_DEPTH 4
+#include "/ThirdParty/FidelityFXFrameGeneration/opticalflow/ffx_opticalflow_scale_optical_flow_advanced_v5.h"
+
+[numthreads(4, 4, 4)]
+void OpticalFlowUpscaleCompute(int3 dispatchThreadId : SV_DispatchThreadID, int3 groupThreadId : SV_GroupThreadID) {
+    ScaleOpticalFlowAdvanced(dispatchThreadId, groupThreadId);
+}

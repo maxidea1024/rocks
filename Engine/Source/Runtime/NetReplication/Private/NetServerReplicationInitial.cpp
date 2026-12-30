@@ -186,10 +186,10 @@ void NetServerReplication::SwitchInitialOnly() noexcept {
                 continue;
             }
 
-            Record& record = RecordOf(*connection, index);
+            const Record& record = *FindRecord(*connection, index);
             if (record.state == NetRecordState::Creating ||
                 record.state == NetRecordState::Present) {
-                NextEpoch(record);
+                NextEpoch(RecordOf(*connection, index));
                 Refresh(*connection, index);
             }
         }

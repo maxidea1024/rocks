@@ -139,6 +139,20 @@ void FillSample(const WarpCase& item, WarpInputs& inputs) noexcept {
     }
 }
 
+// 좌표와, GPU 텍스처에 있는 mip의 번호(원본 기준, 소수 포함)를 채운다.
+void FillResidentSample(const WarpCase& item, WarpInputs& inputs) noexcept {
+    constexpr uint32 LevelPrime = 7;
+    constexpr float LevelStep = 0.25f;
+    FillSample(item, inputs);
+    const uint32 resident = item.texture->mips - item.texture->missingMips;
+    const uint32 steps = (resident - 1) * 4 + 1;
+    for (uint32 pixel = 0; pixel < WarpPixelCount; ++pixel) {
+        inputs.pixels[pixel][LevelFloat] =
+            static_cast<float>(item.texture->missingMips) +
+            static_cast<float>(pixel * LevelPrime % steps) * LevelStep;
+    }
+}
+
 // 두 미분이 직교하는 quad마다의 기울기다(uv 한 칸에 texel 몇 개 — 한 변 4 텍스처 기준).
 constexpr float Slopes[] = {0.5f, 1.0f, 1.25f, 2.0f, 2.5f, 4.0f};
 constexpr uint32 SlopeCount = 6;
@@ -265,6 +279,24 @@ material::IrValueId BuildSize(WarpCaseBuilder& b, const WarpCase& item) noexcept
     return b.Pack(b.Take(b.Ir().Binary(IrOp::Multiply, size, b.Operand(0, components))));
 }
 
+// 모든 mip이 있는 텍스처의 mip이다. parameter는 IrResidentMip이다.
+material::IrValueId BuildResidentMip(WarpCaseBuilder& b, const WarpCase& item) noexcept {
+    return b.Pack(
+        b.Take(b.Ir().ResidentTextureMip(TextureOf(b, item), b.Operand(0, 1),
+                                         static_cast<material::IrResidentMip>(item.parameter))));
+}
+
+// 큰 mip이 없는 GPU 텍스처를 원본의 mip으로 읽는다. 바꾼 mip이 하나라도 어긋나면 다른 texel이
+// 나온다. parameter는 IrResidentMip이다.
+material::IrValueId BuildResidentSample(WarpCaseBuilder& b, const WarpCase& item) noexcept {
+    const material::IrValueId texture = TextureOf(b, item);
+    const material::IrValueId mip = b.Take(b.Ir().ResidentTextureMip(
+        texture, b.Operand(1, 1), static_cast<material::IrResidentMip>(item.parameter)));
+    return b.Pack(b.Take(b.Ir().TextureSample(
+        item.sample, texture, b.Operand(0, CoordinateComponents(item.texture->kind)), mip,
+        material::NoIrValue)));
+}
+
 constexpr material::IrTextureSampleDesc
 SampleDesc(IrTextureMipMode mode, SamplerType type = SamplerType::LinearColor,
            IrSamplerSource source = IrSamplerSource::Own,
@@ -345,6 +377,21 @@ constexpr WarpTexture SizedPlane = Sized(IrTextureKind::Texture2D, 16, 8, 1, 1);
 constexpr WarpTexture SizedArray = Sized(IrTextureKind::Texture2DArray, 8, 4, 1, 5);
 constexpr WarpTexture SizedVolume = Sized(IrTextureKind::Texture3D, 8, 4, 2, 1);
 
+constexpr WarpTexture Partial(IrTextureKind kind, uint32 sizeX, uint32 sizeY, uint32 depth,
+                              uint32 layers, uint32 mips, uint32 missingMips) noexcept {
+    WarpTexture texture = Shaped(kind, depth, layers, mips, TextureSamplerFilter::Trilinear);
+    texture.sizeX = sizeX;
+    texture.sizeY = sizeY;
+    texture.missingMips = missingMips;
+    return texture;
+}
+
+// 변 하나만 길거나 층이 변보다 많다. 다른 변이나 층의 수로 세면 빼는 단계가 틀린다.
+constexpr WarpTexture PartialTall = Partial(IrTextureKind::Texture2D, 1, 16, 1, 1, 5, 2);
+constexpr WarpTexture PartialWide = Partial(IrTextureKind::Texture2D, 16, 2, 1, 1, 5, 2);
+constexpr WarpTexture PartialArray = Partial(IrTextureKind::Texture2DArray, 8, 4, 1, 16, 4, 1);
+constexpr WarpTexture PartialDeep = Partial(IrTextureKind::Texture3D, 2, 2, 16, 1, 5, 2);
+
 constexpr material::IrTextureSampleDesc LevelSample = SampleDesc(IrTextureMipMode::Level);
 constexpr material::IrTextureSampleDesc ImplicitSample = SampleDesc(IrTextureMipMode::Implicit);
 constexpr material::IrTextureSampleDesc BiasSample = SampleDesc(IrTextureMipMode::Bias);
@@ -385,6 +432,28 @@ constexpr WarpCase SizeCase(StringView name, const WarpTexture& texture, uint64 
     item.build = BuildSize;
     item.texture = &texture;
     item.parameter = texel;
+    return item;
+}
+
+constexpr WarpCase ResidentMipCase(StringView name, const WarpTexture& texture,
+                                   material::IrResidentMip meaning) noexcept {
+    WarpCase item;
+    item.name = name;
+    item.op = IrOp::ResidentTextureMip;
+    item.build = BuildResidentMip;
+    item.texture = &texture;
+    item.parameter = static_cast<uint64>(meaning);
+    return item;
+}
+
+constexpr WarpCase ResidentSampleCase(StringView name, const WarpTexture& texture,
+                                      material::IrResidentMip meaning) noexcept {
+    WarpCase item = SampleCase(name, texture, LevelSample, FillResidentSample);
+    item.op = IrOp::ResidentTextureMip;
+    item.build = BuildResidentSample;
+    item.parameter = static_cast<uint64>(meaning);
+    // bias는 mip으로 읽는 셰이더에서만 바뀐다.
+    item.forcesTextureMip = meaning == material::IrResidentMip::Bias;
     return item;
 }
 
@@ -464,6 +533,22 @@ const WarpCase TextureCases[] = {
     SizeCase("TextureSize.array", SizedArray, 0),
     SizeCase("TextureSize.3d", SizedVolume, 0),
     SizeCase("TextureSize.3d.texel", SizedVolume, 1),
+    // 원본의 mip을 장치의 mip으로 바꾸는 식이다. 모든 mip이 있으면 빼는 수가 0이다.
+    ResidentMipCase("ResidentTextureMip.2d", SizedPlane, material::IrResidentMip::Level),
+    ResidentMipCase("ResidentTextureMip.array", SizedArray, material::IrResidentMip::Level),
+    ResidentMipCase("ResidentTextureMip.3d", SizedVolume, material::IrResidentMip::Level),
+    ResidentMipCase("ResidentTextureMip.bias", SizedPlane, material::IrResidentMip::Bias),
+    // GPU 텍스처에 큰 mip이 없으면 그 수만큼 뺀다.
+    ResidentSampleCase("ResidentTextureMip.partial.tall", PartialTall,
+                       material::IrResidentMip::Level),
+    ResidentSampleCase("ResidentTextureMip.partial.wide", PartialWide,
+                       material::IrResidentMip::Level),
+    ResidentSampleCase("ResidentTextureMip.partial.array", PartialArray,
+                       material::IrResidentMip::Level),
+    ResidentSampleCase("ResidentTextureMip.partial.3d", PartialDeep,
+                       material::IrResidentMip::Level),
+    ResidentSampleCase("ResidentTextureMip.partial.bias", PartialTall,
+                       material::IrResidentMip::Bias),
 };
 
 } // namespace warp_texture_cases_file

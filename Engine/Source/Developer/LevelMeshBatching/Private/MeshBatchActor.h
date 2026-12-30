@@ -3,6 +3,7 @@
 #include "MeshBatchGroups.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <WorldBody/WorldBody.h>
 
 // 저장된 묶음 prefab을 읽는 일과 새 묶음 Actor를 만드는 일이다(Docs/Design/Prefab/
 // 35-Pf9cMeshBatch.ko.md 16.43.2절 MB2–MB2a·MB13·MB16).
@@ -11,7 +12,7 @@ namespace rocks::mesh_batch {
 // 저장된 묶음에서 이어받는 값이다. prefab이 비었으면 exists가 거짓이고 나머지도 빈다.
 struct StoredBatch {
     explicit StoredBatch(Allocator& allocator) noexcept
-        : actorRecord(allocator), rootRecord(allocator), usedAssets(allocator) {
+        : actorRecord(allocator), rootRecord(allocator), uses(allocator) {
     }
 
     bool exists = false;
@@ -24,7 +25,7 @@ struct StoredBatch {
     Array<uint8> actorRecord;
     Array<uint8> rootRecord;
     // 게임에서 쓰는 값이 가리키는 에셋이다(편집기 전용 값은 빼고, 중복이 있을 수 있다).
-    Array<AssetId> usedAssets;
+    Array<WorldBodySoftUse> uses;
 };
 
 // world에 만든 묶음 Actor다.

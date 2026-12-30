@@ -26,11 +26,11 @@ Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept
 void DeleteUnrecordedActor(TransactionHistory& history, World& world, ObjectHandle actor) noexcept;
 
 // 만든(FinishSpawning까지 끝난) Actor들의 생성을 기록 하나로 남긴다(SpawnActorRecorded 두
-// 오버로드와 SpawnActorsRecorded — 17.11절, 40.15절 2 — 와 SetLevelScriptRecorded). roots는 Actor나
-// LevelScript다. record가 거짓이면(열린 Transaction 없음)
-// 기록 없이 알린다. 기록하지 못하면 Actor를 모두 파괴 요청하고
-// 그 오류다. attached는 다른 루트의 것이나 바깥에 붙은 SceneComponent다(Docs/Design/RocksStrata/
-// 59-ActorDuplicate.ko.md STD428 — redo가 모두 되살린 뒤 다시 붙인다).
+// 오버로드와 SpawnActorsRecorded — 17.11절, 40.15절 2 — 와 SetLevelScriptRecorded, 복제). roots는
+// Actor나 LevelScript다. record가 거짓이면(열린 Transaction 없음) 기록 없이 알린다. 기록하지 못하면
+// Actor를 모두 파괴 요청하고 그 오류다. attached는 다른 루트의 것이나 바깥에 붙은
+// SceneComponent다(Docs/Design/RocksStrata/ 59-ActorDuplicate.ko.md STD428 — redo가 모두 되살린 뒤
+// 다시 붙인다).
 Result<void> RecordSpawnedActors(TransactionHistory& history, World& world,
                                  ReservedRecord& reservation, bool record,
                                  Span<const ObjectHandle> actors, SubtreeRecord::Roots roots,

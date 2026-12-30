@@ -5,9 +5,9 @@
 #include <Object/ObjectHandle.h>
 
 // Sparks 루트 객체 타입 `Object`(Docs/Design/ScriptRuntime/49-ObjectRoot.ko.md 36.3절) fixture다.
-// 대상이 rocks::Object인 ObjectHandle 인자가 Sparks에 `Object?`로 보이는지를, 스크립트가 부르는 엔진
-// 함수(Show)와 스크립트가 구현하는 interface 함수(Take — UI 목록 엔트리의 항목 통지와 같은 모양)로
-// 본다.
+// 대상이 rocks::Object인 ObjectHandle 인자가 Sparks에 `Object?`로 보이는지를, 스크립트가 부르는
+// 엔진 함수(Show)와 스크립트가 구현하는 interface 함수(Take — UI 목록 엔트리의 항목 통지와 같은
+// 모양)로 본다.
 
 namespace rocks::reflection_fixture {
 

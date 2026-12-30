@@ -88,7 +88,49 @@ internal static class PublicHeaderCheckTests
         Require(passed.Succeeded, "public header checks pass once the dependency is declared: " + passed.Failure + "\n" +
             string.Join("\n", passed.Actions.Where(action => !action.Succeeded).Select(action => action.StdOut + action.StdErr)));
         Console.WriteLine("PASS public header checks: one check module per module, compiled with its public environment only");
+        await ToggleAsync();
+
+        // --header-checks on|off를 오가도(BS1d) 다른 모듈의 action은 다시 돌지 않고, 앞서 통과한 검사 결과는 다시 켰을 때 그대로 쓴다. 공유 PCH를
+        // 켜서 검사 모듈이 있고 없음이 PCH 변형을 바꾸지 않는지도 본다.
+        async Task ToggleAsync()
+        {
+            const string Folder = "out-toggle";
+            List<NativeModuleInput> Precompiled() =>
+                [.. Modules("Alpha").Select(module => module.Name == "Alpha" ? module with { SharedPchHeader = "Alpha/Alpha.h" } : module)];
+            List<NativeModuleInput> withChecks = Precompiled();
+            IReadOnlyList<string> names = PublicHeaderChecks.Add(withChecks, targets, Path.Combine(root, Folder), toolchain);
+            NativeBuildRequest on = Request(withChecks, names, Folder) with { Pch = true };
+            NativeBuildRequest off = Request(Precompiled(), [], Folder) with { Pch = true };
+
+            NativeBuildResult first = await builder.BuildAsync(on);
+            Require(first.Succeeded && first.PchActions != 0 && names.Count == 3, $"the first build runs the checks ({first.PchActions} PCH actions): " + first.Failure);
+            NativeBuildResult skipped = await builder.BuildAsync(off);
+            Require(skipped.Succeeded && skipped.ExecutedActions == 0 && skipped.PchActions == first.PchActions &&
+                !skipped.Actions.Any(action => action.Module.StartsWith(PublicHeaderChecks.Prefix, StringComparison.Ordinal)),
+                "turning the checks off runs nothing again: " + Executed(skipped));
+            string[] others = [.. first.Actions.Where(action => !action.Module.StartsWith(PublicHeaderChecks.Prefix, StringComparison.Ordinal))
+                .Select(action => action.Id)];
+            Require(others.Order(StringComparer.Ordinal).SequenceEqual(skipped.Actions.Select(action => action.Id).Order(StringComparer.Ordinal)),
+                "only the check modules' actions leave the plan");
+            Require(IdePlanner.Fingerprint(first.IdeCompiles, null, "") == IdePlanner.Fingerprint(skipped.IdeCompiles, null, ""),
+                "the Visual Studio project staleness fingerprint does not depend on the checks");
+            NativeBuildResult again = await builder.BuildAsync(on);
+            Require(again.Succeeded && again.ExecutedActions == 0, "turning the checks on again reuses their results: " + Executed(again));
+
+            // 끈 채 고친 공개 헤더는 다시 켰을 때 그 검사가 돈다(끈 동안의 변경을 놓치지 않는다).
+            Write("alpha/include/Alpha/Alpha.h", "#pragma once\nint AlphaValue() noexcept;\nint AlphaOther() noexcept;\n");
+            NativeBuildResult edited = await builder.BuildAsync(off);
+            Require(edited.Succeeded && edited.ExecutedActions != 0, "an edited header recompiles its users with the checks off: " + edited.Failure);
+            NativeBuildResult caught = await builder.BuildAsync(on);
+            Require(caught.Succeeded && names.All(name => caught.Actions.Any(action => action.Module == name && action.Kind == "Compile" && action.Executed)) &&
+                caught.Actions.Where(action => action.Executed).All(action => action.Module.StartsWith(PublicHeaderChecks.Prefix, StringComparison.Ordinal)),
+                "the checks of headers edited while they were off run when they are on again, and nothing else does: " + Executed(caught));
+            Console.WriteLine("PASS public header checks: turning them off and on again reruns nothing else and misses no edited header");
+        }
     }
+
+    private static string Executed(NativeBuildResult result) =>
+        result.Failure + " | " + string.Join(", ", result.Actions.Where(action => action.Executed).Select(action => $"{action.Kind} {action.Module}"));
 
     private static void Require(bool condition, string message)
     {

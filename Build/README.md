@@ -83,6 +83,16 @@ dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Foundation /p:Timing=on       
 
 CLI 옵션은 `--unity on|off`, `--pch on|off`, `--adaptive on|off`, `--timing on|off`다. object는 변형마다 다른 디렉터리(`obj/<모듈>/<변형>/`)에 두므로 옵션을 바꿔도 서로의 결과를 덮지 않는다. 묶인 소스는 PCH와 다른 소스의 include에 기대어 컴파일될 수 있으므로, include를 고친 뒤에는 검증 변형으로 한 번 빌드해 본다(CI가 Windows에서 돈다).
 
+### 공개 헤더 검사 끄기
+
+`CheckPublicHeaders`를 켠 타깃(`EngineTests`, `EditorTests`, `Commandlet`, `Sandbox` 등)은 공개 헤더마다 단독 컴파일을 한 번씩 한다. 같은 작업 트리에서 여러 타깃을 빌드할 때는 한 타깃에서만 켜고 나머지는 끌 수 있다([설계](../Docs/Design/BuildTargets/03-Design/03.05-DependencyVisibility.ko.md) BS1d).
+
+```text
+dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=Sandbox /p:HeaderChecks=off    # CLI: build --target Sandbox --header-checks off
+```
+
+기본은 `on`이다. 끄면 빌드 끝에 한 줄로 알리고 `build-evidence.json`의 `native` 단계 명령에 `--header-checks off`가 남는다. 켜고 꺼도 다른 소스는 다시 컴파일되지 않는다. push할 묶음은 고친 공개 헤더에 닿는 타깃에서 한 번은 켜고 빌드한다.
+
 ### 모듈 최적화 재정의
 
 모듈 규칙의 `Optimization`으로 구성의 최적화 여부만 바꾼다(UE `ModuleRules.OptimizeCode` 대응). CRT·디버그 정보·구성 매크로·NDEBUG는 구성을 따르므로 같은 실행 파일 안에서 ABI가 섞이지 않는다.
@@ -204,6 +214,8 @@ dotnet run --project Programs/Rocks.Build.Tests
 dotnet run --project Programs/Rocks.Build.IntegrationTests -- --root .
 dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll format --root .
 ```
+
+`Rocks.Build.IntegrationTests`는 엔진 SDK(Debug·Release)를 내보내 견본 게임을 빌드하므로 엔진 전체 빌드가 여러 번 들어 있다. 동시 작업 수는 `--jobs <개수>`로 정한다(없으면 빌드 도구의 기본값). 다른 작업과 함께 도는 컴퓨터에서는 `Engine` 타깃을 같은 작업 수로 먼저 빌드해 두면 시험이 그 출력을 이어 쓴다.
 
 `format`은 C++ 소스를 clang-format 21.1.6으로, C# 소스를 `dotnet format Build/Format/Rocks.Format.slnx --verify-no-changes --severity warn`(규칙은 `.editorconfig`)으로 검사하고, 저장소의 `.cs`가 모두 그 솔루션의 프로젝트에 속하는지 확인한다. 게임 템플릿 규칙(`Templates/**/*.Build.cs`·`*.Target.cs`)은 게임 빌드가 SDK를 참조해 따로 컴파일하므로 `Build/Format/Rocks.Template.Rules.csproj`가 서식 검사에 넣는다. 새 C# 프로젝트는 그 솔루션에 더한다. `--write`를 붙이면 고친다.
 

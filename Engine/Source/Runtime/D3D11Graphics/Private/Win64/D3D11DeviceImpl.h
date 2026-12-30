@@ -167,6 +167,7 @@ struct SwapChainRecord {
     ComRef<ID3D11RenderTargetView> rawRtv;
     uint32 width = 0;
     uint32 height = 0;
+    uint32 bufferCount = MinSwapChainBuffers;
     bool vsync = true;
     SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
     // SetColorSpace1을 부른 적이 있다. 없으면 DXGI 기본값(sRGB)이다.
@@ -260,17 +261,23 @@ public:
     uint64 frequency = 0;
 };
 
+class D3D11Device;
+
 // fence 관찰 스레드가 제출 하나의 완료를 기다리는 경계다. 장치가 제거되면 fence 완료 값이
 // UINT64_MAX가 되어 대기가 풀린다.
 class FenceEventSource final : public FenceWaitSource {
 public:
     bool WaitSubmission(uint64 value, void* token) noexcept override;
 
+    // 손실의 이유를 남길 장치다. 관찰 스레드가 도는 동안 살아 있다.
+    D3D11Device* device = nullptr;
     ID3D11Fence* fence = nullptr;
     HANDLE event = nullptr;
 };
 
 class D3D11Device final : public Device, private CommandContext {
+    friend class FenceEventSource;
+
 public:
     explicit D3D11Device(Allocator& allocator) noexcept;
     ~D3D11Device() override;
@@ -347,6 +354,9 @@ public:
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
+    Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                 TextureHandle source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,
@@ -645,6 +655,7 @@ private:
 
     Result<UploadSpace> StageUpload(uint64 size) noexcept;
     Result<void> PushUpload(const UploadOp& op) noexcept;
+    void DropPendingWithoutRecords() noexcept;
     Result<void> RecordBufferUpload(ID3D11Buffer* target, uint64 offset,
                                     Span<const uint8> data) noexcept;
     // 상수 버퍼의 부분 갱신을 거부한다(D3D11은 상수 버퍼 대상 구간을 받지 않는다).

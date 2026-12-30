@@ -12,13 +12,28 @@ namespace {
 
 inline constexpr LogCategory LogSandboxTextures{"Sandbox.Textures"};
 
+// 시작하지 못하면 null이다. 그러면 캐시가 게임 lane에서 계산한다.
+WorkerScheduler* StartWorker(WorkerScheduler& scheduler) noexcept {
+    if (auto started = scheduler.Start(); !started) {
+        Log::Warning(LogSandboxTextures,
+                     "The texture streaming worker could not be started ({Error}); residency is "
+                     "planned on the game thread",
+                     ErrorCodeName(started.Error()));
+        return nullptr;
+    }
+
+    return &scheduler;
+}
+
 } // namespace
 
 CookedTextureLibrary::CookedTextureLibrary(Allocator& allocator, AssetManager& manager,
                                            const CookedManifest& manifest, TypeRegistry& types,
                                            screen::ScreenHost& screen) noexcept
     : allocator_(allocator), manifest_(manifest), types_(types), screen_(screen),
-      cache_(allocator, manager, screen.Lane(), screen.Device()), entries_(allocator) {
+      scheduler_(allocator),
+      cache_(allocator, manager, screen.Lane(), screen.Device(), StartWorker(scheduler_)),
+      entries_(allocator) {
     screen_.AttachTextureCache(&cache_);
 }
 
@@ -106,16 +121,19 @@ void CookedTextureLibrary::Show(Entry& entry, const TextureRenderInfo& info) noe
     ++uploaded_;
 }
 
-void CookedTextureLibrary::Update() noexcept {
+void CookedTextureLibrary::Update(Span<const streaming::StreamingViewpoint> viewpoints) noexcept {
     if (released_ || !screen_.IsRunning()) {
         return;
     }
 
-    (void)cache_.Update();
+    TextureStreamerInput streaming;
+    streaming.viewpoints = viewpoints;
+    (void)cache_.Update(streaming);
     for (Entry& entry : entries_) {
         TextureRenderInfo info;
         if (entry.state != State::Requested || !cache_.Find(entry.asset, info) ||
-            info.state == TextureRenderState::Loading) {
+            info.state == TextureRenderState::Loading ||
+            info.state == TextureRenderState::Uploading) {
             continue;
         }
 
@@ -151,7 +169,7 @@ StringView CookedTextureLibrary::PathOf(uint32 request) const noexcept {
 }
 
 Result<void> CookedTextureLibrary::InspectCookedData(uint32 request,
-                                                     TextureRenderCache::PlatformDataVisitor visit,
+                                                     TexturePlatformDataVisitor visit,
                                                      void* context) noexcept {
     if (request >= entries_.Size()) {
         return Result<void>::Failure(ErrorCode::NotReady);

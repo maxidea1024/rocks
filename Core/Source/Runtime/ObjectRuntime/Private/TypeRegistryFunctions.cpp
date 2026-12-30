@@ -1,11 +1,15 @@
 #include "TypeRegistryFunctions.h"
 
 #include <Base/PlacementNew.h>
+#include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <Object/FunctionBinding.h>
 #include <Object/FunctionCall.h>
 
+#include "TypeRegistryNetMeta.h"
 #include "TypeRegistryRegisterInternal.h"
 
 // 클래스 등록의 리플렉션 함수 서술 검사와 레코드 블록 복사다(Docs/Design/FunctionReflection.ko.md
@@ -77,6 +81,61 @@ bool ValidName(Span<const char> name) noexcept {
 
 Span<const char> EffectiveFunctionName(const FunctionSchema& function) noexcept {
     return function.toolName.Size() != 0 ? function.toolName : function.name;
+}
+
+// 타입 등록 진단 범주다.
+inline constexpr LogCategory LogRpcRegistration{"Object.TypeRegistry"};
+
+// RPC 서술을 거부하는 이유다. RPC가 아니면서 RPC의 것을 가진 함수도 거부한다. 맞으면 비어 있다.
+StringView RpcProblem(const FunctionSchema& function, const RuntimeFunctionOps& ops) noexcept {
+    // 결과는 상대에게 가지 않는다. 등록이 옮겨 담지도 않으므로 남의 메모리를 가리키게 된다.
+    if (function.result.net != nullptr) {
+        return "a result takes no net specifiers";
+    }
+
+    const FunctionNetMeta* net = function.net;
+    if (net == nullptr) {
+        for (const ParameterSchema& parameter : function.parameters) {
+            if (parameter.net != nullptr) {
+                return "only an RPC parameter takes net specifiers";
+            }
+        }
+
+        return ops.validate != nullptr ? "only an RPC has a validate function" : "";
+    }
+
+    // Static·Const·결과·노출·치트·EditorOnly 모두 RPC와 함께 쓸 수 없다.
+    if (function.flags != 0 || function.result.value.kind != ValueKind::Opaque) {
+        return "an RPC is a plain member function that returns nothing";
+    }
+
+    if (net->target > RpcTarget::AllClients) {
+        return "the RPC target is unknown";
+    }
+
+    if (net->skipOwner && net->target != RpcTarget::AllClients) {
+        return "only an AllClients RPC can skip the owner";
+    }
+
+    if (net->target != RpcTarget::Server &&
+        (net->rateLimit != 0.0 || net->burst != 0 || ops.validate != nullptr)) {
+        return "only a Server RPC has a rate limit or a validate function";
+    }
+
+    if (!math::IsFinite(net->rateLimit) || net->rateLimit < 0.0 ||
+        (net->burst != 0 && net->rateLimit == 0.0)) {
+        return "the rate limit is not a finite positive value";
+    }
+
+    for (const ParameterSchema& parameter : function.parameters) {
+        const StringView problem =
+            parameter.net != nullptr ? ParameterNetMetaProblem(*parameter.net) : StringView();
+        if (!problem.IsEmpty()) {
+            return problem;
+        }
+    }
+
+    return {};
 }
 
 } // namespace
@@ -155,6 +214,13 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
             return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // 이름을 검사한 뒤다. 로그에 깨진 글자를 남기지 않는다.
+        if (const StringView problem = RpcProblem(function, functionOps); !problem.IsEmpty()) {
+            Log::Error(LogRpcRegistration, "Function {Function} was rejected: {Reason}",
+                       StringView(function.name.Data(), function.name.Size()), problem);
+            return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        }
+
         for (usize parameter = 0; parameter < function.parameters.Size(); ++parameter) {
             const ParameterSchema& slot = function.parameters[parameter];
             if (!ValidName(slot.name) ||
@@ -195,6 +261,7 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
         }
 
         layout.parameters += function.parameters.Size();
+        layout.rpcs += function.net != nullptr ? 1 : 0;
         if (!AddBytes(layout.textBytes, function.name.Size()) ||
             !AddBytes(layout.textBytes, function.toolName.Size()) ||
             !AddBytes(layout.textBytes, function.help.Size())) {
@@ -202,6 +269,7 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
         }
 
         for (const ParameterSchema& slot : function.parameters) {
+            layout.parameterNets += slot.net != nullptr ? 1 : 0;
             if (!AddBytes(layout.textBytes, slot.name.Size())) {
                 return Result<FunctionBlockLayout>::Failure(ErrorCode::Overflow);
             }
@@ -220,7 +288,11 @@ usize FunctionBlockLayout::Place(usize offset) noexcept {
                                 alignof(RuntimeFunctionOps));
     parameterOpsOffset = AlignUp(functionOpsOffset + functions * sizeof(RuntimeFunctionOps),
                                  alignof(RuntimeParameterOps));
-    return parameterOpsOffset + parameters * sizeof(RuntimeParameterOps);
+    functionNetOffset = AlignUp(parameterOpsOffset + parameters * sizeof(RuntimeParameterOps),
+                                alignof(FunctionNetMeta));
+    parameterNetOffset =
+        AlignUp(functionNetOffset + rpcs * sizeof(FunctionNetMeta), alignof(FieldNetMeta));
+    return parameterNetOffset + parameterNets * sizeof(FieldNetMeta);
 }
 
 bool FunctionsConflictWithBase(Span<const FunctionSchema> functions,
@@ -248,6 +320,8 @@ void CopyFunctions(const FunctionBlockLayout& layout, uint8* block,
     auto* copiedOps = reinterpret_cast<RuntimeFunctionOps*>(block + layout.functionOpsOffset);
     auto* copiedParameterOps =
         reinterpret_cast<RuntimeParameterOps*>(block + layout.parameterOpsOffset);
+    auto* functionNet = reinterpret_cast<FunctionNetMeta*>(block + layout.functionNetOffset);
+    auto* parameterNet = reinterpret_cast<FieldNetMeta*>(block + layout.parameterNetOffset);
     usize next = 0;
     for (usize index = 0; index < sourceFunctions.Size(); ++index) {
         const FunctionSchema& source = sourceFunctions[index];
@@ -255,6 +329,10 @@ void CopyFunctions(const FunctionBlockLayout& layout, uint8* block,
         function->name = CopyBytes(source.name, text);
         function->toolName = CopyBytes(source.toolName, text);
         function->help = CopyBytes(source.help, text);
+        if (source.net != nullptr) {
+            function->net = ::new (functionNet++) FunctionNetMeta(*source.net);
+        }
+
         RuntimeFunctionOps* functionOpsCopy =
             ::new (copiedOps + index) RuntimeFunctionOps(sourceOps[index]);
         const usize count = source.parameters.Size();
@@ -262,6 +340,11 @@ void CopyFunctions(const FunctionBlockLayout& layout, uint8* block,
             ParameterSchema* slot = ::new (copiedParameters + next + parameter)
                 ParameterSchema(source.parameters[parameter]);
             slot->name = CopyBytes(source.parameters[parameter].name, text);
+            if (slot->net != nullptr) {
+                // 값 지정자에는 그룹 이름이 없다(ParameterNetMetaProblem).
+                slot->net = ::new (parameterNet++) FieldNetMeta(*slot->net);
+            }
+
             ::new (copiedParameterOps + next + parameter)
                 RuntimeParameterOps(sourceOps[index].parameters[parameter]);
         }
@@ -273,6 +356,30 @@ void CopyFunctions(const FunctionBlockLayout& layout, uint8* block,
 
     functions = {copiedFunctions, sourceFunctions.Size()};
     functionOps = {copiedOps, sourceFunctions.Size()};
+}
+
+void NumberNetRpcs(Span<const FunctionSchema> own, const FunctionSchema* const* base,
+                   uint32 baseCount, const FunctionSchema** rpcs, uint32* order) noexcept {
+    uint32 count = 0;
+    for (; count < baseCount; ++count) {
+        rpcs[count] = base[count];
+    }
+
+    for (const FunctionSchema& function : own) {
+        if (function.net != nullptr) {
+            rpcs[count++] = &function;
+        }
+    }
+
+    for (uint32 number = 0; number < count; ++number) {
+        order[number] = number;
+    }
+
+    algo::Sort(Span<uint32>(order, count), [rpcs](uint32 left, uint32 right) noexcept {
+        const Guid a = rpcs[left]->id;
+        const Guid b = rpcs[right]->id;
+        return a.high != b.high ? a.high < b.high : a.low < b.low;
+    });
 }
 
 Result<EventBlockLayout> ValidateEventList(const TypeSchema& schema,
@@ -321,7 +428,7 @@ Result<EventBlockLayout> ValidateEventList(const TypeSchema& schema,
             const ParameterSchema& slot = field.eventParameters[parameter];
             // 칸 서술(값 형식·대상 TypeId·형식 flag·크기·정렬 — ED5)이 C++ 칸과 같아야
             // 한다(schema를 믿고 frame에 쓰는 descriptor·host·저장이 다른 배치로 쓰지 않게).
-            if (!ValidName(slot.name) ||
+            if (!ValidName(slot.name) || slot.net != nullptr ||
                 !ValidSlot(slot, event.parameters[parameter], event.frameSize) ||
                 !SlotDescriptionMatches(slot, event.parameters[parameter].value,
                                         expected->slots[parameter]) ||

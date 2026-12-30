@@ -455,6 +455,8 @@ private:
     // 비었다)를 정한다. 사본이 아니면 outer는 node 자신이고 false다.
     Result<bool> DescribeOrigin(Guid node, uint32 innerSnapshot, Guid& outer,
                                 String& path) const noexcept;
+    // 전체 상주로 만든 텍스처와 그 까닭을 정보로 남긴다(TextureStreaming 5.8.1절, 모듈을 만든 뒤).
+    Result<void> ReportWholeResidentTextures() noexcept;
     // 만든 module의 원인 위치 가운데 펼친 사본을 out_.expandedSites에 적는다.
     Result<void> CollectExpandedSites() noexcept;
     // node가 부른 함수 안의 사본이면 원본의 자리다. 레이어 합성 호출이면 그것을 만든 레이어 노드로

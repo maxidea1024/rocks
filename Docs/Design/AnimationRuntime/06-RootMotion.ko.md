@@ -16,6 +16,7 @@ Transform3f ExtractRootMotionFromRange(const ClipBinding& binding, const ClipPla
 3. component 공간으로: rootToComponent = 스켈레톤 기준 root의 역(UE `FTransform::Inverse` — scale 성분이 하나라도 |s| > 1e-8이면 `InverseFast`: 회전 = 켤레, scale = SafeReciprocal(s, 1e-8), 이동 = −(켤레.RotateVector(scale⁻¹ · 이동)), 아니면 항등). 시작' = `MultiplyDiscardShear(rootToComponent, 시작)`, 끝' = `MultiplyDiscardShear(rootToComponent, 끝)`(UE `RootToComponent * Start`).
 4. 결과 = 끝'.`RelativeToDiscardShear`(시작')(UE `EndTransform.GetRelativeTransform(StartTransform)`).
 
+- 시작'과 끝'은 `ExtractRootTransform(binding, playback, seconds, context, additive)`이 따로 준다. 클립의 한 순간에 메시 컴포넌트가 따라간 변환이다. Motion Warping이 구간의 끝에서 본이 root에서 얼마나 떨어져 있는지 구할 때 쓴다(MotionWarping 4.2절).
 - 스켈레톤 기준 root(float)와 rootToComponent는 `ClipBinding`이 만들 때 둔다(`RootReference()`).
 - `rootMotion.enable`은 보지 않는다(UE와 같다 — 부르는 쪽이 본다).
 - additive 클립은 `additive` 인자로 넘긴다(7.6.4절): root 표본을 기준 root에 대한 차이값으로 바꾸고, `useNormalizedScale`이 꺼져 있으면 scale에 1을 더한다(UE `AnimSequence.cpp:1639–1643`).

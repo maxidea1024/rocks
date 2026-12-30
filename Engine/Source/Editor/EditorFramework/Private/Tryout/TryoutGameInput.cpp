@@ -169,6 +169,7 @@ void TryoutGameInput::Close() noexcept {
     gamepads_.Reset();
     view_.Reset();
     client_ = nullptr;
+    gameScreen_ = {};
     deferred_.Clear();
     toGame_.Clear();
     filter_.Reset();
@@ -328,6 +329,8 @@ void TryoutGameInput::Defer(const input::InputEvent& event) noexcept {
 }
 
 void TryoutGameInput::Route(const input::InputEvent& event) noexcept {
+    // 멈춰 있거나 미뤄도 자리는 따라간다. 넣는 것은 다음 거르기다.
+    gameScreen_.TrackMouse(event);
     // 오래 멈춰 있어도 이동이 쌓이지 않는다. 이어 간 뒤의 첫 이동이 자리를 다시 알린다.
     if (client_ == nullptr || (suspended_ && event.type == input::InputEventType::MouseMove)) {
         return;
@@ -351,7 +354,18 @@ void TryoutGameInput::Route(const input::InputEvent& event) noexcept {
     }
 }
 
+void TryoutGameInput::ShareScreen() noexcept {
+    if (client_ == nullptr) {
+        return;
+    }
+
+    gameScreen_.size = view_ ? view_->PixelSize() : IntVec2();
+    (void)client_->WithInstance(
+        [this](GameInstance& instance) noexcept { (void)instance.SetGameScreen(gameScreen_); });
+}
+
 void TryoutGameInput::Filter(Span<const input::InputEvent> events) noexcept {
+    ShareScreen();
     const usize before = toGame_.Size();
     if (!ui_) {
         for (const input::InputEvent& event : events) {

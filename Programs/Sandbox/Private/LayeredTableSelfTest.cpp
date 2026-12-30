@@ -319,7 +319,9 @@ constexpr TableGroup DecalGroups[] = {
 };
 
 // 11.1절의 식을 따로 계산한 값이다(LayeredScatterProbes.rsf). 화소의 값은 8 bit와 색 부호의 오차를
-// 갖는다.
+// 갖는다. 마지막 두 줄의 specular는 F0 0.04를 closure의 색 부호로 저장했다가 읽은 가장 큰 성분 /
+// 0.08이다. 파랑은 제곱근을 6 bit로 저장하므로 √0.04 = 12.6/63이 13/63이 되고, (13/63)² / 0.08 =
+// 0.53225다.
 constexpr float ExpectedScatters[][TableRecordWords] = {
     {15.87302f, 3.06711f, 36.79176f, 25.13904f},
     {0.0f, 0.375f, 1.0f, 0.55424f},
@@ -331,8 +333,8 @@ constexpr float ExpectedScatters[][TableRecordWords] = {
     {0.99608f, 0.62428f, 0.63340f, 0.46238f},
     {0.8f, 0.4f, 0.2f, 5.0f},
     {0.6f, 0.3f, 0.15f, 5.0f},
-    {1.0f, 0.0f, 0.5f, 0.6f},
-    {1.0f, 0.0f, 0.5f, 0.6f},
+    {1.0f, 0.0f, 0.53225f, 0.6f},
+    {1.0f, 0.0f, 0.53225f, 0.6f},
 };
 
 constexpr uint32 ScatterRecords =

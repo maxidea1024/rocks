@@ -1,6 +1,8 @@
 #include "RecordingDevice.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Hash/Crc32.h>
+#include <Graphics/PacedFrameGate.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
@@ -19,11 +21,12 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       bufferUpdates_(allocator), splits_(allocator), pendingSplits_(allocator),
       pipelines_(allocator), pipelineFormats_(allocator), boundPipelineFormats_(allocator),
       copyTargetFormats_(allocator), drawDepthStates_(allocator), drawInputs_(allocator),
-      passDepthTargets_(allocator), swapChains_(allocator), shaders_(allocator),
-      bufferViews_(allocator), constantBuffers_(allocator), retired_(allocator),
-      readbacks_(allocator),
+      passDepthTargets_(allocator), swapChains_(allocator), pacedPresents_(allocator),
+      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
+      retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
-      timestamps_(allocator), timestampPool_(allocator) {
+      mipCopies_(allocator), stagingUploads_(allocator), timestamps_(allocator),
+      timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
     tickSource_.pool = &timestampPool_;
     // compute 그룹 수 한도는 D3D12와 같은 축별 65535다(SetComputeGroupLimit로 바꾼다).
@@ -42,6 +45,10 @@ TimestampReadState RecordingDevice::TickSource::ReadTimestamps(TimestampRange ra
 }
 
 Result<StagingMemory> RecordingDevice::CpuStaging::CreateStaging(uint64 bytes) noexcept {
+    if (createError != ErrorCode::None) {
+        return Result<StagingMemory>::Failure(createError);
+    }
+
     auto memory = allocator->Allocate(static_cast<usize>(bytes), 16);
     if (!memory) {
         return Result<StagingMemory>::Failure(memory.Error());
@@ -61,6 +68,8 @@ void RecordingDevice::CpuStaging::DestroyStaging(const StagingMemory& memory) no
 // 제출 하나를 만든다(시험이 완료를 미루면 Complete까지 끝나지 않는다).
 uint64 RecordingDevice::SubmitInternal() noexcept {
     const uint64 value = ++fenceValue_;
+    // 실제 backend처럼, 앞서 기록한 staging 업로드는 다음 제출의 fence 뒤에 돌아간다.
+    staging_.AssignPending(value);
     timeline_.Submitted(value, nullptr);
     bool hold = false;
     {
@@ -211,15 +220,69 @@ Result<StagingBuffer> RecordingDevice::AcquireStaging(uint64 bytes) noexcept {
 Result<void> RecordingDevice::UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                                        StagingHandle staging,
                                                        uint64 offset) noexcept {
-    (void)offset;
-    if (!textures_.IsValid(texture.slot) || !staging_.Find(staging)) {
+    if (stagingUploadError_ != ErrorCode::None) {
+        return Result<void>::Failure(stagingUploadError_);
+    }
+
+    const TextureState* target = textures_.Find(texture.slot);
+    auto memory = staging_.Find(staging);
+    if (target == nullptr || !memory) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 실제 backend와 같은 범위 검사다.
+    const uint64 size = TextureMipBytes(target->desc, mipLevel);
+    if (mipLevel >= target->desc.mipLevels || size == 0 || offset > memory.Value().size ||
+        size > memory.Value().size - offset) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint8* data = memory.Value().data + offset;
+    const uint32 crc =
+        size <= HashedUploadBytes ? Crc32(Span<const uint8>(data, static_cast<usize>(size))) : 0u;
+    auto pushed = stagingUploads_.TryPushBack(
+        StagingUpload{texture, mipLevel, offset, size, data[0], data[size - 1], crc});
+    if (!pushed) {
+        return Result<void>::Failure(pushed.Error());
     }
 
     auto marked = staging_.MarkPending(staging);
     pendingUpload_ = pendingUpload_ || marked.IsOk();
     Record(Op::UploadFromStaging, mipLevel);
     return marked;
+}
+
+Result<void> RecordingDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                              TextureHandle source, uint32 sourceMip,
+                                              uint32 mipCount) noexcept {
+    if (copyTextureMipsError_ != ErrorCode::None) {
+        return Result<void>::Failure(copyTextureMipsError_);
+    }
+
+    const TextureState* to = textures_.Find(destination.slot);
+    const TextureState* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source || to->view || from->view) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckTextureMipCopy(to->desc, destinationMip, from->desc, sourceMip, mipCount);
+    if (!valid) {
+        return valid;
+    }
+
+    auto pushed =
+        mipCopies_.TryPushBack(MipCopy{destination, destinationMip, source, sourceMip, mipCount});
+    if (!pushed) {
+        return Result<void>::Failure(pushed.Error());
+    }
+
+    pendingUpload_ = true;
+    Record(Op::CopyTextureMips, mipCopies_.Size() - 1);
+    return Result<void>::Success();
 }
 
 Result<void> RecordingDevice::UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,
@@ -269,12 +332,10 @@ Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target, u
         return Result<ReadbackRequest>::Failure(readbackError_);
     }
 
-    // 앞서 기록한 staging 업로드도 이 제출의 fence 뒤에 돌아간다.
     Record(Op::RequestReadback);
     lastReadbackMip_ = mipLevel;
     lastReadbackLayer_ = layer;
     const uint64 value = SubmitInternal();
-    staging_.AssignPending(value);
     Readback readback;
     readback.fenceValue = value;
     readback.bytes = ReadbackBytes(target, mipLevel);
@@ -667,7 +728,8 @@ Result<SwapChainHandle> RecordingDevice::CreateSwapChain(const SwapChainDesc& de
         return Result<SwapChainHandle>::Failure(owner.Error());
     }
 
-    if (!graphics::IsValidSwapChainColorSpace(desc.colorSpace)) {
+    if (!graphics::IsValidSwapChainColorSpace(desc.colorSpace) ||
+        !graphics::IsValidSwapChainBufferCount(desc.bufferCount)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -675,7 +737,8 @@ Result<SwapChainHandle> RecordingDevice::CreateSwapChain(const SwapChainDesc& de
         return Result<SwapChainHandle>::Failure(ErrorCode::Unsupported);
     }
 
-    auto added = swapChains_.TryAdd(SwapChainState{false, desc.colorSpace});
+    auto added = swapChains_.TryAdd(
+        SwapChainState{false, desc.colorSpace, desc.width, desc.height, {}, {}, false});
     if (!added) {
         return Result<SwapChainHandle>::Failure(added.Error());
     }
@@ -697,10 +760,18 @@ Result<void> RecordingDevice::ResizeSwapChain(SwapChainHandle swapChain, uint32 
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    SwapChainState& state = *swapChains_.Find(swapChain.slot);
+    if (state.pairAcquired) {
+        ++failedResizes_;
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     // 새 백버퍼라 그리는 중인 프레임을 버린다.
-    swapChains_.Find(swapChain.slot)->frameOpen = false;
+    state.frameOpen = false;
+    state.width = width;
+    state.height = height;
     Record(Op::ResizeSwapChain, (static_cast<uint64>(width) << 32) | height);
-    return Result<void>::Success();
+    return RebuildPacedPair(state);
 }
 
 Result<void>
@@ -716,8 +787,9 @@ RecordingDevice::SetSwapChainColorSpace(SwapChainHandle swapChain,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (recording_ || !graphics::IsValidSwapChainColorSpace(colorSpace)) {
-        return Result<void>::Failure(recording_ ? ErrorCode::Busy : ErrorCode::InvalidArgument);
+    if (recording_ || state->pairAcquired || !graphics::IsValidSwapChainColorSpace(colorSpace)) {
+        return Result<void>::Failure(
+            recording_ || state->pairAcquired ? ErrorCode::Busy : ErrorCode::InvalidArgument);
     }
 
     if (state->colorSpace == colorSpace) {
@@ -731,6 +803,161 @@ RecordingDevice::SetSwapChainColorSpace(SwapChainHandle swapChain,
     state->frameOpen = false;
     state->colorSpace = colorSpace;
     Record(Op::SetSwapChainColorSpace, static_cast<uint64>(colorSpace));
+    return RebuildPacedPair(*state);
+}
+
+void RecordingDevice::SetPacedPresent(bool available) noexcept {
+    caps_.features.pacedPresent = available;
+}
+
+bool RecordingDevice::IsPacedFrameAcquired(SwapChainHandle swapChain) const noexcept {
+    const SwapChainState* state = swapChains_.Find(swapChain.slot);
+    return state != nullptr && state->pairAcquired;
+}
+
+Result<void> RecordingDevice::RebuildPacedPair(SwapChainState& state) noexcept {
+    for (TextureHandle* texture : {&state.pair.generated, &state.pair.rendered}) {
+        if (!texture->IsNull()) {
+            Retire(*texture);
+            *texture = {};
+        }
+
+        if (state.mode != graphics::SwapChainPresentMode::Paced) {
+            continue;
+        }
+
+        TextureDesc desc;
+        desc.width = state.width;
+        desc.height = state.height;
+        desc.format = graphics::SwapChainBufferFormat(state.colorSpace);
+        desc.usage = graphics::TextureUsage::RenderTarget;
+        auto created = CreateTexture(desc, {});
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        *texture = created.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+RecordingDevice::SetSwapChainPresentMode(SwapChainHandle swapChain,
+                                         graphics::SwapChainPresentMode mode) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    if (!caps_.features.pacedPresent) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    SwapChainState* state = swapChains_.Find(swapChain.slot);
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_ || state->pairAcquired) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (state->mode == mode) {
+        return Result<void>::Success();
+    }
+
+    state->mode = mode;
+    state->frameOpen = false;
+    return RebuildPacedPair(*state);
+}
+
+Result<graphics::PacedFrame>
+RecordingDevice::AcquirePacedFrame(SwapChainHandle swapChain) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<graphics::PacedFrame>::Failure(owner.Error());
+    }
+
+    SwapChainState* state = swapChains_.Find(swapChain.slot);
+    if (state == nullptr || state->mode != graphics::SwapChainPresentMode::Paced) {
+        return Result<graphics::PacedFrame>::Failure(state == nullptr ? ErrorCode::StaleHandle
+                                                                      : ErrorCode::InvalidArgument);
+    }
+
+    if (recording_ || state->pairAcquired) {
+        return Result<graphics::PacedFrame>::Failure(ErrorCode::Busy);
+    }
+
+    state->pairAcquired = true;
+    return Result<graphics::PacedFrame>::Success(state->pair);
+}
+
+Result<void> RecordingDevice::PresentPaced(SwapChainHandle swapChain,
+                                           const graphics::PacedPresentDesc& desc) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    SwapChainState* state = swapChains_.Find(swapChain.slot);
+    if (state == nullptr || !state->pairAcquired || desc.ready.IsNull()) {
+        return Result<void>::Failure(state == nullptr ? ErrorCode::StaleHandle
+                                                      : ErrorCode::InvalidArgument);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (pacedPresentError_ != ErrorCode::None) {
+        const ErrorCode error = pacedPresentError_;
+        pacedPresentError_ = ErrorCode::None;
+        return Result<void>::Failure(error);
+    }
+
+    if (auto added = pacedPresents_.TryPushBack(desc); !added) {
+        return added;
+    }
+
+    state->pairAcquired = false;
+    if (desc.gate != nullptr) {
+        desc.gate->Return();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RecordingDevice::ReleasePacedFrame(SwapChainHandle swapChain) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    SwapChainState* state = swapChains_.Find(swapChain.slot);
+    if (state == nullptr || !state->pairAcquired) {
+        return Result<void>::Failure(state == nullptr ? ErrorCode::StaleHandle
+                                                      : ErrorCode::InvalidArgument);
+    }
+
+    state->pairAcquired = false;
+    return Result<void>::Success();
+}
+
+Result<void> RecordingDevice::SetPresentInputTime(SwapChainHandle swapChain,
+                                                  uint64 inputTime) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    const SwapChainState* state = swapChains_.Find(swapChain.slot);
+    if (state == nullptr || state->mode == graphics::SwapChainPresentMode::Paced) {
+        return Result<void>::Failure(state == nullptr ? ErrorCode::StaleHandle
+                                                      : ErrorCode::InvalidArgument);
+    }
+
+    presentInputTime_ = inputTime;
     return Result<void>::Success();
 }
 
@@ -799,11 +1026,26 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
         return Result<TextureHandle>::Failure(owner.Error());
     }
 
+    if (createTextureEntered_ != nullptr) {
+        platform::ManualResetEvent& entered = *createTextureEntered_;
+        platform::ManualResetEvent& open = *createTextureOpen_;
+        createTextureEntered_ = nullptr;
+        createTextureOpen_ = nullptr;
+        entered.Signal();
+        (void)open.Wait();
+    }
+
     if (createTextureError_ != ErrorCode::None) {
         return Result<TextureHandle>::Failure(createTextureError_);
     }
 
+    // 나중에 채우는 텍스처에 초기 픽셀을 주는 것은 모든 장치가 거부한다.
+    if (desc.deferredContents && !pixels.IsEmpty()) {
+        return Result<TextureHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
     TextureState state;
+    state.desc = desc;
     const uint32 mipLevels =
         desc.mipLevels == 0 || desc.mipLevels > MaxTrackedMips ? 1u : desc.mipLevels;
     const uint32 slices = TextureSliceCount(desc) == 0 ? 1u : TextureSliceCount(desc);
@@ -999,7 +1241,8 @@ Result<CommandContext*> RecordingDevice::BeginFrame(const SwapChainPassDesc& des
     }
 
     SwapChainState& state = *swapChains_.Find(desc.swapChain.slot);
-    if (desc.load == LoadAction::Load && !state.frameOpen) {
+    if (state.mode == graphics::SwapChainPresentMode::Paced ||
+        (desc.load == LoadAction::Load && !state.frameOpen)) {
         return Result<CommandContext*>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1210,6 +1453,7 @@ Result<GpuFencePoint> RecordingDevice::EndFrame() noexcept {
     pendingSplits_.Clear();
     pendingUpload_ = false;
     const uint64 value = ++fenceValue_;
+    staging_.AssignPending(value);
     for (Retired& entry : retired_) {
         if (entry.pending) {
             entry.pending = false;
@@ -1750,7 +1994,16 @@ void RecordingDevice::Retire(PipelineHandle pipeline) noexcept {
 }
 
 void RecordingDevice::Retire(SwapChainHandle swapChain) noexcept {
-    if (!ownership_.Check() || !swapChains_.TryRemove(swapChain.slot)) {
+    if (!ownership_.Check()) {
+        return;
+    }
+
+    if (SwapChainState* state = swapChains_.Find(swapChain.slot)) {
+        state->mode = graphics::SwapChainPresentMode::Direct;
+        (void)RebuildPacedPair(*state);
+    }
+
+    if (!swapChains_.TryRemove(swapChain.slot)) {
         return;
     }
 
@@ -1774,6 +2027,12 @@ void RecordingDevice::ReclaimCompleted() noexcept {
             (void)removed;
             ++reclaimed_;
         }
+    }
+
+    if (completeAfterReclaim_ != 0) {
+        const uint64 value = completeAfterReclaim_;
+        completeAfterReclaim_ = 0;
+        Complete(value);
     }
 }
 

@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <RenderData/PostSettings.h>
+#include <Renderer/UpscalerVersion.h>
 
 // 외부 temporal 업스케일러 고르기다(Docs/Design/Renderer 50.5절 UP1 — D1·D2). view의
 // PostSettings와 장치에서의 쓸 수 있음으로 이번 프레임 방식을 정하고, 품질 모드의 화면 비율을
@@ -46,6 +47,7 @@ struct TemporalUpscalerAvailabilityEntry {
     bool needsPreTranslucencyColor = false;
     bool composesSeparateTranslucency = false;
     bool distortsLens = false;
+    UpscalerVersion version;
 };
 
 // 방식마다의 쓸 수 있음이다(Builtin 칸은 쓰지 않는다).
@@ -62,10 +64,6 @@ struct TemporalUpscalerResolution {
 // view가 먼저 원하는 방식이다(54.0절 TSD3): 고른 외부 방식, 없으면 AA가 TemporalSuperResolution일
 // 때 SuperResolution, 그 밖은 Builtin이다. temporal AA가 아니면 Builtin이다.
 ROCKS_RENDERER_API TemporalUpscalerMethod WantedTemporalUpscaler(const PostSettings& post) noexcept;
-
-// jitter·내장 TAA가 upsampling 판인가다(50.5절 3): temporalUpsampling이거나, 외부 방식을 골랐거나,
-// AA가 TemporalSuperResolution이다.
-ROCKS_RENDERER_API bool UsesTemporalUpsampling(const PostSettings& post) noexcept;
 
 // DOF 뒤 별도 반투명을 렌더러가 합성하지 않고 이 방식에 넘기는가다(54.3절 TS3): 그 방식이
 // composesSeparateTranslucency이고 view가 1표본이다(MSAA view는 표본마다 합성한 뒤 resolve한다).

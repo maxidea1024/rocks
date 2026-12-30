@@ -51,6 +51,7 @@ struct ReplicationTypes {
     TypeRegistrationToken modelChildToken{}; // ReplicatedModelChild
     // 등록했지만 표에는 없다. 복제 필드를 더하지 않은 ReplicatedLinksChild다.
     TypeRegistrationToken linksChildToken{};
+    TypeRegistrationToken rpcChildToken{}; // RpcModelChild
     NetSchemaCache schemas;
     NetSchemaTable table;
 };
@@ -121,7 +122,11 @@ public:
     Result<void> FinishSubobject(NetObjectId id, ObjectHandle root,
                                  ObjectHandle object) noexcept override;
     void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
-    void Detach(NetObjectId id, ObjectHandle root) noexcept override;
+    void Detach(NetObjectId id, ObjectHandle root, bool keepsParts) noexcept override;
+    void DropKeptParts(ObjectHandle root) noexcept override;
+    bool HasStarted() const noexcept override {
+        return started;
+    }
     ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept override;
     Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
                       Span<ObjectHandle> parts) noexcept override;
@@ -130,6 +135,10 @@ public:
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
     NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept override;
+    bool WaitsToStart(ObjectHandle, ObjectHandle) const noexcept override {
+        return playing ? startSuspended : waitsToStart;
+    }
+
     NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept override;
     bool Place(NetObjectId id, ObjectHandle root) noexcept override;
     bool Hold(NetObjectId id, ObjectHandle root) noexcept override;
@@ -209,6 +218,9 @@ public:
     NetFieldMask lost{};
     // 거짓이면 모든 객체가 아직 시작 전이다.
     bool playing = true;
+    // 시작 전인 것이 곧 시작할 것인지다.
+    bool startSuspended = false; // 시작했지만 시작 함수가 끝나지 않았다
+    bool waitsToStart = true;
     uint32 spawned = 0;
     uint32 finished = 0;
     uint32 destroyed = 0;
@@ -221,6 +233,9 @@ public:
     uint32 subobjectsFinished = 0;
     uint32 subobjectsDestroyed = 0;
     uint32 detached = 0;
+    uint32 detachedWithCalls = 0; // keepsParts인 것
+    uint32 keptPartsDropped = 0;  // DropKeptParts의 수다
+    bool started = true;          // HasStarted의 답이다
     uint32 bound = 0;
     uint32 unbound = 0;
     uint64 lastPartsHash = 0;
@@ -282,6 +297,8 @@ struct ServerSide {
 
     // mayFail이면 메모리가 없어 실패해도 된다. 다음 패스가 이어서 한다.
     void Pass(bool mayFail = false) noexcept;
+    // BeginPass를 스스로 부른 시험이 뒤에 부른다.
+    void Judge() noexcept;
     // setter가 없는 필드를 쓴 뒤에 부른다.
     void Mark(ObjectHandle object, StringView field) noexcept;
     Guid FieldId(ObjectHandle object, StringView field) noexcept;
@@ -293,6 +310,9 @@ struct ServerSide {
     ObjectAccessContext access;
     NetServerReplication replication;
     uint32 tick = 0;
+    // 패스 사이의 시간이다. 100이면 모든 패스가 전체 판정을 한다.
+    double tickMs = 100.0;
+    double nowMs = 0.0;
 };
 
 struct ClientSide {

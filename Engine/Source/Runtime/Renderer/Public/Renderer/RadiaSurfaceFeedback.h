@@ -24,6 +24,7 @@
 //   ... // 판을 읽은 뒤
 //   (void)pages.Count(bytes, surfaceCache);
 //   for (const RadiaFeedbackPage& page : pages.Pages()) { ... }
+//   for (const uint32 page : pages.ReadPages()) { surfaceCache.MarkRead(page, frame); }
 namespace rocks::render {
 
 class RadiaSurfaceCache;
@@ -68,21 +69,31 @@ struct RadiaFeedbackPage {
 class ROCKS_RENDERER_API RadiaFeedbackPages {
 public:
     explicit RadiaFeedbackPages(Allocator& allocator) noexcept
-        : pages_(allocator), pageOfKey_(allocator) {
+        : pages_(allocator), reads_(allocator), pageOfKey_(allocator) {
     }
 
-    // 자리가 있는 카드의, 늘 있는 단계보다 고운 페이지만 센다. 순서는 처음 나온 순서다. 오류: 할당
-    // 실패(목록이 빈다).
+    // 자리가 있는 카드의, 늘 있는 단계보다 고운 페이지만 센다. 순서는 처음 나온 순서다. 칸마다
+    // 실제로 읽은 페이지도 모은다. 오류: 할당 실패(두 목록이 빈다).
     Result<void> Count(Span<const uint8> board, const RadiaSurfaceCache& cache) noexcept;
 
     Span<const RadiaFeedbackPage> Pages() const noexcept {
         return pages_.View();
     }
 
+    // 칸의 위치에서 셰이더가 읽은 고해상도 페이지의 페이지 표 번호다. 원한 단계와 다를 수 있고,
+    // 같은 번호가 여러 번 나올 수 있다. 늘 있는 페이지는 없다.
+    Span<const uint32> ReadPages() const noexcept {
+        return reads_.View();
+    }
+
 private:
+    void Clear() noexcept;
+    Result<void> AddRead(const RadiaFeedbackElement& element,
+                         const RadiaSurfaceCache& cache) noexcept;
     Result<void> Add(const RadiaFeedbackPage& page) noexcept;
 
     Array<RadiaFeedbackPage> pages_;
+    Array<uint32> reads_;
     HashMap<uint64, uint32> pageOfKey_;
 };
 

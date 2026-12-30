@@ -25,6 +25,13 @@ Start와 Shutdown은 scheduler 생성 스레드 전용이다. 다른 스레드�
 
 기본 worker 수는 1, 최대 동시 보유 작업 수는 256, 작업당 의존성 한도는 16이다. 설정 범위는 worker 1–64, 보유 작업 1–65,536, 의존성 0–64이다. 용량은 pending·running·capture cleanup 중인 작업과 아직 할당을 마치지 않은 제출 예약의 합으로 적용한다. 보존한 완료 handle 수는 이 실행 용량과 별개이며, 사용자가 반환하기 전까지 결과 storage를 유지한다.
 
+용량이 차면 Submit은 `CapacityExceeded`다. `WorkerSubmitOptions::queueBeyondLimit`가 참인 제출은 용량과 상관없이 받는다. 언제 다시 내야 하는지 알 수 없는 쪽이 쓴다. IO 완료 스레드에는 다시 부를 프레임도, 기다릴 자기 작업도 없다(에셋 로더의 worker — AssetSystem 20.6절 8).
+- 넘어서 받은 작업도 `inFlight`에 센다. 그래서 넘은 만큼 끝날 때까지 보통 제출은 계속 거부된다.
+- 취소, 회수, 의존, 종료의 규칙은 다른 작업과 같다. Drain은 모두 돌리고 Cancel은 모두 취소한다.
+- 수에는 한도가 없다. 한꺼번에 낼 수는 내는 쪽이 정한다. 지금 넘은 수는 `WorkerSchedulerStats::beyondLimit`이다.
+
+worker는 실행할 수 있는 작업 가운데 먼저 받은 것을 고른다. 받은 작업은 순서대로 이은 목록 하나에 있다. 빈 칸을 찾아 넣는 배열을 쓰면 앞 칸이 계속 다시 차는 동안 뒤 칸의 작업이 밀린다.
+
 Submit은 caller Function을 이동하기 전에 입력 검증, 용량 예약, dependency 보존, record 할당을 완료한다. OOM·용량 초과·종료·잘못된 dependency로 거부하면 caller Function 소유권을 그대로 유지한다. 제출 예약 도중 Shutdown이 시작된 경우 신규 승인을 거부하고 준비한 storage와 보존분을 정리한다. worker는 모든 제출 예약 정리가 끝나야 종료할 수 있다.
 
 dependency는 같은 scheduler의 같은 Start 세대에 이미 발급된 handle만 허용한다. 새 작업에서 기존 작업으로만 간선을 추가하므로 순환을 생성할 수 없다. 중복·invalid dependency는 `InvalidArgument`, 다른 scheduler·이전 Start 세대의 dependency는 `WrongContext`이다. 모든 dependency 성공 뒤에 body를 실행하며, dependency 실패·취소는 body 실행 없이 `DependencyFailed`로 전파한다. 완료 handle을 다음 Start의 dependency로 재사용할 수는 없지만 그 완료 결과 조회는 계속 가능하다.
@@ -57,7 +64,7 @@ Drain은 신규 제출을 닫고 수락한 작업을 완료한다. Cancel은 pen
 
 현재 구현은 mutex와 선형 ready 탐색을 이용한다. 우선순위, work stealing, lock-free 큐, job affinity, fiber 대기, 성능 우위는 이 단계의 제공 범위가 아니다. `InlineExecutor`의 기존 owner-thread handle 계약도 변경하지 않는다.
 
-`Core/Source/Runtime/Task/Tests/WorkerSchedulerTests.cpp`의 초기 10개 사례는 8개 실제 worker 동시 실행, 8개 외부 producer의 제출 경합, fan-in과 실패 전파, pending·running 취소, 큐 제한·OOM 시 Function 보존, Start의 세 할당 지점 실패, 실제 두 thread 시작 이후 세 번째 시작 실패, capture 정리 중 재진입, 이전 세대 dependency 거부, 100회 재시작, scheduler 밖의 handle 수명, 제출 예약과 Shutdown 경합을 포함한다. 이 기록은 구현 및 사례 정의이며, 실제 실행 판정은 통합 빌드 보고서에서 별도로 확정한다.
+`Core/Source/Runtime/Task/Tests/WorkerSchedulerTests.cpp`의 초기 10개 사례는 8개 실제 worker 동시 실행, 8개 외부 producer의 제출 경합, fan-in과 실패 전파, pending·running 취소, 큐 제한·OOM 시 Function 보존, Start의 두 할당 지점 실패, 실제 두 thread 시작 이후 세 번째 시작 실패, capture 정리 중 재진입, 이전 세대 dependency 거부, 100회 재시작, scheduler 밖의 handle 수명, 제출 예약과 Shutdown 경합을 포함한다. 이 기록은 구현 및 사례 정의이며, 실제 실행 판정은 통합 빌드 보고서에서 별도로 확정한다.
 
 외부 이벤트 시험 6개: 다른 스레드의 Trigger가 의존 작업을 풀고 재완료는 false, Fail·취소 요청·Trigger 없는 소멸·회수가 의존 작업을 DependencyFailed로 만듦, Drain이 아무도 완료하지 않는 이벤트를 취소·이벤트의 maxInFlight 사용·시작 전·종료 뒤 생성 거부·이전 세대 dependency 거부, AsyncIo 완료 규칙·즉시 제출 실패·문맥 할당 실패, Drain이 실행 중인 작업의 Trigger를 기다림·Cancel은 바로 취소, Pending 이벤트 위 이동 대입·이벤트 생성 OOM. 압축 쪽 통합 시험(`Compression_AsyncDecompressAfterAsyncFileRead`)은 실제 파일을 AsyncReadFile로 읽고 그 완료에 의존한 해제가 원본을 돌려주는지(40회 반복하며 객체를 바로 소멸), 짧은 읽기에서 해제가 실행되지 않는지 확인한다.
 

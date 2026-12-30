@@ -146,6 +146,8 @@ TEST(TerrainScriptBrushPanel_RowsShowBrushes) {
     ScriptBrushTypes types(env);
     BrushPanelScene scene(env);
     REQUIRE(scene.StartPanel(env, types));
+    // 고른 클래스가 없으면 brush를 놓을 수 없는 layer를 고를 때 패널이 줄을 새로 짓는다.
+    REQUIRE(scene.PickClass(ObjectTypeIdOf<TestTerrainBrush>()) && scene.ShowLists());
     CHECK((scene.ShowsBrushes({})));
     CHECK(scene.Notices(
         BrushNotice::List,
@@ -377,6 +379,8 @@ TEST(TerrainScriptBrushPanel_AssignsFromMenu) {
     ScriptBrushTypes types(env);
     BrushPanelScene scene(env);
     REQUIRE(scene.StartPanel(env, types));
+    // 고른 클래스가 없으면 brush를 놓을 수 없는 layer를 고를 때 패널이 줄을 새로 짓는다.
+    REQUIRE(scene.PickClass(ObjectTypeIdOf<TestTerrainBrush>()) && scene.ShowLists());
     TerrainEditMode& mode = *scene.Mode();
     const Guid base = mode.EditLayer();
     const Guid upper = scene.AddLayer();

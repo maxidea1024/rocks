@@ -247,7 +247,7 @@ Result<SwapChainHandle> MetalDevice::CreateSwapChain(const SwapChainDesc& desc) 
 
     platform::LockGuard lock(gate_);
     if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
-        !IsValidSwapChainColorSpace(desc.colorSpace)) {
+        !IsValidSwapChainColorSpace(desc.colorSpace) || !IsValidSwapChainBufferCount(desc.bufferCount)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -562,7 +562,8 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
     const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
-    const bool empty = !TakesInitialPixels(desc.usage);
+    // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
+    const bool empty = TextureStartsEmpty(desc);
     const PixelFormatInfo& info = GetPixelFormatInfo(desc.format);
     const bool depth =
         info.kind == PixelFormatKind::Depth || info.kind == PixelFormatKind::DepthStencil;

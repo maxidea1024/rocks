@@ -3,6 +3,8 @@
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <ContentHashing/ContentHasher.h>
 
+#include "FindWholeResidentTextures.h"
+
 // 머티리얼 IR 모듈 만들기다(Docs/Design/MaterialSystem 6.5·6.6·6.8절).
 namespace rocks::material {
 
@@ -466,6 +468,22 @@ Result<void> BuildIrModule(const IrBuilder& builder, Span<const IrResult> result
         }
 
         value.immediate[0] = customRemap[index];
+    }
+
+    // 상주한 mip만으로는 옳게 읽을 수 없는 slot이다(TextureStreaming 5.8.1절). 값과 Custom 원문에서
+    // 정해지므로 hash에 따로 섞지 않는다.
+    Array<WholeResidentTexture> wholeResident(out.values_.GetAllocator());
+    if (auto found = FindWholeResidentTextures(out, wholeResident); !found) {
+        return FailBuild(out, Move(found));
+    }
+
+    for (const WholeResidentTexture& found : wholeResident) {
+        for (usize index = 0; index < out.textures_.Size(); ++index) {
+            IrTexture& texture = out.textures_[index];
+            const bool named = found.slot == WholeResidentTexture::EverySlot || found.slot == index;
+            texture.wholeResident =
+                texture.wholeResident || (named && StreamsTextureMips(texture.kind));
+        }
     }
 
     ContentHasher hasher;

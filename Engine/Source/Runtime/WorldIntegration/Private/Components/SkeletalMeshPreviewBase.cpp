@@ -7,6 +7,9 @@
 #include "SkeletalMeshBlendPlayback.h"
 
 #include <Animation/AnimationClip.generated.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlend.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlendModeTable.h>
+#include <AnimationRuntime/Attributes/ClipAttributeEvaluation.h>
 #include <AnimationRuntime/ClipBindingWarning.h>
 #include <AnimationRuntime/ClipEvaluation.h>
 #include <AnimationRuntime/ClipPoseContext.h>
@@ -44,7 +47,8 @@ constexpr LogCategory LogSkeletalMeshPreviewBase{"WorldIntegration.SkeletalMeshP
 } // namespace skeletal_mesh_preview_base
 
 SkeletalMeshPreviewBase::SkeletalMeshPreviewBase(Allocator& allocator) noexcept
-    : clip(allocator), binding(allocator), report(allocator), curves(allocator) {
+    : clip(allocator), binding(allocator), report(allocator), curves(allocator),
+      attributes(allocator) {
 }
 
 void SkeletalMeshPreviewBase::Advance(double moveSeconds) noexcept {
@@ -77,6 +81,28 @@ Result<void> SkeletalMeshPreviewBase::AddCurves(CurveSet& inOut) noexcept {
     }
 
     return OverrideCurves(inOut, curves);
+}
+
+Result<void> SkeletalMeshPreviewBase::AddAttributes(const RequiredBones& required,
+                                                    const AnimationAttributeBlendModeTable* modes,
+                                                    AnimationAttributeSet& inOut) noexcept {
+    ROCKS_ASSERT(isBound);
+    if (auto evaluated =
+            EvaluateClipAttributes(binding, data->playback, required, seconds, attributes);
+        !evaluated) {
+        return evaluated;
+    }
+
+    if (modes != nullptr) {
+        modes->ApplyTo(attributes);
+    }
+
+    constexpr float FullWeight = 1.0f;
+    if (auto added = AccumulateAdditiveAnimationAttributes(attributes, inOut, FullWeight); !added) {
+        return added;
+    }
+
+    return inOut.TryAssign(attributes);
 }
 
 Result<void>

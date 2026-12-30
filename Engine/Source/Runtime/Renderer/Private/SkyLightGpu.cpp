@@ -1,5 +1,7 @@
 #include <Renderer/SkyLightGpu.h>
 
+#include "RecordedTextureImport.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
@@ -707,20 +709,16 @@ Result<GraphTexture> ImportSkyLightSpecifiedCubemap(const graphics::Device& devi
     const RenderHandle handle{cubemap.slot};
     if (auto texture = handles.Texture(handle); texture) {
         const auto shape = device.GetTextureSubresources(texture.Value());
-        if (shape && (shape.Value().mipLevels != mips || shape.Value().slices != CubeFaceCount)) {
+        if (shape && shape.Value().slices != CubeFaceCount) {
             Log::Error(LogRenderer,
-                       "Renderer got a specified sky cubemap declared with {Mips} mips x {Faces} "
-                       "faces but the texture has {TextureMips} x {TextureFaces}; the cubemap is "
-                       "not captured",
-                       mips, CubeFaceCount, shape.Value().mipLevels, shape.Value().slices);
+                       "Renderer got a specified sky cubemap whose texture has {TextureFaces} "
+                       "slices instead of {Faces} faces; the cubemap is not captured",
+                       shape.Value().slices, CubeFaceCount);
             return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    GraphImportOptions options;
-    options.mipLevels = mips;
-    options.slices = CubeFaceCount;
-    return graph.ImportTexture(handle, "SkyLightSpecifiedCubemap", options);
+    return ImportRecordedTexture(graph, cubemap, mips, CubeFaceCount, "SkyLightSpecifiedCubemap");
 }
 
 Result<void> AddSkyCubeDownsamplePasses(RenderGraph& graph, PipelineCache& cache,

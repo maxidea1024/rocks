@@ -23,7 +23,7 @@ internal static class Executor
         string key = action.Key(toolchainKey, inputs);
         if (store.IsCurrent(action, key, inputs))
         {
-            return Result(action, false, true, 0, "", "");
+            return Current(action);
         }
 
         // 실행 전 검사(공유 PCH 사용 검사): 위반이면 도구를 실행하지 않고 실패한다.
@@ -361,7 +361,7 @@ internal static class Executor
                 NativeCommandLine.Display(action.Tool, action.ResolveArguments(action.Outputs, Path.ChangeExtension(action.Outputs[0], ".d")));
         }
 
-        if (startFailed && NativeCommandLine.ExceedsHostLimit(action.Tool, executed))
+        if (startFailed && ResponseFile.ExceedsHostLimit(action.Tool, executed))
         {
             string reason = quoting is null
                 ? $"{Path.GetFileName(action.Tool)} has no known response file syntax"
@@ -369,11 +369,17 @@ internal static class Executor
             string size = OperatingSystem.IsWindows()
                 ? $"{ResponseFile.WindowsCommandLineLength(action.Tool, executed)} characters"
                 : $"{ResponseFile.PosixArgumentBytes(action.Tool, executed)} argument bytes";
-            return $"\nThe command line is {size} ({NativeCommandLine.LimitText(action.Tool)}) and {reason}.";
+            return $"\nThe command line is {size} ({ResponseFile.LimitText(action.Tool)}) and {reason}.";
         }
 
         return "";
     }
+
+    /// <summary>증분 검사에서 최신이라 실행하지 않은 액션의 결과다.</summary>
+    internal static NativeActionResult Current(NativeAction action) => Result(action, false, true, 0, "", "");
+
+    /// <summary>도구를 실행하지 않고 실패한 액션의 결과다(실행하지 않은 이유가 <paramref name="reason"/>이다).</summary>
+    internal static NativeActionResult NotRun(NativeAction action, string reason) => Result(action, false, false, -1, "", reason);
 
     private static NativeActionResult Result(NativeAction action, bool executed, bool succeeded,
         int exitCode, string stdout, string stderr) =>

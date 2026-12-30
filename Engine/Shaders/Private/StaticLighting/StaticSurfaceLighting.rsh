@@ -20,6 +20,9 @@
 #include "/Engine/Private/Shading/HairShading.rsh"
 #include "/Engine/Private/Shading/IndirectDiffuse.rsh"
 #include "/Engine/Shared/StaticLightingPolicy.h"
+#if !defined(RENDER_PATH_FORWARD_PLUS)
+#error "RENDER_PATH_FORWARD_PLUS must be defined by the pass that includes StaticSurfaceLighting.rsh"
+#endif
 #if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
 #include "/Engine/Private/StaticLighting/LightmapSample.rsh"
 #elif STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_VOLUME
@@ -28,9 +31,9 @@
 #error "StaticSurfaceLighting.rsh needs a static lighting policy"
 #endif
 
-// 1이면 정적 조명 정책의 화소는 동적 확산 GI를 읽지 않고 구운 간접광을 늘 유지한다(30.6.5절). GLES 형식의 텍스처 16장
-// 가운데 머티리얼 몫을 한 장 지킨다.
-#if defined(ROCKS_BACKEND_GLES)
+// 1이면 정적 조명 정책의 화소는 동적 확산 GI를 읽지 않고 구운 간접광을 늘 유지한다(30.6.5절). GLES 형식 Forward+의
+// 텍스처 16장 가운데 머티리얼 몫을 한 장 지킨다. GBuffer pass는 동적 GI를 조명 pass가 더하므로 여기서 유지하면 두 번이다.
+#if defined(ROCKS_BACKEND_GLES) && RENDER_PATH_FORWARD_PLUS
 #define STATIC_LIGHTING_IGNORES_DYNAMIC_GI 1
 #else
 #define STATIC_LIGHTING_IGNORES_DYNAMIC_GI 0

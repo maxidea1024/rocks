@@ -72,7 +72,11 @@ void SceneComponent::OnPlacementMarked(bool fromParent) noexcept {
     const bool teleported = detail::t_moveTeleport != TeleportMode::None;
     if (placementTracking_ == ActorTransformTracking::WithParent ||
         (placementTracking_ == ActorTransformTracking::Own && !fromParent)) {
-        world.MarkActorMoved(GetOwner(), teleported);
+        world.MarkActorMoved(MovedActor{.actor = GetOwner(),
+                                        .teleported = teleported,
+                                        .ownMoved = !fromParent,
+                                        .ownTeleported = teleported && !fromParent,
+                                        .isLoose = parent_.IsNull()});
     }
 
     if (TransformTracking() == ComponentTransformTracking::WithParent ||
@@ -90,7 +94,8 @@ void SceneComponent::OnPlacementMarked(bool fromParent) noexcept {
 
 void SceneComponent::MarkOwnerMoved() noexcept {
     if (placementTracking_ != ActorTransformTracking::None && HasWorld()) {
-        GetWorld().MarkActorMoved(GetOwner());
+        GetWorld().MarkActorMoved(
+            MovedActor{.actor = GetOwner(), .ownMoved = true, .isLoose = parent_.IsNull()});
     }
 }
 

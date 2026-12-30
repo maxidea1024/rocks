@@ -150,7 +150,7 @@ TEST(WorldStreamingLoadSettled_FollowsTheMode) {
     StreamingScene scene({.cells = 3});
     REQUIRE((scene.ready && scene.Frame()));
     CHECK(Settled(scene));
-    scene.world->SetStreamingMode(WorldStreamingMode::AllCells);
+    scene.world->SetStreamingMode(WorldStreamingMode::AllCellsWithoutClientOnly);
     CHECK(WaitsFor(scene, "levels"));
     scene.control.instant = false;
     REQUIRE(scene.Frame());

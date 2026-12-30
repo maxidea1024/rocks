@@ -4,6 +4,8 @@
 
 ## 11. 개정 기록
 
+- 개정 28(2026-12-28): CR40의 상세 설계를 [Control Rig](../ControlRig/README.ko.md)로 쓰고 9.6절에 링크. CR44의 상태를 BG5까지로 고쳤다.
+- 개정 27(2026-12-28): 9.6절에 CR42(MW1–MW5)와 CR44(BG1–BG3)의 구현 상태를 적었다.
 - 개정 26(2026-12-27): CR41의 IK Rig 부분을 [IK Rig](../IkRig/README.ko.md)로 쓰고 9.6절 CR41 행에 링크.
 - 개정 25(2026-12-27): CR44의 상세 설계를 [애니메이션 예산](../AnimationBudget.ko.md)으로 쓰고 9.6절 CR44 행에 링크.
 - 개정 24(2026-12-26): CR15를 CR15a(render target 에셋 — [설계](../RenderTargetTexture/README.ko.md), 지형 세션 담당)와 CR15b(추가 view, 담당 미정)로 나눴다(컴포넌트 세션과 합의).

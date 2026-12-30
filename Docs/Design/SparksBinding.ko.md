@@ -2,7 +2,7 @@
 
 이 문서는 Sparks 엔진 연동의 첫 단계 EI1(SparksEngineIntegration 3절 — 실제 엔진 선언에서 binding schema `<모듈>.sparkbind.json`을 생성하고 컴파일러가 실제 엔진 API로 타입을 검사한다)을 어떻게 만드는지 정한다. schema 파일 형식은 SL 10.2절 "binding schema 파일 형식"이 정본이고, 이 문서는 C++ 리플렉션 선언 → schema 항목의 규칙(노출 지정자·타입 대응·이름·검사)과 생성 위치·시험을 정한다. 리플렉션 지정자 목록의 정본은 구현 문서 ReflectionMetadata(지정자 표)다.
 
-- 개정 20(2026-12-28): `ScriptExtensible`을 스스로 적은 `EditorOnly` 클래스는 노출한다(B1 — 에디터 전용 Actor의 기반, [지형 18장](Terrain/18-ScriptBrushes.ko.md)의 `TerrainBrush`).
+- 개정 20(2026-12-29): `ScriptExtensible`을 스스로 적은 `EditorOnly` 클래스는 노출한다(B1 — 에디터 전용 Actor의 기반, [지형 18장](Terrain/18-ScriptBrushes.ko.md)의 `TerrainBrush`).
 - 개정 19(2026-12-28): 숨은 멤버 이름 `hiddenNames`(13절 B39–B46) — 노출되지 않은 엔진 필드와 이름이 겹치는 스크립트 필드·이벤트를 컴파일할 때 S0310으로, 대소문자만 다른 노출 멤버를 S0313으로 알린다.
 - 개정 18(2026-12-26): 함수의 컨테이너 매개변수도 값 `Array<T>`만(B14 — `Map`·`Set`·`Array<Tag>` 매개변수는 RMC2601, ScriptRuntime 27장 31.6절).
 - 개정 17(2026-12-23): 클래스 지정자 `ScriptWorldAccess`(B1 — schema `worldAccess`, World 안에만 사는 스크립트 객체의 문맥 이름)와 struct `constructible` 규칙(B3 — 스크립트가 채울 수 있는 struct).

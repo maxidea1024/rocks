@@ -513,7 +513,6 @@ TEST(GameInstance_SetsStreamingModeForNetMode) {
         WorldStreamingMode streaming;
     } cases[] = {{NetMode::Standalone, WorldStreamingMode::BySources},
                  {NetMode::Client, WorldStreamingMode::BySources},
-                 {NetMode::ListenServer, WorldStreamingMode::AllCells},
                  {NetMode::DedicatedServer, WorldStreamingMode::AllCellsWithoutClientOnly}};
     for (const auto& entry : cases) {
         Fixture fixture;

@@ -112,6 +112,8 @@ internal static class ShaderParameterGenerator
         ["rocks::shader::ShaderImageRgba16ui"] = ("rgba16ui", Base.Uint, 4),
         ["rocks::shader::ShaderImageRgba32ui"] = ("rgba32ui", Base.Uint, 4),
         ["rocks::shader::ShaderImageR8"] = ("r8", Base.Float, 1),
+        ["rocks::shader::ShaderImageR8ui"] = ("r8ui", Base.Uint, 1),
+        ["rocks::shader::ShaderImageRg16i"] = ("rg16i", Base.Int, 2),
         ["rocks::shader::ShaderImageR64ui"] = ("r64ui", Base.Uint64, 1),
     };
 
@@ -1409,6 +1411,6 @@ internal static class ShaderParameterGenerator
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
         File.WriteAllBytes(temporary, bytes);
-        File.Move(temporary, path, true);
+        FileReplace.Move(temporary, path);
     }
 }

@@ -78,6 +78,8 @@ const char* ExchangeIssueName(ExchangeIssue issue) noexcept {
         return "PathTaken";
     case ExchangeIssue::ServiceFailure:
         return "ServiceFailure";
+    case ExchangeIssue::BrokenUser:
+        return "BrokenUser";
     }
 
     return "Unknown";
@@ -90,6 +92,7 @@ ExchangeSeverity ExchangeSeverityOf(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::MissingUnrealDependency:
     case AssetDiagnosticCode::GammaMismatch:
     case AssetDiagnosticCode::UnrealNameNormalized:
+    case AssetDiagnosticCode::RigUserBroken:
         return ExchangeSeverity::Warning;
     case AssetDiagnosticCode::UnrealPathRenamed:
         return ExchangeSeverity::Info;

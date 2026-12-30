@@ -4,7 +4,7 @@
 
 | ID | 내용 | 소유 | 막는 단계 |
 |---|---|---|---|
-| FP1 | 쿠킹 패키지의 **지연 bulk entry**(패키지 로드가 읽지 않음)와 범위 읽기 handle(비압축 entry 임의 위치 읽기, 수명은 handle 참조 수). 텍스처 mip 스트리밍([텍스처 스트리밍](../TextureStreaming.ko.md) 5.4절)과 같은 기능이라 먼저 하는 쪽이 만든다 | 에셋 세션(AssetSystem 5·10·11장 개정) | FT3의 LazyLoad·Stream(Inline은 막지 않음) |
+| FP1 | 쿠킹 패키지의 **지연 bulk entry**(패키지 로드가 읽지 않음)와 범위 읽기 handle(비압축 entry 임의 위치 읽기, 수명은 handle 참조 수). 텍스처 mip 스트리밍([텍스처 스트리밍](../TextureStreaming/05-MipTransfer.ko.md) 5.4절)과 같은 기능이라 먼저 하는 쪽이 만든다 | 에셋 세션(AssetSystem 5·10·11장 개정) | FT3의 LazyLoad·Stream(Inline은 막지 않음) |
 | FP2 | 기기 프로필별 CVar 값([Config](../ConfigSystem.ko.md) CF4) | Config 세션 | 없음 — 없으면 기본값으로 동작 |
 | FP3 | culture 공급(Localization) | Localization 설계 | 없음 — culture를 인자로 주입 |
 | FP4 | RHI 기본·UiRender(UiToolkit UT2) | 렌더 세션·UI 단계 | FT6 |

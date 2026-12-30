@@ -105,6 +105,12 @@ void RadiaSurfaceCache::Touch(uint32 page, uint64 frame) noexcept {
     }
 }
 
+void RadiaSurfaceCache::MarkRead(uint32 page, uint64 frame) noexcept {
+    if (detail_.Contains(page)) {
+        pages_[page].readFrame = frame;
+    }
+}
+
 Result<void> RadiaSurfaceCache::Process(uint64 frame, Span<const RadiaPageRequest> requests,
                                         const RadiaCaptureBudget& budget) noexcept {
     captures_.Clear();
@@ -141,13 +147,8 @@ Result<void> RadiaSurfaceCache::Process(uint64 frame, Span<const RadiaPageReques
     }
 
     // 버릴 페이지를 다시 찍지 않도록 먼저 버린다.
-    for (bool evicted = true; evicted;) {
-        auto result = EvictOldest(budget.keepUnusedFrames, frame);
-        if (!result) {
-            return Result<void>::Failure(result.Error());
-        }
-
-        evicted = result.Value();
+    if (auto dropped = DropUnused(budget.keepUnusedFrames, frame); !dropped) {
+        return dropped;
     }
 
     while (recapture_.First() != LinkedIndexList::NoIndex && captures_.Size() < budget.captures) {
@@ -446,6 +447,7 @@ Result<void> RadiaSurfaceCache::MapPage(uint32 page, bool detail, uint64 frame) 
     entry.sampleLevelY = layout.levelY;
     if (detail) {
         entry.usedFrame = frame;
+        entry.readFrame = frame;
         detail_.PushBack(page);
     }
 
@@ -507,23 +509,45 @@ Result<void> RadiaSurfaceCache::AddCapture(uint32 page, RadiaLightingSource ligh
     return captures_.TryPushBack(capture);
 }
 
+Result<void> RadiaSurfaceCache::DropPage(uint32 page) noexcept {
+    const uint32 card = pages_[page].card;
+    UnmapPage(page);
+    if (auto marked = dirtyPages_.Mark(page); !marked) {
+        return marked;
+    }
+
+    return TouchCard(card);
+}
+
 Result<bool> RadiaSurfaceCache::EvictOldest(uint32 age, uint64 frame) noexcept {
     const uint32 page = detail_.First();
     if (page == LinkedIndexList::NoIndex || pages_[page].usedFrame + age > frame) {
         return Result<bool>::Success(false);
     }
 
-    const uint32 card = pages_[page].card;
-    UnmapPage(page);
-    if (auto marked = dirtyPages_.Mark(page); !marked) {
-        return Result<bool>::Failure(marked.Error());
-    }
-
-    if (auto touched = TouchCard(card); !touched) {
-        return Result<bool>::Failure(touched.Error());
+    if (auto dropped = DropPage(page); !dropped) {
+        return Result<bool>::Failure(dropped.Error());
     }
 
     return Result<bool>::Success(true);
+}
+
+Result<void> RadiaSurfaceCache::DropUnused(uint32 age, uint64 frame) noexcept {
+    // 목록은 원한 순서다. 읽고 있는 페이지는 순서를 바꾸지 않고 건너뛴다. 자리가 모자랄 때는
+    // 그것부터 버려야 한다.
+    uint32 page = detail_.First();
+    while (page != LinkedIndexList::NoIndex && pages_[page].usedFrame + age <= frame) {
+        const uint32 next = detail_.Next(page);
+        if (pages_[page].readFrame + age <= frame) {
+            if (auto dropped = DropPage(page); !dropped) {
+                return dropped;
+            }
+        }
+
+        page = next;
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> RadiaSurfaceCache::TouchCard(uint32 card) noexcept {

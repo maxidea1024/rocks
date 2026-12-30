@@ -51,7 +51,8 @@ class SandboxFonts;
 // hook 다섯을 lane 종료 단계에 잇는다(5.5절).
 //
 // 사용 예(창 모드 엔진 호스트):
-//   auto device = screen::CreateScreenDevice(allocator, screen::ScreenBackend::D3D12, false);
+//   auto device = screen::CreateScreenDevice(allocator, screen::ScreenBackend::D3D12,
+//                                            screen::ScreenValidation::Off);
 //   screen::ScreenHost host(allocator, *device.Value(), shaders::Host(),
 //                           render::RendererStartupSettingsFromCVars());
 //   host.EnableOverlay();
@@ -67,13 +68,15 @@ using namespace rocks;
 enum class ScreenBackend : uint8 {
     Auto,
     D3D12,
+    // D3D12의 소프트웨어 장치(WARP)다. 아주 느리지만 GPU가 못 하는 기능(광선 추적)도 그린다.
+    D3D12Warp,
     D3D11,
     Vulkan,
     OpenGL,
     Metal
 };
 
-// --graphics= 값(auto·d3d12·d3d11·vulkan·opengl·metal)을 푼다. 모르는 이름이면 false다.
+// --graphics= 값(auto·d3d12·d3d12-warp·d3d11·vulkan·opengl·metal)을 푼다. 모르는 이름이면 false다.
 bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept;
 
 const char* ScreenBackendName(ScreenBackend backend) noexcept;
@@ -107,11 +110,21 @@ inline constexpr char ScreenPathCutLog[] = "Camera path cut applied";
 // --camera-path 값(rotate·fast·cut·cut-reference)을 푼다. 모르는 이름이면 false다.
 bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept;
 
+// 화면 장치의 API 검증이다.
+enum class ScreenValidation : uint8 {
+    Off,
+    // API 검증 계층(`--graphics-validation`)이다.
+    Api,
+    // 검증 계층에 D3D12의 GPU 기반 검증을 더한다(`--gpu-validation`, 아주 느리다). 다른
+    // backend는 Api와 같다.
+    Gpu
+};
+
 // 장치를 만든다(Auto는 위 순서로 시도). 실패는 Warning(생성 보고의 단계·원인)과 그 오류다.
 // vulkanExtensions는 플러그인이 요청한 Vulkan 확장(호스트 서비스 — Renderer 50.7절 UP3a2, null이면
 // 없음)이다.
 Result<UniquePtr<graphics::Device>>
-CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+CreateScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidation validation,
                    const graphics::VulkanExtensionRequests* vulkanExtensions = nullptr) noexcept;
 
 // order(쿠킹 매니페스트의 graphicsBackends 순서 — ShaderSystem 16.1절 SSD48, 미리보기 backend는
@@ -119,7 +132,7 @@ CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
 // 장치를 만든다. Metal 등 이 실행 파일이 만들지 않는 backend는 건너뛴다. 모두 실패하면 마지막 오류
 // (없으면 Unsupported)다.
 Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(
-    Allocator& allocator, Span<const graphics::Backend> order, bool validation,
+    Allocator& allocator, Span<const graphics::Backend> order, ScreenValidation validation,
     const graphics::VulkanExtensionRequests* vulkanExtensions = nullptr) noexcept;
 
 // 엔진 셰이더를 열 원천(쿠킹 라이브러리 원천이나 공급자)이 있는가. 없으면(Release·Android) 렌더
@@ -134,9 +147,6 @@ struct ScreenView {
     // view 회전 행렬식이 음수인가(거울 view — 모든 컬을 뒤집는다).
     bool mirrored = false;
 };
-
-// near 평면 거리다(cm, UE BaseEngine.ini NearClipPlane 10 — 무한 원평면 reversed-Z).
-inline constexpr double ScreenNearPlane = 10.0;
 
 // 카메라 결과와 화면 크기로 view를 만든다. 실패: 크기 0·FOV 범위 밖 InvalidArgument.
 Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32 height) noexcept;
@@ -237,8 +247,19 @@ public:
         return contentFrames_;
     }
 
+    // 장면 시계를 다시 0부터 센다. 다음에 내용이 다 준비된 프레임이 첫 프레임이고, 그 프레임은
+    // 노출과 시간 이력도 새로 시작한다. 준비된 뒤 설정을 바꿨다가 되돌린 화면을 처음부터 그
+    // 설정이던 화면과 견줄 때 쓴다. 프레임 번호가 다르면 그림자와 반사의 표본 자리가 다르다.
+    void RestartSceneClock() noexcept;
+
+    // 장면이 쓰는 텍스처 캐시다. 장면을 그리지 않는 실행이면 null이다.
+    TextureRenderCache* TextureCache() const noexcept {
+        return cache_;
+    }
+
     // world의 장면이 아직 기다리는 것이 있는지다: 메시·머티리얼·텍스처의 로드와 업로드, 보내지 않은
-    // 인스턴스, 올라오는 구운 조명. 마지막으로 제출한 프레임의 값이다. 장면이 없으면 참이다.
+    // 인스턴스, 올라오는 구운 조명, 올리거나 내리는 중인 텍스처의 mip. 마지막으로 제출한 프레임의
+    // 값이다. 장면이 없으면 참이다.
     bool IsSceneLoading(World& world) const noexcept;
 
     // 렌더 lane을 시작하고 창 표면(스왑체인)을 만든다. 창 표면 생성은 lane 시작(엔진 셰이더
@@ -269,6 +290,23 @@ public:
     // 수직 동기화를 바꾼다. 창 표면을 다시 만든다(지금까지 낸 프레임이 끝나기를 기다린다). Start
     // 전이거나 표면이 없으면 다음에 만드는 표면부터 적용된다.
     void SetVerticalSync(bool enabled) noexcept;
+
+    // 창의 버퍼가 셋인가다(기본 참, 거짓이면 둘이다). Vulkan은 이 값과 상관없이 셋을 요청한다.
+    bool TripleBuffer() const noexcept {
+        return tripleBuffer_;
+    }
+
+    // 버퍼 수를 바꾼다. 창 표면을 다시 만드는 규칙은 SetVerticalSync와 같다.
+    void SetTripleBuffer(bool enabled) noexcept;
+
+    // GPU가 아직 끝내지 않은 프레임을 몇 개까지 두는가다(기본 2).
+    uint32 FramesInFlight() const noexcept {
+        return framesInFlight_;
+    }
+
+    // 그 수를 2나 3으로 바꾼다. 다음 프레임부터 적용되고 창 표면은 그대로다. 범위 밖이면 가까운
+    // 값으로 맞춘다.
+    void SetFramesInFlight(uint32 count) noexcept;
 
     // 마지막으로 낸 프레임에서 장면을 그린 크기다. 장면이 없었으면 0이다.
     IntVec2 SceneRenderSize() const noexcept {
@@ -398,6 +436,9 @@ public:
     // 호스트 입력으로 표시를 바꾼다(숫자 0 장면, 1–6 엔진 절차 텍스처, `,`·`.`·패드 D-pad 좌우
     // 목록 이전·다음, `[`·`]`·패드 어깨 버튼 층, `-`·`=` mip, F1 상태 패널 켜고 끄기).
     void HandleInspectorInput(const input::InputState& input) noexcept;
+    // 이번 프레임의 입력이 표시 목록을 앞뒤로 넘기는가다(쉼표·마침표, 첫 게임패드의 좌우 방향
+    // 단추).
+    static bool IsInspectorStep(const input::InputState& input) noexcept;
 
     // 다음 프레임부터 장면을 그리는 view의 종류다. editorView면 편집 view라 편집 표시(고른 물체,
     // 지형의 편집 표시)가 보인다(Docs/Design/Renderer 39.5b절). mode는 편집 보기 모드다(42절).
@@ -452,7 +493,7 @@ public:
     }
 
     // 장치다(업로드 검사의 능력 값 — Start 뒤 렌더 lane이 소유하므로 게임 lane은 능력 질의만 한다).
-    const graphics::Device& Device() const noexcept {
+    graphics::Device& Device() noexcept {
         return device_;
     }
 
@@ -619,6 +660,8 @@ private:
     uint32 captureSlot_ = 0;
     IntVec2 sceneRenderSize_{};
     bool verticalSync_ = graphics::SwapChainDesc{}.vsync;
+    bool tripleBuffer_ = true;
+    uint32 framesInFlight_ = render::DefaultFrameSlots;
     uint32 width_ = 0;
     uint32 height_ = 0;
     uint64 submitted_ = 0;

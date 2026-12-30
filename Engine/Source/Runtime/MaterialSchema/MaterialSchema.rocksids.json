@@ -1368,6 +1368,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::MaterialArtifact::textureSampleFactors",
+      "id": "d9d58a5338cb4bd085ece17edf8b0f49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialArtifact::textureSamples",
+      "id": "7e1e62e7ce054e158e3e190261e9c221",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::MaterialArtifact::textures",
       "id": "62cf283cce6d4577b63800d27e4a2fdf",
       "aliases": [],
@@ -1795,24 +1809,94 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::MaterialTextureSample::factorCount",
+      "id": "483d90131f69459abbce29384220ca6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTextureSample::firstFactor",
+      "id": "67627e6bb793437cb15a44994e9850c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTextureSample::kind",
+      "id": "32367cebb6c34764b9db5ea29bddd15b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTextureSample::slopes",
+      "id": "24181f8f665e451ea2a5534661bb247c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTextureSample::texture",
+      "id": "a8fd5dacdeb542d594cc62bffe03121c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTextureSample::uvChannel",
+      "id": "20df86a013f548ed947f348cf3dcff91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTextureSampleFactor::component",
+      "id": "f58ef91f50c5437dbf19bc4128b81464",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTextureSampleFactor::divides",
+      "id": "0a4ba88193de4883b3faa2bbe001f5c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTextureSampleFactor::parameter",
+      "id": "70838dbb18044eb6b7b472bb6ad3c388",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTextureSampleFactor::row",
+      "id": "7520bbde927441b0b9d574ed749ded70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::MaterialTextureSamplingScale::samplingScale",
       "id": "948d16d7a3684b72a3d4a879bf3ab6b7",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::material::MaterialTextureSamplingScale::textureSlot",
       "id": "4c63eddd168e493a90e3f2409f116510",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::material::MaterialTextureSamplingScale::uvChannel",
       "id": "58aadf9ac82845248ac2e59ec8ce25e9",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -5974,10 +6058,31 @@
     },
     {
       "kind": "type",
+      "name": "rocks::material::MaterialTextureSample",
+      "id": "f7f05c886748440783f6ddb358e8b8b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::material::MaterialTextureSampleFactor",
+      "id": "d2e7c8b8ca0a45afa9988cde16aa22ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::material::MaterialTextureSampleKind",
+      "id": "923a87e97a63420b8a0c4f4b96a0043e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::material::MaterialTextureSamplingScale",
       "id": "2c3b25a5e7724497a37eacda9f9972bf",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "type",

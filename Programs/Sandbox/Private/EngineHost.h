@@ -100,7 +100,7 @@ struct EngineHostOptions {
     rocks::uint64 showcaseTourStart = 0;
     // 공중 항모 데모의 투어가 시작 단추를 기다린다(`--showcase-wait-start`).
     bool showcaseWaitStart = false;
-    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–6)으로 연 채 시작한다(`--graphics-menu <1-6>` —
+    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–10)으로 연 채 시작한다(`--graphics-menu <1-10>` —
     // capture에도 보인다). 0이면 닫힌 채다.
     rocks::uint32 graphicsMenu = 0;
     // 그래픽스 옵션의 값을 하나씩 적용해 보고 끝낸다(`--graphics-options-check` —
@@ -161,8 +161,8 @@ struct EngineHostOptions {
     // 창 모드의 렌더 경로다(Docs/Design/RenderBase 18.5절 1항, `--graphics=`·`--no-render`).
     bool render = true;
     screen::ScreenBackend graphics = screen::ScreenBackend::Auto;
-    // API 검증 계층을 켠다(`--graphics-validation`).
-    bool graphicsValidation = false;
+    // API 검증 계층이다(`--graphics-validation`, `--gpu-validation`).
+    screen::ScreenValidation graphicsValidation = screen::ScreenValidation::Off;
     // 창 모드의 시작 화면(스플래시)을 띄우지 않는다(`--no-splash`, Docs/Design/SplashScreen 4절).
     bool noSplash = false;
     // 창을 화면에 띄우지 않는다(`--hidden-window` — 그리기·capture는 그대로 돌고 시작 화면도 없다).
@@ -216,6 +216,14 @@ struct EngineHostOptions {
     // captureAfterSceneReady가 있어야 한다(Main이 확인한다). 셀을 내리거나 올리지 못하면 실행
     // 실패(1)다.
     StreamingCellsView streamingCells = StreamingCellsView::None;
+    // 0이 아니면 장면이 준비된 뒤 텍스처 스트리밍의 mip을 이만큼 내렸다가 다시 올리고, 그때부터 K
+    // 프레임 뒤에 capture한다(`--texture-streaming-lower` — Docs/Design/TextureStreaming 5.9.2절).
+    // captureAfterSceneReady가 있어야 하고 streamingCells와 같이 쓰지 않는다(Main이 확인한다).
+    rocks::uint64 textureStreamingLower = 0;
+    // null이 아니면 찍은 프레임의 텍스처마다 mip 수를 이 파일에 쓴다(`--texture-streaming-report` —
+    // TextureStreamingCapture::WriteReport). 그 프레임에 스트리밍이 가라앉아 있지 않으면 실행
+    // 실패(1)다. captureAfterSceneReady가 있어야 한다.
+    const char* textureStreamingReport = nullptr;
     // 볼륨 라이트맵의 표본을 구로 보인다(`--volume-lightmap-samples` —
     // Docs/Design/Ignis 14.17.7절). 볼륨은 장면이 준비된 뒤에도 올라올 수 있으므로,
     // captureAfterSceneReady와 함께 쓰면 장면이 기다리는 것이 없을 때부터 K를 센다.

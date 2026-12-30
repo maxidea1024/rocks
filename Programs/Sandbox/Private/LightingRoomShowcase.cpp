@@ -108,9 +108,10 @@ rocks::Result<void> SpawnMeshes(rocks::World& world, const rocks::AssetManager& 
     }
 
     for (const LightingRoomPlace& place : LightingRoomPlaces) {
-        auto root = sky_carrier::SpawnPart(world, meshes[place.mesh],
-                                           Placed(rocks::Vec3d(place.x, place.y, place.z),
-                                                  rocks::Rotator<double>(0.0, place.yaw, 0.0)));
+        auto root =
+            sky_carrier::SpawnFixedPart(world, meshes[place.mesh],
+                                        Placed(rocks::Vec3d(place.x, place.y, place.z),
+                                               rocks::Rotator<double>(0.0, place.yaw, 0.0)));
         if (!root) {
             return Fail(root.Error());
         }

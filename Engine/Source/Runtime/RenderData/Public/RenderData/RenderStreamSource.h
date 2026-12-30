@@ -8,11 +8,12 @@
 // 렌더러가 스트리밍하는 에셋 byte를 읽는 경계다(Docs/Design/Renderer 48.9절 1, 37.5b절 RDD12).
 // 렌더러는 AssetRuntime에 의존하지 않으므로 추상 소스로 읽는다. 다리 층이 에셋
 // bulk(StreamedBulk)로, 시험과 도구는 메모리로 구현한다. sparse volume texture(part = 프레임)와
-// 메시 거리장(part = mip)이 쓴다.
+// 메시 거리장(part = mip), 텍스처 스트리밍(part = mip)이 쓴다.
 //
 // 사용 예(다리 층 소스):
 //   class BulkSource final : public render::RenderStreamSource {
-//       Result<void> Read(render::RenderStreamRead& read, bool critical) noexcept override {
+//       Result<void> Read(render::RenderStreamRead& read,
+//                         render::RenderStreamPriority priority) noexcept override {
 //           ... 끝나면 read.complete(read, error)
 //       }
 //       void Cancel(render::RenderStreamRead& read) noexcept override { ... }
@@ -20,6 +21,16 @@
 //   };
 //   add.desc.streamSource = &source;   // 렌더러가 OnRendererReleased를 부를 때까지 산다
 namespace rocks::render {
+
+// 읽기가 얼마나 급한지다. 같은 저장소를 쓰는 다른 읽기(소리, 레벨)와도 이 순서로 겨룬다.
+enum class RenderStreamPriority : uint8 {
+    // 늦어도 화면이 조금 흐릴 뿐이거나, 아직 보이지 않는다.
+    Low,
+    // 지금 보이는데 많이 모자란다. 끊기면 바로 드러나는 소리보다는 뒤다.
+    Normal,
+    // 부른 쪽이 끝날 때까지 기다린다.
+    Critical
+};
 
 // 읽기 하나다. 렌더러가 만들고 complete가 불릴 때까지 산다(주소가 바뀌지 않는다).
 struct RenderStreamRead {
@@ -38,15 +49,17 @@ struct RenderStreamRead {
     void* sourceState = nullptr;
 };
 
-// byte 소스다(스레드 안전 — Read·Cancel은 렌더 lane, complete는 아무 스레드).
+// byte 소스다(스레드 안전 — complete는 아무 스레드). Read·Cancel·OnRendererReleased를 부르는
+// 스레드는 쓰는 쪽이 정한다: 렌더러의 스트리밍(sparse volume, 거리장)은 렌더 lane, 텍스처 전송
+// (streaming::MipTransferQueue)은 게임 lane이다. 한 소스는 한쪽만 쓴다.
 //
 // 수명: 렌더러에 넘긴 소스(추가가 거부된 경우 포함)는 렌더러가 OnRendererReleased를 부를 때까지
-// 살아야 한다. 렌더러는 자원이 제거되고 진행 읽기가 모두 complete된 뒤 렌더 lane에서 한 번 부른다.
+// 살아야 한다. 렌더러는 자원이 제거되고 진행 읽기가 모두 complete된 뒤 위의 스레드에서 한 번
+// 부른다.
 class RenderStreamSource {
 public:
-    // 읽기를 시작한다. critical은 기다리는 요청이다(IO 우선순위를 높인다). 즉시 실패는 그 오류이고
-    // complete를 부르지 않는다.
-    virtual Result<void> Read(RenderStreamRead& read, bool critical) noexcept = 0;
+    // 읽기를 시작한다. 즉시 실패는 그 오류이고 complete를 부르지 않는다.
+    virtual Result<void> Read(RenderStreamRead& read, RenderStreamPriority priority) noexcept = 0;
 
     // 진행 중 읽기의 취소를 요청한다(최선 노력 — complete는 Cancelled 또는 원래 결과로 한 번이고,
     // 아직 IO를 내지 않은 읽기면 이 호출 안에서 부를 수 있다 — StreamedBulk 취소). 렌더러는

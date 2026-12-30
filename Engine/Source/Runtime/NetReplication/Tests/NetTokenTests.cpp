@@ -243,5 +243,61 @@ TEST(NetToken_NumbersStayUntilTheTableIsCleared) {
            NetToken::Of(NetTokenKind::Asset, Guid{}).kind == NetTokenKind::None));
 }
 
+// 클라이언트가 보내는 방향이다. 번호가 없고, 모르는 이름을 이름 표에 넣지 않는다.
+TEST(NetToken_LiteralsRoundTrip) {
+    Peer peer;
+    const auto name = peer.names.TryIntern("Sword");
+    REQUIRE(name);
+    const NetToken tokens[] = {
+        NetToken{},
+        NetToken::Of(name.Value()),
+        NetToken::Of(NetTokenKind::Asset, Guid{1, 2}),
+        NetToken::Of(NetTokenKind::Class, Guid{3, 4}),
+        NetToken::Of(NetPlacedName{.entity = Guid{5, 6}, .index = 7, .layout = 8}),
+    };
+    for (const NetToken& token : tokens) {
+        Bits bits;
+        const bool named = token.kind == NetTokenKind::Name;
+        WriteLiteralToken(bits.writer, token, named ? StringView("Sword") : StringView());
+        const NetTokenKind kind =
+            token.kind == NetTokenKind::None ? NetTokenKind::Asset : token.kind;
+        NetBitReader reader(bits.writer.View());
+        const auto read = ReadLiteralToken(reader, kind, &peer.names);
+        REQUIRE(read);
+        CHECK((!reader.HasFailed() && reader.BitPosition() == bits.writer.BitPosition()));
+        CHECK((read.Value().token == token && !read.Value().unknown));
+        // 잘린 것은 틀린 것이다.
+        for (usize size = 0; size < bits.writer.View().Size(); ++size) {
+            NetBitReader cut(Span<const uint8>(bits.bytes, size));
+            const auto broken = ReadLiteralToken(cut, kind, &peer.names);
+            CHECK((!broken || cut.HasFailed()));
+        }
+    }
+}
+
+TEST(NetToken_LiteralsDoNotAddNames) {
+    Peer peer;
+    const uint64 before = peer.names.Stats().entryCount;
+    for (const bool withNames : {true, false}) {
+        Bits bits;
+        bits.Form(NetTokenForm::Literal).Text("NeverSeen");
+        NetBitReader reader(bits.writer.View());
+        const auto read =
+            ReadLiteralToken(reader, NetTokenKind::Name, withNames ? &peer.names : nullptr);
+        REQUIRE(read);
+        CHECK((!reader.HasFailed() && read.Value().unknown));
+        CHECK(read.Value().token.kind == NetTokenKind::None);
+        CHECK(reader.BitPosition() == bits.writer.BitPosition());
+    }
+
+    CHECK(peer.names.Stats().entryCount == before);
+    for (const NetTokenForm form : {NetTokenForm::Known, NetTokenForm::Define}) {
+        Bits bits;
+        bits.Form(form).Number(1).Text("NeverSeen");
+        NetBitReader reader(bits.writer.View());
+        CHECK((ReadLiteralToken(reader, NetTokenKind::Name, &peer.names) && reader.HasFailed()));
+    }
+}
+
 } // namespace net_token_tests_file
 } // namespace rocks::net::test

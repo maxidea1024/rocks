@@ -1,0 +1,411 @@
+{
+  "objectPath": "/Game/RxGoldenAttributes/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim",
+  "class": "AnimSequence",
+  "ueClass": "/Script/Engine.AnimSequence",
+  "dependencies": [
+    {
+      "objectPath": "/ACLPlugin/ACLAnimBoneCompressionSettings.ACLAnimBoneCompressionSettings",
+      "class": "AnimBoneCompressionSettings",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/ACLPlugin/ACLAnimCurveCompressionSettings.ACLAnimCurveCompressionSettings",
+      "class": "AnimCurveCompressionSettings",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Engine/Animation/DefaultVariableFrameStrippingSettings.DefaultVariableFrameStrippingSettings",
+      "class": "VariableFrameStrippingSettings",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenAttributes/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton",
+      "class": "Skeleton",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "ImportFileFramerate": 30,
+    "ImportResampleFramerate": 30,
+    "NumFrames": 0,
+    "NumberOfKeys": 0,
+    "SamplingFrameRate": {
+      "Numerator": 60000,
+      "Denominator": 1
+    },
+    "RawDataGuid": {
+      "A": -396712793,
+      "B": 1462025117,
+      "C": 615958099,
+      "D": 1436789812
+    },
+    "AnimationTrackNames": [],
+    "bAllowFrameStripping": true,
+    "CompressionErrorThresholdScale": 1,
+    "BoneCompressionSettings": {
+      "objectPath": "/ACLPlugin/ACLAnimBoneCompressionSettings.ACLAnimBoneCompressionSettings"
+    },
+    "CurveCompressionSettings": {
+      "objectPath": "/ACLPlugin/ACLAnimCurveCompressionSettings.ACLAnimCurveCompressionSettings"
+    },
+    "VariableFrameStrippingSettings": {
+      "objectPath": "/Engine/Animation/DefaultVariableFrameStrippingSettings.DefaultVariableFrameStrippingSettings"
+    },
+    "AdditiveAnimType": "AAT_None",
+    "RefPoseType": "ABPT_None",
+    "RefFrameIndex": 0,
+    "RefPoseSeq": null,
+    "RetargetSource": "None",
+    "RetargetSourceAsset": null,
+    "RetargetSourceAssetReferencePose": [],
+    "Interpolation": "Linear",
+    "bEnableRootMotion": false,
+    "RootMotionRootLock": "RefPose",
+    "bForceRootLock": false,
+    "bUseNormalizedRootMotionScale": true,
+    "bRootMotionSettingsCopiedFromMontage": false,
+    "CompressCommandletVersion": 0,
+    "bDoNotOverrideCompression": false,
+    "AssetImportData": {
+      "subobject": "InterchangeAssetImportData_0",
+      "class": "/Script/InterchangeEngine.InterchangeAssetImportData",
+      "properties": {
+        "SceneImportAsset": null,
+        "NodeUniqueID": "\\AnimSequence\\SkeletalAnimation\\\\Scene\\SK_Column_scene_0\\SK_Column_joint_0_0",
+        "SourceData": {}
+      }
+    },
+    "StripAnimDataOnDedicatedServer": "UseProjectSetting",
+    "AuthoredSyncMarkers": [],
+    "PlatformTargetFrameRate": {
+      "Default": {
+        "Numerator": 30,
+        "Denominator": 1
+      },
+      "PerPlatform": []
+    },
+    "TargetFrameRate": {
+      "Numerator": 60000,
+      "Denominator": 1
+    },
+    "PerBoneCustomAttributeData": [],
+    "Notifies": [],
+    "SequenceLength": 1,
+    "RawCurveData": {
+      "FloatCurves": [
+        {
+          "FloatCurve": {
+            "Keys": [
+              {
+                "InterpMode": "RCIM_Linear",
+                "TangentMode": "RCTM_Auto",
+                "TangentWeightMode": "RCTWM_WeightedNone",
+                "Time": 0,
+                "Value": 0,
+                "ArriveTangent": 0,
+                "ArriveTangentWeight": 0,
+                "LeaveTangent": 0,
+                "LeaveTangentWeight": 0
+              },
+              {
+                "InterpMode": "RCIM_Linear",
+                "TangentMode": "RCTM_Auto",
+                "TangentWeightMode": "RCTWM_WeightedNone",
+                "Time": 0.5,
+                "Value": 1,
+                "ArriveTangent": 0,
+                "ArriveTangentWeight": 0,
+                "LeaveTangent": -2,
+                "LeaveTangentWeight": 0
+              },
+              {
+                "InterpMode": "RCIM_Linear",
+                "TangentMode": "RCTM_Auto",
+                "TangentWeightMode": "RCTWM_WeightedNone",
+                "Time": 1,
+                "Value": 0,
+                "ArriveTangent": 0,
+                "ArriveTangentWeight": 0,
+                "LeaveTangent": 0,
+                "LeaveTangentWeight": 0
+              }
+            ],
+            "DefaultValue": 3.40282347e+38,
+            "PreInfinityExtrap": "RCCE_Constant",
+            "PostInfinityExtrap": "RCCE_Constant"
+          },
+          "Color": {
+            "R": 0.768627465,
+            "G": 0.70401001,
+            "B": 0.177839279,
+            "A": 1
+          },
+          "Comment": "",
+          "CurveName": "Bulge",
+          "CurveTypeFlags": 4
+        }
+      ],
+      "TransformCurves": []
+    },
+    "RateScale": 1,
+    "bLoop": false,
+    "AnimNotifyTracks": [
+      {
+        "TrackName": "1",
+        "TrackColor": {
+          "R": 1,
+          "G": 1,
+          "B": 1,
+          "A": 1
+        }
+      }
+    ],
+    "Skeleton": {
+      "objectPath": "/Game/RxGoldenAttributes/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton"
+    },
+    "MetaData": [],
+    "ParentAsset": null,
+    "AssetMappingTable": null,
+    "AssetUserData": [
+      {
+        "subobject": "AnimationModifiersAssetUserData_0",
+        "class": "/Script/AnimationModifiers.AnimationModifiersAssetUserData",
+        "properties": {
+          "AnimationModifierInstances": [],
+          "AppliedModifiers": []
+        }
+      }
+    ],
+    "ThumbnailInfo": null,
+    "PreviewPoseAsset": null,
+    "PreviewSkeletalMesh": null
+  },
+  "data": {
+    "frameRate": {
+      "numerator": 30,
+      "denominator": 1
+    },
+    "frameCount": 30,
+    "keyCount": 31,
+    "boneTracks": [
+      {
+        "bone": "tip",
+        "translation": {
+          "blob": "97e73b109aeea79a42685bec01b082d811e438a1d8370554222ab8c1eeda29da",
+          "bytes": 12,
+          "layout": "f32",
+          "components": 3,
+          "count": 1
+        },
+        "rotation": {
+          "blob": "7b8b635563d13b1689aca6d7ce4ce77c15f87fa153c7a4a0134da8e55505bbbd",
+          "bytes": 496,
+          "layout": "f32",
+          "components": 4,
+          "count": 31
+        },
+        "scale": {
+          "blob": "b253c40864a0760f8d40aedc78b90bc001c350ce8876b38acff0679b15699491",
+          "bytes": 12,
+          "layout": "f32",
+          "components": 3,
+          "count": 1
+        }
+      },
+      {
+        "bone": "root",
+        "translation": {
+          "blob": "bdccfaf46c225674fe3f1d319c6c97022132ec0eb2148a33a14bcbef07445f51",
+          "bytes": 372,
+          "layout": "f32",
+          "components": 3,
+          "count": 31
+        },
+        "rotation": {
+          "blob": "075b37708510cf4f6567b0e557431580fd03c94680ae336e85f7713992650730",
+          "bytes": 16,
+          "layout": "f32",
+          "components": 4,
+          "count": 1
+        },
+        "scale": {
+          "blob": "b253c40864a0760f8d40aedc78b90bc001c350ce8876b38acff0679b15699491",
+          "bytes": 12,
+          "layout": "f32",
+          "components": 3,
+          "count": 1
+        }
+      }
+    ],
+    "curves": [
+      {
+        "name": "Bulge",
+        "flags": 4,
+        "curve": {
+          "keys": [
+            {
+              "interpMode": "RCIM_Linear",
+              "tangentMode": "RCTM_Auto",
+              "tangentWeightMode": "RCTWM_WeightedNone",
+              "time": 0,
+              "value": 0,
+              "arriveTangent": 0,
+              "arriveTangentWeight": 0,
+              "leaveTangent": 2,
+              "leaveTangentWeight": 0
+            },
+            {
+              "interpMode": "RCIM_Linear",
+              "tangentMode": "RCTM_Auto",
+              "tangentWeightMode": "RCTWM_WeightedNone",
+              "time": 0.5,
+              "value": 1,
+              "arriveTangent": 0,
+              "arriveTangentWeight": 0,
+              "leaveTangent": -2,
+              "leaveTangentWeight": 0
+            },
+            {
+              "interpMode": "RCIM_Linear",
+              "tangentMode": "RCTM_Auto",
+              "tangentWeightMode": "RCTWM_WeightedNone",
+              "time": 1,
+              "value": 0,
+              "arriveTangent": 0,
+              "arriveTangentWeight": 0,
+              "leaveTangent": 0,
+              "leaveTangentWeight": 0
+            }
+          ],
+          "preInfinityExtrap": "RCCE_Constant",
+          "postInfinityExtrap": "RCCE_Constant",
+          "defaultValue": 3.40282347e+38
+        }
+      }
+    ],
+    "transformCurves": [],
+    "attributes": [
+      {
+        "bone": "Root",
+        "name": "Note",
+        "type": "Text",
+        "times": [
+          0,
+          0.550000012
+        ],
+        "values": [
+          "left",
+          "right"
+        ]
+      },
+      {
+        "bone": "Root",
+        "name": "Step",
+        "type": "Int",
+        "times": [
+          0,
+          0.400000006,
+          0.800000012
+        ],
+        "values": [
+          -3,
+          5,
+          12
+        ]
+      },
+      {
+        "bone": "Root",
+        "name": "Weight",
+        "type": "Float",
+        "times": [
+          0.100000001,
+          0.600000024,
+          0.899999976
+        ],
+        "values": [
+          0.25,
+          -2,
+          4
+        ]
+      },
+      {
+        "bone": "Tip",
+        "name": "Aim",
+        "type": "Vector",
+        "times": [
+          0,
+          1
+        ],
+        "values": [
+          1,
+          2,
+          3,
+          -4,
+          8,
+          0.5
+        ]
+      },
+      {
+        "bone": "Tip",
+        "name": "Grip",
+        "type": "Transform",
+        "times": [
+          0.200000003,
+          0.699999988
+        ],
+        "values": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          4,
+          -6,
+          2,
+          0.334329218,
+          0.668658435,
+          -0.167164609,
+          0.642787635,
+          2,
+          1,
+          0.5
+        ]
+      },
+      {
+        "bone": "Tip",
+        "name": "Turn",
+        "type": "Quaternion",
+        "times": [
+          0,
+          0.5,
+          1
+        ],
+        "values": [
+          0,
+          0,
+          0,
+          1,
+          0.334329218,
+          0.668658435,
+          -0.167164609,
+          0.642787635,
+          0,
+          0.405579776,
+          0.405579776,
+          -0.819152057
+        ]
+      }
+    ],
+    "events": [],
+    "eventTracks": [
+      "1"
+    ],
+    "syncMarkers": []
+  }
+}

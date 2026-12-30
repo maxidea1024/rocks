@@ -52,6 +52,28 @@ if (args.Length is 1 or 2 && args[0] == "--sparks-compile")
     return 0;
 }
 
+// 셰이더 파라미터 단계 시험의 MetaCompiler 대역이다(ShaderParameterRunnerTests).
+if (args.Length == 1 && args[0].StartsWith('@'))
+{
+    return ShaderParameterRunnerTests.ToolStandIn(args[0][1..]);
+}
+
+// 셰이더 파라미터 단계의 인자 넘기기만 본다(빠른 확인 — 전체 실행에도 들어 있다).
+if (args.Length == 1 && args[0] == "--shader-parameter-command")
+{
+    string temporary = Path.Combine(Path.GetTempPath(), "Rocks shader parameters " + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(temporary);
+    try
+    {
+        await ShaderParameterRunnerTests.RunAsync(await NativeToolchains.DiscoverAsync(), temporary);
+        return 0;
+    }
+    finally
+    {
+        Directory.Delete(temporary, recursive: true);
+    }
+}
+
 // SDK 파일 목록 시험만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 if (args.Length == 1 && args[0] == "--sdk-inventory")
 {
@@ -176,16 +198,44 @@ if (args.Length == 1 && args[0] == "--unity-profile-command")
     }
 }
 
+// 공개 헤더 검사 시험만 돌린다(작은 fixture 하나라 몇 초다).
+if (args.Length == 1 && args[0] == "--public-header-checks")
+{
+    var temporary = Path.Combine(Path.GetTempPath(), "Rocks header checks " + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(temporary);
+    try
+    {
+        await PublicHeaderCheckTests.RunAsync(await NativeToolchains.DiscoverAsync(), temporary);
+        return 0;
+    }
+    finally
+    {
+        Directory.Delete(temporary, recursive: true);
+    }
+}
+
+// 전체 실행: --root <저장소> [--compiler <clang-cl>] [--jobs <개수>]. --jobs는 이 시험이 부르는 엔진·SDK·게임 빌드의 동시 작업 수다(없으면
+// 빌드 도구의 기본값). 엔진 전체 빌드가 여러 번 들어 있어 다른 작업과 함께 도는 컴퓨터에서 줄여 쓴다.
 var options = new Dictionary<string, string>(StringComparer.Ordinal);
 
 for (var index = 0; index < args.Length; index += 2)
 {
-    if (index + 1 >= args.Length || args[index] is not ("--root" or "--compiler") || !options.TryAdd(args[index], args[index + 1]))
+    if (index + 1 >= args.Length || args[index] is not ("--root" or "--compiler" or "--jobs") || !options.TryAdd(args[index], args[index + 1]))
     {
-        throw new ArgumentException("Expected unique --root/--compiler options with values.");
+        throw new ArgumentException("Expected unique --root/--compiler/--jobs options with values.");
     }
 }
 
+var jobs = options.GetValueOrDefault("--jobs");
+
+if (jobs is not null && !(int.TryParse(jobs, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int jobCount) &&
+    jobCount is > 0 and <= ProcessRunner.MaximumConcurrentProcesses))
+{
+    throw new ArgumentException($"--jobs must be between 1 and {ProcessRunner.MaximumConcurrentProcesses}.");
+}
+
+string[] cliJobs = jobs is null ? [] : ["--jobs", jobs];
+string[] msbuildJobs = jobs is null ? [] : ["-p:Jobs=" + jobs];
 var root = Path.GetFullPath(options.GetValueOrDefault("--root", "."));
 var toolchain = await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("--compiler"));
 // 저장소 엔진 버전(단일 출처)이다. SDK manifest·게임 생성 TU·게임 실행 파일이 이 값을 가져야 한다.
@@ -230,6 +280,7 @@ try
     MetadataTemporaryCleanupTests.Run();
     MetadataFrontEndTests.Run();
     await PlatformPrivateHeaderTests.RunAsync(toolchain, Path.Combine(fixture, "platform-header"));
+    await ShaderParameterRunnerTests.RunAsync(toolchain, Directory.CreateDirectory(Path.Combine(fixture, "shader-parameter-command")).FullName);
     await PublicHeaderCheckTests.RunAsync(toolchain, Path.Combine(fixture, "public-header-checks"));
     await UnityProfileCommandTests.RunAsync(root, Directory.CreateDirectory(Path.Combine(fixture, "unity-profile-command")).FullName,
         options.GetValueOrDefault("--compiler"));
@@ -323,7 +374,7 @@ try
                 OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         inherited["ROCKS_INTEGRATION_SESSION"] = Guid.NewGuid().ToString("N");
         var msbuild = await ProcessRunner.RunAsync(new("dotnet", ["msbuild", Path.Combine(root, "Rocks.proj"), "-t:Build", "-p:RocksTarget=Engine",
-            "-p:Configuration=Debug", "-p:Compiler=" + toolchain.CompilerPath, "-nologo"], root, inherited, Timeout: TimeSpan.FromMinutes(20)));
+            "-p:Configuration=Debug", "-p:Compiler=" + toolchain.CompilerPath, "-nologo", .. msbuildJobs], root, inherited, Timeout: TimeSpan.FromMinutes(20)));
         File.AppendAllText(Path.Combine(reports, "sdk-integration.log"), "msbuild Engine run " + attempt + "\n" + msbuild.StdOut + msbuild.StdErr + "\n");
         Require(msbuild.ExitCode == 0, "MSBuild Engine build failed: " + msbuild.StdOut + msbuild.StdErr);
     }
@@ -1607,7 +1658,7 @@ try
             var direct = await Cli("game", "--sdk", sdkDrive, "--project", gameDrive, "--configuration", "Debug");
             Require(direct.ExitCode == 0, "Game build with a drive-root SDK and project failed: " + direct.StdOut + direct.StdErr);
             var msbuildGame = await ProcessRunner.RunAsync(new("dotnet", ["msbuild", Path.Combine(root, "Rocks.proj"), "-t:Game", "-p:Configuration=Debug",
-                "-p:SdkDirectory=" + sdkDrive, "-p:GameDirectory=" + gameDrive, "-p:Compiler=" + toolchain.CompilerPath, "-nologo"], root,
+                "-p:SdkDirectory=" + sdkDrive, "-p:GameDirectory=" + gameDrive, "-p:Compiler=" + toolchain.CompilerPath, "-nologo", .. msbuildJobs], root,
                 Timeout: TimeSpan.FromMinutes(10)));
             File.AppendAllText(Path.Combine(reports, "sdk-integration.log"), "msbuild drive-root game\n" + msbuildGame.StdOut + msbuildGame.StdErr + "\n");
             Require(msbuildGame.ExitCode == 0, "MSBuild game build with drive-root paths failed: " + msbuildGame.StdOut + msbuildGame.StdErr);
@@ -1633,7 +1684,7 @@ try
     timer.Restart();
     var trailingOutput = engineReport[..^"action-report.json".Length];
     var trailingBuild = await ProcessRunner.RunAsync(new("dotnet", ["msbuild", Path.Combine(root, "Rocks.proj"), "-t:Build", "-p:RocksTarget=Engine",
-        "-p:Configuration=Debug", "-p:Compiler=" + toolchain.CompilerPath, "-p:NativeOutput=" + trailingOutput, "-nologo"], root,
+        "-p:Configuration=Debug", "-p:Compiler=" + toolchain.CompilerPath, "-p:NativeOutput=" + trailingOutput, "-nologo", .. msbuildJobs], root,
         Timeout: TimeSpan.FromMinutes(20)));
     File.AppendAllText(Path.Combine(reports, "sdk-integration.log"), "msbuild trailing NativeOutput\n" + trailingBuild.StdOut + trailingBuild.StdErr + "\n");
     Require(trailingBuild.ExitCode == 0, "MSBuild with a trailing-separator NativeOutput failed: " + trailingBuild.StdOut + trailingBuild.StdErr);
@@ -1677,7 +1728,7 @@ try
         ["ROCKS_SDK_EXPORT_TEST_FAIL_AFTER"] = "Debug"
     };
     var interrupted = await ProcessRunner.RunAsync(new("dotnet", [cli, "sdk", "--root", root, "--target", "Engine", "--configurations", "Debug+Release",
-        "--destination", rejectedSdk, "--compiler", toolchain.CompilerPath], root, failingEnvironment, Timeout: TimeSpan.FromMinutes(20)));
+        "--destination", rejectedSdk, "--compiler", toolchain.CompilerPath, .. cliJobs], root, failingEnvironment, Timeout: TimeSpan.FromMinutes(20)));
     Require(interrupted.ExitCode != 0 && interrupted.StdErr.Contains("Test failure after the Debug SDK configuration", StringComparison.Ordinal) &&
         !Directory.Exists(rejectedSdk) && !Directory.EnumerateDirectories(fixture, "installed-rejected.staging-*").Any(),
         "A failure after the first SDK configuration left an SDK or a stage: " + interrupted.StdOut + interrupted.StdErr);
@@ -1692,8 +1743,8 @@ try
     static string Quoted(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
     var releaseExport = await ProcessRunner.RunAsync(new("pwsh", ["-NoLogo", "-NoProfile", "-Command",
         $"& dotnet msbuild {Quoted(Path.Combine(root, "Rocks.proj"))} -t:InstalledSdk -p:SdkConfigurations=Debug+Release -p:SdkTarget=Engine " +
-        $"{Quoted("-p:SdkDestination=" + releaseSdk)} {Quoted("-p:Compiler=" + toolchain.CompilerPath)} -nologo; exit $LASTEXITCODE"], root, cliEnvironment,
-        Timeout: TimeSpan.FromMinutes(90)));
+        $"{Quoted("-p:SdkDestination=" + releaseSdk)} {Quoted("-p:Compiler=" + toolchain.CompilerPath)} " +
+        $"{string.Join(' ', msbuildJobs)} -nologo; exit $LASTEXITCODE"], root, cliEnvironment, Timeout: SdkExportTimeout()));
     File.AppendAllText(Path.Combine(reports, "sdk-integration.log"), "msbuild InstalledSdk Debug+Release\n" + releaseExport.StdOut + releaseExport.StdErr + "\n");
     Require(releaseExport.ExitCode == 0, "Release SDK export through Rocks.proj failed: " + releaseExport.StdOut + releaseExport.StdErr);
     static bool ContainsBitcode(string path)
@@ -1779,13 +1830,19 @@ finally
     }
 }
 
-Task<ProcessResult> Cli(params string[] arguments) => Tool([.. arguments, "--compiler", toolchain.CompilerPath]);
+// SDK 내보내기의 제한이다. 출력이 없으면 엔진 모듈 전체를 처음부터 빌드하므로 다른 명령보다 길다.
+static TimeSpan SdkExportTimeout() => TimeSpan.FromMinutes(90);
+
+// 빌드하는 명령(sdk·game)에는 --jobs도 넘긴다. new-project는 빌드하지 않아 그 옵션을 받지 않는다.
+Task<ProcessResult> Cli(params string[] arguments) =>
+    Tool([.. arguments, "--compiler", toolchain.CompilerPath, .. arguments[0] is "sdk" or "game" ? cliJobs : []]);
 
 // 컴파일러 옵션을 받지 않는 명령(sdk-register 등)도 부른다.
 async Task<ProcessResult> Tool(params string[] arguments)
 {
     var command = new[] { cli }.Concat(arguments).ToArray();
-    var result = await ProcessRunner.RunAsync(new("dotnet", command, root, cliEnvironment, Timeout: TimeSpan.FromMinutes(10)));
+    var timeout = arguments[0] == "sdk" ? SdkExportTimeout() : TimeSpan.FromMinutes(10);
+    var result = await ProcessRunner.RunAsync(new("dotnet", command, root, cliEnvironment, Timeout: timeout));
     File.AppendAllText(Path.Combine(reports, "sdk-integration.log"), string.Join(" ", arguments) + "\n" + result.StdOut + result.StdErr + "\n");
     return result;
 }

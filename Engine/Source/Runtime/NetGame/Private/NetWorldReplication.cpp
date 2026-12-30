@@ -7,8 +7,14 @@
 
 #include <Core/Assert.h>
 #include <Core/Containers/InlineArray.h>
+#include <Gameplay/GameState.generated.h>
+#include <Gameplay/GameState.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
 #include <NetBase/NetMemory.h>
+#include <NetGame/NetGameStats.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
@@ -18,16 +24,37 @@
 #include <World/World.h>
 
 namespace rocks::net {
+
+namespace net_world_replication_detail {
+
+template <typename T>
+bool IsA(World& world, ObjectHandle actor) noexcept {
+    return world.With<T>(actor, [](T&) noexcept {}).IsOk();
+}
+
+// 다른 것보다 먼저 보낼 연결이다(Docs/Design/GameNetworking 7.18절). 조종하는 Pawn과 카메라가 보는
+// 대상은 연결마다 SyncPlayer와 NetServerViews가 정한다.
+NetRequired RequiredOf(World& world, ObjectHandle actor) noexcept {
+    return IsA<GameState>(world, actor) ? NetRequired::All
+           : IsA<PlayerController>(world, actor) || IsA<PlayerState>(world, actor)
+               ? NetRequired::Owner
+               : NetRequired::None;
+}
+
+} // namespace net_world_replication_detail
+
 NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noexcept
     : world_(world), stats_(stats), placed_(world),
       replication_(world.Objects(), world.Access(), types_.Schemas(), types_.Table()),
-      placementSource_(world, replication_), placements_(world, replication_, placementSource_),
+      placementSource_(world, replication_), interestSource_(world, replication_),
+      placements_(world, replication_, placementSource_, interestSource_),
       componentStates_(world, replication_, placementSource_),
-      owners_(world, replication_, &placements_), players_(NetAllocator()),
-      baseParts_(NetAllocator()), components_(NetAllocator()), removedParts_(NetAllocator()),
-      refused_(NetAllocator()), groups_(NetAllocator()), waiting_(NetAllocator()),
-      queued_(NetAllocator()), toldPrefabs_(NetAllocator()), toldCompanions_(NetAllocator()),
-      toldCreated_(NetAllocator()), toldOverridden_(NetAllocator()), toldLoose_(NetAllocator()),
+      owners_(world, replication_, &placements_), dependencies_(world, replication_),
+      players_(NetAllocator()), baseParts_(NetAllocator()), components_(NetAllocator()),
+      removedParts_(NetAllocator()), refused_(NetAllocator()), groups_(NetAllocator()),
+      waiting_(NetAllocator()), queued_(NetAllocator()), toldPrefabs_(NetAllocator()),
+      toldCompanions_(NetAllocator()), toldCreated_(NetAllocator()),
+      toldOverridden_(NetAllocator()), toldLoose_(NetAllocator()),
       toldEntityFields_(NetAllocator()), toldTypes_(NetAllocator()), toldParts_(NetAllocator()),
       levels_(NetAllocator()), gone_(NetAllocator()), kept_(NetAllocator()),
       fresh_(NetAllocator()) {
@@ -43,6 +70,7 @@ NetWorldReplication::~NetWorldReplication() noexcept {
 
     if (observing_) {
         (void)world_.RemoveActorObserver(&OnActor, this);
+        replication_.Rpcs().End();
         // World는 남는다. 더 읽지 않을 추적과 NetTransform을 놓는다.
         world_.ForEachActor([this](ObjectHandle actor) noexcept { EndObject(actor); });
     }
@@ -214,10 +242,7 @@ Result<void> NetWorldReplication::RemoveGroup(NetGroupId group) noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (placements_.CompanionCount() != 0) {
-        FollowAudiences();
-    }
-
+    FollowAudiences();
     return replication_.RemoveGroup(group);
 }
 
@@ -230,16 +255,27 @@ void NetWorldReplication::Prepare() noexcept {
 
     AdvanceCompanions();
     owners_.Recheck();
+    dependencies_.Advance();
 }
 
-void NetWorldReplication::Capture(uint32 serverTick) noexcept {
+void NetWorldReplication::Capture(uint32 serverTick, const NetInterestPass& pass) noexcept {
     FollowAudiences();
     placements_.Update();
+    interestSource_.Finish();
     componentStates_.Update();
     JudgePlaced();
     auto captured = replication_.BeginPass(serverTick, Context());
+    replication_.JudgePass(pass); // 담지 못한 것이 있어도 받을 연결은 정한다
     if (stats_ != nullptr) {
         stats_->Set(StatReplCompanions, static_cast<double>(placements_.CompanionCount()));
+        const NetInterestCounts& judged = replication_.Interest().Counts();
+        stats_->Add(StatInterestCellMoves, judged.cellMoves);
+        stats_->Add(StatInterestCandidates, judged.candidates);
+        stats_->Add(StatInterestInstant, judged.instant);
+        stats_->Add(StatInterestInstantDeferred, judged.instantDeferred);
+        stats_->Add(StatInterestFull, judged.full);
+        stats_->Add(StatInterestFullForced, judged.fullForced);
+        stats_->Set(StatInterestEverywhere, replication_.Interest().EverywhereCount());
     }
 
     // 이어지는 실패는 처음 한 번만 남긴다.
@@ -314,7 +350,7 @@ void NetWorldReplication::WhyNotReplicated(ObjectHandle actor,
 
 void NetWorldReplication::SendMessages(uint32 connection, NetMessageSender& sender) noexcept {
     replication_.Levels().SendMessages(connection, sender, stats_);
-    (void)replication_.SendLargeRecords(connection, sender, Context());
+    replication_.SendLarge(connection, sender, Context());
 }
 
 bool NetWorldReplication::WriteState(uint32 connection, NetPacketWriter& packet) noexcept {
@@ -328,6 +364,9 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
     case ActorNoticeKind::ReplicationChanged:
         self.SyncActor(notice.actor);
         break;
+    case ActorNoticeKind::ReplicationFilterRepeated:
+        self.AskFilterAgain(notice.actor);
+        break;
     case ActorNoticeKind::Started:
     case ActorNoticeKind::AttachmentChanged:
     case ActorNoticeKind::LabelChanged:
@@ -337,6 +376,9 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
         break;
     case ActorNoticeKind::Ending:
         self.OnEnding(notice.actor);
+        break;
+    case ActorNoticeKind::Ended:
+        self.OnEnded(notice.actor);
         break;
     case ActorNoticeKind::OwnerChanged:
         self.owners_.OnOwnerChanged(notice.actor);
@@ -409,8 +451,14 @@ void NetWorldReplication::SyncActor(ObjectHandle actor) noexcept {
     auto settings =
         world_.With<Actor>(actor, [](Actor& value) noexcept { return value.Replication(); });
     if (settings) {
-        (void)replication_.SetFilter(object, FilterOf(settings.Value()),
-                                     settings.Value().keepWhenOutOfScope);
+        // 필터의 이름을 적을 메모리가 없으면 소유한 연결에만 가고, 다음 Prepare가 다시 한다.
+        // 그룹은 설정이 아니다. ServerReplication으로 바로 정한 것일 수 있다.
+        NetObjectAudience audience =
+            AudienceOf(actor, settings.Value(), replication_.OwnerOf(object));
+        audience.group = replication_.GroupOf(object);
+        const auto set = replication_.SetAudience(object, audience);
+        sweep_ = sweep_ || (!set && IsTransientError(set.Error()));
+        interestSource_.ApplySettings(actor, object, settings.Value(), false);
     }
 
     placements_.MarkChanged(actor);
@@ -421,15 +469,44 @@ void NetWorldReplication::SyncActor(ObjectHandle actor) noexcept {
     (void)SyncParts(actor, object);
 }
 
-NetObjectFilter NetWorldReplication::FilterOf(const ActorReplication& settings) noexcept {
-    if (settings.filter == NetFilterKind::Custom && !toldCustom_) {
-        toldCustom_ = true;
-        Log::Warning(LogNetGame, "Custom replication filters are not available yet; the actors "
-                                 "that use one go to every connection");
+void NetWorldReplication::AskFilterAgain(ObjectHandle actor) noexcept {
+    const NetObjectId object = replication_.Find(actor);
+    // 이끄는 것이 있는 딸린 것은 그것의 필터를 쓴다.
+    if (object.IsNull() || (replication_.IsCompanion(object) && !LeaderOf(actor).IsNull())) {
+        return;
     }
 
-    return settings.filter == NetFilterKind::OwnerOnly ? NetObjectFilter::OwnerOnly
-                                                       : NetObjectFilter::Always;
+    if (const auto data = world_.With<Actor>(
+            actor, [](Actor& value) noexcept { return value.Replication().filterData; })) {
+        (void)replication_.SetObjectFilterData(object,
+                                               data.Value()); // 등록한 것이면 실패하지 않는다
+    }
+}
+
+NetObjectAudience NetWorldReplication::AudienceOf(ObjectHandle actor,
+                                                  const ActorReplication& settings,
+                                                  uint32 owner) const noexcept {
+    NetObjectAudience audience;
+    switch (settings.filter) {
+    case NetFilterKind::Always:
+        audience.filter = NetObjectFilter::Always;
+        break;
+    case NetFilterKind::Spatial:
+        audience.filter = NetObjectFilter::Spatial;
+        break;
+    case NetFilterKind::OwnerOnly:
+        audience.filter = NetObjectFilter::OwnerOnly;
+        break;
+    case NetFilterKind::Custom:
+        audience.filter = NetObjectFilter::Custom;
+        break;
+    }
+
+    audience.keepWhenOutOfScope = settings.keepWhenOutOfScope;
+    audience.owner = owner;
+    audience.group = GroupOf(actor);
+    audience.custom = {.name = settings.filterName, .data = settings.filterData};
+    return audience;
 }
 
 bool NetWorldReplication::IsInUnknownLevel(ObjectHandle actor) const noexcept {
@@ -506,6 +583,7 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
         auto registered = replication_.Register(desc, Context());
         if (registered) {
             object = registered.Value();
+            interestSource_.ApplySettings(actor, object, settings.Value(), true);
         } else {
             done = Result<void>::Failure(registered.Error());
         }
@@ -541,6 +619,7 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
         sweep_ = true;
     }
 
+    dependencies_.NoteRegistered(actor);
     NotePrefabReplicated(actor);
 }
 
@@ -549,9 +628,12 @@ NetObjectDesc NetWorldReplication::DescOf(ObjectHandle actor,
     NetObjectDesc desc;
     desc.root = actor;
     desc.subobjects = baseParts_.View();
-    desc.filter = FilterOf(settings);
-    desc.keepWhenOutOfScope = settings.keepWhenOutOfScope;
-    desc.group = GroupOf(actor);
+    const NetObjectAudience audience = AudienceOf(actor, settings, 0);
+    desc.filter = audience.filter;
+    desc.keepWhenOutOfScope = audience.keepWhenOutOfScope;
+    desc.group = audience.group;
+    desc.custom = audience.custom;
+    desc.required = net_world_replication_detail::RequiredOf(world_, actor);
     return desc;
 }
 
@@ -565,7 +647,7 @@ void NetWorldReplication::RefuseActor(ObjectHandle actor, ErrorCode error) noexc
                ErrorCodeName(error));
 }
 
-void NetWorldReplication::EndObject(ObjectHandle actor) noexcept {
+void NetWorldReplication::EndObject(ObjectHandle actor, bool withLevel) noexcept {
     const NetObjectId object = replication_.Find(actor);
     if (object.IsNull()) {
         return;
@@ -574,7 +656,12 @@ void NetWorldReplication::EndObject(ObjectHandle actor) noexcept {
     const ObjectHandle transform = placements_.TransformOf(object);
     NetComponentStates states;
     componentStates_.Collect(object, states);
-    replication_.Unregister(object);
+    if (withLevel) {
+        replication_.UnregisterWithLevel(object);
+    } else {
+        replication_.Unregister(object);
+    }
+
     componentStates_.Drop(actor, states);
     placements_.Drop(actor, transform);
 }
@@ -602,14 +689,15 @@ void NetWorldReplication::LeaveOnClients(ObjectHandle actor) noexcept {
         return;
     }
 
+    ROCKS_ASSERT(stopping_.IsNull()); // 끝내는 동안 게임 코드를 부르지 않는다
+    stopping_ = actor;
+    // 같은 프레임에 붙은 것은 아직 앞의 묶음과 필터다. 맞추지 않으면 붙은 값으로 나가지 않는다.
+    FollowAudiences();
     if (placements_.CompanionCount() != 0 || !waiting_.IsEmpty()) {
-        ROCKS_ASSERT(stopping_.IsNull()); // 끝내는 동안 게임 코드를 부르지 않는다
-        stopping_ = actor;
-        // 같은 프레임에 붙은 것은 아직 앞의 필터다. 맞추지 않으면 붙은 값으로 나가지 않는다.
-        FollowAudiences();
         StopCompanionsOf(actor);
-        stopping_ = {};
     }
+
+    stopping_ = {};
 
     StopObject(actor);
 }
@@ -627,12 +715,18 @@ void NetWorldReplication::OnEnding(ObjectHandle actor) noexcept {
         StopObject(actor);
     } else if (replication_.Find(actor).IsNull()) {
         NoteGone(actor, false);
-    } else {
-        EndObject(actor);
+        if (IsInLeavingLevel(actor)) {
+            // 없어진 뒤에는 까닭을 알 수 없다.
+            replication_.Rpcs().DropHeld(actor, NetRpcDrop::WithLevel);
+        }
     }
+}
 
+void NetWorldReplication::OnEnded(ObjectHandle actor) noexcept {
+    EndObject(actor); // 등록하지 않았거나 앞에서 끝냈으면 하는 일이 없다
     (void)refused_.Erase(actor);
     (void)groups_.Erase(actor);
+    dependencies_.NoteEnded(actor);
     owners_.OnEnding(actor);
 }
 
@@ -757,6 +851,87 @@ void NetWorldReplication::AddPart(ObjectHandle actor, NetObjectId object,
     if (auto added = replication_.AddSubobject(object, part, Context()); !added) {
         (void)NoteRefusal(actor, part, added.Error());
     }
+}
+
+ObjectHandle NetWorldReplication::ActorOf(ObjectHandle object) const noexcept {
+    // 함께 복제할 객체는 component나 다른 객체의 안에 있을 수 있다.
+    while (!object.IsNull() && !world_.HasActor(object)) {
+        const auto outer = world_.Objects().GetOuter(world_.Access(), object);
+        object = outer ? outer.Value() : ObjectHandle{};
+    }
+
+    return object;
+}
+
+bool NetWorldReplication::IsInLeavingLevel(ObjectHandle object) const noexcept {
+    const ObjectHandle actor = ActorOf(object);
+    const auto level = world_.GetActorLevel(actor);
+    const auto leaving =
+        level ? world_.IsLevelPendingDestroy(level.Value()) : Result<bool>::Failure(level.Error());
+    return leaving && leaving.Value();
+}
+
+ObjectHandle NetWorldReplication::PendingRootOf(ObjectHandle object) noexcept {
+    if (world_.HasActor(object)) {
+        return MayRegister(object) ? object : ObjectHandle{};
+    }
+
+    const ObjectHandle actor = ActorOf(object);
+    bool may = false;
+    if (world_.GetComponentState(object)) {
+        may = MayAddComponent(actor, object);
+    } else if (const auto type = world_.Objects().AcquireType(world_.Access(), object);
+               type && types_.Contains(type.Value().Id()) && !toldParts_.Contains(object)) {
+        for (const ObjectHandle listed : world_.ReplicatedSubobjects(actor)) {
+            may = may || listed == object;
+        }
+    }
+
+    if (!may) {
+        return ObjectHandle{};
+    }
+
+    const NetObjectId known = replication_.Find(actor);
+    return known.IsNull() ? (MayRegister(actor) ? actor : ObjectHandle{})
+           : replication_.IsCompanion(known) || world_.IsPendingDestroy(actor) ? ObjectHandle{}
+                                                                               : actor;
+}
+
+bool NetWorldReplication::MayRegister(ObjectHandle actor) noexcept {
+    if (!world_.HasActor(actor) || world_.IsPendingDestroy(actor) || world_.DidActorFail(actor) ||
+        refused_.Find(actor) != nullptr || IsInLeavingLevel(actor)) {
+        return false;
+    }
+
+    // 시작하기 전에는 OnAwake나 OnStart가 복제를 켤 수 있다.
+    return !world_.IsActorAnnounced(actor) || CanReplicate(actor);
+}
+
+bool NetWorldReplication::MayAddComponent(ObjectHandle actor, ObjectHandle component) noexcept {
+    const auto state = world_.GetComponentState(component);
+    if (!state || state.Value() == ComponentState::PendingDestroy ||
+        world_.DidComponentFail(component)) {
+        return false;
+    }
+
+    if (state.Value() == ComponentState::Constructed) {
+        return true; // 끝내면 ComponentAdded가 온다
+    }
+
+    const auto type = world_.Objects().AcquireType(world_.Access(), component);
+    if (!type || toldParts_.Contains(component)) {
+        return false;
+    }
+
+    if (types_.Contains(type.Value().Id())) {
+        return true;
+    }
+
+    // SyncComponent가 더하는 것과 같다. 자기 복제 필드가 없어도 복제를 켜면 부분이다.
+    const auto flagged = world_.With<Component>(
+        component, [](Component& value) noexcept { return value.IsReplicated(); });
+    return flagged && flagged.Value() && !world_.IsReplicatedClass(component) &&
+           FindDeclared(world_, actor, component) == NetComponentState::NotDeclared;
 }
 
 void NetWorldReplication::ReportUnlisted(const TypeLease& type) noexcept {

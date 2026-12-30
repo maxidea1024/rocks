@@ -10,6 +10,7 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
+#include "../Materials/FindMaterialTexture.h"
 
 // 지형 grass map 요청(Docs/Design/Renderer 55.7절 TNR10)의 게임 쪽 몫이다. 렌더러는 packet이 담은
 // 상태로 그리므로, 그 상태가 요청한 데이터와 머티리얼의 것인지는 여기서 판정한다.
@@ -18,6 +19,10 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogRenderSceneGrass{"WorldIntegration.RenderScene"};
+// 요구를 되풀이하지 않은 텍스처를 놓을 때까지의 BuildFrame 수다. 한 번에 component 몇 개만
+// 요청하므로, 같은 머티리얼의 다음 요청이 몇 프레임 뒤에 올 수 있다. 그때마다 내렸다 다시 읽지 않게
+// 넉넉히 잡는다.
+inline constexpr uint32 FullTextureHoldBuilds = 120;
 
 platform::Atomic<uint32> nextTerrainGrassMapRequest{1};
 
@@ -100,7 +105,8 @@ RenderSceneSubsystem::CheckGrassMapRequest(const TerrainGrassMapQueue::Entry& re
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return connection_->CheckMaterialIsLatest(GrassMapMaterial(*entry));
+    // 화면에 작게 보이거나 보이지 않아도 가장 큰 mip으로 그린다(Renderer 55.7절).
+    return connection_->RequireLatestMaterial(GrassMapMaterial(*entry), MissingMips::Fail);
 }
 
 Result<void>
@@ -161,8 +167,11 @@ uint32 RenderSceneConnection::NextTerrainGrassMapRequest() noexcept {
     return request;
 }
 
-Result<void>
-RenderSceneConnection::CheckMaterialIsLatest(const SceneMaterialRef& material) const noexcept {
+Result<void> RenderSceneConnection::RequireLatestMaterial(const SceneMaterialRef& material,
+                                                          MissingMips missingMips) noexcept {
+    // 아래는 덜 올라온 텍스처를 기다린다. 요구하지 않으면 작게 보이거나 보이지 않는 텍스처를 끝없이
+    // 기다린다.
+    RequireFullTextures(material);
     const Shared* shared = material.IsNull() ? nullptr : materials_.Find(material);
     MaterialRenderInfo info;
     // 런타임 머티리얼은 부모 에셋의 새 판을 기다린다.
@@ -192,7 +201,7 @@ RenderSceneConnection::CheckMaterialIsLatest(const SceneMaterialRef& material) c
         }
     }
 
-    if (auto textures = CheckMaterialTextures(info); !textures) {
+    if (auto textures = CheckMaterialTextures(info, missingMips); !textures) {
         return textures;
     }
 
@@ -207,8 +216,8 @@ RenderSceneConnection::CheckMaterialIsLatest(const SceneMaterialRef& material) c
                : Result<void>::Success();
 }
 
-Result<void>
-RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) const noexcept {
+Result<void> RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info,
+                                                          MissingMips missingMips) const noexcept {
     bool failed = false;
     for (usize index = 0; index < info.textureAssets.Size(); ++index) {
         if (index < info.textureErrors.Size() && info.textureErrors[index] != ErrorCode::None) {
@@ -222,8 +231,13 @@ RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) con
         }
 
         TextureRenderInfo texture;
-        if (!resources_.FindTexture(asset, texture) || texture.refreshing ||
-            texture.state == TextureRenderState::Loading ||
+        const auto find = [&](TextureUserKind kind, TextureRenderInfo& out) noexcept {
+            return resources_.FindTexture(asset, kind, out);
+        };
+        const bool isFound = missingMips == MissingMips::UseResident
+                                 ? FindMaterialTexture(TextureUserKind::Full, texture, find)
+                                 : find(TextureUserKind::Full, texture);
+        if (!isFound || texture.refreshing || texture.state == TextureRenderState::Loading ||
             texture.state == TextureRenderState::Uploading) {
             return Result<void>::Failure(ErrorCode::NotReady);
         }
@@ -243,7 +257,7 @@ RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) con
         }
 
         TextureRenderInfo texture;
-        if (!resources_.FindTexture(target, texture) ||
+        if (!resources_.FindTexture(target, TextureUserKind::Full, texture) ||
             texture.state == TextureRenderState::Uploading) {
             return Result<void>::Failure(ErrorCode::NotReady);
         }
@@ -252,6 +266,48 @@ RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) con
     }
 
     return failed ? Result<void>::Failure(ErrorCode::DependencyFailed) : Result<void>::Success();
+}
+
+void RenderSceneConnection::RequireFullTextures(const SceneMaterialRef& material) noexcept {
+    MaterialRenderInfo info;
+    if (material.IsNull() || !FindMaterial(material, info) ||
+        info.state != MaterialRenderState::Ready) {
+        return;
+    }
+
+    for (const AssetId& asset : info.textureAssets) {
+        if (asset.IsNull()) {
+            continue;
+        }
+
+        FullTextureHold* held = nullptr;
+        for (FullTextureHold& hold : fullTextureHolds_) {
+            held = hold.texture == asset ? &hold : held;
+        }
+
+        if (held != nullptr) {
+            held->idleBuilds = 0;
+            continue;
+        }
+
+        // 자리를 먼저 잡는다. 잡지 못하면 다음 요구가 다시 한다.
+        if (fullTextureHolds_.TryEnsureCapacity(fullTextureHolds_.Size() + 1) &&
+            UseTexture(asset)) {
+            (void)fullTextureHolds_.TryPushBack({asset, 0});
+        }
+    }
+}
+
+void RenderSceneConnection::ReleaseFullTextures(bool all) noexcept {
+    for (usize index = fullTextureHolds_.Size(); index-- > 0;) {
+        FullTextureHold& hold = fullTextureHolds_[index];
+        if (!all && ++hold.idleBuilds <= FullTextureHoldBuilds) {
+            continue;
+        }
+
+        UnuseTexture(hold.texture);
+        (void)fullTextureHolds_.TryRemoveAtSwap(index);
+    }
 }
 
 uint64 RenderSceneConnection::MaterialRevision(const SceneMaterialRef& material) const noexcept {

@@ -1189,12 +1189,18 @@ internal static class CompilerDriver
                 $"{function.Name} {function.IsStatic} {function.IsConst} {function.IsVirtual} {function.IsPureVirtual} {function.IsFinal} {function.Spec.Pure} " +
                 $"{function.Spec.ToolName} {function.Spec.ScriptCallable} {function.Spec.ScriptOverridable} {function.Spec.Cheat} {function.Spec.Authority} {function.Spec.Help} " +
                 $"{function.Spec.ScriptName} {string.Join(",", function.Spec.ScriptEffects)} {function.Spec.ScriptOneShot} {function.Spec.ScriptStageDeferred} {function.Spec.ScriptNonNull} {string.Join(",", function.Spec.ScriptPerSecond)} " +
-                string.Join(",", function.Parameters.Select(slot => slot.Name + ":" + slot.NativeSpelling)) + " -> " + (function.Result?.NativeSpelling ?? "void");
+                $"{function.Spec.Rpc} " +
+                string.Join(",", function.Parameters.Select(slot => slot.Name + ":" + slot.NativeSpelling + (slot.Spec.Net.IsEmpty ? "" : " " + slot.Spec.Net))) + " -> " + (function.Result?.NativeSpelling ?? "void");
             string[] editorFunctions = [.. type.Functions.Where(function => !function.Spec.EditorOnly).Select(FunctionShape)];
             string[] gameFunctions = [.. other.Functions.Select(FunctionShape)];
             if (!editorFunctions.SequenceEqual(gameFunctions, StringComparer.Ordinal))
             {
                 throw Differs(type, "the reflected function list");
+            }
+
+            if (!type.RpcSenders.Select(sender => (sender.Name, sender.Rpc)).SequenceEqual(other.RpcSenders.Select(sender => (sender.Name, sender.Rpc))))
+            {
+                throw Differs(type, "the RPC sending function list");
             }
         }
 

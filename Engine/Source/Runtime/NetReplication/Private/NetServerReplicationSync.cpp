@@ -2,6 +2,7 @@
 #include <Core/Assert.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetReplication/NetServerReplication.h>
+#include <Platform/PlatformMath.h>
 
 // 연결의 초기 집합이다(Docs/Design/GameNetworking 6.68절). 찍은 레코드가 모두 끝나면 상대가 처음
 // 상태를 받은 것이다. 레코드의 상태를 바꾸는 곳은 NetServerReplication.cpp와
@@ -47,10 +48,14 @@ void NetServerReplication::BeginInitialSync(uint32 connection) noexcept {
     }
 
     target->initial = NetInitialSync{};
-    for (uint32 index = 1; index < slots_.Size(); ++index) {
-        Record& record = RecordOf(*target, index);
-        record.initial = NeedsInitial(record, slots_[index]);
-        target->initial.objects += record.initial ? 1 : 0;
+    for (usize word = 0; word < target->known.Size(); ++word) {
+        for (uint64 bits = target->known[word]; bits != 0; bits &= bits - 1) {
+            const uint32 index = static_cast<uint32>(word * WordBits) +
+                                 platform::PlatformMath::CountTrailingZeros64(bits);
+            Record& record = RecordOf(*target, index);
+            record.initial = NeedsInitial(record, slots_[index]);
+            target->initial.objects += record.initial ? 1 : 0;
+        }
     }
 
     target->initial.remaining = target->initial.objects;

@@ -74,6 +74,7 @@ private:
         IntVec2 outputSize;
         NVSDK_NGX_PerfQuality_Value quality = NVSDK_NGX_PerfQuality_Value_MaxQuality;
         int32 flags = 0;
+        render::DlssModel model = render::DlssModel::Auto;
         NVSDK_NGX_Handle* handle = nullptr;
         // 마지막으로 feature를 기록한 pass 때의 마지막 제출 지점이다(그 프레임 제출이 이보다 크다).
         graphics::GpuFencePoint lastUse;

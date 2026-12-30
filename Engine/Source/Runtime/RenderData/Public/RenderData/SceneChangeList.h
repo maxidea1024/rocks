@@ -437,6 +437,11 @@ struct SceneChangeList {
     // 텍스처를 기다리는 지정 cube(sky light·반사 capture)다(Renderer 30.3절 RS7b4·RS7b5a — 0보다
     // 크면 장면이 적재 중이라 렌더러가 반사 capture를 미룬다). packet마다 지금 값을 보낸다.
     uint32 pendingLoads = 0;
+    // 로드는 끝났지만 새로 쓰기 시작한 텍스처의 큰 mip이 아직 올라오는 중이다(Docs/Design/
+    // TextureStreaming 5.7.7절). 참이면 렌더러가 아직 보인 적이 없는 반사 capture와 sky
+    // 장면 capture를 미룬다. 보이던 것은 그대로 다시 찍는다. packet마다 지금 값을 보내고, 기다리는
+    // 상한은 게임 lane이 센다.
+    bool texturesSettling = false;
     // 엔진 기본 머티리얼이다(Docs/Design/Renderer 21.4·23.6절 — 머티리얼 없음·Skip section을
     // 그린다). null이면 그대로다. 같은 packet의 머티리얼 추가 뒤에 받으며, 렌더러가 붙잡아 지워지지
     // 않는다. 게임 lane은 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 보낸다.
@@ -450,8 +455,9 @@ struct SceneChangeList {
 // 변경 목록에 렌더러가 장면을 바꿀 항목이 있는가다. 렌더러 PathTracing 장면 무효화(Docs/Design/
 // Renderer 35.2절 RS11b — UE InvalidatePathTracedOutput을 부르는 변경들)와 Realtime이 꺼진 에디터
 // viewport의 다시 그리기 판정(Docs/Design/RocksStrata 37.13절 4)이 같이 쓴다. 목록·바뀜 표시·기본
-// 머티리얼을 본다. pendingLoads는 packet마다 싣는 지금 값이라 보지 않는다. 천 갱신(clothUpdates)은
-// 매 packet 오므로 목록 유무로 보지 않는다(값이 바뀐 갱신은 렌더러가
+// 머티리얼을 본다. pendingLoads와 texturesSettling은 packet마다 싣는 지금 값이라 보지 않는다
+// (texturesSettling이 거짓이 된 것은 RenderSceneSubsystem::TakeTextureWaitEnded가 알린다). 천
+// 갱신(clothUpdates)은 매 packet 오므로 목록 유무로 보지 않는다(값이 바뀐 갱신은 렌더러가
 // RenderScene::ClothChangeFrame으로 따로 본다 — 38.5e절 RS12e). sparse volume texture 스트리밍
 // 요청(sparseVolumeTextureRequests)도 소비자가 프레임마다 다시 싣는 지금 값이라 보지 않는다(48.9절
 // 2 — 재생 프레임 바뀜은 이종 볼륨 값 교체로 온다). 가상 텍스처를 미리 부르는

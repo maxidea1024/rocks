@@ -79,6 +79,10 @@ TEST(TerrainEditorBrushes_ChainsBrushesInOrder) {
     REQUIRE(scene.ready);
     const ObjectHandle second = scene.AddRaise(OpsBase, 0, 1);
     const ObjectHandle first = scene.AddRaise(OpsBase, BrushesRaise, 0);
+    // 저장되는 값이 모두 같은 brush끼리는 차례를 바꿔도 다시 그리지 않는다. 자리로 구별한다.
+    scene.Change(second, [](TestTerrainBrush& value) noexcept {
+        CHECK(value.SetActorLocation(Vec3d(100.0, 0.0, 0.0)));
+    });
     // 앞의 결과를 두 배로 한다. 차례가 바뀌면 값이 다르다.
     scene.OnRender(
         second,

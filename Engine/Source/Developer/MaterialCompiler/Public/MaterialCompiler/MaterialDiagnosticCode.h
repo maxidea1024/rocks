@@ -60,7 +60,9 @@ enum class MaterialDiagnosticCode : uint32 {
     DomainBlendRule = 110,
     // 런타임 가상 텍스처를 읽을 수 없는 영역(경고)이나 번역 대상(정보)이라 읽는 노드가 비어 있을
     // 때의 상수를 낸다(Docs/Design/VirtualTexture 7.6절).
-    VirtualTextureUnavailable = 111
+    VirtualTextureUnavailable = 111,
+    // 텍스처를 스트리밍하지 않고 모든 mip을 메모리에 둔다(정보 — TextureStreaming 5.8.1절).
+    WholeResidentTexture = 112
 };
 
 constexpr uint32 ToDiagnosticCode(MaterialDiagnosticCode code) noexcept {
