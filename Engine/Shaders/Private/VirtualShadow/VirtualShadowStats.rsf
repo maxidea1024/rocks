@@ -1,0 +1,12 @@
+// 페이지 관리의 수를 CPU로 보내는 판에 적는다(엔진 셰이더 타입 VirtualShadowStatsCompute — Docs/Design/VirtualShadows
+// 3.7절): 줄 수 있던 페이지, 표에 없던 요청, 받지 못한 요청, 초기화한 페이지.
+#include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+
+[numthreads(1, 1, 1)]
+void VirtualShadowStatsCompute() {
+    const uint3 counts = virtualShadowState.Load3(VirtualShadowStateFree * 4u);
+    virtualShadowStats[uint2(0u, 0u)] = counts.x;
+    virtualShadowStats[uint2(1u, 0u)] = counts.y;
+    virtualShadowStats[uint2(2u, 0u)] = counts.z;
+    virtualShadowStats[uint2(3u, 0u)] = virtualShadowState.Load(VirtualShadowStateInitPages * 4u);
+}

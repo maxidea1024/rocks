@@ -1,0 +1,140 @@
+// 가상 그림자의 페이지 관리 버퍼의 배치다(Docs/Design/VirtualShadows 3장). C++와 셰이더가 함께 쓴다. 자리는
+// 모두 uint(4 byte) 단위다.
+#pragma once
+
+#include "ShaderStaticAssert.h"
+#include "VirtualShadowLayout.h"
+
+#if defined(ROCKS_SHADER_MODEL_MAJOR)
+#define ROCKS_VIRTUAL_SHADOW_CONSTANT static const uint
+#else
+#include <Base/Types.h>
+namespace rocks::render::virtual_shadow_layout {
+#define ROCKS_VIRTUAL_SHADOW_CONSTANT inline constexpr rocks::uint32
+#endif
+
+// 맵, 뷰, 버퍼 자리가 없다는 뜻이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowNone = 0xFFFFFFFFu;
+
+// ---- 맵 자료(2.4절): 맵마다 32칸 ----
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapWords = 32u;
+// 원점에서 잰 위치 → clip(행 벡터 × 행렬, 행부터 16칸)과, 카메라에서 잰 원점(3칸)이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapClipRows = 0u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapOrigin = 16u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapFlags = 19u;
+// 표, 플래그 피라미드, 받는 곳 mask 피라미드의 시작 자리와 가장 또렷한 mip이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapTable = 20u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapPageFlags = 21u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapMask = 22u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapFirstMip = 23u;
+// clipmap의 다음 단계로 가는 페이지 이동(int 둘)과 그 뒤에 남은 단계 수다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapNext = 24u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapStepsLeft = 26u;
+// 단계 고르기의 치우침(float)과 clipmap 단계(int)다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapBias = 27u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapLevel = 28u;
+// 이 맵을 쓰는 화면이다. 지역 광원의 맵은 VirtualShadowNone(모든 화면)이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapView = 29u;
+
+// 맵의 플래그다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapClipmap = 1u << 0u;
+// 정적 층을 쓴다. 없으면 모든 물체를 동적 층에 바로 그린다(4.2절).
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapStaticLayer = 1u << 1u;
+
+// ---- 표의 묶음: 64칸은 한 맵의 것이다 ----
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowBlockCells = 64u;
+
+// ---- 요청: 표와 같은 자리다 ----
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRequested = 1u << 0u;
+// 화소가 직접 읽는다. 없으면 거친 페이지다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRequestDetail = 1u << 1u;
+// 층의 내용을 믿을 수 없게 되었다(4.4절).
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidateStatic = 1u << 2u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidateDynamic = 1u << 3u;
+
+// ---- CPU가 적는 요청의 항목: 4칸 ----
+// 맵 번호, mip(0) | 플래그(8), 처음 페이지 x(0) y(8)와 끝(포함) x(16) y(24)이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMarkWords = 4u;
+
+// ---- 플래그 버퍼: 맵마다의 페이지 사각형, 플래그 피라미드, mask 피라미드의 차례다 ----
+// 맵마다 mip 8 × 둘(그릴 페이지, 할당된 페이지) × 4칸이다. 칸은 (128 − x0, 128 − y0, x1 + 1, y1 + 1)이고
+// 0이면 비어 있다. 0으로 지우고 큰 값을 남기면 되게 한 것이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRectWords = 4u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRectKinds = 2u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRectDraw = 0u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRectAllocated = 1u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapRectWords = 64u;
+
+// ---- 페이지 기록(3.3절): 풀의 페이지마다 8칸 ----
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordWords = 8u;
+// 맵 번호다. 빈 페이지는 VirtualShadowNone이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordMap = 0u;
+// 가상 페이지 x(0) y(8), mip(16), 플래그(20)다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordState = 1u;
+// 마지막으로 요청된 실행, 마지막으로 그린 프레임이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordRequested = 2u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordDrawn = 3u;
+// LodPending을 적을 때까지 올라온 Polyte page의 번호다(4.5절).
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordLodPage = 4u;
+
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordPageYShift = 8u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordMipShift = 16u;
+// 층의 내용을 믿을 수 있다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowStaticValid = 1u << 20u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowDynamicValid = 1u << 21u;
+// 초기화한 뒤 아무것도 그리지 않았다. 동적 층은 "정적 층의 복사 그대로"라는 뜻이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowStaticClean = 1u << 22u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowDynamicClean = 1u << 23u;
+// 화소가 직접 읽는 페이지로 그렸다. 아니면 작은 물체가 빠져 있다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowDrawnDetail = 1u << 24u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowLodPending = 1u << 25u;
+// 마지막 요청이 거친 페이지였다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowCoarseRequest = 1u << 26u;
+// 이번 실행의 무리(아래)다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupShift = 28u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupMask = 3u << 28u;
+
+// 페이지의 무리다. 앞의 둘이 새 요청에 줄 수 있는 페이지다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupEmpty = 0u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupAvailable = 1u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupUsed = 2u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupCount = 3u;
+
+// ---- 페이지의 차례: 시작 자리 한 칸 뒤에 페이지 번호가 이어진다 ----
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowOrderHead = 0u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowOrderPages = 1u;
+
+// ---- 지난 맵 번호를 지금 번호로 옮기는 표: 4칸 ----
+// 지금의 맵 번호(없으면 VirtualShadowNone — 페이지를 놓는다)와 페이지 이동(int 둘)이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRemapWords = 4u;
+
+// ---- 상태 ----
+// 초기화의 간접 dispatch 인자(타일 수, 페이지 수, 1)가 앞에 있다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowStateArguments = 0u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowStateInitPages = 1u;
+// 새 요청에 줄 수 있는 페이지 수, 표에 없던 요청 수, 그 가운데 받지 못한 수다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowStateFree = 4u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowStateNew = 5u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowStateFailed = 6u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowStateWords = 8u;
+
+// ---- 초기화할 페이지의 목록: 페이지 번호(0) | 방법(24) ----
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInitModeShift = 24u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInitBoth = 0u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInitDynamic = 1u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInitCopyStatic = 2u;
+// 초기화의 thread group 하나가 맡는 타일의 한 변(texel)과 페이지마다의 타일 수다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInitTileTexels = 32u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInitTiles = 16u;
+
+ROCKS_SHADER_STATIC_ASSERT(VirtualShadowMapRectWords ==
+                               VirtualShadowMipCount * VirtualShadowRectKinds * VirtualShadowRectWords,
+                           "the page rectangles must cover each mip and kind");
+ROCKS_SHADER_STATIC_ASSERT(VirtualShadowInitTiles * VirtualShadowInitTileTexels * VirtualShadowInitTileTexels ==
+                               VirtualShadowPageTexels * VirtualShadowPageTexels,
+                           "the tiles must cover the page");
+
+#undef ROCKS_VIRTUAL_SHADOW_CONSTANT
+#if !defined(ROCKS_SHADER_MODEL_MAJOR)
+} // namespace rocks::render::virtual_shadow_layout
+#endif

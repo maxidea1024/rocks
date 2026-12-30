@@ -2,7 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
-#include <Shared/VirtualShadowLayout.h>
+#include <Shared/VirtualShadowPageLayout.h>
 
 namespace rocks::render {
 
@@ -38,7 +38,9 @@ VirtualShadowMapCells VirtualShadowClipmapCells() noexcept {
 
 VirtualShadowMapCells VirtualShadowLocalCells(uint32 firstMip) noexcept {
     VirtualShadowMapCells cells;
-    cells.table = PyramidCells(math::Min(firstMip, LastMip));
+    // 묶음 하나가 두 맵에 걸치지 않게 64칸의 배수로 맞춘다.
+    constexpr uint32 Block = virtual_shadow_layout::VirtualShadowBlockCells;
+    cells.table = (PyramidCells(math::Min(firstMip, LastMip)) + Block - 1) / Block * Block;
     for (uint32 mip = math::Min(firstMip, LastMip); mip <= LastMip; ++mip) {
         cells.flags += PyramidCells(mip);
     }

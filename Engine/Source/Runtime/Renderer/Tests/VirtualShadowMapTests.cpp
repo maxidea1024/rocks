@@ -474,8 +474,8 @@ TEST(VirtualShadowDetail_FirstMipHysteresis) {
 
 // 표의 칸 수와 mip의 자리다.
 TEST(VirtualShadowTables_CellCounts) {
-    CHECK(VirtualShadowLocalCells(0).table == 21845);
-    CHECK(VirtualShadowLocalCells(7).table == 1 && VirtualShadowLocalCells(7).flags == 1);
+    CHECK(VirtualShadowLocalCells(0).table == 21888);
+    CHECK(VirtualShadowLocalCells(7).table == 64 && VirtualShadowLocalCells(7).flags == 1);
     CHECK((VirtualShadowLocalCells(9) == VirtualShadowLocalCells(7)));
     CHECK(VirtualShadowClipmapCells().table == 16384);
     CHECK(VirtualShadowClipmapCells().flags == 21845 && VirtualShadowClipmapCells().mask == 21845);
@@ -492,7 +492,7 @@ TEST(VirtualShadowTables_CellCounts) {
             }
         }
 
-        CHECK(VirtualShadowLocalCells(first).table == offset);
+        CHECK(VirtualShadowLocalCells(first).table == (offset + 63) / 64 * 64);
         CHECK(VirtualShadowLocalCells(first).flags == flags);
         CHECK(VirtualShadowLocalCells(first).mask == 0);
     }

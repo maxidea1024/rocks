@@ -33,6 +33,7 @@
 #include "SuperResolutionShaderTypeDescs.h"
 #include "VirtualTextureShaderTypeDescs.h"
 #include "VolumeLightmapShaderTypeDescs.h"
+#include "VirtualShadowShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
@@ -4289,6 +4290,15 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::OverdrawVoxelPixelDesc,
     &polyte::FallbackVertexDesc,
     &polyte::FallbackPixelDesc,
+    &virtual_shadow::MarkPagesDesc,
+    &virtual_shadow::UpdatePagesDesc,
+    &virtual_shadow::SortPagesDesc,
+    &virtual_shadow::CountRequestsDesc,
+    &virtual_shadow::AllocatePagesDesc,
+    &virtual_shadow::LinkPagesDesc,
+    &virtual_shadow::PreparePagesDesc,
+    &virtual_shadow::InitPagesDesc,
+    &virtual_shadow::StatsDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

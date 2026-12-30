@@ -1,0 +1,66 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+
+namespace rocks::render {
+
+class VirtualShadowMapList;
+
+// 페이지 관리 한 번의 번호들이다(Docs/Design/VirtualShadows 3.5절 "화면이 여럿일 때"). 화면마다 한
+// 번 실행하고 실행마다 번호가 하나씩 는다. 페이지의 나이를 이 번호로 센다.
+struct VirtualShadowRunNumbers {
+    uint32 run = 0;
+    // 이 프레임과 지난 프레임의 첫 실행이다. run == frameFirst면 이 프레임의 첫 실행이다.
+    uint32 frameFirst = 0;
+    uint32 previousFrameFirst = 0;
+    // 이 번호보다 전에 마지막으로 요청된 페이지는 놓는다.
+    uint32 expired = 0;
+};
+
+// 실행 번호를 센다.
+//
+// 사용 예:
+//   runs.BeginFrame(viewCount, maxPageAge);
+//   for (화면마다) { const VirtualShadowRunNumbers numbers = runs.Next(); ... }
+class VirtualShadowRunCounter {
+public:
+    // maxPageAge는 요청되지 않은 페이지를 남기는 프레임 수다.
+    ROCKS_RENDERER_API void BeginFrame(uint32 viewCount, uint32 maxPageAge) noexcept;
+    ROCKS_RENDERER_API VirtualShadowRunNumbers Next() noexcept;
+
+private:
+    uint32 last_ = 0;
+    uint32 frameFirst_ = 0;
+    uint32 previousFrameFirst_ = 0;
+    uint32 keptRuns_ = 0;
+};
+
+// CPU가 정한 요청 하나다. 맵 하나의 mip 하나에서 페이지 사각형(끝을 포함)이다.
+struct VirtualShadowPageMark {
+    uint32 map = 0;
+    uint32 mip = 0;
+    // 화소가 직접 읽는 페이지인가다. 거짓이면 거친 페이지다.
+    bool detail = false;
+    uint32 firstX = 0;
+    uint32 firstY = 0;
+    uint32 lastX = 0;
+    uint32 lastY = 0;
+
+    bool operator==(const VirtualShadowPageMark&) const noexcept = default;
+};
+
+// 페이지 관리 한 번의 입력이다. maps는 Finish한 목록이고 부르는 동안 살아 있어야 한다.
+struct VirtualShadowPageRun {
+    const VirtualShadowMapList* maps = nullptr;
+    // 이 화면의 번호다. marks는 이 화면의 방향광과 지역 광원의 맵만 가리킨다.
+    uint32 view = 0;
+    Span<const VirtualShadowPageMark> marks;
+    VirtualShadowRunNumbers numbers;
+    uint32 frame = 0;
+};
+
+// 풀의 가로 페이지 수다: 제곱근보다 작지 않은 2의 거듭제곱이고 128을 넘지 않는다(3.3절).
+ROCKS_RENDERER_API uint32 VirtualShadowPoolRowPages(uint32 pageCount) noexcept;
+
+} // namespace rocks::render

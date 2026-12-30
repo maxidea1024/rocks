@@ -1,0 +1,162 @@
+#pragma once
+
+#include <Base/NumericLimits.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Renderer/VirtualShadowClipmap.h>
+#include <Renderer/VirtualShadowProjection.h>
+#include <Renderer/VirtualShadowSettings.h>
+
+namespace rocks::render {
+
+struct RenderLightDesc;
+
+// 모든 화면이 함께 쓰는 맵(지역 광원)의 화면 번호다.
+inline constexpr uint32 VirtualShadowAllViews = NumericLimits<uint32>::Max();
+
+// 이번 프레임의 맵 하나다(Docs/Design/VirtualShadows 2.4절). 자리는 모두 uint 단위다.
+struct VirtualShadowMap {
+    VirtualShadowProjection projection;
+    // 방향광의 단계다. 지역 광원이면 clipmap이 거짓이고 level은 쓰지 않는다.
+    bool clipmap = false;
+    int32 level = 0;
+    // 지역 광원의 맵이 갖는 가장 또렷한 mip이다. 방향광은 0이다.
+    uint32 firstMip = 0;
+    // 방향광: 다음 단계의 페이지 = (이 단계의 페이지 >> 1) + nextOffset. stepsLeft는 뒤에 남은 단계
+    // 수다.
+    IntVec2 nextOffset;
+    uint32 stepsLeft = 0;
+    // 이 맵을 쓰는 화면이다.
+    uint32 view = VirtualShadowAllViews;
+    // 페이지 표, 플래그 피라미드, 받는 곳 mask 피라미드의 시작 자리다. mask가 없으면
+    // VirtualShadowNone이다.
+    uint32 table = 0;
+    uint32 pageFlags = 0;
+    uint32 mask = 0;
+};
+
+// 지난 프레임의 맵 번호를 지금 것으로 옮기는 항목이다. map이 VirtualShadowNone이면 그 맵의 페이지를
+// 놓는다.
+struct VirtualShadowMapRemap {
+    uint32 map = 0;
+    IntVec2 shift;
+};
+
+// 한 프레임의 가상 그림자 맵을 모으고 번호와 버퍼의 자리를 정한다. 광원(방향광은 광원과 화면)마다
+// 지난 프레임의 투영을 기억해, 내용을 이어 쓸 수 있는 맵이면 페이지를 옮길 방법을 낸다(4.2절).
+//
+// 사용 예(프레임마다):
+//   maps.Begin(settings);
+//   const uint32 lamp = maps.AddLocalLight(lampKey, lampDesc, finestMip, distance).Value();
+//   const uint32 sun = maps.AddClipmap(sunKey, viewIndex, viewKey, sunDesc, camera).Value();
+//   if (auto done = maps.Finish(); !done) { ... }
+//   const uint32 firstSunMap = maps.FirstMap(sun);
+//
+// 지역 광원을 모두 더한 뒤에 방향광을 더한다. 같은 광원(방향광은 광원과 화면)을 한 프레임에 두 번
+// 더하지 않는다. 더하지 않은 광원의 기억은 그 프레임에 사라진다.
+//
+// 오류가 나면 그 프레임의 목록은 쓰지 않는다. 다음 Begin부터 다시 쓸 수 있고 지난 페이지는 모두
+// 놓인다.
+//
+// 스레드: 한 스레드에서 쓴다.
+class VirtualShadowMapList {
+public:
+    ROCKS_RENDERER_API explicit VirtualShadowMapList(Allocator& allocator) noexcept;
+    VirtualShadowMapList(const VirtualShadowMapList&) = delete;
+    VirtualShadowMapList& operator=(const VirtualShadowMapList&) = delete;
+
+    ROCKS_RENDERER_API void Begin(const VirtualShadowSettings& settings) noexcept;
+
+    // 지역 광원 하나를 더하고 목록에서의 번호를 준다. finestMip은 화면들이 읽을 수 있는 가장
+    // 또렷한 mip(VirtualShadowFinestMip의 최솟값)이고 distance는 가장 가까운 카메라까지의
+    // 거리(cm)다. 오류: 방향광이거나 방향광 뒤에 더하면 InvalidArgument, 할당 실패면 OutOfMemory다.
+    ROCKS_RENDERER_API Result<uint32> AddLocalLight(uint64 lightKey, const RenderLightDesc& light,
+                                                    double finestMip, double distance) noexcept;
+
+    // 방향광 하나를 화면 view의 clipmap으로 더하고 목록에서의 번호를 준다. viewKey는 프레임이
+    // 바뀌어도 같은 화면을 가리키는 값이다. 오류: 방향광이 아니면 InvalidArgument, 할당 실패면
+    // OutOfMemory다.
+    ROCKS_RENDERER_API Result<uint32> AddClipmap(uint64 lightKey, uint32 view, uint64 viewKey,
+                                                 const RenderLightDesc& light,
+                                                 const Vec3d& camera) noexcept;
+
+    // 번호와 자리를 정한다. 표가 상한을 넘으면 먼 광원부터 성기게 한다.
+    ROCKS_RENDERER_API Result<void> Finish() noexcept;
+
+    // 아래는 Finish 뒤에 읽는다. light는 Add가 준 번호다. 방향광은 단계마다, 지역 광원은 면마다 맵
+    // 하나가 이어진다.
+    ROCKS_RENDERER_API uint32 FirstMap(uint32 light) const noexcept;
+    ROCKS_RENDERER_API uint32 MapCount(uint32 light) const noexcept;
+
+    Span<const VirtualShadowMap> Maps() const noexcept {
+        return maps_.View();
+    }
+
+    // 표의 묶음(64칸)마다의 맵 번호다.
+    Span<const uint32> Blocks() const noexcept {
+        return blocks_.View();
+    }
+
+    // 지난 프레임의 맵 번호마다의 항목이다.
+    Span<const VirtualShadowMapRemap> Remaps() const noexcept {
+        return remaps_.View();
+    }
+
+    // 플래그 버퍼(페이지 사각형, 플래그, mask)의 uint 수다.
+    uint32 FlagWords() const noexcept {
+        return flagWords_;
+    }
+
+    // 표의 상한에 맞추려고 성기게 한 지역 광원의 수다.
+    uint32 LoweredLights() const noexcept {
+        return loweredLights_;
+    }
+
+    // 기억을 모두 버린다. 다음 프레임은 지난 페이지를 하나도 쓰지 않는다.
+    ROCKS_RENDERER_API void Reset() noexcept;
+
+private:
+    // 광원 하나의 상태다. 다음 프레임이 지난 상태로 읽는다.
+    struct Light {
+        uint64 key = 0;
+        uint64 viewKey = 0;
+        uint32 view = VirtualShadowAllViews;
+        bool clipmap = false;
+        uint32 kind = 0;
+        uint32 channels = 0;
+        uint32 firstMap = 0;
+        uint32 mapCount = 0;
+        // 지역 광원: 원하는 가장 또렷한 mip, 상한에 맞춘 뒤의 값, 카메라까지의 거리다.
+        uint32 wantedMip = 0;
+        uint32 firstMip = 0;
+        double distance = 0.0;
+        VirtualShadowProjection projection;
+        // 방향광: clipmaps_에서 단계들이 시작하는 자리다.
+        uint32 firstLevel = 0;
+    };
+
+    // hint는 먼저 볼 자리다.
+    const Light* FindPrevious(uint64 key, uint64 viewKey, bool clipmap, usize hint) const noexcept;
+    Result<void> AssignMaps() noexcept;
+    void RemapLight(usize index) noexcept;
+
+    VirtualShadowSettings settings_;
+    Array<Light> lights_;
+    Array<VirtualShadowClipmapLevel> clipmaps_;
+    Array<Light> previousLights_;
+    Array<VirtualShadowClipmapLevel> previousClipmaps_;
+    Array<VirtualShadowMap> maps_;
+    Array<uint32> blocks_;
+    Array<VirtualShadowMapRemap> remaps_;
+    uint32 previousMapCount_ = 0;
+    uint32 flagWords_ = 0;
+    uint32 loweredLights_ = 0;
+    bool finished_ = false;
+};
+
+} // namespace rocks::render

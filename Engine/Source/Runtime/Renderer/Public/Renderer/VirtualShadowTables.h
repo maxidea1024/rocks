@@ -11,7 +11,7 @@ namespace rocks::render {
 
 // 맵 하나가 버퍼마다 쓰는 칸 수다.
 struct VirtualShadowMapCells {
-    // 페이지 표(칸마다 uint 하나)다.
+    // 페이지 표(칸마다 uint 하나)다. 64의 배수로 맞춘 값이다.
     uint32 table = 0;
     // 페이지 플래그의 피라미드(칸마다 uint 하나)다. mip마다 자기 크기에서 1 × 1까지 줄인다.
     uint32 flags = 0;
