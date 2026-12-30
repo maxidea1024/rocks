@@ -270,6 +270,32 @@ TEST(EngineAudio_ImpulseResponseLoadSamples) {
     CHECK(impulse.Samples().Get() == loaded);
 }
 
+// 채널을 차례로 byte로 바꿔 붙이면 표본을 푸는 쪽이 같은 값을 읽는다. 앞의 byte는 그대로이고 빈
+// 채널은 아무것도 더하지 않는다.
+TEST(EngineAudio_ImpulseResponseAppendBytes) {
+    SystemAllocator allocator;
+    Array<uint8> bytes(allocator);
+    const float left[] = {0.5f, -0.25f};
+    const float right[] = {0.125f, 1.0f};
+    REQUIRE(ImpulseResponseSamples::AppendBytes(left, bytes));
+    REQUIRE(ImpulseResponseSamples::AppendBytes({}, bytes));
+    REQUIRE(ImpulseResponseSamples::AppendBytes(right, bytes));
+    Array<uint8> expected(allocator);
+    for (const float value : left) {
+        AppendFloat(expected, value);
+    }
+
+    for (const float value : right) {
+        AppendFloat(expected, value);
+    }
+
+    REQUIRE(bytes.Size() == expected.Size());
+    CHECK(platform::MemoryCompare(bytes.Data(), expected.Data(), bytes.Size()) == 0);
+    auto samples = ImpulseResponseSamples::TryDecode(allocator, 2, TestRate, 2, bytes.View());
+    REQUIRE(samples);
+    CHECK(samples.Value()->Channel(0)[1] == -0.25f && samples.Value()->Channel(1)[0] == 0.125f);
+}
+
 // 프리셋 값: 기본값(UE — wet 0 dB·dry −96 dB·bleed −60 dB, Rocks 블록 256), IR 없음은 wet 무음
 // 효과 값, IR 표본이 없으면 NotReady, 있으면 IR 스냅숏·normalization 이득, 위상 반전은 bleed 부호,
 // 범위 밖 InvalidArgument. 값 검사는 분할 크기·kind 밖 IR을 거부한다.

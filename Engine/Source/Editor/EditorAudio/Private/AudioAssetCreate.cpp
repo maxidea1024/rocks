@@ -34,7 +34,8 @@ Result<AssetId> CreateAudioAsset(Allocator& allocator, const ShellExtensions& ex
     }
 
     AssetOperationReport report(allocator);
-    const Result<void> created = session->CreateAsset(args.path, args.type, init, report);
+    const Result<void> created =
+        session->CreateAsset(args.path, args.type, init, report, args.choice);
     if (created) {
         return Result<AssetId>::Success(report.id);
     }

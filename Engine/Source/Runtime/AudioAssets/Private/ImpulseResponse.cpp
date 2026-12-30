@@ -111,6 +111,27 @@ ImpulseResponseSamples::TryDecode(Allocator& allocator, uint32 channels, uint32 
     return Made::Success(SharedPtr<const ImpulseResponseSamples>(Move(made.Value())));
 }
 
+Result<void> ImpulseResponseSamples::AppendBytes(Span<const float> channel,
+                                                 Array<uint8>& bytes) noexcept {
+    const usize before = bytes.Size();
+    if (auto grown = bytes.TryResize(before + channel.Size() * ImpulseSampleBytes); !grown) {
+        return grown;
+    }
+
+    uint8* at = bytes.Data() + before;
+    for (const float value : channel) {
+        uint32 raw = 0;
+        platform::MemoryCopy(&raw, &value, sizeof(raw));
+        at[0] = static_cast<uint8>(raw);
+        at[1] = static_cast<uint8>(raw >> ImpulseByteShift1);
+        at[2] = static_cast<uint8>(raw >> ImpulseByteShift2);
+        at[3] = static_cast<uint8>(raw >> ImpulseByteShift3);
+        at += ImpulseSampleBytes;
+    }
+
+    return Result<void>::Success();
+}
+
 float ImpulseResponseData::NormalizationGain() const noexcept {
     return audio::DecibelsToLinear(normalizationVolumeDb);
 }

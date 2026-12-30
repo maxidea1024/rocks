@@ -5,48 +5,11 @@
 #include "AudioEditorRegistration.h"
 
 #include "AudioAssetCreate.h"
+#include "AudioAssetKinds.h"
 #include "EditorAudioLog.h"
 #include "SoundPreviewMenu.h"
 #include "TryoutVolumeMenu.h"
 
-#include <AudioAssets/AttenuationSettings.generated.h>
-#include <AudioAssets/AttenuationSettings.h>
-#include <AudioAssets/DialogueLine.generated.h>
-#include <AudioAssets/DialogueLine.h>
-#include <AudioAssets/DialogueVoice.generated.h>
-#include <AudioAssets/DialogueVoice.h>
-#include <AudioAssets/Modulation/ControlAdEnvelope.generated.h>
-#include <AudioAssets/Modulation/ControlAdEnvelope.h>
-#include <AudioAssets/Modulation/ControlAdditiveParameter.generated.h>
-#include <AudioAssets/Modulation/ControlAdditiveParameter.h>
-#include <AudioAssets/Modulation/ControlBipolarParameter.generated.h>
-#include <AudioAssets/Modulation/ControlBipolarParameter.h>
-#include <AudioAssets/Modulation/ControlBus.generated.h>
-#include <AudioAssets/Modulation/ControlBus.h>
-#include <AudioAssets/Modulation/ControlEnvelopeFollower.generated.h>
-#include <AudioAssets/Modulation/ControlEnvelopeFollower.h>
-#include <AudioAssets/Modulation/ControlFilterFrequencyParameter.generated.h>
-#include <AudioAssets/Modulation/ControlFilterFrequencyParameter.h>
-#include <AudioAssets/Modulation/ControlFrequencyParameter.generated.h>
-#include <AudioAssets/Modulation/ControlFrequencyParameter.h>
-#include <AudioAssets/Modulation/ControlHighPassParameter.generated.h>
-#include <AudioAssets/Modulation/ControlHighPassParameter.h>
-#include <AudioAssets/Modulation/ControlLfo.generated.h>
-#include <AudioAssets/Modulation/ControlLfo.h>
-#include <AudioAssets/Modulation/ControlLowPassParameter.generated.h>
-#include <AudioAssets/Modulation/ControlLowPassParameter.h>
-#include <AudioAssets/Modulation/ControlMix.generated.h>
-#include <AudioAssets/Modulation/ControlMix.h>
-#include <AudioAssets/Modulation/ControlParameter.generated.h>
-#include <AudioAssets/Modulation/ControlParameter.h>
-#include <AudioAssets/Modulation/ControlPatch.generated.h>
-#include <AudioAssets/Modulation/ControlPatch.h>
-#include <AudioAssets/Modulation/ControlScaledParameter.generated.h>
-#include <AudioAssets/Modulation/ControlScaledParameter.h>
-#include <AudioAssets/Modulation/ControlVolumeParameter.generated.h>
-#include <AudioAssets/Modulation/ControlVolumeParameter.h>
-#include <AudioAssets/SoundClip.generated.h>
-#include <AudioAssets/SoundClip.h>
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -58,43 +21,14 @@
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <PlatformWindow/Window.h>
-#include <SoundGraph/SoundGraph.generated.h>
-#include <SoundGraph/SoundGraph.h>
-#include <SoundGraph/SoundGraphPatch.generated.h>
-#include <SoundGraph/SoundGraphPatch.h>
 #include <UiCore/ThemeColors.h>
 
 namespace rocks::editor {
 
-namespace {
-
-struct AudioKindRow {
-    TypeId type;
-    TextLiteral text;
-    ui::VectorImageKey icon;
-    // 그 자리에서 들을 수 있는 종류인지다.
-    bool preview = false;
-    // 새로 만들 수 있는 종류인지다.
-    bool create = false;
-    // 모듈레이션 종류인지다. New Asset 메뉴에서 Audio 아래 Modulation에 모은다.
-    bool modulation = false;
-    // 레벨 viewport에 끌어 놓을 수 있는 소리인지다. AmbientSound를 만든다(3.63.13절).
-    bool placeable = false;
-};
-
-constexpr TextLiteral ModulationMenuText = Loc("AssetKind.ModulationMenu", "Modulation");
-
-// 모듈레이션 종류의 행이다(모두 만들 수 있다).
-AudioKindRow ModulationRow(TypeId type, TextLiteral text, ui::VectorImageKey icon) noexcept {
-    return {.type = type, .text = text, .icon = icon, .create = true, .modulation = true};
-}
-
-} // namespace
-
 AudioEditorRegistration::AudioEditorRegistration(Allocator& allocator) noexcept
     : allocator_(allocator), player_(allocator), mixes_(allocator), editors_(allocator),
       mixEditor_(allocator), generatorEditors_(allocator), patchEditor_(allocator),
-      inspector_(allocator) {
+      inspector_(allocator), impulse_(allocator) {
 }
 
 AudioEditorRegistration::~AudioEditorRegistration() noexcept {
@@ -193,76 +127,9 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
         return inspector;
     }
 
-    const ui::VectorImageKey sound = ui::VectorImageKey::FromPath("AssetBrowser/Sound");
-    const ui::VectorImageKey graph = ui::VectorImageKey::FromPath("AssetBrowser/SoundEvent");
-    const ui::VectorImageKey generator =
-        ui::VectorImageKey::FromPath("AssetBrowser/ControlGenerator");
-    const ui::VectorImageKey parameter =
-        ui::VectorImageKey::FromPath("AssetBrowser/ControlParameter");
-    const AudioKindRow rows[KindCount] = {
-        {.type = ObjectTypeIdOf<SoundClip>(),
-         .text = Loc("AssetKind.SoundClip", "Sound Clip"),
-         .icon = sound,
-         .preview = true,
-         .placeable = true},
-        {.type = ObjectTypeIdOf<SoundGraph>(),
-         .text = Loc("AssetKind.SoundGraph", "Sound Graph"),
-         .icon = graph,
-         .preview = true,
-         .create = true,
-         .placeable = true},
-        {ObjectTypeIdOf<SoundGraphPatch>(), Loc("AssetKind.SoundGraphPatch", "Sound Graph Patch"),
-         graph, false, true},
-        {ObjectTypeIdOf<AttenuationSettings>(),
-         Loc("AssetKind.AttenuationSettings", "Sound Attenuation"),
-         ui::VectorImageKey::FromPath("AssetBrowser/AttenuationSettings"), false},
-        {ObjectTypeIdOf<DialogueLine>(), Loc("AssetKind.DialogueLine", "Dialogue Line"), sound,
-         true},
-        {ObjectTypeIdOf<DialogueVoice>(), Loc("AssetKind.DialogueVoice", "Dialogue Voice"), sound,
-         false},
-        ModulationRow(ObjectTypeIdOf<ControlBus>(), Loc("AssetKind.ControlBus", "Control Bus"),
-                      ui::VectorImageKey::FromPath("AssetBrowser/ControlBus")),
-        ModulationRow(ObjectTypeIdOf<ControlMix>(), Loc("AssetKind.ControlMix", "Control Mix"),
-                      ui::VectorImageKey::FromPath("AssetBrowser/ControlMix")),
-        ModulationRow(ObjectTypeIdOf<ControlPatch>(),
-                      Loc("AssetKind.ControlPatch", "Control Patch"),
-                      ui::VectorImageKey::FromPath("AssetBrowser/ControlPatch")),
-        ModulationRow(ObjectTypeIdOf<ControlLfo>(), Loc("AssetKind.ControlLfo", "Control LFO"),
-                      generator),
-        ModulationRow(ObjectTypeIdOf<ControlAdEnvelope>(),
-                      Loc("AssetKind.ControlAdEnvelope", "Control AD Envelope"), generator),
-        ModulationRow(ObjectTypeIdOf<ControlEnvelopeFollower>(),
-                      Loc("AssetKind.ControlEnvelopeFollower", "Control Envelope Follower"),
-                      generator),
-        ModulationRow(ObjectTypeIdOf<ControlParameter>(),
-                      Loc("AssetKind.ControlParameter", "Control Parameter"), parameter),
-        ModulationRow(ObjectTypeIdOf<ControlVolumeParameter>(),
-                      Loc("AssetKind.ControlVolumeParameter", "Control Volume Parameter"),
-                      parameter),
-        ModulationRow(ObjectTypeIdOf<ControlFrequencyParameter>(),
-                      Loc("AssetKind.ControlFrequencyParameter", "Control Frequency Parameter"),
-                      parameter),
-        ModulationRow(
-            ObjectTypeIdOf<ControlFilterFrequencyParameter>(),
-            Loc("AssetKind.ControlFilterFrequencyParameter", "Control Filter Frequency Parameter"),
-            parameter),
-        ModulationRow(ObjectTypeIdOf<ControlLowPassParameter>(),
-                      Loc("AssetKind.ControlLowPassParameter", "Control Low Pass Parameter"),
-                      parameter),
-        ModulationRow(ObjectTypeIdOf<ControlHighPassParameter>(),
-                      Loc("AssetKind.ControlHighPassParameter", "Control High Pass Parameter"),
-                      parameter),
-        ModulationRow(ObjectTypeIdOf<ControlBipolarParameter>(),
-                      Loc("AssetKind.ControlBipolarParameter", "Control Bipolar Parameter"),
-                      parameter),
-        ModulationRow(ObjectTypeIdOf<ControlAdditiveParameter>(),
-                      Loc("AssetKind.ControlAdditiveParameter", "Control Additive Parameter"),
-                      parameter),
-        ModulationRow(ObjectTypeIdOf<ControlScaledParameter>(),
-                      Loc("AssetKind.ControlScaledParameter", "Control Scaled Parameter"),
-                      parameter)};
-    for (usize at = 0; at < KindCount; ++at) {
-        const AudioKindRow& row = rows[at];
+    const AudioAssetKinds kinds;
+    for (usize at = 0; at < AudioAssetKinds::Count; ++at) {
+        const AudioAssetKind& row = kinds.All()[at];
         AssetPreview preview;
         if (row.preview) {
             preview.toggle = Delegate<void(AssetId)>::CreateLambda(
@@ -272,14 +139,14 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
         }
 
         AssetCreator create;
-        if (row.modulation) {
+        if (row.creation == AudioAssetCreation::Defaults) {
             EditorNotifications* notifications = &shell.notifications;
             ShellExtensions* extensions = &shell.extensions;
             create = AssetCreator::CreateLambda(
                 [this, extensions, notifications](const AssetCreateArgs& args) noexcept {
                     return CreateAudioAsset(allocator_, *extensions, *notifications, args);
                 });
-        } else if (row.create) {
+        } else if (row.creation == AudioAssetCreation::Graph) {
             create = AssetCreator::CreateLambda(
                 [this](const AssetCreateArgs& args) noexcept { return editors_.Create(args); });
         }
@@ -288,18 +155,19 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
             row.placeable
                 ? AssetPlacement{.actor = ObjectTypeIdOf<AmbientSound>(), .rootField = "sound"}
                 : AssetPlacement{};
-        auto registered =
-            shell.kinds.Register({.type = row.type,
-                                  .displayName = Text(row.text),
-                                  .icon = row.icon,
-                                  .tint = ui::ThemeSlot::AccentPurple,
-                                  .categories = AssetCategoryBit(AssetCategory::Audio),
-                                  .open = {},
-                                  .create = Move(create),
-                                  .createMenu = row.modulation ? Text(ModulationMenuText) : Text(),
-                                  .preview = Move(preview),
-                                  .placement = placement,
-                                  .lease = lease});
+        auto registered = shell.kinds.Register(
+            {.type = row.type,
+             .displayName = Text(row.text),
+             .icon = row.icon,
+             .tint = ui::ThemeSlot::AccentPurple,
+             .categories = AssetCategoryBit(AssetCategory::Audio),
+             .open = {},
+             .create = Move(create),
+             .createMenu = row.menu != nullptr ? Text(*row.menu) : Text(),
+             .createSection = row.section != nullptr ? Text(*row.section) : Text(),
+             .preview = Move(preview),
+             .placement = placement,
+             .lease = lease});
         if (!registered) {
             Log::Error(LogEditorAudio, "The {Kind} asset kind could not be registered ({Error})",
                        Text(row.text).SourcePattern(), ErrorCodeName(registered.Error()));
@@ -319,6 +187,17 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     }
 
     menus_ = Move(menus.Value());
+    if (auto impulse = impulse_.Register({.extensions = shell.extensions,
+                                          .menus = shell.menus,
+                                          .notifications = shell.notifications},
+                                         lease);
+        !impulse) {
+        Log::Error(LogEditorAudio, "The impulse response menu could not be registered ({Error})",
+                   ErrorCodeName(impulse.Error()));
+        Release();
+        return impulse;
+    }
+
     auto volumeMenu = RegisterTryoutVolumeMenu(shell.menus, tryout_, allocator_, lease);
     if (!volumeMenu) {
         Log::Error(LogEditorAudio, "The Tryout volume menu could not be registered ({Error})",
@@ -334,6 +213,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
 
 void AudioEditorRegistration::Release() noexcept {
     volumeMenu_.Reset();
+    impulse_.Release();
     menus_.Reset();
     for (AssetKindToken& kind : kinds_) {
         kind.Reset();
