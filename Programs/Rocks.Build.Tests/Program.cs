@@ -150,6 +150,10 @@ try
             case "ownership":
                 await IncludeOwnershipTests.RunAsync(request, root, Pass);
                 break;
+            case "publish":
+                await ExecutorCleanupTests.RunAsync(request, root);
+                Pass("action output publishing, cleanup and cancellation");
+                break;
             case "c-language":
                 ObjectiveCppTests.Run(request, root);
                 await CLanguageTests.RunAsync(request, root);
@@ -184,7 +188,7 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: dependency, step-records, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: dependency, step-records, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
         }
 
         Console.WriteLine($"Native build regression groups ({group} only): {passed}, failed: 0");
