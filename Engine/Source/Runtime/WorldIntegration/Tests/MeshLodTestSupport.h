@@ -80,6 +80,7 @@ struct LodRig : SceneRig {
         view.renderPath = renderPaths[camera];
         view.renderMode = renderMode;
         view.post.dynamicGlobalIlluminationMethod = gi;
+        view.radiaVisualization = radiaVisualization;
     }
 
     // 카메라 하나를 원점에서 distance만큼 뗀다. LOD는 다음 프레임부터 이 자리로 고른다.
@@ -265,6 +266,7 @@ struct LodRig : SceneRig {
                                                   render::RenderPath::ForwardPlus};
     render::RenderMode renderMode = render::RenderMode::Raster;
     render::DynamicGiMethod gi = render::DynamicGiMethod::None;
+    render::RadiaVisualization radiaVisualization = render::RadiaVisualization::None;
     uint32 viewCount = 0;
     // 첫 카메라는 앞 그림을 남기고 두 번째 카메라만 그린다.
     bool keepsFirstView = false;

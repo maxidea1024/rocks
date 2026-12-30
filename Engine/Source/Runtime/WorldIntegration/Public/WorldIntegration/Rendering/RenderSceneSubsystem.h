@@ -760,6 +760,10 @@ private:
         bool sectionUpdateInFlight = false;
         // Live인 동안과, 옛 모습을 대신하려고 텍스처를 기다리는 동안 있다.
         TextureUserRecord textures;
+        // textures를 적을 때의 간접 메시(RevisionOf)다. 뒤는 렌더러가 갖고 있는 것이 앞과 다를 때만
+        // 있다.
+        uint64 texturesIndirect = 0;
+        uint64 texturesIndirectSent = 0;
         // 가상 텍스처의 페이지에 그리는 크기의 기록이다(RenderScenePageTextures.cpp). 볼륨이 장면에
         // 있는 동안만 사용자가 있다. pageLods와 pageLodsSent는 적을 때의 LOD 목록(RevisionOf)이다.
         TextureUserRecord pageTextures;
@@ -785,7 +789,7 @@ private:
         uint32 indirectMeshSent = VirtualTextureLodLists::None;
         bool indirectMeshInFlight = false;
         bool indirectMeshStale = false;
-        // 함께 보낸 섹션 상태의 판(EditorSections::revision)이다.
+        // 함께 보낸 숨긴 섹션의 판(EditorSections::HiddenRevisionFor)이다.
         uint64 indirectSectionsSent = 0;
         uint64 indirectSectionsInFlight = 0;
         // sceneMesh의 구간 보이기 판 번호다. 섹션 값과 함께 섹션 상태에 싣는다.
@@ -840,6 +844,11 @@ private:
         // (RenderSectionStateFlag)다.
         uint32 StateOf(uint32 meshLod, usize section, usize slot) const noexcept;
 
+        // LOD meshLod에서 숨길 섹션의 판이다. 숨길 것이 없으면 0이다. 강조만 바뀌면 그대로다.
+        uint64 HiddenRevisionFor(uint32 meshLod) const noexcept;
+        // 숨길 섹션이 other와 같은가다.
+        bool HidesSameAs(const EditorSections& other) const noexcept;
+
         int32 lod = -1;
         int32 isolatedSection = -1;
         int32 isolatedMaterial = -1;
@@ -847,6 +856,8 @@ private:
         int32 selectedMaterial = -1;
         Array<uint32> hiddenSections;
         uint64 revision = 0;
+        // 숨길 섹션이 마지막으로 바뀐 때의 revision이다.
+        uint64 hiddenRevision = 0;
     };
 
     // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source
@@ -1039,7 +1050,7 @@ private:
     void ReportTextureUseFailure(ErrorCode failure) noexcept;
     Result<void> WriteTextureUse(TextureUseRecorder& recorder, ObjectHandle component,
                                  render::RenderInstanceKind kind,
-                                 const TextureUserSections& sections,
+                                 Span<const TextureUserSections> sections,
                                  TextureUserRecord& record) noexcept;
     Result<void> WriteTextureUse(TextureUseRecorder& recorder, Primitive& primitive) noexcept;
     Result<void> WriteTextureUse(TextureUseRecorder& recorder, const TextureUserValues& values,
@@ -1209,6 +1220,19 @@ private:
     void NoteIndirectMeshRefreshed(Primitive& primitive, const RenderResourceSwap& swap) noexcept;
     // 이번 packet에 실어야 하는가다. 추가를 실은 뒤에 부른다.
     bool SendsIndirectMesh(const Primitive& primitive) const noexcept;
+    // 지금 숨긴 섹션의 판이다(EditorSections::HiddenRevisionFor). 보낼 LOD가 있어야 한다.
+    uint64 IndirectSectionsOf(const Primitive& primitive) const noexcept;
+    // 준비된 간접 메시와, 그것과 다른 것을 렌더러가 갖고 있으면 그것까지 visit(메시, 섹션
+    // 머티리얼)을 부른다. 둘 다 카드에 찍힐 수 있다.
+    template <class Visitor>
+    void ForEachIndirectMesh(const Primitive& primitive, Visitor&& visit) const noexcept {
+        indirectMeshes_.ForEachReadyLod(primitive.indirectMesh, visit);
+        if (primitive.indirectMeshSent != primitive.indirectMesh) {
+            indirectMeshes_.ForEachReadyLod(primitive.indirectMeshSent, visit);
+        }
+    }
+    // 간접 메시가 textures를 적을 때와 다르면 다시 적게 한다.
+    void NoteIndirectTextures(Primitive& primitive) noexcept;
     Result<void> BuildIndirectMeshes(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void CommitIndirectMesh(Primitive& primitive, bool accepted) noexcept;
     void ReleaseIndirectMesh(Primitive& primitive) noexcept;
@@ -1362,11 +1386,12 @@ private:
     // 렌더러가 받아들인 살아 있는 인스턴스의 프리미티브다(아니면 null).
     const Primitive* FindInstance(render::RenderInstanceId instance) const noexcept;
     // sections를 mesh의 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. runtimeMesh가 있으면
-    // mesh 대신 그것의 섹션이고, 끈 구간도 숨긴다(DynamicMesh 4.4절). 켜진 bit가 없으면 비어 있다.
-    // 오류: arena 할당 실패.
+    // mesh 대신 그것의 섹션이고, 끈 구간도 숨긴다(DynamicMesh 4.4절). mask에 없는 bit는 끈다. 켜진
+    // bit가 없으면 비어 있다. 오류: arena 할당 실패.
     Result<Span<const uint8>> BuildSectionStates(FrameArena& arena, const SceneMesh* runtimeMesh,
                                                  const RenderMeshKey& mesh,
-                                                 const EditorSections* sections) const noexcept;
+                                                 const EditorSections* sections,
+                                                 uint8 mask) const noexcept;
 
     // 지형 삽입 텍스처 하나다(키는 handle slot — RenderTextureRef 값과 같다).
     struct TerrainTexture {

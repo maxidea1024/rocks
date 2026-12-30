@@ -725,6 +725,19 @@ uint32 RenderSceneSubsystem::EditorSections::StateOf(uint32 meshLod, usize secti
     return state;
 }
 
+uint64 RenderSceneSubsystem::EditorSections::HiddenRevisionFor(uint32 meshLod) const noexcept {
+    const bool numbered = lod < 0 || static_cast<uint32>(lod) == meshLod;
+    const bool hides =
+        isolatedMaterial >= 0 || (numbered && (isolatedSection >= 0 || !hiddenSections.IsEmpty()));
+    return hides ? hiddenRevision : 0;
+}
+
+bool RenderSceneSubsystem::EditorSections::HidesSameAs(const EditorSections& other) const noexcept {
+    return lod == other.lod && isolatedSection == other.isolatedSection &&
+           isolatedMaterial == other.isolatedMaterial &&
+           SameSections(hiddenSections.View(), other.hiddenSections.View());
+}
+
 const RenderSceneSubsystem::EditorSections*
 RenderSceneSubsystem::EditorSectionsOf(ObjectHandle component) const noexcept {
     return editorSections_.IsEmpty() ? nullptr : editorSections_.Find(component);
@@ -776,6 +789,8 @@ void RenderSceneSubsystem::SetEditorSections(ObjectHandle component,
     const bool highlights = next.HasHighlight();
     next.revision = selectionSerial_ + 1;
     auto stored = next.hiddenSections.TryAppend(view.hiddenSections);
+    next.hiddenRevision =
+        found != nullptr && next.HidesSameAs(*found) ? found->hiddenRevision : next.revision;
     if (stored && highlights && !hadHighlight) {
         stored = editorOutlines_.AddUser(component);
     }
@@ -809,10 +824,11 @@ void RenderSceneSubsystem::SetEditorSections(ObjectHandle component,
     ++selectionSerial_;
 }
 
-Result<Span<const uint8>>
-RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const SceneMesh* runtimeMesh,
-                                         const RenderMeshKey& mesh,
-                                         const EditorSections* sections) const noexcept {
+Result<Span<const uint8>> RenderSceneSubsystem::BuildSectionStates(FrameArena& arena,
+                                                                   const SceneMesh* runtimeMesh,
+                                                                   const RenderMeshKey& mesh,
+                                                                   const EditorSections* sections,
+                                                                   uint8 mask) const noexcept {
     using States = Result<Span<const uint8>>;
     MeshRenderInfo info;
     usize count = 0;
@@ -844,7 +860,7 @@ RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const SceneMesh* run
             state |= render::RenderSectionHidden;
         }
 
-        states.Value()[section] = static_cast<uint8>(state);
+        states.Value()[section] = static_cast<uint8>(state & mask);
         used |= states.Value()[section];
     }
 
@@ -1267,6 +1283,14 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
                                            HasChangedRuntimeTextures(primitive.materials.View());
         }
 
+        if (Primitive& primitive = primitives_[index]; changedRuntimeMaterials_ != nullptr) {
+            ForEachIndirectMesh(primitive, [&](const RenderMeshKey&,
+                                               Span<const SceneMaterialRef> materials) noexcept {
+                primitive.textures.usesDirty =
+                    primitive.textures.usesDirty || HasChangedRuntimeTextures(materials);
+            });
+        }
+
         // LOD가 바뀌면 새 LOD 메시로 다시 기다린다(38.5d절 RS12d2 — 새 인스턴스의 첫 pose는
         // teleport). 그동안 옛 LOD를 그린다.
         if (primitives_[index].IsOwned() && primitives_[index].state != PrimitiveState::Pending) {
@@ -1404,6 +1428,17 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
                 break;
             }
         }
+
+        ForEachIndirectMesh(
+            primitive, [&](const RenderMeshKey&, Span<const SceneMaterialRef> materials) noexcept {
+                for (const SceneMaterialRef& material : materials) {
+                    const AssetId drawn =
+                        material.IsNull() ? EngineDefaultSurfaceMaterialId : material.asset;
+                    primitive.textures.usesDirty = primitive.textures.usesDirty ||
+                                                   listed(swap.materials, drawn) ||
+                                                   listed(swap.refilledMaterials, drawn);
+                }
+            });
     }
 
     // 미리 올려 둔 LOD는 적으므로 가리지 않고 다시 적는다.
@@ -1979,8 +2014,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             meshSectionsChanged ||
             (sendsValues && readsEditor && sectionRevision != primitive.sectionRevisionSent);
         if (needsAdd || needsSwap || needsSections) {
-            auto states =
-                BuildSectionStates(arena, primitive.sceneMesh.Get(), primitive.mesh, sections);
+            auto states = BuildSectionStates(arena, primitive.sceneMesh.Get(), primitive.mesh,
+                                             sections, render::RenderSectionStateMask);
             if (!states) {
                 return Result<void>::Failure(states.Error());
             }

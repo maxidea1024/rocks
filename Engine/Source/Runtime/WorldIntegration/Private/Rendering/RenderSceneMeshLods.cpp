@@ -42,10 +42,11 @@ bool DrawsPolyteViews(const render::ViewDesc& view) noexcept {
 }
 
 // 간접 조명이 메시의 표면을 읽는 view인가다. 렌더러는 쓸 수 없는 방식을 Radia나 voxel로 낮추므로
-// 어느 방식이든 요청이 있으면 읽는 것으로 본다.
+// 어느 방식이든 요청이 있으면 읽는 것으로 본다. 경로 추적은 간접 조명을 따로 구하지 않는다.
 bool ReadsIndirectMeshes(const render::ViewDesc& view) noexcept {
-    return view.radiaVisualization != render::RadiaVisualization::None ||
-           view.post.dynamicGlobalIlluminationMethod != render::DynamicGiMethod::None;
+    return view.renderMode != render::RenderMode::PathTracing &&
+           (view.radiaVisualization != render::RadiaVisualization::None ||
+            view.post.dynamicGlobalIlluminationMethod != render::DynamicGiMethod::None);
 }
 
 } // namespace

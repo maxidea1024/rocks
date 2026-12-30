@@ -176,6 +176,11 @@ bool RenderSceneSubsystem::SendsIndirectMesh(const Primitive& primitive) const n
         return false;
     }
 
+    // 메모리가 모자라 새것을 만들지 못했다. 만들 때까지 앞에 보낸 것을 지우지 않는다.
+    if (primitive.indirectMeshStale) {
+        return false;
+    }
+
     // 새것이 끝날 때까지는 보낸 것으로 찍는다.
     const uint32 mesh = primitive.indirectMesh;
     if (mesh != VirtualTextureLodLists::None && !indirectMeshes_.IsComplete(mesh)) {
@@ -189,10 +194,27 @@ bool RenderSceneSubsystem::SendsIndirectMesh(const Primitive& primitive) const n
         return sent != VirtualTextureLodLists::None && sent != mesh;
     }
 
-    const EditorSections* const sections = EditorSectionsOf(primitive.component);
-    const uint64 revision = sections != nullptr ? sections->revision : 0;
-    return (mesh != sent || revision != primitive.indirectSectionsSent) &&
+    return (mesh != sent || IndirectSectionsOf(primitive) != primitive.indirectSectionsSent) &&
            indirectMeshes_.IsSendable(mesh, *connection_);
+}
+
+uint64 RenderSceneSubsystem::IndirectSectionsOf(const Primitive& primitive) const noexcept {
+    const EditorSections* const sections = EditorSectionsOf(primitive.component);
+    return sections != nullptr ? sections->HiddenRevisionFor(
+                                     indirectMeshes_.SourceOf(primitive.indirectMesh).firstLod)
+                               : 0;
+}
+
+void RenderSceneSubsystem::NoteIndirectTextures(Primitive& primitive) noexcept {
+    const uint64 mesh = indirectMeshes_.RevisionOf(primitive.indirectMesh);
+    const uint64 sent = primitive.indirectMeshSent != primitive.indirectMesh
+                            ? indirectMeshes_.RevisionOf(primitive.indirectMeshSent)
+                            : 0;
+    primitive.textures.usesDirty = primitive.textures.usesDirty ||
+                                   mesh != primitive.texturesIndirect ||
+                                   sent != primitive.texturesIndirectSent;
+    primitive.texturesIndirect = mesh;
+    primitive.texturesIndirectSent = sent;
 }
 
 Result<void> RenderSceneSubsystem::BuildIndirectMeshes(FrameArena& arena,
@@ -237,7 +259,9 @@ Result<void> RenderSceneSubsystem::BuildIndirectMeshes(FrameArena& arena,
                                 source.version};
         const EditorSections* const sections = EditorSectionsOf(primitive.component);
         auto built = indirectMeshes_.Build(arena, primitive.indirectMesh);
-        auto states = BuildSectionStates(arena, nullptr, key, sections);
+        // 강조는 화면의 것이다. 숨긴 섹션만 카드에서 뺀다.
+        auto states =
+            BuildSectionStates(arena, nullptr, key, sections, render::RenderSectionHidden);
         if (!built || !states) {
             return Result<void>::Failure(!built ? built.Error() : states.Error());
         }
@@ -245,7 +269,7 @@ Result<void> RenderSceneSubsystem::BuildIndirectMeshes(FrameArena& arena,
         update.mesh = built.Value()[0].mesh;
         update.sectionMaterials = built.Value()[0].sectionMaterials;
         update.sectionStates = states.Value();
-        primitive.indirectSectionsInFlight = sections != nullptr ? sections->revision : 0;
+        primitive.indirectSectionsInFlight = IndirectSectionsOf(primitive);
     }
 
     out.indirectMeshes =

@@ -872,6 +872,63 @@ TEST(WorldIntegration_RelitInstanceCancelsMeshPrepare) {
     REQUIRE(rig.subsystem->AttachConnection(nullptr));
 }
 
+// 구운 조명이 바뀌어 빼고 넣은 인스턴스는 간접 메시를 추가와 같은 packet에 다시 싣는다. packet이
+// 거부되면 다시 넣을 때도 함께 싣는다.
+TEST(WorldIntegration_RelitInstanceResendsIndirectMesh) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    LitRenderRig rig(env);
+    REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+    const AuthoredLevel source = rig.scene.Author(true);
+    const ObjectHandle authored = rig.AuthorStaticMesh(source);
+    REQUIRE(!authored.IsNull());
+    LitSpec spec = SpecOf(LitAId, 1);
+    spec.instanceKey = rig.scene.AuthoredKey(authored);
+    rig.resources.meshDesc.texCoordCount = 1;
+    rig.resources.shareLightmapLods = true;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+        const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+        return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset);
+    });
+    REQUIRE(!level.IsNull());
+    const RenderSceneViewSource views = [](void*, World&, Span<render::ViewDesc> out) noexcept {
+        out[0].id = render::ViewId{SlotHandle{0, 1}};
+        out[0].renderSize = IntVec2(100, 100);
+        out[0].bufferSize = IntVec2(100, 100);
+        out[0].outputSize = IntVec2(100, 100);
+        out[0].post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::Radia;
+        return 1u;
+    };
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame, true, views));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+    const render::RenderInstanceId unlit = frame.packets[0].changes.adds[0].id;
+    // 장면은 앞 프레임의 view를 본다.
+    REQUIRE(rig.Frame(frame, true, views));
+    REQUIRE(frame.packets[0].changes.indirectMeshes.Size() == 1u);
+    CHECK(frame.packets[0].changes.indirectMeshes[0].id == unlit);
+    const render::RenderMeshId sent = frame.packets[0].changes.indirectMeshes[0].mesh;
+    REQUIRE(!sent.IsNull());
+
+    MakeTexturesReady(rig.resources);
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame, accepted, views));
+        const render::SceneChangeList& changes = frame.packets[0].changes;
+        REQUIRE((changes.adds.Size() == 1u && changes.removes.Size() == 1u));
+        CHECK(changes.removes[0] == unlit);
+        CHECK(!changes.adds[0].desc.staticLighting.atlas.IsNull());
+        REQUIRE(changes.indirectMeshes.Size() == 1u);
+        CHECK(changes.indirectMeshes[0].id == changes.adds[0].id);
+        CHECK(changes.indirectMeshes[0].mesh == sent);
+    }
+
+    REQUIRE(rig.Frame(frame, true, views));
+    CHECK((frame.packets[0].changes.adds.IsEmpty() &&
+           frame.packets[0].changes.indirectMeshes.IsEmpty()));
+    REQUIRE(rig.subsystem->AttachConnection(nullptr));
+}
+
 // 라이트맵을 받은 인스턴스의 packet이 거부되고 그사이 LOD가 바뀌거나 컴포넌트가 렌더 상태를 다시
 // 만들어도, 새것이 준비될 때까지 물체가 화면에 남는다.
 TEST(WorldIntegration_RelitInstanceStaysWhileNextLoads) {
