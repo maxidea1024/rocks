@@ -7,6 +7,7 @@
 #include "RendererMeshDraw.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Math/Vector4.h>
 #include <Graphics/Device.h>
 #include <MaterialSchema/MaterialBindingNames.h>
@@ -32,6 +33,7 @@ namespace {
 
 TraceScopeName TargetDrawPassName("Renderer.RenderTargetDraw");
 TraceScopeName TargetClearPassName("Renderer.RenderTargetClear");
+TraceScopeName TargetCopyPassName("Renderer.RenderTargetCopy");
 
 // 사각형 하나의 정점 수다(삼각형 둘).
 constexpr uint32 TargetQuadVertices = 6;
@@ -320,9 +322,9 @@ RendererGpu::TargetDrawMaterialOf(TargetDrawFrame& frame,
 
 Result<GraphTexture>
 RendererGpu::ImportTargetDrawTarget(TargetDrawFrame& frame,
-                                    const RenderTargetDrawRequest& request) noexcept {
+                                    const RenderTargetDrawTarget& target) noexcept {
     using Imported = Result<GraphTexture>;
-    const RenderHandle handle{request.target.texture.slot};
+    const RenderHandle handle{target.texture.slot};
     auto state = frame.handles->State(handle);
     if (!state) {
         return Imported::Failure(state.Error());
@@ -335,12 +337,12 @@ RendererGpu::ImportTargetDrawTarget(TargetDrawFrame& frame,
     }
 
     return frame.graph->ImportTexture(handle, "RenderTargetDraw",
-                                      RenderTargetImportOptions(DescOf(request.target)));
+                                      RenderTargetImportOptions(DescOf(target)));
 }
 
 Result<void> RendererGpu::AddTargetClearPasses(TargetDrawFrame& frame,
                                                const RenderTargetDrawRequest& request) noexcept {
-    auto target = ImportTargetDrawTarget(frame, request);
+    auto target = ImportTargetDrawTarget(frame, request.target);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
@@ -372,6 +374,54 @@ Result<void> RendererGpu::AddTargetClearPasses(TargetDrawFrame& frame,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> RendererGpu::AddTargetCopyPass(TargetDrawFrame& frame,
+                                            const RenderTargetDrawRequest& request) noexcept {
+    using Added = Result<void>;
+    const RenderTargetDrawTarget& target = request.target;
+    const RenderTargetDrawTarget& from = request.source;
+    if (target.dimension != graphics::TextureDimension::Texture2D ||
+        from.dimension != graphics::TextureDimension::Texture2D || target.width == 0 ||
+        target.height == 0 || target.width != from.width || target.height != from.height ||
+        target.format != from.format || target.texture == from.texture) {
+        return Added::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto source = ImportTargetDrawTarget(frame, from);
+    if (!source) {
+        return Added::Failure(source.Error());
+    }
+
+    auto destination = ImportTargetDrawTarget(frame, target);
+    if (!destination) {
+        return Added::Failure(destination.Error());
+    }
+
+    graphics::TextureCopyRegion region;
+    region.size = IntVec2(static_cast<int32>(target.width), static_cast<int32>(target.height));
+    constexpr graphics::SubresourceRange FirstMip{0, 1, 0, 1};
+    GraphPassAccesses accesses(*frame.graph);
+    accesses.Texture(source.Value(), graphics::ResourceAccess::CopySource, FirstMip);
+    accesses.Texture(destination.Value(), graphics::ResourceAccess::CopyDestination, FirstMip);
+    auto added = frame.graph->AddPass(
+        TargetCopyPassName, GraphPassKind::Copy, GraphPassFlags::None, accesses,
+        [this, region, to = destination.Value(), texture = source.Value(),
+         number = request.number](GraphPassContext& pass) noexcept {
+            auto copied =
+                pass.Commands().CopyTextureRegion(pass.Texture(to), pass.Texture(texture), region);
+            if (copied) {
+                NoteTargetDrawRecorded(number);
+                return;
+            }
+
+            Log::Error(LogRenderer, "Render target copy {Number} failed: {Error}", number,
+                       ErrorCodeName(copied.Error()));
+            SetTargetDrawError(number, copied.Error() == ErrorCode::NotReady
+                                           ? ErrorCode::DependencyFailed
+                                           : copied.Error());
+        });
+    return added ? Added::Success() : Added::Failure(added.Error());
 }
 
 Result<ConstantBlock*> RendererGpu::TargetDrawViewConstantBlock(SceneBuffers& scene,
@@ -442,7 +492,7 @@ Result<void> RendererGpu::AddTargetMaterialPass(TargetDrawFrame& frame,
         return Added::Failure(owner.Error());
     }
 
-    auto imported = ImportTargetDrawTarget(frame, request);
+    auto imported = ImportTargetDrawTarget(frame, request.target);
     if (!imported) {
         return Added::Failure(imported.Error());
     }
@@ -596,7 +646,7 @@ Result<void> RendererGpu::AddTargetMaterialPass(TargetDrawFrame& frame,
 
 Result<void> RendererGpu::AddTargetDrawMips(TargetDrawFrame& frame,
                                             const RenderTargetDrawRequest& request) noexcept {
-    auto target = ImportTargetDrawTarget(frame, request);
+    auto target = ImportTargetDrawTarget(frame, request.target);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
@@ -638,9 +688,17 @@ Result<void> RendererGpu::AddTargetDrawPasses(TargetDrawFrame& frame,
         addMips(mipRun.EndBefore(request));
         Result<void> added = Result<void>::Failure(ErrorCode::NotReady);
         if (request.number <= blocked) {
-            added = request.kind == RenderTargetDrawKind::Clear
-                        ? AddTargetClearPasses(frame, request)
-                        : AddTargetMaterialPass(frame, request, index, parameters, bufferReads);
+            switch (request.kind) {
+            case RenderTargetDrawKind::Material:
+                added = AddTargetMaterialPass(frame, request, index, parameters, bufferReads);
+                break;
+            case RenderTargetDrawKind::Clear:
+                added = AddTargetClearPasses(frame, request);
+                break;
+            case RenderTargetDrawKind::Copy:
+                added = AddTargetCopyPass(frame, request);
+                break;
+            }
         }
 
         const ErrorCode error = added ? ErrorCode::None : added.Error();

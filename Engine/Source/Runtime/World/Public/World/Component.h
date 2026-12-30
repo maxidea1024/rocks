@@ -15,6 +15,7 @@
 namespace rocks {
 
 class Actor;
+class ActorDuplicateContext;
 class ShapeLineList;
 
 // Actor에 속하는 기능 단위의 기반이다. 소유 Actor가 강한 GC 간선으로 소유하고 World가 수명을
@@ -233,6 +234,13 @@ public:
     // SceneComponent는 거짓이어도 그린다. 값은 타입마다 고정이어야 한다.
     virtual bool HasEditorSelectionLines() const noexcept {
         return false;
+    }
+
+    // 이 Component가 방금 복제한 Actor의 것일 때 등록하기 앞에 한 번 부른다. 그 Actor의
+    // Actor::OnDuplicated 다음이고 규칙이 같다.
+    virtual Result<void> OnDuplicated(ActorDuplicateContext& context) noexcept {
+        (void)context;
+        return Result<void>::Success();
     }
 #endif
 

@@ -657,20 +657,18 @@ Result<uint32> ReuseImport(GraphState& state, ResourceRecord& known, uint32 inde
     return Result<uint32>::Success(index);
 }
 
-// import 공용 경로다. 성공하면 자원 번호다.
-Result<uint32> ImportResource(FrameArena& arena, GraphState& state, GraphResourceKind kind,
-                              RenderHandle handle, const char* name,
-                              const GraphImportOptions& options) noexcept {
-    const char* label = name != nullptr ? name : "";
+// import 설정을 본다.
+Result<void> CheckImportOptions(GraphState& state, GraphResourceKind kind, const char* label,
+                                const GraphImportOptions& options) noexcept {
     if (state.executed) {
-        return Result<uint32>::Failure(ErrorCode::Busy);
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     const bool texture = kind == GraphResourceKind::Texture;
     if (texture && (options.depth == 0 || (options.depth > 1 && options.slices > 1) ||
                     options.mipLevels == 0 || options.mipLevels > MaxGraphTextureMips ||
                     options.slices == 0 || options.slices > MaxGraphTextureSlices)) {
-        return Result<uint32>::Failure(
+        return Result<void>::Failure(
             RecordGraphError(state, ErrorCode::InvalidArgument, true,
                              "texture '{}' import has {} mip levels, {} slices and depth {}", label,
                              options.mipLevels, options.slices, options.depth));
@@ -680,30 +678,20 @@ Result<uint32> ImportResource(FrameArena& arena, GraphState& state, GraphResourc
          !graphics::CanCombineAccess(options.initialAccess)) ||
         (options.finalAccess != ResourceAccess::Unknown &&
          !graphics::CanCombineAccess(options.finalAccess))) {
-        return Result<uint32>::Failure(RecordGraphError(state, ErrorCode::InvalidArgument, true,
-                                                        "'{}' import has an invalid access state",
-                                                        label));
+        return Result<void>::Failure(RecordGraphError(state, ErrorCode::InvalidArgument, true,
+                                                      "'{}' import has an invalid access state",
+                                                      label));
     }
 
-    for (usize index = 0; index < state.resources.Size(); ++index) {
-        ResourceRecord& known = state.resources[index];
-        if (known.imported && known.kind == kind && known.handle == handle) {
-            return ReuseImport(state, known, static_cast<uint32>(index), label, options);
-        }
-    }
+    return Result<void>::Success();
+}
 
-    auto lease = state.handles->AcquireLease(handle, texture ? RenderResourceKind::Texture
-                                                             : RenderResourceKind::Buffer);
-    if (!lease) {
-        const char* reason = lease.Error() == ErrorCode::StaleHandle
-                                 ? "the render handle is retired or unknown"
-                             : lease.Error() == ErrorCode::NotFound
-                                 ? "the render handle has no device resource yet"
-                                 : "the render handle is of another resource kind";
-        return Result<uint32>::Failure(RecordGraphError(
-            state, lease.Error(), true, "'{}' cannot be imported: {}", label, reason));
-    }
-
+// 장치 자원을 그래프 자원으로 적는다. 성공하면 자원 번호다. lease는 부르는 쪽이 놓는다(실패할 때).
+Result<uint32> AddImportedResource(FrameArena& arena, GraphState& state, GraphResourceKind kind,
+                                   SlotHandle device, const char* label,
+                                   const GraphImportOptions& options, RenderHandle handle,
+                                   const RenderResourceLease& lease) noexcept {
+    const bool texture = kind == GraphResourceKind::Texture;
     ResourceRecord record;
     record.kind = kind;
     record.name = label;
@@ -711,16 +699,15 @@ Result<uint32> ImportResource(FrameArena& arena, GraphState& state, GraphResourc
     record.produced = true;
     record.allocated = true;
     record.handle = handle;
-    record.lease = lease.Value();
-    record.device = lease.Value().device;
+    record.lease = lease;
+    record.device = device;
     record.initialAccess = options.initialAccess;
     record.finalAccess = options.finalAccess;
     // 장치가 텍스처 구성을 알려 주면 선언과 대조한다(다르면 전이가 일부 subresource를 빠뜨리거나
     // 장치 범위 밖이 된다). 장치가 지원하지 않으면(Unsupported) 선언을 믿는다.
     uint32 mipLevels = options.mipLevels;
     if (texture && state.device != nullptr) {
-        auto shape =
-            state.device->GetTextureSubresources(graphics::TextureHandle{lease.Value().device});
+        auto shape = state.device->GetTextureSubresources(graphics::TextureHandle{device});
         if (shape && options.mipLevelsFromDevice &&
             shape.Value().mipLevels <= MaxGraphTextureMips) {
             mipLevels = shape.Value().mipLevels;
@@ -728,7 +715,6 @@ Result<uint32> ImportResource(FrameArena& arena, GraphState& state, GraphResourc
 
         if (shape &&
             (shape.Value().mipLevels != mipLevels || shape.Value().slices != options.slices)) {
-            state.handles->ReleaseLease(lease.Value());
             return Result<uint32>::Failure(RecordGraphError(
                 state, ErrorCode::InvalidArgument, true,
                 "texture '{}' import declares {} mips x {} slices but the device texture has {} x "
@@ -750,18 +736,55 @@ Result<uint32> ImportResource(FrameArena& arena, GraphState& state, GraphResourc
     for (uint32 index = 0; index < record.subresources; ++index) {
         auto pushed = state.tracks.TryPushBack(arena, initial);
         if (!pushed) {
-            state.handles->ReleaseLease(lease.Value());
             return Result<uint32>::Failure(pushed.Error());
         }
     }
 
     auto pushed = state.resources.TryPushBack(arena, record);
     if (!pushed) {
-        state.handles->ReleaseLease(lease.Value());
         return Result<uint32>::Failure(pushed.Error());
     }
 
     return Result<uint32>::Success(static_cast<uint32>(state.resources.Size() - 1));
+}
+
+// 렌더 handle import의 공용 경로다. 성공하면 자원 번호다.
+Result<uint32> ImportResource(FrameArena& arena, GraphState& state, GraphResourceKind kind,
+                              RenderHandle handle, const char* name,
+                              const GraphImportOptions& options) noexcept {
+    const char* label = name != nullptr ? name : "";
+    if (auto valid = CheckImportOptions(state, kind, label, options); !valid) {
+        return Result<uint32>::Failure(valid.Error());
+    }
+
+    // 장치 텍스처 import는 렌더 handle이 비어 있으므로 빈 handle과 같다고 보지 않는다.
+    for (usize index = 0; index < state.resources.Size() && !handle.IsNull(); ++index) {
+        ResourceRecord& known = state.resources[index];
+        if (known.imported && known.kind == kind && known.handle == handle) {
+            return ReuseImport(state, known, static_cast<uint32>(index), label, options);
+        }
+    }
+
+    auto lease = state.handles->AcquireLease(handle, kind == GraphResourceKind::Texture
+                                                         ? RenderResourceKind::Texture
+                                                         : RenderResourceKind::Buffer);
+    if (!lease) {
+        const char* reason = lease.Error() == ErrorCode::StaleHandle
+                                 ? "the render handle is retired or unknown"
+                             : lease.Error() == ErrorCode::NotFound
+                                 ? "the render handle has no device resource yet"
+                                 : "the render handle is of another resource kind";
+        return Result<uint32>::Failure(RecordGraphError(
+            state, lease.Error(), true, "'{}' cannot be imported: {}", label, reason));
+    }
+
+    auto added = AddImportedResource(arena, state, kind, lease.Value().device, label, options,
+                                     handle, lease.Value());
+    if (!added) {
+        state.handles->ReleaseLease(lease.Value());
+    }
+
+    return added;
 }
 
 // export 공용 경로다.
@@ -778,6 +801,14 @@ Result<RenderHandle> ExportResource(GraphState& state, GraphResourceKind kind, u
     }
 
     ResourceRecord& record = state.resources[index];
+    if (record.imported && record.handle.IsNull()) {
+        return Result<RenderHandle>::Failure(RecordGraphError(
+            state, ErrorCode::InvalidArgument, true,
+            "'{}' is a device texture without a render handle and cannot be exported (set "
+            "GraphImportOptions::finalAccess instead)",
+            record.name));
+    }
+
     if (record.exported) {
         return Result<RenderHandle>::Failure(RecordGraphError(
             state, ErrorCode::InvalidArgument, true, "'{}' is exported twice", record.name));
@@ -828,6 +859,41 @@ Result<GraphTexture> RenderGraph::ImportTexture(RenderHandle handle, const char*
     }
 
     return Result<GraphTexture>::Success(GraphTexture{imported.Value(), state_->serial});
+}
+
+Result<GraphTexture> RenderGraph::ImportDeviceTexture(graphics::TextureHandle texture,
+                                                      const char* name,
+                                                      const GraphImportOptions& options) noexcept {
+    if (state_ == nullptr) {
+        return Result<GraphTexture>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    GraphState& state = *state_;
+    const char* label = name != nullptr ? name : "";
+    if (auto valid = CheckImportOptions(state, GraphResourceKind::Texture, label, options);
+        !valid) {
+        return Result<GraphTexture>::Failure(valid.Error());
+    }
+
+    // 렌더 handle 표가 지켜 주지 않으므로 여기서 살아 있는지 본다. 장치가 답하지
+    // 않으면(Unsupported) 부른 쪽을 믿는다.
+    const ErrorCode known = texture.IsNull() ? ErrorCode::InvalidArgument
+                            : state.device != nullptr
+                                ? state.device->GetTextureSubresources(texture).Error()
+                                : ErrorCode::None;
+    if (known != ErrorCode::None && known != ErrorCode::Unsupported) {
+        return Result<GraphTexture>::Failure(RecordGraphError(
+            state, known, true, "'{}' cannot be imported: the device texture is null or retired",
+            label));
+    }
+
+    auto added = AddImportedResource(arena_, state, GraphResourceKind::Texture, texture.slot, label,
+                                     options, {}, {});
+    if (!added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return Result<GraphTexture>::Success(GraphTexture{added.Value(), state.serial});
 }
 
 uint32 RenderGraph::MipLevels(GraphTexture texture) const noexcept {

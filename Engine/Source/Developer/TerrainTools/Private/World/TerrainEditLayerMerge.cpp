@@ -17,20 +17,23 @@
 namespace rocks {
 
 TerrainEditLayerMerge::TerrainEditLayerMerge(const TerrainInfo& info, const TerrainWorldEdit& edit,
-                                             const TerrainPatchSet* patches) noexcept
-    : info_(info), edit_(edit), patchInputs_(patches) {
+                                             const TerrainPatchSet* patches,
+                                             const TerrainBrushStageSet* stages) noexcept
+    : info_(info), edit_(edit), patchInputs_(patches), brushInputs_(stages) {
 }
 
-ErrorCode TerrainEditLayerMerge::Begin(usize component, Span<const usize> layers,
-                                       bool forceVisible) noexcept {
+ErrorCode TerrainEditLayerMerge::Begin(usize component, Span<const usize> layers, bool forceVisible,
+                                       TerrainCombinedEnd end) noexcept {
     const TerrainComponentEditData& data = edit_.EditData(component);
     component_ = component;
     layers_ = layers;
     forceVisible_ = forceVisible;
+    end_ = end;
     vertexCount_ = data.VertexCount();
     entries_.Clear();
     ids_.Clear();
     patchInputs_.Begin(edit_.ComponentKey(component), vertexCount_);
+    brushInputs_.Begin(data.merged.brushStages.View(), vertexCount_);
     if (auto reserved = entries_.TryReserve(layers.Size()); !reserved) {
         return reserved.Error();
     }
@@ -70,6 +73,14 @@ ErrorCode TerrainEditLayerMerge::MergeHeights(Array<uint16>& out) noexcept {
         if (auto added = heightLayers_.TryPushBack(height); !added) {
             return added.Error();
         }
+
+        if (!AddsBrushes(slot)) {
+            continue;
+        }
+
+        if (auto added = brushInputs_.AddHeights(layer.state.layerGuid, heightLayers_); !added) {
+            return added.Error();
+        }
     }
 
     out.Clear();
@@ -85,13 +96,15 @@ ErrorCode TerrainEditLayerMerge::MergeWeights(TerrainEditLayerMergeOutput output
                                               TerrainPaintLayerSource& paintLayers) noexcept {
     patched_.Clear();
     for (usize slot = 0; slot < layers_.Size(); ++slot) {
-        if (entries_[slot] != nullptr) {
-            continue;
-        }
-
-        if (auto added = patchInputs_.AddPaintLayers(edit_.LayerAt(layers_[slot]), patched_);
-            !added) {
-            return added.Error();
+        const TerrainWorldEditLayer& layer = edit_.LayerAt(layers_[slot]);
+        if (entries_[slot] == nullptr) {
+            if (auto added = patchInputs_.AddPaintLayers(layer, patched_); !added) {
+                return added.Error();
+            }
+        } else if (AddsBrushes(slot)) {
+            if (auto added = brushInputs_.AddPaintLayers(layer.state.layerGuid, patched_); !added) {
+                return added.Error();
+            }
         }
     }
 
@@ -133,6 +146,16 @@ ErrorCode TerrainEditLayerMerge::MergeWeights(TerrainEditLayerMergeOutput output
             TerrainWorldWeightInput(layer, *entries_[slot], ids_.View(), row);
         input.visible = input.visible || forceVisible_;
         if (auto added = weightLayers_.TryPushBack(input); !added) {
+            return added.Error();
+        }
+
+        if (!AddsBrushes(slot)) {
+            continue;
+        }
+
+        if (auto added = brushInputs_.AddWeights(layer.state.layerGuid, blends_.View(), ids_.View(),
+                                                 weightLayers_);
+            !added) {
             return added.Error();
         }
     }

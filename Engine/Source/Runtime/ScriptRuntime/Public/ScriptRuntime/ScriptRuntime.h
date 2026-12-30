@@ -4,6 +4,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptModuleStanding.h>
@@ -348,6 +349,17 @@ public:
     // Sparks 클래스 type을 선언한 모듈의 경로다. 이 runtime에 등록한 Sparks 클래스가 아니면 비었다.
     // 모듈 문자열이라 runtime이 그 모듈을 쥔 동안 유효하다.
     StringView ClassModule(TypeId type) const noexcept;
+
+    // Sparks 클래스 type의 코드를 나타내는 값이다. 클래스를 선언한 모듈과, 그 모듈이 직접 또는
+    // 거쳐서 import하는 모듈의 모든 함수 본문이 든다. 위치와 주석은 들지 않는다. 코드가 만든 결과를
+    // 저장해 두고 코드가 바뀌면 다시 만드는 쪽이 쓴다. 이 runtime에 등록한 Sparks 클래스가 아니면
+    // 0이다. 모듈의 함수를 모두 읽으므로 부르는 쪽이 ReloadCount가 그대로인 동안 기억해 둔다. 오류:
+    // 할당 OutOfMemory.
+    //
+    // 사용 예:
+    //   auto code = runtime.ClassCodeHash(type);
+    //   if (code && code.Value() != saved.code) { /* 다시 만든다 */ }
+    Result<ContentHash> ClassCodeHash(TypeId type) const noexcept;
 
     // 경로가 path인 모듈의 클래스로 만든 붙은 instance를 out 끝에 더한다(순서는 정해지지 않는다).
     // 파괴를 요청했지만 아직 정리하지 않은 객체도 든다. 실패: 할당 OutOfMemory(더한 항목은 남는다).

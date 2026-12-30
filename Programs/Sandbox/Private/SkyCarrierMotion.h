@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SkyCarrierBoost.h"
+#include "SkyCarrierCrewWind.h"
 #include "SkyCarrierPanel.h"
 #include "SkyCarrierRig.h"
 #include "SkyCarrierSpline.h"
@@ -86,6 +87,15 @@ public:
     // 실패 OutOfMemory.
     rocks::Result<void> AddParked(const SkyCarrierRig& rig) noexcept;
 
+    // 사출 레일의 전투기를 더한다(SkyCarrierCatapult.h). wheels는 바퀴를 내린 기체, clean은 접은
+    // 기체이고 둘 중 하나만 보인다. 항모에 붙이지 않는다. 오류: 목록 할당 실패 OutOfMemory.
+    rocks::Result<void> AddCatapult(const SkyCarrierRig& wheels,
+                                    const SkyCarrierRig& clean) noexcept;
+
+    // 갑판 승무원의 SkeletalMeshComponent를 더한다. 클립의 위치를 사출과 같은 주기 시각으로 맞춘다.
+    // 오류: 목록 할당 실패 OutOfMemory.
+    rocks::Result<void> AddCrew(rocks::ObjectHandle mesh) noexcept;
+
     // 포탑의 몸통과 포신의 root를 더한다. 더한 순서가 SkyCarrierTurrets의 번호다. 몸통은 항모에,
     // 포신은 몸통에 붙어 있어야 한다. 오류: 목록 할당 실패 OutOfMemory.
     rocks::Result<void> AddTurret(rocks::ObjectHandle house, rocks::ObjectHandle guns) noexcept;
@@ -120,6 +130,8 @@ private:
     // 항모의 이번 프레임 자세를 놓고 돌려준다.
     SkyCarrierPose PlaceShip() noexcept;
     void UpdateFlybys() noexcept;
+    // 사출 레일의 전투기와 승무원이다. ship은 항모의 자세다.
+    void UpdateDeck(const SkyCarrierPose& ship) noexcept;
     // 출격 장면의 기체들이다. ship은 항모의 자세다.
     void UpdateSortie(bool touring, const SkyCarrierPose& ship) noexcept;
 
@@ -151,6 +163,10 @@ private:
     rocks::Array<Visitor> flybys_;
     rocks::Array<Visitor> sortie_;
     rocks::Array<SkyCarrierRig> parked_;
+    // 바퀴를 내린 기체와 접은 기체의 차례다.
+    rocks::Array<Visitor> catapult_;
+    rocks::Array<rocks::ObjectHandle> crew_;
+    SkyCarrierCrewWind crewWind_;
     SkyCarrierPanel panel_;
     SkyCarrierBoost boost_;
     rocks::Array<Visitor> rings_;

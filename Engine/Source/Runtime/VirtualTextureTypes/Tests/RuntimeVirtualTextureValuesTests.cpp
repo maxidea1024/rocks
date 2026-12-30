@@ -63,6 +63,42 @@ TEST(RuntimeVirtualTexture_MaxLevelReachesOneTile) {
     CHECK(MaxLevelOf(4, 4, 5) == 0);
 }
 
+TEST(RuntimeVirtualTexture_AdaptiveSizes) {
+    RuntimeVirtualTextureValues values;
+    values.tileCountLog2 = 20;
+    CHECK(CheckRuntimeVirtualTexture(values) == RuntimeVirtualTextureIssue::Range);
+    values.isAdaptive = true;
+    CHECK(CheckRuntimeVirtualTexture(values) == RuntimeVirtualTextureIssue::None);
+    CHECK(RuntimeVirtualTextureMaxTileCountLog2(values) == 20);
+    const IntVec2 largest(1 << 20, 1 << 18);
+    CHECK((RuntimeVirtualTextureTiles(values, 4000.0, 1000.0) == largest));
+    CHECK((RuntimeVirtualTextureTiles(values, 4000.0, 1000.0, 3) == largest));
+    values.tileCountLog2 = 21;
+    CHECK(CheckRuntimeVirtualTexture(values) == RuntimeVirtualTextureIssue::Range);
+
+    struct Row {
+        uint32 columnsLog2;
+        uint32 rowsLog2;
+        uint32 cellLevels;
+    };
+    // UE GetPageTableSize가 바뀌는 자리의 앞뒤다. 긴 축이 정한다.
+    const Row rows[] = {{0, 0, 0},   {10, 10, 0}, {11, 11, 8},  {11, 0, 8},  {3, 14, 8},
+                        {15, 15, 9}, {17, 17, 9}, {18, 18, 10}, {20, 20, 10}};
+    for (const Row& row : rows) {
+        const IntVec2 tiles(1 << row.columnsLog2, 1 << row.rowsLog2);
+        CHECK(AdaptiveVirtualTextureCellLevels(tiles) == row.cellLevels);
+    }
+
+    // 거친 level을 빼도 칸 전체가 한 타일인 level은 남는다. 칸으로 나누지 않으면 그대로 뺀다.
+    values.removeLowMips = 5;
+    CHECK(RuntimeVirtualTextureMaxLevel(values, IntVec2(1 << 11, 1 << 11)) == 8);
+    CHECK(RuntimeVirtualTextureMaxLevel(values, IntVec2(1 << 14, 1 << 9)) == 9);
+    CHECK(RuntimeVirtualTextureMaxLevel(values, IntVec2(1 << 10, 1 << 10)) == 5);
+    CHECK(RuntimeVirtualTextureMaxLevel(values, IntVec2(1 << 20, 1)) == 15);
+    values.isAdaptive = false;
+    CHECK(RuntimeVirtualTextureMaxLevel(values, IntVec2(1 << 11, 1 << 11)) == 6);
+}
+
 TEST(RuntimeVirtualTexture_PriorityAndLayersFollowTheContent) {
     struct Row {
         VirtualTextureContent content;

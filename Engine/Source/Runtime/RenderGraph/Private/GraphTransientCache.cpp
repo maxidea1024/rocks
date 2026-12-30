@@ -2,30 +2,37 @@
 #include <RenderGraph/GraphTypes.h>
 
 // 그래프 transient heap 캐시다(Docs/Design/RenderBase 8절 "GX12·RG5 transient aliasing
-// 설계"). heap은 그래프 사이에 남고, 그래프는 두 queue의 마지막 사용이 끝난 heap만 받는다. heap마다
+// 설계"). heap은 그래프 사이에 남고, 그래프는 compute 마지막 사용이 끝난 heap을 받는다. heap마다
 // 만든 placed 자원을 (offset, desc)로 다시 쓴다(UE RHICoreTransientResourceAllocator의 heap 캐시와
 // 자원 캐시와 같은 역할).
 namespace rocks::render {
 
-bool GraphResourcePool::TransientHeapIdle(const TransientHeapEntry& heap) const noexcept {
-    const graphics::GpuFencePoint points[] = {heap.graphicsUse, heap.computeUse};
-    for (const graphics::GpuFencePoint& point : points) {
-        auto complete = device_.IsFenceComplete(point);
-        if (!complete || !complete.Value()) {
-            return false;
-        }
+bool GraphResourcePool::UseComplete(graphics::GpuFencePoint point) const noexcept {
+    if (point.IsNull()) {
+        return true;
     }
 
-    return true;
+    auto complete = device_.IsFenceComplete(point);
+    return complete && complete.Value();
+}
+
+bool GraphResourcePool::TransientHeapIdle(const TransientHeapEntry& heap) const noexcept {
+    return UseComplete(heap.graphicsUse) && UseComplete(heap.computeUse);
 }
 
 Result<uint32> GraphResourcePool::AcquireTransientHeap(graphics::TransientHeapKind kind,
-                                                       uint64 minBytes, uint64 frame) noexcept {
+                                                       uint64 minBytes, bool asyncUse,
+                                                       uint64 frame) noexcept {
     uint32 found = GraphIndexNone;
     for (uint32 index = 0; index < transientHeaps_.Size(); ++index) {
         const TransientHeapEntry& heap = transientHeaps_[index];
-        if (!heap.live || heap.inUse || heap.kind != kind || heap.bytes < minBytes ||
-            !TransientHeapIdle(heap)) {
+        if (!heap.live || heap.inUse || heap.kind != kind || heap.bytes < minBytes) {
+            continue;
+        }
+
+        // graphics queue는 제출 순서대로 실행하므로 앞 그래프의 완료를 기다리지 않는다. 기다리면
+        // 겹치는 프레임 수만큼 heap이 늘어난다(RenderBase 8절 "프레임 사이 heap 재사용").
+        if (!UseComplete(heap.computeUse) || (asyncUse && !UseComplete(heap.graphicsUse))) {
             continue;
         }
 
@@ -200,11 +207,11 @@ void GraphResourcePool::RetirePlaced(PlacedEntry& entry) noexcept {
 }
 
 void GraphResourcePool::EvictTransient(uint64 frame) noexcept {
-    // placed 자원: 오래 쓰지 않았고 heap이 쓰는 중이 아니며 heap의 마지막 사용이 끝났다.
+    // placed 자원: 오래 쓰지 않았고 heap이 쓰는 중이 아니다. 매 프레임 다시 쓰는 heap은 마지막
+    // 사용이 끝난 때가 없으므로 완료를 보지 않는다. 객체는 장치가 앞선 제출 뒤에 놓는다(Retire).
     for (PlacedEntry& entry : placed_) {
-        const TransientHeapEntry& heap = transientHeaps_[entry.heap];
-        if (entry.live && !heap.inUse && entry.lastFrame + config_.placedRetainFrames <= frame &&
-            TransientHeapIdle(heap)) {
+        if (entry.live && !transientHeaps_[entry.heap].inUse &&
+            entry.lastFrame + config_.placedRetainFrames <= frame) {
             RetirePlaced(entry);
         }
     }

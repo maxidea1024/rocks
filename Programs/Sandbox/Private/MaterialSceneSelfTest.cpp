@@ -13491,6 +13491,34 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 깊이 스텐실 텍스처의 두 plane을 읽는다. 깊이는 장치 깊이의 float로 푼다.
+bool ReadExportedDepthStencil(graphics::Device& device, render::RenderHandleTable& handles,
+                              render::RenderHandle handle, graphics::PixelFormat format,
+                              usize pixels, Array<float>& depth, Array<uint8>& stencil) noexcept {
+    auto texture = handles.Texture(handle);
+    if (!texture || !depth.TryResize(pixels) || !stencil.TryResize(pixels)) {
+        return false;
+    }
+
+    const Span<uint8> bytes(reinterpret_cast<uint8*>(depth.Data()), pixels * sizeof(float));
+    if (!device.ReadTexture(texture.Value(), 0, 0, bytes) ||
+        !device.ReadTexture(texture.Value(), 0, 1, stencil.View())) {
+        return false;
+    }
+
+    if (format != graphics::PixelFormat::D24UnormS8Uint) {
+        return format == graphics::PixelFormat::D32FloatS8Uint;
+    }
+
+    constexpr uint32 Unorm24Max = 0xFFFFFFu;
+    for (float& value : depth) {
+        value = static_cast<float>(platform::BitCast<uint32>(value) & Unorm24Max) /
+                static_cast<float>(Unorm24Max);
+    }
+
+    return true;
+}
+
 #if SANDBOX_POLYTE_BUILD
 // 구운 변위 그림에서 보통 메시로 그릴 모양이다.
 enum class PolyteScenePushed : uint8 {
@@ -13747,34 +13775,6 @@ bool PolyteSceneCardsFollow(const render::Renderer& renderer, Allocator& allocat
     }
 
     return follows;
-}
-
-// 깊이 스텐실 텍스처의 두 plane을 읽는다. 깊이는 장치 깊이의 float로 푼다.
-bool ReadExportedDepthStencil(graphics::Device& device, render::RenderHandleTable& handles,
-                              render::RenderHandle handle, graphics::PixelFormat format,
-                              usize pixels, Array<float>& depth, Array<uint8>& stencil) noexcept {
-    auto texture = handles.Texture(handle);
-    if (!texture || !depth.TryResize(pixels) || !stencil.TryResize(pixels)) {
-        return false;
-    }
-
-    const Span<uint8> bytes(reinterpret_cast<uint8*>(depth.Data()), pixels * sizeof(float));
-    if (!device.ReadTexture(texture.Value(), 0, 0, bytes) ||
-        !device.ReadTexture(texture.Value(), 0, 1, stencil.View())) {
-        return false;
-    }
-
-    if (format != graphics::PixelFormat::D24UnormS8Uint) {
-        return format == graphics::PixelFormat::D32FloatS8Uint;
-    }
-
-    constexpr uint32 Unorm24Max = 0xFFFFFFu;
-    for (float& value : depth) {
-        value = static_cast<float>(platform::BitCast<uint32>(value) & Unorm24Max) /
-                static_cast<float>(Unorm24Max);
-    }
-
-    return true;
 }
 
 // 장면 PY의 라이트맵 텍스처 하나를 mip까지 만들어 등록한다. 실패하면 null이다.
@@ -17574,6 +17574,10 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
     Array<RayShadowSceneStep> steps(allocator);
     // 장면에 있는 광원이다. 첫 프레임에는 없다.
     render::RenderLightId id;
+    // 함께 켜는 광원의 id는 홀로 켠 것과 겹치지 않는다.
+    const auto severalId = [](uint32 light) noexcept {
+        return render::RenderLightId{SlotHandle{light, 3u}};
+    };
     bool ok = opened && BuildRayShadowSceneSteps(rayCaps.supported, steps);
     for (uint32 index = 0; ok && index < steps.Size(); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
@@ -17594,6 +17598,15 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
         renderer.SetSystemSettings(settings);
         const render::RenderLightAdd lightAdd{id, RayShadowSceneLight(light, phase)};
         const render::RenderLightUpdate lightUpdate{id, lightAdd.desc};
+        const bool several = phase == RayShadowScenePhase::Several;
+        const bool severalStarts =
+            several && steps[index - 1].phase != RayShadowScenePhase::Several;
+        render::RenderLightAdd severalAdds[RayShadowSceneSoftEnd];
+        for (uint32 each = RayShadowSceneFirstSoft; each < RayShadowSceneSoftEnd; ++each) {
+            severalAdds[each] = {severalId(each), RayShadowSceneLight(each, phase)};
+        }
+
+        const render::RenderLightId severalRemove = severalStarts ? previous : severalId(light - 1);
         render::RendererFramePacket packet;
         packet.scene = RayShadowSceneId;
         packet.views = Span<const render::ViewDesc>(&view, 1);
@@ -17604,6 +17617,15 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = objects;
+        } else if (several) {
+            if (severalStarts) {
+                packet.changes.lightAdds = Span<const render::RenderLightAdd>(
+                    severalAdds + light, RayShadowSceneSoftEnd - light);
+            }
+
+            if (severalStarts || light != steps[index - 1].light) {
+                packet.changes.lightRemoves = Span<const render::RenderLightId>(&severalRemove, 1);
+            }
         } else if (replaces) {
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&lightAdd, 1);
             if (!previous.slot.IsNull()) {
@@ -17660,6 +17682,11 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
 
         if (ok && step.comparesDenoised) {
             CheckRayShadowDenoise(light, images, &Check);
+            images.alone[light] = Move(images.Of(RayShadowSceneImage::DenoisedLast));
+        }
+
+        if (ok && step.comparesSeveral) {
+            CheckRayShadowSeveral(light, images, &Check);
         }
     }
 

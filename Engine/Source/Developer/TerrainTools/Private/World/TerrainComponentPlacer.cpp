@@ -14,10 +14,11 @@
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Move.h>
-#include <Core/Text/StringBuilder.h>
+#include <Core/Text/String.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
+#include <Terrain/Actors/TerrainRegionLabel.h>
 #include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
@@ -42,8 +43,6 @@ namespace {
 
 // component 하나는 그리는 것과 충돌 짝, 둘이다.
 constexpr usize PartsPerComponent = 2;
-// 표시 이름의 칸 부분이 들 자리다. 넘으면 할당한다.
-constexpr usize RegionSuffixBytes = 48;
 
 // 등록 전에 component 하나를 채우는 준비 단계다.
 class PlacerTilePrepare final : public TerrainComponentPrepare {
@@ -145,21 +144,9 @@ private:
         });
     }
 
-    // "<지형 이름>_Region_X<칸 x>_Y<칸 y>"다. 너무 길면 지형 이름을 뺀다.
     Result<void> SetLabel(const Terrain& source, TerrainRegion& region) const noexcept {
-        StringBuilder<RegionSuffixBytes> suffix(TerrainAllocator());
-        if (auto made = suffix.TryAppendFormat("Region_X{}_Y{}", cell.x, cell.y); !made) {
-            return made;
-        }
-
-        const StringView base = source.Label();
-        if (base.IsEmpty() ||
-            base.ByteCount() + 1 + suffix.View().ByteCount() > Actor::MaxLabelBytes) {
-            return region.SetLabel(suffix.View());
-        }
-
-        StringBuilder<Actor::MaxLabelBytes> label(TerrainAllocator());
-        if (auto made = label.TryAppendFormat("{}_{}", base, suffix.View()); !made) {
+        String label(TerrainAllocator());
+        if (auto made = TerrainRegionLabel::Make(source.Label(), cell, label); !made) {
             return made;
         }
 

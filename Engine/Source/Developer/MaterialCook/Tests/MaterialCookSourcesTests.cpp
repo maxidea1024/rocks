@@ -1757,6 +1757,18 @@ TEST(MaterialCook_VirtualTextureKeySites) {
     REQUIRE(namedHeight);
     CHECK(named.Value() == namedTwin.Value());
     CHECK(!(named.Value() == namedHeight.Value()));
+    // 페이지 테이블의 방식도 셰이더를 바꾼다.
+    const auto setTwinAdaptive = [&](bool isAdaptive) noexcept {
+        return asset_test::WithBorrow<RuntimeVirtualTexture>(
+            source, twin, [&](RuntimeVirtualTexture& value) noexcept {
+                value.isAdaptive = isAdaptive;
+                return true;
+            });
+    };
+    REQUIRE(setTwinAdaptive(true));
+    auto namedAdaptive = parameterKey(TwinIdValue, "Ground");
+    REQUIRE(namedAdaptive && setTwinAdaptive(false));
+    CHECK(!(named.Value() == namedAdaptive.Value()));
 
     auto unnamed = parameterKey(GroundIdValue, "");
     auto unnamedTwin = parameterKey(TwinIdValue, "");
@@ -1769,6 +1781,15 @@ TEST(MaterialCook_VirtualTextureKeySites) {
     REQUIRE(sample);
     REQUIRE(sampleTwin);
     CHECK(!(sample.Value() == sampleTwin.Value()));
+
+    // 이름이 없어도, 파라미터가 아니어도 방식을 바꾸면 키가 다르다.
+    REQUIRE(setTwinAdaptive(true));
+    auto unnamedAdaptive = parameterKey(TwinIdValue, "");
+    auto sampleAdaptive = sampleKey(TwinIdValue);
+    REQUIRE(unnamedAdaptive);
+    REQUIRE(sampleAdaptive);
+    CHECK(!(unnamedTwin.Value() == unnamedAdaptive.Value()));
+    CHECK(!(sampleTwin.Value() == sampleAdaptive.Value()));
 }
 
 } // namespace material_cook_sources_tests_file

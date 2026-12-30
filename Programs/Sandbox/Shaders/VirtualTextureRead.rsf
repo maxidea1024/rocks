@@ -1,5 +1,6 @@
 // 가상 텍스처 self-test가 화면을 그리는 PS다(VirtualTextureSelfTest.cpp). 화면 축에 나란한 사각형으로 가상 텍스처를 읽고,
-// FeedbackPS는 원한 페이지를 피드백 판에 적는다.
+// FeedbackPS는 원한 페이지를 피드백 판에 적는다. Adaptive가 붙은 것은 칸으로 나눈 페이지 테이블을 읽는다.
+#include "/Engine/Private/VirtualTexture/VirtualTextureAdaptive.rsh"
 #include "/Engine/Private/VirtualTexture/VirtualTextureCommon.rsh"
 #include "/Engine/Private/VirtualTexture/VirtualTextureFeedback.rsh"
 
@@ -13,6 +14,8 @@ struct VirtualTextureReadConstants {
     uint4 board;
     // 화면 왼쪽 위의 UV와 픽셀마다의 변화량이다.
     float4 view;
+    // view의 왼쪽 위 UV에서 float로 줄이며 잃은 만큼, Wrap인지, 0이다.
+    float4 viewLow;
 };
 
 ROCKS_ROOT_CONSTANTS(VirtualTextureReadConstants, Read);
@@ -45,13 +48,44 @@ VirtualTextureReadPosition PositionOf(VirtualTextureLookup lookup, uint2 pixel) 
     return position;
 }
 
-VirtualTextureReadOutput ReadPages(VirtualTextureLookup lookup, VirtualTextureReadPosition position) {
-    const VirtualTexturePageSample found =
-        LoadVirtualTexturePage(PageTable, lookup, position.uv, position.dx, position.dy, position.level);
+VirtualTextureReadOutput SamplePage(VirtualTexturePageSample found) {
     VirtualTextureReadOutput output;
     output.page = Pages.SampleGrad(PagesSampler, found.uv, found.dx, found.dy);
     output.level = float4(Levels.SampleGrad(LevelsSampler, found.uv, found.dx, found.dy), found.valid ? 1.0 : 0.0, 0.0, 1.0);
     return output;
+}
+
+VirtualTextureReadOutput ReadPages(VirtualTextureLookup lookup, VirtualTextureReadPosition position) {
+    return SamplePage(
+        LoadVirtualTexturePage(PageTable, lookup, position.uv, position.dx, position.dy, position.level));
+}
+
+struct AdaptiveVirtualTextureReadPosition {
+    AdaptiveVirtualTexturePosition position;
+    AdaptiveVirtualTexturePlace place;
+    float2 dx;
+    float2 dy;
+};
+
+AdaptiveVirtualTextureReadPosition AdaptivePositionOf(VirtualTextureLookup lookup, uint2 pixel) {
+    AdaptiveVirtualTextureReadPosition read;
+    const float2 inside = Read.viewLow.xy + (float2(pixel) + 0.5) * Read.view.zw;
+    read.position = MakeAdaptiveVirtualTexturePosition(lookup, float4(Read.view.xy, inside), Read.viewLow.z != 0.0);
+    read.dx = float2(Read.view.z, 0.0);
+    read.dy = float2(0.0, Read.view.w);
+    const uint level = VirtualTextureLevelIndex(lookup, VirtualTextureLevel(lookup, read.dx, read.dy));
+    read.place = FindAdaptiveVirtualTexturePlace(PageTable, lookup, read.position.page, level);
+    return read;
+}
+
+VirtualTextureReadOutput ReadAdaptivePages(VirtualTextureLookup lookup, AdaptiveVirtualTextureReadPosition read) {
+    return SamplePage(
+        LoadAdaptiveVirtualTexturePage(PageTable, lookup, read.position, read.place, read.dx, read.dy));
+}
+
+VirtualTextureReadOutput AdaptiveReadPS(float4 position : SV_Position) {
+    const VirtualTextureLookup lookup = MakeVirtualTextureLookup(Read.pages, Read.tile, Read.pool);
+    return ReadAdaptivePages(lookup, AdaptivePositionOf(lookup, uint2(position.xy)));
 }
 
 VirtualTextureReadOutput ReadPS(float4 position : SV_Position) {
@@ -73,5 +107,18 @@ VirtualTextureReadOutput FeedbackPS(float4 position : SV_Position) {
     }
 
     return ReadPages(lookup, read);
+}
+
+VirtualTextureReadOutput AdaptiveFeedbackPS(float4 position : SV_Position) {
+    const VirtualTextureLookup lookup = MakeVirtualTextureLookup(Read.pages, Read.tile, Read.pool);
+    const VirtualTextureFeedback feedback = MakeVirtualTextureFeedback(Read.selection, Read.board);
+    const uint2 pixel = uint2(position.xy);
+    const AdaptiveVirtualTextureReadPosition read = AdaptivePositionOf(lookup, pixel);
+    if (VirtualTextureFeedbackSelects(feedback, pixel)) {
+        Board[VirtualTextureFeedbackCell(feedback, pixel, VirtualTextureFeedbackOpaqueColumn)] =
+            AdaptiveVirtualTextureRequestAt(lookup, read.place);
+    }
+
+    return ReadAdaptivePages(lookup, read);
 }
 #endif

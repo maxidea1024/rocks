@@ -40,6 +40,8 @@ class TerrainEditorSplineMeshUpdate;
 class TerrainGrassBuilder;
 class TerrainGrassMapRenderer;
 class TerrainGrassProgress;
+class TerrainBrushScripts;
+class TerrainSceneBrushRenderer;
 class TerrainWorldDisplay;
 class World;
 
@@ -161,6 +163,12 @@ public:
         onViewModeChanged_ = Move(callback);
     }
 
+    // 스크립트 brush의 상태가 바뀌었거나(TerrainEditorBrushes::StatusSerial) 도는 단이 오래 걸리기
+    // 시작했을 때 부를 콜백이다. 레벨이 그대로여도 부른다. 규칙은 SetOnInvisibleHoles와 같다.
+    void SetOnBrushStatusChanged(Delegate<void()>&& callback) noexcept {
+        onBrushStatusChanged_ = Move(callback);
+    }
+
     // 칠한 구멍이 보이지 않는 component가 새로 생겼을 때 부를 콜백이다(사용자에게 알린다). 다시
     // 주면 바꾸고, 빈 것을 주면 부르지 않는다. 콜백 안에서 이 객체를 바꾸지 않는다.
     //
@@ -238,6 +246,9 @@ private:
     struct Entry {
         World* world = nullptr;
         editor::TransactionHistory* history = nullptr;
+        // merge가 빌리므로 먼저 둔다.
+        UniquePtr<TerrainSceneBrushRenderer> brushRenderer;
+        UniquePtr<TerrainBrushScripts> brushScripts;
         UniquePtr<TerrainEditorMerge> merge;
         // splineMeshes가 빌리므로 먼저 두어 나중에 부순다.
         UniquePtr<TerrainSplineWorldMeshBoxes> splineMeshBoxes;
@@ -248,6 +259,11 @@ private:
         UniquePtr<TerrainGrassProgress> grassProgress;
         // 마지막으로 본 콘솔 명령 terrain.grass.map.rebuild의 횟수다.
         uint32 grassRebuilds = 0;
+        // 마지막 Ticked의 시각이다(ns). 0이면 지난 시간을 모른다.
+        uint64 tickedAt = 0;
+        // 마지막으로 알린 스크립트 brush의 상태다.
+        uint64 brushStatus = 0;
+        bool isBrushSlow = false;
     };
 
     // 서비스 콜백이다(context는 이 객체).
@@ -257,8 +273,14 @@ private:
     static void Saving(void* context, World& world, AssetId level, bool copy) noexcept;
     static void PackagesChanged(void* context, World& world, Span<const AssetId> packages) noexcept;
     static void Ticked(void* context, World& world) noexcept;
-    // Tryout 동안 grass map 만들기의 프레임 요구와 배경 작업 표시를 거둔다.
+    // Tryout 동안 grass map 만들기의 프레임 요구와 배경 작업 표시를 거두고, 도는 스크립트 brush를
+    // 버린다.
     static void Suspended(void* context, World& world) noexcept;
+
+    // 스크립트 brush의 프레임 일이다. 병합보다 먼저 부른다.
+    static void TickBrushes(Entry& entry) noexcept;
+    // 스크립트 brush의 상태가 앞 프레임과 달라졌는지다.
+    static bool TakeBrushStatus(Entry& entry) noexcept;
 
     // 낡은 grass map을 조금 만들고 상태 표시줄의 작업을 맞춘다.
     void TickGrass(World& world, Entry& entry) noexcept;
@@ -291,6 +313,7 @@ private:
     uint64 packagesRevision_ = 0;
     Delegate<void()> onInvisibleHoles_;
     Delegate<void()> onViewModeChanged_;
+    Delegate<void()> onBrushStatusChanged_;
 };
 
 } // namespace rocks

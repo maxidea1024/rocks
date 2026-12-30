@@ -93,6 +93,7 @@ Result<void> TerrainEditLayerList::ReadEntry(ObjectHandle layer,
         entry.isVisible = value.visible;
         entry.isLocked = value.locked;
         entry.storesData = value.NeedsPersistentTextures();
+        entry.acceptsBrushes = value.SupportsScriptBrushes();
         if (type != TerrainToolTargetType::Visibility) {
             entry.alpha = value.AlphaForTargetType(type);
         }

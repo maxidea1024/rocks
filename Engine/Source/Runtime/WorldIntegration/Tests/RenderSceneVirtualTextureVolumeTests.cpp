@@ -572,9 +572,9 @@ struct VolumeLoadRig : VolumeRig {
 
         source = Move(made.Value());
         return Cook(GoodTexture, 9, good) &&
-               Cook(BadTexture, VirtualTextureMaxTileCountLog2 + 1, bad) &&
+               Cook(BadTexture, VirtualTextureMaxAdaptiveTileCountLog2 + 1, bad) &&
                Cook(GoodTexture, 11, next) &&
-               Cook(GoodTexture, VirtualTextureMaxTileCountLog2 + 1, broken) &&
+               Cook(GoodTexture, VirtualTextureMaxAdaptiveTileCountLog2 + 1, broken) &&
                Cook(BadTexture, 10, repaired) && Cook(LateTexture, 7, late) && StartManager() &&
                StartWorld();
     }

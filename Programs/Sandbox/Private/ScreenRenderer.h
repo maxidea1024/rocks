@@ -86,6 +86,10 @@ enum class InspectorView : uint8 {
 };
 
 inline constexpr uint32 InspectorViewCount = 7;
+// lane과 렌더러를 만드는 프레임 slot 수다. 겹치는 프레임 수를 실행 중에 고를 수 있게 가장 많은
+// 쪽으로 둔다(ScreenHost::SetFramesInFlight). 둘이 다르면 렌더러가 GPU가 아직 읽는 장면 행을 다시
+// 쓴다.
+inline constexpr uint32 ScreenFrameSlots = render::MaxFrameSlots;
 // HDR 표시 텍스처의 값이다(장면 가운데 cube와 같은 색 — self-test가 같은 CPU 기준을 쓴다).
 inline constexpr float InspectorHdrColor[3] = {2.0f, 1.0f, 0.5f};
 
@@ -262,7 +266,13 @@ enum class ScreenFeature : uint8 {
     // 쿠킹이 메시 거리장을 담았다(Radia가 쓴다).
     MeshDistanceFields,
     // 장치가 Polyte를 그릴 수 있다.
-    Polyte
+    Polyte,
+    // 장치와 엔진 셰이더가 광선 추적 장면을 만들 수 있다.
+    RayTracing,
+    // 쿠킹이 광선이 맞은 자리의 머티리얼 셰이더를 담았다(광선 추적과 경로 추적이 쓴다).
+    RayHitMaterials,
+    // 엔진 셰이더에 경로 추적이 있다.
+    PathTracing
 };
 
 // 렌더 lane 처리기다. 엔진 렌더 자원·파이프라인 캐시·그래프 풀·UI 렌더러를 lane에서 만들고 lane에서
@@ -305,6 +315,9 @@ public:
     // 업스케일러 method(render::TemporalUpscalerMethod의 값 1–4)를 쓸 수 있는가다. lane 시작이
     // 정한다: 그 전에는 Missing이다. 아무 스레드에서나 부른다.
     ScreenUpscalerSupport UpscalerSupport(uint32 method) const noexcept;
+    // 그 업스케일러의 버전이다. 모르거나 없으면 모두 0이다. 정하는 때와 스레드 규칙은
+    // UpscalerSupport와 같다.
+    render::UpscalerVersion UpscalerVersionOf(uint32 method) const noexcept;
     // 기능 feature를 이 실행에서 쓸 수 있는가다. 정하는 때와 스레드 규칙은 UpscalerSupport와 같다.
     bool Supports(ScreenFeature feature) const noexcept;
 
@@ -474,6 +487,8 @@ private:
     // Renderer 장면 도우미(RS0b4d)다. 열지 못하면 장면 packet을 무시하고 내장 장면을 그린다.
     // 업스케일러마다 두 비트(등록됨, 지원함)다. lane 시작이 쓰고 게임 lane이 읽는다.
     platform::Atomic<uint32> upscalerSupport_{0};
+    // upscalerSupport_보다 먼저 쓰고 나중에 읽는다.
+    render::UpscalerVersion upscalerVersions_[render::TemporalUpscalerMethodCount];
     // ScreenFeature마다 한 비트다. 위와 같은 규칙이다.
     platform::Atomic<uint32> features_{0};
     WorkerScheduler scheduler_;

@@ -11,6 +11,7 @@
 #include "../../EditLayers/TerrainEditLayerList.h"
 #include "../../Mode/TerrainEditMode.h"
 #include "../../Mode/TerrainEditPrompter.h"
+#include "../../ScriptBrush/TerrainScriptBrushEditing.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
@@ -153,6 +154,8 @@ void TerrainEditLayerCommands::ToggleVisible(const Guid& layer) noexcept {
 void TerrainEditLayerCommands::ToggleLocked(const Guid& layer) noexcept {
     if (const TerrainEditLayerEntry* entry = Find(layer)) {
         (void)mode_->EditLayers().SetLocked(layer, !entry->isLocked);
+        // 잠겨서 하지 못했다는 알림이 푼 뒤에 남지 않게 한다.
+        mode_->ScriptBrushes().ForgetNotice();
     }
 }
 
@@ -291,6 +294,27 @@ bool TerrainEditLayerCommands::GoesBelow(const Guid& layer, const Guid& target) 
 void TerrainEditLayerCommands::MoveTo(const Guid& layer, const Guid& target) noexcept {
     if (mode_ != nullptr && !(layer == target)) {
         (void)mode_->EditLayers().MoveTo(layer, target);
+    }
+}
+
+// --- 스크립트 brush
+
+bool TerrainEditLayerCommands::CanTakeBrush(const Guid& terrainGuid, const Guid& from,
+                                            const Guid& layer) const noexcept {
+    const TerrainEditLayerEntry* const entry = Find(layer);
+    return mode_ != nullptr && entry != nullptr && terrainGuid == mode_->TerrainGuid() &&
+           mode_->CanEditLevel() && !(from == layer) && entry->acceptsBrushes && !entry->isLocked;
+}
+
+void TerrainEditLayerCommands::TakeBrush(ObjectHandle brush, const Guid& layer) noexcept {
+    if (mode_ != nullptr) {
+        (void)mode_->ScriptBrushes().MoveToLayer(brush, layer);
+    }
+}
+
+void TerrainEditLayerCommands::AssignBrush(ObjectHandle brush, const Guid& layer) noexcept {
+    if (mode_ != nullptr) {
+        (void)mode_->ScriptBrushes().Assign(brush, layer);
     }
 }
 

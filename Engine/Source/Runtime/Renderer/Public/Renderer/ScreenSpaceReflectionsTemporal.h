@@ -24,8 +24,10 @@ namespace rocks::render {
 inline constexpr uint32 ScreenSpaceReflectionTemporalFlagCut = 1u;
 inline constexpr uint32 ScreenSpaceReflectionTemporalFlagNoVelocity = 2u;
 inline constexpr uint32 ScreenSpaceReflectionTemporalFlagExposure = 4u;
-// AA_LERP 8의 고정 blend다.
-inline constexpr float ScreenSpaceReflectionTemporalBlend = 1.0f / 8.0f;
+// 새 프레임을 섞는 비율이다. UE(AA_LERP 8)는 1/8이지만, 노이즈 주기가 네
+// 배(ScreenSpaceReflectionNoiseCycle)라 1/8로는 반사가 느리게 출렁인다(34.2절). 셰이더의
+// SsrTemporalBlend와 같은 값이다.
+inline constexpr float ScreenSpaceReflectionTemporalBlend = 1.0f / 16.0f;
 // 필터 Gaussian 계수(UE exp(−2.29 d²))·HistoryBlur 배율(UE 2)·선명화 대비 배율(UE 32 × 4)·HDR
 // 가중 더하는 값(UE 4)·불투명 snap 문턱(UE 0.995)이다.
 inline constexpr float ScreenSpaceReflectionTemporalGaussianScale = 2.29f;

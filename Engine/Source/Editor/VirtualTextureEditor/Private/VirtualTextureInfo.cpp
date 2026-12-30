@@ -13,6 +13,7 @@
 #include <Object/EditorDisplayText.h>
 #include <RenderData/VirtualTextureEnums.generated.h>
 #include <Renderer/RuntimeVirtualTextureLayout.h>
+#include <Renderer/VirtualTextureCells.h>
 
 namespace rocks::editor {
 
@@ -35,6 +36,8 @@ constexpr TextLiteral ByteUnits[] = {
     Loc("VirtualTextureEditor.Info.Gigabytes", "{Whole}.{Tenth} GB"),
     Loc("VirtualTextureEditor.Info.Terabytes", "{Whole}.{Tenth} TB"),
 };
+constexpr TextLiteral PageTableSize =
+    Loc("VirtualTextureEditor.Info.PageTableEntries", "{Side} ({Memory})");
 constexpr usize TexelUnitCount = sizeof(TexelUnits) / sizeof(TexelUnits[0]);
 constexpr usize ByteUnitCount = sizeof(ByteUnits) / sizeof(ByteUnits[0]);
 
@@ -59,7 +62,13 @@ Text VirtualTextureSizeText(const RuntimeVirtualTextureValues& values) noexcept 
 }
 
 Text VirtualTexturePageTableText(const RuntimeVirtualTextureValues& values) noexcept {
-    return Text::Integer(SquareTiles(values).x);
+    const IntVec2 tiles = SquareTiles(values);
+    const render::VirtualTextureTableExtent extent = render::MakeVirtualTextureTableExtent(
+        static_cast<uint32>(tiles.x), static_cast<uint32>(tiles.y),
+        RuntimeVirtualTextureMaxLevel(values, tiles), values.isAdaptive);
+    return Text::Format(Text(PageTableSize),
+                        {{"Side", Text::Integer(static_cast<int64>(extent.width))},
+                         {"Memory", VirtualTextureByteText(extent.ByteCount())}});
 }
 
 Result<Text> VirtualTexturePriorityText(const RuntimeVirtualTextureValues& values) noexcept {
