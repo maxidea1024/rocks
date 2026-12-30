@@ -87,6 +87,8 @@
 //                                  --frames까지 화면을 RGBA8로 이어 쓴다(--fixed-frame-delta 필요 —
 //                                  초당 60장). --capture-after-scene-ready K와 함께 주면 첫
 //                                  프레임부터 찍고 그 캡처가 끝날 때 멈춘다
+//                                  --capture-generated <path>는 --capture와 함께 써서 같은 때의
+//                                  생성 프레임도 PNG로 쓴다(render.frame_generation=1)
 //                                  --fullscreen은 테두리 없이 화면 전체를 쓴다
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
 //                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
@@ -269,6 +271,7 @@ int Usage() noexcept {
             "[--texture-streaming-report <path>] | --capture-after-terrain-ready K]] "
             "[--volume-lightmap-samples] "
             "[--capture-audio <wav> --capture-audio-seconds N] "
+            "[--capture-generated <path>] "
             "[--capture-video <path> [--capture-frame N]] [--fullscreen] [--window-size <W>x<H>] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
@@ -788,6 +791,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
+        } else if (Is(argument, "--capture-generated") && hasValue) {
+            options.captureGeneratedPath = arguments[++index].Data();
         } else if (Is(argument, "--capture-audio") && hasValue) {
             options.captureAudioPath = arguments[++index].Data();
         } else if (Is(argument, "--capture-video") && hasValue) {
@@ -954,6 +959,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 소리 녹음은 창 모드에서만 쓰고 경로와 길이를 함께 준다. 길이의 상한은 엔진이 판정한다.
     if ((options.captureAudioPath != nullptr) != (options.captureAudioSeconds != 0) ||
         (options.captureAudioPath != nullptr && (!engine || !options.window))) {
+        return Usage();
+    }
+
+    // 생성 프레임은 그린 프레임과 함께만 담는다.
+    if (options.captureGeneratedPath != nullptr && options.capturePath == nullptr) {
         return Usage();
     }
 

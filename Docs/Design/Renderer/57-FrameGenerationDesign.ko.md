@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 57. 프레임 생성 설계(2026-12-26, 개정 800 — 장 신설, 개정 801 — Rendering 설계 리뷰 반영, 개정 809 — 반입 자리·패치 목록 확정, 개정 822 — optical flow host, 개정 823 — 보간 host, 개정 824 — 표시 세부, 개정 825 — 호스트 연결 세부)
+## 57. 프레임 생성 설계(2026-12-26, 개정 800 — 장 신설, 개정 801 — Rendering 설계 리뷰 반영, 개정 809 — 반입 자리·패치 목록 확정, 개정 822 — optical flow host, 개정 823 — 보간 host, 개정 824 — 표시 세부, 개정 825 — 호스트 연결 세부, 개정 841 — Sandbox 연결)
 
 그린 프레임 두 장 사이에 프레임 한 장을 만들어 끼운다. 화면에 나가는 프레임 수가 두 배가 된다. 엔진 계획 U4(P3 선택 기능)를 사용자 결정(2026-12-26)으로 앞당긴다. 첫 목표 장치는 RTX 3070 Ti이고, 방식은 FSR 3 프레임 생성이다(DLSS 프레임 생성은 RTX 40부터라 이 장치에서 쓰지 못한다).
 
@@ -170,7 +170,7 @@
 - **이어지는 실패.** 생성에 성공한 프레임 없이 세 번 실패하면 `SelectPresentMode`가 `Direct`를 주고 Warning을 남긴다. 실패한 다음 프레임은 이력만 쌓으므로, 보간 pass만 실패하면 실패와 성공이 번갈아 나온다. 그래서 이력만 쌓은 프레임의 성공은 세던 수를 지우지 않는다. 설정을 껐다 켜거나 셰이더 집합이 바뀌면(장치를 다시 만들 때도 그렇다) 다시 해 본다. 프레임 생성의 결함이나 메모리 부족으로 화면이 계속 비지 않게 하려는 것이다.
 - **쌍 빌리기.** 6에서 빌린다. 1–5가 실패해 버린 프레임은 쌍을 건드리지 않는다. 표시 텍스처는 장치의 것이라 렌더 handle이 없다. RenderGraph에 `ImportDeviceTexture(TextureHandle)`를 더한다. lease를 얻지 않는 것 말고는 `ImportTexture`와 같고, 그래프가 끝날 때까지 텍스처가 사는 것은 부르는 쪽이 지킨다(빌린 쌍은 `PresentPaced`나 `ReleasePacedFrame`까지 산다).
 - **창 층.** `Paced`인 창은 SDR이어도 장면 층과 UI 층을 따로 그린다(지금은 HDR 창만 그렇다). `Paced`인 창에 층 없이 그리려 하면 InvalidArgument다. 단, UI만 있는 창의 `Clear` 그리기는 지금 HDR 창처럼 스스로 층을 만들어 합친다(메뉴·로딩 화면이 이 길이다).
-- **SDR 합성의 정확도.** 합성 결과는 UI를 백버퍼에 바로 그린 것과 채널마다 1/255 안에서 같아야 한다. SDR 합성(`UiHdrComposite.rsf`)은 장면을 sRGB로 부호화한 뒤 부호화된 값끼리 섞으므로 식은 같다. UI 층은 8 bit라 섞기가 두 번 반올림된다. 상한은 층의 반올림 0.5와 마지막 반올림 0.5를 더한 1이다. 여러 겹이 겹치면 층 안의 반올림이 더해질 수 있어, 자체 시험은 한 겹과 세 겹을 따로 잰다.
+- **SDR 합성의 정확도.** 합성 결과는 UI를 백버퍼에 바로 그린 것과 채널마다 1/255 안에서 같아야 한다. SDR 합성(`UiHdrComposite.rsf`)은 장면을 sRGB로 부호화한 뒤 부호화된 값끼리 섞으므로 식은 같다. UI 층은 8 bit라 섞기가 두 번 반올림된다. 한 겹이면 1/255 안이다. 여러 겹이 겹치면 층 안의 반올림이 더해진다: 자체 시험의 색으로 두 길을 계산하면 세 겹은 2/255까지 벌어진다. 자체 시험(`HdrCompositeSelfTest`)은 한 겹을 1, 세 겹을 2로 본다.
 - **생성할지의 판정.** 순수 함수 `EvaluateFrameGeneration`이 아래 표를 위에서부터 본다. 먼저 맞는 것이 이유다. 이력을 버리는 이유는 다음 프레임이 다시 `NoHistory`에서 시작한다.
 
 | `FrameGenerationSkipReason` | 조건 | 이력 |
@@ -188,20 +188,23 @@
 - **밝기 범위.** 순수 함수 `FrameGenerationLuminance(화면 최대, paper white)`가 D6의 식을 낸다. 두 값은 그 view의 `ViewDisplayOutput`(`peakNits`·`paperWhiteNits`)에서 온다. 범위가 바뀐 프레임은 앞 luma와 배율이 달라 비교할 수 없으므로 이력을 새로 쌓는다. 톤 곡선이 쓴 값과 같으므로 호스트에서 따로 받지 않는다. 0 이하이거나 유한하지 않으면 최대는 1000 nit, paper white는 기본값을 쓴다. SDR 창은 쓰지 않는다.
 - **장면 층의 형식.** SDR view는 표시 색을 `RGBA8UnormSrgb`에 쓰고(51.8.15절) HDR·선형 출력은 `RGBA16Float`에 쓴다. 그래서 창의 장면 층은 둘 가운데 하나다. 이력은 복사로 채우므로 같은 형식으로 만들고, 형식이 바뀌면 다시 시작한다. 생성 프레임은 늘 `RGBA16Float`다. SDR 층을 float로 바꾸지 않는 까닭은 그린 프레임이 기능을 끈 그림과 같아야 하기 때문이다.
 - **설정.** `render.frame_generation`(0 끔 · 1 FSR, 기본 0)과 `render.frame_generation.visualize`(0 장면 · 1 움직임 · 2 가림)다. 둘 다 실행 중에 바꾼다. 게임 lane이 읽어 프레임 packet에 싣는다.
-- **갈무리·자체 시험.** 화면 갈무리와 동영상 저장은 그린 프레임만 담는다. `UiWindowLayers::generatedCapture`에 텍스처를 주면 생성 프레임도 같은 방식으로 따로 담는다. Sandbox의 `--capture-generated`가 이것을 쓴다(품질 비교용).
+- **갈무리·자체 시험.** 화면 갈무리와 동영상 저장은 그린 프레임만 담는다. `UiWindowLayers::generatedCapture`에 텍스처를 주면 생성 프레임도 같은 방식으로 따로 담는다. Sandbox의 `--capture-generated <png>`가 이것을 쓴다(`--capture`와 함께). 생성한 프레임이 하나도 없으면 실행 실패다.
 - **늘어나는 지연.** 그린 프레임 N은 G(N)을 먼저 보인 뒤에 나온다. 그래서 끈 것보다 약 (그린 프레임 간격 ÷ 2 + 보간 시간)만큼 늦다. 60 프레임이면 8.3 ms에 보간 시간을 더한 값이다. 이것은 방식 자체의 비용이라 없앨 수 없고, 그 밖에 쌓이는 것을 줄인다.
 - **줄이기.** 표시 쌍을 기다리는 자리를 렌더 lane이 아니라 **게임 프레임이 입력을 읽기 앞**에 둔다. 렌더 lane에서 기다리면 이미 읽은 입력이 그만큼 낡는다. 게임 lane은 장치를 만질 수 없으므로 `AcquirePacedFrame`을 부르지 못한다. 그래서 두 lane이 함께 보는 `PacedFrameGate`(Graphics, 플랫폼 없음)를 둔다.
   - 게임 lane: `Wait(시간)` → 입력을 읽음 → `Begin()`이 준 `PacedFrameTicket`을 packet에 싣는다.
   - 표시 스레드가 그 프레임을 다 내보내면 표를 돌려준다. 그리지 못하고 버린 프레임은 표의 소멸자가 돌려준다. 그래서 어느 길로 끝나도 수가 맞는다.
   - `Wait`는 돌아오지 않은 표가 하나 이하가 될 때까지 기다린다. 쌍이 둘이라 하나가 비어 있으면 렌더 lane의 `AcquirePacedFrame`이 막히지 않는다.
   - 창 스레드가 게임 lane이면 표시 스레드의 `Present`가 창 메시지를 기다릴 수 있다. 그래서 `Wait`는 짧게 나눠 부르고 사이마다 메시지를 처리한다. 모두 합쳐 1초가 지나면 그냥 진행한다(렌더 lane이 다시 막는다).
+  - 표는 렌더 lane이 마지막 프레임을 `Paced`로 내보낸 동안만 받는다(`ScreenRenderer::IsPaced`). `Direct`인 창에서도 받으면 게임 lane이 렌더 lane보다 한 프레임만 앞서게 되어, 기능을 끈 창의 처리량이 달라진다. 켠 뒤 첫 프레임은 표 없이 나가고 그래도 수는 맞는다.
   - NVIDIA Reflex와 AMD Anti-Lag 2는 범위 밖이다.
 - **재기.** 게임 프레임이 입력을 읽은 시각을 렌더 packet에 싣는다(`inputTime`). 켬·끔을 같은 자로 비교하려고 두 방식이 같은 두 값을 낸다.
   - `inputToPresent`: 그린 프레임의 `Present`가 돌아온 시각까지다. `Direct`는 `Device::SetPresentInputTime(swapChain, inputTime)`으로 다음 present의 입력 시각을 알린다.
   - `inputToDisplay`: 화면에 나온 시각까지다. `Present`마다 번호(`GetLastPresentCount`)와 입력 시각을 `PresentTimeline`(Graphics, 플랫폼 없음, 최근 16개)에 적어 두고, `GetFrameStatistics`가 알린 번호와 `SyncQPCTime`을 짝지어 낸다. `PresentRefreshCount`와 `SyncRefreshCount`가 다르면 그 시각은 그 그림이 나온 때가 아니므로 버린다. 화면이 통계를 주지 않으면(합성기를 거치는 창, 찢김 허용) 0이고, 이때는 `inputToPresent`만 본다.
 - **통계.** Trace 카운터 `frame_generation.generated`·`frame_generation.skipped`·`frame_generation.pacing_error_ms`·`frame_generation.input_to_present_ms`·`frame_generation.input_to_display_ms`를 낸다. 이유별 수는 `FrameGeneration::Statistics()`에 있다. 프레임률은 그린 것과 표시한 것을 나눠 보인다.
 - **트렁크와의 차례.** Graphics·RenderGraph·UiRender·Renderer의 것은 트렁크를 합치기 전에 만든다. Sandbox 호스트에 잇는 것, 전체 화면 전환 시험, `--capture-generated`는 합친 뒤에 한다(트렁크가 같은 파일을 바꾸었다).
-- **데모 옵션.** SkyCarrier 옵션창에 `Frame Generation`(Off · FSR) 줄을 더한다. 기본은 Off다. OSD는 `그린 프레임 / 표시 프레임`을 함께 보인다.
+- **데모 옵션.** SkyCarrier 옵션창의 FPS 탭에 `Frame Generation`(Off · AMD FSR) 줄을 더한다. 기본은 Off다. 쓸 수 없는 장치에서는 고르지 못하고 까닭을 보인다. OSD는 생성 프레임이 있는 동안 `60 / 120 fps`처럼 그린 프레임과 표시한 프레임을 함께 보인다.
+- **Sandbox 연결(개정 841).** `ScreenHost::BeginInput`이 게임 프레임의 첫 단계(창 메시지를 읽기 앞)에서 기다리고 입력 시각을 적는다. `ScreenRenderer`가 위의 차례를 부른다. 장면을 그리지 않는 화면 시험은 설정을 읽지 않으므로 늘 `Direct`다. 종료할 때는 장면 도우미를 닫는 작업에서 이력을 함께 놓는다. 그 뒤로 미루면 lane 자원을 닫을 때 회수할 것이 남는다. Strata의 Tryout은 아직 잇지 않았다.
+- **창 시험.** `FrameGenerationScreenTest`가 시험 장면을 자식 엔진으로 그린다: 켠 창의 그린 프레임이 끈 창과 1/255 안에서 같고(멈춘 카메라, 도는 카메라, 크기를 바꾼 창, 검증 계층), 멈춘 장면의 생성 프레임이 그린 프레임과 같고, 도는 카메라의 생성 프레임이 앞뒤 두 그린 프레임 모두와 그 둘의 차이보다 가깝다. Sandbox의 전체 화면은 창 크기와 모니터 해상도를 바꾸는 것이라 스왑체인에는 크기 바꾸기와 같다.
 
 ### 57.8 단계
 

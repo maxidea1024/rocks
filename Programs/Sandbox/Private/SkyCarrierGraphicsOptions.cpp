@@ -83,6 +83,9 @@ constexpr Choice TripleBuffering[] = {{"Off", "window.triple_buffer=0"},
 // GPU가 아직 끝내지 않은 프레임의 수다(RenderBase 5.3절).
 constexpr Choice PreRenderedFrames[] = {{"2", "window.frames_in_flight=2"},
                                         {"3", "window.frames_in_flight=3"}};
+// 그린 프레임 사이마다 하나를 만들어 보인다(render.frame_generation의 값).
+constexpr Choice FrameGenerations[] = {{"Off", "render.frame_generation=0"},
+                                       {"AMD FSR", "render.frame_generation=1"}};
 constexpr Choice FrameLimits[] = {
     {"30", "window.frame_limit=30"},   {"60", "window.frame_limit=60"},
     {"120", "window.frame_limit=120"}, {"144", "window.frame_limit=144"},
@@ -434,6 +437,8 @@ constexpr Option Options[] = {
      "Frames sent ahead to the graphics card. 3 can keep it busier but adds delay.",
      PreRenderedFrames},
     {Tab::FrameRate, "Frame Rate Limit", "Highest number of frames per second.", FrameLimits},
+    {Tab::FrameRate, "Frame Generation",
+     "Shows an extra picture between rendered ones. Smoother, but adds delay.", FrameGenerations},
 
     {Tab::Scaling, "Upscaler",
      "Rebuilds the full picture from fewer pixels. Off draws every pixel.", Upscalers},

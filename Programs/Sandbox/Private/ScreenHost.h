@@ -273,6 +273,15 @@ public:
         return started_ && !failed_;
     }
 
+    // 게임 프레임이 입력을 읽기 바로 앞에서 부른다(Docs/Design/Renderer 57.7절). 프레임 생성을 쓰는
+    // 창이면 앞 프레임이 화면에 나갈 때까지 기다린다. 그래야 읽은 입력이 렌더 lane에서 낡지 않는다.
+    // 창 스레드가 게임 lane이므로 기다리는 동안 pump로 창 메시지를 처리하고, 1초가 지나면 그냥
+    // 진행한다. 그 밖의 창은 기다리지 않는다. 입력을 읽는 시각도 여기서 적는다.
+    //
+    // 사용 예(엔진 루프의 PumpEvents 첫 부분):
+    //   screen.BeginInput(LanePump());
+    //   ... 창 메시지와 게임패드를 읽는다 ...
+    void BeginInput(const render::RenderLanePump& pump) noexcept;
     // 프레임 packet을 만들어 넘긴다(엔진 EndFrame). 카메라가 없으면 기본 view(원점에서 +X)다.
     // lane 시작·프레임 실패는 Error 한 번을 남기고 이후 프레임을 보내지 않는다.
     void SubmitFrame(GameInstanceClient* client) noexcept;
@@ -321,6 +330,9 @@ public:
     // (self-test). 크기는 지금 창 크기다(복사는 같은 크기여야 한다 — 창 크기가 바뀌면 복사를
     // 건너뛴다). 실패: lane 시작 전 NotReady, handle 예약·게시 실패.
     Result<void> RequestCapture() noexcept;
+    // RequestCapture 뒤에 부르면 생성 프레임도 담는다(ScreenRenderer::GeneratedPixels). 프레임
+    // 생성을 쓰지 않는 창에서는 담기는 것이 없다. 실패는 RequestCapture와 같다.
+    Result<void> RequestGeneratedCapture() noexcept;
 
     // 엔진 절차 텍스처 표시를 고른다(18.5절 6항 — None은 장면). 층·mip은 그 텍스처 범위로
     // 자른다. 장치가 못 만든 텍스처(cube 배열 능력 없음)면 장면이다.
@@ -534,6 +546,8 @@ public:
 private:
     ScreenDebugView debugView_;
     graphics::Device& device_;
+    // 렌더 lane과 창 표면보다 오래 산다(표시 스레드가 표를 돌려준다).
+    graphics::PacedFrameGate displayGate_;
     ScreenRenderer renderer_;
     render::RenderLane lane_;
     // 게임 lane UI 렌더러다(창 표면·상태 패널 프레임 — lane보다 먼저 부서진다).
@@ -651,6 +665,9 @@ private:
     uint32 postVolumeCount_ = 0;
     render::RenderHandle pending_;
     render::RenderHandle capture_;
+    render::RenderHandle generatedCapture_;
+    // 이번 게임 프레임이 입력을 읽기 시작한 시각(ns)이다. 0이면 재지 않는다.
+    uint64 inputTime_ = 0;
     Array<InspectorEntry> inspectors_;
     Array<render::RenderNotice> notices_;
     uint32 engineEntries_[InspectorViewCount];
