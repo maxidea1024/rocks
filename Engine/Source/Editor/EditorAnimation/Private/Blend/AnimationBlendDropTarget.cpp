@@ -1,5 +1,6 @@
 #include "AnimationBlendDropTarget.h"
 
+#include "../DraggedClips.h"
 #include "../EditorAnimationLog.h"
 #include "AnimationBlendDropMark.h"
 #include "AnimationBlendEdits.h"
@@ -7,17 +8,13 @@
 #include "AnimationBlendIssueTexts.h"
 #include "AnimationBlendMeasurements.h"
 
-#include <Animation/AnimationClip.generated.h>
-#include <Animation/AnimationClip.h>
 #include <AnimationTools/AnimationBlendDraft.h>
 #include <AssetDatabase/EditorPackageSet.h>
-#include <AssetDatabase/LogicalPath.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <Localization/Loc.h>
-#include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <UiCore/DragEvent.h>
 
@@ -46,9 +43,6 @@ constexpr TextLiteral AddManyText = Loc(
 constexpr TextLiteral BlockedValueText =
     Loc("AnimationBlendEditor.Drop.Blocked", "{Name} is already at the analyzed position.",
         {.note = "The animation cannot be dropped: another sample has the same position."});
-constexpr TextLiteral NamedReasonText =
-    Loc("AnimationBlendEditor.Drop.NamedReason", "{Name}: {Reason}",
-        {.note = "Which of the dragged animations cannot be dropped, and why."});
 constexpr TextLiteral UnmeasuredText =
     Loc("AnimationBlendEditor.Drop.Unmeasured",
         "{Name} uses the drop position on an axis that could not be analyzed. {Reason}",
@@ -58,12 +52,6 @@ constexpr TextLiteral UnmeasuredManyText =
         "{Count, plural, one {# animation uses} other {# animations use}} the drop position on an "
         "axis that could not be analyzed. {Reason}",
         {.note = "Shown after the animations were dropped. Reason is a sentence."});
-
-// 논리 경로의 끝 이름이다.
-Text NameOf(Allocator& allocator, StringView path) noexcept {
-    const auto parsed = ParseLogicalPath(allocator, path);
-    return Text::FromValue(parsed ? parsed.Value().Name() : path);
-}
 
 } // namespace animation_blend_drop_target
 
@@ -191,21 +179,12 @@ bool AnimationBlendDropTarget::Drop(const AnimationBlendDropSpot& spot,
 
 // ---- 읽기 ----
 
-Text AnimationBlendDropTarget::NamedReason(usize count, Text&& name, Text&& reason) noexcept {
-    return count > 1 ? animation_blend_drop_target::NamedReasonText.Format(
-                           {{"Name", Move(name)}, {"Reason", Move(reason)}})
-                     : Move(reason);
-}
-
 Text AnimationBlendDropTarget::FindTypeRefusal(const AssetDragOperation& drag) const noexcept {
-    using animation_blend_drop_target::NameOf;
-    TypeRegistry& types = args_.packages->Registry().Types();
-    for (const AssetDragItem& item : drag.Items()) {
-        const auto isClip = types.IsA(item.type, ObjectTypeIdOf<AnimationClip>());
-        if (item.asset.IsNull() || !isClip || !isClip.Value()) {
-            return NamedReason(drag.Items().Size(), NameOf(allocator_, item.path),
-                               AnimationBlendClipProblemText(AnimationBlendClipProblem::NotClip));
-        }
+    if (const Optional<usize> other =
+            FindDraggedNonClip(drag, args_.packages->Registry().Types())) {
+        return NamedClipReason(drag.Items().Size(),
+                               NameOfLogicalPath(allocator_, drag.Items()[*other].path),
+                               AnimationBlendClipProblemText(AnimationClipProblem::NotClip));
     }
 
     // 수백 개를 열고 나서 거절하지 않는다.
@@ -237,7 +216,7 @@ Result<void> AnimationBlendDropTarget::ReadClip(const AssetDragOperation& drag,
     using namespace animation_blend_drop_target;
     const AssetDragItem& dragged = drag.Items()[item];
     Clip clip;
-    clip.name = NameOf(allocator_, dragged.path);
+    clip.name = NameOfLogicalPath(allocator_, dragged.path);
     const auto opened = args_.edits->OpenClip(dragged.asset);
     Text reason;
     if (opened) {
@@ -251,7 +230,7 @@ Result<void> AnimationBlendDropTarget::ReadClip(const AssetDragOperation& drag,
     }
 
     if (!reason.IsEmpty()) {
-        refusal_ = NamedReason(drag.Items().Size(), Move(clip.name), Move(reason));
+        refusal_ = NamedClipReason(drag.Items().Size(), Move(clip.name), Move(reason));
         return Result<void>::Success();
     }
 
@@ -344,10 +323,10 @@ AnimationBlendDropTarget::MakePlan(const AnimationBlendDropSpot& spot) noexcept 
         Text reason = tried.Error() == ErrorCode::AlreadyExists
                           ? BlockedText(placed)
                           : AnimationBlendEditErrorText(tried.Error());
-        plan.hint =
-            placed.failedClip < clips_.Size()
-                ? NamedReason(clips_.Size(), clips_[placed.failedClip].name.Clone(), Move(reason))
-                : Move(reason);
+        plan.hint = placed.failedClip < clips_.Size()
+                        ? NamedClipReason(clips_.Size(), clips_[placed.failedClip].name.Clone(),
+                                          Move(reason))
+                        : Move(reason);
         return plan;
     }
 

@@ -9,6 +9,7 @@
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Optional.h>
 #include <Localization/TextContext.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
 #include <ShaderCompiler/DevelopmentShaderStatistics.h>

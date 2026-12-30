@@ -287,7 +287,7 @@ Result<void> PathCursor::CheckDataDepth(uint32 depth) noexcept {
 
 Result<void> PathCursor::AttachValue(const RuntimeValueOps& ops, void* value) noexcept {
     const DetachedValue& box = *box_;
-    if (box.ops_->nativeType != ops.nativeType || box.ops_->size != ops.size) {
+    if (!detail::PathRunner::HoldsType(box, ops, Frame())) {
         return Fail(ErrorCode::TypeMismatch, PropertyPathError::StaticTypeMismatch);
     }
 
@@ -326,7 +326,7 @@ Result<void> PathCursor::AttachExternal() noexcept {
     const RuntimeExternalFieldOps& external = *topOps_->external;
     const RuntimeValueOps& ops = *external.slot->value;
     DetachedValue& box = *box_;
-    if (box.ops_->nativeType != ops.nativeType || box.ops_->size != ops.size) {
+    if (!detail::PathRunner::HoldsType(box, ops, Frame())) {
         return Fail(ErrorCode::TypeMismatch, PropertyPathError::StaticTypeMismatch);
     }
 

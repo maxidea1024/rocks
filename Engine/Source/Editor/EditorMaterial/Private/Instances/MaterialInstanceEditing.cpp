@@ -928,6 +928,7 @@ bool MaterialInstanceEditing::ReadRows() noexcept {
     const bool errorChanged = made.Error() != listError_;
     listError_ = made.Error();
     usesSubsurfaceProfile_ = listed.usesSubsurfaceProfile;
+    usesSpecularProfile_ = listed.usesSpecularProfile;
     usesToonProfile_ = listed.usesToonProfile;
     if (auto read = ReadSettings(); !read) {
         Log::Error(LogEditorMaterial,
@@ -1063,7 +1064,8 @@ Result<void> MaterialInstanceEditing::ReadSettings() noexcept {
             }
 
             inherited.usesSubsurfaceProfile |= usesSubsurfaceProfile_;
-            inherited.usesToonProfile = usesToonProfile_;
+            inherited.usesSpecularProfile |= usesSpecularProfile_;
+            inherited.usesToonProfile |= usesToonProfile_;
 
             (void)document_->Visit<MaterialInstanceObject>(
                 document_->Settings(), [&](MaterialInstanceObject& shown) noexcept {

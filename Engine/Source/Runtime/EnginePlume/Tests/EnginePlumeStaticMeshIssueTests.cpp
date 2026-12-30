@@ -8,11 +8,17 @@
 #include <Core/Text/StringView.h>
 #include <EnginePlume/DebugDrawPort.generated.h>
 #include <EnginePlume/DebugDrawPort.h>
+#include <EnginePlume/EnginePlumePorts.h>
 #include <EnginePlume/StaticMeshPort.generated.h>
 #include <EnginePlume/StaticMeshPort.h>
 #include <EnginePlume/StaticMeshPortIssues.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectRegistry.h>
+#include <Plume/PlumeCollectPortIssues.h>
+#include <Plume/PlumePortIssue.h>
+#include <Plume/PlumePortIssueContext.h>
+#include <Plume/PlumePortIssueKindDesc.h>
+#include <Plume/PlumePortRegistry.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -91,10 +97,28 @@ IssueResult Judge(EffectFixture& fixture, const IssueCase& input) noexcept {
         return result;
     }
 
+    // 포트 문제 모으기(PU8h — 09.23-Pu8hExternalPortAndIssues.ko.md 9.23.3절)도 같은 kind를 같은
+    // 차례로 낸다.
+    if (!RegisterEnginePlumePorts()) {
+        return result;
+    }
+
+    Array<PlumePortIssue> collected(IssueTestAllocator());
+    const PlumePortIssueContext context{.registry = registry,
+                                        .access = fixture.world->Access(),
+                                        .port = root.Handle(),
+                                        .system = ObjectHandle(),
+                                        .compiled = nullptr,
+                                        .source = PlumePortIssueNoSource};
+    if (!PlumeCollectPortIssues(context, collected) || collected.Size() != issues.Size()) {
+        return result;
+    }
+
     result.ok = true;
     result.count = issues.Size();
     for (usize index = 0; index < issues.Size(); ++index) {
         result.kinds[index] = issues[index].kind;
+        result.ok = result.ok && collected[index].kind == static_cast<uint32>(issues[index].kind);
     }
 
     return result;
@@ -181,6 +205,73 @@ TEST(EnginePlumeStaticMeshIssue_Appends) {
 
 // 오류: null port InvalidArgument, 다른 포트 class TypeMismatch(out은 그대로), 문제 목록 할당 실패
 // OutOfMemory.
+// 모으기와 고침(PU8h): DefaultMeshUnused 고침이 defaultMesh를 비우면 NoMesh가 남는다. NoMesh는
+// 고침이 없다. 이미 빈 defaultMesh의 고침은 NotFound다.
+TEST(EnginePlumeStaticMeshIssue_CollectAndFix) {
+    EffectFixture fixture;
+    REQUIRE(fixture.started);
+    REQUIRE(RegisterEnginePlumePorts().IsOk());
+    ObjectRegistry& registry = fixture.world->Objects();
+    auto created =
+        registry.NewObject<StaticMeshPort>(fixture.world->Access(), TypeIdOf<StaticMeshPort>());
+    REQUIRE(created);
+    RootRef<StaticMeshPort> root = Move(created.Value());
+    {
+        auto writable =
+            registry.ResolveForWrite<StaticMeshPort>(fixture.world->Access(), root.Handle());
+        REQUIRE(writable);
+        REQUIRE(writable.Value().Get().Value()->defaultMesh.TryAssign(
+            AssetId{Guid{0x4953535545ull, 3}}, StringView()));
+    }
+
+    const PlumePortIssueContext context{.registry = registry,
+                                        .access = fixture.world->Access(),
+                                        .port = root.Handle(),
+                                        .system = ObjectHandle(),
+                                        .compiled = nullptr,
+                                        .source = PlumePortIssueNoSource};
+    Array<PlumePortIssue> issues(IssueTestAllocator());
+    REQUIRE(PlumeCollectPortIssues(context, issues));
+    REQUIRE(issues.Size() == 1);
+    const uint32 unused = static_cast<uint32>(StaticMeshPortIssueKind::DefaultMeshUnused);
+    CHECK(issues[0].kind == unused);
+    const PlumePortIssueKindDesc* kind =
+        PlumePortRegistry::FindIssueKind(issues[0].portType, unused);
+    REQUIRE((kind != nullptr && kind->fix != nullptr));
+    CHECK(kind->severity == PlumePortIssueSeverity::Warning);
+    REQUIRE(kind->fix(context, issues[0]));
+    CHECK(fixture.world->Objects()
+              .Resolve<StaticMeshPort>(fixture.world->Access(), root.Handle())
+              .Value()
+              .Get()
+              .Value()
+              ->defaultMesh.IsNull());
+    CHECK(kind->fix(context, issues[0]).Error() == ErrorCode::NotFound);
+    issues.Clear();
+    REQUIRE(PlumeCollectPortIssues(context, issues));
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0].kind == static_cast<uint32>(StaticMeshPortIssueKind::NoMesh));
+    const PlumePortIssueKindDesc* noMesh =
+        PlumePortRegistry::FindIssueKind(issues[0].portType, issues[0].kind);
+    REQUIRE(noMesh != nullptr);
+    CHECK(noMesh->fix == nullptr);
+
+    // 종류 글: 키·원문이 비지 않고 키가 겹치지 않는다(9.23.7절 KindText — 이 모듈 포트 몫).
+    const PlumePortClassDesc* desc = PlumePortRegistry::Find(issues[0].portType);
+    REQUIRE(desc != nullptr);
+    CHECK(desc->issueKinds.Size() == 2);
+    for (usize index = 0; index < desc->issueKinds.Size(); ++index) {
+        const PlumePortIssueKindDesc& entry = desc->issueKinds[index];
+        CHECK((!entry.summary.key.IsEmpty() && !entry.message.key.IsEmpty() &&
+               !entry.summary.source.IsEmpty() && !entry.message.source.IsEmpty()));
+        CHECK(entry.summary.key != entry.message.key);
+        for (usize other = 0; other < index; ++other) {
+            CHECK(desc->issueKinds[other].summary.key != entry.summary.key);
+            CHECK(desc->issueKinds[other].message.key != entry.message.key);
+        }
+    }
+}
+
 TEST(EnginePlumeStaticMeshIssue_Errors) {
     EffectFixture fixture;
     REQUIRE(fixture.started);

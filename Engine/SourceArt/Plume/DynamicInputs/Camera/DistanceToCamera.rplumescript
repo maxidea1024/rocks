@@ -1,0 +1,875 @@
+// DistanceToCamera: camera distance dynamic input, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.23-Pu8hExternalPortAndIssues.ko.md PU8h3).
+// Asset id 6c70dc76-46ff-40f3-9fda-f36462c74a79.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "DynamicInput"
+  },
+  "version": {
+    "id": "b0b380cd-f821-48df-9288-cd29daf3386e",
+    "properties": {
+      "version.major": 2,
+      "libraryVisibility": "Library",
+      "category": "Camera",
+      "keywords": "Camera Distance",
+      "description": "Return distance to the current camera.",
+      "moduleUsageMask": 7932,
+      "numericOutputTypeSelection": "Largest",
+      "changeNote": "Removed Dependency on Camera DI for GPU use.",
+      "usageNote": "Warning: Camera properties will not live-preview in the editor on CPU emitters outside of Simulate, and won't function in Splitscreen or VR."
+    },
+    "variables": [
+      {
+        "name": "Engine.Owner.Position",
+        "type": "position",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Local.Module.Position",
+        "type": "position",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "97541fd7-17ce-51b7-a0a0-4a885a9b06bc",
+    "graphs": [
+      {
+        "id": "97541fd7-17ce-51b7-a0a0-4a885a9b06bc",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "ddbb637c-447a-53a7-a3c8-9760d78b4f69",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "NewOutput",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "role": "DynamicInput",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 3328.0,
+              "y": 133.0
+            }
+          },
+          {
+            "id": "d8fc0f27-2262-5025-aebe-385e767df7b8",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1664.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "a06b179b-b77b-50bf-8a6b-932de6db0907",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 832.0,
+              "y": 48.0
+            }
+          },
+          {
+            "id": "a71a2740-543e-58d1-abc3-e07d68570173",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "GetCameraPropertiesCPU/GPU",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "GetCameraPropertiesCPU/GPU",
+                "portType": "CameraPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Camera interface",
+                    "type": "CameraPort",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Camera Position World",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Forward Vector World",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Up Vector World",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Right Vector World",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 5
+              }
+            },
+            "layout": {
+              "x": 1168.0,
+              "y": -208.0
+            }
+          },
+          {
+            "id": "737eeb71-9dc9-5f68-addb-41f1a3335687",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 2464.0,
+              "y": 96.0
+            }
+          },
+          {
+            "id": "2e278bcf-b0e0-5cc4-b099-5976487457e0",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DirectionAndLengthSafe",
+                "script": "5b3c1e15-8e30-4d50-98c8-18f975b5dd57",
+                "scriptVersion": "fc250ee1-6d9f-469a-aee0-4d8ef4a55c1d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Fallback Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Threshold",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Direction",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Length",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Below Threshold",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Fallback Vector": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAIA/"
+                }
+              },
+              "Threshold": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "rMUnNw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 2896.0,
+              "y": 103.0
+            }
+          },
+          {
+            "id": "3329355e-fdad-5d12-abad-d9c4accd78b5",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeScriptContext",
+                "caseCount": 3,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Script.Context",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 368.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "86fe91ae-086e-5c6f-8b96-059951bca9f1",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Engine.Owner.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Engine.Owner.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": -800.0,
+              "y": -16.0
+            }
+          },
+          {
+            "id": "0554bda3-3ca4-5e4e-ab41-0b0676506b32",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -416.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "43afb110-9fc1-5590-b833-0b431522cf73",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "StackContext.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "StackContext.Position Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": -1280.0,
+              "y": 208.0
+            }
+          },
+          {
+            "id": "8a879239-24bb-55e7-995e-d6169b8ac669",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -416.0,
+              "y": 144.0
+            }
+          },
+          {
+            "id": "f4f507bf-75da-57da-8277-8668c6a3c165",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Use Owner Position",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -80.0,
+              "y": -32.0
+            }
+          },
+          {
+            "id": "60c940ab-6d6c-558e-88d3-cc80d7c3156f",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "TransformPosition",
+                "script": "aa5819fc-10e7-4f3b-8e29-650ffa9503c1",
+                "scriptVersion": "75fbce94-f628-446d-a480-362181f92ef0",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Source Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Destination Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Apply Scale",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Source Space": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Destination Space": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              },
+              "Apply Scale": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              }
+            },
+            "layout": {
+              "x": -816.0,
+              "y": 256.0
+            }
+          },
+          {
+            "id": "59b6faf6-5e49-5001-826f-f14b6e5f174e",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeSimTarget",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Emitter.SimulationTarget",
+                "outputs": [
+                  {
+                    "name": "NiagaraPosition",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1536.0,
+              "y": -117.0
+            }
+          },
+          {
+            "id": "1daa5497-e6f8-5892-8b4a-da14877b8fb2",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "GetCameraPropertiesGPU",
+                "script": "e755a3ef-f8ed-4e5c-8685-668b0db35560",
+                "scriptVersion": "af141ad6-7c5d-4c5b-ae85-bbd2ee32280c",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Camera Position World",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Forward Vector World",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Up Vector World",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Right Vector World",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1264.0,
+              "y": -32.0
+            }
+          },
+          {
+            "id": "c9e9658f-243b-5692-9280-2441db6c810a",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Camera Query",
+                    "type": "CameraPort",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 784.0,
+              "y": -252.0
+            }
+          },
+          {
+            "id": "7ffd7b07-3eeb-5e0f-aa46-4778dc201d1f",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeScriptContext",
+                "caseCount": 3,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Script.Context",
+                "outputs": [
+                  {
+                    "name": "NiagaraPosition",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1856.0,
+              "y": -256.0
+            }
+          },
+          {
+            "id": "74d422af-feb3-52dc-87aa-7a8257073b80",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Use Owner Position",
+                "type": "bool",
+                "defaultValue": "/////w==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "2e278bcf-b0e0-5cc4-b099-5976487457e0",
+              "Length"
+            ],
+            "to": [
+              "ddbb637c-447a-53a7-a3c8-9760d78b4f69",
+              "NewOutput"
+            ]
+          },
+          {
+            "from": [
+              "3329355e-fdad-5d12-abad-d9c4accd78b5",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "a06b179b-b77b-50bf-8a6b-932de6db0907",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c9e9658f-243b-5692-9280-2441db6c810a",
+              "Module.Camera Query"
+            ],
+            "to": [
+              "a71a2740-543e-58d1-abc3-e07d68570173",
+              "Camera interface"
+            ]
+          },
+          {
+            "from": [
+              "7ffd7b07-3eeb-5e0f-aa46-4778dc201d1f",
+              "NiagaraPosition"
+            ],
+            "to": [
+              "737eeb71-9dc9-5f68-addb-41f1a3335687",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "a06b179b-b77b-50bf-8a6b-932de6db0907",
+              "Local.Module.Position"
+            ],
+            "to": [
+              "737eeb71-9dc9-5f68-addb-41f1a3335687",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "737eeb71-9dc9-5f68-addb-41f1a3335687",
+              "Result"
+            ],
+            "to": [
+              "2e278bcf-b0e0-5cc4-b099-5976487457e0",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "f4f507bf-75da-57da-8277-8668c6a3c165",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "3329355e-fdad-5d12-abad-d9c4accd78b5",
+              "NiagaraParameterMap if System"
+            ]
+          },
+          {
+            "from": [
+              "f4f507bf-75da-57da-8277-8668c6a3c165",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "3329355e-fdad-5d12-abad-d9c4accd78b5",
+              "NiagaraParameterMap if Emitter"
+            ]
+          },
+          {
+            "from": [
+              "8a879239-24bb-55e7-995e-d6169b8ac669",
+              "Dest"
+            ],
+            "to": [
+              "3329355e-fdad-5d12-abad-d9c4accd78b5",
+              "NiagaraParameterMap if Particle"
+            ]
+          },
+          {
+            "from": [
+              "d8fc0f27-2262-5025-aebe-385e767df7b8",
+              "Output"
+            ],
+            "to": [
+              "86fe91ae-086e-5c6f-8b96-059951bca9f1",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "d8fc0f27-2262-5025-aebe-385e767df7b8",
+              "Output"
+            ],
+            "to": [
+              "0554bda3-3ca4-5e4e-ab41-0b0676506b32",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "86fe91ae-086e-5c6f-8b96-059951bca9f1",
+              "Engine.Owner.Position"
+            ],
+            "to": [
+              "0554bda3-3ca4-5e4e-ab41-0b0676506b32",
+              "Local.Module.Position"
+            ]
+          },
+          {
+            "from": [
+              "d8fc0f27-2262-5025-aebe-385e767df7b8",
+              "Output"
+            ],
+            "to": [
+              "43afb110-9fc1-5590-b833-0b431522cf73",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "d8fc0f27-2262-5025-aebe-385e767df7b8",
+              "Output"
+            ],
+            "to": [
+              "8a879239-24bb-55e7-995e-d6169b8ac669",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "60c940ab-6d6c-558e-88d3-cc80d7c3156f",
+              "Position#Out"
+            ],
+            "to": [
+              "8a879239-24bb-55e7-995e-d6169b8ac669",
+              "Local.Module.Position"
+            ]
+          },
+          {
+            "from": [
+              "0554bda3-3ca4-5e4e-ab41-0b0676506b32",
+              "Dest"
+            ],
+            "to": [
+              "f4f507bf-75da-57da-8277-8668c6a3c165",
+              "NiagaraParameterMap if true"
+            ]
+          },
+          {
+            "from": [
+              "8a879239-24bb-55e7-995e-d6169b8ac669",
+              "Dest"
+            ],
+            "to": [
+              "f4f507bf-75da-57da-8277-8668c6a3c165",
+              "NiagaraParameterMap if false"
+            ]
+          },
+          {
+            "from": [
+              "43afb110-9fc1-5590-b833-0b431522cf73",
+              "StackContext.Position"
+            ],
+            "to": [
+              "60c940ab-6d6c-558e-88d3-cc80d7c3156f",
+              "Position"
+            ]
+          },
+          {
+            "from": [
+              "a71a2740-543e-58d1-abc3-e07d68570173",
+              "Camera Position World"
+            ],
+            "to": [
+              "59b6faf6-5e49-5001-826f-f14b6e5f174e",
+              "NiagaraPosition if CPUSim"
+            ]
+          },
+          {
+            "from": [
+              "1daa5497-e6f8-5892-8b4a-da14877b8fb2",
+              "Camera Position World"
+            ],
+            "to": [
+              "59b6faf6-5e49-5001-826f-f14b6e5f174e",
+              "NiagaraPosition if GPUComputeSim"
+            ]
+          },
+          {
+            "from": [
+              "3329355e-fdad-5d12-abad-d9c4accd78b5",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "c9e9658f-243b-5692-9280-2441db6c810a",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "a71a2740-543e-58d1-abc3-e07d68570173",
+              "Camera Position World"
+            ],
+            "to": [
+              "7ffd7b07-3eeb-5e0f-aa46-4778dc201d1f",
+              "NiagaraPosition if System"
+            ]
+          },
+          {
+            "from": [
+              "a71a2740-543e-58d1-abc3-e07d68570173",
+              "Camera Position World"
+            ],
+            "to": [
+              "7ffd7b07-3eeb-5e0f-aa46-4778dc201d1f",
+              "NiagaraPosition if Emitter"
+            ]
+          },
+          {
+            "from": [
+              "59b6faf6-5e49-5001-826f-f14b6e5f174e",
+              "NiagaraPosition"
+            ],
+            "to": [
+              "7ffd7b07-3eeb-5e0f-aa46-4778dc201d1f",
+              "NiagaraPosition if Particle"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

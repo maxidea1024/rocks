@@ -483,8 +483,8 @@ TEST(TransactionRemap_RevisedOnlyRebindsInPlace) {
     fixture.History().RemoveListener(events);
 }
 
-// 지금 없는 대상(회수된 handle)은 다시 묶지 않고 기록을 그대로 둔다(되살린 뒤 적용이 모양을
-// 맞춘다 — 수명 조회의 StaleHandle은 실패가 아니다).
+// 지금 없는 대상(회수된 handle)은 다시 묶지 않고 기록을 그대로 둔다(되살린 뒤 적용이 묶는다 —
+// RevivedRebindTests.cpp. 수명 조회의 StaleHandle은 실패가 아니다).
 TEST(TransactionRemap_AbsentTargetIsNotRebound) {
     SystemAllocator allocator;
     Fixture fixture(allocator);

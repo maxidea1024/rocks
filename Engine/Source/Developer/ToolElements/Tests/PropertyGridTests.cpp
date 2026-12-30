@@ -1930,6 +1930,32 @@ TEST(ToolElements_PropertyGridValueWidth) {
     vector.app.Shutdown();
 }
 
+// 채우는 값 칸은 내용과 최대에 상관없이 열을 채우고, 좁은 열에서는 열 폭으로 준다(35.19절).
+TEST(ToolElements_PropertyGridValueWidthFills) {
+    SystemAllocator allocator;
+    const float contents[] = {GridValueContentWidth, GridWideContentWidth};
+    const Vec2 windows[] = {PropertyGridWideWindow, PropertyGridNarrowWindow};
+    for (const float content : contents) {
+        for (const Vec2 window : windows) {
+            GridBench bench(allocator);
+            bench.window = window;
+            bench.source.locationWidth =
+                PropertyGridValueWidth{.min = 200.0f, .max = 210.0f, .fills = true};
+            bench.source.locationContentWidth = content;
+            REQUIRE(bench.Make());
+            bench.Frame(0);
+            PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+            REQUIRE(location && location->ValueElement());
+            const Element& limit = *location->ValueElement()->Parent()->Parent();
+            const Element& cell = *limit.Parent();
+            const Vec4 padding = bench.grid->Spacing().valuePadding;
+            CHECK(limit.GetGeometry().size.x == cell.GetGeometry().size.x - padding.x - padding.z);
+            CHECK(location->ValueElement()->GetGeometry().size.x == limit.GetGeometry().size.x);
+            bench.app.Shutdown();
+        }
+    }
+}
+
 // 잘못된 값 칸 폭(음수 최소·NaN 최대)은 그 행 짓기가 실패한다(Error — NaN 최대도 "제한 없음"으로
 // 받지 않는다, 35.17절 6).
 TEST(ToolElements_PropertyGridValueWidthRejects) {
@@ -2205,6 +2231,11 @@ TEST(ToolElements_PropertyGridNameWarningWraps) {
     const Geometry& row = shadow->GetGeometry();
     CHECK(label.size.y + 0.01f >= warning->ComputeDesiredSize(1).y);
     CHECK(label.render.Apply({}).y + label.size.y <= row.render.Apply({}).y + row.size.y);
+    // 여러 줄이 된 이름 칸의 글은 행의 위아래 경계에 닿지 않는다.
+    const TextLabel* name = FindGridLabel(*shadow, "Cast Shadow");
+    REQUIRE(name);
+    CHECK(name->GetGeometry().render.Apply({}).y >= row.render.Apply({}).y + 4);
+    CHECK(label.render.Apply({}).y + label.size.y + 4 <= row.render.Apply({}).y + row.size.y);
 
     bench.source.warningText = "Needs a light";
     REQUIRE(grid.Refresh());

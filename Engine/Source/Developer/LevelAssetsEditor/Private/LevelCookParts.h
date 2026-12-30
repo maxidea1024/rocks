@@ -54,7 +54,8 @@ public:
     // 바깥 레벨 ∪ 구운 레벨). 첫 Read 앞에 부른다. 오류(진단은 context): 할당 실패.
     Result<void> AddLevel(const AssetIndexEntry& entry) noexcept;
 
-    // uses의 의존을 out에 채운다. 색인에 없는 대상은 Warning이고 빠진다. 오류(진단은 context):
+    // uses의 의존을 out에 채운다. 색인에 없는 대상과 에셋 안에 없는 객체는 Warning이고 빠진다.
+    // 오류(진단은 context):
     // 저장한 의존 표에 없는 대상·Required 대상 없음 MissingDependency, 의존 열기 오류, 할당 실패.
     Result<void> Read(Span<const WorldBodySoftUse> uses, LevelCookReferences& out) noexcept;
 
@@ -69,8 +70,11 @@ public:
 private:
     Result<void> ReadDependencies() noexcept;
     bool HasDependency(AssetId asset, bool soft) const noexcept;
-    Result<void> NoteMissing(AssetId asset, usize known) noexcept;
-    Result<void> AddHard(const SoftObjectRef<>& value, LevelCookReferences& out) noexcept;
+    Result<void> NoteMissing(const SoftObjectRef<>& value, usize known) noexcept;
+    // value의 객체다. 에셋 안에 그 객체가 없으면 null이다.
+    Result<ObjectHandle> FindTarget(const SoftObjectRef<>& value) noexcept;
+    Result<void> AddHard(const SoftObjectRef<>& value, ObjectHandle target,
+                         LevelCookReferences& out) noexcept;
 
     CookContext& context_;
     // 레벨과 구운 레벨이 저장한 Hard·Soft 의존과 AddScriptAssets가 더한 에셋이고 값은 Hard가

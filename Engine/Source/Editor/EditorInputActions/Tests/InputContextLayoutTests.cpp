@@ -11,6 +11,7 @@
 
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 #include <Inspector/InspectorAssetEntryBox.h>
+#include <Inspector/InspectorLayoutBuilder.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Localization/TextContext.h>
@@ -551,7 +552,7 @@ TEST(InputContextLayout_TellsHiddenMappings) {
     LayoutScene scene(env);
     REQUIRE(scene.ready);
     // 하나씩 더하면 그때마다 다시 지으므로 한 번에 더한다.
-    constexpr uint32 Added = 300;
+    constexpr uint32 Added = static_cast<uint32>(editor::InspectorMaxCustomGroups) + 44;
     CHECK(scene.EditObject<input::InputContext>(
         *scene.target.document, scene.target.context, "data",
         [&](input::InputContext& context) noexcept {
@@ -571,7 +572,8 @@ TEST(InputContextLayout_TellsHiddenMappings) {
     REQUIRE(scene.Source().Describe(scene.KeyAt(category, 2), item));
     auto text = ResolveText(item.displayName.text, TextContextSnapshot::Source());
     REQUIRE(text);
-    // 묶음 상한 256에서 머리 둘과 Jump를 빼면 매핑 253개가 보인다. 숨은 것은 Jump 48개와 Fire다.
+    // 묶음 상한에서 머리 둘과 Jump를 뺀 만큼 매핑이 보인다. 매핑은 모두 Added + 2개이므로 숨은 것은
+    // Jump 48개와 Fire다.
     CHECK(text.Value().value.View() ==
           "49 more entries are not shown because the list is too long.");
     CHECK(scene.Lists({List, Profiles}, {}));

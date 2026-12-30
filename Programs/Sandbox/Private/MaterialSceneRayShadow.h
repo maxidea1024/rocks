@@ -21,8 +21,11 @@ namespace sandbox {
 inline constexpr rocks::render::RenderSceneId RayShadowSceneId{85, 1, 0};
 inline constexpr rocks::IntVec2 RayShadowSceneSize{160, 120};
 inline constexpr rocks::uint32 RayShadowSceneObjects = 4;
-// 광원 일곱이다: 크기가 0인 방향광·점·스폿, 크기가 있는 방향광·점·스폿·사각.
-inline constexpr rocks::uint32 RayShadowSceneLights = 7;
+// 광원 여덟이다: 크기가 0인 방향광·점·스폿, 크기가 있는 방향광·점·스폿·사각, 크기가 0인 Stationary
+// 방향광. 마지막은 CSM이 없고 구운 mask의 채널이 있지만 장면에는 구운 물체가 없다. 그래도 광선의
+// 값이 그대로 보여야 한다(Renderer 30.6.6절). 광선을 추적하는 장치에서만 그린다.
+inline constexpr rocks::uint32 RayShadowSceneLights = 8;
+inline constexpr rocks::uint32 RayShadowSceneStationary = RayShadowSceneLights - 1;
 
 enum class RayShadowScenePhase : rocks::uint8 {
     // 광원이 없다. 머티리얼의 자체발광만 남는다. 첫 프레임이다.

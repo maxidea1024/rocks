@@ -18,7 +18,7 @@ class Element;
 namespace rocks::editor {
 
 class EditorAssetSession;
-class StaticMeshConversionDialogs;
+class NewAssetDialogs;
 
 // 절차 메시 컴포넌트를 정적 메시 에셋으로 저장한다(Docs/Design/DynamicMesh 4.7절 — UE
 // FProceduralMeshComponentDetails::ClickedOnConvertToStaticMesh). component의 값을 먼저 읽고 새
@@ -32,6 +32,6 @@ class StaticMeshConversionDialogs;
 //   StartStaticMeshConversion(allocator, component, *button, assets, dialogs);
 void StartStaticMeshConversion(Allocator& allocator, const ProceduralMeshComponent& component,
                                const ui::Element& from, EditorAssetSession& assets,
-                               const SharedPtr<StaticMeshConversionDialogs>& dialogs) noexcept;
+                               const SharedPtr<NewAssetDialogs>& dialogs) noexcept;
 
 } // namespace rocks::editor

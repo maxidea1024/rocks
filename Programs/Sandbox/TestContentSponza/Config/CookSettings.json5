@@ -1,0 +1,4 @@
+{
+  "alwaysCook": ["/Game/Maps/"],
+  "renderPaths": ["ForwardPlus", "Deferred"]
+}

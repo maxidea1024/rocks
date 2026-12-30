@@ -32,6 +32,8 @@ public:
 
     ROCKS_PROPERTY() bool usesSubsurfaceProfile = false;
 
+    ROCKS_PROPERTY() bool usesSpecularProfile = false;
+
     ROCKS_PROPERTY() bool usesToonProfile = false;
 
     ROCKS_PROPERTY() bool isPostProcess = false;
@@ -103,6 +105,15 @@ public:
                    ShowIf = "usesSubsurfaceProfile && (showInherited || overrideSubsurfaceProfile)",
                    DisplayName = "Subsurface Profile")
     material::MaterialAssetReference subsurfaceProfile;
+
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", InlineToggle)
+    bool overrideSpecularProfile = false;
+
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
+                   EnableIf = "overrideSpecularProfile",
+                   ShowIf = "usesSpecularProfile && (showInherited || overrideSpecularProfile)",
+                   DisplayName = "Specular Profile")
+    material::MaterialAssetReference specularProfile;
 
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", InlineToggle)
     bool overrideToonProfile = false;

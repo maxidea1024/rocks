@@ -15,6 +15,7 @@
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/SoftObjectRef.h>
 
 namespace rocks {
 
@@ -44,6 +45,9 @@ public:
     Array<AnimationGraphParameter> parameters;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument document;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout layout;
+    // 편집기가 보여 줄 SkeletalMesh다. 비어 있거나 스켈레톤이 다르면 편집기가 고른다. 프로그램에는
+    // 들어가지 않는다.
+    ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> previewMesh;
 #endif
 
     // --- 문서에서 나온 것. 손으로 고치지 않는다 ---

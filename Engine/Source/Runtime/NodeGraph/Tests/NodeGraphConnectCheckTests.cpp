@@ -181,8 +181,8 @@ TEST(NodeGraph_ConnectCheckVerdicts) {
 }
 
 // 변환 판정은 변환 노드 종류를 mutator InsertConversion처럼 본다: 종류 없음·속성 struct 있음은
-// ConversionInvalid, 문서에 이미 있는 SinglePerDocument 종류는 SinglePerDocument, 찬 단일 입력 핀은
-// EdgeLimit(변환 노드 출력 → 입력 간선이 Make다). mutator도 같은 사유로 거부한다.
+// ConversionInvalid, 문서에 이미 있는 SinglePerDocument 종류는 SinglePerDocument다. mutator도 같은
+// 사유로 거부한다. 찬 단일 입력 핀은 바꿔 잇는다.
 TEST(NodeGraph_ConnectCheckConversion) {
     TestEnv env;
     REQUIRE(env.ready);
@@ -225,15 +225,26 @@ TEST(NodeGraph_ConnectCheckConversion) {
                   ConnectBlock::SinglePerDocument));
     CHECK(rejects(GraphCommandReason::SinglePerDocument));
 
-    // 찬 단일 입력(Add.A)에 변환으로 이으면 간선 한도다.
+    // 찬 단일 입력(Add.A)은 바꿔 잇는다고 알린다. 빈 입력이면 빼는 간선이 없다.
     env.schema.conversionType = env.typeConvert;
-    CHECK(PinFull(m, Out(SampleParamB, env.pinValue), In(SampleAdd, env.pinA),
-                  ConnectAction::MakeWithConversion));
-    GraphCommandList full(env.allocator);
-    GraphCommandFailure failure;
-    REQUIRE(full.Connect(SampleMain, MakeEdge(SampleParamB, env.pinValue, SampleAdd, env.pinA)));
-    CHECK(!m.Run(full, &failure));
-    CHECK(failure.reason == GraphCommandReason::EdgeLimit);
+    const Optional<ConnectCheck> replacing =
+        Check(m, Out(SampleParamB, env.pinValue), In(SampleAdd, env.pinA));
+    REQUIRE(replacing);
+    CHECK(replacing->Allowed() && replacing->replacesInput);
+    CHECK(replacing->verdict.action == ConnectAction::MakeWithConversion);
+    const Optional<ConnectCheck> empty =
+        Check(m, Out(SampleParamB, env.pinValue), In(SampleDefaults, env.pinA));
+    REQUIRE(empty);
+    CHECK(empty->Allowed() && !empty->replacesInput);
+
+    // 바꾸기 판정도 뺄 간선이 있을 때만이다. 끼우지 않는 판정은 찬 입력에서 막힌다.
+    env.schema.connect = TestConnect::ReplaceBoth;
+    CHECK(Check(m, Out(SampleParamB, env.pinValue), In(SampleAdd, env.pinA))->replacesInput);
+    CHECK(!Check(m, Out(SampleParamB, env.pinValue), In(SampleDefaults, env.pinA))->replacesInput);
+    env.schema.connect = TestConnect::AlwaysMake;
+    CHECK(
+        PinFull(m, Out(SampleParamB, env.pinValue), In(SampleAdd, env.pinA), ConnectAction::Make));
+    CHECK(!Check(m, Out(SampleParamB, env.pinValue), In(SampleAdd, env.pinA))->replacesInput);
     env.schema.connect = TestConnect::Default;
 }
 

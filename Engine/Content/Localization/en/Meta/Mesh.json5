@@ -108,6 +108,10 @@
       "source": "Bones to Prioritize",
       "context": "rocks::SkeletalMeshLodPreset::bonesToPrioritize DisplayName"
     },
+    "0d0917f8-9cad-90e9-557a-2cf6149f5bd3": {
+      "source": "Area Weighted",
+      "context": "rocks::SkeletalMeshRegionSampling::areaWeighted DisplayName"
+    },
     "0d4e0a19-d3e4-89d2-af47-b5f3a246ad3d": {
       "source": "Silhouette Importance",
       "context": "rocks::MeshReductionSettings::silhouetteImportance DisplayName"
@@ -140,6 +144,10 @@
       "source": "Environmental Properties",
       "context": "Category Environmental Properties"
     },
+    "10c54622-7e8f-10b7-1c6d-46c59c5c9a6d": {
+      "source": "Support Uniformly Distributed Sampling",
+      "context": "rocks::StaticMesh::supportUniformlyDistributedSampling DisplayName"
+    },
     "128dd56d-671a-2a66-44ae-0518155ea0a3": {
       "source": "LOD Hysteresis",
       "context": "rocks::SkeletalMeshLodPreset::lodHysteresis DisplayName"
@@ -151,6 +159,10 @@
     "135ffb87-2d70-6180-6ab1-4697c895102a": {
       "source": "Support Face Remap",
       "context": "rocks::MeshBuildSettings::supportFaceRemap DisplayName"
+    },
+    "13a5bbf5-1d04-eae7-bb3c-185df7ba5aed": {
+      "source": "Support Uniformly Distributed Sampling",
+      "context": "rocks::SkeletalMeshSamplingRegion::supportUniformlyDistributedSampling DisplayName"
     },
     "145802cc-3bee-99d6-70de-b47981ba1721": {
       "source": "Data",
@@ -179,6 +191,10 @@
     "15740ff0-aff1-0c21-2046-6c94fa2245dc": {
       "source": "Visibility Aided",
       "context": "rocks::MeshReductionSettings::visibilityAided DisplayName"
+    },
+    "17b907e1-602a-06fc-8b37-e11316690c4c": {
+      "source": "Total Weight",
+      "context": "rocks::MeshAliasTableData::totalWeight DisplayName"
     },
     "17f10007-1a3a-c65e-17e7-c19fef533814": {
       "source": "Pressure",
@@ -252,6 +268,10 @@
       "source": "Texture Importance",
       "context": "rocks::MeshReductionSettings::textureImportance DisplayName"
     },
+    "1d1a7ae3-73c9-6dff-fe16-611e64050aa7": {
+      "source": "Regions",
+      "context": "rocks::SkeletalMesh::samplingRegions DisplayName"
+    },
     "1d1c8ccf-d38d-6e27-e241-3781bccd9f08": {
       "source": "Remap Morph Targets",
       "context": "rocks::SkeletalMeshReductionSettings::remapMorphTargets DisplayName"
@@ -268,6 +288,10 @@
       "source": "Sections",
       "context": "rocks::StaticMesh::sectionInfo DisplayName"
     },
+    "202640b2-4a40-6439-208e-5a1933a06c3e": {
+      "source": "Skeletal Mesh Sampling Material Filter",
+      "context": "rocks::SkeletalMeshSamplingMaterialFilter DisplayName"
+    },
     "204324b3-2365-989e-10c1-7cf73225006e": {
       "source": "Screen Size",
       "context": "rocks::SkinnedRenderLod::screenSize DisplayName"
@@ -279,6 +303,10 @@
     "208a2fdc-a761-2610-22b0-e7f134f79924": {
       "source": "Dependency Count",
       "context": "rocks::MeshPolyte::dependencyCount DisplayName"
+    },
+    "20ef16bf-0ece-b50e-b809-47e4a72ed75d": {
+      "source": "Support Uniformly Distributed Sampling",
+      "context": "rocks::SkeletalMeshSourceLod::supportUniformlyDistributedSampling DisplayName"
     },
     "2126cd94-44b1-c2f8-37d7-4438780b5dbe": {
       "source": "Self Collision Sphere Radius Cull Multiplier",
@@ -340,6 +368,10 @@
       "source": "Values",
       "context": "rocks::ClothWeightMap::values DisplayName"
     },
+    "24cec022-db14-9b18-5d4a-8232458e87fc": {
+      "source": "Area Weighted Sampling",
+      "context": "rocks::SkinnedRenderLod::areaWeightedSampling DisplayName"
+    },
     "24d70c9b-a364-8933-79ae-5b6ba4c2fa40": {
       "source": "Last LOD at which the post process graph runs. -1 runs it at every LOD.",
       "context": "rocks::SkeletalMesh::postProcessMaxLod Help"
@@ -387,6 +419,10 @@
     "298d2579-82a3-0abe-7872-ae5f9b3c43b9": {
       "source": "Subdivision Count",
       "context": "rocks::ClothSharedConfig::subdivisionCount DisplayName"
+    },
+    "29a5f165-2727-6d9a-7242-eedc7891b066": {
+      "source": "Material Name",
+      "context": "rocks::SkeletalMeshSamplingMaterialFilter::materialName DisplayName"
     },
     "2a686c27-2c7b-af8b-77f9-d4b9e3cb4e7b": {
       "source": "Use Thin Shell Volume Constraints",
@@ -447,6 +483,10 @@
     "2e261103-884f-bb33-552c-366fb19497e8": {
       "source": "Skeletal Mesh Reduction Termination",
       "context": "rocks::SkeletalMeshReductionTermination DisplayName"
+    },
+    "2e4a3680-2f8f-4933-d014-a80ff204812e": {
+      "source": "If true, this filter will apply to all children of this bone as well.",
+      "context": "rocks::SkeletalMeshSamplingBoneFilter::applyToChildren Help"
     },
     "2f123c0b-3ee1-fdd2-5115-2884a472a09f": {
       "source": "Default Profile",
@@ -588,6 +628,10 @@
       "source": "Bone Influence Limit",
       "context": "rocks::SkinnedMeshBuildSettings::boneInfluenceLimit DisplayName"
     },
+    "3cd49cd3-ecce-11b8-8bc4-89f3737fdc91": {
+      "source": "Sampling",
+      "context": "Category Sampling"
+    },
     "3d5b3ecf-4ca0-674e-9dbc-31656c502d20": {
       "source": "Threshold Tangent Normal",
       "context": "rocks::SkinnedMeshBuildSettings::thresholdTangentNormal DisplayName"
@@ -628,6 +672,14 @@
       "source": "Imported with Base",
       "context": "rocks::SkeletalMeshSourceLod::importedWithBase DisplayName"
     },
+    "3fd00541-84ec-fc7b-2e97-5202a926cc06": {
+      "source": "If true, this filter will include bones. If false, it will exclude them.",
+      "context": "rocks::SkeletalMeshSamplingBoneFilter::includeOrExclude Help"
+    },
+    "407ac954-4782-5ec1-1318-327cdc420e9d": {
+      "source": "Filters to determine which triangles and bones to include in this region based on bone.",
+      "context": "rocks::SkeletalMeshSamplingRegion::boneFilters Help"
+    },
     "40bc300b-b526-c25e-00d3-b958d58e9a13": {
       "source": "Max Triangles Count",
       "context": "rocks::MeshReductionSettings::maxTriangles DisplayName"
@@ -667,10 +719,6 @@
     "43d53c43-db2b-ea0b-c519-d67ea668aa29": {
       "source": "Skinning Kernel Radius",
       "context": "rocks::ClothingLod::skinningKernelRadius DisplayName"
-    },
-    "4423f383-3f25-978b-adac-d85b902f4b34": {
-      "source": "Mesh",
-      "context": "Category Mesh"
     },
     "44479c21-4293-57aa-2972-e54712cab47d": {
       "source": "Normals",
@@ -727,6 +775,10 @@
     "4a1f281f-cdde-397e-4646-b74319f49f2a": {
       "source": "Use Gravity Override",
       "context": "rocks::ClothConfig::useGravityOverride DisplayName"
+    },
+    "4ae5ed2e-8dda-3719-d5e1-99817e5b5f25": {
+      "source": "Mesh supports uniformly distributed sampling in constant time. Memory cost is 8 bytes per triangle. Example usage is uniform spawning of particles.",
+      "context": "rocks::SkeletalMeshSourceLod::supportUniformlyDistributedSampling Help"
     },
     "4b40a42a-dde1-605b-7f36-61c5a986a59b": {
       "source": "Sphere Radius",
@@ -828,6 +880,10 @@
       "source": "Self Collision Sphere Stiffness",
       "context": "rocks::ClothConfig::selfCollisionSphereStiffness DisplayName"
     },
+    "5356b157-bf81-223f-fa3b-bb3a3cc55705": {
+      "source": "Triangles",
+      "context": "rocks::SkeletalMeshRegionSampling::triangles DisplayName"
+    },
     "54248f66-d7fb-339b-44f0-e6d6fd8ba44c": {
       "source": "Light Map Resolution",
       "context": "rocks::StaticMesh::lightMapResolution DisplayName"
@@ -883,6 +939,10 @@
     "5933266f-99d9-fa29-a716-4bdf464a4590": {
       "source": "Static Mesh Source Lod",
       "context": "rocks::StaticMeshSourceLod DisplayName"
+    },
+    "5995124b-db13-094f-ec9a-88de010c4567": {
+      "source": "Bone Filters",
+      "context": "rocks::SkeletalMeshSamplingRegion::boneFilters DisplayName"
     },
     "5a0ed8a2-261f-b745-6b69-25ad22c98104": {
       "source": "Sections to Prioritize",
@@ -968,6 +1028,10 @@
       "source": "Normal Precision",
       "context": "rocks::VirtualGeometrySettings::normalPrecision DisplayName"
     },
+    "61fd235f-ffd4-60da-2f18-a37b7e8a1722": {
+      "source": "Section Triangles",
+      "context": "rocks::StaticMeshAreaSampling::sectionTriangles DisplayName"
+    },
     "6322435b-aa9a-4a3c-7fd1-a4368c0f386e": {
       "source": "Drag",
       "context": "rocks::ClothWeightTarget::Drag DisplayName"
@@ -1040,6 +1104,10 @@
       "source": "Name",
       "context": "rocks::ClothingData::name DisplayName"
     },
+    "68b27390-ded0-6c17-fc1a-1ca1aa8cd544": {
+      "source": "Material Filter",
+      "context": "Category Material Filter"
+    },
     "68c9efc2-96e9-f6cc-3616-eabadaded386": {
       "source": "Bone Data",
       "context": "rocks::ClothSimMesh::boneData DisplayName"
@@ -1080,6 +1148,10 @@
       "source": "Outer Drag",
       "context": "rocks::ClothWeightTarget::OuterDrag DisplayName"
     },
+    "6c83924e-5362-a1ba-23e1-c51332a9bc64": {
+      "source": "Skeletal Mesh Sampling Bone Filter",
+      "context": "rocks::SkeletalMeshSamplingBoneFilter DisplayName"
+    },
     "6cd1bac0-e7f4-1589-d359-e348b9e4e095": {
       "source": "Bone Filter Action",
       "context": "rocks::SkeletalMeshLodPreset::boneFilter DisplayName"
@@ -1087,6 +1159,10 @@
     "6ce94f54-082b-d5bb-8634-8e61a9e538bf": {
       "source": "Node Count",
       "context": "rocks::MeshPolyte::nodeCount DisplayName"
+    },
+    "6e00f92a-4bf0-cb49-7dbd-bdef837f83be": {
+      "source": "Static Mesh Area Sampling",
+      "context": "rocks::StaticMeshAreaSampling DisplayName"
     },
     "6e3306fc-5c6f-93c4-b6f6-232c730443c7": {
       "source": "Build Scale",
@@ -1187,6 +1263,14 @@
     "782aa0c2-b142-1c50-b1af-e9a25447b94d": {
       "source": "Enable Outer Lift",
       "context": "rocks::ClothConfig::enableOuterLift DisplayName"
+    },
+    "78cb3beb-f5c6-2a58-aa65-669eb7edd20f": {
+      "source": "Material Filters",
+      "context": "rocks::SkeletalMeshSamplingRegion::materialFilters DisplayName"
+    },
+    "78dbcbe5-2c15-8f04-28a3-1154e32dfc4a": {
+      "source": "LOD Index",
+      "context": "rocks::SkeletalMeshSamplingRegion::lodIndex DisplayName"
     },
     "7a442cff-7d69-3ede-07bd-a3a6206db886": {
       "source": "Mesh Section Info",
@@ -1292,9 +1376,17 @@
       "source": "Last",
       "context": "rocks::SkeletalMeshContentSources::last DisplayName"
     },
+    "8ab42f0c-0f7a-362f-d8f3-b769127cfb01": {
+      "source": "Sections",
+      "context": "rocks::StaticMeshAreaSampling::sections DisplayName"
+    },
     "8b5201bd-2d7d-09d9-7b05-8c8c5b5c7651": {
       "source": "Tex Coords",
       "context": "rocks::SkinnedRenderLod::texCoords DisplayName"
+    },
+    "8b97e411-917c-df24-f821-c03359034f18": {
+      "source": "Region",
+      "context": "Category Region"
     },
     "8bd922b9-8dda-31b3-45a7-e43cd134b941": {
       "source": "Recompute Tangent",
@@ -1351,6 +1443,10 @@
     "8effa14d-a3c6-d170-c2f0-bf31cd603d04": {
       "source": "Buckling Stiffness",
       "context": "rocks::ClothWeightTarget::BucklingStiffness DisplayName"
+    },
+    "90754b70-cb5e-5c8b-b574-9b38d042f903": {
+      "source": "Mesh Alias Table Data",
+      "context": "rocks::MeshAliasTableData DisplayName"
     },
     "913c9860-68f5-6a95-f07a-2e38a731551d": {
       "source": "Build",
@@ -1452,6 +1548,14 @@
       "source": "Indices",
       "context": "rocks::SkinnedRenderLod::indices DisplayName"
     },
+    "97939f19-763e-f6b1-8091-d09efa5021ed": {
+      "source": "Skeletal Mesh Sampling Region",
+      "context": "rocks::SkeletalMeshSamplingRegion DisplayName"
+    },
+    "98194f47-cba0-1ba3-6474-cb39d1de602c": {
+      "source": "Info defining sampling of named regions on this mesh.",
+      "context": "rocks::SkeletalMesh::samplingRegions Help"
+    },
     "983f7c51-37a3-7136-15e1-99806159db2e": {
       "source": "LOD Settings",
       "context": "rocks::SkeletalMesh::lodSettings DisplayName"
@@ -1479,6 +1583,14 @@
     "9ae12825-4fe7-ed11-f8fe-84a81778d760": {
       "source": "Cast Shadow",
       "context": "rocks::MeshSectionInfo::castShadow DisplayName"
+    },
+    "9c461b1a-967f-720b-9802-c7fedb52f873": {
+      "source": "Name",
+      "context": "rocks::SkeletalMeshSamplingRegion::name DisplayName"
+    },
+    "9cdc5654-ff04-3d65-f725-0996c94bfb4b": {
+      "source": "Apply to Children",
+      "context": "rocks::SkeletalMeshSamplingBoneFilter::applyToChildren DisplayName"
     },
     "9cfa48d6-85bd-c4eb-9252-d15266f1e69a": {
       "source": "Info",
@@ -1527,6 +1639,10 @@
     "a1d148cb-6417-a422-dce2-7b549f7d4c6f": {
       "source": "Cull Occluded",
       "context": "rocks::MeshReductionSettings::cullOccluded DisplayName"
+    },
+    "a22605d6-52cd-e886-3be8-df7faaf48611": {
+      "source": "The LOD of the mesh that this region applies to.",
+      "context": "rocks::SkeletalMeshSamplingRegion::lodIndex Help"
     },
     "a28f99a3-0ece-8205-c7b7-049788839906": {
       "source": "Mappings",
@@ -1612,6 +1728,10 @@
       "source": "Visible In Ray Tracing",
       "context": "rocks::MeshSectionInfo::visibleInRayTracing DisplayName"
     },
+    "ac3dcedb-fba6-e283-31ca-44395de0a804": {
+      "source": "Area Weighted Sampling",
+      "context": "rocks::StaticMeshRenderLod::areaWeightedSampling DisplayName"
+    },
     "acc4cc81-a8ea-dff9-6841-d6cb396c82b0": {
       "source": "Self Collision Sphere Radius",
       "context": "rocks::ClothConfig::selfCollisionSphereRadius DisplayName"
@@ -1639,6 +1759,10 @@
     "b05ff087-774f-f93a-417c-19daefdd10c2": {
       "source": "Generate Up To LOD Index",
       "context": "rocks::MeshSectionInfo::generateUpToLodIndex DisplayName"
+    },
+    "b10b220b-9382-ce44-efe5-b15666755bc6": {
+      "source": "Filters to determine which triangles to include in this region based on material.",
+      "context": "rocks::SkeletalMeshSamplingRegion::materialFilters Help"
     },
     "b12351f4-f80e-9151-6944-52588b517fca": {
       "source": "Use Multiple Influences",
@@ -1692,6 +1816,10 @@
       "source": "Minimum LOD",
       "context": "rocks::StaticMesh::minLod DisplayName"
     },
+    "b4dbbed0-4a48-2ed6-ce31-ae3386765ea8": {
+      "source": "Mesh supports uniformly distributed sampling in constant time. Memory cost is 8 bytes per triangle.",
+      "context": "rocks::SkeletalMeshSamplingRegion::supportUniformlyDistributedSampling Help"
+    },
     "b55cd548-26dc-479d-1db2-a69ff76e3955": {
       "source": "Tether Scale",
       "context": "rocks::ClothConfig::tetherScale DisplayName"
@@ -1711,6 +1839,10 @@
     "b75bd7d6-0489-3caa-4a3a-e5c26cd8a080": {
       "source": "Morph Targets",
       "context": "rocks::SkinnedRenderLod::morphTargets DisplayName"
+    },
+    "b78fe3ff-884a-33dd-3569-af698fdbe76e": {
+      "source": "Include or Exclude",
+      "context": "rocks::SkeletalMeshSamplingBoneFilter::includeOrExclude DisplayName"
     },
     "b7d34de0-22c8-379f-a839-699322442a94": {
       "source": "Volumetric Correction",
@@ -1760,6 +1892,10 @@
       "source": "Cloth Sim Mesh",
       "context": "rocks::ClothSimMesh DisplayName"
     },
+    "bb33eb5b-c1c6-7302-a1b2-8419bcf913f4": {
+      "source": "Bone Name",
+      "context": "rocks::SkeletalMeshSamplingBoneFilter::boneName DisplayName"
+    },
     "bb6844d7-9e19-9cd5-e1ee-7a3cb6f53cb7": {
       "source": "Bones to Remove",
       "context": "rocks::SkeletalMeshSourceLod::bonesToRemove DisplayName"
@@ -1775,10 +1911,6 @@
     "bc7b0360-0245-8dfd-6ed3-2082a38ee9c8": {
       "source": "Weight Of Prioritization",
       "context": "rocks::SkeletalMeshLodPreset::weightOfPrioritization DisplayName"
-    },
-    "bcda0bb8-7da8-1292-46d6-3194aef2786c": {
-      "source": "LOD",
-      "context": "Category LOD"
     },
     "bce01c7f-7a51-a068-4f42-564073f2439e": {
       "source": "Cards",
@@ -1823,6 +1955,10 @@
     "beb431b3-bd8d-c049-882b-10fb5290335d": {
       "source": "Support Physical Material Masks",
       "context": "rocks::StaticMesh::supportPhysicalMaterialMasks DisplayName"
+    },
+    "bf0f1a60-0cc9-7f90-2eaf-ff14182f0538": {
+      "source": "Vertices",
+      "context": "rocks::SkeletalMeshRegionSampling::vertices DisplayName"
     },
     "bf330c29-d61e-1cf2-671e-17c5f0aabe1b": {
       "source": "Skin Weight Profile Render Lod",
@@ -1880,6 +2016,10 @@
       "source": "Hierarchy Depth",
       "context": "rocks::MeshPolyte::hierarchyDepth DisplayName"
     },
+    "c56871ab-9df6-ef3c-f8fc-07a522143dcc": {
+      "source": "Mesh supports uniformly distributed sampling in constant time. Memory cost is 8 bytes per triangle. Example usage is uniform spawning of particles.",
+      "context": "rocks::StaticMesh::supportUniformlyDistributedSampling Help"
+    },
     "c59a1ae6-7cb3-a566-f28a-eb22fb01a8a7": {
       "source": "Distance Field Replacement Mesh",
       "context": "rocks::StaticMesh::distanceFieldReplacementMesh DisplayName"
@@ -1888,9 +2028,17 @@
       "source": "Reduction",
       "context": "rocks::SkeletalMeshLodPreset::reduction DisplayName"
     },
+    "c6e3db0b-17a0-ed58-9439-564d521a6964": {
+      "source": "Lod Triangle Count",
+      "context": "rocks::SkeletalMeshRegionSampling::lodTriangleCount DisplayName"
+    },
     "c708c70e-4b69-2b12-9f80-5e47559bd8e6": {
       "source": "Cloth Simulation Space",
       "context": "rocks::ClothSimulationSpace DisplayName"
+    },
+    "c716abe7-3178-2140-5c9a-b0bcc7c815f0": {
+      "source": "Aliases",
+      "context": "rocks::MeshAliasTableData::aliases DisplayName"
     },
     "c7513587-f083-2b14-00bf-7fc746b3f840": {
       "source": "Relative Scale",
@@ -1992,6 +2140,10 @@
       "source": "Colors",
       "context": "rocks::StaticMeshRenderLod::colors DisplayName"
     },
+    "d4b60aa2-0ef9-2222-839d-3b67d21e2ea8": {
+      "source": "Skeletal Mesh Region Sampling",
+      "context": "rocks::SkeletalMeshRegionSampling DisplayName"
+    },
     "d4c6660e-262a-b4ab-db7d-719d45b4f70c": {
       "source": "Double Sided Geometry",
       "context": "rocks::StaticMesh::doubleSidedGeometry DisplayName"
@@ -2027,6 +2179,10 @@
     "d85eb7e3-d461-ae79-e303-c4aaee5bbf28": {
       "source": "Skeletal Mesh Content Sources",
       "context": "rocks::SkeletalMeshContentSources DisplayName"
+    },
+    "d973edf7-4420-e271-09e0-616998adb56d": {
+      "source": "Name of this region that users will reference.",
+      "context": "rocks::SkeletalMeshSamplingRegion::name Help"
     },
     "da4aa213-1cb1-8199-68a1-2a8849eeb448": {
       "source": "Hard Angle Threshold",
@@ -2252,6 +2408,10 @@
       "source": "Fixed Vertex Count",
       "context": "rocks::ClothSimMesh::fixedVertexCount DisplayName"
     },
+    "ef526f89-ce8b-1e56-e239-4cfafbaca32d": {
+      "source": "Sampling Regions",
+      "context": "rocks::SkeletalMeshRenderData::samplingRegions DisplayName"
+    },
     "f0098cb0-e1f9-d1c5-8517-f258d62138e9": {
       "source": "Virtual Geometry Fallback Target",
       "context": "rocks::VirtualGeometryFallbackTarget DisplayName"
@@ -2348,6 +2508,10 @@
       "source": "Geometry",
       "context": "rocks::SkeletalMeshContentSources::geometry DisplayName"
     },
+    "f758cdf9-fa9f-1d0c-c12f-0e2eb54d7efe": {
+      "source": "Probabilities",
+      "context": "rocks::MeshAliasTableData::probabilities DisplayName"
+    },
     "f809d6e8-f95d-73dc-c862-8ba96c47b41e": {
       "source": "Mesh Reduction Settings",
       "context": "rocks::MeshReductionSettings DisplayName"
@@ -2355,6 +2519,10 @@
     "f884b112-b672-592f-0e44-8a2b3f3a83b8": {
       "source": "Enable Per Poly Collision",
       "context": "rocks::SkeletalMesh::enablePerPolyCollision DisplayName"
+    },
+    "f893104e-ccd8-62bb-17a7-f6f8c9c97520": {
+      "source": "Lod",
+      "context": "rocks::SkeletalMeshRegionSampling::lod DisplayName"
     },
     "f908f88d-21dd-04d0-3c5d-3989a92028cb": {
       "source": "Lightmap Lod",

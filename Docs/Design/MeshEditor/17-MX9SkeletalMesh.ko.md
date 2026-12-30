@@ -244,7 +244,7 @@ UE 근거는 `SK/SSkeletonTree.cpp` 693–725·875–905·1733–1903·2080–21
 
 1. **고른 프로필.** 트리가 프로필 하나의 이름을 간직한다. 창을 열 때는 없다. 저장하지 않고 실행 취소에도 넣지 않는다. 실행 취소로 그 이름의 프로필이 없어지면 고르지 않은 것으로 보이고, 다시 생기면 다시 고른 것이 된다(UE와 같다).
 2. **열.** 셋째 열이고 폭 비율은 0.25, 창을 열 때 숨어 있다. 머리글 줄 메뉴의 이름은 "Blend Profile"이다. 프로필을 고르거나 만들면 열이 보인다. 고르기를 풀어도 열은 그대로다.
-3. **머리글.** 고른 프로필의 이름이고, 없으면 "NoBlend"다. 고른 프로필이 있으면 그 자리에서 이름을 고친다. 마우스를 올리면 오른쪽 끝에 메뉴 단추가 나온다(UiToolkit 26.5절의 열 메뉴 단추).
+3. **머리글.** 고른 프로필의 이름이고, 없으면 "NoBlend"다. 고른 프로필이 있으면 그 자리에서 이름을 고친다. 열보다 긴 이름은 끝을 "…"로 줄인다. 마우스를 올리면 오른쪽 끝에 메뉴 단추가 나온다(UiToolkit 26.5절의 열 메뉴 단추).
 4. **메뉴.** 머리글의 단추와 거르기 메뉴의 "Blend Profiles" 하위 메뉴(맨 위 묶음 "Blend Profiles", 도움말 "Edit Blend Profiles in this Skeleton")가 같은 내용을 연다.
    - "Blend Profiles - Time"과 "Blend Profiles - Weight" 묶음: 그 방식의 프로필들이다. 고른 것에 표시가 있다. 도움말은 "Select this blend profile for editing."이다. 프로필이 없는 묶음은 보이지 않는다.
    - "Edit" 묶음(고른 프로필이 있을 때): "Clear Selected"(도움말 "Clear the selected blend profile/mask."), "Rename {이름}"(도움말 "Rename the active blend profile for this skeleton"), "Delete {이름}"(도움말 "Delete the active blend profile for this skeleton").
@@ -388,7 +388,7 @@ UE Persona의 "Find/Replace" 탭이다(`Persona/Private/SAnimAssetFindReplace.cp
    | Sync Markers | — | — | 동기 마커 | — |
 
    UE의 스켈레톤은 알림과 마커의 이름 목록도 갖지만 Rocks의 `Skeleton`에는 그 목록이 없다. 뼈대마다 쓰는 이름은 태그에서 모은다. PoseAsset은 생기면 더한다. 클립의 transform 커브는 본의 이름이라 다루지 않는다(UE는 Float 커브만 다룬다).
-2. **태그.** 저장할 때 이름마다 태그 하나를 쓴다. 키는 `Animation.Curve`, `Animation.Notify`, `Animation.SyncMarker`, `Mesh.MorphTarget`이다. 이름이 하나도 없으면 태그도 없다. morph는 쿠킹이 읽지 않는 원본의 것도 넣는다: 이름을 바꿀 때 함께 바뀐다. 스켈레톤으로 거르는 것은 색인의 의존을 쓴다.
+2. **태그.** 저장할 때 이름마다 태그 하나를 쓴다. 키는 `Animation.Curve`, `Animation.Notify`, `Animation.SyncMarker`, `Mesh.MorphTarget`이다. 이름이 하나도 없으면 태그도 없다. 클립에는 이름이 아닌 태그 `Animation.Additive`도 있다(애니메이션 블렌드 10.6.2절). 이름을 모을 때는 위 네 키만 본다. morph는 쿠킹이 읽지 않는 원본의 것도 넣는다: 이름을 바꿀 때 함께 바뀐다. 스켈레톤으로 거르는 것은 색인의 의존을 쓴다.
 3. **머티리얼 파라미터.** UE는 스킨 메시의 태그에 머티리얼의 스칼라 파라미터 이름을 넣는다. 머티리얼을 고치고 메시를 다시 저장하지 않으면 낡는다. Rocks는 머티리얼이 자기 그래프의 스칼라 파라미터 이름을 `Material.ScalarParameter`로 쓰고, 찾을 때 색인의 의존을 따라 메시 → 머티리얼(인스턴스면 부모의 끝)로 잇는다. 스칼라 파라미터는 ScalarParameter와 CurveAtlasRowParameter 노드다. 머티리얼 함수 안의 파라미터는 다루지 않는다: 함수는 여러 머티리얼이 함께 쓴다(UE는 찾기만 하고 바꾸지 못한다). 대소문자만 다른 파라미터는 번역이 하나로 보므로 처음 나온 글 하나로 모으고, 바꾸고 지울 때도 함께 고친다.
 4. **이름 바꾸기 계획.** 에셋 하나의 이름들과 찾는 글·바꿀 글·조건을 받아 (앞 이름, 새 이름)의 목록과 거절한 것의 목록을 만드는 순수 함수다. 에셋마다 다음 규칙을 쓴다.
    - 전체 일치면 이름을 바꿀 글로 바꾼다. 부분 일치면 이름 안의 찾는 글을 모두 바꾼다. 대소문자를 가리지 않으면 ASCII 대소문자를 무시한다(`Name`과 같다).

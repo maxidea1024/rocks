@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "EditorInputActions", "TranslationEditor", "LevelMeshBatchingEditor"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "EditorInputActions", "TranslationEditor", "LevelMeshBatchingEditor", "EditorCurves"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -289,12 +289,16 @@ public abstract class TestsModule : ModuleRules
         ["EditorMesh"] = ["Animation", "AssetTestFixtures"],
         // The blend edit tests (Docs/Design/AnimationBlend section 10.10) open blend packages with the same session test scene.
         // The blend grid tests record icons with the GraphView test icon probe (GraphViewTestIconProbe.h).
-        ["EditorAnimation"] = ["AssetTestFixtures", "GraphView"],
+        // The event comparison tests (Docs/Design/AnimationComposition section 13.14.3) put the fixture settings into events.
+        ["EditorAnimation"] = ["AnimationTestFixtures", "AssetTestFixtures", "GraphView"],
         // The static mesh draft tests (Docs/Design/DynamicMesh section 4.8) read a component of a physics world, save the asset with the
         // editor asset session test scene of EditorBackend and build it.
         ["DynamicMeshFramework"] = ["ConfigTestFixtures", "MeshTools", "ObjectSerialization", "Physics", "Projects", "ScriptRuntime", "ScriptWorld",
             "SparksCompiler", "SparksTestHost", "Task"],
         ["EditorProceduralMesh"] = ["AssetTestFixtures", "ContentHashing", "MeshTools", "Physics", "Task"],
+        // The curve cell tests (Docs/Design/RocksStrata section 29.8, stage ST6d23) edit the curve sources of a fixture asset in the editor asset
+        // session test scene of EditorBackend.
+        ["EditorCurves"] = ["AssetTestFixtures", "ContentHashing", "CurveAssetsTestFixtures", "GraphView"],
         // The input asset duplicate tests (Docs/Design/InputActions/09-Editor.ko.md section 9.10) create and copy assets in the editor asset
         // session test scene of EditorBackend. The mapping row and cell tests measure text with the GraphView test shaper (GraphViewTestShaper.h).
         ["EditorInputActions"] = ["AssetTestFixtures", "ContentHashing", "EditorBackend", "GraphView"],
@@ -789,6 +793,9 @@ public abstract class TestsModule : ModuleRules
         // ShellUnsavedEdits.h: the Apply tests drive the shell unsaved edits with the shell test support (Docs/Design/MaterialEditor chapter 12).
         ["EditorMaterial"] = ["AssetRuntime", "EditorFramework"],
         ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
+        // ShellUnsavedEdits.h: the Apply tests and the preview window tests drive the shell unsaved edits with the shell test support
+        // (Docs/Design/AnimationBlend section 10, Docs/Design/AnimationGraph section 23).
+        ["EditorAnimation"] = ["EditorFramework"],
         // The asset drop test gives the viewport a render target through the shell preview renderer bench.
         ["LevelEditor"] = ["AssetRuntime", "EditorFramework"],
         ["EditorThumbnails"] = ["AssetRuntime"],
@@ -796,6 +803,7 @@ public abstract class TestsModule : ModuleRules
         // InspectorAssetMenu.h: the curve and action cell tests pick assets from the open asset menu of the Inspector.
         ["EditorInputActions"] = ["AssetRuntime", "Inspector"],
         ["LevelMeshBatchingEditor"] = ["AssetRuntime"],
+        ["EditorCurves"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
         ["EditorAssetSourceHost"] = ["AssetRuntime", "EditorAssetSource"],
@@ -1001,8 +1009,10 @@ public abstract class TestsModule : ModuleRules
             TestLayer.Core => [],
             TestLayer.Foundation => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures"],
             // The editor runner also builds an editor world for the structural edit tests (Docs/Design/RocksStrata section 17.11) and test asset
-            // packages for the asset editing tests (section 19.10).
-            TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures"],
+            // packages for the asset editing tests (section 19.10) and edits the curve sources of an asset (section 29.8).
+            // The composition edit tests compare events with the animation fixture settings.
+            TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures",
+                "CurveAssetsTestFixtures", "AnimationTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
                 "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures", "UiWidgetTestFixtures", "GameplayStateTreeTestFixtures",
                 "SaveGameTestFixtures", "WorldConditionsTestFixtures", "SmartObjectsTestFixtures", "ScriptWorldTestFixtures",

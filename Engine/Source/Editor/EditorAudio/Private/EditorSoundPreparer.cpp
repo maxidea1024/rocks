@@ -719,7 +719,7 @@ Result<SoundSourceRef> EditorSoundPreparer::PrepareOpened(EditorPackageSet& pack
             return fail(ErrorCode::NotFound, id);
         }
 
-        if (!info->unresolved.IsEmpty()) {
+        if (packages.FirstUnresolved(*info) != nullptr) {
             (void)Fail(failure, EditorSoundProblem::MissingReference, ErrorCode::InvalidArgument,
                        id);
             return Output::Failure(ErrorCode::InvalidArgument);

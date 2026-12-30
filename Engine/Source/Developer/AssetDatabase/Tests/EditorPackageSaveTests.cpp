@@ -1058,7 +1058,7 @@ TEST(EditorPackageSave_Refusals) {
     EditorPackageSet missing(env.allocator, scene.Config(env));
     REQUIRE(missing.Initialize());
     REQUIRE(missing.Open(FixedId(HeroId)));
-    CHECK(missing.Find(FixedId(HeroId))->unresolved.Size() == 1);
+    CHECK(missing.Find(FixedId(HeroId))->openUnresolved.Size() == 1);
     CHECK(
         missing.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}, nullptr, &failure).Error() ==
         ErrorCode::InvalidArgument);
@@ -1075,7 +1075,7 @@ TEST(EditorPackageSave_Refusals) {
     CHECK(warnings[0].diagnostic.asset == FixedId(HeroId));
     CHECK(warnings[0].diagnostic.related == FixedId(BaseId));
     CHECK(warnings[0].diagnostic.detail == 0);
-    CHECK(missing.Find(FixedId(HeroId))->unresolved.IsEmpty());
+    CHECK(missing.Find(FixedId(HeroId))->openUnresolved.IsEmpty());
 
     Reopened again(env, scene.project);
     REQUIRE(again.ready);

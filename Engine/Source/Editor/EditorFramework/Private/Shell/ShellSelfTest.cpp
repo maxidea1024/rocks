@@ -34,6 +34,8 @@
 #include "ShellSparksDictionary.h"
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestAssetRefresh.h"
+#include "ShellSelfTestCurves.h"
+#include "ShellSelfTestMissing.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellSelfTestHome.h"
 #include "ShellSelfTestLighting.h"
@@ -57,6 +59,7 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailService.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
@@ -179,6 +182,9 @@ constexpr StringView SaveContentFileName = "SaveContent.ppm";
 constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 // Open Level 대화상자 캡처다(Docs/Design/RocksStrata 33.13절 4 ST8d5b).
 constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
+// 이름을 짓기 전에 묻는 새 에셋의 물음 캡처다(33.12절 11).
+constexpr StringView NewAssetQuestionFileName = "NewAssetQuestion.ppm";
+constexpr StringView NewAssetQuestionFolder = "/Game";
 // New Level 경로 대화상자 캡처다(38장 38.4절).
 constexpr StringView NewLevelDialogFileName = "NewLevelDialog.ppm";
 // Import Content 경로 대화상자 캡처다(36장 36.4절).
@@ -369,6 +375,20 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      {},
      false,
+     false},
+    {"AnimationBlend",
+     "/Game/SelfTest/AB_SelfTest",
+     "AnimationBlendEditor",
+     "AnimationBlendWindow.ppm",
+     {},
+     {},
+     false},
+    {"AnimationComposition",
+     "/Game/SelfTest/AC_SelfTest",
+     "AnimationCompositionEditor",
+     "AnimationCompositionWindow.ppm",
+     {},
+     {},
      false},
     {"InputAction",
      "/Game/SelfTest/IA_SelfTest",
@@ -3053,6 +3073,36 @@ void CheckSampleAssetPanels(Allocator& allocator, ui::UiWindowSet& windows, ui::
            "the asset browser closes after the made asset checks");
 }
 
+// 이름을 짓기 전에 묻는 만드는 방법 검사다(33.12절 11 AssetCreationDesc::begin): 부르면 활성 모달
+// 창이 하나 뜨고 Escape로 닫힌다. 대답하지 않았으므로 에셋을 만들지 않는다.
+void CheckNewAssetQuestions(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                            const ShellContent& content, const AssetKindRegistry& kinds,
+                            ShellAssetBrowsing& browsing, const auto& expect) noexcept {
+    for (const AssetKindRegistry::Creation& creation : kinds.Creations()) {
+        if (!creation.desc.begin.IsBound()) {
+            continue;
+        }
+
+        creation.desc.begin.Execute(
+            {.owner = *content.area, .browsing = browsing, .folder = NewAssetQuestionFolder});
+        (void)DrawShellFrames(windows);
+        ui::UiWindow* modal = windows.ActiveModalWindow();
+        expect(modal != nullptr && windows.IsInputBlocked(primary),
+               "a new asset that needs an answer first opens a modal window");
+        if (modal == nullptr) {
+            continue;
+        }
+
+        expect(CaptureModalWindow(allocator, windows, NewAssetQuestionFileName),
+               "the new asset question capture is written");
+        const input::InputEvent escape = input::InputEvent::KeyDown(input::Key::Escape);
+        const auto escaped = modal->App().RouteKey(0, escape);
+        (void)DrawShellFrames(windows);
+        expect(escaped && escaped.Value() && windows.ActiveModalWindow() == nullptr,
+               "Escape closes the new asset question");
+    }
+}
+
 // 레벨 에셋의 문맥 메뉴를 캡처한다(58.6절). 기능 모듈이 더한 묶음의 모습을 본다.
 void CheckLevelAssetMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                          ShellAssets& assets, PanelRegistry& panels, ShellExtensions& extensions,
@@ -4607,7 +4657,8 @@ int32 RunShellSelfTest(
     ShellToolBar& toolBar, const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
-    const ShellLightingParts& lighting, const ShellHomeParts& home) noexcept {
+    const ShellLightingParts& lighting, const ShellHomeParts& home,
+    ShellAssetBrowsing& browsing) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -4680,6 +4731,7 @@ int32 RunShellSelfTest(
         CheckEditorWindows(allocator, windows, assets, kinds, assetEditors, extensions, exits,
                            saveContent, expect);
         CheckSampleAssetPanels(allocator, windows, primary, panels, extensions, expect);
+        CheckNewAssetQuestions(allocator, windows, primary, content, kinds, browsing, expect);
     }
 
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
@@ -4726,6 +4778,16 @@ int32 RunShellSelfTest(
                    RunAssetRefreshSelfTest(allocator, windows, assets, kinds, *assetEditors,
                                            extensions, scenes),
                "saved assets update the open viewports");
+        // 끊긴 참조가 있는 에셋의 저장 물음이다(60장).
+        expect(assetEditors != nullptr && saveContent != nullptr &&
+                   saveContent->MissingReferences() != nullptr &&
+                   RunMissingReferencesSelfTest(allocator, windows, assets, *assetEditors,
+                                                *saveContent->MissingReferences()),
+               "saving an asset with missing references asks first");
+        // 디테일의 곡선 값 칸과 떨어진 곡선 창이다(29.8 세부 ST6d23).
+        expect(assetEditors != nullptr &&
+                   RunCurveCellSelfTest(allocator, windows, assets, kinds, *assetEditors),
+               "the curve cells edit a curve in the details and its own window");
         // 저장하지 않은 변경도 보이는지다(50.6절 AP3b2).
         expect(
             assetEditors != nullptr && scenes.SceneConnection() != nullptr &&

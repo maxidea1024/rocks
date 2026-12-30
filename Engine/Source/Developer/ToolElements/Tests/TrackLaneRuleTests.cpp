@@ -2,6 +2,9 @@
 
 #include "../Private/Time/TrackSnap.h"
 
+#include <UiCore/VectorImageResolver.h>
+#include <UiFramework/Text/TextLabel.h>
+
 // 소스가 정하는 트랙 화면의 규칙이다(Docs/Design/UiToolkit 53.12.8절 UH7f4).
 
 namespace rocks::ui {
@@ -14,6 +17,28 @@ constexpr TrackItemPart Body = TrackItemPart::Body;
 
 bool IsHit(const TrackHit& hit, uint64 id, TrackItemPart part = Body) noexcept {
     return hit == TrackHit{TrackItemId{id}, part};
+}
+
+// 어느 그림이든 자리를 주어 아이콘을 그리게 한다.
+class TrackIconProbe final : public VectorImageResolver {
+public:
+    Result<ResolvedVectorImage> Resolve(VectorImageKey, uint32, uint32) noexcept override {
+        ResolvedVectorImage image;
+        image.resource = SlotHandle{1, 1};
+        return Result<ResolvedVectorImage>::Success(image);
+    }
+
+    uint64 Revision() const noexcept override {
+        return 0;
+    }
+};
+
+const TextLabel* FindTrackTipLabel(Element* at) noexcept {
+    while (at != nullptr && ElementCast<TextLabel>(at) == nullptr) {
+        at = at->ChildCount() > 0 ? at->ChildAt(0) : nullptr;
+    }
+
+    return ElementCast<TextLabel>(at);
 }
 
 // 이름 상자가 left부터 right까지인지다.
@@ -152,6 +177,44 @@ TEST(ToolElements_TrackLaneTiersAndIcons) {
     CHECK(IsHit(bench.Hit(50, 5), 1) && bench.view->NameBox(TrackItemId{1}));
 }
 
+TEST(ToolElements_TrackLaneItemToolTip) {
+    TrackBench bench;
+    const auto bar = [&](uint64 id, usize lane, StringView toolTip) noexcept {
+        return bench.tracks.Add(
+            {TrackItemId{id}, lane, TrackItemKind::Bar, 1, 4, false, "Walk", 0, true, toolTip});
+    };
+    REQUIRE(bar(1, 0, "Walk is broken") && bar(2, 1, "") && bench.MakeView());
+    const auto tipAt = [&](Vec2 at, StringView expected) noexcept {
+        if (!bench.Send(PointerEventType::Move, at)) {
+            return false;
+        }
+
+        auto tip = bench.view->MakeToolTip();
+        const TextLabel* label = tip ? FindTrackTipLabel(tip.Value().Get()) : nullptr;
+        return label != nullptr && label->GetText() == expected;
+    };
+    // 아이콘에 따로 적은 것이 없으면 아이콘 위에서도 항목의 것이다.
+    CHECK(tipAt({120, 10}, "Walk is broken") && tipAt({50, 10}, "Walk is broken"));
+    CHECK(!tipAt({120, 30}, "Walk is broken"));
+}
+
+TEST(ToolElements_TrackLaneIconColor) {
+    TrackBench bench;
+    REQUIRE(
+        bench.tracks.Add({TrackItemId{1}, 0, TrackItemKind::Bar, 1, 4, false, "Walk", 0, true}) &&
+        bench.MakeView());
+    TrackIconProbe icons;
+    PaintList list(bench.allocator);
+    list.SetVectorImageResolver(&icons);
+    REQUIRE(bench.view->OnPaint(list, 0));
+    bool isFound = false;
+    for (const PaintBox& box : list.Boxes()) {
+        isFound = isFound || (box.color == IconColor && Near(box.geometry.size.x, 12));
+    }
+
+    CHECK(isFound);
+}
+
 TEST(ToolElements_TrackLaneMovesBetweenLanes) {
     TrackBench bench;
     bench.tracks.movableLanes = 2;
@@ -234,6 +297,8 @@ TEST(ToolElements_TrackLaneSnaps) {
     REQUIRE(bench.Send(PointerEventType::Move, {183, 10}));
     REQUIRE(bench.Tap(input::Key::Escape));
     CHECK(!bench.view->SnapLine() && Near(bench.Start(2), 5) && Near(bench.Start(12), 3));
+    // 소스는 함께 고른 것이 아니라 누른 것을 받는다.
+    CHECK(bench.tracks.snapPressed == TrackItemId{2});
     REQUIRE(bench.Send(PointerEventType::Up, {183, 10}));
 
     // 끝을 자를 때는 그 끝만 붙는다.

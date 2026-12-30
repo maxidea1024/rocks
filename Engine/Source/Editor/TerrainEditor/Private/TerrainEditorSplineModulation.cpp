@@ -31,7 +31,7 @@ ErrorCode SplineModulationLostTexture(EditorPackageSet& set, const AssetId& laye
         return ErrorCode::None;
     }
 
-    for (const PackageUnresolvedImport& missing : package->unresolved) {
+    for (const PackageUnresolvedImport& missing : package->openUnresolved) {
         auto type = set.Registry().Types().Acquire(missing.type);
         if (type && type.Value().IsA(GeneratedType<Texture2D>::Id())) {
             return TerrainEditorAssetClassError(missing.error);

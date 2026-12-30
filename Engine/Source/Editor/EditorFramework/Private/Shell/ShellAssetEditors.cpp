@@ -3,6 +3,7 @@
 #include "EditorWindowSize.h"
 #include "ShellAssetEditing.h"
 #include "ShellAssetReimport.h"
+#include "ShellMissingReferences.h"
 #include "ShellProgress.h"
 #include "ShellReadOnlyBadge.h"
 
@@ -1441,12 +1442,38 @@ void ShellAssetEditors::AnswerSave(uint64 ticket, bool save) noexcept {
     }
 }
 
-void ShellAssetEditors::SaveNow(AssetId id) noexcept {
+bool ShellAssetEditors::AskMissing(AssetId id, const AssetDiagnostic& failure) noexcept {
+    if (missing_ == nullptr || !missing_->IsRefusal(failure)) {
+        return false;
+    }
+
+    const Entry* entry = FindEntry(id);
+    const SharedPtr<ui::Element>& from =
+        entry != nullptr && entry->content.element ? entry->content.element : anchor_;
+    if (!from) {
+        return false;
+    }
+
+    ShellAssetEditors* self = this;
+    auto asked = missing_->Ask(*from, Span<const AssetId>(&id, 1),
+                               ShellMissingReferences::SaveCallback::CreateLambda(
+                                   [self](const MissingReferencesAnswer& answer) noexcept {
+                                       for (const AssetId asset : answer.assets) {
+                                           self->SaveNow(asset, answer.drops);
+                                       }
+                                   }),
+                               {});
+    // 이미 이 에셋을 묻는 중이면 그 물음이 답을 받는다. 다른 에셋을 묻는 중이면 오류로 보인다.
+    return asked ||
+           (asked.Error() == ErrorCode::AlreadyExists && missing_->FindAsset(id) != nullptr);
+}
+
+void ShellAssetEditors::SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops) noexcept {
     AssetDiagnostic failure;
     Array<AssetId> also(allocator_);
-    auto saved = editing_.Save(id, &failure, &also);
+    auto saved = editing_.Save(id, &failure, &also, approvedDrops);
     editing_.ReportAlsoSaved(id, also.View(), static_cast<bool>(saved));
-    if (saved) {
+    if (saved || AskMissing(id, failure)) {
         return;
     }
 

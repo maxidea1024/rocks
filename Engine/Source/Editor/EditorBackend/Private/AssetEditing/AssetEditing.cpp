@@ -251,14 +251,17 @@ Result<void> AssetEditing::Save(AssetId id, const AssetDatabaseLock& lock,
     }
 
     const auto saveOne = [&](AssetId one, const EditorSaveOptions& chosen) noexcept {
-        if (auto prepared = RunPreSave(one, warnings, failure); !prepared) {
+        if (auto prepared = RunPreSave(one, chosen.approvedDrops, warnings, failure); !prepared) {
             return prepared;
         }
 
         return set_.Save(one, lock, chosen, warnings, failure);
     };
+    EditorSaveOptions firstOptions;
+    // 승인은 패키지마다라 id 밖의 것에도 그대로 넘긴다.
+    firstOptions.approvedDrops = options.approvedDrops;
     for (AssetId one : first) {
-        if (auto saved = saveOne(one, EditorSaveOptions{}); !saved) {
+        if (auto saved = saveOne(one, firstOptions); !saved) {
             return saved;
         }
 
@@ -280,7 +283,7 @@ Result<void> AssetEditing::PrepareWrite(AssetId id, Array<EditorWarning>* warnin
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    return RunPreSave(id, warnings, failure);
+    return RunPreSave(id, {}, warnings, failure);
 }
 
 Result<void> AssetEditing::CheckWriteReady() const noexcept {
@@ -300,7 +303,8 @@ bool AssetEditing::IsDragging(AssetId id) const noexcept {
     return document != nullptr && document->OpenDrags() != 0;
 }
 
-Result<void> AssetEditing::RunPreSave(AssetId id, Array<EditorWarning>* warnings,
+Result<void> AssetEditing::RunPreSave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
+                                      Array<EditorWarning>* warnings,
                                       AssetDiagnostic* failure) noexcept {
     // 열리지 않은 패키지는 집합 Save가 NotFound로 거부한다.
     const EditorPackageInfo* info = set_.Find(id);
@@ -357,7 +361,8 @@ Result<void> AssetEditing::RunPreSave(AssetId id, Array<EditorWarning>* warnings
         return Result<void>::Success();
     }
 
-    if (auto ran = hook->Execute({id, representative.Value(), set_, warnings}); !ran) {
+    if (auto ran = hook->Execute({id, representative.Value(), set_, warnings, approvedDrops});
+        !ran) {
         return fail("hook", ran.Error(), typeId);
     }
 

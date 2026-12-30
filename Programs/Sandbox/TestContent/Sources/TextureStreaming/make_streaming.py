@@ -357,8 +357,6 @@ def write_materials():
             g.surface("Unlit", EmissiveColor=panel_color(g, panel))
         if panel.place == "Polyte":
             properties["usage.vertexInputs"] = "StaticMesh,Polyte"
-        elif panel.place == "Instanced":
-            properties["usage.vertexInputs"] = "StaticMesh,InstancedStaticMesh"
         write(g, properties, "panel " + panel.name)
 
     g = MaterialGraph("M_StreamWall", guid)
