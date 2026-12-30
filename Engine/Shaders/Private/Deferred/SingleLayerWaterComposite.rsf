@@ -1,7 +1,7 @@
 // 물 반사 합성 PS다(엔진 타입 SingleLayerWaterCompositePixel — Docs/Design/Renderer 32.13절 RS9d3c, UE
 // SingleLayerWaterComposite.usf SingleLayerWaterComposite의 고전 GBuffer 갈래, 물 위 카메라). Deferred view의 물 pass
 // 뒤에 FullscreenTriangleVertex와 짝으로 그린다. GBuffer 모델이 SingleLayerWater이고 물 없는 장면 깊이 − 물
-// 깊이 > 0인 픽셀에 반사(capture 합성 + 남은 알파 × sky — off-specular 방향, SSR 몫은 RS10) × EnvBRDF × 물가
+// 깊이 > 0인 픽셀에 반사(screen-space 반사 위, 남은 알파만큼 capture 합성 + sky — off-specular 방향) × EnvBRDF × 물가
 // 페이드(saturate(깊이 차 × 0.02))를 낸다. 블렌드는 (One, SrcAlpha)·RGB이고 α는 물 위 투과 평균 1이다.
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Private/Common/DeviceDepth.rsh"
@@ -38,6 +38,14 @@ float WaterCompositeViewDepth(float deviceZ) {
     return ConvertFromDeviceZ(deviceZ);
 }
 
+// 수면의 screen-space 반사다(32.13.5절 RS9d3d — 없는 view는 1×1 0이라 크기 안으로 자른다).
+float4 WaterScreenSpaceReflection(int2 pixel) {
+    uint width = 0u;
+    uint height = 0u;
+    screenSpaceReflections.GetDimensions(width, height);
+    return screenSpaceReflections.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+}
+
 float4 SingleLayerWaterCompositePixel(float4 svPosition : SV_Position) : SV_Target0 {
     const int3 pixel = int3(int2(svPosition.xy), 0);
     const float4 encodedB = gbufferB.Load(pixel);
@@ -67,9 +75,12 @@ float4 SingleLayerWaterCompositePixel(float4 svPosition : SV_Position) : SV_Targ
     const float3 R = SkyLightingOffSpecularPeak(N, mirror, roughness);
     const float viewDepth = mul(float4(position, 1.0), translatedWorldToView).z;
     const float3 skyReflection = SkyLightingPresent() ? SkyLightingReflection(R, roughness) : float3(0.0, 0.0, 0.0);
+    // screen-space 반사가 덮고 남은 몫만 capture와 sky에서 받는다(UE Reflection = SSR.rgb + Reflection × (1 − SSR.a)).
+    const float4 screenReflection = WaterScreenSpaceReflection(pixel.xy);
     // 물은 간접 조도가 없다(UE SingleLayerWaterComposite.usf).
-    const float3 reflection =
+    const float3 behind =
         ReflectionCaptureComposite(position, R, roughness, 1.0, 0.0, skyReflection, svPosition, viewDepth) * preExposure;
+    const float3 reflection = screenReflection.rgb + behind * (1.0 - screenReflection.a);
     const float3 envBrdf = SkyLightingEnvBrdf(shading.f0, roughness, noV);
     const float shore = saturate(deltaDepth * WaterShoreFadeScale);
     return float4(reflection * envBrdf * shore, 1.0);
