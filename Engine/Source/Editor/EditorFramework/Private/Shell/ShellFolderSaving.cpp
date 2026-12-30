@@ -107,9 +107,10 @@ bool ShellFolderSaving::SaveUnder(Span<const StringView> folders) noexcept {
         return false;
     }
 
+    SaveContentFailure failure;
+    Array<AssetId> refused(allocator_);
     if (!assets.IsEmpty()) {
-        SaveContentFailure failure;
-        if (auto saved = content_->SaveSelected(assets.View(), &failure); !saved) {
+        if (auto saved = content_->SaveSelected(assets.View(), &failure, &refused); !saved) {
             content_->ShowFailure(failure);
             return false;
         }
@@ -120,10 +121,28 @@ bool ShellFolderSaving::SaveUnder(Span<const StringView> folders) noexcept {
                      "The dirty level under the folders is read-only; it was not saved");
     }
 
-    if (!level) {
+    if (level && !SaveLevel()) {
+        // 레벨의 오류 창이 떠 있어 물음을 겹치지 않는다. 다시 저장하면 묻는다.
+        if (!refused.IsEmpty()) {
+            Log::Warning(LogEditorFramework,
+                         "{Count} assets under the folders have missing references and were not "
+                         "saved; save again to choose what to do with them",
+                         static_cast<uint64>(refused.Size()));
+        }
+
+        return false;
+    }
+
+    if (refused.IsEmpty()) {
         return true;
     }
 
+    // 이어질 일이 없어 답을 기다리지 않는다.
+    content_->AskMissing(refused.View(), failure, {});
+    return false;
+}
+
+bool ShellFolderSaving::SaveLevel() noexcept {
     if (!saveLevel_.IsBound()) {
         Log::Error(LogEditorFramework, "The dirty level under the folders has no save path; it was "
                                        "not saved");

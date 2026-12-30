@@ -54,7 +54,8 @@ struct PreparedStructElementsAccess {
 // 원소 struct를 멤버마다 복사할 수 있는지다(17.11절 ST4c3a2 대상 규칙).
 bool CanRecordStructElement(const StructView& type) noexcept;
 
-// stage의 원소가 element·type으로 기록한 블록과 같은 형인지다(같은 연산 표와 같은 struct 등록).
+// stage의 원소가 element·type으로 기록한 블록과 같은 형인지다(같은 struct 등록과 같은
+// 크기·정렬 — 연산 표는 배열을 만든 모듈마다 다를 수 있다, CN-D32).
 bool MatchesRecordedElements(const PreparedStructElements& stage, const StructElementOps& element,
                              const TypeLease& type) noexcept;
 

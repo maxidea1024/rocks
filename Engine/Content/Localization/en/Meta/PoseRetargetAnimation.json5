@@ -77,7 +77,7 @@
       "context": "rocks::PoseRetargetComponent::sourceMesh Help"
     },
     "cc2a3ac0-5dcc-a4ec-e693-3f423e0f314f": {
-      "source": "Retarget",
+      "source": "Pose Retarget",
       "context": "rocks::AnimationPoseRetargetProperties::retarget DisplayName"
     },
     "ce6a5229-f43c-5423-d538-90b3d76154f5": {

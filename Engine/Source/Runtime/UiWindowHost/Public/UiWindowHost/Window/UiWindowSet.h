@@ -11,6 +11,7 @@
 #include <Input/InputEvent.h>
 #include <PlatformWindow/Window.h>
 #include <PlatformWindow/WindowIconImage.h>
+#include <UiCore/ChildWindowService.h>
 #include <UiCore/FrameTime.h>
 #include <UiCore/ModalWindowService.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
@@ -336,6 +337,21 @@ public:
     UiWindow* ActiveModalWindow() noexcept;
     // id의 모달 창이다(없거나 이미 빠졌으면 nullptr — 수명은 ActiveModalWindow와 같다).
     UiWindow* FindModalWindow(ModalWindowId id) noexcept;
+    // owner 위에 모달이 아닌 창을 연다(Docs/Design/UiToolkit 33.27절 — 규칙과 오류는
+    // ChildWindowService). owner가 이 집합의 창이 아니면 NotFound다.
+    //
+    // 사용 예(보통은 요소의 ChildWindow — 서비스 경로):
+    //   auto id = windows.AddChildWindow({.title = title, .size = {800, 500}}, content, *primary);
+    Result<ChildWindowId> AddChildWindow(ChildWindowRequest&& request,
+                                         const SharedPtr<Element>& content,
+                                         UiWindow& owner) noexcept;
+    // 자식 창을 닫는다(다음 Step 앞에서 빠지고 닫힘 알림은 부르지 않는다). 없거나 닫는 중이면
+    // NotFound다.
+    Result<void> CloseChildWindow(ChildWindowId id) noexcept;
+    // 자식 창을 앞으로 가져온다. 모달이 막고 있으면 모달을 가져온다. 오류는 위와 같다.
+    Result<void> RevealChildWindow(ChildWindowId id) noexcept;
+    // id의 자식 창이다(없거나 닫는 중이면 nullptr). 그 창이 빠지기 전까지 쓴다.
+    UiWindow* FindChildWindow(ChildWindowId id) noexcept;
     // 모달 창이 열려 있고 window가 맨 위 모달이 아니면 참이다(입력을 버린다 — UE
     // ShouldProcessUserInputMessages).
     bool IsInputBlocked(const UiWindow& window) const noexcept;
@@ -586,6 +602,41 @@ private:
         bool closing = false;
     };
 
+    struct ChildEntry {
+        ChildWindowId id = 0;
+        // 창을 부수는 중이면 비어 있다. 닫힘 알림을 부르기 직전에 항목을 뺀다.
+        SlotHandle window{};
+        // 연 창과 함께 빠지는 중이면 비어 있다.
+        SlotHandle owner{};
+        Delegate<void()> onClosed{};
+        // CloseChildWindow로 닫았다. 창은 다음 Step에서 빠진다.
+        bool closing = false;
+    };
+
+    // 모달과 자식 창의 내용이 될 수 있는지다(어느 트리에도 없고 다른 창의 루트도 아니다).
+    static bool IsFreeContent(const SharedPtr<Element>& content) noexcept;
+    // owner 창의 언어로 푼 제목이다. 오류는 메모리 부족뿐이다.
+    Result<void> ResolveOwnedTitle(UiWindow& owner, const Text& title, String& out) noexcept;
+    // 창 공장이나 플랫폼으로 owner가 있는 OS 창을 만든다. 플랫폼 실패는 Error 로그를 남긴다.
+    Result<UniquePtr<platform::Window>> MakeOwnedWindow(const platform::WindowDesc& desc) noexcept;
+    // 창에 자식 창 서비스를 단다(Add).
+    Result<void> AttachChildService(UiWindow& window) noexcept;
+    // owner 좌표 beside의 옆에 논리 크기 size를 둘 바탕화면 자리다. 플랫폼이 모르면 비어 있다.
+    Optional<IntVec2> ChildPosition(const UiWindow& owner, Vec2 beside, Vec2 size) const noexcept;
+    // 닫는 중이 아닌 항목이다(없으면 nullptr).
+    ChildEntry* FindOpenChild(ChildWindowId id) noexcept;
+    // owner의 자식 창을 먼저 뺀다(OS가 owner와 함께 부수기 전에).
+    void RemoveOwnedChildren(SlotHandle owner) noexcept;
+    bool IsChildWindow(SlotHandle slot) const noexcept;
+    // slot이 자식 창이면 열린 팝업과 치던 값의 편집을 확정한다. 그 위의 자식 창이 먼저다.
+    void ConfirmChildEdits(SlotHandle slot) noexcept;
+    // 사용자가 slot을 닫으려 한다. 편집을 확정한다. 닫지 않을 창이면 요청을 지우고 거짓이다.
+    bool PrepareChildClose(SlotHandle slot) noexcept;
+    // slot이 자식 창이면 창을 부수기 전에 항목에서 떼고 연 창과 번호를 준다. 아니면 0이다. 창을
+    // 부순 뒤 FinishChildRemoval이 항목을 빼고 닫힘 알림을 준다.
+    ChildWindowId StartChildRemoval(SlotHandle slot, SlotHandle& owner) noexcept;
+    Delegate<void()> FinishChildRemoval(ChildWindowId id) noexcept;
+
     // 창에 모달 서비스를 단다(Add).
     Result<void> AttachModalService(UiWindow& window) noexcept;
     usize FindModalIndex(SlotHandle window) const noexcept;
@@ -713,6 +764,8 @@ private:
     // 모달 스택이다(맨 끝이 맨 위 — 41.3절).
     Array<ModalEntry> modals_;
     ModalWindowId nextModalId_ = 1;
+    Array<ChildEntry> children_;
+    ChildWindowId nextChildId_ = 1;
     WindowFactory windowFactory_;
     // 시스템 모달 task 줄, 도는 동안 끈 창, 도는 중인지, Unsupported Info를 남겼는지다(STD59).
     Array<SystemModalEntry> systemModalTasks_;

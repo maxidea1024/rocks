@@ -496,6 +496,33 @@ TEST(LevelStreamingCook_CellAssetsAreSoft) {
     const StreamingCellRecord* cell = level.Cell(0, true, 0, 0, 0);
     REQUIRE(cell != nullptr);
     CHECK(cell->assets.Size() == 1);
+
+    // 에셋은 있는데 안쪽 객체가 없으면 없는 대상처럼 경고하고 뺀다(LevelPackage 2.4절). 같은 에셋을
+    // 다른 값이 Hard로 쓰든 아니든 같다.
+    const auto lose = [&](ObjectHandle actor) noexcept {
+        return Done(scene.world->With<SaveActor>(actor, [](SaveActor& value) noexcept {
+            return value.asset.TryAssign(FixedId(BaseId), "Gone").IsOk();
+        }));
+    };
+    REQUIRE(lose(always));
+    for (const bool isLastUse : {false, true}) {
+        REQUIRE(!isLastUse || (lose(first) && lose(second)));
+        REQUIRE(scene.Save());
+        CellCook gone(scene.env.allocator);
+        REQUIRE(CookMain(scene, gone, {}));
+        bool warnsBase = false;
+        for (const CookDiagnostic& warning : gone.warnings) {
+            warnsBase = warnsBase || (warning.code == AssetDiagnosticCode::MissingDependency &&
+                                      warning.related == FixedId(BaseId));
+        }
+
+        CHECK(warnsBase);
+        auto goneContents = ReadPackage(scene.env.allocator, gone.sink.Bytes(), {});
+        REQUIRE(goneContents);
+        CHECK(!HasDependency(goneContents.Value(), BaseId, PackageDependencyKind::Hard));
+        CHECK(HasDependency(goneContents.Value(), BaseId, PackageDependencyKind::Soft) ==
+              !isLastUse);
+    }
 }
 
 // 리플렉션 밖 데이터 행은 Actor의 셀로 가고, 다른 레벨 행은 셀만 써도 주 레벨 표에 남는다.

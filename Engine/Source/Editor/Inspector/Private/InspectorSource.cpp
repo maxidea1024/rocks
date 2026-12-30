@@ -226,12 +226,13 @@ InspectorSource::InspectorSource(Allocator& allocator) noexcept
     : allocator_(allocator), rotationStarts_(allocator), ratioStarts_(allocator),
       warnedLayout_(allocator), customShown_(allocator), customOff_(allocator),
       warnedKinds_(allocator), targets_(allocator), groups_(allocator), table_(allocator),
-      warnedReads_(allocator), cells_(allocator), showChecks_(allocator), showSteps_(allocator),
-      showKeys_(allocator), platformList_(allocator) {
+      warnedReads_(allocator), cells_(allocator), companions_(allocator), showChecks_(allocator),
+      showSteps_(allocator), showKeys_(allocator), platformList_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
     AbandonDrag();
+    DropCompanions();
     // 남은 다시 짓기 요청이 사라진 보기를 부르지 않게 한다(요청은 신호를 약하게 가리킨다).
     if (refreshSignal_) {
         refreshSignal_->request.Unbind();
@@ -257,6 +258,11 @@ void InspectorSource::ForgetDocument() noexcept {
 }
 
 void InspectorSource::ClearTargets() noexcept {
+    ClearTable();
+    DropCompanions();
+}
+
+void InspectorSource::ClearTable() noexcept {
     AbandonDrag();
     table_.Clear();
     targets_.Clear();
@@ -335,7 +341,12 @@ Result<void> InspectorSource::DropMissingTargets() noexcept {
 }
 
 Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexcept {
-    ClearTargets();
+    const bool same = ShowsSameTargets(targets);
+    ClearTable();
+    if (!same) {
+        DropCompanions();
+    }
+
     if (auto accepted = AcceptTargets(targets); !accepted) {
         ClearTargets();
         return accepted;
@@ -432,6 +443,8 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
     refreshRequested_ = false;
     advancedPending_ = true;
     ReadValues();
+    DropLostCompanions();
+    RefreshCompanions();
     return Result<void>::Success();
 }
 
@@ -789,6 +802,11 @@ InspectorValueFactory InspectorSource::FactoryOf(const InspectorNode& node) cons
 
     const InspectorValueFactory field = FieldFactoryOf(node);
     return field != nullptr ? field : editors_->Find(node.value);
+}
+
+InspectorValueFactory InspectorSource::TypeFactory(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    return node != nullptr && editors_ != nullptr ? editors_->Find(node->value) : nullptr;
 }
 
 const FieldSchema* InspectorSource::FieldOf(uint64 key) const noexcept {
@@ -1166,7 +1184,8 @@ Result<CommandResult> InspectorSource::BeginDrag(uint64 key) noexcept {
 
 Result<CommandResult> InspectorSource::StepDrag(uint64 key, const FieldValue& value,
                                                 bool commit) noexcept {
-    if (key == 0 || dragKey_ != key || dragKind_ == DragKind::Rotation) {
+    if (key == 0 || dragKey_ != key || dragKind_ == DragKind::Rotation ||
+        dragKind_ == DragKind::Member) {
         return Result<CommandResult>::Failure(ErrorCode::WrongContext);
     }
 
@@ -1215,7 +1234,8 @@ Result<CommandResult> InspectorSource::CancelDrag(uint64 key) noexcept {
         return Result<CommandResult>::Failure(ErrorCode::WrongContext);
     }
 
-    // 회전·비율 끌기는 연 Transaction을 취소한다(29장 ST6d2b·ST6d2c2 — 시작 값으로 돌아간다).
+    // 회전·비율·멤버 끌기는 연 Transaction을 취소한다(29장 ST6d2b·ST6d2c2·ST6d23 — 시작 값으로
+    // 돌아간다).
     const bool transaction = TransactionDrag();
     const CommandHeader header = Header(AnyRevision, dragTransaction_);
     const CommandResult result =
@@ -1274,6 +1294,21 @@ uint64 InspectorSource::MemberKey(uint64 key, StringView member) const noexcept 
     return 0;
 }
 
+uint64 InspectorSource::ParentKey(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || node->parent == InspectorNoNode) {
+        return 0;
+    }
+
+    const InspectorNode& parent = table_.nodes[node->parent];
+    return HasMemberNodes(parent) ? parent.key : 0;
+}
+
+uint32 InspectorSource::TargetCount(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    return node != nullptr ? static_cast<uint32>(TargetsOf(*node).Size()) : 0;
+}
+
 Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
                                                     Span<const InspectorMemberValue> values,
                                                     StringView titleText) noexcept {
@@ -1290,7 +1325,9 @@ Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
         return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
     }
 
-    if (dragKey_ != 0) {
+    // 이 행의 BeginEdit 안이면 그 되돌리기에 든다.
+    const bool joins = dragKey_ == key && dragKind_ == DragKind::Member;
+    if (dragKey_ != 0 && !joins) {
         return Result<CommandResult>::Failure(ErrorCode::Busy);
     }
 
@@ -1343,25 +1380,39 @@ Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
         return Result<CommandResult>::Failure(titled.Error());
     }
 
-    const CommandResult begun = commands_->BeginTransaction(Header(readRevision_, 0), title.View());
-    if (!begun.IsSuccess()) {
-        AfterCommand(*parent, begun, "edit");
-        return Result<CommandResult>::Success(begun);
+    CommandResult last{.transactionId = dragTransaction_};
+    if (!joins) {
+        last = commands_->BeginTransaction(Header(readRevision_, 0), title.View());
+        if (!last.IsSuccess()) {
+            AfterCommand(*parent, last, "edit");
+            return Result<CommandResult>::Success(last);
+        }
     }
 
-    const uint64 transaction = begun.transactionId;
-    uint64 revision = begun.revision;
+    const uint64 transaction = last.transactionId;
     for (usize index = 0; index < members.Size(); ++index) {
-        const CommandResult written = commands_->SetProperty(
-            Header(revision, transaction), TargetsOf(*members[index]),
-            table_.PathOf(*members[index]), *changed[index], nullptr, title.View());
-        if (!written.IsSuccess()) {
-            CancelMembers(*parent, transaction);
-            AfterCommand(*members[index], written, "edit");
-            return Result<CommandResult>::Success(written);
+        last = commands_->SetProperty(Header(joins ? AnyRevision : last.revision, transaction),
+                                      TargetsOf(*members[index]), table_.PathOf(*members[index]),
+                                      *changed[index], nullptr, title.View());
+        if (!last.IsSuccess()) {
+            if (joins) {
+                memberFailed_ = true;
+            } else {
+                CancelMembers(*parent, transaction);
+            }
+
+            AfterCommand(*members[index], last, "edit");
+            return Result<CommandResult>::Success(last);
+        }
+    }
+
+    if (joins) {
+        memberWritten_ = true;
+        for (const uint32 child : parent->children) {
+            ReadOne(table_.nodes[child]);
         }
 
-        revision = written.revision;
+        return Result<CommandResult>::Success(last);
     }
 
     const CommandResult ended = commands_->EndTransaction(Header(AnyRevision, transaction));
@@ -1408,10 +1459,12 @@ void InspectorSource::ClearDrag() noexcept {
     dragKind_ = DragKind::Value;
     rotationStarts_.Clear();
     ratioStarts_.Clear();
+    memberWritten_ = false;
+    memberFailed_ = false;
 }
 
 bool InspectorSource::TransactionDrag() const noexcept {
-    return dragKind_ == DragKind::Rotation || dragKind_ == DragKind::Ratio;
+    return dragKind_ != DragKind::Value;
 }
 
 void InspectorSource::AbandonDrag() noexcept {
@@ -1778,7 +1831,10 @@ Result<SharedPtr<ui::Element>> InspectorSource::KeepCell(uint64 key,
                                                          InspectorValueCell&& cell) noexcept {
     // 다시 보일 칸을 기억한다(같은 행의 앞 칸은 격자가 버렸다 — 새 칸으로 바꾼다).
     if (cell.element && cell.sync.IsBound()) {
-        LiveCell live{.key = key, .element = cell.element, .sync = Move(cell.sync)};
+        LiveCell live{.key = key,
+                      .element = cell.element,
+                      .sync = Move(cell.sync),
+                      .syncsWhileFocused = cell.syncsWhileFocused};
         LiveCell* same = nullptr;
         for (LiveCell& existing : cells_) {
             if (existing.key == key) {
@@ -1831,7 +1887,7 @@ void InspectorSource::SyncCells(const ui::Element* focus) noexcept {
             focused = at == element.Get();
         }
 
-        if (focused) {
+        if (focused && !cell.syncsWhileFocused) {
             continue;
         }
 
@@ -1859,6 +1915,8 @@ void InspectorSource::SyncCells(const ui::Element* focus) noexcept {
                      "({Error}); those rows keep the old values",
                      failed, firstFailed->persistId.View(), ErrorCodeName(firstError));
     }
+
+    RefreshCompanions();
 }
 
 void InspectorSource::SetValueEditors(const InspectorValueEditors* editors,

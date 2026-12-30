@@ -565,9 +565,11 @@ public:
             return refuse(AssetDiagnosticCode::None, ErrorCode::PermissionDenied, asset);
         }
 
-        if (info != nullptr && !info->unresolved.IsEmpty()) {
+        const PackageUnresolvedImport* lost =
+            info != nullptr ? set_.FirstUnresolved(*info) : nullptr;
+        if (lost != nullptr) {
             return refuse(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
-                          info->unresolved[0].target);
+                          lost->target);
         }
 
         auto representative = set_.Registry().FindChild(access_, opened.Value(), "");

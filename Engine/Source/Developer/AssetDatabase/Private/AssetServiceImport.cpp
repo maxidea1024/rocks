@@ -490,12 +490,14 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
                     diagnostic.error = ErrorCode::PermissionDenied;
                     diagnostic.asset = referencer;
                     step = Result<void>::Failure(ErrorCode::PermissionDenied);
-                } else if (step && info != nullptr && !info->unresolved.IsEmpty()) {
+                } else if (const PackageUnresolvedImport* lost =
+                               step && info != nullptr ? set_.FirstUnresolved(*info) : nullptr;
+                           lost != nullptr) {
                     diagnostic = AssetDiagnostic{};
                     diagnostic.code = AssetDiagnosticCode::MissingDependency;
                     diagnostic.error = ErrorCode::InvalidArgument;
                     diagnostic.asset = referencer;
-                    diagnostic.related = info->unresolved[0].target;
+                    diagnostic.related = lost->target;
                     step = Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 

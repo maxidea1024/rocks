@@ -1160,6 +1160,10 @@
       "source": "Block Input",
       "context": "rocks::InputComponent::blockInput_ DisplayName"
     },
+    "adb428fe-c9ff-47df-928d-7b196dd98023": {
+      "source": "Sets the base class of new level scripts, which can be overridden to share game-specific behavior between levels. Type tool name or TypeId.",
+      "context": "rocks::GameplayClassesSettings::defaultLevelScriptClass Help"
+    },
     "adc742a4-7f01-7e67-d6bb-bda4b93249d7": {
       "source": "Braking Deceleration Falling",
       "context": "rocks::CharacterMovementSettings::brakingDecelerationFalling DisplayName"
@@ -1175,6 +1179,10 @@
     "b0046142-a294-deb7-988e-2f9496709019": {
       "source": "Streaming Origin",
       "context": "rocks::PlayerController::streamingOrigin_ DisplayName"
+    },
+    "b0230231-72cf-5eab-a68c-dad66441d836": {
+      "source": "Default Level Script Class",
+      "context": "rocks::GameplayClassesSettings::defaultLevelScriptClass DisplayName"
     },
     "b053dfc7-5b7d-3c44-d0d7-10e3262200d1": {
       "source": "Restart the playing instance instead of starting another one.",

@@ -359,7 +359,7 @@ TEST(EditorPackageSet_OpenClosure) {
         const EditorPackageInfo& info = set.At(position);
         CHECK(info.id == FixedId(openIds[position]));
         CHECK(info.fileName.View() == names[position]);
-        CHECK(!info.readOnly && info.unresolved.IsEmpty());
+        CHECK(!info.readOnly && info.openUnresolved.IsEmpty());
         auto entry = project.index.FindById(info.id);
         REQUIRE(entry);
         CHECK(info.fingerprint == entry.Value()->fingerprint);
@@ -503,7 +503,7 @@ TEST(EditorPackageSet_DependencyFailures) {
         CHECK((base != nullptr) == expected.baseOpen);
         if (base != nullptr) {
             CHECK(base->readOnly == expected.readOnly);
-            CHECK(base->unresolved.IsEmpty());
+            CHECK(base->openUnresolved.IsEmpty());
         }
 
         const usize warningCount = (excluded ? 1u : 0u) + (expected.unresolved ? 1u : 0u);
@@ -538,7 +538,7 @@ TEST(EditorPackageSet_DependencyFailures) {
         REQUIRE(heroAsset != nullptr);
         CHECK(heroAsset->hard.Handle().IsNull() == expected.unresolved);
         CHECK(heroAsset->editorRef.Handle() == RepresentativeOf(set, DerivedId));
-        CHECK(heroInfo->unresolved.Size() == (expected.unresolved ? 1u : 0u));
+        CHECK(heroInfo->openUnresolved.Size() == (expected.unresolved ? 1u : 0u));
         if (expected.unresolved) {
             const EditorWarning& warning = warnings[at];
             CHECK(warning.kind == EditorWarningKind::UnresolvedImport);
@@ -548,7 +548,7 @@ TEST(EditorPackageSet_DependencyFailures) {
             CHECK(warning.diagnostic.section ==
                   static_cast<uint32>(PackageSectionKind::ObjectImports));
             CHECK(warning.diagnostic.detail == 0);
-            const PackageUnresolvedImport& record = heroInfo->unresolved[0];
+            const PackageUnresolvedImport& record = heroInfo->openUnresolved[0];
             CHECK(record.package == FixedId(HeroId) && record.target == FixedId(BaseId));
             CHECK(record.import == 0 && record.code == expected.unresolvedCode);
             CHECK(record.error == warning.diagnostic.error);
@@ -615,8 +615,8 @@ TEST(EditorPackageSet_EditorOnlyAndDeepExclusion) {
     CHECK(warnings[1].kind == EditorWarningKind::UnresolvedImport);
     CHECK(warnings[1].diagnostic.asset == FixedId(HeroId));
     CHECK(warnings[1].diagnostic.related == FixedId(BaseId));
-    CHECK(set.Find(FixedId(VillainId))->unresolved.IsEmpty());
-    CHECK(set.Find(FixedId(HeroId))->unresolved.Size() == 1);
+    CHECK(set.Find(FixedId(VillainId))->openUnresolved.IsEmpty());
+    CHECK(set.Find(FixedId(HeroId))->openUnresolved.Size() == 1);
 }
 
 // 요청한 패키지의 실패(7.1절 15): 같은 Base 모양을 Base로 직접 열면 뺀 경고 자리의 진단이 Open

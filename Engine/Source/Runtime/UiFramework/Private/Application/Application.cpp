@@ -169,6 +169,7 @@ Application::~Application() noexcept {
         host_->SetAnnouncementService({});
         host_->SetWindowAttentionService({});
         host_->SetModalWindowService({});
+        host_->SetChildWindowService({});
         // 이 Application보다 오래 사는 요소가 catalog를 붙잡지 않게 한다.
         host_->SetTextContext(TextContextSnapshot());
     }
@@ -577,6 +578,16 @@ Result<void> Application::SetModalWindowService(SharedPtr<ModalWindowService> se
     }
 
     host->SetModalWindowService(Move(service));
+    return Result<void>::Success();
+}
+
+Result<void> Application::SetChildWindowService(SharedPtr<ChildWindowService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (host == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetChildWindowService(Move(service));
     return Result<void>::Success();
 }
 

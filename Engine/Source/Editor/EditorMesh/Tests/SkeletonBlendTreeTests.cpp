@@ -254,6 +254,22 @@ TEST(SkeletonBlendColumn_Creates) {
           bench.Profile("Upper")->mode == Mode::WeightFactor);
 }
 
+// 열보다 긴 이름은 끝을 줄여 보인다. 이름 자체는 그대로다.
+TEST(SkeletonBlendColumn_ShortensLongNames) {
+    BlendBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Make("Arm", Mode::WeightFactor));
+    bench.Pick("Arm");
+    REQUIRE(bench.HeaderShows("Arm"));
+    CHECK(!bench.Name().Label()->IsElided());
+
+    constexpr StringView LongName = "UpperBodyAdditiveBlendProfileWithAVeryLongDescriptiveName";
+    REQUIRE(bench.Make(LongName, Mode::WeightFactor));
+    bench.Pick(LongName);
+    CHECK(bench.HeaderShows(LongName));
+    CHECK(bench.Name().Label()->IsElided());
+}
+
 // 메뉴의 묶음은 있는 것만 보이고, 고른 프로필에 표시가 있다. 고르기를 풀어도 열은 남는다.
 TEST(SkeletonBlendColumn_Menu) {
     BlendBench bench;

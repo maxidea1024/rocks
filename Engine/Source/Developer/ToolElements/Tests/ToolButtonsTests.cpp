@@ -75,6 +75,17 @@ TEST(ToolElements_NoticeBoxLaysOutIconTextAndContent) {
     REQUIRE(notice.Value()->SetStyle(compact));
     REQUIRE(bench.Frame());
     CHECK(notice.Value()->ComputeDesiredSize(1.0f).x == narrow.x + 4);
+
+    // 뒤 여백은 너비를 늘리고 내용을 그만큼 안으로 당긴다.
+    compact.trailingInset = 6;
+    REQUIRE(notice.Value()->SetStyle(compact));
+    REQUIRE(bench.Frame());
+    CHECK(notice.Value()->ComputeDesiredSize(1.0f).x == narrow.x + 10);
+    const Geometry& tight = notice.Value()->GetGeometry();
+    CHECK(content.Value()->GetGeometry().render.tx - tight.render.tx == tight.size.x - 4 - 6 - 30);
+    compact.trailingInset = -1;
+    CHECK(notice.Value()->SetStyle(compact).Error() == ErrorCode::InvalidArgument);
+    compact.trailingInset = 0;
     compact.iconSize = -1;
     CHECK(notice.Value()->SetStyle(compact).Error() == ErrorCode::InvalidArgument);
 }

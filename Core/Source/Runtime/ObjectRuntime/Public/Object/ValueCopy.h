@@ -3,6 +3,7 @@
 #include <Base/PlacementNew.h>
 #include <Base/TypeTraits.h>
 #include <Object/GeneratedFieldAccess.h>
+#include <Object/NativeTypeName.h>
 #include <Object/RuntimeTypeOps.h>
 
 // 리플렉션 값의 타입 무관 깊은 복사·교환·생성·소멸이다(리플렉션 B9i3c0 —
@@ -585,6 +586,7 @@ const RuntimeValueOps& ValueOpsOf() noexcept {
         made.size = sizeof(T);
         made.alignment = alignof(T);
         made.nativeType = NativeTypeKey<T>();
+        made.typeName = NativeTypeName<T>();
         made.construct = [](void* storage, Allocator& allocator) noexcept {
             ConstructValueAt<T>(storage, allocator);
         };

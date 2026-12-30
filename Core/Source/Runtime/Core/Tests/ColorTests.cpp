@@ -778,4 +778,19 @@ TEST(LinearColorFromColorTemperatureMatchesUe) {
     }
 }
 
+// Desaturated는 휘도와 alpha를 지키고 회색 쪽으로 옮긴다.
+TEST(LinearColorDesaturatedKeepsLuminanceAndAlpha) {
+    const LinearColor color(1.0f, 0.25f, 0.0f, 0.5f);
+    const float gray = color.Luminance();
+    CHECK(color.Desaturated(0.0f) == color);
+    CHECK(color.Desaturated(1.0f) == LinearColor(gray, gray, gray, 0.5f));
+
+    const LinearColor half = color.Desaturated(0.5f);
+    CHECK(half.Equals(LinearColor((1.0f + gray) / 2, (0.25f + gray) / 2, gray / 2, 0.5f), 1e-6f));
+    CHECK(PlatformMath::Abs(half.Luminance() - gray) <= 1e-6f);
+    CHECK(LinearColor(gray, gray, gray, 1.0f)
+              .Desaturated(0.35f)
+              .Equals(LinearColor(gray, gray, gray, 1.0f), 1e-6f));
+}
+
 } // namespace color_tests_file

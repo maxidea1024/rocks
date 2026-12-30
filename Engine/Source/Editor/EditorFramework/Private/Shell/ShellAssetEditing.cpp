@@ -149,7 +149,8 @@ Result<AssetDocument*> ShellAssetEditing::Open(AssetId id, AssetDiagnostic* fail
 }
 
 Result<void> ShellAssetEditing::Save(AssetId id, AssetDiagnostic* failure,
-                                     Array<AssetId>* alsoSaved) noexcept {
+                                     Array<AssetId>* alsoSaved,
+                                     Span<const EditorApprovedDrop> approvedDrops) noexcept {
     if (alsoSaved != nullptr) {
         alsoSaved->Clear();
     }
@@ -165,7 +166,9 @@ Result<void> ShellAssetEditing::Save(AssetId id, AssetDiagnostic* failure,
 
     Array<AssetId> own(allocator_);
     Array<AssetId>& also = alsoSaved != nullptr ? *alsoSaved : own;
-    auto saved = editing_.Save(id, scope.Value().Lock(), {}, nullptr, failure, &also);
+    EditorSaveOptions options;
+    options.approvedDrops = approvedDrops;
+    auto saved = editing_.Save(id, scope.Value().Lock(), options, nullptr, failure, &also);
     // 앞서 저장한 것은 id가 실패해도 저장됐다.
     for (const AssetId each : also) {
         ForgetAutosave(each);
