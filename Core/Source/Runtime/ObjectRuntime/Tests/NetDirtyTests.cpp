@@ -1,6 +1,7 @@
 #include "NetDirtyTestSupport.h"
 
 #include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Object/EditObjects.h>
 #include <Object/FieldNotifications.h>
