@@ -12,12 +12,8 @@
 #include <Core/Move.h>
 #include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
-#include <DesktopDialogs/FileDialogFilter.h>
-#include <DesktopDialogs/SaveFileDialog.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
-#include <UiCore/Element.h>
-#include <UiCore/UiHostServices.h>
 
 // Docs/Design/RenderTargetTexture 8.2절.
 namespace rocks::editor {
@@ -31,8 +27,7 @@ constexpr TextLiteral ExrFilterText = Loc("RenderTarget.Export.Exr", "OpenEXR Im
 } // namespace
 
 RenderTargetSaveDialog::RenderTargetSaveDialog(Allocator& allocator) noexcept
-    : allocator_(allocator), title_(allocator), filterName_(allocator), fileName_(allocator),
-      folder_(allocator), chosen_(allocator) {
+    : allocator_(allocator) {
 }
 
 void RenderTargetSaveDialog::Hold(RenderTargetRead&& image, Done&& done) noexcept {
@@ -42,23 +37,22 @@ void RenderTargetSaveDialog::Hold(RenderTargetRead&& image, Done&& done) noexcep
 
 Result<void> RenderTargetSaveDialog::Open(const ui::Element& from, StringView name,
                                           RenderTargetRead&& image, Done&& done) noexcept {
-    if (isPending_) {
+    if (IsPending()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    const ui::UiHostServices* host = from.FindUiHostServices();
-    ui::SystemModalService* service = host != nullptr ? host->SystemModal().Get() : nullptr;
     const StringView extension = RenderTargetFileExtension(image.format);
-    if (service == nullptr || extension.IsEmpty()) {
+    if (extension.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    // 풀지 못한 글은 원문이 담긴다. 그대로 연다.
-    (void)from.ResolveDisplayText(Text(SaveTitleText), title_);
-    (void)from.ResolveDisplayText(Text(extension == "png" ? PngFilterText : ExrFilterText),
-                                  filterName_);
-    if (filterName_.IsEmpty()) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (!dialog_) {
+        auto made = SharedPtr<ExportFileDialog>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        dialog_ = Move(made.Value());
     }
 
     auto fileName = TryFormat(allocator_, "{}.{}", name, extension);
@@ -66,53 +60,32 @@ Result<void> RenderTargetSaveDialog::Open(const ui::Element& from, StringView na
         return Result<void>::Failure(fileName.Error());
     }
 
-    fileName_ = Move(fileName.Value());
-    chosen_.Clear();
-    error_ = ErrorCode::None;
-    const SharedPtr<RenderTargetSaveDialog> self = SharedFromThis();
-    auto posted =
-        service->Post(ui::SystemModalTask::CreateWeak(self, &RenderTargetSaveDialog::Run),
-                      ui::SystemModalDone::CreateWeak(self, &RenderTargetSaveDialog::Deliver));
-    if (posted) {
+    auto opened = ExportFileDialog::Open(
+        dialog_, from,
+        {.title = Text(SaveTitleText),
+         .fileName = fileName.Value().View(),
+         .filterName = Text(extension == "png" ? PngFilterText : ExrFilterText),
+         .extension = extension},
+        ExportFileDialog::PickedCallback::CreateWeak(SharedFromThis(),
+                                                     &RenderTargetSaveDialog::Finish));
+    if (opened) {
         Hold(Move(image), Move(done));
-        isPending_ = true;
     }
 
-    return posted;
+    return opened;
 }
 
-void RenderTargetSaveDialog::Run(const ui::SystemModalOwner& owner) noexcept {
-    const StringView extensions[] = {RenderTargetFileExtension(image_.format)};
-    const desktop_dialogs::FileDialogFilter filters[] = {{filterName_.View(), extensions}};
-    desktop_dialogs::SaveFileDialogArgs args;
-    args.parent = {owner.window, owner.instance};
-    args.title = title_.View();
-    args.initialDirectory = folder_.View();
-    args.defaultFileName = fileName_.View();
-    args.filters = filters;
-    if (auto shown = desktop_dialogs::ShowSaveFileDialog(allocator_, args, chosen_); !shown) {
-        error_ = shown.Error();
-    }
-}
-
-void RenderTargetSaveDialog::Deliver() noexcept {
-    isPending_ = false;
-    if (error_ != ErrorCode::None) {
-        const Done done = Move(done_);
-        image_ = {};
-        done.ExecuteIfBound({}, error_);
+void RenderTargetSaveDialog::Finish(const Result<bool>& chosen, StringView file) noexcept {
+    if (chosen && chosen.Value()) {
+        SaveTo(file);
         return;
     }
 
-    if (chosen_.IsEmpty()) {
-        done_ = {};
-        image_ = {};
-        return;
+    const Done done = Move(done_);
+    image_ = {};
+    if (!chosen) {
+        done.ExecuteIfBound({}, chosen.Error());
     }
-
-    const String path = Move(chosen_);
-    chosen_.Clear();
-    SaveTo(path.View());
 }
 
 void RenderTargetSaveDialog::SaveTo(StringView path) noexcept {
@@ -146,8 +119,6 @@ Result<void> RenderTargetSaveDialog::Write(StringView path) noexcept {
         Log::Warning(LogEditorTexture, "'{File}' may be lost if the system stops now", path);
     }
 
-    // 기억하지 못하면 다음 창이 OS가 정한 폴더에서 열린다.
-    (void)folder_.TryAssign(folder.Value());
     return Result<void>::Success();
 }
 
