@@ -1,5 +1,7 @@
 #include "AgentValueReader.h"
 
+#include "AgentStructMembers.h"
+
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/MathUtility.h>
@@ -17,8 +19,6 @@ using reflection_text::TextDiagnostics;
 
 namespace {
 
-// 이만큼까지의 숫자 struct를 배열로 줄인다(벡터, 색, 회전).
-constexpr usize MaxShortMembers = 4;
 constexpr usize RotationMembers = 4;
 // 회전 각도는 0.001도까지만 쓴다.
 constexpr double AngleSteps = 1000.0;
@@ -40,7 +40,7 @@ bool IsShownElsewhere(StringView path) noexcept {
 
 // 숫자만 든 작은 객체인지다.
 bool IsNumberGroup(JsonValue value) noexcept {
-    if (!value.IsObject() || value.Size() < 2 || value.Size() > MaxShortMembers) {
+    if (!value.IsObject() || value.Size() < 2 || value.Size() > AgentStructMembers::MaxMembers) {
         return false;
     }
 
@@ -66,13 +66,16 @@ double ShortAngle(double degrees) noexcept {
 
 // x·y·z·w가 단위 길이면 회전으로 보고 [pitch,yaw,roll]로 쓴다. 회전이 아니면 거짓이다.
 bool WriteRotation(StringView path, JsonValue value, StringBuilderBase& out) noexcept {
-    if (value.Size() != RotationMembers || !path.EndsWith("rotation") ||
-        value.KeyAt(RotationMembers - 1) != "w") {
+    const JsonValue x = value.Find("x");
+    const JsonValue y = value.Find("y");
+    const JsonValue z = value.Find("z");
+    const JsonValue w = value.Find("w");
+    if (value.Size() != RotationMembers || !path.EndsWith("rotation") || !x.IsValid() ||
+        !y.IsValid() || !z.IsValid() || !w.IsValid()) {
         return false;
     }
 
-    const Quatd rotation(NumberOf(value.ValueAt(0)), NumberOf(value.ValueAt(1)),
-                         NumberOf(value.ValueAt(2)), NumberOf(value.ValueAt(3)));
+    const Quatd rotation(NumberOf(x), NumberOf(y), NumberOf(z), NumberOf(w));
     const auto angles = Rotator<double>::TryFromQuaternion(rotation);
     if (!angles) {
         return false;
@@ -124,19 +127,49 @@ bool AgentValueReader::Export(ObjectHandle object, JsonDocument& json) noexcept 
            json.Parse(text.View()).Succeeded();
 }
 
-void AgentValueReader::WriteLine(StringView path, JsonValue value,
+bool AgentValueReader::WriteNumbers(ObjectHandle object, StringView path, JsonValue value,
+                                    StringBuilderBase& out) noexcept {
+    ObjectRegistry& registry = world_.Objects();
+    const auto type = registry.AcquireType(world_.Access(), object);
+    PropertyPathBuffer parsed;
+    reflection_text::TextSlot slot;
+    if (!type || !ParsePropertyPath(registry, world_.Access(), object, path, parsed) ||
+        !reflection_text::DescribeTextPath(type.Value(), parsed.View(), slot)) {
+        return false;
+    }
+
+    // JSON의 키는 필드 ID 순이다. 배열은 이름이 없으므로 선언 순서로 쓴다.
+    const AgentStructMembers members(slot.structView);
+    if (members.Count() != value.Size()) {
+        return false;
+    }
+
+    StringBuilder<128> numbers(allocator_);
+    for (usize index = 0; index < members.Count(); ++index) {
+        const JsonValue number = value.Find(members.Name(index));
+        if (!number.IsValid()) {
+            return false;
+        }
+
+        numbers.Append(index == 0 ? "[" : ",");
+        numbers.Append(number.RawNumber());
+    }
+
+    numbers.Append("]");
+    static_cast<void>(out.TryAppend(numbers.View()));
+    return true;
+}
+
+void AgentValueReader::WriteLine(ObjectHandle object, StringView path, JsonValue value,
                                  StringBuilderBase& out) noexcept {
     static_cast<void>(out.TryAppendFormat(" {} ", path));
-    if (IsNumberGroup(value)) {
-        if (!WriteRotation(path, value, out)) {
-            for (usize index = 0; index < value.Size(); ++index) {
-                static_cast<void>(out.TryAppend(index == 0 ? "[" : ","));
-                static_cast<void>(out.TryAppend(value.ValueAt(index).RawNumber()));
-            }
+    if (IsNumberGroup(value) &&
+        (WriteRotation(path, value, out) || WriteNumbers(object, path, value, out))) {
+        static_cast<void>(out.TryAppend("\n"));
+        return;
+    }
 
-            static_cast<void>(out.TryAppend("]"));
-        }
-    } else if (value.IsString()) {
+    if (value.IsString()) {
         // 한 줄 안에 있도록 이스케이프한 글을 쓴다.
         JsonWriter writer(out, JsonWriterOptions{.compact = true});
         static_cast<void>(writer.String(value.GetString()));
@@ -222,7 +255,7 @@ void AgentValueReader::WriteChanged(ObjectHandle object, StringBuilderBase& out)
         const JsonValue value = FollowPath(json.Root(), shown);
         // 저장하지 않는 필드는 JSON에 없다.
         if (value.IsValid()) {
-            WriteLine(shown, value, out);
+            WriteLine(object, shown, value, out);
         }
 
         static_cast<void>(last.TryAssign(shown));
@@ -251,7 +284,7 @@ void AgentValueReader::WriteAll(ObjectHandle object, StringBuilderBase& out) noe
         }
 
         if (!value.IsObject() || IsNumberGroup(value)) {
-            WriteLine(root.KeyAt(index), value, out);
+            WriteLine(object, root.KeyAt(index), value, out);
             continue;
         }
 
@@ -259,7 +292,7 @@ void AgentValueReader::WriteAll(ObjectHandle object, StringBuilderBase& out) noe
         for (usize member = 0; member < value.Size(); ++member) {
             path.Clear();
             path.AppendFormat("{}.{}", root.KeyAt(index), value.KeyAt(member));
-            WriteLine(path.View(), value.ValueAt(member), out);
+            WriteLine(object, path.View(), value.ValueAt(member), out);
         }
     }
 }
@@ -278,7 +311,7 @@ bool AgentValueReader::WritePath(ObjectHandle object, StringView path,
     if (Export(object, json)) {
         const JsonValue value = FollowPath(json.Root(), shown.View());
         if (value.IsValid()) {
-            WriteLine(shown.View(), value, out);
+            WriteLine(object, shown.View(), value, out);
             return true;
         }
     }
