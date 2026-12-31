@@ -191,6 +191,13 @@ PolyteShadowView LoadPolyteShadowView(uint view) {
 }
 #endif
 
+#if POLYTE_VIRTUAL_SHADOWS
+// 가려져 버린 것을 센다. counter는 PolyteStateHidden*다.
+void CountPolyteHidden(uint counter) {
+    polyteState.InterlockedAdd(counter * 4u, 1u);
+}
+#endif
+
 // 메시 local 상자를 bend로 휘어 현재 화면과 HZB로 본다(UE FBoxCull FrustumHZB). 이미 휜 상자는 NoPolyteCullBend를 준다.
 // item.row에 늘 보임 플래그가 있으면 늘 보인다.
 PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera,

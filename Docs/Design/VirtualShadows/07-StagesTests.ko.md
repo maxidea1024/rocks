@@ -65,6 +65,7 @@ CPU 기준 구현은 시험 폴더에 둔다. 셰이더의 식을 옮긴 것이 
 | `samples.directional`, `.local` | 8 | 1–64 | `SMRT.SamplesPerRay…` | VS7 |
 | `normal_bias` | 0.5 | 0–100 | `NormalBias` | VS6f |
 | `screen_ray_length` | 0.015 | 0–0.1 | `ScreenRayLength` | VS7 |
+| `occlusion` | 켬 | | `UseHZB`, `NonNanite.UseHZB` | VS7e |
 
 품질 묶음(그림자)이 바꾸는 값이다. UE `BaseScalability`와 같다. 묶음은 VS8에서 만든다. 광선의 값이 VS7에서 생기고, 묶음은 가상 그림자뿐 아니라 atlas와 안개의 기본값까지 바꾸므로 한 번에 정한다.
 

@@ -1033,6 +1033,11 @@ public:
         return virtualShadows_.StatsOf(scene);
     }
 
+    // 가상 그림자에서 막는 물체에 가려져 그리지 않은 수다. 뜻과 늦는 정도는 위와 같다.
+    VirtualShadowHiddenStats VirtualShadowHiddenOf(RenderSceneId scene) const noexcept {
+        return virtualShadows_.HiddenOf(scene);
+    }
+
     // 이번 프레임 AddScenePasses가 그린 grass map(55.7절 TNR10)의 readback을 lane에 게시하고
     // handle을 retired에 붙인다. PostEditorPickReadbacks와 같은 때에 부른다. packets의 모든 요청이
     // 통지를 꼭 하나 받는다: 그린 것은 그림, 그리지 못한 것은 그 오류, 장면을 기록하지 않은 것은

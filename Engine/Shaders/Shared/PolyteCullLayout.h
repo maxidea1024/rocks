@@ -147,7 +147,12 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateMainHardwareVoxels = 21u;
 // 보이는 목록에 든 voxel cluster와 그 brick의 수다(소프트웨어와 하드웨어, 통계).
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateVoxelClusters = 22u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateBricks = 23u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 24u;
+// 가상 그림자에서 막는 물체에 가려져 버린 (인스턴스, 맵, mip), 노드, cluster의 수다(통계 —
+// Docs/Design/VirtualShadows 11장). 다른 view에서는 0이다. 버린 것의 아래는 세지 않는다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenInstances = 24u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenNodes = 25u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenClusters = 26u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 27u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -165,7 +170,7 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteMaxCullViews == 1u << PolyteItemAttachmentShift
 ROCKS_SHADER_STATIC_ASSERT(((PolyteItemAttachmentMask << PolyteItemAttachmentShift) &
                             PolyteItemHardware) == 0u,
                            "the attachment must not reach the item flags");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateBricks < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStateHiddenClusters < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT

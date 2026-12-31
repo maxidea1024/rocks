@@ -14,6 +14,7 @@
 #include <Renderer/PolyteSettings.h>
 #include <Renderer/PolyteVirtualShadowGpu.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowHiddenStats.h>
 #include <Renderer/VirtualShadowMaskGpu.h>
 #include <Renderer/VirtualShadowMeshGpu.h>
 #include <Renderer/VirtualShadowPagesGpu.h>
@@ -167,6 +168,10 @@ public:
     // 장면의 가장 최근 통계다. 풀이 없는 장면이면 모두 0이다.
     ROCKS_RENDERER_API VirtualShadowPageStats StatsOf(RenderSceneId scene) const noexcept;
 
+    // 가려져 그리지 않은 수다. 풀이 없는 장면이면 모두 0이고, 설정에서 가림을 끄고 그린 프레임의
+    // 것도 0이다.
+    ROCKS_RENDERER_API VirtualShadowHiddenStats HiddenOf(RenderSceneId scene) const noexcept;
+
     // 풀을 가진 장면의 수다.
     usize SceneCount() const noexcept {
         return scenes_.Size();
@@ -197,6 +202,7 @@ private:
         Array<UniquePtr<ViewBlocks>> blocks;
     };
 
+    const SceneEntry* Find(RenderSceneId scene) const noexcept;
     static void ReleaseEntry(graphics::Device& device, SceneEntry& entry,
                              Array<RenderHandle>& retired) noexcept;
     Result<SceneEntry*> EntryFor(ShaderSet& shaders, RenderSceneId scene) noexcept;

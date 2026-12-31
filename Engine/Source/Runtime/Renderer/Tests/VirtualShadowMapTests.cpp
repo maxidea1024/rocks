@@ -659,6 +659,7 @@ TEST(VirtualShadowSettings_FromCVars) {
     const char* const assignments[][2] = {
         {"render.virtual_shadows.enabled", "true"},
         {"render.virtual_shadows.cache", "false"},
+        {"render.virtual_shadows.occlusion", "false"},
         {"render.virtual_shadows.max_pages", "1024"},
         {"render.virtual_shadows.max_page_age", "30"},
         {"render.virtual_shadows.clipmap.first_level", "7"},
@@ -683,6 +684,7 @@ TEST(VirtualShadowSettings_FromCVars) {
     VirtualShadowSettings expected;
     expected.enabled = true;
     expected.cache = false;
+    expected.occlusion = false;
     expected.maxPages = 1024;
     expected.maxPageAge = 30;
     expected.firstClipmapLevel = 7;

@@ -30,6 +30,9 @@
 #include <Renderer/RendererVirtualShadows.h>
 #include <Renderer/RendererVirtualShadowsGpu.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowHiddenStats.h>
+#include <Renderer/VirtualShadowMeshGpu.h>
+#include <Renderer/VirtualShadowPageRun.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -123,6 +126,93 @@ TEST(RendererGpuVirtualShadow_DrawsEveryViewInOrder) {
     REQUIRE(bench.Frame() && bench.Frame());
     CHECK(bench.Count(Invalidate) == 0);
     CHECK(logs.CountAll(LogLevel::Error) == 0);
+}
+
+// 프레임 하나를 돌고, 보통 메시를 고르는 dispatch의 수와 그 가운데 HZB를 보는 것의 수를 준다.
+struct MeshCulls {
+    uint32 count = 0;
+    uint32 occluded = 0;
+};
+
+bool RunMeshCulls(Bench& bench, MeshCulls& out) noexcept {
+    const usize before = bench.graphs.device.DispatchInputs().Size();
+    bench.graphs.device.KeepDrawInputs(true);
+    const bool done = bench.Frame();
+    bench.graphs.device.KeepDrawInputs(false);
+    const auto dispatches = bench.graphs.device.DispatchInputs();
+    out = {};
+    for (usize index = before; index < dispatches.Size(); ++index) {
+        VirtualShadowMeshConstants constants{};
+        if (dispatches[index].constantBytes != sizeof(constants)) {
+            continue;
+        }
+
+        platform::MemoryCopy(&constants, dispatches[index].constants, sizeof(constants));
+        const shader::ShaderUint4& sizes = constants.virtualShadowMeshSizes;
+        if (sizes.x == 3 && sizes.z == VirtualShadowMeshInitialItems &&
+            sizes.w == VirtualShadowPoolRowPages(bench.settings.virtualShadows.maxPages)) {
+            ++out.count;
+            out.occluded += constants.virtualShadowMeshCameraLow.w == 1.0f ? 1u : 0u;
+        }
+    }
+
+    return done;
+}
+
+// 막는 물체의 HZB는 설정을 따라 만들고 놓는다. 보통 메시는 있을 때만 본다(11장).
+TEST(RendererGpuVirtualShadow_OcclusionFollowsTheSetting) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr && heap.bench->opened);
+    Bench& bench = *heap.bench;
+    bench.viewCount = 2;
+    constexpr StringView NewTexture = "Renderer.VirtualShadowNewHzb";
+    REQUIRE(bench.Start());
+    CHECK(bench.Count(NewTexture) == 1);
+    MeshCulls culls;
+    // 화면마다 고르기와 인자의 dispatch가 하나씩이다.
+    REQUIRE(RunMeshCulls(bench, culls));
+    CHECK(bench.Count(NewTexture) == 0);
+    CHECK(culls.count == 4 && culls.occluded == 4);
+    // Polyte가 없는 장면이라 만들 것은 없다.
+    CHECK(bench.Count("Renderer.VirtualShadowBuildHzb") == 0);
+
+    bench.settings.virtualShadows.occlusion = false;
+    bench.renderer.SetSystemSettings(bench.settings);
+    for (uint32 frame = 0; frame < 2; ++frame) {
+        REQUIRE(RunMeshCulls(bench, culls));
+        CHECK(culls.count == 4 && culls.occluded == 0);
+        CHECK(bench.Count(NewTexture) == 0);
+    }
+
+    bench.settings.virtualShadows.occlusion = true;
+    bench.renderer.SetSystemSettings(bench.settings);
+    REQUIRE(RunMeshCulls(bench, culls));
+    CHECK(culls.count == 4 && culls.occluded == 4);
+    CHECK(bench.Count(NewTexture) == 1);
+    CHECK(logs.CountAll(LogLevel::Error) == 0 && logs.CountAll(LogLevel::Warning) == 0);
+}
+
+// 가려진 수는 화면들의 것을 더한다. 장치가 준 판은 칸마다 같은 값이다.
+TEST(RendererGpuVirtualShadow_ReportsTheHiddenMeshes) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr && heap.bench->opened);
+    Bench& bench = *heap.bench;
+    bench.viewCount = 2;
+    REQUIRE(bench.Start());
+    CHECK(bench.gpu.VirtualShadowHiddenOf(Scene).meshes == 0);
+    bench.graphs.device.SetReadbackFill(1);
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        REQUIRE(bench.Frame());
+    }
+
+    const VirtualShadowHiddenStats hidden = bench.gpu.VirtualShadowHiddenOf(Scene);
+    CHECK(hidden.meshes == 2 * 0x01010101u);
+    // 그린 Polyte가 없다.
+    CHECK(hidden.polyteInstances == 0 && hidden.polyteNodes == 0 && hidden.polyteClusters == 0);
+    // 모르는 장면은 0이다.
+    CHECK(bench.gpu.VirtualShadowHiddenOf(RenderSceneId{34, 1, 0}).meshes == 0);
 }
 
 TEST(RendererGpuVirtualShadow_WithoutShadersUsesTheAtlas) {

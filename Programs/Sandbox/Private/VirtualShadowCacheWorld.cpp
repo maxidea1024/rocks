@@ -34,7 +34,8 @@ constexpr Shape Shapes[ObjectCount] = {
     {Vec3d(-200.0, 255.0, 85.0), Vec3d(0.9, 0.9, 0.9)},  // Box 3
     {Vec3d(220.0, -255.0, 85.0), Vec3d(0.9, 0.9, 0.9)},  // Box 4
     {Vec3d(220.0, 255.0, 85.0), Vec3d(0.9, 0.9, 0.9)},   // Box 5
-    {Vec3d(750.0, 0.0, 200.0), Vec3d(4.0, 4.0, 4.0)},    // BigBox
+    {Vec3d(750.0, 0.0, 200.0), Vec3d(4.0, 4.0, 4.0)},    // Blocker
+    {Vec3d(750.0, 0.0, 200.0), Vec3d(0.9, 0.9, 0.9)},    // Hidden
     {Vec3d(10.0, -170.0, 85.0), Vec3d(1.0, 1.0, 1.0)},   // Polyte
     {Vec3d(10.0, 170.0, 20.0), Vec3d(1.0, 1.0, 1.0)},    // Column
     {Vec3d(450.0, -400.0, 85.0), Vec3d(0.9, 0.9, 0.9)},  // Wave
@@ -106,6 +107,18 @@ Vec3d Forward(double pitch, double yaw) noexcept {
     return Rotator<double>(pitch, yaw, 0.0).RotateVector(Vec3d(1.0, 0.0, 0.0));
 }
 
+bool IsPolyte(VirtualShadowCacheObject object) noexcept {
+    return object == VirtualShadowCacheObject::Blocker ||
+           object == VirtualShadowCacheObject::Polyte;
+}
+
+// 처음부터 정적 층에 그려야 하는 물체인가다. HZB는 정적 층으로 만드는데, Movable인 물체는 처음
+// 100프레임 동안 동적 층에 그려져 뒤의 것을 가리지 못한다.
+bool IsPinned(VirtualShadowCacheObject object) noexcept {
+    return object == VirtualShadowCacheObject::Blocker ||
+           object == VirtualShadowCacheObject::Hidden;
+}
+
 bool SameVector(const Vec3d& left, const Vec3d& right) noexcept {
     return left.x == right.x && left.y == right.y && left.z == right.z;
 }
@@ -161,6 +174,7 @@ uint32 VirtualShadowCacheWorld::StageFrames(VirtualShadowCachePart part, Stage s
         return part == VirtualShadowCachePart::Rigid ? 4u : 0u;
     case Stage::Unseen:
         return 32;
+    case Stage::Uncover:
     case Stage::StepBack:
     case Stage::ChangeKind:
         return 12;
@@ -244,9 +258,27 @@ bool VirtualShadowCacheWorld::Play(Stage stage, uint32 step) noexcept {
         return true;
     }
 
+    case Stage::Uncover: {
+        // 막던 것이 사라진 프레임에 뒤의 것이 바로 그려져야 한다. 지난 HZB로는 아직 가려져 있다.
+        ObjectState& blocker = Object(VirtualShadowCacheObject::Blocker);
+        if (step == 0) {
+            blocker.present = false;
+        } else if (step == 4) {
+            blocker.present = true;
+            ++blocker.generation;
+        } else if (step == 8) {
+            Object(VirtualShadowCacheObject::Hidden).position += Vec3d(20.0, -30.0, 10.0);
+        } else {
+            return false;
+        }
+
+        return true;
+    }
+
     case Stage::StepBack:
         if (step == 0) {
-            Object(VirtualShadowCacheObject::BigBox).position += Vec3d(-60.0, 260.0, 0.0);
+            // 여기서도 뒤의 상자가 드러난다.
+            Object(VirtualShadowCacheObject::Blocker).position += Vec3d(-60.0, 260.0, 0.0);
         } else if (step == 1) {
             MoveCamera(CameraHome - Forward(CameraPitch, 0.0) * StepBackDistance, CameraPitch, 0.0);
         } else if (step == 7) {
@@ -480,7 +512,7 @@ Mat4d VirtualShadowCacheWorld::TransformOf(const State& state,
     const usize index = static_cast<usize>(object);
     const ObjectState& source = state.objects[index];
     Vec3d scale = Shapes[index].scale;
-    if (object == VirtualShadowCacheObject::Polyte) {
+    if (IsPolyte(object)) {
         scale = scale * assets_.polyteScale;
     }
 
@@ -493,6 +525,7 @@ render::RenderMaterialId
 VirtualShadowCacheWorld::MaterialOf(const State& state,
                                     VirtualShadowCacheObject object) const noexcept {
     switch (object) {
+    case VirtualShadowCacheObject::Blocker:
     case VirtualShadowCacheObject::Polyte:
     case VirtualShadowCacheObject::Column:
     case VirtualShadowCacheObject::Group:
@@ -514,10 +547,11 @@ VirtualShadowCacheWorld::DescOf(const State& state,
     desc.mesh = assets_.cube;
     desc.localToWorld = TransformOf(state, object);
     desc.actorWorldPosition = source.position;
-    desc.flags = render::RenderInstanceMovable |
+    desc.flags = (IsPinned(object) ? 0u : render::RenderInstanceMovable) |
                  (source.visible ? render::RenderInstanceVisible : 0u) |
                  (source.castsShadow ? render::RenderInstanceCastShadow : 0u);
     switch (object) {
+    case VirtualShadowCacheObject::Blocker:
     case VirtualShadowCacheObject::Polyte:
         desc.mesh = assets_.polyte;
         break;
@@ -617,7 +651,7 @@ void VirtualShadowCacheWorld::Collect(const State* before,
             add.desc = desc;
             add.desc.sectionMaterials = Span<const render::RenderMaterialId>(
                 out.sections[index],
-                object == VirtualShadowCacheObject::Polyte ? assets_.polyteSections : 1u);
+                virtual_shadow_cache_world::IsPolyte(object) ? assets_.polyteSections : 1u);
             continue;
         }
 

@@ -43,7 +43,8 @@ struct VirtualShadowMeshViewInputs {
     // GPU Scene과 인스턴스 묶음의 값(RGBA32Float)이다.
     GraphBufferView scene;
     GraphBufferView instanceGroups;
-    // 페이지 관리의 자원이다. FinishView와 MergeView 사이에 부른다.
+    // 페이지 관리의 자원이다. FinishView와 MergeView 사이에 부른다. HZB가 있으면 막는 물체에
+    // 가려진 것을 거른다(11장). 그래서 이 화면의 Polyte를 모두 그린 뒤에 불러야 한다.
     const VirtualShadowPageBuffers* pages = nullptr;
     uint32 poolPages = 0;
     // 화면 카메라의 world 위치(cm)다.
@@ -132,6 +133,12 @@ public:
         return wanted_;
     }
 
+    // 가장 최근에 읽은 프레임에서 막는 물체에 가려져 버린 수다. 화면을 모두 더한 것이고, 물체
+    // 하나가 닿는 맵과 mip마다 하나로 센다.
+    uint32 HiddenItems() const noexcept {
+        return hidden_;
+    }
+
 private:
     struct Shaders {
         PostShaderPass cull;
@@ -148,10 +155,11 @@ private:
     uint32 viewCount_ = 0;
     uint32 views_ = 0;
     uint32 frameCapacity_ = 0;
-    // 화면마다 한 줄, 칸 하나에 넣으려 한 항목의 수를 적는다.
+    // 화면마다 한 줄이다. 칸은 넣으려 한 항목의 수와 가려져 버린 수다.
     StatsBoard board_;
     uint32 capacity_ = VirtualShadowMeshInitialItems;
     uint32 wanted_ = 0;
+    uint32 hidden_ = 0;
     bool overflowReported_ = false;
 };
 

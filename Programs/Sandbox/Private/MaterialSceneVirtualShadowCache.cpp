@@ -55,10 +55,11 @@ const char* VirtualShadowCachePartName(VirtualShadowCachePart part) noexcept {
     return part == VirtualShadowCachePart::Rigid ? "rigid" : "mixed";
 }
 
-render::RendererSystemSettings VirtualShadowCacheSettings(bool cache) noexcept {
+render::RendererSystemSettings VirtualShadowCacheSettings(bool cache, bool occlusion) noexcept {
     render::RendererSystemSettings settings;
     settings.virtualShadows.enabled = true;
     settings.virtualShadows.cache = cache;
+    settings.virtualShadows.occlusion = occlusion;
     // 성기게 그린 페이지를 고치는 창이 풀을 한 바퀴 도는 데 8프레임이 걸린다(9.6절). 기본 풀이면
     // 32프레임이다.
     settings.virtualShadows.maxPages = render::VirtualShadowMinPages;

@@ -18973,13 +18973,13 @@ class VirtualShadowCacheRenderer {
 public:
     VirtualShadowCacheRenderer(graphics::Device& device, Allocator& allocator,
                                render::RenderHandleTable& handles, const LoadedContent& content,
-                               bool cache) noexcept
+                               bool cache, bool occlusion) noexcept
         : device_(&device), handles_(&handles), allocator_(&allocator), pool_(allocator, device),
           arena_(allocator), cache_(allocator, device), scheduler_(allocator),
           renderer_(allocator, DescOf(device, scheduler_)),
           gpu_(allocator, renderer_, GpuDescOf(content)) {
         renderer_.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
-        SetSettings(VirtualShadowCacheSettings(cache));
+        SetSettings(VirtualShadowCacheSettings(cache, occlusion));
     }
 
     VirtualShadowCacheRenderer(const VirtualShadowCacheRenderer&) = delete;
@@ -19054,6 +19054,10 @@ public:
 
     render::VirtualShadowPageStats Stats() const noexcept {
         return gpu_.VirtualShadowStatsOf(VirtualShadowCacheSceneId);
+    }
+
+    render::VirtualShadowHiddenStats Hidden() const noexcept {
+        return gpu_.VirtualShadowHiddenOf(VirtualShadowCacheSceneId);
     }
 
     // 셋째 렌더러도 견주는 그림자가 가상 그림자인지 본다.
@@ -19216,9 +19220,9 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
                                const LoadedContent& content,
                                const VirtualShadowCacheContent& shared, VirtualShadowCachePart part,
                                Array<render::RenderHandle>& removals, bool& skipped) noexcept {
-    const auto open = [&](bool cache) noexcept {
-        auto made = UniquePtr<VirtualShadowCacheRenderer>::TryMake(allocator, device, allocator,
-                                                                   handles, content, cache);
+    const auto open = [&](bool cache, bool occlusion) noexcept {
+        auto made = UniquePtr<VirtualShadowCacheRenderer>::TryMake(
+            allocator, device, allocator, handles, content, cache, occlusion);
         UniquePtr<VirtualShadowCacheRenderer> renderer;
         bool supported = false;
         if (made) {
@@ -19236,8 +19240,9 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
     constexpr uint32 Cached = 0;
     constexpr uint32 Uncached = 1;
     UniquePtr<VirtualShadowCacheRenderer> renderers[RendererCount];
-    renderers[Cached] = open(true);
-    renderers[Uncached] = open(false);
+    // 막는 물체로 거르는 것(11장)도 캐시와 함께 켠 쪽에만 둔다.
+    renderers[Cached] = open(true, true);
+    renderers[Uncached] = open(false, false);
     bool ok = !skipped;
 
     VirtualShadowCacheWorld world(part, shared.Assets());
@@ -19255,6 +19260,10 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
     uint32 eventFrames = 0;
     uint32 movedFrames = 0;
     uint32 wrongFrames = 0;
+    // 켠 쪽이 가려져서 버린 것이 있던 프레임의 수(보통 메시, Polyte)다.
+    uint32 hiddenMeshFrames = 0;
+    uint32 hiddenPolyteFrames = 0;
+    bool isUncachedWhole = true;
     bool isSpotUnseen = true;
     uint64 firstStill = 0;
     uint64 lastStill = 0;
@@ -19273,7 +19282,7 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
     // 때문에 함께 틀리는 것을 본다.
     const auto checkFresh = [&](const render::ViewDesc& view) noexcept {
         constexpr uint32 FreshFrames = 40;
-        const UniquePtr<VirtualShadowCacheRenderer> renderer = open(true);
+        const UniquePtr<VirtualShadowCacheRenderer> renderer = open(true, false);
         bool isDrawn = static_cast<bool>(renderer);
         VirtualShadowCacheChanges changes;
         world.CollectScene(changes);
@@ -19338,6 +19347,12 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
             break;
         }
 
+        const render::VirtualShadowHiddenStats hidden = renderers[Cached]->Hidden();
+        const render::VirtualShadowHiddenStats whole = renderers[Uncached]->Hidden();
+        hiddenMeshFrames += hidden.meshes > 0 ? 1u : 0u;
+        hiddenPolyteFrames += hidden.polyteNodes + hidden.polyteClusters > 0 ? 1u : 0u;
+        isUncachedWhole = isUncachedWhole && whole.meshes == 0 && whole.polyteInstances == 0 &&
+                          whole.polyteNodes == 0 && whole.polyteClusters == 0;
         if (now.isStill) {
             firstStill = firstStill == 0 ? frame : firstStill;
             lastStill = frame;
@@ -19392,7 +19407,12 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
                VirtualShadowCachePartName(part), total, wrongFrames, skippedFrames, movedFrames,
                eventFrames, sampled, static_cast<unsigned long long>(sums[Cached]),
                static_cast<unsigned long long>(sums[Uncached]));
+        printf("    scene VC %s: occluders hid meshes in %u frames and Polyte clusters in %u\n",
+               VirtualShadowCachePartName(part), hiddenMeshFrames, hiddenPolyteFrames);
         Check(wrongFrames == 0, "scene VC draws the same shadows with and without the cache");
+        Check(hiddenMeshFrames > 0 && hiddenPolyteFrames > 0,
+              "scene VC skips meshes and Polyte clusters behind an occluder");
+        Check(isUncachedWhole, "scene VC skips nothing with occlusion off");
         Check(skippedFrames * 4 < total, "scene VC compares most of its frames");
         Check(movedFrames * 2 > eventFrames, "scene VC changes are visible in the image");
         Check(renderers[Cached]->UsesVirtualShadows() && renderers[Uncached]->UsesVirtualShadows(),
@@ -19466,7 +19486,7 @@ void RunVirtualShadowRayPart(graphics::Device& device, Allocator& allocator,
                              VirtualShadowRayPart part, Array<render::RenderHandle>& removals,
                              bool& skipped) noexcept {
     auto made = UniquePtr<VirtualShadowCacheRenderer>::TryMake(allocator, device, allocator,
-                                                               handles, content, true);
+                                                               handles, content, true, true);
     bool supported = false;
     bool ok = made && made.Value()->Open(engineShaders, projectShaders, slots, supported);
     Check(ok, "the scene VS renderer opens with its material context");

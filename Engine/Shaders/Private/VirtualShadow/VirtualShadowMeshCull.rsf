@@ -6,6 +6,7 @@
 #include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowDrawnPages.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowMeshWindow.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowOcclusion.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowOverlap.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowPageNotes.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
@@ -148,6 +149,22 @@ void PushMeshWindows(MeshCandidate candidate, uint mapNumber, VirtualShadowPageM
     }
 }
 
+// 막는 물체에 가려졌는가다. 가려졌으면 센다. HZB는 이 화면의 Polyte를 모두 그린 뒤의 것이다.
+bool HideMeshInMap(MeshCandidate candidate, uint mapNumber, VirtualShadowPageMap map, uint mip, HzbBox box,
+                   uint4 pages) {
+    bool hidden = false;
+    if (VirtualShadowMeshes.virtualShadowMeshCameraLow.w != 0.0) {
+        hidden = FindVirtualShadowOcclusion(virtualShadowHzb, candidate.row, mapNumber, map, mip, box, pages, true,
+                                            VirtualShadowMeshes.virtualShadowMeshSizes.w) == VirtualShadowHidden;
+    }
+
+    if (hidden) {
+        virtualShadowMeshState.InterlockedAdd(VirtualShadowMeshStateHidden * 4u, 1u);
+    }
+
+    return hidden;
+}
+
 void CullMeshInMap(MeshCandidate listed, MeshObject object, uint mapNumber) {
     MeshCandidate candidate = listed;
     candidate.row = VirtualShadowRowInMap(listed.row, object.worldOffsetDisableDistanceSquared, mapNumber);
@@ -167,7 +184,8 @@ void CullMeshInMap(MeshCandidate listed, MeshObject object, uint mapNumber) {
                                VirtualShadowMeshes.virtualShadowMeshSizes.w);
         const VirtualShadowOverlap overlap = FindVirtualShadowBoxOverlap(candidate.row, mapNumber, map, mip, box);
         if (overlap.visible &&
-            (always || VirtualShadowDrawsSize(map, overlap.detail, radius / float(1u << mip), coarse))) {
+            (always || VirtualShadowDrawsSize(map, overlap.detail, radius / float(1u << mip), coarse)) &&
+            !HideMeshInMap(candidate, mapNumber, map, mip, box, overlap.pages)) {
             PushMeshWindows(candidate, mapNumber, map, mip, overlap.pages);
         }
     }

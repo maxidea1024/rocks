@@ -4,6 +4,7 @@
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
 #include <RenderGraph/Parameters/GraphBufferUavParameter.h>
 #include <RenderGraph/Parameters/GraphTextureParameter.h>
+#include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
 #include <RenderGraph/Parameters/GraphTextureUavParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
@@ -192,6 +193,8 @@ struct alignas(16) VirtualShadowMeshParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
     // (그리기, 창 크기) 자리마다 센 수의 앞쪽 합이다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> virtualShadowOffsets;
+    // 막는 물체의 HZB다(11장). 보지 않을 때는 1×1 텍스처다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> virtualShadowHzb;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowRecords;
     // 상태, 고른 항목, 자리마다의 수, 간접 인자, 정점 셰이더가 읽는 인스턴스 목록이다.
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowMeshState;
@@ -199,7 +202,7 @@ struct alignas(16) VirtualShadowMeshParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowMeshCounts;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowMeshArguments;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowMeshInstances;
-    // 넣으려 한 항목의 수를 CPU로 보내는 판이다.
+    // 넣으려 한 항목과 가려져 버린 것의 수를 CPU로 보내는 판이다.
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
         virtualShadowMeshStats;
 };

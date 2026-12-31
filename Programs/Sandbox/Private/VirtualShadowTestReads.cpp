@@ -551,7 +551,7 @@ void VirtualShadowTestReads::Compare(const VirtualShadowTestStage& stage,
     }
 }
 
-void VirtualShadowTestReads::CheckTotals() noexcept {
+void VirtualShadowTestReads::CheckTotals(bool checksEveryCase) noexcept {
     // 시험이 빈 채로 통과하지 않는다.
     constexpr uint32 Enough = 200;
     for (uint32 light = 0; light < VirtualShadowTestLightCount; ++light) {
@@ -559,8 +559,10 @@ void VirtualShadowTestReads::CheckTotals() noexcept {
         // 직교 깊이의 반올림(VirtualShadowTestDepthShare)은 texel 하나보다 길다. 방향광에서는
         // 치우침이 막은 자기 그림자를 이 오차와 가려낼 수 없다.
         const bool saves = light == VirtualShadowTestSun || total.saved > Enough;
-        (void)test_.Check(total.shaded > Enough && total.lit > Enough && saves &&
-                              total.coarser > Enough && total.missing > Enough,
+        (void)test_.Check(total.shaded > Enough && total.lit > Enough,
+                          "the shadow reads cover shaded and lit points");
+        (void)test_.Check(!checksEveryCase ||
+                              (saves && total.coarser > Enough && total.missing > Enough),
                           "the shadow reads cover each case");
     }
 }

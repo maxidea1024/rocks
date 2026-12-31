@@ -116,8 +116,31 @@ const MeshInstance MeshInstances[] = {
     // 아니다.
     {Vec3d(-100.0, 550.0, -150.0), 0.9, true, false, false, 0.0, false, 50.0},
     {Vec3d(600.0, -300.0, 0.0), 0.7, false, false, false, 0.0, false, 50.0}};
-constexpr uint32 InstanceCount = sizeof(MeshInstances) / sizeof(MeshInstances[0]);
-static_assert(InstanceCount <= PolyteShadowExpectation::MaxSpheres);
+
+// 막는 물체를 보는 장면이다. 앞의 둘을 먼저 그려 HZB(Docs/Design/VirtualShadows 11장)를 채우고,
+// 나머지를 그것으로 거른다. 첫 구가 점광원과 방향광의 것을, 둘째 구가 spot의 것을 막는다.
+constexpr uint32 OcclusionBlockers = 2;
+const MeshInstance OcclusionInstances[] = {
+    {Vec3d(20.0, 0.0, 100.0), 0.7, true},
+    {Vec3d(-612.0, 0.0, 216.0), 1.0, true},
+    // 첫 구 바로 아래라 점광원에서 보이지 않는다.
+    {Vec3d(20.0, 0.0, -300.0), 1.0, true},
+    {Vec3d(120.0, 90.0, -300.0), -0.4, true},
+    {Vec3d(20.0, 110.0, -260.0), 0.3},
+    // 가려져도 덮는 페이지에는 표시가 남아야 한다.
+    {Vec3d(-80.0, -60.0, -320.0), 0.5, false, false, false, 0.0, true},
+    // 방향광에서 첫 구의 뒤다.
+    {Vec3d(20.0, 180.0, -140.0), 0.3, true},
+    {Vec3d(20.0, 420.0, -460.0), 0.4},
+    // spot에서 둘째 구의 뒤다.
+    {Vec3d(156.0, 0.0, -8.0), 0.8, true},
+    {Vec3d(-250.0, 30.0, 110.0), 0.5},
+    // 아무것도 막지 않는다.
+    {Vec3d(-300.0, -450.0, 0.0), 1.0, true}};
+
+constexpr uint32 MaxInstances = PolyteShadowExpectation::MaxSpheres;
+static_assert(sizeof(MeshInstances) / sizeof(MeshInstances[0]) <= MaxInstances);
+static_assert(sizeof(OcclusionInstances) / sizeof(OcclusionInstances[0]) <= MaxInstances);
 
 // 그리는 pass 하나의 값이다.
 struct DrawRecord {
@@ -151,13 +174,16 @@ void ExecuteDraws(render::GraphPassContext& pass, const DrawRecord& record) noex
 
 class MeshRun {
 public:
+    // instances의 앞 blockers개는 먼저 그려 나머지를 거르는 데 쓴다. 0이면 거르지 않는다.
     MeshRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
-            render::ShaderSet& shaders) noexcept
+            render::ShaderSet& shaders, Span<const MeshInstance> instances,
+            uint32 blockers) noexcept
         : test_(test), shaders_(shaders), renderer_(test, device, allocator, shaders),
           stage_(test, renderer_, allocator), pass_(test, allocator),
           reads_(test, renderer_, allocator), meshes_(allocator), shape_(allocator),
-          scene_(allocator), candidates_(allocator), words_(allocator), table_(allocator),
-          flags_(allocator), items_(allocator), expected_(allocator) {
+          scene_(allocator), instances_(instances), blockers_(blockers), candidates_(allocator),
+          blockerCandidates_(allocator), words_(allocator), table_(allocator), flags_(allocator),
+          items_(allocator), expected_(allocator) {
     }
 
     bool Open() noexcept;
@@ -165,11 +191,16 @@ public:
     // 용량을 그만큼으로 줄인다.
     bool RunFrame(bool comparesDepth, uint32 capacity = 0) noexcept;
     void CheckGrowth() noexcept;
+    // 막는 구들을 옮기고 비우며 모든 페이지를 다시 그린다. 지난 HZB로 거르면 그림자가 빠진다.
+    bool RunMovedBlockers() noexcept;
     void Close() noexcept;
 
 private:
     bool AddScene() noexcept;
     bool BuildCandidates() noexcept;
+    // [first, last)의 물체를 후보로 넣고 그 그리기를 준다.
+    bool BuildDraws(uint32 first, uint32 last, Array<render::VirtualShadowMeshCandidate>& out,
+                    render::VirtualShadowMeshDrawView& draws) noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame) noexcept;
     bool AddDraws(const render::SceneGpuFrame& frame, const render::VirtualShadowPageBuffers& pages,
                   render::GraphBufferView scene,
@@ -189,13 +220,21 @@ private:
     PolyteTestShape shape_;
     Array<ShaderFloat4> scene_;
     ShaderFloat4 groups_[render::InstanceGroupFloat4Count] = {};
-    PolyteShadowSphere spheres_[InstanceCount];
-    // 이 프레임의 그리기다.
+    Span<const MeshInstance> instances_;
+    uint32 blockers_ = 0;
+    // 막는 구들을 옮긴 거리다.
+    Vec3d moved_;
+    // 막는 구들을 그린 뒤 HZB를 만드는가다.
+    bool buildsHzb_ = true;
+    PolyteShadowSphere spheres_[MaxInstances];
+    // 이 프레임의 그리기다. blocker가 붙은 것은 먼저 그리는 구들의 것이다.
     Array<render::VirtualShadowMeshCandidate> candidates_;
+    Array<render::VirtualShadowMeshCandidate> blockerCandidates_;
     render::VirtualShadowMeshLight lights_[VirtualShadowTestLightCount];
     shader::ShaderFloat3 camera_{};
     render::VirtualShadowMeshTemplate templates_[DrawCount];
     render::VirtualShadowMeshDrawView draws_;
+    render::VirtualShadowMeshDrawView blockerDraws_;
     uint32 capacity_ = 0;
     uint32 drawFailures_ = 0;
     bool readsShadows_ = false;
@@ -215,11 +254,15 @@ private:
     // 변하는 물체의 표시가 있던 페이지와 없던 페이지의 수다.
     uint32 stalePages_ = 0;
     uint32 steadyPages_ = 0;
+    // 가려져 목록에서 빠진 항목의 수와, GPU가 가려졌다고 센 수다.
+    uint32 hiddenItems_ = 0;
+    uint32 hiddenCount_ = 0;
     // 창 크기마다 지금까지 그린 항목의 수다.
     uint32 sizes_[VirtualShadowMeshWindowSizes] = {};
 };
 
 bool MeshRun::Open() noexcept {
+    stage_.SetOcclusion(blockers_ != 0);
     return stage_.Open(shaders_) && pass_.Open(shaders_, render::StaticMeshVertexInputName.hash) &&
            test_.Check(meshes_.Open(shaders_).IsOk(), "the mesh list shaders open") &&
            test_.Check(shape_.MakeSphere(64, 128) && AddScene(), "the instances are written");
@@ -230,11 +273,12 @@ bool MeshRun::AddScene() noexcept {
     const Vec3d base = PolytePlace(0.0, 0.0);
     groups_[render::InstanceGroupDistanceFloat4].w =
         static_cast<float>(GroupDistance * GroupDistance);
-    for (uint32 row = 0; row < InstanceCount; ++row) {
-        const MeshInstance& instance = MeshInstances[row];
+    scene_.Clear();
+    for (uint32 row = 0; row < instances_.Size(); ++row) {
+        const MeshInstance& instance = instances_[row];
         const double size = math::Abs(instance.scale);
         PolyteShadowSphere& sphere = spheres_[row];
-        sphere.center = base + instance.offset;
+        sphere.center = base + instance.offset + (row < blockers_ ? moved_ : Vec3d());
         sphere.radius = 100.0 * size;
         sphere.still = instance.still;
         sphere.slack = instance.slack;
@@ -273,38 +317,44 @@ bool MeshRun::AddScene() noexcept {
 }
 
 bool MeshRun::BuildCandidates() noexcept {
-    candidates_.Clear();
+    return BuildDraws(blockers_, static_cast<uint32>(instances_.Size()), candidates_, draws_) &&
+           (blockers_ == 0 || BuildDraws(0, blockers_, blockerCandidates_, blockerDraws_));
+}
+
+bool MeshRun::BuildDraws(uint32 first, uint32 last, Array<render::VirtualShadowMeshCandidate>& out,
+                         render::VirtualShadowMeshDrawView& draws) noexcept {
+    out.Clear();
     bool ok = true;
     for (uint32 light = 0; light < VirtualShadowTestLightCount; ++light) {
         const uint32 number = stage_.LightNumber(light);
         lights_[light].firstMap = stage_.Maps().FirstMap(number);
         lights_[light].firstCamera = 0;
         lights_[light].cameraCount = light == VirtualShadowTestSun ? 1u : 0u;
-        for (uint32 row = 0; row < InstanceCount; ++row) {
+        for (uint32 row = first; row < last; ++row) {
+            const MeshInstance& instance = instances_[row];
             const PolyteShadowSphere& sphere = spheres_[row];
             render::VirtualShadowMeshCandidate candidate;
-            const bool byDistance = MeshInstances[row].offsetDisableDistance != 0.0;
-            candidate.row =
-                row | (sphere.still ? polyte_layout::PolyteDrawsStatic : 0u) |
-                (MeshInstances[row].deforms || byDistance ? polyte_layout::PolyteDeforms : 0u) |
-                (byDistance ? polyte_layout::PolyteOffsetByDistance : 0u);
+            const bool byDistance = instance.offsetDisableDistance != 0.0;
+            candidate.row = row | (sphere.still ? polyte_layout::PolyteDrawsStatic : 0u) |
+                            (instance.deforms || byDistance ? polyte_layout::PolyteDeforms : 0u) |
+                            (byDistance ? polyte_layout::PolyteOffsetByDistance : 0u);
             candidate.light = light;
             candidate.maps = render::VirtualShadowMapsTouching(stage_.MapsOf(light), sphere.center,
                                                                sphere.radius);
-            candidate.firstDraw = MeshInstances[row].missing       ? MissingDraw
-                                  : MeshInstances[row].scale < 0.0 ? MirroredDraw
-                                                                   : UprightDraw;
-            candidate.drawCount = MeshInstances[row].missing ? 1u : PolyteTestShape::SectionCount;
-            ok = ok && (candidate.maps == 0 || candidates_.TryPushBack(candidate).IsOk());
+            candidate.firstDraw = instance.missing       ? MissingDraw
+                                  : instance.scale < 0.0 ? MirroredDraw
+                                                         : UprightDraw;
+            candidate.drawCount = instance.missing ? 1u : PolyteTestShape::SectionCount;
+            ok = ok && (candidate.maps == 0 || out.TryPushBack(candidate).IsOk());
         }
     }
 
-    draws_.candidates = candidates_.View();
-    draws_.drawLists = Span<const uint32>(DrawLists);
-    draws_.lights = Span<const render::VirtualShadowMeshLight>(lights_);
-    draws_.cameras = Span<const shader::ShaderFloat3>(&camera_, 1);
-    draws_.drawCount = DrawCount;
-    return test_.Check(ok && !candidates_.IsEmpty(), "the candidates are listed");
+    draws.candidates = out.View();
+    draws.drawLists = Span<const uint32>(DrawLists);
+    draws.lights = Span<const render::VirtualShadowMeshLight>(lights_);
+    draws.cameras = Span<const shader::ShaderFloat3>(&camera_, 1);
+    draws.drawCount = DrawCount;
+    return test_.Check(ok && !out.IsEmpty(), "the candidates are listed");
 }
 
 bool MeshRun::UploadMesh(render::RenderGraph& graph, DrawRecord& record) noexcept {
@@ -381,7 +431,8 @@ bool MeshRun::AddPasses(const render::SceneGpuFrame& frame) noexcept {
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "SelfTestScene");
     auto groups =
         render::UploadFloat4Buffer(graph, Span<const ShaderFloat4>(groups_), "SelfTestGroups");
-    if (!test_.Check(scene && groups && meshes_.BeginFrame(frame, 1), "the mesh frame begins")) {
+    if (!test_.Check(scene && groups && meshes_.BeginFrame(frame, blockers_ != 0 ? 2u : 1u),
+                     "the mesh frame begins")) {
         return false;
     }
 
@@ -395,6 +446,19 @@ bool MeshRun::AddPasses(const render::SceneGpuFrame& frame) noexcept {
     inputs.camera = stage_.View().cameraLocation;
     inputs.scans = &stage_.Scans();
     capacity_ = meshes_.Capacity();
+    if (blockers_ != 0) {
+        inputs.draws = blockerDraws_;
+        auto blockers = meshes_.AddView(frame, inputs);
+        if (!test_.Check(blockers.IsOk(), "the occluder list is made") ||
+            !AddDraws(frame, *pages, scene.Value(), blockers.Value()) ||
+            (buildsHzb_ && !test_.Check(stage_.Pages().BuildHzb(frame, true).IsOk(),
+                                        "the occlusion texture is built"))) {
+            return false;
+        }
+
+        inputs.draws = draws_;
+    }
+
     auto list = meshes_.AddView(frame, inputs);
     if (!test_.Check(list.IsOk(), "the mesh list is made") ||
         !AddDraws(frame, *pages, scene.Value(), list.Value()) || !stage_.EndPages(frame) ||
@@ -526,7 +590,10 @@ void MeshRun::CompareList() noexcept {
         overflowItems_ = certain;
         (void)test_.Check(items_.Size() == capacity_, "a full list holds as much as it can");
     } else {
-        (void)test_.Check(missing == 0, "the list has each entry of the reference");
+        // 막는 구가 있으면 가려진 것이 빠진다. 빠져도 되는 것인지는 깊이를 견줘 안다.
+        hiddenItems_ += missing;
+        (void)test_.Check(missing == 0 || (blockers_ != 0 && buildsHzb_),
+                          "the list has each entry of the reference");
     }
 }
 
@@ -564,7 +631,7 @@ void MeshRun::CompareStale() noexcept {
             const uint32 top =
                 word >> VirtualShadowMeshWindowPageYShift & VirtualShadowMeshWindowPageMask;
             drawn = drawn ||
-                    (item.certain && MeshInstances[item.row].DeformsIn(map) && item.map == number &&
+                    (item.certain && instances_[item.row].DeformsIn(map) && item.map == number &&
                      (word >> VirtualShadowMeshWindowMipShift & VirtualShadowMeshWindowMipMask) ==
                          mip &&
                      x >= left && y >= top &&
@@ -575,8 +642,8 @@ void MeshRun::CompareStale() noexcept {
         }
 
         bool isNear = false;
-        for (uint32 row = 0; row < InstanceCount; ++row) {
-            if (!MeshInstances[row].DeformsIn(map)) {
+        for (uint32 row = 0; row < instances_.Size(); ++row) {
+            if (!instances_[row].DeformsIn(map)) {
                 continue;
             }
 
@@ -607,13 +674,14 @@ void MeshRun::CompareStale() noexcept {
 
 bool MeshRun::RunFrame(bool comparesDepth, uint32 capacity) noexcept {
     meshes_.Collect(renderer_.Device());
+    hiddenCount_ += meshes_.HiddenItems();
     if (capacity != 0) {
         meshes_.SetCapacity(capacity);
     }
 
     drawFailures_ = 0;
     readsShadows_ = comparesDepth;
-    const Span<const PolyteShadowSphere> spheres(spheres_);
+    const Span<const PolyteShadowSphere> spheres(spheres_, instances_.Size());
     bool ok = stage_.BeginFrame(spheres) && BuildCandidates() &&
               (!readsShadows_ || reads_.Build(stage_, spheres));
     ok = ok && renderer_.RunFrame([this](const render::SceneGpuFrame& frame) noexcept {
@@ -644,6 +712,30 @@ bool MeshRun::RunFrame(bool comparesDepth, uint32 capacity) noexcept {
     return test_.Check(renderer_.EndFrame(), "the arena resets") && ok;
 }
 
+bool MeshRun::RunMovedBlockers() noexcept {
+    struct Move {
+        Vec3d offset;
+        bool buildsHzb = true;
+    };
+
+    // 셋째는 HZB를 만들지 않는 프레임이다. 다시 그리는 페이지의 지난 HZB는 믿지 않아야 한다.
+    const Move moves[] = {{Vec3d(0.0, -900.0, 700.0), true},
+                          {Vec3d(), true},
+                          {Vec3d(0.0, -900.0, 700.0), false},
+                          {Vec3d(300.0, 200.0, -50.0), true}};
+    stage_.HoldMarks();
+    stage_.SetRedrawsAll(true);
+    for (const Move& move : moves) {
+        moved_ = move.offset;
+        buildsHzb_ = move.buildsHzb;
+        if (!test_.Check(AddScene(), "the occluders are moved") || !RunFrame(true)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void MeshRun::CheckGrowth() noexcept {
     (void)test_.Check(overflowItems_ > SmallCapacity, "a frame overflows the small list");
     (void)test_.Check(meshes_.Capacity() >= overflowItems_ && capacity_ >= overflowItems_,
@@ -652,13 +744,24 @@ void MeshRun::CheckGrowth() noexcept {
 
 void MeshRun::Close() noexcept {
     // 시험이 빈 채로 통과하지 않는다.
-    (void)test_.Check(total_.covered > 100000 && total_.coveredStatic > 50000 &&
-                          total_.clamped > 1000,
+    (void)test_.Check(total_.covered > 100000 && total_.coveredStatic > 50000,
                       "the spheres cover enough texels");
     (void)test_.Check(sizes_[0] != 0 && sizes_[1] != 0, "more than one window size is drawn");
     (void)test_.Check(stalePages_ > 10 && steadyPages_ > 10,
                       "changing objects cover some of the pages");
-    reads_.CheckTotals();
+    if (blockers_ == 0) {
+        // 막는 구의 장면에는 가까운 면보다 앞인 구가 없다.
+        (void)test_.Check(total_.clamped > 1000, "the clamped sphere covers enough texels");
+        (void)test_.Check(hiddenCount_ == 0, "nothing is hidden without an occlusion texture");
+    } else {
+        printf("    %s %s: %u list entries hidden, %u counted\n", test_.backend, test_.area,
+               hiddenItems_, hiddenCount_);
+        (void)test_.Check(hiddenItems_ > 10 && hiddenCount_ > 0,
+                          "the occluders hide some of the meshes");
+    }
+
+    // 읽기의 경우는 막는 구가 없는 장면이 모두 본다.
+    reads_.CheckTotals(blockers_ == 0);
     reads_.Close();
     meshes_.Release(renderer_.Device(), renderer_.Retired());
     stage_.Close();
@@ -686,7 +789,7 @@ uint32 RunVirtualShadowMeshChecks(const char* name, graphics::Device& device,
 
     const uint64 validationBefore = device.ValidationErrorCount();
     {
-        MeshRun run(test, device, allocator, *set);
+        MeshRun run(test, device, allocator, *set, MeshInstances, 0);
         bool ok = run.Open();
         for (uint32 frame = 0; ok && frame < DrawFrames; ++frame) {
             ok = run.RunFrame(true);
@@ -702,6 +805,18 @@ uint32 RunVirtualShadowMeshChecks(const char* name, graphics::Device& device,
             run.CheckGrowth();
         }
 
+        run.Close();
+    }
+
+    {
+        test.area = "virtual shadow meshes behind occluders";
+        MeshRun run(test, device, allocator, *set, OcclusionInstances, OcclusionBlockers);
+        bool ok = run.Open();
+        for (uint32 frame = 0; ok && frame < DrawFrames; ++frame) {
+            ok = run.RunFrame(true);
+        }
+
+        (void)(ok && run.RunMovedBlockers());
         run.Close();
     }
 

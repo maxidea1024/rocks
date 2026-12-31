@@ -23,7 +23,9 @@ void VirtualShadowMeshArgsCompute(uint3 groupId : SV_GroupID, uint groupIndex : 
     if (slot == 0u) {
         WriteDispatchArguments(virtualShadowMeshArguments, VirtualShadowMeshSortArguments * 4u,
                                DispatchArgumentsForThreads(VirtualShadowMeshItemCount(), VirtualShadowMeshGroupSize));
-        virtualShadowMeshStats[uint2(0u, (uint)VirtualShadowMeshes.virtualShadowMeshCameraHigh.w)] =
-            virtualShadowMeshState.Load(VirtualShadowMeshStateItems * 4u);
+        const uint row = (uint)VirtualShadowMeshes.virtualShadowMeshCameraHigh.w;
+        [unroll] for (uint word = 0u; word < VirtualShadowMeshStatWords; ++word) {
+            virtualShadowMeshStats[uint2(word, row)] = virtualShadowMeshState.Load(word * 4u);
+        }
     }
 }

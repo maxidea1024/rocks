@@ -105,6 +105,8 @@ void CullPolyteMapInstance(PolyteItem candidate, uint firstView, uint mips) {
             if (answer == VirtualShadowSeen ||
                 (answer == VirtualShadowDeferred && !DeferPolyteInstance(item.row, item.view))) {
                 PushPolyteRoot(item, false);
+            } else if (answer == VirtualShadowHidden) {
+                CountPolyteHidden(PolyteStateHiddenInstances);
             }
         }
 
@@ -130,6 +132,8 @@ void CullPolyteDeferredInstance(uint index) {
                       polyteScene[base + GpuSceneBoundsExtentFloat4].xyz);
     if (box.visible && !box.occluded) {
         PushPolyteRoot(item, true);
+    } else if (box.occluded) {
+        CountPolyteHidden(PolyteStateHiddenInstances);
     }
 }
 

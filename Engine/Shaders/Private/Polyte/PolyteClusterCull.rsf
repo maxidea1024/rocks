@@ -190,6 +190,10 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
 #endif
             } else if (box.deferred) {
                 PushPolyteClusters(item, 1u, true);
+#if POLYTE_VIRTUAL_SHADOWS
+            } else if (box.occluded) {
+                CountPolyteHidden(PolyteStateHiddenClusters);
+#endif
             }
         }
     }

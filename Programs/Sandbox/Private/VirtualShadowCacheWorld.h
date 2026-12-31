@@ -26,7 +26,10 @@ inline constexpr rocks::uint32 VirtualShadowCacheMaxSections = 4;
 enum class VirtualShadowCacheObject : rocks::uint8 {
     Floor,
     FirstBox,
-    BigBox = FirstBox + VirtualShadowCacheBoxes,
+    // 큰 Polyte 구다. 처음 자리에서 Hidden을 온전히 감싼다.
+    Blocker = FirstBox + VirtualShadowCacheBoxes,
+    // Blocker가 비켜야 그림자가 생기는 상자다(11장).
+    Hidden,
     Polyte,
     Column,
     // 끄는 거리가 있는 WPO 상자다.
@@ -139,6 +142,7 @@ private:
         Settle,
         Still,
         Unseen,
+        Uncover,
         StepBack,
         ChangeKind,
         MoveLights,

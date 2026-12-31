@@ -31,7 +31,9 @@ inline constexpr rocks::uint32 VirtualShadowCacheParts =
 
 const char* VirtualShadowCachePartName(VirtualShadowCachePart part) noexcept;
 
-rocks::render::RendererSystemSettings VirtualShadowCacheSettings(bool cache) noexcept;
+// occlusion은 막는 물체 가림이다. 캐시와 함께 켠 쪽을 둘 다 끈 쪽과 견준다.
+rocks::render::RendererSystemSettings VirtualShadowCacheSettings(bool cache,
+                                                                 bool occlusion) noexcept;
 
 // 장면 색 하나를 화소마다 float 셋(RGB)으로 푼 것이다.
 class VirtualShadowCacheImage {

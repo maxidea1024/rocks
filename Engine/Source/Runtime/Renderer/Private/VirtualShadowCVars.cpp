@@ -23,6 +23,11 @@ constinit CVar<bool> CacheVar =
               "frame, which tells whether a wrong shadow comes from the cache (UE "
               "r.Shadow.Virtual.Cache).");
 
+constinit CVar<bool> OcclusionVar =
+    cvar::Var("render.virtual_shadows.occlusion", Defaults.occlusion)
+        .Help("Skip the objects that nearer Polyte meshes hide completely from the light. The "
+              "shadows stay the same (UE r.Shadow.Virtual.UseHZB).");
+
 constinit CVar<int32> MaxPagesVar =
     cvar::Var("render.virtual_shadows.max_pages", static_cast<int32>(Defaults.maxPages))
         .Help("Pages of 128 x 128 texels in the shadow pool. A page takes 128 KiB. Shadows get "
@@ -122,8 +127,8 @@ constinit CVar<float> ScreenRayLengthVar =
 Result<void> RegisterVirtualShadowCVars(config::ConfigContext& context) noexcept {
     namespace cvars = virtual_shadow_cvars_detail;
     return context.Register(
-        cvars::EnabledVar, cvars::CacheVar, cvars::MaxPagesVar, cvars::MaxPageAgeVar,
-        cvars::FirstLevelVar, cvars::LastLevelVar, cvars::DirectionalBiasVar,
+        cvars::EnabledVar, cvars::CacheVar, cvars::OcclusionVar, cvars::MaxPagesVar,
+        cvars::MaxPageAgeVar, cvars::FirstLevelVar, cvars::LastLevelVar, cvars::DirectionalBiasVar,
         cvars::DirectionalMovingBiasVar, cvars::LocalBiasVar, cvars::LocalMovingBiasVar,
         cvars::NormalBiasVar, cvars::DirectionalRaysVar, cvars::LocalRaysVar,
         cvars::DirectionalSamplesVar, cvars::LocalSamplesVar, cvars::ScreenRayLengthVar);
@@ -134,6 +139,7 @@ VirtualShadowSettings VirtualShadowSettingsFromCVars() noexcept {
     VirtualShadowSettings settings;
     settings.enabled = cvars::EnabledVar.Get();
     settings.cache = cvars::CacheVar.Get();
+    settings.occlusion = cvars::OcclusionVar.Get();
     settings.maxPages = static_cast<uint32>(cvars::MaxPagesVar.Get());
     settings.maxPageAge = static_cast<uint32>(cvars::MaxPageAgeVar.Get());
     settings.firstClipmapLevel = cvars::FirstLevelVar.Get();

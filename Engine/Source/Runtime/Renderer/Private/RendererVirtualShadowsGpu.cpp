@@ -167,6 +167,7 @@ Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
     // 지난 그래프는 이미 실행됐다. 빠진 것이 무엇인지 알 수 없으므로 모두 다시 그린다.
     const bool failed = platform::AtomicExchange(&entry.drawFailures, 0u) != 0;
     pages.redrawAll = failed || !settings.cache;
+    pages.occlusion = settings.occlusion;
     if (auto begun = entry.pages.BeginFrame(frame, pages); !begun) {
         return begun;
     }
@@ -392,14 +393,31 @@ Result<VirtualShadowMaskTargets> RendererVirtualShadowsGpu::AddMasks(
     return AddVirtualShadowMaskPasses(frame.graph, frame.cache, frame.shaders, mask_, inputs);
 }
 
-VirtualShadowPageStats RendererVirtualShadowsGpu::StatsOf(RenderSceneId scene) const noexcept {
+const RendererVirtualShadowsGpu::SceneEntry*
+RendererVirtualShadowsGpu::Find(RenderSceneId scene) const noexcept {
     for (const UniquePtr<SceneEntry>& entry : scenes_) {
         if (entry->scene == scene) {
-            return entry->pages.Stats();
+            return entry.Get();
         }
     }
 
-    return {};
+    return nullptr;
+}
+
+VirtualShadowPageStats RendererVirtualShadowsGpu::StatsOf(RenderSceneId scene) const noexcept {
+    const SceneEntry* const entry = Find(scene);
+    return entry != nullptr ? entry->pages.Stats() : VirtualShadowPageStats{};
+}
+
+VirtualShadowHiddenStats RendererVirtualShadowsGpu::HiddenOf(RenderSceneId scene) const noexcept {
+    const SceneEntry* const entry = Find(scene);
+    if (entry == nullptr) {
+        return {};
+    }
+
+    const PolyteCullCounters& polyte = polyte_.Culling().Counters();
+    return VirtualShadowHiddenStats{polyte.hiddenInstances, polyte.hiddenNodes,
+                                    polyte.hiddenClusters, entry->meshes.HiddenItems()};
 }
 
 void RendererVirtualShadowsGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,

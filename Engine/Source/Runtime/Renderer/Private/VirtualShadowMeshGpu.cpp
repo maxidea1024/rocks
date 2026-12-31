@@ -77,6 +77,14 @@ Result<GraphBufferView> UintView(RenderGraph& graph, GraphBuffer buffer) noexcep
     return graph.CreateBufferView(buffer, desc);
 }
 
+// 가림을 보지 않을 때 셰이더의 HZB 자리를 채우는 1×1 텍스처다.
+Result<GraphTextureView> MakeNoHzb(RenderGraph& graph) noexcept {
+    auto texture =
+        post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::R32Float, "VirtualShadowNoHzb");
+    return texture ? graph.CreateTextureView(texture.Value(), graphics::TextureViewDesc{})
+                   : Result<GraphTextureView>::Failure(texture.Error());
+}
+
 } // namespace virtual_shadow_mesh_gpu
 
 uint32 VirtualShadowMeshItemLimit(const graphics::DeviceLimits& limits, uint32 slots) noexcept {
@@ -132,14 +140,19 @@ Result<void> VirtualShadowMeshGpu::Open(ShaderSet& shaders) noexcept {
 }
 
 void VirtualShadowMeshGpu::Collect(graphics::Device& device) noexcept {
+    namespace layout = virtual_shadow_layout;
     StatsBoardInfo info;
     while (board_.TryRead(device, info)) {
+        const Span<const uint32> words = board_.Words();
         uint32 wanted = 0;
-        for (const uint32 items : board_.Words()) {
-            wanted = math::Max(wanted, items);
+        uint32 hidden = 0;
+        for (usize row = 0; row < words.Size(); row += layout::VirtualShadowMeshStatWords) {
+            wanted = math::Max(wanted, words[row + layout::VirtualShadowMeshStateItems]);
+            hidden += words[row + layout::VirtualShadowMeshStateHidden];
         }
 
         wanted_ = wanted;
+        hidden_ = hidden;
         if (wanted > info.capacity) {
             bool full = false;
             capacity_ = math::Max(capacity_, GrownListCapacity(info.capacity, wanted,
@@ -174,8 +187,8 @@ Result<void> VirtualShadowMeshGpu::BeginFrame(const SceneGpuFrame& frame,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto board =
-        board_.Create(frame.graph, 1, viewCount, virtual_shadow_mesh_gpu::ClearBoardPassName);
+    auto board = board_.Create(frame.graph, virtual_shadow_layout::VirtualShadowMeshStatWords,
+                               viewCount, virtual_shadow_mesh_gpu::ClearBoardPassName);
     if (!board) {
         return Result<void>::Failure(board.Error());
     }
@@ -242,6 +255,12 @@ VirtualShadowMeshGpu::AddView(const SceneGpuFrame& frame,
                                          : instances.Error());
     }
 
+    const bool occlusion = !inputs.pages->hzb.IsNull();
+    auto hzb = occlusion ? Result<GraphTextureView>::Success(inputs.pages->hzb) : MakeNoHzb(graph);
+    if (!hzb) {
+        return Out::Failure(hzb.Error());
+    }
+
     auto countsView = UintView(graph, counts.Value());
     auto instancesView = UintView(graph, instances.Value());
     if (parameters == nullptr || !countsView || !instancesView) {
@@ -257,6 +276,7 @@ VirtualShadowMeshGpu::AddView(const SceneGpuFrame& frame,
     parameters->virtualShadowMaps.view = inputs.pages->maps;
     parameters->virtualShadowFlags.view = views.Read(inputs.pages->flags);
     parameters->virtualShadowTable.view = views.Read(inputs.pages->table);
+    parameters->virtualShadowHzb.view = hzb.Value();
     parameters->virtualShadowRecords.view = views.Write(inputs.pages->records);
     parameters->virtualShadowMeshState.view = views.Write(state.Value());
     parameters->virtualShadowMeshItems.view = views.Write(items.Value());
@@ -286,7 +306,8 @@ VirtualShadowMeshGpu::AddView(const SceneGpuFrame& frame,
     SplitDoubleFloat(inputs.camera, high, low);
     constants.virtualShadowMeshCameraHigh =
         shader::ShaderFloat4{high.x, high.y, high.z, static_cast<float>(views_)};
-    constants.virtualShadowMeshCameraLow = shader::ShaderFloat4{low.x, low.y, low.z, 0.0f};
+    constants.virtualShadowMeshCameraLow =
+        shader::ShaderFloat4{low.x, low.y, low.z, occlusion ? 1.0f : 0.0f};
     const auto dispatch = [&](const PostShaderPass& pass, TraceScopeName& name,
                               ComputeGroupCount groups,
                               const engine_compute::IndirectGroups& indirect = {}) noexcept {
