@@ -16,7 +16,8 @@ inline constexpr uint32 NoVertex = MeshNoIndex;
 
 // 축소기 입력을 만드는 방법이다. span은 BuildWorkMesh가 끝날 때까지만 쓴다.
 struct WorkOptions {
-    // 축마다 이 거리 안에 있는 정점의 위치를 먼저 합친다. 0이면 위치가 같은 것만 본다.
+    // 축마다 이 거리 안에 있는 정점의 위치를 먼저 합친다. 같은 점으로 보는 거리
+    // (MeshPointsSameThreshold)보다 작으면 그 거리를 쓴다.
     float weldingThreshold = 0.0f;
     // 섹션마다 하나다. 0이 아니면 그 섹션의 삼각형을 뺀다. 비어 있으면 모두 쓴다.
     Span<const uint8> droppedSections{};
