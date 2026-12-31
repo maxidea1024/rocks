@@ -1,3 +1,4 @@
+#include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "SparseVolumeRuntimeTestSupport.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -597,6 +598,35 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheRefreshFailure) {
     Array<AssetId> changed(rig.allocator);
     CHECK(rig.cache->PublishNext(changed) == 1 && rig.cache->RetiredCount() == 1);
     CHECK(rig.InfoOf(StreamingSvt).desc->fallbackA.x == 0.125f);
+}
+
+// 준비가 실패하면 캐시는 원인을 되풀이하지 않는다. 읽기가 실패하면 새 판의 Error를 남긴다
+// (AssetSystem 22.11절).
+TEST(WorldIntegration_SparseVolumeTextureRenderCacheDoesNotRepeatReportedFailures) {
+    for (const bool isPrepareFailure : {false, true}) {
+        texture_cache_test::LogErrorCapture logs("WorldIntegration.Textures");
+        REQUIRE(logs.started);
+        SvtCacheRig version;
+        REQUIRE(version.ready && version.AddSvt(ChangedSvt()));
+        SvtCacheRig rig;
+        REQUIRE(StartReady(rig));
+        const SparseVolumeTextureRenderInfo old = rig.InfoOf(StreamingSvt);
+        REQUIRE(rig.Save(version, {StreamingSvt}));
+        if (isPrepareFailure) {
+            rig.preparer.broken = FixedId(StreamingSvt);
+        } else {
+            TestPackageIo::File* file = rig.io.FindFile(version.paths[0].View());
+            REQUIRE(file != nullptr);
+            file->completeError = ErrorCode::IoError;
+        }
+
+        CHECK(rig.cache->Update() == 0 && rig.cache->NextCount() == 1);
+        REQUIRE(rig.RunFrame());
+        CHECK(rig.cache->NextCount() == 0);
+        CHECK(rig.InfoOf(StreamingSvt).desc == old.desc);
+        CHECK(logs.Errors() == (isPrepareFailure ? 0u : 1u) && logs.Warnings() == 0);
+        REQUIRE(rig.cache->Release(FixedId(StreamingSvt)));
+    }
 }
 
 // 새 판을 준비하는 동안의 Release·Shutdown은 두 판을 모두 놓는다.

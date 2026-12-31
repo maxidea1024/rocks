@@ -1557,6 +1557,36 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshFailure) {
     rig.ReleaseRetired();
 }
 
+// 준비가 실패하면(번역되지 않는 머티리얼) 원인은 이미 남아 있으므로 캐시는 Error도 Warning도 남기지
+// 않는다. 지금 판은 남고 실패 표시도 같다. 읽기가 실패하면 캐시가 새 판의 Error를 남긴다
+// (AssetSystem 22.11절).
+TEST(WorldIntegration_MaterialRenderCacheDoesNotRepeatReportedFailures) {
+    for (const bool isPrepareFailure : {false, true}) {
+        texture_cache_test::LogErrorCapture logs("WorldIntegration.Materials");
+        REQUIRE(logs.started);
+        MaterialCacheRig version;
+        REQUIRE(CookProfiles(version, {ProfileB, ProfileB}));
+        MaterialCacheRig rig;
+        REQUIRE(StartProfiles(rig));
+        const MaterialRenderInfo old = rig.InfoOf(RootMaterial);
+        REQUIRE(rig.Save(version, {RootMaterial}));
+        if (isPrepareFailure) {
+            rig.preparer.broken = FixedId(RootMaterial);
+        } else {
+            TestPackageIo::File* file = rig.io.FindFile(version.paths[2].View());
+            REQUIRE(file != nullptr);
+            file->completeError = ErrorCode::IoError;
+        }
+
+        CHECK(rig.materials->Update() == 0 && rig.materials->NextCount() == 1);
+        REQUIRE(rig.RunFrame());
+        CHECK(rig.materials->NextCount() == 0);
+        CHECK(rig.InfoOf(RootMaterial).desc == old.desc && rig.InfoOf(RootMaterial).refreshFailed);
+        CHECK(logs.Errors() == (isPrepareFailure ? 0u : 1u) && logs.Warnings() == 0);
+        rig.ReleaseRetired();
+    }
+}
+
 // 첫 로드가 Failed인 머티리얼은 고쳐 저장하면 살아난다. 준비하는 동안 또 저장하면 마지막 판만
 // 보인다.
 TEST(WorldIntegration_MaterialRenderCacheRefreshRecovers) {
