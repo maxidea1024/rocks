@@ -215,6 +215,18 @@ Result<void> PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool d
                 out.Clear();
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
+        } else if (slot.kind == PlumeRendererKind::Mesh) {
+            // Mesh는 메시·머티리얼 User 객체를 tick 직후 읽는다(10.21.5절 — 바뀌면 다시 푼다).
+            const usize objects = data.meshRenderers[slot.index].userObjects.Count();
+            PlumeMeshRendererState& mesh = state.mesh;
+            if (!mesh.userIndices.TryResize(objects) || !mesh.userValues.TryResize(objects)) {
+                out.Clear();
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            for (int32& index : mesh.userIndices) {
+                index = -1;
+            }
         }
 
         state.material.slot = group;
@@ -252,8 +264,8 @@ void PlumeReadRendererStates(const PlumeSystemRuntimeData& data,
                              state.usersVersion != users.LayoutVersion();
         // Ribbon은 enabled와 머티리얼 binding만 읽는다(UE 리본 layout은 parameter store를 읽지
         // 않는다 — 10.21.2절, 머티리얼 binding은 모든 렌더러가 읽는다 — UE
-        // ProcessMaterialParameterBindings). Mesh의 속성·User 객체 리더는 PU7e4, Light 리더는
-        // PU7e6이 읽는다.
+        // ProcessMaterialParameterBindings). Mesh는 enabled와 메시·머티리얼 User 객체(10.21.5절 —
+        // 속성 리더는 PU7e4c), Light 리더는 PU7e6이 읽는다.
         switch (state.kind) {
         case PlumeRendererKind::Sprite: {
             const PlumeRuntimeSpriteRenderer& sprite = data.spriteRenderers[state.index];
@@ -279,9 +291,15 @@ void PlumeReadRendererStates(const PlumeSystemRuntimeData& data,
             const PlumeRuntimeMeshRenderer& mesh = data.meshRenderers[state.index];
             if (resolve) {
                 ResolveEnabledUser(mesh.enabled, users, state);
+                mesh.userObjects.ResolveUsers(users, state.mesh.userIndices.View());
             }
 
             ReadEnabledValue(mesh.enabled, instance, at, state);
+            for (usize element = 0; element < state.mesh.userValues.Size(); ++element) {
+                state.mesh.userValues[element] =
+                    mesh.userObjects.ReadValue(&users, state.mesh.userIndices.View(), element);
+            }
+
             break;
         }
         case PlumeRendererKind::Light:

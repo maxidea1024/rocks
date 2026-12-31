@@ -7,6 +7,7 @@
 namespace rocks {
 
 class AssetLease;
+class PlumeMeshRenderInfoLookup;
 
 // 장면 표현이 렌더러의 머티리얼·텍스처 객체 handle을 렌더 장면이 받는 에셋 id로 바꾸는 길이다
 // (Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.6절 "PU6c4 구현 모양"). 기본
@@ -40,6 +41,9 @@ public:
     // 사용 예:
     //   auto lease = lookup.AcquireMeshLease(lookup.MeshAsset(entry.mesh));
     virtual Result<AssetLease> AcquireMeshLease(AssetId asset) const noexcept = 0;
+    // 메시 목록 풀이(PlumeResolveMeshEntries)가 쓰는 메시 정보 찾기다(같은 주입 자리 — 10.21.5절).
+    // 돌려준 참조는 이 객체만큼 산다.
+    virtual const PlumeMeshRenderInfoLookup& MeshInfo() const noexcept = 0;
 };
 
 } // namespace rocks

@@ -190,6 +190,17 @@ public:
         return false;
     }
 
+    // 표에 있는 handle이 살아 있는 메시다(장면 시험이 쓴다).
+    bool IsLiveMesh(ObjectHandle mesh) const noexcept override {
+        for (const FakeMesh& entry : meshes_) {
+            if (!mesh.IsNull() && entry.mesh == mesh) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     ObjectHandle failing{};
     mutable int32 calls = 0;
 

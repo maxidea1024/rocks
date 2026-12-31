@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <EnginePlume/PlumeRendererKind.h>
 #include <Plume/PlumeRendererParameterValue.h>
+#include <PlumeRender/PlumeMeshRendererState.h>
 #include <PlumeRender/PlumeRendererMaterialState.h>
 #include <PlumeRender/PlumeRibbonRendererState.h>
 #include <PlumeRender/PlumeSpriteRendererState.h>
@@ -15,7 +16,7 @@ namespace rocks {
 // 10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4·10.18.5절, 10.21-Pu7eRenderConnection.ko.md
 // 10.21.2절). 실행 설정이 바뀌면 다시 만든다. 상태 목록 차례는 실행 설정 rendererDrawOrder다.
 // - kind·index: 렌더러 종류와 그 종류 실행 설정 목록(spriteRenderers 등) 안 번호.
-// - sprite·ribbon: Sprite·Ribbon 종류별 값(kind가 그 종류일 때만 뜻이 있다).
+// - sprite·ribbon·mesh: Sprite·Ribbon·Mesh 종류별 값(kind가 그 종류일 때만 뜻이 있다).
 // - values·userIndices: tick 직후 읽은 입자가 아닌 binding 값과 그 User 번호(리더 차례 — Sprite만
 //   읽는다, Ribbon은 입자가 아닌 binding이 없다),
 //   usersVersion·usersInstance는 User 번호를 푼 저장소 판과 인스턴스 표지(TickSerial() >> 32 —
@@ -33,13 +34,15 @@ namespace rocks {
 // 수명: EffectSceneProxy가 가진다. 스레드: 게임 lane 전용이다.
 struct PlumeRendererState {
     explicit PlumeRendererState(Allocator& allocator) noexcept
-        : ribbon(allocator), values(allocator), userIndices(allocator), material(allocator) {
+        : ribbon(allocator), mesh(allocator), values(allocator), userIndices(allocator),
+          material(allocator) {
     }
 
     PlumeRendererKind kind = PlumeRendererKind::Sprite;
     uint32 index = 0;
     PlumeSpriteRendererState sprite;
     PlumeRibbonRendererState ribbon;
+    PlumeMeshRendererState mesh;
     Array<PlumeRendererParameterValue> values;
     Array<int32> userIndices;
     uint32 usersVersion = 0;

@@ -120,4 +120,17 @@ bool PlumeRegistryMeshRenderInfoLookup::IsMaterial(ObjectHandle object) const no
     return static_cast<bool>(borrowed.Value().Get());
 }
 
+bool PlumeRegistryMeshRenderInfoLookup::IsLiveMesh(ObjectHandle mesh) const noexcept {
+    if (mesh.IsNull()) {
+        return false;
+    }
+
+    auto borrowed = registry_.Resolve<StaticMesh>(registry_.OwnerAccess(), mesh);
+    if (!borrowed) {
+        return false;
+    }
+
+    return static_cast<bool>(borrowed.Value().Get());
+}
+
 } // namespace rocks

@@ -786,7 +786,7 @@ TEST(EnginePlume_RuntimeDataMeshSettings) {
 
 // Registry 메시 그리기 정보 찾기: null·StaticMesh 아님은 NotFound, LOD 없음은 NoRenderData, 있으면
 // LOD 수·minLod·섹션이 쓰는 슬롯(슬롯 밖 번호는 빈 머티리얼)·LOD마다 화면 크기(10.21.5절)다.
-// IsMaterial은 머티리얼만 참이다.
+// IsMaterial은 머티리얼만, IsLiveMesh는 정적 메시만 참이다.
 TEST(EnginePlume_RegistryMeshRenderInfoLookup) {
     MeshRendererScene scene;
     REQUIRE(scene.ready);
@@ -853,6 +853,9 @@ TEST(EnginePlume_RegistryMeshRenderInfoLookup) {
 
     CHECK(lookup.IsMaterial(material));
     CHECK(!lookup.IsMaterial(scene.mesh));
+    CHECK(lookup.IsLiveMesh(scene.mesh));
+    CHECK(!lookup.IsLiveMesh(material));
+    CHECK(!lookup.IsLiveMesh(ObjectHandle{}));
     CHECK(!lookup.IsMaterial(ObjectHandle{}));
 }
 

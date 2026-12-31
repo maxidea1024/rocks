@@ -2,6 +2,8 @@
 
 #include <PlumeRender/PlumeRenderAssetLookup.h>
 
+#include "PlumeRegistryAssetMeshInfo.h"
+
 namespace rocks {
 
 class World;
@@ -14,16 +16,20 @@ class World;
 // 수명: World보다 짧게 산다(PlumeSceneSubsystem이 가진다). 스레드: World 게임 스레드 전용이다.
 class PlumeRegistryAssetLookup final : public PlumeRenderAssetLookup {
 public:
-    explicit PlumeRegistryAssetLookup(World& world) noexcept : world_(world) {
+    explicit PlumeRegistryAssetLookup(World& world) noexcept : world_(world), meshInfo_(world) {
     }
 
     AssetId MaterialAsset(ObjectHandle object) const noexcept override;
     AssetId TextureAsset(ObjectHandle object) const noexcept override;
     AssetId MeshAsset(ObjectHandle object) const noexcept override;
     Result<AssetLease> AcquireMeshLease(AssetId asset) const noexcept override;
+    const PlumeMeshRenderInfoLookup& MeshInfo() const noexcept override {
+        return meshInfo_;
+    }
 
 private:
     World& world_;
+    PlumeRegistryAssetMeshInfo meshInfo_;
 };
 
 } // namespace rocks

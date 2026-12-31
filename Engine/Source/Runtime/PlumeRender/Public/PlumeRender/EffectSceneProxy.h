@@ -8,6 +8,7 @@
 #include <Object/ObjectHandle.h>
 #include <PlumeRender/PlumeRendererState.h>
 #include <PlumeRender/PlumeResourceGroupRange.h>
+#include <PlumeRender/PlumeSentMeshKey.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -23,7 +24,7 @@ struct PlumeSystemRuntimeData;
 struct EffectSceneProxy {
     explicit EffectSceneProxy(Allocator& allocator) noexcept
         : renderers(allocator), sentMaterials(allocator), sentTextures(allocator),
-          sentGroups(allocator) {
+          sentMeshes(allocator), sentGroups(allocator) {
     }
 
     // 효과 컴포넌트다(키 — 한 컴포넌트에 표현 하나).
@@ -44,13 +45,16 @@ struct EffectSceneProxy {
     // 다르면(다시 만든 인스턴스가 아직 알림을 받지 않음) 옛 값이라 묶음을 내지 않는다.
     uint64 readTickSerial = 0;
     // 마지막에 받아들여진 행 자원 묶음의 사본이다(10.21.3절 — 다를 때만 SetParticleResources를 다시
-    // 부른다. Mesh 원소·슬롯 대응을 다시 푸는 일은 PU7e4). sentGroups는 렌더러 상태마다 묶음이
-    // 평평한 두 목록에서 차지하는 범위다. 셋 다 비었으면 보낸 적 없음이다.
+    // 부른다). sentGroups는 렌더러 상태마다 묶음이 평평한 세 목록에서 차지하는 범위다(메시 칸은
+    // 비교 키 — 10.21.5절). 모두 비었으면 보낸 적 없음이다.
     Array<SceneMaterialRef> sentMaterials;
     Array<AssetId> sentTextures;
+    Array<PlumeSentMeshKey> sentMeshes;
     Array<PlumeResourceGroupRange> sentGroups;
     // 행 자원 모으기·보내기 실패를 알렸는가(성공하면 내린다 — 실패가 이어지는 동안 경고 한 줄).
     bool resourcesWarned = false;
+    // Mesh 렌더러 메시 목록 풀이 실패를 알렸는가(성공하면 내린다).
+    bool meshEntriesWarned = false;
 };
 
 } // namespace rocks

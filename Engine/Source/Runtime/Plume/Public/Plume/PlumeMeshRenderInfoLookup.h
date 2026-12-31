@@ -29,6 +29,11 @@ public:
 
     // object가 살아 있는 MaterialBase 파생 객체인가(빈 handle은 거짓).
     virtual bool IsMaterial(ObjectHandle object) const noexcept = 0;
+
+    // mesh가 살아 있는 정적 메시 객체인가(빈 handle은 거짓). 장면이 앞 풀이의 메시가 사라졌는지
+    // 볼 때 쓴다(다시 저장한 메시는 옛 handle이 죽는다
+    // — 10.21-Pu7eRenderConnection.ko.md 10.21.5절).
+    virtual bool IsLiveMesh(ObjectHandle mesh) const noexcept = 0;
 };
 
 } // namespace rocks

@@ -28,11 +28,12 @@ struct PlumeSystemRuntimeData;
 // tick 직후 읽은 값으로 렌더러 상태마다 머티리얼·텍스처 에셋을 풀고 행 자원 묶음을 채운다(10.21.3절
 // — 묶음 번호 = 렌더러 상태 번호 = PlumeRendererMaterialState::slot). groups는 상태마다 묶음 하나가
 // materials·textures에서 차지하는 범위다(Sprite·Ribbon 묶음은 머티리얼 하나와 텍스처 항목 칸,
-// Mesh는 PU7e4 전까지·Light는 빈 묶음). 항목마다 textureAssets에 푼 텍스처를 둔다(덮어쓰기는 칸
-// 번호가 아니라 이 에셋으로 장면 묶음에서 찾는다 — 값이 없으면 null). 머티리얼은 User 값이
-// 머티리얼이면 그것, 아니면 렌더러 material이다. 공간이 어긋난 User 값·머티리얼이나 텍스처로 풀지
-// 못한 객체는 렌더러(텍스처는 항목)마다 종류별 Warning 한 번이다(그 값은 쓰지 않는다). system은
-// 경고에 쓰는 시스템 이름이다. 앞 내용을 지운다. 오류: OutOfMemory.
+// Mesh·Light는 빈 범위 — Mesh 칸은 이어서 PlumeCollectMeshResources가 채운다). 항목마다
+// textureAssets에 푼 텍스처를 둔다(덮어쓰기는 칸 번호가 아니라 이 에셋으로 장면 묶음에서 찾는다 —
+// 값이 없으면 null). 머티리얼은 User 값이 머티리얼이면 그것, 아니면 렌더러 material이다. 공간이
+// 어긋난 User 값·머티리얼이나 텍스처로 풀지 못한 객체는 렌더러(텍스처는 항목)마다 종류별 Warning 한
+// 번이다(그 값은 쓰지 않는다). system은 경고에 쓰는 시스템 이름이다. 앞 내용을 지운다. 오류:
+// OutOfMemory.
 Result<void> PlumeCollectRendererMaterialResources(
     const PlumeSystemRuntimeData& data, const PlumeRenderAssetLookup& lookup, StringView system,
     Span<PlumeRendererState> states, Array<SceneMaterialRef>& materials, Array<AssetId>& textures,

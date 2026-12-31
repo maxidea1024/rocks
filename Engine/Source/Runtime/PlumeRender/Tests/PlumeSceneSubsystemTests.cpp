@@ -5,6 +5,8 @@
 #include <AssetRuntime/AssetManager.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/Shapes.h>
+#include <Plume/PlumeMeshRenderInfo.h>
+#include <Plume/PlumeMeshRenderInfoLookup.h>
 #include <TestSupport/Test.h>
 
 // Plume 장면 표현 시험이다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4절·
@@ -350,6 +352,15 @@ TEST(PlumeRender_RegistryAssetLookupWithoutManager) {
     auto lease = lookup.AcquireMeshLease(AssetId{Guid{0x504c4d4553480000ull, 1}});
     REQUIRE(lease);
     CHECK(!lease.Value().IsValid());
+    // 메시 정보 찾기도 매니저가 없으면 모든 메시가 NotFound다.
+    PlumeMeshRenderInfo info(TestAllocator());
+    info.lodCount = 3;
+    auto found = lookup.MeshInfo().Find(component, info);
+    REQUIRE(found);
+    CHECK(found.Value() == PlumeMeshRenderInfoStatus::NotFound);
+    CHECK(info.lodCount == 0);
+    CHECK(!lookup.MeshInfo().IsLiveMesh(component));
+    CHECK(!lookup.MeshInfo().IsMaterial(component));
 }
 
 } // namespace plume_scene_subsystem_tests_file

@@ -17,8 +17,10 @@
 #include <PlumeRender/PlumeRenderAssetLookup.h>
 #include <PlumeRender/PlumeResourceGroupRange.h>
 #include <PlumeRender/PlumeRuntimeDataWarnings.h>
+#include <PlumeRender/PlumeSentMeshKey.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/ParticleMeshKey.h>
 #include <WorldIntegration/Rendering/ParticleResourceGroup.h>
 #include <WorldIntegration/Rendering/RenderParticleSource.h>
 
@@ -26,6 +28,7 @@ namespace rocks {
 
 class EffectComponent;
 class PlumeParticleFrameBuilder;
+struct PlumeMeshLeaseScratch;
 class PlumeWorldSubsystem;
 class RenderSceneSubsystem;
 
@@ -41,10 +44,12 @@ class RenderSceneSubsystem;
 // - tick한 효과만 본다: tick 알림(OnEffectTicked)마다 인스턴스 tick 번호(TickSerial)가 지난번과
 //   다르면 렌더러 값을 읽고(binding·enabled·보이기 tag — 그 tick 번호를 기억) EffectComponent::
 //   UpdateSceneBounds를 부른다(참이면 SceneBounds를 행 경계로 보낸다).
-// - 값을 읽은 뒤 렌더러마다 머티리얼(User binding 값이 머티리얼이면 그것, 아니면 렌더러 material)과
-//   덮어쓰기 텍스처를 에셋 id로 풀어(PlumeRenderAssetLookup) 렌더러 상태마다 행 자원 묶음을 만들고,
-//   마지막으로 받아들여진 묶음과 다를 때만 SetParticleResources로 보낸다(10.18.6·10.21.3절 — 실패는
-//   Warning, 앞 묶음이 남는다).
+// - 값을 읽은 뒤 Mesh 렌더러의 메시 목록을 필요할 때만 다시 풀고(10.21.5절), 렌더러마다
+//   머티리얼(User binding 값이 머티리얼이면 그것, 아니면 렌더러 material)과 덮어쓰기 텍스처, Mesh는
+//   원소마다 섹션 머티리얼과 메시 LOD를 에셋 id로 풀어(PlumeRenderAssetLookup) 렌더러 상태마다 행
+//   자원 묶음을 만들고, 마지막으로 받아들여진 묶음과 다를 때만 SetParticleResources로 보낸다
+//   (10.18.6·10.21.3절 — 실패는 Warning, 앞 묶음이 남는다). 보내기 전 바뀐 Mesh 묶음마다 장면의
+//   묶음 상태로 앞 목록을 정한다(10.21.5절 앞 목록 규칙).
 // - BuildParticles는 행이 실린 효과마다 Sprite·Ribbon 묶음을 낸다(10.18.5·10.21.4절). Ribbon 정점
 //   자료는 건너뛰기보다 먼저, 읽은 tick 번호가 바뀌었을 때만 다시 만든다(null 행은 만들지 않는다).
 //   실효 그리기가 거짓이거나, 인스턴스가 없거나 다른 실행 설정으로 돌거나, 지금 인스턴스 값을 아직
@@ -147,8 +152,14 @@ private:
     void UpdateTickedProxy(EffectSceneProxy& proxy) noexcept;
     // 실행 설정이 바뀌었으면 렌더러 상태를 다시 만들고 tick 직후 값을 읽는다.
     void ReadRendererValues(EffectSceneProxy& proxy, const EffectComponent& effect) noexcept;
-    // 렌더러 상태의 머티리얼·텍스처를 풀어 행 자원 묶음이 바뀌었으면 보낸다(10.18.6·10.21.3절).
+    // 렌더러 상태의 머티리얼·텍스처·메시를 풀어 행 자원 묶음이 바뀌었으면 보낸다(10.18.6·10.21.3·
+    // 10.21.5절). 잡은 메시 lease는 돌아가기 전에 놓는다.
     void SendRendererResources(EffectSceneProxy& proxy, StringView system) noexcept;
+    void SendRendererResourcesLeased(EffectSceneProxy& proxy, StringView system) noexcept;
+    // 받아들여진 묶음을 표현에 적고 Mesh 상태의 보낸 목록·앞 목록을 돌린다(rotations는 보내기 전
+    // 정한 상태마다의 앞 목록 처리 — 내용이 같았으면 빈다). 기록이 실패하면 기록을 비워 다음
+    // tick에 다시 보낸다.
+    void RecordSentResources(EffectSceneProxy& proxy, StringView system, bool sent) noexcept;
     // 표현이 새로 쓰기 시작한 실행 설정의 경고 표지를 찾거나 더하고, 실행 설정마다 한 번 낼
     // 경고(아직 그리지 않는 종류)를 낸다(10.21.2절). 표지를 더하지 못하면(할당 실패) 경고는 내고
     // 기억하지 않는다.
@@ -170,9 +181,14 @@ private:
     const PlumeRenderAssetLookup* lookup_ = nullptr;
     UniquePtr<PlumeRenderAssetLookup> registryLookup_;
     // 행 자원 묶음을 모으는 작업 칸이다(효과마다 다시 쓴다 — groupScratch_는 rangeScratch_ 범위로
-    // 두 목록을 나눈 장면 묶음).
+    // 세 목록을 나눈 장면 묶음, meshKeyScratch_는 meshScratch_의 비교 키, leaseScratch_는 보내는
+    // 동안만 쥐는 메시 lease, rotationScratch_는 상태마다 앞 목록 처리).
     Array<SceneMaterialRef> materialScratch_;
     Array<AssetId> textureScratch_;
+    Array<ParticleMeshKey> meshScratch_;
+    Array<PlumeSentMeshKey> meshKeyScratch_;
+    UniquePtr<PlumeMeshLeaseScratch> leaseScratch_;
+    Array<uint8> rotationScratch_;
     Array<PlumeResourceGroupRange> rangeScratch_;
     Array<ParticleResourceGroup> groupScratch_;
     // 표현이 쓰는 실행 설정마다 한 번 낼 경고의 표지다(10.21.2·10.21.5절).

@@ -16,6 +16,8 @@
 #include <Plume/PlumeMaterialAttributeBinding.h>
 #include <Plume/PlumeMaterialScalarParameter.h>
 #include <Plume/PlumeMaterialStaticBoolParameter.h>
+#include <Plume/PlumeMeshRenderInfo.h>
+#include <Plume/PlumeMeshRenderInfoLookup.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeRender/PlumeRenderAssetLookup.h>
 #include <RenderData/RenderMaterialDesc.h>
@@ -75,6 +77,23 @@ constexpr const char* StaticBoolWarning =
     "Plume {Kind} renderer {Renderer} has {Count} static bool material parameters; they need a "
     "cooked material instance and are not applied yet";
 
+// 메시가 하나도 없는 메시 정보 찾기다(Sprite 시험).
+struct NoMeshInfo final : PlumeMeshRenderInfoLookup {
+    Result<PlumeMeshRenderInfoStatus> Find(ObjectHandle,
+                                           PlumeMeshRenderInfo& out) const noexcept override {
+        out.Clear();
+        return Result<PlumeMeshRenderInfoStatus>::Success(PlumeMeshRenderInfoStatus::NotFound);
+    }
+
+    bool IsMaterial(ObjectHandle) const noexcept override {
+        return false;
+    }
+
+    bool IsLiveMesh(ObjectHandle) const noexcept override {
+        return false;
+    }
+};
+
 // 시험 객체 handle을 에셋 id로 바꾼다.
 struct SpriteMaterialLookup final : PlumeRenderAssetLookup {
     AssetId MaterialAsset(ObjectHandle object) const noexcept override {
@@ -97,6 +116,12 @@ struct SpriteMaterialLookup final : PlumeRenderAssetLookup {
     Result<AssetLease> AcquireMeshLease(AssetId) const noexcept override {
         return Result<AssetLease>::Success(AssetLease());
     }
+
+    const PlumeMeshRenderInfoLookup& MeshInfo() const noexcept override {
+        return meshInfo;
+    }
+
+    NoMeshInfo meshInfo;
 };
 
 // 머티리얼 렌더 정보의 desc다(매개변수 표와 첫 artifact — blend·텍스처 slot).

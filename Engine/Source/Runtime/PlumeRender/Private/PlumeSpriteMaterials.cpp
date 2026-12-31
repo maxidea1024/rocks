@@ -275,7 +275,7 @@ Result<void> PlumeCollectRendererMaterialResources(
 
     for (PlumeRendererState& state : states) {
         // 묶음은 렌더러 상태마다 하나다(묶음 번호 = 상태 번호). Sprite·Ribbon이 머티리얼 하나와
-        // 텍스처를 담는다(Mesh는 PU7e4, Light 묶음은 빈다).
+        // 텍스처를 담는다(Mesh 칸은 PlumeCollectMeshResources, Light 묶음은 빈다).
         (void)groups.TryPushBack(PlumeResourceGroupRange{});
         PlumeResourceGroupRange& group = groups.Last();
         group.materialBegin = static_cast<uint32>(materials.Size());
