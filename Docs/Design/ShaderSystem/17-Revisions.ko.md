@@ -174,3 +174,4 @@
 - 개정 113(2026-12-29): 5.2절 — 스트리밍 텍스처의 명시 LOD helper를 구현했다(TextureStreaming 5.8.1절). helper를 쓸 수 없는 읽기는 워커가 아니라 머티리얼 번역이 찾는다. mip을 바꾸는 식의 공용 헤더 `TextureResidentMip.h`를 `Engine/Shaders/Shared`에 더했다.
 - 개정 114(2026-12-29): 16.6절 SSD107 — 쿠킹의 셰이더 라이브러리 단계가 job·적중 수와 단계별 시간을 로그 한 줄로 남긴다.
 - 개정 115(2026-12-31): 7.2절 4항·12.1절 — `METAL_SM5`의 `storageBuffers`를 4에서 16으로, `storageImages`를 4에서 8로 올렸다(`VULKAN_SM5`와 같다). 엔진 compute가 구조화 버퍼를 여덟, storage image를 일곱까지 써서 Mac에서 셰이더 라이브러리 전체가 형식 검사에 실패했다. Metal은 이 종류마다 따로 정한 한도가 없고 buffer 인덱스 31개를 나눠 쓰므로, 실제 한도는 인덱스 배정(`AssignMetalBindingIndices`)이 본다. 장치 값(`MetalDevice::QueryCaps`)도 같이 올렸다. `METAL_IOS`·`METAL_IOS_SIM`은 Mobile 등급이라 4 그대로다.
+- 개정 118(2026-12-31): 8절 2항·9절 — 도구 표에 넣는 기준을 출처가 아니라 role로 정했다: `runtime`이나 `tool` 파일이 있는 binary 라이브러리만 셰이더 도구다. 전에는 `download` 출처만 빼서, 우리가 빌드한 재배포 라이브러리 CEF가 도구 표에 들어갔다. 도구 표 해시는 메인 프로세스와 워커의 대조에만 쓰고 job 키에는 형식이 쓰는 도구만 들어가므로, 키와 쿠킹 결과는 바뀌지 않는다. 개정 116과 117은 다른 커밋의 것이다(16.7절).

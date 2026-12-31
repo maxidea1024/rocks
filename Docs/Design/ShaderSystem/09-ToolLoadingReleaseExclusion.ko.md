@@ -13,7 +13,8 @@ UE 5.8의 방식은 다음과 같다.
 Rocks는 P10 동적 라이브러리 API로 **모든 도구를 절대 경로에서 연다.** UE가 DXC·FXC에 쓰는 방식을 SPIRV-Cross·SPIRV-Tools에도 넓힌 것이며, 빌드는 도구를 링크하거나 실행 파일 옆에 복사하지 않는다.
 
 - **쓰는 곳.** 도구를 여는 것은 `Programs/ShaderCompileWorker`와 그 안의 `Developer/ShaderFormat*`뿐이다. 메인 프로세스(`Developer/ShaderCompiler`)와 Runtime·게임 모듈은 도구를 열지 않는다.
-- **도구 표.** 빌드가 Engine 루트 manifest의 `kind: binary` 항목에서 도구 표(이름·호스트별 파일 이름·SHA-256)를 생성 코드로 만든다(B7 `<out>/BuildInfo`와 같은 생성 방식). 표는 메타데이터만 가진 별도 생성 모듈(`Developer/ShaderToolTable`)이며 파일을 열지 않는다. 메인 프로세스(`Developer/ShaderCompiler`)는 이 표로 job 키를 계산하고(10절 3항), 워커는 이 표와 저장소 경로로 도구를 연다. 두 실행 파일이 같은 manifest에서 만든 표를 가지므로 키와 실제 도구가 어긋나지 않는다.
+- **도구 표.** 빌드가 Engine 루트의 `kind: binary` manifest 가운데 셰이더 도구에서 도구 표(이름·호스트별 파일 이름·SHA-256)를 생성 코드로 만든다(B7 `<out>/BuildInfo`와 같은 생성 방식). 표는 메타데이터만 가진 별도 생성 모듈(`Developer/ShaderToolTable`)이며 파일을 열지 않는다. 메인 프로세스(`Developer/ShaderCompiler`)는 이 표로 job 키를 계산하고(10절 3항), 워커는 이 표와 저장소 경로로 도구를 연다. 두 실행 파일이 같은 manifest에서 만든 표를 가지므로 키와 실제 도구가 어긋나지 않는다.
+  - **셰이더 도구의 기준(개정 118).** 어느 호스트에든 `runtime`이나 `tool` role의 파일이 있는 binary 라이브러리다(8절 2항). 출처(`build`, `sdk`, `system`, `download`)로 가리지 않는다. 이 호스트에 파일이 없는 도구도 표에 남고 파일 목록만 빈다. 도구 표 생성과 정책 `shader-tool-binary-load`가 같은 판정(`ThirdPartyManifest.IsShaderTool`)을 쓴다. 지금은 D3DCompiler, DirectXShaderCompiler, MetalToolchain, SpirvCross, SpirvTools 다섯이고, 도구 시험 `Policy.RepositoryShaderToolTable`이 이 목록을 확인한다.
 - **열기.** 워커는 저장소의 파일 SHA-256을 도구 표와 대조한 뒤 연다. 다르거나 없으면 bootstrap을 안내하는 오류로 job을 실패시킨다. `status: system`인 Apple 도구는 예외다: 도구 표에 SHA 없이 최소 버전만 있고, 공유 라이브러리로 열지 않고 P1 `RunProcess`로 실행하며, 지문은 도구 조회로 잰다(11절 3항).
 - **API.** DXC `DxcCreateInstance`, FXC `D3DCompile`·`D3DReflect`, SPIRV-Cross `spvc_*`, SPIRV-Tools `spv*`를 함수 표로 얻는다.
 - **정책 검사.**
