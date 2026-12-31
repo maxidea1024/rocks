@@ -1,0 +1,27 @@
+{
+  "formatVersion": 2,
+  "exporter": {
+    "plugin": "RocksExport",
+    "pluginVersion": "1.0.0",
+    "engineVersion": "5.8.4",
+    "engineCommit": "58902052"
+  },
+  "projectSettings": {
+    "substrate": false,
+    "retainJpegFormat": true
+  },
+  "createdUtc": "2026-11-22T04:50:44Z",
+  "assets": [
+    {
+      "objectPath": "/Engine/BasicShapes/Cube.Cube",
+      "class": "StaticMesh",
+      "file": "assets/Engine/BasicShapes/Cube.json"
+    },
+    {
+      "objectPath": "/Engine/BasicShapes/Plane.Plane",
+      "class": "StaticMesh",
+      "file": "assets/Engine/BasicShapes/Plane.json"
+    }
+  ],
+  "redirects": []
+}
