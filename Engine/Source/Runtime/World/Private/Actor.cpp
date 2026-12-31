@@ -324,6 +324,17 @@ void Actor::SetTemporarilyHiddenInEditor(bool hidden) noexcept {
         world_->ApplyActorVisibility(Handle());
     }
 }
+
+void Actor::SetListedInOutliner(bool listed) noexcept {
+    if (listedInOutliner_ == listed) {
+        return;
+    }
+
+    listedInOutliner_ = listed;
+    if (world_ != nullptr) {
+        ++world_->outlinerListRevision_;
+    }
+}
 #endif
 
 Result<void> Actor::SetActorEnableCollision(bool enable) noexcept {

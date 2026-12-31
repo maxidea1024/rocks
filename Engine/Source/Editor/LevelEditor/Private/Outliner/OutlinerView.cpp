@@ -439,6 +439,10 @@ void OutlinerView::OnRevisionChanged(const EditDocument&, uint64) noexcept {
     }
 }
 
+void OutlinerView::OnActorListChanged(const EditDocument&) noexcept {
+    ScheduleRebuild(false);
+}
+
 void OutlinerView::OnSelectionChanged(const SelectionSet&, const SelectionEvent& event) noexcept {
     // Outliner가 보낸 선택은 트리가 이미 보인다 — 트리에만 있는 고름(World 줄·폴더)을 남긴다.
     if (applyingSelection_) {

@@ -301,6 +301,9 @@ void EditorLevelSession::UpdateWorldFrame(double realDeltaSeconds) noexcept {
     }
 
     lastWorldFrameError_ = error;
+    if (document_) {
+        document_->SyncActorList();
+    }
 }
 
 bool EditorLevelSession::IsDirty() const noexcept {
