@@ -225,7 +225,7 @@ def plants(folder):
             for cell, frame in ((above, None), (side, 0), (side, np.pi / 2)):
                 s, t = QUAD.T
                 q = np.stack(((s * 2 - 1) * reach, (1 - 2 * t) * reach, np.full(6, top * .45)), 1) if frame is None else turned(np.stack(((s * 2 - 1) * reach, np.zeros(6), top - t * (top + .03)), 1), frame)
-                cards.add("SmallFar", turned(q, angle) + (*spot, -.02), np.tile((0., 0., 1.), (6, 1)), far.uv(cell, s, t), np.stack((np.full(6, .9), np.clip(q[:, 2] / top, 0, 1), np.full(6, phase), np.ones(6)), 1))
+                cards.add("SmallFar", turned(q, angle) + (*spot, -.02), np.tile((0., 0., 1.), (6, 1)), far.uv(cell, s, t), np.stack((np.full(6, .9), np.clip(q[:, 2] / top, 0, 1), np.full(6, phase), np.full(6, float(frame is not None))), 1))      # alpha 0: lies flat
         mesh.save(OUT / f"SM_{patch}_0.glb"); cards.save(OUT / f"SM_{patch}_1.glb"); print(patch, mesh.triangles(), cards.triangles(), "triangles")
     for letter in "AB":
         rng = np.random.default_rng(7 + ord(letter)); p, n, uv = reeds(rng); mesh, cards = Mesh(), Mesh(); height = p[:, 2].max()

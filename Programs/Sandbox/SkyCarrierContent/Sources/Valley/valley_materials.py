@@ -32,12 +32,12 @@ def picture(g, name, default, sampler):
     return node
 
 
-def dissolve(g):
+def dissolve(g, share=1.0):
     """1 up close, then fewer and fewer pixels over the distance where the instance fades out; the next, simpler mesh is already
-    drawn there. The temporal filters blend the pixels."""
+    drawn there. The temporal filters blend the pixels. share (0..1) takes away pixels in the same way for another reason."""
     at = g.add("Material.ScreenPosition")["PixelPosition"]
     return g.custom("dither of the fading instance", "return fade >= 1.0 ? 1.0 : (frac(52.9829189 * frac(dot(floor(at), float2(0.06711056, 0.00583715)))) < fade ? 1.0 : 0.0);",
-                    "Float1", at=at, fade=g.op("Material.PerInstanceFadeAmount"))
+                    "Float1", at=at, fade=g.mul(g.op("Material.PerInstanceFadeAmount"), share))
 
 
 SWAY = """
@@ -96,7 +96,10 @@ def leaves(moves, relief):
             normal = g.normalize(g.add_(normal, g.mul(g.camera_vector(), .9)))
         g.surface("TwoSidedFoliage", BaseColor=g.saturate(look), Roughness=g.scalar_param("Roughness", .72), Specular=.10 if relief else .04, Normal=normal,
                   SubSurfaceColor=g.saturate(g.mul(g.mul(look, g.vector_param("Through", (1.15, 1.25, .5))), g.scalar_param("ThroughStrength", .8))))
-        g.out(OpacityMask=g.mul(sheet["A"] if relief else kept_trunks(g, sheet["A"], 512), dissolve(g)), AmbientOcclusion=shade)
+        # A card that lies flat (vertex alpha 0) shows the plant from above. Seen from beside it is a bright streak, so it goes there and
+        # the upright cards of the plant stay.
+        lying = 1.0 if relief else g.lerp(g.smoothstep(.20, .45, g.abs_(g.mask(g.camera_vector(), "b"))), 1.0, colour["A"])
+        g.out(OpacityMask=g.mul(sheet["A"] if relief else kept_trunks(g, sheet["A"], 512), dissolve(g, lying)), AmbientOcclusion=shade)
         properties = {"traits.blendMode": "Masked", "traits.twoSided": True, "traits.tangentSpaceNormal": False}
         return "leaves of the valley" + (", moved by the wind" if moves else "") + ("" if relief else ", without a normal map"), {**properties, **(wind(g) if moves else {})}
     return build
@@ -199,7 +202,7 @@ def m_water(g):
     small = g.mul(ripples(5.3, (.921, .389), .55), g.one_minus(g.smoothstep(6000.0, 30000.0, far)))
     middle = g.mul(ripples(19.0, (.755, -.656), .85), g.one_minus(g.smoothstep(30000.0, 180000.0, far)))
     long = g.mul(ripples(83.0, (.995, .100), 1.3), g.lerp(1.0, .35, g.smoothstep(60000.0, 400000.0, far)))
-    slope = g.mul(g.mul(g.add_(g.add_(g.mul(small, .5), g.mul(middle, .55)), g.mul(long, .45)), calm), g.scalar_param("RippleStrength", .24))
+    slope = g.mul(g.mul(g.add_(g.add_(g.mul(small, 1.0), g.mul(middle, .55)), g.mul(long, .45)), calm), g.scalar_param("RippleStrength", .24))
     # The ripples that got too small for the pixels live on as roughness.
     rough = g.lerp(g.scalar_param("Roughness", .035), g.lerp(.05, .15, breeze), g.smoothstep(4000.0, 120000.0, far))
 
