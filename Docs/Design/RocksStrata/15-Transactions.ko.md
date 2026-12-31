@@ -272,6 +272,8 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
 6. **만든 객체를 남기면 그 안의 편집도 남긴다.** 만들기를 남겨야 하면 그 노드들의 고른 편집과 거기에 더한 Component도 모두 남기고 다시 견준다. 거기에 붙인 다른 Actor는 되돌린다. 기본값으로 돌아간 반쪽 Actor를 남기지 않기 위해서다.
 7. **`PlanReversal(ids, filter, plan)`**은 아무것도 쓰지 않는다. (객체, 필드)마다 되돌릴지와 남기는 까닭(`EditedLater`, `AlreadyReversed`, `Excluded`, `CreatedObjectKept`)을 준다. 구조 단계는 필드가 0인 항목이다. 고른 거래가 기록에 없거나(밀려남, Reset), 되돌린 쪽에 있거나, undo 장벽 앞이면 거래마다 그 까닭을 준다.
 8. **`Reverse(ids, filter, title)`**은 같은 계획을 세우고 새 거래 하나로 적용한다. 되돌릴 것이 없으면 거래를 만들지 않는다. 하나라도 쓰지 못하면 취소한다. 결과의 `canceled`가 참이면 아무것도 되돌리지 않은 것이다. 통지는 Started, Finalized(되살린·없앤 객체와 contentChanged를 싣는다), HistoryChanged다. 들어온 패키지는 dirty가 되고 undo하면 앞 상태로 돌아간다.
+   - 명령으로는 `EditCommands::Reverse(header, ids, filter, title, outcome)`다. `Undo`와 같은 검사(문서, 읽기 전용, revision, Remote 허락)를 받는다. 결과의 `transactionId`가 새 거래다.
+   - `AppendReversals(ids, out)`는 고른 거래의 단계를 거꾸로 쥔 채 지금 적용되어 있는 거래의 번호를 준다. 그것을 다시 `Reverse`하면 되돌리기를 취소한다. 기록의 맨 끝이 아니어도 된다.
 9. **예산과 보관.** 함께 쥔 단계는 원래 거래가 기록에 있는 동안 그쪽에서만 센다. 원래 거래가 밀려나도 단계는 산다. 에셋 bulk 보관은 가장 오래된 거래 번호로 정하므로, 되돌리기 거래는 원래 거래 가운데 가장 오래된 번호를 자기 것으로 알린다.
 10. **reload remap.** 함께 쥔 단계는 한 번만 바꾼다.
 11. **거래 수 상한**은 1000이다. 에이전트의 거래가 사용자의 기록을 밀어내지 않게 한다. 상자와 byte 예산은 그대로다.

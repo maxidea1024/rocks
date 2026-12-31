@@ -134,6 +134,13 @@ private:
     AgentChat* Chat() const noexcept;
     AgentChatSession* Find(StringView id) const noexcept;
     const AgentChatEntry* SaidIn(uint64 turn) const noexcept;
+    // 보이는 대화의 Changes 항목이다. 다른 것이면 nullptr이다.
+    const AgentChatEntry* ChangesOf(uint64 entry) const noexcept;
+    // 되돌리거나 다시 적용한 결과를 사용자와 에이전트에게 알린다. 거짓이면 하지 못했다.
+    bool TellReversal(uint64 entry, const AgentReversalResult& result, bool redone) noexcept;
+    StringView ProjectFolder() const noexcept;
+    // 잠깐 보이는 알림이다.
+    void Tell(Text&& text) noexcept;
     // 쓰던 말의 붙인 것이다. 대화가 없으면 nullptr이다.
     Array<AgentChatAttachment>* Attached() noexcept;
     void Ask(Text&& title, Text&& message, Delegate<void()>&& confirmed) noexcept;
@@ -152,10 +159,12 @@ private:
     void Retry(uint64 turn, bool undoFirst) noexcept override;
     bool CanRetry(uint64 turn) const noexcept override;
     bool HasUndoableChanges(uint64 turn) const noexcept override;
-    void UndoChanges(uint64 entry) noexcept override;
-    bool CanUndoChanges(uint64 entry) const noexcept override;
-    void RevertFile(uint64 entry, usize file) noexcept override;
-    bool CanRevertFile(uint64 entry, usize file) const noexcept override;
+    AgentReversalBlock JudgeChanges(uint64 entry, AgentChangeSummary& summary) noexcept override;
+    void UndoChanges(uint64 entry, Span<const AgentChangeKey> excluded) noexcept override;
+    void RedoChanges(uint64 entry) noexcept override;
+    uint64 ChangesStamp() const noexcept override;
+    AgentFileState FileState(uint64 entry, usize file) const noexcept override;
+    void RevertFile(uint64 entry, usize file, bool reapplies) noexcept override;
     void ShowObject(uint32 id) noexcept override;
     void OpenFile(StringView path) noexcept override;
     void OpenLink(StringView href) noexcept override;
@@ -229,6 +238,7 @@ private:
     Array<AgentChatAttachment> selection_;
     uint64 selectionSeen_ = 0;
     uint64 seen_ = 0;
+    uint64 changesSeen_ = 0;
     float footHeight_ = 0;
     uint32 shownContext_ = 0;
     bool attachesSelection_ = false;

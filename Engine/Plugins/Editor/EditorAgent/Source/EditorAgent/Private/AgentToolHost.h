@@ -12,9 +12,9 @@ namespace rocks::editor {
 
 // 도구가 하는 일이다. 어떤 문에서 부를 수 있는지를 정한다(AgentChatGate).
 enum class AgentToolEffect : uint8 {
-    Reads,   // 아무것도 바꾸지 않는다
-    Shows,   // 사용자의 화면만 바꾼다(선택)
-    Changes  // 레벨을 바꾼다
+    Reads,  // 아무것도 바꾸지 않는다
+    Shows,  // 사용자의 화면만 바꾼다(선택)
+    Changes // 레벨을 바꾼다
 };
 
 // 에이전트에게 보이는 도구 하나다. 글은 모두 에이전트가 매 세션 읽으므로 짧게 쓴다.
@@ -36,6 +36,8 @@ struct AgentCall {
     JsonValue arguments;
     // 에이전트가 이 부름을 부르는 ID다. 알리지 않으면 비어 있다.
     StringView toolUse{};
+    // 이 연결의 대화가 지금 레벨에서 앞서 한 거래다(undo 도구). 이른 것부터다.
+    Span<const uint64> done{};
 };
 
 enum class AgentCallStatus : uint8 {

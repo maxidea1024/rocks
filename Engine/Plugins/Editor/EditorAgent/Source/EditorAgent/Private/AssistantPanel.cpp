@@ -230,7 +230,7 @@ uint64 AssistantPanel::Seen() const noexcept {
 }
 
 bool AssistantPanel::NeedsRefresh() const noexcept {
-    return dirty_ || Seen() != seen_ ||
+    return dirty_ || Seen() != seen_ || ChangesStamp() != changesSeen_ ||
            args_.preferences.AttachesSelection() != attachesSelection_ ||
            (attachesSelection_ && attachments_.SelectionSerial() != selectionSeen_);
 }
@@ -436,6 +436,7 @@ void AssistantPanel::Refresh() noexcept {
                                      .open = chat != nullptr && access == AgentChatAccess::Open,
                                      .fresh = fresh}));
     seen_ = Seen();
+    changesSeen_ = ChangesStamp();
     InvalidateArrangement();
     if (auto drawn = parts_.Take(); !drawn) {
         Log::Error(LogEditorAgent, "The Assistant window could not be updated ({Error})",

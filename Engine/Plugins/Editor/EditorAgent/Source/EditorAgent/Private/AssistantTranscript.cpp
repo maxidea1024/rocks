@@ -11,6 +11,7 @@
 #include "AssistantTurnTools.h"
 #include "AssistantWorking.h"
 
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
@@ -57,20 +58,20 @@ Result<void> AssistantTranscript::Build() noexcept {
         working_->SetVisibility(ui::Visibility::Collapsed);
     }
 
-    auto earlier = parts.TextButton(
-        Loc("EditorAgent.Transcript.Earlier", "Show earlier messages"), false,
-        Delegate<void()>::CreateRaw(this, &AssistantTranscript::ShowEarlier));
+    auto earlier =
+        parts.TextButton(Loc("EditorAgent.Transcript.Earlier", "Show earlier messages"), false,
+                         Delegate<void()>::CreateRaw(this, &AssistantTranscript::ShowEarlier));
     earlier_ = earlier;
     parts.Add(column, earlier_, {.alignment = ui::StackAlignment::Center});
     parts.Add(column, list_);
     parts.Add(column, working_);
     padded_ = parts.Pad(ListPadding, column);
-    auto toEnd = parts.ButtonOf(
-        parts.Icon(assistant_icons::ToEnd, AssistantStyle::IconSize,
-                   ui::ColorRef{ui::ColorSource::Foreground}),
-        AssistantStyle::FilledButton(ui::ThemeSlot::Dropdown, ui::ThemeSlot::Hover,
-                                     ToEndSize * 0.5f),
-        Delegate<void()>::CreateRaw(this, &AssistantTranscript::Follow));
+    auto toEnd =
+        parts.ButtonOf(parts.Icon(assistant_icons::ToEnd, AssistantStyle::IconSize,
+                                  ui::ColorRef{ui::ColorSource::Foreground}),
+                       AssistantStyle::FilledButton(ui::ThemeSlot::Dropdown, ui::ThemeSlot::Hover,
+                                                    ToEndSize * 0.5f),
+                       Delegate<void()>::CreateRaw(this, &AssistantTranscript::Follow));
     const Text toEndName = Loc("EditorAgent.Transcript.ToEnd", "Go to the newest message");
     parts.Name(toEnd, toEndName);
     parts.ToolTip(toEnd, toEndName);
@@ -151,6 +152,7 @@ Result<void> AssistantTranscript::Plan(const AgentChat& chat, Array<Block>& out)
             break;
         case AgentChatEntryKind::Changes:
             block.kind = Kind::Changes;
+            block.signature = HashCombine(entry.revision, view_.actions.ChangesStamp());
             break;
         case AgentChatEntryKind::Notice:
             block.kind = Kind::Notice;
@@ -225,8 +227,8 @@ Result<void> AssistantTranscript::Refresh(const AgentChat& chat) noexcept {
 
         from_ = planned[start].first;
     } else {
-        while (start < planned.Size() && (planned[start].kind == Kind::TurnTools ||
-                                          planned[start].first != from_)) {
+        while (start < planned.Size() &&
+               (planned[start].kind == Kind::TurnTools || planned[start].first != from_)) {
             ++start;
         }
     }

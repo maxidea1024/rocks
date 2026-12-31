@@ -104,8 +104,20 @@ AgentCallStatus AgentChatToolHost::Call(const AgentCall& call, StringBuilderBase
     return asks != nullptr || tools_.IsUserEditing() ? Hold(call, asks, out) : Run(call, out);
 }
 
+AgentCall AgentChatToolHost::WithDone(const AgentCall& call, Array<uint64>& done) noexcept {
+    AgentCall full = call;
+    const AgentChat* chat = chats_.ChatOf(call.connection);
+    // 자리를 얻지 못하면 이 연결이 한 것만 안다.
+    if (chat != nullptr && chat->CopyLevelTransactions(tools_.WorldSerial(), done)) {
+        full.done = done.View();
+    }
+
+    return full;
+}
+
 AgentCallStatus AgentChatToolHost::Run(const AgentCall& call, StringBuilderBase& out) noexcept {
-    const AgentCallStatus status = tools_.Call(call, out);
+    Array<uint64> done(allocator_);
+    const AgentCallStatus status = tools_.Call(WithDone(call, done), out);
     if (AgentChat* chat = chats_.ChatOf(call.connection);
         chat != nullptr && tools_.LastEdit().transaction != 0) {
         chat->AddLevelEdit(Move(tools_.LastEdit()));
@@ -139,7 +151,8 @@ bool AgentChatToolHost::Ask(Held& held, const AgentCall& call, AgentChat& chat) 
     AgentChatRequest request(allocator_);
     request.kind = AgentChatRequestKind::Level;
     StringBuilder<512> lines(allocator_);
-    tools_.Describe(call, request.title, lines);
+    Array<uint64> done(allocator_);
+    tools_.Describe(WithDone(call, done), request.title, lines);
     // 이 대화의 에이전트가 아니면 이 대화의 모드를 바꿀 답을 주지 않는다.
     const bool own = chats_.ChatOf(call.connection) == &chat;
     if (lines.HasFailed() || !request.tool.TryAssign(call.toolUse) ||
@@ -152,11 +165,11 @@ bool AgentChatToolHost::Ask(Held& held, const AgentCall& call, AgentChat& chat) 
 
     held.asked = &chat;
     held.request = chat.Ask(
-        Move(request), AgentChat::Answered::CreateLambda(
-                           [this, ticket = call.ticket](AgentChatAnswerRole role,
-                                                        StringView note) noexcept {
-                               OnAnswered(ticket, role, note);
-                           }));
+        Move(request),
+        AgentChat::Answered::CreateLambda(
+            [this, ticket = call.ticket](AgentChatAnswerRole role, StringView note) noexcept {
+                OnAnswered(ticket, role, note);
+            }));
     return held.request != 0;
 }
 

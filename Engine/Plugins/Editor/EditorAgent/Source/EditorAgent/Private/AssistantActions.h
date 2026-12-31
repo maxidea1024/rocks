@@ -1,6 +1,9 @@
 #pragma once
 
+#include "AgentChangeSummary.h"
 #include "AgentChatEntry.h"
+#include "AgentFileReversal.h"
+#include "AgentLevelReversal.h"
 
 #include <Base/Types.h>
 #include <Core/Text/StringView.h>
@@ -31,11 +34,17 @@ public:
     // 되돌릴 레벨 변경이 그 차례에 있는지다.
     virtual bool HasUndoableChanges(uint64 turn) const noexcept = 0;
 
-    // Changes 항목의 레벨 편집을 되돌린다.
-    virtual void UndoChanges(uint64 entry) noexcept = 0;
-    virtual bool CanUndoChanges(uint64 entry) const noexcept = 0;
-    virtual void RevertFile(uint64 entry, usize file) noexcept = 0;
-    virtual bool CanRevertFile(uint64 entry, usize file) const noexcept = 0;
+    // Changes 항목의 레벨 편집을 지금 되돌릴 수 있는지를 summary의 줄마다 적는다.
+    virtual AgentReversalBlock JudgeChanges(uint64 entry, AgentChangeSummary& summary) noexcept = 0;
+    // excluded가 아닌 것을 되돌린다.
+    virtual void UndoChanges(uint64 entry, Span<const AgentChangeKey> excluded) noexcept = 0;
+    // 되돌린 것을 다시 적용한다.
+    virtual void RedoChanges(uint64 entry) noexcept = 0;
+    // JudgeChanges와 FileState의 답이 바뀌었을 수 있을 때마다 다른 수다.
+    virtual uint64 ChangesStamp() const noexcept = 0;
+    virtual AgentFileState FileState(uint64 entry, usize file) const noexcept = 0;
+    // 파일을 고치기 전의 내용으로 되돌린다. reapplies면 되돌린 것을 다시 적용한다.
+    virtual void RevertFile(uint64 entry, usize file, bool reapplies) noexcept = 0;
     // 레벨에서 고르고 카메라를 옮긴다. id는 AgentObjectIds의 번호다.
     virtual void ShowObject(uint32 id) noexcept = 0;
     virtual void OpenFile(StringView path) noexcept = 0;

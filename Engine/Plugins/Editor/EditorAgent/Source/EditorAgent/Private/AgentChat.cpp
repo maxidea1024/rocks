@@ -71,8 +71,9 @@ AgentChat::AgentChat(Allocator& allocator, AgentChatLink& link, Prepare&& prepar
       claude_(allocator), acp_(allocator), dialect_(&claude_), turns_(allocator),
       entries_(allocator), requests_(allocator), asked_(allocator), waiting_(allocator),
       options_(allocator), wanted_(allocator), draft_(allocator), events_(allocator),
-      signals_(allocator), session_(allocator), title_(allocator), directory_(allocator), programShown_(allocator),
-      notes_(allocator), introduction_(allocator), edits_(allocator), choosing_(allocator), choosingValue_(allocator), planFrom_(allocator) {
+      signals_(allocator), session_(allocator), title_(allocator), directory_(allocator),
+      programShown_(allocator), notes_(allocator), introduction_(allocator), edits_(allocator),
+      choosing_(allocator), choosingValue_(allocator), planFrom_(allocator) {
 }
 
 AgentChat::~AgentChat() noexcept {
@@ -406,6 +407,38 @@ void AgentChat::AddLevelEdit(AgentLevelEditRecord&& edit) noexcept {
     ++revision_;
 }
 
+Result<void> AgentChat::CopyLevelTransactions(uint64 world, Array<uint64>& out) const noexcept {
+    Result<void> copied = Result<void>::Success();
+    const auto copy = [&](Span<const AgentLevelEditRecord> edits) noexcept {
+        for (const AgentLevelEditRecord& edit : edits) {
+            if (copied && edit.world == world && edit.transaction != 0) {
+                copied = out.TryPushBack(edit.transaction);
+            }
+        }
+    };
+
+    for (const AgentChatEntry& entry : entries_) {
+        copy(entry.edits.View());
+    }
+
+    // 아직 끝나지 않은 차례의 것이다.
+    copy(edits_.View());
+    return copied;
+}
+
+void AgentChat::KeepFileContents() noexcept {
+    usize bytes = 0;
+    for (usize index = entries_.Size(); index > 0; --index) {
+        for (AgentChatFileChange& file : entries_[index - 1].files) {
+            bytes += file.ContentBytes();
+            if (bytes > AgentChatFileChange::MaxChatBytes) {
+                file.DropContent();
+                ++entries_[index - 1].revision;
+            }
+        }
+    }
+}
+
 void AgentChat::AddChanges() noexcept {
     const uint64 turn = turns_.Last().number;
     Array<AgentChatFileChange> files(allocator_);
@@ -416,9 +449,23 @@ void AgentChat::AddChanges() noexcept {
 
         for (const AgentChatFileChange& file : entry.tool->files) {
             auto copy = file.TryClone(allocator_);
-            static_cast<void>(Kept(copy ? files.TryPushBack(Move(copy.Value()))
-                                        : Result<void>::Failure(copy.Error()),
-                                   "A file change"));
+            bool merged = false;
+            for (usize index = files.Size(); copy && !merged && index > 0; --index) {
+                merged = files[index - 1].TryMerge(copy.Value());
+            }
+
+            if (!merged) {
+                static_cast<void>(Kept(copy ? files.TryPushBack(Move(copy.Value()))
+                                            : Result<void>::Failure(copy.Error()),
+                                       "A file change"));
+            }
+        }
+    }
+
+    for (AgentChatFileChange& file : files) {
+        if (file.before.ByteCount() > AgentChatFileChange::MaxKeptBytes ||
+            file.after.ByteCount() > AgentChatFileChange::MaxKeptBytes) {
+            file.DropContent();
         }
     }
 
@@ -431,6 +478,7 @@ void AgentChat::AddChanges() noexcept {
     if (AgentChatEntry* added = Add(AgentChatEntryKind::Changes, {}); added != nullptr) {
         added->edits = Move(edits);
         added->files = Move(files);
+        KeepFileContents();
     }
 }
 
@@ -506,8 +554,8 @@ void AgentChat::EndProgram(StringView reason) noexcept {
         const uint64 turn = turns_.Last().number;
         uint64 said = 0;
         for (const AgentChatEntry& entry : entries_) {
-            said = entry.turn == turn && entry.kind == AgentChatEntryKind::User ? entry.number
-                                                                                : said;
+            said =
+                entry.turn == turn && entry.kind == AgentChatEntryKind::User ? entry.number : said;
         }
 
         Log::Warning(LogEditorAgent, "The agent could not continue the chat: {Reason}", reason);
@@ -565,8 +613,7 @@ void AgentChat::Answer(uint64 number, usize answer, StringView note) noexcept {
     static_cast<void>(requests_.TryRemoveAt(index));
     const AgentChatAnswer* chosen =
         answer < request.answers.Size() ? &request.answers[answer] : nullptr;
-    const AgentChatAnswerRole role =
-        chosen != nullptr ? chosen->role : AgentChatAnswerRole::Reject;
+    const AgentChatAnswerRole role = chosen != nullptr ? chosen->role : AgentChatAnswerRole::Reject;
     if (AgentChatEntry* tool = FindTool(request.tool.View());
         tool != nullptr && tool->tool->state == AgentChatToolState::Waiting) {
         tool->tool->state = role == AgentChatAnswerRole::Reject ? AgentChatToolState::Declined
@@ -613,7 +660,8 @@ void AgentChat::Answer(uint64 number, usize answer, StringView note) noexcept {
 void AgentChat::SetQuestionAnswer(uint64 number, usize question, StringView text) noexcept {
     for (AgentChatRequest& request : requests_) {
         if (request.number == number && question < request.questions.Size()) {
-            static_cast<void>(Kept(request.questions[question].answer.TryAssign(text), "An answer"));
+            static_cast<void>(
+                Kept(request.questions[question].answer.TryAssign(text), "An answer"));
             ++revision_;
         }
     }
@@ -888,7 +936,8 @@ void AgentChat::Rename(StringView title) noexcept {
         title_.Clear();
         for (const AgentChatEntry& entry : entries_) {
             if (entry.kind == AgentChatEntryKind::User) {
-                static_cast<void>(Kept(title_.TryAssign(FirstLine(entry.text.View())), "The title"));
+                static_cast<void>(
+                    Kept(title_.TryAssign(FirstLine(entry.text.View())), "The title"));
                 break;
             }
         }

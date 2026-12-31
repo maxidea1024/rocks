@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks::editor {
 
@@ -33,6 +35,9 @@ struct AgentLevelChange {
     String field;
     String before;
     String after;
+    // 명령 기록의 자리다(ReversalItem). 되돌릴 때 이것으로 잇는다. 저장하지 않는다.
+    ObjectHandle target{};
+    Guid slot{};
 };
 
 // `edit` 한 번이 한 일이다. undo 하나와 같다.
@@ -43,6 +48,8 @@ struct AgentLevelEditRecord {
 
     // 명령 기록의 거래 번호다(TransactionHistory). 바꾼 것이 없으면 0이다.
     uint64 transaction = 0;
+    // 편집한 World다(AgentTools::WorldSerial). 저장하지 않으므로 읽어 온 것은 0이고 되돌릴 수 없다.
+    uint64 world = 0;
     String title;
     Array<AgentLevelChange> changes;
     // 적지 못한 것의 수다(MaxChanges를 넘었다).

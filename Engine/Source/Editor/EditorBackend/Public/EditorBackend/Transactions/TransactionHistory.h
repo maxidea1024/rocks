@@ -201,6 +201,16 @@ public:
     //   if (undone && undone.Value().transaction != 0) { ... Ctrl+Z로 취소할 수 있다 ... }
     Result<ReversalOutcome> Reverse(Span<const uint64> ids, const ReversalFilter& filter,
                                     StringView title, StringView context = {}) noexcept;
+    // 고른 거래의 단계를 거꾸로 쥔 채 적용되어 있는 거래의 번호를 out 뒤에 이른 것부터 붙인다.
+    // 그것을 Reverse하면 되돌리기를 취소한다. 기록의 끝에 있지 않아도 된다. 오류: 할당 실패(out은
+    // 그대로).
+    //
+    // 사용 예:
+    //   Array<uint64> reversals(allocator);
+    //   if (history.AppendReversals(turnTransactions.View(), reversals)) {
+    //       (void)history.Reverse(reversals.View(), {}, "Redo Assistant Changes");
+    //   }
+    Result<void> AppendReversals(Span<const uint64> ids, Array<uint64>& out) const noexcept;
     TransactionAvailability CanUndo() const noexcept;
     TransactionAvailability CanRedo() const noexcept;
 
@@ -318,6 +328,8 @@ public:
     Result<void> PopUndoBarrier() noexcept;
 
     // 다음 undo·redo의 제목(없으면 빈 값), 되돌릴 수 있는 수·다시 할 수 있는 수, 상자 수다.
+    // 번호의 거래 제목이다. 기록에 없으면 비어 있다. 기록이 바뀔 때까지 유효하다.
+    StringView TitleOf(uint64 transaction) const noexcept;
     StringView NextUndoTitle() const noexcept;
     StringView NextRedoTitle() const noexcept;
     usize UndoCount() const noexcept;

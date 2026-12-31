@@ -435,6 +435,15 @@ TEST(TransactionReversal_WalksPastEarlierReversals) {
     REQUIRE(again);
     CHECK(again.Value().transaction == 0 && again.Value().reversed == 0 && again.Value().kept == 1);
 
+    // 되돌리기를 취소할 거래를 찾는다.
+    Array<uint64> reversals(fixture.allocator);
+    const uint64 secondOnly[] = {second};
+    const uint64 firstOnly[] = {first};
+    REQUIRE(fixture.History().AppendReversals(firstOnly, reversals));
+    CHECK(reversals.IsEmpty());
+    REQUIRE(fixture.History().AppendReversals(secondOnly, reversals));
+    REQUIRE(reversals.Size() == 1);
+    CHECK(reversals[0] == back.Value().transaction);
     // 둘을 함께 골라도 이미 지워진 것이다.
     auto both = fixture.Reverse({second, back.Value().transaction});
     REQUIRE(both);

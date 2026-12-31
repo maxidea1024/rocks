@@ -3,6 +3,7 @@
 #include "AgentChanges.h"
 #include "AgentEditor.h"
 #include "AgentLevelChange.h"
+#include "AgentLevelReversal.h"
 #include "AgentObjectIds.h"
 #include "AgentToolHost.h"
 
@@ -60,6 +61,14 @@ public:
         return ids_;
     }
 
+    // 지금 레벨에서 차례의 편집을 되돌리는 것이다. 쓸 때마다 만든다.
+    AgentLevelReversal Reversal() noexcept {
+        return AgentLevelReversal(allocator_, editor_, world_);
+    }
+
+    // 되돌릴 수 있는 것이 바뀌었을 때마다 다른 수다. 사용자가 끄는 동안에는 바뀌지 않는다.
+    uint64 ReversalStamp() const noexcept;
+
 private:
     // 연결 하나가 어디까지 봤는지다.
     struct Seen {
@@ -69,8 +78,13 @@ private:
         uint64 world = 0;
     };
 
-    using Handler = bool (AgentTools::*)(uint64 connection, JsonValue arguments,
-                                         StringBuilderBase& out) noexcept;
+    using Handler = bool (AgentTools::*)(const AgentCall& call, StringBuilderBase& out) noexcept;
+
+    // 연결 하나가 지금 World에서 한 거래다.
+    struct Done {
+        uint64 connection = 0;
+        uint64 transaction = 0;
+    };
 
     struct Entry {
         AgentTool tool;
@@ -81,15 +95,18 @@ private:
 
     static const Entry Entries[];
 
-    bool State(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
-    bool Find(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
-    bool Get(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
-    bool Edit(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
-    bool Select(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
-    bool Undo(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
-    bool Assets(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
-    bool ReadLog(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept;
+    bool State(const AgentCall& call, StringBuilderBase& out) noexcept;
+    bool Find(const AgentCall& call, StringBuilderBase& out) noexcept;
+    bool Get(const AgentCall& call, StringBuilderBase& out) noexcept;
+    bool Edit(const AgentCall& call, StringBuilderBase& out) noexcept;
+    bool Select(const AgentCall& call, StringBuilderBase& out) noexcept;
+    bool Undo(const AgentCall& call, StringBuilderBase& out) noexcept;
+    bool Assets(const AgentCall& call, StringBuilderBase& out) noexcept;
+    bool ReadLog(const AgentCall& call, StringBuilderBase& out) noexcept;
 
+    // undo 도구가 되돌리거나 다시 할 거래다. 이 대화나 연결이 한 것 가운데 고른다. 없으면 0이고
+    // 까닭을 why에 쓴다.
+    uint64 NextDone(const AgentCall& call, bool redo, StringBuilderBase& why) noexcept;
     void WriteDigest(StringBuilderBase& out) noexcept;
     void WriteActors(StringBuilderBase& out) noexcept;
     void WriteSelection(StringBuilderBase& out) noexcept;
@@ -113,6 +130,7 @@ private:
     AgentChanges changes_;
     HashMap<uint64, Seen> seen_;
     AgentLevelEditRecord lastEdit_;
+    Array<Done> done_;
     bool following_ = false;
     uint64 world_ = 1; // World가 바뀔 때마다 오른다
     // 로그 기록의 끝쪽이다. 로그 도구와 새 오류 알림이 함께 본다.

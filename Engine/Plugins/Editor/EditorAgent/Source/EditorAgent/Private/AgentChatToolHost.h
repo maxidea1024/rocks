@@ -82,6 +82,8 @@ private:
     // 부름을 옮겨 적고 미룬다. chat이 있으면 그 대화에서 묻는다.
     AgentCallStatus Hold(const AgentCall& call, AgentChat* chat, StringBuilderBase& out) noexcept;
     bool Ask(Held& held, const AgentCall& call, AgentChat& chat) noexcept;
+    // 부른 연결의 대화가 지금 레벨에서 한 거래를 붙인 부름이다. done은 부르는 동안 산다.
+    AgentCall WithDone(const AgentCall& call, Array<uint64>& done) noexcept;
     void RunHeld(const Held& held) noexcept;
     void Finish(uint64 ticket, bool failed, StringView text) noexcept;
     usize IndexOf(uint64 ticket) const noexcept;

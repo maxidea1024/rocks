@@ -1,4 +1,5 @@
 #include "AgentChatMarkdown.h"
+#include "AgentChatPath.h"
 #include "AssistantComposer.h"
 #include "AssistantInput.h"
 #include "AssistantMentionList.h"
@@ -10,15 +11,19 @@
 #include "EditorAgentLog.h"
 #include "EditorAgentService.h"
 
+#include <AssetDatabase/ProjectLayout.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorAgent/AgentChatUserSettings.generated.h>
 #include <EditorAgent/AgentChatUserSettings.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Import/ImportFileDialog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/ElementHelpExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
@@ -27,6 +32,7 @@
 #include <SettingsEditor/SettingsEditorModuleApi.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 
 namespace rocks::editor {
 
@@ -198,16 +204,33 @@ bool AssistantPanel::CanRetry(uint64 turn) const noexcept {
 }
 
 void AssistantPanel::Retry(uint64 turn, bool undoFirst) noexcept {
-    static_cast<void>(undoFirst);
-    const AgentChatEntry* const said = SaidIn(turn);
-    if (said == nullptr || !CanRetry(turn)) {
+    if (!CanRetry(turn)) {
         return;
     }
 
+    if (undoFirst) {
+        for (const AgentChatEntry& entry : Chat()->Entries()) {
+            if (entry.turn != turn || entry.kind != AgentChatEntryKind::Changes) {
+                continue;
+            }
+
+            // 되돌리지 못했으면 같은 일을 겹쳐 시키지 않는다.
+            if (!TellReversal(
+                    entry.number,
+                    args_.tools.Reversal().Undo(entry.edits.View(), {}, CommandOrigin::User),
+                    false)) {
+                return;
+            }
+
+            break;
+        }
+    }
+
     // 보내면 항목의 자리가 옮겨지므로 먼저 복사한다.
+    const AgentChatEntry* const said = SaidIn(turn);
     String text(allocator_);
     Array<AgentChatAttachment> attached(allocator_);
-    if (text.TryAssign(said->text.View()) &&
+    if (said != nullptr && text.TryAssign(said->text.View()) &&
         CloneAll(said->attachments.View(), allocator_, attached) &&
         args_.library.Send(text.View(), Move(attached))) {
         transcript_->Follow();
@@ -216,22 +239,168 @@ void AssistantPanel::Retry(uint64 turn, bool undoFirst) noexcept {
     dirty_ = true;
 }
 
-bool AssistantPanel::HasUndoableChanges(uint64) const noexcept {
+// ---- 되돌리기 ----
+
+const AgentChatEntry* AssistantPanel::ChangesOf(uint64 entry) const noexcept {
+    const AgentChat* const chat = Chat();
+    const AgentChatEntry* const found = chat != nullptr ? chat->Entry(entry) : nullptr;
+    return found != nullptr && found->kind == AgentChatEntryKind::Changes ? found : nullptr;
+}
+
+StringView AssistantPanel::ProjectFolder() const noexcept {
+    return context_.assets != nullptr && context_.assets->IsOpen()
+               ? context_.assets->Layout().Root()
+               : StringView();
+}
+
+void AssistantPanel::Tell(Text&& text) noexcept {
+    if (context_.notifications != nullptr) {
+        ui::NotificationInfo info(allocator_);
+        info.text = Move(text);
+        info.useThrobber = false;
+        static_cast<void>(context_.notifications->Add(Move(info)));
+    }
+}
+
+uint64 AssistantPanel::ChangesStamp() const noexcept {
+    const AgentChat* const chat = Chat();
+    // 파일의 상태는 에이전트가 일을 마칠 때 바뀐다.
+    return HashCombine(args_.tools.ReversalStamp(),
+                       chat != nullptr ? chat->Turns().Size() * 2 + (chat->IsWorking() ? 1 : 0)
+                                       : 0);
+}
+
+AgentReversalBlock AssistantPanel::JudgeChanges(uint64 entry,
+                                                AgentChangeSummary& summary) noexcept {
+    const AgentChatEntry* const changes = ChangesOf(entry);
+    if (changes == nullptr) {
+        return AgentReversalBlock::OtherLevel;
+    }
+
+    const AgentReversalBlock block = args_.tools.Reversal().Judge(changes->edits.View(), summary);
+    if (block == AgentReversalBlock::None) {
+        // Ctrl+Z로 오간 것도 저장해 두어 에디터를 다시 켠 뒤에도 맞게 한다.
+        const usize lines = summary.LineCount();
+        Chat()->SetReverted(entry, lines > 0 && summary.Count(AgentChangeState::Reversed) +
+                                                        summary.Count(AgentChangeState::Undone) ==
+                                                    lines);
+    }
+
+    return Chat()->IsWorking() && block != AgentReversalBlock::OtherLevel
+               ? AgentReversalBlock::ChatWorking
+               : block;
+}
+
+bool AssistantPanel::HasUndoableChanges(uint64 turn) const noexcept {
+    const AgentChat* const chat = Chat();
+    if (chat == nullptr || chat->IsWorking()) {
+        return false;
+    }
+
+    for (const AgentChatEntry& entry : chat->Entries()) {
+        if (entry.turn == turn && entry.kind == AgentChatEntryKind::Changes) {
+            AgentChangeSummary summary(allocator_);
+            return summary.Build(entry.edits.View()) &&
+                   args_.tools.Reversal().Judge(entry.edits.View(), summary) ==
+                       AgentReversalBlock::None &&
+                   summary.Count(AgentChangeState::Applied) > 0;
+        }
+    }
+
     return false;
 }
 
-void AssistantPanel::UndoChanges(uint64) noexcept {
+bool AssistantPanel::TellReversal(uint64 entry, const AgentReversalResult& result,
+                                  bool redone) noexcept {
+    dirty_ = true;
+    if (!result.command.IsSuccess() || result.outcome.canceled) {
+        Log::Warning(LogEditorAgent, "The changes of an answer could not be taken back ({Error})",
+                     ErrorCodeName(result.command.error));
+        Tell(redone ? Loc("EditorAgent.Changes.RedoFailed",
+                          "The changes could not be applied again. Nothing was changed.")
+                    : Loc("EditorAgent.Changes.UndoFailed",
+                          "The changes could not be undone. Nothing was changed."));
+        return false;
+    }
+
+    const AgentChatEntry* const changes = ChangesOf(entry);
+    if (changes == nullptr || result.outcome.transaction == 0) {
+        return true;
+    }
+
+    // 모르면 에이전트가 다시 적용하려 든다.
+    StringBuilder<256> note(allocator_);
+    note.Append(redone ? "The user applied again your level edits:"
+                       : "The user undid your level edits:");
+    for (const AgentLevelEditRecord& edit : changes->edits) {
+        note.Append(" \"").Append(edit.title.View()).Append("\"");
+    }
+
+    if (result.outcome.kept > 0) {
+        note.AppendFormat(" ({} changes stay as they are)", result.outcome.kept);
+    }
+
+    note.Append(redone ? "." : ". Do not make them again unless asked.");
+    Chat()->Note(note.View());
+    return true;
 }
 
-bool AssistantPanel::CanUndoChanges(uint64) const noexcept {
-    return false;
+void AssistantPanel::UndoChanges(uint64 entry, Span<const AgentChangeKey> excluded) noexcept {
+    if (const AgentChatEntry* const changes = ChangesOf(entry);
+        changes != nullptr && !Chat()->IsWorking()) {
+        static_cast<void>(TellReversal(
+            entry,
+            args_.tools.Reversal().Undo(changes->edits.View(), excluded, CommandOrigin::User),
+            false));
+    }
 }
 
-void AssistantPanel::RevertFile(uint64, usize) noexcept {
+void AssistantPanel::RedoChanges(uint64 entry) noexcept {
+    if (const AgentChatEntry* const changes = ChangesOf(entry);
+        changes != nullptr && !Chat()->IsWorking()) {
+        static_cast<void>(TellReversal(
+            entry, args_.tools.Reversal().Redo(changes->edits.View(), CommandOrigin::User), true));
+    }
 }
 
-bool AssistantPanel::CanRevertFile(uint64, usize) const noexcept {
-    return false;
+AgentFileState AssistantPanel::FileState(uint64 entry, usize file) const noexcept {
+    const AgentChatEntry* const changes = ChangesOf(entry);
+    return changes != nullptr && file < changes->files.Size()
+               ? ReadAgentFileState(platform::PhysicalFileSystem(), allocator_,
+                                    changes->files[file], ProjectFolder())
+               : AgentFileState::NotKept;
+}
+
+void AssistantPanel::RevertFile(uint64 entry, usize file, bool reapplies) noexcept {
+    const AgentChatEntry* const changes = ChangesOf(entry);
+    if (changes == nullptr || file >= changes->files.Size() || Chat()->IsWorking()) {
+        return;
+    }
+
+    const AgentChatFileChange& change = changes->files[file];
+    const auto done = RevertAgentFile(platform::PhysicalFileSystem(), allocator_, change,
+                                      ProjectFolder(), reapplies);
+    const Text name = Text::FromValue(AgentPathName(change.path.View()));
+    if (!done) {
+        Log::Warning(LogEditorAgent, "'{Path}' could not be written ({Error})", change.path.View(),
+                     ErrorCodeName(done.Error()));
+        Tell(Text::Format(
+            Loc("EditorAgent.Changes.FileFailed", "{File} could not be written. It is unchanged."),
+            {{"File", name}}));
+    } else if (done.Value() != (reapplies ? AgentFileState::Applied : AgentFileState::Reverted)) {
+        Tell(Text::Format(Loc("EditorAgent.Changes.FileChanged",
+                              "{File} was changed after this answer, so it was left as it is."),
+                          {{"File", name}}));
+    } else {
+        StringBuilder<256> note(allocator_);
+        note.Append(reapplies ? "The user applied again your change to "
+                              : "The user reverted your change to ");
+        note.Append(change.path.View());
+        Chat()->Note(note.View());
+    }
+
+    // 접기를 그대로 다시 주어 이 카드를 고치게 한다.
+    Chat()->SetFold(entry, changes->fold);
 }
 
 void AssistantPanel::ShowObject(uint32 id) noexcept {

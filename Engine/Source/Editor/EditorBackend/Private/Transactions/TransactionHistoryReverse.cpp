@@ -594,6 +594,45 @@ Result<void> TransactionHistory::PlanReversal(Span<const uint64> ids, const Reve
     return Result<void>::Success();
 }
 
+Result<void> TransactionHistory::AppendReversals(Span<const uint64> ids,
+                                                 Array<uint64>& out) const noexcept {
+    HashMap<uint64, bool> sources(allocator_);
+    const usize before = out.Size();
+    for (usize at = 0; at < UndoCount(); ++at) {
+        const Transaction& transaction = *transactions_[at];
+        bool isChosen = false;
+        for (const uint64 id : ids) {
+            isChosen = isChosen || id == transaction.Id();
+        }
+
+        bool reverses = false;
+        for (const TransactionStepLink& link : transaction.steps_) {
+            if (link.Shared().UseCount() < 2) {
+                continue;
+            }
+
+            const uint64 key = ReversalWork::KeyOf(link);
+            if (isChosen) {
+                if (auto added = sources.InsertOrAssign(key, link.reversed); !added) {
+                    static_cast<void>(out.TryResize(before));
+                    return Result<void>::Failure(added.Error());
+                }
+            } else if (const bool* source = sources.Find(key); source != nullptr) {
+                reverses = reverses || *source != link.reversed;
+            }
+        }
+
+        if (reverses) {
+            if (auto added = out.TryPushBack(transaction.Id()); !added) {
+                static_cast<void>(out.TryResize(before));
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<ReversalOutcome> TransactionHistory::Reverse(Span<const uint64> ids,
                                                     const ReversalFilter& filter, StringView title,
                                                     StringView context) noexcept {

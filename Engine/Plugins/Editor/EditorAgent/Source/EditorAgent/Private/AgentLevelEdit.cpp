@@ -9,6 +9,7 @@
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/Commands/CommandScope.h>
+#include <EditorBackend/Transactions/StepClaim.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/ActorLabels.h>
 #include <EditorBackend/WorldEditing/ComponentActions.h>
@@ -157,6 +158,13 @@ AgentLevelChange* AgentLevelEdit::Note(const Operation& operation, AgentLevelCha
     change.kind = kind;
     change.actor = AgentActorId(world_, ids_, actor);
     change.object = owner ? ids_.IdOf(object) : change.actor;
+    change.target = object;
+    if (kind == AgentLevelChangeKind::Attached) {
+        // Actor를 옮기면 그 루트가 붙는다.
+        change.target = RootOf(object);
+        change.slot = AttachmentClaimField;
+    }
+
     StringBuilder<128> type(allocator_);
     WriteAgentTypeName(world_, object, type);
     Result<void> written = change.type.TryAssign(type.View());
@@ -197,6 +205,11 @@ void AgentLevelEdit::NoteValue(const Operation& operation, ObjectHandle object, 
 
     AgentLevelChange* change = Note(operation, AgentLevelChangeKind::Edited, object);
     if (change != nullptr && change->field.TryAssign(path)) {
+        PropertyPathBuffer steps;
+        if (ParsePropertyPath(world_.Objects(), world_.Access(), object, path, steps)) {
+            change->slot = steps.View().steps[0].fieldId;
+        }
+
         change->before = Move(before);
         change->after = Move(after);
     }
@@ -522,8 +535,7 @@ bool AgentLevelEdit::Delete(const Operation& operation) noexcept {
         static_cast<void>(Note(operation, AgentLevelChangeKind::Deleted, object));
     }
 
-    if (Succeeded(operation,
-                  levels_.StructureCommands().DestroyObjects(header_, objects.View()))) {
+    if (Succeeded(operation, levels_.StructureCommands().DestroyObjects(header_, objects.View()))) {
         return true;
     }
 

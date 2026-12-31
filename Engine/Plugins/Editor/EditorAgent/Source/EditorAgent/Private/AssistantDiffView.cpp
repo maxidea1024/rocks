@@ -74,19 +74,19 @@ Result<void> AssistantDiffView::Build(const AgentChatFileChange& change,
     const AssistantDiffCounts counts = CountAssistantDiff(runs.View());
     auto stack = parts.Column(ViewGap);
     auto head = parts.Row(HeadGap);
-    auto name = parts.ButtonOf(
-        parts.Label(Text::FromValue(FileName(change.path.View())), AssistantStyle::Strong(),
-                    ui::ColorRef{ui::ColorSource::Foreground}),
-        AssistantStyle::PlainButton(AssistantStyle::ChipRadius),
-        // 단추는 이 요소의 자식이라 이 요소보다 오래 살지 않는다.
-        Delegate<void()>::CreateLambda([this]() noexcept {
-            view_.actions.OpenFile(path_.View());
-        }));
+    auto name = parts.ButtonOf(parts.Label(Text::FromValue(FileName(change.path.View())),
+                                           AssistantStyle::Strong(),
+                                           ui::ColorRef{ui::ColorSource::Foreground}),
+                               AssistantStyle::PlainButton(AssistantStyle::ChipRadius),
+                               // 단추는 이 요소의 자식이라 이 요소보다 오래 살지 않는다.
+                               Delegate<void()>::CreateLambda(
+                                   [this]() noexcept { view_.actions.OpenFile(path_.View()); }));
     parts.Check(path_.TryAssign(change.path.View()));
     parts.ToolTip(name, Text::FromValue(change.path.View()));
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
-    parts.Add(head, name, {.rule = ui::StackSizeRule::Auto, .minSize = 0,
-                           .alignment = ui::StackAlignment::Center});
+    parts.Add(
+        head, name,
+        {.rule = ui::StackSizeRule::Auto, .minSize = 0, .alignment = ui::StackAlignment::Center});
     if (change.created) {
         parts.Add(head,
                   parts.Label(Loc("EditorAgent.Diff.NewFile", "New file"), AssistantStyle::Small(),
@@ -113,6 +113,15 @@ Result<void> AssistantDiffView::Build(const AgentChatFileChange& change,
     parts.Add(head, parts.Pad({}, {}), ui::Fill(1));
     parts.Add(head, end, middle);
     parts.Add(stack, head);
+    if (runs.IsEmpty()) {
+        // 내용을 갖고 있지 않거나 빈 파일이다.
+        if (parts.IsGood()) {
+            parts.Check(SetStyleBrush(ui::StyleBrush::None()));
+            parts.Check(TryAddChild(stack));
+        }
+
+        return parts.Take();
+    }
 
     auto lines = parts.Column();
     usize shown = 0;
@@ -139,8 +148,7 @@ Result<void> AssistantDiffView::Build(const AgentChatFileChange& change,
             continue;
         }
 
-        const StringView text =
-            FirstLines(run.text, room).LeftBytesAtCodePoint(MaxRunBytes);
+        const StringView text = FirstLines(run.text, room).LeftBytesAtCodePoint(MaxRunBytes);
         parts.Add(lines, parts.Box(LineBrush(run.kind), LinePadding,
                                    parts.Selectable(text, AssistantStyle::Mono(),
                                                     ui::ColorRef{ui::ColorSource::Foreground})));

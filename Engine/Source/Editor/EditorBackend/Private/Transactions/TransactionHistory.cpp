@@ -1559,6 +1559,16 @@ usize TransactionHistory::RedoCount() const noexcept {
     return undone_;
 }
 
+StringView TransactionHistory::TitleOf(uint64 transaction) const noexcept {
+    for (const UniquePtr<Transaction>& known : transactions_) {
+        if (known->Id() == transaction) {
+            return known->Title();
+        }
+    }
+
+    return {};
+}
+
 StringView TransactionHistory::NextUndoTitle() const noexcept {
     const usize applied = UndoCount();
     return applied == 0 ? StringView() : transactions_[applied - 1]->Title();
