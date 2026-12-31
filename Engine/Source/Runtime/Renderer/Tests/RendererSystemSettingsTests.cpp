@@ -119,6 +119,7 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.polyte.maxPixelsPerEdge == render::PolyteSettings{}.maxPixelsPerEdge &&
           system.polyte.minPixelsPerEdgeHardware ==
               render::PolyteSettings{}.minPixelsPerEdgeHardware);
+    CHECK(system.polyte.computeRaster);
     CHECK(system.polyte.maxNodes == render::PolyteSettings{}.maxNodes &&
           system.polyte.maxCandidateClusters == render::PolyteSettings{}.maxCandidateClusters &&
           system.polyte.maxVisibleClusters == render::PolyteSettings{}.maxVisibleClusters &&
@@ -230,6 +231,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.polyte.skinned", "0"));
     REQUIRE(Assign(context, "render.polyte.streaming.pool_mb", "64"));
     REQUIRE(Assign(context, "render.polyte.streaming.load_all_pages", "1"));
+    REQUIRE(Assign(context, "render.polyte.compute_raster", "0"));
     REQUIRE(Assign(context, "render.polyte.max_pixels_per_edge", "2"));
     REQUIRE(Assign(context, "render.polyte.min_pixels_per_edge_hw", "16"));
     REQUIRE(Assign(context, "render.polyte.max_nodes", "4096"));
@@ -486,7 +488,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(!system.polyte.enabled && !system.polyte.allowMasked && !system.polyte.allowSkinned &&
           system.polyte.streamingPoolMb == 64 && system.polyte.loadAllPages);
     CHECK(system.polyte.maxPixelsPerEdge == 2.0f &&
-          system.polyte.minPixelsPerEdgeHardware == 16.0f);
+          system.polyte.minPixelsPerEdgeHardware == 16.0f && !system.polyte.computeRaster);
     CHECK(system.polyte.maxNodes == 4096 && system.polyte.maxCandidateClusters == 8192 &&
           system.polyte.maxVisibleClusters == 2048 && system.polyte.maxMaterialClusters == 1024);
     CHECK(!system.polyte.tessellation && system.polyte.dicingRate == 4.0f &&

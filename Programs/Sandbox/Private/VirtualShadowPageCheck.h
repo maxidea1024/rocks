@@ -35,6 +35,17 @@ struct VirtualShadowTestPage {
                                    x / VirtualShadowMaskCellTexels;
         return (cells >> cell & 1u) != 0;
     }
+
+    // 비었을 때의 깊이다. 어떤 깊이보다도 크다.
+    static constexpr double Empty = rocks::NumericLimits<double>::Max();
+
+    // 풀의 값(float bit)이 가리키는 z(cm, 광원에서 멀수록 크다)다. 0이면 Empty다.
+    double DepthOf(rocks::uint32 word) const noexcept;
+
+    // texel (x, y)의 z다.
+    double DepthAt(rocks::uint32 x, rocks::uint32 y) const noexcept {
+        return DepthOf(texels[rocks::usize{y} * rowTexels + x]);
+    }
 };
 
 // VirtualShadowTestStage::VisitPages가 풀의 페이지마다 부른다.

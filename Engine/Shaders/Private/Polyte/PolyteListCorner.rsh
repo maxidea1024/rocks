@@ -8,6 +8,7 @@
 #include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
 #include "/Engine/Private/Polyte/PolyteListItem.rsh"
+#include "/Engine/Private/Polyte/PolyteListSection.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
 #include "/Engine/Private/Polyte/PolytePose.rsh"
 #include "/Engine/Shared/PolyteShadingLayout.h"
@@ -23,13 +24,6 @@ struct PolyteListCorner {
     uint side;
     float3 translatedWorldPosition;
 };
-
-// 머티리얼이 깊이를 정하는 섹션이라도 이 pass에 머티리얼 셰이더가 없으면 polyteBinRemap이 0이고 여기서 그린다.
-bool IsPolyteListSection(uint state) {
-    const bool material = (state & PolyteSectionMaterialRaster) != 0u;
-    const bool fixedColumn = !material || polyteBinRemap[state >> PolyteSectionBinShift] == 0u;
-    return (state & PolyteSectionHidden) == 0u && fixedColumn;
-}
 
 PolyteListCorner LoadPolyteListCorner(uint vertexId, uint instanceId) {
     const PolyteDrawCluster draw = LoadPolyteDrawCluster(PolyteListVisible(instanceId));

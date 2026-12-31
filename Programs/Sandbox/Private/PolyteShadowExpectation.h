@@ -28,6 +28,11 @@ struct PolyteShadowSphere {
     bool missing = false;
     // 방향광의 맵에는 그리지 않는다.
     bool localOnly = false;
+    // 0이 아니면(단위 벡터) 가운데에서 이쪽에 있는 반쪽은 그리지 않는다. 열린 쪽으로 구의 안이
+    // 보인다.
+    rocks::Vec3d openSide;
+    // 안쪽 면도 그린다. openSide가 있을 때만 뜻이 있다.
+    bool twoSided = false;
 };
 
 // 이 맵의 정적 층에도 그리는 구인가다.
@@ -45,6 +50,11 @@ struct PolyteShadowTally {
     rocks::uint32 holes = 0;
     // 가까운 면보다 앞이라 그 면에 눌린 texel이다.
     rocks::uint32 clamped = 0;
+    // 열린 반쪽으로 들어가 안쪽 면에 꼭 닿는 texel과, 안쪽 면을 그리지 않아 꼭 비는 texel이다.
+    rocks::uint32 inside = 0;
+    rocks::uint32 open = 0;
+    // 물체가 먼 면보다 뒤라 꼭 비는 texel이다.
+    rocks::uint32 beyond = 0;
     // page가 덜 올라와 성기게 그렸다고 적혀 견주지 않은 층과, 그 가운데 정적 층의 수다.
     rocks::uint32 coarse = 0;
     rocks::uint32 coarseStatic = 0;
@@ -73,6 +83,10 @@ public:
         double front = Empty;
         double back = Empty;
         double thick = Empty;
+        // PolyteShadowTally의 같은 이름과 같다. open과 beyond는 다른 구가 그 texel을 덮어도 켜진다.
+        bool inside = false;
+        bool open = false;
+        bool beyond = false;
     };
 
     // spheres는 MaxSpheres개까지다. 이 맵에 그리지 않거나 닿지 않는 구는 뺀다. meshTexels는 그린
@@ -84,8 +98,10 @@ public:
     // 맵의 ndc를 지나는 광선의 답이다. 가까운 면보다 앞인 표면은 그 면에 눌린다.
     Range RangeAt(const rocks::Vec2d& ndc, bool onlyStill) const noexcept;
 
-    // page는 이 맵의 이 mip에 있는 것이다. 켜지 않은 칸은 견주지 않는다. 처음 틀린 몇 개는 찍는다.
-    void Compare(const VirtualShadowTestPage& page, PolyteShadowTally& tally) const noexcept;
+    // page는 이 맵의 이 mip에 있는 것이다. 켜지 않은 칸은 견주지 않는다. dense면 모든 texel을,
+    // 아니면 페이지의 둘레와 안쪽의 일부를 본다. 처음 틀린 몇 개는 찍는다.
+    void Compare(const VirtualShadowTestPage& page, PolyteShadowTally& tally,
+                 bool dense = false) const noexcept;
 
 private:
     // 맵의 축으로 잰 구다.
@@ -93,16 +109,33 @@ private:
         rocks::Vec3d center;
         double outer = 0.0;
         double inner = 0.0;
+        double error = 0.0;
         bool still = false;
         bool voxel = false;
+        // openSide를 맵의 축으로 잰 것이다. isOpen이 거짓이면 쓰지 않는다.
+        rocks::Vec3d openSide;
+        bool isOpen = false;
+        bool twoSided = false;
     };
 
-    // 광선이 반지름 radius인 구에 처음 닿는 z(cm)다. 닿지 않으면 Empty다.
-    double FrontOf(const Ball& ball, double radius, const rocks::Vec2d& ndc) const noexcept;
+    // 광선이 구에 들어가고 나오는 z(cm)다. 닿지 않으면 둘 다 Empty다.
+    struct Crossing {
+        double enter = Empty;
+        double leave = Empty;
+    };
+
+    Crossing Cross(const Ball& ball, double radius, const rocks::Vec2d& ndc) const noexcept;
+    // 구 하나의 답이다. 가까운 면과 먼 면은 보지 않는다.
+    Range RangeOf(const Ball& ball, const rocks::Vec2d& ndc) const noexcept;
+    // 한쪽이 열린 구의 답이다. outer와 inner는 두 반지름에서 만난 자리다.
+    Range OpenRange(const Ball& ball, const rocks::Vec2d& ndc, const Crossing& outer,
+                    const Crossing& inner) const noexcept;
     // 직교 맵의 가장 가까운 z다. 원근 맵은 0이다.
     double Nearest() const noexcept;
-    // 풀의 값에서 z(cm)를 구한다. 비었으면 Empty다.
-    double DepthOf(rocks::uint32 word) const noexcept;
+    // 직교 맵에서 이보다 가까우면 꼭 그리고, 여유의 두 배를 넘게 더 멀면 꼭 잘린다. 원근 맵은
+    // Empty다.
+    double Farthest() const noexcept;
+    double DepthMargin() const noexcept;
 
     const rocks::render::VirtualShadowMap& map_;
     rocks::uint32 mip_ = 0;

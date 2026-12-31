@@ -166,11 +166,17 @@ Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
     pages.polyteRevision = inputs.polyteRevision;
     // 지난 그래프는 이미 실행됐다. 빠진 것이 무엇인지 알 수 없으므로 모두 다시 그린다.
     const bool failed = platform::AtomicExchange(&entry.drawFailures, 0u) != 0;
-    pages.redrawAll = failed || !settings.cache;
+    const PolyteDrawSettings polyteDraws{
+        inputs.polyte.maxPixelsPerEdge, inputs.polyte.minPixelsPerEdgeHardware,
+        inputs.polyte.dicingRate, inputs.polyte.computeRaster, inputs.polyte.tessellation};
+    const bool changed = !(polyteDraws == entry.polyteDraws);
+    pages.redrawAll = failed || changed || !settings.cache;
     pages.occlusion = settings.occlusion;
     if (auto begun = entry.pages.BeginFrame(frame, pages); !begun) {
         return begun;
     }
+
+    entry.polyteDraws = polyteDraws;
 
     if (auto begun = entry.meshes.BeginFrame(frame, viewCount); !begun) {
         return begun;

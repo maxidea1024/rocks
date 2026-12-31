@@ -3,8 +3,6 @@
 #include "VirtualShadowPageCheck.h"
 
 #include <Core/Math/MathUtility.h>
-#include <Platform/Memory.h>
-#include <Platform/PlatformMath.h>
 #include <Renderer/VirtualShadowCasters.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <Shared/VirtualShadowPageLayout.h>
@@ -23,6 +21,13 @@ constexpr double MeshErrorShare = 0.0015;
 constexpr double PlaceError = 0.02;
 // voxel의 오차(texel)다. 줄인 메시의 오차에 칸의 두께가 더해진다.
 constexpr double VoxelTexels = 4.0;
+// 열린 구에서 두 섹션의 경계가 벗어난 만큼과, 안쪽 면의 삼각형이 앞면일 수 있는 가장자리의 폭이다.
+// 둘 다 표면의 오차의 배수다.
+constexpr double SeamErrors = 2.0;
+constexpr double RimErrors = 6.0;
+// 열린 쪽의 반대편 극에서는 처음부터 아주 가는 삼각형이 모여, 줄인 단계에 뒤집힌 것이 몇 개 남는다.
+// 가운데에서 극 쪽으로 반지름의 이만큼을 넘으면 안쪽 면이 보여도 된다.
+constexpr double PoleShare = 0.95;
 // 페이지의 둘레는 모두 보고 안쪽은 이만큼씩 건너뛴다.
 constexpr uint32 InnerStep = 3;
 constexpr uint32 MaxReported = 4;
@@ -59,16 +64,21 @@ PolyteShadowExpectation::PolyteShadowExpectation(const render::VirtualShadowMap&
             (map.clipmap ? projection.depthRange * VirtualShadowTestDepthShare : 0.0);
         ball.outer = sphere.radius + error;
         ball.inner = sphere.radius - error;
+        ball.error = error;
         ball.still = IsStillInMap(sphere, map);
         ball.voxel = sphere.voxel;
+        ball.isOpen = sphere.openSide != Vec3d();
+        ball.openSide =
+            Vec3d(Dot(sphere.openSide, projection.axisX), Dot(sphere.openSide, projection.axisY),
+                  Dot(sphere.openSide, projection.axisZ));
+        ball.twoSided = sphere.twoSided;
     }
 }
 
-double PolyteShadowExpectation::FrontOf(const Ball& ball, double radius,
-                                        const Vec2d& ndc) const noexcept {
-    using namespace polyte_shadow_expectation;
+PolyteShadowExpectation::Crossing PolyteShadowExpectation::Cross(const Ball& ball, double radius,
+                                                                 const Vec2d& ndc) const noexcept {
     if (radius <= 0.0) {
-        return Empty;
+        return Crossing{};
     }
 
     const double x = ndc.x / map_.projection.scale;
@@ -77,29 +87,92 @@ double PolyteShadowExpectation::FrontOf(const Ball& ball, double radius,
         const double dx = x - ball.center.x;
         const double dy = y - ball.center.y;
         const double rest = radius * radius - dx * dx - dy * dy;
-        return rest < 0.0 ? Empty : ball.center.z - math::Sqrt(rest);
+        if (rest < 0.0) {
+            return Crossing{};
+        }
+
+        const double half = math::Sqrt(rest);
+        return Crossing{ball.center.z - half, ball.center.z + half};
     }
 
     const Vec3d ray(x, y, 1.0);
     const double along = Dot(ray, ball.center);
     const double squared = Dot(ray, ray);
     const double rest = along * along - squared * (Dot(ball.center, ball.center) - radius * radius);
-    return along <= 0.0 || rest < 0.0 ? Empty : (along - math::Sqrt(rest)) / squared;
-}
-
-double PolyteShadowExpectation::DepthOf(uint32 word) const noexcept {
-    using namespace polyte_shadow_expectation;
-    if (word == 0) {
-        return Empty;
+    if (along <= 0.0 || rest < 0.0) {
+        return Crossing{};
     }
 
-    const double depth = static_cast<double>(platform::BitCast<float>(word));
-    const render::VirtualShadowProjection& projection = map_.projection;
-    return map_.clipmap ? (0.5 - depth) * 2.0 * projection.depthRange : projection.nearZ / depth;
+    const double half = math::Sqrt(rest);
+    return Crossing{(along - half) / squared, (along + half) / squared};
+}
+
+PolyteShadowExpectation::Range PolyteShadowExpectation::RangeOf(const Ball& ball,
+                                                                const Vec2d& ndc) const noexcept {
+    Range range;
+    const Crossing outer = Cross(ball, ball.outer, ndc);
+    if (outer.enter == Empty) {
+        return range;
+    }
+
+    const Crossing inner = Cross(ball, ball.inner, ndc);
+    if (ball.isOpen) {
+        range = OpenRange(ball, ndc, outer, inner);
+    } else {
+        range.front = outer.enter;
+        range.back = inner.enter;
+    }
+
+    if (ball.voxel) {
+        range.thick = range.back;
+        range.back = Empty;
+    }
+
+    return range;
+}
+
+PolyteShadowExpectation::Range
+PolyteShadowExpectation::OpenRange(const Ball& ball, const Vec2d& ndc, const Crossing& outer,
+                                   const Crossing& inner) const noexcept {
+    using namespace polyte_shadow_expectation;
+    // 광선의 점이 가운데에서 열린 쪽으로 나온 거리다. z에 대해 일차식이라 두 끝만 보면 된다.
+    const auto openness = [&](double z) noexcept {
+        const double x = ndc.x / map_.projection.scale * (map_.clipmap ? 1.0 : z);
+        const double y = ndc.y / map_.projection.scale * (map_.clipmap ? 1.0 : z);
+        return Dot(Vec3d(x, y, z) - ball.center, ball.openSide);
+    };
+    const bool hit = inner.enter != Empty;
+    // 표면을 만나는 자리는 두 구 사이다. 안의 구를 비껴가면 그 사이가 하나로 이어진다.
+    const double middle = 0.5 * (outer.enter + outer.leave);
+    const double enter[2] = {openness(outer.enter), openness(hit ? inner.enter : middle)};
+    const double leave[2] = {openness(outer.leave), openness(hit ? inner.leave : middle)};
+    const double seam = ball.error * SeamErrors;
+    const bool mayEnter = math::Min(enter[0], enter[1]) <= seam;
+    const bool mustEnter = hit && math::Max(enter[0], enter[1]) < -seam;
+    // voxel은 어느 쪽에서도 그린다. 가장자리에서는 줄인 메시의 삼각형이 앞면일 수 있다.
+    const bool rim = Cross(ball, ball.outer - 2.0 * RimErrors * ball.error, ndc).enter == Empty;
+    const bool pole = math::Min(leave[0], leave[1]) < -PoleShare * ball.inner;
+    const bool mayLeave =
+        math::Min(leave[0], leave[1]) <= seam && (ball.twoSided || ball.voxel || rim || pole);
+    const bool mustLeave = hit && ball.twoSided && math::Max(leave[0], leave[1]) < -seam;
+    Range range;
+    range.front = mayEnter ? outer.enter : mayLeave ? (hit ? inner.leave : middle) : Empty;
+    range.back = mustEnter ? inner.enter : mustLeave ? outer.leave : Empty;
+    range.inside = !mayEnter && mustLeave;
+    range.open = hit && !mayEnter && !mayLeave;
+    return range;
 }
 
 double PolyteShadowExpectation::Nearest() const noexcept {
     return map_.clipmap ? -map_.projection.depthRange : 0.0;
+}
+
+double PolyteShadowExpectation::DepthMargin() const noexcept {
+    return map_.projection.depthRange * VirtualShadowTestDepthShare;
+}
+
+double PolyteShadowExpectation::Farthest() const noexcept {
+    return map_.clipmap ? map_.projection.depthRange - DepthMargin() : Empty;
 }
 
 PolyteShadowExpectation::Range PolyteShadowExpectation::RangeAt(const Vec2d& ndc,
@@ -111,9 +184,23 @@ PolyteShadowExpectation::Range PolyteShadowExpectation::RangeAt(const Vec2d& ndc
             continue;
         }
 
-        range.front = math::Min(range.front, FrontOf(ball, ball.outer, ndc));
-        double& far = ball.voxel ? range.thick : range.back;
-        far = math::Min(far, FrontOf(ball, ball.inner, ndc));
+        Range one = RangeOf(ball, ndc);
+        if (map_.clipmap && one.front != Empty) {
+            // 먼 면 뒤는 잘린다. 그 면에 가까운 것은 어느 쪽이어도 된다.
+            const double farthest = Farthest();
+            one.beyond = one.front > farthest + 2.0 * DepthMargin();
+            one.front = one.beyond ? Empty : one.front;
+            one.inside = one.inside && one.back <= farthest;
+            one.back = one.back > farthest ? Empty : one.back;
+            one.thick = one.thick > farthest ? Empty : one.thick;
+        }
+
+        range.front = math::Min(range.front, one.front);
+        range.back = math::Min(range.back, one.back);
+        range.thick = math::Min(range.thick, one.thick);
+        range.inside = range.inside || one.inside;
+        range.open = range.open || one.open;
+        range.beyond = range.beyond || one.beyond;
     }
 
     const double nearest = Nearest();
@@ -123,8 +210,8 @@ PolyteShadowExpectation::Range PolyteShadowExpectation::RangeAt(const Vec2d& ndc
     return range;
 }
 
-void PolyteShadowExpectation::Compare(const VirtualShadowTestPage& page,
-                                      PolyteShadowTally& tally) const noexcept {
+void PolyteShadowExpectation::Compare(const VirtualShadowTestPage& page, PolyteShadowTally& tally,
+                                      bool dense) const noexcept {
     using namespace polyte_shadow_expectation;
     const double side = static_cast<double>(VirtualShadowMapTexels >> mip_);
     const double nearest = Nearest();
@@ -134,7 +221,7 @@ void PolyteShadowExpectation::Compare(const VirtualShadowTestPage& page,
     };
     for (uint32 y = 0; y < VirtualShadowPageTexels; ++y) {
         for (uint32 x = 0; x < VirtualShadowPageTexels; ++x) {
-            if (!isEdge(x) && !isEdge(y) && (x % InnerStep != 0 || y % InnerStep != 0)) {
+            if (!dense && !isEdge(x) && !isEdge(y) && (x % InnerStep != 0 || y % InnerStep != 0)) {
                 continue;
             }
 
@@ -147,12 +234,18 @@ void PolyteShadowExpectation::Compare(const VirtualShadowTestPage& page,
             const double placeY =
                 page.page.y * static_cast<double>(VirtualShadowPageTexels) + y + 0.5;
             const Vec2d ndc(placeX / side * 2.0 - 1.0, 1.0 - placeY / side * 2.0);
-            const auto [front, back, thick] = RangeAt(ndc, onlyStill);
+            const Range range = RangeAt(ndc, onlyStill);
+            const double front = range.front;
+            const double back = range.back;
+            const double thick = range.thick;
             // 꼭 덮인 texel이 그 면에 눌렸다.
-            tally.clamped += back <= nearest ? 1u : 0u;
-            const double depth = DepthOf(page.texels[usize{y} * page.rowTexels + x]);
+            tally.clamped += math::Min(back, thick) <= nearest ? 1u : 0u;
+            const double depth = page.DepthAt(x, y);
             ++tally.texels;
             const bool mustCover = back != Empty;
+            tally.inside += range.inside ? 1u : 0u;
+            tally.open += range.open && front == Empty ? 1u : 0u;
+            tally.beyond += range.beyond && front == Empty ? 1u : 0u;
             tally.covered += mustCover ? 1u : 0u;
             tally.coveredStatic += mustCover && onlyStill ? 1u : 0u;
             if (thick < back) {

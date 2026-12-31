@@ -186,6 +186,18 @@ private:
         ConstantBlock shadowDepth;
     };
 
+    // Polyte를 어떻게 그리는지 정하는 설정이다. 바뀌면 남은 페이지를 모두 다시 그린다(9.9절).
+    // 스트리밍이 낮춘 화질은 조금씩 자주 바뀌므로 넣지 않는다.
+    struct PolyteDrawSettings {
+        float maxPixelsPerEdge = 0.0f;
+        float minPixelsPerEdgeHardware = 0.0f;
+        float dicingRate = 0.0f;
+        bool computeRaster = false;
+        bool tessellation = false;
+
+        bool operator==(const PolyteDrawSettings&) const noexcept = default;
+    };
+
     struct SceneEntry {
         SceneEntry(Allocator& allocator, RenderSceneId id) noexcept
             : scene(id), pages(allocator), meshes(allocator), blocks(allocator) {
@@ -196,6 +208,8 @@ private:
         uint64 lastFrame = 0;
         // VirtualShadowPoolTarget::failures가 가리킨다.
         uint32 drawFailures = 0;
+        // 풀에 남은 페이지를 그린 설정이다.
+        PolyteDrawSettings polyteDraws;
         VirtualShadowPagesGpu pages;
         VirtualShadowMeshGpu meshes;
         // 화면 번호마다 하나다.

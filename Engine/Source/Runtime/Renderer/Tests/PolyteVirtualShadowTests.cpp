@@ -199,7 +199,7 @@ TEST(PolyteVirtualShadowView_MatchesTheMap) {
             CHECK(camera.viewSize == IntVec2(side, side));
             CHECK(IsOrthographicPolyteCamera(camera) == map.clipmap);
             CHECK(view.nearClip != map.clipmap && !view.occlusion && !view.primary);
-            CHECK(view.raster == PolyteRasterMode::Hardware && view.cullCameraCount == 0);
+            CHECK(view.raster == PolyteRasterMode::Auto && view.cullCameraCount == 0);
 
             // 셰이더가 보는 행: 맵과 mip, 가까운 면, LOD 배율(mip마다 절반)이다.
             shader::ShaderFloat4 row[polyte_layout::PolyteViewFloat4Count];

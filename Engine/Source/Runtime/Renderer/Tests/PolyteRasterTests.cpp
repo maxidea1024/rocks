@@ -327,14 +327,41 @@ TEST(PolyteRasterReference_FindsWrongPixels) {
 
 TEST(PolyteCullView_RasterModeSetsTheHardwareScale) {
     PolyteCullView view = MakeCullView(Vec3(0.0f, 0.0f, 0.0f));
+    PolyteSettings settings;
     const auto scale = [&](PolyteRasterMode mode) {
         view.raster = mode;
         shader::ShaderFloat4 rows[PolyteCullViewRows];
-        EncodePolyteCullView(view, PolyteSettings{}, rows);
+        EncodePolyteCullView(view, settings, rows);
         return rows[polyte_layout::PolyteViewPreviousCameraHigh].w;
     };
     CHECK(scale(PolyteRasterMode::Software) == 0.0f);
     CHECK(scale(PolyteRasterMode::Auto) > 0.0f);
     CHECK(scale(PolyteRasterMode::Hardware) > scale(PolyteRasterMode::Auto) * 1.0e6f);
+    // 끄면 고르던 view도 모두 하드웨어다.
+    const float always = scale(PolyteRasterMode::Hardware);
+    settings.computeRaster = false;
+    CHECK(scale(PolyteRasterMode::Auto) == always);
+}
+
+TEST(PolyteCullReference_ComputeRasterCanBeTurnedOff) {
+    SystemAllocator allocator;
+    RasterScene scene(allocator);
+    scene.Look(2000.0f, Vec3(1.0f, 1.0f, 1.0f));
+    const auto countHardware = [&](bool compute, usize& all) {
+        PolyteCullReferenceInputs inputs = scene.cull.Inputs(scene.view);
+        inputs.settings.computeRaster = compute;
+        Array<PolyteCullChoice> choices(allocator);
+        CHECK(SelectPolyteClusters(inputs, choices));
+        usize count = 0;
+        for (const PolyteCullChoice& choice : choices) {
+            count += choice.hardware == PolyteCullAnswer::Yes ? 1u : 0u;
+        }
+
+        all = choices.Size();
+        return count;
+    };
+    usize all = 0;
+    CHECK(countHardware(true, all) < all);
+    CHECK(countHardware(false, all) == all && all != 0);
 }
 } // namespace polyte_raster_tests_file

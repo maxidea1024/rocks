@@ -385,7 +385,8 @@ TEST(RendererGpuVirtualShadow_FailedMeshesAreLeftOut) {
     CHECK(bench.Count("Renderer.VirtualShadowMeshes") == 0);
 }
 
-// 실행할 때 묶지 못한 그리기가 있던 프레임의 다음과, 캐시를 끈 프레임에는 모든 페이지를 버린다.
+// 실행할 때 묶지 못한 그리기가 있던 프레임의 다음과, Polyte를 그리는 설정이 바뀐 프레임, 캐시를
+// 끈 프레임에는 모든 페이지를 버린다.
 // 앞쪽 pass가 읽는 지난 표는 그대로다.
 TEST(RendererVirtualShadowsGpu_FailedDrawsDiscardEveryPage) {
     HeapBench heap;
@@ -403,6 +404,7 @@ TEST(RendererVirtualShadowsGpu_FailedDrawsDiscardEveryPage) {
     uint32* failures = nullptr;
     // 바뀐 물체의 페이지만 버렸는가(무효화 pass가 있었는가)다.
     bool found = false;
+    PolyteSettings polyte;
     // 물체 하나를 옮기며 프레임 하나를 돈다.
     const auto run = [&](uint64 number) noexcept {
         RenderInstanceTransform moved;
@@ -424,6 +426,7 @@ TEST(RendererVirtualShadowsGpu_FailedDrawsDiscardEveryPage) {
         inputs.scene = Scene;
         inputs.scans = &scans;
         inputs.shadows = &bench.renderer.VirtualShadows();
+        inputs.polyte = polyte;
         REQUIRE(shadows.BeginFrame(frame, inputs));
         CHECK(shadows.PreviousReads().pages.IsNull() == (number == 1000));
         VirtualShadowViewInputs view;
@@ -461,6 +464,27 @@ TEST(RendererVirtualShadowsGpu_FailedDrawsDiscardEveryPage) {
     bench.settings.virtualShadows.cache = true;
     bench.renderer.SetSystemSettings(bench.settings);
     run(1007);
+    CHECK(found);
+    // 바뀐 프레임에만 버린다.
+    uint64 next = 1008;
+    const auto redrawsOnce = [&]() noexcept {
+        run(next++);
+        const bool discarded = !found;
+        run(next++);
+        return discarded && found;
+    };
+    polyte.computeRaster = false;
+    CHECK(redrawsOnce());
+    polyte.minPixelsPerEdgeHardware = 8.0f;
+    CHECK(redrawsOnce());
+    polyte.maxPixelsPerEdge = 2.0f;
+    CHECK(redrawsOnce());
+    polyte.dicingRate = 3.0f;
+    CHECK(redrawsOnce());
+    polyte.tessellation = false;
+    CHECK(redrawsOnce());
+    polyte.streamingQuality = 0.5f;
+    run(next++);
     CHECK(found);
     // 그린 적이 없는 장면의 통계는 비어 있다.
     CHECK(shadows.StatsOf(RenderSceneId{34, 1, 0}).poolPages == 0);

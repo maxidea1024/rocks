@@ -60,6 +60,12 @@ public:
     VirtualShadowTestStage(PolyteTestLog& log, PolyteTestRenderer& renderer,
                            rocks::Allocator& allocator) noexcept;
 
+    // 카메라를 구들에서 offset(cm)만큼 뗀다. 아주 멀면 방향광의 맵이 구에 닿지 않는다. Open 앞에
+    // 부른다. 부르지 않으면 구들의 가운데다.
+    void SetCameraOffset(const rocks::Vec3d& offset) noexcept {
+        cameraOffset_ = offset;
+    }
+
     bool Open(rocks::render::ShaderSet& shaders) noexcept;
 
     // 이 프레임의 맵, 요청, 화면 상수를 만든다. 요청은 프레임마다 다르고 풀에 모두 들어간다.
@@ -73,6 +79,17 @@ public:
     // 풀을 읽어 페이지마다 구의 깊이와 견준다. 그래프를 실행한 뒤, 프레임을 끝내기 전에 부른다.
     // 성기게 그렸다고 적힌 층은 견주지 않고 센다.
     void Compare(rocks::Span<const PolyteShadowSphere> spheres, PolyteShadowTally& tally) noexcept;
+
+    // 켜면 구마다, 그 구가 닿는 맵마다 페이지를 적어도 하나 요청한다. 처음에는 임의로만 고른다.
+    void SetCoversEachSphere(bool enabled) noexcept {
+        coversEachSphere_ = enabled;
+    }
+
+    // 켜면 Compare가 페이지의 모든 texel을 본다. 처음에는 일부만 본다. 이웃한 cluster 사이의 한
+    // texel짜리 틈을 찾을 때 켠다.
+    void SetDense(bool enabled) noexcept {
+        dense_ = enabled;
+    }
 
     // 이 뒤로는 마지막 프레임과 같은 페이지를 요청한다. 맵이 더 움직이지 않을 때 부른다.
     void HoldMarks() noexcept {
@@ -157,6 +174,11 @@ public:
 private:
     bool BuildLights() noexcept;
     bool BuildMarks(rocks::Span<const PolyteShadowSphere> spheres) noexcept;
+    // 맵 number에서 구 target의 둘레를 한 변이 maxSide 페이지까지인 사각형으로 요청하고 그 수를
+    // pages에 더한다. 구가 맵에 닿지 않거나 고른 자리가 맵 밖이면 더하지 않는다. 거짓이면 할당
+    // 실패다.
+    bool AddMark(rocks::uint32 number, rocks::Span<const PolyteShadowSphere> spheres,
+                 rocks::uint32 target, rocks::uint32 maxSide, rocks::uint32& pages) noexcept;
     bool AddCells(const rocks::render::VirtualShadowPageMark& mark) noexcept;
     bool CommitView() noexcept;
     bool ReadRecords() noexcept;
@@ -180,6 +202,9 @@ private:
     bool holdsMarks_ = false;
     bool occlusion_ = false;
     bool redrawsAll_ = false;
+    bool dense_ = false;
+    bool coversEachSphere_ = false;
+    rocks::Vec3d cameraOffset_;
     rocks::uint32 lights_[VirtualShadowTestLightCount] = {};
     rocks::Array<rocks::render::VirtualShadowPageMark> marks_;
     // 표시마다 켠 받는 곳 mask다. 거르는 맵의 것만 있다.

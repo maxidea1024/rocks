@@ -155,6 +155,7 @@ Result<void> PolyteListGpu::AddColumns(const SceneGpuFrame& frame, const PolyteS
         return Result<void>::Failure(arguments.Error());
     }
 
+    out.rasterArguments = arguments.Value();
     PolyteMaterialClusterInputs list;
     list.culled = &out.culled;
     list.meshes = inputs.meshes;

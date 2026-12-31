@@ -1,6 +1,7 @@
 #include <Renderer/PolyteVirtualShadowGpu.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/ShaderSet.h>
@@ -21,9 +22,12 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/VirtualShadowShaderTypes.h>
 #include <Shared/PolyteCullLayout.h>
+#include <Shared/PolyteVisibilityLayout.h>
 #include <Shared/VirtualShadowPageLayout.h>
 
+#include "EngineComputeDispatch.h"
 #include "PolyteBinDraws.h"
+#include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 #include "RendererMaterialDraw.h"
 
@@ -32,6 +36,7 @@ namespace rocks::render {
 namespace polyte_virtual_shadow_gpu {
 
 TraceScopeName DrawPassName("Renderer.PolyteVirtualShadows");
+TraceScopeName SoftwarePassName("Renderer.PolyteVirtualShadowSoftware");
 
 // 창 하나의 화소 수다.
 constexpr uint32 WindowTexels = virtual_shadow_layout::VirtualShadowSmallWindowPages *
@@ -52,6 +57,33 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[10] = VirtualShadowTableName;
     names.writableTextures[0] = VirtualShadowDepthsName;
     return names;
+}
+
+graphics::PipelineBindingNames SoftwareBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = PolyteSceneName;
+    names.bufferViews[1] = PolytePagesName;
+    names.bufferViews[2] = PolyteSectionsName;
+    names.bufferViews[3] = PolyteVisibleReadName;
+    names.bufferViews[4] = PolyteStateReadName;
+    names.bufferViews[5] = PolyteBinRemapName;
+    names.bufferViews[6] = PolyteSkinName;
+    names.bufferViews[7] = PolyteInstanceCustomDataName;
+    names.bufferViews[8] = PolyteAttachmentsName;
+    names.bufferViews[9] = VirtualShadowMapsName;
+    names.bufferViews[10] = VirtualShadowTableName;
+    names.writableTextures[0] = VirtualShadowDepthsName;
+    return names;
+}
+
+// 풀 전체에 쓰는 view다.
+Result<GraphTextureView> PoolView(RenderGraph& graph,
+                                  const PolyteVirtualShadowDrawInputs& inputs) noexcept {
+    graphics::TextureViewDesc desc;
+    desc.dimension = graphics::TextureViewDimension::Texture2DArray;
+    desc.mipCount = 1;
+    desc.access = graphics::ViewAccess::ReadWrite;
+    return graph.CreateTextureView(inputs.pages->depths, desc);
 }
 
 // 목록에 다 담지 못해 빠진 cluster가 있으면 이 프레임에 그린 페이지를 다시 그리게 한다(9.6절).
@@ -261,6 +293,25 @@ Result<void> PolyteVirtualShadowGpu::Open(ShaderSet& shaders,
         }
     }
 
+    auto software =
+        post_pass::OpenPass(*allocator_, shaders, PolyteVirtualShadowRasterComputeType, 0,
+                            shader::ShaderParameterLayoutOf<PolyteVirtualShadowRasterParameters>(),
+                            polyte_virtual_shadow_gpu::SoftwareBindingNames());
+    if (!software) {
+        return Result<void>::Failure(software.Error());
+    }
+
+    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(software.Value().entry)};
+    const char* reason = nullptr;
+    const auto softwareSlots = SharedConstantSlotMap::Build(slots, stages, &reason);
+    if (!softwareSlots) {
+        Log::Error(LogRenderer, "Polyte virtual shadow raster shared constant map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(softwareSlots.Error());
+    }
+
+    software_ = Move(software.Value());
+    softwareSlots_ = softwareSlots.Value();
     if (auto ready = poolConstants_.Initialize(); !ready) {
         return ready;
     }
@@ -365,7 +416,9 @@ Result<void> PolyteVirtualShadowGpu::AddBatch(const SceneGpuFrame& frame,
         return Result<void>::Failure(main.Error());
     }
 
-    if (auto drawn = AddRaster(frame, inputs, main.Value()); !drawn) {
+    // 끄면 모든 cluster가 하드웨어로 가므로 채울 것이 없다.
+    const bool software = settings.computeRaster;
+    if (auto drawn = AddRaster(frame, inputs, main.Value(), software); !drawn) {
         return drawn;
     }
 
@@ -380,7 +433,7 @@ Result<void> PolyteVirtualShadowGpu::AddBatch(const SceneGpuFrame& frame,
             return Result<void>::Failure(post.Error());
         }
 
-        if (auto drawn = AddRaster(frame, inputs, post.Value()); !drawn) {
+        if (auto drawn = AddRaster(frame, inputs, post.Value(), software); !drawn) {
             return drawn;
         }
 
@@ -393,21 +446,64 @@ Result<void> PolyteVirtualShadowGpu::AddBatch(const SceneGpuFrame& frame,
     return polyte_virtual_shadow_gpu::NoteOverflow(frame, *inputs.pages->redraw, main.Value());
 }
 
+Result<void> PolyteVirtualShadowGpu::AddSoftware(const SceneGpuFrame& frame,
+                                                 const PolyteVirtualShadowDrawInputs& inputs,
+                                                 const PolyteListOutput& lists) noexcept {
+    using namespace polyte_virtual_shadow_gpu;
+    RenderGraph& graph = frame.graph;
+    auto* parameters = graph.AllocateParameters<PolyteVirtualShadowRasterParameters>();
+    const auto depths = PoolView(graph, inputs);
+    if (parameters == nullptr || !depths) {
+        return Result<void>::Failure(!depths ? depths.Error() : ErrorCode::OutOfMemory);
+    }
+
+    radia_lighting::GraphViews views(graph);
+    parameters->polyteScene.view = lists.culled.scene;
+    parameters->polyteSkin.view = lists.culled.skin;
+    parameters->polyteAttachments.view = lists.culled.attachments;
+    parameters->polyteInstanceCustomData.view = lists.culled.instanceCustomData;
+    parameters->polytePages.view = inputs.meshes->pages;
+    parameters->polyteSections.view = inputs.sections;
+    parameters->polyteVisibleRead.view = views.Read(lists.culled.visible);
+    parameters->polyteBinRemap.view = lists.binRemap;
+    parameters->polyteStateRead.view = views.Read(lists.culled.state);
+    parameters->virtualShadowMaps.view = inputs.pages->maps;
+    parameters->virtualShadowTable.view = views.Read(inputs.pages->table);
+    parameters->virtualShadowDepths.view = depths.Value();
+    if (auto made = views.Status(); !made) {
+        return made;
+    }
+
+    PolyteListDrawConstants constants{};
+    constants.polyteListDrawControl =
+        shader::ShaderUint4{0u, WindowTexels, WindowTexels, lists.culled.windowStart};
+    return engine_compute::AddSharedDispatch(
+        graph, frame.cache, frame.shaders, software_.entry, *software_.map, SoftwareBindingNames(),
+        parameters, constants, *inputs.bindings, softwareSlots_, ComputeGroupCount{},
+        SoftwarePassName,
+        engine_compute::IndirectGroups{lists.rasterArguments,
+                                       polyte_layout::PolyteRasterDispatchOffset},
+        inputs.failures);
+}
+
 Result<void> PolyteVirtualShadowGpu::AddRaster(const SceneGpuFrame& frame,
                                                const PolyteVirtualShadowDrawInputs& inputs,
-                                               const PolyteListOutput& lists) noexcept {
+                                               const PolyteListOutput& lists,
+                                               bool software) noexcept {
     using namespace polyte_virtual_shadow_gpu;
     if (lists.IsEmpty()) {
         return Result<void>::Success();
     }
 
+    if (software) {
+        if (auto added = AddSoftware(frame, inputs, lists); !added) {
+            return added;
+        }
+    }
+
     RenderGraph& graph = frame.graph;
     auto* parameters = graph.AllocateParameters<PolyteVirtualShadowParameters>();
-    graphics::TextureViewDesc depthsDesc;
-    depthsDesc.dimension = graphics::TextureViewDimension::Texture2DArray;
-    depthsDesc.mipCount = 1;
-    depthsDesc.access = graphics::ViewAccess::ReadWrite;
-    auto depths = graph.CreateTextureView(inputs.pages->depths, depthsDesc);
+    const auto depths = PoolView(graph, inputs);
     if (parameters == nullptr || !depths) {
         return Result<void>::Failure(!depths ? depths.Error() : ErrorCode::OutOfMemory);
     }

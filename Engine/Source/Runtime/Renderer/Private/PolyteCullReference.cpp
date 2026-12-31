@@ -138,6 +138,8 @@ private:
         uint32 attachment = 0;
     };
 
+    // pixels는 거리 1 cm에 있는 1 cm의 픽셀 수다.
+    double HardwareScale(double pixels) const noexcept;
     Result<void> VisitSlot(const Visit& visit, uint32 slot) noexcept;
     Result<void> VisitCluster(uint32 place, uint32 attachment, const AttachmentReference& placed,
                               PolyteCullAnswer answer) noexcept;
@@ -168,6 +170,18 @@ private:
     double hardwareScale_ = 0.0;
 };
 
+// 렌더러의 PolyteHardwareScale(PolyteCullView.cpp)과 같은 규칙이다.
+double Selector::HardwareScale(double pixels) const noexcept {
+    constexpr double Always = 1.0e20;
+    if (view_->raster == PolyteRasterMode::Software) {
+        return 0.0;
+    }
+
+    return view_->raster == PolyteRasterMode::Hardware || !inputs_.settings.computeRaster
+               ? Always
+               : pixels / inputs_.settings.minPixelsPerEdgeHardware;
+}
+
 Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
     const usize entry = usize{candidate.row & layout::PolyteRowMask} * GpuSceneInstanceFloat4Count;
     if (candidate.view >= inputs_.views.Size() ||
@@ -182,7 +196,7 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
     const double pixels = 0.5 * double{view_->current.viewToClip[1][1]} * view_->current.viewSize.y;
     lodScale_ =
         pixels * double{inputs_.settings.streamingQuality} / inputs_.settings.maxPixelsPerEdge;
-    hardwareScale_ = pixels / inputs_.settings.minPixelsPerEdgeHardware;
+    hardwareScale_ = HardwareScale(pixels);
     const shader::ShaderFloat4* row = &inputs_.scene[entry];
     row_ = row;
     auto bend = LoadBend(row, inputs_.instanceCustomData);

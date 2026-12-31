@@ -4316,6 +4316,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::VirtualShadowPixelDesc,
     &polyte::VirtualShadowVoxelVertexDesc,
     &polyte::VirtualShadowVoxelPixelDesc,
+    &polyte::VirtualShadowRasterComputeDesc,
     &polyte::ViewDepthVertexDesc,
     &polyte::ViewDepthPixelDesc,
     &polyte::HitProxyPixelDesc,

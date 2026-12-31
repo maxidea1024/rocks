@@ -130,10 +130,13 @@ VirtualShadowClipRows LoadVirtualShadowClipRows(uint map) {
     return result;
 }
 
+// 정점 셰이더와 compute가 같은 정점에서 같은 bit를 얻어야 이웃 cluster 사이에 틈이 없다(12.3절). SPIR-V의 precise는 부르는
+// 쪽에서 함수 안으로 이어지지 않으므로 여기에 적는다.
 float4 VirtualShadowClipOf(VirtualShadowClipRows projection, float3 position) {
-    const float3 local = position - projection.origin;
-    return local.x * projection.rows[0] + local.y * projection.rows[1] + local.z * projection.rows[2] +
-           projection.rows[3];
+    precise const float3 local = position - projection.origin;
+    precise const float4 clip = local.x * projection.rows[0] + local.y * projection.rows[1] +
+                                local.z * projection.rows[2] + projection.rows[3];
+    return clip;
 }
 
 // 점을 맵의 clip 좌표로 옮긴다.

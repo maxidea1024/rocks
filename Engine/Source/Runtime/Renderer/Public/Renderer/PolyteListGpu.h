@@ -53,6 +53,9 @@ struct PolyteListOutput {
     PolyteCullOutput culled;
     // 줄 번호는 RowOf다.
     PolyteMaterialClusterOutput clusters;
+    // 이번 단계의 cluster로 만든 간접 인자다(PolyteCullLayout.h의 PolyteRaster*Offset). 가상
+    // 그림자의 소프트웨어 래스터가 쓴다.
+    GraphBuffer rasterArguments;
     // 셰이더가 다시 보는 칸 표(R32Uint)다.
     GraphBufferView binRemap;
     // voxel 칸을 넣은 수다.

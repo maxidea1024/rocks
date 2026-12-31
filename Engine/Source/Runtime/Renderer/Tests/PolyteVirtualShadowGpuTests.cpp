@@ -24,6 +24,8 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/VirtualShadowShaderParameters.h>
 #include <Shared/PolyteCullLayout.h>
+#include <Shared/PolyteVisibilityLayout.h>
+#include <Shared/VirtualShadowLayout.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -40,8 +42,11 @@ using renderer_gpu_virtual_shadow_tests::HeapBench;
 
 constexpr uint32 PoolPages = 512;
 constexpr uint32 HierarchyDepth = 2;
+constexpr uint32 WindowTexels = virtual_shadow_layout::VirtualShadowSmallWindowPages *
+                                virtual_shadow_layout::VirtualShadowPageTexels;
 constexpr StringView InstancePass = "Renderer.PolyteInstanceCull";
 constexpr StringView ClusterPass = "Renderer.PolyteClusterCull";
+constexpr StringView SoftwarePass = "Renderer.PolyteVirtualShadowSoftware";
 constexpr StringView DrawPass = "Renderer.PolyteVirtualShadows";
 constexpr StringView SelectPass = "Renderer.VirtualShadowSelectHzb";
 constexpr StringView BuildPass = "Renderer.VirtualShadowBuildHzb";
@@ -52,6 +57,12 @@ constexpr StringView CountersPass = "Renderer.PolyteCullCounters";
 constexpr VirtualShadowCaster Casters[] = {{1, 0b1}, {2, 0b101}, {3, 0b11}};
 constexpr uint32 CasterMaps = 5;
 
+// compute로 채우는 간접 dispatch 하나다.
+struct RasterDispatch {
+    uint64 offset = 0;
+    PolyteListDrawConstants constants{};
+};
+
 // 페이지 관리와 Polyte 그리기만 도는 프레임이다. 맵 목록은 렌더러의 해 하나다.
 struct DrawBench {
     DrawBench(Bench& owner, Allocator& memory) noexcept
@@ -60,7 +71,7 @@ struct DrawBench {
                ConstantBlockLifetime::PerFrame),
           bindings(owner.slots), lights(owner.graphs.allocator), retired(owner.graphs.allocator),
           passes(owner.graphs.allocator), culls(owner.graphs.allocator),
-          lasts(owner.graphs.allocator) {
+          lasts(owner.graphs.allocator), rasters(owner.graphs.allocator) {
         opened = PrepareLightGridPipelines(bench.shaders.set, bench.cache, scans) &&
                  pages.Open(bench.shaders.set) && shadows.Open(bench.shaders.set, bench.slots) &&
                  view.Initialize() && bindings.Bind("View", &view);
@@ -132,6 +143,7 @@ struct DrawBench {
         passes.Clear();
         culls.Clear();
         lasts.Clear();
+        rasters.Clear();
         RenderGraph graph(bench.graphs.Next());
         const SceneGpuFrame frame{bench.graphs.device,
                                   bench.graphs.handles,
@@ -141,7 +153,7 @@ struct DrawBench {
                                   retired,
                                   number++};
         view.Release(bench.graphs.device);
-        shadows.BeginFrame(frame, PolyteSettings{});
+        shadows.BeginFrame(frame, settings);
         VirtualShadowPagesInputs inputs;
         inputs.maps = bench.renderer.VirtualShadows().Maps();
         inputs.viewCount = 1;
@@ -176,7 +188,7 @@ struct DrawBench {
         draws.lights = lights.View();
         draws.bindings = &bindings;
         draws.failures = &failures;
-        drawn = shadows.AddDraws(frame, PolyteSettings{}, draws);
+        drawn = shadows.AddDraws(frame, settings, draws);
         if (!drawn) {
             return true;
         }
@@ -190,10 +202,12 @@ struct DrawBench {
         }
 
         const usize before = bench.graphs.device.DispatchInputs().Size();
+        const usize beforeIndirect = bench.graphs.device.IndirectDispatchInputs().Size();
         bench.graphs.device.KeepDrawInputs(true);
         const bool done = graph.Execute().IsOk();
         bench.graphs.device.KeepDrawInputs(false);
         ReadConstants(before);
+        ReadRasters(beforeIndirect);
         return done;
     }
 
@@ -214,6 +228,22 @@ struct DrawBench {
                 platform::MemoryCopy(&constants, dispatch.constants, sizeof(constants));
                 if (constants.virtualShadowHzbRun.x == PoolPages) {
                     (void)lasts.TryPushBack(constants.virtualShadowHzbRun.z);
+                }
+            }
+        }
+    }
+
+    // compute로 채우는 dispatch들의 창과 인자 자리를 읽는다.
+    void ReadRasters(usize first) noexcept {
+        const auto dispatches = bench.graphs.device.IndirectDispatchInputs();
+        for (usize index = first; index < dispatches.Size(); ++index) {
+            const auto& dispatch = dispatches[index];
+            if (dispatch.input.constantBytes == sizeof(PolyteListDrawConstants)) {
+                PolyteListDrawConstants constants{};
+                platform::MemoryCopy(&constants, dispatch.input.constants, sizeof(constants));
+                // 같은 크기의 상수를 쓰는 다른 pass와는 창의 크기로 가른다.
+                if (constants.polyteListDrawControl.y == WindowTexels) {
+                    (void)rasters.TryPushBack(RasterDispatch{dispatch.offset, constants});
                 }
             }
         }
@@ -261,7 +291,15 @@ struct DrawBench {
         return !culls.IsEmpty();
     }
 
+    // 창 목록이 시작하는 word다. 보이는 cluster와 voxel 그리기의 뒤다.
+    uint32 WindowStart() const noexcept {
+        return culls.IsEmpty() ? 0u
+                               : culls[0].polyteCapacity.z * (polyte_layout::PolyteItemWords +
+                                                              polyte_layout::PolyteVoxelDrawWords);
+    }
+
     Bench& bench;
+    PolyteSettings settings;
     LightGridPipelines scans;
     VirtualShadowPagesGpu pages;
     PolyteVirtualShadowGpu shadows;
@@ -272,6 +310,7 @@ struct DrawBench {
     Array<StringView> passes;
     Array<PolyteCullConstants> culls;
     Array<uint32> lasts;
+    Array<RasterDispatch> rasters;
     Result<void> drawn = Result<void>::Success();
     uint32 failures = 0;
     uint64 number = 1000;
@@ -288,15 +327,17 @@ TEST(PolyteVirtualShadowGpu_DrawsInTwoPhasesWithAnHzb) {
     for (uint32 frame = 0; frame < 2; ++frame) {
         REQUIRE(frames.Frame(true) && frames.drawn);
         usize at = 0;
-        const StringView order[] = {InstancePass, ClusterPass,  DrawPass,    SelectPass,
-                                    BuildPass,    InstancePass, ClusterPass, CountersPass,
-                                    DrawPass,     SelectPass,   BuildPass,   OverflowPass};
+        const StringView order[] = {InstancePass, ClusterPass,  SoftwarePass, DrawPass,
+                                    SelectPass,   BuildPass,    InstancePass, ClusterPass,
+                                    CountersPass, SoftwarePass, DrawPass,     SelectPass,
+                                    BuildPass,    OverflowPass};
         for (const StringView name : order) {
             CHECK(frames.Advance(at, name));
             ++at;
         }
 
         CHECK(frames.Count(InstancePass) == 2 && frames.Count(DrawPass) == 2);
+        CHECK(frames.Count(SoftwarePass) == 2);
         CHECK(frames.Count(SelectPass) == 2 && frames.Count(BuildPass) == 2);
         CHECK(frames.Count(OverflowPass) == 1 && frames.Count(CountersPass) == 1);
         CHECK(frames.CountLevels(polyte_layout::PolyteCullMain) == HierarchyDepth);
@@ -305,6 +346,13 @@ TEST(PolyteVirtualShadowGpu_DrawsInTwoPhasesWithAnHzb) {
         CHECK(frames.HasPlaces(CasterMaps));
         REQUIRE(frames.lasts.Size() == 2);
         CHECK(frames.lasts[0] == 0 && frames.lasts[1] == 1);
+        // 두 단계가 저마다의 인자로 cluster 수만큼 돌고, 창 목록을 보이는 cluster의 목록 뒤에서
+        // 읽는다.
+        REQUIRE(frames.rasters.Size() == 2);
+        for (const RasterDispatch& raster : frames.rasters) {
+            CHECK(raster.offset == polyte_layout::PolyteRasterDispatchOffset);
+            CHECK(raster.constants.polyteListDrawControl.w == frames.WindowStart());
+        }
     }
 
     CHECK(frames.failures == 0);
@@ -322,6 +370,7 @@ TEST(PolyteVirtualShadowGpu_DrawsOnceWithoutAnHzb) {
     REQUIRE(frames.opened && frames.SetLights(1));
     REQUIRE(frames.Frame(false, false) && frames.drawn);
     CHECK(frames.Count(InstancePass) == 1 && frames.Count(DrawPass) == 1);
+    CHECK(frames.Count(SoftwarePass) == 1);
     CHECK(frames.Count(SelectPass) == 0 && frames.Count(BuildPass) == 0);
     CHECK(frames.Count(OverflowPass) == 1 && frames.Count(CountersPass) == 1);
     CHECK(frames.CountLevels(polyte_layout::PolyteCullAll) == HierarchyDepth);
@@ -332,6 +381,40 @@ TEST(PolyteVirtualShadowGpu_DrawsOnceWithoutAnHzb) {
     // HZB를 만들 쪽을 주지 않으면 입력 오류다.
     REQUIRE(frames.Frame(true, false));
     CHECK(!frames.drawn && frames.drawn.Error() == ErrorCode::InvalidArgument);
+}
+
+// compute 래스터를 끄면 채우는 pass가 없고 나머지는 같다.
+TEST(PolyteVirtualShadowGpu_ComputeRasterCanBeTurnedOff) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr && heap.bench->opened && heap.bench->Start());
+    DrawBench frames(*heap.bench, heap.allocator);
+    REQUIRE(frames.opened && frames.SetLights(1));
+    frames.settings.computeRaster = false;
+    REQUIRE(frames.Frame(true) && frames.drawn);
+    CHECK(frames.Count(SoftwarePass) == 0 && frames.Count(DrawPass) == 2);
+    frames.settings.computeRaster = true;
+    REQUIRE(frames.Frame(true) && frames.drawn);
+    CHECK(frames.Count(SoftwarePass) == 2 && frames.Count(DrawPass) == 2);
+    CHECK(frames.failures == 0);
+}
+
+// 자원을 묶지 못한 채우기도 센다. 다음 프레임이 페이지를 다시 그리게 하는 수다(9.6절).
+TEST(PolyteVirtualShadowGpu_CountsRastersThatCannotBind) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr && heap.bench->opened && heap.bench->Start());
+    DrawBench frames(*heap.bench, heap.allocator);
+    REQUIRE(frames.opened && frames.SetLights(1));
+    REQUIRE(frames.Frame(true) && frames.drawn && frames.failures == 0);
+    REQUIRE(frames.bindings.Bind("View", nullptr));
+    frames.settings.computeRaster = false;
+    REQUIRE(frames.Frame(true) && frames.drawn);
+    const uint32 draws = frames.failures;
+    CHECK(draws != 0);
+    frames.failures = 0;
+    frames.settings.computeRaster = true;
+    REQUIRE(frames.Frame(true) && frames.drawn);
+    CHECK(frames.failures == draws + 2);
+    CHECK(frames.rasters.IsEmpty());
 }
 
 // view의 번호가 모자라면 묶음마다 두 단계를 끝낸다. 지난 HZB를 버리는 표시는 마지막에만 있다.

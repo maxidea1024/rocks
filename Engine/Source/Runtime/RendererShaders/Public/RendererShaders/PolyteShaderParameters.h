@@ -235,6 +235,27 @@ struct alignas(16) PolyteVirtualShadowParameters {
         virtualShadowDepths;
 };
 
+// 작은 삼각형을 그 풀에 직접 채우는 CS의 자원이다(VirtualShadows 12장). 목록 대신 보이는 cluster의 앞쪽을
+// 차례로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteVirtualShadowRasterResources")
+struct alignas(16) PolyteVirtualShadowRasterParameters {
+    // PolyteVirtualShadowParameters와 같은 것이다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
+    // 이번 단계의 시작과 끝이다(Shared/PolyteCullLayout.h).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteStateRead;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
+    GraphTextureUavParameter<shader::ShaderRWTexture2DArray<uint32, shader::ShaderImageR32ui>>
+        virtualShadowDepths;
+};
+
 // 그 상수다(16 byte — 뜻은 Polyte/PolyteListItem.rsh와 Polyte/PolyteListBrick.rsh,
 // Polyte/PolyteVirtualShadow.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "PolyteListDraw", RootConstants)
