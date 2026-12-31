@@ -576,6 +576,12 @@ TEST(MeshComponent_BoundsFromLoadedMeshInfo) {
         CHECK(NearVector(turned.boxExtent, 10.0, 20.0, 25.0));
         // 구: min(R × 최대 열 길이 2, |extent|) — |(10, 20, 25)| = √1125 < 2R.
         CHECK(Near(turned.sphereRadius, sqrt(1125.0)));
+        // Yaw 45°·scale (1, 1.3, 1): 최대 열 길이는 √((1 + 1.3²) ÷ 2)이고 |extent|(√1154)보다 작다.
+        // LOD를 고르는 반지름이다. 인스턴스 묶음도 같은 식이다
+        // (InstanceLodSelection_SwitchesWhereTurnedMeshesDo).
+        REQUIRE(component.SetRelativeScale(Vec3d(1.0, 1.3, 1.0)));
+        REQUIRE(component.SetRelativeRotation(Rotator<double>(0.0, 45.0, 0.0).ToQuaternion()));
+        CHECK(Near(component.Bounds().sphereRadius, radius * sqrt(1.345)));
 
         // 메시를 바꾸면 정보를 지우고 위치의 점으로 돌아간다.
         REQUIRE(component.SetStaticMesh(Soft<StaticMesh>(allocator, OtherMeshAsset)));

@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Math/Rotator.h>
 #include <Renderer/InstanceLodRule.h>
 #include <TestSupport/Test.h>
 
@@ -109,8 +110,9 @@ TEST(InstanceLodSelection_MatchesEachInstance) {
     constexpr uint32 SlotCount = 300;
     InstanceLodBench bench;
     REQUIRE(bench.ready);
-    const Mat4d groupToWorld =
-        Mat4d::Scale(Vec3d::Splat(2.0)) * Mat4d::Translation(Vec3d(1.0e6, -2.0e5, 300.0));
+    const Mat4d groupToWorld = Mat4d::Scale(Vec3d::Splat(2.0)) *
+                               Rotator<double>(20.0, 35.0, -15.0).ToQuaternion().ToMatrix() *
+                               Mat4d::Translation(Vec3d(1.0e6, -2.0e5, 300.0));
     RandomStream random(20261229);
     const auto between = [&random](double low, double high) noexcept {
         return low + (high - low) * random.NextDouble01();
@@ -133,7 +135,10 @@ TEST(InstanceLodSelection_MatchesEachInstance) {
         location.x = between(-3000.0, 3000.0);
         location.y = between(-3000.0, 3000.0);
         location.z = between(-300.0, 300.0);
-        const Mat4d local = Mat4d::Scale(scale) * Mat4d::Translation(location);
+        const Rotator<double> rotation(between(-90.0, 90.0), between(-180.0, 180.0),
+                                       between(-180.0, 180.0));
+        const Mat4d local =
+            Mat4d::Scale(scale) * rotation.ToQuaternion().ToMatrix() * Mat4d::Translation(location);
         update.Spawn(slot, GroupLocal(local));
         REQUIRE(slots.TryPushBack(slot));
         REQUIRE(adds.TryPushBack(RenderInstanceAdd{
@@ -210,6 +215,59 @@ TEST(InstanceLodSelection_MatchesEachInstance) {
 
     CHECK(used[0] > 0 && used[1] > 0 && used[2] > 0 && mixed > 0);
     CHECK(compared > slots.Size() * 5 * 9 / 10);
+}
+
+// 축마다 배율이 다르고 회전도 있는 인스턴스가 LOD를 바꾸는 거리다. 반지름은 낱개 정적 메시와 같은
+// 식(min(R × 최대 열 길이, |새 extent|))을 손으로 셈한 값이다. 메시는 extent가 (10, 20, 30)이고 R이
+// 40이다. 묶음은 배율 2에 Yaw 45도다. R에 가장 큰 배율을 곱한 값(104, 160, 104, 104)을 쓰면 더 먼
+// 거리에서 바뀐다.
+TEST(InstanceLodSelection_SwitchesWhereTurnedMeshesDo) {
+    struct Case {
+        Vec3d scale;
+        // 묶음의 회전을 되돌리는가다.
+        bool isUpright = false;
+        double radius = 0.0;
+    };
+    const Case cases[] = {
+        // 열 길이의 제곱이 (1 + 1.3²) ÷ 2, 같은 값, 1.1²이다. |extent|는 97.7이라 자르지 않는다.
+        {Vec3d(1.0, 1.3, 1.1), false, 80.0 * math::Sqrt(1.345)},
+        // extent는 (40 ÷ √2, 40 ÷ √2, 30) × 2이고 구를 자른다.
+        {Vec3d(2.0, 1.0, 1.0), false, 100.0},
+        // 뒤집혀도 같다.
+        {Vec3d(-1.0, 1.3, 1.1), false, 80.0 * math::Sqrt(1.345)},
+        // 회전이 없으면 extent는 (10, 26, 33) × 2다.
+        {Vec3d(1.0, 1.3, 1.1), true, 2.0 * math::Sqrt(1865.0)}};
+    constexpr uint32 CaseCount = sizeof(cases) / sizeof(cases[0]);
+    InstanceLodBench bench;
+    REQUIRE(bench.ready);
+    const Mat4d turn = Rotator<double>(0.0, 45.0, 0.0).ToQuaternion().ToMatrix();
+    const Mat4d turnBack = Rotator<double>(0.0, -45.0, 0.0).ToQuaternion().ToMatrix();
+    const Mat4d groupToWorld =
+        Mat4d::Scale(Vec3d::Splat(2.0)) * turn * Mat4d::Translation(Vec3d(500.0, 0.0, 0.0));
+    GroupUpdate update(bench.allocator, GroupId(0), LodGroupValues(CaseCount));
+    Vec3d centers[CaseCount];
+    for (uint32 slot = 0; slot < CaseCount; ++slot) {
+        const Mat4d scale = Mat4d::Scale(cases[slot].scale);
+        const Mat4d local = (cases[slot].isUpright ? scale * turnBack : scale) *
+                            Mat4d::Translation(Vec3d(0.0, 400.0 * slot, 0.0));
+        update.Spawn(slot, GroupLocal(local));
+        // 메시 경계의 중심이다.
+        centers[slot] = (local * groupToWorld).TransformPoint(Vec3d(1.0, 2.0, 3.0));
+    }
+
+    REQUIRE(bench.Add(GroupId(0), groupToWorld, update.View()));
+    REQUIRE(bench.SendLods(GroupId(0), LodList().View()));
+    const auto orderAt = [&](uint32 slot, double distance) noexcept {
+        const Vec3d& center = centers[slot];
+        return bench.SelectFrom(center.x - distance, center.y, center.z) ? bench.OrderOf(0, slot)
+                                                                         : 99u;
+    };
+    for (uint32 slot = 0; slot < CaseCount; ++slot) {
+        const double second = cases[slot].radius / 0.3;
+        const double third = cases[slot].radius / 0.1;
+        CHECK(orderAt(slot, second * 0.999) == 0 && orderAt(slot, second * 1.001) == 1);
+        CHECK(orderAt(slot, third * 0.999) == 1 && orderAt(slot, third * 1.001) == 2);
+    }
 }
 
 // 자리 순서가 공간 순서면 경계에 걸친 chunk만 자리마다 고른다. chunk 안이 모두 같으면 해시도 같다.
