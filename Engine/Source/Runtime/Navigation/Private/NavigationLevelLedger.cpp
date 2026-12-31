@@ -125,11 +125,10 @@ void NavigationWorldSubsystem::ReleaseUnusedBytes(navigation::NavLedgerLevel& en
     }
 
     // 켜진 agent의 몫은 이미 붙었거나 붙일 수 없는 것이다. 프로젝트가 막은 클라이언트는 어떤
-    // 설정으로도 켜지지 않는다.
+    // 설정으로도 켜지지 않는다. 줄에 있는 셀은 이 byte를 보고 있다.
     const bool blocked = !allowClientSideNavigation_ && !world_->HasAuthority();
-    const bool needed =
-        levelData_ && !blocked &&
-        ((entry.agents & ~enabledAgents_) != 0 || FindCellAttach(entry.level) != nullptr);
+    const bool needed = levelData_ && (FindCellAttach(entry.level) != nullptr ||
+                                       (!blocked && (entry.agents & ~enabledAgents_) != 0));
     if (!needed) {
         entry.bytes.Release();
     }
@@ -256,9 +255,18 @@ void NavigationWorldSubsystem::AttachLevelAgentsLater(ObjectHandle level, uint32
         return;
     }
 
+    // 붙이지 못한 몫은 뺀다. 남겨 두면 붙은 tile이 없는데도 데이터 World로 보아 형상으로 짓지
+    // 않는다.
+    auto dropShares = [&]() noexcept {
+        entry.agents &= ~agents;
+        if (entry.agents == 0) {
+            ForgetLevelData(level);
+        }
+    };
     const Span<const NavLevelAgent> agentData = opened.Value().Agents();
     Array<usize> matched(NavigationAllocator());
     if (!MatchLevelAgents(level, agentData, matched)) {
+        dropShares();
         return;
     }
 
@@ -275,6 +283,7 @@ void NavigationWorldSubsystem::AttachLevelAgentsLater(ObjectHandle level, uint32
         !record->parts.TryReserve(record->parts.Size() + agentData.Size())) {
         Log::Warning(navigation::LogNavigation,
                      "Navigation data of level {Level} could not be attached (OutOfMemory)", asset);
+        dropShares();
         return;
     }
 

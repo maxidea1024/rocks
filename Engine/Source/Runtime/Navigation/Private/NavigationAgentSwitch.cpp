@@ -19,6 +19,7 @@
 #include <Navigation/NavigationAllocator.h>
 #include <Physics/PhysicsSettings.h>
 #include <Physics/WorldPhysicsSettings.h>
+#include <World/Component.generated.h>
 
 namespace rocks {
 
@@ -33,6 +34,7 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
     uint32 kept = before & enabledAgents;
     if (generation != runtimeGeneration_) {
         const bool attached = static_cast<bool>(levelData_);
+        const bool activeTiles = activeTiles_;
         if (Result<void> configured = ConfigureGeneration(*world_, generation); !configured) {
             // 다음에 다시 읽어 되풀이한다. 그때까지는 Static으로 짓는다.
             mapSettingsKnown_ = false;
@@ -44,10 +46,21 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
 
         // 두 방식이 모두 레벨 데이터를 붙이면 붙은 tile을 그대로 쓴다. 아니면 앞 방식의 tile 위에
         // 새 방식의 것이 쌓이지 않게 모두 비운다.
-        if (!attached || !levelData_) {
+        if (!playing_ && (!attached || !levelData_)) {
             kept = 0;
             built_ = false;
             geometryBuilt_ = false;
+        }
+
+        // 플레이 중에는 갱신만 멈추고 지금 tile을 둔다. invoker 둘레만 지었으면 전체를 짓는다.
+        if (playing_ && activeTiles) {
+            kept = 0;
+        }
+
+        if (playing_ && !attached && enabledAgents != 0 && MainLevelStreams()) {
+            Log::Warning(navigation::LogNavigation,
+                         "A navigation settings override stopped navmesh updates in a streamed "
+                         "map; cells that load later get no navmesh");
         }
     }
 
@@ -61,6 +74,10 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
     ReselectAsyncAgents();
     if (!HasNavigation()) {
         DropNavigation();
+        if (playing_ && before != 0) {
+            LogNavigationOff();
+        }
+
         return;
     }
 
@@ -84,12 +101,26 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
         MarkLevelsWithoutData();
     }
 
-    if ((enabledAgents & ~kept) != 0) {
-        TurnAgentsOn(enabledAgents & ~kept);
+    const uint32 on = enabledAgents & ~kept;
+    // navigation이 없던 World를 플레이 중에 켠다. 형상으로 짓는 World는 시작이 모두 짓는다.
+    const bool starts = playing_ && (before == 0 || !built_);
+    if (on != 0 && (!starts || UsesLevelData())) {
+        TurnAgentsOn(on);
     }
 
+    // 아래에서 요청하는 전체 빌드까지 거두지 않게 먼저 한다.
     if (!usedData && UsesLevelData()) {
         OnLevelDataStarted();
+    }
+
+    if (starts) {
+        // 꺼져 있던 동안 멈춘 색인도 여기서 다시 채운다.
+        StartNavigation();
+    }
+
+    if (playing_ && on != 0) {
+        RequeueStoredTiles(on);
+        ReleaseUnusedLevelBytes();
     }
 }
 
@@ -175,10 +206,6 @@ void NavigationWorldSubsystem::TurnAgentsOn(uint32 agents) noexcept {
     }
 
     AttachRecordedLevels(agents);
-    if (playing_) {
-        RequeueStoredTiles(agents);
-        ReleaseUnusedLevelBytes();
-    }
 }
 
 void NavigationWorldSubsystem::BuildAgentsFromGeometry(uint32 agents) noexcept {
@@ -193,42 +220,32 @@ void NavigationWorldSubsystem::BuildAgentsFromGeometry(uint32 agents) noexcept {
             return Result<void>::Success();
         }
 
-        // 활성 tile 모드는 tile 없는 navmesh로 시작한다. 다음 invoker 갱신이 대기에 넣는다.
-        NavGeometry geometry;
-        if (!activeTiles_) {
-            Array<ObjectHandle> components(NavigationAllocator());
-            if (Result<void> listed = CollectNavComponentHandles(world, components); !listed) {
-                return listed;
-            }
-
-            // Static은 link 통지를 받지 않는다. 다른 방식은 표가 늘 맞고 대기 중인 통지가 있다.
-            if (!dynamic_) {
-                if (Result<void> linked = RefreshLinkTable(components.View()); !linked) {
-                    return linked;
-                }
-            }
-
-            if (Result<void> collected =
-                    CollectNavElements(world, WorldPhysicsSettings(world), areas_,
-                                       components.View(), geometry, &collectWarnings_);
-                !collected) {
-                return collected;
-            }
-
-            if (Result<void> linked =
-                    navigation::AppendTableLinks(*links_, nullptr, nullptr, geometry);
+        // 따라가지 않는 동안의 link 통지는 버렸다. 따라가면 표가 늘 맞고 대기 중인 통지가 있다.
+        const bool follows = dynamic_ && dynamic_->index.IsActive();
+        Array<ObjectHandle> components(NavigationAllocator());
+        if (!activeTiles_ && !follows) {
+            Result<void> listed = CollectNavComponentHandles(world, components);
+            if (Result<void> linked = listed ? RefreshLinkTable(components.View()) : Move(listed);
                 !linked) {
                 return linked;
             }
-        } else {
-            dynamic_->nextInvokerUpdate = dynamic_->worldTime;
         }
 
         bool retry = false;
         for (usize i = 0; i < agents_.Size(); ++i) {
-            if (((agents >> i) & 1u) != 0) {
-                (void)BuildAgentNavMesh(i, geometry, bounds.View(), retry);
+            if (((agents >> i) & 1u) == 0) {
+                continue;
             }
+
+            // 활성 tile 모드는 tile 없는 navmesh로 시작한다. 다음 invoker 갱신이 대기에 넣는다.
+            NavGeometry geometry;
+            if (activeTiles_) {
+                dynamic_->nextInvokerUpdate = dynamic_->worldTime;
+            } else if (Result<void> collected = CollectAgentGeometry(i, geometry); !collected) {
+                return collected;
+            }
+
+            (void)BuildAgentNavMesh(i, geometry, bounds.View(), retry);
         }
 
         return retry ? Result<void>::Failure(ErrorCode::OutOfMemory) : Result<void>::Success();
@@ -250,8 +267,56 @@ void NavigationWorldSubsystem::BuildAgentsFromGeometry(uint32 agents) noexcept {
     RequestFullRebuild("agents turned on", built.Error());
 }
 
+Result<void> NavigationWorldSubsystem::CollectAgentGeometry(usize agent,
+                                                            NavGeometry& geometry) noexcept {
+    World& world = *world_;
+    // 고정한 형상이 있으면 그것으로 짓는다. 계속 켜져 있던 agent, 나중에 다시 짓는 tile과 같은
+    // 바닥이어야 한다(5.5절).
+    const bool frozen = dynamic_ && dynamic_->index.IsActive() &&
+                        dynamic_->frozenIndex.IsActive() && !dynamic_->geometryPending;
+    Array<ObjectHandle> listed(NavigationAllocator());
+    if (Result<void> found = frozen ? navigation::ListFollowedElements(*dynamic_, listed)
+                                    : CollectNavComponentHandles(world, listed);
+        !found) {
+        return found;
+    }
+
+    // 이 agent의 데이터를 곧 위에 붙일 레벨은 뺀다. 넣으면 그 레벨이 내려간 뒤에도 바닥이 남는다.
+    Array<ObjectHandle> components(NavigationAllocator());
+    if (!components.TryReserve(listed.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const uint32 bit = uint32{1} << agent;
+    for (const ObjectHandle handle : listed) {
+        bool attaches = false;
+        (void)world.With<Component>(handle, [&](Component& component) noexcept {
+            const navigation::NavLedgerLevel* entry =
+                levelData_ ? ledger_->Find(LevelOfComponent(component)) : nullptr;
+            attaches = entry != nullptr && entry->HasArea() && (entry->agents & bit) != 0 &&
+                       !entry->bytes.IsEmpty();
+        });
+        if (!attaches) {
+            (void)components.TryPushBack(handle);
+        }
+    }
+
+    const PhysicsSettings physics = WorldPhysicsSettings(world);
+    if (Result<void> collected =
+            frozen ? navigation::CollectListedElements(world, physics, areas_, *dynamic_,
+                                                       components, collectWarnings_, geometry)
+                   : CollectNavElements(world, physics, areas_, components.View(), geometry,
+                                        &collectWarnings_);
+        !collected) {
+        return collected;
+    }
+
+    return navigation::AppendTableLinks(*links_, nullptr, nullptr, geometry);
+}
+
 void NavigationWorldSubsystem::RequeueStoredTiles(uint32 agents) noexcept {
-    if (runtimeGeneration_ != NavRuntimeGeneration::DynamicModifiersOnly || !levelData_ ||
+    // 형상으로만 지은 World는 켜면서 지은 navmesh가 이미 지금 modifier를 담았다.
+    if (runtimeGeneration_ != NavRuntimeGeneration::DynamicModifiersOnly || !UsesLevelData() ||
         !dynamic_ || !dynamic_->index.IsActive()) {
         return;
     }

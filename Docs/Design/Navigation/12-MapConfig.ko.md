@@ -97,7 +97,7 @@ World Subsystem은 맵을 읽기 전에 초기화되므로 `Initialize`는 맵 �
 
 ## 12.7 플레이 중 덮어쓰기(NV12b)
 
-스트리밍된 레벨이 맵의 내비게이션 설정을 덮거나 agent를 더하는 Actor다. 같은 World에서 주 맵을 바꿀 때 새 맵의 설정을 받는 일도 같은 길을 쓴다. 상태: 설계(교차 검증 반영), 미구현.
+스트리밍된 레벨이 맵의 내비게이션 설정을 덮거나 agent를 더하는 Actor다. 같은 World에서 주 맵을 바꿀 때 새 맵의 설정을 받는 일도 같은 길을 쓴다. 상태: 덮어쓰기까지 구현(NV12b1·NV12b2, 미빌드), 주 맵 바꾸기(12.7.7절, NV12b3)는 미구현.
 
 ### 12.7.1 UE 기준(5.8)
 
@@ -120,7 +120,7 @@ World Subsystem은 맵을 읽기 전에 초기화되므로 `Initialize`는 맵 �
 | `policy` | `Override` | `Override`·`Append`·`Skip` |
 | `loadOnClient` | 거짓 | 거짓이면 권한 없는 World는 이 Actor를 무시한다 |
 
-공간으로 스트리밍하지 않는 것이 기본이다. `OnFrameworkComponentsRegistered`에서 subsystem에 등록하고 `OnFrameworkComponentsUnregistering`에서 뺀다(편집 World에서도 불리는 짝이다). 편집으로 값이 바뀌면 `OnNavigationValueAssigned` 길로 다시 읽게 한다. 모르는 agent 이름의 Warning은 등록할 때와 값이 바뀔 때 한 번이다.
+공간으로 스트리밍하지 않는 것이 기본이다. `OnFrameworkComponentsRegistered`에서 subsystem에 등록하고 `OnFrameworkComponentsUnregistering`에서 뺀다(편집 World에서도 불리는 짝이다). 편집 World는 맵 설정과 같이 Tick마다 필드 값이 바뀌었는지 보고 다시 읽는다. 모르는 agent 이름의 Warning은 등록할 때와 값이 바뀔 때 한 번이다.
 
 ### 12.7.3 유효 설정
 
@@ -161,7 +161,7 @@ byte를 쥐는 규칙:
 - 플레이 중에는 꺼진 agent의 몫이 있을 때만 가져온 byte를 쥔다. 켜진 agent의 몫은 이미 붙었거나 붙일 수 없는 것이다. 줄에서 나눠 붙는 셀은 다 붙을 때까지 쥔다.
 - 플레이 중인 `Dynamic` World와, 프로젝트가 막아 navigation이 없는 클라이언트는 가져온 byte를 쥐지 않는다.
 
-붙이지 못한 몫(지문이 다름, 손상)은 agent bit에서 뺀다. 쓸 몫이 하나도 없는 레벨은 데이터 없음이 된다. 새 주 데이터를 편입하면 앞 맵의 주 데이터와 셀도 데이터 없음이 된다.
+붙이지 못한 몫(지문이 다름, 손상, 메모리 부족)은 agent bit에서 뺀다. 같은 레벨에 든 다른 agent의 몫은 남는다. 쓸 몫이 하나도 없는 레벨은 데이터 없음이 된다. 새 주 데이터를 편입하면 앞 맵의 주 데이터와 셀도 데이터 없음이 된다.
 
 저장은 켜진 agent만 쓰므로 보통 맵에는 붙이지 않은 몫이 없다.
 
@@ -179,7 +179,7 @@ byte를 쥐는 규칙:
 - 관찰하던 경로는 `CheckWatchedPaths`가 무효로 알린다. 대기 중이거나 끝났지만 아직 전달하지 않은 비동기 질의는 대기로 돌리고 agent를 다시 고른다.
 
 **켜기**: 아래 두 일을 차례로 한다. 해당하지 않으면 건너뛴다.
-1. 형상으로 지은 World(`geometryBuilt_`)와 `Dynamic` World: 그 agent만 형상으로 짓는다. 활성 tile 모드는 빈 navmesh를 만들고 다음 invoker 갱신이 채운다. 전체 `Rebuild`는 부르지 않는다. 데이터가 붙은 World에서는 거부되어 매 Tick 되풀이되고, 다른 agent의 경로도 모두 무효가 된다.
+1. 형상으로 지은 World(`geometryBuilt_`)와 `Dynamic` World: 그 agent만 형상으로 짓는다. 활성 tile 모드는 빈 navmesh를 만들고 다음 invoker 갱신이 채운다. 전체 `Rebuild`는 부르지 않는다. 데이터가 붙은 World에서는 거부되어 매 Tick 되풀이되고, 다른 agent의 경로도 모두 무효가 된다. 이 agent의 데이터를 곧 붙일 레벨의 형상은 뺀다. 넣으면 레벨이 내려간 뒤에도 바닥이 남는다. `DynamicModifiersOnly`는 지금 형상이 아니라 시작할 때 고정한 형상으로 짓는다.
 2. 데이터를 붙이는 World: 장부에서 그 agent의 몫을 편입 차례로 붙인다. 셀로 나눈 맵은 주 데이터가 먼저고, 올라온 셀은 셀 줄에 넣는다.
 
 켠 뒤:
@@ -188,7 +188,7 @@ byte를 쥐는 규칙:
 
 **나중에 붙이는 함수**는 `AttachLevel`을 다시 부르지 않는다. 그 함수는 이미 적힌 레벨을 거부하고, 주 데이터면 모든 셀을 떼고 앞 맵을 잊는다. 새 함수 `AttachLevelAgentsLater(level, agents)`는 있는 기록에 몫을 더하고, 장부의 차례를 쓰고, 맵 교체 단계를 하지 않는다. 쌓기는 `order`를 보고 제자리에 넣는다. `NavCellWork`는 기록의 몫을 번호 짝이 아니라 agent로 찾는다. 지금 짝(`parts[i]`와 `sources[i]`)은 몫을 더하거나 빼면 다른 agent의 tile을 붙인다.
 
-**navigation이 없던 World가 켜짐**: BeginPlay의 뒷부분을 `StartNavigation`으로 떼어 함께 쓴다. 데이터 World면 장부에서 붙이고, 아니면 형상으로 짓는다. 지금 `TickNavMeshes`는 `built_`가 거짓이면 바로 돌아가므로, 이 일은 설정을 적용하는 자리에서 한다. `DynamicModifiersOnly`의 색인도 그때 채운다.
+**navigation이 없던 World가 켜짐**: BeginPlay의 뒷부분을 `StartNavigation`으로 떼어 함께 쓴다. 데이터 World면 장부에서 붙이고, 아니면 형상으로 짓는다. 지금 `TickNavMeshes`는 `built_`가 거짓이면 바로 돌아가므로, 이 일은 설정을 적용하는 자리에서 한다. `DynamicModifiersOnly`의 색인도 그때 채우고, 붙인 tile을 다시 짓게 하는 일은 색인을 채운 뒤에 한다. 꺼져 있던 동안 색인과 link 표가 멈춰 있었기 때문이다.
 
 **갱신 방식**: 플레이 중 덮어쓰기는 `Static`으로만 바꿀 수 있다. 실행 중 갱신을 멈추고 지금 tile을 둔다. 활성 tile 모드였으면 켜진 agent를 형상으로 한 번 짓는다. `Dynamic`에서 바뀐 World가 셀을 스트리밍하면 그 뒤에 오는 셀에 navmesh가 없으므로 Warning을 한 번 낸다. `Static`에서 다른 방식으로 바꾸는 덮어쓰기는 agent만 받고 방식은 Warning 뒤 그대로 둔다. 플레이 전과 주 Level을 바꿀 때는 어느 쪽으로든 바뀐다.
 
@@ -226,7 +226,7 @@ NV12a의 "다른 설정" Warning은 없앤다. 새 주 Level 없이 앞 주 Leve
 | --- | --- |
 | NV12a(WT7) | `WorldNavigationSettings`, agent 고르기, 갱신 방식, 클라이언트 기본값. 구현, 미빌드 |
 | NV12b1 | 레벨 데이터 장부, agent 하나씩 끄고 켜기(플레이 전 포함), `Kept`. 구현, 미빌드 |
-| NV12b2 | 덮어쓰기 Actor, 플레이 중 적용, 갱신 방식, 편집 World의 합집합 |
+| NV12b2 | 덮어쓰기 Actor, 플레이 중 적용, 갱신 방식, 편집 World의 합집합. 구현, 미빌드 |
 | NV12b3 | 같은 World의 주 맵 바꾸기 |
 
 NV12a 시험(`NavMapConfig_`, 고르기 표와 이름 pool은 `NavSubsystem_`, 쿠킹은 `NavLevelAttach_`·`LevelNavigationCook_`, 이동 요청은 `AiMove_`):
@@ -258,6 +258,9 @@ NV12b 시험(`NavOverride_`):
 - 형상으로 지은 뒤 데이터 레벨이 얹힌 World에서 agent를 켬: 두 영역이 모두 있고, 다음 Tick들에 다시 짓기가 되풀이되지 않는다.
 - 처음부터 올라온 레벨의 덮어쓰기: 붙은 데이터를 쓰고 형상으로 짓지 않는다(짓기 수 0).
 - navigation을 끈 채 시작한 World를 켬. 껐다 켬: byte를 놓은 레벨마다 Warning, 형상으로 짓지 않음.
+- 켜진 agent의 몫을 붙이지 못한 레벨에서, 꺼진 agent의 몫은 켤 때 붙는다.
+- 켠 agent의 데이터를 붙인 레벨이 내려가면 그 바닥도 없어진다. `DynamicModifiersOnly`에서 켠 agent는 고정한 형상으로 짓는다.
+- 껐다 켠 World는 꺼진 동안의 바뀜을 알고, 켠 뒤의 바뀜도 따라간다.
 - 셀로 나눈 맵: 셀이 줄에서 붙는 중에 agent를 켜고 끔. 다른 agent의 tile이 섞이지 않는다.
 - `DynamicModifiersOnly`: 문을 치운 뒤 켠 agent도 문이 없는 길을 찾는다. 나중에 온 셀도 같다.
 - 끈 agent로 끝난 비동기 질의가 전달 전이면 켜진 agent가 답한다.

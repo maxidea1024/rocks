@@ -11,6 +11,7 @@
 #include <Navigation/NavInvokerSettings.h>
 #include <Navigation/NavLevelDataKind.h>
 #include <Navigation/NavMesh.h>
+#include <Navigation/NavigationOverridePolicy.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavTileCoord.h>
 #include <World/Debug/DebugDrawSource.h>
@@ -28,6 +29,7 @@ struct NavDroppedLink;
 struct NavGeometry;
 struct NavLevelAgent;
 class NavRelevantComponent;
+class NavigationSettingsOverride;
 class Component;
 
 namespace navigation {
@@ -407,6 +409,13 @@ public:
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override;
 
+    // 올라온 설정 덮어쓰기를 등록한다(12.7절). NavigationSettingsOverride가 스스로 부른다. 게임을
+    // 시작할 때 등록되어 있던 것은 등록한 차례로, 플레이 중에 등록한 것은 다음 Tick에 적용한다.
+    // 값은 등록할 때 읽는다. 메모리가 모자라면 무시한다(Warning).
+    void RegisterSettingsOverride(const NavigationSettingsOverride& source) noexcept;
+    // 등록을 푼다. 게임에서 이미 적용한 것은 되돌리지 않는다.
+    void UnregisterSettingsOverride(ObjectHandle source) noexcept;
+
     // CVar navigation.draw가 켜져 있으면 view 둘레의 navmesh를
     // 그린다(Docs/Design/Navigation 9.5절). World에 LineBatchSubsystem이 있으면 Initialize가
     // 공급자로 등록한다.
@@ -420,6 +429,29 @@ private:
     struct InvokerEntry {
         NavInvokerSettings settings;
         bool warnedLocation = false;
+    };
+
+    // 설정 하나를 agent 번호로 푼 값이다(12.7.3절).
+    struct ResolvedSettings {
+        // 켠 agent다(bit i가 agent i). 0이면 navigation이 없다.
+        uint32 agents = 0;
+        usize defaultAgent = NoDefaultNavAgent;
+        NavRuntimeGeneration generation = NavRuntimeGeneration::Static;
+        // navigation이 없는 까닭이다(LogNavigationOff).
+        const char* off = "";
+    };
+
+    // 등록된 설정 덮어쓰기 하나다. 플레이 중에는 Actor가 내려간 뒤에도 적용하므로 값을 쥔다.
+    struct SettingsOverride {
+        ObjectHandle source;
+        NavigationOverridePolicy policy = NavigationOverridePolicy::Override;
+        // 네트워크 클라이언트에서도 적용한다.
+        bool onClient = false;
+        // 클라이언트에서도 navigation을 만든다(settings.createOnClient).
+        bool createOnClient = true;
+        ResolvedSettings value;
+        // 읽은 필드 값의 해시다. 편집 World가 바뀌었는지 볼 때 쓴다.
+        uint64 fields = 0;
     };
 
     NavMesh& Selected(const NavAgentProperties& properties) noexcept;
@@ -445,6 +477,8 @@ private:
     void TurnAgentsOn(uint32 agents) noexcept;
     // 다른 agent를 두고 agents만 지금 World의 형상으로 짓는다(활성 tile 모드는 빈 navmesh다).
     void BuildAgentsFromGeometry(uint32 agents) noexcept;
+    // agent 하나를 지을 형상과 link를 모은다. 그 agent의 데이터를 붙일 레벨은 뺀다.
+    Result<void> CollectAgentGeometry(usize agent, NavGeometry& geometry) noexcept;
     // agent 하나를 짓는다. 새 navmesh로 바꿨으면 참이다. 실패하면 옛 navmesh를 두고 Warning을 낸다.
     // 메모리가 모자랐으면 retry를 켠다.
     bool BuildAgentNavMesh(usize agent, const NavGeometry& geometry, Span<const Box<double>> bounds,
@@ -453,13 +487,28 @@ private:
     void RequeueStoredTiles(uint32 agents) noexcept;
     // 켜진 agent의 navmesh를 시작한다. 레벨 데이터를 쓰는 World가 아니면 형상으로 짓는다.
     void StartNavigation() noexcept;
-    // 맵 설정이 켜는 agent 마스크다. 끈 까닭은 navigationOff_에 적고 모르는 이름은 알린다.
-    uint32 ResolveMapAgents(const WorldNavigationSettings& settings, bool authority) noexcept;
+    // 설정의 이름을 agent 번호로 푼다. 모르는 이름은 알린다.
+    ResolvedSettings ResolveSettings(const WorldNavigationSettings& settings,
+                                     bool authority) const noexcept;
+    // settings가 켜는 agent 마스크다. 끈 까닭은 off에 적는다.
+    uint32 ResolveMapAgents(const WorldNavigationSettings& settings, bool authority,
+                            const char*& off) const noexcept;
+    // 덮어쓰기 하나를 value에 적용한다(12.7.3절 표).
+    static void ApplyOverride(ResolvedSettings& value, const ResolvedSettings& over,
+                              NavigationOverridePolicy policy) noexcept;
+    // overrides를 차례로 settingsValue_에 적용한다(게임 World).
+    void ApplyOverrides(Span<const SettingsOverride> overrides) noexcept;
+    SettingsOverride ReadOverride(const NavigationSettingsOverride& source) const noexcept;
+    // 편집 World에서 필드가 바뀐 덮어쓰기를 다시 읽는다.
+    void RereadEditedOverrides() noexcept;
+    // settingsValue_대로 agent와 갱신 방식을 바꾼다. 플레이 중에는 Static으로만 바꾼다(12.7.6절).
+    void ApplySettingsValue() noexcept;
     // 켜진 agent 가운데 settings의 기본 agent 번호다(없으면 NoDefaultNavAgent). 쓸 수 없는 이름은
     // 알린다.
     usize ResolveDefaultAgent(const WorldNavigationSettings& settings,
                               uint32 enabledAgents) const noexcept;
-    // 편집 World의 맵 설정이 바뀌었는지 보고 잠시 뒤 적용한다(12.5절).
+    // 편집 World는 맵 설정과 덮어쓰기가 바뀌었는지 보고 잠시 뒤 적용한다(12.5절). 플레이 중인 게임
+    // World는 새로 등록된 덮어쓰기를 적용한다.
     void PollMapSettings(double seconds) noexcept;
     void ResetMapSettings() noexcept;
     // 편입하는 레벨을 장부에 적는다(12.7.5절). 쓸 데이터가 있으면 data를 옮겨 가진다. 적지 못하면
@@ -644,6 +693,8 @@ private:
     void WarnLevelWithoutData(ObjectHandle level) noexcept;
     // 데이터 없이 형상으로 지을 때 패키지 레벨이 있으면 알린다(5.2절 ND20).
     void WarnPackageLevelsWithoutData() noexcept;
+    // 주 Level이 셀을 스트리밍하는지다.
+    bool MainLevelStreams() noexcept;
     // 형상 빌드가 navmesh를 바꾼 agent(all이면 모두)의 쌓기·미상주·base를 비운다.
     void ResetLevelAgents(uint64 replaced, bool all) noexcept;
     // 레벨 데이터가 하나라도 붙어 있는지다.
@@ -830,6 +881,17 @@ private:
     bool mapAuthority_ = true;
     // 맵 설정이 바꾼 agent로 다시 지어야 한다(편집 World).
     bool mapRebuildPending_ = false;
+    // 맵 설정을 푼 값과, 거기에 덮어쓰기를 적용한 지금 값이다(12.7.3절).
+    ResolvedSettings mapValue_;
+    ResolvedSettings settingsValue_;
+    // 등록된 차례의 덮어쓰기다.
+    Array<SettingsOverride> overrides_;
+    // 플레이 중에 등록되어 다음 Tick에 적용할 것이다.
+    Array<SettingsOverride> newOverrides_;
+    // overrides_가 바뀐 횟수와, 편집 World가 기다리는 횟수, 마지막으로 적용한 횟수다.
+    uint64 overridesRevision_ = 0;
+    uint64 waitingOverrides_ = 0;
+    uint64 appliedOverrides_ = 0;
     // 편집 World가 기다리는 맵 설정과 남은 시간(초)이다.
     WorldNavigationSettings waitingSettings_;
     bool waitingForSettings_ = false;

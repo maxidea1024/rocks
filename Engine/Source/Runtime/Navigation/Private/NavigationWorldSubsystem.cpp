@@ -744,8 +744,9 @@ void DropUnqueuedTiles(navigation::NavPendingTiles& pending) noexcept {
 } // namespace
 
 NavigationWorldSubsystem::NavigationWorldSubsystem(Allocator& allocator) noexcept
-    : agents_(allocator), navMeshes_(allocator), mapSettings_(allocator),
-      waitingSettings_(allocator), invokers_(allocator), relevantOwners_(allocator) {
+    : agents_(allocator), navMeshes_(allocator), mapSettings_(allocator), overrides_(allocator),
+      newOverrides_(allocator), waitingSettings_(allocator), invokers_(allocator),
+      relevantOwners_(allocator) {
 }
 
 Result<void>
@@ -1292,8 +1293,12 @@ void NavigationWorldSubsystem::DropCrowd(World& world) noexcept {
 }
 
 void NavigationWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
-    // 맵 설정은 여기까지만 받는다(12.5절 ND99).
+    // 맵 설정은 여기까지만 받는다(12.5절 ND99). 이미 등록된 덮어쓰기는 짓기 전에 적용한다.
     ApplyMapSettings();
+    if (BuildsOnBeginPlay(world.Kind()) && !overrides_.IsEmpty()) {
+        ApplyOverrides(overrides_.View());
+    }
+
     playing_ = true;
     if (!BuildsOnBeginPlay(world.Kind())) {
         return;

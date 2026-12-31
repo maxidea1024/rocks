@@ -17,6 +17,8 @@
 #include <Core/Text/NamePool.h>
 #include <Navigation/NavigationAllocator.h>
 #include <Navigation/NavigationSettings.h>
+#include <Navigation/NavigationSettingsOverride.generated.h>
+#include <Navigation/NavigationSettingsOverride.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <string.h>
@@ -65,6 +67,24 @@ bool CopyMapSettings(const WorldNavigationSettings& from, WorldNavigationSetting
     to.createOnClient = from.createOnClient;
     to.supportedAgents.Clear();
     return to.supportedAgents.TryAppend(from.supportedAgents.View()).IsOk();
+}
+
+// 덮어쓰기 필드 값의 해시다. 이름은 바뀌면 다시 풀고 알리도록 푼 번호가 아니라 이름으로 섞는다.
+uint64 HashOverrideFields(const NavigationSettingsOverride& source) noexcept {
+    const WorldNavigationSettings& settings = source.settings;
+    uint64 hash = static_cast<uint64>(source.policy);
+    const bool flags[] = {source.loadOnClient, settings.enabled, settings.strictlyStatic,
+                          settings.createOnClient};
+    for (const bool flag : flags) {
+        hash = HashCombine(hash, flag ? 1u : 0u);
+    }
+
+    hash = HashCombine(hash, Hash<Name>{}(settings.defaultAgent));
+    for (const Name& name : settings.supportedAgents) {
+        hash = HashCombine(hash, Hash<Name>{}(name));
+    }
+
+    return hash;
 }
 
 // world의 유효 맵 설정으로 use(const WorldNavigationSettings&)를 부른다. 유효 WorldSettings가
@@ -205,6 +225,13 @@ void NavigationWorldSubsystem::ResetMapSettings() noexcept {
     settingsWait_ = 0.0;
     warnedSettings_ = {};
     navigationOff_ = "";
+    mapValue_ = ResolvedSettings{};
+    settingsValue_ = ResolvedSettings{};
+    overrides_.Clear();
+    newOverrides_.Clear();
+    overridesRevision_ = 0;
+    waitingOverrides_ = 0;
+    appliedOverrides_ = 0;
 }
 
 usize NavigationWorldSubsystem::CrowdAgent() const noexcept {
@@ -222,19 +249,19 @@ usize NavigationWorldSubsystem::CrowdAgent() const noexcept {
 }
 
 uint32 NavigationWorldSubsystem::ResolveMapAgents(const WorldNavigationSettings& settings,
-                                                  bool authority) noexcept {
+                                                  bool authority, const char*& off) const noexcept {
     if (!settings.enabled) {
-        navigationOff_ = OffByMap;
+        off = OffByMap;
         return 0;
     }
 
     if (!authority && !allowClientSideNavigation_) {
-        navigationOff_ = OffByProject;
+        off = OffByProject;
         return 0;
     }
 
     if (!authority && !settings.createOnClient) {
-        navigationOff_ = OffByMapOnClient;
+        off = OffByMapOnClient;
         return 0;
     }
 
@@ -261,7 +288,7 @@ uint32 NavigationWorldSubsystem::ResolveMapAgents(const WorldNavigationSettings&
 
     // 모든 agent로 넓히지 않는다(ND98 — 이름을 잘못 쓴 맵이 뜻과 다른 navmesh를 갖지 않게).
     if (enabled == 0) {
-        navigationOff_ = OffByAgents;
+        off = OffByAgents;
     }
 
     return enabled;
@@ -286,6 +313,19 @@ usize NavigationWorldSubsystem::ResolveDefaultAgent(const WorldNavigationSetting
     return NoDefaultNavAgent;
 }
 
+NavigationWorldSubsystem::ResolvedSettings
+NavigationWorldSubsystem::ResolveSettings(const WorldNavigationSettings& settings,
+                                          bool authority) const noexcept {
+    ResolvedSettings value;
+    value.agents = ResolveMapAgents(settings, authority, value.off);
+    value.defaultAgent = ResolveDefaultAgent(settings, value.agents);
+    // 편집 World는 늘 편집을 따라간다.
+    value.generation = settings.strictlyStatic && BuildsOnBeginPlay(world_->Kind())
+                           ? NavRuntimeGeneration::Static
+                           : projectGeneration_;
+    return value;
+}
+
 void NavigationWorldSubsystem::ApplyMapSettings() noexcept {
     if (world_ == nullptr || (playing_ && BuildsOnBeginPlay(world_->Kind()))) {
         return;
@@ -293,26 +333,150 @@ void NavigationWorldSubsystem::ApplyMapSettings() noexcept {
 
     waitingForSettings_ = false;
     const bool authority = world_->HasAuthority();
-    uint32 enabledAgents = enabledAgents_;
-    NavRuntimeGeneration generation = runtimeGeneration_;
+    bool changed = false;
     WithMapSettings(*world_, [&](const WorldNavigationSettings& settings) noexcept {
         if (mapSettingsKnown_ && authority == mapAuthority_ &&
             SameMapSettings(settings, mapSettings_)) {
             return;
         }
 
-        enabledAgents = ResolveMapAgents(settings, authority);
-        defaultAgent_ = ResolveDefaultAgent(settings, enabledAgents);
-        // 편집 World는 늘 편집을 따라간다.
-        generation = settings.strictlyStatic && BuildsOnBeginPlay(world_->Kind())
-                         ? NavRuntimeGeneration::Static
-                         : projectGeneration_;
+        changed = true;
+        mapValue_ = ResolveSettings(settings, authority);
         mapAuthority_ = authority;
         // 사본을 두지 못하면 다음에 다시 읽는다.
         mapSettingsKnown_ = CopyMapSettings(settings, mapSettings_);
     });
-    if (enabledAgents != enabledAgents_ || generation != runtimeGeneration_) {
-        SwitchNavigation(enabledAgents, generation);
+    if (!changed && appliedOverrides_ == overridesRevision_) {
+        return;
+    }
+
+    settingsValue_ = mapValue_;
+    if (!BuildsOnBeginPlay(world_->Kind())) {
+        // 덮는 레벨이 게임에서 늘 올라와 있지는 않다. 끄는 것까지 따르면 저장할 때 맵의 데이터가
+        // 줄어든다(12.7.8절).
+        uint32 agents = mapValue_.agents;
+        for (const SettingsOverride& one : overrides_) {
+            ApplyOverride(settingsValue_, one.value, one.policy);
+            agents |= one.value.agents;
+        }
+
+        settingsValue_.agents = agents;
+        settingsValue_.generation = mapValue_.generation;
+        appliedOverrides_ = overridesRevision_;
+    }
+
+    ApplySettingsValue();
+}
+
+void NavigationWorldSubsystem::ApplyOverride(ResolvedSettings& value, const ResolvedSettings& over,
+                                             NavigationOverridePolicy policy) noexcept {
+    if (value.agents == 0 || policy == NavigationOverridePolicy::Override) {
+        value = over;
+        return;
+    }
+
+    if (policy == NavigationOverridePolicy::Append) {
+        value.agents |= over.agents;
+        if (value.defaultAgent == NoDefaultNavAgent) {
+            value.defaultAgent = over.defaultAgent;
+        }
+    }
+}
+
+void NavigationWorldSubsystem::ApplyOverrides(Span<const SettingsOverride> overrides) noexcept {
+    const bool authority = world_->HasAuthority();
+    for (const SettingsOverride& one : overrides) {
+        if (!authority && !one.onClient) {
+            continue;
+        }
+
+        // 덮어쓰기도 프로젝트가 막은 것을 켜지 못한다(ND97).
+        ResolvedSettings over = one.value;
+        if (!authority && (!allowClientSideNavigation_ || !one.createOnClient)) {
+            over.agents = 0;
+            over.defaultAgent = NoDefaultNavAgent;
+            over.off = allowClientSideNavigation_ ? OffByMapOnClient : OffByProject;
+        }
+
+        ApplyOverride(settingsValue_, over, one.policy);
+    }
+
+    ApplySettingsValue();
+}
+
+void NavigationWorldSubsystem::ApplySettingsValue() noexcept {
+    if (playing_ && BuildsOnBeginPlay(world_->Kind()) &&
+        settingsValue_.generation != runtimeGeneration_ &&
+        settingsValue_.generation != NavRuntimeGeneration::Static) {
+        Log::Warning(navigation::LogNavigation,
+                     "A navigation settings override wants navmesh updates that this world did not "
+                     "start with; its agents are used but the navmesh keeps its update mode");
+        settingsValue_.generation = runtimeGeneration_;
+    }
+
+    const usize agent = settingsValue_.defaultAgent;
+    const bool usable = agent < agents_.Size() && ((settingsValue_.agents >> agent) & 1u) != 0;
+    defaultAgent_ = usable ? agent : NoDefaultNavAgent;
+    navigationOff_ = settingsValue_.off;
+    if (settingsValue_.agents != enabledAgents_ ||
+        settingsValue_.generation != runtimeGeneration_) {
+        SwitchNavigation(settingsValue_.agents, settingsValue_.generation);
+    }
+}
+
+NavigationWorldSubsystem::SettingsOverride
+NavigationWorldSubsystem::ReadOverride(const NavigationSettingsOverride& source) const noexcept {
+    SettingsOverride over;
+    over.source = source.Handle();
+    over.policy = source.policy;
+    over.onClient = source.loadOnClient;
+    over.createOnClient = source.settings.createOnClient;
+    over.fields = HashOverrideFields(source);
+    // 권한은 적용할 때 본다.
+    over.value = ResolveSettings(source.settings, true);
+    return over;
+}
+
+void NavigationWorldSubsystem::RegisterSettingsOverride(
+    const NavigationSettingsOverride& source) noexcept {
+    if (world_ == nullptr) {
+        return;
+    }
+
+    const bool queued = playing_ && BuildsOnBeginPlay(world_->Kind());
+    const SettingsOverride over = ReadOverride(source);
+    if (!overrides_.TryReserve(overrides_.Size() + 1) ||
+        (queued && !newOverrides_.TryPushBack(over))) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation settings override {Actor} could not be recorded (OutOfMemory); "
+                     "it has no effect",
+                     world_->GetEntityId(over.source));
+        return;
+    }
+
+    (void)overrides_.TryPushBack(over);
+    ++overridesRevision_;
+}
+
+void NavigationWorldSubsystem::UnregisterSettingsOverride(ObjectHandle source) noexcept {
+    for (usize i = 0; i < overrides_.Size(); ++i) {
+        if (overrides_[i].source == source) {
+            (void)overrides_.TryRemoveAt(i);
+            ++overridesRevision_;
+            return;
+        }
+    }
+}
+
+void NavigationWorldSubsystem::RereadEditedOverrides() noexcept {
+    for (SettingsOverride& over : overrides_) {
+        (void)world_->With<NavigationSettingsOverride>(
+            over.source, [&](const NavigationSettingsOverride& source) noexcept {
+                if (HashOverrideFields(source) != over.fields) {
+                    over = ReadOverride(source);
+                    ++overridesRevision_;
+                }
+            });
     }
 }
 
@@ -332,14 +496,26 @@ void NavigationWorldSubsystem::DropNavigation() noexcept {
 }
 
 void NavigationWorldSubsystem::PollMapSettings(double seconds) noexcept {
-    if (world_ == nullptr || BuildsOnBeginPlay(world_->Kind())) {
+    if (world_ == nullptr) {
         return;
     }
 
+    if (BuildsOnBeginPlay(world_->Kind())) {
+        // 그 사이 내려간 Actor의 것도 적용한다(12.7.4절).
+        if (playing_ && !newOverrides_.IsEmpty()) {
+            const Array<SettingsOverride> overrides = Move(newOverrides_);
+            newOverrides_ = Array<SettingsOverride>(overrides.GetAllocator());
+            ApplyOverrides(overrides.View());
+        }
+
+        return;
+    }
+
+    RereadEditedOverrides();
     bool ready = false;
     WithMapSettings(*world_, [&](const WorldNavigationSettings& settings) noexcept {
         if (mapSettingsKnown_ && mapAuthority_ == world_->HasAuthority() &&
-            SameMapSettings(settings, mapSettings_)) {
+            SameMapSettings(settings, mapSettings_) && appliedOverrides_ == overridesRevision_) {
             waitingForSettings_ = false;
             return;
         }
@@ -350,7 +526,9 @@ void NavigationWorldSubsystem::PollMapSettings(double seconds) noexcept {
             return;
         }
 
-        if (!waitingForSettings_ || !SameMapSettings(settings, waitingSettings_)) {
+        if (!waitingForSettings_ || waitingOverrides_ != overridesRevision_ ||
+            !SameMapSettings(settings, waitingSettings_)) {
+            waitingOverrides_ = overridesRevision_;
             settingsWait_ = navigation::NavBoundsRebuildDelay;
             waitingForSettings_ = CopyMapSettings(settings, waitingSettings_);
             ready = !waitingForSettings_;

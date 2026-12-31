@@ -523,7 +523,6 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
 
     navigation::NavLedgerLevel& entry = *ledger_->Find(level);
     bool off = false;
-    bool failed = false;
     for (usize k = 0; k < agentData.Size(); ++k) {
         const usize agent = matched[k];
         if (agentData[k].boxes.IsEmpty()) {
@@ -549,12 +548,12 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
 
         if (!AttachMatchedAgent(level, kind, agentData[k], agent, entry.order, record)) {
             entry.agents &= ~(uint32{1} << agent);
-            failed = true;
         }
     }
 
     if (record.parts.IsEmpty()) {
-        return off && !failed ? LevelAttach::Kept : LevelAttach::Unusable;
+        // 켜진 agent의 몫을 붙이지 못했어도 꺼진 agent의 몫은 남긴다(12.7.5절).
+        return off ? LevelAttach::Kept : LevelAttach::Unusable;
     }
 
     // 데이터에 없는 지원 agent는 그 레벨 영역에 navmesh가 없다(조용한 구멍을 두지 않는다). 데이터에
@@ -1220,10 +1219,7 @@ void NavigationWorldSubsystem::WarnPackageLevelsWithoutData() noexcept {
             packaged || (asset && !asset.Value().IsNull() && !IsCellLevel(world, level) && !empty);
     });
     // 셀을 스트리밍하는 맵은 형상으로 지어도 지금 올라온 셀에만 tile이 생긴다(8.2절 ND67).
-    Result<bool> streams = world.With<WorldSettings>(
-        world.LevelWorldSettings(world.MainLevel()),
-        [](const WorldSettings& settings) noexcept { return settings.streaming.enabled; });
-    if (packaged && streams && streams.Value()) {
+    if (packaged && MainLevelStreams()) {
         Log::Warning(navigation::LogNavigation,
                      "The streamed map has no navigation data; the navmesh is built from the "
                      "cells that are loaded now, and cells that load later get none (save the "
@@ -1236,6 +1232,13 @@ void NavigationWorldSubsystem::WarnPackageLevelsWithoutData() noexcept {
                      "No level navigation data is attached; building the navmesh from level "
                      "geometry (save the levels in the editor to store their navigation data)");
     }
+}
+
+bool NavigationWorldSubsystem::MainLevelStreams() noexcept {
+    Result<bool> streams = world_->With<WorldSettings>(
+        world_->LevelWorldSettings(world_->MainLevel()),
+        [](const WorldSettings& settings) noexcept { return settings.streaming.enabled; });
+    return streams && streams.Value();
 }
 
 void NavigationWorldSubsystem::ResetLevelAgents(uint64 replaced, bool all) noexcept {
