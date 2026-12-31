@@ -25,8 +25,8 @@ namespace rocks {
 
 namespace {
 
-// 레시피 값을 읽고 정점 입력이 생성기가 아는 것인지 본다(Sprite·Ribbon — Mesh 슬롯 레시피는
-// PU7e5b).
+// 레시피 값을 읽고 정점 입력이 생성기가 아는 것인지 본다(Sprite·Ribbon·Mesh — Mesh는 쓰는 슬롯
+// 머티리얼마다 레시피, 10.21-Pu7eRenderConnection.ko.md 10.21.6절 PU7e5b).
 Result<void> ReadStaticSwitchRecipe(StringView text, StringView& vertexInput,
                                     Array<PlumeStaticSwitchValue>& values) noexcept {
     if (auto decoded = DecodePlumeStaticSwitchRecipe(text, vertexInput, values); !decoded) {
@@ -34,7 +34,8 @@ Result<void> ReadStaticSwitchRecipe(StringView text, StringView& vertexInput,
     }
 
     if (vertexInput != material::PlumeSpriteVertexInputName &&
-        vertexInput != material::PlumeRibbonVertexInputName) {
+        vertexInput != material::PlumeRibbonVertexInputName &&
+        vertexInput != material::PlumeMeshVertexInputName) {
         values.Clear();
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

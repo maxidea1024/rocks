@@ -14,6 +14,9 @@
 #include <Plume/PlumeEmitter.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
+#include <Plume/PlumeMeshRendererProperties.generated.h>
+#include <Plume/PlumeMeshRendererProperties.h>
+#include <Plume/PlumeMeshStaticSwitchMaterials.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererMaterialAccess.h>
 #include <Plume/PlumeRendererMaterialParameters.h>
@@ -314,9 +317,13 @@ Result<void> CallBuildDependencies(const AssetTypeHookContext& context,
     return Result<void>::Success();
 }
 
-// all에 있고 kept에 없는 id를 key 값으로 낸다(두 목록 모두 GuidLess 순).
+// all에 있고 kept·recipeSources에 없는 id를 key 값으로 낸다(all·kept는 GuidLess 순, recipeSources는
+// 차례 없음). recipeSources는 남는 Mesh 렌더러의 static bool 레시피 원본이다 — 쿠킹이
+// staticSwitchMaterials.original로 Hard 참조하므로 빠지는 id가
+// 아니다(10.21-Pu7eRenderConnection.ko.md 10.21.6절 PU7e5b).
 Result<void> AddDroppedAssets(AssetTagSink& sink, StringView key, Span<const AssetId> all,
-                              Span<const AssetId> kept) noexcept {
+                              Span<const AssetId> kept,
+                              Span<const AssetId> recipeSources) noexcept {
     usize at = 0;
     for (const AssetId asset : all) {
         while (at < kept.Size() && GuidLess(kept[at].value, asset.value)) {
@@ -324,6 +331,15 @@ Result<void> AddDroppedAssets(AssetTagSink& sink, StringView key, Span<const Ass
         }
 
         if (at < kept.Size() && kept[at] == asset) {
+            continue;
+        }
+
+        bool source = false;
+        for (const AssetId known : recipeSources) {
+            source = source || known == asset;
+        }
+
+        if (source) {
             continue;
         }
 
@@ -335,28 +351,17 @@ Result<void> AddDroppedAssets(AssetTagSink& sink, StringView key, Span<const Ass
     return Result<void>::Success();
 }
 
-// 쿠킹에 남는 Sprite·Ribbon 렌더러의 static bool 머티리얼 레시피를 낸다(Docs/Design/Plume/
-// 10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.5절 "선언", Ribbon은 10.21.6절 — 정점 입력만
-// 다르다): material이 비지 않았고 User binding이 없고 저장 값 목록이 비지 않을 때만이다. 같은
-// 레시피는 sink가 하나로 합친다. 레시피에 쓸 수 없는 이름이면 Error 로그 뒤 InvalidArgument로
-// 저장을 거부한다.
-Result<void> DeclareStaticSwitchMaterial(const AssetTypeHookContext& context, AssetTagSink& sink,
-                                         const PlumeSystemRendererEntry& entry,
-                                         const PlumeSingleMaterialFields& fields) noexcept {
-    const ObjectHandle material = fields.material->Handle();
-    const PlumeRendererMaterialParameters& parameters = *fields.parameters;
-    if (material.IsNull() || !fields.userBinding->name.IsNone() ||
-        parameters.staticBoolParameters.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
+// 저장 값 목록을 레시피 정규 목록으로 values에 모은다(비면 레시피 없음). 레시피에 쓸 수 없는
+// 이름이면 Error 로그 뒤 InvalidArgument로 저장을 거부한다.
+Result<void> CollectRecipeValues(const AssetTypeHookContext& context,
+                                 const PlumeSystemRendererEntry& entry,
+                                 const PlumeRendererMaterialParameters& parameters,
+                                 Array<PlumeStaticSwitchValue>& values) noexcept {
     NamePool* names = context.registry.Names();
     if (names == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    SystemAllocator scratch;
-    Array<PlumeStaticSwitchValue> values(scratch);
     usize bad = 0;
     if (auto made = PlumeCollectSavedStaticSwitches(*names, parameters.staticBoolParameters.View(),
                                                     values, &bad);
@@ -372,16 +377,52 @@ Result<void> DeclareStaticSwitchMaterial(const AssetTypeHookContext& context, As
         return made;
     }
 
-    if (values.IsEmpty()) {
-        return Result<void>::Success();
-    }
+    return Result<void>::Success();
+}
 
+// material 에셋을 원본으로 하는 레시피 하나를 낸다(원본 패키지가 없거나 이 시스템 자신이면 내지
+// 않는다). 같은 레시피는 sink가 하나로 합친다. sources가 있으면 낸 원본 id를 더한다.
+Result<void> DeclareRecipe(const AssetTypeHookContext& context, AssetTagSink& sink,
+                           ObjectHandle material, StringView recipe,
+                           Array<AssetId>* sources = nullptr) noexcept {
     auto source = OutermostPackageId(context.registry, context.access, material);
     if (!source) {
         return Result<void>::Failure(source.Error());
     }
 
     if (source.Value().IsNull() || source.Value() == context.asset) {
+        return Result<void>::Success();
+    }
+
+    if (sources != nullptr) {
+        if (auto pushed = sources->TryPushBack(source.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return sink.AddDerivedAsset({PlumeStaticSwitchGeneratorName, source.Value(), recipe});
+}
+
+// 쿠킹에 남는 Sprite·Ribbon 렌더러의 static bool 머티리얼 레시피를 낸다(Docs/Design/Plume/
+// 10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.5절 "선언", Ribbon은 10.21.6절 — 정점 입력만
+// 다르다): material이 비지 않았고 User binding이 없고 저장 값 목록이 비지 않을 때만이다.
+Result<void> DeclareStaticSwitchMaterial(const AssetTypeHookContext& context, AssetTagSink& sink,
+                                         const PlumeSystemRendererEntry& entry,
+                                         const PlumeSingleMaterialFields& fields) noexcept {
+    const ObjectHandle material = fields.material->Handle();
+    const PlumeRendererMaterialParameters& parameters = *fields.parameters;
+    if (material.IsNull() || !fields.userBinding->name.IsNone() ||
+        parameters.staticBoolParameters.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    SystemAllocator scratch;
+    Array<PlumeStaticSwitchValue> values(scratch);
+    if (auto made = CollectRecipeValues(context, entry, parameters, values); !made) {
+        return made;
+    }
+
+    if (values.IsEmpty()) {
         return Result<void>::Success();
     }
 
@@ -392,7 +433,61 @@ Result<void> DeclareStaticSwitchMaterial(const AssetTypeHookContext& context, As
         return encoded;
     }
 
-    return sink.AddDerivedAsset({PlumeStaticSwitchGeneratorName, source.Value(), value.View()});
+    return DeclareRecipe(context, sink, material, value.View());
+}
+
+// 쿠킹에 남는 Mesh 렌더러의 static bool 머티리얼 레시피를 낸다(10.21-Pu7eRenderConnection.ko.md
+// 10.21.6절 PU7e5b, PUD470): 쓰는 슬롯 머티리얼(explicit 덮어쓰기 반영 —
+// PlumeCollectMeshStaticSwitchMaterials — 에디터 메시의 materialSlots 전부)마다 정점 입력 PlumeMesh
+// 레시피 하나다. User 메시는 레시피를
+// 내지 않는다(쿠킹이 Warning — PUO61). 메시를 읽을 수 없으면 그 오류로 저장을 거부한다. 낸 원본
+// id를 sources에 더한다(쿠킹 제외 태그에서 뺀다).
+Result<void> DeclareMeshStaticSwitchMaterials(const AssetTypeHookContext& context,
+                                              AssetTagSink& sink,
+                                              const PlumeSystemRendererEntry& entry,
+                                              const PlumeMeshRendererProperties& mesh,
+                                              Array<AssetId>& sources) noexcept {
+    if (mesh.materialParameters.staticBoolParameters.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    SystemAllocator scratch;
+    Array<PlumeStaticSwitchValue> values(scratch);
+    if (auto made = CollectRecipeValues(context, entry, mesh.materialParameters, values); !made) {
+        return made;
+    }
+
+    if (values.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    String value(scratch);
+    if (auto encoded =
+            EncodePlumeStaticSwitchRecipe(material::PlumeMeshVertexInputName, values.View(), value);
+        !encoded) {
+        return encoded;
+    }
+
+    Array<ObjectHandle> materials(scratch);
+    if (auto collected = PlumeCollectMeshStaticSwitchMaterials(context.registry, context.access,
+                                                               mesh, materials);
+        !collected) {
+        Log::Error(
+            LogPlumeAssetHooks,
+            "Plume system {Asset}: mesh renderer {Renderer} of slot {Slot} has static bool "
+            "bindings but its meshes cannot be read ({Error}); open the meshes and save again",
+            context.asset, entry.renderer, entry.slot, collected.Error());
+        return collected;
+    }
+
+    for (const ObjectHandle& material : materials) {
+        if (auto declared = DeclareRecipe(context, sink, material, value.View(), &sources);
+            !declared) {
+            return declared;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 렌더러 쿠킹 제외 판정에 쓰는 렌더러 값이다.
@@ -413,7 +508,8 @@ struct SystemTagRenderer {
 // - MeshVertexInputType=PlumeMesh: 켜진 Mesh 렌더러가 하나라도 있으면 한 번(10.21.6절 — 시스템이
 //   Hard로 참조하는 메시의 슬롯 머티리얼과 머티리얼 모두가 사용 대상, MaterialCook 유도).
 // - PlumeCookOutDisabled·PlumeCookOutStatic: 빠지는 렌더러만 참조하는 Hard 의존 id(쿠킹 구성 —
-//   CollectPackageHardDependencies를 제외 없이·제외해 부른 차이).
+//   CollectPackageHardDependencies를 제외 없이·제외해 부른 차이). 남는 Mesh 렌더러의 static bool
+//   레시피 원본은 빼지 않는다(쿠킹이 Hard 참조 — 10.21.6절 PU7e5b).
 // - PlumeCookOutVersion: 늘 낸다.
 Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
@@ -430,6 +526,7 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
 
     Array<ObjectHandle> disabled(scratch);
     Array<ObjectHandle> staticDisabled(scratch);
+    Array<AssetId> meshSources(scratch);
     bool sprite = false;
     bool ribbon = false;
     bool mesh = false;
@@ -446,9 +543,17 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
                                        properties.resolvedStaticEnabled.HasValue() &&
                                        !properties.resolvedStaticEnabled.Value();
                 // 레시피는 프로파일 설정이 참인 쪽(조건 2 렌더러가 빠지는 쪽)으로만 낸다(PUD449).
+                if (!renderer.enabled || renderer.staticFalse) {
+                    return Result<void>::Success();
+                }
+
+                if (const PlumeMeshRendererProperties* mesh = properties.AsMesh()) {
+                    return DeclareMeshStaticSwitchMaterials(context, sink, entry, *mesh,
+                                                            meshSources);
+                }
+
                 PlumeSingleMaterialFields fields;
-                if (!renderer.enabled || renderer.staticFalse ||
-                    !PlumeSingleMaterialOf(properties, fields)) {
+                if (!PlumeSingleMaterialOf(properties, fields)) {
                     return Result<void>::Success();
                 }
 
@@ -521,8 +626,8 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
                 return collected;
             }
 
-            if (auto added =
-                    AddDroppedAssets(sink, PlumeCookOutDisabledTagKey, all.View(), kept.View());
+            if (auto added = AddDroppedAssets(sink, PlumeCookOutDisabledTagKey, all.View(),
+                                              kept.View(), meshSources.View());
                 !added) {
                 return added;
             }
@@ -535,7 +640,8 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
             return collected;
         }
 
-        if (auto added = AddDroppedAssets(sink, PlumeCookOutStaticTagKey, all.View(), kept.View());
+        if (auto added = AddDroppedAssets(sink, PlumeCookOutStaticTagKey, all.View(), kept.View(),
+                                          meshSources.View());
             !added) {
             return added;
         }

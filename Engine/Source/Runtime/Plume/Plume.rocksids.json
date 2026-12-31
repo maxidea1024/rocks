@@ -1543,6 +1543,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::staticSwitchMaterials",
+      "id": "c6c25494c45849538bdafb672316e787",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeMeshRendererProperties::subImageBlend",
       "id": "e57a3a9463df4bb489debc5131fe09fa",
       "aliases": [],
@@ -1566,6 +1573,20 @@
       "kind": "field",
       "name": "rocks::PlumeMeshRendererProperties::velocityBinding",
       "id": "b46c34ca33b0453cbacf6fa2d3b3168d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshStaticSwitchMaterial::original",
+      "id": "eb6dfd0400ca4e4b9004a7e27428294b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshStaticSwitchMaterial::replacement",
+      "id": "7f0f910514f545aabab778a019b673c9",
       "aliases": [],
       "retired": false
     },
@@ -3743,6 +3764,13 @@
       "kind": "type",
       "name": "rocks::PlumeMeshRendererProperties",
       "id": "a3a1916c17b24f17b5f19ce9f9925d4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMeshStaticSwitchMaterial",
+      "id": "2804edba6cd94b2d80d2f56b7abcce86",
       "aliases": [],
       "retired": false
     },

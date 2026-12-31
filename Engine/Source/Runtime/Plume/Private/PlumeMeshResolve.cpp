@@ -5,7 +5,9 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
+#include <Plume/PlumeMeshMaterialSwap.h>
 #include <Plume/PlumeMeshRenderInfoLookup.h>
+#include <Plume/PlumeMeshRendererSettings.h>
 #include <Plume/PlumeMeshRendererSetup.h>
 #include <Plume/PlumeMeshWarnedSet.h>
 #include <Plume/PlumeParameterStore.h>
@@ -195,6 +197,25 @@ Result<void> ResolveOverrides(const PlumeMeshResolveInput& input, const PlumeMes
     return Result<void>::Success();
 }
 
+// 덮어쓰기를 푼 슬롯 머티리얼에 static bool 바꿈을 건다(UE ApplyMaterialOverrides 끝의
+// MICOverrideMaterials — 10.21-Pu7eRenderConnection.ko.md 10.21.6절 PU7e5b). 같은 원본이 둘이면 앞
+// 것이다(쿠킹이 같은 원본을 한 번만 넣는다).
+void ResolveStaticSwitches(const PlumeMeshRendererSettings& settings,
+                           Array<ObjectHandle>& materials) noexcept {
+    for (ObjectHandle& material : materials) {
+        if (material.IsNull()) {
+            continue;
+        }
+
+        for (const PlumeMeshMaterialSwap& swap : settings.staticSwitchMaterials) {
+            if (swap.original == material) {
+                material = swap.replacement;
+                break;
+            }
+        }
+    }
+}
+
 // LOD 구간의 화면 크기를 entry에 복사한다(10.21-Pu7eRenderConnection.ko.md 10.21.5절). lookup이
 // 계약(Found면 LOD마다 값)을 어기면 Fatal이다. 오류: OutOfMemory.
 Result<void> ResolveLodValues(const PlumeMeshRenderInfo& info, const MeshLodRange& range,
@@ -247,6 +268,8 @@ Result<void> ResolveEntry(const PlumeMeshResolveInput& input, usize element,
     if (auto applied = ResolveOverrides(input, info, entry.materials); !applied) {
         return applied;
     }
+
+    ResolveStaticSwitches(*input.settings, entry.materials);
 
     const MeshLodRange range = ResolveLodRange(source, info);
     if (auto copied = ResolveLodValues(info, range, entry); !copied) {

@@ -9,6 +9,7 @@
 #include <Plume/PlumeMeshEntrySettings.h>
 #include <Plume/PlumeMeshFacingMode.h>
 #include <Plume/PlumeMeshLockedAxisSpace.h>
+#include <Plume/PlumeMeshMaterialSwap.h>
 #include <Plume/PlumeMeshOverrideSettings.h>
 #include <Plume/PlumeRendererMotionVectorSetting.h>
 #include <Plume/PlumeRendererSourceMode.h>
@@ -27,6 +28,8 @@ namespace rocks {
 // - includeInHitProxy: 편집 데이터가 없는 빌드에서는 참이다(UE 쿠킹 기본값 — 10.21.2절).
 // - motionVectorSetting: 렌더러 공통 필드(UE MotionVectorSetting, NR:346 — Disable이면 묶음이
 //   velocity를 쓰지 않는다, 10.21.2절·PUD468).
+// - staticSwitchMaterials: 쿠킹이 넣은 static bool 머티리얼 바꿈의 handle 쌍이다(10.21.6절 PU7e5b —
+//   편집 패키지에서는 빔).
 // 나머지는 PlumeMeshRendererProperties의 같은 이름 필드다(overrides는 overrideMaterials).
 //
 // 사용 예:
@@ -39,12 +42,13 @@ namespace rocks {
 // 수명: 원소 문자열은 allocator에서 빌린다.
 struct PlumeMeshRendererSettings {
     explicit PlumeMeshRendererSettings(Allocator& allocator) noexcept
-        : meshes(allocator), overrides(allocator) {
+        : meshes(allocator), overrides(allocator), staticSwitchMaterials(allocator) {
     }
 
     Array<PlumeMeshEntrySettings> meshes;
     bool enableMaterialOverrides = false;
     Array<PlumeMeshOverrideSettings> overrides;
+    Array<PlumeMeshMaterialSwap> staticSwitchMaterials;
     uint32 rendererVisibility = 0;
     PlumeRendererSourceMode sourceMode = PlumeRendererSourceMode::Particles;
     PlumeMeshFacingMode facingMode = PlumeMeshFacingMode::Default;

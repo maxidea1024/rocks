@@ -760,6 +760,50 @@ TEST(Plume_MeshResolveMaterials) {
     }
 }
 
+// PU7e5b static bool 바꿈(10.21-Pu7eRenderConnection.ko.md 10.21.6절): 덮어쓰기를 푼 뒤 원본이
+// 같은 슬롯만 바꾸고(User 덮어쓰기 머티리얼도 원본과 같으면 바뀜), 빈 슬롯·쌍에 없는 머티리얼은
+// 그대로다. 같은 원본이 둘이면 앞 쌍이다.
+TEST(Plume_MeshResolveStaticSwitches) {
+    const ObjectHandle slotMaterial = Fake(30);
+    const ObjectHandle other = Fake(31);
+    const ObjectHandle glow = Fake(32);
+    const ObjectHandle swapped = Fake(33);
+    const ObjectHandle second = Fake(34);
+    const ObjectHandle glowSwapped = Fake(35);
+    const PlumeMeshSlotMaterial slots[] = {
+        {true, slotMaterial}, {true, other}, {true, ObjectHandle{}}, {true, slotMaterial}};
+    const FakeMesh meshes[] = {{Fake(1), PlumeMeshRenderInfoStatus::Found, 1, 0, slots}};
+    const ObjectHandle materials[] = {slotMaterial, other, glow, swapped, second, glowSwapped};
+    const FakeLookup lookup(meshes, materials);
+    PlumeMeshRendererSettings settings(Alloc());
+    AddMesh(settings, Fake(1));
+    REQUIRE(
+        settings.staticSwitchMaterials.TryPushBack(PlumeMeshMaterialSwap{slotMaterial, swapped}));
+    REQUIRE(
+        settings.staticSwitchMaterials.TryPushBack(PlumeMeshMaterialSwap{slotMaterial, second}));
+    REQUIRE(settings.staticSwitchMaterials.TryPushBack(PlumeMeshMaterialSwap{glow, glowSwapped}));
+    Array<PlumeMeshEntry> out(Alloc());
+
+    REQUIRE(PlumeResolveMeshEntries(ResolveInput(settings, lookup, nullptr), out));
+    REQUIRE(out.Size() == 1);
+    REQUIRE(out[0].materials.Size() == 4);
+    CHECK(out[0].materials[0] == swapped);
+    CHECK(out[0].materials[1] == other);
+    CHECK(out[0].materials[2].IsNull());
+    CHECK(out[0].materials[3] == swapped);
+
+    // 덮어쓰기 뒤에 바꾼다: 슬롯 3을 glow로 덮으면 glow의 쌍이 걸린다.
+    settings.enableMaterialOverrides = true;
+    AddOverride(settings, ObjectHandle{});
+    AddOverride(settings, ObjectHandle{});
+    AddOverride(settings, ObjectHandle{});
+    AddOverride(settings, glow);
+    REQUIRE(PlumeResolveMeshEntries(ResolveInput(settings, lookup, nullptr), out));
+    REQUIRE(out[0].materials.Size() == 4);
+    CHECK(out[0].materials[0] == swapped);
+    CHECK(out[0].materials[3] == glowSwapped);
+}
+
 // Emitter 판정: 보이기 tag Value(같음·다름·음수의 부호 없는 비교)·Zero·Default, 메시 번호 Value·
 // −1·−2·Zero·Default, binding이 없으면 참·−1이다.
 TEST(Plume_MeshEmitterFilter) {

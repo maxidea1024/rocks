@@ -50,11 +50,11 @@ namespace rocks {
 // portLoadDependencies — 09.20-Pu8g3StaticMeshPort.ko.md 9.20.4절, 7: PU6d2 렌더러 쿠킹 제외 —
 // 10.19-Pu6dMaterialContract.ko.md 10.19.4절, 8: PU6d3 static bool 머티리얼 교체 — 같은 파일
 // 10.19.5절, 9: PU7e5a Ribbon static bool 머티리얼 교체 — 10.21-Pu7eRenderConnection.ko.md
-// 10.21.6절). 출력 배치가 바뀌면 버전을 올린다(컴파일러·형식 버전은 설정 키가 담는다 —
-// PlumeSystemCookVersions).
+// 10.21.6절, 10: PU7e5b Mesh static bool 머티리얼 바꿈 목록 — 같은 절). 출력 배치가 바뀌면 버전을
+// 올린다(컴파일러·형식 버전은 설정 키가 담는다 — PlumeSystemCookVersions).
 inline constexpr NuggetProcessorId PlumeSystemCookProcessorId{
     Guid{0x524f434b504c5359ull, 0x0000000000000001ull},
-    Guid{0x524f434b504c5356ull, 0x0000000000000009ull}};
+    Guid{0x524f434b504c5356ull, 0x000000000000000Aull}};
 
 class ROCKS_PLUMECOOK_API PlumeSystemCookProcessor final : public CookProcessor {
 public:
