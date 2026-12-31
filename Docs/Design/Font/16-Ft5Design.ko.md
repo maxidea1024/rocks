@@ -144,13 +144,13 @@ struct BakedGlyph {
     usize index = 0;               // codePoints 안의 번호(.notdef는 codePoints의 수)
     bool isMissingGlyph = false;   // .notdef다. codePoint는 U+007F이고 맨 끝에 한 번 온다
     float advance = 0;
-    const GlyphBitmap& bitmap;     // Alpha
 };
 
 class FontBakeSink {
 public:
     virtual Result<void> Begin(const FontBakeMetrics& metrics) noexcept = 0;
-    virtual Result<void> Add(const BakedGlyph& glyph) noexcept = 0;
+    // bitmap은 Alpha이고, 옮겨 가도(Move) 된다.
+    virtual Result<void> Add(const BakedGlyph& glyph, GlyphBitmap& bitmap) noexcept = 0;
 };
 
 // 굽지 못한 까닭이다. sink의 오류와 할당 실패면 problem이 None이다.
