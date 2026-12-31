@@ -256,7 +256,8 @@ public abstract class TestsModule : ModuleRules
         // The Advanced Copy plan tests (Docs/Design/RocksStrata section 36.3 item 23) create a level with the level asset hooks to see it filtered.
         // The create menu test (Docs/Design/RocksStrata section 33.12 item 9) shapes menu labels with the GraphView test shaper.
         ["AssetBrowser"] = ["AssetTestFixtures", "Curves", "GraphView", "LevelAssetsEditor"],
-        ["AssetCommandlets"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
+        // The plugin processor cook test (Docs/Design/BuildTargets section 3.13) registers its set through ProductCookProcessors.
+        ["AssetCommandlets"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves", "ProductCookProcessors"],
         ["AssetCooker"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         // The two-AssetManager tests (Docs/Design/AssetSystem section 22.4.1 AS5e3) build each AssetManager with CreateEngineAssetManager, the
         // rule the editor shell viewport shares with EngineAssets.
@@ -299,7 +300,8 @@ public abstract class TestsModule : ModuleRules
         ["CurveAssetTools"] = ["AssetTestFixtures"],
         // The font importer tests (Docs/Design/Font section 14.11) import into the AssetDatabase test scene and open the files with
         // TextLayoutBackend. The cook tests (section 14.5) write packages with the font asset test scene and load them in an asset manager.
-        ["FontTools"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "TextLayoutBackend"],
+        // The prebaked font importer tests (section 16.10) cancel an import (Progress).
+        ["FontTools"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Progress", "TextLayoutBackend"],
         // The game font service tests read the ui.font settings from a Config test fixture context (Docs/Design/Font section 15.6).
         ["GameFonts"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Font", "TextLayoutBackend"],
         // The atlas cook test opens and saves editor packages with the AssetDatabase test scenes (Tests headers) and cooks the atlas with
@@ -563,8 +565,9 @@ public abstract class TestsModule : ModuleRules
         // The effect cook tests (AB2d3) make effects with the ability test support and cook them like the asset cooker does.
         ["AbilitiesCook"] = ["Abilities", "AbilitiesTestFixtures", "AbilityCues", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "Collision", "Config", "ConfigTestFixtures", "ContentHashing", "CurveAssets", "Curves",
             "Gameplay", "InputActions", "PropertyBinding", "Tags", "TargetProfiles", "World"],
-        // The cook tag dictionary tests (AB2d3) write tag sources of a project and its plugins to a temporary folder.
-        ["ProductCookProcessors"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing"],
+        // The cook tag dictionary tests (AB2d3) write tag sources of a project and its plugins to a temporary folder. The plugin cook
+        // processor tests offer the registry as a host service of a module loader.
+        ["ProductCookProcessors"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "ModuleLoader"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.

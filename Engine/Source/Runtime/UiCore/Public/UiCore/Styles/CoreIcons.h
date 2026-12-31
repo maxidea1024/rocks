@@ -40,6 +40,9 @@ inline constexpr VectorImageKey Ellipsis = VectorImageKey::FromPath("Common/Elli
 inline constexpr VectorImageKey EllipsisVerticalNarrow =
     VectorImageKey::FromPath("Common/EllipsisVerticalNarrow");
 inline constexpr Vec2 EllipsisVerticalNarrowSize{6.0f, 24.0f};
+// 저장하지 않은 것에 겹쳐 그리는 별표다(UE "Icons.DirtyBadge" 12x12 — 에셋 아이콘의 오른쪽 아래,
+// 우리가 그린 SVG).
+inline constexpr VectorImageKey UnsavedBadge = VectorImageKey::FromPath("Common/UnsavedBadge");
 inline constexpr VectorImageKey CloseSmall = VectorImageKey::FromPath("Common/CloseSmall");
 inline constexpr VectorImageKey Search = VectorImageKey::FromPath("Common/Search");
 // 메뉴 체크 표시다(UE "Menu.Check" — Starship/Common/check).

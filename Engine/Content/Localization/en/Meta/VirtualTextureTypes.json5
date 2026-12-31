@@ -4,6 +4,10 @@
   "culture": "en",
   "domain": "VirtualTextureTypes",
   "texts": {
+    "03819e4e-3a47-7319-5e2d-2049aac3f61a": {
+      "source": "Use a sparse page table for very large tile counts. Reading the virtual texture costs one more texture fetch. It has no effect below 2048 tiles.",
+      "context": "rocks::RuntimeVirtualTexture::isAdaptive Help"
+    },
     "070e1804-0a00-46b2-72d9-a6c8a244a540": {
       "source": "Keep redrawing tiles that are already in use, a few each frame.",
       "context": "rocks::RuntimeVirtualTexture::continuousUpdate Help"
@@ -56,6 +60,10 @@
       "source": "Tile Count (log2)",
       "context": "rocks::RuntimeVirtualTexture::tileCountLog2 DisplayName"
     },
+    "817256a5-c644-103e-a7d5-709730a3cdf6": {
+      "source": "Adaptive Page Table",
+      "context": "rocks::RuntimeVirtualTexture::isAdaptive DisplayName"
+    },
     "8404ee27-0f20-3270-d60c-c6bc89eae29e": {
       "source": "Number of the coarsest levels to leave out. This lowers the peak update cost and makes shimmering in the distance more likely.",
       "context": "rocks::RuntimeVirtualTexture::removeLowMips Help"
@@ -93,7 +101,7 @@
       "context": "rocks::RuntimeVirtualTexture::customPriority Help"
     },
     "de43433d-1bd0-2d2c-e47b-0002550abe4c": {
-      "source": "Number of tiles along the longest side of the volume, as a power of two. The shorter side follows the aspect ratio of the volume.",
+      "source": "Number of tiles along the longest side of the volume, as a power of two. The shorter side follows the aspect ratio of the volume. Values above 12 need the adaptive page table; without it they count as 12.",
       "context": "rocks::RuntimeVirtualTexture::tileCountLog2 Help"
     },
     "f11ac535-740f-8e62-3965-52de00be8b30": {

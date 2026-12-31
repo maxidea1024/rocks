@@ -10,7 +10,7 @@
 
 Canvas(UE `UCanvas`·`FCanvas`·`FCanvasTextItem` — 디버그 표시·stat·콘솔·HUD)는 아직 Rocks 설계가 없다(FP5). Canvas 설계가 따를 글꼴 계약만 정한다.
 - 입력: `Font` 에셋(+ 크기·typeface가 없으면 `defaultSize`·`defaultTypeface`) 또는 `FontInfo`, 배율, 색, 그림자(색·오프셋), 외곽선(색), 가운데 정렬, 잘라내기.
-- Prebaked 글꼴: `prebaked.characters`·`pages`로 사각형을 직접 만든다(shaping 없음, `kerning`·`scalingFactor` 적용). OnDemand 글꼴: TextLayout shaping·글리프 cache·atlas를 UI와 공유한다(UE `CI` 984–1011행과 같은 두 갈래).
+- Prebaked 글꼴: `prebaked.characters`·`pages`로 사각형을 직접 만든다(shaping 없음, 16.3절의 그리는 규칙, `kerning`·`scalingFactor` 적용). OnDemand 글꼴: TextLayout shaping·글리프 cache·atlas를 UI와 공유한다(UE `CI` 984–1011행과 같은 두 갈래).
 - DPI: OnDemand는 DPI 배율을 적용하고 Prebaked는 적용하지 않는다(UE `Canvas.cpp` 1811행).
 - 셰이더 디버그 출력(`Debug/ShaderDebugPrint`, 엔진 셰이더 4.20절)은 셰이더 안 고정 비트맵 글꼴 표를 쓰며 이 문서와 무관하다.
 
@@ -24,7 +24,7 @@ Canvas(UE `UCanvas`·`FCanvas`·`FCanvasTextItem` — 디버그 표시·stat·�
 
 | Rocks 노드 | UE | 동작 |
 |---|---|---|
-| `FontSample` | `UMaterialExpressionFontSample`(`Font`, `FontTexturePage`) | Prebaked 글꼴 페이지 텍스처 샘플. 출력 RGB·R·G·B·A. 마스크 채널은 페이지 형식에 따라 R(단일 채널 페이지) 또는 A(RGBA 페이지)를 A 출력으로 준다(5.2절). Prebaked가 아니거나 페이지 번호가 범위 밖이면 컴파일 오류(UE와 같다) |
+| `FontSample` | `UMaterialExpressionFontSample`(`Font`, `FontTexturePage`) | Prebaked 글꼴 페이지 텍스처 샘플. 출력 RGB·R·G·B·A. 마스크와 거리장은 늘 A다(FD35). Prebaked가 아니거나 페이지 번호가 범위 밖이면 컴파일 오류(UE와 같다) |
 | `FontSampleParameter` | `UMaterialExpressionFontSampleParameter`(`ParameterName`·`Group`) | 위의 파라미터 판. 머티리얼 인스턴스에서 (Font, 페이지)를 바꾼다. **파라미터 종류 "font"는 이것 하나다** |
 | `FontSignedDistance` | `UMaterialExpressionFontSignedDistance` | 파라미터가 아닌 입력 노드. UI 거리장 글자 머티리얼에 거리장 데이터(`FontSignedDistanceData`)를 공급 |
 

@@ -27,7 +27,7 @@ UE와 다른 점은 다음과 같다.
 
 ## 2. 켜고 끄기
 
-기본으로 켜져 있다. `EditorAgent.rocksplugin`의 `enabledByDefault`가 `true`이고, 모듈 종류가 `Editor`라 게임 빌드에는 들어가지 않는다. 호스트는 기능 모듈 다음에 이 모듈을 싣는다(`StrataModules.cpp`의 `StrataPluginModules`).
+기본으로 켜져 있다. `EditorAgent.rocksplugin`의 `enabledByDefault`가 `true`이고, 모듈 종류가 `Editor`라 게임 빌드에는 들어가지 않는다. 단계가 `PostEngineInit`이라 에디터가 기능 모듈 다음에 싣는다([빌드 타깃](../BuildTargets/03-Design/03.13-PluginExtensionPoints.ko.md) 3.13절).
 
 - **프로젝트에서 끄기.** 프로젝트 기술자의 `plugins`에 `{ "name": "EditorAgent", "enabled": false }`를 적는다. 그 프로젝트를 연 에디터는 채널을 열지 않는다. 다시 빌드하지 않아도 된다.
 - **빌드에서 빼기.** `RocksStrata.Target.cs`의 `Plugins`에 `new("EditorAgent", false)`를 더한다. 모듈이 없으므로 호스트가 건너뛴다.

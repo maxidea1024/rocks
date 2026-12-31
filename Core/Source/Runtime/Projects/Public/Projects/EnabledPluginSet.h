@@ -83,6 +83,19 @@ public:
     static bool IncludesModule(const ModuleDescriptor& module,
                                const PluginResolveContext& context) noexcept;
 
+    // 켜지 않은, 모듈이 있는 엔진 플러그인(카탈로그 출처 Engine)을 카탈로그 순서로 out 끝에
+    // 더한다(Docs/Design/BuildTargets 3.13절 — Launch가 그 모듈을 로더 테이블에서 뺀다). 이번
+    // 문맥에 들어가는 모듈이 없는 플러그인도 더한다. 기술자는 카탈로그가 사는 동안 유효하다.
+    // 해석하지 않았거나 해석에 실패했으면 아무것도 더하지 않는다. 오류: 할당 실패(그때까지 더한
+    // 것은 남는다).
+    //
+    // 사용 예(Launch):
+    //   Array<const PluginDescriptor*> off(allocator);
+    //   if (enabled.AppendDisabledEnginePlugins(off)) {
+    //       for (const PluginDescriptor* plugin : off) { ... }
+    //   }
+    Result<void> AppendDisabledEnginePlugins(Array<const PluginDescriptor*>& out) const noexcept;
+
     // 모듈 있는 켠 플러그인 집합과 빌드 목록(built — 이름)을 비교한다. 같으면 빈 값이고, 다르면
     // out에 "Project plugins differ from the build (only in the build: A, B; only in the
     // descriptors: C); rebuild the project"를 쓰고 그 view를 돌려준다(이름은 byte 순). out은

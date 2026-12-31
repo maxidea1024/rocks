@@ -441,3 +441,41 @@ TEST(UiCore_EditorStyleSetDefersEveryPortableKeyToCoreStyle) {
     CHECK(!editor.Find<TextStyle>("NormalText"));
     CHECK(!editor.Find<DockTabStyle>("Docking.Tab"));
 }
+
+TEST(UiCore_SegmentedComboStylesMatchUe) {
+    // StarshipCoreStyle.cpp 1777–1815행. 왼쪽·오른쪽 칸은 바깥 모서리만 둥글다.
+    SystemAllocator allocator;
+    StyleSet styles(allocator);
+    REQUIRE(AddCoreStyles(styles));
+    const CheckBoxStyle* solo = styles.Find<CheckBoxStyle>(SegmentedComboSoloStyleName);
+    const CheckBoxStyle* left = styles.Find<CheckBoxStyle>(SegmentedComboLeftStyleName);
+    const ComboBoxStyle* right = styles.Find<ComboBoxStyle>(SegmentedComboRightStyleName);
+    REQUIRE((solo && left && right));
+    CHECK(*solo == DefaultSegmentedComboSoloStyle());
+    CHECK(*left == DefaultSegmentedComboLeftStyle());
+    CHECK(*right == DefaultSegmentedComboRightStyle());
+    for (const CheckBoxStyle* toggle : {solo, left}) {
+        CHECK(toggle->type == CheckBoxType::ToggleButton);
+        CHECK(toggle->padding == Vec4{});
+        CHECK(toggle->uncheckedImage.fill == ColorRef::FromTheme(ThemeSlot::Dropdown));
+        CHECK(toggle->uncheckedHoveredImage.fill == ColorRef::FromTheme(ThemeSlot::Hover));
+        CHECK(toggle->checkedImage.fill == ColorRef::FromTheme(ThemeSlot::Primary));
+        CHECK(toggle->checkedHoveredImage.fill == ColorRef::FromTheme(ThemeSlot::PrimaryHover));
+        CHECK(toggle->checkedPressedImage.fill == ColorRef::FromTheme(ThemeSlot::PrimaryPress));
+    }
+
+    CHECK(solo->uncheckedPressedImage.fill == ColorRef::FromTheme(ThemeSlot::Header));
+    CHECK(left->uncheckedPressedImage.fill == ColorRef::FromTheme(ThemeSlot::Secondary));
+    CHECK(solo->checkedImage.cornerRadii == Vec4(4, 4, 4, 4));
+    CHECK(left->checkedImage.cornerRadii == Vec4(4, 0, 0, 4));
+    const ComboButtonStyle& combo = right->comboButton;
+    CHECK(combo.button.normal.cornerRadii == Vec4(0, 4, 4, 0));
+    CHECK(combo.button.normal.fill == ColorRef::FromTheme(ThemeSlot::Secondary));
+    CHECK(combo.button.hovered.fill == ColorRef::FromTheme(ThemeSlot::Hover));
+    CHECK(combo.button.pressedForeground == ColorRef::FromTheme(ThemeSlot::Primary));
+    CHECK(combo.button.normalPadding == Vec4{});
+    CHECK(combo.downArrow.vectorImage == icons::EllipsisVerticalNarrow);
+    CHECK(right->contentPadding == Vec4(7, 0, 7, 0));
+    // 왼쪽 칸(아이콘 16 + 위아래 4)과 높이가 같다.
+    CHECK(combo.downArrow.imageSize.y + combo.downArrowPadding.y + combo.downArrowPadding.w == 24);
+}

@@ -8,13 +8,14 @@ using Rocks.Tooling.Common;
 namespace Rocks.Build;
 
 // 출력 하나의 기록이다: 내용 해시와, 그 해시를 잰 때의 (크기, 수정 시각, 파일 ID)다(Docs/Design/UnityBuildPch.ko.md 4.3절). FileId가 빈
-// 문자열이면 파일 ID를 얻지 못한 것이고 그 출력은 검사 때마다 다시 해시한다.
-internal sealed record CachedOutput(string Hash, long Size, long ModifiedTicks, string FileId);
+// 문자열이면 파일 ID를 얻지 못했거나 정체를 믿을 수 없는 것이고, 그 출력은 검사 때 다시 해시한다. RecordedAt은 해시를 잰 때다(UTC ticks — 옛 기록은 0).
+internal sealed record CachedOutput(string Hash, long Size, long ModifiedTicks, string FileId, long RecordedAt = 0);
 
 internal sealed record CachedAction(string Key, Dictionary<string, CachedOutput> Outputs);
 
 // native-cache.json의 형식이다. Format이 다르거나 읽지 못하면 전부 miss다(검증하지 않은 출력은 재사용하지 않는다).
-internal sealed record CachedIndex(int Format, Dictionary<string, CachedAction> Actions);
+// SavedAt은 저장한 때, BootedAt은 그때 PC를 켠 때다(UTC ticks — 옛 기록은 0). 전원이 끊긴 뒤 막 쓴 출력을 가리는 데 쓴다(4.7절).
+internal sealed record CachedIndex(int Format, Dictionary<string, CachedAction> Actions, long SavedAt = 0, long BootedAt = 0);
 
 /// <summary>
 /// action의 증분 기록이다. hit는 두 단으로 판정한다(Docs/Design/UnityBuildPch.ko.md 4.1절).
@@ -34,6 +35,9 @@ internal sealed class IncrementalStore
     private readonly string path;
     private readonly ConcurrentDictionary<string, CachedAction> actions;
 
+    // 파일에 있는 기록이다. 같으면 다시 쓰지 않는다(저장한 때만 다른 파일을 빌드마다 쓰지 않는다).
+    private IReadOnlyDictionary<string, CachedAction> saved;
+
     public IncrementalStore(string output)
     {
         path = Path.Combine(output, "native-cache.json");
@@ -46,13 +50,23 @@ internal sealed class IncrementalStore
                 if (index is { Format: Format, Actions: not null } && index.Actions.Values.All(action => action?.Key is not null &&
                         action.Outputs is not null && action.Outputs.Values.All(output => output?.Hash is not null && output.FileId is not null)))
                 {
-                    loaded = index.Actions;
+                    loaded = Doubted(index.Actions, PowerLossCheck.Since(index.SavedAt, index.BootedAt));
                 }
             }
         }
         catch (JsonException) { /* 손상되었거나 이전 형식인 index는 miss이며, 검증하지 않은 출력은 재사용하지 않는다. */ }
 
         actions = new(loaded ?? new Dictionary<string, CachedAction>(), StringComparer.Ordinal);
+        saved = loaded ?? new Dictionary<string, CachedAction>();
+    }
+
+    // 전원이 끊겨 내용이 사라졌을 수 있는 출력의 파일 ID를 비운다. 그런 출력은 검사가 내용을 다시 해시해 대조한다.
+    internal static Dictionary<string, CachedAction> Doubted(Dictionary<string, CachedAction> records, PowerLossCheck check)
+    {
+        bool Doubtful(CachedOutput output) => check.Doubts(output.RecordedAt);
+        return records.ToDictionary(pair => pair.Key, pair => pair.Value.Outputs.Values.Any(Doubtful)
+            ? pair.Value with { Outputs = pair.Value.Outputs.ToDictionary(output => output.Key, output => Doubtful(output.Value) ? output.Value with { FileId = "" } : output.Value) }
+            : pair.Value, StringComparer.Ordinal);
     }
 
     /// <summary>inputs가 null이면(action 하나만 보는 시험) 메모 없이 파일을 직접 읽는다.</summary>
@@ -79,13 +93,13 @@ internal sealed class IncrementalStore
                 continue;
             }
 
-            if (Fingerprints.FileHash(output) != record.Hash)
+            if (Fingerprints.ComputeFileHash(output) != record.Hash)
             {
                 return false;
             }
 
             // 내용은 같고 메타데이터만 바뀌었다(복사·복원 등). 다음 검사가 다시 읽지 않게 기록을 고친다.
-            verified.Add(output, identified ? new(record.Hash, identity.Size, identity.ModifiedTicks, identity.FileId) : record with { FileId = "" });
+            verified.Add(output, identified ? new(record.Hash, identity.Size, identity.ModifiedTicks, identity.FileId, DateTime.UtcNow.Ticks) : record with { FileId = "" });
             refreshed = true;
         }
 
@@ -142,9 +156,10 @@ internal sealed class IncrementalStore
         {
             // 해시를 먼저 재고 그 뒤의 메타데이터를 적는다. 사이에 파일이 바뀌면 다음 검사에서 메타데이터가 같아도 해시는 낡은 값이지만,
             // 출력은 이 빌드의 잠금 아래에서 이 action만 쓴다.
-            string hash = Fingerprints.FileHash(output);
+            // 방금 쓴 파일이라 기억한 해시가 없고, 이 기록이 해시를 지니므로 FileHashCache에도 남기지 않는다.
+            string hash = Fingerprints.ComputeFileHash(output);
             outputs.Add(output, FileIdentity.TryGet(output, out FileIdentity identity)
-                ? new(hash, identity.Size, identity.ModifiedTicks, identity.FileId) : new(hash, 0, 0, ""));
+                ? new(hash, identity.Size, identity.ModifiedTicks, identity.FileId, DateTime.UtcNow.Ticks) : new(hash, 0, 0, ""));
             inputs?.RecordProduced(output, hash);
         }
 
@@ -161,9 +176,22 @@ internal sealed class IncrementalStore
 
     public void Save() => Save(Snapshot());
 
-    /// <summary>떠 둔 기록만 파일에 쓴다(<see cref="RecordCheckpoints"/> — 그 뒤에 끝난 액션은 아직 확인되지 않았다).</summary>
-    public void Save(IReadOnlyDictionary<string, CachedAction> records) => AtomicFiles.Write(path, JsonSerializer.Serialize(new CachedIndex(Format,
-        records.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value)), new JsonSerializerOptions { WriteIndented = true }));
+    /// <summary>
+    /// 떠 둔 기록만 파일에 쓴다(<see cref="RecordCheckpoints"/> — 그 뒤에 끝난 액션은 아직 확인되지 않았다). 파일에 있는 기록과 같으면 쓰지 않는다.
+    /// </summary>
+    public void Save(IReadOnlyDictionary<string, CachedAction> records)
+    {
+        if (File.Exists(path) && saved.Count == records.Count &&
+            records.All(pair => saved.TryGetValue(pair.Key, out CachedAction? kept) && ReferenceEquals(kept, pair.Value)))
+        {
+            return;
+        }
+
+        var index = new CachedIndex(Format, records.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value), DateTime.UtcNow.Ticks,
+            PowerLossCheck.BootTime);
+        AtomicFile.WriteDurably(path, stream => JsonSerializer.Serialize(stream, index, new JsonSerializerOptions { WriteIndented = true }));
+        saved = records;
+    }
 }
 
 internal static class AtomicFiles
@@ -195,18 +223,22 @@ internal static class AtomicFiles
 
 internal static class Fingerprints
 {
-    // 파일 정체가 같으면 기억한 해시를 쓴다(FileHashCache.BuildInputs — 출력 판정과 같은 기준). 파일 ID를 얻지 못하면 기억하지 않는다.
+    // 파일 정체가 같으면 기억한 해시를 쓴다(FileHashCache.BuildInputs — 출력 판정과 같은 기준). 파일 ID를 얻지 못하면 기억하지 않는다. 메타 stage의 파일은
+    // 다음 빌드에 다시 나오지 않는 경로라 이 프로세스에서만 기억한다.
     public static string FileHash(string path)
     {
         string full = DirectoryPath.Full(path);
-        return Stamp(full) is FileStamp stamp ? FileHashCache.BuildInputs.Get(full, stamp, ComputeFileHash, Stamp) : ComputeFileHash(full);
+        FileHashCache cache = full.Contains(Path.DirectorySeparatorChar + FileHashCache.MetadataStage + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            ? FileHashCache.Temporaries : FileHashCache.BuildInputs;
+        return Stamp(full) is FileStamp stamp ? cache.Get(full, stamp, ComputeFileHash, Stamp) : ComputeFileHash(full);
     }
 
     // 빌드 입력의 파일 정체(크기·수정 시각·파일 ID)다. 파일 ID를 얻지 못하면 null이다.
     internal static FileStamp? Stamp(string path) =>
         FileIdentity.TryGet(path, out FileIdentity identity) && identity.FileId.Length != 0 ? new FileStamp(identity.Size, identity.ModifiedTicks, identity.FileId) : null;
 
-    private static string ComputeFileHash(string path)
+    /// <summary>기억한 값을 쓰지 않고 파일을 읽는다.</summary>
+    internal static string ComputeFileHash(string path)
     {
         using var stream = File.OpenRead(path);
         return Convert.ToHexStringLower(SHA256.HashData(stream));

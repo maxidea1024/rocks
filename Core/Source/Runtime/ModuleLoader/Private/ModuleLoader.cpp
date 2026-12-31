@@ -464,15 +464,13 @@ bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& 
                       "attached");
     }
 
-    // 기록을 다시 만들므로 시작했던 모듈·lease·돈 단계가 없어야 한다(기록 주소가 바뀐다).
-    bool used = nextPhase_ != LoadingPhase::EarliestPossible || loadDepth_ != 0 ||
-                shutdownInProgress_ || processShutdown_ || engineUsers_ != 0;
-    for (const Record& record : records_) {
-        used = used || record.state != ModuleState::NotLoaded || record.startOrder != 0 ||
-               AtomicLoad<MemoryOrder::Acquire>(&record.leases) != 0;
+    if (excluded_) {
+        return refuse(ModuleLoadCode::InvalidState, AttachStage,
+                      "Project manifest {} cannot be attached after modules were excluded");
     }
 
-    if (used) {
+    // 기록을 다시 만들므로 시작했던 모듈·lease·돈 단계가 없어야 한다(기록 주소가 바뀐다).
+    if (WasUsed()) {
         return refuse(ModuleLoadCode::InvalidState, AttachStage,
                       "Project manifest {} cannot be attached after modules were started or "
                       "leased");
@@ -628,6 +626,94 @@ bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& 
 
     attached_ = Move(made.Value());
     return true;
+}
+
+Result<usize> ModuleLoader::TryExcludeModules(Span<const StringView> names) noexcept {
+    using Out = Result<usize>;
+    if (!OnLoaderThread()) {
+        return Out::Failure(ErrorCode::WrongThread);
+    }
+
+    if (WasUsed()) {
+        return Out::Failure(ErrorCode::Busy);
+    }
+
+    const auto listed = [names](StringView name) noexcept {
+        for (const StringView candidate : names) {
+            if (candidate == name) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    // 바꾸기 전에 모두 검사한다. 붙인 행은 테이블 끝에 있다(AttachedModuleCount의 계약).
+    const usize attachedStart = records_.Size() - AttachedModuleCount();
+    usize excluded = 0;
+    for (usize index = 0; index < records_.Size(); ++index) {
+        const Record& record = records_[index];
+        if (listed(record.row->name)) {
+            if (index >= attachedStart) {
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            ++excluded;
+            continue;
+        }
+
+        for (usize offset = 0; offset < record.dependencyCount; ++offset) {
+            const usize dependency = dependencies_[record.dependencyStart + offset];
+            if (listed(records_[dependency].row->name)) {
+                return Out::Failure(ErrorCode::DependencyFailed);
+            }
+        }
+    }
+
+    if (excluded == 0) {
+        return Out::Success(0);
+    }
+
+    const usize kept = records_.Size() - excluded;
+    if (kept == 0) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<ModuleTableRow> rows(*allocator_);
+    Array<const ModuleEntry*> entries(*allocator_);
+    if (auto reserved = rows.TryReserve(kept); !reserved) {
+        return Out::Failure(reserved.Error());
+    }
+
+    if (auto reserved = entries.TryReserve(kept); !reserved) {
+        return Out::Failure(reserved.Error());
+    }
+
+    for (const Record& record : records_) {
+        if (listed(record.row->name)) {
+            continue;
+        }
+
+        if (!rows.TryPushBack(*record.row) || !entries.TryPushBack(record.entry)) {
+            platform::Fatal("ModuleLoader reserved row push failed");
+        }
+    }
+
+    // 기록은 combinedRows_의 행을 가리킬 수 있으므로 먼저 비운다. 남은 행은 이미 검사를 통과한
+    // 테이블의 부분이고 배열도 넉넉하므로 아래 Initialize는 실패하지 않는다.
+    records_.Clear();
+    dependencies_.Clear();
+    combinedRows_ = Move(rows);
+    combinedEntries_ = Move(entries);
+    if (!Initialize(
+            ModuleTable(combinedRows_.Data(), combinedRows_.Size()),
+            Span<const ModuleEntry* const>(combinedEntries_.Data(), combinedEntries_.Size()))) {
+        platform::Fatal("ModuleLoader could not rebuild its module table without the excluded "
+                        "modules");
+    }
+
+    excluded_ = true;
+    return Out::Success(excluded);
 }
 
 usize ModuleLoader::AttachedModuleCount() const noexcept {
@@ -794,6 +880,22 @@ ModuleLoader::~ModuleLoader() noexcept {
     // 붙인 프로젝트 라이브러리가 엔진 라이브러리에 의존하므로 먼저 닫는다.
     attached_.Reset();
     manifest_.Reset();
+}
+
+bool ModuleLoader::WasUsed() const noexcept {
+    if (nextPhase_ != LoadingPhase::EarliestPossible || loadDepth_ != 0 || shutdownInProgress_ ||
+        processShutdown_ || engineUsers_ != 0) {
+        return true;
+    }
+
+    for (const Record& record : records_) {
+        if (record.state != ModuleState::NotLoaded || record.startOrder != 0 ||
+            AtomicLoad<MemoryOrder::Acquire>(&record.leases) != 0) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool ModuleLoader::OnLoaderThread() const noexcept {
@@ -1081,6 +1183,25 @@ usize ModuleLoader::CountPhaseStarts(LoadingPhase phase) const noexcept {
     }
 
     return count;
+}
+
+Result<void> ModuleLoader::AppendPhaseModules(LoadingPhase phase,
+                                              Array<StringView>& out) const noexcept {
+    if (phase == LoadingPhase::None) {
+        return Result<void>::Success();
+    }
+
+    for (const Record& record : records_) {
+        if (record.row->phase != phase || record.row->onRequest) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(StringView(record.row->name)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool ModuleLoader::RunPhase(LoadingPhase phase, ModuleLoadReport& report) noexcept {

@@ -94,7 +94,7 @@ public static class MetadataRunner
         }
 
         string tag = Guid.NewGuid().ToString("N");
-        string stage = Path.Combine(context.OutputDirectory, ".metadata-stage", tag);
+        string stage = Path.Combine(context.OutputDirectory, FileHashCache.MetadataStage, tag);
         string StageRoot(string module) => Path.Combine(stage, module);
         string StageDescriptor(string module) => Path.Combine(stage, module + MetadataModule.DescriptorSuffix);
         string StageBindingSchema(string module) => Path.Combine(stage, module + MetadataModule.BindingSchemaSuffix);

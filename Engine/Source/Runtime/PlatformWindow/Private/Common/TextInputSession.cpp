@@ -6,11 +6,13 @@
 namespace rocks::platform {
 
 TextInputClient* TextInputSession::Active() const noexcept {
+    LockGuard guard(mutex_);
     return active_;
 }
 
 bool TextInputSession::AcceptsInputMethod() const noexcept {
-    return active_ && active_->AllowsInputMethod();
+    LockGuard guard(mutex_);
+    return accepts_;
 }
 
 bool TextInputSession::IsComposing() const noexcept {
@@ -18,40 +20,60 @@ bool TextInputSession::IsComposing() const noexcept {
 }
 
 usize TextInputSession::PendingCount() const noexcept {
+    LockGuard guard(mutex_);
     return count_ - head_;
 }
 
 void TextInputSession::Activate(TextInputClient& client) noexcept {
-    Clear();
+    const bool accepts = client.AllowsInputMethod();
     composing_ = false;
     offset_ = 0;
-    active_ = &client;
     ++activations_;
+    LockGuard guard(mutex_);
+    Clear();
+    active_ = &client;
+    accepts_ = accepts;
+}
+
+void TextInputSession::UpdateInputMethodAllowed() noexcept {
+    const TextInputClient* client = Active();
+    const bool accepts = client != nullptr && client->AllowsInputMethod();
+    LockGuard guard(mutex_);
+    accepts_ = accepts;
 }
 
 bool TextInputSession::Deactivate(TextInputClient& client) noexcept {
-    if (active_ != &client) {
-        return false;
+    uint32 last = 0;
+    {
+        LockGuard guard(mutex_);
+        if (active_ != &client) {
+            return false;
+        }
+
+        last = nextSerial_ - 1;
     }
 
     // 확정의 처리기가 초점을 옮겨 이 세션을 끄거나 다시 켤 수 있다.
     const uint32 activation = activations_;
-    (void)Process(nextSerial_ - 1);
+    (void)Process(last);
     if (composing_ && activations_ == activation) {
         composing_ = false;
         client.EndComposition();
     }
 
+    LockGuard guard(mutex_);
     if (active_ == nullptr || activations_ != activation) {
         return false;
     }
 
     active_ = nullptr;
+    accepts_ = false;
     Clear();
     return true;
 }
 
 bool TextInputSession::Cancel(TextInputClient& client) noexcept {
+    LockGuard guard(mutex_);
     if (active_ != &client) {
         return false;
     }
@@ -109,26 +131,39 @@ void TextInputSession::Clear() noexcept {
     textUsed_ = 0;
 }
 
-TextInputRecordResult TextInputSession::Record(TextInputRecordKind kind, Span<const char16_t> text,
-                                               uint32 cursor) noexcept {
-    if (!AcceptsInputMethod()) {
+TextInputRecordResult TextInputSession::Overflow() noexcept {
+    Clear();
+    return {Append(TextInputRecordKind::End, {}, 0), true};
+}
+
+TextInputRecordResult TextInputSession::AppendOrOverflow(TextInputRecordKind kind,
+                                                         Span<const char16_t> text,
+                                                         uint32 cursor) noexcept {
+    if (!accepts_) {
         return {};
     }
 
     if (!Fits(text.Size())) {
         DropCompositions();
         if (!Fits(text.Size())) {
-            return RecordOverflow();
+            return Overflow();
         }
     }
 
     return {Append(kind, text, cursor), false};
 }
 
+TextInputRecordResult TextInputSession::Record(TextInputRecordKind kind, Span<const char16_t> text,
+                                               uint32 cursor) noexcept {
+    LockGuard guard(mutex_);
+    return AppendOrOverflow(kind, text, cursor);
+}
+
 TextInputRecordResult TextInputSession::RecordEdit(TextInputRecordKind kind, uint32 begin,
                                                    uint32 length,
                                                    Span<const char16_t> text) noexcept {
-    auto result = Record(kind, text, 0);
+    LockGuard guard(mutex_);
+    auto result = AppendOrOverflow(kind, text, 0);
     if (result.serial && !result.overflowed) {
         entries_[count_ - 1].rangeBegin = begin;
         entries_[count_ - 1].rangeLength = length;
@@ -138,47 +173,59 @@ TextInputRecordResult TextInputSession::RecordEdit(TextInputRecordKind kind, uin
 }
 
 TextInputRecordResult TextInputSession::RecordOverflow() noexcept {
-    if (!AcceptsInputMethod()) {
-        return {};
-    }
-
-    Clear();
-    return {Append(TextInputRecordKind::End, {}, 0), true};
+    LockGuard guard(mutex_);
+    return accepts_ ? Overflow() : TextInputRecordResult{};
 }
 
 bool TextInputSession::Process(uint32 serial) noexcept {
     bool applied = false;
-    while (active_ && head_ < count_ &&
-           input::IsTextInputRecordAtOrBefore(entries_[head_].serial, serial)) {
-        const Entry entry = entries_[head_++];
-        Apply(entry);
-        applied = true;
-    }
+    while (true) {
+        TextInputClient* client = nullptr;
+        Entry entry{};
+        // 처리기가 기록을 지우거나 더할 수 있으므로 글자까지 복사해 꺼낸다.
+        char16_t text[MaxTextInputCodeUnits];
+        {
+            LockGuard guard(mutex_);
+            if (active_ == nullptr || head_ == count_ ||
+                !input::IsTextInputRecordAtOrBefore(entries_[head_].serial, serial)) {
+                break;
+            }
 
-    if (head_ == count_) {
-        Clear();
+            client = active_;
+            entry = entries_[head_++];
+            for (uint32 unit = 0; unit < entry.length; ++unit) {
+                text[unit] = text_[entry.offset + unit];
+            }
+
+            if (head_ == count_) {
+                Clear();
+            }
+        }
+
+        Apply(*client, entry, {text, entry.length});
+        applied = true;
     }
 
     return applied;
 }
 
-void TextInputSession::BeginIfNeeded() noexcept {
+void TextInputSession::BeginIfNeeded(TextInputClient& client) noexcept {
     if (composing_) {
         return;
     }
 
     uint32 begin = 0;
     uint32 length = 0;
-    active_->GetSelection(begin, length);
+    client.GetSelection(begin, length);
     compositionBegin_ = begin;
     compositionLength_ = length;
     composing_ = true;
-    active_->BeginComposition();
+    client.BeginComposition();
 }
 
-uint32 TextInputSession::Shift(uint32 position) const noexcept {
+uint32 TextInputSession::Shift(const TextInputClient& client, uint32 position) const noexcept {
     const int64 shifted = static_cast<int64>(position) + offset_;
-    const int64 length = static_cast<int64>(active_->GetTextLength());
+    const int64 length = static_cast<int64>(client.GetTextLength());
     return static_cast<uint32>(shifted < 0 ? 0 : (shifted > length ? length : shifted));
 }
 
@@ -188,8 +235,8 @@ inline constexpr LogCategory LogTextInputSession{"Platform.TextInput"};
 
 } // namespace
 
-void TextInputSession::Apply(const Entry& entry) noexcept {
-    TextInputClient& client = *active_;
+void TextInputSession::Apply(TextInputClient& client, const Entry& entry,
+                             Span<const char16_t> text) noexcept {
     // 진단(Trace — 호출마다라 Debug보다 아래): 문맥에 적용하는 기록이다(종류 번호는
     // TextInputRecordKind 순서).
     Log::Trace(LogTextInputSession,
@@ -197,7 +244,6 @@ void TextInputSession::Apply(const Entry& entry) noexcept {
                "{Shift}",
                static_cast<uint32>(entry.kind), entry.rangeBegin, entry.rangeLength, entry.length,
                offset_);
-    const Span<const char16_t> text(text_ + entry.offset, entry.length);
     switch (entry.kind) {
     case TextInputRecordKind::Composition:
         if (!composing_ && entry.length == 0) {
@@ -205,7 +251,7 @@ void TextInputSession::Apply(const Entry& entry) noexcept {
             break;
         }
 
-        BeginIfNeeded();
+        BeginIfNeeded(client);
         client.SetText(compositionBegin_, compositionLength_, text);
         compositionLength_ = entry.length;
         client.UpdateCompositionRange(compositionBegin_, compositionLength_);
@@ -213,7 +259,7 @@ void TextInputSession::Apply(const Entry& entry) noexcept {
             compositionBegin_ + (entry.cursor < entry.length ? entry.cursor : entry.length), 0);
         break;
     case TextInputRecordKind::Commit:
-        BeginIfNeeded();
+        BeginIfNeeded(client);
         client.SetText(compositionBegin_, compositionLength_, text);
         client.SetSelection(compositionBegin_ + entry.length, 0);
         composing_ = false;
@@ -239,11 +285,11 @@ void TextInputSession::Apply(const Entry& entry) noexcept {
         break;
     }
     case TextInputRecordKind::CompositionBegin:
-        BeginIfNeeded();
+        BeginIfNeeded(client);
         break;
     case TextInputRecordKind::TextReplace: {
-        const uint32 begin = Shift(entry.rangeBegin);
-        const uint32 end = Shift(entry.rangeBegin + entry.rangeLength);
+        const uint32 begin = Shift(client, entry.rangeBegin);
+        const uint32 end = Shift(client, entry.rangeBegin + entry.rangeLength);
         if (composing_) {
             client.SetText(begin, end - begin, text);
         } else {
@@ -255,10 +301,11 @@ void TextInputSession::Apply(const Entry& entry) noexcept {
         break;
     }
     case TextInputRecordKind::CompositionRange: {
-        BeginIfNeeded();
+        BeginIfNeeded(client);
         // 세션도 범위를 따라간다 — 넘침 '끝'이 이 범위를 지운다.
-        compositionBegin_ = Shift(entry.rangeBegin);
-        compositionLength_ = Shift(entry.rangeBegin + entry.rangeLength) - compositionBegin_;
+        compositionBegin_ = Shift(client, entry.rangeBegin);
+        compositionLength_ =
+            Shift(client, entry.rangeBegin + entry.rangeLength) - compositionBegin_;
         client.UpdateCompositionRange(compositionBegin_, compositionLength_);
         break;
     }
@@ -269,8 +316,8 @@ void TextInputSession::Apply(const Entry& entry) noexcept {
         }
         break;
     case TextInputRecordKind::Selection: {
-        const uint32 begin = Shift(entry.rangeBegin);
-        client.SetSelection(begin, Shift(entry.rangeBegin + entry.rangeLength) - begin);
+        const uint32 begin = Shift(client, entry.rangeBegin);
+        client.SetSelection(begin, Shift(client, entry.rangeBegin + entry.rangeLength) - begin);
         break;
     }
     }

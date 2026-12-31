@@ -260,7 +260,7 @@ const NavMesh::State* NavCrowdManager::CurrentState() const noexcept {
         return nullptr;
     }
 
-    return NavMeshInternal::StateOf(owner_.AgentNavMesh(0));
+    return NavMeshInternal::StateOf(owner_.AgentNavMesh(AgentIndex()));
 }
 
 dtCrowd* NavCrowdManager::UsableCrowd() const noexcept {
@@ -887,7 +887,7 @@ void NavCrowdManager::UpdateAgentPaths(dtCrowd& crowd) noexcept {
     // 시뮬레이션 agent마다 막 시작한 smart link를 알리고(UE 차례 — 6.11절 ND50) 현재 다각형 바뀜을
     // 알린다(UE UpdateAgentPaths).
     const dtCrowdAgentAnimation* anims = crowd.getAgentAnims();
-    const NavMesh& navMesh = owner_.AgentNavMesh(0);
+    const NavMesh& navMesh = owner_.AgentNavMesh(AgentIndex());
     for (Record& record : records_) {
         if (record.agent == nullptr || record.index == NavCrowdNoIndex || !record.simulated) {
             continue;
@@ -1129,7 +1129,7 @@ NavCrowdManager::Record* NavCrowdManager::RequestTarget(NavCrowdAgentId id, cons
 }
 
 bool NavCrowdManager::ResolveCosts(const NavQueryFilter* filter, NavFilterCosts& out) noexcept {
-    NavMesh::State* state = NavMeshInternal::MutableStateOf(owner_.AgentNavMesh(0));
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(owner_.AgentNavMesh(AgentIndex()));
     if (filter == nullptr) {
         out = state->filter.Costs();
         return true;
@@ -1249,8 +1249,8 @@ bool NavCrowdManager::SetAgentMovePath(NavCrowdAgentId id, const NavPath& path, 
 
     Vec3d target = sectionEndLocation;
     if (static_cast<usize>(sectionEnd) + 1 < corridorCount) {
-        Result<Vec3d> center =
-            owner_.AgentNavMesh(0).PolyCenter(path.corridor[static_cast<usize>(sectionEnd)]);
+        Result<Vec3d> center = owner_.AgentNavMesh(AgentIndex())
+                                   .PolyCenter(path.corridor[static_cast<usize>(sectionEnd)]);
         if (!center) {
             return false;
         }
@@ -1291,7 +1291,8 @@ bool NavCrowdManager::SetAgentMoveTarget(NavCrowdAgentId id, const Vec3d& target
     }
 
     // UE 차례: 투영 결과와 상관없이 filter·상태를 바꾸고, 투영이 실패하면 목표 요청만 거짓이다.
-    Result<NavLocation> projected = owner_.AgentNavMesh(0).ProjectPoint(target, {}, filter);
+    Result<NavLocation> projected =
+        owner_.AgentNavMesh(AgentIndex()).ProjectPoint(target, {}, filter);
     if (!ApplyAgentFilter(*crowd, *record, filter)) {
         return false;
     }
@@ -1425,7 +1426,7 @@ uint32 NavCrowdManager::AgentCount() const noexcept {
 }
 
 uint32 NavCrowdManager::AgentIndex() const noexcept {
-    return 0;
+    return static_cast<uint32>(owner_.CrowdAgent());
 }
 
 bool NavCrowdManager::IsRebuildPending() const noexcept {
@@ -1448,7 +1449,7 @@ uint64 NavCrowdManager::BuildSerial() const noexcept {
         return 0;
     }
 
-    return owner_.AgentNavMesh(0).BuildSerial();
+    return owner_.AgentNavMesh(AgentIndex()).BuildSerial();
 }
 
 bool NavCrowdManager::AvoidanceConfig(uint32 index, NavCrowdAvoidanceConfig& out) const noexcept {

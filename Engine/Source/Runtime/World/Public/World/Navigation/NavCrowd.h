@@ -13,7 +13,7 @@ struct NavQueryFilter;
 
 // 군중 회피·경로 따라가기 계산 접점이다(Docs/Design/Navigation 7.3절 — UE UCrowdManager). World
 // 모듈은 이 추상 클래스만 알고 구현은 Navigation 모듈이다. NavigationSystem::Crowd()로 얻는다(crowd
-// 설정이 꺼졌으면 null). crowd는 기본 agent(설정 agent 0)의 navmesh 하나를 쓴다(ND37).
+// 설정이 꺼졌으면 null). crowd는 맵의 기본 agent(없으면 켜진 첫 agent)의 navmesh 하나를 쓴다(ND37).
 //
 // 호출 시점(ND45): 이동 요청·Pause·Resume·매개변수 갱신은 바로 반영하고 성공 여부를 돌려준다(crowd
 // Tick 안 알림에서 불러도 된다). 등록은 Tick 안이면 Tick 끝에 crowd에 넣는다. 해제는 늘 바로 접점을

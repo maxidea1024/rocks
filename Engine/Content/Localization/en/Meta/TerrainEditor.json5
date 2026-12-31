@@ -212,6 +212,10 @@
       "source": "If set, copies and pastes the heights and every paint layer, otherwise only the heights.",
       "context": "rocks::TerrainRegionToolValues::copiesAllLayers Help"
     },
+    "571c565f-7204-9c50-1544-dc5d40efcb95": {
+      "source": "The brush class that the next click on the terrain places.",
+      "context": "rocks::TerrainToolSettings::scriptBrush Help"
+    },
     "5999176f-10f6-cd4e-e36e-4f85b651c5ae": {
       "source": "The scale of the new terrain. This is the distance between each vertex on the terrain, defaulting to 100 units.",
       "context": "rocks::TerrainToolSettings::scale Help"
@@ -227,6 +231,10 @@
     "6346789b-27ff-a8fb-1127-929fad38434f": {
       "source": "Paste Mode",
       "context": "rocks::TerrainRegionToolValues::pasteMode DisplayName"
+    },
+    "68486347-b8e4-fb94-f102-38765138985b": {
+      "source": "Script Brush",
+      "context": "rocks::TerrainToolSettings::scriptBrush DisplayName"
     },
     "69c1676c-a6ce-2be5-6d1c-99f0cf621f61": {
       "source": "Whether layers that are not painted anywhere on the terrain are listed.",

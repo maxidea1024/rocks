@@ -284,6 +284,10 @@
       "source": "Base Percent Vertices Scale",
       "context": "rocks::MeshLodGroup::basePercentVerticesScale DisplayName"
     },
+    "974b5dfd-5945-2474-0c61-2dd3d5e1f709": {
+      "source": "Control Rig Debug Nodes",
+      "context": "rocks::TargetProfile::controlRigDebugNodes DisplayName"
+    },
     "9cd12687-28e4-aea0-9bdd-37f3076a044d": {
       "source": "Optional Max Lod Size",
       "context": "rocks::TextureLodGroup::optionalMaxLodSize DisplayName"

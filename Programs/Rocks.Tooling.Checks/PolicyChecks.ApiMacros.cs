@@ -40,6 +40,7 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/Crypto/Private/SegmentStreamInternal.h",
         "Core/Source/Runtime/Launch/Private/AutoLoadChoice.h",
         "Core/Source/Runtime/Launch/Private/BuildIdentity.h",
+        "Core/Source/Runtime/Launch/Private/PluginExclusion.h",
         "Core/Source/Runtime/Launch/Private/TerminationRequest.h",
         "Core/Source/Runtime/ModuleLoader/Private/ModuleManifest.h",
         "Core/Source/Runtime/PlatformBase/Private/Common/CrashReportingInternal.h",

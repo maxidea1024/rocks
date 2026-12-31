@@ -203,8 +203,12 @@ Result<void> AssetService::AddOpenOutput(ImportRun& run, StringView key, AssetId
         return Result<void>::Failure(opened.Error());
     }
 
+    if (auto allowed = run.AllowLostReferences(id); !allowed) {
+        return FailImport<void>(failure, AssetDiagnosticCode::None, allowed.Error(), id);
+    }
+
     // 이미 있는 출력은 임포터를 부르기 전에 모두 본다(하나라도 저장할 수 없으면 쓰지 않는다).
-    if (auto writable = set_.CheckWritable(id, failure); !writable) {
+    if (auto writable = set_.CheckWritable(id, failure, run.lostReferences.View()); !writable) {
         return writable;
     }
 

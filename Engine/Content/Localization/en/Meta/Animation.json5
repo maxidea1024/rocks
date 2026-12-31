@@ -56,9 +56,17 @@
       "source": "Animation Blend Analysis Yaw",
       "context": "rocks::AnimationBlendAnalysisYaw DisplayName"
     },
+    "0827fecd-e230-4cc0-ed51-faec1ec8b9d7": {
+      "source": "Clip Attribute Track",
+      "context": "rocks::ClipAttributeTrack DisplayName"
+    },
     "090b427e-b9bb-ad91-54f3-6247b0cb057f": {
       "source": "Bones",
       "context": "rocks::BoneBlendProfile::bones DisplayName"
+    },
+    "0a77b006-e1e3-ebc5-b4ac-2c6e426ac061": {
+      "source": "Override",
+      "context": "rocks::AnimationAttributeBlendMode::Override DisplayName"
     },
     "0adb612a-02d2-acda-9cc8-41857c5462ae": {
       "source": "Track",
@@ -140,6 +148,10 @@
       "source": "LOD",
       "context": "rocks::ClipEventFilterType::Lod DisplayName"
     },
+    "14c3592b-cbc2-f94a-e724-f8bcf9c6f970": {
+      "source": "Events",
+      "context": "Category Events"
+    },
     "153b363b-8e06-b870-7721-360b505be264": {
       "source": "Enable Auto Blend Out",
       "context": "rocks::AnimationComposition::autoBlendOut DisplayName"
@@ -175,6 +187,10 @@
     "18db16c2-35eb-6b21-0cd4-5cf2ac091a5d": {
       "source": "Preview Mesh",
       "context": "rocks::AnimationBlend::previewMesh DisplayName"
+    },
+    "1a29a242-3e13-83ab-ec5e-d622ee5ea3d2": {
+      "source": "Animation Attribute Type",
+      "context": "rocks::AnimationAttributeType DisplayName"
     },
     "1a60634d-6ee4-e2ee-bf15-d4f3f2f0a4ca": {
       "source": "Animation Clip",
@@ -219,6 +235,10 @@
     "229971e8-926a-c138-5dc1-484397b398e4": {
       "source": "Additive Settings",
       "context": "rocks::AdditiveSettings DisplayName"
+    },
+    "22d2f1da-d1c8-b038-0f98-41b066370349": {
+      "source": "Preview Mesh",
+      "context": "rocks::AnimationComposition::previewMesh DisplayName"
     },
     "23f43cd1-c766-a1e4-4352-d5261eefe41d": {
       "source": "Time",
@@ -304,6 +324,10 @@
       "source": "Ref Frame Index",
       "context": "rocks::AdditiveSettings::basePoseFrame DisplayName"
     },
+    "2fce063e-6c26-4d8a-e331-1f8f5a7242a9": {
+      "source": "Attributes",
+      "context": "rocks::ClipPlaybackData::attributes DisplayName"
+    },
     "31268f1f-e4c4-01bb-f2a9-3740f296fde0": {
       "source": "Export Name",
       "context": "rocks::BoneInfo::exportName DisplayName"
@@ -335,6 +359,10 @@
     "352f3c15-f155-6bf0-2af1-65d62f253492": {
       "source": "Named Reference Pose",
       "context": "rocks::NamedReferencePose DisplayName"
+    },
+    "36f0fa7e-0d57-8fca-f0c1-50ea284a2a06": {
+      "source": "Text",
+      "context": "rocks::AnimationAttributeType::Text DisplayName"
     },
     "3771f3b8-6922-bfde-d9a3-8cf2e8a7dea3": {
       "source": "Root Motion",
@@ -424,6 +452,10 @@
       "source": "Animation Composition Section",
       "context": "rocks::AnimationCompositionSection DisplayName"
     },
+    "4436713d-0065-137a-17f8-713872f274dd": {
+      "source": "Immediate Parent",
+      "context": "rocks::AnimationAttributeLookup::ImmediateParent DisplayName"
+    },
     "4447279a-3450-5e40-fc1d-dab9fd511773": {
       "source": "Blend Option",
       "context": "rocks::AnimationCompositionBlend::easing DisplayName"
@@ -439,6 +471,10 @@
     "452030bf-990e-8ecb-45d6-05f662573901": {
       "source": "Everything",
       "context": "rocks::RootMotionMode::Everything DisplayName"
+    },
+    "45314dca-5415-5ffc-0736-081ef1c8bede": {
+      "source": "Numbers",
+      "context": "rocks::ClipAttributeTrack::numbers DisplayName"
     },
     "45bc2cc1-1268-612d-8203-8adecb1f85e9": {
       "source": "Exponential Out",
@@ -507,6 +543,10 @@
     "4f333084-aac7-a0d5-82ae-0293b5149ccd": {
       "source": "Delta Orientation",
       "context": "rocks::AnimationBlendAnalysisFunction::DeltaOrientation DisplayName"
+    },
+    "505a7958-5b59-430f-4784-e38a9f05b5ea": {
+      "source": "Bone",
+      "context": "rocks::ClipAttributeTrack::bone DisplayName"
     },
     "50d0acf1-ce36-9242-f0d5-910781850e71": {
       "source": "Selected animation frame",
@@ -616,6 +656,10 @@
       "source": "Trigger on Follower",
       "context": "rocks::ClipEvent::triggerOnFollower DisplayName"
     },
+    "632f3d45-13a9-7864-304e-2fd6e242c873": {
+      "source": "Transform",
+      "context": "rocks::AnimationAttributeType::Transform DisplayName"
+    },
     "63aa9e00-0254-b884-521f-43553876ccf6": {
       "source": "Animation Blend",
       "context": "rocks::AnimationBlend DisplayName"
@@ -635,6 +679,10 @@
     "66170a49-9fc9-2b2d-6ec8-37f835059572": {
       "source": "Animation Blend Analysis",
       "context": "rocks::AnimationBlendAnalysis DisplayName"
+    },
+    "66703703-efc8-a0d8-d471-54b0c878b02a": {
+      "source": "Vector",
+      "context": "rocks::AnimationAttributeType::Vector DisplayName"
     },
     "6739760b-46c6-21d1-a3a0-4dcd677cfdda": {
       "source": "Averaged",
@@ -695,6 +743,10 @@
     "71cb9e7f-24d2-8bbe-ac73-e360007f01c5": {
       "source": "Blend Option",
       "context": "Category Blend Option"
+    },
+    "743ec5f1-a222-8359-0cc6-d4f957e2adf5": {
+      "source": "Blend",
+      "context": "rocks::AnimationAttributeBlendMode::Blend DisplayName"
     },
     "75434a02-3bfd-9512-102e-b8ac0bb8cd64": {
       "source": "Aim Direction",
@@ -771,6 +823,10 @@
     "826434e5-a53f-5cca-cfd4-624664e62969": {
       "source": "Base Pose Animation",
       "context": "rocks::AdditiveSettings::basePoseClip DisplayName"
+    },
+    "82e32d1d-6e02-ce56-2305-e224c08ad867": {
+      "source": "Integers",
+      "context": "rocks::ClipAttributeTrack::integers DisplayName"
     },
     "8368d770-837e-7245-2621-387a92b9056f": {
       "source": "Additive",
@@ -864,6 +920,10 @@
       "source": "Max Speed",
       "context": "rocks::AnimationBlendAxis::maxSpeed DisplayName"
     },
+    "921a1704-cfa3-db51-9f84-14cf0d52f571": {
+      "source": "Quaternion",
+      "context": "rocks::AnimationAttributeType::Quaternion DisplayName"
+    },
     "925cbb70-bf0c-3e74-0e21-30d6b993734d": {
       "source": "Name",
       "context": "rocks::AnimationCompositionSection::name DisplayName"
@@ -904,13 +964,25 @@
       "source": "Parent Index",
       "context": "rocks::BoneInfo::parentIndex DisplayName"
     },
+    "99e540a1-6e09-c8c8-50aa-721f8ec9dab3": {
+      "source": "Attributes",
+      "context": "rocks::ClipSourceData::attributes DisplayName"
+    },
     "9a607817-947e-a716-a638-68abc09754bd": {
       "source": "Circular InOut",
       "context": "rocks::BlendEasing::CircularInOut DisplayName"
     },
+    "9aa479b8-8cae-da29-3207-12d01b1c3607": {
+      "source": "Parent Hierarchy",
+      "context": "rocks::AnimationAttributeLookup::ParentHierarchy DisplayName"
+    },
     "9aad933f-beb9-8a94-d3f6-6dac7af38d05": {
       "source": "Bone Right Axis",
       "context": "rocks::AnimationBlendAnalysis::boneRight DisplayName"
+    },
+    "9b660eac-bff0-97bd-8a30-f8882c4d2364": {
+      "source": "Animation Attribute Lookup",
+      "context": "rocks::AnimationAttributeLookup DisplayName"
     },
     "9bb1e187-c203-3db9-9eeb-9b258d2212dd": {
       "source": "Damping Ratio",
@@ -923,6 +995,10 @@
     "9c9eb5f5-48e7-82ed-b4b2-d9800057d607": {
       "source": "Animation Composition Handle",
       "context": "rocks::AnimationCompositionHandle DisplayName"
+    },
+    "9d1ee1d5-af6d-0db3-72cd-10890c0e9361": {
+      "source": "Bone Only",
+      "context": "rocks::AnimationAttributeLookup::BoneOnly DisplayName"
     },
     "9d39295e-451e-d8ab-ac1c-bbde1047cb84": {
       "source": "Sync Slot",
@@ -1003,6 +1079,10 @@
     "aa67f24e-4151-2925-1d3d-2364719c7b41": {
       "source": "Bone Hierarchy",
       "context": "rocks::BoneHierarchy DisplayName"
+    },
+    "aae5b7f1-6910-8303-6717-094712ca4f88": {
+      "source": "Type",
+      "context": "rocks::ClipAttributeTrack::type DisplayName"
     },
     "aaf05c3c-ec8a-203e-9cba-17e78fef9ca5": {
       "source": "Mesh Space",
@@ -1164,6 +1244,10 @@
       "source": "Clip Start Time",
       "context": "rocks::AnimationCompositionSegment::clipStartTime DisplayName"
     },
+    "c8206859-f907-7c90-0b31-2abcfdd1c4b4": {
+      "source": "Animation Attribute Blend Mode",
+      "context": "rocks::AnimationAttributeBlendMode DisplayName"
+    },
     "c829f63b-3b5b-4969-682b-782e721b900f": {
       "source": "Position",
       "context": "rocks::AnimationBlendAnalysisFunction::Position DisplayName"
@@ -1191,6 +1275,10 @@
     "ce27d41b-1e99-3b85-6388-b4f8bf4f4f6e": {
       "source": "Name",
       "context": "rocks::VirtualBone::name DisplayName"
+    },
+    "cfd5ca7a-2c4e-ce52-b812-be6dd9c3833d": {
+      "source": "Name",
+      "context": "rocks::ClipAttributeTrack::name DisplayName"
     },
     "d0469b57-a11e-5ac9-cd90-e197ccab0696": {
       "source": "Linear",
@@ -1251,6 +1339,10 @@
     "dc171057-72e3-6b71-f5b2-f602c0c739c7": {
       "source": "Circular Out",
       "context": "rocks::BlendEasing::CircularOut DisplayName"
+    },
+    "dc638207-c34e-bced-ae94-3f40c9291ed6": {
+      "source": "Times",
+      "context": "rocks::ClipAttributeTrack::times DisplayName"
     },
     "dce2d4eb-3714-4dd6-f264-c4a2627659e2": {
       "source": "None",
@@ -1364,9 +1456,17 @@
       "source": "Bone Translation Retarget",
       "context": "rocks::BoneTranslationRetarget DisplayName"
     },
+    "ef5467d3-8e93-983d-862b-d9594a35f4cf": {
+      "source": "Float",
+      "context": "rocks::AnimationAttributeType::Float DisplayName"
+    },
     "efa92f57-24b6-559d-a27a-678be7f93f92": {
       "source": "Weight Speed",
       "context": "rocks::AnimationBlend::weightSpeed DisplayName"
+    },
+    "f0083f42-c025-f994-25a0-d5cca4da4db9": {
+      "source": "Int",
+      "context": "rocks::AnimationAttributeType::Int DisplayName"
     },
     "f017f3e2-01c5-8b0b-364f-0d03acaf5e85": {
       "source": "Clip Sync Marker",
@@ -1447,6 +1547,10 @@
     "fb7dea52-03b0-42f4-6426-6ff66965625b": {
       "source": "None",
       "context": "rocks::AnimationBlendDiagonal::None DisplayName"
+    },
+    "fbce5372-a781-33db-3fb8-bffc35073852": {
+      "source": "Texts",
+      "context": "rocks::ClipAttributeTrack::texts DisplayName"
     },
     "fbf0ed16-7b4a-4b75-dcf9-f346db02be55": {
       "source": "Relative Scale",

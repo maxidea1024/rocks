@@ -171,6 +171,12 @@ public:
         return openResult_;
     }
 
+    // 마지막으로 열 때 등록되지 않아 뺀 타입의 번호다(TypeId 정렬 — 어느 플러그인의 것인지
+    // PluginTypeOwners로 찾는다, Docs/Design/BuildTargets 3.15절). 레벨을 닫으면 빈다.
+    Span<const TypeId> SkippedTypes() const noexcept {
+        return skippedTypes_.View();
+    }
+
     // 편집 World의 타입 Registry다(설정의 types — 에셋 세션과 같은 Registry, 게임 모듈 타입 포함).
     // 설정에 없었으면 null이다. 이 세션보다 오래 산다.
     TypeRegistry* Types() const noexcept override {
@@ -283,6 +289,7 @@ private:
     UniquePtr<WorldDocument> document_;
     AssetId levelId_{};
     LevelOpenResult openResult_{};
+    Array<TypeId> skippedTypes_;
     Array<EditorLevelSessionListener*> listeners_;
     AutosaveService* autosave_ = nullptr;
     uint64 generation_ = 0;

@@ -15,9 +15,9 @@
 | `UnicodeBlockRanges` | `FUnicodeBlockRange` | TextLayout |
 | `FontDistanceFieldSettings` | `UFontFace` 거리장 필드 + `FFontFacePlatformRasterizationOverrides` | Font |
 | `PrebakedFontData` · `FontCharacter` | `UFont` Offline 필드 · `FFontCharacter` | Font |
-| `PrebakedFontImportOptions` | `FFontImportOptionsData` | Font(EditorOnly) |
+| `PrebakedFontImportOptions` | `FFontImportOptionsData` | Font(임포트 기록에 저장) |
 | `FontFaceImporter` · `FontCreateMode` | `UFontFileImportFactory` · `EBatchCreateFontAsset` | FontTools |
-| `PrebakedFontBuilder` | `UTrueTypeFontFactory` | FontTools |
+| `PrebakedFontImporter` | `UTrueTypeFontFactory` | FontTools |
 | `FontMeasure` · `ShapedGlyphSequence` · `TextShaper` · `FontCache` | `FSlateFontMeasure` · `FShapedGlyphSequence` · `FSlateTextShaper` · `FSlateFontCache` | TextLayout |
 | 거리장 geometry(실행 중에 만듦) | `FPreprocessedFontGeometry`(쿠킹) | TextLayout |
 | `ui.font.async_lazy_load` | `Slate.Font.AsyncLazyLoad` | CVar |
@@ -46,11 +46,13 @@
 | 파일 경로 face | 있음 | 없음(내장 UI 글꼴만 예외) | FD6 |
 | 미리 굽기 문자 키 | `uint16` | code point | FD7 |
 | 지연 원본 위치 | `.ufont` 별도 파일 | 지연 bulk entry(AssetSystem 결정 따름) | FD8 |
-| 미리 굽기 입력 | 시스템 글꼴 이름·GDI | FontFace·글꼴 파일·FreeType | FD11 |
+| 미리 굽기 입력 | 시스템 글꼴 이름·GDI | 글꼴 파일·FreeType | FD11·FD30 |
 | 미리 굽기 페이지 | Font 하위 Texture2D | 별도 Texture2D 패키지 | FD18 |
-| 미리 굽기 페이지 채널 | A 채널 마스크 | R 채널(`DistanceFieldFont` 규칙) | 5.2절 |
+| 미리 구운 글자의 폭 | 칸의 폭 | `advance`·`horizontalOffset`을 따로 | FD32 |
+| 미리 굽기 설정 저장 | Font | 임포트 기록 | FD31 |
+| 미리 굽기 거리장의 정규화 | 페이지마다 최소·최대 | 정한 반경(에셋에 적음) | FD34 |
 | 미리 굽기 옛 방식(`bEnableLegacyMode`) | GDI `TextOut`으로 그리는 선택 | 없음(FreeType만 쓴다) | 5.2절 |
-| 미리 굽기 문자 구간 | 문자열, 파일 와일드카드 | `FontCodePointRange` 배열, 파일 하나(결과 목록 저장) | 5.2절 |
+| 미리 굽기 문자 구간 | 문자열, 파일 와일드카드 | `FontCodePointRange` 배열, 문자 파일 여럿(임포트 원본) | 16.2절 |
 | sub-font culture | `;` 문자열 | `Array<Name>` | 4.3.1절 |
 | 하위 face마다 entry | 없음(entry 하나) | 선택 `entryPerSubFace` | 5.1절 |
 | 거리장 전처리 시점 | 편집기 | 쿠킹 처리기 | 4.4절 |
