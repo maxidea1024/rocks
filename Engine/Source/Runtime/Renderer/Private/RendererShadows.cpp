@@ -15,6 +15,24 @@
 // atlas 배치, 그림자 view마다 caster 판정과 묶음.
 namespace rocks::render {
 
+namespace renderer_shadows {
+
+// 지난 표의 맵을 가리키는 불투명 그림자 칸이다(셰이더 Lighting/AtmosphereOpaqueShadow.rsh의
+// source).
+shader::ShaderFloat4 PreviousShadowOf(const VirtualShadowPreviousMaps& previous) noexcept {
+    return shader::ShaderFloat4{ForwardLightVirtualShadowValue(previous.firstReadMap), 0.0f, 0.0f,
+                                1.0f};
+}
+
+// from에서 잰 점을 to에서 잰 점으로 바꾸려고 더하는 값(cm)이다. double로 뺀 뒤 float로 준다.
+shader::ShaderFloat4 OffsetCell(const Vec3d& from, const Vec3d& to) noexcept {
+    const Vec3d offset = from - to;
+    return shader::ShaderFloat4{static_cast<float>(offset.x), static_cast<float>(offset.y),
+                                static_cast<float>(offset.z), 0.0f};
+}
+
+} // namespace renderer_shadows
+
 namespace {
 
 // 선형 색의 휘도(Rec.709 계수 — 그림자 directional 고르기)다.
@@ -674,6 +692,11 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                                      volumetricCloud_.skyCaptureShadowFromOpaque &&
                                      cloudLight != nullptr && cloudLight == &lights.Desc(chosen);
     const ShadowViewSetup* captureShadowSetup = nullptr;
+    // 그 화면이 가상 그림자로 읽으면 단이 없다. capture는 지난 프레임의 표를 읽는다
+    // (Docs/Design/VirtualShadows 8.4절).
+    bool captureShadowChosen = false;
+    VirtualShadowPreviousMaps capturePrevious;
+    Vec3d captureViewCamera;
     // 대기의 불투명 그림자(53.6절 — UE bCastShadowsOnAtmosphere·r.SkyAtmosphere.
     // SampleLightShadowmap): 대기 광원 0·1 가운데 그림자 directional이고 castShadowsOnAtmosphere인
     // 광원은 view마다 같은 단(배치된 가장 먼 cascade)을 대기 적분이 읽는다.
@@ -834,21 +857,38 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             }
         }
 
-        if (captureShadowSetup == nullptr && captureFound != nullptr && !result.skyLightCapture &&
-            !result.reflectionCapture) {
-            captureShadowSetup = captureFound;
-        }
-
         result.volumetricCloudConstants.cloudOpaqueShadow =
             shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
         for (shader::ShaderFloat4& shadow : result.skyOpaqueShadow) {
             shadow = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
         }
 
+        result.volumetricCloudConstants.cloudOpaqueShadowLevelOffset = {};
+        result.volumetricCloudConstants.cloudOpaqueShadowMapOffset = {};
+        result.skyLutReadsPreviousShadow = false;
+        result.skyLutOpaqueShadowMapOffset = {};
+        for (shader::ShaderFloat4& shadow : result.skyLutOpaqueShadow) {
+            shadow = {};
+        }
+
         // 이 화면이 그 광원을 가상 그림자로 읽으면 단이 없다. 맵 번호를 적는다(음수 —
         // Docs/Design/VirtualShadows 8.4절).
         const uint32 virtualSun =
             hasDirectional ? virtualShadows_.LightOf(chosen, viewIndex) : NoVirtualShadow;
+        const VirtualShadowPreviousMaps previousSun =
+            virtualSun != NoVirtualShadow ? virtualShadows_.Maps()->Previous(virtualSun)
+                                          : VirtualShadowPreviousMaps{};
+        // 하늘빛 capture는 특정 화면의 것이 아니다. 묶음 0에서 그 그림자를 읽는 첫 화면의 것을
+        // 쓴다.
+        if (captureOpaqueShadow && !captureShadowChosen && result.shadowGroup == 0 &&
+            !result.skyLightCapture && !result.reflectionCapture &&
+            (virtualSun != NoVirtualShadow || captureFound != nullptr)) {
+            captureShadowChosen = true;
+            captureShadowSetup = captureFound;
+            capturePrevious = previousSun;
+            captureViewCamera = result.view.cameraLocation;
+        }
+
         if (virtualSun != NoVirtualShadow || farCascadeFound) {
             const ShadowDistanceFade fade = ComputeShadowDistanceFade(
                 ShadowedLight(lights.Desc(chosen), shadowSettings_, result), shadowSettings_);
@@ -866,6 +906,16 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
             if (result.skyAtmosphere && skyOpaqueShadow) {
                 result.skyOpaqueShadow[skyShadowLight] = shadow;
+                // 대기 LUT은 이 화면의 표보다 먼저 돈다. 둘째 화면부터는 앞 화면이 페이지를 새로
+                // 준 뒤이므로 지난 거친 페이지가 그대로일 때만 읽는다.
+                result.skyLutReadsPreviousShadow = virtualSun != NoVirtualShadow;
+                if (!previousSun.IsNone() &&
+                    (virtualShadows_.NumberOf(viewIndex) == 0 || previousSun.survivesFirstRun)) {
+                    result.skyLutOpaqueShadow[skyShadowLight] =
+                        renderer_shadows::PreviousShadowOf(previousSun);
+                    result.skyLutOpaqueShadowMapOffset = renderer_shadows::OffsetCell(
+                        result.view.cameraLocation, previousSun.camera);
+                }
             }
         }
     }
@@ -873,6 +923,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     // capture 구름 불투명 그림자 데이터(44.5f절 VC6d3): 고른 cascade를 capture 위치 기준으로 다시
     // 묶어(face view의 translated world가 capture 위치다) face 구름 상수가 그 첫 칸을 가리킨다.
     skyLight_.cloudOpaqueShadow = false;
+    // capture는 어느 화면의 표보다도 먼저 돈다.
+    skyLight_.cloudVirtualShadow = !capturePrevious.IsNone();
     if (captureShadowSetup != nullptr) {
         PackShadowViewData(*captureShadowSetup, *cloudLight, shadowSettings_,
                            skyLight_.desc.capturePosition, shadows_.atlas.size,
@@ -886,6 +938,17 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
 
         skyLight_.cloudOpaqueShadow = true;
+    } else if (skyLight_.cloudVirtualShadow) {
+        // face 구름의 표본 위치는 capture의 위치에서 잰다.
+        const Vec3d& origin = skyLight_.desc.capturePosition;
+        for (SkyCloudCaptureFace& face : skyLight_.cloudFaces) {
+            face.cloudConstants.cloudOpaqueShadow =
+                renderer_shadows::PreviousShadowOf(capturePrevious);
+            face.cloudConstants.cloudOpaqueShadowLevelOffset =
+                renderer_shadows::OffsetCell(origin, captureViewCamera);
+            face.cloudConstants.cloudOpaqueShadowMapOffset =
+                renderer_shadows::OffsetCell(origin, capturePrevious.camera);
+        }
     }
 
     if (overLimit != lastShadowOverLimit_ && overLimit > 0) {

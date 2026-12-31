@@ -421,4 +421,99 @@ TEST(RendererVirtualShadowsGpu_ChecksTheOrderAndReleasesIdleScenes) {
     CHECK(retired.Size() == released);
 }
 
+// 지난 프레임의 표는 바로 앞 프레임을 끝까지 그렸을 때만 있다(8.4절).
+TEST(RendererVirtualShadowsGpu_PreviousReadsNeedTheFrameBefore) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.opened);
+    REQUIRE(bench.Start());
+    LightGridPipelines scans;
+    REQUIRE(PrepareLightGridPipelines(bench.shaders.set, bench.cache, scans));
+    RendererVirtualShadowsGpu shadows(bench.graphs.allocator);
+    REQUIRE(shadows.Open(bench.shaders.set, bench.slots));
+    Array<RenderHandle> retired(bench.graphs.allocator);
+    ConstantBlock sceneConstants(bench.graphs.allocator,
+                                 shader::ShaderParameterLayoutOf<SceneConstants>(),
+                                 ConstantBlockLifetime::PerFrame);
+    enum class Work : uint8 {
+        Draw,
+        // 화면을 그리다 멈춘다.
+        Fail,
+    };
+    // 프레임 하나를 돌고, 그 앞쪽 pass가 읽을 표가 있었는지 준다.
+    bool hadPrevious = false;
+    const auto run = [&](uint64 number, Work work) noexcept {
+        // 맵 목록도 한 프레임 나아간다.
+        if (!bench.Frame()) {
+            return false;
+        }
+
+        RenderGraph graph(bench.graphs.Next());
+        SceneGpuFrame frame{bench.graphs.device,
+                            bench.graphs.handles,
+                            graph,
+                            bench.cache,
+                            bench.shaders.set,
+                            retired,
+                            number};
+        VirtualShadowFrameInputs inputs;
+        inputs.scene = Scene;
+        inputs.scans = &scans;
+        inputs.shadows = &bench.renderer.VirtualShadows();
+        CHECK(shadows.PreviousReads().pages.IsNull());
+        if (!shadows.BeginFrame(frame, inputs)) {
+            return false;
+        }
+
+        const VirtualShadowReads previous = shadows.PreviousReads();
+        hadPrevious = !previous.pages.IsNull();
+        CHECK(previous.pool.IsNull() == !hadPrevious);
+        VirtualShadowViewInputs view;
+        view.sceneConstants = &sceneConstants;
+        view.view = &bench.renderer.Views()[0];
+        const auto target = shadows.BeginView(frame, view);
+        if (!target) {
+            return false;
+        }
+
+        // 앞쪽 pass와 이번 화면은 풀을 함께 쓰고 표는 따로 쓴다.
+        if (hadPrevious) {
+            CHECK(target.Value().pages.depths == previous.pool);
+        }
+
+        bool done = true;
+        if (work == Work::Draw) {
+            done = shadows.EndView(frame).IsOk();
+        }
+
+        shadows.Fail();
+        return done && graph.Execute();
+    };
+    REQUIRE(run(1000, Work::Draw));
+    CHECK(!hadPrevious);
+    REQUIRE(run(1001, Work::Draw));
+    CHECK(hadPrevious);
+    REQUIRE(run(1002, Work::Draw));
+    CHECK(hadPrevious);
+    // 한 프레임을 건너뛰었다. 페이지는 이어 쓰지만 표는 버린다.
+    REQUIRE(run(1004, Work::Draw));
+    CHECK(!hadPrevious);
+    // 끝맺지 못한 프레임의 표는 읽지 않는다.
+    REQUIRE(run(1005, Work::Fail));
+    CHECK(hadPrevious);
+    REQUIRE(run(1006, Work::Draw));
+    CHECK(!hadPrevious);
+    REQUIRE(run(1007, Work::Draw));
+    CHECK(hadPrevious);
+    // 풀의 크기를 바꾸면 새 풀에서 시작한다.
+    bench.settings.virtualShadows.maxPages = 1024;
+    bench.renderer.SetSystemSettings(bench.settings);
+    REQUIRE(run(1008, Work::Draw));
+    CHECK(!hadPrevious);
+    REQUIRE(run(1009, Work::Draw));
+    CHECK(hadPrevious);
+    shadows.Release(bench.graphs.device, retired);
+}
+
 } // namespace rocks::render::renderer_gpu_virtual_shadow_tests

@@ -55,6 +55,23 @@ struct VirtualShadowMapRemap {
     IntVec2 shift;
 };
 
+// 이번 표를 만들기 전에 도는 pass가 지난 프레임의 표에서 방향광을 읽는 방법이다
+// (Docs/Design/VirtualShadows 8.4절).
+struct VirtualShadowPreviousMaps {
+    // 지난 표에서의 첫 맵 번호다(FirstReadMap과 같은 셈). 지난 프레임에 이 화면이 이 광원을 읽지
+    // 않았으면 VirtualShadowNone이다.
+    uint32 firstReadMap = NumericLimits<uint32>::Max();
+    // 지난 표의 끝에 있는 맵 자료의 원점을 잰 카메라다.
+    Vec3d camera;
+    // 이번 프레임의 첫 화면이 페이지를 새로 준 뒤에도 거친 페이지의 내용이 그대로인가다. 첫
+    // 화면보다 먼저 읽을 때는 보지 않는다. 그 뒤에 읽는 화면은 참일 때만 읽는다.
+    bool survivesFirstRun = false;
+
+    bool IsNone() const noexcept {
+        return firstReadMap == NumericLimits<uint32>::Max();
+    }
+};
+
 // 한 프레임의 가상 그림자 맵을 모으고 번호와 버퍼의 자리를 정한다. 광원(방향광은 광원과 화면)마다
 // 지난 프레임의 투영을 기억해, 내용을 이어 쓸 수 있는 맵이면 페이지를 옮길 방법을 낸다(4.2절).
 //
@@ -102,6 +119,10 @@ public:
     // 페이지만 둔다.
     ROCKS_RENDERER_API void SetCoarseOnly(uint32 light) noexcept;
 
+    // 이 프레임에 마지막으로 그리는 화면의 카메라다. 표의 끝에는 그 화면의 맵 자료가 남고, 다음
+    // 프레임의 Previous가 이 값을 준다. 화면이 있으면 Finish 전에 부른다.
+    ROCKS_RENDERER_API void SetLastCamera(const Vec3d& camera) noexcept;
+
     // 번호와 자리를 정한다. 표가 상한을 넘으면 먼 광원부터 성기게 한다.
     ROCKS_RENDERER_API Result<void> Finish() noexcept;
 
@@ -116,6 +137,14 @@ public:
     // 사용 예:
     //   cells[ForwardLightShadowRow].y = ForwardLightVirtualShadowValue(maps.FirstReadMap(light));
     ROCKS_RENDERER_API uint32 FirstReadMap(uint32 light) const noexcept;
+    // 방향광이 지난 프레임의 표에서 갖던 맵이다. 지역 광원은 늘 없음이다.
+    //
+    // 사용 예(화면 number의 앞쪽 pass):
+    //   const VirtualShadowPreviousMaps previous = maps.Previous(sun);
+    //   if (!previous.IsNone() && (number == 0 || previous.survivesFirstRun)) {
+    //       const Vec3d mapOffset = shaderOrigin - previous.camera;
+    //   }
+    ROCKS_RENDERER_API VirtualShadowPreviousMaps Previous(uint32 light) const noexcept;
 
     Span<const VirtualShadowMap> Maps() const noexcept {
         return maps_.View();
@@ -171,6 +200,9 @@ private:
 
     // hint는 먼저 볼 자리다.
     const Light* FindPrevious(uint64 key, uint64 viewKey, bool clipmap, usize hint) const noexcept;
+    uint32 FirstReadMapOf(const Light& light, uint32 blockCount) const noexcept;
+    // 지난 거친 페이지가 모두 이번 맵으로 옮겨 가는가다.
+    bool KeepsCoarsePages(const Light& previous) const noexcept;
     Result<void> AssignMaps() noexcept;
     void RemapLight(usize index) noexcept;
 
@@ -183,6 +215,9 @@ private:
     Array<uint32> blocks_;
     Array<VirtualShadowMapRemap> remaps_;
     uint32 previousMapCount_ = 0;
+    uint32 previousBlockCount_ = 0;
+    Vec3d lastCamera_;
+    Vec3d previousLastCamera_;
     uint32 flagWords_ = 0;
     uint32 loweredLights_ = 0;
     uint64 serial_ = 0;

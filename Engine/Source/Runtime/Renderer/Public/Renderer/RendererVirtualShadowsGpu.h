@@ -16,6 +16,7 @@
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/VirtualShadowMeshGpu.h>
 #include <Renderer/VirtualShadowPagesGpu.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VirtualShadowRequestGpu.h>
 
 namespace rocks::render {
@@ -106,6 +107,12 @@ public:
     // 이 장면의 화면을 열 수 있는가다.
     bool IsDrawing() const noexcept {
         return scene_ != nullptr;
+    }
+
+    // 바로 앞 프레임의 표와 풀이다. 이 장면의 첫 화면을 열기 전에 도는 pass가 읽는다(8.4절). 읽을
+    // 것이 없으면 pages가 null이다.
+    VirtualShadowReads PreviousReads() const noexcept {
+        return scene_ != nullptr ? scene_->pages.Previous() : VirtualShadowReads{};
     }
 
     // 다음 번호의 화면을 열고, 페이지를 요청하고, 새로 그릴 페이지를 비운다. 오류: 순서가 틀리면

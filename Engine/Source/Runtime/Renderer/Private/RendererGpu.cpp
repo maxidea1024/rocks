@@ -10167,7 +10167,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     skyCloudShadow.importedTextures = &importedTextures;
     skyCloudShadow.sceneParameters = parameters;
     skyCloudShadow.shadowAtlas = sampledAtlas;
-    skyCloudShadow.virtualShadows = emptyVirtualShadows;
+    // 화면의 표를 만들기 전에 도는 pass는 지난 프레임의 표를 읽는다(Docs/Design/VirtualShadows
+    // 8.4절). 읽을 것이 없으면 빈 것이라 그림자가 없다.
+    const auto previousVirtualShadows = [&]() noexcept {
+        const VirtualShadowReads previous = virtualShadows_.PreviousReads();
+        return previous.pages.IsNull() ? emptyVirtualShadows : previous;
+    };
+    skyCloudShadow.virtualShadows =
+        renderer_->SkyLight().cloudVirtualShadow ? previousVirtualShadows() : emptyVirtualShadows;
 
     if (auto prepared = PrepareSkyLight(device, handles, graph, cache, scene, buffers, retired,
                                         skySceneLuts, skySceneLutsReady, skyCloudShadow, sky);
@@ -11395,6 +11402,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             return Result<GraphBufferView>::Success(cloudShadowSamplingView);
+        };
+
+        // 대기 view LUT이 지난 프레임의 가상 그림자를 읽는 화면의 값이다. 뒤쪽 pass와 맵 번호가
+        // 달라 따로 올린다(Docs/Design/VirtualShadows 8.4절).
+        const auto previousSkyShadowSamplingBuffer = [&]() noexcept -> Result<GraphBufferView> {
+            CloudShadowSamplingConstants previous = cloudShadowSampling;
+            previous.skyOpaqueShadow0 = view.skyLutOpaqueShadow[0];
+            previous.skyOpaqueShadow1 = view.skyLutOpaqueShadow[1];
+            previous.skyOpaqueShadowMapOffset = view.skyLutOpaqueShadowMapOffset;
+            shader::ShaderFloat4 rows[CloudShadowSamplingBufferFloat4Count];
+            PackCloudShadowSamplingBuffer(previous, cloudSkyAoSampling, rows);
+            return UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(rows),
+                                      "PreviousSkyShadowSampling");
         };
 
         // view decal 목록(30.5절 RS7d2·RS7d3 — 렌더 lane, 그리지 않는 원인은 decal마다 바뀔 때
@@ -12685,7 +12705,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return sampled;
             }
 
-            auto skySampling = cloudShadowSamplingBuffer();
+            auto skySampling = view.skyLutReadsPreviousShadow ? previousSkyShadowSamplingBuffer()
+                                                              : cloudShadowSamplingBuffer();
             if (!skySampling) {
                 return Result<void>::Failure(skySampling.Error());
             }
@@ -12693,7 +12714,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyCloudShadow.sampling = skySampling.Value();
             skyCloudShadow.opaqueLightData = lightGridOutput.lightDataView;
             skyCloudShadow.opaqueShadowAtlas = sampledAtlas;
-            skyCloudShadow.opaqueVirtualShadows = viewVirtualShadows;
+            skyCloudShadow.opaqueVirtualShadows =
+                view.skyLutReadsPreviousShadow ? previousVirtualShadows() : emptyVirtualShadows;
             // 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0이면 AP CS가 분리 볼륨도
             // 쓴다(44.5f절 VC6a2 — Renderer가 SkyAtmosphere 상수 마커를 같이 켠다).
             const bool separateMieRayleigh = (view.skyAtmosphereConstants.atmosphereFlags.x &

@@ -26,13 +26,16 @@ static const uint AtmosphereOpaqueShadowAtlasRow = 8u;
 // source.x는 고른 cascade(배치된 가장 먼 단)의 그림자 view 데이터가 광원 데이터 안에서 시작하는 float4 위치, yz는 거리 fade의
 // (배율, 오프셋), w는 켬이다. uv가 안쪽 영역 안이면 atlas 점 표본 d에 대해 clip.z + 저장 깊이 bias < d일 때 1, 아니면 0이고, 영역
 // 밖·배치되지 않은 view는 1이다. 그 뒤 view 깊이 거리 fade f로 S = lerp(S, 1, f²)다. 끄면(w 0) 1이다. x가 음수면 가상 그림자의
-// 첫 맵 번호를 담은 것(광원 데이터 칸 6의 y와 같은 부호화)이고 yz는 0이다.
-float AtmosphereOpaqueShadow(float4 source, float3 translated) {
+// 첫 맵 번호를 담은 것(광원 데이터 칸 6의 y와 같은 부호화)이고 yz는 0이다. 그때 levelOffset과 mapOffset을 translated에 더해 단계를
+// 고르고 투영한다(Docs/Design/VirtualShadows 8.4절). 지금 화면의 표를 읽으면 둘 다 0이다.
+float AtmosphereOpaqueShadow(float4 source, float3 translated, float3 levelOffset, float3 mapOffset) {
     float shadow = 1.0;
 #if VIRTUAL_SHADOW_POOL_FORMAT
     if (source.w > 0.0 && source.x < 0.0) {
         VirtualShadowQuery query = MakeVirtualShadowQuery(translated, float3(0.0, 0.0, 0.0), 0.0);
         query.coarse = true;
+        query.levelOffset = levelOffset;
+        query.mapOffset = mapOffset;
         shadow = SampleVirtualShadow(ForwardLightVirtualShadow(source.x) - 1u, ForwardLightKindDirectional, query)
                          .occluded
                      ? 0.0

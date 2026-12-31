@@ -462,6 +462,8 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
     }
 
     if (status) {
+        // 화면은 번호의 차례로 그린다.
+        maps.SetLastCamera(inputs.views[readers_.Last()].view.cameraLocation);
         status = maps.Finish();
     }
 

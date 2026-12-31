@@ -158,7 +158,10 @@ struct SkyLightFrame {
     // view(capture가 아닌 첫 view)의 대기 광원 0 cascade(구름 불투명 그림자와 같은 단)를 capture
     // 위치 기준으로 묶은 그림자 view 데이터다(face 구름 상수 cloudOpaqueShadow.x = 0이 이 데이터를
     // 가리킨다).
+    // cloudVirtualShadow면 지난 프레임의 가상 그림자 표를 읽는다(Docs/Design/VirtualShadows 8.4절).
+    // 이때 데이터는 비어 있고 face 구름 상수가 맵 번호와 차이를 담는다.
     bool cloudOpaqueShadow = false;
+    bool cloudVirtualShadow = false;
     shader::ShaderFloat4 cloudOpaqueShadowData[ShadowViewFloat4Count] = {};
 };
 
@@ -514,6 +517,12 @@ struct RenderViewResult {
     // view의 배치된 가장 먼 cascade 데이터의 광원 데이터 float4 위치, 거리 fade 배율·오프셋,
     // 켬이다. 끄면 0이다(CloudShadowSamplingConstants skyOpaqueShadow0·1로 간다).
     shader::ShaderFloat4 skyOpaqueShadow[VolumetricCloudShadowMaxLights] = {};
+    // 대기 LUT은 이 화면의 가상 그림자를 만들기 전에 돌아 지난 프레임의 표를 읽는다
+    // (Docs/Design/VirtualShadows 8.4절). skyLutReadsPreviousShadow면 LUT은 위 값 대신 이 값과 투영
+    // 차이(cm)를 쓴다. 읽을 지난 맵이 없으면 0(그림자 없음)이다.
+    bool skyLutReadsPreviousShadow = false;
+    shader::ShaderFloat4 skyLutOpaqueShadow[VolumetricCloudShadowMaxLights] = {};
+    shader::ShaderFloat4 skyLutOpaqueShadowMapOffset{};
     // 구름 sky AO 맵(44.5e절 VC5 — UE ShouldRenderCloudSkyAO): 맵을 만드는가(장면 구름 present·설정
     // 켬·조명 view·머티리얼 있음·VolumetricCloudSkyAoWanted — capture view는 GPU가 거른다)와 그
     // sky light 값이다. 맵 공간은 구름 그림자 맵과 같은 주인 view 카메라로 정한다.

@@ -11,6 +11,7 @@
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/StatsBoard.h>
 #include <Renderer/VirtualShadowPageRun.h>
+#include <Renderer/VirtualShadowReads.h>
 
 namespace rocks::graphics {
 class Device;
@@ -125,6 +126,13 @@ public:
     // 그래프와 할당 오류다.
     ROCKS_RENDERER_API Result<void> MergeView(const SceneGpuFrame& frame) noexcept;
 
+    // 바로 앞 프레임이 남긴 표와 풀이다. 이번 표를 만들기 전에 도는 pass가 읽는다(8.4절). 맵 번호는
+    // VirtualShadowMapList::Previous가 준다. BeginFrame 뒤에 부르고 그 그래프에서만 쓴다. 첫
+    // 프레임, 건너뛴 프레임, 풀을 새로 만든 프레임에는 pages가 null이다.
+    const VirtualShadowReads& Previous() const noexcept {
+        return previous_;
+    }
+
     // 다음 프레임에 넘길 것을 내보낸다. 모든 화면의 FinishView 뒤에 부른다.
     ROCKS_RENDERER_API Result<void> EndFrame(const SceneGpuFrame& frame) noexcept;
 
@@ -201,6 +209,7 @@ private:
 
     void ReleasePool(Array<RenderHandle>& retired) noexcept;
     Result<void> PreparePool(const SceneGpuFrame& frame) noexcept;
+    Result<void> ImportPreviousTable(const SceneGpuFrame& frame) noexcept;
     Result<void> RecordRun(const SceneGpuFrame& frame,
                            Span<const VirtualShadowPageMark> marks) noexcept;
     void ReadStats(uint32 poolPages, Span<const uint32> words) noexcept;
@@ -213,8 +222,10 @@ private:
     RenderHandle recordsHandle_;
     RenderHandle orderHandle_;
     RenderHandle depthsHandle_;
+    RenderHandle tableHandle_;
     uint32 poolPages_ = 0;
     uint64 lastSerial_ = 0;
+    uint32 lastFrame_ = 0;
     // 지난 프레임을 EndFrame까지 마쳤는가다. 아니면 남은 기록을 믿지 않는다.
     bool complete_ = false;
 
@@ -225,6 +236,7 @@ private:
     bool reset_ = true;
     uint32 runIndex_ = 0;
     VirtualShadowRunNumbers numbers_;
+    VirtualShadowReads previous_;
     GraphBuffer table_;
     GraphBuffer records_;
     GraphBuffer order_;

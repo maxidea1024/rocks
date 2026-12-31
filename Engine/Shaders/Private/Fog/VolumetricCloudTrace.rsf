@@ -667,7 +667,9 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
                     shadow2Light1 = float3(light1Octave2, light1Octave2, light1Octave2);
 #endif
                     // 대기 광원 0의 불투명 그림자(44.5d절 VC4b2 — UE :1038–1058)를 광원 0의 항 셋 모두에 곱한다.
-                    const float opaque = AtmosphereOpaqueShadow(cloudOpaqueShadow, translated);
+                    const float opaque =
+                        AtmosphereOpaqueShadow(cloudOpaqueShadow, translated, cloudOpaqueShadowLevelOffset.xyz,
+                                               cloudOpaqueShadowMapOffset.xyz);
                     shadow0Light0 *= opaque;
                     shadow1Light0 *= opaque;
                     shadow2Light0 *= opaque;

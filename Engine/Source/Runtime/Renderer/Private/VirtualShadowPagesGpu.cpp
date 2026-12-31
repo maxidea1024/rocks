@@ -46,6 +46,8 @@ TraceScopeName StatsPassName("Renderer.VirtualShadowStats");
 constexpr char RecordsLabel[] = "VirtualShadowRecords";
 constexpr char OrderLabel[] = "VirtualShadowOrder";
 constexpr char DepthsLabel[] = "VirtualShadowDepths";
+constexpr char TableLabel[] = "VirtualShadowTable";
+constexpr char PreviousTableLabel[] = "VirtualShadowPreviousTable";
 constexpr char BoardLabel[] = "VirtualShadowStats";
 
 // 셰이더의 thread group 크기다(VirtualShadow*.rsf).
@@ -299,6 +301,7 @@ void VirtualShadowPagesGpu::ReleasePool(Array<RenderHandle>& retired) noexcept {
     HandBackResource(recordsHandle_, retired, RecordsLabel);
     HandBackResource(orderHandle_, retired, OrderLabel);
     HandBackResource(depthsHandle_, retired, DepthsLabel);
+    HandBackResource(tableHandle_, retired, TableLabel);
     poolPages_ = 0;
     complete_ = false;
 }
@@ -367,6 +370,29 @@ Result<void> VirtualShadowPagesGpu::PreparePool(const SceneGpuFrame& frame) noex
     return Result<void>::Success();
 }
 
+Result<void> VirtualShadowPagesGpu::ImportPreviousTable(const SceneGpuFrame& frame) noexcept {
+    // 건너뛴 프레임이 있으면 그 사이에 빛과 물체가 얼마나 움직였는지 모른다.
+    if (reset_ || inputs_.frame != lastFrame_ + 1 ||
+        !IsReadyResource(frame.handles, tableHandle_)) {
+        return Result<void>::Success();
+    }
+
+    auto table =
+        frame.graph.ImportBuffer(tableHandle_, virtual_shadow_pages_gpu::PreviousTableLabel);
+    if (!table) {
+        return Result<void>::Failure(table.Error());
+    }
+
+    radia_lighting::GraphViews views(frame.graph);
+    const GraphBufferView pages = views.Read(table.Value());
+    if (auto made = views.Status(); !made) {
+        return made;
+    }
+
+    previous_ = VirtualShadowReads{pages, depths_};
+    return Result<void>::Success();
+}
+
 Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
                                                const VirtualShadowPagesInputs& inputs) noexcept {
     using namespace virtual_shadow_pages_gpu;
@@ -391,8 +417,13 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
     inputs_ = inputs;
     runIndex_ = 0;
     run_ = Run{};
+    previous_ = VirtualShadowReads{};
     if (auto prepared = PreparePool(frame); !prepared) {
         return prepared;
+    }
+
+    if (auto imported = ImportPreviousTable(frame); !imported) {
+        return imported;
     }
 
     RenderGraph& graph = frame.graph;
@@ -410,7 +441,7 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
         graph,
         uint64{maps.Blocks().Size()} * layout::VirtualShadowBlockCells +
             uint64{maps.Maps().Size()} * layout::VirtualShadowMapWords,
-        "VirtualShadowTable");
+        TableLabel);
     if (!blocks || !remaps || !table) {
         return Result<void>::Failure(!blocks   ? blocks.Error()
                                      : !remaps ? remaps.Error()
@@ -676,6 +707,14 @@ Result<void> VirtualShadowPagesGpu::EndFrame(const SceneGpuFrame& frame) noexcep
 
     HandBackResource(orderHandle_, frame.retired, OrderLabel);
     orderHandle_ = order.Value();
+    auto table = graph.ExportBuffer(table_, graphics::ResourceAccess::SrvCompute);
+    if (!table) {
+        return Result<void>::Failure(table.Error());
+    }
+
+    HandBackResource(tableHandle_, frame.retired, TableLabel);
+    tableHandle_ = table.Value();
+    lastFrame_ = inputs_.frame;
     const StatsBoardInfo info{inputs_.viewCount, inputs_.poolPages};
     if (auto exported = board_.Export(frame, info); !exported) {
         return exported;

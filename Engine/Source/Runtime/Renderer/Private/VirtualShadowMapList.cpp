@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/VirtualShadowCoarsePages.h>
 #include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowTables.h>
 #include <Shared/VirtualShadowPageLayout.h>
@@ -41,6 +42,8 @@ void VirtualShadowMapList::Begin(const VirtualShadowSettings& settings) noexcept
     previousClipmaps_ = Move(clipmaps_);
     clipmaps_ = Move(clipmaps);
     previousMapCount_ = static_cast<uint32>(maps_.Size());
+    previousBlockCount_ = static_cast<uint32>(blocks_.Size());
+    previousLastCamera_ = lastCamera_;
     lights_.Clear();
     clipmaps_.Clear();
     maps_.Clear();
@@ -60,6 +63,7 @@ void VirtualShadowMapList::Reset() noexcept {
     blocks_.Clear();
     remaps_.Clear();
     previousMapCount_ = 0;
+    previousBlockCount_ = 0;
     flagWords_ = 0;
     loweredLights_ = 0;
     finished_ = false;
@@ -204,6 +208,10 @@ void VirtualShadowMapList::SetCoarseOnly(uint32 light) noexcept {
     }
 }
 
+void VirtualShadowMapList::SetLastCamera(const Vec3d& camera) noexcept {
+    lastCamera_ = camera;
+}
+
 void VirtualShadowMapList::RemapLight(usize index) noexcept {
     const Light& light = lights_[index];
     const Light* const previous = FindPrevious(light.key, light.viewKey, light.clipmap, index);
@@ -345,11 +353,52 @@ uint32 VirtualShadowMapList::MapCount(uint32 light) const noexcept {
     return lights_[light].mapCount;
 }
 
-uint32 VirtualShadowMapList::FirstReadMap(uint32 light) const noexcept {
+uint32 VirtualShadowMapList::FirstReadMapOf(const Light& light, uint32 blockCount) const noexcept {
     using namespace virtual_shadow_layout;
     static_assert(VirtualShadowBlockCells % VirtualShadowMapWords == 0);
-    return static_cast<uint32>(blocks_.Size()) * (VirtualShadowBlockCells / VirtualShadowMapWords) +
-           lights_[light].firstMap;
+    return blockCount * (VirtualShadowBlockCells / VirtualShadowMapWords) + light.firstMap;
+}
+
+uint32 VirtualShadowMapList::FirstReadMap(uint32 light) const noexcept {
+    return FirstReadMapOf(lights_[light], static_cast<uint32>(blocks_.Size()));
+}
+
+bool VirtualShadowMapList::KeepsCoarsePages(const Light& previous) const noexcept {
+    // 가장 넓은 거친 페이지(4 × 4)의 자리다. 풀이 작아 좁게 둔 프레임에는 조금 엄격할 뿐이다.
+    constexpr int32 FirstPage =
+        static_cast<int32>(virtual_shadow_layout::VirtualShadowMapPages / 2) - 2;
+    constexpr int32 LastPage = FirstPage + 3;
+    const auto stays = [](int32 shift) noexcept {
+        return FirstPage + shift >= 0 &&
+               LastPage + shift < static_cast<int32>(virtual_shadow_layout::VirtualShadowMapPages);
+    };
+    for (uint32 step = 0; step < previous.mapCount; ++step) {
+        const bool coarse =
+            previousClipmaps_[previous.firstLevel + step].level >= VirtualShadowFirstCoarseLevel ||
+            step + 1 == previous.mapCount;
+        const VirtualShadowMapRemap& remap = remaps_[previous.firstMap + step];
+        if (coarse && (remap.map == virtual_shadow_layout::VirtualShadowNone ||
+                       !stays(remap.shift.x) || !stays(remap.shift.y))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+VirtualShadowPreviousMaps VirtualShadowMapList::Previous(uint32 light) const noexcept {
+    VirtualShadowPreviousMaps out;
+    const Light& now = lights_[light];
+    const Light* const previous =
+        now.clipmap ? FindPrevious(now.key, now.viewKey, true, light) : nullptr;
+    if (previous == nullptr) {
+        return out;
+    }
+
+    out.firstReadMap = FirstReadMapOf(*previous, previousBlockCount_);
+    out.camera = previousLastCamera_;
+    out.survivesFirstRun = KeepsCoarsePages(*previous);
+    return out;
 }
 
 } // namespace rocks::render

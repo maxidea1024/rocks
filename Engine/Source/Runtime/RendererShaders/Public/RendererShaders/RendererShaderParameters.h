@@ -503,6 +503,11 @@ struct alignas(16) VolumetricCloudConstants {
     // 데이터의 광원 데이터 float4 위치, 거리 fade 배율, 거리 fade 오프셋, 켬 1·0)이다. 렌더러
     // 그림자 frame이 채운다(끄면 0).
     shader::ShaderFloat4 cloudOpaqueShadow;
+    // 가상 그림자로 읽을 때 표본 위치에 더하는 값(cm, w는 0)이다: 단계를 고르는 점, 투영하는
+    // 점(Docs/Design/VirtualShadows 8.4절). 지금 화면의 구름은 둘 다 0이다. 하늘빛 capture의 구름은
+    // capture의 위치에서 재므로 화면의 카메라와 지난 맵 자료의 카메라까지의 차이다.
+    shader::ShaderFloat4 cloudOpaqueShadowLevelOffset;
+    shader::ShaderFloat4 cloudOpaqueShadowMapOffset;
     // 공중 원근(44.5f절 VC6a — UE EnableAerialPerspectiveSampling): (켬 1·0, 0, 0, 0)이다. 켜도
     // 대기가 없거나 표면 AP 마커가 꺼졌으면(SkyAerialPerspectiveOnSurfaces 거짓) 셰이더가 AP를 읽지
     // 않는다.
@@ -583,6 +588,9 @@ struct alignas(16) CloudShadowSamplingConstants {
     // 끄면 0이고 렌더러가 view 그림자를 만든 뒤 채운다(셰이더 Lighting/AtmosphereOpaqueShadow.rsh).
     shader::ShaderFloat4 skyOpaqueShadow0;
     shader::ShaderFloat4 skyOpaqueShadow1;
+    // 대기의 표본 위치에서 가상 그림자의 맵 자료를 잰 카메라까지의 차이(cm, w는 0)다. 화면의 표를
+    // 만들기 전에 도는 대기 LUT만 0이 아니다(Docs/Design/VirtualShadows 8.4절).
+    shader::ShaderFloat4 skyOpaqueShadowMapOffset;
 };
 
 // 구름 sky AO 맵을 읽는 쪽 상수 slot `CloudSkyAoSampling`이다(Renderer 44.5e절 VC5b — view마다 블록
