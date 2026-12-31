@@ -3,7 +3,9 @@
 #include "AgentChat.h"
 #include "AssistantActions.h"
 #include "AssistantParts.h"
+#include "AssistantSaid.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -32,6 +34,12 @@ public:
     virtual Result<void> Build() noexcept = 0;
     // 바뀐 것만 고친다. 바뀐 것이 없으면 아무 일도 없다.
     virtual Result<void> Refresh(const AgentChat& chat) noexcept = 0;
+
+    // 찾을 수 있는 글이면(AssistantSaid::IsSaid) 그 조각들을 보이는 순서로 더한다. 조각들의 글은
+    // AssistantSaid::Write가 쓰는 것과 같다. 다음 Refresh까지 유효하다.
+    virtual Result<void> CollectSaid(Array<AssistantSaid::Part>&) const noexcept {
+        return Result<void>::Success();
+    }
 
 protected:
     AssistantView& view_;

@@ -21,7 +21,6 @@ constexpr float NoticeGap = 9.0f;
 constexpr Vec2 ButtonGap{6, 6};
 constexpr float CommandRadius = 6.0f;
 constexpr Vec4 CommandPadding{8, 6, 8, 6};
-constexpr usize MaxReasonBytes = usize{4} << 10;
 
 bool IsHarmless(AgentChatFault fault) noexcept {
     return fault == AgentChatFault::Forgot || fault == AgentChatFault::NotChanged ||
@@ -85,12 +84,9 @@ Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
         }
     }
 
-    // 잃은 줄의 수는 사용자가 할 일을 바꾸지 않는다. 로그에 있다.
-    const StringView said =
-        entry->fault == AgentChatFault::Damaged ? StringView() : entry->text.View().TrimAscii();
-    if (!said.IsEmpty()) {
-        parts.Add(column, parts.Selectable(said.LeftBytesAtCodePoint(MaxReasonBytes),
-                                           AssistantStyle::Mono(), AssistantStyle::Dim()));
+    if (const StringView said = AssistantSaid::NoticeWords(*entry); !said.IsEmpty()) {
+        said_ = parts.Selectable(said, AssistantStyle::Mono(), AssistantStyle::Dim());
+        parts.Add(column, said_);
     }
 
     auto buttons = parts.Make<ui::WrapStack>();
@@ -149,6 +145,11 @@ Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
     }
 
     return parts.Take();
+}
+
+Result<void> AssistantNoticeCard::CollectSaid(Array<AssistantSaid::Part>& out) const noexcept {
+    return said_ ? out.TryPushBack({.text = said_->GetPlainText(), .shown = said_})
+                 : Result<void>::Success();
 }
 
 void AssistantNoticeCard::ShowRetry() noexcept {

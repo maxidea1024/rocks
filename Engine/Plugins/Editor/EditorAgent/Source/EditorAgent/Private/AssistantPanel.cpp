@@ -570,7 +570,8 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
     const float height = math::Max(0.0f, size.y - top);
     const float column = math::Max(0.0f, math::Min(width, AssistantStyle::MaxColumnWidth) -
                                              AssistantStyle::ChatMargin * 2);
-    const float columnLeft = left + (width - column) * 0.5f;
+    // 대화의 글과 같은 자리다(AssistantTranscriptRow).
+    const float columnLeft = left + math::Round((width - column) * 0.5f);
 
     Result<void> placed = Place(sidebar_, geometry, {0, 0}, {sideWidth, size.y});
     if (placed) {
@@ -632,7 +633,7 @@ SharedPtr<AssistantFindBar> AssistantPanel::MakeFindBar() noexcept {
         AssistantFindBar::Args{
             .onText = Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
                 if (const AgentChat* const chat = Chat(); chat != nullptr) {
-                    transcript_->Find(text, *chat);
+                    parts_.Check(transcript_->Find(text, *chat));
                     find_->ShowResult(transcript_->FindResult());
                 }
             }),
@@ -661,7 +662,7 @@ void AssistantPanel::OpenFind(uint32 user) noexcept {
 
     if (!IsFinding()) {
         SetShown(find_, true);
-        transcript_->Find(find_->Search().GetText(), *chat);
+        parts_.Check(transcript_->Find(find_->Search().GetText(), *chat));
         find_->ShowResult(transcript_->FindResult());
         InvalidateArrangement();
     }
@@ -672,7 +673,7 @@ void AssistantPanel::OpenFind(uint32 user) noexcept {
 void AssistantPanel::CloseFind() noexcept {
     SetShown(find_, false);
     if (const AgentChat* const chat = Chat(); chat != nullptr) {
-        transcript_->Find({}, *chat);
+        parts_.Check(transcript_->Find({}, *chat));
     }
 }
 
@@ -692,6 +693,28 @@ ui::KeyReply AssistantPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     return Element::OnKeyEvent(key);
 }
 
+bool AssistantPanel::ScrollByKey(input::Key key, bool command) noexcept {
+    // 입력 칸은 몇 줄뿐이라 PageUp과 PageDown은 늘 대화의 것이다.
+    if (!command && (key == input::Key::PageUp || key == input::Key::PageDown)) {
+        transcript_->ScrollPage(key == input::Key::PageDown);
+        return true;
+    }
+
+    // Ctrl+Home과 Ctrl+End는 글을 쓰는 칸에서 그 글의 처음과 끝이다.
+    const ui::Application* const application = ui::Application::Find(*this);
+    if (!command || application == nullptr || !application->IsFocusWithin(*transcript_)) {
+        return false;
+    }
+
+    if (key == input::Key::Home) {
+        transcript_->ScrollToStart();
+    } else if (key == input::Key::End) {
+        transcript_->Follow();
+    }
+
+    return key == input::Key::Home || key == input::Key::End;
+}
+
 bool AssistantPanel::OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
                                        ui::KeyChord chord) noexcept {
     if (event.type == input::InputEventType::KeyDown && !chord.alt) {
@@ -704,6 +727,10 @@ bool AssistantPanel::OnPreviewKeyChord(uint32 user, const input::InputEvent& eve
         if (event.key == input::Key::F3 && !command && IsFinding()) {
             transcript_->StepFind(!chord.shift);
             find_->ShowResult(transcript_->FindResult());
+            return true;
+        }
+
+        if (!fresh_ && !chord.shift && ScrollByKey(event.key, command)) {
             return true;
         }
     }

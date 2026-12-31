@@ -140,14 +140,27 @@ void AssistantPanel::Ask(Text&& title, Text&& message, Delegate<void()>&& confir
 
 // ---- 대화의 요소 ----
 
+const AgentChat* AssistantPanel::ShownChat() const noexcept {
+    // 다른 대화를 막 열었으면 다음 Refresh까지는 앞의 것이다.
+    const AgentChatSession* const session = Find(shownChat_.View());
+    return session != nullptr ? session->Chat() : nullptr;
+}
+
+void AssistantPanel::FocusInput() noexcept {
+    composer_->Focus();
+}
+
 void AssistantPanel::SetFold(uint64 entry, AgentChatFold fold) noexcept {
     if (AgentChat* const chat = Chat(); chat != nullptr) {
+        // 누른 머리가 제자리에 남는다.
+        transcript_->HoldPlace();
         chat->SetFold(entry, fold);
     }
 }
 
 void AssistantPanel::SetCardFold(uint64 entry, AgentChatFold fold) noexcept {
     if (AgentChat* const chat = Chat(); chat != nullptr) {
+        transcript_->HoldPlace();
         chat->SetCardFold(entry, fold);
     }
 }

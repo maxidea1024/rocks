@@ -141,6 +141,8 @@ private:
     SharedPtr<ui::Element> MakeTip() noexcept;
     SharedPtr<AssistantFindBar> MakeFindBar() noexcept;
     void CloseFind() noexcept;
+    // 대화를 넘기는 키면 넘기고 참이다.
+    bool ScrollByKey(input::Key key, bool command) noexcept;
     bool IsFinding() const noexcept;
     // 옆줄이 대화를 밀 자리가 없어 그 위에 겹치는지다.
     bool Covers() const noexcept;
@@ -190,6 +192,8 @@ private:
 
     // ---- AssistantActions ----
 
+    const AgentChat* ShownChat() const noexcept override;
+    void FocusInput() noexcept override;
     void SetFold(uint64 entry, AgentChatFold fold) noexcept override;
     void SetCardFold(uint64 entry, AgentChatFold fold) noexcept override;
     void Answer(uint64 request, usize answer, StringView note) noexcept override;

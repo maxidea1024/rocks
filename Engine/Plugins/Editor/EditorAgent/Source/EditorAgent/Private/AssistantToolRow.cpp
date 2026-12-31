@@ -98,7 +98,7 @@ Result<void> AssistantToolRow::Build() noexcept {
 
 Result<void> AssistantToolRow::Refresh(const AgentChat& chat) noexcept {
     const AgentChatEntry* const entry = chat.Entry(entry_);
-    if (entry == nullptr || !entry->tool || entry->revision == shown_) {
+    if (entry == nullptr || !entry->tool || shown_ == entry->revision) {
         return Result<void>::Success();
     }
 

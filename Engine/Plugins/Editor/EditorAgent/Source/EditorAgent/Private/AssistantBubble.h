@@ -18,6 +18,7 @@ public:
 
     Result<void> Build() noexcept override;
     Result<void> Refresh(const AgentChat& chat) noexcept override;
+    Result<void> CollectSaid(Array<AssistantSaid::Part>& out) const noexcept override;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Vec2 MeasureForWidth(float width) noexcept override;
@@ -33,6 +34,7 @@ private:
 
     uint64 entry_;
     String text_;
+    SharedPtr<ui::RichText> shown_;
     SharedPtr<ui::VerticalStack> content_;
     SharedPtr<ui::Frame> bubble_;
     SharedPtr<ui::HorizontalStack> tools_;

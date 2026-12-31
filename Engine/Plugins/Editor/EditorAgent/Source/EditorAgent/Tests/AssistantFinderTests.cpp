@@ -1,109 +1,53 @@
+#include "../Private/AssistantAnswer.h"
 #include "../Private/AssistantFinder.h"
+#include "AssistantBlockScene.h"
 
-#include <Core/Containers/Array.h>
-#include <Core/Memory/SystemAllocator.h>
-#include <TestSupport/Test.h>
 #include <UiCore/Geometry.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/Markdown/MarkdownView.h>
 #include <UiFramework/Text/RichText/RichText.h>
-#include <UiFramework/Text/TextShaper.h>
 
-// 대화 안 찾기의 시험이다(Docs/Design/EditorAgent 1.2.4절): 여러 글에서 찾기, 접힌 것 빼기, 앞뒤로
-// 가기, 글이 늘어난 뒤 고른 것 지키기, 처음 고를 자리, 그만두기.
+// 대화 안 찾기의 시험이다(Docs/Design/EditorAgent 1.2.4절): 화면에 없는 말까지 세기, 앞뒤로 가기,
+// 처음 고를 자리, 글이 늘어난 뒤 고른 것 지키기, 마크다운을 푼 글과 칩의 자리, 그만두기.
 
 namespace rocks::editor {
 
-namespace {
+namespace assistant_finder_tests_file {
 
-// 한 byte가 폭 5, 한 줄이 높이 10이다.
-class FinderShaper final : public ui::TextShaper {
-public:
-    explicit FinderShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> Shape(ui::TextLabel& label, const Text& text, float) noexcept override {
-        TextPersistentView view;
-        auto form = text.TryGetPersistentForm(view);
-        return form ? Letters(label, view.source) : Move(form);
-    }
-
-    Result<void> ShapeStyled(ui::TextLabel& label, StringView resolved,
-                             const ui::FontStyle&) noexcept override {
-        return Letters(label, resolved);
-    }
-
-    Result<void> ShapeRuns(Allocator&, ui::TextLabel& label, StringView plain,
-                           Span<const ui::TextShapeRun>,
-                           const ui::ParagraphShapeOptions&) noexcept override {
-        return Letters(label, plain);
-    }
-
-private:
-    Result<void> Letters(ui::TextLabel& label, StringView text) noexcept {
-        Array<text::TextCluster> clusters(allocator_);
-        for (usize byte = 0; byte < text.ByteCount(); ++byte) {
-            if (auto added =
-                    clusters.TryPushBack({.byteEnd = byte + 1, .advance = 5, .breakAfter = true});
-                !added) {
-                return added;
-            }
-        }
-
-        return label.SetShapedText(text, clusters.View(), {}, 10.0f, false, {}, 8.0f);
-    }
-
-    Allocator& allocator_;
-};
+using Parts = Array<AssistantSaid::Part>;
 
 struct FinderScene {
-    SystemAllocator allocator;
-    SharedPtr<FinderShaper> shaper;
-    SharedPtr<ui::VerticalStack> list;
-    AssistantFinder finder{allocator};
-
-    bool Make() noexcept {
-        auto madeShaper = SharedPtr<FinderShaper>::TryMake(allocator, allocator);
-        auto madeList = SharedPtr<ui::VerticalStack>::TryMake(allocator, allocator);
-        if (!madeShaper || !madeList) {
-            return false;
-        }
-
-        shaper = madeShaper.Value();
-        list = madeList.Value();
-        return true;
+    bool Say(AgentChatEntryKind kind, StringView text) noexcept {
+        AgentChatEntry entry(scene.allocator);
+        entry.number = entries.Size() + 1;
+        entry.kind = kind;
+        return entry.text.TryAssign(text) && entries.TryPushBack(Move(entry));
     }
 
-    SharedPtr<ui::RichText> Add(StringView text) noexcept {
-        auto made = SharedPtr<ui::RichText>::TryMake(allocator, allocator, shaper);
-        if (!made || !made.Value()->Initialize({.font = {.size = 8.0f}}) ||
-            !Say(*made.Value(), text) || !list->TryAddSlot(made.Value(), ui::StackSlot{})) {
-            return {};
-        }
-
-        made.Value()->SetSelectable(true);
-        return made.Value();
-    }
-
-    static bool Say(ui::RichText& rich, StringView text) noexcept {
-        const Text said = Text::FromValue(text);
-        return said.IsValid() && rich.SetText(said);
-    }
-
-    bool Layout() noexcept {
-        return list->Prepass(1) && list->Arrange(ui::Geometry::Root({200, 200}, {}));
+    bool Update(uint64 from) noexcept {
+        return static_cast<bool>(finder.Update(entries.View(), from));
     }
 
     bool Shows(uint32 current, uint32 total) const noexcept {
         const Optional<ui::SearchResultInfo> result = finder.Result();
         return result && result->current == current && result->total == total;
     }
+
+    // text를 보이는 요소다.
+    SharedPtr<ui::RichText> Show(StringView text) noexcept {
+        return scene.parts.Selectable(text, {.size = 8.0f}, {});
+    }
+
+    assistant_test::BlockScene scene;
+    Array<AgentChatEntry> entries{scene.allocator};
+    AssistantFinder finder{scene.allocator};
 };
 
-bool HasSelection(const ui::RichText& rich) noexcept {
+StringView Selected(const ui::RichText& rich) noexcept {
     usize begin = 0;
     usize end = 0;
     rich.GetSelection(begin, end);
-    return begin != end;
+    return rich.GetPlainText().SliceBytes(begin, end - begin);
 }
 
 usize Painted(const ui::RichText& rich) noexcept {
@@ -115,93 +59,180 @@ usize Painted(const ui::RichText& rich) noexcept {
     return painted;
 }
 
-} // namespace
+} // namespace assistant_finder_tests_file
 
-// 대소문자를 가리지 않고 모두 찾아 칠한다. 끝에서는 처음으로 간다.
-TEST(AssistantFinder_FindsEverywhereAndWraps) {
+using namespace assistant_finder_tests_file;
+
+// 화면에 없는 말도 대소문자를 가리지 않고 센다. 생각과 도구는 세지 않는다. 끝에서는 처음으로 간다.
+TEST(AssistantFinder_CountsTheWholeChatAndWraps) {
     FinderScene scene;
-    REQUIRE(scene.Make());
-    const SharedPtr<ui::RichText> first = scene.Add("Light and light");
-    const SharedPtr<ui::RichText> second = scene.Add("a LIGHT");
-    REQUIRE(first && second && scene.Layout());
-    CHECK(!scene.finder.Result());
+    REQUIRE(scene.Say(AgentChatEntryKind::User, "Light and light"));
+    REQUIRE(scene.Say(AgentChatEntryKind::Thought, "light"));
+    REQUIRE(scene.Say(AgentChatEntryKind::Answer, "a **LIG**HT"));
+    CHECK(!scene.finder.Result() && scene.finder.CurrentEntry() == 0);
 
     scene.finder.SetText("light");
-    scene.finder.Update(*scene.list, 0.0f);
-    CHECK(scene.Shows(1, 3));
-    CHECK(Painted(*first) == 10 && Painted(*second) == 5);
+    REQUIRE(scene.Update(1));
+    CHECK(scene.Shows(1, 3) && scene.finder.CurrentEntry() == 1);
     CHECK(scene.finder.Step(true) && scene.Shows(2, 3));
-    CHECK(HasSelection(*first) && !HasSelection(*second));
-    CHECK(scene.finder.Step(true) && scene.Shows(3, 3));
-    CHECK(!HasSelection(*first) && HasSelection(*second));
+    CHECK(scene.finder.Step(true) && scene.Shows(3, 3) && scene.finder.CurrentEntry() == 3);
     CHECK(scene.finder.Step(true) && scene.Shows(1, 3));
     CHECK(scene.finder.Step(false) && scene.Shows(3, 3));
 
+    scene.finder.SetText("lights");
+    REQUIRE(scene.Update(1));
+    CHECK(scene.Shows(0, 0) && !scene.finder.Step(true) && scene.finder.CurrentEntry() == 0);
+
     scene.finder.SetText("");
-    scene.finder.Update(*scene.list, 0.0f);
+    REQUIRE(scene.Update(1));
     CHECK(!scene.finder.Result());
-    CHECK(Painted(*first) == 0 && Painted(*second) == 0);
-    CHECK(!HasSelection(*first) && !HasSelection(*second));
 }
 
-// 접힌 것은 찾지 않는다. 없으면 0개이고 갈 곳이 없다.
-TEST(AssistantFinder_SkipsCollapsedText) {
-    FinderScene scene;
-    REQUIRE(scene.Make());
-    const SharedPtr<ui::RichText> hidden = scene.Add("door");
-    REQUIRE(hidden && scene.Add("window"));
-    hidden->SetVisibility(ui::Visibility::Collapsed);
-    REQUIRE(scene.Layout());
-    scene.finder.SetText("door");
-    scene.finder.Update(*scene.list, 0.0f);
-    CHECK(scene.Shows(0, 0));
-    CHECK(!scene.finder.Step(true) && !scene.finder.CurrentBounds());
-
-    hidden->SetVisibility(ui::Visibility::Visible);
-    REQUIRE(scene.Layout());
-    scene.finder.Update(*scene.list, 0.0f);
-    CHECK(scene.Shows(1, 1) && scene.finder.CurrentBounds());
-}
-
-// 보던 자리 위의 것은 건너뛴다. 아래에 없으면 마지막 것이다.
+// 보던 항목이나 그 뒤의 첫 것을 고른다. 없으면 마지막 것이다.
 TEST(AssistantFinder_StartsWhereTheUserLooks) {
     FinderScene scene;
-    REQUIRE(scene.Make());
-    REQUIRE(scene.Add("key") && scene.Add("key") && scene.Add("none") && scene.Layout());
+    REQUIRE(scene.Say(AgentChatEntryKind::User, "key"));
+    REQUIRE(scene.Say(AgentChatEntryKind::Thought, "hm"));
+    REQUIRE(scene.Say(AgentChatEntryKind::Answer, "key key"));
+    REQUIRE(scene.Say(AgentChatEntryKind::User, "none"));
     scene.finder.SetText("key");
-    scene.finder.Update(*scene.list, 12.0f);
-    CHECK(scene.Shows(2, 2));
+    REQUIRE(scene.Update(2));
+    CHECK(scene.Shows(2, 3));
 
     scene.finder.SetText("ke");
-    scene.finder.Update(*scene.list, 150.0f);
-    CHECK(scene.Shows(2, 2));
+    REQUIRE(scene.Update(4));
+    CHECK(scene.Shows(3, 3));
+    scene.finder.SetText("k");
+    REQUIRE(scene.Update(0));
+    CHECK(scene.Shows(3, 3));
 }
 
-// 글이 더 와도 고른 것은 그대로다. 사용자가 그 뒤에 고른 글도 풀지 않는다.
+// 답이 더 와도 고른 것은 그대로다. 고른 것이 없어지면 다시 고른다.
 TEST(AssistantFinder_KeepsThePickWhileTextArrives) {
     FinderScene scene;
-    REQUIRE(scene.Make());
-    const SharedPtr<ui::RichText> first = scene.Add("red red");
-    const SharedPtr<ui::RichText> last = scene.Add("blue");
-    REQUIRE(first && last && scene.Layout());
+    REQUIRE(scene.Say(AgentChatEntryKind::User, "red red"));
+    REQUIRE(scene.Say(AgentChatEntryKind::Answer, "blue"));
     scene.finder.SetText("red");
-    scene.finder.Update(*scene.list, 0.0f);
-    REQUIRE(scene.finder.Step(true) && scene.Shows(2, 2));
+    REQUIRE(scene.Update(1) && scene.finder.Step(true) && scene.Shows(2, 2));
 
-    REQUIRE(scene.Say(*last, "blue red") && scene.Layout());
-    REQUIRE(first->Select(0, 1));
-    scene.finder.Update(*scene.list, 0.0f);
+    REQUIRE(scene.entries[1].text.TryAssign("blue red"));
+    ++scene.entries[1].revision;
+    REQUIRE(scene.Update(1));
     CHECK(scene.Shows(2, 3));
-    CHECK(Painted(*last) == 3);
-    usize begin = 0;
-    usize end = 0;
-    first->GetSelection(begin, end);
-    CHECK(begin == 0 && end == 1);
 
-    // 고른 글이 없어지면 마지막 것을 고른다.
-    REQUIRE(scene.Say(*first, "none") && scene.Layout());
-    scene.finder.Update(*scene.list, 0.0f);
-    CHECK(scene.Shows(1, 1) && HasSelection(*last));
+    REQUIRE(scene.entries[0].text.TryAssign("none"));
+    ++scene.entries[0].revision;
+    REQUIRE(scene.Update(1));
+    CHECK(scene.Shows(1, 1) && scene.finder.CurrentEntry() == 2);
+
+    // 앞의 항목이 사라졌다.
+    REQUIRE(scene.entries.TryRemoveAt(0) && scene.Update(2));
+    CHECK(scene.Shows(1, 1) && scene.finder.CurrentEntry() == 2);
+}
+
+// 화면에 있는 것을 모두 칠하고 고른 것은 고른 글로 만든다. 사용자가 그 뒤에 고른 글은 풀지 않는다.
+TEST(AssistantFinder_PaintsWhatIsShown) {
+    FinderScene scene;
+    REQUIRE(scene.Say(AgentChatEntryKind::User, "Light and light"));
+    REQUIRE(scene.Say(AgentChatEntryKind::User, "a LIGHT"));
+    const SharedPtr<ui::RichText> first = scene.Show("Light and light");
+    const SharedPtr<ui::RichText> second = scene.Show("a LIGHT");
+    REQUIRE(first && second);
+    const AssistantSaid::Part firstParts[] = {{"Light and light", first}};
+    const AssistantSaid::Part secondParts[] = {{"a LIGHT", second}};
+    const auto paint = [&]() noexcept {
+        scene.finder.Paint(1, firstParts);
+        scene.finder.Paint(2, secondParts);
+    };
+
+    scene.finder.SetText("light");
+    REQUIRE(scene.Update(1) && scene.finder.Step(true));
+    paint();
+    CHECK(Painted(*first) == 10 && Painted(*second) == 5);
+    CHECK(Selected(*first) == "light" && Selected(*second).IsEmpty());
+
+    REQUIRE(first->Select(0, 1));
+    REQUIRE(scene.Update(1));
+    paint();
+    CHECK(Selected(*first) == "L");
+
+    CHECK(scene.finder.Step(true));
+    paint();
+    CHECK(Selected(*first).IsEmpty() && Selected(*second) == "LIGHT");
+
+    scene.finder.SetText("");
+    paint();
+    CHECK(Painted(*first) == 0 && Painted(*second) == 0);
+    CHECK(Selected(*first).IsEmpty() && Selected(*second).IsEmpty());
+}
+
+// 답의 요소에 보이는 글은 대화의 글에서 센 것과 같은 자리다. 표, 코드, 목록, 칩을 모두 본다.
+TEST(AssistantFinder_MatchesTheAnswerOnScreen) {
+    constexpr StringView Markdown = "# Cube list\n\n"
+                                    "A **cube** and `cube` near [Cube 1](rocks:12), then cube.\n\n"
+                                    "- [Cube 2](rocks:13)[Cube 3](rocks:14) cube\n- plain\n\n"
+                                    "| Name | Kind |\n|---|---|\n| [Cube 4](rocks:15) | cube |\n\n"
+                                    "```json\n{\"cube\": 1}\n```\n\n"
+                                    "[docs](https://example.com/cube) end";
+    FinderScene scene;
+    REQUIRE(scene.Say(AgentChatEntryKind::Answer, Markdown));
+    auto answer = scene.scene.parts.Make<AssistantAnswer>(scene.scene.view, uint64{1});
+    REQUIRE(answer && answer->Build());
+    // 대화 없이 글만 넣는다.
+    ui::MarkdownView& view = static_cast<ui::MarkdownView&>(*answer->ChildAt(0));
+    REQUIRE(view.SetMarkdown(Text::FromValue(Markdown)));
+    Parts parts(scene.scene.allocator);
+    REQUIRE(answer->CollectSaid(parts));
+
+    scene.finder.SetText("cube");
+    REQUIRE(scene.Update(1));
+    REQUIRE(scene.Shows(1, 11));
+    scene.finder.Paint(1, parts.View());
+    // 화면의 글에서 칩은 한 글자다. 찾은 것마다 그 글이나 칩 하나가 골라진다.
+    uint32 chips = 0;
+    uint32 words = 0;
+    for (uint32 step = 0; step < 11; ++step) {
+        for (const AssistantSaid::Part& part : parts) {
+            const StringView selected = Selected(*part.shown);
+            chips += selected == "\xEF\xBF\xBC" ? 1 : 0;
+            words += EqualsIgnoringAsciiCase(selected, "cube") ? 1 : 0;
+        }
+
+        CHECK(chips + words == step + 1);
+        CHECK(scene.finder.Step(true));
+        scene.finder.Paint(1, parts.View());
+    }
+
+    CHECK(chips == 4 && words == 7);
+}
+
+// 같은 항목에서 화면 위로 지나간 것은 건너뛴다.
+TEST(AssistantFinder_SkipsWhatIsAboveTheView) {
+    FinderScene scene;
+    REQUIRE(scene.Say(AgentChatEntryKind::Answer, "key\n\nkey\n\nnone"));
+    REQUIRE(scene.Say(AgentChatEntryKind::User, "key"));
+    auto stack = scene.scene.parts.Column();
+    const SharedPtr<ui::RichText> shown[] = {scene.Show("key"), scene.Show("key"),
+                                             scene.Show("none")};
+    Parts parts(scene.scene.allocator);
+    for (const SharedPtr<ui::RichText>& text : shown) {
+        scene.scene.parts.Add(stack, text);
+        REQUIRE(text && parts.TryPushBack({text->GetPlainText(), text}));
+    }
+
+    REQUIRE(scene.scene.parts.IsGood() && stack->Prepass(1) &&
+            stack->Arrange(ui::Geometry::Root({200, 200}, {})));
+    const float second = shown[1]->GetGeometry().render.Apply(Vec2{}).y;
+    scene.finder.SetText("key");
+    REQUIRE(scene.Update(1));
+    scene.finder.SkipAbove(1, parts.View(), 0.0f);
+    CHECK(scene.Shows(1, 3));
+    CHECK(scene.finder.CurrentBounds(1, parts.View()) &&
+          !scene.finder.CurrentBounds(2, parts.View()));
+    scene.finder.SkipAbove(1, parts.View(), second + 1.0f);
+    CHECK(scene.Shows(2, 3));
+    scene.finder.SkipAbove(1, parts.View(), 190.0f);
+    CHECK(scene.Shows(3, 3) && scene.finder.CurrentEntry() == 2);
 }
 
 } // namespace rocks::editor

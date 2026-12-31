@@ -12,6 +12,8 @@
 
 namespace rocks::editor {
 
+class AgentChat;
+
 // 대화의 요소가 창에 시키는 일이다. 요소는 대화를 직접 바꾸지 않는다. 단추를 누른 자리에서 화면을
 // 다시 만들면 누른 단추가 그 안에서 사라지므로, 여기서는 대화만 바꾸고 화면은 다음 프레임에
 // 맞춘다.
@@ -19,6 +21,11 @@ namespace rocks::editor {
 // 번호는 AgentChat의 것이다. 이미 없어진 것이면 아무 일도 없다.
 class AssistantActions {
 public:
+    // 화면에 보이는 대화다. 없으면 nullptr이다.
+    virtual const AgentChat* ShownChat() const noexcept = 0;
+    // 쓰던 자리가 사라졌으므로 입력 칸으로 초점을 돌린다.
+    virtual void FocusInput() noexcept = 0;
+
     virtual void SetFold(uint64 entry, AgentChatFold fold) noexcept = 0;
     virtual void SetCardFold(uint64 entry, AgentChatFold fold) noexcept = 0;
 

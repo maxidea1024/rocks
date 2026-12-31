@@ -25,10 +25,12 @@ public:
 
     Result<void> Build() noexcept override;
     Result<void> Refresh(const AgentChat& chat) noexcept override;
+    Result<void> CollectSaid(Array<AssistantSaid::Part>& out) const noexcept override;
 
 private:
     uint64 entry_;
-    uint32 shown_ = 0;
+    // 화면에 있는 글의 revision이다.
+    Optional<uint32> shown_;
     SharedPtr<ui::MarkdownView> markdown_;
     SharedPtr<AssistantLinkDecorator> links_;
 };

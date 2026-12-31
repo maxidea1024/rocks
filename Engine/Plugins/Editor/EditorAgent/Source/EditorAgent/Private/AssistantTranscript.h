@@ -1,6 +1,5 @@
 #pragma once
 
-#include "AgentChatPlace.h"
 #include "AssistantBlock.h"
 #include "AssistantFinder.h"
 
@@ -10,65 +9,73 @@
 #include <Core/Text/StringView.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Controls/SearchResultInfo.h>
+#include <UiFramework/Lists/ListPlace.h>
+#include <UiFramework/Lists/TableRowSource.h>
 
 namespace rocks::ui {
 
-class Frame;
 class Overlay;
-class ScrollView;
 
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
+class AssistantChatList;
 class AssistantWorking;
 
-// 대화의 내용이다. 항목을 블록으로 묶어 세로로 쌓고, 바뀐 블록만 고친다. 앞의 블록은 그대로 두므로
-// 고른 글과 펼친 것이 답이 흘러오는 동안 풀리지 않는다.
+// 대화의 내용이다. 항목을 블록으로 묶어 세로로 쌓는다. 화면에 보이는 블록만 요소가 있으므로 대화가
+// 길어져도 느려지지 않는다. 바뀐 블록만 고친다.
 //
 // 맨 아래를 보고 있으면 새 글을 따라 내려간다. 위로 올렸으면 그 자리에 있고 맨 아래로 가는 단추가
-// 나온다. 긴 대화는 뒤쪽만 만들고, 앞은 단추를 눌러 더 만든다.
-class AssistantTranscript final : public ui::Element {
+// 나온다.
+class AssistantTranscript final : public ui::Element, private ui::TableRowSource {
     ROCKS_UI_ELEMENT(AssistantTranscript, Element)
 
 public:
-    // 한 번에 만드는 블록의 수다.
-    static constexpr usize BlockStep = 120;
+    // 화면 밖으로 나간 블록을 이만큼 보관했다가 다시 쓴다. 고른 글과 가로 스크롤이 남는다.
+    static constexpr usize KeptBlocks = 64;
 
     AssistantTranscript(Allocator& allocator, AssistantView& view) noexcept;
     ~AssistantTranscript() noexcept override;
 
     Result<void> Build() noexcept;
-    // 보일 대화를 바꾼다. 다음 Refresh가 처음부터 다시 만든다.
+    // 다른 대화를 보이기 전에 부른다.
     void Clear() noexcept;
+    // 대화가 바뀌었거나 화면만 다시 맞춰야 할 때 부른다. view.actions.ShownChat()이 chat이어야
+    // 한다.
     Result<void> Refresh(const AgentChat& chat) noexcept;
-    // 대화 안에서 text를 찾아 칠하고 보던 자리에서 가까운 것으로 간다. 아직 만들지 않은 앞쪽에
-    // 있으면 거기까지 만든다. 비우면 그만둔다.
-    void Find(StringView text, const AgentChat& chat) noexcept;
+
+    // 대화의 말에서 찾아 모두 칠하고 하나를 고른다. 고른 것이 보이지 않으면 그 자리로 간다. 빈
+    // 글이면 그만둔다.
+    Result<void> Find(StringView text, const AgentChat& chat) noexcept;
     void StepFind(bool forward) noexcept;
 
     Optional<ui::SearchResultInfo> FindResult() const noexcept {
         return finder_.Result();
     }
 
-    // 지금 보는 자리다. 맨 아래를 보고 있으면 비어 있다.
-    Optional<AgentChatPlace> Here() const noexcept;
-    // Clear 다음에 부른다. 다음 Refresh가 그 자리를 보인다. 없어진 자리면 맨 아래다.
-    void GoTo(const AgentChatPlace& place) noexcept;
-
+    // 지금 보는 자리다. 맨 아래를 따라가고 있으면 비어 있다.
+    Optional<ui::ListPlace> Here() const noexcept;
+    // Clear 뒤 첫 Refresh가 이 자리를 보인다. 없어진 항목이면 맨 위다.
+    void GoTo(const ui::ListPlace& place) noexcept;
     // 맨 아래로 가서 새 글을 따라간다.
     void Follow() noexcept;
-
-    bool IsFollowing() const noexcept {
-        return follows_;
-    }
+    bool IsFollowing() const noexcept;
+    // 다음 Refresh에서 블록이 커지거나 작아져도 보던 자리가 움직이지 않는다. 카드를 펼치거나 접을
+    // 때 부른다.
+    void HoldPlace() noexcept;
+    void ScrollPage(bool down) noexcept;
+    void ScrollToStart() noexcept;
 
     usize BlockCount() const noexcept {
-        return blocks_.Size();
+        return plan_.Size();
     }
 
-    AssistantBlock* BlockAt(usize index) const noexcept {
-        return blocks_[index].element.Get();
+    // index번 블록의 요소다. 만든 적이 없거나 버렸으면 nullptr이다.
+    AssistantBlock* BlockAt(usize index) const noexcept;
+
+    AssistantChatList& List() const noexcept {
+        return *list_;
     }
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -93,49 +100,65 @@ private:
         uint64 first = 0;
         // 든 항목들의 수와 revision을 더한 것이다. 바뀌면 다시 그린다.
         uint64 signature = 0;
-        SharedPtr<AssistantBlock> element;
 
-        bool IsSame(const Block& other) const noexcept {
-            return kind == other.kind && first == other.first;
-        }
+        // 목록에서 이 블록을 가리키는 키다.
+        uint64 Key() const noexcept;
     };
 
-    Result<void> Plan(const AgentChat& chat, Array<Block>& out) const noexcept;
+    // 만들어 둔 블록 요소다.
+    struct Kept {
+        uint64 key = 0;
+        uint64 signature = 0;
+        SharedPtr<AssistantBlock> element;
+        // 화면에서 떨어진 순서다. 0이면 화면에 있다.
+        uint64 left = 0;
+    };
+
+    Result<void> PlanBlocks(const AgentChat& chat, Array<Block>& out) const noexcept;
+    // 블록 key의 번호다.
+    Optional<usize> FindBlock(uint64 key) const noexcept;
+    Kept* FindKept(uint64 key) noexcept;
     SharedPtr<AssistantBlock> Make(const Block& block) noexcept;
-    void RemoveFrom(usize index) noexcept;
-    void ShowEarlier() noexcept;
-    void OnScrolled(float offset) noexcept;
-    // 찾은 것이 보이게 스크롤한다. 배치가 자리 잡을 때까지 몇 번 맞춘다.
-    void RevealFound() noexcept;
-    // 보이는 영역의 위 끝이다(창 좌표).
-    float ViewTop() const noexcept;
-    Result<void> ScrollToFound() noexcept;
-    // 요소의 위 끝을 보이는 영역에서 잰다. 아직 자리가 없으면 비어 있다.
-    Optional<float> TopOf(const ui::Element& element) const noexcept;
-    Result<void> ScrollToPlace() noexcept;
+    // 블록의 요소를 지금 대화에 맞춘다. 없으면 만든다.
+    Result<SharedPtr<AssistantBlock>> Prepare(const Block& block, const AgentChat& chat) noexcept;
+    // 화면에서 떨어진 것이 KeptBlocks보다 많으면 오래된 것부터 버린다.
+    void TrimKept() noexcept;
+
+    // 화면에 있는 첫 블록의 항목 번호다. 없으면 0이다.
+    uint64 FirstShownEntry() const noexcept;
+    void Paint(const Kept& kept) noexcept;
+    void PaintAll() noexcept;
+    // 고른 것이 보이지 않으면 스크롤한다. 옮겼으면 참이고, 배치한 뒤 다시 부른다.
+    Result<bool> RevealFound() noexcept;
+    void StartReveal() noexcept;
+    // 창 좌표 y를 보이는 영역의 위 끝에서 잰다.
+    Optional<float> FromTop(float y) const noexcept;
     void ShowToEnd() noexcept;
 
+    // ---- TableRowSource ----
+
+    uint32 RootCount() const noexcept override;
+    uint64 RootKey(uint32 index) const noexcept override;
+    Result<SharedPtr<ui::Element>> CreateRow(Allocator& allocator) noexcept override;
+    Result<void> BindRow(ui::Element& row, ui::TableItem item) noexcept override;
+    void ReleaseRow(ui::Element& row, ui::TableItem item) noexcept override;
+
     AssistantView& view_;
-    Array<Block> blocks_;
-    // 이 번호의 항목부터 보인다. 0이면 다음 Refresh가 정한다.
-    uint64 from_ = 0;
-    usize limit_ = BlockStep;
+    Array<Block> plan_;
+    // PlanBlocks가 다시 쓰는 자리다.
+    Array<Block> next_;
+    Array<Kept> kept_;
+    uint64 leaves_ = 0;
+    AssistantFinder finder_;
     SharedPtr<ui::Overlay> root_;
-    SharedPtr<ui::ScrollView> scroll_;
-    SharedPtr<ui::Frame> padded_;
-    SharedPtr<ui::VerticalStack> list_;
-    SharedPtr<ui::Element> earlier_;
+    SharedPtr<AssistantChatList> list_;
+    // 마지막 행에 있다. 일하지 않을 때는 접혀 있다.
     SharedPtr<AssistantWorking> working_;
     SharedPtr<ui::Element> toEnd_;
-    // 앞을 더 만든 뒤 보던 자리를 지킨다: 끝에서의 거리와 남은 배치 수다.
-    float keptFromEnd_ = 0;
-    float side_ = 0;
-    uint32 keeps_ = 0;
-    AgentChatPlace place_;
-    uint32 places_ = 0;
-    AssistantFinder finder_;
-    uint32 reveals_ = 0;
-    bool follows_ = true;
+    // 다음 Refresh가 보일 자리다.
+    Optional<ui::ListPlace> place_;
+    bool holds_ = false;
+    bool reveals_ = false;
 };
 
 } // namespace rocks::editor

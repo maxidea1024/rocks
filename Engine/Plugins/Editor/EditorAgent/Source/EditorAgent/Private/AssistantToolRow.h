@@ -25,7 +25,7 @@ private:
     void FillDetails(const AgentChatEntry& entry) noexcept;
 
     uint64 entry_;
-    uint32 shown_ = 0;
+    Optional<uint32> shown_;
     bool open_ = false;
     String input_;
     String output_;

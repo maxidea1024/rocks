@@ -4,11 +4,13 @@
 #include "AssistantAnswer.h"
 #include "AssistantBubble.h"
 #include "AssistantChangesCard.h"
+#include "AssistantChatList.h"
 #include "AssistantDecisionRow.h"
 #include "AssistantNoticeCard.h"
 #include "AssistantPlanCard.h"
 #include "AssistantStyle.h"
 #include "AssistantThought.h"
+#include "AssistantTranscriptRow.h"
 #include "AssistantTurnTools.h"
 #include "AssistantWorking.h"
 
@@ -18,35 +20,38 @@
 #include <Localization/Loc.h>
 #include <UiCore/Geometry.h>
 #include <UiCore/SlotPlacement.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
-#include <UiFramework/Layout/VerticalStack.h>
-#include <UiFramework/Scrolling/ScrollView.h>
-#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/RichText/RichText.h>
 
 namespace rocks::editor {
 
 namespace {
 
-constexpr Vec4 ListPadding{AssistantStyle::ChatMargin, AssistantStyle::ChatMargin,
-                           AssistantStyle::ChatMargin, AssistantStyle::ChatMargin};
 constexpr float TurnToolsGap = 8.0f;
 constexpr float ToEndSize = 30.0f;
 constexpr Vec4 ToEndPadding{0, 0, 0, 10};
-// 남은 거리가 이 값 이하면 맨 아래를 보고 있는 것이다.
-constexpr float FollowDistance = 4.0f;
 // 찾은 글이 보이는 자리의 위아래 여백이다(위쪽에는 찾기 칸이 떠 있다). 밖이면 창의 이 몫만큼 아래로
 // 옮긴다.
 constexpr float FoundMargin = 56.0f;
 constexpr float FoundPlace = 0.35f;
-// 줄바꿈 글은 높이가 한 배치 늦게 정해지고 카드 안의 글은 그만큼 더 늦다.
-constexpr uint32 SettlingArrangements = 4;
+// 옮긴 자리에 새로 만든 행이 놓인 뒤 다시 맞추는 수다.
+constexpr uint32 RevealPasses = 4;
+// 키의 아래쪽 bit에 블록의 종류를 담는다. 항목 번호는 1부터라 블록의 키는 WorkingKey보다 크다.
+constexpr uint32 KindBits = 4;
+constexpr uint64 WorkingKey = 0;
 
 } // namespace
 
+uint64 AssistantTranscript::Block::Key() const noexcept {
+    return (first << KindBits) | static_cast<uint64>(kind);
+}
+
 AssistantTranscript::AssistantTranscript(Allocator& allocator, AssistantView& view) noexcept
-    : Element(allocator), view_(view), blocks_(allocator), finder_(allocator) {
+    : Element(allocator), view_(view), plan_(allocator), next_(allocator), kept_(allocator),
+      finder_(allocator) {
 }
 
 AssistantTranscript::~AssistantTranscript() noexcept = default;
@@ -54,23 +59,8 @@ AssistantTranscript::~AssistantTranscript() noexcept = default;
 Result<void> AssistantTranscript::Build() noexcept {
     AssistantParts& parts = view_.parts;
     root_ = parts.Make<ui::Overlay>();
-    scroll_ = parts.Make<ui::ScrollView>();
-    auto column = parts.Column(AssistantStyle::BlockGap);
-    list_ = parts.Column();
+    list_ = parts.Make<AssistantChatList>(static_cast<ui::TableRowSource&>(*this));
     working_ = parts.Make<AssistantWorking>(view_);
-    if (working_) {
-        parts.Check(working_->Build());
-        working_->SetVisibility(ui::Visibility::Collapsed);
-    }
-
-    auto earlier =
-        parts.TextButton(Loc("EditorAgent.Transcript.Earlier", "Show earlier messages"), false,
-                         Delegate<void()>::CreateRaw(this, &AssistantTranscript::ShowEarlier));
-    earlier_ = earlier;
-    parts.Add(column, earlier_, {.alignment = ui::StackAlignment::Center});
-    parts.Add(column, list_);
-    parts.Add(column, working_);
-    padded_ = parts.Pad(ListPadding, column);
     auto toEnd =
         parts.ButtonOf(parts.Icon(assistant_icons::ToEnd, AssistantStyle::IconSize,
                                   ui::ColorRef{ui::ColorSource::Foreground}),
@@ -89,46 +79,37 @@ Result<void> AssistantTranscript::Build() noexcept {
     parts.Check(toEnd->SetSlotPlacement({.padding = ToEndPadding,
                                          .horizontal = ui::StackAlignment::Center,
                                          .vertical = ui::StackAlignment::End}));
-    earlier_->SetVisibility(ui::Visibility::Collapsed);
-    scroll_->SetClipToBounds(true);
-    scroll_->SetOnUserScrolled(
-        Delegate<void(float)>::CreateRaw(this, &AssistantTranscript::OnScrolled));
-    parts.Check(scroll_->TryAddChild(padded_));
-    parts.Check(root_->TryAddSlot(scroll_, 0));
+    parts.Check(working_->Build());
+    working_->SetVisibility(ui::Visibility::Collapsed);
+    parts.Check(list_->Build());
+    parts.Check(root_->TryAddSlot(list_, 0));
     parts.Check(root_->TryAddSlot(toEnd_, 1));
     parts.Check(TryAddChild(root_));
     ShowToEnd();
     return parts.Take();
 }
 
-void AssistantTranscript::RemoveFrom(usize index) noexcept {
-    while (blocks_.Size() > index) {
-        if (const SharedPtr<AssistantBlock>& element = blocks_[blocks_.Size() - 1].element;
-            element) {
-            list_->RemoveSlot(*element);
-        }
-
-        static_cast<void>(blocks_.TryPopBack());
-    }
-}
-
 void AssistantTranscript::Clear() noexcept {
-    RemoveFrom(0);
-    from_ = 0;
-    limit_ = BlockStep;
-    keeps_ = 0;
-    places_ = 0;
-    reveals_ = 0;
+    list_->ReleaseAllRows();
+    // 항목 번호는 대화마다 1부터라 다른 대화의 높이를 쓰면 안 된다.
+    list_->InvalidateRowHeights();
+    plan_.Clear();
+    kept_.Clear();
     finder_.SetText({});
-    follows_ = true;
+    place_.Reset();
+    holds_ = false;
+    reveals_ = false;
     working_->SetVisibility(ui::Visibility::Collapsed);
-    earlier_->SetVisibility(ui::Visibility::Collapsed);
-    ShowToEnd();
+    Follow();
 }
 
-Result<void> AssistantTranscript::Plan(const AgentChat& chat, Array<Block>& out) const noexcept {
+Result<void> AssistantTranscript::PlanBlocks(const AgentChat& chat,
+                                             Array<Block>& out) const noexcept {
     const Span<const AgentChatEntry> entries = chat.Entries();
     Result<void> planned = Result<void>::Success();
+    // 차례는 항목과 같은 순서라 나란히 걷는다. 대화가 길면 차례마다 처음부터 찾는 비용이 크다.
+    const Span<const AgentChatTurn> turns = chat.Turns();
+    usize walked = 0;
     bool answered = false;
     // 다시 보내는 단추들이 켜지고 꺼지는 때다.
     const uint64 may = view_.actions.MaySend() ? 1 : 0;
@@ -188,7 +169,12 @@ Result<void> AssistantTranscript::Plan(const AgentChat& chat, Array<Block>& out)
             continue;
         }
 
-        const AgentChatTurn* const done = chat.Turn(turn);
+        while (walked < turns.Size() && turns[walked].number < turn) {
+            ++walked;
+        }
+
+        const AgentChatTurn* const done =
+            walked < turns.Size() && turns[walked].number == turn ? &turns[walked] : nullptr;
         if (planned && answered && done != nullptr && !done->IsOpen()) {
             Block tools;
             tools.kind = Kind::TurnTools;
@@ -229,70 +215,129 @@ SharedPtr<AssistantBlock> AssistantTranscript::Make(const Block& block) noexcept
     return parts.Make<AssistantTurnTools>(view_, block.first);
 }
 
+Optional<usize> AssistantTranscript::FindBlock(uint64 key) const noexcept {
+    // 최근 것을 찾는 일이 많다.
+    for (usize index = plan_.Size(); index > 0; --index) {
+        if (plan_[index - 1].Key() == key) {
+            return index - 1;
+        }
+    }
+
+    return {};
+}
+
+AssistantTranscript::Kept* AssistantTranscript::FindKept(uint64 key) noexcept {
+    for (Kept& kept : kept_) {
+        if (kept.key == key) {
+            return &kept;
+        }
+    }
+
+    return nullptr;
+}
+
+AssistantBlock* AssistantTranscript::BlockAt(usize index) const noexcept {
+    for (const Kept& kept : kept_) {
+        if (kept.key == plan_[index].Key()) {
+            return kept.element.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+Result<SharedPtr<AssistantBlock>> AssistantTranscript::Prepare(const Block& block,
+                                                               const AgentChat& chat) noexcept {
+    using Prepared = Result<SharedPtr<AssistantBlock>>;
+    Kept* kept = FindKept(block.Key());
+    if (kept != nullptr && kept->signature == block.signature) {
+        return Prepared::Success(kept->element);
+    }
+
+    SharedPtr<AssistantBlock> element = kept != nullptr ? kept->element : Make(block);
+    if (kept == nullptr) {
+        if (!element) {
+            return Prepared::Failure(view_.parts.Take().Error());
+        }
+
+        if (auto built = element->Build(); !built) {
+            return Prepared::Failure(built.Error());
+        }
+    }
+
+    if (auto shown = element->Refresh(chat); !shown) {
+        return Prepared::Failure(shown.Error());
+    }
+
+    if (kept != nullptr) {
+        kept->signature = block.signature;
+    } else {
+        // 만들다 실패한 것은 남기지 않는다. 다음에 처음부터 다시 만든다.
+        auto stored = kept_.TryPushBack(
+            Kept{.key = block.Key(), .signature = block.signature, .element = element});
+        if (!stored) {
+            return Prepared::Failure(stored.Error());
+        }
+
+        kept = &kept_[kept_.Size() - 1];
+    }
+
+    // 바뀐 글은 칠한 것이 지워졌다.
+    if (finder_.IsFinding()) {
+        Paint(*kept);
+    }
+
+    return Prepared::Success(Move(element));
+}
+
+void AssistantTranscript::TrimKept() noexcept {
+    usize away = 0;
+    for (const Kept& kept : kept_) {
+        away += kept.left != 0 ? 1 : 0;
+    }
+
+    for (; away > KeptBlocks; --away) {
+        usize oldest = kept_.Size();
+        for (usize index = 0; index < kept_.Size(); ++index) {
+            if (kept_[index].left != 0 &&
+                (oldest == kept_.Size() || kept_[index].left < kept_[oldest].left)) {
+                oldest = index;
+            }
+        }
+
+        static_cast<void>(kept_.TryRemoveAt(oldest));
+    }
+}
+
 Result<void> AssistantTranscript::Refresh(const AgentChat& chat) noexcept {
     AssistantParts& parts = view_.parts;
-    Array<Block> planned(parts.GetAllocator());
-    if (auto made = Plan(chat, planned); !made) {
+    next_.Clear();
+    if (auto made = PlanBlocks(chat, next_); !made) {
         return made;
     }
 
-    // 보일 첫 블록은 대화를 열 때 한 번 정한다. 글이 늘 때마다 옮기면 앞의 블록이 모두 바뀐다.
-    usize start = 0;
-    while (from_ != 0 && start < planned.Size() &&
-           (planned[start].kind == Kind::TurnTools || planned[start].first != from_)) {
-        ++start;
+    bool isSame = next_.Size() == plan_.Size();
+    for (usize index = 0; isSame && index < next_.Size(); ++index) {
+        isSame = next_[index].Key() == plan_[index].Key();
     }
 
-    if (from_ != 0 && start == planned.Size()) {
-        // 보던 항목이 없어졌다.
-        from_ = 0;
+    Array<Block> before = Move(plan_);
+    plan_ = Move(next_);
+    next_ = Move(before);
+    if (!isSame) {
+        list_->RefreshItems();
     }
 
-    if (from_ == 0 && !planned.IsEmpty()) {
-        start = planned.Size() > limit_ ? planned.Size() - limit_ : 0;
-        // 차례의 처음부터 보인다.
-        while (start > 0 && planned[start].kind != Kind::Bubble) {
-            --start;
-        }
-
-        from_ = planned[start].first;
-    }
-
-    earlier_->SetVisibility(start > 0 && start < planned.Size() ? ui::Visibility::Visible
-                                                                : ui::Visibility::Collapsed);
-    const usize count = planned.Size() - start;
-    usize same = 0;
-    while (same < blocks_.Size() && same < count && blocks_[same].IsSame(planned[start + same])) {
-        ++same;
-    }
-
-    RemoveFrom(same);
-    for (usize index = 0; index < count; ++index) {
-        Block& next = planned[start + index];
-        const bool isNew = index >= blocks_.Size();
-        if (isNew) {
-            next.element = Make(next);
-            if (!next.element || !parts.Check(next.element->Build())) {
-                return parts.Take();
+    // 화면에 있는 것만 고친다. 나머지는 화면에 들어올 때 맞춘다(BindRow).
+    for (usize index = kept_.Size(); index > 0; --index) {
+        const uint64 key = kept_[index - 1].key;
+        const Optional<usize> block = FindBlock(key);
+        if (!block) {
+            static_cast<void>(kept_.TryRemoveAt(index - 1));
+        } else if (kept_[index - 1].left == 0) {
+            if (auto shown = Prepare(plan_[*block], chat); !shown) {
+                return Result<void>::Failure(shown.Error());
             }
-
-            ui::StackSlot slot;
-            if (index > 0) {
-                slot.before = next.kind == Kind::Bubble      ? AssistantStyle::TurnGap
-                              : next.kind == Kind::TurnTools ? TurnToolsGap
-                                                             : AssistantStyle::BlockGap;
-            }
-
-            parts.Add(list_, next.element, slot);
-            parts.Check(blocks_.TryPushBack(Move(next)));
-        } else if (blocks_[index].signature == next.signature) {
-            continue;
-        } else {
-            blocks_[index].signature = next.signature;
-        }
-
-        if (!parts.IsGood() || !parts.Check(blocks_[index].element->Refresh(chat))) {
-            return parts.Take();
         }
     }
 
@@ -302,173 +347,194 @@ Result<void> AssistantTranscript::Refresh(const AgentChat& chat) noexcept {
         parts.Check(working_->Refresh(chat));
     }
 
-    // 새로 온 글도 칠한다. 사용자가 보는 자리는 옮기지 않는다.
-    if (!finder_.GetText().IsEmpty()) {
-        finder_.Update(*list_, ViewTop());
+    if (place_) {
+        list_->SetPlace(*place_);
+        place_.Reset();
     }
 
-    if (follows_) {
-        scroll_->ScrollToEnd();
+    if (holds_) {
+        list_->HoldPlace();
+        holds_ = false;
+    }
+
+    // 새로 온 말도 센다. 사용자가 보는 자리는 옮기지 않는다.
+    if (finder_.IsFinding()) {
+        auto found = finder_.Update(chat.Entries(), FirstShownEntry());
+        parts.Check(found ? Result<void>::Success() : Result<void>::Failure(found.Error()));
+        PaintAll();
     }
 
     return parts.Take();
 }
 
-void AssistantTranscript::ShowEarlier() noexcept {
-    keptFromEnd_ = scroll_->GetMaxScrollOffset() - scroll_->GetScrollOffset();
-    keeps_ = SettlingArrangements;
-    follows_ = false;
-    limit_ = blocks_.Size() + BlockStep;
-    from_ = 0;
-    view_.actions.RefreshSoon();
+// ---- 자리 ----
+
+Optional<ui::ListPlace> AssistantTranscript::Here() const noexcept {
+    return IsFollowing() || plan_.IsEmpty() ? Optional<ui::ListPlace>{} : list_->GetPlace();
 }
 
-Optional<float> AssistantTranscript::TopOf(const ui::Element& element) const noexcept {
-    ui::AffineTransform2D inverse;
-    if (!scroll_->GetGeometry().render.TryInverse(inverse)) {
-        return {};
-    }
-
-    return inverse.Apply(element.GetGeometry().render.Apply(Vec2{})).y;
-}
-
-Optional<AgentChatPlace> AssistantTranscript::Here() const noexcept {
-    if (follows_) {
-        return {};
-    }
-
-    for (const Block& block : blocks_) {
-        const Optional<float> top = TopOf(*block.element);
-        if (top && *top + block.element->GetGeometry().size.y > 0) {
-            return AgentChatPlace{.from = from_,
-                                  .entry = block.first,
-                                  .offset = -*top,
-                                  .isTurn = block.kind == Kind::TurnTools};
-        }
-    }
-
-    return {};
-}
-
-void AssistantTranscript::GoTo(const AgentChatPlace& place) noexcept {
+void AssistantTranscript::GoTo(const ui::ListPlace& place) noexcept {
     place_ = place;
-    places_ = SettlingArrangements;
-    from_ = place.from;
-    follows_ = false;
+}
+
+bool AssistantTranscript::IsFollowing() const noexcept {
+    return list_->IsFollowingEnd();
+}
+
+void AssistantTranscript::Follow() noexcept {
+    reveals_ = false;
+    list_->SetFollowsEnd(true);
+    // 따라가는 목록이라 실패하지 않는다.
+    static_cast<void>(list_->ScrollToEnd());
     ShowToEnd();
 }
 
-Result<void> AssistantTranscript::ScrollToPlace() noexcept {
-    for (const Block& block : blocks_) {
-        if (block.first != place_.entry || (block.kind == Kind::TurnTools) != place_.isTurn) {
-            continue;
-        }
+void AssistantTranscript::HoldPlace() noexcept {
+    holds_ = true;
+}
 
-        const Optional<float> top = TopOf(*block.element);
-        if (!top) {
-            break;
-        }
+void AssistantTranscript::ScrollPage(bool down) noexcept {
+    list_->ScrollPage(down);
+}
 
-        const float offset = scroll_->GetScrollOffset() + *top + place_.offset;
-        return scroll_->SetScrollOffset(math::Clamp(offset, 0.0f, scroll_->GetMaxScrollOffset()));
+void AssistantTranscript::ScrollToStart() noexcept {
+    static_cast<void>(list_->SetScrollOffset(0));
+}
+
+void AssistantTranscript::ShowToEnd() noexcept {
+    const bool isAtEnd = IsFollowing() || list_->ScrollDistanceRemaining() < 1.0;
+    toEnd_->SetVisibility(isAtEnd ? ui::Visibility::Collapsed : ui::Visibility::Visible);
+}
+
+// ---- 찾기 ----
+
+uint64 AssistantTranscript::FirstShownEntry() const noexcept {
+    if (list_->RowCount() == 0) {
+        return 0;
+    }
+
+    // 답의 단추들은 차례의 번호를 가지므로 그 뒤의 항목을 본다.
+    const Optional<usize> first = FindBlock(list_->ItemAtRow(0).key);
+    for (usize index = first.ValueOr(plan_.Size()); index < plan_.Size(); ++index) {
+        if (plan_[index].kind != Kind::TurnTools) {
+            return plan_[index].first;
+        }
+    }
+
+    return 0;
+}
+
+void AssistantTranscript::Paint(const Kept& kept) noexcept {
+    Array<AssistantSaid::Part> parts(view_.parts.GetAllocator());
+    // 칠하기는 꾸밈이라 못 해도 글은 보인다.
+    if (kept.element->CollectSaid(parts)) {
+        finder_.Paint(kept.key >> KindBits, parts.View());
+    }
+}
+
+void AssistantTranscript::PaintAll() noexcept {
+    for (const Kept& kept : kept_) {
+        Paint(kept);
+    }
+}
+
+Result<void> AssistantTranscript::Find(StringView text, const AgentChat& chat) noexcept {
+    if (text == finder_.GetText()) {
+        return Result<void>::Success();
+    }
+
+    finder_.SetText(text);
+    const uint64 first = FirstShownEntry();
+    auto found = finder_.Update(chat.Entries(), first);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    for (const Kept& kept : kept_) {
+        Array<AssistantSaid::Part> parts(view_.parts.GetAllocator());
+        if (found.Value() && kept.key >> KindBits == first && kept.element->CollectSaid(parts)) {
+            finder_.SkipAbove(first, parts.View(), list_->GetGeometry().render.Apply(Vec2{}).y);
+        }
+    }
+
+    PaintAll();
+    if (finder_.CurrentEntry() != 0) {
+        StartReveal();
+    } else {
+        // 그만뒀거나 없다. 맨 아래를 보고 있으면 다시 따라간다.
+        list_->SetFollowsEnd(true);
     }
 
     return Result<void>::Success();
 }
 
-float AssistantTranscript::ViewTop() const noexcept {
-    return scroll_->GetGeometry().render.Apply(Vec2{}).y;
+void AssistantTranscript::StepFind(bool forward) noexcept {
+    if (finder_.Step(forward)) {
+        PaintAll();
+        StartReveal();
+    }
 }
 
-void AssistantTranscript::Find(StringView text, const AgentChat& chat) noexcept {
-    if (text == finder_.GetText()) {
-        return;
+void AssistantTranscript::StartReveal() noexcept {
+    // 찾은 것을 보는 동안 새 글이 밀어내지 않는다.
+    list_->SetFollowsEnd(false);
+    reveals_ = true;
+    InvalidateArrangement();
+}
+
+Optional<float> AssistantTranscript::FromTop(float y) const noexcept {
+    ui::AffineTransform2D inverse;
+    return list_->GetGeometry().render.TryInverse(inverse)
+               ? Optional<float>(inverse.Apply(Vec2{0, y}).y)
+               : Optional<float>{};
+}
+
+Result<bool> AssistantTranscript::RevealFound() noexcept {
+    using Revealed = Result<bool>;
+    const uint64 entry = finder_.CurrentEntry();
+    for (const Kept& kept : kept_) {
+        if (kept.left != 0 || kept.key >> KindBits != entry) {
+            continue;
+        }
+
+        Array<AssistantSaid::Part> parts(view_.parts.GetAllocator());
+        if (auto collected = kept.element->CollectSaid(parts); !collected) {
+            return Revealed::Failure(collected.Error());
+        }
+
+        const Optional<Box2<float>> found = finder_.CurrentBounds(entry, parts.View());
+        if (!found) {
+            continue;
+        }
+
+        const float height = list_->GetGeometry().size.y;
+        const float top = FromTop(found->min.y).ValueOr(0.0f);
+        const float bottom = FromTop(found->max.y).ValueOr(0.0f);
+        if (top >= FoundMargin && bottom <= height - FoundMargin) {
+            return Revealed::Success(false);
+        }
+
+        const double before = list_->ScrollOffset();
+        const double next =
+            math::Clamp(before + top - height * FoundPlace, 0.0, list_->MaxScrollOffset());
+        auto moved = list_->SetScrollOffset(next);
+        return moved ? Revealed::Success(math::Abs(next - before) >= 1.0)
+                     : Revealed::Failure(moved.Error());
     }
 
-    finder_.SetText(text);
-    if (!text.IsEmpty()) {
-        uint64 said = 0;
-        for (const AgentChatEntry& entry : chat.Entries()) {
-            if (entry.number >= from_) {
-                break;
-            }
-
-            said = entry.kind == AgentChatEntryKind::User ? entry.number : said;
-            const bool isSaid =
-                entry.kind == AgentChatEntryKind::User || entry.kind == AgentChatEntryKind::Answer;
-            if (said != 0 && isSaid && entry.text.View().Contains(text)) {
-                // 차례의 처음부터 만든다. 만든 뒤 Refresh가 다시 찾는다.
-                from_ = said;
-                follows_ = false;
-                if (!Refresh(chat)) {
-                    view_.actions.RefreshSoon();
-                }
-
-                break;
-            }
+    // 화면에 없다. 그 블록으로 간 뒤 다시 맞춘다.
+    for (usize index = 0; index < plan_.Size(); ++index) {
+        if (plan_[index].kind != Kind::TurnTools && plan_[index].first == entry) {
+            auto asked = list_->ScrollIndexIntoView(static_cast<uint32>(index),
+                                                    ui::ScrollIntoViewAlignment::Start);
+            return asked ? Revealed::Success(true) : Revealed::Failure(asked.Error());
         }
     }
 
-    finder_.Update(*list_, ViewTop());
-    RevealFound();
+    return Revealed::Success(false);
 }
 
-void AssistantTranscript::StepFind(bool forward) noexcept {
-    if (finder_.Step(forward)) {
-        RevealFound();
-    }
-}
-
-void AssistantTranscript::RevealFound() noexcept {
-    const Optional<ui::SearchResultInfo> result = finder_.Result();
-    if (result && result->total > 0) {
-        follows_ = false;
-        keeps_ = 0;
-        places_ = 0;
-        reveals_ = SettlingArrangements;
-        ShowToEnd();
-        InvalidateArrangement();
-    }
-}
-
-Result<void> AssistantTranscript::ScrollToFound() noexcept {
-    const Optional<Box2<float>> found = finder_.CurrentBounds();
-    const ui::Geometry& view = scroll_->GetGeometry();
-    ui::AffineTransform2D inverse;
-    if (!found || !view.render.TryInverse(inverse)) {
-        return Result<void>::Success();
-    }
-
-    const float top = inverse.Apply(found->min).y;
-    const float bottom = inverse.Apply(found->max).y;
-    if (top >= FoundMargin && bottom <= view.size.y - FoundMargin) {
-        return Result<void>::Success();
-    }
-
-    const float offset = scroll_->GetScrollOffset() + top - view.size.y * FoundPlace;
-    return scroll_->SetScrollOffset(math::Clamp(offset, 0.0f, scroll_->GetMaxScrollOffset()));
-}
-
-void AssistantTranscript::Follow() noexcept {
-    follows_ = true;
-    reveals_ = 0;
-    keeps_ = 0;
-    places_ = 0;
-    scroll_->ScrollToEnd();
-    ShowToEnd();
-}
-
-void AssistantTranscript::OnScrolled(float offset) noexcept {
-    keeps_ = 0;
-    places_ = 0;
-    reveals_ = 0;
-    follows_ = scroll_->GetMaxScrollOffset() - offset <= FollowDistance;
-    ShowToEnd();
-}
-
-void AssistantTranscript::ShowToEnd() noexcept {
-    toEnd_->SetVisibility(follows_ ? ui::Visibility::Collapsed : ui::Visibility::Visible);
-}
+// ---- 배치 ----
 
 Vec2 AssistantTranscript::ComputeDesiredSize(float) const noexcept {
     return root_ ? root_->GetDesiredSize() : Vec2{};
@@ -480,46 +546,89 @@ Result<void> AssistantTranscript::Arrange(const ui::Geometry& geometry) noexcept
         return Result<void>::Success();
     }
 
-    // 스크롤 막대는 창 끝에 두고 글만 가운데로 모은다.
-    const float side = math::Max(0.0f, (geometry.size.x - AssistantStyle::MaxColumnWidth) * 0.5f);
-    if (side != side_) {
-        auto moved = padded_->SetPadding(
-            {ListPadding.x + side, ListPadding.y, ListPadding.z + side, ListPadding.w});
+    const ui::Application* const application = ui::Application::Find(*this);
+    const bool hadFocus = application != nullptr && application->IsFocusWithin(*list_);
+    const ui::Geometry area = geometry.MakeChild(geometry.size, {}, {}, {});
+    auto arranged = root_->ArrangeIfNeeded(area);
+    for (uint32 pass = 0; arranged && reveals_ && pass < RevealPasses; ++pass) {
+        auto moved = RevealFound();
         if (!moved) {
-            return moved;
+            return Result<void>::Failure(moved.Error());
         }
 
-        side_ = side;
+        reveals_ = moved.Value();
+        if (reveals_) {
+            arranged = root_->ArrangeIfNeeded(area);
+        }
     }
 
-    auto arranged = root_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
     if (!arranged) {
         return arranged;
     }
 
-    const float end = scroll_->GetMaxScrollOffset();
-    if (keeps_ > 0) {
-        --keeps_;
-        return scroll_->SetScrollOffset(math::Max(0.0f, end - keptFromEnd_));
+    ShowToEnd();
+    // 누르고 있던 블록이 화면 밖으로 나가면 초점이 사라진다. 그러면 Esc로 멈출 수 없다.
+    if (hadFocus && !application->GetFocus(application->LastInputUser())) {
+        view_.actions.FocusInput();
     }
 
-    if (places_ > 0) {
-        --places_;
-        // 줄바꿈이 자리 잡는 동안 다시 맞춘다.
-        InvalidateArrangement();
-        return ScrollToPlace();
+    return Result<void>::Success();
+}
+
+// ---- TableRowSource ----
+
+uint32 AssistantTranscript::RootCount() const noexcept {
+    // 마지막 행은 일하는 중이라는 표시와 아래 여백이다.
+    return static_cast<uint32>(plan_.Size()) + 1;
+}
+
+uint64 AssistantTranscript::RootKey(uint32 index) const noexcept {
+    return index < plan_.Size() ? plan_[index].Key() : WorkingKey;
+}
+
+Result<SharedPtr<ui::Element>> AssistantTranscript::CreateRow(Allocator& allocator) noexcept {
+    auto row = SharedPtr<AssistantTranscriptRow>::TryMake(allocator, allocator);
+    return row ? Result<SharedPtr<ui::Element>>::Success(Move(row.Value()))
+               : Result<SharedPtr<ui::Element>>::Failure(row.Error());
+}
+
+Result<void> AssistantTranscript::BindRow(ui::Element& element, ui::TableItem item) noexcept {
+    auto& row = static_cast<AssistantTranscriptRow&>(element);
+    if (item.key == WorkingKey) {
+        return row.Show(working_, AssistantStyle::BlockGap, AssistantStyle::ChatMargin);
     }
 
-    if (reveals_ > 0) {
-        --reveals_;
-        return ScrollToFound();
+    const AgentChat* const chat = view_.actions.ShownChat();
+    const Optional<usize> index = FindBlock(item.key);
+    if (!index || chat == nullptr) {
+        return row.Show({}, 0, 0);
     }
 
-    if (follows_ && scroll_->GetScrollOffset() < end) {
-        scroll_->ScrollToEnd();
+    const Block& block = plan_[*index];
+    auto prepared = Prepare(block, *chat);
+    if (!prepared) {
+        return Result<void>::Failure(prepared.Error());
     }
 
-    return arranged;
+    const float before = *index == 0                     ? AssistantStyle::ChatMargin
+                         : block.kind == Kind::Bubble    ? AssistantStyle::TurnGap
+                         : block.kind == Kind::TurnTools ? TurnToolsGap
+                                                         : AssistantStyle::BlockGap;
+    auto shown = row.Show(prepared.Value(), before, 0);
+    if (Kept* const kept = FindKept(item.key); shown && kept != nullptr) {
+        kept->left = 0;
+    }
+
+    return shown;
+}
+
+void AssistantTranscript::ReleaseRow(ui::Element& element, ui::TableItem item) noexcept {
+    // 떼기는 실패하지 않는다.
+    static_cast<void>(static_cast<AssistantTranscriptRow&>(element).Show({}, 0, 0));
+    if (Kept* const kept = FindKept(item.key); kept != nullptr) {
+        kept->left = ++leaves_;
+        TrimKept();
+    }
 }
 
 } // namespace rocks::editor

@@ -236,7 +236,9 @@ F1은 요소의 이름과 툴팁, 든 패널과 메뉴 이름을 모아 "What is
 |---|---|
 | `AssistantPanel` | 옆줄, 제목 줄, 대화, 입력 칸을 놓는다. 좁을 때의 배치를 정한다 |
 | `AssistantSidebar`, `AssistantChatRow` | 옆줄과 대화 한 줄 |
-| `AssistantTranscript` | 대화 항목마다 요소 하나를 만들고 바뀐 것만 고친다 |
+| `AssistantTranscript` | 대화 항목을 블록으로 묶고, 화면에 보이는 블록만 요소로 만들어 바뀐 것만 고친다. `AssistantChatList`의 행 원본이다 |
+| `AssistantChatList`, `AssistantTranscriptRow` | 맨 아래를 따라가는 `ui::ListView`와 그 한 행(가운데 글 폭, 블록 사이의 간격) |
+| `AssistantSaid`, `AssistantFinder` | 대화에서 찾을 글과, 그 글에서 세고 고르고 칠하기 |
 | `AssistantBubble`, `AssistantAnswer`, `AssistantActionsCard`, `AssistantRequestCard`, `AssistantPlanCard`, `AssistantChangesCard`, `AssistantNoticeCard`, `AssistantDecisionRow` | 항목의 모양 |
 | `AssistantDiffView` | 지운 줄과 넣은 줄 |
 | `AssistantComposer` | 입력 칸, 붙인 것, 선택 단추 |

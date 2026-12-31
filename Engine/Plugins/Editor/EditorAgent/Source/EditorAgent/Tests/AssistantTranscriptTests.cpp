@@ -1,0 +1,278 @@
+#include "../Private/AssistantChatList.h"
+#include "../Private/AssistantTranscript.h"
+#include "AgentChatScene.h"
+#include "AssistantBlockScene.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
+#include <UiCore/Geometry.h>
+#include <UiFramework/Application/Application.h>
+
+// 대화 본문의 시험이다(Docs/Design/EditorAgent 1.2.4절): 긴 대화에서 보이는 것만 만들기, 따라가기,
+// 펼칠 때 제자리, 다른 대화를 보고 돌아온 자리, 화면 밖의 말 찾기.
+
+namespace rocks::editor {
+
+namespace assistant_transcript_tests_file {
+
+constexpr Vec2 ViewSize{500, 600};
+
+bool IsNear(float left, float right) noexcept {
+    return math::Abs(left - right) < 0.5f;
+}
+
+struct TranscriptScene {
+    TranscriptScene() noexcept {
+        transcript = blocks.parts.Make<AssistantTranscript>(blocks.view);
+        REQUIRE(transcript && transcript->Build());
+        app.SetRoot(transcript);
+        REQUIRE(chat.Send("start") && chat.Ready());
+        Open(chat);
+    }
+
+    ~TranscriptScene() noexcept {
+        app.SetRoot({});
+    }
+
+    void Open(agent_chat_test::ChatScene& opened) noexcept {
+        shown = &opened;
+        blocks.actions.chat = &opened.chat;
+    }
+
+    void Draw() noexcept {
+        REQUIRE(transcript->Refresh(shown->chat));
+        REQUIRE(app.UpdatePaintCache(ui::Geometry::Root(ViewSize, {}), 1));
+    }
+
+    // 에이전트가 말한다. 차례를 끝내지 않는다.
+    static bool Answer(agent_chat_test::ChatScene& chat, StringView text) noexcept {
+        StringBuilder<512> line(chat.allocator);
+        line.Append(R"({"type":"assistant","message":{"content":[{"type":"text","text":")")
+            .Append(text)
+            .Append(R"("}]}})");
+        return line.Status() && chat.Hear(line.View());
+    }
+
+    // 묻고 답한 차례를 count번 더한다. 답의 길이가 저마다 다르다.
+    static bool Talk(agent_chat_test::ChatScene& chat, uint32 count) noexcept {
+        for (uint32 turn = 0; turn < count; ++turn) {
+            StringBuilder<512> text(chat.allocator);
+            if (!text.TryAppendFormat("answer {} ", turn)) {
+                return false;
+            }
+
+            for (uint32 word = 0; word < turn * 7 % 5 * 30; ++word) {
+                text.Append("word ");
+            }
+
+            const bool isFirst = turn == 0 && chat.chat.IsWorking();
+            if (!(isFirst || chat.Send("question")) || !Answer(chat, text.View()) ||
+                !chat.FinishTurn()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    AssistantChatList& List() const noexcept {
+        return transcript->List();
+    }
+
+    usize BuiltBlocks() const noexcept {
+        usize built = 0;
+        for (usize index = 0; index < transcript->BlockCount(); ++index) {
+            built += transcript->BlockAt(index) != nullptr ? 1 : 0;
+        }
+
+        return built;
+    }
+
+    assistant_test::BlockScene blocks;
+    ui::Application app{blocks.allocator};
+    SharedPtr<AssistantTranscript> transcript;
+    agent_chat_test::ChatScene chat{false};
+    agent_chat_test::ChatScene* shown = nullptr;
+};
+
+} // namespace assistant_transcript_tests_file
+
+using namespace assistant_transcript_tests_file;
+
+// 대화가 길어도 화면에 보이는 것만 만들고, 훑어본 뒤에도 정한 수만 남긴다.
+TEST(AssistantTranscript_BuildsOnlyWhatIsShown) {
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 300));
+    scene.Draw();
+    CHECK(scene.transcript->BlockCount() == 900);
+    CHECK(scene.List().RowCount() < 40);
+    CHECK(scene.BuiltBlocks() <= scene.List().RowCount());
+    CHECK(scene.transcript->IsFollowing());
+    CHECK(scene.transcript->BlockAt(899) != nullptr && scene.transcript->BlockAt(0) == nullptr);
+
+    for (uint32 page = 0; page < 60; ++page) {
+        scene.transcript->ScrollPage(false);
+        scene.Draw();
+    }
+
+    CHECK(!scene.transcript->IsFollowing());
+    CHECK(scene.BuiltBlocks() <= scene.List().RowCount() + AssistantTranscript::KeptBlocks);
+    scene.transcript->ScrollToStart();
+    scene.Draw();
+    CHECK(scene.List().ScrollOffset() == 0 && scene.transcript->BlockAt(0) != nullptr);
+    scene.transcript->Follow();
+    scene.Draw();
+    CHECK(scene.transcript->IsFollowing() && scene.List().ScrollDistanceRemaining() < 1);
+}
+
+// 맨 아래를 보고 있으면 답을 따라간다. 위로 올렸으면 보던 글이 움직이지 않고, 화면 밖의 답은 고치지
+// 않는다.
+TEST(AssistantTranscript_FollowsOnlyFromTheEnd) {
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 40) && scene.chat.Send("more"));
+    scene.Draw();
+    REQUIRE(TranscriptScene::Answer(scene.chat, "one two three"));
+    scene.Draw();
+    CHECK(scene.transcript->IsFollowing() && scene.List().ScrollDistanceRemaining() < 1);
+
+    scene.transcript->ScrollPage(false);
+    scene.transcript->ScrollPage(false);
+    scene.Draw();
+    REQUIRE(!scene.transcript->IsFollowing() && scene.transcript->Here());
+    const ui::ListPlace before = *scene.transcript->Here();
+    const uint64 bound = scene.List().Stats().rowsCreated + scene.List().Stats().rowsReused;
+    REQUIRE(TranscriptScene::Answer(scene.chat, "four") && scene.chat.FinishTurn());
+    scene.Draw();
+    CHECK(scene.transcript->Here() && *scene.transcript->Here() == before);
+    CHECK(scene.List().Stats().rowsCreated + scene.List().Stats().rowsReused == bound);
+}
+
+// 카드를 펼쳐도 누른 자리가 그대로다. 맨 아래를 보고 있었어도 밀려 올라가지 않는다.
+TEST(AssistantTranscript_KeepsThePlaceWhenACardOpens) {
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 20) && scene.chat.Send("list"));
+    for (const StringView id : {StringView("b1"), StringView("b2"), StringView("b3")}) {
+        StringBuilder<512> line(scene.blocks.allocator);
+        line.Append(R"({"type":"assistant","message":{"content":[{"type":"tool_use","id":")")
+            .Append(id)
+            .Append(R"(","name":"Bash","input":{"command":"ls"}}]}})");
+        REQUIRE(line.Status() && scene.chat.Hear(line.View()));
+        line.Clear();
+        line.Append(R"({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":")")
+            .Append(id)
+            .Append(R"(","content":"ok"}]}})");
+        REQUIRE(line.Status() && scene.chat.Hear(line.View()));
+    }
+
+    REQUIRE(scene.chat.FinishTurn());
+    scene.Draw();
+    uint64 card = 0;
+    for (const AgentChatEntry& entry : scene.chat.chat.Entries()) {
+        card = card == 0 && entry.tool ? entry.number : card;
+    }
+
+    const usize at = scene.transcript->BlockCount() - 2;
+    AssistantBlock* const block = scene.transcript->BlockAt(at);
+    REQUIRE(card != 0 && block != nullptr);
+    const float top = block->GetGeometry().render.Apply(Vec2{}).y;
+    const float height = block->GetGeometry().size.y;
+    scene.transcript->HoldPlace();
+    scene.chat.chat.SetCardFold(card, AgentChatFold::Open);
+    scene.Draw();
+    CHECK(block->GetGeometry().size.y > height + 30);
+    CHECK(IsNear(block->GetGeometry().render.Apply(Vec2{}).y, top));
+    CHECK(!scene.transcript->IsFollowing());
+}
+
+// 다른 대화를 보고 돌아오면 보던 자리다. 그 사이에 글이 늘었어도 그렇다.
+TEST(AssistantTranscript_ReturnsToThePlace) {
+    TranscriptScene scene;
+    agent_chat_test::ChatScene other{false};
+    REQUIRE(TranscriptScene::Talk(scene.chat, 50));
+    REQUIRE(other.Send("start") && other.Ready() && TranscriptScene::Talk(other, 3));
+    scene.Draw();
+    CHECK(!scene.transcript->Here());
+    for (uint32 page = 0; page < 5; ++page) {
+        scene.transcript->ScrollPage(false);
+        scene.Draw();
+    }
+
+    const Optional<ui::ListPlace> place = scene.transcript->Here();
+    REQUIRE(place && place->key);
+    scene.transcript->Clear();
+    CHECK(scene.transcript->BlockCount() == 0 && scene.List().RowCount() == 0);
+    scene.Open(other);
+    scene.Draw();
+    CHECK(scene.transcript->BlockCount() == 9 && scene.transcript->IsFollowing());
+
+    REQUIRE(TranscriptScene::Talk(scene.chat, 2));
+    scene.transcript->Clear();
+    scene.transcript->GoTo(*place);
+    scene.Open(scene.chat);
+    scene.Draw();
+    REQUIRE(scene.transcript->Here());
+    CHECK(scene.transcript->Here()->key == place->key);
+    CHECK(IsNear(static_cast<float>(scene.transcript->Here()->offset),
+                 static_cast<float>(place->offset)));
+}
+
+// 만들지 않은 앞쪽의 말도 찾아서 보인다. 찾는 동안 새 답이 와도 보던 자리가 움직이지 않는다.
+TEST(AssistantTranscript_FindsWhatIsNotShown) {
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 100));
+    REQUIRE(TranscriptScene::Talk(scene.chat, 1));
+    scene.Draw();
+    REQUIRE(scene.transcript->Find("ANSWER 7", scene.chat.chat));
+    const auto shows = [&](uint32 current, uint32 total) noexcept {
+        const Optional<ui::SearchResultInfo> result = scene.transcript->FindResult();
+        return result && result->current == current && result->total == total;
+    };
+
+    // 7과 70–79다. 보던 자리 뒤에는 없으므로 마지막 것이다.
+    CHECK(shows(11, 11));
+    scene.Draw();
+    const auto isShown = [&](usize turn) noexcept {
+        const AssistantBlock* const block = scene.transcript->BlockAt(turn * 3 + 1);
+        if (block == nullptr || !block->Parent()) {
+            return false;
+        }
+
+        const float top = block->GetGeometry().render.Apply(Vec2{}).y;
+        return top > 0 && top < ViewSize.y;
+    };
+
+    CHECK(isShown(79) && !scene.transcript->IsFollowing());
+    scene.transcript->StepFind(true);
+    CHECK(shows(1, 11));
+    scene.Draw();
+    CHECK(isShown(7));
+
+    const double offset = scene.List().ScrollOffset();
+    REQUIRE(scene.chat.Send("more") && TranscriptScene::Answer(scene.chat, "answer 7"));
+    scene.Draw();
+    CHECK(shows(1, 12) && isShown(7));
+    CHECK(IsNear(static_cast<float>(scene.List().ScrollOffset() - offset), 0.0f));
+
+    REQUIRE(scene.transcript->Find({}, scene.chat.chat));
+    CHECK(!scene.transcript->FindResult());
+}
+
+// 초점이 든 블록이 화면 밖으로 나가면 입력 칸이 초점을 받는다. 그래야 Esc가 답을 멈춘다.
+TEST(AssistantTranscript_GivesFocusBackWhenABlockLeaves) {
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 30));
+    scene.Draw();
+    const usize last = scene.transcript->BlockCount() - 1;
+    AssistantBlock* const tools = scene.transcript->BlockAt(last);
+    REQUIRE(tools != nullptr && tools->ChildCount() > 0);
+    const SharedPtr<ui::Element> row = tools->ChildRefAt(0);
+    REQUIRE(scene.app.SetFocus(0, row->ChildRefAt(0)));
+    REQUIRE(scene.app.GetFocus(0));
+    scene.Draw();
+    CHECK(scene.blocks.actions.inputFocuses == 0);
+    scene.transcript->ScrollToStart();
+    scene.Draw();
+    CHECK(scene.blocks.actions.inputFocuses == 1 && !scene.app.GetFocus(0));
+}
+
+} // namespace rocks::editor

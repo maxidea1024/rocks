@@ -23,8 +23,7 @@ constexpr Vec4 BodyPadding{26, 4, 0, 0};
 
 } // namespace
 
-AssistantThought::AssistantThought(Allocator& allocator, AssistantView& view,
-                                   uint64 entry) noexcept
+AssistantThought::AssistantThought(Allocator& allocator, AssistantView& view, uint64 entry) noexcept
     : AssistantBlock(allocator, view), entry_(entry) {
 }
 
@@ -37,18 +36,18 @@ Result<void> AssistantThought::Build() noexcept {
     icon_ = parts.Icon(assistant_icons::Thought, AssistantStyle::IconSize, AssistantStyle::Dim());
     spinner_ = parts.Spinner(AssistantStyle::IconSize);
     title_ = parts.Label(Text(), AssistantStyle::Body(), AssistantStyle::Dim());
-    chevron_ = parts.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize,
-                          AssistantStyle::Dim());
+    chevron_ =
+        parts.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::Dim());
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
     parts.Add(row, icon_, middle);
     parts.Add(row, spinner_, middle);
     parts.Add(row, title_, middle);
     parts.Add(row, chevron_, middle);
-    head_ = parts.ButtonOf(
-        row, AssistantStyle::PlainButton(AssistantStyle::ChatRowRadius),
-        Delegate<void()>::CreateLambda([this]() noexcept {
-            view_.actions.SetFold(entry_, open_ ? AgentChatFold::Closed : AgentChatFold::Open);
-        }));
+    head_ = parts.ButtonOf(row, AssistantStyle::PlainButton(AssistantStyle::ChatRowRadius),
+                           Delegate<void()>::CreateLambda([this]() noexcept {
+                               view_.actions.SetFold(entry_, open_ ? AgentChatFold::Closed
+                                                                   : AgentChatFold::Open);
+                           }));
     text_ = parts.Selectable({}, AssistantStyle::Body(), AssistantStyle::Dim());
     body_ = parts.Pad(BodyPadding, text_);
     ui::StackSlot start;
@@ -66,7 +65,7 @@ Result<void> AssistantThought::Build() noexcept {
 
 Result<void> AssistantThought::Refresh(const AgentChat& chat) noexcept {
     const AgentChatEntry* const entry = chat.Entry(entry_);
-    if (entry == nullptr || entry->revision == shown_) {
+    if (entry == nullptr || shown_ == entry->revision) {
         return Result<void>::Success();
     }
 
@@ -90,8 +89,7 @@ Result<void> AssistantThought::Refresh(const AgentChat& chat) noexcept {
     const bool hasText = !entry->text.View().TrimAscii().IsEmpty();
     open_ = hasText && entry->fold == AgentChatFold::Open;
     head_->SetEnabled(hasText);
-    chevron_->SetVisibility(hasText ? ui::Visibility::HitTestInvisible
-                                    : ui::Visibility::Collapsed);
+    chevron_->SetVisibility(hasText ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
     parts.SetIcon(chevron_, open_ ? ui::icons::ChevronUp : ui::icons::ChevronDown,
                   AssistantStyle::ChevronSize, AssistantStyle::Dim());
     body_->SetVisibility(open_ ? ui::Visibility::Visible : ui::Visibility::Collapsed);

@@ -19,7 +19,7 @@ public:
 
 private:
     uint64 entry_;
-    uint32 shown_ = 0;
+    Optional<uint32> shown_;
     bool open_ = false;
     SharedPtr<ui::TextLabel> title_;
     SharedPtr<ui::Button> head_;

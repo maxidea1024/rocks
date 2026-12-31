@@ -18,6 +18,7 @@ public:
 
     Result<void> Build() noexcept override;
     Result<void> Refresh(const AgentChat& chat) noexcept override;
+    Result<void> CollectSaid(Array<AssistantSaid::Part>& out) const noexcept override;
 
 private:
     void ShowRetry() noexcept;
@@ -25,6 +26,8 @@ private:
     uint64 entry_;
     // Try Again이다. 보낼 수 없는 동안 꺼진다.
     SharedPtr<ui::Element> retry_;
+    // 에이전트의 말이다. 없으면 nullptr이다.
+    SharedPtr<ui::RichText> said_;
     // 로그인하는 명령이다.
     String signIn_{view_.parts.GetAllocator()};
     bool filled_ = false;

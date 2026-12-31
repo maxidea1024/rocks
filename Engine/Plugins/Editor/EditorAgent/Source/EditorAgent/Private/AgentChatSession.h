@@ -3,7 +3,6 @@
 #include "AgentChat.h"
 #include "AgentChatJournal.h"
 #include "AgentChatLink.h"
-#include "AgentChatPlace.h"
 #include "AgentChatRecord.h"
 #include "AgentChatStore.h"
 
@@ -14,6 +13,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Platform/File.h>
+#include <UiFramework/Lists/ListPlace.h>
 
 namespace rocks::editor {
 
@@ -102,7 +102,7 @@ public:
     bool wasConnected = false;
     bool toldNoEditor = false;
     // 사용자가 보던 자리다. 비면 맨 아래다. 저장하지 않는다.
-    Optional<AgentChatPlace> place;
+    Optional<ui::ListPlace> place;
     // 연 뒤로 일하는 것을 보았는지다. 디스크에서 읽은 차례와 가른다.
     bool wasWorking = false;
     // 기다리는 말을 보내도 되는지다. 차례가 멈추거나 실패하면 거짓이 된다.

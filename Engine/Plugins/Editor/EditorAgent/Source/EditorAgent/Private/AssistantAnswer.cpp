@@ -133,7 +133,7 @@ Result<void> AssistantAnswer::Build() noexcept {
 
 Result<void> AssistantAnswer::Refresh(const AgentChat& chat) noexcept {
     const AgentChatEntry* const entry = chat.Entry(entry_);
-    if (entry != nullptr && entry->revision != shown_) {
+    if (entry != nullptr && shown_ != entry->revision) {
         shown_ = entry->revision;
         if (auto set = markdown_->SetMarkdown(Text::FromValue(entry->text.View())); !set) {
             return set;
@@ -141,6 +141,23 @@ Result<void> AssistantAnswer::Refresh(const AgentChat& chat) noexcept {
     }
 
     return links_->Refresh();
+}
+
+Result<void> AssistantAnswer::CollectSaid(Array<AssistantSaid::Part>& out) const noexcept {
+    const ui::MarkdownDocument* const document = markdown_->Document();
+    for (usize index = 0; document != nullptr && index < markdown_->BlockCount(); ++index) {
+        const SharedPtr<ui::RichText> shown = markdown_->BlockElement(index);
+        if (!shown) {
+            continue;
+        }
+
+        const StringView text = document->Plain(document->Blocks()[index]);
+        if (auto added = out.TryPushBack({.text = text, .shown = shown}); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor

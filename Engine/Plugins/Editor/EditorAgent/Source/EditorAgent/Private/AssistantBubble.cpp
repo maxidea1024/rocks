@@ -97,9 +97,15 @@ Result<void> AssistantBubble::Refresh(const AgentChat& chat) noexcept {
     }
 
     parts.Check(text_.TryAssign(entry->text.View()));
-    parts.Add(content_, parts.Selectable(text_.View(), AssistantStyle::Body(),
-                                         AssistantStyle::Slot(ui::ThemeSlot::White)));
+    shown_ = parts.Selectable(text_.View(), AssistantStyle::Body(),
+                              AssistantStyle::Slot(ui::ThemeSlot::White));
+    parts.Add(content_, shown_);
     return parts.Take();
+}
+
+Result<void> AssistantBubble::CollectSaid(Array<AssistantSaid::Part>& out) const noexcept {
+    return shown_ ? out.TryPushBack({.text = text_.View(), .shown = shown_})
+                  : Result<void>::Success();
 }
 
 Vec2 AssistantBubble::ComputeDesiredSize(float) const noexcept {
