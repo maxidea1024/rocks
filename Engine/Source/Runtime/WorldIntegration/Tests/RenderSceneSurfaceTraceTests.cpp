@@ -201,7 +201,10 @@ TEST(WorldIntegration_SurfaceTraceCarriesTheSceneTime) {
     CHECK(trace.sent.time > 0.0f);
     CHECK(trace.sent.time == static_cast<float>(clock.GameTimeSeconds()));
     CHECK(trace.sent.realTime == static_cast<float>(clock.UnscaledTimeSeconds()));
-    CHECK(trace.sent.deltaTime == static_cast<float>(FrameSeconds));
+    // Send가 Tick을 한 번 더 돌므로 마지막 걸음의 길이다.
+    CHECK(trace.sent.deltaTime > 0.0f);
+    CHECK(trace.sent.deltaTime ==
+          static_cast<float>(trace.rig.world->LastStep().unscaledDeltaSeconds));
 }
 
 // 맞지 않은 답, 모든 출력이 0 이하인 답, 이 요청에 없는 번호다.
