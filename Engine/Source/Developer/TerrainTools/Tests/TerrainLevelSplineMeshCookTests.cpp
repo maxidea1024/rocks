@@ -1,6 +1,7 @@
 // 지형 spline의 메시를 저장하고 쿠킹해 셀마다 올리는 시험이다(Docs/Design/Terrain 8.13.9절): 길의
 // 메시는 자기 칸의 셀에 쿠킹한 충돌과 함께 들고, spline 데이터는 쿠킹에 없다. 게임 World의 에셋에서
-// 메시의 상자를 읽는 TerrainSplineWorldMeshBoxes도 함께 본다.
+// 메시의 상자를 읽는 TerrainSplineWorldMeshBoxes와 에디터 패키지에서 읽는
+// TerrainPackageSplineMeshBoxes도 함께 본다.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -16,6 +17,8 @@
 #include <Terrain/Splines/TerrainSplineMeshesActor.generated.h>
 #include <Terrain/Splines/TerrainSplineMeshesActor.h>
 #include <Terrain/Splines/TerrainSplinesComponent.h>
+#include <TargetProfiles/TargetProfile.h>
+#include <TerrainTools/Spline/TerrainPackageSplineMeshBoxes.h>
 #include <TerrainTools/Spline/TerrainSplineEdit.h>
 #include <TerrainTools/Spline/TerrainSplineMeshOutcome.h>
 #include <TerrainTools/Spline/TerrainSplineMeshUpdate.h>
@@ -290,6 +293,61 @@ TEST(TerrainTools_SplineWorldMeshBoxesReadAssets) {
     boxes.Retry();
     CHECK(boxes.Find(missing).Error() == refused.Error() && isQuad(boxes.Find(mesh)));
     boxes.SetBlocking(false);
+}
+
+// 에디터 패키지로 답하는 상자는 쿠킹한 메시를 읽은 World의 답과 같고 늘 바로 나온다. 이미 놓은 길을
+// 이 상자로 다시 계산해도 바뀌는 것이 없다.
+TEST(TerrainTools_SplinePackageMeshBoxesMatchCookedAssets) {
+    AssetEnv env;
+    REQUIRE(RegisterRoadTypes(env));
+    RoadProject road(env, "terrain-spline-package-boxes");
+    REQUIRE(road.ready && road.project.Cook("Windows", false));
+    const auto meshOf = [&](uint64 id) noexcept {
+        SoftObjectRef<StaticMesh> mesh(env.allocator);
+        CHECK(mesh.TryAssign(FixedId(id), StringView()));
+        return mesh;
+    };
+    const SoftObjectRef<StaticMesh> mesh = meshOf(RoadMeshId);
+    TargetProfile profile(env.allocator);
+    REQUIRE(profile.id.TryAssign("Windows"));
+    TerrainPackageSplineMeshBoxes boxes(road.project.set, profile);
+    const auto measured = boxes.Find(mesh);
+    REQUIRE(measured);
+    CHECK(boxes.ReadySerial() == 0);
+    {
+        LevelCookedGame game(env);
+        REQUIRE(game.Start(road.project, "Windows", 1));
+        TerrainSplineWorldMeshBoxes cooked(*game.world);
+        cooked.SetBlocking(true);
+        const auto expected = cooked.Find(mesh);
+        REQUIRE(expected);
+        CHECK(measured.Value().origin == expected.Value().origin);
+        CHECK(measured.Value().boxExtent == expected.Value().boxExtent);
+        CHECK(measured.Value().sphereRadius == expected.Value().sphereRadius);
+    }
+
+    {
+        // World의 콜백 안처럼 다른 Registry의 접근 범위에서 부른다.
+        ObjectAccessScope scope(road.project.world->Access());
+        TerrainDiscardChangeSink sink;
+        TerrainSplineMeshOutcome outcome;
+        REQUIRE(boxes.PackagesChanged({}));
+        REQUIRE(TerrainSplineMeshUpdate::Process(*road.project.world, road.project.terrainGuid,
+                                                 boxes, sink, outcome));
+        CHECK(outcome.issues.IsEmpty() && !outcome.isWaiting);
+        CHECK(outcome.added == 0 && outcome.changed == 0 && outcome.removed == 0);
+    }
+
+    // 답과 실패를 적어 둔다. 바뀐 패키지의 것과, 다시 하라고 하면 실패만 버린다.
+    const AssetId others[] = {FixedId(MissingMeshId)};
+    const AssetId packages[] = {FixedId(RoadMeshId)};
+    CHECK(!boxes.PackagesChanged(others) && boxes.PackagesChanged(packages));
+    CHECK(!boxes.PackagesChanged(packages) && boxes.Find(mesh));
+    const SoftObjectRef<StaticMesh> missing = meshOf(MissingMeshId);
+    CHECK(boxes.Find(missing).Error() == ErrorCode::NotFound);
+    boxes.Retry();
+    CHECK(!boxes.PackagesChanged(others) && boxes.PackagesChanged(packages));
+    CHECK(boxes.Find(meshOf(LevelId)).Error() == ErrorCode::TypeMismatch);
 }
 
 } // namespace rocks::test::terrain_level_spline_mesh_cook_tests_file

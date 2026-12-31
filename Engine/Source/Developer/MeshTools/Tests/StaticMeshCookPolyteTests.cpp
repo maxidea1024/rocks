@@ -7,6 +7,7 @@
 #include <Base/InitializerList.h>
 #include <PolyteData/PolytePageView.h>
 #include <Mesh/Common/MeshPolyteValidation.h>
+#include <MeshTools/StaticMeshBoundsBuild.h>
 #include <Platform/Memory.h>
 
 // 정적 메시 쿠킹의 Polyte 단계 시험이다(Docs/Design/Polyte 3.6절): 만드는 조건, 로드한 데이터,
@@ -486,6 +487,66 @@ TEST(StaticMeshCookPolyte_DisplacesTheMesh) {
     REQUIRE(mesh != nullptr);
     CHECK(unused.opens == 0 && !mesh->polyte.IsPresent());
     CHECK(Near(mesh->renderData.box.max.x, 50.0, 0.1));
+}
+
+namespace {
+
+// 메시 패키지와 그 높이 텍스처 패키지를 모두 연다.
+class BoundsDependencies final : public CookDependencyOpener {
+public:
+    explicit BoundsDependencies(CookScene& scene) noexcept : scene_(scene), others_(scene) {
+    }
+
+    Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
+        return id == scene_.asset ? Result<ObjectHandle>::Success(scene_.package.Handle())
+                                  : others_.Open(id, failure);
+    }
+
+    PackageBulkSource* BulkSource(AssetId id) noexcept override {
+        return id == scene_.asset ? &scene_.sourceBulk : others_.BulkSource(id);
+    }
+
+private:
+    CookScene& scene_;
+    SceneDependencies others_;
+};
+
+} // namespace
+
+// 쿠킹하지 않고 구한 상자도 민 모양을 담고 쿠킹한 값과 bit까지 같다(BuildStaticMeshBounds).
+TEST(StaticMeshCookPolyte_BuildsDisplacedBounds) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeDisplacedSphere(scene, 72, true));
+    StaticMeshCookProcessor processor;
+    for (const bool isPushed : {true, false}) {
+        REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+            value.virtualGeometry.enabled = isPushed;
+            return true;
+        }));
+        SceneDependencies dependencies(scene);
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        REQUIRE(scene.Cook(processor, out, nullptr, false, &dependencies) &&
+                scene.Load(out.sink.Bytes(), loaded));
+        const StaticMesh* mesh = scene.LoadedMesh(loaded);
+        REQUIRE(mesh != nullptr);
+
+        BoundsDependencies opener(scene);
+        AssetDiagnostic failure;
+        CookContext context;
+        context.allocator = &scene.allocator;
+        context.registry = scene.editor.Get();
+        context.access = scene.EditorAccess();
+        context.profile = &scene.profile;
+        context.failure = &failure;
+        context.dependencies = &opener;
+        auto built = BuildStaticMeshBounds(context, scene.asset);
+        REQUIRE(built);
+        const StaticMeshRenderData& data = mesh->renderData;
+        CHECK(built.Value().boxMin == data.box.min && built.Value().boxMax == data.box.max);
+        CHECK(built.Value().sphereRadius == data.sphereRadius);
+        CHECK((built.Value().boxMax.x > 50.5) == isPushed);
+    }
 }
 
 // 줄여서 만드는 뒤 LOD는 민 대체 메시를 줄이고, 자기 원본을 가진 LOD는 밀지 않는다. 장치가 없는
