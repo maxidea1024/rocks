@@ -25,10 +25,10 @@ VmSession::VmSession(Allocator& allocator, VmHost* host) noexcept
       queue_(allocator), launches_(allocator), launchValues_(allocator), launchBuffers_(allocator),
       launchScalars_(allocator), launchRefs_(allocator), launchArguments_(allocator),
       itemValues_(allocator), itemBuffers_(allocator), writes_(allocator), writeValues_(allocator),
-      writeBuffers_(allocator), deliveries_(allocator), suspended_(allocator), waits_(allocator),
-      freeWaits_(allocator), fragmentWaits_(allocator), resumeOrder_(allocator),
-      resumeWaits_(allocator), requests_(allocator), applying_(allocator), destroys_(allocator),
-      inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
+      writeBuffers_(allocator), baselines_(allocator), deliveries_(allocator),
+      suspended_(allocator), waits_(allocator), freeWaits_(allocator), fragmentWaits_(allocator),
+      resumeOrder_(allocator), resumeWaits_(allocator), requests_(allocator), applying_(allocator),
+      destroys_(allocator), inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
       inboxBuffers_(allocator), deferredRemovals_(allocator), reloadAdds_(allocator),
       faults_(allocator), ignored_(allocator), failedTries_(allocator), retired_(allocator) {
     execution_.session_ = this;
@@ -54,6 +54,7 @@ VmSession::~VmSession() noexcept {
 
     writes_.Clear();
     writeBuffers_.Clear();
+    DropBaselines(NoBytecodeIndex);
     for (Suspended& entry : suspended_) {
         if (entry.live) {
             ReleaseSuspended(entry);
@@ -744,6 +745,10 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
 
         if (auto connected = Connect(instance, nullptr, NoBytecodeIndex, ConnectAdd); !connected) {
             return Result<VmCallResult>::Failure(connected.Error());
+        }
+
+        if (auto listening = StartElementListening(instance); !listening) {
+            return Result<VmCallResult>::Failure(listening.Error());
         }
     }
 
@@ -1586,6 +1591,7 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
     writes_.Clear();
     writeValues_.Clear();
     writeBuffers_.Clear();
+    DropBaselines(NoBytecodeIndex);
     // DetachAll이 모든 연결을 지웠다 — 남은 것(안전장치)도 통지 짝을 맞춘다.
     for (const Connection& connection : connections_) {
         NoteConnectionRemoved(connection);
@@ -1907,8 +1913,8 @@ Result<void> VmSession::SetBudgets(const VmSessionBudgets& budgets) noexcept {
 namespace {
 
 // 버퍼의 논리 크기(원소 수 × 원소 크기 — SL 9.3절, LC6d4 리뷰 B1): 헤더·여유 용량·해시 색인은 세지
-// 않는다. 문자열은 byte 수, 컨테이너는 원소마다 key·값 slot, struct·Result는 slot 수, Text는 slot
-// 하나다.
+// 않는다. 문자열은 byte 수, 컨테이너는 원소마다 key(NetArray는 원소 ID)·값 slot, struct·Result는
+// slot 수, Text는 slot 하나다.
 uint64 VmLogicalBytes(const VmBuffer* buffer) noexcept {
     if (buffer == nullptr) {
         return 0;
@@ -1923,9 +1929,15 @@ uint64 VmLogicalBytes(const VmBuffer* buffer) noexcept {
     case VmBufferKind::Struct:
     case VmBufferKind::Result:
         return uint64(buffer->count) * SlotBytes;
-    default:
-        return uint64(buffer->count) * (uint64(buffer->keySlots) + buffer->valueSlots) * SlotBytes;
+    case VmBufferKind::Array:
+    case VmBufferKind::Map:
+    case VmBufferKind::Set:
+    case VmBufferKind::TagSet:
+    case VmBufferKind::NetArray:
+        break;
     }
+
+    return uint64(buffer->count) * (uint64(buffer->keySlots) + buffer->valueSlots) * SlotBytes;
 }
 
 } // namespace

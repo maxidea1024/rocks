@@ -111,8 +111,9 @@ bool BufferCollides(const VmBuffer* buffer, const RemapTable& table) noexcept {
     switch (buffer->kind) {
     case VmBufferKind::Array:
     case VmBufferKind::Map:
-    case VmBufferKind::Set: {
-        const bool hashed = buffer->kind != VmBufferKind::Array && buffer->keyBank == RemapRefBank;
+    case VmBufferKind::Set:
+    case VmBufferKind::NetArray: {
+        const bool hashed = VmIsHashed(buffer->kind) && buffer->keyBank == RemapRefBank;
         for (uint32 index = 0; index < buffer->count; ++index) {
             const uint64* element = VmContainerElement(buffer, index);
             if (SlotsCollide(element, buffer->keySlots, buffer->keyBank, table) ||
@@ -214,7 +215,8 @@ uint32 RemapBuffer(VmBuffer* buffer, const RemapTable& table) noexcept {
     switch (buffer->kind) {
     case VmBufferKind::Array:
     case VmBufferKind::Map:
-    case VmBufferKind::Set: {
+    case VmBufferKind::Set:
+    case VmBufferKind::NetArray: {
         uint32 keys = 0;
         for (uint32 index = 0; index < buffer->count; ++index) {
             uint64* element = const_cast<uint64*>(VmContainerElement(buffer, index));
@@ -223,7 +225,7 @@ uint32 RemapBuffer(VmBuffer* buffer, const RemapTable& table) noexcept {
                                   table);
         }
 
-        if (keys != 0 && buffer->kind != VmBufferKind::Array) {
+        if (keys != 0 && VmIsHashed(buffer->kind)) {
             detail::VmContainerReindex(buffer);
         }
 

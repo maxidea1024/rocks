@@ -487,6 +487,9 @@ private:
         uint32 offset = 0; // 클래스 구역 안 위치
         bool held = false; // 유지 자원 필드(쓰기가 이전 값을 해제 — SparksRuntime 2.6절)
         uint32 field = NoBytecodeIndex; // CLAS 필드 절대 번호(OnFieldWritten — ScriptRuntime 9절)
+        // 표준 복제 컨테이너 필드의 원소 수 상한이다(`MaxCount:`, 생략하면 1,024 — 56장 7b-D31).
+        // 다른 필드는 0이다.
+        uint32 elementLimit = 0;
     };
 
     // ImportedFunction·VirtualFunction 참조 서술자의 함수 모양(bank별 매개변수 slot 수와 반환 —

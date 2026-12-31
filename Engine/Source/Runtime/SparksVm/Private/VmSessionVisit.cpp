@@ -58,6 +58,7 @@ void VisitBufferRefs(const VmBuffer* buffer, VmSession::RefVisitor visit, void* 
     case VmBufferKind::Array:
     case VmBufferKind::Map:
     case VmBufferKind::Set:
+    case VmBufferKind::NetArray:
         for (uint32 index = 0; index < buffer->count; ++index) {
             const uint64* element = VmContainerElement(buffer, index);
             VisitSlots(element, buffer->keySlots, buffer->keyBank, visit, context);

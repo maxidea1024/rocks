@@ -55,6 +55,40 @@ const char* BytecodeNetConditionName(BytecodeNetCondition condition) noexcept {
     return "?";
 }
 
+const char* BytecodeElementEventName(BytecodeElementEvent event) noexcept {
+    switch (event) {
+    case BytecodeElementEvent::None:
+        return "";
+    case BytecodeElementEvent::Removed:
+        return "ItemRemoved";
+    case BytecodeElementEvent::Added:
+        return "ItemAdded";
+    case BytecodeElementEvent::Changed:
+        return "ItemChanged";
+    case BytecodeElementEvent::Reset:
+        return "Reset";
+    case BytecodeElementEvent::Count:
+        break;
+    }
+
+    return "?";
+}
+
+BytecodeNetContainer BytecodeNetContainerOf(StringView type) noexcept {
+    return type.StartsWith("NetArray<")  ? BytecodeNetContainer::Array
+           : type.StartsWith("NetList<") ? BytecodeNetContainer::List
+           : type.StartsWith("NetMap<")  ? BytecodeNetContainer::Map
+           : type.StartsWith("NetSet<")  ? BytecodeNetContainer::Set
+                                         : BytecodeNetContainer::None;
+}
+
+bool BytecodeHasElementEvent(StringView type, BytecodeElementEvent event) noexcept {
+    const BytecodeNetContainer kind = BytecodeNetContainerOf(type);
+    return kind != BytecodeNetContainer::None && event != BytecodeElementEvent::None &&
+           event < BytecodeElementEvent::Count &&
+           (kind != BytecodeNetContainer::Set || event != BytecodeElementEvent::Changed);
+}
+
 namespace {
 
 double NetRangeStepCount(double minimum, double maximum, double precision) noexcept {

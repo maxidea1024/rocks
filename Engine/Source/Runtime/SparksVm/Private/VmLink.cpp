@@ -112,6 +112,22 @@ bool ForeignField(const BytecodeModule& module, const BytecodeRef& ref) noexcept
     return PathEnd(name) < name.ByteCount();
 }
 
+// 클래스 필드의 원소 수 상한이다(LocalField::elementLimit).
+uint32 ElementLimitOf(const BytecodeModule& module, uint32 field) noexcept {
+    if (BytecodeNetContainerOf(module.String(module.classFields[field].type)) ==
+        BytecodeNetContainer::None) {
+        return 0;
+    }
+
+    for (const BytecodeNetField& net : module.netFields) {
+        if (net.owner == BytecodeEditOwner::ClassField && net.field == field && net.maxCount != 0) {
+            return net.maxCount;
+        }
+    }
+
+    return BytecodeNetContainerDefaultCount;
+}
+
 // 표 번호의 글자다(없으면 빈 글자).
 StringView TextOf(const BytecodeModule& module, uint32 index) noexcept {
     return index == NoBytecodeIndex ? StringView() : module.String(index);
@@ -381,6 +397,7 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
     // `on X.F.Changed`의 감시 필드 참조를 표시한다(host가 Changed 원천으로 묶는다 — e1-D1).
     // verifier가 경로 범위·참조 번호를 봤다.
     for (const BytecodeHandler& handler : module.handlers) {
+        // 원소 이벤트는 Sparks 필드만의 것이라 host 원천이 아니다.
         if (handler.eventRef == NoBytecodeIndex && handler.pathCount > 0 &&
             module.String(handler.event) == "Changed") {
             const uint32 watched = module.handlerPaths[handler.firstPath + handler.pathCount - 1];
@@ -533,6 +550,7 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
                         bound.offset = field.offset;
                         bound.held = (field.flags & BytecodeFieldHeld) != 0;
                         bound.field = at;
+                        bound.elementLimit = ElementLimitOf(module, at);
                         out.hosts_[ref].bank = field.bank;
                         out.hosts_[ref].slots = field.slots;
                         local = true;
@@ -633,6 +651,20 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         }
 
         out.hosts_[ref] = binding;
+    }
+
+    // 원소 이벤트가 듣는 필드다. 같은 모듈의 필드는 verifier가 타입을 봤고, 다른 모듈의 필드는
+    // LinkImports가 본다. 엔진 필드에는 원소 이벤트가 없다.
+    for (const BytecodeHandler& handler : module.handlers) {
+        if (handler.element == BytecodeElementEvent::None) {
+            continue;
+        }
+
+        const uint32 watched = module.handlerPaths[handler.firstPath + handler.pathCount - 1];
+        if (!ForeignField(module, module.refs[watched]) &&
+            out.localFields_[watched].classIndex == NoBytecodeIndex) {
+            return Reject(reason, module, watched, "the field has no element events");
+        }
     }
 
     // 필드 명령(GETF·SETF)의 bank·slot 수(C)가 묶은 필드 배치와 같아야 한다.
@@ -857,6 +889,7 @@ Result<void> VmLinkedModule::LinkForeignField(uint32 ref, const VmLinkedModule& 
     local.offset = bound.offset;
     local.held = (bound.flags & BytecodeFieldHeld) != 0;
     local.field = field;
+    local.elementLimit = ElementLimitOf(other, field);
     hosts_[ref] = VmHostBinding();
     hosts_[ref].bank = bound.bank;
     hosts_[ref].slots = bound.slots;
@@ -988,6 +1021,25 @@ Result<void> LinkImports(Span<VmLinkedModule* const> modules,
             linked->imports_[ref].module = target;
             linked->imports_[ref].function = function;
             linked->imports_[ref].generation = target->generation_;
+        }
+
+        for (const BytecodeHandler& handler : module.handlers) {
+            if (handler.element == BytecodeElementEvent::None) {
+                continue;
+            }
+
+            const uint32 watched = module.handlerPaths[handler.firstPath + handler.pathCount - 1];
+            const VmLinkedModule* owner = linked->imports_[watched].module;
+            if (owner == nullptr) {
+                continue; // 같은 모듈의 필드(verifier가 봤다)
+            }
+
+            const BytecodeModule& declaring = *owner->module_;
+            const uint32 field = linked->localFields_[watched].field;
+            if (!BytecodeHasElementEvent(declaring.String(declaring.classFields[field].type),
+                                         handler.element)) {
+                return Reject(reason, module, watched, "the field has no such element event");
+            }
         }
 
         // 이 import를 부르는 CALL마다 부르는 쪽 창이 대상 매개변수를 담는지 본다(LC5d2 리뷰 S3 —

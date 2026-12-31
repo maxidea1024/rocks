@@ -353,6 +353,40 @@ struct BytecodeHook {
     BytecodeReentry reentry = BytecodeReentry::None;
 };
 
+// 표준 복제 컨테이너 필드의 원소 이벤트다(형식 28 — ScriptRuntime 56장 7b-D21·D32). handler의
+// 마지막 경로 마디가 그 필드다.
+enum class BytecodeElementEvent : uint8 {
+    None, // 이벤트나 필드 전체의 Changed
+    Removed,
+    Added,
+    Changed, // NetSet에는 없다(값이 곧 ID다)
+    Reset,   // 원소 이벤트를 내지 못했다: 목록을 처음부터 다시 읽는다
+    Count
+};
+
+// 언어의 이벤트 이름이다(`ItemRemoved`·`ItemAdded`·`ItemChanged`·`Reset`). None은 빈 글자다.
+ROCKS_SPARKSVM_API const char* BytecodeElementEventName(BytecodeElementEvent event) noexcept;
+
+// 필드 타입 표기가 뜻하는 표준 복제 컨테이너다(SL 14.5절).
+enum class BytecodeNetContainer : uint8 {
+    None,
+    Array,
+    List,
+    Map,
+    Set
+};
+
+// 필드 타입 표기(`NetArray<int>`)의 종류다. 다른 타입은 None이다.
+//   if (BytecodeNetContainerOf(module.String(field.type)) != BytecodeNetContainer::None) { ... }
+ROCKS_SPARKSVM_API BytecodeNetContainer BytecodeNetContainerOf(StringView type) noexcept;
+
+// 타입 표기 type의 필드에 event가 있는지다: 표준 복제 컨테이너만, NetSet은 Changed가 없다.
+ROCKS_SPARKSVM_API bool BytecodeHasElementEvent(StringView type,
+                                                BytecodeElementEvent event) noexcept;
+
+// 표준 복제 컨테이너가 `MaxCount:`를 생략했을 때의 원소 수 상한이다(엔진 NetSchema와 같다).
+inline constexpr uint32 BytecodeNetContainerDefaultCount = 1024;
+
 struct BytecodeHandler {
     uint32 path = NoBytecodeIndex;  // 경로 글자(빈 글자는 자기 이벤트 — 표시용)
     uint32 event = NoBytecodeIndex; // 이벤트 이름(표시용)
@@ -363,8 +397,10 @@ struct BytecodeHandler {
     // 마지막 마디가 감시 필드다.
     uint32 firstPath = 0;
     uint32 pathCount = 0;
-    // 이벤트 참조(Event — Changed와 풀지 못한 경로는 NoBytecodeIndex).
+    // 이벤트 참조(Event — Changed·원소 이벤트와 풀지 못한 경로는 NoBytecodeIndex).
     uint32 eventRef = NoBytecodeIndex;
+    // 형식 28: None이 아니면 event가 그 이름이고 eventRef는 비었다.
+    BytecodeElementEvent element = BytecodeElementEvent::None;
 };
 
 struct BytecodeEvent {

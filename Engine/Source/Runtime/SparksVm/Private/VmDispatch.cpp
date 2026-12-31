@@ -1123,6 +1123,7 @@ Result<VmCallResult> VmExecution::RunLoop(const VmLimits& limits) noexcept {
         case Opcode::NewA:
         case Opcode::NewSet:
         case Opcode::NewM:
+        case Opcode::NewNa:
         case Opcode::Append:
         case Opcode::Put:
         case Opcode::GetE:

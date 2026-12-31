@@ -33,7 +33,8 @@ constexpr usize TypeEntryFieldBytes = TypeFieldBytes + 4 + 16 + 4 + 16 + 16;
 constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16 + 4 + 4 + 4 + 4 + 4;
 // 형식 14: `@tick` 표지·phase·interval·priority, 18: 재진입 정책.
 constexpr usize HookBytes = 1 + 4 + 1 + 1 + 8 + 4 + 1;
-constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
+// 형식 28: 원소 이벤트 종류.
+constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4 + 1;
 constexpr usize HandlerPathBytes = 4;
 // 형식 15: FieldId, 16: 매개변수 이름.
 constexpr usize EventBytes = 4 + 4 + 16 + 4;
@@ -75,11 +76,14 @@ bool CarriesTarget(const BytecodeModule& module, const BytecodeTypeField& field,
             module.String(field.type).EndsWith(">?"));
 }
 
-// 값 대상 TypeId를 실을 수 있는 필드인지다: Map 필드(Buf 1 slot, 표기 `Map<…>` — 형식 11).
+// 값 대상 TypeId를 실을 수 있는 필드인지다: Map 필드(Buf 1 slot, 표기 `Map<…>`·`NetMap<…>` — 형식
+// 11).
 bool CarriesValueTarget(const BytecodeModule& module, const BytecodeTypeField& field,
                         usize strings) noexcept {
     return field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
-           field.type < strings && module.String(field.type).StartsWith("Map<");
+           field.type < strings &&
+           (module.String(field.type).StartsWith("Map<") ||
+            module.String(field.type).StartsWith("NetMap<"));
 }
 constexpr usize LocationBytes = 8;
 constexpr usize StatementBytes = 12;
@@ -367,6 +371,7 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(handler.firstPath);
             writer.WriteU32LE(handler.pathCount);
             writer.WriteU32LE(handler.eventRef);
+            writer.WriteU8(static_cast<uint8>(handler.element));
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.handlerPaths.Size()));
@@ -887,6 +892,12 @@ private:
             handler.firstPath = reader.ReadU32LE();
             handler.pathCount = reader.ReadU32LE();
             handler.eventRef = reader.ReadU32LE();
+            const uint8 element = reader.ReadU8();
+            if (element >= static_cast<uint8>(BytecodeElementEvent::Count)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            handler.element = static_cast<BytecodeElementEvent>(element);
         }
 
         if (!Count(reader, HandlerPathBytes, count) || !Resize(out_.handlerPaths, count)) {
@@ -1681,6 +1692,10 @@ public:
                         return Reject(BytecodeLoadError::BadTable);
                     }
                 }
+
+                if (!ValidElementHandler(handler)) {
+                    return Reject(BytecodeLoadError::BadTable);
+                }
             }
 
             for (uint32 at = entry.firstEvent; at < entry.firstEvent + entry.eventCount; ++at) {
@@ -1961,14 +1976,58 @@ private:
     }
 
     static bool ValidNetLimits(const BytecodeNetField& net, StringView type) noexcept {
-        const bool map = type.StartsWith("Map<");
-        const bool container = map || type.StartsWith("Array<") || type.StartsWith("Set<");
+        const BytecodeNetContainer kind = BytecodeNetContainerOf(type);
+        const bool map = type.StartsWith("Map<") || kind == BytecodeNetContainer::Map;
+        const bool container = map || kind != BytecodeNetContainer::None ||
+                               type.StartsWith("Array<") || type.StartsWith("Set<");
         const bool holdsText =
-            type == "Array<string>" || type == "Set<string>" ||
-            (map && (type.StartsWith("Map<string, ") || type.EndsWith(", string>")));
+            container &&
+            (type.EndsWith("<string>") ||
+             (map && (type.StartsWith("Map<string, ") || type.StartsWith("NetMap<string, ") ||
+                      type.EndsWith(", string>"))));
         return net.maxCount <= BytecodeNetMaxCount && net.maxElementBytes <= BytecodeNetMaxCount &&
                (net.maxCount == 0 || container || type == "string") &&
                (net.maxElementBytes == 0 || holdsText);
+    }
+
+    // 원소 이벤트 handler의 규칙이다(형식 28 — ScriptRuntime 56장 7b-D27). 부르는 쪽이 문자열·참조
+    // 번호를 봤다. 다른 모듈의 필드는 LinkImports가, 엔진 필드는 LinkModule이 거부한다.
+    bool ValidElementHandler(const BytecodeHandler& handler) const noexcept {
+        if (handler.element == BytecodeElementEvent::None) {
+            return true;
+        }
+
+        if (handler.element >= BytecodeElementEvent::Count || handler.eventRef != NoBytecodeIndex ||
+            handler.awaits != 0 || handler.reentry != BytecodeReentry::None ||
+            handler.pathCount == 0 ||
+            module_.String(handler.event) !=
+                StringView(BytecodeElementEventName(handler.element))) {
+            return false;
+        }
+
+        const BytecodeRef& watched =
+            module_.refs[module_.handlerPaths[handler.firstPath + handler.pathCount - 1]];
+        if (watched.kind != BytecodeRefKind::Field) {
+            return false;
+        }
+
+        const StringView name = module_.String(watched.name);
+        for (const BytecodeClass& owner : module_.classes) {
+            const StringView className = module_.String(owner.name);
+            for (uint32 at = owner.firstField; at < owner.firstField + owner.fieldCount; ++at) {
+                const BytecodeTypeField& field = module_.classFields[at];
+                const StringView fieldName = module_.String(field.name);
+                if (name.ByteCount() != className.ByteCount() + 1 + fieldName.ByteCount() ||
+                    !name.StartsWith(className) || name.Data()[className.ByteCount()] != '.' ||
+                    !name.EndsWith(fieldName)) {
+                    continue;
+                }
+
+                return BytecodeHasElementEvent(module_.String(field.type), handler.element);
+            }
+        }
+
+        return true;
     }
 
     // `@editorButton` 항목 하나의 규칙이다(순서와 ID 중복은 부르는 쪽이 본다). 돌려주는 값의 모양은
@@ -2486,6 +2545,7 @@ private:
         case Opcode::NewA:
         case Opcode::NewSet:
         case Opcode::NewM:
+        case Opcode::NewNa:
             return !Tuple(bankOf(info.a), a, 1)      ? BytecodeLoadError::BadRegister
                    : !Ref(bx, BytecodeRefKind::Type) ? BytecodeLoadError::BadReference
                                                      : BytecodeLoadError::None;

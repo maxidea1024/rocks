@@ -627,7 +627,8 @@ bool VmSession::AppendGateState(Array<uint64>& out) const noexcept {
              out.TryPushBack(bits(connection.key.name.Data())) &&
              out.TryPushBack(connection.key.name.ByteCount()) &&
              out.TryPushBack(bits(connection.key.path.Data())) &&
-             out.TryPushBack(connection.order) && out.TryPushBack(connection.active ? 1 : 0);
+             out.TryPushBack(connection.order) && out.TryPushBack(connection.active ? 1 : 0) &&
+             out.TryPushBack(connection.activeSince);
     }
 
     for (const Instance& instance : instances_) {
@@ -817,9 +818,7 @@ bool VmSession::CallsFlagged(const VmLinkedModule& link, uint32 function,
 VmEventKey VmSession::HandlerKey(const VmLinkedModule& module, uint32 handler) const noexcept {
     const BytecodeModule& bytecode = module.Module();
     const BytecodeHandler& entry = bytecode.handlers[handler];
-    const bool changed = entry.eventRef == NoBytecodeIndex && entry.pathCount > 0 &&
-                         bytecode.String(entry.event) == "Changed";
-    if (changed) {
+    if (WatchesField(bytecode, entry)) {
         return module.keys_[bytecode.handlerPaths[entry.firstPath + entry.pathCount - 1]];
     }
 
@@ -1823,9 +1822,12 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
 
             item.targetHandler = handler;
             item.targetModule = plan.entries_[pair].fresh;
+            item.module = item.targetModule;                            // key 글자의 주인
             item.key = HandlerKey(*plan.entries_[pair].fresh, handler); // old의 key 글자 대신
         }
     }
+
+    ResetQueuedElementEvents();
 
     for (Suspended& entry : suspended_) {
         const usize pair = entry.live ? pairOf(entry.handlerModule) : pairs;

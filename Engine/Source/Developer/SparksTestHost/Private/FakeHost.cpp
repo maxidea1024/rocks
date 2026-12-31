@@ -219,13 +219,14 @@ static bool FakeDescribe(const Compilation& compilation, StringView text,
         }
     }
 
-    // 묶음 타입: Array<T>·Set<T>·Map<K, V>·Result<T>.
+    // 묶음 타입: Array<T>·Set<T>·Map<K, V>·Result<T>와 표준 복제 컨테이너.
     struct Generic {
         StringView prefix;
         StringView code;
     };
-    constexpr Generic Generics[] = {
-        {"Array<", "A<"}, {"Set<", "S<"}, {"Map<", "M<"}, {"Result<", "R<"}};
+    constexpr Generic Generics[] = {{"Array<", "A<"},  {"Set<", "S<"},      {"Map<", "M<"},
+                                    {"Result<", "R<"}, {"NetArray<", "N<"}, {"NetList<", "N<"},
+                                    {"NetSet<", "S<"}, {"NetMap<", "M<"}};
     for (const Generic& generic : Generics) {
         if (!text.StartsWith(generic.prefix) || !text.EndsWith(">")) {
             continue;
@@ -933,7 +934,8 @@ FakeFieldValue* FakeHost::FieldOf(FakeObject& object, uint64 binding,
             auto made = execution.NewString("");
             zero = made ? made.Value() : nullptr;
             outOfMemory_ = outOfMemory_ || !made;
-        } else if (type.StartsWith("A<") || type.StartsWith("S<") || type.StartsWith("M<")) {
+        } else if (type.StartsWith("A<") || type.StartsWith("N<") || type.StartsWith("S<") ||
+                   type.StartsWith("M<")) {
             usize at = 2;
             uint8 firstBank = 0;
             uint8 firstSlots = 0;
@@ -947,6 +949,7 @@ FakeFieldValue* FakeHost::FieldOf(FakeObject& object, uint64 binding,
                     map ? EncodeContainerMarker(secondBank, secondSlots, firstBank, firstSlots)
                         : EncodeContainerMarker(firstBank, firstSlots, 0, 0);
                 auto made = execution.NewContainer(type.StartsWith("A<")   ? VmBufferKind::Array
+                                                   : type.StartsWith("N<") ? VmBufferKind::NetArray
                                                    : type.StartsWith("S<") ? VmBufferKind::Set
                                                                            : VmBufferKind::Map,
                                                    marker, Span<const uint64>());

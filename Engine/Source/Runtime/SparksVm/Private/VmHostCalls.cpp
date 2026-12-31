@@ -308,6 +308,16 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
                 return VmFaultKind::BudgetExceeded;
             }
 
+            // 표준 복제 컨테이너의 원소 수 상한이다(ScriptRuntime 56장 7b-D31). 원소를 늘린 쓰기만
+            // 막는다: reload로 상한이 줄어 이미 넘은 목록에서도 지우기와 원소 고치기는 된다.
+            if (!get && !staging && local.elementLimit != 0 && banks.b[bb] != nullptr) {
+                const uint32 before = buffers[0] == nullptr ? 0 : buffers[0]->count;
+                const uint32 after = banks.b[bb]->count;
+                if (after > local.elementLimit && after > before) {
+                    return VmFaultKind::BudgetExceeded;
+                }
+            }
+
             // 쓰기 전에 조각의 시작 값을 기록한다(Changed — SparksRuntime 2.3절).
             if (!get && !staging) {
                 const VmFaultKind noted =
@@ -365,6 +375,14 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
                 if (bank == static_cast<uint32>(BytecodeBank::Buf)) {
                     VmBuffer*& from = get ? buffers[slot] : banks.b[at + slot];
                     VmBuffer*& to = get ? banks.b[at + slot] : buffers[slot];
+                    // 필드의 다음 원소 ID는 줄지 않는다(7b-D13). 레지스터의 값이 앞서 읽은 것이면
+                    // 그 사이에 필드가 쓴 번호를 모른다.
+                    if (!get && from != nullptr && to != nullptr &&
+                        from->kind == VmBufferKind::NetArray &&
+                        from->nextElementId < to->nextElementId) {
+                        from->nextElementId = to->nextElementId;
+                    }
+
                     Retain(from);
                     VmBuffer* previous = to;
                     to = from;

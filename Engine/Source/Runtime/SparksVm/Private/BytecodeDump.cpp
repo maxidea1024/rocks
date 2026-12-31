@@ -224,6 +224,10 @@ public:
                     out_.AppendFormat(" -> ref{}", handler.eventRef);
                 }
 
+                if (handler.element != BytecodeElementEvent::None) {
+                    out_.Append(" elements"); // 형식 28: 이벤트 이름이 종류다
+                }
+
                 out_.Append("\n");
             }
 
@@ -611,6 +615,7 @@ private:
         case Opcode::NewA:
         case Opcode::NewSet:
         case Opcode::NewM:
+        case Opcode::NewNa:
             Register(info.a, a);
             out_.Append(", ");
             Ref(DecodeBx(word));

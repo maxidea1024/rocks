@@ -224,15 +224,20 @@ public:
     // OutOfMemory.
     Result<VmBuffer*> NewString(StringView text) noexcept;
 
-    // host의 컨테이너 값(Array·Map·Set)을 만든다(참조 하나 — host가 Release로 놓는다). marker는
-    // 원소 배치(EncodeContainerMarker — Array·Set은 값 자리, Map은 값과 key), elements는 원소마다
-    // slot 묶음(Map은 key slot 뒤 값 slot)을 이은 것이다. Buf slot의 버퍼는 빌려 준다(컨테이너가
-    // 참조를 더한다 — null은 null 값). ledger가 세고 예산은 보지 않는다(host 입력이다). 실패:
-    // 종류가 컨테이너가 아니거나 배치·slot 수가 맞지 않거나 Map·Set에 같은 key가 둘이면
-    // InvalidArgument, 단일 버퍼 상한을 넘으면 CapacityExceeded, 할당 실패는 OutOfMemory. 원소 값의
-    // 정규형은 Call의 Scalar 인자와 같은 호출자 책임이다.
-    Result<VmBuffer*> NewContainer(VmBufferKind kind, uint32 marker,
-                                   Span<const uint64> elements) noexcept;
+    // host의 컨테이너 값(Array·Map·Set·NetArray)을 만든다(참조 하나 — host가 Release로 놓는다).
+    // marker는 원소 배치(EncodeContainerMarker — Array·Set은 값 자리, Map은 값과 key), elements는
+    // 원소마다 slot 묶음(Map은 key slot 뒤 값 slot)을 이은 것이다. Buf slot의 버퍼는 빌려
+    // 준다(컨테이너가 참조를 더한다 — null은 null 값). ledger가 세고 예산은 보지 않는다(host
+    // 입력이다). 실패: 종류가 컨테이너가 아니거나 배치·slot 수가 맞지 않거나 Map·Set에 같은 key가
+    // 둘이면 InvalidArgument, 단일 버퍼 상한을 넘으면 CapacityExceeded, 할당 실패는 OutOfMemory.
+    // 원소 값의 정규형은 Call의 Scalar 인자와 같은 호출자 책임이다.
+    //
+    // NetArray의 배치와 원소는 Array와 같게 넘긴다(ID는 넘기지 않는다). previous는 바꿀 필드의 지금
+    // 값이다(NetArray 아니면 null). 자리가 같은 원소는 그 ID를 물려받고 늘어난 원소는 새 ID를
+    // 받는다. null이면 1부터 매긴다.
+    //   auto made = execution.NewContainer(VmBufferKind::NetArray, marker, values, current);
+    Result<VmBuffer*> NewContainer(VmBufferKind kind, uint32 marker, Span<const uint64> elements,
+                                   const VmBuffer* previous = nullptr) noexcept;
 
     // host의 TagSet 값을 만든다(참조 하나 — host가 Release로 놓거나 창에 둔다, ScriptRuntime 22절
     // a-D2). tags는 명시 태그 번호의 정규형(0이 아니고 오름차순·중복 없음)이다 — VM의 값 같음이

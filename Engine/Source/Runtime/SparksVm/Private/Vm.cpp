@@ -767,10 +767,7 @@ void VmExecution::Release(VmBuffer* buffer) noexcept {
             hostValueRelease_(hostValueContext_, payload[0]);
         }
 
-        const bool container = current->kind == VmBufferKind::Array ||
-                               current->kind == VmBufferKind::Map ||
-                               current->kind == VmBufferKind::Set;
-        if (container && (keys || values)) {
+        if (VmHoldsElements(current->kind) && (keys || values)) {
             const uint32 stride = uint32(current->keySlots) + current->valueSlots;
             const uint64* slots = reinterpret_cast<const uint64*>(current->Bytes());
             for (uint32 element = 0; element < current->count; ++element) {

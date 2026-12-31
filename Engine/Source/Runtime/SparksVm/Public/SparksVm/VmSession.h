@@ -652,10 +652,11 @@ public:
     // 다음 Drain까지)에서 처음이면 지금 값을 시작 값으로 두고, 활성 instance이고 억제 문맥이 아니면
     // Changed 자리를 확보한다. 판정은 실행 중이면 그 조각 끝, 실행 밖이면 다음 Drain 시작이다(값이
     // 같으면 자리 취소, 바뀌면 그 필드를 소스로 쓰는 연결을 다시 푼다). key는 필드의 정규
-    // key({모듈 경로, `클래스.필드`} — 링크의 Field 참조 key와 같은 글자)이고 글자는 판정까지 살아
-    // 있어야 한다. bank·at·slots는 instance 저장소 위치다(FieldLocation). 큐·연쇄 상한이면
-    // Changed만 버리고 DroppedNativeEvents에 센다(e2-D3). 실패: 닫힌 session·붙지 않은
-    // instance·범위 밖 위치(InvalidArgument), 할당 실패(OutOfMemory — 기록 없음).
+    // key({모듈 경로, `클래스.필드`} — 링크의 Field 참조 key와 같은 글자)이고 글자는 Changed가
+    // 전달될 때까지 살아 있어야 한다(이월될 수 있다). bank·at·slots는 instance 저장소
+    // 위치다(FieldLocation). 큐·연쇄 상한이면 Changed만 버리고 DroppedNativeEvents에 센다(e2-D3).
+    // 실패: 닫힌 session·붙지 않은 instance·범위 밖 위치(InvalidArgument), 할당 실패(OutOfMemory —
+    // 기록 없음).
     Result<void> NoteExternalWrite(uint32 instance, const VmEventKey& key, uint32 bank, uint32 at,
                                    uint32 slots) noexcept;
 
@@ -704,6 +705,16 @@ public:
 
     // 큐에 남은(이월) 항목 수다.
     uint32 QueuedCount() const noexcept;
+
+    // 표준 복제 컨테이너 필드 하나가 한 조각에서 내는 원소 이벤트의 상한이다(ScriptRuntime 56장
+    // 7b-D24).
+    static constexpr uint32 MaxElementEvents = 4096;
+
+    // 상한·큐·메모리 때문에 원소 이벤트를 내지 못하고 `Reset`을 낸 횟수다(누적 — 필드와 조각마다
+    // 한 번).
+    uint64 DroppedElementEvents() const noexcept {
+        return droppedElementEvents_;
+    }
 
     // 큐에 남은 항목 중 native 발행 항목 수다(MaxNativeInboxItems가 상한 — 진단·시험).
     uint32 NativeQueuedCount() const noexcept {
@@ -1333,7 +1344,12 @@ private:
         // host가 묶은 엔진 Event면 연결 당시 묶음 id(해제 통지에 쓴다 — 0이면 Sparks 이벤트).
         // host Changed 소스(감시 엔진 필드 — 18절 e1-D3)도 같다.
         uint64 binding = 0;
-        bool changed = false; // `on X.F.Changed` 연결
+        bool changed = false; // 필드를 듣는 연결(`on X.F.Changed`·원소 이벤트)
+        // 필드 연결이 듣는 원소 이벤트다(None이면 필드 전체의 Changed — ScriptRuntime 56장 7b-D21).
+        BytecodeElementEvent element = BytecodeElementEvent::None;
+        // 활성이 된 때의 itemSequence_다(만들 때와 다시 켤 때 새로 매긴다 — 7b-D33). 원소 이벤트는
+        // 자기보다 먼저 활성이 된 연결에만 간다.
+        uint64 activeSince = 0;
         // 구독 instance의 handle이다(host 통지 — 미룬 해제 때 번호가 다시 쓰였을 수 있다, c3-D1).
         uint64 subscriberHandle = 0;
     };
@@ -1349,7 +1365,7 @@ private:
     struct Item {
         uint64 publisher = 0;
         VmEventKey key;
-        const VmLinkedModule* module = nullptr; // 이벤트 모양의 모듈(없으면 인자 검사 없음)
+        const VmLinkedModule* module = nullptr; // key 글자의 주인(host가 준 key면 null)
         uint32 eventRef = NoBytecodeIndex;
         uint32 depth = 1;
         uint64 root = 0;
@@ -1373,12 +1389,21 @@ private:
         // 번호다(NoBytecodeIndex면 모든 구독자).
         uint32 only = NoBytecodeIndex;
         uint64 onlySerial = 0;
+        // 원소 이벤트의 종류다. Reset이면 Reset handler에만 간다. None인 Changed 항목도 reset이
+        // 참이면 Reset handler에 함께 간다(ScriptRuntime 56장 7b-D32).
+        BytecodeElementEvent element = BytecodeElementEvent::None;
+        bool reset = false;
+        // 지움·더함·바뀜 항목은 activeSince가 이 값보다 작은 연결에만 가고, onlyConnection이 0이
+        // 아니면 순번이 그 값인 연결에만 간다(7b-D33).
+        uint64 elementSince = 0;
+        uint64 onlyConnection = 0;
     };
 
     // 조각 안에서 처음 쓴 필드(Changed — SL 5.3절)다. 엔진 경로 쓰기도 같다(18절 e2-D1).
     struct Write {
         uint32 instance = NoBytecodeIndex;
-        VmEventKey key; // 필드 정규 key(소스 다시 연결 대조 — e2-D2)
+        VmEventKey key;                         // 필드 정규 key(소스 다시 연결 대조 — e2-D2)
+        const VmLinkedModule* module = nullptr; // key 글자의 주인(host가 준 key면 null)
         uint32 bank = 0;
         uint32 at = 0; // instance 저장소 위치
         uint32 slots = 0;
@@ -1386,7 +1411,17 @@ private:
         // 첫 쓰기에서 확보한 Changed 자리(SL 5.3절 — 활성 instance, 억제 문맥 밖).
         bool reserved = false;
         usize item = 0;
-        bool changed = false; // 조각 끝 판정: 시작 값과 다르다(소스 연결 다시 풀기)
+        bool changed = false;  // 조각 끝 판정: 시작 값과 다르다(소스 연결 다시 풀기)
+        bool elements = false; // 표준 복제 컨테이너 필드다(원소 ID로 견준다 — 56장 7b-D14)
+    };
+
+    // 조각 도중에 켜진 원소 이벤트 연결이 켜질 때 본 값이다(ScriptRuntime 56장 7b-D33). 조각 끝에
+    // 끝 값과 견주어 그 연결에만 낸다.
+    struct Baseline {
+        uint32 instance = NoBytecodeIndex; // 필드의 주인
+        uint32 at = 0;                     // 그 instance의 Buf 저장소 위치
+        uint64 connection = 0;             // Connection::order
+        VmBuffer* value = nullptr;         // 참조 하나를 가진다
     };
 
     // PostNative·PostNativeTo의 공용 길이다(only는 구독자 하나 instance 번호, 없으면
@@ -1425,8 +1460,8 @@ private:
                           uint32 bank, uint32 at, uint32 slots, ErrorCode& error) noexcept;
     // NoteWrite·NoteExternalWrite의 공통 기록이다. 반환은 Changed 자리의 상한 fault(자리는 없고
     // 시작 값은 기록했다), 할당 실패는 error(기록 없음).
-    VmFaultKind RecordWrite(uint32 instance, const VmEventKey& key, uint32 bank, uint32 at,
-                            uint32 slots, ErrorCode& error) noexcept;
+    VmFaultKind RecordWrite(uint32 instance, const VmLinkedModule* module, const VmEventKey& key,
+                            uint32 bank, uint32 at, uint32 slots, ErrorCode& error) noexcept;
     // 조각 끝: Changed 자리 확정·취소, 소스 필드가 바뀐 연결 다시 풀기. 실패는 할당자 오류.
     Result<void> EndFragment() noexcept;
     // instance의 쓰기 기록을 지운다(시작 값을 놓고 확보한 Changed 자리를 취소 — Detach).
@@ -1434,6 +1469,28 @@ private:
     // 중첩 Enable이 끝났다: 활성이 되기 전의 쓰기 기록(Changed 자리가 없는 것)만 지운다. 바로 뒤의
     // Connect가 지금 값으로 경로를 풀므로 조각 끝에서 다시 풀 것이 없다.
     void DropUnpublishedWrites(uint32 instance) noexcept;
+    // handler가 필드를 듣는지다(Changed나 원소 이벤트 — 마지막 경로 마디가 그 필드).
+    static bool WatchesField(const BytecodeModule& module, const BytecodeHandler& handler) noexcept;
+    // instance의 Buf 저장소 at이 표준 복제 컨테이너 필드인지다.
+    bool IsNetContainer(uint32 instance, uint32 at) const noexcept;
+    // 방금 켜진 instance의 원소 이벤트 연결에 활성 순번을 새로 매기고, 이 조각에서 이미 쓴 필드면
+    // 지금 값을 baselines_에 둔다. 실패는 할당자 오류다.
+    Result<void> StartElementListening(uint32 instance) noexcept;
+    // instance의 필드에서 뜬 baselines_를 놓는다(NoBytecodeIndex면 전부).
+    void DropBaselines(uint32 instance) noexcept;
+    // 조각 끝: 표준 복제 컨테이너 필드 하나의 원소 이벤트를 큐에 넣는다(지움 → 더함 → 바뀜). 듣는
+    // 연결이 없으면 견주지 않는다. 다 넣지 못하면 하나도 넣지 않고 거짓이다(부르는 쪽이 Reset을
+    // 낸다 — 7b-D24).
+    bool QueueElementEvents(const Write& write, const VmBuffer* start, const VmBuffer* end,
+                            bool same) noexcept;
+    // 원소 이벤트 하나를 넣는다. source의 element번째 원소의 key와 값(NetArray는 값, NetSet은
+    // key)이 인자다.
+    bool PushElementEvent(const Write& write, BytecodeElementEvent event, const VmBuffer* source,
+                          uint32 element, uint64 since, uint64 onlyConnection) noexcept;
+    // 항목이 연결로 가는지다(발행자·key는 부르는 쪽이 봤다).
+    static bool Receives(const Connection& connection, const Item& item) noexcept;
+    // reload가 원소의 배치를 바꿀 수 있다: 남은 원소 이벤트를 필드마다 Reset 하나로 바꾼다(7b-D30).
+    void ResetQueuedElementEvents() noexcept;
     // 큐의 index번째 항목이 이 조각의 쓰기가 확보한 Changed 자리다.
     bool IsChangedSlot(usize index) const noexcept;
     // instance의 field key를 경로 첫 마디로 쓰는 handler 연결을 다시 풀고, `on A.B.Changed`면 한 번
@@ -1586,6 +1643,7 @@ private:
     Array<Write> writes_;
     Array<uint64> writeValues_;
     Array<VmBuffer*> writeBuffers_;
+    Array<Baseline> baselines_;
     Array<Delivery> deliveries_;
     uint64 nextOrder_ = 1;
     uint64 nextRoot_ = 1;
@@ -1674,6 +1732,7 @@ private:
     // 예산(LC6d4).
     VmSessionBudgets budgets_;
     uint64 droppedConnections_ = 0;
+    uint64 droppedElementEvents_ = 0;
     uint64 skippedExecutions_ = 0;
     // native 발행(d1-D5).
     Array<Item> inbox_;
@@ -1875,7 +1934,7 @@ private:
     // link를 직접 참조하는 것이 있는지다(번역 경로 제외).
     bool Uses(const VmLinkedModule* link) const noexcept;
     void PruneRetired() noexcept;
-    // handler의 연결 key다(이벤트 또는 Changed 감시 필드).
+    // handler의 연결 key다(이벤트 또는 Changed·원소 이벤트의 감시 필드).
     VmEventKey HandlerKey(const VmLinkedModule& module, uint32 handler) const noexcept;
 };
 
