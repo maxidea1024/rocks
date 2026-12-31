@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
+#include <Core/Text/StringView.h>
 #include <Plume/PlumeGpuThreadUniform.h>
+#include <PlumeCompiler/PlumeGpuKernelExternal.h>
 #include <PlumeCompiler/PlumeIrScript.h>
 
 // HLSL 백엔드 입력이다(Docs/Design/Plume/08-Simulation/08.26-Pu9aHlslBackend.ko.md 8.26.1절). 한
@@ -13,6 +15,9 @@
 //   request.update = &updateIr;
 //   request.spawn = &spawnIr;  // NoInterpolation이면 생성 IR, 보간이면 이은 IR
 //   request.spawnThreadUniforms = spawnTable;
+//   request.updateExternals = updateExternals;  // 포트 GPU 함수(08.28.2절 4항)
+//   request.includes = includes;
+//   request.portWords = 7;
 //
 // 수명: 가리키는 IR과 표는 CompilePlumeIrToHlsl이 돌아올 때까지 살아 있어야 한다.
 namespace rocks {
@@ -26,6 +31,13 @@ struct PlumeGpuKernelRequest {
     Span<const PlumeGpuThreadUniform> spawnThreadUniforms;
     // 갱신 IR slot 중 thread가 고르는 것(ExecutionCount만).
     Span<const PlumeGpuThreadUniform> updateThreadUniforms;
+    // 두 IR의 외부 함수 칸(IR 외부 번호 차례 — 수가 ExternalCount()와 같음).
+    Span<const PlumeGpuKernelExternal> spawnExternals;
+    Span<const PlumeGpuKernelExternal> updateExternals;
+    // 쓰는 포트 include(byte 순 정렬·중복 없음, /로 시작).
+    Span<const StringView> includes;
+    // 포트 구역 word 수(PlumeGpuKernelMaxPortWords 이하 — 0이면 포트 없음).
+    uint32 portWords = 0;
 };
 
 } // namespace rocks

@@ -21,14 +21,16 @@ namespace plume_hlsl_compile_tests_file {
 using namespace rocks::shader;
 
 // Plume HLSL 백엔드 원문을 실제 셰이더 도구로 컴파일한다(Docs/Design/Plume/08-Simulation/
-// 08.26-Pu9aHlslBackend.ko.md 8.26.5절). 원문은 golden 둘(PlumeCompiler/Tests/Golden/Hlsl — 모듈
+// 08.26-Pu9aHlslBackend.ko.md 8.26.5절). 원문은 golden 셋(PlumeCompiler/Tests/Golden/Hlsl — 모듈
 // 시험이 백엔드 출력과 byte 대조함)과 PlumeVmOps.rsh의 모든 연산을 부르는 kernel이다. 원문은 고정
 // 엔트리 PlumeSimulationKernel.rsf에 메모리 include로 주고 PreprocessShader로 펼친 뒤(형식 정의의
 // 정의 포함) 경고 없이 컴파일되어야 한다:
 // - D3D12_SM6: DXC cs_6_0 -Gis(DXIL).
 // - D3D11_SM5: FXC cs_5_0(직접 경로 — 이 원문은 대체 경로를 타지 않음).
 // - VULKAN_SM5: DXC SPIR-V(Vulkan 1.1) → SPIRV-Tools 검증.
-// - GLES31_ANDROID: DXC SPIR-V → SPIRV-Cross ESSL 320, 저장 버퍼 수 ≤ 형식 한도(PUD478).
+// - GLES31_ANDROID: DXC SPIR-V → SPIRV-Cross ESSL 320, 저장 버퍼 수·texel 버퍼(typed SRV) 수 ≤
+//   형식 한도(PUD478 — 포트 golden Ports.hlsl은 포트 include 둘과 PlumePortData를 쓴다, 08.28-
+//   Pu9g1PortGpuFunctions.ko.md 8.28.7절).
 // 도구 저장소가 없거나(bootstrap 전, CI) 호스트에 도구 구현이 없으면 SKIP이며 실패가 아니다.
 namespace {
 
@@ -212,6 +214,23 @@ usize CountStorageBuffers(StringView essl) noexcept {
     }
 }
 
+// ESSL 안 texel 버퍼(usamplerBuffer — typed SRV) 수다.
+usize CountTexelBuffers(StringView essl) noexcept {
+    usize count = 0;
+    usize cursor = 0;
+    for (;;) {
+        const StringView rest(essl.Data() + cursor, essl.ByteCount() - cursor);
+        const usize found =
+            rest.Find(StringView("samplerBuffer "), StringComparison::CaseSensitive);
+        if (found == StringView::NotFound) {
+            return count;
+        }
+
+        ++count;
+        cursor += found + 14;
+    }
+}
+
 // 원문 하나를 네 형식으로 컴파일한다. 도구가 이 호스트에 없는 경로는 SKIP 줄을 찍고 넘어간다.
 void CompileEverywhere(const ShaderToolSet& tools, const ShaderSourceTree& tree, StringView name,
                        StringView source, StringView entry) noexcept {
@@ -312,6 +331,7 @@ void CompileEverywhere(const ShaderToolSet& tools, const ShaderSourceTree& tree,
         const SpirvGlslCombined combined[] = {{"PlumeInputData", "", "PlumeInputData", 0},
                                               {"PlumeUniformWords", "", "PlumeUniformWords", 1},
                                               {"PlumeFreeIds", "", "PlumeFreeIds", 2},
+                                              {"PlumePortData", "", "PlumePortData", 3},
                                               {"PlumeOpsInput", "", "PlumeOpsInput", 0}};
         SpirvCrossRequest cross;
         cross.spirv = spirv.View();
@@ -336,6 +356,11 @@ void CompileEverywhere(const ShaderToolSet& tools, const ShaderSourceTree& tree,
                static_cast<int>(name.ByteCount()), name.Data(), static_cast<size_t>(storageBuffers),
                format.limits.storageBuffers);
         CHECK(storageBuffers <= format.limits.storageBuffers);
+        const usize texelBuffers = CountTexelBuffers(essl.View());
+        printf("[Plume HLSL] %.*s ESSL texel buffers %zu (limit %u)\n",
+               static_cast<int>(name.ByteCount()), name.Data(), static_cast<size_t>(texelBuffers),
+               format.limits.sampledTextures);
+        CHECK(texelBuffers <= format.limits.sampledTextures);
     }
 }
 
@@ -374,7 +399,7 @@ TEST(PlumeHlsl_GoldenKernelsCompileOnEveryBackend) {
 
     ShaderSourceTree tree(CompileTestAllocator());
     REQUIRE(MountEngine(tree));
-    const StringView goldens[] = {"Minimal.hlsl", "Full.hlsl"};
+    const StringView goldens[] = {"Minimal.hlsl", "Full.hlsl", "Ports.hlsl"};
     for (const StringView name : goldens) {
         String source(CompileTestAllocator());
         REQUIRE(ReadGolden(name, source));

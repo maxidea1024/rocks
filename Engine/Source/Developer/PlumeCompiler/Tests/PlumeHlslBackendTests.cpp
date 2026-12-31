@@ -3,6 +3,7 @@
 
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <Plume/PlumePortGpuDesc.h>
 #include <PlumeCompiler/PlumeHlslBackend.h>
 #include <PlumeCompiler/PlumeIrSignature.h>
 #include <TestSupport/RepositoryFile.h>
@@ -22,8 +23,28 @@ constexpr StringView HlslTestSimulationPath = "/Engine/Shaders/Private/Plume/Plu
 constexpr StringView HlslTestGoldenFolder =
     "/Engine/Source/Developer/PlumeCompiler/Tests/Golden/Hlsl/";
 constexpr StringView HlslTestExternalTemplate =
-    "Plume HLSL backend cannot call external function '{Name}' ({Side} IR instruction {Index}) on "
-    "the GPU yet";
+    "Plume HLSL backend has no GPU function for external function '{Name}' ({Side} IR instruction "
+    "{Index})";
+constexpr StringView HlslTestExternalCountTemplate =
+    "Plume HLSL backend: {Side} IR has {Expected} external functions but the request lists {Count}";
+constexpr StringView HlslTestPortBaseTemplate =
+    "Plume HLSL backend: {Side} external function {Index} port word base {Base} is outside {Words} "
+    "port words";
+constexpr StringView HlslTestPortWordsTemplate =
+    "Plume HLSL backend: {Words} port words exceed the limit {Limit}";
+constexpr StringView HlslTestIncludeTemplate =
+    "Plume HLSL backend: port include '{Include}' is empty, not absolute or out of order";
+constexpr StringView HlslTestCurvePortPath =
+    "/Engine/Shaders/Private/Plume/Ports/PlumeCurvePort.rsh";
+constexpr StringView HlslTestCurlNoisePortPath =
+    "/Engine/Shaders/Private/Plume/Ports/PlumeCurlNoisePort.rsh";
+// 포트 golden의 include(byte 순)와 외부 칸이다(08.28.2절 4항).
+constexpr StringView HlslTestPortIncludes[] = {"/Engine/Private/Plume/Ports/PlumeCurlNoisePort.rsh",
+                                               "/Engine/Private/Plume/Ports/PlumeCurvePort.rsh"};
+constexpr PlumeGpuKernelExternal HlslTestPortSpawnExternals[] = {{"PlumeCurvePort_Sample4", 0}};
+constexpr PlumeGpuKernelExternal HlslTestPortUpdateExternals[] = {
+    {"PlumeCurlNoisePort_SampleNoiseField", 4}};
+constexpr uint32 HlslTestPortWords = 7;
 constexpr StringView HlslTestEventTemplate =
     "Plume HLSL backend cannot use event data set {DataSet} ({Side} IR instruction {Index}) on the "
     "GPU";
@@ -174,6 +195,45 @@ void HlslTestFull(PlumeIrScript& spawn, PlumeIrScript& update) noexcept {
     update = Move(updated.Value());
 }
 
+// 포트 kernel(08.28.7절 백엔드 줄): 생성은 색 커브(입력 1·출력 4 — 둘만 씀), 갱신은 curl noise(입력
+// 3·출력 3 — 가운데 출력은 쓰지 않음). 출력을 쓰지 않아도 호출은 낸다(효과 명령).
+void HlslTestPorts(PlumeIrScript& spawn, PlumeIrScript& update) noexcept {
+    const PlumeIrType one[] = {PlumeIrType::Float};
+    const PlumeIrType three[] = {PlumeIrType::Float, PlumeIrType::Float, PlumeIrType::Float};
+    const PlumeIrType four[] = {PlumeIrType::Float, PlumeIrType::Float, PlumeIrType::Float,
+                                PlumeIrType::Float};
+    PlumeIrBuilder ir;
+    uint16 set = ir.AddDataSet({{3, 0, 0}, {3, 0, 0}});
+    const uint32 color = ir.AddExternal(0, "SampleColorCurve", one, four);
+    const PlumeIrValue time = ir.ConstantFloat(0.5f);
+    const PlumeIrValue sampled = ir.ExternalCall(color, {time});
+    const PlumeIrValue red = ir.Project(sampled, 0);
+    const PlumeIrValue green = ir.Project(sampled, 1);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, red);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, green);
+    ir.Output(set, PlumeVmComponentKind::Float, 2, time);
+    auto spawned = ir.Finish();
+    Need(static_cast<bool>(spawned), "port spawn IR was rejected");
+    spawn = Move(spawned.Value());
+
+    set = ir.AddDataSet({{3, 0, 0}, {3, 0, 0}});
+    const PlumeIrValue x = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    const PlumeIrValue y = ir.Input(set, PlumeVmComponentKind::Float, 1);
+    const PlumeIrValue z = ir.Input(set, PlumeVmComponentKind::Float, 2);
+    const uint32 noise = ir.AddExternal(0, "SampleNoiseField", three, three);
+    const PlumeIrValue curl = ir.ExternalCall(noise, {x, y, z});
+    const PlumeIrValue first = ir.Project(curl, 0);
+    const PlumeIrValue third = ir.Project(curl, 2);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, first);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, y);
+    ir.Output(set, PlumeVmComponentKind::Float, 2, third);
+    auto updated = ir.Finish();
+    Need(static_cast<bool>(updated), "port update IR was rejected");
+    update = Move(updated.Value());
+}
+
 constexpr PlumeGpuThreadUniform HlslTestFullSpawnThreads[] = {
     {0, PlumeGpuThreadValue::SpawnInterval}, {1, PlumeGpuThreadValue::ExecutionCount}};
 constexpr PlumeGpuThreadUniform HlslTestFullUpdateThreads[] = {
@@ -184,6 +244,17 @@ PlumeGpuKernelRequest HlslTestRequest(const PlumeIrScript& spawn,
     PlumeGpuKernelRequest request;
     request.spawn = &spawn;
     request.update = &update;
+    return request;
+}
+
+// 포트 golden 요청이다.
+PlumeGpuKernelRequest HlslTestPortRequest(const PlumeIrScript& spawn,
+                                          const PlumeIrScript& update) noexcept {
+    PlumeGpuKernelRequest request = HlslTestRequest(spawn, update);
+    request.spawnExternals = HlslTestPortSpawnExternals;
+    request.updateExternals = HlslTestPortUpdateExternals;
+    request.includes = HlslTestPortIncludes;
+    request.portWords = HlslTestPortWords;
     return request;
 }
 
@@ -298,6 +369,77 @@ TEST(PlumeCompiler_HlslMinimalGolden) {
     CHECK(!info.usesCompaction);
     CHECK(!info.usesNoise);
     CHECK(!info.usesRandom);
+    CHECK(info.portWords == 0);
+}
+
+TEST(PlumeCompiler_HlslPortsGolden) {
+    // 포트 GPU 함수(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.2절 5항): 정의 둘, include 차례, base
+    // 상수, 출력 이름, 쓰지 않는 출력도 받는 호출.
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestPorts(spawn, update);
+    const PlumeGpuKernelRequest request = HlslTestPortRequest(spawn, update);
+    auto kernel = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(kernel));
+    CHECK(HlslTestMatchesGolden("Ports.hlsl", kernel.Value().source.View()));
+    CHECK(kernel.Value().info.portWords == HlslTestPortWords);
+    CHECK(kernel.Value().info.floatComponents == 3);
+    auto again = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(again));
+    CHECK(again.Value().source.View() == kernel.Value().source.View());
+}
+
+TEST(PlumeCompiler_HlslRejectsBadPorts) {
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestPorts(spawn, update);
+
+    // 외부 칸 수가 IR과 다름.
+    {
+        PlumeGpuKernelRequest request = HlslTestPortRequest(spawn, update);
+        request.updateExternals = {};
+        auto rejected = CompilePlumeIrToHlsl(request);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+        CHECK(logs.CountWith(LogLevel::Error, HlslTestExternalCountTemplate,
+                             "Side=update;Expected=1;Count=0;") == 1);
+    }
+
+    // base가 포트 구역 밖.
+    {
+        const PlumeGpuKernelExternal outside[] = {{"PlumeCurlNoisePort_SampleNoiseField", 7}};
+        PlumeGpuKernelRequest request = HlslTestPortRequest(spawn, update);
+        request.updateExternals = outside;
+        auto rejected = CompilePlumeIrToHlsl(request);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+        CHECK(logs.CountWith(LogLevel::Error, HlslTestPortBaseTemplate,
+                             "Side=update;Index=0;Base=7;Words=7;") == 1);
+    }
+
+    // 포트 word 한도.
+    {
+        PlumeGpuKernelRequest request = HlslTestPortRequest(spawn, update);
+        request.portWords = PlumeGpuKernelMaxPortWords + 1;
+        auto rejected = CompilePlumeIrToHlsl(request);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+        CHECK(logs.Count(LogLevel::Error, HlslTestPortWordsTemplate) == 1);
+    }
+
+    // include: 차례 거꾸로, 같은 것 둘, 빔, /로 시작 안 함.
+    const StringView reversed[] = {HlslTestPortIncludes[1], HlslTestPortIncludes[0]};
+    const StringView repeated[] = {HlslTestPortIncludes[0], HlslTestPortIncludes[0]};
+    const StringView empty[] = {StringView()};
+    const StringView relative[] = {"Engine/Private/Plume/Ports/PlumeCurvePort.rsh"};
+    const Span<const StringView> bad[] = {reversed, repeated, empty, relative};
+    for (const Span<const StringView> includes : bad) {
+        PlumeGpuKernelRequest request = HlslTestPortRequest(spawn, update);
+        request.includes = includes;
+        auto rejected = CompilePlumeIrToHlsl(request);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(logs.Count(LogLevel::Error, HlslTestIncludeTemplate) == 4);
 }
 
 TEST(PlumeCompiler_HlslFullGolden) {
@@ -334,7 +476,7 @@ TEST(PlumeCompiler_HlslRejectsGpuGaps) {
     PlumeIrScript update;
     HlslTestMinimal(spawn, update);
 
-    // 외부 함수 호출(포트 GPU 함수는 PU9g).
+    // GPU 함수가 없는 외부 함수 호출(빈 hlsl 칸 — 08.28.2절 2항).
     PlumeIrBuilder ir;
     uint16 set = ir.AddDataSet({{1, 0, 0}, {1, 0, 0}});
     const PlumeIrType inputs[] = {PlumeIrType::Float};
@@ -346,9 +488,13 @@ TEST(PlumeCompiler_HlslRejectsGpuGaps) {
     ir.Output(set, PlumeVmComponentKind::Float, 0, sampled);
     auto calling = ir.Finish();
     REQUIRE(static_cast<bool>(calling));
-    auto rejected = CompilePlumeIrToHlsl(HlslTestRequest(spawn, calling.Value()));
+    const PlumeGpuKernelExternal missing[] = {{StringView(), 0}};
+    PlumeGpuKernelRequest request = HlslTestRequest(spawn, calling.Value());
+    request.updateExternals = missing;
+    auto rejected = CompilePlumeIrToHlsl(request);
     CHECK(!rejected && rejected.Error() == ErrorCode::Unsupported);
-    CHECK(logs.Count(LogLevel::Error, HlslTestExternalTemplate) == 1);
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestExternalTemplate,
+                         "Name=SampleCurve;Side=update;Index=1;") == 1);
 
     // 이벤트 데이터셋(1 이상).
     set = ir.AddDataSet({{1, 0, 0}, {1, 0, 0}});
@@ -549,7 +695,8 @@ TEST(PlumeCompiler_HlslIncludesAvoidIntrinsics) {
         "sign",  "step", "fmod",  "lerp",     "mad",      "isnan",   "isinf", "isfinite", "exp",
         "exp2",  "log",  "log2",  "sin",      "cos",      "tan",     "asin",  "acos",     "atan",
         "atan2", "pow",  "rcp",   "rsqrt",    "f32tof16", "f16tof32"};
-    const StringView files[] = {HlslTestOpsPath, HlslTestSimulationPath};
+    const StringView files[] = {HlslTestOpsPath, HlslTestSimulationPath, HlslTestCurvePortPath,
+                                HlslTestCurlNoisePortPath};
     for (StringView file : files) {
         String text(TestAllocator());
         REQUIRE(HlslTestReadSource(file, text));

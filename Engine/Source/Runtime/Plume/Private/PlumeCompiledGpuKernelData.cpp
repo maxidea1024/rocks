@@ -6,7 +6,7 @@ namespace rocks {
 
 PlumeCompiledGpuKernelData::PlumeCompiledGpuKernelData() noexcept
     : source(detail::PlumeAllocator()), spawnThreadUniforms(detail::PlumeAllocator()),
-      updateThreadUniforms(detail::PlumeAllocator()) {
+      updateThreadUniforms(detail::PlumeAllocator()), ports(detail::PlumeAllocator()) {
 }
 
 } // namespace rocks

@@ -30,8 +30,9 @@ namespace rocks {
 // 값 뒤에 표지 uint32(bit 0 — 시스템 생성·갱신 스크립트 값이 다름, Docs/Design/Plume/
 // 10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.4.3절)를 둔다. 버전 12는 GPU 이미터의
 // 시뮬레이션 kernel을 담은 GpuKernels 구역(선택 — Docs/Design/Plume/08-Simulation/
-// 08.27-Pu9b1GpuCompileFormat.ko.md 8.27.3절)을 둔다.
-inline constexpr uint32 PlumeCompiledFormatVersion = 12;
+// 08.27-Pu9b1GpuCompileFormat.ko.md 8.27.3절)을 둔다. 버전 13은 GpuKernels kernel마다 원문 앞에
+// 포트 구역(word 수·칸 — 08.28-Pu9g1PortGpuFunctions.ko.md 8.28.6절)을 둔다.
+inline constexpr uint32 PlumeCompiledFormatVersion = 13;
 
 // sections를 종류 순으로 out에 쓴다(out은 비우고 쓴다). 빈 구역은 테이블에 넣지 않는다. 같은 입력은
 // 같은 byte다(쿠킹 결정성).

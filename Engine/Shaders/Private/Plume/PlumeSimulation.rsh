@@ -5,6 +5,8 @@
 //   PLUME_SPAWN_UNIFORM_SLOTS·PLUME_UPDATE_UNIFORM_SLOTS             두 IR의 uniform slot 수
 //   PLUME_NO_COMPACTION  두 IR의 남김 mask가 모두 상수 참이면 1(행 i에 바로 씀)
 //   PLUME_USES_IDS       영속 ID를 쓰면 1
+//   PLUME_USES_PORTS     포트 GPU 함수를 부르면 1(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.3절)
+//   PLUME_PORT_WORDS     포트 word 수(포트 구역 크기)
 //
 // 버퍼 배치(GLES 한도 — 저장 버퍼 4·compute uniform 128 벡터 — 안, PUD478): 읽기는 typed
 // Buffer<uint> 셋(이전 데이터·uniform·free ID), 쓰기는 raw UAV 셋(이번 데이터·인스턴스 수·ID 표).
@@ -28,7 +30,8 @@
 
 #if !defined(PLUME_FLOAT_COMPONENTS) || !defined(PLUME_INT_COMPONENTS) || \
     !defined(PLUME_HALF_COMPONENTS) || !defined(PLUME_SPAWN_UNIFORM_SLOTS) || \
-    !defined(PLUME_UPDATE_UNIFORM_SLOTS) || !defined(PLUME_NO_COMPACTION) || !defined(PLUME_USES_IDS)
+    !defined(PLUME_UPDATE_UNIFORM_SLOTS) || !defined(PLUME_NO_COMPACTION) || \
+    !defined(PLUME_USES_IDS) || !defined(PLUME_USES_PORTS) || !defined(PLUME_PORT_WORDS)
 #error "Plume kernel definitions must precede PlumeSimulation.rsh"
 #endif
 
@@ -48,6 +51,10 @@ RWByteAddressBuffer PlumeInstanceCounts;
 #if PLUME_USES_IDS
 Buffer<uint> PlumeFreeIds;
 RWByteAddressBuffer PlumeIdToIndex;
+#endif
+#if PLUME_USES_PORTS
+// 이 dispatch가 쓰는 포트의 큰 값(커브 LUT 등)을 이은 버퍼다(8.28.3절 — PUD483).
+Buffer<uint> PlumePortData;
 #endif
 
 // 값은 PU9c가 채운다(C++ 쪽 struct가 static_assert로 이 배치를 맞춤 — 16 byte 규칙).
@@ -74,7 +81,8 @@ cbuffer PlumeSimulationConstants {
     uint PlumeTotalSpawnedBase;
     uint PlumeSpawnUniformStart;
     uint PlumeUpdateUniformStart;
-    uint PlumeConstantsReserved0;
+    // uniform word 버퍼 안 포트 구역 시작이다(포트가 없으면 0).
+    uint PlumePortWordStart;
     uint PlumeConstantsReserved1;
     // 생성 정보 칸 k의 시작 행(k = 0은 0, 쓰지 않는 칸은 0xFFFFFFFF)이다.
     uint4 PlumeSpawnInfoStarts[PLUME_MAX_SPAWN_INFOS / 4];
@@ -160,6 +168,18 @@ uint PlumeSpawnUniform(uint slot) {
 uint PlumeUpdateUniform(uint slot) {
     return PlumeUniformWords[PlumeUpdateUniformStart + slot];
 }
+
+#if PLUME_USES_PORTS
+// 포트 word index(포트 base + k)다.
+uint PlumePortWord(uint index) {
+    return PlumeUniformWords[PlumePortWordStart + index];
+}
+
+// 포트 데이터 칸이다(번호는 포트 word에 적힌 시작 + k).
+uint PlumePortDatum(uint index) {
+    return PlumePortData[index];
+}
+#endif
 
 uint PlumeInputFloat(uint component, uint row) {
     return PlumeInputData[PlumeInputFloatStart + component * PlumeInputStride + row];

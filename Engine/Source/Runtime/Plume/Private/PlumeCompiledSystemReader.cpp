@@ -13,9 +13,11 @@
 #include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumeGpuKernelPort.h>
 #include <Plume/PlumeGpuThreadSelect.h>
 #include <Plume/PlumeGpuThreadValue.h>
 #include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortGpuDesc.h>
 #include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortSourceKind.h>
@@ -2194,6 +2196,104 @@ Result<bool> CompiledReadGpuThreads(CompiledReadCursor& cursor,
     return Result<bool>::Success(true);
 }
 
+// script 외부 함수 가운데 포트 slot을 부르는 것이 있는가.
+bool CompiledReadCallsSlot(const PlumeCompiledScriptData& script, uint16 slot) noexcept {
+    for (const PlumeCompiledExternalData& external : script.externals) {
+        if (external.port == slot) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// kernel 포트 구역이다(Docs/Design/Plume/08-Simulation/08.28-Pu9g1PortGpuFunctions.ko.md 8.28.6절).
+// 칸은 (쪽, slot) 엄격 오름차순이고 base는 앞 칸 끝에 잇는다. 각 쪽 외부 함수가 부르는 포트
+// slot과 그 쪽 칸이 같은 집합이다(GPU 서술과의 맞대기는 PU9c 결합).
+Result<bool> CompiledReadGpuPorts(CompiledReadCursor& cursor,
+                                  const PlumeCompiledEmitterData& emitter,
+                                  PlumeCompiledGpuKernelData& kernel) noexcept {
+    uint32 portWords = 0;
+    uint32 count = 0;
+    if (!cursor.U32(portWords) || !cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (portWords > PlumeGpuKernelMaxPortWords) {
+        return Result<bool>::Success(cursor.Fail("GPU kernel port words exceed the limit"));
+    }
+
+    const PlumeCompiledScriptData* const scripts[2] = {&emitter.particleSpawn,
+                                                       &emitter.particleUpdate};
+    if (count > scripts[0]->ports.Size() + scripts[1]->ports.Size()) {
+        return Result<bool>::Success(cursor.Fail("a GPU kernel port table is too long"));
+    }
+
+    uint32 next = 0;
+    for (uint32 index = 0; index < count; ++index) {
+        PlumeGpuKernelPort port;
+        uint8 reserved8 = 0;
+        uint16 reserved16 = 0;
+        if (!cursor.U8(port.side) || !cursor.U8(reserved8) || !cursor.U16(port.slot) ||
+            !cursor.U16(port.base) || !cursor.U16(port.words) || !cursor.U16(reserved16)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (reserved8 != 0 || reserved16 != 0) {
+            return Result<bool>::Success(cursor.Fail("a reserved field is not zero"));
+        }
+
+        if (port.side > 1 || port.slot >= scripts[port.side]->ports.Size()) {
+            return Result<bool>::Success(cursor.Fail("a GPU kernel port slot is out of range"));
+        }
+
+        if (index > 0) {
+            const PlumeGpuKernelPort& before = kernel.ports[index - 1];
+            if (before.side > port.side || (before.side == port.side && before.slot >= port.slot)) {
+                return Result<bool>::Success(
+                    cursor.Fail("GPU kernel ports are not in increasing order"));
+            }
+        }
+
+        if (port.words == 0 || port.words > PlumePortGpuMaxWords || port.base != next) {
+            return Result<bool>::Success(cursor.Fail("a GPU kernel port word range is not valid"));
+        }
+
+        if (!CompiledReadCallsSlot(*scripts[port.side], port.slot)) {
+            return Result<bool>::Success(
+                cursor.Fail("a GPU kernel port is not called by its script"));
+        }
+
+        next += port.words;
+        if (!kernel.ports.TryPushBack(port)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (next != portWords) {
+        return Result<bool>::Success(
+            cursor.Fail("GPU kernel port words do not match the port table"));
+    }
+
+    // 외부 함수가 부르는 slot은 모두 그 쪽 칸에 있다.
+    for (uint8 side = 0; side < 2; ++side) {
+        for (const PlumeCompiledExternalData& external : scripts[side]->externals) {
+            bool found = false;
+            for (const PlumeGpuKernelPort& port : kernel.ports) {
+                found = found || (port.side == side && port.slot == external.port);
+            }
+
+            if (!found) {
+                return Result<bool>::Success(
+                    cursor.Fail("a GPU kernel misses a port its script calls"));
+            }
+        }
+    }
+
+    kernel.portWords = portWords;
+    return Result<bool>::Success(true);
+}
+
 // GPU kernel 구역이다(Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md 8.27.3·
 // 8.27.4절). 스크립트·layout·stats를 읽은 뒤 부른다.
 Result<bool> CompiledReadGpuKernels(CompiledReadCursor& cursor,
@@ -2228,13 +2328,12 @@ Result<bool> CompiledReadGpuKernels(CompiledReadCursor& cursor,
 
         previous = emitterIndex;
         PlumeCompiledEmitterData& emitter = data.emitters[emitterIndex];
-        // GPU kernel은 이벤트(처리기·쓰기)와 포트 호출을 받지 않는다(백엔드가 거부 — 8.27.4절).
+        // GPU kernel은 이벤트(처리기·쓰기)를 받지 않는다(백엔드가 거부 — 8.27.4절). 포트 호출은
+        // 포트 구역이 맞춘다(08.28.6절).
         if (!emitter.enabled || !emitter.eventHandlerScripts.IsEmpty() ||
-            !emitter.eventGenerators.IsEmpty() || !emitter.particleSpawn.externals.IsEmpty() ||
-            !emitter.particleUpdate.externals.IsEmpty() || !emitter.particleSpawn.ports.IsEmpty() ||
-            !emitter.particleUpdate.ports.IsEmpty()) {
-            return Result<bool>::Success(cursor.Fail(
-                "a GPU kernel belongs to a disabled emitter or one with events or port calls"));
+            !emitter.eventGenerators.IsEmpty()) {
+            return Result<bool>::Success(
+                cursor.Fail("a GPU kernel belongs to a disabled emitter or one with events"));
         }
 
         const PlumeDataSetLayout& layout = emitter.particleLayout;
@@ -2276,6 +2375,11 @@ Result<bool> CompiledReadGpuKernels(CompiledReadCursor& cursor,
                                              kernel.updateThreadUniforms);
         if (!update || !update.Value()) {
             return update;
+        }
+
+        auto ports = CompiledReadGpuPorts(cursor, emitter, kernel);
+        if (!ports || !ports.Value()) {
+            return ports;
         }
 
         StringView source;

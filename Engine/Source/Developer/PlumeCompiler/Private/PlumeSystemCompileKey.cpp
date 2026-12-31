@@ -15,6 +15,8 @@
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumePortClassDesc.h>
 #include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortGpuDesc.h>
+#include <Plume/PlumePortGpuFunction.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -625,6 +627,31 @@ private:
         return true;
     }
 
+    // 포트 GPU 서술이다(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.2절 7항 — include·word 수·HLSL
+    // 이름이 GPU kernel 원문을 바꾼다).
+    static bool WritePortGpu(CompileKeyWriter& writer, const PlumePortGpuDesc* gpu) noexcept {
+        if (!writer.Bool(gpu != nullptr)) {
+            return false;
+        }
+
+        if (gpu == nullptr) {
+            return true;
+        }
+
+        if (!writer.Text(gpu->include) || !writer.U32(gpu->words) ||
+            !writer.U32(static_cast<uint32>(gpu->functions.Size()))) {
+            return false;
+        }
+
+        for (const PlumePortGpuFunction& function : gpu->functions) {
+            if (!writer.Text(function.name) || !writer.Text(function.hlsl)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // 포트 class 테이블이다(09.8.9절 — 모은 타입 가운데 포트 타입, 타입 이름 순). 포트 타입 번호는
     // 프로세스마다 달라 넣지 않는다.
     Result<void> WritePortClasses(CompileKeyWriter& writer) noexcept {
@@ -657,6 +684,10 @@ private:
                 if (!WritePortFunction(classWriter, function)) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
+            }
+
+            if (!WritePortGpu(classWriter, described->gpu)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
 

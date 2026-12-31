@@ -26,7 +26,7 @@ namespace {
 constexpr float FormatGravity = 3.0f;
 constexpr usize FormatVersionOffset = 4;
 // 지금 형식 버전이다(PU9b1 GpuKernels 구역 — 08.27절).
-constexpr uint32 FormatCurrentVersion = 12;
+constexpr uint32 FormatCurrentVersion = 13;
 constexpr usize FormatTextAlignment = 4;
 constexpr StringView FormatEmitterB = "B";
 constexpr StringView FormatNotWritten = "Plume compiled system was not written: {Cause}";

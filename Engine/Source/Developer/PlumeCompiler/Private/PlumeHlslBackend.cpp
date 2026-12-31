@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
+#include <Plume/PlumePortGpuDesc.h>
 #include <PlumeVm/PlumeVmOpcode.h>
 
 #include "PlumeCompilerAllocator.h"
@@ -206,6 +207,10 @@ private:
             return Invalid();
         }
 
+        if (auto checked = CheckPorts(); !checked) {
+            return checked;
+        }
+
         if (auto checked = CheckScript(spawn, HlslSide::Spawn); !checked) {
             return checked;
         }
@@ -223,14 +228,71 @@ private:
         return CheckThreadUniforms(update, request_.updateThreadUniforms, HlslSide::Update);
     }
 
+    Span<const PlumeGpuKernelExternal> Externals(HlslSide side) const noexcept {
+        return side == HlslSide::Spawn ? request_.spawnExternals : request_.updateExternals;
+    }
+
+    // 포트 칸 검사다(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.2절 4항).
+    Result<void> CheckPorts() const noexcept {
+        if (request_.portWords > PlumeGpuKernelMaxPortWords) {
+            Log::Error(LogPlumeCompiler,
+                       "Plume HLSL backend: {Words} port words exceed the limit {Limit}",
+                       request_.portWords, PlumeGpuKernelMaxPortWords);
+            return Invalid();
+        }
+
+        const HlslSide sides[] = {HlslSide::Spawn, HlslSide::Update};
+        for (const HlslSide side : sides) {
+            const PlumeIrScript& script =
+                side == HlslSide::Spawn ? *request_.spawn : *request_.update;
+            const Span<const PlumeGpuKernelExternal> externals = Externals(side);
+            if (externals.Size() != script.ExternalCount()) {
+                Log::Error(LogPlumeCompiler,
+                           "Plume HLSL backend: {Side} IR has {Expected} external functions but "
+                           "the request lists {Count}",
+                           HlslSideName(side), script.ExternalCount(), externals.Size());
+                return Invalid();
+            }
+
+            for (usize index = 0; index < externals.Size(); ++index) {
+                if (!externals[index].hlsl.IsEmpty() &&
+                    static_cast<uint32>(externals[index].base) + 1 > request_.portWords) {
+                    Log::Error(LogPlumeCompiler,
+                               "Plume HLSL backend: {Side} external function {Index} port word "
+                               "base {Base} is outside {Words} port words",
+                               HlslSideName(side), index, externals[index].base,
+                               request_.portWords);
+                    return Invalid();
+                }
+            }
+        }
+
+        for (usize index = 0; index < request_.includes.Size(); ++index) {
+            const StringView include = request_.includes[index];
+            if (include.IsEmpty() || include.Data()[0] != '/' ||
+                (index > 0 &&
+                 StringView::CompareBytes(request_.includes[index - 1], include) >= 0)) {
+                Log::Error(LogPlumeCompiler,
+                           "Plume HLSL backend: port include '{Include}' is empty, not absolute "
+                           "or out of order",
+                           include);
+                return Invalid();
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Result<void> CheckScript(const PlumeIrScript& script, HlslSide side) const noexcept {
         const Span<const PlumeIrInstruction> instructions = script.Instructions();
+        const Span<const PlumeGpuKernelExternal> externals = Externals(side);
         for (uint32 index = 0; index < instructions.Size(); ++index) {
             const PlumeIrInstruction& instruction = instructions[index];
-            if (instruction.kind == PlumeIrKind::ExternalCall) {
+            if (instruction.kind == PlumeIrKind::ExternalCall &&
+                externals[instruction.immediate].hlsl.IsEmpty()) {
                 Log::Error(LogPlumeCompiler,
-                           "Plume HLSL backend cannot call external function '{Name}' "
-                           "({Side} IR instruction {Index}) on the GPU yet",
+                           "Plume HLSL backend has no GPU function for external function "
+                           "'{Name}' ({Side} IR instruction {Index})",
                            script.External(instruction.immediate).name, HlslSideName(side), index);
                 return Result<void>::Failure(ErrorCode::Unsupported);
             }
@@ -355,6 +417,7 @@ private:
         info.usesCompaction = !KeepsAllRows(*request_.spawn) || !KeepsAllRows(*request_.update);
         Scan(*request_.spawn, info);
         Scan(*request_.update, info);
+        info.portWords = request_.portWords;
         return info;
     }
 
@@ -403,6 +466,8 @@ private:
             {"PLUME_UPDATE_UNIFORM_SLOTS", info.updateUniformSlots},
             {"PLUME_NO_COMPACTION", info.usesCompaction ? 0u : 1u},
             {"PLUME_USES_IDS", info.usesIds ? 1u : 0u},
+            {"PLUME_USES_PORTS", info.portWords != 0 ? 1u : 0u},
+            {"PLUME_PORT_WORDS", info.portWords},
         };
         for (const HlslDefine& define : defines) {
             if (auto written = out_.TryAppendFormat("#define {} {}\n", define.name, define.value);
@@ -412,11 +477,22 @@ private:
         }
 
         if (auto included = Text("#include \"/Engine/Private/Plume/PlumeVmOps.rsh\"\n"
-                                 "#include \"/Engine/Private/Plume/PlumeSimulation.rsh\"\n\n"
-                                 "void PlumeSpawn(uint e, PlumeSpawnInfo info, inout PlumeRow "
-                                 "row) {\n");
+                                 "#include \"/Engine/Private/Plume/PlumeSimulation.rsh\"\n");
             !included) {
             return included;
+        }
+
+        // 포트 include는 경로 차례다(8.28.2절 5항).
+        for (const StringView include : request_.includes) {
+            if (auto written = out_.TryAppendFormat("#include \"{}\"\n", include); !written) {
+                return written;
+            }
+        }
+
+        if (auto spawnHead = Text("\nvoid PlumeSpawn(uint e, PlumeSpawnInfo info, inout PlumeRow "
+                                  "row) {\n");
+            !spawnHead) {
+            return spawnHead;
         }
 
         if (auto body = Function(*request_.spawn, request_.spawnThreadUniforms, HlslSide::Spawn);
@@ -703,11 +779,60 @@ private:
             // GPU 시간은 pass 단위다(8.13절) — 원문에 내지 않는다.
             return Result<void>::Success();
         case PlumeIrKind::ExternalCall:
-            // Check가 먼저 막았다.
-            return Result<void>::Failure(ErrorCode::Unsupported);
+            return ExternalCall(script, side, index, instruction);
         }
 
         return Result<void>::Success();
+    }
+
+    // 포트 GPU 함수 호출이다(8.28.2절 5항): 출력은 "s<번호>_<k>" uint 변수이고 Project가 읽는다.
+    Result<void> ExternalCall(const PlumeIrScript& script, HlslSide side, uint32 index,
+                              const PlumeIrInstruction& instruction) noexcept {
+        const PlumeGpuKernelExternal& external = Externals(side)[instruction.immediate];
+        const usize outputs = script.External(instruction.immediate).outputs.Size();
+        for (usize output = 0; output < outputs; ++output) {
+            if (auto head = Text("    uint "); !head) {
+                return head;
+            }
+
+            if (auto name = Value(side, index); !name) {
+                return name;
+            }
+
+            if (auto tail = out_.TryAppendFormat("_{};\n", output); !tail) {
+                return tail;
+            }
+        }
+
+        if (auto call = out_.TryAppendFormat("    {}({}u", external.hlsl, external.base); !call) {
+            return call;
+        }
+
+        for (const PlumeIrValue operand : script.Operands(instruction)) {
+            if (auto comma = Text(", "); !comma) {
+                return comma;
+            }
+
+            if (auto name = Value(side, operand.index); !name) {
+                return name;
+            }
+        }
+
+        for (usize output = 0; output < outputs; ++output) {
+            if (auto comma = Text(", "); !comma) {
+                return comma;
+            }
+
+            if (auto name = Value(side, index); !name) {
+                return name;
+            }
+
+            if (auto tail = out_.TryAppendFormat("_{}", output); !tail) {
+                return tail;
+            }
+        }
+
+        return Text(");\n");
     }
 
     const PlumeGpuKernelRequest& request_;

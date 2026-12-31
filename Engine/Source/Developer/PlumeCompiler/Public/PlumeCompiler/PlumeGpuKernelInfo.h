@@ -23,6 +23,8 @@ struct PlumeGpuKernelInfo {
     bool usesCompaction = false;
     bool usesNoise = false;
     bool usesRandom = false;
+    // 포트 구역 word 수(요청 그대로 — 08.28.2절 6항).
+    uint32 portWords = 0;
 };
 
 } // namespace rocks

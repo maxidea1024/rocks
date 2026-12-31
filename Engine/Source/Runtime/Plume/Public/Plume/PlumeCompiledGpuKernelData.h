@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
+#include <Plume/PlumeGpuKernelPort.h>
 #include <Plume/PlumeGpuThreadUniform.h>
 
 // 읽은 컴파일 결과의 GPU 시뮬레이션 kernel 하나다(Docs/Design/Plume/08-Simulation/
@@ -14,6 +15,8 @@
 //   같다).
 // - usesIds·usesCompaction·usesNoise·usesRandom: 기능 표지다(PU9c가 ID 버퍼·압축 경로를 고른다).
 // - spawnThreadUniforms·updateThreadUniforms: thread가 고르는 uniform slot 표(slot 차례).
+// - portWords·ports: 포트 구역 word 수와 칸(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.2절 — 칸 words의
+//   합이 portWords, 포트가 없으면 0과 빈 표).
 //
 // 사용 예:
 //   if (emitter.hasGpuKernel) {
@@ -42,6 +45,8 @@ struct ROCKS_PLUME_API PlumeCompiledGpuKernelData {
     bool usesRandom = false;
     Array<PlumeGpuThreadUniform> spawnThreadUniforms;
     Array<PlumeGpuThreadUniform> updateThreadUniforms;
+    uint32 portWords = 0;
+    Array<PlumeGpuKernelPort> ports;
 };
 
 } // namespace rocks

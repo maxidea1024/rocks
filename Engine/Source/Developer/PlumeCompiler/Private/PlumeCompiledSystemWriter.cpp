@@ -620,6 +620,18 @@ Result<void> CompiledWriteGpuKernels(const PlumeCompiledSystem& compiled,
         writer.WriteU32LE(info.updateUniformSlots);
         CompiledWriteGpuThreads(writer, emitter.gpuSpawnThreads.View());
         CompiledWriteGpuThreads(writer, emitter.gpuUpdateThreads.View());
+        // 포트 구역(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.6절).
+        writer.WriteU32LE(info.portWords);
+        writer.WriteU32LE(static_cast<uint32>(emitter.gpuPorts.Size()));
+        for (const PlumeGpuKernelPort& port : emitter.gpuPorts) {
+            writer.WriteU8(port.side);
+            writer.WriteU8(0);
+            writer.WriteU16LE(port.slot);
+            writer.WriteU16LE(port.base);
+            writer.WriteU16LE(port.words);
+            writer.WriteU16LE(0);
+        }
+
         CompiledWriteText(writer, emitter.gpuKernel.source.View());
     }
 

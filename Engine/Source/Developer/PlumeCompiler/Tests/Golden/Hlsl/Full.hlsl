@@ -6,6 +6,8 @@
 #define PLUME_UPDATE_UNIFORM_SLOTS 2
 #define PLUME_NO_COMPACTION 0
 #define PLUME_USES_IDS 1
+#define PLUME_USES_PORTS 0
+#define PLUME_PORT_WORDS 0
 #include "/Engine/Private/Plume/PlumeVmOps.rsh"
 #include "/Engine/Private/Plume/PlumeSimulation.rsh"
 

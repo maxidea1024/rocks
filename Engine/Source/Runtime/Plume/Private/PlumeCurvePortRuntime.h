@@ -23,6 +23,12 @@ public:
     Result<PlumeVmBoundExternal> Bind(const PlumePortBindInfo& info,
                                       void* data) const noexcept override;
 
+    // word 0–2는 minTime·invTimeRange·samplesMinusOne bit, word 3은 LUT 첫 값의 data 번호이고 LUT
+    // 값 bit를 data에 더한다(08.28.4절). useLut이 거짓이면 InvalidArgument와 Error 로그다(GPU는
+    // LUT로만 표본 — 조용히 0 LUT를 쓰지 않음, PUD488).
+    Result<void> WriteGpuWords(const void* instanceData, Span<uint32> words,
+                               Array<uint32>& data) const noexcept override;
+
     uint32 Components() const noexcept {
         return components_;
     }

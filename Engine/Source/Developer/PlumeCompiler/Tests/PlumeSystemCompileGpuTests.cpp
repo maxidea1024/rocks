@@ -1,4 +1,5 @@
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
+#include <PlumeTestFixtures/PlumeScriptPortTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
@@ -7,7 +8,11 @@
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeGpuThreadValue.h>
+#include <Plume/PlumePortClassDesc.h>
+#include <Plume/PlumePortGpuDesc.h>
+#include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumeSimTarget.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <Plume/PlumeUniformSourceKind.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <PlumeCompiler/PlumeHlslBackend.h>
@@ -19,6 +24,8 @@
 // 오름차순으로 담는가(다른 이미터 이름 값·갱신 쪽 SpawnGroup·일반 엔진 값은 빠짐), 보간 생성은
 // link IR의 SpawnInterval·InterpStartDt를 담는가, 영속 ID 표지, GpuSimulationNotAvailable 경고,
 // 이벤트 쓰기는 UnsupportedTarget, CPU만인 시스템은 구역 없음, 형식 왕복, 손상 byte 거절.
+// PU9g1 포트 GPU 함수(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.7절): 커브·curl noise 호출 kernel의
+// include·호출·포트 칸 배치, 보간 생성의 쪽 0 칸, 포트 구역 왕복과 손상 byte 거절.
 namespace rocks::plume_compiler_test {
 
 namespace {
@@ -291,7 +298,252 @@ uint32 GpuCompileGetU32(const Array<uint8>& section, usize at) noexcept {
     return value;
 }
 
+// 포트 타입 번호다(엔진 포트는 이름으로 찾으면 등록된다).
+PlumeTypeId GpuPortType(StringView name) noexcept {
+    auto type = PlumeTypeRegistry::Find(name);
+    Need(static_cast<bool>(type), "GPU port test type is missing");
+    return type.Value();
+}
+
+// GPU 이미터 하나: 입자 생성은 색 커브 Tint → Particles.Color, 입자 갱신은 같은 Tint →
+// Particles.Color 와 curl noise Noise → Particles.Velocity다(두 쪽이 같은 포트를 부름 — 쪽마다 칸).
+struct GpuPortScene {
+    explicit GpuPortScene(PortScriptEnv& envIn) noexcept
+        : env(envIn), emitter(envIn), system(envIn, true, StringView(), {}, false, 1) {
+        emitter.WriteFloat(emitter.emitterSpawn, "Emitter.Rate", SystemEmitterRate);
+        emitter.Pass(emitter.emitterUpdate);
+        const PlumeTypeId color = GpuPortType("ColorCurvePort");
+        const PlumeTypeId curl = GpuPortType("CurlNoisePort");
+        ScriptDoc& doc = emitter.doc;
+        const Guid tint = PortInput(doc, "Tint", "ColorCurvePort");
+        const Guid spawnSample = PortCall(doc, color, "SampleColorCurve");
+        const Guid spawnSet = doc.MapSet({{"Particles.Color", "color"}});
+        doc.Connect(tint, "Output", spawnSample, "ColorCurve");
+        doc.Connect(emitter.map, "Output", spawnSet, "Source");
+        doc.Connect(spawnSample, "Value", spawnSet, "Particles.Color");
+        doc.Connect(spawnSet, "Dest", emitter.particleSpawn, "Source");
+
+        const Guid noise = PortInput(doc, "Noise", "CurlNoisePort");
+        const Guid updateSample = PortCall(doc, color, "SampleColorCurve");
+        const Guid curlSample = PortCall(doc, curl, "SampleNoiseField");
+        const Guid updateSet =
+            doc.MapSet({{"Particles.Color", "color"}, {"Particles.Velocity", "vec3"}});
+        doc.Connect(tint, "Output", updateSample, "ColorCurve");
+        doc.Connect(noise, "Output", curlSample, "NoiseField");
+        doc.Connect(emitter.map, "Output", updateSet, "Source");
+        doc.Connect(updateSample, "Value", updateSet, "Particles.Color");
+        doc.Connect(curlSample, "Value", updateSet, "Particles.Velocity");
+        doc.Connect(updateSet, "Dest", emitter.particleUpdate, "Source");
+    }
+
+    PlumeCompiledSystem Compile(PlumeInterpolatedSpawnMode mode) noexcept {
+        PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
+        emitters[0].simTarget = PlumeSimTarget::Gpu;
+        emitters[0].interpolatedSpawn = mode;
+        PlumeCompiledSystem compiled = system.Compile(env, emitters);
+        if (!compiled.succeeded) {
+            PrintCompileMessages(compiled.messages);
+        }
+
+        return compiled;
+    }
+
+    PortScriptEnv& env;
+    SystemEmitterDoc emitter;
+    SystemDoc system;
+};
+
+// 포트 칸 표가 규칙대로인가(8.28.2절 3항 — 독립 기대): (쪽, slot) 엄격 오름차순, base는 0부터
+// 이어짐, words는 그 slot 포트 타입의 GPU 서술 word 수, 각 쪽 외부 함수가 부르는 slot과 그 쪽
+// 칸이 같은 집합, 합이 portWords.
+bool GpuPortTableIs(const PlumeCompiledEmitter& emitter) noexcept {
+    const PlumeCompiledScript* const scripts[2] = {&emitter.particleSpawn, &emitter.particleUpdate};
+    uint32 next = 0;
+    for (usize index = 0; index < emitter.gpuPorts.Size(); ++index) {
+        const PlumeGpuKernelPort& port = emitter.gpuPorts[index];
+        if (port.side > 1 || port.slot >= scripts[port.side]->ports.Size() || port.base != next) {
+            return false;
+        }
+
+        if (index > 0) {
+            const PlumeGpuKernelPort& before = emitter.gpuPorts[index - 1];
+            if (before.side > port.side || (before.side == port.side && before.slot >= port.slot)) {
+                return false;
+            }
+        }
+
+        const PlumePortClassDesc* desc =
+            PlumePortRegistry::Find(scripts[port.side]->ports[port.slot].type);
+        if (desc == nullptr || desc->gpu == nullptr || desc->gpu->words != port.words) {
+            return false;
+        }
+
+        bool called = false;
+        for (const PlumeCompiledExternal& external : scripts[port.side]->externals) {
+            called = called || external.port == port.slot;
+        }
+
+        if (!called) {
+            return false;
+        }
+
+        next += port.words;
+    }
+
+    for (uint8 side = 0; side < 2; ++side) {
+        for (const PlumeCompiledExternal& external : scripts[side]->externals) {
+            bool found = false;
+            for (const PlumeGpuKernelPort& port : emitter.gpuPorts) {
+                found = found || (port.side == side && port.slot == external.port);
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+    }
+
+    return next == emitter.gpuKernel.info.portWords;
+}
+
+// side 쪽 칸 가운데 word 수가 words인 것의 수다.
+usize GpuPortCount(const PlumeCompiledEmitter& emitter, uint8 side, uint16 words) noexcept {
+    usize count = 0;
+    for (const PlumeGpuKernelPort& port : emitter.gpuPorts) {
+        count += port.side == side && port.words == words ? 1 : 0;
+    }
+
+    return count;
+}
+
 } // namespace
+
+TEST(PlumeCompiler_SystemGpuKernelPorts) {
+    // 커브·curl noise를 부르는 GPU 이미터(08.28.7절 시스템 컴파일 줄): kernel에 포트 include 둘
+    // (byte 순)과 호출, 포트 칸은 생성 쪽 Tint(word 4), 갱신 쪽 Tint(4)·Noise(3) — 같은 포트를
+    // 두 쪽이 부르면 두 칸, portWords 11, 메시지는 GpuSimulationNotAvailable 하나다.
+    PortScriptEnv env;
+    GpuPortScene scene(env);
+    const PlumeCompiledSystem compiled = scene.Compile(PlumeInterpolatedSpawnMode::NoInterpolation);
+    REQUIRE(compiled.succeeded);
+    REQUIRE(compiled.messages.Size() == 1);
+    CHECK(compiled.messages[0].code == PlumeCompileMessageCode::GpuSimulationNotAvailable);
+    const PlumeCompiledEmitter& emitter = compiled.emitters[0];
+    REQUIRE(emitter.hasGpuKernel);
+    CHECK(GpuPortTableIs(emitter));
+    CHECK(emitter.gpuPorts.Size() == 3);
+    CHECK(emitter.gpuKernel.info.portWords == 11);
+    CHECK(GpuPortCount(emitter, 0, 4) == 1);
+    CHECK(GpuPortCount(emitter, 1, 4) == 1);
+    CHECK(GpuPortCount(emitter, 1, 3) == 1);
+    const StringView source = emitter.gpuKernel.source.View();
+    CHECK(source.Contains("#define PLUME_USES_PORTS 1\n#define PLUME_PORT_WORDS 11\n"));
+    CHECK(source.Contains("#include \"/Engine/Private/Plume/Ports/PlumeCurlNoisePort.rsh\"\n"
+                          "#include \"/Engine/Private/Plume/Ports/PlumeCurvePort.rsh\"\n"));
+    CHECK(source.Contains("    PlumeCurvePort_Sample4(0u, "));
+    CHECK(source.Contains("    PlumeCurlNoisePort_SampleNoiseField("));
+
+    // 같은 요청은 같은 byte다.
+    const PlumeCompiledSystem again = scene.Compile(PlumeInterpolatedSpawnMode::NoInterpolation);
+    REQUIRE(again.succeeded);
+    CHECK(again.emitters[0].gpuKernel.source.View() == source);
+}
+
+TEST(PlumeCompiler_SystemGpuKernelPortsInterpolated) {
+    // 보간 생성(8.28.2절 2항): 쪽 0은 이은 스크립트라 갱신 쪽 호출(curl noise)도 쪽 0 칸이다.
+    PortScriptEnv env;
+    GpuPortScene scene(env);
+    const PlumeCompiledSystem compiled = scene.Compile(PlumeInterpolatedSpawnMode::Interpolation);
+    REQUIRE(compiled.succeeded);
+    const PlumeCompiledEmitter& emitter = compiled.emitters[0];
+    REQUIRE(emitter.hasGpuKernel);
+    CHECK(GpuPortTableIs(emitter));
+    CHECK(GpuPortCount(emitter, 0, 3) == 1);
+    CHECK(GpuPortCount(emitter, 0, 4) >= 1);
+    CHECK(GpuPortCount(emitter, 1, 3) == 1);
+    CHECK(GpuPortCount(emitter, 1, 4) == 1);
+}
+
+TEST(PlumeCompiler_SystemGpuKernelPortFormat) {
+    // 포트 구역 왕복과 손상 byte 거절(8.28.6절).
+    PortScriptEnv env;
+    GpuPortScene scene(env);
+    const PlumeCompiledSystem compiled = scene.Compile(PlumeInterpolatedSpawnMode::NoInterpolation);
+    REQUIRE(compiled.succeeded);
+    const PlumeCompiledEmitter& emitter = compiled.emitters[0];
+    REQUIRE(emitter.gpuPorts.Size() == 3);
+    const Array<uint8> valid = GpuCompileWrite(compiled);
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(valid.View(), data)));
+    const PlumeCompiledGpuKernelData& kernel = data.emitters[0].gpuKernel;
+    CHECK(kernel.portWords == 11);
+    REQUIRE(kernel.ports.Size() == 3);
+    for (usize index = 0; index < 3; ++index) {
+        const PlumeGpuKernelPort& read = kernel.ports[index];
+        const PlumeGpuKernelPort& written = emitter.gpuPorts[index];
+        CHECK((read.side == written.side && read.slot == written.slot &&
+               read.base == written.base && read.words == written.words));
+    }
+
+    const Array<uint8> base = GpuCompileSection(valid);
+    const uint32 spawnCount = GpuCompileGetU32(base, GpuCompileSpawnCountOffset);
+    const usize updateCountOffset = GpuCompileSpawnFirstOffset + spawnCount * GpuCompileEntrySize;
+    const uint32 updateCount = GpuCompileGetU32(base, updateCountOffset);
+    const usize portsOffset = updateCountOffset + 4 + updateCount * GpuCompileEntrySize;
+    REQUIRE(GpuCompileGetU32(base, portsOffset) == 11);
+    REQUIRE(GpuCompileGetU32(base, portsOffset + 4) == 3);
+    // 칸 byte: side 0, 예약 1, slot 2, base 4, words 6, 예약 8(10 byte).
+    constexpr usize Entry = 10;
+    const usize first = portsOffset + 8;
+    const usize second = first + Entry;
+
+    struct PortEdit {
+        usize at;
+        uint8 value;
+        StringView cause;
+    };
+
+    const PortEdit edits[] = {
+        {first + 0, 2, "a GPU kernel port slot is out of range"},
+        {first + 1, 1, "a reserved field is not zero"},
+        {first + 8, 1, "a reserved field is not zero"},
+        {first + 2, 0xFF, "a GPU kernel port slot is out of range"},
+        {first + 6, 0, "a GPU kernel port word range is not valid"},
+        {first + 6, PlumePortGpuMaxWords + 1, "a GPU kernel port word range is not valid"},
+        {first + 4, 1, "a GPU kernel port word range is not valid"},
+        {second + 0, 0, "GPU kernel ports are not in increasing order"},
+        {portsOffset, 12, "GPU kernel port words do not match the port table"},
+    };
+    for (const PortEdit& edit : edits) {
+        Array<uint8> section = GpuCompileCopy(base);
+        section[edit.at] = edit.value;
+        CHECK(GpuCompileRejects(valid, section, edit.cause));
+    }
+
+    {
+        Array<uint8> section = GpuCompileCopy(base);
+        GpuCompilePutU32(section, portsOffset, PlumeGpuKernelMaxPortWords + 1);
+        CHECK(GpuCompileRejects(valid, section, "GPU kernel port words exceed the limit"));
+    }
+
+    {
+        Array<uint8> section = GpuCompileCopy(base);
+        GpuCompilePutU32(section, portsOffset + 4, 100);
+        CHECK(GpuCompileRejects(valid, section, "a GPU kernel port table is too long"));
+    }
+
+    {
+        // 마지막 칸을 빼면(word 합도 맞춤) 그 쪽 스크립트가 부르는 포트가 빠진다.
+        Array<uint8> section(TestAllocator());
+        const usize last = first + 2 * Entry;
+        const uint16 lastWords = static_cast<uint16>(base[last + 6] | (base[last + 7] << 8));
+        REQUIRE(static_cast<bool>(section.TryAppend(base.View().Left(last))));
+        REQUIRE(static_cast<bool>(section.TryAppend(base.View().RightChop(last + Entry))));
+        GpuCompilePutU32(section, portsOffset, 11 - lastWords);
+        GpuCompilePutU32(section, portsOffset + 4, 2);
+        CHECK(GpuCompileRejects(valid, section, "a GPU kernel misses a port its script calls"));
+    }
+}
 
 TEST(PlumeCompiler_SystemGpuKernelMatchesBackend) {
     // Gpu 이미터 A의 kernel은 같은 IR·표로 백엔드를 직접 부른 것과 같은 byte고, 성분 수는 입자
@@ -447,7 +699,12 @@ TEST(PlumeCompiler_SystemGpuKernelFormatRejects) {
     REQUIRE(spawnCount >= 2);
     const usize updateCountOffset = GpuCompileSpawnFirstOffset + spawnCount * GpuCompileEntrySize;
     REQUIRE(GpuCompileGetU32(base, updateCountOffset) == 1);
-    const usize textOffset = updateCountOffset + 4 + GpuCompileEntrySize;
+    // 포트 구역(판 13 — 08.28.6절): 포트가 없으면 portWords 0·칸 수 0.
+    const usize portsOffset = updateCountOffset + 4 + GpuCompileEntrySize;
+    REQUIRE(portsOffset + 8 <= base.Size());
+    REQUIRE(GpuCompileGetU32(base, portsOffset) == 0);
+    REQUIRE(GpuCompileGetU32(base, portsOffset + 4) == 0);
+    const usize textOffset = portsOffset + 8;
     REQUIRE(textOffset + 4 <= base.Size());
 
     {

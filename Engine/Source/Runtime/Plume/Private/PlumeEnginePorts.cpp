@@ -2,6 +2,7 @@
 #include "PlumeArrayPortRuntime.h"
 #include "PlumeArrayPortSignatures.h"
 #include "PlumeCurlNoisePortNames.h"
+#include "PlumeCurvePortIssues.h"
 #include "PlumeCurvePortNames.h"
 #include "PlumeEmitterBindingPortIssues.h"
 #include "PlumeEmitterPropertiesInstance.h"
@@ -44,6 +45,7 @@
 #include <Plume/PlumePortClassFlags.h>
 #include <Plume/PlumePortArgument.h>
 #include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortGpuDesc.h>
 #include <Plume/PlumePortRoles.h>
 #include <Plume/PlumePortSpecifier.h>
 #include <Plume/SpriteRendererInfoPort.generated.h>
@@ -82,7 +84,7 @@ constexpr PlumePortFunction SampleFunction(const CurvePortNames& names,
                              .description = SampleText,
                              .experimentalMessage = {},
                              .version = 0,
-                             .targets = PlumePortTargets::Cpu,
+                             .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                              .roles = 0,
                              .flags = PlumePortFunctionFlags::Member};
 }
@@ -119,10 +121,32 @@ constexpr PlumePortFunction CurlNoiseFunctions[] = {
                                       "Samples the divergence-free curl noise field at XYZ"},
                       .experimentalMessage = {},
                       .version = 0,
-                      .targets = PlumePortTargets::Cpu,
+                      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                       .roles = 0,
                       .flags = PlumePortFunctionFlags::Member},
 };
+
+// GPU 서술이다(Docs/Design/Plume/08-Simulation/08.28-Pu9g1PortGpuFunctions.ko.md 8.28.3절).
+// 커브 다섯은 include 하나를 함께 쓴다(Vector4·Color는 같은 HLSL 함수 — 성분 넷).
+constexpr StringView CurveGpuInclude = "/Engine/Private/Plume/Ports/PlumeCurvePort.rsh";
+constexpr uint16 CurveGpuWords = 4;
+constexpr PlumePortGpuFunction CurveGpuFunctions[] = {
+    {plume_curve_ports::CurveNames.function, "PlumeCurvePort_Sample1"}};
+constexpr PlumePortGpuFunction Vector2GpuFunctions[] = {
+    {plume_curve_ports::Vector2Names.function, "PlumeCurvePort_Sample2"}};
+constexpr PlumePortGpuFunction VectorGpuFunctions[] = {
+    {plume_curve_ports::VectorNames.function, "PlumeCurvePort_Sample3"}};
+constexpr PlumePortGpuFunction ColorGpuFunctions[] = {
+    {plume_curve_ports::ColorNames.function, "PlumeCurvePort_Sample4"}};
+constexpr PlumePortGpuDesc CurveGpu{CurveGpuInclude, CurveGpuWords, CurveGpuFunctions};
+constexpr PlumePortGpuDesc Vector2Gpu{CurveGpuInclude, CurveGpuWords, Vector2GpuFunctions};
+constexpr PlumePortGpuDesc VectorGpu{CurveGpuInclude, CurveGpuWords, VectorGpuFunctions};
+constexpr PlumePortGpuDesc ColorGpu{CurveGpuInclude, CurveGpuWords, ColorGpuFunctions};
+
+constexpr PlumePortGpuFunction CurlNoiseGpuFunctions[] = {
+    {plume_curl_noise_port::SampleNoiseField, "PlumeCurlNoisePort_SampleNoiseField"}};
+constexpr PlumePortGpuDesc CurlNoiseGpu{"/Engine/Private/Plume/Ports/PlumeCurlNoisePort.rsh", 3,
+                                        CurlNoiseGpuFunctions};
 
 namespace emitter_properties = plume_emitter_properties_port;
 
@@ -808,6 +832,14 @@ EngineDesc(StringView memberPinName, Span<const PlumePortFunction> functions,
                               .collectIssues = nullptr};
 }
 
+// GPU 서술을 단다(8.28.1절 — class 대상에 Gpu bit를 더한다).
+constexpr PlumePortClassDesc WithGpu(PlumePortClassDesc desc,
+                                     const PlumePortGpuDesc& gpu) noexcept {
+    desc.targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu;
+    desc.gpu = &gpu;
+    return desc;
+}
+
 // 편집기 문제 종류 테이블과 수집 함수를 단다(Docs/Design/Plume/09-DataPorts/
 // 09.23-Pu8hExternalPortAndIssues.ko.md 9.23.2절 — 편집 데이터가 없는 빌드는 비워 둔다).
 template <usize Count>
@@ -825,11 +857,13 @@ constexpr PlumePortClassDesc WithIssues(PlumePortClassDesc desc,
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+constexpr PlumePortIssueFunction CurveIssues = &detail::CollectCurvePortIssues;
 constexpr PlumePortIssueFunction RendererInfoIssues = &detail::CollectRendererInfoPortIssues;
 constexpr PlumePortIssueFunction EmitterPropertiesIssues =
     &detail::CollectEmitterPropertiesPortIssues;
 constexpr PlumePortIssueFunction ParticleReadIssues = &detail::CollectParticleReadPortIssues;
 #else
+constexpr PlumePortIssueFunction CurveIssues = nullptr;
 constexpr PlumePortIssueFunction RendererInfoIssues = nullptr;
 constexpr PlumePortIssueFunction EmitterPropertiesIssues = nullptr;
 constexpr PlumePortIssueFunction ParticleReadIssues = nullptr;
@@ -837,8 +871,10 @@ constexpr PlumePortIssueFunction ParticleReadIssues = nullptr;
 
 template <class Port>
 constexpr PlumePortClassDesc CurveDesc(const CurvePortNames& names,
-                                       Span<const PlumePortFunction> functions) noexcept {
-    return EngineDesc<Port>(names.memberPin, functions);
+                                       Span<const PlumePortFunction> functions,
+                                       const PlumePortGpuDesc& gpu) noexcept {
+    return WithIssues(WithGpu(EngineDesc<Port>(names.memberPin, functions), gpu),
+                      detail::CurveIssueKinds, CurveIssues);
 }
 
 template <class Port>
@@ -857,17 +893,18 @@ struct EnginePort {
 // 서술 테이블이다(상수 초기화 — 함수 지역 static·초기화 순서 없이 어느 스레드에서도
 // 읽는다, 9.11.7절).
 constexpr EnginePort EnginePortTable[] = {
-    {CurveDesc<CurvePort>(plume_curve_ports::CurveNames, CurveFunctions),
+    {CurveDesc<CurvePort>(plume_curve_ports::CurveNames, CurveFunctions, CurveGpu),
      plume_curve_ports::CurveNames.type},
-    {CurveDesc<Vector2CurvePort>(plume_curve_ports::Vector2Names, Vector2Functions),
+    {CurveDesc<Vector2CurvePort>(plume_curve_ports::Vector2Names, Vector2Functions, Vector2Gpu),
      plume_curve_ports::Vector2Names.type},
-    {CurveDesc<VectorCurvePort>(plume_curve_ports::VectorNames, VectorFunctions),
+    {CurveDesc<VectorCurvePort>(plume_curve_ports::VectorNames, VectorFunctions, VectorGpu),
      plume_curve_ports::VectorNames.type},
-    {CurveDesc<Vector4CurvePort>(plume_curve_ports::Vector4Names, Vector4Functions),
+    {CurveDesc<Vector4CurvePort>(plume_curve_ports::Vector4Names, Vector4Functions, ColorGpu),
      plume_curve_ports::Vector4Names.type},
-    {CurveDesc<ColorCurvePort>(plume_curve_ports::ColorNames, ColorFunctions),
+    {CurveDesc<ColorCurvePort>(plume_curve_ports::ColorNames, ColorFunctions, ColorGpu),
      plume_curve_ports::ColorNames.type},
-    {EngineDesc<CurlNoisePort>(plume_curl_noise_port::MemberPin, CurlNoiseFunctions),
+    {WithGpu(EngineDesc<CurlNoisePort>(plume_curl_noise_port::MemberPin, CurlNoiseFunctions),
+             CurlNoiseGpu),
      plume_curl_noise_port::Type},
     {WithIssues(EngineDesc<EmitterPropertiesPort>(
                     emitter_properties::MemberPin, EmitterPropertiesFunctions,
