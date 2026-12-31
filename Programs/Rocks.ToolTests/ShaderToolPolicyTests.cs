@@ -61,6 +61,8 @@ internal static class ShaderToolPolicyTests
         Single(Check(NativePlatform.Windows, Target("Engine", TargetType.Game, "Core", "World"), server, sandbox), "target Engine does not build module Window");
         Single(Check(NativePlatform.Windows, game, Target("EngineServer", TargetType.Server, "Core"), sandbox), "target EngineServer does not build module World");
         Single(Check(NativePlatform.Windows, game, server), "module Browser is left out of the installed SDK");
+        Single(Check(NativePlatform.Windows, Target("Engine", TargetType.Game, "Core", "World", "Window", "Browser"), server, sandbox),
+            "module Browser declares SdkExclusionReason but a module of target Engine depends on it");
         // 에디터 데이터를 켠 타깃과 내보내는 타깃은 뺀 모듈의 게임 구성 컴파일을 대신하지 못한다.
         Single(Check(NativePlatform.Windows, game, server, Target("Strata", TargetType.Editor, "Browser")), "module Browser is left out of the installed SDK");
     }

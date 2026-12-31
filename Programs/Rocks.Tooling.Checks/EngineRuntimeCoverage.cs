@@ -10,7 +10,8 @@ namespace Rocks.Tooling.Checks;
 /// Release)마다 저장소 규칙을 평가해 다음을 본다.
 /// <list type="bullet">
 /// <item>설치 SDK로 내보내는 타깃(<see cref="GameTarget"/>, <see cref="ServerTarget"/>)이 종류가 맞는 엔진 런타임 모듈을 모두 짓는다.</item>
-/// <item>SDK에서 뺀 모듈(<see cref="NativeModuleInput.SdkExclusionReason"/>)은 에디터 데이터를 끈 다른 타깃이 짓는다.</item>
+/// <item>SDK에서 뺀 모듈(<see cref="NativeModuleInput.SdkExclusionReason"/>)에 싣는 모듈이 의존하지 않는다.</item>
+/// <item>SDK에서 뺀 모듈은 에디터 데이터를 끈 다른 타깃이 짓는다.</item>
 /// </list>
 /// 사용 예: <c>EngineRuntimeCoverage.Check(root, ReleaseExclusion.DefaultRulesAssembly(root))</c>.
 /// </summary>
@@ -98,6 +99,12 @@ public static class EngineRuntimeCoverage
             {
                 Fail($"module {module}", $"target {name} does not build module {module}; set BuildAllRuntimeModules on the target, or declare SdkExclusionReason in " +
                     "the module rule");
+            }
+
+            foreach (NativeModuleInput module in EngineRuntimeModules.ExcludedFrom(target.Kind, modules).Where(module => target.Built.Contains(module.Name)))
+            {
+                Fail($"module {module.Name}", $"module {module.Name} declares SdkExclusionReason but a module of target {name} depends on it, so it is in the installed " +
+                    "SDK anyway; remove the dependency or the declaration");
             }
         }
 

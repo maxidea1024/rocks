@@ -158,11 +158,25 @@ public static class InstalledSdk
 
     /// <summary>
     /// 이 타깃이 짓지 않은 엔진 런타임 모듈과 그 까닭이다(manifest의 Excluded). 엔진 런타임을 모두 짓는 타깃만 목록이 있다. 다른 타깃(시험용 작은 SDK)은 고른
-    /// 모듈만 싣는 것이 일이라 비어 있다.
+    /// 모듈만 싣는 것이 일이라 비어 있다. carried는 SDK에 싣는 모듈이다.
     /// </summary>
-    internal static SdkExcludedModule[] Excluded(TargetRules target, IReadOnlyList<NativeModuleInput> modules) => target.BuildAllRuntimeModules
-        ? [.. EngineRuntimeModules.ExcludedFrom(target.Kind, modules).Select(module => new SdkExcludedModule(module.Name, module.SdkExclusionReason!))]
-        : [];
+    /// <exception cref="ArgumentException">뺀다고 선언한 모듈을 싣는 모듈이 의존해 함께 실린다. 그대로 내보내면 그 SDK로는 게임을 지을 수 없다.</exception>
+    internal static SdkExcludedModule[] Excluded(TargetRules target, IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<NativeModuleInput> carried)
+    {
+        if (!target.BuildAllRuntimeModules)
+        {
+            return [];
+        }
+
+        IReadOnlyList<NativeModuleInput> excluded = EngineRuntimeModules.ExcludedFrom(target.Kind, modules);
+        if (excluded.FirstOrDefault(module => carried.Any(other => string.Equals(other.Name, module.Name, StringComparison.OrdinalIgnoreCase))) is { } both)
+        {
+            throw new ArgumentException($"Module {both.Name} declares SdkExclusionReason, but target {target.Name} still builds it because a module of the installed " +
+                "SDK depends on it. Remove the dependency or the declaration (Docs/Design/BuildTargets section 3.14).");
+        }
+
+        return [.. excluded.Select(module => new SdkExcludedModule(module.Name, module.SdkExclusionReason!))];
+    }
 
     /// <summary>
     /// 빌드한 구성 하나의 SDK 배치를 stage 디렉터리에 만든다(헤더·라이브러리·메타데이터·라이선스·도구·스크립트). 구성 사이 합치기와 manifest는

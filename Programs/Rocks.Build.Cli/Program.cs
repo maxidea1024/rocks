@@ -627,7 +627,7 @@ namespace Rocks.Build.Cli
                 if (args[0] == "sdk")
                 {
                     await sdkAssembly!.AddConfigurationAsync(root, configuration, toolchain, engineVersion, evidence.SourceBefore,
-                        InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result, InstalledSdk.Excluded(rules.Target, rules.Modules), cancellationToken);
+                        InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result, InstalledSdk.Excluded(rules.Target, rules.Modules, InstalledSdk.Reachable(plan.Modules, targets)), cancellationToken);
                 }
 
                 // Editor 변형: 선행 타깃 출력의 bin 파일(ShaderCompileWorker — 엔진 코드가 실행 파일 옆에서 찾는다)을 실행 파일 옆에 함께 싣는다.
@@ -648,7 +648,7 @@ namespace Rocks.Build.Cli
                 if (sdkVariant == SdkVariant.Server)
                 {
                     sdkAssembly!.AddServerVariant(root, configuration, toolchain, engineVersion, evidence.SourceBefore, targetName,
-                        InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result, InstalledSdk.Excluded(rules.Target, rules.Modules));
+                        InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result, InstalledSdk.Excluded(rules.Target, rules.Modules, InstalledSdk.Reachable(plan.Modules, targets)));
                 }
 
                 string? notices = args[0] is "build" or "test" && profile is null

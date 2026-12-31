@@ -44,14 +44,18 @@ internal static class InstalledSdkTests
             [SdkRegistries.OverrideVariable] = Path.Combine(work, "registry", "Sdks.json")
         };
 
+        // CI는 Rocks.proj와 같은 환경 변수로 검증한 컴파일러만 받게 한다(Build/Toolchain.json).
+        string[] verified = Environment.GetEnvironmentVariable("RequireVerifiedToolchain") is { Length: > 0 } required
+            ? ["--" + ToolchainCheck.RequireVerifiedOption, required] : [];
+
         async Task Cli(string name, params string[] arguments)
         {
             Console.WriteLine($"{name}: {string.Join(' ', arguments)}");
             var timer = Stopwatch.StartNew();
             // 몇 시간 걸릴 수 있어 출력을 모으지 않고 바로 보인다.
-            ProcessResult result = await ProcessRunner.RunAsync(new("dotnet", [cli, .. arguments, "--compiler", toolchain.CompilerPath, .. jobs], root, environment,
+            ProcessResult result = await ProcessRunner.RunAsync(new("dotnet", [cli, .. arguments, "--compiler", toolchain.CompilerPath, .. verified, .. jobs], root, environment,
                 Timeout: BuildLimit, OnOutputLine: Console.WriteLine, OnErrorLine: Console.Error.WriteLine));
-            Console.WriteLine($"{name}: exit code {result.ExitCode}, {timer.Elapsed.TotalMinutes:F1} min, {FreeSpace(work)}");
+            Console.WriteLine($"{name}: exit code {result.ExitCode}, {timer.Elapsed.TotalMinutes:F1} min, {FreeSpace(root, work)}");
             if (result.ExitCode != 0)
             {
                 throw new InvalidOperationException($"{name} failed with exit code {result.ExitCode}.");
@@ -61,7 +65,7 @@ internal static class InstalledSdkTests
         Directory.CreateDirectory(work);
         try
         {
-            Console.WriteLine($"Installed SDK {variantName} variant: {FreeSpace(work)}");
+            Console.WriteLine($"Installed SDK {variantName} variant: {FreeSpace(root, work)}");
             // SDK는 Game 변형을 늘 담는다. Server를 볼 때는 Game 쪽을 작은 타깃으로 두어 디스크와 시간을 아낀다.
             string[] variant = server
                 ? ["--target", "SdkProbe", "--variants", "Game+Server", "--server-target", "EngineServer"]
@@ -90,11 +94,21 @@ internal static class InstalledSdkTests
         }
         finally
         {
-            Directory.Delete(work, recursive: true);
+            try
+            {
+                Directory.Delete(work, recursive: true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // 지우지 못한 까닭이 시험의 실패를 가리지 않게 한다.
+                Console.Error.WriteLine($"The work folder {work} could not be deleted: {error.Message}");
+            }
         }
     }
 
-    private static string FreeSpace(string path) => $"{new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace / (1024 * 1024)} MB free";
+    // 저장소의 출력과 임시 폴더는 다른 드라이브에 있을 수 있다(GitHub의 Windows 실행기).
+    private static string FreeSpace(params string[] paths) => string.Join(", ", paths.Select(path => Path.GetPathRoot(Path.GetFullPath(path))!)
+        .Distinct(StringComparer.OrdinalIgnoreCase).Select(drive => $"{new DriveInfo(drive).AvailableFreeSpace / (1024 * 1024)} MB free on {drive}"));
 
     private static long Megabytes(string directory) =>
         Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Sum(file => new FileInfo(file).Length) / (1024 * 1024);

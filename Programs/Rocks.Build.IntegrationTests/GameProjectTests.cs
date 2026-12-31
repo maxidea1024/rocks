@@ -876,6 +876,25 @@ internal static class GameProjectTests
         GamePlanning.RequireShipped(target, [user with { PublicDependencies = ["Core"] }], excluded);
         string selected = Failure<ArgumentException>(() => GamePlanning.RequireShipped(target, [], [new("Probe", "not here")]));
         Require(selected.StartsWith("Target ProbeServer uses the engine module Probe", StringComparison.Ordinal), "a target that selects an excluded module: " + selected);
+
+        // 내보낼 때: 뺀 모듈의 이름과 까닭을 적고, 싣는 모듈이 그 모듈에 의존하면 멈춘다. 고른 모듈만 싣는 타깃은 목록이 없다.
+        NativeModuleInput browser = user with { Name = "Browser", ModuleDirectory = "Engine/Source/Runtime/Browser", SdkExclusionReason = "big files" };
+        NativeModuleInput world = user with { Name = "World", ModuleDirectory = "Engine/Source/Runtime/World" };
+        var library = new LibraryProbe();
+        Require(InstalledSdk.Excluded(library, [browser, world], [world]).SequenceEqual(excluded) && InstalledSdk.Excluded(target, [browser, world], [world]).Length == 0,
+            "the excluded modules of an exported target");
+        string carried = Failure<ArgumentException>(() => InstalledSdk.Excluded(library, [browser, world], [world, browser]));
+        Require(carried.StartsWith("Module Browser declares SdkExclusionReason, but target LibraryProbe still builds it", StringComparison.Ordinal),
+            "an excluded module that is carried anyway: " + carried);
+    }
+
+    private sealed class LibraryProbe : TargetRules
+    {
+        public override string Name => "LibraryProbe";
+
+        public override IReadOnlyList<string> Modules => [];
+
+        public override bool BuildAllRuntimeModules => true;
     }
 
     private sealed class ServerProbe : TargetRules
