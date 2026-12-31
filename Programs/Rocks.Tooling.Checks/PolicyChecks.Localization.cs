@@ -262,7 +262,7 @@ public static partial class PolicyChecks
         return modules;
     }
 
-    // LP2 대상 헤더다: Engine 런타임과 템플릿 소스의 헤더에서 시험 소스·시험 fixture 모듈을 뺀 것.
+    // LP2 대상 헤더다: Engine 런타임과 템플릿 소스의 헤더에서 시험 소스·시험 전용 모듈을 뺀 것.
     private static IEnumerable<string> LocalizationPropertyHeaders(string root)
     {
         List<string> folders = [LocalizationPropertyRuntimeRoot];
@@ -273,22 +273,20 @@ public static partial class PolicyChecks
                 .Select(directory => LocalizationTemplatesRoot + "/" + Path.GetFileName(directory) + "/Source"));
         }
 
+        TestOnlyModules testOnly = new(root);
         return Files(root, folders).Where(path =>
         {
             string relative = Relative(root, path);
             return relative.EndsWith(".h", StringComparison.Ordinal) && !relative.EndsWith(".generated.h", StringComparison.Ordinal) &&
-                   !IsTestSource(relative) && !IsLocalizationTestFixture(relative);
+                   !IsTestSource(relative) && !testOnly.Contains(relative);
         });
     }
 
-    private static bool IsLocalizationTestFixture(string relative) =>
-        relative.Split('/').Any(part => part.EndsWith("TestFixtures", StringComparison.Ordinal));
-
-    // LP3 제외: 시험 소스(템플릿 모듈의 Tests/ 포함), 시험 fixture 모듈, 벤치·시험 프로그램(Programs/*Bench·*Tests).
-    private static bool IsLocalizationFromValueExempt(string relative)
+    // LP3 제외: 시험 소스(템플릿 모듈의 Tests/ 포함), 시험 전용 모듈, 벤치·시험 프로그램(Programs/*Bench·*Tests).
+    private static bool IsLocalizationFromValueExempt(string relative, TestOnlyModules testOnly)
     {
         string[] parts = relative.Split('/');
-        return IsTestSource(relative) || IsLocalizationTestFixture(relative) ||
+        return IsTestSource(relative) || testOnly.Contains(relative) ||
                (parts.Length > 1 && parts[0] == "Programs" &&
                 (parts[1].EndsWith("Bench", StringComparison.Ordinal) || parts[1].EndsWith("Tests", StringComparison.Ordinal))) ||
                (parts.Length > 4 && parts[0] == LocalizationTemplatesRoot && parts[2] == "Source" && parts.Contains("Tests"));
@@ -298,10 +296,11 @@ public static partial class PolicyChecks
     private static List<CheckFailure> LocalizationFixedFromValues(string root)
     {
         List<CheckFailure> failures = [];
+        TestOnlyModules testOnly = new(root);
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            if (IsLocalizationFromValueExempt(relative))
+            if (IsLocalizationFromValueExempt(relative, testOnly))
             {
                 continue;
             }

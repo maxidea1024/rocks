@@ -44,7 +44,7 @@ internal static partial class SelfTests
             ""));
         temporary.Write("Tools/VSCode/probe/node_modules/dep/index.ts", "const text = \"한국어\";\n");
 
-        // 시험 소스·C# 시험 프로젝트·시험 fixture 모듈은 유니코드 처리를 시험하려고 한글 문자열을 쓸 수 있다. 빌드 규칙·생성 파일은
+        // 시험 소스·C# 시험 프로젝트·시험 전용 모듈(TestOnly 선언)은 유니코드 처리를 시험하려고 한글 문자열을 쓸 수 있다. 빌드 규칙·생성 파일은
         // 파일 전체 규칙(build-file-english)이 따로 본다.
         foreach (string file in new[] { "Core/Source/Runtime/Core/Tests/ProbeTests.cpp", "Engine/Source/Runtime/World/Tests/ProbeTests.cpp",
             "Programs/FoundationTests/Private/Probe.cpp", "Core/Source/Developer/ReflectionTestFixtures/Public/ReflectionTestFixtures/Probe.h",
@@ -54,7 +54,14 @@ internal static partial class SelfTests
             temporary.Write(file, "const char* text = \"한국어 문자열\";\n");
         }
 
+        temporary.Write("Core/Source/Developer/ReflectionTestFixtures/ReflectionTestFixtures.Build.cs", TestOnlyRules);
+
         NoFailures(PolicyChecks.EnglishSourceLiterals(temporary.Root));
+
+        // 시험 전용은 이름이 아니라 선언으로 정한다.
+        temporary.Write("Core/Source/Developer/ReflectionTestFixtures/ReflectionTestFixtures.Build.cs", "// rules\n");
+        Verify.That(PolicyChecks.EnglishSourceLiterals(temporary.Root).Count == 1, "a fixture module without the declaration must be audited");
+        temporary.Write("Core/Source/Developer/ReflectionTestFixtures/ReflectionTestFixtures.Build.cs", TestOnlyRules);
 
         // 시험이 아닌 런타임·개발 도구·프로그램 소스의 한글 문자열은 어디서든 위반이다(Build/ 아래는 파일 전체 규칙이 맡는다. 모듈 Private/Tests/는 모듈에
         // 컴파일되어 출하되므로 시험 소스가 아니다).

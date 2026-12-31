@@ -9,6 +9,8 @@ public sealed class NetTestFixtures : EngineModuleRules
 
     protected override string ModuleName => "NetTestFixtures";
 
+    protected override bool TestOnly => true;
+
     // Test fixture: not started by phase (Docs/Design/ModuleLoader section 3.11).
     protected override LoadingPhase LoadingPhase => LoadingPhase.None;
 

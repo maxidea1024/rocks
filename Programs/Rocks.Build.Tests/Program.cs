@@ -29,6 +29,13 @@ if (args.Contains("--fake-compiler"))
     return 0;
 }
 
+// 옛 소스로 만든 DLL로는 시험하지 않는다.
+if (SourceFreshness.StaleMessage(AppContext.BaseDirectory, "Programs/Rocks.Build.Tests") is { } stale)
+{
+    Console.Error.WriteLine(stale);
+    return 2;
+}
+
 string root = Path.Combine(Path.GetTempPath(), "Rocks Native Tests 한글 " + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 int passed = 0;

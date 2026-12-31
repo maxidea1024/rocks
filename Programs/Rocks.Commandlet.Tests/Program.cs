@@ -8,6 +8,13 @@ if (args.Length is not (2 or 4) || args[0] != "--executable" || !File.Exists(arg
     return 2;
 }
 
+// 옛 소스로 만든 DLL로는 시험하지 않는다.
+if (SourceFreshness.StaleMessage(AppContext.BaseDirectory, "Programs/Rocks.Commandlet.Tests") is { } stale)
+{
+    Console.Error.WriteLine(stale);
+    return 2;
+}
+
 string sparksCli = args.Length == 4 ? Path.GetFullPath(args[3]) : "";
 
 // 시험 프로젝트의 최소 기술자다(필수인 fileVersion과 engineVersion만 — 에셋 명령이 기술자를 읽어 프로젝트가 켠 플러그인을 푼다, UiToolkit 53.7.5절 6항 b).
