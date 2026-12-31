@@ -363,8 +363,8 @@ TEST(AssetFirstImport_NamedImporter) {
           observer.calls == calls && result.states.IsEmpty() && at.filler.calls == 0);
 }
 
-// 저장할 것에서 뺀 새 패키지(7.1절 32의 3.2): 열린 채 dirty만 꺼지고 다시 켤 수 있다. 다시 쓰인
-// 것은 결과의 새 출력에 든다. 파일이 있는 패키지는 뺄 수 없다.
+// 저장할 것에서 뺀 새 패키지(7.1절 32의 3.2): 쓰이지 않으면 열린 채 dirty가 꺼지고, 고치거나 다시
+// 넣으면 켜진다. 다시 쓰인 것은 결과의 새 출력에 든다. 파일이 있는 패키지는 뺄 수 없다.
 TEST(AssetFirstImport_WithdrawnOutput) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -378,7 +378,9 @@ TEST(AssetFirstImport_WithdrawnOutput) {
     EditorPackageSet& set = service.Packages();
     REQUIRE(set.Open(at.empty));
     CHECK(set.WithdrawUnsaved(at.empty).Error() == ErrorCode::InvalidArgument &&
-          set.WithdrawUnsaved(FixedId(0xDEAD)).Error() == ErrorCode::NotFound);
+          set.WithdrawUnsaved(FixedId(0xDEAD)).Error() == ErrorCode::NotFound &&
+          set.RestoreUnsaved(at.empty).Error() == ErrorCode::InvalidArgument &&
+          set.RestoreUnsaved(FixedId(0xDEAD)).Error() == ErrorCode::NotFound);
 
     CountingObserver observer;
     AssetReimportOpenResult result(env.allocator);
@@ -390,13 +392,25 @@ TEST(AssetFirstImport_WithdrawnOutput) {
     Array<AssetId> first(env.allocator);
     REQUIRE(set.PendingSaves(at.empty, first) && first.Size() == 1);
     const uint64 generation = set.Find(part)->generation;
+    const auto settled = [&set, part]() noexcept {
+        return set.SyncReferences() && set.Find(part)->unsaved && !set.Find(part)->dirty;
+    };
     REQUIRE(set.WithdrawUnsaved(part));
-    CHECK(!set.Find(part)->dirty && set.Find(part)->unsaved &&
+    // 쓰이는지 보기 전에는 저장할 것이다.
+    CHECK(set.Find(part)->withdrawn && set.Find(part)->dirty &&
           set.Find(part)->generation != generation);
+    CHECK(settled());
     REQUIRE(set.PendingSaves(at.empty, first));
     CHECK(first.IsEmpty());
     REQUIRE(set.MarkDirty(part));
-    CHECK(set.Find(part)->dirty);
+    CHECK(set.SyncReferences() && set.Find(part)->dirty && set.Find(part)->withdrawnEdited);
+    REQUIRE(set.SetDirty(part, false));
+    CHECK(settled());
+    REQUIRE(set.WithdrawUnsaved(part, true));
+    CHECK(set.SyncReferences() && set.Find(part)->dirty);
+    REQUIRE(set.RestoreUnsaved(part));
+    CHECK(set.SyncReferences() && set.Find(part)->dirty && !set.Find(part)->withdrawn &&
+          !set.Find(part)->withdrawnEdited);
 
     // 이미 있는 출력은 새 출력이 아니다. 빠져 있던 것은 새 출력이다.
     REQUIRE(service.ReimportOpen(at.scene.lock, "/Game/Empty", {}, {}, observer, at.diagnostics,
@@ -405,7 +419,13 @@ TEST(AssetFirstImport_WithdrawnOutput) {
     REQUIRE(set.WithdrawUnsaved(part));
     REQUIRE(service.ReimportOpen(at.scene.lock, "/Game/Empty", {}, {}, observer, at.diagnostics,
                                  result));
-    CHECK(result.newOutputs.Size() == 1 && result.newOutputs[0] == part && set.Find(part)->dirty);
+    CHECK(result.newOutputs.Size() == 1 && result.newOutputs[0] == part && set.Find(part)->dirty &&
+          !set.Find(part)->withdrawn);
+
+    // 저장하면 보통의 패키지다.
+    REQUIRE(set.WithdrawUnsaved(part));
+    REQUIRE(set.Save(part, at.scene.lock, EditorSaveOptions{}));
+    CHECK(!set.Find(part)->unsaved && !set.Find(part)->withdrawn && !set.Find(part)->dirty);
 }
 
 // 할당이 실패하면 파일과 색인이 그대로이거나, 넣기가 끝까지 됐다.

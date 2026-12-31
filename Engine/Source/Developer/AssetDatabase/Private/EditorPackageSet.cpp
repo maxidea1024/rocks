@@ -222,6 +222,52 @@ Result<void> EditorPackageSet::SyncReferences() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    auto applied = ApplyReferenceChanges();
+    SettleWithdrawn(static_cast<bool>(applied));
+    return applied;
+}
+
+void EditorPackageSet::SettleWithdrawn(bool known) noexcept {
+    bool any = false;
+    for (EditorPackageInfo& info : open_) {
+        if (info.withdrawn) {
+            any = true;
+            info.dirty = !known || info.withdrawnEdited || info.usedByFile;
+        }
+    }
+
+    // 저장할 것이 가리키는 빠진 패키지를 더는 없을 때까지 다시 넣는다. 빠진 것은 드물다.
+    bool changed = any && known;
+    while (changed) {
+        changed = false;
+        for (EditorPackageInfo& info : open_) {
+            if (!info.withdrawn || info.dirty) {
+                continue;
+            }
+
+            for (const EditorPackageInfo& from : open_) {
+                if ((!from.withdrawn || from.dirty) && !(from.id == info.id) &&
+                    edges_.Find(EditorEdgeKey{from.package, info.package}) != nullptr) {
+                    info.dirty = true;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+void EditorPackageSet::KeepReferencedUnsaved(ObjectHandle package) noexcept {
+    for (EditorPackageInfo& info : open_) {
+        if (info.unsaved && !(info.package == package) &&
+            edges_.Find(EditorEdgeKey{package, info.package}) != nullptr) {
+            info.usedByFile = true;
+            info.dirty = true;
+        }
+    }
+}
+
+Result<void> EditorPackageSet::ApplyReferenceChanges() noexcept {
     // 쥔 묶음이 있으면(앞 적용이 할당에 실패) 그것부터, 그다음 새 묶음이다.
     for (;;) {
         if (pendingEdges_.IsEmpty()) {
@@ -1663,6 +1709,7 @@ Result<void> EditorPackageSet::MarkDirty(AssetId id) noexcept {
 
     ++open_[at].generation;
     open_[at].dirty = !open_[at].derived;
+    open_[at].withdrawnEdited = open_[at].withdrawn;
     return Result<void>::Success();
 }
 
@@ -1674,12 +1721,25 @@ Result<void> EditorPackageSet::SetDirty(AssetId id, bool dirty) noexcept {
 
     EditorPackageInfo& info = open_[at];
     ++info.generation;
-    // 새 패키지·사라진 파일의 패키지는 디스크와 같아질 수 없다. 파생 에셋은 저장할 것이 없다.
+    // 새 패키지·사라진 파일의 패키지는 디스크와 같아질 수 없다. 파생 에셋은 저장할 것이 없다. 빠진
+    // 패키지는 다음 SyncReferences가 다시 정한다.
+    info.withdrawnEdited = info.withdrawn && dirty;
     info.dirty = !info.derived && (dirty || info.unsaved || info.missing);
     return Result<void>::Success();
 }
 
-Result<void> EditorPackageSet::WithdrawUnsaved(AssetId id) noexcept {
+Result<void> EditorPackageSet::WithdrawUnsaved(AssetId id, bool edited) noexcept {
+    if (auto restored = RestoreUnsaved(id); !restored) {
+        return restored;
+    }
+
+    EditorPackageInfo& info = open_[LowerBound(id)];
+    info.withdrawn = true;
+    info.withdrawnEdited = edited;
+    return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::RestoreUnsaved(AssetId id) noexcept {
     const usize at = LowerBound(id);
     if (at == open_.Size() || !(open_[at].id == id)) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -1691,7 +1751,9 @@ Result<void> EditorPackageSet::WithdrawUnsaved(AssetId id) noexcept {
     }
 
     ++info.generation;
-    info.dirty = false;
+    info.withdrawn = false;
+    info.withdrawnEdited = false;
+    info.dirty = true;
     return Result<void>::Success();
 }
 
@@ -3669,6 +3731,10 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         return fail(AssetDiagnosticCode::None, prepared.Error());
     }
 
+    // 이 파일이 가리킬 새 패키지는 빠졌더라도 저장할 것으로 굳힌다(7.1절 32의 3.2). 아래에서
+    // 패키지를 닫으면 참조도 없어지므로 먼저 한다. 교체가 실패해도 남는 쪽으로 틀린다.
+    KeepReferencedUnsaved(info.package);
+
     // ID 수정은 교체 직전에 원본(같은 경로)과 이번에 연 의존을 닫는다(Discard는 할당이 있어 교체
     // 뒤로 미루지 않는다 — 실패하면 파일·색인은 그대로다). 그 뒤 info는 쓰지 않는다.
     if (duplicate != nullptr && duplicate->closeSource) {
@@ -3722,6 +3788,9 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     info.fileName = Move(plan.fileName);
     info.mount = plan.mount;
     info.unsaved = false;
+    info.withdrawn = false;
+    info.withdrawnEdited = false;
+    info.usedByFile = false;
     info.missing = false;
     info.saveFirst.Clear();
     info.logicalPath.Clear();

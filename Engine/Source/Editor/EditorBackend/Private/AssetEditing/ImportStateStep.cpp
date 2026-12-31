@@ -7,14 +7,17 @@ namespace rocks::editor {
 
 ImportStateStep::ImportStateStep(Allocator& allocator, EditorPackageSet& set) noexcept
     : set_(set), changes_(allocator), spare_(allocator), newOutputs_(allocator),
-      propagated_(allocator), edited_(allocator), withdrawn_(allocator), allocator_(allocator) {
+      withdrawnBefore_(allocator), allocator_(allocator) {
+}
+
+Result<void> ImportStateStep::KeepWithdrawn(Span<const WithdrawnPackage> packages) noexcept {
+    withdrawnBefore_.Clear();
+    return withdrawnBefore_.TryAppend(packages);
 }
 
 void ImportStateStep::Assign(AssetReimportOpenResult& result) noexcept {
     changes_ = rocks::Move(result.states);
     newOutputs_ = rocks::Move(result.newOutputs);
-    propagated_ = rocks::Move(result.propagated);
-    edited_ = rocks::Move(result.imported.edited);
     redoSide_ = false;
 }
 
@@ -57,62 +60,17 @@ Result<void> ImportStateStep::Prepare() noexcept {
         (void)spare_.TryPushBack(rocks::Move(copy));
     }
 
-    if (auto chosen = ChooseWithdrawn(); !chosen) {
-        spare_.Clear();
-        return chosen;
-    }
-
     return Result<void>::Success();
 }
 
-bool ImportStateStep::IsOwn(AssetId id) const noexcept {
-    for (const AssetImportStateChange& change : changes_) {
-        if (change.id == id) {
-            return true;
-        }
-    }
-
-    for (const AssetImportOutput& each : edited_) {
+bool ImportStateStep::WasEdited(AssetId id) const noexcept {
+    for (const WithdrawnPackage& each : withdrawnBefore_) {
         if (each.id == id) {
-            return true;
+            return each.edited;
         }
     }
 
-    return newOutputs_.Contains(id) || propagated_.Contains(id);
-}
-
-Result<void> ImportStateStep::ChooseWithdrawn() noexcept {
-    withdrawn_.Clear();
-    if (redoSide_ || newOutputs_.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    if (auto reserved = withdrawn_.TryReserve(newOutputs_.Size()); !reserved) {
-        return reserved;
-    }
-
-    Array<AssetId> referencers(allocator_);
-    for (const AssetId id : newOutputs_) {
-        const EditorPackageInfo* info = set_.Find(id);
-        if (info == nullptr || !info->unsaved) {
-            continue;
-        }
-
-        if (auto listed = set_.Referencers(id, referencers); !listed) {
-            return listed;
-        }
-
-        bool isUsed = false;
-        for (const AssetId each : referencers) {
-            isUsed = isUsed || !IsOwn(each);
-        }
-
-        if (!isUsed) {
-            (void)withdrawn_.TryPushBack(id);
-        }
-    }
-
-    return Result<void>::Success();
+    return false;
 }
 
 Result<void> ImportStateStep::Apply(bool toRedoSide) noexcept {
@@ -136,20 +94,12 @@ Result<void> ImportStateStep::Apply(bool toRedoSide) noexcept {
         ++changed_;
     }
 
-    // 기록부가 패키지의 dirty를 정한 뒤에 부른다. 그래서 여기서 정한 것이 남는다.
-    if (toRedoSide) {
-        for (const AssetId id : withdrawn_) {
-            (void)set_.WithdrawUnsaved(id);
-        }
-    } else {
-        for (const AssetId id : newOutputs_) {
-            if (const EditorPackageInfo* info = set_.Find(id); info != nullptr && info->unsaved) {
-                (void)set_.MarkDirty(id);
-            }
-        }
+    // 기록부가 패키지의 dirty를 정한 뒤에 부른다. 그래서 여기서 정한 것이 남는다. 저장해서 파일이
+    // 생긴 것은 집합이 거절한다. 쓰이는지는 다음 SyncReferences가 정한다(값 단계가 아직 남았다).
+    for (const AssetId id : newOutputs_) {
+        (void)(toRedoSide ? set_.WithdrawUnsaved(id, WasEdited(id)) : set_.RestoreUnsaved(id));
     }
 
-    withdrawn_.Clear();
     spare_.Clear();
     redoSide_ = toRedoSide;
     return Result<void>::Success();

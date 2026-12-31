@@ -32,10 +32,10 @@ private:
 };
 
 // 실패한 재임포트를 처음으로 돌린다: 값을 되돌리고 이번에 연·만든 패키지를 닫는다. 되돌리지
-// 못했으면 닫지 않는다(고친 내용을 조용히 버리지 않는다). withdrawn은 저장할 것에서 빠져 있던 새
-// 패키지다. 고치기 직전의 기록이 다시 넣었으므로 뺀다.
+// 못했으면 닫지 않는다(고친 내용을 조용히 버리지 않는다). withdrawn은 빠져 있던 새 패키지다. 다시
+// 쓰면서 보통의 새 패키지가 됐을 수 있으므로 그때로 돌린다.
 void RestoreFailedReimport(TransactionHistory& history, uint64 transaction, EditorPackageSet& set,
-                           Span<const AssetId> before, Span<const AssetId> withdrawn,
+                           Span<const AssetId> before, Span<const WithdrawnPackage> withdrawn,
                            StringView title, StringView path) noexcept {
     if (!CancelFailedEdit(history, transaction, title)) {
         Log::Error(LogEditorBackend,
@@ -43,8 +43,8 @@ void RestoreFailedReimport(TransactionHistory& history, uint64 transaction, Edit
         return;
     }
 
-    for (const AssetId id : withdrawn) {
-        (void)set.WithdrawUnsaved(id);
+    for (const WithdrawnPackage& each : withdrawn) {
+        (void)set.WithdrawUnsaved(each.id, each.edited);
     }
 
     if (auto closed = set.CloseTemporary(before); !closed) {
@@ -96,11 +96,13 @@ Result<void> EditorAssetSession::ReimportOpen(StringView path, StringView newSou
         return listed;
     }
 
-    Array<AssetId> withdrawn(*allocator_);
+    Array<WithdrawnPackage> withdrawn(*allocator_);
     for (usize at = 0; at < set.Count(); ++at) {
         const EditorPackageInfo& info = set.At(at);
-        if (info.unsaved && !info.dirty) {
-            if (auto pushed = withdrawn.TryPushBack(info.id); !pushed) {
+        if (info.withdrawn) {
+            if (auto pushed =
+                    withdrawn.TryPushBack(WithdrawnPackage{info.id, info.withdrawnEdited});
+                !pushed) {
                 return pushed;
             }
         }
@@ -119,6 +121,10 @@ Result<void> EditorAssetSession::ReimportOpen(StringView path, StringView newSou
     auto step = UniquePtr<ImportStateStep>::TryMake(*allocator_, *allocator_, set);
     if (!step) {
         return Result<void>::Failure(step.Error());
+    }
+
+    if (auto kept = step.Value()->KeepWithdrawn(withdrawn.View()); !kept) {
+        return kept;
     }
 
     TransactionHistory& history = editing.History();

@@ -252,7 +252,13 @@ Result<void> ShellAssetEditing::CloseDocument(AssetDocument& document) noexcept 
 }
 
 Result<void> ShellAssetEditing::DirtyPackages(Array<AssetId>& out) const noexcept {
-    const EditorPackageSet& set = assets_.Packages();
+    EditorPackageSet& set = assets_.Packages();
+    // 되돌린 재임포트의 출력을 지금 문서가 다시 가리킬 수 있다. 세지 못하면 저장할 것을 빠뜨릴 수
+    // 있으므로 실패한다.
+    if (auto synced = set.SyncReferences(); !synced) {
+        return synced;
+    }
+
     const AssetId level = levels_.LevelId();
     for (usize at = 0; at < set.Count(); ++at) {
         const EditorPackageInfo& info = set.At(at);

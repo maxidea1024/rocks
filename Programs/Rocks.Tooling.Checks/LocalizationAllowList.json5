@@ -36,6 +36,7 @@
     {symbol: "AssetPreviewProfile", name: "name", reason: "profile name typed by the user, shown as entered"},
     {symbol: "AssetReferenceParts", name: "path", reason: "path or URL, not translated"},
     {symbol: "AssetReferenceParts", name: "toolName", reason: "asset reference syntax part (tool type name, UE export text), not translated"},
+    {symbol: "AssetWindowImport", name: "source", reason: "path or URL, not translated"},
     {symbol: "AssetWindowReimport::SourceFile", name: "out", reason: "output buffer for a file name shown as entered, not translated"},
     {symbol: "BasicShape", name: "name", reason: "class icon table key and base of the placed object name (identifier), not shown as text"},
     {symbol: "BasicShape", name: "path", reason: "path or URL, not translated"},

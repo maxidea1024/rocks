@@ -538,8 +538,9 @@ bool AssetEditing::State(AssetId package, PackageDirtyState& state) const noexce
         return false;
     }
 
-    state.dirty = info->dirty;
-    state.unsaved = info->unsaved;
+    // 빠진 패키지는 쓰이고 있어 dirty여도 고친 것이 아니다(고쳤다가 되돌리면 다시 빠져야 한다).
+    state.dirty = info->withdrawn ? info->withdrawnEdited : info->dirty;
+    state.unsaved = info->unsaved && !info->withdrawn;
     state.saves = info->saves;
     state.readOnly = info->readOnly || info->writeProtected;
     return true;

@@ -230,6 +230,8 @@ void ShellUnsavedEdits::Tick() noexcept {
         return;
     }
 
+    // 되돌린 재임포트의 출력이 지금 쓰이는지를 맞춘다. 실패하면 모두 dirty라 편집본이 남는다.
+    (void)packages_.SyncReferences();
     DeleteUnread();
     DropFinished();
     WriteChanged();

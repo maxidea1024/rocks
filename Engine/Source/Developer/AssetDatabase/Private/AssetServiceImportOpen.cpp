@@ -183,7 +183,12 @@ Result<void> AssetService::CommitOpenReimport(ImportRun& run, Span<const AssetId
     // 여기부터 실패하지 않는다(모두 열려 있다).
     for (Applied& one : applied) {
         (void)set_.SetImportState(one.id, rocks::Move(one.state));
-        (void)set_.MarkDirty(one.id);
+        // 빠져 있던 출력은 다시 쓰였으므로 보통의 새 패키지다.
+        if (set_.Find(one.id)->withdrawn) {
+            (void)set_.RestoreUnsaved(one.id);
+        } else {
+            (void)set_.MarkDirty(one.id);
+        }
     }
 
     for (AssetId id : edited) {
@@ -255,7 +260,7 @@ Result<void> AssetService::AddOpenOutput(ImportRun& run, StringView key, AssetId
     existing.id = id;
     existing.type = lease.Value().Id();
     existing.asset = asset;
-    existing.withdrawn = info.unsaved && !info.dirty;
+    existing.withdrawn = info.withdrawn;
     Result<void> step = existing.key.TryAssign(key);
     if (step && info.unsaved) {
         step = existing.path.TryAssign(info.logicalPath.View());

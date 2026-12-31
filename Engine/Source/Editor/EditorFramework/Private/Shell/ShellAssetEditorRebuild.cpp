@@ -13,7 +13,6 @@
 #include <Object/ObjectRegistry.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockWindowController.h>
-#include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -138,13 +137,21 @@ Result<void> ShellAssetEditors::PutNewContent(Entry& entry) noexcept {
     entry.menuContext.docks = entry.content.docks.Get();
     if (entry.content.commands) {
         ready = entry.menuBar->AddCommands(*entry.content.commands);
-        if (ready) {
-            ready = entry.window->App().AddWindowCommands(entry.content.commands);
-        }
     }
 
     if (ready && entry.content.elementCommands) {
         ready = entry.menuBar->AddCommands(*entry.content.elementCommands);
+    }
+
+    // 창은 먼저 붙은 명령 목록의 단축키를 먼저 찾는다. 처음 열 때와 같은 차례로 다시 붙인다: 막대의
+    // 가속키, 창의 명령, 내용의 명령.
+    if (ready) {
+        RemoveCommands(entry, *entry.window);
+        ready = entry.menuBar->SetShown(true);
+    }
+
+    if (ready) {
+        ready = AddWindowCommands(entry, *entry.window);
     }
 
     if (ready) {
@@ -156,10 +163,6 @@ Result<void> ShellAssetEditors::PutNewContent(Entry& entry) noexcept {
         entry.layoutSaved = false;
         RestoreLayout(entry);
         ready = BuildToolBar(entry);
-    }
-
-    if (ready) {
-        ready = entry.menuBar->SetShown(true);
     }
 
     return ready;

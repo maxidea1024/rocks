@@ -958,6 +958,8 @@ void ShellAssetEditors::Tick() noexcept {
     // 지난 프레임까지 빠진 창은 집합이 부쉈다 — 내용 코드 lease를 놓는다.
     retired_.Clear();
     replaced_.Clear();
+    // 제목의 dirty를 읽기 전에 되돌린 재임포트의 출력이 쓰이는지를 맞춘다. 실패하면 모두 dirty다.
+    (void)editing_.Assets().Packages().SyncReferences();
     // 다시 만드는 동안 치던 값이 확정되며 다른 창이 열릴 수 있어 자리 index로 걷는다.
     for (usize at = 0; at < entries_.Size(); ++at) {
         Entry& entry = *entries_[at];
@@ -1630,6 +1632,8 @@ void ShellAssetEditors::SaveNow(AssetId id, Span<const EditorApprovedDrop> appro
 ShellAssetEditors::SaveResult
 ShellAssetEditors::TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
                            const SharedPtr<ui::Element>& from, Text& problem) noexcept {
+    // 딸린 것의 dirty를 읽기 전이다. 실패하면 모두 dirty라 저장에서 빠지지 않는다.
+    (void)editing_.Assets().Packages().SyncReferences();
     // 창이 닫히는 중이면 companions는 이미 비었다.
     Array<AssetId> targets(allocator_);
     Result<void> saved = Result<void>::Success();
