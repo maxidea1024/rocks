@@ -159,6 +159,11 @@ public:
     Result<void> SetClosedPlace(StringView id, StringView relativeTo, ui::DockSide side,
                                 float share = 0.5f) noexcept;
 
+    // 패널의 닫힌 자리를 독 영역 가장자리로 정한다: Open이 지금 배치 전체 옆 side(몫 share)에
+    // 되살린다(20.12절 STD168). 오류: 모르는 id NotFound, 그 밖은 DockManager::SetClosedEdge의
+    // 오류(창 밖으로 띄운 패널은 NotFound).
+    Result<void> SetClosedEdge(StringView id, ui::DockSide side, float share = 0.5f) noexcept;
+
     // 패널 탭의 이름을 바꾼다(51장 51.7절 — 내용이 바뀌는 패널). 열린 탭은 바로 바뀌고, 다시 열어도
     // 남는다. Window 메뉴와 떠 있는 창 제목은 등록한 이름 그대로다. 빈 title이면 등록한 이름으로
     // 돌아간다. 오류: 모르는 id NotFound, 레이블 묶기의 오류(이름은 바뀌지 않는다).
