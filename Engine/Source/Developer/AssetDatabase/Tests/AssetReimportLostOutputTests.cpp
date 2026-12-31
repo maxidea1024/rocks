@@ -136,16 +136,14 @@ TEST(AssetReimportLostOutput_MayStayGone) {
     REQUIRE(service.Reimport(at.scene.lock, "/Game/Rock", {}, {}, at.diagnostics, at.result,
                              &warnings, &at.failure));
     CHECK(at.result.outputs.IsEmpty() && !at.scene.files.Has("Content/Rock_extra.rasset"));
-    // 열 때 끊긴 참조를 알리고, 저장할 때 같은 참조를 비웠다고 알린다. 다른 경고는 없다.
-    usize lost = 0;
-    usize dropped = 0;
-    for (const EditorWarning& warning : warnings) {
-        CHECK(warning.diagnostic.asset == at.rock && warning.diagnostic.related == at.lost);
-        lost += warning.kind == EditorWarningKind::UnresolvedImport ? 1 : 0;
-        dropped += warning.kind == EditorWarningKind::DroppedUnresolvedImport ? 1 : 0;
-    }
-
-    CHECK(dropped > 0 && dropped == lost && lost + dropped == warnings.Size());
+    // 열 때 잃은 출력을 뺐다는 것과 참조가 끊긴 것을 알리고, 저장할 때 그 참조를 비웠다고 알린다.
+    REQUIRE(warnings.Size() == 3);
+    CHECK(warnings[0].kind == EditorWarningKind::ExcludedDependency &&
+          warnings[0].diagnostic.asset == at.lost && warnings[0].diagnostic.related == at.rock);
+    CHECK(warnings[1].kind == EditorWarningKind::UnresolvedImport &&
+          warnings[1].diagnostic.asset == at.rock && warnings[1].diagnostic.related == at.lost);
+    CHECK(warnings[2].kind == EditorWarningKind::DroppedUnresolvedImport &&
+          warnings[2].diagnostic.asset == at.rock && warnings[2].diagnostic.related == at.lost);
     REQUIRE(service.Packages().Open(at.rock));
     const TestAsset* rock = Representative(service.Packages(), at.rock);
     REQUIRE(rock != nullptr);
