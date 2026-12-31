@@ -18,6 +18,8 @@ constexpr uint64 MaxDecodedBytes = uint64{1} << 30;
 // 너무 큰 PNG를 다시 만들 때 한 변을 줄이는 비율이다.
 constexpr float ShrinkStep = 0.75f;
 constexpr uint32 MinSide = 64;
+// 이보다 어두우면 검은 것으로 본다. 톤 매핑의 흔들림을 넘는 값이다.
+constexpr uint8 BlackLimit = 4;
 
 struct SourceLayout {
     uint32 channels = 0;
@@ -99,6 +101,18 @@ Result<void> ReadAgentPicture(Allocator& allocator, Span<const uint8> file, Stri
     out.width = source.width;
     out.height = source.height;
     return Result<void>::Success();
+}
+
+bool IsBlackAgentPicture(const raster::RasterImage& image) noexcept {
+    for (usize pixel = 0; pixel + Channels <= image.pixels.Size(); pixel += Channels) {
+        const uint8 brightest = math::Max(
+            image.pixels[pixel], math::Max(image.pixels[pixel + 1], image.pixels[pixel + 2]));
+        if (brightest > BlackLimit) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 Result<void> ShrinkAgentPicture(Allocator& allocator, const raster::RasterImage& image,

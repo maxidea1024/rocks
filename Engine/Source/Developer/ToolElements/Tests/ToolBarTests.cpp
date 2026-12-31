@@ -1,3 +1,5 @@
+#include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
@@ -1316,8 +1318,8 @@ TEST(ToolElements_ToolBarFollowsNamedStyle) {
     REQUIRE(frame());
     REQUIRE(frame());
     CHECK(named.Value()->Style() == DefaultStatusBarToolBarStyle());
-    // 상태 표시줄 높이에 꼭 맞는다(아이콘 16 + 단추 여백 8 + 바탕 여백 8).
-    CHECK(named.Value()->GetDesiredSize().y == 32.0f);
+    // 상태 표시줄 높이 32에 들어간다(아이콘 16 + 단추 여백 4 + 바탕 여백 8).
+    CHECK(named.Value()->GetDesiredSize().y == 28.0f);
     CHECK(missing.Value()->Style() == *core->Find<ToolBarStyle>(SlimToolBarStyleName));
 
     ToolBarStyle changed = DefaultStatusBarToolBarStyle();
@@ -1327,6 +1329,49 @@ TEST(ToolElements_ToolBarFollowsNamedStyle) {
     REQUIRE(frame());
     CHECK(named.Value()->Style() == changed);
     CHECK(missing.Value()->Style() == *core->Find<ToolBarStyle>(SlimToolBarStyleName));
+}
+
+// 글자가 있는 상태 표시줄 단추는 정해진 막대 높이에 다 들어가고, 글자와 아이콘이 막대의 세로
+// 가운데에 온다. 위아래 여백이 넘치면 글자가 아래로 처진다.
+TEST(ToolElements_StatusToolBarCentersItsLabels) {
+    constexpr float BarHeight = 32.0f;
+    constexpr float Tolerance = 1.0f;
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    Allocator& allocator = fixture.bench.allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    fixture.bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(fixture.bench.app.SetAppStyle(CoreStyleName));
+    for (const MenuCheckKind check : {MenuCheckKind::None, MenuCheckKind::Check}) {
+        ToolBarBuilder builder(allocator, fixture.bench.shaper, fixture.commands,
+                               ToolBarKind::Slim);
+        builder.SetStyleName(StatusBarToolBarStyleName);
+        builder.AddCommand(check == MenuCheckKind::None ? SaveId : GridId, check, icons::Plus);
+        auto toolbar = builder.MakeToolBar();
+        auto box = SharedPtr<SizeBox>::TryMake(allocator, allocator);
+        REQUIRE(toolbar && box);
+        REQUIRE(box.Value()->SetHeightOverride(BarHeight));
+        REQUIRE(box.Value()->TryAddChild(toolbar.Value()));
+        REQUIRE(fixture.bench.Make(box.Value()));
+        for (uint32 frame = 0; frame < 3; ++frame) {
+            fixture.bench.app.BeginFrame();
+            REQUIRE(fixture.bench.app.UpdatePaintCache(Geometry::Root({400.0f, BarHeight}, {}), 1));
+        }
+
+        CHECK(toolbar.Value()->GetDesiredSize().y <= BarHeight);
+        const TextLabel* const label = FindToolBarLabel(*toolbar.Value());
+        const Frame* const icon = FindToolBarIcon(*toolbar.Value());
+        REQUIRE(label != nullptr && icon != nullptr);
+        CHECK(label->GetDesiredSize().y <= label->GetGeometry().size.y + Tolerance);
+        for (const Element* const part :
+             {static_cast<const Element*>(label), static_cast<const Element*>(icon)}) {
+            const auto bounds = part->GetGeometry().WindowBounds();
+            REQUIRE(bounds);
+            const float middle = (bounds.Value().min.y + bounds.Value().max.y) / 2.0f;
+            CHECK(math::Abs(middle - BarHeight / 2.0f) <= Tolerance);
+        }
+    }
 }
 
 // 칸 스타일 이름은 그 블록 칸만 바꾸고(구분선은 툴바 스타일), 못 찾은 이름은 툴바 스타일로 짓고,

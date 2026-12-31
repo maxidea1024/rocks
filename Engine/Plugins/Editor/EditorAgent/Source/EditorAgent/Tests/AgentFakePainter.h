@@ -53,16 +53,18 @@ public:
     IntVec2 size;
     uint32 starts = 0;
     bool isDrawing = false;
+    // 그림의 모든 픽셀이다.
+    uint8 brightness = 200;
 
 private:
-    static Result<void> Fill(IntVec2 size, raster::RasterImage& out) noexcept {
+    Result<void> Fill(IntVec2 size, raster::RasterImage& out) const noexcept {
         out.format = raster::PixelFormat::RGBA8;
         out.width = static_cast<uint32>(size.x);
         out.height = static_cast<uint32>(size.y);
         out.pixels.Clear();
         Result<void> sized = out.pixels.TryResize(usize{out.width} * out.height * 4);
         for (uint8& byte : out.pixels) {
-            byte = 200;
+            byte = brightness;
         }
 
         return sized;

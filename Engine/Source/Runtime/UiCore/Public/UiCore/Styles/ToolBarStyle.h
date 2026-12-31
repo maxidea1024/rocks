@@ -44,8 +44,9 @@ inline constexpr StringView EditorModesToolBarStyleName = "Toolbar.EditorModes";
 inline constexpr float ToolBarIndentedBlockLeft = 18.0f;
 inline constexpr float SlimToolBarBackgroundPaddingY = 6.0f;
 inline constexpr float SlimToolBarSeparatorPaddingY = -5.0f;
-// 상태 표시줄 툴바 값이다(UE 1985–1986행 — 라벨 여백 (5, 5, 0, 5), 아이콘 16).
-inline constexpr Vec4 StatusBarToolBarLabelPadding{5.0f, 5.0f, 0.0f, 5.0f};
+// 상태 표시줄 툴바 값이다(UE 1985–1986행). UE의 라벨 여백은 (5, 5, 0, 5)인데, 위아래 5까지 두면
+// 높이 32인 막대에 글자가 다 들어가지 않아 아래로 처진다. 세로는 가운데에 놓는 것으로 충분하다.
+inline constexpr Vec4 StatusBarToolBarLabelPadding{5.0f, 0.0f, 0.0f, 0.0f};
 inline constexpr float StatusBarToolBarIconSize = 16.0f;
 
 // 툴바 스타일이다(UE FToolBarStyle — SlateCore ToolBarStyle.h 71–290행, Docs/Design/UiToolkit

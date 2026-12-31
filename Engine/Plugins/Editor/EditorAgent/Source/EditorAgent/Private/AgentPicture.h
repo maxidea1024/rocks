@@ -39,6 +39,9 @@ Result<void> ReadAgentPicture(Allocator& allocator, Span<const uint8> file, Stri
 Result<void> WriteAgentPicture(Allocator& allocator, const raster::RasterImage& image,
                                uint32 maxSide, Array<uint8>& png) noexcept;
 
+// RGBA8 그림에 보이는 것이 하나도 없는지다. 비치는 물체가 없는 레벨은 온통 검게 나온다.
+bool IsBlackAgentPicture(const raster::RasterImage& image) noexcept;
+
 // 긴 변이 maxSide 이하가 되게 줄인다. 작으면 그대로 복사한다.
 Result<void> ShrinkAgentPicture(Allocator& allocator, const raster::RasterImage& image,
                                 uint32 maxSide, raster::RasterImage& out) noexcept;

@@ -10,6 +10,7 @@
 #include "../Private/AgentViewCamera.h"
 #include "AgentFakePainter.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <TestSupport/Test.h>
@@ -196,6 +197,23 @@ TEST(AgentView_AnswersWhenDrawn) {
     CHECK(scene.Last().text.View().Contains("+#"));
     CHECK(!scene.Last().text.View().Contains("loading"));
     CHECK(!scene.tools.HasViews() && !scene.painter.isDrawing);
+}
+
+// 비치는 것이 없으면 그렇다고 적는다. 까만 그림만으로는 고장과 가릴 수 없다.
+TEST(AgentView_TellsWhenNothingIsLit) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    for (const uint8 brightness : {uint8{0}, uint8{40}}) {
+        scene.painter.brightness = brightness;
+        REQUIRE(scene.Defers("{}"));
+        CHECK(!scene.Frame(10));
+        scene.painter.progress = AgentViewProgress::Ready;
+        REQUIRE(scene.Frame(20));
+        CHECK(!scene.Last().failed && !scene.Last().image.IsEmpty());
+        CHECK(scene.Last().text.View().Contains("nothing lit is in view") == (brightness == 0));
+    }
 }
 
 TEST(AgentView_DoesNotWaitForever) {
