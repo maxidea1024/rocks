@@ -3,6 +3,8 @@
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/SharedShaderNuggets.h>
 #include <Base/NumericLimits.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/FileRead.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/Path.h>
@@ -54,6 +56,24 @@ bool SameCode(const ShaderCompileJobResult& left, const ShaderCompileJobResult& 
     const Array<uint8>& b = right.values.Part(ShaderNuggetValue::Code);
     return a.Size() == b.Size() && a.Size() > 0 && memcmp(a.Data(), b.Data(), a.Size()) == 0;
 }
+
+// 오래 걸린 셰이더 줄(ShaderSystem 16.7절 SSD111)을 센다.
+class SlowShaderLogCapture final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Info &&
+            event.message.Contains(" ms to compile", StringComparison::CaseSensitive)) {
+            ++count;
+            named += event.message.Contains("CookCompute", StringComparison::CaseSensitive) ? 1 : 0;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 모든 줄의 수와 그 가운데 CookCompute의 수다.
+    uint32 count = 0;
+    uint32 named = 0;
+};
 
 // 명령 출력을 모은다.
 struct Captured {
@@ -1213,6 +1233,15 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     // Freeze 뒤 정점 입력 타입 등록은 닫혔다.
     CHECK(registry.RegisterVertexInputTypes(CookVertexInputs).Error() == ErrorCode::ScopeClosed);
 
+    // 문턱 0이면 새로 컴파일한 job마다 이름 한 줄을 남긴다(SSD111).
+    SlowShaderLogCapture slow;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    LogSystem logs(TestAllocator(), logConfig);
+    REQUIRE(logs.Start());
+    REQUIRE(logs.AddSink(slow));
+    LogInstallScope installed(logs);
+    desc.slowJobMilliseconds = 0;
     const Result<void> cooked = CookShaderLibraries(desc, report);
     for (const ShaderLibraryCookJobFailure& failure : report.failures) {
         fprintf(stderr, "cook job %s %s %u: %s\n", failure.formatId, failure.typeName,
@@ -1230,6 +1259,10 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     // Compute 2 (거르기) + Pixel 1(정점 입력 B 거르기), Wave는 기능이 없어 빠진다.
     CHECK(d3d12.jobs == 6 && d3d12.entries == 6 && d3d12.failedJobs == 0);
     CHECK(vulkan.jobs == 3 && vulkan.entries == 3);
+    (void)logs.Pump();
+    CHECK(slow.count == d3d12.jobs + vulkan.jobs - d3d12.cacheHits - vulkan.cacheHits);
+    // Compute의 퍼뮤테이션 D3D12 셋과 Vulkan 둘이다(이름은 타입 이름이다).
+    CHECK(slow.named == 5);
     // 같은 원문·정의는 같은 코드다: Wave = Compute SCALE 1, Pixel A = Pixel B.
     CHECK(d3d12.codes == 4 && vulkan.codes == 3);
 
@@ -1285,6 +1318,10 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     ShaderLibraryCookReport again(TestAllocator());
     REQUIRE(CookShaderLibraries(desc, again));
     REQUIRE(again.formats.Size() == 2);
+    // 너겟 적중은 컴파일하지 않았으므로 문턱 0에서도 남기지 않는다.
+    const uint32 compiledLines = slow.count;
+    (void)logs.Pump();
+    CHECK(again.formats[0].cacheHits == again.formats[0].jobs && slow.count == compiledLines);
     CHECK(again.formats[0].outcome == ShaderLibraryCookOutcome::Unchanged &&
           again.formats[1].outcome == ShaderLibraryCookOutcome::Unchanged);
     CHECK(again.formats[0].path.View() == d3d12.path.View() &&
@@ -1307,10 +1344,15 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
 
     // 개발 전용을 담으면 다른 파일이고 개발 전용 항목이 표시된다.
     desc.includeDevelopment = true;
+    // 문턱이 높으면 새로 컴파일해도 남기지 않는다.
+    desc.slowJobMilliseconds = NumericLimits<uint32>::Max();
     ShaderLibraryCookReport development(TestAllocator());
     REQUIRE(CookShaderLibraries(desc, development));
     CHECK(development.formats[0].outcome == ShaderLibraryCookOutcome::Written &&
           development.formats[0].entries == 8 && development.formats[1].entries == 4);
+    (void)logs.Pump();
+    CHECK(development.formats[0].cacheHits < development.formats[0].jobs &&
+          slow.count == compiledLines);
     CHECK(!(development.formats[0].path.View() == d3d12.path.View()));
     Array<uint8> developmentBytes(TestAllocator());
     ShaderLibraryView developmentView;

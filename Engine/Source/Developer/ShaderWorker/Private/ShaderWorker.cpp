@@ -39,6 +39,8 @@ constexpr usize ControlReplyBytes = 32;
 constexpr char ScratchDirectoryName[] = "Backend";
 // worker.log 시간 줄의 버퍼다.
 constexpr usize TimingLineBytes = 160;
+// worker.log job 줄의 버퍼다(진입점·형식 이름을 담는다 — 넘으면 이름 끝을 자른다).
+constexpr usize JobLineBytes = 512;
 // ns → ms 변환이다.
 constexpr uint64 NanosecondsPerMillisecond = 1000000;
 
@@ -166,6 +168,22 @@ private:
             snprintf(text, sizeof(text), "%s in %llu ms", what,
                      static_cast<unsigned long long>(elapsed / NanosecondsPerMillisecond));
         if (written > 0 && static_cast<usize>(written) < sizeof(text)) {
+            Log(text);
+        }
+    }
+
+    // job 하나의 시간과 이름 한 줄이다(ShaderSystem 16.7절 SSD111 — 오래 걸린 셰이더를 찾는다).
+    void LogJob(const ShaderWorkerJob& job, uint64 elapsedNanoseconds) noexcept {
+        char text[JobLineBytes];
+        const StringView entry = job.entry.View();
+        const StringView format = job.formatId.View();
+        // 길면 snprintf가 끝을 잘라 준다(진단 줄이라 잘려도 남긴다).
+        const int written = snprintf(
+            text, sizeof(text), "job compiled in %llu ms: %.*s %.*s",
+            static_cast<unsigned long long>(elapsedNanoseconds / NanosecondsPerMillisecond),
+            static_cast<int>(entry.ByteCount()), entry.Data(), static_cast<int>(format.ByteCount()),
+            format.Data());
+        if (written > 0) {
             Log(text);
         }
     }
@@ -310,7 +328,8 @@ private:
 
                 const uint64 jobStart = platform::MonotonicNanoseconds();
                 CompileJob(job, *result.Value());
-                LogElapsed("job compiled", jobStart);
+                result.Value()->compileNanoseconds = platform::MonotonicNanoseconds() - jobStart;
+                LogJob(job, result.Value()->compileNanoseconds);
                 // job 하나가 끝날 때마다 진행 줄을 쓴다(SC4 — 결과는 출력 파일로만 받는다).
                 if (!ReplyPair("job", sequence, response.jobs.Size() - 1)) {
                     return Exit(ShaderWorkerExit::GeneralFailure);

@@ -252,6 +252,9 @@ struct ShaderCompileJobResult {
     String diagnostics;
     // 전처리 결과(키 5행 입력)다.
     PreprocessedShader preprocessed;
+    // 워커가 이 job을 컴파일한 시간이다(ShaderSystem 16.7절 SSD111). 너겟 적중과 워커에 가지 않은
+    // job은 0이다. 실행마다 다르므로 키·너겟·라이브러리에 넣지 않는다.
+    uint64 compileNanoseconds = 0;
 };
 
 // 진행·통계 계수다(원자 — 다른 스레드가 읽어도 된다, 진행 보고 12절).

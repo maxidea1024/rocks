@@ -1206,6 +1206,7 @@ private:
         for (usize item = 0; item < batch.jobs.Size(); ++item) {
             const usize index = batch.jobs[item];
             const ShaderWorkerJobResult& job = result.response.jobs[item];
+            out_[index].compileNanoseconds = job.compileNanoseconds;
             if (job.status != ShaderWorkerJobStatus::Success) {
                 Fail(index, StatusOf(job.status), job.diagnostics.View());
                 continue;
