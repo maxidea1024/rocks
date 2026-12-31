@@ -22,6 +22,8 @@ struct NetHalfOpen {
     uint8 ephemeral[crypto::ChannelKeyBytes] = {};
     uint8 welcome[NetWelcomeBytes] = {};
     crypto::ChannelSession session; // 연결로 오르면 비어 있다
+    // Welcome을 보낸 유일한 주소다. 세션을 아는 상대는 여기서 받은 것이므로, 연결은 이 주소로 연다.
+    NetAddress address;
     uint32 localIndex = 0;
     uint64 startNs = 0;
     bool completed = false;
