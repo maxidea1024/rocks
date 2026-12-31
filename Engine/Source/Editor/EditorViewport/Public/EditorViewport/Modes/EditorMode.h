@@ -24,6 +24,7 @@ class EditorViewportView;
 class SceneViewElements;
 class EditorViewportGizmoTarget;
 struct PanelContext;
+struct PanelSelfCheckContext;
 struct PanelServices;
 
 // 편집 모드 하나다(Docs/Design/RocksStrata/51-EditorModes.ko.md 51.4절 — UE UEdMode). 레벨
@@ -126,6 +127,13 @@ public:
     // 화면을 만든다. 패널이 열릴 때마다 불린다. HasPanel이 참이면 반드시 덮어쓴다(기본은
     // Unsupported).
     virtual Result<SharedPtr<ui::Element>> MakePanel(const PanelContext& context) noexcept;
+
+    // 모드의 셸 self-test다(51.9절). self-test가 만든 프로젝트의 레벨에서 모드가 켜진 채 불린다.
+    // view의 카메라 앞에 넓은 바닥 하나가 있고 context의 capture, captureModal, sendModalKey,
+    // drawFrames, panels가 차 있다. 마우스는 SendEditorViewportPointer로 보낸다. 레벨에 남긴 것과
+    // 카메라는 부른 쪽이 되돌린다. 모드는 켠 채로 돌아온다. 실패를 Error로 남기고 거짓을 준다.
+    // 기본은 참이다.
+    virtual bool SelfCheck(EditorViewportView& view, const PanelSelfCheckContext& context) noexcept;
 };
 
 } // namespace rocks::editor

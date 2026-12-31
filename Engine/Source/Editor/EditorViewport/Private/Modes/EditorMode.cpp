@@ -128,4 +128,11 @@ Result<SharedPtr<ui::Element>> EditorMode::MakePanel(const PanelContext& context
     return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::Unsupported);
 }
 
+bool EditorMode::SelfCheck(EditorViewportView& view,
+                           const PanelSelfCheckContext& context) noexcept {
+    (void)view;
+    (void)context;
+    return true;
+}
+
 } // namespace rocks::editor

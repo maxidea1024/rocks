@@ -153,6 +153,38 @@ TEST(FoliageEditor_ModePaintsFromTheViewport) {
     CHECK(scene.CountBushes() == BushCount && !scene.Document().History().IsOpen());
 }
 
+// 칠한 레벨을 저장하고 다시 열면 놓인 것과 팔레트가 그대로고, 이어서 칠하고 되돌릴 수 있다.
+TEST(FoliageEditor_PaintedLevelReopens) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.EnterWithBush() && scene.Press(scene.At(-60.0, 0.0)));
+    scene.Release(scene.At(-60.0, 0.0));
+    REQUIRE(scene.Settle() && scene.CountBushes() == BushCount);
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    {
+        auto write = scene.level.base.session.BeginWrite();
+        REQUIRE(write && scene.level.base.session.Packages().Save(
+                             FixedId(BushAsset), write.Value().Lock(), EditorSaveOptions{}));
+    }
+
+    REQUIRE(scene.level.SaveSettled() && scene.level.levels->Close());
+    REQUIRE(scene.level.levels->Open(FixedId(editor_level_session_test::MainLevelId)));
+    REQUIRE(scene.Enter() && scene.Settle());
+    const FoliageToolType* entry = scene.Mode()->Session().Types().Find(FixedId(BushAsset));
+    REQUIRE(entry != nullptr);
+    CHECK(entry->isEnabled && entry->placed == BushCount && scene.CountBushes() == BushCount);
+    CHECK(!scene.level.levels->IsDirty() && scene.Document().History().UndoCount() == 0);
+
+    // 바닥 판도 함께 저장되어 이어서 칠할 수 있다.
+    REQUIRE(scene.Settle() && scene.Press(scene.At(60.0, 0.0)));
+    scene.Release(scene.At(60.0, 0.0));
+    REQUIRE(scene.Settle());
+    CHECK(scene.CountBushes() > BushCount);
+    REQUIRE(scene.Document().History().Undo() && scene.Settle());
+    CHECK(scene.CountBushes() == BushCount);
+}
+
 // Esc는 끌던 것을 되돌리고, 끄는 동안 붓이 포인터를 따라간다. Alt로 집은 것은 카메라의 것이라
 // 아무것도 알리지 않고, I는 Ctrl과 함께 눌러도 듣는다.
 TEST(FoliageEditor_ModePassesDragsAndKeys) {

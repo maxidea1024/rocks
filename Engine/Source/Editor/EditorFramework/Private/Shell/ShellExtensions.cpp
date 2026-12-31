@@ -574,6 +574,13 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
             });
     }
 
+    if (context.sendModalKey.IsBound()) {
+        checkContext.sendModalKey =
+            PanelSelfCheckModalKey::CreateLambda([source](const input::InputEvent& key) noexcept {
+                return source->sendModalKey.Execute(key);
+            });
+    }
+
     if (context.drawFrames.IsBound()) {
         checkContext.drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
             [source]() noexcept { return source->drawFrames.Execute(); });

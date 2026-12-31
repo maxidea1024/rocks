@@ -12,6 +12,7 @@
 #include "../Selection/FoliageSelectionState.h"
 #include "FoliageEditCommands.h"
 #include "FoliageEditText.h"
+#include "FoliageModeSelfCheck.h"
 #include "FoliageNotification.h"
 
 #include <Base/Guid.h>
@@ -342,7 +343,24 @@ FoliageEditorMode::MakePanel(const editor::PanelContext& context) noexcept {
                                    .modes = &modes_,
                                    .services = FoliagePaletteServices::Of(context),
                                    .details = FoliageDetailsServices::Of(context, detailsState_)});
-    return built ? Made::Success(Move(panel.Value())) : Made::Failure(built.Error());
+    if (!built) {
+        return Made::Failure(built.Error());
+    }
+
+    panel_ = panel.Value();
+    return Made::Success(Move(panel.Value()));
+}
+
+bool FoliageEditorMode::SelfCheck(editor::EditorViewportView& view,
+                                  const editor::PanelSelfCheckContext& context) noexcept {
+    const SharedPtr<FoliageEditorPanel> panel = panel_.Lock();
+    if (!panel || !panel->IsAttached()) {
+        Log::Error(LogFoliageEditor, "Foliage mode self-check failed: the panel is open");
+        return false;
+    }
+
+    FoliageModeSelfCheck check(*this, view, context, *services_, *world_, *document_, *panel);
+    return check.Run();
 }
 
 bool FoliageEditorMode::UsesBrushValues() const noexcept {

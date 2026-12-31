@@ -35,6 +35,7 @@
 
 namespace rocks {
 
+class FoliageEditorPanel;
 class FoliageEditorWorldService;
 class World;
 
@@ -162,6 +163,8 @@ public:
         return true;
     }
     Result<SharedPtr<ui::Element>> MakePanel(const editor::PanelContext& context) noexcept override;
+    bool SelfCheck(editor::EditorViewportView& view,
+                   const editor::PanelSelfCheckContext& context) noexcept override;
 
 private:
     void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override;
@@ -203,6 +206,8 @@ private:
     uint64 shownTypes_ = 0;
     // 세부 정보 행의 펼침이다. 패널을 다시 만들어도 남는다.
     SharedPtr<editor::InspectorViewState> detailsState_;
+    // 마지막으로 만든 패널이다. 셸 self-test가 본다.
+    WeakPtr<FoliageEditorPanel> panel_;
     // 팔레트가 고른 식생의 타입을 골라야 한다.
     bool isReflecting_ = false;
 
