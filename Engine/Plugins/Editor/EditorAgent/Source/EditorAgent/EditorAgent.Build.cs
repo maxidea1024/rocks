@@ -13,12 +13,12 @@ public sealed class EditorAgent : PluginModuleRules
     // ModuleLoader: the module entry. EditorShellApi, EditorFramework: finding the shell and its services. EditorBackend: the level and asset
     // sessions and the edit commands. AssetDatabase: the asset index. ObjectSerialization, ReflectionText: reading and writing
     // values. World: actors and components. PlatformWindow: waking the shell loop when a message arrives and the clipboard. Projects: whether the open
-    // project turns the plugin off, and the engine directory. PlatformBase: the agent program. Config: the user settings. Localization,
+    // project turns the plugin off, and the engine directory. PlatformBase: the agent program and the chat files. ContentHashing: the folder name of a project. Config: the user settings. Localization,
     // UiCore, UiFramework, ToolElements, TextLayout, Input: the chat panel.
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "AssetDatabase", "ObjectSerialization",
-        "ReflectionText", "World", "PlatformWindow", "PlatformBase", "Projects", "Config", "Localization", "UiCore", "UiFramework",
+        "ReflectionText", "World", "PlatformWindow", "PlatformBase", "Projects", "ContentHashing", "Config", "Localization", "UiCore", "UiFramework",
         "ToolElements", "TextLayout", "Input"
     ];
 }

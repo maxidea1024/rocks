@@ -8,6 +8,7 @@
 #include "AgentChatGate.h"
 #include "AgentChatJournal.h"
 #include "AgentChatLink.h"
+#include "AgentChatRecord.h"
 #include "AgentChatRequest.h"
 #include "AgentChatSignal.h"
 #include "AgentChatTurn.h"
@@ -67,6 +68,8 @@ public:
     // 사용자의 말을 보낸다. 일하는 중이면 기다리게 한다. 빈 말이거나 시작할 수 없으면 거짓이고
     // 대화는 그대로다. 시작할 수 없는 까닭은 Problem이다. 참이면 attachments를 가져간다.
     bool Send(StringView text, Array<AgentChatAttachment>&& attachments) noexcept;
+    // 지금 보내지 않고 기다리게 한다. 쉬는 중이어도 SendWaiting을 불러야 간다.
+    bool Enqueue(StringView text, Array<AgentChatAttachment>&& attachments) noexcept;
     // 기다리던 첫 말을 보낸다. 쉬는 중이 아니거나 기다리는 말이 없으면 거짓이다.
     bool SendWaiting() noexcept;
     // 기다리던 말을 뺀다. 돌려준 것은 부른 쪽이 고쳐 쓸 수 있다.
@@ -82,6 +85,16 @@ public:
     void EndNow() noexcept;
     // 온 사건을 처리한다.
     void Update() noexcept;
+
+    // 처리하지 않은 사건이 있는지다.
+    bool HasEvents() const noexcept {
+        return link_.HasEvents();
+    }
+
+    // 이 대화의 에이전트가 레벨을 고쳤다. 차례가 끝나면 Changes 항목으로 보인다.
+    void AddLevelEdit(AgentLevelEditRecord&& edit) noexcept;
+    // Changes 항목을 되돌렸다고 적는다. 다시 한 것이면 거짓을 준다.
+    void SetReverted(uint64 entry, bool reverted) noexcept;
 
     // ---- 물음과 선택 ----
 
@@ -102,6 +115,13 @@ public:
     void SetOptions(Array<AgentChatOption>&& options) noexcept;
     // 에이전트의 모드로 정할 수 없을 때 레벨을 고치기 전에 물을지다.
     void SetAsksLevel(bool asks) noexcept;
+    // 사용자가 고른 것을 모두 out 뒤에 붙인다. Bypass는 넣지 않는다. 실패는 할당 오류다.
+    Result<void> CopyPicks(Array<AgentChatPick>& out) const noexcept;
+    // 에이전트가 목록을 줄 때마다 커진다. 0이면 아직 받지 못했다.
+    uint64 OptionsRevision() const noexcept {
+        return optionsRevision_;
+    }
+
     // 레벨을 고치려는 부름을 어떻게 할지다.
     AgentChatGate Gate() const noexcept;
 
@@ -164,6 +184,11 @@ public:
         return problem_;
     }
 
+    // 띄우려던 프로그램이다. Problem이 NotAllowed일 때 사용자에게 보인다.
+    StringView ProgramShown() const noexcept {
+        return programShown_.View();
+    }
+
     void ClearProblem() noexcept;
 
     // 제목이다. 비면 아직 정하지 않았다.
@@ -182,6 +207,9 @@ public:
     StringView Session() const noexcept {
         return session_.View();
     }
+
+    // 다른 에이전트가 잇는다. 프로그램을 끝내고 다음 말을 새 세션으로 시작한다. 보이던 글은 남는다.
+    void ForgetSession() noexcept;
 
     // 문맥이 찬 정도다. 모르면 둘 다 0이다.
     uint64 ContextUsed() const noexcept {
@@ -260,6 +288,8 @@ private:
     void EndTurn(AgentChatTurnState state) noexcept;
     void EndProgram(StringView reason) noexcept;
     void DropRequests() noexcept;
+    // 이번 차례가 레벨과 파일에 한 일을 항목 하나로 적는다. 없으면 아무 일도 없다.
+    void AddChanges() noexcept;
     void CloseText() noexcept;
     AgentChatEntry* Add(AgentChatEntryKind kind, StringView text,
                         AgentChatFault fault = AgentChatFault::None) noexcept;
@@ -298,8 +328,13 @@ private:
     String session_;
     String title_;
     String directory_;
+    String programShown_;
     // 다음 말에 붙일 줄들이다.
     String notes_;
+    // 새 대화의 첫 말 앞에 붙일 글이다. 보내면 비운다.
+    String introduction_;
+    // 이번 차례가 레벨에 한 일이다.
+    Array<AgentLevelEditRecord> edits_;
     // 답을 기다리는 선택이다. 비면 없다.
     String choosing_;
     String choosingValue_;
@@ -310,6 +345,7 @@ private:
     usize recorded_ = 0;   // 이 앞의 항목은 모두 기록했다
     uint64 heard_ = 0;     // 마지막 소식이 온 때다(ms)
     uint64 revision_ = 1;
+    uint64 optionsRevision_ = 0;
     uint64 contextUsed_ = 0;
     uint64 contextSize_ = 0;
     // Plan으로 가기 전의 모드다. 계획을 허락하면 여기로 돌아간다.

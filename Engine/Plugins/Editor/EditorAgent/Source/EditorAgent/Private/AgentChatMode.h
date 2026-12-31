@@ -1,5 +1,9 @@
 #pragma once
 
+#include "AgentChatOption.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Result.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::editor {
@@ -16,5 +20,10 @@ struct AgentChatMode {
     static constexpr StringView Auto = "auto";     // 언제 물을지 에이전트가 정한다
     static constexpr StringView Bypass = "bypass"; // 아무것도 묻지 않는다
 };
+
+// 에디터의 모드를 고르는 선택을 options 뒤에 붙인다. takesAuto가 거짓이면 Auto는 넣지 않는다. 실패는
+// 할당 오류다.
+Result<void> AddAgentChatModes(StringView current, bool takesAuto,
+                               Array<AgentChatOption>& options) noexcept;
 
 } // namespace rocks::editor

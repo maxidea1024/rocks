@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
 #include <Core/Text/String.h>
 
 namespace rocks::editor {
@@ -10,6 +11,8 @@ struct AgentChatFileChange {
     explicit AgentChatFileChange(Allocator& allocator) noexcept
         : path(allocator), before(allocator), after(allocator) {
     }
+
+    Result<AgentChatFileChange> TryClone(Allocator& allocator) const noexcept;
 
     String path;
     // 파일 전체가 아니라 바뀐 자리만 들어 있을 수 있다(whole이 거짓).

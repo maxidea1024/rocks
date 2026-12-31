@@ -1,0 +1,65 @@
+#pragma once
+
+#include "AgentChatArchive.h"
+#include "AgentChatDisk.h"
+#include "AgentChatRecord.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Platform/File.h>
+
+namespace rocks::editor {
+
+// 프로젝트 하나의 대화들을 두는 폴더다(Docs/Design/EditorAgent/02-AssistantChat.ko.md 2.8절).
+//
+//   <사용자 데이터>/Rocks/Assistant/options.json
+//   <사용자 데이터>/Rocks/Assistant/<프로젝트>/<대화>/{chat.json, log.jsonl, images/, lock}
+//
+// 읽기는 바로 하고 쓰기는 AgentChatDisk의 스레드가 한다. 읽기 전에 그 대화의 쓰기가 끝나 있어야
+// 하므로 같은 실행에서 쓴 것을 다시 읽지 않는다.
+//
+// 게임 스레드 전용이다. 열지 못했으면 모든 쓰기는 아무 일도 하지 않고 대화는 이번 실행에만 남는다.
+class AgentChatStore final {
+public:
+    AgentChatStore(Allocator& allocator, AgentChatDisk& disk) noexcept;
+    AgentChatStore(const AgentChatStore&) = delete;
+    AgentChatStore& operator=(const AgentChatStore&) = delete;
+
+    // root는 Assistant 폴더, project는 프로젝트의 절대 경로다. 만들지는 않는다. 오류는 할당 오류다.
+    Result<void> Open(StringView root, StringView project) noexcept;
+
+    bool IsOpen() const noexcept {
+        return !project_.IsEmpty();
+    }
+
+    // 이 프로젝트의 대화를 모두 읽는다. 읽지 못한 대화는 로그를 남기고 건너뛴다.
+    Result<void> List(Array<AgentChatRecord>& out) noexcept;
+    // 붙인 그림까지 읽는다. 기록이 없으면 NotFound다.
+    Result<void> ReadLog(const AgentChatRecord& record, AgentChatLog& out) noexcept;
+    // 대화를 이 에디터가 맡는다. 다른 에디터가 맡고 있으면 Busy다.
+    Result<void> Lock(const AgentChatRecord& record, platform::FileLock& lock) noexcept;
+
+    void SaveRecord(const AgentChatRecord& record) noexcept;
+    void AppendLog(const AgentChatRecord& record, StringView lines) noexcept;
+    void SaveImages(const AgentChatRecord& record, const AgentChatEntry& entry) noexcept;
+    void Remove(const AgentChatRecord& record) noexcept;
+
+    Result<void> ReadOptions(Array<AgentChatKnownOptions>& out) noexcept;
+    void SaveOptions(Span<const AgentChatKnownOptions> agents) noexcept;
+
+private:
+    // 대화 폴더 안의 경로를 만든다. file이 비면 폴더다.
+    Result<void> PathOf(const AgentChatRecord& record, StringView file, String& out) const noexcept;
+    Result<void> ReadText(StringView path, uint64 limit, Array<uint8>& out) noexcept;
+
+    Allocator& allocator_;
+    AgentChatDisk& disk_;
+    String root_;
+    // 이 프로젝트의 폴더다. 비면 열지 않았다.
+    String project_;
+};
+
+} // namespace rocks::editor

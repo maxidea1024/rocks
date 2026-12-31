@@ -1,6 +1,7 @@
 #include "AgentTools.h"
 
 #include "AgentLevelEdit.h"
+#include "AgentLevelEditSummary.h"
 #include "AgentObjectText.h"
 #include "AgentReferences.h"
 #include "AgentTypes.h"
@@ -325,6 +326,41 @@ void AgentTools::WriteInstructions(uint64 connection, StringBuilderBase& out) no
     PullLog();
     WriteDigest(out);
     MarkSeen(connection);
+}
+
+const AgentTool* AgentTools::FindTool(StringView name) noexcept {
+    for (const Entry& known : Entries) {
+        if (known.tool.name == name) {
+            return &known.tool;
+        }
+    }
+
+    return nullptr;
+}
+
+bool AgentTools::IsUserEditing() const noexcept {
+    if (editor_.levels == nullptr || !editor_.levels->IsOpen()) {
+        return false;
+    }
+
+    const TransactionHistory& history = editor_.levels->Document()->History();
+    return history.Depth() != 0 || !history.CheckCommandEntry();
+}
+
+void AgentTools::Describe(const AgentCall& call, String& title, StringBuilderBase& lines) noexcept {
+    if (!Follow()) {
+        return;
+    }
+
+    if (call.name == "undo") {
+        const TransactionHistory& history = editor_.levels->Document()->History();
+        const bool redo = FlagArgument(call.arguments, "redo");
+        lines.Append(redo ? history.NextRedoTitle() : history.NextUndoTitle());
+        return;
+    }
+
+    static_cast<void>(title.TryAssign(TextArgument(call.arguments, "title").TrimAscii()));
+    WriteAgentEditSummary(*editor_.levels->GetWorld(), ids_, call.arguments, lines);
 }
 
 AgentCallStatus AgentTools::Call(const AgentCall& call, StringBuilderBase& out) noexcept {

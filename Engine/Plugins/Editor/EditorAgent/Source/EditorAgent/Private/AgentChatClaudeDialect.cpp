@@ -462,22 +462,8 @@ Result<void> AgentChatClaudeDialect::PutOptions(AgentChatSignalWriter& signals) 
 
     Array<AgentChatOption>& options = added.Value()->options;
     const AgentChatClaudeModel* model = Model();
-    AgentChatOption modes(allocator_);
-    auto made = Begin(AgentChatMode::Option, AgentChatOptionKind::Mode, mode_.View(), modes);
-    constexpr StringView Modes[] = {AgentChatMode::Manual, AgentChatMode::Level,
-                                    AgentChatMode::Files,  AgentChatMode::Plan,
-                                    AgentChatMode::Auto,   AgentChatMode::Bypass};
-    for (const StringView mode : Modes) {
-        // Auto를 받지 않는 모델에는 보이지 않는다.
-        if (made && (mode != AgentChatMode::Auto || model == nullptr || model->takesAuto)) {
-            made = AddChoice(mode, modes);
-        }
-    }
-
-    if (made) {
-        made = options.TryPushBack(Move(modes));
-    }
-
+    // Auto를 받지 않는 모델에는 보이지 않는다.
+    auto made = AddAgentChatModes(mode_.View(), model == nullptr || model->takesAuto, options);
     if (!made || models_.IsEmpty()) {
         return made;
     }

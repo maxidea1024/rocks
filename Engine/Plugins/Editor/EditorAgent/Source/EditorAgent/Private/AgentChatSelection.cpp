@@ -1,5 +1,6 @@
 #include "AgentChatSelection.h"
 
+#include "AgentChatPreferences.h"
 #include "EditorAgentLog.h"
 
 #include <Config/ConfigContext.h>
@@ -14,8 +15,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr StringView SettingsBranch = "Editor";
-constexpr StringView SettingsSection = "AIAgent";
 constexpr StringView CustomAgentsField = "customAgents";
 constexpr StringView AgentSetting = "Editor.AIAgent.agent";
 
@@ -39,23 +38,6 @@ const AgentChatUserSettings* FindSettings(const config::ConfigContext* config) n
     return config == nullptr ? nullptr
                              : static_cast<const AgentChatUserSettings*>(config->FindSettings(
                                    GeneratedType<AgentChatUserSettings>::Id()));
-}
-
-// 프로젝트의 설정 파일이 customAgents를 건드렸는지다. 알 수 없으면 참이다.
-bool IsSetByProject(const config::ConfigContext& config, Allocator& allocator) noexcept {
-    Array<config::ConfigSourceRef> sources(allocator);
-    if (!config.GetSources(SettingsBranch, SettingsSection, CustomAgentsField, sources)) {
-        return true;
-    }
-
-    for (const config::ConfigSourceRef& source : sources) {
-        if (source.layer >= config::ConfigLayer::Project &&
-            source.layer < config::ConfigLayer::User) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 bool Put(Array<AgentChatAgent>& agents, Allocator& allocator, StringView name,
@@ -127,7 +109,7 @@ bool AgentChatSelection::ReadList(config::ConfigContext* config,
         return true;
     }
 
-    if (IsSetByProject(*config, allocator_)) {
+    if (IsAgentSettingSetByProject(*config, CustomAgentsField, allocator_)) {
         if (!ignoredNoted_) {
             Log::Warning(LogEditorAgent, "The custom agents are not used because the project's "
                                          "settings set them. Only your own settings can.");

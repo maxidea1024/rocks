@@ -71,8 +71,8 @@ AgentChat::AgentChat(Allocator& allocator, AgentChatLink& link, Prepare&& prepar
       claude_(allocator), acp_(allocator), dialect_(&claude_), turns_(allocator),
       entries_(allocator), requests_(allocator), asked_(allocator), waiting_(allocator),
       options_(allocator), wanted_(allocator), draft_(allocator), events_(allocator),
-      signals_(allocator), session_(allocator), title_(allocator), directory_(allocator),
-      notes_(allocator), choosing_(allocator), choosingValue_(allocator), planFrom_(allocator) {
+      signals_(allocator), session_(allocator), title_(allocator), directory_(allocator), programShown_(allocator),
+      notes_(allocator), introduction_(allocator), edits_(allocator), choosing_(allocator), choosingValue_(allocator), planFrom_(allocator) {
 }
 
 AgentChat::~AgentChat() noexcept {
@@ -103,13 +103,13 @@ bool AgentChat::Send(StringView text, Array<AgentChatAttachment>&& attachments) 
         return false;
     }
 
-    if (!IsWorking()) {
-        return Begin(said, Move(attachments));
-    }
+    return IsWorking() ? Enqueue(said, Move(attachments)) : Begin(said, Move(attachments));
+}
 
+bool AgentChat::Enqueue(StringView text, Array<AgentChatAttachment>&& attachments) noexcept {
     AgentChatWaiting waiting(allocator_);
     waiting.number = ++lastNumber_;
-    if (!Kept(waiting.text.TryAssign(said), "A message")) {
+    if (!Kept(waiting.text.TryAssign(text.TrimAscii()), "A message")) {
         return false;
     }
 
@@ -199,13 +199,17 @@ bool AgentChat::Begin(StringView text, Array<AgentChatAttachment>&& attachments)
 }
 
 bool AgentChat::WriteContext(const AgentChatEntry& said, StringBuilderBase& out) noexcept {
+    if (!introduction_.IsEmpty()) {
+        out.Append("<instructions>\n").Append(introduction_.View()).Append("\n</instructions>\n");
+    }
+
     bool any = !notes_.IsEmpty();
     for (const AgentChatAttachment& attachment : said.attachments) {
         any = any || !attachment.detail.IsEmpty();
     }
 
     if (!any) {
-        return true;
+        return static_cast<bool>(out.Status());
     }
 
     out.Append("<context>\n").Append(notes_.View());
@@ -236,6 +240,7 @@ void AgentChat::TrySay() noexcept {
                               : Result<void>::Failure(ErrorCode::OutOfMemory);
     if (Post(lines, written)) {
         notes_.Clear();
+        introduction_.Clear();
         return;
     }
 
@@ -258,6 +263,7 @@ bool AgentChat::StartProgram() noexcept {
     command.bypass = WantsBypass();
     problem_ = command.session.TryAssign(session_.View()) ? prepare_.Execute(command)
                                                           : AgentChatProblem::Failed;
+    static_cast<void>(programShown_.TryAssign(command.found.View()));
     if (problem_ != AgentChatProblem::None) {
         return false;
     }
@@ -274,6 +280,7 @@ bool AgentChat::StartProgram() noexcept {
         dialect_ = &acp_;
     }
 
+    introduction_ = Move(command.introduction);
     const auto placed = directory_.TryAssign(command.directory.View());
     if (auto started = placed ? link_.Start(command) : Result<void>::Failure(placed.Error());
         !started) {
@@ -328,6 +335,17 @@ void AgentChat::EndNow() noexcept {
     EndTurn(AgentChatTurnState::Stopped);
 }
 
+void AgentChat::ForgetSession() noexcept {
+    EndNow();
+    session_.Clear();
+    options_.Clear();
+    wanted_.Clear();
+    optionsRevision_ = 0;
+    contextUsed_ = 0;
+    contextSize_ = 0;
+    ++revision_;
+}
+
 void AgentChat::DropRequests() noexcept {
     requests_.Clear();
     // 답을 받은 쪽이 다시 물을 수 있으므로 먼저 비운다.
@@ -372,9 +390,61 @@ void AgentChat::EndTurn(AgentChatTurnState state) noexcept {
     }
 
     DropRequests();
+    AddChanges();
     Record();
     if (journal_ != nullptr) {
         journal_->OnTurn(*this, turn);
+    }
+}
+
+void AgentChat::AddLevelEdit(AgentLevelEditRecord&& edit) noexcept {
+    if (edit.transaction == 0 || !IsWorking()) {
+        return;
+    }
+
+    static_cast<void>(Kept(edits_.TryPushBack(Move(edit)), "A level change"));
+    ++revision_;
+}
+
+void AgentChat::AddChanges() noexcept {
+    const uint64 turn = turns_.Last().number;
+    Array<AgentChatFileChange> files(allocator_);
+    for (const AgentChatEntry& entry : entries_) {
+        if (entry.turn != turn || !entry.tool || entry.tool->state != AgentChatToolState::Done) {
+            continue;
+        }
+
+        for (const AgentChatFileChange& file : entry.tool->files) {
+            auto copy = file.TryClone(allocator_);
+            static_cast<void>(Kept(copy ? files.TryPushBack(Move(copy.Value()))
+                                        : Result<void>::Failure(copy.Error()),
+                                   "A file change"));
+        }
+    }
+
+    Array<AgentLevelEditRecord> edits = Move(edits_);
+    edits_ = Array<AgentLevelEditRecord>(allocator_);
+    if (edits.IsEmpty() && files.IsEmpty()) {
+        return;
+    }
+
+    if (AgentChatEntry* added = Add(AgentChatEntryKind::Changes, {}); added != nullptr) {
+        added->edits = Move(edits);
+        added->files = Move(files);
+    }
+}
+
+void AgentChat::SetReverted(uint64 entry, bool reverted) noexcept {
+    AgentChatEntry* found = FindEntry(entry);
+    if (found == nullptr || found->reverted == reverted) {
+        return;
+    }
+
+    found->reverted = reverted;
+    ++found->revision;
+    ++revision_;
+    if (journal_ != nullptr) {
+        journal_->OnEntry(*this, *found);
     }
 }
 
@@ -698,6 +768,30 @@ void AgentChat::SetOptions(Array<AgentChatOption>&& options) noexcept {
     }
 
     ++revision_;
+}
+
+Result<void> AgentChat::CopyPicks(Array<AgentChatPick>& out) const noexcept {
+    for (const Wanted& wanted : wanted_) {
+        if (wanted.value.View() == AgentChatMode::Bypass) {
+            continue;
+        }
+
+        AgentChatPick pick(allocator_);
+        Result<void> copied = pick.option.TryAssign(wanted.option.View());
+        if (copied) {
+            copied = pick.value.TryAssign(wanted.value.View());
+        }
+
+        if (copied) {
+            copied = out.TryPushBack(Move(pick));
+        }
+
+        if (!copied) {
+            return copied;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void AgentChat::SetAsksLevel(bool asks) noexcept {

@@ -39,6 +39,13 @@ public:
     void WriteInstructions(uint64 connection, StringBuilderBase& out) noexcept override;
     AgentCallStatus Call(const AgentCall& call, StringBuilderBase& out) noexcept override;
 
+    // name의 도구다. 없으면 nullptr이다.
+    static const AgentTool* FindTool(StringView name) noexcept;
+    // 사용자가 끌거나 고치는 중이라 지금은 레벨을 고칠 수 없는지다. 곧 끝난다.
+    bool IsUserEditing() const noexcept;
+    // 레벨을 고치는 부름이 하려는 일을 사용자에게 보일 글로 쓴다. title은 undo에 남을 이름이다.
+    void Describe(const AgentCall& call, String& title, StringBuilderBase& lines) noexcept;
+
     // 마지막 Call이 레벨에 한 일이다. 바꾸지 않았으면 transaction이 0이다. 가져가도 된다.
     AgentLevelEditRecord& LastEdit() noexcept {
         return lastEdit_;

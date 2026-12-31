@@ -1,5 +1,7 @@
 #include "EditorAgentService.h"
 
+#include "AgentChatProcess.h"
+#include "AssistantPanel.h"
 #include "EditorAgentLog.h"
 
 #include <Core/CompanionProgram.h>
@@ -12,6 +14,8 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <ModuleLoader/HostServices.h>
+#include <Platform/File.h>
+#include <Platform/Path.h>
 #include <Platform/Process.h>
 #include <PlatformWindow/Clipboard.h>
 #include <PlatformWindow/Window.h>
@@ -31,16 +35,23 @@ constexpr StringView BridgeProgram = "RocksAgent";
 constexpr usize MaxProgramPathBytes = 1024;
 constexpr usize MaxDirectoryBytes = 4096;
 constexpr StringView PluginName = "EditorAgent";
+// 사용자 데이터 폴더 아래 대화를 두는 곳이다.
+constexpr StringView ChatFolder = "/RocksStrata/Assistant";
 
 } // namespace
 
 EditorAgentService::EditorAgentService(Allocator& allocator, ShellExtensions& extensions,
                                        const HostServices& services) noexcept
-    : allocator_(allocator), extensions_(extensions), services_(services), tools_(allocator),
-      protocol_(allocator, tools_), server_(allocator, &platform::WakeMessageWait),
-      agents_(allocator), chatProgram_(allocator, &platform::WakeMessageWait),
-      chat_(allocator, chatProgram_,
-            AgentChat::Prepare::CreateRaw(this, &EditorAgentService::PrepareChat)) {
+    : allocator_(allocator), extensions_(extensions), services_(services),
+      preferences_(allocator), agents_(allocator),
+      disk_(allocator, platform::PhysicalFileSystem()), store_(allocator, disk_),
+      library_(allocator, store_,
+               {.makeLink = AgentChatSessionHooks::MakeLink::CreateRaw(
+                    this, &EditorAgentService::MakeLink),
+                .prepare = AgentChatSessionHooks::Prepare::CreateRaw(
+                    this, &EditorAgentService::PrepareChat)}),
+      tools_(allocator), host_(allocator, tools_, library_), protocol_(allocator, host_),
+      server_(allocator, &platform::WakeMessageWait), project_(allocator) {
     auto log = RingLogSink::Create(allocator, KeptLogEntries);
     LogSystem* const logs = LogSystem::Installed();
     // 로그를 듣지 못해도 나머지 도구는 쓴다.
@@ -108,128 +119,231 @@ void EditorAgentService::Update() noexcept {
         Start();
     }
 
-    AnswerAgents();
-    if (agents_.Update(services->settings)) {
-        // 다른 에이전트는 앞 대화를 모른다.
-        chat_.Clear();
+    preferences_.Update(services->settings);
+    static_cast<void>(agents_.Update(services->settings));
+    FollowProject();
+    if (agentsRevision_ != agents_.Revision()) {
+        agentsRevision_ = agents_.Revision();
+        library_.SetAgents(agents_.Agents());
+        library_.SetAgent(agents_.Chosen());
     }
 
-    chat_.Update();
-    if (const SharedPtr<AgentChatPanel> panel = panel_.Lock(); panel) {
-        panel->Refresh();
-    }
-}
-
-bool EditorAgentService::NeedsFrames() const noexcept {
-    if (server_.HasEvents() || chatProgram_.HasEvents()) {
-        return true;
-    }
-
-    const SharedPtr<AgentChatPanel> panel = panel_.Lock();
-    return panel && panel->NeedsRefresh();
-}
-
-void EditorAgentService::AnswerAgents() noexcept {
-    const PanelServices* services = extensions_.Services();
-    if (!server_.HasEvents()) {
-        return;
-    }
-
+    library_.SetDefaultMode(preferences_.DefaultMode());
     tools_.SetEditor({.levels = services->levels,
                       .assets = services->assets,
                       .types = services->types,
                       .tryout = services->tryout,
                       .log = log_.Get()});
+    AnswerAgents();
+    library_.Update();
+    host_.Update();
+    SendFinished();
+    if (ErrorCode error = ErrorCode::None; disk_.TakeFailure(error) && !diskNoted_) {
+        diskNoted_ = true;
+        Log::Error(LogEditorAgent,
+                   "The chats could not be saved ({Error}). They are kept until the editor closes.",
+                   ErrorCodeName(error));
+    }
+
+    if (const SharedPtr<AssistantPanel> panel = panel_.Lock(); panel) {
+        panel->Refresh();
+    }
+}
+
+bool EditorAgentService::NeedsFrames() const noexcept {
+    if (server_.HasEvents() || library_.NeedsUpdate() ||
+        (host_.NeedsUpdate() && !tools_.IsUserEditing())) {
+        return true;
+    }
+
+    const SharedPtr<AssistantPanel> panel = panel_.Lock();
+    return panel && panel->NeedsRefresh();
+}
+
+Result<void> EditorAgentService::ProjectDirectory(String& out) const noexcept {
+    const PanelServices* services = extensions_.Services();
+    if (services != nullptr && services->assets != nullptr && !services->assets->IsEngineOnly()) {
+        return out.TryAssign(services->assets->Layout().Root());
+    }
+
+    char engine[MaxDirectoryBytes];
+    const auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
+    return found ? out.TryAssign(StringView(engine, found.Value()))
+                 : Result<void>::Failure(found.Error());
+}
+
+void EditorAgentService::FollowProject() noexcept {
+    String project(allocator_);
+    if (!ProjectDirectory(project) || project.IsEmpty() || project.View() == project_.View()) {
+        return;
+    }
+
+    char data[MaxDirectoryBytes];
+    usize bytes = 0;
+    StringBuilder<512> root(allocator_);
+    if (const auto status = platform::GetStandardDirectory(platform::StandardDirectory::UserData,
+                                                           data, sizeof(data), bytes);
+        status) {
+        root.Append(StringView(data, bytes)).Append(ChatFolder);
+        if (auto opened = store_.Open(root.View(), project.View()); !opened) {
+            Log::Error(LogEditorAgent, "The chat folder could not be opened ({Error})",
+                       ErrorCodeName(opened.Error()));
+        }
+    } else {
+        Log::Warning(LogEditorAgent, "There is no user data folder; chats are not saved");
+    }
+
+    project_ = Move(project);
+    library_.Load();
+    // 목록을 읽은 뒤 에이전트를 다시 견준다.
+    agentsRevision_ = 0;
+}
+
+void EditorAgentService::SendAnswer(uint64 connection, StringView answer) noexcept {
+    if (auto sent = server_.Send(connection, answer); !sent) {
+        Log::Warning(LogEditorAgent, "The answer to agent {Agent} could not be sent ({Error})",
+                     connection, ErrorCodeName(sent.Error()));
+    }
+}
+
+void EditorAgentService::AnswerAgents() noexcept {
     AgentEvent event(allocator_);
     for (usize taken = 0; taken < MaxMessagesPerFrame && server_.TryTake(event); ++taken) {
         if (event.kind == AgentEventKind::Disconnected) {
-            tools_.Forget(event.connection);
+            protocol_.Forget(event.connection);
+            host_.Forget(event.connection);
             continue;
         }
 
         StringBuilder<4096> answer(allocator_);
-        if (!protocol_.Handle(event.connection, event.message.View(), answer)) {
-            continue;
-        }
-
-        if (auto sent = server_.Send(event.connection, answer.View()); !sent) {
-            Log::Warning(LogEditorAgent, "The answer to agent {Agent} could not be sent ({Error})",
-                         event.connection, ErrorCodeName(sent.Error()));
+        const AgentProtocol::Outcome outcome =
+            protocol_.Handle(event.connection, event.message.View(), answer);
+        // 대화의 연결은 첫 줄에서 제 대화를 말하므로 그 뒤에 센다.
+        if (outcome == AgentProtocol::Outcome::Refused || !host_.Admit(event.connection)) {
+            Log::Warning(LogEditorAgent, "Agent {Agent} was turned away", event.connection);
+            server_.Disconnect(event.connection);
+        } else if (outcome == AgentProtocol::Outcome::Answered) {
+            SendAnswer(event.connection, answer.View());
         }
     }
 }
 
-AgentChatProblem EditorAgentService::PrepareChat(StringView session,
-                                                 AgentChatCommand& command) noexcept {
-    if (IsTurnedOffByProject()) {
-        return AgentChatProblem::TurnedOff;
+void EditorAgentService::SendFinished() noexcept {
+    for (const AgentFinishedCall& call : host_.Finished()) {
+        uint64 connection = 0;
+        StringBuilder<4096> answer(allocator_);
+        if (protocol_.Finish(call, connection, answer)) {
+            SendAnswer(connection, answer.View());
+        }
     }
 
-    const PanelServices* services = extensions_.Services();
-    if (services == nullptr || !server_.IsOpen()) {
-        return AgentChatProblem::NotListening;
-    }
+    host_.ClearFinished();
+}
 
+Result<UniquePtr<AgentChatLink>> EditorAgentService::MakeLink() noexcept {
+    auto made = UniquePtr<AgentChatProcess>::TryMake(allocator_, allocator_,
+                                                     &platform::WakeMessageWait);
+    return made ? Result<UniquePtr<AgentChatLink>>::Success(Move(made.Value()))
+                : Result<UniquePtr<AgentChatLink>>::Failure(made.Error());
+}
+
+AgentChatProblem EditorAgentService::BuildCommand(const AgentChatRecord& record,
+                                                  AgentChatCommand& command) noexcept {
     char bridge[MaxProgramPathBytes];
     if (!FindCompanionProgram(BridgeProgram, bridge, sizeof(bridge))) {
         return AgentChatProblem::BridgeMissing;
     }
 
-    // 프로젝트를 열지 않았으면 엔진 폴더에서 돈다.
-    char engine[MaxDirectoryBytes];
-    StringView directory;
-    if (services->assets != nullptr && !services->assets->IsEngineOnly()) {
-        directory = services->assets->Layout().Root();
-    } else if (const auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine))); found) {
-        directory = StringView(engine, found.Value());
+    String directory(allocator_);
+    AgentChatProgramPlaces places(allocator_);
+    Result<void> built = ProjectDirectory(directory);
+    if (built) {
+        built = places.ReadFromSystem();
     }
 
-    const StringView commandLine = agents_.Chosen().command.View();
-    char claude[MaxProgramPathBytes] = {};
-    const bool known = commandLine.IsEmpty() && FindAgentChatProgram(claude, sizeof(claude));
-    const auto built = BuildAgentChatCommand({.commandLine = commandLine,
-                                              .claude = known ? StringView(claude) : StringView(),
-                                              .bridge = StringView(bridge),
-                                              .directory = directory,
-                                              .editorProcess = platform::CurrentProcessId(),
-                                              .session = session},
-                                             command);
+    if (built) {
+        built = BuildAgentChatCommand({.commandLine = record.command.View(),
+                                       .bridge = StringView(bridge),
+                                       .directory = directory.View(),
+                                       .instructions = preferences_.ExtraInstructions(),
+                                       .editorProcess = platform::CurrentProcessId(),
+                                       .levelOnly = preferences_.LevelToolsOnly()},
+                                      places, command);
+    }
+
+    if (!built && built.Error() == ErrorCode::NotFound) {
+        return AgentChatProblem::NotInstalled;
+    }
+
     if (!built) {
         Log::Error(LogEditorAgent, "The command of the agent {Agent} could not be made ({Error})",
-                   agents_.Chosen().name.View(), ErrorCodeName(built.Error()));
+                   record.agent.View(), ErrorCodeName(built.Error()));
         return AgentChatProblem::Failed;
     }
 
     return AgentChatProblem::None;
 }
 
+AgentChatProblem EditorAgentService::PrepareChat(const AgentChatRecord& record,
+                                                 AgentChatCommand& command) noexcept {
+    if (IsTurnedOffByProject()) {
+        return AgentChatProblem::TurnedOff;
+    }
+
+    if (extensions_.Services() == nullptr || !server_.IsOpen()) {
+        return AgentChatProblem::NotListening;
+    }
+
+    const AgentChatProblem problem = BuildCommand(record, command);
+    return problem == AgentChatProblem::None &&
+                   !preferences_.Allows(command, record.command.View())
+               ? AgentChatProblem::NotAllowed
+               : problem;
+}
+
+void EditorAgentService::AllowProgram() noexcept {
+    const AgentChatSession* chat = library_.Current();
+    AgentChatCommand command(allocator_);
+    // 토큰은 띄울 때 새로 만든다. 여기서는 어떤 프로그램인지만 본다.
+    if (chat != nullptr && command.token.TryAssign("0") &&
+        BuildCommand(chat->Record(), command) == AgentChatProblem::None) {
+        preferences_.Allow(command, chat->Record().command.View());
+    }
+}
+
 Result<SharedPtr<ui::Element>> EditorAgentService::MakePanel(const PanelContext& context) noexcept {
     using Made = Result<SharedPtr<ui::Element>>;
     if (!context.shaper) {
-        Log::Error(LogEditorAgent, "The AI Agent panel needs the shell text shaper");
+        Log::Error(LogEditorAgent, "The Assistant window needs the shell text shaper");
         return Made::Failure(ErrorCode::NotReady);
     }
 
-    const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
-                                .writeClipboardText = &platform::WriteClipboardText};
-    auto panel = SharedPtr<AgentChatPanel>::TryMake(context.allocator, context.allocator,
-                                                    context.shaper, platform, chat_, agents_);
+    auto panel = SharedPtr<AssistantPanel>::TryMake(
+        context.allocator, context,
+        AssistantPanel::Args{.service = *this,
+                             .library = library_,
+                             .agents = agents_,
+                             .preferences = preferences_,
+                             .tools = tools_,
+                             .platform = {.readClipboardText = &platform::ReadClipboardText,
+                                          .writeClipboardText = &platform::WriteClipboardText}});
     if (!panel) {
         return Made::Failure(panel.Error());
     }
 
     if (auto ready = panel.Value()->Initialize(); !ready) {
-        Log::Error(LogEditorAgent, "The AI Agent panel could not be built ({Error})",
+        Log::Error(LogEditorAgent, "The Assistant window could not be built ({Error})",
                    ErrorCodeName(ready.Error()));
         return Made::Failure(ready.Error());
     }
 
-    panel_ = WeakPtr<AgentChatPanel>(panel.Value());
+    panel_ = WeakPtr<AssistantPanel>(panel.Value());
     return Made::Success(panel.Value());
 }
 
 void EditorAgentService::Detach() noexcept {
-    chat_.EndNow();
+    library_.EndAll();
+    host_.ClearFinished();
     server_.Close();
     tools_.SetEditor({});
     started_ = false;

@@ -4,6 +4,7 @@
 #include "AgentChatPlanStep.h"
 #include "AgentChatSignal.h"
 #include "AgentChatTool.h"
+#include "AgentLevelChange.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -19,7 +20,8 @@ enum class AgentChatEntryKind : uint8 {
     Thought,
     Tool,
     Plan,
-    Notice // 문제를 알린다. fault가 있다
+    Changes, // 차례가 레벨과 파일에 한 일이다. 차례의 끝에 온다
+    Notice   // 문제를 알린다. fault가 있다
 };
 
 // 접은 것과 펼친 것이다. Auto는 화면이 정한다(일하는 동안 펼친다).
@@ -32,7 +34,8 @@ enum class AgentChatFold : uint8 {
 // 대화에 보이는 한 덩어리다.
 struct AgentChatEntry {
     explicit AgentChatEntry(Allocator& allocator) noexcept
-        : text(allocator), attachments(allocator), steps(allocator) {
+        : text(allocator), attachments(allocator), steps(allocator), edits(allocator),
+          files(allocator) {
     }
 
     // 대화 안에서 커지기만 하는 번호다. 다시 쓰지 않는다.
@@ -51,6 +54,10 @@ struct AgentChatEntry {
     Array<AgentChatAttachment> attachments; // User
     Array<AgentChatPlanStep> steps;         // Plan
     UniquePtr<AgentChatTool> tool;          // Tool
+    Array<AgentLevelEditRecord> edits;      // Changes
+    Array<AgentChatFileChange> files;       // Changes
+    // Changes를 되돌렸다.
+    bool reverted = false;
     // Thought가 시작하고 끝난 때다(ms).
     uint64 started = 0;
     uint64 ended = 0;
