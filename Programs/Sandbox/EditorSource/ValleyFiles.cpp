@@ -1,5 +1,6 @@
 #include "ValleyFiles.h"
 
+#include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
@@ -22,6 +23,8 @@ constexpr LogCategory LogValleyFiles{"Sandbox.Valley"};
 
 constexpr uint64 MaxFileBytes = 256ull * 1024 * 1024;
 constexpr uint32 FileVersion = 1;
+// valley.roads만 점에 옆 비탈의 폭이 더 있다.
+constexpr uint32 RoadsVersion = 2;
 constexpr uint32 PlantsVersion = 2;
 constexpr char LandMagic[4] = {'R', 'K', 'V', 'L'};
 constexpr char GroundMagic[4] = {'R', 'K', 'V', 'G'};
@@ -58,9 +61,11 @@ struct RoadPointRecord {
     float z;
     float yaw;
     float pitch;
+    float left;
+    float right;
 };
 
-static_assert(sizeof(RoadPointRecord) == 20);
+static_assert(sizeof(RoadPointRecord) == 28);
 
 // 길의 구간 하나의 기록이다: 두 조절점, 종류(ValleyRoadKind), 길의 번호.
 struct RoadSegmentRecord {
@@ -238,7 +243,7 @@ Result<void> ReadValleyRoads(Allocator& allocator, StringView path, double exten
     uint32 roads = 0;
     uint32 points = 0;
     uint32 segments = 0;
-    if (!HasHeader(reader, RoadsMagic) || !reader.Read(roads) || roads > MaxRoads ||
+    if (!HasHeader(reader, RoadsMagic, RoadsVersion) || !reader.Read(roads) || roads > MaxRoads ||
         !reader.Read(points) || points > MaxRoadParts || !reader.Read(segments) ||
         segments > MaxRoadParts) {
         return Fail(path, "it is not a valley roads file", ErrorCode::CorruptData);
@@ -271,6 +276,15 @@ Result<void> ReadValleyRoads(Allocator& allocator, StringView path, double exten
         if (!point.location.IsFinite() || !point.rotation.IsFinite()) {
             return Fail(path, "a point has a broken place", ErrorCode::CorruptData);
         }
+
+        for (const float side : {record.left, record.right}) {
+            if (!(side > 0.0f && side * CentimetersPerMeter <= ValleyRoadPoint::WidestSide)) {
+                return Fail(path, "a point has a broken slope beside it", ErrorCode::CorruptData);
+            }
+        }
+
+        point.leftSide = static_cast<float>(record.left * CentimetersPerMeter);
+        point.rightSide = static_cast<float>(record.right * CentimetersPerMeter);
 
         if (auto added = out.points.TryPushBack(point); !added) {
             return added;

@@ -50,8 +50,14 @@ enum class ValleyRoadKind : rocks::uint32 {
 
 // 길의 조절점이다. 자리는 월드 cm이고 땅의 가운데가 원점이다.
 struct ValleyRoadPoint {
+    // 옆 비탈의 가장 넓은 폭(cm)이다.
+    static constexpr float WidestSide = 2400.0f;
+
     rocks::Vec3d location;
     rocks::Rotator<double> rotation;
+    // 평평한 자리에서 원래 땅까지 이어지는 옆 비탈의 폭(cm)이다. 가파른 산허리일수록 넓다.
+    float leftSide = 0.0f;
+    float rightSide = 0.0f;
 };
 
 // 두 조절점을 잇는 구간이다.

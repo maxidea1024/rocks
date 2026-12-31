@@ -35,10 +35,9 @@ constexpr LogCategory LogValleyRoads{"Sandbox.Valley"};
 
 constexpr double CentimetersPerMeter = 100.0;
 
-// 길의 단면이다(cm, valley_roads.py의 SHELF, SIDE, TRACK, VERGE와 같다). 평평한 자리는 땅의 칸(4 m)
+// 길의 단면이다(cm, valley_roads.py의 SHELF, TRACK, VERGE와 같다). 평평한 자리는 땅의 칸(4 m)
 // 하나를 넘게 넓어 길 위의 삼각형이 모두 평평하고, 칠은 그 가운데의 자갈만 덮는다.
 constexpr float ShelfHalfWidth = 900.0f;
-constexpr float SideFalloff = 900.0f;
 constexpr float TrackHalfWidth = 260.0f;
 constexpr float TrackFalloff = 450.0f;
 constexpr float EndFalloff = 2000.0f;
@@ -92,15 +91,18 @@ Result<void> AddRoads(TerrainSplineEdit& edit, const ValleyRoads& roads, const N
 
     TerrainSplinePointValues values;
     values.width = ShelfHalfWidth;
-    values.sideFalloff = SideFalloff;
+    // 배율이 0–1이라 가장 넓은 폭을 기준으로 두고 점마다 좌우의 배율로 줄인다.
+    values.sideFalloff = ValleyRoadPoint::WidestSide;
     values.layerWidthRatio = TrackHalfWidth / ShelfHalfWidth;
-    values.leftSideLayerFalloffFactor = TrackFalloff / SideFalloff;
-    values.rightSideLayerFalloffFactor = TrackFalloff / SideFalloff;
+    values.leftSideLayerFalloffFactor = TrackFalloff / ValleyRoadPoint::WidestSide;
+    values.rightSideLayerFalloffFactor = TrackFalloff / ValleyRoadPoint::WidestSide;
     values.endFalloff = EndFalloff;
     for (const ValleyRoadPoint& point : roads.points) {
         // 지형은 돌지 않으므로 회전은 그대로다.
         values.location = toLocal.Value().TransformPoint(point.location);
         values.rotation = point.rotation;
+        values.leftSideFalloffFactor = point.leftSide / ValleyRoadPoint::WidestSide;
+        values.rightSideFalloffFactor = point.rightSide / ValleyRoadPoint::WidestSide;
         if (auto added = edit.AddPoint(values); !added) {
             return Fail("add a control point", added.Error());
         }

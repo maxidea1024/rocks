@@ -25,11 +25,12 @@ from valley_preview import at
 OUT = pathlib.Path(__file__).resolve().parent.parent / "Export" / "Valley"
 WATER = 14.0
 STEPS = np.array([(3, 0), (3, 1), (2, 2), (1, 3), (0, 3), (-1, 3), (-2, 2), (-3, 1), (-3, 0), (-3, -1), (-2, -2), (-1, -3), (0, -3), (1, -3), (2, -2), (3, -1)])
-SHELF, SIDE, TRACK, VERGE = 9.0, 9.0, 2.6, 4.5     # metres: half the level shelf, the slope beside it, half the gravel, its soft edge
+SHELF, SIDE, TRACK, VERGE = 9.0, 9.0, 2.6, 4.5     # metres: half the level shelf, the least slope beside it, half the gravel, its soft edge
+WIDEST = 24.0                                      # metres: the widest slope beside the shelf (ValleyRoadSplines.cpp SideFalloff)
 APART, STRIP, LOOSE, BEND = 30.0, 7.0, 20.0, 14.0  # metres: roads closer than this share a height, strips closer than this overlap, an open end sinks back over this, the tightest bend
 SHAPE, ROAD, FENCE = 0, 1, 2                       # what a segment makes: ground only, ground and the strip, a fence only
 NEAR_EYE = 350.0                                   # metres: the strip is drawn no farther than this (M_ValleyTrack)
-MAGIC, VERSION = b"RKVR", 1
+MAGIC, VERSION = b"RKVR", 2
 
 
 @njit(cache=True)
@@ -147,11 +148,31 @@ def shaped(height, weights, cell, roads):
     """A rough copy of what the engine makes of the land: near enough for choosing the ways and the flight."""
     height, weights = height.copy(), np.dstack((weights, np.zeros_like(height)))
     for name in ORDER:
-        way = roads[name].curve; low, high = ((way[:, :2].min(0) - 30) / cell).astype(int), ((way[:, :2].max(0) + 30) / cell).astype(int)
-        j, i = np.mgrid[low[1]:high[1], low[0]:high[0]]; far, near = cKDTree(way[:, :2]).query(np.stack((i.ravel(), j.ravel()), 1) * cell, distance_upper_bound=30); hit = np.isfinite(far); i, j, far, z = i.ravel()[hit], j.ravel()[hit], far[hit], way[near[hit], 2]
-        soft = lambda v: .5 - .5 * np.cos(np.pi * np.clip(v, 0, 1)); a = soft(1 - (far - SHELF) / SIDE); height[j, i] = height[j, i] * (1 - a) + z * a
+        way = roads[name].curve; reach = SHELF + WIDEST + 1; low, high = ((way[:, :2].min(0) - reach) / cell).astype(int), ((way[:, :2].max(0) + reach) / cell).astype(int)
+        j, i = np.mgrid[low[1]:high[1], low[0]:high[0]]; far, near = cKDTree(way[:, :2]).query(np.stack((i.ravel(), j.ravel()), 1) * cell, distance_upper_bound=reach); hit = np.isfinite(far); i, j, far, near = i.ravel()[hit], j.ravel()[hit], far[hit], near[hit]; z = way[near, 2]
+        ahead = np.gradient(way[:, :2], axis=0)[near]; off = np.stack((i, j), 1) * cell - way[near, :2]; right = ahead[:, 0] * off[:, 1] - ahead[:, 1] * off[:, 0] > 0; side = np.where(right, *roads[name].slopes[near].T[::-1])
+        soft = lambda v: .5 - .5 * np.cos(np.pi * np.clip(v, 0, 1)); a = soft(1 - (far - SHELF) / side); height[j, i] = height[j, i] * (1 - a) + z * a
         b = soft(1 - (far - TRACK) / VERGE); weights[j, i] *= (1 - b)[:, None]; weights[j, i, 3] += b
     return height, weights
+
+
+def widen(r, roads):
+    """How wide the slope beside the shelf is, at each control point, to the left and to the right. A steep hillside needs a wide one:
+    over 9 m it would fall within two cells of the ground and the edge of the road would be a 4 m staircase."""
+    tries = np.arange(SIDE, WIDEST + .1, 3)
+    for road in roads.values():
+        line = road.line; step = np.hypot(*(line[1, :2] - line[0, :2])); d = np.gradient(line[:, :2], axis=0); d /= np.hypot(*d.T)[:, None]; wish, room = np.zeros((len(line), 2)), np.zeros((len(line), 2)); every = np.arange(len(line))
+        others = np.concatenate([v.line[:, :2] for v in roads.values() if v is not road]); mine = cKDTree(np.concatenate((line[:, :2], others)))
+        for k, sign in enumerate((-1, 1)):                  # y points to the right of x, as in the world
+            out = sign * np.stack((-d[:, 1], d[:, 0]), 1); steep = np.stack([np.abs(r.pick(r.height, line[:, :2] + out * (SHELF + v)) - line[:, 2]) / v for v in tries], 1)
+            pick = np.where((steep <= 1).any(1), (steep <= 1).argmax(1), steep.argmin(1)); wish[:, k] = tries[pick]; room[:, k] = np.minimum(r.pick(r.shore, line[:, :2]) - SHELF - 2, WIDEST)
+            for i, near in enumerate(mine.query_ball_point(line[:, :2], 2 * SHELF + WIDEST)):
+                near = np.array(near); far = mine.data[near] - line[i, :2]; beside = far @ out[i]; facing = (beside > np.abs(far @ d[i])) & ((near >= len(line)) | (np.abs(near - i) * step > 30))
+                if facing.any():
+                    room[i, k] = min(room[i, k], np.hypot(*far[facing].T).min() - 2 * SHELF)
+        at_line = road.along / road.along[-1] * (len(line) - 1); middle = np.concatenate(([0], (at_line[1:] + at_line[:-1]) / 2, [len(line)])); stretch = [(every >= a - 1) & (every <= b + 1) for a, b in zip(middle[:-1], middle[1:])]
+        road.sides = np.array([np.maximum(np.minimum(wish[v].max(0), room[v].min(0)), SIDE) for v in stretch]); n = len(road.points) - 1; t = np.linspace(0, 1, len(road.curve) // n)[:, None]
+        road.slopes = np.concatenate([road.sides[i] * (1 - t) + road.sides[i + 1] * t for i in range(n)]); print(f"{road.name:6s} slopes beside the road: left {road.sides[:, 0].mean():.0f} m, right {road.sides[:, 1].mean():.0f} m, wider than {SIDE:.0f} m at {(road.sides > SIDE + .5).any(1).sum()} of {n + 1} points")
 
 
 ORDER = ("Pass", "South", "North", "Lake")              # branches first: the engine blends later segments over earlier ones
@@ -193,7 +214,7 @@ def build():
     at_south, south = fork(r, lake[0], (4900, 4560), [(4940, 5700), (3560, 6330)], .11, 20)
     roads = {"North": Road(r, "North", north, (at_pass,)), "Lake": Road(r, "Lake", lake, (at_south,))}
     roads["Pass"] = Road(r, "Pass", r.line(np.concatenate((low, up[1:], over[1:])), 2.0, .15, north[0]), main=roads["North"])
-    roads["South"] = Road(r, "South", r.line(south, 2.0, .13, lake[0]), main=roads["Lake"])
+    roads["South"] = Road(r, "South", r.line(south, 2.0, .13, lake[0]), main=roads["Lake"]); widen(r, roads)
     return r, roads
 
 
@@ -207,14 +228,14 @@ def seen(roads):
 
 
 def write(path, roads):
-    """valley.roads, little-endian: header, points (x y z in metres, yaw and pitch in degrees), segments (start, end, kind, road)."""
+    """valley.roads, little-endian: header, points (x y z in metres, yaw and pitch in degrees, the slopes to the left and right in metres), segments (start, end, kind, road)."""
     first = {}; points = []; segments = []
     for name in ("North", "Lake", "Pass", "South"):
         road = roads[name]; mine = np.arange(len(road.points)) + len(points)
         if road.main is not None:                           # the shared point is written once, by the main road
-            mine -= 1; mine[0] = first[road.main.name] + np.argmin(np.hypot(*(road.main.points[:, :2] - road.points[0, :2]).T)); points += list(road.points[1:])
+            mine -= 1; mine[0] = first[road.main.name] + np.argmin(np.hypot(*(road.main.points[:, :2] - road.points[0, :2]).T)); points += list(np.column_stack((road.points, road.sides))[1:])
         else:
-            points += list(road.points)
+            points += list(np.column_stack((road.points, road.sides)))
         first[name] = mine[0]; road.numbers = mine
     for k, name in enumerate(ORDER):
         road = roads[name]; segments += [(road.numbers[i], road.numbers[i + 1], kind, k) for i, kind in enumerate(road.kinds)]
