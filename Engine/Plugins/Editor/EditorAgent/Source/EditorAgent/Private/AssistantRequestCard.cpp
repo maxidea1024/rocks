@@ -1,6 +1,7 @@
 #include "AssistantRequestCard.h"
 
 #include "AssistantAnswer.h"
+#include "AssistantLinkDecorator.h"
 #include "AssistantDiffView.h"
 #include "AssistantStyle.h"
 #include "AssistantText.h"
@@ -68,10 +69,9 @@ AssistantRequestCard::~AssistantRequestCard() noexcept = default;
 Result<void> AssistantRequestCard::Build() noexcept {
     AssistantParts& parts = view_.parts;
     // 답을 기다리는 것은 대화의 다른 카드와 달라 보여야 한다.
-    parts.Check(SetStyleBrush(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel,
-                                                         AssistantStyle::CardRadius,
-                                                         ui::ThemeSlot::Warning,
-                                                         AssistantStyle::Outline)));
+    parts.Check(
+        SetStyleBrush(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Panel, AssistantStyle::CardRadius,
+                                                 ui::ThemeSlot::Warning, AssistantStyle::Outline)));
     parts.Check(SetPadding(CardPadding));
     return parts.Take();
 }
@@ -105,10 +105,10 @@ Result<void> AssistantRequestCard::Refresh(const AgentChat& chat) noexcept {
                          AssistantStyle::IconSize, AssistantStyle::Slot(ui::ThemeSlot::Warning)),
               {.alignment = ui::StackAlignment::Start});
     const Text title = AssistantText::RequestTitle(*request, view_.agent);
-    parts.Add(head,
-              parts.Paragraph(title, AssistantStyle::Strong(),
-                              ui::ColorRef{ui::ColorSource::Foreground}),
-              ui::Fill(1));
+    parts.Add(
+        head,
+        parts.Paragraph(title, AssistantStyle::Strong(), ui::ColorRef{ui::ColorSource::Foreground}),
+        ui::Fill(1));
     parts.Add(column, head);
     AddDetail(*request, column);
     AddQuestions(*request, column);
@@ -156,7 +156,7 @@ void AssistantRequestCard::AddDetail(const AgentChatRequest& request,
     }
 
     if (request.kind == AgentChatRequestKind::Plan) {
-        auto plan = MakeAssistantMarkdown(view_);
+        auto plan = MakeAssistantMarkdown(view_, parts.Make<AssistantLinkDecorator>(view_));
         if (plan) {
             parts.Check(plan->SetMarkdown(Text::FromValue(detail_.View())));
         }
@@ -194,18 +194,18 @@ void AssistantRequestCard::AddQuestions(const AgentChatRequest& request,
         for (usize at = 0; at < asked.choices.Size(); ++at) {
             const AgentChatQuestion::Choice& choice = asked.choices[at];
             auto lines = parts.Column(ChoiceGap);
-            parts.Add(lines, parts.Paragraph(Text::FromValue(choice.name.View()),
-                                             AssistantStyle::Strong(),
-                                             ui::ColorRef{ui::ColorSource::Foreground}));
+            parts.Add(lines,
+                      parts.Paragraph(Text::FromValue(choice.name.View()), AssistantStyle::Strong(),
+                                      ui::ColorRef{ui::ColorSource::Foreground}));
             if (!choice.note.IsEmpty()) {
                 parts.Add(lines, parts.Paragraph(Text::FromValue(choice.note.View()),
                                                  AssistantStyle::Small(), AssistantStyle::Dim()));
             }
 
-            auto button = parts.ButtonOf(lines, ChoiceStyle(false),
-                                         Delegate<void()>::CreateLambda([this, index, at]() noexcept {
-                                             PickChoice(index, at);
-                                         }));
+            auto button =
+                parts.ButtonOf(lines, ChoiceStyle(false),
+                               Delegate<void()>::CreateLambda(
+                                   [this, index, at]() noexcept { PickChoice(index, at); }));
             if (!button) {
                 return;
             }
@@ -289,9 +289,9 @@ void AssistantRequestCard::AddAnswers(const AgentChatRequest& request,
         // 명령에는 강조한 단추를 두지 않는다. 읽고 고르게 하려는 것이다.
         const bool primary = answer.role == AgentChatAnswerRole::AllowOnce &&
                              request.kind != AgentChatRequestKind::Command;
-        auto button = parts.TextButton(AssistantText::AnswerName(request, answer), primary,
-                                       Delegate<void()>::CreateLambda(
-                                           [this, index]() noexcept { Reply(index); }));
+        auto button = parts.TextButton(
+            AssistantText::AnswerName(request, answer), primary,
+            Delegate<void()>::CreateLambda([this, index]() noexcept { Reply(index); }));
         if (!button) {
             return;
         }
@@ -317,8 +317,7 @@ void AssistantRequestCard::AddAnswers(const AgentChatRequest& request,
             Loc("EditorAgent.Request.Why", "Tell the agent why or what to do instead"),
             Delegate<void()>::CreateLambda([this]() noexcept {
                 const bool shows = reason_->GetVisibility() == ui::Visibility::Collapsed;
-                reason_->SetVisibility(shows ? ui::Visibility::Visible
-                                             : ui::Visibility::Collapsed);
+                reason_->SetVisibility(shows ? ui::Visibility::Visible : ui::Visibility::Collapsed);
             }));
         if (why) {
             parts.Check(buttons->TryAddSlot(why, {}));
@@ -363,8 +362,8 @@ void AssistantRequestCard::Reply(usize answer) noexcept {
 }
 
 ui::KeyReply AssistantRequestCard::OnKeyEvent(const ui::KeyEvent& key) noexcept {
-    if (key.input.type == input::InputEventType::KeyDown &&
-        key.chord.key == input::Key::Escape && hasReject_) {
+    if (key.input.type == input::InputEventType::KeyDown && key.chord.key == input::Key::Escape &&
+        hasReject_) {
         Reply(reject_);
         return ui::KeyReply::Handled();
     }

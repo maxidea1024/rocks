@@ -24,10 +24,15 @@ public:
     static uint32 ObjectId(StringView href) noexcept;
 
     Result<void> Build(StringView href, StringView name) noexcept;
+    // 가리키는 것이 없어졌으면 흐리게 보이고 툴팁으로 말한다. 다시 생기면 되돌린다.
+    Result<void> Refresh() noexcept;
 
 private:
+    Result<void> ShowToolTip() noexcept;
+
     AssistantView& view_;
     String href_;
+    bool exists_ = true;
 };
 
 } // namespace rocks::editor

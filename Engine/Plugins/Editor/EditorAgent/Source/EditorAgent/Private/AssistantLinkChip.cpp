@@ -4,6 +4,7 @@
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -18,6 +19,7 @@ constexpr Vec4 ChipPadding{5, 0, 5, 0};
 constexpr float ChipGap = 4.0f;
 constexpr float ChipIcon = 12.0f;
 constexpr float ChipEndIcon = 10.0f;
+constexpr float MissingOpacity = 0.45f;
 
 } // namespace
 
@@ -68,31 +70,53 @@ Result<void> AssistantLinkChip::Build(StringView href, StringView name) noexcept
               middle);
     if (parts.IsGood()) {
         parts.Check(href_.TryAssign(href));
-        parts.Check(Construct({.content = row,
-                               .style = AssistantStyle::FilledButton(ui::ThemeSlot::Dropdown,
-                                                                     ui::ThemeSlot::Hover,
-                                                                     AssistantStyle::ChipRadius),
-                               .contentPadding = ChipPadding,
-                               .horizontalAlignment = ui::StackAlignment::Center,
-                               .verticalAlignment = ui::StackAlignment::Center,
-                               .onClicked = Delegate<void()>::CreateLambda([this]() noexcept {
-                                   view_.actions.OpenLink(href_.View());
-                               })}));
+        parts.Check(Construct(
+            {.content = row,
+             .style = AssistantStyle::FilledButton(ui::ThemeSlot::Dropdown, ui::ThemeSlot::Hover,
+                                                   AssistantStyle::ChipRadius),
+             .contentPadding = ChipPadding,
+             .horizontalAlignment = ui::StackAlignment::Center,
+             .verticalAlignment = ui::StackAlignment::Center,
+             .onClicked = Delegate<void()>::CreateLambda(
+                 [this]() noexcept { view_.actions.OpenLink(href_.View()); })}));
         SetDesiredSize({0, AssistantStyle::ChipHeight});
-        const Text tip =
-            isObject ? Text(Loc("EditorAgent.Link.Object",
-                                "Click to select this object. Click twice to move the camera to "
-                                "it."))
-                     : Text::Format(Loc("EditorAgent.Link.Asset",
-                                        "{Path}\nClick to show this asset. Click twice to open it."),
-                                    {{"Path", Text::FromValue(href)}});
-        // 이 요소를 가리키는 SharedPtr이 아직 없어 parts.ToolTip을 쓰지 못한다.
-        parts.Check(ui::SetTextToolTip(*this, parts.GetAllocator(), parts.Shaper(), tip));
+        parts.Check(ShowToolTip());
+        parts.Check(Refresh());
         parts.Check(SetAccessibility(Text::FromValue(name), {}, ui::AccessibleBehavior::Custom,
                                      ui::AccessibleBehavior::Auto, false));
     }
 
     return parts.Take();
+}
+
+Result<void> AssistantLinkChip::Refresh() noexcept {
+    const bool exists = view_.actions.LinkExists(href_.View());
+    if (exists == exists_) {
+        return Result<void>::Success();
+    }
+
+    exists_ = exists;
+    auto shown = SetRenderOpacity(exists ? 1.0f : MissingOpacity);
+    return shown ? ShowToolTip() : Move(shown);
+}
+
+Result<void> AssistantLinkChip::ShowToolTip() noexcept {
+    const bool isObject = IsObjectLink(href_.View());
+    Text tip = Loc("EditorAgent.Link.Object",
+                   "Click to select this object. Click twice to move the camera to it.");
+    if (isObject && !exists_) {
+        tip = Loc("EditorAgent.Link.NoObject", "That object is no longer in the open level.");
+    } else if (!isObject) {
+        tip =
+            Text::Format(exists_ ? Loc("EditorAgent.Link.Asset",
+                                       "{Path}\nClick to show this asset. Click twice to open it.")
+                                 : Loc("EditorAgent.Link.NoAsset", "There is no asset at {Path}."),
+                         {{"Path", Text::FromValue(href_.View())}});
+    }
+
+    // 만드는 동안에는 이 요소를 가리키는 SharedPtr이 없어 parts.ToolTip을 쓰지 못한다.
+    AssistantParts& parts = view_.parts;
+    return ui::SetTextToolTip(*this, parts.GetAllocator(), parts.Shaper(), tip);
 }
 
 } // namespace rocks::editor

@@ -12,6 +12,8 @@ class MarkdownView;
 
 namespace rocks::editor {
 
+class AssistantLinkDecorator;
+
 // 에이전트의 답이다. 바탕 없는 마크다운이고, 흘러오는 동안 끝난 문단은 다시 만들지 않는다.
 // 객체와 에셋을 가리키는 링크는 칩으로 보인다(AssistantLinkDecorator).
 class AssistantAnswer final : public AssistantBlock {
@@ -28,9 +30,12 @@ private:
     uint64 entry_;
     uint32 shown_ = 0;
     SharedPtr<ui::MarkdownView> markdown_;
+    SharedPtr<AssistantLinkDecorator> links_;
 };
 
-// parts의 글꼴과 모양으로 마크다운을 만든다. 링크는 actions가 연다.
-SharedPtr<ui::MarkdownView> MakeAssistantMarkdown(AssistantView& view) noexcept;
+// parts의 글꼴과 모양으로 마크다운을 만든다. 링크는 actions가 열고, 객체와 에셋의 링크는 links가
+// 칩으로 만든다. 표가 둘 넘게 가리키면 표 아래에 모두 고르는 단추가 있다.
+SharedPtr<ui::MarkdownView>
+MakeAssistantMarkdown(AssistantView& view, const SharedPtr<AssistantLinkDecorator>& links) noexcept;
 
 } // namespace rocks::editor

@@ -132,7 +132,9 @@ Result<void> AssistantTranscript::Plan(const AgentChat& chat, Array<Block>& out)
         const AgentChatEntry& entry = entries[index];
         Block block;
         block.first = entry.number;
-        block.signature = entry.revision;
+        block.signature = entry.kind == AgentChatEntryKind::Answer
+                              ? HashCombine(entry.revision, view_.actions.LinksStamp())
+                              : entry.revision;
         bool shown = true;
         switch (entry.kind) {
         case AgentChatEntryKind::User:

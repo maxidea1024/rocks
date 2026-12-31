@@ -95,20 +95,40 @@ void AssistantNavigator::Tell(Text&& text) noexcept {
     }
 }
 
-void AssistantNavigator::ShowObject(uint32 id) noexcept {
-    Text missing = Loc("EditorAgent.Link.NoObject", "That object is no longer in the open level.");
-    EditorLevelSession* const levels = context_.levels;
-    const ObjectHandle object = levels != nullptr && levels->IsOpen()
-                                    ? ids_.ObjectOf(id, *levels->GetWorld())
-                                    : ObjectHandle{};
-    if (object.IsNull()) {
-        Tell(Move(missing));
-        return;
+ObjectHandle AssistantNavigator::ObjectOf(StringView href) const noexcept {
+    const EditorLevelSession* const levels = context_.levels;
+    return levels != nullptr && levels->IsOpen()
+               ? ids_.ObjectOf(AssistantLinkChip::ObjectId(href), *levels->GetWorld())
+               : ObjectHandle{};
+}
+
+const AssetIndexEntry* AssistantNavigator::AssetOf(StringView path) const noexcept {
+    if (context_.assets == nullptr || !context_.assets->IsOpen()) {
+        return nullptr;
     }
 
+    const auto parsed = ParseLogicalPath(allocator_, path);
+    if (!parsed) {
+        return nullptr;
+    }
+
+    const auto entry = context_.assets->Service().Index().FindByPath(parsed.Value());
+    return entry ? entry.Value() : nullptr;
+}
+
+bool AssistantNavigator::Select(Span<const ObjectHandle> objects) noexcept {
+    CommandHeader header;
+    header.document = context_.levels->Document()->Id();
+    const CommandResult selected = context_.levels->Commands().Select(
+        header, {.mode = SelectionMode::Replace, .handles = objects});
+    return selected.IsSuccess() && selected.selection.skipped == 0;
+}
+
+void AssistantNavigator::ShowObject(uint32 id) noexcept {
     StringBuilder<32> target(allocator_);
     target.AppendFormat("rocks:{}", id);
-    if (IsSecondPress(target.View())) {
+    const ObjectHandle object = ObjectOf(target.View());
+    if (!object.IsNull() && IsSecondPress(target.View())) {
         if (context_.levelKeys != nullptr) {
             static_cast<void>(context_.levelKeys->Process({.key = input::Key::F}, false));
         }
@@ -116,48 +136,56 @@ void AssistantNavigator::ShowObject(uint32 id) noexcept {
         return;
     }
 
-    CommandHeader header;
-    header.document = levels->Document()->Id();
-    const CommandResult selected = levels->Commands().Select(
-        header, {.mode = SelectionMode::Replace, .handles = Span<const ObjectHandle>(&object, 1)});
-    if (!selected.IsSuccess() || selected.selection.skipped > 0) {
-        Tell(Move(missing));
+    if (object.IsNull() || !Select(Span<const ObjectHandle>(&object, 1))) {
+        Tell(Loc("EditorAgent.Link.NoObject", "That object is no longer in the open level."));
     }
 }
 
 bool AssistantNavigator::Exists(StringView href) const noexcept {
     if (AssistantLinkChip::IsObjectLink(href)) {
-        return context_.levels != nullptr && context_.levels->IsOpen() &&
-               !ids_.ObjectOf(AssistantLinkChip::ObjectId(href), *context_.levels->GetWorld())
-                    .IsNull();
+        return !ObjectOf(href).IsNull();
     }
 
-    if (!AssistantLinkChip::IsEditorLink(href)) {
-        return true;
+    return !AssistantLinkChip::IsEditorLink(href) || AssetOf(href) != nullptr;
+}
+
+void AssistantNavigator::SelectAll(Span<const StringView> hrefs) noexcept {
+    Array<ObjectHandle> objects(allocator_);
+    Array<AssetId> assets(allocator_);
+    Result<void> kept = Result<void>::Success();
+    for (const StringView href : hrefs) {
+        if (const ObjectHandle object = ObjectOf(href); kept && !object.IsNull()) {
+            kept = objects.TryPushBack(object);
+        } else if (const AssetIndexEntry* const asset = AssetOf(href); kept && asset != nullptr) {
+            kept = assets.TryPushBack(asset->id);
+        }
     }
 
-    const auto parsed = ParseLogicalPath(allocator_, href);
-    return parsed && context_.assets != nullptr && context_.assets->IsOpen() &&
-           context_.assets->Service().Index().FindByPath(parsed.Value());
+    if (objects.IsEmpty() && assets.IsEmpty()) {
+        Tell(Loc("EditorAgent.Link.NoneLeft",
+                 "None of these are in the open level or the project anymore."));
+        return;
+    }
+
+    const bool selected = objects.IsEmpty() || Select(objects.View());
+    if (kept && !assets.IsEmpty() && context_.assetBrowsing != nullptr) {
+        kept = context_.assetBrowsing->ShowAssets(assets.View());
+    }
+
+    if (!kept || !selected) {
+        Log::Warning(LogEditorAgent, "Not everything in the table could be selected ({Error})",
+                     ErrorCodeName(kept ? ErrorCode::StaleHandle : kept.Error()));
+    }
 }
 
 bool AssistantNavigator::ShowAsset(StringView path, bool opens) noexcept {
-    if (context_.assets == nullptr || !context_.assets->IsOpen()) {
+    const AssetIndexEntry* const entry = AssetOf(path);
+    if (entry == nullptr) {
         return false;
     }
 
-    const auto parsed = ParseLogicalPath(allocator_, path);
-    if (!parsed) {
-        return false;
-    }
-
-    const auto entry = context_.assets->Service().Index().FindByPath(parsed.Value());
-    if (!entry) {
-        return false;
-    }
-
-    const AssetId id = entry.Value()->id;
-    const TypeId type = entry.Value()->type;
+    const AssetId id = entry->id;
+    const TypeId type = entry->type;
     Result<void> shown = Result<void>::Success();
     if (opens && context_.kinds != nullptr && context_.kinds->CanOpen(type)) {
         shown = context_.kinds->Open(type, id);

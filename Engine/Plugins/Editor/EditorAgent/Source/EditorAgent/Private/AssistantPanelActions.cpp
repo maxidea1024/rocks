@@ -258,15 +258,6 @@ StringView AssistantPanel::ProjectFolder() const noexcept {
                : StringView();
 }
 
-void AssistantPanel::Tell(Text&& text) noexcept {
-    if (context_.notifications != nullptr) {
-        ui::NotificationInfo info(allocator_);
-        info.text = Move(text);
-        info.useThrobber = false;
-        static_cast<void>(context_.notifications->Add(Move(info)));
-    }
-}
-
 uint64 AssistantPanel::ChangesStamp() const noexcept {
     const AgentChat* const chat = Chat();
     // 파일의 상태는 에이전트가 일을 마칠 때 바뀐다.
@@ -321,10 +312,10 @@ bool AssistantPanel::TellReversal(uint64 entry, const AgentReversalResult& resul
     if (!result.command.IsSuccess() || result.outcome.canceled) {
         Log::Warning(LogEditorAgent, "The changes of an answer could not be taken back ({Error})",
                      ErrorCodeName(result.command.error));
-        Tell(redone ? Loc("EditorAgent.Changes.RedoFailed",
-                          "The changes could not be applied again. Nothing was changed.")
-                    : Loc("EditorAgent.Changes.UndoFailed",
-                          "The changes could not be undone. Nothing was changed."));
+        navigator_.Tell(redone ? Loc("EditorAgent.Changes.RedoFailed",
+                                     "The changes could not be applied again. Nothing was changed.")
+                               : Loc("EditorAgent.Changes.UndoFailed",
+                                     "The changes could not be undone. Nothing was changed."));
         return false;
     }
 
@@ -389,13 +380,14 @@ void AssistantPanel::RevertFile(uint64 entry, usize file, bool reapplies) noexce
     if (!done) {
         Log::Warning(LogEditorAgent, "'{Path}' could not be written ({Error})", change.path.View(),
                      ErrorCodeName(done.Error()));
-        Tell(Text::Format(
+        navigator_.Tell(Text::Format(
             Loc("EditorAgent.Changes.FileFailed", "{File} could not be written. It is unchanged."),
             {{"File", name}}));
     } else if (done.Value() != (reapplies ? AgentFileState::Applied : AgentFileState::Reverted)) {
-        Tell(Text::Format(Loc("EditorAgent.Changes.FileChanged",
-                              "{File} was changed after this answer, so it was left as it is."),
-                          {{"File", name}}));
+        navigator_.Tell(
+            Text::Format(Loc("EditorAgent.Changes.FileChanged",
+                             "{File} was changed after this answer, so it was left as it is."),
+                         {{"File", name}}));
     } else {
         StringBuilder<256> note(allocator_);
         note.Append(reapplies ? "The user applied again your change to "
@@ -418,6 +410,20 @@ void AssistantPanel::OpenFile(StringView path) noexcept {
 
 void AssistantPanel::OpenLink(StringView href) noexcept {
     navigator_.OpenLink(href);
+}
+
+bool AssistantPanel::LinkExists(StringView href) const noexcept {
+    return navigator_.Exists(href);
+}
+
+uint64 AssistantPanel::LinksStamp() const noexcept {
+    return HashCombine(
+        args_.tools.ReversalStamp(),
+        context_.assets != nullptr && context_.assets->IsOpen() ? context_.assets->Revision() : 0);
+}
+
+void AssistantPanel::SelectLinks(Span<const StringView> hrefs) noexcept {
+    navigator_.SelectAll(hrefs);
 }
 
 void AssistantPanel::RefreshSoon() noexcept {
@@ -504,8 +510,8 @@ void AssistantPanel::OpenChat(StringView id) noexcept {
 
 void AssistantPanel::TellIfKept(bool changed) noexcept {
     if (!changed) {
-        Tell(Loc("EditorAgent.Tell.OtherEditor",
-                 "Another editor is using this chat. Nothing was changed."));
+        navigator_.Tell(Loc("EditorAgent.Tell.OtherEditor",
+                            "Another editor is using this chat. Nothing was changed."));
     }
 
     dirty_ = true;
@@ -875,11 +881,12 @@ Text AssistantPanel::PictureProblem() const noexcept {
 void AssistantPanel::AttachFile(StringView path, Array<AgentChatAttachment>& attached) noexcept {
     const Text problem = IsAgentPicturePath(path) ? PictureProblem() : Text();
     if (!attachments_.AddFile(path, problem.IsEmpty(), attached)) {
-        Tell(Text::Format(Loc("EditorAgent.Attach.FileFailed", "{File} could not be attached."),
-                          {{"File", Text::FromValue(AgentPathName(path))}}));
+        navigator_.Tell(
+            Text::Format(Loc("EditorAgent.Attach.FileFailed", "{File} could not be attached."),
+                         {{"File", Text::FromValue(AgentPathName(path))}}));
     } else if (!problem.IsEmpty()) {
         // 경로로는 붙었다. 에이전트가 파일을 읽을 수 있다.
-        Tell(problem.Clone());
+        navigator_.Tell(problem.Clone());
     }
 }
 
@@ -895,7 +902,7 @@ void AssistantPanel::PastePicture() noexcept {
     }
 
     if (Text problem = PictureProblem(); !problem.IsEmpty()) {
-        Tell(Move(problem));
+        navigator_.Tell(Move(problem));
         return;
     }
 
@@ -904,8 +911,8 @@ void AssistantPanel::PastePicture() noexcept {
         !read || !attachments_.AddPicture(file.View(), {}, *attached)) {
         Log::Warning(LogEditorAgent, "The picture on the clipboard could not be read ({Error})",
                      read ? "unsupported" : ErrorCodeName(read.Error()));
-        Tell(Loc("EditorAgent.Picture.PasteFailed",
-                 "The picture on the clipboard could not be read."));
+        navigator_.Tell(Loc("EditorAgent.Picture.PasteFailed",
+                            "The picture on the clipboard could not be read."));
     }
 
     dirty_ = true;
@@ -933,7 +940,8 @@ void AssistantPanel::AttachViewport() noexcept {
         !attachments_.AddScreen(image, isRunning ? "Game" : "Viewport", detail.View(), *attached)) {
         Log::Warning(LogEditorAgent, "The viewport could not be captured ({Error})",
                      camera ? "encoding" : ErrorCodeName(camera.Error()));
-        Tell(Loc("EditorAgent.Picture.ViewportFailed", "The viewport could not be captured."));
+        navigator_.Tell(
+            Loc("EditorAgent.Picture.ViewportFailed", "The viewport could not be captured."));
     }
 
     dirty_ = true;

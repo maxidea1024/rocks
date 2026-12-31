@@ -48,7 +48,7 @@ struct AgentEvent {
 class AgentServer final {
 public:
     // 동시에 붙을 수 있는 수다. 대화 창의 프로그램 여섯과 밖에서 붙은 에이전트 넷이다
-    // (AgentChatTools::MaxOutsideConnections). 넘친 연결은 바로 닫는다.
+    // (AgentChatToolHost::MaxOutsideConnections). 넘친 연결은 바로 닫는다.
     static constexpr usize MaxConnections = 10;
     // 한 줄의 상한이다. 넘으면 그 연결을 끊는다.
     static constexpr usize MaxLineBytes = usize(4) << 20;

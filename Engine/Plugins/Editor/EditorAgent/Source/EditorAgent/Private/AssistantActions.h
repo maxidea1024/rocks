@@ -6,6 +6,7 @@
 #include "AgentLevelReversal.h"
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::editor {
@@ -49,6 +50,12 @@ public:
     virtual void ShowObject(uint32 id) noexcept = 0;
     virtual void OpenFile(StringView path) noexcept = 0;
     virtual void OpenLink(StringView href) noexcept = 0;
+    // 답의 링크(rocks:12, /Game/…)가 가리키는 것이 지금도 있는지다. 다른 링크면 참이다.
+    virtual bool LinkExists(StringView href) const noexcept = 0;
+    // LinkExists의 답이 바뀌었을 수 있을 때마다 다른 수다.
+    virtual uint64 LinksStamp() const noexcept = 0;
+    // 객체는 레벨에서, 에셋은 Asset Browser에서 한꺼번에 고른다. 없어진 것은 뺀다.
+    virtual void SelectLinks(Span<const StringView> hrefs) noexcept = 0;
 
     // 대화는 그대로인데 화면만 다시 맞춰야 할 때다.
     virtual void RefreshSoon() noexcept = 0;

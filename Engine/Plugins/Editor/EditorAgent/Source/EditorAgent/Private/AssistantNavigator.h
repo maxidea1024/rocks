@@ -2,6 +2,7 @@
 
 #include "AgentObjectIds.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
@@ -14,6 +15,10 @@ namespace rocks::ui {
 class Element;
 
 } // namespace rocks::ui
+
+namespace rocks {
+struct AssetIndexEntry;
+} // namespace rocks
 
 namespace rocks::editor {
 
@@ -38,13 +43,22 @@ public:
 
     // Actor나 에셋이 지금도 있는지다. 다른 링크면 참이다.
     bool Exists(StringView href) const noexcept;
+    // 객체는 레벨에서, 에셋은 Asset Browser에서 한꺼번에 고른다. 없어진 것은 뺀다.
+    void SelectAll(Span<const StringView> hrefs) noexcept;
+    // 알림으로 말한다.
+    void Tell(Text&& text) noexcept;
 
 private:
     // 같은 것을 바로 앞에서도 눌렀는지다.
     bool IsSecondPress(StringView target) noexcept;
     bool ShowAsset(StringView path, bool opens) noexcept;
     void OpenSite(StringView url) noexcept;
-    void Tell(Text&& text) noexcept;
+    // 지금 레벨에 있는 객체다. 없으면 빈 handle이다.
+    ObjectHandle ObjectOf(StringView href) const noexcept;
+    // 색인에 있는 에셋이다. 없으면 null이고, 색인이 바뀌기 전까지만 쓴다.
+    const AssetIndexEntry* AssetOf(StringView path) const noexcept;
+    // 레벨에서 objects만 고른다. 하나라도 고르지 못했으면 거짓이다.
+    bool Select(Span<const ObjectHandle> objects) noexcept;
 
     Allocator& allocator_;
     PanelContext context_;

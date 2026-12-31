@@ -162,8 +162,6 @@ private:
     void AttachViewport() noexcept;
     // 그림을 더 붙일 수 없는 까닭이다. 붙일 수 있으면 비어 있다.
     Text PictureProblem() const noexcept;
-    // 잠깐 보이는 알림이다.
-    void Tell(Text&& text) noexcept;
     // changed가 거짓이면 다른 에디터가 쓰는 대화라 바꾸지 못했다고 알린다.
     void TellIfKept(bool changed) noexcept;
     // 쓰던 말의 붙인 것이다. 대화가 없으면 nullptr이다.
@@ -197,6 +195,9 @@ private:
     void ShowObject(uint32 id) noexcept override;
     void OpenFile(StringView path) noexcept override;
     void OpenLink(StringView href) noexcept override;
+    bool LinkExists(StringView href) const noexcept override;
+    uint64 LinksStamp() const noexcept override;
+    void SelectLinks(Span<const StringView> hrefs) noexcept override;
     void RefreshSoon() noexcept override;
     void Reconnect() noexcept override;
     void OpenLog() noexcept override;
@@ -271,6 +272,7 @@ private:
     uint64 selectionSeen_ = 0;
     uint64 seen_ = 0;
     uint64 changesSeen_ = 0;
+    uint64 linksSeen_ = 0;
     float footHeight_ = 0;
     uint32 shownContext_ = 0;
     bool attachesSelection_ = false;
