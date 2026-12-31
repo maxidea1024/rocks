@@ -1,10 +1,11 @@
 # Shape and size of replicated values (S1002 and S1012, 14.2): containers are not optional, nested or keyed by other types,
 # and a struct does not contain itself, also inside structs and RPC parameters; a container counts 64 elements and a string
 # 1024 bytes unless '@net' says less, and one container has 16384 bits; a class has 8 groups with its bases. The struct
-# field's own '@net' counts. '@save' fields have none of these limits. One diagnostic per field.
+# field's own '@net' counts. '@save' fields have none of these limits. One diagnostic per field, besides the S0401 every 'Array<int?>' gets.
 error S1002 34:28
 error S1002 35:22
 error S1002 36:26
+error S0401 36:32
 error S1002 37:20
 error S1002 38:20
 error S1002 39:21
