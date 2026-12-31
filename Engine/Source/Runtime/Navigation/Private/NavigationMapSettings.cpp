@@ -351,6 +351,11 @@ void NavigationWorldSubsystem::ApplyMapSettings() noexcept {
     }
 
     waitingForSettings_ = false;
+    if (!BuildsOnBeginPlay(world_->Kind())) {
+        // 같은 프레임에 고치고 저장할 수 있다.
+        RereadEditedOverrides();
+    }
+
     const bool changed = ReadMapValue();
     if (!changed && appliedOverrides_ == overridesRevision_) {
         return;

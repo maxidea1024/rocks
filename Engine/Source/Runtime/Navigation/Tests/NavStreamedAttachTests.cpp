@@ -144,7 +144,7 @@ struct WalkerMap {
         const ObjectHandle main = fixture.AdoptMain(split.main.View());
         ready = !main.IsNull() &&
                 WriteChoice(world, world.LevelWorldSettings(main), OnlyAgent("Walker")) &&
-                world.BeginPlay().IsOk();
+                world.BeginPlay().IsOk() && !fixture.Navigation().IsAgentEnabled(1);
     }
 
     // 덮어쓰기로 agent 하나를 더 켜거나 그것만 남긴다.

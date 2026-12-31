@@ -109,6 +109,16 @@ void NavigationWorldSubsystem::ForgetLevelData(ObjectHandle level) noexcept {
     }
 }
 
+void NavigationWorldSubsystem::ForgetBuiltShares(uint32 kept) noexcept {
+    for (navigation::NavLedgerLevel& entry : ledger_->levels) {
+        // byte를 놓은 레벨은 붙일 것이 없다. 그 영역은 형상으로 지은 navmesh가 덮는다.
+        entry.agents &= entry.bytes.IsEmpty() ? 0u : ~kept;
+        if (entry.agents == 0 && entry.data != NavLedgerData::NoArea) {
+            ForgetLevelData(entry.level);
+        }
+    }
+}
+
 void NavigationWorldSubsystem::ForgetStreamedLevels(ObjectHandle main) noexcept {
     for (navigation::NavLedgerLevel& entry : ledger_->levels) {
         if (entry.level != main &&

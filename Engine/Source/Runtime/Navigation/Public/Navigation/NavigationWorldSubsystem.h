@@ -481,6 +481,13 @@ private:
     bool LeavesWithEarlierMap(ObjectHandle source) const noexcept;
     // 모든 navmesh를 비우고 다음 Tick에 시작한다. 새 맵의 Actor가 등록된 뒤라야 형상을 모은다.
     void RestartNextTick() noexcept;
+    // 아직 navmesh에 담지 않은 실행 중 바뀜이 있는지다. 경계 바뀜은 세지 않는다.
+    bool HasUnfinishedUpdates() const noexcept;
+    // 쌓인 실행 중 바뀜을 이 자리에서 모두 담는다. 담지 못한 것이 있으면 거짓이다.
+    bool FinishUpdates() noexcept;
+    // 플레이 중에 레벨 데이터를 붙이지 않던 방식에서 붙이는 방식으로 바꾼 뒤, 형상으로 지은
+    // navmesh에 이미 담긴 레벨의 몫을 장부에서 뺀다. kept는 그 navmesh를 그대로 쓰는 agent다.
+    void ForgetBuiltShares(uint32 kept) noexcept;
     // agent 하나의 navmesh, 대기, 붙인 레벨 몫, 셀 줄의 일을 비운다. 다른 agent는 그대로다.
     void TurnAgentOff(usize agent) noexcept;
     // 막 켠 agents(bit i가 agent i)의 navmesh를 형상과 레벨 데이터로 채운다. 전제: 이미 켜진

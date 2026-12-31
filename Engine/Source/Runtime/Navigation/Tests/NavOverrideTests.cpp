@@ -282,6 +282,15 @@ TEST(NavOverride_AddedAgentForgetsRemovedLevels) {
         const ObjectHandle level = fixture.AdoptLevel(both.View());
         REQUIRE(!level.IsNull());
         REQUIRE(fixture.AddFloors(WideBridge, Vec3d::Zero(), level));
+        // 좁은 다리 옆을 건너는 그 레벨의 link도 함께 없어져야 한다.
+        auto proxy = fixture.world->SpawnActor<NavLinkProxy>(SpawnParams::At(
+            Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d(1.0, 1.0, 1.0)), level));
+        NavLink link;
+        link.left = Vec3d(-250.0, 200.0, 10.0);
+        link.right = Vec3d(250.0, 200.0, 10.0);
+        link.maxFallDownLength = 0.0;
+        REQUIRE(proxy);
+        REQUIRE(SetProxyLinks(fixture, proxy.Value(), Span<const NavLink>(&link, 1)));
         REQUIRE(SettleNavigation(fixture));
         REQUIRE(CrossesAs(fixture, "Walker"));
         REQUIRE(
@@ -510,6 +519,89 @@ TEST(NavOverride_GenerationOnlyStopsWhilePlaying) {
     CHECK(CrossesAs(fixture, "Walker"));
 }
 
+TEST(NavOverride_StoppingKeepsEarlierChanges) {
+    // 갱신을 멈추는 덮어쓰기와 같은 프레임에 온 바뀜도 navmesh에 담는다.
+    MapChoice fixed;
+    fixed.strictlyStatic = true;
+    {
+        AttachFixture fixture{StringView(DynamicWalkerRunnerLayer)};
+        REQUIRE(fixture.ready);
+        const ObjectHandle bridge = AddBridge(*fixture.world, NarrowBridge);
+        REQUIRE(!bridge.IsNull());
+        REQUIRE(fixture.AddFloors(NarrowBridge));
+        REQUIRE(fixture.world->BeginPlay());
+        REQUIRE(SettleNavigation(fixture));
+        CHECK(!CrossesAs(fixture, "Walker"));
+        REQUIRE(ResizeBridge(*fixture.world, bridge, WideBridge));
+        REQUIRE(!SpawnOverride(*fixture.world, fixed, NavigationOverridePolicy::Override).IsNull());
+        REQUIRE(TickTimes(fixture, 2));
+        CHECK(fixture.Navigation().RuntimeGeneration() == NavRuntimeGeneration::Static);
+        CHECK(CrossesAs(fixture, "Walker"));
+        CHECK(CrossesAs(fixture, "Runner"));
+    }
+
+    const Array<uint8> both = BothAgentsData();
+    REQUIRE(!both.IsEmpty());
+    AttachFixture fixture{StringView(WalkerRunnerModifiersLayer)};
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.AddFloors(WideBridge));
+    REQUIRE(!fixture.AdoptLevel(both.View()).IsNull());
+    REQUIRE(fixture.world->BeginPlay());
+    REQUIRE(SettleNavigation(fixture));
+    CHECK(CrossesAs(fixture, "Walker"));
+    REQUIRE(!fixture.AddHole(Vec3d::Zero()).IsNull());
+    REQUIRE(!SpawnOverride(*fixture.world, fixed, NavigationOverridePolicy::Override).IsNull());
+    REQUIRE(TickTimes(fixture, 2));
+    CHECK(fixture.Navigation().RuntimeGeneration() == NavRuntimeGeneration::Static);
+    CHECK(fixture.Navigation().AgentNavMesh(0).TileCount() != 0u);
+    CHECK(!CrossesAs(fixture, "Walker"));
+    CHECK(!CrossesAs(fixture, "Runner"));
+    CHECK(fixture.Navigation().BuildCount() == 0u);
+}
+
+TEST(NavOverride_StoppedWorldCanBeRebuilt) {
+    // 저장한 데이터가 있는 레벨도 Dynamic World에서는 형상으로 지었다. 멈춘 뒤에도 형상 World다.
+    const Array<uint8> both = BothAgentsData();
+    REQUIRE(!both.IsEmpty());
+    AttachFixture fixture{StringView(DynamicWalkerRunnerLayer)};
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.AddFloors(WideBridge));
+    REQUIRE(!fixture.AdoptLevel(both.View()).IsNull());
+    REQUIRE(fixture.world->BeginPlay());
+    REQUIRE(SettleNavigation(fixture));
+    MapChoice fixed;
+    fixed.strictlyStatic = true;
+    REQUIRE(!SpawnOverride(*fixture.world, fixed, NavigationOverridePolicy::Override).IsNull());
+    REQUIRE(TickTimes(fixture, 2));
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    CHECK(navigation.RuntimeGeneration() == NavRuntimeGeneration::Static);
+    CHECK(navigation.AttachedLevelCount() == 0u);
+    CHECK(CrossesAs(fixture, "Walker"));
+    CHECK(navigation.Rebuild());
+    CHECK(navigation.BuildCount() == 2u);
+    CHECK(CrossesAs(fixture, "Runner"));
+}
+
+TEST(NavOverride_AgentWithoutDataIsBuilt) {
+    // 데이터를 쓰던 agent를 끄고, 어느 레벨에도 데이터가 없는 agent를 켜면 형상으로 짓는다.
+    const Array<uint8> walker = BridgeData(WideBridge, StringView(WalkerLayer), "Walker");
+    REQUIRE(!walker.IsEmpty());
+    AttachFixture fixture{StringView(WalkerRunnerLayer)};
+    REQUIRE(fixture.ready);
+    REQUIRE(SetMap(*fixture.world, OnlyAgent("Walker")));
+    REQUIRE(fixture.AddFloors(WideBridge));
+    REQUIRE(!fixture.AdoptLevel(walker.View()).IsNull());
+    REQUIRE(fixture.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    REQUIRE(navigation.BuildCount() == 0u);
+    REQUIRE(!SpawnOverride(*fixture.world, OnlyAgent("Runner"), NavigationOverridePolicy::Override)
+                 .IsNull());
+    REQUIRE(TickTimes(fixture, 3));
+    CHECK(!navigation.AgentNavMesh(0).IsValid());
+    CHECK(CrossesAs(fixture, "Runner"));
+    CHECK(navigation.BuildCount() == 1u);
+}
+
 TEST(NavOverride_StoppingInvokerTilesBuildsEverything) {
     AttachFixture fixture{StringView(InvokerModifiersOnlyLayer)};
     REQUIRE(fixture.ready);
@@ -570,6 +662,10 @@ TEST(NavOverride_EditorOnlyAddsAgents) {
     REQUIRE(TickTimes(fixture, SettingsDelayTicks + 3));
     CHECK(!navigation.IsAgentEnabled(1));
     REQUIRE(edit("Runner"));
+    // 같은 프레임에 저장해도 고친 값이다.
+    Array<uint8> bytes(NavigationAllocator());
+    REQUIRE(navigation.ExportLevelData(world.PersistentLevel(), {}, bytes));
+    CHECK(navigation.IsAgentEnabled(1));
     REQUIRE(TickTimes(fixture, SettingsDelayTicks + 3));
     CHECK(navigation.IsAgentEnabled(1));
     REQUIRE(world.DestroyActor(runner));

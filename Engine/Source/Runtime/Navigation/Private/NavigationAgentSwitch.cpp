@@ -13,6 +13,8 @@
 #include "NavTileJob.h"
 #include "NavigationLog.h"
 
+#include <Base/NumericLimits.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Navigation/NavGeometryExport.h>
@@ -39,6 +41,20 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
     if (generation != runtimeGeneration_) {
         const bool attached = static_cast<bool>(levelData_);
         const bool activeTiles = activeTiles_;
+        // 갱신을 멈추면 아직 담지 않은 바뀜을 잃는다. 막 올라온 레벨의 바닥도 그 가운데 있다.
+        // 붙은 데이터는 형상으로 다시 지을 수 없으므로 남은 tile을 지금 짓고, 아니면 전체를 짓는다.
+        bool rebuilds = activeTiles;
+        if (overridden && dynamic_) {
+            const bool bounds = dynamic_->boundsChanged || dynamic_->boundsRebuildScheduled;
+            if (!usedData) {
+                rebuilds = rebuilds || bounds || HasUnfinishedUpdates();
+            } else if (!FinishUpdates()) {
+                Log::Warning(navigation::LogNavigation,
+                             "A navigation settings override stopped navmesh updates before every "
+                             "change was applied; some navmesh tiles are out of date");
+            }
+        }
+
         if (Result<void> configured = ConfigureGeneration(*world_, generation); !configured) {
             // 다음에 다시 읽어 되풀이한다. 그때까지는 Static으로 짓는다.
             mapSettingsKnown_ = false;
@@ -56,9 +72,14 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
             geometryBuilt_ = false;
         }
 
-        // 플레이 중에는 갱신만 멈추고 지금 tile을 둔다. invoker 둘레만 지었으면 전체를 짓는다.
-        if (overridden && activeTiles) {
+        // 플레이 중에는 갱신만 멈추고 지금 tile을 둔다. invoker 둘레만 지었거나 담지 못한 바뀜이
+        // 있으면 전체를 짓는다.
+        if (overridden && rebuilds) {
             kept = 0;
+        }
+
+        if (overridden && !attached && levelData_) {
+            ForgetBuiltShares(kept);
         }
 
         if (overridden && !attached && enabledAgents != 0 && MainLevelStreams()) {
@@ -120,10 +141,14 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
     const uint32 on = enabledAgents & ~kept;
     // navigation이 없던 World를 플레이 중에 켠다. 형상으로 짓는 World는 시작이 모두 짓는다.
     const bool stopped = dynamic_ && !dynamic_->index.IsActive();
-    const bool starts = playing_ && (before == 0 || !built_ || stopped);
+    bool starts = playing_ && (before == 0 || !built_ || stopped);
     if (on != 0 && (!starts || UsesLevelData())) {
         TurnAgentsOn(on, newMain);
     }
+
+    // 데이터를 쓰던 agent가 모두 꺼졌거나 켠 agent의 데이터를 붙이지 못했다. 이제 형상으로 짓는
+    // World다(12.7.5절).
+    starts = starts || (playing_ && !geometryBuilt_ && !UsesLevelData());
 
     // 아래에서 요청하는 전체 빌드까지 거두지 않게 먼저 한다.
     if (!usedData && UsesLevelData()) {
@@ -144,6 +169,27 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
     if (playing_ && !newMap) {
         ReleaseUnusedLevelBytes();
     }
+}
+
+bool NavigationWorldSubsystem::HasUnfinishedUpdates() const noexcept {
+    return !links_->pending.IsEmpty() || PendingTileCount() + RunningTileJobCount() != 0 ||
+           (dynamic_ && (!dynamic_->dirtyAreas.IsEmpty() || !dynamic_->relevantPending.IsEmpty()));
+}
+
+bool NavigationWorldSubsystem::FinishUpdates() noexcept {
+    // 한 번에 정한 수만 짓는 Tick의 길을 되풀이한다. 줄지 않으면 메모리가 모자란 것이므로 그만둔다.
+    constexpr int StallLimit = 4;
+    usize left = NumericLimits<usize>::Max();
+    for (int stalled = 0; HasUnfinishedUpdates() && stalled < StallLimit;) {
+        TickNavMeshes(TickContext{});
+        WaitForTileJobs();
+        const usize now = links_->pending.Size() + PendingTileCount() + RunningTileJobCount() +
+                          dynamic_->dirtyAreas.Size() + dynamic_->relevantPending.Count();
+        stalled = now < left ? 0 : stalled + 1;
+        left = now;
+    }
+
+    return !HasUnfinishedUpdates() && !fullRebuildRequested_;
 }
 
 void NavigationWorldSubsystem::TurnAgentOff(usize agent) noexcept {
@@ -357,24 +403,41 @@ Result<void> NavigationWorldSubsystem::CollectAgentGeometry(usize agent,
     }
 
     // 이 agent의 데이터를 곧 위에 붙일 레벨은 뺀다. 넣으면 그 레벨이 내려간 뒤에도 바닥이 남는다.
+    // 셀로 나눈 맵의 주 데이터를 붙이면 셀도 뺀다. 앞 맵에서 남은 레벨은 곧 내려간다.
+    const uint32 bit = uint32{1} << agent;
+    auto attaches = [&](const navigation::NavLedgerLevel& entry) noexcept {
+        return levelData_ && entry.HasArea() && (entry.agents & bit) != 0 && !entry.bytes.IsEmpty();
+    };
+    bool streams = false;
+    for (const navigation::NavLedgerLevel& entry : ledger_->levels) {
+        streams = streams || (entry.data == navigation::NavLedgerData::Main && attaches(entry));
+    }
+
+    auto leavesOut = [&](ObjectHandle handle) noexcept {
+        bool out = false;
+        (void)world.With<Component>(handle, [&](Component& component) noexcept {
+            const ObjectHandle level = LevelOfComponent(component);
+            const navigation::NavLedgerLevel* entry = ledger_->Find(level);
+            out = (entry != nullptr && attaches(*entry)) || IsRetiredLevel(level) ||
+                  (streams && navigation::IsCellLevel(world, level));
+        });
+        return out;
+    };
     Array<ObjectHandle> components(NavigationAllocator());
+    HashSet<ObjectHandle> links(NavigationAllocator());
     if (!components.TryReserve(listed.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const uint32 bit = uint32{1} << agent;
     for (const ObjectHandle handle : listed) {
-        bool attaches = false;
-        (void)world.With<Component>(handle, [&](Component& component) noexcept {
-            const ObjectHandle level = LevelOfComponent(component);
-            const navigation::NavLedgerLevel* entry = levelData_ ? ledger_->Find(level) : nullptr;
-            attaches = entry != nullptr && entry->HasArea() && (entry->agents & bit) != 0 &&
-                       !entry->bytes.IsEmpty();
-            // 앞 맵에서 남은 레벨은 곧 내려간다.
-            attaches = attaches || IsRetiredLevel(level);
-        });
-        if (!attaches) {
+        if (!leavesOut(handle)) {
             (void)components.TryPushBack(handle);
+        }
+    }
+
+    for (const navigation::NavLinkEntry& entry : links_->entries) {
+        if (leavesOut(entry.component) && !links.Add(entry.component)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
@@ -388,7 +451,8 @@ Result<void> NavigationWorldSubsystem::CollectAgentGeometry(usize agent,
         return collected;
     }
 
-    return navigation::AppendTableLinks(*links_, nullptr, nullptr, geometry);
+    const navigation::NavLinkOverrides overrides{links, {}};
+    return navigation::AppendTableLinks(*links_, nullptr, &overrides, geometry);
 }
 
 void NavigationWorldSubsystem::RequeueStoredTiles(uint32 agents) noexcept {
