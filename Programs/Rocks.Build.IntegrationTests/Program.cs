@@ -484,7 +484,7 @@ try
         "The game executable must keep the project name: " + initial.ModuleOutputs["SampleGameLaunch"]);
     // 링크한 서드파티의 고지 파일이 실행 파일 옆에 있다(Docs/Design/Font/15-Ft7Design.ko.md 15.8절).
     string notices = File.ReadAllText(Path.Combine(Path.GetDirectoryName(initial.ModuleOutputs["SampleGameLaunch"])!, ThirdPartyNotices.FileName));
-    Require(notices.Contains("\nZstd ", StringComparison.Ordinal) && notices.Contains("\nUnicodeData ", StringComparison.Ordinal),
+    Require(notices.Contains("\nZstandard ", StringComparison.Ordinal) && notices.Contains("\nUnicodeData ", StringComparison.Ordinal),
         "The game notices lack a linked library: " + notices[..Math.Min(notices.Length, 400)]);
     Require(initial.Actions.Count(action => action.Kind == "Pch") == 1 && initial.Actions.Single(action => action.Kind == "Pch").Module == "ObjectRuntime" &&
         initial.Actions.Single(action => action.Kind == "Pch").OutputPath.StartsWith(Path.Combine(game, "out"), StringComparison.OrdinalIgnoreCase),
@@ -505,7 +505,7 @@ try
             "The server build compiled an engine module or the Game executable module");
         Require(File.ReadAllText(Path.Combine(serverOutput, "BuildInfo/SampleGameServerLaunch.BuildInfo.cpp")).Contains("return TargetType::Server;", StringComparison.Ordinal),
             "The server BuildInfo does not carry the Server target type");
-        Require(File.ReadAllText(Path.Combine(Path.GetDirectoryName(serverExecutable)!, ThirdPartyNotices.FileName)).Contains("\nZstd ", StringComparison.Ordinal),
+        Require(File.ReadAllText(Path.Combine(Path.GetDirectoryName(serverExecutable)!, ThirdPartyNotices.FileName)).Contains("\nZstandard ", StringComparison.Ordinal),
             "The server notices lack a linked library");
         var serverRun = await ProcessRunner.RunAsync(new(serverExecutable, [], game, toolchain.Environment));
         Require(serverRun.ExitCode == 0, $"The dedicated server failed at runtime with {serverRun.ExitCode}");
