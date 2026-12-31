@@ -6,10 +6,12 @@
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 
+#include "MeshAssemblyCollect.h"
 #include "MeshBuildInternal.h"
 #include "MeshCookCommon.h"
 #include "MeshDisplacementInput.h"
 #include "MeshPolyteBuild.h"
+#include "StaticMeshCookAssembly.h"
 #include "StaticMeshCookPolyte.h"
 #include "StaticMeshCookReference.h"
 
@@ -32,7 +34,7 @@ Bounds Fail(const CookContext& context, AssetId mesh, AssetDiagnosticCode code,
 // 메시 객체에서 읽은 값이다.
 struct Inputs {
     VirtualGeometrySettings settings;
-    // 소스 LOD가 없다. LOD 없이 쿠킹하므로 상자가 0이다.
+    // 소스 LOD도 조립 부품도 없다. LOD 없이 쿠킹하므로 상자가 0이다.
     bool isEmpty = false;
 };
 
@@ -51,7 +53,7 @@ Result<Inputs> ReadMesh(CookContext& context, AssetId id, ObjectHandle asset) no
     const StaticMesh& mesh = *value.Value();
     Inputs inputs;
     inputs.settings = mesh.virtualGeometry;
-    inputs.isEmpty = mesh.sourceLods.IsEmpty();
+    inputs.isEmpty = mesh.sourceLods.IsEmpty() && mesh.assembly.IsEmpty();
     return Read::Success(inputs);
 }
 
@@ -87,14 +89,23 @@ Bounds Build(CookContext& mesh, AssetId id) noexcept {
         }
     }
 
-    // 높이 그림의 UV 채널은 만든 라이트맵 UV일 수도 있다. 밀 때만 그것까지 만든다.
-    const auto lod = displacement.IsEmpty() ? mesh_cook::ReferencedMeshLod::First
-                                            : mesh_cook::ReferencedMeshLod::Own;
     auto found = names->TryFind(mesh.profile->id.View());
+    const Name profileName = found ? found.Value() : Name{};
+    mesh_cook::MeshAssemblyInput assembly(allocator);
+    if (auto collected =
+            mesh_cook::CollectMeshAssembly(mesh, *names, profileName, asset.Value(), assembly);
+        !collected) {
+        return Bounds::Failure(collected.Error());
+    }
+
+    // 높이 그림의 UV 채널은 만든 라이트맵 UV일 수도 있다. 밀 때만 그것까지 만든다. 조립 메시는
+    // Own이라야 바탕만 나온다(부품은 아래에서 편다).
+    const auto lod = displacement.IsEmpty() && assembly.IsEmpty()
+                         ? mesh_cook::ReferencedMeshLod::First
+                         : mesh_cook::ReferencedMeshLod::Own;
     mesh_cook::ReferencedMeshInput input;
-    if (auto resolved =
-            mesh_cook::ResolveReferencedMesh(mesh, *names, found ? found.Value() : Name{},
-                                             ObjectHandle{}, asset.Value(), lod, input);
+    if (auto resolved = mesh_cook::ResolveReferencedMesh(mesh, *names, profileName, ObjectHandle{},
+                                                         asset.Value(), lod, input);
         !resolved) {
         return Bounds::Failure(resolved.Error());
     }
@@ -105,21 +116,29 @@ Bounds Build(CookContext& mesh, AssetId id) noexcept {
         return Bounds::Failure(done.Error());
     }
 
-    if (displacement.IsEmpty()) {
-        return Bounds::Success(built.bounds);
-    }
-
+    MeshBuildBounds bounds = built.bounds;
     mesh_cook::MeshPolyteBuild shape(allocator);
-    if (auto made =
-            mesh_cook::BuildStaticMeshShape(mesh, built, settings, displacement.View(), shape);
-        !made) {
-        return Bounds::Failure(made.Error());
+    if (!assembly.IsEmpty()) {
+        StaticMeshBuildResult expanded(allocator);
+        if (auto made = mesh_cook::BuildStaticMeshAssembly(
+                mesh, *names, built, settings, displacement.View(), assembly, shape, expanded);
+            !made) {
+            return Bounds::Failure(made.Error());
+        }
+
+        bounds = expanded.bounds;
+    } else if (!displacement.IsEmpty()) {
+        if (auto made =
+                mesh_cook::BuildStaticMeshShape(mesh, built, settings, displacement.View(), shape);
+            !made) {
+            return Bounds::Failure(made.Error());
+        }
     }
 
     // 계층을 만들지 못한 메시는 밀기 전 모양으로 쿠킹한다.
     const bool isPushed = shape.issue == mesh_cook::PolyteCookIssue::None && shape.displaced;
-    return Bounds::Success(isPushed ? mesh_build::MergeBounds(built.bounds, shape.displacedBounds)
-                                    : built.bounds);
+    return Bounds::Success(isPushed ? mesh_build::MergeBounds(bounds, shape.displacedBounds)
+                                    : bounds);
 }
 
 } // namespace static_mesh_bounds_build

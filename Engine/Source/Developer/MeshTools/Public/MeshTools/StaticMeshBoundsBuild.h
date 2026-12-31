@@ -22,7 +22,8 @@
 namespace rocks {
 
 // mesh를 context.profile로 쿠킹했을 때의 renderData.box와 sphereRadius다(에셋의 bounds 확장은 들지
-// 않는다). 높이 그림으로 미는 메시면 민 모양까지 담는다. LOD가 없는 빈 메시는 0이다.
+// 않는다). 높이 그림으로 미는 메시면 민 모양까지, 조립 메시면 부품까지 담는다. LOD도 부품도 없는 빈
+// 메시는 0이다.
 //
 // context는 allocator, registry, access, profile, dependencies를 채운다. scheduler와 scratch가
 // 있으면 나눠 만든다. mesh 패키지는 dependencies로 연다. 부르는 쪽은 다른 Registry의 접근 범위 안에

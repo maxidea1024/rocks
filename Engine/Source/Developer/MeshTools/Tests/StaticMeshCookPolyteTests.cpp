@@ -7,7 +7,6 @@
 #include <Base/InitializerList.h>
 #include <PolyteData/PolytePageView.h>
 #include <Mesh/Common/MeshPolyteValidation.h>
-#include <MeshTools/StaticMeshBoundsBuild.h>
 #include <Platform/Memory.h>
 
 // 정적 메시 쿠킹의 Polyte 단계 시험이다(Docs/Design/Polyte 3.6절): 만드는 조건, 로드한 데이터,
@@ -16,11 +15,13 @@ using namespace rocks;
 namespace static_mesh_cook_polyte_tests_file {
 
 using rocks::test::mesh_cook_nugget_test::NuggetScene;
+using rocks::test::static_mesh_cook_test::BuildSceneBounds;
 using rocks::test::static_mesh_cook_test::CookAndLoad;
 using rocks::test::static_mesh_cook_test::CookOut;
 using rocks::test::static_mesh_cook_test::CookScene;
 using rocks::test::static_mesh_cook_test::Loaded;
 using rocks::test::static_mesh_cook_test::SceneDependencies;
+using rocks::test::static_mesh_cook_test::SceneMeshDependencies;
 
 namespace {
 
@@ -489,30 +490,6 @@ TEST(StaticMeshCookPolyte_DisplacesTheMesh) {
     CHECK(Near(mesh->renderData.box.max.x, 50.0, 0.1));
 }
 
-namespace {
-
-// 메시 패키지와 그 높이 텍스처 패키지를 모두 연다.
-class BoundsDependencies final : public CookDependencyOpener {
-public:
-    explicit BoundsDependencies(CookScene& scene) noexcept : scene_(scene), others_(scene) {
-    }
-
-    Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
-        return id == scene_.asset ? Result<ObjectHandle>::Success(scene_.package.Handle())
-                                  : others_.Open(id, failure);
-    }
-
-    PackageBulkSource* BulkSource(AssetId id) noexcept override {
-        return id == scene_.asset ? &scene_.sourceBulk : others_.BulkSource(id);
-    }
-
-private:
-    CookScene& scene_;
-    SceneDependencies others_;
-};
-
-} // namespace
-
 // 쿠킹하지 않고 구한 상자도 민 모양을 담고 쿠킹한 값과 bit까지 같다(BuildStaticMeshBounds).
 TEST(StaticMeshCookPolyte_BuildsDisplacedBounds) {
     CookScene scene;
@@ -531,16 +508,8 @@ TEST(StaticMeshCookPolyte_BuildsDisplacedBounds) {
         const StaticMesh* mesh = scene.LoadedMesh(loaded);
         REQUIRE(mesh != nullptr);
 
-        BoundsDependencies opener(scene);
-        AssetDiagnostic failure;
-        CookContext context;
-        context.allocator = &scene.allocator;
-        context.registry = scene.editor.Get();
-        context.access = scene.EditorAccess();
-        context.profile = &scene.profile;
-        context.failure = &failure;
-        context.dependencies = &opener;
-        auto built = BuildStaticMeshBounds(context, scene.asset);
+        SceneMeshDependencies opener(scene, dependencies);
+        auto built = BuildSceneBounds(scene, opener);
         REQUIRE(built);
         const StaticMeshRenderData& data = mesh->renderData;
         CHECK(built.Value().boxMin == data.box.min && built.Value().boxMax == data.box.max);

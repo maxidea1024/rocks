@@ -134,7 +134,7 @@ private:
     // mesh의 assembly가 틀렸다. detail은 부품이나 붙임의 번호다.
     Result<void> Invalid(ObjectHandle mesh, StringView reason, uint64 detail = 0) const noexcept {
         Log::Error(LogAssemblyCook, "{Path} has an invalid assembly: {Reason} (index {Index})",
-                   context_.entry->path.View(), reason, detail);
+                   CookEntryPath(context_), reason, detail);
         auto asset = OpenReferencedAsset(context_, mesh);
         return asset ? ReferencedAssetFail(context_, asset.Value().asset,
                                            AssetDiagnosticCode::InvalidSetting,
