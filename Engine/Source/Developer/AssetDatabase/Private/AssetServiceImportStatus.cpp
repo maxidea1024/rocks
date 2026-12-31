@@ -9,6 +9,7 @@
 #include <AssetRuntime/PackageReader.h>
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
+#include <Serialization/Record.h>
 
 // 임포트 상태다(Docs/Design/AssetSystem 7.1절 18 A2f2b — asset-info --import). ImportStatus는
 // 패키지를 열지 않고 파일의 ImportRecord 칸만 읽고, OpenImportStatus는 열린 패키지의 메모리 기록을
@@ -191,6 +192,11 @@ Result<void> AssetService::FillImportStatus(AssetId id, Span<const uint8> bytes,
     out.importerId = recorded.importerId;
     out.importerVersion = recorded.importerVersion;
     out.importer = AssetDiagnosticCode::None;
+    // 옵션 Record의 스키마 번호가 옵션 타입의 번호다(임포트가 그렇게 쓴다).
+    const auto options = recorded.options.IsEmpty()
+                             ? Result<RecordHeader>::Failure(ErrorCode::NotFound)
+                             : ReadRecordHeader(recorded.options.View());
+    out.optionsType = options ? options.Value().schema : TypeId{};
     out.sources.Clear();
     if (auto named = out.importerName.TryAssign(recorded.importerName.View()); !named) {
         return FailStatus<void>(failure, AssetDiagnosticCode::None, named.Error(), id);

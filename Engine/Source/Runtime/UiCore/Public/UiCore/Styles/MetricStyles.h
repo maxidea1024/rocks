@@ -430,6 +430,16 @@ inline constexpr MetricKey<float> DistributionEndGapMetric{
 inline constexpr MetricKey<float> DistributionRowGapMetric{
     "DistributionValueBox.RowGap", 61, MetricOwner::EditorStyle,
     [](const StyleMetrics& m) noexcept { return m.spacing.xSmall; }};
+// 디테일 격자의 경고 줄이다(Docs/Design/UiToolkit 35.21절): 아이콘과 글 사이, 줄의 여백(오른쪽과
+// 아래에만 둔다 — 왼쪽은 이름에 맞추고 위는 열 부분의 여백으로 충분하다).
+inline constexpr MetricKey<float> PropertyGridWarningIconGapMetric{
+    "PropertyGrid.WarningIconGap", 62, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+inline constexpr MetricKey<Vec4> PropertyGridWarningPaddingMetric{
+    "PropertyGrid.WarningPadding", 30, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept {
+        return Vec4{0.0f, 0.0f, m.spacing.small, m.spacing.small};
+    }};
 inline constexpr MetricKey<Vec4> PropertyGridValuePaddingMetric{
     "PropertyGrid.ValuePadding", 26, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
         return Vec4{m.spacing.large, 0.0f, m.spacing.xxSmall, 0.0f};
@@ -527,6 +537,8 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &DistributionLabelGapMetric,
     &DistributionEndGapMetric,
     &DistributionRowGapMetric,
+    // 디테일 격자의 경고 줄.
+    &PropertyGridWarningIconGapMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,
@@ -566,6 +578,8 @@ inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &PropertyGridRightPaddingMetric,
     &PropertyGridTablePaddingMetric,
     &PropertyGridEmptyMessagePaddingMetric,
+    // 디테일 격자의 경고 줄.
+    &PropertyGridWarningPaddingMetric,
 };
 
 inline constexpr usize FloatMetricKeyCount =
