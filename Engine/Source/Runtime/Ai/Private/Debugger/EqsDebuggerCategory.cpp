@@ -3,6 +3,7 @@
 #include "DebuggerObjects.h"
 #include "EqsItemMarks.h"
 
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/Eqs/EnvQueryDescribeContext.h>
 #include <Ai/Eqs/EnvQueryManager.h>
 #include <Ai/Eqs/EnvQueryRuntimeGenerator.h>
@@ -205,7 +206,7 @@ void EqsDebuggerCategory::Collect(const GameplayDebuggerContext& context,
     // 목록이 없을 때 누른 키는 버린다. 나중에 목록이 생겨도 한꺼번에 넘어가지 않는다.
     const usize steps = steps_;
     steps_ = 0;
-    const auto* const manager = world.GetSubsystem<EnvQueryManager>();
+    const auto* const manager = FindActiveAiSubsystem<EnvQueryManager>(world);
     if (manager == nullptr) {
         out.Line().Text("Query manager: ").Value("none");
         return;

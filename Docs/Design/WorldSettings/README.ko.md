@@ -1,6 +1,6 @@
 # WorldSettings
 
-기준일: 2026-12-18 · 개정 14 · 상태: **WT3·WT5a–WT5d 구현(WT5 끝), WTR6 Sparks 끝 — WT4는 Strata**
+기준일: 2026-12-31 · 개정 15 · 상태: **WT3·WT5a–WT5d·WT6(AI 스위치) 구현, WTR6 Sparks 끝 — WT4는 Strata**
 
 레벨마다 하나씩 있는 설정 Actor다. 주 Level의 것이 World 전체의 설정이 된다. UE `AWorldSettings`(`EN/Classes/GameFramework/WorldSettings.h`)에 해당한다. [Ignis](../Ignis/README.ko.md) 14.1절이 선행 단계로 정했다(결정 IGD14 — 없는 기반을 다른 자리에 임시로 두지 않고 정식으로 먼저 만든다).
 
@@ -11,7 +11,7 @@
 | [3. 필드](03-Fields.ko.md) | UE 필드 전부의 Rocks 자리·이름·기본값·소비자·단계, 넣지 않는 필드와 까닭 |
 | [4. 저장·열기·시작](04-SaveLoadStart.ko.md) | 새 레벨, 저장 검사, 편집 열기·게임 로드·Tryout, 맵 열기 순서(Director 선택), 쿠킹, 네트워크 |
 | [5. 편집기](05-Editor.ko.md) | Strata World Settings 패널, 여는 길, 아웃라이너·선택·삭제, World Override 메뉴, 편집 후처리 |
-| [6. 결정·단계](06-DecisionsStages.ko.md) | 결정 WTD1–, UE와 다른 점, 단계 WT1–WT5, 시험, 다른 문서 개정·요청, 리뷰 반영, 개정 기록 |
+| [6. 결정·단계](06-DecisionsStages.ko.md) | 결정 WTD1–, UE와 다른 점, 단계 WT1–WT6, 시험, 다른 문서 개정·요청, 리뷰 반영, 개정 기록 |
 
 ## 용어
 

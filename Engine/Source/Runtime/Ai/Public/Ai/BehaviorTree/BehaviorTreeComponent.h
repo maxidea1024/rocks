@@ -76,7 +76,8 @@ public:
 
     // templates의 0번 트리를 시작한다(UE StartTree). 같은 트리가 돌고 있으면 할 일이 없고, 다른
     // 트리면 멈추고 바꾼다. 오류(Error 로그): null 묶음·실행할 수 없는 template InvalidArgument,
-    // blackboard가 맞지 않으면 InvalidArgument, 할당 실패 그 오류.
+    // blackboard가 맞지 않으면 InvalidArgument, 할당 실패 그 오류. 맵이 AI를 껐으면(WorldSettings
+    // enableAiSystem) 오류가 아니라 Info를 남기고 NotReady다.
     Result<void> StartTree(SharedPtr<const BehaviorTreeTemplateSet> templates,
                            BtExecutionMode mode = BtExecutionMode::Looped) noexcept;
 
@@ -616,6 +617,9 @@ private:
                                     const BehaviorTreeTemplate& tree,
                                     const BtRuntimeNode* originNode, int32 originInstance) noexcept;
     Result<void> ReserveInstanceCapacity(const BehaviorTreeTemplate& tree) noexcept;
+    // 이 World에서 트리를 돌릴 수 있는지다. 맵이 AI를 껐으면(IsAiSystemEnabled) Info를 남기고
+    // 거짓이다. blackboard도 비어 있을 때라 호환 검사보다 먼저 본다.
+    bool CanRunInWorld(const BehaviorTreeTemplate& tree) const noexcept;
     bool IsBlackboardCompatible(const BehaviorTreeTemplate& tree) noexcept;
     // 노드 memory 초기화·정리다(UE FBehaviorTreeInstance::Initialize·CleanupNodes — base는
     // instance memory 블록 시작).
