@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.7.0"
+compiler "sparks 0.8.0"
 profile full
 content 2948c6709eaebd0dc81c987431f9a67752205439cf6d9f4436243ecdf6d8aa91
 interface 2a559f79f09a078b2d49c213f8e5549c3af23ad2d3f3b9f40693089b723facc6
@@ -58,7 +58,7 @@ t50 = "Note"
 t51 = "string?"
 t52 = "Held"
 t53 = "Gear{Label:string,Weight:int,Fill:float32}"
-t54 = "sparks 0.7.0"
+t54 = "sparks 0.8.0"
 t55 = "Main"
 ref0 = field Netted.Plain args ">i64"
 ref1 = field Netted.Local args ">i64"

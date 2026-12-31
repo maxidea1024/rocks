@@ -166,11 +166,13 @@ VmFaultKind VmSession::Enqueue(uint64 publisher, const VmEventKey& key,
             }
         }
 
+        DiscardWaitingRpcs(root);
+
         return VmFaultKind::CascadeLimit;
     }
 
     // 스크립트 큐 상한은 스크립트 항목만 센다(native 항목은 inbox 상한 — d1-D5).
-    if (!native && QueuedCount() - nativeQueued_ >= MaxQueuedItems) {
+    if (!native && QueuedCount() - nativeQueued_ + WaitingRpcCount() >= MaxQueuedItems) {
         return VmFaultKind::BudgetExceeded;
     }
 
@@ -1009,6 +1011,16 @@ Result<void> VmSession::Drain() noexcept {
         }
 
         ++deliveredInPhase_;
+        if (item.rpc) {
+            auto taken = TakeQueuedRpc(item);
+            ReleaseItem(item);
+            if (!taken) {
+                return taken;
+            }
+
+            continue;
+        }
+
         // 구독자 하나 항목(c3-D2)은 그 instance가 그대로일 때만 전달한다.
         const bool onlyGone = item.only != NoBytecodeIndex &&
                               (item.only >= instances_.Size() || !instances_[item.only].attached ||
@@ -1244,11 +1256,7 @@ Result<void> VmSession::Drain() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> VmSession::OpenPhase() noexcept {
-    if (closed_ || execution_.running_) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
+Result<void> VmSession::BeginPhase() noexcept {
     BeginEntry();
     execution_.keepLogs_ = true;
     deliveredInPhase_ = 0;
@@ -1260,6 +1268,18 @@ Result<void> VmSession::OpenPhase() noexcept {
 
     for (usize at = queueHead_; at < queue_.Size(); ++at) {
         queue_[at].carried = true;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> VmSession::OpenPhase() noexcept {
+    if (closed_ || execution_.running_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto begun = BeginPhase(); !begun) {
+        return begun;
     }
 
     auto drained = Drain();

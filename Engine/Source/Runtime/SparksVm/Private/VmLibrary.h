@@ -223,6 +223,9 @@ public:
     static Allocator& AllocatorOf(VmLibraryContext& context) noexcept;
     // 로그 기록을 더한다(할당 실패는 기록을 버린다 — 로그는 결과에 영향을 주지 않는다).
     static void Log(VmLibraryContext& context, VmLogLevel level, StringView message) noexcept;
+    // 지금 도는 RPC가 네트워크로 온 것인지다(`FromNetwork` — ScriptRuntime 58장 rp-D10). host에
+    // 묻고, host가 없거나 도는 RPC가 없으면 거짓이다.
+    static bool FromNetwork(const VmLibraryContext& context) noexcept;
     // `Log.*`를 부른 `CALLL`의 위치다(ScriptRuntime 48장 lg-D2).
     static VmLogSite LogSite(const VmLibraryContext& context) noexcept;
 };

@@ -689,6 +689,11 @@ public:
     // 중이면 WrongContext다.
     Result<void> OpenStage() noexcept;
 
+    // 객체의 시작을 기다리던 RPC를 부른 순으로 돌린다(VM RunWaitingRpcs — 58장). World의 시작 처리
+    // 바로 뒤에 부른다. 기다리는 것이 없으면 단계를 열지 않는다. 실패는 OpenStage와 같다.
+    //   (void)runtime.RunWaitingRpcs();   // EngineStage::ScriptStarted
+    Result<void> RunWaitingRpcs() noexcept;
+
     // 정지 실행 재개 단계다(VM Advance — 같은 인자). 단계 키는 OpenStage와 같이 지운다.
     Result<void> Advance(double gameDelta, double uiDelta, bool paused = false) noexcept;
 
@@ -771,6 +776,14 @@ public:
     void SetStartObserver(StartObserver observer, void* user) noexcept {
         startObserver_ = observer;
         startObserverUser_ = user;
+    }
+
+    // 객체의 Start hook을 부르기 바로 앞에 불릴 콜백이다. pause로 미룬 Start는 실제로 부를 때
+    // 알린다. World가 BeginExternalStart로 잇는다. 콜백은 VM을 부르거나 instance를 붙이고 떼지
+    // 않아야 한다. observer가 null이면 알리지 않는다.
+    void SetStartBeginObserver(StartObserver observer, void* user) noexcept {
+        startBeginObserver_ = observer;
+        startBeginObserverUser_ = user;
     }
 
     // VM이 Tick을 멈췄거나(Tick 계열 hook fault) 격리한 instance(stopped 참), 그리고 reload가 Tick
@@ -1280,6 +1293,8 @@ private:
     void NotifyClosed() noexcept;
     StartObserver startObserver_ = nullptr;
     void* startObserverUser_ = nullptr;
+    StartObserver startBeginObserver_ = nullptr;
+    void* startBeginObserverUser_ = nullptr;
     TickStateObserver tickStateObserver_ = nullptr;
     void* tickStateObserverUser_ = nullptr;
     RevisionObserver revisionObserver_ = nullptr;

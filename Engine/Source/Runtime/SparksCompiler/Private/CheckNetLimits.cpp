@@ -17,6 +17,9 @@ constexpr uint64 MaxNetFieldBits = 2 * 1024 * 1024;
 constexpr uint64 ElementIdBits = 40;
 constexpr uint32 MinRemovedCount = 16; // 지운 키를 적어도 이만큼 함께 싣는다(NetTombstoneLimit)
 constexpr usize MaxFields = 256;
+constexpr usize MaxRpcs = 256;
+// RPC 인자는 한 번 가고 마므로 필드보다 크다(GameNetworking 8.17절).
+constexpr uint64 MaxArgumentContainerBits = 512 * 1024;
 constexpr usize MaxGroups = 8;
 constexpr uint32 DefaultCount = 64;
 constexpr uint32 DefaultTextBytes = 1024;
@@ -449,6 +452,29 @@ void TypeChecker::CheckNetCollection(const CheckContext& context, uint32 at, uin
     }
 }
 
+void TypeChecker::CheckRpcArgumentSize(const CheckContext& context, uint32 at,
+                                       uint32 type) noexcept {
+    const NetValueFacts facts = NetFactsOf(type, DefaultCount, DefaultTextBytes, false);
+    if (ReportNetObstacle(context, at, facts) || facts.largest <= MaxArgumentContainerBits) {
+        return;
+    }
+
+    StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+    const bool direct = IsCollection(type) && facts.largest == facts.bits;
+    message.AppendFormat("{} can need {} bits, and a container in an RPC argument can use {}.",
+                         direct ? "This argument" : "A container inside this argument",
+                         facts.largest, MaxArgumentContainerBits);
+    if (binder_.Succeeded(message)) {
+        Report(context, DiagnosticCode::NetSchemaLimit, at, message.View(),
+               "Without '@net' limits a container counts 64 elements and a string counts 1024 "
+               "bytes.",
+               direct ? StringView("Put the container in a struct and write '@net(MaxCount: ...)' "
+                                   "or '@net(MaxElementBytes: ...)' on it there.")
+                      : StringView("Write '@net(MaxCount: ...)' or '@net(MaxElementBytes: ...)' on "
+                                   "that container in the struct."));
+    }
+}
+
 void TypeChecker::CheckNetClassLimits(const CheckContext& context, uint32 symbol) noexcept {
     const Compilation& c = compilation_;
     Array<uint32> chain(allocator_);
@@ -464,6 +490,8 @@ void TypeChecker::CheckNetClassLimits(const CheckContext& context, uint32 symbol
     StringView groups[MaxGroups];
     usize groupCount = 0;
     usize fieldCount = 0;
+    usize rpcCount = 0;
+    bool rpcsReported = false;
     bool fieldsReported = false;
     bool groupsReported = false;
     for (usize step = chain.Size(); step > 0; --step) {
@@ -476,6 +504,30 @@ void TypeChecker::CheckNetClassLimits(const CheckContext& context, uint32 symbol
         }
 
         for (const uint32 member : tree.Children(members)) {
+            if (tree.Node(member).kind == SyntaxKind::Function) {
+                // 재정의는 기반의 RPC다(번호가 늘지 않는다).
+                const uint32 function = c.NodeSymbol(entry.module, tree.Child(member, 2));
+                if (function == NoSymbol ||
+                    (c.symbols_[function].flags & SymbolFlags::Override) != 0 ||
+                    !HasAttribute(entry.module, member, "rpc")) {
+                    continue;
+                }
+
+                ++rpcCount;
+                if (rpcCount > MaxRpcs && !rpcsReported) {
+                    rpcsReported = true;
+                    if (own) {
+                        Report(context, DiagnosticCode::NetSchemaLimit, tree.Child(member, 2),
+                               "A class can have 256 '@rpc' functions, counting its base classes.",
+                               "Every RPC has a number that is sent with it.",
+                               "Send several messages through one RPC that takes an enum or a "
+                               "struct.");
+                    }
+                }
+
+                continue;
+            }
+
             if (tree.Node(member).kind != SyntaxKind::Field ||
                 !HasAttribute(entry.module, member, "net")) {
                 continue;

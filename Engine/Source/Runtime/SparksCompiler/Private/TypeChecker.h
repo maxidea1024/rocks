@@ -316,6 +316,19 @@ private:
                         NetFieldAttribute& out) noexcept;
     void CheckRpcArguments(const CheckContext& context, uint32 attribute,
                            Span<const uint32> arguments) noexcept;
+    // `@rpc` 인자의 값이다(쓰지 않은 칸은 기본값). validator는 검증 함수의 이름이다. readable이
+    // false면 읽지 못한 값이 있다(검사가 이미 알렸다).
+    struct RpcFunctionAttribute {
+        BytecodeRpcTarget target = BytecodeRpcTarget::Server;
+        bool reliable = false;
+        bool skipOwner = false;
+        bool readable = true;
+        double rateLimit = 0.0;
+        uint32 burst = 0;
+        StringView validator;
+    };
+    // 함수(재정의면 처음 선언)의 `@rpc` 인자를 out에 읽는다. RPC가 아니면 false다.
+    bool RpcAttributeOf(uint32 function, RpcFunctionAttribute& out) noexcept;
     // 함수 선언의 `@rpc(Server, Validate: F)`에서 이름 F의 노드다(없으면 NoNode).
     uint32 RpcValidateArgument(uint32 module, uint32 function) const noexcept;
 
@@ -414,6 +427,9 @@ private:
     uint32 OverriddenEngineFunction(uint32 function) const noexcept;
     // 재정의 사슬이 schema `const` 엔진 함수에 닿는지다(const 재정의 문맥 — 33.8.6).
     bool OverridesConstEngineFunction(uint32 function) const noexcept;
+    // 함수에 적용되는 `@rpc` attribute 노드와 그 모듈이다. 재정의는 처음 선언의 것이다. RPC가
+    // 아니면 NoNode다.
+    uint32 RpcAttribute(uint32 function, uint32& module) const noexcept;
     // `@rpc` 함수의 대상 접두 이름(`Server` 등)이다. 재정의는 기반의 것을 잇는다. RPC가 아니면
     // 빈 글자, 대상을 모르면 "?".
     StringView RpcTarget(uint32 function) const noexcept;
@@ -468,7 +484,9 @@ private:
     void ReportNetStart(const CheckContext& context, uint32 at, uint32 type) noexcept;
     // 표준 복제 컨테이너를 쓸 수 있는 자리(S1011 — CheckNetContainers.cpp)다.
     void CheckNetContainers(uint32 module) noexcept;
-    // 클래스 사슬의 `@net` 필드 수와 그룹 수다(S1012 — 넘게 만든 클래스에서 한 번).
+    // RPC 매개변수에 든 컨테이너의 크기다(S1012 — ScriptRuntime 58장 rp-D13).
+    void CheckRpcArgumentSize(const CheckContext& context, uint32 at, uint32 type) noexcept;
+    // 클래스 사슬의 `@net` 필드 수와 그룹 수, `@rpc` 함수 수다(S1012 — 넘게 만든 클래스에서 한 번).
     void CheckNetClassLimits(const CheckContext& context, uint32 symbol) noexcept;
     // 권한 시험(`Owner.HasAuthority`, Actor의 `HasAuthority`, 그것을 한 항으로 둔 `&&`)인지다.
     bool IsAuthorityTest(uint32 module, uint32 expression) const noexcept;

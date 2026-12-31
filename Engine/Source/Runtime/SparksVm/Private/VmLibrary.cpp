@@ -523,6 +523,12 @@ void VmLibrary::Log(VmLibraryContext& context, VmLogLevel level, StringView mess
     }
 }
 
+bool VmLibrary::FromNetwork(const VmLibraryContext& context) noexcept {
+    const VmExecution& execution = *context.execution;
+    VmHost* host = execution.link_ != nullptr ? execution.link_->Host() : nullptr;
+    return host != nullptr && host->IsRpcFromNetwork();
+}
+
 VmLogSite VmLibrary::LogSite(const VmLibraryContext& context) noexcept {
     // `CALLL`의 위치다(lg-D2 — NoteIgnored와 같은 출처). frame이 없거나 위치 표 밖이면 기본값.
     const VmExecution& execution = *context.execution;
@@ -548,7 +554,7 @@ VmLogSite VmLibrary::LogSite(const VmLibraryContext& context) noexcept {
 }
 
 bool VmLibrary::Capturable(StringView name) noexcept {
-    if (name.StartsWith("Random.") || name.StartsWith("Log.")) {
+    if (name.StartsWith("Random.") || name.StartsWith("Log.") || name == "FromNetwork") {
         return false;
     }
 

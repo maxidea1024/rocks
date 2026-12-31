@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.7.0"
+compiler "sparks 0.8.0"
 profile full
 content 7327a3afd74d5a5d26aa9b5036696bfb8e0752e6de2b4a8c13024e59475c8aae
 interface 6fcd4dd5f008c7b1040d8c383a9a24533c62dc7533c2a67b05c0b6d2155828a2
@@ -60,7 +60,7 @@ t47 = "vec3?"
 t48 = "location"
 t49 = "z"
 t50 = "Pair.$default"
-t51 = "sparks 0.7.0"
+t51 = "sparks 0.8.0"
 t52 = "Main"
 ref0 = type Array<int>
 ref1 = type Map<string, int>

@@ -187,6 +187,25 @@ VmFaultKind VmExecution::EmitEvent(uint32 word, const Banks& banks, ErrorCode& e
         Span<VmBuffer* const>(banks.b + current.registers[2], shape.parameters[2]), error);
 }
 
+VmFaultKind VmExecution::SendRpc(uint32 word, uint32 at, const Banks& banks,
+                                 ErrorCode& error) noexcept {
+    // 창 Ref 0번이 수신자, 인자는 그 뒤다(모양은 RPC 서술자 — 링크가 창을 대조했다). 초기값을
+    // 만드는 동안에는 부르지 않는다.
+    const uint32 ref = DecodeBx(word);
+    const VmLinkedModule::Shape& shape = link_->shapes_[ref];
+    if (session_ == nullptr || !shape.valid || FillsInitialValues()) {
+        return VmFaultKind::ContractViolation;
+    }
+
+    const uint32 function = frames_[frames_.Size() - 1].function;
+    const BytecodeFunction& current = module_->functions[function];
+    return session_->SendRpc(
+        {link_, ref, function, at - current.firstWord},
+        Span<const uint64>(banks.s + current.registers[0], shape.parameters[0]),
+        Span<const uint64>(banks.r + current.registers[1], shape.parameters[1]),
+        Span<VmBuffer* const>(banks.b + current.registers[2], shape.parameters[2]), error);
+}
+
 VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Banks& banks,
                                   ErrorCode& error) noexcept {
     VmHost* host = link_->host_;

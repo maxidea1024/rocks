@@ -33,8 +33,10 @@ enum NetArgument : uint32 {
 constexpr StringView NetArgumentNames[NetArgumentCount] = {
     "Group", "Min", "Max", "Precision", "MaxCount", "MaxElementBytes"};
 
+// 순서가 BytecodeRpcTarget과 같다.
 constexpr StringView RpcTargets[] = {"Server", "AllClients", "OwnerClient"};
-constexpr StringView RpcReliability[] = {"Reliable", "Unreliable"};
+constexpr StringView RpcReliable = "Reliable"; // 쓰지 않으면 `Unreliable`이다
+constexpr StringView RpcReliability[] = {RpcReliable, "Unreliable"};
 constexpr StringView RpcSkipOwner = "SkipOwner";
 constexpr StringView RpcSkipOwnerTarget = "AllClients";
 constexpr StringView RpcServerTarget = "Server";
@@ -594,6 +596,68 @@ void TypeChecker::CheckRpcArguments(const CheckContext& context, uint32 attribut
         ReportAttributeArgument(context, seen[RpcBurst], "'Burst' needs 'RateLimit:'.",
                                 "Write '@rpc(Server, RateLimit: 5, Burst: 10)'.");
     }
+}
+
+bool TypeChecker::RpcAttributeOf(uint32 function, RpcFunctionAttribute& out) noexcept {
+    uint32 module = 0;
+    const uint32 attribute = RpcAttribute(function, module);
+    if (attribute == NoNode) {
+        return false;
+    }
+
+    out = RpcFunctionAttribute{};
+    const SyntaxTree& tree = compilation_.trees_[module];
+    const uint32 list = tree.Child(attribute, 0);
+    const Span<const uint32> arguments = list == NoNode || tree.Node(list).kind != SyntaxKind::List
+                                             ? Span<const uint32>()
+                                             : tree.Children(list);
+    const usize target = arguments.IsEmpty()
+                             ? sizeof(RpcTargets) / sizeof(RpcTargets[0])
+                             : NetWordIndex(RpcTargets, ArgumentWord(module, arguments[0]));
+    if (target >= sizeof(RpcTargets) / sizeof(RpcTargets[0])) {
+        out.readable = false;
+        return true;
+    }
+
+    out.target = static_cast<BytecodeRpcTarget>(target);
+    for (usize index = 1; index < arguments.Size(); ++index) {
+        const uint32 argument = arguments[index];
+        const StringView key = ArgumentKey(module, argument);
+        const uint32 value = tree.Child(argument, 1);
+        if (key.IsEmpty()) {
+            const StringView word = ArgumentWord(module, argument);
+            out.reliable = out.reliable || word == RpcReliable;
+            out.skipOwner = out.skipOwner || word == RpcSkipOwner;
+            out.readable =
+                out.readable && (IsNetWord(RpcReliability, word) || word == RpcSkipOwner);
+            continue;
+        }
+
+        switch (NetWordIndex(RpcArgumentNames, key)) {
+        case RpcRateLimit: {
+            const ConstantValue number = AttributeNumber(module, value, false, true);
+            out.readable = out.readable && IsPositiveNumber(number);
+            out.rateLimit = IsPositiveNumber(number) ? BoundOf(number) : 0.0;
+            break;
+        }
+        case RpcBurst: {
+            const ConstantValue number = AttributeNumber(module, value, true, true);
+            out.readable = out.readable && IsPositiveCount(number);
+            out.burst = IsPositiveCount(number) ? static_cast<uint32>(number.magnitude) : 0;
+            break;
+        }
+        case RpcValidate:
+            out.readable =
+                out.readable && value != NoNode && tree.Node(value).kind == SyntaxKind::Identifier;
+            out.validator = out.readable ? TokenText(module, value) : StringView();
+            break;
+        default:
+            out.readable = false;
+            break;
+        }
+    }
+
+    return true;
 }
 
 uint32 TypeChecker::RpcValidateArgument(uint32 module, uint32 function) const noexcept {

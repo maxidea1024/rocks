@@ -355,6 +355,12 @@ uint32 BytecodeEncoder::SymbolRef(BytecodeRefKind kind, uint32 symbol, uint32 ty
         detail = found == nullptr ? NoBytecodeIndex : *found;
     }
 
+    // RPC는 부르는 쪽이 알던 매개변수 형태를 싣는다. reload 뒤에도 도는 옛 실행이 부른 것을 VM이
+    // 가려낸다(ScriptRuntime 58장 rp-D3).
+    if (kind == BytecodeRefKind::RpcFunction) {
+        detail = RpcSignature(symbol);
+    }
+
     // Sparks struct의 필드는 TYPE 필드 번호를 보조 번호로 둔다(엔진 struct 필드는 없음 — LC5d).
     if (kind == BytecodeRefKind::StructField && entry.owner != NoSymbol &&
         TypeTable(entry.owner) != NoBytecodeIndex) {
@@ -367,7 +373,8 @@ uint32 BytecodeEncoder::SymbolRef(BytecodeRefKind kind, uint32 symbol, uint32 ty
     if (arguments == NoBytecodeIndex &&
         (kind == BytecodeRefKind::NativeFunction || kind == BytecodeRefKind::NativeBaseFunction ||
          kind == BytecodeRefKind::Field || kind == BytecodeRefKind::ImportedFunction ||
-         kind == BytecodeRefKind::VirtualFunction || kind == BytecodeRefKind::Event ||
+         kind == BytecodeRefKind::VirtualFunction || kind == BytecodeRefKind::RpcFunction ||
+         kind == BytecodeRefKind::Event ||
          (kind == BytecodeRefKind::StructField && detail == NoBytecodeIndex))) {
         arguments = HostDescriptor(kind, symbol);
     }
@@ -2575,9 +2582,10 @@ void BytecodeEncoder::EncodeCall(const IrInstruction& i) noexcept {
     const SourceSpan span = i.span;
     Opcode op = Opcode::Call;
     const SymbolKind calleeKind = c_.symbols_[i.extra].kind;
-    const bool language = i.sub != IrCallRpc && (calleeKind == SymbolKind::LanguageFunction ||
-                                                 calleeKind == SymbolKind::LanguageField ||
-                                                 calleeKind == SymbolKind::PreludeValue);
+    const bool language =
+        i.sub != IrCallRpc &&
+        (calleeKind == SymbolKind::LanguageFunction || calleeKind == SymbolKind::LanguageField ||
+         calleeKind == SymbolKind::ContextName || calleeKind == SymbolKind::PreludeValue);
     uint32 ref = language ? 0 : Bx(CallRef(i.extra, i.sub, i.types, op));
     // 하위 실행 호출(SparksRuntime 2.5절): 같은 창 규칙의 CALLW.
     if ((i.sub == IrCallChild || i.sub == IrCallBaseChild) && op == Opcode::Call) {

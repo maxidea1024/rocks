@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.7.0"
+compiler "sparks 0.8.0"
 profile full
 content 42373a41f73a98d80580125d7f9a8cae617d017b9a8dcd9af222e71b31a42ece
 interface 3547da5b9442caf3ff7bc65065e0f54efd44a18fe1a444b67cb1ea7a4b49be21
@@ -53,7 +53,7 @@ t46 = "ItemRemoved"
 t47 = "ItemChanged"
 t48 = "Reset"
 t49 = "Changed"
-t50 = "sparks 0.7.0"
+t50 = "sparks 0.8.0"
 t51 = "Main"
 ref0 = type Item type0
 ref1 = struct-field Item.Count field0

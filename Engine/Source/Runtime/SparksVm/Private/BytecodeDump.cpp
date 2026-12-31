@@ -63,6 +63,9 @@ public:
                 out_.AppendFormat(" type{}", ref.detail);
             } else if (ref.kind == BytecodeRefKind::StructField && ref.detail != NoBytecodeIndex) {
                 out_.AppendFormat(" field{}", ref.detail);
+            } else if (ref.kind == BytecodeRefKind::RpcFunction && ref.detail != NoBytecodeIndex) {
+                out_.Append(" signature ");
+                Quoted(module_.String(ref.detail));
             } else if (ref.detail != NoBytecodeIndex) {
                 out_.AppendFormat(" type ref{}", ref.detail);
             }
@@ -376,12 +379,49 @@ public:
             out_.Append("\n");
         }
 
+        // RPC 표(형식 29): 클래스.메서드, 대상, 쓴 인자, 매개변수 형태와 null 금지 객체의 자리.
+        for (usize index = 0; index < module_.rpcs.Size(); ++index) {
+            Rpc(index, module_.rpcs[index]);
+        }
+
         for (const BytecodeFunction& function : module_.functions) {
             Function(function);
         }
     }
 
 private:
+    void Rpc(usize index, const BytecodeRpc& rpc) noexcept {
+        out_.AppendFormat("rpc{} = {} {}{}{}{}", index,
+                          module_.String(module_.functions[rpc.function].name),
+                          BytecodeRpcTargetName(rpc.target),
+                          (rpc.flags & BytecodeRpcReliable) != 0 ? " reliable" : "",
+                          (rpc.flags & BytecodeRpcSkipOwner) != 0 ? " skip-owner" : "",
+                          (rpc.flags & BytecodeRpcOverride) != 0 ? " override" : "");
+        if (rpc.rateLimit != 0.0) {
+            out_.AppendFormat(" rate={}", rpc.rateLimit);
+        }
+
+        if (rpc.burst != 0) {
+            out_.AppendFormat(" burst={}", rpc.burst);
+        }
+
+        if (rpc.validator != NoBytecodeIndex) {
+            out_.AppendFormat(" validate={}", module_.String(rpc.validator));
+        }
+
+        out_.AppendFormat(" ({})", module_.String(rpc.signature));
+        constexpr uint32 WordBits = 64;
+        bool first = true;
+        for (uint32 at = 0; at < BytecodeFrameSlots; ++at) {
+            if (((rpc.requiredRefs[at / WordBits] >> (at % WordBits)) & 1u) != 0) {
+                out_.AppendFormat("{}{}", first ? " required=" : ",", at);
+                first = false;
+            }
+        }
+
+        out_.Append("\n");
+    }
+
     // 범위 항목의 `소유.필드`를 쓴다(검증한 모듈 — 번호가 표 안이다).
     void FieldOwner(BytecodeEditOwner table, uint32 field) noexcept {
         if (table == BytecodeEditOwner::ClassField) {

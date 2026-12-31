@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.7.0"
+compiler "sparks 0.8.0"
 profile full
 content bd30bd4bf9c7f9909957d5cac191f73c24b5a344c4c48b7908971ec29ecde5da
 interface 7f5a2c7497fa863f974aa92873b289a03cbe6756ff3b467010bc16076f21fb56
@@ -18,7 +18,7 @@ t11 = "Board.Clear"
 t12 = "ScriptableComponent"
 t13 = "Count"
 t14 = "int"
-t15 = "sparks 0.7.0"
+t15 = "sparks 0.8.0"
 t16 = "Main"
 ref0 = field Panel.Count args ">i64"
 ref1 = function Panel.Reset #1

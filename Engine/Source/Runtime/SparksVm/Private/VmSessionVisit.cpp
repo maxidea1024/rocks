@@ -124,6 +124,16 @@ Result<void> VmSession::VisitRefValues(RefVisitor visit, void* context) const no
             context);
     }
 
+    for (const Item& item : waitingRpcs_) {
+        if (item.publisher != 0) {
+            VisitRefSpan(Span<const uint64>(waitingValues_.Data() + item.firstRef, item.refCount),
+                         visit, context);
+            VisitBufferSpan(
+                Span<VmBuffer* const>(waitingBuffers_.Data() + item.firstBuffer, item.bufferCount),
+                visit, context);
+        }
+    }
+
     for (const Launch& launch : launches_) {
         if (launch.live) {
             VisitRefSpan(

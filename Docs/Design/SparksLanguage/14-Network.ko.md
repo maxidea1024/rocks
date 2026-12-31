@@ -105,12 +105,12 @@ class Weapon : ScriptableComponent {
 - 재정의(`override fn`)는 기반의 `@rpc` 인자를 모두 잇는다. 다시 쓰면 S0621이다. 재정의 본문에서도 아래의 문맥 이름을 쓸 수 있다.
 - 매개변수마다 범위·정밀도·상한을 주는 표기(GN 8.1절)는 첫 단계에 두지 않는다. 받은 값의 범위는 `Validate:`로 검사한다.
 
-**부른 쪽이 곧 실행 쪽일 때(SD83).** 서버가 부른 `Server.F()`, 소유 클라이언트가 부른 `OwnerClient.F()`, 단독 실행의 모든 RPC는 네트워크를 타지 않고 그 자리의 기기에서 실행된다. 이때 본문은 `emit`처럼 발행 큐에 들어가, 지금 조각이 끝난 뒤 같은 스크립트 단계에서 실행된다(깊이 d+1, §5.4의 연쇄 상한이 적용된다). C++의 `Send<이름>`은 그 자리에서 바로 부른다. `Validate:` 함수는 개발 빌드에서만 불러 보고, 거짓이면 본문을 실행하되 위치별로 보고한다(단독 개발에서 잘못된 인자를 일찍 찾는다. 끊을 연결이 없다). `RateLimit:`은 적용하지 않는다. Sparks가 다른 이유는 둘이다.
+**부른 쪽이 곧 실행 쪽일 때(SD83).** 서버가 부른 `Server.F()`, 소유 클라이언트가 부른 `OwnerClient.F()`, 단독 실행의 모든 RPC는 네트워크를 타지 않고 그 자리의 기기에서 실행된다. 이때 본문은 `emit`처럼 발행 큐에 들어가, 지금 조각이 끝난 뒤 같은 스크립트 단계에서 실행된다(깊이 d+1, §5.4의 연쇄 상한이 적용된다). C++의 `Send<이름>`은 그 자리에서 바로 부른다. `Validate:` 함수는 개발 빌드에서만 불러 보고, 거짓이면 본문을 실행하되 위치별로 보고한다(단독 개발에서 잘못된 인자를 일찍 찾는다. 끊을 연결이 없다). 이때 `Validate:` 함수의 fault도 보고만 하고 본문을 실행한다. 출시 빌드에는 이 검사가 없으므로 본문을 건너뛰면 두 빌드의 결과가 달라진다. 위의 "그 호출만 버린다"는 네트워크로 온 호출의 규칙이다. `RateLimit:`은 적용하지 않는다. Sparks가 다른 이유는 둘이다.
 
 - RPC 호출은 부른 본문에 그 함수의 효과를 더하지 않는다(§3.15). 바로 부르면 `on Tick` 안에서 금지된 생성 등이 이 길로 실행된다.
 - 원격일 때도 단독일 때도 "RPC를 부른 다음 문장은 본문보다 먼저 실행된다"가 성립한다. 단독 실행에서만 맞는 순서가 생기지 않는다. 다만 RPC끼리 주고받는 연쇄는 단독 실행에서 한 단계 안에 이어지므로 깊이 상한에 닿을 수 있다.
 
-**실행할 때의 수신 객체.** 원격이든 자기 기기든 본문을 실행하기 직전에 수신 instance를 다시 본다. 이미 끝난 instance(파괴됨, spawn이 실패해 되돌려짐, 격리됨)면 버리고 위치별로 보고한다. 비활성 instance에서는 실행한다. RPC는 이벤트 연결이 아니라 함수 호출이고, 신뢰 RPC가 비활성인 동안 조용히 사라지면 안 되기 때문이다. 아직 시작하지 않은 비활성 instance는 첫 시작 처리가 지난 뒤에 실행한다. 켜질 때까지 기다리면 RPC가 끝없이 쌓이므로 `on Start`보다 먼저다. 켜진 instance는 시작할 때까지 기다린다(GN 6.19절 "RPC의 대기"). `on Disable`·`on Destroy`에서는 `emit`처럼 RPC도 부를 수 없다(S0602 — 자기 기기에서 실행할 instance가 곧 없어진다). 파괴와 함께 보낼 RPC는 `RequestDestroy()`를 부르기 전에 부른다. 이때 신뢰 RPC는 파괴보다 먼저 간다(GN 8.3절).
+**실행할 때의 수신 객체.** 원격이든 자기 기기든 본문을 실행하기 직전에 수신 instance를 다시 본다. 이미 끝난 instance(파괴됨, spawn이 실패해 되돌려짐, 격리됨)면 버리고 위치별로 보고한다. 비활성 instance에서는 실행한다. RPC는 이벤트 연결이 아니라 함수 호출이고, 신뢰 RPC가 비활성인 동안 조용히 사라지면 안 되기 때문이다. 아직 시작하지 않은 비활성 instance는 첫 시작 처리가 지난 뒤에 실행한다. 켜질 때까지 기다리면 RPC가 끝없이 쌓이므로 `on Start`보다 먼저다. 켜진 instance는 시작할 때까지 기다린다(GN 6.19절 "RPC의 대기"). `on Start`가 돌기 시작했으면 시작한 것이다. `await`로 멈춘 `on Start`가 RPC가 낼 이벤트를 기다릴 수 있기 때문이다. 기다린 RPC는 새 연쇄로 돈다(깊이 1). `on Disable`·`on Destroy`에서는 `emit`처럼 RPC도 부를 수 없다(S0602 — 자기 기기에서 실행할 instance가 곧 없어진다). 파괴와 함께 보낼 RPC는 `RequestDestroy()`를 부르기 전에 부른다. 이때 신뢰 RPC는 파괴보다 먼저 간다(GN 8.3절).
 
 **문맥 이름.** 서버 RPC 본문에만 있다. `Validate:` 함수에는 없다.
 
@@ -232,13 +232,14 @@ class Dash : ScriptableComponent, NetSteppable {
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| EI7a (완료 — 2026-12-22) | 컴파일러의 진단: `@net`·`@rpc` 인자(S0623, 인자 `Predicted`의 S1113), S1009, 재정의의 `@rpc` 금지와 `Caller`, `RpcTime`·`FromNetwork`의 이름·타입 판정(시험 schema), `?` 없는 `@net` 객체 필드의 S1002, `on Disable`·`on Destroy`의 RPC 금지, 진입 본문에 엔진 interface 구현 추가, 언어 서버 완성·hover | 없음. `RpcTime`·`FromNetwork`의 코드 생성은 EI7d다. 그때까지 읽는 자리에서 `ContractViolation`으로 멈춘다. 엔진 schema에 `SessionPlayer`·`NetRpcTime`이 생기기 전에는 `Caller`·`RpcTime`이 S0321이다(지금 문맥 이름은 객체 참조만 낼 수 있고 `NetRpcTime`은 값 struct다) |
+| EI7a (완료 — 2026-12-22) | 컴파일러의 진단: `@net`·`@rpc` 인자(S0623, 인자 `Predicted`의 S1113), S1009, 재정의의 `@rpc` 금지와 `Caller`, `RpcTime`·`FromNetwork`의 이름·타입 판정(시험 schema), `?` 없는 `@net` 객체 필드의 S1002, `on Disable`·`on Destroy`의 RPC 금지, 진입 본문에 엔진 interface 구현 추가, 언어 서버 완성·hover | 없음. `FromNetwork`의 코드 생성은 EI7d1, `RpcTime`은 EI7d2다. 그때까지 `RpcTime`은 읽는 자리에서 `ContractViolation`으로 멈춘다. 엔진 schema에 `SessionPlayer`·`NetRpcTime`이 생기기 전에는 `Caller`·`RpcTime`이 S0321이다(지금 문맥 이름은 객체 참조만 낼 수 있고 `NetRpcTime`은 값 struct다) |
 | EI7b1 | 복제 필드 등록: 인자 검사 보강, `MaxElementBytes:`, S1012, bytecode 형식 27, `FieldNetMeta` 변환([ScriptRuntime 56장](../ScriptRuntime/56-EI7b.ko.md)) | 없음 |
 | EI7b2 | 표준 복제 컨테이너(S1011)와 원소 이벤트([ScriptRuntime 56.6절](../ScriptRuntime/56-EI7b.ko.md)) | EI7b1 |
 | EI7b3 | `NetSteppable`·예측 필드(S1010), `NetTimer`·`NetStopwatch` | GN NW11 |
 | EI7c (완료 — 2026-12-22) | 컴파일러·도구·적재: `CodeStrip`(§14.7) | BuildTargets의 `ROCKS_WITH_SERVER_CODE`(있음). 설치 SDK로 하는 게임 빌드는 아직 Game·Editor 타깃만 받으므로(`GamePlanning`), 실제 Client·Server 게임 빌드는 SDK가 그 변형을 실을 때부터다 |
-| EI7d | 실행부 `ScriptNet`: 복제·RPC·수신 단계·`RpcTime`·R4(GN NW15의 몫). 클래스를 등록할 때 복제 필드와 RPC를 TypeRegistry에 함께 알려 `World::IsReplicatedClass`가 Sparks 복제 클래스를 세게 한다. 그전에는 클라이언트가 만든 Sparks 복제 클래스 Actor의 `HasAuthority`가 참이므로, §14.7로 본문을 뺀 클라이언트 빌드는 이 단계 뒤에만 낸다 | GN NW5–NW7 |
-| EI7e | 실행부: 예측(장부·난수·`Changed` 묶기) | EI7d, GN NW11 |
+| EI7d1 | 자기 기기에서 도는 RPC: 발행 큐, 시작 전 객체의 대기, `Validate:`의 개발 빌드 검사, `FromNetwork`, bytecode 형식 29의 RPC 테이블([ScriptRuntime 58장](../ScriptRuntime/58-Rpc.ko.md)). 상대에게 갈 RPC는 버리고 알린다 | 없음 |
+| EI7d2 | 네트워크 실행부: 복제·RPC 보내기와 받기·수신 단계·`Caller`·`RpcTime`·R4. 클래스를 등록할 때 복제 필드와 RPC를 TypeRegistry에 함께 알려 `World::IsReplicatedClass`가 Sparks 복제 클래스를 세게 한다. 그전에는 클라이언트가 만든 Sparks 복제 클래스 Actor의 `HasAuthority`가 참이므로, §14.7로 본문을 뺀 클라이언트 빌드는 이 단계 뒤에만 낸다 | EI7d1, GN NW15(`RpcTime`은 NW11) |
+| EI7e | 실행부: 예측(장부·난수·`Changed` 묶기) | EI7d2, GN NW11 |
 
 ### 14.10 Networking과 맞춘 것
 

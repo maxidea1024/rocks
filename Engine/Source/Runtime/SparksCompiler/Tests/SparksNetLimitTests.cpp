@@ -422,4 +422,74 @@ TEST(SparksNetLimits_FieldsAndGroups) {
     CHECK(groups.all == 1 && groups.matching == 1);
 }
 
+// RPC 인자에 든 컨테이너의 상한이 엔진과 같다. 컨테이너마다 재므로 struct 안의 둘은 합치지 않는다.
+TEST(SparksNetLimits_RpcArgumentsMatchTheEngine) {
+    SystemAllocator allocator;
+    const auto accepts = [](uint32 bytes) noexcept {
+        const FieldNetMeta text{.maxCount = bytes};
+        const net::NetValueShape line = Member(ValueKind::Utf8String, 1, &text);
+        const net::NetValueShape item{.kind = ValueKind::Struct,
+                                      .children = Span<const net::NetValueShape>(&line, 1)};
+        const net::NetValueShape lines{.id = {1, 1},
+                                       .name = "lines",
+                                       .kind = ValueKind::Array,
+                                       .container = rocks::detail::ContainerOpsOf<Array<int32>>(),
+                                       .children = Span<const net::NetValueShape>(&item, 1)};
+        return net::NetSchema::TryMake({.name = "Send",
+                                        .fields = Span<const net::NetValueShape>(&lines, 1),
+                                        .arguments = true})
+            .IsOk();
+    };
+    uint32 low = 0;
+    uint32 high = net::NetMaxElementCount + 1;
+    while (low + 1 < high) {
+        const uint32 middle = low + (high - low) / 2;
+        (accepts(middle) ? low : high) = middle;
+    }
+
+    REQUIRE(low > 0 && low < net::NetMaxElementCount);
+    constexpr StringView Parameters[] = {"lines: Array<Line>", "pages: Pages"};
+    for (const StringView parameter : Parameters) {
+        for (uint32 extra = 0; extra < 2; ++extra) {
+            StringBuilder<512> program(allocator);
+            program.AppendFormat("struct Line {{ @net(MaxCount: {}) var Label: string = \"\"; }}\n"
+                                 "struct Pages {{ var Left: Array<Line> = []; "
+                                 "var Right: Array<Line> = []; }}\n"
+                                 "class A : Actor {{ @rpc(Server) fn Send({}) {{ _ = {}; }} }}\n",
+                                 low + extra, parameter, parameter.SliceBytes(0, 5));
+            REQUIRE(!program.HasFailed());
+            const Outcome outcome =
+                Check(program.View(), DiagnosticCode::NetSchemaLimit, extra == 0);
+            CHECK(outcome.all == extra && outcome.matching == extra);
+        }
+    }
+}
+
+// RPC 수의 상한은 기반 클래스를 더해 센다. 재정의는 번호가 늘지 않는다.
+TEST(SparksNetLimits_RpcCount) {
+    constexpr usize MaxRpcs = 256;
+    SystemAllocator allocator;
+    const auto rpcsIn = [&](usize base, usize derived) noexcept {
+        StringBuilder<32768> program(allocator);
+        program.Append("open class B : Actor {\n    @rpc(Server) open fn First() {\n    }\n");
+        for (usize index = 1; index < base; ++index) {
+            program.AppendFormat("    @rpc(Server) fn B{}() {{\n    }}\n", index);
+        }
+
+        program.Append("}\n\nclass D : B {\n    override fn First() {\n    }\n");
+        for (usize index = 0; index < derived; ++index) {
+            program.AppendFormat("    @rpc(OwnerClient) fn D{}() {{\n    }}\n", index);
+        }
+
+        program.Append("}\n");
+        CHECK(!program.HasFailed());
+        return Check(program.View(), DiagnosticCode::NetSchemaLimit);
+    };
+    CHECK(rpcsIn(200, MaxRpcs - 200).all == 0);
+    const Outcome over = rpcsIn(200, MaxRpcs - 200 + 3);
+    CHECK(over.all == 1 && over.matching == 1);
+    const Outcome base = rpcsIn(MaxRpcs + 1, 2);
+    CHECK(base.all == 1 && base.matching == 1);
+}
+
 } // namespace sparks_net_limit_tests_file

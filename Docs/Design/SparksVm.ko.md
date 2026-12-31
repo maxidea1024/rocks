@@ -16,7 +16,7 @@
 | LC5d1 링크·host 기본 | 링크 단계(`VmLinkedModule` — 언어 함수·native·필드·문맥·리터럴 참조를 로드 때 모두 묶고 못 묶으면 거부), `VmHost`: 객체 handle 생존(`ISSOME.R`·`EQ.R`·`NE.R`), 필드(`GETF`·`SETF`), 문맥 이름(`GETCTX`), native 호출(`CALLN`), 리터럴(`NEWLIT`), 컴파일러의 native·필드 서술자 | SparksTestHost의 schema 기반 가짜 host로 `.run`의 객체 인자·host 호출 기록 golden, 링크 거부 시험 |
 | LC5d2 가상·모듈 사이·엔진 타입 | `CALLV`(host가 대상 결정 — native 또는 Sparks 함수), 다른 모듈 함수(`CALL` ImportedFunction — 링크가 host의 모듈 표로 푼다, frame마다 모듈), `CAST`(`as?` — host 타입 판정), 엔진 struct의 `NEWS`(host 배치·기본값), 엔진 enum·`Name`·`Tag`의 `TOSTR`(host 이름 표), `TagSet`·`Text`의 0 값(null이 빈 값 — 6.5절) | 여러 모듈 사례·가상 호출·엔진 타입 corpus |
 
-대기(`AWAIT`)·이벤트(`EMIT`·`AWAITEV`)·RPC 송신·유지 자원 해제(`RELEASE`)의 실행 의미는 LC6이다. LC5에서 VM은 이 명령을 만나면 `ContractViolation` fault로 실행을 끝낸다(LC6 전의 자리 — 결정적이다). 실행 corpus는 그 명령이 없는 동기 함수만 쓴다.
+대기(`AWAIT`)·이벤트(`EMIT`·`AWAITEV`)·RPC 송신·유지 자원 해제(`RELEASE`)의 실행 의미는 LC6이다. LC5에서 VM은 이 명령을 만나면 `ContractViolation` fault로 실행을 끝낸다(LC6 전의 자리 — 결정적이다). 실행 corpus는 그 명령이 없는 동기 함수만 쓴다. `CALLRPC`는 [ScriptRuntime 58장](ScriptRuntime/58-Rpc.ko.md)부터 실행한다(session 안에서만 — session 없는 실행은 지금도 `ContractViolation`이다).
 
 ## 2. 값과 frame
 
@@ -88,7 +88,7 @@
 ### 6.1 링크(LC5d1)
 
 - **링크 단계:** `LinkModule(module, host, out, reason)`가 verifier를 통과한 모듈의 참조 표를 처음부터 끝까지 한 번 묶어 `VmLinkedModule`(모듈 + 참조 번호별 묶음)을 만든다. `VmExecution::Call`은 링크에 성공한 모듈만 받는다(실패했거나 링크하지 않은 `VmLinkedModule`은 InvalidArgument). 못 묶은 참조가 하나라도 있으면 모듈 전체를 거부하고 `VmLinkError`(참조 번호·종류·이름·사유)를 돌려준다(SL §12 "로드" — 실행 중에 처음 부를 때 발견하는 일이 없다). 언어 함수 묶기(§6a)도 여기로 옮긴다(실행 문맥의 첫 호출 묶기 cache는 없앤다 — 모르는 이름·서술자는 실행 중 `ContractViolation`이 아니라 링크 거부다).
-- **묶는 참조:** `LanguageFunction`(VM 구현 표), `NativeFunction`·`Field`·`Context`·`Literal`·`VirtualFunction`(host `Bind`), TYPE 없는 `Type`·`StructField`(host가 있을 때만 — 6.5절), `ImportedFunction`(서술자 모양만 — 대상은 `LinkImports`), `Function`(같은 모듈 — verifier가 이미 봄), TYPE이 있는 `StructField`·`Type`(TYPE 구역). `Event`·`RpcFunction`은 LC6이 묶을 때까지 묶음 없음이고 그 명령은 실행 중 `ContractViolation`이다(V5).
+- **묶는 참조:** `LanguageFunction`(VM 구현 표), `NativeFunction`·`Field`·`Context`·`Literal`·`VirtualFunction`(host `Bind`), TYPE 없는 `Type`·`StructField`(host가 있을 때만 — 6.5절), `ImportedFunction`(서술자 모양만 — 대상은 `LinkImports`), `Function`(같은 모듈 — verifier가 이미 봄), TYPE이 있는 `StructField`·`Type`(TYPE 구역). `Event`는 LC6이 묶을 때까지 묶음 없음이고 그 명령은 실행 중 `ContractViolation`이다(V5). `RpcFunction`은 서술자로 인자 창의 모양만 묶고, 본문은 부를 때와 전달할 때 수신자의 클래스에서 찾는다(ScriptRuntime 58장 rp-D3).
 - **서술자 대조:** 컴파일러는 `NativeFunction` 참조의 `arguments`에 언어 함수와 같은 문법의 피연산자 서술자(§6a — 수신자 먼저, 결과)를, `Field` 참조에는 필드 타입 하나의 서술자(`>v3` — 결과 자리에 필드 타입)를 싣는다. host는 자기 schema의 시그니처를 같은 문법으로 만들어 글자로 비교하고 다르면 묶기를 거부한다(schema와 모듈이 어긋나면 로드에서 막는다 — BC §5의 "native 시그니처 hash"를 대신한다. 글자 비교라 진단이 읽힌다).
 - **필드 명령 대조:** 링크는 함수 명령을 한 번 훑어 `GETF`·`SETF`의 bank·slot 수(C)가 묶은 필드의 배치와 같은지 본다(다르면 거부). 실행 중에는 다시 보지 않는다. 계산 속성(schema `computed` — SparksBinding B34)은 필드 배치 대신 getter 반환·setter 매개변수 형식으로 서술자와 slot 수를 대조한다(host가 접근자 함수로 묶는다 — EI2).
 - **host 묶음:** `VmHost::Bind(const VmBindRequest&)`는 요청(참조 종류, 이름, 서술자, 리터럴 글자·이름 지정 인자 표, 엔진 선언 ID·주인 TypeId, 계산 속성의 getter·setter FunctionId — 형식 10)을 받아 `VmHostBinding`(host가 정하는 64비트 번호, 필드·리터럴·문맥 결과의 bank·slot 수)을 돌려준다. 실패는 `Result` 오류와 사유 글자다. 같은 host로 링크한 모듈만 그 host로 실행한다(실행 문맥은 링크된 모듈의 host를 쓴다).

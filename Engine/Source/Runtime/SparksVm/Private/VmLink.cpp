@@ -494,6 +494,7 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         // handler 인자 — SparksRuntime 2.3절).
         if (entry.kind == BytecodeRefKind::ImportedFunction ||
             entry.kind == BytecodeRefKind::VirtualFunction ||
+            entry.kind == BytecodeRefKind::RpcFunction ||
             (entry.kind == BytecodeRefKind::Event && entry.arguments != NoBytecodeIndex)) {
             detail::VmSignature signature;
             if (entry.arguments == NoBytecodeIndex ||
@@ -720,9 +721,10 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
                 }
             }
 
-            // CALLN·CALLV·EMIT: 서술자의 피연산자·결과가 창에 들어가야 한다(LC5d1 리뷰 B4 — host가
-            // 창 밖을 쓰지 않게 VM이 먼저 막는다).
-            if (op == Opcode::CallN || op == Opcode::CallV || op == Opcode::Emit) {
+            // CALLN·CALLV·CALLRPC·EMIT: 서술자의 피연산자·결과가 창에 들어가야 한다(LC5d1 리뷰 B4 —
+            // host가 창 밖을 쓰지 않게 VM이 먼저 막는다).
+            if (op == Opcode::CallN || op == Opcode::CallV || op == Opcode::CallRpc ||
+                op == Opcode::Emit) {
                 const BytecodeRef& entry = module.refs[DecodeBx(word)];
                 detail::VmSignature signature;
                 if (entry.arguments == NoBytecodeIndex ||
@@ -792,6 +794,25 @@ void VmHost::OnFieldWritten(uint64, const VmLinkedModule&, uint32, uint32) noexc
 
 VmFaultKind VmHost::OnFieldWriting(uint64) noexcept {
     return VmFaultKind::None;
+}
+
+bool VmHost::RunsRpcHere(uint64, BytecodeRpcTarget) noexcept {
+    return true;
+}
+
+bool VmHost::RpcWaits(uint64 receiver, uint64& root) noexcept {
+    root = receiver;
+    return false;
+}
+
+void VmHost::BeginRpc(uint64, BytecodeRpcTarget) noexcept {
+}
+
+void VmHost::EndRpc() noexcept {
+}
+
+bool VmHost::IsRpcFromNetwork() noexcept {
+    return false;
 }
 
 Result<void> VmHost::OnEventConnected(uint64, uint64, uint64, const VmEventKey&) noexcept {

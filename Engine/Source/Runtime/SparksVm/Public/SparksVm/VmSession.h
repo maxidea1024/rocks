@@ -591,6 +591,28 @@ public:
     // 새 스크립트 단계를 연다: 단계당 전달 수를 0으로 두고 이월 항목을 전달한다.
     Result<void> OpenPhase() noexcept;
 
+    // ---- 자기 기기에서 도는 RPC(ScriptRuntime 58장) ----
+
+    // 수신 객체가 시작하기를 기다리는 RPC의 상한이다(루트 객체마다).
+    static constexpr uint32 MaxWaitingRpcsPerRoot = 1024;
+
+    // 시작을 기다리던 RPC를 부른 순으로 돌린다. host가 객체의 시작 처리 바로 뒤에 부른다. 기다리는
+    // 것이 있으면 새 단계를 열어(OpenPhase와 같다) 준비된 것을 큐의 이월 항목보다 먼저 돌리고,
+    // 없으면 아무 일도 하지 않는다. 아직 기다리는 대상이 있는 루트는 그 뒤의 호출도 남는다. 실패는
+    // OpenPhase와 같다.
+    Result<void> RunWaitingRpcs() noexcept;
+
+    // 시작을 기다리는 RPC 수다.
+    uint32 WaitingRpcCount() const noexcept {
+        return waitingRpcCount_;
+    }
+
+    // 본문을 돌리지 않고 버린 RPC 수다(누적 — 까닭은 IgnoredSites의 VmRpcDrop). fault가 큐를 비워
+    // 함께 없어진 것(연쇄 상한, 실패한 생성)은 세지 않는다. 그 fault가 알린다.
+    uint64 DroppedRpcs() const noexcept {
+        return droppedRpcs_;
+    }
+
     // host 진입 발행이다(native 이벤트·시험): 발행자 handle과 key의 항목을 깊이 1로 넣고 전달한다.
     // 인자는 Scalar·Ref·Buf별(Buf는 빌려 준다 — 항목이 참조를 더한다). 실행 중(native 호출 안)이면
     // 지금 조각의 깊이 + 1로 넣기만 한다(전달은 바깥 진입). key의 글자는 항목이 전달될 때까지(이월
@@ -1400,6 +1422,28 @@ private:
         // 아니면 순번이 그 값인 연결에만 간다(7b-D33).
         uint64 elementSince = 0;
         uint64 onlyConnection = 0;
+        // RPC 호출이다(ScriptRuntime 58장). publisher는 수신 객체, module과
+        // callFunction·callAddress는 부른 위치, targetModule과 rpcEntry는 부를 때 찾은 RPC
+        // 항목이다. key는 비었다.
+        bool rpc = false;
+        uint32 rpcEntry = NoBytecodeIndex;
+        uint32 callFunction = NoBytecodeIndex;
+        uint32 callAddress = 0;
+        uint64 waitingRoot = 0; // 기다리는 동안 순서를 함께 지키는 객체(waitingRpcs_만)
+    };
+
+    // RPC 테이블의 항목 하나다.
+    struct RpcEntry {
+        const VmLinkedModule* module = nullptr;
+        uint32 index = NoBytecodeIndex;
+    };
+
+    // `CALLRPC`의 자리다.
+    struct RpcCallSite {
+        const VmLinkedModule* module = nullptr;
+        uint32 ref = NoBytecodeIndex;
+        uint32 function = NoBytecodeIndex;
+        uint32 address = 0; // 함수 첫 단어부터
     };
 
     // 조각 안에서 처음 쓴 필드(Changed — SL 5.3절)다. 엔진 경로 쓰기도 같다(18절 e2-D1).
@@ -1453,6 +1497,40 @@ private:
     void DropNativePending(uint64 publisher) noexcept;
     // 큐 항목을 전달하지 않고 버린다(버퍼를 놓고 native 수를 내린다 — 연쇄 상한·spawn 실패).
     void DiscardQueued(Item& item) noexcept;
+    // 단계를 연다(OpenPhase·RunWaitingRpcs의 앞부분): 진입 기록, 전달 수 0, inbox 옮김, 이월 표시.
+    Result<void> BeginPhase() noexcept;
+    // ---- RPC(VmSessionRpc.cpp — ScriptRuntime 58장) ----
+    // instance의 클래스 사슬을 아래에서 위로 보며 메서드 이름의 RPC 항목·함수를 찾는다.
+    bool FindRpc(uint32 instance, StringView method, RpcEntry& out) const noexcept;
+    bool FindMethod(uint32 instance, StringView method, const VmLinkedModule*& module,
+                    uint32& function) const noexcept;
+    // `CALLRPC`다: 여기서 돌 것이면 큐에 넣고 아니면 버린다. refs의 처음은 수신 객체다.
+    VmFaultKind SendRpc(const RpcCallSite& site, Span<const uint64> scalars,
+                        Span<const uint64> refs, Span<VmBuffer* const> buffers,
+                        ErrorCode& error) noexcept;
+    bool RpcReceiverGone(uint64 receiver) const noexcept;
+    // 큐에서 꺼낸 RPC를 돌리거나 대기 목록에 넣는다(버퍼 참조는 부른 쪽이 놓는다).
+    Result<void> TakeQueuedRpc(const Item& item) noexcept;
+    Result<void> HoldRpc(const Item& item, uint64 root) noexcept;
+    // 본문을 돌린다. 인자는 values·held에서 항목의 구간이다.
+    Result<void> RunRpc(const Item& item, const Array<uint64>& values,
+                        const Array<VmBuffer*>& held) noexcept;
+    Result<void> NoteValidation(const Item& item, uint32 instance,
+                                const Result<VmCallResult>& checked) noexcept;
+    // 기다리는 항목을 루트의 수에서 빼고 끝난 것으로 표시한다(publisher 0 — 자리는
+    // CompactWaitingRpcs가 없앤다). 버퍼 참조는 따로 놓는다.
+    void TakeWaitingRpc(Item& item) noexcept;
+    void ReleaseWaitingBuffers(const Item& item) noexcept;
+    // 연쇄 상한을 넘은 발행 루트의 것을 버린다.
+    void DiscardWaitingRpcs(uint64 root) noexcept;
+    void ClearWaitingRpcs() noexcept;
+    void CompactWaitingRpcs() noexcept;
+    // 루트마다의 수를 다시 센다(handle remap — 자리는 ReserveWaitingRoots가 미리 잡는다).
+    Result<void> ReserveWaitingRoots() noexcept;
+    void RecountWaitingRoots() noexcept;
+    // 버린 호출을 위치마다 기록한다. NoteRpcSite는 버린 수에 세지 않는다.
+    void NoteRpcDrop(const Item& item, VmRpcDrop reason) noexcept;
+    void NoteRpcSite(const Item& item, VmRpcDrop reason) noexcept;
     // inbox를 큐로 옮긴다(OpenPhase — 이월 항목). 실패는 할당 실패(남은 inbox는 버리고 센다).
     Result<void> MoveInbox() noexcept;
     // inbox 항목의 버퍼를 놓고 비운다.
@@ -1658,6 +1736,16 @@ private:
     bool launching_ = false;
     Array<uint64> itemValues_;
     Array<VmBuffer*> itemBuffers_;
+    // 수신 객체의 시작을 기다리는 RPC다(58장 rp-D5 — 부른 순). 큐가 비면 큐의 인자 저장소를
+    // 비우므로 자기 저장소를 갖는다. publisher가 0이면 끝난 자리다.
+    Array<Item> waitingRpcs_;
+    uint32 waitingRpcCount_ = 0;  // 끝난 자리를 뺀 수
+    bool runningWaiting_ = false; // RunWaitingRpcs가 목록을 도는 중(자리를 옮기지 않는다)
+    Array<uint64> waitingValues_;
+    Array<VmBuffer*> waitingBuffers_;
+    HashMap<uint64, uint32> waitingRoots_; // 루트 객체마다 기다리는 수
+    HashMap<uint64, uint8> blockedRoots_;  // RunWaitingRpcs 한 번에서 막힌 루트
+    uint64 droppedRpcs_ = 0;
     Array<Write> writes_;
     Array<uint64> writeValues_;
     Array<VmBuffer*> writeBuffers_;

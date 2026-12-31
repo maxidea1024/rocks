@@ -27,7 +27,7 @@ namespace rocks::sparks {
 // 디버거의 문장·지역 변수 표(SparksDebugger 3절), 26: CLAS 끝의 버튼 테이블(EI13b1 —
 // ScriptRuntime 55장 55.4절), 27: CLAS 끝의 복제 필드 테이블(EI7b1 — ScriptRuntime 56장), 28:
 // NEWNA와 handler의 원소 이벤트 종류(EI7b2 — ScriptRuntime 56장 56.6절).
-inline constexpr uint32 BytecodeFormatVersion = 28;
+inline constexpr uint32 BytecodeFormatVersion = 29;
 
 // bank 하나의 레지스터 수 상한이다(8비트 피연산자 — D3).
 inline constexpr uint32 MaxBankRegisters = 256;

@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.7.0"
+compiler "sparks 0.8.0"
 profile full
 content e481ee8931122b567a46465af33803c1dd6ed5606e03fceab8d458a1e88b4a9b
 interface f11af72974852078ecd640b4a8291ecd168a18752f1738c11caf3817719efa1d
@@ -54,7 +54,7 @@ t47 = "ScriptableComponent"
 t48 = "Data"
 t49 = "Names"
 t50 = "Ready"
-t51 = "sparks 0.7.0"
+t51 = "sparks 0.8.0"
 t52 = "Main"
 ref0 = literal Soft<DataAsset> "/Game/Data/Rules" id 5a7e000000000000000000000000000d
 ref1 = field Probe.Names args ">S<s>"

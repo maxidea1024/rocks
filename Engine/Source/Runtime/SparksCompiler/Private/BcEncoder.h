@@ -83,6 +83,13 @@ private:
     // class 선언 node(classes 번호 index)의 `@editorButton` 메서드를 editorButtons에 붙인다(형식 26
     // — ScriptRuntime 55장 55.4절 13b-D3). 실패하면 false(원인은 Fail).
     bool AppendEditorButtons(uint32 node, uint32 index) noexcept;
+    // class 선언 node(classes 번호 index)가 선언하거나 재정의한 RPC를 rpcs에 함수 번호 순으로
+    // 붙인다(형식 29 — ScriptRuntime 58장 rp-D11). 실패하면 false(원인은 Fail).
+    bool AppendRpcs(uint32 node, uint32 index) noexcept;
+    bool AddRpc(uint32 method, uint32 body, uint32 index, usize first) noexcept;
+    // RPC 메서드 매개변수의 형태 표기를 `, `로 이은 글의 문자열 번호다. rpcs 항목과 부르는 쪽의
+    // RpcFunction 참조가 같은 글을 싣는다. 실패하면 NoBytecodeIndex(원인은 Fail).
+    uint32 RpcSignature(uint32 method) noexcept;
     // `@edit` 필드(symbol — module의 선언 declaration, owner 표의 번호 field)에 범위가 있으면
     // editRanges 항목을 붙인다(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1·D3). struct 멤버
     // 항목은 모았다가 EncodeDeclaredTypes 끝에 클래스 항목 뒤로 붙인다. 실패하면 false(원인은

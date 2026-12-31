@@ -50,6 +50,8 @@ constexpr usize ClassInterfaceBytes = 16;
 constexpr usize EditorButtonBytes = 4 + 4 + 16;
 // 형식 27: owner·조건·표지·범위 종류, 필드, 그룹, Min·Max, 정밀도, 상한 둘.
 constexpr usize NetFieldBytes = 4 + 4 + 4 + 8 + 8 + 8 + 4 + 4;
+// 형식 29: 클래스·함수, 대상·표지, burst, 초당 횟수, 검증 함수·서명, null 금지 bit.
+constexpr usize RpcBytes = 4 + 4 + 1 + 1 + 4 + 8 + 4 + 4 + BytecodeFrameSlots / 8;
 constexpr usize ClassNativePadding = 3;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2 + 4 * 2;
@@ -454,6 +456,21 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteF64LE(net.precision);
             writer.WriteU32LE(net.maxCount);
             writer.WriteU32LE(net.maxElementBytes);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.rpcs.Size()));
+        for (const BytecodeRpc& rpc : module.rpcs) {
+            writer.WriteU32LE(rpc.classIndex);
+            writer.WriteU32LE(rpc.function);
+            writer.WriteU8(static_cast<uint8>(rpc.target));
+            writer.WriteU8(rpc.flags);
+            writer.WriteU32LE(rpc.burst);
+            writer.WriteF64LE(rpc.rateLimit);
+            writer.WriteU32LE(rpc.validator);
+            writer.WriteU32LE(rpc.signature);
+            for (const uint64 bits : rpc.requiredRefs) {
+                writer.WriteU64LE(bits);
+            }
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -1033,6 +1050,29 @@ private:
             net.maxElementBytes = reader.ReadU32LE();
         }
 
+        if (!Count(reader, RpcBytes, count) || !Resize(out_.rpcs, count)) {
+            return Failure();
+        }
+
+        for (BytecodeRpc& rpc : out_.rpcs) {
+            rpc.classIndex = reader.ReadU32LE();
+            rpc.function = reader.ReadU32LE();
+            const uint8 target = reader.ReadU8();
+            if (target >= static_cast<uint8>(BytecodeRpcTarget::Count)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            rpc.target = static_cast<BytecodeRpcTarget>(target);
+            rpc.flags = reader.ReadU8();
+            rpc.burst = reader.ReadU32LE();
+            rpc.rateLimit = reader.ReadF64LE();
+            rpc.validator = reader.ReadU32LE();
+            rpc.signature = reader.ReadU32LE();
+            for (uint64& bits : rpc.requiredRefs) {
+                bits = reader.ReadU64LE();
+            }
+        }
+
         return Result<void>::Success();
     }
 
@@ -1347,10 +1387,13 @@ public:
 
         for (const BytecodeRef& ref : module_.refs) {
             // 보조 번호: 리터럴은 글자, 같은 모듈 함수는 함수 표, Type은 TYPE 표, StructField는
-            // TYPE 필드 표(Sparks struct — 형식 버전 2), 그 밖(타입 인자를 단 호출)은 Type 참조다.
+            // TYPE 필드 표(Sparks struct — 형식 버전 2), RPC는 매개변수 형태의 글(꼭 있다), 그
+            // 밖(타입 인자를 단 호출)은 Type 참조다.
             const bool detailOk =
                 ref.kind == BytecodeRefKind::StructField
                     ? ref.detail == NoBytecodeIndex || ref.detail < module_.typeFields.Size()
+                : ref.kind == BytecodeRefKind::RpcFunction
+                    ? ref.detail < strings
                     : ref.detail == NoBytecodeIndex ||
                           (ref.kind == BytecodeRefKind::Literal ? ref.detail < strings
                            : ref.kind == BytecodeRefKind::Function
@@ -1359,7 +1402,7 @@ public:
                                ? ref.detail < module_.types.Size()
                                : ref.detail < module_.refs.Size() &&
                                      module_.refs[ref.detail].kind == BytecodeRefKind::Type);
-            // 리터럴 인자 표·언어 함수·native·import·가상·필드 서술자(SparksVm 6a·6.1·6.5절)는
+            // 리터럴 인자 표·언어 함수·native·import·가상·RPC·필드 서술자(SparksVm 6a·6.1·6.5절)는
             // 문자열이다.
             const bool argumentsOk =
                 ref.arguments == NoBytecodeIndex ||
@@ -1369,8 +1412,8 @@ public:
                   ref.kind == BytecodeRefKind::NativeBaseFunction ||
                   ref.kind == BytecodeRefKind::ImportedFunction ||
                   ref.kind == BytecodeRefKind::VirtualFunction ||
-                  ref.kind == BytecodeRefKind::Event || ref.kind == BytecodeRefKind::Field ||
-                  ref.kind == BytecodeRefKind::StructField) &&
+                  ref.kind == BytecodeRefKind::RpcFunction || ref.kind == BytecodeRefKind::Event ||
+                  ref.kind == BytecodeRefKind::Field || ref.kind == BytecodeRefKind::StructField) &&
                  ref.arguments < strings);
             // 같은 모듈 함수 참조는 함수 표 번호가 있어야 한다(CALL이 그 함수로 간다).
             const bool functionOk =
@@ -1786,7 +1829,7 @@ public:
             }
         }
 
-        if (!ValidNetFields()) {
+        if (!ValidNetFields() || !ValidRpcs()) {
             return Reject(BytecodeLoadError::BadTable);
         }
 
@@ -1898,6 +1941,67 @@ private:
         }
 
         return marked == module_.netFields.Size();
+    }
+
+    // RPC 표(형식 29 — ScriptRuntime 58장 rp-D11)다: 클래스 번호, 함수 번호 오름차순(중복
+    // 없음)이다.
+    bool ValidRpcs() const noexcept {
+        for (usize at = 0; at < module_.rpcs.Size(); ++at) {
+            const BytecodeRpc& rpc = module_.rpcs[at];
+            const BytecodeRpc* last = at > 0 ? &module_.rpcs[at - 1] : nullptr;
+            if (last != nullptr &&
+                (last->classIndex > rpc.classIndex ||
+                 (last->classIndex == rpc.classIndex && last->function >= rpc.function))) {
+                return false;
+            }
+
+            if (!ValidRpc(rpc)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // RPC 항목 하나의 규칙이다. 컴파일러의 `@rpc` 인자 검사와 같다.
+    bool ValidRpc(const BytecodeRpc& rpc) const noexcept {
+        constexpr uint32 ScalarBank = static_cast<uint32>(BytecodeBank::Scalar);
+        constexpr uint32 RefBank = static_cast<uint32>(BytecodeBank::Ref);
+        constexpr uint32 WordBits = 64;
+        if (rpc.classIndex >= module_.classes.Size() || rpc.target >= BytecodeRpcTarget::Count ||
+            (rpc.flags & ~BytecodeRpcFlagMask) != 0 ||
+            !IsMethodOf(module_.classes[rpc.classIndex], rpc.function) ||
+            rpc.signature >= module_.stringOffsets.Size()) {
+            return false;
+        }
+
+        // 본문은 this와 매개변수를 받고 돌려주는 값이 없다. 정지하지 않는다.
+        const BytecodeFunction& body = module_.functions[rpc.function];
+        if (body.returnSlots != 0 || body.awaitCount != 0 || body.parameters[RefBank] == 0 ||
+            body.parameters[ScalarBank] > BytecodeFrameSlots ||
+            body.parameters[RefBank] > BytecodeFrameSlots) {
+            return false;
+        }
+
+        for (uint32 at = body.parameters[RefBank] - 1u; at < BytecodeFrameSlots; ++at) {
+            if (((rpc.requiredRefs[at / WordBits] >> (at % WordBits)) & 1u) != 0) {
+                return false;
+            }
+        }
+
+        const bool server = rpc.target == BytecodeRpcTarget::Server;
+        const bool limited = rpc.rateLimit != 0.0;
+        const bool checks = rpc.validator != NoBytecodeIndex;
+        if ((rpc.flags & BytecodeRpcSkipOwner) != 0 &&
+            rpc.target != BytecodeRpcTarget::AllClients) {
+            return false;
+        }
+
+        return (server || (!limited && !checks)) &&
+               (!limited || (math::IsFinite(rpc.rateLimit) && rpc.rateLimit > 0.0)) &&
+               (limited || rpc.burst == 0) && rpc.burst <= uint32(NumericLimits<int32>::Max()) &&
+               (!checks || (rpc.validator < module_.stringOffsets.Size() &&
+                            IsAsciiIdentifier(module_.String(rpc.validator))));
     }
 
     // 복제 필드 항목 하나의 규칙이다. 컴파일러의 `@net` 인자 검사와 같다(7b-D1·D2·D10).

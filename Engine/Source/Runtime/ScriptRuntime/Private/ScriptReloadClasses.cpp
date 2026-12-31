@@ -202,6 +202,58 @@ bool R2SameNetFields(const detail::ScriptClassRecord& left,
     return true;
 }
 
+// 이 클래스가 선언한 RPC가 같은지다(58장 rp-D12). 본문만 바뀐 것은 같다.
+bool R2SameRpcs(const detail::ScriptClassRecord& left,
+                const detail::ScriptClassRecord& right) noexcept {
+    const sparks::BytecodeModule& a = left.module->Module();
+    const sparks::BytecodeModule& b = right.module->Module();
+    const auto count = [](const sparks::BytecodeModule& module, uint32 classIndex) noexcept {
+        usize total = 0;
+        for (const sparks::BytecodeRpc& rpc : module.rpcs) {
+            total += rpc.classIndex == classIndex ? 1u : 0u;
+        }
+
+        return total;
+    };
+    if (count(a, left.classIndex) != count(b, right.classIndex)) {
+        return false;
+    }
+
+    // 함수 번호 순은 선언을 옮기면 달라지므로 이름으로 짝을 찾는다.
+    const auto text = [](const sparks::BytecodeModule& module, uint32 index) noexcept {
+        return index == sparks::NoBytecodeIndex ? StringView() : module.String(index);
+    };
+    for (const sparks::BytecodeRpc& x : a.rpcs) {
+        if (x.classIndex != left.classIndex) {
+            continue;
+        }
+
+        bool found = false;
+        for (const sparks::BytecodeRpc& y : b.rpcs) {
+            if (y.classIndex != right.classIndex ||
+                a.String(a.functions[x.function].name) != b.String(b.functions[y.function].name)) {
+                continue;
+            }
+
+            found = x.target == y.target && x.flags == y.flags && x.rateLimit == y.rateLimit &&
+                    x.burst == y.burst && text(a, x.validator) == text(b, y.validator) &&
+                    text(a, x.signature) == text(b, y.signature);
+            for (usize word = 0; word < sizeof(x.requiredRefs) / sizeof(x.requiredRefs[0]);
+                 ++word) {
+                found = found && x.requiredRefs[word] == y.requiredRefs[word];
+            }
+
+            break;
+        }
+
+        if (!found) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 준비한 기록이 지금 기록과 같은 등록인지다(32.7절 b-D2 — 같으면 R1: 기록의 module·classIndex만
 // 옮긴다).
 bool R2SameClass(const detail::ScriptClassRecord& left,
@@ -209,7 +261,7 @@ bool R2SameClass(const detail::ScriptClassRecord& left,
     if (left.chainFields != right.chainFields || left.fields.Size() != right.fields.Size() ||
         left.scriptFields.Size() != right.scriptFields.Size() || !R2SameHooks(left, right) ||
         !R2SameBase(left, right) || !R2SameInit(left, right) || !R2SameEvents(left, right) ||
-        !R2SameButtons(left, right) || !R2SameNetFields(left, right) ||
+        !R2SameButtons(left, right) || !R2SameNetFields(left, right) || !R2SameRpcs(left, right) ||
         left.owned.Size() != right.owned.Size() ||
         left.overrides.Size() != right.overrides.Size() ||
         left.overridePlans.Size() != right.overridePlans.Size() ||

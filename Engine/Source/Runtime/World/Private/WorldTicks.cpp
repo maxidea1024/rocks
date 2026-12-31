@@ -654,6 +654,12 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     }
 
     ProcessStarts();
+    // 스크립트가 시작을 기다리게 한 일이다(44.2절): OnStart 뒤, 첫 Tick 앞이다.
+    if (auto begun = RunEngineStage(EngineStage::ScriptStarted, TickPhase::PrePhysics, frame);
+        !begun && outcome) {
+        outcome = Move(begun);
+    }
+
     // 시작을 기다린 네트워크 요청이다(44.2절 ERD252): OnStart 뒤, 첫 Tick 앞이다.
     if (auto started = RunEngineStage(EngineStage::NetStarted, TickPhase::PrePhysics, frame);
         !started && outcome) {

@@ -74,6 +74,21 @@ const char* BytecodeElementEventName(BytecodeElementEvent event) noexcept {
     return "?";
 }
 
+const char* BytecodeRpcTargetName(BytecodeRpcTarget target) noexcept {
+    switch (target) {
+    case BytecodeRpcTarget::Server:
+        return "Server";
+    case BytecodeRpcTarget::AllClients:
+        return "AllClients";
+    case BytecodeRpcTarget::OwnerClient:
+        return "OwnerClient";
+    case BytecodeRpcTarget::Count:
+        break;
+    }
+
+    return "?";
+}
+
 BytecodeNetContainer BytecodeNetContainerOf(StringView type) noexcept {
     return type.StartsWith("NetArray<")  ? BytecodeNetContainer::Array
            : type.StartsWith("NetList<") ? BytecodeNetContainer::List

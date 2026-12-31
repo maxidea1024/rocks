@@ -24,7 +24,9 @@ VmSession::VmSession(Allocator& allocator, VmHost* host) noexcept
       instances_(allocator), byHandle_(allocator), connections_(allocator), listeners_(allocator),
       queue_(allocator), launches_(allocator), launchValues_(allocator), launchBuffers_(allocator),
       launchScalars_(allocator), launchRefs_(allocator), launchArguments_(allocator),
-      itemValues_(allocator), itemBuffers_(allocator), writes_(allocator), writeValues_(allocator),
+      itemValues_(allocator), itemBuffers_(allocator), waitingRpcs_(allocator),
+      waitingValues_(allocator), waitingBuffers_(allocator), waitingRoots_(allocator),
+      blockedRoots_(allocator), writes_(allocator), writeValues_(allocator),
       writeBuffers_(allocator), baselines_(allocator), deliveries_(allocator),
       suspended_(allocator), waits_(allocator), freeWaits_(allocator), fragmentWaits_(allocator),
       resumeOrder_(allocator), resumeWaits_(allocator), requests_(allocator), applying_(allocator),
@@ -47,6 +49,7 @@ VmSession::~VmSession() noexcept {
         ReleaseItem(queue_[at]);
     }
 
+    ClearWaitingRpcs();
     ClearInbox();
     for (VmBuffer* buffer : writeBuffers_) {
         execution_.Release(buffer);
@@ -1585,6 +1588,7 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
     deliveredInPhase_ = 0; // 다음 World가 앞 World의 전달 수로 시작하지 않는다
     itemValues_.Clear();
     itemBuffers_.Clear();
+    ClearWaitingRpcs();
     ClearInbox(); // native 항목의 버퍼(host 테이블을 지우기 전 — d1-D5)
     nativePending_.Clear();
     for (VmBuffer* buffer : writeBuffers_) {
@@ -1762,7 +1766,7 @@ void VmSession::RecordIgnored(const VmIgnoredSite& site) noexcept {
     }
 
     VmIgnoredSite record = site;
-    record.instance = CurrentViewer();
+    record.instance = site.instance != 0 ? site.instance : CurrentViewer();
     record.count = 1;
     // 기록 실패는 기록만 버린다(fault 테이블과 같다 — 그때는 알리지 않는다).
     if (!ignored_.TryPushBack(record)) {

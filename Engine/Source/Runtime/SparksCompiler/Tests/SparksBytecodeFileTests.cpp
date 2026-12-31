@@ -212,6 +212,52 @@ open class Panel : WorldService {
 }
 )";
 
+// RPC 테이블(형식 29 — ScriptRuntime 58장 rp-D11) 시험의 모듈이다. 부르는 곳이 없는 RPC도 싣는다.
+// 기반이 앞 번호인 것과 재정의, null이면 안 되는 객체 자리를 함께 본다.
+constexpr StringView RpcProgram = R"(struct Gear {
+    var Weight: int = 0;
+}
+
+open class Base : WorldService {
+    @rpc(Server, Reliable, Validate: Positive, RateLimit: 2.5, Burst: 7)
+    open fn Take(value: int, first: Base?, second: Base) {
+        _ = value;
+        _ = first;
+        _ = second;
+    }
+
+    fn Positive(value: int, first: Base?, second: Base): bool {
+        _ = first;
+        _ = second;
+        return value > 0;
+    }
+
+    fn Plain() {}
+    async fn Slow() { await NextTick(); }
+}
+
+class Child : Base {
+    var Count: int = 1;
+    on Awake() {
+        AllClients.Tell(Gear(Weight: 1), [2]);
+    }
+
+    override fn Take(value: int, first: Base?, second: Base) {
+        _ = value;
+        _ = first;
+        _ = second;
+    }
+
+    @rpc(AllClients, SkipOwner) fn Tell(gear: Gear, names: Array<int>) {
+        _ = gear;
+        _ = names;
+    }
+
+    @rpc(OwnerClient) fn Ask() {}
+    fn Total(): int { return Count; }
+}
+)";
+
 // 엔진 재정의·interface 구현 표(형식 21 — ScriptRuntime 41장 33.8.2) 시험의 schema다. Pawn은
 // 재정의 가능 Ping·순수 Signal·IR-D14 Score(IScore 함수 ID)와 보통 함수 Jump를 갖고, IWave는
 // IGreet의 파생 interface다.
@@ -440,7 +486,7 @@ TEST(SparksBytecodeFile_RoundTripIsByteIdentical) {
     CHECK(same);
     StringBuilder<4096> dump(allocator);
     REQUIRE(AppendBytecodeDump(dump, loaded));
-    CHECK(dump.View().StartsWith("module \"Main\"\ncompiler \"sparks 0.7.0\"\nprofile full\n"));
+    CHECK(dump.View().StartsWith("module \"Main\"\ncompiler \"sparks 0.8.0\"\nprofile full\n"));
     CHECK(dump.View().Contains("SWITCH"));
     CHECK(dump.View().Contains("LOADK"));
 }
@@ -1201,6 +1247,149 @@ TEST(SparksBytecodeFile_EditorButtonTable) {
           }) == Bad);
 }
 
+// RPC 테이블(형식 29): 선언한 RPC와 재정의가 클래스·함수 순으로 하나씩이고 재정의는 처음 선언의
+// 값을 싣는다. 왕복이 같은 byte이고 덤프가 보인다. verifier는 순서·중복, 메서드가 아닌 함수,
+// 돌려주는 값이 있거나 멈추는 함수, 대상에 맞지 않는 인자, 매개변수 밖의 bit를, 읽기는 정의 밖 대상
+// byte를 거부한다.
+TEST(SparksBytecodeFile_RpcTable) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, RpcProgram));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    enum : usize {
+        BaseTake,
+        ChildTake,
+        Tell,
+        Ask
+    };
+    REQUIRE(loaded.rpcs.Size() == Ask + 1);
+    const auto nameOf = [&](usize at) noexcept {
+        return loaded.String(loaded.functions[loaded.rpcs[at].function].name);
+    };
+    CHECK((nameOf(BaseTake) == "Base.Take" && nameOf(ChildTake) == "Child.Take"));
+    CHECK((nameOf(Tell) == "Child.Tell" && nameOf(Ask) == "Child.Ask"));
+    constexpr usize Takes[] = {BaseTake, ChildTake};
+    for (const usize at : Takes) {
+        const BytecodeRpc& rpc = loaded.rpcs[at];
+        CHECK(rpc.classIndex == at);
+        CHECK(rpc.target == BytecodeRpcTarget::Server);
+        CHECK(rpc.flags == (BytecodeRpcReliable | (at == ChildTake ? BytecodeRpcOverride : 0)));
+        CHECK((rpc.rateLimit == 2.5 && rpc.burst == 7));
+        CHECK(loaded.String(rpc.validator) == "Positive");
+        CHECK(rpc.requiredRefs[0] == 2); // 둘째 객체만 null이면 안 된다
+    }
+
+    CHECK(loaded.rpcs[Tell].target == BytecodeRpcTarget::AllClients);
+    CHECK(loaded.rpcs[Tell].flags == BytecodeRpcSkipOwner);
+    CHECK(loaded.rpcs[Ask].target == BytecodeRpcTarget::OwnerClient);
+    CHECK((loaded.rpcs[Ask].flags == 0 && loaded.rpcs[Ask].validator == NoBytecodeIndex));
+    CHECK(loaded.String(loaded.rpcs[Ask].signature) == "");
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, again));
+    REQUIRE(again.Size() == file.Size());
+    CHECK(platform::MemoryCompare(again.Data(), file.Data(), file.Size()) == 0);
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    CHECK(dump.View().Contains("rpc0 = Base.Take Server reliable "));
+    CHECK(dump.View().Contains("rpc2 = Child.Tell AllClients "));
+
+    auto verify = [&](auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module);
+        return VerifyBytecode(module).error;
+    };
+    constexpr BytecodeLoadError Bad = BytecodeLoadError::BadTable;
+    constexpr BytecodeLoadError Good = BytecodeLoadError::None;
+    using Rpc = BytecodeRpc;
+    auto withEntry = [&](usize at, auto&& change) noexcept {
+        return verify([&](BytecodeModule& m) noexcept { change(m.rpcs[at]); });
+    };
+    auto withFunction = [&](uint32 classIndex, StringView name) noexcept {
+        return verify([&](BytecodeModule& m) noexcept {
+            static_cast<void>(m.rpcs.TryResize(1));
+            m.rpcs[0] = Rpc();
+            m.rpcs[0].classIndex = classIndex;
+            m.rpcs[0].signature = loaded.rpcs[Ask].signature;
+            for (uint32 at = 0; at < m.functions.Size(); ++at) {
+                if (m.String(m.functions[at].name) == name) {
+                    m.rpcs[0].function = at;
+                }
+            }
+        });
+    };
+    CHECK(verify([](BytecodeModule&) noexcept {}) == Good);
+    CHECK(withFunction(0, "Base.Plain") == Good);
+    CHECK(withFunction(1, "Base.Plain") == Bad); // 다른 클래스의 메서드
+    CHECK(withFunction(2, "Base.Plain") == Bad); // 없는 클래스
+    CHECK(withFunction(0, "Base.None") == Bad);
+    CHECK(withFunction(1, "Child.$init") == Bad);
+    CHECK(withFunction(1, "Child.Awake") == Bad);
+    CHECK(withFunction(1, "Child.Total") == Bad); // 돌려주는 값이 있다
+    CHECK(withFunction(0, "Base.Slow") == Bad);   // 멈출 수 있다
+
+    // 대상에 맞지 않는 인자와 없는 문자열이다.
+    CHECK(withEntry(Ask, [](Rpc& r) noexcept { r.target = BytecodeRpcTarget::Count; }) == Bad);
+    CHECK(withEntry(Ask, [](Rpc& r) noexcept { r.flags = 0x80; }) == Bad);
+    CHECK(withEntry(Ask, [](Rpc& r) noexcept { r.flags = BytecodeRpcSkipOwner; }) == Bad);
+    CHECK(withEntry(Ask, [](Rpc& r) noexcept { r.rateLimit = 1.0; }) == Bad);
+    CHECK(withEntry(Ask, [](Rpc& r) noexcept { r.signature = 9999; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.rpcs[Ask].validator = m.rpcs[BaseTake].validator;
+          }) == Bad);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.burst = 0; }) == Good);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.burst = 0x8000'0000u; }) == Bad);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.rateLimit = 0.0; }) == Bad); // burst만 남았다
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.rateLimit = -1.0; }) == Bad);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept {
+              r.rateLimit = NumericLimits<double>::Max() * 2.0;
+          }) == Bad);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.validator = 9999; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.rpcs[BaseTake].validator = m.rpcs[Tell].signature; // 이름이 아니다
+          }) == Bad);
+    // null이면 안 되는 자리는 this를 뺀 객체 매개변수 안이다.
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.requiredRefs[0] = 3; }) == Good);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.requiredRefs[0] = 4; }) == Bad);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.requiredRefs[3] = uint64(1) << 63; }) == Bad);
+    // 부르는 쪽의 참조도 같은 서명을 싣는다. 없으면 거부한다.
+    usize call = 0;
+    while (call + 1 < loaded.refs.Size() &&
+           loaded.refs[call].kind != BytecodeRefKind::RpcFunction) {
+        ++call;
+    }
+
+    REQUIRE(loaded.refs[call].kind == BytecodeRefKind::RpcFunction);
+    CHECK(loaded.refs[call].detail == loaded.rpcs[Tell].signature);
+    CHECK(verify([&](BytecodeModule& m) noexcept { m.refs[call].detail = NoBytecodeIndex; }) ==
+          Bad);
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.refs[call].detail = static_cast<uint32>(m.stringOffsets.Size());
+          }) == Bad);
+    // 순서와 중복이다.
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              const Rpc swapped = m.rpcs[Tell];
+              m.rpcs[Tell] = m.rpcs[Ask];
+              m.rpcs[Ask] = swapped;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.rpcs[Ask] = m.rpcs[Tell]; }) == Bad);
+
+    // 정의 밖 대상 byte는 읽기가 거부한다(쓰기는 값을 그대로 싣는다).
+    BytecodeModule changed(allocator);
+    REQUIRE(ReadBytecodeFile(file.View(), changed, rejection));
+    changed.rpcs[Ask].target = static_cast<BytecodeRpcTarget>(9);
+    Array<uint8> broken(allocator);
+    REQUIRE(WriteBytecodeFile(changed, broken));
+    CHECK(ReadError(allocator, broken.View()) == Bad);
+}
+
 // `@edit` 범위 표(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1): 클래스 필드 항목이 필드 순으로
 // 먼저, struct 멤버 항목이 뒤에 오고 값은 필드 종류대로(정수 정확한 값, float32도 double)다. 왕복이
 // 같은 byte이고 덤프가 보인다. verifier는 정의 밖 owner·종류·표지, 빈 표지, 범위 밖·bit 없는 필드,
@@ -1891,7 +2080,8 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
     CHECK(basedDump.View().Contains("native-base"));
 
     // 읽기: 마지막 native 항목(48 byte)의 종류와 채움 byte. CLAS 구역에서 그 뒤에는 클래스
-    // interface 표(형식 23), 버튼 테이블(형식 26), 복제 필드 테이블(형식 27)이 있다.
+    // interface 표(형식 23), 버튼 테이블(형식 26), 복제 필드 테이블(형식 27), RPC 테이블(형식 29)이
+    // 있다.
     usize classes = NoBytecodeIndex;
     for (usize section = 0; section < 16 && classes == NoBytecodeIndex; ++section) {
         const usize at = SectionAt(file.View(), section);
@@ -1907,8 +2097,10 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
     const usize interfaceTable = 4 + 16 * loaded.classInterfaces.Size();
     const usize buttonTable = 4 + 24 * loaded.editorButtons.Size();
     REQUIRE(loaded.netFields.IsEmpty());
+    REQUIRE(loaded.rpcs.IsEmpty());
     constexpr usize NetTable = 4;
-    const usize last = classes + 8 + length - NetTable - buttonTable - interfaceTable -
+    constexpr usize RpcTable = 4;
+    const usize last = classes + 8 + length - RpcTable - NetTable - buttonTable - interfaceTable -
                        (1 + 3 + 16 + 16 + 4 + 4 + 4);
     auto tampered = [&](usize offset, uint8 value) noexcept {
         Array<uint8> copy(allocator);

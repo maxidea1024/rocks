@@ -42,6 +42,9 @@ class VmLibrary;
 // 실행 조각 하나의 기본 명령어 예산이다(SL 9.3절).
 inline constexpr uint64 DefaultInstructionBudget = 1000000;
 
+// 반대쪽 빌드에만 있는 코드의 자리에 컴파일러가 두는 `FAULT` 번호다(SL 14.7절).
+inline constexpr uint32 BytecodeFaultStripped = 5;
+
 // 호출 깊이 상한이다(frame 수 — SL 9.3절).
 inline constexpr uint32 MaxCallDepth = 256;
 
@@ -479,6 +482,8 @@ private:
     VmFaultKind NewComponentDraft(uint32 word, const Banks& banks, ErrorCode& error) noexcept;
     // EMIT(SparksRuntime 2.3절)을 session 발행 큐에 넣는다.
     VmFaultKind EmitEvent(uint32 word, const Banks& banks, ErrorCode& error) noexcept;
+    // CALLRPC(ScriptRuntime 58장)를 session 발행 큐에 넣는다. at은 그 명령의 모듈 단어 번호다.
+    VmFaultKind SendRpc(uint32 word, uint32 at, const Banks& banks, ErrorCode& error) noexcept;
     // handle이 0이 아니고 host가 살아 있다고 답하는지다(SL 4.1절).
     bool Alive(uint64 handle) noexcept;
     // 초기값 캡처 중이라 host 호출·캡처 불가 언어 함수가 막혔는지다(ScriptRuntime 9절).

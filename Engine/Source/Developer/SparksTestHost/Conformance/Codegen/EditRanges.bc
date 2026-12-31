@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.7.0"
+compiler "sparks 0.8.0"
 profile full
 content 9b50fd8908c9e7e0a3b3f5fabc81c8f947d4419d1ba3eb1fcdf457bf8edae25d
 interface 4704c70e116ec0c3aad24fea2f58f214655fcc74353600bb191e41c906c133a4
@@ -53,7 +53,7 @@ t43 = "Mixed"
 t44 = "Edge"
 t45 = "Paint"
 t46 = "Tint{Level:uint8,Plain:int,Alpha:float32}"
-t47 = "sparks 0.7.0"
+t47 = "sparks 0.8.0"
 t48 = "Main"
 ref0 = field Ranged.Small args ">i8"
 ref1 = field Ranged.Plain args ">i64"
