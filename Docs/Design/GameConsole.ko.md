@@ -1,6 +1,6 @@
 # 게임 안 콘솔
 
-기준일: 2026-12-31, 개정 2(UI, Game Play, Strata 리뷰 반영). 구현은 Showcase 세션이 맡는다.
+기준일: 2026-12-31, 개정 3(UI, Game Play, Strata, Localization 리뷰 반영). 구현은 Showcase 세션이 맡는다.
 
 실행 중인 게임에서 키 하나(기본 F9)로 여닫는 창이다. 위에는 로그가 흐르고, 맨 아래 줄에 콘솔 명령과 CVar를 입력한다. 출시(Release) 구성으로 만드는 데모에서도 쓴다.
 
@@ -30,7 +30,9 @@
 - UiFramework에 두지 않는 까닭: 실행기가 Config를 쓰는데 UiFramework는 Config를 모른다.
 - 옮기는 커밋은 동작을 바꾸지 않는다. 모듈이 달라져 API 매크로, 로그 분류(`LogToolElements`, `LogEditorFramework` → `LogConsoleUi`), 문구 키와 그 표는 함께 바뀐다. `wip/assistant` 위에서 따로 만들고, 셋째 묶음에 넣기 전에 그 브랜치의 끝을 한 번 합친다. 이름 바꾸기와 기능 추가는 그다음 커밋이다.
 - 옛 경로에 이어 주는 헤더를 남기지 않는다. 쓰는 곳은 EditorFramework, UiDemo, ToolElements 시험, EditorAgent 플러그인(`AssistantAskMenus.cpp`)이고 모두 고친다.
-- 문구 키는 `ConsoleUi.OutputLog.*`로 바꾸고 표를 `en/ConsoleUi.json5`로 옮기려 한다. Localization에 확인하고 있다.
+- **문구**: 원문 테이블은 코드가 있는 모듈을 따라 정해지므로 옮기는 커밋에서 `en/ConsoleUi.json5`가 생긴다. 손으로 만들지 않고 `RocksCommandlet text-sync --root=. --date=<그날>`로 만들어 같은 커밋에 넣고 `--check`로 확인한다. 옮기는 커밋은 옛 키를 그대로 두고, 키를 `ConsoleUi.OutputLog.*`로 바꾸는 것은 그다음 커밋이다(`OutputLog.cpp`의 14개, `OutputLog.h`의 `CommandHint`, `OutputLogTests.cpp`의 `CodeKeyTextId`).
+- **검사 목록**: 옮기는 커밋이 `Programs/Rocks.Tooling.Checks`의 `PolicyChecks.Localization.cs`(`LocalizationUiModules`), `PolicyChecks.UiElementCasts.cs`(`UiElementCastRoots`), `PolicyChecks.UiRenderBoundary.cs`(두 목록)에 `ConsoleUi`를 더한다. 첫째를 빠뜨리면 policy가 실패하지만, 나머지 둘은 빠뜨려도 실패 없이 검사만 사라진다. GC4에서 `GameConsole`도 같은 목록에 더한다.
+- **화면에 보일 문자열을 `StringView`나 `String`으로 받는 공개 헤더**: 콘솔 줄과 로그는 번역하지 않는 자료이므로 `LocalizationAllowList.json5`의 `ui`에 까닭과 함께 적는다. 고정 문구는 `Text`로 받는다.
 - 상태 표시줄 입력 `ConsoleInput`은 에디터의 모양이라 EditorFramework에 남는다.
 
 ## 3. 출시 빌드에서 켜기
@@ -138,7 +140,8 @@ public:
 - `GameConsoleDesc`는 설정 문맥, `RingLogSink`, 셰이퍼, 클립보드 함수(`ui::Platform`), 기록을 둘 폴더다. 폴더가 비면 기록은 이번 실행에만 남는다.
 - 실행은 `ConsoleSession`이 한다. 입력한 줄은 `Cmd: <줄>`로 로그에 남고, 거부한 까닭은 Warning으로 남는다.
 - 호스트는 viewport의 Application에 텍스트 입력 서비스를 붙여 둔다(`ui::WindowTextInput`). 없으면 Warning을 남기고, 콘솔은 조합 없이 글자를 받는다.
-- 화면 문구는 모두 `Loc(키, 영어 원문)`이다.
+- 화면 문구는 모두 `Loc(키, 영어 원문)`이고 `GameConsole`과 `ConsoleUi`에 둔다. Runtime 모듈의 문구는 쿠킹에 들어가지만 `Programs` 아래의 것은 들어가지 않는다. 그래서 데모의 `demo.*` 출력과 옵션창의 `Custom`은 영어로만 나온다.
+- 콘솔 설정에 표시 이름이나 Category가 있는 필드를 두면 에디터 메타 테이블(`en/Meta`)도 바뀐다. 이 테이블은 그 HEAD로 지은 RocksStrata로만 만들 수 있으므로, 묶음의 대표와 Localization에 알리고 묶음에서 만든다.
 
 ## 6. 데모의 명령
 
@@ -166,6 +169,7 @@ public:
 - 입력: 열린 동안 키, 마우스, 손가락, 패드가 게임과 화면 라우터에 가지 않음, 플레이어가 없을 때 열고 닫기, 짝이 없는 패드, W를 누른 채 열면 놓음이 바로 가고 진짜 놓음은 가지 않음, 열린 동안 게임이 화면을 열거나 입력 모드를 바꿔도 입력 줄이 포커스를 지키고 닫은 뒤 새 모드가 적용됨, 영구 capture, 창 포커스 상실과 되찾음.
 - 창: F9 반복, Esc 세 단계, 글자를 내는 키로 열고 닫을 때(글자가 오는 자판과 오지 않는 자판), [조합 중, 확정, Enter]에서 마지막 음절이 든 줄이 한 번만 실행됨, 조합 중에 닫기, Filters 메뉴와 제안 목록을 마우스로 고르기, 높이 저장, 셰이퍼 없음, 붙은 채 viewport가 떨어짐.
 - 옮긴 부품의 기존 시험은 새 모듈에서 그대로 통과한다.
+- 검사 목록: `ConsoleUi`에 일부러 어긋난 줄을 하나씩 넣어 세 검사가 모두 잡는지 한 번 본 뒤 지운다. 목록에서 빠진 것이 조용히 지나가지 않게 한다.
 - 데모: 콘솔에서 바꾼 값이 옵션창의 다른 줄을 적용해도 남음.
 - 화면: 데모를 띄워 캡처로 본다. 글자가 나오는지, 로그 색, 제안 목록과 메뉴의 크기, 1280x720과 1920x1080에서 45% 높이에 보이는 줄 수. Release로도 한 번 본다.
 
@@ -173,7 +177,7 @@ public:
 
 | 단계 | 내용 |
 |---|---|
-| GC1 | 부품을 `ConsoleUi`로 옮김(동작 변경 없음), 에디터가 새 자리를 씀 |
+| GC1 | 부품을 `ConsoleUi`로 옮김(동작 변경 없음, 검사 목록과 문구 테이블 포함), 에디터가 새 자리를 씀. 다음 커밋에서 문구 키를 바꿈 |
 | GC2 | `allowConsoleInRelease`, 출시 규칙의 치트 명령 등록 고침, 3장의 문서 개정 |
 | GC3 | `GameViewportUi`와 `GameInputFilter`의 덮는 입력 층(UI가 코드 리뷰) |
 | GC4 | `GameConsole` 창, 키, 설정, 기록 |
@@ -187,5 +191,6 @@ public:
 
 ## 10. 개정
 
+- 개정 3(2027-01-01): Localization 리뷰 반영. 문구 테이블을 만드는 방법과 키를 바꾸는 커밋, 새 모듈을 더할 검사 목록, 번역할 문구를 둘 모듈을 정했다.
 - 개정 2(2026-12-31): 리뷰 반영. 입력을 막는 자리를 플레이어 고르기 앞으로 옮기고 UI 사용자를 따로 두었다. 열 때 놓음을 만들어 보낸다. 한글 조합과 글자를 내는 키의 규칙을 고쳤다. 출시 규칙의 Debug에서 치트 명령이 등록되던 것을 고치기로 했다. "서버 값을 바꾸는 길이 생기지 않는다"는 틀린 문장을 바로잡았다. 옵션창과의 우선순위, 글자 크기를 정했다.
 - 개정 1(2026-12-31): 설계.
