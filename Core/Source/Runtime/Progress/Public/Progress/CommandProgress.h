@@ -69,6 +69,9 @@ struct CommandProgressDesc {
     // 부모 제어 읽기다(비면 표준 입력 — ParentControlListenerDesc::read).
     ParentControlReader controlRead = nullptr;
     void* controlContext = nullptr;
+    // 부모의 확장 명령 처리기다(선택 — ParentControlListenerDesc::extension).
+    ProgressExtensionHandler controlExtension = nullptr;
+    void* controlExtensionContext = nullptr;
     // 종료 요청(Ctrl-C) 확인이다(선택 — 명령 쪽이 Launch IsTerminationRequested를 감싼다).
     bool (*terminationRequested)(void* context) noexcept = nullptr;
     void* terminationContext = nullptr;
@@ -109,6 +112,14 @@ public:
     // 끝내기 직전에 부르면 마지막 계수(done = total)가 end 줄 앞에 나간다. 켜지 않았으면 아무 일도
     // 하지 않는다.
     void Flush() noexcept;
+
+    // 확장 사건 줄 하나를 바로 부모에게 보낸다(10.4절). 일을 끝낸 스레드에서 부른다. 부모는 이 줄을
+    // 일이 나아간다는 소식으로 치므로, 명령의 답으로 보내면 멈춘 것을 알 수 없다. 부모가 받았는지는
+    // 알 수 없다.
+    // 오류: 켜지 않았거나 JSONL 모드가 아니면 Unsupported, ProgressJsonlWriter::WriteExtension의
+    // 오류.
+    // 스레드: Start와 Stop 사이에 어느 스레드에서 불러도 된다.
+    Result<void> SendExtension(StringView name, StringView data) noexcept;
 
     // 수신기 → 펌프 스레드(마지막 Tick) → JSONL Flush → 소유한 hub Shutdown 순으로 닫는다. 켜지
     // 않았으면 아무 일도 하지 않는다.

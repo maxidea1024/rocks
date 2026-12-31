@@ -27,5 +27,8 @@
 | `ProgressWorkTolerance` | 1e-9(총량 대비) | 부동소수 합(0.1 + 0.2)의 작은 넘침은 `EnterStep` 경고에서 뺀다 |
 | `MaxProgressJsonlLineBytes` | 64 KiB | 줄 버퍼 |
 | `MaxProgressJsonlTextBytes` | 8 KiB | 문구 칸 하나(이스케이프 6배여도 줄 상한 안) |
+| `MaxProgressExtensionNameBytes` | 64 | 확장 줄의 이름 |
+| `MaxProgressExtensionDataBytes` | 8 KiB | 확장 사건의 글자(이스케이프 6배여도 줄 상한 안) |
+| `MaxChildControlLineBytes` | 4 KiB | 제어 줄 하나(줄바꿈까지). 번호 수백 개의 목록이 든다 |
 | `MaxChildProgressTasks` | 4096 | `MaxLiveProgressTasks`와 같음 |
 | `MaxCancelChainDepth` | 8 | 연결 취소 사슬 |

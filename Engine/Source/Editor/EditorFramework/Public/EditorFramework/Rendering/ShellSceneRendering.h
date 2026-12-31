@@ -319,9 +319,10 @@ private:
     // 거둔 통지를 캐시에 나누고 텍스처 캐시 → 장면 캐시 → 연결 순으로 올린다(연결이 없으면
     // 무동작).
     void UpdateConnection() noexcept;
-    // 방금 만든 packet에서 텍스처 기다림이 끝난 장면을 다시 그리게 한다. 미룬 첫 반사 캡처와 sky
-    // 캡처가 Realtime을 끈 viewport에도 나온다(Docs/Design/TextureStreaming 5.7.7절).
-    void RedrawAfterTextureWait() noexcept;
+    // 방금 만든 packet에서 텍스처 기다림이 끝났거나 텍스처의 내용만 바뀐 장면을 다시 그리게 한다.
+    // 미룬 첫 반사 캡처와 sky 캡처와, 굽는 중에 나아지는 라이트맵이 Realtime을 끈 viewport에도
+    // 나온다 (Docs/Design/TextureStreaming 5.7.7절, Ignis 14.20.8절).
+    void RedrawChangedTextures() noexcept;
     // 이번 프레임에 연결 packet을 만들 일이 있는가다(World가 있거나 남은 제거·놓기가 있다 — 준비된
     // 연결만).
     bool HasConnectionWork() const noexcept;

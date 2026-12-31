@@ -746,6 +746,12 @@
     "Shell.Menu.Build.Preview": {
       "source": "Preview"
     },
+    "Shell.Menu.Build.PreviewLighting": {
+      "source": "Preview While Building"
+    },
+    "Shell.Menu.Build.PreviewLightingTip": {
+      "source": "Shows the lighting in the level viewport while it is being built. If this is off when a build starts, that build has no preview."
+    },
     "Shell.Menu.Build.PreviewTip": {
       "source": "Fastest. Use it while you work on the level."
     },
@@ -754,6 +760,12 @@
     },
     "Shell.Menu.Build.ProductionTip": {
       "source": "Slowest. Use it for the final lighting."
+    },
+    "Shell.Menu.Build.ProgressBars": {
+      "source": "Show Progress Bars"
+    },
+    "Shell.Menu.Build.ProgressBarsTip": {
+      "source": "Draws a green bar on each lightmap of the preview that shows how much of it is done."
     },
     "Shell.Menu.Build.Quality": {
       "source": "Lighting Quality"

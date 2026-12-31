@@ -13,7 +13,8 @@ namespace rocks::ignis {
 // 함께 도는 denoise가 하나씩 빌려 쓰는 OidnFilterSet들이다. 묶음을 시작하기 전에 메모리 상한 안에서
 // 몇 개까지 둘지 정하고, 다 빌려 갔으면 돌려받을 때까지 기다리게 한다(Docs/Design/Ignis 14.15.6절).
 //
-// 스레드: PrepareBatch는 빌려 간 것이 없을 때 한 스레드가, Lend·Return은 여러 스레드가 부른다.
+// 스레드: PrepareBatch·Release는 빌려 간 것이 없을 때 한 스레드가, Lend·Return은 여러 스레드가
+// 부른다.
 class OidnFilterPool {
 public:
     OidnFilterPool(BakeMemoryBudget& budget, Allocator& allocator) noexcept
@@ -38,6 +39,9 @@ public:
     //
     // 실패: OutOfMemory(하나도 둘 수 없음 — 상한에 거절이 남는다), DependencyFailed(OIDN의 오류).
     ErrorCode PrepareBatch(const Demand& demand) noexcept;
+
+    // 필터를 모두 버리고 그 메모리를 상한에 돌려준다. 빌려 간 것이 없을 때 부른다.
+    void Release() noexcept;
 
     // 쉬는 것 하나를 빌린다. 없으면 기다린다. PrepareBatch가 성공한 뒤에만 부른다.
     OidnFilterSet& Lend() noexcept;

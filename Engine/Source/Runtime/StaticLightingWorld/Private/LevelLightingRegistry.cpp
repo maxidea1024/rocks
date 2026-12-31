@@ -13,7 +13,8 @@
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::LevelLightingRegistry)
 
 // 레벨 조명 자료 등록부다(Docs/Design/Ignis 14.6.8절). 자료 읽기는 LevelLightingRegistryLoad.cpp,
-// 유효성 판정은 LevelLightingRegistryValidity.cpp에 있다.
+// 유효성 판정은 LevelLightingRegistryValidity.cpp, 굽는 중의 미리보기는
+// LevelLightingRegistryPreview.cpp에 있다.
 namespace rocks {
 
 LevelLightingRegistry::LevelLightingRegistry(Allocator& allocator) noexcept
@@ -21,7 +22,7 @@ LevelLightingRegistry::LevelLightingRegistry(Allocator& allocator) noexcept
       embeddedInstances_(allocator), listeners_(allocator)
 #if ROCKS_WITH_EDITOR_DATA
       ,
-      lightComponents_(allocator)
+      lightComponents_(allocator), previewPublishes_(allocator)
 #endif
 {
 }
@@ -101,6 +102,7 @@ void LevelLightingRegistry::Deinitialize(World& world) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
     lightComponents_.Clear();
     lightComponentsBuilt_ = false;
+    EndPreview();
 #endif
     stats_.registered = 0;
     stats_.pending = 0;

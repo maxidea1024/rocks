@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/CancelToken.h>
+#include <Core/Text/StringView.h>
 
 // 작업 진행 보고의 공용 타입·한도 상수다(Docs/Design/ProgressReporting 5·6·7·11장). 작업(task)은
 // 사용자에게 보이는 일 하나이고, 구간(ProgressScope)은 바인딩된 작업 아래의 중첩 가중 범위다(UE
@@ -93,6 +94,12 @@ inline constexpr usize MaxProgressJsonlLineBytes = usize{64} * 1024;
 // JSONL 문구 칸 하나의 상한(byte, UTF-8 경계에서 자름)이다. 최악의 이스케이프(제어 문자 \u00xx,
 // 6배)여도 줄 상한 안에 든다.
 inline constexpr usize MaxProgressJsonlTextBytes = usize{8} * 1024;
+// 확장 줄의 이름 상한(byte)이다(10.4절). 이름은 영문자·숫자·'.'·'_'·'-'만 쓴다.
+inline constexpr usize MaxProgressExtensionNameBytes = 64;
+// 확장 사건의 글자 상한(byte)이다. 최악의 이스케이프여도 줄 상한 안에 든다.
+inline constexpr usize MaxProgressExtensionDataBytes = usize{8} * 1024;
+// 부모가 자식에게 쓰는 제어 줄 하나의 상한(byte, 줄바꿈까지)이다.
+inline constexpr usize MaxChildControlLineBytes = usize{4} * 1024;
 // JSONL 형식 버전이다(읽는 쪽은 다르면 Unsupported).
 inline constexpr uint64 ProgressJsonlVersion = 1;
 // 자식 작업 id → 부모 쪽 하위 작업 대응표 상한(MaxLiveProgressTasks와 같다)이다.
@@ -105,6 +112,9 @@ inline constexpr uint32 DefaultChildCancelGraceMilliseconds = 10'000;
 // 이번 구간 작업량이 남은 양을 넘는지 볼 때 허용하는 상대 오차다(0.1 + 0.2 같은 부동소수 합으로
 // 생기는 경고를 막는다).
 inline constexpr double ProgressWorkTolerance = 1e-9;
+
+// 확장 줄 하나를 받는다(10.4절). name과 data는 부르는 동안만 읽는다.
+using ProgressExtensionHandler = void (*)(void* context, StringView name, StringView data) noexcept;
 
 // hub 시계다. 단조 나노초를 돌려준다(시험은 가짜 시계를 주입해 직접 전진한다).
 using ProgressClock = uint64 (*)(void* context) noexcept;

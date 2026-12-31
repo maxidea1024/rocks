@@ -10,6 +10,7 @@
 #include <Core/FileRead.h>
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
+#include <IgnisCore/Worker/BakeWorkerFiles.h>
 
 namespace rocks::bake_session {
 
@@ -171,6 +172,18 @@ Result<void> BakeSessionFolder::DeleteOtherRevisions(StringView keep) noexcept {
 void BakeSessionFolder::Delete() noexcept {
     if (!directory_.IsEmpty()) {
         DeleteFolder(directory_.View());
+    }
+}
+
+void BakeSessionFolder::DeletePreview() noexcept {
+    if (outDirectory_.IsEmpty()) {
+        return;
+    }
+
+    // 경로를 만들지 못하면 다음 굽기가 지운다.
+    if (auto path = TryFormat(detail::IgnisAllocator(), "{}/{}", outDirectory_.View(),
+                              ignis::BakePreviewFolderName)) {
+        DeleteFolder(path.Value().View());
     }
 }
 

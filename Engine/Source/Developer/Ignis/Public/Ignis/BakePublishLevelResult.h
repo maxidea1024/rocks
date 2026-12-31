@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Error.h>
 #include <Core/Text/String.h>
 #include <Object/AssetId.h>
@@ -17,6 +18,8 @@ struct ROCKS_IGNIS_API BakePublishLevelResult {
     AssetId data;
     // LevelLightingData를 저장했다. 참이 된 뒤에는 되돌리지 않는다.
     bool isPublished = false;
+    // 저장한 자료의 LevelLightingData::publishId다. 저장하지 않았으면 비어 있다.
+    Guid publishId;
     // 처음 구운 Level이라 LevelAsset.lightingData를 채웠다. Level 패키지가 열려 있고 바뀐 상태다.
     // 저장은 부르는 쪽이 한다.
     bool isLevelModified = false;

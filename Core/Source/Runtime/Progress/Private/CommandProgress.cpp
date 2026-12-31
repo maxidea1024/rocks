@@ -156,6 +156,8 @@ Result<void> CommandProgress::Start(Allocator& allocator, const CommandProgressO
         ParentControlListenerDesc control;
         control.read = desc.controlRead;
         control.context = desc.controlContext;
+        control.extension = desc.controlExtension;
+        control.extensionContext = desc.controlExtensionContext;
         if (auto started = state_->control.Start(allocator, control); !started) {
             Stop();
             return started;
@@ -202,6 +204,15 @@ void CommandProgress::Flush() noexcept {
 
     platform::LockGuard lock(state_->gate);
     (void)state_->jsonl.Flush(platform::MonotonicNanoseconds());
+}
+
+Result<void> CommandProgress::SendExtension(StringView name, StringView data) noexcept {
+    if (state_ == nullptr || state_->mode != CommandProgressMode::Jsonl) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    platform::LockGuard lock(state_->gate);
+    return state_->jsonl.WriteExtension(name, data);
 }
 
 bool CommandProgress::OwnsHub() const noexcept {

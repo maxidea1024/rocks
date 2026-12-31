@@ -16,15 +16,21 @@
 #include <IgnisCore/Backend/BakeWorkUnit.h>
 #include <IgnisCore/Estimate/BakeTileTriangles.h>
 #include <IgnisCore/Scene/BakeScene.h>
+#include <IgnisCore/Preview/BakePreviewTile.h>
+#include <IgnisCore/Volume/BakeVolumeField.h>
 #include <IgnisCore/Volume/BakeVolumeTree.h>
 #include <IgnisCore/Worker/BakeRunDiagnostic.h>
 #include <IgnisCore/Worker/BakeWorkerExit.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <IgnisRunner/BakeRunDesc.h>
+#include <Platform/Atomics.h>
 #include <Progress/ProgressCounter.h>
 #include <Task/WorkerScheduler.h>
 
 #include "BakeDenoiser.h"
+#include "BakeLightmapQueue.h"
+#include "BakePreviewPublisher.h"
+#include "BakeSampleIntervals.h"
 #include "BakeUnitStore.h"
 #include "FinishedAllocation.h"
 
@@ -40,7 +46,9 @@ public:
           allocator_(allocator, budget_), store_(platform::PhysicalFileSystem(), desc.outDirectory),
           scheduler_(allocator), diagnostics_(allocator), scene_(allocator_), volume_(allocator_),
           volumeBricks_(allocator_), units_(allocator_), stored_(allocator_), pending_(allocator_),
-          tiles_(allocator_), finished_(allocator_) {
+          tiles_(allocator_), finished_(allocator_),
+          preview_(store_, desc.preview, desc.hooks, system_), priority_(allocator),
+          draftPoints_(allocator_) {
     }
 
     BakeWorkerExit Run() noexcept;
@@ -57,6 +65,22 @@ private:
     struct PointJob {
         uint32 slot = 0;
         uint32 firstPoint = 0;
+    };
+
+    // 할당 하나의 삼각형 목록이다.
+    struct TileList {
+        BakeTileTriangles tiles;
+        // 마지막으로 쓴 묶음의 tileUse_다.
+        uint64 lastUse = 0;
+    };
+
+    // 미리보기 tile 하나를 만들 값이다.
+    struct PreviewSource {
+        uint32 unit = 0;
+        // 누적 값이다. nullptr이면 끝난 단위라 단위 파일에서 읽는다.
+        const BakeUnitData* data = nullptr;
+        // texel마다 쌓은 표본 수다.
+        uint32 samples = 0;
     };
 
     ErrorCode Execute() noexcept;
@@ -80,14 +104,28 @@ private:
     ErrorCode ComputeDepthMap(uint32 unit) noexcept;
     ErrorCode ComputeVolume(Span<const uint32> units) noexcept;
     ErrorCode ComputeVolumeBatch(Span<const uint32> batch) noexcept;
-    ErrorCode AccumulateVolumeBatch(Array<Optional<BakeVolumeUnitData>>& data) noexcept;
+    // 볼륨 단위들의 자료를 만들고 표본 samples개를 더한다.
+    ErrorCode SampleVolumeUnits(Span<const uint32> batch, uint32 samples,
+                                Array<Optional<BakeVolumeUnitData>>& data) noexcept;
+    ErrorCode AccumulateVolumeBatch(Array<Optional<BakeVolumeUnitData>>& data,
+                                    uint32 samples) noexcept;
     ErrorCode WriteVolumeUnit(const BakeVolumeUnitData& data) noexcept;
     // 진행률에 쓰는 단위 하나의 일이다.
     uint64 WorkOf(const BakeWorkUnit& unit) const noexcept;
-    uint64 VolumeWorkOf(uint64 points) const noexcept;
-    ErrorCode ComputeBatch(Span<const uint32> batch) noexcept;
-    ErrorCode PrepareTiles(Span<const uint32> batch) noexcept;
-    ErrorCode AccumulateBatch(Array<Optional<BakeUnitData>>& data) noexcept;
+    uint64 VolumeWorkOf(uint64 points, uint32 samples) const noexcept;
+    // 한 묶음의 단위 수다.
+    usize LightmapBatchUnits() const noexcept;
+    usize VolumeBatchUnits() const noexcept;
+    // queue는 batch를 꺼낸 대기열이다.
+    ErrorCode ComputeBatch(Span<const uint32> batch, const BakeLightmapQueue& queue) noexcept;
+    ErrorCode TryComputeBatch(Span<const uint32> batch, const BakeLightmapQueue& queue) noexcept;
+    ErrorCode MakeUnits(Span<const uint32> batch, const BakeLightmapQueue& queue,
+                        Array<Optional<BakeUnitData>>& data) noexcept;
+    ErrorCode PrepareTiles(Span<const uint32> batch, const BakeLightmapQueue& queue) noexcept;
+    // 남은 단위가 없는 할당의 목록을 버리고, 많아도 maxCount개만 남긴다. 이번 묶음의 것은 남긴다.
+    void DropTiles(usize maxCount, const BakeLightmapQueue& queue) noexcept;
+    ErrorCode AccumulateBatch(Array<Optional<BakeUnitData>>& data, uint32 firstSample,
+                              uint32 sampleCount) noexcept;
     ErrorCode WriteUnit(const BakeUnitData& data) noexcept;
     // 그림자·깊이 맵 단위 하나를 쓰고 끝낸다. hash는 bytes를 만든 결과다.
     ErrorCode FinishWhole(uint32 unit, const Result<ContentHash>& hash,
@@ -107,6 +145,43 @@ private:
     // 계산한 뒤에 단위 파일이 바뀌었음을 남긴다(IGN018).
     void RecordChangedUnit() noexcept;
     ErrorCode WriteResult() noexcept;
+
+    // 아래는 진행 중 미리보기(Docs/Design/Ignis 14.20.3–14.20.5절)다. 미리보기의 실패는 굽기의
+    // 실패가 아니라서, 돌려주는 오류는 취소와 표본 계산의 오류뿐이다.
+
+    // 앞 굽기가 남긴 미리보기 파일을 지운다.
+    void ClearOldPreviews() noexcept;
+    // 모든 라이트맵과 볼륨을 적은 표본으로 한 번 굽고 낸다. 누적 값은 버린다.
+    ErrorCode ComputeDraft() noexcept;
+    ErrorCode DraftLightmaps() noexcept;
+    ErrorCode DraftBatch(Span<const uint32> batch, const BakeLightmapQueue& queue) noexcept;
+    ErrorCode DraftVolume() noexcept;
+    ErrorCode WriteDraftVolume() noexcept;
+    ErrorCode FillDraftVolume(BakeVolumeField& field) noexcept;
+    // 초벌이 단위마다 고른 표본점을 본 계산까지 남긴다. 상한에 여유가 없으면 남기지 않는다.
+    void KeepDraftPoints(Array<Optional<BakeUnitData>>& data) noexcept;
+    // KeepDraftPoints가 남긴 것을 본 계산의 단위로 옮긴다.
+    void TakeDraftPoints(Array<Optional<BakeUnitData>>& data) noexcept;
+    // 초벌에서 단위 하나의 일이다.
+    uint64 DraftWorkOf(const BakeWorkUnit& unit) const noexcept;
+    // 본 계산의 표본 구간을 정한다. 나누면 단위마다 고른 표본점을 남긴다.
+    BakeSampleIntervals PlanIntervals(Array<Optional<BakeUnitData>>& data) noexcept;
+    // 본 계산의 구간 하나가 끝난 묶음을 낸다. 밀렸으면 가운데 구간은 내지 않는다.
+    ErrorCode PublishBatch(const Array<Optional<BakeUnitData>>& data, uint32 samples) noexcept;
+    ErrorCode PublishTiles(Span<const PreviewSource> sources) noexcept;
+    ErrorCode WriteTiles(Span<const PreviewSource> sources) noexcept;
+    ErrorCode MakePreviewTile(const PreviewSource& source, BakePreviewTile& out) noexcept;
+    // 완성한 볼륨을 낸다. 초벌이 이미 완성 값이었으면 다시 내지 않는다.
+    void PublishFinishedVolume() noexcept;
+    // 낼 때 denoise하는 tile인지다. 마지막 단계까지 쌓은 것만, 설정이 켜 있을 때 한다.
+    bool IsDenoised(const PreviewSource& source) const noexcept;
+    void RefreshPriority() noexcept;
+    // 미리보기를 멈추고 IGN045를 남긴다.
+    void StopPreview(ErrorCode error) noexcept;
+    void StopPreviewVolume(ErrorCode error) noexcept;
+    void RecordPreviewFailure(ErrorCode error, bool isVolumeOnly) noexcept;
+    // 시험 고리가 정한 수만큼 냈으면 먼저 구울 할당의 새 목록이나 취소를 기다린다.
+    void RunPreviewHook() noexcept;
 
     ErrorCode StartProgress() noexcept;
     BakeUnitFileHeader HeaderOf(const BakeWorkUnit& unit) const noexcept;
@@ -160,8 +235,9 @@ private:
     UniquePtr<BakeDenoiser> denoiser_;
     // 계산할 단위의 번호다(오름차순이라 라이트맵 단위가 먼저다).
     Array<uint32> pending_;
-    // 지금 묶음이 쓰는 할당의 삼각형 목록이다.
-    Array<BakeTileTriangles> tiles_;
+    // 지금 묶음과 앞의 몇 묶음이 쓴 할당의 삼각형 목록이다.
+    Array<TileList> tiles_;
+    uint64 tileUse_ = 0;
     // 할당마다의 후처리 결과다.
     Array<FinishedAllocation> finished_;
     // 볼륨 파일의 해시다. 볼륨이 없으면 비어 있다.
@@ -171,6 +247,21 @@ private:
     uint32 shadowSamples_ = 0;
     uint32 volumeSamples_ = 0;
     uint32 writtenUnits_ = 0;
+    BakePreviewPublisher preview_;
+    // 먼저 구울 할당이다. 중요한 것부터다.
+    Array<uint32> priority_;
+    bool hasWaitedForPriority_ = false;
+    uint32 draftSamples_ = 0;
+    uint32 draftVolumeSamples_ = 0;
+    // 진행률의 총량에 넣은 초벌의 일이다.
+    uint64 draftWork_ = 0;
+    // 초벌이나 지금 묶음이 진행률에 더한 일이다.
+    platform::Atomic<uint64> phaseWork_{0};
+    // 표본을 다 더한 라이트맵 묶음의 수다(시험 고리).
+    uint32 sampledBatches_ = 0;
+    // 단위 번호마다 초벌이 고른 표본점과 그 byte의 합이다.
+    Array<Optional<Array<uint8>>> draftPoints_;
+    uint64 draftPointBytes_ = 0;
     // 실패를 이미 진단으로 남겼다. IGN017을 더하지 않는다.
     bool isFailureRecorded_ = false;
 };

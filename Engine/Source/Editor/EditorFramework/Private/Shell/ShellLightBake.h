@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ShellLightBakeInputs.h"
+#include "ShellPreviewPriority.h"
 
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetWriteScope.h>
@@ -22,6 +23,7 @@ namespace rocks::editor {
 class EditorAssetSession;
 class EditorLevelSession;
 class EditorNotifications;
+class ShellExtensions;
 class ShellHostProfile;
 class ShellLightingPreferences;
 class ShellLightingResults;
@@ -49,6 +51,8 @@ struct ShellLightBakeDesc {
     ShellLightingPreferences* preferences = nullptr;
     ShellLightingResults* results = nullptr;
     EditorNotifications* notifications = nullptr;
+    // 지금 viewport의 카메라를 읽는다. 없으면 화면에 보이는 물체를 먼저 굽지 않는다.
+    const ShellExtensions* extensions = nullptr;
     // 없으면(시험 셸) 설정 기본값으로 굽는다.
     config::ConfigContext* settings = nullptr;
     uint32 lockRetryMilliseconds = DefaultLockRetryMilliseconds;
@@ -58,7 +62,8 @@ struct ShellLightBakeDesc {
 
 // 셸의 조명 굽기다(Docs/Design/Ignis 14.16.7절 — UE FStaticLightingManager). 열린 레벨을
 // LightBakeSession으로 굽고, 끝나면 결과 목록과 알림에 옮긴다. 계산하는 동안에는 프로젝트의 쓰기
-// 잠금을 쥐지 않고, 저장할 차례에 받는다. Tryout 중에는 저장을 미룬다.
+// 잠금을 쥐지 않고, 저장할 차례에 받는다. Tryout 중에는 저장을 미룬다. 굽는 중의 조명을 viewport에
+// 보이고, 화면에 보이는 물체부터 굽게 한다(14.20.8절).
 //
 // 예(셸 RunWindows):
 //   ShellLightBake lightBake(allocator, {...});
@@ -100,6 +105,11 @@ public:
         return finished_;
     }
 
+    // 지금 굽기에서 먼저 굽게 한 물체다. 크게 보이는 것부터다.
+    Span<const LightBakeKey> PreviewPriority() const noexcept {
+        return priority_.Keys();
+    }
+
     // 마지막 굽기를 실패로 끝낸 진행 작업이다. 그 실패의 알림은 진행 표시가 낸다. 없으면
     // NoProgressTask다.
     ProgressTaskId FailedTask() const noexcept {
@@ -114,6 +124,8 @@ private:
     void FailToSave(ErrorCode error) noexcept;
     void Finish(const LightBakeOutcome& outcome) noexcept;
     void NotifyResult(const LightBakeOutcome& outcome) noexcept;
+    // 미리보기의 설정과 먼저 구울 물체를 세션에 옮긴다.
+    void UpdatePreview() noexcept;
 
     Allocator& allocator_;
     ShellLightBakeDesc desc_;
@@ -121,6 +133,7 @@ private:
     AssetWriteScope scope_;
     // 위의 둘을 가리키므로 먼저 부서진다.
     LightBakeSession session_;
+    ShellPreviewPriority priority_;
     uint64 nextLockAttempt_ = 0;
     uint32 finished_ = 0;
     ProgressTaskId failedTask_ = NoProgressTask;

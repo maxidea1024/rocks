@@ -12,6 +12,7 @@
 #include <Localization/TextContext.h>
 #include <Platform/Fatal.h>
 #include <Tags/TagDictionary.h>
+#include <RenderData/ViewDesc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ManualClock.h>
@@ -1736,8 +1737,27 @@ TEST(ShellExtensions_ActiveViewport) {
     auto second = extensions.RegisterActiveViewport(makeExtension());
     CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
     CHECK(extensions.ActiveViewportTarget() == target);
+    // 카메라는 없어도 된다.
+    render::ViewDesc view;
+    CHECK(!extensions.ReadActiveViewportCamera(view));
     token.Value().Reset();
     CHECK(extensions.ActiveViewportTarget() == ui::NoUiTexture);
+
+    bool isOpen = false;
+    auto withCamera = makeExtension();
+    withCamera.camera =
+        Delegate<bool(render::ViewDesc&)>::CreateLambda([&isOpen](render::ViewDesc& out) noexcept {
+            out.nearPlane = isOpen ? 3.0 : out.nearPlane;
+            return isOpen;
+        });
+    token = extensions.RegisterActiveViewport(Move(withCamera));
+    REQUIRE(token);
+    const double nearPlane = view.nearPlane;
+    CHECK((!extensions.ReadActiveViewportCamera(view) && view.nearPlane == nearPlane));
+    isOpen = true;
+    CHECK((extensions.ReadActiveViewportCamera(view) && view.nearPlane == 3.0));
+    token.Value().Reset();
+    CHECK(!extensions.ReadActiveViewportCamera(view));
 }
 
 } // namespace shell_extensions_tests_file

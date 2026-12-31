@@ -97,7 +97,7 @@ public:
 
 - 시작하는 쪽이 `BakeScene` 파일과 결과 폴더를 정하고 `IgnisWorker --scene=<파일> --out=<폴더> --backend=<종류>`로 띄운다.
 - 진행은 worker가 진행 보고 JSONL로 내고 부모가 `ChildProgressReader`로 읽어 하위 작업으로 붙인다. 취소는 부모가 `ParentControlListener` 줄로 보낸다(진행 보고 10장). worker는 `--parent-control`로 띄운다.
-- 진행 중 미리보기(12.7절)도 같은 두 줄을 쓴다: worker → 부모는 진행 JSONL의 확장 사건 `ignis.previewTile`(스냅샷 파일 경로), 부모 → worker는 control 줄의 확장 명령 `ignis.priority`(보이는 할당)·`ignis.viewportRealtime`·`ignis.restart`(새 `BakeScene`)다. 지금 진행 보고는 `cancel`만 알고 모르는 줄을 버리므로, 확장 명령·사건 처리기 등록을 진행 보고 개정으로 넣는다(14.3절 RQ-IG6).
+- 진행 중 미리보기(12.7절)도 같은 두 줄을 쓴다: worker → 부모는 진행 JSONL의 확장 사건 `ignis.preview`(스냅샷 묶음 파일의 번호), 부모 → worker는 control 줄의 확장 명령 `ignis.priority`(보이는 할당)와 IG9의 `ignis.viewportRealtime`이다. 장면이 바뀌면 worker를 다시 띄운다(IGD135). 지금 진행 보고는 `cancel`만 알고 모르는 줄을 버리므로, 확장 명령·사건 처리기 등록을 진행 보고 개정으로 넣는다(14.3절 RQ-IG6).
 - worker 종료 코드 0과 결과 파일 checksum 대조가 모두 맞아야 게시한다. 비정상 종료·시간 초과(IGN017)·checksum 불일치(IGN018)는 게시하지 않고 원인을 Error로 남긴다(계획 14.10절 "worker crash 뒤 부분 결과를 성공 asset으로 게시하지 않는다").
 - 부모가 죽으면 worker는 control 줄이 끊긴 것을 보고 스스로 멈춘다.
 

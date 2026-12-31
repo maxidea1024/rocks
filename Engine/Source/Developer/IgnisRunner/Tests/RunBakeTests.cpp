@@ -837,6 +837,7 @@ TEST(BakeWorkerArguments_Parse) {
     CHECK(parsed.memoryBudgetMiB == 2048);
     CHECK(parsed.progress.mode == CommandProgressMode::Jsonl);
     CHECK(parsed.progress.parentControl);
+    CHECK(!parsed.showsPreview);
     CHECK(parsed.hooks.exitAfterUnits == NoBakeRunHook);
 
     const StringView wrong[] = {"--scene=",
@@ -847,6 +848,8 @@ TEST(BakeWorkerArguments_Parse) {
                                 "--memory-budget-mib=99999999999999",
                                 "--test-exit-after=1",
                                 "--test-wait-cancel-after=1",
+                                "--test-fail-preview-write=1",
+                                "--preview=1",
                                 "--progress=xml"};
     for (const StringView argument : wrong) {
         const StringView arguments[] = {"--scene=a", "--out=o", argument};
@@ -865,10 +868,19 @@ TEST(BakeWorkerArguments_Parse) {
     BakeWorkerArguments out;
     CHECK(!ParseBakeWorkerArguments(Span<const StringView>(missing), out));
 
-    const StringView hooks[] = {"--scene=a", "--out=o", "--test-exit-after=1", "--test-hooks"};
+    const StringView hooks[] = {"--scene=a",
+                                "--out=o",
+                                "--test-exit-after=1",
+                                "--test-hooks",
+                                "--preview",
+                                "--test-wait-priority-after-previews=2",
+                                "--test-fail-preview-write=3"};
     BakeWorkerArguments hooked;
     REQUIRE(ParseBakeWorkerArguments(Span<const StringView>(hooks), hooked));
     CHECK(hooked.hooks.exitAfterUnits == 1);
+    CHECK(hooked.showsPreview);
+    CHECK(hooked.hooks.waitForPriorityAfterPreviews == 2);
+    CHECK(hooked.hooks.failPreviewWrite == 3);
 }
 
 } // namespace rocks::ignis::test::run_bake_tests_file

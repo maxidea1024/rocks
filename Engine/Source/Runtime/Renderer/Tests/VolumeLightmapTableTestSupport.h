@@ -62,6 +62,8 @@ struct Volume {
     }
 
     IntVec3 cells;
+    // 범위의 최솟값이다.
+    Vec3d min = VolumeMin;
     Array<uint8> indirection;
     Array<IntVec3> positions;
     Array<uint8> ambient;
@@ -70,6 +72,8 @@ struct Volume {
     int32 brickSize = 4;
     // 스트리밍 셀의 조각으로 넘기는가다.
     bool isCell = false;
+    // 미리보기 바탕으로 넘기는가다.
+    bool isPreview = false;
     IntVec3 atlas;
     RenderVolumeLightmapStatus status;
 };
@@ -131,6 +135,28 @@ inline bool BuildBase(Volume& volume, uint32 seed, int32 brickSize = 4) noexcept
     return true;
 }
 
+// 격자 cells를 한 변이 brickCells칸인 벽돌로 빈틈없이 덮은 미리보기 바탕이다.
+inline bool BuildPreview(Volume& volume, uint32 seed, const IntVec3& cells, int32 brickCells,
+                         int32 brickSize = 4) noexcept {
+    const IntVec3 bricks = cells / brickCells;
+    volume.cells = cells;
+    volume.isPreview = true;
+    if (!volume.indirection.TryResize(Count(cells) * 4) ||
+        !FillBricks(volume, seed, brickSize, static_cast<uint32>(Count(bricks)))) {
+        return false;
+    }
+
+    for (usize index = 0; index < Count(cells); ++index) {
+        const int32 cell = static_cast<int32>(index);
+        const IntVec3 position(cell % cells.x, cell / cells.x % cells.y,
+                               cell / (cells.x * cells.y));
+        SetEntry(volume, position, static_cast<uint32>(IndexIn(position / brickCells, bricks)),
+                 static_cast<uint8>(brickCells));
+    }
+
+    return true;
+}
+
 // 칸 [firstCell, firstCell + bricks)을 크기 1 벽돌로 덮는 조각이다.
 inline bool BuildPart(Volume& volume, uint32 seed, uint32 firstCell, uint32 bricks,
                       int32 brickSize = 4) noexcept {
@@ -154,17 +180,18 @@ inline bool BuildPart(Volume& volume, uint32 seed, uint32 firstCell, uint32 bric
     return true;
 }
 
-inline Box<double> BoundsOf(const IntVec3& cells) noexcept {
-    return Box<double>(
-        VolumeMin, VolumeMin + Vec3d(cells.x * CellSize, cells.y * CellSize, cells.z * CellSize));
+inline Box<double> BoundsOf(const IntVec3& cells, const Vec3d& min = VolumeMin) noexcept {
+    return Box<double>(min,
+                       min + Vec3d(cells.x * CellSize, cells.y * CellSize, cells.z * CellSize));
 }
 
 inline RenderVolumeLightmapDesc DescOf(Volume& volume) noexcept {
     RenderVolumeLightmapDesc desc;
-    desc.bounds = BoundsOf(volume.cells);
+    desc.bounds = BoundsOf(volume.cells, volume.min);
     desc.indirectionDimensions = volume.cells;
     if (volume.positions.IsEmpty()) {
         desc.indirection = volume.indirection.View();
+        desc.isPreview = volume.isPreview;
     } else {
         desc.subLevelBrickPositions = volume.positions.View();
         desc.isCell = volume.isCell;
@@ -187,7 +214,7 @@ inline RenderVolumeLightmapDesc DescOf(Volume& volume) noexcept {
 
 inline VolumeLightmapSample SampleVolume(const Volume& volume, const Vec3d& position) noexcept {
     VolumeLightmapView view;
-    view.bounds = BoundsOf(volume.cells);
+    view.bounds = BoundsOf(volume.cells, volume.min);
     view.indirectionDimensions = volume.cells;
     view.indirection = volume.indirection.View();
     view.brickSize = volume.brickSize;
@@ -215,6 +242,9 @@ struct Atlas {
     }
 
     VolumeLightmapLayout layout;
+    // 마지막 프레임의 격자다. 꺼져 있으면 0이다(GPU에서는 장면 행이 준다).
+    IntVec3 cells;
+    Box<double> bounds;
     Array<uint8> ambient;
     Array<uint8> layers[LayerCount + 1];
     Array<uint8> shadowing;
@@ -288,6 +318,8 @@ inline bool ApplyPlan(Allocator& allocator, Atlas& atlas,
     }
 
     if (!plan.indirection.IsEmpty()) {
+        // 색인은 배치가 잡아 둔 구역에 든다.
+        CHECK(plan.layout.FitsIndirection(plan.indirection.Size()));
         atlas.indirection.Clear();
         return plan.cellEdits.IsEmpty() && atlas.indirection.TryAppend(plan.indirection).IsOk();
     }
@@ -309,8 +341,8 @@ inline bool ApplyPlan(Allocator& allocator, Atlas& atlas,
 
 inline VolumeLightmapSample SampleAtlas(const Atlas& atlas, const Vec3d& position) noexcept {
     VolumeLightmapView view;
-    view.indirectionDimensions = atlas.layout.indirectionDimensions;
-    view.bounds = BoundsOf(view.indirectionDimensions);
+    view.indirectionDimensions = atlas.cells;
+    view.bounds = atlas.bounds;
     view.indirection = Span<const uint8>(reinterpret_cast<const uint8*>(atlas.indirection.Data()),
                                          atlas.indirection.Size() * sizeof(uint32));
     view.brickSize = static_cast<int32>(atlas.layout.brickSize);
@@ -340,10 +372,11 @@ inline bool SameSample(const VolumeLightmapSample& left,
     return same;
 }
 
-// 칸마다 두 점을 표본해, order에서 그 칸을 덮는 마지막 볼륨의 값과 같은지 본다.
+// 칸마다 두 점을 표본해, order에서 그 칸을 덮는 마지막 볼륨의 값과 같은지 본다. 꺼져 있으면
+// 거짓이다.
 inline bool MatchesLastVolume(const Atlas& atlas, Span<Volume* const> order) noexcept {
-    const IntVec3 cells = atlas.layout.indirectionDimensions;
-    bool same = true;
+    const IntVec3 cells = atlas.cells;
+    bool same = Count(cells) != 0;
     for (int32 z = 0; z < cells.z; ++z) {
         for (int32 y = 0; y < cells.y; ++y) {
             for (int32 x = 0; x < cells.x; ++x) {
@@ -354,7 +387,8 @@ inline bool MatchesLastVolume(const Atlas& atlas, Span<Volume* const> order) noe
 
                 for (const double inside : {0.125, 0.75}) {
                     const Vec3d position =
-                        VolumeMin + Vec3d(x + inside, y + 1.0 - inside, z + inside) * CellSize;
+                        atlas.bounds.min +
+                        Vec3d(x + inside, y + 1.0 - inside, z + inside) * CellSize;
                     same =
                         same && expected != nullptr &&
                         SameSample(SampleAtlas(atlas, position), SampleVolume(*expected, position));
@@ -401,6 +435,8 @@ struct Fixture {
         VolumeLightmapUploadPlan plan(allocator);
         CHECK(table.Plan(limits, plan).IsOk());
         CHECK(ApplyPlan(allocator, atlas, plan));
+        atlas.cells = table.IsEnabled() ? table.Grid().dimensions : IntVec3();
+        atlas.bounds = table.Grid().bounds;
         uint32 bricks = 0;
         for (const VolumeLightmapBrickUpload& upload : plan.uploads) {
             bricks += upload.brickCount;

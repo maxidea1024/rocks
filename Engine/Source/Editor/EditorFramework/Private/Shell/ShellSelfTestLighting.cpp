@@ -5,6 +5,7 @@
 #include "ShellExitPrompts.h"
 #include "ShellLevels.h"
 #include "ShellLightBake.h"
+#include "ShellLightingPreferences.h"
 #include "ShellLightingResults.h"
 #include "ShellUnbuiltLighting.h"
 
@@ -24,6 +25,7 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Platform/Clock.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
+#include <StaticLightingWorld/Preview/LightmapPreview.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
 #include <World/Editor/EditorSpriteIds.h>
@@ -257,6 +259,25 @@ ShownLighting ShownLightingOf(World* world) noexcept {
     return shown;
 }
 
+// 굽는 중의 미리보기가 설정을 따르는지다. 방금 시작한 굽기에서 부른다. worker가 뜨기 전이라 굽기는
+// 이 안에서 끝나지 않는다.
+bool PreviewFollowsSettings(ShellLightBake& bake, ShellLightingPreferences& preferences,
+                            World& world) noexcept {
+    auto* registry = world.GetSubsystem<LevelLightingRegistry>();
+    const auto isHidden = [&](bool expected) noexcept {
+        // 바뀐 설정은 다음 Update가 옮긴다.
+        bake.Tick();
+        bake.Tick();
+        const LightmapPreview* preview = registry->Preview();
+        return preview != nullptr && preview->IsHidden() == expected;
+    };
+    bool isFollowing = registry != nullptr && isHidden(false);
+    preferences.SetShowsPreview(false);
+    isFollowing = isFollowing && isHidden(true);
+    preferences.SetShowsPreview(true);
+    return isFollowing && isHidden(false);
+}
+
 } // namespace
 
 } // namespace ShellSelfTestLighting_cpp
@@ -279,6 +300,8 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
     MenuRegistry& menus = *lighting.menus;
     expect(HasEntry(menus, allocator, ShellBuildMenuName, ShellBuildLightingEntry) &&
                HasEntry(menus, allocator, ShellBuildMenuName, ShellLightingQualityEntry) &&
+               HasEntry(menus, allocator, ShellBuildMenuName, ShellPreviewLightingEntry) &&
+               HasEntry(menus, allocator, ShellBuildMenuName, ShellLightingBarsEntry) &&
                HasEntry(menus, allocator, ShellBuildMenuName, ShellCancelLightingEntry),
            "the Build menu has the lighting entries");
     expect(bake.OffReason() == LightBakeOffReason::NoLevel,
@@ -322,6 +345,9 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
         expect(!opened && opened.Error() == ErrorCode::Busy && session.LevelId() == report.id,
                "another level cannot be opened while lighting is being built");
         expect(!exits.RequestExit(), "the editor does not close while lighting is being built");
+        expect(PreviewFollowsSettings(bake, *lighting.preferences, *session.GetWorld()),
+               "the preview of the lighting build follows the settings");
+        expect(bake.PreviewPriority().Size() == 1, "the floor in view is built first");
         expect(StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); }),
                "the lighting build ends");
     }

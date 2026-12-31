@@ -677,6 +677,13 @@ public:
         return ended;
     }
 
+    // 지난번에 부른 뒤로 화면에 있는 굽기 미리보기의 라이트맵을 고쳤는지다. 부르면 지운다.
+    // 텍스처의 일부만 고치므로 packet에는 바뀜이 없다. 필요할 때만 그리는 화면(에디터 셸)이
+    // 프레임을 만든 뒤마다 묻고 그 장면을 다시 그린다(Docs/Design/Ignis 14.20.8절).
+    bool TakeLightmapPreviewUploaded() noexcept {
+        return staticLighting_.TakePreviewUploaded();
+    }
+
     // 마지막 BuildChanges가 받아들여졌는지다(참이면 실은 변경을 지운다).
     void Commit(bool accepted) noexcept;
 

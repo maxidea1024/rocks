@@ -1,13 +1,17 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Ignis/LightBakeOutcome.h>
+#include <Ignis/LightBakePreviewStatus.h>
 #include <Ignis/LightBakeRequest.h>
 #include <Ignis/LightBakeState.h>
 
 namespace rocks {
 
+struct LightBakeKey;
+struct LightBakePreviewObject;
 class World;
 
 // 레벨 조명을 처음부터 끝까지 굽는다(Docs/Design/Ignis 14.16.4절 — UE FStaticLightingManager와
@@ -90,6 +94,35 @@ public:
 
     // 돌고 있는 굽기의 취소를 요청했는지다. Cancel, 진행 표시의 취소, 요청의 token을 모두 본다.
     bool IsCancelRequested() const noexcept;
+
+    // 굽는 중의 미리보기를 화면에서만 감추거나 다시 보인다(LightBakeRequest::preview). 감춘
+    // 동안에도 받으므로 다시 보이면 바로 켜진다. 다음 Update부터다. 돌고 있지 않으면 아무것도 하지
+    // 않는다.
+    void SetPreviewHidden(bool isHidden) noexcept;
+
+    // 미리보기의 진행 막대를 켜거나 끈다. 다음 Update부터다. 돌고 있지 않으면 아무것도 하지 않는다.
+    void SetPreviewBars(bool areShown) noexcept;
+
+    // 미리보기로 굽는 물체를 키 순서로 돌려준다. SetPreviewPriority에 줄 것을 고를 때 쓴다.
+    // 미리보기가 없거나 멈췄으면 비어 있다. 그 밖에는 굽기가 끝날 때까지 같다. 돌려준 것은 다음
+    // Start, Update, Cancel까지 유효하다.
+    //
+    // 예:
+    //   for (const LightBakePreviewObject& object : session.PreviewObjects()) {
+    //       if (IsOnScreen(object.bounds)) { keys.TryPushBack(object.key); }
+    //   }
+    //   (void)session.SetPreviewPriority(keys.View());
+    Span<const LightBakePreviewObject> PreviewObjects() const noexcept;
+
+    // 먼저 구울 물체를 중요한 것부터 알린다. 화면에 보이는 물체의 그림이 먼저 나아지게 한다. 순서만
+    // 정하므로 결과는 같다. 앞에 알린 것을 대신한다. 라이트맵을 굽지 않는 물체는 건너뛰고, 할당
+    // 256개까지만 쓴다. 미리보기가 없으면 아무것도 하지 않는다.
+    //
+    // 실패: OutOfMemory.
+    Result<void> SetPreviewPriority(Span<const LightBakeKey> objects) noexcept;
+
+    // 미리보기의 상태다. 돌고 있지 않으면 Off다.
+    LightBakePreviewStatus PreviewStatus() const noexcept;
 
     LightBakeState State() const noexcept;
 

@@ -508,12 +508,16 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     }
 }
 
-void ShellSceneRendering::RedrawAfterTextureWait() noexcept {
+void ShellSceneRendering::RedrawChangedTextures() noexcept {
     // 다 올라온 프레임에는 끝난 전송도 packet의 바뀜도 없을 수 있다. 이번 프레임에 그린 view는 이미
-    // 찍은 capture로 그리므로 등록부가 건너뛴다.
+    // 찍은 capture로 그리므로 등록부가 건너뛴다. 굽는 중의 라이트맵을 고친 것도 packet의 바뀜이
+    // 아니다.
     for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
         RenderSceneSubsystem& scene = connection_->WorldAt(index);
-        if (scene.TakeTextureWaitEnded()) {
+        // 둘 다 지워야 하므로 따로 묻는다.
+        const bool hasWaitEnded = scene.TakeTextureWaitEnded();
+        const bool isPreviewUploaded = scene.TakeLightmapPreviewUploaded();
+        if (hasWaitEnded || isPreviewUploaded) {
             views_.NotifySceneChanged(scene.SceneId());
         }
     }
@@ -575,7 +579,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
         } else {
             built = true;
             reportedConnectionError_ = ErrorCode::None;
-            RedrawAfterTextureWait();
+            RedrawChangedTextures();
         }
     }
 

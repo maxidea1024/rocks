@@ -10,7 +10,7 @@
 
 // 장면의 볼륨 라이트맵이다(Docs/Design/Renderer 30.6.10절 RS7e4, Docs/Design/Ignis 9.5절 — UE
 // FPrecomputedVolumetricLightmap). 장면마다 바탕(주 Level) 하나와 조각(다른 Level) 여럿이다.
-// 렌더러가 조각의 벽돌을 바탕의 색인에 합친다.
+// 렌더러가 조각의 벽돌을 바탕의 색인에 합친다. 굽는 중의 미리보기 바탕(isPreview)은 따로 더한다.
 //
 // 사용 예(게임 lane):
 //   render::RenderVolumeLightmapAdd add;
@@ -48,6 +48,10 @@ struct RenderVolumeLightmapDesc {
     // 스트리밍 셀의 조각이다. 나누기 전에는 바탕의 벽돌이었으므로 다른 조각과 겹친 칸은 켠 차례와
     // 상관없이 다른 조각이 이긴다. 바탕이면 거짓이다.
     bool isCell = false;
+    // 굽는 중의 미리보기 바탕이다(Docs/Design/Ignis 14.20.6절). 장면의 바탕 수에 세지 않아 게시된
+    // 바탕이 있어도 올라가고, 여럿을 올려 둘 수 있다. 켜져 있는 동안 게시된 바탕과 조각을 대신한다.
+    // 하나를 켜면 켜져 있던 다른 미리보기는 꺼진다. 조각이면 거짓이다.
+    bool isPreview = false;
     // 벽돌 한 변의 칸 수다(1–8, atlas에서는 테두리 하나가 더해진다).
     int32 brickSize = 0;
     // 벽돌 atlas의 texel 차원이다(축마다 brickSize + 1의 배수).
