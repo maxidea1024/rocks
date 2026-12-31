@@ -24,7 +24,7 @@ namespace {
 
 inline constexpr LogCategory LogSkyCarrierViewport{"Sandbox.SkyCarrierViewport"};
 
-// 마우스를 이만큼 움직이지 않으면 커서와 톱니를 치운다.
+// 마우스를 이만큼 움직이지 않으면 커서를 치운다.
 constexpr uint64 IdleNanoseconds = 3'000'000'000ull;
 
 } // namespace
@@ -254,19 +254,15 @@ void SkyCarrierViewport::StartTour() noexcept {
                    ErrorCodeName(borrowed.Error()));
     }
 
-    // 시작한 뒤에는 커서와 톱니를 바로 치운다.
+    // 시작한 뒤에는 커서를 바로 치운다.
     movedAt_ = 0;
     start_->Hide();
     start_.Reset();
 }
 
 void SkyCarrierViewport::UpdateIdle() noexcept {
-    const bool idle = !menu_->IsOpen() && !start_ &&
-                      platform::MonotonicNanoseconds() - movedAt_ >= IdleNanoseconds;
-    if (idle != idle_) {
-        idle_ = idle;
-        menu_->SetGearShown(!idle);
-    }
+    idle_ = !menu_->IsOpen() && !start_ &&
+            platform::MonotonicNanoseconds() - movedAt_ >= IdleNanoseconds;
 }
 
 void SkyCarrierViewport::Update() noexcept {

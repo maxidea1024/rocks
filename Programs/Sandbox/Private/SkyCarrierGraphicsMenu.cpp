@@ -36,15 +36,10 @@ constexpr LinearColor ButtonFill{1.0f, 1.0f, 1.0f, 0.10f};
 
 // 화면 배치다(세로 1080 기준 UI 단위). 창은 오른쪽에 붙어 화면 가운데의 장면을 남긴다.
 constexpr float Margin = 28.0f;
-constexpr float GearSize = 52.0f;
-constexpr float GearIconSize = 28.0f;
-constexpr float OsdGap = 16.0f;
 constexpr float OsdStep = 26.0f;
 constexpr float PanelWidth = 920.0f;
 constexpr float PanelHeight = 724.0f;
 constexpr float PanelRadius = 30.0f;
-// 톱니 단추 위에 놓이게 가운데에서 올린다.
-constexpr float PanelRise = -36.0f;
 constexpr float Inset = 24.0f;
 constexpr float TitleY = 42.0f;
 constexpr float StatsY = 29.0f;
@@ -79,7 +74,7 @@ constexpr uint64 RateNanoseconds = 400'000'000ull;
 constexpr double NanosecondsPerSecond = 1.0e9;
 
 constexpr const char* DefaultHint = "Click a line to change it, then press APPLY.";
-constexpr const char* WaitingHint = "Changes are waiting. APPLY uses them, CANCEL drops them.";
+constexpr const char* WaitingHint = "Changes are waiting. APPLY uses them, CLOSE drops them.";
 
 // 왼쪽 위에서 잰 가운데 자리다.
 ui::CanvasSlot At(float x, float y, float width, float height) noexcept {
@@ -89,22 +84,12 @@ ui::CanvasSlot At(float x, float y, float width, float height) noexcept {
     return slot;
 }
 
-// 오른쪽 아래 구석의 톱니 자리다.
-ui::CanvasSlot GearSlot() noexcept {
-    ui::CanvasSlot slot;
-    slot.anchorMin = Vec2(1.0f, 1.0f);
-    slot.anchorMax = slot.anchorMin;
-    slot.alignment = slot.anchorMin;
-    slot.offset = Vec4(-Margin, -Margin, GearSize, GearSize);
-    return slot;
-}
-
 ui::CanvasSlot PanelSlot() noexcept {
     ui::CanvasSlot slot;
     slot.anchorMin = Vec2(1.0f, 0.5f);
     slot.anchorMax = slot.anchorMin;
     slot.alignment = slot.anchorMin;
-    slot.offset = Vec4(-Margin, PanelRise, PanelWidth, PanelHeight);
+    slot.offset = Vec4(-Margin, 0.0f, PanelWidth, PanelHeight);
     return slot;
 }
 
@@ -175,7 +160,7 @@ Result<void> SkyCarrierGraphicsMenu::Build(ui::AnchorCanvas& layer, AssetId lett
     }
 
     if (made) {
-        made = BuildGear();
+        made = BuildOsd();
     }
 
     if (made) {
@@ -194,36 +179,8 @@ Result<void> SkyCarrierGraphicsMenu::Build(ui::AnchorCanvas& layer, AssetId lett
     return Result<void>::Success();
 }
 
-Result<void> SkyCarrierGraphicsMenu::BuildGear() noexcept {
-    auto made = MakeElement(allocator_, gearGlass_);
-    if (made) {
-        made = gearGlass_->SetStyle(MenuGlass(0.40f));
-    }
-
-    if (made) {
-        made = gearGlass_->SetCornerRadius(RoundCorners(0.5f * GearSize));
-    }
-
-    if (made) {
-        gearGlass_->SetVisibility(ui::Visibility::HitTestInvisible);
-        made = root_->TryAddSlot(gearGlass_, GearSlot());
-    }
-
-    if (made) {
-        made = AddButton(*root_, GearSlot(), 0.5f * GearSize, Command::Toggle, 0, 0, gear_);
-    }
-
-    if (made) {
-        ui::CanvasSlot slot = GearSlot();
-        const float inside = 0.5f * (GearSize - GearIconSize);
-        slot.offset = Vec4(-Margin - inside, -Margin - inside, GearIconSize, GearIconSize);
-        made = AddIcon(*root_, slot, SkyCarrierGearIcon, gearIcon_);
-    }
-
-    if (made) {
-        made = AddLine(*root_, StatsLetters, Vec2(), 0.0f, osdRate_);
-    }
-
+Result<void> SkyCarrierGraphicsMenu::BuildOsd() noexcept {
+    auto made = AddLine(*root_, StatsLetters, Vec2(), 0.0f, osdRate_);
     return made ? AddLine(*root_, SizesLetters, Vec2(), 0.0f, osdSizes_) : Move(made);
 }
 
@@ -316,8 +273,8 @@ Result<void> SkyCarrierGraphicsMenu::BuildPanel() noexcept {
         made = AddLine(*panel_, SkyCarrierHudLine::MaxLetters, corner, 0.0f, hint_);
     }
 
-    const float cancelX = PanelWidth - Inset - 0.5f * FootWidth;
-    const float applyX = cancelX - FootWidth - FootGap;
+    const float closeX = PanelWidth - Inset - 0.5f * FootWidth;
+    const float applyX = closeX - FootWidth - FootGap;
     const float resetX = applyX - FootWidth - FootGap;
     const struct {
         const char* text;
@@ -326,7 +283,7 @@ Result<void> SkyCarrierGraphicsMenu::BuildPanel() noexcept {
         SharedPtr<ui::Image>& fill;
     } feet[] = {{"RESET", resetX, Command::Reset, rule},
                 {"APPLY", applyX, Command::Apply, applyFill_},
-                {"CANCEL", cancelX, Command::Cancel, rule}};
+                {"CLOSE", closeX, Command::Close, rule}};
     for (const auto& foot : feet) {
         const ui::CanvasSlot slot = At(foot.x, FootY, FootWidth, FootHeight);
         SharedPtr<ui::Button> button;
@@ -463,14 +420,6 @@ void SkyCarrierGraphicsMenu::SetOpen(bool open) noexcept {
     panel_->SetVisibility(open ? ui::Visibility::SelfHitTestInvisible : ui::Visibility::Collapsed);
 }
 
-void SkyCarrierGraphicsMenu::SetGearShown(bool shown) noexcept {
-    const auto visibility = shown ? ui::Visibility::Visible : ui::Visibility::Collapsed;
-    gear_->SetVisibility(visibility);
-    const auto drawn = shown ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed;
-    gearIcon_->SetVisibility(drawn);
-    gearGlass_->SetVisibility(drawn);
-}
-
 void SkyCarrierGraphicsMenu::ShowTab(SkyCarrierGraphicsTab tab) noexcept {
     tab_ = tab;
     FindRows();
@@ -506,9 +455,6 @@ void SkyCarrierGraphicsMenu::Execute() noexcept {
     const Command command = command_;
     command_ = Command::None;
     switch (command) {
-    case Command::Toggle:
-        SetOpen(!open_);
-        break;
     case Command::Tab:
         ShowTab(static_cast<SkyCarrierGraphicsTab>(commandIndex_));
         break;
@@ -521,7 +467,7 @@ void SkyCarrierGraphicsMenu::Execute() noexcept {
     case Command::Apply:
         graphics_.Commit();
         break;
-    case Command::Cancel:
+    case Command::Close:
         SetOpen(false);
         break;
     case Command::None:
@@ -576,7 +522,6 @@ void SkyCarrierGraphicsMenu::WriteStats() noexcept {
     (void)sizes.TryAppendFormat("render {}x{}   output {}x{}", render.x, render.y, output.x,
                                 output.y);
     WriteOsd(sizes.View());
-    (void)gearIcon_->SetRenderOpacity(open_ || gear_->IsHovered() ? 1.0f : 0.75f);
     if (!open_) {
         return;
     }
@@ -616,10 +561,9 @@ void SkyCarrierGraphicsMenu::WriteOsd(StringView sizes) noexcept {
         AppendTime(text, framesPerSecond_);
     }
 
-    // 오른쪽 아래에서는 톱니 단추의 왼쪽에 선다. 한 줄만 있으면 그 줄이 구석에 붙는다.
+    // 한 줄만 있으면 그 줄이 구석에 붙는다.
     const Vec2 anchor(right ? 1.0f : 0.0f, bottom ? 1.0f : 0.0f);
-    const float aside = right && bottom ? Margin + GearSize + OsdGap : Margin;
-    const float x = right ? -aside : aside;
+    const float x = right ? -Margin : Margin;
     const float edge = Margin + 0.5f * OsdStep;
     const float second = (rate || time) && size ? OsdStep : 0.0f;
     osdRate_.SetAnchor(anchor, anchor.x);

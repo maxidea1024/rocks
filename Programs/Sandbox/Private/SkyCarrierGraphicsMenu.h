@@ -27,9 +27,9 @@ class ScreenHost;
 
 } // namespace screen
 
-// 오른쪽 아래의 톱니 단추와 그래픽스 옵션창이다(Docs/Design/SkyCarrierDemo.ko.md "그래픽스
+// F10으로 여닫는 그래픽스 옵션창과 화면 표시(OSD)다(Docs/Design/SkyCarrierDemo.ko.md "그래픽스
 // 옵션"). 값은 SkyCarrierGraphics가 읽고 바꾼다: 고른 값은 APPLY를 누를 때 한꺼번에 적용하고,
-// CANCEL로 닫으면 버린다. 누른 일은 기록만 하고 Update가 처리한다: 창
+// CLOSE로 닫으면 버린다. 누른 일은 기록만 하고 Update가 처리한다: 창
 // 표면을 다시 만드는 값이 입력 처리 안에서 실행되지 않는다.
 //
 // 사용 예:
@@ -54,8 +54,6 @@ public:
     }
 
     void SetOpen(bool open) noexcept;
-    // 톱니 단추를 보이거나 숨긴다. 숨겨도 F10으로 열 수 있다.
-    void SetGearShown(bool shown) noexcept;
     void ShowTab(SkyCarrierGraphicsTab tab) noexcept;
     // 누른 일을 처리하고 값과 프레임률을 다시 쓴다. 프레임마다 한 번 부른다.
     void Update() noexcept;
@@ -74,15 +72,14 @@ private:
 
     enum class Command : rocks::uint8 {
         None,
-        Toggle,
         Tab,
         Step,
         Reset,
         Apply,
-        Cancel
+        Close
     };
 
-    rocks::Result<void> BuildGear() noexcept;
+    rocks::Result<void> BuildOsd() noexcept;
     rocks::Result<void> BuildPanel() noexcept;
     rocks::Result<void> BuildRows() noexcept;
     // 누르면 command를 남기는 단추다. icon이 있으면 가운데에 size 크기로 그린다.
@@ -118,9 +115,6 @@ private:
     rocks::ui::AnchorCanvas* layer_ = nullptr;
     rocks::AssetId letters_;
     rocks::SharedPtr<rocks::ui::AnchorCanvas> root_;
-    rocks::SharedPtr<rocks::ui::Button> gear_;
-    rocks::SharedPtr<rocks::ui::Image> gearIcon_;
-    rocks::SharedPtr<rocks::ui::GlassSurface> gearGlass_;
     SkyCarrierHudLine osdRate_;
     SkyCarrierHudLine osdSizes_;
     rocks::SharedPtr<rocks::ui::AnchorCanvas> panel_;

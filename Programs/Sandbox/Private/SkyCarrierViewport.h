@@ -58,7 +58,7 @@ public:
     rocks::Result<void> Show(rocks::Engine& engine, screen::ScreenHost& screen,
                              rocks::ui::UiAssetResolver* resolver) noexcept;
 
-    // 톱니 단추와 옵션창을 더한다. Show 뒤에 부른다. remember가 참이면 저장한 값을 읽어 적용하고
+    // 옵션창을 더한다. Show 뒤에 부른다. remember가 참이면 저장한 값을 읽어 적용하고
     // SaveGraphics가 저장한다. 오류: 글자 그림이 없으면 NotFound, 요소 생성 실패.
     rocks::Result<void> AddGraphics(rocks::Engine& engine, rocks::GameInstanceClient& client,
                                     bool remember,
@@ -102,7 +102,7 @@ private:
     rocks::Result<rocks::AssetId> FindLetters(rocks::GameInstanceClient& client) noexcept;
     // 투어를 시작하고 시작 화면을 치운다.
     void StartTour() noexcept;
-    // 마우스를 한동안 움직이지 않으면 커서와 톱니를 치운다: 녹화에 남지 않는다.
+    // 마우스를 한동안 움직이지 않으면 커서를 치운다: 녹화에 남지 않는다.
     void UpdateIdle() noexcept;
     // 옵션창이 열려 있으면 입력은 창만 받고, 닫혀 있으면 단추와 게임이 함께 받는다.
     void ApplyInputMode() noexcept;
