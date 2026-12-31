@@ -120,6 +120,45 @@ TEST(StaticMeshCookAssembly_PartsReachEveryOutput) {
     CHECK(mesh->cookedCollision.triangles.hash == collision);
 }
 
+// 쿠킹하지 않고 구한 상자도 부품까지 담고 쿠킹한 값과 bit까지 같다(BuildStaticMeshBounds). 틀린
+// 조립은 쿠킹하는 에셋이 없는 문맥에서도 메시를 알리고 실패한다.
+TEST(StaticMeshCookAssembly_BuildsBoundsWithTheParts) {
+    AssemblyScene scene;
+    REQUIRE(scene.ready && scene.MakeRoot(87));
+    const ObjectHandle part = scene.AddMesh(88, PartRadius);
+    REQUIRE(!part.IsNull() && scene.Attach(scene.mesh, part, At(100.0)));
+    StaticMeshCookProcessor processor;
+    SceneMeshDependencies opener(scene, scene.opener);
+    // 바탕에 원본이 있을 때와 없을 때다.
+    for (const bool hasBase : {true, false}) {
+        if (!hasBase) {
+            REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+                value.sourceLods.Clear();
+                return true;
+            }));
+        }
+
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const StaticMesh* mesh = scene.CookRoot(processor, out, loaded);
+        REQUIRE(mesh != nullptr);
+        auto built = BuildSceneBounds(scene, opener);
+        REQUIRE(built);
+        const StaticMeshRenderData& data = mesh->renderData;
+        CHECK(built.Value().boxMin == data.box.min && built.Value().boxMax == data.box.max);
+        CHECK(built.Value().sphereRadius == data.sphereRadius);
+        CHECK(Near(data.box.max.x, 110.0) && Near(data.box.min.x, hasBase ? -50.0 : 90.0));
+    }
+
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.assembly.attachments[0].part = 7;
+        return true;
+    }));
+    AssetDiagnostic failure;
+    CHECK(BuildSceneBounds(scene, opener, &failure).Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.code == AssetDiagnosticCode::InvalidSetting && failure.related == scene.asset);
+}
+
 // 거리장도 부품까지 펼친 메시의 것이다.
 TEST(StaticMeshCookAssembly_DistanceFieldHoldsTheParts) {
     AssemblyScene scene;
