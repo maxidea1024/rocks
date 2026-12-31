@@ -487,7 +487,7 @@ internal static class IncludeCheckTests
         try
         {
             foreach ((string? value, NativeIncludeCheck? expected) in new (string?, NativeIncludeCheck?)[]
-                     { (null, NativeIncludeCheck.Shadow), ("on", NativeIncludeCheck.On), ("shadow", NativeIncludeCheck.Shadow), ("off", NativeIncludeCheck.Off), ("yes", null) })
+                     { (null, NativeIncludeCheck.On), ("on", NativeIncludeCheck.On), ("shadow", NativeIncludeCheck.Shadow), ("off", NativeIncludeCheck.Off), ("yes", null) })
             {
                 Environment.SetEnvironmentVariable(NativeIncludeChecks.Variable, value);
                 NativeIncludeCheck? read;
