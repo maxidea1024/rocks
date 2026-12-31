@@ -67,7 +67,7 @@ class Derived : Base {
     @net(Min: 1, Max: 200) var Level: uint8 = 1;
     @net(Min: -1.5, Max: 1.5, Precision: 0.25) var Speed: float32 = 0.0;
     @net(Min: 0, Max: 3.4028235e38, Precision: 1.0e30) var Far: float32 = 0.0;
-    @net(Min: 0, Max: 3) var Maybe: int? = null;
+    @net(Min: 0, Max: 3) var Chance: int? = null;
     @net(MaxCount: 32) var Note: string? = null;
     @net(MaxCount: 64) var Title: string = "";
     @net(MaxCount: Items, MaxElementBytes: 24) var Names: Array<string> = [];
@@ -89,7 +89,7 @@ constexpr Id Ids[] = {{"type", "Gear", 0xb01},           {"type", "Base", 0xb02}
                       {"field", "Base.Marked", 0xb23},   {"field", "Base.Knob", 0xb24},
                       {"field", "Derived.Small", 0xb31}, {"field", "Derived.Wide", 0xb32},
                       {"field", "Derived.Level", 0xb33}, {"field", "Derived.Speed", 0xb34},
-                      {"field", "Derived.Far", 0xb35},   {"field", "Derived.Maybe", 0xb36},
+                      {"field", "Derived.Far", 0xb35},   {"field", "Derived.Chance", 0xb36},
                       {"field", "Derived.Note", 0xb37},  {"field", "Derived.Title", 0xb38},
                       {"field", "Derived.Names", 0xb39}, {"field", "Derived.Spot", 0xb3a},
                       {"field", "Derived.Held", 0xb3b},  {"field", "Derived.Extra", 0xb3c}};

@@ -1,4 +1,4 @@
-#include <Core/Containers/HashMap.h>
+#include <Core/Containers/OrderedMap.h>
 #include <Core/Containers/OrderedSet.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
@@ -111,7 +111,7 @@ const RuntimeContainerOps* OpsOf(ValueKind container) noexcept {
     case ValueKind::Set:
         return rocks::detail::ContainerOpsOf<OrderedSet<int32>>();
     case ValueKind::Map:
-        return rocks::detail::ContainerOpsOf<HashMap<int32, int32>>();
+        return rocks::detail::ContainerOpsOf<OrderedMap<int32, int32>>();
     default:
         return rocks::detail::ContainerOpsOf<Array<int32>>();
     }
