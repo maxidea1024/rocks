@@ -79,8 +79,7 @@ AssistantNavigator::AssistantNavigator(const PanelContext& context, AgentObjectI
 
 bool AssistantNavigator::IsSecondPress(StringView target) noexcept {
     const uint64 now = AgentChatClock::System().milliseconds();
-    const bool second =
-        pressed_.View() == target && now - pressedAt_ <= SecondPressMilliseconds;
+    const bool second = pressed_.View() == target && now - pressedAt_ <= SecondPressMilliseconds;
     // 기억하지 못하면 다음 누름이 처음으로 보일 뿐이다.
     static_cast<void>(pressed_.TryAssign(second ? StringView() : target));
     pressedAt_ = now;
@@ -97,11 +96,12 @@ void AssistantNavigator::Tell(Text&& text) noexcept {
 }
 
 void AssistantNavigator::ShowObject(uint32 id) noexcept {
-    Text missing =
-        Loc("EditorAgent.Link.NoObject", "That object is no longer in the open level.");
-    const ObjectHandle object = ids_.HandleOf(id);
+    Text missing = Loc("EditorAgent.Link.NoObject", "That object is no longer in the open level.");
     EditorLevelSession* const levels = context_.levels;
-    if (levels == nullptr || !levels->IsOpen() || object.IsNull()) {
+    const ObjectHandle object = levels != nullptr && levels->IsOpen()
+                                    ? ids_.ObjectOf(id, *levels->GetWorld())
+                                    : ObjectHandle{};
+    if (object.IsNull()) {
         Tell(Move(missing));
         return;
     }
@@ -127,9 +127,9 @@ void AssistantNavigator::ShowObject(uint32 id) noexcept {
 
 bool AssistantNavigator::Exists(StringView href) const noexcept {
     if (AssistantLinkChip::IsObjectLink(href)) {
-        const ObjectHandle object = ids_.HandleOf(AssistantLinkChip::ObjectId(href));
-        return !object.IsNull() && context_.levels != nullptr && context_.levels->IsOpen() &&
-               static_cast<bool>(context_.levels->GetWorld()->Objects().AcquireType(context_.levels->GetWorld()->Access(), object));
+        return context_.levels != nullptr && context_.levels->IsOpen() &&
+               !ids_.ObjectOf(AssistantLinkChip::ObjectId(href), *context_.levels->GetWorld())
+                    .IsNull();
     }
 
     if (!AssistantLinkChip::IsEditorLink(href)) {
@@ -176,9 +176,8 @@ bool AssistantNavigator::ShowAsset(StringView path, bool opens) noexcept {
 void AssistantNavigator::OpenSite(StringView url) noexcept {
     const ui::UiHostServices* const host = owner_.FindUiHostServices();
     ui::LinkService* const service = host != nullptr ? host->Link().Get() : nullptr;
-    const Result<void> opened = service != nullptr
-                                    ? service->OpenLink(url)
-                                    : Result<void>::Failure(ErrorCode::NotFound);
+    const Result<void> opened =
+        service != nullptr ? service->OpenLink(url) : Result<void>::Failure(ErrorCode::NotFound);
     if (!opened) {
         Log::Warning(LogEditorAgent, "The link {Url} could not be opened ({Error})", url,
                      ErrorCodeName(opened.Error()));

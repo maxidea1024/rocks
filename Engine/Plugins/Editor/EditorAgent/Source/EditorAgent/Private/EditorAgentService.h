@@ -6,6 +6,7 @@
 #include "AgentChatSelection.h"
 #include "AgentChatStore.h"
 #include "AgentChatToolHost.h"
+#include "AgentObjectIdStore.h"
 #include "AgentProtocol.h"
 #include "AgentScenePainter.h"
 #include "AgentServer.h"
@@ -104,6 +105,7 @@ private:
     AgentChatLibrary library_;
     AgentScenePainter painter_;
     AgentTools tools_;
+    AgentObjectIdStore objects_;
     AgentChatToolHost host_;
     AgentProtocol protocol_;
     AgentServer server_;

@@ -526,6 +526,29 @@ TEST(AgentTools_AnotherLevelForgetsNumbers) {
     CHECK(scene.Call("find") == AgentCallStatus::Failed);
 }
 
+TEST(AgentTools_ActorKeepsNumberWhenLevelReopens) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    const ObjectHandle placed = scene.level.Spawn();
+    REQUIRE(!placed.IsNull() && scene.level.SaveSettled());
+    REQUIRE(scene.Did("find", R"({"type":"SaveActor"})"));
+    StringBuilder<64> ask(scene.allocator);
+    ask.AppendFormat("{{\"ids\":[\"{}\"]}}",
+                     scene.out.View().SliceBytes(0, scene.out.View().Find(" ")));
+    REQUIRE(scene.Did("get", ask.View()));
+
+    REQUIRE(scene.level.levels->Open(FixedId(OtherLevelId)));
+    CHECK(!scene.Did("get", ask.View()));
+    CHECK(scene.Says("does not exist"));
+
+    // 다시 찾지 않고 옛 번호로 바로 부른다.
+    REQUIRE(scene.level.levels->Open(FixedId(MainLevelId)));
+    CHECK(scene.Did("get", ask.View()));
+    CHECK(scene.Says("SaveActor"));
+}
+
 TEST(AgentTools_SearchesAssets) {
     AssetEnv env;
     REQUIRE(env.Ready());

@@ -216,7 +216,7 @@ void AgentTools::SetEditor(const AgentEditor& editor) noexcept {
         if (editor_.levels != nullptr) {
             views_.CloseLevel(editor_.painter);
             changes_.Detach();
-            ids_.Clear();
+            ids_.ForgetObjects();
             done_.Clear();
             editor_.levels->RemoveListener(static_cast<EditorWorldSourceListener&>(*this));
         }
@@ -241,7 +241,7 @@ void AgentTools::SetEditor(const AgentEditor& editor) noexcept {
 void AgentTools::OnWorldReleasing(EditorWorldSource&) noexcept {
     views_.CloseLevel(editor_.painter);
     changes_.Detach();
-    ids_.Clear();
+    ids_.ForgetObjects();
     done_.Clear();
     following_ = false;
     ++world_;
@@ -445,9 +445,8 @@ ObjectHandle AgentTools::ObjectOf(JsonValue id, StringBuilderBase& why) noexcept
         number = ParseAgentId(id.RawNumber());
     }
 
-    World& world = *editor_.levels->GetWorld();
-    const ObjectHandle object = ids_.HandleOf(number);
-    if (object.IsNull() || !world.Objects().AcquireType(world.Access(), object)) {
+    const ObjectHandle object = ids_.ObjectOf(number, *editor_.levels->GetWorld());
+    if (object.IsNull()) {
         static_cast<void>(why.TryAppendFormat("#{} does not exist\n", number));
         return {};
     }

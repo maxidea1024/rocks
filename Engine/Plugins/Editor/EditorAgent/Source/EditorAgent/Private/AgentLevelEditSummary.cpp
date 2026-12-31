@@ -30,8 +30,8 @@ struct Summary {
             number = ParseAgentId(id.RawNumber());
         }
 
-        const ObjectHandle object = ids.HandleOf(number);
-        if (object.IsNull() || !world.Objects().AcquireType(world.Access(), object)) {
+        const ObjectHandle object = ids.ObjectOf(number, world);
+        if (object.IsNull()) {
             out.Append(id.IsString() ? id.GetString() : id.IsNumber() ? id.RawNumber() : "?");
             return;
         }

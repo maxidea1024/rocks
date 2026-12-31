@@ -52,9 +52,9 @@ EditorAgentService::EditorAgentService(Allocator& allocator, ShellExtensions& ex
                     AgentChatSessionHooks::MakeLink::CreateRaw(this, &EditorAgentService::MakeLink),
                 .prepare = AgentChatSessionHooks::Prepare::CreateRaw(
                     this, &EditorAgentService::PrepareChat)}),
-      painter_(allocator, extensions), tools_(allocator), host_(allocator, tools_, library_),
-      protocol_(allocator, host_), server_(allocator, &platform::WakeMessageWait),
-      project_(allocator) {
+      painter_(allocator, extensions), tools_(allocator), objects_(allocator, disk_, tools_.Ids()),
+      host_(allocator, tools_, library_), protocol_(allocator, host_),
+      server_(allocator, &platform::WakeMessageWait), project_(allocator) {
     auto log = RingLogSink::Create(allocator, KeptLogEntries);
     LogSystem* const logs = LogSystem::Installed();
     // 로그를 듣지 못해도 나머지 도구는 쓴다.
@@ -142,7 +142,9 @@ void EditorAgentService::Update() noexcept {
     library_.SetWatched(IsPanelShown());
     AnswerAgents();
     library_.Update();
-    host_.Update(AgentChatClock::System().milliseconds());
+    const uint64 now = AgentChatClock::System().milliseconds();
+    host_.Update(now);
+    objects_.Update(now);
     SendFinished();
     if (ErrorCode error = ErrorCode::None; disk_.TakeFailure(error) && !diskNoted_) {
         diskNoted_ = true;
@@ -157,7 +159,8 @@ void EditorAgentService::Update() noexcept {
 }
 
 bool EditorAgentService::NeedsFrames() const noexcept {
-    if (server_.HasEvents() || library_.NeedsUpdate() || host_.NeedsUpdate()) {
+    if (server_.HasEvents() || library_.NeedsUpdate() || host_.NeedsUpdate() ||
+        objects_.NeedsUpdate()) {
         return true;
     }
 
@@ -203,6 +206,7 @@ void EditorAgentService::FollowProject() noexcept {
         panel->ForgetChats();
     }
 
+    objects_.Open(store_.ProjectFolder());
     library_.Load();
     // 목록을 읽은 뒤 에이전트를 다시 견준다.
     agentsRevision_ = 0;
@@ -393,6 +397,7 @@ void EditorAgentService::AskAboutLog(StringView lines) noexcept {
 void EditorAgentService::Detach() noexcept {
     library_.EndAll();
     host_.ClearFinished();
+    objects_.Save();
     server_.Close();
     tools_.SetEditor({});
     painter_.SetShell(nullptr, nullptr, nullptr);

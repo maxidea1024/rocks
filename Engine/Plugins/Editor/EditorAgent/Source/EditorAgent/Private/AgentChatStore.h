@@ -35,6 +35,11 @@ public:
         return !project_.IsEmpty();
     }
 
+    // 이 프로젝트의 폴더다. 열지 않았으면 비어 있다.
+    StringView ProjectFolder() const noexcept {
+        return project_.View();
+    }
+
     // 이 프로젝트의 대화를 모두 읽는다. 읽지 못한 대화는 로그를 남기고 건너뛴다.
     Result<void> List(Array<AgentChatRecord>& out) noexcept;
     // record.id의 chat.json을 다시 읽는다. 없으면 NotFound, 깨졌으면 CorruptData이고 record는

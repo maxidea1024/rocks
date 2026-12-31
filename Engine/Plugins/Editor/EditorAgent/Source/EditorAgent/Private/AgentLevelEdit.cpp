@@ -228,8 +228,9 @@ ObjectHandle AgentLevelEdit::ObjectOf(const Operation& operation, JsonValue id) 
     ObjectHandle object;
     if (id.IsNumber()) {
         const auto number = id.TryGetInt64();
-        object = number && number.Value() > 0 ? ids_.HandleOf(static_cast<uint32>(number.Value()))
-                                              : ObjectHandle{};
+        object = number && number.Value() > 0
+                     ? ids_.ObjectOf(static_cast<uint32>(number.Value()), world_)
+                     : ObjectHandle{};
     } else if (id.IsString()) {
         object = references_.ObjectOf(id.GetString());
     } else {

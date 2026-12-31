@@ -128,7 +128,7 @@ AgentChatPanel ── AgentChat ── AgentChatDialect(Claude Code 또는 ACP) 
 | `AgentProtocol` | MCP 메시지를 읽고 답한다. 연결마다 기억하는 것이 없어 두 세대의 MCP를 함께 받는다 |
 | `AgentTools` | 도구 8개와 연결마다 어디까지 봤는지를 가진다 |
 | `AgentChanges` | 레벨에서 바뀐 것을 순번과 함께 512개까지 기억한다 |
-| `AgentObjectIds` | 객체 번호를 준다. undo로 되살아난 Actor는 옛 번호를 그대로 쓴다 |
+| `AgentObjectIds`, `AgentObjectIdStore` | 객체 번호를 준다. undo로 되살아나거나 다시 연 레벨의 Actor는 옛 번호를 그대로 쓴다. 다시 켠 뒤에도 같다(2.8.1절) |
 | `AgentLevelEdit`, `AgentValueWriter`, `AgentValueReader` | 편집을 에디터 명령으로 바꾸고 값을 읽고 쓴다 |
 | `EditorAgentService` | 셸 프레임마다 위의 것을 돌린다 |
 

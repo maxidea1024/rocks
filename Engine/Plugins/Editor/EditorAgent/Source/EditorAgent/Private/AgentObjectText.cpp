@@ -50,9 +50,8 @@ void WriteAgentWord(StringView text, StringBuilderBase& out, usize maxBytes) noe
 }
 
 uint32 AgentActorId(World& world, AgentObjectIds& ids, ObjectHandle actor) noexcept {
-    const auto entity =
-        world.With<Actor>(actor, [](Actor& value) noexcept { return value.GetEntityGuid(); });
-    return ids.IdOf(actor, entity ? entity.Value() : Guid{});
+    // 두 번 놓은 레벨 인스턴스의 Actor들도 서로 다르다.
+    return ids.IdOf(actor, world.GetEntityId(actor));
 }
 
 void WriteAgentTypeName(World& world, ObjectHandle object, StringBuilderBase& out) noexcept {
