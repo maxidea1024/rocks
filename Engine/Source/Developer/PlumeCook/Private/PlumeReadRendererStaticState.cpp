@@ -1,3 +1,5 @@
+#include <Base/Compiler.h>
+
 #include "PlumeReadRendererStaticState.h"
 
 #include <Object/ObjectRegistry.h>

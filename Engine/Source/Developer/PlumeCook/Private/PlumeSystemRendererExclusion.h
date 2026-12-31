@@ -21,7 +21,8 @@ namespace rocks {
 //    거짓이면 뺀다. 뺄 렌더러마다 Info 로그 한 줄을 남긴다.
 // 2. CheckTags: 저장 태그가 쿠킹에서 뺀다고 한 의존(설정에 따라 PlumeCookOutStatic 또는
 //    PlumeCookOutDisabled)이 실제 제외 뒤에도 Hard로 남으면 PlumeCookOutTagStale 오류다(매니페스트
-//    검증보다 먼저 원인을 알린다 — 에디터 소스 쿠킹에서도 돈다).
+//    검증보다 먼저 원인을 알린다 — 에디터 소스 쿠킹에서도 돈다). 처리기는 모든 교환 뒤·쓰기 바로
+//    앞에 부른다(포트 로드 의존까지 쓰기와 같은 Hard 의존을 본다).
 // 3. Remove: 뺄 렌더러의 칸을 판 renderers 목록에서 뺀다(빈 칸을 남기지 않는다). cutout·LOD 굽기는
 //    그 뒤에 모아 빠진 렌더러를 굽지 않는다.
 // 4. Restore: 뺀 칸을 원래 자리에 되돌린다(용량이 남아 있어 할당하지 않는다). Remove 뒤 Restore를
@@ -30,10 +31,11 @@ namespace rocks {
 // 사용 예(처리기 Cook):
 //   PlumeSystemRendererExclusion exclusion(allocator);
 //   if (auto planned = exclusion.Plan(context, system, compiled); !planned) { return planned; }
-//   if (auto checked = exclusion.CheckTags(context); !checked) { return checked; }
 //   if (auto removed = exclusion.Remove(context); !removed) { return removed; }
+//   ... 굽기·교환 ...
 //   write.excludedObjects = exclusion.Excluded();
-//   ... WriteCookedPackage(write, 0) ...
+//   Result<void> cooked = exclusion.CheckTags(context);
+//   if (cooked) { cooked = WriteCookedPackage(write, 0); }
 //   auto restored = exclusion.Restore(context);
 //
 // 진단: PlumeRendererStaticValueStale(오류)·PlumeRendererStaticValueOutdated(경고)·

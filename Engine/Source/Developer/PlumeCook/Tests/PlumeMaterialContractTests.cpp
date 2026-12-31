@@ -6,6 +6,7 @@
 #include "PlumeSystemCookTestScene.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <Base/InitializerList.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageTags.h>
@@ -26,6 +27,7 @@
 #include <Plume/PlumeSystemRenderers.h>
 #include <PlumeCook/PlumeMaterialVertexInput.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
+#include <PlumeSchema/PlumeCookOutTags.h>
 
 // PU6d1 머티리얼 사용 대상 태그 시험이다(Docs/Design/Plume/10-Renderers/
 // 10.19-Pu6dMaterialContract.ko.md 10.19.3·10.19.6절): 쿠킹 범위 렌더러 목록(켜진 slot·시스템
@@ -264,6 +266,113 @@ TEST(PlumeMaterialContract_UsageReachesDerivation) {
     derived.Clear();
     REQUIRE(derive(false, derived));
     CHECK(derived.IsEmpty());
+}
+
+// tags의 key 값 가운데 AssetId로 읽히는 것들이다(태그 순).
+Array<AssetId> TagAssets(SystemCookScene& scene, Span<const PackageTag> tags,
+                         StringView key) noexcept {
+    Array<AssetId> out(scene.env.allocator);
+    for (const PackageTag& tag : tags) {
+        if (tag.key.View() != key) {
+            continue;
+        }
+
+        auto id = AssetId::TryParse(tag.value.View());
+        Need(id && out.TryPushBack(id.Value()).IsOk(), "tag id was not read");
+    }
+
+    return out;
+}
+
+usize TagCount(Span<const PackageTag> tags, StringView key) noexcept {
+    usize count = 0;
+    for (const PackageTag& tag : tags) {
+        count += tag.key.View() == key ? 1 : 0;
+    }
+
+    return count;
+}
+
+bool HasAsset(Span<const AssetId> ids, AssetId id) noexcept {
+    for (const AssetId each : ids) {
+        if (each == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// PU6d2 쿠킹 제외 태그(10.19.4.2절): 꺼진 렌더러만 쓰던 머티리얼은 PlumeCookOutDisabled와
+// PlumeCookOutStatic에, 저장 칸이 거짓인 렌더러만 쓰던 머티리얼은 PlumeCookOutStatic에만 든다. 남는
+// 렌더러가 함께 쓰는 머티리얼은 어디에도 없다. 표지 PlumeCookOutVersion=1은 늘 한 번이다. static
+// 거짓 Sprite만 남아도 사용 대상 태그는 낸다(보수적 — 프로파일 설정이 거짓이면 남는다).
+TEST(PlumeMaterialContract_CookOutTags) {
+    SystemCookScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(RegisterMaterialTypes(scene.env.modules));
+    SystemCookShape shape;
+    shape.callScript = false;
+    scene.Build(shape);
+
+    // 빼는 렌더러가 없으면 표지만 낸다.
+    {
+        const Array<PackageTag> tags = SystemTags(scene);
+        CHECK(TagCount(tags.View(), PlumeCookOutVersionTagKey) == 1);
+        CHECK(TagCount(tags.View(), PlumeCookOutDisabledTagKey) == 0);
+        CHECK(TagCount(tags.View(), PlumeCookOutStaticTagKey) == 0);
+    }
+
+    RootRef<Package> packages[3];
+    ObjectHandle materials[3];
+    AssetId ids[3];
+    for (usize index = 0; index < 3; ++index) {
+        ids[index] = SystemCookId(ContractMaterialLow + 1 + index);
+        materials[index] =
+            scene.NewRepresentative(ids[index], TypeIdOf<Material>(), packages[index]);
+    }
+
+    const auto sprite = [&](StringView name, usize material) noexcept {
+        const ObjectHandle made = AddSprite(scene, scene.emitterVersion, name);
+        Need(scene.Objects()
+                 .SetReference(scene.Access(), made,
+                               scene.At<PlumeSpriteRendererProperties>(made).material,
+                               materials[material])
+                 .IsOk(),
+             "material was not set");
+        return made;
+    };
+
+    // Off(꺼짐) → 0, Hidden(static 거짓) → 1, Shown(켜짐)·HiddenShared(static 거짓) → 2.
+    const ObjectHandle off = sprite("Off", 0);
+    const ObjectHandle hidden = sprite("Hidden", 1);
+    (void)sprite("Shown", 2);
+    const ObjectHandle shared = sprite("HiddenShared", 2);
+    scene.At<PlumeSpriteRendererProperties>(off).enabled = false;
+    for (const ObjectHandle each : {hidden, shared}) {
+        PlumeRendererProperties& value = scene.At<PlumeRendererProperties>(each);
+        REQUIRE(value.enabledBinding.rootName.TryAssign("Show"));
+        value.resolvedStaticEnabled = Optional<bool>(false);
+    }
+
+    const Array<PackageTag> tags = SystemTags(scene);
+    CHECK(TagCount(tags.View(), PlumeCookOutVersionTagKey) == 1);
+    CHECK(SpriteTagCount(tags.View()) == 1);
+    const Array<AssetId> disabled = TagAssets(scene, tags.View(), PlumeCookOutDisabledTagKey);
+    REQUIRE(disabled.Size() == 1);
+    CHECK(disabled[0] == ids[0]);
+    const Array<AssetId> statics = TagAssets(scene, tags.View(), PlumeCookOutStaticTagKey);
+    CHECK(statics.Size() == 2);
+    CHECK(HasAsset(statics.View(), ids[0]));
+    CHECK(HasAsset(statics.View(), ids[1]));
+    CHECK(!HasAsset(statics.View(), ids[2]));
+
+    // 묶이지 않은 렌더러의 저장 칸은 보지 않는다.
+    scene.At<PlumeRendererProperties>(hidden).enabledBinding.rootName.Clear();
+    const Array<PackageTag> unbound = SystemTags(scene);
+    const Array<AssetId> remaining = TagAssets(scene, unbound.View(), PlumeCookOutStaticTagKey);
+    CHECK(remaining.Size() == 1);
+    CHECK(HasAsset(remaining.View(), ids[0]));
 }
 
 TEST(PlumeMaterialContract_SeparateEmitterNoTag) {

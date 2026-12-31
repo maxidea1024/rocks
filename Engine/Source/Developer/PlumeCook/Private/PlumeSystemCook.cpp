@@ -1243,8 +1243,8 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return compiled;
     }
 
-    // 7) 컴파일 결과 기록과 렌더러 쿠킹 제외 판정(10.19.4절 — 저장 칸과 컴파일 값 확인, 저장 태그
-    // 자기 확인). 칸 빼기는 포트 객체 사본 뒤에 한다(렌더러 정보 포트가 고른 판 안 렌더러를 본다).
+    // 7) 컴파일 결과 기록과 렌더러 쿠킹 제외 판정(10.19.4절 — 저장 칸과 컴파일 값 확인). 칸 빼기는
+    // 포트 객체 사본 뒤에 한다(렌더러 정보 포트가 고른 판 안 렌더러를 본다).
     PlumeCompiledSystemData compiledData;
     if (auto read = ReadPlumeCompiledSystemData(format.View(), compiledData); !read) {
         return SystemCookFail(context, AssetDiagnosticCode::None, read.Error());
@@ -1253,10 +1253,6 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
     PlumeSystemRendererExclusion exclusion(allocator);
     if (auto planned = exclusion.Plan(context, system, compiledData); !planned) {
         return planned;
-    }
-
-    if (auto checked = exclusion.CheckTags(context); !checked) {
-        return checked;
     }
 
     // 8) 포트 객체 사본(시스템 하위 객체)과 기본값 표·User 포트 매개변수 검사(9.9.6절 — 교환 앞).
@@ -1380,7 +1376,12 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
     CookContext write = context;
     write.bulkSource = &bulk;
     write.excludedObjects = exclusion.Excluded();
-    Result<void> cooked = WriteCookedPackage(write, 0);
+    // 저장 태그 자기 확인은 모든 교환 뒤에 한다(포트 로드 의존까지 쓰기와 같은 Hard 의존을 본다).
+    Result<void> cooked = exclusion.CheckTags(context);
+    if (cooked) {
+        cooked = WriteCookedPackage(write, 0);
+    }
+
     if (cooked && write.excludedReferences != 0) {
         Log::Warning(LogPlumeCook,
                      "Plume system cook of {Asset}: {Count} references to renderers that are not "

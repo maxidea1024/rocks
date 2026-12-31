@@ -111,6 +111,10 @@ struct SystemCookShape {
     // 기록은 <이미터 이름>.MeshLod).
     bool writeMeshLod = false;
     int32 meshLod = 0;
+    // 이미터 생성이 static bool Emitter.Show에 showValue를 쓰는가다(PU6d2 렌더러 쿠킹 제외 시험 —
+    // 시스템 기록은 <이미터 이름>.Show, writeMeshLod와 함께 고르지 않는다).
+    bool writeShow = false;
+    bool showValue = false;
     // 객체 User 선언 둘(User.Thing object·User.Mesh staticMesh — 기본 객체 없음)을 두는가다(PU7d3b
     // 컴포넌트 객체 override 로드 시험).
     bool objectUsers = false;
@@ -209,6 +213,7 @@ inline constexpr StringView SystemCookObjectThingName = "User.Thing";
 inline constexpr StringView SystemCookObjectMeshName = "User.Mesh";
 
 inline constexpr StringView SystemCookMeshLodName = "Emitter.MeshLod";
+inline constexpr StringView SystemCookShowName = "Emitter.Show";
 
 // PU8c2 포트 모양의 이름이다.
 inline constexpr StringView SystemCookSystemPortName = "SystemFx";
@@ -545,6 +550,14 @@ struct SystemCookScene {
             emitterDoc.Front(emitterDoc.emitterSpawn, front, frontPin);
             const Guid set = emitterDoc.doc.MapSet({{SystemCookMeshLodName, "int", true}});
             emitterDoc.doc.SetValue(set, SystemCookMeshLodName, IntBytes({shape.meshLod}));
+            emitterDoc.doc.Connect(front, frontPin, set, "Source");
+            emitterDoc.doc.Connect(set, "Dest", emitterDoc.emitterSpawn, "Source");
+        } else if (shape.writeShow) {
+            Guid front;
+            StringView frontPin;
+            emitterDoc.Front(emitterDoc.emitterSpawn, front, frontPin);
+            const Guid set = emitterDoc.doc.MapSet({{SystemCookShowName, "bool", true}});
+            emitterDoc.doc.SetValue(set, SystemCookShowName, IntBytes({shape.showValue ? 1 : 0}));
             emitterDoc.doc.Connect(front, frontPin, set, "Source");
             emitterDoc.doc.Connect(set, "Dest", emitterDoc.emitterSpawn, "Source");
         } else {

@@ -1,3 +1,5 @@
+#include <Base/Compiler.h>
+
 #include <PlumeCook/PlumeRefreshRendererStaticValues.h>
 
 #include <Core/Text/NamePool.h>

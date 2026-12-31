@@ -1,3 +1,5 @@
+#include <Base/Compiler.h>
+
 #include "PlumeSystemRendererExclusion.h"
 
 #include "PlumeCookLog.h"
