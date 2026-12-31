@@ -97,6 +97,12 @@ struct DetailsScene : PaletteScene {
         return row != 0 && Update();
     }
 
+    // Bush의 세 축을 저마다 정하게 한다.
+    bool ScaleAxesFreely() noexcept {
+        return EditBush([](FoliageType& type) noexcept { type.scaling = FoliageScaling::Free; }) &&
+               Update();
+    }
+
     // type의 값을 읽는다. 세부 정보에 보이지 않아도 된다.
     template <class Read>
     auto Of(const AssetId& type, Read&& read) noexcept {

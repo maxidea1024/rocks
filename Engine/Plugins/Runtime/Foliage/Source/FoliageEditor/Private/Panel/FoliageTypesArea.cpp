@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Details/FoliageTypeEditing.h"
 #include "../Mode/FoliageEditorMode.h"
 #include "../Tools/FoliagePaletteLook.h"
 #include "FoliageDetailsPane.h"
@@ -14,6 +15,7 @@
 #include "FoliagePaletteViews.h"
 #include "FoliagePanelLink.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
@@ -170,12 +172,15 @@ Result<void> FoliageTypesArea::Refresh() noexcept {
 }
 
 Result<void> FoliageTypesArea::RefreshTitle() noexcept {
-    const Span<const AssetId> chosen = palette_->Commands().Chosen();
+    // 열지 못한 타입은 세부 정보에 없으므로 세지 않는다.
+    const FoliageTypeEditing& editing = details_->Editing();
+    const Span<const FoliageTypeEditing::Entry> shown =
+        editing.IsStarted() ? editing.Entries() : Span<const FoliageTypeEditing::Entry>();
     const FoliagePaletteItem* const only =
-        chosen.Size() == 1 ? palette_->Views().Items().Find(chosen[0]) : nullptr;
+        shown.Size() == 1 ? palette_->Views().Items().Find(shown[0].type) : nullptr;
     const Text title = only != nullptr ? DetailsOneText.Format({{"Name", FoliageItemName(*only)}})
-                       : chosen.Size() > 1
-                           ? DetailsManyText.Format({{"Count", static_cast<int64>(chosen.Size())}})
+                       : shown.Size() > 1
+                           ? DetailsManyText.Format({{"Count", static_cast<int64>(shown.Size())}})
                            : Text(DetailsTitleText);
     return ui::BindPlainLabel(*title_, services_.shaper, title, ui::SmallFontSize);
 }
@@ -203,13 +208,14 @@ void FoliageTypesArea::HandleExpansion(bool isExpanded) noexcept {
 }
 
 void FoliageTypesArea::HandleResized() noexcept {
-    const float whole = split_->SlotLength(PaletteSlot) + split_->SlotLength(DetailsSlot);
+    // 길이는 다음 배치에서야 바뀐다. 끈 값은 이미 칸에 있다.
+    const float whole = split_->SlotValue(PaletteSlot) + split_->SlotValue(DetailsSlot);
     if (link_->mode == nullptr || whole <= 0.0f) {
         return;
     }
 
     FoliagePaletteLook look = link_->mode->PaletteLook();
-    look.detailsShare = split_->SlotLength(DetailsSlot) / whole;
+    look.detailsShare = split_->SlotValue(DetailsSlot) / whole;
     link_->mode->SetPaletteLook(look);
 }
 

@@ -44,8 +44,8 @@ constexpr TextLiteral DeactivateName = Loc("Foliage.Palette.Menu.Deactivate", "D
 constexpr TextLiteral DeactivateToolTip =
     Loc("Foliage.Palette.Menu.DeactivateToolTip",
         "Deactivate the selected foliage types. The brush uses only active types.");
-constexpr TextLiteral RemoveName = Loc("Foliage.Palette.Menu.Remove", "Remove");
-constexpr TextLiteral RemoveToolTip =
+constexpr TextLiteral RemoveTypeName = Loc("Foliage.Palette.Menu.Remove", "Remove");
+constexpr TextLiteral RemoveTypeToolTip =
     Loc("Foliage.Palette.Menu.RemoveToolTip",
         "Remove the selected foliage types and all of their instances from the level");
 constexpr TextLiteral ReplaceName = Loc("Foliage.Palette.Menu.Replace", "Replace With");
@@ -69,7 +69,7 @@ constexpr TextLiteral UpdateToolTip =
     Loc("Foliage.Palette.Menu.UpdateActorsToolTip",
         "Recreate the placed actors that no longer match their foliage type");
 
-constexpr TextLiteral SelectionHeading = Loc("Foliage.Palette.Menu.Selection", "Selection");
+constexpr TextLiteral MenuSelectionHeading = Loc("Foliage.Palette.Menu.Selection", "Selection");
 constexpr TextLiteral SelectAllName = Loc("Foliage.Palette.Menu.SelectAll", "Select All Instances");
 constexpr TextLiteral SelectAllToolTip =
     Loc("Foliage.Palette.Menu.SelectAllToolTip",
@@ -347,7 +347,7 @@ Result<void> FoliagePaletteCommands::FillMenu(ui::MenuBuilder& menu,
     menu.BeginSection(Text(TypeHeading));
     AddTypeItems(menu, removeKey);
     AddActorItems(menu);
-    menu.BeginSection(Text(SelectionHeading));
+    menu.BeginSection(Text(MenuSelectionHeading));
     AddSelectionItems(menu);
     return Result<void>::Success();
 }
@@ -373,11 +373,11 @@ void FoliagePaletteCommands::AddTypeItems(ui::MenuBuilder& menu, ui::KeyChord re
     };
     addEnabling(ActivateName, ActivateToolTip, true);
     addEnabling(DeactivateName, DeactivateToolTip, false);
-    menu.AddEntry(Text(RemoveName),
+    menu.AddEntry(Text(RemoveTypeName),
                   {.execute = Delegate<void()>::CreateWeak(self, &This::Remove),
                    .canExecute = Delegate<bool()>::CreateWeak(self, &This::CanRemove),
                    .icon = ui::icons::Delete,
-                   .toolTip = Text(RemoveToolTip)},
+                   .toolTip = Text(RemoveTypeToolTip)},
                   removeKey);
     menu.AddSubMenu(
         Text(ReplaceName),

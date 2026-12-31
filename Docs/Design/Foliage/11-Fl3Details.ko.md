@@ -262,7 +262,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 |---|---|---|
 | `reapplyDensity` | `densityAdjustmentFactor` | |
 | `reapplyRadius` | `radius` | |
-| `reapplyScaling` | `scaling` | `scaleX`, `scaleY`, `scaleZ`는 이 상자가 켜졌을 때만 보이고 저마다 상자(`reapplyScaleX`–`Z`)가 있다 |
+| `reapplyScaling` | `scaling` | `scaleX`, `scaleY`, `scaleZ`는 이 상자가 켜졌을 때만 보이고 저마다 상자(`reapplyScaleX`–`Z`)가 있다. `scaleY`와 `scaleZ`는 UE처럼 `scaling`이 Uniform이면 어느 도구에서도 보이지 않는다 |
 | `reapplyVertexColorMask` | `vertexColorMasks` | |
 | `reapplyZOffset` | `zOffset` | |
 | `reapplyAlignToNormal` | `alignToNormal` | `alignMaxAngle` |

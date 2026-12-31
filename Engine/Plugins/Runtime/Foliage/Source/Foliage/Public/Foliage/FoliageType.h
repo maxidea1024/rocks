@@ -173,8 +173,7 @@ public:
                    Help = "Number of instances painted per 1000 x 1000 cm area.")
     float density = 100.0f;
     // 다시 적용할 때 밀도에 곱한다(9.8절).
-    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Painting", EnableIf = "reapplyDensity", Min = 0,
-                   Max = 1000,
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Painting", Min = 0, Max = 1000,
                    Help = "Values above 1 add instances and values below 1 remove instances.")
     float densityAdjustmentFactor = 1.0f;
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Painting", Min = 0, Max = 100000,
@@ -196,10 +195,10 @@ public:
                    Help = "Range of the X scale. Uniform scaling uses it for every axis.")
     Interval<float> scaleX{1.0f, 1.0f};
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Painting",
-                   EnableIf = "scaling != FoliageScaling::Uniform", Help = "Range of the Y scale.")
+                   ShowIf = "scaling != FoliageScaling::Uniform", Help = "Range of the Y scale.")
     Interval<float> scaleY{1.0f, 1.0f};
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Painting",
-                   EnableIf = "scaling != FoliageScaling::Uniform", Help = "Range of the Z scale.")
+                   ShowIf = "scaling != FoliageScaling::Uniform", Help = "Range of the Z scale.")
     Interval<float> scaleZ{1.0f, 1.0f};
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Painting", Advanced,
                    Help = "Limits placement on static meshes to areas with certain vertex colors.")

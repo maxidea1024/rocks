@@ -63,6 +63,11 @@ public:
     bool IsShowing(Span<const Entry> entries) const noexcept;
     // 다루는 타입을 바꾼다. 오류: 할당 실패(앞의 것이 남는다).
     Result<void> Show(Array<Entry>&& entries) noexcept;
+    // 다루는 타입이다.
+    Span<const Entry> Entries() const noexcept {
+        return document_->Entries();
+    }
+    // Entries의 객체다.
     Span<const ObjectHandle> Objects() const noexcept {
         return objects_.View();
     }

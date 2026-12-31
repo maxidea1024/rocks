@@ -124,6 +124,12 @@ TEST(FoliageEditor_DetailsShowTheChosenTypes) {
     CHECK(ShowsTitle(scene, "Details: 2 foliage types selected"));
     REQUIRE(scene.ChooseOnly({}));
     CHECK(!scene.Details().Inspector()->IsShowingGrid() && scene.Editing().Objects().IsEmpty());
+
+    // 열지 못하는 타입은 세지 않는다.
+    editor::AssetOperationReport report(env.allocator);
+    REQUIRE(scene.level.base.session.Delete(OakPath, editor::AssetDeleteMode::Force, report) &&
+            scene.Update() && scene.ChooseOnly(Span<const AssetId>({Bush, oak})));
+    CHECK(scene.Editing().Objects().Size() == 1 && ShowsTitle(scene, "Details: Bush"));
 }
 
 // 여러 타입을 함께 고친 것은 에셋의 되돌리기 하나다. 레벨의 기록은 그대로다. 되돌리는 키는 할 일이
@@ -182,12 +188,16 @@ TEST(FoliageEditor_DetailsShowReapplyChecks) {
         CHECK(each.hasCheck || !item.enabled);
     }
 
+    // 세 축이 같은 크기면 X만 있다.
     REQUIRE(scene.SetCheck("scaling", true));
+    CHECK(scene.Row("scaleX") != 0 && scene.Row("scaleY") == 0 && scene.Row("scaleZ") == 0);
+    REQUIRE(scene.ScaleAxesFreely());
     for (const FoliageReapplyField& each : FoliageReapplyFields()) {
         CHECK(scene.Row(each.field) != 0);
     }
 
-    REQUIRE(scene.assetEditing->History().Undo() && scene.Update());
+    REQUIRE(scene.assetEditing->History().Undo() && scene.assetEditing->History().Undo() &&
+            scene.Update());
     CHECK(scene.Row("scaleX") == 0);
     scene.Mode()->SetTool(FoliageToolKind::Paint);
     REQUIRE(scene.Update());
@@ -204,7 +214,8 @@ TEST(FoliageEditor_ReapplyChecksWriteTheTypes) {
     REQUIRE(scene.Start());
     const AssetId oak = scene.AddType(OakPath);
     scene.Mode()->SetTool(FoliageToolKind::Reapply);
-    REQUIRE(scene.ChooseOnly(Span<const AssetId>(&Bush, 1)) && scene.SetCheck("scaling", true));
+    REQUIRE(scene.ChooseOnly(Span<const AssetId>(&Bush, 1)) && scene.SetCheck("scaling", true) &&
+            scene.ScaleAxesFreely());
     for (const FoliageReapplyField& each : FoliageReapplyFields()) {
         if (!each.hasCheck) {
             continue;
@@ -216,6 +227,10 @@ TEST(FoliageEditor_ReapplyChecksWriteTheTypes) {
         CHECK(*scene.Item(each.field).editConditionToggle == ui::CheckState::Checked);
     }
 
+    // 함께 켜지는 항목도 제 조건은 따른다. 상자 타입은 면에 맞추지 않는다.
+    CHECK(!scene.Item("alignMaxAngle").enabled);
+    REQUIRE(scene.EditBush([](FoliageType& type) noexcept { type.alignToNormal = true; }) &&
+            scene.Update());
     CHECK(scene.Item("alignMaxAngle").enabled);
     REQUIRE(scene.ChooseOnly(Span<const AssetId>({Bush, oak})));
     CHECK(*scene.Item("radius").editConditionToggle == ui::CheckState::Indeterminate);
@@ -285,6 +300,7 @@ TEST(FoliageEditor_DetailsFoldAndResize) {
     CHECK(after < before);
     const float share = scene.Mode()->PaletteLook().detailsShare;
     CHECK(share > 0.0f && share < FoliagePaletteLook::DefaultDetailsShare);
+    CHECK(share == split.SlotValue(1) / (split.SlotValue(0) + split.SlotValue(1)));
 
     FoliagePaletteLook look = scene.Mode()->PaletteLook();
     look.showsDetails = false;
