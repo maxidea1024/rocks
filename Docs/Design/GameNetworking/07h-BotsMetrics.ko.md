@@ -22,7 +22,7 @@
 
 `NetDiagnostics`의 `NetMetrics`가 끝점 하나를 읽어 묶음을 만든다. `NetGame`의 서버 호스트와 뒤의 `NetMatch`가 함께 쓴다. 호스트마다 하나이고 게임 스레드가 부른다. `NetDiagnostics`는 세션과 게임을 모르므로, 그쪽 통계는 이름으로 `NetStatRegistry`에서 한 번 찾아 두고, 없는 이름의 칸은 싣지 않는다. 서버의 이름, 월드, worker 수, 실행 번호는 호스트가 넘긴다.
 
-**때.** `net.metrics.interval_ms`(기본 10,000, 0이면 끔, 1,000–60,000)마다 `NetSend`의 끝에서 만든다. 간격을 넘겼으면 실제 길이를 `seconds`에 적고 다음 간격은 그때부터 잰다. 밀린 묶음을 몰아 내지 않는다. 켤 때 모든 기준을 새로 잡는다. 접속을 모두 닫은 뒤와 소켓이 죽은 때에 `"final":true` 묶음을 하나 더 낸다.
+**때.** `net.metrics.interval_ms`(기본 10,000, 0이면 끔, 1,000–60,000)마다 `NetSend`의 끝에서 만든다. 간격을 넘겼으면 실제 길이를 `seconds`에 적고 다음 간격은 그때부터 잰다. 밀린 묶음을 몰아 내지 않는다. 켤 때 모든 기준을 새로 잡는다. 도는 중에 간격을 늘리면 tick의 자리를 더 잡아 지금 묶음의 분위 값에도 모든 tick이 든다. 접속을 모두 닫은 뒤와 소켓이 죽은 때에 `"final":true` 묶음을 하나 더 낸다. 그때는 월드도 닫혀 있으므로 마지막으로 있던 월드의 이름을 적는다.
 
 **값마다 모으는 법.**
 
@@ -64,13 +64,13 @@ JSON 한 줄이다. 이름과 단위는 10.3절의 통계에서 `net.`을 뺀 �
 | `time`, `run`, `seq`, `seconds`, `final` | 끝난 때의 UTC, 서버를 띄울 때마다의 난수(`NetServerStatus::instance`, 64 bit라 16진수 글로 쓴다), 0부터의 번호, 실제 길이, 마지막 묶음인지 |
 | `server` | 이름, 실제로 연 port, 월드, 빌드 ID, 구성, tick rate, worker 수, 정원, 서버 안의 봇 수 |
 | `players`, `connections`, `objects` | 끝난 때의 수 |
-| `tick` | `duration_ms`·`network_ms`의 `p50`·`p99`·`max`(정확한 값), `hz`, `count`, `overrun`, `dropped` |
+| `tick` | `duration_ms`·`network_ms`의 `p50`·`p99`·`max`(정확한 값), `hz`, `count`, `overrun`, `dropped`, 자리가 모자라 분위 값에서 빠진 tick이 있으면 `unsampled` |
 | `cpu` | `process_s`, `lane_s`, `network_s`와 단계마다의 `stage`. 셋을 빼서 "게임의 몫"을 만들지 않는다 |
 | `memory` | `net_bytes`, `process_bytes` |
-| `traffic` | 보내고 받은 datagram, byte, wire byte, 받은 RPC |
-| `conn` | `sent_bps`·`recv_bps`·`sent_pps`·`recv_pps`(wire, 연결마다)의 `mean`·`p50`·`p95`·`max`, `rtt_ms`·`loss_pct`·`rate`·`starved`의 `p50`·`p95`·`max` |
-| `join` | 그 구간에 접속한 것이 있을 때만: 받아들인 수, `handshake.time_ms`, `session.initial_sync.*`(히스토그램이라 25%까지 어림이다) |
-| `faults` | 0이 아닌 것만: 경보로 삼을 값(10.14절)과 사유별 종료·거절 |
+| `traffic` | 보내고 받은 datagram, byte, wire byte, `rpcs_received` |
+| `conn` | `sent_bps`·`recv_bps`·`sent_pps`·`recv_pps`(wire, 연결마다)의 `mean`·`p50`·`p95`·`max`, `rtt_ms`·`loss_pct`·`rate_bps`(보내기 속도, bit/s)·`starved`의 `p50`·`p95`·`max` |
+| `join` | 그 구간에 접속한 것이 있을 때만: `accepted`, `handshake_ms`, `sync_ms`, `levels_ms`, `sync_bytes`, `sync_objects`의 `count`·`p50`·`p95`·`max`(히스토그램이라 25%까지 어림이다) |
+| `faults` | 0이 아닌 것만: 경보로 삼을 값(10.14절)과 사유별 종료·거절. 모두 단계 0에서 세는 것이어야 한다. 배포 서버에서 세지 않는 것을 실으면 "없었다"로 읽힌다 |
 
 - 프로세스의 값(`process_s`, `memory`)은 한 프로세스에 서버가 둘이면 두 묶음에 같게 든다.
 - 한 줄은 4,000 byte를 넘지 않는다. 로그의 큰 값 블록이 4,096 byte다. 7.59절의 표본은 이 밖이고 파일의 줄에만 붙는다. 서버와 월드의 이름은 128 byte에서 자르고 escape한다. 넘치면 `faults`를 뒤에서부터 빼고 `"cut":n`을 적는다. `faults`를 뺀 나머지는 모든 칸이 가장 길어도 들어간다. 시험이 지킨다.
@@ -80,8 +80,8 @@ JSON 한 줄이다. 이름과 단위는 10.3절의 통계에서 `net.`을 뺀 �
 
 **쓰는 스레드가 따로 있다.** 게임 스레드는 값만 복사해 넘긴다. 정렬, JSON, 파일, statsd, 로그는 `NetMetricsWriter`의 스레드가 한다. 이 스레드는 CVar를 읽지 않는다(묶이지 않은 스레드에서 읽으면 죽는다). 경로와 주소와 이름은 게임 스레드가 복사해 넘긴다. `WorkerScheduler`를 쓰지 않는다. 막힌 디스크가 GC와 송신이 함께 쓰는 worker를 붙잡고, 서버의 종료까지 막는다.
 
-- 줄은 64묶음까지다. 넘으면 새 것을 버리고 센다. 묶음의 자리는 미리 잡아 돌려쓴다. 정상 상태의 tick에 할당이 없다.
-- 끝낼 때 2초까지 기다린다. 그래도 쓰기에 걸려 있으면 스레드를 놓아둔다. 스레드가 쓰는 것은 모두 스레드가 함께 소유한다. 놓아둔 사실은 프로세스 전역의 표시로 남는다(`NetMetricsWriter::HasAbandoned`). 스레드의 주인은 `engine.Shutdown()`에서 없어지기 때문이다. `RunDedicatedServer`와 `NetBench --serve`가 `LogHost`의 `WriterAbandoned`를 보는 자리에서 이것도 보고 `RequestExitWithoutStaticTeardown`으로 끝난다. 놓아둔 스레드는 쓰기에서 돌아와도 로그를 부르지 않고 끝난다.
+- 줄은 64묶음까지다. 넘으면 새 것을 버리고 센다. 묶음의 자리는 돌려쓰고, 60초 요약의 자리는 켤 때 잡는다. 정상 상태에서는 두 스레드 모두 할당하지 않는다. tick의 할당을 재는 값(`mem.tick_allocs`)에 쓰는 스레드의 것이 섞이지 않아야 한다.
+- 끝낼 때 `net.metrics.stop_timeout_ms`(기본 5,000)까지 기다린다. 운영에서는 띄운 쪽이 주는 종료 유예보다 짧게 둔다. CPU가 꽉 찬 기계에서는 멀쩡한 스레드도 몇 초를 못 돌므로 스레드의 우선순위를 낮추지 않는다. 그래도 쓰기에 걸려 있으면 스레드를 놓아둔다. 스레드가 쓰는 것은 모두 스레드가 함께 소유한다. 놓아둔 사실은 프로세스 전역의 표시로 남는다(`NetMetricsWriter::HasAbandoned`). 스레드의 주인은 `engine.Shutdown()`에서 없어지기 때문이다. `RunDedicatedServer`와 `NetBench --serve`가 `LogHost`의 `WriterAbandoned`를 보는 자리에서 이것도 보고 `RequestExitWithoutStaticTeardown`으로 끝난다. 놓아둔 스레드는 쓰기에서 돌아와도 로그를 부르지 않고 끝난다.
 
 | 어디 | 규칙 |
 | --- | --- |
@@ -90,14 +90,15 @@ JSON 한 줄이다. 이름과 단위는 10.3절의 통계에서 `net.`을 뺀 �
 | statsd | `net.metrics.statsd <IP:port>`. 숫자 주소만 받는다. datagram은 1,400 byte까지이고 줄 사이에서만 나눈다. 구간의 수는 `c`, 나머지는 `g`다 |
 
 - 플랫폼에 `FileOpenMode::Append`를 더한다(Windows `FILE_APPEND_DATA`, Posix `O_APPEND`, 없으면 만든다. `AsyncWriteFile`은 받지 않는다). 끝으로 옮긴 뒤 쓰면 두 서버가 한 파일에 쓸 때 서로 덮는다.
-- 쓰기에 실패하면 경고를 한 번 남기고, 다음에 성공할 때 줄바꿈부터 쓴다. 반쪽 줄이 다음 줄과 붙지 않는다. 읽는 도구는 깨진 줄을 세고 넘어간다.
-- statsd 이름의 앞은 `net.metrics.prefix`다. 비었으면 `rocks.<기계 이름>.<port>`다. 기계 여럿이 같은 port를 쓰므로 둘 다 넣는다. `[A-Za-z0-9_.-]` 밖의 글자는 `_`가 된다.
-- 파일과 statsd의 CVar는 `ConsoleReadOnly`다. 콘솔을 부를 수 있는 계정이 기계의 아무 파일에나 쓰거나 아무 곳으로나 보내지 못한다. 명령줄과 설정 파일로만 정한다.
+- 쓰기에 실패하면 경고를 한 번 남기고, 다음에 성공할 때 줄바꿈부터 쓴다. 처음 쓸 때도 파일이 줄 중간에서 끝나 있으면 그렇게 한다. 앞의 서버가 쓰다가 죽은 것이다. 반쪽 줄이 다음 줄과 붙지 않는다. 읽는 도구는 깨진 줄을 세고 넘어가고, 빈 줄은 세지 않고 넘긴다.
+- statsd 이름의 앞은 `net.metrics.prefix`다. 200 byte까지다. 비었으면 `rocks.<기계 이름>.<port>`다. 기계 여럿이 같은 port를 쓰므로 둘 다 넣는다. `[A-Za-z0-9_.-]` 밖의 글자는 `_`가 된다.
+- 파일과 statsd의 CVar는 `ConsoleReadOnly`다. 콘솔을 부를 수 있는 계정이 기계의 아무 파일에나 쓰거나 아무 곳으로나 보내지 못한다. 명령줄과 설정 파일로만 정하고, 서버가 듣기 시작할 때 한 번 읽는다. 간격만 도는 중에 바뀐다.
+- 새 파일의 권한은 엔진의 다른 파일과 같다(Posix 0600). 다른 계정의 수집기가 읽으려면 파일을 미리 만들어 둔다.
 - 60초마다 사람이 읽는 한 줄을 `LogNet`에 쓴다: 접속자, tick p99와 넘침, 네트워크 p99, 송수신 Mbit/s, 메모리, 0이 아닌 경보 값.
 
-전용 서버에서 기본으로 켜져 있고 배포 빌드에도 있다. 클라이언트와 봇은 만들지 않는다. `--net-metrics-file <경로>`는 `net.metrics.file`의 줄임이다. 전용 서버의 줄임 인자는 명령줄의 `--set=`을 적용한 뒤에 넣으므로 둘을 함께 주면 줄임이 이긴다.
+전용 서버에서 기본으로 켜져 있고 배포 빌드에도 있다. 클라이언트와 봇은 만들지 않는다. `NetLoad`의 서버(NetBench)는 간격을 0으로 두고, 지표의 비용을 잴 때만 켠다. `--net-metrics-file <경로>`는 `net.metrics.file`의 줄임이다. 전용 서버의 줄임 인자는 명령줄의 `--set=`을 적용한 뒤에 넣으므로 둘을 함께 주면 줄임이 이긴다.
 
-**소켓이 죽은 서버의 종료 코드.** 지금은 서버의 소켓이 죽어 스스로 끝나도 종료 코드가 0이다. 운영 도구와 `--sweep`이 정상으로 본다. `NetHost`가 실패를 기억하고, `RunDedicatedServer`가 `engine.Run()`과 `engine.Shutdown()` 사이에 읽어 1을 돌려준다.
+**소켓이 죽은 서버의 종료 코드.** 지금은 서버의 소켓이 죽어 스스로 끝나도 종료 코드가 0이다. 운영 도구와 `--sweep`이 정상으로 본다. `NetHost::ServerFailure`가 실패를 기억하고, `RunDedicatedServer`가 `engine.Run()`과 `engine.Shutdown()` 사이에 읽어 1을 돌려준다.
 
 ## 7.58 봇(g2, NWD193–195)
 
@@ -249,9 +250,9 @@ JSON5다. 사람이 고친다.
 | CPU의 식 | 직렬 일과 나눠 도는 일이 함께 있는 단계, `Run`을 두 번 도는 단계, 나눠 돌지 않은 tick |
 | 연결마다의 양 | 구간 도중에 들고 난 연결, 끝점을 다시 만들어 같은 번호가 다시 쓰인 연결 |
 | 줄의 길이와 `cut`, 이름의 escape | 모든 칸이 가장 긴 값. 다시 JSON으로 읽는다 |
-| 쓰는 스레드 | 쓰기를 붙잡는 가짜 파일 시스템: 게임 스레드는 돌아오고, 줄이 차면 세고, 2초 뒤 놓아두고, 풀리면 조용히 끝난다. 반쪽 쓰기 뒤의 줄바꿈 |
+| 쓰는 스레드 | 쓰기를 붙잡는 가짜 파일 시스템: 게임 스레드는 돌아오고, 줄이 차면 세고, 시한 뒤 놓아두고, 풀리면 조용히 끝난다. 반쪽 쓰기 뒤의 줄바꿈 |
 | `Append` | 두 handle이 번갈아 써도 덮지 않는다 |
-| statsd | 메모리 망의 수신기: 나눔, 이름, 보내지 못함 |
+| statsd | 나눔과 이름은 글로, 보내기는 OS의 loopback 소켓으로 |
 | wire byte, 프로세스 CPU·메모리 | 주소 종류마다. CPU는 일을 한 뒤 는다 |
 | 소켓이 죽은 서버의 종료 코드 | 메모리 망을 끊는다 |
 | 봇의 접속 | 키·프로토콜이 다름, 해시 0, 답 없음, 정원, `Travel` 뒤 다시 붙기 |

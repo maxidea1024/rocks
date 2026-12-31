@@ -63,7 +63,7 @@ public:
 | --- | --- | --- |
 | 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림. 수신 lane이 내지 못한 `Ping`도 든다), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index`, `socket.recv_queue_full`(줄이 차서 수신 lane이 읽기를 멈춘 횟수, 7.52절), `socket.lane_pings`(게임 스레드가 멈춘 동안 수신 lane이 보낸 `Ping`, 7.53절), `socket.lane_busy_ns`(수신 lane이 일한 시간), `socket.sent_wire_bytes`·`recv_wire_bytes`(UDP·IP 머리 포함, 7.56절) | L·0 |
 | handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`·`.full`(연결 수 상한)·`.address`(같은 `Hello`가 다른 주소에서 옴), `handshake.time_ms`(히스토그램) | H·0 |
-| 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | L·1 |
+| 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | 시간은 L·1, 나머지는 L·0 |
 | 패킷 | `packet.sent`·`recv`·`sent_bytes`·`recv_bytes`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`(NW5 — bit 단위로 채우는 frame이 생길 때), `packet.per_tick`(히스토그램) | C·0 |
 | frame | `frame.<종류>.bytes`·`count`(종류 13개, 3.5절) | C·1 |
 | 연결 품질 | `conn.rtt_ms`·`rtt_var_ms`·`rtt_min_ms`, `conn.loss_pct`(1 s)·`conn.loss_long_pct`(10 s), `conn.ack_delay_ms`, `conn.violations`, `conn.open_failed`, `conn.recv_limit_dropped`, `conn.recv_queue_full`, `conn.recv_retried`(지금 받을 수 없어 ACK하지 않은 패킷), `conn.unstable_seconds` | C·0 |
