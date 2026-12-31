@@ -987,7 +987,18 @@ uint32 ShellSceneRendering::SettlingTextures() const noexcept {
 }
 
 bool ShellSceneRendering::AreTexturesSettled() const noexcept {
-    return connection_ == nullptr || textures_->Streamer().IsSettled();
+    if (connection_ == nullptr) {
+        return true;
+    }
+
+    // 아이콘은 스트리밍하지 않으므로 streamer가 모른다. 쉬면 다 올라온 뒤 다시 그리지 못한다.
+    for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
+        if (connection_->WorldAt(index).IsWaitingForVisualizerTextures()) {
+            return false;
+        }
+    }
+
+    return textures_->Streamer().IsSettled();
 }
 
 uint64 ShellSceneRendering::PendingContentCount() const noexcept {
