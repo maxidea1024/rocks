@@ -5,6 +5,72 @@
   "domain": "FoliageEditor",
   "use": "tools",
   "texts": {
+    "Foliage.Blocked.Tryout": {
+      "source": "Foliage cannot be edited during a Tryout"
+    },
+    "Foliage.Brush.EraseDensity": {
+      "source": "Erase Density"
+    },
+    "Foliage.Brush.EraseDensity.ToolTip": {
+      "source": "The density of foliage to leave behind when erasing. 0 removes all foliage."
+    },
+    "Foliage.Brush.PaintDensity": {
+      "source": "Paint Density"
+    },
+    "Foliage.Brush.PaintDensity.ToolTip": {
+      "source": "The density of foliage to paint. This is multiplied by the density of each foliage type."
+    },
+    "Foliage.Brush.Placement": {
+      "source": "Placement Mode"
+    },
+    "Foliage.Brush.Placement.All": {
+      "source": "All Selected"
+    },
+    "Foliage.Brush.Placement.Cycle": {
+      "source": "Cycle Through Selected"
+    },
+    "Foliage.Brush.Placement.ToolTip": {
+      "source": "Which of the active foliage types a click places when placing single instances"
+    },
+    "Foliage.Brush.PlacesOne": {
+      "source": "Single Instance Mode"
+    },
+    "Foliage.Brush.PlacesOne.ToolTip": {
+      "source": "Place one instance at the pointer for each click. You can also hold I while clicking."
+    },
+    "Foliage.Brush.Size": {
+      "source": "Brush Size"
+    },
+    "Foliage.Brush.Size.ToolTip": {
+      "source": "The radius of the foliage brush"
+    },
+    "Foliage.Brush.Title": {
+      "source": "Brush Options"
+    },
+    "Foliage.Command.All": {
+      "source": "All"
+    },
+    "Foliage.Command.All.ToolTip": {
+      "source": "Select all foliage"
+    },
+    "Foliage.Command.Deselect": {
+      "source": "Deselect"
+    },
+    "Foliage.Command.Deselect.ToolTip": {
+      "source": "Deselect all foliage instances"
+    },
+    "Foliage.Command.Invalid": {
+      "source": "Invalid"
+    },
+    "Foliage.Command.Invalid.ToolTip": {
+      "source": "Select the foliage instances that are no longer on a valid surface"
+    },
+    "Foliage.Command.Remove": {
+      "source": "Remove"
+    },
+    "Foliage.Command.Remove.ToolTip": {
+      "source": "Remove the selected foliage"
+    },
     "Foliage.Commands": {
       "source": "Foliage Editor"
     },
@@ -49,6 +115,33 @@
     },
     "Foliage.Fill.Title": {
       "source": "Fill with Foliage"
+    },
+    "Foliage.Filters.Foliage": {
+      "source": "Foliage"
+    },
+    "Foliage.Filters.Foliage.ToolTip": {
+      "source": "Allow foliage to be placed on other foliage"
+    },
+    "Foliage.Filters.StaticMeshes": {
+      "source": "Static Meshes"
+    },
+    "Foliage.Filters.StaticMeshes.ToolTip": {
+      "source": "Allow foliage to be placed on static meshes"
+    },
+    "Foliage.Filters.Terrain": {
+      "source": "Terrain"
+    },
+    "Foliage.Filters.Terrain.ToolTip": {
+      "source": "Allow foliage to be placed on terrain"
+    },
+    "Foliage.Filters.Title": {
+      "source": "Filters"
+    },
+    "Foliage.Filters.Translucent": {
+      "source": "Translucent"
+    },
+    "Foliage.Filters.Translucent.ToolTip": {
+      "source": "Allow foliage to be placed on meshes with a translucent material"
     },
     "Foliage.Mode.Name": {
       "source": "Foliage"
@@ -97,6 +190,48 @@
     },
     "Foliage.Notice.TypesNotReady": {
       "source": "Nothing was placed because the foliage types are still loading. Try again in a moment."
+    },
+    "Foliage.Tool.Erase": {
+      "source": "Erase"
+    },
+    "Foliage.Tool.Erase.ToolTip": {
+      "source": "Erase the active foliage types"
+    },
+    "Foliage.Tool.Fill": {
+      "source": "Fill"
+    },
+    "Foliage.Tool.Fill.ToolTip": {
+      "source": "Fill the clicked actor with the active foliage types. Hold Shift to erase."
+    },
+    "Foliage.Tool.Lasso": {
+      "source": "Lasso"
+    },
+    "Foliage.Tool.Lasso.ToolTip": {
+      "source": "Select foliage with a brush. Only the active foliage types are selected."
+    },
+    "Foliage.Tool.Paint": {
+      "source": "Paint"
+    },
+    "Foliage.Tool.Paint.ToolTip": {
+      "source": "Paint the active foliage types. Hold Shift to erase."
+    },
+    "Foliage.Tool.Reapply": {
+      "source": "Reapply"
+    },
+    "Foliage.Tool.Reapply.ToolTip": {
+      "source": "Apply the current settings of the active foliage types to instances that are already placed"
+    },
+    "Foliage.Tool.Select": {
+      "source": "Select"
+    },
+    "Foliage.Tool.Select.ToolTip": {
+      "source": "Select foliage instances one at a time. Hold Ctrl to select more than one."
+    },
+    "Foliage.Tool.Single": {
+      "source": "Single"
+    },
+    "Foliage.Tool.Single.ToolTip": {
+      "source": "Place one instance of the active foliage types"
     }
   }
 }

@@ -322,9 +322,7 @@ void FoliageEditorMode::RunEditCommand(editor::EditorModeEdit edit,
                                        const ui::Element& from) noexcept {
     (void)from;
     if (edit == editor::EditorModeEdit::Delete) {
-        session_->EndPress();
-        session_->Actions().RemoveSelected();
-        modes_.RequestUpdate();
+        Run(FoliageToolCommand::RemoveSelected);
     }
 }
 

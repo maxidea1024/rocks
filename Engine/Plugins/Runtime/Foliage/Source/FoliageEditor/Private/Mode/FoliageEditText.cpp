@@ -45,6 +45,8 @@ constexpr TextLiteral InvalidUndecidedText =
     Loc("Foliage.Notice.InvalidUndecided", "{Count} foliage instances could not be checked");
 constexpr TextLiteral EditFailedText =
     Loc("Foliage.Notice.EditFailed", "The foliage edit failed. The output log has the details.");
+constexpr TextLiteral TryoutBlockText =
+    Loc("Foliage.Blocked.Tryout", "Foliage cannot be edited during a Tryout");
 constexpr TextLiteral FillTitle = Loc("Foliage.Fill.Title", "Fill with Foliage");
 constexpr TextLiteral FillQuestion =
     Loc("Foliage.Fill.Question",
@@ -96,6 +98,10 @@ Text FoliageEditNoticeText(const FoliageEditNotice& notice) noexcept {
 
 bool IsFoliageEditFailure(FoliageEditNoticeKind kind) noexcept {
     return kind != FoliageEditNoticeKind::NoInvalid && kind != FoliageEditNoticeKind::NoTypes;
+}
+
+Text FoliageTryoutBlockText() noexcept {
+    return Text(TryoutBlockText);
 }
 
 Text FoliageFillQuestionTitle() noexcept {

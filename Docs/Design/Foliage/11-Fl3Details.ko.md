@@ -173,7 +173,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 
 - Single과 "하나씩 놓기"는 UE에서도 같은 동작의 두 입구다.
 - Fill은 누르기 전에 수를 어림한다(`EstimateFill`). 100,000을 넘으면 모드가 수를 보이고 묻는다. 그러겠다고 하면 그때의 규칙으로 채운다. 답하기 전에 모드를 끄면 답은 버린다. 한도를 넘으면 까닭을 알린다. 지형은 채울 수 없다.
-- 보이는 설정은 도구를 따른다: 크기(Select, Fill 말고. Single에서는 보이지만 고칠 수 없다), 칠하기 밀도와 지우기 밀도와 차례(Paint, Single, Erase), 하나씩 놓기(Paint, Single, Erase, Reapply, Lasso), 필터(Select 말고 모두). UE와 같다. Fill의 필터에는 Terrain이 없다.
+- 보이는 설정은 도구를 따른다: 크기(Select, Fill 말고. Single에서는 보이지만 고칠 수 없다), 칠하기 밀도와 지우기 밀도(Paint, Single, Erase), 하나씩 놓기와 차례(Paint, Single), 필터(Select 말고 모두). Fill의 필터에는 Terrain이 없다. UE는 하나씩 놓기를 Erase, Reapply, Lasso에서도 보이지만, 거기서는 하는 일이 없어 보이지 않는다. Single에서 하나씩 놓기를 끄면 Paint가 된다.
 - 필터의 기본은 Terrain과 Static Meshes다. 붓 크기 250, 칠하기 밀도 0.5, 지우기 밀도 0이다. 값은 사용자 설정에 저장한다.
 
 ## 11.9 팔레트

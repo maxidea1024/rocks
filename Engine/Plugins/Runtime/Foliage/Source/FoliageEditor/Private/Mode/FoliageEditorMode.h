@@ -3,6 +3,7 @@
 #include "../Tools/FoliageEditNotice.h"
 #include "../Tools/FoliageEditPrompter.h"
 #include "../Tools/FoliagePackageTypeOpener.h"
+#include "../Tools/FoliageToolCommand.h"
 #include "../Tools/FoliageToolKind.h"
 #include "../Tools/FoliageToolPreferences.h"
 #include "../Tools/FoliageToolSession.h"
@@ -25,6 +26,7 @@
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
 #include <FoliageTools/Surface/FoliageSurfaceHit.h>
+#include <Localization/Text.h>
 
 namespace rocks {
 
@@ -74,9 +76,22 @@ public:
     FoliageToolSession& Session() noexcept {
         return *session_;
     }
+    const FoliageToolSession& Session() const noexcept {
+        return *session_;
+    }
+
+    // 편집할 수 없는 까닭이다. 편집할 수 있으면 빈 글이다.
+    Text BlockText() const noexcept;
+    // tool을 고를 수 있는지다. 읽기 전용 레벨에서도 고르는 도구는 쓴다.
+    bool CanUse(FoliageToolKind tool) const noexcept;
+    bool CanRun(FoliageToolCommand command) const noexcept;
+    // 하던 누름을 끝내고 command를 한다. CanRun이 거짓이면 부르지 않는다.
+    void Run(FoliageToolCommand command) noexcept;
 
     // 도구를 바꾼다. 하던 누름은 먼저 끝낸다. 모드를 껐다 켜도 남는다.
     void SetTool(FoliageToolKind tool) noexcept;
+    // 도구의 값을 바꾼다. 범위 밖의 값은 자른다.
+    void SetValues(const FoliageToolValues& values) noexcept;
     // 붓을 notches걸음 키우거나(양수) 줄인다. 붓의 크기를 쓰지 않는 때면 아무 일도 없다.
     void StepBrushSize(float notches) noexcept;
     void StepPaintDensity(int32 step) noexcept;
@@ -114,6 +129,10 @@ public:
     Result<void> AppendElements(const editor::EditorViewportView& view,
                                 editor::SceneViewElements& elements) noexcept override;
     SharedPtr<const ui::CommandList> Commands() const noexcept override;
+    bool HasPanel() const noexcept override {
+        return true;
+    }
+    Result<SharedPtr<ui::Element>> MakePanel(const editor::PanelContext& context) noexcept override;
 
 private:
     void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override;

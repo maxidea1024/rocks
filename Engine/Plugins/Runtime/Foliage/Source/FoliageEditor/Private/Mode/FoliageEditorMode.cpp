@@ -8,6 +8,7 @@
 #include "../FoliageEditorLog.h"
 #include "../FoliageEditorWorld.h"
 #include "../FoliageEditorWorldService.h"
+#include "../Panel/FoliageEditorPanel.h"
 #include "../Selection/FoliageSelectionState.h"
 #include "FoliageEditCommands.h"
 #include "FoliageEditText.h"
@@ -27,6 +28,7 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Panels/PanelContext.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/Modes/EditorModeDesc.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
@@ -227,6 +229,76 @@ void FoliageEditorMode::SetTool(FoliageToolKind tool) noexcept {
     modes_.RequestUpdate();
 }
 
+void FoliageEditorMode::SetValues(const FoliageToolValues& values) noexcept {
+    session_->SetValues(values);
+    // 필터가 바뀌면 포인터 아래에서 닿는 면이 달라진다.
+    RefreshBrush();
+    modes_.RequestUpdate();
+}
+
+Text FoliageEditorMode::BlockText() const noexcept {
+    // 열린 레벨이 없으면 모드가 켜지지 않는다.
+    if (!modes_.CanEdit()) {
+        return FoliageTryoutBlockText();
+    }
+
+    return service_.CanEditLevel()
+               ? Text()
+               : FoliageEditNoticeText({.kind = FoliageEditNoticeKind::LevelLocked});
+}
+
+bool FoliageEditorMode::CanUse(FoliageToolKind tool) const noexcept {
+    return IsFoliageSelectionTool(tool) ? modes_.CanEdit() : service_.CanEditLevel();
+}
+
+bool FoliageEditorMode::CanRun(FoliageToolCommand command) const noexcept {
+    switch (command) {
+    case FoliageToolCommand::SelectAll:
+    case FoliageToolCommand::SelectInvalid:
+        return modes_.CanEdit();
+    case FoliageToolCommand::Deselect:
+        return modes_.CanEdit() && !session_->Selection().IsEmpty();
+    case FoliageToolCommand::RemoveSelected:
+        return service_.CanEditLevel() && !session_->Selection().IsEmpty();
+    }
+
+    return false;
+}
+
+void FoliageEditorMode::Run(FoliageToolCommand command) noexcept {
+    session_->EndPress();
+    FoliageEditActions& actions = session_->Actions();
+    switch (command) {
+    case FoliageToolCommand::SelectAll:
+        actions.SelectAll();
+        break;
+    case FoliageToolCommand::Deselect:
+        actions.ClearSelection();
+        break;
+    case FoliageToolCommand::SelectInvalid:
+        actions.FindInvalid();
+        break;
+    case FoliageToolCommand::RemoveSelected:
+        actions.RemoveSelected();
+        break;
+    }
+
+    modes_.RequestUpdate();
+}
+
+Result<SharedPtr<ui::Element>>
+FoliageEditorMode::MakePanel(const editor::PanelContext& context) noexcept {
+    using Made = Result<SharedPtr<ui::Element>>;
+    auto panel = SharedPtr<FoliageEditorPanel>::TryMake(context.allocator, context.allocator,
+                                                        context.shaper);
+    if (!panel) {
+        return Made::Failure(panel.Error());
+    }
+
+    auto built = panel.Value()->Initialize({.mode = this, .modes = &modes_});
+    return built ? Made::Success(Move(panel.Value())) : Made::Failure(built.Error());
+}
+
 bool FoliageEditorMode::UsesBrushValues() const noexcept {
     return IsFoliageBrushTool(session_->Tool()) && !session_->IsPlacingOne();
 }
@@ -239,22 +311,19 @@ void FoliageEditorMode::StepBrushSize(float notches) noexcept {
     FoliageToolValues values = session_->Values();
     const float factor = notches < 0.0f ? 1.0f - BrushSizeStep : 1.0f + BrushSizeStep;
     values.brushSize *= platform::PlatformMath::Pow(factor, math::Abs(notches));
-    session_->SetValues(values);
-    modes_.RequestUpdate();
+    SetValues(values);
 }
 
 void FoliageEditorMode::StepPaintDensity(int32 step) noexcept {
     FoliageToolValues values = session_->Values();
     values.paintDensity += DensityStep * static_cast<float>(step);
-    session_->SetValues(values);
-    modes_.RequestUpdate();
+    SetValues(values);
 }
 
 void FoliageEditorMode::StepEraseDensity(int32 step) noexcept {
     FoliageToolValues values = session_->Values();
     values.eraseDensity += DensityStep * static_cast<float>(step);
-    session_->SetValues(values);
-    modes_.RequestUpdate();
+    SetValues(values);
 }
 
 void FoliageEditorMode::BuildCommands(const editor::PanelServices& services) noexcept {
