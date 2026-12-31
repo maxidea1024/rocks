@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Platform/Memory.h>
 

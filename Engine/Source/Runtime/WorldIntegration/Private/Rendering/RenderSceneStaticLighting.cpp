@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
 
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>

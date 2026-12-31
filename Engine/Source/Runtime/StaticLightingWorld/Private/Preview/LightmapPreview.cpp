@@ -1,5 +1,7 @@
 #include <StaticLightingWorld/Preview/LightmapPreview.h>
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Algorithms.h>

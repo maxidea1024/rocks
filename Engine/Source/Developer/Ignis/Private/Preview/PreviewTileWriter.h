@@ -20,7 +20,7 @@ namespace rocks::bake_preview {
 // 진행 막대는 다 쌓지 않은 tile의 아래 두 줄이다. 다 쌓았거나 할당이 작으면 없앤다.
 //
 // 쓰는 것을 되풀이하므로 임시 배열을 간직한다.
-class PreviewTileWriter {
+class ROCKS_IGNIS_API PreviewTileWriter {
 public:
     PreviewTileWriter() noexcept;
 

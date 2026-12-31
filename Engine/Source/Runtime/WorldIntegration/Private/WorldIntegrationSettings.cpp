@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
 #include <WorldIntegration/Components/PoseUpdateRateParameters.h>
 #include <WorldIntegration/Rendering/LightmapPreviewLimits.h>

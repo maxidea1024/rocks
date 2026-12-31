@@ -1,5 +1,6 @@
 #include "RenderScenePreviewTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 
 // 끝난 굽기의 미리보기가 게시한 판으로 바뀌는 시험이다(Docs/Design/Ignis 14.20.6절 "끄기"): 새 판의

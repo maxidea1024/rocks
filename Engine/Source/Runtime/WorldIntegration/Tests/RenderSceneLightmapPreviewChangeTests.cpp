@@ -1,5 +1,6 @@
 #include "RenderScenePreviewTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
 
