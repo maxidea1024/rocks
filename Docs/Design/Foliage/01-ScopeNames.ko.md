@@ -63,10 +63,12 @@
 
 - 셋으로 나눈 까닭: 배치만 쓰는 게임이 나무 생성기와 바람을 싣지 않는다.
 - `Foliage`는 바람과 나무 생성기를 모른다. 나무는 엔진의 추상 에셋 `SkinnedInstancePoseSource`로 자세를 받는다. 그래서 `Foliage`와 `FoliageWind`는 서로 기대지 않는다.
-- `PlantGraph`의 에셋 모듈이 Runtime인 까닭: 에셋 도구는 켠 플러그인의 Runtime 모듈에서만 에셋 타입을 찾는다(`ProjectPluginModules`).
-- Editor 모듈 셋은 단계가 `PostEngineInit`이다. 기본 단계로 두면 셸보다 먼저 시작해 셸을 찾지 못하고 에디터가 뜨지 않는다(`TerrainEditor.Build.cs`와 같은 까닭).
+- `PlantGraph`의 에셋 모듈이 Runtime인 까닭: 쿠킹한 에셋을 읽는 도구까지 포함해 모든 에셋 도구가 Runtime 모듈에서 에셋 타입을 찾는다(`ProjectPluginModules`). 내용이 EditorOnly이므로 기술자에 `requiresEditorData: true`를 적어 Game과 Server에는 넣지 않는다. 그래서 게임에 실리는 에셋은 이 타입을 참조하지 않는다. FL7에서 확인한다.
+- Editor 모듈 셋은 단계가 `PostEngineInit`이다. 기본 단계로 두면 셸보다 먼저 시작해 셸을 찾지 못하고 에디터가 뜨지 않는다(`TerrainEditor.Build.cs`와 같은 까닭). 나머지 모듈은 `Default`다. 셰이더 타입, 에셋 hook, 쿠킹 처리기를 올리는 모듈은 셸이 에셋을 열기 전에 시작해야 한다.
+- `FoliageWind`(Runtime)는 `RenderBase`와 `Renderer`에 기댈 수 있다. 둘 다 Runtime이라 서버에도 링크된다. `ClientOnly` 모듈에는 직접 기대지 않는다.
 - 기본값은 Game 타깃에만 듣는다. Program 타깃은 이름을 적은 플러그인만 켠다(BD34). `RocksStrata`, `Commandlet`, 시험 타깃, `Sandbox`가 셋을 모두 적는다. `Commandlet`에 빠지면 식생이 있는 레벨의 쿠킹이 `NotFound`로 실패한다.
-- 새 프로젝트 틀에는 FL0d가 끝난 뒤에 `Foliage`를 적는다. 그 전에 적으면 설치 SDK로 만드는 Game과 Server가 "모르는 플러그인"으로 깨진다(`GamePlanning.cs`).
+- 새 프로젝트 틀에는 FL0d가 끝난 뒤에 `Foliage`를 적는다. 그 전에는 켜든 끄든 적기만 해도 설치 SDK로 만드는 Game과 Server가 "모르는 플러그인"으로 깨진다(`GamePlanning.cs`).
+- `RocksStrata` 타깃의 목록은 에디터가 무엇을 싣는지만 정한다. 연 프로젝트가 켜지 않은 플러그인은 에디터에서도 시작하지 않는다([빌드 타깃 3.13절](../BuildTargets/03-Design/03.13-PluginExtensionPoints.ko.md)).
 
 **엔진 코드에 넣는 것.** 식생 말고도 쓸 곳이 있는 것만 넣는다. 엔진 모듈은 플러그인을 알 수 없으므로(BD39), 플러그인이 등록하는 자리를 엔진이 준다.
 
@@ -91,19 +93,27 @@ UE와의 차이: UE는 배치(`Foliage`, `FoliageEdit`)를 엔진 모듈로 두�
 
 식생 액터 하나 때문에 레벨을 고칠 수 없게 되므로 둘을 더한다(FL0e). 알림에 어느 플러그인이 없는지 적고, 건너뛴 액터를 명시로 지우는 명령을 둔다. 쿠킹하는 도구에는 켜져 있고 게임에는 꺼진 플러그인의 액터는 쿠킹 오류로 막는다.
 
+**어느 플러그인인지 찾는 길(FL0e).** 등록되지 않은 타입 번호를 만나면 엔진과 프로젝트의 `.rocksplugin`이 선언한 모듈마다 `Source/<모듈>/<모듈>.rocksids.json`을 읽어 그 번호를 찾는다. 따로 만드는 파일은 없다.
+
+- 꺼졌는지는 로더 상태가 아니라 프로젝트 기술자로 정한다. Commandlet은 끈 플러그인의 모듈도 시작하기 때문이다.
+- 문구는 "{Asset} needs the {Plugin} plugin, which this project turns off. Turn it on in {ProjectFile} and restart the editor."다. 실행 파일에 없는 플러그인이면 뒤가 "which is not part of this editor build."다. 플러그인은 기술자의 `friendlyName`으로, 타입은 띄어 쓴 이름("Texture Graph")으로 보인다.
+- 지운 타입으로 기록된 번호는 다른 문구로 알린다. 파일을 읽지 못하면 타입 번호만 보인다.
+- 가져올 파일의 임포터가 끈 플러그인에 있을 때도 플러그인 이름을 알린다.
+- 저장된 타입 번호가 `rocksids.json`의 번호와 같은지 먼저 확인한다. 설치 SDK가 이 파일을 싣는 것은 FL0d의 일이다.
+
 ## 1.5 플러그인 기반의 빈칸
 
 플러그인 틀은 있다. 기술자, 모듈 종류, 콘텐츠 마운트(`/<플러그인>`), 임포터 등록, 에디터 모드 등록(`LevelEditorModuleApi::Modes`), 에셋 편집기 등록(`ShellExtensions::RegisterAssetEditor`)을 플러그인이 쓸 수 있다. 트렁크 `2b08639a50`에서 찾은 빈칸은 다섯이고 엔진에 채운다(FL0).
 
 | 단계 | 빈칸 | 지금 | 할 일 | 필요한 곳 |
 |---|---|---|---|---|
-| FL0a | 셸 뒤에 싣는 플러그인 모듈 | `StrataModules.cpp`에 이름이 박혀 있다(`{"EditorAgent"}`). 보통 단계의 모듈은 이미 저절로 시작한다 | 켠 플러그인의 `PostEngineInit` 모듈을 기술자에서 모아 기능 모듈 뒤에 싣는다. 셰이더 고정(`Freeze`)보다 앞이다 | FL3 |
-| FL0b | 에셋 hook과 쿠킹 처리기 | `RegisterProductTypeHooks`와 `RegisterProductCookProcessors`가 엔진 모듈을 하나씩 부른다 | 임포터의 `AssetImporterSetRegistry`와 같은 모양의 등록부를 둔다 | FL1 |
-| FL0c | 플러그인 셰이더 | `/Plugin/<이름>` 경로와 소속 `EnginePlugin`은 있다. 폴더를 거는 코드는 Sandbox와 시험에만 있고, 쿠킹이 타입을 모으는 모듈은 셋으로 박혀 있다(`ModuleShaderCookRegistrySource.cpp`) | 켠 플러그인의 `Shaders`를 개발용 컴파일과 쿠킹이 건다. 쿠킹은 링크된 모듈이 아니라 **그 프로젝트가 켠** 플러그인의 타입만 굽는다 | FL13 |
+| FL0a | 셸 뒤에 싣는 플러그인 모듈, 끈 플러그인 | `StrataModules.cpp`에 이름이 박혀 있었고, 프로젝트가 끈 플러그인도 시작했다 | 켠 플러그인의 `PostEngineInit` 모듈을 기술자로 정해 기능 모듈 뒤에 싣는다. 켜지 않은 플러그인의 모듈은 로더에서 뺀다. 구현했다([빌드 타깃 3.13절](../BuildTargets/03-Design/03.13-PluginExtensionPoints.ko.md)) | FL3 |
+| FL0b | 에셋 hook과 쿠킹 처리기 | `RegisterProductTypeHooks`와 `RegisterProductCookProcessors`가 엔진 모듈을 하나씩 불렀다 | 등록부 `AssetTypeHookSetRegistry`, `PluginCookProcessorRegistry`를 호스트 서비스로 둔다. 구현했다(같은 절) | FL1 |
+| FL0c | 플러그인 셰이더 | `/Plugin/<이름>` 경로와 소속 `EnginePlugin`은 있다. 폴더를 거는 코드는 Sandbox와 시험에만 있고, 쿠킹이 타입을 모으는 모듈은 셋으로 박혀 있다(`ModuleShaderCookRegistrySource.cpp`) | 켠 플러그인의 `Shaders`를 개발용 컴파일과 쿠킹이 건다. 쿠킹은 링크된 모듈이 아니라 **그 프로젝트가 켠** 플러그인의 타입만 굽는다. 렌더 세션이 맡는다(셰이더 시스템 PS3). 플러그인은 정점 입력 형식을 등록할 수 없으므로 스킨 인스턴스의 정점 입력은 엔진에 둔다 | FL13 |
 | FL0d | 설치 SDK로 만드는 Game과 Server | 게임 빌드가 프로젝트의 `Plugins`만 찾는다(`InstalledSdk.cs`). SDK의 두 변형은 엔진 플러그인을 싣지 않는다(BD41) | 엔진 플러그인의 Runtime 모듈을 두 변형에 싣고 프로젝트가 켤 수 있게 한다 | 식생을 게임으로 출시하기 전 |
 | FL0e | 플러그인이 없는 레벨 | 1.4절 끝 | 알림, 정리 명령, 쿠킹 대조 | FL1 |
 
-FL0d가 가장 크다. 이것이 없으면 식생은 소스 트리에서 만든 게임에만 들어간다. 빌드 타깃 문서를 맡은 세션과 설계를 정한다.
+FL0d가 가장 크다. SDK의 Game과 Server 변형에는 월드도 렌더러도 없어서, 플러그인보다 먼저 엔진 런타임을 실어야 한다. 이것이 없으면 식생은 소스 트리에서 만든 게임에만 들어간다. 설계와 구현은 Sparks 세션이 맡는다.
 
 ## 1.6 지금 있는 기능과 빈칸
 
@@ -112,7 +122,7 @@ FL0d가 가장 크다. 이것이 없으면 식생은 소스 트리에서 만든 
 | 기반 | 상태 | 식생이 쓰는 곳 |
 |---|---|---|
 | `InstancedStaticMeshComponent`(물리, 렌더 포함) | 있다([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md)) | 배치 |
-| 인스턴스 묶음 렌더링과 Polyte 연결 | 있다([렌더러 55장](../Renderer/55-InstancedMeshDesign.ko.md)). 지금은 컴포넌트의 모든 인스턴스가 같은 LOD다(55.6절). 인스턴스 LOD는 지형 세션의 다음 묶음에 있다 | 배치. Polyte가 아닌 나무는 인스턴스 LOD가 있어야 쓸 만하다 |
+| 인스턴스 묶음 렌더링과 Polyte 연결 | 있다([렌더러 55장](../Renderer/55-InstancedMeshDesign.ko.md)). 지금은 컴포넌트의 모든 인스턴스가 같은 LOD다(55.6절). 인스턴스 LOD는 지형 세션이 구현했고 트렁크에 들어가기를 기다린다 | 배치. Polyte가 아닌 나무는 인스턴스 LOD가 있어야 쓸 만하다 |
 | 지형 높이 변경 통지 | 지형 6.7절의 설계만 있다. 코드에서 `OnHeightsChanged`를 찾지 못했다 | 배치 |
 | 에디터 모드 틀 | 있다(`EditorViewport/Modes`) | 식생 모드 |
 | 노드 그래프와 그래프 편집 화면 | 있다. 텍스처 그래프가 같은 길로 만들어졌다 | 식물 그래프 |

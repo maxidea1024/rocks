@@ -8,10 +8,10 @@
 
 | 단계 | 자리 | 내용 | 전제 |
 |---|---|---|---|
-| FL0a | 엔진 | 켠 플러그인의 `PostEngineInit` 모듈을 에디터가 셸 뒤에 실음 | — |
+| FL0a | 엔진 | 켠 플러그인의 `PostEngineInit` 모듈을 에디터가 셸 뒤에 실음, 켜지 않은 플러그인은 시작하지 않음 | — |
 | FL0b | 엔진 | 플러그인의 에셋 hook과 쿠킹 처리기 등록부 | — |
-| FL0c | 엔진 | 플러그인 셰이더: 폴더 걸기, 타입 모으기, 프로젝트가 켠 것만 쿠킹 | — |
-| FL0d | 엔진(빌드) | 설치 SDK의 Game과 Server가 엔진 플러그인을 켬. 그 뒤 새 프로젝트 틀에 `Foliage`를 적음 | 빌드 타깃 세션과 설계 |
+| FL0c | 엔진(렌더 세션) | 플러그인 셰이더: 폴더 걸기, 타입 모으기, 프로젝트가 켠 것만 쿠킹 | — |
+| FL0d | 엔진(빌드, Sparks 세션) | 설치 SDK의 Game과 Server가 엔진 런타임을 싣고 엔진 플러그인을 켬. 그 뒤 새 프로젝트 틀에 `Foliage`를 적음 | — |
 | FL0e | 엔진 | 플러그인이 없는 레벨: 알림, 정리 명령, 쿠킹 대조 | — |
 | FL1 | Foliage | 플러그인 셋의 틀과 타깃 등록, 식생 타입, 칸 액터, 편집 자료의 저장, 식생 컴포넌트, 밀도 배율, 쿠킹, 스트리밍 | FL0b, FL0e |
 | FL2 | Foliage | 칠하기, 지우기, 채우기, 다시 적용의 계산(`FoliageTools`) | FL1 |
@@ -26,7 +26,7 @@
 | FL11 | PlantGraph | 메시와 그림에서 뼈대 뽑기, 손으로 고치기 | FL10 |
 | FL12 | 엔진 | `InstancedSkinnedMeshComponent`, `SkinnedInstancePoseSource`, 제공자 등록부, 머티리얼 usage, velocity, 그림자, 광선 장면과 Radia, `WindSourceComponent`(카탈로그 CM11) | 렌더 세션과 나눔. 그림자와 광선의 방침(5.5절)을 먼저 합의 |
 | FL13 | FoliageWind, Foliage, PlantGraph | 본 바람, 스킨 메시 식생 타입, 바람 자료 내보내기 | FL0c, FL12, FL3 |
-| FL14 | PlantGraph | 조립 메시로 내보내기, 숲 장면, 측정 | FL9, FL13, Polyte PY15f, 인스턴스 LOD |
+| FL14 | PlantGraph | 조립 메시로 내보내기, 숲 장면(가까운 나무가 자기에게 드리우는 그림자의 얼룩도 확인), 측정 | FL9, FL13, Polyte PY15f, 인스턴스 LOD |
 
 권하는 차례는 FL0a·FL0b·FL0e → FL1–FL3 → FL7–FL10 → FL12 → FL13 → FL14이고, FL4, FL5, FL6, FL11은 사이에 넣는다. FL0d는 FL1과 함께 설계를 시작한다. 칠하기는 이미 있는 메시로 바로 쓸 수 있어 먼저 한다. FL12가 가장 큰 단계라 시작할 때 다시 나눈다.
 
@@ -65,13 +65,12 @@ GTX 1060에서 재고, 넘으면 원인을 구간별로 잰 뒤 이 표를 고�
 
 | 맡은 곳 | 요청 |
 |---|---|
-| 빌드 타깃, 모듈 로더 | FL0a와 FL0d(Game과 Server 변형). BD41을 고쳐야 한다 |
+| 빌드 타깃 | FL0d(Game과 Server 변형). BD41을 고쳐야 한다. FL0a와 FL0b는 3.13절에 적었다 |
 | 레벨 패키지 | FL0e. 2장이 후속으로 미룬 정리 명령이다 |
-| 에셋 시스템 | FL0b의 등록부 |
-| 셰이더 시스템 | FL0c |
+| 셰이더 시스템 | FL0c(PS3) |
 | Polyte | PY15e(정적), PY15f(스킨) 조립 메시. FL14의 전제다 |
 | 렌더러 | 스킨 메시 인스턴스의 GPU Scene 자리와 자세 버퍼, velocity 표시, 멈춘 나무의 정적 그림자, 광선 장면과 Radia에서 종류마다 나눠 쓰는 BLAS와 카드(5.5절), 인스턴스 LOD |
-| 지형 | `TerrainInfo::OnHeightsChanged` 구현, layer 가중치를 한 점에서 묻는 함수 |
+| 지형 | `TerrainInfo::OnHeightsChanged` 구현. 획이 끝날 때와 되돌리기, 다시 하기에 한 번씩 부르고, 구멍만 바뀐 때도 부른다. layer 가중치는 `TerrainWorldEdit`의 `ReadMergedWeights`로 읽으므로 새 함수가 필요 없다 |
 | 머티리얼 | `Wind` 노드, 스킨 인스턴스 usage(`bUsedWithInstancedSkinnedMesh` 대응) |
 | 컴포넌트 카탈로그 | CR35의 "식생: 문서 없음"을 이 문서로 고침, CM11과 CM18의 선행 정리. CM18의 두 컴포넌트는 엔진이 아니라 `Foliage` 플러그인에 있다 |
 | HLOD(CR36) | 식생 타입의 `includeInHlod`를 읽는 것. HLOD가 생길 때 필드를 더한다 |
@@ -101,7 +100,8 @@ GTX 1060에서 재고, 넘으면 원인을 구간별로 잰 뒤 이 표를 고�
 
 ## 7.6 아직 확인하지 않은 것
 
-- FL0d의 크기. 두 변형이 엔진 플러그인을 싣지 않는 것은 코드로 확인했지만, 싣게 하는 데 드는 일은 재지 않았다.
+- FL0d의 크기. 엔진 런타임을 모두 실으면 내보내는 시간과 용량이 얼마나 느는지 재지 않았다.
+- `Foliage`가 기본으로 켜질 때 식생을 쓰지 않는 게임이 얼마나 커지는지. FL1이 끝나면 재고, 크면 기본값을 다시 정한다.
 - 플러그인이 새로 만들기 메뉴, 썸네일, NodeGraph 도메인을 등록하는 길. FL1과 FL7을 시작할 때 확인한다.
 - `LevelAsset::componentData`의 쿠킹 결과를 플러그인의 컴포넌트가 읽는 길. 지형만 쓰고 있다.
 - 성장의 빛 세기 식과 Extract from Mesh, Extract from Image의 가지 잇기 세부. 단계만 확인했다.
