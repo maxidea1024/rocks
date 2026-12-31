@@ -39,7 +39,11 @@ public:
 private:
     // object의 모든 값을 json으로 읽는다. 글로 쓸 수 없는 값이 있으면 거짓이다.
     bool Export(ObjectHandle object, JsonDocument& json) noexcept;
-    void WriteLine(StringView path, JsonValue value, StringBuilderBase& out) noexcept;
+    void WriteLine(ObjectHandle object, StringView path, JsonValue value,
+                   StringBuilderBase& out) noexcept;
+    // 숫자만 든 struct를 선언 순서의 배열로 쓴다. 순서를 모르면 거짓이다(아무것도 쓰지 않는다).
+    bool WriteNumbers(ObjectHandle object, StringView path, JsonValue value,
+                      StringBuilderBase& out) noexcept;
     void WriteScalar(ObjectHandle object, const TypeLease& type, PropertyPath path, StringView text,
                      StringBuilderBase& out) noexcept;
 

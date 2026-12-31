@@ -184,6 +184,13 @@ bool RenderSceneSubsystem::SendsInstanceLods(const Primitive& primitive) const n
         return false;
     }
 
+    // 행을 곧 물려줄 묶음은 앞 목록으로 그린다. 새 목록의 첫 LOD는 행의 메시와 달라, 먼저 보내면 새
+    // 메시를 준비하는 동안 모든 인스턴스를 옛 메시로 그린다.
+    if (primitive.superseded && list != sent &&
+        primitive.kind == render::RenderInstanceKind::InstancedStaticMesh) {
+        return false;
+    }
+
     if (list != InstanceLodLists::None && !instanceLods_.IsComplete(list)) {
         // 묶음은 첫 LOD부터 준비되는 대로 보낸다. 다른 목록을 보냈으면 새 목록이 끝날 때까지 그
         // 목록으로 그린다: 이미 그리던 거친 LOD가 잠깐 사라지지 않게 한다.
