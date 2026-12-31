@@ -6,6 +6,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/ComponentDuplicate.h>
 #include <Terrain/Patches/TerrainPatchData.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPatchImages.h>
@@ -510,6 +511,114 @@ TEST(TerrainEditor_TexturePatchDataUndo) {
         CHECK(done && done.Value() == TerrainTexturePatchRefusal::None);
     });
     CHECK(last.weightCount == 2);
+}
+
+// 내부 데이터를 든 텍스처 패치의 컴포넌트만 복제해도 높이와 weight의 데이터가 함께 온다. 사본은
+// 다른 패치라 데이터를 비워도 원래 패치의 것은 그대로다. undo 뒤의 redo가 데이터까지 되살린다.
+TEST(TerrainEditor_TexturePatchDuplicateKeepsData) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    TexturePatchLevel scene(env);
+    REQUIRE(scene.Start(env, 204));
+    World& world = scene.setup.GetWorld();
+    editor::TransactionHistory& history = scene.setup.History();
+    OpsPaintTable paintLayers;
+    {
+        editor::TransactionScope scope(history, "Edit Patch Data");
+        SystemAllocator allocator;
+        FieldValue value(allocator);
+        value.kind = ValueKind::Enum;
+        value.type = GeneratedType<TerrainPatchSourceKind>::Id();
+        value.signedInteger = static_cast<int64>(TerrainPatchSourceKind::Internal);
+        CHECK(terrain_group::GroupEditField(world, ObjectTypeIdOf<TerrainTexturePatch>(),
+                                            scene.patch, "heightSource", value));
+        const auto stored =
+            TerrainTexturePatchOps::ReinitializeWeights(world, scene.patch, paintLayers);
+        CHECK(stored && stored.Value() == TerrainTexturePatchRefusal::None);
+    }
+
+    scene.setup.services.Tick();
+    const int32 height = scene.Height();
+
+    struct Held {
+        bool operator==(const Held&) const noexcept = default;
+
+        Guid heightData;
+        Guid firstWeight;
+        usize weightCount = 0;
+        usize foundCount = 0;
+        Guid layer;
+        Vec2d coverage;
+    };
+
+    const auto read = [&](ObjectHandle patch, Guid& key) noexcept {
+        Held held;
+        CHECK(world.With<TerrainTexturePatch>(patch, [&](TerrainTexturePatch& value) noexcept {
+            held.heightData = value.HeightData();
+            held.foundCount = value.FindData(value.HeightData()) ? 1 : 0;
+            held.weightCount = value.WeightPatches().Size();
+            for (const TerrainWeightPatch& weight : value.WeightPatches()) {
+                held.firstWeight = held.firstWeight == Guid{} ? weight.data : held.firstWeight;
+                held.foundCount += value.FindData(weight.data) ? 1 : 0;
+            }
+
+            held.layer = value.EditLayer();
+            held.coverage = value.UnscaledCoverage();
+            auto made = value.PatchKey();
+            CHECK(made);
+            key = made ? made.Value() : Guid{};
+        }));
+        return held;
+    };
+    Guid key;
+    const Held before = read(scene.patch, key);
+    REQUIRE(before.weightCount == 2 && before.foundCount == 3);
+    ObjectHandle copies[1];
+    {
+        const ObjectHandle sources[] = {scene.patch};
+        editor::TransactionScope scope(history, "Duplicate Component");
+        REQUIRE(editor::DuplicateComponentsRecorded(history, world, sources, copies));
+    }
+
+    scene.setup.services.Tick();
+    CHECK(!scene.setup.HasMerge());
+    Guid copyKey;
+    CHECK(read(copies[0], copyKey) == before);
+    CHECK(copyKey != Guid{} && copyKey != key);
+    CHECK(scene.Height() == height);
+
+    REQUIRE(history.Undo());
+    scene.setup.services.Tick();
+    REQUIRE(history.Redo());
+    scene.setup.services.Tick();
+    // 되살린 컴포넌트를 키로 다시 찾는다.
+    ObjectHandle restored;
+    Array<ObjectHandle> parts(TerrainAllocator());
+    CHECK(world.With<Actor>(world.GetOwningActor(scene.patch), [&](Actor& actor) noexcept {
+        CHECK(parts.TryAppend(actor.Components()));
+    }));
+    for (const ObjectHandle part : parts) {
+        if (part != scene.patch &&
+            world.With<TerrainTexturePatch>(part, [](TerrainTexturePatch&) noexcept {})) {
+            restored = part;
+        }
+    }
+
+    REQUIRE(!restored.IsNull());
+    Guid restoredKey;
+    CHECK(read(restored, restoredKey) == before);
+    CHECK(restoredKey == copyKey);
+
+    // 사본의 weight 소스를 비워도 원래 패치는 그대로다.
+    {
+        editor::TransactionScope scope(history, "Clear Copy");
+        CHECK(world.With<TerrainTexturePatch>(restored, [](TerrainTexturePatch& patch) noexcept {
+            return patch.SetWeightPatches(Array<TerrainWeightPatch>(TerrainAllocator()));
+        }));
+    }
+
+    scene.setup.services.Tick();
+    CHECK(read(scene.patch, key) == before);
 }
 
 // 저장한 레벨을 다시 열면 내부 데이터가 그대로고 다시 병합할 것이 없다.

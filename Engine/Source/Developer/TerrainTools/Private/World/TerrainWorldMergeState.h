@@ -27,12 +27,14 @@ namespace rocks {
 
 class TerrainBrushStageSet;
 class TerrainCollisionSource;
+class TerrainHeightChanges;
 class TerrainInfo;
 class TerrainPaintLayerSource;
 class TerrainPatchSet;
 class TerrainWorldEdit;
 class TerrainWorldSubsystem;
 class World;
+struct TerrainMergedWeights;
 
 // World 병합 처리 한 번에서 component 하나의 진행이다(Docs/Design/Terrain 2.7절 TN2d1 세부).
 // heightsFailed·weightsFailed는 병합 뒤 단계(법선·bounds·배치·알림)가 실패해 그 종류의 예약을
@@ -99,6 +101,8 @@ struct TerrainWorldMergeState {
     Array<Guid>* groupTerrains = nullptr;
     // 패치가 빠진 레벨을 모으는 곳이다(TerrainWorldMergeOptions::missingPatchLevels).
     Array<AssetId>* missingPatchLevels = nullptr;
+    // 바뀐 바닥을 모으는 곳이다(TerrainWorldMergeOptions::heightChanges).
+    TerrainHeightChanges* heightChanges = nullptr;
 };
 
 // 칸 키의 묶음 번호다(칸이 비었으면 entries.Size()).
@@ -114,6 +118,14 @@ Result<void> TerrainWorldMergeFieldItems(World& world, Span<const StringView> na
 // 이름·칸 키·오류).
 void TerrainWorldMergeLogFailure(const TerrainWorldMergeState& state, usize index, StringView stage,
                                  ErrorCode error) noexcept;
+
+// index번 component의 병합 높이나 구멍이 바뀐 곳을 state.heightChanges에 적는다(6.7절). 병합 결과를
+// 바꾸기 직전에 부른다. 적지 못하면 Error 로그다: 병합은 그대로 이어 간다.
+void TerrainWorldMergeNoteHeights(TerrainWorldMergeState& state, usize index,
+                                  Span<const uint16> before, Span<const uint16> after) noexcept;
+void TerrainWorldMergeNoteHoles(TerrainWorldMergeState& state, usize index,
+                                Span<const TerrainMergedWeights> before,
+                                Span<const TerrainMergedWeights> after) noexcept;
 
 // 단계 함수다(차례로 부른다). 실패는 entry 마커·Fail·Error 로그로 남기고 돌려주지 않는다.
 void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept;
