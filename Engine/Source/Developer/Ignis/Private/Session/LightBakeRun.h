@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Preview/BakePreviewFeed.h"
 #include "BakeOutputWriter.h"
 #include "BakeSessionFolder.h"
 #include "BakeSessionProgress.h"
@@ -39,6 +40,8 @@ struct LightBakeSession::Run {
 
     LightBakeState state = LightBakeState::Extracting;
     CancelSource cancelSource;
+    // 아래의 thread가 끝날 때까지 산다.
+    bake_preview::BakePreviewFeed preview;
 
 private:
     Result<void> CopyRequest(const LightBakeRequest& request) noexcept;
@@ -52,8 +55,9 @@ private:
     Result<bool> Extract(World& world, const LightBakeRequest& request) noexcept;
     // 구운 조명을 쓰지 않는 레벨에서 전에 구운 자료를 비운다.
     Result<void> StartDisabled() noexcept;
-    Result<void> StartBaking(const LightBakeRequest& request) noexcept;
+    Result<void> StartBaking(World& world, const LightBakeRequest& request) noexcept;
 
+    Result<void> UpdateState(World* world) noexcept;
     Result<void> UpdateBaking() noexcept;
     Result<void> UpdateAssembling() noexcept;
     Result<void> SaveNextAtlas() noexcept;

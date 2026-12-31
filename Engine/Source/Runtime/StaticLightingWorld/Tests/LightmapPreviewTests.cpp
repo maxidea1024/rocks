@@ -214,6 +214,80 @@ TEST(StaticLightingWorld_PreviewDoesNotStarveBlocks) {
     }
 }
 
+// 막대는 올리는 값에만 덧그린다. 감추거나 줄이면 그 자리에 원래 값이 다시 나온다.
+TEST(StaticLightingWorld_PreviewDrawsBars) {
+    constexpr uint16 BarBits = 0x7000;
+    constexpr uint32 Width = 130;
+    constexpr uint32 Height = 8;
+    PreviewCase preview;
+    REQUIRE(preview.AddAtlas(Width, Height));
+    for (uint32 half = 0; half < 2; ++half) {
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            preview.desc.barTexel[half][channel] =
+                Float16::FromBits(static_cast<uint16>(BarBits + 4 * half + channel));
+        }
+    }
+
+    REQUIRE(preview.Make() == ErrorCode::None);
+    LightmapPreview& made = *preview.preview;
+    REQUIRE(WriteWholePreview(made));
+    LightmapPreviewRegion region;
+    while (made.TakeChanged(region)) {
+    }
+
+    // 바뀐 자리가 changed칸이고, 그 가운데 x가 [60, end)인 아래 두 줄만 막대다.
+    const auto check = [&](uint32 changed, uint32 end) noexcept {
+        uint32 seen = 0;
+        while (made.TakeChanged(region)) {
+            uint8 bytes[Width * Height * LightmapPreview::CoefficientTexelBytes];
+            const usize size = region.TexelCount() * LightmapPreview::CoefficientTexelBytes;
+            for (uint32 half = 0; half < 2; ++half) {
+                made.CopyCoefficients(region, half, Span<uint8>(bytes, size));
+                for (usize index = 0; index < size / sizeof(uint16); ++index) {
+                    uint16 bits = 0;
+                    platform::MemoryCopy(&bits, bytes + index * sizeof(bits), sizeof(bits));
+                    const auto texel = static_cast<uint32>(index / 4);
+                    const auto channel = static_cast<uint32>(index % 4);
+                    const uint32 x = region.x + texel % region.width;
+                    const uint32 y = region.y + texel / region.width;
+                    const bool isBar = y >= 6 && x >= 60 && x < end;
+                    CHECK(bits == (isBar ? BarBits + 4 * half + channel
+                                         : PreviewTexelBits(0, x, y, half, channel)));
+                }
+            }
+
+            seen += static_cast<uint32>(region.TexelCount());
+        }
+
+        CHECK(seen == changed);
+    };
+    const LightmapPreviewRegion place{0, 60, 6, 70, 2};
+    // 감춘 동안에는 자리만 적는다. 블록 둘에 걸친다.
+    REQUIRE(made.SetBar(place, 7));
+    CHECK(made.ChangedBlocks() == 0u);
+    made.ShowBars(true);
+    check(14, 67);
+    made.ShowBars(true);
+    CHECK(made.ChangedBlocks() == 0u);
+    // 같은 폭이면 다시 올리지 않는다.
+    REQUIRE((made.SetBar(place, 7) && made.ChangedBlocks() == 0u));
+    REQUIRE(made.SetBar(place, 70));
+    check(140, Width);
+    // 막대가 있는 자리의 그림이 바뀌어도 막대가 남는다.
+    REQUIRE(WritePreview(made, LightmapPreviewRegion{0, 58, 5, 6, 3}));
+    check(18, Width);
+    made.ShowBars(false);
+    check(140, 0);
+    made.ShowBars(true);
+    check(140, Width);
+    REQUIRE(made.SetBar(place, 0));
+    check(140, 0);
+    CHECK(made.SetBar(place, 71).Error() == ErrorCode::InvalidArgument);
+    CHECK(made.SetBar(LightmapPreviewRegion{0, 61, 6, 70, 2}, 1).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(made.ChangedBlocks() == 0u);
+}
+
 } // namespace lightmap_preview_tests
 
 #endif

@@ -42,7 +42,7 @@ public:
     // 바뀐 자리를 적는 블록의 한 변(texel)이다.
     static constexpr uint32 BlockSize = 64;
     // 계수 하나의 채널 수다(RGBA16F).
-    static constexpr usize CoefficientChannels = 4;
+    static constexpr usize CoefficientChannels = LightmapPreviewDesc::ChannelCount;
     static constexpr usize CoefficientTexelBytes = CoefficientChannels * sizeof(Float16);
 
     // desc의 그림을 0으로 채워 만든다. 오류: 크기가 0인 atlas, 순서가 틀리거나 겹치는 항목이나
@@ -61,7 +61,7 @@ public:
     // desc의 CPU 그림이 차지하는 byte다.
     static uint64 ImageBytes(const LightmapPreviewDesc& desc) noexcept;
 
-    // 이 등록부에서 겹치지 않는 번호다(1부터).
+    // 이 프로세스에서 겹치지 않는 번호다(1부터). 다른 World의 것과도 겹치지 않는다.
     uint64 Serial() const noexcept {
         return serial_;
     }
@@ -84,9 +84,24 @@ public:
     // 더 나은 볼륨으로 바꾼다. 준비될 때까지 앞의 것을 쓰고, 쓸 수 없으면 앞의 것이 남는다.
     void SetVolume(SharedPtr<const LightmapPreviewVolume> volume) noexcept;
 
+    // 진행 막대 하나의 자리와 채운 폭(texel)을 정한다. region의 왼쪽 filled칸이 막대로 보이고
+    // 나머지는 그림이 보인다. 0이면 막대가 없다. CPU 그림은 바꾸지 않고 올리는 값에만 덧그린다.
+    // 오류: atlas 밖의 자리나 region보다 넓은 filled InvalidArgument.
+    //
+    // 예: tile 아래 두 줄에 절반까지: SetBar({atlas, x, y + 62, 64, 2}, 32)
+    Result<void> SetBar(const LightmapPreviewRegion& region, uint32 filled) noexcept;
+
+    // 막대를 보이거나 감춘다(처음에는 감춘다). 감추면 그 자리의 그림을 다시 올린다.
+    void ShowBars(bool isShown) noexcept;
+
     // 화면에서만 감춘다. 받은 그림은 계속 올리므로 다시 보이면 바로 켜진다.
     void SetHidden(bool hidden) noexcept {
         isHidden_ = hidden;
+    }
+
+    // 굽기가 취소되었는지다(desc.cancel).
+    bool IsCancelled() const noexcept {
+        return desc_.cancel.IsCancellationRequested();
     }
 
     // --- 렌더 장면 ---
@@ -175,11 +190,18 @@ private:
     Result<void> AllocateImages() noexcept;
     bool IsInside(const LightmapPreviewRegion& region) const noexcept;
     void MarkChanged(const LightmapPreviewRegion& region) noexcept;
+    // block을 changed만큼 더 바뀐 것으로 적는다.
+    void MarkBlock(usize block, const Block& changed) noexcept;
+    usize BlockAt(uint32 atlas, uint32 x, uint32 y) const noexcept;
+    // region의 막대를 out에 덧그린다.
+    void DrawBars(const LightmapPreviewRegion& region, uint32 half, uint8* out) const noexcept;
     LightmapPreviewRegion RegionOf(usize block) const noexcept;
 
     LightmapPreviewDesc desc_;
     Array<Image> images_;
     Array<Block> blocks_;
+    // 블록의 줄마다 막대인 칸의 bit다(블록마다 BlockSize개).
+    Array<uint64> bars_;
     SharedPtr<const LightmapPreviewVolume> volume_;
     LightmapPreviewDisplay display_;
     uint64 serial_ = 0;
@@ -189,6 +211,7 @@ private:
     usize cursor_ = 0;
     bool isInitialComplete_ = false;
     bool isHidden_ = false;
+    bool areBarsShown_ = false;
 };
 
 } // namespace rocks

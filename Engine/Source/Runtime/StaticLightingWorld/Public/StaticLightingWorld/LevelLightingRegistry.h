@@ -269,6 +269,7 @@ public:
     // 굽는 중의 미리보기를 새로 시작한다(Docs/Design/Ignis 14.20.6절). 이 World의 렌더 장면이
     // 준비되는 대로 켠다. 앞의 미리보기가 있으면 놓는다. FindValid…의 답은 바뀌지 않는다. 오류:
     // LightmapPreview::Create의 오류, 등록부가 닫혔으면 ShuttingDown(앞의 것이 그대로다).
+    // desc.cancel이 취소되면 다음 UpdateValidity가 놓는다.
     //
     // 사용 예(굽기 세션):
     //   auto begun = registry->BeginPreview(Move(desc));
@@ -598,7 +599,6 @@ private:
     bool levelsChanged_ = false;
     UniquePtr<LightmapPreview> preview_;
     Array<PreviewPublish> previewPublishes_;
-    uint64 nextPreviewSerial_ = 1;
     bool isPreviewFinishing_ = false;
 #endif
     bool listening_ = false;

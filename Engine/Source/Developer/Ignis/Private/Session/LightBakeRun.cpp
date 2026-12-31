@@ -121,6 +121,7 @@ Result<void> CopyLevelResults(Span<const BakePublishLevelResult> from,
         copy.level = source.level;
         copy.data = source.data;
         copy.isPublished = source.isPublished;
+        copy.publishId = source.publishId;
         copy.isLevelModified = source.isLevelModified;
         copy.error = source.error;
         if (auto path = copy.failedPath.TryAssign(source.failedPath.View()); !path) {
@@ -149,6 +150,7 @@ LightBakeSession::Run::Run(LightBakeOutcome& report) noexcept
 LightBakeSession::Run::~Run() {
     cancelSource.Cancel();
     thread.Stop();
+    folder.DeletePreview();
     publisher.Discard();
     (void)progress.Finish(ProgressOutcome::Cancelled);
 }
@@ -232,7 +234,8 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
     }
 
     cancel = progress.BeginBake(cancelSource.Token());
-    return extracted.status == BakeExtractStatus::Disabled ? StartDisabled() : StartBaking(request);
+    return extracted.status == BakeExtractStatus::Disabled ? StartDisabled()
+                                                           : StartBaking(world, request);
 }
 
 Result<void> LightBakeSession::Run::CopyRequest(const LightBakeRequest& request) noexcept {
@@ -445,7 +448,8 @@ Result<void> LightBakeSession::Run::StartDisabled() noexcept {
     return opened ? Result<void>::Success() : Result<void>::Failure(opened.Error());
 }
 
-Result<void> LightBakeSession::Run::StartBaking(const LightBakeRequest& request) noexcept {
+Result<void> LightBakeSession::Run::StartBaking(World& world,
+                                                const LightBakeRequest& request) noexcept {
     Array<uint8> scene(detail::IgnisAllocator());
     if (auto packed = WriteBakeScene(extracted.scene, scene); !packed) {
         return packed;
@@ -458,6 +462,11 @@ Result<void> LightBakeSession::Run::StartBaking(const LightBakeRequest& request)
 
     if (auto opened = folder.Open(revision.Value(), scene.View()); !opened) {
         return opened;
+    }
+
+    if (request.preview) {
+        preview.SetBars(request.showsPreviewBars);
+        preview.Begin(world, extracted, revision.Value(), folder.OutDirectory(), cancel);
     }
 
     bake_session::BakeSessionThreadDesc desc;
@@ -473,7 +482,9 @@ Result<void> LightBakeSession::Run::StartBaking(const LightBakeRequest& request)
     desc.worker.stallLimitMilliseconds = request.stallLimitMilliseconds;
     desc.worker.workerPath = workerPath.View();
     desc.worker.extraArguments = workerArgumentViews.View();
+    preview.Connect(desc.worker);
     if (auto started = thread.Start(desc); !started) {
+        preview.End(&world);
         return started;
     }
 
@@ -484,6 +495,18 @@ Result<void> LightBakeSession::Run::StartBaking(const LightBakeRequest& request)
 }
 
 Result<void> LightBakeSession::Run::Update(World* world) noexcept {
+    // 취소했으면 worker가 끝나기를 기다리지 않고 앞의 조명으로 돌아간다.
+    preview.Update(world);
+    auto updated = UpdateState(world);
+    if (!updated || state == LightBakeState::Finished) {
+        // 게시를 마친 것은 이미 넘겼다.
+        preview.End(world);
+    }
+
+    return updated;
+}
+
+Result<void> LightBakeSession::Run::UpdateState(World* world) noexcept {
     switch (state) {
     case LightBakeState::Baking:
         return UpdateBaking();
@@ -676,6 +699,7 @@ Result<void> LightBakeSession::Run::UpdatePublishing(World* world) noexcept {
         return Result<void>::Success();
     }
 
+    preview.Finish(world, publisher.Levels());
     for (const BakePublishLevelResult& level : publisher.Levels()) {
         if (level.error != ErrorCode::None) {
             return Finish(LightBakeResult::PublishFailed);
@@ -740,6 +764,8 @@ Result<void> LightBakeSession::Run::Finish(LightBakeResult result, ErrorCode err
 
     if (result == LightBakeResult::Succeeded && !isKeepingIntermediate) {
         folder.Delete();
+    } else {
+        folder.DeletePreview();
     }
 
     const ProgressOutcome ended = ProgressOutcomeOf(result);

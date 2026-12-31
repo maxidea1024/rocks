@@ -75,6 +75,26 @@ bool LightBakeSession::IsCancelRequested() const noexcept {
     return run_.Get() != nullptr && run_->IsCancelRequested();
 }
 
+void LightBakeSession::SetPreviewHidden(bool isHidden) noexcept {
+    if (run_.Get() != nullptr) {
+        run_->preview.SetHidden(isHidden);
+    }
+}
+
+void LightBakeSession::SetPreviewBars(bool areShown) noexcept {
+    if (run_.Get() != nullptr) {
+        run_->preview.SetBars(areShown);
+    }
+}
+
+Result<void> LightBakeSession::SetPreviewPriority(Span<const LightBakeKey> objects) noexcept {
+    return run_.Get() != nullptr ? run_->preview.SetPriority(objects) : Result<void>::Success();
+}
+
+LightBakePreviewStatus LightBakeSession::PreviewStatus() const noexcept {
+    return run_.Get() != nullptr ? run_->preview.Status() : LightBakePreviewStatus{};
+}
+
 LightBakeState LightBakeSession::State() const noexcept {
     if (run_.Get() != nullptr) {
         return run_->state;

@@ -3,6 +3,7 @@
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Lightmap/BakePostProcessVersion.h>
 #include <IgnisCore/Lightmap/LightmapEncode.h>
+#include <IgnisCore/Lightmap/LightmapLayersOf.h>
 #include <IgnisCore/Lightmap/ResolveLightmapTexel.h>
 #include <IgnisCore/Preview/BakePreviewFile.h>
 #include <IgnisCore/Preview/EncodeBakePreviewTile.h>
@@ -11,7 +12,6 @@
 
 #include "BakeRunner.h"
 #include "BuildBakedVolume.h"
-#include "LightmapLayersOf.h"
 #include "ReadStoredBakeUnit.h"
 #include "SerialWorkSplitter.h"
 

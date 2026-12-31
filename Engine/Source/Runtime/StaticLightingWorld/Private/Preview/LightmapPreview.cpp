@@ -7,13 +7,16 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 
 namespace rocks {
 
 namespace lightmap_preview_cpp {
 
 // 계수 그림은 색과 방향의 두 절반이다.
-inline constexpr usize Halves = 2;
+inline constexpr usize Halves = LightmapPreviewDesc::CoefficientCount;
+// 막대의 bit 하나가 texel 하나다.
+static_assert(LightmapPreview::BlockSize == 64);
 
 // (key, lod)의 차례다.
 struct EntryKey {
@@ -33,7 +36,7 @@ uint32 BlocksAcross(uint32 texels) noexcept {
 
 LightmapPreview::LightmapPreview(LightmapPreviewDesc&& desc, Allocator& allocator,
                                  uint64 serial) noexcept
-    : desc_(Move(desc)), images_(allocator), blocks_(allocator), serial_(serial) {
+    : desc_(Move(desc)), images_(allocator), blocks_(allocator), bars_(allocator), serial_(serial) {
 }
 
 uint64 LightmapPreview::ImageBytes(const LightmapPreviewDesc& desc) noexcept {
@@ -126,7 +129,11 @@ Result<void> LightmapPreview::AllocateImages() noexcept {
         blockCount += static_cast<usize>(image.blockColumns) * image.blockRows;
     }
 
-    return blocks_.TryResize(blockCount);
+    if (auto sized = blocks_.TryResize(blockCount); !sized) {
+        return sized;
+    }
+
+    return bars_.TryResize(blockCount * BlockSize);
 }
 
 bool LightmapPreview::IsInside(const LightmapPreviewRegion& region) const noexcept {
@@ -205,18 +212,90 @@ void LightmapPreview::MarkChanged(const LightmapPreviewRegion& region) noexcept 
             const auto top = static_cast<uint8>(math::Max(region.y, originY) - originY);
             const auto blockRight = static_cast<uint8>(math::Min(right - originX, BlockSize));
             const auto blockBottom = static_cast<uint8>(math::Min(bottom - originY, BlockSize));
-            Block& block =
-                blocks_[image.firstBlock + static_cast<usize>(row) * image.blockColumns + column];
-            if (block.right == 0) {
-                ++changedBlocks_;
-                block = Block{left, top, blockRight, blockBottom};
-                continue;
-            }
+            MarkBlock(image.firstBlock + static_cast<usize>(row) * image.blockColumns + column,
+                      Block{left, top, blockRight, blockBottom});
+        }
+    }
+}
 
-            block.left = math::Min(block.left, left);
-            block.top = math::Min(block.top, top);
-            block.right = math::Max(block.right, blockRight);
-            block.bottom = math::Max(block.bottom, blockBottom);
+void LightmapPreview::MarkBlock(usize block, const Block& changed) noexcept {
+    Block& marked = blocks_[block];
+    if (marked.right == 0) {
+        ++changedBlocks_;
+        marked = changed;
+        return;
+    }
+
+    marked.left = math::Min(marked.left, changed.left);
+    marked.top = math::Min(marked.top, changed.top);
+    marked.right = math::Max(marked.right, changed.right);
+    marked.bottom = math::Max(marked.bottom, changed.bottom);
+}
+
+usize LightmapPreview::BlockAt(uint32 atlas, uint32 x, uint32 y) const noexcept {
+    const Image& image = images_[atlas];
+    return image.firstBlock + static_cast<usize>(y / BlockSize) * image.blockColumns +
+           x / BlockSize;
+}
+
+Result<void> LightmapPreview::SetBar(const LightmapPreviewRegion& region, uint32 filled) noexcept {
+    if (!IsInside(region) || filled > region.width) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    bool isChanged = false;
+    for (uint32 y = region.y; y < region.y + region.height; ++y) {
+        for (uint32 column = 0; column < region.width; ++column) {
+            const uint32 x = region.x + column;
+            uint64& row = bars_[BlockAt(region.atlas, x, y) * BlockSize + y % BlockSize];
+            const uint64 bit = uint64{1} << (x % BlockSize);
+            const uint64 next = column < filled ? row | bit : row & ~bit;
+            isChanged = isChanged || next != row;
+            row = next;
+        }
+    }
+
+    if (isChanged && areBarsShown_) {
+        MarkChanged(region);
+    }
+
+    return Result<void>::Success();
+}
+
+void LightmapPreview::ShowBars(bool isShown) noexcept {
+    if (areBarsShown_ == isShown) {
+        return;
+    }
+
+    areBarsShown_ = isShown;
+    for (usize block = 0; block < blocks_.Size(); ++block) {
+        for (uint32 row = 0; row < BlockSize; ++row) {
+            const uint64 bits = bars_[block * BlockSize + row];
+            if (bits != 0) {
+                MarkBlock(
+                    block,
+                    Block{static_cast<uint8>(platform::PlatformMath::CountTrailingZeros64(bits)),
+                          static_cast<uint8>(row),
+                          static_cast<uint8>(BlockSize -
+                                             platform::PlatformMath::CountLeadingZeros64(bits)),
+                          static_cast<uint8>(row + 1)});
+            }
+        }
+    }
+}
+
+void LightmapPreview::DrawBars(const LightmapPreviewRegion& region, uint32 half,
+                               uint8* out) const noexcept {
+    const uint64* rows = bars_.Data() + BlockAt(region.atlas, region.x, region.y) * BlockSize;
+    const uint32 left = region.x % BlockSize;
+    for (uint32 row = 0; row < region.height; ++row) {
+        const uint64 bits = rows[region.y % BlockSize + row];
+        for (uint32 column = 0; bits != 0 && column < region.width; ++column) {
+            if ((bits >> (left + column) & 1) != 0) {
+                const usize texel = static_cast<usize>(row) * region.width + column;
+                platform::MemoryCopy(out + texel * CoefficientTexelBytes, desc_.barTexel[half],
+                                     CoefficientTexelBytes);
+            }
         }
     }
 }
@@ -282,6 +361,10 @@ void LightmapPreview::CopyCoefficients(const LightmapPreviewRegion& region, uint
         const usize texel = line * size.width + region.x;
         platform::MemoryCopy(out.Data() + row * rowBytes, image + texel * CoefficientChannels,
                              rowBytes);
+    }
+
+    if (areBarsShown_) {
+        DrawBars(region, half, out.Data());
     }
 }
 

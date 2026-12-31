@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/CancelToken.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Float16.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Object/ObjectHandle.h>
@@ -12,6 +14,10 @@ namespace rocks {
 
 // 굽는 중의 미리보기 하나의 모양이다(LevelLightingRegistry::BeginPreview). 굽는 동안 바뀌지 않는다.
 struct LightmapPreviewDesc {
+    // 계수의 수(색, 방향)와 계수 하나의 채널 수다(RGBA16F).
+    static constexpr usize CoefficientCount = 2;
+    static constexpr usize ChannelCount = 4;
+
     struct AtlasSize {
         uint32 width = 0;
         uint32 height = 0;
@@ -33,12 +39,17 @@ struct LightmapPreviewDesc {
     Array<LightBakeKey> staticLights;
     // 계수 둘을 되돌리는 값이다(LightmapInstanceEntry::scaleVectors의 HQ 둘과 같다). 미리보기는
     // 양자화하지 않아 모든 항목이 같은 값을 쓴다.
-    Vec4 scaleVectors[2];
-    Vec4 addVectors[2];
+    Vec4 scaleVectors[CoefficientCount];
+    Vec4 addVectors[CoefficientCount];
+    // 진행 막대로 덧그릴 texel의 계수 둘이다(LightmapPreview::SetBar).
+    Float16 barTexel[CoefficientCount][ChannelCount];
     // 하늘 가림을 함께 굽는 장면인지다.
     bool hasSkyOcclusion = false;
     // CPU 그림의 상한(byte)이다. 0이면 상한이 없다. 텍스처도 같은 크기다.
     uint64 maximumBytes = 0;
+    // 굽기의 취소다. 취소되면 등록부가 다음 UpdateValidity에서 미리보기를 놓는다. 그래서 World를
+    // 더 볼 수 없는 굽기도 화면을 되돌릴 수 있다. FinishPreview를 받은 뒤에는 보지 않는다.
+    CancelToken cancel;
 };
 
 } // namespace rocks

@@ -8,6 +8,7 @@
 #include <IgnisCore/Lightmap/BakePostProcessVersion.h>
 #include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Lightmap/LightmapEncode.h>
+#include <IgnisCore/Lightmap/LightmapLayersOf.h>
 #include <IgnisCore/Lightmap/LightmapQuantizer.h>
 #include <IgnisCore/Lightmap/LightmapTexelMarkFile.h>
 #include <IgnisCore/Lightmap/ListRelevantStaticLights.h>
@@ -15,7 +16,6 @@
 #include <IgnisCore/Lightmap/ResolveLightmapTexel.h>
 #include <ContentHashing/ContentHasher.h>
 
-#include "LightmapLayersOf.h"
 #include "ReadStoredBakeUnit.h"
 #include "SerialWorkSplitter.h"
 

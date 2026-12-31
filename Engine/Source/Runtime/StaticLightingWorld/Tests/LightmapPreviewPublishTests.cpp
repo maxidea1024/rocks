@@ -221,6 +221,45 @@ TEST(StaticLightingWorld_PublishedLightingMayNeverArrive) {
     CHECK(rig.State() == PublishedLightingState::Missing);
 }
 
+// 굽기가 취소되면 World를 더 보지 않는 굽기의 미리보기도 다음 갱신에서 놓는다. 게시를 기다리는
+// 것은 놓지 않는다. 번호는 World가 달라도 겹치지 않는다.
+TEST(StaticLightingWorld_CancelledBakeDropsPreview) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    PublishRig rig(env);
+    REQUIRE(rig.Begin());
+    LevelLightingRegistry& registry = *rig.scene.registry;
+    uint64 lastSerial = registry.Preview()->Serial();
+    for (const bool isFinishing : {false, true}) {
+        auto source = CancelSource::Create(env.allocator);
+        REQUIRE(source);
+        LightmapPreviewDesc desc(env.allocator);
+        desc.cancel = source.Value().Token();
+        auto begun = registry.BeginPreview(Move(desc));
+        REQUIRE((begun && begun.Value()->Serial() > lastSerial));
+        lastSerial = begun.Value()->Serial();
+        LightmapPreviewDisplay display;
+        display.isShown = true;
+        begun.Value()->NoteDisplay(display);
+        REQUIRE((registry.UpdateValidity() && registry.Preview() != nullptr));
+        if (isFinishing) {
+            rig.Finish(rig.level, 1);
+        }
+
+        source.Value().Cancel();
+        CHECK(registry.Preview() != nullptr);
+        REQUIRE(registry.UpdateValidity());
+        CHECK((registry.Preview() != nullptr) == isFinishing);
+    }
+
+    auto other = rig.scene.NewWorld(2);
+    REQUIRE(other.Get() != nullptr);
+    LightmapPreviewDesc desc(env.allocator);
+    auto begun = other->GetSubsystem<LevelLightingRegistry>()->BeginPreview(Move(desc));
+    CHECK((begun && begun.Value()->Serial() > lastSerial));
+    CHECK(other->Shutdown());
+}
+
 // 끝내기 전에 앞 판을 읽다 실패한 것은 게시한 판의 소식이 아니다.
 TEST(StaticLightingWorld_PublishedLightingOutlivesOldFailure) {
     AssetEnv env;

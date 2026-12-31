@@ -2,6 +2,7 @@
 
 #include "../IgnisAllocator.h"
 #include "FindPublishLevel.h"
+#include "WriteVolumeBrick.h"
 
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
@@ -15,26 +16,6 @@ namespace rocks::bake_publish {
 namespace SplitBakedVolume_cpp {
 
 namespace {
-
-constexpr usize ColorBytes = 4;
-
-constexpr usize CountOf(const IntVec3& size) noexcept {
-    return static_cast<usize>(size.x) * static_cast<usize>(size.y) * static_cast<usize>(size.z);
-}
-
-constexpr usize IndexOf(const IntVec3& at, const IntVec3& size) noexcept {
-    return static_cast<usize>(at.x) +
-           static_cast<usize>(size.x) *
-               (static_cast<usize>(at.y) + static_cast<usize>(size.y) * static_cast<usize>(at.z));
-}
-
-void PutColor(Array<uint8>& layer, usize texel, const Color& color) noexcept {
-    uint8* const bytes = layer.Data() + texel * ColorBytes;
-    bytes[0] = color.r;
-    bytes[1] = color.g;
-    bytes[2] = color.b;
-    bytes[3] = color.a;
-}
 
 class Splitter {
 public:
@@ -53,7 +34,8 @@ public:
             return made;
         }
 
-        if (!out_.mainIndirection.TryResize(CountOf(baked_.indexCells) * ColorBytes)) {
+        if (!out_.mainIndirection.TryResize(VolumeCellCount(baked_.indexCells) *
+                                            VolumeColorBytes)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -65,7 +47,8 @@ public:
         for (usize brick = 0; brick < baked_.bricks.Size(); ++brick) {
             const ignis::BakeVolumeBrick& info = baked_.bricks[brick];
             if (info.level == 0) {
-                WriteIndirection(info, VolumeBrickAtlasSlot(mainAtlas, mainBricks++));
+                WriteVolumeBrickCells(baked_, info, VolumeBrickAtlasSlot(mainAtlas, mainBricks++),
+                                      out_.mainIndirection.Data());
             }
 
             const uint32 number = partOfLevel_[info.level];
@@ -148,65 +131,29 @@ private:
     }
 
     bool Allocate(BakedVolumePart& part, uint32 brickCount) const noexcept {
-        const usize texels = CountOf(part.atlasBricks * ignis::BakedVolumeBrickSize);
-        bool isDone = (part.isMain || part.brickCells.TryReserve(brickCount)) &&
-                      part.ambientVector.TryResize(texels * ColorBytes) &&
-                      part.directionalLightShadowing.TryResize(texels) &&
-                      (!baked_.hasSkyLayer || part.skyBentNormal.TryResize(texels * ColorBytes));
+        const usize texels = VolumeCellCount(part.atlasBricks * ignis::BakedVolumeBrickSize);
+        bool isDone =
+            (part.isMain || part.brickCells.TryReserve(brickCount)) &&
+            part.ambientVector.TryResize(texels * VolumeColorBytes) &&
+            part.directionalLightShadowing.TryResize(texels) &&
+            (!baked_.hasSkyLayer || part.skyBentNormal.TryResize(texels * VolumeColorBytes));
         for (Array<uint8>& layer : part.shCoefficients) {
-            isDone = isDone && layer.TryResize(texels * ColorBytes);
+            isDone = isDone && layer.TryResize(texels * VolumeColorBytes);
         }
 
         return isDone;
     }
 
-    void WriteIndirection(const ignis::BakeVolumeBrick& brick, const IntVec3& slot) noexcept {
-        const int32 cells = ignis::BakeVolumeBrickCells(brick.step);
-        const Color value(static_cast<uint8>(slot.x), static_cast<uint8>(slot.y),
-                          static_cast<uint8>(slot.z), static_cast<uint8>(cells));
-        for (int32 z = 0; z < cells; ++z) {
-            for (int32 y = 0; y < cells; ++y) {
-                for (int32 x = 0; x < cells; ++x) {
-                    PutColor(out_.mainIndirection,
-                             IndexOf(brick.cell + IntVec3(x, y, z), baked_.indexCells), value);
-                }
-            }
-        }
-    }
-
     void WriteTexels(usize brick, BakedVolumePart& part, const IntVec3& slot) const noexcept {
-        constexpr int32 Size = ignis::BakedVolumeBrickSize;
-        const IntVec3 low = slot * Size;
-        const IntVec3 atlas = part.atlasBricks * Size;
-        const VolumeLightmapTexel* texel =
-            baked_.texels.Data() + brick * ignis::BakedVolumeBrickTexels;
-        for (int32 z = 0; z < Size; ++z) {
-            for (int32 y = 0; y < Size; ++y) {
-                const usize row = IndexOf(low + IntVec3(0, y, z), atlas);
-                for (usize x = 0; x < static_cast<usize>(Size); ++x, ++texel) {
-                    WriteTexel(*texel, part, row + x);
-                }
-            }
-        }
-    }
-
-    void WriteTexel(const VolumeLightmapTexel& texel, BakedVolumePart& part,
-                    usize at) const noexcept {
-        constexpr uint32 BitsPerByte = 8;
-        for (usize index = 0; index < ColorBytes; ++index) {
-            part.ambientVector[at * ColorBytes + index] =
-                static_cast<uint8>(texel.ambient.bits >> (index * BitsPerByte));
-        }
-
+        VolumeBrickBytes bytes;
+        bytes.ambientVector = part.ambientVector.Data();
         for (uint32 layer = 0; layer < VolumeLightmapShLayerCount; ++layer) {
-            PutColor(part.shCoefficients[layer], at, texel.shCoefficients[layer]);
+            bytes.shCoefficients[layer] = part.shCoefficients[layer].Data();
         }
 
-        if (baked_.hasSkyLayer) {
-            PutColor(part.skyBentNormal, at, texel.skyBentNormal);
-        }
-
-        part.directionalLightShadowing[at] = texel.directionalLightShadowing;
+        bytes.skyBentNormal = part.skyBentNormal.Data();
+        bytes.directionalLightShadowing = part.directionalLightShadowing.Data();
+        WriteVolumeBrickTexels(baked_, brick, part.atlasBricks, slot, bytes);
     }
 
     const BakeExtractResult& extracted_;

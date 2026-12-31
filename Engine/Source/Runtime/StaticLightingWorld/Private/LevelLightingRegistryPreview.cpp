@@ -1,5 +1,6 @@
 #include <Base/Compiler.h>
 #include <Core/Move.h>
+#include <Platform/Atomics.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
 
 // 등록부가 쥐는 굽는 중의 미리보기다(Docs/Design/Ignis 14.20.6절). 에디터 데이터 빌드에만 있다.
@@ -7,19 +8,28 @@ namespace rocks {
 
 #if ROCKS_WITH_EDITOR_DATA
 
+namespace level_lighting_registry_preview_cpp {
+
+// 여러 World의 게임 스레드가 함께 센다.
+platform::Atomic<uint64> nextSerial(1);
+
+} // namespace level_lighting_registry_preview_cpp
+
 Result<LightmapPreview*> LevelLightingRegistry::BeginPreview(LightmapPreviewDesc desc) noexcept {
     using Begun = Result<LightmapPreview*>;
     if (closed_ || world_ == nullptr) {
         return Begun::Failure(ErrorCode::ShuttingDown);
     }
 
-    auto created = LightmapPreview::Create(allocator_, Move(desc), nextPreviewSerial_);
+    auto created = LightmapPreview::Create(
+        allocator_, Move(desc),
+        level_lighting_registry_preview_cpp::nextSerial.FetchAdd<platform::MemoryOrder::Relaxed>(
+            1));
     if (!created) {
         return Begun::Failure(created.Error());
     }
 
     EndPreview();
-    ++nextPreviewSerial_;
     preview_ = Move(created.Value());
     return Begun::Success(preview_.Get());
 }

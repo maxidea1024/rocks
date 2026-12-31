@@ -423,6 +423,7 @@ Result<void> BakePublisher::State::Commit(uint32 level) noexcept {
 
     committed.isFinished = true;
     results[level].isPublished = true;
+    results[level].publishId = committed.publishId;
     uint32 failedCount = 0;
     const ErrorCode staleError = DeleteStaleTextures(level, failedCount);
     Result<void> done = Result<void>::Success();
