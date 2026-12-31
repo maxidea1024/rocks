@@ -1,6 +1,7 @@
 #include <Base/Compiler.h>
 
 #include <AssetRuntime/OutermostPackage.h>
+#include <MaterialSchema/VertexInputUsage.h>
 #include <Core/Algorithms.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -20,6 +21,7 @@
 #include <Plume/PlumeSpriteRendererProperties.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
+#include <Plume/PlumeSystemRenderers.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallNodeProperties.h>
@@ -301,6 +303,45 @@ Result<void> CallBuildDependencies(const AssetTypeHookContext& context,
 
     return Result<void>::Success();
 }
+
+// 시스템 태그다(Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.3절 PU6d1):
+// 쿠킹 범위(CollectPlumeSystemRenderers)에 켜진 Sprite 렌더러가 있으면 머티리얼 사용 대상 유도
+// 태그 VertexInputType=PlumeSprite를 한 번 낸다(PUD443).
+Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+    SystemAllocator scratch;
+    Array<PlumeSystemRendererEntry> renderers(scratch);
+    if (auto collected = CollectPlumeSystemRenderers(context.registry, context.access,
+                                                     context.object, renderers);
+        !collected) {
+        return collected;
+    }
+
+    bool sprite = false;
+    for (const PlumeSystemRendererEntry& entry : renderers) {
+        auto read = WithValue<PlumeRendererProperties>(
+            context, entry.handle, [&](const PlumeRendererProperties& properties) noexcept {
+                sprite = sprite || (properties.enabled && properties.AsSprite() != nullptr);
+                return Result<void>::Success();
+            });
+        if (!read) {
+            return read;
+        }
+
+        if (sprite) {
+            break;
+        }
+    }
+
+    if (!sprite) {
+        return Result<void>::Success();
+    }
+
+    return sink.Add(material::VertexInputTypeTagKey, material::PlumeSpriteVertexInputName);
+}
 #endif
 
 } // namespace
@@ -360,21 +401,23 @@ Result<void> RegisterPlumeAssetHooks(AssetTypeHookTable& table,
 #if ROCKS_WITH_EDITOR_DATA
     struct Entry {
         TypeId type;
+        AssetTagHook tags;
         AssetBuildDependencyHook hook;
     };
 
     const Entry entries[] = {
-        {GeneratedType<PlumeSystem>::Id(),
+        {GeneratedType<PlumeSystem>::Id(), &SystemTags,
          &CallBuildDependencies<&CollectSystem, &CollectSystemCutouts>},
-        {GeneratedType<PlumeEmitter>::Id(),
+        {GeneratedType<PlumeEmitter>::Id(), nullptr,
          &CallBuildDependencies<&CollectEmitter, &CollectOwnEmitterCutouts>},
-        {GeneratedType<PlumeScript>::Id(),
+        {GeneratedType<PlumeScript>::Id(), nullptr,
          &CallBuildDependencies<&CollectOwnScript, &CollectNoCutouts>},
     };
 
     const usize first = out.Size();
     for (const Entry& entry : entries) {
         AssetTypeHooks hooks;
+        hooks.tags = entry.tags;
         hooks.buildDependencies = entry.hook;
         auto registered = table.Register(entry.type, hooks);
         Result<void> pushed = registered ? out.TryPushBack(Move(registered.Value()))

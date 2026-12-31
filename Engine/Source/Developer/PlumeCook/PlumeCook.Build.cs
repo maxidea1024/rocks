@@ -26,8 +26,9 @@ public sealed class PlumeCook : EngineModuleRules
     // ReflectionText for the property assignments, Localization for the Text fields, ContentHashing for the derived text ids,
     // ObjectRuntime for Registry access, PlumeCompiler and PlumeVm for the system compile and its version set, AssetRuntime for the cook diagnostics and
     // the package of a referenced object, RenderBase for the UE random stream the eight vertex cutout search samples, PlumeTools for the mesh
-    // LOD values the cooked package stores (Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md PU7d1).
+    // LOD values the cooked package stores (Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md PU7d1), MaterialCook for
+    // the material vertex input check the renderer usage feedback uses (Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md PU6d1).
     protected override string[] PrivateDependencies =>
         ["NodeGraph", "NodeGraphTools", "ReflectionText", "Localization", "ContentHashing", "ObjectRuntime", "PlumeCompiler",
-            "PlumeVm", "AssetRuntime", "RenderBase", "PlumeTools"];
+            "PlumeVm", "AssetRuntime", "RenderBase", "PlumeTools", "MaterialCook"];
 }
