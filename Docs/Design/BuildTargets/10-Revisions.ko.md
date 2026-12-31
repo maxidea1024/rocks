@@ -60,4 +60,5 @@
 | 56 | 2026-12-31 | 3.8절: macOS `Modular` 링크는 `-Wl,-dead_strip_dylibs`로 쓰지 않는 엔진 모듈의 import를 뺀다. 규칙이 선언한 시스템 라이브러리·framework는 `-needed-l`·`-needed_framework`로 남긴다 |
 | 57 | 2026-12-31 | 3.8절: 정의가 .cpp에만 있는 공개 함수 템플릿은 명시적 인스턴스 대신 명시적 특수화로 export한다. macOS dyld가 `RTLD_LOCAL`로 연 라이브러리의 weak 심볼을 찾지 못한다 |
 | 58 | 2026-12-31 | 3.5절: binary 라이브러리 `build` 출처의 `redist` 파일과 `RedistributableRoot`(하위 폴더를 지키는 복사), `build.scripts`의 `.cpp`. 3.10절 4항: 쿠커 모듈 집합의 예외 `WebBrowserChromium`·`Cef`. 첫 사용처는 CEF([UI 툴킷](../UiToolkit/54-WebBrowser.ko.md) 54장). |
-| 61 | 2026-12-31 | 3.3절 시험 전용 모듈(BD62): 규칙의 `TestOnly` 선언이 이름 끝(`TestFixtures`)과 손으로 적은 경로를 대신한다. 제품 타깃이 닿거나 보통 모듈이 의존하면 오류다. 개정 59와 60은 다른 커밋의 것이다(3.13절, 3.14절) |
+| 60 | 2026-12-31 | 3.14절 설치 SDK의 엔진 런타임과 엔진 플러그인(BD54–BD61, 단계 BS14a–d). Game과 Server 변형이 엔진 런타임 모듈을 모두 싣는다. BD41 개정, 3.10절 1항에서 Engine 타깃이 기준이 아닌 까닭을 고침 |
+| 61 | 2026-12-31 | 3.3절 시험 전용 모듈(BD62): 규칙의 `TestOnly` 선언이 이름 끝(`TestFixtures`)과 손으로 적은 경로를 대신한다. 제품 타깃이 닿거나 보통 모듈이 의존하면 오류다. 개정 59는 다른 커밋의 것이다(3.13절) |
