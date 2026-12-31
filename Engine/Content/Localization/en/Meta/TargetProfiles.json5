@@ -236,6 +236,10 @@
       "source": "Optional Lod Bias",
       "context": "rocks::TextureLodGroup::optionalLodBias DisplayName"
     },
+    "86423537-6994-9f5a-47f2-e9ef6da34c76": {
+      "source": "Plume Cook Out Static Disabled Renderers",
+      "context": "rocks::TargetProfile::plumeCookOutStaticDisabledRenderers DisplayName"
+    },
     "86b62a52-13ca-e454-4089-1afcf86597f6": {
       "source": "Mesh Distance Fields",
       "context": "rocks::TargetProfile::meshDistanceFields DisplayName"
