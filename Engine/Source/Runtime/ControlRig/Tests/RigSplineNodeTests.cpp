@@ -393,6 +393,46 @@ TEST(RigMakeSpline_CarriedFramesDoNotFlip) {
     CHECK(largestExtraTurn(RigSplineFrames::Carried, true) < Pi / 100.0);
 }
 
+// 닫힌 곡선을 한 바퀴 돌아 남은 비틀림은 길이에 고르게 나뉜다. 기울고 굽은 고리에서도 같다.
+TEST(RigMakeSpline_CarriedSpreadsTheTwistOfTheSeam) {
+    constexpr int32 PerSegment = 20;
+    uint32 twisted = 0;
+    for (uint32 seed = 1; seed <= 40; ++seed) {
+        SpatialRandom random(seed);
+        const RigSplineType type = seed % 2 == 0 ? RigSplineType::Hermite : RigSplineType::BSpline;
+        const Points points(random, 3 + seed % 5);
+        MakeProbe probe({.type = type, .isClosed = true, .frames = RigSplineFrames::Carried});
+        const Span<const Transform3d> samples = probe.Make(points.View(), PerSegment);
+        double length = 0.0;
+        double twist = 0.0;
+        // 접선이 도는 만큼만 돌린 Y축과 실제 Y축 사이의 각이다.
+        const auto rollTo = [&samples](usize index) noexcept {
+            const Quatd& before = samples[index - 1].rotation;
+            const Quatd& after = samples[index].rotation;
+            const Vec3d axis = Cross(before.GetAxisX(), after.GetAxisX());
+            const Vec3d swept = Cross(axis, before.GetAxisY());
+            const double cosine = Dot(before.GetAxisX(), after.GetAxisX());
+            const Vec3d carried = before.GetAxisY() + swept + Cross(axis, swept) / (1.0 + cosine);
+            return math::Atan2(Dot(Cross(carried, after.GetAxisY()), after.GetAxisX()),
+                               Dot(carried, after.GetAxisY()));
+        };
+        for (usize index = 1; index < samples.Size(); ++index) {
+            length += Distance(samples[index - 1].translation, samples[index].translation);
+            twist += rollTo(index);
+        }
+
+        CHECK(math::Abs(twist) < Pi + 1.0e-6);
+        twisted += math::Abs(twist) > 0.1 ? 1 : 0;
+        for (usize index = 1; index < samples.Size(); ++index) {
+            const double step =
+                Distance(samples[index - 1].translation, samples[index].translation);
+            CHECK(math::Abs(rollTo(index) - twist * step / length) < 1.0e-7);
+        }
+    }
+
+    CHECK(twisted > 10);
+}
+
 // 첫 점의 앞뒤가 같은 자리면 그 점의 접선이 없다. 그래도 이음매에서 틀이 구르지 않는다.
 TEST(RigMakeSpline_CarriedClosesWithoutATangent) {
     const Vec3d places[] = {Vec3d(0.0, 0.0, 0.0), Vec3d(10.0, 0.0, 0.0), Vec3d(20.0, 10.0, 0.0),

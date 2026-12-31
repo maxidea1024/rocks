@@ -25,6 +25,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/NativeClass.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
@@ -155,6 +156,7 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     viewports_ = shell.viewports;
     materialParameters_ = shell.materialParameters;
     settingsServices_ = shell.settingsServices;
+    relatedAssets_ = shell.relatedAssets;
     return Result<void>::Success();
 }
 
@@ -166,6 +168,7 @@ void MeshEditorRegistration::Release() noexcept {
     viewports_ = nullptr;
     materialParameters_ = nullptr;
     settingsServices_ = {};
+    relatedAssets_ = nullptr;
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
@@ -329,7 +332,8 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
              .materialParameters = materialParameters_,
              .settingsServices = settingsServices_,
              .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_,
-             .collisionWorker = &collisionWorker_});
+             .collisionWorker = &collisionWorker_,
+             .relatedAssets = relatedAssets_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }
@@ -372,12 +376,13 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
 
     const SharedPtr<ui::DockManager>& docks = window.Value()->Docks();
     const MeshSocketTools* sockets = window.Value()->Sockets();
-    AssetEditorContent content{.element = SharedPtr<ui::Element>(docks),
-                               .commands = Move(commands),
-                               .elementCommands =
-                                   sockets != nullptr ? sockets->Commands() : nullptr,
-                               .docks = docks,
-                               .release = Move(release.Value())};
+    AssetEditorContent content{
+        .element = SharedPtr<ui::Element>(docks),
+        .commands = Move(commands),
+        .elementCommands = sockets != nullptr ? sockets->Commands() : nullptr,
+        .docks = docks,
+        .toolBarEnd = SharedPtr<ui::Element>(window.Value()->RelatedAssets()),
+        .release = Move(release.Value())};
     // 적용하지 않은 LOD 설정은 닫기 전에 묻는다(9.7절·19.1절 3).
     const WeakPtr<MeshEditorWindow> weak(window.Value());
     content.hasUnapplied = Delegate<bool()>::CreateLambda([weak]() noexcept {

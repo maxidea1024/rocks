@@ -1,3 +1,4 @@
+#include <Core/Containers/Span.h>
 #include <Core/Text/NameOrder.h>
 #include <TestSupport/Test.h>
 

@@ -226,7 +226,13 @@ private:
     TypeRegistry& ConfigTypes() const noexcept;
     Allocator& ConfigAllocator() const noexcept;
     Result<void> ApplyConfiguredSense(usize index, bool added) noexcept;
+    // 감각을 찾거나 등록을 풀 시스템이다(AI를 껐어도 준다).
     AiPerceptionSystem* System() const noexcept;
+    // listener를 걸거나 고칠 시스템이다. 아직 listener가 아니고 AI를 끈 맵이면 null이다
+    // (IsAiSystemEnabled).
+    AiPerceptionSystem* ListeningSystem() const noexcept;
+    // sensesConfig를 모두 등록하고 listener로 건다. 감각이 없으면 걸지 않는다.
+    Result<void> RegisterSenses(AiPerceptionSystem& system) noexcept;
     // config를 시스템에 등록한다(감각 instance·filter·만료 나이 — UE RegisterSenseConfig).
     Result<void> RegisterSenseConfig(AiPerceptionSystem& system,
                                      const InstancedStruct<AiSenseConfig>& config) noexcept;

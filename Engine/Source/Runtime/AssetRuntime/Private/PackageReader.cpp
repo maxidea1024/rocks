@@ -1357,6 +1357,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "FontFaceCountReduced";
     case AssetDiagnosticCode::FontFaceNotScalable:
         return "FontFaceNotScalable";
+    case AssetDiagnosticCode::FontCharactersMissing:
+        return "FontCharactersMissing";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1544,6 +1546,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::FontExtensionMismatch:
     case AssetDiagnosticCode::FontFaceCountReduced:
     case AssetDiagnosticCode::FontFaceNotScalable:
+    case AssetDiagnosticCode::FontCharactersMissing:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

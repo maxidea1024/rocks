@@ -178,6 +178,7 @@ private:
                    Help = "Radius drawn in the editor for areas that use the loading range of the "
                           "grid. It does not change which cells are loaded.")
     int32 defaultVisualizerLoadingRange_ = 10'000;
+    ROCKS_SETTER(AssignDefaultVisualizerLoadingRange, defaultVisualizerLoadingRange_)
 #endif
 };
 

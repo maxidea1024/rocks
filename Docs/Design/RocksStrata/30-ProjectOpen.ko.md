@@ -370,7 +370,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 - SDK Editor 변형은 Editor 타깃이 켠 엔진 플러그인만 싣는다(UE 설치 엔진은 모두 싣는다). 다른 엔진 플러그인을 쓰려면 Editor 타깃에서 켜고 SDK를 다시 내보낸다. 엔진 플러그인 전부를 싣는 변형은 후속이다.
 - 해결됨(2026-12-31): SDK의 Game과 Server 변형도 엔진 플러그인을 싣고 게임 빌드가 켠 것을 링크한다([빌드 타깃](../BuildTargets/03-Design/03.14-SdkEnginePlugins.ko.md) 3.14절).
 - SDK Game 변형(`Engine` 타깃)에 World가 없다(개정 15). 그래서 템플릿 게임 모듈은 Component 같은 World 타입을 둘 수 없고, 템플릿 게임 타입(`GameObject`)은 레벨에 놓이지 않아 Inspector에 보이지 않는다. Inspector에 보이는 게임 타입은 지금 Editor 타깃만 빌드하는 프로젝트에서만 된다(EdGame 완료 확인). `Engine` 타깃이 World를 싣게 하고(공개 헤더 검사 포함) 템플릿에 `GameHealthComponent`를 더하는 것이 후속이다(빌드 타깃 BS 후속 — ST7 완료 조건 "게임 모듈의 리플렉션 타입이 Inspector에 보인다"의 템플릿 쪽).
-- 실행 파일 manifest가 실은 엔진 플러그인 가운데 프로젝트가 켜지 않은 것도 적재된다(실행 파일 manifest가 먼저 정한다). 프로젝트가 끈 엔진 플러그인을 내리는 일은 후속이다(UE도 설치 에디터는 실행 파일 receipt 목록으로 켠다).
+- 실행 파일 manifest가 실은 엔진 플러그인 가운데 프로젝트가 켜지 않은 것은 시작하지 않는다([빌드 타깃](../BuildTargets/03-Design/03.13-PluginExtensionPoints.ko.md) 3.13절). 공유 라이브러리는 열린 채로 둔다.
 - SDK Strata는 SDK 안 `Engine/Saved`(엔진 마운트 `AssetTrash`, 엔진 전용 실행의 self-test 캡처)와 `Engine/Intermediate`(엔진 에셋 너겟 캐시·에셋 데이터베이스 잠금)에 쓴다. 프로젝트를 연 실행도 엔진 마운트 몫은 여기다(ST7d 완료 확인에서 확인 — 개정 11). UE 설치 엔진은 `Saved`를 사용자 폴더(`FPaths::EngineUserDir` — `%LOCALAPPDATA%/UnrealEngine/<버전>/Saved`)에 쓰고 `Intermediate`는 엔진 폴더(`FPaths::EngineIntermediateDir`) 그대로다. 설치 SDK 판정과 사용자 저장 폴더는 후속이다(엔진 휴지통이 엔진 콘텐츠와 같은 볼륨이어야 하는 규칙과 함께 정한다).
 - 그래서 빌드 도구의 SDK 파일 목록 검사(`InstalledSdk` — manifest `Files`와 실제 파일이 같아야 함)는 실행 중 생기는 두 폴더 `Engine/Saved`·`Engine/Intermediate`를 보지 않는다(개정 11 — 전에는 SDK Strata를 한 번 돌리면 그 SDK로 게임 빌드가 "SDK file inventory changed"로 거부됐다). 두 폴더 밖의 추가·삭제는 지금처럼 거부한다. export는 이 두 폴더를 싣지 않는다.
 - 셰이더 도구(DXC 등)는 지금처럼 사용자 third-party 저장소에서 찾는다. SDK를 다른 컴퓨터로 옮기는 배포 묶음은 SDK 배포 단계(ProjectFiles 10장)의 일이다.
@@ -414,3 +414,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 17 | 2026-12-12 | 사용자 결정: 프로젝트 선택을 독 탭 패널에서 UE식 별도 창 "Open Project"로 바꾼다(STD126, ST7c4). UE `NewProject`·`CreateProjectBrowserWindow` 확인 사실, 하나만 열기·앞으로 가져오기, 단추 줄, File 메뉴가 창을 엶, 패널 등록 삭제, self-test 캡처 `ProjectsWindow.ppm` |
 | 19 | 2026-12-20 | 43장 홈 창(ST7f1): STD119 인자 없는 사람 실행은 홈 창, STD126 시작 때 여는 문장을 지우고 owner가 홈 창일 수 있음 |
 | 18 | 2026-12-12 | ST7c4 구현 확인: `Attach(windows, primary)`·`Detach`, 플랫폼 창 `IsMinimizable`·`IsMaximizable`과 제목 막대 단추 끄기, self-test Escape 경로, 실제 실행 확인, 옛 배치 통째 거부(후속) |
+| 20 | 2026-12-31 | 30.7절: 프로젝트가 켜지 않은 엔진 플러그인을 시작하지 않는다(빌드 타깃 3.13절). |

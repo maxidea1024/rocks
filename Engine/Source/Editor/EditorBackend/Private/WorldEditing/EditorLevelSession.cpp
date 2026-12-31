@@ -48,7 +48,7 @@ EditorLevelSession::EditorLevelSession(Allocator& allocator,
                                        const EditorLevelSessionConfig& config) noexcept
     : EditorWorldSource(allocator), allocator_(allocator), config_(config), documents_(allocator),
       commands_(allocator, documents_), structure_(allocator, documents_),
-      subsystemTypes_(allocator), listeners_(allocator) {
+      subsystemTypes_(allocator), skippedTypes_(allocator), listeners_(allocator) {
 }
 
 EditorLevelSession::~EditorLevelSession() {
@@ -158,7 +158,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     }
 
     LogSkippedEditorSubsystems(allocator_, *world_);
-    auto opened = OpenLevel(allocator_, set, *world_, id, failure);
+    auto opened = OpenLevel(allocator_, set, *world_, id, failure, true, &skippedTypes_);
     if (!opened) {
         return fail(Result<void>::Failure(opened.Error()));
     }
@@ -427,6 +427,7 @@ Result<void> EditorLevelSession::Teardown() noexcept {
     const AssetId id = levelId_;
     levelId_ = AssetId{};
     openResult_ = LevelOpenResult{};
+    skippedTypes_.Clear();
     if (!config_.assets->IsOpen()) {
         return Result<void>::Success();
     }

@@ -1,5 +1,6 @@
 #include <Ai/AiSettings.generated.h>
 #include <Ai/AiSettings.h>
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/Perception/AiPerceptionComponent.generated.h>
 #include <Ai/Perception/AiPerceptionComponent.h>
 #include <Ai/Perception/AiPerceptionSystem.h>
@@ -309,6 +310,10 @@ Result<void> AiPerceptionSystem::UpdateListener(AiPerceptionComponent& component
         }
     }
 
+    if (!IsAiSystemEnabled(*world_)) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
     const AiPerceptionListenerId id = nextListenerId_++;
     AiPerceptionListener fresh;
     fresh.id = id;
@@ -421,6 +426,10 @@ Result<void> AiPerceptionSystem::RegisterSource(AiSenseId sense, ObjectHandle ac
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!IsAiSystemEnabled(*world_)) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
     auto instance = InstantiateSense(sense);
     if (!instance) {
         return Result<void>::Failure(instance.Error());
@@ -527,6 +536,10 @@ void AiPerceptionSystem::PerformSourceRegistration() noexcept {
 void AiPerceptionSystem::RegisterPlayingPawns(AiSenseId sense) noexcept {
     // UE RegisterAllPawnsAsSourcesForSense: World의 모든 Pawn을 등록 대기에 넣는다.
     World& world = *world_;
+    if (!IsAiSystemEnabled(world)) {
+        return;
+    }
+
     world.ForEachActor([&](ObjectHandle actor) noexcept {
         if (IsLiveActor(world, actor) && IsPawn(world, actor)) {
             auto registered = RegisterSource(sense, actor);
@@ -541,7 +554,7 @@ void AiPerceptionSystem::RegisterPlayingPawns(AiSenseId sense) noexcept {
 
 void AiPerceptionSystem::OnNewPawn(ObjectHandle pawn) noexcept {
     // UE OnNewPawn.
-    if (!handlePawnNotification_) {
+    if (!handlePawnNotification_ || !IsAiSystemEnabled(*world_)) {
         return;
     }
 
@@ -597,7 +610,7 @@ void AiPerceptionSystem::OnNoise(void* context, const ActorNoise& noise) noexcep
     // UE MakeNoiseImpl: instigator가 없으면 noiseMaker(AI4c1 MakeNoise가 이미 채운다).
     auto& system = *static_cast<AiPerceptionSystem*>(context);
     AiSenseHearing* hearing = system.InstantiatedSense<AiSenseHearing>();
-    if (hearing == nullptr) {
+    if (hearing == nullptr || !IsAiSystemEnabled(*system.world_)) {
         return;
     }
 

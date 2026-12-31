@@ -365,32 +365,41 @@ Result<void> RasterizeLoaded(FT_Library library, FT_Face face, const GlyphRaster
             return Result<void>::Failure(FreeTypeErrorCode(error, ErrorCode::Unsupported));
         }
 
-        if (auto copied = CopyRenderedBitmap(library, slot, out); !copied) {
-            return copied;
-        }
-
-        if (atlasScale < 1.0f) {
-            const int32 width = static_cast<int32>(static_cast<float>(out.width) * atlasScale);
-            const int32 height = static_cast<int32>(static_cast<float>(out.height) * atlasScale);
-            if (width > 0 && height > 0) {
-                if (auto resized = ResizeBitmap(out, width, height); !resized) {
-                    return resized;
-                }
-            } else {
-                out.pixels.Clear();
-                out.width = width;
-                out.height = height;
-            }
-        }
+        return ReadRenderedGlyph(library, slot, atlasScale, out);
     }
 
-    out.bearingX = static_cast<int32>(
-        RoundHalfUp(static_cast<float>(slot->bitmap_left + offsetX) * atlasScale));
-    out.bearingY = static_cast<int32>(static_cast<float>(slot->bitmap_top + offsetY) * atlasScale);
+    // 이 갈래의 글리프는 윤곽이라 atlasScale이 1이다.
+    out.bearingX = slot->bitmap_left + offsetX;
+    out.bearingY = slot->bitmap_top + offsetY;
     return Result<void>::Success();
 }
 
 } // namespace
+
+Result<void> ReadRenderedGlyph(FT_Library library, FT_GlyphSlot slot, float scale,
+                               GlyphBitmap& out) noexcept {
+    if (auto copied = CopyRenderedBitmap(library, slot, out); !copied) {
+        return copied;
+    }
+
+    if (scale < 1.0f) {
+        const int32 width = static_cast<int32>(static_cast<float>(out.width) * scale);
+        const int32 height = static_cast<int32>(static_cast<float>(out.height) * scale);
+        if (width > 0 && height > 0) {
+            if (auto resized = ResizeBitmap(out, width, height); !resized) {
+                return resized;
+            }
+        } else {
+            out.pixels.Clear();
+            out.width = width;
+            out.height = height;
+        }
+    }
+
+    out.bearingX = static_cast<int32>(RoundHalfUp(static_cast<float>(slot->bitmap_left) * scale));
+    out.bearingY = static_cast<int32>(static_cast<float>(slot->bitmap_top) * scale);
+    return Result<void>::Success();
+}
 
 Result<void> RasterizeGlyph(FT_Library library, FT_Face face, const FontFaceData& data,
                             FontHinting hinting, const GlyphRasterRequest& request,

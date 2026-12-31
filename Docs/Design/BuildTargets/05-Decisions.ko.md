@@ -53,6 +53,9 @@
 | BD48 | ISPC 생성 헤더(3.12절): `<out>/Ispc/<모듈>/`(계획 때 만듦, Private include, 입력 스냅샷·목록 제외), 같은 모듈 C++ compile이 의존하고 DeclaredInputs로 받음 |
 | BD49 | ISPC 증분 key(3.12절): Identity에 버전·실행 파일 sha256(찾을 때 한 번)·타깃·인자, `.isph`는 depfile(`-MMM`)·헤더 확장자 목록 |
 | BD50 | ISPC 빌드 ID·인코더 신원(3.12절): 도구 빌드 ID가 Ispc action을 원본 키로 셈, `ToolchainFingerprint`는 그대로(실행 파일 간 대조 계약), ISPC 신원은 생성 정의 `ROCKS_ISPC_IDENTITY`로 인코더 너겟 키에 |
+| BD51 | 프로젝트를 연 앱에서 켜지 않은 엔진 플러그인의 모듈을 첫 모듈 시작 전에 로더 테이블에서 뺀다(3.13절). 기준은 해석 결과이고 타깃 참조도 센다. 버린 안: `enabled: false`로 적은 것만 빼기(기본으로 꺼진 플러그인이 에디터에서만 켜져 게임과 어긋남), 모듈마다 스스로 확인하기(플러그인마다 되풀이하고 타입과 설정은 이미 등록된 뒤) | 권장안 |
+| BD52 | 셸 뒤에 싣는 플러그인 모듈은 기술자의 `PostEngineInit`으로 정한다(3.13절). 버린 안: Strata 소스의 이름 목록(플러그인을 더할 때마다 에디터를 고침) | 권장안 |
+| BD53 | 플러그인의 에셋 타입 hook과 쿠킹 처리기는 호스트 서비스 등록부로 끼고, 하나라도 실패하면 열거나 쿠킹하지 않는다(3.13절). 버린 안: 제품 묶음이 플러그인을 직접 부르기(BD39 위반), 실패를 경고로 두기(저장과 쿠킹 결과가 조용히 틀림) | 권장안 |
 | BD54 | `Engine`과 `EngineServer` 타깃이 종류와 플랫폼이 맞는 엔진 런타임 모듈을 모두 짓는다(3.14절): `BuildAllRuntimeModules`를 규칙 로더가 펼침, 빼려면 모듈 규칙의 `SdkExclusionReason`에 까닭을 적음, 정책 `engine-runtime-coverage`, 출시 실행 파일용 검사 셋은 이 타깃 대신 게임 빌드가 함, 전체 SDK는 CI의 `sdk` 작업이 빌드. 버린 안: 모듈 이름을 손으로 더하기, 내보낼 때만 전체를 짓기 | 권장안 |
 | BD55 | 실행 파일 옆에 둘 파일(`RedistributableFiles`)이 있는 모듈은 SDK로 내보내지 않고 모듈 이름을 말하고 멈춘다(3.14절). `WebBrowserChromium`은 `SdkExclusionReason`으로 뺀다 | 권장안 |
 | BD56 | 설치 SDK의 세 변형이 엔진 플러그인을 모두 싣는다(3.14절): `CarryAllEnginePlugins`는 켜지 않고 짓기만 함, Game과 Server는 `Developer` 모듈을 싣지 않음, 엔진 데이터와 플러그인의 기술자와 데이터 폴더는 Game 변형이 실음, `NvidiaDlssUpscaler`와 `IntelXeSSUpscaler`는 `SdkExclusionReason`으로 뺌. 버린 안: 소스로 싣기, 켠 플러그인만 싣기 | 권장안 |

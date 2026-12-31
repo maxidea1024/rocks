@@ -82,6 +82,8 @@ class GraphTitleBar;
 class GraphVisualRegistry;
 class MessageLogListView;
 class PreviewSceneTab;
+class RelatedAssetBar;
+class RelatedAssetHistory;
 class ShellExtensions;
 struct PanelSelfCheckContext;
 
@@ -107,6 +109,8 @@ struct AnimationGraphWindowArgs {
     EditorViewportModuleApi* viewports = nullptr;
     // 스켈레톤 보기의 사용자 설정이다. 없으면 처음 값만 보이고 고칠 수 없다.
     AnimationSkeletonPreferences* skeletons = nullptr;
+    // 연 에셋의 기록이다. 없으면 관련 에셋 줄이 없다.
+    RelatedAssetHistory* relatedAssets = nullptr;
 };
 
 // 애니메이션 그래프 편집기의 창 내용이다(Docs/Design/AnimationGraph 24.4–24.7, 23.6, 23.7절):
@@ -201,6 +205,12 @@ public:
     // 미리 보기다. Release 뒤에도 있지만 재생하지 않는다.
     const SharedPtr<AnimationGraphPreview>& Preview() const noexcept {
         return preview_;
+    }
+
+    // 툴바 오른쪽 끝에 놓는 관련 에셋 줄이다(Docs/Design/AnimationBlend 10.11.7절). 기록이나 종류
+    // 등록부가 없거나, Build 전이거나 Release 뒤면 null이다.
+    const SharedPtr<RelatedAssetBar>& RelatedAssets() const noexcept {
+        return relatedAssets_;
     }
 
     // Preview Parameters 탭이다. Release 뒤에는 줄이 없다.
@@ -434,6 +444,8 @@ private:
     SharedPtr<AnimationGraphOuterBox> outerBox_;
     SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<AnimationSkeletonTreeTab> skeletonTree_;
+    // preview_의 화면을 읽는다. Release가 먼저 놓는다.
+    SharedPtr<RelatedAssetBar> relatedAssets_;
     SharedPtr<AnimationGraphPoseWatchPanel> poseWatch_;
     // 지난 갱신 때 Pose Watch 탭이 보였는지다.
     bool isPoseWatchShown_ = false;

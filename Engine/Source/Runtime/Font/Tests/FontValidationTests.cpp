@@ -1,5 +1,6 @@
 #include "FontAssetScene.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <TestSupport/NFailAllocator.h>
@@ -290,6 +291,96 @@ TEST(FontValidation_DestroyedTargetsAreIssues) {
     CHECK(scene.ready);
 }
 
+// 문자 칸이 구운 페이지 안에 있는지 본다. 끝에 딱 맞는 칸은 바르고, 큰 값도 넘치지 않는다.
+TEST(FontValidation_CharactersStayInsideTheirPage) {
+    FontAssetScene scene;
+    REQUIRE(scene.ready);
+    scene.AddPage(scene.page, 32, 16);
+    REQUIRE(scene.ready);
+    PrebakedFontData& prebaked = scene.EditFont().prebaked;
+    scene.EditFont().cacheType = FontCacheType::Prebaked;
+    const auto add = [&](int32 startU, int32 startV, int32 sizeU, int32 sizeV) noexcept {
+        FontCharacter character;
+        character.startU = startU;
+        character.startV = startV;
+        character.sizeU = sizeU;
+        character.sizeV = sizeV;
+        REQUIRE(prebaked.characters.TryPushBack(character));
+    };
+    add(30, 10, 2, 6);
+    add(0, 0, 0, 0);
+    prebaked.characters[0].horizontalOffset = -4;
+    prebaked.characters[0].advance = -1.0f;
+    CHECK(HasNoIssues(scene));
+
+    add(30, 0, 3, 1);
+    add(0, 10, 1, 7);
+    add(NumericLimits<int32>::Max(), 0, NumericLimits<int32>::Max(), 1);
+    prebaked.characters[1].advance = Infinity;
+    CHECK(IssuesAre(scene, {{Kind::CharacterMetricNotFinite, Part::Prebaked, 0, 1},
+                            {Kind::CharacterOutsidePage, Part::Prebaked, 0, 2},
+                            {Kind::CharacterOutsidePage, Part::Prebaked, 0, 3},
+                            {Kind::CharacterOutsidePage, Part::Prebaked, 0, 4}}));
+    // 페이지의 크기를 모르면 자리는 보지 않는다.
+    prebaked.pageInfos.Clear();
+    CHECK(IssuesAre(scene, {{Kind::PageInfoMismatch, Part::Prebaked},
+                            {Kind::CharacterMetricNotFinite, Part::Prebaked, 0, 1}}));
+    CHECK(scene.ready);
+}
+
+TEST(FontValidation_PageSizesAndDistanceFieldRadius) {
+    FontAssetScene scene;
+    REQUIRE(scene.ready);
+    scene.AddPage(scene.page, 1, 1);
+    scene.AddPage(scene.page, 4, 0);
+    scene.AddPage(scene.page, 0, 4);
+    REQUIRE(scene.ready);
+    Font& font = scene.EditFont();
+    font.cacheType = FontCacheType::Prebaked;
+    CHECK(IssuesAre(scene, {{Kind::PageInfoMismatch, Part::Prebaked, 0, 1},
+                            {Kind::PageInfoMismatch, Part::Prebaked, 0, 2}}));
+    font.prebaked.pageInfos[1].height = 4;
+    font.prebaked.pageInfos[2].width = 4;
+    font.prebaked.distanceFieldRadius = 32.0f;
+    CHECK(HasNoIssues(scene));
+    for (const float radius : {-0.5f, Infinity, Infinity - Infinity}) {
+        font.prebaked.distanceFieldRadius = radius;
+        CHECK(IssuesAre(scene, {{Kind::InvalidDistanceFieldRadius, Part::Prebaked}}));
+    }
+
+    CHECK(scene.ready);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// 페이지를 함께 쓰는 다른 글꼴을 다시 구웠거나 페이지를 손질한 것을 알아낸다(16.3절).
+TEST(FontValidation_NoticesPagesChangedAfterTheBake) {
+    FontAssetScene scene;
+    REQUIRE(scene.ready);
+    scene.AddPage(scene.page, 8, 4);
+    REQUIRE(scene.ready);
+    Font& font = scene.EditFont();
+    font.cacheType = FontCacheType::Prebaked;
+    Texture2D& page = *asset_test::Pointer<Texture2D>(scene.Registry(), scene.page);
+    page.source.sizeX = 8;
+    page.source.sizeY = 4;
+    page.source.bulk.hash.bytes[0] = 1;
+    // 해시를 모르는 글꼴은 견줄 것이 없다.
+    CHECK(HasNoIssues(scene));
+    font.prebaked.pageInfos[0].sourceHash.bytes[0] = 1;
+    CHECK(HasNoIssues(scene));
+
+    page.source.bulk.hash.bytes[0] = 2;
+    CHECK(IssuesAre(scene, {{Kind::PageContentChanged, Part::Prebaked, 0, 0}}));
+    CHECK(!IsFontError(Kind::PageContentChanged));
+    page.source.sizeY = 8;
+    CHECK(IssuesAre(scene, {{Kind::PageSizeChanged, Part::Prebaked, 0, 0}}));
+    CHECK(IsFontError(Kind::PageSizeChanged));
+    // 원본이 없는 텍스처(쿠킹한 것)는 보지 않는다.
+    page.source.sizeX = 0;
+    CHECK(HasNoIssues(scene) && scene.ready);
+}
+#endif
+
 // 몇 번째 잘못을 적다가 메모리가 모자라도 그 오류를 돌려준다.
 TEST(FontValidation_ReportsOutOfMemoryAtEveryIssue) {
     ValidFont scene;
@@ -334,7 +425,7 @@ TEST(FontValidation_ReportsOutOfMemoryAtEveryIssue) {
 
 TEST(FontValidation_EveryIssueHasAnEnglishText) {
     const StringView unknown = "unknown problem";
-    for (uint8 kind = 0; kind <= static_cast<uint8>(Kind::MetricNotFinite); ++kind) {
+    for (uint8 kind = 0; kind <= static_cast<uint8>(Kind::PageContentChanged); ++kind) {
         CHECK(StringView(DescribeFontIssue(static_cast<Kind>(kind))) != unknown);
     }
 

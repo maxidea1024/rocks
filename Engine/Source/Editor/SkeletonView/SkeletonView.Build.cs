@@ -24,10 +24,11 @@ public sealed class SkeletonView : EngineModuleRules
     // ModuleLoader, Config: the module entry that registers the user settings. EditorFramework, RenderData: the scene view elements the lines go
     // to. EditorViewport: where a joint is on the screen. WorldIntegration, AnimationRuntime: the component and the skeleton the pose is read
     // from. Input, PlatformWindow: the default key of the Show Bones command and the clipboard of the size field.
-    // ToolElements: the filter button of the skeleton tree.
+    // ToolElements: the filter button of the skeleton tree. AssetDatabase, AnimationGraph, Mesh, PhysicsAssets: the assets related to the asset of
+    // a window (Docs/Design/MeshEditor section 20.3 MX9i1).
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "Config", "EditorFramework", "EditorViewport", "Input", "PlatformWindow", "RenderData", "ToolElements", "WorldIntegration",
-        "AnimationRuntime"
+        "AnimationRuntime", "AssetDatabase", "AnimationGraph", "Mesh", "PhysicsAssets"
     ];
 }

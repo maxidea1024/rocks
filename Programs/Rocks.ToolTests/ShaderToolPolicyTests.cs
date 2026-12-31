@@ -1,6 +1,7 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 using Rocks.Tooling.Checks;
+using Rocks.Tooling.Common;
 
 namespace Rocks.ToolTests;
 
@@ -15,6 +16,7 @@ internal static class ShaderToolPolicyTests
     public static void Register(TestSuite suite, Options options)
     {
         suite.Add("Policy.RepositoryShaderTools", () => NoFailures(PolicyChecks.ShaderToolReferences(options.Root)));
+        suite.Add("Policy.RepositoryShaderToolTable", () => RepositoryShaderToolTable(options.Root));
         suite.Add("Policy.ShaderToolReferenceControls", ReferenceControls);
         suite.Add("Policy.RepositoryReleaseExclusion", () =>
         {
@@ -65,6 +67,21 @@ internal static class ShaderToolPolicyTests
             "module Browser declares SdkExclusionReason but a module of target Engine depends on it");
         // 에디터 데이터를 켠 타깃과 내보내는 타깃은 뺀 모듈의 게임 구성 컴파일을 대신하지 못한다.
         Single(Check(NativePlatform.Windows, game, server, Target("Strata", TargetType.Editor, "Browser")), "module Browser is left out of the installed SDK");
+    }
+
+    // 저장소의 셰이더 도구 표에는 이 다섯만 있다(Docs/Design/ShaderSystem 9절). 셰이더와 상관없는 binary 라이브러리를 더했는데 여기서 걸리면, 그
+    // 파일의 role이 runtime이나 tool이 아닌지 본다(실행 파일 옆에 복사하는 파일은 redist다). C++ 시험 ShaderToolTable_*과 같은 목록이다.
+    private static void RepositoryShaderToolTable(string root)
+    {
+        string[] expected = ["D3DCompiler", "DirectXShaderCompiler", "MetalToolchain", "SpirvCross", "SpirvTools"];
+        string[] tools = [.. ThirdPartyManifest.LibraryDirectories(root).Select(ThirdPartyManifest.Read).Where(manifest => manifest.IsShaderTool)
+            .Select(manifest => manifest.Name).Order(StringComparer.Ordinal)];
+        Verify.That(tools.SequenceEqual(expected, StringComparer.Ordinal), "shader tools of the repository: " + string.Join(", ", tools));
+        foreach (string host in ThirdPartyManifest.HostKeys)
+        {
+            Verify.That(ShaderToolTableSource.Generate(root, host).Contains($"Span<const ShaderTool>(Tools, {expected.Length}u)", StringComparison.Ordinal),
+                $"the shader tool table of {host} does not list the {expected.Length} tools");
+        }
     }
 
     // 쿠커 모듈 집합(Docs/Design/BuildTargets 3.10절 4항)의 음성 대조다: 출시 타깃 폐포의 Runtime·ClientOnly 엔진 모듈이 쿠커 폐포에 없으면 실패,

@@ -342,6 +342,9 @@ struct ShapePart {
     usize count = 0;
     Transform relative;
     bool welded = false;
+    // 떼었지만 형상을 다시 만들지 못해 원소가 형상에 남은 부분이다(7.1.22절). 충돌, 질량, 질의에서
+    // 빠진다.
+    bool detached = false;
     CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
     BodyMassValues mass;
     ObjectHandle component;

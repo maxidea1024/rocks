@@ -1267,6 +1267,52 @@ TEST(WorldSettingsValues_RefreshPoints) {
     CHECK(values.enableWorldBoundsChecks);
 }
 
+// AI 스위치(3.5절 WT6)는 게임 World에서 플레이를 시작하면 고정된다. 시작 직전에 쓴 값까지 들어가고,
+// 그 뒤에는 유효 WorldSettings가 다른 것으로 바뀔 때만 다시 읽는다. 편집 World는 다시 읽을 때마다
+// 따른다.
+TEST(WorldSettingsValues_AiSwitchLatchesWhilePlaying) {
+    const auto disable = [](WorldSettings& settings) noexcept { settings.enableAiSystem = false; };
+    const auto enable = [](WorldSettings& settings) noexcept { settings.enableAiSystem = true; };
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    CHECK(world.SettingsValues().enableAiSystem);
+    REQUIRE(world.Initialize());
+    // 다시 읽기를 부르지 않아도 BeginPlay가 읽는다.
+    REQUIRE(WriteSettings(world, disable));
+    CHECK(world.SettingsValues().enableAiSystem);
+    REQUIRE(world.BeginPlay());
+    CHECK(!world.SettingsValues().enableAiSystem);
+
+    REQUIRE(WriteSettings(world, enable));
+    world.RefreshWorldSettingsValues();
+    CHECK(!world.SettingsValues().enableAiSystem);
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(!world.SettingsValues().enableAiSystem);
+
+    // 맵을 편입하면 그 맵의 값이다(고정한 값과 반대). 맵을 내리면 persistent 설정의 지금 값이다.
+    auto map = fixture.Build({ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(map);
+    const ObjectHandle level = map.Value().Handle();
+    REQUIRE(world.With<WorldSettings>(fixture.ActorAt(level, 0), enable));
+    REQUIRE(WriteSettings(world, disable));
+    REQUIRE(world.AdoptLevel(Move(map.Value()), SettingsFixture::Main()));
+    CHECK(world.SettingsValues().enableAiSystem);
+    REQUIRE(world.DestroyLevel(level));
+    CHECK(!world.SettingsValues().enableAiSystem);
+
+    // 편집 World는 플레이하지 않는다.
+    SettingsFixture editor(WorldKind::Editor);
+    REQUIRE(editor.ready);
+    REQUIRE(editor.world->Initialize());
+    REQUIRE(WriteSettings(*editor.world, disable));
+    editor.world->RefreshWorldSettingsValues();
+    CHECK(!editor.world->SettingsValues().enableAiSystem);
+    REQUIRE(WriteSettings(*editor.world, enable));
+    REQUIRE(editor.world->Tick(FrameSeconds));
+    CHECK(editor.world->SettingsValues().enableAiSystem);
+}
+
 // WorldSettings 3.4.2절 비정상 값: 비유한 값은 필드 기본(Warning 한 번 — 같은 값이 이어지는 동안),
 // 음수 시간 값은 0, globalGravityZ는 override가 켜졌을 때만 보고, maxUndilatedFrameTime은 NaN만
 // 기본이고 +∞는 정상, −∞는 음수라 0이다.

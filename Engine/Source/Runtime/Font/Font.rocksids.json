@@ -76,7 +76,7 @@
       "name": "rocks::Font::importOptions",
       "id": "055b34b8ad3f44c4a2c7b9e5e09e75fc",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -124,6 +124,20 @@
       "kind": "field",
       "name": "rocks::FontBoxExtension::top",
       "id": "85999814890c48f48a0dbe7e3be87aa7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontCharacter::advance",
+      "id": "ff972ca4aafc4decb385d130555ae55d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontCharacter::horizontalOffset",
+      "id": "5fb80589730843bab9b790a303226fd4",
       "aliases": [],
       "retired": false
     },
@@ -332,6 +346,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FontPageInfo::height",
+      "id": "f3d5b728a4b849c88c855eb631a0238b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontPageInfo::sourceHash",
+      "id": "d92d93a602bf428db833329be46dcb44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontPageInfo::width",
+      "id": "73133f6c0ed14d1185d9c248b3374598",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FontPagePadding::x",
       "id": "1d508744050242aa83c13d03e9f98f2e",
       "aliases": [],
@@ -430,6 +465,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrebakedFontData::distanceFieldRadius",
+      "id": "80cb7f4570364ce9b444610a6fb34c7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrebakedFontData::emScale",
       "id": "1ef614a2b85943359f337b7cc73781bd",
       "aliases": [],
@@ -446,6 +488,13 @@
       "kind": "field",
       "name": "rocks::PrebakedFontData::leading",
       "id": "da702bfe32c64cdda5829be83eaa5116",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrebakedFontData::pageInfos",
+      "id": "283cf1a58380449a9e04065b86371b10",
       "aliases": [],
       "retired": false
     },
@@ -496,7 +545,7 @@
       "name": "rocks::PrebakedFontImportOptions::charactersFile",
       "id": "add0595d2e324db48a3c5a00b979cff4",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -538,7 +587,7 @@
       "name": "rocks::PrebakedFontImportOptions::face",
       "id": "844723e07e7745c6b9c3726982eda180",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -608,7 +657,7 @@
       "name": "rocks::PrebakedFontImportOptions::sourceFile",
       "id": "905f46516c3d4067bd09098d1b79ed63",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -775,6 +824,13 @@
       "kind": "type",
       "name": "rocks::FontLoadingPolicy",
       "id": "e61813d1796b48858235655c5d7a4b81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontPageInfo",
+      "id": "0e742c8f343544189bf5ea3048778f1f",
       "aliases": [],
       "retired": false
     },

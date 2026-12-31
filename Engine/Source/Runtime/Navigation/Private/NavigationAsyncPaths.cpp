@@ -90,6 +90,7 @@ NavPathRequestId NavigationWorldSubsystem::FindPathAsync(const NavPathQuery& que
         navigation::NavAsyncPathRequest& request = *made.Value();
         request.id = list.nextId;
         request.agentIndex = navMeshes_.IsEmpty() ? 0 : SelectAgent(agent);
+        request.agent = agent;
         request.query = query;
         request.onDone = Move(onDone);
         if (query.filter != nullptr) {
@@ -164,6 +165,19 @@ void NavigationWorldSubsystem::StopAsyncQueries() noexcept {
     }
 
     asyncPaths_->job.Reset();
+}
+
+void NavigationWorldSubsystem::ReselectAsyncAgents() noexcept {
+    if (!asyncPaths_ || !HasNavigation()) {
+        return;
+    }
+
+    for (const UniquePtr<navigation::NavAsyncPathRequest>& request : asyncPaths_->requests) {
+        if (!request->finished && request->stage == navigation::NavAsyncPathStage::Queued &&
+            !IsAgentEnabled(request->agentIndex)) {
+            request->agentIndex = SelectAgent(request->agent);
+        }
+    }
 }
 
 void NavigationWorldSubsystem::DeliverAsyncPaths() noexcept {

@@ -32,6 +32,7 @@ namespace rocks::editor {
 
 class EditorNotifications;
 class ShellAssetBrowsing;
+class ShellMissingPlugins;
 class ShellTryout;
 
 // 창 제목의 제품 이름이다(번역하지 않는다 — 레벨이 열리면 " - <이름>"이 붙는다).
@@ -167,6 +168,12 @@ public:
         notifications_ = notifications;
     }
 
+    // 연 레벨에서 뺀 타입의 플러그인을 알릴 곳이다(Docs/Design/BuildTargets 3.15절 — null이면
+    // 알리지 않는다). 이 객체보다 오래 살거나 null로 뗀다.
+    void SetMissingPlugins(ShellMissingPlugins* missingPlugins) noexcept {
+        missingPlugins_ = missingPlugins;
+    }
+
     // Tryout 재료를 건다(38장 세부 4 — New Level·Open Level 켜짐 판정, null이면 뗀다). Undo·Redo는
     // Tryout 재료의 패널이 보는 World의 문서에 간다(54.4절 10). Tryout 재료가 만들 때 걸고 소멸 때
     // 뗀다.
@@ -295,6 +302,8 @@ private:
     void CreateNewLevel() noexcept;
     // 저장한 레벨이 가리키는 에셋 가운데 count개를 찾지 못했다고 알린다.
     void NoticeMissingReferences(uint32 count) noexcept;
+    // 방금 연 레벨에서 뺀 타입이 있으면 그 플러그인을 알린다.
+    void NoticeMissingPlugins() noexcept;
 
     Allocator& allocator_;
     ShellAssets& assets_;
@@ -317,6 +326,7 @@ private:
     AssetBrowsingToken choosingLevel_;
     SavedHandler saved_{};
     EditorNotifications* notifications_ = nullptr;
+    ShellMissingPlugins* missingPlugins_ = nullptr;
     Delegate<void()> levelRevealer_;
     TitleHandler titleHandler_;
     SharedPtr<ui::CustomDialog> prompt_;

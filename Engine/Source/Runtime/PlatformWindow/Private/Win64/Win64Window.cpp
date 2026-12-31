@@ -1262,12 +1262,16 @@ public:
             textInput_.Activate(client);
             // 활성 입력기가 TIP이면 TSF 문서로 받는다(아니면 IMM — 22.13절).
             (void)textServices_.Attach(client);
-        } else if (textServices_.HasDocument() && !client.AllowsInputMethod()) {
-            // 같은 문맥이 비밀번호·읽기 전용이 됐다 — 문서를 뗀다(TIP 조합·평문 거울이 남지 않게).
-            textServices_.Detach(true);
-        } else if (!textServices_.HasDocument() && client.AllowsInputMethod()) {
-            // IME를 다시 허용했다 — TIP이면 문서를 붙인다.
-            (void)textServices_.Attach(client);
+        } else {
+            textInput_.UpdateInputMethodAllowed();
+            if (textServices_.HasDocument() && !textInput_.AcceptsInputMethod()) {
+                // 같은 문맥이 비밀번호·읽기 전용이 됐다 — 문서를 뗀다(TIP 조합·평문 거울이 남지
+                // 않게).
+                textServices_.Detach(true);
+            } else if (!textServices_.HasDocument() && textInput_.AcceptsInputMethod()) {
+                // IME를 다시 허용했다 — TIP이면 문서를 붙인다.
+                (void)textServices_.Attach(client);
+            }
         }
 
         AssociateInputMethod(client.AllowsInputMethod());

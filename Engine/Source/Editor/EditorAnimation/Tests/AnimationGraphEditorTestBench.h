@@ -98,7 +98,8 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
                 .notifications = notifications,
                 .preferences = preferences,
                 .skeletons = skeletons,
-                .viewports = previewModule};
+                .viewports = previewModule,
+                .relatedAssets = relatedAssets};
     }
 
     bool Register() noexcept {
@@ -420,6 +421,8 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
     // 없다.
     PreviewWorldHost* previewWorlds = nullptr;
     EditorViewportModuleApi* previewModule = nullptr;
+    // 연 에셋의 기록이다. 있으면 창에 관련 에셋 줄이 있다.
+    RelatedAssetHistory* relatedAssets = nullptr;
     // 세부 내용의 대상을 바꾼 횟수와 마지막 대상의 수다.
     int32 retargets = 0;
     usize targets = 0;

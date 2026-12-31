@@ -2,6 +2,7 @@
 
 #include "DebuggerObjects.h"
 
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/Perception/AiPerceptionComponent.generated.h>
 #include <Ai/Perception/AiPerceptionComponent.h>
 #include <Ai/Perception/AiPerceptionSystem.h>
@@ -47,7 +48,7 @@ PerceptionDebuggerCategory::PerceptionDebuggerCategory(Allocator& allocator) noe
 void PerceptionDebuggerCategory::Collect(const GameplayDebuggerContext& context,
                                          GameplayDebuggerReport& out) noexcept {
     World& world = context.world;
-    const auto* const system = world.GetSubsystem<AiPerceptionSystem>();
+    const auto* const system = FindActiveAiSubsystem<AiPerceptionSystem>(world);
     const ObjectHandle component = FindPerception(world, context.target);
     if (system == nullptr || component.IsNull()) {
         out.Line().Text("Perception component: ").Value("none");

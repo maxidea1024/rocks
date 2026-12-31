@@ -20,6 +20,7 @@
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <SkeletonView/RelatedAssetFinder.h>
 
 namespace rocks {
 
@@ -161,6 +162,11 @@ public:
         return meshName_.View();
     }
 
+    // 관련 에셋 줄에 넘길 지금 값이다(10.11.7절). 스켈레톤은 저장하지 않은 것도 바로 보이고,
+    // 메시는 화면에 보이는 것이다. 읽지 못한 값은 빈 id이고 로그를 남기지 않는다. Build 전이거나
+    // 놓은 뒤면 비었다. 프레임마다 불러도 된다.
+    RelatedAssetSubject RelatedSubject() const noexcept;
+
     // 메시를 고르고 에셋에 적을 수 있는지다. 다른 캐릭터를 따라 하는 동안에는 그 메시를 보이므로
     // 거짓이다.
     bool CanChangeMesh() const noexcept {
@@ -187,6 +193,8 @@ public:
     }
 
 private:
+    // 화면에 보이는 메시다. 따라 하는 동안에는 따라 하는 캐릭터의 것이다. 없으면 빈 id다.
+    AssetId ShownMesh() const noexcept;
     Result<void> FollowEvents() noexcept;
     void ConnectDrop() noexcept;
     void OnEvent(const SkeletalMeshClipEvent& event) noexcept;

@@ -77,8 +77,8 @@ struct FontAssetScene {
     // 글꼴에 빈 보조 typeface를 더한다.
     ObjectHandle AddSub(StringView name) noexcept;
 
-    // 글꼴에 페이지를 더한다. null도 된다.
-    void AddPage(ObjectHandle target) noexcept;
+    // 글꼴에 width × height로 구운 페이지를 더한다. target은 null도 된다. 원본의 해시는 비워 둔다.
+    void AddPage(ObjectHandle target, int32 width = 64, int32 height = 64) noexcept;
 
     // 글꼴의 잘못들이다.
     Array<FontIssue> Issues() noexcept;

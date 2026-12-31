@@ -48,6 +48,8 @@ class MaterialParameterEditor;
 class MeshCurveTools;
 class NameFindTab;
 class PreviewSceneTab;
+class RelatedAssetBar;
+class RelatedAssetHistory;
 class SkeletalContentImport;
 class ShellExtensions;
 class SkeletalMeshViewTool;
@@ -83,6 +85,8 @@ struct MeshEditorWindowArgs {
     SharedPtr<ui::CommandSet> commandSet{};
     // 정적 메시의 볼록 나누기가 도는 worker다. null이면 충돌 도구가 없다.
     CollisionWorker* collisionWorker = nullptr;
+    // 연 에셋의 기록이다. null이면 관련 에셋 줄이 없다.
+    RelatedAssetHistory* relatedAssets = nullptr;
 };
 
 // 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·
@@ -203,6 +207,12 @@ public:
     // Find/Replace 탭을 앞에 열고 curve를 쓰는 곳을 찾는다. None이면 커브를 찾는 화면만 연다. 탭이
     // 없으면 아무것도 하지 않는다.
     void FindCurveUses(Name curve) noexcept;
+
+    // 툴바 오른쪽 끝에 놓는 관련 에셋 줄이다(정적 메시이거나 기록이 없거나 Build 전·Release 뒤에는
+    // null).
+    const SharedPtr<RelatedAssetBar>& RelatedAssets() const noexcept {
+        return relatedAssets_;
+    }
 
     // 정적 메시 viewport의 그리기와 고르기다(스킨 메시이거나 Build 전·Release 뒤에는 null).
     StaticMeshViewTool* ViewTool() const noexcept {
@@ -330,6 +340,8 @@ private:
     // Details 탭이 상태와 편집을 함께 쥔다.
     UniquePtr<MeshCurveTools> curves_;
     SharedPtr<NameFindTab> nameFind_;
+    // 문서의 메시를 읽는다(Release가 먼저 놓는다).
+    SharedPtr<RelatedAssetBar> relatedAssets_;
     // 미리보기가 그리는 LOD를 여기에 알린다(Release가 먼저 푼다).
     UniquePtr<MeshSkeletonTools> skeleton_;
     // 미리보기의 메시를 받고 그 컴포넌트에 가중치를 쓴다(Release가 먼저 푼다).

@@ -1,3 +1,4 @@
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/Perception/AiPerceptionStimuliSourceComponent.generated.h>
 #include <Ai/Perception/AiPerceptionStimuliSourceComponent.h>
 #include <Ai/Perception/AiPerceptionSystem.h>
@@ -23,7 +24,7 @@ Result<void> AiPerceptionStimuliSourceComponent::OnAwake() noexcept {
         }
     }
 
-    if (autoRegisterAsSource) {
+    if (autoRegisterAsSource && IsAiSystemEnabled(GetWorld())) {
         if (auto registered = RegisterWithPerceptionSystem(); !registered) {
             Log::Warning(LogAiPerception,
                          "Perception source #{Slot} could not register its owner ({Error})",
@@ -45,7 +46,7 @@ Result<void> AiPerceptionStimuliSourceComponent::RegisterWithPerceptionSystem() 
         return Result<void>::Success();
     }
 
-    AiPerceptionSystem* system = GetWorld().GetSubsystem<AiPerceptionSystem>();
+    AiPerceptionSystem* system = FindActiveAiSubsystem<AiPerceptionSystem>(GetWorld());
     if (system == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -72,7 +73,7 @@ Result<void> AiPerceptionStimuliSourceComponent::RegisterForSense(Name sense) no
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    AiPerceptionSystem* system = GetWorld().GetSubsystem<AiPerceptionSystem>();
+    AiPerceptionSystem* system = FindActiveAiSubsystem<AiPerceptionSystem>(GetWorld());
     if (system == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }

@@ -78,12 +78,16 @@ ObjectHandle FontAssetScene::AddSub(StringView name) noexcept {
     return made;
 }
 
-void FontAssetScene::AddPage(ObjectHandle target) noexcept {
+void FontAssetScene::AddPage(ObjectHandle target, int32 width, int32 height) noexcept {
     ObjectRegistry& registry = Registry();
     ready =
         ready && asset_test::WithBorrow<Font>(registry, font, [&](Font& data) noexcept {
-            return registry.AddReference(registry.OwnerAccess(), font, data.prebaked.pages, target)
-                .IsOk();
+            FontPageInfo info;
+            info.width = width;
+            info.height = height;
+            return data.prebaked.pageInfos.TryPushBack(info).IsOk() &&
+                   registry.AddReference(registry.OwnerAccess(), font, data.prebaked.pages, target)
+                       .IsOk();
         });
 }
 

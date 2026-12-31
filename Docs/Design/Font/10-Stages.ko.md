@@ -21,7 +21,7 @@
 | FT2f | **윤곽의 자기 교차 풀기. FT4f가 한다(14.8절).** 윤곽 하나가 자기 자신과 교차하는 글리프는 거리장에서 교차 자리에 홈이 생긴다. UE는 에디터의 글꼴 전처리에서 Skia로 풀어 저장한다(`FontGeometryPreprocessing.cpp` 144–171행). Rocks는 자체 함수로 실행 중에 푼다 | FT2e | 14.8절 완료 조건, 14.11절 시험 | 거리장 글자를 게임에서 쓰기 전 |
 | FT3 | Font 모듈: 열거형·FontFace·Font·저장 기술·검증·face 공급자·Resolve·로딩 방식 셋(세부 단계 FT3a–FT3f는 13.2절) | FT2, FP1(LazyLoad·Stream) | FV8–FV10 | FT2 뒤 |
 | FT4 | FontTools: 임포터·재임포트·같은 이름 Font·쿠킹 처리기·서버 쿠킹 | FT3, FP6(서버 쿠킹) | FV11–FV13 | FT3 뒤 |
-| FT5 | 미리 구운 글꼴 생성기(페이지 패키지 포함) | FT4 | FV14 | FT4 뒤 |
+| FT5 | 미리 구운 글꼴 임포터(페이지 패키지 포함 — FT5a–FT5d, [16장](16-Ft5Design.ko.md)) | FT4 | FV14 | FT4 뒤 |
 | FT6 | GPU atlas·SDF 셰이더 연결 | FT2, FP4 | FV15 | UiToolkit UT2 |
 | FT7 | 사용처: 기본 글꼴 콘텐츠·엔진 글꼴 설정·게임 글꼴 서비스·제품 고지(세부 단계 FT7a–FT7d는 [15장](15-Ft7Design.ko.md)), 내장 UI 글꼴(내장 자원 묶음 뒤), Canvas(FP5), `TextRenderComponent`(CM5), 머티리얼 노드(머티리얼 단계), 편집기(UT4) | 각 항목 | FV16 | 각 소비자 단계 |
 | FT8 | (Rocks 추가) WOFF·WOFF2 임포트 | FT4 | FV17 | 요구 시 |
@@ -45,7 +45,7 @@
 | FV11 | 임포트 | 확장자 넷, 내용 판정(확장자 어긋남 Warning), Font 생성 Yes·No·IfMissing과 `_Font` 이름·충돌 번호, `entryPerSubFace`, 일괄 적용 |
 | FV12 | 재임포트 | 설정과 Font를 건드리지 않음, 하위 face 감소 시 경고(14.4절) |
 | FV13 | 쿠킹 | 로딩 방식별 entry 배치·압축 여부, 서버 쿠킹의 빈 참조와 로드, 결정성(두 번·두 플랫폼 쿠킹 byte 같음) |
-| FV14 | 미리 굽기 | 문자 지정 방식(문자열·구간·파일(결과 목록 저장)·문자 집합·인쇄 가능·ASCII 포함), 페이지 배치 결정성, 합성 굵게·기울임, 거리장 alpha 강제값, 페이지 채널(R·RGBA), 페이지 패키지 이름·소유자, 보조 평면 문자, 없는 문자 대체 |
+| FV14 | 미리 굽기 | 16.10절 |
 | FV15 | GPU | atlas 형식 셋·atlas 밖 텍스처 업로드, 갱신 사각형, 비움 뒤 재생성, 거리장 셰이더 픽셀 비교(UiToolkit UV6) |
 | FV16 | 사용처 | `TextRenderComponent`에 OnDemand 지정 시 Warning·그리지 않음, 머티리얼 Font 파라미터에 OnDemand·페이지 범위 밖 컴파일 오류, 엔진 글꼴 설정 로드, 내장 UI 글꼴이 에셋 없이 측정됨 |
 | FV17 | WOFF | WOFF1·WOFF2 임포트, Stream 지정 거부 |
