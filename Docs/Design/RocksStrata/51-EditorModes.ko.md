@@ -133,6 +133,7 @@ public:
     StringView ActiveId() const noexcept;
     EditorMode* Active() const noexcept;          // Selection이면 null
     void SetServices(Delegate<const PanelServices*()>&&) noexcept;
+    const PanelServices* Services() const noexcept;    // 모드 밖에서 쓰는 기능 모듈(식생 11.10절)
     void SetBlockQuery(Delegate<EditorModeBlock()>&&) noexcept;
     EditorModeBlock Block() const noexcept;       // None, NoLevel, Tryout
     void RequestUpdate() noexcept;                // 다시 그리기와 Tick 여부 다시 보기
