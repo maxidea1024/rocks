@@ -165,7 +165,7 @@
 |---|---|---|---|
 | `UBaseDynamicMeshComponent`·`UDynamicMeshComponent`(`RT/GeometryFramework`) | 같은 이름 | CR37 | CM20 |
 | `UDebugDrawComponent`(`RT/Engine/Classes/Debug/DebugDrawComponent.h`) | `DebugDrawComponent`(디버그 표시 기반 클래스) | CR23 | CM2 |
-| `UFXSystemComponent`(`ParticleSystemComponent.h` 안의 추상 기반) | `EffectComponent`(CD16 — 모듈 `EnginePlume`, 필드는 [Plume 12.1절](../Plume/12-GameplayIntegration.ko.md)) | CR38 | CM21 |
+| `UFXSystemComponent`(`ParticleSystemComponent.h` 안의 추상 기반) | `EffectComponent`(CD16 — 모듈 `EnginePlume`, `PrimitiveComponent` 파생(UE `UFXSystemComponent : UPrimitiveComponent`와 같다 — Plume PU6c2), 필드는 [Plume 12.1절](../Plume/12-GameplayIntegration.ko.md)) | CR38 | CM21 |
 
 ### 8.5 선행 작업
 
@@ -179,7 +179,7 @@
 | CR32 | world-space UI: Widget 층을 render target에 그리기, world hit test·포인터 입력 라우팅 | 설계 있음(코드 없음) | UiToolkit 5.9절 "월드 공간 Widget", 3절 `WorldIntegration` 행의 `UWidgetComponent` 대응 | [UI 툴킷](../UiToolkit/README.ko.md) 5.9절·UT6, EIP 21.4절 |
 | CR33 | 미디어 재생: 영상 디코드·텍스처 출력·오디오 동기 | 없음 | — | 미디어 문서(없음) |
 | CR34 | 절차 오디오 source: 게임 코드가 PCM을 생성해 voice로 넣는 경로(`SoundGenerator`) — `USynthComponent` 대체 | 설계(AU10 단계) | AU 9.1절 "`USynthComponent`(procedural은 `SoundGenerator` source 입력으로 — AU10)" | AU |
-| CR35 | 지형·식생: heightfield·tile LOD·지형 머티리얼 layer·지형 충돌(Jolt heightfield)·spline, 식생 인스턴스·grass 자동 배치·절차 배치·바람 | 없음 | EIP 21절 "terrain heightfield/tile LOD, foliage instancing·wind … P2" | 지형: [지형](../Terrain/README.ko.md)(TN0 스펙), 식생: 문서 없음 |
+| CR35 | 지형·식생: heightfield·tile LOD·지형 머티리얼 layer·지형 충돌(Jolt heightfield)·spline, 식생 인스턴스·grass 자동 배치·절차 배치·바람 | 없음 | EIP 21절 "terrain heightfield/tile LOD, foliage instancing·wind … P2" | 지형: [지형](../Terrain/README.ko.md)(TN0 스펙), 식생: [식생](../Foliage/README.ko.md)(초안. 엔진이 아니라 플러그인) |
 | CR36 | HLOD 생성·쿠킹(World Partition, CR22), 텍스처 스트리밍 빌드 데이터 | 없음 | — | EIP 10.2절, TextureStreaming |
 | CR37 | 동적 메시 자료 구조(UE `FDynamicMesh3`)와 실행 중 메시 갱신 렌더 경로(동적 인스턴스 종류) | 없음 | — | 메시 문서(MA)·RN 4.2절 인스턴스 종류. 상세 설계는 [동적 메시](../DynamicMesh/README.ko.md) |
 | CR38 | VFX 시스템(System·Emitter·Module, CPU → GPU 시뮬레이션) | [Plume](../Plume/README.ko.md) 스펙(UE Niagara 대응) | EIP 21절 | [Plume](../Plume/README.ko.md) |

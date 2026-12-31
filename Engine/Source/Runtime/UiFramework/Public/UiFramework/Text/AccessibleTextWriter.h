@@ -34,7 +34,8 @@ public:
     // 지금 줄에 글자(caret이 서는 묶음) 하나를 더한다. text는 비어 있지 않은 올바른 UTF-8이고,
     // horizontal은 가로 구간이다. 줄바꿈도 글자 하나("\n")다.
     Result<void> AddCharacter(StringView text, Interval<float> horizontal) noexcept;
-    // 배치한 레이블의 줄과 글자를 모두 더한다. 좌표는 레이블의 로컬이다.
+    // 배치한 레이블의 줄과 글자를 모두 더한다. 좌표는 레이블의 로컬이다. 글꼴을 기다리는 레이블은
+    // 원문을 줄바꿈으로만 나누고 자리는 모두 0이다.
     Result<void> AddLabel(const TextLabel& label) noexcept;
     // 배치한 레이블의 묶음마다 가로 구간을 spans에 쓴다(번째는 글의 차례). 그려지지 않는 줄바꿈은
     // 비어 있다. 글자를 AddCharacter로 직접 넣는 부품이 쓴다.
@@ -48,6 +49,8 @@ public:
     usize ByteCount() const noexcept;
 
 private:
+    // 자리를 모르는 글을 더한다(글자는 code point 하나씩이다).
+    Result<void> AddPendingText(StringView text) noexcept;
     Result<void> WriteWords(TextShaper& shaper) noexcept;
 
     Allocator& allocator_;

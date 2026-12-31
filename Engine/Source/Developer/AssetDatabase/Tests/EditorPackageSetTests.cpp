@@ -6,6 +6,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <Core/FileError.h>

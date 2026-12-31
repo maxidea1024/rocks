@@ -46,7 +46,8 @@ rocks_expand_verified_source() {
 
     rm -rf "$destination.unpack" "$destination"
     mkdir -p "$destination.unpack" "$(dirname "$destination")"
-    tar -xzf "$archive" -C "$destination.unpack"
+    # tar recognizes the compression by itself (gzip or bzip2).
+    tar -xf "$archive" -C "$destination.unpack"
     # Not "count": the callers' dependency and patch loops use that name (POSIX sh has no local variables).
     topLevel=$(find "$destination.unpack" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
     if [ "$topLevel" != "1" ]; then

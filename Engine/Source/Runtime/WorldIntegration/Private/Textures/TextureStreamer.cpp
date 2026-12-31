@@ -10,8 +10,9 @@
 #include <RenderData/TextureStreamingSettings.h>
 
 // 등록과 사용 기록의 표, 공개 함수다. 계산은 TextureStreamerPlan.cpp, 전송은
-// TextureStreamerTransfers.cpp, 다 올라왔는지의 판단은 TextureStreamerSettle.cpp에 있다
-// (Docs/Design/TextureStreaming 5.7.2절).
+// TextureStreamerTransfers.cpp, 다 올라왔는지의 판단은 TextureStreamerSettle.cpp, 정해진
+// 크기로 그리는 사용자는 TextureStreamerFixedSize.cpp, pin은 TextureStreamerPins.cpp, 장치 메모리가
+// 모자랄 때의 일은 TextureStreamerMemory.cpp에 있다(Docs/Design/TextureStreaming 5.7.2절).
 namespace rocks {
 
 namespace {
@@ -21,19 +22,25 @@ bool IsBoostValid(float boost) noexcept {
     return boost > 0.0f && boost <= MaxBoost;
 }
 
+// 계수가 뜻이 있는 종류인가다.
+bool HasFactor(TextureUseKind kind) noexcept {
+    return kind == TextureUseKind::Measured || kind == TextureUseKind::FixedSize;
+}
+
 } // namespace
 
 TextureStreamer::TextureStreamer(Allocator& allocator, WorkerScheduler* scheduler,
                                  render::RenderLane& lane, graphics::Device& device,
                                  TextureMipProvider& provider) noexcept
-    : allocator_(allocator), scheduler_(scheduler), lane_(lane), provider_(provider),
-      planner_(allocator), transfers_(allocator, lane, device), textures_(allocator),
-      assets_(allocator), assetWorlds_(allocator), users_(allocator), uses_(allocator),
-      assetIndices_(allocator), dirtyTextures_(allocator), dirtyUses_(allocator),
-      removedTextures_(allocator), removedUses_(allocator), waitingFixed_(allocator),
-      watchedUsers_(allocator), watchedWorlds_(allocator), texturesByPlan_(allocator),
-      activeTransfers_(allocator), results_(allocator), changes_(allocator), viewpoints_(allocator),
-      cycleViewpoints_(allocator) {
+    : allocator_(allocator), scheduler_(scheduler), lane_(lane), device_(device),
+      provider_(provider), planner_(allocator), transfers_(allocator, lane, device),
+      textures_(allocator), assets_(allocator), assetWorlds_(allocator), users_(allocator),
+      uses_(allocator), assetIndices_(allocator), pins_(allocator), dirtyTextures_(allocator),
+      dirtyUses_(allocator), removedTextures_(allocator), removedUses_(allocator),
+      waitingFixed_(allocator), shortTextures_(allocator), watchedUsers_(allocator),
+      watchedWorlds_(allocator), texturesByPlan_(allocator), activeTransfers_(allocator),
+      results_(allocator), changes_(allocator), viewpoints_(allocator), cycleViewpoints_(allocator),
+      cyclePins_(allocator), cyclePinOwners_(allocator) {
 }
 
 TextureStreamer::~TextureStreamer() noexcept {
@@ -49,13 +56,18 @@ TextureStreamer::ApplySettings(const render::TextureStreamingSettings& settings)
     residency.framesPerUpdate = settings.framesPerUpdate;
     residency.poolBytes = settings.poolMebibytes != 0 ? settings.poolMebibytes * Mebibyte
                                                       : NumericLimits<uint64>::Max();
+    residency.limitToDevice = settings.limitToVram;
     residency.temporaryBytes = settings.temporaryMebibytes * Mebibyte;
     residency.hiddenScale = settings.hiddenScale;
     residency.maxHiddenBoost = settings.maxHiddenBoost;
     residency.maxEffectiveScreenSize = settings.maxScreenSize;
-    // 실패하면 아무것도 바꾸지 않도록 실패할 수 있는 것을 먼저 한다. SetBoost는 여기서 실패하지
-    // 않는다.
-    const Result<void> set = IsBoostValid(settings.boost)
+    // 실패하면 아무것도 바꾸지 않도록 실패할 수 있는 것을 먼저 한다. SetBoost와 SetGroupLevels는
+    // 여기서 실패하지 않는다.
+    const streaming::TextureGroupLevels levels{.quality = settings.groupQualityLevel,
+                                               .maxQuality = settings.groupMaxQualityLevel,
+                                               .memoryTier = settings.groupMemoryTier};
+    const Result<void> set = IsBoostValid(settings.boost) && settings.vramPercent <= 100 &&
+                                     streaming::AreTextureGroupLevelsValid(levels)
                                  ? SetSettings(residency)
                                  : Result<void>::Failure(ErrorCode::InvalidArgument);
     if (!set) {
@@ -70,9 +82,19 @@ TextureStreamer::ApplySettings(const render::TextureStreamingSettings& settings)
         return Result<void>::Failure(set.Error());
     }
 
+    deviceSettings_.percent = settings.vramPercent;
+    deviceSettings_.reserveBytes = settings.vramReserveMebibytes * Mebibyte;
     (void)SetBoost(settings.boost);
+    (void)SetGroupLevels(levels);
     SetMipBias(settings.mipBias);
+    SetUploadLimits({.maxUploads = settings.maxUploadsPerFrame,
+                     .maxUploadBytes = settings.uploadMebibytesPerFrame * Mebibyte});
     SetEnabled(settings.enabled);
+    if (settings.retryRequests != retryRequests_) {
+        retryRequests_ = settings.retryRequests;
+        ClearFailures();
+    }
+
     return Result<void>::Success();
 }
 
@@ -124,6 +146,26 @@ void TextureStreamer::SetMipBias(uint32 mipBias) noexcept {
     }
 }
 
+Result<void> TextureStreamer::SetGroupLevels(const streaming::TextureGroupLevels& levels) noexcept {
+    if (!streaming::AreTextureGroupLevelsValid(levels)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (groupLevels_ == levels) {
+        return Result<void>::Success();
+    }
+
+    groupLevels_ = levels;
+    for (usize index = 0; index < textures_.SlotCount(); ++index) {
+        if (TextureRow* row = textures_.FindAt(index)) {
+            row->descChanged = true;
+            UpdateTarget(static_cast<uint32>(index));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> TextureStreamer::SetBoost(float boost) noexcept {
     if (!IsBoostValid(boost)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -172,6 +214,8 @@ Result<StreamedTextureId> TextureStreamer::Add(const StreamedTextureDesc& desc) 
                         : Move(reserved);
     reserved =
         reserved ? waitingFixed_.TryEnsureCapacity(waitingFixed_.Size() + count) : Move(reserved);
+    reserved =
+        reserved ? shortTextures_.TryEnsureCapacity(shortTextures_.Size() + count) : Move(reserved);
     // Tick 하나에서 등록 하나가 전송을 끝내고 다음 전송을 시작하지 못하면 결과가 둘이다.
     reserved = reserved ? changes_.TryEnsureCapacity(count * 2) : Move(reserved);
     if (!reserved) {
@@ -206,6 +250,7 @@ Result<StreamedTextureId> TextureStreamer::Add(const StreamedTextureDesc& desc) 
     if (desc.primary) {
         assetRow.primary = id;
         MarkUsesOfAsset(asset.Value());
+        ForgetDrawnMips(asset.Value());
     }
 
     UpdateTarget(id.slot.index);
@@ -241,6 +286,7 @@ void TextureStreamer::Remove(StreamedTextureId texture) noexcept {
     }
 
     fixedBytes_ -= row.countedBytes;
+    tailBytes_ -= row.countedTailBytes;
     // dirtyTextures_와 waitingFixed_의 옛 항목은 꺼낼 때 살아 있는지 보고 거른다.
     (void)textures_.TryRemove(texture.slot);
     --assetRow.textures;
@@ -263,6 +309,7 @@ void TextureStreamer::MakePrimary(StreamedTextureId texture) noexcept {
     const uint32 previous = IndexOf(assetRow.primary);
     assetRow.primary = texture;
     MarkUsesOfAsset(asset);
+    ForgetDrawnMips(asset);
     // 자리를 모르는 사용자는 primary 등록의 desc에만 든다.
     if (previous != NoIndex) {
         InheritPlan(textures_.ElementAt(previous), textures_.ElementAt(index));
@@ -330,6 +377,8 @@ void TextureStreamer::ClearFailures() noexcept {
     // 계획의 실패 기록은 계산이 멈춘 때에 지운다.
     WaitForCycle();
     planner_.ClearAllFailures();
+    pressure_ = {};
+    deviceLost_ = false;
     ++changeSerial_;
     for (usize index = 0; index < textures_.SlotCount(); ++index) {
         if (TextureRow* row = textures_.FindAt(index)) {
@@ -339,13 +388,27 @@ void TextureStreamer::ClearFailures() noexcept {
     }
 }
 
-uint32 TextureStreamer::RequiredMips(const TextureRow& row) noexcept {
-    return row.desc.plan.mipCount - row.desc.plan.optionalMips;
+uint32 TextureStreamer::RequiredMips(StreamedTextureId texture) const noexcept {
+    const TextureRow* row = textures_.Find(texture.slot);
+    return row != nullptr ? RequiredMips(*row) : 0;
 }
 
-uint32 TextureStreamer::AvailableMips(const TextureRow& row) noexcept {
-    const bool optional = row.desc.plan.optionalMipsAvailable && !row.optionalFailed;
-    return optional ? row.desc.plan.mipCount : RequiredMips(row);
+uint32 TextureStreamer::RequiredMips(const TextureRow& row) const noexcept {
+    const streaming::StreamingTextureDesc& plan = row.desc.plan;
+    const streaming::TextureMipLimit limit =
+        streaming::SelectTextureMipLimit(row.desc.group, groupLevels_);
+    return math::Min(plan.mipCount - plan.optionalMips,
+                     limit.Apply(plan.mipCount, plan.residentTailMips));
+}
+
+uint32 TextureStreamer::AvailableMips(const TextureRow& row) const noexcept {
+    const streaming::StreamingTextureDesc& plan = row.desc.plan;
+    if (!plan.optionalMipsAvailable || row.optionalFailed) {
+        return RequiredMips(row);
+    }
+
+    return streaming::SelectTextureMipLimit(row.desc.group, groupLevels_)
+        .Apply(plan.mipCount, plan.residentTailMips);
 }
 
 void TextureStreamer::ForgetFailures(TextureRow& row) noexcept {
@@ -354,6 +417,7 @@ void TextureStreamer::ForgetFailures(TextureRow& row) noexcept {
     // 고정 목표일 때의 실패를 계획에 넘기지 않는다. 넘기면 계획도 그 mip을 다시 올리지 않는다.
     row.failedMips = 0;
     row.forgetsPlanFailures = true;
+    ForgetShortage(row);
 }
 
 uint32 TextureStreamer::KeptMipsOf(const TextureRow& row) noexcept {
@@ -484,11 +548,9 @@ bool TextureStreamer::IsPlaceValid(const TextureUserPlace& place) noexcept {
 bool TextureStreamer::AreUsesValid(Span<const TextureUse> uses) noexcept {
     for (const TextureUse& use : uses) {
         const bool factorValid = math::IsFinite(use.texelFactor) && use.texelFactor > 0.0f;
-        const bool kindValid = use.kind == TextureUseKind::Ignored ||
-                               use.kind == TextureUseKind::Measured ||
-                               use.kind == TextureUseKind::FullMips;
-        if (use.texture.IsNull() || !kindValid ||
-            (use.kind == TextureUseKind::Measured && !factorValid)) {
+        const bool kindValid =
+            use.kind == TextureUseKind::Ignored || use.kind == TextureUseKind::FullMips;
+        if (use.texture.IsNull() || !(kindValid || (HasFactor(use.kind) && factorValid))) {
             return false;
         }
     }
@@ -526,8 +588,11 @@ Result<uint32> TextureStreamer::AddUses(uint32 user, Span<const TextureUse> uses
         row.asset = asset.Value();
         row.assetWorld = assetWorld.Value();
         // 다른 종류의 계수는 뜻이 없다.
-        row.texelFactor = use.kind == TextureUseKind::Measured ? use.texelFactor : 0.0f;
+        row.texelFactor = HasFactor(use.kind) ? use.texelFactor : 0.0f;
         row.kind = use.kind;
+        const TextureRow* texture = textures_.Find(assets_.ElementAt(asset.Value()).primary.slot);
+        row.drawnMips = texture != nullptr ? KeptMipsOf(*texture) : 0;
+        row.lowestMips = row.drawnMips;
         row.nextOfUser = first;
         AssetRow& assetRow = assets_.ElementAt(asset.Value());
         row.nextOfAsset = assetRow.firstUse;
@@ -551,6 +616,8 @@ Result<uint32> TextureStreamer::AddUses(uint32 user, Span<const TextureUse> uses
                 assetRow.unmeasured + assetRow.fullMips == 0 ? changeSerial_ : assetRow.wholeSerial;
             ++assetRow.fullMips;
         }
+
+        assetRow.fixedSizes += use.kind == TextureUseKind::FixedSize ? 1u : 0u;
     }
 
     return Result<uint32>::Success(first);
@@ -575,6 +642,7 @@ void TextureStreamer::RemoveUses(uint32 first) noexcept {
         }
 
         asset.fullMips -= row.kind == TextureUseKind::FullMips ? 1u : 0u;
+        asset.fixedSizes -= row.kind == TextureUseKind::FixedSize ? 1u : 0u;
         (void)uses_.TryRemove(uses_.HandleAt(index));
         RemoveAssetWorld(row.assetWorld);
         ReleaseAssetIfUnused(row.asset);
@@ -622,6 +690,7 @@ Result<TextureUserId> TextureStreamer::AddUser(uint32 world, const TextureUserPl
         WatchWorld(uses_.ElementAt(index).assetWorld);
     }
 
+    StartFixedSizes(added.Value().index);
     return Added::Success(TextureUserId{added.Value()});
 }
 
@@ -646,6 +715,7 @@ Result<void> TextureStreamer::SetUses(TextureUserId user, Span<const TextureUse>
     row->firstUse = first.Value();
     // 배율만 매 프레임 바뀌는 물체도 언젠가 계산이 따라잡도록, 새 텍스처가 없으면 그대로 둔다.
     row->usesSerial = startsTexture ? changeSerial_ : row->usesSerial;
+    StartFixedSizes(user.slot.index);
     return Result<void>::Success();
 }
 
@@ -666,6 +736,10 @@ bool TextureStreamer::InheritUses(uint32 first, uint32 previous) noexcept {
                 known = true;
                 use.settled = row.settled;
                 use.wantedMips = row.wantedMips;
+                // 목록을 바꾸면서 다시 그렸는지는 모른다. 어느 쪽이든 흐린 채로 남지 않는 값을
+                // 쓴다.
+                use.drawnMips = math::Min(use.drawnMips, row.drawnMips);
+                use.lowestMips = math::Min(use.lowestMips, row.lowestMips);
             }
 
             // 계획 기록은 마지막으로 보인 때를 갖고 있다. 하나를 둘이 갖지 않도록 옛 것에서 뗀다.
@@ -775,9 +849,18 @@ void TextureStreamer::MarkTexture(uint32 index) noexcept {
     ++changeSerial_;
     TextureRow& row = textures_.ElementAt(index);
     const uint64 bytes = FixedBytesOf(row);
+    if (bytes > row.countedBytes) {
+        fixedSerial_ = changeSerial_;
+    }
+
     fixedBytes_ += bytes;
     fixedBytes_ -= row.countedBytes;
     row.countedBytes = bytes;
+    const uint64 tailBytes =
+        FixedTarget(row) == 0 ? row.desc.plan.BytesFor(row.desc.plan.residentTailMips) : 0;
+    tailBytes_ += tailBytes;
+    tailBytes_ -= row.countedTailBytes;
+    row.countedTailBytes = tailBytes;
     if (!row.dirty) {
         row.dirty = true;
         (void)dirtyTextures_.TryPushBack(index);
@@ -789,9 +872,10 @@ uint64 TextureStreamer::FixedBytesOf(const TextureRow& row) const noexcept {
         return 0;
     }
 
-    const uint32 mips =
-        row.transferring ? math::Max(row.residentMips, row.requestedMips) : row.residentMips;
-    return row.desc.plan.BytesFor(mips);
+    // 아직 올리지 않은 것도 목표의 크기로 센다. 그래야 계획이 그만큼 자리를 비운다.
+    const uint32 requested = row.transferring ? row.requestedMips : row.residentMips;
+    const uint32 wanted = row.fixedFailed ? 0 : FixedTarget(row);
+    return row.desc.plan.BytesFor(math::Max(row.residentMips, math::Max(requested, wanted)));
 }
 
 void TextureStreamer::MarkUse(uint32 index) noexcept {
@@ -817,6 +901,7 @@ TextureStreamerStats TextureStreamer::Stats() const noexcept {
     stats.textures = textures_.Size();
     stats.users = users_.Size();
     stats.uses = uses_.Size();
+    stats.pins = pins_.Size();
     for (const TextureRow& row : textures_) {
         const uint32 target = FixedTarget(row);
         stats.plannedTextures += row.planned ? 1u : 0u;
@@ -827,6 +912,11 @@ TextureStreamerStats TextureStreamer::Stats() const noexcept {
     }
 
     stats.fixedBytes = fixedBytes_;
+    stats.memoryCeiling = MemoryCeiling();
+    stats.deviceLimitBytes =
+        pressure_.CeilingBytes() != NumericLimits<uint64>::Max() ? pressure_.CeilingBytes() : 0;
+    stats.deviceMemoryFailures = deviceMemoryFailures_;
+    stats.memoryRests = memoryRests_;
     stats.pendingChanges =
         dirtyTextures_.Size() + dirtyUses_.Size() + removedTextures_.Size() + removedUses_.Size();
     // 계산 작업이 쓰는 중일 수 있으므로 거둘 때 적어 둔 값을 준다.

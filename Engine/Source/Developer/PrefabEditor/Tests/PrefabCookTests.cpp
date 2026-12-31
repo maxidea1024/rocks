@@ -6,6 +6,7 @@
 #include <Prefab/PrefabCookFlatten.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <AssetNugget/ScriptClassCookSource.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
@@ -720,16 +721,16 @@ TEST(PrefabCook_EditorOnlyStripped) {
     auto probe = world.AddComponent<ReferenceProbeComponent>(kept);
     auto under = world.AddComponent<SubobjectSceneComponent>(editorActor);
     REQUIRE(marker && probe && under);
-    REQUIRE(world.With<ReferenceProbeComponent>(
-        probe.Value(), [&](ReferenceProbeComponent& value) noexcept {
-            value.weak = WeakObjectRef<Object>(marker.Value());
+    const auto refer = [&](ReferenceProbeComponent& value) noexcept {
+        value.weak = WeakObjectRef<Object>(marker.Value());
 #if ROCKS_WITH_EDITOR_DATA
-            return world.Objects().SetReference(world.Access(), probe.Value(), value.editorStrong,
-                                                marker.Value());
+        return world.Objects().SetReference(world.Access(), probe.Value(), value.editorStrong,
+                                            marker.Value());
 #else
-            return Result<void>::Success();
+        return Result<void>::Success();
 #endif
-        }));
+    };
+    REQUIRE(world.With<ReferenceProbeComponent>(probe.Value(), refer));
     CookComponentGuids guids;
     REQUIRE(guids.Add(marker.Value()) && guids.Add(probe.Value()) && guids.Add(under.Value()));
     const ObjectHandle roots[] = {kept, editorActor};
@@ -773,17 +774,14 @@ TEST(PrefabCook_EditorOnlyStripped) {
     }
 
     REQUIRE(!spawnedProbe.IsNull());
-    CHECK(gameWorld
-              .With<ReferenceProbeComponent>(spawnedProbe,
-                                             [](ReferenceProbeComponent& value) noexcept {
-                                                 bool empty = value.weak.Handle().IsNull();
+    const auto refersToNothing = [](ReferenceProbeComponent& value) noexcept {
+        bool empty = value.weak.Handle().IsNull();
 #if ROCKS_WITH_EDITOR_DATA
-                                                 empty =
-                                                     empty && value.editorStrong.Handle().IsNull();
+        empty = empty && value.editorStrong.Handle().IsNull();
 #endif
-                                                 return empty;
-                                             })
-              .Value());
+        return empty;
+    };
+    CHECK(gameWorld.With<ReferenceProbeComponent>(spawnedProbe, refersToNothing).Value());
 }
 
 // EditorOnly 검증 위반 셋은 각각 쿠킹 오류이고 진단 코드가 그 위반이다(16.37.2절 C5 2 —

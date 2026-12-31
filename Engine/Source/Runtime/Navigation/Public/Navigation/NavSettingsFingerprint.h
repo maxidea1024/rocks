@@ -57,4 +57,16 @@ ROCKS_NAVIGATION_API Result<void>
 FindUnusableLevelAgents(Span<const uint8> data, Span<const NavAgentFingerprint> expected,
                         Array<NavUnusableLevelAgent>& out) noexcept;
 
+// data에 자리가 없는 agent의 이름 글자를 out 끝에 더한다(expected 순서 — 12.8절). 보는 agent는
+// expected 가운데 mapAgents가 이름을 준 것이고, mapAgents가 비면 모두다. 걷는 영역이 없는
+// 데이터(모든 agent의 상자 0)는 더할 것이 없다. 실패: 열기 오류, OutOfMemory.
+//
+// 사용 예(쿠킹 Warning):
+//   Array<String> missing(allocator);
+//   auto found = FindMissingLevelAgents(bytes, expected.View(), mapAgents.View(), missing);
+ROCKS_NAVIGATION_API Result<void> FindMissingLevelAgents(Span<const uint8> data,
+                                                         Span<const NavAgentFingerprint> expected,
+                                                         Span<const String> mapAgents,
+                                                         Array<String>& out) noexcept;
+
 } // namespace rocks

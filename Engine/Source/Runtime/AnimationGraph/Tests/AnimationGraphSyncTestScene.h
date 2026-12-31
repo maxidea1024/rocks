@@ -1,10 +1,10 @@
 #pragma once
 
+#include "../../AnimationRuntime/Tests/BlendMarkerTestSupport.h"
 #include "AnimationGraphPlayTestScene.h"
 
 #include <AnimationGraph/AnimationBlendPlayback.h>
 #include <AnimationGraph/AnimationClipPlayback.h>
-#include <AnimationRuntime/Tests/BlendMarkerTestSupport.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 

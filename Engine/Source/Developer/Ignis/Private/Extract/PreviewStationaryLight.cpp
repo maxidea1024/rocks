@@ -1,6 +1,8 @@
 #include <Ignis/PreviewStationaryLight.h>
 
+#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <IgnisCore/Scene/BakeScene.h>
@@ -61,6 +63,12 @@ PreviewStationaryLight PreviewOf(ObjectHandle component, const BakeLight& light,
 
 Result<void> CollectLight(World& world, Allocator& allocator, ObjectHandle component,
                           Array<Candidate>& candidates) noexcept {
+    // 추출처럼 곧 없어질 컴포넌트는 뺀다.
+    if (world.IsPendingDestroy(component) ||
+        !bake_extract::IsBakeLightComponent(world, component)) {
+        return Result<void>::Success();
+    }
+
     bake_extract::LightValues values;
     if (auto read = bake_extract::ReadLightValues(world, component, values); !read) {
         return read;
@@ -84,18 +92,34 @@ Result<void> CollectLight(World& world, Allocator& allocator, ObjectHandle compo
     return candidates.TryPushBack(Move(candidate));
 }
 
-Result<void> CollectLights(World& world, Allocator& allocator,
-                           Array<Candidate>& candidates) noexcept {
+// 파괴 대기가 아닌 Level의 Actor인지다.
+bool IsInLiveLevel(const World& world, ObjectHandle actor) noexcept {
+    auto level = world.GetActorLevel(actor);
+    if (!level) {
+        return false;
+    }
+
+    auto pending = world.IsLevelPendingDestroy(level.Value());
+    return pending && !pending.Value();
+}
+
+// 끌어 놓기의 미리보기 Actor인지다. 굽기처럼 뺀다(World::ForEachActor는 넘기지 않는다).
+bool IsPreviewActor([[maybe_unused]] const World& world,
+                    [[maybe_unused]] ObjectHandle actor) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return world.IsEditorPreviewActor(actor);
+#else
+    return false;
+#endif
+}
+
+// World의 모든 Actor에서 후보를 모은다.
+Result<void> CollectWorldLights(World& world, Allocator& allocator,
+                                Array<Candidate>& candidates) noexcept {
     Array<ObjectHandle> actors(allocator);
     Result<void> listed = Result<void>::Success();
     world.ForEachActor([&](ObjectHandle actor) noexcept {
-        auto level = world.GetActorLevel(actor);
-        if (!listed || !level) {
-            return;
-        }
-
-        auto pending = world.IsLevelPendingDestroy(level.Value());
-        if (pending && !pending.Value()) {
+        if (listed && IsInLiveLevel(world, actor)) {
             listed = actors.TryPushBack(actor);
         }
     });
@@ -110,12 +134,6 @@ Result<void> CollectLights(World& world, Allocator& allocator,
         }
 
         for (const ObjectHandle component : components) {
-            // 추출처럼 곧 없어질 컴포넌트는 뺀다.
-            if (world.IsPendingDestroy(component) ||
-                !bake_extract::IsBakeLightComponent(world, component)) {
-                continue;
-            }
-
             if (auto collected = CollectLight(world, allocator, component, candidates);
                 !collected) {
                 return collected;
@@ -126,20 +144,36 @@ Result<void> CollectLights(World& world, Allocator& allocator,
     return Result<void>::Success();
 }
 
-} // namespace
+// 받은 광원에서 후보를 모은다. World 전체를 볼 때와 같은 것을 뺀다.
+Result<void> CollectListedLights(World& world, Allocator& allocator,
+                                 Span<const ObjectHandle> components,
+                                 Array<Candidate>& candidates) noexcept {
+    // 같은 광원이 두 번 들어가면 자기와 겹쳐 채널을 하나 더 쓴다.
+    HashSet<ObjectHandle> seen(allocator);
+    for (const ObjectHandle component : components) {
+        const ObjectHandle actor = world.GetOwningActor(component);
+        if (actor.IsNull() || seen.Contains(component) || world.IsPendingDestroy(actor) ||
+            world.IsTransientActor(actor) || IsPreviewActor(world, actor) ||
+            !IsInLiveLevel(world, actor)) {
+            continue;
+        }
 
-} // namespace PreviewStationaryLight_cpp
+        if (auto added = seen.Add(component); !added) {
+            return Result<void>::Failure(added.Error());
+        }
 
-Result<void> AssignPreviewShadowChannels(World& world,
-                                         Array<PreviewStationaryLight>& out) noexcept {
-    using namespace PreviewStationaryLight_cpp;
-    out.Clear();
-    Allocator& allocator = out.GetAllocator();
-    Array<Candidate> candidates(allocator);
-    if (auto collected = CollectLights(world, allocator, candidates); !collected) {
-        return collected;
+        if (auto collected = CollectLight(world, allocator, component, candidates); !collected) {
+            return collected;
+        }
     }
 
+    return Result<void>::Success();
+}
+
+// 후보를 굽기의 순서로 놓고 채널을 준다.
+Result<void> AssignChannels(Array<Candidate>& candidates,
+                            Array<PreviewStationaryLight>& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
     // 채널은 광원 번호 순서에 기댄다. 후보만 남겨도 후보 사이의 순서는 추출과 같다.
     algo::Sort(candidates.View(), [](const Candidate& left, const Candidate& right) noexcept {
         return LightBakeKeyLess(left.light.key, right.light.key);
@@ -166,6 +200,28 @@ Result<void> AssignPreviewShadowChannels(World& world,
 
     out = Move(lights);
     return Result<void>::Success();
+}
+
+} // namespace
+
+} // namespace PreviewStationaryLight_cpp
+
+Result<void> AssignPreviewShadowChannels(World& world,
+                                         Array<PreviewStationaryLight>& out) noexcept {
+    using namespace PreviewStationaryLight_cpp;
+    out.Clear();
+    Array<Candidate> candidates(out.GetAllocator());
+    auto collected = CollectWorldLights(world, out.GetAllocator(), candidates);
+    return collected ? AssignChannels(candidates, out) : Move(collected);
+}
+
+Result<void> AssignPreviewShadowChannels(World& world, Span<const ObjectHandle> components,
+                                         Array<PreviewStationaryLight>& out) noexcept {
+    using namespace PreviewStationaryLight_cpp;
+    out.Clear();
+    Array<Candidate> candidates(out.GetAllocator());
+    auto collected = CollectListedLights(world, out.GetAllocator(), components, candidates);
+    return collected ? AssignChannels(candidates, out) : Move(collected);
 }
 
 } // namespace rocks

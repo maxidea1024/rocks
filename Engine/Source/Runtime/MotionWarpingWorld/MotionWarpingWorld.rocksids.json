@@ -3,6 +3,48 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::MotionWarpCondition::comparison",
+      "id": "c03ad155f0de4cb9ae2f6b08a2976649",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpCondition::component",
+      "id": "b357f8c8d1304f08a78e76197dae8ec2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpCondition::margin",
+      "id": "19517d9e75104b5a8a826f09308bc51b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpCondition::measure",
+      "id": "c345544cf36a4ad08901ea09fcd6c0ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpCondition::measuresComponent",
+      "id": "7b5c9cb53c1c41b48a1257ba3b3f6b12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpCondition::value",
+      "id": "6d45096dc51c46be988bb2d6a4ddc23d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MotionWarpTargetScriptValue::bone",
       "id": "3d8cddd6175b4431bc60a6d1080050f6",
       "aliases": [],
@@ -178,6 +220,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::MotionWarpingComponent::ScriptAddTargetRule",
+      "id": "408cebc817dc4eaaa4eafff106e4091a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::MotionWarpingComponent::ScriptHasTarget",
       "id": "7d33ccd1258243429e3b534cf74efd06",
       "aliases": [],
@@ -199,6 +248,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::MotionWarpingComponent::ScriptRemoveTargetRules",
+      "id": "a3f8f355b0864592b4b99f0c3266cc0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::MotionWarpingComponent::ScriptSetTarget",
       "id": "2bbbbb9672ce4fe6952df49a86facd5d",
       "aliases": [],
@@ -208,6 +264,13 @@
       "kind": "function",
       "name": "rocks::MotionWarpingComponent::SetDrawsWarps",
       "id": "5f487c91cf4b49e6865cb5ff1ad80a51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpCondition",
+      "id": "a9ba0ad1f451436ab1e1fd1b73a880da",
       "aliases": [],
       "retired": false
     },

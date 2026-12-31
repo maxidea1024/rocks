@@ -1,5 +1,6 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/Common/MeshAliasTableData.h>
 #include <Mesh/Common/MeshPolyteValidation.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>

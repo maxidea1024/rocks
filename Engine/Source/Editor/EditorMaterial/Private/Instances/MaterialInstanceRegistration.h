@@ -18,6 +18,7 @@
 #include <EditorBackend/AssetEditing/AssetPreSaveHook.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
@@ -157,6 +158,8 @@ private:
     ShellExtensionToken preSave_;
     CommandSetToken commandsToken_;
     MenuOwnerToken menuOwner_;
+    // 이름을 짓는 중인 새 인스턴스다. 만드는 함수가 이 등록을 부른다.
+    AssetBrowsingToken naming_;
 };
 
 } // namespace rocks::editor

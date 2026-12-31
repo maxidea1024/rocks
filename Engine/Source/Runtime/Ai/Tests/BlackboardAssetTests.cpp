@@ -493,7 +493,7 @@ TEST(BlackboardAsset_PackageRoundTrip) {
         entry.keyType.nameDefault = hello;
         return true;
     }));
-    REQUIRE(AddKey(env, child, "Text", BlackboardKeyKind::String, [&](BlackboardEntry& entry) {
+    const auto fillText = [&](BlackboardEntry& entry) {
 #if ROCKS_WITH_EDITOR_DATA
         if (!SetEditorText(env, entry, "Shown text", "Debug")) {
             return false;
@@ -501,7 +501,8 @@ TEST(BlackboardAsset_PackageRoundTrip) {
 #endif
 
         return entry.keyType.stringDefault.TryAssign("Words").IsOk();
-    }));
+    };
+    REQUIRE(AddKey(env, child, "Text", BlackboardKeyKind::String, fillText));
     REQUIRE(AddKey(env, child, "Target", BlackboardKeyKind::Object, [](BlackboardEntry& entry) {
         entry.keyType.baseClass = GeneratedType<Actor>::Id();
         return true;

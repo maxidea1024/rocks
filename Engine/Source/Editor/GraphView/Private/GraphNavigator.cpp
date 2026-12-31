@@ -11,6 +11,7 @@
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
 // 그래프 사이를 옮기는 일이다(Docs/Design/NodeGraph 11.4.20절 GD-V155·GD-V157).
@@ -23,6 +24,9 @@ constexpr TextLiteral GraphChildMenuHeading =
     Loc("GraphView.Navigate.ChildHeading", "Navigate to Graph", {.note = "Menu section heading"});
 constexpr TextLiteral GraphChildMenuToolTip =
     Loc("GraphView.Navigate.ChildToolTip", "Pick the graph to enter");
+
+// 도구 창의 입력은 첫 사용자의 것이다.
+constexpr uint32 GraphNavigatorUser = 0;
 
 // graph의 주인 노드가 있는 그래프다. 주 그래프거나 문서에 없으면 nullptr이다.
 const nodegraph::Graph* ParentGraph(const nodegraph::GraphReadView& view, Guid graph) noexcept {
@@ -308,6 +312,20 @@ bool GraphNavigator::Open(Guid graph) noexcept {
     return shown.IsOk();
 }
 
+void GraphNavigator::SetOnOpenInNewTab(OpenInNewTabHandler&& handler) noexcept {
+    onOpenInNewTab_ = Move(handler);
+}
+
+bool GraphNavigator::OpenByInput(Guid graph) noexcept {
+    const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
+    const ui::Application* const app = canvas ? ui::Application::Find(*canvas) : nullptr;
+    if (onOpenInNewTab_.IsBound() && app != nullptr && app->IsShiftDown(GraphNavigatorUser)) {
+        return onOpenInNewTab_.Execute(graph);
+    }
+
+    return Open(graph);
+}
+
 Guid GraphNavigator::Parent() const noexcept {
     const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
     if (!canvas || !HasModel()) {
@@ -398,7 +416,7 @@ bool GraphNavigator::Enter(Guid node) noexcept {
         }
     }
 
-    return !(child == Guid{}) && Open(child);
+    return !(child == Guid{}) && OpenByInput(child);
 }
 
 Result<void> GraphNavigator::CollectTrail(Array<GraphPlace>& out) const noexcept {
@@ -517,7 +535,7 @@ Result<void> GraphNavigator::FillChildMenu(ui::MenuBuilder& menu) noexcept {
     for (const GraphPlace& child : children) {
         menu.AddEntry(Text::FromValue(child.name.View()),
                       {.execute = Delegate<void()>::CreateLambda(
-                           [this, graph = child.graph]() noexcept { (void)Open(graph); }),
+                           [this, graph = child.graph]() noexcept { (void)OpenByInput(graph); }),
                        .toolTip = Text(GraphChildMenuToolTip)});
     }
 

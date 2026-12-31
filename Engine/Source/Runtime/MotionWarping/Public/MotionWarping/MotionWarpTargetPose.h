@@ -12,6 +12,9 @@ struct MotionWarpTargetPose {
     bool exists = false;
     // 참이면 매 진행 움직이는 목표다. 자리가 바뀌어도 처음부터 다시 맞추지 않는다.
     bool follows = false;
+    // 참이면 이번 진행에서 새로 들어서는 구간을 끈 채로 지난다. 시작과 끝을 알리지 않는다. 이미
+    // 지나던 구간은 그대로다.
+    bool disablesEntry = false;
     MotionWarpTargetMode mode = MotionWarpTargetMode::Warp;
     // World 공간(cm)이다.
     Vec3d location;

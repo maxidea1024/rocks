@@ -324,6 +324,7 @@ private:
     Result<void> TooDeep(StringView relative) noexcept;
     Result<void> FindPlugins(StringView relative, Array<String>& plugins, usize depth) noexcept;
     Result<void> Walk(StringView relative, bool programs, usize domain, usize depth) noexcept;
+    Result<bool> ReadTestOnly(StringView path, StringView shown) noexcept;
     // 플러그인·프로젝트 기술자(path)에서 도구 모듈(종류 Developer·Editor)의 이름을 toolModules_에
     // 담는다(전의 이름은 비운다). 틀린 기술자는 진단 뒤 ScanErrors()로 센다.
     template <typename Descriptor>

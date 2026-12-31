@@ -56,6 +56,13 @@ struct LightBakeRequest {
     bool keepIntermediate = false;
     // 비어 있지 않으면 게시하지 않고 이 폴더에 결과를 쓴다(bake-lighting --out-only).
     StringView outputDirectory;
+    // 참이면 굽는 중의 라이트맵과 볼륨을 World에 미리 보인다(14.20절). 모든 라이트맵의 초벌이 온 뒤
+    // 한꺼번에 켜지고, 끝나면 게시한 결과로 바뀐다. 취소하거나 실패하면 앞의 조명으로 돌아간다.
+    // World에 렌더 장면이 없으면 보이지 않을 뿐이다. 결과는 같다.
+    bool preview = false;
+    // 미리보기의 라이트맵에 진행 막대를 그린다. 굽는 동안 LightBakeSession::SetPreviewBars로
+    // 바꾼다.
+    bool showsPreviewBars = true;
     CancelToken cancel;
     // 비어 있으면 이 실행 파일 옆에서 IgnisWorker를 찾는다.
     StringView workerPath;

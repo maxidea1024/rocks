@@ -71,6 +71,7 @@ PlannedViewpoint PlanViewpoint(const StreamingViewpoint& viewpoint,
 void ClearDemand(PlannedTexture& texture) noexcept {
     texture.hiddenSize = 0.0;
     texture.visibleSize = 0.0;
+    texture.fixedSize = 0.0;
     texture.unseenFrames = detail::NeverSeenFrames;
     texture.unsizedUnseenFrames = detail::NeverSeenFrames;
     texture.useCount = 0;
@@ -87,8 +88,9 @@ void ClearDemand(PlannedTexture& texture) noexcept {
 ResidencyPlanner::ResidencyPlanner(Allocator& allocator) noexcept
     : textures_(allocator), uses_(allocator), changedTextures_(allocator), changedUses_(allocator),
       plannedTextures_(allocator), plannedUses_(allocator), demands_(allocator),
-      viewpoints_(allocator), frustumPlanes_(allocator), order_(allocator), streamOuts_(allocator),
-      streamIns_(allocator), cancellations_(allocator) {
+      viewpoints_(allocator), frustumPlanes_(allocator), order_(allocator), pins_(allocator),
+      pinResults_(allocator), pinOrder_(allocator), streamOuts_(allocator), streamIns_(allocator),
+      cancellations_(allocator) {
 }
 
 ResidencyPlanner::~ResidencyPlanner() noexcept = default;
@@ -205,6 +207,7 @@ Result<void> ResidencyPlanner::ReplaceTexture(StreamingTextureHandle texture,
     row->requestedMips = residentMips;
     row->failedMips = 0;
     row->failedOutMips = 0;
+    row->memoryLimit = {};
     changedTextures_[texture.slot.index] = true;
     return Result<void>::Success();
 }
@@ -282,6 +285,23 @@ Result<void> ResidencyPlanner::ReportFailure(StreamingTextureHandle texture, uin
         changedTextures_[texture.slot.index] = true;
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> ResidencyPlanner::SetMemoryLimit(StreamingTextureHandle texture,
+                                              const TextureMemoryLimit& limit) noexcept {
+    TextureRow* row = FindTexture(texture);
+    if (row == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (limit.maxMips != 0 &&
+        (limit.maxMips < row->desc.residentTailMips || limit.maxMips > row->desc.mipCount)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    row->memoryLimit = limit;
+    changedTextures_[texture.slot.index] = true;
     return Result<void>::Success();
 }
 
@@ -424,6 +444,7 @@ void ResidencyPlanner::CopyChangedRows() noexcept {
         planned.requestedMips = row->requestedMips;
         planned.failedMips = row->failedMips;
         planned.failedOutMips = row->failedOutMips;
+        planned.memoryLimit = row->memoryLimit;
         planned.generation = textures_.HandleAt(index).generation;
         planned.alive = true;
     }
@@ -454,6 +475,12 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
         planeCount += viewpoint.frustum.planeCount;
     }
 
+    for (const ResidencyPin& pin : input.pins) {
+        if (pin.mips == 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     // 마지막 조각이 실패하지 않도록 쓸 메모리를 모두 먼저 확보한다.
     const usize count = textures_.Size();
     if (auto reserved = viewpoints_.TryReserve(input.viewpoints.Size()); !reserved) {
@@ -465,6 +492,19 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
     }
 
     if (auto reserved = order_.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    const usize pinCount = input.pins.Size();
+    if (auto reserved = pins_.TryReserve(pinCount); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = pinResults_.TryReserve(pinCount); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = pinOrder_.TryReserve(pinCount); !reserved) {
         return reserved;
     }
 
@@ -491,6 +531,15 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
             PlanViewpoint(viewpoint, frustumPlanes_.View().Slice(first, planes.Size()), settings_));
     }
 
+    pins_.Clear();
+    pinResults_.Clear();
+    pinOrder_.Clear();
+    (void)pins_.TryAppend(input.pins);
+    for (usize index = 0; index < pinCount; ++index) {
+        (void)pinResults_.TryPushBack(ResidencyPinResult{});
+        (void)pinOrder_.TryPushBack(static_cast<uint32>(index));
+    }
+
     streamOuts_.Clear();
     streamIns_.Clear();
     cancellations_.Clear();
@@ -509,6 +558,8 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
 
     nonStreamingBytes_ = input.nonStreamingBytes;
     fixedBytes_ = input.fixedBytes;
+    deviceBytes_ = input.deviceBytes;
+    shareLimitBytes_ = input.shareLimitBytes;
     elapsedFrames_ = input.elapsedFrames;
     expiringUses_ = 0;
     nextStep_ = 0;
@@ -548,6 +599,7 @@ Result<bool> ResidencyPlanner::Advance(WorkerScheduler* scheduler) noexcept {
     running_ = false;
     PlanTextures();
     UpdateEffectiveBudget();
+    ApprovePins();
     DistributeBudget();
     BuildRequests();
     return Result<bool>::Success(true);
@@ -605,6 +657,11 @@ void ResidencyPlanner::AddDemand(PlannedTexture& texture, const UseDemand& deman
     texture.loadsFully = texture.loadsFully || demand.loadsFully;
     if (!demand.measured) {
         texture.hasUnmeasuredUse = true;
+        return;
+    }
+
+    if (demand.kind == StreamingUseKind::FixedSize) {
+        texture.fixedSize = math::Max(texture.fixedSize, demand.visibleSize);
         return;
     }
 

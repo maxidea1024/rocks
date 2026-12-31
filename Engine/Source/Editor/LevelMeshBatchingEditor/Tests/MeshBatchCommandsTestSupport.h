@@ -5,6 +5,8 @@
 #include "MeshBatchTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/PathPickerMode.h>
@@ -51,6 +53,11 @@ public:
 
     void ConfirmSaveDirty(Continuation&& next) noexcept override {
         ++asked;
+        if (holds) {
+            held = Move(next);
+            return;
+        }
+
         if (answer == SaveAnswer::Cancel) {
             return;
         }
@@ -64,6 +71,9 @@ public:
 
     SaveAnswer answer = SaveAnswer::Save;
     int32 asked = 0;
+    // 답하지 않고 이어 할 일을 held에 둔다.
+    bool holds = false;
+    Continuation held;
 
 private:
     LevelScene& scene_;
@@ -82,6 +92,11 @@ public:
         CHECK(args.mode == editor::PathPickerMode::AssetName);
         CHECK((folder.TryAssign(args.defaultFolder) && name.TryAssign(args.defaultName)));
         tryout_.running = startsTryout;
+        if (holds) {
+            held = Move(done);
+            return Result<void>::Success();
+        }
+
         if (!path.IsEmpty()) {
             done.Execute(path);
         }
@@ -92,6 +107,9 @@ public:
     StringView path{};
     // 물음이 열린 동안 Tryout이 시작된다.
     bool startsTryout = false;
+    // 답하지 않고 답을 받을 함수를 held에 둔다.
+    bool holds = false;
+    editor::PathDialogCallback held;
     int32 asked = 0;
     String folder;
     String name;
@@ -103,12 +121,7 @@ private:
 struct CommandScene {
     explicit CommandScene(AssetEnv& env) noexcept
         : jobs(env), saving(jobs.scene), prompts(env.allocator, tryout),
-          commands(env.allocator,
-                   editor::MeshBatchCommands::ServicesSource::CreateLambda(
-                       [this]() noexcept -> const editor::PanelServices* {
-                           return hasShell ? &services : nullptr;
-                       }),
-                   notifications, prompts) {
+          kept(MakeCommands(env.allocator)), commands(*kept) {
         auto made = SharedPtr<ui::MenuAnchor>::TryMake(env.allocator, env.allocator);
         if (!jobs.ready || !made) {
             return;
@@ -124,6 +137,17 @@ struct CommandScene {
 
     CommandScene(const CommandScene&) = delete;
     CommandScene& operator=(const CommandScene&) = delete;
+
+    SharedPtr<editor::MeshBatchCommands> MakeCommands(Allocator& allocator) noexcept {
+        auto made = SharedPtr<editor::MeshBatchCommands>::TryMake(
+            allocator, allocator,
+            editor::MeshBatchCommands::ServicesSource::CreateLambda(
+                [this]() noexcept -> const editor::PanelServices* {
+                    return hasShell ? &services : nullptr;
+                }),
+            notifications, prompts);
+        return made ? Move(made.Value()) : SharedPtr<editor::MeshBatchCommands>();
+    }
 
     // 경로 물음에 path로 답하며 Other 레벨을 묶는다.
     void Create(StringView path = BatchPath, uint64 level = OtherLevelId) noexcept {
@@ -177,7 +201,9 @@ struct CommandScene {
     ScriptedPrompts prompts;
     editor::EditorNotifications notifications;
     editor::PanelServices services;
-    editor::MeshBatchCommands commands;
+    // 놓으면 commands를 쓰지 않는다.
+    SharedPtr<editor::MeshBatchCommands> kept;
+    editor::MeshBatchCommands& commands;
     SharedPtr<ui::MenuAnchor> owner;
     bool hasShell = true;
     bool ready = false;

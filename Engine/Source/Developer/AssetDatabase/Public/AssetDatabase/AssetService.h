@@ -83,16 +83,18 @@ struct AssetImportOutput {
 };
 
 // asset-import 결과다(7.1절 18 A2f1b): 주 출력 id·경로와 다른 출력들, 임포터가 EditAsset으로
-// 고쳐 함께 저장한 다른 에셋(7.1절 20 A2f4 — key는 비고 경로·id, 저장 순서).
+// 고쳐 함께 저장한 다른 에셋(7.1절 20 A2f4 — key는 비고 경로·id, 저장 순서), 임포트 기록 없이 함께
+// 만든 독립 에셋(CreateCompanion — key는 suffix, 만든 순서).
 struct AssetImportResult {
     explicit AssetImportResult(Allocator& allocator) noexcept
-        : path(allocator), outputs(allocator), edited(allocator) {
+        : path(allocator), outputs(allocator), edited(allocator), companions(allocator) {
     }
 
     AssetId id{};
     String path;
     Array<AssetImportOutput> outputs;
     Array<AssetImportOutput> edited;
+    Array<AssetImportOutput> companions;
 };
 
 // 열린 채 재임포트가 바꾼 임포트 상태 하나다(Docs/Design/MeshEditor 10.10절 4 — 실행 취소 단계가
@@ -158,6 +160,9 @@ struct AssetImportGroupMember {
     bool replaceSources = false;
     // 지정 id(7.1절 22 A2g — 새 구성원만, 재임포트 구성원이 주면 InvalidImportOption)다.
     AssetImportIds ids{};
+    // 독립 에셋(AssetImportContext::CreateCompanion)이 피할 경로의 키(LogicalPath::Key)다. 이어서
+    // 임포트할 다른 파일의 자리를 비워 둔다. 새 구성원만 쓴다.
+    Span<const StringView> reservedKeys{};
 };
 
 // 묶음 하나의 구성원 수 상한이다(Unreal 교환의 Hard 순환 단위 — 7.1절 19 A2f3d).
@@ -187,7 +192,7 @@ struct AssetImportSourceStatus {
     String path;
     // None(current — 크기·SHA-256이 기록과 같다), SourceChanged, MissingSource(파일 없음·모르는
     // 루트), InvalidSource(위치 규칙 위반·읽기 IO 오류 — error에 그 오류)다.
-    AssetDiagnosticCode state = AssetDiagnosticCode::None;
+    AssetDiagnosticCode state{};
     ErrorCode error = ErrorCode::None;
 };
 
@@ -215,7 +220,7 @@ struct AssetImportStatus {
     Guid importerId{};
     String importerName;
     uint32 importerVersion = 0;
-    AssetDiagnosticCode importer = AssetDiagnosticCode::None;
+    AssetDiagnosticCode importer{};
     // 기록 원본마다다(기록 순서). 도구가 만든 에셋이면 비고 importer는 None이다.
     Array<AssetImportSourceStatus> sources;
 
@@ -546,7 +551,8 @@ public:
     // 경고: ImportWarning(AbsoluteSourcePath·임포터 경고)·NotDurable·OrphanNotDeleted. 이번에 연
     // 패키지(출력·그 의존·OpenAsset 대상)는 성공·실패 모두 닫는다. 구성원 하나짜리 ImportGroup과
     // 같은 본문이다(진단 detail은 원본 번호 등 원래 뜻 — 7.1절 19 A2f3d). ids는 지정 id다(7.1절
-    // 22 A2g — AssetImportIds, 기본은 모두 새 id).
+    // 22 A2g — AssetImportIds, 기본은 모두 새 id). reservedKeys는 독립 에셋이 피할 경로다
+    // (AssetImportGroupMember::reservedKeys).
     //
     // 오류(failure 진단): Initialize 전·잠금 아님·원본 없음 InvalidArgument, 경로 규칙 InvalidPath,
     // 집합이 쓰기 보호하는 마운트(EditorPackageSet::ProtectsMount — 편집기의 `/Engine`)
@@ -575,8 +581,8 @@ public:
                         Span<const reflection_text::TextAssignment> assignments,
                         reflection_text::TextDiagnostics& diagnostics, AssetImportResult& result,
                         Array<EditorWarning>* warnings = nullptr,
-                        AssetDiagnostic* failure = nullptr,
-                        const AssetImportIds& ids = {}) noexcept;
+                        AssetDiagnostic* failure = nullptr, const AssetImportIds& ids = {},
+                        Span<const StringView> reservedKeys = {}) noexcept;
 
     // asset-reimport <path> [--source=<파일> | --source.<역할>=<파일>…] [설정…](7.1절 18 A2f2a):
     // path(지금 이름 — 별칭으로 풀지 않는다)의 소유 기록대로 원본을 다시 읽어 기록의 임포터로
@@ -980,6 +986,9 @@ private:
     // 없음 — 7.1절 32).
     Result<void> MakeFirstRecord(ImportRun& run, TypeId type, const AssetImporter& importer,
                                  AssetDiagnostic* failure) noexcept;
+    // run.recorded의 출력 가운데 파일을 잃은 것을 run.lostOutputs에 모으고, 주 출력에 그 밖의 끊긴
+    // 참조가 있으면 막는다(MissingDependency / InvalidArgument — 저장할 수 없다).
+    Result<void> CheckRecordedReferences(ImportRun& run, AssetDiagnostic* failure) noexcept;
     Result<void> PrepareReimport(ImportRun& run, Span<const AssetId> before, bool open,
                                  Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
     // 임포터가 원하면 주 원본(run.ordered의 처음)을 읽어 보이고, 맡을 임포터와 외부 원본을 정해

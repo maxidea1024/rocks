@@ -8,6 +8,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <Core/Text/StringBuilder.h>
 #include <TestSupport/NFailAllocator.h>

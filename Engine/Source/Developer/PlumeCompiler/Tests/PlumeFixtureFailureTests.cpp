@@ -9,11 +9,12 @@
 #include <Plume/PlumeTypeId.h>
 #include <TestSupport/Test.h>
 
-// Plume 공용 fixture 판정 보고다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md
-// 공용 fixture, 06.12.14절 PU4f1c1): 시험 실행 파일이 시작할 때 TestSupport 실패 기록을 꽂아
-// fixture 안 판정(최적화 전후 비교·환경 해제·읽은 형식 근원 검사) 실패가 그 시험 하나의 실패가 되게
-// 하고, Expect가 꽂힌 함수를 부르는지 본다. EngineTests는 PlumeCompiler·PlumeCook 시험을 한 실행
-// 파일에 링크하므로 여기 하나로 둘 다 덮는다.
+// Plume 공용 fixture 판정
+// 보고다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md 공용 fixture,
+// 06.12.14절 PU4f1c1): 시험 실행 파일이 시작할 때 TestSupport 실패 기록을 꽂아 fixture 안
+// 판정(최적화 전후 비교·환경 해제·읽은 형식 근원 검사) 실패가 그 시험 하나의 실패가 되게 하고,
+// Expect가 꽂힌 함수를 부르는지 본다. EngineTests는 PlumeCompiler·PlumeCook 시험을 한 실행 파일에
+// 링크하므로 여기 하나로 둘 다 덮는다.
 namespace rocks::plume_compiler_test {
 
 namespace {

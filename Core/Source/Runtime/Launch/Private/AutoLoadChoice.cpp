@@ -1,5 +1,7 @@
 #include "AutoLoadChoice.h"
 
+#include "ArgumentMatch.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Projects/AutoLoadProject.h>
@@ -10,23 +12,6 @@ namespace rocks::launch::detail {
 namespace {
 
 inline constexpr LogCategory LogAutoLoad{"Launch"};
-
-bool HasSkipArgument(Span<const StringView> arguments,
-                     Span<const StringView> skipArguments) noexcept {
-    for (const StringView argument : arguments) {
-        for (const StringView skip : skipArguments) {
-            // '='로 끝나는 것은 값이 붙는 옵션이라 접두로 견준다("--run=text-sync").
-            const bool matches = skip.EndsWith("=", StringComparison::CaseSensitive)
-                                     ? argument.StartsWith(skip, StringComparison::CaseSensitive)
-                                     : argument == skip;
-            if (matches) {
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
 
 AutoLoadChoice ChooseFromFile(StringView file, String& project) noexcept {
     auto exists = ReadAutoLoadProject(file, project);
@@ -85,7 +70,7 @@ AutoLoadChoice ChooseAutoLoadProject(StringView file, Span<const StringView> arg
                                      Span<const StringView> skipArguments,
                                      String& project) noexcept {
     project.Clear();
-    if (HasSkipArgument(arguments, skipArguments)) {
+    if (HasAnyArgument(arguments, skipArguments)) {
         return AutoLoadChoice::Skipped;
     }
 

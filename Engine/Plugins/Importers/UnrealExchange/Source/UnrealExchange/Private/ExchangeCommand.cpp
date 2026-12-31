@@ -1,5 +1,6 @@
 #include <UnrealExchange/ExchangeCommand.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
 #include <UnrealExchange/ExchangeIndexLookup.h>

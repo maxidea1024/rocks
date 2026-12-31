@@ -27,6 +27,13 @@ internal static class Program
                 return Scaffold(args[1..]);
             }
 
+            // 옛 소스로 만든 DLL로는 시험하지 않는다.
+            if (SourceFreshness.StaleMessage(AppContext.BaseDirectory, "Programs/Rocks.ToolTests") is { } stale)
+            {
+                Console.Error.WriteLine(stale);
+                return 2;
+            }
+
             Options options = Options.Parse(args[1..]);
             string root = options.Root;
             if (!Directory.Exists(root))
@@ -257,6 +264,12 @@ internal static class Program
         if (reviewed.HasValue)
         {
             return reviewed.Value;
+        }
+
+        int? limited = await ProcessTimeLimitTests.TryRunChildAsync(args);
+        if (limited.HasValue)
+        {
+            return limited.Value;
         }
 
         if (args.SequenceEqual(new[] { "--hang" }))

@@ -5,6 +5,7 @@
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.h>
 #include <AssetTestFixtures/TestAssets.generated.h>

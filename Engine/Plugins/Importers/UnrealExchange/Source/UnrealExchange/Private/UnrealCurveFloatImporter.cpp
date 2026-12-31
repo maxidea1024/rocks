@@ -3,6 +3,7 @@
 #include "ExchangeJsonRead.h"
 #include "ExchangeMeshSettingTables.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <CurveAssets/FloatCurveAsset.h>
 #include <UnrealExchange/UnrealCurveFloatImporter.h>

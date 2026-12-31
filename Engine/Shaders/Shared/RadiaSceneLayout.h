@@ -1,5 +1,6 @@
 // Radia 장면 표의 배치다(Docs/Design/Renderer 37.5f절 4.1 — UE LumenCardCommon.ush). 채우는 쪽은
-// Renderer/RadiaSceneTables, 읽는 쪽은 Radia/RadiaSceneCommon.rsh다. 칸은 uint이고 실수는 그 bit를 적는다.
+// Renderer/RadiaSceneTables, 읽는 쪽은 Radia/RadiaSceneCommon.rsh다. 칸은 uint이고 실수는 그 bit를
+// 적는다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -55,7 +56,8 @@ ROCKS_RADIA_CONSTANT RadiaMeshCardsHeightfield = 1u << 16u;
 ROCKS_RADIA_CONSTANT RadiaMeshCardsMostlyTwoSided = 1u << 17u;
 
 // ---- 페이지 표: 가상 페이지마다 uint2 ----
-// x = 표본 자리(12 bit씩, RadiaSceneTileSize 단위)와 표본 단계(4 bit씩 — 0이면 읽을 것이 없다), y = 표본 페이지다.
+// x = 표본 자리(12 bit씩, RadiaSceneTileSize 단위)와 표본 단계(4 bit씩 — 0이면 읽을 것이 없다), y =
+// 표본 페이지다.
 ROCKS_RADIA_CONSTANT RadiaPageSampleMask = 4095u;
 ROCKS_RADIA_CONSTANT RadiaPageSampleYShift = 12u;
 ROCKS_RADIA_CONSTANT RadiaPageLevelXShift = 24u;
@@ -63,7 +65,8 @@ ROCKS_RADIA_CONSTANT RadiaPageLevelYShift = 28u;
 ROCKS_RADIA_CONSTANT RadiaPageLevelMask = 15u;
 
 // ---- 카드 페이지 표: 가상 페이지마다 uint4 셋(번호는 페이지 표와 같다) ----
-// 카드 번호, 그 단계의 표 자리, 자리 크기(texel 16 bit씩 — 0이면 자리가 없다), 그 단계의 타일 수(16 bit씩)다.
+// 카드 번호, 그 단계의 표 자리, 자리 크기(texel 16 bit씩 — 0이면 자리가 없다), 그 단계의 타일 수(16
+// bit씩)다.
 ROCKS_RADIA_CONSTANT RadiaCardPageOwner = 0u;
 // 덮는 카드 UV와 atlas UV의 상자(min xy, max xy)다.
 ROCKS_RADIA_CONSTANT RadiaCardPageCardRect = 1u;
@@ -74,7 +77,8 @@ ROCKS_RADIA_CONSTANT RadiaCardPageUint4Count = 3u;
 ROCKS_RADIA_CONSTANT RadiaNoMeshCards = ~0u;
 
 // ---- 지형 목록: 카드를 둔 지형마다 uint 둘 ----
-// 카드 번호와 bit 둘이다. 지형 bit는 언제나 켜져 있다: 객체 번호와 섞은 목록에서 지형의 카드를 가려낸다.
+// 카드 번호와 bit 둘이다. 지형 bit는 언제나 켜져 있다: 객체 번호와 섞은 목록에서 지형의 카드를
+// 가려낸다.
 ROCKS_RADIA_CONSTANT RadiaHeightfieldCard = 0u;
 // GPU Scene 행이다.
 ROCKS_RADIA_CONSTANT RadiaHeightfieldRow = 1u;
@@ -87,8 +91,10 @@ ROCKS_RADIA_CONSTANT RadiaHeightfieldCardMask = (1u << 30u) - 1u;
 // 표면이 없는 texel을 이웃으로 채운다.
 ROCKS_RADIA_CONSTANT RadiaSurfacePageDilated = 1u;
 
-ROCKS_SHADER_STATIC_ASSERT(RadiaCardUint4Count == RadiaCardExtent + 1u, "the extent is the last card row");
-ROCKS_SHADER_STATIC_ASSERT(RadiaScenePageSize == 1u << RadiaSceneSharedPageLevel, "a shared page is one page");
+ROCKS_SHADER_STATIC_ASSERT(RadiaCardUint4Count == RadiaCardExtent + 1u,
+                           "the extent is the last card row");
+ROCKS_SHADER_STATIC_ASSERT(RadiaScenePageSize == 1u << RadiaSceneSharedPageLevel,
+                           "a shared page is one page");
 
 #undef ROCKS_RADIA_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)

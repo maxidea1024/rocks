@@ -27,7 +27,7 @@ HitProxyVaryings HitProxyVertex(VertexInputAttributes input, uint instanceId : S
 }
 
 EditorHitProxyTargets HitProxyPixel(HitProxyVaryings varyings) {
-    return EditorHitProxyOutput(varyings.instanceIndex, MeshDraw.drawFlags >> EditorPickDrawSectionShift);
+    return EditorHitProxyDrawOutput(varyings.instanceIndex, MeshDraw.drawFlags);
 }
 
 float4 EditorSelectionPixel(HitProxyVaryings varyings) : SV_Target0 {

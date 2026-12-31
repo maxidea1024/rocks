@@ -42,7 +42,7 @@ namespace rocks {
 
 namespace {
 
-// handle이 T(파생 포함)면 그 객체, 다른 형식이면 null이다. 읽기로만 빌려 변경 표지를 올리지 않는다.
+// handle이 T(파생 포함)면 그 객체, 다른 형식이면 null이다. 읽기로만 빌려 변경 마커를 올리지 않는다.
 // 부르는 쪽이 lease로 객체를 살려 둔다. 오류: 형식과 상관없는 조회 실패(그대로 — 다른 형식으로
 // 보지 않는다).
 template <class T>
@@ -136,6 +136,13 @@ Result<void> AudioEngineSubsystem::PrepareLoadedAsset(AssetManager& assets,
     return LoadCookedClip(*clip, *package, assets, lease);
 }
 
+bool AudioEngineSubsystem::HasPreparedRecord(const AssetManager& assets,
+                                             const AssetLease& lease) const noexcept {
+    const PreparedAudioData* prepared = preparedAssets_.Find(lease.Asset());
+    return prepared != nullptr && prepared->manager == &assets &&
+           prepared->object == lease.Object();
+}
+
 Result<void> AudioEngineSubsystem::PrepareAudioData(AssetManager& assets,
                                                     const AssetLease& lease) noexcept {
     const AssetId root = lease.Asset();
@@ -149,12 +156,6 @@ Result<void> AudioEngineSubsystem::PrepareAudioData(AssetManager& assets,
     auto own = assets.DuplicateLease(lease);
     if (!own) {
         return fail(root, own.Error());
-    }
-
-    const ObjectHandle object = lease.Object();
-    const PreparedAudioData* prepared = preparedAssets_.Find(root);
-    if (prepared != nullptr && prepared->manager == &assets && prepared->object == object) {
-        return Result<void>::Success();
     }
 
     // 닿는 에셋을 먼저 모두 모은다(너비 우선, 에셋마다 한 번 — 순환이 있어도 끝난다).
@@ -197,8 +198,8 @@ Result<void> AudioEngineSubsystem::PrepareAudioData(AssetManager& assets,
         }
     }
 
-    // 기록하지 못해도 준비는 끝났다. 다음에 의존을 다시 찾을 뿐이다.
-    (void)preparedAssets_.InsertOrAssign(root, PreparedAudioData{&assets, object});
+    // 기록하지 못해도 준비는 끝났다. 다음 재생이 의존을 다시 찾을 뿐이다.
+    (void)preparedAssets_.InsertOrAssign(root, PreparedAudioData{&assets, lease.Object()});
     return Result<void>::Success();
 }
 
@@ -223,20 +224,29 @@ Result<Value> AudioEngineSubsystem::MakeLoadedValue(AssetManager& assets, const 
         return Output::Failure(ErrorCode::TypeMismatch);
     }
 
+    const auto makeNow = [&]() noexcept -> Output {
+        Output made = Output::Failure(ErrorCode::NotFound);
+        auto accessed = assets.With(lease, [&](ObjectHandle) noexcept {
+            ObjectRegistry& registry = assets.Registry();
+            made = make(*source.Value(), registry, registry.OwnerAccess());
+        });
+        return accessed ? Move(made) : Output::Failure(accessed.Error());
+    };
+
+    // 한 번 준비한 에셋은 의존을 다시 찾지 않고 만든다. NotReady면 그 뒤에 하드 참조가
+    // 바뀌었을 수 있으므로 지금 참조로 다시 준비한다(3.67.5절).
+    if (HasPreparedRecord(assets, lease)) {
+        Output made = makeNow();
+        if (made || made.Error() != ErrorCode::NotReady) {
+            return made;
+        }
+    }
+
     if (auto ready = PrepareAudioData(assets, lease); !ready) {
         return Output::Failure(ready.Error());
     }
 
-    Output made = Output::Failure(ErrorCode::NotFound);
-    opened = assets.With(lease, [&](ObjectHandle) noexcept {
-        ObjectRegistry& registry = assets.Registry();
-        made = make(*source.Value(), registry, registry.OwnerAccess());
-    });
-    if (!opened) {
-        return Output::Failure(opened.Error());
-    }
-
-    return made;
+    return makeNow();
 }
 
 Result<SoundSourceRef> AudioEngineSubsystem::MakeLoadedPlayable(AssetManager& assets,

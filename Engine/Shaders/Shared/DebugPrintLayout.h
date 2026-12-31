@@ -1,6 +1,7 @@
-// 셰이더 print 항목 버퍼 배치다(Docs/Design/Renderer 52.12절 TLV7b1 — UE ShaderPrintCommon.ush의 카운터·항목 배치에
-// glyph 칸과 설정 칸을 합쳤다). HLSL(Debug/DebugPrintCommon.rsh)과 C++(Renderer/DebugPrint.h)이 같은 번호를 쓴다.
-// 단위는 uint(4 byte)다. 순서는 머리 → 문자 → 선 → 삼각형 → glyph다.
+// 셰이더 print 항목 버퍼 배치다(Docs/Design/Renderer 52.12절 TLV7b1 — UE ShaderPrintCommon.ush의
+// 카운터·항목 배치에 glyph 칸과 설정 칸을 합쳤다). HLSL(Debug/DebugPrintCommon.rsh)과
+// C++(Renderer/DebugPrint.h)이 같은 번호를 쓴다. 단위는 uint(4 byte)다. 순서는 머리 → 문자 → 선 →
+// 삼각형 → glyph다.
 #pragma once
 
 #if defined(ROCKS_SHADER_MODEL_MAJOR)

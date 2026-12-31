@@ -165,6 +165,13 @@ public:
     // 행의 slot과 fade·섞기(셰이딩 데이터 — 마지막 PlanCaptures 기준)다.
     ReflectionCaptureSlotUse SlotUse(uint32 row) const noexcept;
 
+    // 마지막 계획이 프레임 예산(capturesPerFrame) 때문에 다음으로 미룬 capture 수다. 바뀔 때만
+    // 그리는 화면은 이 수가 0이 될 때까지 더 그려야 다 찍는다(53.9절). 찍기 자체를 미룬
+    // 계획(allowCapture가 거짓, 텍스처 기다림)은 0이다.
+    uint32 CapturesLeft() const noexcept {
+        return capturesLeft_;
+    }
+
     // desc가 렌더러 계약에 맞는지 본다(맞으면 null, 아니면 이유 문자열 — 영어 상수).
     static const char* ValidateDesc(const RenderReflectionCaptureDesc& desc) noexcept;
 
@@ -222,6 +229,8 @@ private:
     Array<bool> slotUsed_;
     // 첫 적재분을 다 찍었는가다(그 뒤부터 capturesPerFrame을 지킨다).
     bool firstCapturesDone_ = false;
+    // 마지막 계획이 예산 때문에 미룬 capture 수다.
+    uint32 capturesLeft_ = 0;
     // 마지막으로 고를 때 텍스처를 기다린 capture가 있었다.
     bool waitedForTextures_ = false;
     bool skyKnown_ = false;

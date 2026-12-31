@@ -1,5 +1,6 @@
 #include "ManifestTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 #include <TestSupport/Test.h>

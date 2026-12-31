@@ -40,11 +40,11 @@ struct ToolFontLayout {
 // 대체(CJK 한자·가나 — UI 툴킷 33.14절), Noto Naskh Arabic 아랍 문자, 나눔고딕 한글(Regular·Bold·
 // ExtraBold — UE 에디터 한국어 보조와 같은 굵기 배치), 컬러 이모지 마지막 수단)을 읽어 조합 글꼴
 // 설정을 만든다. 구성은 `Layout()`이다. backend 생성(TextLayoutBackend — ClientOnly)은 호출자가
-// 한다. 엔진 기본 글꼴 에셋(글꼴 설계 FT3)이 생기면 그것으로 바꾼다.
+// 한다. 쿠킹 결과 없이 떠야 하는 도구의 글꼴이다. 게임은 엔진 글꼴 에셋을 쓴다(GameFontService).
 //
-// 수명: IcuData는 text::InitializeTextLibraries 계약대로 텍스트 라이브러리를 쓰는 동안(프로세스나
-// 그것을 쓰는 모듈이 내려갈 때까지) 살아야 하므로 이 객체는 main 수명이나 모듈 수명이다. Spec은 이
-// 객체가 살아 있는 동안 유효하다(FontText::Initialize는 호출 동안만 본다).
+// 수명: IcuData와 Spec은 이 객체가 살아 있는 동안 유효하다. text::InitializeTextLibraries는 자료를
+// 복사하고 FontText::Initialize는 Spec을 호출 동안만 보므로, 둘을 부른 뒤에는 이 객체가 없어도
+// 된다.
 //
 // 사용 예:
 //   ToolFontSet fonts(allocator);

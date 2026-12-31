@@ -82,6 +82,7 @@ inline constexpr uint64 TwinFunctionId = 4309;
 inline constexpr uint64 RenderTargetId = 4310;
 inline constexpr uint64 SrgbRenderTargetId = 4311;
 inline constexpr uint64 GroundTextureId = 4312;
+inline constexpr uint64 PlainGroundTextureId = 4313;
 inline constexpr uint64 AbsentAssetId = 4399;
 
 inline constexpr Guid NodeAssetsGraph{0x4e41, 1};
@@ -604,6 +605,7 @@ struct NodeAssetsBench {
         int64 sampler = -1;
         // 가상 텍스처 노드의 내용 종류다.
         int64 content = -1;
+        bool isAdaptive = false;
     };
 
     Seen Look(StringView type, StringView field, Span<const uint8> properties) noexcept {
@@ -628,6 +630,8 @@ struct NodeAssetsBench {
         seen.sampler = sampler ? sampler.Value() : -1;
         auto content = reader.Value().ReadInteger("materialType", -1);
         seen.content = content ? content.Value() : -1;
+        auto adaptive = reader.Value().ReadBool("adaptive", false);
+        seen.isAdaptive = adaptive && adaptive.Value();
         return seen;
     }
 

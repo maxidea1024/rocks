@@ -1,13 +1,16 @@
 #pragma once
 
+#include "AssetImportCompanionPath.h"
 #include "AssetImportFailure.h"
 #include "AssetImportLoadedSource.h"
 #include "AssetImportLog.h"
 #include "AssetImportOpenWriteGate.h"
 #include "AssetImportOutputs.h"
 #include "AssetImportProgressReport.h"
+#include "EditorPackageReferences.h"
 
 #include <AssetDatabase/AssetService.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/Log.h>
@@ -28,8 +31,8 @@ public:
         : allocator_(allocator), set_(set), types_(types), index_(index), aliases_(aliases),
           path_(path), info_(info), sources_(sources), options_(options), mainId_(mainId),
           warnings_(warnings), reimport_(reimport), previousTags_(previousTags),
-          access_(set.Access()), held_(allocator), outputs_(allocator), tags_(allocator),
-          edited_(allocator) {
+          access_(set.Access()), held_(allocator), outputs_(allocator), companions_(allocator),
+          tags_(allocator), edited_(allocator) {
     }
 
     // 기존 출력 하나를 등록한다(아직 청하지 않음 — 재임포트의 기록·고아 출력, 또는 묶음이 미리
@@ -120,13 +123,8 @@ public:
             return invalid(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
         }
 
-        auto lease = types_.Acquire(type);
-        if (!lease || !lease.Value().IsA(GeneratedType<Asset>::Id()) ||
-            HasFlag(lease.Value().Schema().flags, TypeFlags::Abstract)) {
-            return invalid(AssetDiagnosticCode::TypeMismatch,
-                           !lease && lease.Error() != ErrorCode::TypeMismatch
-                               ? lease.Error()
-                               : ErrorCode::InvalidArgument);
+        if (auto creatable = CheckNewAssetType(type); !creatable) {
+            return invalid(AssetDiagnosticCode::TypeMismatch, creatable.Error());
         }
 
         MadeOutput made(allocator_);
@@ -198,6 +196,76 @@ public:
         made.asset = representative.Value();
         (void)outputs_.TryPushBack(rocks::Move(made));
         return Out::Success(representative.Value());
+    }
+
+    Result<ObjectHandle> CreateCompanion(StringView suffix, TypeId type,
+                                         AssetImportCompanionName naming) noexcept override {
+        using Out = Result<ObjectHandle>;
+        const auto refuse = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
+            failure_ = AssetDiagnostic{};
+            failure_.code = error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
+            failure_.error = error;
+            failure_.asset = mainId_;
+            return Out::Failure(error);
+        };
+        bool hasMain = false;
+        for (const MadeOutput& made : outputs_) {
+            hasMain = hasMain || (made.key.IsEmpty() && made.used);
+        }
+
+        if (reimport_ || !hasMain || !IsOutputKey(suffix) || pathCheck_.isFree == nullptr ||
+            companions_.Size() >= MaxImporterCompanions) {
+            return refuse(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        }
+
+        if (auto creatable = CheckNewAssetType(type); !creatable) {
+            return refuse(AssetDiagnosticCode::TypeMismatch, creatable.Error());
+        }
+
+        AssetDiagnostic diagnostic;
+        auto found = FindCompanionPath(allocator_, path_,
+                                       {.suffix = suffix,
+                                        .unique = naming == AssetImportCompanionName::Unique,
+                                        .check = pathCheck_,
+                                        .reservedKeys = reservedKeys_},
+                                       diagnostic);
+        if (!found) {
+            return refuse(diagnostic.code, found.Error());
+        }
+
+        if (!found.Value()) {
+            return Out::Success(ObjectHandle{});
+        }
+
+        MadeCompanion made(allocator_);
+        const LogicalPath& path = found.Value().Value();
+        auto id = AssetId::TryNew();
+        Result<void> step = id ? made.suffix.TryAssign(suffix) : Result<void>::Failure(id.Error());
+        if (step) {
+            step = made.path.TryAssign(path.Text());
+        }
+
+        // 만든 뒤에 적을 자리가 없는 일이 없게 먼저 잡는다.
+        if (step) {
+            step = companions_.TryEnsureCapacity(companions_.Size() + 1);
+        }
+
+        if (!step) {
+            return refuse(AssetDiagnosticCode::None, step.Error());
+        }
+
+        made.id = id.Value();
+        auto created = set_.Create(path, type, made.id, &diagnostic);
+        if (!created) {
+            failure_ = diagnostic;
+            return Out::Failure(created.Error());
+        }
+
+        // 방금 만든 패키지라 대표 에셋이 있다.
+        const ObjectHandle representative =
+            set_.Registry().FindChild(access_, created.Value(), "").Value();
+        (void)companions_.TryPushBack(rocks::Move(made));
+        return Out::Success(representative);
     }
 
     Result<BulkDataRef> AddBulk(ObjectHandle output, Array<uint8>&& raw) noexcept override {
@@ -499,11 +567,13 @@ public:
             return refuse(AssetDiagnosticCode::None, ErrorCode::PermissionDenied, asset);
         }
 
-        const PackageUnresolvedImport* lost =
-            info != nullptr ? set_.FirstUnresolved(*info) : nullptr;
-        if (lost != nullptr) {
-            return refuse(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
-                          lost->target);
+        if (info != nullptr) {
+            AssetDiagnostic lost;
+            if (auto checked = editor_package_detail::CheckReferences(allocator_, set_.Registry(),
+                                                                      access_, *info, {}, lost);
+                !checked) {
+                return refuse(lost.code, lost.error, lost.related.IsNull() ? asset : lost.related);
+            }
         }
 
         auto representative = set_.Registry().FindChild(access_, opened.Value(), "");
@@ -578,6 +648,17 @@ public:
         requested_ = requested;
     }
 
+    // 독립 에셋의 경로를 볼 함수와 피할 경로 키다(임포터 호출 동안 산다). 없으면 만들 수 없다.
+    void SetCompanionPaths(const NewPathCheck& check, Span<const StringView> reserved) noexcept {
+        pathCheck_ = check;
+        reservedKeys_ = reserved;
+    }
+
+    // 이번에 만든 독립 에셋(만든 순서)이다.
+    Span<const MadeCompanion> Companions() const noexcept {
+        return companions_.View();
+    }
+
     // EditAsset으로 연 다른 에셋(부른 순서, id마다 하나)이다.
     Span<const EditedAsset> Edited() const noexcept {
         return edited_.View();
@@ -598,6 +679,22 @@ public:
     }
 
 private:
+    // 새 패키지로 만들 수 있는 타입(추상 아닌 에셋 클래스)인지다. 오류: 모르는 타입 NotFound,
+    // 그렇지 않으면 InvalidArgument, 타입 조회 오류.
+    Result<void> CheckNewAssetType(TypeId type) const noexcept {
+        auto lease = types_.Acquire(type);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error() != ErrorCode::TypeMismatch
+                                             ? lease.Error()
+                                             : ErrorCode::InvalidArgument);
+        }
+
+        const bool creatable = lease.Value().IsA(GeneratedType<Asset>::Id()) &&
+                               !HasFlag(lease.Value().Schema().flags, TypeFlags::Abstract);
+        return creatable ? Result<void>::Success()
+                         : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     Allocator& allocator_;
     EditorPackageSet& set_;
     TypeRegistry& types_;
@@ -625,6 +722,9 @@ private:
     // ReadSource가 마지막으로 읽은 원본이다.
     Array<uint8> held_;
     Array<MadeOutput> outputs_;
+    Array<MadeCompanion> companions_;
+    NewPathCheck pathCheck_;
+    Span<const StringView> reservedKeys_{};
     Array<ImportTag> tags_;
     Array<EditedAsset> edited_;
     AssetDiagnostic failure_;

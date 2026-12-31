@@ -10,6 +10,8 @@
 #include <AssetCooker/CookPublish.h>
 #include <AssetCooker/CookRootLock.h>
 #include <Core/FileRead.h>
+#include <Core/ScopeExit.h>
+#include <Core/Module/ModuleEntry.h>
 #include <Config/ConfigContext.h>
 #include <HostConfig/HostSettings.h>
 #include <TraceControl/TraceSettings.generated.h>
@@ -17,9 +19,14 @@
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetFileSystemBackend.h>
 #include <AssetNugget/NuggetRecord.h>
+#include <AssetNugget/SharedShaderNuggets.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Base/InitializerList.h>
 #include <Platform/File.h>
+#include <Platform/Thread.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <ProductCookProcessors/ProductCookProcessors.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <ContentHashing/ContentHasher.h>
@@ -1292,6 +1299,127 @@ TEST(AssetCookCommand_PreparesProcessors) {
     CHECK(probe.registered == 1);
 }
 
+namespace {
+
+// 플러그인이 더한 처리기가 한 일을 적는 곳이다.
+struct PluginCookRecord {
+    uint32 registered = 0;
+    uint32 cooked = 0;
+};
+
+// 쿠킹한 수를 세고 기본 쓰기로 쓰는 처리기다.
+class PluginCookProbe final : public CookProcessor {
+public:
+    explicit PluginCookProbe(PluginCookRecord& record) noexcept : record_(&record) {
+    }
+
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0xF01A6E, 1}, Guid{0xF01A6E, 2}};
+    }
+
+    Result<void> Cook(CookContext& context) const noexcept override {
+        ++record_->cooked;
+        return CookProcessor::Cook(context);
+    }
+
+private:
+    PluginCookRecord* record_;
+};
+
+// 플러그인의 처리기 묶음이다(시험 에셋 타입의 처리기 하나).
+class PluginCookProbeSet final : public PluginCookProcessorSet {
+public:
+    explicit PluginCookProbeSet(PluginCookRecord& record) noexcept
+        : record_(&record), probe_(record) {
+    }
+
+    Result<void> Register(ProductCookProcessors& product,
+                          CookProcessorTable& table) noexcept override {
+        (void)product;
+        ++record_->registered;
+        return table.Register(IdOf<TestAsset>(), probe_);
+    }
+
+private:
+    PluginCookRecord* record_;
+    PluginCookProbe probe_;
+};
+
+Result<UniquePtr<PluginCookProcessorSet>> MakePluginCookProbeSet(void* state,
+                                                                 Allocator& allocator) noexcept {
+    using Out = Result<UniquePtr<PluginCookProcessorSet>>;
+    auto made =
+        UniquePtr<PluginCookProbeSet>::TryMake(allocator, *static_cast<PluginCookRecord*>(state));
+    return made ? Out::Success(UniquePtr<PluginCookProcessorSet>(Move(made.Value())))
+                : Out::Failure(made.Error());
+}
+
+const ModuleEntry& PluginCookHostEntry() noexcept {
+    static constexpr ModuleEntry entry =
+        rocks::detail::MakeModuleEntry<DefaultModuleImplementation>("PluginCookHost");
+    return entry;
+}
+
+constexpr ModuleTableRow PluginCookHostRows[] = {
+    {"PluginCookHost", &PluginCookHostEntry, nullptr, 0, LoadingPhase::None, false}};
+
+// 제품 호스트(CommandletHost)처럼 명령마다 새 제품 묶음에 플러그인의 처리기를 등록한다.
+struct PluginCookHost {
+    Allocator* allocator = nullptr;
+    ModuleLoader* modules = nullptr;
+    UniquePtr<ProductCookProcessors> product;
+};
+
+Result<void> RegisterPluginCookHost(void* state, CookProcessorTable& table) noexcept {
+    PluginCookHost& host = *static_cast<PluginCookHost*>(state);
+    auto made =
+        UniquePtr<ProductCookProcessors>::TryMake(*host.allocator, *host.allocator, nullptr);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    host.product = Move(made.Value());
+    return RegisterPluginCookProcessors(*host.modules, *host.product, table);
+}
+
+} // namespace
+
+// 플러그인이 호스트 서비스에 더한 처리기로 쿠킹한다(Docs/Design/BuildTargets 3.13절): 켠
+// 플러그인의 에셋 타입은 그 처리기가 쿠킹하고 두 번째는 재사용한다. 묶음을 빼면(끈 플러그인) 키가
+// 달라져 기본 처리기로 다시 쿠킹한다.
+TEST(AssetCookCommand_CooksWithPluginProcessors) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    auto loader = ModuleLoader::TryCreate(env.allocator, ModuleTable(PluginCookHostRows));
+    REQUIRE(loader);
+    PluginCookProcessorRegistry sets(env.allocator);
+    PluginCookRecord record;
+    REQUIRE(sets.Add("Foliage", &MakePluginCookProbeSet, &record));
+    REQUIRE(loader.Value()->Services().Register(sets));
+    ROCKS_ON_SCOPE_EXIT {
+        (void)loader.Value()->Services().Unregister(sets);
+    };
+
+    CookScene cook(env.allocator, "cook-command-plugin-processors");
+    REQUIRE(cook.ready);
+    PluginCookHost host;
+    host.allocator = &env.allocator;
+    host.modules = loader.Value().Get();
+    cook.run.context.cookProcessors = {&RegisterPluginCookHost, &host};
+    CHECK(cook.Cook() == 0);
+    CHECK(record.registered == 1 && record.cooked == 2);
+    CHECK(cook.run.Out("published targets 2 cooked 2 reused 0 bytes "));
+
+    CHECK(cook.Cook() == 0);
+    CHECK(record.registered == 2 && record.cooked == 2);
+    CHECK(cook.run.Out("published targets 2 cooked 0 reused 2 bytes 0\n"));
+
+    REQUIRE(sets.Remove("Foliage"));
+    CHECK(cook.Cook() == 0);
+    CHECK(record.registered == 2 && record.cooked == 2);
+    CHECK(cook.run.Out("published targets 2 cooked 2 reused 0 bytes "));
+}
+
 // Sparks 쿠킹 준비(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10): 빈 값·중복·
 // `--engine`과 함께는 사용법 오류, begin이 없는 호스트는 옵션을 받지 않는다(사용법 오류 2). begin은
 // 처리기 등록 뒤 한 번 절대 경로(작업 디렉터리 기준)와 쿠킹 세션으로 불리고 end는 명령 끝에 한
@@ -1812,16 +1940,95 @@ TEST(NuggetGcCommand_CollectsAndRejects) {
     CHECK(usage({"--max-bytes=0", "--unused-days=0", "extra"}));
 }
 
+// nugget-gc --shared-shaders(9.2.5절): 여러 worktree가 함께 쓰는 셰이더 폴더만 정리하고, 옵션이
+// 없으면 그 폴더를 건드리지 않는다. 폴더를 정하지 않았거나 --project와 함께 쓰면 사용법 오류다.
+TEST(NuggetGcCommand_CollectsSharedShaders) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene("nugget-gc-shared");
+    REQUIRE(scene.ready);
+    ImporterState state;
+    Run run(env.allocator, state);
+    StringBuilder<512> project(env.allocator);
+    StringBuilder<512> local(env.allocator);
+    StringBuilder<512> relative(env.allocator);
+    REQUIRE(project.TryAppendFormat("--project={}", scene.root.Root()) &&
+            local.TryAppendFormat("{}/{}", scene.root.Root(), NuggetDefaultLocalPath) &&
+            relative.TryAppendFormat("{}/SharedShaders", scene.root.Root()));
+    auto shared = AbsoluteCommandPath(env.allocator, relative.View());
+    REQUIRE(shared.IsOk());
+    const StringView folders[] = {local.View(), shared.Value().View()};
+    for (const StringView folder : folders) {
+        NuggetSystemClock clock;
+        NuggetFileSystemBackend backend(env.allocator, platform::PhysicalFileSystem(), folder,
+                                        clock);
+        REQUIRE(backend.Open());
+        const uint8 value[] = {1, 2, 3, 4};
+        const NuggetPutValue values[] = {{0, value}};
+        REQUIRE(backend.Put(NuggetBackendPut{NuggetBucketShader, ContentHash{}, values}).status ==
+                NuggetStatus::Stored);
+    }
+
+    const auto gc = [&run](std::initializer_list<StringView> args) noexcept {
+        return run.Call(&RunNuggetGcCommand, Span<const StringView>(args.begin(), args.size()));
+    };
+    const StringView all = "--max-bytes=0";
+    const StringView days = "--unused-days=4294967295";
+    CHECK(gc({all, days, "--shared-shaders"}) == 2 && run.Error("ROCKS_SHADER_NUGGET_PATH"));
+
+    REQUIRE(SetSharedShaderNuggetPath(shared.Value().View()));
+    ROCKS_ON_SCOPE_EXIT {
+        (void)SetSharedShaderNuggetPath(StringView());
+    };
+    CHECK(gc({project.View(), all, days, "--shared-shaders"}) == 2);
+    CHECK(gc({all, days, "--shared-shaders", "--shared-shaders"}) == 2);
+    // 프로젝트를 정리해도 공유 폴더는 그대로다.
+    CHECK(gc({project.View(), all, days}) == 0 && run.Out("nugget-gc: removed 1 ("));
+    CHECK(gc({"--max-bytes=18446744073709551615", days, "--shared-shaders"}) == 0);
+    CHECK(run.Out("nugget-gc: removed 0 (0 bytes) kept 1 ("));
+    CHECK(gc({all, days, "--shared-shaders"}) == 0);
+    CHECK(run.Out("nugget-gc: removed 1 (") && run.Out(" kept 0 (0 bytes) skipped 0"));
+}
+
 namespace {
+
+// 할당 실패 전수를 나눠 맡은 몫이다: count개 가운데 index번째(0부터)가 번호를 count칸씩 건너며
+// 본다. 번호로 자른 구간이 아니라 전체 할당 수가 늘어도 빈틈이 없고, 뒤로 갈수록 오래 걸리는 시도가
+// 고르게 나뉜다.
+struct SweepPart {
+    uint64 index = 0;
+    uint64 count = 1;
+
+    // 번호 allocations개 가운데 이 몫의 수다. 모든 몫을 더하면 allocations다.
+    constexpr uint64 SizeOf(uint64 allocations) const noexcept {
+        return (allocations + count - 1 - index) / count;
+    }
+};
+
+// 오래 걸리는 명령의 전수를 나누는 수다. 몫마다 시험 하나라 프로세스를 나눠 돌릴 수 있다.
+constexpr uint64 SweepPartCount = 3;
 
 // 명령 한 번(call — 종료 코드, 함수 오류면 -1)을 failing의 n번째 할당 실패마다 부르고 OutOfMemory로
 // 끝난 수를 돌려준다. 실패가 아니면 종료 코드는 expected이고 표준 출력에 out이 있다. 실패한 시도가
-// 남긴 상태(staging·잠금·임시 파일·너겟)가 다음 시도를 막지 않는다.
+// 남긴 상태(staging·잠금·임시 파일·너겟)가 다음 시도를 막지 않는다. first번째 할당부터 part의 몫만
+// 본다. 실패 없는 명령의 할당 수를 먼저 세어, 그 안의 몫을 하나도 빠뜨리지 않았는지 확인한다.
 template <class Call>
 uint32 SweepCommand(test::NFailAllocator& failing, Run& run, Call&& call, int32 expected,
-                    StringView out) noexcept {
+                    StringView out, uint64 first = 1, SweepPart part = {}) noexcept {
+    failing.DisableFailure();
+    CHECK(call() == expected && run.Out(out));
+    const uint64 total = failing.Attempts();
+    CHECK(first <= total);
+    const uint64 swept = first <= total ? total - first + 1 : 0;
+    uint64 allParts = 0;
+    for (uint64 index = 0; index < part.count; ++index) {
+        allParts += SweepPart{index, part.count}.SizeOf(swept);
+    }
+
+    CHECK(allParts == swept);
     uint32 failures = 0;
-    for (uint64 attempt = 1;; ++attempt) {
+    uint64 tried = 0;
+    for (uint64 attempt = first + part.index;; attempt += part.count) {
         failing.FailOnAttempt(attempt);
         const int32 code = call();
         const bool exhausted = failing.Attempts() < attempt;
@@ -1833,7 +2040,10 @@ uint32 SweepCommand(test::NFailAllocator& failing, Run& run, Call&& call, int32 
             CHECK(code == expected && run.Out(out));
         }
 
-        if (exhausted) {
+        tried += attempt <= total ? 1 : 0;
+        // 앞선 실패의 흔적으로 이번 할당 수가 달라져도 total까지는 모두 본다.
+        if (exhausted && attempt > total) {
+            CHECK(tried == part.SizeOf(swept));
             return failures;
         }
     }
@@ -1841,40 +2051,189 @@ uint32 SweepCommand(test::NFailAllocator& failing, Run& run, Call&& call, int32 
 
 } // namespace
 
+namespace {
+
+// 할당의 크기와 맞춤을 순서대로 적는다(명령 두 개가 어디서 갈라지는지 찾는다).
+class RecordingAllocator final : public Allocator {
+public:
+    explicit RecordingAllocator(Allocator& allocator) noexcept
+        : sizes(allocator), allocator_(allocator) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        ready = ready && static_cast<bool>(sizes.TryPushBack(bytes * 64 + alignment));
+        return allocator_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return allocator_.Deallocate(address);
+    }
+
+    Array<uint64> sizes;
+    bool ready = true;
+
+private:
+    Allocator& allocator_;
+};
+
+// 할당 실패 전수의 장면이다: 한 번 쿠킹한 프로젝트에서 명령을 worker 없이 부른다(할당을 세는
+// Allocator를 한 스레드만 부르고, 시도마다 스레드를 만들고 닫지 않는다 — 풀의 할당 실패는
+// AssetCommandWorkers_AllocationFailures가 본다).
+struct SweepScene {
+    explicit SweepScene(const char* tag) noexcept
+        : cook(env.allocator, tag), failing(env.allocator) {
+        cook.run.context.workerLimit = 0;
+        ready = env.Ready() && cook.ready && cook.Cook() == 0;
+        cook.run.context.allocator = &failing;
+    }
+
+    ~SweepScene() {
+        cook.run.context.allocator = &env.allocator;
+    }
+
+    // args로 부른 쿠킹이 하는 할당을 sizes에 적는다.
+    bool Record(std::initializer_list<StringView> args, Array<uint64>& sizes) noexcept {
+        RecordingAllocator recording(env.allocator);
+        cook.run.context.allocator = &recording;
+        const int32 code = cook.Cook(args);
+        cook.run.context.allocator = &failing;
+        if (code != 0 || !recording.ready) {
+            return false;
+        }
+
+        sizes = Move(recording.sizes);
+        return true;
+    }
+
+    AssetEnv env;
+    CookScene cook;
+    test::NFailAllocator failing;
+    bool ready = false;
+};
+
+} // namespace
+
 // 할당 실패 전수(14.1.119 후속 1번): 명령 문맥 Allocator의 n번째 할당이 실패하면 명령 함수는
 // OutOfMemory로 실패하고(진단 줄로 바꾸지 않는다 — 호스트가 쓴다), 실패가 없으면 기준과 같은 종료
 // 코드·출력이다. 같은 프로젝트에서 이어 부르므로 실패한 시도의 흔적이 다음 시도를 막지 않는지도
-// 본다. 명령: asset-cook(--verify-nuggets 전체 쿠킹 — 너겟 비교·게시, 그다음 전부 재사용),
-// asset-load-cooked, nugget-gc, class-defaults-dump.
-TEST(AssetCommands_AllocationFailures) {
-    AssetEnv env;
-    REQUIRE(env.Ready());
-    CookScene cook(env.allocator, "command-allocation");
-    REQUIRE(cook.ready);
-    REQUIRE(cook.Cook() == 0);
-    test::NFailAllocator failing(env.allocator);
-    cook.run.context.allocator = &failing;
+// 본다. 명령마다 시험 하나이고, 오래 걸리는 명령은 몫마다 하나다(나눠 돌릴 수 있게 — 할당이
+// 수천 번이고 시도마다 명령을 처음부터 다시 부른다).
+namespace {
+
+// asset-cook --verify-nuggets: 전체 쿠킹 — 너겟 비교·게시다.
+void SweepVerifyCook(const char* tag, uint64 index) noexcept {
+    SweepScene scene(tag);
+    REQUIRE(scene.ready);
     CHECK(SweepCommand(
-              failing, cook.run, [&]() noexcept { return cook.Cook({"--verify-nuggets"}); }, 0,
-              "published targets 2 cooked 2 reused 0 bytes ") > 0);
+              scene.failing, scene.cook.run,
+              [&]() noexcept { return scene.cook.Cook({"--verify-nuggets"}); }, 0,
+              "published targets 2 cooked 2 reused 0 bytes ", 1,
+              SweepPart{index, SweepPartCount}) > 0);
+}
+
+} // namespace
+
+static_assert(SweepPartCount == 3); // 아래 시험이 몫마다 하나씩이다.
+
+TEST(AssetCommands_AllocationFailuresVerifyCook1) {
+    SweepVerifyCook("command-allocation-verify-1", 0);
+}
+
+TEST(AssetCommands_AllocationFailuresVerifyCook2) {
+    SweepVerifyCook("command-allocation-verify-2", 1);
+}
+
+TEST(AssetCommands_AllocationFailuresVerifyCook3) {
+    SweepVerifyCook("command-allocation-verify-3", 2);
+}
+
+// asset-cook: 전부 재사용이다. 앞부분(세션 열기, 프로필, 클래스 기본값)은 --verify-nuggets 쿠킹과
+// 같은 할당을 같은 순서로 하고 위 시험들이 하나씩 실패시켰으므로, 둘이 갈라지는 할당부터 본다.
+TEST(AssetCommands_AllocationFailuresReuseCook) {
+    SweepScene scene("command-allocation-reuse");
+    REQUIRE(scene.ready);
+    Array<uint64> verify(scene.env.allocator);
+    Array<uint64> reuse(scene.env.allocator);
+    REQUIRE(scene.Record({"--verify-nuggets"}, verify) && scene.Record({}, reuse));
+    usize shared = 0;
+    while (shared < verify.Size() && shared < reuse.Size() && verify[shared] == reuse[shared]) {
+        ++shared;
+    }
+
+    REQUIRE(shared < reuse.Size());
     CHECK(SweepCommand(
-              failing, cook.run, [&]() noexcept { return cook.Cook(); }, 0,
-              "published targets 2 cooked 0 reused 2 bytes 0\n") > 0);
-    const StringView load[] = {cook.project.View(), "--profile=Windows", "/game/rock"};
+              scene.failing, scene.cook.run, [&]() noexcept { return scene.cook.Cook(); }, 0,
+              "published targets 2 cooked 0 reused 2 bytes 0\n", shared + 1) > 0);
+}
+
+TEST(AssetCommands_AllocationFailuresLoadCooked) {
+    SweepScene scene("command-allocation-load");
+    REQUIRE(scene.ready);
+    const StringView load[] = {scene.cook.project.View(), "--profile=Windows", "/game/rock"};
     CHECK(SweepCommand(
-              failing, cook.run,
-              [&]() noexcept { return cook.run.Call(&RunAssetLoadCookedCommand, load); }, 0,
+              scene.failing, scene.cook.run,
+              [&]() noexcept { return scene.cook.run.Call(&RunAssetLoadCookedCommand, load); }, 0,
               " (/Game/Rock) packages 2\n") > 0);
-    const StringView gc[] = {cook.project.View(), "--max-bytes=18446744073709551615",
+}
+
+TEST(AssetCommands_AllocationFailuresNuggetGc) {
+    SweepScene scene("command-allocation-gc");
+    REQUIRE(scene.ready);
+    const StringView gc[] = {scene.cook.project.View(), "--max-bytes=18446744073709551615",
                              "--unused-days=4294967295"};
     CHECK(SweepCommand(
-              failing, cook.run, [&]() noexcept { return cook.run.Call(&RunNuggetGcCommand, gc); },
-              0, "nugget-gc: removed 0 (0 bytes) kept ") > 0);
+              scene.failing, scene.cook.run,
+              [&]() noexcept { return scene.cook.run.Call(&RunNuggetGcCommand, gc); }, 0,
+              "nugget-gc: removed 0 (0 bytes) kept ") > 0);
+}
+
+namespace {
+
+// class-defaults-dump: 등록된 클래스마다 할당하므로 클래스가 늘수록 오래 걸린다.
+void SweepClassDefaults(const char* tag, uint64 index) noexcept {
+    SweepScene scene(tag);
+    REQUIRE(scene.ready);
     CHECK(SweepCommand(
-              failing, cook.run,
-              [&]() noexcept { return cook.run.Call(&RunClassDefaultsDumpCommand, {}); }, 0,
-              " present ") > 0);
-    cook.run.context.allocator = &env.allocator;
+              scene.failing, scene.cook.run,
+              [&]() noexcept { return scene.cook.run.Call(&RunClassDefaultsDumpCommand, {}); }, 0,
+              " present ", 1, SweepPart{index, SweepPartCount}) > 0);
+}
+
+} // namespace
+
+TEST(AssetCommands_AllocationFailuresClassDefaults1) {
+    SweepClassDefaults("command-allocation-defaults-1", 0);
+}
+
+TEST(AssetCommands_AllocationFailuresClassDefaults2) {
+    SweepClassDefaults("command-allocation-defaults-2", 1);
+}
+
+TEST(AssetCommands_AllocationFailuresClassDefaults3) {
+    SweepClassDefaults("command-allocation-defaults-3", 2);
+}
+
+// 명령의 worker 풀: 상한이 0이면 띄우지 않고, 할당이 실패하면 풀 없이(직렬로) 이어 간다.
+TEST(AssetCommandWorkers_AllocationFailures) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CHECK(ScanScheduler(env.allocator, 0).Get() == nullptr);
+    CHECK(CookWorkScheduler(env.allocator, 0).Get() == nullptr);
+    test::NFailAllocator failing(env.allocator);
+    const auto sweep = [&](auto start) noexcept {
+        for (uint64 attempt = 1;; ++attempt) {
+            failing.FailOnAttempt(attempt);
+            const bool started = start();
+            const bool exhausted = failing.Attempts() < attempt;
+            failing.DisableFailure();
+            CHECK(started == (exhausted && platform::LogicalProcessorCount() > 1));
+            if (exhausted) {
+                return;
+            }
+        }
+    };
+    sweep([&]() noexcept { return ScanScheduler(failing, 2).Get() != nullptr; });
+    sweep([&]() noexcept { return CookWorkScheduler(failing, 2).Get() != nullptr; });
 }
 
 namespace {

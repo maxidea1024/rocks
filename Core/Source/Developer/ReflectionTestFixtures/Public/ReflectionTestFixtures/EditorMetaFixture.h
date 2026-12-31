@@ -6,6 +6,7 @@
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
 #include <Object/Object.h>
+#include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <ReflectionTestFixtures/InterfaceFixture.h>
 
@@ -196,6 +197,21 @@ struct EditorMetaOutOfRangeEntry {
 
     ROCKS_PROPERTY(Edit, Max = 1) int32 level = 3;
     ROCKS_PROPERTY(Edit, Max = 1) int32 ok = 1;
+};
+
+// Registry 컨테이너(links)를 담아 경로의 시작 위치가 될 수 없는 struct다(CheckEditDefaults가 값
+// 자리로 읽는다 — CompositeFontDesc와 같은 모양). level과 안쪽 struct의 level이 범위 밖이다.
+ROCKS_STRUCT()
+struct EditorMetaReferenceEntry {
+    ROCKS_GENERATED_BODY()
+
+    explicit EditorMetaReferenceEntry(Allocator& allocator) noexcept : links(allocator) {
+    }
+
+    ROCKS_PROPERTY(Edit, Max = 1) int32 level = 3;
+    ROCKS_PROPERTY(Edit, Min = 0, ExclusiveMin) float scale = 1.0f;
+    ROCKS_PROPERTY(Edit) EditorMetaOutOfRangeEntry entry;
+    ROCKS_PROPERTY(Edit) ObjectRefArray<EditorMetaOutOfRange> links;
 };
 
 } // namespace rocks::reflection_fixture

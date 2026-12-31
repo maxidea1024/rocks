@@ -4,6 +4,10 @@
   "culture": "en",
   "domain": "UiWorld",
   "texts": {
+    "00541eb5-e55c-e5c8-34a7-dcfdf6f7c3d4": {
+      "source": "Small Font",
+      "context": "rocks::EngineFontSettings::small DisplayName"
+    },
     "00856ae7-31ea-e701-2ba2-9b2053596a3b": {
       "source": "Input action whose key icon is shown for the current input device.",
       "context": "rocks::ActionIconWidget::action_ Help"
@@ -15,6 +19,10 @@
     "03cedd82-8172-f111-6ffc-3ee3ef9423db": {
       "source": "Center Screen",
       "context": "rocks::ui::WidgetInteractionSource::CenterScreen DisplayName"
+    },
+    "05062897-3ec2-55ac-9cbb-5e3ddfb328cd": {
+      "source": "Typeface",
+      "context": "rocks::EngineFontEntry::typeface DisplayName"
     },
     "08e2dde5-28a8-c818-5a54-758d36aa34d1": {
       "source": "Opaque",
@@ -36,9 +44,17 @@
       "source": "Always Hide",
       "context": "rocks::ActionIconWidget::alwaysHidden_ DisplayName"
     },
+    "1b3e3239-aec3-39bc-7213-9416ef861251": {
+      "source": "Default Font",
+      "context": "rocks::EngineFontSettings::defaultFont DisplayName"
+    },
     "1ddaf8fa-0dc6-91c5-6549-f007db32f2cd": {
       "source": "Widget Asset",
       "context": "rocks::ui::WorldWidgetComponent::widgetAsset_ DisplayName"
+    },
+    "1e605d14-0f88-440a-5986-07a5edd83afe": {
+      "source": "Monospace Font",
+      "context": "rocks::EngineFontSettings::monospace DisplayName"
     },
     "21b0b840-93ac-18fa-bb27-5cd88f504501": {
       "source": "Hit Testing",
@@ -47,6 +63,14 @@
     "24de1979-6c67-ed6b-fa62-8330e0e47e77": {
       "source": "Player Id",
       "context": "rocks::ui::WorldWidgetComponent::playerId_ DisplayName"
+    },
+    "27f20c63-5d25-207e-9544-46bf06782507": {
+      "source": "Default font of the game and the fonts of the engine text.",
+      "context": "rocks::EngineFontSettings Help"
+    },
+    "28860122-dbf9-1879-9cbc-a0ef89d5fe5a": {
+      "source": "Font size in points at 96 DPI. Zero uses the default of the engine font.",
+      "context": "rocks::EngineFontEntry::size Help"
     },
     "28f3d7ab-81d8-0a5d-6afa-6d9f86be343b": {
       "source": "Let the widget take keyboard focus when it is pressed.",
@@ -96,9 +120,17 @@
       "source": "Draw the back of the widget surface too.",
       "context": "rocks::ui::WorldWidgetComponent::twoSided_ Help"
     },
+    "48a2252d-a466-dc70-7ca2-e6a968495af3": {
+      "source": "Medium Font",
+      "context": "rocks::EngineFontSettings::medium DisplayName"
+    },
     "48cc50f5-5b8b-205e-42d6-810afb8647f2": {
       "source": "Custom",
       "context": "rocks::ui::WidgetInteractionSource::Custom DisplayName"
+    },
+    "54ecf022-5f62-12cf-e603-ec7b92350a52": {
+      "source": "Font of debug text. Debug text keeps its own size.",
+      "context": "rocks::EngineFontSettings::small Help"
     },
     "57aff4a3-de36-0046-85b0-7392ecd5470f": {
       "source": "Key name shown in the editor preview (for example SpaceBar).",
@@ -115,6 +147,10 @@
     "5e05fb79-40ea-19ce-322e-9780fc1b02c4": {
       "source": "Redraw only after a redraw is requested.",
       "context": "rocks::ui::WorldWidgetComponent::manualRedraw_ Help"
+    },
+    "5f18a497-0ba4-4f3a-0fbf-38c47e14748a": {
+      "source": "Size",
+      "context": "rocks::EngineFontEntry::size DisplayName"
     },
     "6334d5f5-3141-9e62-3892-5571c25fcb3e": {
       "source": "Clock that drives the redraw interval and widget animations.",
@@ -176,9 +212,17 @@
       "source": "Ignore Duplicate Actions",
       "context": "rocks::BoundActionBarWidget::ignoreDuplicateActions_ DisplayName"
     },
+    "7a92e8a1-1027-35a3-883e-4bb10f6e4716": {
+      "source": "One engine font: the font asset, the typeface in it and the size.",
+      "context": "rocks::EngineFontEntry Help"
+    },
     "7b6df2a2-8db9-8c3b-95c7-2f7b44b5f35f": {
       "source": "Bound action button class every entry is created from.",
       "context": "rocks::BoundActionBarWidget::actionButtonClass_ Help"
+    },
+    "7d9656f0-9742-9d1d-54d0-1e63ba8fc0e5": {
+      "source": "More fonts that the project uses by index.",
+      "context": "rocks::EngineFontSettings::additional Help"
     },
     "7e328ade-5a2e-df01-1585-a22e3f395464": {
       "source": "Interaction Distance",
@@ -196,6 +240,10 @@
       "source": "Tick when Offscreen",
       "context": "rocks::ui::WorldWidgetComponent::tickWhenOffscreen_ DisplayName"
     },
+    "8debfc28-abfe-59d0-304a-514bac9ca138": {
+      "source": "Engine Text",
+      "context": "Category Engine Text"
+    },
     "8e92631b-92c7-b2be-8051-e344a0726412": {
       "source": "Draw at the size the widget asks for instead of the draw size.",
       "context": "rocks::ui::WorldWidgetComponent::drawAtDesiredSize_ Help"
@@ -203,6 +251,10 @@
     "90156e35-c0ce-92cc-1464-403d2c2fd182": {
       "source": "Virtual User Index",
       "context": "rocks::ui::WorldWidgetInteractionComponent::virtualUserIndex_ DisplayName"
+    },
+    "9280ca2b-eba1-1d3a-8a56-dc4241db042e": {
+      "source": "Engine Fonts",
+      "context": "rocks::EngineFontSettings DisplayName"
     },
     "932f473e-6243-aa29-30aa-c427d9c5c8d3": {
       "source": "Redraw Interval",
@@ -240,9 +292,17 @@
       "source": "Can Change Gamepad Type",
       "context": "rocks::InputIconSettings::canChangeGamepadType DisplayName"
     },
+    "9c7b3e38-662e-2297-6c12-f9cb3466b347": {
+      "source": "Tiny Font",
+      "context": "rocks::EngineFontSettings::tiny DisplayName"
+    },
     "9dd7dc4e-1163-0c3b-de3e-913bc73f111d": {
       "source": "Two Sided",
       "context": "rocks::ui::WorldWidgetComponent::twoSided_ DisplayName"
+    },
+    "a797054f-b1b0-aee3-9b26-891aee2ca901": {
+      "source": "Typeface name in the font, such as Bold. Empty uses the default of the engine font.",
+      "context": "rocks::EngineFontEntry::typeface Help"
     },
     "a80a8676-a713-b3ae-7307-860ef64df70c": {
       "source": "Supports Touch",
@@ -268,6 +328,10 @@
       "source": "Where the ray that points at widgets comes from.",
       "context": "rocks::ui::WorldWidgetInteractionComponent::source_ Help"
     },
+    "af5e7d98-9285-c622-6ea3-37493f813b75": {
+      "source": "Engine Font",
+      "context": "rocks::EngineFontEntry DisplayName"
+    },
     "afd07eff-977a-4a50-efcc-fe027f5c7aec": {
       "source": "World Widget",
       "context": "rocks::ui::WorldWidgetComponent DisplayName"
@@ -279,6 +343,14 @@
     "b2c12923-324a-7d79-122e-59ce7e32f4ef": {
       "source": "Debugging",
       "context": "Category Debugging"
+    },
+    "b2c95c2e-87be-be4d-8f81-fcd8c8133f12": {
+      "source": "Font",
+      "context": "rocks::EngineFontEntry::font DisplayName"
+    },
+    "b39ad20b-1819-2692-8872-c46eb567fc2c": {
+      "source": "Package path of the font asset. Empty uses the default font.",
+      "context": "rocks::EngineFontEntry::font Help"
     },
     "b544a662-264a-fbca-35d0-7ea0aded06dc": {
       "source": "Design Time Key",
@@ -295,6 +367,10 @@
     "c015c97a-d23b-a483-895b-03e83fcef48c": {
       "source": "Color and opacity the widget image is multiplied by.",
       "context": "rocks::ui::WorldWidgetComponent::tintColorAndOpacity_ Help"
+    },
+    "c1068a83-25cf-257c-f491-8a6d73da4af6": {
+      "source": "Large Font",
+      "context": "rocks::EngineFontSettings::large DisplayName"
     },
     "c2db2ae2-9186-2b0d-e436-15b996d0011e": {
       "source": "Widget Timing Policy",
@@ -315,6 +391,14 @@
     "d32c3c1c-872b-cd41-d89c-85cccb6129af": {
       "source": "Plane",
       "context": "rocks::ui::WidgetGeometryMode::Plane DisplayName"
+    },
+    "d3be58d7-0375-7644-4f50-487a05bcb671": {
+      "source": "Subtitle Font",
+      "context": "rocks::EngineFontSettings::subtitle DisplayName"
+    },
+    "d612e69b-d88e-849e-14cf-b528229fbe7d": {
+      "source": "Additional Fonts",
+      "context": "rocks::EngineFontSettings::additional DisplayName"
     },
     "dcae73f5-c3c2-d529-cf27-18940684b325": {
       "source": "Local player whose screen draws the widget in screen space.",
@@ -387,6 +471,10 @@
     "fc10de36-caeb-e4f8-5cb3-b5566e155a04": {
       "source": "Widget Class",
       "context": "rocks::ui::WorldWidgetComponent::widgetClass_ DisplayName"
+    },
+    "fd146485-2737-7472-a1f9-732aa865250b": {
+      "source": "Package path of the font of game text that picks no font. Empty uses /Engine/Fonts/Roboto.",
+      "context": "rocks::EngineFontSettings::defaultFont Help"
     }
   }
 }

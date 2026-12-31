@@ -4,6 +4,7 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 

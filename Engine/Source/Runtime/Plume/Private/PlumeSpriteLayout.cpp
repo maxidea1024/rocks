@@ -57,7 +57,7 @@ static_assert(sizeof(SpriteLayoutPreviousSlots) / sizeof(SpriteLayoutPreviousSlo
 } // namespace
 
 PlumeSpriteLayout::PlumeSpriteLayout(Allocator& allocator) noexcept
-    : parameterBindings_(allocator), enabledBinding_(allocator) {
+    : parameterBindings_(allocator), enabledBinding_(allocator), visibilityTagBinding_(allocator) {
 }
 
 const PlumeRendererColumn& PlumeSpriteLayout::Column(PlumeSpriteLayoutSlot slot) const noexcept {
@@ -74,6 +74,7 @@ void PlumeSpriteLayout::Reset() noexcept {
     preciseMotionVectors_ = false;
     parameterBindings_.Clear();
     PlumeLayoutClearParameter(enabledBinding_);
+    PlumeLayoutClearParameter(visibilityTagBinding_);
 }
 
 Result<void> PlumeSpriteLayout::Build(const PlumeSpriteRendererProperties& sprite,
@@ -188,6 +189,10 @@ Result<void> PlumeSpriteLayout::BuildColumns(const PlumeSpriteRendererProperties
 
     if (placement.status == PlumeLayoutPlaceStatus::Placed) {
         visibilityTagColumn_ = placement.column.column;
+    } else if (placement.status == PlumeLayoutPlaceStatus::Parameter) {
+        // 입자가 아닌 값은 렌더러 전체 판정이다(UE bVisTagInParamStore — NRS:277–288).
+        visibilityTagBinding_.name = Move(placement.name);
+        visibilityTagBinding_.type = placement.type;
     } else if (placement.status == PlumeLayoutPlaceStatus::WrongType) {
         Log::Warning(LogPlume,
                      "Plume sprite renderer {Renderer} visibility tag binding {Binding} is not an "

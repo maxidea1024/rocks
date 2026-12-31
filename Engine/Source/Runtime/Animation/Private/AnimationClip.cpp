@@ -2,6 +2,7 @@
 
 #include <Animation/ClipAttributes.h>
 #include <Animation/ClipEventSettingsRule.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Move.h>
 
@@ -11,11 +12,6 @@
 namespace rocks {
 
 namespace {
-
-// 이벤트 a가 b보다 앞인지다(시간 오름차순, 같으면 track 오름차순 — 정확 비교).
-bool EventBefore(const ClipEvent& a, const ClipEvent& b) noexcept {
-    return a.time < b.time || (a.time == b.time && a.track < b.track);
-}
 
 // 유한하고 [0, length] 안인지다(float 시간을 double 길이와 비교한다).
 bool InClip(float time, double length) noexcept {
@@ -147,7 +143,7 @@ void animation_detail::CheckClipEvents(Span<const ClipEvent> events, const ClipE
 
         CheckClipEventSettings(event, index, rules.skeleton, issues);
 
-        if (index != 0 && EventBefore(event, events[index - 1])) {
+        if (index != 0 && IsClipEventBefore(event, events[index - 1])) {
             AddClipIssue(issues, ClipIssue::EventOrder, index, index - 1);
         }
     }
@@ -246,7 +242,11 @@ void SortClipEvents(AnimationClip& clip) noexcept {
 }
 
 void SortClipEvents(Array<ClipEvent>& events) noexcept {
-    StableSort(events, EventBefore);
+    StableSort(events, IsClipEventBefore);
+}
+
+bool IsClipEventBefore(const ClipEvent& a, const ClipEvent& b) noexcept {
+    return a.time < b.time || (a.time == b.time && a.track < b.track);
 }
 
 void SortClipSyncMarkers(AnimationClip& clip) noexcept {

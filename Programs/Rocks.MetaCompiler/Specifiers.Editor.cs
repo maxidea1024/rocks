@@ -475,6 +475,7 @@ internal static class EditorSpecifiers
             throw new MetadataException($"{symbol}: AllowedValues and ExcludedValues cannot be used together", "RMC3419",
                 "Keep only AllowedValues listing the offered enumerators (Docs/Design/EditorMetadata section 2.11).");
         }
+
         string mustImplement = texts.GetValueOrDefault("MustImplement") ?? "";
         if (texts.ContainsKey("MustImplement") && !IsQualifiedName(mustImplement))
         {

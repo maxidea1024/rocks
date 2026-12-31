@@ -8,6 +8,7 @@
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
 #include <AssetRuntime/PackageReader.h>
@@ -2926,19 +2927,25 @@ TEST(AssetReimport_Rejects) {
     REQUIRE(scene.PutSource(RockSource, "value=1\nnomain=1"));
     CHECK(rejects("/Game/Leaf", {}, ErrorCode::InvalidArgument, AssetDiagnosticCode::None));
 
-    // 주 출력의 미해결 import(참조하던 추가 출력을 밖에서 지움) MissingDependency(related).
+    // 주 출력의 미해결 import(기록 출력이 아닌, 참조하던 다른 에셋을 밖에서 지움)
+    // MissingDependency(related). 기록 출력을 잃은 것은 AssetReimportLostOutput 시험이 본다.
     {
         AssetService service(env.allocator, scene.layout, scene.Config(env));
         REQUIRE(service.Initialize());
         const AssetImportSourceInput inputs[] = {{DefaultImportSourceRole, source.View()}};
-        REQUIRE(scene.PutSource(RockSource, "value=1\noutputs=extra\nreference=extra"));
+        REQUIRE(scene.PutSource(RockSource, "value=1"));
         REQUIRE(service.Import(scene.lock, "/Game/Linked", inputs, {}, {}, diagnostics, result));
+        auto other = service.New(scene.lock, "TestAsset", "/Game/Gone", {}, diagnostics);
+        REQUIRE(other);
+        Assignments link(env.allocator);
+        link.Add("editorRef=/Game/Gone");
+        REQUIRE(service.Set(scene.lock, "/Game/Linked", link.list.View(), false, diagnostics));
         REQUIRE(service.FlushCache(scene.lock));
-        const AssetId extra = result.outputs[0].id;
-        scene.files.Remove("Content/Linked_extra.rasset");
+        const AssetId gone = other.Value();
+        scene.files.Remove("Content/Gone.rasset");
         CHECK(rejects("/Game/Linked", {}, ErrorCode::InvalidArgument,
                       AssetDiagnosticCode::MissingDependency) &&
-              failure.related == extra);
+              failure.related == gone);
         AssetService quiet(env.allocator, scene.layout, scene.Config(env));
         REQUIRE(quiet.Initialize());
         CHECK(quiet.Reimport(scene.lock, "/Game/Linked", {}, {}, diagnostics, result).Error() ==

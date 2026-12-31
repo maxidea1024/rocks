@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -703,13 +704,14 @@ TEST(PrefabBody_EncodeNodesExplicitOrder) {
     // Cooked 구성: EditorOnly 값이 빠져 Editor 본문보다 짧다(Record는 그 구성의 기본값 대비).
     {
         const ObjectHandle soft = scene.Spawn<PrefabSoftActor>();
-        REQUIRE(scene.world->With<PrefabSoftActor>(soft, [&](PrefabSoftActor& value) noexcept {
+        const auto assignSoft = [&](PrefabSoftActor& value) noexcept {
             return
 #if ROCKS_WITH_EDITOR_DATA
                 value.editorOnly.TryAssign(SoftTarget, "").IsOk() &&
 #endif
                 value.required.TryAssign(SoftTarget, "").IsOk();
-        }));
+        };
+        REQUIRE(scene.world->With<PrefabSoftActor>(soft, assignSoft));
         Array<ObjectHandle> softNodes(scene.allocator);
         REQUIRE(softNodes.TryPushBack(soft));
         REQUIRE(objects.CollectInners(access, soft, InnerOrder::DepthFirst, softNodes));

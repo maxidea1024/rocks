@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -78,11 +80,21 @@ public:
 
     // 컴포넌트를 만들어 붙이고 겹치지 않는 이름을 준 뒤 `[actor, 새 컴포넌트]`를
     // 고른다(target.selects). 결과의 created가 새 컴포넌트다. 루트가 없는 Actor면 새
-    // SceneComponent가 루트가 된다. 거부: 살아 있는 Actor가 아님 InvalidTarget, 이름·메시를 쓸 수
-    // 없음 InvalidValue·UnknownField, 구조 명령의 거부(클래스 기본값이 Static인 것을 움직이는
-    // 부모에 붙일 수 없다 — 더하기 목록에는 없다).
+    // SceneComponent가 루트가 된다. 움직이는 부모에 붙으면 새것도 Movable, Stationary 부모에 붙는
+    // Static이면 Stationary가 된다(UE와 같다). 거부: 살아 있는 Actor가 아님 InvalidTarget,
+    // 이름·메시를 쓸 수 없음 InvalidValue·UnknownField, 구조 명령의 거부.
     static CommandResult Add(const ComponentEditTarget& target, uint64 revision,
                              const ComponentAddRequest& request) noexcept;
+
+    // Add와 같은 일을 부르는 쪽이 연 Transaction(header.transactionId) 안에서 한다. 선택은 바꾸지
+    // 않는다(target.selects를 보지 않는다). 여러 편집을 되돌리기 하나로 묶을 때 쓴다. 실패하면
+    // 하던 것이 남아 있으므로 부르는 쪽이 Transaction을 취소한다. 거부는 Add와 같다.
+    //
+    // 사용 예:
+    //   const CommandResult added = ComponentActions::AddWithin(
+    //       target, header, {.actor = actor, .type = lightType, .name = "Lamp"});
+    static CommandResult AddWithin(const ComponentEditTarget& target, const CommandHeader& header,
+                                   const ComponentAddRequest& request) noexcept;
 
     // 트리에 보이고 이름 겹침을 볼 때 쓰는 이름이다. 선언 컴포넌트는 필드 이름이고, 더한 것은
     // label, 비면 타입 도구 이름에서 끝의 "Component"를 뺀 것이다(UE처럼 옮기지 않는 이름).
@@ -115,6 +127,23 @@ public:
     // NoTargets다.
     static CommandResult Delete(const ComponentEditTarget& target, uint64 revision,
                                 Span<const ObjectHandle> components) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // components를 모두 복제할 수 있는지다: 한 Actor의 것이고 하나하나 CheckComponentDuplicate가
+    // None이다. 비었으면 거짓이다. 메뉴를 켜고 끌 때 부른다.
+    static bool CanDuplicate(World& world, Span<const ObjectHandle> components) noexcept;
+    // components를 같은 Actor 안에 복제하고 `[Actor, 사본…]`을 고른다(target.selects —
+    // WorldCommands::DuplicateComponents, 기록 하나). 사본은 copies에 같은 차례로 온다. 결과의
+    // created는 첫 사본이다. 거부와 실패는 그 명령과 같고 copies는 비어 있다.
+    //
+    // 사용 예(트리의 Ctrl+D):
+    //   Array<ObjectHandle> copies(allocator);
+    //   const CommandResult made = ComponentActions::Duplicate(
+    //       target, document->Revision(), picked.View(), copies);
+    static CommandResult Duplicate(const ComponentEditTarget& target, uint64 revision,
+                                   Span<const ObjectHandle> components,
+                                   Array<ObjectHandle>& copies) noexcept;
+#endif
 
     // CheckAttachComponents의 판정대로 붙이거나 루트 아래로 뗀다(월드 변환 유지). 판정이 거부면
     // Rejected·InvalidTarget이다.

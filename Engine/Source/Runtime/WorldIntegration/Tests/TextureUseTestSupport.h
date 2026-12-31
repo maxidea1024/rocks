@@ -24,6 +24,8 @@ public:
         uint32 world = 0;
         TextureUserPlace place;
         Array<TextureUse> uses;
+        // 다음 TakeSharperTextures가 참이다.
+        bool sharper = false;
     };
 
     explicit RecordedTextureUses(Allocator& allocator) noexcept
@@ -103,6 +105,33 @@ public:
         return true;
     }
 
+    bool TakeSharperTextures(TextureUserId id) noexcept override {
+        User* user = Find(id);
+        const bool sharper = user != nullptr && user->sharper;
+        if (sharper) {
+            user->sharper = false;
+        }
+
+        return sharper;
+    }
+
+    uint64 SharperRevision() const noexcept override {
+        return sharperRevision_;
+    }
+
+    // 살아 있는 index번째 사용자의 텍스처가 선명해졌다.
+    void MarkSharper(usize index) noexcept {
+        for (User& user : users_) {
+            if (user.live && index-- == 0) {
+                user.sharper = true;
+                ++sharperRevision_;
+                return;
+            }
+        }
+
+        CHECK(false);
+    }
+
     Result<void> AddUnmeasuredUser(AssetId texture) noexcept override {
         if (failure != ErrorCode::None) {
             return Result<void>::Failure(failure);
@@ -177,6 +206,33 @@ public:
                use->texelFactor > factor * 0.9999f && use->texelFactor < factor * 1.0001f;
     }
 
+    // 가상 텍스처의 페이지에 그리는 사용자(쓰임이 모두 FixedSize)의 살아 있는 번호다. 없으면
+    // LiveCount()다.
+    usize PageUser() const noexcept {
+        const usize count = LiveCount();
+        for (usize index = 0; index < count; ++index) {
+            const User& user = *Live(index);
+            usize fixed = 0;
+            for (const TextureUse& use : user.uses) {
+                fixed += use.kind == TextureUseKind::FixedSize ? 1u : 0u;
+            }
+
+            CHECK(fixed == 0 || fixed == user.uses.Size());
+            if (fixed != 0) {
+                return index;
+            }
+        }
+
+        return count;
+    }
+
+    // 페이지의 사용자가 texture를 texels 크기로 쓰는가다.
+    bool Fixes(AssetId texture, double texels) const noexcept {
+        const TextureUse* use = UseOf(texture, PageUser());
+        return use != nullptr && use->kind == TextureUseKind::FixedSize &&
+               math::Abs(static_cast<double>(use->texelFactor) - texels) <= texels * 1.0e-4;
+    }
+
     void ClearCounts() noexcept {
         adds = sets = moves = removes = asks = 0;
     }
@@ -202,13 +258,16 @@ private:
     }
 
     User* Find(TextureUserId id) noexcept {
+        // null id의 번호는 첫 사용자의 것과 같다.
         const usize index = id.slot.index;
-        return index < users_.Size() && users_[index].live ? &users_[index] : nullptr;
+        return !id.IsNull() && index < users_.Size() && users_[index].live ? &users_[index]
+                                                                           : nullptr;
     }
 
     Allocator& allocator_;
     Array<User> users_;
     Array<AssetId> unmeasured_;
+    uint64 sharperRevision_ = 0;
 };
 
 // 가짜 기록자를 쓰는 장면이다.

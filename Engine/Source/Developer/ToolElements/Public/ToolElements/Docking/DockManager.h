@@ -92,6 +92,8 @@ struct DockTabInfo {
     DockRole role;
     bool listed;
     bool open;
+    // 배치에 저장하는 탭인지다(SetTabPersistent).
+    bool persistent;
 };
 
 struct FloatingTabPreview {
@@ -162,6 +164,27 @@ public:
     //
     // 오류: 모르는 id NotFound, 이름 없이 등록한 탭 InvalidArgument, 할당 실패 OutOfMemory.
     Result<void> SetTabNameHidden(StringView id, bool hidden) noexcept;
+    // 탭을 배치에 저장할지 정한다(처음에는 저장한다). 저장하지 않는 탭은 SaveLayout의 문서와 떠
+    // 있는 창의 기록에 나오지 않고, 그 탭만 있던 자리는 옆 가지가 차지한다. 실행 중에 문서마다
+    // 여닫는 탭(그래프 편집기의 하위 그래프)에 쓴다. 그런 탭이 더해져도 묶음의 숨김
+    // (SetHideTabWell)은 잊지 않고, 다시 하나가 되면 숨는다. 창을 옮겨도 남는다. 오류: 모르는 id
+    // NotFound.
+    //
+    // 사용 예:
+    //   (void)area.RegisterSpawner("Graph.1", name, {}, DockRole::Document, false, true, spawn);
+    //   (void)area.SetTabPersistent("Graph.1", false);
+    //   (void)area.Dock("Graph.1", "Graph", DockSide::Center);
+    //   ...
+    //   (void)area.UnregisterInGroup("Graph.1");
+    Result<void> SetTabPersistent(StringView id, bool persistent) noexcept;
+    // 표시 이름을 바꾼다(복제해 쥔다 — 무효 Text면 이름 없음). 탭 머리의 글은 그 머리를 만든 쪽이
+    // 바꾼다. 오류: 모르는 id NotFound.
+    Result<void> SetTabDisplayName(StringView id, const Text& displayName) noexcept;
+    // 등록을 없앤다. 열렸거나, 옆 사이드바에 접혔거나, 닫힌 탭 모두 되고, 탭의 자리와 머리와 내용과
+    // 생성기를 놓는다. 비게 된 묶음은 트리에서 빠진다. 끌고 있던 탭은 끌기를 그만둔다. 그 탭의
+    // 내용이 받은 입력을 처리하는 동안에는 부르지 않는다(내용이 사라진다). 오류: 모르는 id
+    // NotFound, 탭 생성 중 Busy.
+    Result<void> UnregisterTab(StringView id) noexcept;
     usize RegisteredCount() const noexcept;
     Result<DockTabInfo> TabInfo(usize index) const noexcept;
     // 등록한 탭 id의 정보다(모르는 id면 빈 값). 수명은 TabInfo와 같다.
@@ -170,9 +193,9 @@ public:
     // DockTabInfo::displayName과 같다).
     const Text* DisplayName(StringView id) const noexcept;
     // 탭을 연다(이미 열렸으면 앞으로). 닫힌 탭은 닫힌 자리(UE ETabState::ClosedTab)를 되살린다:
-    // CloseTab으로 닫힌 묶음이 먼저이고, 아니면 SetClosedPlace로 선언한 자리다(같은 자리를 선언한
-    // 탭이 그 자리에 있으면 그 묶음에, 아니면 기준 탭 옆 side에 연다). 되살릴 수
-    // 없으면(CanRestoreTab 거짓) 첫 묶음이다(Docs/Design/UiToolkit 33.19절). 오류: 모르는 id
+    // CloseTab으로 닫힌 묶음이 먼저이고, 아니면 SetClosedPlace·SetClosedEdge로 선언한 자리다(같은
+    // 자리를 선언한 탭이 그 자리에 있으면 그 묶음에, 아니면 기준 탭 옆이나 가장자리에 연다). 되살릴
+    // 수 없으면(CanRestoreTab 거짓) 첫 묶음이다(Docs/Design/UiToolkit 33.19절). 오류: 모르는 id
     // NotFound, 탭 생성 중 Busy, 그 밖은 배치 오류.
     Result<void> OpenTab(StringView id) noexcept;
     Result<void> ActivateTab(StringView id) noexcept;
@@ -198,8 +221,19 @@ public:
     // InvalidArgument, 탭 생성 중 Busy, 할당 실패 OutOfMemory.
     Result<void> SetClosedPlace(StringView id, StringView relativeTo, DockSide side,
                                 float share = 0.5f) noexcept;
+    // 닫힌 자리를 영역 가장자리로 정한다(기준 탭 없이 — 열면 DockAtEdge처럼 배치 전체 옆 side에
+    // 붙는다). 같은 쪽 가장자리를 정한 탭이 지금 그 가장자리에 있으면 한 묶음이 된다. 한 탭의
+    // 선언은 하나라 SetClosedPlace와 나중에 부른 것이 남는다.
+    //
+    // 사용 예:
+    //   (void)area.SetClosedEdge("AgentChat", DockSide::Right, 0.3f);
+    //   (void)area.OpenTab("AgentChat");   // 지금 배치 전체의 오른쪽
+    //
+    // 오류: 모르는 id NotFound, Center·범위 밖 side·0.05–0.95 밖 share InvalidArgument, 탭 생성 중
+    // Busy.
+    Result<void> SetClosedEdge(StringView id, DockSide side, float share = 0.5f) noexcept;
     // 닫힌 탭을 닫힌 자리에 되살릴 수 있는지다(닫힌 묶음이 있거나, 선언한 자리의 탭·기준 탭이 이
-    // 영역에 열린 적이 있어 그 묶음이 남아 있음).
+    // 영역에 열린 적이 있어 그 묶음이 남아 있거나, 가장자리를 선언함).
     // 열린 탭·모르는 id·자리 없음은 거짓이다.
     bool CanRestoreTab(StringView id) const noexcept;
     // 창 자체를 닫을 때는 개별 탭의 닫기 버튼 유무와 관계없이 모두 닫는다.
@@ -208,7 +242,7 @@ public:
     // 배치를 적기 전에 부른다(33.25절 2).
     void CloseTabsInPlace() noexcept;
     // 탭 id가 이 영역의 묶음에 자리가 있는지다: 열려 있거나, 사이드바에 접었거나, 닫힌 채 자리를
-    // 지킨다. SetClosedPlace로 선언만 한 자리와 모르는 id는 거짓이다.
+    // 지킨다. 선언만 한 자리(SetClosedPlace·SetClosedEdge)와 모르는 id는 거짓이다.
     bool KeepsPlace(StringView id) const noexcept;
     // 분할 도킹 시 새 탭이 차지할 초기 비율이다. 기존 배치를 복원하면 저장된 비율을 쓴다.
     Result<void> Dock(StringView id, StringView relativeTo, DockSide side,
@@ -267,6 +301,12 @@ public:
     bool IsActiveInGroup(StringView id) const noexcept;
     // 열린 탭을 닫는다. 오류: 열린 곳이 없으면 NotFound, 그 밖은 CloseTab의 오류다.
     Result<void> CloseInGroup(StringView id) noexcept;
+    // 탭이 어느 창에 있든 등록을 없앤다(UnregisterTab). 탭이 모두 빠진 떠 있는 창은 다음 차례에
+    // 닫힌다. 오류: 모르는 id NotFound, 그 밖은 UnregisterTab의 오류다.
+    Result<void> UnregisterInGroup(StringView id) noexcept;
+    // 탭이 등록된 영역이다. 떠 있는 창에 있으면 그 창의 영역이고, 모르는 id면 null이다. 창이
+    // 닫히거나 탭이 옮겨지면 무효가 되므로 쥐고 있지 않는다.
+    DockManager* FindAreaInGroup(StringView id) noexcept;
     bool FlashInGroup(StringView id) noexcept;
 
     // 탭 줄 숨김이다(Docs/Design/UiToolkit 33.20절 — UE SDockingTabStack::CanHideTabWell,
@@ -391,6 +431,8 @@ private:
         Box2<float> handle{};
         // 묶음의 탭 줄을 숨겼는지다(33.20절 — 탭이 하나인 묶음만 참일 수 있다).
         bool hideTabWell = false;
+        // 저장하지 않는 탭이 더해져 숨김을 멈췄다(33.28절). 다시 하나가 되면 숨긴다.
+        bool hidesWhenAlone = false;
     };
     // 숨긴 묶음의 "Show Tabs" 단추다.
     struct UnhideButton {
@@ -407,6 +449,7 @@ private:
         bool nameHidden = false;
         bool listed = true;
         bool lazy = false;
+        bool persistent = true;
         SharedPtr<Element> header, content;
         SlotHandle stack{};
         DockRole role = DockRole::Panel;
@@ -414,8 +457,10 @@ private:
         Box2<float> headerBounds{};
         // 닫힌 동안 자리를 지키는 묶음이다(닫힌 적이 없거나 열려 있으면 null — 33.19절 개정 18).
         SlotHandle closedStack{};
-        // 선언한 닫힌 자리다(빈 placeAnchor는 자리 없음 — 33.19절).
+        // 선언한 닫힌 자리다: 기준 탭 옆이거나(placeAnchor) 영역 가장자리다(placeEdge). 둘 다
+        // 아니면 자리 없음이다(33.19절).
         String placeAnchor;
+        bool placeEdge = false;
         DockSide placeSide = DockSide::Center;
         float placeShare = 0.5f;
         // 사이드바에 접은 탭의 상태다(44.4.4절). 접은 동안 stack은 원래 묶음이고, Node::tabs에는
@@ -499,6 +544,9 @@ private:
     Result<void> EnsureViews(usize index) noexcept;
     void DropViews(usize index) noexcept;
     void RebuildChildren() noexcept;
+    // tabs_에서 index번째를 빼고 묶음이 가리키는 번호를 당긴다. 어느 묶음에도 들지 않은 탭이어야
+    // 한다.
+    void RemoveTabAt(usize index) noexcept;
     // 열린 탭을 닫고 묶음과 순번을 남긴다.
     void CloseAt(usize index) noexcept;
     // 묶음에서 뺀다. 접거나 닫힌 탭까지 센 순번을 돌려준다(닫힌 탭이면 0).
@@ -526,6 +574,8 @@ private:
     // 탭 tab의 묶음(LocationOf)이 지금 기준 탭 옆 그 side 자리에 있는지다(부모 분할 방향·가지 순서,
     // 다른 가지 안의 기준 탭 묶음).
     bool IsAtPlace(const Tab& tab) const noexcept;
+    // 가장자리를 선언한 탭의 묶음이 지금 그 가장자리에 있는지다(33.19절 개정 29).
+    bool IsAtEdge(const Tab& tab) const noexcept;
     Result<void> ArrangeNode(SlotHandle node, Vec2 origin, Vec2 size) noexcept;
     Vec2 MeasureNode(SlotHandle node) const noexcept;
     // 탭 줄 높이다. 모든 탭 머리(DockTabHeader — 탭 여백 포함)의 원하는 높이 중 가장 큰 값을 탭
@@ -551,6 +601,17 @@ private:
     SlotHandle TopLeftStack() const noexcept;
     // 묶음의 탭 줄 높이다(숨겼으면 0).
     float WellHeight(const Node& node) const noexcept;
+    // 탭 줄에 저장하는 탭이 몇 개인지다.
+    usize PersistentCount(const Node& node) const noexcept;
+    // 배치에 적을 것이 있는 가지인지다: 저장하는 탭이 열렸거나, 접혔거나, 닫힌 채 자리를 지킨다.
+    bool HasPersistent(SlotHandle handle) const noexcept;
+    // 묶음에 저장하는 탭이 접힌 채(folded) 또는 닫힌 채 있는지다.
+    bool HasPersistentHidden(SlotHandle stack, bool folded) const noexcept;
+    // 배치에 활성으로 적을 탭이다. 앞에 있는 탭이 저장하지 않는 것이면 그 앞의 가장 가까운 저장하는
+    // 탭이고, 앞에 없으면 뒤에서 찾는다. 없으면 MaxSize다.
+    usize ActivePersistent(const Node& node) const noexcept;
+    // 접거나 닫힌 탭까지 센 순번 place를 저장하는 탭만 센 순번으로 바꾼다.
+    usize PersistentPlace(SlotHandle stack, usize place) const noexcept;
     // 숨길 수 없게 된 묶음의 숨김을 끄고 "Show Tabs" 단추를 숨긴 묶음과 맞춘다(RebuildChildren이
     // 부른다).
     void SyncTabWellHiding() noexcept;

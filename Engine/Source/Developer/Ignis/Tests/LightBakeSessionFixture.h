@@ -30,11 +30,12 @@ constexpr double SubLevelOffset = 5000.0;
 //   REQUIRE(session.Start(scene.GetWorld(), scene.Request()));
 //   REQUIRE(scene.Finish(session));
 struct SessionScene {
-    explicit SessionScene(const char* tag) noexcept
+    // subsystems는 편집 World의 것이다. 이 객체보다 오래 산다.
+    explicit SessionScene(const char* tag, Span<const WorldSubsystemType> subsystems = {}) noexcept
         : project(env, tag), registered(RegisterWorldIntegrationTypes(env.modules).IsOk() &&
                                         RegisterTerrainTypes(env.modules).IsOk() &&
                                         RegisterMaterialTypes(env.modules).IsOk()),
-          service(env.allocator, project.layout, project.Config(env)), target(env, 1),
+          service(env.allocator, project.layout, project.Config(env)), target(env, 1, subsystems),
           profile(env.allocator) {
         ready = project.ready && registered && service.Initialize().IsOk() && target.Ready() &&
                 profile.id.TryAssign(HostProfileId).IsOk() &&

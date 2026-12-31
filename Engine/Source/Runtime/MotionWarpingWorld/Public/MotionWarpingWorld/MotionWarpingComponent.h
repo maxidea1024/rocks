@@ -15,8 +15,12 @@
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 #include <MotionWarping/MotionWarpEventSettings.h>
+#include <MotionWarping/MotionWarpRuleEffect.h>
+#include <MotionWarping/MotionWarpRuleOutcome.h>
+#include <MotionWarping/MotionWarpViewpoint.h>
 #include <MotionWarping/MotionWarpWindowEnd.h>
 #include <MotionWarping/RootMotionScaleEventSettings.h>
+#include <MotionWarpingWorld/MotionWarpCondition.h>
 #include <MotionWarpingWorld/MotionWarpTarget.h>
 #include <MotionWarpingWorld/MotionWarpTargetScriptValue.h>
 #include <MotionWarpingWorld/MotionWarpWindowInfo.h>
@@ -26,6 +30,8 @@
 #include <World/Movement/IRootMotionModifier.h>
 
 namespace rocks {
+
+struct AnimationCompositionRootMotionSource;
 
 namespace detail {
 class MotionWarpDrawSource;
@@ -75,8 +81,9 @@ public:
     // 자리나 떨어진 자리는 SetTarget으로 준다.
     Result<void> SetTargetComponent(Name name, WeakObjectRef<SceneComponent> component,
                                     Name bone = {}) noexcept;
-    // 오류: 그런 목표가 없으면 NotFound.
+    // 목표와 그 규칙을 없앤다. 오류: 둘 다 없으면 NotFound.
     Result<void> RemoveTarget(Name name) noexcept;
+    // 목표와 규칙을 모두 없앤다.
     ROCKS_FUNCTION(ScriptCallable) void RemoveAllTargets() noexcept;
 
     // 없으면 null이다. 목표를 바꾸기 전까지 유효하다. 컴포넌트를 목표로 했으면 location과
@@ -86,6 +93,31 @@ public:
     Span<const MotionWarpTarget> Targets() const noexcept {
         return targets_.View();
     }
+
+    // --- 목표의 규칙 ---
+
+    // conditions가 모두 맞으면 target에 effect를 적용하는 규칙을 더한다(Docs/Design/MotionWarping
+    // 2.4절 — UE AddSwitchOffCondition). 지나는 구간이 쓰는 목표만, 이번 움직임을 쓰기 전의
+    // Actor에서 잰다. 목표보다 먼저 더해도 되고, 똑같은 규칙이 있으면 그대로 둔다. 규칙이 여럿이면
+    // 저마다 적용한다. 목표를 다시 줘도 규칙은 남으므로, 상대를 바꿀 때는 먼저 지운다.
+    //
+    // 사용 예(상대가 3m 넘게 달아나면 멈추고, 2.8m 안으로 돌아오면 다시 맞춘다):
+    //   MotionWarpCondition far;
+    //   far.value = 300.0;
+    //   far.margin = 20.0;
+    //   far.measuresComponent = true;
+    //   far.component = opponentRoot;
+    //   warping.RemoveTargetRules(names.opponent);
+    //   auto added = warping.AddTargetRule(names.opponent, MotionWarpRuleEffect::KeepAnimation,
+    //                                      Span<const MotionWarpCondition>(&far, 1));
+    //
+    // 오류(앞의 규칙이 남는다): 이름이나 조건이 비었거나, 쓸 수 없는 문턱이거나
+    // (IsUsableMotionWarpThreshold), measuresComponent인데 component가 World에 등록되지 않았거나,
+    // 거짓인데 component를 줬으면 InvalidArgument. OutOfMemory.
+    Result<void> AddTargetRule(Name target, MotionWarpRuleEffect effect,
+                               Span<const MotionWarpCondition> conditions) noexcept;
+    // 그 목표의 규칙을 모두 없앤다. 없어도 된다.
+    void RemoveTargetRules(Name target) noexcept;
 
     // --- 구간 ---
 
@@ -133,6 +165,12 @@ public:
     Result<void> ScriptSetTarget(const MotionWarpTargetScriptValue& target) noexcept;
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveTarget")
     Result<void> ScriptRemoveTarget(StringView name) noexcept;
+    // 오류는 AddTargetRule과 같고, 이름은 SetTarget과 같다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "AddTargetRule")
+    Result<void> ScriptAddTargetRule(StringView target, MotionWarpRuleEffect effect,
+                                     const Array<MotionWarpCondition>& conditions) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveTargetRules")
+    void ScriptRemoveTargetRules(StringView target) noexcept;
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "HasTarget")
     bool ScriptHasTarget(StringView name) const noexcept;
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "IsInWindow")
@@ -207,6 +245,20 @@ private:
     void UpdateTargetEdges() noexcept;
     // 같은 이름의 목표 번호다. 없으면 목표의 수다.
     usize TargetIndex(Name name) const noexcept;
+    // World에 등록되어 자리를 읽을 수 있는 컴포넌트인지다.
+    bool IsUsableComponent(ObjectHandle component) const noexcept;
+    // 쓸 때마다 자리를 읽는 목표인지다.
+    static bool IsFollowing(const MotionWarpTarget& target) noexcept;
+
+    // --- 목표의 규칙(MotionWarpingRules.cpp) ---
+
+    // 없앤 것이 있으면 참이다.
+    bool EraseTargetRules(Name target) noexcept;
+    // 이번 진행이 지나는 구간의 목표에 규칙을 적용한다. actor는 움직이기 전의 자리다.
+    void ApplyTargetRules(const Transform& actor, const Vec3d& up) noexcept;
+    // index번째 목표의 규칙을 보고 맞은 것을 모은다. 따라가는 목표는 지금 자리를 읽는다.
+    MotionWarpRuleOutcome CheckTargetRules(usize index, const MotionWarpViewpoint& viewpoint,
+                                           bool isContinuing) noexcept;
 
     // --- 진행(MotionWarpingUpdate.cpp) ---
 
@@ -220,6 +272,9 @@ private:
     // 계산하지 않은 진행의 끝난 구간을 정리한다.
     void SettleAdvance() noexcept;
     void ReadTargetsForWindows(detail::MotionWarpPlayback& playback) noexcept;
+    // 이번 진행에서 구간을 맞출 재생인지다. 다른 재생이 전체를 대신하거나 메시가 바뀌었으면
+    // 거짓이다.
+    bool IsWarped(const AnimationCompositionRootMotionSource& source) const noexcept;
     // 이번 진행에서 끝난 구간 가운데 높이를 쓰지 않는 이동 때문에 목표의 높이에 닿지 못한 것을
     // 알린다. mesh는 진행한 뒤의 메시 자리다.
     void WarnMissedHeights(detail::MotionWarpPlayback& playback, const Vec3d& mesh,

@@ -56,14 +56,14 @@ constexpr TextLiteral ResidencyRows[] = {
     Loc("LevelEditor.Viewport.ResidencyThree", "3 or more mip levels missing"),
 };
 
-// 색은 여섯마다 되풀이하고 level은 12까지다.
+// 색은 여섯마다 되풀이하고 level은 20까지다.
 constexpr TextLiteral PageRows[] = {
-    Loc("LevelEditor.Viewport.PageLevelZero", "Mip level 0, 6 or 12"),
-    Loc("LevelEditor.Viewport.PageLevelOne", "Mip level 1 or 7"),
-    Loc("LevelEditor.Viewport.PageLevelTwo", "Mip level 2 or 8"),
-    Loc("LevelEditor.Viewport.PageLevelThree", "Mip level 3 or 9"),
-    Loc("LevelEditor.Viewport.PageLevelFour", "Mip level 4 or 10"),
-    Loc("LevelEditor.Viewport.PageLevelFive", "Mip level 5 or 11"),
+    Loc("LevelEditor.Viewport.PageLevelZero", "Mip level 0, 6, 12 or 18"),
+    Loc("LevelEditor.Viewport.PageLevelOne", "Mip level 1, 7, 13 or 19"),
+    Loc("LevelEditor.Viewport.PageLevelTwo", "Mip level 2, 8, 14 or 20"),
+    Loc("LevelEditor.Viewport.PageLevelThree", "Mip level 3, 9 or 15"),
+    Loc("LevelEditor.Viewport.PageLevelFour", "Mip level 4, 10 or 16"),
+    Loc("LevelEditor.Viewport.PageLevelFive", "Mip level 5, 11 or 17"),
 };
 
 constexpr TextLiteral NoVirtualTextureLabel =

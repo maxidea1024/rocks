@@ -86,7 +86,7 @@ EIP 21절 그대로: 개별 입자를 복제하지 않는다. 복제 대상은 �
 
 ## 12.8 전용 서버
 
-전용 서버 타깃은 `PlumeRender`(ClientOnly)를 싣지 않으므로 `PlumeSceneBridge` 구현이 없고(3.3절), `EffectComponent`는 활성되지 않는다. UE와 같다: 그릴 수 없는 환경(전용 서버·commandlet)에서는 `Activate`가 시뮬레이션을 시작하지 않고, 자동 파괴 컴포넌트는 바로 제거한다(`NI/Private/NiagaraComponent.cpp:1323–1330`). 효과 결과(Export 포트 콜백 등)에 기대는 게임 규칙은 서버에서 성립하지 않으므로 검증 규칙(18.9절)이 "Export 포트를 쓰는 효과가 게임 판정 경로에 연결됨"을 경고한다.
+전용 서버 타깃은 `PlumeRender`(ClientOnly)를 싣지 않으므로 `PlumeSceneBridge` 구현이 없다(3.3절). `EffectComponent`가 활성되지 않는 것은 서버에 `PlumeWorldSubsystem`이 없어서다(PUD159 — bridge가 없는 것은 장면 행이 없다는 뜻일 뿐이다, 10.18.4절). UE와 같다: 그릴 수 없는 환경(전용 서버·commandlet)에서는 `Activate`가 시뮬레이션을 시작하지 않고, 자동 파괴 컴포넌트는 바로 제거한다(`NI/Private/NiagaraComponent.cpp:1323–1330`). 효과 결과(Export 포트 콜백 등)에 기대는 게임 규칙은 서버에서 성립하지 않으므로 검증 규칙(18.9절)이 "Export 포트를 쓰는 효과가 게임 판정 경로에 연결됨"을 경고한다.
 
 ## 12.9 컷신·시간 제어
 

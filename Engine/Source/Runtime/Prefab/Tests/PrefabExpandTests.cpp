@@ -1,5 +1,7 @@
 #include "PrefabExpandTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // 펼치기 시험이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.16·15.17·15.20·15.21절
 // PF6c2a): variant 사슬(기준 먼저), variant 추가 노드와 그 선언 subobject, 중첩의 안쪽·바깥
 // override, 두 단 중첩과 중첩 기준 variant, 경로 transform과 spawn 거부, 끝 검사, 펼친 노드 한도,

@@ -402,6 +402,74 @@ TEST(ToolElements_DockClosedPlaceDeclaredPlacesShareAStack) {
     CHECK(!area.IsActive("Viewport"));
 }
 
+// 가장자리를 선언한 탭은 배치 전체 옆에 열리고, 그 가장자리에 있는 탭과 한 묶음이 된다.
+TEST(ToolElements_DockClosedPlaceAtTheEdge) {
+    SystemAllocator allocator;
+    DockManager area(allocator);
+    constexpr StringView ids[] = {"Viewport", "Log", "Agent", "Help"};
+    RegisterClosedPlaceTabs(allocator, area, ids);
+    CHECK(area.SetClosedEdge("Missing", DockSide::Right).Error() == ErrorCode::NotFound);
+    CHECK(area.SetClosedEdge("Agent", DockSide::Center).Error() == ErrorCode::InvalidArgument);
+    CHECK(area.SetClosedEdge("Agent", static_cast<DockSide>(9)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(area.SetClosedEdge("Agent", DockSide::Right, 0.01f).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(!area.CanRestoreTab("Agent"));
+
+    REQUIRE(area.OpenTab("Viewport"));
+    REQUIRE(area.Dock("Log", "Viewport", DockSide::Bottom));
+    REQUIRE(area.SetClosedEdge("Agent", DockSide::Right, 0.3f));
+    REQUIRE(area.SetClosedEdge("Help", DockSide::Right, 0.3f));
+    CHECK(area.CanRestoreTab("Agent"));
+    CHECK(!area.KeepsPlace("Agent"));
+    REQUIRE(area.OpenTab("Agent"));
+
+    // 위아래로 나뉜 배치 전체가 왼쪽 가지다.
+    JsonDocument document(allocator);
+    Array<uint8> saved(allocator);
+    ReadClosedPlaceLayout(area, document, saved);
+    const auto root = document.Root().Find("root");
+    CHECK(root.Find("type").GetString() == "horizontal");
+    CHECK(root.Find("first").Find("type").GetString() == "vertical");
+    CHECK(root.Find("second").Find("activeTab").GetString() == "Agent");
+    const auto fraction = root.Find("fraction").TryGetDouble();
+    REQUIRE(fraction);
+    CHECK(math::Abs(fraction.Value() - 0.7) < 1e-4);
+
+    REQUIRE(area.OpenTab("Help"));
+    CHECK(area.IsActive("Help"));
+    CHECK(!area.IsActive("Agent"));
+
+    // Agent를 뷰포트 왼쪽으로 옮기면 오른쪽 가장자리를 선언한 Help는 따라가지 않는다.
+    REQUIRE(area.CloseTab("Help"));
+    REQUIRE(area.SetClosedEdge("Help", DockSide::Right, 0.3f));
+    REQUIRE(area.Dock("Agent", "Viewport", DockSide::Left));
+    REQUIRE(area.OpenTab("Help"));
+    CHECK(area.IsActive("Help"));
+    CHECK(area.IsActive("Agent"));
+
+    // 나중에 부른 선언만 남는다.
+    REQUIRE(area.CloseTab("Help"));
+    REQUIRE(area.SetClosedPlace("Help", "NotRegistered", DockSide::Bottom));
+    CHECK(!area.CanRestoreTab("Help"));
+}
+
+// 빈 영역에서도 가장자리 자리에 열리고, 다른 영역으로 옮기면 선언을 잊는다.
+TEST(ToolElements_DockClosedPlaceAtTheEdgeOfAnEmptyArea) {
+    SystemAllocator allocator;
+    DockManager area(allocator);
+    DockManager floating(allocator);
+    constexpr StringView ids[] = {"Agent", "Viewport"};
+    RegisterClosedPlaceTabs(allocator, area, ids);
+    REQUIRE(area.SetClosedEdge("Agent", DockSide::Right, 0.3f));
+    REQUIRE(area.OpenTab("Agent"));
+    CHECK(area.IsActive("Agent"));
+    REQUIRE(area.CloseTab("Agent"));
+    REQUIRE(area.SetClosedEdge("Agent", DockSide::Right, 0.3f));
+    REQUIRE(area.TransferTabTo("Agent", floating));
+    CHECK(!floating.CanRestoreTab("Agent"));
+}
+
 // 다른 영역으로 옮긴 탭은 닫힌 자리를 잊는다.
 TEST(ToolElements_DockClosedPlaceIsForgottenOnTransfer) {
     SystemAllocator allocator;

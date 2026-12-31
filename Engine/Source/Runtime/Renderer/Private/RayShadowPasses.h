@@ -21,6 +21,9 @@ namespace rocks::render {
 graphics::PipelineBindingNames RayShadowStageNames(const char* output,
                                                    const char* secondOutput = nullptr) noexcept;
 
+// RayShadowSurfaceErrorCompute의 자원 이름이다.
+graphics::PipelineBindingNames RayShadowSurfaceErrorNames() noexcept;
+
 // CS가 쓰는 텍스처 배열과 배열 전체의 쓰기 view다.
 Result<post_pass::PassTarget> CreateRayShadowLayers(RenderGraph& graph, IntVec2 size, uint32 layers,
                                                     graphics::PixelFormat format,

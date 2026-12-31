@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <RenderData/RenderVirtualTextureTileSettings.h>
 #include <RenderData/RenderVirtualTextureVolumeDesc.h>
 
 namespace rocks::render {
@@ -12,6 +13,8 @@ struct VirtualTextureBudget {
     uint32 continuousUpdates = 1;
     uint32 pageFreeThreshold = 15;
     uint32 dirtyKeepFrames = 8;
+    // 페이지 테이블의 자리를 늘리는 칸이다. 타일이 2^11개 이상인 adaptive에서만 쓴다.
+    uint32 cellChanges = 4;
 };
 
 // 페이지와 풀의 설정이다. 내용을 누가 그리는지와 상관없다(Docs/Design/VirtualTexture 3.7절).
@@ -39,11 +42,20 @@ struct RuntimeVirtualTextureSettings {
     int32 tileCountBias[VirtualTextureScalabilityGroupCount] = {};
     VirtualTextureSettings textures;
 
+    // 타일 수를 정하는 값만 뽑는다. 호스트가 RenderSceneConnection에도 준다.
+    RenderVirtualTextureTileSettings TileSettings() const noexcept {
+        RenderVirtualTextureTileSettings tiles;
+        tiles.enabled = enabled;
+        for (uint8 group = 0; group < VirtualTextureScalabilityGroupCount; ++group) {
+            tiles.tileCountBias[group] = tileCountBias[group];
+        }
+
+        return tiles;
+    }
+
     // 볼륨에 더할 값이다. 그룹이 없으면 0이다.
     int32 TileCountBias(uint8 scalabilityGroup) const noexcept {
-        return scalabilityGroup < VirtualTextureScalabilityGroupCount
-                   ? tileCountBias[scalabilityGroup]
-                   : 0;
+        return TileSettings().TileCountBias(scalabilityGroup);
     }
 };
 

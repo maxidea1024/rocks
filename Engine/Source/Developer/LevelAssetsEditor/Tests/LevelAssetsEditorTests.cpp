@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>

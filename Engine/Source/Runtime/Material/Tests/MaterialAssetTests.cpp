@@ -1685,10 +1685,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              (void)m.renderTracePhysicalMaterials.TryPushBack(material::MaterialAssetReference{});
          },
          MaterialPrerequisite::PhysicalMaterial, "renderTracePhysicalMaterials"},
-        {[](Material& m) noexcept {
-             m.virtualizedGeometryOverride.assetId = asset_test::FixedId(1);
-         },
-         MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
         {[](Material& m) noexcept { m.neuralProfile.assetId = asset_test::FixedId(1); },
          MaterialPrerequisite::NeuralProfile, "neuralProfile"},
     };
@@ -1723,10 +1719,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              (void)i.fontOverrides.TryPushBack(material::FontParameterOverride(a));
          },
          MaterialPrerequisite::Font, "fontOverrides"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.virtualizedGeometryOverride = material::MaterialAssetReference{};
-         },
-         MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1743,6 +1735,19 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
         material.lightBakeSettings.diffuseBoost = 2.0f;
         MaterialInstance instance(allocator);
         instance.lightBakeOverrides.emissiveBoost = 3.0f;
+        Array<MaterialPrerequisiteUse> uses(allocator);
+        REQUIRE(CollectUsedPrerequisites(material, uses));
+        REQUIRE(CollectUsedPrerequisites(instance, uses));
+        CHECK(uses.IsEmpty());
+    }
+
+    // Polyte 대체 머티리얼은 렌더러가 읽는 값이라 선행 진단이 없다(Docs/Design/Polyte 12장).
+    {
+        Material material(allocator);
+        REQUIRE(material.virtualizedGeometryOverride.TryAssign(asset_test::FixedId(1), {}));
+        MaterialInstance instance(allocator);
+        instance.overrideVirtualizedGeometry = true;
+        REQUIRE(instance.virtualizedGeometryOverride.TryAssign(asset_test::FixedId(1), {}));
         Array<MaterialPrerequisiteUse> uses(allocator);
         REQUIRE(CollectUsedPrerequisites(material, uses));
         REQUIRE(CollectUsedPrerequisites(instance, uses));
@@ -2495,6 +2500,108 @@ TEST(Material_SpecularProfileOverrideChain) {
     REQUIRE(copy != nullptr);
     CHECK(copy->overrideSpecularProfile);
     CHECK(copy->specularProfileOverride.Handle() == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[2], loaded.packages[2]));
+}
+
+// Polyte 대체 머티리얼 사슬이다(Docs/Design/Polyte 12.1절 — UE GetNaniteOverride). 토글이 켜진 가장
+// 가까운 인스턴스의 값(null이면 대체 없음)이고, 없으면 루트 Material의 값이다. 대체의 대체는 보지
+// 않는다.
+TEST(Material_PolyteOverrideChain) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    constexpr uint64 FirstId = 0x730;
+    constexpr uint64 SecondId = 0x731;
+    constexpr uint64 RootId = 0x732;
+    const AssetId first = asset_test::FixedId(FirstId);
+    const AssetId second = asset_test::FixedId(SecondId);
+    RootRef<Package> packages[10];
+    const ObjectHandle root = MakeAsset<Material>(env, RootId, packages[0]);
+    const ObjectHandle inherit = MakeAsset<MaterialInstance>(env, 0x733, packages[1]);
+    const ObjectHandle own = MakeAsset<MaterialInstance>(env, 0x734, packages[2]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x735, packages[3]);
+    const ObjectHandle cut = MakeAsset<MaterialInstance>(env, 0x736, packages[4]);
+    const ObjectHandle orphan = MakeAsset<MaterialInstance>(env, 0x737, packages[5]);
+    const ObjectHandle loop = MakeAsset<MaterialInstance>(env, 0x738, packages[6]);
+    const ObjectHandle target = MakeAsset<Material>(env, FirstId, packages[7]);
+    const ObjectHandle edited = MakeAsset<Material>(env, 0x739, packages[8]);
+    const ObjectHandle profile = MakeAsset<ToonProfile>(env, 0x73a, packages[9]);
+    REQUIRE(!root.IsNull() && !inherit.IsNull() && !own.IsNull() && !leaf.IsNull() &&
+            !cut.IsNull() && !orphan.IsNull() && !loop.IsNull() && !target.IsNull() &&
+            !edited.IsNull() && !profile.IsNull());
+    const auto material = [&](ObjectHandle asset, AssetId replacement) noexcept {
+        return asset_test::WithBorrow<Material>(source, asset, [&](Material& value) noexcept {
+            return value.virtualizedGeometryOverride.TryAssign(replacement, {}).IsOk();
+        });
+    };
+    const auto instance = [&](ObjectHandle asset, ObjectHandle parent, bool isOverridden,
+                              AssetId replacement) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, asset, [&](MaterialInstance& value) noexcept {
+                value.overrideVirtualizedGeometry = isOverridden;
+                return source.SetReference(access, asset, value.parent, parent).IsOk() &&
+                       value.virtualizedGeometryOverride.TryAssign(replacement, {}).IsOk();
+            });
+    };
+    const auto resolve = [&](ObjectHandle asset) noexcept {
+        return ResolveMaterialPolyteOverride(source, access, asset);
+    };
+    // 새 머티리얼에는 대체가 없다.
+    CHECK(resolve(root) && resolve(root).Value().IsNull());
+    REQUIRE(material(root, first));
+    // 토글이 꺼져 있으면 자기 값(second)은 쓰지 않는다.
+    REQUIRE(instance(inherit, root, false, second));
+    REQUIRE(instance(own, inherit, true, second));
+    REQUIRE(instance(leaf, own, false, AssetId{}));
+    REQUIRE(instance(cut, own, true, AssetId{}));
+    REQUIRE(instance(orphan, ObjectHandle{}, false, AssetId{}));
+    REQUIRE(instance(loop, loop, false, AssetId{}));
+    // 대체 머티리얼의 대체다.
+    REQUIRE(material(target, second));
+    CHECK(resolve(root) && resolve(root).Value() == first);
+    CHECK(resolve(inherit) && resolve(inherit).Value() == first);
+    CHECK(resolve(own) && resolve(own).Value() == second);
+    CHECK(resolve(leaf) && resolve(leaf).Value() == second);
+    CHECK(resolve(cut) && resolve(cut).Value().IsNull());
+    CHECK(resolve(orphan).Error() == ErrorCode::NotFound);
+    CHECK(resolve(loop).Error() == ErrorCode::CorruptData);
+    CHECK(resolve(profile).Error() == ErrorCode::TypeMismatch);
+    CHECK(resolve(ObjectHandle{}).Error() == ErrorCode::InvalidArgument);
+
+    // 편집 중인 루트로 바꿔 본다. 덮은 인스턴스의 값은 그대로다.
+    REQUIRE(material(edited, second));
+    const MaterialRootSubstitute substitute{root, edited};
+    const auto replaced = ResolveMaterialPolyteOverride(source, access, inherit, substitute);
+    CHECK(replaced && replaced.Value() == second);
+    const auto kept = ResolveMaterialPolyteOverride(source, access, cut, substitute);
+    CHECK(kept && kept.Value().IsNull());
+
+    // 자기 자신을 가리키는 값도 그대로 준다.
+    REQUIRE(material(edited, asset_test::FixedId(0x739)));
+    CHECK(resolve(edited) && resolve(edited).Value() == asset_test::FixedId(0x739));
+
+    // 대체는 Soft 참조로 저장된다. 대체 머티리얼(second)을 열지 않아도 인스턴스가 열린다.
+    const Array<uint8> files[3] = {
+        asset_test::Write(env.allocator, source, packages[0].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[1].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[2].Handle(),
+                          asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[0], first, PackageDependencyKind::Soft));
+    CHECK(HasDependency(env, files[2], second, PackageDependencyKind::Soft));
+    CHECK(!HasDependency(env, files[2], second, PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const Material* rootCopy = asset_test::Pointer<Material>(*env.target, loaded.assets[0]);
+    const MaterialInstance* ownCopy =
+        asset_test::Pointer<MaterialInstance>(*env.target, loaded.assets[2]);
+    REQUIRE(rootCopy != nullptr && ownCopy != nullptr);
+    CHECK(rootCopy->virtualizedGeometryOverride.asset == first);
+    CHECK(ownCopy->overrideVirtualizedGeometry);
+    CHECK(ownCopy->virtualizedGeometryOverride.asset == second);
+    CHECK(ResaveSame(env, files[0], loaded.packages[0]));
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
 }
 

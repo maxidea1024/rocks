@@ -84,7 +84,7 @@ UE `UNiagaraSpriteRendererProperties` 필드 전부를 같은 의미로 둔다.
 
 ## 10.8 머티리얼 계약
 
-- 머티리얼은 사용 대상(`VertexInputUsage`)에 `PlumeSprite`·`PlumeRibbon`·`PlumeMesh`(+ decal·volume은 기존 영역)를 가져야 한다(UE `bUsedWithNiagaraSprites`·`bUsedWithNiagaraRibbons`·`bUsedWithNiagaraMeshParticles`). 없을 때 편집기는 자동으로 켜거나 머티리얼을 dirty로 만들지 않고 진단과 "사용 대상에 추가" 명령만 낸다(MaterialSystem 8.4절 편집기 보조, 결정 MD6 — UE는 자동으로 켠다). 쿠킹·실행 중 없으면 기본 머티리얼로 그리면서 **오류 진단**을 낸다(조용한 대체 금지).
+- 머티리얼은 사용 대상(`VertexInputUsage`)에 `PlumeSprite`·`PlumeRibbon`·`PlumeMesh`(+ decal·volume은 기존 영역)를 가져야 한다(UE `bUsedWithNiagaraSprites`·`bUsedWithNiagaraRibbons`·`bUsedWithNiagaraMeshParticles`). 없을 때 편집기는 자동으로 켜거나 머티리얼을 dirty로 만들지 않고 진단과 "사용 대상에 추가" 명령만 낸다(MaterialSystem 8.4절 편집기 보조, 결정 MD6 — UE는 자동으로 켠다). 실행 중 없으면 렌더러가 불투명 입자는 기본 머티리얼로 그리고 반투명 입자는 그리지 않으며, 머티리얼·모양마다 Warning을 한 번 낸다(조용한 대체 금지 — 10.19.3절, PUD444). 시스템 패키지가 Hard로 참조하는 머티리얼은 쿠킹이 사용 대상을 유도한다(PU6d1).
 - 쿠킹 유도는 메시와 같다: 머티리얼을 Hard로 참조하는 효과 자산은 렌더러 종류마다 패키지 태그 `VertexInputType`(`PlumeSprite`·`PlumeRibbon`·`PlumeMesh`)을 낸다(MaterialSystem 12.8절 MS3g). 쿠커는 이 태그로 필요한 정점 입력 셰이더만 만든다.
 - 정점 입력 타입 셋(`PlumeSpriteVertexInput`·`PlumeRibbonVertexInput`·`PlumeMeshVertexInput`)이 머티리얼 문맥의 particle 공급 값을 채운다. 공급 기능은 `Particle` 하나이고 정점 입력 타입은 `MATERIAL_SUPPLY_PARTICLE` 칸을 채운다. 공급하지 않는 칸은 UE 기본값이다(MaterialSystem 6.9절 문맥 값 표 — PUR2 확인 결과 아래 값이 모두 있다: ParticleColor·ParticlePosition·ParticleRadius·ParticleSize·ParticleSpriteRotation·ParticleSubUv·ParticleRelativeTime·ParticleRandom·ParticleDirection·ParticleSpeed·ParticleMotionBlurFade·DynamicParameter 0–3·ParticleMacroUV·SphericalParticleOpacity 등). 값과 입자 속성 binding 대응은 UE 정점 팩터리(`NIV/Public/Niagara*VertexFactory.h`, `NISH/Private/Niagara*VertexFactory.ush`)와 같다.
 - 머티리얼 매개변수 binding(10.2절)은 동적 머티리얼 인스턴스를 만들지 않고 렌더러 상수로 넣는다. 묶음마다 {`RenderMaterialDesc::parameters` 순 번호, Vec4f 값, 텍스처} 목록을 넘기고 렌더러가 상수를 다시 평가한다(Renderer 53.13절, 결정 FUD32).
@@ -115,3 +115,5 @@ UE `UNiagaraSpriteRendererProperties` 필드 전부를 같은 의미로 둔다.
 - [10.15 PU7b Ribbon CPU 정점 자료](10-Renderers/10.15-Pu7bRibbonVertexData.ko.md)
 - [10.16 PU7c Light 모으기](10-Renderers/10.16-Pu7cLightGather.ko.md)
 - [10.17 PU7d Mesh 준비](10-Renderers/10.17-Pu7dMeshPrep.ko.md)
+- [10.18 PU6c 렌더 데이터](10-Renderers/10.18-Pu6cRenderData.ko.md)
+- [10.19 PU6d 머티리얼 계약](10-Renderers/10.19-Pu6dMaterialContract.ko.md)

@@ -1,5 +1,6 @@
 #include "ExchangeRigGraphTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <NodeGraph/GraphValidation.h>
 #include <TestSupport/NFailAllocator.h>
 

@@ -1,6 +1,9 @@
 #include "../Private/AssetImportInspect.h"
 #include "AssetImportSequenceTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Localization/TextContext.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 임포트 창이 쓰는 미리 보기 시험이다(Docs/Design/AssetSystem 7.1절 29 A2n): 무엇으로 가져올지,
@@ -38,6 +41,33 @@ TEST(AssetImportPreview_Stem) {
           NumberedFileStem("Smoke.vdb") == "Smoke" && NumberedFileStem("0012.vdb").IsEmpty() &&
           NumberedFileStem("v1.5.vdb") == "v1." && NumberedFileStem("Smoke12") == "Smoke" &&
           NumberedFileStem("a1b.vdb") == "a1b");
+}
+
+// 원본에서 온 글은 비었거나 UTF-8이 아니면 대신할 글이고, 길면 글자 경계에서 자른다.
+TEST(AssetImportPreview_SourceText) {
+    SystemAllocator allocator;
+    SourceTextContextProvider source;
+    const Text fallback = Text::FromValue("-");
+    const auto shown = [&](StringView value) noexcept {
+        auto resolved = ResolveText(ImportSourceText(value, fallback), source.Acquire());
+        CHECK(resolved);
+        return resolved ? Move(resolved.Value().value) : String(allocator);
+    };
+    CHECK(shown("Roboto {0}").View() == "Roboto {0}" && shown({}).View() == "-" &&
+          shown("bad\xff").View() == "-");
+
+    constexpr usize MaxBytes = 512;
+    String ascii(allocator);
+    String korean(allocator);
+    for (usize at = 0; at < MaxBytes; ++at) {
+        REQUIRE(ascii.TryAppend("a") && korean.TryAppend("한"));
+    }
+
+    CHECK(shown(ascii.View()).View() == ascii.View());
+    REQUIRE(ascii.TryAppend("b"));
+    CHECK(shown(ascii.View()).View() == ascii.View().SliceBytes(0, MaxBytes));
+    // 세 byte 글자는 170개(510 byte)까지 들어간다.
+    CHECK(shown(korean.View()).View() == korean.View().SliceBytes(0, MaxBytes - 2));
 }
 
 // 파일 하나·여럿·없는 짝마다 임포터와 이어지는 파일들이다. FindImporter는 같은 답이다.

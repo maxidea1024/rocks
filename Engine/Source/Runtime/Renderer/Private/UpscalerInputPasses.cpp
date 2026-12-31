@@ -20,11 +20,10 @@ TraceScopeName UpscalerGenerateReactivePassName("Renderer.UpscalerGenerateReacti
 
 constexpr graphics::PixelFormat UpscalerMotionFormat = graphics::PixelFormat::RG16Float;
 constexpr graphics::PixelFormat UpscalerReactiveFormat = graphics::PixelFormat::R8Unorm;
-// reactive 생성 값이다(FFX 예제 기본 — scale 1, threshold 0.2, binary 0.9, tonemap·threshold·
+// reactive 생성 값이다(FFX 예제 기본 — scale 1, threshold 0.2, tonemap·threshold·
 // 성분 max 표지, ffx_fsr3upscaler_resources.h FFX_FSR3UPSCALER_AUTOREACTIVEFLAGS_*).
 constexpr float UpscalerAutoReactiveScale = 1.0f;
 constexpr float UpscalerAutoReactiveThreshold = 0.2f;
-constexpr float UpscalerAutoReactiveBinaryValue = 0.9f;
 constexpr uint32 UpscalerAutoReactiveApplyTonemap = 1;
 constexpr uint32 UpscalerAutoReactiveApplyThreshold = 4;
 constexpr uint32 UpscalerAutoReactiveUseComponentsMax = 8;
@@ -194,8 +193,8 @@ Result<GraphTexture> UpscalerInputPasses::AddReactiveMask(RenderGraph& graph, Pi
     UpscalerRead(parameters->fsrInputColor, inputs.color);
     parameters->fsrAutoReactiveTarget.view = maskWrite.Value();
     FsrGenerateReactiveConstants root;
-    root.factors = {UpscalerAutoReactiveScale, UpscalerAutoReactiveThreshold,
-                    UpscalerAutoReactiveBinaryValue, 0.0f};
+    root.factors = {UpscalerAutoReactiveScale, UpscalerAutoReactiveThreshold, inputs.reactiveValue,
+                    0.0f};
     root.flags = {UpscalerAutoReactiveFlags, 0u, 0u, 0u};
     if (auto added = reactive_.Add(graph, cache, constants.Value(), RootBytes(root), parameters,
                                    RenderGroups(inputs.renderSize));

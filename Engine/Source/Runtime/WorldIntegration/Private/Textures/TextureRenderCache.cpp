@@ -8,6 +8,7 @@
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <Texture/TextureLightProfile.h>
+#include <TextureStreaming/StreamingTextureFromAsset.h>
 
 namespace rocks {
 
@@ -51,9 +52,10 @@ const char* TextureRenderStateName(TextureRenderState state) noexcept {
 TextureRenderCache::TextureRenderCache(Allocator& allocator, AssetManager& manager,
                                        render::RenderLane& lane, graphics::Device& device,
                                        WorkerScheduler* scheduler) noexcept
-    : allocator_(allocator), manager_(manager), lane_(lane), device_(device), mips_(*this),
-      streamer_(allocator, scheduler, lane, device, mips_), entries_(allocator),
-      handles_(allocator), retired_(allocator), stores_(allocator), reads_(allocator, lane) {
+    : allocator_(allocator), manager_(manager), lane_(lane), device_(device),
+      sizes_(allocator, device), mips_(*this), streamer_(allocator, scheduler, lane, device, mips_),
+      entries_(allocator), handles_(allocator), retired_(allocator), stores_(allocator),
+      reads_(allocator, lane) {
 }
 
 TextureRenderCache::~TextureRenderCache() noexcept {
@@ -373,8 +375,11 @@ void TextureRenderCache::Upload(const RenderTargetRef& texture, Entry& entry,
             const uint32 streamedMips = StreamedMipsOf(asset, package);
             CachePackageReader reader{&package};
             PlatformTextureSource source(allocator_);
+            const uint32 firstMip = streamedMips != 0
+                                        ? streamedMips
+                                        : streaming::TopMipsToSkip(asset, streamer_.GroupLevels());
             if (auto made = MakePlatformTextureSource(data, &ReadCachePackageBulk, &reader, source,
-                                                      streamedMips);
+                                                      firstMip);
                 !made) {
                 error = made.Error();
                 return;
@@ -394,6 +399,9 @@ void TextureRenderCache::Upload(const RenderTargetRef& texture, Entry& entry,
                 error = upload.Error();
                 return;
             }
+
+            // 꼬리도 스트리밍 텍스처의 메모리로 센다.
+            upload.Value().desc.isStreamed = streamedMips != 0;
 
             const graphics::TextureDesc resident = upload.Value().desc;
             if (streamedMips != 0) {
@@ -430,12 +438,13 @@ void TextureRenderCache::Upload(const RenderTargetRef& texture, Entry& entry,
             info.slices = source.source.slices;
             info.mips = data.numMips;
             info.baseMip = data.numMips - resident.mipLevels;
-            uint64 bytes = 0;
+            const uint64 allocated = sizes_.BytesOf(resident);
+            uint64 cooked = 0;
             for (uint32 mip = info.baseMip; mip < data.numMips; ++mip) {
-                bytes += data.mips[mip].byteSize;
+                cooked += data.mips[mip].byteSize;
             }
 
-            CountBytes(version, bytes);
+            CountBytes(version, allocated != 0 ? allocated : cooked);
             info.distanceField = data.distanceField;
             info.lightProfile = profile != nullptr;
             info.lightProfileBrightness = profile != nullptr ? profile->brightness : 0.0f;

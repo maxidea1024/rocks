@@ -871,7 +871,7 @@ public static partial class CldrTables
 
         Line("// Generated file (tests only). Do not edit by hand: Rocks.ToolTests cldr-tables --root . --write");
         Line($"// CLDR {sources.CldrVersion}, generator version {GeneratorVersion}. Rule sets without a key that also has number data");
-        Line($"// (checked only by the generator's own example check): {uncoveredText}.");
+        AppendComment(text, "// ", $"(checked only by the generator's own example check): {uncoveredText}.");
         Line("#pragma once");
         Line();
         Line("#include <Base/Types.h>");

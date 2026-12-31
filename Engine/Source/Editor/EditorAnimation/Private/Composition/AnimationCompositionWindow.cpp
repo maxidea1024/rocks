@@ -4,7 +4,12 @@
 
 #include "AnimationCompositionWindow.h"
 
+#include "../Curves/AnimationCurveEditorPanel.h"
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationRelatedAssets.h"
+#include "../Slots/AnimationSlotManagerPanel.h"
+#include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelinePreferences.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionCommands.h"
@@ -12,25 +17,32 @@
 #include "AnimationCompositionDropTarget.h"
 #include "AnimationCompositionIssueTexts.h"
 #include "AnimationCompositionItemDetails.h"
+#include "AnimationCompositionRows.h"
 #include "AnimationCompositionSectionCommands.h"
 #include "AnimationCompositionSegmentCommands.h"
-#include "AnimationCompositionSelection.h"
 #include "AnimationCompositionWorkspace.h"
+#include "Preview/AnimationCompositionPreview.h"
+#include "Preview/AnimationCompositionSectionsPanel.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
+#include <Animation/Composition/AnimationComposition.generated.h>
+#include <Animation/Composition/AnimationComposition.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorAnimation/AnimationCompositionEditorIds.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Documents/EditDocument.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorViewport/PreviewSceneTab.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/Time/TrackLaneView.h>
@@ -50,16 +62,23 @@ namespace animation_composition_window {
 constexpr float SideShare = 0.2f;
 // 오른쪽 기둥에서 Asset Browser의 몫이다.
 constexpr float BrowserShare = 0.4f;
+// 가운데 기둥에서 Viewport의 몫이다.
+constexpr float ViewportShare = 0.6f;
 // 까닭을 읽을 만큼 알림을 둔다(초).
 constexpr float NoticeSeconds = 5.0f;
 
+constexpr TextLiteral ViewportText = Loc("AnimationCompositionEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral TimelineText = Loc("AnimationCompositionEditor.Tab.Timeline", "Timeline");
 constexpr TextLiteral AssetDetailsText =
     Loc("AnimationCompositionEditor.Tab.AssetDetails", "Asset Details");
 constexpr TextLiteral DetailsText = Loc("AnimationCompositionEditor.Tab.Details", "Details");
 constexpr TextLiteral NothingSelectedText =
     Loc("AnimationCompositionEditor.Details.NothingSelected",
-        "Select a section or a segment to see its details");
+        "Select a section, a segment or an event to see its details");
+constexpr TextLiteral SectionsText =
+    Loc("AnimationCompositionEditor.Tab.Sections", "Composition Sections");
+constexpr TextLiteral CurveEditorText =
+    Loc("AnimationCompositionEditor.Tab.CurveEditor", "Curve Editor");
 constexpr TextLiteral ClipsText =
     Loc("AnimationCompositionEditor.Tab.AssetBrowser", "Asset Browser");
 
@@ -91,6 +110,8 @@ constexpr TextLiteral NotPlayableText =
 
 constexpr TextLiteral OpenClipFailedText =
     Loc("AnimationCompositionEditor.Clip.OpenFailed", "The animation clip could not be opened");
+constexpr TextLiteral NoClipEditorText =
+    Loc("AnimationCompositionEditor.Clip.NoEditor", "Animation clips have no editor.");
 constexpr TextLiteral BrowseClipFailedText =
     Loc("AnimationCompositionEditor.Clip.BrowseFailed", "The animation clip could not be shown");
 constexpr TextLiteral EditFailedText =
@@ -142,7 +163,10 @@ bool IsFixedByEditing(AnimationCompositionIssue issue) noexcept {
 } // namespace animation_composition_window
 
 AnimationCompositionWindow::AnimationCompositionWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), edits_(allocator), tracks_(edits_), cells_(allocator) {
+    : allocator_(allocator), edits_(allocator), tracks_(edits_), eventEditing_(edits_),
+      eventTracks_(eventEditing_), curveEditing_(edits_), curveTracks_(curveEditing_),
+      timingNumbers_(edits_), timingTracks_(edits_, timingNumbers_), rows_(allocator),
+      follower_(rows_), saveQuestion_(allocator), cells_(allocator) {
 }
 
 AnimationCompositionWindow::~AnimationCompositionWindow() noexcept {
@@ -154,7 +178,8 @@ AnimationCompositionWindow::Build(const AnimationCompositionWindowArgs& args) no
     if (args.editor == nullptr || args.extensions == nullptr || args.preferences == nullptr ||
         args.editor->details.document == nullptr || args.editor->details.assets == nullptr ||
         args.editor->details.object.IsNull() || !args.editor->details.shaper ||
-        args.editor->details.browsing == nullptr) {
+        args.editor->details.browsing == nullptr || args.editor->bindings == nullptr ||
+        !args.commandSet) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -178,7 +203,23 @@ AnimationCompositionWindow::Build(const AnimationCompositionWindowArgs& args) no
     }
 
     if (built) {
+        built = BuildCurveEditor(args);
+    }
+
+    if (built) {
+        built = BuildSlotManager(args);
+    }
+
+    if (built) {
+        built = BuildPreview(args);
+    }
+
+    if (built) {
         built = BuildCommands(args);
+    }
+
+    if (built) {
+        built = BuildSections();
     }
 
     if (built) {
@@ -190,7 +231,21 @@ AnimationCompositionWindow::Build(const AnimationCompositionWindowArgs& args) no
     }
 
     if (built) {
-        built = BuildDocks();
+        built = BuildDocks(args);
+    }
+
+    if (built) {
+        ConnectPreviewScene();
+    }
+
+    if (built) {
+        auto related = MakeAnimationRelatedAssets(allocator_, *args.editor, args.relatedAssets,
+                                                  preview_->Panel());
+        if (related) {
+            relatedAssets_ = Move(related.Value());
+        } else {
+            built = Result<void>::Failure(related.Error());
+        }
     }
 
     if (!built) {
@@ -212,29 +267,125 @@ AnimationCompositionWindow::BuildTimeline(const AnimationCompositionWindowArgs& 
     timeline_ = Move(view.Value());
     timeline_->SetOnOptionsChanged(AnimationTimelineView::OptionsHandler::CreateLambda(
         [this](const AnimationTimelineOptions& options) noexcept {
-            tracks_.SetTimeDisplay(options.display);
-            tracks_.SetSnapping(
-                {.sections = options.snapsToSections, .segments = options.snapsToSegments});
+            ApplyTimelineOptions(options);
         }));
-    return timeline_->Initialize({.source = &tracks_,
-                                  .listener = &tracks_,
+    // 메뉴는 화면이 사는 동안만 열린다.
+    timingTracks_.SetRowMenu(AnimationCompositionTimingTracks::RowMenu::CreateLambda(
+        [this](ui::MenuBuilder& menu) noexcept {
+            timeline_->FillTimingOptions(menu);
+            return Result<void>::Success();
+        }));
+    if (auto connected = ConnectAnimationCompositionRows(rows_, edits_, tracks_, eventTracks_,
+                                                         curveTracks_, &timingTracks_);
+        !connected) {
+        return connected;
+    }
+
+    return timeline_->Initialize({.source = &rows_,
+                                  .listener = &follower_,
                                   .shaper = shaper_,
                                   .platform = args.platform,
                                   .preferences = args.preferences});
+}
+
+void AnimationCompositionWindow::ApplyTimelineOptions(
+    const AnimationTimelineOptions& options) noexcept {
+    tracks_.SetTimeDisplay(options.display);
+    tracks_.SetSnapping({.sections = options.snapsToSections, .segments = options.snapsToSegments});
+    eventTracks_.SetTimeDisplay(options.display);
+    eventTracks_.SetSnapsToEvents(options.snapsToEvents);
+    curveTracks_.SetShowsKeys(options.showsCurveKeys);
+    timingTracks_.SetOptions(options.timing);
+    if (!options.timing.showsInTracks) {
+        tracks_.SetTimingNumbers({});
+        eventTracks_.SetTimingNumbers({});
+        return;
+    }
+
+    tracks_.SetTimingNumbers(AnimationTimelineTimingNumber::CreateLambda(
+        [this](uint32 section) noexcept { return timingNumbers_.FindSection(section); }));
+    eventTracks_.SetTimingNumbers(AnimationTimelineTimingNumber::CreateLambda(
+        [this](uint32 event) noexcept { return timingNumbers_.FindEvent(event); }));
+}
+
+Result<void>
+AnimationCompositionWindow::BuildCurveEditor(const AnimationCompositionWindowArgs& args) noexcept {
+    auto panel = SharedPtr<AnimationCurveEditorPanel>::TryMake(allocator_, allocator_);
+    auto ruler = timeline_->MakeRuler();
+    if (!panel || !ruler) {
+        return Result<void>::Failure(!panel ? panel.Error() : ruler.Error());
+    }
+
+    curveEditor_ = Move(panel.Value());
+    return curveEditor_->Build({.shaper = shaper_,
+                                .platform = args.platform,
+                                .editing = &curveEditing_,
+                                .scale = timeline_->SharedScale(),
+                                .ruler = Move(ruler.Value())});
+}
+
+void AnimationCompositionWindow::EditCurve(uint32 curve) noexcept {
+    if (isReleased_ || !docks_) {
+        return;
+    }
+
+    curveEditor_->Show(curve);
+    ShowTab(AnimationCompositionCurveEditorTab);
+}
+
+Result<void>
+AnimationCompositionWindow::BuildSlotManager(const AnimationCompositionWindowArgs& args) noexcept {
+    auto panel = SharedPtr<AnimationSlotManagerPanel>::TryMake(allocator_, allocator_, shaper_);
+    if (!panel) {
+        return Result<void>::Failure(panel.Error());
+    }
+
+    slotManager_ = Move(panel.Value());
+    auto started = slotManager_->Start({.packages = &session_->Packages(),
+                                        .history = &args.editor->details.document->History(),
+                                        .window = window_,
+                                        .kinds = kinds_,
+                                        .shell = args.editor->preview.commands,
+                                        .platform = args.platform});
+    if (started) {
+        slotManager_->SetSkeleton(edits_.Skeleton());
+    }
+
+    return started;
+}
+
+void AnimationCompositionWindow::OpenSlotManager(Name slot) noexcept {
+    if (isReleased_ || !docks_) {
+        return;
+    }
+
+    ShowTab(AnimationCompositionSlotManagerTab);
+    slotManager_->SetSkeleton(edits_.Skeleton());
+    if (!slot.IsNone()) {
+        slotManager_->SelectSlot(slot);
+    }
 }
 
 AnimationCompositionWorkspace
 AnimationCompositionWindow::MakeWorkspace(const ui::Platform& platform) noexcept {
     return {.edits = &edits_,
             .tracks = &tracks_,
+            .eventEditing = &eventEditing_,
+            .eventTracks = &eventTracks_,
+            .curveEditing = &curveEditing_,
+            .curveTracks = &curveTracks_,
+            .rows = &rows_,
             .packages = &session_->Packages(),
             .timeline = timeline_,
+            .preview = WeakPtr<AnimationCompositionPreview>(preview_),
             .shaper = shaper_,
             .platform = platform,
             .onNotice =
                 Delegate<void(const Text&)>::CreateLambda([this](const Text& reason) noexcept {
                     Notify(Text(animation_composition_window::EditFailedText), reason, true);
-                })};
+                }),
+            .openSlotManager = Delegate<void(Name)>::CreateWeak(
+                SharedFromThis(), &AnimationCompositionWindow::OpenSlotManager)};
 }
 
 Result<void>
@@ -256,7 +407,9 @@ AnimationCompositionWindow::BuildCommands(const AnimationCompositionWindowArgs& 
                           .openAsset = AnimationCompositionCommands::AssetHandler::CreateWeak(
                               self, &AnimationCompositionWindow::OpenClip),
                           .browseAsset = AnimationCompositionCommands::AssetHandler::CreateWeak(
-                              self, &AnimationCompositionWindow::BrowseClip)});
+                              self, &AnimationCompositionWindow::BrowseClip),
+                          .editCurve = Delegate<void(uint32)>::CreateWeak(
+                              self, &AnimationCompositionWindow::EditCurve)});
     return started ? drops_->Start(MakeWorkspace(args.platform)) : Move(started);
 }
 
@@ -287,16 +440,22 @@ AnimationCompositionWindow::BuildDetails(const AnimationCompositionWindowArgs& a
     // 명령은 Release에서 이 배치보다 늦게 놓는다.
     AnimationCompositionSectionCommands& sections = commands_->Sections();
     AnimationCompositionSegmentCommands& segments = commands_->Segments();
-    itemLayout_->Start({.edits = &edits_,
-                        .cells = &cells_,
-                        .renameSection = Delegate<void(uint32, StringView)>::CreateRaw(
-                            &sections, &AnimationCompositionSectionCommands::Rename),
-                        .setSectionTime = Delegate<void(uint32, double)>::CreateRaw(
-                            &sections, &AnimationCompositionSectionCommands::SetTime),
-                        .replaceClip = Delegate<void(uint32, AssetId)>::CreateRaw(
-                            &segments, &AnimationCompositionSegmentCommands::ReplaceClip),
-                        .couldReplace = Delegate<bool(uint32, AssetId)>::CreateRaw(
-                            &segments, &AnimationCompositionSegmentCommands::CouldReplace)});
+    auto started =
+        itemLayout_->Start({.edits = &edits_,
+                            .cells = &cells_,
+                            .eventEditing = &eventEditing_,
+                            .eventCommands = commands_->Events(),
+                            .renameSection = Delegate<void(uint32, StringView)>::CreateRaw(
+                                &sections, &AnimationCompositionSectionCommands::Rename),
+                            .setSectionTime = Delegate<void(uint32, double)>::CreateRaw(
+                                &sections, &AnimationCompositionSectionCommands::SetTime),
+                            .replaceClip = Delegate<void(uint32, AssetId)>::CreateRaw(
+                                &segments, &AnimationCompositionSegmentCommands::ReplaceClip),
+                            .couldReplace = Delegate<bool(uint32, AssetId)>::CreateRaw(
+                                &segments, &AnimationCompositionSegmentCommands::CouldReplace)});
+    if (!started) {
+        return started;
+    }
 
     shown.instanceLayouts = layout_->Layouts();
     auto made = args.extensions->MakeAssetDetails(shown);
@@ -346,7 +505,8 @@ Result<void> AnimationCompositionWindow::BuildClips() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> AnimationCompositionWindow::BuildDocks() noexcept {
+Result<void>
+AnimationCompositionWindow::BuildDocks(const AnimationCompositionWindowArgs& args) noexcept {
     auto made = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -356,7 +516,11 @@ Result<void> AnimationCompositionWindow::BuildDocks() noexcept {
     area.SetTextShaper(shaper_);
     auto ready = RegisterTabs(area);
     if (ready) {
-        ready = PlaceTabs(area);
+        ready = BuildSkeletonTree(args, area);
+    }
+
+    if (ready) {
+        ready = PlaceTabs(args, area);
     }
 
     if (ready) {
@@ -377,12 +541,19 @@ Result<void> AnimationCompositionWindow::RegisterTabs(ui::DockManager& area) noe
         ModuleLease lease{};
     };
     const Row rows[] = {
+        {AnimationCompositionViewportTab, ViewportText, preview_->Viewport(), {}},
         {AnimationCompositionTimelineTab, TimelineText, SharedPtr<ui::Element>(timeline_), {}},
         {AnimationCompositionAssetDetailsTab, AssetDetailsText, details_.element,
          panel_icons::Details, details_.lease},
         {AnimationCompositionDetailsTab, DetailsText, itemDetails_.element, panel_icons::Details,
          itemDetails_.lease},
-        {AnimationCompositionAssetBrowserTab, ClipsText, clips_, ui::icons::BrowseContent}};
+        {AnimationCompositionAssetBrowserTab, ClipsText, clips_, ui::icons::BrowseContent},
+        {AnimationCompositionSectionsTab, SectionsText, sections_->Element(), {}},
+        {AnimationCompositionCurveEditorTab, CurveEditorText, curveEditor_->Element(), {}},
+        {AnimationCompositionSlotManagerTab,
+         AnimationSlotManagerTitle,
+         SharedPtr<ui::Element>(slotManager_),
+         {}}};
     for (const Row& row : rows) {
         auto spawner =
             ui::MakeDockTabSpawner(allocator_, shaper_, row.text, row.content, row.lease);
@@ -404,7 +575,8 @@ Result<void> AnimationCompositionWindow::RegisterTabs(ui::DockManager& area) noe
     return Result<void>::Success();
 }
 
-Result<void> AnimationCompositionWindow::PlaceTabs(ui::DockManager& area) noexcept {
+Result<void> AnimationCompositionWindow::PlaceTabs(const AnimationCompositionWindowArgs& args,
+                                                   ui::DockManager& area) noexcept {
     using namespace animation_composition_window;
     auto ready = area.OpenTab(AnimationCompositionTimelineTab);
     if (ready) {
@@ -419,10 +591,53 @@ Result<void> AnimationCompositionWindow::PlaceTabs(ui::DockManager& area) noexce
     }
 
     if (ready) {
-        ready = area.DockAtEdge(AnimationCompositionAssetDetailsTab, ui::DockSide::Left, SideShare);
+        ready = area.Dock(AnimationCompositionSectionsTab, AnimationCompositionAssetBrowserTab,
+                          ui::DockSide::Center);
     }
 
-    return ready ? area.SetHideTabWell(AnimationCompositionTimelineTab, true) : Move(ready);
+    if (ready) {
+        // 새로 넣은 탭이 앞에 온다.
+        ready = area.ActivateTab(AnimationCompositionAssetBrowserTab);
+    }
+
+    if (ready) {
+        ready = area.DockAtEdge(AnimationCompositionSkeletonTreeTab, ui::DockSide::Left, SideShare);
+    }
+
+    if (ready) {
+        // 나중에 넣은 Asset Details가 앞에 온다.
+        ready = area.Dock(AnimationCompositionAssetDetailsTab, AnimationCompositionSkeletonTreeTab,
+                          ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.Dock(AnimationCompositionViewportTab, AnimationCompositionTimelineTab,
+                          ui::DockSide::Top, ViewportShare);
+    }
+
+    if (ready) {
+        // 처음에는 닫혀 있고, 열면 타임라인과 같은 묶음에 온다(UE와 같다).
+        ready = area.SetClosedPlace(AnimationCompositionCurveEditorTab,
+                                    AnimationCompositionTimelineTab, ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(AnimationCompositionSlotManagerTab,
+                                    AnimationCompositionAssetBrowserTab, ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = BuildPreviewScene(args, area);
+    }
+
+    for (const StringView tab :
+         {AnimationCompositionViewportTab, AnimationCompositionTimelineTab}) {
+        if (ready) {
+            ready = area.SetHideTabWell(tab, true);
+        }
+    }
+
+    return ready;
 }
 
 void AnimationCompositionWindow::Release() noexcept {
@@ -431,10 +646,25 @@ void AnimationCompositionWindow::Release() noexcept {
     }
 
     isReleased_ = true;
+    if (const SharedPtr<RelatedAssetBar> related = Move(relatedAssets_)) {
+        related->Release();
+    }
+
     watch_.Reset();
     refreshClips_.Unbind();
     clips_.Reset();
     ReleaseDetails();
+    DisconnectPreview();
+    // 명령과 미리 보기를 부르지 않게 먼저 놓는다.
+    if (sections_) {
+        sections_->Release();
+    }
+
+    saveQuestion_.Cancel();
+    if (slotManager_) {
+        slotManager_->Stop();
+    }
+
     // 열린 메뉴와 물음을 먼저 닫는다. 메뉴의 칸이 닫히며 확정할 수 있어 edits_가 있어야 한다.
     if (commands_) {
         commands_->Release();
@@ -446,7 +676,12 @@ void AnimationCompositionWindow::Release() noexcept {
 
     commands_.Reset();
     drops_.Reset();
+    ReleasePreview();
     // 끌던 것은 여기서 취소된다. edits_가 아직 문서를 쥐고 있어야 한다.
+    if (curveEditor_) {
+        curveEditor_->Release();
+    }
+
     if (timeline_) {
         timeline_->Release();
     }
@@ -482,26 +717,6 @@ void AnimationCompositionWindow::ReleaseDetails() noexcept {
 
 // ---- 상태 ----
 
-usize AnimationCompositionWindow::SegmentTotal() const noexcept {
-    const AnimationCompositionDraft& draft = edits_.Draft();
-    usize total = 0;
-    for (uint32 track = 0; track < draft.TrackCount(); ++track) {
-        total += draft.SegmentCount(track);
-    }
-
-    return total;
-}
-
-bool AnimationCompositionWindow::HasNotice() const noexcept {
-    for (uint32 track = 0; track < edits_.Draft().TrackCount(); ++track) {
-        if (edits_.IsShortTrack(track)) {
-            return true;
-        }
-    }
-
-    return edits_.HasUnevenFrameRates();
-}
-
 AnimationCompositionStatus AnimationCompositionWindow::Status() noexcept {
     // 놓은 뒤에도 읽은 값은 남아 있다. 재생할 수 있다고 보이지 않게 한다.
     if (isReleased_) {
@@ -509,7 +724,7 @@ AnimationCompositionStatus AnimationCompositionWindow::Status() noexcept {
     }
 
     (void)edits_.Revision();
-    return SummarizeAnimationComposition(edits_.Problems(), SegmentTotal(), HasNotice());
+    return SummarizeAnimationComposition(edits_);
 }
 
 Result<void> AnimationCompositionWindow::FillToolBar(ui::ToolBarBuilder& bar) noexcept {
@@ -578,7 +793,7 @@ Result<void> AnimationCompositionWindow::FillStatusMenu(ui::MenuBuilder& menu) n
                       {.execute = Delegate<void()>::CreateLambda([weak, number]() noexcept {
                            if (const auto self = weak.Lock()) {
                                self->ShowProblem(
-                                   {.kind = AnimationCompositionItemKind::Track, .number = number});
+                                   {.kind = AnimationTimelineItemKind::Track, .number = number});
                            }
                        }),
                        .icon = look.icon});
@@ -594,8 +809,14 @@ Result<void> AnimationCompositionWindow::FillStatusMenu(ui::MenuBuilder& menu) n
 Result<void>
 AnimationCompositionWindow::CollectProblemItems(const AnimationCompositionProblem& problem,
                                                 Array<ui::TrackItemId>& out) const noexcept {
-    if (problem.kind == AnimationCompositionItemKind::Section) {
+    if (problem.kind == AnimationTimelineItemKind::Section) {
         return edits_.FindSection(problem.number)
+                   ? out.TryPushBack(ToTrackItemId(problem.kind, problem.number))
+                   : Result<void>::Success();
+    }
+
+    if (problem.kind == AnimationTimelineItemKind::Event) {
+        return edits_.FindEvent(problem.number)
                    ? out.TryPushBack(ToTrackItemId(problem.kind, problem.number))
                    : Result<void>::Success();
     }
@@ -607,7 +828,7 @@ AnimationCompositionWindow::CollectProblemItems(const AnimationCompositionProble
                 continue;
             }
 
-            if (auto added = out.TryPushBack(ToTrackItemId(AnimationCompositionItemKind::Segment,
+            if (auto added = out.TryPushBack(ToTrackItemId(AnimationTimelineItemKind::Segment,
                                                            edits_.SegmentNumber(track, segment)));
                 !added) {
                 return added;
@@ -625,12 +846,11 @@ void AnimationCompositionWindow::ShowProblem(const AnimationCompositionProblem& 
     }
 
     (void)edits_.Revision();
-    if (problem.kind == AnimationCompositionItemKind::Track) {
+    // 고를 항목이 없는 줄의 문제다.
+    if (problem.kind == AnimationTimelineItemKind::Track ||
+        problem.kind == AnimationTimelineItemKind::Curve) {
         ShowTab(AnimationCompositionTimelineTab);
-        if (const Optional<uint32> track = edits_.FindTrack(problem.number)) {
-            ShowAnimationCompositionTrack(*timeline_, tracks_, *track);
-        }
-
+        ShowAnimationTimelineRow(*timeline_, rows_, ToTrackItemId(problem.kind, problem.number));
         return;
     }
 
@@ -643,8 +863,10 @@ void AnimationCompositionWindow::ShowProblem(const AnimationCompositionProblem& 
 
     if (!items.IsEmpty()) {
         ShowTab(AnimationCompositionTimelineTab);
-        SelectAnimationCompositionItems(*timeline_, tracks_, items.View());
-    } else if (problem.kind == AnimationCompositionItemKind::None) {
+        SelectAnimationTimelineItems(*timeline_, rows_, items.View());
+    } else if (problem.kind != AnimationTimelineItemKind::Section &&
+               problem.kind != AnimationTimelineItemKind::Segment &&
+               problem.kind != AnimationTimelineItemKind::Event) {
         ShowTab(AnimationCompositionAssetDetailsTab);
     }
 }
@@ -682,8 +904,11 @@ void AnimationCompositionWindow::Update() noexcept {
     }
 
     const uint64 revision = edits_.Revision();
-    // 끄는 동안 눈금의 끝이 움직이면 포인터 밑의 시간이 달라진다. 놓은 뒤에 맞춘다.
-    timeline_->SetTimeline(edits_.Stored().Length(), Optional<FrameRate>(edits_.TimelineRate()));
+    UpdateTimeline();
+    UpdatePreview();
+    curveEditor_->Update();
+    slotManager_->SetSkeleton(edits_.Skeleton());
+    slotManager_->Update();
     if (session_->Revision() != listedIndex_ || !(edits_.Skeleton() == listedSkeleton_)) {
         listedIndex_ = session_->Revision();
         listedSkeleton_ = edits_.Skeleton();
@@ -766,8 +991,12 @@ Result<void> AnimationCompositionWindow::AskBeforeSave(AssetEditorCloseReply&& r
                AnimationCompositionIssueText(edits_.Problems()[0].diagnostic), false);
     }
 
-    reply.ExecuteIfBound(true);
-    return Result<void>::Success();
+    return saveQuestion_.Ask(*docks_, shaper_,
+                             {.packages = &session_->Packages(),
+                              .window = window_,
+                              .object = composition_,
+                              .type = ObjectTypeIdOf<AnimationComposition>()},
+                             Move(reply));
 }
 
 // ---- 클립 ----
@@ -778,13 +1007,15 @@ bool AnimationCompositionWindow::CanUseClip(AssetId clip) noexcept {
 
 void AnimationCompositionWindow::OpenClip(AssetId clip) noexcept {
     using namespace animation_composition_window;
-    const auto opened = kinds_ != nullptr ? kinds_->Open(ObjectTypeIdOf<AnimationClip>(), clip)
-                                          : Result<void>::Failure(ErrorCode::NotReady);
-    if (!opened) {
-        Log::Warning(LogEditorAnimation, "The animation clip {Clip} could not be opened ({Error})",
-                     clip, ErrorCodeName(opened.Error()));
-        Notify(Text(OpenClipFailedText), Text::FromValue(ErrorCodeName(opened.Error())), true);
+    const TypeId type = ObjectTypeIdOf<AnimationClip>();
+    if (kinds_ != nullptr && kinds_->CanOpen(type)) {
+        // 실패는 여는 쪽이 알린다(AssetOpener).
+        (void)kinds_->Open(type, clip);
+        return;
     }
+
+    Log::Warning(LogEditorAnimation, "Nothing can open the animation clip {Clip}", clip);
+    Notify(Text(OpenClipFailedText), Text(NoClipEditorText), true);
 }
 
 void AnimationCompositionWindow::BrowseClip(AssetId clip) noexcept {

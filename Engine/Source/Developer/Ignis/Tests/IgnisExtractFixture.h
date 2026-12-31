@@ -133,15 +133,17 @@ inline bool HasFlag(const BakeInstance& instance, BakeInstanceFlags flag) noexce
     return (instance.flags & BakeInstanceFlagBit(flag)) != 0;
 }
 
-// 편집 World 하나다(끝에 Shutdown).
+// 편집 World 하나다(끝에 Shutdown). subsystems는 World보다 오래 산다.
 struct TestWorld {
-    TestWorld(AssetEnv& env, uint64 context) noexcept {
+    TestWorld(AssetEnv& env, uint64 context,
+              Span<const WorldSubsystemType> subsystems = {}) noexcept {
         WorldDesc desc;
         desc.name = "IgnisExtract";
         desc.kind = WorldKind::Editor;
         desc.context = {0x49474e5857000000ull | context, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.objects.names = &env.names;
+        desc.subsystems = subsystems;
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
         if (!made || !made.Value()->Initialize()) {
             return;

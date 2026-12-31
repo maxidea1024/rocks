@@ -168,6 +168,7 @@ Result<void> PolyteGpu::Upload(const SceneGpuFrame& frame, RendererPolyte& polyt
         binding_.meshes = views[1];
         binding_.leaves = views[2];
         binding_.maxHierarchyDepth = depth;
+        binding_.hasVoxels = streaming.HasVoxels();
     }
 
     return Result<void>::Success();

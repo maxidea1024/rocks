@@ -12,6 +12,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/ToolElements",
         "Engine/Source/Runtime/UiWidget",
         "Engine/Source/Runtime/UiScreens",
+        "Engine/Source/Runtime/UiWebBrowser",
         "Engine/Source/Runtime/UiWorld",
         "Engine/Source/Runtime/SubtitleUi",
         "Engine/Source/Runtime/UiRender",

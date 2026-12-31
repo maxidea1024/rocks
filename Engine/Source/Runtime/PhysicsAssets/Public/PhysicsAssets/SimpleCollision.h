@@ -255,7 +255,7 @@ struct CollisionDiagnostic {
     // AssetSystem 4.6절 진단
     // 이름이다(InvalidCollisionData·CorruptPackage·UnsupportedCollisionShape). 할당 오류는
     // None이다.
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
     CollisionIssue issue = CollisionIssue::None;
     SimpleCollisionShapeKind shape = SimpleCollisionShapeKind::None;

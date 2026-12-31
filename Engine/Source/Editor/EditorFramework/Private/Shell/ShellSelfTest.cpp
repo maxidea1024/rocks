@@ -35,6 +35,7 @@
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestAssetRefresh.h"
 #include "ShellSelfTestCurves.h"
+#include "ShellSelfTestEditorSamples.h"
 #include "ShellSelfTestMissing.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellSelfTestHome.h"
@@ -79,6 +80,7 @@
 #include <Object/TypeRegistry.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphDocument.h>
+#include <Platform/Clock.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
 #include <World/World.h>
@@ -289,6 +291,8 @@ struct EditorWindowSelfTestRow {
     StringView creation{};
 };
 constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
+// 방금 연 창의 콘텐츠를 기다리는 상한(초)이다(실패 판정만 — 로드가 끝난 신호로 끝난다).
+constexpr double EditorWindowContentSeconds = 300.0;
 constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
     {"StaticMesh",
      "/Game/SelfTest/SM_SelfTestMesh",
@@ -304,6 +308,13 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      "/Game/SelfTest/SG_SelfTest",
      "SoundGraphEditor",
      "SoundGraphWindow.ppm",
+     {},
+     {},
+     false},
+    {"TextureGraph",
+     "/Game/SelfTest/TG_SelfTest",
+     "TextureGraphEditor",
+     "TextureGraphWindow.ppm",
      {},
      {},
      false},
@@ -814,8 +825,9 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
             shell = shell || items[index].menu == name;
         }
 
-        // Build 메뉴는 다른 모듈의 빌드 항목이 모이는 자리라 함께 찍는다.
-        if (shell && items[index].menu != ShellBuildMenuName) {
+        // Edit와 Build 메뉴는 다른 모듈의 항목이 모이는 자리라 함께 찍는다.
+        if (shell && items[index].menu != ShellEditMenuName &&
+            items[index].menu != ShellBuildMenuName) {
             continue;
         }
 
@@ -2916,6 +2928,27 @@ void CheckMeshReimportMenu(Allocator& allocator, ui::UiWindowSet& windows,
     }
 }
 
+// 장면이 쓰는 메시·머티리얼·셰이더가 다 올라올 때까지 프레임을 그린다. 그 전에 찍은 미리보기는
+// 검다. 상한을 넘거나 그리지 못하면 거짓이다.
+bool DrawUntilContentLoaded(ui::UiWindowSet& windows, const ShellSceneRendering& scenes) noexcept {
+    const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
+    const uint64 start = platform::MonotonicTicks();
+    // 새 창의 첫 프레임이 로드를 시작한다.
+    if (!DrawShellFrames(windows)) {
+        return false;
+    }
+
+    while (scenes.IsContentLoading()) {
+        const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
+        if (elapsed > EditorWindowContentSeconds || !DrawShellFrames(windows)) {
+            return false;
+        }
+    }
+
+    // 마지막으로 올라온 자원까지 그린다.
+    return DrawShellFrames(windows);
+}
+
 // 새 에셋의 편집기 창 검사다(MeshEditor 6.9절 MX1, AudioSystem 3.60a.4절): self-test 프로젝트
 // /Game에 테이블의 에셋을 만들어 종류 등록부로 열면 그 편집기 창(독 영역)이 열린다. 그려졌는지 보고
 // 캡처한 뒤 편집기 모듈 검사를 돌리고, 같은 에셋을 다시 열면 같은 창인지 보고 닫는다(패키지는 열린
@@ -2924,7 +2957,8 @@ void CheckMeshReimportMenu(Allocator& allocator, ui::UiWindowSet& windows,
 void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
                         AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                         const ShellExtensions& extensions, ShellExitPrompts& exits,
-                        ShellSaveContent* saveContent, const auto& expect) noexcept {
+                        ShellSaveContent* saveContent, const ShellSceneRendering& scenes,
+                        const auto& expect) noexcept {
     if (assetEditors == nullptr) {
         return;
     }
@@ -2977,8 +3011,10 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
             continue;
         }
 
+        expect(DrawUntilContentLoaded(windows, scenes),
+               "the asset editor window loads what its preview shows");
         ShellImage image(allocator);
-        if (DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image)) {
+        if (CaptureShellWindow(windows, *window, image)) {
             auto bounds = content->GetGeometry().WindowBounds();
             const PixelRect rect =
                 bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
@@ -3815,8 +3851,8 @@ void CheckMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, AssetKindR
 
 // 메시 미리보기 검사다(48장 48.7절 AP4, MeshEditor 13.9절 — 에셋 원천과 장면 연결이 준비된 뒤):
 // 엔진 큐브의 사본을 정적 메시 편집기로 열고(StaticMeshPreview.ppm), 프로젝트에 임포트한 스킨
-// 메시를 스킨 메시 편집기로 연다(SkeletalMeshPreview.ppm). /Game에 쓰므로 self-test 프로젝트에서만
-// 부른다.
+// 메시를 스킨 메시 편집기로 연다(SkeletalMeshPreview.ppm). 이어서 그 메시로 메시가 필요한
+// 편집기들을 본다(AnimationGraph 24.9절). /Game에 쓰므로 self-test 프로젝트에서만 부른다.
 void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
                        AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                        const ShellExtensions& extensions, ShellSceneRendering& scenes,
@@ -3867,7 +3903,17 @@ void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
         assets.Session().Import(source.View(), SkeletalMeshPreviewSelfTestPath, report).IsOk();
     expect(imported, "the skinned mesh is imported into the self-test project");
     if (imported) {
+        // 같은 스켈레톤을 쓰는 메시가 둘이면 관련 에셋 줄에 고르는 메뉴가 있다(MeshEditor 20.4절).
+        AssetOperationReport sibling(allocator);
+        expect(
+            assets.Session()
+                .Copy(SkeletalMeshPreviewSelfTestPath, StaticMeshPreviewSelfTestDirectory, sibling)
+                .IsOk(),
+            "the skinned mesh is copied beside itself");
         check(SkeletalMeshPreviewSelfTestPath);
+        expect(RunEditorSampleSelfTests(allocator, windows, assets, kinds, *assetEditors,
+                                        extensions, report.id),
+               "the editors that need a mesh pass their checks");
     }
 }
 
@@ -4729,7 +4775,7 @@ int32 RunShellSelfTest(
         CheckNewMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
                          expect);
         CheckEditorWindows(allocator, windows, assets, kinds, assetEditors, extensions, exits,
-                           saveContent, expect);
+                           saveContent, scenes, expect);
         CheckSampleAssetPanels(allocator, windows, primary, panels, extensions, expect);
         CheckNewAssetQuestions(allocator, windows, primary, content, kinds, browsing, expect);
     }

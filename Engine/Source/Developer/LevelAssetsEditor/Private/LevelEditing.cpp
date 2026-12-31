@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
@@ -8,6 +9,7 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/LevelNodeTags.h>
+#include <LevelAssetsEditor/LevelRecordTags.h>
 #include <World/Level.generated.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
@@ -886,11 +888,26 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
                 return entities;
             }
 
+            if (auto tagged = CollectLevelPlacementRecordTags(allocator, *set.Hooks(),
+                                                              owner.Placements(), out.nodeTags);
+                !tagged) {
+                return tagged;
+            }
+
             return CollectLevelPlacementSoftValues(allocator, world.Objects().Types(), set.Hooks(),
                                                    owner.Placements(), encoded.softUses);
         });
         if (!collected) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
+        }
+
+        // 본문과 배치에 저장하는 값의 색인 태그다(Docs/Design/Prefab 16.44절).
+        auto recorded = CollectLevelGraphRecordTags(allocator, *set.Hooks(), encoded.bytes.View(),
+                                                    MakeLevelGraphLimits(), out.nodeTags);
+        recorded = recorded ? FinishLevelRecordTags(allocator, *set.Hooks(), out.nodeTags)
+                            : Move(recorded);
+        if (!recorded) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, recorded.Error(), asset);
         }
 
         // 본문 값이 고른 클래스도 실행 중에 만들 수 있는 타입이다(SparksRelease 4.1.1절).
@@ -1152,8 +1169,13 @@ namespace {
 // 읽기 전용·dirty 표시), 아니면 읽기만 하는 레벨 인스턴스(OpenLevelInstance)다.
 Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& set, World& world,
                                       AssetId asset, bool main, const LevelInstanceOpen* instance,
-                                      AssetDiagnostic* failure) noexcept {
+                                      AssetDiagnostic* failure,
+                                      Array<TypeId>* skippedTypes) noexcept {
     using Out = LevelOpenResult;
+    if (skippedTypes != nullptr) {
+        skippedTypes->Clear();
+    }
+
     auto package = OpenPackage(set, asset, failure);
     if (!package) {
         return Result<Out>::Failure(package.Error());
@@ -1259,6 +1281,12 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
 
     if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
         return LevelEditFail<Out>(failure, code, valid.Error(), asset);
+    }
+
+    if (skippedTypes != nullptr) {
+        if (auto copied = skippedTypes->TryAppend(stage.Value()->SkippedTypes()); !copied) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, copied.Error(), asset);
+        }
     }
 
     // 편입 뒤에는 앞서 얻은 info(EditorPackageInfo — 다음 Open까지 유효)를 쓰지 않는다: 배치 spawn
@@ -1392,8 +1420,9 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
 } // namespace
 
 Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world,
-                                  AssetId asset, AssetDiagnostic* failure, bool main) noexcept {
-    return OpenLevelBody(allocator, set, world, asset, main, nullptr, failure);
+                                  AssetId asset, AssetDiagnostic* failure, bool main,
+                                  Array<TypeId>* skippedTypes) noexcept {
+    return OpenLevelBody(allocator, set, world, asset, main, nullptr, failure, skippedTypes);
 }
 
 Result<LevelOpenResult> OpenLevelInstance(Allocator& allocator, EditorPackageSet& set, World& world,
@@ -1406,7 +1435,7 @@ Result<LevelOpenResult> OpenLevelInstance(Allocator& allocator, EditorPackageSet
                                               ErrorCode::InvalidArgument, asset);
     }
 
-    return OpenLevelBody(allocator, set, world, asset, false, &instance, failure);
+    return OpenLevelBody(allocator, set, world, asset, false, &instance, failure, nullptr);
 }
 
 Result<void> SyncLevelsForTryout(World& edit) noexcept {

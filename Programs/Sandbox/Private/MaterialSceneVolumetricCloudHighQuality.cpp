@@ -8,11 +8,11 @@
 #include <stdio.h>
 #include <string.h>
 
-// 장면 CL 고품질 공중 원근(Docs/Design/Renderer 44.5f절 VC6h1) 대조다. 고품질 run의 추적은 AP·추적 안
-// 안개를 빼므로 공중 원근 끔 run(CloudAerialOff)과 같은 (L, T)·앞 깊이를 내고, AP pass가 그 위에 앞
-// 깊이까지의 대기 직접 ray march를 덮는다: L_hq = L × 회색 T_atm + (1 − T) × L_atm × 노출. 안개 run은
-// 그 위에 구름 위 안개를 덮는다: L = L_hq × fog.a + fog.rgb × 노출 × (1 − T)(위치 = 화면 광선 ÷
-// cos × 깊이 — 셰이더와 같은 UE 단순화).
+// 장면 CL 고품질 공중 원근(Docs/Design/Renderer 44.5f절 VC6h1) 대조다. 고품질 run의 추적은 AP·추적
+// 안 안개를 빼므로 공중 원근 끔 run(CloudAerialOff)과 같은 (L, T)·앞 깊이를 내고, AP pass가 그 위에
+// 앞 깊이까지의 대기 직접 ray march를 덮는다: L_hq = L × 회색 T_atm + (1 − T) × L_atm × 노출. 안개
+// run은 그 위에 구름 위 안개를 덮는다: L = L_hq × fog.a + fog.rgb × 노출 × (1 − T)(위치 = 화면 광선
+// ÷ cos × 깊이 — 셰이더와 같은 UE 단순화).
 namespace sandbox {
 
 namespace {
@@ -96,8 +96,7 @@ HighQualityResult HighQualityCompare(const char* label, const VolumetricCloudSce
             }
 
             const double depthKm = HighQualityHalf(off.cloudDepth, texel * 2);
-            const bool same =
-                runT == offT && HighQualityHalf(run.cloudDepth, texel * 2) == depthKm;
+            const bool same = runT == offT && HighQualityHalf(run.cloudDepth, texel * 2) == depthKm;
             const double pixelX = (x + 0.5) * HighQualityTraceScale;
             const double pixelY = (y + 0.5) * HighQualityTraceScale;
             const rocks::Vec3d direction = VolumetricCloudScenePixelRay(run, pixelX, pixelY);
@@ -118,34 +117,33 @@ HighQualityResult HighQualityCompare(const char* label, const VolumetricCloudSce
             const double coverage = 1.0 - offT;
             const double skyChannels[3] = {atmosphere.luminance.x, atmosphere.luminance.y,
                                            atmosphere.luminance.z};
-            const double fogChannels[3] = {fogSample.color.x, fogSample.color.y,
-                                           fogSample.color.z};
+            const double fogChannels[3] = {fogSample.color.x, fogSample.color.y, fogSample.color.z};
             bool texelMatches = same;
             bool texelEffective = false;
             for (rocks::uint32 channel = 0; channel < 3; ++channel) {
                 const double offValue = HighQualityHalf(off.cloudColor, texel * 4 + channel);
                 const double value = HighQualityHalf(run.cloudColor, texel * 4 + channel);
                 const double inscatter = skyChannels[channel] * exposure;
-                double expected = rocks::math::Min(
-                    offValue * atmosphere.transmittance + coverage * inscatter,
-                    rocks::render::SkyMaxOutputLuminance);
-                expected = expected * fogSample.transmittance +
-                           fogChannels[channel] * exposure * coverage;
+                double expected =
+                    rocks::math::Min(offValue * atmosphere.transmittance + coverage * inscatter,
+                                     rocks::render::SkyMaxOutputLuminance);
+                expected =
+                    expected * fogSample.transmittance + fogChannels[channel] * exposure * coverage;
                 // 회색 투과율이 0이면 실제 평균은 [0, 문턱)이다 — 덮개 차만큼 더 허용한다.
                 const double tolerance =
                     HighQualityRelative * rocks::math::Abs(expected) +
                     HighQualityHalfRounding *
                         rocks::math::Max(rocks::math::Abs(value), rocks::math::Abs(offValue)) +
                     HighQualityAbsolute * exposure +
-                    (offT == 0.0 ? (inscatter + fogChannels[channel] * exposure) *
-                                       HighQualityStopThreshold
-                                 : 0.0);
+                    (offT == 0.0
+                         ? (inscatter + fogChannels[channel] * exposure) * HighQualityStopThreshold
+                         : 0.0);
                 const double ratio = rocks::math::Abs(value - expected) / tolerance;
                 result.worst = rocks::math::Max(result.worst, ratio);
                 texelMatches = texelMatches && ratio <= 1.0;
-                texelEffective = texelEffective || rocks::math::Abs(expected - offValue) >
-                                                       HighQualityEffectRatio *
-                                                           rocks::math::Abs(offValue);
+                texelEffective =
+                    texelEffective || rocks::math::Abs(expected - offValue) >
+                                          HighQualityEffectRatio * rocks::math::Abs(offValue);
             }
 
             if (!texelMatches && result.mismatches == 0) {

@@ -1,5 +1,7 @@
 #include "AssetLoaderInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // AssetLoader 공개 API와 이름 함수다(Docs/Design/AssetSystem 11.6절).
 namespace rocks {
 
@@ -590,20 +592,40 @@ Result<AssetLoadStatus> AssetLoader::WaitFor(AssetLoadHandle handle, const char*
         impl.WaitCompletions();
     }
 
-    const uint64 elapsed = impl.Now() - start;
+    EndSyncWait(start, impl.EntryAsset(impl.requests[handle.index].entry), site);
+    return Status(handle);
+}
+
+Result<uint64> AssetLoader::BeginSyncWait() const noexcept {
+    using Out = Result<uint64>;
+    if (impl_ == nullptr) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!impl_->OnOwnerThread()) {
+        return Out::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl_->inCallback) {
+        return Out::Failure(ErrorCode::WrongContext);
+    }
+
+    return impl_->shutDown ? Out::Failure(ErrorCode::ShuttingDown) : Out::Success(impl_->Now());
+}
+
+void AssetLoader::EndSyncWait(uint64 start, AssetId asset, const char* site) noexcept {
+    Impl& impl = *impl_;
     AssetLoaderSyncWait wait;
     wait.site = site;
-    wait.asset = impl.EntryAsset(impl.requests[handle.index].entry);
-    wait.nanoseconds = elapsed;
+    wait.asset = asset;
+    wait.nanoseconds = impl.Now() - start;
     impl.recentWaits[impl.syncWaits % AssetLoaderSnapshot::RecentSyncWaitCapacity] = wait;
     ++impl.syncWaits;
-    impl.syncWaitNanoseconds += elapsed;
+    impl.syncWaitNanoseconds += wait.nanoseconds;
     if (config_.observer != nullptr) {
         LoaderCallbackScope scope(impl.inCallback);
         config_.observer->OnSyncWait(wait);
     }
-
-    return Status(handle);
 }
 
 Result<void> AssetLoader::Describe(AssetLoaderSnapshot& out) const noexcept {

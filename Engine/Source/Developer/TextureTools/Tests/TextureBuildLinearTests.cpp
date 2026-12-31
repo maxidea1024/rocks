@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <GraphicsTypes/GraphicsPlatform.h>

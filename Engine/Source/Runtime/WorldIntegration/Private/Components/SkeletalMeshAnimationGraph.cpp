@@ -582,8 +582,11 @@ Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double deltaSeconds,
     step.lod = PredictedLod();
     step.compositions = animationCompositions_ ? &animationCompositions_->Player() : nullptr;
     step.extractRootMotion = isEverything && !isStarting;
-    step.lockRoot = isEverything || rootMotionMode_ == rocks::RootMotionMode::Discard;
-    step.lockSlotRoot = rootMotionMode_ != rocks::RootMotionMode::None;
+    const bool usesRootMotion = rootMotionMode_ != rocks::RootMotionMode::None;
+    // 자세의 속성으로 움직이는 메시도 root가 캡슐과 함께 가지 않게 고정한다.
+    step.lockRoot = isEverything || rootMotionMode_ == rocks::RootMotionMode::Discard ||
+                    (usesRootMotion && attributeRootMotion_ != rocks::AttributeRootMotion::Off);
+    step.lockSlotRoot = usesRootMotion;
     step.events = &events;
     if (auto updated = graphPlayback_->Update(step); !updated) {
         return updated;

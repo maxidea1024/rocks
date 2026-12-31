@@ -24,6 +24,7 @@ internal static class GameProjectTests
             Snapshot(Path.Combine(root, "snapshot"));
             await CleanAsync(Path.Combine(root, "clean"));
             Assembly(Path.Combine(root, "assembly"));
+            await GameEnginePluginTests.RunAsync(Path.Combine(root, "engine-plugins"));
             if (OperatingSystem.IsWindows())
             {
                 await Shell(Path.Combine(root, "shell"));
@@ -748,16 +749,22 @@ internal static class GameProjectTests
             ["jobs"] = "4",
             ["editor-target"] = "RocksStrata",
             ["server-target"] = "EngineServer",
+            ["header-checks"] = "off",
             ["output"] = "out/x"
         }, "RocksStrata", NativeConfiguration.Development);
-        Require(arguments.SequenceEqual(["build", "--root", "R", "--jobs", "4", "--target", "RocksStrata", "--configuration", "Development", "--output",
+        Require(arguments.SequenceEqual(["build", "--root", "R", "--jobs", "4", "--header-checks", "off", "--target", "RocksStrata", "--configuration", "Development", "--output",
             "out/x-rocksstrata"]), "Editor variant build arguments: " + string.Join(" ", arguments));
 
         // SDK 도구 빌드(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.89절 f3-D3): SDK 전용 옵션을 빼고 Development, --output이면 형제 출력이다.
         string[] tool = SdkExportCommand.ToolBuildArguments(new(StringComparer.Ordinal)
         {
-            ["root"] = "R", ["target"] = "Engine", ["destination"] = "D", ["configurations"] = "Debug+Release", ["variants"] = "Game+Editor",
-            ["compiler"] = "clang-cl", ["output"] = "out/x"
+            ["root"] = "R",
+            ["target"] = "Engine",
+            ["destination"] = "D",
+            ["configurations"] = "Debug+Release",
+            ["variants"] = "Game+Editor",
+            ["compiler"] = "clang-cl",
+            ["output"] = "out/x"
         }, SdkExportCommand.SparksToolTarget);
         Require(tool.SequenceEqual(["build", "--root", "R", "--compiler", "clang-cl", "--target", "SparksCli", "--configuration", "Development",
             "--output", "out/x-sparkscli"]), "SDK tool build arguments: " + string.Join(" ", tool));
@@ -848,11 +855,48 @@ internal static class GameProjectTests
         Require(message.Contains("SDK file Headers/M/0/M.h differs between the Debug and Release Server builds", StringComparison.Ordinal),
             "a Server variant header that differs from the Game variant fails the export: " + message);
 
-        var without = new SdkConfiguration([], [], null, null);
-        var with = without with { Server = new SdkServerVariant("EngineServer", []) };
+        var without = new SdkConfiguration([], [], null, null, [], null);
+        var with = without with { Server = new SdkServerVariant("EngineServer", [], [], null) };
         var target = new ServerProbe();
         Require(!GamePlanning.Builds(target, NativeConfiguration.Release, without) && GamePlanning.Builds(target, NativeConfiguration.Release, with),
             "a Server target is planned only for configurations with the Server variant");
+
+        // SDK가 싣지 않은 엔진 모듈(Docs/Design/BuildTargets 3.14절 BD54)을 쓰면 "모르는 모듈" 대신 까닭을 말한다. 공개, 비공개, 동적 의존과 타깃 목록을 본다.
+        SdkExcludedModule[] excluded = [new("Browser", "big files")];
+        NativeModuleInput user = new() { Name = "Sample", Sources = [] };
+        NativeModuleInput[] users =
+        [
+            user with { PublicDependencies = ["Browser"] }, user with { PrivateDependencies = ["Core", "browser"] }, user with { DynamicModules = ["Browser"] }
+        ];
+        foreach (NativeModuleInput module in users)
+        {
+            string shipped = Failure<ArgumentException>(() => GamePlanning.RequireShipped(target, [module], excluded));
+            Require(shipped.StartsWith("Module Sample uses the engine module", StringComparison.Ordinal) && shipped.EndsWith("leaves out: big files.", StringComparison.Ordinal),
+                "a dependency on an excluded engine module: " + shipped);
+        }
+
+        GamePlanning.RequireShipped(target, [user with { PublicDependencies = ["Core"] }], excluded);
+        string selected = Failure<ArgumentException>(() => GamePlanning.RequireShipped(target, [], [new("Probe", "not here")]));
+        Require(selected.StartsWith("Target ProbeServer uses the engine module Probe", StringComparison.Ordinal), "a target that selects an excluded module: " + selected);
+
+        // 내보낼 때: 뺀 모듈의 이름과 까닭을 적고, 싣는 모듈이 그 모듈에 의존하면 멈춘다. 고른 모듈만 싣는 타깃은 목록이 없다.
+        NativeModuleInput browser = user with { Name = "Browser", ModuleDirectory = "Engine/Source/Runtime/Browser", SdkExclusionReason = "big files" };
+        NativeModuleInput world = user with { Name = "World", ModuleDirectory = "Engine/Source/Runtime/World" };
+        var library = new LibraryProbe();
+        Require(InstalledSdk.Excluded(library, [browser, world], [world]).SequenceEqual(excluded) && InstalledSdk.Excluded(target, [browser, world], [world]).Length == 0,
+            "the excluded modules of an exported target");
+        string carried = Failure<ArgumentException>(() => InstalledSdk.Excluded(library, [browser, world], [world, browser]));
+        Require(carried.StartsWith("Module Browser declares SdkExclusionReason, but target LibraryProbe still builds it", StringComparison.Ordinal),
+            "an excluded module that is carried anyway: " + carried);
+    }
+
+    private sealed class LibraryProbe : TargetRules
+    {
+        public override string Name => "LibraryProbe";
+
+        public override IReadOnlyList<string> Modules => [];
+
+        public override bool BuildAllRuntimeModules => true;
     }
 
     private sealed class ServerProbe : TargetRules
@@ -1087,18 +1131,21 @@ internal static class GameProjectTests
     }
 
     // action이 InvalidOperationException으로 끝나야 하고 그 문장을 돌려준다.
-    private static string Failure(Action action)
+    private static string Failure(Action action) => Failure<InvalidOperationException>(action);
+
+    // action이 TException으로 끝나야 하고 그 문장을 돌려준다.
+    private static string Failure<TException>(Action action) where TException : Exception
     {
         try
         {
             action();
         }
-        catch (InvalidOperationException error)
+        catch (TException error)
         {
             return error.Message;
         }
 
-        throw new InvalidOperationException("Expected an InvalidOperationException from the operation");
+        throw new InvalidOperationException($"Expected {typeof(TException).Name} from the operation");
     }
 
     private static async Task Expect(Func<Task> action, string fragment)

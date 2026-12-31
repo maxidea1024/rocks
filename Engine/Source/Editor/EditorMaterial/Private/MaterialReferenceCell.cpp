@@ -23,8 +23,6 @@
 #include <Material/MaterialBase.h>
 #include <Material/MaterialFunctionBase.generated.h>
 #include <Material/MaterialFunctionBase.h>
-#include <Material/MaterialInstance.generated.h>
-#include <Material/MaterialInstance.h>
 #include <Material/MaterialPreviewSettings.generated.h>
 #include <Material/MaterialPreviewSettings.h>
 #include <Material/ParameterCollection.generated.h>
@@ -195,10 +193,6 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
          GeneratedType<MaterialFunctionBase>::Id()},
         {&GeneratedType<MaterialPreviewSettings>::Schema, PreviewMeshField,
          GeneratedType<Asset>::Id()},
-        {&GeneratedType<Material>::Schema, "virtualizedGeometryOverride",
-         GeneratedType<MaterialBase>::Id()},
-        {&GeneratedType<MaterialInstance>::Schema, "virtualizedGeometryOverride",
-         GeneratedType<MaterialBase>::Id()},
         {&GeneratedType<MaterialInstanceObject>::Schema, "parent",
          GeneratedType<MaterialBase>::Id()},
         {&GeneratedType<MaterialInstanceObject>::Schema, "physicalMaterial",

@@ -42,6 +42,7 @@
 #include "FindReplace/NameFindTab.h"
 #include "Morphs/MeshMorphTools.h"
 #include "Morphs/MorphTargetSelfCheck.h"
+#include "RelatedAssets/MeshRelatedAssets.h"
 #include "Skeleton/MeshSkeletonTools.h"
 #include "Skeleton/PreviewSkeletonReader.h"
 #include "Skeleton/SkeletalMeshViewCommands.h"
@@ -78,6 +79,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Clipboard.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
@@ -425,6 +427,15 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
 
     if (built && args.kind == MeshEditorKind::Skeletal) {
         built = StartSkeletalView(args);
+    }
+
+    if (built && args.kind == MeshEditorKind::Skeletal) {
+        auto related = MakeMeshRelatedAssets(allocator_, editor, args.relatedAssets);
+        if (related) {
+            relatedAssets_ = Move(related.Value());
+        } else {
+            built = Result<void>::Failure(related.Error());
+        }
     }
 
     if (built && args.kind == MeshEditorKind::Static) {
@@ -1081,12 +1092,16 @@ void MeshEditorWindow::SetViewCommands(const WeakPtr<MeshEditorWindow>& self,
 
     preview_->Viewport()->SetShowMenu(
         ui::MenuFill::CreateLambda([self, commands, kind = kind_](ui::MenuBuilder& menu) noexcept {
-            if (kind == MeshEditorKind::Skeletal) {
-                FillSkeletalMeshShowMenu(menu, commands, self);
-            } else {
-                FillStaticMeshShowMenu(menu, *commands);
+            const SharedPtr<MeshEditorWindow> window = self.Lock();
+            if (!window) {
+                return Result<void>::Success();
             }
 
+            if (kind == MeshEditorKind::Skeletal) {
+                return FillSkeletalMeshShowMenu(menu, commands, self, window->GetAllocator());
+            }
+
+            FillStaticMeshShowMenu(menu, *commands);
             return Result<void>::Success();
         }));
 }
@@ -1281,6 +1296,9 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(document_ != nullptr &&
                                  CheckSkeletonBlendProfiles(*this, document_->History(), context),
                              "the skeleton tree shows a blend profile", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckMeshRelatedAssets(*this, document_->History(), context),
+                             "the tool bar shows the related assets", passed);
     }
 
     // 아래 검사는 기하가 없는 원본 LOD와 본이 없는 천을 메시에 일부러 넣는다. 쿠킹이 이를 거부하는
@@ -1634,6 +1652,10 @@ void MeshEditorWindow::Release() noexcept {
     }
 
     released_ = true;
+    if (const SharedPtr<RelatedAssetBar> related = Move(relatedAssets_)) {
+        related->Release();
+    }
+
     // 도구는 천 상태와 viewport를 빌린다.
     const UniquePtr<ClothPaintViewportTool> paintTool = Move(paintTool_);
     if (paintTool) {

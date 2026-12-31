@@ -1,10 +1,12 @@
 #include "AssetDatabaseInternal.h"
 #include "AssetImportFailure.h"
 #include "AssetImportRun.h"
+#include "EditorPackageReferences.h"
 
 #include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Algorithms.h>
@@ -27,6 +29,7 @@ using asset_database_detail::EditedAsset;
 using asset_database_detail::FailImport;
 using asset_database_detail::FailTakenId;
 using asset_database_detail::ImportGroupMember;
+using asset_database_detail::MadeCompanion;
 using asset_database_detail::MadeOutput;
 using asset_database_detail::OpenWriteGate;
 using reflection_text::TextAssignment;
@@ -39,13 +42,15 @@ Result<void> AssetService::Import(const AssetDatabaseLock& lock, StringView path
                                   Span<const TextAssignment> assignments,
                                   TextDiagnostics& diagnostics, AssetImportResult& result,
                                   Array<EditorWarning>* warnings, AssetDiagnostic* failure,
-                                  const AssetImportIds& ids) noexcept {
+                                  const AssetImportIds& ids,
+                                  Span<const StringView> reservedKeys) noexcept {
     AssetImportGroupMember member;
     member.path = path;
     member.sources = sources;
     member.importer = importer;
     member.assignments = assignments;
     member.ids = ids;
+    member.reservedKeys = reservedKeys;
     return RunImportGroup(lock, Span<const AssetImportGroupMember>(&member, 1), diagnostics,
                           Span<AssetImportResult>(&result, 1), warnings, failure, false);
 }
@@ -105,6 +110,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
             result.path.Clear();
             result.outputs.Clear();
             result.edited.Clear();
+            result.companions.Clear();
         }
     };
     clearResults();
@@ -486,15 +492,9 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
                     diagnostic.error = ErrorCode::PermissionDenied;
                     diagnostic.asset = referencer;
                     step = Result<void>::Failure(ErrorCode::PermissionDenied);
-                } else if (const PackageUnresolvedImport* lost =
-                               step && info != nullptr ? set_.FirstUnresolved(*info) : nullptr;
-                           lost != nullptr) {
-                    diagnostic = AssetDiagnostic{};
-                    diagnostic.code = AssetDiagnosticCode::MissingDependency;
-                    diagnostic.error = ErrorCode::InvalidArgument;
-                    diagnostic.asset = referencer;
-                    diagnostic.related = lost->target;
-                    step = Result<void>::Failure(ErrorCode::InvalidArgument);
+                } else if (step && info != nullptr) {
+                    step = editor_package_detail::CheckReferences(
+                        allocator, set_.Registry(), set_.Access(), *info, {}, diagnostic);
                 }
 
                 if (step) {
@@ -558,13 +558,51 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         return Result<void>::Success();
     }
 
+    // 끊긴 참조가 남아 저장할 수 없는 기존 파일이 있으면 하나도 저장하지 않는다. 저장이 막을 때는
+    // 다른 파일을 이미 바꾼 뒤일 수 있다. 전파한 에셋은 위에서 보았다.
+    Array<EditorApprovedDrop> gone(allocator);
+    for (current = 0; current < runs.Size(); ++current) {
+        if (auto collected = runs[current]->CollectGoneReferences(gone); !collected) {
+            return abandon(FailImport<void>(failure, AssetDiagnosticCode::None, collected.Error()));
+        }
+    }
+
+    const auto checkReferences = [&](AssetId id) noexcept -> Result<void> {
+        AssetDiagnostic diagnostic;
+        auto checked = editor_package_detail::CheckReferences(
+            allocator, set_.Registry(), set_.Access(), *set_.Find(id), gone.View(), diagnostic);
+        if (!checked && failure != nullptr) {
+            *failure = diagnostic;
+        }
+
+        return checked;
+    };
+    for (current = 0; current < runs.Size(); ++current) {
+        for (const MadeOutput& made : runs[current]->context->Outputs()) {
+            if (!made.used || made.created) {
+                continue;
+            }
+
+            if (auto resolved = checkReferences(made.id); !resolved) {
+                return abandon(resolved);
+            }
+        }
+    }
+
+    current = 0;
+    for (const AssetId id : edited) {
+        if (auto resolved = checkReferences(id); !resolved) {
+            return abandon(resolved);
+        }
+    }
+
     // 저장 준비(저장 사이에 할당이 실패하지 않게): 되돌리기의 OS 경로 버퍼·새 파일 이름 표·색인
     // 갱신 이름 표.
     current = 0;
     usize outputCount = 0;
     usize pendingCount = 0;
     for (const UniquePtr<ImportRun>& run : runs) {
-        outputCount += run->context->Outputs().Size();
+        outputCount += run->context->Outputs().Size() + run->context->Companions().Size();
         pendingCount += run->pending.Size();
     }
 
@@ -685,6 +723,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
             result.path.Clear();
             result.outputs.Clear();
             result.edited.Clear();
+            result.companions.Clear();
         }
 
         if (failure != nullptr) {
@@ -693,15 +732,17 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
 
         return mark(diagnostic.error);
     };
-    // 저장 직전마다 저장 경고(NotDurable·고아 임시 파일 — 새 패키지는 미해결 import가 없다)와
+    // id를 저장하기 직전마다 저장 경고(NotDurable·고아 임시 파일·null로 저장한 끊긴 참조)와
     // 되돌리기 경고(새 파일마다 하나)·구성원 경고 자리를 잡는다.
     constexpr usize SaveWarnings = 2;
-    auto reserveWarnings = [&]() noexcept {
+    auto reserveWarnings = [&](AssetId id) noexcept {
         return warnings == nullptr ? Result<void>::Success()
                                    : warnings->TryReserve(warnings->Size() + SaveWarnings +
+                                                          set_.Find(id)->openUnresolved.Size() +
                                                           savedFiles.Capacity() + pendingCount);
     };
-    const EditorSaveOptions save{};
+    EditorSaveOptions save;
+    save.approvedDrops = gone.View();
     // 패키지 하나에 기록(record — owner는 ImportOwner 의존, 주 출력은 null)을 두고 저장한다.
     auto saveOne = [&](AssetId id, Span<const uint8> record, AssetId owner,
                        bool created) noexcept -> Result<void> {
@@ -715,7 +756,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         }
 
         if (saved) {
-            saved = reserveWarnings();
+            saved = reserveWarnings(id);
         }
 
         if (!saved) {
@@ -745,7 +786,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         for (AssetId id : edited) {
             AssetDiagnostic diagnostic;
             (void)set_.MarkDirty(id);
-            Result<void> saved = reserveWarnings();
+            Result<void> saved = reserveWarnings(id);
             if (saved) {
                 saved = set_.Save(id, lock, save, warnings, &diagnostic);
             } else {
@@ -763,14 +804,30 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
 
         return Result<void>::Success();
     };
-    // 저장 순서(7.1절 19 A2f3d·20 A2f4): 새 비주 출력 → 새 주 출력 → 고친 다른 에셋 → 기존 비주
-    // 출력 → 기존 주 출력(무리 안에서는 구성원 순서·Output 순서). 새 파일을 먼저 써서 교체한 기존
-    // 파일이 없는 새 파일을 가리키는 일이 없게 하고, 고친 에셋(스켈레톤 본 등)은 그것에 기대는 기존
-    // 출력보다 먼저, 주 출력(소유 기록 — 출력 목록)은 그 무리의 출력 뒤에 쓴다.
+    // 독립 에셋을 기록 없이 저장한다(Docs/Design/Font 14.3절 — 새 파일이라 실패하면 함께 지운다).
+    auto saveCompanions = [&]() noexcept -> Result<void> {
+        for (current = 0; current < runs.Size(); ++current) {
+            for (const MadeCompanion& made : runs[current]->context->Companions()) {
+                if (auto saved = saveOne(made.id, {}, AssetId{}, true); !saved) {
+                    return saved;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    // 저장 순서(7.1절 19 A2f3d·20 A2f4): 새 비주 출력 → 새 주 출력 → 독립 에셋 → 고친 다른 에셋 →
+    // 기존 비주 출력 → 기존 주 출력(무리 안에서는 구성원 순서·Output 순서). 새 파일을 먼저 써서
+    // 교체한 기존 파일이 없는 새 파일을 가리키는 일이 없게 하고, 고친 에셋(스켈레톤 본 등)은 그것에
+    // 기대는 기존 출력보다 먼저, 주 출력(소유 기록 — 출력 목록)은 그 무리의 출력 뒤에 쓴다.
     constexpr int SavePasses = 4;
     constexpr int FirstExistingPass = 2;
     for (int pass = 0; pass < SavePasses; ++pass) {
         if (pass == FirstExistingPass) {
+            if (auto saved = saveCompanions(); !saved) {
+                return saved;
+            }
+
             if (auto saved = saveEdited(); !saved) {
                 return saved;
             }
@@ -828,7 +885,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
 
         AssetDiagnostic diagnostic;
         (void)set_.MarkDirty(id);
-        Result<void> saved = reserveWarnings();
+        Result<void> saved = reserveWarnings(id);
         if (saved) {
             saved = set_.Save(id, lock, save, warnings, &diagnostic);
         } else {

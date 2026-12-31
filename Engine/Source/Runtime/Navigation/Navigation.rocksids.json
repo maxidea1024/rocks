@@ -738,6 +738,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationSettings::allowClientSideNavigation",
+      "id": "a8b9688b98994a128098b14309457abe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::areas",
       "id": "69bbc0eeb0d9437d975fe1787026a3f9",
       "aliases": [],
@@ -796,6 +803,27 @@
       "kind": "field",
       "name": "rocks::NavigationSettings::supportedAgents",
       "id": "b397a3739e2c470bb0154702fc6f8887",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettingsOverride::loadOnClient",
+      "id": "cfa5bb40ff7949359b261b98b40683b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettingsOverride::policy",
+      "id": "b5a1079ac9aa485690de90366112663c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettingsOverride::settings",
+      "id": "5f24820baf6c4b249af659b20f7d4eb3",
       "aliases": [],
       "retired": false
     },
@@ -1060,8 +1088,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::NavigationOverridePolicy",
+      "id": "a55089bd7fe34516a1f63a40d59b6916",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::NavigationSettings",
       "id": "6aebe9606e2549839243bec15b9ef942",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavigationSettingsOverride",
+      "id": "7bdfbb40fb5d4ed997c4201c1c122ced",
       "aliases": [],
       "retired": false
     },

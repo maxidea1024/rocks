@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <GraphicsTypes/CookSampling.h>
 #include <TextureTools/TextureFormatSelect.h>
 

@@ -2,13 +2,13 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/SkeletonSelection.h"
-#include "../Private/Skeleton/SkeletonTreeFilter.h"
-#include "../Private/Skeleton/SkeletonTreeKeys.h"
 #include "SkeletonModelTestSupport.h"
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <SkeletonView/SkeletonSelection.h>
+#include <SkeletonView/SkeletonTreeFilter.h>
+#include <SkeletonView/SkeletonTreeKeys.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 

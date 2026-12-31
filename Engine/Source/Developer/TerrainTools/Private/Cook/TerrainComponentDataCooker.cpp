@@ -1,4 +1,5 @@
 // TerrainComponent 행 쿠커(Docs/Design/Terrain 9.7.3절).
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>
@@ -174,6 +175,20 @@ Result<void> CookedComponentRow(CookContext& context, const LevelComponentCookIn
                        "terrain, wait for the terrain update and save the terrain again",
                        component.sectionBase.x, component.sectionBase.y, patch.level,
                        level ? level.Value()->path.View() : StringView());
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+    }
+
+    // 낡은 brush의 결과나 임시 값으로 만든 땅은 내보내지 않는다(18.6절). 쿠킹은 brush를 돌리지
+    // 않는다.
+    for (const TerrainBrushStageData& stage : edit.Value().merged.brushStages) {
+        if (stage.StaleKinds() != TerrainMergeKind::None) {
+            Log::Error(
+                LogTerrainTools,
+                "Terrain component at section ({X}, {Y}) was saved before the script brushes "
+                "of edit layer {Layer} finished and cannot be cooked; open the level, wait "
+                "for the brushes and save it again",
+                component.sectionBase.x, component.sectionBase.y, stage.layer);
             return Result<void>::Failure(ErrorCode::NotReady);
         }
     }

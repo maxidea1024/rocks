@@ -2,6 +2,7 @@
 #include "ExchangeMeshTestSupport.h"
 
 #include <Animation/ClipAttributes.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>
 #include <UnrealExchange/ExchangeAnimSequenceSettings.h>

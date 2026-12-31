@@ -1,5 +1,6 @@
 #include "LevelCookParts.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>

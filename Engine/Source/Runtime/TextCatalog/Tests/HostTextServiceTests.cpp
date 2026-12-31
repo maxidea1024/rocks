@@ -98,7 +98,11 @@ TEST(HostTextService_ReadsEngineAndProjectRoots) {
     CHECK(ShowWith(engineContext, "Edit.Copy", "Copy").View() == "복사");
     CHECK(ShowWith(engineContext, "Game.Start", "Start").View() == "Start");
 
-    // 끝 구분자가 '\'여도 하나만 붙인다.
+    // 끝 구분자가 '\'여도 하나만 붙인다. POSIX에서는 '\'가 구분자가 아니라 파일 이름 글자다.
+    if (!ROCKS_PLATFORM_WINDOWS) {
+        return;
+    }
+
     String backslashed(TextAllocator());
     REQUIRE(backslashed.TryAssign(engine.View()));
     REQUIRE(backslashed.TryAppend("\\"));

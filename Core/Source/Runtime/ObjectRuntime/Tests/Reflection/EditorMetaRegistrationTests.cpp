@@ -563,6 +563,7 @@ TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
         auto holder = types.Acquire(GeneratedType<EditorMetaHolder>::Id());
         REQUIRE(holder);
         const TypeSchema& schema = holder.Value().Schema();
+#if ROCKS_WITH_EDITOR_DATA
         const auto field = [&](StringView name) noexcept -> const FieldSchema& {
             for (const FieldSchema& candidate : schema.fields) {
                 if (StringView(candidate.name.Data(), candidate.name.Size()) == name) {
@@ -575,7 +576,6 @@ TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
         const auto text = [](Span<const char> value) noexcept {
             return StringView(value.Data(), value.Size());
         };
-#if ROCKS_WITH_EDITOR_DATA
         const FieldEditorMeta* delay = field("delay").editor;
         REQUIRE(delay != nullptr);
         CHECK(delay->exposure == EditExposure::Edit);

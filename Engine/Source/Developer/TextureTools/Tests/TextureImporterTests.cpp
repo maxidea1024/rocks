@@ -1,5 +1,6 @@
 #include "TextureImportTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Platform/Memory.h>
 #include <Texture/TextureImportOptions.generated.h>

@@ -5,6 +5,7 @@
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>

@@ -593,7 +593,174 @@ TEST(StreamedBulk_CorruptionAndIoErrors) {
         }
 
         CHECK(broken.io.opens == 1);
+
+        // 새로 연 손잡이는 옛 손잡이가 살아 있어도 파일을 다시 연다. 파일이 돌아왔으면 읽히고, 옛
+        // 손잡이의 실패는 그대로다.
+        target->openError = ErrorCode::None;
+        target->path.Clear();
+        target->bytes.Clear();
+        REQUIRE(target->path.TryAssign(broken.rig.scene.SidecarPathOf(1)));
+        REQUIRE(target->bytes.TryAppend(broken.rig.scene.SidecarOf(1).View()));
+        auto reopened =
+            broken.rig.manager->OpenStreamedBulk(brokenLease, broken.PixelsOf(brokenLease));
+        REQUIRE(reopened);
+        uint8 byte = 0;
+        const Span<uint8> target8(&byte, 1);
+        CHECK(broken.rig.manager->ReadStreamedBlocking(reopened.Value(), 0, target8, FixedId(1),
+                                                       "Test"));
+        CHECK(broken.Matches(target8, 0) && broken.io.opens == 2);
+        auto old =
+            broken.rig.manager->ReadStreamedBlocking(brokenBulk, 0, target8, FixedId(1), "Test");
+        CHECK(!old && old.Error() == one.error);
     }
+}
+
+// 메모리가 모자라 열지 못한 것은 기다리던 요청만의 실패다(AS 20.6 5). 같은 손잡이의 다음 요청이
+// 다시 연다. 기다리던 요청이 없었으면 다음 요청은 실패를 받지 않는다.
+TEST(StreamedBulk_OpensAgainAfterAPassingFailure) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StreamRig stream(env);
+    REQUIRE(stream.Start());
+    AssetLease lease;
+    StreamedBulk bulk = stream.Open(1, lease);
+    REQUIRE(bulk.IsValid());
+    TestStreamedIo::File* file = stream.io.Find(stream.rig.scene.SidecarPathOf(1));
+    REQUIRE(file != nullptr);
+    uint8 bytes[3] = {};
+    Recorder recorders[3];
+    BulkReadHandle handles[3];
+    const auto read = [&](usize index) noexcept {
+        auto handle = bulk.Read(index, Span<uint8>(&bytes[index], 1), BulkReadPriority::Normal,
+                                Record, &recorders[index]);
+        if (handle) {
+            handles[index] = Move(handle.Value());
+        }
+
+        return handle.IsOk();
+    };
+    stream.rig.worker.hold = true;
+    file->openError = ErrorCode::OutOfMemory;
+    REQUIRE(read(0) && read(1));
+    stream.Drain();
+    CHECK(stream.io.opens == 1);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(recorders[index].calls == 1 && recorders[index].last.error == ErrorCode::OutOfMemory);
+    }
+
+    // 여는 동안 취소하면 실패를 받을 요청이 없다.
+    REQUIRE(read(0));
+    handles[0].Cancel();
+    stream.Drain();
+    CHECK(stream.io.opens == 2 && recorders[0].calls == 2 &&
+          recorders[0].last.error == ErrorCode::Cancelled);
+
+    file->openError = ErrorCode::None;
+    REQUIRE(read(2));
+    stream.Drain();
+    CHECK(stream.io.opens == 3 && recorders[2].calls == 1 &&
+          recorders[2].last.error == ErrorCode::None);
+    CHECK(stream.Matches(Span<const uint8>(&bytes[2], 1), 2));
+}
+
+// 블록 범위(AS 20.6 13): bulk 안으로 자른 블록들이 빈틈과 겹침 없이 bulk를 덮고, 그 범위대로 읽으면
+// IO 한 번이 블록 하나만 읽는다.
+TEST(StreamedBulk_HashBlocksCoverTheBulk) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StreamRig stream(env);
+    REQUIRE(stream.Start());
+    AssetLease lease;
+    StreamedBulk bulk = stream.Open(1, lease);
+    REQUIRE(bulk.IsValid());
+    Array<uint8> bytes(env.allocator);
+    REQUIRE(bytes.TryResize(static_cast<usize>(BlockBytes)));
+    uint64 next = 0;
+    uint32 blocks = 0;
+    while (next < bulk.Bytes()) {
+        const BulkByteRange block = bulk.HashBlock(next);
+        REQUIRE(block.offset == next && block.size != 0 && block.size <= BlockBytes);
+        const uint64 last = block.offset + block.size - 1;
+        const BulkByteRange again = bulk.HashBlock(last);
+        CHECK(again.offset == block.offset && again.size == block.size);
+        const Span<uint8> target = bytes.View().Slice(0, static_cast<usize>(block.size));
+        REQUIRE(stream.rig.manager->ReadStreamedBlocking(bulk, block.offset, target, FixedId(1),
+                                                         "Test"));
+        CHECK(stream.Matches(target, block.offset));
+        CHECK(stream.io.reads.Last().bytes <= BlockBytes);
+        next = block.offset + block.size;
+        ++blocks;
+    }
+
+    // 첫 블록은 sidecar 머리 때문에 짧다.
+    CHECK(next == bulk.Bytes() && bulk.HashBlock(0).size == BlockBytes - FirstEntryOffset);
+    CHECK(stream.io.reads.Size() == blocks);
+    CHECK(bulk.HashBlock(bulk.Bytes()).size == 0 && StreamedBulk().HashBlock(0).size == 0);
+}
+
+// 기다리는 읽기(AS 20.6 14): 결과와 오류가 읽기의 것이고, 실패까지 동기 대기 기록에 남는다. 프레임
+// 안에서도 된다.
+TEST(StreamedBulk_BlockingRead) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StreamRig stream(env);
+    bool framing = false;
+    stream.rig.config.loader.inFrame = [](void* context) noexcept {
+        return *static_cast<const bool*>(context);
+    };
+    stream.rig.config.loader.inFrameContext = &framing;
+    REQUIRE(stream.Start());
+    AssetManager& manager = *stream.rig.manager;
+    AssetLease lease;
+    StreamedBulk bulk = stream.Open(1, lease);
+    REQUIRE(bulk.IsValid());
+    lease = AssetLease();
+    AssetManagerSnapshot before(env.allocator);
+    REQUIRE(manager.Describe(before));
+
+    framing = true;
+    uint8 bytes[64] = {};
+    const Span<uint8> target(bytes, sizeof(bytes));
+    constexpr uint64 Offset = BlockBytes - FirstEntryOffset - 32;
+    CHECK(manager.ReadStreamedBlocking(bulk, Offset, target, FixedId(7), "Test.Read"));
+    CHECK(stream.Matches(target, Offset));
+    CHECK(manager.ReadStreamedBlocking(bulk, 0, Span<uint8>(), FixedId(7), "Test.Read"));
+    stream.io.failRead = ErrorCode::IoError;
+    auto failed = manager.ReadStreamedBlocking(bulk, 0, target, FixedId(8), "Test.Failed");
+    CHECK(!failed && failed.Error() == ErrorCode::IoError);
+    stream.io.failRead = ErrorCode::None;
+
+    AssetManagerSnapshot after(env.allocator);
+    REQUIRE(manager.Describe(after));
+    CHECK(after.loader.syncWaits == before.loader.syncWaits + 3);
+    REQUIRE(after.loader.recentSyncWaitCount != 0);
+    const AssetLoaderSyncWait& last =
+        after.loader.recentSyncWaits[after.loader.recentSyncWaitCount - 1];
+    CHECK(last.asset == FixedId(8) && StringView(last.site) == "Test.Failed");
+
+    const auto refused = [&](const StreamedBulk& source, uint64 offset) noexcept {
+        auto read = manager.ReadStreamedBlocking(source, offset, target, FixedId(1), "Test");
+        return read ? ErrorCode::None : read.Error();
+    };
+    CHECK(refused(StreamedBulk(), 0) == ErrorCode::InvalidArgument);
+    CHECK(refused(bulk, bulk.Bytes()) == ErrorCode::InvalidArgument);
+    AssetEnv otherEnv;
+    REQUIRE(otherEnv.Ready());
+    {
+        StreamRig other(otherEnv);
+        REQUIRE(other.Start());
+        AssetLease otherLease;
+        const StreamedBulk foreign = other.Open(1, otherLease);
+        REQUIRE(foreign.IsValid());
+        CHECK(refused(foreign, 0) == ErrorCode::InvalidArgument);
+    }
+
+    // 기록이 는 것은 실제로 기다린 셋뿐이다.
+    REQUIRE(manager.Describe(after));
+    CHECK(after.loader.syncWaits == before.loader.syncWaits + 3);
+    REQUIRE(manager.Shutdown());
+    CHECK(refused(bulk, 0) == ErrorCode::ShuttingDown);
+    bulk = StreamedBulk();
 }
 
 // 큐(AS 20.6 5·7): 진행 상한 1에서 A가 진행 중이면 B(Low)·C(High)·D(Normal)·E(Critical)는 큐에서
@@ -908,9 +1075,9 @@ TEST(StreamedBulk_AllocationFailures) {
     CHECK(readFailures >= 2);
 }
 
-// worker 제출 실패(AS 20.6 8): 열기 작업을 못 걸면 파일이 그 오류로 실패해 읽기마다 그 오류이고
+// worker 제출 실패(AS 20.6 8): 열기 작업을 못 걸면 기다리던 읽기가 그 오류로 실패하고
 // (IO 열기 없음 — Game 스레드에서 열지 않는다) callback은 그 자리에서 한 번이다. 0 byte 읽기의
-// 끝내기 작업도 그 자리에서 Done이다. 마지막 StreamedBulk를 놓고 다시 열면 새로 연다. 검증 작업을
+// 끝내기 작업도 그 자리에서 Done이다. 걸 수 있게 되면 같은 손잡이로 읽힌다. 검증 작업을
 // 못 걸면 해시 없이 그 오류로 끝나고 IO 자원은 돌려준다.
 TEST(StreamedBulk_WorkerRunFailures) {
     AssetEnv env;
@@ -942,6 +1109,10 @@ TEST(StreamedBulk_WorkerRunFailures) {
         REQUIRE(none);
         CHECK(empty.calls == 1 && empty.last.error == ErrorCode::None);
         stream.rig.worker.failRun = ErrorCode::None;
+        uint8 byte = 0;
+        CHECK(manager.ReadStreamedBlocking(opened.Value(), 0, Span<uint8>(&byte, 1), FixedId(1),
+                                           "Test"));
+        CHECK(stream.io.opens == 1);
     }
 
     auto reopened = manager.OpenStreamedBulk(lease, pixels);
@@ -952,7 +1123,7 @@ TEST(StreamedBulk_WorkerRunFailures) {
         reopened.Value().Read(0, Span<uint8>(&byte, 1), BulkReadPriority::Normal, Record, &warm);
     REQUIRE(warmHandle);
     stream.Drain();
-    CHECK(warm.last.error == ErrorCode::None && stream.io.opens == 1);
+    CHECK(warm.last.error == ErrorCode::None && stream.io.opens == 2);
 
     stream.io.hold = true;
     uint8 buffer[8] = {};
@@ -1326,6 +1497,13 @@ TEST(StreamedBulk_DiskIo) {
             CHECK(bulk.ReadBlocking(0, {}));
             CHECK(bulk.ReadBlocking(bulk.Bytes(), Span<uint8>(edge, 1)).Error() ==
                   ErrorCode::InvalidArgument);
+
+            // 다른 스레드가 끝내는 읽기를 기다린다.
+            for (uint64 offset = 0; offset < BigBytes; offset += BlockBytes / 2) {
+                CHECK(stream.rig.manager->ReadStreamedBlocking(bulk, offset, Span<uint8>(edge, 1),
+                                                               FixedId(1), "StreamedBulk_DiskIo"));
+                CHECK(stream.Matches(Span<const uint8>(edge, 1), offset));
+            }
 
             // 동시 읽기: 모든 스레드가 시작 gate를 지난 뒤 읽고 자기 callback을 기다린다.
             platform::ManualResetEvent start;

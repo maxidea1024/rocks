@@ -406,7 +406,10 @@ internal static class ThirdPartyPolicyTests
                 "top-level license content");
             Verify.Equal(File.ReadAllText(fixture.FilePath(Upstream + "/sub/LICENSE")), File.ReadAllText(Path.Combine(codeOnly, "Licenses/Fake/sub/LICENSE")),
                 "component license content (same file name must not overwrite)");
-            Verify.Equal(2, Directory.GetFiles(codeOnly, "*", SearchOption.AllDirectories).Length, "data license copied without its embedding module");
+            // 원문 둘과 그 라이브러리의 manifest(게임 빌드가 고지 파일을 만든다)뿐이다.
+            Verify.Equal(File.ReadAllText(fixture.FilePath(Library + "/ThirdParty.json")),
+                File.ReadAllText(Path.Combine(codeOnly, "Licenses/Fake/ThirdParty.json")), "library manifest in the SDK");
+            Verify.Equal(3, Directory.GetFiles(codeOnly, "*", SearchOption.AllDirectories).Length, "data license copied without its embedding module");
 
             string withCore = fixture.FilePath("sdk-core");
             copied = ThirdPartyManifest.CopySdkLicenses(fixture.Root, withCore, ["Core", "Fake"]);
@@ -789,7 +792,7 @@ internal static class ThirdPartyPolicyTests
         new { spdx = "BSD-2-Clause", upstreamExpression = "BSD-2-Clause", file = "fake-1.0/LICENSE", binaryNoticeRequired = true };
 
     // 최상위 LICENSE와 파일 이름이 같은 하위 구성요소 원문(sub/LICENSE, MIT, 항목별 licenseSource)을 더한 code 라이브러리 fixture다.
-    private static void WriteMultiLicenseFixture(TemporaryDirectory fixture)
+    internal static void WriteMultiLicenseFixture(TemporaryDirectory fixture)
     {
         WriteFixture(fixture);
         fixture.Write(Upstream + "/sub/LICENSE", "Fake component license\n");
@@ -806,7 +809,7 @@ internal static class ThirdPartyPolicyTests
 
     // 현재 원본 파일에서 해시·지시문 목록을 다시 계산해 manifest를 쓴다. change는 직렬화된 JSON 문자열을 바꾼다.
     // licenses는 manifest licenses 필드에 그대로 직렬화할 값이다(생략하면 DefaultLicense 하나의 배열).
-    private static void WriteManifest(TemporaryDirectory fixture, Func<string, string> change, object? licenses = null)
+    internal static void WriteManifest(TemporaryDirectory fixture, Func<string, string> change, object? licenses = null)
     {
         string upstream = fixture.FilePath(Upstream);
         var files = new SortedDictionary<string, string>(StringComparer.Ordinal);
@@ -849,7 +852,7 @@ internal static class ThirdPartyPolicyTests
     private const string DataUpstream = DataLibrary + "/fakedata-1.0";
 
     // 데이터 전용 라이브러리 fixture: 원본 파일 두 개(라이선스 포함)와 kind·embeddedIn·항목별 licenseSource가 있는 manifest.
-    private static void WriteDataFixture(TemporaryDirectory fixture, Func<string, string> change)
+    internal static void WriteDataFixture(TemporaryDirectory fixture, Func<string, string> change)
     {
         if (!File.Exists(fixture.FilePath(DataUpstream + "/license.txt")))
         {

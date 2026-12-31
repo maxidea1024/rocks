@@ -10,7 +10,8 @@
 #include <Core/Text/NameComponent.h>
 #include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
-#include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
+#include <AssetDatabase/DuplicateNameSequence.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Import/ImportProgress.h>
@@ -107,6 +108,8 @@ StringView ReasonName(AssetBrowserImportFailureReason reason) noexcept {
         return "unsaved edits";
     case AssetBrowserImportFailureReason::Locked:
         return "project locked";
+    case AssetBrowserImportFailureReason::EditInProgress:
+        return "edit in progress";
     case AssetBrowserImportFailureReason::Failed:
         return "failed";
     case AssetBrowserImportFailureReason::LeftInTrash:
@@ -470,7 +473,9 @@ AssetBrowserActions::StartImport(const ImportProgress& progress) noexcept {
 
     // 창이 이름을 바꿀 수 있으므로 충돌보다 먼저 묻는다(23.10절 3).
     if (item.importer->Info().previewsOptions && !item.optionsChosen) {
-        return AskImportOptions(progress);
+        if (const Optional<ImportStep> step = AskImportOptions(progress)) {
+            return step.Value();
+        }
     }
 
     auto target = ParseLogicalPath(allocator_, item.target.View());
@@ -532,98 +537,19 @@ AssetBrowserActions::StartImport(const ImportProgress& progress) noexcept {
     return ImportStep::Wait;
 }
 
-AssetBrowserActions::ImportStep
-AssetBrowserActions::AskImportOptions(const ImportProgress& progress) noexcept {
-    const AssetBrowserImportItem& item = imports_[next_];
-    const StringView source = item.source.View();
-    importOptions_.Emplace(allocator_);
-    const Span<const AssetImportNumberedFile> frames =
-        item.IsSequence() ? item.numberedFiles.View() : Span<const AssetImportNumberedFile>();
-    if (auto previewed = session_.PreviewImportOptions(source, *item.importer, frames,
-                                                       importOptions_.Value(), report_);
-        !previewed) {
-        AddImportFailure(source, previewed.Error());
-        return ImportStep::Advance;
+Result<void> AssetBrowserActions::CollectPlannedKeys(Array<StringView>& out) const noexcept {
+    if (auto sized = out.TryReserve(imports_.Size()); !sized) {
+        return sized;
     }
 
-    // 원본을 읽는 동안 취소했으면 묻지 않는다.
-    if (progress.IsCancellationRequested()) {
-        return ImportStep::Cancel;
-    }
-
-    // 확인란을 바꾸면 이름이 바뀐다. 두 이름을 모두 보인다.
-    const bool canSequence = item.sequence != nullptr;
-    String other(allocator_);
-    String otherKey(allocator_);
-    if (canSequence) {
-        if (auto named = NameImport(item, next_, !item.IsSequence(), other, otherKey); !named) {
-            AddImportFailure(source, AssetBrowserImportFailureReason::InvalidName, named.Error(),
-                             AssetDiagnosticCode::InvalidPath);
-            return ImportStep::Advance;
+    // 앞의 것은 이미 임포트했거나(색인이 안다) 실패했고, 시퀀스에 든 파일은 따로 만들지 않는다.
+    for (usize at = next_ + 1; at < imports_.Size(); ++at) {
+        if (!imports_[at].covered && !imports_[at].key.IsEmpty()) {
+            (void)out.TryPushBack(imports_[at].key.View());
         }
     }
 
-    AssetBrowserImportOptionsQuestion question;
-    question.options = &importOptions_.Value();
-    question.canSequence = canSequence;
-    question.sequence = item.IsSequence();
-    question.singlePath = question.sequence ? other.View() : item.target.View();
-    question.sequencePath = question.sequence ? item.target.View() : other.View();
-    question.singleHeading = (canSequence ? item.single : item.importer)->OptionsHeading();
-    question.sequenceHeading = canSequence ? item.sequence->OptionsHeading() : Text();
-    question.fileCount = item.numberedFiles.Size();
-    prompter_.ChooseImportOptions(
-        question, AssetBrowserPrompter::ImportOptionsCallback::CreateWeakLambda(
-                      token_, [this](AssetBrowserImportOptionsAnswer answer) noexcept {
-                          AnswerImportOptions(answer);
-                      }));
-    return ImportStep::Wait;
-}
-
-void AssetBrowserActions::AnswerImportOptions(AssetBrowserImportOptionsAnswer answer) noexcept {
-    // Cancel은 남은 파일도 그만둔다(23.10절 3 — UE bImportWasCancelled).
-    if (!answer.proceed) {
-        ContinueImport(AssetBrowserImportChoice::Cancel);
-        return;
-    }
-
-    AssetBrowserImportItem& item = imports_[next_];
-    item.optionsChosen = true;
-    if (item.sequence != nullptr && answer.sequence != item.IsSequence()) {
-        String target(allocator_);
-        String key(allocator_);
-        if (auto named = NameImport(item, next_, answer.sequence, target, key); !named) {
-            AddImportFailure(item.source.View(), AssetBrowserImportFailureReason::InvalidName,
-                             named.Error(), AssetDiagnosticCode::InvalidPath);
-            AdvanceImports(ImportStep::Advance);
-            RunImports();
-            return;
-        }
-
-        item.target = rocks::Move(target);
-        item.key = rocks::Move(key);
-        item.importer = answer.sequence ? item.sequence : item.single;
-        UpdateCovered(next_);
-    }
-
-    ContinueImport({});
-}
-
-Result<EditorImportChoice>
-AssetBrowserActions::ChosenImport(Array<reflection_text::TextAssignment>& options) const noexcept {
-    using Out = Result<EditorImportChoice>;
-    const AssetBrowserImportItem& item = imports_[next_];
-    EditorImportChoice choice;
-    if (importOptions_) {
-        if (auto listed = importOptions_.Value().Assignments(options); !listed) {
-            return Out::Failure(listed.Error());
-        }
-
-        choice.importer = item.importer->Info().name;
-        choice.options = options.View();
-    }
-
-    return Out::Success(choice);
+    return Result<void>::Success();
 }
 
 AssetBrowserActions::ImportStep
@@ -657,6 +583,7 @@ AssetBrowserActions::ApplyImport(AssetBrowserImportChoice choice) noexcept {
         LogImportWarnings(source);
         Log::Info(LogAssetBrowser, "Reimported '{Path}' from '{Source}'", report_.path.View(),
                   source);
+        LogKeptOpen();
         if (!AddSelect(report_.path.View())) {
             Log::Warning(LogAssetBrowser, "The reimported asset '{Path}' could not be selected",
                          report_.path.View());
@@ -669,16 +596,10 @@ AssetBrowserActions::ApplyImport(AssetBrowserImportChoice choice) noexcept {
     case AssetBrowserImportChoice::KeepBoth: {
         // 이 일괄의 다른 계획 경로는 비워 둔다(곧 쓸 이름 — 23.4절 세부 3).
         Array<StringView> reserved(allocator_);
-        if (auto sized = reserved.TryReserve(imports_.Size()); !sized) {
-            AddImportFailure(source, AssetBrowserImportFailureReason::Failed, sized.Error(),
+        if (auto collected = CollectPlannedKeys(reserved); !collected) {
+            AddImportFailure(source, AssetBrowserImportFailureReason::Failed, collected.Error(),
                              AssetDiagnosticCode::None);
             return ImportStep::Advance;
-        }
-
-        for (usize at = 0; at < imports_.Size(); ++at) {
-            if (at != next_ && !imports_[at].key.IsEmpty()) {
-                (void)reserved.TryPushBack(imports_[at].key.View());
-            }
         }
 
         // 비었으면 그 경로 그대로다. FindFreePath는 숫자뿐인 이름을 비었어도 `_2`부터 준다.
@@ -800,6 +721,12 @@ Result<void> AssetBrowserActions::ImportAt(StringView target) noexcept {
         return Result<void>::Failure(chosen.Error());
     }
 
+    Array<StringView> planned(allocator_);
+    if (auto collected = CollectPlannedKeys(planned); !collected) {
+        return collected;
+    }
+
+    chosen.Value().reservedKeys = planned.View();
     if (auto imported = session_.Import(source, target, chosen.Value(), report_); !imported) {
         return imported;
     }
@@ -810,6 +737,16 @@ Result<void> AssetBrowserActions::ImportAt(StringView target) noexcept {
     if (!AddSelect(report_.path.View())) {
         Log::Warning(LogAssetBrowser, "The imported asset '{Path}' could not be selected",
                      report_.path.View());
+    }
+
+    // 함께 만든 독립 에셋도 고른다(Docs/Design/Font 14.3절 5항).
+    for (usize at = report_.imported.Size() - report_.companionCount; at < report_.imported.Size();
+         ++at) {
+        const StringView path = report_.imported[at].View();
+        Log::Info(LogAssetBrowser, "Created '{Path}' with '{Source}'", path, source);
+        if (!AddSelect(path)) {
+            Log::Warning(LogAssetBrowser, "The created asset '{Path}' could not be selected", path);
+        }
     }
 
     return Result<void>::Success();
@@ -876,8 +813,9 @@ void AssetBrowserActions::AddImportFailure(StringView source, ErrorCode error) n
     const bool locked = error == ErrorCode::Busy && !report_.unsavedEdits &&
                         report_.diagnostic.code == AssetDiagnosticCode::None;
     AddImportFailure(source,
-                     locked ? AssetBrowserImportFailureReason::Locked
-                            : AssetBrowserImportFailureReason::Failed,
+                     report_.editInProgress ? AssetBrowserImportFailureReason::EditInProgress
+                     : locked               ? AssetBrowserImportFailureReason::Locked
+                                            : AssetBrowserImportFailureReason::Failed,
                      error, report_.diagnostic.code);
 }
 
@@ -901,6 +839,15 @@ void AssetBrowserActions::AddImportFailure(StringView source,
     }
 }
 
+void AssetBrowserActions::LogKeptOpen() const noexcept {
+    if (report_.keptOpen) {
+        Log::Info(LogAssetBrowser,
+                  "'{Path}' is used by another open asset, so it was updated in memory; save it to "
+                  "keep the change",
+                  report_.path.View());
+    }
+}
+
 void AssetBrowserActions::LogImportWarnings(StringView source) noexcept {
     (void)editor::LogImportWarnings(source, report_.warnings.View());
 }
@@ -910,6 +857,7 @@ void AssetBrowserActions::FinishImports() noexcept {
     importCancelRequested_ = false;
     importAnswered_ = false;
     importChoice_.Reset();
+    importMemory_.Clear();
     if (!importFailures_.IsEmpty()) {
         const usize count = importFailures_.Size();
         const usize shown =
@@ -1057,6 +1005,7 @@ AssetBrowserActions::ImportStep AssetBrowserActions::ReimportCurrent() noexcept 
                       reimportFile_.View());
         }
 
+        LogKeptOpen();
         if (!AddSelect(report_.path.View())) {
             Log::Warning(LogAssetBrowser, "The reimported asset '{Path}' could not be selected",
                          report_.path.View());

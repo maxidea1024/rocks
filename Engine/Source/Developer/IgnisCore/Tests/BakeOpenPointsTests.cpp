@@ -76,6 +76,20 @@ TEST(BakeOpenPoints_KeepsAllWhenNothingIsOpen) {
     }
 }
 
+TEST(BakeOpenPoints_PackingKeepsThePoints) {
+    // 고른 점의 모든 조합이다.
+    for (uint32 bits = 1; bits < 1u << BakeMaxTexelPoints; ++bits) {
+        const BakeOpenPoints open = UnpackBakeOpenPoints(static_cast<uint8>(bits));
+        CHECK(PackBakeOpenPoints(open) == bits);
+        for (uint32 index = 0; index < open.count; ++index) {
+            CHECK((bits & (1u << open.indices[index])) != 0);
+            CHECK((index == 0 || open.indices[index - 1] < open.indices[index]));
+        }
+    }
+
+    CHECK(PackBakeOpenPoints(BakeOpenPoints{}) == 0);
+}
+
 TEST(BakeOpenPoints_TwoSidedCoverIsNotBurial) {
     // 양면 판 밑은 그늘일 뿐 물체 안이 아니다.
     SystemAllocator allocator;

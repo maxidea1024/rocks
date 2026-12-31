@@ -473,7 +473,7 @@ namespace embree
       }
 
       /*! gets the number of primitives left of the split */
-      __forceinline size_t getLeftCount(const BinMapping<BINS>& mapping, const Split& split) const
+      __forceinline size_t getLeftCount(const BinMapping<BINS>& mapping [[maybe_unused]], const Split& split) const
       {
         if (unlikely(split.dim == -1)) return -1;
 

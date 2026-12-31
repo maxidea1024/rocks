@@ -15,6 +15,7 @@
 #include <PrefabEditor/PrefabEditing.h>
 #include <AssetNugget/ScriptClassCookSource.h>
 #include <AssetDatabase/ScriptClassTags.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 #include <WorldBodyEditor/WorldBodyReferences.h>
 

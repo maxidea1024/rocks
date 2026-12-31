@@ -4,9 +4,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/File.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
-#include <Base/PlacementNew.h>
+#include <string.h>
 
-// 글꼴 backend 시험의 공용 도우미다. ICU 데이터(IcuData 부분집합)를 프로세스 수명 버퍼에 한 번 읽어
+// 글꼴 backend 시험의 공용 도우미다. ICU 데이터(IcuData 부분집합)를 한 번 읽어
 // InitializeTextLibraries를 부른다. ICU·HarfBuzz를 쓰는 시험은 모두 먼저 이것을 부른다(할당 hook이
 // 첫 사용보다 먼저 걸려야 한다 — Docs/Design/Font 6.8절).
 namespace rocks::textlayouttest {
@@ -31,20 +31,19 @@ inline bool ReadTestFile(const char* path, Array<uint8>& out) noexcept {
     return ok && closed;
 }
 
-// 처음 부를 때 데이터를 읽어 초기화하고 결과를 기억한다. 데이터 버퍼는 프로세스 끝까지 산다.
+// 처음 부를 때 데이터를 읽어 초기화하고 결과를 기억한다. 초기화한 뒤 읽은 버퍼를 덮어쓰고 푼다 —
+// 라이브러리가 자기 복사본을 쓰지 않으면 ICU를 쓰는 시험이 모두 실패한다.
 inline bool EnsureTextLibraries() noexcept {
-    alignas(SystemAllocator) static unsigned char allocatorStorage[sizeof(SystemAllocator)];
-    static SystemAllocator* allocator =
-        ::new (static_cast<void*>(allocatorStorage)) SystemAllocator();
-    alignas(Array<uint8>) static unsigned char dataStorage[sizeof(Array<uint8>)];
-    static Array<uint8>* data = ::new (static_cast<void*>(dataStorage)) Array<uint8>(*allocator);
     static const bool ready = [] {
-        if (!ReadTestFile(IcuDataPath, *data) || data->Size() == 0) {
+        SystemAllocator allocator;
+        Array<uint8> data(allocator);
+        if (!ReadTestFile(IcuDataPath, data) || data.Size() == 0) {
             return false;
         }
 
-        return static_cast<bool>(
-            text::InitializeTextLibraries(Span<const uint8>(data->Data(), data->Size())));
+        const bool initialized = static_cast<bool>(text::InitializeTextLibraries(data.View()));
+        memset(data.Data(), 0xCD, data.Size());
+        return initialized;
     }();
     return ready;
 }

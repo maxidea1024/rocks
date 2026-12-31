@@ -1,5 +1,6 @@
 #include <PrefabEditor/PrefabApplyLayers.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <ObjectSerialization/ObjectRecord.h>

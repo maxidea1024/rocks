@@ -84,10 +84,6 @@
       "source": "Surface type: 0 is Default, 1 to 62 name the project's Physical Surface entries.",
       "context": "rocks::PhysicalMaterial::surfaceType Help"
     },
-    "23aa1d98-0f20-d66d-edcf-42ecc5369e83": {
-      "source": "Shape",
-      "context": "Category Shape"
-    },
     "25cb8408-e626-937f-66f8-14d9b044732c": {
       "source": "Rest Offset",
       "context": "rocks::CollisionCapsule::restOffset DisplayName"

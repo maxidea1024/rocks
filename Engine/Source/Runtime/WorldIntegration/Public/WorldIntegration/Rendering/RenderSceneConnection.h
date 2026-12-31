@@ -13,7 +13,9 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/TerrainTargetDrawing.h>
 #include <RenderData/RendererFramePacket.h>
+#include <RenderData/RenderIdleMovableReport.h>
 #include <RenderData/RenderPolyteReport.h>
+#include <RenderData/RenderVirtualTextureTileSettings.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 #include <WorldIntegration/Rendering/MissingMips.h>
@@ -197,6 +199,10 @@ public:
     // 않는다(Docs/Design/Polyte 8.1.1절). 렌더러가 앞 packet들을 적용하며 적은 답이다. 아직 답이
     // 없으면 그린다고 본다.
     render::RenderPolyteUse PolyteUseOf(const RenderSceneSubsystem& world) const noexcept;
+    // 렌더러가 world의 장면에서 마지막으로 센, 움직이지 않는 Movable 메시다(Docs/Design/Renderer
+    // 43.5h절). 아직 세지 않았으면 isCounted가 거짓이다. 물체는 그 뒤에 없어졌을 수 있으므로
+    // RenderSceneSubsystem::FindComponent로 찾는다.
+    render::RenderIdleMovableList IdleMovablesOf(const RenderSceneSubsystem& world) const noexcept;
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
     // 렌더 자원이 에셋을 manager에서 읽는가다. World가 다른 manager를 쓰면(에디터의 Tryout은
@@ -341,6 +347,30 @@ public:
     void UnuseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noexcept;
     RenderLightmapAtlasState LightmapAtlasState(const RenderLightmapAtlasKey& atlas) const noexcept;
 
+    // 에셋이 아니라 CreateLaneTexture나 CreateEmptyLaneTexture로 만든 텍스처로 atlas를 만든다(굽는
+    // 중의 미리보기 — Docs/Design/Ignis 14.20.6절). 성공하면 desc의 텍스처는 이 연결의 것이고,
+    // RetireLightmapAtlas가 함께 놓는다. 다음 BuildFrame이 추가를 싣는다. 텍스처가 모두 Ready가 된
+    // 뒤에 부른다(그 전에는 렌더러가 검게 읽는다). ForEachLightmapAtlas에는 나오지 않는다. 오류:
+    // 계수 텍스처가 없거나 크기가 0이면 InvalidArgument, id 한도 CapacityExceeded, 할당 실패(그때
+    // 텍스처는 부르는 쪽의 것이다).
+    //
+    // 사용 예:
+    //   auto texture = connection.CreateEmptyLaneTexture(textureDesc);
+    //   ... UpdateLaneTextureRegion으로 채우고, LaneTextureState가 Ready가 되면 ...
+    //   desc.coefficients = render::RenderTextureRef{texture.Value().slot};
+    //   auto atlas = connection.AllocateLightmapAtlas(desc);
+    //   ... 인스턴스가 atlas를 쓴다. 다 쓰면 인스턴스를 바꾼 packet과 함께 ...
+    //   connection.RetireLightmapAtlas(atlas.Value());
+    Result<render::RenderLightmapAtlasId>
+    AllocateLightmapAtlas(const render::RenderLightmapAtlasDesc& desc) noexcept;
+    // AllocateLightmapAtlas의 atlas를 놓는다. 다음 BuildFrame이 제거를 싣고, 받아들여진 뒤 lane
+    // 마커가 도달하면 텍스처를 회수한다. 보낸 적이 없으면 바로 회수한다. 모르는 id면 할 일이 없다.
+    void RetireLightmapAtlas(render::RenderLightmapAtlasId atlas) noexcept;
+
+    uint32 LiveLaneLightmapAtlases() const noexcept {
+        return static_cast<uint32>(laneAtlases_.Size());
+    }
+
     // --- 볼륨 라이트맵(장면마다 따로 갖는다 — Renderer 30.6.11절 RS7e4) ---
     // 렌더러 id를 하나 준다. 쓰고 나면 반드시 RetireVolumeLightmap으로 돌려준다. 오류: id 한도
     // CapacityExceeded, 할당 실패.
@@ -386,12 +416,42 @@ public:
         return highQualityLightmaps_;
     }
 
+    // 렌더러가 런타임 가상 텍스처의 타일 수를 정하는 설정이다. 페이지에 그리는 텍스처의 크기를 이
+    // 값으로 구하므로(Docs/Design/TextureStreaming 5.10.6절) 렌더러에 주는 것과 같아야 한다.
+    // 호스트가 프레임마다 BuildFrame 전에 준다. 주지 않으면 기본 설정으로 본다.
+    //
+    // 사용 예(호스트의 프레임마다):
+    //   packet.system = render::RendererSystemSettingsFromCVars();
+    //   connection.SetVirtualTextureTileSettings(packet.system.virtualTexture.TileSettings());
+    void SetVirtualTextureTileSettings(
+        const render::RenderVirtualTextureTileSettings& settings) noexcept {
+        if (!(virtualTextureTiles_ == settings)) {
+            virtualTextureTiles_ = settings;
+            ++virtualTextureTilesRevision_;
+        }
+    }
+
+    const render::RenderVirtualTextureTileSettings& VirtualTextureTileSettings() const noexcept {
+        return virtualTextureTiles_;
+    }
+
+    // 설정이 달라질 때마다 바뀐다.
+    uint64 VirtualTextureTileSettingsRevision() const noexcept {
+        return virtualTextureTilesRevision_;
+    }
+
     // --- 삽입 텍스처(지형 heightmap·weightmap — Renderer 45.2.1절 TNR1, 에셋이 아니다) ---
     // 렌더 lane에 텍스처를 만든다(pixels는 TextureDesc 초기 픽셀 배치 — 복사한다). 돌려준 handle은
     // 생성 전에도 쓸 수 있다(렌더러가 Pending 동안 대체 텍스처로 그린다). 오류: 픽셀 byte 수가
     // TextureDataBytes와 다름 InvalidArgument, 할당·lane 오류.
     Result<render::RenderHandle> CreateLaneTexture(const graphics::TextureDesc& desc,
                                                    Span<const uint8> pixels) noexcept;
+    // 픽셀 없이 만든다(TextureDesc::deferredContents). 내용이 정해지지 않으므로 그리기 전에
+    // UpdateLaneTextureRegion으로 모든 texel을 채운다. 오류: lane 오류.
+    Result<render::RenderHandle> CreateEmptyLaneTexture(const graphics::TextureDesc& desc) noexcept;
+    // CreateLaneTexture나 CreateEmptyLaneTexture로 만든 텍스처의 상태다. 이미 회수되어 모르는
+    // handle이면 Retired다.
+    render::RenderResourceState LaneTextureState(render::RenderHandle texture) const noexcept;
     // 사각형 하나를 올린다(RenderLane::UpdateTextureRegion — 꽉 찬 행 pixels를 복사한다). 그
     // 텍스처를 보이는 런타임 머티리얼은 다음 packet에 다시 실린다(그림자 캐시와 voxel이 낡는다).
     // 오류: 할당·lane 오류(사각형 검사는 장치가 한다 — 잘못된 사각형은 lane이 버린다).
@@ -649,6 +709,8 @@ private:
         SparseVolumeTexture,
         // 메시와 같다. 텍스처 셋을 함께 놓는다.
         LightmapAtlas,
+        // 위와 같지만 텍스처가 에셋이 아니라 lane 텍스처다(AllocateLightmapAtlas).
+        LaneLightmapAtlas,
         // 렌더러에는 메시 하나다(id 풀도 같다). 마커 뒤 버퍼를 놓는다.
         SceneMesh,
         // 새 판이 새 id를 받은 SVT의 옛 id다. 렌더러 제거와 id index 재사용만이다(자원은
@@ -666,6 +728,8 @@ private:
         SceneMaterialRef material{};
         RenderMeshKey mesh{};
         RenderLightmapAtlasKey atlas{};
+        // LaneLightmapAtlas가 회수할 텍스처다.
+        render::RenderLightmapAtlasDesc laneAtlas{};
         SlotHandle slot;
         RetiringKind kind = RetiringKind::Mesh;
         // Superseded가 놓을 옛 판 수다.
@@ -682,6 +746,15 @@ private:
         bool markerSet = false;
         // SceneMesh의 버퍼와 기술이다.
         SharedPtr<SceneMeshRecord> sceneMesh;
+    };
+
+    // AllocateLightmapAtlas가 준 atlas다.
+    struct LaneLightmapAtlas {
+        SlotHandle slot;
+        render::RenderLightmapAtlasDesc desc;
+        // Shared의 것과 같다.
+        bool added = false;
+        bool addInFlight = false;
     };
 
     // 렌더러에서 뺀 볼륨 라이트맵이다. 제거는 이미 받아들여졌고 lane 마커만 기다린다.
@@ -729,6 +802,8 @@ private:
     void FreeVolumeReleases(bool all) noexcept;
     render::RenderLightmapAtlasDesc
     MakeLightmapAtlasDesc(const RenderLightmapAtlasKey& atlas) const noexcept;
+    // desc의 lane 텍스처를 모두 회수한다.
+    void RetireLaneAtlasTextures(const render::RenderLightmapAtlasDesc& desc) noexcept;
     // 로그에 적을 에셋이다(런타임 머티리얼이면 부모).
     AssetId LoggedAssetOf(const SceneMaterialRef& material) const noexcept;
     void ReleaseResource(const Retiring& entry) noexcept;
@@ -897,6 +972,8 @@ private:
     SlotPool sparseVolumeTextureSlots_;
     SlotPool lightmapAtlasSlots_;
     uint64 lightmapAtlasRevision_ = 0;
+    // id는 lightmapAtlasSlots_에서 받는다.
+    Array<LaneLightmapAtlas> laneAtlases_;
     SlotPool volumeLightmapSlots_;
     Array<Retiring> releases_;
     // 용량은 늘 살아 있는 볼륨 수를 더 담는다(RetireVolumeLightmap이 실패하지 않는다).
@@ -908,14 +985,18 @@ private:
     Array<render::RenderSceneId> removedScenes_;
     // 렌더 lane이 World마다 답을 적는 자리다. 보낸 packet이 가리키므로 연결이 사라질 때 놓고,
     // 떠난 World의 자리(world가 null)는 다음 World가 쓴다.
-    struct PolyteReportSlot {
-        const RenderSceneSubsystem* world = nullptr;
-        UniquePtr<render::RenderPolyteReport> report;
+    struct WorldReports {
+        render::RenderPolyteReport polyte;
+        render::RenderIdleMovableReport idleMovables;
     };
-    Result<void> AttachPolyteReport(const RenderSceneSubsystem& world) noexcept;
-    void DetachPolyteReport(const RenderSceneSubsystem& world) noexcept;
-    const PolyteReportSlot* FindPolyteReport(const RenderSceneSubsystem& world) const noexcept;
-    Array<PolyteReportSlot> polyteReports_;
+    struct WorldReportSlot {
+        const RenderSceneSubsystem* world = nullptr;
+        UniquePtr<WorldReports> reports;
+    };
+    Result<void> AttachReports(const RenderSceneSubsystem& world) noexcept;
+    void DetachReports(const RenderSceneSubsystem& world) noexcept;
+    WorldReports* FindReports(const RenderSceneSubsystem& world) const noexcept;
+    Array<WorldReportSlot> worldReports_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
     // NoteSettledTextures가 마지막으로 본 RenderSceneResources::SettledTextureRevision이다.
@@ -942,6 +1023,8 @@ private:
     uint64 contentEpochInFlight_ = 0;
     bool contentEpochCarried_ = false;
     bool highQualityLightmaps_ = true;
+    render::RenderVirtualTextureTileSettings virtualTextureTiles_;
+    uint64 virtualTextureTilesRevision_ = 0;
     bool staticLighting_ = true;
     uint32 notReadyFrames_ = 0;
     bool notReadyReported_ = false;

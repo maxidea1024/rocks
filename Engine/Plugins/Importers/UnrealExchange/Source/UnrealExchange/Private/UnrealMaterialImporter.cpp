@@ -4,6 +4,7 @@
 #include "ExchangeMaterialResult.h"
 #include "ExchangeParameterOverrides.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 
 #include <Material/Material.generated.h>
@@ -36,7 +37,7 @@ namespace unreal_material_import {
 
 // 임포터 id·버전이다(8.7절 14번 UX4b1b2 1).
 constexpr Guid ImporterId{0x6a4f1c3e2b7d4e95ull, 0x9c18d3a07b5e41f2ull};
-constexpr uint32 ImporterVersion = 3;
+constexpr uint32 ImporterVersion = 4;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 constexpr StringView PreviewMeshKey = "PreviewMesh";
@@ -46,6 +47,11 @@ constexpr StringView PhysicalMaterialField = "physicalMaterial";
 // 물리 재질 마스크 설정 키와 Rocks 필드다(19.6절 1번).
 constexpr StringView PhysMaterialMaskKey = "PhysMaterialMask";
 constexpr StringView PhysicalMaterialMaskField = "physicalMaterialMask";
+// Polyte 대체 머티리얼 설정 키, 그 안의 참조 키와 Rocks 필드다(8.7절 7번). 머티리얼은 UE처럼
+// bEnableOverride를 보지 않는다(UMaterial::GetNaniteOverride).
+constexpr StringView PolyteOverrideKey = "NaniteOverrideMaterial";
+constexpr StringView PolyteOverrideMaterialKey = "OverrideMaterialEditor";
+constexpr StringView PolyteOverrideField = "virtualizedGeometryOverride";
 // 머티리얼 data의 출력 칸 키다(8.1절).
 constexpr StringView OutputsKey = "outputs";
 constexpr StringView OutputNameKey = "name";
@@ -627,6 +633,16 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     if (auto linked = exchange_detail::ImportReferenceField(
             context, *options, output.Value(), PhysicalMaterialField,
             exchange_detail::Member(asset.settings, PhysMaterialKey), allocator);
+        !linked) {
+        return linked;
+    }
+
+    // Polyte 대체 머티리얼이다(Soft 참조 — 비우는 규칙은 물리 재질과 같다).
+    if (auto linked = exchange_detail::ImportReferenceField(
+            context, *options, output.Value(), PolyteOverrideField,
+            exchange_detail::Member(exchange_detail::Member(asset.settings, PolyteOverrideKey),
+                                    PolyteOverrideMaterialKey),
+            allocator);
         !linked) {
         return linked;
     }

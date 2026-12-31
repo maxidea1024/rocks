@@ -28,7 +28,9 @@ struct PolyteCut {
     float error = 0.0f;
 };
 
-// 목표에 맞는 절단면을 찾는다. out의 앞 내용은 버린다. 빈 계층이면 빈 절단면이다. 오류: 할당 실패.
+// 목표에 맞는 절단면을 찾는다. 삼각형 cluster만 고른다: voxel cluster는 목표를 채웠어도 삼각형이
+// 나올 때까지 펼치므로 목표보다 삼각형이 많을 수 있다. out의 앞 내용은 버린다. 빈 계층이면 빈
+// 절단면이다. 오류: 할당 실패.
 ROCKS_POLYTEBUILD_API Result<void>
 FindPolyteCut(const PolyteDag& dag, const PolyteCutTarget& target, PolyteCut& out) noexcept;
 
@@ -48,8 +50,8 @@ struct PolyteCutView {
 ROCKS_POLYTEBUILD_API double PolytePixelError(const PolyteCutView& view, const PolyteSphere& sphere,
                                               float error) noexcept;
 
-// 화면에 맞는 절단면을 찾는다. GPU가 고르는 것과 같은 규칙의 참조 구현이다(가림과 화면 밖은 보지
-// 않는다). 오류: 할당 실패.
+// 화면에 맞는 절단면을 찾는다. voxel cluster도 고른다. GPU가 고르는 것과 같은 규칙의 참조
+// 구현이다(가림과 화면 밖은 보지 않는다). 오류: 할당 실패.
 //
 // 사용 예:
 //   PolyteCutView view;

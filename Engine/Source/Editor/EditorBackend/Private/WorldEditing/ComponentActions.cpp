@@ -1,4 +1,5 @@
 #include <EditorBackend/WorldEditing/ComponentActions.h>
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
@@ -6,6 +7,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/WorldEditing/ComponentDuplicate.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <Object/ObjectOrigin.h>
 #include <Object/PropertyPath.h>
@@ -59,6 +61,12 @@ Optional<ComponentMobility> ComponentMobilityOf(World& world, ObjectHandle compo
     auto mobility = world.With<SceneComponent>(
         component, [](SceneComponent& scene) noexcept { return scene.Mobility(); });
     return mobility ? Optional<ComponentMobility>(mobility.Value()) : Optional<ComponentMobility>();
+}
+
+// 살아 있는 Actor인지다.
+bool IsLiveActor(World& world, ObjectHandle actor) noexcept {
+    return !actor.IsNull() && !world.IsPendingDestroy(actor) &&
+           world.GetOwningActor(actor) == actor;
 }
 
 // 붙일 부모다: 고른 SceneComponent, 아니면 루트(없으면 null).
@@ -123,10 +131,29 @@ Result<bool> IsNameTaken(World& world, Span<const ObjectHandle> components, Stri
     return Result<bool>::Success(false);
 }
 
+// 더한 component를 parent에 붙일 수 있게 이동성을 맞춘다(UE SubobjectDataSubsystem
+// AttachSubobject의 1171–1179행): 움직이는 부모면 Movable, Stationary 부모에 Static이면
+// Stationary다. 같은 Transaction에서 만든 것이라 따로 기록하지 않는다 — 생성 기록은 undo가
+// 컴포넌트를 없애기 직전에 값을 찍는다.
+void MatchParentMobility(World& world, ObjectHandle component, ObjectHandle parent) noexcept {
+    const Optional<ComponentMobility> above = ComponentMobilityOf(world, parent);
+    if (!above || *above == ComponentMobility::Static) {
+        return;
+    }
+
+    static_cast<void>(
+        world.With<SceneComponent>(component, [mobility = *above](SceneComponent& scene) noexcept {
+            if (mobility == ComponentMobility::Movable ||
+                scene.Mobility() == ComponentMobility::Static) {
+                scene.SetMobility(mobility);
+            }
+        }));
+}
+
 // component의 field 필드에 value를 쓴다(열린 범위 안). 필드가 없으면 계약 위반이라 Error 뒤
 // Rejected·UnknownField다.
-CommandResult WriteComponentField(const ComponentEditTarget& target, uint64 transactionId,
-                                  uint64 revision, ObjectHandle component, StringView field,
+CommandResult WriteComponentField(const ComponentEditTarget& target, const CommandHeader& header,
+                                  ObjectHandle component, StringView field,
                                   const FieldValue& value) noexcept {
     PropertyPathBuffer path;
     if (!ParsePropertyPath(target.world->Objects(), target.world->Access(), component, field,
@@ -138,8 +165,7 @@ CommandResult WriteComponentField(const ComponentEditTarget& target, uint64 tran
     }
 
     const ObjectHandle targets[] = {component};
-    return target.commands->SetProperty(ComponentHeader(target, revision, transactionId), targets,
-                                        path.View(), value);
+    return target.commands->SetProperty(header, targets, path.View(), value);
 }
 
 // 선택을 [actor, component]로 바꾼다(component가 null이거나 actor면 Actor만).
@@ -329,84 +355,101 @@ CommandResult ComponentActions::Add(const ComponentEditTarget& target, uint64 re
         return ComponentRejected(target, CommandIssue::UnknownDocument);
     }
 
+    // 받을 수 없는 Actor면 범위를 열지 않는다.
+    if (!IsLiveActor(*target.world, request.actor)) {
+        return ComponentRejected(target, CommandIssue::InvalidTarget);
+    }
+
+    const CommandResult begun =
+        target.commands->BeginTransaction(ComponentHeader(target, revision), AddTitle);
+    if (!begun.IsSuccess()) {
+        return begun;
+    }
+
+    CommandResult last =
+        AddWithin(target, ComponentHeader(target, begun.revision, begun.transactionId), request);
+    const ObjectHandle component = last.created;
+    if (last.IsSuccess() && target.selects) {
+        last = SelectComponent(target, begun.transactionId, request.actor, component);
+        last.created = component;
+    }
+
+    return FinishCommandScope(*target.commands, target.document->Id(), begun.transactionId, last,
+                              "add a component");
+}
+
+CommandResult ComponentActions::AddWithin(const ComponentEditTarget& target,
+                                          const CommandHeader& header,
+                                          const ComponentAddRequest& request) noexcept {
+    if (!target.IsValid()) {
+        return ComponentRejected(target, CommandIssue::UnknownDocument);
+    }
+
     World& world = *target.world;
-    if (request.actor.IsNull() || world.IsPendingDestroy(request.actor) ||
-        world.GetOwningActor(request.actor) != request.actor) {
+    if (!IsLiveActor(world, request.actor)) {
         return ComponentRejected(target, CommandIssue::InvalidTarget);
     }
 
     const ObjectHandle parent = AddParent(world, request);
-    CommandResult last =
-        target.commands->BeginTransaction(ComponentHeader(target, revision), AddTitle);
-    if (!last.IsSuccess()) {
-        return last;
-    }
-
-    const uint64 transactionId = last.transactionId;
-    const auto finish = [&](const CommandResult& result) noexcept {
-        return FinishCommandScope(*target.commands, target.document->Id(), transactionId, result,
-                                  "add a component");
-    };
-
     // 이름은 만들기 전에 정한다(새 컴포넌트가 기본 이름을 차지하지 않게).
     FieldValue label(*target.allocator);
     label.kind = ValueKind::Utf8String;
     {
         auto lease = world.Objects().Types().Acquire(request.type);
         if (!lease) {
-            return finish(ComponentRejected(target, CommandIssue::InvalidValue));
+            return ComponentRejected(target, CommandIssue::InvalidValue);
         }
 
         const StringView base =
             request.name.IsEmpty() ? ComponentBaseName(lease.Value().Schema()) : request.name;
         if (auto named = MakeUniqueName(world, request.actor, base, {}, label.string); !named) {
-            return finish(named.Error() == ErrorCode::InvalidArgument
-                              ? ComponentRejected(target, CommandIssue::InvalidValue)
-                              : ComponentFailed(target, named.Error()));
+            return named.Error() == ErrorCode::InvalidArgument
+                       ? ComponentRejected(target, CommandIssue::InvalidValue)
+                       : ComponentFailed(target, named.Error());
         }
     }
 
-    last = target.structure->AddComponent(ComponentHeader(target, last.revision, transactionId),
-                                          request.actor, request.type);
+    CommandHeader step = header;
+    CommandResult last = target.structure->AddComponent(step, request.actor, request.type);
     if (!last.IsSuccess()) {
-        return finish(last);
+        return last;
     }
 
+    // 부른 쪽이 revision을 보게 했으면 다음 명령은 앞 명령 뒤의 것을 본다.
+    const auto advance = [&step](const CommandResult& result) noexcept {
+        if (step.expectedRevision != AnyRevision) {
+            step.expectedRevision = result.revision;
+        }
+    };
+    advance(last);
     const ObjectHandle component = last.created;
     // SceneComponent만 붙인다. 루트가 없던 Actor면 새 것이 루트라 부모가 없다.
-    const Optional<ComponentMobility> mobility = ComponentMobilityOf(world, component);
-    if (mobility && !parent.IsNull()) {
-        last =
-            target.structure->Attach(ComponentHeader(target, last.revision, transactionId),
-                                     component, parent, AttachmentRules::KeepRelativeTransform());
+    if (ComponentMobilityOf(world, component) && !parent.IsNull()) {
+        MatchParentMobility(world, component, parent);
+        last = target.structure->Attach(step, component, parent,
+                                        AttachmentRules::KeepRelativeTransform());
         if (!last.IsSuccess()) {
-            return finish(last);
+            return last;
         }
+
+        advance(last);
     }
 
     if (!request.mesh.IsNull()) {
         FieldValue mesh(*target.allocator);
         mesh.kind = ValueKind::SoftObjectReference;
         mesh.guid = request.mesh.value;
-        last = WriteComponentField(target, transactionId, last.revision, component,
-                                   ComponentMeshFieldName, mesh);
+        last = WriteComponentField(target, step, component, ComponentMeshFieldName, mesh);
         if (!last.IsSuccess()) {
-            return finish(last);
+            return last;
         }
+
+        advance(last);
     }
 
-    last = WriteComponentField(target, transactionId, last.revision, component,
-                               Component::LabelFieldName, label);
-    if (!last.IsSuccess()) {
-        return finish(last);
-    }
-
-    if (target.selects) {
-        last = SelectComponent(target, transactionId, request.actor, component);
-    }
-
-    last.created = component;
-    return finish(last);
+    last = WriteComponentField(target, step, component, Component::LabelFieldName, label);
+    last.created = last.IsSuccess() ? component : ObjectHandle{};
+    return last;
 }
 
 CommandResult ComponentActions::Rename(const ComponentEditTarget& target, uint64 revision,
@@ -463,10 +506,11 @@ CommandResult ComponentActions::Rename(const ComponentEditTarget& target, uint64
         return begun;
     }
 
-    return FinishCommandScope(*target.commands, target.document->Id(), begun.transactionId,
-                              WriteComponentField(target, begun.transactionId, begun.revision,
-                                                  component, Component::LabelFieldName, value),
-                              "rename a component");
+    return FinishCommandScope(
+        *target.commands, target.document->Id(), begun.transactionId,
+        WriteComponentField(target, ComponentHeader(target, begun.revision, begun.transactionId),
+                            component, Component::LabelFieldName, value),
+        "rename a component");
 }
 
 bool ComponentActions::CanDelete(World& world, Span<const ObjectHandle> components) noexcept {
@@ -536,6 +580,40 @@ CommandResult ComponentActions::Delete(const ComponentEditTarget& target, uint64
     return FinishCommandScope(*target.commands, target.document->Id(), begun.transactionId, last,
                               "delete components");
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+bool ComponentActions::CanDuplicate(World& world, Span<const ObjectHandle> components) noexcept {
+    ObjectHandle actor{};
+    for (const ObjectHandle component : components) {
+        const ObjectHandle owner =
+            component.IsNull() ? ObjectHandle{} : world.GetOwningActor(component);
+        // Actor의 주인은 자기다.
+        if (owner.IsNull() || owner == component || (!actor.IsNull() && owner != actor)) {
+            return false;
+        }
+
+        actor = owner;
+        auto refusal = CheckComponentDuplicate(world, component);
+        if (!refusal || refusal.Value() != ComponentDuplicateRefusal::None) {
+            return false;
+        }
+    }
+
+    return !components.IsEmpty();
+}
+
+CommandResult ComponentActions::Duplicate(const ComponentEditTarget& target, uint64 revision,
+                                          Span<const ObjectHandle> components,
+                                          Array<ObjectHandle>& copies) noexcept {
+    copies.Clear();
+    if (!target.IsValid()) {
+        return ComponentRejected(target, CommandIssue::UnknownDocument);
+    }
+
+    return target.structure->DuplicateComponents(ComponentHeader(target, revision), components,
+                                                 target.selects, copies);
+}
+#endif
 
 CommandResult ComponentActions::Drop(const ComponentEditTarget& target, uint64 revision,
                                      Span<const ObjectHandle> dragged, ObjectHandle onto) noexcept {

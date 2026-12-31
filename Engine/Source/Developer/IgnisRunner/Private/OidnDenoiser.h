@@ -26,6 +26,10 @@ public:
     ErrorCode Denoise(const BakeDenoiseImage& image, BakeWorkSplitter& splitter,
                       Allocator& scratch) noexcept override;
 
+    void ReleaseBatch() noexcept override {
+        pool_.Release();
+    }
+
 private:
     OidnFilterPool pool_;
 };

@@ -2,6 +2,7 @@
 #include "ExchangeJsonRead.h"
 #include "ExchangeParameterOverrides.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionInstance.h>
 #include <MaterialCook/MaterialCookCatalog.h>
@@ -122,6 +123,7 @@ Result<void> UnrealMaterialFunctionInstanceImporter::Import(AssetImportContext& 
         }
 
         ExchangeSettingWarning warning;
+        warning.code = AssetDiagnosticCode::UnsupportedSetting;
         warning.detail = ExchangeUnknownSettingDetail;
         warning.key = key;
         if (auto pushed = warnings.TryPushBack(warning); !pushed) {

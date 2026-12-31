@@ -257,6 +257,8 @@ Result<void> AnimationGraphInstance::TracePlaybacks(AnimationGraphTrace& out) co
             traced.asset = blend.Blend();
             traced.position = blend.Player().Position();
             traced.length = 1.0;
+            traced.blendInput = Vec2d(blend.input_.x, blend.input_.y);
+            traced.blendSmoothed = blend.Player().SmoothedInput();
             sync = &blend.sync_;
         }
 
@@ -264,6 +266,7 @@ Result<void> AnimationGraphInstance::TracePlaybacks(AnimationGraphTrace& out) co
             traced.syncGroup = sync->group;
             traced.leadsSync = sync->leads;
             traced.usesMarkers = sync->usesMarkers;
+            traced.followsComposition = sync->followsComposition;
         }
 
         if (auto added = out.playbacks.TryPushBack(traced); !added) {

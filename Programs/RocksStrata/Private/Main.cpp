@@ -50,6 +50,9 @@ constexpr rocks::StringView NoRecentProjectArgument = "--no-recent-project";
 // 않는다.
 constexpr rocks::StringView AutoLoadSkipArguments[] = {
     SelfTestArgument, SnapshotArgument, NoRecentProjectArgument, rocks::editor::StrataRunArgument};
+// 프로젝트가 켜지 않은 엔진 플러그인도 싣는 인자다: text-sync는 디스크의 모든 엔진 플러그인 문구를
+// 모으고 그 타입이 모두 등록돼 있어야 한다(Docs/Design/BuildTargets 3.13절).
+constexpr rocks::StringView KeepDisabledPluginArguments[] = {"--run=text-sync"};
 // self-test가 Inspector에 보일지 볼 게임 타입 인자다(30.4절 9 ST7e2 — `--self-test-type=<도구
 // 이름>`).
 constexpr rocks::StringView SelfTestTypeArgument = "--self-test-type=";
@@ -459,13 +462,20 @@ StartStrataTextServices(rocks::Span<const rocks::StringView> arguments, bool una
     return rocks::Result<StrataTextServices>::Success(rocks::Move(services));
 }
 
-// 사람 없는 실행(self-test·snapshot·명령 모드)은 시스템 오류 대화상자를 띄우지 않는다(16.5절 1,
-// 40.14절 1).
+// 프로세스 설정이다. 사람 없는 실행(self-test·snapshot·명령 모드)은 시스템 오류 대화상자를 띄우지
+// 않는다(16.5절 1, 40.14절 1).
 void Configure(rocks::Span<const rocks::StringView> arguments,
                rocks::launch::ApplicationSettings& settings) noexcept {
     if (HasArgument(arguments, SelfTestArgument) || HasArgument(arguments, SnapshotArgument) ||
         rocks::editor::IsStrataCommandRun(arguments)) {
         settings.suppressSystemErrorDialogs = true;
+    }
+
+    // 창을 띄우는 실행은 창 시스템 메인 스레드 호스트를 건다(macOS는 Cocoa run loop가 메인 스레드를
+    // 쓰고 본문은 게임 스레드에서 돈다 — Docs/Design/MacPlatform.ko.md 3절. 다른 데스크톱 플랫폼은
+    // 본문을 바로 부른다).
+    if (!rocks::editor::IsStrataCommandRun(arguments)) {
+        settings.mainThreadHost = &rocks::platform::RunMainThreadHost;
     }
 }
 
@@ -660,14 +670,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         args.enterStartupStage = &EnterShellStartupStage;
     }
 
-    ReportProjectModules(project, context.Modules());
-
     splash.Enter(rocks::splash::StartupStep::Content);
     if (const int failed = rocks::editor::LoadStrataModules(context.Modules(), args.graphicsBackend,
-                                                            graphicsBackends.Registry());
+                                                            graphicsBackends.Registry(),
+                                                            context.DefaultAllocator());
         failed != 0) {
         return failed;
     }
+
+    // PostEngineInit 모듈까지 실은 뒤에 본다.
+    ReportProjectModules(project, context.Modules());
 
     // 셰이더 고정까지 Content다. 셸이 장치를 만들 때 Shaders, lane 시작 뒤 FirstFrame으로 넘긴다
     // (SplashScreen 7.2a절 개정 12).
@@ -696,7 +708,8 @@ const rocks::launch::ApplicationDescription& Describe() noexcept {
         .opensProject = true,
         .projectOpenFailureExitCode = rocks::editor::ShellProjectOpenFailedExitCode,
         .autoLoadProjectFile = rocks::editor::ShellAutoLoadProjectFile,
-        .autoLoadSkipArguments = AutoLoadSkipArguments};
+        .autoLoadSkipArguments = AutoLoadSkipArguments,
+        .keepDisabledPluginArguments = KeepDisabledPluginArguments};
     return description;
 }
 

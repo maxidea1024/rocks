@@ -1,13 +1,12 @@
 #pragma once
 
-#include "SkeletonItemRef.h"
-
 #include <Base/Guid.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Localization/Text.h>
+#include <SkeletonView/SkeletonItemRef.h>
 
 namespace rocks::ui {
 

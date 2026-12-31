@@ -4,9 +4,9 @@
 #include <Projects/DescriptorValueSet.h>
 #include <Projects/DescriptorValues.h>
 
-// 기술자(`.rocksproject`·`.rocksplugin`)의 `modules[]` 항목 하나다(C# ModuleDescriptor — Docs/Design/
-// RocksStrata 30.4절 5). name은 그 기술자 객체가 소유한 문서를 가리키며 기술자를 다시 읽거나 없앨
-// 때까지 유효하다.
+// 기술자(`.rocksproject`·`.rocksplugin`)의 `modules[]` 항목 하나다(C# ModuleDescriptor —
+// Docs/Design/ RocksStrata 30.4절 5). name은 그 기술자 객체가 소유한 문서를 가리키며 기술자를 다시
+// 읽거나 없앨 때까지 유효하다.
 namespace rocks {
 
 struct ModuleDescriptor {

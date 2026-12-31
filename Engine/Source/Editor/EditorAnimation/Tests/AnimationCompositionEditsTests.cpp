@@ -180,8 +180,9 @@ TEST(EditorAnimation_CompositionEditWritesEveryArray) {
                      : Move(done);
             done = done ? draft.RemoveSections(Span<const uint32>(&section, 1)) : Move(done);
             done = done ? draft.Events().RenameTrack(0, bench.N("Effects")) : Move(done);
-            const uint32 event = 0;
-            return done ? draft.Events().MoveEvents(Span<const uint32>(&event, 1), -0.5, 0)
+            const AnimationEventMove move{.event = 0, .track = 0};
+            return done ? draft.Events().MoveEvents(Span<const AnimationEventMove>(&move, 1), -0.5,
+                                                    0)
                         : Move(done);
         })));
     const auto isChanged = [&](const AnimationComposition& composition) noexcept {
@@ -235,7 +236,7 @@ TEST(EditorAnimation_CompositionDragWritesOnce) {
     uint64 revision = edits.Revision();
     // 자리는 늘 끌기 전에서 구한다. 앞의 Preview에 더하지 않는다.
     for (const double offset : {0.9, 1.6}) {
-        REQUIRE(edits.Preview(CompositionBench::MoveOne(0, 0, offset)));
+        REQUIRE(edits.Preview("Move Segment", CompositionBench::MoveOne(0, 0, offset)));
         CHECK(edits.Revision() != revision);
         revision = edits.Revision();
     }
@@ -245,23 +246,23 @@ TEST(EditorAnimation_CompositionDragWritesOnce) {
     CHECK(bench.History().UndoCount() == 0);
     CHECK(edits.Edit("Other", KeepAll()).Error() == ErrorCode::Busy);
     CHECK(edits.TryEdit(KeepAll()).Error() == ErrorCode::Busy);
-    edits.EndEdit(true, "Move Segment");
+    edits.EndEdit(true);
     CHECK(bench.Order(0, "Run,Walk,Jog") && !edits.IsEditing());
     CHECK(bench.History().UndoCount() == 1);
     CHECK(bench.History().NextUndoTitle() == "Move Segment");
 
     // 취소하면 끌기 전의 값이다.
     REQUIRE(edits.BeginEdit());
-    REQUIRE(edits.Preview(CompositionBench::MoveOne(0, 0, 9.0)));
+    REQUIRE(edits.Preview("Move Segment", CompositionBench::MoveOne(0, 0, 9.0)));
     CHECK(bench.Order(0, "Walk,Jog,Run"));
     // 묶이지 않은 편집도 끌기 전의 값이다.
-    REQUIRE(edits.Preview({}));
+    REQUIRE(edits.Preview("Move Segment", {}));
     CHECK(bench.Order(0, "Run,Walk,Jog"));
-    REQUIRE(edits.Preview(CompositionBench::MoveOne(0, 0, 9.0)));
+    REQUIRE(edits.Preview("Move Segment", CompositionBench::MoveOne(0, 0, 9.0)));
     // 실패한 Preview는 앞의 값을 남긴다.
-    CHECK(!edits.Preview(CompositionBench::MoveOne(0, 9, 1.0)));
+    CHECK(!edits.Preview("Move Segment", CompositionBench::MoveOne(0, 9, 1.0)));
     CHECK(bench.Order(0, "Walk,Jog,Run"));
-    edits.EndEdit(false, "Move Segment");
+    edits.EndEdit(false);
     CHECK(bench.Order(0, "Run,Walk,Jog") && bench.History().UndoCount() == 1);
 }
 
@@ -270,14 +271,14 @@ TEST(EditorAnimation_CompositionStaleDragIsDropped) {
     REQUIRE(bench.ready);
     AnimationCompositionEdits& edits = bench.edits;
     REQUIRE(edits.BeginEdit());
-    REQUIRE(edits.Preview(CompositionBench::MoveOne(0, 0, 9.0)));
+    REQUIRE(edits.Preview("Move Segment", CompositionBench::MoveOne(0, 0, 9.0)));
     REQUIRE(bench.Modify([](AnimationComposition& composition) noexcept {
         return composition.slotTracks[0].segments.TryRemoveAt(2).IsOk();
     }));
     // 끄는 동안에는 다시 읽지 않는다.
     (void)edits.Revision();
     CHECK(bench.Order(0, "Run,Jog,Walk"));
-    edits.EndEdit(true, "Move Segment");
+    edits.EndEdit(true);
     CHECK(bench.Order(0, "Walk,Run") && bench.History().UndoCount() == 0);
     CHECK(bench.failures == 1 &&
           bench.lastFailure.IsIdentical(AnimationCompositionEditErrorText(ErrorCode::Cancelled)));
@@ -288,7 +289,7 @@ TEST(EditorAnimation_CompositionStaleDragIsDropped) {
         composition.slotTracks[0].segments[0].loopCount = 2;
         return true;
     }));
-    edits.EndEdit(false, "Move Segment");
+    edits.EndEdit(false);
     CHECK(bench.failures == 1 && edits.Draft().FindSegmentValue(0, 0)->loopCount == 2);
 
     // 화면이 읽은 뒤, 묶음을 열기 바로 앞에 바뀐 것도 같다. 화면은 옛 자리로 끌기를 시작했다.
@@ -298,8 +299,8 @@ TEST(EditorAnimation_CompositionStaleDragIsDropped) {
     }));
     REQUIRE(edits.BeginEdit());
     CHECK(edits.Stored().FindSegmentValue(0, 0)->loopCount == 2);
-    REQUIRE(edits.Preview(CompositionBench::MoveOne(0, 0, 9.0)));
-    edits.EndEdit(true, "Move Segment");
+    REQUIRE(edits.Preview("Move Segment", CompositionBench::MoveOne(0, 0, 9.0)));
+    edits.EndEdit(true);
     CHECK(bench.Order(0, "Walk,Run") && bench.History().UndoCount() == 0);
     CHECK(bench.failures == 2 && edits.Draft().FindSegmentValue(0, 0)->loopCount == 3);
 }
@@ -340,17 +341,17 @@ TEST(EditorAnimation_CompositionEditsRefusals) {
     CHECK(edits.Edit("Same", KeepAll()).Error() == ErrorCode::PermissionDenied);
     CHECK(ShowsAs(bench.lastFailure, "The animation composition is read-only."));
     REQUIRE(edits.BeginEdit());
-    CHECK(edits.Preview(CompositionBench::MoveOne(0, 0, 9.0)).Error() ==
+    CHECK(edits.Preview("Move Segment", CompositionBench::MoveOne(0, 0, 9.0)).Error() ==
           ErrorCode::PermissionDenied);
-    edits.EndEdit(true, "Move Segment");
+    edits.EndEdit(true);
     CHECK(bench.failures == 3);
     bench.document->SetReadOnly(false);
 
     // 문서를 놓은 뒤에 화면이 묶음을 닫아도 된다.
     REQUIRE(edits.BeginEdit());
-    REQUIRE(edits.Preview(CompositionBench::MoveOne(0, 0, 9.0)));
+    REQUIRE(edits.Preview("Move Segment", CompositionBench::MoveOne(0, 0, 9.0)));
     edits.Release();
-    edits.EndEdit(true, "Move Segment");
+    edits.EndEdit(true);
     CHECK(bench.failures == 3 && bench.History().UndoCount() == 0);
 }
 
@@ -412,12 +413,12 @@ TEST(EditorAnimation_CompositionProblemsFollowTheItem) {
 
     // 끄는 동안 순서가 바뀌어도 문제는 제 세그먼트에 있다.
     REQUIRE(edits.BeginEdit());
-    REQUIRE(edits.Preview(CompositionBench::MoveOne(0, 0, 9.0)));
+    REQUIRE(edits.Preview("Move Segment", CompositionBench::MoveOne(0, 0, 9.0)));
     REQUIRE(bench.Order(0, "Run,Jog,Walk"));
     CHECK(edits.SegmentState(0, 0) == SegmentState::TooLong &&
           edits.SegmentState(0, 1) == SegmentState::Broken &&
           edits.SegmentState(0, 2) == SegmentState::Ready);
-    edits.EndEdit(false, "Move Segment");
+    edits.EndEdit(false);
 
     // 뒤집힌 구간은 클립보다 길어도 고쳐야 할 문제다.
     REQUIRE(bench.Modify([](AnimationComposition& composition) noexcept {
@@ -566,10 +567,10 @@ TEST(EditorAnimation_CompositionNumbersSurviveEdits) {
 
     // 끄는 동안 처음 자리를 번호로 찾는다.
     REQUIRE(edits.BeginEdit());
-    REQUIRE(edits.Preview(CompositionBench::MoveOne(0, 2, -9.0)));
+    REQUIRE(edits.Preview("Move Segment", CompositionBench::MoveOne(0, 2, -9.0)));
     CHECK(edits.FindSegment(walk)->segment == 0 && edits.FindStoredSegment(walk)->segment == 2);
     CHECK(edits.FindStoredSection(loop) == Optional<uint32>(1u));
-    edits.EndEdit(false, "Move Segment");
+    edits.EndEdit(false);
 }
 
 TEST(EditorAnimation_CompositionReadsClipsToPlace) {

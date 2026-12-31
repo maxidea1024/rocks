@@ -10,6 +10,7 @@
 #include <Core/AtomicFileWrite.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Import/ImportFileDialog.h>

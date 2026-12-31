@@ -2,6 +2,7 @@
 #include "../../../../../../Source/Runtime/AssetRuntime/Tests/AssetTestSupport.h"
 #include "ExchangeTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageTags.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/Commandlet/Commandlet.h>

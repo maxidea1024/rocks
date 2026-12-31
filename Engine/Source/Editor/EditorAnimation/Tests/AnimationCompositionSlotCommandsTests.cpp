@@ -53,13 +53,6 @@ struct SlotsBench : CommandsBench {
             return true;
         }) && Refresh();
     }
-
-    // 떠 있는 물음에 답한다. Yes, No 순서다.
-    bool Answer(usize button) noexcept {
-        auto* const dialog = ui::ElementCast<ui::MessageDialog>(modals->content.Get());
-        return modals->isOpen && dialog != nullptr && dialog->ButtonCount() == 2 &&
-               dialog->PressButton(button) && !modals->isOpen && Refresh();
-    }
 };
 
 } // namespace
@@ -223,6 +216,13 @@ TEST(EditorAnimation_SkeletonSlotsAddTheDefaultSlot) {
         return skeleton.slotGroups[1].slots.TryPushBack(standard).IsOk();
     }));
     CHECK(groups[0].slots.Size() == 1 && groups[1].slots.Size() == 2);
+
+    // 그때 빠진 기본 그룹은 빈 채로 더한다.
+    REQUIRE(read(
+        [](Skeleton& skeleton) noexcept { return skeleton.slotGroups.TryRemoveAt(0).IsOk(); }));
+    REQUIRE(groups.Size() == 2);
+    CHECK(groups[0].name == bench.assets.N(DefaultAnimationSlotGroupName) &&
+          groups[0].slots.IsEmpty() && groups[1].slots.Contains(standard));
 
     REQUIRE(read([](Skeleton& skeleton) noexcept {
         skeleton.slotGroups.Clear();

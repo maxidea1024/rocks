@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.module.generated.h>
 #include <Core/Memory/SystemAllocator.h>

@@ -12,6 +12,7 @@
 #include <Audio/AudioDecoder.h>
 #include <AudioAssets/AudioAssetsTypes.h>
 #include <AssetCooker/CookProcessor.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AudioAssets/ImpulseResponse.generated.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundStreamData.h>

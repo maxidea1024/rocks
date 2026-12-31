@@ -28,6 +28,9 @@ public:
         return stages_[static_cast<uint32>(stage)].Id();
     }
 
+    // 배경 작업의 문구다. 켜면 미리보기를 준비한다고 말하고, 끄면 작업의 제목으로 돌아온다.
+    void ShowPreparing(bool isPreparing) noexcept;
+
     // 단계가 total 가운데 done만큼 끝났다.
     void Report(BakeSessionStage stage, uint64 done, uint64 total) noexcept;
     void FinishStage(BakeSessionStage stage) noexcept;
@@ -39,6 +42,7 @@ private:
     // 하위 작업이 먼저 사라지게 뒤에 둔다.
     ProgressTaskHandle task_;
     ProgressTaskHandle stages_[BakeSessionStageCount];
+    bool isPreparing_ = false;
 };
 
 } // namespace rocks::bake_session

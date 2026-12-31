@@ -535,31 +535,23 @@ public:
     // view가 NSTextInputClient다. 활성 문맥이 IME를 받으면 keyDown을 입력기(NSTextInputContext)로
     // 넘기고, 입력기 콜백(setMarkedText·insertText·unmarkText)을 메인 스레드에서 TextInputSession에
     // 기록한 뒤 그 번호를 TextInputMethod 마커로 큐에 싣는다(Windows IMM 경로와 같은 기록). 게임
-    // lane이 표지 자리에서 ProcessTextInput으로 적용한다. 세션은 두 스레드가 쓰므로 textMutex_로
-    // 지킨다. textMutex_를 쥔 채 메인 스레드를 기다리지 않는다(메인 스레드도 그 잠금을 기다린다).
+    // lane이 표지 자리에서 ProcessTextInput으로 적용한다. 두 스레드가 나누는 기록은 세션이 자기
+    // 잠금으로 지킨다. 문맥의 함수는 게임 lane에서만, 잠금을 쥐지 않고 부른다. 확정의 처리기가
+    // 초점을 옮기면 아래 함수들이 그 안에서 다시 불리기 때문이다.
 
     void ActivateTextInput(TextInputClient& client) noexcept override {
-        TextInputClient* current = nullptr;
-        {
-            LockGuard guard(textMutex_);
-            current = textInput_.Active();
-        }
-
+        TextInputClient* current = textInput_.Active();
         if (current != nullptr && current != &client) {
             DeactivateTextInput(*current);
         }
 
-        const bool allows = client.AllowsInputMethod();
-        {
-            LockGuard guard(textMutex_);
-            if (textInput_.Active() != &client) {
-                textInput_.Activate(client);
-            }
-
-            inputMethodAllowed_ = allows;
+        if (textInput_.Active() != &client) {
+            textInput_.Activate(client);
+        } else {
+            textInput_.UpdateInputMethodAllowed();
         }
 
-        if (!allows) {
+        if (!textInput_.AcceptsInputMethod()) {
             // 비밀번호·읽기 전용이면 만들던 조합을 버린다(평문 조합이 남지 않게).
             RunOnMainThread(&DiscardCompositionOnMainThread, this);
         }
@@ -568,41 +560,34 @@ public:
     }
 
     void DeactivateTextInput(TextInputClient& client) noexcept override {
-        {
-            LockGuard guard(textMutex_);
-            if (textInput_.Active() != &client) {
-                return;
-            }
+        if (textInput_.Active() != &client) {
+            return;
         }
 
         // 만들던 글자를 확정한다(초점을 옮기면 조합이 확정되는 관례). 확정 기록은 Deactivate가 먼저
         // 처리한다.
         RunOnMainThread(&CommitCompositionOnMainThread, this);
-        LockGuard guard(textMutex_);
-        (void)textInput_.Deactivate(client);
-        inputMethodAllowed_ = false;
+        if (!textInput_.Deactivate(client)) {
+            // 확정의 처리기가 다른 칸을 켰다. 그 문맥의 caret을 지우지 않는다.
+            return;
+        }
+
+        LockGuard guard(caretMutex_);
         caretValid_ = false;
     }
 
     void CancelTextComposition(TextInputClient& client) noexcept override {
-        {
-            LockGuard guard(textMutex_);
-            if (textInput_.Active() != &client) {
-                return;
-            }
+        if (textInput_.Active() != &client) {
+            return;
         }
 
         RunOnMainThread(&DiscardCompositionOnMainThread, this);
-        LockGuard guard(textMutex_);
         (void)textInput_.Cancel(client);
     }
 
     void NotifyTextInputLayoutChanged(TextInputClient& client) noexcept override {
-        {
-            LockGuard guard(textMutex_);
-            if (textInput_.Active() != &client) {
-                return;
-            }
+        if (textInput_.Active() != &client) {
+            return;
         }
 
         UpdateCaret(client);
@@ -615,14 +600,8 @@ public:
     }
 
     void ProcessTextInput(uint32 record) noexcept override {
-        TextInputClient* client = nullptr;
-        {
-            LockGuard guard(textMutex_);
-            (void)textInput_.Process(record);
-            client = textInput_.Active();
-        }
-
-        if (client != nullptr) {
+        (void)textInput_.Process(record);
+        if (TextInputClient* client = textInput_.Active()) {
             UpdateCaret(*client);
         }
     }
@@ -754,6 +733,147 @@ public:
         return maximizable_;
     }
 
+    bool IsShown() const noexcept override {
+        LockGuard guard(mutex_);
+        return shown_;
+    }
+
+    // 복원 상태의 client 자리다. 최대화·전체 화면이면 그 전에 기억한 자리를 준다.
+    Result<WindowPlacement> RestoredPlacement() const noexcept override {
+        struct Request {
+            const MacWindow* window;
+            WindowPlacement placement;
+        } request{this, {}};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                value.placement = value.window->RestoredPlacementOnMainThread();
+            },
+            &request);
+        return Result<WindowPlacement>::Success(request.placement);
+    }
+
+    // 모니터 번호는 [NSScreen screens]의 순서다(0이 주 화면). 메인 스레드가 화면 구성이나 창의
+    // 화면이 바뀔 때 갱신한 값을 돌려주므로 프레임마다 불러도 메인 스레드를 기다리지 않는다.
+    uint32 MonitorCount() const noexcept override {
+        LockGuard guard(mutex_);
+        return monitorCount_;
+    }
+
+    uint32 MonitorIndex() const noexcept override {
+        LockGuard guard(mutex_);
+        return monitorIndex_;
+    }
+
+    // 전체 화면 공간은 화면에 묶여 있어 옮기지 못한다(Unsupported).
+    Result<void> MoveToMonitor(uint32 index) noexcept override {
+        {
+            LockGuard guard(mutex_);
+            if (index >= monitorCount_) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (index == monitorIndex_) {
+                return Result<void>::Success();
+            }
+
+            if (fullscreen_) {
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+        }
+
+        struct Request {
+            MacWindow* window;
+            uint32 index;
+            bool moved;
+        } request{this, index, false};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                NSArray<NSScreen*>* screens = [NSScreen screens];
+                // 부른 뒤 화면이 빠졌을 수 있다.
+                if (value.index < [screens count]) {
+                    value.window->CenterInOnMainThread(
+                        [[screens objectAtIndex:value.index] visibleFrame]);
+                    value.moved = true;
+                }
+            },
+            &request);
+        return request.moved ? Result<void>::Success()
+                             : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // AppKit에는 창 하나의 입력을 끄는 API가 없다. RocksCocoaWindow가 입력 이벤트를 버린다(그리기는
+    // 그대로다). 끄는 순간 눌려 있던 키·버튼은 FocusLost로 놓는다.
+    Result<void> SetInputEnabled(bool enabled) noexcept override {
+        struct Request {
+            MacWindow* window;
+            bool enabled;
+        } request{this, enabled};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                value.window->SetInputEnabledOnMainThread(value.enabled);
+            },
+            &request);
+        return Result<void>::Success();
+    }
+
+    Result<void> SetClientSize(uint32 width, uint32 height) noexcept override {
+        if (width == 0 || height == 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // WindowDesc 크기와 같은 논리 단위(point)다.
+        return ResizeClient(NSMakeSize(width, height), false);
+    }
+
+    Result<void> SetClientPixels(IntVec2 size) noexcept override {
+        if (size.x <= 0 || size.y <= 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return ResizeClient(NSMakeSize(size.x, size.y), true);
+    }
+
+    Result<void> SetClientArea(const IntRect& area) noexcept override {
+        if (area.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        struct Request {
+            MacWindow* window;
+            IntRect area;
+        } request{this, area};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                value.window->SetClientAreaOnMainThread(value.area);
+            },
+            &request);
+        return Result<void>::Success();
+    }
+
+    Result<void> CenterOn(const Window& other) noexcept override {
+        struct Request {
+            MacWindow* window;
+            NSWindow* target;
+            bool placed;
+        } request{this, static_cast<NSWindow*>(other.NativeHandle().instance), false};
+        if (request.target == nil) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                value.placed = value.window->CenterOnOnMainThread(value.target);
+            },
+            &request);
+        return request.placed ? Result<void>::Success()
+                              : Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
     bool IsActive() const noexcept override {
         return HasFocus();
     }
@@ -770,16 +890,13 @@ public:
     }
 
     void ShowAndActivate() noexcept override {
+        {
+            LockGuard guard(mutex_);
+            shown_ = true;
+        }
+
         PostToMainThread(
-            [](void* raw) noexcept {
-                [static_cast<MacWindow*>(raw)->window_ makeKeyAndOrderFront:nil];
-                if (@available(macOS 14.0, *)) {
-                    [NSApp activate];
-                } else {
-                    [NSApp activateIgnoringOtherApps:YES];
-                }
-            },
-            this);
+            [](void* raw) noexcept { static_cast<MacWindow*>(raw)->ShowOnMainThread(); }, this);
     }
 
     // Dock 아이콘을 튀긴다(UE FMacWindow::DrawAttention — 정보 요청은 앱이 활성이 될 때까지 한 번).
@@ -813,6 +930,32 @@ public:
     }
 
     // --- 메인 스레드 쪽(view·delegate가 부른다) ---
+
+    bool IsInputEnabled() const noexcept {
+        return inputEnabled_;
+    }
+
+    // 창이 놓인 화면과 화면 수를 다시 읽는다. 화면 밖 창([window screen]이 nil)은 앞 번호를 둔다.
+    void UpdateMonitors() noexcept {
+        NSArray<NSScreen*>* screens = [NSScreen screens];
+        const NSUInteger count = [screens count];
+        NSScreen* screen = [window_ screen];
+        const NSUInteger index = screen != nil ? [screens indexOfObject:screen] : NSNotFound;
+        LockGuard guard(mutex_);
+        monitorCount_ = count != 0 ? static_cast<uint32>(count) : 1;
+        if (index != NSNotFound) {
+            monitorIndex_ = static_cast<uint32>(index);
+        } else if (monitorIndex_ >= monitorCount_) {
+            monitorIndex_ = 0;
+        }
+    }
+
+    // 최대화·전체 화면으로 바뀌기 직전의 client 사각형을 기억한다(RestoredPlacement).
+    void NoteRestoredContent() noexcept {
+        if (([window_ styleMask] & NSWindowStyleMaskFullScreen) == 0 && ![window_ isZoomed]) {
+            restoredContent_ = [window_ contentRectForFrameRect:[window_ frame]];
+        }
+    }
 
     void Push(const input::InputEvent& event) noexcept {
         {
@@ -1065,13 +1208,7 @@ public:
         const NSEventModifierFlags shortcut =
             NSEventModifierFlagCommand | NSEventModifierFlagControl;
         const bool shortcutKey = ([event modifierFlags] & shortcut) != 0;
-        bool useInputMethod = false;
-        {
-            LockGuard guard(textMutex_);
-            useInputMethod = inputMethodAllowed_ && textInput_.AcceptsInputMethod();
-        }
-
-        if (!useInputMethod || shortcutKey) {
+        if (!textInput_.AcceptsInputMethod() || shortcutKey) {
             if (key != input::Key::None) {
                 Push(input::InputEvent::KeyDown(key, [event isARepeat]));
             }
@@ -1192,7 +1329,7 @@ public:
         Box2<float> caret;
         bool valid = false;
         {
-            LockGuard guard(textMutex_);
+            LockGuard guard(caretMutex_);
             caret = caret_;
             valid = caretValid_;
         }
@@ -1408,7 +1545,6 @@ private:
         const NSUInteger length = text != nil ? [text length] : 0;
         TextInputRecordResult result;
         if (length > MaxTextInputCodeUnits) {
-            LockGuard guard(textMutex_);
             result = textInput_.RecordOverflow();
         } else {
             unichar units[MaxTextInputCodeUnits];
@@ -1416,7 +1552,6 @@ private:
                 [text getCharacters:units range:NSMakeRange(0, length)];
             }
 
-            LockGuard guard(textMutex_);
             result = textInput_.Record(
                 kind, Span<const char16_t>(reinterpret_cast<const char16_t*>(units), length),
                 cursor);
@@ -1466,7 +1601,7 @@ private:
         client.GetSelection(begin, length);
         Box2<float> caret;
         const bool valid = client.GetTextBounds(begin, 0, caret);
-        LockGuard guard(textMutex_);
+        LockGuard guard(caretMutex_);
         caret_ = caret;
         caretValid_ = valid;
     }
@@ -1578,6 +1713,133 @@ private:
                 static_cast<int32>(lround((NSHeight([view_ bounds]) - view.y) * scale))};
     }
 
+    // 보이고 앞으로 가져온다(메인 스레드). owner가 있으면 그 위에 늘 있게 자식 창으로
+    // 붙인다(owner를 옮기면 함께 옮겨지고 함께 최소화된다). 숨긴 창을 붙이면 AppKit이 보이므로 보일
+    // 때 붙인다.
+    void ShowOnMainThread() noexcept {
+        if (ownerWindow_ != nil && [window_ parentWindow] == nil && [ownerWindow_ isVisible]) {
+            [ownerWindow_ addChildWindow:window_ ordered:NSWindowAbove];
+        }
+
+        [window_ makeKeyAndOrderFront:nil];
+        // macOS 14부터 협조적 활성화다. 터미널에서 띄우면 포커스를 못 얻을 수 있다(Mac 확인 항목).
+        if (@available(macOS 14.0, *)) {
+            [NSApp activate];
+        } else {
+            [NSApp activateIgnoringOtherApps:YES];
+        }
+    }
+
+    void SetInputEnabledOnMainThread(bool enabled) noexcept {
+        if (inputEnabled_ == enabled) {
+            return;
+        }
+
+        inputEnabled_ = enabled;
+        [window_ setMovable:enabled];
+        if (!enabled) {
+            Push(input::InputEvent::FocusLost());
+            modifierFlags_ = 0;
+        }
+    }
+
+    WindowPlacement RestoredPlacementOnMainThread() const noexcept {
+        const bool fullscreen = ([window_ styleMask] & NSWindowStyleMaskFullScreen) != 0;
+        const bool zoomed = !fullscreen && [window_ isZoomed];
+        const bool remembered = (fullscreen || zoomed) && !NSIsEmptyRect(restoredContent_);
+        const NSRect content =
+            remembered ? restoredContent_ : [window_ contentRectForFrameRect:[window_ frame]];
+        const double scale = DesktopScale(dpiAware_);
+        return {.desktopPosition = {static_cast<int32>(lround(NSMinX(content) * scale)),
+                                    static_cast<int32>(
+                                        lround((PrimaryHeight() - NSMaxY(content)) * scale))},
+                .size = Vec2(static_cast<float>(NSWidth(content)),
+                             static_cast<float>(NSHeight(content))),
+                .maximized = zoomed};
+    }
+
+    // 왼쪽 위를 그대로 두고 client 크기를 바꾼다. pixels면 size가 client 픽셀이다.
+    Result<void> ResizeClient(NSSize size, bool pixels) noexcept {
+        struct Request {
+            MacWindow* window;
+            NSSize size;
+            bool pixels;
+        } request{this, size, pixels};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                MacWindow& self = *value.window;
+                const double scale = value.pixels ? self.PixelScale() : 1.0;
+                NSRect content = [self.window_ contentRectForFrameRect:[self.window_ frame]];
+                const double top = NSMaxY(content);
+                content.size = NSMakeSize(value.size.width / scale, value.size.height / scale);
+                content.origin.y = top - content.size.height;
+                self.SetContentOnMainThread(content);
+            },
+            &request);
+        return Result<void>::Success();
+    }
+
+    void SetContentOnMainThread(NSRect content) noexcept {
+        [window_ setFrame:[window_ frameRectForContentRect:content] display:YES];
+        UpdateSize();
+    }
+
+    void SetClientAreaOnMainThread(const IntRect& area) noexcept {
+        // 배율이 다른 화면으로 옮기면 창의 배율이 바뀐다. 그때 한 번 더 맞춘다.
+        constexpr int MaxPasses = 2;
+        for (int pass = 0; pass < MaxPasses; ++pass) {
+            const double scale = PixelScale();
+            const NSPoint top = DesktopToScreen(area.min);
+            const IntVec2 size = area.Size();
+            const double height = size.y / scale;
+            SetContentOnMainThread(NSMakeRect(top.x, top.y - height, size.x / scale, height));
+            if (PixelScale() == scale) {
+                return;
+            }
+        }
+    }
+
+    // 창 전체를 center 가운데에 놓는다. area보다 크면 줄이고 area 안으로 민다.
+    void PlaceInOnMainThread(NSPoint center, NSRect area) noexcept {
+        NSRect frame = [window_ frame];
+        frame.size.width = fmin(NSWidth(frame), NSWidth(area));
+        frame.size.height = fmin(NSHeight(frame), NSHeight(area));
+        frame.origin.x = fmin(fmax(center.x - NSWidth(frame) / 2.0, NSMinX(area)),
+                              NSMaxX(area) - NSWidth(frame));
+        frame.origin.y = fmin(fmax(center.y - NSHeight(frame) / 2.0, NSMinY(area)),
+                              NSMaxY(area) - NSHeight(frame));
+        [window_ setFrame:frame display:NO];
+    }
+
+    void CenterInOnMainThread(NSRect area) noexcept {
+        PlaceInOnMainThread(NSMakePoint(NSMidX(area), NSMidY(area)), area);
+    }
+
+    // target 가운데에 놓는다. 최소화된 target이면 그 화면 가운데다.
+    bool CenterOnOnMainThread(NSWindow* target) noexcept {
+        NSScreen* screen = [target screen] != nil ? [target screen] : [NSScreen mainScreen];
+        if (screen == nil) {
+            return false;
+        }
+
+        const NSRect work = [screen visibleFrame];
+        const NSRect over = [target isMiniaturized] ? work : [target frame];
+        PlaceInOnMainThread(NSMakePoint(NSMidX(over), NSMidY(over)), work);
+        return true;
+    }
+
+    // 창의 일부라도 보이는 화면이 있는지다.
+    bool IsOnAnyScreen() const noexcept {
+        for (NSScreen* screen in [NSScreen screens]) {
+            if (NSIntersectsRect([screen frame], [window_ frame])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // WindowDesc 위치를 적용한다(메인 스레드). desktopPosition은 창 전체(또는 client) 좌상단의
     // 데스크톱 좌표다. 위치가 없으면 작업 영역 가운데(centerInWorkArea) 또는 AppKit 기본 가운데다.
     void PlaceOnMainThread(const WindowDesc& desc) noexcept {
@@ -1591,18 +1853,18 @@ private:
                 [window_ setFrameTopLeftPoint:top];
             }
 
+            if (!desc.requireOnScreen || IsOnAnyScreen()) {
+                return;
+            }
+        }
+
+        if (desc.centerOnOwner && ownerWindow_ != nil && CenterOnOnMainThread(ownerWindow_)) {
             return;
         }
 
         NSScreen* screen = [window_ screen] != nil ? [window_ screen] : [NSScreen mainScreen];
         if (desc.centerInWorkArea && screen != nil) {
-            const NSRect work = [screen visibleFrame];
-            NSRect frame = [window_ frame];
-            frame.size.width = NSWidth(frame) < NSWidth(work) ? NSWidth(frame) : NSWidth(work);
-            frame.size.height = NSHeight(frame) < NSHeight(work) ? NSHeight(frame) : NSHeight(work);
-            frame.origin.x = NSMinX(work) + (NSWidth(work) - NSWidth(frame)) / 2.0;
-            frame.origin.y = NSMinY(work) + (NSHeight(work) - NSHeight(frame)) / 2.0;
-            [window_ setFrame:frame display:NO];
+            CenterInOnMainThread([screen visibleFrame]);
             return;
         }
 
@@ -1757,6 +2019,9 @@ private:
         resizable_ = desc.resizable;
         minimizable_ = desc.minimizable;
         maximizable_ = desc.maximizable;
+        ownerWindow_ = desc.owner != nullptr
+                           ? static_cast<NSWindow*>(desc.owner->NativeHandle().instance)
+                           : nil;
         [window_ setReleasedWhenClosed:NO];
         [window_ setAcceptsMouseMovedEvents:YES];
         [window_ setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
@@ -1788,38 +2053,44 @@ private:
         [window_ setDelegate:delegate_];
         [window_ makeFirstResponder:view_];
         PlaceOnMainThread(desc);
+        if (desc.initiallyMaximized && desc.resizable && desc.maximizable) {
+            NoteRestoredContent();
+            [window_ zoom:nil];
+        }
+
+        [[NSNotificationCenter defaultCenter]
+            addObserver:delegate_
+               selector:@selector(screensDidChange:)
+                   name:NSApplicationDidChangeScreenParametersNotification
+                 object:nil];
+        UpdateMonitors();
         // Command를 누른 채 뗀 키의 keyUp은 NSApplication이 view로 보내지 않는다. 그대로면 키가
         // 눌린 채 남으므로 앱 local monitor가 이 창의 그런 keyUp을 view로 넘긴다(5.2절).
         RocksCocoaView* view = view_;
         NSWindow* window = window_;
-        keyUpMonitor_ =
-            [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyUp
-                                                  handler:^NSEvent*(NSEvent* event) {
-                                                    if (([event modifierFlags] &
-                                                         NSEventModifierFlagCommand) != 0 &&
-                                                        [event window] == window) {
-                                                        [view keyUp:event];
-                                                    }
+        keyUpMonitor_ = [NSEvent
+            addLocalMonitorForEventsMatchingMask:NSEventMaskKeyUp
+                                         handler:^NSEvent*(NSEvent* event) {
+                                           if (([event modifierFlags] &
+                                                NSEventModifierFlagCommand) != 0 &&
+                                               [event window] == window && view->owner != nullptr &&
+                                               view->owner->IsInputEnabled()) {
+                                               [view keyUp:event];
+                                           }
 
-                                                    return event;
-                                                  }];
+                                           return event;
+                                         }];
         [keyUpMonitor_ retain];
         UpdateSize();
         {
             LockGuard guard(mutex_);
             resized_ = false;
             dpiChanged_ = false;
+            shown_ = desc.visible;
         }
 
         if (desc.visible) {
-            [window_ makeKeyAndOrderFront:nil];
-            // macOS 14부터 협조적 활성화다. 터미널에서 띄우면 포커스를 못 얻을 수 있다(Mac 확인
-            // 항목).
-            if (@available(macOS 14.0, *)) {
-                [NSApp activate];
-            } else {
-                [NSApp activateIgnoringOtherApps:YES];
-            }
+            ShowOnMainThread();
         }
 
         return true;
@@ -1858,6 +2129,7 @@ private:
 
         if (self.window_ != nil) {
             self.window_->owner = nullptr;
+            [[self.window_ parentWindow] removeChildWindow:self.window_];
             [self.window_ setDelegate:nil];
             [self.window_ orderOut:nil];
             [self.window_ close];
@@ -1871,6 +2143,7 @@ private:
 
         if (self.delegate_ != nil) {
             self.delegate_->owner = nullptr;
+            [[NSNotificationCenter defaultCenter] removeObserver:self.delegate_];
             [self.delegate_ release];
             self.delegate_ = nil;
         }
@@ -1887,8 +2160,8 @@ public:
 
 private:
     // 큐가 차서 넣지 못한 사건이 IME 마커면 가장 나중 번호를 기억한다. 다음 TakeEvents가 넣는다.
-    // 버리면 확정한 글자가 다음 IME 메시지까지 들어가지 않는다(Docs/Design/UiToolkit 19.2절). mutex_를
-    // 쥐고 부른다.
+    // 버리면 확정한 글자가 다음 IME 메시지까지 들어가지 않는다(Docs/Design/UiToolkit 19.2절).
+    // mutex_를 쥐고 부른다.
     void KeepMarker(const input::InputEvent& event) noexcept {
         if (event.type == input::InputEventType::TextInputMethod &&
             (!missedMarker_ ||
@@ -1915,6 +2188,9 @@ private:
     bool maximized_ = false;
     bool fullscreen_ = false;
     bool repaint_ = false;
+    bool shown_ = false;
+    uint32 monitorCount_ = 1;
+    uint32 monitorIndex_ = 0;
     input::MouseCursor cursorShape_ = input::MouseCursor::Arrow;
     bool cursorHidden_ = false;
     bool mouseLocked_ = false;
@@ -1943,11 +2219,11 @@ private:
     // 게임 lane만 만진다.
     OsFileDragSession dragSession_;
     OsFileDropHandler osFileDrop_;
-    // 텍스트 입력 세션과 caret이다(textMutex_ — 메인 스레드 기록, 게임 lane 적용). 잠금 순서:
-    // textMutex_ → mutex_(Push).
-    mutable Mutex textMutex_;
+    // 텍스트 입력 세션이다(메인 스레드 기록, 게임 lane 적용 — 자기 잠금이 있다).
     TextInputSession textInput_;
-    bool inputMethodAllowed_ = false;
+    // 게임 lane이 맞추고 메인 스레드가 후보 창 자리로 읽는 caret이다. 이 잠금을 쥔 채 문맥이나 다른
+    // 잠금을 부르지 않는다.
+    mutable Mutex caretMutex_;
     Box2<float> caret_;
     bool caretValid_ = false;
     // 메인 스레드만 만진다.
@@ -1966,6 +2242,11 @@ private:
     bool pointerAssociated_ = true;
     bool eyeDropperFallbackLogged_ = false;
     NSInteger attentionRequest_ = 0;
+    bool inputEnabled_ = true;
+    // 최대화·전체 화면 전의 client 사각형(Cocoa 화면 point)이다. 비었으면 기억한 적이 없다.
+    NSRect restoredContent_ = NSZeroRect;
+    // owner 창이다. 이 창보다 오래 산다(WindowDesc::owner 계약 — retain하지 않는다).
+    NSWindow* ownerWindow_ = nil;
     RocksCocoaWindow* window_ = nil;
     RocksCocoaView* view_ = nil;
     RocksCocoaWindowDelegate* delegate_ = nil;
@@ -2474,10 +2755,30 @@ void WakeMessageWait() noexcept {
 
 @end
 
+namespace {
+
+// 입력을 끈 창이 버리는 이벤트다(SetInputEnabled). 제목 막대 버튼도 이 이벤트로 눌린다. 창
+// 이동·활성 같은 AppKit 내부 이벤트는 넘긴다.
+bool IsInputEventType(NSEventType type) noexcept {
+    constexpr NSEventMask InputEvents =
+        NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged |
+        NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged |
+        NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp | NSEventMaskOtherMouseDragged |
+        NSEventMaskMouseMoved | NSEventMaskScrollWheel | NSEventMaskKeyDown | NSEventMaskKeyUp |
+        NSEventMaskFlagsChanged;
+    return (NSEventMaskFromType(type) & InputEvents) != 0;
+}
+
+} // namespace
+
 @implementation RocksCocoaWindow
 
 - (void)sendEvent:(NSEvent*)event {
     const NSEventType type = [event type];
+    if (owner != nullptr && !owner->IsInputEnabled() && IsInputEventType(type)) {
+        return;
+    }
+
     if (owner != nullptr &&
         (type == NSEventTypeLeftMouseDown || type == NSEventTypeRightMouseDown)) {
         NSView* content = [self contentView];
@@ -2524,6 +2825,37 @@ void WakeMessageWait() noexcept {
     if (owner != nullptr) {
         owner->UpdateSize();
         owner->RequestRepaint();
+    }
+}
+
+- (void)windowDidChangeScreen:(NSNotification*)notification {
+    (void)notification;
+    if (owner != nullptr) {
+        owner->UpdateMonitors();
+    }
+}
+
+- (void)screensDidChange:(NSNotification*)notification {
+    (void)notification;
+    if (owner != nullptr) {
+        owner->UpdateMonitors();
+    }
+}
+
+- (BOOL)windowShouldZoom:(NSWindow*)window toFrame:(NSRect)newFrame {
+    (void)window;
+    (void)newFrame;
+    if (owner != nullptr) {
+        owner->NoteRestoredContent();
+    }
+
+    return YES;
+}
+
+- (void)windowWillEnterFullScreen:(NSNotification*)notification {
+    (void)notification;
+    if (owner != nullptr) {
+        owner->NoteRestoredContent();
     }
 }
 

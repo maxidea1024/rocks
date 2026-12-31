@@ -54,6 +54,7 @@ constexpr StringView ReflectionsName = "post.reflections";
 constexpr StringView ReflectionQualityName = "quality.reflections";
 constexpr StringView TripleBufferName = "window.triple_buffer";
 constexpr StringView FramesInFlightName = "window.frames_in_flight";
+constexpr StringView FrameGenerationName = "render.frame_generation";
 constexpr StringView RayShadowsName = "render.ray_shadows.enabled";
 constexpr StringView RadiaRaysName = "render.radia.hardware_ray_tracing";
 constexpr StringView RadiaHitLightingName = "render.radia.hardware_ray_tracing.lighting_mode";
@@ -1185,6 +1186,11 @@ const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexce
         case screen::ScreenUpscalerSupport::Supported:
             break;
         }
+    }
+
+    if (FindAssignment(picked, FrameGenerationName, value) && CountOf(value) != 0 &&
+        !renderer.Supports(screen::ScreenFeature::FrameGeneration)) {
+        return Unsupported;
     }
 
     const uint32 debug =

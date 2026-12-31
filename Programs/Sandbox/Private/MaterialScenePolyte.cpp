@@ -1,5 +1,6 @@
 #include "MaterialScenePolyte.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Quaternion.h>
@@ -29,6 +30,9 @@ constexpr double DerivativeOutlierRatio = 0.03;
 // 왼쪽 구의 한 프레임 이동(cm)이다.
 constexpr double SceneMoveStep = 4.0;
 constexpr float SceneFrameTime = 0.1f;
+// 카메라가 움직이는 그림에서 한 프레임에 가는 거리(cm)다.
+constexpr double CameraMoveSide = 3.0;
+constexpr double CameraMoveUp = 1.5;
 // 스킨 그림에서 굽힌 각(라디안), 프레임마다 더하는 각, 들어 올린 거리(cm)다.
 constexpr double PoseBend = 0.45;
 constexpr double PoseBendStep = 0.03;
@@ -140,6 +144,25 @@ static_assert(MinDisplacedRatio > OutlierRatio, "a flat image fails the comparis
 constexpr float DisplacedPixels = 1.0f;
 constexpr float DisplacedShadowPixels = 8.0f;
 
+// 원래 삼각형을 그대로 고르는 값과, 잎 다발이 모두 voxel이 되는 값이다. 첫 voxel 단계의 오차는
+// 5.2 cm다. 고를 때는 cluster의 LOD 구(반지름 120–133 cm)에서 가장 가깝고 비스듬한 자리로 재므로 이
+// 거리에서 9.1–10.6픽셀이고, 둘째 단계는 17–19픽셀이다. 첫 단계보다 작은 값이면 삼각형을 고른다.
+constexpr float FinestPixelsPerEdge = 0.01f;
+constexpr float LeavesPixelsPerEdge = 14.0f;
+// 잎 다발을 찍을 카드의 한 변(texel)이다. 카드 180 cm에서 texel 하나가 5.6 cm라 첫 voxel 단계의
+// 오차가 1 texel 안이다. 더 고운 카드에는 삼각형을 찍는다.
+constexpr uint32 LeavesCardResolution = 32;
+// 잎 다발의 voxel과 원본에서 다를 수 있는 폭이다: 덮은 넓이의 비, 평균값, 밝기와 거리의 비다.
+constexpr double LeavesAreaTolerance = 0.15;
+constexpr double LeavesValueTolerance = 0.05;
+constexpr double LeavesBrightnessTolerance = 0.15;
+constexpr double LeavesDepthTolerance = 0.03;
+// velocity의 평균이 다를 수 있는 비와 그 바닥(화면 UV와 깊이 비)이다.
+constexpr double LeavesVelocityTolerance = 0.1;
+constexpr double LeavesVelocityFloor = 5.0e-4;
+// 물체 하나가 덮어야 하는 화면의 비율의 역수다.
+constexpr usize LeavesMinArea = 32;
+
 struct ValueSum {
     double total = 0.0;
     double largest = 0.0;
@@ -210,7 +233,7 @@ bool IsCovered(const PolyteSceneImages& images, usize pixel) noexcept {
 
 const ValueRule& RuleOf(const PolyteSceneRun& run, uint32 value) noexcept {
     if (value == static_cast<uint32>(PolyteSceneValue::Normal) &&
-        run.meshes == PolyteSceneMeshKind::Static) {
+        (run.meshes == PolyteSceneMeshKind::Static || run.meshes == PolyteSceneMeshKind::Coarse)) {
         return StaticNormalRule;
     }
 
@@ -252,6 +275,39 @@ bool HasStillOffsets(const PolyteSceneRun& run) noexcept {
 
 Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
     return (position - target).TryNormalize().Value();
+}
+
+// 한 영역에서 센 픽셀과 값의 합이다.
+struct AreaSum {
+    uint32 count = 0;
+    Vec3d total{};
+
+    void Add(const Vec3d& value) noexcept {
+        ++count;
+        total = total + value;
+    }
+
+    Vec3d Mean() const noexcept {
+        return total / static_cast<double>(math::Max(count, 1u));
+    }
+};
+
+// 두 넓이가 LeavesAreaTolerance 안에서 같고 least 이상인가다.
+bool AreAreasAlike(const AreaSum& left, const AreaSum& right, usize least) noexcept {
+    const double difference =
+        math::Abs(static_cast<double>(left.count) - static_cast<double>(right.count));
+    return left.count >= least && right.count >= least &&
+           difference <= static_cast<double>(right.count) * LeavesAreaTolerance;
+}
+
+void PrintAreas(const PolyteSceneRun& run, uint32 part, const char* what, const AreaSum& polyte,
+                const AreaSum& meshes) noexcept {
+    const Vec3d left = polyte.Mean();
+    const Vec3d right = meshes.Mean();
+    printf("    scene PY %s part %u %s: %u and %u pixels, mean (%.4f, %.4f, %.4f) and (%.4f, "
+           "%.4f, %.4f)\n",
+           run.name, part, what, polyte.count, meshes.count, left.x, left.y, left.z, right.x,
+           right.y, right.z);
 }
 
 bool HasSize(const PolyteSceneImages& images, usize pixels) noexcept {
@@ -481,8 +537,12 @@ Span<const uint8> PolyteSceneSectionStates(const PolyteSceneRun& run, uint32 obj
                : Span<const uint8>();
 }
 
-render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, uint32 phase) noexcept {
+render::ViewDesc MakePolyteSceneView(const PolyteSceneRun& run, uint32 phase) noexcept {
     render::ViewDesc view;
+    if (run.cameraMoves) {
+        view.cameraLocation = Vec3d(0.0, CameraMoveSide * phase, CameraMoveUp * phase);
+    }
+
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.renderSize = PolyteSceneSize;
     view.bufferSize = view.renderSize;
@@ -494,7 +554,7 @@ render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, uint32 phase) noexce
     view.deltaTime = SceneFrameTime;
     view.realDeltaTime = SceneFrameTime;
     view.motionBlur = false;
-    if (scene == PolyteSceneCase::Editor) {
+    if (run.scene == PolyteSceneCase::Editor) {
         view.editorView = true;
         // 스텐실도 쓴다.
         view.customDepthSettings.mode = 3;
@@ -512,7 +572,8 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
                                                    bool polyte) noexcept {
     render::RendererSystemSettings settings;
     settings.polyte.enabled = polyte;
-    settings.polyte.maxPixelsPerEdge = 0.01f;
+    settings.polyte.maxPixelsPerEdge =
+        PolyteSceneHasLeaves(run.meshes) ? LeavesPixelsPerEdge : FinestPixelsPerEdge;
     settings.polyte.loadAllPages = !run.streamed;
     settings.polyte.tessellation = run.tessellation;
     if (run.meshes == PolyteSceneMeshKind::Displaced) {
@@ -537,6 +598,8 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
         // 카드 크기 1 cm마다 1 texel이라 카드 하나가 페이지 넷을 쓴다.
         settings.radia.texelDensityScale = 1000.0f;
         settings.radia.maxTexelDensity = 1.0f;
+        settings.radia.fixedResolution =
+            PolyteSceneHasLeaves(run.meshes) ? LeavesCardResolution : 0u;
         settings.radia.dilation = render::RadiaDilation::None;
     }
 
@@ -789,6 +852,201 @@ void CheckPolyteSceneCards(const PolyteSceneImages& polyte, const PolyteSceneIma
         check(sums[rule].total / count <= CardRules[rule].mean &&
                   sums[rule].outliers <= count * CardRules[rule].outlierRatio,
               CardRules[rule].what);
+    }
+}
+
+namespace {
+
+void CheckLeavesEditor(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                       const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    // 물체마다의 custom depth, 섹션마다의 집기, 선택이다. 앞의 번호는 0이 Polyte다.
+    AreaSum depths[2][PolyteSceneObjects];
+    AreaSum sections[2][PolyteTestShape::SectionCount];
+    AreaSum selected[2];
+    bool isNamed = true;
+    for (uint32 side = 0; side < 2; ++side) {
+        const PolyteSceneImages& images = side == 0 ? polyte : meshes;
+        if (images.customDepth.Size() != pixels || images.customStencil.Size() != pixels ||
+            images.hitProxy.Size() != pixels * 4 || images.hitProxySection.Size() != pixels * 4 ||
+            images.selection.Size() != pixels) {
+            check(false, "scene PY editor images have the view size");
+            return;
+        }
+
+        for (usize pixel = 0; pixel < pixels; ++pixel) {
+            for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
+                if (images.customStencil[pixel] == PolyteSceneStencilKept[object]) {
+                    depths[side][object].Add(
+                        Vec3d(static_cast<double>(images.customDepth[pixel]), 0.0, 0.0));
+                }
+            }
+
+            const uint32 section = ProxyWordOf(images.hitProxySection, pixel);
+            isNamed = isNamed && section <= PolyteTestShape::SectionCount &&
+                      (section != 0) == (ProxyWordOf(images.hitProxy, pixel) != 0);
+            if (section != 0 && section <= PolyteTestShape::SectionCount) {
+                sections[side][section - 1].Add(Vec3d());
+            }
+
+            if (images.selection[pixel] != 0) {
+                selected[side].Add(Vec3d());
+            }
+        }
+    }
+
+    const usize least = pixels / LeavesMinArea;
+    check(isNamed, "scene PY every picked pixel names one of the two sections");
+    for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
+        const AreaSum& left = depths[0][object];
+        const AreaSum& right = depths[1][object];
+        PrintAreas(run, object, "custom depth", left, right);
+        check(AreAreasAlike(left, right, least) && math::Abs(left.Mean().x - right.Mean().x) <=
+                                                       right.Mean().x * LeavesDepthTolerance,
+              "scene PY the voxels write the custom depth and stencil of the leaves");
+    }
+
+    for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
+        PrintAreas(run, section, "picked section", sections[0][section], sections[1][section]);
+        check(AreAreasAlike(sections[0][section], sections[1][section], least),
+              "scene PY the voxels write the hit proxies of the leaves");
+    }
+
+    PrintAreas(run, 0, "selection", selected[0], selected[1]);
+    check(AreAreasAlike(selected[0], selected[1], least),
+          "scene PY the voxels write the selection of the leaves");
+}
+
+void CheckLeavesCards(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                      const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
+    const usize texels = meshes.cards.Size();
+    check(texels != 0 && polyte.cards.Size() == texels, "scene PY both images have the same cards");
+    constexpr uint32 Values = 3;
+    static constexpr const char* Names[Values] = {"card depth", "card color", "card normal"};
+    AreaSum sums[2][Values];
+    for (uint32 side = 0; side < 2; ++side) {
+        for (const RadiaCardTexelValue& texel : side == 0 ? polyte.cards : meshes.cards) {
+            if (texel.valid) {
+                sums[side][0].Add(Vec3d(texel.depth, 0.0, 0.0));
+                sums[side][1].Add(texel.color);
+                sums[side][2].Add(Vec3d(texel.normalX, texel.normalY, 0.0));
+            }
+        }
+    }
+
+    for (uint32 value = 0; value < Values; ++value) {
+        const AreaSum& left = sums[0][value];
+        const AreaSum& right = sums[1][value];
+        PrintAreas(run, 0, Names[value], left, right);
+        check(AreAreasAlike(left, right, texels / 4) &&
+                  LargestValueDifference(left.Mean(), right.Mean()) <= LeavesValueTolerance,
+              "scene PY the voxels write the cards of the leaves");
+    }
+}
+
+} // namespace
+
+void CheckPolyteSceneLeaves(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                            const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    const bool sized = HasSize(polyte, pixels) && HasSize(meshes, pixels);
+    check(sized, "scene PY images have the view size");
+    if (!sized) {
+        return;
+    }
+
+    printf("    scene PY %s: %u voxel clusters\n", run.name, polyte.voxelClusters);
+    check(polyte.voxelClusters != 0 && meshes.voxelClusters == 0,
+          "scene PY only the Polyte image draws voxels");
+    enum Part : uint8 {
+        Normal,
+        Material,
+        BaseColor,
+        Brightness,
+        Velocity,
+        PartCount
+    };
+    static constexpr const char* Names[PartCount] = {"normal", "material", "base color",
+                                                     "brightness", "velocity"};
+    // 물체는 화면의 절반마다 하나다. 앞의 번호는 0이 Polyte다.
+    AreaSum sums[2][PolyteSceneObjects][PartCount];
+    const usize width = static_cast<usize>(PolyteSceneSize.x);
+    for (uint32 side = 0; side < 2; ++side) {
+        const PolyteSceneImages& images = side == 0 ? polyte : meshes;
+        for (usize pixel = 0; pixel < pixels; ++pixel) {
+            if (!IsCovered(images, pixel)) {
+                continue;
+            }
+
+            AreaSum(&object)[PartCount] = sums[side][pixel % width < width / 2 ? 0 : 1];
+            object[Normal].Add(ValueOf(images, PolyteSceneValue::Normal, pixel));
+            object[Material].Add(ValueOf(images, PolyteSceneValue::Material, pixel));
+            object[BaseColor].Add(ValueOf(images, PolyteSceneValue::BaseColor, pixel));
+            object[Brightness].Add(HalfColor(images.sceneColor, pixel));
+            if (WritesVelocityAt(images, pixel)) {
+                object[Velocity].Add(ValueOf(images, PolyteSceneValue::Velocity, pixel));
+            }
+        }
+    }
+
+    const bool lit = run.scene == PolyteSceneCase::Shadowed;
+    const bool moves = run.scene == PolyteSceneCase::Moving;
+    // 서 있는 그림의 머티리얼은 tangent 공간의 법선을 기울인다. voxel에는 tangent가 없어 아무
+    // 축에나 기울이므로(Docs/Design/Polyte 10.7절) 법선의 평균을 견줄 수 없다. 기울이지 않은 법선은
+    // 같은 잎을 그리는 다른 그림들이 견준다.
+    const bool tilts = run.scene == PolyteSceneCase::Still;
+    for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
+        const AreaSum(&left)[PartCount] = sums[0][object];
+        const AreaSum(&right)[PartCount] = sums[1][object];
+        for (uint32 part = 0; part < PartCount; ++part) {
+            // 광원이 없는 그림의 장면 색은 화면 미분이라 삼각형이 다르면 견줄 수 없다.
+            if ((part != Brightness || lit) && (part != Velocity || moves)) {
+                PrintAreas(run, object, Names[part], left[part], right[part]);
+            }
+        }
+
+        check(AreAreasAlike(left[Normal], right[Normal], pixels / LeavesMinArea),
+              "scene PY the voxels cover the area of the leaves");
+        static constexpr Part Averages[] = {Normal, Material, BaseColor};
+        for (const Part part : Averages) {
+            check((part == Normal && tilts) ||
+                      LargestValueDifference(left[part].Mean(), right[part].Mean()) <=
+                          LeavesValueTolerance,
+                  "scene PY the voxels have the average values of the leaves");
+        }
+
+        const double brightness = right[Brightness].Mean().y;
+        check(!lit || (brightness > 0.0 && math::Abs(left[Brightness].Mean().y - brightness) <=
+                                               brightness * LeavesBrightnessTolerance),
+              "scene PY the voxels are as bright as the leaves");
+        // 서 있는 물체는 어느 쪽도 쓰지 않는다. 움직이는 물체는 모든 픽셀이 쓴다.
+        const auto writesAll = [](const AreaSum(&values)[PartCount]) noexcept {
+            return values[Velocity].count == values[Normal].count;
+        };
+        const auto writesNone = [](const AreaSum(&values)[PartCount]) noexcept {
+            return values[Velocity].count == 0;
+        };
+        check((writesAll(left) && writesAll(right)) || (writesNone(left) && writesNone(right)),
+              "scene PY the voxels write velocity where the leaves do");
+        check(!moves || object != 0 || writesAll(left),
+              "scene PY the moving leaves write velocity");
+        const Vec3d expected = right[Velocity].Mean();
+        const Vec3d difference = left[Velocity].Mean() - expected;
+        const auto isClose = [](double error, double value) noexcept {
+            return math::Abs(error) <=
+                   LeavesVelocityFloor + math::Abs(value) * LeavesVelocityTolerance;
+        };
+        check(isClose(difference.x, expected.x) && isClose(difference.y, expected.y) &&
+                  isClose(difference.z, expected.z),
+              "scene PY the voxels move like the leaves");
+    }
+
+    if (run.scene == PolyteSceneCase::Editor) {
+        CheckLeavesEditor(polyte, meshes, run, check);
+    } else if (run.scene == PolyteSceneCase::Cards) {
+        CheckLeavesCards(polyte, meshes, run, check);
     }
 }
 

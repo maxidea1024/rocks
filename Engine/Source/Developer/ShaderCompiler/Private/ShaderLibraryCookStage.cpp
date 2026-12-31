@@ -3,6 +3,7 @@
 #include "ShaderCompileReflection.h"
 
 #include <AssetNugget/NuggetFileSystemBackend.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Memory/UniquePtr.h>

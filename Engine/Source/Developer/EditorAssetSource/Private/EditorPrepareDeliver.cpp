@@ -1,5 +1,6 @@
 #include "EditorAssetSourceImpl.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <string.h>

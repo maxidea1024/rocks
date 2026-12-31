@@ -87,7 +87,7 @@ struct ExchangeImportUnit {
     ExchangeUnitState state = ExchangeUnitState::Ready;
     // 실패 이유(구성원 읽기·경로 오류 코드, UnsupportedCycle, MissingDependency)와 원인 에셋
     // 번호다. Ready면 None·ExchangeNoIndex다.
-    AssetDiagnosticCode failure = AssetDiagnosticCode::None;
+    AssetDiagnosticCode failure{};
     uint32 failureAsset = ExchangeNoIndex;
 };
 

@@ -5,6 +5,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetDatabase/ScriptClassTags.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>

@@ -4,14 +4,13 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <TextLayout/FontFaceId.h>
 #include <TextLayout/FontTypes.h>
 
 // shaping·측정의 라이브러리 중립 형식이다(Docs/Design/Font 6.4·6.8절, UE
 // FSlateTextShaper·FShapedGlyphSequence). 실제 shaping·경계·BiDi는 TextBackend·BackendFace가 하고,
 // ShapeText(TextShaper.h)가 조합 글꼴과 묶는다.
 namespace rocks::text {
-
-class BackendFace;
 
 // shaping 방식이다(UE ETextShapingMethod — 4.1절).
 enum class TextShapingMethod : uint8 {
@@ -44,7 +43,9 @@ struct BidiRun {
 
 // shaping한 글리프 하나다. cluster는 원문 UTF-8 byte 위치, 크기는 픽셀이다.
 struct ShapedGlyph {
-    BackendFace* face = nullptr;
+    // 글리프의 face다. BackendFace::Shape는 자기 번호를 모르므로 비워 두고, 조합 글꼴 셰이핑
+    // (ShapeText·ShapeParagraphRuns)이 채운다.
+    FontFaceId face = {};
     uint32 glyphIndex = 0;
     uint32 cluster = 0;
     float advance = 0;

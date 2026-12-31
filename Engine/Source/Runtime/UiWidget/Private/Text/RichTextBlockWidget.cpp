@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <UiWidget/Text/RichTextBlockDecorator.generated.h>
 #include <UiWidget/Text/RichTextBlockWidget.generated.h>
+#include <UiWidget/Text/WidgetFontSize.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
@@ -13,8 +14,23 @@ constexpr LogCategory LogRichTextBlockWidget{"UiWidget.RichTextBlock"};
 constexpr StringView RichTextDecoratorName = "Decorator";
 
 // 켠 항목만 값이 있는 run 스타일이다. 색은 위젯 tint를 곱한 색이 레이블 색 대신이다(27.11절).
-RichTextRunStyle ToRunStyle(const RichTextStyle& style, LinearColor tint) noexcept {
+// 글꼴을 덮으면 에셋·typeface·자간·기울임을 모두 정하고, typeface를 덮으면 그 뒤에 바꾼다(53.21.7절
+// 23항). 오류: 글꼴의 typeface 이름을 풀지 못함(ToFontStyle).
+Result<RichTextRunStyle> ToRunStyle(const RichTextStyle& style, LinearColor tint) noexcept {
     RichTextRunStyle run;
+    if (style.overrideFont) {
+        // 크기는 overrideFontSize가 정하므로 아무 유효한 값이나 넘긴다.
+        const auto font = ToFontStyle(style.font, DefaultWidgetFontSize);
+        if (!font) {
+            return Result<RichTextRunStyle>::Failure(font.Error());
+        }
+
+        run.font = font.Value().font;
+        run.typeface = font.Value().typeface;
+        run.letterSpacing = font.Value().letterSpacing;
+        run.skew = font.Value().skew;
+    }
+
     if (style.overrideTypeface) {
         run.typeface = ToTypeface(style.typeface);
     }
@@ -33,14 +49,15 @@ RichTextRunStyle ToRunStyle(const RichTextStyle& style, LinearColor tint) noexce
 
     run.underline = style.underline;
     run.strikeThrough = style.strikeThrough;
-    return run;
+    return Result<RichTextRunStyle>::Success(run);
 }
 
 } // namespace
 
 RichTextBlockWidget::RichTextBlockWidget(Allocator& allocator) noexcept
-    : styles_(allocator), styleSheet_(allocator), allocator_(allocator), decorators_(allocator),
-      decoratorClasses_(allocator), decoratorInstances_(allocator), classDecorators_(allocator) {
+    : font_(allocator), styles_(allocator), styleSheet_(allocator), allocator_(allocator),
+      decorators_(allocator), decoratorClasses_(allocator), decoratorInstances_(allocator),
+      classDecorators_(allocator) {
     InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
@@ -50,7 +67,7 @@ RichTextBlockWidget::Look RichTextBlockWidget::CurrentLook() const noexcept {
             .classDecorators = classDecorators_.View(),
             .sheet = sheet_.Get(),
             .overrideDefaultStyle = overrideDefaultStyle_,
-            .fontSize = fontSize_,
+            .font = fontStyle_,
             .tint = tint_};
 }
 
@@ -59,14 +76,31 @@ const RichTextStyle* RichTextBlockWidget::DefaultRow(const Look& look) noexcept 
                                                                : nullptr;
 }
 
-TextStyle RichTextBlockWidget::BaseStyle(const Look& look) noexcept {
-    TextStyle base{.font = {.size = look.fontSize}, .color = ColorRef::Specified(look.tint)};
+Result<TextStyle> RichTextBlockWidget::BaseStyle(const Look& look) noexcept {
+    TextStyle base{.font = look.font, .color = ColorRef::Specified(look.tint)};
     const RichTextStyle* row = DefaultRow(look);
     if (row == nullptr) {
-        return base;
+        return Result<TextStyle>::Success(base);
     }
 
-    const RichTextRunStyle run = ToRunStyle(*row, look.tint);
+    const auto resolved = ToRunStyle(*row, look.tint);
+    if (!resolved) {
+        return Result<TextStyle>::Failure(resolved.Error());
+    }
+
+    const RichTextRunStyle& run = resolved.Value();
+    if (run.font) {
+        base.font.font = *run.font;
+    }
+
+    if (run.letterSpacing) {
+        base.font.letterSpacing = *run.letterSpacing;
+    }
+
+    if (run.skew) {
+        base.font.skew = *run.skew;
+    }
+
     if (run.typeface) {
         base.font.typeface = *run.typeface;
     }
@@ -86,7 +120,7 @@ TextStyle RichTextBlockWidget::BaseStyle(const Look& look) noexcept {
         base.color = *run.color;
     }
 
-    return base;
+    return Result<TextStyle>::Success(base);
 }
 
 Result<void> RichTextBlockWidget::Apply(RichText& rich, const Look& look) noexcept {
@@ -95,7 +129,9 @@ Result<void> RichTextBlockWidget::Apply(RichText& rich, const Look& look) noexce
     auto applied = set.AddDefaults();
     const auto add = [&](Span<const RichTextStyle> styles) noexcept {
         for (usize i = 0; applied && i < styles.Size(); ++i) {
-            applied = set.Set(styles[i].name.View(), ToRunStyle(styles[i], look.tint));
+            const auto run = ToRunStyle(styles[i], look.tint);
+            applied = run ? set.Set(styles[i].name.View(), run.Value())
+                          : Result<void>::Failure(run.Error());
         }
     };
     if (look.sheet != nullptr) {
@@ -107,18 +143,26 @@ Result<void> RichTextBlockWidget::Apply(RichText& rich, const Look& look) noexce
         return applied;
     }
 
-    // 태그가 Default 행 안에 중첩된 것처럼 덮게 한다(기울임과 굵기를 따로 넘긴다). 크기와 색은
-    // BaseStyle에 있다. BaseStyle의 typeface는 기울임을 합성한 값이라, 행이 typeface를 덮지 않아도
-    // 합성 전 값을 넘긴다(italic을 끈 태그가 곧게 돌아온다).
+    // 태그가 Default 행 안에 중첩된 것처럼 덮게 한다(기울임과 굵기를 따로 넘긴다). 크기·색과 글꼴의
+    // 나머지(에셋·자간·가짜 기울임)는 BaseStyle에 있다. BaseStyle의 typeface는 기울임을 합성한
+    // 값이라, 행이 typeface를 덮지 않아도 합성 전 값을 넘긴다(italic을 끈 태그가 곧게 돌아온다).
     RichTextRunStyle baseRun;
     if (const RichTextStyle* row = DefaultRow(look)) {
-        baseRun = ToRunStyle(*row, look.tint);
+        const auto run = ToRunStyle(*row, look.tint);
+        if (!run) {
+            return Result<void>::Failure(run.Error());
+        }
+
+        baseRun = run.Value();
         if (!baseRun.typeface) {
-            baseRun.typeface = FontStyle{}.typeface;
+            baseRun.typeface = look.font.typeface;
         }
 
         baseRun.size = {};
         baseRun.color = {};
+        baseRun.font = {};
+        baseRun.letterSpacing = {};
+        baseRun.skew = {};
     }
 
     rich.SetBaseRun(baseRun);
@@ -141,10 +185,15 @@ Result<void> RichTextBlockWidget::Show(const Look& look) const noexcept {
     }
 
     RichText& rich = StaticElementCast<RichText>(*live);
+    const auto base = BaseStyle(look);
+    if (!base) {
+        return Result<void>::Failure(base.Error());
+    }
+
     auto shown = Apply(rich, look);
     if (shown) {
         // 기본 스타일을 넣으며 글자를 다시 만든다.
-        shown = rich.SetTextStyle(BaseStyle(look));
+        shown = rich.SetTextStyle(base.Value());
     }
 
     if (shown) {
@@ -178,6 +227,12 @@ Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& obj
         return Result<SharedPtr<Element>>::Failure(tree.Error());
     }
 
+    const auto font = ToFontStyle(font_, fontSize_);
+    if (!font) {
+        return Result<SharedPtr<Element>>::Failure(font.Error());
+    }
+
+    fontStyle_ = font.Value();
     // 앞 Element가 해제 없이 버려졌으면 그 데코레이터가 남아 있다.
     ReleaseDecorators();
     registry_ = &objects;
@@ -204,7 +259,8 @@ Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& obj
 
     RichText& element = *rich.Value();
     const Look look = CurrentLook();
-    auto ready = element.Initialize(BaseStyle(look));
+    const auto base = BaseStyle(look);
+    auto ready = base ? element.Initialize(base.Value()) : Result<void>::Failure(base.Error());
     if (ready) {
         ready = Apply(element, look);
     }
@@ -535,16 +591,47 @@ Result<void> RichTextBlockWidget::SetFontSize(float size) noexcept {
 
     if (fontSize_ != size) {
         Look look = CurrentLook();
-        look.fontSize = size;
+        look.font.size = size;
         if (auto shown = Show(look); !shown) {
             return shown;
         }
 
         fontSize_ = size;
+        fontStyle_.size = size;
         LogNotifyFailure(NotifyChanged<&RichTextBlockWidget::fontSize_>(), "fontSize");
     }
 
     return Result<void>::Success();
+}
+
+Result<void> RichTextBlockWidget::SetFont(const WidgetFont& font) noexcept {
+    if (font == font_) {
+        return Result<void>::Success();
+    }
+
+    const auto style = ToFontStyle(font, fontSize_);
+    if (!style) {
+        return Result<void>::Failure(style.Error());
+    }
+
+    WidgetFont copy(font_.typeface.GetAllocator());
+    if (auto copied = copy.TryAssign(font); !copied) {
+        return copied;
+    }
+
+    Look look = CurrentLook();
+    look.font = style.Value();
+    if (auto shown = Show(look); !shown) {
+        return shown;
+    }
+
+    font_ = Move(copy);
+    fontStyle_ = style.Value();
+    return Result<void>::Success();
+}
+
+const WidgetFont& RichTextBlockWidget::GetFont() const noexcept {
+    return font_;
 }
 
 Result<void> RichTextBlockWidget::SetEllipsis(bool enabled) noexcept {

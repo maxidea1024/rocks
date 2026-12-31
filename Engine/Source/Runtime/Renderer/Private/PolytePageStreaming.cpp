@@ -8,6 +8,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <PolyteData/PolyteTables.h>
 #include <Renderer/RenderMeshPolyteData.h>
 #include <Renderer/RendererLog.h>
@@ -85,8 +86,9 @@ struct PolytePageStreaming::Mesh {
     Array<Page> pages;
     // 묶음마다의 아직 없는 조각 수다.
     Array<uint32> missingParts;
-    uint32 sectionCount = 0;
+    float fallbackError = 0.0f;
     uint32 format = 0;
+    bool voxels = false;
     uint32 firstNode = 0;
     // 0번 page의 요청 번호다.
     uint32 firstRequest = 0;
@@ -266,12 +268,13 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
     }
 
     using namespace polyte_layout;
-    mesh.sectionCount = desc.sectionCount;
+    mesh.fallbackError = desc.fallbackError;
     mesh.format = (static_cast<uint32>(desc.positionPrecision) + PolytePrecisionBias) |
                   (desc.normalBits << PolyteMeshNormalBitsShift) |
                   (desc.tangentBits << PolyteMeshTangentBitsShift) |
                   (desc.texCoordChannels << PolyteMeshUvChannelsShift) |
                   ((desc.colors ? 1u : 0u) << PolyteMeshColorsShift);
+    mesh.voxels = desc.voxels;
     mesh.firstNode = nodes.Value();
     mesh.firstRequest = requests.Value();
     mesh.meshIndex = meshIndex;
@@ -381,6 +384,16 @@ uint32 PolytePageStreaming::MaxHierarchyDepth() const noexcept {
     return depth;
 }
 
+bool PolytePageStreaming::HasVoxels() const noexcept {
+    for (const UniquePtr<Mesh>& mesh : meshes_) {
+        if (mesh != nullptr && mesh->ready && mesh->voxels) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 자리를 모두 놓고 아무것도 올라오지 않은 상태로 되돌린다.
 void PolytePageStreaming::ReleasePages(Mesh& mesh) noexcept {
     const PolyteTableCounts& counts = mesh.tables.Counts();
@@ -403,7 +416,7 @@ void PolytePageStreaming::ReleasePages(Mesh& mesh) noexcept {
 void PolytePageStreaming::EncodeRow(uint32 row, const Mesh& mesh) noexcept {
     meshRows_[row] =
         shader::ShaderUint4{mesh.firstNode, mesh.ready ? mesh.tables.HierarchyDepth() : 0,
-                            mesh.sectionCount, mesh.format};
+                            platform::BitCast<uint32>(mesh.fallbackError), mesh.format};
     (void)dirtyMeshes_.Mark(row);
 }
 

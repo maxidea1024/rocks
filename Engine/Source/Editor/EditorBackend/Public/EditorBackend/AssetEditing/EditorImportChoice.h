@@ -17,6 +17,9 @@ struct EditorImportChoice {
     StringView importer{};
     // 임포트 옵션 대입이다. 가리키는 글은 부르는 동안 살아 있어야 한다.
     Span<const reflection_text::TextAssignment> options{};
+    // 함께 만드는 독립 에셋(Docs/Design/Font 14.3절)이 피할 경로의 키(LogicalPath::Key)다. 이어서
+    // 임포트할 다른 파일의 자리를 비워 둔다. 부르는 동안 살아 있어야 한다.
+    Span<const StringView> reservedKeys{};
 };
 
 } // namespace rocks::editor

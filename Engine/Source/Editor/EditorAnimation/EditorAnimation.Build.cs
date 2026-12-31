@@ -27,14 +27,18 @@ public sealed class EditorAnimation : EngineModuleRules
     // comparison of its content (section 24.5). EditorFramework: the shell extensions and asset kinds, the assets dragged from the Asset Browser and the
     // shared edit commands (section 10.5.5). Inspector: the layout of the Asset Details and its asset fields (section 10.6.2).
     // ObjectSerialization: comparing the settings of the events before a composition is written (Docs/Design/AnimationComposition
-    // section 13.14.3). EditorViewport, World, WorldIntegration: the character preview (Docs/Design/AnimationGraph section 23.5). Mesh: the skeletal meshes of
+    // section 13.14.3). EditorViewport, World, WorldIntegration: the character preview (Docs/Design/AnimationGraph section 23.5). Engine: the characters of the games that run in the editor (section 26.6). Mesh: the skeletal meshes of
     // a skeleton (section 23.4). Config: the user settings.
+    // SkeletonView: the bones, sockets and names over the character and the Bones menu (section 23.8.1), and the buttons of the related assets in the
+    // tool bar (Docs/Design/AnimationBlend section 10.11.7).
+    // ReflectionText: the clipboard text of the events, with their settings (Docs/Design/AnimationComposition section 13.16.7).
+    // LevelAssets, LevelAssetsEditor, Prefab, PrefabEditor: the types and index tags of the levels and prefabs that may use a slot of a skeleton (section 13.17.5).
     protected override string[] PrivateDependencies =>
     [
         "Animation", "AnimationRuntime", "AnimationTools", "AnimationGraph", "AnimationGraphTools", "NodeGraph", "NodeGraphTools", "GraphView", "AssetCooker",
         "ToolElements", "UiFramework", "UiCore", "Localization",
-        "EditorBackend", "AssetDatabase", "ObjectSerialization", "AssetRuntime", "EditorFramework", "Inspector",
+        "EditorBackend", "AssetDatabase", "ObjectSerialization", "ReflectionText", "AssetRuntime", "EditorFramework", "Inspector",
         "ModuleLoader", "EditorShellApi", "PlatformWindow", "ContentHashing", "Config",
-        "EditorViewport", "Mesh", "World", "WorldIntegration"
+        "EditorViewport", "Engine", "LevelAssets", "LevelAssetsEditor", "Mesh", "Prefab", "PrefabEditor", "SkeletonView", "World", "WorldIntegration"
     ];
 }

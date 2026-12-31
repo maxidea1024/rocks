@@ -32,15 +32,18 @@ namespace layout = polyte_layout;
 TraceScopeName ClearPassName("Renderer.PolyteClear");
 TraceScopeName SoftwarePassName("Renderer.PolyteRasterSoftware");
 TraceScopeName HardwarePassName("Renderer.PolyteRasterHardware");
+TraceScopeName VoxelPassName("Renderer.PolyteRasterVoxel");
 
 constexpr uint32 ClearGroupSide = 8;
 
 static_assert(layout::PolyteRasterDrawOffset >= sizeof(graphics::DispatchIndirectArguments));
 static_assert(layout::PolyteRasterAddedDispatchOffset >=
               layout::PolyteRasterDrawOffset + sizeof(graphics::DrawIndirectArguments));
-static_assert(layout::PolyteRasterArgumentWords * sizeof(uint32) >=
+static_assert(layout::PolyteRasterEveryDrawOffset >=
               layout::PolyteRasterAddedDispatchOffset +
                   sizeof(graphics::DispatchIndirectArguments));
+static_assert(layout::PolyteRasterArgumentWords * sizeof(uint32) >=
+              layout::PolyteRasterEveryVoxelDrawOffset + sizeof(graphics::DrawIndirectArguments));
 
 graphics::PipelineBindingNames BindingNames() noexcept {
     graphics::PipelineBindingNames names;
@@ -74,6 +77,9 @@ struct HardwareRecord {
     graphics::PipelineHandle pipeline;
     PolyteRasterConstants constants{};
     GraphBuffer arguments;
+    // arguments 안의 자리(byte)와 오류 기록에 쓸 이름이다.
+    uint32 argumentOffset = layout::PolyteRasterDrawOffset;
+    const char* surfaces = "triangles";
     IntVec2 origin;
     IntVec2 size;
     uint32* failures = nullptr;
@@ -87,14 +93,16 @@ void ExecuteHardware(GraphPassContext& pass, const HardwareRecord& record) noexc
     if (!pass.SetParameters(*record.map, record.parameters).IsOk() ||
         !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk()) {
         if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
-            Log::Error(LogRenderer, "Polyte hardware raster could not bind its resources; large "
-                                    "Polyte triangles are missing");
+            Log::Error(LogRenderer,
+                       "Polyte hardware raster could not bind its resources; large Polyte "
+                       "{Surfaces} are missing",
+                       record.surfaces);
         }
 
         return;
     }
 
-    commands.DrawIndirect(pass.Buffer(record.arguments), layout::PolyteRasterDrawOffset);
+    commands.DrawIndirect(pass.Buffer(record.arguments), record.argumentOffset);
 }
 
 GraphDepthTarget DepthTargetOf(const PolyteRasterInputs& inputs) noexcept {
@@ -115,7 +123,8 @@ Result<void> AddDepthClear(RenderGraph& graph, const PolyteRasterInputs& inputs)
 }
 
 Result<void> AddHardware(const SceneGpuFrame& frame, const PostShaderPass& pass, uint32 vertexEntry,
-                         const PolyteRasterInputs& inputs, HardwareRecord record) noexcept {
+                         const PolyteRasterInputs& inputs, HardwareRecord record,
+                         TraceScopeName& name) noexcept {
     GraphicsPipelineRequest request;
     request.set = &frame.shaders;
     request.vertexEntry = vertexEntry;
@@ -134,8 +143,9 @@ Result<void> AddHardware(const SceneGpuFrame& frame, const PostShaderPass& pass,
     state.bindings = BindingNames();
     auto pipeline = frame.cache.FindOrCreate(request);
     if (!pipeline) {
-        Log::Error(LogRenderer, "Polyte hardware raster pipeline could not be created: {Error}",
-                   ErrorCodeName(pipeline.Error()));
+        Log::Error(LogRenderer,
+                   "Polyte hardware raster pipeline for {Surfaces} could not be created: {Error}",
+                   record.surfaces, ErrorCodeName(pipeline.Error()));
         return Result<void>::Failure(pipeline.Error());
     }
 
@@ -160,7 +170,7 @@ Result<void> AddHardware(const SceneGpuFrame& frame, const PostShaderPass& pass,
     }
 
     auto added = graph.AddPass(
-        HardwarePassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        name, GraphPassKind::Raster, GraphPassFlags::None, accesses,
         [record](GraphPassContext& context) noexcept { ExecuteHardware(context, record); });
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
@@ -171,10 +181,12 @@ PolyteRasterGpu::PolyteRasterGpu(Allocator& allocator) noexcept : allocator_(&al
 }
 
 Result<void> PolyteRasterGpu::Open(ShaderSet& shaders) noexcept {
-    auto vertex =
+    const auto vertex =
         shaders.FindEntry(PolyteRasterHardwareVertexType.hash, shader::NoVertexInputType, 0);
-    if (!vertex) {
-        return Result<void>::Failure(vertex.Error());
+    const auto voxelVertex =
+        shaders.FindEntry(PolyteRasterVoxelVertexType.hash, shader::NoVertexInputType, 0);
+    if (!vertex || !voxelVertex) {
+        return Result<void>::Failure(!vertex ? vertex.Error() : voxelVertex.Error());
     }
 
     if (auto opened = arguments_.Open(*allocator_, shaders); !opened) {
@@ -183,6 +195,7 @@ Result<void> PolyteRasterGpu::Open(ShaderSet& shaders) noexcept {
 
     Shaders opened;
     opened.hardwareVertex = vertex.Value();
+    opened.voxelVertex = voxelVertex.Value();
     struct Request {
         const shader::ShaderTypeName* type;
         PostShaderPass* pass;
@@ -192,7 +205,8 @@ Result<void> PolyteRasterGpu::Open(ShaderSet& shaders) noexcept {
     const Request requests[] = {
         {&PolyteClearComputeType, &opened.clear},
         {&PolyteRasterSoftwareComputeType, &opened.software},
-        {&PolyteRasterHardwarePixelType, &opened.hardware, opened.hardwareVertex}};
+        {&PolyteRasterHardwarePixelType, &opened.hardware, opened.hardwareVertex},
+        {&PolyteRasterVoxelPixelType, &opened.voxel, opened.voxelVertex}};
     for (const Request& request : requests) {
         auto pass = post_pass::OpenPass(*allocator_, shaders, *request.type, 0,
                                         shader::ShaderParameterLayoutOf<PolyteRasterParameters>(),
@@ -311,7 +325,17 @@ Result<GraphBuffer> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
     record.origin = inputs.depthOrigin;
     record.size = target.size;
     added = polyte_raster::AddHardware(frame, shaders_.hardware, shaders_.hardwareVertex, inputs,
-                                       record);
+                                       record, polyte_raster::HardwarePassName);
+    if (added && culled.hasVoxels) {
+        PolyteRasterInputs voxelInputs = inputs;
+        // 깊이는 앞의 pass가 이미 지웠다.
+        voxelInputs.clearDepth = false;
+        record.argumentOffset = polyte_layout::PolyteRasterVoxelDrawOffset;
+        record.surfaces = "voxels";
+        added = polyte_raster::AddHardware(frame, shaders_.voxel, shaders_.voxelVertex, voxelInputs,
+                                           record, polyte_raster::VoxelPassName);
+    }
+
     return added ? Out::Success(arguments.Value()) : Out::Failure(added.Error());
 }
 

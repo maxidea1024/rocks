@@ -1,20 +1,20 @@
 // 글리프 cache의 CPU 부분이다(Docs/Design/Font 6.6절). 배치는 UE FSlateFontCache::AddNewEntry
 // (FontCache.cpp 1077–1222행), flush 계수는 FSlateFlushableAtlasCache(TextureAtlas.cpp 412–476행)와
 // 같다.
-#include <TextLayout/GlyphCache.h>
+#include "TextLayoutLog.h"
 
-#include <Core/Diagnostics/Log.h>
+#include <Core/Algorithms.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <TextLayout/GlyphCache.h>
+#include <TextLayout/GlyphGeometryResolve.h>
 #include <string.h>
 
 namespace rocks::text {
 
 namespace {
-
-inline constexpr LogCategory LogTextLayout{"TextLayout"};
 
 uint32 ClampAtlasSize(uint32 size) noexcept {
     return size < MinFontAtlasSize ? MinFontAtlasSize
@@ -25,16 +25,100 @@ uint64 FloatBits(float value) noexcept {
     return platform::BitCast<uint32>(value);
 }
 
+uint64 GlyphFaceHash(FontFaceId face) noexcept {
+    constexpr uint32 GenerationShift = 32;
+    return MixHash((static_cast<uint64>(face.generation) << GenerationShift) | face.index);
+}
+
 // 비슷한 spread가 한 거리장을 함께 쓰게 하는 범주다(UE FSdfGlyphEntryKey::GetSpreadCategory —
 // 안쪽 spread는 쓰지 않는다).
 int32 GlyphCacheSpreadCategory(float emOuterSpread) noexcept {
     return math::FloorToInt32(platform::PlatformMath::Log(emOuterSpread));
 }
 
+// 글리프를 만들 face를 연다. face가 기억한 열기 실패면 nullptr이다(그 글리프는 그리지 않는 것으로
+// 기억한다). 없어진 face와 다시 시도할 수 있는 실패는 오류다(기억하지 않는다).
+Result<BackendFace*> OpenGlyphFace(FontFaceCache& faces, FontFaceId id) noexcept {
+    auto opened = faces.Open(id);
+    if (opened || !faces.Contains(id) || opened.Error() == ErrorCode::WrongThread ||
+        FontFaceCache::IsRetryable(opened.Error())) {
+        return opened;
+    }
+
+    return Result<BackendFace*>::Success(nullptr);
+}
+
+// face 호출의 실패를 기억하지 않아야 하는지다: 다시 시도할 수 있거나, 글리프가 아니라 face를
+// 읽지 못한 것이다. 다음 요청의 Open이 잃은 face를 칸에 기억한다.
+bool IsTransientGlyphFailure(const BackendFace* face, ErrorCode error) noexcept {
+    return FontFaceCache::IsRetryable(error) ||
+           (face != nullptr && face->Failure() != ErrorCode::None);
+}
+
+usize PixelCount(const AtlasRect& rect) noexcept {
+    return static_cast<usize>(rect.width) * rect.height;
+}
+
+// 글리프 수를 뺀 나머지가 같은지다.
+bool IsSameUsage(const GlyphCacheUsage& a, const GlyphCacheUsage& b) noexcept {
+    return a.face == b.face && a.distanceField == b.distanceField && a.size == b.size &&
+           a.scale == b.scale && a.skew == b.skew && a.outline == b.outline;
+}
+
+// CollectUsage의 순서다(칸을 다시 쓴 face는 세대로 나눈다).
+bool IsUsageBefore(const GlyphCacheUsage& a, const GlyphCacheUsage& b) noexcept {
+    if (a.face.index != b.face.index) {
+        return a.face.index < b.face.index;
+    }
+
+    if (a.face.generation != b.face.generation) {
+        return a.face.generation < b.face.generation;
+    }
+
+    if (a.distanceField != b.distanceField) {
+        return !a.distanceField;
+    }
+
+    if (a.size != b.size) {
+        return a.size < b.size;
+    }
+
+    if (a.scale != b.scale) {
+        return a.scale < b.scale;
+    }
+
+    if (a.outline.size != b.outline.size) {
+        return a.outline.size < b.outline.size;
+    }
+
+    if (a.outline.mitered != b.outline.mitered) {
+        return !a.outline.mitered;
+    }
+
+    if (a.outline.separateFillAlpha != b.outline.separateFillAlpha) {
+        return !a.outline.separateFillAlpha;
+    }
+
+    return a.skew < b.skew;
+}
+
+// row와 같은 설정의 줄에 글리프 하나를 더한다(없으면 새 줄).
+Result<void> CountUsage(Array<GlyphCacheUsage>& rows, GlyphCacheUsage row) noexcept {
+    for (GlyphCacheUsage& existing : rows) {
+        if (IsSameUsage(existing, row)) {
+            ++existing.glyphs;
+            return Result<void>::Success();
+        }
+    }
+
+    row.glyphs = 1;
+    return rows.TryPushBack(row);
+}
+
 } // namespace
 
 uint64 GlyphCache::KeyHash::operator()(const GlyphKey& key) const noexcept {
-    uint64 hash = MixHash(static_cast<uint64>(reinterpret_cast<uptr>(key.face)));
+    uint64 hash = GlyphFaceHash(key.face);
     hash = HashCombine(hash, MixHash(key.glyphIndex));
     hash = HashCombine(hash, MixHash(FloatBits(key.size)));
     hash = HashCombine(hash, MixHash(FloatBits(key.scale)));
@@ -48,7 +132,7 @@ uint64 GlyphCache::KeyHash::operator()(const GlyphKey& key) const noexcept {
 }
 
 uint64 GlyphCache::DistanceFieldKeyHash::operator()(const DistanceFieldKey& key) const noexcept {
-    uint64 hash = MixHash(static_cast<uint64>(reinterpret_cast<uptr>(key.face)));
+    uint64 hash = GlyphFaceHash(key.face);
     hash = HashCombine(hash, MixHash(key.glyphIndex));
     hash = HashCombine(hash, MixHash(key.multichannel ? 1u : 0u));
     hash = HashCombine(hash, MixHash(key.ppem));
@@ -56,13 +140,13 @@ uint64 GlyphCache::DistanceFieldKeyHash::operator()(const DistanceFieldKey& key)
 }
 
 uint64 GlyphCache::GeometryKeyHash::operator()(const GeometryKey& key) const noexcept {
-    const uint64 hash = MixHash(static_cast<uint64>(reinterpret_cast<uptr>(key.face)));
+    const uint64 hash = GlyphFaceHash(key.face);
     return HashCombine(hash, MixHash(key.glyphIndex));
 }
 
-GlyphCache::GlyphCache(Allocator& allocator, const GlyphCacheSettings& settings,
-                       const TextBackend* backend) noexcept
-    : allocator_(allocator), settings_(settings), backend_(backend), glyphs_(allocator),
+GlyphCache::GlyphCache(Allocator& allocator, FontFaceCache& faces,
+                       const GlyphCacheSettings& settings) noexcept
+    : allocator_(allocator), faces_(faces), settings_(settings), glyphs_(allocator),
       distanceFields_(allocator), geometries_(allocator), pendingJobs_(allocator),
       generatedFields_(allocator), textures_(allocator), alphaPages_(allocator),
       colorPages_(allocator), distanceFieldPages_(allocator), nonAtlasTextures_(allocator) {
@@ -73,19 +157,18 @@ GlyphCache::GlyphCache(Allocator& allocator, const GlyphCacheSettings& settings,
     lastFlushRequestFrame_ = 0;
 }
 
-Result<UniquePtr<GlyphCache>> GlyphCache::TryCreate(Allocator& allocator,
-                                                    const GlyphCacheSettings& settings,
-                                                    const TextBackend* backend) noexcept {
-    return UniquePtr<GlyphCache>::TryMake(allocator, allocator, settings, backend);
+Result<UniquePtr<GlyphCache>> GlyphCache::TryCreate(Allocator& allocator, FontFaceCache& faces,
+                                                    const GlyphCacheSettings& settings) noexcept {
+    return UniquePtr<GlyphCache>::TryMake(allocator, allocator, faces, settings);
 }
 
 Result<CachedGlyph> GlyphCache::FindOrAdd(const GlyphKey& key) noexcept {
-    if (key.face == nullptr || !(key.size > 0.0f) || !(key.scale > 0.0f)) {
+    if (key.face.IsNull() || !(key.size > 0.0f) || !(key.scale > 0.0f)) {
         return Result<CachedGlyph>::Failure(ErrorCode::InvalidArgument);
     }
 
     platform::LockGuard guard(mutex_);
-    if (key.mode != FontRasterMode::Bitmap && backend_ != nullptr && key.distanceFieldPpem > 0) {
+    if (key.mode != FontRasterMode::Bitmap && key.distanceFieldPpem > 0) {
         return FindOrAddDistanceField(key);
     }
 
@@ -109,17 +192,25 @@ Result<CachedGlyph> GlyphCache::FindOrAddBitmap(const GlyphKey& key) noexcept {
     request.outline = key.outline;
     request.antialiasing = settings_.antialiasing;
     request.spanRasterizer = settings_.spanRasterizer;
+    auto face = OpenGlyphFace(faces_, key.face);
+    if (!face) {
+        return Result<CachedGlyph>::Failure(face.Error());
+    }
+
     GlyphBitmap bitmap(allocator_);
     CachedGlyph entry;
-    if (auto rasterized = key.face->Rasterize(request, bitmap); rasterized) {
+    const Result<void> rasterized = face.Value() != nullptr
+                                        ? face.Value()->Rasterize(request, bitmap)
+                                        : Result<void>::Failure(ErrorCode::Unsupported);
+    if (rasterized) {
         auto placed = Place(bitmap);
         if (!placed) {
             return placed;
         }
 
         entry = placed.Value();
-    } else if (rasterized.Error() == ErrorCode::OutOfMemory) {
-        return Result<CachedGlyph>::Failure(ErrorCode::OutOfMemory);
+    } else if (IsTransientGlyphFailure(face.Value(), rasterized.Error())) {
+        return Result<CachedGlyph>::Failure(rasterized.Error());
     }
 
     if (auto inserted = glyphs_.Insert(GlyphKey(bitmapKey), CachedGlyph(entry)); !inserted) {
@@ -129,11 +220,16 @@ Result<CachedGlyph> GlyphCache::FindOrAddBitmap(const GlyphKey& key) noexcept {
     return Result<CachedGlyph>::Success(entry);
 }
 
-Result<SharedPtr<const GlyphGeometry>> GlyphCache::GeometryOf(BackendFace& face,
+Result<SharedPtr<const GlyphGeometry>> GlyphCache::GeometryOf(FontFaceId faceId,
                                                               uint32 glyphIndex) noexcept {
-    const GeometryKey key{&face, glyphIndex};
+    const GeometryKey key{faceId, glyphIndex};
     if (const SharedPtr<const GlyphGeometry>* found = geometries_.Find(key)) {
         return Result<SharedPtr<const GlyphGeometry>>::Success(*found);
+    }
+
+    auto face = OpenGlyphFace(faces_, faceId);
+    if (!face) {
+        return Result<SharedPtr<const GlyphGeometry>>::Failure(face.Error());
     }
 
     auto made = SharedPtr<GlyphGeometry>::TryMake(allocator_, allocator_);
@@ -142,16 +238,35 @@ Result<SharedPtr<const GlyphGeometry>> GlyphCache::GeometryOf(BackendFace& face,
     }
 
     SharedPtr<const GlyphGeometry> geometry;
-    if (auto extracted = face.ExtractGeometry(glyphIndex, *made.Value()); extracted) {
+    const Result<void> extracted = face.Value() != nullptr
+                                       ? face.Value()->ExtractGeometry(glyphIndex, *made.Value())
+                                       : Result<void>::Failure(ErrorCode::Unsupported);
+    bool unresolved = false;
+    if (extracted) {
+        // 자리표시와 최종 거리장이 같은 윤곽을 쓰게 여기서 한 번만 푼다(14.8절).
+        auto resolved = ResolveGlyphGeometry(*made.Value());
+        if (!resolved) {
+            return Result<SharedPtr<const GlyphGeometry>>::Failure(resolved.Error());
+        }
+
+        unresolved = resolved.Value() == GeometryResolution::Unresolved;
         geometry = SharedPtr<const GlyphGeometry>(Move(made.Value()));
-    } else if (extracted.Error() == ErrorCode::OutOfMemory) {
-        return Result<SharedPtr<const GlyphGeometry>>::Failure(ErrorCode::OutOfMemory);
+    } else if (IsTransientGlyphFailure(face.Value(), extracted.Error())) {
+        return Result<SharedPtr<const GlyphGeometry>>::Failure(extracted.Error());
     }
 
     if (auto inserted =
             geometries_.Insert(GeometryKey(key), SharedPtr<const GlyphGeometry>(geometry));
         !inserted) {
         return Result<SharedPtr<const GlyphGeometry>>::Failure(inserted.Error());
+    }
+
+    if (unresolved && unresolvedOutlines_++ == 0) {
+        const FontFaceName name = faces_.Name(faceId);
+        Log::Warning(LogTextLayout,
+                     "The outline of glyph {Glyph} in \"{Family}\" ({Style}) could not be checked "
+                     "for overlaps; its distance field may show notches",
+                     glyphIndex, name.family, name.style);
     }
 
     return Result<SharedPtr<const GlyphGeometry>>::Success(Move(geometry));
@@ -232,7 +347,7 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
         widening = true;
     }
 
-    auto geometry = GeometryOf(*key.face, key.glyphIndex);
+    auto geometry = GeometryOf(key.face, key.glyphIndex);
     if (!geometry) {
         return Result<CachedGlyph>::Failure(geometry.Error());
     }
@@ -246,7 +361,8 @@ Result<CachedGlyph> GlyphCache::FindOrAddDistanceField(const GlyphKey& key) noex
     GlyphBitmap placeholder(allocator_);
     DistanceFieldEntry entry;
     if (geometry.Value().Get() != nullptr) {
-        if (auto made = backend_->GenerateDistanceField(*geometry.Value(), request, placeholder);
+        if (auto made =
+                faces_.Backend().GenerateDistanceField(*geometry.Value(), request, placeholder);
             made) {
             entry.supported = true;
         } else if (made.Error() == ErrorCode::OutOfMemory) {
@@ -356,8 +472,8 @@ Result<uint32> GlyphCache::GenerateDistanceFields(uint32 maxJobs) noexcept {
 
         // 생성은 잠금 밖에서 한다(geometry는 불변, backend 생성은 스레드 안전 — 6.7절). 페이지는
         // 건드리지 않는다(소유 스레드의 Texture·업로드와 겹치지 않게 — 49.2절 UO1b4).
-        const Result<void> generated =
-            backend_->GenerateDistanceField(*result.job.geometry, result.job.request, result.field);
+        const Result<void> generated = faces_.Backend().GenerateDistanceField(
+            *result.job.geometry, result.job.request, result.field);
         platform::LockGuard guard(mutex_);
         --generatingJobs_;
         if (!generated && generated.Error() == ErrorCode::OutOfMemory) {
@@ -771,12 +887,53 @@ GlyphCacheStats GlyphCache::Stats() const noexcept {
     stats.colorPages = static_cast<uint32>(colorPages_.Size());
     stats.distanceFieldPages = static_cast<uint32>(distanceFieldPages_.Size());
     stats.nonAtlasTextures = static_cast<uint32>(nonAtlasTextures_.Size());
+    stats.unresolvedOutlines = unresolvedOutlines_;
     for (const FontTexture& texture : textures_) {
         stats.textureBytes += static_cast<usize>(texture.width) * texture.height *
                               FontAtlasBytesPerPixel(texture.content);
+        stats.texturePixels += static_cast<usize>(texture.width) * texture.height;
+    }
+
+    for (const auto entry : glyphs_) {
+        stats.glyphPixels += entry.value.valid ? PixelCount(entry.value.rect) : 0;
+    }
+
+    for (const auto entry : distanceFields_) {
+        stats.glyphPixels += entry.value.glyph.valid ? PixelCount(entry.value.glyph.rect) : 0;
     }
 
     return stats;
+}
+
+Result<void> GlyphCache::CollectUsage(Array<GlyphCacheUsage>& out) const noexcept {
+    platform::LockGuard guard(mutex_);
+    out.Clear();
+    Result<void> counted = Result<void>::Success();
+    for (const auto entry : glyphs_) {
+        if (counted && entry.value.valid) {
+            counted = CountUsage(out, {.face = entry.key.face,
+                                       .size = entry.key.size,
+                                       .scale = entry.key.scale,
+                                       .skew = entry.key.skew,
+                                       .outline = entry.key.outline});
+        }
+    }
+
+    for (const auto entry : distanceFields_) {
+        if (counted && entry.value.glyph.valid) {
+            counted = CountUsage(out, {.face = entry.key.face,
+                                       .distanceField = true,
+                                       .size = static_cast<float>(entry.key.ppem)});
+        }
+    }
+
+    if (!counted) {
+        out.Clear();
+        return counted;
+    }
+
+    algo::Sort(Span<GlyphCacheUsage>(out.Data(), out.Size()), IsUsageBefore);
+    return Result<void>::Success();
 }
 
 } // namespace rocks::text

@@ -1,4 +1,5 @@
 // Renderer TNR10 self-test material (Docs/Design/Renderer 55.7, scene TG): Unlit, world position offset z = 0.1 * world position x, and seven grass weights: 0.25, 0.0005 x, vertex normal z, 0.0005 y + 0.5, not connected, 0.0005 z + 0.5, 0.5. Three physical material weights: x - 613.37, y + 21.7, and the first one again (a tie keeps the first).
+// The grass types are left empty on purpose: the scene only reads the weights. Cooking warns once: "Grass type not set."
 // The physical materials are /Game/Materials/PM_TerrainOutputX and PM_TerrainOutputY:
 //   RocksCommandlet asset-new PhysicalMaterial /Game/Materials/PM_TerrainOutputX --asset-id=7b3f0d52-41c8-4e0a-9d16-5a2c8e7f1001
 //   RocksCommandlet asset-new PhysicalMaterial /Game/Materials/PM_TerrainOutputY --asset-id=7b3f0d52-41c8-4e0a-9d16-5a2c8e7f1002

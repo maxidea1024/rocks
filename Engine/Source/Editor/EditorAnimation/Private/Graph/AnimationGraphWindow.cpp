@@ -6,20 +6,33 @@
 
 #include "../AssetName.h"
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationRelatedAssets.h"
+#include "../Slots/AnimationSlotManagerPanel.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphCommands.h"
 #include "AnimationGraphEditorNodes.h"
 #include "AnimationGraphMessages.h"
 #include "AnimationGraphNodeActions.h"
+#include "AnimationGraphPresenter.h"
+#include "AnimationGraphSelfCheck.h"
+#include "Assets/AnimationGraphAssetList.h"
+#include "Curves/AnimationGraphCurvesPanel.h"
+#include "Live/AnimationGraphLiveCanvas.h"
+#include "Live/AnimationGraphLiveControl.h"
 #include "Members/AnimationGraphMembersView.h"
+#include "Preview/AnimationGraphOuterBox.h"
 #include "Preview/AnimationGraphPreview.h"
 #include "Preview/AnimationGraphPreviewParameters.h"
+#include "Watch/AnimationGraphPoseWatching.h"
+#include "Watch/AnimationGraphPoseWatchPanel.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
+#include <AnimationGraphTools/AnimationStateAlias.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -28,6 +41,8 @@
 #include <EditorAnimation/AnimationGraphEditorIds.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/AssetEditing/ObjectValue.h>
+#include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/GraphEditing/GraphBinding.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorFramework/MessageLog/MessageLogListView.h>
@@ -36,6 +51,7 @@
 #include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorViewport/PreviewSceneTab.h>
 #include <GraphView/GraphCanvas.h>
@@ -47,13 +63,14 @@
 #include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
 #include <NodeGraphTools/GraphText.h>
+#include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/DragEvent.h>
 #include <UiFramework/Application/Commands.h>
-#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 
 namespace rocks::editor {
@@ -72,12 +89,18 @@ constexpr float MembersShare = 0.5f;
 // 오른쪽 기둥에서 Preview Parameters가 갖는 높이의 비율이다.
 constexpr float PreviewParametersShare = 0.5f;
 
+// 메시 편집기의 Anim Curves 탭과 같은 아이콘이다.
+constexpr ui::VectorImageKey CurvesTabIcon = ui::VectorImageKey::FromPath("Tabs/AnimCurves");
+constexpr ui::VectorImageKey PoseWatchTabIcon = ui::VectorImageKey::FromPath("Tabs/PoseWatch");
+
 constexpr TextLiteral ViewportTabText = Loc("AnimationGraphEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral GraphTabText = Loc("AnimationGraphEditor.Tab.Graph", "Graph");
 constexpr TextLiteral MembersTabText = Loc("AnimationGraphEditor.Tab.Members", "Members");
 constexpr TextLiteral DetailsTabText = Loc("AnimationGraphEditor.Tab.Details", "Details");
 constexpr TextLiteral PreviewParametersTabText =
     Loc("AnimationGraphEditor.Tab.PreviewParameters", "Preview Parameters");
+constexpr TextLiteral CurvesTabText = Loc("AnimationGraphEditor.Tab.Curves", "Curves");
+constexpr TextLiteral PoseWatchTabText = Loc("AnimationGraphEditor.Tab.PoseWatch", "Pose Watch");
 constexpr TextLiteral FindResultsTabText =
     Loc("AnimationGraphEditor.Tab.FindResults", "Find Results");
 constexpr TextLiteral MessagesTabText = Loc("AnimationGraphEditor.Tab.Messages", "Messages");
@@ -98,7 +121,7 @@ constexpr usize HomeKeyCount = sizeof(HomeKeys) / sizeof(HomeKeys[0]);
 struct Tab {
     StringView id;
     TextLiteral title;
-    ui::VectorImageKey icon;
+    Optional<ui::VectorImageKey> icon;
     SharedPtr<ui::Element> content;
     ModuleLease lease{};
 };
@@ -112,13 +135,15 @@ Result<void> AddTab(Allocator& allocator, ui::DockManager& docks,
 
     auto added = docks.RegisterSpawner(tab.id, Text(tab.title), {}, ui::DockRole::Panel, true, true,
                                        Move(spawner.Value()));
-    return added ? docks.SetTabIcon(tab.id, tab.icon) : Move(added);
+    return added && tab.icon ? docks.SetTabIcon(tab.id, *tab.icon) : Move(added);
 }
 
 } // namespace animation_graph_window
 
 AnimationGraphWindow::AnimationGraphWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), nodeDetails_(allocator), navigator_(allocator), checker_(allocator) {
+    : allocator_(allocator), nodeDetails_(allocator), live_(allocator), poseDrawing_(allocator),
+      liveCanvases_(allocator), tabs_(allocator), assetDrop_(allocator), checker_(allocator),
+      saveQuestion_(allocator) {
 }
 
 AnimationGraphWindow::~AnimationGraphWindow() noexcept {
@@ -127,7 +152,8 @@ AnimationGraphWindow::~AnimationGraphWindow() noexcept {
 
 Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) noexcept {
     if (args.editor == nullptr || args.extensions == nullptr || args.nodes == nullptr ||
-        args.signatures == nullptr || args.kinds == nullptr || !args.commandSet) {
+        args.signatures == nullptr || args.kinds == nullptr || args.preferences == nullptr ||
+        !args.commandSet) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -149,6 +175,7 @@ Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) n
     kinds_ = args.kinds;
     assets_ = editor.details.assets;
     window_ = editor.window;
+    shaper_ = editor.details.shaper;
     object_ = editor.details.object;
     Result<void> built = BuildDetails(args);
     if (built) {
@@ -156,11 +183,15 @@ Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) n
     }
 
     if (built) {
+        built = BuildPoseWatch(args);
+    }
+
+    if (built) {
         built = BuildChecker(args);
     }
 
     if (built) {
-        built = BuildNavigation(args);
+        built = BuildFind(args);
     }
 
     if (built) {
@@ -173,6 +204,10 @@ Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) n
 
     if (built) {
         built = BuildPreview(args);
+    }
+
+    if (built) {
+        built = BuildSlotManager(args);
     }
 
     if (built) {
@@ -201,6 +236,20 @@ Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) n
 
     if (built) {
         built = preview_->Connect(commands_);
+    }
+
+    if (built) {
+        poseDrawing_.Start(watching_, *preview_->Panel()->Skeleton());
+    }
+
+    if (built) {
+        auto related = MakeAnimationRelatedAssets(allocator_, *args.editor, args.relatedAssets,
+                                                  preview_->Panel());
+        if (related) {
+            relatedAssets_ = Move(related.Value());
+        } else {
+            built = Result<void>::Failure(related.Error());
+        }
     }
 
     if (!built) {
@@ -254,25 +303,161 @@ Result<void> AnimationGraphWindow::BuildGraph(const AnimationGraphWindowArgs& ar
         return Result<void>::Failure(text.Error());
     }
 
-    auto canvas = SharedPtr<GraphCanvas>::TryMake(allocator_, allocator_, editor.details.shaper);
-    if (!canvas) {
-        return Result<void>::Failure(canvas.Error());
-    }
-
     // 여기부터 실패하면 Release가 캔버스에서 모델을 뗀다.
     asset_ = session.Value()->GetAssetId();
     model_ = Move(model.Value());
     clipboardText_ = Move(text.Value());
-    canvas_ = Move(canvas.Value());
-    canvas_->SetVisuals(args.nodes->Visuals());
-    if (auto modeled = canvas_->SetModel(model_); !modeled) {
-        return modeled;
+    visuals_ = args.nodes->Visuals();
+    generic_ = args.generic;
+    graphEditor_ = args.graphEditor;
+    bindings_ = editor.bindings;
+    if (auto started = live_.Start(SharedPtr<GraphViewModel>(model_), documents_->Catalog());
+        !started) {
+        return started;
     }
 
-    canvas_->SetClipboard({.text = clipboardText_.Get(), .sourceAsset = asset_.value});
-    canvas_->SetOnNodeDoubleClicked(GraphCanvas::NodeDoubleClickedHandler::CreateLambda(
-        [this](Guid node) noexcept { OpenNode(node); }));
-    return canvas_->SetCommands(args.generic, args.graphEditor, editor.bindings);
+    if (auto built = BuildLive(args); !built) {
+        return built;
+    }
+
+    return tabs_.Start(
+        {.shaper = shaper_,
+         .model = SharedPtr<GraphViewModel>(model_),
+         .firstTab = AnimationGraphEditorGraphTab,
+         .title = Text(GraphTabText),
+         .icon = panel_icons::Graph,
+         .graphEditor = graphEditor_,
+         .bindings = bindings_,
+         .equip =
+             Delegate<Result<void>(GraphTab&)>::CreateRaw(this, &AnimationGraphWindow::EquipTab),
+         .strip = Delegate<void(GraphTab&)>::CreateRaw(this, &AnimationGraphWindow::StripTab),
+         .activeChanged =
+             Delegate<void()>::CreateRaw(this, &AnimationGraphWindow::FollowActiveCanvas),
+         .selectionChanged =
+             Delegate<void()>::CreateRaw(this, &AnimationGraphWindow::OnGraphSelectionChanged)});
+}
+
+Result<void> AnimationGraphWindow::EquipTab(GraphTab& tab) noexcept {
+    // 바뀐 답의 알림을 캔버스가 하나씩 받으므로 캔버스마다 따로 만든다.
+    auto presenter =
+        SharedPtr<AnimationGraphPresenter>::TryMake(allocator_, allocator_, documents_->Catalog());
+    if (!presenter) {
+        return Result<void>::Failure(presenter.Error());
+    }
+
+    // 처리기가 쥐는 탭의 주소는 StripTab까지 산다. 첫 탭은 Members와 명령보다 먼저 생기므로
+    // 그것들은 부를 때 본다.
+    GraphCanvas& canvas = *tab.Canvas();
+    GraphTab* const shown = &tab;
+    canvas.SetVisuals(visuals_);
+    canvas.SetPinPresenter(SharedPtr<GraphPinPresenter>(Move(presenter.Value())));
+    canvas.SetClipboard({.text = clipboardText_.Get(), .sourceAsset = asset_.value});
+    canvas.SetOnNodeDoubleClicked(GraphCanvas::NodeDoubleClickedHandler::CreateLambda(
+        [this, shown](Guid node) noexcept { OpenNode(*shown, node); }));
+    canvas.SetDropHandler(
+        {.over =
+             Delegate<ui::DragOverReply(const GraphDropSpot&, const ui::DragEvent&)>::CreateLambda(
+                 [this](const GraphDropSpot& spot, const ui::DragEvent& event) noexcept {
+                     // 끄는 것의 종류가 달라 하나만 답한다.
+                     const ui::DragOverReply reply =
+                         members_ ? members_->JudgeDrop(spot, event) : ui::DragOverReply::Unhandled;
+                     return reply != ui::DragOverReply::Unhandled ? reply
+                                                                  : assetDrop_.Judge(spot, event);
+                 }),
+         .drop = Delegate<bool(const GraphDropSpot&, const ui::DragEvent&)>::CreateLambda(
+             [this, shown](const GraphDropSpot& spot, const ui::DragEvent& event) noexcept {
+                 GraphCanvas& target = *shown->Canvas();
+                 const bool isDropped = (members_ && members_->DropMember(target, spot, event)) ||
+                                        assetDrop_.Drop(target, spot, event);
+                 if (isDropped) {
+                     // Details가 놓은 노드를 보이게 한다.
+                     tabs_.Activate(*shown);
+                 }
+
+                 return isDropped;
+             }),
+         .leave = Delegate<void(const ui::DragEvent&)>::CreateLambda(
+             [this](const ui::DragEvent& event) noexcept {
+                 if (members_) {
+                     members_->LeaveDrop(event);
+                 }
+
+                 assetDrop_.Leave(event);
+             }),
+         .takesNodes = true});
+    canvas.SetOnExtendContextMenu(GraphCanvas::ExtendContextMenuHandler::CreateLambda(
+        [this](const GraphContextMenuContext& context, ui::MenuBuilder& menu) noexcept {
+            if (commands_) {
+                AnimationGraphNodeActions::AddMenuEntries(
+                    WeakPtr<AnimationGraphNodeActions>(actions_), context, *commands_, menu);
+            }
+        }));
+    if (auto commanded = canvas.SetCommands(generic_, graphEditor_, bindings_); !commanded) {
+        return commanded;
+    }
+
+    auto live = SharedPtr<AnimationGraphLiveCanvas>::TryMake(allocator_, allocator_);
+    if (!live) {
+        return Result<void>::Failure(live.Error());
+    }
+
+    if (auto attached = live.Value()->Attach(tab, live_, *liveControl_, watching_, shaper_);
+        !attached) {
+        return attached;
+    }
+
+    if (auto added = liveCanvases_.TryPushBack(SharedPtr<AnimationGraphLiveCanvas>(live.Value()));
+        !added) {
+        live.Value()->Detach();
+        return added;
+    }
+
+    // 뒤에 연 탭도 지금의 진단을 바로 보인다.
+    return shownCheck_ != 0 ? canvas.SetDiagnostics(checker_.Diagnostics())
+                            : Result<void>::Success();
+}
+
+void AnimationGraphWindow::StripTab(GraphTab& tab) noexcept {
+    GraphCanvas& canvas = *tab.Canvas();
+    canvas.SetClipboard({});
+    canvas.SetDropHandler({});
+    canvas.SetOnExtendContextMenu({});
+    canvas.SetOnNodeDoubleClicked({});
+    canvas.SetPinPresenter({});
+    for (usize index = 0; index < liveCanvases_.Size(); ++index) {
+        if (liveCanvases_[index]->IsOf(tab)) {
+            liveCanvases_[index]->Detach();
+            (void)liveCanvases_.TryRemoveAt(index);
+            break;
+        }
+    }
+}
+
+void AnimationGraphWindow::FollowActiveCanvas() noexcept {
+    if (released_) {
+        return;
+    }
+
+    const SharedPtr<GraphCanvas>& canvas = tabs_.ActiveTab().Canvas();
+    nodeDetails_.SetCanvas(canvas);
+    if (find_) {
+        // 모델이 같아 구독을 바꾸지 않으므로 실패하지 않는다.
+        (void)find_->Connect(canvas);
+    }
+
+    OnGraphSelectionChanged();
+}
+
+void AnimationGraphWindow::OnGraphSelectionChanged() noexcept {
+    if (released_) {
+        return;
+    }
+
+    nodeDetails_.OnGraphSelectionChanged();
+    watching_->NoteSelectionChanged();
+    if (members_) {
+        members_->OnGraphSelectionChanged();
+    }
 }
 
 Result<void> AnimationGraphWindow::BuildChecker(const AnimationGraphWindowArgs& args) noexcept {
@@ -293,30 +478,20 @@ Result<void> AnimationGraphWindow::BuildChecker(const AnimationGraphWindowArgs& 
     return Result<void>::Success();
 }
 
-Result<void> AnimationGraphWindow::BuildNavigation(const AnimationGraphWindowArgs& args) noexcept {
-    const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
-    auto bar = SharedPtr<GraphTitleBar>::TryMake(allocator_, allocator_, shaper);
-    auto find = SharedPtr<GraphFindResults>::TryMake(allocator_, allocator_, shaper);
-    if (!bar || !find) {
-        return Result<void>::Failure(!bar ? bar.Error() : find.Error());
-    }
-
-    if (auto ready = bar.Value()->Initialize(); !ready) {
-        return ready;
+Result<void> AnimationGraphWindow::BuildFind(const AnimationGraphWindowArgs& args) noexcept {
+    auto find =
+        SharedPtr<GraphFindResults>::TryMake(allocator_, allocator_, args.editor->details.shaper);
+    if (!find) {
+        return Result<void>::Failure(find.Error());
     }
 
     if (auto ready = find.Value()->Initialize(); !ready) {
         return ready;
     }
 
-    titleBar_ = Move(bar.Value());
     find_ = Move(find.Value());
-    if (auto started = navigator_.Start(canvas_); !started) {
-        return started;
-    }
-
-    titleBar_->SetNavigator(&navigator_);
-    return find_->Connect(canvas_);
+    find_->SetReveal(Delegate<SharedPtr<GraphCanvas>(Guid)>::CreateRaw(&tabs_, &GraphTabs::Reveal));
+    return find_->Connect(tabs_.ActiveTab().Canvas());
 }
 
 Result<void> AnimationGraphWindow::BuildMembers(const AnimationGraphWindowArgs& args) noexcept {
@@ -329,39 +504,46 @@ Result<void> AnimationGraphWindow::BuildMembers(const AnimationGraphWindowArgs& 
 
     members_ = Move(members.Value());
     ShowAssetName();
-    if (auto started =
-            members_->Start({.packages = &assets_->Packages(),
-                             .nodes = documents_,
-                             .edits = editor.details.commands,
-                             .graphs = editor.graphCommands,
-                             .signatures = args.signatures,
-                             .model = model_,
-                             .canvas = canvas_,
-                             .navigator = &navigator_,
-                             .asset = asset_,
-                             .object = object_,
-                             .generic = args.generic,
-                             .bindings = editor.bindings,
-                             .notify = Delegate<void(Text&&, Text&&)>::CreateRaw(
-                                 this, &AnimationGraphWindow::NotifyProblem),
-                             .showReferences = Delegate<void(Span<const Guid>)>::CreateRaw(
-                                 this, &AnimationGraphWindow::ShowReferences)});
+    if (auto started = members_->Start(
+            {.packages = &assets_->Packages(),
+             .nodes = documents_,
+             .edits = editor.details.commands,
+             .graphs = editor.graphCommands,
+             .signatures = args.signatures,
+             .model = model_,
+             .active = tabs_.Active(),
+             .live = &live_,
+             .asset = asset_,
+             .object = object_,
+             .generic = args.generic,
+             .bindings = editor.bindings,
+             .notify = Delegate<void(Text&&, Text&&)>::CreateRaw(
+                 this, &AnimationGraphWindow::NotifyProblem),
+             .showReferences = Delegate<void(Span<const Guid>)>::CreateRaw(
+                 this, &AnimationGraphWindow::ShowReferences),
+             .reveal =
+                 Delegate<SharedPtr<GraphCanvas>(Guid)>::CreateRaw(&tabs_, &GraphTabs::Reveal),
+             .openGraph = Delegate<bool(Guid, bool)>::CreateRaw(&tabs_, &GraphTabs::Open)});
         !started) {
         return started;
     }
 
-    canvas_->SetDropHandler(
-        {.over = Delegate<ui::DragOverReply(const GraphDropSpot&, const ui::DragEvent&)>::CreateRaw(
-             members_.Get(), &AnimationGraphMembersView::JudgeDrop),
-         .drop = Delegate<bool(const GraphDropSpot&, const ui::DragEvent&)>::CreateRaw(
-             members_.Get(), &AnimationGraphMembersView::DropMember),
-         .leave = Delegate<void(const ui::DragEvent&)>::CreateRaw(
-             members_.Get(), &AnimationGraphMembersView::LeaveDrop)});
-    return Result<void>::Success();
+    return assetDrop_.Start({.target = {.packages = &assets_->Packages(),
+                                        .nodes = documents_,
+                                        .edits = editor.details.commands,
+                                        .graphs = editor.graphCommands,
+                                        .model = model_,
+                                        .object = object_},
+                             .signatures = args.signatures,
+                             .asset = asset_,
+                             .notify = Delegate<void(Text&&, Text&&)>::CreateRaw(
+                                 this, &AnimationGraphWindow::NotifyProblem)});
 }
 
 Result<void> AnimationGraphWindow::BuildMessages(const AnimationGraphWindowArgs& args) noexcept {
-    auto messages = UniquePtr<AnimationGraphMessages>::TryMake(allocator_, allocator_, canvas_);
+    auto messages = UniquePtr<AnimationGraphMessages>::TryMake(
+        allocator_, allocator_, tabs_.Active(),
+        AnimationGraphMessages::RevealHandler::CreateRaw(&tabs_, &GraphTabs::Reveal));
     auto view = SharedPtr<MessageLogListView>::TryMake(allocator_, allocator_);
     if (!messages || !view) {
         return Result<void>::Failure(!messages ? messages.Error() : view.Error());
@@ -382,24 +564,86 @@ Result<void> AnimationGraphWindow::BuildMessages(const AnimationGraphWindowArgs&
     return Result<void>::Success();
 }
 
-Result<SharedPtr<ui::Element>> AnimationGraphWindow::MakeGraphTab() noexcept {
-    using Made = Result<SharedPtr<ui::Element>>;
-    auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    if (!stack) {
-        return Made::Failure(stack.Error());
+Result<void> AnimationGraphWindow::BuildSlotManager(const AnimationGraphWindowArgs& args) noexcept {
+    const AssetEditorArgs& editor = *args.editor;
+    auto panel = SharedPtr<AnimationSlotManagerPanel>::TryMake(allocator_, allocator_, shaper_);
+    if (!panel) {
+        return Result<void>::Failure(panel.Error());
     }
 
-    if (auto added = stack.Value()->TryAddSlot(SharedPtr<ui::Element>(titleBar_), ui::Auto);
-        !added) {
-        return Made::Failure(added.Error());
+    slotManager_ = Move(panel.Value());
+    auto started =
+        slotManager_->Start({.packages = &assets_->Packages(),
+                             .history = &editor.details.document->History(),
+                             .window = window_,
+                             .kinds = kinds_,
+                             .shell = editor.preview.commands,
+                             .platform = {.readClipboardText = &platform::ReadClipboardText,
+                                          .writeClipboardText = &platform::WriteClipboardText}});
+    if (started) {
+        ShowSkeletonSlots();
     }
 
-    if (auto added = stack.Value()->TryAddSlot(SharedPtr<ui::Element>(canvas_), ui::Fill(1.0f));
-        !added) {
-        return Made::Failure(added.Error());
+    return started;
+}
+
+void AnimationGraphWindow::ShowSkeletonSlots() noexcept {
+    EditorPackageSet& packages = assets_->Packages();
+    ObjectHandle skeleton{};
+    const auto read = ReadObject<AnimationGraph>(packages.Registry(), packages.Access(), object_,
+                                                 [&](const AnimationGraph& graph) noexcept {
+                                                     skeleton = graph.skeleton.Handle();
+                                                     return Result<void>::Success();
+                                                 });
+    if (read) {
+        slotManager_->SetSkeleton(skeleton);
+    }
+}
+
+void AnimationGraphWindow::OpenSlotManager(Name slot) noexcept {
+    if (released_ || !docks_) {
+        return;
     }
 
-    return Made::Success(SharedPtr<ui::Element>(stack.Value()));
+    if (auto opened = docks_->InvokeTab(AnimationGraphEditorSlotManagerTab); !opened) {
+        Log::Error(LogEditorAnimation, "The Slot Manager tab could not be opened ({Error})",
+                   ErrorCodeName(opened.Error()));
+        return;
+    }
+
+    ShowSkeletonSlots();
+    if (!slot.IsNone()) {
+        slotManager_->SelectSlot(slot);
+    }
+}
+
+bool AnimationGraphWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    if (released_ || assets_ == nullptr || documents_ == nullptr) {
+        Log::Error(LogEditorAnimation,
+                   "The animation graph window was released before its self check");
+        return false;
+    }
+
+    return RunAnimationGraphSelfCheck({.allocator = allocator_,
+                                       .window = *this,
+                                       .assets = *assets_,
+                                       .nodes = *documents_,
+                                       .object = object_,
+                                       .asset = asset_},
+                                      context);
+}
+
+Result<void> AnimationGraphWindow::AskBeforeSave(AssetEditorCloseReply&& reply) noexcept {
+    if (released_ || !docks_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return saveQuestion_.Ask(*docks_, shaper_,
+                             {.packages = &assets_->Packages(),
+                              .window = window_,
+                              .object = object_,
+                              .type = ObjectTypeIdOf<AnimationGraph>()},
+                             Move(reply));
 }
 
 Result<void> AnimationGraphWindow::BuildDocks(const AnimationGraphWindowArgs& args) noexcept {
@@ -409,30 +653,32 @@ Result<void> AnimationGraphWindow::BuildDocks(const AnimationGraphWindowArgs& ar
         return Result<void>::Failure(docks.Error());
     }
 
-    auto graph = MakeGraphTab();
-    if (!graph) {
-        return Result<void>::Failure(graph.Error());
-    }
-
     const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
     ui::DockManager& area = *docks.Value();
     area.SetTextShaper(shaper);
     const Tab tabs[] = {
         {AnimationGraphEditorViewportTab, ViewportTabText, panel_icons::Viewport,
          preview_->Element()},
-        {AnimationGraphEditorGraphTab, GraphTabText, panel_icons::Graph, graph.Value()},
         {AnimationGraphEditorMembersTab, MembersTabText, panel_icons::Members,
          SharedPtr<ui::Element>(members_)},
         {AnimationGraphEditorDetailsTab, DetailsTabText, panel_icons::Details, details_.element,
          details_.lease},
         {AnimationGraphEditorPreviewParametersTab, PreviewParametersTabText,
          panel_icons::Parameters, SharedPtr<ui::Element>(previewParameters_)},
+        {AnimationGraphEditorCurvesTab, CurvesTabText, CurvesTabIcon,
+         SharedPtr<ui::Element>(curves_)},
+        {AnimationGraphEditorPoseWatchTab, PoseWatchTabText, PoseWatchTabIcon,
+         SharedPtr<ui::Element>(poseWatch_)},
         {AnimationGraphEditorMessagesTab, MessagesTabText, panel_icons::MessageLog,
          SharedPtr<ui::Element>(messagesView_)},
         {AnimationGraphEditorFindResultsTab, FindResultsTabText, panel_icons::FindResults,
          SharedPtr<ui::Element>(find_)},
+        {AnimationGraphEditorSlotManagerTab,
+         AnimationSlotManagerTitle,
+         {},
+         SharedPtr<ui::Element>(slotManager_)},
     };
-    Result<void> ready = Result<void>::Success();
+    Result<void> ready = tabs_.Register(docks.Value());
     for (const Tab& tab : tabs) {
         if (ready) {
             ready = AddTab(allocator_, area, shaper, tab);
@@ -440,7 +686,15 @@ Result<void> AnimationGraphWindow::BuildDocks(const AnimationGraphWindowArgs& ar
     }
 
     if (ready) {
+        ready = BuildSkeletonTree(args, area);
+    }
+
+    if (ready) {
         ready = PlaceTabs(area);
+    }
+
+    if (ready) {
+        ready = BuildAssetList(args, area);
     }
 
     if (ready) {
@@ -453,6 +707,41 @@ Result<void> AnimationGraphWindow::BuildDocks(const AnimationGraphWindowArgs& ar
     }
 
     return ready;
+}
+
+Result<void> AnimationGraphWindow::BuildAssetList(const AnimationGraphWindowArgs& args,
+                                                  ui::DockManager& area) noexcept {
+    ShellAssetBrowsing* const browsing = args.editor->details.browsing;
+    if (browsing == nullptr || !browsing->CanMakeAssetPicker()) {
+        Log::Warning(LogEditorAnimation,
+                     "The animation graph editor has no Asset Browser tab because the shell has no "
+                     "asset picker");
+        return Result<void>::Success();
+    }
+
+    auto made = SharedPtr<AnimationGraphAssetList>::TryMake(allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    assetList_ = Move(made.Value());
+    Result<void> ready = assetList_->Start(
+        {.browsing = browsing,
+         .assets = assets_,
+         .shaper = shaper_,
+         .asset = asset_,
+         .object = object_,
+         .open = Delegate<void(AssetId)>::CreateRaw(this, &AnimationGraphWindow::OpenAsset)});
+    if (ready) {
+        ready = assetList_->AddTab(area);
+    }
+
+    if (ready) {
+        ready = area.Dock(AnimationGraphEditorAssetBrowserTab,
+                          AnimationGraphEditorPreviewParametersTab, ui::DockSide::Center);
+    }
+
+    return ready ? area.ActivateTab(AnimationGraphEditorPreviewParametersTab) : Move(ready);
 }
 
 Result<void> AnimationGraphWindow::PlaceTabs(ui::DockManager& area) noexcept {
@@ -474,6 +763,15 @@ Result<void> AnimationGraphWindow::PlaceTabs(ui::DockManager& area) noexcept {
     }
 
     if (ready) {
+        ready = area.Dock(AnimationGraphEditorPoseWatchTab, AnimationGraphEditorMembersTab,
+                          ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.ActivateTab(AnimationGraphEditorMembersTab);
+    }
+
+    if (ready) {
         ready = area.Dock(AnimationGraphEditorPreviewParametersTab, AnimationGraphEditorDetailsTab,
                           ui::DockSide::Bottom, PreviewParametersShare);
     }
@@ -491,6 +789,21 @@ Result<void> AnimationGraphWindow::PlaceTabs(ui::DockManager& area) noexcept {
     }
 
     if (ready) {
+        ready = area.SetClosedPlace(AnimationGraphEditorSlotManagerTab,
+                                    AnimationGraphEditorPreviewParametersTab, ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(AnimationGraphEditorCurvesTab, AnimationGraphEditorMembersTab,
+                                    ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(AnimationGraphEditorSkeletonTreeTab,
+                                    AnimationGraphEditorMembersTab, ui::DockSide::Center);
+    }
+
+    if (ready) {
         ready = area.SetHideTabWell(AnimationGraphEditorGraphTab, true);
     }
 
@@ -498,11 +811,6 @@ Result<void> AnimationGraphWindow::PlaceTabs(ui::DockManager& area) noexcept {
 }
 
 Result<void> AnimationGraphWindow::FollowSelection(const AnimationGraphWindowArgs& args) noexcept {
-    canvas_->SetOnSelectionChanged(
-        GraphCanvas::SelectionChangedHandler::CreateLambda([this]() noexcept {
-            nodeDetails_.OnGraphSelectionChanged();
-            members_->OnGraphSelectionChanged();
-        }));
     if (!details_.retarget.IsBound()) {
         // 대상을 바꾸지 못하는 세부 내용이면 늘 에셋을 보인다.
         Log::Warning(LogEditorAnimation,
@@ -516,13 +824,22 @@ Result<void> AnimationGraphWindow::FollowSelection(const AnimationGraphWindowArg
                                .nodes = documents_,
                                .signatures = args.signatures,
                                .model = SharedPtr<GraphViewModel>(model_),
-                               .canvas = canvas_,
+                               .canvas = tabs_.ActiveTab().Canvas(),
                                .docks = docks_,
                                .members = members_,
                                .content = &details_,
                                .asset = asset_,
                                .notify = Delegate<void(Text&&, Text&&)>::CreateRaw(
-                                   this, &AnimationGraphWindow::NotifyProblem)});
+                                   this, &AnimationGraphWindow::NotifyProblem),
+                               .openSlotManager = Delegate<void(Name)>::CreateRaw(
+                                   this, &AnimationGraphWindow::OpenSlotManager),
+                               .openGraph = Delegate<void(Guid)>::CreateLambda(
+                                   [this](Guid graph) noexcept { (void)Navigator().Open(graph); }),
+                               .editBlendGraph = Delegate<void()>::CreateLambda([this]() noexcept {
+                                   if (actions_) {
+                                       actions_->Run(AnimationGraphNodeAction::EditBlendGraph);
+                                   }
+                               })});
 }
 
 Result<void> AnimationGraphWindow::BuildApplying(const AnimationGraphWindowArgs& args) noexcept {
@@ -556,16 +873,20 @@ Result<void> AnimationGraphWindow::BuildNodeActions(const AnimationGraphWindowAr
         return Result<void>::Failure(made.Error());
     }
 
-    // 두 처리기는 Release가 Stop을 부를 때 놓인다.
+    // 처리기는 Release가 Stop을 부를 때 놓인다.
     actions_ = Move(made.Value());
     return actions_->Start(
-        {.canvas = WeakPtr<GraphCanvas>(canvas_),
+        {.active = tabs_.Active(),
          .packages = &assets_->Packages(),
          .nodes = documents_,
          .signatures = args.signatures,
+         .live = liveControl_.Get(),
+         .watching = watching_.Get(),
          .asset = asset_,
          .shaper = args.editor->details.shaper,
          .openAsset = Delegate<void(AssetId)>::CreateRaw(this, &AnimationGraphWindow::OpenAsset),
+         .openGraph = Delegate<void(Guid)>::CreateLambda(
+             [this](Guid graph) noexcept { (void)Navigator().Open(graph); }),
          .notify = Delegate<void(Text&&, Text&&, ui::NotificationCompletionState)>::CreateRaw(
              this, &AnimationGraphWindow::Notify)});
 }
@@ -580,54 +901,62 @@ Result<void> AnimationGraphWindow::BuildCommands(const AnimationGraphWindowArgs&
     auto commands = MakeAnimationGraphCommandList(
         allocator_, {.set = args.commandSet,
                      .bindings = args.editor->bindings,
-                     .canvas = WeakPtr<GraphCanvas>(canvas_),
+                     .active = tabs_.Active(),
                      .docks = WeakPtr<ui::DockManager>(docks_),
                      .find = WeakPtr<GraphFindResults>(find_),
                      .applying = WeakPtr<AnimationGraphApplying>(applying_),
                      .actions = WeakPtr<AnimationGraphNodeActions>(actions_),
                      .preview = WeakPtr<AnimationGraphPreview>(preview_),
+                     .live = WeakPtr<AnimationGraphLiveControl>(liveControl_),
                      .homeTypes = homeTypes});
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
 
     commands_ = Move(commands.Value());
-    canvas_->SetOnExtendContextMenu(GraphCanvas::ExtendContextMenuHandler::CreateLambda(
-        [this](const GraphContextMenuContext& context, ui::MenuBuilder& menu) noexcept {
-            AnimationGraphNodeActions::AddMenuEntries(WeakPtr<AnimationGraphNodeActions>(actions_),
-                                                      context, *commands_, menu);
-        }));
     return Result<void>::Success();
 }
 
-SharedPtr<ui::CommandList> AnimationGraphWindow::ElementCommands() const noexcept {
-    return canvas_ ? canvas_->GraphEditorCommandList() : SharedPtr<ui::CommandList>();
-}
-
 void AnimationGraphWindow::Update() noexcept {
-    if (released_ || !canvas_) {
+    if (released_ || !applying_) {
         return;
     }
 
-    canvas_->SyncReadOnly();
+    // 탭의 제목이 에셋의 이름을 쓴다.
+    ShowAssetName();
+    // 사라진 그래프의 탭을 먼저 없앤다. 나머지는 활성 캔버스를 본다.
+    tabs_.Update();
     checker_.Update();
     ShowCheck();
     applying_->Update();
-    ShowAssetName();
+    ShowLive();
     members_->Update();
     nodeDetails_.Update();
     actions_->Update();
     preview_->Update();
     previewParameters_->Update();
-    titleBar_->Update();
+    UpdateCurves();
+    UpdatePoseWatch();
+    if (outerBox_) {
+        outerBox_->Update();
+    }
+
+    ShowSkeletonSlots();
+    slotManager_->Update();
+    if (assetList_) {
+        assetList_->Update(*docks_);
+    }
 }
 
 bool AnimationGraphWindow::NeedsUpdate() const noexcept {
     return !released_ && applying_ &&
-           (checker_.NeedsUpdate() || checker_.CheckCount() != shownCheck_ ||
-            applying_->NeedsUpdate() || members_->NeedsUpdate() || nodeDetails_.NeedsUpdate() ||
-            actions_->NeedsUpdate() || preview_->NeedsUpdate() ||
-            previewParameters_->NeedsUpdate());
+           (!isNamed_ || namedRevision_ != assets_->Revision() || tabs_.NeedsUpdate() ||
+            checker_.NeedsUpdate() || checker_.CheckCount() != shownCheck_ ||
+            applying_->NeedsUpdate() || NeedsLive() || members_->NeedsUpdate() ||
+            nodeDetails_.NeedsUpdate() || actions_->NeedsUpdate() || preview_->NeedsUpdate() ||
+            previewParameters_->NeedsUpdate() || NeedsCurves() || NeedsPoseWatch() ||
+            slotManager_->NeedsUpdate() || (outerBox_ && outerBox_->NeedsUpdate()) ||
+            (assetList_ && assetList_->NeedsUpdate(*docks_)));
 }
 
 void AnimationGraphWindow::ShowCheck() noexcept {
@@ -636,10 +965,22 @@ void AnimationGraphWindow::ShowCheck() noexcept {
     }
 
     shownCheck_ = checker_.CheckCount();
+    // 검사기의 표는 다음 검사에서 비워진다. 캐릭터는 그동안에도 이 프로그램을 재생할 수 있다.
+    if (auto kept = live_.Maps().Add(checker_.Map()); !kept) {
+        Log::Warning(LogEditorAnimation,
+                     "The nodes of the animation graph {Asset} could not be kept for showing the "
+                     "running state ({Error})",
+                     asset_, ErrorCodeName(kept.Error()));
+    }
+
     Result<void> shown = Result<void>::Success();
     if (checker_.DiagnosticsRevision() != shownDiagnostics_) {
         // 표지를 바꾸면 노드를 다시 만들므로 진단이 바뀐 때만 준다.
-        shown = canvas_->SetDiagnostics(checker_.Diagnostics());
+        for (usize index = 0; index < tabs_.Count(); ++index) {
+            auto set = tabs_.At(index).Canvas()->SetDiagnostics(checker_.Diagnostics());
+            shown = shown ? Move(set) : Move(shown);
+        }
+
         shownDiagnostics_ = shown ? checker_.DiagnosticsRevision() : shownDiagnostics_;
     }
 
@@ -687,13 +1028,20 @@ void AnimationGraphWindow::ShowAssetName() noexcept {
     namedRevision_ = revision;
     String name(allocator_);
     if (ReadAssetName(assets_->Packages(), asset_, name, allocator_)) {
-        titleBar_->SetDocumentName(Text::FromValue(name.View()));
+        tabs_.SetDocumentName(Text::FromValue(name.View()));
         members_->SetAssetName(name.View());
+        watching_->SetAssetName(name.View());
     }
 }
 
-void AnimationGraphWindow::OpenNode(Guid node) noexcept {
-    if (navigator_.Enter(node)) {
+void AnimationGraphWindow::OpenNode(GraphTab& tab, Guid node) noexcept {
+    if (tab.Navigator().Enter(node)) {
+        return;
+    }
+
+    const auto state = ReadAliasedState(*tab.Canvas(), node);
+    if (state && !(state.Value() == Guid{})) {
+        (void)tab.Canvas()->JumpToNode(state.Value());
         return;
     }
 
@@ -705,6 +1053,33 @@ void AnimationGraphWindow::OpenNode(Guid node) noexcept {
     } else if (!asset.Value().IsNull()) {
         OpenAsset(asset.Value());
     }
+}
+
+Result<Guid> AnimationGraphWindow::ReadAliasedState(const GraphCanvas& canvas,
+                                                    Guid node) const noexcept {
+    using Found = Result<Guid>;
+    auto read = canvas.Model()->Read();
+    if (!read) {
+        return Found::Failure(read.Error());
+    }
+
+    const nodegraph::GraphReadView view = read.Value().View();
+    const nodegraph::Graph* const graph = view.FindGraph(canvas.Graph());
+    const nodegraph::GraphNode* const alias =
+        graph != nullptr ? view.FindNode(*graph, node) : nullptr;
+    const AnimationGraphCatalog& catalog = documents_->Catalog();
+    const AnimationNodeType* const type = alias != nullptr ? catalog.Find(alias->type) : nullptr;
+    if (type == nullptr || type->kind != AnimationNodeKind::StateAlias) {
+        return Found::Success(Guid{});
+    }
+
+    Array<Guid> states(allocator_);
+    if (auto collected = CollectAliasedAnimationStates(view, catalog, graph->id, *alias, states);
+        !collected) {
+        return Found::Failure(collected.Error());
+    }
+
+    return Found::Success(states.Size() == 1 ? states[0] : Guid{});
 }
 
 void AnimationGraphWindow::OpenAsset(AssetId asset) noexcept {
@@ -727,15 +1102,19 @@ void AnimationGraphWindow::OpenAsset(AssetId asset) noexcept {
         return;
     }
 
-    if (auto opened = kinds_->Open(type, asset); !opened) {
-        NotifyOpenFailed(name.View(), opened.Error());
+    if (kinds_->CanOpen(type)) {
+        // 실패는 여는 쪽이 알린다(AssetOpener).
+        (void)kinds_->Open(type, asset);
+        return;
     }
+
+    NotifyOpenFailed(name.View(), ErrorCode::Unsupported);
 }
 
 void AnimationGraphWindow::NotifyOpenFailed(StringView name, ErrorCode error) noexcept {
     using namespace animation_graph_window;
     Log::Error(LogEditorAnimation,
-               "The asset '{Name}' of a node in the animation graph {Asset} could not be opened "
+               "The asset '{Name}' could not be opened from the animation graph {Asset} "
                "({Error})",
                name, asset_, ErrorCodeName(error));
     if (name.IsEmpty() && error == ErrorCode::NotFound) {
@@ -771,19 +1150,28 @@ void AnimationGraphWindow::Release() noexcept {
     }
 
     released_ = true;
-    // 세부 내용이 열린 끌기를 닫으며 문서에 쓸 수 있어 다른 것보다 먼저 놓는다(24.4절).
-    if (canvas_) {
-        canvas_->SetOnSelectionChanged({});
-        canvas_->SetDropHandler({});
-        canvas_->SetOnExtendContextMenu({});
+    if (const SharedPtr<RelatedAssetBar> related = Move(relatedAssets_)) {
+        related->Release();
     }
 
+    // 세부 내용이 열린 끌기를 닫으며 문서에 쓸 수 있어 다른 것보다 먼저 놓는다(24.4절). 그동안의
+    // 선택 알림은 released_가 막는다.
     if (actions_) {
         actions_->Stop();
     }
 
     if (members_) {
         members_->Stop();
+    }
+
+    assetDrop_.Stop();
+    if (assetList_) {
+        assetList_->Stop();
+    }
+
+    saveQuestion_.Cancel();
+    if (slotManager_) {
+        slotManager_->Stop();
     }
 
     nodeDetails_.Stop();
@@ -807,24 +1195,32 @@ void AnimationGraphWindow::Release() noexcept {
     }
 
     messages_.Reset();
-    if (titleBar_) {
-        titleBar_->SetNavigator(nullptr);
-    }
-
-    navigator_.Stop();
     if (find_) {
         // 떼기만 하므로 실패하지 않는다.
+        find_->SetReveal({});
         (void)find_->Connect({});
     }
 
-    // 캔버스는 독 영역의 탭 생성기가 쥐어 이 객체보다 오래 산다. 문맥과 모델에서 먼저 뗀다.
-    if (canvas_) {
-        canvas_->SetClipboard({});
-        canvas_->SetOnNodeDoubleClicked({});
-        (void)canvas_->SetModel({});
+    if (poseWatch_) {
+        poseWatch_->Release();
     }
 
+    if (watching_) {
+        watching_->Stop();
+    }
+
+    // 캔버스는 독 영역의 탭 생성기가 쥐어 이 객체보다 오래 산다. 문맥과 모델에서 먼저 뗀다.
+    tabs_.Stop();
+    if (liveControl_) {
+        liveControl_->Stop();
+    }
+
+    live_.Stop();
     clipboardText_.Reset();
+    visuals_.Reset();
+    generic_ = nullptr;
+    graphEditor_ = nullptr;
+    bindings_ = nullptr;
     model_.Reset();
     documents_ = nullptr;
     kinds_ = nullptr;

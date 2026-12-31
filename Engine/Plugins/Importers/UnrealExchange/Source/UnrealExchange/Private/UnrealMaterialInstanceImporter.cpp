@@ -4,6 +4,7 @@
 #include "ExchangeMeshSettingTables.h"
 #include "ExchangeParameterOverrides.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
@@ -20,7 +21,7 @@ namespace unreal_material_instance_import {
 
 // 임포터 id·버전이다(UX4b2 1).
 constexpr Guid ImporterId{0x9d4e2b713c5a4f08ull, 0xb6e127a9c0d58f43ull};
-constexpr uint32 ImporterVersion = 3;
+constexpr uint32 ImporterVersion = 4;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 constexpr StringView ParentKey = "Parent";
@@ -71,6 +72,17 @@ constexpr ExchangeSettingRow UserSceneTextureMembers[] = {
 };
 constexpr usize UserSceneTextureMemberCount =
     sizeof(UserSceneTextureMembers) / sizeof(UserSceneTextureMembers[0]);
+// UE FMaterialOverrideNanite → overrideVirtualizedGeometry와 virtualizedGeometryOverride(8.7절 14번
+// UX4b2 6). OverrideMaterialEditor가 편집기의 값이고, 뒤 둘은 쿠킹한 값과 옛 형식의 값이다.
+constexpr ExchangeSettingRow PolyteOverrideMembers[] = {
+    exchange_detail::Renamed("bEnableOverride", "overrideVirtualizedGeometry"),
+    ExchangeSettingRow{"OverrideMaterialEditor", ExchangeSettingKind::Reference, 0, nullptr, 0,
+                       StringView(), "virtualizedGeometryOverride"},
+    exchange_detail::Row("OverrideMaterial", ExchangeSettingKind::Ignore),
+    exchange_detail::Row("OverrideMaterialRef", ExchangeSettingKind::Ignore),
+};
+constexpr usize PolyteOverrideMemberCount =
+    sizeof(PolyteOverrideMembers) / sizeof(PolyteOverrideMembers[0]);
 constexpr StringView LightmassKey = "LightmassSettings";
 constexpr StringView LightBakeField = "lightBakeOverrides";
 constexpr StringView UsageValueKey = "UsageFlags";
@@ -91,10 +103,9 @@ constexpr ExchangeSettingRow InstanceRows[] = {
                        StringView(), "physicalMaterialMask"},
     // 코드가 옮긴다(19.6절 1번).
     exchange_detail::Row("PhysicalMaterialMap", ExchangeSettingKind::Ignore),
-    exchange_detail::UnsupportedRow(
-        "NaniteOverrideMaterial",
-        R"({"bEnableOverride": true, "OverrideMaterialEditor": null, "OverrideMaterial": null,)"
-        R"( "OverrideMaterialRef": null})"),
+    ExchangeSettingRow{"NaniteOverrideMaterial", ExchangeSettingKind::Flatten, 0,
+                       PolyteOverrideMembers, PolyteOverrideMemberCount, StringView(),
+                       StringView()},
     exchange_detail::UnsupportedRow("bOverrideSubsurfaceProfile", "false"),
     exchange_detail::UnsupportedRow("bOverrideSpecularProfile", "false"),
     exchange_detail::UnsupportedRow("bOverrideToonProfile", "false"),

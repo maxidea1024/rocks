@@ -59,7 +59,7 @@ namespace embree
       /*! Build primitive consisting of morton code and primitive ID. */
       struct __aligned(8) BuildPrim
       {
-        union {
+        __extension__ union {
           struct {
             unsigned int code;     //!< morton code
             unsigned int index;    //!< i'th primitive
@@ -191,7 +191,7 @@ namespace embree
 
         class BuilderT : private Settings
       {
-        ALIGNED_CLASS_(16);
+        ALIGNED_CLASS_(16)
 
       public:
 

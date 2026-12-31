@@ -7,7 +7,9 @@
 #include "../Private/Graph/AnimationGraphChecker.h"
 #include "../Private/Graph/AnimationGraphCreate.h"
 #include "../Private/Graph/AnimationGraphEditorRegistration.h"
+#include "../Private/Graph/AnimationGraphPreferences.h"
 #include "../Private/Graph/AnimationGraphWindow.h"
+#include "../Private/Preview/AnimationSkeletonPreferences.h"
 #include "AnimationBlendEditorTestBench.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
@@ -38,6 +40,9 @@
 #include <Platform/File.h>
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <UiCore/ManualClock.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/SearchBox.h>
 
 // 애니메이션 그래프 편집기의 등록, 만들기, 저장, 창 시험이 함께 쓰는 장면이다
 // (Docs/Design/AnimationGraph 24장). 블렌드 편집기 장면의 셸 대역과 에셋(스켈레톤, 클립)에 그래프
@@ -91,7 +96,10 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
                 .commands = commands,
                 .menus = menus,
                 .notifications = notifications,
-                .viewports = previewModule};
+                .preferences = preferences,
+                .skeletons = skeletons,
+                .viewports = previewModule,
+                .relatedAssets = relatedAssets};
     }
 
     bool Register() noexcept {
@@ -187,6 +195,26 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
         }
 
         return screen.Paint();
+    }
+
+    // 검색 칸의 글을 text로 바꿔 친다. SearchBox::SetText는 바뀐 것을 알리지 않는다.
+    bool TypeSearch(ui::SearchBox& search, StringView text) noexcept {
+        ui::EditableText& editor = search.Box()->Editor();
+        if (!screen.app.SetFocus(0, search)) {
+            return false;
+        }
+
+        editor.SelectAllText();
+        bool isTyped = !text.IsEmpty() ||
+                       (screen.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Backspace)) &&
+                        screen.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Backspace)));
+        for (usize index = 0; isTyped && index < text.ByteCount(); ++index) {
+            isTyped = static_cast<bool>(screen.app.RouteKey(
+                0, input::InputEvent::Text(static_cast<uint8>(text.Data()[index]))));
+        }
+
+        clock.Advance(ui::SearchBoxChangeDelaySeconds * 2.0);
+        return isTyped && Frame() && Frame();
     }
 
     const AnimationGraphChecker& Checker() const noexcept {
@@ -327,18 +355,22 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
                                                                                        : Guid{};
     }
 
-    // 노드를 화면 가운데로 옮겨 제목을 두 번 누른다.
+    // 노드를 화면 가운데로 옮겨 제목을 두 번 누른다. 상자가 아닌 노드는 가운데를 누른다. 테두리
+    // 노드의 가장자리는 잇는 자리다.
     bool DoubleClick(Guid node) noexcept {
         if (!Canvas().JumpToNode(node) || !Frame()) {
             return false;
         }
 
         const GraphNodeElement* const element = Canvas().FindNodeElement(node);
-        if (element == nullptr) {
+        const Optional<Box2<float>> bounds = Canvas().NodeBounds(node);
+        if (element == nullptr || !bounds) {
             return false;
         }
 
-        const Vec2 panel = Canvas().View().GraphToPanel(element->GraphPosition() + NodeGrabInset);
+        const bool box = element->Content().form == GraphNodeForm::Box;
+        const Vec2 panel =
+            Canvas().View().GraphToPanel(box ? bounds->min + NodeGrabInset : bounds->Center());
         const Vec2 at = Canvas().GetGeometry().render.Apply(panel);
         return screen.Click(at) &&
                screen.Send(ui::PointerEventType::Down, at, input::MouseButton::Left, 2) &&
@@ -377,6 +409,9 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
     shell_unsaved_edits_test::FakeEditsHost previews;
     ShellUnsavedEdits unsaved;
     ShellAppliedEdits applied;
+    // 열린 창이 모두 나눠 쓰는 사용자 설정이다. 설정 파일에 붙지 않았다.
+    AnimationGraphPreferences preferences;
+    AnimationSkeletonPreferences skeletons;
     AnimationGraphEditorRegistration registration;
     ShellExtensionToken nodeDetails;
     AssetEditorContent content;
@@ -386,6 +421,8 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
     // 없다.
     PreviewWorldHost* previewWorlds = nullptr;
     EditorViewportModuleApi* previewModule = nullptr;
+    // 연 에셋의 기록이다. 있으면 창에 관련 에셋 줄이 있다.
+    RelatedAssetHistory* relatedAssets = nullptr;
     // 세부 내용의 대상을 바꾼 횟수와 마지막 대상의 수다.
     int32 retargets = 0;
     usize targets = 0;

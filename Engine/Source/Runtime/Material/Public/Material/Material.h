@@ -16,6 +16,7 @@
 #include <MaterialSchema/VertexInputUsage.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
 #include <PhysicsAssets/PhysicalMaterialMask.h>
 #include <Texture/SparseVolumeTexture.h>
@@ -54,8 +55,8 @@ public:
 #endif
           usage(allocator), parameterCollections(allocator), referencedTextures(allocator),
           referencedSparseVolumeTextures(allocator), referencedVirtualTextures(allocator),
-          renderTracePhysicalMaterials(allocator), parameters(allocator), artifacts(allocator),
-          formatArtifacts(allocator) {
+          renderTracePhysicalMaterials(allocator), virtualizedGeometryOverride(allocator),
+          parameters(allocator), artifacts(allocator), formatArtifacts(allocator) {
     }
 
     // ---- 에디터 데이터 ----
@@ -109,10 +110,11 @@ public:
     // 마스크의 색마다 주는 물리 재질이다(UE PhysicalMaterialMap[8]).
     ROCKS_PROPERTY(Edit, Category = "Physical Material Mask")
     MaskPhysicalMaterials physicalMaterialMap;
-    // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 경로용 대체 머티리얼(UE
-    // NaniteOverrideMaterial).
+    // Polyte로 그릴 때 대신 쓸 머티리얼이다(UE NaniteOverrideMaterial — Docs/Design/Polyte 12장).
+    // null이면 이 머티리얼로 그린다. Soft 참조라 Polyte로 그리는 물체가 있을 때만 로드한다. 대체
+    // 머티리얼의 대체는 보지 않는다. 읽을 때는 ResolveMaterialPolyteOverride를 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Polyte", DisplayName = "Polyte Override Material")
-    material::MaterialAssetReference virtualizedGeometryOverride;
+    SoftObjectRef<MaterialBase> virtualizedGeometryOverride;
 
     // ---- 쿠킹 데이터(12.4절, 12.8절 MS3d2) — 에디터 패키지에서는 빈다, 쿠킹 처리기가 쓰기 동안만
     // 채운다 ----

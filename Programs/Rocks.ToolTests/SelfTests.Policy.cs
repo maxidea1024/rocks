@@ -84,6 +84,7 @@ internal static partial class SelfTests
         suite.Add("Policy.RepositoryReflectionAnnotations", () => NoFailures(PolicyChecks.ReflectionAnnotations(options.Root)));
         suite.Add("Policy.RepositoryModuleGeneratedHeaderIncludes", () => NoFailures(PolicyChecks.ModuleGeneratedHeaderIncludes(options.Root)));
         ThirdPartyPolicyTests.Register(suite, options);
+        ThirdPartyNoticesTests.Register(suite);
         ThirdPartyKindTests.Register(suite);
         ThirdPartyStoreTests.Register(suite, options);
         ShaderToolPolicyTests.Register(suite, options);
@@ -733,6 +734,7 @@ internal static partial class SelfTests
         RegisterLocalizationPolicy(suite, options);
         RegisterPluginPolicy(suite, options);
         RegisterModuleTypePolicy(suite, options);
+        RegisterTestOnlyPolicy(suite, options);
         suite.Add("Policy.RepositoryInitializerListDeductions",
             () => NoFailures(PolicyChecks.InitializerListDeductions(options.Root)));
         suite.Add("Policy.InitializerListDeductionControls", () =>
@@ -1262,6 +1264,51 @@ internal static partial class SelfTests
                 ("Engine/Plugins/Importers/Fake/Source/FakeImporter/Public/FakeImporter/Bad.h", 2)
             ];
             Verify.That(Check().SetEquals(expected), "thread_local in public headers: " + string.Join(", ", Check()));
+        });
+        // 진단 코드 목록(Docs/Design/AssetSystem 4.6.1절): 공개 헤더는 목록에 기대지 않고, 이름을 쓰는 파일은 목록 헤더를 직접 include한다.
+        suite.Add("Policy.DiagnosticCodeListStaysOutOfPublicHeaders", () =>
+        {
+            using TemporaryDirectory temporary = new();
+            HashSet<(string Path, int Line)> Check()
+            {
+                var failures = PolicyChecks.DiagnosticCodeList(temporary.Root);
+                Verify.That(failures.All(failure => failure.Rule == "diagnostic-code-list"), "rule name");
+                return failures.Select(failure => (failure.Path, failure.Line)).ToHashSet();
+            }
+
+            const string module = "Engine/Source/Runtime/Probe/";
+            const string list = "#include <AssetRuntime/AssetDiagnosticCode.h>\n";
+            // 통과: 목록 헤더 자신, {}만 쓰는 공개 헤더와 주석·문자열 속 이름, 목록을 직접 include한 소스·내부 헤더·별칭.
+            temporary.Write("Engine/Source/Runtime/AssetRuntime/Public/AssetRuntime/AssetDiagnosticCode.h",
+                "#pragma once\nenum class AssetDiagnosticCode : unsigned short { None };\nstatic_assert(AssetDiagnosticCode{} == AssetDiagnosticCode::None);\n");
+            temporary.Write(module + "Public/Probe/Clean.h",
+                "#pragma once\n#include <AssetRuntime/AssetDiagnostic.h>\n// AssetDiagnosticCode::InvalidPath\n" +
+                "const char* text = \"AssetDiagnosticCode::InvalidPath\";\nstruct S {\n    AssetDiagnosticCode code{};\n};\n");
+            temporary.Write(module + "Private/Probe.cpp", list + "auto code = AssetDiagnosticCode::InvalidPath;\n");
+            temporary.Write(module + "Private/ProbeCommon.h", "#pragma once\n" + list + "inline auto code = AssetDiagnosticCode::None;\n");
+            temporary.Write(module + "Tests/ProbeAlias.h", "#pragma once\n" + list + "using C = AssetDiagnosticCode;\n");
+            temporary.Write(module + "Private/Both.cpp",
+                "#include \"AssetRuntime/AssetDiagnosticCode.h\"\n" + list + "auto code = AssetDiagnosticCode::InvalidPath;\n");
+            temporary.Write(module + "Private/Forward.cpp", "#include <AssetRuntime/AssetDiagnostic.h>\nvoid Report(AssetDiagnosticCode code);\n");
+            Verify.That(Check().Count == 0, "allowed uses were rejected: " + string.Join(", ", Check()));
+            // 위반: 공개 헤더의 include와 이름(None도), 플러그인의 공개 헤더, 목록을 include하지 않은 소스와 별칭.
+            temporary.Write(module + "Public/Probe/Bad.h",
+                "#pragma once\n" + list + "struct S {\n    AssetDiagnosticCode code = AssetDiagnosticCode::None;\n};\n");
+            temporary.Write("Engine/Plugins/Importers/Fake/Source/FakeImporter/Public/FakeImporter/Bad.h",
+                "#pragma once\ninline auto code = rocks::AssetDiagnosticCode::InvalidSource;\n");
+            temporary.Write(module + "Private/Missing.cpp", "#include <AssetRuntime/AssetDiagnostic.h>\nauto code = AssetDiagnosticCode::InvalidPath;\n");
+            temporary.Write(module + "Tests/MissingAlias.h", "#pragma once\nusing C = rocks::AssetDiagnosticCode;\n");
+            temporary.Write(module + "Public/Probe/Quoted.h",
+                "#pragma once\n#include \"AssetRuntime/AssetDiagnosticCode.h\"\nusing C = AssetDiagnosticCode;\nusing enum AssetDiagnosticCode;\n");
+            temporary.Write(module + "Private/MissingEnum.cpp", "using enum ::rocks::AssetDiagnosticCode;\n");
+            HashSet<(string, int)> expected =
+            [
+                (module + "Public/Probe/Bad.h", 2), (module + "Public/Probe/Bad.h", 4), (module + "Public/Probe/Quoted.h", 2),
+                (module + "Public/Probe/Quoted.h", 3), (module + "Public/Probe/Quoted.h", 4), (module + "Private/MissingEnum.cpp", 1),
+                ("Engine/Plugins/Importers/Fake/Source/FakeImporter/Public/FakeImporter/Bad.h", 2),
+                (module + "Private/Missing.cpp", 2), (module + "Tests/MissingAlias.h", 2)
+            ];
+            Verify.That(Check().SetEquals(expected), "diagnostic code list: " + string.Join(", ", Check()));
         });
         // 공개 헤더 타입 표지(Docs/Design/BuildTargets 3.8절 BD29·BS8e): 변수 템플릿의 주소를 타입 키로 쓰지 않는다(Core/TypeKey.h만 예외).
         suite.Add("Policy.PublicHeaderRejectsVariableTemplateTypeTags", () =>

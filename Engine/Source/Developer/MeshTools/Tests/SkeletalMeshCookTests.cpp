@@ -6,6 +6,7 @@
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetScc.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageLoad.h>

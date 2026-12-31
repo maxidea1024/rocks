@@ -1,9 +1,12 @@
 #include <AssetCommandlets/AssetCommandletSupport.h>
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetTypeHookSetRegistry.h>
 #include <AssetDatabase/ProjectPluginMounts.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/FileError.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/Path.h>
 #include <HostConfig/HostSettings.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -46,8 +49,9 @@ bool StartModule(CommandletOutput& output, Allocator& allocator, StringView comm
 
 bool CollectPluginModules(CommandletOutput& output, Allocator& allocator, StringView command,
                           const ProjectLayout& layout, const ModuleLoader& modules,
-                          ProjectPluginModules& plugins, Result<int32>& failure) noexcept {
-    if (auto collected = plugins.Collect(layout, modules); !collected) {
+                          ProjectPluginModules& plugins, Result<int32>& failure,
+                          PluginModuleScope scope) noexcept {
+    if (auto collected = plugins.Collect(layout, modules, scope); !collected) {
         if (!FailOnOutOfMemory(collected.Error(), failure)) {
             failure = Fail(output, allocator, command, 1, "{}: {}",
                            ErrorCodeName(collected.Error()), plugins.ErrorText());
@@ -64,6 +68,17 @@ bool CollectPluginModules(CommandletOutput& output, Allocator& allocator, String
                            name);
         if (!warned) {
             failure = Move(warned);
+            return false;
+        }
+    }
+
+    for (const StringView name : plugins.NotLinkedTools()) {
+        auto noted = Fail(output, allocator, command, 0,
+                          "note: {}: plugin tool module is not linked into this host; its cook "
+                          "processors and asset hooks are not available",
+                          name);
+        if (!noted) {
+            failure = Move(noted);
             return false;
         }
     }
@@ -229,12 +244,22 @@ PackageReadOptions IndexReadOptions() noexcept {
     return options;
 }
 
-ScanScheduler::ScanScheduler(Allocator& allocator) noexcept : scheduler_(allocator) {
+namespace {
+
+// scheduler를 min(논리 프로세서 − 1, count, limit)개 worker로 시작한다. 0개이거나 시작하지 못하면
+// 거짓이다.
+bool StartWorkers(WorkerScheduler& scheduler, uint32 count, uint32 limit) noexcept {
     const uint32 processors = platform::LogicalProcessorCount();
-    const uint32 helpers = processors > 1 ? processors - 1 : 0;
     WorkerSchedulerConfig config;
-    config.workerCount = helpers < CommandletScanWorkers ? helpers : CommandletScanWorkers;
-    started_ = config.workerCount != 0 && static_cast<bool>(scheduler_.Start(config));
+    config.workerCount = math::Min(processors > 1 ? processors - 1 : 0, math::Min(count, limit));
+    return config.workerCount != 0 && static_cast<bool>(scheduler.Start(config));
+}
+
+} // namespace
+
+ScanScheduler::ScanScheduler(Allocator& allocator, uint32 workerLimit) noexcept
+    : scheduler_(allocator) {
+    started_ = StartWorkers(scheduler_, CommandletScanWorkers, workerLimit);
 }
 
 ScanScheduler::~ScanScheduler() noexcept {
@@ -243,12 +268,9 @@ ScanScheduler::~ScanScheduler() noexcept {
     }
 }
 
-CookWorkScheduler::CookWorkScheduler(Allocator& allocator) noexcept : scheduler_(allocator) {
-    const uint32 processors = platform::LogicalProcessorCount();
-    const uint32 helpers = processors > 1 ? processors - 1 : 0;
-    WorkerSchedulerConfig config;
-    config.workerCount = helpers < CommandletCookWorkersMax ? helpers : CommandletCookWorkersMax;
-    started_ = config.workerCount != 0 && static_cast<bool>(scheduler_.Start(config));
+CookWorkScheduler::CookWorkScheduler(Allocator& allocator, uint32 workerLimit) noexcept
+    : scheduler_(allocator) {
+    started_ = StartWorkers(scheduler_, CommandletCookWorkersMax, workerLimit);
 }
 
 CookWorkScheduler::~CookWorkScheduler() noexcept {
@@ -352,7 +374,8 @@ bool OpenSession(CommandletOutput& output, Allocator& allocator, StringView comm
 
     if (scope != AssetSessionScope::EngineOnly) {
         if (!CollectPluginModules(output, allocator, command, session.layout,
-                                  *session.context->modules, session.plugins, failure)) {
+                                  *session.context->modules, session.plugins, failure,
+                                  PluginModuleScope::RuntimeAndDeveloper)) {
             return false;
         }
 
@@ -380,6 +403,18 @@ bool OpenSession(CommandletOutput& output, Allocator& allocator, StringView comm
                                  ErrorCodeName(registered.Error()));
             return false;
         }
+    }
+
+    // 플러그인의 hook이다(Docs/Design/BuildTargets 3.13절). 까닭은 등록부가 Error로 남긴다.
+    if (auto registered =
+            RegisterPluginTypeHooks(*session.context->modules, session.hooks, session.hookTokens);
+        !registered) {
+        failure = registered.Error() == ErrorCode::OutOfMemory
+                      ? Result<int32>::Failure(registered.Error())
+                      : Fail(output, allocator, command, 1,
+                             "{}: cannot register the asset type hooks of the plugins",
+                             ErrorCodeName(registered.Error()));
+        return false;
     }
 
     const AssetImporterSetup& setup = session.context->importers;

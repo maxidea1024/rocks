@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/Float16.h>

@@ -177,16 +177,48 @@ TEST(MeshPreview_ClickIgnoresPreviousLod) {
     REQUIRE(bench.Answer(renderer.body, 1));
     CHECK(state.HighlightedSlot() == 2u && state.Lod() == 1);
 
-    // 답이 오는 사이 새 LOD로 바뀌면 답의 인스턴스는 이미 없다. 빈 곳을 누른 것이 아니다.
-    const render::RenderInstanceId previous = renderer.body;
+    // 답이 오는 사이 새 LOD로 바뀌면 답은 앞 LOD의 것이다. 인스턴스 id는 그대로지만 새 LOD의 섹션
+    // 번호로 읽지 않는다. 빈 곳을 누른 것도 아니다.
     bench.Click();
+    REQUIRE(bench.Send());
     renderer.resources.waitingLod = NumericLimits<uint32>::Max();
-    REQUIRE(renderer.Frame() && renderer.adds == 2u && renderer.body != previous);
-    REQUIRE(bench.Answer(previous, 1));
+    REQUIRE(renderer.Frame() && renderer.adds == 1u && renderer.swaps == 1u);
+    REQUIRE(bench.Answer(renderer.body, 1));
     CHECK(state.HighlightedSlot() == 2u && !state.HighlightedSection().HasValue());
     bench.Click();
     REQUIRE(bench.Answer(renderer.body, 1));
     CHECK(state.HighlightedSection() == (MeshSectionRef{1, 1}));
+}
+
+// 답이 오는 사이 메시를 다시 로드하면 답의 인스턴스는 이미 없다. 빈 곳을 누른 것이 아니므로 강조를
+// 고치지도 지우지도 않는다. 새 인스턴스를 누르면 다시 고른다.
+TEST(MeshPreview_ClickIgnoresRebuiltMesh) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    PreviewWorlds worlds;
+    REQUIRE(worlds.registered);
+    PreviewConfig settings(worlds);
+    REQUIRE(settings.ready);
+    SectionRenderer renderer(worlds);
+    SectionBench bench(scene, MeshEditorKind::Skeletal, worlds);
+    REQUIRE(bench.ready && renderer.Attach());
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 2));
+    REQUIRE(renderer.Frame() && renderer.adds == 1u);
+    const render::RenderInstanceId before = renderer.body;
+    MeshPreviewState& state = bench.State();
+    state.HighlightSlot(2);
+    bench.Click();
+    REQUIRE(bench.Send());
+
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 2));
+    REQUIRE(renderer.Frame() && renderer.adds == 2u && renderer.swaps == 0u);
+    REQUIRE(renderer.body != before && !renderer.scene->FindComponent(before).HasValue());
+    REQUIRE(bench.Answer(before, 1));
+    CHECK(state.HighlightedSlot() == 2u && !state.HighlightedSection().HasValue());
+
+    bench.Click();
+    REQUIRE(bench.Answer(renderer.body, 1));
+    CHECK(state.HighlightedSection() == (MeshSectionRef{0, 1}));
 }
 
 // 메시의 Minimum LOD가 1이면 자동은 LOD 1을 그린다. 누른 섹션은 LOD 1의 것이고 자동이 풀리지

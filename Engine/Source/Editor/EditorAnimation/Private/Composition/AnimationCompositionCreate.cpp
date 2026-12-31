@@ -16,11 +16,13 @@
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/AssetEditing/ObjectValue.h>
 #include <EditorBackend/AssetEditing/SiblingAssetPath.h>
+#include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetInlineCreateArgs.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -127,6 +129,37 @@ Result<AssetId> ReadFirstClip(EditorPackageSet& packages, AssetId clip, FirstCli
     return Read::Success(skeleton.Value());
 }
 
+// 이름을 짓는 동안 기억하는 것이다.
+struct ClipNaming {
+    SkeletonAssetCreateServices services;
+    AssetId clip;
+};
+
+// Asset Browser에서 clip의 컴포지션 이름을 짓게 한다.
+Result<void> BeginClipNaming(const SkeletonAssetCreateServices& services,
+                             ShellAssetBrowsing& browsing, AssetId clip, StringView folder,
+                             StringView name, AssetBrowsingToken& pending) noexcept {
+    auto asked = SharedPtr<ClipNaming>::TryMake(services.allocator, ClipNaming{services, clip});
+    if (!asked) {
+        return Result<void>::Failure(asked.Error());
+    }
+
+    auto begun = browsing.BeginCreate(
+        {.folder = folder,
+         .name = name,
+         .type = ObjectTypeIdOf<AnimationComposition>(),
+         .create = AssetCreator::CreateLambda(
+             [kept = asked.Value()](const AssetCreateArgs& args) noexcept {
+                 return CreateAnimationCompositionFromClip(kept->services, args, kept->clip);
+             })});
+    if (!begun) {
+        return Result<void>::Failure(begun.Error());
+    }
+
+    pending = Move(begun.Value());
+    return Result<void>::Success();
+}
+
 EditorAssetSession* FindSession(const SkeletonAssetCreateServices& services) noexcept {
     EditorAssetSession* const session = services.extensions.AssetSession();
     return session != nullptr && session->IsOpen() ? session : nullptr;
@@ -134,15 +167,18 @@ EditorAssetSession* FindSession(const SkeletonAssetCreateServices& services) noe
 
 } // namespace animation_composition_create
 
+SkeletonAssetKind AnimationCompositionAssetKind() noexcept {
+    return animation_composition_create::CompositionKind({});
+}
+
 void BeginAnimationCompositionCreate(const SkeletonAssetCreateServices& services,
                                      const AssetCreationStart& start) noexcept {
-    BeginSkeletonAssetCreate(services, start, animation_composition_create::CompositionKind({}));
+    BeginSkeletonAssetCreate(services, start, AnimationCompositionAssetKind());
 }
 
 Result<AssetId> CreateAnimationComposition(const SkeletonAssetCreateServices& services,
                                            const AssetCreateArgs& args, AssetId skeleton) noexcept {
-    return CreateSkeletonAsset(services, args, skeleton,
-                               animation_composition_create::CompositionKind({}));
+    return CreateSkeletonAsset(services, args, skeleton, AnimationCompositionAssetKind());
 }
 
 Result<AssetId> CreateAnimationCompositionFromClip(const SkeletonAssetCreateServices& services,
@@ -170,6 +206,14 @@ void CreateAnimationCompositionsFromClips(const SkeletonAssetCreateServices& ser
                                           Span<const AssetId> clips,
                                           ShellAssetBrowsing* browsing) noexcept {
     using namespace animation_composition_create;
+    const SharedPtr<AssetBrowsingToken> pending = services.pending.Lock();
+    if (!pending) {
+        // 등록이 끝난 뒤에 남은 메뉴가 불렀다.
+        Log::Warning(LogEditorAnimation,
+                     "Animation compositions are not created because their editor has ended");
+        return;
+    }
+
     EditorAssetSession* const session = FindSession(services);
     if (session == nullptr) {
         Log::Error(LogEditorAnimation,
@@ -185,14 +229,7 @@ void CreateAnimationCompositionsFromClips(const SkeletonAssetCreateServices& ser
     for (const AssetId clip : clips) {
         auto done = SuggestSiblingAssetPath(*session, clip, {.suffix = NameSuffix}, folder, name);
         if (done && clips.Size() == 1 && browsing != nullptr) {
-            done = browsing->BeginCreate(
-                {.folder = folder.View(),
-                 .name = name.View(),
-                 .type = ObjectTypeIdOf<AnimationComposition>(),
-                 .create = AssetCreator::CreateLambda(
-                     [services, clip](const AssetCreateArgs& args) noexcept {
-                         return CreateAnimationCompositionFromClip(services, args, clip);
-                     })});
+            done = BeginClipNaming(services, *browsing, clip, folder.View(), name.View(), *pending);
         } else if (done) {
             done = folder.TryAppend("/");
             if (done) {

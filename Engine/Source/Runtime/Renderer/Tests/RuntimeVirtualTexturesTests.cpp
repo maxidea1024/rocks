@@ -315,14 +315,14 @@ TEST(RuntimeVirtualTextures_RegionOfAWorldBox) {
     const auto region = RuntimeVirtualTextureRegion(
         volume, {Vec3d(1250.0, 2125.0, 10.0), Vec3d(1500.0, 2250.0, 20.0)});
     REQUIRE(region.HasValue());
-    CHECK(math::Abs(region->min.x - 0.25f) < 1e-5f && math::Abs(region->min.y - 0.25f) < 1e-5f);
-    CHECK(math::Abs(region->max.x - 0.5f) < 1e-5f && math::Abs(region->max.y - 0.5f) < 1e-5f);
+    CHECK(math::Abs(region->min.x - 0.25) < 1e-5 && math::Abs(region->min.y - 0.25) < 1e-5);
+    CHECK(math::Abs(region->max.x - 0.5) < 1e-5 && math::Abs(region->max.y - 0.5) < 1e-5);
 
     const auto clipped = RuntimeVirtualTextureRegion(
         volume, {Vec3d(0.0, 2250.0, -500.0), Vec3d(1100.0, 9000.0, 900.0)});
     REQUIRE(clipped.HasValue());
-    CHECK(clipped->min.x == 0.0f && clipped->max.y == 1.0f);
-    CHECK(math::Abs(clipped->max.x - 0.1f) < 1e-5f && math::Abs(clipped->min.y - 0.5f) < 1e-5f);
+    CHECK(clipped->min.x == 0.0 && clipped->max.y == 1.0);
+    CHECK(math::Abs(clipped->max.x - 0.1) < 1e-5 && math::Abs(clipped->min.y - 0.5) < 1e-5);
 
     const Box<double> outside[] = {{Vec3d(0.0, 2000.0, 0.0), Vec3d(999.0, 2500.0, 100.0)},
                                    {Vec3d(1000.0, 2501.0, 0.0), Vec3d(2000.0, 2600.0, 100.0)},
@@ -334,7 +334,7 @@ TEST(RuntimeVirtualTextures_RegionOfAWorldBox) {
     // 다시 그릴 범위는 자르지 않는다. 깊이가 겹치지 않는 것만 없다.
     const auto beside = RuntimeVirtualTextureDamageRegion(volume, outside[0]);
     REQUIRE(beside.HasValue());
-    CHECK(math::Abs(beside->min.x + 1.0f) < 1e-5f && math::Abs(beside->max.x + 0.001f) < 1e-5f);
+    CHECK(math::Abs(beside->min.x + 1.0) < 1e-5 && math::Abs(beside->max.x + 0.001) < 1e-5);
     CHECK(RuntimeVirtualTextureDamageRegion(volume, outside[1]).HasValue());
     CHECK(!RuntimeVirtualTextureDamageRegion(volume, outside[2]).HasValue());
 
@@ -344,13 +344,13 @@ TEST(RuntimeVirtualTextures_RegionOfAWorldBox) {
     const auto turned =
         RuntimeVirtualTextureRegion(volume, {Vec3d(-250.0, 100.0, 0.0), Vec3d(-125.0, 200.0, 1.0)});
     REQUIRE(turned.HasValue());
-    CHECK(math::Abs(turned->min.x - 0.1f) < 1e-5f && math::Abs(turned->max.x - 0.2f) < 1e-5f);
-    CHECK(math::Abs(turned->min.y - 0.25f) < 1e-5f && math::Abs(turned->max.y - 0.5f) < 1e-5f);
+    CHECK(math::Abs(turned->min.x - 0.1) < 1e-5 && math::Abs(turned->max.x - 0.2) < 1e-5);
+    CHECK(math::Abs(turned->min.y - 0.25) < 1e-5 && math::Abs(turned->max.y - 0.5) < 1e-5);
 
     volume.scale.x = 0.0;
     const auto flat = RuntimeVirtualTextureRegion(volume, outside[0]);
     REQUIRE(flat.HasValue());
-    CHECK(flat->min.x == 0.0f && flat->min.y == 0.0f && flat->max.x == 1.0f && flat->max.y == 1.0f);
+    CHECK(flat->min.x == 0.0 && flat->min.y == 0.0 && flat->max.x == 1.0 && flat->max.y == 1.0);
 }
 
 // 바뀐 범위에 닿는 페이지만, 이 장면의 그 가상 텍스처에서만 다시 그린다.

@@ -367,6 +367,65 @@ TEST(EditorAnimation_BlendCellsTextBox) {
     CHECK(!box->IsEnabled());
 }
 
+// 섞인 글 칸은 비어 있고 힌트를 보인다. 친 것만 쓴다.
+TEST(EditorAnimation_CellsTextBoxShowsMixedValues) {
+    using ui::AccessibleAction;
+    CellsBench bench;
+    String text(bench.allocator);
+    REQUIRE(text.TryAssign("Walk"));
+    bench.isMixed = true;
+    auto made = bench.cells.MakeTextBox(
+        bench.allocator, bench.ui,
+        {.read = Delegate<Result<void>(String&)>::CreateLambda(
+             [&text](String& out) noexcept { return out.TryAssign(text.View()); }),
+         .mixed = Delegate<bool()>::CreateLambda([&bench]() noexcept { return bench.isMixed; }),
+         .write = Delegate<void(StringView)>::CreateLambda([&](StringView typed) noexcept {
+             ++bench.writes;
+             bench.isMixed = false;
+             CHECK(text.TryAssign(typed));
+         })});
+    REQUIRE(made && bench.Place(made.Value()));
+    ui::EditableText& editor = Part<ui::EditableTextBox>(made.Value())->Editor();
+    CHECK(editor.GetText().IsEmpty() && ShowsAs(editor.HintText(), "Multiple Values"));
+    // 치지 않고 지나가면 쓰지 않는다.
+    REQUIRE(bench.app.SetFocus(0, editor) && bench.Leave());
+    CHECK(bench.writes == 0);
+    REQUIRE(editor.PerformAccessibleAction(AccessibleAction::SetText, {.text = "Run"}));
+    CHECK(bench.writes == 1 && text.View() == "Run" && editor.GetText() == "Run");
+    CHECK(editor.HintText().IsEmpty());
+
+    // 보이다가 섞이면 비운다. 앞의 글은 쓰지 않는다.
+    bench.isMixed = true;
+    bench.cells.Refresh();
+    CHECK(editor.GetText().IsEmpty() && ShowsAs(editor.HintText(), "Multiple Values"));
+    REQUIRE(bench.app.SetFocus(0, editor) && bench.Leave());
+    CHECK(bench.writes == 1);
+}
+
+// 섞인 체크 칸을 누르면 켠다.
+TEST(EditorAnimation_CellsCheckShowsMixedValues) {
+    CellsBench bench;
+    Optional<bool> isOn;
+    auto made = bench.cells.MakeCheck(
+        bench.allocator, bench.ui,
+        {.read = Delegate<Optional<bool>()>::CreateLambda([&isOn]() noexcept { return isOn; }),
+         .mixed = Delegate<bool()>::CreateLambda([&isOn]() noexcept { return !isOn; }),
+         .write = Delegate<void(bool)>::CreateLambda([&](bool value) noexcept {
+             ++bench.writes;
+             isOn = value;
+         })});
+    REQUIRE(made && bench.Place(made.Value()));
+    ui::CheckBox* const box = Part<ui::CheckBox>(made.Value());
+    REQUIRE(box != nullptr && box->IsEnabled());
+    CHECK(box->GetState() == ui::CheckState::Indeterminate);
+    REQUIRE(Press(box));
+    CHECK(bench.writes == 1 && isOn == Optional<bool>(true));
+    CHECK(box->GetState() == ui::CheckState::Checked);
+    isOn.Reset();
+    bench.cells.Refresh();
+    CHECK(box->GetState() == ui::CheckState::Indeterminate && bench.writes == 1);
+}
+
 TEST(EditorAnimation_BlendCellsCheckAndChoice) {
     CellsBench bench;
     bool isOn = false;

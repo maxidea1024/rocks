@@ -13,6 +13,8 @@ struct RenderSceneLightLighting {
     bool hasStaticLighting = false;
     // 구운 그림자 mask의 채널이다. 없으면 음수다.
     int32 shadowMapChannel = render::RenderNoShadowMapChannel;
+    // 굽는 중의 미리보기가 준 답이다. 미리보기를 끄면 다시 물어야 한다.
+    bool isPreviewed = false;
 
     bool operator==(const RenderSceneLightLighting&) const noexcept = default;
 };

@@ -1,8 +1,12 @@
 // Polyte 소프트웨어 래스터다(엔진 셰이더 타입 PolyteRasterSoftwareCompute — Docs/Design/Polyte 5.5.2절, UE
 // NaniteRasterizer.usf MicropolyRasterize). 그룹 하나가 cluster 하나를 그린다. 정점을 1/256 픽셀 격자로 옮기고, 왼쪽 위
-// 채움 규칙의 정수 모서리식으로 픽셀 중심을 고른다.
+// 채움 규칙의 정수 모서리식으로 픽셀 중심을 고른다. voxel cluster면 brick마다 덮는 픽셀에서 광선을 쏜다(10.6.3절).
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Private/Polyte/PolyteRaster.rsh"
+#include "/Engine/Private/Polyte/PolyteRasterBrick.rsh"
+
+// brick의 사각형을 부풀리는 픽셀 수다.
+static const float PolyteBrickRounding = 1.0 / 16.0;
 
 groupshared int2 PolyteGroupPoints[PolyteLayoutMaxVertices];
 groupshared float PolyteGroupDepths[PolyteLayoutMaxVertices];
@@ -131,6 +135,40 @@ void FillPolyteTriangle(PolyteScreenTriangle tri, uint surfaceCode) {
     }
 }
 
+// 숨긴 섹션만 뺀다. 머티리얼이 깊이를 정하는 섹션도 voxel은 여기서 그린다(10.6.4절).
+void FillPolyteBrick(PolyteDrawCluster draw, PolyteCluster cluster, uint visible, uint index) {
+    const PolyteVoxelCluster voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
+    const PolyteBrick brick = LoadPolyteBrick(polytePages, cluster, index);
+    const PolyteBrickProjection projection = LoadPolyteBrickProjection(draw.view);
+    const PolyteBrickFrame frame = LoadPolyteBrickFrame(draw, cluster, brick, index, voxels.size, projection);
+    const PolyteBrickBounds bounds = BoundPolyteBrick(brick, frame, projection);
+    const float2 size = float2(PolyteRaster.polyteRasterSize.xy);
+    // 중심이 사각형에 드는 픽셀이다. 반올림으로 스치는 픽셀이 빠지지 않게 조금 부풀린다.
+    const float2 low = float2(bounds.low.x * 0.5 + 0.5, bounds.high.y * -0.5 + 0.5) * size - 0.5 - PolyteBrickRounding;
+    const float2 high = float2(bounds.high.x * 0.5 + 0.5, bounds.low.y * -0.5 + 0.5) * size - 0.5 + PolyteBrickRounding;
+    const int2 first = int2(ceil(clamp(low, 0.0.xx, size)));
+    // culling이 고른 brick은 이 한계를 넘지 않는다. 넘어도 반복이 끝나게 한다.
+    const int2 last = min(int2(floor(clamp(high, -1.0.xx, size - 1.0))), first + int(PolyteSoftwareMaxPixels));
+    if (frame.isSolid && PolyteBrickDeviceDepth(frame, projection, bounds.nearest) >= 0.0) {
+        const uint noiseFrame = LoadPolyteNoiseFrame(draw.view);
+        const uint surfaceCode = PolyteSurfaceCode(visible, index);
+        [loop]
+        for (int y = first.y; y <= last.y; ++y) {
+            [loop]
+            for (int x = first.x; x <= last.x; ++x) {
+                const uint2 pixel = uint2(int2(x, y));
+                const PolyteBrickRay ray = MakePolyteBrickRay(frame, projection, PolytePixelNdc(pixel, size));
+                const PolyteBrickHit hit = TracePolyteBrick(polytePages, voxels, brick, ray, frame.nearest, index, pixel,
+                                                            noiseFrame, draw.place);
+                const float device = PolyteBrickDeviceDepth(frame, projection, hit.depth);
+                if (hit.found && device >= 0.0) {
+                    InterlockedMax(polyteVisibility[pixel], EncodePolyteSurface(device, surfaceCode));
+                }
+            }
+        }
+    }
+}
+
 [numthreads(64, 1, 1)]
 void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex) {
     const uint begin = polyteStateRead.Load(PolyteStateMainSoftware * 4u);
@@ -141,7 +179,7 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
     const PolyteDrawCluster draw = LoadPolyteDrawCluster(used ? visible : 0u);
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
-    if (used) {
+    if (used && cluster.brickCount == 0u) {
         const PolyteTransform transform = LoadPolyteTransform(draw);
         const float2 size = float2(PolyteRaster.polyteRasterSize.xy);
         const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
@@ -168,6 +206,14 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
             if (IsPolyteSectionFixedRaster(state) &&
                 SetupPolyteTriangle(corners, flipped, (state & PolyteSectionTwoSided) != 0u, tri)) {
                 FillPolyteTriangle(tri, PolyteSurfaceCode(visible, index));
+            }
+        }
+
+        [loop]
+        for (uint brick = thread; brick < cluster.brickCount; brick += PolyteRasterGroupSize) {
+            const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, brick));
+            if ((state & PolyteSectionHidden) == 0u) {
+                FillPolyteBrick(draw, cluster, visible, brick);
             }
         }
     }

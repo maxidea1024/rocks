@@ -2,6 +2,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 19 | 2026-12-31 | 모듈 빼기와 단계 모듈 목록(3.4절): `TryExcludeModules`, `AppendPhaseModules`. 프로젝트가 켜지 않은 엔진 플러그인을 시작하지 않고, 에디터가 셸 뒤에 싣는 플러그인 모듈을 기술자로 정한다([빌드 타깃](../BuildTargets/03-Design/03.13-PluginExtensionPoints.ko.md) 3.13절). |
+| 18 | 2026-12-31 | 로더 스레드 넘기기(3.17절): `ModuleLoader::AdoptCurrentThread()`. Modular 진입은 메인 스레드에서 로더를 만드는데 메인 스레드 호스트(macOS)는 본문을 게임 스레드에서 돌려, 에디터의 첫 `StartPhase`가 `WrongThread`로 끝나던 문제다 |
 | 17 | 2026-12-18 | 시험 격리(3.11절): 시험 runner가 시험마다 호스트 묶음을 열고 닫는다(`StartPhase(PostConfigInit)` → 본문 → `ShutdownGroup(Host)`). 시험이 남긴 엔진 묶음 사용자는 그 시험의 실패로 적고 되돌린다. 전체 EngineTests에서 앞 시험이 `Load`한 World·Engine 모듈이 프로세스 묶음에 남아 엔진 묶음 시험이 순서에 따라 실패하던 문제다 |
 | 16 | 2026-12-11 | ML5b 셋째 부분([Rocks Strata](../RocksStrata/30-ProjectOpen.ko.md) 30장 ST7b2, MD19): `TryAttachManifest(manifestPath, report, check)`의 선택 인자 `ProjectManifestPluginCheck*`가 프로젝트 manifest를 해석한 뒤 라이브러리를 열기 전에 `plugins` 이름과 `targetPlugins`를 받는다. 거부하면 report `Incompatible`·단계 `"Plugins"`이고 표는 그대로다. 로더는 기술자를 읽지 않는다(해석은 `Projects` 모듈, 대조는 Launch). `ManifestPluginCount()`·`ManifestPluginName(i)`가 실행 파일 manifest `plugins` 이름을 준다(모듈 없는 프로젝트의 엔진 플러그인 대조) |
 | 15 | 2026-12-11 | ML5b 둘째 부분([Rocks Strata](../RocksStrata/30-ProjectOpen.ko.md) 30장 ST7a3): 프로젝트 manifest `plugins` 항목은 `{ name, manifest, root }`다. `root: "Engine"`은 실행 파일 manifest `plugins`의 같은 이름·같은 경로 항목이어야 하고 읽지 않는다(행은 이미 표에 있다). `root: "Project"`는 프로젝트 manifest 폴더의 부모 기준으로 플러그인 manifest를 읽어 3.15절 플러그인 manifest 규칙과 붙인 행 규칙으로 함께 붙인다. 실행 파일 manifest 항목에 `root`가 있으면 오류다(키 둘) |

@@ -1,3 +1,4 @@
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/Perception/AiPerceptionComponent.generated.h>
 #include <Ai/Perception/AiPerceptionComponent.h>
 #include <Ai/Perception/AiPerceptionSystem.h>
@@ -83,7 +84,7 @@ bool PushSenseEvent(Array<Event>& events, const Event& event, StringView sense) 
 }
 
 AiPerceptionSystem* PerceptionSystemOf(World& world) noexcept {
-    return world.GetSubsystem<AiPerceptionSystem>();
+    return FindActiveAiSubsystem<AiPerceptionSystem>(world);
 }
 
 } // namespace

@@ -15,8 +15,8 @@ struct PaintGlyphSource {
     // 이 글리프를 래스터한 쪽이다. 글리프를 그리는 동안 살아 있어야 한다(글리프 텍스처와 같은
     // 수명 — 렌더러 텍스처를 그것이 쥔다).
     GlyphResolver* resolver = nullptr;
-    // resolver가 아는 글꼴 face다(UiCore는 해석하지 않는다).
-    const void* face = nullptr;
+    // resolver가 아는 글꼴 face 번호다(UiCore는 해석하지 않는다 — text::FontFaceId).
+    SlotHandle face{};
     uint32 glyphIndex = 0;
     // 96 DPI 포인트 크기다(배율 전).
     float size = 0.0f;
@@ -29,6 +29,9 @@ struct PaintGlyphSource {
     // penOffset에 펜 위치를 넣어야 한다(비워 두면 글리프 위 끝이 기준선이 되어 아래만 기운다).
     // 유한하지 않으면 기록이 InvalidArgument로 거절한다.
     float skew = 0.0f;
+    // 글리프의 resource를 받은 때의 GlyphResolver::ResourceRevision이다. 지금 값과 다르면 그
+    // resource는 이미 비운 텍스처이므로 기록이 배율 1이어도 다시 찾는다.
+    uint64 resourceRevision = 0;
 };
 
 // 거리장 글자의 픽셀 모드다(Docs/Design/UiToolkit 49.2절 — UE ESlateShader SdfFont·MsdfFont).
@@ -110,6 +113,12 @@ public:
     // 외곽선 두께가 음수·비유한이면 InvalidArgument, 래스터·atlas 실패는 그 오류다.
     virtual Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale,
                                           const PaintGlyphOutline& outline) noexcept = 0;
+
+    // 글리프 텍스처를 모두 비운 횟수다. 글리프를 만드는 쪽이 PaintGlyphSource::resourceRevision에
+    // 싣는다. 비우지 않는 구현은 늘 0이다.
+    virtual uint64 ResourceRevision() const noexcept {
+        return 0;
+    }
 };
 
 } // namespace rocks::ui

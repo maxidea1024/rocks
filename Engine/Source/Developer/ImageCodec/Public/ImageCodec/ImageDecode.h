@@ -83,7 +83,7 @@ struct ImageDecodeLimits {
 // 경고 하나다(NonSrgbSource·IgnoredSourceChannels·IgnoredSourceMips·IgnoredSourceImages — detail은
 // 버린 채널·mip·이미지 수 등).
 struct ImageDecodeWarning {
-    AssetDiagnosticCode code = AssetDiagnosticCode::NonSrgbSource;
+    AssetDiagnosticCode code{};
     uint32 detail = 0;
 };
 
@@ -91,7 +91,7 @@ struct ImageDecodeWarning {
 // 변형 UnsupportedSourceFormat/Unsupported, 손실 형식 LossySource/Unsupported, 한도
 // InvalidSource/CapacityExceeded, 할당 실패 None/OutOfMemory. offset은 판정한 byte 위치(진단용)다.
 struct ImageDecodeFailure {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
     uint64 offset = 0;
 };

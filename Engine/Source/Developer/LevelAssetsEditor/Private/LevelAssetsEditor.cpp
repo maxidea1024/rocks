@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/DerivedAsset.h>
 #include <AssetRuntime/Package.generated.h>

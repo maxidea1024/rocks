@@ -1,4 +1,5 @@
 #include <AssetCooker/CookBulkSource.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
 #include <SoundGraph/SoundGraph.generated.h>

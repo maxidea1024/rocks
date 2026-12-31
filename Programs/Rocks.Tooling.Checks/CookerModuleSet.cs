@@ -17,6 +17,10 @@ public static class CookerModuleSet
 
     private const string Rule = "cooker-module-set";
 
+    // 쿠커가 링크하지 않아도 되는 엔진 모듈이다(3.10절 4항). 셰이더 타입·에셋 타입이 없고, 링크하면 실행 파일 폴더에 큰 재배포 파일이 따라온다:
+    // 웹 페이지 엔진과 CEF(약 400 MB — Docs/Design/UiToolkit 54.4절).
+    private static readonly HashSet<string> HostOnlyModules = new(StringComparer.Ordinal) { "WebBrowserChromium", "Cef" };
+
     // Commandlet이 빌드되는 호스트다.
     private static readonly (NativePlatform Platform, NativeArchitecture Architecture)[] Hosts =
     [
@@ -51,7 +55,9 @@ public static class CookerModuleSet
             IReadOnlyList<string>? cookerModules = null;
             foreach (TargetRules target in rules.Targets)
             {
-                bool shipped = target.Type is TargetType.Game or TargetType.Client && RuleLoader.SupportsPlatform(target.Type, platform);
+                // 설치 SDK로 내보내는 타깃은 실행 파일이 없어 셰이더 라이브러리를 여는 쪽이 아니고, 어느 게임도 쓰지 않는 모듈까지 짓는다(3.14절 BD54).
+                bool shipped = target.Type is TargetType.Game or TargetType.Client && !target.BuildAllRuntimeModules &&
+                    RuleLoader.SupportsPlatform(target.Type, platform);
                 if (!shipped && target != cooker)
                 {
                     continue;
@@ -59,8 +65,7 @@ public static class CookerModuleSet
 
                 try
                 {
-                    var set = DescriptorModuleSet.Resolve(DescriptorOwner.ForEngine(target.Name, target.Plugins, root) with { AllowEnginePluginsEnabledByDefault = target.AllowEnginePluginsEnabledByDefault }, rules.Plugins, platform,
-                        NativeConfiguration.Release, target.Kind);
+                    DescriptorModuleSet set = EngineTargetPlugins.Resolve(target, rules.Modules, rules.Plugins, root, platform, NativeConfiguration.Release);
                     set.Apply(rules.Modules, target.Modules);
                     IReadOnlyList<string> selected = [.. target.Modules, .. set.IncludedPluginModules];
                     if (target == cooker)
@@ -112,7 +117,7 @@ public static class CookerModuleSet
                 NativeModuleInput module = byName[name];
                 bool engineModule = module.Kind != NativeModuleKind.Executable && !pluginModules.Contains(name) &&
                                     module.Type is ModuleType.Runtime or ModuleType.ClientOnly;
-                if (engineModule && !cooker.Contains(name))
+                if (engineModule && !cooker.Contains(name) && !HostOnlyModules.Contains(name))
                 {
                     failures.Add(new($"target {target}", 0, Rule,
                         $"{Rule}: target {target} ({platform} Release) module {name} is not linked into the {CookerTarget}"));

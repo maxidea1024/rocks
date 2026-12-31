@@ -289,6 +289,48 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.InputTarget",
+      "id": "4acfc3079da54785a8b8cea49269f708",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.Moved",
+      "id": "72e9510f6a9b4b6f83b8de2c4f83bfd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.OutputTarget",
+      "id": "157f03a85d8945ce8cacf28ce9d6f949",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.Paint",
+      "id": "ce7e47d55bae49c4ac75391ab9c96f6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.Shape",
+      "id": "5580aa82870d4450bcf6ad2e23c22982",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.Strength",
+      "id": "03899bc9454a44af8c3894266afee817",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "function",
       "name": "Game/Characters/PlayerCharacter.PlayerCharacter.on(JumpAction.Triggered)",
       "id": "658f37a615214dcd9b44fc8da23ab0f2",
@@ -415,6 +457,27 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.ReceiveEditorTick",
+      "id": "2a963fee58ba449db194c315b2a565b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.ReceiveInitialize",
+      "id": "daba376f2a88438886878ebb41253c6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.ReceiveRenderLayer",
+      "id": "45a430230b77472d9acd7a0dbec31657",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "Game/Characters/PlayerCharacter.PlayerCharacter.PickupRange",
       "id": "b741a5808f30442688695579ccaad5d1",
@@ -530,6 +593,13 @@
       "kind": "type",
       "name": "Game/Props/DoorLogic.DoorState",
       "id": "301ebf15309e4e6a89164fe21eda8c8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush",
+      "id": "0c884001704c4f6088ee9c80813ae068",
       "aliases": [],
       "retired": false
     },

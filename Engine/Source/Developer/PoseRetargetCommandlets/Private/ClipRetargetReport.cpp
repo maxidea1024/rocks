@@ -4,6 +4,7 @@
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 

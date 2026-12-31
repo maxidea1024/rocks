@@ -299,12 +299,26 @@ internal sealed partial class ClangAstParser
         // 타입의 직접 위치로 기록한다. 후자의 경우 실제 확장 위치는 attribute에 명시된
         // 동일 파일이어야 하며, 필드의 이름과 타입 시작은 같은 include 문맥에 있어야 한다.
         int directFieldBegin = -1;
-        if (TryExpansion(field, out string? fieldFile, out int fieldExpansion))
+        JsonElement fieldBegin = field.TryGetProperty("range", out JsonElement fieldRange) &&
+            fieldRange.TryGetProperty("begin", out JsonElement rangeBegin) ? rangeBegin : default;
+        if (fieldBegin.ValueKind == JsonValueKind.Object && fieldBegin.TryGetProperty("expansionLoc", out JsonElement expansion))
         {
-            if (fieldFile is null || !CanonicalPath.Equals(fieldFile, declaration.File) || fieldExpansion != begin)
+            // Clang JSON은 파일이 바로 앞에 쓴 위치(loc, spellingLoc 차례)와 같으면 file을 뺀다.
+            string fieldFile = Text(expansion, "file");
+            if (fieldFile.Length == 0 && fieldBegin.TryGetProperty("spellingLoc", out JsonElement spelling))
+            {
+                fieldFile = Text(spelling, "file");
+            }
+
+            // 타입을 매크로로 쓴 필드는 Apple Clang 방식에서 그 매크로의 확장 위치로 기록된다. 직접 타입처럼 마커 바로 뒤여야 한다.
+            if ((fieldFile.Length != 0 && (!File.Exists(fieldFile) || !CanonicalPath.Equals(fieldFile, declaration.File))) ||
+                !expansion.TryGetProperty("offset", out JsonElement expansionOffset) ||
+                !expansionOffset.TryGetInt32(out int fieldExpansion) || fieldExpansion < begin || fieldExpansion > declaration.Offset)
             {
                 throw InvalidPropertySource();
             }
+
+            directFieldBegin = fieldExpansion == begin ? -1 : fieldExpansion;
         }
         else
         {
@@ -566,7 +580,7 @@ internal sealed partial class ClangAstParser
     // column은 Clang처럼 1부터 센 줄 안 byte 위치이며 파일 offset으로 한 번 바꿔 비교한다. 같은 AST로 레코드 색인을 만들어
     // NATIVE 재귀 검사(RMC2205)와 같은 규칙으로 원소의 강한 참조 경로를 계산한다 — 경로가 없으면 Array 실패의 원인이 참조가
     // 아니므로(이동·소멸 noexcept 위반 등) 호출자가 Clang 원문을 유지한다.
-    internal FailedArrayField? FindFieldAt(string json, string file, int line, int column)
+    internal FailedArrayField? FindFieldAt(ReadOnlyMemory<byte> json, string file, int line, int column)
     {
         if (!File.Exists(file) || line < 1 || column < 1)
         {

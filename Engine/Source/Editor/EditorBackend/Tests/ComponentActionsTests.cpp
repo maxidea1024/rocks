@@ -21,11 +21,14 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Environment/SphereReflectionCaptureComponent.generated.h>
+#include <World/Environment/SphereReflectionCaptureComponent.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/Lights/PointLight.h>
 #include <World/SceneComponent.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/InspectorFixture.generated.h>
+#include <WorldTestFixtures/TransientSceneFixture.generated.h>
 
 using namespace rocks;
 
@@ -126,6 +129,12 @@ struct ActionScene {
         return same && same.Value();
     }
 
+    bool MobilityIs(ObjectHandle component, ComponentMobility expected) noexcept {
+        auto mobility = Level().With<SceneComponent>(
+            component, [](SceneComponent& value) noexcept { return value.Mobility(); });
+        return mobility && mobility.Value() == expected;
+    }
+
     void SetMobility(ObjectHandle component, ComponentMobility mobility) noexcept {
         CHECK(Level()
                   .With<SceneComponent>(
@@ -191,6 +200,69 @@ TEST(ComponentActions_AddPlacesNamesAndSelects) {
     CHECK(setup.Level().GetOwningActor(onLight).IsNull() ||
           setup.Level().IsPendingDestroy(onLight));
     CHECK(setup.SelectionIs({setup.plain, third}));
+}
+
+// 클래스 기본값이 Static인 것도 부모의 이동성에 맞춰 붙는다(UE 더하기와 같다).
+TEST(ComponentActions_AddMatchesParentMobility) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionScene setup(env);
+    REQUIRE(setup.Start(env));
+    const ObjectHandle root = setup.Add<SceneComponent>(setup.plain);
+    const ObjectHandle onMovable = setup.Add<SphereReflectionCaptureComponent>(setup.plain);
+    CHECK(setup.ParentOf(onMovable) == root);
+    CHECK(setup.MobilityIs(onMovable, ComponentMobility::Movable));
+
+    // 되돌렸다가 다시 하면 바꾼 이동성과 부모까지 돌아온다.
+    REQUIRE(setup.Document().History().Undo());
+    REQUIRE(setup.Document().History().Redo());
+    CHECK(setup.ParentOf(onMovable) == root);
+    CHECK(setup.MobilityIs(onMovable, ComponentMobility::Movable));
+
+    setup.SetMobility(root, ComponentMobility::Stationary);
+    const ObjectHandle onStationary = setup.Add<SphereReflectionCaptureComponent>(setup.plain);
+    CHECK(setup.ParentOf(onStationary) == root);
+    CHECK(setup.MobilityIs(onStationary, ComponentMobility::Stationary));
+    const ObjectHandle movable = setup.Add<SceneComponent>(setup.plain);
+    CHECK(setup.MobilityIs(movable, ComponentMobility::Movable));
+
+    // Static 부모 밑에서는 기본값 그대로다.
+    setup.SetMobility(root, ComponentMobility::Static);
+    const ObjectHandle onStatic = setup.Add<SphereReflectionCaptureComponent>(setup.plain);
+    CHECK(setup.ParentOf(onStatic) == root);
+    CHECK(setup.MobilityIs(onStatic, ComponentMobility::Static));
+}
+
+// 이미 연 범위 안의 더하기는 선택을 두고, 범위를 취소하면 없던 일이 된다.
+TEST(ComponentActions_AddWithinLeavesTheScopeOpen) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionScene setup(env);
+    REQUIRE(setup.Start(env));
+    const ObjectHandle root = setup.Add<SceneComponent>(setup.plain);
+    const usize records = setup.Records();
+    editor::CommandHeader header;
+    header.document = setup.Document().Id();
+    header.expectedRevision = setup.Document().Revision();
+    editor::EditCommands& commands = setup.scene.levels->Commands();
+    const CommandResult begun = commands.BeginTransaction(header, "Two Parts");
+    REQUIRE(begun.IsSuccess());
+    header.transactionId = begun.transactionId;
+    header.expectedRevision = begun.revision;
+    const editor::ComponentAddRequest request{
+        .actor = setup.plain, .type = ObjectTypeIdOf<SceneComponent>(), .name = "Part"};
+    const CommandResult first = ComponentActions::AddWithin(setup.Target(), header, request);
+    REQUIRE(first.IsSuccess());
+    header.expectedRevision = first.revision;
+    const CommandResult second = ComponentActions::AddWithin(setup.Target(), header, request);
+    REQUIRE(second.IsSuccess());
+    CHECK(setup.LabelIs(first.created, "Part"));
+    CHECK(setup.LabelIs(second.created, "Part1"));
+    CHECK(setup.SelectionIs({setup.plain, root}));
+    CHECK(commands.CancelTransaction(header).IsSuccess());
+    CHECK(setup.Records() == records);
+    CHECK(setup.Level().GetOwningActor(first.created).IsNull() ||
+          setup.Level().IsPendingDestroy(first.created));
 }
 
 TEST(ComponentActions_AddWithoutSelectingAndRejects) {
@@ -360,6 +432,56 @@ TEST(ComponentActions_DeleteSelectsWhatIsLeft) {
     CHECK(!ComponentActions::CanDelete(setup.Level(), declared));
     CHECK(remove({setup.lamp}).issue == CommandIssue::NoTargets);
     CHECK(remove({setup.light}).issue == CommandIssue::InvalidTarget);
+}
+
+// 고른 것을 모두 복제할 수 있어야 켜진다. 사본은 `[Actor, 사본…]`으로 골라진다.
+TEST(ComponentActions_Duplicate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionScene setup(env);
+    REQUIRE(setup.Start(env));
+    const ObjectHandle first = setup.Add<SceneComponent>(setup.plain);
+    const ObjectHandle second = setup.Add<SceneComponent>(setup.plain, first);
+    const ObjectHandle passing =
+        setup.Add<world_fixture::TransientSceneComponent>(setup.plain, first);
+    World& world = setup.Level();
+    const ObjectHandle both[] = {second, first};
+    const ObjectHandle mixed[] = {second, passing};
+    const ObjectHandle twoOwners[] = {second, setup.lamp};
+    const ObjectHandle withActor[] = {setup.plain, second};
+    const ObjectHandle nothing[] = {ObjectHandle{}};
+    CHECK(ComponentActions::CanDuplicate(world, both));
+    CHECK(ComponentActions::CanDuplicate(world, Span<const ObjectHandle>(&setup.lamp, 1)));
+    CHECK(!ComponentActions::CanDuplicate(world, {}));
+    CHECK(!ComponentActions::CanDuplicate(world, mixed));
+    CHECK(!ComponentActions::CanDuplicate(world, twoOwners));
+    CHECK(!ComponentActions::CanDuplicate(world, withActor));
+    CHECK(!ComponentActions::CanDuplicate(world, nothing));
+
+    const usize records = setup.Records();
+    Array<ObjectHandle> copies(setup.allocator);
+    const CommandResult made =
+        ComponentActions::Duplicate(setup.Target(), setup.Document().Revision(), both, copies);
+    REQUIRE(made.IsSuccess() && copies.Size() == 2);
+    CHECK(made.created == copies[0]);
+    CHECK(setup.Records() == records + 1);
+    CHECK(setup.SelectionIs({setup.plain, copies[0], copies[1]}));
+    // 루트(first)의 사본은 루트에, 그 자식의 사본은 루트의 사본에 붙는다.
+    CHECK(setup.ParentOf(copies[1]) == first && setup.ParentOf(copies[0]) == copies[1]);
+
+    // 잠긴 탭은 편집기 선택을 바꾸지 않는다.
+    ComponentEditTarget locked = setup.Target();
+    locked.selects = false;
+    const ObjectHandle one[] = {second};
+    REQUIRE(
+        ComponentActions::Duplicate(locked, setup.Document().Revision(), one, copies).IsSuccess());
+    CHECK(copies.Size() == 1);
+    CHECK(!setup.Document().Selection().Contains(copies[0]));
+
+    CHECK(ComponentActions::Duplicate(setup.Target(), setup.Document().Revision() + 5, one, copies)
+              .status == CommandStatus::Conflict);
+    CHECK(copies.IsEmpty());
+    CHECK(ComponentActions::Duplicate({}, 0, one, copies).issue == CommandIssue::UnknownDocument);
 }
 
 TEST(ComponentActions_AttachVerdicts) {

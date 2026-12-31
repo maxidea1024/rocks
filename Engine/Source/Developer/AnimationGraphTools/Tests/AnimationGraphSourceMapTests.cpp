@@ -2,6 +2,8 @@
 
 #include <AnimationGraph/AnimationProgramFormat.h>
 #include <AnimationGraph/AnimationProgramLimits.h>
+#include <AnimationGraph/Nodes/AnimationSelectByNameProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationSelectByNameProperties.h>
 #include <AnimationGraphTools/AnimationGraphSourceMap.h>
 #include <Base/Compiler.h>
 #include <ContentHashing/ContentHasher.h>
@@ -83,11 +85,83 @@ struct MappedProgram {
 };
 
 bool IsEmptyMap(const AnimationGraphSourceMap& map) noexcept {
-    return map.poses.IsEmpty() && map.machines.IsEmpty() && map.states.IsEmpty() &&
+    return map.poses.IsEmpty() && map.blends.IsEmpty() && map.firstInputNames.IsEmpty() &&
+           map.inputNames.IsEmpty() && map.machines.IsEmpty() && map.states.IsEmpty() &&
            map.transitions.IsEmpty() && map.values.IsEmpty() && map.program == ContentHash();
 }
 
 // --- 노드와 값 ---
+
+// 블렌드의 번호는 그래프의 블렌드 안에서 센다. 클립과 자세만 받는 노드에는 없다.
+TEST(AnimationGraphSourceMap_BlendsOfNodes) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    const Guid clip{1, 1};
+    const Guid firstBlend{2, 1};
+    const Guid secondBlend{2, 2};
+    GraphScene scene(env);
+    scene.AddAsset(AnimationReferenceKind::Clip, clip);
+    scene.AddAsset(AnimationReferenceKind::Blend, firstBlend, AnimationPoseSpace::Pose, 2);
+    scene.AddAsset(AnimationReferenceKind::Blend, secondBlend, AnimationPoseSpace::Pose, 2);
+    const Guid outer = scene.Add(AnimationTwoWayBlendNodeKey);
+    const Guid inner = scene.Add(AnimationTwoWayBlendNodeKey);
+    const Guid playsSecond = scene.Add(AnimationBlendNodeKey, env.BlendAsset(secondBlend));
+    const Guid playsFirst = scene.Add(AnimationBlendNodeKey, env.BlendAsset(firstBlend));
+    const Guid playsClip = scene.Add(AnimationClipNodeKey, env.ClipAsset(clip));
+    scene.Connect(playsSecond, "Pose", outer, "A");
+    scene.Connect(inner, "Pose", outer, "B");
+    scene.Connect(playsFirst, "Pose", inner, "A");
+    scene.Connect(playsClip, "Pose", inner, "B");
+    scene.Connect(outer, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
+
+    const MappedProgram mapped(scene);
+    REQUIRE(mapped.ready && mapped.PosesMatch());
+    REQUIRE(mapped.map.blends.Size() == mapped.map.poses.Size());
+    for (usize index = 0; index < mapped.map.poses.Size(); ++index) {
+        const Guid node = mapped.map.poses[index].node;
+        const Optional<uint32> expected = node == playsFirst    ? Optional<uint32>(0u)
+                                          : node == playsSecond ? Optional<uint32>(1u)
+                                                                : Optional<uint32>();
+        CHECK(mapped.map.blends[index] == expected);
+    }
+}
+
+// 화면에 보이는 이름이고 프로그램의 입력 순서다. 자세 입력이 하나면 이름이 없다.
+TEST(AnimationGraphSourceMap_InputNames) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    GraphScene scene(env);
+    AnimationSelectByNameProperties properties(env.Memory());
+    REQUIRE(properties.names.TryPushBack(env.N("Walk")) &&
+            properties.names.TryPushBack(env.N("Run")));
+    const Guid select = scene.Add(AnimationSelectByNameNodeKey, env.Save(properties));
+    const Guid blend = scene.Add(AnimationTwoWayBlendNodeKey);
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", select, "Pose1");
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", select, "Pose0");
+    scene.Connect(blend, "Pose", select, "Default");
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", blend, "A");
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", blend, "B");
+    scene.Connect(select, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
+
+    const MappedProgram mapped(scene);
+    REQUIRE(mapped.ready && mapped.map.firstInputNames.Size() == mapped.map.poses.Size());
+    for (uint32 index = 0; index < mapped.map.poses.Size(); ++index) {
+        const Guid node = mapped.map.poses[index].node;
+        const Span<const String> names = mapped.map.InputNames(index);
+        if (node == select) {
+            REQUIRE(names.Size() == 3);
+            CHECK(names[0].View() == "Default" && names[1].View() == "Walk" &&
+                  names[2].View() == "Run");
+        } else if (node == blend) {
+            REQUIRE(names.Size() == 2);
+            CHECK(names[0].View() == "A" && names[1].View() == "B");
+        } else {
+            CHECK(names.IsEmpty());
+        }
+    }
+
+    CHECK(mapped.map.InputNames(static_cast<uint32>(mapped.map.poses.Size())).IsEmpty());
+}
 
 // 이어지지 않은 노드와 상수는 프로그램에 없다.
 TEST(AnimationGraphSourceMap_PosesAndValues) {
@@ -128,6 +202,9 @@ TEST(AnimationGraphSourceMap_PosesAndValues) {
           mapped.map.FindValue(move, env.N("Value"))->value.Index() == 2);
     REQUIRE(mapped.IsIn(AnimationValueTable::Result, split, "X") &&
             mapped.IsIn(AnimationValueTable::Result, split, "Y"));
+    CHECK(mapped.map.FindValue(speed, env.N("Value"))->type == AnimationValueType::Float &&
+          mapped.map.FindValue(move, env.N("Value"))->type == AnimationValueType::Vec2 &&
+          mapped.map.FindValue(split, env.N("Y"))->type == AnimationValueType::Float);
     CHECK(mapped.map.FindValue(split, env.N("Y"))->value.Index() ==
           mapped.map.FindValue(split, env.N("X"))->value.Index() + 1);
     CHECK(mapped.IsIn(AnimationValueTable::Result, sum, "Result") &&

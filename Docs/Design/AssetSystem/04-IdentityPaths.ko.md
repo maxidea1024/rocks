@@ -44,7 +44,7 @@
 | `DuplicateAssetId`, `DuplicatePath`, `CaseCollision`, `InvalidPath`, `MissingFile`, `UnregisteredFile`, `CrossMountReference`(4.7절 — EC1) | 식별·경로 |
 | `TypeMismatch`, `MissingDependency`(Hard·Soft), `UnsupportedCycle`, `UnpackagedReference`(패키지에 속하지 않은 객체를 저장 그래프가 참조) | 참조 |
 | `CorruptPackage`, `UnsupportedVersion`, `NewerVersion`, `ExternalModification`, `NotDurable`(경고 — 교체는 됐고 디렉터리 동기화만 실패, 5.5절), `LostBulk`(대상 파일이 사라지거나 바뀌어 아직 읽지 않은 bulk를 저장할 수 없음 — RocksStrata 19.6절, ST4e3 리뷰 2026-12-08), `StaleAutosave`(자동 저장 복구: 원래 파일 상태가 자동 저장 때와 다름 — RocksStrata 19.9절 7, ST4e4a) | 패키지·저장 |
-| `MissingSource`, `SourceChanged`, `InvalidSource`(원본 해석 실패), `UnsupportedSourceFormat`(지원하지 않는 원본 변형, 예: PSD CMYK), `LossySource`, `NonSrgbSource`, `IgnoredSourceChannels`(경고), `IgnoredSourceChunks`(경고 — 오디오 임포터, [오디오 시스템](../AudioSystem/03-Design/03.10-Import.ko.md) 3.10.2절), `SourceSamplesOutOfRange`·`SourcePrimingUnknown`(경고 — IR 임포터, [오디오 시스템](../AudioSystem/03-Design/03.56-Au10eConvolution.ko.md) 3.56.10절), `AbsoluteSourcePath` | 원본 |
+| `MissingSource`, `SourceChanged`, `InvalidSource`(원본 해석 실패), `UnsupportedSourceFormat`(지원하지 않는 원본 변형, 예: PSD CMYK), `LossySource`, `NonSrgbSource`, `IgnoredSourceChannels`(경고), `IgnoredSourceChunks`(경고 — 오디오 임포터, [오디오 시스템](../AudioSystem/03-Design/03.10-Import.ko.md) 3.10.2절), `SourceSamplesOutOfRange`·`SourcePrimingUnknown`(경고 — IR 임포터, [오디오 시스템](../AudioSystem/03-Design/03.56-Au10eConvolution.ko.md) 3.56.10절), `FontExtensionMismatch`·`FontFaceCountReduced`·`FontFaceNotScalable`(경고 — 글꼴 임포터, [글꼴](../Font/14-Ft4Design.ko.md) 14.4절), `FontCharactersMissing`(경고 — 미리 구운 글꼴 임포터, [글꼴](../Font/16-Ft5Design.ko.md) 16.4절), `AbsoluteSourcePath` | 원본 |
 | `ImporterOutdated`, `InvalidImportOption`, `OrphanedOutput`, `UnknownProperty`(모르는 속성 이름), `UnsupportedSetting`(계약 설정의 기본값이 아닌 값 — MA2a 메시 빌드가 보존 설정에 처음 내며 `AssetDiagnosticCode`에 등록), `InvalidSetting`(모순된 조합·숨김 값·쓸 수 없는 값 — 같이 등록, 메시 `buildScale`의 0·비유한 성분, 스킨 빌드 임계값의 음수·비유한 값과 음수 `boneInfluenceLimit`), `SrgbIgnored`(경고 — 선형 설정·float 출력의 SRGB), `PreserveBorderWithWrap`(경고), `NuggetConflict`(경고 — 쿠킹 너겟 Put의 같은 키 다른 값, 12.14절), `SourceCleared`(경고 — 묶음 원본 재구성이 원본을 비움, 12.14절 A5j2), `EncoderUnavailable`(경고 — 압축 형식의 인코더가 아직 없어 대체, 12.17절 TD11), `PlatformFormatFallback`(경고 — 프로필 backend가 고른 형식을 샘플링 보장하지 않아 대체, 12.17절 TD12), `DownscaleIgnored`(경고 — Downscale 값이 NoMipmaps·Texture2D 조건을 못 맞춰 쓰이지 않음, detail = 이유 1 mip·2 Texture2D 아님, 12.18 TP3), `CurveImportRowSkipped`(경고 — 커브 임포트가 행·항목 하나를 건너뜀, detail = CSV 물리 줄 번호·JSON 원소 번호, [CurveAssets](../CurveAssets/05-ImportCook.ko.md) 5.1절), `CurveTableUnusedRows`(경고 — 커브 표 쿠킹이 모드가 쓰지 않는 맵을 비움, 쿠킹 진단 setting = 버린 행 수, CurveAssets 5.3절) | 임포트·설정 |
 | `CorruptEntry`(에셋 너겟 항목·게시 패키지 파일 손상), `IncompatibleCook`(부분 쿠킹 병합 불가·런타임 프로파일 불일치), `NeverCookReferenced`, `InvalidGameFeatureData`(기능 데이터의 빈 action·쿠킹이 빼는 action·맞지 않는 설정 — [ModularGameplay](../ModularGameplay/06-GameFeaturesDetails.ko.md) 6.3절), `InvalidAbilityEffect`(적용할 수 없는 능력 효과 — [Abilities](../Abilities/03-EffectAsset.ko.md) 3.6절), `InvalidTagEffectTable`(쓸 수 없는 태그 효과 테이블 — [Abilities](../Abilities/05-EffectRules.ko.md) 5.7절), `InvalidAbilityDefinition`(쓸 수 없는 능력 정의 — [Abilities](../Abilities/06-Abilities.ko.md) 6.1절), `InvalidAbilityInputMap`(쓸 수 없는 능력 입력 표 — [Abilities](../Abilities/06-Abilities.ko.md) 6.7절), `InvalidAbilityKit`(줄 수 없는 능력 목록 — [Abilities](../Abilities/11-ToolsTests.ko.md) 11.2.1절), `InvalidAbilityCue`(낼 수 없는 연출 — [Abilities](../Abilities/08-Cues.ko.md) 8.5절), `DuplicateAbilityCueTag`(같은 태그를 맡은 연출이 또 있음 — 같은 절) | 에셋 너겟·쿠킹 |
 | `AliasResolved`, `RootLost`(감시 루트 소실), `CrossMountReference`(`/Engine` 패키지가 `/Game` 객체를 참조 — 저장 오류, 4.7절 5) | 그 밖 |
@@ -57,6 +57,49 @@
 | `PrefabOverrideOrphaned`(override 항목 대상 노드·경로가 원형에 없음), `PrefabOverrideTypeMismatch`(항목 WireType·key 종류가 현재 필드와 다름), `PrefabOverrideNeedsReview`(대상 노드 타입 저장 버전이 달라 검토 필요), `PrefabAddedNodeParentMissing`(추가 노드 부모가 없거나 삭제됨), `PrefabNodeNameConflict`(같은 Actor 안 Component 이름이 겹침), `PrefabReferenceToRemovedNode`(값이 삭제한 원형 노드를 가리켜 null로 읽음), `PrefabRemoveNotAllowed`(삭제할 수 없는 노드 — 선언 subobject·유일 루트), `PrefabOverrideLimit`(override 집합 한도 초과), `PrefabOverridePathInvalid`(override 집합 형식 규칙 위반), `PrefabEditScopeViolation`(저장물의 편집 위치 위반) | 프리팹 인스턴스 override([Prefab](../Prefab/10-Pf4Override.ko.md) 13.3·13.9절 — PF4c에서 `AssetDiagnosticCode`에 등록, 2026-12-08. `PrefabReferenceToRemovedNode`만 경고, 나머지는 오류 — 형식 위반은 호출자 `InvalidArgument`·읽은 집합 `CorruptData`(`CorruptPackage`), 한도 `CapacityExceeded`. 고아·검토는 편집기 구성에서 진단만 남긴다) |
 | `PrefabCycle`(기준·중첩 사슬이 자기에게 돌아옴), `PrefabDepthExceeded`(기준 사슬 길이 `MaxPrefabBaseDepth`·중첩 깊이 `MaxPrefabNestingDepth` 초과), `PrefabMissingBase`·`PrefabMissingNested`(기준·중첩 prefab이 없음), `PrefabCrossReferenceLimit`(본문에서 중첩 노드로 가는 참조 행이 `MaxPrefabCrossReferences` 초과) | 프리팹 variant·중첩([Prefab](../Prefab/12-Pf6NestingVariant.ko.md) 15.3절 — PF6a에서 `AssetDiagnosticCode`에 등록, 2026-12-10. 모두 오류 — 순환은 편집 `InvalidArgument`·로드 `CorruptData`(`CorruptPackage`), 한도 `CapacityExceeded`, 없음 `MissingDependency`) |
 | `PrefabAddedNodeAbsorbed`(Apply로 원형에 들어간 추가 노드를 그 원형 노드로 흡수 — 같은 NodeGuid·Outer·타입), `PrefabAddedNodeAddressChanged`(흡수로 Actor 노드 Entity가 바뀌어 다른 Level·세이브 참조를 고칠 수 없음 — 비Actor 노드는 SoftEntityId가 소유 Actor와 이름으로 가리켜 내지 않는다), `PrefabApplySkipped`(Apply가 고른 항목을 옮기지 못하고 건너뜀) | 프리팹 Apply([Prefab](../Prefab/17-Pf7cApply.ko.md) 16.28.7절·16.29절 — PF7c1에서 `AssetDiagnosticCode`에 등록, 2026-12-11. 모두 경고 — spawn·펼치기·Apply는 성공하고 진단만 남긴다. 중첩 층 흡수의 쿡 거부는 PF8) |
+
+#### 4.6.1 진단 코드 헤더 나누기(개정 75 — 구현, 빌드 전)
+
+**문제.** `AssetDiagnostic.h` 하나에 코드 목록(`enum class AssetDiagnosticCode`)과 진단 struct가 함께 있다. 공개·내부 헤더 83개가 이 헤더를 include하므로, 목록 끝에 코드 하나를 더해도 목록을 쓰지 않는 파일까지 다시 컴파일된다. 2026-12-31까지 14일 동안 커밋 88개가 이 헤더를 고쳤다.
+
+**나눈 뒤의 헤더**(둘 다 `AssetRuntime/Public/AssetRuntime`):
+
+| 헤더 | 담는 것 | include하는 쪽 |
+|---|---|---|
+| `AssetDiagnosticCode.h`(새 파일) | 코드 목록과 그 주석. `<Base/Types.h>`만 include한다 | 코드의 이름을 쓰는 `.cpp`, 그리고 이름을 쓰는 `Private`·`Tests` 헤더 |
+| `AssetDiagnostic.h` | `enum class AssetDiagnosticCode : uint16;`(전방 선언), `AssetDiagnosticName`, `AssetDiagnosticIsWarning`, `struct AssetDiagnostic`, `FailAsset` | 지금과 같다. `AssetDiagnosticCode.h`를 include하지 않는다 |
+
+**규칙**
+
+1. 공개 헤더는 `AssetDiagnosticCode.h`를 include하지 않고 코드의 이름도 쓰지 않는다. 목록 헤더 자신만 예외다. 공개 헤더 하나만 어겨도 그 헤더를 읽는 모든 파일이 다시 목록에 묶인다(아래 표의 "나누기만").
+2. 헤더에서 "진단 없음"은 `{}`로 쓴다: `AssetDiagnosticCode code{};`, 인자 기본값 `AssetDiagnosticCode code = {}`, 비교 `code == AssetDiagnosticCode{}`. 이름을 이미 쓰는 `Private`·`Tests` 헤더와 `.cpp`는 `AssetDiagnosticCode::None`을 그대로 쓴다.
+3. 0이 `None`임은 `AssetDiagnosticCode.h`의 목록 바로 뒤에서 단언한다: `static_assert(AssetDiagnosticCode{} == AssetDiagnosticCode::None);`. 밑 타입이 전방 선언과 다르면 두 헤더를 함께 읽는 파일에서 컴파일 오류가 난다.
+4. 코드의 이름을 쓰는 파일은 `AssetDiagnosticCode.h`를 직접 include한다. 유니티 묶음에서는 이웃 파일의 include가 빠진 것을 가리므로 정책 검사로 본다(아래).
+
+**목록 말고 손볼 곳**
+
+- `FailAsset`은 코드를 인자로만 받으므로 본문은 그대로다.
+- `AssetIndexDiagnosticIsWarning`(`AssetIndex.h`)과 `IsPrefabCookedRejectedIssue`(`PrefabOverrideIssue.h`)는 본문에서 이름을 쓴다. 선언만 남기고 본문을 `.cpp`로 옮긴다. 다른 모듈이 부르므로 모듈의 API 매크로를 붙인다. `constexpr`로 부르는 곳은 없다.
+- 이름 붙은 기본값 셋을 `{}`로 바꾼다: `ExchangeSettingWarning::code`, `TextureSettingIssue::code`(둘 다 `UnsupportedSetting`), `ImageDecodeWarning::code`(`NonSrgbSource`).
+- **`ExchangeSettingWarning`의 기본값에 기대는 곳이 셋 있다**: `ExchangeSettings.cpp`의 경고 추가 함수, `UnrealMaterialFunctionInstanceImporter.cpp`의 모르는 키 경고, 시험 `ExchangeMaterialSettingsTests.cpp`의 그래프 경고다. 기본값만 바꾸면 컴파일은 된다. 그런데 앞의 둘은 `Warn`이 경고가 아닌 코드를 거절해 임포트가 `InvalidArgument`로 실패하고, 시험은 통과하면서 보려던 것을 보지 못한다. 세 곳이 `UnsupportedSetting`을 직접 넣는다. 나머지 두 struct는 만드는 곳이 모두 코드를 넣는다. 공개 헤더에서 `None`이 아닌 기본값은 이 셋뿐이다.
+- 시험 도우미 `ManifestTestSupport.h`는 이름을 쓰는 함수의 본문을 `.cpp`로 옮긴다. 시험 파일 여럿을 목록에 묶고 있었다. `AssetImportTestSupport.h`는 옮기지 않는다. 이름을 쓰는 것이 가상 함수라 이 헤더를 쓰는 EditorTests도 새 `.cpp`를 담아야 하는데, 줄어드는 것은 9개쯤이다.
+- `AssetDiagnosticName`과 `AssetDiagnosticIsWarning`의 본문은 `PackageReader.cpp`에서 새 `AssetDiagnostic.cpp`로 옮긴다. 패키지 reader와 상관없는 이름 테이블이기 때문이다.
+
+**그대로인 것.** 이 enum은 리플렉션 타입이 아니다(`ROCKS_ENUM`이 없고, 도구와 stable ID 파일에도 이름이 없다). 그래서 MetaCompiler와 생성 코드는 바뀌지 않는다. 메시 너겟 헤더는 경고를 번호로 저장하고, Ignis 진단은 `detail`에 번호를 싣는다. 값과 순서를 바꾸지 않으므로 너겟과 쿠킹 결과도 그대로다. 새 코드는 지금처럼 목록 맨 끝에만 더한다.
+
+**효과.** 코드 하나를 더할 때 다시 컴파일되는 컴파일 단위의 수다. 2026-12-31의 빌드 셋이 남긴 의존 기록(`.obj.deps`)에서 셌다. "뒤"의 수는 바꾼 코드에서 목록 헤더를 include하는 파일을 읽는 단위를 센 것이고, 빌드로 잰 값이 아니다. 유니티 묶음은 한 단위로 센다. "나누기만"은 공개 헤더 다섯이 이름을 그대로 쓸 때의 추정이다.
+
+| 빌드 | 전체 단위 | 앞 | 나누기만 | 뒤 |
+|---|---|---|---|---|
+| EditorTests Debug | 4,720 | 1,480 | 809 | 125 |
+| EngineTests Debug | 3,942 | 969 | 451 | 298 |
+| RocksStrata Development | 3,936 | 1,177 | 752 | 120 |
+
+**정책 검사** `diagnostic-code-list`(`PolicyChecks.DiagnosticCodes.cs`). 목록 헤더 자신을 뺀 공개 헤더가 목록을 include하거나(꺾쇠와 따옴표 모두) 주석·문자열 밖에서 코드의 이름, 별칭(`using C = AssetDiagnosticCode`), `using enum`을 쓰면 실패다. 그 밖의 파일은 이 셋 가운데 하나를 쓰면서 `<AssetRuntime/AssetDiagnosticCode.h>`를 직접 include하지 않으면 실패다. 별칭을 헤더에서 받아 쓰는 시험은 그 헤더의 include로 충분하다. 공개 헤더가 내부 헤더를 거쳐 목록을 끌어오는 길은 보지 않는다(지금은 없다).
+
+**시험.** 이름 테이블 시험 `AssetPackage_DiagnosticNames`가 목록과 이름을 그대로 지킨다. 기본값에 기대던 두 곳의 경고 코드는 `ExchangeSettingsTests.cpp`와, 모르는 키를 가진 fixture `MFI_UnknownKey`를 임포트하는 `UnrealExchangeMaterial_FunctionInstance`가 본다. 정책 검사는 `Policy.DiagnosticCodeListStaysOutOfPublicHeaders`가 어기는 예와 지키는 예를 본다. 빌드한 뒤 코드 하나를 더한 계획(plan)으로 위 표의 수를 다시 센다.
+
+**다른 브랜치에 맞추기.** include 줄과 헤더의 `{}`는 스크립트로 넣었다. 다른 브랜치는 트렁크를 합친 뒤 같은 스크립트를 돌린다(여러 번 돌려도 결과가 같다). 코드를 더한 브랜치는 `AssetDiagnostic.h`에서 충돌하므로 트렁크의 파일을 고르고 새 코드를 `AssetDiagnosticCode.h`의 목록 끝에 옮긴다.
 
 ### 4.7 엔진 콘텐츠 마운트 `/Engine`(설계 — 2026-11-29, EC1a·EC1b)
 

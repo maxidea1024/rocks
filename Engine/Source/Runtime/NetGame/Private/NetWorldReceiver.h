@@ -432,6 +432,12 @@ private:
     void ReportLostTarget(ObjectHandle object, ObjectHandle parent) noexcept;
     // loose는 고리를 풀려고 뗀 component다.
     void ReportLoosened(ObjectHandle loose, ObjectHandle moved) noexcept;
+    // loose를 떼기 전에 부른다. 서버가 놓은 자리에 그대로 있던 딸린 것이면 적어 두었다가
+    // ReturnLoosened가 다시 붙인다. 적을 메모리가 없으면 거짓이다.
+    [[nodiscard]] bool NoteLoosenedCompanion(ObjectHandle loose) noexcept;
+    // 고리를 풀려고 뗀 딸린 것 가운데 이제 고리 없이 붙일 수 있는 것을 다시 놓게 한다. 받은 값이
+    // 바뀌지 않아 그대로 두면 다시 붙지 않는다.
+    void ReturnLoosened() noexcept;
     void CheckSocket(ObjectHandle object, ObjectHandle component, StringView socket) noexcept;
     void ReportUnplaced(ObjectHandle object, ErrorCode error) noexcept;
 
@@ -463,6 +469,8 @@ private:
     // RequestRerooted가 쓰는 자리다.
     Array<ObjectHandle> rerooted_;
     Array<RootlessPlace> rootless_;
+    // 고리를 풀려고 뗀, 서버가 놓은 자리에 있던 딸린 Actor다.
+    Array<ObjectHandle> loosened_;
     // 서버가 놓은 딸린 것이다. 없어질 때까지 있다. 받은 Actor는 World가 기억한다.
     HashSet<ObjectHandle> releasedCompanions_;
     // NetComponentState::placement다.

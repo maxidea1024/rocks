@@ -246,19 +246,29 @@ struct IkNodeScene : PlayScene {
     bool StartIk(std::initializer_list<GoalPins> goals,
                  std::initializer_list<AnimationValueRef> inputs,
                  const IkNodeOptions& options = {}) noexcept {
-        PlaceIk(goals, inputs, options);
+        return StartIkWith(goals, Span<const AnimationValueRef>(inputs.begin(), inputs.size()),
+                           options);
+    }
+
+    // 핀의 수가 실행 중에 정해지는 StartIk다.
+    bool StartIkWith(std::initializer_list<GoalPins> goals, Span<const AnimationValueRef> inputs,
+                     const IkNodeOptions& options = {}) noexcept {
+        PlaceIkWith(goals, inputs, options);
         return Start();
     }
 
     void PlaceIk(std::initializer_list<GoalPins> goals,
                  std::initializer_list<AnimationValueRef> inputs,
                  const IkNodeOptions& options = {}) noexcept {
+        PlaceIkWith(goals, Span<const AnimationValueRef>(inputs.begin(), inputs.size()), options);
+    }
+
+    void PlaceIkWith(std::initializer_list<GoalPins> goals, Span<const AnimationValueRef> inputs,
+                     const IkNodeOptions& options = {}) noexcept {
         (void)t.Pose(AnimationOutputNodeKey, {IkNode});
-        if (options.startsFromReferencePose) {
-            (void)t.Pose(IkRigNodeKey, {}, inputs);
-        } else {
-            (void)t.Pose(IkRigNodeKey, {IkNode + 1}, inputs);
-        }
+        const uint32 node = options.startsFromReferencePose ? t.Pose(IkRigNodeKey, {})
+                                                            : t.Pose(IkRigNodeKey, {IkNode + 1});
+        t.tables.poses[node].inputs = t.InputsOf(inputs);
 
         WriteProperties(goals, options);
         if (!options.startsFromReferencePose) {

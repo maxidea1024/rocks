@@ -23,6 +23,16 @@ constexpr TextLiteral BuildTip =
 constexpr TextLiteral QualitySectionText = Loc("Shell.Menu.Build.QualityLevel", "Quality Level");
 constexpr TextLiteral QualityTip =
     Loc("Shell.Menu.Build.QualityTip", "The quality that Build Lighting uses.");
+constexpr TextLiteral PreviewText =
+    Loc("Shell.Menu.Build.PreviewLighting", "Preview While Building");
+constexpr TextLiteral PreviewTip =
+    Loc("Shell.Menu.Build.PreviewLightingTip",
+        "Shows the lighting in the level viewport while it is being built. If this is off when a "
+        "build starts, that build has no preview.");
+constexpr TextLiteral BarsText = Loc("Shell.Menu.Build.ProgressBars", "Show Progress Bars");
+constexpr TextLiteral BarsTip =
+    Loc("Shell.Menu.Build.ProgressBarsTip",
+        "Draws a green bar on each lightmap of the preview that shows how much of it is done.");
 constexpr TextLiteral CancelTip =
     Loc("Shell.Menu.Build.CancelLightingTip", "Stops the lighting build that is running.");
 constexpr TextLiteral NoLevelTip =
@@ -127,6 +137,10 @@ Result<void> ShellLightingMenu::AddEntries() noexcept {
     }
 
     if (added) {
+        added = AddPreviewChecks();
+    }
+
+    if (added) {
         added =
             registry_.AddEntry(owner_, ShellBuildMenuName, ShellBuildLightingSection,
                                {.kind = MenuEntryKind::Action,
@@ -187,6 +201,41 @@ Result<void> ShellLightingMenu::AddQualities() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ShellLightingMenu::AddPreviewChecks() noexcept {
+    using namespace ShellLightingMenu_cpp;
+    ShellLightingPreferences* preferences = &preferences_;
+    if (auto added = registry_.AddEntry(
+            owner_, ShellBuildMenuName, ShellBuildLightingSection,
+            {.kind = MenuEntryKind::Action,
+             .name = ShellPreviewLightingEntry,
+             .label = PreviewText,
+             .action = {.execute = Delegate<void()>::CreateLambda([preferences]() noexcept {
+                            preferences->SetShowsPreview(!preferences->ShowsPreview());
+                        }),
+                        .isChecked = Delegate<bool()>::CreateLambda(
+                            [preferences]() noexcept { return preferences->ShowsPreview(); }),
+                        .check = ui::MenuCheckKind::Check,
+                        .toolTip = Text(PreviewTip)}});
+        !added) {
+        return added;
+    }
+
+    return registry_.AddEntry(
+        owner_, ShellBuildMenuName, ShellBuildLightingSection,
+        {.kind = MenuEntryKind::Action,
+         .name = ShellLightingBarsEntry,
+         .label = BarsText,
+         .action = {.execute = Delegate<void()>::CreateLambda([preferences]() noexcept {
+                        preferences->SetShowsProgressBars(!preferences->ShowsProgressBars());
+                    }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [preferences]() noexcept { return preferences->ShowsPreview(); }),
+                    .isChecked = Delegate<bool()>::CreateLambda(
+                        [preferences]() noexcept { return preferences->ShowsProgressBars(); }),
+                    .check = ui::MenuCheckKind::Check,
+                    .toolTip = Text(BarsTip)}});
 }
 
 } // namespace rocks::editor

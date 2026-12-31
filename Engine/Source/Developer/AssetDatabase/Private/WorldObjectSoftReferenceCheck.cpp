@@ -1,5 +1,7 @@
 #include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // World 객체를 가리키는 Soft 참조 값 검사다(Docs/Design/LevelPackage 4.3절).
 namespace rocks {
 

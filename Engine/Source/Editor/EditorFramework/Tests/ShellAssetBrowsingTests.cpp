@@ -2,7 +2,9 @@
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
 #include <TestSupport/Test.h>
 
 // 셸 에셋 브라우저 연결 시험이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5, 20.10절 STD162): 걸린
@@ -16,6 +18,9 @@ using namespace rocks;
 namespace shell_asset_browsing_tests_file {
 
 using editor::AssetBrowsingProvider;
+using editor::AssetBrowsingToken;
+using editor::AssetCreateArgs;
+using editor::AssetCreator;
 using editor::PanelHost;
 using editor::ShellAssetBrowsing;
 
@@ -55,6 +60,11 @@ public:
 
     Result<void> BeginCreate(editor::AssetInlineCreateArgs&& args) noexcept override {
         ++creates;
+        if (isNaming) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        create = Move(args.create);
         if (auto kept = imported.TryAssign(args.folder); !kept) {
             return kept;
         }
@@ -65,12 +75,55 @@ public:
     Array<AssetId> selected;
     // 마지막으로 임포트하거나 만들라고 한 폴더다.
     String imported;
+    editor::AssetCreator create;
+    // 이름을 짓는 중이라 새 요청을 거절한다.
+    bool isNaming = false;
     uint32 creates = 0;
     uint32 imports = 0;
     uint32 shows = 0;
     AssetId shown{};
     usize shownCount = 0;
     ErrorCode result = ErrorCode::None;
+};
+
+// 이름 짓기를 시작하고, 만드는 함수가 언제 사라지는지 본다.
+struct NamingBench {
+    NamingBench() noexcept : browsing(allocator), provider(allocator) {
+        auto made = SharedPtr<int32>::TryMake(allocator, 0);
+        ready = made && browsing.AddProvider(provider, nullptr, StringView());
+        if (made) {
+            calls = Move(made.Value());
+        }
+    }
+
+    ~NamingBench() noexcept {
+        browsing.RemoveProvider(provider);
+    }
+
+    Result<AssetBrowsingToken> Begin() noexcept {
+        return browsing.BeginCreate(
+            {.folder = "/Game",
+             .name = "A",
+             .create = AssetCreator::CreateLambda([kept = calls](const AssetCreateArgs&) noexcept {
+                 ++*kept;
+                 return Result<AssetId>::Success(FirstAsset);
+             })});
+    }
+
+    Result<AssetId> Name() const noexcept {
+        return provider.create.Execute({.path = "/Game/A"});
+    }
+
+    // 만드는 함수가 남아 있는지다. 함수가 calls를 하나 쥔다.
+    bool HoldsCreator() const noexcept {
+        return calls.UseCount() > 1;
+    }
+
+    SystemAllocator allocator;
+    ShellAssetBrowsing browsing;
+    RecordingProvider provider;
+    SharedPtr<int32> calls;
+    bool ready = false;
 };
 
 // 앞에 낸 패널 id·횟수를 남기는 시험 자리다.
@@ -268,6 +321,116 @@ TEST(ShellAssetBrowsing_ImportInto) {
     browsing.RemoveProvider(drawer);
     browsing.RemoveProvider(docked);
     browsing.SetFallbackRevealer({});
+}
+
+// 토큰을 쥔 동안에만 만드는 함수가 남고, 답은 한 번이다(33.12절 10 STD451).
+TEST(ShellAssetBrowsing_CreateAnswersWhileTheTokenIsHeld) {
+    NamingBench bench;
+    REQUIRE(bench.ready);
+    auto begun = bench.Begin();
+    REQUIRE(begun && begun.Value().IsActive() && bench.HoldsCreator());
+    const auto named = bench.Name();
+    CHECK(named && named.Value() == FirstAsset);
+    CHECK(*bench.calls == 1 && !begun.Value().IsActive() && !bench.HoldsCreator());
+    CHECK(bench.Name().Error() == ErrorCode::Cancelled && *bench.calls == 1);
+}
+
+TEST(ShellAssetBrowsing_TokenReleasesTheCreator) {
+    NamingBench bench;
+    REQUIRE(bench.ready);
+    auto begun = bench.Begin();
+    REQUIRE(begun);
+    AssetBrowsingToken token = Move(begun.Value());
+    CHECK(token.IsActive() && !begun.Value().IsActive());
+    begun.Value().Reset();
+    CHECK(token.IsActive() && bench.HoldsCreator());
+    token.Reset();
+    CHECK(!token.IsActive() && !bench.HoldsCreator());
+    CHECK(bench.Name().Error() == ErrorCode::Cancelled && *bench.calls == 0);
+    token.Reset();
+
+    // 결과를 버리면 바로 끝난다.
+    (void)bench.Begin();
+    CHECK(!bench.HoldsCreator() && bench.Name().Error() == ErrorCode::Cancelled);
+
+    // 새 토큰을 대입하면 앞의 요청이 끝난다.
+    auto first = bench.Begin();
+    REQUIRE(first);
+    token = Move(first.Value());
+    const AssetCreator firstCreator = Move(bench.provider.create);
+    auto second = bench.Begin();
+    REQUIRE(second);
+    token = Move(second.Value());
+    CHECK(firstCreator.Execute({.path = "/Game/A"}).Error() == ErrorCode::Cancelled);
+    CHECK(token.IsActive() && bench.Name() && *bench.calls == 1);
+}
+
+// 사용자가 이름 짓기를 그만두면 브라우저가 함수를 버린다.
+TEST(ShellAssetBrowsing_TokenSeesTheNamingDiscarded) {
+    NamingBench bench;
+    REQUIRE(bench.ready);
+    const auto begun = bench.Begin();
+    REQUIRE(begun);
+    bench.provider.create = {};
+    CHECK(!begun.Value().IsActive() && !bench.HoldsCreator() && *bench.calls == 0);
+}
+
+// 만드는 함수 안에서 같은 자리에 새 토큰을 두어도 하던 일이 끝까지 돈다.
+TEST(ShellAssetBrowsing_CreatorMayStartTheNextRequest) {
+    NamingBench bench;
+    REQUIRE(bench.ready);
+    AssetBrowsingToken token;
+    bool isIntact = false;
+    auto begun = bench.browsing.BeginCreate(
+        {.folder = "/Game",
+         .name = "A",
+         .create = AssetCreator::CreateLambda(
+             [&bench, &token, &isIntact, kept = bench.calls](const AssetCreateArgs&) noexcept {
+                 auto next = bench.Begin();
+                 if (next) {
+                     token = Move(next.Value());
+                 }
+
+                 // 새 요청의 것까지 셋이다.
+                 isIntact = kept.UseCount() == 3;
+                 return Result<AssetId>::Success(SecondAsset);
+             })});
+    REQUIRE(begun);
+    token = Move(begun.Value());
+    // 브라우저는 함수를 꺼낸 뒤 부른다.
+    const AssetCreator answering = Move(bench.provider.create);
+    const auto made = answering.Execute({.path = "/Game/A"});
+    CHECK(made && made.Value() == SecondAsset && isIntact);
+    CHECK(token.IsActive() && bench.Name() && *bench.calls == 1);
+}
+
+// 거절된 요청은 함수를 남기지 않고, 이름을 짓던 앞 요청은 그대로다.
+TEST(ShellAssetBrowsing_FailedCreateKeepsTheFirstRequest) {
+    NamingBench bench;
+    REQUIRE(bench.ready);
+    const auto first = bench.Begin();
+    REQUIRE(first);
+    const uint64 held = bench.calls.UseCount();
+    bench.provider.isNaming = true;
+    CHECK(bench.Begin().Error() == ErrorCode::Busy);
+    CHECK(first.Value().IsActive() && bench.calls.UseCount() == held);
+    CHECK(bench.Name() && *bench.calls == 1);
+
+    // provider가 함수를 받아 두고 실패해도 남지 않는다.
+    bench.provider.isNaming = false;
+    bench.provider.result = ErrorCode::NotFound;
+    CHECK(bench.Begin().Error() == ErrorCode::NotFound && !bench.HoldsCreator());
+    CHECK(bench.Name().Error() == ErrorCode::Cancelled && *bench.calls == 1);
+}
+
+// 만드는 함수가 없으면 빈 채로 넘긴다. 브라우저가 종류의 함수를 쓴다.
+TEST(ShellAssetBrowsing_CreateWithoutAFunction) {
+    NamingBench bench;
+    REQUIRE(bench.ready);
+    const auto begun = bench.browsing.BeginCreate({.folder = "/Game", .name = "A"});
+    REQUIRE(begun);
+    CHECK(!begun.Value().IsActive() && bench.provider.creates == 1 &&
+          !bench.provider.create.IsBound());
 }
 
 } // namespace shell_asset_browsing_tests_file

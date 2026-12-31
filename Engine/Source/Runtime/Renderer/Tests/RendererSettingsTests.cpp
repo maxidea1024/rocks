@@ -1,7 +1,10 @@
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
+#include <Config/ConsoleSettings.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Graphics/DeviceTypes.h>
 #include <Renderer/DisplayOutput.h>
 #include <Platform/Thread.h>
@@ -1607,7 +1610,9 @@ TEST(RendererSettings_TextureStreamingValues) {
         REQUIRE(render::RegisterRendererSettings(context));
         REQUIRE(context.Sync());
         REQUIRE(context.CompleteStartup());
-        CHECK(render::TextureStreamingSettingsFromCVars() == defaults);
+        render::TextureStreamingSettings expected = defaults;
+        expected.retryRequests = render::TextureStreamingSettingsFromCVars().retryRequests;
+        CHECK(render::TextureStreamingSettingsFromCVars() == expected);
     }
 
     struct Assignment {
@@ -1620,13 +1625,21 @@ TEST(RendererSettings_TextureStreamingValues) {
     const Assignment assignments[] = {
         {"render.texture_streaming.enable", "false", nullptr, nullptr},
         {"render.texture_streaming.pool_size_mb", "700", "-1", "1048577"},
+        {"render.texture_streaming.vram_percent", "55", "-1", "101"},
+        {"render.texture_streaming.vram_reserve_mb", "512", "-1", "1048577"},
+        {"render.texture_streaming.limit_to_vram", "true", nullptr, nullptr},
         {"render.texture_streaming.temporary_mb", "60", "0", "1048577"},
+        {"render.texture_streaming.max_uploads_per_frame", "3", "-1", "1048577"},
+        {"render.texture_streaming.upload_mb_per_frame", "16", "-1", "1048577"},
         {"render.texture_streaming.frames_per_update", "7", "0", "1001"},
         {"render.texture_streaming.mip_bias", "2", "-1", "17"},
         {"render.texture_streaming.boost", "1.5", "0", "101"},
         {"render.texture_streaming.hidden_scale", "0.25", "0", "1.5"},
         {"render.texture_streaming.max_hidden_boost", "2", "0.5", "101"},
         {"render.texture_streaming.max_screen_size", "1920", "-1", "100001"},
+        {"render.texture_group.quality_level", "2", "-2", "4"},
+        {"render.texture_group.max_quality_level", "1", "-2", "4"},
+        {"render.texture_group.memory_tier", "2", "-1", "3"},
     };
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
     config::ConfigContext& context = settings.Context();
@@ -1637,15 +1650,26 @@ TEST(RendererSettings_TextureStreamingValues) {
 
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
+    // 명령을 부른 횟수는 시험 프로그램 안에서 이어지므로 지금 값과 견준다.
+    const uint32 retryRequests = render::TextureStreamingSettingsFromCVars().retryRequests;
     const render::TextureStreamingSettings expected{.enabled = false,
                                                     .poolMebibytes = 700,
+                                                    .vramPercent = 55,
+                                                    .vramReserveMebibytes = 512,
+                                                    .limitToVram = true,
                                                     .temporaryMebibytes = 60,
+                                                    .maxUploadsPerFrame = 3,
+                                                    .uploadMebibytesPerFrame = 16,
                                                     .framesPerUpdate = 7,
                                                     .mipBias = 2,
+                                                    .groupQualityLevel = 2,
+                                                    .groupMaxQualityLevel = 1,
+                                                    .groupMemoryTier = 2,
                                                     .boost = 1.5f,
                                                     .hiddenScale = 0.25f,
                                                     .maxHiddenBoost = 2.0f,
-                                                    .maxScreenSize = 1920.0f};
+                                                    .maxScreenSize = 1920.0f,
+                                                    .retryRequests = retryRequests};
     CHECK(render::TextureStreamingSettingsFromCVars() == expected);
 
     for (const Assignment& each : assignments) {
@@ -1656,7 +1680,42 @@ TEST(RendererSettings_TextureStreamingValues) {
     }
 }
 
-// 텍스처 품질 묶음은 등급마다 스트리밍의 풀과 배율도 정한다(UE TextureQuality의 PoolSize·Boost).
+namespace {
+
+struct Transcript final : config::ConsoleSink {
+    Result<void> Write(StringView value) noexcept override {
+        bytes += value.ByteCount();
+        return Result<void>::Success();
+    }
+
+    usize bytes = 0;
+};
+
+} // namespace
+
+// 콘솔 명령 retry_failed는 부를 때마다 횟수를 하나 올린다. 텍스처 캐시가 이것으로 안다.
+TEST(RendererSettings_RetryFailedTexturesCommand) {
+    SystemAllocator allocator;
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const uint32 before = render::TextureStreamingSettingsFromCVars().retryRequests;
+    for (uint32 call = 1; call <= 2; ++call) {
+        auto output = SharedPtr<Transcript>::TryMake(allocator);
+        REQUIRE(output);
+        REQUIRE(
+            context.ExecuteConsoleLine("render.texture_streaming.retry_failed", output.Value()));
+        // 명령은 다음 Sync에서 실행된다.
+        REQUIRE(context.Sync());
+        CHECK(output.Value()->bytes != 0);
+        CHECK(render::TextureStreamingSettingsFromCVars().retryRequests == before + call);
+    }
+}
+
+// 텍스처 품질 묶음은 등급마다 스트리밍의 풀과 배율, 풀을 장치 메모리로 줄일지도 정한다(UE
+// TextureQuality의 PoolSize·Boost·LimitPoolSizeToVRAM).
 // 나머지 스트리밍 설정은 건드리지 않는다.
 TEST(RendererSettings_TextureQualityGroupSetsStreamingPool) {
     const uint32 pools[render::TextureQualityLevels] = {400, 600, 800, 1000, 3000};
@@ -1673,6 +1732,9 @@ TEST(RendererSettings_TextureQualityGroupSetsStreamingPool) {
         render::TextureStreamingSettings expected;
         expected.poolMebibytes = pools[level];
         expected.boost = level == 0 ? 0.3f : 1.0f;
+        expected.limitToVram = level < 3;
+        expected.maxUploadsPerFrame = level == 0 ? 1 : 0;
+        expected.retryRequests = render::TextureStreamingSettingsFromCVars().retryRequests;
         CHECK(render::TextureStreamingSettingsFromCVars() == expected);
     }
 }

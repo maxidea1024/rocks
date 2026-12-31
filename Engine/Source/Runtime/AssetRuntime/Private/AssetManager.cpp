@@ -991,6 +991,36 @@ Result<StreamedBulk> AssetManager::OpenStreamedBulk(const AssetLease& lease,
         StreamedBulk(file.Value(), bulkSlot.Value().offset, bulkSlot.Value().rawBytes));
 }
 
+Result<void> AssetManager::ReadStreamedBlocking(const StreamedBulk& bulk, uint64 offset,
+                                                Span<uint8> destination, AssetId asset,
+                                                const char* site) noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (!bulk.CanRead(offset, destination.Size()) || bulk.file_->system != impl.streamed.Get()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto start = impl.loader->BeginSyncWait();
+    if (!start) {
+        return Result<void>::Failure(start.Error());
+    }
+
+    auto read = bulk.ReadBlocking(offset, destination);
+    impl.loader->EndSyncWait(start.Value(), asset, site);
+    return read;
+}
+
 // ---- handle 클래스 ----
 
 AssetLease::AssetLease(AssetLease&& other) noexcept
@@ -1173,12 +1203,13 @@ Result<void> AssetManager::AppendLoadedHardDependencies(const AssetLease& lease,
     }
 
     for (const AssetId asset : direct) {
-        // lease가 주인 단위를 상주로 두므로 Hard 의존은 모두 패키지 칸이 있다.
+        // lease가 주인 단위를 상주로 두므로 지금 가리키는 Hard 의존은 모두 패키지 칸이 있다. 칸이
+        // 없으면 로드한 뒤 참조를 바꿔 더는 가리키지 않는 것이다.
         const uint32 index = impl.loader->FindEntryIndex(asset);
         const uint32 package =
             index == AssetLoaderNoEntry ? ManagerNoIndex : impl.entryPackage[index];
         if (package == ManagerNoIndex) {
-            return undo(ErrorCode::NotReady);
+            continue;
         }
 
         auto held = impl.MakeLease(package, ManagerNoIndex);
@@ -1187,6 +1218,39 @@ Result<void> AssetManager::AppendLoadedHardDependencies(const AssetLease& lease,
         }
 
         (void)out.TryPushBack(Move(held.Value()));
+    }
+
+    // 로드한 뒤 바꾼 참조의 새 대상은 매니페스트에 없다. 간선에서 찾아 붙인다.
+    const uint32* node = impl.edgeNodeOf.Find(impl.packages[source].handle);
+    if (node == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const usize listed = out.Size();
+    for (const ObjectHandle target : impl.edgeNodes[*node].out) {
+        bool known = false;
+        for (usize index = before; index < listed && !known; ++index) {
+            known = out[index].Package() == target;
+        }
+
+        // 관리자가 로드하지 않은 패키지(임시 객체의 패키지)는 에셋이 아니다.
+        const uint32* package = known ? nullptr : impl.packageOf.Find(target);
+        if (package == nullptr) {
+            continue;
+        }
+
+        if (impl.units[impl.packages[*package].unit].state == ResidentUnitState::Discarding) {
+            return undo(ErrorCode::NotReady);
+        }
+
+        auto held = impl.MakeLease(*package, ManagerNoIndex);
+        if (!held) {
+            return undo(held.Error());
+        }
+
+        if (auto pushed = out.TryPushBack(Move(held.Value())); !pushed) {
+            return undo(pushed.Error());
+        }
     }
 
     return Result<void>::Success();

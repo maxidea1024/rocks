@@ -808,6 +808,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::FixedReferenceComponent::pair",
+      "id": "dbffd46b28f24b0aa66a00ad3a3e296a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InheritedTextBlock::caption",
       "id": "eefc539b79be46e7abf5a697f4d6fe6b",
       "aliases": [],
@@ -2077,6 +2084,27 @@
       "kind": "field",
       "name": "rocks::world_fixture::PrefabOverrideTag::level",
       "id": "4bf39c32052245c891cfc429e2639a0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabRange::high",
+      "id": "fae08502da684562afb5377eee3e221c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabRange::low",
+      "id": "f6650060ba884ec0be859047bec20eda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabRangeComponent::range",
+      "id": "5a8268520b744cc3bc39efa24b169db9",
       "aliases": [],
       "retired": false
     },
@@ -3624,6 +3652,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::FixedReferenceComponent",
+      "id": "2a950a804f66448f9900efd6b1f3f3d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::FlaggedArmActor",
       "id": "ce34a09cef4f401eadb2cb836380dd91",
       "aliases": [],
@@ -4086,6 +4121,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::PrefabRange",
+      "id": "45bd6afcf82c4f6d9b7364a567043c18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabRangeComponent",
+      "id": "7a340c1596074ff7bdbfece4bc730ba6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::PrefabSoftActor",
       "id": "04ae1f9b9617404a839ccc26523a1076",
       "aliases": [],
@@ -4417,6 +4466,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::TraceLevelScript",
       "id": "edf3f6e16fe149158cdc4edd4050bc11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TransientSceneComponent",
+      "id": "635f9edba1c846d5b443a4490887e6e7",
       "aliases": [],
       "retired": false
     },

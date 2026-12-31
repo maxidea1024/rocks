@@ -242,7 +242,7 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
     World& world = *fixture.world;
     auto terrain = world.SpawnActor<Terrain>();
     REQUIRE(terrain);
-    CHECK(world.With<TerrainProxy>(terrain.Value(), [](TerrainProxy& proxy) noexcept {
+    const auto checkProxy = [](TerrainProxy& proxy) noexcept {
         CHECK(proxy.terrainGuid == Guid{});
         CHECK(proxy.sectionBase == IntVec2{});
         CHECK(proxy.componentSizeQuads == TerrainSizing::DefaultComponentSizeQuads &&
@@ -267,6 +267,7 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
         CHECK(proxy.customDepthStencilWriteMask == RendererStencilMask::Default);
         CHECK(proxy.customDepthStencilValue == 0);
         CHECK(proxy.maxDrawDistance == 0.0f);
+        CHECK(proxy.streamingDistanceMultiplier == 1.0f);
         CHECK(proxy.negativeZBoundsExtension == 0.0f && proxy.positiveZBoundsExtension == 0.0f);
         CHECK(!proxy.enablePolyte && proxy.polyteGroups.IsEmpty());
         CHECK(proxy.virtualTextures.IsEmpty() && !proxy.virtualTextureRenderWithQuad &&
@@ -281,7 +282,8 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
         CHECK(proxy.polyteMaxEdgeLengthFactor == 16.0f);
 #endif
         CHECK(!proxy.SceneRootHandle().IsNull());
-    }));
+    };
+    CHECK(world.With<TerrainProxy>(terrain.Value(), checkProxy));
     auto actorRoot = world.With<Actor>(terrain.Value(),
                                        [](Actor& value) noexcept { return value.RootComponent(); });
     REQUIRE(actorRoot);
@@ -297,7 +299,7 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
 
     auto component = world.AddComponent<TerrainComponent>(terrain.Value());
     REQUIRE(component);
-    CHECK(world.With<TerrainComponent>(component.Value(), [](TerrainComponent& value) noexcept {
+    const auto checkComponent = [](TerrainComponent& value) noexcept {
         CHECK(value.sectionBase == IntVec2{});
         CHECK(value.componentSizeQuads == TerrainSizing::DefaultComponentSizeQuads &&
               value.subsectionSizeQuads == TerrainSizing::DefaultSubsectionSizeQuads &&
@@ -314,7 +316,8 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(value.EditData() == nullptr);
 #endif
-    }));
+    };
+    CHECK(world.With<TerrainComponent>(component.Value(), checkComponent));
 
     auto region = world.SpawnActor<TerrainRegion>();
     REQUIRE(region);
@@ -338,12 +341,13 @@ TEST(Terrain_OnlyRegionsLoadSpatially) {
     auto terrain = world.SpawnActor<Terrain>();
     auto region = world.SpawnActor<TerrainRegion>();
     REQUIRE(terrain && region);
-    CHECK(world.With<Terrain>(terrain.Value(), [](Terrain& value) noexcept {
+    const auto staysLoaded = [](Terrain& value) noexcept {
         CHECK(!value.CanBeSpatiallyLoaded());
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(!value.IsSpatiallyLoaded());
 #endif
-    }));
+    };
+    CHECK(world.With<Terrain>(terrain.Value(), staysLoaded));
     CHECK(world.With<TerrainRegion>(region.Value(), [](TerrainRegion& value) noexcept {
         CHECK(value.CanBeSpatiallyLoaded());
     }));
@@ -889,7 +893,7 @@ TEST(Terrain_ActorsSaveRoundTrip) {
 
     auto terrain = world.SpawnActorDeferred<Terrain>();
     REQUIRE(terrain);
-    REQUIRE(world.With<TerrainProxy>(terrain.Value(), [&](TerrainProxy& proxy) noexcept {
+    const auto fillShared = [&](TerrainProxy& proxy) noexcept {
         proxy.terrainGuid = terrainGuid;
         proxy.componentSizeQuads = TerrainActorLargeQuads;
         proxy.subsectionSizeQuads = TerrainActorLargeQuads;
@@ -913,7 +917,8 @@ TEST(Terrain_ActorsSaveRoundTrip) {
 
         auto inserted = proxy.targetLayers.Insert(Name(grass), Move(layer));
         return inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
-    }));
+    };
+    REQUIRE(world.With<TerrainProxy>(terrain.Value(), fillShared));
     auto component = world.AddComponent<TerrainComponent>(terrain.Value());
     REQUIRE(component);
     REQUIRE(world.With<TerrainComponent>(component.Value(), [&](TerrainComponent& value) noexcept {

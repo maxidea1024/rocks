@@ -1,6 +1,7 @@
 #include "ShellLevels.h"
 
 #include "ShellLevelConfig.h"
+#include "ShellMissingPlugins.h"
 #include "ShellTryout.h"
 
 #include <EditorFramework/Commands/CommandMenuItems.h>
@@ -128,6 +129,7 @@ ShellLevels::ShellLevels(Allocator& allocator, ShellAssets& assets,
 }
 
 ShellLevels::~ShellLevels() noexcept {
+    choosingLevel_.Reset();
     pending_ = {};
     if (prompt_ && prompt_->IsOpen()) {
         (void)prompt_->Close();
@@ -375,6 +377,7 @@ Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
         return opened;
     }
 
+    NoticeMissingPlugins();
     RevealLevel();
 
     return Result<void>::Success();
@@ -391,6 +394,7 @@ Result<void> ShellLevels::OpenLevelQuiet(AssetId id, AssetDiagnostic* failure) n
 
     auto opened = OpenSession(id, failure);
     if (opened) {
+        NoticeMissingPlugins();
         RevealLevel();
     }
 
@@ -478,12 +482,12 @@ Result<AssetId> ShellLevels::CreateLevel(const AssetCreateArgs& args) noexcept {
 }
 
 bool ShellLevels::CanOpenLevelDialog() const noexcept {
-    return !choosingLevel_ && anchor_ && browsing_ != nullptr && browsing_->CanMakeAssetPicker() &&
-           !IsTryoutRunning();
+    return !IsChoosingLevel() && anchor_ && browsing_ != nullptr &&
+           browsing_->CanMakeAssetPicker() && !IsTryoutRunning();
 }
 
 Result<void> ShellLevels::OpenLevelDialog() noexcept {
-    if (choosingLevel_) {
+    if (IsChoosingLevel()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -499,26 +503,23 @@ Result<void> ShellLevels::OpenLevelDialog() noexcept {
     // UE FOpenAssetDialogConfig(World 클래스, 한 개 고르기 — FileHelpers.cpp 2940행)다.
     const TypeId levelType = GeneratedType<LevelAsset>::Id();
     ShellLevels* self = this;
-    choosingLevel_ = true;
     auto opened = browsing_->OpenAssetPicker(
         *anchor_,
         {.title = Text(OpenLevelTitleText),
          .config = {.types = Span<const TypeId>(&levelType, 1),
                     .selection = AssetPickerSelectionMode::Single},
          .onChosen = AssetPickerCallback::CreateLambda([self](Span<const AssetId> ids) noexcept {
-             self->choosingLevel_ = false;
              if (!ids.IsEmpty()) {
                  // 실패는 OpenLevel이 오류 대화상자로 알린다.
                  (void)self->OpenLevel(ids[0]);
              }
-         }),
-         .onCancelled =
-             Delegate<void()>::CreateLambda([self]() noexcept { self->choosingLevel_ = false; })});
+         })});
     if (!opened) {
-        choosingLevel_ = false;
+        return Result<void>::Failure(opened.Error());
     }
 
-    return opened;
+    choosingLevel_ = Move(opened.Value());
+    return Result<void>::Success();
 }
 
 bool ShellLevels::SaveLevel() noexcept {
@@ -538,6 +539,21 @@ bool ShellLevels::SaveLevel() noexcept {
     NoticeMissingReferences(saved.Value().missingReferences);
     saved_.ExecuteIfBound(session_.LevelId());
     return true;
+}
+
+void ShellLevels::NoticeMissingPlugins() noexcept {
+    if (missingPlugins_ == nullptr || session_.SkippedTypes().IsEmpty()) {
+        return;
+    }
+
+    String name(allocator_);
+    if (auto named = LevelName(name); !named) {
+        Log::Warning(LogEditorFramework, "The level name could not be built ({Error})",
+                     ErrorCodeName(named.Error()));
+        return;
+    }
+
+    missingPlugins_->ReportLevel(name.View(), session_.SkippedTypes());
 }
 
 void ShellLevels::NoticeMissingReferences(uint32 count) noexcept {

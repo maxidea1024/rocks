@@ -11,6 +11,8 @@ public sealed class NetLoad : EngineModuleRules
 
     protected override string ModuleName => "NetLoad";
 
+    protected override bool TestOnly => true;
+
     // Not started by phase (Docs/Design/ModuleLoader section 3.11): the load registers its types into its own engine only.
     protected override LoadingPhase LoadingPhase => LoadingPhase.None;
 

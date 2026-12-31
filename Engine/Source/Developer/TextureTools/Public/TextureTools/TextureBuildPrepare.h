@@ -40,7 +40,7 @@ struct TextureBuildPreparation {
     // 합성 원본 bulk다(DescribeTextureComposite가 채운다 — 참조 원본이 없으면 합성을 끄고 비운다).
     BulkDataRef compositeBulk{};
     // 실패 진단이다(실패 반환일 때만 뜻이 있다 — 쿠킹 진단과 같은 코드·detail).
-    AssetDiagnosticCode failureCode = AssetDiagnosticCode::None;
+    AssetDiagnosticCode failureCode{};
     uint64 failureDetail = 0;
 };
 

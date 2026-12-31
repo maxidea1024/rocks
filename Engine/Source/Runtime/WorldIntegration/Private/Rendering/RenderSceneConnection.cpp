@@ -99,9 +99,9 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
       materialSparseVolumes_(allocator), sentMaterialIds_(allocator), meshSlots_(allocator),
       materialSlots_(allocator), subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
       specularProfileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
-      lightmapAtlasSlots_(allocator), volumeLightmapSlots_(allocator), releases_(allocator),
-      volumeReleases_(allocator), textureViewpoints_(allocator), removedScenes_(allocator),
-      polyteReports_(allocator), swap_(allocator) {
+      lightmapAtlasSlots_(allocator), laneAtlases_(allocator), volumeLightmapSlots_(allocator),
+      releases_(allocator), volumeReleases_(allocator), textureViewpoints_(allocator),
+      removedScenes_(allocator), worldReports_(allocator), swap_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -200,12 +200,17 @@ void RenderSceneConnection::ReleaseAll() noexcept {
     });
     lightmapAtlases_.ForEach(
         [this](const RenderLightmapAtlasKey& atlas, Shared&) noexcept { ReleaseShared(atlas); });
+    for (const LaneLightmapAtlas& atlas : laneAtlases_) {
+        RetireLaneAtlasTextures(atlas.desc);
+    }
+
     meshes_.Clear();
     materials_.Clear();
     textures_.Clear();
     fullTextureHolds_.Clear();
     sparseVolumeTextures_.Clear();
     lightmapAtlases_.Clear();
+    laneAtlases_.Clear();
     stopping_ = true;
 }
 
@@ -247,12 +252,12 @@ RenderSceneConnection::AddWorld(RenderSceneSubsystem& world) noexcept {
         return Result<render::RenderSceneId>::Failure(ErrorCode::ShuttingDown);
     }
 
-    if (auto attached = AttachPolyteReport(world); !attached) {
+    if (auto attached = AttachReports(world); !attached) {
         return Result<render::RenderSceneId>::Failure(attached.Error());
     }
 
     if (auto pushed = worlds_.TryPushBack(&world); !pushed) {
-        DetachPolyteReport(world);
+        DetachReports(world);
         return Result<render::RenderSceneId>::Failure(pushed.Error());
     }
 
@@ -261,7 +266,7 @@ RenderSceneConnection::AddWorld(RenderSceneSubsystem& world) noexcept {
             world.RuntimeMaterials(), host != nullptr ? host->Objects().Names() : nullptr);
         !attached) {
         (void)worlds_.TryPopBack();
-        DetachPolyteReport(world);
+        DetachReports(world);
         return Result<render::RenderSceneId>::Failure(attached.Error());
     }
 
@@ -281,34 +286,34 @@ void RenderSceneConnection::RemoveWorld(RenderSceneSubsystem& world) noexcept {
             }
 
             runtimeMaterials_.DetachStore(world.RuntimeMaterials());
-            DetachPolyteReport(world);
+            DetachReports(world);
             (void)worlds_.TryRemoveAt(index);
             return;
         }
     }
 }
 
-Result<void> RenderSceneConnection::AttachPolyteReport(const RenderSceneSubsystem& world) noexcept {
-    for (PolyteReportSlot& slot : polyteReports_) {
+Result<void> RenderSceneConnection::AttachReports(const RenderSceneSubsystem& world) noexcept {
+    for (WorldReportSlot& slot : worldReports_) {
         if (slot.world == nullptr) {
             slot.world = &world;
             return Result<void>::Success();
         }
     }
 
-    auto made = UniquePtr<render::RenderPolyteReport>::TryMake(allocator_);
+    auto made = UniquePtr<WorldReports>::TryMake(allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
-    PolyteReportSlot slot;
+    WorldReportSlot slot;
     slot.world = &world;
-    slot.report = Move(made.Value());
-    return polyteReports_.TryPushBack(Move(slot));
+    slot.reports = Move(made.Value());
+    return worldReports_.TryPushBack(Move(slot));
 }
 
-void RenderSceneConnection::DetachPolyteReport(const RenderSceneSubsystem& world) noexcept {
-    for (PolyteReportSlot& slot : polyteReports_) {
+void RenderSceneConnection::DetachReports(const RenderSceneSubsystem& world) noexcept {
+    for (WorldReportSlot& slot : worldReports_) {
         if (slot.world == &world) {
             slot.world = nullptr;
             return;
@@ -316,11 +321,11 @@ void RenderSceneConnection::DetachPolyteReport(const RenderSceneSubsystem& world
     }
 }
 
-const RenderSceneConnection::PolyteReportSlot*
-RenderSceneConnection::FindPolyteReport(const RenderSceneSubsystem& world) const noexcept {
-    for (const PolyteReportSlot& slot : polyteReports_) {
+RenderSceneConnection::WorldReports*
+RenderSceneConnection::FindReports(const RenderSceneSubsystem& world) const noexcept {
+    for (const WorldReportSlot& slot : worldReports_) {
         if (slot.world == &world) {
-            return &slot;
+            return slot.reports.Get();
         }
     }
 
@@ -329,8 +334,16 @@ RenderSceneConnection::FindPolyteReport(const RenderSceneSubsystem& world) const
 
 render::RenderPolyteUse
 RenderSceneConnection::PolyteUseOf(const RenderSceneSubsystem& world) const noexcept {
-    const PolyteReportSlot* slot = FindPolyteReport(world);
-    return slot != nullptr ? slot->report->Read(world.SceneId().index) : render::RenderPolyteUse{};
+    const WorldReports* reports = FindReports(world);
+    return reports != nullptr ? reports->polyte.Read(world.SceneId().index)
+                              : render::RenderPolyteUse{};
+}
+
+render::RenderIdleMovableList
+RenderSceneConnection::IdleMovablesOf(const RenderSceneSubsystem& world) const noexcept {
+    const WorldReports* reports = FindReports(world);
+    return reports != nullptr ? reports->idleMovables.Read(world.SceneId().index)
+                              : render::RenderIdleMovableList{};
 }
 
 Result<SlotHandle> RenderSceneConnection::Allocate(SlotPool& pool) noexcept {
@@ -372,6 +385,7 @@ RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind
     case RetiringKind::SparseVolumeTextureId:
         return sparseVolumeTextureSlots_;
     case RetiringKind::LightmapAtlas:
+    case RetiringKind::LaneLightmapAtlas:
         return lightmapAtlasSlots_;
     case RetiringKind::Texture:
     case RetiringKind::Superseded:
@@ -753,6 +767,9 @@ void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
         break;
     case RetiringKind::LightmapAtlas:
         ReleaseShared(entry.atlas);
+        break;
+    case RetiringKind::LaneLightmapAtlas:
+        RetireLaneAtlasTextures(entry.laneAtlas);
         break;
     case RetiringKind::Superseded:
         resources_.ReleaseRetired(entry.superseded);
@@ -1527,6 +1544,10 @@ void RenderSceneConnection::ClearInFlight() noexcept {
         shared.addInFlight = false;
         shared.replaceInFlight = false;
     });
+    for (LaneLightmapAtlas& atlas : laneAtlases_) {
+        atlas.addInFlight = false;
+    }
+
     CommitSceneMeshes(false);
 }
 
@@ -1982,6 +2003,11 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         atlasAdds += shared.addInFlight ? 1u : 0u;
         atlasReplaces += shared.replaceInFlight ? 1u : 0u;
     });
+    for (LaneLightmapAtlas& atlas : laneAtlases_) {
+        atlas.addInFlight = !atlas.added;
+        atlasAdds += atlas.addInFlight ? 1u : 0u;
+    }
+
     usize svtAdds = 0;
     sparseVolumeTextures_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
         SparseVolumeTextureRenderInfo info;
@@ -2078,7 +2104,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                                                entry.kind == RetiringKind::SparseVolumeTextureId)
                           ? 1u
                           : 0u;
-        atlasRemoves += entry.removeInFlight && entry.kind == RetiringKind::LightmapAtlas ? 1u : 0u;
+        atlasRemoves += entry.removeInFlight && (entry.kind == RetiringKind::LightmapAtlas ||
+                                                 entry.kind == RetiringKind::LaneLightmapAtlas)
+                            ? 1u
+                            : 0u;
     }
 
     // 월드가 없어도 전역 제거가 있으면 관리용 장면(index 0 — 월드 장면은 1부터) packet 하나에
@@ -2201,6 +2230,13 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                                                  MakeLightmapAtlasDesc(key)};
         }
     });
+    for (const LaneLightmapAtlas& entry : laneAtlases_) {
+        if (entry.addInFlight) {
+            atlasAddArray.Value()[atlas++] = render::RenderLightmapAtlasAdd{
+                render::RenderLightmapAtlasId{entry.slot}, entry.desc};
+        }
+    }
+
     usize svt = 0;
     sparseVolumeTextures_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
         SparseVolumeTextureRenderInfo info;
@@ -2316,6 +2352,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             svtRemoveArray.Value()[svtRemove++] = render::RenderSparseVolumeTextureId{entry.slot};
             break;
         case RetiringKind::LightmapAtlas:
+        case RetiringKind::LaneLightmapAtlas:
             atlasRemoveArray.Value()[atlasRemove++] = render::RenderLightmapAtlasId{entry.slot};
             break;
         case RetiringKind::Texture:
@@ -2404,8 +2441,9 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             return built;
         }
 
-        if (const PolyteReportSlot* slot = FindPolyteReport(world); slot != nullptr) {
-            packet.polyteReport = slot->report.Get();
+        if (WorldReports* reports = FindReports(world); reports != nullptr) {
+            packet.polyteReport = &reports->polyte;
+            packet.idleMovableReport = &reports->idleMovables;
         }
 
         if (auto built = world.BuildTerrainGrassMaps(arena, packet); !built) {
@@ -2502,6 +2540,14 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                 ClearInFlight();
                 return stored;
             }
+        }
+
+        // 입자 프레임(Renderer 53.13절 FU13, Plume 10.18.3절)은 view를 정한 뒤 공급자가 만든다.
+        // 이번 packet의 Particles 행 추가를 묶음이 가리켜도 된다(BuildChanges가 먼저 돌았다).
+        if (auto particles = world.BuildParticles(arena, packet.views, packet.particles);
+            !particles) {
+            ClearInFlight();
+            return particles;
         }
 
         // World 디버그 그리기·시각화 컴포넌트(Renderer 39.5d·39.5e절)는 프레임마다 싣는다(화면 크기
@@ -2785,6 +2831,11 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         shared.replaceNeeded = shared.replaceNeeded && !(accepted && shared.replaceInFlight);
         shared.replaceInFlight = false;
     });
+    for (LaneLightmapAtlas& atlas : laneAtlases_) {
+        atlas.added = atlas.added || (accepted && atlas.addInFlight);
+        atlas.addInFlight = false;
+    }
+
     sparseVolumeTextures_.ForEach([this, accepted](const AssetId& asset, Shared& shared) noexcept {
         if (!accepted && shared.addInFlight) {
             resources_.NoteSparseVolumeTextureAddUnsent(asset);

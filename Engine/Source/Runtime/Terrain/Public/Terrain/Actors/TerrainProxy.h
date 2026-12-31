@@ -235,6 +235,14 @@ public:
                    Help = "Maximum draw distance of the terrain components (0 means no limit).")
     float maxDrawDistance = 0.0f;
 
+    // 텍스처 스트리밍이 화면에 필요한 크기에 곱하는 값이다(UE StreamingDistanceMultiplier —
+    // 덮어쓰기 가능). 크면 더 멀리서도 선명한 텍스처를 올린다. 0이면 가장 작은 mip만 요구한다.
+    // 음수는 0으로 본다. 가상 텍스처의 페이지에 그릴 때 필요한 크기에는 곱하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Texture Streaming", Advanced, Min = 0,
+                   Help = "Scales the distance at which the textures of the terrain material are "
+                          "streamed in. Higher values keep sharper textures at a distance.")
+    float streamingDistanceMultiplier = 1.0f;
+
     // bounds의 Z 넓힘(cm)이다(UE Negative·PositiveZBoundsExtension — 덮어쓰기 가능, world position
     // offset으로 모양을 바꾸는 머티리얼용).
     ROCKS_PROPERTY(Edit, Category = "Terrain", Units = "Centimeters",
@@ -555,6 +563,10 @@ public:
     Result<void> ResendRenderValues() noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 사본을 다른 지형으로 만든다(Docs/Design/Terrain 19.5절): terrainGuid와 component의 편집
+    // 데이터가 가리키는 edit layer의 GUID를 새로 짓고, 이웃 지형의 경계와 Polyte 묶음을 비운다.
+    Result<void> OnDuplicated(ActorDuplicateContext& context) noexcept override;
+
     // Tryout World 복제가 렌더 자료(공유 텍스처와 component마다의 자리)를 싣는 hook 짝이다
     // (Docs/Design/Terrain 3.10.3절 "Tryout", <Object/NativeEditData.h>). 직접 부르지 않는다 —
     // AppendNativeEditData·ApplyNativeEditData가 부른다.

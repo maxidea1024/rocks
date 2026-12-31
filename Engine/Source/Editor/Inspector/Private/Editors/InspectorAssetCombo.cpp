@@ -3,8 +3,11 @@
 #include "../InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiCore/ColorRef.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -18,10 +21,8 @@ constexpr TextLiteral AssetComboCurrentHeading =
     Loc("Inspector.Asset.CurrentAsset", "Current Asset");
 constexpr TextLiteral AssetComboEditText = Loc("Inspector.Asset.Edit", "Edit");
 constexpr TextLiteral AssetComboEditToolTip = Loc("Inspector.Asset.EditToolTip", "Edit this asset");
-constexpr TextLiteral AssetComboCopyText = Loc("Inspector.Asset.Copy", "Copy");
 constexpr TextLiteral AssetComboCopyToolTip =
     Loc("Inspector.Asset.CopyToolTip", "Copies the asset to the clipboard");
-constexpr TextLiteral AssetComboPasteText = Loc("Inspector.Asset.Paste", "Paste");
 constexpr TextLiteral AssetComboPasteToolTip =
     Loc("Inspector.Asset.PasteToolTip", "Pastes an asset from the clipboard to this field");
 constexpr TextLiteral AssetComboClearText = Loc("Inspector.Asset.Clear", "Clear");
@@ -64,6 +65,19 @@ Result<void> InspectorAssetCombo::Initialize() noexcept {
         return ready;
     }
 
+    // 전체 이름 대신 콤보 전체의 경로 툴팁이 뜬다. 여는 순간의 값을 읽는다.
+    if (auto cleared = label_->SetFullTextToolTip(false); !cleared) {
+        return cleared;
+    }
+
+    if (auto tipped = SetToolTipFactory(ToolTipFactory::CreateLambda([this]() noexcept {
+            return ui::MakeTextToolTip(*this, allocator_, shaper_, menu_->ToolTip());
+        }));
+        !tipped) {
+        return tipped;
+    }
+
+    SyncColor();
     return Construct({.content = label_,
                       .makeMenu = MenuFactory::CreateRaw(this, &InspectorAssetCombo::MakeMenu),
                       // Browse 선택기의 검색 칸으로 초점을 옮긴다(UE bFocusSearchBoxWhenOpened).
@@ -75,7 +89,13 @@ Result<void> InspectorAssetCombo::Refresh() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    SyncColor();
     return ui::BindPlainLabel(*label_, shaper_, menu_->Label(), fontSize_);
+}
+
+void InspectorAssetCombo::SyncColor() noexcept {
+    label_->SetColor(ui::ColorRef{menu_->ShowsFallback() ? ui::ColorSource::SubduedForeground
+                                                         : ui::ColorSource::Foreground});
 }
 
 Result<SharedPtr<ui::Element>> InspectorAssetCombo::MakeMenu() noexcept {
@@ -98,14 +118,14 @@ Result<SharedPtr<ui::Element>> InspectorAssetCombo::MakeMenu() noexcept {
              .toolTip = Text(AssetComboEditToolTip)});
     }
 
-    menu.AddEntry(AssetComboCopyText,
+    menu.AddEntry(ui::CommonText::Copy,
                   {.execute = Delegate<void()>::CreateLambda([state]() noexcept { state->Copy(); }),
                    .canExecute = Delegate<bool()>::CreateLambda(
                        [state]() noexcept { return state->CanCopy(); }),
                    .icon = ui::icons::Copy,
                    .toolTip = Text(AssetComboCopyToolTip)});
     menu.AddEntry(
-        AssetComboPasteText,
+        ui::CommonText::Paste,
         {.execute = Delegate<void()>::CreateLambda([state]() noexcept { state->Paste(); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([state]() noexcept { return state->CanPaste(); }),

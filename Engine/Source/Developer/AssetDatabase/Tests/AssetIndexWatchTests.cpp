@@ -5,6 +5,7 @@
 
 #include <AssetDatabase/AssetIndexCache.h>
 #include <AssetDatabase/AssetIndexWatch.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageTags.h>
 #include <Core/Text/StringBuilder.h>
 #include <TestSupport/NFailAllocator.h>

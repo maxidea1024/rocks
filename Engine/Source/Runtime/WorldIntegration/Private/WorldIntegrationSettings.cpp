@@ -1,5 +1,7 @@
+#include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
 #include <WorldIntegration/Components/PoseUpdateRateParameters.h>
+#include <WorldIntegration/Rendering/LightmapPreviewLimits.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 
 #include "Components/SkeletalMeshClothSettings.h"
@@ -7,6 +9,8 @@
 #include "Physics/RagdollSettings.h"
 #include "PoseUpdateRateSettings.h"
 #include "RenderLodSettings.h"
+#include "Rendering/IdleMovableCommands.h"
+#include "Rendering/LightmapPreviewSettings.h"
 #include "Rendering/PostProcessDefaultSettings.h"
 #include "Rendering/ShadowSettings.h"
 #include "Rendering/SparseVolumeStreamingSettings.h"
@@ -118,6 +122,12 @@ constinit CVar<float> SkeletalMeshRadiusScaleVar =
         .Help("Scale of the screen radius used to select skeletal mesh LODs, 0.25 to 1 (UE "
               "r.SkeletalMeshLODRadiusScale).");
 
+constinit CVar<float> IndirectMeshTargetScreenSizeVar =
+    cvar::Var("render.radia.surface_cache.mesh_target_screen_size",
+              DefaultIndirectMeshTargetScreenSize)
+        .Help("Indirect lighting draws the coarsest mesh LOD whose screen size is at least this "
+              "value (UE r.LumenScene.SurfaceCache.MeshTargetScreenSize).");
+
 int32 ForcedLod() noexcept {
     const int32 value = CanReadSettings() ? ForceLodVar.Get() : DefaultForceLod;
     return value < 0 ? DefaultForceLod : value;
@@ -131,6 +141,11 @@ float SkeletalMeshRadiusScale() noexcept {
     return CanReadSettings() ? SkeletalMeshRadiusScaleVar.Get() : DefaultSkeletalMeshRadiusScale;
 }
 
+float IndirectMeshTargetScreenSize() noexcept {
+    return CanReadSettings() ? IndirectMeshTargetScreenSizeVar.Get()
+                             : DefaultIndirectMeshTargetScreenSize;
+}
+
 } // namespace render_lod_settings
 
 namespace shadow_settings {
@@ -142,6 +157,36 @@ constinit CVar<bool> ForceSingleSampleStationaryVar =
               "map (UE r.Shadow.ForceSingleSampleShadowingFromStationary).");
 
 } // namespace shadow_settings
+
+#if ROCKS_WITH_EDITOR_DATA
+
+namespace lightmap_preview_settings {
+
+constinit CVar<int32> MaximumMebibytesVar =
+    cvar::Var("render.lightmap_preview.max_mib", DefaultMaximumMebibytes)
+        .Help("Largest size in MiB of the lightmaps shown while a bake is running, in system "
+              "memory and again in video memory; a larger bake runs without the preview.")
+        .Range(1, 65536);
+
+constinit CVar<int32> UploadKibibytesVar =
+    cvar::Var("render.lightmap_preview.upload_kib", DefaultUploadKibibytes)
+        .Help("KiB of preview lightmaps uploaded to textures per frame while a bake is running.")
+        .Range(64, 1048576);
+
+uint64 UploadBytes() noexcept {
+    const int32 value = CanReadSettings() ? UploadKibibytesVar.Get() : DefaultUploadKibibytes;
+    return static_cast<uint64>(value) << 10;
+}
+
+} // namespace lightmap_preview_settings
+
+uint64 MaximumLightmapPreviewBytes() noexcept {
+    using namespace lightmap_preview_settings;
+    const int32 value = CanReadSettings() ? MaximumMebibytesVar.Get() : DefaultMaximumMebibytes;
+    return static_cast<uint64>(value) << 20;
+}
+
+#endif
 
 namespace sparse_volume_streaming_settings {
 
@@ -341,10 +386,22 @@ constinit CVar<float> LocalExposureShadowContrastVar =
 } // namespace post_process_default_settings
 
 Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) noexcept {
+    if (auto registered = detail::RegisterIdleMovableCommands(context); !registered) {
+        return registered;
+    }
+
     if (auto region = context.RegisterConsoleRegion("animation_update_rate");
         !region && region.Error() != ErrorCode::AlreadyExists) {
         return region;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto registered = context.Register(lightmap_preview_settings::MaximumMebibytesVar,
+                                           lightmap_preview_settings::UploadKibibytesVar);
+        !registered) {
+        return registered;
+    }
+#endif
 
     return context.Register(
         skinned_mesh_settings::LodBiasVar, skinned_mesh_settings::MorphTargetMaxBlendWeightVar,
@@ -354,6 +411,7 @@ Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) no
         pose_update_rate_settings::DebugForceInterpolationVar, render_lod_settings::ForceLodVar,
         render_lod_settings::StaticMeshDistanceScaleVar,
         render_lod_settings::SkeletalMeshRadiusScaleVar,
+        render_lod_settings::IndirectMeshTargetScreenSizeVar,
         shadow_settings::ForceSingleSampleStationaryVar,
         sparse_volume_streaming_settings::RequestMipBiasVar, ragdoll_settings::RagdollEnabledVar,
         skeletal_mesh_cloth_settings::ClothEnabledVar,

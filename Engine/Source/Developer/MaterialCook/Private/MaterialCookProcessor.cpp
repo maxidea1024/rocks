@@ -4,6 +4,7 @@
 
 #include <Base/Compiler.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -1178,6 +1179,15 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
         writer.WriteBool((shader::ShaderRenderPathsForFormat(renderPaths_, facts.features) &
                           shader::ShaderRenderPathDeferredLayered) != 0);
     }
+}
+
+CookDependencyRule MaterialCookProcessor::ClassifyCookDependency(
+    const AssetIndexEntry& entry, const TargetProfile& profile,
+    const PackageDependencyEntry& dependency) const noexcept {
+    (void)entry;
+    return dependency.kind == PackageDependencyKind::Soft && profile.polyte
+               ? CookDependencyRule::Follow
+               : CookDependencyRule::Default;
 }
 
 CookDependencyRule

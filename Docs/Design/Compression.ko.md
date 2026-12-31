@@ -74,7 +74,8 @@ Core/Source/Runtime/Compression/   Compression.Build.cs  Public/Compression/  Pr
 |---|---|
 | `name`·`version`·`upstreamDirectory` | 이름·고정 버전·원본 디렉터리(라이브러리 폴더 기준) |
 | `source` | 릴리스 URL, tarball SHA-256, 서명 검증 방법(zlib `.asc`, zstd 공식 `.sha256`) |
-| `licenses` | 라이선스 배열(1개 이상). 항목마다 `spdx`(선택한 SPDX)·`upstreamExpression`(upstream 표현식)·`file`(원문 파일 경로)·`binaryNoticeRequired`(바이너리 고지 필요 여부)와 선택 필드 `licenseSource`(`url`·`sha256`, 원문이 원본 archive 밖에서 왔을 때) |
+| `licenses` | 라이선스 배열(1개 이상). 항목마다 `spdx`(선택한 SPDX)·`upstreamExpression`(upstream 표현식)·`file`(원문 파일 경로)·`binaryNoticeRequired`(바이너리 고지 필요 여부)와 선택 필드 `licenseSource`(`url`·`sha256`, 원문이 원본 archive 밖에서 왔을 때)·`credit`(원문 말고도 제품 문서에 적어야 하는 문장. `binaryNoticeRequired`가 거짓이면 오류) |
+| `displayName`(선택) | 제품 고지 파일에 적는 이름. 생략하면 `name`이다. 폴더 이름과 배포하는 이름이 다를 때 쓴다(`TestFontRoboto` → Roboto) |
 | `files` | 원본 디렉터리 안 모든 파일의 상대 경로 → SHA-256(byte 기준) |
 | `translationUnits` | 컴파일할 파일(라이브러리 폴더 기준. 원본 파일 또는 Rocks 글루) |
 | `includeDirectories` | adapter가 private으로 쓰는 include 경로 |
@@ -94,10 +95,12 @@ Core/Source/Runtime/Compression/   Compression.Build.cs  Public/Compression/  Pr
 - 각 항목의 `file`은 라이브러리 폴더 기준 경로이고 `files`에 등록된 원본 파일이어야 한다(`third-party` 검사). 원문이 archive
   밖에서 왔으면(예: Unicode `license.txt`) 그 항목에 `licenseSource`를 적되 파일 자체는 원본 디렉터리에 두고 `files`에
   등록한다.
-- 설치 SDK는 code 라이브러리 모듈을 담으면 모든 항목의 원문을, data 라이브러리는 `embeddedIn` 모듈을 담을 때만 복사한다.
+- 설치 SDK는 code·headers 라이브러리 모듈을 담으면 모든 항목의 원문을, data 라이브러리는 `embeddedIn` 모듈을 담을 때만 복사한다.
   위치는 `Licenses/<Lib>/<원본 디렉터리 기준 경로>`다(예: `Licenses/Zstd/LICENSE`, `Licenses/Zstd/lib/dictBuilder/divsufsort.h`,
   `Licenses/Lz4/lib/LICENSE`). 파일 이름만 쓰지 않고 원본 안 경로를 유지하므로 이름이 같은 원문(최상위 LICENSE와 하위
-  구성요소의 LICENSE)도 겹치지 않고, 어느 구성요소의 고지인지 경로로 드러난다.
+  구성요소의 LICENSE)도 겹치지 않고, 어느 구성요소의 고지인지 경로로 드러난다. 같은 폴더에 그 라이브러리의 `ThirdParty.json`도 싣는다.
+- 제품 빌드(Game·Client·Server)는 `binaryNoticeRequired`인 항목의 원문을 모아 `ThirdPartyNotices.txt`를 만든다. 설치 SDK로 만드는 게임은
+  위의 `ThirdParty.json`을 읽어 같은 파일을 만든다([Font 15.8절](Font/15-Ft7Design.ko.md)).
 - 이전 형식(단일 `license` 객체와 최상위 `licenseSource`)은 2026-11-12 합의로 폐기했고 읽지 않는다.
 
 ### 3.3 빌드 도구의 C 지원

@@ -2,7 +2,6 @@
 
 #include <ProductCookProcessors/ProductCookProcessors.h>
 
-#include <Core/Module/ModuleEntry.h>
 #include <MaterialCook/MaterialCookFormats.h>
 #include <Meta/GeneratedType.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
@@ -170,6 +169,19 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterFontFaceCookProcessor(&processors.fontFace, table); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterFontCookProcessor(&processors.font, table); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterTextLibraryDataCookProcessor(&processors.textLibraryData, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterPlumeSystemCookProcessor(&processors.plumeSystem, table);
         !registered) {
         return registered;
@@ -303,6 +315,10 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = table.AddDerivedGenerator(processors.plumeStaticSwitch); !registered) {
+        return registered;
+    }
+
     return table.AddDerivedGenerator(processors.terrainPolyte,
                                      &TerrainPolyteGenerator::IsCookedFor);
 }
@@ -314,7 +330,11 @@ void SetProductScriptClassCookSource(ProductCookProcessors& processors,
     processors.prefab.SetScriptClassCookSource(source);
 }
 
-} // namespace rocks
+void ReleaseProductCookTypes(ProductCookProcessors& processors) noexcept {
+    processors.prefab.ReleaseTypes();
+    for (const UniquePtr<PluginCookProcessorSet>& set : processors.pluginSets) {
+        set->ReleaseTypes();
+    }
+}
 
-// ProductCookProcessors 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
-ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, ProductCookProcessors)
+} // namespace rocks

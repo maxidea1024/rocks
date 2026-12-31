@@ -3,6 +3,7 @@
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetNugget/NuggetReflected.h>
 #include <AssetNugget/NuggetScc.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/BulkStore.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Base/InitializerList.h>

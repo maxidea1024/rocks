@@ -40,6 +40,7 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/Crypto/Private/SegmentStreamInternal.h",
         "Core/Source/Runtime/Launch/Private/AutoLoadChoice.h",
         "Core/Source/Runtime/Launch/Private/BuildIdentity.h",
+        "Core/Source/Runtime/Launch/Private/PluginExclusion.h",
         "Core/Source/Runtime/Launch/Private/TerminationRequest.h",
         "Core/Source/Runtime/ModuleLoader/Private/ModuleManifest.h",
         "Core/Source/Runtime/PlatformBase/Private/Common/CrashReportingInternal.h",
@@ -52,13 +53,19 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/PlatformBase/Private/Win64/CrashHelper.h",
         "Core/Source/Runtime/ReflectionText/Private/TextAssignInternal.h",
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeFieldReader.h",
+        "Engine/Source/Developer/AssetDatabase/Private/AssetImportCompanionPath.h",
         "Engine/Source/Developer/AssetDatabase/Private/AssetImportInspect.h",
+        // 시험이 하위 face의 entry 이름 규칙을 직접 본다(Font 14.4절).
+        "Engine/Source/Developer/FontTools/Private/FontEntryNames.h",
         "Engine/Source/Developer/SparksTools/Private/DapFollowedProcesses.h",
+        "Engine/Source/Developer/TerrainTools/Private/Patch/TerrainPatchBase.h",
+        "Engine/Source/Developer/TerrainTools/Private/ScriptBrush/TerrainBrushStageInputs.h",
         "Engine/Source/Developer/TerrainTools/Private/Spline/TerrainSplineRaster.h",
         "Engine/Source/Developer/TerrainTools/Private/Spline/TerrainSplineSockets.h",
         "Engine/Source/Developer/TerrainTools/Private/World/TerrainEditLayerOpsShared.h",
         "Engine/Source/Developer/TerrainTools/Private/World/TerrainVertexSource.h",
         "Engine/Source/Developer/TerrainTools/Private/World/TerrainWeightPlaneOps.h",
+        "Engine/Source/Developer/TerrainTools/Private/World/TerrainWorldEditLayers.h",
         "Engine/Source/Developer/TextureTools/Private/VdbSources.h",
         "Engine/Source/Developer/ToolElements/Private/Time/TrackSnap.h",
         "Engine/Source/Developer/VdbCodec/Private/VdbInternal.h",
@@ -333,10 +340,13 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/IgnisCpu/Private/CpuRayScene.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeDenoiser.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeFinisher.h",
+        "Engine/Source/Developer/IgnisRunner/Private/BakeLightmapQueue.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeVolumeFinisher.h",
+        "Engine/Source/Developer/IgnisRunner/Private/WorkerPreviewLink.h",
         // 시험이 머티리얼 계산·표면·텍스처·지문·굽기 세션의 조각을 직접 돌린다(EngineModular 링크).
         "Engine/Source/Developer/Ignis/Private/Extract/ExtractSurfaceNuggets.h",
         "Engine/Source/Developer/Ignis/Private/Fingerprint/BakeFingerprints.h",
+        "Engine/Source/Developer/Ignis/Private/Lightmap/SplitBakedVolume.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeCloudMedium.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeCloudProgram.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeCloudSupply.h",
@@ -355,6 +365,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkyEmission.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkyProgram.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkySupply.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/BakePreviewFeed.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/MakePreviewVolume.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/PreviewTileWriter.h",
         "Engine/Source/Developer/Ignis/Private/Session/ApplyLightingData.h",
         "Engine/Source/Developer/Ignis/Private/Session/BakeSessionProgress.h",
         "Engine/Source/Developer/Ignis/Private/Surface/BakeGridGeometry.h",
@@ -379,6 +392,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/MeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
+        "Engine/Source/Developer/MeshTools/Private/LightmapUvScan.h",
         // 시험이 cluster 삼각형의 줄세우기를 부호화 없이 직접 본다(Docs/Design/Polyte 4장).
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWindowOrder.h",
         // 시험이 본 집합과 영향의 양자화를 page 없이 직접 본다(Docs/Design/Polyte 8.3절).
@@ -412,6 +426,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EnginePlume/Private/SkeletalMeshPortRuntime.h",
         // 시험이 CollisionQuery 실행 객체를 실패하는 할당자로 직접 만들고 앞 tick·뒤 tick·프레임 끝을 부른다(Plume PU8g5b — 9.22.8절, 위와 같은 까닭).
         "Engine/Source/Runtime/EnginePlume/Private/CollisionQueryPortRuntime.h",
+        // 시험이 MousePosition 실행 객체와 서술을 직접 쓴다(Plume PU8h2 — 9.23.7절, 위와 같은 까닭).
+        "Engine/Plugins/Samples/PlumeMousePositionSample/Source/PlumeMousePositionSample/Private/MousePositionPortDesc.h",
+        "Engine/Plugins/Samples/PlumeMousePositionSample/Source/PlumeMousePositionSample/Private/MousePositionPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
@@ -428,6 +445,8 @@ public static partial class PolicyChecks
         "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
         // 시험이 라이트맵 항목의 깊은 복사를 직접 돌린다.
         "Engine/Source/Runtime/StaticLightingWorld/Private/LevelLightingCopy.h",
+        // 시험이 typeface 이름 테이블을 따로 만들어 가득 찬 때를 본다(UiToolkit 53.21.3절).
+        "Engine/Source/Runtime/UiCore/Private/Styles/TypefaceNameTable.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
         // 시험이 에셋을 만들지 않고 파일 해석과 메시 변환만 직접 본다(GltfDocumentTests·GltfGeometryTests·UsdGeometryTests).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",

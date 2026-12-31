@@ -12,6 +12,7 @@
 #include <Localization/TextContext.h>
 #include <Platform/Fatal.h>
 #include <Tags/TagDictionary.h>
+#include <RenderData/ViewDesc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ManualClock.h>
@@ -1302,6 +1303,50 @@ TEST(ShellExtensions_PanelOpenFollowsTheUnrealOrder) {
     extensions.Detach();
 }
 
+// 열지 않는 확장의 가장자리 배치도 닫힌 자리다(20.12절 STD168 — AI Agent 패널). 자리가 될 수 없는
+// 배치만 새 창에 열린다.
+TEST(ShellExtensions_ClosedEdgePanelOpensAtTheEdge) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    ui::DockManager& area = scene.Area();
+    CHECK(panels.SetClosedEdge("Missing", ui::DockSide::Right).Error() == ErrorCode::NotFound);
+
+    Counters counters;
+    ShellExtensions extensions(allocator);
+    PanelExtension edge = MakeExtension(BrowserId, {}, counters);
+    edge.placement = {.side = ui::DockSide::Right, .share = 0.3f, .edge = true};
+    edge.openOnRegister = false;
+    PanelExtension broken = MakeExtension(ClosedId, {}, counters);
+    broken.placement = {.edge = true};
+    broken.openOnRegister = false;
+    PanelExtension sideOnly = MakeExtension(LoneId, {}, counters);
+    sideOnly.placement = {.side = ui::DockSide::Right};
+    sideOnly.openOnRegister = false;
+    auto edgeToken = extensions.RegisterPanel(Move(edge));
+    auto brokenToken = extensions.RegisterPanel(Move(broken));
+    auto sideToken = extensions.RegisterPanel(Move(sideOnly));
+    REQUIRE(edgeToken && brokenToken && sideToken);
+    FakePanelWindows windows(allocator);
+    panels.SetWindowHost(&windows);
+    extensions.Attach(panels);
+    CHECK(!panels.IsOpen(BrowserId));
+
+    REQUIRE(extensions.OpenPanel(BrowserId));
+    CHECK(area.IsOpen(BrowserId) && area.IsActive(LogId) && windows.newWindows == 0);
+    REQUIRE(extensions.OpenPanel(ClosedId));
+    CHECK(windows.newWindows == 1 && !area.IsOpen(ClosedId));
+    REQUIRE(extensions.OpenPanel(LoneId));
+    CHECK(windows.newWindows == 2 && !area.IsOpen(LoneId));
+
+    panels.SetWindowHost(nullptr);
+    edgeToken.Value().Reset();
+    brokenToken.Value().Reset();
+    sideToken.Value().Reset();
+    extensions.Detach();
+}
+
 // 내용이 바뀌는 패널의 탭 이름과 되살아나지 않는 패널이다(Docs/Design/RocksStrata/
 // 51-EditorModes.ko.md 51.7절).
 TEST(ShellExtensions_PanelTitleAndTransient) {
@@ -1569,7 +1614,8 @@ struct TryoutHostProbe final : editor::ShellTryoutHost {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    Result<void> RunInEverySession(const Delegate<void(Engine&)>&) noexcept override {
+    Result<void> RunInEverySession(
+        const Delegate<void(Engine&, const editor::ShellTryoutSession&)>&) noexcept override {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -1691,8 +1737,27 @@ TEST(ShellExtensions_ActiveViewport) {
     auto second = extensions.RegisterActiveViewport(makeExtension());
     CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
     CHECK(extensions.ActiveViewportTarget() == target);
+    // 카메라는 없어도 된다.
+    render::ViewDesc view;
+    CHECK(!extensions.ReadActiveViewportCamera(view));
     token.Value().Reset();
     CHECK(extensions.ActiveViewportTarget() == ui::NoUiTexture);
+
+    bool isOpen = false;
+    auto withCamera = makeExtension();
+    withCamera.camera =
+        Delegate<bool(render::ViewDesc&)>::CreateLambda([&isOpen](render::ViewDesc& out) noexcept {
+            out.nearPlane = isOpen ? 3.0 : out.nearPlane;
+            return isOpen;
+        });
+    token = extensions.RegisterActiveViewport(Move(withCamera));
+    REQUIRE(token);
+    const double nearPlane = view.nearPlane;
+    CHECK((!extensions.ReadActiveViewportCamera(view) && view.nearPlane == nearPlane));
+    isOpen = true;
+    CHECK((extensions.ReadActiveViewportCamera(view) && view.nearPlane == 3.0));
+    token.Value().Reset();
+    CHECK(!extensions.ReadActiveViewportCamera(view));
 }
 
 } // namespace shell_extensions_tests_file

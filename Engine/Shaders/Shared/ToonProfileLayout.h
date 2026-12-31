@@ -3,8 +3,8 @@
 // 셰이더·CPU 행 계산을 함께 바꾼다.
 //
 // slice 하나가 profile 하나다. 폭은 N, 높이는 ToonAtlasPatternRow + 2N이다. ramp 행은 texel
-// 가운데((i + 0.5) / N)의 값이다. 패턴 타일은 N × N이고 바깥 ToonPatternBorder texel이 반대쪽을 복사한
-// 테두리다.
+// 가운데((i + 0.5) / N)의 값이다. 패턴 타일은 N × N이고 바깥 ToonPatternBorder texel이 반대쪽을
+// 복사한 테두리다.
 #pragma once
 
 #if defined(ROCKS_SHADER_MODEL_MAJOR)

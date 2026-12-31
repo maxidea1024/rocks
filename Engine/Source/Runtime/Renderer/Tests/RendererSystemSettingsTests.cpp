@@ -1,6 +1,7 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Renderer/IdleMovableShadows.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
@@ -169,6 +170,11 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.shadow.csm.max_resolution", "256"));
     REQUIRE(Assign(context, "render.shadow.spot.depth_bias", "7"));
     REQUIRE(Assign(context, "render.shadow.max_local_lights", "3"));
+    if constexpr (render::IdleMovableShadowsEnabled) {
+        REQUIRE(Assign(context, "render.shadow.idle_movable_seconds", "30"));
+        REQUIRE(Assign(context, "render.shadow.idle_movable_draws", "5"));
+    }
+
     REQUIRE(Assign(context, "render.shadow.quality", "2"));
     REQUIRE(Assign(context, "render.shadow.per_object", "0"));
     REQUIRE(Assign(context, "render.shadow.object.depth_bias", "5"));
@@ -442,6 +448,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(!system.occlusion && !system.contactShadows);
     CHECK(system.shadows.csmMaxCascades == 2 && system.shadows.csmResolution == 256);
     CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
+    // Release는 늘 끈다(43.5h절).
+    CHECK(system.shadows.idleMovables.seconds ==
+          (render::IdleMovableShadowsEnabled ? 30.0f : 0.0f));
+    CHECK(!render::IdleMovableShadowsEnabled || system.shadows.idleMovables.draws == 5);
     CHECK(system.shadows.quality == 2 && !system.shadows.perObject);
     CHECK(system.particles.maxValues == 1024 && system.particles.radixSortThreshold == -1);
     CHECK(!system.particles.ribbonTessellation && system.particles.ribbonMaxTessellation == 8);
@@ -771,8 +781,10 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     CHECK(!read.showStatistics);
     CHECK(read.textures.poolSizeMegabytes == defaults.textures.poolSizeMegabytes);
     CHECK(read.textures.budget.pages == 2 && read.textures.budget.continuousUpdates == 1);
+    CHECK(read.textures.budget.cellChanges == 4);
     render::UseEditorVirtualTextureBudget(read);
     CHECK(read.textures.budget.pages == 32 && read.textures.budget.continuousUpdates == 8);
+    CHECK(read.textures.budget.cellChanges == 32);
     CHECK(read.textures.budget.lockedPages == defaults.textures.budget.lockedPages);
 
     REQUIRE(Assign(context, "render.virtual_texture.enabled", "false"));
@@ -784,6 +796,8 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     REQUIRE(Assign(context, "render.virtual_texture.max_continuous_updates_per_frame", "9"));
     REQUIRE(
         Assign(context, "render.virtual_texture.max_continuous_updates_per_frame_in_editor", "11"));
+    REQUIRE(Assign(context, "render.virtual_texture.max_cell_changes_per_frame", "6"));
+    REQUIRE(Assign(context, "render.virtual_texture.max_cell_changes_per_frame_in_editor", "10"));
     REQUIRE(Assign(context, "render.virtual_texture.page_free_threshold", "13"));
     REQUIRE(Assign(context, "render.virtual_texture.dirty_keep_mapped_frames", "17"));
     REQUIRE(Assign(context, "render.virtual_texture.pool_size_mb", "128"));
@@ -798,7 +812,7 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     CHECK(read.textures.feedbackTileSize == 8 && read.textures.poolSizeMegabytes == 128);
     CHECK(read.textures.mipBias == 1.5f && read.textures.maxAnisotropy == 4);
     CHECK(read.textures.budget.pages == 3 && read.textures.budget.lockedPages == 7);
-    CHECK(read.textures.budget.continuousUpdates == 9);
+    CHECK(read.textures.budget.continuousUpdates == 9 && read.textures.budget.cellChanges == 6);
     CHECK(read.textures.budget.pageFreeThreshold == 13);
     CHECK(read.textures.budget.dirtyKeepFrames == 17);
     CHECK(read.TileCountBias(0) == -1 && read.TileCountBias(1) == -2);
@@ -806,6 +820,7 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     CHECK(read.TileCountBias(render::NoVirtualTextureScalabilityGroup) == 0);
     render::UseEditorVirtualTextureBudget(read);
     CHECK(read.textures.budget.pages == 5 && read.textures.budget.continuousUpdates == 11);
+    CHECK(read.textures.budget.cellChanges == 10);
 }
 
 // 두 품질 묶음은 서로 다른 값을 정한다. 기본 등급은 설정의 기본값과 같다.

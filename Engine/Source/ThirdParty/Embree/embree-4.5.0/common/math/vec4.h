@@ -15,7 +15,7 @@ namespace embree
   template<typename T> struct Vec4
   {
     enum { N = 4 };    
-    union {
+    __extension__ union {
       struct { T x, y, z, w; };
 #if !(defined(__WIN32__) && _MSC_VER == 1800) // workaround for older VS 2013 compiler
       T components[N];

@@ -555,7 +555,7 @@ TextLiteral ScriptDeprecatedLiteral(const PlumeCompileMessage& message) noexcept
 
     if (!message.detail.IsEmpty()) {
         return Loc("Plume.Compile.ScriptDeprecatedReason",
-                   "Function call \"{Name}\" is deprecated. Reason:\n{Detail} ",
+                   "Function call \"{Name}\" is deprecated. Reason:\n{Detail}",
                    {.note = "Plume compile message. Name is the function call name and Detail the "
                             "deprecation reason."});
     }

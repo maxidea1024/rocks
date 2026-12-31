@@ -1,6 +1,7 @@
 #include "EditorAssetSourceThreadSupport.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <CurveAssets/CurveAssetsModule.h>
 #include <CurveAssetsTestFixtures/CurveAssetsTestFixtures.module.generated.h>
 #include <EditorAssetSource/EditorSourceTypeUpdater.h>

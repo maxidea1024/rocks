@@ -20,8 +20,9 @@ namespace rocks::editor {
 
 namespace animation_graph_members_ask {
 
-constexpr TextLiteral DeleteTitle = Loc("AnimationGraphEditor.Members.Edit.Delete", "Delete");
-constexpr TextLiteral CutTitle = Loc("AnimationGraphEditor.Members.Edit.Cut", "Cut");
+constexpr TextLiteral DeleteTitle =
+    Loc("AnimationGraphEditor.Members.Edit.Delete", "Delete Member");
+constexpr TextLiteral CutTitle = Loc("AnimationGraphEditor.Members.Edit.Cut", "Cut Member");
 
 constexpr TextLiteral ReadersText =
     Loc("AnimationGraphEditor.Members.Ask.Readers",

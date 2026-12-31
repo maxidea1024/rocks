@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -21,12 +22,13 @@ namespace rocks::editor {
 class AnimationGraphChecker;
 class GraphCanvas;
 class GraphViewRead;
+struct GraphActiveCanvas;
 
 // Messages 탭의 목록이다(Docs/Design/AnimationGraph 24.6절). 검사의 진단을 줄로 복사해 쥔다. 줄을
 // 열면 그 노드나 그래프로 간다. 상태 글은 오류와 경고의 수이거나, 검사하지 못한 까닭이다.
 //
 // 사용 예:
-//   AnimationGraphMessages messages(allocator, canvas);
+//   AnimationGraphMessages messages(allocator, tabs.Active(), reveal);
 //   view->SetSource(&messages);
 //   ...
 //   if (auto shown = messages.Show(checker); shown) { view->Refresh(); }   // 검사마다
@@ -36,7 +38,12 @@ class GraphViewRead;
 // UI 스레드 전용이다.
 class AnimationGraphMessages final : public MessageLogListing, public MessageLogListSource {
 public:
-    AnimationGraphMessages(Allocator& allocator, const SharedPtr<GraphCanvas>& canvas) noexcept;
+    // 줄이 가리키는 그래프를 보일 캔버스를 고른다(GraphTabs::Reveal).
+    using RevealHandler = Delegate<SharedPtr<GraphCanvas>(Guid graph)>;
+
+    // 이름은 active의 캔버스로 읽는다. active는 null이 아니고 reveal은 묶여 있어야 한다.
+    AnimationGraphMessages(Allocator& allocator, SharedPtr<GraphActiveCanvas> active,
+                           RevealHandler&& reveal) noexcept;
 
     AnimationGraphMessages(const AnimationGraphMessages&) = delete;
     AnimationGraphMessages& operator=(const AnimationGraphMessages&) = delete;
@@ -91,7 +98,8 @@ private:
 
     Allocator& allocator_;
     MessageLogListing* self_ = this;
-    WeakPtr<GraphCanvas> canvas_;
+    SharedPtr<GraphActiveCanvas> active_;
+    RevealHandler reveal_;
     Array<Line> lines_;
     usize errors_ = 0;
     // 검사하지 못한 까닭이다. 검사했으면 None이다.

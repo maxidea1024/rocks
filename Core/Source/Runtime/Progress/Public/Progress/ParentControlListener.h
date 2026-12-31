@@ -17,6 +17,10 @@ struct ParentControlListenerDesc {
     // null이면 표준 입력(platform::ReadStandardInput timeout)이다. 시험은 줄을 넣는다.
     ParentControlReader read = nullptr;
     void* context = nullptr;
+    // "ext <이름> <글자>" 줄의 처리기다(10.4절 — 선택). 수신 스레드가 부르므로 오래 걸리는 일은
+    // 하지 않는다. null이면 그 줄은 모르는 줄이다.
+    ProgressExtensionHandler extension = nullptr;
+    void* extensionContext = nullptr;
 };
 
 // 자식 명령의 부모 제어 수신이다(Docs/Design/ProgressReporting 10.2절). --parent-control로 실행한
@@ -25,6 +29,7 @@ struct ParentControlListenerDesc {
 //   ProgressCancelledExitCode(130)로 끝난다.
 // - 입력 끝(EOF, 부모가 사라짐) → 같은 취소, 그 뒤 읽기를 멈춘다(셰이더 워커의 "입력 EOF면 정리하고
 //   끝남"과 같다).
+// - "ext <이름> <글자>" → desc.extension(부모의 ChildControlSender가 보낸다).
 // - 모르는 줄 → Warning 한 번 뒤 무시.
 // 표준 입력이 콘솔이면(사람이 손으로 띄움) Warning 한 번 뒤 수신을 끈다(취소하지 않는다).
 // --parent-control 없이 실행한 명령은 표준 입력을 보지 않는다(CI가 stdin을 닫고 띄워도 취소되지
@@ -67,6 +72,8 @@ private:
 
     static void Run(void* context) noexcept;
     void HandleLine(StringView line) noexcept;
+    // 확장 명령 줄이면 처리기를 부르고 참이다.
+    bool HandleExtension(StringView line) noexcept;
     void Cancel() noexcept;
 
     ParentControlListenerDesc desc_;

@@ -137,9 +137,9 @@ TEST(TextLayoutBackend_FaceInfoAndGlyphIndex) {
     CHECK(info.family.View() == StringView("Roboto"));
     CHECK(info.style.View() == StringView("Regular"));
     CHECK(info.unitsPerEm == 2048u && info.scalable && !info.color && info.glyphCount > 0u);
-    CHECK(face.Value()->GlyphIndex('A') != 0u);
+    CHECK(face.Value()->GlyphIndex('A').Value() != 0u);
     // 없는 code point는 0(.notdef)이다.
-    CHECK(face.Value()->GlyphIndex(0x10FFFF) == 0u);
+    CHECK(face.Value()->GlyphIndex(0x10FFFF).Value() == 0u);
 }
 
 TEST(TextLayoutBackend_MetricsMatchUnrealCalculation) {

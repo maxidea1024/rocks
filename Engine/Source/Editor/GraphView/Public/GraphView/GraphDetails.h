@@ -99,6 +99,10 @@ public:
     // 예약과 통지를 끊는다. 그 뒤에는 세부 내용을 건드리지 않는다. Nodes는 부술 때까지 남는다.
     void Stop() noexcept;
 
+    // 따라갈 캔버스를 바꾸고 그 선택을 보인다. 탭이 여럿인 창이 활성 캔버스가 바뀔 때 부른다.
+    // 모델은 같아야 한다.
+    void SetCanvas(const SharedPtr<GraphCanvas>& canvas) noexcept;
+
     // 그래프 선택이나 fallback이 고르는 노드가 바뀌었다. 다음 프레임에 따라간다.
     void OnSelectionChanged() noexcept;
 

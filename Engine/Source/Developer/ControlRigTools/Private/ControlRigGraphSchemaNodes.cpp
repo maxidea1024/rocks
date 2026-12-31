@@ -384,10 +384,10 @@ Result<void> ControlRigGraphSchema::FitNewNodeToPin(const nodegraph::NodeTypeDes
 
 Result<void>
 ControlRigGraphSchema::AdjustPastedNodes(const nodegraph::GraphReadView& view,
-                                         Span<const nodegraph::GraphIdMapping> ids,
+                                         const nodegraph::GraphPasteContext& context,
                                          nodegraph::GraphIdSource& source, Allocator& allocator,
                                          Span<nodegraph::GraphNode> nodes) const noexcept {
-    (void)ids;
+    (void)context;
     (void)source;
     Array<String> names(allocator);
     bool isCollected = false;

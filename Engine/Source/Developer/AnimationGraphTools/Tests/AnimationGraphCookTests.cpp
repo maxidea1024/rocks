@@ -1,9 +1,11 @@
 #include "AnimationGraphCookTestScene.h"
 
 #include <AnimationGraphTools/AnimationGraphTypeHooks.h>
+#include <AnimationTools/AnimationSlotTag.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 // 그래프 에셋의 저장, 쿠킹, 의존, 설정 키의 시험이다(Docs/Design/AnimationGraph 13.10절).
 namespace animation_graph_cook_tests {
@@ -11,13 +13,17 @@ namespace animation_graph_cook_tests {
 using namespace animation_graph_tools_test;
 
 constexpr uint64 PreviewMeshId = 0x8130;
+constexpr uint64 PreviewOuterId = 0x8131;
 
 TEST(AnimationGraphAsset_PackageRoundTrip) {
     GraphAssetScene scene;
     REQUIRE(scene.ready);
     scene.PutFullGraph();
     REQUIRE(scene.Prepare() &&
-            scene.Graph().previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()));
+            scene.Graph().previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()) &&
+            scene.Graph().previewOuterGraph.TryAssign(asset_test::FixedId(PreviewOuterId),
+                                                      StringView()));
+    scene.Graph().previewLayer = scene.env.N("Upper");
     Allocator& allocator = scene.env.Memory();
     const ObjectHandle packages[PackageCount] = {
         scene.scene.skeleton.package, scene.scene.swing.package, scene.scene.recover.package,
@@ -46,6 +52,8 @@ TEST(AnimationGraphAsset_PackageRoundTrip) {
     CHECK(graph.clips.Size() == 2 && graph.blends.Size() == 1 && graph.curves.Size() == 1);
     CHECK(!graph.skeleton.Handle().IsNull());
     CHECK(graph.previewMesh.asset == asset_test::FixedId(PreviewMeshId));
+    CHECK(graph.previewOuterGraph.asset == asset_test::FixedId(PreviewOuterId) &&
+          graph.previewLayer == scene.env.N("Upper"));
     CHECK(LoadAnimationProgram(graph.program.View(), scene.env.nodes, scene.env.assets.names,
                                allocator));
     // 에디터 패키지의 클립에는 재생 자료가 없다.
@@ -95,8 +103,8 @@ TEST(AnimationGraphCook_CookedPackage) {
     CHECK(asset_test::SameBytes(again.sink.Bytes(), third.sink.Bytes()));
 }
 
-// 미리 보기의 메시는 편집기만 쓴다. 바꿔도 프로그램과 쿠킹 결과가 같다.
-TEST(AnimationGraphCook_LeavesOutThePreviewMesh) {
+// 미리 보기의 메시와 바깥 그래프는 편집기만 쓴다. 바꿔도 프로그램과 쿠킹 결과가 같다.
+TEST(AnimationGraphCook_LeavesOutThePreviewSettings) {
     GraphCookFixture fixture;
     REQUIRE(fixture.ready);
     fixture.PutFullGraph();
@@ -106,9 +114,11 @@ TEST(AnimationGraphCook_LeavesOutThePreviewMesh) {
     CookedFile before(allocator);
     REQUIRE(fixture.CookGraph(before));
 
-    REQUIRE(
-        fixture.Graph().previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()) &&
-        fixture.Prepare());
+    AnimationGraph& edited = fixture.Graph();
+    edited.previewLayer = fixture.env.N("Upper");
+    REQUIRE(edited.previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()) &&
+            edited.previewOuterGraph.TryAssign(asset_test::FixedId(PreviewOuterId), StringView()) &&
+            fixture.Prepare());
     CHECK(asset_test::SameBytes(program.View(), fixture.Graph().program.View()));
     CookedFile after(allocator);
     REQUIRE(fixture.CookGraph(after));
@@ -118,7 +128,8 @@ TEST(AnimationGraphCook_LeavesOutThePreviewMesh) {
     REQUIRE(fixture.CookAll(files));
     LoadedGraph loaded(fixture.env, files.files, PackageKind::Cooked);
     REQUIRE(loaded.graph != nullptr);
-    CHECK(loaded.graph->previewMesh.IsNull());
+    CHECK(loaded.graph->previewMesh.IsNull() && loaded.graph->previewOuterGraph.IsNull() &&
+          loaded.graph->previewLayer.IsNone());
 }
 
 TEST(AnimationGraphCook_Failures) {
@@ -304,6 +315,54 @@ TEST(AnimationGraphCook_BuildDependencies) {
     REQUIRE(table.CollectBuildDependencies(scene.Registry(), scene.Access(), scene.asset.object,
                                            type, id, partial));
     CHECK(partial.Dependencies().Size() == 2);
+}
+
+// 슬롯 노드의 이름이 태그가 된다. 이어지지 않은 노드도 세고, 읽을 수 없는 노드는 따로 알린다. 저장
+// 전 단계(SyncAnimationGraphReferences)를 거치지 않아도 지금 문서의 것이다.
+TEST(AnimationGraphCook_TagsSlots) {
+    GraphAssetScene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.env.Memory();
+    AssetTypeHookTable table(allocator, scene.env.assets.types);
+    Array<AssetTypeHookRegistration> tokens(allocator);
+    REQUIRE(RegisterAnimationGraphTypeHooks(nullptr, table, tokens));
+    const auto collect = [&](AssetTagSink& sink) noexcept {
+        return table
+            .CollectTags(scene.Registry(), scene.Access(), scene.asset.object,
+                         GeneratedType<AnimationGraph>::Id(), asset_test::FixedId(GraphPackageId),
+                         sink)
+            .IsOk();
+    };
+    {
+        AssetTagSink none(allocator);
+        REQUIRE((collect(none) && none.Tags().Size() == 1));
+        CHECK(none.Tags()[0].key.View() == AnimationSlotTagKey &&
+              none.Tags()[0].value.View() == NoAnimationSlotTagValue);
+    }
+
+    GraphScene content(scene.env);
+    (void)content.Add(AnimationSlotNodeKey, scene.env.SlotName("UpperBody"));
+    (void)content.Add(AnimationSlotNodeKey, scene.env.SlotName("DefaultSlot"));
+    // 고르지 않은 노드는 세지 않는다.
+    (void)content.Add(AnimationSlotNodeKey);
+    content.AddReferenceOutput();
+    scene.Put(content);
+    AssetTagSink used(allocator);
+    REQUIRE((collect(used) && used.Tags().Size() == 2));
+    CHECK(used.Tags()[0].key.View() == AnimationSlotTagKey &&
+          used.Tags()[0].value.View() == "DefaultSlot" &&
+          used.Tags()[1].value.View() == "UpperBody");
+
+    GraphScene broken(scene.env);
+    Array<uint8> bytes(allocator);
+    REQUIRE(bytes.TryPushBack(uint8{0xff}));
+    (void)broken.Add(AnimationSlotNodeKey, bytes);
+    broken.AddReferenceOutput();
+    scene.Put(broken);
+    AssetTagSink unreadable(allocator);
+    REQUIRE((collect(unreadable) && unreadable.Tags().Size() == 2));
+    CHECK(unreadable.Tags()[0].value.View() == NoAnimationSlotTagValue &&
+          unreadable.Tags()[1].key.View() == AnimationSlotUnreadableTagKey);
 }
 
 TEST(AnimationGraphCook_Registration) {

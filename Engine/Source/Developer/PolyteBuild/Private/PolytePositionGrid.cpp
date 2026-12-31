@@ -79,7 +79,8 @@ Result<PositionGrid> ChoosePositionGrid(const PolyteClusterSet& set, int32 reque
 
     PositionGrid grid(precision);
     for (const PolyteCluster& cluster : set.clusters) {
-        while (!grid.Fits(cluster.boxMin, cluster.boxMax)) {
+        // voxel은 자기 칸으로 자리를 적는다.
+        while (!cluster.IsVoxels() && !grid.Fits(cluster.boxMin, cluster.boxMax)) {
             if (grid.Precision() == MinGridPrecision) {
                 return Result<PositionGrid>::Failure(ErrorCode::Overflow);
             }

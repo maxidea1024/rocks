@@ -1,6 +1,7 @@
 #include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <TestSupport/MathTestSupport.h>

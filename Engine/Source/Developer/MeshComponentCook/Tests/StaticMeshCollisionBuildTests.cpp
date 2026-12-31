@@ -1,5 +1,6 @@
 #include "SplineMeshCookTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <MeshTools/StaticMeshCollisionBuild.h>
 
 // 쿠킹 중에 만드는 정적 메시 충돌 소스의 시험이다(Docs/Design/EngineRuntime 46.6절). 쿠킹한 메시를

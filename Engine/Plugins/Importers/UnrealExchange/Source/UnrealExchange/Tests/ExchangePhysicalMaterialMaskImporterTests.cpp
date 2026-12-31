@@ -1,6 +1,7 @@
 #include "ExchangeMaterialMaskTestSupport.h"
 
 #include <AssetDatabase/AssetImporter.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
@@ -416,6 +417,19 @@ TEST(UnrealExchangePhysicalMaterialMask_Rejects) {
         const MaskPicture picture{"R32F", "f32", 1, "Linear", floats};
         REQUIRE(scene.SetPicture(WrapSettings, picture));
         CHECK(rejects(AssetDiagnosticCode::UnsupportedSourceFormat, ErrorCode::Unsupported, 0));
+
+        // 층이 둘이거나 UDIM 블록이 둘이다. 첫 그림만 읽지 않고 거부한다.
+        const MaskMip full[] = {FullMip};
+        MaskPicture layered;
+        layered.mips = full;
+        layered.layers = 2;
+        REQUIRE(scene.SetPicture(WrapSettings, layered));
+        CHECK(rejects(AssetDiagnosticCode::UnsupportedSourceLayout, ErrorCode::Unsupported, 0));
+        MaskPicture tiled;
+        tiled.mips = full;
+        tiled.blocks = 2;
+        REQUIRE(scene.SetPicture(WrapSettings, tiled));
+        CHECK(rejects(AssetDiagnosticCode::UnsupportedSourceLayout, ErrorCode::Unsupported, 0));
 
         // 한 변이 상한보다 크다.
         Array<uint8> row(allocator);

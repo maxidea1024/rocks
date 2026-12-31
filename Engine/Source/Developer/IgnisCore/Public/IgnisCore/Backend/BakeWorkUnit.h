@@ -48,4 +48,11 @@ struct BakeWorkUnit {
 ROCKS_IGNISCORE_API Result<Array<BakeWorkUnit>>
 ListBakeWorkUnits(const BakeScene& scene, uint32 brickCount, Allocator& allocator) noexcept;
 
+// ListBakeWorkUnits의 앞에 모인 라이트맵 단위만 나열한다. 메시와 광원을 보지 않으므로 게임
+// 스레드에서 불러도 된다.
+//
+// 실패: OutOfMemory, CapacityExceeded(단위 수가 uint32를 넘음).
+ROCKS_IGNISCORE_API Result<Array<BakeWorkUnit>>
+ListBakeLightmapUnits(const BakeScene& scene, Allocator& allocator) noexcept;
+
 } // namespace rocks::ignis

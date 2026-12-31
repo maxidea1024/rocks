@@ -21,6 +21,8 @@ static const float RayShadowMinBias = 0.01;
 static const float RayShadowDensityScale = 0.05;
 static const float RayShadowMaxOpacity = 0.999;
 static const float RayShadowHairDensity = 1.0;
+// 비스듬한 빛에서 뒷면까지의 거리가 길어지는 만큼을 보는 N·L의 하한이다(7.3.1절).
+static const float RayShadowErrorMinCosine = 0.25;
 
 // 그림자를 받는 픽셀이다.
 struct RayShadowReceiver {
@@ -33,6 +35,8 @@ struct RayShadowReceiver {
     float4 customData;
     // 법선이 광선을 등지면 쏘지 않는다.
     bool cullsBackSide;
+    // 그린 표면이 광선이 닿는 메시와 어긋난 크기(cm)에 배율을 곱한 것이다. 0이면 고정 거리를 쓴다(7.3.1절).
+    float surfaceError;
 };
 
 struct RayShadowOcclusion {
@@ -54,6 +58,17 @@ float4 LoadRayShadowCustomData(uint shadingModel, int2 pixel) {
     }
 
     return customData;
+}
+
+// 배율이 0이면 어긋남을 구하지 않은 view다. 가닥은 법선이 광원을 보므로 거리를 늘리지 않는다.
+float LoadRayShadowSurfaceError(uint shadingModel, uint2 viewPixel) {
+    const float scale = RayShadowTraceRoot.rayShadowFade.z;
+    float error = 0.0;
+    if (scale > 0.0 && shadingModel != ShadingModelHair) {
+        error = scale * rayShadowSurfaceError.Load(int3(viewPixel, 0));
+    }
+
+    return error;
 }
 
 RayShadowReceiver LoadRayShadowReceiver(uint2 viewPixel, int2 pixel, float depth, float packedModel,
@@ -81,6 +96,7 @@ RayShadowReceiver LoadRayShadowReceiver(uint2 viewPixel, int2 pixel, float depth
                              receiver.shadingModel != ShadingModelTwoSidedFoliage &&
                              receiver.shadingModel != ShadingModelSubsurface && !IsGBufferLayeredPixel(packedModel) &&
                              light.kind != ForwardLightKindRect;
+    receiver.surfaceError = LoadRayShadowSurfaceError(receiver.shadingModel, viewPixel);
     return receiver;
 }
 
@@ -102,11 +118,23 @@ float3 RayShadowStart(RayShadowReceiver receiver, float3 direction) {
     return start;
 }
 
-// 둘로 나눈 그림자 광선이다: 가까운 자리에서는 뒷면을 지나친다. 맞은 거리이고, 막는 것이 없으면
+// 뒷면을 지나치는 거리다(7.3.1절). 법선이 광선을 등진 표본은 물체를 뚫고 나가므로 늘리지 않는다.
+float RayShadowNearReach(RayShadowReceiver receiver, float3 direction) {
+    const float fixedReach = RayShadowTraceRoot.rayShadowBias.y;
+    const float cosine = dot(receiver.normal, direction);
+    float reach = fixedReach;
+    if (fixedReach > 0.0 && receiver.surfaceError > 0.0 && cosine > 0.0) {
+        reach = max(fixedReach, min(receiver.surfaceError / max(cosine, RayShadowErrorMinCosine),
+                                    RayShadowTraceRoot.rayShadowFade.w));
+    }
+
+    return reach;
+}
+
+// 둘로 나눈 그림자 광선이다: nearReach까지는 뒷면을 지나친다. 맞은 거리이고, 막는 것이 없으면
 // RayShadowMissDistance다.
-float RayShadowBlockerDistance(float3 start, float3 direction, float reach) {
+float RayShadowBlockerDistance(float3 start, float3 direction, float nearReach, float reach) {
     const uint control = RayShadowTraceRoot.rayShadowControl.w;
-    const float nearReach = RayShadowTraceRoot.rayShadowBias.y;
     const uint firstHit =
         (control & RayShadowAcceptFirstHit) != 0u ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE;
     const uint sides = (control & RayShadowTwoSided) != 0u ? RAY_FLAG_NONE : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
@@ -213,7 +241,8 @@ RayShadowOcclusion TraceRayShadowSamples(RayShadowReceiver receiver, RayShadowLi
         }
 
         const float3 start = RayShadowStart(receiver, target.direction);
-        const float blocker = RayShadowBlockerDistance(start, target.direction, target.reach);
+        const float blocker = RayShadowBlockerDistance(
+            start, target.direction, RayShadowNearReach(receiver, target.direction), target.reach);
         closest = closest < 0.0 ? blocker : min(closest, blocker);
         if (blocker >= RayShadowMissDistance) {
             visible += 1.0;

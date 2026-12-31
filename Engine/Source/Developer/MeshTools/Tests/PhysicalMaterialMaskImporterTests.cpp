@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Collision/MaterialMaskData.h>
 #include <Core/Memory/SystemAllocator.h>

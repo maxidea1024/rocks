@@ -10,7 +10,7 @@
 
 Canvas(UE `UCanvas`·`FCanvas`·`FCanvasTextItem` — 디버그 표시·stat·콘솔·HUD)는 아직 Rocks 설계가 없다(FP5). Canvas 설계가 따를 글꼴 계약만 정한다.
 - 입력: `Font` 에셋(+ 크기·typeface가 없으면 `defaultSize`·`defaultTypeface`) 또는 `FontInfo`, 배율, 색, 그림자(색·오프셋), 외곽선(색), 가운데 정렬, 잘라내기.
-- Prebaked 글꼴: `prebaked.characters`·`pages`로 사각형을 직접 만든다(shaping 없음, `kerning`·`scalingFactor` 적용). OnDemand 글꼴: TextLayout shaping·글리프 cache·atlas를 UI와 공유한다(UE `CI` 984–1011행과 같은 두 갈래).
+- Prebaked 글꼴: `prebaked.characters`·`pages`로 사각형을 직접 만든다(shaping 없음, 16.3절의 그리는 규칙, `kerning`·`scalingFactor` 적용). OnDemand 글꼴: TextLayout shaping·글리프 cache·atlas를 UI와 공유한다(UE `CI` 984–1011행과 같은 두 갈래).
 - DPI: OnDemand는 DPI 배율을 적용하고 Prebaked는 적용하지 않는다(UE `Canvas.cpp` 1811행).
 - 셰이더 디버그 출력(`Debug/ShaderDebugPrint`, 엔진 셰이더 4.20절)은 셰이더 안 고정 비트맵 글꼴 표를 쓰며 이 문서와 무관하다.
 
@@ -24,7 +24,7 @@ Canvas(UE `UCanvas`·`FCanvas`·`FCanvasTextItem` — 디버그 표시·stat·�
 
 | Rocks 노드 | UE | 동작 |
 |---|---|---|
-| `FontSample` | `UMaterialExpressionFontSample`(`Font`, `FontTexturePage`) | Prebaked 글꼴 페이지 텍스처 샘플. 출력 RGB·R·G·B·A. 마스크 채널은 페이지 형식에 따라 R(단일 채널 페이지) 또는 A(RGBA 페이지)를 A 출력으로 준다(5.2절). Prebaked가 아니거나 페이지 번호가 범위 밖이면 컴파일 오류(UE와 같다) |
+| `FontSample` | `UMaterialExpressionFontSample`(`Font`, `FontTexturePage`) | Prebaked 글꼴 페이지 텍스처 샘플. 출력 RGB·R·G·B·A. 마스크와 거리장은 늘 A다(FD35). Prebaked가 아니거나 페이지 번호가 범위 밖이면 컴파일 오류(UE와 같다) |
 | `FontSampleParameter` | `UMaterialExpressionFontSampleParameter`(`ParameterName`·`Group`) | 위의 파라미터 판. 머티리얼 인스턴스에서 (Font, 페이지)를 바꾼다. **파라미터 종류 "font"는 이것 하나다** |
 | `FontSignedDistance` | `UMaterialExpressionFontSignedDistance` | 파라미터가 아닌 입력 노드. UI 거리장 글자 머티리얼에 거리장 데이터(`FontSignedDistanceData`)를 공급 |
 
@@ -32,7 +32,7 @@ Canvas(UE `UCanvas`·`FCanvas`·`FCanvasTextItem` — 디버그 표시·stat·�
 
 ### 7.5 기본 글꼴·마지막 fallback·내장 UI 글꼴
 
-- **엔진 기본 조합 글꼴**: UiToolkit 4.2절의 구성(Roboto 10종·DroidSansMono·DroidSansFallback·NotoNaskhArabicUI, 편집기 전용 보조 typeface)을 엔진 콘텐츠의 FontFace·Font 에셋으로 둔다. 원 배포처에서 받아 원본을 보존하고 라이선스 고지를 단다(SIL OFL 1.1·Apache-2.0 — 8.4절과 같은 고지 묶음). `FontRuntimeSource::DefaultStyle`이 가리킨다. 엔진 콘텐츠는 `/Engine` 마운트가 있어야 한다([에셋 시스템](../AssetSystem/04-IdentityPaths.ko.md) 4장 — 지금 "후속") — 선행 FP7.
-- **엔진 글꼴 설정**(UE `UEngine` `TinyFont`·`SmallFont`·`MediumFont`·`LargeFont`·`SubtitleFont`·`MonospaceFont` 여섯과 배열 `AdditionalFonts`): Config 엔진 설정 struct에 `SoftObjectRef<Font>` 여섯 항목과 `Array<SoftObjectRef<Font>>` 하나로 둔다(부팅 때 로드, 바꾸면 재시작 — UE `ConfigRestartRequired`). Canvas·디버그 표시가 쓴다.
+- **엔진 기본 조합 글꼴**: UiToolkit 4.2절의 구성(Roboto 10종·DroidSansMono·DroidSansFallback·NotoNaskhArabic)을 엔진 콘텐츠의 FontFace·Font 에셋으로 둔다([15.3절](15-Ft7Design.ko.md)). 편집기 전용 보조 typeface(한글·일본어·중국어)는 `ToolFontSet`에만 있고 게임에는 넣지 않는다(UE와 같다). 원 배포처에서 받아 원본을 보존하고 라이선스 고지를 단다(SIL OFL 1.1·Apache-2.0 — 8.4절과 같은 고지 묶음). `FontRuntimeSource::DefaultStyle`이 가리킨다. 엔진 콘텐츠의 자리는 `/Engine` 마운트다([에셋 시스템](../AssetSystem/04-IdentityPaths.ko.md) 4장, FP7).
+- **엔진 글꼴 설정**(UE `UEngine` `TinyFont`·`SmallFont`·`MediumFont`·`LargeFont`·`SubtitleFont`·`MonospaceFont` 여섯과 배열 `AdditionalFonts`): Game 설정의 `EngineFonts` 절에 글꼴 경로·typeface·크기를 가진 여섯 항목과 추가 목록 하나로 둔다(15.5절). 바꾼 값은 다음 실행부터 쓴다(UE `ConfigRestartRequired`). Canvas·디버그 표시가 쓴다.
 - **마지막 fallback**: UE `LastResort.ttf`(쿠킹 안 된 실행 전용) 대응으로 SIL OFL인 Unicode Last Resort 글꼴을 편집기 콘텐츠에 둔다. 쿠킹된 게임에는 넣지 않는다(UE와 같다). hinting은 `FORCE_AUTOHINT`(6.2절).
 - **내장 UI 글꼴**(계획 9.6절 900·904·908행): 일반 에셋 활성화 전, 프로젝트·에셋 너겟·네트워크가 없어도 엔진이 띄울 수 있는 최소 글꼴이다. 그래서 **FD6의 예외**로 FontFace 에셋을 거치지 않는다: 엔진 바이너리 옆 내장 자원 팩의 원본 TTF byte(Roboto Regular·DroidSansMono)를 TextLayout `FontFaceData`로 직접 등록하고(Inline과 같은 메모리 열기), 이것으로 만든 `ResolvedCompositeFont`가 에셋 기본 글꼴이 준비되기 전의 기본값이다. 9.6절의 "device 수명 동안 pin"은 이 글꼴의 **GPU atlas**에만 해당하고, face byte는 프로세스 수명 동안 산다. 서버·CPU 전용 타깃에는 넣지 않는다(908행).

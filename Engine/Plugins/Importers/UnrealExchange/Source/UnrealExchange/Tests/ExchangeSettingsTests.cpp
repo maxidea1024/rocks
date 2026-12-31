@@ -1,5 +1,6 @@
 #include "ExchangeTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -494,15 +495,31 @@ TEST(UnrealExchange_SettingsGroupsFlattenUnmapped) {
         REQUIRE(warnings.Size() == 2);
         CHECK(warnings[0].detail == 0 && warnings[1].detail == 2);
 
-        // Flatten 멤버가 값 하나를 쓰는 종류가 아니거나(Ignore) 묶음이 있으면 표의 결함이다.
-        constexpr ExchangeSettingRow IgnoredMember[] = {
-            {"X", Kind::Ignore, 0, nullptr, 0, {}, {}, 0},
+        // Flatten의 참조 멤버는 참조 행과 같게 쓰고, Ignore 멤버는 경고 없이 버린다.
+        constexpr ExchangeSettingRow OverrideMembers[] = {
+            {"bOn", Kind::Same, 0, nullptr, 0, {}, "overrideTarget", 0},
+            {"Target", Kind::Reference, 0, nullptr, 0, {}, "target", 0},
+            {"Cooked", Kind::Ignore, 0, nullptr, 0, {}, {}, 0},
+        };
+        const ExchangeSettingRow overrideRows[] = {
+            {"O", Kind::Flatten, 0, OverrideMembers, 3, {}, {}, 0},
+        };
+        REQUIRE(Translate(allocator, R"({"O": {"bOn": true, "Target": null, "Cooked": 7}})",
+                          ExchangeClass::Material, nullptr, out, warnings,
+                          Span<const ExchangeSettingRow>(overrideRows)));
+        CHECK(out.View() == StringView(R"({"overrideTarget":true,"target":null})"
+                                       "\n"));
+        CHECK(warnings.IsEmpty());
+
+        // Flatten 멤버가 허용하지 않는 종류이거나(Unsupported) 묶음이 있으면 표의 결함이다.
+        constexpr ExchangeSettingRow UnsupportedMember[] = {
+            {"X", Kind::Unsupported, 0, nullptr, 0, "0", {}, 0},
         };
         constexpr ExchangeSettingRow GroupedMember[] = {
             {"X", Kind::Same, 0, nullptr, 0, {}, "x", 1},
         };
         const ExchangeSettingRow badFlatten[] = {
-            {"A", Kind::Flatten, 0, IgnoredMember, 1, {}, {}, 0},
+            {"A", Kind::Flatten, 0, UnsupportedMember, 1, {}, {}, 0},
             {"B", Kind::Flatten, 0, GroupedMember, 1, {}, {}, 0},
         };
         CHECK(Translate(allocator, R"({"A": {"X": 1}})", ExchangeClass::Material, nullptr, out,

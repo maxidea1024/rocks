@@ -1,5 +1,6 @@
 #include "SkeletalMeshCookPolyte.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogCategory.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -139,7 +140,10 @@ Result<void> CookSkinnedMeshPolyte(CookContext& context, NamePool& names,
         return Result<void>::Success();
     }
 
-    ReportPolyteSettings(context, input.settings);
+    if (auto checked = CheckPolyteSettings(context, input.settings); !checked) {
+        return checked;
+    }
+
     PolyteCookQuery query;
     query.key = input.key;
     query.sectionCount = static_cast<uint32>(input.lod->sections.Size());

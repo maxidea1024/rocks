@@ -1,5 +1,6 @@
 #include <Renderer/VirtualTextureSystem.h>
 
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/PlatformMath.h>
@@ -11,7 +12,8 @@ namespace rocks::render {
 
 namespace {
 
-constexpr uint32 PageKeyBits = 32;
+// 원하는 페이지의 키에서 가상 텍스처의 slot이 놓이는 자리다.
+constexpr uint32 PageKeyBits = VirtualTexturePageKeyBits;
 // 조상이 요청보다 멀 때 함께 부르는 페이지는 조상보다 이만큼 자세하다(UE
 // VirtualTextureSystem.cpp의 prefetch).
 constexpr uint32 PrefetchLevels = 2;
@@ -29,14 +31,14 @@ uint32 PagesAt(uint32 pages, uint32 level) noexcept {
     return math::Max(pages >> level, 1u);
 }
 
-uint32 PageIndex(float value, uint32 count) noexcept {
-    return static_cast<uint32>(math::Clamp(value, 0.0f, static_cast<float>(count)));
+uint32 PageIndex(double value, uint32 count) noexcept {
+    return static_cast<uint32>(math::Clamp(value, 0.0, static_cast<double>(count)));
 }
 
 // 한 축에서 페이지 하나가 덮는 UV의 역수다. 짧은 축은 level이 올라가면 페이지 하나가 텍스처보다
 // 넓어지므로 소수일 수 있다.
-float PagesPerUnit(uint32 pages, uint32 level) noexcept {
-    return static_cast<float>(pages) / static_cast<float>(1u << level);
+double PagesPerUnit(uint32 pages, uint32 level) noexcept {
+    return static_cast<double>(pages) / static_cast<double>(1u << level);
 }
 
 } // namespace
@@ -106,6 +108,10 @@ Result<void> VirtualTextureSystem::ResetPool(VirtualTexturePoolId pool, uint32 c
         }
 
         texture.pages.Clear();
+        if (texture.cells.IsActive()) {
+            texture.cells.Clear(current->Capacity());
+        }
+
         texture.ready = false;
         if (SceneState* scene = FindScene(texture.desc.scene); scene != nullptr) {
             scene->cleanFeedback = 0;
@@ -171,8 +177,13 @@ Result<VirtualTextureId> VirtualTextureSystem::Add(const VirtualTextureDesc& des
         return Out::Failure(ErrorCode::StaleHandle);
     }
 
-    if (!IsPowerOfTwo(desc.columns) || !IsPowerOfTwo(desc.rows) ||
-        desc.columns > VirtualTextureMaxPagesPerAxis || desc.rows > VirtualTextureMaxPagesPerAxis ||
+    const uint32 mostPages =
+        desc.isAdaptive ? VirtualTextureMaxPagesPerAxis : VirtualTextureMaxTableSide;
+    const bool usesCells = desc.isAdaptive && UsesVirtualTextureCells(desc.columns, desc.rows);
+    if (!IsPowerOfTwo(desc.columns) || !IsPowerOfTwo(desc.rows) || desc.columns > mostPages ||
+        desc.rows > mostPages ||
+        (usesCells &&
+         desc.maxLevel < MakeVirtualTextureTableLayout(desc.columns, desc.rows).cellLevels) ||
         desc.maxLevel > FloorLog2(math::Max(desc.columns, desc.rows)) || !(desc.border >= 0.0f) ||
         !LockedPagesFit(desc)) {
         return Out::Failure(ErrorCode::InvalidArgument);
@@ -197,6 +208,17 @@ Result<VirtualTextureId> VirtualTextureSystem::Add(const VirtualTextureDesc& des
     auto added = textures_.TryEmplace(*allocator_, desc);
     if (!added) {
         return Out::Failure(added.Error());
+    }
+
+    // 키에서 slot의 자리는 19 bit다. 공간이 장면마다 16개라 넘지 않는다.
+    ROCKS_ASSERT(uint64{added.Value().index} >> (64 - PageKeyBits) == 0);
+    if (usesCells) {
+        const uint32 mostCells = pools_[desc.pool.slot].Capacity();
+        auto reset = textures_[added.Value()].cells.Reset(desc.columns, desc.rows, mostCells);
+        if (!reset) {
+            (void)textures_.TryRemove(added.Value());
+            return Out::Failure(reset.Error());
+        }
     }
 
     if (scene == nullptr) {
@@ -264,6 +286,17 @@ uint32 VirtualTextureSystem::Space(VirtualTextureId texture) const noexcept {
     return textures_[texture.slot].space;
 }
 
+const VirtualTextureCells* VirtualTextureSystem::Cells(VirtualTextureId texture) const noexcept {
+    const Texture* entry = textures_.Find(texture.slot);
+    return entry != nullptr && entry->cells.IsActive() ? &entry->cells : nullptr;
+}
+
+bool VirtualTextureSystem::HasTableChanges(VirtualTextureId texture) const noexcept {
+    const Texture* entry = textures_.Find(texture.slot);
+    return entry != nullptr &&
+           (entry->pages.HasChanges() || (entry->cells.IsActive() && entry->cells.HasChanges()));
+}
+
 const VirtualTexturePageMap* VirtualTextureSystem::Pages(VirtualTextureId texture) const noexcept {
     const Texture* entry = textures_.Find(texture.slot);
     return entry != nullptr ? &entry->pages : nullptr;
@@ -276,7 +309,8 @@ Result<void> VirtualTextureSystem::BuildEdits(VirtualTextureId texture,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    return entry->pages.BuildEdits(PoolOf(*entry).Columns(), out);
+    return entry->pages.BuildEdits(PoolOf(*entry).Columns(), out,
+                                   entry->cells.IsActive() ? &entry->cells : nullptr);
 }
 
 void VirtualTextureSystem::RequestTableRebuild(VirtualTextureId texture) noexcept {
@@ -289,17 +323,17 @@ VirtualTextureSystem::PageRange
 VirtualTextureSystem::TouchedRange(const VirtualTextureDesc& desc,
                                    const VirtualTextureRegion& region, uint32 level) noexcept {
     using platform::PlatformMath;
-    const float columns = PagesPerUnit(desc.columns, level);
-    const float rows = PagesPerUnit(desc.rows, level);
+    const double columns = PagesPerUnit(desc.columns, level);
+    const double rows = PagesPerUnit(desc.rows, level);
     const uint32 countX = PagesAt(desc.columns, level);
     const uint32 countY = PagesAt(desc.rows, level);
-    const float reachX = desc.border + region.pageMargin.x;
-    const float reachY = desc.border + region.pageMargin.y;
+    const double reachX = desc.border + region.pageMargin.x;
+    const double reachY = desc.border + region.pageMargin.y;
     PageRange range;
     range.firstX = PageIndex(PlatformMath::Floor(region.min.x * columns - reachX), countX);
     range.firstY = PageIndex(PlatformMath::Floor(region.min.y * rows - reachY), countY);
-    range.endX = PageIndex(PlatformMath::Floor(region.max.x * columns + reachX) + 1.0f, countX);
-    range.endY = PageIndex(PlatformMath::Floor(region.max.y * rows + reachY) + 1.0f, countY);
+    range.endX = PageIndex(PlatformMath::Floor(region.max.x * columns + reachX) + 1.0, countX);
+    range.endY = PageIndex(PlatformMath::Floor(region.max.y * rows + reachY) + 1.0, countY);
     return range;
 }
 
@@ -307,25 +341,25 @@ VirtualTextureSystem::PageRange
 VirtualTextureSystem::CoveringRange(const VirtualTextureDesc& desc,
                                     const VirtualTextureRegion& region, uint32 level) noexcept {
     using platform::PlatformMath;
-    const float columns = PagesPerUnit(desc.columns, level);
-    const float rows = PagesPerUnit(desc.rows, level);
+    const double columns = PagesPerUnit(desc.columns, level);
+    const double rows = PagesPerUnit(desc.rows, level);
     const uint32 countX = PagesAt(desc.columns, level);
     const uint32 countY = PagesAt(desc.rows, level);
     // 넓이가 없는 region도 자기가 놓인 페이지 하나를 덮는다. 먼 쪽 끝에 닿기만 한 것은 마지막
     // 페이지다.
-    const auto firstPage = [](float position, uint32 count) noexcept {
-        const float end = static_cast<float>(count);
-        return position == end ? end - 1.0f : PlatformMath::Floor(position);
+    const auto firstPage = [](double position, uint32 count) noexcept {
+        const double end = static_cast<double>(count);
+        return position == end ? end - 1.0 : PlatformMath::Floor(position);
     };
-    const float firstX = firstPage(region.min.x * columns, countX);
-    const float firstY = firstPage(region.min.y * rows, countY);
+    const double firstX = firstPage(region.min.x * columns, countX);
+    const double firstY = firstPage(region.min.y * rows, countY);
     PageRange range;
     range.firstX = PageIndex(firstX, countX);
     range.firstY = PageIndex(firstY, countY);
     range.endX =
-        PageIndex(math::Max(PlatformMath::Ceil(region.max.x * columns), firstX + 1.0f), countX);
+        PageIndex(math::Max(PlatformMath::Ceil(region.max.x * columns), firstX + 1.0), countX);
     range.endY =
-        PageIndex(math::Max(PlatformMath::Ceil(region.max.y * rows), firstY + 1.0f), countY);
+        PageIndex(math::Max(PlatformMath::Ceil(region.max.y * rows), firstY + 1.0), countY);
     return range;
 }
 
@@ -412,6 +446,20 @@ Result<VirtualTexturePreloadId> VirtualTextureSystem::Preload(VirtualTextureId t
 
     if (needed > pools_[pool.slot].Capacity()) {
         return Out::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (entry->cells.IsActive() && level < entry->cells.Layout().cellLevels) {
+        const uint32 shift = entry->cells.Layout().cellLevels - level;
+        for (uint32 y = preload.range.firstY >> shift; y <= (preload.range.endY - 1) >> shift;
+             ++y) {
+            for (uint32 x = preload.range.firstX >> shift; x <= (preload.range.endX - 1) >> shift;
+                 ++x) {
+                const uint32 cell = entry->cells.CellOf({level + shift, x, y});
+                if (auto pushed = preload.cells.TryPushBack(cell); !pushed) {
+                    return Out::Failure(pushed.Error());
+                }
+            }
+        }
     }
 
     if (auto reserved = preload.remaining.TryReserve(static_cast<usize>(preload.range.Count()));
@@ -513,10 +561,10 @@ Result<void> VirtualTextureSystem::AddFeedback(const RenderSceneId& scene, Span<
     for (const auto cell : cellCounts_) {
         const VirtualTextureRequest request = DecodeVirtualTextureRequest(cell.key);
         const VirtualTextureId id = state->spaces[request.space];
-        const Texture* texture = textures_.Find(id.slot);
+        Texture* texture = textures_.Find(id.slot);
         // 앞 주인의 늦은 피드백과 잘못된 값을 거른다.
         if (texture == nullptr || boardFrame < texture->createdFrame ||
-            !Covers(texture->desc, request.page)) {
+            (!texture->cells.IsActive() && !Covers(texture->desc, request.page))) {
             continue;
         }
 
@@ -525,8 +573,24 @@ Result<void> VirtualTextureSystem::AddFeedback(const RenderSceneId& scene, Span<
             continue;
         }
 
-        clean = clean && texture->pages.Find(request.page) != VirtualTexturePageMap::NoTile;
-        auto wanted = wanted_.FindOrAdd(WantedKeyOf(id, request.page), uint64{0});
+        VirtualTexturePage page = request.page;
+        if (texture->cells.IsActive()) {
+            const auto found =
+                texture->cells.AddRequest(request, cell.value, boardFrame, state->cleanSince);
+            if (!found) {
+                state->cleanFeedback = 0;
+                return Result<void>::Failure(found.Error());
+            }
+
+            clean = clean && !found.Value().isWaiting;
+            page = found.Value().page;
+            if (!found.Value().isValid || !Covers(texture->desc, page)) {
+                continue;
+            }
+        }
+
+        clean = clean && texture->pages.Find(page) != VirtualTexturePageMap::NoTile;
+        auto wanted = wanted_.FindOrAdd(WantedKeyOf(id, page), uint64{0});
         if (!wanted) {
             state->cleanFeedback = 0;
             return Result<void>::Failure(wanted.Error());
@@ -568,6 +632,85 @@ Result<void> VirtualTextureSystem::AddCandidate(VirtualTextureId texture,
     return Result<void>::Success();
 }
 
+Result<void> VirtualTextureSystem::ChangeCells(SceneState& scene,
+                                               const VirtualTextureBudget& budget,
+                                               uint64 frame) noexcept {
+    uint32 remaining = budget.cellChanges;
+    Result<void> status = Result<void>::Success();
+    bool hasMoved = false;
+    for (const VirtualTextureId& id : scene.spaces) {
+        Texture* const texture = textures_.Find(id.slot);
+        if (texture == nullptr || !texture->cells.IsActive()) {
+            continue;
+        }
+
+        // 앞 프레임의 그래프가 실패했으면 배치가 이제야 GPU에 닿는다.
+        hasMoved = texture->cells.BeginFrame(frame) || hasMoved;
+        if (!status) {
+            continue;
+        }
+
+        const auto used = texture->cells.ApplyRequests(remaining, budget.pageFreeThreshold, frame);
+        if (used) {
+            remaining -= used.Value();
+        } else {
+            status = Result<void>::Failure(used.Error());
+        }
+    }
+
+    // 보이는 칸이 먼저이고 미리 부르기가 남은 몫을 쓴다. 보이는 칸이 계속 거절되어도 미리 부르기는
+    // 끝난다. 미리 부르기끼리 자리를 빼앗지 않게, 바라는 칸을 모두 쓴 것으로 적고 나서 키운다.
+    const auto cellSize = [](const PreloadState& preload, const Texture& texture) noexcept {
+        return texture.cells.Layout().cellLevels - preload.level;
+    };
+    const auto isMine = [&scene](const Texture& texture) noexcept {
+        return texture.desc.scene == scene.scene && texture.ready && texture.cells.IsActive();
+    };
+    for (const PreloadState& preload : preloads_) {
+        Texture& texture = textures_[preload.texture.slot];
+        for (usize index = 0; isMine(texture) && index < preload.cells.Size(); ++index) {
+            texture.cells.Touch(preload.cells[index], cellSize(preload, texture), frame);
+        }
+    }
+
+    for (PreloadState& preload : preloads_) {
+        Texture& texture = textures_[preload.texture.slot];
+        while (isMine(texture) && status && remaining > 0 && !preload.cells.IsEmpty()) {
+            const auto changed =
+                texture.cells.Grow(preload.cells.TryPopBack().Value(), cellSize(preload, texture),
+                                   budget.pageFreeThreshold, frame);
+            if (!changed) {
+                status = Result<void>::Failure(changed.Error());
+            } else if (changed.Value() != VirtualTextureCellChange::None) {
+                --remaining;
+            }
+        }
+    }
+
+    for (const VirtualTextureId& id : scene.spaces) {
+        const Texture* const texture = textures_.Find(id.slot);
+        if (texture == nullptr || !texture->cells.IsActive()) {
+            continue;
+        }
+
+        const VirtualTextureCells::Counters& counters = texture->cells.FrameCounters();
+        statistics_.cells += static_cast<uint32>(texture->cells.Count());
+        statistics_.cellsGrown += counters.grown;
+        statistics_.cellsShrunk += counters.shrunk;
+        statistics_.cellsRefused += counters.refused;
+        statistics_.cellTableTexels += texture->cells.Table().Texels();
+        statistics_.cellTableTexelsUsed += texture->cells.Table().UsedTexels();
+        hasMoved = hasMoved || counters.grown + counters.shrunk > 0;
+    }
+
+    // 배치가 바뀌기 전에 그린 판은 자리 잡았다는 증거가 아니다.
+    if (hasMoved) {
+        RestartCleanFeedback(scene.scene, frame);
+    }
+
+    return status;
+}
+
 Result<void> VirtualTextureSystem::CollectRequests(const RenderSceneId& scene,
                                                    uint64 frame) noexcept {
     wantedKeys_.Clear();
@@ -594,7 +737,8 @@ Result<void> VirtualTextureSystem::CollectRequests(const RenderSceneId& scene,
         }
 
         Texture& texture = textures_[id.slot];
-        const VirtualTexturePage page = VirtualTexturePage::FromKey(static_cast<uint32>(key));
+        const VirtualTexturePage page =
+            VirtualTexturePage::FromKey(key & ((uint64{1} << PageKeyBits) - 1));
         // 요청한 뒤에 slot의 주인이 바뀌었을 수 있다.
         if (!Covers(texture.desc, page)) {
             continue;
@@ -643,7 +787,7 @@ Result<void> VirtualTextureSystem::CollectPreloads(const RenderSceneId& scene,
             continue;
         }
 
-        Array<uint32>& remaining = preload->remaining;
+        Array<uint64>& remaining = preload->remaining;
         for (usize entry = 0; entry < remaining.Size();) {
             const VirtualTexturePage page = VirtualTexturePage::FromKey(remaining[entry]);
             ++statistics_.requested;
@@ -669,7 +813,7 @@ Result<void> VirtualTextureSystem::CollectPreloads(const RenderSceneId& scene,
             ++entry;
         }
 
-        if (remaining.IsEmpty()) {
+        if (remaining.IsEmpty() && preload->cells.IsEmpty()) {
             (void)preloads_.TryRemove(preloads_.HandleAt(index));
         }
     }
@@ -937,10 +1081,14 @@ Result<void> VirtualTextureSystem::RedrawContinuous(const SceneState& scene, uin
 Result<void> VirtualTextureSystem::Select(const RenderSceneId& scene,
                                           const VirtualTextureBudget& budget,
                                           uint64 frame) noexcept {
-    const SceneState* state = FindScene(scene);
+    SceneState* state = FindScene(scene);
     // 잠글 페이지가 먼저다. 뒤로 미루면 이 프레임에 쓴 타일이 자리를 모두 막는다.
     if (auto locked = ProduceLocked(*state, budget, frame); !locked) {
         return locked;
+    }
+
+    if (auto changed = ChangeCells(*state, budget, frame); !changed) {
+        return changed;
     }
 
     if (auto collected = CollectRequests(scene, frame); !collected) {
@@ -1089,10 +1237,18 @@ void VirtualTextureSystem::Complete(const RenderSceneId& scene, bool succeeded) 
 
         if (!succeeded) {
             texture->pages.RequestRebuild();
+            if (texture->cells.IsActive()) {
+                texture->cells.Fail();
+            }
+
             continue;
         }
 
         texture->pages.ClearChanges();
+        if (texture->cells.IsActive()) {
+            texture->cells.ClearChanges();
+        }
+
         if (texture->ready) {
             continue;
         }

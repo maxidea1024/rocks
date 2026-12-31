@@ -5,6 +5,7 @@
 #include <Abilities/TagEffectTable.generated.h>
 #include <AbilitiesCook/TagEffectTableCook.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/Array.h>
 #include <Object/ObjectRegistry.h>
 #include <Tags/TagDictionary.h>

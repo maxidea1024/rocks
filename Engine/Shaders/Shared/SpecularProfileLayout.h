@@ -1,8 +1,9 @@
-// specular profile atlas의 배치다(Docs/Design/LayeredSurface 12.3절). C++(Renderer SpecularProfileAtlas)와
-// HLSL(atlas 채우기 PS·다층 표면 조명)이 같은 값을 쓴다. 배치를 바꾸면 12.3절 표와 함께 바꾼다.
+// specular profile atlas의 배치다(Docs/Design/LayeredSurface 12.3절). C++(Renderer
+// SpecularProfileAtlas)와 HLSL(atlas 채우기 PS·다층 표면 조명)이 같은 값을 쓴다. 배치를
+// 바꾸면 12.3절 표와 함께 바꾼다.
 //
-// slice 하나가 profile 하나다. 폭은 N, 높이는 2N + 1이다. 앞 N행이 직접광 표, 다음 N행이 환경광 표이고, 마지막
-// 행의 첫 텍셀 x가 찾는 방식이다. 표의 값은 텍셀 가운데((i + 0.5) / N)의 값이다.
+// slice 하나가 profile 하나다. 폭은 N, 높이는 2N + 1이다. 앞 N행이 직접광 표, 다음 N행이 환경광
+// 표이고, 마지막 행의 첫 텍셀 x가 찾는 방식이다. 표의 값은 텍셀 가운데((i + 0.5) / N)의 값이다.
 #pragma once
 
 #if defined(ROCKS_SHADER_MODEL_MAJOR)

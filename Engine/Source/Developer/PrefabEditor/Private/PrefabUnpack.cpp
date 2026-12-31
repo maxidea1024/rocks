@@ -5,6 +5,7 @@
 #include "PrefabUnpackCore.h"
 #include "PrefabUnpackLayers.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>

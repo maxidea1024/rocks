@@ -4,13 +4,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/SkeletonPose.h"
-
 #include <Core/Containers/Array.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
+#include <SkeletonView/SkeletonPose.h>
 
 // 스켈레톤 viewport 시험이 함께 쓰는 자세다(Docs/Design/MeshEditor 17.5절).
 namespace rocks::skeleton_pose_test {

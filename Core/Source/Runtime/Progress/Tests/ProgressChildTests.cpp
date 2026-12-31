@@ -5,7 +5,9 @@
 #include <Platform/Process.h>
 #include <Platform/StandardStream.h>
 #include <Platform/Thread.h>
+#include <Progress/ChildControlSender.h>
 #include <Progress/ChildProgressReader.h>
+#include <Progress/CommandProgress.h>
 #include <Progress/ParentControlListener.h>
 #include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
@@ -55,7 +57,47 @@ ProgressTaskHandle ChildBegin(StringView title, ProgressTaskId parent,
 //   no-control   수신 없이(stdin을 보지 않음) 끝까지 → Succeeded, 종료 0
 //   bad-version  다른 판의 줄을 쓴 뒤 정상 진행 → 종료 0
 //   stuck-silent begin 뒤 줄을 내지 않고 끝나지 않음(부모 멈춤 시계 경로)
+//   echo         받은 확장 명령을 확장 사건으로 되돌리다가 취소되면 Cancelled, 종료 130
 //   stuck-alive  alive 줄은 계속 내지만 일의 수가 그대로이고 끝나지 않음
+struct ChildEcho {
+    CommandProgress progress;
+    platform::Atomic<uint32> failures{0};
+
+    static void Handle(void* context, StringView name, StringView data) noexcept {
+        auto& self = *static_cast<ChildEcho*>(context);
+        if (!self.progress.SendExtension(name, data)) {
+            (void)self.failures.FetchAdd<platform::MemoryOrder::Relaxed>(1u);
+        }
+    }
+};
+
+int RunChildEcho(Allocator& allocator) noexcept {
+    ChildEcho echo;
+    CommandProgressOptions options;
+    options.mode = CommandProgressMode::Jsonl;
+    options.parentControl = true;
+    CommandProgressDesc desc;
+    desc.controlExtension = &ChildEcho::Handle;
+    desc.controlExtensionContext = &echo;
+    if (!echo.progress.Start(allocator, options, desc)) {
+        return 94;
+    }
+
+    {
+        ProgressTaskHandle work =
+            ChildBegin("Child echo", NoProgressTask, ProgressCancel::UserCancellable);
+        while (!work.Token().IsCancellationRequested()) {
+            platform::SleepFor(ChildWaitMilliseconds);
+        }
+
+        (void)work.Finish(ProgressOutcome::Cancelled);
+    }
+
+    echo.progress.Stop();
+    return echo.failures.Load<platform::MemoryOrder::Relaxed>() == 0 ? ProgressCancelledExitCode
+                                                                     : 95;
+}
+
 int ProgressChildProbe(int argc, const char* const* argv) noexcept {
     if (argc < 4) {
         return 90;
@@ -63,6 +105,10 @@ int ProgressChildProbe(int argc, const char* const* argv) noexcept {
 
     const StringView scenario(argv[3]);
     SystemAllocator allocator;
+    if (scenario == StringView("echo")) {
+        return RunChildEcho(allocator);
+    }
+
     if (!ProgressHub::Get().Initialize(allocator, {})) {
         return 91;
     }
@@ -493,6 +539,257 @@ TEST(Progress_ChildProcessForcedTermination) {
     CHECK(run.exit.kind != platform::ProcessExitKind::Exited ||
           run.exit.code != static_cast<uint32>(ProgressCancelledExitCode));
     CHECK(run.ends.failed == 1);
+}
+
+// 받은 확장 사건을 모은다.
+struct Extensions {
+    explicit Extensions(Allocator& allocator) noexcept : text(allocator) {
+    }
+
+    static void Collect(void* context, StringView name, StringView data) noexcept {
+        auto& self = *static_cast<Extensions*>(context);
+        ++self.count;
+        (void)self.text.TryAppend(name);
+        (void)self.text.TryAppend("=");
+        (void)self.text.TryAppend(data);
+        (void)self.text.TryAppend(";");
+        if (self.cancelAfter == self.count) {
+            (void)ProgressHub::Get().RequestCancel(self.task);
+        }
+    }
+
+    StringBuilder<256> text;
+    uint32 count = 0;
+    // 이 수만큼 받으면 task를 취소한다(0이면 하지 않는다).
+    uint32 cancelAfter = 0;
+    ProgressTaskId task = NoProgressTask;
+};
+
+// 한 번에 accept byte까지만 받는 자식 입력이다. closed면 자식이 닫은 것과 같다.
+struct NarrowInput {
+    explicit NarrowInput(Allocator& allocator) noexcept : text(allocator) {
+    }
+
+    static platform::FileTransfer Write(void* context, const void* data, usize bytes) noexcept {
+        auto& self = *static_cast<NarrowInput*>(context);
+        ++self.calls;
+        platform::FileTransfer result;
+        if (self.closed) {
+            result.status.code = platform::FileCode::EndOfFile;
+            return result;
+        }
+
+        result.bytes = bytes < self.accept ? bytes : self.accept;
+        self.accept -= result.bytes;
+        (void)self.text.TryAppend(StringView(static_cast<const char*>(data), result.bytes));
+        if (result.bytes != bytes) {
+            result.status.code = platform::FileCode::NoProgress;
+        }
+
+        return result;
+    }
+
+    StringBuilder<256> text;
+    usize accept = 0;
+    uint32 calls = 0;
+    bool closed = false;
+};
+
+// 시험 36: 확장 사건 줄은 처리기에 순서대로 가고, 이름이나 글자가 없으면 깨진 줄이다. 처리기가
+// 없으면 버린다. 받은 줄은 멈춤 시계를 0으로 돌린다.
+TEST(Progress_ChildReaderExtensionLines) {
+    SystemAllocator allocator;
+    Extensions got(allocator);
+    ChildProgressReaderDesc desc;
+    desc.stallLimitMilliseconds = 1000;
+    desc.extension = &Extensions::Collect;
+    desc.extensionContext = &got;
+    ChildProgressReader reader(allocator, desc);
+    constexpr uint64 HalfSecond = 500'000'000;
+    CHECK(!reader.AddStallTime(HalfSecond));
+    CHECK(reader.FeedLine(R"({"v":1,"e":"ext","name":"ignis.preview","data":"17 \"tiles\"\n"})"));
+    CHECK(!reader.AddStallTime(HalfSecond));
+    CHECK(reader.FeedLine(R"({"v":1,"e":"ext","name":"b","data":""})"));
+    CHECK(got.text.View() == "ignis.preview=17 \"tiles\"\n;b=;");
+
+    const StringView broken[] = {
+        R"({"v":1,"e":"ext","data":"x"})",
+        R"({"v":1,"e":"ext","name":"two words","data":"x"})",
+        R"({"v":1,"e":"ext","name":"a"})",
+        R"({"v":1,"e":"ext","name":"a","data":3})",
+    };
+    CHECK(!reader.AddStallTime(HalfSecond));
+    for (const StringView& line : broken) {
+        CHECK(reader.FeedLine(line).Error() == ErrorCode::CorruptData);
+    }
+
+    // 깨진 줄은 소식이 아니다.
+    CHECK(reader.AddStallTime(HalfSecond));
+    CHECK(got.count == 2);
+    ChildProgressReader silent(allocator, ChildProgressReaderDesc{});
+    CHECK(silent.FeedLine(R"({"v":1,"e":"ext","name":"b","data":"x"})"));
+}
+
+// 시험 37: 명령은 이름마다 마지막 것만 먼저 보낸 이름의 순서로 나간다. 잘못된 명령은 앞의 것을
+// 바꾸지 않는다.
+TEST(Progress_ChildControlSenderKeepsTheLatest) {
+    SystemAllocator allocator;
+    ChildControlSender control(allocator);
+    CHECK(control.Send("view", "1 2 3"));
+    CHECK(control.Send("mode", ""));
+    CHECK(control.Send("view", "4"));
+    const StringView badNames[] = {"", "two words", "a\n", "\xEA\xB0\x80"};
+    for (const StringView& name : badNames) {
+        CHECK(control.Send(name, "x").Error() == ErrorCode::InvalidArgument);
+    }
+
+    const StringView badData[] = {"a\nb", "a\r", StringView("a\0b", 3), "\xFF"};
+    for (const StringView& data : badData) {
+        CHECK(control.Send("view", data).Error() == ErrorCode::InvalidArgument);
+    }
+
+    // 줄은 "ext " + 이름 + 빈칸 + 글자 + 줄바꿈이다.
+    char longData[MaxChildControlLineBytes];
+    for (char& c : longData) {
+        c = '7';
+    }
+
+    constexpr usize Fits = MaxChildControlLineBytes - 10;
+    CHECK(control.Send("view", StringView(longData, Fits + 1)).Error() ==
+          ErrorCode::CapacityExceeded);
+    String line(allocator);
+    REQUIRE(control.TakeLine(line));
+    CHECK(line.View() == "ext view 4\n");
+    REQUIRE(control.TakeLine(line));
+    CHECK(line.View() == "ext mode \n");
+    CHECK(!control.TakeLine(line));
+    CHECK(line.View() == "ext mode \n");
+    REQUIRE(control.Send("view", StringView(longData, Fits)));
+    REQUIRE(control.TakeLine(line));
+    CHECK(line.View().ByteCount() == MaxChildControlLineBytes);
+}
+
+// 시험 38: 쓰다 만 확장 명령을 끝낸 뒤에 cancel이 온전한 줄로 가고, 그 뒤의 명령은 가지 않는다.
+TEST(Progress_ChildReaderFinishesTheLineBeforeCancel) {
+    Hub hub;
+    REQUIRE(hub.ready);
+    ProgressTaskHandle parent = hub.Begin("Parent", ProgressCancel::UserCancellable);
+    ChildControlSender control(hub.allocator);
+    ChildProgressReaderDesc desc;
+    desc.parent = parent.Id();
+    desc.cancel = parent.Token();
+    desc.control = &control;
+    ChildProgressReader reader(hub.allocator, desc);
+    NarrowInput input(hub.allocator);
+    reader.WriteControl(&NarrowInput::Write, &input);
+    CHECK(input.calls == 0);
+
+    REQUIRE(control.Send("view", "1 2"));
+    REQUIRE(control.Send("mode", "x"));
+    input.accept = 6;
+    reader.WriteControl(&NarrowInput::Write, &input);
+    CHECK(input.text.View() == "ext vi");
+    REQUIRE(control.Send("view", "9"));
+    (void)ProgressHub::Get().RequestCancel(parent.Id());
+    input.accept = 8;
+    reader.WriteControl(&NarrowInput::Write, &input);
+    CHECK(reader.SentCancel());
+    CHECK(input.text.View() == "ext view 1 2\nc");
+    input.accept = 100;
+    reader.WriteControl(&NarrowInput::Write, &input);
+    reader.WriteControl(&NarrowInput::Write, &input);
+    CHECK(input.text.View() == "ext view 1 2\ncancel\n");
+    (void)parent.Finish(ProgressOutcome::Cancelled);
+}
+
+// 시험 38: 한 번에 확장 명령 하나까지만 쓰고, 자식이 입력을 닫으면 더 쓰지 않는다.
+TEST(Progress_ChildReaderStopsAtClosedInput) {
+    SystemAllocator allocator;
+    ChildControlSender control(allocator);
+    ChildProgressReaderDesc desc;
+    desc.control = &control;
+    ChildProgressReader reader(allocator, desc);
+    NarrowInput input(allocator);
+    input.accept = 100;
+    REQUIRE(control.Send("a", ""));
+    REQUIRE(control.Send("b", ""));
+    REQUIRE(control.Send("c", ""));
+    reader.WriteControl(&NarrowInput::Write, &input);
+    CHECK(input.text.View() == "ext a \n");
+    input.closed = true;
+    reader.WriteControl(&NarrowInput::Write, &input);
+    const uint32 calls = input.calls;
+    input.closed = false;
+    reader.WriteControl(&NarrowInput::Write, &input);
+    CHECK(input.calls == calls && input.text.View() == "ext a \n");
+}
+
+// 시험 38: 실제 자식이 명령을 받아 사건으로 되돌린다. 마지막 명령이 돌아온 뒤에 취소한다.
+TEST(Progress_ChildProcessExtensionRoundTrip) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+    REQUIRE(ChildProbeRegistered);
+    Hub hub;
+    REQUIRE(hub.ready);
+    ProgressTaskHandle parent = hub.Begin("Parent", ProgressCancel::UserCancellable);
+    ChildControlSender control(hub.allocator);
+    Extensions got(hub.allocator);
+    got.cancelAfter = 2;
+    got.task = parent.Id();
+    REQUIRE(control.Send("view", "12 7 \xEA\xB0\x80 \"q\""));
+    REQUIRE(control.Send("mode", ""));
+    ChildProcess child;
+    REQUIRE(child.Start("echo", platform::ProcessStreamMode::Pipe));
+    ChildProgressReaderDesc desc;
+    desc.parent = parent.Id();
+    desc.cancel = parent.Token();
+    desc.extension = &Extensions::Collect;
+    desc.extensionContext = &got;
+    desc.control = &control;
+    ChildProgressReader reader(hub.allocator, desc);
+    auto exit = reader.Run(child.process);
+    REQUIRE(static_cast<bool>(exit));
+    CHECK(exit.Value().code == static_cast<uint32>(ProgressCancelledExitCode));
+    CHECK(!reader.Terminated());
+    CHECK(got.text.View() == "view=12 7 \xEA\xB0\x80 \"q\";mode=;");
+    (void)parent.Finish(ProgressOutcome::Cancelled);
+}
+
+// 시험 38: 자식이 입력을 읽지 않아 cancel 줄이 들어가지 않아도 유예가 지나면 강제 종료한다.
+TEST(Progress_ChildProcessTerminatesWhenCancelDoesNotFit) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+    REQUIRE(ChildProbeRegistered);
+    Hub hub;
+    REQUIRE(hub.ready);
+    ProgressTaskHandle parent = hub.Begin("Parent", ProgressCancel::UserCancellable);
+    ChildProcess child;
+    REQUIRE(child.Start("stuck-silent", platform::ProcessStreamMode::Pipe));
+    // 한 byte도 더 들어가지 않을 때까지 채운다.
+    const char fill[1024] = {};
+    usize piece = sizeof(fill);
+    while (piece > 0) {
+        const platform::FileTransfer written = child.process.WriteInput(fill, piece, 0);
+        if (!written.status) {
+            REQUIRE(written.status.code == platform::FileCode::NoProgress);
+            piece = piece > 1 ? 1 : 0;
+        }
+    }
+
+    (void)ProgressHub::Get().RequestCancel(parent.Id());
+    // 자식은 스스로 끝나지 않으므로 유예의 길이는 시험 시간만 정한다.
+    ChildProgressReaderDesc desc;
+    desc.parent = parent.Id();
+    desc.cancel = parent.Token();
+    desc.cancelGraceMilliseconds = 200;
+    ChildProgressReader reader(hub.allocator, desc);
+    REQUIRE(reader.Run(child.process));
+    CHECK(reader.SentCancel());
+    CHECK(reader.Terminated());
+    CHECK(reader.LiveSubtasks() == 0);
+    (void)parent.Finish(ProgressOutcome::Cancelled);
 }
 
 // 시험 35: 멈춤 시계는 소식마다 0으로 돌아가고, 깨진 줄과 수가 그대로인 alive는 소식이 아니다.

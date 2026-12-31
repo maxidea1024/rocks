@@ -44,6 +44,9 @@ public:
     Result<void> Initialize(Args&& args) noexcept;
     // 이름 위 아이콘을 바꾼다. 빈 키면 아이콘과 그 자리를 없앤다. 오류는 요소 만들기의 것이다.
     Result<void> SetIcon(VectorImageKey icon) noexcept;
+    // 이름과 툴팁의 글을 바꾼다. 오류는 글 묶기의 것이고, 그때는 앞의 이름을 둔다. Initialize
+    // 전이면 NotReady다.
+    Result<void> SetText(const Text& text) noexcept;
     // 서랍이 열렸는지와 고정했는지를 바꾼다.
     void SetState(bool open, bool pinned) noexcept;
     bool IsDrawerOpen() const noexcept;

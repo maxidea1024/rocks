@@ -5,10 +5,10 @@
 #include <IgnisCore/Backend/BakeResultFile.h>
 #include <IgnisCore/Backend/BakeShadowChannelWidth.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
-#include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Lightmap/BakePostProcessVersion.h>
 #include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Lightmap/LightmapEncode.h>
+#include <IgnisCore/Lightmap/LightmapLayersOf.h>
 #include <IgnisCore/Lightmap/LightmapQuantizer.h>
 #include <IgnisCore/Lightmap/LightmapTexelMarkFile.h>
 #include <IgnisCore/Lightmap/ListRelevantStaticLights.h>
@@ -16,6 +16,7 @@
 #include <IgnisCore/Lightmap/ResolveLightmapTexel.h>
 #include <ContentHashing/ContentHasher.h>
 
+#include "ReadStoredBakeUnit.h"
 #include "SerialWorkSplitter.h"
 
 namespace rocks::ignis {
@@ -211,7 +212,7 @@ Result<uint32> BakeFinisher::PrepareDenoiser(uint32 count, bool isSplit) noexcep
     uint64 largest = 0;
     for (uint32 index = next_; index < next_ + count; ++index) {
         const BakeTexelRect whole = WholeBakeAllocation(input_.scene.allocations[pending_[index]]);
-        largest = math::Max(largest, whole.TexelCount());
+        largest = math::Max(largest, uint64{whole.TexelCount()});
         (void)images.TryPushBack(isTiled ? BakeImageSize{BakeTileSize, BakeTileSize}
                                          : BakeImageSize{whole.width, whole.height});
     }
@@ -252,20 +253,6 @@ ErrorCode BakeFinisher::MakeKey(uint32 allocation, BakedAllocationKey& out) cons
     out.height = rect.height;
     out.units = HashBakeUnits(hashes.View());
     return ErrorCode::None;
-}
-
-LightmapLayers BakeFinisher::LayersOf() const noexcept {
-    const Optional<BakeSky>& sky = input_.scene.sky;
-    const bool isStationary =
-        sky.HasValue() && sky.Value().mobility == BakeLightMobility::Stationary;
-    LightmapLayers out;
-    out.skyOcclusion = isStationary && sky.Value().castShadow;
-    if (input_.scene.settings.supportLowQualityLightmaps) {
-        out.lowQuality =
-            isStationary ? LightmapLowQuality::Separate : LightmapLowQuality::SameAsHigh;
-    }
-
-    return out;
 }
 
 ErrorCode BakeFinisher::Finish(uint32 allocation, BakeWorkSplitter& splitter) noexcept {
@@ -347,7 +334,7 @@ ErrorCode BakeFinisher::Build(Work& work) noexcept {
         return ErrorCode::None;
     }
 
-    const LightmapLayers layers = LayersOf();
+    const LightmapLayers layers = LightmapLayersOf(input_.scene);
     work.baked.layers = BakedHighQualityLayer;
     work.baked.layers |= layers.lowQuality != LightmapLowQuality::None ? BakedLowQualityLayer : 0;
     work.baked.layers |= layers.skyOcclusion ? BakedSkyOcclusionLayer : 0;
@@ -371,20 +358,6 @@ ErrorCode BakeFinisher::Build(Work& work) noexcept {
 
     work.texels = Array<LightmapTexelValue>(allocator_);
     return EncodeShadows(work, shadows);
-}
-
-ErrorCode BakeFinisher::ReadUnitBytes(uint32 unit, Array<uint8>& bytes) noexcept {
-    const BakeWorkUnit& source = input_.units[unit];
-    BakeUnitFileHeader header;
-    header.unit = source;
-    header.hemispheres =
-        source.kind == BakeWorkUnitKind::Lightmap
-            ? BakeHemispheresOf(
-                  input_.scene.instances[input_.scene.allocations[source.allocation].instance])
-            : 1;
-    const uint64 maxBytes =
-        MaxBakeUnitFileBytes(header, static_cast<uint32>(input_.scene.lights.Size()));
-    return input_.store.ReadUnit(unit, maxBytes, bytes, allocator_);
 }
 
 ErrorCode BakeFinisher::Resolve(Work& work) noexcept {
@@ -411,20 +384,10 @@ ErrorCode BakeFinisher::Resolve(Work& work) noexcept {
 
 ErrorCode BakeFinisher::ResolveUnit(Work& work, uint32 unit, uint32& covered,
                                     uint32& invalid) noexcept {
-    Array<uint8> bytes(allocator_);
-    if (const ErrorCode error = ReadUnitBytes(unit, bytes); error != ErrorCode::None) {
-        return error;
-    }
-
-    auto file = ReadBakeUnitFile(bytes.View(), allocator_);
+    auto file = ReadStoredLightmapUnit(input_.store, input_.scene, input_.units[unit],
+                                       input_.stored[unit].hash, allocator_);
     if (!file) {
-        return file.Error() == ErrorCode::OutOfMemory ? ErrorCode::OutOfMemory
-                                                      : ErrorCode::CorruptData;
-    }
-
-    // 해시가 헤더까지 덮으므로 다른 단위나 다른 조건의 파일이 아니다.
-    if (file.Value().hash != input_.stored[unit].hash) {
-        return ErrorCode::CorruptData;
+        return file.Error();
     }
 
     const BakeTexelRect& rect = input_.units[unit].rect;
@@ -454,7 +417,9 @@ ErrorCode BakeFinisher::ReadShadows(Work& work, BakeShadowUnitData& out) noexcep
     }
 
     Array<uint8> bytes(allocator_);
-    if (const ErrorCode error = ReadUnitBytes(unit, bytes); error != ErrorCode::None) {
+    if (const ErrorCode error =
+            ReadStoredUnitBytes(input_.store, input_.scene, input_.units[unit], bytes, allocator_);
+        error != ErrorCode::None) {
         return error;
     }
 
@@ -492,7 +457,7 @@ bool BakeFinisher::NeedsLightmap(const Work& work,
         }
     }
 
-    if (LayersOf().skyOcclusion || !work.baked.relevantStaticLights.IsEmpty()) {
+    if (LightmapLayersOf(input_.scene).skyOcclusion || !work.baked.relevantStaticLights.IsEmpty()) {
         return true;
     }
 
@@ -510,9 +475,10 @@ ErrorCode BakeFinisher::Denoise(Work& work) noexcept {
         return DenoiseTiles(work);
     }
 
-    return input_.denoiser.Denoise(
-        BakeDenoiseImage{work.texels, work.baked.key.width, work.baked.key.height, LayersOf()},
-        work.splitter, allocator_);
+    return input_.denoiser.Denoise(BakeDenoiseImage{work.texels, work.baked.key.width,
+                                                    work.baked.key.height,
+                                                    LightmapLayersOf(input_.scene)},
+                                   work.splitter, allocator_);
 }
 
 // 미리보기와 같은 값이 되게 tile마다 그 tile의 값만으로 한다(Docs/Design/Ignis 10.3절).
@@ -538,7 +504,8 @@ ErrorCode BakeFinisher::DenoiseTiles(Work& work) noexcept {
 
         SerialWorkSplitter splitter(work.splitter, input_.cancel);
         const ErrorCode error = input_.denoiser.Denoise(
-            BakeDenoiseImage{tile, rect.width, rect.height, LayersOf()}, splitter, allocator_);
+            BakeDenoiseImage{tile, rect.width, rect.height, LightmapLayersOf(input_.scene)},
+            splitter, allocator_);
         if (error != ErrorCode::None) {
             return error;
         }

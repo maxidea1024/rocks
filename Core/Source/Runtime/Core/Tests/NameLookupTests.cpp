@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Platform/Thread.h>
@@ -827,4 +828,5 @@ TEST(NameTextSplit_FollowsUe58NumberBounds) {
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+
 } // namespace name_lookup_tests_file

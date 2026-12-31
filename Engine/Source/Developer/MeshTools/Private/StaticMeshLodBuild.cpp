@@ -1,5 +1,6 @@
 #include "StaticMeshLodBuild.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <MeshTools/StaticMeshReduction.h>
 
 // 쿠킹 LOD 입력 하나의 빌드(Docs/Design/MeshAnimationAssets 5.7.2절).

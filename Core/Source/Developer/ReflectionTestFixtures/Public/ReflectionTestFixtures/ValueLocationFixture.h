@@ -17,8 +17,15 @@
 // 없는 값(Optional·Map·weak 참조)·원소 자리가 없는 Registry 컨테이너와 binding 용도 플래그.
 namespace rocks::reflection_fixture {
 
+// 비리플렉션 빈 base(표지)와 그것을 담은 비리플렉션 빈 base다. 뒤의 것을 리플렉션 base 앞에 두면
+// 같은 타입의 두 LocationMarker 하위 객체가 주소를 나눠 갖게 하므로 모든 ABI에서 리플렉션 base의
+// offset이 0이 아니다(StructInheritanceFixture.h의 InheritOffset과 같다).
+struct LocationMarker {};
+
+struct LocationMarked : LocationMarker {};
+
 ROCKS_STRUCT()
-struct LocationLeaf {
+struct LocationLeaf : LocationMarker {
     ROCKS_GENERATED_BODY()
 
     ROCKS_PROPERTY() int32 amount = 0;
@@ -33,13 +40,8 @@ struct LocationBoostedLeaf : LocationLeaf {
     ROCKS_PROPERTY() int32 boost = 0;
 };
 
-// 비리플렉션 빈 base 둘이다. 그 뒤에 둔 리플렉션 base는 MSVC 배치에서 offset이 0이 아니다.
-struct LocationMarkA {};
-
-struct LocationMarkB {};
-
 ROCKS_STRUCT()
-struct LocationShiftedLeaf : LocationMarkA, LocationMarkB, LocationLeaf {
+struct LocationShiftedLeaf : LocationMarked, LocationLeaf {
     ROCKS_GENERATED_BODY()
 
     ROCKS_PROPERTY() int32 shift = 0;

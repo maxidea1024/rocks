@@ -70,7 +70,7 @@ namespace embree
     }
 
     template<int M = VSIZEX, typename NativeCurve3ff, typename Epilog>
-    __forceinline bool intersect_ribbon(const Vec3fa& ray_org, const Vec3fa& ray_dir, const float ray_tnear, const float& ray_tfar,
+    __forceinline bool intersect_ribbon(const Vec3fa& ray_org, const Vec3fa& ray_dir [[maybe_unused]], const float ray_tnear, const float& ray_tfar,
                                         const LinearSpace3fa& ray_space, const float& depth_scale,
                                         const NativeCurve3ff& curve3D, const int N,
                                         const Epilog& epilog)
@@ -184,7 +184,7 @@ namespace embree
       template<typename Ray, typename Epilog>
       __forceinline bool intersect(const CurvePrecalculations1& pre, Ray& ray,
                                    RayQueryContext* context,
-                                   const CurveGeometry* geom, const unsigned int primID,
+                                   const CurveGeometry* geom, const unsigned int primID [[maybe_unused]],
                                    const Vec3ff& v0, const Vec3ff& v1, const Vec3ff& v2, const Vec3ff& v3,
                                    const Epilog& epilog)
       {
@@ -206,7 +206,7 @@ namespace embree
       template<typename Epilog>
       __forceinline bool intersect(const CurvePrecalculationsK<K>& pre, RayK<K>& ray, size_t k,
                                    RayQueryContext* context,
-                                   const CurveGeometry* geom, const unsigned int primID,
+                                   const CurveGeometry* geom, const unsigned int primID [[maybe_unused]],
                                    const Vec3ff& v0, const Vec3ff& v1, const Vec3ff& v2, const Vec3ff& v3,
                                    const Epilog& epilog)
       {

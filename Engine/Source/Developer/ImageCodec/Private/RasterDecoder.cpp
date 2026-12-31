@@ -1,5 +1,6 @@
 #include "ImageCodecInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <RasterCodec/RasterDecode.h>
 
 namespace rocks::image::detail {

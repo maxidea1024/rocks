@@ -1,5 +1,6 @@
 #include <AssetCommandlets/AssetIndexCommandlet.h>
 #include <AssetCommandlets/AssetCommandletSupport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetIndexCache.h>
@@ -229,7 +230,7 @@ Result<int32> RunAssetListCommand(void* context, Span<const StringView> args,
         return Result<int32>::Failure(loaded.Error());
     }
 
-    ScanScheduler scan(allocator);
+    ScanScheduler scan(allocator, command.workerLimit);
     AssetIndex index(allocator, layout, scan.Get());
     if (auto rebuilt = index.Rebuild(platform::PhysicalFileSystem(), IndexReadOptions(),
                                      loaded.Value() ? &cache : nullptr);

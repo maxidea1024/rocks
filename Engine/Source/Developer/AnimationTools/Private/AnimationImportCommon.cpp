@@ -1,6 +1,7 @@
 #include "AnimationImportCommon.h"
 
 #include <Animation/AnimationClip.generated.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>

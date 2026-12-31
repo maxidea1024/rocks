@@ -2,6 +2,7 @@
 
 #include "EnvelopeKeyId.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Endian.h>
 #include <string.h>
 

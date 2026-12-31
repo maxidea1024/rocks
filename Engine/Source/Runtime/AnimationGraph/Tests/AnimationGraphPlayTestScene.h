@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../AnimationRuntime/Tests/BlendPlayerTestSupport.h"
 #include "AnimationGraphTestScene.h"
 
 #include <Animation/BoneBlendProfile.h>
@@ -21,7 +22,6 @@
 #include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/PoseChannels.h>
 #include <AnimationRuntime/SharedAnimationClipEvaluation.h>
-#include <AnimationRuntime/Tests/BlendPlayerTestSupport.h>
 #include <Core/Math/RandomStream.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyWriter.h>

@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
@@ -175,7 +176,8 @@ TEST(RuntimeVirtualTextureCook_KeepsEveryValue) {
     });
     RuntimeVirtualTextureValues expected;
     scene.Edit([&expected](RuntimeVirtualTexture& value) noexcept {
-        value.tileCountLog2 = 11;
+        value.tileCountLog2 = 17;
+        value.isAdaptive = true;
         value.tileSize = VirtualTextureTileSize::Texels512;
         value.tileBorder = VirtualTextureTileBorder::Texels6;
         value.content = VirtualTextureContent::BaseColorNormalRoughness;
@@ -191,7 +193,7 @@ TEST(RuntimeVirtualTextureCook_KeepsEveryValue) {
     });
     // 모든 칸이 기본값과 다르다. 값 구조에 칸을 더하고 Values에서 빠뜨리면 여기서 걸린다.
     const RuntimeVirtualTextureValues plain;
-    CHECK(expected.tileCountLog2 != plain.tileCountLog2);
+    CHECK(expected.tileCountLog2 == 17 && expected.isAdaptive != plain.isAdaptive);
     CHECK(expected.tileSize != plain.tileSize && expected.tileBorder != plain.tileBorder);
     CHECK(expected.content != plain.content);
     CHECK(expected.compressTextures != plain.compressTextures);
@@ -209,6 +211,22 @@ TEST(RuntimeVirtualTextureCook_KeepsEveryValue) {
     CHECK(loaded->Values() == expected);
 }
 
+// adaptive를 끄면 저장한 타일 수는 남고 상한까지만 읽는다. 다시 켜면 돌아온다.
+TEST(RuntimeVirtualTextureCook_PlainTableLimitsTheTileCount) {
+    VirtualTextureCookScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Make(TypeIdOf<RuntimeVirtualTexture>()));
+    scene.Edit([](RuntimeVirtualTexture& value) noexcept {
+        value.tileCountLog2 = 20;
+        CHECK(value.Values().tileCountLog2 == 12);
+        value.isAdaptive = true;
+        CHECK(value.Values().tileCountLog2 == 20);
+        value.isAdaptive = false;
+        value.tileCountLog2 = 21;
+        CHECK(CheckRuntimeVirtualTexture(value.Values()) == RuntimeVirtualTextureIssue::Range);
+    });
+}
+
 TEST(RuntimeVirtualTextureCook_Failures) {
     VirtualTextureCookScene scene;
     REQUIRE(scene.ready);
@@ -218,7 +236,7 @@ TEST(RuntimeVirtualTextureCook_Failures) {
         RuntimeVirtualTextureIssue issue;
     };
     const Row rows[] = {
-        {[](RuntimeVirtualTexture& value) noexcept { value.tileCountLog2 = 13; },
+        {[](RuntimeVirtualTexture& value) noexcept { value.tileCountLog2 = 21; },
          RuntimeVirtualTextureIssue::Range},
         {[](RuntimeVirtualTexture& value) noexcept {
              value.tileCountLog2 = 8;

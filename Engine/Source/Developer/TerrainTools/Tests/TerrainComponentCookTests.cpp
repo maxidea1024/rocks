@@ -1,6 +1,7 @@
 // 지형 component 쿠킹 시험이다(Docs/Design/Terrain 9.7.3절 TN12a2): 쿠킹한 렌더 데이터 = 에디터의
 // 렌더 데이터(텍스처 나눠 쓰기를 뺀 값), subsection 넷과 weightmap 여러 장의 texel 값, 같은 입력에
 // 같은 byte, 읽기 hook, 병합이 남은 component와 손상의 거부, 화면 없는 대상, 키와 이름 경고.
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -237,6 +238,36 @@ TEST(TerrainTools_CookedComponentRefusals) {
         CHECK((cooked ? ErrorCode::None : cooked.Error()) == expected);
         CHECK(cookServer(input) == expected);
     }
+
+    // 스크립트 brush의 결과가 낡은 채 저장한 component다. 낡은 까닭이 무엇이든 쿠킹하지 않는다.
+    // 맞는 결과는 막지 않는다.
+    for (usize step = 0; step < 3; ++step) {
+        const bool isStale = step > 0;
+        CHECK(scene.data.GetWorld().With<TerrainComponent>(
+            scene.data.components[1], [&](TerrainComponent& component) noexcept {
+                TerrainBrushStageData stage;
+                stage.layer = Guid{62, 1};
+                stage.heightState.bytes[0] = 1;
+                stage.staleInputs =
+                    step == 1 ? TerrainMergeKind::Heightmap : TerrainMergeKind::None;
+                stage.staleStates =
+                    step == 2 ? TerrainMergeKind::Weightmap : TerrainMergeKind::None;
+                REQUIRE(component.EditData() != nullptr);
+                component.EditData()->merged.brushStages.Clear();
+                REQUIRE(component.EditData()->merged.brushStages.TryPushBack(Move(stage)));
+            }));
+        input = scene.Input(1);
+        const ErrorCode expected = isStale ? ErrorCode::NotReady : ErrorCode::None;
+        auto cooked = scene.Cook(input, out);
+        CHECK((cooked ? ErrorCode::None : cooked.Error()) == expected);
+        CHECK(cookServer(input) == expected);
+    }
+
+    CHECK(scene.data.GetWorld().With<TerrainComponent>(
+        scene.data.components[1], [](TerrainComponent& component) noexcept {
+            REQUIRE(component.EditData() != nullptr);
+            component.EditData()->merged.brushStages.Clear();
+        }));
 
     REQUIRE(scene.data.Subsystem().RequestFullMerge(DataGuid, TerrainMergeKind::Heightmap));
     input = scene.Input(1);

@@ -102,6 +102,7 @@ public sealed class PathSpelling
                 PrivateIncludeDirectories = FixAll(module.PrivateIncludeDirectories),
                 PrebuiltLibraries = FixAll(module.PrebuiltLibraries),
                 RedistributableFiles = FixAll(module.RedistributableFiles),
+                RedistributableRoot = module.RedistributableRoot is { } redistributableRoot ? Fix(redistributableRoot) : null,
                 AdditionalInputs = FixAll(module.AdditionalInputs),
                 UnityExclude = FixAll(module.UnityExclude),
                 AndroidJavaDirectory = module.AndroidJavaDirectory is null ? null : Fix(module.AndroidJavaDirectory),

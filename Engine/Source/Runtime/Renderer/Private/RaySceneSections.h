@@ -22,6 +22,20 @@ struct RenderMaterial;
 // (10.14.6·12.5절).
 uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexcept;
 
+// 구획이 읽는 삼각형 테이블이다.
+enum class RayOpacityUse : uint8 {
+    None,
+    // 마스크의 불투명도다.
+    Mask,
+    // 반투명 구획의 투과다. 그림자 광선만 읽는다.
+    Transmission
+};
+
+// 구획의 flag(RayGeometry*)와 머티리얼에서 정한다. 투과는 경로 추적 view가 있을 때만 필요하므로
+// pathTraced가 거짓이면 구하지 않는다.
+RayOpacityUse RayOpacityUseOf(uint32 sectionFlags, const RenderMaterial* material,
+                              bool pathTraced) noexcept;
+
 // 구획의 둘째 값이다: flags와 히트를 평가할 묶음의 번호(NoRayHitBin이면 없음 — 8.3.1절).
 uint32 RayGeometryValueOf(uint32 flags, uint32 hitBin) noexcept;
 

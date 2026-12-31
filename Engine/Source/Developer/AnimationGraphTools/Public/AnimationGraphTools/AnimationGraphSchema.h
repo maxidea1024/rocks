@@ -43,10 +43,22 @@ public:
                                      const nodegraph::GraphNode& node,
                                      Span<const nodegraph::GraphIdMapping> ids,
                                      nodegraph::PropertyRecord& properties) const noexcept override;
+    // 붙인 노드의 이름이 겹치면 새 이름을 주고, 함께 붙인 노드가 그 이름을 읽으면 새 이름으로
+    // 고친다(25.3절).
+    Result<void> AdjustPastedNodes(const nodegraph::GraphReadView& view,
+                                   const nodegraph::GraphPasteContext& context,
+                                   nodegraph::GraphIdSource& source, Allocator& allocator,
+                                   Span<nodegraph::GraphNode> nodes) const noexcept override;
     Result<void> WriteNewNodeProperties(const nodegraph::GraphReadView& view,
                                         const nodegraph::NodeTypeDescriptor& type,
                                         nodegraph::GraphIdSource* ids, Allocator& allocator,
                                         Array<uint8>& out) const noexcept override;
+    // "Aim Offset"을 더한다: Apply Additive와, 그 가산 입력에 이은 블렌드 재생이다(27.2.4절).
+    Result<void> CollectMenuActions(const nodegraph::GraphMenuQuery& query,
+                                    nodegraph::GraphMenuSink& sink) const noexcept override;
+    Result<void> BuildMenuActionCommands(const nodegraph::GraphMenuQuery& query, uint32 action,
+                                         nodegraph::GraphIdSource& ids,
+                                         nodegraph::GraphCommandList& out) const noexcept override;
     Result<void> DescribeNodeTitle(const nodegraph::GraphReadView& view,
                                    const nodegraph::GraphNode& node, Allocator& allocator,
                                    nodegraph::GraphNodeTitle& out) const noexcept override;

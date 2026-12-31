@@ -1,5 +1,6 @@
 #include <AssetCommandlets/AssetEditCommandlet.h>
 #include <AssetCommandlets/AssetCommandletSupport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <Core/Containers/Array.h>
 #include <ReflectionText/TextAssignments.h>
@@ -1023,6 +1024,15 @@ Result<int32> RunImportCommand(void* context, Span<const StringView> args, Comma
     for (const AssetImportOutput& one : result.outputs) {
         if (auto formatted = line.TryAppendFormat("{}: output {} {} {}\n", name, one.key.View(),
                                                   one.path.View(), one.id);
+            !formatted) {
+            return Result<int32>::Failure(formatted.Error());
+        }
+    }
+
+    // 임포트 기록 없이 함께 만든 에셋이다(Docs/Design/Font 14.3절).
+    for (const AssetImportOutput& one : result.companions) {
+        if (auto formatted =
+                line.TryAppendFormat("{}: created {} {}\n", name, one.path.View(), one.id);
             !formatted) {
             return Result<int32>::Failure(formatted.Error());
         }

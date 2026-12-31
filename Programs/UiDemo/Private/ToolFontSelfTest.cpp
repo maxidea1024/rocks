@@ -46,16 +46,22 @@ int VerifyToolFontFallback(Allocator& allocator, const ToolFontSet& fonts) noexc
         return Fail("text backend");
     }
 
-    auto font = text::ResolvedCompositeFont::TryCreate(allocator, *backend.Value(), fonts.Spec());
+    auto faces = text::FontFaceCache::TryCreate(allocator, Move(backend.Value()));
+    if (!faces) {
+        return Fail("face cache");
+    }
+
+    auto font = text::ResolvedCompositeFont::TryCreate(allocator, *faces.Value(), fonts.Spec());
     if (!font) {
         return Fail("composite font");
     }
 
     for (const ExpectedFace& expected : ExpectedFaces) {
         const text::FontSelection selection =
-            font.Value()->Select(expected.codePoint, RegularTypeface, {}, text::FontFallback::None);
+            font.Value()->Select(expected.codePoint, RegularTypeface, text::FontFallback::None);
+        auto face = faces.Value()->Open(selection.face);
         text::FontFaceInfo info(allocator);
-        const bool known = selection.face != nullptr && selection.face->Info(info);
+        const bool known = face && face.Value()->Info(info);
         if (!known || selection.glyphIndex == 0 || selection.codePoint != expected.codePoint ||
             info.family.View() != expected.family) {
             Log::Error(LogToolFontSelfTest,

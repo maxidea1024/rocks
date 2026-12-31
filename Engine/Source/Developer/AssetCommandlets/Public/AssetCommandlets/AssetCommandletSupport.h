@@ -116,6 +116,14 @@ struct AssetTypeHookSetup {
 
 struct EditSession;
 
+// 색인 검색의 파일 읽기를 나눌 worker 수다(Docs/Design/AssetSystem 7.1절 16 A2d2 — 패키지
+// 5만 개 측정에서 3개가 가장 빨랐고 더 늘리면 느려졌다).
+inline constexpr uint32 CommandletScanWorkers = 3;
+
+// 쿠킹 처리기 안 병렬(텍스처 블록 압축 — AssetSystem 12.17.9 4) worker 수 상한이다(WorkerScheduler
+// 상한). worker 수는 min(논리 프로세서 − 1, 이 값)이다(셰이더 컴파일 관리자와 같은 규칙).
+inline constexpr uint32 CommandletCookWorkersMax = 64;
+
 // asset-cook의 쿠킹 처리기 등록이다(Docs/Design/AssetSystem 12.14절 — 표를 만든 뒤 부른다):
 // table(기본 처리기를 fallback으로 둔 세션 표)에 처리기를 등록한다. 처리기는 state가 소유하고 명령
 // 동안 산다. 실패하면 그 오류로 명령이 실패한다. 없으면 기본 처리기만 쓴다. releaseTypes는 등록에
@@ -180,6 +188,10 @@ struct AssetCommandContext {
     // 명령 시험이 임시 엔진 디렉터리를 넣어 실제 저장소 `Engine/Saved`를 건드리지 않게
     // 한다(10.3.1절 A4f4 4번).
     StringView engineDirectory{};
+    // 명령이 띄우는 worker 풀(색인 검색, 쿠킹 처리기)마다의 worker 수 상한이다. 0이면 띄우지 않고
+    // 직렬로 한다(결과가 같다). 같은 명령을 수천 번 부르는 시험은 0으로 둔다: 풀을 만들고 닫는
+    // 시간이 명령 자체보다 길고, 할당을 세는 Allocator를 여러 스레드가 부르지 않게 된다.
+    uint32 workerLimit = CommandletCookWorkersMax;
 };
 
 // 대입 진단 줄의 진단 이름이다(AS 13절 `<command>: <진단>: <경로>: <설명>`). 숨김 열거자 입력
@@ -216,16 +228,14 @@ ROCKS_ASSETCOMMANDLETS_API uint32 RemainingWaitMilliseconds(uint32 waitMilliseco
 inline constexpr ContextId CommandletAssetContext{0x524f434b41535345ull, 1};
 
 // 명령 하나의 실행 상태다: 프로젝트·타입·서비스.
-// 색인 검색의 파일 읽기를 나눌 worker 수다(Docs/Design/AssetSystem 7.1절 16 A2d2 — 패키지
-// 5만 개 측정에서 3개가 가장 빨랐고 더 늘리면 느려졌다).
-inline constexpr uint32 CommandletScanWorkers = 3;
-
-// 명령 하나 동안의 검색 scheduler다. 시작하지 못하거나(스레드 생성 실패) 논리 프로세서가 하나면
-// Get이 null이고 검색은 직렬이다(결과가 같다). allocator는 여러 스레드의 동시 호출을 받는다
-// (프로세스 기본 allocator).
+// 명령 하나 동안의 검색 scheduler다. worker 수는 CommandletScanWorkers이고 workerLimit
+// (AssetCommandContext::workerLimit)를 넘지 않는다. 0이거나 시작하지 못하거나(스레드 생성 실패)
+// 논리 프로세서가 하나면 Get이 null이고 검색은 직렬이다(결과가 같다). allocator는 여러 스레드의
+// 동시 호출을 받는다 (프로세스 기본 allocator).
 class ROCKS_ASSETCOMMANDLETS_API ScanScheduler {
 public:
-    explicit ScanScheduler(Allocator& allocator) noexcept;
+    explicit ScanScheduler(Allocator& allocator,
+                           uint32 workerLimit = CommandletCookWorkersMax) noexcept;
     ~ScanScheduler() noexcept;
     ScanScheduler(const ScanScheduler&) = delete;
     ScanScheduler& operator=(const ScanScheduler&) = delete;
@@ -239,16 +249,14 @@ private:
     bool started_ = false;
 };
 
-// 쿠킹 처리기 안 병렬(텍스처 블록 압축 — AssetSystem 12.17.9 4) worker 수 상한이다(WorkerScheduler
-// 상한). worker 수는 min(논리 프로세서 − 1, 이 값)이다(셰이더 컴파일 관리자와 같은 규칙).
-inline constexpr uint32 CommandletCookWorkersMax = 64;
-
 // 명령 하나 동안의 쿠킹 처리기 scheduler다(검색용 ScanScheduler와 따로 — 그 worker 수는 IO 검색에
-// 맞춘 3이다). 시작하지 못하거나 논리 프로세서가 하나면 Get이 null이고 압축은 직렬이다(결과가
-// 같다). allocator는 여러 스레드의 동시 호출을 받는다(프로세스 기본 allocator).
+// 맞춘 3이다). worker 수는 workerLimit(AssetCommandContext::workerLimit)를 넘지 않는다. 0이거나
+// 시작하지 못하거나 논리 프로세서가 하나면 Get이 null이고 압축은 직렬이다(결과가 같다). allocator는
+// 여러 스레드의 동시 호출을 받는다(프로세스 기본 allocator).
 class ROCKS_ASSETCOMMANDLETS_API CookWorkScheduler {
 public:
-    explicit CookWorkScheduler(Allocator& allocator) noexcept;
+    explicit CookWorkScheduler(Allocator& allocator,
+                               uint32 workerLimit = CommandletCookWorkersMax) noexcept;
     ~CookWorkScheduler() noexcept;
     CookWorkScheduler(const CookWorkScheduler&) = delete;
     CookWorkScheduler& operator=(const CookWorkScheduler&) = delete;
@@ -264,8 +272,8 @@ private:
 
 struct EditSession {
     explicit EditSession(const AssetCommandContext& command) noexcept
-        : context(&command), layout(*command.allocator), scan(*command.allocator),
-          plugins(*command.allocator),
+        : context(&command), layout(*command.allocator),
+          scan(*command.allocator, command.workerLimit), plugins(*command.allocator),
           types(*command.allocator, *command.modules, command.typeModule),
           hooks(*command.allocator, types.Types()), hookTokens(*command.allocator),
           importers(*command.allocator, types.Types()), importerTokens(*command.allocator),
@@ -348,12 +356,14 @@ ROCKS_ASSETCOMMANDLETS_API Result<int32> FlushCache(CommandletOutput& output, Al
 
 // 프로젝트가 켠 플러그인 모듈을 plugins에 모은다(OpenSession과 세션 없이 타입만 여는
 // asset-load-cooked <대상>이 쓴다). 이 실행 파일에 없는 모듈은 `<명령>: warning: <모듈>: ...` 줄을
-// 쓰고 계속한다. 거짓이면 `<명령>: <코드>: <경로>: <이유>` 줄을 쓰고 failure에 종료 코드를 두었다
+// 쓰고, 없는 Developer 모듈(scope가 RuntimeAndDeveloper일 때)은 `<명령>: note: ...` 줄을 쓰고
+// 계속한다. 거짓이면 `<명령>: <코드>: <경로>: <이유>` 줄을 쓰고 failure에 종료 코드를 두었다
 // (할당·출력 쓰기 실패는 그 오류).
 ROCKS_ASSETCOMMANDLETS_API bool
 CollectPluginModules(CommandletOutput& output, Allocator& allocator, StringView command,
                      const ProjectLayout& layout, const ModuleLoader& modules,
-                     ProjectPluginModules& plugins, Result<int32>& failure) noexcept;
+                     ProjectPluginModules& plugins, Result<int32>& failure,
+                     PluginModuleScope scope = PluginModuleScope::Runtime) noexcept;
 
 // 프로젝트를 열고(write면 바로 잠그고 — 색인은 잠금 아래에서 만든다) 타입을 등록하고 서비스를
 // 만든다. engineDirectory는 OpenProject와 같다. 실패하면 `<명령>: <코드>: <대상>: <설명>` 줄을 쓰고

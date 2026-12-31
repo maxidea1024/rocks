@@ -1,9 +1,11 @@
-// 전처리 geometry와 거리장 생성이다(Docs/Design/Font 6.5·6.8절 FT2e). 규칙은 UE
+// 글리프 geometry와 거리장 생성이다(Docs/Design/Font 6.5·6.8절 FT2e). 규칙은 UE
 // SlateSdfGenerator.cpp(FGlyphSdfMapping::Wrap·SetSpread 126–193행, FFreeTypeShapeBuilder::Build
 // 221–297행, FSdfGeneratorTask::DoOutlineDecomposition·MakePlaceholder 412–520행)와 같다. msdfgen
 // 1.13.1은 출력 bitmap의 y축 방향을 받으므로 UE의 inverseYAxis 뒤집기 대신 Y_DOWNWARD 출력으로 첫
 // 행을 위로 둔다(근사 경로는 UE와 같은 inverseYAxis를 쓴다).
 #include "FontDistanceField.h"
+
+#include "FreeTypeErrors.h"
 
 #include <Core/Math/MathUtility.h>
 #include <freetype/ftoutln.h>
@@ -110,8 +112,8 @@ Result<void> ExtractGlyphGeometry(FT_Face face, uint32 glyphIndex, GlyphGeometry
 
     const FT_Int32 flags = FT_LOAD_NO_SCALE | FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_HINTING |
                            FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_BITMAP;
-    if (FT_Load_Glyph(face, glyphIndex, flags) != FT_Err_Ok) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    if (const FT_Error error = FT_Load_Glyph(face, glyphIndex, flags); error != FT_Err_Ok) {
+        return Result<void>::Failure(FreeTypeErrorCode(error, ErrorCode::Unsupported));
     }
 
     const FT_GlyphSlot slot = face->glyph;
@@ -135,8 +137,9 @@ Result<void> ExtractGlyphGeometry(FT_Face face, uint32 glyphIndex, GlyphGeometry
 
             const msdfgen::Point2* points = edge->controlPoints();
             for (int32 index = 0; index <= edge->type(); ++index) {
-                const GeometryPoint point{static_cast<int32>(math::Round(points[index].x)),
-                                          static_cast<int32>(math::Round(points[index].y))};
+                // FreeType이 준 글꼴 단위 정수다(생략된 on-curve 중점도 정수로 계산한다).
+                const GeometryPoint point{static_cast<float>(math::Round(points[index].x)),
+                                          static_cast<float>(math::Round(points[index].y))};
                 if (auto added = out.points.TryPushBack(point); !added) {
                     return added;
                 }

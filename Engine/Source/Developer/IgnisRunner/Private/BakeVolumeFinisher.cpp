@@ -1,11 +1,10 @@
 #include "BakeVolumeFinisher.h"
 
 #include <IgnisCore/Backend/BakeResultFile.h>
-#include <IgnisCore/Backend/BakeUnitFile.h>
-#include <IgnisCore/Backend/BakeVolumeUnitFile.h>
 #include <IgnisCore/Lightmap/BakePostProcessVersion.h>
-#include <IgnisCore/Volume/BakedVolumeFile.h>
-#include <IgnisCore/Volume/FinishBakeVolume.h>
+
+#include "BuildBakedVolume.h"
+#include "ReadStoredBakeUnit.h"
 
 namespace rocks::ignis {
 
@@ -83,46 +82,22 @@ ErrorCode BakeVolumeFinisher::ReadUnits(BakeVolumeField& field) noexcept {
 }
 
 ErrorCode BakeVolumeFinisher::ReadUnit(uint32 unit, BakeVolumeField& field) noexcept {
-    BakeUnitFileHeader header;
-    header.unit = input_.units[unit];
-    const uint64 maxBytes =
-        MaxBakeUnitFileBytes(header, static_cast<uint32>(input_.scene.lights.Size()));
-    Array<uint8> bytes(allocator_);
-    if (const ErrorCode error = input_.store.ReadUnit(unit, maxBytes, bytes, allocator_);
-        error != ErrorCode::None) {
-        return error;
-    }
-
-    auto file = ReadBakeVolumeUnitFile(bytes.View(), allocator_);
+    auto file = ReadStoredVolumeUnit(input_.store, input_.scene, input_.units[unit],
+                                     input_.stored[unit].hash, allocator_);
     if (!file) {
-        return file.Error() == ErrorCode::OutOfMemory ? ErrorCode::OutOfMemory
-                                                      : ErrorCode::CorruptData;
-    }
-
-    // 해시가 헤더까지 덮으므로 다른 단위나 다른 조건의 파일이 아니다.
-    if (file.Value().hash != input_.stored[unit].hash) {
-        return ErrorCode::CorruptData;
+        return file.Error();
     }
 
     const Span<const BakeVolumeAccumulator> points = file.Value().data.points.View();
-    field.SetPoints(header.unit.firstBrick, points);
+    field.SetPoints(input_.units[unit].firstBrick, points);
     pool_.AddProgress(points.Size() * BakeVolumeFinisher_cpp::ReadWorkPerPoint);
     return ErrorCode::None;
 }
 
 ErrorCode BakeVolumeFinisher::Write(const BakedVolumeKey& key, BakeVolumeField& field) noexcept {
     using namespace BakeVolumeFinisher_cpp;
-    auto baked = FinishBakeVolume(field, HasBakeVolumeSky(input_.scene), pool_);
-    if (!baked) {
-        return baked.Error();
-    }
-
-    BakedVolume& volume = baked.Value();
-    volume.key = key;
-    // 나무를 만들 때 먼저 뺀 것도 묻힌 벽돌이다.
-    volume.buriedBricks += input_.tree.buriedBricks;
     Array<uint8> bytes(allocator_);
-    auto hash = WriteBakedVolumeFile(volume, bytes);
+    auto hash = BuildBakedVolume(field, input_.scene, input_.tree, key, pool_, bytes);
     if (!hash) {
         return hash.Error();
     }

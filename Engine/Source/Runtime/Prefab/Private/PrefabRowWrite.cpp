@@ -1,4 +1,5 @@
 #include "PrefabRowWrite.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/PathTarget.h>
 #include <Object/PreparedReferences.h>

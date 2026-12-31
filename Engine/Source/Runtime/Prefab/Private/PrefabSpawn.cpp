@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>

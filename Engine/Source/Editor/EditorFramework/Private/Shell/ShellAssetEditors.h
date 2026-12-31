@@ -39,6 +39,8 @@ class CommandSet;
 class DockWindowController;
 class DrawerBar;
 class Element;
+class Frame;
+class HorizontalStack;
 class MenuBuilder;
 class MessageDialog;
 class Overlay;
@@ -281,6 +283,13 @@ public:
     void OnWindowRemoved(ui::UiWindow& window) noexcept override;
 
 private:
+    // 저장 한 번의 결과다. Asked는 저장하지 못했지만 끊긴 참조를 묻고 있어 오류를 보이지 않는다.
+    enum class SaveResult : uint8 {
+        Saved,
+        Asked,
+        Failed
+    };
+
     // 창 하나다(창 서비스 — 공장 인자·메뉴 문맥이 가리킨다, 그래서 UniquePtr로 쥔다).
     struct Entry final : AssetEditorWindow {
         Entry(Allocator& allocator, ShellAssetEditors& editors) noexcept
@@ -307,6 +316,9 @@ private:
 
         void ShowError(const Text& errorTitle, const Text& message) noexcept override;
         void Notify(ui::NotificationInfo&& notice, bool showLog) noexcept override;
+        void SetStatusMessage(const Text& message) noexcept override;
+        bool SaveAsset(AssetId asset) noexcept override;
+        bool CanSaveAsset(AssetId asset) const noexcept override;
 
         // 창 목록의 주인이다(항목보다 오래 산다).
         ShellAssetEditors& owner;
@@ -333,6 +345,8 @@ private:
         UniquePtr<ShellMenuBar> menuBar;
         // 창 틀의 툴바 줄 자리·상태 표시줄 부품이다(MaterialEditor 5.7절 ME1b2b 세부 6).
         SharedPtr<ui::Overlay> toolBarHost;
+        // 내용의 toolBarEnd를 넣은 툴바 줄 오른쪽 칸이다(내용이 주지 않으면 null).
+        SharedPtr<ui::Frame> toolBarEndCell;
         // 읽기 전용 창의 Read Only 표시다(아니면 null — ME1b4 세부 3).
         SharedPtr<ui::Element> readOnlyBadge;
         ShellStatusBar status{};
@@ -427,13 +441,19 @@ private:
     void ReleaseDocument(Entry& entry) noexcept;
     // 창 틀(툴바 자리·내용·상태 표시줄)을 짓는다(창을 더하기 전 — ME1b2b 세부 6).
     Result<SharedPtr<ui::Element>> MakeWindowFrame(Entry& entry) noexcept;
-    // 읽기 전용 창의 툴바 줄 행(툴바 줄 자리 + 오른쪽 끝 Read Only 표시 — ME1b4 세부 3)이다.
-    struct ReadOnlyRow {
-        SharedPtr<ui::Element> row;
+    // 툴바 자리 host의 오른쪽에 내용의 toolBarEnd와 Read Only 표시를 차례로 둔 줄이다(없는 것은
+    // 뺀다 — ME1b4 세부 3, MeshEditor 20.5절).
+    struct ToolBarLine {
+        SharedPtr<ui::HorizontalStack> row;
+        // toolBarEnd가 없으면 null이다.
+        SharedPtr<ui::Frame> endCell;
+        // 읽기 전용이 아니면 null이다.
         SharedPtr<ui::Element> badge;
     };
-    Result<ReadOnlyRow> MakeReadOnlyRow(const Entry& entry,
+    Result<ToolBarLine> MakeToolBarLine(const Entry& entry, bool isReadOnly,
                                         const SharedPtr<ui::Overlay>& host) noexcept;
+    // 놓은 내용의 toolBarEnd를 그 칸에서 뺀다(요소는 내용과 함께 놓는다).
+    static void RemoveToolBarEnd(Entry& entry) noexcept;
     // 열린 패키지 id가 읽기 전용인 이유다(쓸 수 없는 콘텐츠 마운트면 Content, 그 밖은 Package).
     ReadOnlyBadgeReason ReadOnlyReasonOf(AssetId id) const noexcept;
     // 창을 더한 뒤 그 창 Application으로 툴바 둘을 짓고 진행 영역을 진행 소비자에 단다.
@@ -462,10 +482,17 @@ private:
     void Save(AssetId id) noexcept;
     void AnswerSave(uint64 ticket, bool save) noexcept;
     // 묻지 않고 저장한다. 끊긴 참조 때문에 거부되면 그것을 묻고, 답이 버려도 된다고 한
-    // approvedDrops로 다시 저장한다.
-    void SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {}) noexcept;
-    // id 창에서 끊긴 참조를 묻는다. 묻지 못했으면 거짓이다.
-    bool AskMissing(AssetId id, const AssetDiagnostic& failure) noexcept;
+    // approvedDrops로 다시 저장한다. 물음과 오류는 from이 붙은 창 위에 보인다. 빈 값이면 물음은 id
+    // 창(없으면 주 창), 오류는 주 창 위다.
+    void SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {},
+                 const SharedPtr<ui::Element>& from = {}) noexcept;
+    // 저장하고 함께 저장된 것을 알린다. 끊긴 참조 때문에 거부되면 from이 붙은 창 위에서 묻고
+    // Asked다. Failed면 로그를 남기고 보일 글을 problem에 쓴다.
+    SaveResult TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
+                       const SharedPtr<ui::Element>& from, Text& problem) noexcept;
+    // from이 붙은 창 위에서 끊긴 참조를 묻는다. 묻지 못했으면 거짓이다.
+    bool AskMissing(const SharedPtr<ui::Element>& from, AssetId id,
+                    const AssetDiagnostic& failure) noexcept;
     bool CanSave(AssetId id) const noexcept;
     void FindInAssetBrowser(AssetId id) noexcept;
     bool CanFindInAssetBrowser(AssetId id) const noexcept;

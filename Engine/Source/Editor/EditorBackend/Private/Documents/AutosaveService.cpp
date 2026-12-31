@@ -3,6 +3,7 @@
 #include <Core/AtomicFileWrite.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>

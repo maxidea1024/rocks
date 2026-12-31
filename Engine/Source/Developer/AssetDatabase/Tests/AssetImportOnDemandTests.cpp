@@ -1,5 +1,6 @@
 #include "AssetImportSequenceTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressSnapshot.h>

@@ -126,6 +126,14 @@ struct CookContext {
     // 실행기가 색인과 hook 테이블로 채운다). null이면 보지 않는다. 기본 쓰기(WriteCookedPackage)가
     // writer 옵션으로 넘긴다.
     PackageSoftReferenceCheck* softReferenceCheck = nullptr;
+    // 쿠킹 패키지에 싣지 않을 객체다(Docs/Design/AssetSystem/10-Cooker/10.6-ExcludedObjects.ko.md —
+    // PackageWriteOptions::excludedObjects 규칙). 처리기가 쓰기 전에 채우고, 기본
+    // 쓰기(WriteCookedPackage)가 writer 옵션으로 넘긴다. handle은 쓰기가 끝날 때까지 살아 있어야
+    // 한다. 뺀 객체의 칸을 담은 목록은 처리기가 쿠킹 사본에서 직접 줄인다(null 칸을 남기지 않는다).
+    Span<const ObjectHandle> excludedObjects{};
+    // 기본 쓰기가 채운다: 뺀 객체를 가리켜 null로 쓴 강한 참조 수다(PackageWriteResult::
+    // excludedReferences). 처리기는 0이 아니면 Warning을 남긴다.
+    uint32 excludedReferences = 0;
     // 에디터 패키지 집합의 타입 hook 테이블이다(실행기가 채운다 — 없으면 null). 값 본문 대표 에셋
     // 마커로 의존을 다시 분류하는 처리기(레벨 — LevelPackage 4.1절)가 저장·쓰기 검사와 같은
     // 테이블을 쓴다.

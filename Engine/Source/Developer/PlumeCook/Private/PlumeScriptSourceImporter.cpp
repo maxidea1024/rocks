@@ -1,5 +1,6 @@
 #include "PlumeCookLog.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <Plume/PlumeScript.generated.h>

@@ -93,7 +93,10 @@ internal static partial class MetaTests
                 "ROCKS_CLASS(NotScriptType)\nstruct Internal : public Thing {\nusing Thing::Thing;\n};\n" +
                 "ROCKS_CLASS(ScriptType)\nstruct Again : public Internal {\nusing Internal::Internal;\n};\n" +
                 "ROCKS_CLASS()\nstruct Plain : public rocks::Object {};\n" +
-                "ROCKS_CLASS(EditorOnly)\nstruct Tool : public Thing {\nusing Thing::Thing;\n};\n}\n");
+                "ROCKS_CLASS(EditorOnly)\nstruct Tool : public Thing {\nusing Thing::Thing;\n};\n" +
+                "ROCKS_CLASS(EditorOnly, ScriptExtensible)\nstruct Brush : public Thing {\nusing Thing::Thing;\n" +
+                "ROCKS_PROPERTY(ScriptWritable) rocks::int32 size = 0;\n};\n" +
+                "ROCKS_CLASS(EditorOnly)\nstruct Stamp : public Brush {\nusing Brush::Brush;\n};\n}\n");
             string text = File.ReadAllText(probe.BindingSchema);
             Verify.That(text.EndsWith("}\n", StringComparison.Ordinal) && !text.Contains('\r') && !text.Contains("\\u003C", StringComparison.Ordinal),
                 "LF, one final newline, unescaped type notation");
@@ -103,8 +106,13 @@ internal static partial class MetaTests
             Verify.Equal("Rocks", schema.RootElement.GetProperty("package").GetString(), "package");
             Verify.Equal("Probe", schema.RootElement.GetProperty("module").GetString(), "module");
             string[] names = schema.RootElement.GetProperty("types").EnumerateArray().Select(type => type.GetProperty("name").GetString() ?? "").ToArray();
-            Verify.That(names.SequenceEqual(["Again", "Base", "Child", "Leaf", "Mood", "Order", "Rush", "Sealed", "Sound", "Thing", "Ticket"]),
-                "exposed types by name (Asset, Cut, Internal, Plain, Secret and the EditorOnly Tool are hidden): " + string.Join(",", names));
+            Verify.That(names.SequenceEqual(["Again", "Base", "Brush", "Child", "Leaf", "Mood", "Order", "Rush", "Sealed", "Sound", "Thing", "Ticket"]),
+                "exposed types by name (Asset, Cut, Internal, Plain, Secret and the EditorOnly Tool and Stamp are hidden): " + string.Join(",", names));
+
+            JsonElement brush = BindingType(schema, "Brush");
+            Verify.Equal("Thing", brush.GetProperty("base").GetString(), "EditorOnly base");
+            Verify.That(brush.GetProperty("scriptExtensible").GetBoolean(), "an EditorOnly class can be extended");
+            Verify.That(BindingFields(brush).SequenceEqual([("Size", "int32", "readWrite")]), "fields of an EditorOnly class");
 
             JsonElement thing = BindingType(schema, "Thing");
             Verify.Equal("object", thing.GetProperty("kind").GetString(), "object kind");
@@ -129,6 +137,9 @@ internal static partial class MetaTests
                 Verify.That(DescriptorFlags(descriptor, "probe::Internal").SequenceEqual(["ScriptExtensible"]),
                     "NotScriptType stops exposure; extension keeps flowing (UE Blueprintable)");
                 Verify.That(DescriptorFlags(descriptor, "probe::Tool").SequenceEqual(["EditorOnly"]), "EditorOnly types are not exposed by inheritance");
+                Verify.That(DescriptorFlags(descriptor, "probe::Brush").SequenceEqual(["EditorOnly", "ScriptType", "ScriptExtensible"]),
+                    "an EditorOnly class that declares ScriptExtensible is exposed");
+                Verify.That(DescriptorFlags(descriptor, "probe::Stamp").SequenceEqual(["EditorOnly"]), "exposure of an EditorOnly class is not inherited");
                 Verify.That(DescriptorFlags(descriptor, "probe::Leaf").SequenceEqual(["ScriptType"]), "struct exposure is inherited");
                 Verify.That(DescriptorFlags(descriptor, "probe::Cut").Length == 0, "NotScriptType on a struct");
                 Verify.That(DescriptorFlags(descriptor, "probe::Mood").SequenceEqual(["ScriptType"]), "enum flag");
@@ -346,7 +357,7 @@ internal static partial class MetaTests
             BindingThing("", "ROCKS_CLASS(ScriptType, Name = \"Text\")\nstruct Label : public rocks::Object {};\n"),
             BindingPreamble.Replace("ROCKS_CLASS()\nclass Asset", "ROCKS_CLASS(ScriptType)\nclass Asset", StringComparison.Ordinal) + "}\n"],
             "RMC2606", "");
-        // RMC2607: 출시 빌드에 없거나 Sparks 값이 될 수 없는 타입·필드(EditorOnly·Flags enum·보이는 case 없음)다. EditorOnly 클래스의 노출
+        // RMC2607: 쿠킹에서 빠지거나 Sparks 값이 될 수 없는 타입·필드(EditorOnly·Flags enum·보이는 case 없음)다. EditorOnly 클래스의 노출
         // 필드도 RMC2607이다(RMC2608의 "ScriptType을 붙인다"는 안내가 맞지 않는다).
         AddRejectGroup(context, "Meta.SparksBindingRejectsUnexposableTypes", [
             BindingPreamble + "ROCKS_CLASS(EditorOnly)\nstruct Tool : public rocks::Object {\nROCKS_PROPERTY(ScriptReadOnly) rocks::int32 count = 0;\n};\n}\n",

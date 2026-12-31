@@ -1,6 +1,7 @@
 #include "RenderSceneTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Core/FileRead.h>
 #include <Core/Math/MathUtility.h>
@@ -11,6 +12,8 @@
 #include <World/Editor/EditorSpriteIds.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponent.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/Lights/PointLight.h>
 #include <World/Lights/PointLightComponent.generated.h>
@@ -89,6 +92,26 @@ public:
     }
 };
 
+// 자리가 없는(SceneComponent가 아닌) 컴포넌트다. 고르면 선 둘을 그린다.
+class PlainLineComponent final : public Component {
+    ROCKS_NATIVE_TYPE(PlainLineComponent, Component, 0x2d9b64e1f07a4c38ull, 0xb15f83d2467ce90aull)
+
+public:
+    static constexpr usize LineCount = 2;
+
+    explicit PlainLineComponent(Allocator& allocator) noexcept : Component(allocator) {
+    }
+
+    bool HasEditorSelectionLines() const noexcept override {
+        return true;
+    }
+
+    void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override {
+        lines.AddLine(Vec3d(), Vec3d(10.0, 0.0, 0.0), Color::White());
+        lines.AddLine(Vec3d(), Vec3d(0.0, 10.0, 0.0), Color::White());
+    }
+};
+
 // 라이트 바로 앞 카메라다.
 uint32 NearView(void*, World&, Span<render::ViewDesc> views) noexcept {
     views[0].cameraLocation = LightLocation - Vec3d(NearDistance, 0.0, 0.0);
@@ -107,7 +130,7 @@ struct EditorSpriteRig {
         desc.name = "RenderSceneEditorSprite";
         desc.context = {0x52534553ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        desc.kind = WorldKind::Editor;
+        desc.kind = kind;
         desc.subsystems = Span<const WorldSubsystemType>(rig.subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(rig.allocator, rig.allocator, rig.types, desc);
         if (!created || !created.Value()->Initialize()) {
@@ -172,6 +195,8 @@ struct EditorSpriteRig {
     }
 
     SceneRig rig;
+    // 두 번째 World의 종류다. Begin 전에 바꾼다.
+    WorldKind kind = WorldKind::Editor;
     RenderSceneSubsystem* scene = nullptr;
     FakeResources::Entry* icon = nullptr;
     // 마지막 프레임의 에디터 World 선 수와, 그 가운데 고르기 id가 있는 선 수다.
@@ -243,6 +268,133 @@ TEST(EditorSprite_RenderSceneDrawsLightIcon) {
         root.Value(), [](SceneComponent& value) noexcept { value.SetVisibility(false); }));
     REQUIRE(sprites.Frame(count, sprite));
     CHECK(count == 0 && sprites.icon->users == 1);
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+}
+
+// 그림이 바뀌면 새 텍스처가 올라올 때까지 앞 그림을 그리고, 요소 id는 그대로다. 처음 읽는
+// 텍스처와 바꾸는 텍스처 모두 다 올라온 뒤 한 번만 다시 그리게 한다.
+TEST(EditorSprite_RenderSceneReplacesPicture) {
+    EditorSpriteRig sprites;
+    REQUIRE(sprites.Begin() && sprites.Attach());
+    World& world = *sprites.rig.secondWorld;
+    auto light = world.SpawnActor<PointLight>();
+    REQUIRE(light);
+    auto root = world.With<Actor>(light.Value(),
+                                  [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(root);
+    const auto mark = [&](bool missing) noexcept {
+        return world.With<LightComponent>(root.Value(), [missing](LightComponent& value) noexcept {
+            value.SetEditorShadowChannelMissing(missing);
+        });
+    };
+    FakeResources::Entry& crossed =
+        sprites.rig.resources.Ensure(editor_sprites::LightNoShadowChannel);
+    crossed.textureState = TextureRenderState::Loading;
+    crossed.dimension = graphics::TextureDimension::Texture2D;
+    crossed.textureWidth = SpriteTexels;
+    crossed.textureHeight = SpriteTexels;
+    const SlotHandle iconSlot = sprites.rig.resources.TextureSlot(editor_sprites::PointLight);
+    const SlotHandle crossedSlot =
+        sprites.rig.resources.TextureSlot(editor_sprites::LightNoShadowChannel);
+
+    // 처음 읽는 동안에는 그림이 없고, 화면은 쉬지 않는다.
+    uint32 count = 0;
+    render::RenderSimpleSprite sprite;
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && sprites.scene->IsWaitingForVisualizerTextures());
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    sprites.icon->textureState = TextureRenderState::Ready;
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->IsWaitingForVisualizerTextures());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.texture.slot == iconSlot);
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    const uint32 element = sprite.hitProxy;
+
+    // 새 그림을 읽는 동안 앞 그림이다. 색은 바로 바뀐다.
+    REQUIRE(mark(true));
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.texture.slot == iconSlot && crossed.users == 1);
+    CHECK(sprites.scene->IsWaitingForVisualizerTextures() &&
+          !sprites.scene->TakeVisualizersChanged());
+
+    // 기다리는 동안 되돌리면 새 텍스처를 놓는다.
+    REQUIRE(mark(false));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.texture.slot == iconSlot);
+    (void)sprites.scene->TakeVisualizersChanged();
+    CHECK(!sprites.scene->IsWaitingForVisualizerTextures());
+    REQUIRE(sprites.rig.Settle());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(crossed.users == 0 && sprites.icon->users == 1);
+
+    // 다 올라오면 새 그림이고 앞 텍스처를 놓는다.
+    REQUIRE(mark(true));
+    REQUIRE(sprites.Frame(count, sprite));
+    (void)sprites.scene->TakeVisualizersChanged();
+    crossed.textureState = TextureRenderState::Ready;
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.texture.slot == crossedSlot && sprite.hitProxy == element);
+    CHECK(sprite.color == render::RenderSimpleColor(255, 255, 255));
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    REQUIRE(sprites.rig.Settle());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(crossed.users == 1 && sprites.icon->users == 0);
+
+    // 바꿀 그림을 읽지 못하면 그리지 않는다. 끝난 것은 한 번 알린다.
+    sprites.icon->textureState = TextureRenderState::Loading;
+    REQUIRE(mark(false));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.texture.slot == crossedSlot);
+    (void)sprites.scene->TakeVisualizersChanged();
+    sprites.icon->textureState = TextureRenderState::Failed;
+    // 이번에는 그리는 쪽이 먼저 본다. 그래도 같은 장면의 다른 화면에 알린다.
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && sprites.scene->IsWaitingForVisualizerTextures());
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->IsWaitingForVisualizerTextures());
+
+    // 지우면 두 텍스처를 모두 놓는다.
+    crossed.textureState = TextureRenderState::Ready;
+    sprites.icon->textureState = TextureRenderState::Ready;
+    REQUIRE(sprites.Frame(count, sprite));
+    crossed.textureState = TextureRenderState::Loading;
+    REQUIRE(mark(true));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && crossed.users == 1 && sprites.icon->users == 1);
+    REQUIRE(world.DestroyActor(light.Value()));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0);
+    (void)sprites.scene->TakeVisualizersChanged();
+    CHECK(!sprites.scene->IsWaitingForVisualizerTextures());
+    REQUIRE(sprites.rig.Settle());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(crossed.users == 0 && sprites.icon->users == 0);
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+}
+
+// 처음 읽는 그림이 실패해도 기다림이 끝나고 한 번 알린다. 그릴 것은 없다.
+TEST(EditorSprite_RenderSceneFirstPictureFails) {
+    EditorSpriteRig sprites;
+    REQUIRE(sprites.Begin() && sprites.Attach());
+    REQUIRE(sprites.rig.secondWorld->SpawnActor<PointLight>());
+    uint32 count = 0;
+    render::RenderSimpleSprite sprite;
+    REQUIRE(sprites.Frame(count, sprite));
+    (void)sprites.scene->TakeVisualizersChanged();
+    CHECK(count == 0 && sprites.scene->IsWaitingForVisualizerTextures());
+
+    sprites.icon->textureState = TextureRenderState::Failed;
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->IsWaitingForVisualizerTextures());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && !sprites.scene->TakeVisualizersChanged());
     REQUIRE(sprites.scene->AttachConnection(nullptr));
 }
 
@@ -330,6 +482,85 @@ TEST(EditorSprite_RenderSceneDrawsIconlessLines) {
     CHECK(sprites.pickableLines == 0);
 
     sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::None);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
+
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+    sprites.rig.secondWorld.Reset();
+    CHECK(sprites.rig.types.Unregister(token.Value()).IsOk());
+}
+
+// 자리가 없는 컴포넌트도 고른 동안 선을 그린다. 시각화 칸이 없으므로 눌러서 고를 수 없다.
+TEST(EditorSprite_RenderSceneDrawsPlainComponentLines) {
+    EditorSpriteRig sprites;
+    auto token = RegisterNativeClass<PlainLineComponent>(sprites.rig.types);
+    REQUIRE(token);
+    REQUIRE(sprites.Begin() && sprites.Attach());
+    World& world = *sprites.rig.secondWorld;
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto component = world.AddComponent<PlainLineComponent>(actor.Value());
+    REQUIRE(component);
+    uint32 count = 0;
+    render::RenderSimpleSprite sprite;
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && sprites.lineCount == 0);
+
+    // 표시가 바뀌어도 한 번만 그린다.
+    for (const EditorSelectionMark mark :
+         {EditorSelectionMark::Selected, EditorSelectionMark::Subdued,
+          EditorSelectionMark::SelectedComponent}) {
+        sprites.scene->SetEditorSelection(component.Value(), mark);
+        REQUIRE(sprites.Frame(count, sprite));
+        CHECK(count == 0 && sprites.lineCount == PlainLineComponent::LineCount);
+        CHECK(sprites.pickableLines == 0 && sprites.foregroundLines == 0);
+    }
+
+    // Actor를 편집기에서 숨기면 사라진다.
+    const auto setHidden = [&](bool hidden) noexcept {
+        return world
+            .With<Actor>(
+                actor.Value(),
+                [hidden](Actor& value) noexcept { value.SetTemporarilyHiddenInEditor(hidden); })
+            .IsOk();
+    };
+    REQUIRE(setHidden(true) && sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
+    REQUIRE(setHidden(false) && sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == PlainLineComponent::LineCount);
+
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::None);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
+
+    // 고른 채 없애도 사라진다.
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::Selected);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == PlainLineComponent::LineCount);
+    REQUIRE(world.DestroyComponent(component.Value()));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
+
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+    sprites.rig.secondWorld.Reset();
+    CHECK(sprites.rig.types.Unregister(token.Value()).IsOk());
+}
+
+// 편집 World가 아니면 표시가 있어도 그리지 않는다.
+TEST(EditorSprite_PlainComponentLinesNeedEditorWorld) {
+    EditorSpriteRig sprites;
+    sprites.kind = WorldKind::Tryout;
+    auto token = RegisterNativeClass<PlainLineComponent>(sprites.rig.types);
+    REQUIRE(token);
+    REQUIRE(sprites.Begin() && sprites.Attach());
+    World& world = *sprites.rig.secondWorld;
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto component = world.AddComponent<PlainLineComponent>(actor.Value());
+    REQUIRE(component);
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::Selected);
+    uint32 count = 0;
+    render::RenderSimpleSprite sprite;
     REQUIRE(sprites.Frame(count, sprite));
     CHECK(sprites.lineCount == 0);
 

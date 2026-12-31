@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <Prefab/PrefabSpawn.h>

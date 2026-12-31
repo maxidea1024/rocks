@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetImportPreview.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/AssetSourceRoots.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/Path.h>
@@ -13,6 +14,9 @@
 namespace rocks {
 
 namespace {
+
+// 화면에 보이는 원본 이름의 byte 상한이다.
+constexpr usize MaxShownSourceBytes = 512;
 
 Result<void> FailPreview(AssetDiagnostic* failure, AssetDiagnosticCode code,
                          ErrorCode error) noexcept {
@@ -40,6 +44,22 @@ Result<void> AssetImportOptionPreview::AddRow(StringView path, Text label, usize
     row.selected = defaultChoice;
     row.carriesData = carriesData;
     return rows.TryPushBack(Move(row));
+}
+
+Text ImportSourceText(StringView value, const Text& fallback) noexcept {
+    if (value.IsEmpty() || !value.IsValidUtf8()) {
+        return fallback.Clone();
+    }
+
+    usize bytes = value.ByteCount();
+    if (bytes > MaxShownSourceBytes) {
+        // 글자 중간에서 자르지 않는다(이어지는 byte는 10xxxxxx다).
+        for (bytes = MaxShownSourceBytes;
+             bytes != 0 && (static_cast<uint8>(value.Data()[bytes]) & 0xC0u) == 0x80u; --bytes) {
+        }
+    }
+
+    return Text::FromValue(value.SliceBytes(0, bytes));
 }
 
 bool AssetImportOptionPreview::CanImport() const noexcept {

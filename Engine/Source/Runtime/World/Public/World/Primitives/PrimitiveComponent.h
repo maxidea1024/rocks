@@ -6,6 +6,7 @@
 #include <Collision/CollisionTypes.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
@@ -89,6 +90,21 @@ public:
           moveIgnoreComponents_(allocator), overlappingComponents_(allocator),
           scopedOverlaps_(allocator), scopedHits_(allocator), moveHits_(allocator),
           moveOverlaps_(allocator) {
+    }
+
+    // --- 렌더 장면 행 값 ---
+
+    // 렌더 등록이 싣는 Actor 자리다(머티리얼의 Actor Position 노드). 다른 Actor의 표면을 대신
+    // 그리는 컴포넌트가 그 Actor의 자리로 재정의한다.
+    virtual Vec3d ActorLocationForSceneProxy() const noexcept {
+        return WorldLocation();
+    }
+
+    // 렌더 등록이 싣는 편집 Wireframe 색이다(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor).
+    // 기본은 UE 프록시 기본값인 흰색이고, 메시(mobility별 색)와 효과(붉은색)가 재정의한다. 값이
+    // 바뀌면 render state를 다시 만든다.
+    virtual Color WireframeColorForSceneProxy() const noexcept {
+        return Color(255, 255, 255, 255);
     }
 
     // --- 거리 ---

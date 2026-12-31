@@ -29,7 +29,7 @@ bool SameTransform(const Transform& left, const Transform& right) noexcept {
 bool SameRoom(const RuntimeVirtualTextureShape& left,
               const RuntimeVirtualTextureShape& right) noexcept {
     return left.layout == right.layout && left.tiles == right.tiles &&
-           left.maxLevel == right.maxLevel;
+           left.maxLevel == right.maxLevel && left.values.isAdaptive == right.values.isAdaptive;
 }
 
 RuntimeVirtualTextureShape ShapeOf(const graphics::Device& device,
@@ -55,6 +55,7 @@ VirtualTextureDesc SystemDescOf(const RenderSceneId& scene,
     desc.maxLevel = shape.maxLevel;
     desc.priority = static_cast<uint8>(RuntimeVirtualTexturePriority(shape.values));
     desc.continuousUpdate = shape.values.continuousUpdate;
+    desc.isAdaptive = shape.values.isAdaptive;
     return desc;
 }
 
@@ -80,15 +81,16 @@ void ReportCreated(RenderVirtualTextureId texture,
                    const RuntimeVirtualTextureShape& shape) noexcept {
     constexpr uint64 BytesPerMegabyte = 1024 * 1024;
     const VirtualTexturePoolLayout& pool = shape.layout.pool;
-    Log::Info(LogRenderer,
-              "Runtime virtual texture {Asset}: {Content}, {Columns} x {Rows} tiles of {TileSize} "
-              "texels, {LayerCount} layers from {Format}, compression {Compression}, {Megabytes} "
-              "MB if every tile was in memory",
-              texture.asset, VirtualTextureContentName(shape.values.content), shape.tiles.x,
-              shape.tiles.y, pool.tileSize, pool.layerCount,
-              graphics::PixelFormatName(pool.layers[0]),
-              RuntimeVirtualTextureCompressionName(shape.layout.compression),
-              RuntimeVirtualTextureByteCount(pool, shape.tiles, shape.maxLevel) / BytesPerMegabyte);
+    Log::Info(
+        LogRenderer,
+        "Runtime virtual texture {Asset}: {Content}, {Columns} x {Rows} tiles of {TileSize} "
+        "texels, {LayerCount} layers from {Format}, compression {Compression}, {PageTable} page "
+        "table, {Megabytes} MB if every tile was in memory",
+        texture.asset, VirtualTextureContentName(shape.values.content), shape.tiles.x,
+        shape.tiles.y, pool.tileSize, pool.layerCount, graphics::PixelFormatName(pool.layers[0]),
+        RuntimeVirtualTextureCompressionName(shape.layout.compression),
+        shape.values.isAdaptive ? "adaptive" : "plain",
+        RuntimeVirtualTextureByteCount(pool, shape.tiles, shape.maxLevel) / BytesPerMegabyte);
 }
 
 } // namespace
@@ -119,11 +121,9 @@ RuntimeVirtualTextureDamageRegion(const Transform& localToWorld,
         return {};
     }
 
-    // 좁히면서 범위를 잃지 않게 바깥으로 반올림한다.
-    const Box<float> rounded = local.ToFloatOutward();
     VirtualTextureRegion region;
-    region.min = Vec2(rounded.min.x, rounded.min.y);
-    region.max = Vec2(rounded.max.x, rounded.max.y);
+    region.min = Vec2d(local.min.x, local.min.y);
+    region.max = Vec2d(local.max.x, local.max.y);
     return region;
 }
 
@@ -131,14 +131,14 @@ Optional<VirtualTextureRegion> RuntimeVirtualTextureRegion(const Transform& loca
                                                            const Box<double>& world) noexcept {
     const Optional<VirtualTextureRegion> touched =
         RuntimeVirtualTextureDamageRegion(localToWorld, world);
-    if (!touched || touched->max.x < 0.0f || touched->max.y < 0.0f || touched->min.x > 1.0f ||
-        touched->min.y > 1.0f) {
+    if (!touched || touched->max.x < 0.0 || touched->max.y < 0.0 || touched->min.x > 1.0 ||
+        touched->min.y > 1.0) {
         return {};
     }
 
     VirtualTextureRegion region;
-    region.min = Vec2(math::Max(touched->min.x, 0.0f), math::Max(touched->min.y, 0.0f));
-    region.max = Vec2(math::Min(touched->max.x, 1.0f), math::Min(touched->max.y, 1.0f));
+    region.min = Vec2d(math::Max(touched->min.x, 0.0), math::Max(touched->min.y, 0.0));
+    region.max = Vec2d(math::Min(touched->max.x, 1.0), math::Min(touched->max.y, 1.0));
     return region;
 }
 

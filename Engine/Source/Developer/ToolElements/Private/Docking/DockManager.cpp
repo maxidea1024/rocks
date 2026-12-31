@@ -405,7 +405,7 @@ Result<DockTabInfo> DockManager::TabInfo(usize index) const noexcept {
     const Tab& tab = tabs_[index];
     return Result<DockTabInfo>::Success(
         {tab.id.View(), tab.displayName.IsValid() ? &tab.displayName : nullptr, tab.group.View(),
-         tab.role, tab.listed, !tab.stack.IsNull()});
+         tab.role, tab.listed, !tab.stack.IsNull(), tab.persistent});
 }
 
 Optional<DockTabInfo> DockManager::FindTabInfo(StringView id) const noexcept {
@@ -505,6 +505,15 @@ bool DockManager::FlashTab(StringView id) noexcept {
 
 void DockManager::RebuildChildren() noexcept {
     SyncTabWellHiding();
+    // 머리를 뒤로 보내면 입력 경로에 없는 초점을 놓는다. 경로를 비우기 전에 해야 다른 칸의 초점이
+    // 남는다.
+    for (const Node& node : nodes_) {
+        for (usize k = 0; node.kind == Kind::Stack && k < node.tabs.Size(); ++k) {
+            StaticElementCast<DockTabHeader>(*tabs_[node.tabs[k]].header)
+                .SetForeground(k == node.selected);
+        }
+    }
+
     visible_.Clear();
     for (auto it = nodes_.begin(); it != nodes_.end(); ++it) {
         const Node& node = *it;
@@ -513,12 +522,8 @@ void DockManager::RebuildChildren() noexcept {
         }
 
         // 숨긴 묶음의 머리는 노출하지 않는다(탭 끌기 시작 자리 없음 — UE와 같다).
-        for (usize k = 0; k < node.tabs.Size(); ++k) {
-            const auto& header = tabs_[node.tabs[k]].header;
-            StaticElementCast<DockTabHeader>(*header).SetForeground(k == node.selected);
-            if (!node.hideTabWell) {
-                (void)visible_.TryPushBack(header);
-            }
+        for (usize k = 0; !node.hideTabWell && k < node.tabs.Size(); ++k) {
+            (void)visible_.TryPushBack(tabs_[node.tabs[k]].header);
         }
 
         (void)visible_.TryPushBack(tabs_[node.tabs[node.selected]].content);
@@ -572,6 +577,10 @@ Result<void> DockManager::OpenTab(StringView id) noexcept {
         return Place(i, anchor, tabs_[i].placeSide, MaxSize, tabs_[i].placeShare);
     }
 
+    if (tabs_[i].placeEdge) {
+        return Place(i, root_, tabs_[i].placeSide, MaxSize, tabs_[i].placeShare);
+    }
+
     return Place(i, FirstStackIn(root_), DockSide::Center, MaxSize);
 }
 
@@ -620,9 +629,33 @@ Result<void> DockManager::SetClosedPlace(StringView id, StringView relativeTo, D
         return assigned;
     }
 
+    tabs_[i].placeEdge = false;
     tabs_[i].placeSide = side;
     tabs_[i].placeShare = share;
     // 선언이 닫을 때의 자리를 대신한다.
+    ForgetClosedStack(i);
+    return Result<void>::Success();
+}
+
+Result<void> DockManager::SetClosedEdge(StringView id, DockSide side, float share) noexcept {
+    if (spawning_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const usize i = FindTab(id);
+    if (i == MaxSize) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (side == DockSide::Center || side > DockSide::Bottom || !math::IsFinite(share) ||
+        share < MinDockShare || share > MaxDockShare) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    tabs_[i].placeAnchor.Clear();
+    tabs_[i].placeEdge = true;
+    tabs_[i].placeSide = side;
+    tabs_[i].placeShare = share;
     ForgetClosedStack(i);
     return Result<void>::Success();
 }
@@ -661,7 +694,7 @@ bool DockManager::CanRestoreTab(StringView id) const noexcept {
         return false;
     }
 
-    return !tabs_[i].closedStack.IsNull() || !FindPlaceSibling(i).IsNull() ||
+    return tabs_[i].placeEdge || !tabs_[i].closedStack.IsNull() || !FindPlaceSibling(i).IsNull() ||
            !FindPlaceAnchor(i).IsNull();
 }
 
@@ -673,7 +706,7 @@ SlotHandle DockManager::FindPlaceAnchor(usize index) const noexcept {
 
 SlotHandle DockManager::FindPlaceSibling(usize index) const noexcept {
     const Tab& tab = tabs_[index];
-    if (tab.placeAnchor.IsEmpty() || tab.placeSide == DockSide::Center) {
+    if (!tab.placeEdge && (tab.placeAnchor.IsEmpty() || tab.placeSide == DockSide::Center)) {
         return {};
     }
 
@@ -681,8 +714,9 @@ SlotHandle DockManager::FindPlaceSibling(usize index) const noexcept {
         const Tab& candidate = tabs_[other];
         // 옮겨진 탭은 따라가지 않는다(UE는 닫힌 탭이 원래 묶음에 남는다 — 지금 트리로 본다).
         if (other != index && !LocationOf(candidate).IsNull() &&
-            candidate.placeSide == tab.placeSide &&
-            candidate.placeAnchor.View() == tab.placeAnchor.View() && IsAtPlace(candidate)) {
+            candidate.placeEdge == tab.placeEdge && candidate.placeSide == tab.placeSide &&
+            candidate.placeAnchor.View() == tab.placeAnchor.View() &&
+            (tab.placeEdge ? IsAtEdge(candidate) : IsAtPlace(candidate))) {
             return LocationOf(candidate);
         }
     }
@@ -719,6 +753,31 @@ bool DockManager::IsAtPlace(const Tab& tab) const noexcept {
     }
 
     return false;
+}
+
+bool DockManager::IsAtEdge(const Tab& tab) const noexcept {
+    // 같은 방향으로 나눈 분할마다 side 쪽 가지여야 가장자리다. 다른 방향 분할(가장자리 기둥을
+    // 위아래로 나눈 것)은 상관없다.
+    const Kind kind = tab.placeSide == DockSide::Left || tab.placeSide == DockSide::Right
+                          ? Kind::Horizontal
+                          : Kind::Vertical;
+    const bool first = tab.placeSide == DockSide::Left || tab.placeSide == DockSide::Top;
+    bool isSplit = false;
+    for (auto branch = LocationOf(tab); !nodes_[branch].parent.IsNull();
+         branch = nodes_[branch].parent) {
+        const Node& split = nodes_[nodes_[branch].parent];
+        if (split.kind != kind) {
+            continue;
+        }
+
+        if ((split.first == branch) != first) {
+            return false;
+        }
+
+        isSplit = true;
+    }
+
+    return isSplit;
 }
 
 Result<void> DockManager::ActivateTab(StringView id) noexcept {
@@ -1025,6 +1084,8 @@ Result<void> DockManager::Transfer(usize index, DockManager& destination, SlotHa
         Tab staged(destination.allocator_);
         staged.header = header;
         staged.content = content;
+        // 자리를 만들며 탭 줄을 숨길지 정하므로 먼저 옮긴다(33.28절).
+        staged.persistent = tabs_[index].persistent;
         const usize next = destination.tabs_.Size();
         (void)destination.tabs_.TryPushBack(Move(staged));
         if (!tabs_[index].stack.IsNull()) {
@@ -1041,16 +1102,9 @@ Result<void> DockManager::Transfer(usize index, DockManager& destination, SlotHa
             destination.tabs_[next] = Move(tabs_[index]);
             destination.tabs_[next].stack = stack;
             destination.tabs_[next].placeAnchor.Clear();
+            destination.tabs_[next].placeEdge = false;
             destination.tabs_[next].placeSide = DockSide::Center;
-            (void)tabs_.TryRemoveAt(index);
-            for (Node& node : nodes_) {
-                for (usize& tab : node.tabs) {
-                    if (tab > index) {
-                        --tab;
-                    }
-                }
-            }
-
+            RemoveTabAt(index);
             if (header) {
                 StaticElementCast<DockTabHeader>(*header).SetLook(destination.look_,
                                                                   destination.tabStyle_);

@@ -114,7 +114,12 @@ public static partial class PolicyChecks
 
         var context = new BuildContext(root, Path.Combine(root, "out", "policy-unity"), NativePlatform.Windows, NativeArchitecture.X64,
             NativeConfiguration.Debug);
-        return WindowsMacroLeaks(root, RuleLoader.LoadAll(rulesAssembly, context).Modules);
+        // Windows에서 빌드하지 않는 플러그인 모듈(MetalFX 등)의 소스는 Windows 번역 단위에 들지 않으므로 뺀다.
+        LoadedRuleSet rules = RuleLoader.LoadAll(rulesAssembly, context);
+        HashSet<string> otherPlatforms = rules.Plugins.SelectMany(plugin => plugin.Modules
+                .Where(module => !module.SupportsPlatform(context.Platform) || plugin.Platforms?.Contains(context.Platform) == false))
+            .Select(module => module.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return WindowsMacroLeaks(root, rules.Modules.Where(module => !otherPlatforms.Contains(module.Name)).ToArray());
     }
 
     /// <summary>

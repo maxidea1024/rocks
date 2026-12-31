@@ -1,5 +1,6 @@
 #include "BlendDataTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <TestSupport/MathTestSupport.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -41,6 +42,7 @@ TEST(BlendData_Read) {
     CHECK(data.layout.positions.Size() == 3 && data.layout.triangles.Size() == 1 &&
           data.layout.gridCounts[0] == 7 && data.layout.gridCounts[1] == 5 &&
           data.layout.grid.Size() == 35);
+    CHECK(data.usesGrid == source.useGrid && data.usesGrid && data.diagonal == source.diagonal);
     CHECK(data.rateAxis == AnimationBlendRateAxis::First &&
           data.eventMode == AnimationBlendEventMode::AllSamples);
     CHECK(data.weightSpeed == 2.0f && !data.weightEaseInOut && data.meshSpaceBoneBlend &&

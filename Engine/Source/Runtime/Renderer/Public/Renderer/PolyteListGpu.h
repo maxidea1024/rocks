@@ -31,7 +31,7 @@ struct PolyteListInputs {
     Span<const PolyteCullView> views;
     // 셰이딩 bin 번호마다의 칸이다. 없는 번호와 0은 고정 기능 칸으로 간다.
     Span<const uint32> binColumns;
-    // view 하나의 칸 수다(고정 기능 칸을 넣어 1 이상).
+    // view 하나의 칸 수다(고정 기능 칸을 넣어 1 이상). voxel 칸은 넣지 않는다.
     uint32 columns = 1;
     // 색을 쓰는 pass다. 깊이를 정하지 않는 섹션도 자기 bin의 칸에 넣는다(5.8.4절).
     bool everyBin = false;
@@ -51,7 +51,10 @@ struct PolyteListOutput {
     PolyteMaterialClusterOutput clusters;
     // 셰이더가 다시 보는 칸 표(R32Uint)다.
     GraphBufferView binRemap;
+    // voxel 칸을 넣은 수다.
     uint32 columns = 0;
+    // view의 마지막 칸이 voxel이다(10.6.5절). voxel을 가진 메시가 없거나 everyBin이면 거짓이다.
+    bool hasVoxelColumn = false;
 
     bool IsEmpty() const noexcept {
         return clusters.IsEmpty();
@@ -59,6 +62,11 @@ struct PolyteListOutput {
 
     uint32 RowOf(uint32 view, uint32 column) const noexcept {
         return view * columns + column;
+    }
+
+    // hasVoxelColumn일 때만 부른다. 정점 수가 다른 칸과 다르므로 voxel 셰이더로만 그린다.
+    uint32 VoxelRowOf(uint32 view) const noexcept {
+        return RowOf(view, columns - 1);
     }
 };
 

@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
@@ -7,6 +8,9 @@
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelMeshBatchActor.generated.h>
 #include <LevelAssets/LevelMeshBatchActor.h>
+#include <LevelAssets/LevelNodeTag.h>
+#include <LevelAssetsEditor/LevelNodeTagSink.h>
+#include <LevelAssetsEditor/LevelRecordTags.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabArchetypeCache.h>
@@ -24,6 +28,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
+#include "PrefabOverrideRecordTags.h"
 #include "PrefabOverrideSoftUses.h"
 
 // 편집기 프리팹 저장이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절 PF2c,
@@ -81,6 +86,7 @@ struct PrefabSaveFields {
     // 레벨 메시 묶음의 원본 레벨이다(아니면 0).
     AssetId meshBatchSource{};
     Span<const TypeId> classTypes;
+    Span<const LevelNodeTag> recordTags;
 };
 
 // source의 깊은 사본을 out 끝에 붙인다(리플렉션 값 복사). 오류: 할당 실패.
@@ -124,6 +130,15 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
     Array<Guid> classTypes(allocator);
     if (auto copied = classTypes.TryAppend(fields.classTypes); !copied) {
         return copied;
+    }
+
+    Array<PrefabRecordTag> recordTags(allocator);
+    for (const LevelNodeTag& tag : fields.recordTags) {
+        PrefabRecordTag copy(allocator);
+        if (!copy.key.TryAssign(tag.key.View()) || !copy.value.TryAssign(tag.value.View()) ||
+            !recordTags.TryPushBack(Move(copy))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
     }
 #endif
 
@@ -220,8 +235,30 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
 #if ROCKS_WITH_EDITOR_DATA
     prefab.meshBatchSource = fields.meshBatchSource;
     prefab.classTypes = Move(classTypes);
+    prefab.recordTags = Move(recordTags);
 #endif
     return Result<void>::Success();
+}
+
+// 저장할 본문과 override의 값에서 색인 태그를 모은다(Docs/Design/Prefab 16.44절). 본문이 없으면
+// body는 비어 있다.
+Result<void> CollectRecordTags(Allocator& allocator, const AssetTypeHookTable& table,
+                               Span<const uint8> body, const PrefabOverrideSet* overrides,
+                               Span<const PrefabPlacement> nested,
+                               LevelNodeTagSink& sink) noexcept {
+    using prefab_editor_detail::CollectPrefabOverrideRecordTags;
+    auto done = body.IsEmpty() ? Result<void>::Success()
+                               : CollectLevelGraphRecordTags(allocator, table, body,
+                                                             MakePrefabGraphLimits(), sink);
+    if (done && overrides != nullptr) {
+        done = CollectPrefabOverrideRecordTags(allocator, table, *overrides, sink);
+    }
+
+    for (usize index = 0; done && index < nested.Size(); ++index) {
+        done = CollectPrefabOverrideRecordTags(allocator, table, nested[index].overrides, sink);
+    }
+
+    return done ? FinishLevelRecordTags(allocator, table, sink) : Move(done);
 }
 
 // 본문 root가 LevelMeshBatchActor 하나면 그 원본 레벨이다(35-Pf9cMeshBatch 16.43.4절 — 아니면 0).
@@ -1601,6 +1638,13 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
     }
 
+    LevelNodeTagSink recordTags(allocator);
+    if (auto collected = CollectRecordTags(allocator, *set.Hooks(), encoded.bytes.View(), overrides,
+                                           placements.View(), recordTags);
+        !collected) {
+        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
+    }
+
     PrefabSaveResult result;
     result.objects = encoded.description.objectCount;
     result.roots = static_cast<uint32>(input.roots.Size());
@@ -1675,6 +1719,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     fields.pathAliases = pathAliases.View();
     fields.meshBatchSource = meshBatchSource.Value();
     fields.classTypes = classTypes.View();
+    fields.recordTags = recordTags.Tags();
     if (auto written = set.WriteSaveFields(asset, &WritePrefabSaveFields, &fields); !written) {
         // 칸을 바꾸지 못했으면 둔 본문 bulk도 뗀다(패키지 그대로).
         if (hasBody) {

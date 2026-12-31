@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabLevelPlacements.h>

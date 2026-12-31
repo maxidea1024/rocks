@@ -6,6 +6,7 @@
 
 #include "../Edit/TerrainEditDataInternal.h"
 #include "../Patch/TerrainPatchInputs.h"
+#include "../ScriptBrush/TerrainBrushStageInputs.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldMergeInputs.h"
 #include "TerrainWorldMergeState.h"
@@ -83,6 +84,8 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
     const usize layerCount = edit.LayerCount();
     TerrainPatchInputs patches(state.patches);
     patches.Begin(edit.ComponentKey(index), vertexCount);
+    TerrainBrushStageInputs brushes(state.brushStages);
+    brushes.Begin(data.merged.brushStages.View(), vertexCount);
     Array<AssetId> patched(TerrainAllocator());
     Array<const TerrainEditLayerData*> entries(TerrainAllocator());
     if (auto reserved = entries.TryReserve(layerCount); !reserved) {
@@ -91,6 +94,11 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
 
     for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
         if (auto added = patches.AddPaintLayers(edit.LayerAt(layerIndex), patched); !added) {
+            return added.Error();
+        }
+
+        if (auto added = brushes.AddPaintLayers(edit.LayerAt(layerIndex).state.layerGuid, patched);
+            !added) {
             return added.Error();
         }
 
@@ -153,6 +161,12 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
             !added) {
             return added.Error();
         }
+
+        if (auto added =
+                brushes.AddWeights(layer.state.layerGuid, blends.View(), ids.View(), layers);
+            !added) {
+            return added.Error();
+        }
     }
 
     if (auto merged =
@@ -195,6 +209,12 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
         isMerged = false;
         state.entries[index].weightsDeferred = true;
         return ErrorCode::None;
+    }
+
+    if (auto updated = state.brushStages->UpdateRows(TerrainMergeKind::Weightmap,
+                                                     brushes.WeightUses(), data.merged.brushStages);
+        !updated) {
+        return updated.Error();
     }
 
     data.merged.weights = Move(result);

@@ -13,12 +13,16 @@ public sealed class RocksStrataTarget : TargetRules
 
     public override IReadOnlyList<string> Modules => ["RocksStrata"];
 
-    // The editor carries the engine importer plugins like UE's editor. UnrealExchange is off by default (enabledByDefault false); the editor turns it
-    // on so its importer and its reflection types are present (Docs/Design/RocksStrata section 40.14 item 7, text-sync metadata). The two UI samples
-    // are off by default as well. The editor turns them on so that text-sync finds their reflection types and writes their source texts, and so that
-    // it can open projects that enable them; without them the sample panels have no translatable names.
+    // The plugins this list turns on are carried by the editor executable. The open project decides which of them start: a plugin the project does
+    // not enable stays out of the module table (Docs/Design/BuildTargets section 3.13). UnrealExchange and the two UI samples are off by default
+    // (enabledByDefault false). They are listed so that projects can enable them, and so that text-sync, which starts every carried plugin, finds
+    // their reflection types and writes their source texts (Docs/Design/RocksStrata section 40.14 item 7).
     public override IReadOnlyList<PluginReference> Plugins =>
         [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true)];
+
+    // The Editor variant of the installed SDK is this target, so it builds every engine plugin. A project can then enable a plugin that is off here
+    // (Docs/Design/BuildTargets section 3.14).
+    public override bool CarryAllEnginePlugins => true;
 
     // The development shader provider starts ShaderCompileWorker (Docs/Design/ShaderSystem section 16.1 SSD19). The worker is built before the
     // editor with its own rules and output (Docs/Design/BuildTargets section 3.11); the editor finds it in the sibling output. SparksCli is the
@@ -37,6 +41,12 @@ public sealed class RocksStrataTarget : TargetRules
             Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
         },
         new("SparksCli")
+        {
+            Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
+            Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
+        },
+        // AI agents reach the editor through this program (Docs/Design/EditorAgent/README.ko.md, plugin EditorAgent).
+        new("RocksAgent")
         {
             Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
             Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]

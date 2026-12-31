@@ -5,6 +5,7 @@
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Json.h>
@@ -26,6 +27,7 @@ using asset_database_detail::ImportContext;
 using asset_database_detail::ImportGroupMember;
 using asset_database_detail::ImportProgressReport;
 using asset_database_detail::LoadedSource;
+using asset_database_detail::MadeCompanion;
 using asset_database_detail::MadeOutput;
 using asset_database_detail::OptionsValue;
 using reflection_text::AssignmentTarget;
@@ -312,10 +314,23 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
 
     Result<void> imported = Result<void>::Success();
     {
+        struct PathOwner {
+            AssetService* service;
+            const AssetAliasTable* aliases;
+        };
+        PathOwner paths{this, run.aliases};
+        context.SetCompanionPaths(
+            {&paths,
+             [](void* state, const LogicalPath& path, AssetDiagnostic* taken) noexcept {
+                 const PathOwner& owner = *static_cast<PathOwner*>(state);
+                 return owner.service->NewPathFree(path, *owner.aliases, taken);
+             }},
+            run.member->reservedKeys);
         ImportProgressReport progress;
         context.SetProgress(&progress);
         imported = chosen->Import(context);
         context.SetProgress(nullptr);
+        context.SetCompanionPaths({}, {});
     }
 
     if (!imported) {
@@ -479,6 +494,26 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
 
     if (step) {
         step = result.edited.TryReserve(context.Edited().Size());
+    }
+
+    if (step) {
+        step = result.companions.TryReserve(context.Companions().Size());
+    }
+
+    for (const MadeCompanion& made : context.Companions()) {
+        AssetImportOutput entry(allocator);
+        if (step) {
+            step = entry.key.TryAssign(made.suffix.View());
+        }
+
+        if (step) {
+            step = entry.path.TryAssign(made.path.View());
+        }
+
+        entry.id = made.id;
+        if (step) {
+            (void)result.companions.TryPushBack(rocks::Move(entry));
+        }
     }
 
     // 고친 다른 에셋(7.1절 20 A2f4 — 경로는 색인 항목의 논리 경로, EditAsset이 고유함을 확인했다).

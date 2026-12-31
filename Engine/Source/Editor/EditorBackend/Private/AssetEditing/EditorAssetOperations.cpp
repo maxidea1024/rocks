@@ -3,7 +3,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
-#include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
+#include <AssetDatabase/DuplicateNameSequence.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>

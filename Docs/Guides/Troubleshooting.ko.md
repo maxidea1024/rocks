@@ -75,6 +75,8 @@
 | 지형이나 양면 메시에 살짝 파묻힌 물체가 위로 떠나지 못한다 | 5.13 |
 | 바닥에 딱 맞게 놓인 상자가 들어 올려지지 않는다. 평평한 메시 바닥에서 벽 같은 법선이 나온다 | 5.14 |
 | 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다 | 5.15 |
+| Deferred에서만 평평한 면이 통째로 검어지거나 지형에 마름모 무늬의 그림자가 흩어진다 | 5.16 |
+| 라이트맵만 있고 볼륨 라이트맵이 없는 장면에서 구운 물체에 얼룩진 그림자가 생긴다 | 5.17 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -120,7 +122,7 @@
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
-| 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다 | 7.33 |
+| 빌드가 `Include ownership check failed`로 실패한다(컴파일 전이나 뒤) | 7.33 |
 | 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
 | policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다 | 7.35 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
@@ -143,8 +145,20 @@
 | 경고나 오류의 수를 세는 시험이 묶어 돌릴 때만 실패한다 | 7.53 |
 | 에디터에서 부른 함수가 바꾼 객체를 관찰자가 보지 못하고, 실행 취소에 앞 값이 없다 | 7.54 |
 | 광선 추적 반사를 켜면 첫 프레임에서 화면이 멈추거나 장치가 끊긴다 | 7.55 |
+| Sparks 디버거가 시작을 시키고 바로 떠나면 게임이 첫 레벨 앞에서 멈춘 채 남는다 | 7.56 |
 | 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다 | 7.57 |
 | 이름으로 객체를 찾는 코드가 첫 객체만 맞고 둘째부터 찾지 못한다 | 7.58 |
+| 시험 에셋을 더하고 쿠킹했는데 장면이 그 에셋을 찾지 못한다 | 7.59 |
+| 머티리얼 하나 때문에 쿠킹이 `InvalidArgument`로 끝난다 | 7.60 |
+| 빌드가 컴파일을 다 끝낸 뒤 자식 프로세스 없이 십몇 분 멈춘 듯하다 | 7.61 |
+| WARP에서 프레임 생성을 켜면 프로그램이 죽는다 | 7.62 |
+| `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다 | 7.63 |
+| `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다 | 7.64 |
+| 고친 것이 적은데도 빌드의 앞이나 끝에서 자식 프로세스 없이 30초~1분씩 멈춘다 | 7.65 |
+| 바쁜 PC에서 컴파일이나 링크가 `exceeded its 5-minute time limit`(링크는 `20-minute`)으로 실패한다 | 7.66 |
+| 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다 | 7.67 |
+| 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
+| 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -164,6 +178,9 @@
 | "Multiple Values"로 바뀐 숫자 칸에 새 값을 쳐도 그 값이 버려진다 | 8.17 |
 | 격자나 타임라인을 누른 뒤에는 `Left`·`Right` 단축키가 듣지 않고 초점만 옮겨진다 | 8.18 |
 | 블렌드 격자에서 표본을 끄는 사이 실행 취소하면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고친 뒤 내용이 사라진다 | 8.19 |
+| 글자를 그리다가 `ft_hash_num_lookup`에서 접근 위반으로 죽는다 | 8.20 |
+| UI Automation 클라이언트 여럿이 동시에 처음 붙으면 몇 개만 실패하거나 오래 기다린다 | 8.21 |
+| macOS에서 입력기로 글자를 확정하다가 프로그램이 멈춘다 | 8.22 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -549,6 +566,20 @@
 - **고침:** `BindMaterial`이 먼저 `MaterialDraw::textureSamplerSlots`의 자리를 비운다. `MaterialDraw`를 새로 채우는 코드는 이 칸도 채워야 한다.
 - **스펙:** [구운 조명 그리기](../Design/Renderer/30-RS7Design/30.06-BakedLighting.ko.md) 30.6.4절.
 
+### 5.16 Deferred에서만 평평한 면이 통째로 검어지거나 지형에 마름모 무늬나 삼각형 경계를 따라가는 검은 선이 생긴다
+
+- **원인:** contact shadow(광원의 `contactShadowLength`)가 깊이를 texel 하나로 반올림해 읽는다. 비스듬히 본 면에서는 반 픽셀의 깊이 차이가 광선이 면에서 뜬 높이보다 커서 면이 자기를 가린다. 해를 향한 면에서도 일어난다. UE의 식에도 있는 오차다.
+- **확인한 방법:** 같은 화면을 `--set=render.contact_shadows=0`으로 찍으면 사라진다. 그림자 맵의 설정을 바꿔도 그대로다. Forward+에는 불투명 표면의 contact shadow가 없어 나타나지 않는다.
+- **고침:** 셰이더가 시작 면보다 앞에 있는 깊이만 가림으로 친다(Renderer 34.2절 "시작 면", 개정 912). 삼각형 경계의 선은 맞은 면의 깊이를 광선이 지나는 자리에서 비교하고("맞은 면", 개정 915) 완만하게 이어진 이웃 면을 가림으로 치지 않아 없앤다("이어진 면", 개정 916). 그 뒤에 능선에 남던 점은 빛이 면을 스치는 자리와 바로 옆 픽셀을 따로 다루어 없앤다("스치는 빛"·"이웃 texel", 개정 917). 깊이 꺾인 골에 남는 어두운 픽셀은 실제로 지는 그림자다. 고친 뒤에도 보이면 셰이더를 다시 쿠킹했는지 본다.
+
+### 5.17 라이트맵만 있고 볼륨 라이트맵이 없는 장면에서 구운 물체에 얼룩진 그림자가 생긴다
+
+- **조건:** 볼륨 라이트맵이 꺼졌거나 태양의 채널이 0이 아니고, 움직이는 물체가 구운 물체 가까이에 있다.
+- **원인:** 움직이는 물체가 정적 그림자를 받으려고 그리는 깊이 지도(preshadow)를 구운 물체의 픽셀도 읽는다. 그 물체 자신이 지도에 들어 있는데 깊이 bias가 0이어서 자기 표면에 가려졌다.
+- **고침:** 정적 물체도 읽을 수 있는 장면에서는 자기 그림자와 같은 깊이 bias와 전이 폭을 쓴다(`ShadowSetup.cpp`).
+- **확인한 방법:** renderer self test의 장면 OS가 D3D12와 Vulkan에서 통과한다. 시험은 `ObjectShadowTests.cpp`다.
+- **스펙:** [구운 조명 30.6.6절](../Design/Renderer/30-RS7Design/30.06-BakedLighting.ko.md)
+
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
 - **원인:** `WindowMode::Fullscreen`이 `WindowedFullscreen`과 같아서 모니터의 지금 해상도로 창을 덮기만 했다.
@@ -871,11 +902,11 @@
 - **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
 - **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
 
-### 7.33 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다
+### 7.33 빌드가 `Include ownership check failed`로 실패한다(컴파일 전이나 뒤)
 
-- **증상:** 컴파일 오류는 없는데 네이티브 빌드가 끝에서 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
-- **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 소유 모듈 검사는 컴파일이 모두 끝난 뒤 실제 include 기록으로 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b).
-- **확인한 방법:** plan-only, 문법 검사, policy는 모두 통과했다. 이 셋으로는 찾을 수 없고 네이티브 빌드에서만 나온다.
+- **증상:** 컴파일 오류는 없는데 네이티브 빌드가 실패한다. 확실한 위반이면 아무것도 컴파일하지 않고 처음에 실패하고(`Not run: the include ownership check failed first.`), 전처리 조건 안의 include처럼 미리 알 수 없는 위반이면 컴파일이 끝난 뒤 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
+- **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 검사는 컴파일 전에 소스의 `#include`를 따라가며 한 번, 컴파일 뒤에 실제 include 기록으로 한 번 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b·BS1c).
+- **확인한 방법:** `build ... --plan-only on`이 위반을 `note: Include ownership: ...`으로 알린다(컴파일하지 않고 미리 볼 수 있다). 조건 안의 include는 네이티브 빌드에서만 나온다. 문법 검사와 policy는 이 위반을 보지 않는다.
 - **고침:** 시험이면 `Programs/FoundationTests/FoundationTests.Build.cs`의 `TestGroupModules`에서 그 시험이 속한 모듈의 목록에 헤더의 소유 모듈을 더한다. 시험이 아닌 소스면 그 모듈의 `Build.cs`에 의존을 더한다. 고친 뒤에는 `Rocks.Engine.Rules.csproj`를 먼저 다시 빌드한다. 시험에 새 include를 더할 때는 그 헤더의 모듈이 목록에 있는지 미리 본다.
 
 ### 7.34 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다
@@ -1030,6 +1061,14 @@
 - **고침:** 상수를 지역 변수로 두고 넘긴다. `Recorder`에 `const Constants&&`를 받는 생성자를 `= delete`로 두어 임시 값을 넘기면 컴파일되지 않는다.
 - **아니었던 것:** 셰이더 변환이 느린 것(멈춘 스레드가 셰이더를 실행하고 있었다), 간접 dispatch의 묶음 수가 큰 것(묶음 번호가 10초 동안 바뀌지 않았다), 광선 자체가 끝나지 않는 것.
 
+### 7.56 Sparks 디버거가 시작을 시키고 바로 떠나면 게임이 첫 레벨 앞에서 멈춘 채 남는다
+
+- **증상:** `script.debug_wait`를 켠 게임이나 시험 `ScriptDebugSubsystem_WaitsOnlyBeforeTheFirstWorld`가 드물게 끝나지 않는다(시험을 되풀이하면 115–240회에 한 번쯤). 게임 스레드는 `ScriptDebugController::WaitForStart`에서 기다리고, 붙어 있는 디버거는 없다.
+- **원인:** 디버거의 `start` 요청과 연결이 끊긴 알림을 게임이 큐에서 한꺼번에 꺼냈다. 끊김을 처리하면서 방금 받은 `start`의 표시도 지워, 새 디버거를 끝없이 기다렸다.
+- **확인한 방법:** 시험 `ScriptDebugController_StartThenLeaveEndsTheWait`가 두 알림이 모두 큐에 든 뒤에만 게임이 큐를 보게 해 같은 상황을 매번 만든다.
+- **고침:** `start`를 받으면 그 기다림이 끝난다. 그 뒤에 연결이 끊겨도 다시 기다리지 않는다. `start`를 보내지 않고 떠난 디버거는 붙지 않은 것과 같아, 전처럼 다음 디버거를 기다린다.
+- **스펙:** [Sparks 디버거](../Design/SparksDebugger.ko.md) 5.2절.
+
 ### 7.57 단일 실행 파일은 되는데 EngineModular에서만 Subsystem을 찾지 못한다
 
 - **증상:** `GetSubsystem<T>()`가 EngineModular나 RocksStrata에서만 `nullptr`이다. EngineTests는 통과한다. 예: 메시가 덮어쓴 머티리얼의 물리 재질이 비어 `MeshMaterial_OverrideResolvesThroughLoader`가 실패했다.
@@ -1043,6 +1082,82 @@
 - **원인:** `ObjectRegistry::GetName`은 `out`을 비우지 않고 뒤에 붙인다. 같은 `String`을 반복에서 다시 쓰면 앞 이름이 남아 `ArmHand`처럼 이어진 글과 견준다.
 - **확인한 방법:** 컴포넌트가 둘 이상인 Actor로 시험하면 늘 실패한다.
 - **고침:** 부르기 전에 `name.Clear()`를 부르거나, 반복 안에서 새 `StringBuilder`를 만든다.
+
+### 7.59 시험 에셋을 더하고 쿠킹했는데 장면이 그 에셋을 찾지 못한다
+
+- **증상:** 쿠킹은 성공하고, 화면 시험만 에셋을 읽지 못해 실패한다.
+- **원인:** 새 폴더가 쿠킹 목록에 없다. `alwaysCook`에 든 폴더와, 거기서 참조한 에셋만 쿠킹한다. 시험이 이름으로 여는 에셋은 아무도 참조하지 않는다.
+- **고침:** 프로젝트의 `Config/CookSettings.json5`에서 `alwaysCook`에 그 폴더를 더하고 다시 쿠킹한다. Sandbox는 `Programs/Sandbox/TestContent/Config/CookSettings.json5`다.
+
+### 7.60 머티리얼 하나 때문에 쿠킹이 `InvalidArgument`로 끝난다
+
+- **원인:** `.rmaterial`의 `usage.vertexInputs`에 없는 이름이 있다. 이 문제를 본 때는 `InstancedStaticMesh`였다. 인스턴스 묶음은 `StaticMesh` 정점 입력으로 그리므로 따로 적지 않는다.
+- **고침:** 없는 이름을 지우고 다시 임포트한 뒤 쿠킹한다. 쓸 수 있는 이름은 `MaterialSchema/VertexInputUsage.h`에 있다.
+
+### 7.61 빌드가 컴파일을 다 끝낸 뒤 자식 프로세스 없이 십몇 분 멈춘 듯하다
+
+- **원인:** 빌드가 끝나는 순간 도는 중의 기록 저장(`RecordCheckpoints`)이 입력을 확인하고 있었다. 그 확인은 우선순위를 낮춘 스레드에서 도는데, 빌드의 마지막 일이 같은 스레드에서 이어졌다. CPU가 꽉 찬 PC에서는 그 스레드가 차례를 거의 받지 못한다. `Sandbox`에서 945초 걸린 적이 있다.
+- **고침:** 이어지는 일을 보통 우선순위의 스레드 풀에서 돌리고, 빌드가 끝나면 도는 확인의 우선순위도 되돌린다. 시험은 `Rocks.Build.Tests --group record-checkpoints`에 있다.
+- **옛 도구로 도는 빌드:** 취소하지 않고 기다리면 끝난다.
+
+### 7.62 WARP에서 프레임 생성을 켜면 프로그램이 죽는다
+
+- **증상:** `--graphics=d3d12-warp`로 띄운 창에서 `render.frame_generation=1`이면 첫 생성 프레임에서 접근 위반(`0xC0000005`)으로 끝난다. 앞에 Error도 없고 검증 계층도 조용하다.
+- **원인:** WARP의 셰이더 컴파일러 결함이다. 보간의 pyramid pass 둘(`FrameInterpolationMotionPyramid`, `FrameInterpolationFillPyramid`)을 CPU 코드로 바꾸다가 `D3D10Warp!ComputeShaderTransformer::CompactThreadLoopVariables`에서 죽는다. `D3D10Warp.dll` 10.0.26100.10248에서 보았다. 하드웨어 장치는 이 컴파일러를 쓰지 않는다.
+- **확인한 방법:** 디버거로 pass의 묶음 수를 0으로 바꿔 하나씩 껐다. 두 pyramid를 함께 끄면 끝까지 돌고, 하나만 켜도 죽는다. 덤프의 함수 이름은 Microsoft 공개 심볼(`srv*<폴더>*https://msdl.microsoft.com/download/symbols`)로 보았다.
+- **피하는 법:** 쿠킹한 셰이더로 창에서 프레임 생성을 보는 일은 실제 그래픽 카드로 한다.
+
+### 7.63 `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다
+
+- **증상:** 기본값이 편집 범위 안에 있는데도 그 필드가 `Unsupported`로 나온다.
+- **조건:** 필드가 든 struct가 `ObjectRefArray`, `StructRefArray`, `ObjectRefMap` 가운데 하나를 직접 또는 안쪽 struct에 담고 있다.
+- **원인:** 이런 struct는 경로 읽기(`PathRead`)의 시작 자리가 될 수 없다. 검사기가 모든 멤버를 경로로 읽어서 읽지 못한 것까지 위반으로 셌다.
+- **확인한 방법:** 고치기 전 실행 파일에서 `CompositeFontDesc`·`FallbackFontDesc`로 재현했다. `EditDefaults_ReportsOnlyOutOfRangeDefaults`가 같은 모양의 struct를 본다.
+- **고침:** 검사기가 이런 struct의 수는 `Object/ValueLocation.h`로 주소를 찾아 읽는다. 그 안의 `Optional<struct>`는 아직 읽지 못해 `Unsupported`로 나온다. 값을 훑는 코드를 새로 만들 때도 같은 규칙을 따른다.
+
+### 7.64 `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다
+
+- **증상:** 폴더 하나만 쿠킹해도 셰이더 컴파일이 수천 개 돌고 전체 쿠킹만큼 오래 걸린다.
+- **원인:** 경로는 쓸 패키지만 좁힌다. 셰이더 라이브러리는 파일 하나라 프로젝트의 머티리얼 전체 몫을 다시 만든다.
+- **고침:** 빨리 확인하려면 필요한 폴더와 그 의존만 담은 작은 프로젝트를 저장소 밖에 만들어 쿠킹한다. 결과를 기준으로 남길 때는 원래 프로젝트를 쿠킹한다.
+
+### 7.65 고친 것이 적은데도 빌드의 앞이나 끝에서 자식 프로세스 없이 30초~1분씩 멈춘다
+
+- **증상:** 번역 단위가 70개뿐인 `ShaderCompileWorker`도 도구 모음 확인(`native.toolchain-key`)에 30~70초, 빌드 끝의 확인(`native.stability-check`)에 37~65초가 걸린다. 같은 빌드가 1초 안에 끝날 때도 있다.
+- **원인:** 파일의 크기·시각·ID를 묻기만 하면서 파일을 읽기 권한으로 열었다. 그렇게 열면 파일마다 0.4~1.0 ms가 든다. 빌드는 이것을 수만 개 파일에 여러 번 한다. 해시를 다시 계산해서가 아니다.
+- **고침:** 읽기 권한 없이 묻는다(`FileIdentity`). 파일마다 0.01~0.14 ms다.
+- **다시 볼 때:** 빌드 끝의 `Build time:` 줄이 오래 걸린 구간을 알려 준다. 전체는 `build-evidence.json`의 `steps`에 있다.
+- **스펙:** [UnityBuildPch 4.6절](../Design/UnityBuildPch.ko.md)
+
+### 7.66 바쁜 PC에서 컴파일이나 링크가 시간 제한으로 실패한다
+
+- **증상:** 오류가 `exceeded its 5-minute time limit`(링크는 `20-minute`)이다. 다시 빌드하면 된다. 96분과 75분을 돈 빌드가 이렇게 끝난 적이 있다.
+- **원인:** 제한을 벽시계로만 재었다. CPU나 디스크를 기다리느라 늦은 도구도 멈춘 도구로 보았다.
+- **고침:** 제한을 넘겨도 CPU 시간이나 입출력이 늘고 있으면 끊지 않는다. 컴파일은 30분, 링크는 60분이 마지막 한도다. 지금의 오류는 `was stopped by its time limit`이고 끊은 까닭이 함께 나온다. Mac은 아직 전처럼 기준 시간에 끊는다.
+- **스펙:** [UnityBuildPch 13.1절](../Design/UnityBuildPch.ko.md)
+
+### 7.67 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다
+
+- **증상:** 임포트 하나가 만든 에셋 여럿 가운데 딸린 것(예: 미리 구운 글꼴의 페이지 텍스처)의 파일이 사라지면, 주 에셋을 재임포트해도 되살아나지 않는다.
+- **조건:** 주 에셋이 그 딸린 에셋을 Hard 참조로 가리킬 때다.
+- **원인:** 재임포트가 임포터를 부르기 전에 주 에셋의 끊긴 참조를 모두 거부했다. 재임포트가 다시 만들 출력을 가리키는 참조도 막았으므로, 고칠 방법이 없었다.
+- **확인한 방법:** 미리 구운 글꼴 임포터를 설계하며 코드를 읽다가 찾았다. 시험 `AssetReimportLostOutput_*`를 더했다.
+- **고침:** 임포트 기록에 있는 출력을 가리키는 끊긴 참조는 막지 않는다. 그 밖의 끊긴 참조는 전처럼 거부한다. 임포트한 뒤에도 끊긴 칸이 남으면 아무 파일도 저장하지 않는다. 원본이 그 출력을 더는 만들지 않으면 null로 저장하고 경고한다.
+- **스펙:** [AssetSystem 7.1절 18](../Design/AssetSystem/07-AssetIndex.ko.md)
+
+### 7.68 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다
+
+- **증상:** 병합은 충돌 없이 끝나고 C++도 빌드되는데 엔진 쿠킹이 셰이더 `CompileError`로 끝난다. Development 에디터는 엔진 셰이더를 소스에서 지으므로 "The D3D12_SM6 shader library could not be built"를 내고 시작하지 못한다.
+- **원인:** 한쪽 브랜치가 셰이더 함수의 인자를 바꾸고, 다른 쪽 브랜치가 옛 인자로 부르는 파일을 새로 더했다. 고친 파일이 서로 달라 git은 충돌로 보지 않는다. 처음 본 것은 `EditorHitProxyOutput`에 LOD 인자를 더한 변경과, 그 함수를 두 인자로 부르는 새 `PolyteVoxelViewDepth.rsf`다.
+- **확인한 방법:** 부르는 곳의 인자를 맞춘 뒤 엔진 쿠킹이 끝까지 돈다(34개, 오류 0).
+- **고침:** 셰이더 함수의 인자를 바꾼 변경을 병합하면 쿠킹하기 전에 `git grep -n "<함수 이름>(" -- Engine Programs`로 부르는 곳을 모두 본다. 부르는 곳이 여러 줄에 걸치면 닫는 괄호까지 읽는다.
+
+### 7.69 도구 시험이 옛 DLL로 돌아 고친 코드를 보지 않는다
+
+- **증상:** 고친 뒤 시험이 통과했는데 새로 더한 시험이 결과에 없다. 지금은 시험 프로그램이 `The DLLs in ... were not built from the current sources`로 시작하지 않는다.
+- **원인:** `Programs/Rocks.Tools.csproj`는 `Rocks.Build.Tests`, `Rocks.Build.IntegrationTests`, `Rocks.Commandlet.Tests`를 빌드하지 않는다. 이것만 빌드하고 시험 DLL을 직접 돌리면 옛 DLL이 돈다.
+- **고침:** 네 시험 프로그램이 시작할 때 PDB에 적힌 소스 해시를 지금 파일과 견준다(`SourceFreshness`). 바뀌거나 없어지거나 새로 생긴 소스가 있으면 이름을 말하고 종료 코드 2로 끝난다. 오류에 적힌 `dotnet build <프로젝트> -c Debug`를 돌리고 다시 시험한다.
+- **아니었던 것:** 도구 빌드에 시험 프로젝트를 더하는 방법은 쓰지 않았다. 시험을 돌리지 않는 빌드까지 모두 느려진다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
@@ -1170,6 +1285,30 @@
 - **고침:** `AnimationBlendEdits`는 끄는 동안 다시 읽지 않는다. 놓을 때 에셋의 세대가 달라졌으면 끌던 것을 버리고 알린다. 마지막에 읽지 못한 에셋은 `CanEdit`이 거짓이다. 컴포지션의 `AnimationCompositionEdits`도 같다.
 - **확인한 방법:** 두 경우의 시험을 더했다(`AnimationBlendEditsTests.cpp`, `AnimationCompositionEditsTests.cpp`).
 - **스펙:** [AnimationBlend 10.6.1절](../Design/AnimationBlend/10-EditorDetail/10.06-DetailsSave.ko.md)
+
+### 8.20 글자를 그리다가 `ft_hash_num_lookup`에서 접근 위반으로 죽는다
+
+- **증상:** 호출 스택의 맨 위가 `ft_hash_num_lookup`, 그 아래가 `af_latin_hints_apply`다.
+- **조건:** 자동 힌팅(`Auto`·`AutoLight`)이나 자체 힌팅이 없는 글꼴에서, 글꼴 라이브러리의 할당이 실패했거나 글꼴에 유니코드 문자 맵이 없을 때다.
+- **원인:** FreeType 2.15.0의 결함이다. 자동 힌팅은 글리프에서 문자를 찾는 해시를 만들다 실패해도 그 오류를 버리고, 만들지 못한 해시를 그대로 읽는다. 같은 파일에서 초기화에 실패한 해시의 해제와 크기를 늘리지 못한 해시도 깨진다.
+- **확인한 방법:** 할당을 하나씩 실패시키는 시험 `TextLayoutBackend_FontsSurviveEveryAllocationFailure`가 고치기 전에는 접근 위반으로 끝난다. 화면에서 본 증상은 아니다.
+- **고침:** `src/base/fthash.c`가 없는 해시와 테이블을 빈 것으로 다루고, 늘리지 못하면 옛 테이블을 남긴다. `Engine/Source/ThirdParty/FreeType/ThirdParty.json`의 `modifications`에 적었다. FreeType 판을 올릴 때 이 고침이 아직 필요한지 본다.
+
+### 8.21 UI Automation 클라이언트 여럿이 동시에 처음 붙으면 몇 개만 실패하거나 오래 기다린다
+
+- **증상:** 한 프로세스의 스레드 여럿이면 하나만 되고 나머지는 `CreateCacheRequest`가 `E_FAIL`이다. 프로세스 여럿이면 몇 개가 `TransactionTimeout`만큼 기다린 뒤 UI가 없는 빈 창을 받는다.
+- **조건:** UI Automation을 처음 쓰는 순간이 겹칠 때만이다. `PlatformWindow_AccessibilitySurvivesPublishingWhileRead`는 혼자 돌리면 늘 실패했고, 다른 시험 뒤에 돌리면 통과했다.
+- **원인:** Windows의 동작이다. 스레드 쪽은 엔진 없는 프로그램에서 20번 중 20번 같았다. 프로세스 쪽은 최소 provider만 있는 창에서도 60번 중 4번 기다렸다.
+- **고침:** 스레드 쪽은 클라이언트를 만드는 구간을 잠금으로 하나씩 지나게 한다(`Win64AccessibilityClient::Start`). 프로세스 쪽은 다시 읽으면 된다. 재 본 경우 모두 두 번째에 되었다. 도구를 만들 때 재시도 한도를 `TransactionTimeout`보다 길게 둔다.
+
+### 8.22 macOS에서 입력기로 글자를 확정하다가 프로그램이 멈춘다
+
+- **증상:** 글자를 확정할 때 도는 처리기(값이 바뀌었다는 알림 등)가 다른 입력란으로 초점을 옮기면 게임 스레드가 멈춘다. 이어서 키를 누르면 메인 스레드도 멈춘다.
+- **조건:** macOS만이다. Windows 창은 이 잠금이 없다.
+- **원인:** `MacWindow`가 재진입할 수 없는 잠금을 쥔 채 입력란의 함수를 불렀다. 처리기 안에서 창의 텍스트 함수가 다시 불리면 같은 잠금을 또 기다린다.
+- **확인한 방법:** 코드를 읽고 찾았다. 멈춤을 재현하지는 않았고, 고친 뒤의 macOS 빌드와 실행도 아직 확인하지 않았다. Windows에서는 공용 `TextInputSession`의 시험 셋(`PlatformWindow_TextInputSession…`)이 처리기 안의 호출과 다른 스레드의 기록을 본다. 실제 창은 Sandbox `--self-test`의 "window text input"이 macOS에서 본다.
+- **고침:** 잠금을 `TextInputSession` 안으로 옮겼다. 기록 하나를 글자까지 복사해 꺼낸 뒤, 잠금을 풀고 입력란의 함수를 부른다. 메인 스레드는 입력란을 부르지 않는다.
+- **스펙:** [UiToolkit 19.2절](../Design/UiToolkit/19-WindowInputContract.ko.md)
 
 ## 3. 항목을 더하는 방법
 

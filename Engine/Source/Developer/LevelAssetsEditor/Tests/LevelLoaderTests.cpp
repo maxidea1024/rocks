@@ -5,6 +5,7 @@
 #include <Base/InitializerList.h>
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/ManagerTestSupport.h>
 #include <Base/Compiler.h>
@@ -2337,7 +2338,7 @@ TEST(LevelLoader_StreamingLevelLoadsOnlyAsMain) {
     auto lease = scene.rig.manager->LoadBlocking(request, "LevelLoaderTests");
     REQUIRE(lease);
     bool cookedFields = false;
-    REQUIRE(scene.rig.manager->With(lease.Value(), [&](ObjectHandle object) noexcept {
+    const auto readLevel = [&](ObjectHandle object) noexcept {
         (void)WithBorrow<LevelAsset>(
             scene.rig.manager->Registry(), object, [&](LevelAsset& asset) noexcept {
                 cookedFields = asset.streaming;
@@ -2346,7 +2347,8 @@ TEST(LevelLoader_StreamingLevelLoadsOnlyAsMain) {
 #endif
                 return true;
             });
-    }));
+    };
+    REQUIRE(scene.rig.manager->With(lease.Value(), readLevel));
     CHECK(cookedFields);
 
     LevelLoadOptions options;

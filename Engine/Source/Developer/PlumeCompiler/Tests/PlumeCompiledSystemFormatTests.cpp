@@ -26,7 +26,7 @@ namespace {
 constexpr float FormatGravity = 3.0f;
 constexpr usize FormatVersionOffset = 4;
 // 지금 형식 버전이다(PU8g2 CompileTags 구역 — 09.19절).
-constexpr uint32 FormatCurrentVersion = 10;
+constexpr uint32 FormatCurrentVersion = 11;
 constexpr usize FormatTextAlignment = 4;
 constexpr StringView FormatEmitterB = "B";
 constexpr StringView FormatNotWritten = "Plume compiled system was not written: {Cause}";

@@ -382,7 +382,8 @@ ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkySeparatedAerialPerspective(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
     const Vec3d& direction, double distanceKm, const SkyAerialComponentStart& rayleigh,
-    const SkyAerialComponentStart& mie, const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+    const SkyAerialComponentStart& mie,
+    const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
 
 // 카메라 AP 볼륨 조회다(UE GetAerialPerspectiveLuminanceTransmittance — 셰이더
 // SkyAerialPerspectiveWithStart와 같은 식, 출력 상한 없음). volume은 AP 볼륨 texel(RGBA float —

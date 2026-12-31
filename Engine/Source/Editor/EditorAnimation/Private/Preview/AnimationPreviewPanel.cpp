@@ -5,8 +5,10 @@
 #include "AnimationPreviewPanel.h"
 
 #include "../AssetName.h"
+#include "../AssetReference.h"
 #include "../EditorAnimationLog.h"
 #include "AnimationPreviewMenus.h"
+#include "AnimationSkeletonCommands.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -52,7 +54,8 @@ constexpr TextLiteral ApplyMeshFailedText =
 } // namespace animation_preview_panel
 
 AnimationPreviewPanel::AnimationPreviewPanel(Allocator& allocator) noexcept
-    : allocator_(allocator), picker_(allocator), events_(allocator), meshName_(allocator) {
+    : allocator_(allocator), picker_(allocator), events_(allocator), skeleton_(allocator),
+      meshName_(allocator) {
 }
 
 AnimationPreviewPanel::~AnimationPreviewPanel() noexcept {
@@ -85,7 +88,8 @@ Result<void> AnimationPreviewPanel::Build(AnimationPreviewPanelArgs&& args) noex
         return Result<void>::Failure(preview.Error());
     }
 
-    if (auto built = preview.Value()->Build(editor, args_.name, args_.viewports); !built) {
+    if (auto built = preview.Value()->Build(editor, args_.name, args_.viewports, args_.moving);
+        !built) {
         return built;
     }
 
@@ -97,6 +101,15 @@ Result<void> AnimationPreviewPanel::Build(AnimationPreviewPanelArgs&& args) noex
              .notify = Delegate<void(Text&&)>::CreateLambda([this](Text&& text) noexcept {
                  args_.notify.ExecuteIfBound(Move(text), Text());
              })});
+        !started) {
+        return started;
+    }
+
+    if (auto started = skeleton_.Start({.preview = preview_.Get(),
+                                        .assets = assets_,
+                                        .history = &document_->History(),
+                                        .preferences = args_.skeletons,
+                                        .shaper = editor.details.shaper});
         !started) {
         return started;
     }
@@ -125,7 +138,8 @@ void AnimationPreviewPanel::ConnectDrop() noexcept {
     preview_->Viewport()->SetAssetDrop(
         {.accepts = Delegate<bool(const AssetDragItem&)>::CreateLambda(
              [this](const AssetDragItem& item) noexcept {
-                 return item.type == ObjectTypeIdOf<SkeletalMesh>() && picker_.CanShow(item.asset);
+                 return item.type == ObjectTypeIdOf<SkeletalMesh>() && CanChangeMesh() &&
+                        picker_.CanShow(item.asset);
              }),
          .drop = Delegate<void(const AssetDragItem&)>::CreateLambda(
              [this](const AssetDragItem& item) noexcept { ChooseMesh(item.asset); })});
@@ -137,14 +151,16 @@ void AnimationPreviewPanel::SetShowMenu(const SharedPtr<ui::CommandList>& comman
         return;
     }
 
+    // 메뉴의 함수는 Release가 비운다. 메뉴는 이 객체를 약하게 잡는다.
     preview_->Viewport()->SetShowMenu(
-        ui::MenuFill::CreateLambda([commands, domain, kind](ui::MenuBuilder& menu) noexcept {
+        ui::MenuFill::CreateLambda([this, commands, domain, kind](ui::MenuBuilder& menu) noexcept {
             AddAnimationShowMenu(menu, commands, domain, kind);
-            return Result<void>::Success();
+            return AddAnimationSkeletonMenu(menu, commands, domain, WeakFromThis(), allocator_);
         }));
 }
 
 void AnimationPreviewPanel::Release() noexcept {
+    skeleton_.Release();
     if (preview_) {
         preview_->Viewport()->SetShowMenu({});
         preview_->Viewport()->SetAssetDrop({});
@@ -174,7 +190,7 @@ void AnimationPreviewPanel::Release() noexcept {
 Result<void> AnimationPreviewPanel::Advance(SkeletalMeshComponent& mesh,
                                             const AnimationPreviewStep& step) noexcept {
     events_.Advance(step.shownSeconds);
-    names_ = step.showsEvents ? NamesOf(mesh) : nullptr;
+    names_ = step.showsEvents && preview_->AreEventsShown() ? NamesOf(mesh) : nullptr;
     Result<void> advanced = mesh.AdvanceInEditor(step.seconds);
     names_ = nullptr;
     return advanced;
@@ -182,12 +198,11 @@ Result<void> AnimationPreviewPanel::Advance(SkeletalMeshComponent& mesh,
 
 NamePool* AnimationPreviewPanel::NamesOf(const SkeletalMeshComponent& mesh) const noexcept {
     const SkinnedMeshShared* const shared = mesh.LoadedSkinnedMesh();
-    if (shared == nullptr || !HasScene()) {
+    if (shared == nullptr) {
         return nullptr;
     }
 
-    return shared->names != nullptr ? shared->names
-                                    : preview_->Scene()->GetWorld().Objects().Names();
+    return shared->names != nullptr ? shared->names : mesh.GetWorld().Objects().Names();
 }
 
 void AnimationPreviewPanel::OnEvent(const SkeletalMeshClipEvent& event) noexcept {
@@ -219,16 +234,25 @@ void AnimationPreviewPanel::Update() noexcept {
     seenRevision_ = assets_->Revision();
     picker_.Update(read_.skeleton, read_.mesh);
     KeepLod();
+    skeleton_.Update();
+    if (HidesEvents()) {
+        events_.Clear();
+    }
+
     ShowNotice();
     ShowMeshName();
 }
 
 bool AnimationPreviewPanel::NeedsUpdate() const noexcept {
-    return preview_ &&
-           (isStale_ || !readGeneration_ || *readGeneration_ != Generation() ||
-            seenRevision_ != assets_->Revision() || !shownEvents_ ||
-            *shownEvents_ != events_.Revision() ||
-            isFailureShown_ != (preview_->Failure() != ErrorCode::None) || IsLodMissing());
+    return preview_ && (isStale_ || !readGeneration_ || *readGeneration_ != Generation() ||
+                        seenRevision_ != assets_->Revision() || !shownEvents_ ||
+                        *shownEvents_ != events_.Revision() || HidesEvents() ||
+                        isFailureShown_ != (preview_->Failure() != ErrorCode::None) ||
+                        IsLodMissing() || skeleton_.NeedsUpdate());
+}
+
+bool AnimationPreviewPanel::HidesEvents() const noexcept {
+    return !preview_->AreEventsShown() && !events_.IsEmpty();
 }
 
 uint64 AnimationPreviewPanel::Generation() const noexcept {
@@ -257,6 +281,11 @@ void AnimationPreviewPanel::KeepLod() noexcept {
 }
 
 bool AnimationPreviewPanel::IsLodMissing() const noexcept {
+    // 따라 하는 메시의 LOD가 적어도 고른 것은 남긴다. 그동안은 마지막 LOD를 그린다.
+    if (preview_->IsFollowing()) {
+        return false;
+    }
+
     // 메시를 로드하는 동안에는 LOD의 수를 모른다. 로드가 끝난 프레임에 알게 된다.
     const int32 count = preview_->LodCount();
     return count > 0 && preview_->Lod() >= count;
@@ -336,8 +365,38 @@ void AnimationPreviewPanel::RequestRedraw() noexcept {
 
 // --- 메시 ---
 
-void AnimationPreviewPanel::ChooseMesh(AssetId mesh) noexcept {
+RelatedAssetSubject AnimationPreviewPanel::RelatedSubject() const noexcept {
     if (!preview_) {
+        return {};
+    }
+
+    // 스켈레톤을 읽지 못하면 빈 id로 남는다. 그때 줄은 창의 에셋만 보인다.
+    AnimationPreviewAssetValue value;
+    (void)args_.asset.read(assets_->Packages(), object_, value);
+    return {.asset = args_.id,
+            .type = args_.asset.type,
+            .skeleton = value.skeleton,
+            .previewMesh = ShownMesh()};
+}
+
+AssetId AnimationPreviewPanel::ShownMesh() const noexcept {
+    if (!preview_->IsFollowing()) {
+        return picker_.Shown();
+    }
+
+    AssetId shown;
+    if (const ObjectHandle character = preview_->ShownCharacter(); !character.IsNull()) {
+        (void)preview_->Scene()->GetWorld().With<SkeletalMeshComponent>(
+            character, [&shown](SkeletalMeshComponent& mesh) noexcept {
+                shown = mesh.GetSkinnedAsset().asset;
+            });
+    }
+
+    return shown;
+}
+
+void AnimationPreviewPanel::ChooseMesh(AssetId mesh) noexcept {
+    if (!CanChangeMesh()) {
         return;
     }
 
@@ -353,8 +412,9 @@ void AnimationPreviewPanel::ChooseMesh(AssetId mesh) noexcept {
 }
 
 bool AnimationPreviewPanel::CanApplyMesh() const noexcept {
-    return preview_ && picker_.State() == AnimationPreviewMeshChoice::Chosen &&
-           !(picker_.Shown() == read_.mesh) && !document_->IsReadOnly();
+    return CanChangeMesh() && picker_.State() == AnimationPreviewMeshChoice::Chosen &&
+           !(picker_.Shown() == read_.mesh) && !document_->IsReadOnly() &&
+           CanReferenceAsset(assets_->Packages(), args_.id, picker_.Shown());
 }
 
 void AnimationPreviewPanel::ApplyMesh() noexcept {

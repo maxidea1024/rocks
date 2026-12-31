@@ -432,6 +432,13 @@ TEST(OidnDenoiser_IgnoresEarlierImages) {
     Image again(fixture.allocator, 64, 64);
     REQUIRE((again.CopyFrom(noisy) && fixture.Run(again)));
     CHECK(IsSame(first, again));
+
+    // 필터를 상한에 돌려준 뒤에도 같다.
+    fixture.denoiser->ReleaseBatch();
+    CHECK(fixture.budget.UsedBytes() == 0);
+    Image released(fixture.allocator, 64, 64);
+    REQUIRE((released.CopyFrom(noisy) && fixture.Run(released)));
+    CHECK(IsSame(first, released));
 }
 
 // 상한이 좁으면 함께 도는 수를 줄이고, 필터를 빌리지 못한 그림은 기다렸다가 같은 결과를 낸다.

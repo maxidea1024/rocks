@@ -135,7 +135,10 @@ bool OutlinerView::CheckContextMenu() noexcept {
     expect(OutlinerMenuHasSections(registry, allocator_, shellSections),
            "the Outliner context menu has the World, ActorAsset, ActorEdit, ActorOptions, "
            "ActorPreview, PlaceActors and History sections");
-    // Rename·Delete는 Generic 명령 항목이고 범위 목록이 있다(26장 STD88·STD89).
+    // Duplicate·Delete·Rename은 Generic 명령 항목이고 범위 목록이 있다(26장 STD88·STD89).
+    expect(
+        OutlinerMenuHasEntry(registry, allocator_, OutlinerDuplicateEntry, MenuEntryKind::Command),
+        "the Outliner context menu has the Duplicate command entry");
     expect(OutlinerMenuHasEntry(registry, allocator_, OutlinerRenameEntry, MenuEntryKind::Command),
            "the Outliner context menu has the Rename command entry");
     expect(OutlinerMenuHasEntry(registry, allocator_, OutlinerDeleteEntry, MenuEntryKind::Command),

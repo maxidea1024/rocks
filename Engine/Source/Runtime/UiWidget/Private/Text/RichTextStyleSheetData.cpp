@@ -9,8 +9,10 @@ Result<void> CopyRichTextStyles(Span<const RichTextStyle> styles, Allocator& all
     for (const RichTextStyle& style : styles) {
         const bool badSize =
             style.overrideFontSize && (!math::IsFinite(style.fontSize) || style.fontSize <= 0);
+        const bool badFont = style.overrideFont && (!math::IsFinite(style.font.skew) ||
+                                                    !style.font.typeface.View().ValidateUtf8());
         const bool badTint = style.overrideTint && !style.tint.IsFinite();
-        if (style.name.View().IsEmpty() || badTint || badSize) {
+        if (style.name.View().IsEmpty() || badTint || badSize || badFont) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -30,6 +32,11 @@ Result<void> CopyRichTextStyles(Span<const RichTextStyle> styles, Allocator& all
             return named;
         }
 
+        if (auto copied = entry.font.TryAssign(style.font); !copied) {
+            return copied;
+        }
+
+        entry.overrideFont = style.overrideFont;
         entry.overrideTypeface = style.overrideTypeface;
         entry.typeface = style.typeface;
         entry.overrideItalic = style.overrideItalic;

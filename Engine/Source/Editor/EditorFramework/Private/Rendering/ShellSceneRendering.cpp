@@ -290,20 +290,22 @@ void ShellSceneRendering::StopConnection() noexcept {
     auto marker = lane_.PostMarker();
     if (!marker) {
         // lane이 이미 멈췄으면(ShuttingDown) 그 뒤로 렌더 작업이 없으므로 기다릴 것도 없다.
-        if (marker.Error() != ErrorCode::ShuttingDown) {
-            Log::Error(LogEditorFramework,
-                       "The render lane could not be asked to finish the scene removal ({Error}); "
-                       "the scene resources are released anyway",
-                       ErrorCodeName(marker.Error()));
+        if (marker.Error() == ErrorCode::ShuttingDown) {
+            return;
         }
 
+        // 표지를 게시하지 못했다. 장면을 읽는 것은 프레임이므로 낸 프레임이 끝나기를 기다린다.
+        Log::Error(LogEditorFramework,
+                   "The render lane could not be asked to finish the scene removal ({Error}); "
+                   "waiting for its frames instead",
+                   ErrorCodeName(marker.Error()));
+        (void)lane_.WaitFramesIdle();
         return;
     }
 
+    // lane이 오래 멈춰 있어도 끝까지 기다린다. 돌아온 뒤 부르는 쪽이 장면 자원을 놓는다.
     if (auto waited = lane_.WaitMarker(marker.Value()); !waited) {
-        Log::Error(LogEditorFramework,
-                   "The render lane did not finish the scene removal ({Error}); the scene "
-                   "resources are released anyway",
+        Log::Error(LogEditorFramework, "The scene removal could not be waited for ({Error})",
                    ErrorCodeName(waited.Error()));
         return;
     }
@@ -455,7 +457,12 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     connection_->DeliverResults(notices_.View());
     render::TextureStreamingSettings settings = render::TextureStreamingSettingsFromCVars();
     // 편집하는 텍스처가 저절로 흐려지면 안 된다(Docs/Design/TextureStreaming 5.7.5절).
-    settings.mipBias = 0;
+    constexpr render::TextureStreamingSettings Defaults;
+    settings.mipBias = Defaults.mipBias;
+    settings.groupQualityLevel = Defaults.groupQualityLevel;
+    settings.groupMaxQualityLevel = Defaults.groupMaxQualityLevel;
+    settings.groupMemoryTier = Defaults.groupMemoryTier;
+    settings.limitToVram = Defaults.limitToVram;
     (void)textures_->Streamer().ApplySettings(settings);
     TextureStreamerInput streaming;
     streaming.viewpoints = connection_->TextureViewpoints();
@@ -501,12 +508,16 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     }
 }
 
-void ShellSceneRendering::RedrawAfterTextureWait() noexcept {
+void ShellSceneRendering::RedrawChangedTextures() noexcept {
     // 다 올라온 프레임에는 끝난 전송도 packet의 바뀜도 없을 수 있다. 이번 프레임에 그린 view는 이미
-    // 찍은 capture로 그리므로 등록부가 건너뛴다.
+    // 찍은 capture로 그리므로 등록부가 건너뛴다. 굽는 중의 라이트맵을 고친 것도 packet의 바뀜이
+    // 아니다.
     for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
         RenderSceneSubsystem& scene = connection_->WorldAt(index);
-        if (scene.TakeTextureWaitEnded()) {
+        // 둘 다 지워야 하므로 따로 묻는다.
+        const bool hasWaitEnded = scene.TakeTextureWaitEnded();
+        const bool isPreviewUploaded = scene.TakeLightmapPreviewUploaded();
+        if (hasWaitEnded || isPreviewUploaded) {
             views_.NotifySceneChanged(scene.SceneId());
         }
     }
@@ -547,8 +558,10 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
         return Result<void>::Failure(error);
     };
 
+    const render::SceneFrameSettings settings = EditorSceneFrameSettings();
     RenderSceneFrame connectionFrame;
     if (connectionWork) {
+        connection_->SetVirtualTextureTileSettings(settings.system.virtualTexture.TileSettings());
         if (auto made =
                 connection_->BuildFrame(arena, withViews ? &SceneViewRegistry::ViewSource : nullptr,
                                         withViews ? &views_ : nullptr, connectionFrame);
@@ -566,7 +579,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
         } else {
             built = true;
             reportedConnectionError_ = ErrorCode::None;
-            RedrawAfterTextureWait();
+            RedrawChangedTextures();
         }
     }
 
@@ -619,8 +632,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
     }
 
     // 실패하면 Submit이 slot을 버린다.
-    if (auto sent = scenes_.Submit(Move(frame), packets, removed, EditorSceneFrameSettings());
-        !sent) {
+    if (auto sent = scenes_.Submit(Move(frame), packets, removed, settings); !sent) {
         if (built) {
             connection_->Commit(false);
         }
@@ -850,14 +862,15 @@ ShellSceneRendering::AppendViewPicks(FrameArena& arena,
 
         rewritten[packetIndex].editorPicks = Picks(copied.Value().Data(), viewPicks_.Size());
         pendingEditorPicks_ += viewPicks_.Size();
-        // 결과의 편집 요소 id(모양 선·billboard — Renderer 49.8절)를 컴포넌트로 되찾을 표다.
+        // 결과의 편집 요소 id(모양 선·billboard — Renderer 49.8절)를 컴포넌트로 되찾고, 섹션 번호가
+        // 어느 LOD의 것인지 가릴 기록이다.
         if (auto noted = views_.NotePickFrame(packet.scene, frameNumber); noted) {
             reportedPickFrameError_ = ErrorCode::None;
         } else if (noted.Error() != reportedPickFrameError_) {
             reportedPickFrameError_ = noted.Error();
             Log::Warning(LogEditorFramework,
-                         "The picked frame could not be noted ({Error}); shape wires and "
-                         "billboards are not picked by this click",
+                         "The picked frame could not be noted ({Error}); shape wires, "
+                         "billboards and mesh sections are not picked by this click",
                          ErrorCodeName(noted.Error()));
         }
     }
@@ -978,7 +991,18 @@ uint32 ShellSceneRendering::SettlingTextures() const noexcept {
 }
 
 bool ShellSceneRendering::AreTexturesSettled() const noexcept {
-    return connection_ == nullptr || textures_->Streamer().IsSettled();
+    if (connection_ == nullptr) {
+        return true;
+    }
+
+    // 아이콘은 스트리밍하지 않으므로 streamer가 모른다. 쉬면 다 올라온 뒤 다시 그리지 못한다.
+    for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
+        if (connection_->WorldAt(index).IsWaitingForVisualizerTextures()) {
+            return false;
+        }
+    }
+
+    return textures_->Streamer().IsSettled();
 }
 
 uint64 ShellSceneRendering::PendingContentCount() const noexcept {

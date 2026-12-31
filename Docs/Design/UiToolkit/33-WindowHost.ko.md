@@ -1,6 +1,6 @@
 ## 33. 창 호스트(UiWindowHost — 19장 후속)
 
-- 상태: 개정 27(2026-12-28 — 자식 창 33.27절). 개정 26(2026-12-28 — 물음 창이 막은 창은 닫지 않음 33.12절). 개정 25(2026-12-28 — 닫기는 그 차례의 프레임을 낸 뒤 다룸 33.12절). 개정 24(2026-12-27 — 메이저 탭 모양·이름 숨긴 탭·가려진 영역 33.26절). 개정 23(2026-12-26 — 떠난 창의 영역은 집 영역의 할당자를 씀 33.24절 1). 개정 22(2026-12-25 — 떠 있는 창 기록의 차례와 창을 여는 자리 33.25절, listener `OnStepBegin` 33.16절). 개정 21(2026-12-25 — 떠 있는 창의 자리·크기·배치를 기억하고 저장 33.25절). 개정 20(2026-12-25 — 코드가 탭을 보이는 `ShowInGroup`, 떠난 창을 닫을 때의 확정과 끝내기 33.24절). 개정 19(2026-12-25 — 여러 집의 떠 있는 탭 창 33.24절, 닫힌 자리를 배치에 저장 33.19절 1). 개정 18(2026-12-24 — 닫힌 묶음을 트리에 남겨 자리를 지킴 33.19절 1). 개정 17(2026-12-22 — 사람 없는 실행의 창 숨김 `SetWindowsHidden` 33.23절, Rocks Strata STD300). 개정 16(2026-12-18 — 그리기 앞 갱신 hook `SetPreDrawUpdate` 33.22절, Rocks Strata 37장 ST9b1 STD199). 개정 15(2026-12-17 — 33.21절 구현(ME1b1)과 공장 밖 소유물 수명 4). 개정 14(2026-12-17 — 독 영역 탭 줄 숨김 33.20절·창별 주 메뉴 33.21절, Rocks Strata MaterialEditor 5.3·5.7절 ME1a·ME1b). 개정 13(2026-12-12 — 모달 프레임 갱신 hook `SetModalFrameUpdate`·갱신 중인 모달 건너뜀 33.17절 3, Rocks Strata ST5f 리뷰). 개정 12(2026-12-12 — 33.19절 1: 같은 자리 합류는 지금도 그 자리에 있는 탭만, UI 세션 지적). 개정 11(2026-12-12 — 독 영역 닫힌 자리·새 창 열기 33.19절, Rocks Strata 20.12절 L4). 개정 10(2026-12-10 — 소멸 중인 창은 창 목록에 없음 33.18절 3, Rocks Strata ST5f6). 개정 9(2026-12-10 — 창 목록 33.18절, Rocks Strata ST5f5). 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
+- 상태: 개정 29(2026-12-31 — 닫힌 자리를 영역 가장자리로도 선언함 33.19절 1). 개정 28(2026-12-29 — 실행 중에 없애는 탭과 배치에 저장하지 않는 탭 33.28절). 개정 27(2026-12-28 — 자식 창 33.27절). 개정 26(2026-12-28 — 물음 창이 막은 창은 닫지 않음 33.12절). 개정 25(2026-12-28 — 닫기는 그 차례의 프레임을 낸 뒤 다룸 33.12절). 개정 24(2026-12-27 — 메이저 탭 모양·이름 숨긴 탭·가려진 영역 33.26절). 개정 23(2026-12-26 — 떠난 창의 영역은 집 영역의 할당자를 씀 33.24절 1). 개정 22(2026-12-25 — 떠 있는 창 기록의 차례와 창을 여는 자리 33.25절, listener `OnStepBegin` 33.16절). 개정 21(2026-12-25 — 떠 있는 창의 자리·크기·배치를 기억하고 저장 33.25절). 개정 20(2026-12-25 — 코드가 탭을 보이는 `ShowInGroup`, 떠난 창을 닫을 때의 확정과 끝내기 33.24절). 개정 19(2026-12-25 — 여러 집의 떠 있는 탭 창 33.24절, 닫힌 자리를 배치에 저장 33.19절 1). 개정 18(2026-12-24 — 닫힌 묶음을 트리에 남겨 자리를 지킴 33.19절 1). 개정 17(2026-12-22 — 사람 없는 실행의 창 숨김 `SetWindowsHidden` 33.23절, Rocks Strata STD300). 개정 16(2026-12-18 — 그리기 앞 갱신 hook `SetPreDrawUpdate` 33.22절, Rocks Strata 37장 ST9b1 STD199). 개정 15(2026-12-17 — 33.21절 구현(ME1b1)과 공장 밖 소유물 수명 4). 개정 14(2026-12-17 — 독 영역 탭 줄 숨김 33.20절·창별 주 메뉴 33.21절, Rocks Strata MaterialEditor 5.3·5.7절 ME1a·ME1b). 개정 13(2026-12-12 — 모달 프레임 갱신 hook `SetModalFrameUpdate`·갱신 중인 모달 건너뜀 33.17절 3, Rocks Strata ST5f 리뷰). 개정 12(2026-12-12 — 33.19절 1: 같은 자리 합류는 지금도 그 자리에 있는 탭만, UI 세션 지적). 개정 11(2026-12-12 — 독 영역 닫힌 자리·새 창 열기 33.19절, Rocks Strata 20.12절 L4). 개정 10(2026-12-10 — 소멸 중인 창은 창 목록에 없음 33.18절 3, Rocks Strata ST5f6). 개정 9(2026-12-10 — 창 목록 33.18절, Rocks Strata ST5f5). 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
 - 목표: `ui::Application`을 PlatformWindow 창에 붙이는 일(입력 전달, 텍스트 입력·커서·화면 색·링크·클립보드 서비스, 창 영역 지도, DPI, 여러 창 프레임 루프, UI 렌더 제출)을 한 모듈로 모은다. 지금 이 일은 UiDemo 데모 코드(`Demo*`·`DockWindows`)에만 있다(19장 "서비스 구현은 창 호스트가 한다 — UiDemo `DemoTextInput`"). Strata·Rocks Lens·게임(채팅 입력·IME)이 같은 것을 쓰므로 복사하지 않고 모듈로 뺀다.
 - 범위 밖: 게임 viewport 쪽 화면 layer(UiWorld), Widget 층 화면 스택(UiScreens), 장면 렌더(Strata EditorViewport — RocksStrata ST9b), 접근성 브리지(Element `AccessibleNode`·`AccessibleState` → OS UIA·NSAccessibility — PW8, 창 호스트 후속 단계), 창을 넘는 일반 끌어 놓기(33.5절 확장 지점).
 
@@ -113,6 +113,7 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 | 14 | 독 영역 탭 줄 숨김(33.20절)·창별 주 메뉴(33.21절) — Rocks Strata MaterialEditor 5.3·5.7절 |
 | 15 | 33.21절 구현(Rocks Strata ME1b1): 상태 글, 4에 공장이 창 밖에 만든 것의 수명(Add 실패·창 빼기 때 부르는 쪽이 버림), 5에 시험 이름 |
 | 16 | 그리기 앞 갱신 hook `SetPreDrawUpdate`(33.22절 — Rocks Strata 37장 ST9b1 STD199 레벨 viewport 장면 프레임) |
+| 28 | 33.28절: 실행 중에 없애는 탭(`UnregisterTab`), 배치에 저장하지 않는 탭(`SetTabPersistent`), 등록한 이름 바꾸기(NodeGraph GD-V177) |
 | 27 | 33.27절: 모달이 아닌 자식 창 서비스 `ChildWindowService`와 요소용 `ChildWindow`(RocksStrata 29.08e의 떨어진 곡선 창) |
 | 26 | 33.12절: 같은 차례에 열린 모달이 막은 창의 닫기 요청은 묻지 않고 지운다. 닫기를 프레임 뒤로 옮긴 개정 25 때문에, 물음 창이 떠 있는데 뒤 창이 닫힐 수 있었다 |
 | 25 | 33.12절: 닫기(`ShouldCloseWindow`·`OnWindowClosing`)를 그 차례의 프레임을 낸 뒤에 다룬다. 전에는 창을 기록하고 제출하기 전에 불러, 에셋 편집기 창을 닫으면 마지막 프레임이 놓은 UI 머티리얼을 가리켰다 |
@@ -203,13 +204,14 @@ Rocks Strata Element Tree(RocksStrata 28장 STD105 — ST5f5)가 셸 창 하나�
 
 Rocks Strata 20.12절(STD167–STD169)의 UE `FTabManager::InvokeTab` 규칙(열린 탭 앞으로 → 닫힌 자리 되살림 → 새 창)을 독 영역과 독 창 제어가 받친다.
 
-1. **`DockManager` 닫힌 자리**(UE `ETabState::ClosedTab`): 닫힌 탭은 닫힌 묶음을 기억하고, 닫은 적이 없는 탭은 선언한 자리(기준 탭 id·side·몫)를 쓴다.
+1. **`DockManager` 닫힌 자리**(UE `ETabState::ClosedTab`): 닫힌 탭은 닫힌 묶음을 기억하고, 닫은 적이 없는 탭은 선언한 자리를 쓴다. 선언은 기준 탭 id·side·몫(`SetClosedPlace`)이거나 영역 가장자리·몫(`SetClosedEdge`)이다.
    - `CloseTab`은 묶음을 트리에서 빼지 않는다(개정 18 — UE와 같다). 묶음은 비어도 남아 자리와 몫을 지키고, 화면 자리는 옆 가지가 다 쓴다(탭을 모두 접은 묶음과 같은 배치 — RocksStrata 44.4.4절). 다시 열면 그 묶음의 원래 순번으로 돌아온다(접은 탭과 같은 순번 규칙). 그래서 어떤 순서로 닫고 열어도 배치가 그대로다. 개정 17까지는 묶음을 빼고 형제 가지의 첫 묶음만 기억해서, 옆에 묶음이 둘 이상이면 뷰포트를 닫았다 열 때 Inspector가 아래로 밀려났다.
    - 묶음은 열린 탭·접은 탭·닫힌 탭이 모두 떠나면 트리에서 빠진다. 닫힌 탭이 떠나는 때는 다시 열 때(다른 곳에 붙일 때 포함), 다른 영역으로 옮길 때, `SetClosedPlace`를 다시 부를 때, 배치를 되살릴 때다. 닫힌 탭마다 묶음이 많아야 하나라 트리는 등록한 탭 수를 넘어 자라지 않는다.
    - `Result<void> SetClosedPlace(StringView id, StringView relativeTo, DockSide side, float share)`: 기본 배치 선언이다(기준 탭은 아직 등록되지 않아도 된다). 오류: 탭 생성 중 Busy, 모르는 id NotFound, 빈 relativeTo·자기 자신·side 범위 밖·몫이 0.05–0.95 밖 InvalidArgument.
+   - `Result<void> SetClosedEdge(StringView id, DockSide side, float share)`(개정 29): 기준 탭 없이 영역 가장자리를 닫힌 자리로 선언한다. 열면 `DockAtEdge`처럼 지금 트리 전체 옆에 붙는다. 같은 쪽 가장자리를 선언한 탭이 지금 그 가장자리에 있으면(그 묶음 위의 같은 방향 분할이 하나 이상이고 모두 그 쪽 가지다) 그 묶음에 함께 든다. 가장자리는 늘 있으므로 `CanRestoreTab`은 참이다. 한 탭의 선언은 하나라서 `SetClosedPlace`와 `SetClosedEdge` 가운데 나중에 부른 것이 남는다. 오류: 탭 생성 중 Busy, 모르는 id NotFound, Center·side 범위 밖·몫이 0.05–0.95 밖 InvalidArgument.
    - 보이는 탭이 하나뿐이면 그 탭을 자기 영역 안에 끌어 놓을 자리는 없다. 화면에 없는 묶음의 둘레로 옮겨 배치가 몰래 바뀌는 것을 막는다.
    - `bool CanRestoreTab(StringView id) const`: 닫힌 탭에 닫힌 묶음이 있거나, 선언한 자리의 다른 탭이나 기준 탭이 이 트리에 묶음을 가지면 참이다(그 탭이 닫혀 있어도 된다).
-   - `OpenTab`: 닫힌 탭이면 (1) 닫힌 묶음에, (2) 없으면 같은 자리를 선언한 탭의 묶음에 Center로, (3) 아니면 기준 탭 묶음 옆 side(몫)에, (4) 모두 없으면 첫 묶음에 연다.
+   - `OpenTab`: 닫힌 탭이면 (1) 닫힌 묶음에, (2) 없으면 같은 자리를 선언한 탭의 묶음에 Center로, (3) 아니면 기준 탭 묶음 옆 side(몫)나 선언한 가장자리에, (4) 모두 없으면 첫 묶음에 연다.
    - 같은 자리 합류(2)의 탭은 지금도 그 자리에 있는 탭만이다(개정 12): 그 탭 묶음의 부모 분할이 side 방향(Left·Right는 가로, Top·Bottom은 세로)이고, 그 묶음이 side 쪽 가지(Left·Top은 첫째, Right·Bottom은 둘째)이며, 다른 가지 안에 기준 탭 묶음이 있어야 한다. 사용자가 끌어 다른 곳으로 옮긴 탭은 빠지고, 배치 복원으로 그 자리에 놓인 탭은 든다(상태 표시가 아니라 지금 트리로 본다). UE는 닫힌 탭이 원래 묶음에 ClosedTab으로 남으므로, 같은 자리를 선언한 A를 열어 옮긴 뒤 B를 열면 B는 A를 따라가지 않고 원래 자리(기준 탭 옆)로 열린다.
    - `TransferTabTo`(다른 영역으로 옮김)는 그 탭의 자리를 지운다(다른 트리의 자리라 뜻이 없다). 배치 저장은 닫힌 탭의 묶음과 순번도 쓰고, 복원은 그 탭을 닫힌 채 그 자리에 둔다(개정 19 — UE도 배치에 ClosedTab을 저장한다). 문서에 없는 탭은 닫히고 자리를 잊는다. 등록하지 않아 뺀 탭이 앞에 있으면 접은 탭과 닫힌 탭의 순번을 그만큼 당긴다. 문서 형식은 3이고 1·2도 읽는다(그 문서의 닫힌 탭은 자리가 없다).
 2. **`DockWindowController` 창 일**(UE 새 창 `GetAreaForTabId`·`DrawAttention` 대신 앞으로):
@@ -239,7 +241,7 @@ Rocks Strata 머티리얼 에디터(MaterialEditor 5.3절 — ME1a)의 Viewport�
 Rocks Strata 에셋 편집기 창(MaterialEditor 5.7절 — ME1b)은 창마다 제목 막대 왼쪽에 자기 메뉴 막대가 있다(UE 에셋 편집기 창과 같음). 앞에는 주 메뉴가 주 창 전용(`SetMainMenu`)이었다. ME1b1에서 아래를 구현했다(개정 15).
 
 1. **`UiWindowSet::Add(window, content, title, MainMenuFactory&& makeMenu)`**: 넷째 인자가 그 창의 주 메뉴 공장이다(비면 메뉴 없음). 기존 세 인자 `Add`는 빈 공장으로 부른 것과 같다. 주 창은 이 인자가 비면 지금처럼 `SetMainMenu`의 공장을 쓴다(인자가 있으면 그것을 쓴다).
-2. **자리**: 직접 그린 테두리(Custom)는 제목 막대 왼쪽, System 테두리는 주 창처럼 내용 위 줄이다(UW7c R11). 메뉴 없는 창의 제목 막대는 그대로다.
+2. **자리**: 직접 그린 테두리(Custom)는 제목 막대 왼쪽, System 테두리는 주 창처럼 내용 위 줄이다(UW7c R11). 메뉴 없는 창의 제목 막대는 그대로다. 두 테두리 모두 창 루트는 팝업 호스트(`Overlay` — Custom은 `WindowChrome`)라, 메뉴 없는 System 테두리 창(macOS의 떠 있는 패널·대화상자)에서도 콤보·문맥 메뉴가 열린다(앞에는 내용이 그대로 루트라 `NotFound`로 열리지 않았다).
 3. **가속키**: 창마다 `MenuBar`가 자기 가속키(Alt+글자)를 그 창 명령 목록에 붙이고(`AddWindowCommands`) 창을 빼면 뗀다(UW7c R4). 그래서 창 사이 Alt+글자 충돌이 없다.
 4. **수명**: 공장은 창을 더할 때 한 번 부른다(주 창 공장 규칙과 같다). 실패하면 `Add`가 그 오류로 실패하고 만든 것을 거꾸로 푼다(listener 알림도 없다). 공장이 성공한 뒤 뒤 단계(제목 막대·표면·창 목록)가 실패해도 그 창의 Application은 함께 사라진다. 공장이 창 밖에 만든 것(Strata `ShellMenuBar`처럼 메뉴 막대를 지어 쥐는 소유자)은 부르는 쪽이 `Add` 실패나 창을 뺄 때 버린다(개정 15).
 5. **시험**(EngineTests `UiWindowHost_*`): 두 창에 서로 다른 메뉴가 있을 때 각 창 Alt+F가 자기 메뉴만 연다(`WindowMainMenuAcceleratorsStayInTheirWindow`), 창을 빼면 그 창 가속키가 떨어진다(`RemovedWindowDropsItsMenuAccelerators`), 메뉴 없는 창 제목 막대는 그대로다(`WindowWithoutMenuKeepsItsFrame`), 공장 실패면 창이 없다(`WindowMenuFactoryFailureAddsNoWindow`).
@@ -334,3 +336,17 @@ Rocks Strata 레벨 viewport(RocksStrata 37장 STD199 — ST9b1)는 장면을 UI
 7. **숨긴 실행(33.23절)**에서는 숨긴 채 만들고 앞으로 가져오지 않는다.
 8. **요소용 `ChildWindow`(UiFramework).** 창 하나를 쥐는 값이다. 부수면 닫는다. `Open(요소, 요청, 내용)`, `Close`, `Reveal`, `IsOpen`이다. `ForwardCommands(요소, 명령들)`은 연 창의 명령 목록 가운데 그 명령만 자식 창에서도 듣게 한다. 목록은 `요소`를 담은 범위의 것만 본다. 연 창이 목록을 떼면 자식의 키도 아무 일을 하지 않는다. 창 명령 전체를 잇지 않는 까닭은 자식 창에서 누른 Delete가 연 창의 선택을 지우기 때문이다.
 9. **시험**(EngineTests `UiWindowHost_ChildWindow*`): 열기·닫기·앞으로 내기, 자리(오른쪽, 뒤집기, 밀기, 자리를 모르는 플랫폼), 닫힘 알림이 한 번, 닫기 전의 확정, 끝내기를 거둘 때, 내용이 쥔 창 객체, 연 창이 먼저 빠짐, 입력 콜백 안의 닫기, 모달이 막음, 숨긴 실행, 이미 쓰는 내용의 거절, 제목 언어. `UiFramework_ChildWindow*`: 서비스가 없을 때, 부수면 닫힘, 명령 잇기와 범위.
+
+### 33.28 실행 중에 없애는 탭(개정 28)
+
+그래프 편집기는 하위 그래프마다 탭을 열고 닫는다(NodeGraph GD-V177). 그런 탭은 문서에 딸린 것이라 다음 실행의 배치에 남으면 안 된다.
+
+1. **`UnregisterTab(id)`.** 열린 탭, 사이드바에 접은 탭, 닫힌 탭의 등록을 없앤다. 머리, 내용, 생성기, 지키던 자리를 모두 놓고, 비게 된 묶음은 트리에서 뺀다. 이 영역의 끌기와 이 영역 위에서 하던 다른 창의 끌기는 그만둔다. 탭 내용이 받은 입력을 처리하는 동안에는 부르지 않는다.
+2. **`UnregisterInGroup(id)`**는 탭이 어느 창에 있든 없앤다. 탭이 모두 빠진 떠 있는 창은 다음 차례에 닫힌다. `FindAreaInGroup(id)`는 탭이 등록된 영역을 준다.
+3. **`SetTabPersistent(id, false)`.** 저장하지 않는 탭이다. `SaveLayout`의 문서와 떠 있는 창의 기록(33.25절)에 나오지 않는다.
+   - 저장하지 않는 탭만 있는 쪽은 옆 가지가 분할 자리를 차지한 것으로 쓴다. 그런 탭만 있는 떠 있는 창은 쓰지 않는다.
+   - 활성 탭이 저장하지 않는 것이면 그 앞의 가장 가까운 저장하는 탭을 활성으로 쓴다. 접거나 닫힌 탭의 순번은 저장하는 탭만 센다.
+   - 배치를 되살리면 문서에 없는 탭이므로 닫힌다. 등록은 남고, 없애는 것은 등록한 쪽의 몫이다.
+4. **숨긴 탭 줄(33.20절).** 저장하지 않는 탭이 더해지면 탭 줄이 나오지만 숨김을 잊지 않는다. 그 탭이 모두 빠지면 다시 숨는다. 그동안 저장한 배치에도 숨김을 쓴다. 저장하지 않는 탭을 창 사이로 옮겨도 같다. 저장하는 탭이 더해지거나 코드가 숨김을 끄면 잊는다.
+5. **`SetTabDisplayName(id, name)`**은 등록한 이름을 바꾼다. 사이드바 단추와 이름을 숨긴 머리의 툴팁이 따라간다. 보이는 머리의 글은 그 머리를 만든 쪽이 바꾼다. 이미 떠 있는 창의 제목은 그대로다.
+6. **시험.** EngineTests `ToolElements_DockUnregister*`, `ToolElements_DockTransient*`, `ToolElements_DockTabDisplayNameChanges`, `ToolElements_DockWindowTransientTabs`.

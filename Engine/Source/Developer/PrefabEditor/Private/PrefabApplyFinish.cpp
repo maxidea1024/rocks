@@ -1,5 +1,6 @@
 #include "PrefabApplyFinish.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Prefab/PrefabAsset.generated.h>

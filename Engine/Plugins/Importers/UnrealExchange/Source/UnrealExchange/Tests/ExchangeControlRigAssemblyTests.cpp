@@ -1,5 +1,6 @@
 #include "ExchangeRigGraphTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <ControlRig/ControlRigData.h>
 #include <ControlRig/ControlRigInstance.h>

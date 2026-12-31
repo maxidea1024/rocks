@@ -75,6 +75,26 @@ Result<void> GraphOverlayLayer::SetCorner(const SharedPtr<ui::TextLabel>& label)
     return Result<void>::Success();
 }
 
+Result<void> GraphOverlayLayer::SetNotice(const SharedPtr<ui::Element>& box) noexcept {
+    if (notice_) {
+        (void)RemoveChild(*notice_);
+        notice_.Reset();
+    }
+
+    InvalidateLayout();
+    InvalidatePaint();
+    if (!box) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = TryAddChild(box); !added) {
+        return added;
+    }
+
+    notice_ = box;
+    return Result<void>::Success();
+}
+
 void GraphOverlayLayer::SetFeedbackAnchor(Vec2 cursor, bool leftOfCursor) noexcept {
     if (cursor == feedbackCursor_ && leftOfCursor == feedbackLeft_) {
         return;
@@ -95,6 +115,12 @@ Result<void> GraphOverlayLayer::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     if (corner_) {
         if (auto placed = PlaceCorner(geometry); !placed) {
+            return placed;
+        }
+    }
+
+    if (notice_) {
+        if (auto placed = PlaceNotice(geometry); !placed) {
             return placed;
         }
     }
@@ -123,6 +149,12 @@ Result<void> GraphOverlayLayer::PlaceCorner(const ui::Geometry& geometry) noexce
                       geometry.size.y - GraphCornerTextPadding - size.y};
     return corner_->Arrange(
         geometry.MakeChild(size, ui::AffineTransform2D{1, 0, 0, 1, origin.x, origin.y}, {}, {}));
+}
+
+Result<void> GraphOverlayLayer::PlaceNotice(const ui::Geometry& geometry) noexcept {
+    return notice_->Arrange(geometry.MakeChild(
+        notice_->GetDesiredSize(),
+        ui::AffineTransform2D{1, 0, 0, 1, GraphNoticePadding, GraphNoticePadding}, {}, {}));
 }
 
 Result<void> GraphOverlayLayer::PlaceFeedback(const ui::Geometry& geometry) noexcept {

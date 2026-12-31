@@ -38,6 +38,10 @@ public:
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
+        if (pending) {
+            return label.SetPendingText(view.source);
+        }
+
         const float advance = size * 0.5f;
         Array<text::TextCluster> clusters(allocator_);
         Array<LabelGlyph> glyphs(allocator_);
@@ -57,13 +61,24 @@ public:
                                    false);
     }
 
+    // 글꼴 지정을 기억하고 크기만으로 셰이핑한다.
+    Result<void> ShapeStyled(TextLabel& label, StringView resolved,
+                             const FontStyle& style) noexcept override {
+        lastStyle = style;
+        return Shape(label, Text::FromValue(resolved), style.size);
+    }
+
     uint64 ShapingGeneration() const noexcept override {
         return generation;
     }
 
     uint32 calls = 0;
+    // 마지막으로 받은 글꼴 지정이다.
+    FontStyle lastStyle{};
     uint64 generation = 0;
     StringView refused = "refused";
+    // 참이면 글꼴 에셋을 읽는 중인 셰이퍼처럼 빈 글자로 둔다.
+    bool pending = false;
 
 private:
     Allocator& allocator_;

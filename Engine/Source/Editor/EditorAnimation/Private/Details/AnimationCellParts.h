@@ -25,6 +25,10 @@ inline bool IsEnabled(const Delegate<bool()>& enabled) noexcept {
     return !enabled.IsBound() || enabled.Execute();
 }
 
+inline bool IsMixed(const Delegate<bool()>& mixed) noexcept {
+    return mixed.IsBound() && mixed.Execute();
+}
+
 inline void WarnNotShown(const Result<void>& shown) noexcept {
     if (!shown) {
         Log::Warning(LogEditorAnimation, "A property could not show its value: {Error}",

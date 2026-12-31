@@ -4,7 +4,6 @@
 #include "../MeshNotice.h"
 #include "SkeletonTree.h"
 #include "SkeletonTreePanel.h"
-#include "SkinnedBoneNames.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -12,6 +11,7 @@
 #include <EditorMesh/MeshEditorIds.h>
 #include <Localization/Loc.h>
 #include <Object/ObjectRegistry.h>
+#include <SkeletonView/SkinnedBoneNames.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Application.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
@@ -226,11 +226,7 @@ void MeshSkeletonTools::ShowLod(const SkinnedMeshShared& mesh, uint32 lod) noexc
     reduction_->SetShownLod(lod);
     Array<Name> required(allocator_);
     Array<Name> weighted(allocator_);
-    auto shown = AppendBoneNames(mesh, mesh.lods[lod].requiredBones.View(), required);
-    if (shown) {
-        shown = AppendBoneNames(mesh, mesh.lods[lod].boneMap.View(), weighted);
-    }
-
+    auto shown = ReadSkeletonLodBones(mesh, lod, *names_, required, weighted);
     if (shown) {
         const Array<Name>& requiredNames = required;
         const Array<Name>& weightedNames = weighted;
@@ -251,35 +247,6 @@ void MeshSkeletonTools::ShowPose() noexcept {
     if (detailsTab_) {
         detailsTab_->ShowPose();
     }
-}
-
-Result<void> MeshSkeletonTools::AppendBoneNames(const SkinnedMeshShared& mesh,
-                                                Span<const uint16> bones,
-                                                Array<Name>& out) const noexcept {
-    if (bones.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    if (names_ == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    if (auto reserved = out.TryReserve(out.Size() + bones.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const uint16 bone : bones) {
-        const auto name = FindSkinnedBoneName(mesh, bone, *names_);
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        if (!name.Value().IsNone()) {
-            (void)out.TryPushBack(name.Value());
-        }
-    }
-
-    return Result<void>::Success();
 }
 
 } // namespace rocks::editor

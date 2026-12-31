@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/Compiler.h>

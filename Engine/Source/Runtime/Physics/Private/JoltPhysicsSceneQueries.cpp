@@ -645,8 +645,9 @@ bool JoltPhysicsScene::IsExcludedPart(const BodyPart& part, const QueryParams& p
     }
 
     if (exclusion.sweptBody != nullptr) {
+        // 꺼진 부분(unweld 실패)의 Actor는 이미 떨어졌으므로 빼지 않는다.
         for (const BodyPart& swept : exclusion.sweptBody->parts) {
-            if (!swept.actor.IsNull() && part.actor == swept.actor) {
+            if (!swept.detached && !swept.actor.IsNull() && part.actor == swept.actor) {
                 return true;
             }
         }
@@ -973,7 +974,8 @@ Result<bool> JoltPhysicsScene::TraceBody(PhysicsBodyHandle body, const Vec3d& st
     for (const ElementShape& element : slot->elementShapes) {
         // 단순 역할이 없는 원소와 볼록이 아닌 원소(삼각형 메시)는 쓰지 않는다(UE GeomSweepMulti가
         // trimesh를 건너뛴다 — 7.1.29절).
-        if (!element.simpleQuery || !IsConvexGeometryKind(element.kind)) {
+        if (!element.simpleQuery || !IsConvexGeometryKind(element.kind) ||
+            slot->parts[element.part].detached) {
             continue;
         }
 

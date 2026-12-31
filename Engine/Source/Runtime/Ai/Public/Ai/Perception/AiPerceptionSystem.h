@@ -33,6 +33,9 @@ class GameplayDebuggerReport;
 //       (void)perception->RegisterSource(perception->SenseNameOf(hearing), actor);
 //   }
 //
+// AI를 끈 맵(WorldSettings::enableAiSystem)에서는 새 listener와 원천의 등록이 NotReady이고, 소음과
+// 새 Pawn을 받지 않는다. 이미 등록한 것은 풀 때까지 그대로다.
+//
 // 스레드: World의 게임 스레드 전용이다.
 class ROCKS_AI_API AiPerceptionSystem final : public WorldSubsystem {
 public:

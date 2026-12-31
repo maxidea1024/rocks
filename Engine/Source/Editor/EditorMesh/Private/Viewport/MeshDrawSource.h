@@ -24,6 +24,10 @@ struct MeshDrawKey {
 struct MeshDrawPolyte {
     uint32 triangleCount = 0;
     uint32 clusterCount = 0;
+    // 그 가운데 voxel cluster의 수와, 그 brick과 voxel의 수다.
+    uint32 voxelClusterCount = 0;
+    uint32 brickCount = 0;
+    uint32 voxelCount = 0;
     // 위치 격자의 간격은 2^-positionPrecision cm다.
     int32 positionPrecision = 0;
     uint32 normalBits = 0;
