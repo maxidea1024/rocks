@@ -102,8 +102,12 @@ const Look& LookOf(SkyCarrierSkyKind kind) noexcept {
     return Looks[static_cast<rocks::usize>(kind)];
 }
 
-rocks::Result<void> SpawnClouds(rocks::World& world, SkyCarrierSkyParts& made) noexcept {
-    if (made.materials.ship.IsNull() && made.materials.valley.IsNull()) {
+rocks::Result<void> SpawnClouds(rocks::World& world, SkyCarrierSkyKind kind,
+                                SkyCarrierSkyParts& made) noexcept {
+    // 구름은 처음 하늘의 머티리얼이 있을 때만 둔다.
+    const rocks::AssetId first =
+        kind == SkyCarrierSkyKind::Ship ? made.materials.ship : made.materials.valley;
+    if (first.IsNull()) {
         return rocks::Result<void>::Success();
     }
 
@@ -317,7 +321,7 @@ rocks::Result<void> SpawnSkyCarrierSky(rocks::World& world, SkyCarrierSkyKind ki
         return lit;
     }
 
-    if (auto clouds = SpawnClouds(world, parts); !clouds) {
+    if (auto clouds = SpawnClouds(world, kind, parts); !clouds) {
         return clouds;
     }
 

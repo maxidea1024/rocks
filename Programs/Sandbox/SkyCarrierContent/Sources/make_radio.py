@@ -22,7 +22,7 @@ from scipy.signal import butter, fftconvolve, resample_poly, sosfilt
 
 HERE = pathlib.Path(__file__).resolve().parent
 RATE = 48000
-LAP = 248.2650                                                       # one lap of the tour (SkyCarrierTourLapSeconds)
+LAP = 248.2650                                                       # one lap of the deck clock (SkyCarrierDeckLapSeconds)
 BATTLE_END = 162.0                                                   # the tunnel and the rings belong to the music
 MAX_LETTERS = 72                                                     # SkyCarrierHudLine::MaxLetters
 VOICE, CHATTER, BATTLE = 1.05, 2.2, 1.7

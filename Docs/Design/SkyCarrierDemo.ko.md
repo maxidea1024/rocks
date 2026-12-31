@@ -260,7 +260,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 
 해적 문양: 이 배의 비행대는 해골과 교차한 칼을 문양으로 쓴다(`make_emblem.py`가 곡선으로 그리고 벗겨짐을 입힌다). 기체에는 도장 텍스처에 찍고(전투기는 수직꼬리·날개 윗면, 강습기는 핀·문·바깥 날개), 항모에는 데칼(`DecalActor`, 재질 `M_CarrierEmblem` — DeferredDecal)로 일곱 곳에 찍는다(꼬리날개 안팎, 덕트 장갑판, 함수 쪽 갑판). 처음에는 선체에서 4 cm 뜬 얇은 면이었는데 갑판을 스치는 시점에서 떠 보여 바꿨다. `stage_emblem.py`가 광선으로 선체 판의 기울기를 재서 투영 방향을 판에 수직으로 맞추고(그림이 늘어나지 않는다), 상자 깊이 60 cm가 판 두께보다 얇아 뒷면에는 찍히지 않는다. 자리는 `SkyCarrierLayout.h`로 간다.
 
-카메라 투어(한 바퀴 248.3초, `T`로 자유 이동과 전환). 카메라는 쇼케이스 공용 `ShowcaseTourCamera`를 쓰고, 장면이 바뀌면 camera cut을 알려 시간 누적 효과를 끊는다(`CameraView::cameraCut` → `ScreenHost` → `ViewDesc::cut`). 투어가 항모보다 먼저 tick해 자르는 프레임부터 배가 새 장면의 자리에 있다.
+카메라 투어(한 바퀴 278.6초 — 갑판 시각으로는 248.3초, `T`로 자유 이동과 전환). 카메라는 쇼케이스 공용 `ShowcaseTourCamera`를 쓰고, 장면이 바뀌면 camera cut을 알려 시간 누적 효과를 끊는다(`CameraView::cameraCut` → `ScreenHost` → `ViewDesc::cut`). 투어가 항모보다 먼저 tick해 자르는 프레임부터 배가 새 장면의 자리에 있다.
 
 1. 구름 바다 위에서 기다린다. 편대가 먼저 솟고, 꼬리날개와 함교에 이어 갑판이 구름을 뚫고 나와 카메라보다 높이 떠오른다.
 2. 구름을 뚫고 올라오며 선체 밑면과 덕트 열을 올려다본다.

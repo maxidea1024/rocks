@@ -521,6 +521,13 @@ double SkyCarrierTourSecondsIn(rocks::World& world, rocks::ObjectHandle tour) no
     return seconds;
 }
 
+bool SkyCarrierTourActiveIn(rocks::World& world, rocks::ObjectHandle tour) noexcept {
+    bool active = false;
+    (void)world.With<SkyCarrierTourCamera>(
+        tour, [&active](SkyCarrierTourCamera& camera) noexcept { active = camera.IsActive(); });
+    return active;
+}
+
 void ReleaseSkyCarrierTour(rocks::World& world) noexcept {
     world.ForEachActor([&world](rocks::ObjectHandle actor) noexcept {
         // 투어 카메라가 아닌 액터에서는 실패하고, 그대로 지나간다.

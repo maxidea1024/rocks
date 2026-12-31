@@ -19,10 +19,12 @@ namespace sandbox {
 // "장소"). 골짜기는 LevelInstanceActor가 읽는 레벨이다.
 //
 // - 투어 중에는 활공 장면에서만 보인다. 자유 이동 중에는 늘 보인다.
-// - 한 번에 보이면 그 프레임이 길어진다. 강습기가 구름 속에 있는 활공 앞뒤의 몇 초에 나눠서
-//   보이고 숨긴다. 투어를 활공 가운데에서 시작하면 기다릴 틈이 없으므로 한 번에 보인다.
+// - 한 번에 보이면 그 프레임이 길어진다. 항모의 구름 바다가 골짜기를 가리고 있는 활공 앞뒤의 몇
+//   초에 나눠서 보이고 숨긴다. 투어를 활공 가운데에서 시작하면 기다릴 틈이 없으므로 한 번에 보인다.
 // - 하늘은 활공의 첫 컷과 끝에서 바꾼다(화면을 자르는 프레임이다). 자유 이동 중에는 카메라가 구름
 //   아랫면보다 낮으면 골짜기의 하늘이다.
+// - 레벨의 안개와 반사 캡처는 하늘과 함께 켜고 끈다. 반사 캡처는 장면에 들어올 때 한 번 찍으므로
+//   골짜기가 다 보이고 하늘이 바뀐 뒤에 들어와야 한다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 class SkyCarrierValley final : public rocks::Actor {
@@ -43,10 +45,13 @@ public:
     void OnTick(const rocks::TickContext& context) noexcept override;
 
 private:
-    // 읽은 레벨의 액터를 모은다. 아직 읽는 중이면 거짓이다.
-    bool Collect() noexcept;
+    // 읽은 레벨의 액터를 모은다. 아직 읽는 중이면 모은 것이 비어 있다.
+    void Collect() noexcept;
     // 하늘을 바꾼다. 이미 그 하늘이면 무동작이다.
     void SetSky(SkyCarrierSkyKind kind) noexcept;
+    // 하늘과 함께 켜는 액터를 맞춘다. 이미 맞으면 무동작이다.
+    void ShowAir(bool shown) noexcept;
+    void Show(rocks::ObjectHandle actor, bool shown) noexcept;
     // 앞의 count개를 더 맞춘다.
     void Advance(rocks::usize count) noexcept;
     // 실패는 한 번만 Error 로그로 남긴다.
@@ -59,9 +64,12 @@ private:
     // 모은 레벨과 그 액터다.
     rocks::ObjectHandle level_;
     rocks::Array<rocks::ObjectHandle> parts_;
+    // 하늘과 함께 켜는 액터다: 안개와 반사 캡처.
+    rocks::Array<rocks::ObjectHandle> air_;
     // 보임이 shown_과 맞는 앞쪽 액터의 수다.
     rocks::usize done_ = 0;
     bool shown_ = true;
+    bool airShown_ = true;
     bool failed_ = false;
 };
 

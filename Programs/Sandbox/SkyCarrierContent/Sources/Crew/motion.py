@@ -6,7 +6,7 @@ Body frame: +x is the left of the crewman, -y ahead, z up. `face` turns the whol
 import bisect, math, random
 from mathutils import Vector as V, Matrix, Quaternion
 
-LAP = 110 + 30 + 22 + 2 * 32 * 4 * 60 / 166 / 2 + 40        # SkyCarrierTourLapSeconds
+LAP = 110 + 30 + 22 + 2 * 32 * 4 * 60 / 166 / 2 + 40        # SkyCarrierDeckLapSeconds
 CYCLE = LAP / 4
 LAUNCH = 40.0
 FINGERS = ('Index', 'Middle', 'Ring', 'Pinky')

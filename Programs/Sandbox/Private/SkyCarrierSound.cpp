@@ -33,7 +33,7 @@ constexpr double MaxSentPitch = 2.0;
 // 구름 윗면이다(항모 제자리 기준 cm — M_CarrierClouds DeckAtShip). 이 사이에서 먹먹해진다.
 constexpr double CloudFull = -89000.0;
 constexpr double CloudGone = -81000.0;
-// 구름 아랫면이다(월드 cm — SkyCarrierShowcase.cpp CloudBottomKilometers). 이보다 낮으면 다시 맑다.
+// 구름 아랫면이다(월드 cm — SkyCarrierSky.cpp Looks). 이보다 낮으면 다시 맑다.
 constexpr double CloudBaseClear = 112000.0;
 constexpr double CloudBaseFull = 126000.0;
 // 맑은 하늘과 구름 속, 조종석 유리 안의 차단 주파수(Hz)다.

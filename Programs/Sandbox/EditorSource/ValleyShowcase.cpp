@@ -37,6 +37,8 @@
 #include <World/Environment/HeightFog.h>
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
+#include <World/Environment/SphereReflectionCapture.generated.h>
+#include <World/Environment/SphereReflectionCapture.h>
 #include <World/Environment/SphereReflectionCaptureComponent.generated.h>
 #include <World/Environment/SphereReflectionCaptureComponent.h>
 #include <World/World.h>
@@ -503,12 +505,13 @@ Result<void> ValleyShowcase::SpawnHorizon(World& world) noexcept {
 Result<void> ValleyShowcase::SpawnReflections(World& world) noexcept {
     Transform at = Transform::Identity();
     at.translation = SkyCarrierValleyToWorld(LakeCapture);
-    auto actor = world.SpawnActorDeferred<Actor>(SpawnParams::At(at));
+    auto actor = world.SpawnActorDeferred<SphereReflectionCapture>(SpawnParams::At(at));
     if (!actor) {
         return SpawnFailed(actor.Error());
     }
 
-    auto capture = world.AddComponent<SphereReflectionCaptureComponent>(actor.Value());
+    auto capture = world.With<Actor>(actor.Value(),
+                                     [](Actor& value) noexcept { return value.RootComponent(); });
     if (!capture) {
         return SpawnFailed(capture.Error());
     }

@@ -2,6 +2,7 @@
 
 #include "SkyCarrierCourse.h"
 #include "SkyCarrierGlide.h"
+#include "SkyCarrierGlidePath.h"
 #include "SkyCarrierLayout.h"
 #include "SkyCarrierSpline.h"
 #include "SkyCarrierTunnel.h"
@@ -171,7 +172,7 @@ bool SkyCarrierSortieAt(const rocks::Vec3d& origin, rocks::uint32 index, SkyCarr
     }
 
     if (leg == SkyCarrierSortieLeg::Glide) {
-        if (index != 0) {
+        if (index != 0 || seconds < 0.0 || seconds > SkyCarrierGlideSeconds) {
             return false;
         }
 

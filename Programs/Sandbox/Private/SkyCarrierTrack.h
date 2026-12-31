@@ -27,8 +27,8 @@ enum class SkyCarrierTrackKind : rocks::uint8 {
 //
 // 투어 중에는 곡의 위치를 투어 시각에 맞춘다(SkyCarrierMusicSecondsAt): 바퀴가 돌거나 터널 장면에
 // 들어가면 그 자리부터 다시 틀고, 화면이나 소리가 밀려 박자가 어긋나도 다시 맞춘다. 투어가 아니면
-// 끝난 뒤 다시 튼다. 무전의 위치는 한 바퀴 안의 투어 시각 그대로다. 오디오 장치나 곡이 없으면
-// 아무것도 하지 않는다. 실패는 Error 로그를 한 번 남긴다.
+// 끝난 뒤 다시 튼다. 무전의 위치는 갑판 시각이다(SkyCarrierDeckLapSecondsAt). 오디오 장치나 곡이
+// 없으면 아무것도 하지 않는다. 실패는 Error 로그를 한 번 남긴다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 class SkyCarrierTrack final : public rocks::Actor {

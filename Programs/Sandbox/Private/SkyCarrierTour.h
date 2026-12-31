@@ -99,6 +99,10 @@ private:
 // 없으면 -1이다.
 double SkyCarrierTourSecondsIn(rocks::World& world, rocks::ObjectHandle tour) noexcept;
 
+// 투어가 화면을 맡고 있으면 참이다. 시작을 기다리는 동안도 참이고, 자유 이동 중이거나 카메라가
+// 없으면 거짓이다.
+bool SkyCarrierTourActiveIn(rocks::World& world, rocks::ObjectHandle tour) noexcept;
+
 // 시작을 기다리는 투어를 시작한다.
 void ReleaseSkyCarrierTour(rocks::World& world) noexcept;
 

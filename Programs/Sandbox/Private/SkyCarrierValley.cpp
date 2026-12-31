@@ -11,6 +11,10 @@
 #include <LevelAssets/LevelInstanceActor.h>
 #include <LevelAssets/LevelInstanceSubsystem.h>
 #include <World/Actor.generated.h>
+#include <World/Environment/HeightFogComponent.generated.h>
+#include <World/Environment/HeightFogComponent.h>
+#include <World/Environment/ReflectionCaptureComponent.generated.h>
+#include <World/Environment/ReflectionCaptureComponent.h>
 #include <World/World.h>
 
 namespace sandbox {
@@ -21,9 +25,9 @@ constexpr rocks::LogCategory LogSkyCarrierValley{"Sandbox.Showcase"};
 
 constexpr rocks::StringView ValleyPath = "/Game/SkyCarrier/Maps/L_Valley";
 
-// 활공보다 이만큼(초) 먼저 보이기 시작한다. 강습기는 구름에 들어갔고 골짜기는 구름 아래에 있다.
+// 활공보다 이만큼(초) 먼저 보이기 시작한다. 골짜기는 항모의 구름 바다 아래에 가려 있다.
 constexpr double LeadSeconds = 5.0;
-// 구름 속에서 한 프레임에 보이거나 숨기는 액터 수다.
+// 구름 바다에 가린 동안 한 프레임에 보이거나 숨기는 액터 수다.
 constexpr rocks::usize PartsPerFrame = 12;
 // 자유 이동 중에 하늘을 바꾸는 카메라 높이(월드 cm)다. 항모의 구름 바다가 이 위에 있다.
 constexpr double ValleySkyBelow = 120000.0;
@@ -31,22 +35,20 @@ constexpr double ValleySkyBelow = 120000.0;
 } // namespace
 
 SkyCarrierValley::SkyCarrierValley(rocks::Allocator& allocator) noexcept
-    : Actor(allocator), parts_(allocator) {
+    : Actor(allocator), parts_(allocator), air_(allocator) {
     PrimaryTick().tick = true;
     // 카메라가 이번 프레임의 자리에 놓인 뒤다.
     PrimaryTick().phase = rocks::TickPhase::PreRender;
 }
 
 void SkyCarrierValley::OnTick(const rocks::TickContext&) noexcept {
-    if (!Collect()) {
-        return;
-    }
-
+    Collect();
     const double seconds = SkyCarrierTourSecondsIn(GetWorld(), tour_);
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
     const bool flying = seconds >= 0.0 && SkyCarrierTourSortieAt(seconds, leg, legSeconds);
-    const bool gliding = seconds < 0.0 || (flying && leg == SkyCarrierSortieLeg::Glide);
+    const bool roaming = !SkyCarrierTourActiveIn(GetWorld(), tour_);
+    const bool gliding = roaming || (flying && leg == SkyCarrierSortieLeg::Glide);
     const bool soon = flying && leg == SkyCarrierSortieLeg::Launch &&
                       legSeconds > SkyCarrierLaunchSeconds - LeadSeconds;
     if ((gliding || soon) != shown_) {
@@ -56,35 +58,44 @@ void SkyCarrierValley::OnTick(const rocks::TickContext&) noexcept {
 
     Advance(gliding ? parts_.Size() : PartsPerFrame);
     bool below = gliding;
-    if (LocalView view; seconds < 0.0) {
+    if (LocalView view; roaming) {
         below = FindLocalView(GetWorld(), view) && view.camera.location.z < ValleySkyBelow;
     }
 
     SetSky(below ? SkyCarrierSkyKind::Valley : SkyCarrierSkyKind::Ship);
+    ShowAir(below);
 }
 
-bool SkyCarrierValley::Collect() noexcept {
+void SkyCarrierValley::Collect() noexcept {
     const auto* instances = GetWorld().GetSubsystem<rocks::LevelInstanceSubsystem>();
     const rocks::ObjectHandle level =
         instances != nullptr ? instances->GetLoadedLevel(instance_) : rocks::ObjectHandle{};
     if (level == level_) {
-        return !level_.IsNull();
+        return;
     }
 
     level_ = level;
     parts_.Clear();
+    air_.Clear();
     done_ = 0;
     // 막 읽은 레벨은 보인다.
     shown_ = true;
+    airShown_ = true;
     if (level_.IsNull()) {
-        return false;
+        return;
     }
 
     rocks::World& world = GetWorld();
     world.ForEachActor([this, &world](rocks::ObjectHandle actor) noexcept {
         auto owner = world.With<rocks::Actor>(
             actor, [](const rocks::Actor& value) noexcept { return value.GetLevel(); });
-        if (owner && owner.Value() == level_ && !parts_.TryPushBack(actor)) {
+        if (!owner || owner.Value() != level_) {
+            return;
+        }
+
+        const bool air = !world.FindComponent<rocks::HeightFogComponent>(actor).IsNull() ||
+                         !world.FindComponent<rocks::ReflectionCaptureComponent>(actor).IsNull();
+        if (!(air ? air_ : parts_).TryPushBack(actor)) {
             Report("list the actors of its valley", rocks::ErrorCode::OutOfMemory);
         }
     });
@@ -92,8 +103,7 @@ bool SkyCarrierValley::Collect() noexcept {
     rocks::Log::Info(LogSkyCarrierValley,
                      "The valley of the sky carrier demo is loaded: {Count} "
                      "actors",
-                     parts_.Size());
-    return true;
+                     parts_.Size() + air_.Size());
 }
 
 void SkyCarrierValley::SetSky(SkyCarrierSkyKind kind) noexcept {
@@ -107,16 +117,30 @@ void SkyCarrierValley::SetSky(SkyCarrierSkyKind kind) noexcept {
     }
 }
 
+void SkyCarrierValley::ShowAir(bool shown) noexcept {
+    if (shown == airShown_) {
+        return;
+    }
+
+    airShown_ = shown;
+    for (const rocks::ObjectHandle& actor : air_) {
+        Show(actor, shown);
+    }
+}
+
 void SkyCarrierValley::Advance(rocks::usize count) noexcept {
     const rocks::usize end = rocks::math::Min(parts_.Size(), done_ + count);
     for (; done_ < end; ++done_) {
-        auto changed =
-            GetWorld().With<rocks::Actor>(parts_[done_], [this](rocks::Actor& actor) noexcept {
-                return actor.SetActorHiddenInGame(!shown_);
-            });
-        if (!changed) {
-            Report("show its valley", changed.Error());
-        }
+        Show(parts_[done_], shown_);
+    }
+}
+
+void SkyCarrierValley::Show(rocks::ObjectHandle actor, bool shown) noexcept {
+    auto changed = GetWorld().With<rocks::Actor>(actor, [shown](rocks::Actor& value) noexcept {
+        return value.SetActorHiddenInGame(!shown);
+    });
+    if (!changed) {
+        Report("show its valley", changed.Error());
     }
 }
 
