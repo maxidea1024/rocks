@@ -1095,6 +1095,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeMaterialStaticBoolParameter::resolvedStaticValue",
+      "id": "cedfaf5a0a034f79bd90f3722672992c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeMaterialStaticBoolParameter::staticValue",
       "id": "0d30a0a2a218432c8f71439b11d999d9",
       "aliases": [],
