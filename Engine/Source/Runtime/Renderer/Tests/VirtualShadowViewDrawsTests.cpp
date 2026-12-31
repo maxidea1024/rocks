@@ -419,6 +419,68 @@ TEST(VirtualShadowCasters_AnimatedTerrainStaysDynamic) {
     CHECK(state.Changes()[0].touchesStatic && !state.Changes()[1].touchesStatic);
 }
 
+// 지형이 고른 캐시 방식이 층을 정한다(13.3절). 고르는 곳과 견주는 곳이 같은 답을 쓴다.
+TEST(VirtualShadowCasters_TerrainCacheBehaviorChoosesTheLayer) {
+    constexpr RenderShadowCacheBehavior Behaviors[] = {
+        RenderShadowCacheBehavior::Auto, RenderShadowCacheBehavior::Always,
+        RenderShadowCacheBehavior::Rigid, RenderShadowCacheBehavior::Static};
+    SystemAllocator allocator;
+    renderer_test::TestMaterialOptions options;
+    options.usesWpo = true;
+    options.shaderSet = 0x73;
+    const renderer_test::TestMaterial waving(allocator, options);
+    ViewDrawsBench bench;
+    constexpr RenderMaterialId WavingId{SlotHandle{13, 1}};
+    REQUIRE(bench.ready && waving.ready &&
+            bench.scene.materials.table.Add(WavingId, waving.Desc()));
+    const RenderMaterialId materials[] = {WavingId, WavingId};
+    // 앞의 넷은 가만히 있는 머티리얼, 뒤의 넷은 흔들리는 머티리얼이다.
+    RenderTerrainAdd adds[8];
+    for (uint32 row = 0; row < 8; ++row) {
+        adds[row] = RenderTerrainAdd{Terrain(row), TerrainAt(200.0 * row)};
+        adds[row].desc.shadowCacheBehavior = Behaviors[row % 4];
+        if (row >= 4) {
+            adds[row].desc.materials = materials;
+        }
+    }
+
+    REQUIRE(bench.AddTerrains(adds));
+    const RenderTerrainTable& table = bench.scene.scene.Terrains();
+    constexpr bool Dynamic[] = {false, true, false, false, true, true, false, false};
+    for (uint32 row = 0; row < 8; ++row) {
+        CHECK(table.ShapeChanges(row) == Dynamic[row]);
+        CHECK(table.WorldOffsetActive(row) == (row >= 4));
+    }
+
+    VirtualShadowSceneState state(bench.scene.allocator);
+    const PolyteRowSource source(bench.scene.scene, bench.scene.gpu, bench.scene.meshes,
+                                 bench.scene.polyte);
+    VirtualShadowStateInputs inputs;
+    inputs.scene = &bench.scene.scene;
+    inputs.polyte = &source;
+    inputs.terrain = true;
+    inputs.materials = &bench.scene.materials.table;
+    inputs.scheduler = &bench.scheduler;
+    REQUIRE(state.Update(inputs) && state.Changes().Size() == 8);
+    for (uint32 row = 0; row < 8; ++row) {
+        CHECK(state.Changes()[row].touchesStatic == !Dynamic[row]);
+    }
+
+    VirtualShadowCasterRules rules;
+    rules.terrain = true;
+    REQUIRE(bench.Collect(bench.lights.lamp, {}, rules));
+    for (const VirtualShadowTerrainRow& item : bench.casters->TerrainRows()) {
+        uint32 row = 0;
+        while (row < 8 && table.GpuRow(row) != (item.caster.row & polyte_layout::PolyteRowMask)) {
+            ++row;
+        }
+
+        REQUIRE(row < 8);
+        CHECK(((item.caster.row & polyte_layout::PolyteDeforms) != 0) == Dynamic[row]);
+        CHECK(((item.caster.row & polyte_layout::PolyteDrawsStatic) != 0) == !Dynamic[row]);
+    }
+}
+
 // 지형의 상태를 지난번과 견주는 시험이다(9.1절). 물체는 없다.
 struct TerrainStateBench {
     explicit TerrainStateBench(ViewDrawsBench& owner) : bench(owner), state(owner.scene.allocator) {

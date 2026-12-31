@@ -2,6 +2,7 @@
 #include "PolyteSceneBench.h"
 #include "RendererTestInstances.h"
 #include "RendererTestMaterials.h"
+#include "VirtualShadowStateBench.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -10,140 +11,12 @@
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Rotator.h>
-#include <Renderer/PolyteRowSource.h>
-#include <Renderer/Renderer.h>
 #include <Renderer/VirtualShadowSceneState.h>
-#include <Task/WorkerScheduler.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 가상 그림자가 물체의 바뀜을 찾는 상태의 시험이다(Docs/Design/VirtualShadows 9.1절, 9.2절).
 namespace rocks::virtual_shadow_scene_state_test {
-
-using namespace rocks::render;
-using polyte_scene_test::PolyteSceneBench;
-using renderer_test::DrawMaterialId;
-using renderer_test::PlainInstanceFlags;
-
-// 상자가 [low, high]를 감싸는가다. 여유는 시험이 따로 구한 상자의 반올림이다.
-bool Covers(const VirtualShadowChange& change, const Vec3d& low, const Vec3d& high) noexcept {
-    constexpr double Slack = 1.0e-3;
-    const Vec3d extent(static_cast<double>(change.extent.x), static_cast<double>(change.extent.y),
-                       static_cast<double>(change.extent.z));
-    const Vec3d from = change.center - extent;
-    const Vec3d to = change.center + extent;
-    return from.x <= low.x + Slack && from.y <= low.y + Slack && from.z <= low.z + Slack &&
-           to.x >= high.x - Slack && to.y >= high.y - Slack && to.z >= high.z - Slack;
-}
-
-// 장면 하나와 그 상태다. Update는 렌더러처럼 그림자를 드리우는 행을 모아 넘긴다.
-struct StateBench {
-    explicit StateBench(uint32 growthRows = GpuSceneGrowthRows)
-        : scene(growthRows), scheduler(scene.allocator), state(scene.allocator),
-          rows(scene.allocator), screens(scene.allocator), readers(scene.allocator),
-          idle(scene.allocator) {
-    }
-
-    // 원점에서 x로 떨어진 카메라를 가진 화면을 더한다.
-    bool AddScreen(double x) noexcept {
-        if (!screens.TryEmplaceBack(scene.allocator)) {
-            return false;
-        }
-
-        screens.Last().view.projection = ViewProjection::Perspective;
-        screens.Last().view.cameraLocation = Vec3d(x, 0.0, 0.0);
-        return true;
-    }
-
-    Result<void> TryUpdate(VirtualShadowSceneState& target) noexcept {
-        rows.Clear();
-        for (uint32 row = 0; row < scene.scene.RowCount(); ++row) {
-            if (scene.scene.IsRowAlive(row) &&
-                (scene.scene.Flags(row) & RenderInstanceCastShadow) != 0 &&
-                scene.scene.HasInstances(row) && !rows.TryPushBack(row)) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-        }
-
-        const PolyteRowSource polyte(scene.scene, scene.gpu, scene.meshes, scene.polyte);
-        Array<VirtualShadowStateView> views(scene.allocator);
-        for (const uint32 reader : readers) {
-            if (!views.TryPushBack(
-                    VirtualShadowStateView{KeyOf(reader), &screens[reader], shifts[reader]})) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-        }
-
-        VirtualShadowStateInputs inputs;
-        inputs.scene = &scene.scene;
-        inputs.polyte = &polyte;
-        inputs.casterRows = rows.View();
-        inputs.views = views.View();
-        inputs.idleViews = idle.View();
-        inputs.screens = screens.View();
-        inputs.materials = &scene.materials.table;
-        inputs.scheduler = &scheduler;
-        return target.Update(inputs);
-    }
-
-    bool Update() noexcept {
-        return TryUpdate(state).IsOk();
-    }
-
-    // 장면이 그대로인 갱신을 count번 한다. 마지막의 상자가 남는다.
-    bool Rest(uint32 count) noexcept {
-        for (uint32 step = 0; step < count; ++step) {
-            if (!scene.Apply() || !Update()) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    static uint64 KeyOf(uint32 screen) noexcept {
-        return 100 + screen;
-    }
-
-    bool Move(uint32 row, const Mat4d& localToWorld, uint32 generation = 1) noexcept {
-        RenderInstanceTransform moved;
-        moved.id = renderer_test::InstanceId(row, generation);
-        moved.localToWorld = localToWorld;
-        SceneChangeList changes;
-        changes.transforms = Span<const RenderInstanceTransform>(&moved, 1);
-        return scene.Apply(changes);
-    }
-
-    bool SetFlags(uint32 row, uint32 flags) noexcept {
-        const RenderInstanceFlagsUpdate update{renderer_test::InstanceId(row), flags};
-        SceneChangeList changes;
-        changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&update, 1);
-        return scene.Apply(changes);
-    }
-
-    // 상자가 count개이고 모두 정적 층에 닿는가(touchesStatic)가 같은가다.
-    bool HasChanges(usize count, bool touchesStatic) const noexcept {
-        for (const VirtualShadowChange& change : state.Changes()) {
-            if (change.touchesStatic != touchesStatic) {
-                return false;
-            }
-        }
-
-        return state.Changes().Size() == count;
-    }
-
-    PolyteSceneBench scene;
-    WorkerScheduler scheduler;
-    VirtualShadowSceneState state;
-    Array<uint32> rows;
-    Array<RenderViewResult> screens;
-    // 읽는 화면(screens의 번호)과 쉬는 화면의 key다.
-    Array<uint32> readers;
-    Array<uint64> idle;
-    // 화면마다 WPO를 끄는 단계의 값이다.
-    int32 shifts[4] = {VirtualShadowNoDirectionalShift, VirtualShadowNoDirectionalShift,
-                       VirtualShadowNoDirectionalShift, VirtualShadowNoDirectionalShift};
-};
 
 // 멈춘 물체는 정적 층에서 시작하고, 움직이면 동적 층으로 갔다가 100번 쉰 뒤 돌아온다. 움직일 수
 // 있는 물체는 처음부터 100번 쉬어야 한다.
@@ -707,13 +580,22 @@ TEST(VirtualShadowSceneState_SurvivesAllocationFailures) {
 }
 
 // 임의의 사건을 이어 넣으며, 그려진 것을 인스턴스마다 따로 세어 견준다. 달라진 인스턴스의 옛 자리와
-// 새 자리는 그것이 든 층까지 상자가 덮어야 하고, 달라진 것이 없으면 상자도 없어야 한다.
+// 새 자리는 그것이 든 층까지 상자가 덮어야 하고, 달라진 것이 없으면 상자도 없어야 한다. 행마다 캐시
+// 방식이 다르다: Static이 옮긴 것은 달라진 것이 아니지만, 지나온 자리는 모두 물체를 다시 그릴 때
+// 덮여야 한다.
 constexpr uint32 SingleRows = 6;
 constexpr uint32 GroupRows = 2;
 constexpr uint32 RowCount = SingleRows + GroupRows;
 constexpr uint32 SlotCount = 70;
 constexpr uint32 ScreenCount = 3;
 constexpr uint32 ReaderCount = 2;
+constexpr RenderShadowCacheBehavior Behaviors[RowCount] = {
+    RenderShadowCacheBehavior::Auto,   RenderShadowCacheBehavior::Auto,
+    RenderShadowCacheBehavior::Rigid,  RenderShadowCacheBehavior::Static,
+    RenderShadowCacheBehavior::Always, RenderShadowCacheBehavior::Static,
+    RenderShadowCacheBehavior::Auto,   RenderShadowCacheBehavior::Static};
+// 자리 하나의 version에서 물체 전체의 몫이다.
+constexpr uint32 ObjectVersion = 4096;
 
 // 자리 하나에 그려진 것이다.
 struct DrawnInstance {
@@ -723,6 +605,9 @@ struct DrawnInstance {
     uint32 version = 0;
     Vec3d low;
     Vec3d high;
+    // 다시 그리지 않은 동안 지나온 자리의 합이다. 그 페이지에 아직 그려져 있을 수 있다.
+    Vec3d drawnLow;
+    Vec3d drawnHigh;
     // 그리는 거리 안인 화면의 bit와, 지역 광원에서 안인가다.
     uint32 views = 0;
     // views가 그려 둔 것과 맞는 화면이다. 쉬는 동안 바뀐 물체의 페이지는 이미 버려졌으므로 그
@@ -798,6 +683,7 @@ struct RandomBench {
                                                renderer_test::BoxMeshId(row % 2));
         add.id = renderer_test::InstanceId(row, object.generation);
         add.desc.maxDrawDistance = object.farthest;
+        add.desc.shadowCacheBehavior = Behaviors[row];
         add.desc.sectionMaterials = Span<const RenderMaterialId>(&object.material, 1);
         if (!isGroup) {
             SceneChangeList changes;
@@ -946,6 +832,26 @@ struct RandomBench {
         return listed;
     }
 
+    // 둘 다 있을 때, 다시 그리지 않아도 되는가다.
+    static bool IsSame(uint32 row, const DrawnInstance& before, const DrawnInstance& now) noexcept {
+        switch (Behaviors[row]) {
+        case RenderShadowCacheBehavior::Always:
+            // 프레임마다 다시 그리므로 자리가 바뀔 때만 알린다.
+            return before.low == now.low;
+
+        case RenderShadowCacheBehavior::Static:
+            return before.version / ObjectVersion == now.version / ObjectVersion &&
+                   before.isStatic == now.isStatic;
+
+        case RenderShadowCacheBehavior::Auto:
+        case RenderShadowCacheBehavior::Rigid:
+            break;
+        }
+
+        return before.version == now.version && before.isStatic == now.isStatic &&
+               before.low == now.low;
+    }
+
     // 지금 그려질 것이다. 쉬는 화면의 답은 앞의 것이다.
     DrawnInstance Now(uint32 row, uint32 slot, const DrawnInstance& before) noexcept {
         DrawnInstance now;
@@ -953,7 +859,7 @@ struct RandomBench {
         const bool isGroup = row >= SingleRows;
         Mat4d world = object.world;
         now.present = object.alive && object.casts && (isGroup || slot == 0);
-        now.version = object.version * 4096;
+        now.version = object.version * ObjectVersion;
         if (isGroup) {
             const Model::Slot& entry = model.SlotOf(row, slot);
             now.present = now.present && entry.occupied;
@@ -964,6 +870,8 @@ struct RandomBench {
         const Vec3d center = world.GetTranslation();
         now.low = center - Vec3d::Splat(50.0);
         now.high = center + Vec3d::Splat(50.0);
+        now.drawnLow = now.low;
+        now.drawnHigh = now.high;
         now.isStatic = now.present && bench.state.IsStatic(row);
         const auto isNear = [&](uint32 screen) noexcept {
             return object.farthest <= 0.0 ||
@@ -972,8 +880,7 @@ struct RandomBench {
         for (uint32 reader = 0; reader < ReaderCount; ++reader) {
             const uint32 bit = 1u << reader;
             const bool isRead = (reading & bit) != 0;
-            const bool isSame = before.present && now.present && before.version == now.version &&
-                                before.isStatic == now.isStatic && before.low == now.low;
+            const bool isSame = before.present && now.present && IsSame(row, before, now);
             const bool isKnown = isRead || (isSame && (before.known & bit) != 0);
             const bool inside = isRead ? isNear(reader) : (before.views & bit) != 0;
             now.known |= isKnown ? bit : 0u;
@@ -987,8 +894,8 @@ struct RandomBench {
         return now;
     }
 
-    // box가 층과 광원까지 맞는 상자 하나에 덮이는가다. views는 화면의 bit다.
-    bool IsCovered(const DrawnInstance& box, bool touchesStatic, uint32 views,
+    // [low, high]가 층과 광원까지 맞는 상자 하나에 덮이는가다. views는 화면의 bit다.
+    bool IsCovered(const Vec3d& low, const Vec3d& high, bool touchesStatic, uint32 views,
                    bool local) const noexcept {
         const auto covered = [&](uint32 slot) noexcept {
             for (const VirtualShadowChange& change : bench.state.Changes()) {
@@ -996,7 +903,7 @@ struct RandomBench {
                                          ? change.localLights
                                          : (change.views >> slot & 1u) != 0;
                 if (reaches && (!touchesStatic || change.touchesStatic) &&
-                    Covers(change, box.low, box.high)) {
+                    Covers(change, low, high)) {
                     return true;
                 }
             }
@@ -1020,26 +927,42 @@ struct RandomBench {
         for (uint32 row = 0; row < RowCount; ++row) {
             for (uint32 slot = 0; slot < SlotCount; ++slot) {
                 DrawnInstance& before = model.drawn[usize{row} * SlotCount + slot];
-                const DrawnInstance now = Now(row, slot, before);
+                DrawnInstance now = Now(row, slot, before);
                 const bool same =
-                    before.present == now.present &&
-                    (!now.present || (before.version == now.version &&
-                                      before.isStatic == now.isStatic && before.low == now.low));
+                    before.present == now.present && (!now.present || IsSame(row, before, now));
                 if (!same) {
                     ++changed;
-                    missing += before.present && !IsCovered(before, before.isStatic, before.views,
-                                                            before.local)
+                    // 묶음에서 자리 하나만 지웠으면 마지막 자리만 지운다(13.3절).
+                    const bool isSlotGone =
+                        !now.present && model.objects[row].alive && model.objects[row].casts;
+                    const Vec3d low = isSlotGone ? before.low : before.drawnLow;
+                    const Vec3d high = isSlotGone ? before.high : before.drawnHigh;
+                    missing += before.present && !IsCovered(low, high, before.isStatic,
+                                                            before.views, before.local)
                                    ? 1u
                                    : 0u;
-                    missing += now.present && !IsCovered(now, now.isStatic, now.views, now.local)
+                    missing += now.present && !IsCovered(now.low, now.high, now.isStatic, now.views,
+                                                         now.local)
                                    ? 1u
                                    : 0u;
                 } else if (now.present) {
+                    wandered += before.low == now.low ? 0u : 1u;
+                    now.drawnLow = ComponentMin(before.drawnLow, now.low);
+                    now.drawnHigh = ComponentMax(before.drawnHigh, now.high);
                     const uint32 views = (before.views ^ now.views) & before.known & now.known;
                     unknown += (now.known & ~before.known) != 0 ? 1u : 0u;
                     const bool local = before.local != now.local;
                     changed += views != 0 || local ? 1u : 0u;
-                    missing += IsCovered(now, now.isStatic, views, local) ? 0u : 1u;
+                    missing += IsCovered(now.drawnLow, now.drawnHigh, now.isStatic, views, local)
+                                   ? 0u
+                                   : 1u;
+                    // 다른 까닭으로 물체 전체를 다시 그렸으면 지나온 자리에 남은 것이 없다.
+                    if ((before.views | now.views) != 0 && (before.local || now.local) &&
+                        IsCovered(before.drawnLow, before.drawnHigh, now.isStatic,
+                                  before.views | now.views, true)) {
+                        now.drawnLow = now.low;
+                        now.drawnHigh = now.high;
+                    }
                 }
 
                 before = now;
@@ -1055,6 +978,8 @@ struct RandomBench {
     // 마지막 Compare에서, 쉬다 돌아와 견줄 것이 없던 화면을 가진 인스턴스의 수다. 상자가 더 나올 수
     // 있다.
     uint32 unknown = 0;
+    // 다시 그리지 않고 옮긴 인스턴스의 수다.
+    uint32 wandered = 0;
     // 읽는 화면의 bit다.
     uint32 reading = (1u << ReaderCount) - 1;
 };
@@ -1063,6 +988,7 @@ TEST(VirtualShadowSceneState_CoversRandomChanges) {
     uint32 quiet = 0;
     uint32 busy = 0;
     uint32 becameStatic = 0;
+    uint32 wandered = 0;
     for (uint64 seed = 1; seed <= 6; ++seed) {
         RandomBench bench(seed);
         REQUIRE(bench.bench.scene.ready && bench.model.ready);
@@ -1107,10 +1033,11 @@ TEST(VirtualShadowSceneState_CoversRandomChanges) {
 
         CHECK(missing == 0);
         CHECK(noisy == 0);
+        wandered += bench.wandered;
     }
 
     // 시험이 두 갈래를 모두 지났다.
-    CHECK(quiet > 1000 && busy > 500 && becameStatic > 0);
+    CHECK(quiet > 1000 && busy > 500 && becameStatic > 0 && wandered > 500);
 }
 
 } // namespace rocks::virtual_shadow_scene_state_test

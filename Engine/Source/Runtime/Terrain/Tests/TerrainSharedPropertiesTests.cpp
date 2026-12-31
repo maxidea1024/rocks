@@ -233,6 +233,7 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
     proxy.castFarShadow = false;
     proxy.castHiddenShadow = true;
     proxy.castShadowAsTwoSided = true;
+    proxy.shadowCacheBehavior = ShadowCacheBehavior::Static;
     proxy.affectDistanceFieldLighting = false;
     proxy.affectDynamicIndirectLighting = false;
     proxy.lightingChannels.channel0 = false;
@@ -380,6 +381,7 @@ void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
     put("castFarShadow", region.castFarShadow == owner.castFarShadow);
     put("castHiddenShadow", region.castHiddenShadow == owner.castHiddenShadow);
     put("castShadowAsTwoSided", region.castShadowAsTwoSided == owner.castShadowAsTwoSided);
+    put("shadowCacheBehavior", region.shadowCacheBehavior == owner.shadowCacheBehavior);
     put("affectDistanceFieldLighting",
         region.affectDistanceFieldLighting == owner.affectDistanceFieldLighting);
     put("affectDynamicIndirectLighting",

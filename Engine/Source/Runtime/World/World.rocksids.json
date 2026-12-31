@@ -6310,6 +6310,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::shadowCacheBehavior_",
+      "id": "463c6253032e40c49698e2468c139f99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::singleSampleShadowFromStationaryLights_",
       "id": "728bc4d6bd4f45f4a8f9d8222fb153cd",
       "aliases": [],
@@ -9266,6 +9273,13 @@
       "kind": "type",
       "name": "rocks::SceneComponent",
       "id": "15541c1170f742ab9e8beacde7ab7926",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ShadowCacheBehavior",
+      "id": "8e6319436a7d41619bd5fe7ad40eafd7",
       "aliases": [],
       "retired": false
     },

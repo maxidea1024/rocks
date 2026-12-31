@@ -285,6 +285,9 @@ TEST(Primitive_SettersValidateWithoutMobility) {
         CHECK(shape.LightmapType() == LightmapType::Default);
         shape.SetLightmapType(LightmapType::ForceVolumetric);
         CHECK(shape.LightmapType() == LightmapType::ForceVolumetric);
+        CHECK(shape.ShadowCacheBehavior() == ShadowCacheBehavior::Auto);
+        shape.SetShadowCacheBehavior(ShadowCacheBehavior::Rigid);
+        CHECK(shape.ShadowCacheBehavior() == ShadowCacheBehavior::Rigid);
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(shape.LightBakeSettings() == LightBakePrimitiveSettings{});
         LightBakePrimitiveSettings bake;
@@ -802,6 +805,7 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
 
             // 굽기 필드 저장 왕복(Ignis 14.8.1절).
             shape.SetLightmapType(LightmapType::ForceSurface);
+            shape.SetShadowCacheBehavior(ShadowCacheBehavior::Static);
 #if ROCKS_WITH_EDITOR_DATA
             LightBakePrimitiveSettings bake;
             bake.shadowIndirectOnly = true;
@@ -947,6 +951,7 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
         CHECK(data.Size() == 3 && data[0] == 0.0f && data[1] == 0.25f && data[2] == 0.5f);
         CHECK(shape->CustomPrimitiveData().Size() == 3 && shape->CustomPrimitiveData()[0] == 0.0f);
         CHECK(shape->LightmapType() == LightmapType::ForceSurface);
+        CHECK(shape->ShadowCacheBehavior() == ShadowCacheBehavior::Static);
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(shape->LightBakeSettings().shadowIndirectOnly);
         CHECK(shape->LightBakeSettings().useEmissiveForStaticLighting);

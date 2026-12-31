@@ -163,7 +163,12 @@ private:
         // 움직이지 않으므로 정적 층에 둘 수 있다.
         RowStill = 1u << 8,
         // 마지막 갱신 뒤에 그리지 못했다. ReadRow는 켜지 않으므로 다음 갱신이 이 행을 다시 본다.
-        RowUndrawn = 1u << 9
+        RowUndrawn = 1u << 9,
+        // 정점의 움직임을 보지 않는다(RenderShadowCacheBehavior의 Rigid와 Static — 13.3절). 상자는
+        // 다시 그리지 않은 동안 그려졌을 수 있는 자리의 합이다.
+        RowIgnoresMotion = 1u << 10,
+        // 옮겨도 정적 층에 둔다(Static).
+        RowAlwaysStatic = 1u << 11
     };
 
     // 장면 행 하나의 기억이다. 모든 행을 훑으므로 작게 둔다.
@@ -213,8 +218,12 @@ private:
     Result<void> FindTouchedRows(const VirtualShadowStateInputs& inputs) noexcept;
     Result<void> UpdateRow(const RenderScene& scene, uint32 row, Row now) noexcept;
     Result<void> UpdateKnownRow(const RenderScene& scene, uint32 row, Row& now) noexcept;
+    // now의 상자를 known의 상자까지 감싸게 넓힌다. 이미 그 안이면 known의 상자 그대로다.
+    static void JoinBox(Row& now, const Row& known) noexcept;
+    static void SetBox(Row& row, const BoxSphereBounds<double>& bounds) noexcept;
+    // 바뀐 자리마다 상자를 낸다. seesMoves가 거짓이면 옮기기만 한 자리는 뺀다.
     Result<void> AddSlotChanges(const RenderScene& scene, uint32 row, bool readsValues,
-                                bool touchesStatic, bool& changed) noexcept;
+                                bool seesMoves, bool touchesStatic, bool& changed) noexcept;
     Result<void> AddRowBox(const Row& row, bool touchesStatic) noexcept;
     TerrainRow ReadTerrain(const VirtualShadowStateInputs& inputs, uint32 row) const noexcept;
     // WPO를 끄는 단계가 바뀐 화면의 방향광에 이런 물체의 상자를 낸다.

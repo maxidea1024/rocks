@@ -722,6 +722,7 @@ TEST(WorldIntegration_RenderSceneSendsDrawDistanceAndWorldOffset) {
     CHECK(desc.evaluateWorldPositionOffset && desc.worldPositionOffsetWritesVelocity &&
           desc.worldPositionOffsetDisableDistance == 0.0);
     CHECK(desc.distanceFieldSelfShadowBias == 0.0f);
+    CHECK(desc.shadowCacheBehavior == render::RenderShadowCacheBehavior::Auto);
 
     REQUIRE(
         rig.world->With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
@@ -737,6 +738,21 @@ TEST(WorldIntegration_RenderSceneSendsDrawDistanceAndWorldOffset) {
     CHECK(!desc.evaluateWorldPositionOffset && !desc.worldPositionOffsetWritesVelocity &&
           desc.worldPositionOffsetDisableDistance == 2500.0);
     CHECK(desc.distanceFieldSelfShadowBias == 15.0f);
+
+    // 가상 그림자의 캐시 방식(VirtualShadows 13.3절)은 바꿀 때마다 인스턴스를 다시 추가한다.
+    constexpr ShadowCacheBehavior Behaviors[] = {
+        ShadowCacheBehavior::Always, ShadowCacheBehavior::Rigid, ShadowCacheBehavior::Static};
+    constexpr render::RenderShadowCacheBehavior Sent[] = {
+        render::RenderShadowCacheBehavior::Always, render::RenderShadowCacheBehavior::Rigid,
+        render::RenderShadowCacheBehavior::Static};
+    for (usize index = 0; index < 3; ++index) {
+        REQUIRE(rig.world->With<StaticMeshComponent>(
+            component, [behavior = Behaviors[index]](StaticMeshComponent& value) noexcept {
+                value.SetShadowCacheBehavior(behavior);
+            }));
+        REQUIRE(added());
+        CHECK(desc.shadowCacheBehavior == Sent[index]);
+    }
 }
 
 // custom depth 값(Renderer 51.9.5절 PP6b)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.

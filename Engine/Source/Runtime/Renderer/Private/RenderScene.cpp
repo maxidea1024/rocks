@@ -260,20 +260,21 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       sortPriority_(allocator), sortDistanceOffset_(allocator), meshBounds_(allocator),
       worldBounds_(allocator), dirtyPending_(allocator), sectionsChanged_(allocator),
       negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
-      materialRevision_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
-      rows_(allocator), rowLods_(allocator), instanceLods_(allocator), kind_(allocator),
-      skins_(allocator), skinSlot_(allocator), freeSkinSlots_(allocator), cloths_(allocator),
-      groups_(allocator), groupsMovedThis_(allocator), groupsMovedLast_(allocator),
-      indirectRows_(allocator), splines_(allocator), splinesMovedThis_(allocator),
-      splinesMovedLast_(allocator), keptMaterials_(allocator), keptStates_(allocator),
-      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
-      removedRows_(allocator), changedSectionRows_(allocator), movedThisFrame_(allocator),
-      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
-      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), virtualTextureVolumes_(allocator),
-      virtualTextureRows_(allocator), virtualTexturePreloads_(allocator), meshPrepares_(allocator),
-      terrains_(allocator), terrainVirtualTextures_(allocator), volumeLightmaps_(allocator),
-      lightmapTexels_(allocator), idleMovables_(allocator) {
+      shadowShapeFrame_(allocator), shadowCacheBehavior_(allocator), materialRevision_(allocator),
+      transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), rowLods_(allocator),
+      instanceLods_(allocator), kind_(allocator), skins_(allocator), skinSlot_(allocator),
+      freeSkinSlots_(allocator), cloths_(allocator), groups_(allocator),
+      groupsMovedThis_(allocator), groupsMovedLast_(allocator), indirectRows_(allocator),
+      splines_(allocator), splinesMovedThis_(allocator), splinesMovedLast_(allocator),
+      keptMaterials_(allocator), keptStates_(allocator), clothScratchEntries_(allocator),
+      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
+      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
+      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
+      virtualTexturePreloads_(allocator), meshPrepares_(allocator), terrains_(allocator),
+      terrainVirtualTextures_(allocator), volumeLightmaps_(allocator), lightmapTexels_(allocator),
+      idleMovables_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -363,6 +364,8 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(negativeDeterminant_, rows);
     ensure(dirtyFrame_, rows);
     ensure(shapeFrame_, rows);
+    ensure(shadowShapeFrame_, rows);
+    ensure(shadowCacheBehavior_, rows);
     ensure(materialRevision_, rows);
     ensure(transformFrame_, rows);
     ensure(teleportFrame_, rows);
@@ -418,6 +421,8 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(negativeDeterminant_, rows);
     ResizeReserved(dirtyFrame_, rows);
     ResizeReserved(shapeFrame_, rows);
+    ResizeReserved(shadowShapeFrame_, rows);
+    ResizeReserved(shadowCacheBehavior_, rows);
     ResizeReserved(materialRevision_, rows);
     ResizeReserved(transformFrame_, rows);
     ResizeReserved(teleportFrame_, rows);
@@ -687,6 +692,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         drawsBackFaces_[row] = desc.drawBackFaces;
         customDepth_[row] = desc.customDepth;
         occlusionTest_[row] = desc.occlusionTest;
+        shadowCacheBehavior_[row] =
+            particles ? RenderShadowCacheBehavior::Auto : desc.shadowCacheBehavior;
         SetStaticLighting(row, desc.staticLighting, desc.unbuiltLightmap);
         drawDistance_[row] = DrawDistanceRange{desc.minDrawDistance, desc.maxDrawDistance};
         distanceFieldSelfShadowBias_[row] = desc.distanceFieldSelfShadowBias;
@@ -769,7 +776,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             RebuildIndirectItems(row, materials);
         }
 
-        MarkShapeDirty(row, frame);
+        MarkShapeDirty(row, frame, ShapeCause::Transform);
     }
 
     ApplyInstanceGroupUpdates(changes, frame);
@@ -868,7 +875,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             (void)skin.previousWeights.TryAppend(pose.morphWeights);
         }
 
-        MarkShapeDirty(row, frame);
+        MarkShapeDirty(row, frame, ShapeCause::Vertices);
     }
 
     // 천 결과(38.5e절 RS12e — skin pose 뒤)다. 갱신은 행의 천 자료 전체를 바꾼다(빈 자료는 끈다).
@@ -883,7 +890,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         if (ApplyClothUpdate(update, frame)) {
-            MarkShapeDirty(update.id.slot.index, frame);
+            MarkShapeDirty(update.id.slot.index, frame, ShapeCause::Vertices);
             clothChangeFrame_ = frame;
         }
     }
@@ -1020,7 +1027,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             if (dirtyPending_[row]) {
                 MarkShapeDirty(row, frame);
             } else if (viewDistanceScaleChanged_ && worldOffsetDisableDistance_[row] > 0.0) {
-                MarkShapeDirty(row, frame);
+                MarkShapeDirty(row, frame, ShapeCause::Vertices);
             } else if (const RenderInstanceGroup* group =
                            viewDistanceScaleChanged_ ? InstanceGroup(row) : nullptr;
                        group != nullptr && DependsOnViewDistance(group->Values())) {
@@ -1490,8 +1497,13 @@ void RenderScene::ApplyInstanceGroupUpdates(const SceneChangeList& changes, uint
             virtualTextureRows_.DamagePart(row, InstanceGroupUpdateBox(row, update, whole));
         }
 
-        if (changed.shape || (changed.materialInputs && DepthUsesMaterial(row))) {
+        const bool usesInputs = changed.materialInputs && DepthUsesMaterial(row);
+        if (changed.shape || usesInputs) {
             shapeFrame_[row] = frame;
+            // 자리를 옮기기만 한 것은 변환이 달라진 것과 같다.
+            if (changed.members || usesInputs || ShadowSees(row, ShapeCause::Transform)) {
+                shadowShapeFrame_[row] = frame;
+            }
         }
 
         if (group.HasMoving()) {
@@ -1749,15 +1761,36 @@ void RenderScene::ListDirty(uint32 row, uint64 frame) noexcept {
     }
 }
 
-void RenderScene::MarkRowShape(uint32 row, uint64 frame) noexcept {
+bool RenderScene::ShadowSees(uint32 row, ShapeCause cause) const noexcept {
+    switch (shadowCacheBehavior_[row]) {
+    case RenderShadowCacheBehavior::Rigid:
+        return cause != ShapeCause::Vertices;
+
+    case RenderShadowCacheBehavior::Static:
+        return cause == ShapeCause::Other;
+
+    case RenderShadowCacheBehavior::Auto:
+    case RenderShadowCacheBehavior::Always:
+        break;
+    }
+
+    return true;
+}
+
+void RenderScene::MarkRowShape(uint32 row, uint64 frame, ShapeCause cause) noexcept {
     shapeFrame_[row] = frame;
+    if (!ShadowSees(row, cause)) {
+        return;
+    }
+
+    shadowShapeFrame_[row] = frame;
     if (kind_[row] == RenderInstanceKind::InstancedStaticMesh) {
         groups_[row]->MarkRowShape(frame);
     }
 }
 
-void RenderScene::MarkShapeDirty(uint32 row, uint64 frame) noexcept {
-    MarkRowShape(row, frame);
+void RenderScene::MarkShapeDirty(uint32 row, uint64 frame, ShapeCause cause) noexcept {
+    MarkRowShape(row, frame, cause);
     virtualTextureRows_.Touch(row);
     MarkDirty(row, frame);
 }

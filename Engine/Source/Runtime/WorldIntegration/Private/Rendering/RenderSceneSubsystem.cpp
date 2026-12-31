@@ -52,6 +52,11 @@ namespace rocks {
 
 namespace {
 
+// component와 렌더 데이터의 가상 그림자 캐시 방식은 같은 순서다(VirtualShadows 13.3절).
+static_assert(static_cast<uint32>(ShadowCacheBehavior::Static) ==
+                  static_cast<uint32>(render::RenderShadowCacheBehavior::Static),
+              "ShadowCacheBehavior must match RenderShadowCacheBehavior");
+
 // component와 렌더 데이터의 스텐실 쓰기 방식은 같은 순서다(Renderer 51.9.5절 PP6b).
 static_assert(static_cast<uint32>(RendererStencilMask::Default) ==
                       static_cast<uint32>(render::RenderStencilMask::Default) &&
@@ -142,6 +147,9 @@ void ReadPrimitiveRowValues(const PrimitiveComponent& component, Mat4d& matrix, 
     // state를 다시 만들어 늘 추가로 실린다.
     distances.translucencySortPriority = component.TranslucencySortPriority();
     distances.translucencySortDistanceOffset = component.TranslucencySortDistanceOffset();
+    // 가상 그림자의 캐시 방식(VirtualShadows 13.3절)이다. setter가 render state를 다시 만든다.
+    distances.shadowCacheBehavior =
+        static_cast<render::RenderShadowCacheBehavior>(component.ShadowCacheBehavior());
     // custom depth(Renderer 51.9.5절 PP6b)다.
     customDepth.enabled = component.RendersCustomDepth();
     customDepth.stencilValue = static_cast<uint8>(component.CustomDepthStencilValue());
@@ -2384,6 +2392,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
             entry.desc.drawBackFaces = distances.drawBackFaces;
+            entry.desc.shadowCacheBehavior = distances.shadowCacheBehavior;
             entry.desc.sectionMaterials = sectionMaterials;
             entry.desc.sectionStates = sectionStates;
             if (primitive.kind == render::RenderInstanceKind::SplineMesh) {

@@ -12,6 +12,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderPrimitiveVirtualTexture.h>
+#include <RenderData/RenderShadowCacheBehavior.h>
 #include <RenderData/RenderTerrainVirtualTexture.h>
 #include <RenderData/TerrainHeightBlocks.h>
 
@@ -132,6 +133,9 @@ struct TerrainRenderDesc {
     bool castShadow = true;
     // 그림자를 양면으로 드리우는가다(UE bCastShadowAsTwoSided — Renderer 53.3절).
     bool castShadowTwoSided = false;
+    // 무엇이 달라졌을 때 가상 그림자를 다시 그리는가다(Docs/Design/VirtualShadows 13.3절). 지형에서
+    // Static은 Rigid와 같다.
+    RenderShadowCacheBehavior shadowCacheBehavior = RenderShadowCacheBehavior::Auto;
     // custom depth pass에 그리는가와 그때 쓰는 stencil 값, 쓰는 방식이다(Renderer 37.5s절 6).
     bool renderCustomDepth = false;
     uint8 customDepthStencilValue = 0;

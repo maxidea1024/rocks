@@ -536,6 +536,18 @@ public:
         return shapeFrame_[row];
     }
 
+    // 가상 그림자가 보는 ShapeFrame이다(Docs/Design/VirtualShadows 13.3절). 행이 고른 캐시 방식이
+    // 보지 않는 까닭이면 오르지 않는다: Rigid는 정점의 움직임, Static은 변환도 보지 않는다. Auto와
+    // Always면 ShapeFrame과 같다.
+    uint64 ShadowShapeFrame(uint32 row) const noexcept {
+        return shadowShapeFrame_[row];
+    }
+
+    // 행이 고른 가상 그림자의 캐시 방식이다. 입자는 늘 Auto다.
+    RenderShadowCacheBehavior ShadowCacheBehavior(uint32 row) const noexcept {
+        return shadowCacheBehavior_[row];
+    }
+
     // 행이 쓰는 머티리얼 때문에 그림자 깊이가 달라질 수 있을 때마다 오르는 번호다(45.2.11절 TNR1c0
     // — ApplyMaterialChanges). 행을 다시 써도 되돌아가지 않는다. ShapeFrame과 함께 그림자 캐시의
     // 정적 시전 서명이 쓴다.
@@ -886,10 +898,20 @@ private:
     bool CheckLive(RenderInstanceId id, const char* command) noexcept;
     void Violation(const char* command, RenderInstanceId id, const char* reason) noexcept;
     void MarkDirty(uint32 row, uint64 frame) noexcept;
-    // 자리의 갱신이 아닌 까닭으로 모양이 바뀐 프레임을 적는다(ShapeFrame).
-    void MarkRowShape(uint32 row, uint64 frame) noexcept;
+    // 모양이 달라진 까닭이다. 가상 그림자의 캐시 방식이 가려 본다(ShadowShapeFrame).
+    enum class ShapeCause : uint8 {
+        // 스킨 자세, 천, WPO를 끄는 거리다.
+        Vertices,
+        Transform,
+        Other
+    };
+
+    // 행의 캐시 방식이 이 까닭을 보는가다.
+    bool ShadowSees(uint32 row, ShapeCause cause) const noexcept;
+    // 자리의 갱신이 아닌 까닭으로 모양이 바뀐 프레임을 적는다(ShapeFrame, ShadowShapeFrame).
+    void MarkRowShape(uint32 row, uint64 frame, ShapeCause cause = ShapeCause::Other) noexcept;
     // MarkRowShape에 더해 변경 행으로 둔다.
-    void MarkShapeDirty(uint32 row, uint64 frame) noexcept;
+    void MarkShapeDirty(uint32 row, uint64 frame, ShapeCause cause = ShapeCause::Other) noexcept;
     void UpdateWorldState(uint32 row) noexcept;
     // meshBounds_에 WPO 최대 변위를 더해 worldBounds_를 정한다(UE PadBounds).
     void UpdatePaddedBounds(uint32 row) noexcept;
@@ -1212,6 +1234,8 @@ private:
     Array<bool> negativeDeterminant_;
     Array<uint64> dirtyFrame_;
     Array<uint64> shapeFrame_;
+    Array<uint64> shadowShapeFrame_;
+    Array<RenderShadowCacheBehavior> shadowCacheBehavior_;
     Array<uint64> materialRevision_;
     // 변환 갱신을 받은 마지막 프레임이다(같은 프레임 두 번째 갱신 구분, 직전 이동 목록 판정).
     Array<uint64> transformFrame_;

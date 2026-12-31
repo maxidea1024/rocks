@@ -1179,6 +1179,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::shadowCacheBehavior",
+      "id": "cf9d2e2de68947769ca1034eef07525e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::simpleCollisionMipLevel",
       "id": "b235bdecec13468b9c4e06a26a88a32a",
       "aliases": [],

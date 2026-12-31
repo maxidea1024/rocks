@@ -31,6 +31,11 @@ namespace rocks {
 
 namespace {
 
+// component와 렌더 데이터의 가상 그림자 캐시 방식은 같은 순서다(VirtualShadows 13.3절).
+static_assert(static_cast<uint32>(ShadowCacheBehavior::Static) ==
+                  static_cast<uint32>(render::RenderShadowCacheBehavior::Static),
+              "ShadowCacheBehavior must match RenderShadowCacheBehavior");
+
 // component와 렌더 데이터의 stencil 쓰는 방식은 같은 순서다(Renderer 51.9.5절).
 static_assert(static_cast<uint32>(RendererStencilMask::Default) ==
                       static_cast<uint32>(render::RenderStencilMask::Default) &&
@@ -209,6 +214,8 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     desc.lodBias = 0;
     desc.castShadow = component.CastsShadow() && component.CastsDynamicShadow();
     desc.castShadowTwoSided = component.CastsShadowAsTwoSided();
+    desc.shadowCacheBehavior =
+        static_cast<render::RenderShadowCacheBehavior>(component.ShadowCacheBehavior());
     desc.castContactShadow = component.CastsContactShadow();
     desc.receivesDecals = component.ReceivesDecals();
     desc.affectDistanceFieldLighting = component.AffectsDistanceFieldLighting();

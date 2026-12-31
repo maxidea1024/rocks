@@ -15,6 +15,7 @@ TerrainPolyteDrawSettings::Of(const TerrainComponent& component) noexcept {
     settings.castVolumetricTranslucentShadow =
         settings.castShadow && component.CastsVolumetricTranslucentShadow();
     settings.castShadowAsTwoSided = component.CastsShadowAsTwoSided();
+    settings.shadowCacheBehavior = component.ShadowCacheBehavior();
     settings.receivesDecals = component.ReceivesDecals();
     settings.holdout = component.IsHoldout();
     settings.renderCustomDepth = component.RendersCustomDepth();
@@ -30,6 +31,7 @@ Result<void> TerrainPolyteDrawSettings::ApplyTo(StaticMeshComponent& mesh) const
     mesh.SetCastContactShadow(castContactShadow);
     mesh.SetCastVolumetricTranslucentShadow(castVolumetricTranslucentShadow);
     mesh.SetCastShadowAsTwoSided(castShadowAsTwoSided);
+    mesh.SetShadowCacheBehavior(shadowCacheBehavior);
     mesh.SetReceivesDecals(receivesDecals);
     mesh.SetHoldout(holdout);
     mesh.SetRenderCustomDepth(renderCustomDepth);

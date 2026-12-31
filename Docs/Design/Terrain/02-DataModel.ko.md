@@ -196,7 +196,7 @@ UE 공유 속성 중 들이는 것(근거 `LandscapeProxy.h` 줄 번호, 기본�
 | `useDynamicMaterialInstance` | `bUseDynamicMaterialInstance`(945) | 덮어쓰기 가능 | 끔(켜면 실행 중에 머티리얼 값을 바꾸는 API를 쓸 수 있다 — 14.7.4절) |
 | `perLodOverrideMaterials` | (494) | 덮어쓰기 가능 | 비움 |
 | `negativeZBoundsExtension`·`positiveZBoundsExtension` | (671·677) | 덮어쓰기 가능 | 0 |
-| 그림자 마커(`castShadow`·`castDynamicShadow`·`castStaticShadow`·`castContactShadow`·`castFarShadow`·`castHiddenShadow`·`castShadowAsTwoSided`) | (742–771) | 덮어쓰기 가능 | 켬·켬·켬·켬·켬·끔·끔(UE 생성자 — `L/Private/Landscape.cpp:1750–1767`) |
+| 그림자 마커(`castShadow`·`castDynamicShadow`·`castStaticShadow`·`castContactShadow`·`castFarShadow`·`castHiddenShadow`·`castShadowAsTwoSided`·`shadowCacheBehavior`) | (742–771) | 덮어쓰기 가능 | 켬·켬·켬·켬·켬·끔·끔·`Auto`(UE 생성자 — `L/Private/Landscape.cpp:1750–1767`) |
 | `affectDistanceFieldLighting`·`affectDynamicIndirectLighting` | (775·779) | 덮어쓰기 가능 | 켬·켬 |
 | `lightingChannels` | (789) | 덮어쓰기 가능 | |
 | `renderCustomDepth`·`customDepthStencilWriteMask`·`customDepthStencilValue` | (822–830) | 덮어쓰기 가능 | 끔 |
