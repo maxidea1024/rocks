@@ -195,7 +195,7 @@ inline constexpr uint32 MaxStructDepth = 16;
 // 필드별 maxElements를 걸지 않는다 — 상한을 낮춰도 기존 데이터가 열리고 다시 저장할 때 드러난다).
 // MetaCompiler·TypeRegistry·codec이 같은 값을 쓴다.
 inline constexpr uint32 DefaultMaxElements = 65536;
-inline constexpr uint32 MaxArrayElements = 1048576;
+inline constexpr uint32 MaxArrayElements = 1u << 24;
 
 // 필드 종류다. Event는 리플렉션 이벤트 필드(Object/Event.h의 Event<Args...> — Docs/Design/
 // EventReflection.ko.md ED9·ED15)다: 값 의미가 없어(value는 Opaque) 값 경로(저장·diff·클래스

@@ -1606,8 +1606,8 @@ TEST(ArrayGraph_PerFieldMaxElementsAndGraphTotals) {
 
 // 값 byte 한도(4 MiB로 낮춘 한도 — 기본 64 MiB 경계는 GraphLimitTests): U64 원소 524,287개(payload
 // 정확히 4 MiB)는 저장·복원되고 하나 더면 저장이 CapacityExceeded다. 배열 원소 수 상한
-// MaxArrayElements: bool 1,048,576개는 왕복하고 저장 count를 하나 늘린 입력은 로드가 생성자 전에
-// CapacityExceeded다.
+// MaxArrayElements: 저장 count를 상한보다 하나 크게 바꾼 입력은 로드가 생성자 전에
+// CapacityExceeded다(상한까지의 왕복은 BytesGraph_LimitsMatchArrayRules).
 TEST(ArrayGraph_ValueBytesAndMaxArrayElements) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
@@ -1624,6 +1624,9 @@ TEST(ArrayGraph_ValueBytesAndMaxArrayElements) {
         save.limits.maxValueBytes = 4 * 1024 * 1024;
         ObjectGraphLoadOptions load;
         load.limits.maxValueBytes = 4 * 1024 * 1024;
+        // 원소 누계 한도가 먼저 걸리지 않게 한다.
+        load.limits.maxTotalElements = NumericLimits<uint32>::Max();
+        constexpr uint32 Bits = 100000;
         {
             auto root = source.NewObject<Wide>(source.OwnerAccess(), WideId);
             REQUIRE(root);
@@ -1668,8 +1671,8 @@ TEST(ArrayGraph_ValueBytesAndMaxArrayElements) {
                 REQUIRE(borrowed);
                 Wide& wide = *borrowed.Value().Get().Value();
                 wide.values.Clear();
-                REQUIRE(wide.bits.TryReserve(MaxArrayElements));
-                for (usize index = 0; index < MaxArrayElements; ++index) {
+                REQUIRE(wide.bits.TryReserve(Bits));
+                for (usize index = 0; index < Bits; ++index) {
                     REQUIRE(wide.bits.TryPushBack(index % 3 == 0));
                 }
             }
@@ -1683,7 +1686,7 @@ TEST(ArrayGraph_ValueBytesAndMaxArrayElements) {
             bitsLoaded.Value().Reset();
             const usize payload = FindPayload(bits.Value().View(), BitsId, WireType::ValueArray);
             REQUIRE(payload != IndexNone);
-            REQUIRE(Read32(bits.Value().View(), payload + 4) == MaxArrayElements);
+            REQUIRE(Read32(bits.Value().View(), payload + 4) == Bits);
             Write32(bits.Value(), payload + 4, MaxArrayElements + 1);
             const uint32 constructed = Wide::Constructed;
             CHECK(LoadObjectGraph(allocator, target, types, target.OwnerAccess(),

@@ -213,7 +213,7 @@ internal static class ArrayRules
 {
     public const uint DefaultMaxElements = 65536;
 
-    public const uint MaxArrayElements = 1048576;
+    public const uint MaxArrayElements = 1u << 24;
 
     public const string Array = "Array";
 

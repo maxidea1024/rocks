@@ -56,7 +56,7 @@ bitfield bool은 새 종류가 아니다(`Bool`, wire Bool(1) — 14절).
 
 - 끝에 `ValueType key{}`를 붙인다. Map만 쓴다(그 밖은 Opaque).
 - `element`의 뜻을 넓힌다: Array·StaticArray·Set의 원소, Map의 값, Optional의 내부 형식.
-- `maxElements`: Array·Map·Set은 길이 상한(기본 65,536, 최대 1,048,576 — 지금과 같다). StaticArray는 **정확한 원소 수 N**이다.
+- `maxElements`: Array·Map·Set은 길이 상한(기본 65,536, 최대 16,777,216 — 배열과 같다). StaticArray는 **정확한 원소 수 N**이다.
 - `value.type`: 지금의 Enum·Struct·ObjectReference·SoftObjectReference에 더해 WeakObjectReference(기대 대상, 0 = Object)·ClassReference(Base 클래스 ID, 필수)·InstancedStruct(Base struct ID, 0 = 제한 없음).
 - `FieldTargetType`(MS/TypeSchema.h:149-151)은 컨테이너 종류(Array·StaticArray·Set·Map·Optional)면 `element`를 돌려준다. 새 `FieldKeyType`이 Map 키를 돌려준다.
 - 등록 규칙(RF 3.5절) 개정: `kind == ObjectReference` ⇔ value가 ObjectReference이거나, Array·StaticArray의 원소가 ObjectReference이거나, Map의 값이 ObjectReference(ObjectRefMap)다. WeakObjectReference는 `FieldKind::Value`다.

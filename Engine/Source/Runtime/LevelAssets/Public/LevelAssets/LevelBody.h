@@ -27,7 +27,7 @@ inline constexpr uint32 MaxLevelObjects = 1u << 20;
 inline constexpr uint32 MaxLevelTotalFields = 1u << 24;
 inline constexpr uint32 MaxLevelTotalElements = 1u << 26;
 inline constexpr usize MaxLevelBodyBytes = usize{1} << 30;
-inline constexpr usize MaxLevelValueBytes = usize{64} * 1024 * 1024;
+inline constexpr usize MaxLevelValueBytes = usize{256} * 1024 * 1024;
 
 // 레벨 본문의 graph 한도다. 외부 참조는 0이다(본문은 에셋 객체를 강한 참조로 가리키지 않는다 —
 // 2.3절). 작업량은 graph 기본 식 8 × (필드 + 원소 + byte)다.

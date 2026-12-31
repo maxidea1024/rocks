@@ -155,7 +155,7 @@ UE는 모듈 규칙에 리플렉션 헤더를 적지 않는다. UBT가 모듈 �
 | `Required` | 8 | ObjectRef·SoftObjectRef 필드와 그 배열(`ObjectRefArray`·`Array<SoftObjectRef>` — 원소마다 non-null, 5.6절)에만 쓸 수 있다(그 밖은 RMC2202). **패키지 저장·쿠킹에서** null이면 거부한다 — graph 저장 옵션 `rejectMissingRequired`(패키지 저장·쿠킹이 켠다, 스냅샷·복제 같은 다른 저장은 끈다)이 켜져 있으면 InvalidArgument, Soft 대상의 존재 확인은 패키지 저장·쿠킹(A1). **로드는 거부하지 않고** 진단(`RequiredMissing`)만 낸다 — 기존 필드에 `Required`를 붙여도 null을 가진 에셋을 열어 고칠 수 있어야 한다 |
 | `Name="…"` | — | 도구·명령행 이름(`toolName`). ASCII 식별자(`[A-Za-z_][A-Za-z0-9_]*`), 없으면 C++ 필드 이름. 상속 포함 대소문자 무시로 유일해야 한다(RMC2203). 직렬화는 필드 ID라 이름과 무관하다 |
 | `AssetBundles="a,b"` | — | 에셋 bundle 이름 목록(UE `meta=(AssetBundles=…)` — 에셋 A4e2a). 값(컨테이너 원소·Map 키·값 포함)이 SoftObjectRef·struct·InstancedStruct인 필드만, EditorOnly 필드와 AssetId 값 필드는 아니다(RMC2202 — EditorOnly struct 필드 안 멤버의 목록은 받고 태그 수집이 그 경로를 건너뛴다). 이름은 ASCII 식별자 1–64 byte, 1–16개, 중복 금지(RMC2212). 소프트 참조의 실효 bundle은 경로에 있는 목록들의 교집합이다(struct 필드의 목록은 사슬 제한). `FieldSchema::assetBundles`(정규 텍스트) — 저장 때 bundle 태그가 쓴다([AssetSystem](AssetSystem/10-Cooker.ko.md) 10.2절) |
-| `MaxElements=N` | — | 배열 길이 상한(5.5절 — 쓰기·저장에서 건다). 1..1,048,576(밖은 RMC2000), 없으면 65,536. 배열이 아닌 필드는 RMC2202 |
+| `MaxElements=N` | — | 배열 길이 상한(5.5절 — 쓰기·저장에서 건다). 1..16,777,216(밖은 RMC2000), 없으면 65,536. 배열이 아닌 필드는 RMC2202 |
 
 설정 계층(CF1)이 설정 struct 직접 멤버의 설정 지정자 `UserConfig`·`ConsoleName="…"`·`RestartRequired`·`StartupOnly`·`RenderRead`·`DevelopmentOnly`를 더한다(`FieldFlags`가 아니라 `SettingsFieldSchema`에 실린다 — [설정 계층](ConfigSystem.ko.md) 7절, RMC2210·RMC2202). 출시 제외 `ShippingExcluded`는 쿠킹(CF5) 때 더한다.
 
@@ -435,7 +435,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema&, Ru
 
 ### 5.5 한도
 
-- 필드별 길이 상한 `MaxElements`: 기본 65,536, 최대 1,048,576(`MaxArrayElements`). 인코딩된 필드 값은 그래프 `maxValueBytes`(A0-Od1부터 64 MiB, 그 전 4 MiB)도 지켜야 한다(넘으면 CapacityExceeded — 4 MiB에서는 U64 원소 약 52만 개·U32 원소 약 104만 개가 한계였고, 64 MiB에서는 고정 폭 원소는 `MaxArrayElements`가 먼저 막는다).
+- 필드별 길이 상한 `MaxElements`: 기본 65,536, 최대 16,777,216(`MaxArrayElements` — 1,048,576이었고 [묶음 배열](PackedStructArray.ko.md) 5절에서 올렸다). 인코딩된 필드 값은 그래프 `maxValueBytes`(A0-Od1부터 64 MiB, 그 전 4 MiB)도 지켜야 한다(넘으면 CapacityExceeded — 4 MiB에서는 U64 원소 약 52만 개·U32 원소 약 104만 개가 한계였고, 64 MiB에서는 U32 원소 약 1,677만 개다).
 - **강제 지점**: 필드별 `MaxElements`는 리플렉션 쓰기(경로 접근 7절)·저장(encode)에서 건다. **로드(decode)는 필드별 `MaxElements`를 걸지 않고** 배열마다 `MaxArrayElements`와 그래프 한도(`maxValueBytes`·`maxTotalElements`·work)로만 막는다 — `MaxElements`를 낮춰도 기존 에셋이 열리고, 넘친 데이터는 다시 저장할 때 경로가 붙은 CapacityExceeded로 드러난다(UE도 로드에 필드별 상한이 없다, 12절 결정 13). Registry 변경 API(`AddReference` 등)와 C++ 직접 사용에는 걸지 않는다(Level의 actor 목록 같은 런타임 목록을 막지 않는다 — 넘친 목록은 저장할 때 오류다).
 - 그래프 전체: B4가 중첩 struct TLV를 `maxTotalFields`에 세기 시작하며 그 기본값을 4,096에서 A0-O 목표치인 1,048,576으로 올리고(필드 3개짜리 struct 배열이 원소 약 1,366개에서 막히지 않게 — Record별 `maxFields`는 남은 누계로 연다, 4.6절), B5가 `ObjectGraphLimits`에 `maxTotalElements`(기본 4,194,304)를 더한다. 바이트·작업량 한도 확장(그래프·필드 값 64 MiB, 작업량 8 × (필드 + 원소 + 바이트))은 A0-O의 graph v2가 정한다([ObjectFoundations](ObjectFoundations.ko.md) 5.6절·결정 5 — 원래 식 8 × (필드 + 원소)는 바이트 작업을 빼먹어 지금 상한보다 작았다).
 
@@ -445,7 +445,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema&, Ru
 
 **상수·스키마**
 
-- `DefaultMaxElements = 65536`, `MaxArrayElements = 1048576`(MetaSchema `TypeSchema.h`, MetaCompiler 규칙과 같은 값).
+- `DefaultMaxElements = 65536`, `MaxArrayElements = 16777216`(MetaSchema `TypeSchema.h`, MetaCompiler 규칙과 같은 값).
 - 배열 필드: `value = {Array, 0}`, `element` = 원소 형식, `maxElements ∈ [1, MaxArrayElements]`(MetaCompiler가 기본값을 채운다 — 스키마의 0은 "배열 아님" 하나뿐). 배열이 아닌 필드는 `element = {Opaque, 0}`, `maxElements = 0`.
 
 | C++ 형식 | FieldKind | 원소 | wire |
