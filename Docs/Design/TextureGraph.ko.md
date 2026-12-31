@@ -313,7 +313,7 @@ PR 8이 `GraphView`, `MaterialCompiler`, `MaterialCook`, `EditorMaterial`, `UiCo
 | 기반 | 만드는 곳 | 텍스처 그래프가 쓰는 것 |
 |---|---|---|
 | FL0a | 식생 설계 1.5절 | 프로젝트가 켜지 않은 엔진 플러그인의 모듈을 `Launch`가 첫 모듈을 시작하기 전에 표에서 뺀다. 켜진 플러그인의 `PostEngineInit` 모듈을 셸 뒤에 올린다 |
-| FL0b | 식생 설계 1.5절 | `ShellAssets`가 켜진 플러그인의 Runtime 모듈을 `SetExtraModules`로 받는다. 그래서 `TextureGraph` 타입이 에디터에 등록된다 |
+| FL0b | 식생 설계 1.5절 | 에셋 명령과 에디터 소스 프로젝트가 켜진 플러그인의 Runtime, Developer 모듈을 시작한다. 그래서 `TextureGraph` 타입이 그 도구들에도 등록된다. 에디터 셸은 에셋을 열기 전에 엔진 모듈 묶음이 `Default` 단계의 플러그인 모듈까지 시작하므로 따로 받을 것이 없다 |
 | FL0e | 식생 설계 1.4절 | 타입 id로 플러그인의 표시 이름, 형식 이름("Texture Graph"), 까닭(꺼짐, 빌드에 없음)을 묻는 조회와 그 문구 |
 | PS1 | ShaderSystem 16.7절 | `Shaders` 폴더를 `/Plugin/TextureGraph`로 연결한다. 켜진 플러그인을 고르는 `Projects`의 `FindBuiltPlugins` |
 | PS2 | ShaderSystem 16.7절 | 셰이더 모듈의 종류와 단계를 보는 정책 |
@@ -323,6 +323,8 @@ FL0b의 hook 묶음과 쿠킹 처리기 묶음은 쓰지 않는다. 텍스처 �
 **설치 SDK의 게임 빌드.** 지금 SDK의 Game 타깃 빌드는 엔진 플러그인 기술자를 보지 않아, 프로젝트가 엔진 플러그인을 적기만 해도(켜든 끄든) "unknown plugin" 오류로 멈춘다([Rocks Strata](RocksStrata/README.ko.md) 30.7절). 적지 않은 프로젝트는 기본으로 켜져 있고 빌드도 된다. 그래서 텍스처 그래프를 끄는 것은 FL0d가 이 오류를 없앤 뒤에야 SDK 프로젝트에서 온전하다. 이동은 FL0d를 기다리지 않고, 그때까지 이 한계를 [저장소 배치](../Guides/RepositoryLayout.ko.md)에 적는다.
 
 **번역.** 플러그인의 문구 테이블은 실행 중에 읽지 않는다. `HostTextService`는 엔진과 프로젝트의 루트만 읽는다. 영어는 원문이 코드에 있어 그대로 나온다. 지금은 영어 테이블만 있으므로 화면은 바뀌지 않지만, 번역을 넣기 전에 플러그인의 루트도 읽게 해야 한다(Localization의 후속). `EditorAgent`도 같다.
+
+`--run=text-sync`는 디스크의 모든 엔진 플러그인에서 문구를 모으므로, 프로젝트가 끈 플러그인도 빼지 않는다(FL0a).
 
 켜고 끈 것은 에디터를 다시 시작해야 반영된다. 실행 중에는 바뀌지 않는다(UE와 같다). 코드 모듈이 있는 프로젝트는 다시 빌드도 해야 한다. 프로젝트의 manifest가 빌드할 때의 플러그인 목록과 다르면 붙이기가 거부되고, 에디터가 다시 빌드 창을 보인다.
 
