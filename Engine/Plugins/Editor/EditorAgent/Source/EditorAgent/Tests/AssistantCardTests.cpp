@@ -10,6 +10,7 @@
 #include "AgentChatScene.h"
 #include "AssistantBlockScene.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <RasterCodec/RasterDecode.h>

@@ -1,8 +1,6 @@
 #include <Platform/File.h>
 #include <TestSupport/Test.h>
 
-#if ROCKS_PLATFORM_WINDOWS
-
 #include <Platform/Win64/WindowsHeadersBegin.h>
 
 #include <Windows.h>
@@ -66,5 +64,3 @@ TEST(FileSystem_AppAliasExists) {
 }
 
 } // namespace rocks::platform
-
-#endif

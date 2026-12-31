@@ -1,5 +1,6 @@
 #include "ClipboardDib.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Move.h>
 
 namespace rocks::platform {
@@ -62,7 +63,7 @@ Result<void> MakeBmpFromDib(Span<const uint8> dib, Array<uint8>& file) noexcept 
     }
 
     const uint64 size = uint64{dib.Size()} + FileHeaderBytes;
-    if (size > ~uint32{0}) {
+    if (size > NumericLimits<uint32>::Max()) {
         return Result<void>::Failure(ErrorCode::Overflow);
     }
 

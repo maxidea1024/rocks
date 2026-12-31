@@ -3,6 +3,8 @@
 #include "../Private/AgentChatMode.h"
 #include "AgentChatScene.h"
 
+#include <Base/InitializerList.h>
+
 using namespace rocks;
 
 // 규격과 상관없는 대화의 규칙을 시험한다: 기다리는 말, 문맥, 바뀐 것, 에디터의 물음, 되살리기.

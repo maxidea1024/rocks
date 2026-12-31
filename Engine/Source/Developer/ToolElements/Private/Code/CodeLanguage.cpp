@@ -109,7 +109,8 @@ constexpr StringView CSharpTypes[] = {
 
 using MadeTokenizer = Result<SharedPtr<const CodeTokenizer>>;
 
-bool IsAnyOf(StringView language, std::initializer_list<StringView> names) noexcept {
+template <usize Count>
+bool IsAnyOf(StringView language, const StringView (&names)[Count]) noexcept {
     for (const StringView name : names) {
         if (EqualsIgnoringAsciiCase(language, name)) {
             return true;

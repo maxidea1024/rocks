@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <EditorBackend/WorldEditing/LevelSelectionFocusBox.h>
 
 #include <Core/Math/MathUtility.h>

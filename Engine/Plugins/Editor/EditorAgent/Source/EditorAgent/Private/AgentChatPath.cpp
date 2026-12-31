@@ -1,5 +1,7 @@
 #include "AgentChatPath.h"
 
+#include <Platform/Path.h>
+
 namespace rocks::editor {
 
 bool IsAgentPathAbsolute(StringView path) noexcept {
@@ -54,7 +56,11 @@ StringView AgentPathFolder(StringView path) noexcept {
 }
 
 void AppendAgentNativePath(StringBuilderBase& out, StringView path) noexcept {
-#if ROCKS_PLATFORM_WINDOWS
+    if (platform::NativePathSeparator() == '/') {
+        out.Append(path);
+        return;
+    }
+
     // 글자가 여러 byte일 수 있어 '/' 사이를 통째로 붙인다.
     usize begin = 0;
     for (usize index = 0; index < path.ByteCount(); ++index) {
@@ -65,9 +71,6 @@ void AppendAgentNativePath(StringBuilderBase& out, StringView path) noexcept {
     }
 
     out.Append(path.SliceBytes(begin, path.ByteCount() - begin));
-#else
-    out.Append(path);
-#endif
 }
 
 } // namespace rocks::editor

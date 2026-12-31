@@ -2,6 +2,8 @@
 #include "../Private/AgentChatMode.h"
 #include "AgentChatScene.h"
 
+#include <Base/InitializerList.h>
+
 using namespace rocks;
 
 // Agent Client Protocol로 나누는 대화의 시험이다: 인사, 도구와 계획, 허락, 멈춤, 이어 가기, 선택.

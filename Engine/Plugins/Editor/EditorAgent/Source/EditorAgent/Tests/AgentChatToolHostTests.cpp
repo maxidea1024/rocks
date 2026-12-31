@@ -4,6 +4,7 @@
 // 거절과 물음, 미룬 부름의 실행과 취소, 대화의 편집과 undo, 레벨의 되돌리기.
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/InitializerList.h>
 #include <EditorBackend/Tests/EditorLevelSessionTestSupport.h>
 
 #include "../Private/AgentChatMode.h"

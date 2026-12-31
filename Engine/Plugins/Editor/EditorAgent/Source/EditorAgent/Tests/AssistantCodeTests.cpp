@@ -1,4 +1,4 @@
-#include "AssistantCode.h"
+#include "../Private/AssistantCode.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
