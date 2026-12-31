@@ -141,7 +141,7 @@ bool TerrainSharedNear(double left, double right) noexcept {
 }
 
 // 공유 속성 수다(에디터 데이터 빌드 — 에디터 전용 둘 포함).
-constexpr usize TerrainSharedFieldCount = 60;
+constexpr usize TerrainSharedFieldCount = 61;
 
 // 주인에 둘 값이다(모두 TerrainProxy 기본과 다르다).
 constexpr uint64 TerrainSharedGuidHigh = 0x11;
