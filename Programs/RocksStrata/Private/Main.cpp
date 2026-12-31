@@ -71,6 +71,9 @@ constexpr rocks::StringView SelfTestListArgument = "--self-test-list";
 constexpr rocks::StringView SelfTestFolderArgument = "--self-test-folder=";
 // 작은 화면에서 도는 것처럼 창을 놓는다(`--self-test-screen=1024x720` — 작업 영역의 크기).
 constexpr rocks::StringView SelfTestScreenArgument = "--self-test-screen=";
+// 켜 둔 에디터의 창을 밖의 스크립트가 찍게 한다(Docs/Design/RocksStrata 16.16절 —
+// `--capture-requests= <폴더>`).
+constexpr rocks::StringView CaptureRequestsArgument = "--capture-requests=";
 // 시작 화면 제목·버전 칸이다(Docs/Design/SplashScreen 6.1절 — 프로젝트가 생기면 " — <프로젝트>").
 constexpr rocks::TextLiteral SplashTitle = rocks::Invariant("Rocks Strata");
 constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
@@ -152,12 +155,13 @@ rocks::StringView ArgumentValue(rocks::Span<const rocks::StringView> arguments,
     return {};
 }
 
-// 값을 빠뜨린 self-test 인자가 없는지다(RocksStrata 16.15절). `--self-test-only=`나
+// 값을 빠뜨린 인자가 없는지다(RocksStrata 16.15절). `--self-test-only=`나
 // `--self-test-only Tryout`을 못 본 척하면 고른 것 대신 전부를 돈다.
 bool HasSelfTestValues(rocks::Span<const rocks::StringView> arguments) noexcept {
-    constexpr rocks::StringView Prefixes[] = {
-        SelfTestTypeArgument, SelfTestScriptsArgument, SelfTestOnlyArgument,  SelfTestSkipArgument,
-        SelfTestPartArgument, SelfTestFolderArgument,  SelfTestScreenArgument};
+    constexpr rocks::StringView Prefixes[] = {SelfTestTypeArgument,   SelfTestScriptsArgument,
+                                              SelfTestOnlyArgument,   SelfTestSkipArgument,
+                                              SelfTestPartArgument,   SelfTestFolderArgument,
+                                              SelfTestScreenArgument, CaptureRequestsArgument};
     for (const rocks::StringView argument : arguments) {
         for (const rocks::StringView prefix : Prefixes) {
             if (argument == prefix || argument == prefix.SliceBytes(0, prefix.ByteCount() - 1)) {
@@ -618,6 +622,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.selfTestPart = ArgumentValue(arguments, SelfTestPartArgument);
     args.selfTestList = HasArgument(arguments, SelfTestListArgument);
     args.selfTestFolder = ArgumentValue(arguments, SelfTestFolderArgument);
+    args.captureRequests = ArgumentValue(arguments, CaptureRequestsArgument);
     // 시작 레벨이다(38장 STD204 — UE 명령줄 맵 토큰).
     args.startupLevel = ArgumentValue(arguments, rocks::editor::StartupLevelArgument);
     // 프로젝트는 Launch가 풀었다(30.4절 6 — 위치 인자·기술자·게임 모듈 붙이기). 풀지 못한 인자는

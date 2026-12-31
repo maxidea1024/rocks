@@ -47,6 +47,7 @@
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
 #include "Shell/ShellOuterSubsystems.h"
+#include "Shell/ShellCaptureRequests.h"
 #include "Shell/ShellOutputFolder.h"
 #include "Shell/ShellSparksEditScripts.h"
 #include "Shell/ShellPanelWindows.h"
@@ -1216,9 +1217,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellPackageReclaim* packageReclaim;
         ShellExtensions* extensions;
         ShellMajorTabs* majorTabs;
+        // 화면 찍기를 켜지 않은 실행에서는 null이다(16.16절).
+        ShellCaptureRequests* captures;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
+    ShellCaptureRequests captureRequests(allocator);
     FrameTargets frameTargets{.appliedEdits = &appliedEdits,
                               .unsavedEdits = &unsavedEdits,
                               .assetSource = &assetSource,
@@ -1247,7 +1251,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .thumbnails = &thumbnails,
                               .packageReclaim = &packageReclaim,
                               .extensions = &extensions,
-                              .majorTabs = &majorTabs};
+                              .majorTabs = &majorTabs,
+                              .captures =
+                                  args.captureRequests.IsEmpty() ? nullptr : &captureRequests};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
@@ -1330,6 +1336,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
         // 이 프레임의 다른 일이 에셋을 모두 놓은 뒤에 거둔다(AssetSystem 7.1절 30).
         frame->packageReclaim->Tick(seconds);
+        if (frame->captures != nullptr) {
+            frame->captures->Tick(*frame->windows);
+        }
     }));
     // 막는 작업의 모달 프레임(진행 보고 UI 펌프)은 진행 창 여닫기만 한다 — 위 프레임 일(창 Tick·
     // 소스 감시·자동 저장)이 막는 작업 안에서 재진입하지 않게(28장 28.5절 6).
@@ -2111,8 +2120,18 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::InvalidArguments);
     }
 
-    if (auto folder = SetShellOutputFolder(args.selfTestFolder); !folder) {
-        Log::Error(LogEditorFramework, "The --self-test-folder path is too long ({Error})",
+    const bool takesCaptures = !args.captureRequests.IsEmpty();
+    if (takesCaptures && (args.selfTest || args.snapshot)) {
+        Log::Error(LogEditorFramework,
+                   "--capture-requests cannot be combined with --self-test or --snapshot");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    if (auto folder =
+            SetShellOutputFolder(takesCaptures ? args.captureRequests : args.selfTestFolder);
+        !folder) {
+        Log::Error(LogEditorFramework,
+                   "The --self-test-folder or --capture-requests path is too long ({Error})",
                    ErrorCodeName(folder.Error()));
         return ExitCode(ShellExit::InvalidArguments);
     }
