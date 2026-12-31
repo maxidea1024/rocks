@@ -26,7 +26,8 @@ public abstract class TestsModule : ModuleRules
     // editor Sparks owner tests (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.128) compile Sparks sources (test only; the editor runs the
     // compiler as a separate tool, SR-D1). The placement Shapes tests (Docs/Design/RocksStrata section 36.3 item 24) register the
     // WorldIntegration types for StaticMeshActor and its root StaticMeshComponent.
-    private static readonly string[] EditorTestDependencies = ["PrefabEditor", "ProductAssetHooks", "EditorAssetSourceHost", "SparksCompiler", "WorldIntegration"];
+    // The foliage editor tests open cooked foliage types with the AI scene support (AiCookedSceneSupport.h).
+    private static readonly string[] EditorTestDependencies = ["PrefabEditor", "ProductAssetHooks", "EditorAssetSourceHost", "SparksCompiler", "WorldIntegration", "Ai"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress", "Projects"];
