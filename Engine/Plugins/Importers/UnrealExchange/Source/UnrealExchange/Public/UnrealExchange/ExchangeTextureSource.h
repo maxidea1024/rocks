@@ -46,7 +46,7 @@ struct ExchangeTextureSource {
 
 // 거부 이유다(4.6절 2번 — 코드와 오류).
 struct ExchangeTextureFailure {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
 };
 

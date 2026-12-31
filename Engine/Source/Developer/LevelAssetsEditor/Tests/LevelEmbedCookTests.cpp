@@ -6,6 +6,7 @@
 
 #include <AssetCooker/CookProcessor.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>

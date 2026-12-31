@@ -4,6 +4,7 @@
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AnimationTools/SkeletonMergeApply.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageWriter.h>

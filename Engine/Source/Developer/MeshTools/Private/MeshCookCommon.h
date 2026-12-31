@@ -4,6 +4,7 @@
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
 #include <AssetNugget/NuggetScc.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>

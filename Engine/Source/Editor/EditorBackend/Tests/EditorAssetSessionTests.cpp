@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>

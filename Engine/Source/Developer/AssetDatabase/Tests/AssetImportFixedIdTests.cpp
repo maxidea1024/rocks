@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Text/StringBuilder.h>

@@ -1,5 +1,6 @@
 #include "ExchangeMeshTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Material/MaterialModule.h>
 #include <MaterialSchema/MaterialTraitsDesc.generated.h>
@@ -527,6 +528,7 @@ TEST(UnrealExchange_MaterialSettingsSubstrateShading) {
         REQUIRE(strata.warnings.Size() == 2);
         // 뒤에 붙은 그래프 경고(detail = 노드 번호 — ShadingModel 행 번호와 같아도)는 남는다.
         ExchangeSettingWarning graphWarning;
+        graphWarning.code = AssetDiagnosticCode::UnsupportedSetting;
         graphWarning.detail = ExchangeMaterialShadingModelRow();
         const usize settingWarnings = strata.warnings.Size();
         REQUIRE(strata.warnings.TryPushBack(graphWarning));

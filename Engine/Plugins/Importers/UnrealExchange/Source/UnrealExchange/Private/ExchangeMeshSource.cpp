@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>

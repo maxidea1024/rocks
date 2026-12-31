@@ -4,6 +4,7 @@
 #include "PrefabOverrideEntityRemap.h"
 #include "PrefabOverrideRenumber.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Containers/HashSet.h>

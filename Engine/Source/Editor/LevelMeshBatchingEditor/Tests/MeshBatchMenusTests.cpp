@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 // 레벨 메시 묶기 메뉴의 줄과 알림 글 시험이다(Docs/Design/RocksStrata 58.6절). 글자 모양은 보지

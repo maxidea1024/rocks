@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>

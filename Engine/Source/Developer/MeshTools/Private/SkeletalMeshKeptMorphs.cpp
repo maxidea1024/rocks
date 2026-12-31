@@ -3,6 +3,7 @@
 #include "Import/MorphFileRecords.h"
 #include "SkeletalMeshLodChoice.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>

@@ -1,6 +1,7 @@
 #include "LightmapUvTestSupport.h"
 #include "MeshToolsTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <MeshSource/Tests/MeshSourceTestSupport.h>
 

@@ -1,5 +1,7 @@
 #include "ImageCodecInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // DDS 디코더다(Docs/Design/AssetSystem 12.10절 — UE ImageCore
 // DDSFile.cpp·UTextureFactory::ImportDDS와 같은 받는 범위): DX10 헤더와 레거시 헤더(FourCC·비트
 // 마스크), 1D·2D·Cube·2DArray·CubeArray·Volume, 비압축 형식 중 값의 의미가 보존되는 것. mip 사슬은

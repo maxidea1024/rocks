@@ -2,6 +2,7 @@
 #include "ExchangeJsonRead.h"
 #include "ExchangeMeshSettingTables.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ImageCodec/ImageDecode.h>
 #include <MeshTools/Import/MaterialMaskImport.h>
 #include <PhysicsAssets/PhysicalMaterialMask.generated.h>

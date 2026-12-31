@@ -18,7 +18,7 @@ struct AssetBrowserFailure {
     AssetBrowserFailureKind kind = AssetBrowserFailureKind::General;
     StringView path{};
     ErrorCode error = ErrorCode::None;
-    AssetDiagnosticCode diagnostic = AssetDiagnosticCode::None;
+    AssetDiagnosticCode diagnostic{};
     // CrossMountReference의 금지된 참조 모두다(그 밖은 빈다, 알릴 동안만 산다).
     Span<const AssetMoveConflict> conflicts{};
 };

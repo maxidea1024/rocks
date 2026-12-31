@@ -24,8 +24,7 @@ struct MeshBatchSummary {
     void Add(const MeshBatchReport& report) noexcept;
     // 실패 하나를 센다. 첫 실패의 이름과 까닭만 남긴다. 로그는 부르는 쪽이 남긴다.
     // nothingToBatch는 원본에 묶을 메시가 없었다는 뜻이다.
-    void AddFailure(StringView name, ErrorCode error,
-                    AssetDiagnosticCode diagnostic = AssetDiagnosticCode::None,
+    void AddFailure(StringView name, ErrorCode error, AssetDiagnosticCode diagnostic = {},
                     bool nothingToBatch = false) noexcept;
 
     // 새로 쓴 묶음, 이미 같아 쓰지 않은 묶음, 실패한 묶음의 수다.
@@ -40,7 +39,7 @@ struct MeshBatchSummary {
     String created;
     String firstFailure;
     ErrorCode firstError = ErrorCode::None;
-    AssetDiagnosticCode firstDiagnostic = AssetDiagnosticCode::None;
+    AssetDiagnosticCode firstDiagnostic{};
     bool firstHasNothingToBatch = false;
 };
 

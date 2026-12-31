@@ -1,5 +1,6 @@
 #include "EditorAssetSessionTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetOperationHistory.h>

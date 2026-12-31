@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialSchema/MaterialTraitsDesc.generated.h>
 #include <UnrealExchange/ExchangeMaterialSettings.h>

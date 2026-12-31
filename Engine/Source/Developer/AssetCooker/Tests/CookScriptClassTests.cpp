@@ -4,6 +4,7 @@
 #include <AssetCooker/CookProcessor.h>
 #include <AssetCooker/CookTargets.h>
 #include <AssetDatabase/ScriptClassTags.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>

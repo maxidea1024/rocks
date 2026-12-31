@@ -1,6 +1,7 @@
 #include "ExtractState.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/HashMap.h>
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <MaterialCook/MaterialTextureKind.h>

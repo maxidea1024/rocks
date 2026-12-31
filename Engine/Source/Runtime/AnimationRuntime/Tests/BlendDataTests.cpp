@@ -1,5 +1,6 @@
 #include "BlendDataTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <TestSupport/MathTestSupport.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>

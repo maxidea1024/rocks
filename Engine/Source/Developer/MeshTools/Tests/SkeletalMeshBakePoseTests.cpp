@@ -2,6 +2,7 @@
 // 클립의 차례, 스켈레톤이 다른 클립, 클립을 열지 않는 때, 클립을 함께 쓰는 LOD, 오류.
 #include "SkeletalMeshBakeScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <MeshTools/SkeletalMeshBakePose.h>
 

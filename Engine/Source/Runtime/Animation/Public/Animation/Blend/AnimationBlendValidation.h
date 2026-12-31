@@ -63,7 +63,7 @@ ROCKS_ANIMATION_API const char* AnimationBlendIssueName(AnimationBlendIssue issu
 // 블렌드 진단 하나다. 실패한 호출이 채운다(성공하면 건드리지 않는다).
 struct AnimationBlendDiagnostic {
     // InvalidAnimationBlend, 참조가 비었거나 풀리지 않으면 MissingDependency, 할당 오류는 None이다.
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
     AnimationBlendIssue issue = AnimationBlendIssue::None;
     // issue가 ClipPlayback일 때 어긴 클립 규칙이다.

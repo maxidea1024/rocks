@@ -1,5 +1,6 @@
 #include "ManifestTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <ContentHashing/ContentHasher.h>

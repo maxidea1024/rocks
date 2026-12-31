@@ -1,5 +1,6 @@
 #include "MeshSourceTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
 

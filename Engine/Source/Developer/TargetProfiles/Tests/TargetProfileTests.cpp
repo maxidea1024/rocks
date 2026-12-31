@@ -1,5 +1,6 @@
 #include "../../AssetDatabase/Tests/MemoryFileSystem.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <HostConfig/HostSettings.h>

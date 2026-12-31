@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/ContentSignature.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>

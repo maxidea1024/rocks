@@ -1,6 +1,7 @@
 #include "LiveCountingAllocator.h"
 #include "ImageFuzz.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ImageCodec/ImageDecode.h>

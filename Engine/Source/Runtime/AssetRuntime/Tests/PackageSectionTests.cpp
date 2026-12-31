@@ -1,5 +1,6 @@
 #include "PackageEditing.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Compression/CompressedBlocks.h>
 #include <Compression/Compression.h>
 #include <Core/Text/NameComponent.h>

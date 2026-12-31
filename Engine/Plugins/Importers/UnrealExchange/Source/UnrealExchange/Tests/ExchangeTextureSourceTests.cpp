@@ -1,5 +1,6 @@
 #include "ExchangeTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 
 #include <Core/Memory/SystemAllocator.h>

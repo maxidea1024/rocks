@@ -1,5 +1,6 @@
 #include "StoreTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <Core/FileError.h>
 #include <TestSupport/NFailAllocator.h>

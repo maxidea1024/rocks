@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetImportBulk.h>
 #include <AssetDatabase/AssetImporter.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>

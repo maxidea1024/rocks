@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA

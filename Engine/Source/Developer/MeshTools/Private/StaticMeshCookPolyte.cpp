@@ -1,5 +1,6 @@
 #include "StaticMeshCookPolyte.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <MeshTools/StaticMeshVertexOrder.h>

@@ -1,5 +1,6 @@
 #include "PackageInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/BulkData.generated.h>
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/Package.generated.h>

@@ -1,5 +1,6 @@
 #include "LevelNavigationCook.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <LevelAssets/LevelBody.h>

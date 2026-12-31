@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/AssetImportSceneTestSupport.h"
 
 #include <AssetDatabase/AssetImportPreview.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>

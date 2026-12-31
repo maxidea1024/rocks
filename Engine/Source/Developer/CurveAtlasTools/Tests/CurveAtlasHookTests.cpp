@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>

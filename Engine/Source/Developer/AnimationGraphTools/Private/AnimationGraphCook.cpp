@@ -6,6 +6,7 @@
 #include <AnimationGraphTools/AnimationGraphDiagnosticCode.h>
 #include <AnimationGraphTools/AnimationGraphReferences.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>

@@ -5,6 +5,7 @@
 #include "MeshToolsTestSupport.h"
 #include "StaticMeshCookScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <MeshTools/StaticMeshBakeLods.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
 #include <MeshTools/StaticMeshLodGroup.h>

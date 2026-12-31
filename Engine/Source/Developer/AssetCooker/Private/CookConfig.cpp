@@ -4,6 +4,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetNugget/NuggetReflected.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/LocalizedAssetCulture.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Diagnostics/Log.h>

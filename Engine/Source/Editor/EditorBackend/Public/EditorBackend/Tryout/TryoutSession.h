@@ -232,7 +232,7 @@ private:
     GameInstanceConfig game_{};
     TryoutLevelBody body_;
     TryoutLevelAdoption adoption_{};
-    AssetDiagnosticCode diagnostic_ = AssetDiagnosticCode::None;
+    AssetDiagnosticCode diagnostic_{};
     // 소멸 순서: Engine이 client를 쓰므로 Engine을 먼저 놓는다(ReleaseEngine).
     UniquePtr<GameInstanceClient> client_;
     UniquePtr<Engine> engine_;

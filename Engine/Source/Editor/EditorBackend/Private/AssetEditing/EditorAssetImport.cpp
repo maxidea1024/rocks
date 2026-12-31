@@ -1,5 +1,6 @@
 #include "EditorAssetImportSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>

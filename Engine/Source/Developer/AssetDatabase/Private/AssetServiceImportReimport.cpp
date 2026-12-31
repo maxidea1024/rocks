@@ -5,6 +5,7 @@
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 // 재임포트의 판정이다(Docs/Design/AssetSystem 7.1절 18 A2f2a): 기록 임포터·원본·기존 출력.
 namespace rocks {

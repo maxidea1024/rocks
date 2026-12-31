@@ -1,5 +1,7 @@
 #include <UnrealExchange/ExchangeDiagnostic.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // Unreal 교환 진단 목록이다(Docs/Design/UnrealExchange 10.3·10.4절 3번).
 
 namespace rocks {

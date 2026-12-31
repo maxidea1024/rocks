@@ -1,5 +1,6 @@
 #include "ManagerTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Platform/Thread.h>
 

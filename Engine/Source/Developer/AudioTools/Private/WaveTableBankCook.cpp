@@ -1,6 +1,7 @@
 #include <AudioTools/WaveTableBankCook.h>
 
 #include <AssetCooker/CookBulkSource.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AudioAssets/WaveTableBank.generated.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>

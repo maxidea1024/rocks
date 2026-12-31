@@ -1,5 +1,6 @@
 #include "ExchangePoseRetargetTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <PoseRetarget/IkRetargetStepDefinition.generated.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
 #include <PoseRetarget/RetargetStepDefinition.generated.h>

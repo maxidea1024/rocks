@@ -1,6 +1,7 @@
 #include "EditorPackageSetInternal.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/FileError.h>
 #include <Core/Hash/TypeHash.h>

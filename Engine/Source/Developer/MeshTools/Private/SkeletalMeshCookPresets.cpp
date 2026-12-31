@@ -1,5 +1,6 @@
 #include "SkeletalMeshCookPresets.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogCategory.h>
 #include <Core/Move.h>

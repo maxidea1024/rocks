@@ -1,6 +1,7 @@
 #include "AssetImportSequenceTestSupport.h"
 
 #include <AssetDatabase/AssetReimportObserver.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
 #include <Platform/File.h>
 

@@ -5,6 +5,7 @@
 #include "../../AssetDatabase/Tests/MemoryFileSystem.h"
 
 #include <AssetCooker/CookTargets.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <AssetRuntime/PackageTags.h>
 #include <AssetTestFixtures/BundleAssets.generated.h>

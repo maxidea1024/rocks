@@ -395,7 +395,7 @@ enum class TargetProfileField : uint8 {
 
 struct TargetProfileFailure {
     // InvalidSetting(거부)이거나 None(읽기·할당 오류 — error).
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
     TargetProfileFile file = TargetProfileFile::None;
     TargetProfileField field = TargetProfileField::None;

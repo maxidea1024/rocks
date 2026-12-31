@@ -1,6 +1,7 @@
 #include "CookProjectTestSupport.h"
 
 #include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 // 쿠킹 쓰기의 World 객체 Soft 참조 거부 시험이다(Docs/Design/LevelPackage 4.3절 LP4c): 에디터
 // 패키지 집합에 hook 표가 있으면 쿠킹 실행기가 색인·hook 표로 쓰기 검사를 만들어, 값 본문 대표

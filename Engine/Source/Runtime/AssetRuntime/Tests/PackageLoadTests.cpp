@@ -1,4 +1,5 @@
 #include "PackageEditing.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 

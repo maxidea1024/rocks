@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <AssetCooker/CookKeys.h>
 #include <AssetCooker/CookProcessor.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ContentHashing/ContentHasher.h>
 
 // 저장하지 않은 의존의 시험이다(Docs/Design/SparksRelease.ko.md 4.1절): 처리기가 더한 Hard 의존은

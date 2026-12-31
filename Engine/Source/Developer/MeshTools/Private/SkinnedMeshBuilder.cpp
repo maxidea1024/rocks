@@ -1,5 +1,6 @@
 #include "MeshBuildInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Text/Name.h>
 #include <MeshTools/SkinnedMeshBuilder.h>

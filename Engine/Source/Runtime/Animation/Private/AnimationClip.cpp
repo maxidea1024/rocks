@@ -2,6 +2,7 @@
 
 #include <Animation/ClipAttributes.h>
 #include <Animation/ClipEventSettingsRule.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Move.h>
 

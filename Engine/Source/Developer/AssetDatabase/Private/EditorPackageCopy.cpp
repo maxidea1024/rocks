@@ -3,6 +3,7 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Core/FileError.h>

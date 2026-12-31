@@ -1,6 +1,7 @@
 #include "../../AssetCooker/Tests/CookProjectTestSupport.h"
 #include "FontCookRig.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>
 #include <FontTools/FontCook.h>

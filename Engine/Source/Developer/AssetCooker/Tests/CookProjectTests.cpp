@@ -1,6 +1,7 @@
 #include "CookProjectTestSupport.h"
 
 #include <AssetCooker/AssetCooker.module.generated.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/FileError.h>
 #include <TestSupport/NFailAllocator.h>
 #include <ContentHashing/ContentHasher.h>

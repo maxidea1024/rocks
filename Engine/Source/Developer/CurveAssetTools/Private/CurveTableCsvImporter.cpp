@@ -1,6 +1,7 @@
 #include "CurveImportSupport.h"
 #include "CurveTableBuild.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/Csv.h>
 #include <CurveAssetTools/CurveTableCsvImporter.h>
 #include <CurveAssets/CurveTableAsset.generated.h>

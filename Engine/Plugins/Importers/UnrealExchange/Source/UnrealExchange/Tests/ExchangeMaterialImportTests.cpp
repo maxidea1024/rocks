@@ -263,6 +263,13 @@ TEST(UnrealExchangeMaterial_FunctionInstance) {
                                       scene.project.View()};
         CHECK(tool.Unreal(corrupt) != 0);
         CHECK(tool.Error("CorruptBundle"));
+        // 모르는 키는 그 에셋의 UnsupportedSetting 경고이고 임포트는 끝난다.
+        const StringView unknownKey[] = {bundle.View(),
+                                         "--only=/Game/RxFunctions/MFI_UnknownKey.MFI_UnknownKey",
+                                         scene.project.View()};
+        CHECK(tool.Unreal(unknownKey) == 0);
+        CHECK(tool.Error(
+            "UnsupportedSetting: /Game/Unreal/Game/RxFunctions/MFI_UnknownKey: warning"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

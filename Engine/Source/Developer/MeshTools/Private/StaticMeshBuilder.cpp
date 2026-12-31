@@ -1,6 +1,7 @@
 #include "MeshBuildInternal.h"
 #include "StaticMeshLightmapUvs.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Platform/FloatingPointEnvironment.h>
 

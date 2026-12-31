@@ -3,6 +3,7 @@
 #include "CookRunScene.h"
 
 #include <AssetCooker/CookPublish.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 

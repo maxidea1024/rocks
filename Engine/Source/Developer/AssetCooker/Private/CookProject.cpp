@@ -1,4 +1,5 @@
 #include <AssetCooker/CookProject.generated.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <AssetCooker/CookPassScope.h>
 #include <AssetCooker/CookProject.h>

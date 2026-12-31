@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <PrefabEditor/PrefabOverrideRevert.h>
 #include <PrefabEditor/PrefabPlacementSync.h>

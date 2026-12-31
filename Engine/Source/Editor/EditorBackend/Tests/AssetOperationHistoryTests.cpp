@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
 #include <EditorBackend/AssetEditing/AssetOperationHistory.h>

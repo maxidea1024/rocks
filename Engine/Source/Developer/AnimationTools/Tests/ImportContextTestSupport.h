@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetDatabase/AssetImporter.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/Array.h>
 #include <Object/ObjectRegistry.h>
 

@@ -2,6 +2,7 @@
 
 #include "LoaderTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetPackagePreparer.h>
 #include <Base/InitializerList.h>
 

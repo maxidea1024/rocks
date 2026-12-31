@@ -5,6 +5,7 @@
 #include "MeshToolsTestSupport.h"
 #include "StaticMeshCookScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/Float16.h>
 #include <MeshTools/MeshLodEditing.h>
 #include <MeshTools/MeshSectionEditing.h>

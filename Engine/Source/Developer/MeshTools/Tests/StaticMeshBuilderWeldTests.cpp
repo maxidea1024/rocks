@@ -2,6 +2,7 @@
 
 #include "../Private/MeshBuildInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/Color.h>
 #include <MeshSource/Tests/MeshSourceTestSupport.h>
 #include <stdio.h>
