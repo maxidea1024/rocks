@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Core/Math/Vector3.h>
 #include <Renderer/VirtualShadowPageRun.h>
+#include <Renderer/VirtualShadowRedrawReference.h>
 
 namespace rocks::render {
 
@@ -49,6 +50,8 @@ public:
         uint32 y = 0;
         uint32 requested = 0;
         uint32 drawn = 0;
+        // 정적 층을 마지막으로 그린 프레임이다.
+        uint32 staticDrawn = 0;
         // 비어 있으면 거짓이다. 나머지는 Shared/VirtualShadowPageLayout.h의 같은 이름의 bit다.
         bool used = false;
         bool staticValid = false;
@@ -84,6 +87,15 @@ public:
     // 제자리에서 변하는 물체가 덮은 것으로 적는다(9.4절). 시험이 culling 대신 부른다.
     void MarkStale(uint32 page) noexcept {
         pages_[page].dynamicStale = true;
+    }
+
+    // 이 프레임에 그림자의 목록이 넘친 것으로 적는다(9.6절). 그 프레임의 첫 Run 뒤에 부른다.
+    void NoteOverflow() noexcept {
+        redraw_.NoteOverflow();
+    }
+
+    const VirtualShadowRedrawReference& Redraw() const noexcept {
+        return redraw_;
     }
 
     // 페이지 표(VirtualShadowLayout.h의 bit)와 플래그 버퍼다. GPU의 내용과 같아야 한다.
@@ -137,6 +149,7 @@ private:
     Result<void> Prepare(const VirtualShadowPageRun& run) noexcept;
 
     uint32 pageCount_;
+    VirtualShadowRedrawReference redraw_;
     bool started_ = false;
     Array<Page> pages_;
     Array<uint32> order_;

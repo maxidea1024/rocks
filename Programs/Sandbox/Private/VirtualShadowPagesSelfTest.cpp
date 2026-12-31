@@ -100,11 +100,14 @@ private:
     bool AddRecordsCopy(render::RenderGraph& graph, render::GraphBuffer records) noexcept;
     bool AddFill(render::RenderGraph& graph, render::GraphTexture depths,
                  uint32 poolPages) noexcept;
+    bool AddNote(const render::SceneGpuFrame& frame,
+                 const render::VirtualShadowRedrawGpu& redraw) noexcept;
     bool Compare(const CaseDesc& desc, Reference& reference, bool fill) noexcept;
     bool CompareInit(const Reference& reference, ViewMarks& view, Array<uint32>& modes) noexcept;
     void ComparePool(uint32 poolPages, Span<const uint32> modes) noexcept;
     void CompareRecords(const Reference& reference) noexcept;
     void CompareOrder(const Reference& reference) noexcept;
+    void CompareRedraw(const Reference& reference) noexcept;
     void CompareStats() noexcept;
     void MarkDrawnPages(Reference& reference) noexcept;
     bool ReadWords(render::RenderHandle handle, usize count) noexcept;
@@ -149,6 +152,10 @@ private:
     double sunTurn_ = 0.6;
     // 이 프레임이 지난 페이지를 모두 버리는가다(VirtualShadowPagesInputs::discardAll).
     bool discardAll_ = false;
+    // 이 프레임의 목록이 넘쳤는가와, 넘친 프레임과 그 때문에 창이 열린 프레임의 수다.
+    bool listOverflowed_ = false;
+    uint32 listOverflows_ = 0;
+    uint32 redrawFrames_ = 0;
     render::RenderHandle tableHandle_;
     bool overflowed_ = false;
     bool copied_ = false;
@@ -367,6 +374,41 @@ bool PagesTest::AddFill(render::RenderGraph& graph, render::GraphTexture depths,
         .IsOk();
 }
 
+// 목록 여덟의 수를 올리고 넘친 것을 적게 한다. 수가 용량과 같은 것은 넘친 것이 아니다.
+bool PagesTest::AddNote(const render::SceneGpuFrame& frame,
+                        const render::VirtualShadowRedrawGpu& redraw) noexcept {
+    uint32 counters[VirtualShadowOverflowLists + 1] = {};
+    render::VirtualShadowListCount counts[VirtualShadowOverflowLists];
+    const uint32 used = 1 + random_.NextUInt32Below(VirtualShadowOverflowLists);
+    for (uint32 index = 0; index < used; ++index) {
+        // 첫 word는 비워 두고 뒤에서부터 채운다. 자리를 잘못 읽으면 드러난다.
+        counts[index] = {VirtualShadowOverflowLists - index, 1 + random_.NextUInt32Below(1000)};
+        counters[counts[index].word] = counts[index].limit - random_.NextUInt32Below(2);
+    }
+
+    counters[0] = 5000;
+    if (random_.NextUInt32Below(5) == 0) {
+        const render::VirtualShadowListCount& full = counts[random_.NextUInt32Below(used)];
+        counters[full.word] = full.limit + 1 + random_.NextUInt32Below(100);
+        listOverflowed_ = true;
+    }
+
+    graphics::BufferDesc desc;
+    desc.size = sizeof(counters);
+    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw;
+    auto buffer = frame.graph.CreateBuffer(desc, "SelfTest.ListCounters");
+    return buffer.IsOk() &&
+           frame.graph
+               .UploadBuffer(
+                   buffer.Value(),
+                   Span<const uint8>(reinterpret_cast<const uint8*>(counters), sizeof(counters)))
+               .IsOk() &&
+           redraw
+               .Note(frame, buffer.Value(),
+                     Span<const render::VirtualShadowListCount>(counts, used))
+               .IsOk();
+}
+
 bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noexcept {
     render::RenderGraphDesc graphDesc;
     graphDesc.device = &device_;
@@ -416,6 +458,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
         }
 
         ok = ok && pages_.FinishView(frame, target.marks.View()).IsOk() &&
+             AddNote(frame, *buffers.Value().redraw) &&
              exportBuffer(buffers.Value().flags, target.flags) &&
              exportBuffer(pages_.State(), target.state) &&
              exportBuffer(pages_.InitPages(), target.initPages);
@@ -599,16 +642,18 @@ void PagesTest::CompareRecords(const Reference& reference) noexcept {
                     (page.coarseRequest ? VirtualShadowCoarseRequest : 0u);
             same = same && (row[VirtualShadowRecordState] & ~VirtualShadowGroupMask) == state &&
                    row[VirtualShadowRecordRequested] == page.requested &&
-                   row[VirtualShadowRecordDrawn] == page.drawn;
+                   row[VirtualShadowRecordDrawn] == page.drawn &&
+                   row[VirtualShadowRecordStaticDrawn] == page.staticDrawn;
         }
 
         staleSeen_ += page.used && page.dynamicStale ? 1u : 0u;
         if (!same && wrong++ == 0) {
-            printf("    page %zu: map %u, state 0x%08x, requested %u, drawn %u; the reference %u, "
-                   "0x%08x, %u, %u\n",
+            printf("    page %zu: map %u, state 0x%08x, requested %u, drawn %u, static %u; the "
+                   "reference %u, 0x%08x, %u, %u, %u\n",
                    number, row[VirtualShadowRecordMap], row[VirtualShadowRecordState],
                    row[VirtualShadowRecordRequested], row[VirtualShadowRecordDrawn],
-                   page.used ? page.map : VirtualShadowNone, state, page.requested, page.drawn);
+                   row[VirtualShadowRecordStaticDrawn], page.used ? page.map : VirtualShadowNone,
+                   state, page.requested, page.drawn, page.staticDrawn);
         }
     }
 
@@ -635,6 +680,28 @@ void PagesTest::CompareOrder(const Reference& reference) noexcept {
     }
 
     (void)Check(wrong == 0, "the order of the pages matches the reference");
+}
+
+void PagesTest::CompareRedraw(const Reference& reference) noexcept {
+    const render::VirtualShadowRedrawReference::State& state = reference.Redraw().Current();
+    uint32 expected[VirtualShadowRedrawGrew + 1] = {};
+    expected[VirtualShadowRedrawNoted] = state.noted ? 1u : 0u;
+    expected[VirtualShadowRedrawFrame] = state.frame;
+    expected[VirtualShadowRedrawFirst] = state.first;
+    expected[VirtualShadowRedrawLast] = state.last;
+    expected[VirtualShadowRedrawAgain] = state.again ? 1u : 0u;
+    expected[VirtualShadowRedrawNext] = state.next;
+    expected[VirtualShadowRedrawLength] = state.length;
+    expected[VirtualShadowRedrawLeft] = state.left;
+    expected[VirtualShadowRedrawCursor] = state.cursor;
+    expected[VirtualShadowRedrawStart] = state.start;
+    expected[VirtualShadowRedrawCount] = state.count;
+    expected[VirtualShadowRedrawCeiling] = state.ceiling;
+    expected[VirtualShadowRedrawGrew] = state.grew ? 1u : 0u;
+    (void)CompareWords(pages_.Redraw(), Span<const uint32>(expected),
+                       "the pages to redraw after a full list match the reference");
+    listOverflows_ += state.noted ? 1u : 0u;
+    redrawFrames_ += state.count != 0 ? 1u : 0u;
 }
 
 // 쓰고 있는 페이지의 일부에 무엇을 그린 것처럼 한다. 그러면 다음에 정적 층을 복사한다. 일부는
@@ -712,7 +779,12 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
         Retire(target.initPages);
     }
 
+    if (listOverflowed_) {
+        reference.NoteOverflow();
+    }
+
     if (ok) {
+        CompareRedraw(reference);
         (void)CompareWords(tableHandle_, reference.Table(), "the page table matches the reference");
         CompareRecords(reference);
         CompareOrder(reference);
@@ -736,6 +808,7 @@ void PagesTest::RunCase(const CaseDesc& desc) noexcept {
     for (uint32 index = 0; ok && index < desc.frames; ++index) {
         ++frame_;
         const bool fill = index % FillEvery == 0;
+        listOverflowed_ = false;
         discardAll_ = index % DiscardEvery == DiscardEvery - 1;
         pages_.Collect(device_);
         CompareStats();
@@ -781,6 +854,7 @@ void PagesTest::Close() noexcept {
     (void)Check(overflowed_, "some frames ask for more pages than the pool holds");
     (void)Check(staleSeen_ != 0 && invalidationsUsed_ > 100,
                 "changed boxes and changing objects reach the pages");
+    (void)Check(listOverflows_ > 3 && redrawFrames_ > 6, "full lists make pages redraw");
     (void)Check(idleSeen_ != 0 && uncachedSeen_ != 0, "some lights rest and some never stop");
     (void)Check(device_.WaitIdle().IsOk(), "the device finishes the frames");
     pages_.Release(device_, retired_);

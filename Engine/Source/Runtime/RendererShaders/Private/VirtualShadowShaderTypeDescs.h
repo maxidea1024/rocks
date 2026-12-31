@@ -23,6 +23,10 @@ inline constexpr shader::ShaderParameterLayout RequestLayouts[] = {
     shader::ShaderParameterLayoutOf<VirtualShadowRequestParameters>(),
     shader::ShaderParameterLayoutOf<VirtualShadowRequestConstants>()};
 
+inline constexpr shader::ShaderParameterLayout RedrawLayouts[] = {
+    shader::ShaderParameterLayoutOf<VirtualShadowRedrawParameters>(),
+    shader::ShaderParameterLayoutOf<VirtualShadowRedrawConstants>()};
+
 inline constexpr shader::ShaderParameterLayout MeshLayouts[] = {
     shader::ShaderParameterLayoutOf<VirtualShadowMeshParameters>(),
     shader::ShaderParameterLayoutOf<VirtualShadowMeshConstants>()};
@@ -44,6 +48,12 @@ inline constexpr shader::ShaderTypeDesc MarkPagesDesc = MakePageType(
 inline constexpr shader::ShaderTypeDesc InvalidateDesc =
     MakePageType(VirtualShadowInvalidateComputeType,
                  "/Engine/Private/VirtualShadow/VirtualShadowInvalidate.rsf");
+inline constexpr shader::ShaderTypeDesc NoteOverflowDesc =
+    MakePageType(VirtualShadowNoteOverflowComputeType,
+                 "/Engine/Private/VirtualShadow/VirtualShadowRedraw.rsf", RedrawLayouts);
+inline constexpr shader::ShaderTypeDesc PlanRedrawDesc =
+    MakePageType(VirtualShadowPlanRedrawComputeType,
+                 "/Engine/Private/VirtualShadow/VirtualShadowRedraw.rsf", RedrawLayouts);
 inline constexpr shader::ShaderTypeDesc UpdatePagesDesc =
     MakePageType(VirtualShadowUpdatePagesComputeType,
                  "/Engine/Private/VirtualShadow/VirtualShadowUpdatePages.rsf");

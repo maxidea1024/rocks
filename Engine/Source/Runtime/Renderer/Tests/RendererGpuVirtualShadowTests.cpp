@@ -237,9 +237,9 @@ constexpr StringView ViewPasses[] = {
     "Renderer.VirtualShadowCountRequests", "Renderer.VirtualShadowAllocatePages",
     "Renderer.VirtualShadowLinkPages",     "Renderer.VirtualShadowPreparePages",
     "Renderer.VirtualShadowInitPages",     "Renderer.VirtualShadowStats",
-    "Renderer.VirtualShadowCullMeshes",    "Renderer.VirtualShadowMeshArguments",
-    "Renderer.VirtualShadowSortMeshes",    "Renderer.VirtualShadowMeshes",
-    "Renderer.VirtualShadowMergePages",
+    "Renderer.VirtualShadowCullMeshes",    "Renderer.VirtualShadowNoteOverflow",
+    "Renderer.VirtualShadowMeshArguments", "Renderer.VirtualShadowSortMeshes",
+    "Renderer.VirtualShadowMeshes",        "Renderer.VirtualShadowMergePages",
 };
 
 bool HasVirtualShadowPass(const Bench& bench) noexcept {
@@ -286,6 +286,10 @@ TEST(RendererGpuVirtualShadow_DrawsEveryViewInOrder) {
         CHECK(bench.Count("Renderer.VirtualShadowClearStats") == 1);
         CHECK(bench.IndexOf("Renderer.VirtualShadowClearStats") <
               bench.IndexOf("Renderer.DepthPrepass"));
+        // 다시 그릴 범위는 화면이 몇이든 한 번, 페이지를 처음 되쓰기 전에 정한다.
+        CHECK(bench.Count("Renderer.VirtualShadowPlanRedraw") == 1);
+        CHECK(bench.IndexOf("Renderer.VirtualShadowPlanRedraw") <
+              bench.IndexOf("Renderer.VirtualShadowUpdatePages"));
         // GBuffer를 만들지 않은 화면은 화소로 요청하지 않는다.
         CHECK(bench.Count("Renderer.VirtualShadowRequest") == 0);
     }

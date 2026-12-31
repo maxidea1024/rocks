@@ -20,6 +20,7 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/VirtualShadowShaderTypes.h>
+#include <Shared/PolyteCullLayout.h>
 #include <Shared/VirtualShadowPageLayout.h>
 
 #include "PolyteBinDraws.h"
@@ -51,6 +52,25 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[10] = VirtualShadowTableName;
     names.writableTextures[0] = VirtualShadowDepthsName;
     return names;
+}
+
+// 목록에 다 담지 못해 빠진 cluster가 있으면 이 프레임에 그린 페이지를 다시 그리게 한다(9.6절).
+// 견주는 수는 PolyteCullGpu가 용량을 늘릴 때와 같다.
+Result<void> NoteOverflow(const SceneGpuFrame& frame, const VirtualShadowRedrawGpu& redraw,
+                          const PolyteListOutput& lists) noexcept {
+    if (lists.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const PolyteCullCapacity& capacity = lists.culled.capacity;
+    const VirtualShadowListCount counts[] = {
+        {polyte_layout::PolyteStateNodes, capacity.nodes},
+        {polyte_layout::PolyteStateClusters, capacity.clusters},
+        {polyte_layout::PolyteStateVisible, capacity.visible},
+        {polyte_layout::PolyteStateMaterialClusters, capacity.material},
+        {polyte_layout::PolyteStatePatches, capacity.patches},
+        {polyte_layout::PolyteStateMicroTriangles, capacity.microTriangles}};
+    return redraw.Note(frame, lists.culled.state, counts);
 }
 
 // 칸 하나의 그리기다.
@@ -284,8 +304,9 @@ Result<const ConstantBlock*> PolyteVirtualShadowGpu::PoolConstants(graphics::Dev
 Result<void>
 PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                  const PolyteVirtualShadowDrawInputs& inputs) noexcept {
-    if (!open_ || inputs.maps == nullptr || inputs.pages == nullptr || inputs.poolPages == 0 ||
-        inputs.bindings == nullptr || inputs.failures == nullptr || inputs.columns == 0 ||
+    if (!open_ || inputs.maps == nullptr || inputs.pages == nullptr ||
+        inputs.pages->redraw == nullptr || inputs.poolPages == 0 || inputs.bindings == nullptr ||
+        inputs.failures == nullptr || inputs.columns == 0 ||
         (inputs.columns > 1 && inputs.materials == nullptr) ||
         (inputs.materials != nullptr && inputs.materialParameters == nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -328,6 +349,12 @@ PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSetting
         auto lists = lists_.AddLists(frame, settings, list);
         if (!lists) {
             return Result<void>::Failure(lists.Error());
+        }
+
+        if (auto noted = polyte_virtual_shadow_gpu::NoteOverflow(frame, *inputs.pages->redraw,
+                                                                 lists.Value());
+            !noted) {
+            return noted;
         }
 
         if (auto drawn = AddRaster(frame, inputs, lists.Value()); !drawn) {

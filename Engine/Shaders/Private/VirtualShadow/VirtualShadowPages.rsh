@@ -35,6 +35,7 @@ struct VirtualShadowRecord {
     uint requested;
     uint drawn;
     uint lodPage;
+    uint staticDrawn;
 };
 
 // 묶음의 칸을 맵, mip, 페이지로 푼다.
@@ -69,14 +70,16 @@ VirtualShadowRecord LoadVirtualShadowRecord(uint page) {
     result.state = words.y;
     result.requested = words.z;
     result.drawn = words.w;
-    result.lodPage = virtualShadowRecords.Load(base + VirtualShadowRecordLodPage * 4u);
+    const uint2 rest = virtualShadowRecords.Load2(base + VirtualShadowRecordLodPage * 4u);
+    result.lodPage = rest.x;
+    result.staticDrawn = rest.y;
     return result;
 }
 
 void StoreVirtualShadowRecord(uint page, VirtualShadowRecord record) {
     const uint base = page * VirtualShadowRecordWords * 4u;
     virtualShadowRecords.Store4(base, uint4(record.map, record.state, record.requested, record.drawn));
-    virtualShadowRecords.Store(base + VirtualShadowRecordLodPage * 4u, record.lodPage);
+    virtualShadowRecords.Store2(base + VirtualShadowRecordLodPage * 4u, uint2(record.lodPage, record.staticDrawn));
 }
 
 uint2 VirtualShadowRecordPage(uint state) {

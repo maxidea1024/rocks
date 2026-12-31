@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
@@ -440,6 +441,57 @@ TEST(VirtualShadowPages_DiscardAllStartsOver) {
     CHECK(pages.NewRequests() == 2 && pages.FreePages() == 512 && pages.InitPages().Size() == 2);
     frame(false);
     CHECK(pages.NewRequests() == 0 && pages.FreePages() == 510);
+}
+
+// 목록이 넘친 프레임에 그린 층만 다시 그린다. 정적 층은 동적 층과 따로 본다(9.6절).
+TEST(VirtualShadowPages_RedrawsOverflownFrames) {
+    SystemAllocator allocator;
+    VirtualShadowMapList maps(allocator);
+    VirtualShadowPageReference pages(allocator, 512);
+    VirtualShadowRunCounter runs;
+    const VirtualShadowPageMark marks[] = {One(0, 3, 5, 6, true), One(6, 0, 64, 70, true),
+                                           One(0, 3, 9, 9, true)};
+    uint32 number = 0;
+    // 그린 층을 앞의 두 페이지마다 두 bit로 돌려준다.
+    const auto frame = [&](usize markCount) noexcept -> uint32 {
+        ++number;
+        maps.Begin(SmallSettings());
+        if (!maps.AddLocalLight(1, Lamp(Vec3d()), 2.0, 10.0) ||
+            !maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()) || !maps.Finish()) {
+            return NumericLimits<uint32>::Max();
+        }
+
+        runs.BeginFrame(1, 1000);
+        if (!pages.Run({&maps, 0, Span<const VirtualShadowPageMark>(marks, markCount), runs.Next(),
+                        number})) {
+            return NumericLimits<uint32>::Max();
+        }
+
+        uint32 drawn = 0;
+        for (uint32 index = 0; index < markCount; ++index) {
+            const VirtualShadowPageMark& mark = marks[index];
+            const uint32 entry =
+                pages.Table()[CellOf(maps.Maps()[mark.map], mark.mip, mark.firstX, mark.firstY)];
+            drawn |= ((entry & VirtualShadowTableDrawStatic) != 0 ? 1u : 0u) << (index * 2);
+            drawn |= ((entry & VirtualShadowTableDrawDynamic) != 0 ? 2u : 0u) << (index * 2);
+        }
+
+        return drawn;
+    };
+    // 첫 프레임은 모두 그린다. 그 뒤 해의 동적 층은 mask 때문에 매 프레임 그린다.
+    CHECK(frame(2) == 0b1111);
+    CHECK(frame(2) == 0b1000);
+    // 이 프레임에 그린 것은 셋째 페이지와 해의 동적 층이다.
+    CHECK(frame(3) == 0b111000);
+    pages.NoteOverflow();
+    uint32 again = 0;
+    for (uint32 count = 0; count < 3; ++count) {
+        again |= frame(3);
+    }
+
+    CHECK(again == 0b111000);
+    CHECK(pages.Redraw().IsIdle());
+    CHECK(frame(3) == 0b1000);
 }
 
 // 거친 페이지를 화소가 읽게 되면 다시 그린다. 화소가 읽던 페이지가 거칠어지면 그대로 쓴다.

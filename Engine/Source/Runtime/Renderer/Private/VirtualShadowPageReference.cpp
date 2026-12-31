@@ -146,8 +146,8 @@ VirtualShadowInvalidatedPagesOf(const VirtualShadowMap& map, uint32 mip,
 
 VirtualShadowPageReference::VirtualShadowPageReference(Allocator& allocator,
                                                        uint32 pageCount) noexcept
-    : pageCount_(pageCount), pages_(allocator), order_(allocator), table_(allocator),
-      flags_(allocator), requests_(allocator), init_(allocator) {
+    : pageCount_(pageCount), redraw_(pageCount), pages_(allocator), order_(allocator),
+      table_(allocator), flags_(allocator), requests_(allocator), init_(allocator) {
 }
 
 Result<void> VirtualShadowPageReference::Run(const VirtualShadowPageRun& run) noexcept {
@@ -164,6 +164,8 @@ Result<void> VirtualShadowPageReference::Run(const VirtualShadowPageRun& run) no
             order_.Clear();
             started_ = false;
         }
+
+        redraw_.Plan(run.frame, !started_);
     }
 
     requests_.Clear();
@@ -317,6 +319,12 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
                 page.staticValid && (invalid & layout::VirtualShadowPageInvalidStatic) == 0;
             page.dynamicStale =
                 page.dynamicStale || (invalid & layout::VirtualShadowPageInvalidDynamic) != 0;
+            // 목록이 넘친 프레임에 그린 층에는 빠진 물체가 있을 수 있다.
+            if (first) {
+                page.staticValid = page.staticValid && !redraw_.Redraws(number, page.staticDrawn);
+                page.dynamicValid = page.dynamicValid && !redraw_.Redraws(number, page.drawn);
+            }
+
             // 낡은 동적 층은 이 페이지를 맡은 실행이 다시 그린다. 성긴 거친 페이지는 세 프레임에 한
             // 번이다.
             const bool isOwner = map.clipmap ? map.view == run.view : first;
@@ -568,6 +576,7 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
             page.drawnDetail =
                 !page.coarseRequest && (drawStatic || !map.usesStaticLayer || wasDetail);
             page.drawn = run.frame;
+            page.staticDrawn = drawStatic ? run.frame : page.staticDrawn;
         }
 
         entry |= drawStatic ? layout::VirtualShadowTableDrawStatic : 0u;

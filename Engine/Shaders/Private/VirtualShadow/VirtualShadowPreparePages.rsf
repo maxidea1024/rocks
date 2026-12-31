@@ -114,6 +114,7 @@ void VirtualShadowPreparePagesCompute(uint3 groupId : SV_GroupID, uint groupInde
         const bool allDetail = detail && (drawStatic || !usesStatic || wasDetail);
         record.state = allDetail ? record.state | VirtualShadowDrawnDetail : record.state & ~VirtualShadowDrawnDetail;
         record.drawn = VirtualShadowPages.virtualShadowFrame.y;
+        record.staticDrawn = drawStatic ? record.drawn : record.staticDrawn;
         StoreVirtualShadowRecord(page, record);
     }
 

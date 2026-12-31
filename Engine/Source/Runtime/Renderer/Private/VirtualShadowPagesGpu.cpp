@@ -70,6 +70,7 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[4] = VirtualShadowPreviousOrderName;
     names.bufferViews[5] = VirtualShadowOffsetsName;
     names.bufferViews[6] = VirtualShadowInvalidationsName;
+    names.bufferViews[7] = VirtualShadowRedrawName;
     names.writableBuffers[0] = VirtualShadowRecordsName;
     names.writableBuffers[1] = VirtualShadowOrderName;
     names.writableBuffers[2] = VirtualShadowTableName;
@@ -264,7 +265,8 @@ Result<GraphBufferView> UploadInvalidations(RenderGraph& graph,
 } // namespace virtual_shadow_pages_gpu
 
 VirtualShadowPagesGpu::VirtualShadowPagesGpu(Allocator& allocator) noexcept
-    : allocator_(&allocator), board_(allocator, virtual_shadow_pages_gpu::BoardLabel) {
+    : allocator_(&allocator), redraw_(allocator),
+      board_(allocator, virtual_shadow_pages_gpu::BoardLabel) {
 }
 
 Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
@@ -295,6 +297,10 @@ Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
         }
 
         *request.pass = Move(pass.Value());
+    }
+
+    if (auto redraw = redraw_.Open(shaders); !redraw) {
+        return redraw;
     }
 
     shaders_ = Move(opened);
@@ -344,6 +350,7 @@ void VirtualShadowPagesGpu::ReleasePool(Array<RenderHandle>& retired) noexcept {
     HandBackResource(orderHandle_, retired, OrderLabel);
     HandBackResource(depthsHandle_, retired, DepthsLabel);
     HandBackResource(tableHandle_, retired, TableLabel);
+    redraw_.Release(retired);
     poolPages_ = 0;
     complete_ = false;
 }
@@ -453,7 +460,8 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
              inputs.maps->Serial() != lastSerial_ + 1 ||
              !IsReadyResource(frame.handles, recordsHandle_) ||
              !IsReadyResource(frame.handles, orderHandle_) ||
-             !IsReadyResource(frame.handles, depthsHandle_);
+             !IsReadyResource(frame.handles, depthsHandle_) ||
+             !IsReadyResource(frame.handles, redraw_.Handle());
     discards_ = reset_ || inputs.discardAll;
     complete_ = false;
     step_ = Step::Idle;
@@ -463,6 +471,11 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
     previous_ = VirtualShadowReads{};
     if (auto prepared = PreparePool(frame); !prepared) {
         return prepared;
+    }
+
+    if (auto planned = redraw_.BeginFrame(frame, inputs.poolPages, inputs.frame, discards_);
+        !planned) {
+        return planned;
     }
 
     if (auto imported = ImportPreviousTable(frame); !imported) {
@@ -577,6 +590,7 @@ VirtualShadowPagesGpu::BeginView(const SceneGpuFrame& frame, uint32 view,
     buffers.table = table_;
     buffers.records = records_;
     buffers.depths = depths_;
+    buffers.redraw = &redraw_;
     return Out::Success(buffers);
 }
 
@@ -645,6 +659,7 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     shared.virtualShadowRemaps.view = remaps_;
     shared.virtualShadowMarks.view = markRows.Value();
     shared.virtualShadowInvalidations.view = staleRows.Value();
+    shared.virtualShadowRedraw.view = redraw_.View();
     shared.virtualShadowPreviousOrder.view = previousOrder;
     shared.virtualShadowRecords.view = views.Write(records_);
     shared.virtualShadowOrder.view = views.Write(order.Value());

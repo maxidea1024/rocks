@@ -14,6 +14,7 @@
 #include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowPageRun.h>
 #include <Renderer/VirtualShadowReads.h>
+#include <Renderer/VirtualShadowRedrawGpu.h>
 
 namespace rocks::graphics {
 class Device;
@@ -73,6 +74,8 @@ struct VirtualShadowPageBuffers {
     GraphBuffer table;
     GraphBuffer records;
     GraphTexture depths;
+    // 그릴 것의 목록을 GPU가 만드는 pass는 넘친 것을 여기에 적는다(9.6절). BeginView가 늘 채운다.
+    const VirtualShadowRedrawGpu* redraw = nullptr;
 };
 
 // 가상 그림자의 페이지 관리를 GPU에서 한다(Docs/Design/VirtualShadows 3장). 풀, 페이지 기록,
@@ -180,6 +183,11 @@ public:
         return depthsHandle_;
     }
 
+    // 넘친 목록 때문에 다시 그릴 범위의 버퍼다.
+    RenderHandle Redraw() const noexcept {
+        return redraw_.Handle();
+    }
+
 private:
     struct Shaders {
         PostShaderPass mark;
@@ -227,6 +235,7 @@ private:
     Allocator* allocator_;
     Shaders shaders_;
     VirtualShadowRunCounter runs_;
+    VirtualShadowRedrawGpu redraw_;
 
     // 프레임 사이에 남는 것이다.
     RenderHandle recordsHandle_;

@@ -1,0 +1,117 @@
+// 그림자의 목록이 넘쳐 물체가 빠진 페이지를 다시 그리게 한다(Docs/Design/VirtualShadows 9.6절). 넘친 것을 적고(엔진 셰이더 타입
+// VirtualShadowNoteOverflowCompute), 다음 프레임의 첫머리에서 다시 그릴 범위를 정한다(VirtualShadowPlanRedrawCompute). 어느
+// 페이지에서 빠졌는지는 모른다. 그래서 넘친 프레임에 그린 층을 모두, 한 번에 창 하나만큼씩 버린다. 버리는 것은
+// VirtualShadowUpdatePagesCompute다. CPU 기준은 VirtualShadowRedrawReference다.
+//
+// root 상수 VirtualShadowRedraw:
+//   virtualShadowRedrawRun = (프레임 번호, 풀의 페이지 수, 지난 페이지를 모두 버렸으면 1, 0)
+//   virtualShadowOverflowWords0·1 = 세어 둔 수의 자리(word, 없으면 VirtualShadowNone) 여덟
+//   virtualShadowOverflowLimits0·1 = 그 목록의 용량 여덟
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Shared/VirtualShadowPageLayout.h"
+#include "/Engine/Generated/RendererShaders/VirtualShadowRedrawConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowRedrawParameters.rsh"
+
+bool OverflowsVirtualShadowList(uint word, uint limit) {
+    return word != VirtualShadowNone && virtualShadowOverflowCounters.Load(word * 4u) > limit;
+}
+
+[numthreads(1, 1, 1)]
+void VirtualShadowNoteOverflowCompute() {
+    const uint4 words[2] = {VirtualShadowRedraw.virtualShadowOverflowWords0,
+                            VirtualShadowRedraw.virtualShadowOverflowWords1};
+    const uint4 limits[2] = {VirtualShadowRedraw.virtualShadowOverflowLimits0,
+                             VirtualShadowRedraw.virtualShadowOverflowLimits1};
+    bool overflowed = false;
+    [unroll] for (uint index = 0u; index < VirtualShadowOverflowLists; ++index) {
+        overflowed = OverflowsVirtualShadowList(words[index / 4u][index % 4u], limits[index / 4u][index % 4u]) ||
+                     overflowed;
+    }
+
+    if (overflowed) {
+        virtualShadowRedraw.Store(VirtualShadowRedrawNoted * 4u, 1u);
+    }
+}
+
+uint LoadVirtualShadowRedraw(uint word) {
+    return virtualShadowRedraw.Load(word * 4u);
+}
+
+void StoreVirtualShadowRedraw(uint word, uint value) {
+    virtualShadowRedraw.Store(word * 4u, value);
+}
+
+[numthreads(1, 1, 1)]
+void VirtualShadowPlanRedrawCompute() {
+    const uint4 run = VirtualShadowRedraw.virtualShadowRedrawRun;
+    uint first = 0u;
+    uint last = 0u;
+    uint again = 0u;
+    uint next = 0u;
+    uint length = 0u;
+    uint left = 0u;
+    uint cursor = 0u;
+    uint ceiling = VirtualShadowRedrawMaxPages;
+    uint grew = 0u;
+    // 모두 버렸으면 다시 그릴 것도 없다. 막 만든 버퍼의 값도 읽지 않는다.
+    if (run.z == 0u) {
+        const bool overflowed = LoadVirtualShadowRedraw(VirtualShadowRedrawNoted) != 0u;
+        const uint frame = LoadVirtualShadowRedraw(VirtualShadowRedrawFrame);
+        first = LoadVirtualShadowRedraw(VirtualShadowRedrawFirst);
+        last = LoadVirtualShadowRedraw(VirtualShadowRedrawLast);
+        again = LoadVirtualShadowRedraw(VirtualShadowRedrawAgain);
+        next = LoadVirtualShadowRedraw(VirtualShadowRedrawNext);
+        length = LoadVirtualShadowRedraw(VirtualShadowRedrawLength);
+        left = LoadVirtualShadowRedraw(VirtualShadowRedrawLeft);
+        cursor = LoadVirtualShadowRedraw(VirtualShadowRedrawCursor);
+        ceiling = LoadVirtualShadowRedraw(VirtualShadowRedrawCeiling);
+        grew = LoadVirtualShadowRedraw(VirtualShadowRedrawGrew);
+        if (length == 0u) {
+            if (overflowed) {
+                first = frame;
+                last = frame;
+                again = 0u;
+                length = VirtualShadowRedrawMaxPages;
+                left = run.y;
+                ceiling = VirtualShadowRedrawMaxPages;
+                grew = 0u;
+            }
+        } else {
+            if (overflowed) {
+                // 다시 그린 것까지 빠졌을 수 있다. 한 번에 덜 그리고, 한 바퀴를 더 돈다.
+                next = again != 0u ? next : frame;
+                again = 1u;
+                last = frame;
+                length = max(length / 2u, VirtualShadowRedrawMinPages);
+                ceiling = grew != 0u ? length : ceiling;
+                grew = 0u;
+            } else {
+                const uint longer = min(length * 2u, ceiling);
+                grew = longer > length ? 1u : 0u;
+                length = longer;
+            }
+
+            if (left == 0u) {
+                length = again != 0u ? length : 0u;
+                left = again != 0u ? run.y : 0u;
+                first = next;
+                again = 0u;
+            }
+        }
+    }
+
+    const uint count = min(length, left);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawNoted, 0u);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawFrame, run.x);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawFirst, first);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawLast, last);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawAgain, again);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawNext, next);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawLength, length);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawLeft, left - count);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawCursor, (cursor + count) % run.y);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawStart, cursor);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawCount, count);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawCeiling, ceiling);
+    StoreVirtualShadowRedraw(VirtualShadowRedrawGrew, grew);
+}

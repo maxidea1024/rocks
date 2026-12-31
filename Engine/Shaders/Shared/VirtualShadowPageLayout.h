@@ -97,6 +97,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordRequested = 2u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordDrawn = 3u;
 // LodPending을 적을 때까지 올라온 Polyte page의 번호다(4.5절).
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordLodPage = 4u;
+// 정적 층을 마지막으로 그린 프레임이다. 방향광은 읽는 층을 매 프레임 다시 그리므로 VirtualShadowRecordDrawn으로는 모른다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordStaticDrawn = 5u;
 
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordPageYShift = 8u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRecordMipShift = 16u;
@@ -122,6 +124,35 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupEmpty = 0u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupAvailable = 1u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupUsed = 2u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupCount = 3u;
+
+// ---- 넘친 목록 때문에 다시 그릴 범위(9.6절): 프레임을 넘어 산다 ----
+// 이 프레임에 넘친 목록이 있다. 다음 프레임의 VirtualShadowPlanRedrawCompute가 읽고 끈다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawNoted = 0u;
+// 마지막으로 정한 프레임이다. Noted는 이 프레임의 것이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawFrame = 1u;
+// 이 프레임들(양 끝을 포함한다)에 그린 층을 믿지 않는다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawFirst = 2u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawLast = 3u;
+// 이 바퀴에서 또 넘쳤는가와, 처음 그런 프레임이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawAgain = 4u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawNext = 5u;
+// 창의 길이(0이면 다시 그릴 것이 없다), 이 바퀴에 남은 페이지 수, 다음 창의 첫 페이지다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawLength = 6u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawLeft = 7u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawCursor = 8u;
+// 이번 프레임의 창이다: 첫 페이지와 페이지 수. 풀의 끝에서 처음으로 이어진다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawStart = 9u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawCount = 10u;
+// 창이 자랄 수 있는 길이와, 바로 앞에서 창을 늘렸는가다. 늘린 창에서 또 넘치면 그 절반을 넘지 않는다. 그러지 않으면
+// 용량이 모자란 장면에서 늘렸다 줄이기를 되풀이하며 끝나지 않는다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawCeiling = 11u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawGrew = 12u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawWords = 16u;
+// 창의 길이의 범위다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawMinPages = 16u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRedrawMaxPages = 256u;
+// VirtualShadowNoteOverflowCompute가 한 번에 보는 수의 개수다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowOverflowLists = 8u;
 
 // ---- 거친 페이지의 차례(9.4절) ----
 // 이 단계부터 거친 페이지의 낡은 동적 층을 프레임마다 두 단계씩만 다시 그린다.

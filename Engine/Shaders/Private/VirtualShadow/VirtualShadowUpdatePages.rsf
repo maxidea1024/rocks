@@ -12,6 +12,7 @@ VirtualShadowRecord EmptyVirtualShadowRecord() {
     record.requested = 0u;
     record.drawn = 0u;
     record.lodPage = 0u;
+    record.staticDrawn = 0u;
     return record;
 }
 
@@ -66,6 +67,20 @@ bool VirtualShadowRedrawsStale(VirtualShadowPageMap map, uint state, uint reques
     return map.view == frame.x && (!waits || turn == VirtualShadowPages.virtualShadowCache.y);
 }
 
+// 목록이 넘친 프레임에 그린 층 가운데 이번에 다시 그릴 것의 bit다(VirtualShadowRedraw.rsf).
+uint VirtualShadowOverflownLayers(uint page, VirtualShadowRecord record) {
+    const uint2 window = virtualShadowRedraw.Load2(VirtualShadowRedrawStart * 4u);
+    const uint pageCount = VirtualShadowPages.virtualShadowPool.x;
+    if ((page + pageCount - window.x) % pageCount >= window.y) {
+        return 0u;
+    }
+
+    const uint2 frames = virtualShadowRedraw.Load2(VirtualShadowRedrawFirst * 4u);
+    const bool staticLayer = record.staticDrawn >= frames.x && record.staticDrawn <= frames.y;
+    const bool dynamicLayer = record.drawn >= frames.x && record.drawn <= frames.y;
+    return (staticLayer ? VirtualShadowStaticValid : 0u) | (dynamicLayer ? VirtualShadowDynamicValid : 0u);
+}
+
 // 페이지 하나를 처리하고 무리를 돌려준다.
 uint UpdateVirtualShadowPage(uint page) {
     const uint4 run = VirtualShadowPages.virtualShadowRun;
@@ -94,6 +109,10 @@ uint UpdateVirtualShadowPage(uint page) {
             const uint invalid = GatherVirtualShadowInvalidation(map, mip, place);
             record.state &= (invalid & VirtualShadowPageInvalidStatic) != 0u ? ~VirtualShadowStaticValid : ~0u;
             record.state |= (invalid & VirtualShadowPageInvalidDynamic) != 0u ? VirtualShadowDynamicStale : 0u;
+        }
+
+        if ((runFlags & VirtualShadowRunFirst) != 0u) {
+            record.state &= ~VirtualShadowOverflownLayers(page, record);
         }
 
         if ((record.state & VirtualShadowDynamicStale) != 0u &&

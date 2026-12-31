@@ -25,6 +25,8 @@ struct alignas(16) VirtualShadowPageParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowInvalidations;
     // 지난 실행이 남긴 페이지의 차례다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowPreviousOrder;
+    // 넘친 목록 때문에 다시 그릴 범위다(9.6절).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowRedraw;
     // 세어 둔 수의 앞쪽 합이다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> virtualShadowOffsets;
     // 페이지 기록, 이번의 차례, 페이지 표, 요청, 플래그와 mask의 피라미드, 상태, 초기화할
@@ -53,6 +55,24 @@ struct alignas(16) VirtualShadowPageConstants {
     shader::ShaderUint4 virtualShadowRun;
     shader::ShaderUint4 virtualShadowFrame;
     shader::ShaderUint4 virtualShadowCache;
+};
+
+// 넘친 목록을 적고 다시 그릴 범위를 정하는 CS들의 자원이다(9.6절).
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowRedrawResources")
+struct alignas(16) VirtualShadowRedrawParameters {
+    // 목록을 만든 CS가 센 수다. 범위를 정하는 CS는 읽지 않는다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowOverflowCounters;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowRedraw;
+};
+
+// 그 상수다(80 byte — 뜻은 VirtualShadow/VirtualShadowRedraw.rsf).
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowRedraw", RootConstants)
+struct alignas(16) VirtualShadowRedrawConstants {
+    shader::ShaderUint4 virtualShadowRedrawRun;
+    shader::ShaderUint4 virtualShadowOverflowWords0;
+    shader::ShaderUint4 virtualShadowOverflowWords1;
+    shader::ShaderUint4 virtualShadowOverflowLimits0;
+    shader::ShaderUint4 virtualShadowOverflowLimits1;
 };
 
 // 화면의 화소가 읽을 페이지를 요청하는 CS의 자원이다(3.4절 — 엔진 타입

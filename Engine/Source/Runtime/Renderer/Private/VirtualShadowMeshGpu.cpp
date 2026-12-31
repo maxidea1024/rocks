@@ -193,7 +193,7 @@ VirtualShadowMeshGpu::AddView(const SceneGpuFrame& frame,
     using Out = Result<VirtualShadowMeshList>;
     if (views_ >= viewCount_ || inputs.draws.candidates.IsEmpty() ||
         inputs.templates.Size() != inputs.draws.drawCount || inputs.pages == nullptr ||
-        inputs.scans == nullptr || !inputs.scans->ready) {
+        inputs.pages->redraw == nullptr || inputs.scans == nullptr || !inputs.scans->ready) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -298,6 +298,11 @@ VirtualShadowMeshGpu::AddView(const SceneGpuFrame& frame,
                               WrapGroupCount(GroupsFor(candidates, GroupThreads)));
         !added) {
         return Out::Failure(added.Error());
+    }
+
+    const VirtualShadowListCount wanted[] = {{layout::VirtualShadowMeshStateItems, capacity}};
+    if (auto noted = inputs.pages->redraw->Note(frame, state.Value(), wanted); !noted) {
+        return Out::Failure(noted.Error());
     }
 
     auto offsets = AddExclusiveScanPasses(graph, *inputs.scans, countsView.Value(), slots,
