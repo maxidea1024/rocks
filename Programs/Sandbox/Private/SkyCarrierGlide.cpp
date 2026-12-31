@@ -34,7 +34,7 @@ SkyCarrierSample PathAt(rocks::uint32 cut, double seconds) noexcept {
     case ShoreCut:
         return SkyCarrierAlong(SkyCarrierGlideShorePath, seconds);
     case 3:
-        return SkyCarrierAlong(SkyCarrierGlideForestPath, seconds);
+        return SkyCarrierAlong(SkyCarrierGlideLakePath, seconds);
     default:
         return SkyCarrierAlong(SkyCarrierGlideClimbPath, seconds);
     }
@@ -51,7 +51,7 @@ rocks::Vec3d CameraAt(rocks::uint32 cut, double seconds) noexcept {
     case ShoreCut:
         return SkyCarrierAlong(SkyCarrierGlideShoreCamera, seconds).location;
     case 3:
-        return SkyCarrierAlong(SkyCarrierGlideForestCamera, seconds).location;
+        return SkyCarrierAlong(SkyCarrierGlideLakeCamera, seconds).location;
     default:
         return SkyCarrierAlong(SkyCarrierGlideClimbCamera, seconds).location;
     }

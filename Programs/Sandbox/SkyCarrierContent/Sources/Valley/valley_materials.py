@@ -52,10 +52,17 @@ return (lean * strength * strength + shake * strength) * gust;
 """
 
 
+def place_in_floats(g):
+    """The world position for the text of a custom node: a position in the world is a pair of floats there, which has no .xy and no dot()."""
+    node = g.add("Material.TruncateWorldPosition")
+    g.link(g.world_position(), node, "Input")
+    return node
+
+
 def wind(g):
     """Vertex colours: G is how freely the place moves, B a random value of the twig. Bark and leaves of a tree sway together."""
     colour = g.add("Material.VertexColor")
-    g.out(WorldPositionOffset=g.custom("wind in the trees, cm", SWAY, "Float3", p=g.world_position(), t=g.time(), strength=colour["G"], random=colour["B"],
+    g.out(WorldPositionOffset=g.custom("wind in the trees, cm", SWAY, "Float3", p=place_in_floats(g), t=g.time(), strength=colour["G"], random=colour["B"],
                                        sway=g.scalar_param("Sway", 26.0), flutter=g.scalar_param("Flutter", 2.4)))
     return {"traits.maxWorldPositionOffset": 60.0}
 
@@ -63,6 +70,16 @@ def wind(g):
 def world_normal(g, tangent_space):
     """The meshes carry normals of the whole crown: they stay as they are on the back of a card (tangentSpaceNormal is off)."""
     return g.normalize(g.transform_vector(tangent_space, "Tangent", "World"))
+
+
+def kept_trunks(g, alpha, rows):
+    """The alpha of a far picture (rows texels high), stronger the smaller the picture is on the screen. The mips keep the covered share
+    of the whole tree, but not of its thin parts: the trunk falls under the clip value first, and the crown would hang in the air."""
+    v = g.mul(g.mask(g.uv(), "g"), float(rows)); slopes = []
+    for axis in ("Ddx", "Ddy"):
+        node = g.add(f"Material.{axis}"); g.link(v, node, "Value"); slopes.append(node)
+    gain = g.custom("alpha gain of a small picture", "return clamp(exp2((0.5 * log2(max(x * x + y * y, 1.0e-6)) - 2.5) * 0.7), 1.0, 6.0);", "Float1", x=slopes[0], y=slopes[1])
+    return g.saturate(g.mul(alpha, gain))
 
 
 def leaves(moves, relief):
@@ -73,9 +90,13 @@ def leaves(moves, relief):
         look = g.mul(g.mul(sheet["RGB"], g.vector_param("Tint", (1, 1, 1))), g.lerp(g.vector_param("ToneLow", (.80, .86, .74)), g.vector_param("ToneHigh", (1.22, 1.12, .92)), tone))
         shade = g.lerp(g.scalar_param("InnerShade", .35), 1.0, colour["R"])
         normal = world_normal(g, picture(g, "Normal", "T_Fir_Leaf_N", "Normal")["RGB"]) if relief else g.vertex_normal()
-        g.surface("TwoSidedFoliage", BaseColor=g.saturate(look), Roughness=g.scalar_param("Roughness", .72), Specular=.28, Normal=normal,
+        if not relief:
+            # The three cards of a far tree cross each other, so their own normals can only point up. Lean them to the camera, as the
+            # near half of a round crown does. Straight up, against the sun, every far tree mirrors it and turns white.
+            normal = g.normalize(g.add_(normal, g.mul(g.camera_vector(), .9)))
+        g.surface("TwoSidedFoliage", BaseColor=g.saturate(look), Roughness=g.scalar_param("Roughness", .72), Specular=.10 if relief else .04, Normal=normal,
                   SubSurfaceColor=g.saturate(g.mul(g.mul(look, g.vector_param("Through", (1.15, 1.25, .5))), g.scalar_param("ThroughStrength", .8))))
-        g.out(OpacityMask=g.mul(sheet["A"], dissolve(g)), AmbientOcclusion=shade)
+        g.out(OpacityMask=g.mul(sheet["A"] if relief else kept_trunks(g, sheet["A"], 512), dissolve(g)), AmbientOcclusion=shade)
         properties = {"traits.blendMode": "Masked", "traits.twoSided": True, "traits.tangentSpaceNormal": False}
         return "leaves of the valley" + (", moved by the wind" if moves else "") + ("" if relief else ", without a normal map"), {**properties, **(wind(g) if moves else {})}
     return build
@@ -119,8 +140,11 @@ def m_ground():
     damp = wetness(g, rough_edge)
     under = g.one_minus(g.smoothstep(-160.0, 0.0, g.sub(g.mask(g.world_position(), "b"), WATER)))
     base = g.mul(g.mul(parts["BaseColor"], g.lerp(1.0, .46, damp)), g.lerp((1.0, 1.0, 1.0), (.72, .80, .74), under))
+    # From afar the bumps are smaller than a pixel: without them slopes and shores that face a low sun would shine like snow.
+    distant = g.smoothstep(4000.0, 60000.0, g.op("Material.PixelDepth"))
+    rough = g.lerp(g.lerp(parts["Roughness"], .97, g.mul(distant, .8)), g.lerp(.22, .58, distant), g.mul(damp, .85))
     make = g.add("Material.MakeAttributes")
-    for pin, value in (("BaseColor", base), ("Specular", g.lerp(parts["Specular"], .5, damp)), ("Roughness", g.lerp(parts["Roughness"], .22, g.mul(damp, .85))),
+    for pin, value in (("BaseColor", base), ("Specular", g.lerp(g.mul(parts["Specular"], g.lerp(1.0, .3, distant)), g.lerp(.5, .3, distant), damp)), ("Roughness", rough),
                        ("Normal", parts["Normal"]), ("AmbientOcclusion", parts["AmbientOcclusion"])):
         g.link(value, make, pin)
     g.link(make, g.output, "Attributes")
@@ -146,10 +170,10 @@ def m_blade(g):
     shade, height, place = g.mask(g.uv(), "r"), g.mask(g.uv(), "g"), g.op("Material.PerInstanceRandom")
     dry = g.saturate(g.sub(g.add_(g.mul(shade, .7), g.mul(place, .6)), .50))
     colour = g.lerp(g.lerp((.030, .052, .012), (.070, .062, .024), dry), g.lerp((.125, .200, .040), (.300, .255, .095), dry), height)
-    g.surface("TwoSidedFoliage", BaseColor=colour, Roughness=.75, Specular=.25, SubSurfaceColor=g.mul(colour, (.95, 1.1, .45)), Normal=g.vertex_normal())
+    g.surface("TwoSidedFoliage", BaseColor=colour, Roughness=.75, Specular=.05, SubSurfaceColor=g.mul(colour, (.80, .95, .36)), Normal=g.vertex_normal())
     shrink = g.transform_vector(g.mul(g.local_position(), g.sub(g.op("Material.PerInstanceFadeAmount"), 1.0)), "Local", "World")
     sway = g.custom("wind in the grass, cm", "float w = dot(p.xy, float2(0.0043, 0.0026)); float b = h * h; return float3(0.86, 0.51, -0.18) * b * amount * (0.55 + 0.45 * sin(t * 1.9 - w)) * (0.8 + 0.2 * sin(t * 6.3 + r * 6.28 - w * 4.0));",
-                    "Float3", p=g.world_position(), t=g.time(), h=height, r=shade, amount=g.scalar_param("Bend", 6.0))
+                    "Float3", p=place_in_floats(g), t=g.time(), h=height, r=shade, amount=g.scalar_param("Bend", 6.0))
     g.out(AmbientOcclusion=g.lerp(.4, 1.0, height), WorldPositionOffset=g.add_(shrink, sway))
     return "grass blades of the meadow", {"traits.twoSided": True, "traits.tangentSpaceNormal": False, "traits.maxWorldPositionOffset": 90.0}
 
@@ -170,14 +194,14 @@ def m_water(g):
         return g.append(g.sub(g.mul(x, c), g.mul(y, s)), g.add_(g.mul(x, s), g.mul(y, c)))
 
     # Breezes ruffle some of the lake and leave the rest a mirror.
-    breeze = g.smoothstep(.30, .72, g.texture("T_ValleyWater_M", g.add_(g.div(at, 640.0), g.mul(t, .0011)), "Masks")["R"])
-    calm = g.lerp(g.scalar_param("CalmShare", .22), 1.0, breeze)
-    small = g.mul(ripples(5.3, (.921, .389), .55), g.one_minus(g.smoothstep(3000.0, 16000.0, far)))
-    middle = g.mul(ripples(19.0, (.755, -.656), .85), g.one_minus(g.smoothstep(15000.0, 90000.0, far)))
+    breeze = g.smoothstep(.56, .90, g.texture("T_ValleyWater_M", g.add_(g.div(at, 640.0), g.mul(t, .0011)), "Masks")["R"])
+    calm = g.lerp(g.scalar_param("CalmShare", .16), 1.0, breeze)
+    small = g.mul(ripples(5.3, (.921, .389), .55), g.one_minus(g.smoothstep(6000.0, 30000.0, far)))
+    middle = g.mul(ripples(19.0, (.755, -.656), .85), g.one_minus(g.smoothstep(30000.0, 180000.0, far)))
     long = g.mul(ripples(83.0, (.995, .100), 1.3), g.lerp(1.0, .35, g.smoothstep(60000.0, 400000.0, far)))
-    slope = g.mul(g.mul(g.add_(g.add_(g.mul(small, .5), g.mul(middle, .55)), g.mul(long, .45)), calm), g.scalar_param("RippleStrength", .16))
+    slope = g.mul(g.mul(g.add_(g.add_(g.mul(small, .5), g.mul(middle, .55)), g.mul(long, .45)), calm), g.scalar_param("RippleStrength", .24))
     # The ripples that got too small for the pixels live on as roughness.
-    rough = g.lerp(g.scalar_param("Roughness", .035), g.lerp(.07, .17, breeze), g.smoothstep(4000.0, 120000.0, far))
+    rough = g.lerp(g.scalar_param("Roughness", .035), g.lerp(.05, .15, breeze), g.smoothstep(4000.0, 120000.0, far))
 
     # How deep the water is under the pixel: the way through the water along the view, straightened.
     bed = g.op("Material.SceneDepthWithoutWater", "SceneDepthWithoutWaterProperties", {"fallbackDepth": 1000000.0})
@@ -189,7 +213,7 @@ def m_water(g):
     foam = g.mul(g.mul(g.smoothstep(.42, .75, g.add_(foam_sheet, g.mul(edge, .30))), edge), g.one_minus(g.smoothstep(6000.0, 30000.0, far)))
     foam = g.saturate(g.mul(foam, g.scalar_param("FoamStrength", .55)))
     g.surface("SingleLayerWater", BaseColor=(.62, .62, .56), Roughness=g.lerp(rough, .8, foam), Specular=.255, Opacity=foam,
-              WaterScatteringCoefficients=g.vector_param("Scattering", (.00016, .00066, .00062)), WaterAbsorptionCoefficients=g.vector_param("Absorption", (.0058, .00115, .00135)),
+              WaterScatteringCoefficients=g.vector_param("Scattering", (.000045, .00020, .00020)), WaterAbsorptionCoefficients=g.vector_param("Absorption", (.0058, .00115, .00135)),
               WaterPhaseG=.25, ColorScaleBehindWater=(1.0, 1.0, 1.0), Normal=g.normalize(g.append(slope, 1.0)))
     g.out(Refraction=g.append(g.append(1.33, 0.0), 0.0))
     return ("river, lake and sea: absorbing and scattering water with drifting ripples and a thin line of foam where it is a few cm deep",
@@ -207,51 +231,76 @@ def m_far(g):
     return "mountains on the horizon", {}
 
 
+HEAPS = """
+float2 door[2] = {float2(-2900.0, -1050.0), float2(2150.0, -220.0)};
+float down = (1.0 - smoothstep(500.0, 1100.0, length(at - door[0]))) * (1.0 - smoothstep(900.0, 1300.0, length(eye - door[0])));
+float out_ = (1.0 - smoothstep(350.0, 900.0, length(at - door[1]))) * (1.0 - smoothstep(1000.0, 1400.0, length(eye - door[1])));
+float lid = max(down, out_);
+float2 off = at - float2(2900.0, 3700.0);
+float open = 1.0 - smoothstep(1300.0, 3300.0, length(float2(off.x * 0.788 - off.y * 0.615, (off.x * 0.615 + off.y * 0.788) * 0.6)));
+float cover = max(saturate((weather * 0.62 + wide * 0.38 - clear) * 3.2) * (1.0 - open), lid);
+// The underside of the lid hangs in lumps: a flat one is a straight white band across the picture.
+float up = (z - base + 270.0 * out_ + 420.0 * lid * (lump - 0.5)) / lerp(low, high, cover);
+float need = 1.0 - 0.70 * cover * sqrt(saturate(1.0 - up * 0.87)) - 0.45 * smoothstep(0.55, 1.0, lid) * (1.0 - smoothstep(0.45, 0.80, up));
+return float3(lerp(1.3, need, saturate(cover * 8.0)), up, lid);
+"""
+
+
 def m_clouds(g):
-    """Fair weather over the valley: heaps with flat bases and wide gaps, and torn shreds that drift past the ridges below them.
-    Metres above the sea. The heaps close where the glide comes down out of the clouds and where it leaves into them."""
+    """Fair weather over the valley: cumulus with flat bases and round heads, and a few torn shreds that drift past the ridges.
+    Metres above the sea. A volume of noise is cut by a cover that shrinks with height, so the heads are round on every side (a
+    height field would draw its map out into pillars). The heaps close, and hang lower, where the glide comes down out of the clouds
+    and where it leaves into them, but only while the camera is there: from afar such a lid is a smooth loaf. Between the sun and the valley they stay open, or their shadows would put out the whole scene."""
     def sample(name, at, kind="VolumeTexture"):
         node = g.add("Material.TextureSample", "TextureSampleProperties",
                      {"texture": {"assetId": asset_id(name), "expectedClass": kind}, "samplerType": "Masks", "samplerSource": "FromTextureAsset",
                       "mipValueMode": "MipLevel", "constMipValue": 0})
         g.link(at, node, "Coordinates")
-        return node
+        return node["R"]
 
-    world = g.mul(g.world_position(), .01)
+    world = g.mul(place_in_floats(g), .01)
     ground, z = g.mask(world, "rg"), g.mask(world, "b")
     # The pattern is read towards +X, so the clouds drift towards -X (cm/s, as the component's wind velocity).
     p = g.add_(world, g.mul(g.time(), g.append(g.append(g.mul(g.scalar_param("WindSpeed", 1400.0), .01), 0.0), 0.0)))
-    weather = sample("T_CloudWeather", g.mul(g.mask(p, "rg"), 1 / 7400), "Texture2D")
-    wide = sample("T_CloudWeather", g.add_(g.mul(g.mask(p, "rg"), 1 / 23000), .37), "Texture2D")["R"]
-
-    def near(x, y, inner, outer):
-        return g.one_minus(g.smoothstep(inner, outer, g.length(g.sub(ground, (x, y)))))
-
-    lid = g.max_(near(-2900.0, -1050.0, 500.0, 1100.0), near(2150.0, -220.0, 350.0, 900.0))
-    cover = g.add_(g.add_(g.mul(weather["R"], .55), g.mul(weather["B"], .30)), g.mul(g.sub(wide, .5), .55))
-    cover = g.saturate(g.mul(g.sub(cover, g.scalar_param("Clear", .46)), 3.2))
-    cover = g.max_(cover, g.mul(lid, .55))
-    lumps = g.sub(sample("TV_CloudShape", g.mul(p, 1 / 2600))["R"], .5)
-    heads = g.sub(sample("TV_CloudErosion", g.mul(p, 1 / 900))["R"], .55)
-    puffs = g.sub(sample("TV_CloudErosion", g.mul(g.add_(p, 173.0), 1 / 260))["R"], .55)
-    up = g.sub(z, g.scalar_param("HeapBase", 1180.0))
-    roof = g.lerp(-420.0, g.scalar_param("HeapHeight", 1050.0), cover)
-    body = g.add_(g.sub(roof, up), g.mul(lumps, 620.0))
-    surface = g.add_(body, g.add_(g.mul(heads, 300.0), g.mul(puffs, 90.0)))
-    heaps = g.mul(g.saturate(g.div(surface, 90.0)), g.smoothstep(-30.0, 110.0, g.add_(up, g.mul(heads, 160.0))))
-    # Shreds: thin, half as dense, at the height of the ridges.
-    rest = g.div(g.sub(z, g.scalar_param("ShredHeight", 470.0)), g.scalar_param("ShredDepth", 190.0))
+    weather = sample("T_CloudWeather", g.mul(g.mask(p, "rg"), 1 / 9000), "Texture2D")
+    wide = sample("T_CloudWeather", g.add_(g.mul(g.mask(p, "rg"), 1 / 27000), .37), "Texture2D")
+    shape = sample("TV_CloudShape", g.mul(p, 1 / 3300))
+    eye = g.add("Material.TruncateWorldPosition")
+    g.link(g.op("Material.CameraPosition"), eye, "Input")
+    heads = sample("TV_CloudErosion", g.mul(p, 1 / 900))
+    puffs = sample("TV_CloudErosion", g.mul(p, 1 / 250))
+    # x: how much of the noise it takes to be cloud here, y: height in the heap from 0 to 1, z: how much of the lid of the glide is here.
+    heap = g.custom("cover of the heaps", HEAPS, "Float3", at=ground, eye=g.mul(g.mask(eye, "rg"), .01), z=z, weather=weather, wide=wide, lump=heads, clear=g.scalar_param("Clear", .50),
+                    base=g.scalar_param("HeapBase", 1180.0), low=g.scalar_param("HeapLow", 260.0), high=g.scalar_param("HeapHigh", 900.0))
+    need, up, lid = g.mask(heap, "r"), g.mask(heap, "g"), g.mask(heap, "b")
+    body = g.sub(shape, need)
+    # The two finer noises add at most .11.
+    fine = g.sub(g.add_(g.mul(heads, .16), g.mul(puffs, .06)), .11)
+    heaps = g.mul(g.saturate(g.div(g.add_(body, fine), g.scalar_param("Edge", .07))), g.smoothstep(-.03, .10, g.add_(up, g.mul(g.sub(shape, .5), .08))))
+    heaps = g.mul(heaps, g.step(up, 1.15))
+    # Shreds: thin, half as dense, at the height of the ridges and only over the valley.
+    rest = g.div(g.sub(z, g.scalar_param("ShredHeight", 520.0)), g.scalar_param("ShredDepth", 170.0))
     layer = g.saturate(g.one_minus(g.mul(rest, rest)))
-    torn = g.add_(sample("TV_CloudErosion", g.mul(g.mul(p, (1.0, 1.0, 1.6)), 1 / 1500))["R"], g.mul(puffs, .35))
-    shreds = g.mul(g.saturate(g.mul(g.sub(torn, g.add_(g.scalar_param("ShredClear", .72), g.mul(g.one_minus(layer), .4))), 3.0)), g.scalar_param("ShredDensity", .28))
+    region = g.mul(g.smoothstep(.50, .74, sample("T_CloudWeather", g.add_(g.mul(g.mask(p, "rg"), 1 / 5200), (.61, .13)), "Texture2D")),
+                   g.one_minus(g.smoothstep(3800.0, 6500.0, g.length(ground))))
+    torn = g.add_(g.mul(sample("TV_CloudErosion", g.mul(g.mul(p, (1.0, 1.0, 1.7)), 1 / 1700)), .7), g.mul(sample("TV_CloudErosion", g.mul(g.mul(p, (1.0, 1.0, 1.4)), 1 / 420)), .3))
+    shreds = g.mul(g.saturate(g.mul(g.sub(torn, g.add_(g.scalar_param("ShredClear", .60), g.mul(g.one_minus(layer), .4))), 2.6)), g.mul(region, g.scalar_param("ShredDensity", .35)))
+    shreds = g.mul(shreds, g.step(.001, layer))
     density = g.max_(heaps, shreds)
-    # Told by few reads whether the air can hold a cloud: the heads and the puffs add at most 175 m to the heaps.
-    coarse = g.max_(g.mul(g.saturate(g.div(g.add_(body, 180.0), 40.0)), g.step(-110.0, up)), g.step(.001, layer))
-    extinction = g.mul(density, g.scalar_param("Extinction", .020))
+    # Told by four reads whether the air can hold a cloud.
+    coarse = g.max_(g.mul(g.saturate(g.mul(g.add_(body, .12), 30.0)), g.mul(g.step(-.08, up), g.step(up, 1.15))), g.mul(g.step(.001, layer), g.step(.001, region)))
+    # Inside the lid the air is thicker, so the horizon does not show through, and glows a little: the light that a real cloud scatters
+    # more often than the renderer follows it. Without it the way through the cloud is a flat dark grey, and with the same glow
+    # everywhere a flat white. So the air comes in wisps that stream past, and the underside, which gets the least of that light, is greyer.
+    wisps = g.add_(.45, g.mul(1.1, puffs))
+    extinction = g.mul(g.mul(density, g.scalar_param("Extinction", .020)), g.lerp(1.0, g.mul(wisps, g.scalar_param("LidThickness", 2.2)), lid))
+    lit = g.mul(g.lerp(.30, 1.0, g.smoothstep(.0, .45, up)), g.add_(.62, g.mul(.70, heads)))
+    glow = g.mul(extinction, g.mul(g.mul(lid, lit), g.scalar_param("LidGlow", .75)))
 
     fog = g.add("Material.SurfaceVolumetricFogCloud", "SurfaceVolumetricFogCloudProperties", {"emissiveOnly": False})
     g.link((.985, .985, .985), fog, "Albedo")
     g.link(g.append(g.append(extinction, extinction), extinction), fog, "Extinction")
+    g.link(g.append(g.append(glow, glow), glow), fog, "EmissiveColor")
     g.link(fog, g.output, "Surface")
     out = g.add("Material.VolumetricAdvancedOutput", "VolumetricAdvancedOutputProperties",
                 {"perSamplePhaseEvaluation": False, "multiScatteringApproximationOctaveCount": 2, "groundContribution": True,

@@ -106,9 +106,9 @@ constexpr float LakeCaptureRadius = 420000.0f;
 
 // 골짜기 바닥에 깔리는 안개다. 첫 겹은 산허리까지 옅게 퍼져 먼 능선을 겹겹이 떼어 놓고, 둘째 겹은
 // 물과 풀밭 위에 얇게 눕는다. 하늘의 빛을 받으므로 색은 따로 주지 않는다.
-constexpr float FogDensity = 0.014f;
+constexpr float FogDensity = 0.011f;
 constexpr float FogFalloff = 0.045f;
-constexpr float MistDensity = 0.05f;
+constexpr float MistDensity = 0.03f;
 constexpr float MistFalloff = 0.9f;
 constexpr float FogDistance = 60000.0f;
 constexpr float FogScattering = 0.55f;

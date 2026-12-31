@@ -5,6 +5,7 @@
 #include "SkyCarrierTour.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <LevelAssets/LevelInstanceActor.generated.h>
@@ -32,16 +33,51 @@ constexpr rocks::usize PartsPerFrame = 12;
 // 자유 이동 중에 하늘을 바꾸는 카메라 높이(월드 cm)다. 항모의 구름 바다가 이 위에 있다.
 constexpr double ValleySkyBelow = 120000.0;
 
+// 골짜기의 하늘이 되고 이만큼(초) 지난 뒤 반사 캡처를 들인다. 활공의 첫 컷은 구름 속에서 시작하므로
+// 물이 보이기 전이다.
+constexpr double CaptureDelaySeconds = 1.0;
+
+// 강습기가 골짜기를 초속 130 m로 지난다. 풀을 기본값(5초)만큼 들고 있으면 지나온 600 m의 풀이 쌓여
+// GPU Scene의 인스턴스 한도를 넘는다. 구역도 작게 나눠 보이지 않는 풀을 덜 만든다.
+constexpr rocks::StringView GrassSettings[][2] = {
+    {"terrain.grass.min_time_to_keep", "1"},
+    {"terrain.grass.max_instances_per_component", "16384"}};
+constexpr rocks::StringView GrassSettingsTag = "sky-carrier-valley";
+
 } // namespace
 
 SkyCarrierValley::SkyCarrierValley(rocks::Allocator& allocator) noexcept
-    : Actor(allocator), parts_(allocator), air_(allocator) {
+    : Actor(allocator), parts_(allocator), fogs_(allocator), captures_(allocator) {
     PrimaryTick().tick = true;
     // 카메라가 이번 프레임의 자리에 놓인 뒤다.
     PrimaryTick().phase = rocks::TickPhase::PreRender;
 }
 
-void SkyCarrierValley::OnTick(const rocks::TickContext&) noexcept {
+void SkyCarrierValley::OnStart() noexcept {
+    rocks::config::ConfigContext* settings = GetWorld().Settings();
+    if (settings == nullptr) {
+        return;
+    }
+
+    for (const auto& setting : GrassSettings) {
+        if (auto added = settings->AddAssignment(rocks::config::ConfigLayer::Scoped,
+                                                 GrassSettingsTag, setting[0], setting[1]);
+            !added) {
+            Report("set the grass of its valley", added.Error());
+        }
+    }
+}
+
+void SkyCarrierValley::OnDestroy(rocks::EndPlayReason) noexcept {
+    if (rocks::config::ConfigContext* settings = GetWorld().Settings(); settings != nullptr) {
+        if (auto removed = settings->Unset(rocks::config::ConfigLayer::Scoped, GrassSettingsTag);
+            !removed) {
+            Report("put the grass settings back", removed.Error());
+        }
+    }
+}
+
+void SkyCarrierValley::OnTick(const rocks::TickContext& context) noexcept {
     Collect();
     const double seconds = SkyCarrierTourSecondsIn(GetWorld(), tour_);
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
@@ -63,7 +99,7 @@ void SkyCarrierValley::OnTick(const rocks::TickContext&) noexcept {
     }
 
     SetSky(below ? SkyCarrierSkyKind::Valley : SkyCarrierSkyKind::Ship);
-    ShowAir(below);
+    ShowAir(below, context.deltaSeconds);
 }
 
 void SkyCarrierValley::Collect() noexcept {
@@ -76,11 +112,14 @@ void SkyCarrierValley::Collect() noexcept {
 
     level_ = level;
     parts_.Clear();
-    air_.Clear();
+    fogs_.Clear();
+    captures_.Clear();
     done_ = 0;
     // 막 읽은 레벨은 보인다.
     shown_ = true;
-    airShown_ = true;
+    fogsShown_ = true;
+    capturesShown_ = true;
+    airSeconds_ = 0.0;
     if (level_.IsNull()) {
         return;
     }
@@ -93,9 +132,10 @@ void SkyCarrierValley::Collect() noexcept {
             return;
         }
 
-        const bool air = !world.FindComponent<rocks::HeightFogComponent>(actor).IsNull() ||
-                         !world.FindComponent<rocks::ReflectionCaptureComponent>(actor).IsNull();
-        if (!(air ? air_ : parts_).TryPushBack(actor)) {
+        const bool fog = !world.FindComponent<rocks::HeightFogComponent>(actor).IsNull();
+        const bool capture =
+            !world.FindComponent<rocks::ReflectionCaptureComponent>(actor).IsNull();
+        if (!(fog ? fogs_ : capture ? captures_ : parts_).TryPushBack(actor)) {
             Report("list the actors of its valley", rocks::ErrorCode::OutOfMemory);
         }
     });
@@ -103,7 +143,7 @@ void SkyCarrierValley::Collect() noexcept {
     rocks::Log::Info(LogSkyCarrierValley,
                      "The valley of the sky carrier demo is loaded: {Count} "
                      "actors",
-                     parts_.Size() + air_.Size());
+                     parts_.Size() + fogs_.Size() + captures_.Size());
 }
 
 void SkyCarrierValley::SetSky(SkyCarrierSkyKind kind) noexcept {
@@ -117,15 +157,22 @@ void SkyCarrierValley::SetSky(SkyCarrierSkyKind kind) noexcept {
     }
 }
 
-void SkyCarrierValley::ShowAir(bool shown) noexcept {
-    if (shown == airShown_) {
-        return;
-    }
+void SkyCarrierValley::ShowAir(bool shown, double seconds) noexcept {
+    airSeconds_ = shown ? airSeconds_ + seconds : 0.0;
+    const auto show = [this](const rocks::Array<rocks::ObjectHandle>& actors, bool& state,
+                             bool wanted) noexcept {
+        if (state == wanted) {
+            return;
+        }
 
-    airShown_ = shown;
-    for (const rocks::ObjectHandle& actor : air_) {
-        Show(actor, shown);
-    }
+        state = wanted;
+        for (const rocks::ObjectHandle& actor : actors) {
+            Show(actor, wanted);
+        }
+    };
+
+    show(fogs_, fogsShown_, shown);
+    show(captures_, capturesShown_, shown && airSeconds_ > CaptureDelaySeconds);
 }
 
 void SkyCarrierValley::Advance(rocks::usize count) noexcept {

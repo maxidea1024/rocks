@@ -12,7 +12,7 @@ import numpy as np
 import valley_preview
 
 HEADER = pathlib.Path(__file__).resolve().parents[3] / "Private" / "SkyCarrierGlidePath.h"
-CUTS = ("Cloud", "Ridge", "Shore", "Forest", "Climb")
+CUTS = ("Cloud", "Ridge", "Shore", "Lake", "Climb")
 KNOT_SECONDS = 2.0
 
 
@@ -50,7 +50,7 @@ def check(flight, height, cell):
     for cut, name in enumerate(CUTS):
         steps = np.arange(0, flight.seconds(cut), .1); s = [flight.at(cut, t) for t in steps]; speed = np.array([np.linalg.norm(x[1]) for x in s])
         near = min(min(x[0][2] - ground(x[0] + (dx, dy, 0)) for dx in (-14, 0, 14) for dy in (-14, 0, 14)) for x in s); view = min(x[2][2] - ground(x[2]) for x in s)
-        ok = near > (12 if name == "Shore" else 25) and view > (.3 if name == "Shore" else 25) and speed.min() > 95 and speed.max() < 165; good &= ok
+        ok = near > (12 if name in ("Shore", "Lake") else 25) and view > {"Shore": .3, "Lake": 12}.get(name, 25) and speed.min() > 95 and speed.max() < 165; good &= ok
         print(f"{name:7s} {flight.seconds(cut):5.2f} s  speed {speed.min():5.1f}..{speed.max():5.1f} m/s  lifter {near:6.1f} m  camera {view:6.1f} m above the ground  {'ok' if ok else 'BAD'}")
     return good
 

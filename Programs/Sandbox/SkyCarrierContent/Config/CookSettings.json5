@@ -1,4 +1,4 @@
 {
   "alwaysCook": ["/Game/SkyCarrier/", "/Game/LightingRoom/"],
-  "renderPaths": ["Deferred"]
+  "renderPaths": ["Deferred", "ForwardPlus"]
 }

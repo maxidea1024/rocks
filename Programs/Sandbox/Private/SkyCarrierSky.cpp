@@ -57,6 +57,12 @@ struct Look {
     bool cloudShadows;
     // 하늘빛을 찍는 자리다(월드 cm).
     rocks::Vec3d skyLightAt;
+    // 노출 범위(EV100)다. 좁게 잡는다: 흰 구름이 화면을 채우면 자동 노출이 구름을 회색으로, 배를
+    // 검게 만든다.
+    float exposureMin;
+    float exposureMax;
+    // 움직임 흐림의 세기다.
+    float motionBlur;
 };
 
 // SkyCarrierSkyKind의 순서다.
@@ -65,12 +71,27 @@ constexpr Look Looks[] = {
     // (M_CarrierClouds — 그 LayerBottom이 이 아래 끝과 같아야 한다). 뭉게 형태의 옆면과 골에 그늘이
     // 지게 표본을 늘린다: 기본값(15 km에 10개)은 간격이 1.5 km라 수십 m 굴곡의 그늘을 놓친다.
     // 그림자 거리는 배 전체(218 m)와 갑판이 들어가는 길이다. 하늘빛은 항모 자리에서 찍는다.
-    {1.2f, 2.8f, 40.0f, 8.0f, 2.4f, 4.0f, 9000.0, 60000.0f, 4, 3.0f, false, {0.0, 0.0, 300000.0}},
-    // 능선을 스치는 조각까지 들어가게 층이 낮다. 그림자는 앞쪽 비탈의 나무까지 진다. 하늘빛은 호수
-    // 위에서 찍는다.
-    {0.24f,
-     2.6f,
+    {1.2f,
+     2.8f,
      40.0f,
+     8.0f,
+     2.4f,
+     4.0f,
+     9000.0,
+     60000.0f,
+     4,
+     3.0f,
+     false,
+     {0.0, 0.0, 300000.0},
+     1.5f,
+     2.1f,
+     0.5f},
+    // 능선을 스치는 조각까지 들어가게 층이 낮다. 그림자는 앞쪽 비탈의 나무까지 진다. 하늘빛은 호수
+    // 위에서 찍는다. 볕과 그늘이 섞인 땅은 흰 구름보다 어두우므로 노출을 더 연다. 땅 가까이를
+    // 빠르게 날면 풍경이 뭉개지기 쉬우므로 움직임 흐림을 줄인다.
+    {0.3f,
+     1.95f,
+     36.0f,
      5.0f,
      2.0f,
      3.0f,
@@ -79,7 +100,10 @@ constexpr Look Looks[] = {
      4,
      4.0f,
      true,
-     {56000.0, 0.0, 60000.0}}};
+     {56000.0, 0.0, 60000.0},
+     0.6f,
+     1.8f,
+     0.25f}};
 
 // 구름 그림자 맵의 반지름(km)이다. 한 변이 이 4배를 덮는다.
 constexpr float CloudShadowExtent = 6.0f;
@@ -225,12 +249,6 @@ rocks::Result<void> SpawnLighting(rocks::World& world, SkyCarrierSkyParts& made)
     rocks::PostProcessSettings settings;
     settings.overrideAutoExposureBias = true;
     settings.autoExposureBias = 0.6f;
-    // 노출 범위(EV100)를 좁힌다. 흰 구름이 화면을 채우면 자동 노출이 구름을 회색으로, 배를 검게
-    // 만든다.
-    settings.overrideAutoExposureMinBrightness = true;
-    settings.autoExposureMinBrightness = 1.5f;
-    settings.overrideAutoExposureMaxBrightness = true;
-    settings.autoExposureMaxBrightness = 2.1f;
     settings.overrideAmbientOcclusionIntensity = true;
     settings.ambientOcclusionIntensity = 0.7f;
     settings.overrideAmbientOcclusionRadius = true;
@@ -290,6 +308,17 @@ rocks::Result<void> SetClouds(rocks::VolumetricCloudComponent& clouds, const Loo
     return result;
 }
 
+rocks::Result<void> SetEffects(rocks::PostProcessComponent& effects, const Look& look) noexcept {
+    rocks::PostProcessSettings settings = effects.Settings();
+    settings.overrideAutoExposureMinBrightness = true;
+    settings.autoExposureMinBrightness = look.exposureMin;
+    settings.overrideAutoExposureMaxBrightness = true;
+    settings.autoExposureMaxBrightness = look.exposureMax;
+    settings.overrideMotionBlurAmount = true;
+    settings.motionBlurAmount = look.motionBlur;
+    return effects.SetSettings(settings);
+}
+
 rocks::Result<void> SetSun(rocks::DirectionalLightComponent& sun, const Look& look) noexcept {
     rocks::Result<void> result = sun.SetDynamicShadowDistanceMovableLight(look.shadowDistance);
     if (result) {
@@ -345,6 +374,15 @@ rocks::Result<void> SetSkyCarrierSky(rocks::World& world, const SkyCarrierSkyPar
             });
         !moved) {
         return moved;
+    }
+
+    if (auto set = world.With<rocks::PostProcessComponent>(
+            parts.effects,
+            [&look](rocks::PostProcessComponent& effects) noexcept {
+                return SetEffects(effects, look);
+            });
+        !set) {
+        return set;
     }
 
     const rocks::AssetId material =
