@@ -29,9 +29,11 @@ using namespace render::virtual_shadow_layout;
 constexpr uint32 PageBudget = 480;
 constexpr uint32 MaxPageAge = 1000;
 constexpr uint32 MaxMarkSide = 4;
-// 거친 페이지에서는 이보다 작은 물체(texel)가 빠질 수 있다(Docs/Design/VirtualShadows 5.2절). 문턱
-// 4에 여유를 둔다.
-constexpr double SmallCasterTexels = 8.0;
+// 거친 페이지에서 빠질 수 있는 물체의 반지름(texel)이다(Docs/Design/VirtualShadows 5.2절). 움직이는
+// 보통 메시의 문턱 16(VirtualShadowOverlap.rsh)에 float의 여유를 더했다. Polyte의 문턱은 더 작다.
+constexpr double SmallCasterTexels = 16.1;
+// 셰이더가 보는 물체의 반지름은 구를 감싸는 상자의 대각선의 반이다.
+constexpr double BoxRadius = 1.7320508;
 // VirtualShadowSettings::normalBias다.
 constexpr float NormalBias = 0.5f;
 // 점광원과 방향광이 움직이는 마지막 프레임이다(첫 프레임은 0). 그 뒤로는 가만히 있다. 몇 번을 이어
@@ -43,6 +45,23 @@ static_assert(LastMovingFrame > render::VirtualShadowUncachedChanges &&
 // clipmap 안에 남을 만큼 작다.
 constexpr double LampStep = 5.0;
 constexpr double SunStep = 0.0001;
+
+// 거친 페이지에 그려지지 않을 수 있는 구인가다. 셰이더(VirtualShadowProjectedRadius)처럼 원근의
+// 크기를 광원까지의 거리로 잰다. 면의 깊이로 재면 옆으로 벗어난 구를 크게 본다.
+bool MayBeSkipped(const render::VirtualShadowMap& map, uint32 mip,
+                  const PolyteShadowSphere& sphere) noexcept {
+    if (sphere.missing ||
+        render::VirtualShadowMapsTouching(Span<const render::VirtualShadowMap>(&map, 1),
+                                          sphere.center, sphere.radius) == 0) {
+        return false;
+    }
+
+    const double distance =
+        map.clipmap ? 1.0 : math::Max((sphere.center - map.projection.origin).Length(), 1.0);
+    const double texel =
+        render::VirtualShadowTexelSize(map.projection, distance) * static_cast<double>(1u << mip);
+    return sphere.radius * BoxRadius < texel * SmallCasterTexels;
+}
 
 class SphereCheck final : public VirtualShadowPageCheck {
 public:
@@ -106,19 +125,20 @@ bool VirtualShadowTestStage::BuildLights() noexcept {
     render::RenderLightDesc lamp;
     lamp.kind = render::RenderLightKind::Point;
     lamp.position = base + Vec3d(0.0, 0.0, 250.0);
-    lamp.direction = Vec3d(0.0, 0.0, -1.0);
+    // 광원의 direction은 빛이 오는 쪽이다.
+    lamp.direction = Vec3d(0.0, 0.0, 1.0);
     lamp.tangent = Vec3d(1.0, 0.0, 0.0);
     lamp.attenuationRadius = 2000.0;
     lamp.castShadows = true;
     render::RenderLightDesc spot = lamp;
     spot.kind = render::RenderLightKind::Spot;
     spot.position = base + Vec3d(-900.0, 0.0, 300.0);
-    spot.direction = Vec3d(0.96, 0.0, -0.28);
+    spot.direction = Vec3d(-0.96, 0.0, 0.28);
     spot.tangent = Vec3d(0.0, 1.0, 0.0);
     spot.cosOuterCone = 0.8f;
     render::RenderLightDesc sun = lamp;
     sun.kind = render::RenderLightKind::Directional;
-    sun.direction = VirtualShadowTestSunDirection;
+    sun.direction = VirtualShadowTestSunDirection * -1.0;
     // spot은 늘 가만히 있다.
     lamp.position.x += moved * LampStep;
     sun.direction = (sun.direction + Vec3d(0.0, moved * SunStep, 0.0)).NormalizedOr(sun.direction);
@@ -175,11 +195,7 @@ bool VirtualShadowTestStage::BuildMarks(Span<const PolyteShadowSphere> spheres) 
         // 작은 구가 빠질 수 있는 거친 요청은 하지 않는다.
         bool small = false;
         for (const PolyteShadowSphere& other : spheres) {
-            const double depth =
-                math::Max(Dot(other.center - map.projection.origin, map.projection.axisZ), 1.0);
-            const double texel = render::VirtualShadowTexelSize(map.projection, depth) *
-                                 static_cast<double>(1u << mip);
-            small = small || other.radius < texel * SmallCasterTexels;
+            small = small || MayBeSkipped(map, mip, other);
         }
 
         render::VirtualShadowPageMark mark;

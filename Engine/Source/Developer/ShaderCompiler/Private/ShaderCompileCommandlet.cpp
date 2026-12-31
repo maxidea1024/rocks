@@ -15,6 +15,7 @@
 #include <Platform/Process.h>
 #include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
+#include <ShaderCompiler/PluginShaderSources.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderWorkerLocation.h>
 #include <ShaderCompilerCommon/ShaderDebugSymbols.h>
@@ -429,6 +430,25 @@ private:
             !mounted) {
             return Fail(output_, ExitFailed, "shader-compile: cannot mount %s: %s\n", mounted.path,
                         mounted.message);
+        }
+
+        // 적은 경로의 엔진 플러그인을 연결한다. 그 모듈은 이 실행 파일에 없어도 된다.
+        Array<StringView> paths(allocator_);
+        for (const JobSpec& job : arguments_.jobs) {
+            if (!paths.TryPushBack(job.path)) {
+                return Result<int32>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        String problem(allocator_);
+        if (auto plugins =
+                MountPluginShaderSourcesOf(tree, StringView(engine_), paths.View(), problem);
+            !plugins) {
+            if (plugins.Error() == ErrorCode::OutOfMemory) {
+                return Result<int32>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Fail(output_, ExitFailed, "shader-compile: %s\n", problem.CStr());
         }
 
         char shaders[MaxCommandPathBytes];

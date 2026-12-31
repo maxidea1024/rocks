@@ -293,8 +293,8 @@ TEST(MaterialPinElements_ReplacedValuesKeepTheirPin) {
     CHECK(bench.Is(0, Foreign, "Moss"));
 }
 
-// 이름을 고친 원소가 양보한다(대소문자만 다른 이름도 겹친다). 순서만 옮기거나 지우거나 옛 문서의
-// 겹친 이름을 건드리지 않은 편집은 바이트까지 그대로다.
+// 이름을 고친 원소가 양보한다(대소문자만 다른 이름도 겹친다). 순서만 옮기거나 지운 편집은
+// 바이트까지 그대로다.
 TEST(MaterialPinElements_OnlyEditedElementsChange) {
     ElementBench bench;
     REQUIRE(bench.ok);
@@ -313,7 +313,11 @@ TEST(MaterialPinElements_OnlyEditedElementsChange) {
     const ElementSpec removed[] = {{SecondElement, "Rock"}};
     CHECK(isKept(moved));
     CHECK(isKept(removed));
+}
 
+// 옛 문서에 이미 겹친 이름이 있으면 순서만 옮긴 편집은 이름을 고치지 않는다. 벤치는 지형 노드를
+// 등록하므로 한 시험에 하나만 둔다(둘이 함께 살면 두 번째 등록이 거절된다).
+TEST(MaterialPinElements_OldTwinNamesStay) {
     ElementBench old;
     REQUIRE(old.ok);
     const ElementSpec twins[] = {{FirstElement, "Grass"}, {SecondElement, "Grass"}};

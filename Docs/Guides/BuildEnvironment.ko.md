@@ -45,13 +45,14 @@
 
 ```text
 Rocks setup for Windows (C:\work\rocks)
-[1/7] Git              OK         2.55.0.windows.3, core.longpaths=true
-[2/7] .NET SDK         OK         10.0.302
-[3/7] PowerShell 7     OK         7.7.0
-[4/7] C++ build tools  OK         Visual Studio Community 2026 18.12.12412.261, MSVC 14.52.37025, Windows SDK 10.0.26100.0
-[5/7] FXC SDK          OK         Windows SDK 10.0.22621.0 (d3dcompiler_47.dll)
-[6/7] LLVM             OK         clang version 22.1.8 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\llvm-22.1.8\bin
-[7/7] clang-format     OK         21.1.6 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\clang-format-21.1.6\clang-format.exe
+[1/8] Git              OK         2.55.0.windows.3, core.longpaths=true
+[2/8] .NET SDK         OK         10.0.302
+[3/8] PowerShell 7     OK         7.7.0
+[4/8] C++ build tools  OK         Visual Studio Community 2026 18.12.12412.261, MSVC 14.52.37025, Windows SDK 10.0.26100.0
+[5/8] LLVM             OK         clang version 22.1.8 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\llvm-22.1.8\bin
+[6/8] clang-format     OK         21.1.6 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\clang-format-21.1.6\clang-format.exe
+[7/8] ISPC             OK         1.32.0 at C:\Users\<사용자>\AppData\Local\Rocks\toolchains\ispc-1.32.0\ispc.exe
+[8/8] Third-party      OK         every library for windows-x64 is in C:\Users\<사용자>\AppData\Local\Rocks\ThirdParty
 
 Setup is complete. Open a new terminal (or restart your IDE) and run:
 ```
@@ -62,24 +63,26 @@ Setup is complete. Open a new terminal (or restart your IDE) and run:
 | .NET SDK | `global.json` 버전(10.0.302, 10.0.3xx)을 winget으로 | 같은 버전의 공식 압축 파일을 SHA-512로 확인하고 `~/.dotnet`에 |
 | PowerShell 7 | winget | 늘(Rocks.proj가 `Build/Tools.ps1`로 빌드 도구를 준비한다), `Build/Toolchain.json`에 고정한 공식 tar.gz(SHA-256 확인) |
 | C++ 도구 | Visual Studio 17.8 이상이 없으면 **Build Tools for Visual Studio 2026**(IDE 없음) | **Command Line Tools** |
-| FXC SDK | 셰이더 시험용 Windows SDK 10.0.22621 | (해당 없음) |
 | LLVM | 검증 LLVM 22.1.8을 `%LOCALAPPDATA%\Rocks\toolchains`에 받고 사용자 PATH 맨 앞에 | (Apple clang을 쓴다) |
 | clang-format | 21.1.6을 같은 곳에 받고 `ROCKS_CLANG_FORMAT` 설정 | 같은 파일을 SHA-256으로 확인하고 `~/Library/Application Support/Rocks/toolchains`에, 시작 파일에 설정 |
 | ISPC | 1.32.0을 같은 곳에 받고 `ROCKS_ISPC` 설정(텍스처 압축기의 ISPC 원본 — `Build/InstallIspc.ps1`) | 같은 스크립트로 같은 곳에, 시작 파일에 설정 |
+| 서드파티(`Third-party`) | 셰이더 컴파일러, 브라우저, 업스케일러를 `%LOCALAPPDATA%\Rocks\ThirdParty`에(약 600 MB) | 마법사가 받지 않는다. `dotnet msbuild Rocks.proj -t:ThirdPartyBootstrap`을 한 번 돌린다 |
+| VS 솔루션(`-WithIde`) | `Rocks.slnx`를 만든다 | 해당 없음 |
 
 - 기본은 IDE 없는 Build Tools(Windows)·Command Line Tools(macOS)다. IDE는 옵션이다(3절). macOS는 Homebrew 없이 끝난다(PowerShell 7도 고정 tar.gz를 `~/Library/Application Support/Rocks/toolchains/powershell-<판>`에 푼다).
 - 받는 파일의 URL과 해시는 `Build/Toolchain.json`이 고정한다.
 - Visual Studio Installer와 winget 설치 프로그램이 UAC 창을 띄울 수 있다. 마법사 자신은 관리자 권한이 필요 없다.
 - 이미 떠 있는 터미널·VS Code·Visual Studio는 바뀐 PATH와 환경 변수를 모른다. 마법사가 끝나면 모두 다시 연다.
+- 서드파티를 받다가 끊기면 마법사를 다시 실행한다. 끝난 것은 두고 나머지만 받는다. 인터넷이 막힌 컴퓨터에서는 다른 컴퓨터에서 받은 파일을 [`--mirror`](../../Build/README.md#미리-빌드한-바이너리bootstrap)로 준다.
 - 실패하면 그 줄에 원인과 `Next:`(다음 할 일)가 나온다. 고친 뒤 마법사를 다시 실행한다.
 
 | 옵션(Windows / macOS) | 하는 일 |
 |---|---|
 | `-Check` / `--check` | 점검만 한다. 모두 통과하면 종료 코드 0 |
 | `-Yes` / `--yes` | 묻지 않고 설치한다 |
-| `-WithIde` | Visual Studio Community와 Clang IntelliSense 구성 요소(`.vsconfig`)를 먼저 설치하고 빌드에도 그것을 쓴다 |
+| `-WithIde` | Visual Studio Community와 Clang IntelliSense 구성 요소(`.vsconfig`)를 먼저 설치하고 빌드에도 그것을 쓴다. 마지막에 `Rocks.slnx`를 만든다 |
 | `-Android` / `--android` | Android NDK도 점검·설치한다(6절) |
-| `-Skip 'FXC SDK'` | 셰이더 시험을 돌리지 않을 때 그 항목을 뺀다 |
+| `-Skip <항목 이름>` | 그 항목을 뺀다. 예: 셰이더 도구가 필요 없는 컴퓨터의 `-Skip 'Third-party'` |
 
 터미널에서는 `.\Setup.bat -Check`, `./Setup.sh --check`처럼 쓴다. 설계는 [설치 마법사](../Design/SetupWizard.ko.md)에 있다.
 
@@ -178,9 +181,15 @@ pwsh Build/InstallLlvm.ps1 -Version 21.1.6 -ToolchainRoot "$env:LOCALAPPDATA\Roc
 
 사용자 PATH 맨 앞을 `%LOCALAPPDATA%\Rocks\toolchains\llvm-21.1.6\bin`으로 바꾸고 프로그램을 다시 연다.
 
-**셰이더 도구 바이너리.** DXC·SPIRV-Cross·SPIRV-Tools·FXC를 여는 시험만 필요하다. 없으면 그 시험은 SKIP이다.
-`dotnet msbuild Rocks.proj -t:ThirdPartyBootstrap`으로 받는다. FXC는 Windows SDK 10.0.22621.0의 버전별 사본
-`bin\10.0.22621.0\x64\d3dcompiler_47.dll`을 SHA-256으로 확인하고 복사한다. 마법사의 "FXC SDK" 항목이 그 SDK를 설치한다. 바이너리를 직접 다시 빌드할 때만 CMake·Ninja·Python 3이
+**셰이더 도구 바이너리.** Windows 마법사의 서드파티 항목이 받는다. 저장소를 새로 받아 버전이 바뀌었거나 macOS이면 다음 명령으로 받는다. 이미 있는 것은 건너뛴다.
+
+```powershell
+dotnet msbuild Rocks.proj -t:ThirdPartyBootstrap
+```
+
+Rocks Strata, Sandbox Development와 셰이더 시험이 DXC·SPIRV-Cross·SPIRV-Tools·FXC를 쓴다. Windows에서는 넷을 함께 열므로 하나라도 없으면 셰이더를
+컴파일하지 못하고, 시험은 SKIP이다. FXC는 설치된 Windows SDK 10.0.22621의 사본이 고정한 파일과 같으면 그것을 쓰고, 아니면 Microsoft의 공식 NuGet 패키지(158 MB)에서
+받는다. SDK를 따로 설치할 필요는 없다. 바이너리를 직접 다시 빌드할 때만 CMake·Ninja·Python 3이
 필요하다([빌드 안내](../../Build/README.md#미리-빌드한-바이너리bootstrap)). Vulkan SDK는 빌드에 필요 없다(검증 층을 켤 때만 설치한다).
 
 ## 8. 문제 해결
@@ -225,11 +234,11 @@ pwsh Build/InstallLlvm.ps1 -Version 21.1.6 -ToolchainRoot "$env:LOCALAPPDATA\Roc
    winget이 없으면 각 제품의 공식 설치 파일을 쓴다(.NET SDK는 정확히 10.0.302).
 2. Build Tools를 설치한다. IDE로 편집하려면 대신 Community를 `--config C:\work\rocks\.vsconfig`로 설치한다.
    ```powershell
-   winget install --id Microsoft.VisualStudio.BuildTools -e --source winget --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --add Microsoft.VisualStudio.Component.Windows11SDK.22621"
+   winget install --id Microsoft.VisualStudio.BuildTools -e --source winget --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100"
    ```
    이미 설치한 Visual Studio·Build Tools(17.8 이상)에는 `setup.exe modify`로 더한다.
    ```powershell
-   & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" modify --installPath "<설치 경로>" --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --add Microsoft.VisualStudio.Component.Windows11SDK.22621 --passive
+   & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" modify --installPath "<설치 경로>" --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --passive
    ```
 3. LLVM과 clang-format을 저장소 밖 고정 위치에 받는다. `-ToolchainRoot`를 빼면 저장소 `out\toolchains`에 풀려 `out`을 지울 때 PATH가 깨진다.
    ```powershell
@@ -275,5 +284,7 @@ CI 기준, 로컬 미검증. 저장소 루트에서 진행한다.
 |---|---|---|
 | 1 | 2026-11-21 | 첫 판. 설치 마법사(`Setup.bat`·`Setup.sh`)를 기본 흐름으로 두고 수동 설치는 부록으로. Windows는 이 PC에서 확인했다(마법사 `-Check`·자체 시험, `InstallLlvm.ps1`·`InstallFormatter.ps1`, Foundation Debug 빌드·시험 전부 통과). macOS는 CI의 `Setup.sh --check`만, Linux·Android는 코드 기준이다 |
 | 2 | 2026-11-21 | 리뷰 반영: 빠른 시작에서 Git 설치 뒤 새 터미널, FXC SDK 항목(셰이더 시험용 SDK 10.0.22621), VS 17.8·MSVC 14.38 하한, macOS·Linux의 고정 내려받기(Homebrew 불필요, `dotnet-install.sh` 제거), Linux 마법사 설치와 영구 설정, 문제 해결 행 추가 |
+| 3 | 2026-12-31 | FXC SDK 항목을 뺐다. FXC는 `ThirdPartyBootstrap`이 공식 패키지에서 받는다. 셰이더 도구가 필요한 프로그램을 바로잡았다 |
+| 4 | 2026-12-31 | 마법사가 서드파티 파일을 받고, `-WithIde`이면 `Rocks.slnx`도 만든다 |
 
-TODO: VS 프로젝트 파일 생성([설계](../Design/ProjectFiles.ko.md))이 구현되면 3절에 생성 명령과 IDE에서 빌드·디버그하는 순서를 더한다.
+TODO: 3절에 IDE에서 빌드하고 디버그하는 순서를 더한다([VS 프로젝트 파일 생성](../Design/ProjectFiles.ko.md)).

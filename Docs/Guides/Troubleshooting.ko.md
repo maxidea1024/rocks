@@ -153,6 +153,7 @@
 | 시험 에셋을 더하고 쿠킹했는데 장면이 그 에셋을 찾지 못한다 | 7.59 |
 | 머티리얼 하나 때문에 쿠킹이 `InvalidArgument`로 끝난다 | 7.60 |
 | 빌드가 컴파일을 다 끝낸 뒤 자식 프로세스 없이 십몇 분 멈춘 듯하다 | 7.61 |
+| 긴 빌드의 로그에 `Build records: saved` 줄이 한참 나오지 않거나, 강제로 꺼진 빌드가 끝낸 컴파일을 많이 다시 한다 | 7.61 |
 | WARP에서 프레임 생성을 켜면 프로그램이 죽는다 | 7.62 |
 | `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다 | 7.63 |
 | `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다 | 7.64 |
@@ -161,6 +162,7 @@
 | 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다 | 7.67 |
 | 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
 | 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
+| 정책 검사가 맥에서만 `matches no declaration; remove it`으로 실패한다 | 7.70 |
 | WARP에서 광선이 TMin보다 가까운 삼각형에 막힌다 | 7.71 |
 | lavapipe에서 Polyte 장면이 접근 위반으로 끝난다 | 7.72 |
 | Polyte 메시의 대체 메시가 줄지 않고 원본과 같거나, 이음매에 틈이 보인다 | 7.73 |
@@ -1119,8 +1121,9 @@
 ### 7.61 빌드가 컴파일을 다 끝낸 뒤 자식 프로세스 없이 십몇 분 멈춘 듯하다
 
 - **원인:** 빌드가 끝나는 순간 도는 중의 기록 저장(`RecordCheckpoints`)이 입력을 확인하고 있었다. 그 확인은 우선순위를 낮춘 스레드에서 도는데, 빌드의 마지막 일이 같은 스레드에서 이어졌다. CPU가 꽉 찬 PC에서는 그 스레드가 차례를 거의 받지 못한다. `Sandbox`에서 945초 걸린 적이 있다.
-- **고침:** 이어지는 일을 보통 우선순위의 스레드 풀에서 돌리고, 빌드가 끝나면 도는 확인의 우선순위도 되돌린다. 시험은 `Rocks.Build.Tests --group record-checkpoints`에 있다.
-- **옛 도구로 도는 빌드:** 취소하지 않고 기다리면 끝난다.
+- **같은 원인의 다른 증상:** 도는 중의 저장이 멈춘다. 그동안 컴퓨터가 꺼지거나 빌드가 강제로 끝나면 끝낸 컴파일을 다시 한다. 2026-12-31에 `RocksStrata` 빌드가 36분 동안 한 번도 저장하지 못했다. 확인 스레드는 25분 동안 CPU를 2초 받았다.
+- **고침:** 확인 스레드의 우선순위를 낮추지 않는다. 확인이 10분보다 오래 걸리면 `the input check has been running for ...` 줄로 알린다. 시험은 `Rocks.Build.Tests --group record-checkpoints`에 있다.
+- **옛 도구로 도는 빌드:** 끝에서 멈춘 듯하면 취소하지 않고 기다리면 끝난다. 도는 중이면 정상 취소(Ctrl+C)가 끝낸 액션의 기록을 모두 저장한다.
 
 ### 7.62 WARP에서 프레임 생성을 켜면 프로그램이 죽는다
 
@@ -1180,6 +1183,15 @@
 - **원인:** `Programs/Rocks.Tools.csproj`는 `Rocks.Build.Tests`, `Rocks.Build.IntegrationTests`, `Rocks.Commandlet.Tests`를 빌드하지 않는다. 이것만 빌드하고 시험 DLL을 직접 돌리면 옛 DLL이 돈다.
 - **고침:** 네 시험 프로그램이 시작할 때 PDB에 적힌 소스 해시를 지금 파일과 견준다(`SourceFreshness`). 바뀌거나 없어지거나 새로 생긴 소스가 있으면 이름을 말하고 종료 코드 2로 끝난다. 오류에 적힌 `dotnet build <프로젝트> -c Debug`를 돌리고 다시 시험한다.
 - **아니었던 것:** 도구 빌드에 시험 프로젝트를 더하는 방법은 쓰지 않았다. 시험을 돌리지 않는 빌드까지 모두 느려진다.
+
+### 7.70 정책 검사가 맥에서만 "matches no declaration; remove it"으로 실패한다
+
+- **증상:** `Policy.RepositoryLocalization`이 Windows에서는 통과하고 맥 CI에서는 `LocalizationAllowList.json5`의 `properties` 항목 7개를 쓰이지 않는다고 한다. 지우면 Windows에서 경고가 나와 다시 넣게 된다.
+- **원인:** 틀린 쪽은 Windows였다. UI 헤더의 public 필드는 `ui` 항목 하나로 덮는 것이 규칙인데, 검사가 헤더의 전체 경로를 글자로 견준다. `PolicyChecks.Files`가 찾는 폴더의 `/`를 그대로 두어 Windows에서는 같은 파일의 경로가 폴더마다 달랐고, 비교가 늘 어긋났다.
+- **확인한 방법:** 고친 뒤 항목을 지우기 전의 저장소를 Windows에서 검사하면 맥 CI와 같은 7개가 나온다. 시험 `Policy.LocalizationPropertyInUiHeader`는 고치기 전 Windows에서 실패한다.
+- **고침:** `PolicyChecks.Files`가 폴더 경로를 `Path.GetFullPath`로 맞추고, 중복 항목 7개를 지웠다.
+- **아니었던 것:** 맥에서 선언을 못 읽는 문제(대소문자, 줄바꿈, 파일 순서, `#if`)가 아니었다.
+- **스펙:** [Localization 3.5절](../Design/Localization/03-Principles.ko.md)
 
 ### 7.71 WARP에서 광선이 TMin보다 가까운 삼각형에 막힌다
 
@@ -1352,7 +1364,7 @@
 - **증상:** 글자를 확정할 때 도는 처리기(값이 바뀌었다는 알림 등)가 다른 입력란으로 초점을 옮기면 게임 스레드가 멈춘다. 이어서 키를 누르면 메인 스레드도 멈춘다.
 - **조건:** macOS만이다. Windows 창은 이 잠금이 없다.
 - **원인:** `MacWindow`가 재진입할 수 없는 잠금을 쥔 채 입력란의 함수를 불렀다. 처리기 안에서 창의 텍스트 함수가 다시 불리면 같은 잠금을 또 기다린다.
-- **확인한 방법:** 코드를 읽고 찾았다. 멈춤을 재현하지는 않았고, 고친 뒤의 macOS 빌드와 실행도 아직 확인하지 않았다. Windows에서는 공용 `TextInputSession`의 시험 셋(`PlatformWindow_TextInputSession…`)이 처리기 안의 호출과 다른 스레드의 기록을 본다. 실제 창은 Sandbox `--self-test`의 "window text input"이 macOS에서 본다.
+- **확인한 방법:** 코드를 읽고 찾았다. 멈춤을 재현하지는 않았고, 고친 뒤의 macOS 빌드와 실행도 아직 확인하지 않았다. Windows에서는 공용 `TextInputSession`의 시험 셋(`PlatformWindow_TextInputSession…`)이 처리기 안의 호출과 다른 스레드의 기록을 본다. 실제 창은 SandboxSource `--self-test`의 "window text input"이 macOS에서 본다(시험 전용 모듈을 쓰므로 게임 타깃인 Sandbox에는 이 시험이 없다).
 - **고침:** 잠금을 `TextInputSession` 안으로 옮겼다. 기록 하나를 글자까지 복사해 꺼낸 뒤, 잠금을 풀고 입력란의 함수를 부른다. 메인 스레드는 입력란을 부르지 않는다.
 - **스펙:** [UiToolkit 19.2절](../Design/UiToolkit/19-WindowInputContract.ko.md)
 

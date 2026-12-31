@@ -1,6 +1,7 @@
 #include "PropertyGridPropertyRow.h"
 
 #include <ToolElements/PropertyGrid/PropertyGridRowIndent.h>
+#include "PropertyGridRowWarning.h"
 #include "PropertyGridText.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -35,15 +36,38 @@ constexpr usize NameSlot = 0;
 constexpr usize ValueSlot = 1;
 // 배열 머리 버튼 아이콘·원소 메뉴 화살표 크기다(UE PropertyWindow 버튼 12).
 constexpr Vec2 RowIconSize{12, 12};
-// 이름 아래 경고의 표지와 글 사이다.
-constexpr float NameWarningGap = 4;
-// 경고로 이름 칸이 행보다 높아질 때 글이 행 경계에 닿지 않게 하는 위아래 여백이다.
-constexpr float NameWarningPadding = 4;
 // 비활성 이름·값의 흐림이다(UE 비활성 전경 — 편집 조건 끔·enabled 거짓).
 constexpr float DisabledOpacity = 0.45f;
 
 bool HasGridText(const PropertyGridText& text) noexcept {
     return text.text.IsValid() && !text.text.IsEmpty();
+}
+
+// 열 부분의 높이가 content이고 경고 줄의 높이가 warning인 행의 높이다(구분선 포함).
+float RowHeight(float content, float warning) noexcept {
+    return math::Max(PropertyGridRowMinHeight, content + PropertyGridRowSeparator) + warning;
+}
+
+// stack 안에서 target이 시작하는 x다. 앞의 칸은 모두 Auto라 원하는 폭 그대로 놓인다. 칸 사이
+// 간격(spacing)이 0인 쌓기만 받는다.
+float SlotStart(const StackPanel& stack, const Element& target) noexcept {
+    float start = 0;
+    for (usize i = 0; i < stack.ChildCount(); ++i) {
+        const Element& child = *stack.ChildAt(i);
+        const StackSlot* slot = stack.FindSlotLayout(child);
+        if (!slot || child.GetVisibility() == Visibility::Collapsed) {
+            continue;
+        }
+
+        start += slot->before;
+        if (&child == &target) {
+            return start;
+        }
+
+        start += math::Clamp(child.SlotDesiredSize().x, slot->minSize, slot->maxSize) + slot->after;
+    }
+
+    return start;
 }
 
 SplitterStyle GridSplitterStyle() noexcept {
@@ -261,76 +285,24 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
     // 이름이 툴팁을 연다(MakeGridLabel의 레이블은 포인터를 받지 않는다). 누름은 행으로 올라간다.
     label.Value()->SetVisibility(Visibility::Visible);
     name_ = label.Value();
-    if (!HasGridText(item.nameNote) && !HasGridText(item.nameWarning)) {
+    if (!HasGridText(item.nameNote)) {
         return Result<SharedPtr<Element>>::Success(label.Value());
     }
 
     auto lines = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
-    if (!lines) {
-        return Result<SharedPtr<Element>>::Failure(lines.Error());
+    auto note = MakeGridLabel(allocator, grid.SharedShaper(), item.nameNote.text, Typeface::Regular,
+                              ColorRef{ColorSource::SubduedForeground});
+    if (!lines || !note) {
+        return Result<SharedPtr<Element>>::Failure(!lines ? lines.Error() : note.Error());
     }
 
-    const bool hasWarning = HasGridText(item.nameWarning);
-    auto built =
-        lines.Value()->TryAddSlot(label.Value(), {.before = hasWarning ? NameWarningPadding : 0});
-    if (built && HasGridText(item.nameNote)) {
-        auto note = MakeGridLabel(allocator, grid.SharedShaper(), item.nameNote.text,
-                                  Typeface::Regular, ColorRef{ColorSource::SubduedForeground});
-        if (!note) {
-            return Result<SharedPtr<Element>>::Failure(note.Error());
-        }
-
-        note.Value()->SetEllipsisMarker(grid.EllipsisMarker());
+    note.Value()->SetEllipsisMarker(grid.EllipsisMarker());
+    auto built = lines.Value()->TryAddSlot(label.Value(), {});
+    if (built) {
         built = lines.Value()->TryAddSlot(note.Value(), {});
     }
 
-    if (built && hasWarning) {
-        auto warning = MakeNameWarning(grid, item);
-        if (!warning) {
-            return warning;
-        }
-
-        built = lines.Value()->TryAddSlot(warning.Value(), {.after = NameWarningPadding});
-    }
-
     return built ? Result<SharedPtr<Element>>::Success(lines.Value())
-                 : Result<SharedPtr<Element>>::Failure(built.Error());
-}
-
-Result<SharedPtr<Element>>
-PropertyGridPropertyRow::MakeNameWarning(PropertyGrid& grid,
-                                         const PropertyGridItem& item) noexcept {
-    Allocator& allocator = grid.GridAllocator();
-    const ThemeSlot color = item.nameWarningIsError ? ThemeSlot::Error : ThemeSlot::Warning;
-    auto label = MakeGridLabel(allocator, grid.SharedShaper(), item.nameWarning.text,
-                               Typeface::Regular, ColorRef::FromTheme(color));
-    auto icon = SharedPtr<Frame>::TryMake(allocator, allocator);
-    auto line = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
-    if (!label || !icon || !line) {
-        return Result<SharedPtr<Element>>::Failure(!label  ? label.Error()
-                                                   : !icon ? icon.Error()
-                                                           : line.Error());
-    }
-
-    // 이름 칸보다 길면 줄을 바꾼다(행이 그만큼 높아진다 — MeasureForWidth).
-    icon.Value()->SetDesiredSize(RowIconSize);
-    auto built = label.Value()->SetLayoutOptions(0, text::TextAlignment::Left, true);
-    if (built) {
-        built = icon.Value()->SetStyleBrush(StyleBrush::Svg(
-            item.nameWarningIsError ? icons::Error : icons::Warning, RowIconSize, color));
-    }
-
-    if (built) {
-        built = line.Value()->TryAddSlot(icon.Value(), {.alignment = StackAlignment::Center});
-    }
-
-    if (built) {
-        built = line.Value()->TryAddSlot(label.Value(), {.rule = StackSizeRule::Fill,
-                                                         .before = NameWarningGap,
-                                                         .alignment = StackAlignment::Center});
-    }
-
-    return built ? Result<SharedPtr<Element>>::Success(line.Value())
                  : Result<SharedPtr<Element>>::Failure(built.Error());
 }
 
@@ -691,6 +663,30 @@ Result<void> PropertyGridPropertyRow::AddLead(PropertyGrid& grid, const Property
                                               .alignment = StackAlignment::Center});
 }
 
+Result<void> PropertyGridPropertyRow::AddWarning(PropertyGrid& grid, const PropertyGridItem& data,
+                                                 uint32 depth) noexcept {
+    if (!HasGridText(data.nameWarning)) {
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = grid.GridAllocator();
+    auto warning = SharedPtr<PropertyGridRowWarning>::TryMake(allocator, allocator);
+    if (!warning) {
+        return Result<void>::Failure(warning.Error());
+    }
+
+    auto built = warning.Value()->Initialize(grid, data, depth);
+    if (built) {
+        built = TryAddChild(warning.Value());
+    }
+
+    if (built) {
+        warning_ = warning.Value();
+    }
+
+    return built;
+}
+
 Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGrid::Node& node,
                                            const TableItem& item) noexcept {
     // 가상화로 다시 쓰이는 행이다 — 앞 항목의 부품을 먼저 놓는다.
@@ -727,6 +723,10 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
             built = stack_->TryAddSlot(value_, {.rule = StackSizeRule::Fill,
                                                 .before = grid.Spacing().namePadding,
                                                 .alignment = StackAlignment::Center});
+        }
+
+        if (built) {
+            built = AddWarning(grid, data, item.depth);
         }
 
         if (built) {
@@ -819,6 +819,10 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
     columns_ = columns.Value();
     built = stack_->TryAddSlot(columns_, {.rule = StackSizeRule::Fill});
     if (built) {
+        built = AddWarning(grid, data, item.depth);
+    }
+
+    if (built) {
         built = ApplyState(data);
     }
 
@@ -840,7 +844,13 @@ Result<void> PropertyGridPropertyRow::SetNameToolTip(const PropertyGridItem& dat
 
     // 실패하면 다음에 다시 단다.
     hasNameToolTip_ = false;
-    if (auto set = ReplaceNameToolTip(data, help); !set) {
+    auto set = ReplaceNameToolTip(*nameElement_, data, help);
+    if (set && warning_) {
+        // 경고도 그 값의 것이라 같은 툴팁을 연다(35.21절).
+        set = ReplaceNameToolTip(*warning_, data, help);
+    }
+
+    if (!set) {
         return set;
     }
 
@@ -850,17 +860,18 @@ Result<void> PropertyGridPropertyRow::SetNameToolTip(const PropertyGridItem& dat
     return Result<void>::Success();
 }
 
-Result<void> PropertyGridPropertyRow::ReplaceNameToolTip(const PropertyGridItem& data,
+Result<void> PropertyGridPropertyRow::ReplaceNameToolTip(Element& target,
+                                                         const PropertyGridItem& data,
                                                          const Text& help) noexcept {
     Allocator& allocator = grid_->GridAllocator();
     const SharedPtr<TextShaper>& shaper = grid_->SharedShaper();
     if (!name_ || !HasGridText(data.displayName)) {
-        return SetTextToolTip(*nameElement_, allocator, shaper, help);
+        return SetTextToolTip(target, allocator, shaper, help);
     }
 
     // 이름 칸 폭은 분할선이 정하므로 잘렸는지는 여는 순간에 본다. 다 보이고 도움말도 없으면 열지
-    // 않는다(실패한 factory는 뜨지 않는다). 레이블은 이름 칸의 자손이라 이 factory보다 오래 산다.
-    return nameElement_->SetToolTipFactory(
+    // 않는다(실패한 factory는 뜨지 않는다). 레이블과 target은 행을 다시 묶을 때 함께 떼인다.
+    return target.SetToolTipFactory(
         Element::ToolTipFactory::CreateLambda(
             [&allocator, shaper, label = name_.Get(), help = help.Clone(),
              name = data.displayName.text.Clone()]() noexcept -> Result<SharedPtr<Element>> {
@@ -915,6 +926,12 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
         }
     }
 
+    if (warning_) {
+        if (auto faded = warning_->SetContentOpacity(active ? 1.0f : DisabledOpacity); !faded) {
+            return faded;
+        }
+    }
+
     if (value_) {
         value_->SetEnabled(editable);
     }
@@ -938,6 +955,11 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
 void PropertyGridPropertyRow::Unbind() noexcept {
     if (stack_) {
         ClearStack(*stack_);
+    }
+
+    if (warning_) {
+        (void)RemoveChild(*warning_);
+        warning_.Reset();
     }
 
     indent_.Reset();
@@ -985,22 +1007,52 @@ void PropertyGridPropertyRow::ColumnsChanged() noexcept {
 Vec2 PropertyGridPropertyRow::ComputeDesiredSize(float) const noexcept {
     // 내용 아래에 구분선 1 px이 붙는다(Arrange가 그만큼 뺀다).
     const Vec2 content = stack_ ? stack_->GetDesiredSize() : Vec2{};
-    return {content.x, math::Max(PropertyGridRowMinHeight, content.y + PropertyGridRowSeparator)};
+    if (!warning_) {
+        return {content.x, RowHeight(content.y, 0)};
+    }
+
+    const Vec2 warning = warning_->GetDesiredSize();
+    return {math::Max(content.x, WarningStart() + warning.x), RowHeight(content.y, warning.y)};
+}
+
+float PropertyGridPropertyRow::WarningStart() const noexcept {
+    // 이름(전체 폭 행은 그 요소)이 시작하는 자리다. 둘 다 행의 왼쪽에서 시작하는 쌓기의 칸이다.
+    const Element* first = columns_ ? nameElement_.Get() : value_.Get();
+    const auto* stack = first ? ElementCast<StackPanel>(first->Parent()) : nullptr;
+    return stack ? SlotStart(*stack, *first) : 0.0f;
+}
+
+float PropertyGridPropertyRow::MeasureWarning(float width) noexcept {
+    if (!warning_) {
+        return 0;
+    }
+
+    warning_->SetContentStart(WarningStart());
+    return warning_->MeasureForWidth(width).y;
 }
 
 Vec2 PropertyGridPropertyRow::MeasureForWidth(float width) noexcept {
-    // 열이 있는 행은 열마다 제 폭으로 잰다. 행 전체에는 들어가도 이름 칸보다 긴 경고는 줄을 바꾼다.
+    // 열이 있는 행은 열마다 제 폭으로 재고, 경고 줄은 행의 폭으로 잰다.
     Element* measured = columns_ ? static_cast<Element*>(columns_.Get()) : stack_.Get();
     const Vec2 content = measured ? measured->MeasureForWidth(width) : Vec2{};
-    return {width, math::Max(PropertyGridRowMinHeight, content.y + PropertyGridRowSeparator)};
+    return {width, RowHeight(content.y, MeasureWarning(width))};
 }
 
 Result<void> PropertyGridPropertyRow::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     const float height = math::Max(0.0f, geometry.size.y - PropertyGridRowSeparator);
-    return stack_
-               ? stack_->ArrangeIfNeeded(geometry.MakeChild({geometry.size.x, height}, {}, {}, {}))
-               : Result<void>::Success();
+    // 경고 줄은 행의 맨 아래이고 열은 남는 위쪽을 쓴다.
+    const float warningHeight = math::Min(height, MeasureWarning(geometry.size.x));
+    const float contentHeight = height - warningHeight;
+    auto arranged = stack_ ? stack_->ArrangeIfNeeded(
+                                 geometry.MakeChild({geometry.size.x, contentHeight}, {}, {}, {}))
+                           : Result<void>::Success();
+    if (arranged && warning_) {
+        arranged = warning_->ArrangeIfNeeded(geometry.MakeChild(
+            {geometry.size.x, warningHeight}, {1, 0, 0, 1, 0, contentHeight}, {}, {}));
+    }
+
+    return arranged;
 }
 
 AccessibleRole PropertyGridPropertyRow::GetAccessibleRole() const noexcept {

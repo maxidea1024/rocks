@@ -71,7 +71,7 @@ internal static class EngineRuntimeModuleTests
         Check(missing.Length == 0, $"{wrapped.Name} does not forward TargetRules properties: {string.Join(", ", missing)}");
         TargetRules target = RuleLoader.WithRuntimeModules(new Probe(TargetType.Server) { All = true, Headers = true }, Modules);
         Check(target.BuildAllRuntimeModules && target.CheckPublicHeaders && target.Type == TargetType.Server && target.Name == "Probe" &&
-            target.ScriptPolicies.LibrariesOnly, "the wrapped target returns the values of the rule");
+            target.ScriptPolicies.LibrariesOnly && target.RuleType == typeof(Probe), "the wrapped target returns the values of the rule");
     }
 
     private static void CheckRejectedTargets()

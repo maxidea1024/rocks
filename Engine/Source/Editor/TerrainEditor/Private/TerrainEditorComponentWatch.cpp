@@ -5,6 +5,8 @@
 
 #include "TerrainEditorLog.h"
 
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
@@ -16,6 +18,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorComponentWatch.h>
 #include <TerrainTools/World/TerrainComponentKeys.h>
+#include <TerrainTools/World/TerrainHeightChanges.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -99,6 +102,37 @@ bool TerrainEditorComponentWatch::RequestNeighbors(TerrainWorldSubsystem& subsys
     return requested;
 }
 
+void TerrainEditorComponentWatch::NoteCells(const TerrainInfo& info, const Entry& entry,
+                                            TerrainHeightChanges& changes) noexcept {
+    // 색인 번호가 다르면 모든 칸을 새로 놓았다(Resize). 앞의 칸은 격자가 달라 견줄 수 없다.
+    const bool isSameIndex = entry.serial == info.Serial();
+    HashSet<uint64> known(TerrainAllocator());
+    Array<ObjectHandle> components(TerrainAllocator());
+    Result<void> noted = info.ComponentsInRowMajorOrder(components);
+    for (usize index = 0; noted && isSameIndex && index < entry.keys.Size(); ++index) {
+        const IntVec2 key = entry.keys[index];
+        if (auto added = known.Add(TerrainComponentKeys::Pack(key)); !added) {
+            noted = Result<void>::Failure(added.Error());
+        } else if (info.FindComponent(key).IsNull()) {
+            noted = changes.AddComponent(info.TerrainGuid(), key, info.ComponentSizeQuads());
+        }
+    }
+
+    for (usize index = 0; noted && index < components.Size(); ++index) {
+        const Optional<IntVec2> key = info.ComponentKey(components[index]);
+        if (key.HasValue() && !known.Contains(TerrainComponentKeys::Pack(*key))) {
+            noted = changes.AddComponent(info.TerrainGuid(), *key, info.ComponentSizeQuads());
+        }
+    }
+
+    if (!noted) {
+        Log::Error(LogTerrainEditor,
+                   "Terrain {Terrain} added or deleted components could not be recorded; objects "
+                   "placed on them keep their old place: {Error}",
+                   info.TerrainGuid(), ErrorCodeName(noted.Error()));
+    }
+}
+
 void TerrainEditorComponentWatch::DropGone(const TerrainWorldSubsystem& subsystem) noexcept {
     for (usize index = entries_.Size(); index > 0; --index) {
         if (subsystem.FindInfo(entries_[index - 1].terrainGuid) == nullptr) {
@@ -123,7 +157,7 @@ void TerrainEditorComponentWatch::Clear() noexcept {
     entries_.Clear();
 }
 
-bool TerrainEditorComponentWatch::Check() noexcept {
+bool TerrainEditorComponentWatch::Check(TerrainHeightChanges* changes) noexcept {
     auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
     if (subsystem == nullptr) {
         entries_.Clear();
@@ -148,6 +182,10 @@ bool TerrainEditorComponentWatch::Check() noexcept {
         Entry& entry = entries_[found];
         if (entry.serial == info.Serial() && entry.revision == info.ComponentsRevision()) {
             continue;
+        }
+
+        if (changes != nullptr) {
+            NoteCells(info, entry, *changes);
         }
 
         if (entry.serial == info.Serial()) {

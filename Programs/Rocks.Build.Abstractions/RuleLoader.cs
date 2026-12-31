@@ -188,6 +188,8 @@ public static class RuleLoader
     {
         public override string Name => inner.Name;
 
+        public override Type RuleType => inner.RuleType;
+
         public override IReadOnlyList<string> Modules => modules;
 
         public override TargetType Type => inner.Type;

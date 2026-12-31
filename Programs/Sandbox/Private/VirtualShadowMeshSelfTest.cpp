@@ -32,6 +32,7 @@
 #include <Renderer/VirtualShadowMeshReference.h>
 #include <Renderer/VirtualShadowPageReference.h>
 #include <Renderer/VirtualShadowPagesGpu.h>
+#include <Renderer/VirtualShadowTables.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/GpuSceneLayout.h>
@@ -189,7 +190,6 @@ private:
     // 그래프가 끝난 뒤에 읽는 것이다.
     render::RenderHandle argumentsHandle_;
     render::RenderHandle instancesHandle_;
-    render::RenderHandle tableHandle_;
     render::RenderHandle flagsHandle_;
     Array<uint32> words_;
     Array<uint32> table_;
@@ -388,11 +388,11 @@ bool MeshRun::AddPasses(const render::SceneGpuFrame& frame) noexcept {
         out = exported ? exported.Value() : render::RenderHandle{};
         return exported.IsOk();
     };
-    return test_.Check(
-        meshes_.EndFrame(frame).IsOk() && exportBuffer(list.Value().arguments, argumentsHandle_) &&
-            exportBuffer(list.Value().instanceBuffer, instancesHandle_) &&
-            exportBuffer(pages->table, tableHandle_) && exportBuffer(pages->flags, flagsHandle_),
-        "the mesh frame ends");
+    return test_.Check(meshes_.EndFrame(frame).IsOk() &&
+                           exportBuffer(list.Value().arguments, argumentsHandle_) &&
+                           exportBuffer(list.Value().instanceBuffer, instancesHandle_) &&
+                           exportBuffer(pages->flags, flagsHandle_),
+                       "the mesh frame ends");
 }
 
 // 자리마다의 인자와 항목을 읽어 items_에 모은다. 용량을 벗어난 자리는 거짓이다.
@@ -458,7 +458,7 @@ void MeshRun::CompareList() noexcept {
     const usize tableWords = stage_.Maps().Blocks().Size() * VirtualShadowBlockCells;
     const bool read =
         table_.TryResize(tableWords).IsOk() && flags_.TryResize(stage_.Maps().FlagWords()).IsOk() &&
-        renderer_.ReadWords(tableHandle_, 0, Span<uint32>(table_.Data(), table_.Size())) &&
+        renderer_.ReadWords(stage_.Table(), 0, Span<uint32>(table_.Data(), table_.Size())) &&
         renderer_.ReadWords(flagsHandle_, 0, Span<uint32>(flags_.Data(), flags_.Size()));
     if (!test_.Check(read, "the page table reads back") || !ReadList()) {
         return;
@@ -511,7 +511,8 @@ void MeshRun::CompareList() noexcept {
 }
 
 // 변하는 물체가 이번에 그려진 페이지에는 표시가 있고, 그런 물체가 닿지 않는 페이지에는 없다. 받는
-// 곳 mask로 매 프레임 다시 그리는 맵에는 늘 없다.
+// 곳 mask로 매 프레임 다시 그리는 맵에는 늘 없다. 이번에 요청하지 않은 페이지는 그린 창 안에 있어도
+// 그려지지 않고, 지역 광원은 지난 표시도 푼다(다시 요청되면 새로 그린다).
 void MeshRun::CompareStale() noexcept {
     // 물체의 상자는 구를 감싸고 돌아가 있다. 그 상자를 감싸는 구의 배율이고, 여유는 texel이다.
     constexpr double BoxRadius = 1.7321;
@@ -534,6 +535,9 @@ void MeshRun::CompareStale() noexcept {
         const render::VirtualShadowMap& map = maps[number];
         const bool keepsMarks =
             map.mask == VirtualShadowNone || render::HasVirtualShadowCoarsePages(map);
+        const uint32 cell = map.table + render::VirtualShadowMipOffset(map.firstMip, mip) +
+                            y * (VirtualShadowMapPages >> mip) + x;
+        const bool requested = (table_[cell] & VirtualShadowTableHere) != 0;
         bool drawn = false;
         for (const VirtualShadowMeshReferenceItem& item : expected_) {
             const uint32 word = item.window;
@@ -569,7 +573,7 @@ void MeshRun::CompareStale() noexcept {
         const bool stale = (state & VirtualShadowDynamicStale) != 0;
         stalePages_ += stale ? 1u : 0u;
         steadyPages_ += stale ? 0u : 1u;
-        missing += keepsMarks && drawn && !stale ? 1u : 0u;
+        missing += keepsMarks && requested && drawn && !stale ? 1u : 0u;
         extra += stale && (!keepsMarks || !isNear) ? 1u : 0u;
     }
 
@@ -611,8 +615,7 @@ bool MeshRun::RunFrame(bool comparesDepth, uint32 capacity) noexcept {
         reads_.Compare(stage_, spheres, table_.View());
     }
 
-    render::RenderHandle* const handles[] = {&argumentsHandle_, &instancesHandle_, &tableHandle_,
-                                             &flagsHandle_};
+    render::RenderHandle* const handles[] = {&argumentsHandle_, &instancesHandle_, &flagsHandle_};
     for (render::RenderHandle* const handle : handles) {
         renderer_.Retire(*handle);
         *handle = render::RenderHandle{};

@@ -121,6 +121,7 @@ class ActorDuplicateContext {
 | `ActorDuplicate_Hook*` | hook의 때(등록 전, 이름과 자리 뒤), Actor와 component의 차례, `FreshGuid`(같은 옛 값, 뿌리 둘, null, 사본이 아닌 owner), `SourceOf`, hook의 실패, redo에서 부르지 않음 |
 | `TerrainDuplicate_*` | region이 없는 지형과 있는 지형: 새 GUID, 색인 둘, region의 주인, 높이와 weight와 구멍과 edit layer와 spline이 같음, 한쪽을 고쳐도 다른 쪽이 그대로, 한쪽의 크기를 바꿔도 다른 쪽의 패치와 brush가 그대로, Polyte 묶음이 빔, 이웃 경계가 빔, region의 이름 |
 | 패치와 brush | 함께 고른 것과 고르지 않은 것. 우선순위 방식이 섞인 패치 여럿의 병합 높이가 원본과 같음 |
+| 패치 컴포넌트만 | 원 패치와 텍스처 패치의 컴포넌트만 복제: 지형과 layer가 그대로고 패치 키가 다름, 사본 혼자 같은 땅을 만듦, 텍스처 패치의 높이와 weight 데이터가 함께 옴, undo와 redo |
 | 남은 병합 | 병합이 남아 있을 때 복제, 사본의 사본, 지형 둘을 함께 복제 |
 | 옮기기 | 돌리고 키운 지형에서 region의 자리가 주인과 맞음(맞추기 로그와 재저장 목록이 없음) |
 | 할당 실패 | 편집 기반의 할당이 어느 자리에서 실패해도 사본, 지형 색인, undo 기록이 남지 않고 원래 지형이 그대로임 |

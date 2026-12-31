@@ -581,11 +581,17 @@
     "AssetBrowser.ThumbnailSize.XLarge": {
       "source": "X Large"
     },
+    "AssetBrowser.Tile.UnknownTypeToolTip": {
+      "source": "{Name}\n{Reason}"
+    },
     "AssetBrowser.Type.Folder": {
       "source": "Folder"
     },
     "AssetBrowser.Type.Unknown": {
       "source": "Unknown"
+    },
+    "AssetBrowser.Type.UnknownSubject": {
+      "source": "This asset"
     },
     "AssetBrowser.Undo.Many": {
       "source": "Undo {Operation} {Count, plural, one {# Item} other {# Items}}",

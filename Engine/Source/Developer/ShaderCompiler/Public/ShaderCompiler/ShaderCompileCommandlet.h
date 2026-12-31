@@ -19,7 +19,9 @@
 //                  <virtual path>:<entry>:<vertex|pixel|compute>...
 //
 //   - 원문: `/Engine` = `<engine>/Shaders`, --project가 있으면 `/Project` = `<project>/Shaders`
-//     (있을 때)다. 너겟 root와 워커 작업 디렉터리 뿌리(`<root>/Intermediate/ShaderWorkers`)는
+//     (있을 때)다. job의 경로가 `/Plugin/<이름>/…`이면 그 엔진 플러그인과 그것이 기대는 플러그인의
+//     셰이더 폴더도 연결한다(16.9절 — 모듈이 이 실행 파일에 없어도 된다. 없는 플러그인이면
+//     실패다). 너겟 root와 워커 작업 디렉터리 뿌리(`<root>/Intermediate/ShaderWorkers`)는
 //     project, 없으면 엔진 폴더다.
 //   - 형식: --format으로 준 형식들(`<engine>/Config/ShaderFormats`)이다. 하나 이상 있어야 한다
 //     (엔진 컴파일 프로필은 없앴다. 호스트 플랫폼 TargetProfile 기본값은 그 칸이 생긴 뒤 붙인다 —
