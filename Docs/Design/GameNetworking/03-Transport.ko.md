@@ -71,9 +71,9 @@ public:
 
 1. 클라이언트는 서버 주소와 서버 공개키(`ChannelPublicKey` — 세션 정보로 받거나 개발용 고정 키)를 갖고 Hello를 보낸다. 응답이 없으면 250 ms부터 두 배씩 늘려 다시 보내고(같은 e) 5 s 뒤 실패한다.
 2. 서버(게임 스레드의 `NetReceive`)는 형식과 `serverKeyId`를 본다. 부하 상태(half-open 수나 초당 Hello 수가 `net.handshake.cookie_threshold`를 넘음 — 3.12절)면 쿠키를 요구하고(없으면 CookieReply), 쿠키로 확인된 주소에 prefix별 token bucket을 건다(보안 채널 4.2절). 부하 상태가 아닐 때의 한도는 전역 handshake 예산뿐이다. 확인되지 않은 출발 주소로 prefix bucket을 깎으면 위조 주소로 남의 접속을 막을 수 있기 때문이다. 통과하면 그 자리에서 DH를 한다. 접속이 몰릴 때의 비용이 크면 Task로 넘긴다(7.40절).
-3. 서버는 half-open 레코드를 만들고 Welcome을 보낸다. 같은 e의 Hello가 다시 오면 저장한 Welcome을 그대로 다시 보낸다.
+3. 서버는 half-open 레코드를 만들고 Welcome을 보낸다. 같은 e의 Hello가 **같은 주소에서** 다시 오면 저장한 Welcome을 그대로 다시 보낸다. 다른 주소에서 오면 답하지 않고 센다(`handshake.dropped.address`). 그래서 Welcome을 읽은 쪽은 레코드의 주소에서 받은 것이다. 접속하는 5초 사이에 주소가 바뀐 클라이언트는 다시 접속해야 한다.
 4. 클라이언트는 Welcome을 읽어 세션을 만들고 첫 Transport 패킷을 보낸다. 첫 패킷 본문에는 자기 `receiverIndex`를 실은 `Open` frame과 접속 요청(5.1절)이 든다.
-5. 서버는 첫 유효 Transport 패킷을 받으면 half-open을 연결로 올린다. 그 전에는 Hello 하나에 Welcome 한 번 말고 아무것도 보내지 않는다(증폭 방지).
+5. 서버는 첫 유효 Transport 패킷을 받으면 half-open을 연결로 올린다. **연결의 주소는 그 패킷의 출발 주소가 아니라 레코드의 주소다.** 출발 주소는 누구나 꾸밀 수 있다. 둘이 다르면 새 주소는 경로 확인(3.10절)을 거친 뒤에 쓴다. 정원이 차서 보내는 `Close`도 레코드의 주소로 간다. 그 전에는 Hello 하나에 Welcome 한 번 말고 아무것도 보내지 않는다(증폭 방지).
 
 - **끝점.** `NetEndpoint`가 소켓 하나, 연결 테이블(`receiverIndex` → 연결), handshake 상태를 갖는다. `NetHost`(NW4)·`NetMatch`가 이것을 소유한다. 연결 상태는 `Connecting`(클라이언트만) → `Open` → `Closing`(`Close` 보내는 중) → `Closed`다. 서버의 half-open은 연결이 아니라 handshake 테이블의 항목이고, 연결로 오른 뒤에도 handshake 시한까지 남는다(늦게 온 같은 e의 Hello에 DH를 다시 하지 않는다).
 - Reject의 사유는 1 version 불일치, 2 모르는 서버 키다. 클라이언트는 Reject를 받아도 재시도를 멈추지 않고 시한이 끝났을 때의 진단에만 쓴다(위조한 Reject로 접속을 끊지 못한다).
@@ -185,10 +185,11 @@ Transport 패킷의 평문 본문은 frame의 나열이다. frame은 byte 경계
 | 보낼 것이 없을 때 keep-alive 간격 | 250 ms | `net.conn.keep_alive` |
 | 수신 없음 timeout(세션 중) | 10 s | `net.conn.timeout` |
 | 수신 없음 timeout(맵 로드 중 — 클라이언트가 알린 상태) | 60 s | `net.conn.load_timeout` |
+| 멈춘 서버를 대신해 수신 lane이 keep-alive를 보내는 상한(0이면 보내지 않음) | 60 s | `net.conn.stall_limit` |
 | handshake 재시도 총 시간 | 5 s | `net.conn.handshake_timeout` |
 | 수신이 끊긴 지 이 시간이 지나면 "불안정" 표시(게임 UI용 이벤트) | 1 s | `net.conn.unstable_after` |
 
-- 서버는 로드 중에도 수신 lane과 keep-alive가 돈다(게임 스레드가 로드로 막혀도 연결이 유지된다). 클라이언트에는 lane이 없고, 로드로 막힌 동안은 서버의 로드 시한이 지킨다. 게임 스레드가 keep-alive 간격 넘게 `NetSend`를 돌리지 못하면 수신 lane이 끝점의 송신 문을 잡아 보고 연결마다 `Ping` 하나만 든 패킷을 보낸다(7.40절). 이 패킷은 ACK를 싣지 않고 송신 기록을 남기지 않는다.
+- 서버는 로드 중에도 수신 lane과 keep-alive가 돈다(게임 스레드가 로드로 막혀도 연결이 유지된다). 클라이언트에는 lane이 없고, 로드로 막힌 동안은 서버의 로드 시한이 지킨다. 게임 스레드가 250 ms 넘게 `NetSend`를 돌리지 못하면 수신 lane이 끝점의 송신 문을 잡아 보고 연결마다 `Ping` 하나만 든 패킷을 보낸다(7.40절). 이 패킷은 ACK를 싣지 않고 송신 기록을 남기지 않는다. 멈춘 지 `net.conn.stall_limit`이 지나면 보내지 않는다. 돌아오지 않는 서버의 연결은 그 뒤 클라이언트의 수신 없음 timeout이 끝낸다(7.53절).
 - **침묵은 지켜본 시간으로 잰다**(NWD167). 패킷을 처리하면(연결이 열린 것도 같다) 0으로 돌리고 그 뒤의 첫 갱신부터 센다. 연결의 시각을 갱신할 때마다 지난번부터의 시간을 1초까지만 재어 두었다가, 다음 갱신까지도 받은 것이 없으면 더한다. 멈췄다 깨어나면 그동안 온 것을 한 번은 읽어 보고 센다. 자기가 멈춰 있던 시간을 상대의 침묵으로 세지 않는다. timeout과 불안정 표시가 이것을 쓴다.
 - 디버거로 멈춘 프로세스: 개발 빌드는 `net.conn.timeout 0`(끄기)을 쓸 수 있고 Strata Tryout은 기본으로 끈다.
 - 종료는 `Close` frame을 3번(연속 3 tick) 보내고 닫는다. 아직 도착하지 않은 신뢰 메시지는 버린다. 거절 사유처럼 메시지를 보내고 끊을 때는 `CloseAfterMessages`를 쓴다(모두 도착하거나 2 s가 지나면 닫는다). 받은 쪽은 응답 없이 닫는다.
