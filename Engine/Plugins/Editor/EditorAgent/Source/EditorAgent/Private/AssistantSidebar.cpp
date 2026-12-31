@@ -29,8 +29,8 @@ constexpr float ToolGap = AssistantStyle::SidebarRowStep - ToolHeight;
 constexpr float ContentGap = 7.0f;
 constexpr float NarrowContentGap = 3.0f;
 constexpr Vec4 ToolPadding{6, 0, 7, 0};
-// 접힌 옆줄에서 글자가 줄의 앞 글자와 나란하고, 넘치는 끝이 옆줄의 끝까지 간다.
-constexpr Vec4 HeadingPadding{11, 18, 0, 4};
+// 접힌 옆줄에서 글자가 줄의 앞 글자와 나란하고, 넘치는 끝은 줄의 바탕이 끝나는 자리에서 흐려진다.
+constexpr Vec4 HeadingPadding{11, 18, AssistantStyle::NarrowRowMargin, 4};
 constexpr Vec4 NothingPadding{14, 18, Margin, 4};
 constexpr float RowGap = 2.0f;
 constexpr float SearchRadius = AssistantStyle::SearchHeight * 0.5f;

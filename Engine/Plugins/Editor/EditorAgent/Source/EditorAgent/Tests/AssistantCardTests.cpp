@@ -377,6 +377,23 @@ TEST(AssistantRequestCard_NamesTheFileOnce) {
     CHECK(request.title.IsEmpty() || FindLabel(*card, request.title.View()) == nullptr);
 }
 
+// 계획은 대화에 답으로 남으므로 카드에는 제목과 단추만 있다.
+TEST(AssistantRequestCard_DoesNotRepeatThePlan) {
+    CardScene bench;
+    REQUIRE(bench.chat.Send("go") && bench.chat.Ready());
+    REQUIRE(bench.chat.Hear(
+        R"({"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool",)"
+        R"("tool_name":"ExitPlanMode","input":{"plan":"Build the walls"}}})"));
+    REQUIRE(bench.chat.chat.Requests().Size() == 1);
+    CHECK(bench.chat.Last().text.View() == "Build the walls");
+    auto card = bench.scene.parts.Make<AssistantRequestCard>(bench.scene.view,
+                                                             bench.chat.chat.Requests()[0].number);
+    REQUIRE(card && card->Build() && card->Refresh(bench.chat.chat));
+    CHECK(FindLabel(*card, "Claude Code made a plan") != nullptr);
+    CHECK(FindLabel(*card, "Build the walls") == nullptr);
+    CHECK(card->FirstButton());
+}
+
 // 창에 놓인 허락 카드다. 명령이 길어 다 보이려면 창보다 높아야 한다.
 struct RequestScene {
     explicit RequestScene(uint32 lines = 1) noexcept {

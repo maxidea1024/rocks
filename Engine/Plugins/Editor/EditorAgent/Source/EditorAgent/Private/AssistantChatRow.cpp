@@ -27,6 +27,7 @@ constexpr float RowGap = 6.0f;
 // 이름을 바꾸는 칸의 안쪽 여백이다. 칸이 그만큼 왼쪽에서 시작해 글자가 제자리에 있다.
 constexpr float RenameInset = 6.0f;
 constexpr float NarrowRowGap = 1.0f;
+constexpr float NarrowMarkGap = 3.0f;
 constexpr Vec4 RowMargin{AssistantStyle::SidebarMargin, 0, AssistantStyle::SidebarMargin, 0};
 constexpr Vec4 NarrowRowMargin{AssistantStyle::NarrowRowMargin, 0, AssistantStyle::NarrowRowMargin,
                                0};
@@ -201,7 +202,7 @@ Result<void> AssistantChatRow::Refresh(const AgentChatSession& chat, const Shown
 
 void AssistantChatRow::ArrangeRow() noexcept {
     Vec4 padding = shown_.narrow ? NarrowPadding : RowPadding;
-    float gap = shown_.narrow ? NarrowRowGap : RowGap;
+    float gap = !shown_.narrow ? RowGap : mark_ == Mark::None ? NarrowRowGap : NarrowMarkGap;
     if (IsRenaming() && !shown_.narrow) {
         (mark_ == Mark::None ? padding.x : gap) -= RenameInset;
     }
@@ -216,11 +217,7 @@ void AssistantChatRow::ShowMark(Mark mark) noexcept {
     const bool draws = mark == Mark::Asks || mark == Mark::Unseen;
     spinner_->SetVisibility(works ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
     icon_->SetVisibility(draws ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
-    // 좁은 줄에는 표시와 글자가 함께 들어가지 않는다.
     name_->SetVisibility(shown_.narrow ? ui::Visibility::Collapsed : ui::Visibility::Visible);
-    narrowName_->SetVisibility(shown_.narrow && mark == Mark::None
-                                   ? ui::Visibility::HitTestInvisible
-                                   : ui::Visibility::Collapsed);
     if (mark == Mark::Asks) {
         parts_.SetIcon(icon_, assistant_icons::Mode, MarkSize,
                        AssistantStyle::Slot(ui::ThemeSlot::Warning));
@@ -235,6 +232,11 @@ void AssistantChatRow::ShowMark(Mark mark) noexcept {
 void AssistantChatRow::ShowMore() noexcept {
     const bool shows = !IsRenaming() && (shown_.selected || hovers_ > 0 || more_->IsOpen());
     more_->SetVisibility(shows ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    // 좁은 줄에는 표시와 ⋮와 글자가 모두 들어가지 않는다. 표시만 있으면 어느 대화인지 앞 글자로
+    // 안다.
+    narrowName_->SetVisibility(shown_.narrow && (mark_ == Mark::None || !shows)
+                                   ? ui::Visibility::HitTestInvisible
+                                   : ui::Visibility::Collapsed);
 }
 
 bool AssistantChatRow::IsRenaming() const noexcept {

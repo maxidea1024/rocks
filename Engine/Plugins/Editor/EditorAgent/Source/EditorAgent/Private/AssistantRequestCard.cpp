@@ -190,12 +190,7 @@ void AssistantRequestCard::AddDetail(const AgentChatRequest& request,
     }
 
     if (request.kind == AgentChatRequestKind::Plan) {
-        auto plan = MakeAssistantMarkdown(view_, parts.Make<AssistantLinkDecorator>(view_));
-        if (plan) {
-            parts.Check(plan->SetMarkdown(Text::FromValue(detail_.View())));
-        }
-
-        parts.Add(column, plan);
+        // 계획은 대화에 답으로 남아 바로 위에 보인다(AgentChat::ApplyRequest). 되풀이하지 않는다.
         return;
     }
 
