@@ -202,7 +202,7 @@ def m_water(g):
     small = g.mul(ripples(5.3, (.921, .389), .55), g.one_minus(g.smoothstep(6000.0, 30000.0, far)))
     middle = g.mul(ripples(19.0, (.755, -.656), .85), g.one_minus(g.smoothstep(30000.0, 180000.0, far)))
     long = g.mul(ripples(83.0, (.995, .100), 1.3), g.lerp(1.0, .35, g.smoothstep(60000.0, 400000.0, far)))
-    slope = g.mul(g.mul(g.add_(g.add_(g.mul(small, 1.0), g.mul(middle, .55)), g.mul(long, .45)), calm), g.scalar_param("RippleStrength", .24))
+    slope = g.mul(g.mul(g.add_(g.add_(g.mul(small, .7), g.mul(middle, .55)), g.mul(long, .45)), calm), g.scalar_param("RippleStrength", .24))
     # The ripples that got too small for the pixels live on as roughness.
     rough = g.lerp(g.scalar_param("Roughness", .035), g.lerp(.05, .15, breeze), g.smoothstep(4000.0, 120000.0, far))
 
@@ -242,8 +242,9 @@ float lid = max(down, out_);
 float2 off = at - float2(2900.0, 3700.0);
 float open = 1.0 - smoothstep(1300.0, 3300.0, length(float2(off.x * 0.788 - off.y * 0.615, (off.x * 0.615 + off.y * 0.788) * 0.6)));
 float cover = max(saturate((weather * 0.62 + wide * 0.38 - clear) * 3.2) * (1.0 - open), lid);
-// The underside of the lid hangs in lumps: a flat one is a straight white band across the picture.
-float up = (z - base + 270.0 * out_ + 420.0 * lid * (lump - 0.5)) / lerp(low, high, cover);
+// The underside of the lid hangs in lumps: a flat one is a straight white band across the picture. The large lumps alone hang down
+// like walls with square corners, so small ones break their edges.
+float up = (z - base + 270.0 * out_ + lid * (420.0 * (lump - 0.5) + 160.0 * (bits - 0.5))) / lerp(low, high, cover);
 float need = 1.0 - 0.70 * cover * sqrt(saturate(1.0 - up * 0.87)) - 0.45 * smoothstep(0.55, 1.0, lid) * (1.0 - smoothstep(0.45, 0.80, up));
 return float3(lerp(1.3, need, saturate(cover * 8.0)), up, lid);
 """
@@ -282,7 +283,7 @@ def m_clouds(g):
     heads = sample("TV_CloudErosion", g.mul(p, 1 / 900))
     puffs = sample("TV_CloudErosion", g.mul(p, 1 / 250))
     # x: how much of the noise it takes to be cloud here, y: height in the heap from 0 to 1, z: how much of the lid of the glide is here.
-    heap = g.custom("cover of the heaps", HEAPS, "Float3", at=ground, eye=g.mul(g.mask(eye, "rg"), .01), z=z, weather=weather, wide=wide, lump=heads, clear=g.scalar_param("Clear", .50),
+    heap = g.custom("cover of the heaps", HEAPS, "Float3", at=ground, eye=g.mul(g.mask(eye, "rg"), .01), z=z, weather=weather, wide=wide, lump=heads, bits=puffs, clear=g.scalar_param("Clear", .50),
                     base=g.scalar_param("HeapBase", 1180.0), low=g.scalar_param("HeapLow", 260.0), high=g.scalar_param("HeapHigh", 900.0))
     need, up, lid = g.mask(heap, "r"), g.mask(heap, "g"), g.mask(heap, "b")
     body = g.sub(shape, need)
