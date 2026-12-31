@@ -70,6 +70,7 @@ Result<void> CookProcessor::WriteCookedPackage(CookContext& context,
         profileAlignment < minimumBulkAlignment ? minimumBulkAlignment : profileAlignment;
     options.bulkSource = context.bulkSource;
     options.softReferenceCheck = context.softReferenceCheck;
+    options.excludedObjects = context.excludedObjects;
     options.residentDependencies = context.residentDependencies;
     options.sidecar = context.sidecar;
     options.optionalSidecar = context.optionalSidecar;
@@ -81,9 +82,15 @@ Result<void> CookProcessor::WriteCookedPackage(CookContext& context,
         options.bulkSource = &fallback.Value();
     }
 
+    context.excludedReferences = 0;
     auto written = WritePackage(*context.allocator, *context.registry, context.access,
                                 context.package, options, *context.sink, context.failure);
-    return written ? Result<void>::Success() : Result<void>::Failure(written.Error());
+    if (!written) {
+        return Result<void>::Failure(written.Error());
+    }
+
+    context.excludedReferences = written.Value().excludedReferences;
+    return Result<void>::Success();
 }
 
 CookProcessorTable::CookProcessorTable(Allocator& allocator, TypeRegistry& types,
