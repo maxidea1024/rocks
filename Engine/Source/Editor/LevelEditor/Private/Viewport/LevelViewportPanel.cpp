@@ -23,6 +23,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Documents/EditDocumentGate.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/LevelSelectionFocusBox.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>

@@ -2,10 +2,13 @@
 
 #include "AgentChatPath.h"
 #include "AgentObjectText.h"
+#include "AgentPicture.h"
 #include "AgentTypes.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <Core/Diagnostics/RingLogSink.h>
+#include <Core/FileRead.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -15,6 +18,7 @@
 #include <EditorFramework/Shell/ElementHelpExtension.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <RasterCodec/RasterDecode.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 
@@ -23,6 +27,7 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView PathSeparator = "/";
+constexpr uint64 MaxPictureFileBytes = uint64{256} << 20;
 
 bool Finish(AgentChatAttachment&& made, const StringBuilderBase& name,
             const StringBuilderBase& detail, Array<AgentChatAttachment>& out) noexcept {
@@ -152,14 +157,92 @@ bool AssistantAttachments::AddAsset(StringView path, Array<AgentChatAttachment>&
     return Finish(Move(made), name, detail, out);
 }
 
-bool AssistantAttachments::AddFile(StringView path, Array<AgentChatAttachment>& out) noexcept {
+bool AssistantAttachments::AddFile(StringView path, bool takesPictures,
+                                   Array<AgentChatAttachment>& out) noexcept {
+    if (path.IsEmpty()) {
+        return false;
+    }
+
+    platform::FileSystem& files = platform::PhysicalFileSystem();
+    Array<uint8> bytes(allocator_);
+    bool exists = false;
+    const bool isPicture = IsAgentPicturePath(path);
+    if (isPicture && takesPictures && HasPictureRoom(out.View()) &&
+        ReadWholeFile(files, path, MaxPictureFileBytes, bytes, exists) && exists &&
+        AddPicture(bytes.View(), path, out)) {
+        return true;
+    }
+
     AgentChatAttachment made(allocator_);
     made.kind = AgentChatAttachmentKind::File;
     StringBuilder<128> name(allocator_);
     StringBuilder<512> detail(allocator_);
     name.Append(AgentPathName(path));
     detail.Append("file ").Append(path);
-    return !path.IsEmpty() && Finish(Move(made), name, detail, out);
+    const bool isInside = assets_ != nullptr && assets_->IsOpen() &&
+                          IsAgentPathInside(path, assets_->Layout().Root());
+    if (!isPicture && !isInside && ReadWholeFile(files, path, MaxContentBytes, bytes, exists) &&
+        exists) {
+        const StringView text(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+        // 글이 아니면 경로만 보낸다.
+        if (text.ValidateUtf8() && !text.Contains(StringView("\0", 1)) &&
+            !made.content.TryAssign(text)) {
+            return false;
+        }
+    }
+
+    return Finish(Move(made), name, detail, out);
+}
+
+bool AssistantAttachments::HasPictureRoom(Span<const AgentChatAttachment> attached) noexcept {
+    usize pictures = 0;
+    for (const AgentChatAttachment& attachment : attached) {
+        pictures += attachment.kind == AgentChatAttachmentKind::Image ? 1 : 0;
+    }
+
+    return pictures < MaxPictures;
+}
+
+bool AssistantAttachments::AddPicture(Span<const uint8> file, StringView path,
+                                      Array<AgentChatAttachment>& out) noexcept {
+    raster::RasterImage image(allocator_);
+    if (!ReadAgentPicture(allocator_, file, path, image)) {
+        return false;
+    }
+
+    StringBuilder<128> name(allocator_);
+    StringBuilder<512> detail(allocator_);
+    detail.Append("picture ");
+    if (path.IsEmpty()) {
+        name.Append("Picture");
+        detail.Append("from the clipboard");
+    } else {
+        name.Append(AgentPathName(path));
+        detail.Append(path);
+    }
+
+    detail.AppendFormat(" ({} x {})", image.width, image.height);
+    return FinishPicture(image, name, detail, out);
+}
+
+bool AssistantAttachments::AddScreen(const raster::RasterImage& image, StringView name,
+                                     StringView detail, Array<AgentChatAttachment>& out) noexcept {
+    StringBuilder<128> title(allocator_);
+    StringBuilder<512> line(allocator_);
+    title.Append(name);
+    line.Append(detail);
+    return FinishPicture(image, title, line, out);
+}
+
+bool AssistantAttachments::FinishPicture(const raster::RasterImage& image,
+                                         const StringBuilderBase& name,
+                                         const StringBuilderBase& detail,
+                                         Array<AgentChatAttachment>& out) noexcept {
+    AgentChatAttachment made(allocator_);
+    made.kind = AgentChatAttachmentKind::Image;
+    return HasPictureRoom(out.View()) &&
+           WriteAgentPicture(allocator_, image, AgentPictureMaxSide, made.image) &&
+           Finish(Move(made), name, detail, out);
 }
 
 bool AssistantAttachments::AddElement(const ElementHelpSubject& subject,

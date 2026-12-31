@@ -1212,6 +1212,55 @@ TEST(UiFramework_EditableTextAlternativeShortcuts) {
     SetFakeClipboard({});
 }
 
+// 클립보드에 글이 없을 때만 칸이 받는 다른 것을 붙인다(22.7a절).
+TEST(UiFramework_EditableTextPastesOtherContentWithoutText) {
+    SystemAllocator allocator;
+    SetFakeClipboard({});
+    BoxBench bench(allocator);
+    REQUIRE(bench.Make(allocator, false, FakeClipboardPlatform()) && bench.Place());
+    REQUIRE(bench.box->Initialize("one", EditFontSize));
+    EditableText& editor = bench.box->Editor();
+    bool offers = true;
+    usize pasted = 0;
+    editor.SetPasteFallback(Delegate<bool()>::CreateLambda([&offers]() noexcept { return offers; }),
+                            Delegate<void()>::CreateLambda([&pasted]() noexcept { ++pasted; }));
+    bench.app.SetRoot(bench.root);
+    REQUIRE(bench.Layout() && bench.app.SetFocus(EditUser, bench.box));
+    const auto paste = [&]() noexcept {
+        using input::InputEvent;
+        using input::Key;
+        return bench.app.RouteKey(EditUser, InputEvent::KeyDown(Key::LeftControl)) &&
+               bench.app.RouteKey(EditUser, InputEvent::KeyDown(Key::V)) &&
+               bench.app.RouteKey(EditUser, InputEvent::KeyUp(Key::V)) &&
+               bench.app.RouteKey(EditUser, InputEvent::KeyUp(Key::LeftControl));
+    };
+    const auto isPasteOn = [&]() noexcept {
+        Array<MenuRow*> rows(allocator);
+        char enabled[7];
+        const bool opened = bench.Layout() && RightClick(bench.app, GlyphPoint(editor, 1)) &&
+                            MenuRows(editor, rows) &&
+                            EnabledRows(rows.View(), enabled).Contains("P");
+        (void)bench.app.RouteKey(EditUser, input::InputEvent::KeyDown(input::Key::Escape));
+        return opened;
+    };
+    CHECK(paste());
+    CHECK(pasted == 1 && editor.GetText() == "one");
+    CHECK(isPasteOn());
+    offers = false;
+    CHECK(!isPasteOn());
+    // 글이 있으면 글이 먼저다.
+    offers = true;
+    SetFakeClipboard("two");
+    editor.SelectAllText();
+    CHECK(paste());
+    CHECK(pasted == 1 && editor.GetText() == "two");
+    // 읽기 전용은 아무것도 받지 않는다.
+    SetFakeClipboard({});
+    editor.SetReadOnly(true);
+    (void)paste();
+    CHECK(pasted == 1 && !isPasteOn());
+}
+
 TEST(UiFramework_EditableTextContextMenuFollowsUeItemsAndFocus) {
     SystemAllocator allocator;
     SetFakeClipboard("paste");

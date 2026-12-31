@@ -2,6 +2,7 @@
 
 #include "AssistantMenu.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
@@ -28,6 +29,7 @@ class RichText;
 class SizeBox;
 class TextLabel;
 class TextShaper;
+class UiRenderer;
 class VerticalStack;
 
 } // namespace rocks::ui
@@ -48,8 +50,8 @@ class AssistantParts final {
 public:
     using Click = Delegate<void()>;
 
-    AssistantParts(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
-                   ui::Platform platform) noexcept;
+    AssistantParts(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
+                   ui::UiRenderer* renderer = nullptr) noexcept;
     ~AssistantParts() noexcept;
     AssistantParts(const AssistantParts&) = delete;
     AssistantParts& operator=(const AssistantParts&) = delete;
@@ -65,6 +67,9 @@ public:
     const ui::Platform& GetPlatform() const noexcept {
         return platform_;
     }
+
+    // file은 그림 파일의 내용이다. 화면이 없거나 읽지 못하면 nullptr이고 오류로 기억하지 않는다.
+    SharedPtr<ui::Element> Picture(Span<const uint8> file, Vec2 maxSize) noexcept;
 
     // 실패면 기억한다. 지금까지 실패가 없었으면 참이다.
     bool Check(Result<void> result) noexcept;
@@ -156,6 +161,7 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     ui::Platform platform_;
+    ui::UiRenderer* renderer_;
     ErrorCode error_{};
     bool good_ = true;
 };

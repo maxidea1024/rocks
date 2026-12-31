@@ -32,6 +32,7 @@ class VerticalStack;
 
 namespace rocks::editor {
 
+class AgentViewPainter;
 class AssistantComposer;
 class AssistantRequestCard;
 class AssistantSetupCard;
@@ -62,10 +63,14 @@ public:
         AgentChatSelection& agents;
         AgentChatPreferences& preferences;
         AgentTools& tools;
+        AgentViewPainter& painter;
         ShellExtensions& extensions;
         // 붙일 로그다. 없으면 nullptr이다.
         RingLogSink* log = nullptr;
         ui::Platform platform;
+        // 클립보드의 그림이다(platform::HasClipboardImage). 없으면 nullptr이다.
+        bool (*hasClipboardImage)() noexcept = nullptr;
+        Result<void> (*readClipboardImage)(Array<uint8>& file) noexcept = nullptr;
     };
 
     AssistantPanel(const PanelContext& context, const Args& args) noexcept;
@@ -139,6 +144,12 @@ private:
     // 되돌리거나 다시 적용한 결과를 사용자와 에이전트에게 알린다. 거짓이면 하지 못했다.
     bool TellReversal(uint64 entry, const AgentReversalResult& result, bool redone) noexcept;
     StringView ProjectFolder() const noexcept;
+    // 디스크의 파일을 붙인다. 붙이지 못한 그림은 까닭을 알린다.
+    void AttachFile(StringView path, Array<AgentChatAttachment>& attached) noexcept;
+    // 지금 보이는 viewport의 화면을 붙인다.
+    void AttachViewport() noexcept;
+    // 그림을 더 붙일 수 없는 까닭이다. 붙일 수 있으면 비어 있다.
+    Text PictureProblem() const noexcept;
     // 잠깐 보이는 알림이다.
     void Tell(Text&& text) noexcept;
     // 쓰던 말의 붙인 것이다. 대화가 없으면 nullptr이다.
@@ -195,7 +206,8 @@ private:
     void ChooseOption(StringView option, StringView value) noexcept override;
     Result<void> FillAttachMenu(ui::MenuBuilder& menu) noexcept override;
     void RemoveAttachment(usize index) noexcept override;
-    bool PasteImage() noexcept override;
+    bool CanPastePicture() const noexcept override;
+    void PastePicture() noexcept override;
     void EditWaiting(uint64 number) noexcept override;
     void RemoveWaiting(uint64 number) noexcept override;
     void SendWaiting() noexcept override;

@@ -539,6 +539,9 @@ public:
     RegisterActiveViewport(ActiveViewportExtension&& extension) noexcept;
     // 지금 레벨 viewport의 렌더 타깃이다(등록이나 열린 viewport가 없으면 NoUiTexture).
     ui::UiTextureId ActiveViewportTarget() const noexcept;
+    // 지금 레벨 viewport의 시점이다(등록이나 열린 viewport가 없으면 빈 값). viewport가 다른 탭에
+    // 가려져 있어도 안다.
+    Optional<SceneViewCamera> ActiveViewportCamera() const noexcept;
 
     // Tryout 세션마다 할 일을 등록한다(설명은 TryoutExtension). 다음 세션부터 들어간다. 토큰을
     // 놓으면 이 확장이 든 도는 세션을 먼저 끝낸다(ending이 온 뒤 Engine이 없다). Tryout 프레임이나

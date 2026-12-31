@@ -21,6 +21,7 @@ constexpr Vec4 BubblePadding{15, 10, 15, 10};
 constexpr float BubbleGap = 8.0f;
 constexpr float ToolSize = 24.0f;
 constexpr float ToolGap = 2.0f;
+constexpr Vec2 PictureSize{260, 180};
 
 } // namespace
 
@@ -33,14 +34,12 @@ AssistantBubble::~AssistantBubble() noexcept = default;
 Result<void> AssistantBubble::Build() noexcept {
     AssistantParts& parts = view_.parts;
     content_ = parts.Column(BubbleGap);
-    bubble_ = parts.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown,
-                                                   AssistantStyle::BubbleRadius,
-                                                   ui::ThemeSlot::DropdownOutline,
-                                                   AssistantStyle::Outline),
-                        BubblePadding, content_);
+    bubble_ = parts.Box(
+        ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, AssistantStyle::BubbleRadius,
+                                   ui::ThemeSlot::DropdownOutline, AssistantStyle::Outline),
+        BubblePadding, content_);
     tools_ = parts.Row(ToolGap);
-    parts.Add(tools_, parts.IconButton(ui::icons::Edit, AssistantStyle::SmallIconSize,
-                                       ToolSize,
+    parts.Add(tools_, parts.IconButton(ui::icons::Edit, AssistantStyle::SmallIconSize, ToolSize,
                                        Loc("EditorAgent.Bubble.Edit", "Edit and send again"),
                                        Delegate<void()>::CreateLambda([this]() noexcept {
                                            view_.actions.EditMessage(entry_);
@@ -73,6 +72,15 @@ Result<void> AssistantBubble::Refresh(const AgentChat& chat) noexcept {
     if (!entry->attachments.IsEmpty()) {
         auto chips = parts.Column(ToolGap);
         for (const AgentChatAttachment& attachment : entry->attachments) {
+            if (auto picture = attachment.kind == AgentChatAttachmentKind::Image
+                                   ? parts.Picture(attachment.image.View(), PictureSize)
+                                   : SharedPtr<ui::Element>()) {
+                ui::StackSlot start;
+                start.alignment = ui::StackAlignment::Start;
+                parts.Add(chips, picture, start);
+                continue;
+            }
+
             auto row = parts.Row(BubbleGap * 0.5f);
             const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
             parts.Add(row,

@@ -22,8 +22,7 @@ constexpr float ChipsGap = 10.0f;
 constexpr float SelectionGap = 5.0f;
 // 빈 칸의 높이가 104가 되게 한다(여백 20·19 + 글 한 줄 + 사이 + 아래 줄 29).
 constexpr float BarGap = 18.0f;
-constexpr Vec4 BoxPadding{AssistantStyle::ComposerPadding, AssistantStyle::ComposerPadding,
-                          13, 13};
+constexpr Vec4 BoxPadding{AssistantStyle::ComposerPadding, AssistantStyle::ComposerPadding, 13, 13};
 // 아래 줄의 단추 안쪽 여백만큼 당겨 아이콘을 글에 맞춘다.
 
 ui::StyleBrush BoxBrush(bool focused) noexcept {
@@ -44,11 +43,11 @@ AssistantComposer::~AssistantComposer() noexcept = default;
 Result<void> AssistantComposer::Build() noexcept {
     using Remove = AssistantChips::Remove;
     selection_ = parts_.Make<AssistantChips>(
-        parts_, Remove::CreateLambda(
-                    [this](usize index) noexcept { actions_.RemoveAttachment(index); }));
+        parts_,
+        Remove::CreateLambda([this](usize index) noexcept { actions_.RemoveAttachment(index); }));
     chips_ = parts_.Make<AssistantChips>(parts_, Remove::CreateLambda([this](usize index) noexcept {
-        actions_.RemoveAttachment(selectionCount_ + index);
-    }));
+                                             actions_.RemoveAttachment(selectionCount_ + index);
+                                         }));
     input_ = parts_.Make<AssistantInput>();
     bar_ = parts_.Make<AssistantComposerBar>(parts_, actions_);
     mentionList_ = parts_.Make<AssistantMentionList>(
@@ -72,6 +71,9 @@ Result<void> AssistantComposer::Build() noexcept {
     }
 
     ui::EditableText& editor = input_->Editor();
+    editor.SetPasteFallback(
+        Delegate<bool()>::CreateLambda([this]() noexcept { return actions_.CanPastePicture(); }),
+        Delegate<void()>::CreateLambda([this]() noexcept { actions_.PastePicture(); }));
     editor.SetOnKeyPreview(Delegate<ui::KeyReply(const ui::KeyEvent&)>::CreateRaw(
         this, &AssistantComposer::PreviewKey));
     editor.SetOnTextChanged(
@@ -105,9 +107,9 @@ Result<void> AssistantComposer::Refresh(const Shown& shown) noexcept {
         parts_.Check(mentionList_->Show({}));
     }
 
-    const Span<const AgentChatAttachment> attached =
-        shown.chat != nullptr ? shown.chat->Draft().attachments.View()
-                              : Span<const AgentChatAttachment>();
+    const Span<const AgentChatAttachment> attached = shown.chat != nullptr
+                                                         ? shown.chat->Draft().attachments.View()
+                                                         : Span<const AgentChatAttachment>();
     input_->Editor().SetReadOnly(!shown.open);
     parts_.Check(selection_->Show(shown.selection));
     parts_.Check(chips_->Show(attached));
@@ -126,8 +128,7 @@ void AssistantComposer::ForgetChat() noexcept {
 void AssistantComposer::Focus() noexcept {
     if (ui::Application* const application = ui::Application::Find(*this)) {
         // 초점을 주지 못해도 칸은 보이므로 누르면 된다.
-        static_cast<void>(
-            application->SetFocus(application->LastInputUser(), input_->Editor()));
+        static_cast<void>(application->SetFocus(application->LastInputUser(), input_->Editor()));
     }
 }
 
@@ -212,9 +213,8 @@ ui::KeyReply AssistantComposer::PreviewKey(const ui::KeyEvent& key) noexcept {
     }
 
     if (chord.key == input::Key::Enter || chord.key == input::Key::NumpadEnter) {
-        const bool sends = shown_.sendKey == AgentChatSendKey::Enter
-                               ? !chord.shift && !chord.alt
-                               : chord.control;
+        const bool sends =
+            shown_.sendKey == AgentChatSendKey::Enter ? !chord.shift && !chord.alt : chord.control;
         if (!sends) {
             return ui::KeyReply::Unhandled();
         }
@@ -236,8 +236,7 @@ ui::KeyReply AssistantComposer::PreviewKey(const ui::KeyEvent& key) noexcept {
     }
 
     const bool empty = input_->Text().IsEmpty();
-    if (empty && chord == ui::KeyChord{.key = input::Key::Tab} &&
-        actions_.FocusRequest(key.user)) {
+    if (empty && chord == ui::KeyChord{.key = input::Key::Tab} && actions_.FocusRequest(key.user)) {
         return ui::KeyReply::Handled();
     }
 
@@ -247,10 +246,6 @@ ui::KeyReply AssistantComposer::PreviewKey(const ui::KeyEvent& key) noexcept {
     }
 
     if (recalled_ > 0 && chord == ui::KeyChord{.key = input::Key::Down} && Recall(false)) {
-        return ui::KeyReply::Handled();
-    }
-
-    if (chord == ui::KeyChord{.key = input::Key::V, .control = true} && actions_.PasteImage()) {
         return ui::KeyReply::Handled();
     }
 

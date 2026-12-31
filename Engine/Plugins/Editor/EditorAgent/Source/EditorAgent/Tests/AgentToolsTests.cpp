@@ -70,7 +70,8 @@ struct Scene {
         out.Clear();
         JsonDocument json(allocator);
         CHECK(json.Parse(arguments).Succeeded());
-        return tools.Call(agent, name, json.Root(), out);
+        return tools.Call(
+            {.connection = agent, .ticket = ++ticket, .name = name, .arguments = json.Root()}, out);
     }
 
     bool Did(StringView name, StringView arguments = "{}", uint64 agent = Agent) noexcept {
@@ -146,6 +147,7 @@ struct Scene {
     LevelScene level;
     AgentTools tools;
     StringBuilder<4096> out;
+    uint64 ticket = 0;
 };
 
 } // namespace
@@ -161,7 +163,7 @@ TEST(AgentTools_ToolTextIsShortAndSchemasParse) {
         bytes += tool.name.ByteCount() + tool.description.ByteCount() + tool.schema.ByteCount();
     }
 
-    CHECK(tools.Tools().Size() == 8);
+    CHECK(tools.Tools().Size() == 9);
     CHECK(bytes < MaxToolTextBytes);
 }
 
@@ -169,11 +171,12 @@ TEST(AgentTools_WithoutLevelSaysSo) {
     SystemAllocator allocator;
     AgentTools tools(allocator);
     StringBuilder<512> out(allocator);
-    CHECK(tools.Call(Agent, "state", {}, out) == AgentCallStatus::Done);
+    CHECK(tools.Call({.connection = Agent, .name = "state"}, out) == AgentCallStatus::Done);
     CHECK(out.View().Contains("no level is open"));
     out.Clear();
-    CHECK(tools.Call(Agent, "edit", {}, out) == AgentCallStatus::Failed);
-    CHECK(tools.Call(Agent, "nothing", {}, out) == AgentCallStatus::UnknownTool);
+    CHECK(tools.Call({.connection = Agent, .name = "edit"}, out) == AgentCallStatus::Failed);
+    CHECK(tools.Call({.connection = Agent, .name = "nothing"}, out) ==
+          AgentCallStatus::UnknownTool);
 }
 
 TEST(AgentTools_ConnectingGivesState) {
@@ -544,7 +547,7 @@ TEST(AgentTools_ReadsNewLogLines) {
     AgentTools tools(allocator);
     tools.SetEditor({.log = log.Value().Get()});
     StringBuilder<1024> out(allocator);
-    CHECK(tools.Call(Agent, "log", {}, out) == AgentCallStatus::Done);
+    CHECK(tools.Call({.connection = Agent, .name = "log"}, out) == AgentCallStatus::Done);
     CHECK(out.View().Contains("no log lines"));
     CHECK(static_cast<bool>(logs.RemoveSink(*log.Value())));
 }

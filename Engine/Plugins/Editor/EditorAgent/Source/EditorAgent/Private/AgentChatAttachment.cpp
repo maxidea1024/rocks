@@ -13,6 +13,10 @@ Result<AgentChatAttachment> AgentChatAttachment::TryClone(Allocator& allocator) 
     }
 
     if (copied) {
+        copied = copy.content.TryAssign(content.View());
+    }
+
+    if (copied) {
         copied = copy.image.TryAppend(image.View());
     }
 

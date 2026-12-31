@@ -537,6 +537,13 @@ private:
                      const LevelViewportPanel* const panel = viewports->Current();
                      return panel != nullptr ? panel->Viewport().ShownTarget() : ui::NoUiTexture;
                  }),
+             .camera = Delegate<Optional<SceneViewCamera>()>::CreateLambda(
+                 [viewports = &viewportTracker_]() noexcept {
+                     const LevelViewportPanel* const panel = viewports->Current();
+                     return panel != nullptr
+                                ? Optional<SceneViewCamera>(panel->Viewport().ShownCamera())
+                                : Optional<SceneViewCamera>();
+                 }),
              .lease = lease});
         if (!token) {
             Log::Error(LogLevelEditor,

@@ -1,5 +1,6 @@
 #include "EditorAgentService.h"
 
+#include "AgentChatClock.h"
 #include "AgentChatProcess.h"
 #include "AssistantPanel.h"
 #include "AssistantPanelId.h"
@@ -51,8 +52,9 @@ EditorAgentService::EditorAgentService(Allocator& allocator, ShellExtensions& ex
                     AgentChatSessionHooks::MakeLink::CreateRaw(this, &EditorAgentService::MakeLink),
                 .prepare = AgentChatSessionHooks::Prepare::CreateRaw(
                     this, &EditorAgentService::PrepareChat)}),
-      tools_(allocator), host_(allocator, tools_, library_), protocol_(allocator, host_),
-      server_(allocator, &platform::WakeMessageWait), project_(allocator) {
+      painter_(allocator, extensions), tools_(allocator), host_(allocator, tools_, library_),
+      protocol_(allocator, host_), server_(allocator, &platform::WakeMessageWait),
+      project_(allocator) {
     auto log = RingLogSink::Create(allocator, KeptLogEntries);
     LogSystem* const logs = LogSystem::Installed();
     // 로그를 듣지 못해도 나머지 도구는 쓴다.
@@ -130,15 +132,17 @@ void EditorAgentService::Update() noexcept {
     }
 
     library_.SetDefaultMode(preferences_.DefaultMode());
+    painter_.SetShell(services->scenes, services->renderer, services->tryout);
     tools_.SetEditor({.levels = services->levels,
                       .assets = services->assets,
                       .types = services->types,
                       .tryout = services->tryout,
-                      .log = log_.Get()});
+                      .log = log_.Get(),
+                      .painter = &painter_});
     library_.SetWatched(IsPanelShown());
     AnswerAgents();
     library_.Update();
-    host_.Update();
+    host_.Update(AgentChatClock::System().milliseconds());
     SendFinished();
     if (ErrorCode error = ErrorCode::None; disk_.TakeFailure(error) && !diskNoted_) {
         diskNoted_ = true;
@@ -153,8 +157,7 @@ void EditorAgentService::Update() noexcept {
 }
 
 bool EditorAgentService::NeedsFrames() const noexcept {
-    if (server_.HasEvents() || library_.NeedsUpdate() ||
-        (host_.NeedsUpdate() && !tools_.IsUserEditing())) {
+    if (server_.HasEvents() || library_.NeedsUpdate() || host_.NeedsUpdate()) {
         return true;
     }
 
@@ -338,10 +341,13 @@ Result<SharedPtr<ui::Element>> EditorAgentService::MakePanel(const PanelContext&
                              .agents = agents_,
                              .preferences = preferences_,
                              .tools = tools_,
+                             .painter = painter_,
                              .extensions = extensions_,
                              .log = log_.Get(),
                              .platform = {.readClipboardText = &platform::ReadClipboardText,
-                                          .writeClipboardText = &platform::WriteClipboardText}});
+                                          .writeClipboardText = &platform::WriteClipboardText},
+                             .hasClipboardImage = &platform::HasClipboardImage,
+                             .readClipboardImage = &platform::ReadClipboardImage});
     if (!panel) {
         return Made::Failure(panel.Error());
     }
@@ -371,6 +377,7 @@ void EditorAgentService::Detach() noexcept {
     host_.ClearFinished();
     server_.Close();
     tools_.SetEditor({});
+    painter_.SetShell(nullptr, nullptr, nullptr);
     started_ = false;
 }
 

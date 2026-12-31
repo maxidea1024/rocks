@@ -13,6 +13,8 @@ namespace rocks::editor {
 //   WriteAgentActorLine(world, ids, actor, out);
 //   // #12 Lamp:PointLight @100,0,200 ^#3
 
+// 위치와 각도에 쓰는 수다. 0.01까지만 남기고 -0을 없앤다.
+double AgentShortNumber(double value) noexcept;
 // Actor의 번호다(엔티티 GUID로 이어 붙인다).
 uint32 AgentActorId(World& world, AgentObjectIds& ids, ObjectHandle actor) noexcept;
 // 레벨이나 로그의 글을 한 낱말로 쓴다. 프로젝트가 정하는 글이라 그대로 믿지 않는다: 제어 문자와

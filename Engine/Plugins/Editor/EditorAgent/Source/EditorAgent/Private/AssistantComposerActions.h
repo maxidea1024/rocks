@@ -24,8 +24,9 @@ public:
     virtual Result<void> FillAttachMenu(ui::MenuBuilder& menu) noexcept = 0;
     // index는 보인 순서다.
     virtual void RemoveAttachment(usize index) noexcept = 0;
-    // 클립보드에 그림이 있으면 붙인다. 없으면 거짓이고 글로 붙인다.
-    virtual bool PasteImage() noexcept = 0;
+    // 클립보드에 글이 없을 때 그림을 붙인다.
+    virtual bool CanPastePicture() const noexcept = 0;
+    virtual void PastePicture() noexcept = 0;
 
     // 기다리는 말을 입력 칸으로 되돌린다.
     virtual void EditWaiting(uint64 number) noexcept = 0;

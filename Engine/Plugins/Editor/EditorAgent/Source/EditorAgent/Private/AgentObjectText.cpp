@@ -17,12 +17,12 @@ namespace {
 constexpr double LocationSteps = 100.0;
 constexpr usize MaxWordBytes = 80;
 
-double ShortNumber(double value) noexcept {
+} // namespace
+
+double AgentShortNumber(double value) noexcept {
     const double rounded = math::Round(value * LocationSteps) / LocationSteps;
     return rounded == 0.0 ? 0.0 : rounded; // -0을 없앤다
 }
-
-} // namespace
 
 void WriteAgentWord(StringView text, StringBuilderBase& out) noexcept {
     constexpr uint8 FirstVisible = 0x20;
@@ -104,8 +104,8 @@ void WriteAgentActorLine(World& world, AgentObjectIds& ids, ObjectHandle actor,
             root.Value(), [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
         if (location) {
             const Vec3d& at = location.Value();
-            static_cast<void>(out.TryAppendFormat(" @{},{},{}", ShortNumber(at.x),
-                                                  ShortNumber(at.y), ShortNumber(at.z)));
+            static_cast<void>(out.TryAppendFormat(" @{},{},{}", AgentShortNumber(at.x),
+                                                  AgentShortNumber(at.y), AgentShortNumber(at.z)));
         }
     }
 

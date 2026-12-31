@@ -33,7 +33,7 @@ struct AgentCall {
     uint64 ticket = 0;
     StringView name;
     // 객체이거나 없는 값이다. 부름이 끝나면 사라진다.
-    JsonValue arguments;
+    JsonValue arguments{};
     // 에이전트가 이 부름을 부르는 ID다. 알리지 않으면 비어 있다.
     StringView toolUse{};
     // 이 연결의 대화가 지금 레벨에서 앞서 한 거래다(undo 도구). 이른 것부터다.

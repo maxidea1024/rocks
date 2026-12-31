@@ -20,6 +20,8 @@ public:
     Result<void> Refresh(const AgentChat& chat) noexcept override;
 
 private:
+    // 에이전트가 본 그림이다. 접혀 있어도 보인다.
+    void ShowPicture(const AgentChatEntry& entry) noexcept;
     void FillDetails(const AgentChatTool& tool) noexcept;
 
     uint64 entry_;
@@ -36,6 +38,7 @@ private:
     SharedPtr<ui::Frame> chevron_;
     SharedPtr<ui::Frame> failure_;
     SharedPtr<ui::TextLabel> failureText_;
+    SharedPtr<ui::Frame> picture_;
     SharedPtr<ui::Frame> details_;
 };
 

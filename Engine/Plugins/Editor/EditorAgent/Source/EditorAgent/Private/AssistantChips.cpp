@@ -10,6 +10,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Layout/WrapStack.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -26,12 +27,15 @@ constexpr float ChipHeight = 22.0f;
 constexpr float RemoveSize = 18.0f;
 constexpr float RemoveIcon = 10.0f;
 constexpr float MaxNameWidth = 180.0f;
+constexpr Vec2 PictureSize{150, 84};
+constexpr Vec4 PicturePadding{4, 4, 4, 0};
 
 } // namespace
 
 AssistantChips::AssistantChips(Allocator& allocator, AssistantParts& parts,
                                Remove&& onRemove) noexcept
-    : Frame(allocator), parts_(parts), onRemove_(Move(onRemove)), names_(allocator) {
+    : Frame(allocator), parts_(parts), onRemove_(Move(onRemove)), names_(allocator),
+      pictures_(allocator) {
 }
 
 AssistantChips::~AssistantChips() noexcept = default;
@@ -55,7 +59,8 @@ bool AssistantChips::IsShown(Span<const AgentChatAttachment> attachments) const 
     }
 
     for (usize index = 0; index < names_.Size(); ++index) {
-        if (names_[index].View() != attachments[index].name.View()) {
+        if (names_[index].View() != attachments[index].name.View() ||
+            pictures_[index] != attachments[index].image.Size()) {
             return false;
         }
     }
@@ -74,10 +79,9 @@ SharedPtr<ui::Element> AssistantChips::MakeChip(const AgentChatAttachment& attac
                middle);
     ui::StackSlot nameSlot = middle;
     nameSlot.maxSize = MaxNameWidth;
-    parts_.Add(row,
-               parts_.Label(name, AssistantStyle::Small(),
-                            ui::ColorRef{ui::ColorSource::Foreground}),
-               nameSlot);
+    parts_.Add(
+        row, parts_.Label(name, AssistantStyle::Small(), ui::ColorRef{ui::ColorSource::Foreground}),
+        nameSlot);
     const bool removable = onRemove_.IsBound();
     if (removable) {
         parts_.Add(row,
@@ -90,10 +94,23 @@ SharedPtr<ui::Element> AssistantChips::MakeChip(const AgentChatAttachment& attac
                    middle);
     }
 
-    return parts_.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown,
-                                                 AssistantStyle::ChipRadius),
-                      removable ? RemovablePadding : ChipPadding,
-                      parts_.Sized(0, ChipHeight, row));
+    // 그림은 무엇인지 보고 알 수 있게 칩 위에 작게 보인다.
+    if (auto picture = attachment.kind == AgentChatAttachmentKind::Image
+                           ? parts_.Picture(attachment.image.View(), PictureSize)
+                           : SharedPtr<ui::Element>()) {
+        auto column = parts_.Column();
+        ui::StackSlot start;
+        start.alignment = ui::StackAlignment::Start;
+        parts_.Add(column, picture, start);
+        parts_.Add(column, parts_.Sized(0, ChipHeight, row));
+        return parts_.Box(
+            ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, AssistantStyle::ChipRadius),
+            PicturePadding, column);
+    }
+
+    return parts_.Box(
+        ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, AssistantStyle::ChipRadius),
+        removable ? RemovablePadding : ChipPadding, parts_.Sized(0, ChipHeight, row));
 }
 
 Result<void> AssistantChips::Show(Span<const AgentChatAttachment> attachments) noexcept {
@@ -106,10 +123,12 @@ Result<void> AssistantChips::Show(Span<const AgentChatAttachment> attachments) n
     }
 
     names_.Clear();
+    pictures_.Clear();
     for (usize index = 0; index < attachments.Size() && parts_.IsGood(); ++index) {
         String name(parts_.GetAllocator());
         parts_.Check(name.TryAssign(attachments[index].name.View()));
         parts_.Check(names_.TryPushBack(Move(name)));
+        parts_.Check(pictures_.TryPushBack(attachments[index].image.Size()));
         if (auto chip = MakeChip(attachments[index], index); chip) {
             parts_.Check(list_->TryAddSlot(chip, {}));
         }

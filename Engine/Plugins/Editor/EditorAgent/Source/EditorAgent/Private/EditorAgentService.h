@@ -7,6 +7,7 @@
 #include "AgentChatStore.h"
 #include "AgentChatToolHost.h"
 #include "AgentProtocol.h"
+#include "AgentScenePainter.h"
 #include "AgentServer.h"
 #include "AgentTools.h"
 
@@ -94,6 +95,7 @@ private:
     AgentChatDisk disk_;
     AgentChatStore store_;
     AgentChatLibrary library_;
+    AgentScenePainter painter_;
     AgentTools tools_;
     AgentChatToolHost host_;
     AgentProtocol protocol_;

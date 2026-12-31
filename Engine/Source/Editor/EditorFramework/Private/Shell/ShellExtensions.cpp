@@ -1003,6 +1003,11 @@ ui::UiTextureId ShellExtensions::ActiveViewportTarget() const noexcept {
                                                   : ui::NoUiTexture;
 }
 
+Optional<SceneViewCamera> ShellExtensions::ActiveViewportCamera() const noexcept {
+    return activeViewport_.camera.IsBound() ? activeViewport_.camera.Execute()
+                                            : Optional<SceneViewCamera>();
+}
+
 void ShellExtensions::Release(uint64 handle) noexcept {
     if (handle != 0 &&
         (ReleaseEditor(handle) || ReleaseWindowCommands(handle) || ReleaseThumbnail(handle) ||

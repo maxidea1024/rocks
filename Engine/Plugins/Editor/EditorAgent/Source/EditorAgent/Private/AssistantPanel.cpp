@@ -67,9 +67,10 @@ void SetShown(const SharedPtr<ui::Element>& element, bool shows) noexcept {
 
 AssistantPanel::AssistantPanel(const PanelContext& context, const Args& args) noexcept
     : Element(context.allocator), allocator_(context.allocator), context_(context), args_(args),
-      parts_(context.allocator, context.shaper, args.platform), agent_(context.allocator),
-      view_{parts_, *this, {}}, attachments_(context.allocator, args.tools.Ids(), context.levels,
-                                             context.assets, context.types),
+      parts_(context.allocator, context.shaper, args.platform, context.renderer),
+      agent_(context.allocator), view_{parts_, *this, {}},
+      attachments_(context.allocator, args.tools.Ids(), context.levels, context.assets,
+                   context.types),
       navigator_(context, args.tools.Ids(), *this), requests_(context.allocator),
       shownChat_(context.allocator), selection_(context.allocator) {
 }
@@ -551,7 +552,7 @@ bool AssistantPanel::OnDrop(const ui::DragEvent& event) noexcept {
         }
     } else if (const auto* files = ui::DragOperationCast<ui::OsFileDragOperation>(drag)) {
         for (const String& path : files->Paths()) {
-            static_cast<void>(attachments_.AddFile(path.View(), *attached));
+            AttachFile(path.View(), *attached);
         }
     } else {
         return false;

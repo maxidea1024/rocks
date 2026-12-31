@@ -1,5 +1,6 @@
 #include "AssistantParts.h"
 
+#include "AssistantPicture.h"
 #include "AssistantStyle.h"
 
 #include <Core/Move.h>
@@ -31,8 +32,8 @@ constexpr float SpinnerPieceShare = 0.18f;
 } // namespace
 
 AssistantParts::AssistantParts(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
-                               ui::Platform platform) noexcept
-    : allocator_(allocator), shaper_(Move(shaper)), platform_(platform) {
+                               ui::Platform platform, ui::UiRenderer* renderer) noexcept
+    : allocator_(allocator), shaper_(Move(shaper)), platform_(platform), renderer_(renderer) {
     if (!shaper_) {
         Fail(ErrorCode::InvalidArgument);
     }
@@ -240,6 +241,16 @@ void AssistantParts::SetIcon(const SharedPtr<ui::Frame>& icon, ui::VectorImageKe
     Check(icon->SetStyleBrush(brush));
 }
 
+SharedPtr<ui::Element> AssistantParts::Picture(Span<const uint8> file, Vec2 maxSize) noexcept {
+    if (renderer_ == nullptr || file.IsEmpty()) {
+        return {};
+    }
+
+    auto picture = Make<AssistantPicture>(*renderer_);
+    return picture && picture->Build(file, maxSize) ? SharedPtr<ui::Element>(Move(picture))
+                                                    : SharedPtr<ui::Element>();
+}
+
 SharedPtr<ui::Element> AssistantParts::Spinner(float size) noexcept {
     auto spinner = Make<ui::ActivityIndicator>(/*circular*/ true);
     if (!spinner) {
@@ -273,9 +284,9 @@ SharedPtr<ui::Button> AssistantParts::ButtonOf(const SharedPtr<ui::Element>& con
 SharedPtr<ui::Button> AssistantParts::IconButton(ui::VectorImageKey key, float iconSize,
                                                  float buttonSize, const Text& name,
                                                  Click&& onClicked) noexcept {
-    auto button = ButtonOf(Icon(key, iconSize, ui::ColorRef{ui::ColorSource::Foreground}),
-                           AssistantStyle::PlainButton(AssistantStyle::ChipRadius),
-                           Move(onClicked));
+    auto button =
+        ButtonOf(Icon(key, iconSize, ui::ColorRef{ui::ColorSource::Foreground}),
+                 AssistantStyle::PlainButton(AssistantStyle::ChipRadius), Move(onClicked));
     if (button) {
         button->SetDesiredSize({buttonSize, buttonSize});
         Name(button, name);

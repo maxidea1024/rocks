@@ -3,6 +3,7 @@
 #include "AgentLevelEdit.h"
 #include "AgentLevelEditSummary.h"
 #include "AgentObjectText.h"
+#include "AgentPicture.h"
 #include "AgentRemoteEdit.h"
 #include "AgentReferences.h"
 #include "AgentTypes.h"
@@ -12,8 +13,10 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -38,6 +41,9 @@ constexpr usize MaxListedSelection = 12;
 constexpr int64 DefaultFindLimit = 30;
 constexpr int64 DefaultLogLimit = 20;
 constexpr int64 MaxLimit = 500;
+// view의 그림에서 긴 변의 기본값과 하한이다.
+constexpr int64 DefaultViewSide = 768;
+constexpr int64 MinViewSide = 64;
 // 로그 한 줄의 상한이다.
 constexpr usize MaxLogLineBytes = 400;
 // 기억하는 로그 수다.
@@ -164,6 +170,18 @@ const AgentTools::Entry AgentTools::Entries[] = {
      &AgentTools::Undo,
      true,
      true},
+    {{.name = "view",
+      .description =
+          "Picture of the level from the user's viewpoint, or of the game while it runs. "
+          "`focus` frames an object of the level; `at` [x,y,z] and `rot` "
+          "[pitch,yaw,roll] set another viewpoint. Look after placing or lighting.",
+      .schema = R"({"type":"object","properties":{"focus":{"type":["integer","string"]},)"
+                R"("at":{"type":"array"},"rot":{"type":"array"},)"
+                R"("size":{"type":"integer","description":"long side, 768"}}})",
+      .effect = AgentToolEffect::Reads},
+     &AgentTools::View,
+     true,
+     true},
     {{.name = "assets",
       .description = "Search project assets by path part, type name part and folder.",
       .schema = R"({"type":"object","properties":{"query":{"type":"string"},)"
@@ -186,7 +204,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
 
 AgentTools::AgentTools(Allocator& allocator) noexcept
     : allocator_(allocator), ids_(allocator), changes_(allocator, ids_), seen_(allocator),
-      lastEdit_(allocator), done_(allocator), log_(allocator) {
+      lastEdit_(allocator), done_(allocator), views_(allocator), log_(allocator) {
 }
 
 AgentTools::~AgentTools() noexcept {
@@ -196,6 +214,7 @@ AgentTools::~AgentTools() noexcept {
 void AgentTools::SetEditor(const AgentEditor& editor) noexcept {
     if (editor.levels != editor_.levels) {
         if (editor_.levels != nullptr) {
+            views_.CloseLevel(editor_.painter);
             changes_.Detach();
             ids_.Clear();
             done_.Clear();
@@ -216,9 +235,11 @@ void AgentTools::SetEditor(const AgentEditor& editor) noexcept {
     editor_.types = editor.types;
     editor_.tryout = editor.tryout;
     editor_.log = editor.log;
+    editor_.painter = editor.painter;
 }
 
 void AgentTools::OnWorldReleasing(EditorWorldSource&) noexcept {
+    views_.CloseLevel(editor_.painter);
     changes_.Detach();
     ids_.Clear();
     done_.Clear();
@@ -362,10 +383,16 @@ AgentCallStatus AgentTools::Call(const AgentCall& call, StringBuilderBase& out) 
         return AgentCallStatus::Failed;
     }
 
+    deferred_ = false;
     changes_.SetSource(connection);
     const bool done = (this->*entry->handler)(call, out);
     static_cast<void>(Follow());
     changes_.SetSource(AgentChangeByUser);
+    if (deferred_) {
+        // 그 사이에 바뀐 것은 답할 때 적는다.
+        return AgentCallStatus::Deferred;
+    }
+
     if (entry->notes) {
         WriteNotes(connection, out);
     }
@@ -426,6 +453,105 @@ ObjectHandle AgentTools::ObjectOf(JsonValue id, StringBuilderBase& why) noexcept
     }
 
     return object;
+}
+
+namespace {
+
+// 수 셋의 배열이다. 없으면 빈 값이고, 있는데 수 셋이 아니면 거짓이다.
+bool ReadNumbers(JsonValue arguments, StringView key, Optional<Vec3d>& out) noexcept {
+    constexpr usize Count = 3;
+    const JsonValue value = arguments.IsValid() ? arguments.Find(key) : JsonValue();
+    if (!value.IsValid() || value.IsNull()) {
+        return true;
+    }
+
+    if (!value.IsArray() || value.Size() != Count) {
+        return false;
+    }
+
+    double numbers[Count];
+    for (usize index = 0; index < Count; ++index) {
+        const JsonValue item = value.At(index);
+        const auto number =
+            item.IsNumber() ? item.TryGetDouble() : Result<double>::Failure(ErrorCode::NotFound);
+        if (!number) {
+            return false;
+        }
+
+        numbers[index] = number.Value();
+    }
+
+    out = Vec3d(numbers[0], numbers[1], numbers[2]);
+    return true;
+}
+
+} // namespace
+
+bool AgentTools::View(const AgentCall& call, StringBuilderBase& out) noexcept {
+    AgentViewQueue::Ask ask;
+    ask.connection = call.connection;
+    ask.ticket = call.ticket;
+    ask.side = static_cast<uint32>(math::Clamp(
+        NumberArgument(call.arguments, "size", DefaultViewSide, NumericLimits<int32>::Max()),
+        MinViewSide, int64{AgentPictureMaxSide}));
+    Optional<Vec3d> rotation;
+    if (!ReadNumbers(call.arguments, "at", ask.wish.at) ||
+        !ReadNumbers(call.arguments, "rot", rotation)) {
+        static_cast<void>(out.TryAppend("at and rot are lists of three numbers"));
+        return false;
+    }
+
+    if (rotation.HasValue()) {
+        const Vec3d& angles = rotation.Value();
+        ask.wish.rotation = Rotator<double>(angles.x, angles.y, angles.z);
+    }
+
+    const JsonValue focus = call.arguments.IsValid() ? call.arguments.Find("focus") : JsonValue();
+    if (focus.IsValid() && !focus.IsNull()) {
+        ask.focus = ObjectOf(focus, out);
+        if (ask.focus.IsNull()) {
+            return false;
+        }
+    }
+
+    ask.isGame = IsTryoutRunning() && ask.focus.IsNull() && !ask.wish.at.HasValue() &&
+                 !ask.wish.rotation.HasValue();
+    if (editor_.painter == nullptr || !views_.Add(ask)) {
+        static_cast<void>(out.TryAppend("The editor cannot draw pictures now."));
+        return false;
+    }
+
+    deferred_ = true;
+    return true;
+}
+
+void AgentTools::UpdateViews(uint64 now, Array<AgentFinishedCall>& finished) noexcept {
+    AgentViewQueue::Answer answer(allocator_);
+    while (!views_.IsEmpty()) {
+        const bool open = Follow();
+        World* const world = open ? editor_.levels->GetWorld() : nullptr;
+        if (!views_.Step(now, world, editor_.painter, answer)) {
+            return;
+        }
+
+        PullLog();
+        StringBuilder<512> text(allocator_);
+        text.Append(answer.text.View());
+        WriteNotes(answer.connection, text);
+        MarkSeen(answer.connection);
+        AgentFinishedCall call(allocator_);
+        call.ticket = answer.ticket;
+        call.failed = answer.failed;
+        call.image = Move(answer.png);
+        if (!call.text.TryAssign(text.View()) || !finished.TryPushBack(Move(call))) {
+            Log::Error(LogEditorAgent, "The answer of a tool could not be kept ({Error})",
+                       ErrorCodeName(ErrorCode::OutOfMemory));
+        }
+    }
+}
+
+void AgentTools::Cancel(uint64 ticket) noexcept {
+    views_.Cancel(ticket, editor_.painter);
 }
 
 bool AgentTools::State(const AgentCall&, StringBuilderBase& out) noexcept {

@@ -19,7 +19,7 @@ enum class AgentChatAttachmentKind : uint8 {
 // 말에 붙인 것 하나다. 화면에는 name이 칩으로 보이고 에이전트에게는 detail이 간다.
 struct AgentChatAttachment {
     explicit AgentChatAttachment(Allocator& allocator) noexcept
-        : name(allocator), detail(allocator), image(allocator) {
+        : name(allocator), detail(allocator), content(allocator), image(allocator) {
     }
 
     Result<AgentChatAttachment> TryClone(Allocator& allocator) const noexcept;
@@ -27,6 +27,8 @@ struct AgentChatAttachment {
     String name;
     // 문맥의 한 줄이다(예: "selected #12 Lamp:PointLightActor"). 제어 문자가 없다.
     String detail;
+    // File의 글이다. 에이전트가 읽을 수 없는 프로젝트 밖의 파일만 갖는다. 저장하지 않는다.
+    String content;
     // Image의 PNG다.
     Array<uint8> image;
     AgentChatAttachmentKind kind = AgentChatAttachmentKind::Actor;

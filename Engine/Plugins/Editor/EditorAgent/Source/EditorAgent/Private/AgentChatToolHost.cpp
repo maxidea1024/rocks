@@ -28,8 +28,8 @@ bool AddAnswer(AgentChatRequest& request, Allocator& allocator, AgentChatAnswerR
 
 AgentChatToolHost::AgentChatToolHost(Allocator& allocator, AgentTools& tools,
                                      AgentChatConnections& chats) noexcept
-    : allocator_(allocator), tools_(tools), chats_(chats), held_(allocator), finished_(allocator),
-      known_(allocator) {
+    : allocator_(allocator), tools_(tools), chats_(chats), held_(allocator), pictures_(allocator),
+      finished_(allocator), known_(allocator) {
 }
 
 Span<const AgentTool> AgentChatToolHost::Tools() const noexcept {
@@ -123,7 +123,44 @@ AgentCallStatus AgentChatToolHost::Run(const AgentCall& call, StringBuilderBase&
         chat->AddLevelEdit(Move(tools_.LastEdit()));
     }
 
+    if (status == AgentCallStatus::Deferred) {
+        KeepPicture(call);
+    }
+
     return status;
+}
+
+void AgentChatToolHost::KeepPicture(const AgentCall& call) noexcept {
+    Picture picture(allocator_);
+    picture.connection = call.connection;
+    picture.ticket = call.ticket;
+    // 자리가 없으면 대화에는 보이지 않고 에이전트만 받는다.
+    static_cast<void>(picture.toolUse.TryAssign(call.toolUse) &&
+                      pictures_.TryPushBack(Move(picture)));
+}
+
+void AgentChatToolHost::ForgetPicture(uint64 ticket) noexcept {
+    for (usize index = 0; index < pictures_.Size(); ++index) {
+        if (pictures_[index].ticket == ticket) {
+            static_cast<void>(pictures_.TryRemoveAt(index));
+            return;
+        }
+    }
+}
+
+void AgentChatToolHost::ShowPicture(const AgentFinishedCall& call) noexcept {
+    for (const Picture& picture : pictures_) {
+        if (picture.ticket == call.ticket) {
+            AgentChat* const chat = chats_.ChatOf(picture.connection);
+            if (chat != nullptr && !call.image.IsEmpty()) {
+                chat->AddToolPicture(picture.toolUse.View(), call.image.View());
+            }
+
+            break;
+        }
+    }
+
+    ForgetPicture(call.ticket);
 }
 
 AgentCallStatus AgentChatToolHost::Hold(const AgentCall& call, AgentChat* chat,
@@ -209,6 +246,8 @@ void AgentChatToolHost::OnAnswered(uint64 ticket, AgentChatAnswerRole role,
 void AgentChatToolHost::Cancel(uint64 ticket) noexcept {
     const usize index = IndexOf(ticket);
     if (index == IndexNone) {
+        ForgetPicture(ticket);
+        tools_.Cancel(ticket);
         return;
     }
 
@@ -219,7 +258,7 @@ void AgentChatToolHost::Cancel(uint64 ticket) noexcept {
     }
 }
 
-void AgentChatToolHost::Update() noexcept {
+void AgentChatToolHost::Update(uint64 now) noexcept {
     // 앞에서부터 한다. 에이전트가 부른 순서다.
     usize index = 0;
     while (index < held_.Size() && !tools_.IsUserEditing()) {
@@ -231,6 +270,12 @@ void AgentChatToolHost::Update() noexcept {
         const Held held = Move(held_[index]);
         static_cast<void>(held_.TryRemoveAt(index));
         RunHeld(held);
+    }
+
+    const usize done = finished_.Size();
+    tools_.UpdateViews(now, finished_);
+    for (usize view = done; view < finished_.Size(); ++view) {
+        ShowPicture(finished_[view]);
     }
 }
 
@@ -274,8 +319,13 @@ void AgentChatToolHost::Finish(uint64 ticket, bool failed, StringView text) noex
 }
 
 bool AgentChatToolHost::NeedsUpdate() const noexcept {
-    if (!finished_.IsEmpty()) {
+    if (!finished_.IsEmpty() || tools_.HasViews()) {
         return true;
+    }
+
+    // 사용자가 손을 떼면 그 입력이 프레임을 만든다.
+    if (tools_.IsUserEditing()) {
+        return false;
     }
 
     for (const Held& held : held_) {

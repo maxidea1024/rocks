@@ -1,5 +1,8 @@
 #include "AgentChatMarkdown.h"
 #include "AgentChatPath.h"
+#include "AgentPicture.h"
+#include "AgentViewCamera.h"
+#include "AgentViewPainter.h"
 #include "AssistantComposer.h"
 #include "AssistantInput.h"
 #include "AssistantMentionList.h"
@@ -29,6 +32,7 @@
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <RasterCodec/RasterDecode.h>
 #include <SettingsEditor/SettingsEditorModuleApi.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiFramework/Application/Application.h>
@@ -721,6 +725,19 @@ Result<void> AssistantPanel::FillAttachMenu(ui::MenuBuilder& menu) noexcept {
                    .icon = assistant_icons::Attach,
                    .toolTip = Loc("EditorAgent.Attach.FileTip",
                                   "Let the agent look at a picture or read a file")});
+    const Text problem = PictureProblem();
+    menu.AddEntry(Loc("EditorAgent.Attach.Viewport", "Viewport Screenshot"),
+                  {.execute = Delegate<void()>::CreateRaw(this, &AssistantPanel::AttachViewport),
+                   .canExecute = Delegate<bool()>::CreateLambda([this]() noexcept {
+                       return PictureProblem().IsEmpty() &&
+                              (args_.tools.IsTryoutRunning() ||
+                               args_.extensions.ActiveViewportTarget() != ui::NoUiTexture);
+                   }),
+                   .icon = assistant_icons::Camera,
+                   .toolTip = problem.IsEmpty()
+                                  ? Loc("EditorAgent.Attach.ViewportTip",
+                                        "Let the agent see what the viewport shows now")
+                                  : problem.Clone()});
     menu.AddEntry(
         Loc("EditorAgent.Attach.Actors", "Selected Objects"),
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
@@ -767,7 +784,7 @@ void AssistantPanel::PickFiles() noexcept {
                     }
 
                     for (const String& file : files) {
-                        static_cast<void>(attachments_.AddFile(file.View(), *attached));
+                        AttachFile(file.View(), *attached);
                     }
 
                     dirty_ = true;
@@ -799,8 +816,89 @@ void AssistantPanel::RemoveAttachment(usize index) noexcept {
     dirty_ = true;
 }
 
-bool AssistantPanel::PasteImage() noexcept {
-    return false;
+Text AssistantPanel::PictureProblem() const noexcept {
+    AgentChat* const chat = Chat();
+    if (chat == nullptr) {
+        return Loc("EditorAgent.Picture.NoChat", "Start a chat first.");
+    }
+
+    if (!chat->TakesImages()) {
+        return Loc("EditorAgent.Picture.NotTaken", "This agent cannot look at pictures.");
+    }
+
+    return AssistantAttachments::HasPictureRoom(chat->Draft().attachments.View())
+               ? Text()
+               : Text::Format(Loc("EditorAgent.Picture.TooMany",
+                                  "A message can hold up to {Count} pictures."),
+                              {{"Count", AssistantAttachments::MaxPictures}});
+}
+
+void AssistantPanel::AttachFile(StringView path, Array<AgentChatAttachment>& attached) noexcept {
+    const Text problem = IsAgentPicturePath(path) ? PictureProblem() : Text();
+    if (!attachments_.AddFile(path, problem.IsEmpty(), attached)) {
+        Tell(Text::Format(Loc("EditorAgent.Attach.FileFailed", "{File} could not be attached."),
+                          {{"File", Text::FromValue(AgentPathName(path))}}));
+    } else if (!problem.IsEmpty()) {
+        // 경로로는 붙었다. 에이전트가 파일을 읽을 수 있다.
+        Tell(problem.Clone());
+    }
+}
+
+bool AssistantPanel::CanPastePicture() const noexcept {
+    return args_.hasClipboardImage != nullptr && args_.readClipboardImage != nullptr &&
+           Chat() != nullptr && args_.hasClipboardImage();
+}
+
+void AssistantPanel::PastePicture() noexcept {
+    Array<AgentChatAttachment>* const attached = Attached();
+    if (attached == nullptr || !CanPastePicture()) {
+        return;
+    }
+
+    if (Text problem = PictureProblem(); !problem.IsEmpty()) {
+        Tell(Move(problem));
+        return;
+    }
+
+    Array<uint8> file(allocator_);
+    if (auto read = args_.readClipboardImage(file);
+        !read || !attachments_.AddPicture(file.View(), {}, *attached)) {
+        Log::Warning(LogEditorAgent, "The picture on the clipboard could not be read ({Error})",
+                     read ? "unsupported" : ErrorCodeName(read.Error()));
+        Tell(Loc("EditorAgent.Picture.PasteFailed",
+                 "The picture on the clipboard could not be read."));
+    }
+
+    dirty_ = true;
+}
+
+void AssistantPanel::AttachViewport() noexcept {
+    Array<AgentChatAttachment>* const attached = Attached();
+    if (attached == nullptr) {
+        return;
+    }
+
+    raster::RasterImage image(allocator_);
+    const auto camera = args_.painter.ReadShown(image);
+    StringBuilder<256> detail(allocator_);
+    const bool isRunning = args_.tools.IsTryoutRunning();
+    if (camera) {
+        detail.Append(isRunning ? "picture of the running game, "
+                                : "picture of the level viewport, ");
+        WriteAgentView(camera.Value(),
+                       IntVec2(static_cast<int32>(image.width), static_cast<int32>(image.height)),
+                       detail);
+    }
+
+    if (!camera ||
+        !attachments_.AddScreen(image, isRunning ? "Game" : "Viewport", detail.View(), *attached)) {
+        Log::Warning(LogEditorAgent, "The viewport could not be captured ({Error})",
+                     camera ? "encoding" : ErrorCodeName(camera.Error()));
+        Tell(Loc("EditorAgent.Picture.ViewportFailed", "The viewport could not be captured."));
+    }
+
+    dirty_ = true;
+    composer_->Focus();
 }
 
 void AssistantPanel::EditWaiting(uint64 number) noexcept {

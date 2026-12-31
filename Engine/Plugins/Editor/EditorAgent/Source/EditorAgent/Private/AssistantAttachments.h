@@ -5,7 +5,10 @@
 #include "AssistantMention.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
 
@@ -15,6 +18,12 @@ class RingLogSink;
 class TypeRegistry;
 
 } // namespace rocks
+
+namespace rocks::raster {
+
+struct RasterImage;
+
+} // namespace rocks::raster
 
 namespace rocks::editor {
 
@@ -33,6 +42,10 @@ public:
     // 에이전트에게 이름까지 말하는 선택의 수다. 넘으면 나머지는 수로 말한다.
     static constexpr usize MaxListedSelection = 12;
     static constexpr usize MaxLogLines = 20;
+    // 말 하나에 붙는 그림의 수다.
+    static constexpr usize MaxPictures = 5;
+    // 프로젝트 밖의 파일을 내용으로 보내는 상한이다.
+    static constexpr uint64 MaxContentBytes = uint64{100} << 10;
 
     AssistantAttachments(Allocator& allocator, AgentObjectIds& ids, EditorLevelSession* levels,
                          EditorAssetSession* assets, TypeRegistry* types) noexcept;
@@ -46,8 +59,17 @@ public:
     bool AddActor(ObjectHandle actor, Array<AgentChatAttachment>& out) noexcept;
     // path는 /Game/…이다.
     bool AddAsset(StringView path, Array<AgentChatAttachment>& out) noexcept;
-    // 디스크의 파일이다. 경로만 보내고 에이전트가 읽는다.
-    bool AddFile(StringView path, Array<AgentChatAttachment>& out) noexcept;
+    // 디스크의 파일이다. 그림이면 AddPicture와 같다. 글은 경로만 보내고 에이전트가 읽는다. 프로젝트
+    // 밖의 짧은 글은 에이전트가 읽을 수 없으므로 내용도 보낸다. takesPictures가 거짓이면 그림도
+    // 경로만 보낸다.
+    bool AddFile(StringView path, bool takesPictures, Array<AgentChatAttachment>& out) noexcept;
+    // 그림 파일의 내용이다. path는 디스크의 자리이고 없으면 빈 글이다. 읽지 못하면 거짓이다.
+    bool AddPicture(Span<const uint8> file, StringView path,
+                    Array<AgentChatAttachment>& out) noexcept;
+    // 화면에서 읽은 그림이다.
+    bool AddScreen(const raster::RasterImage& image, StringView name, StringView detail,
+                   Array<AgentChatAttachment>& out) noexcept;
+    static bool HasPictureRoom(Span<const AgentChatAttachment> attached) noexcept;
     // F1로 물은 화면 요소다. 이름과 툴팁이 모두 비었으면 거짓이다.
     bool AddElement(const ElementHelpSubject& subject, Array<AgentChatAttachment>& out) noexcept;
     // 마지막 경고와 오류들이다. 없으면 거짓이다.
@@ -57,6 +79,8 @@ public:
     void Search(StringView text, usize limit, Array<AssistantMention>& out) noexcept;
 
 private:
+    bool FinishPicture(const raster::RasterImage& image, const StringBuilderBase& name,
+                       const StringBuilderBase& detail, Array<AgentChatAttachment>& out) noexcept;
     void SearchActors(StringView text, bool starts, usize limit,
                       Array<AssistantMention>& out) noexcept;
     void SearchAssets(StringView text, bool starts, usize limit,

@@ -21,8 +21,7 @@ Text SaidBy(StringView text) noexcept {
 
 // subject가 있으면 with에 넣고 없으면 without이다.
 Text WithSubject(const Text& with, const Text& without, StringView subject) noexcept {
-    return subject.IsEmpty() ? without.Clone()
-                             : Text::Format(with, {{"Subject", SaidBy(subject)}});
+    return subject.IsEmpty() ? without.Clone() : Text::Format(with, {{"Subject", SaidBy(subject)}});
 }
 
 Text LevelToolTitle(const AgentChatTool& tool) noexcept {
@@ -305,6 +304,8 @@ Text AssistantText::FaultTitle(const AgentChatEntry& entry, StringView agent) no
     case AgentChatFault::Ended:
         return Text::Format(Loc("EditorAgent.Fault.Ended", "{Agent} ended before it answered"),
                             {{"Agent", name}});
+    case AgentChatFault::PicturesDropped:
+        return Loc("EditorAgent.Fault.PicturesDropped", "The pictures were not sent");
     }
 
     return Loc("EditorAgent.Fault.Reported", "Something went wrong");
@@ -320,15 +321,20 @@ Text AssistantText::FaultHelp(const AgentChatEntry& entry, StringView agent) noe
                    "Your next message starts a new session. The messages above stay here, but the "
                    "agent has not read them.");
     case AgentChatFault::SignIn:
-        return Text::Format(Loc("EditorAgent.FaultHelp.SignIn",
-                                "Sign in with {Agent} in a terminal, then send your message again."),
-                            {{"Agent", SaidBy(agent)}});
+        return Text::Format(
+            Loc("EditorAgent.FaultHelp.SignIn",
+                "Sign in with {Agent} in a terminal, then send your message again."),
+            {{"Agent", SaidBy(agent)}});
     case AgentChatFault::NotStarted:
         return Loc("EditorAgent.FaultHelp.NotStarted",
                    "Check that the program is installed and runs in a terminal.");
     case AgentChatFault::Ended:
         return Loc("EditorAgent.FaultHelp.Ended",
                    "The chat is kept. Send your message again to continue it.");
+    case AgentChatFault::PicturesDropped:
+        return Text::Format(Loc("EditorAgent.FaultHelp.PicturesDropped",
+                                "{Agent} does not take pictures. It was told what they show."),
+                            {{"Agent", SaidBy(agent)}});
     case AgentChatFault::None:
     case AgentChatFault::Reported:
     case AgentChatFault::StoppedEarly:
@@ -525,9 +531,9 @@ Text AssistantText::AnswerName(const AgentChatRequest& request,
 }
 
 Text AssistantText::ChatTitle(const AgentChatSession& chat) noexcept {
-    const StringView title =
-        chat.Chat() != nullptr && !chat.Chat()->Title().IsEmpty() ? chat.Chat()->Title()
-                                                                  : chat.Record().title.View();
+    const StringView title = chat.Chat() != nullptr && !chat.Chat()->Title().IsEmpty()
+                                 ? chat.Chat()->Title()
+                                 : chat.Record().title.View();
     return title.IsEmpty() ? Text(Loc("EditorAgent.Chat.Untitled", "New Chat")) : SaidBy(title);
 }
 

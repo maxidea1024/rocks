@@ -21,7 +21,7 @@ namespace rocks::editor {
 // 사용 예:
 //   AgentChatToolHost host(allocator, tools, library);
 //   AgentProtocol protocol(allocator, host);
-//   host.Update();   // 프레임마다
+//   host.Update(now);   // 프레임마다
 //   for (const AgentFinishedCall& call : host.Finished()) { protocol.Finish(call, ...); }
 //   host.ClearFinished();
 class AgentChatToolHost final : public AgentToolHost {
@@ -45,8 +45,9 @@ public:
     // 끊긴 연결을 잊는다. 미룬 부름은 프로토콜이 먼저 거둔다.
     void Forget(uint64 connection) noexcept;
 
-    // 허락받은 부름을 실행한다. 사용자가 고치는 중이면 다음에 한다.
-    void Update() noexcept;
+    // 허락받은 부름을 실행하고 기다리던 그림을 나아가게 한다. 사용자가 고치는 중이면 실행은 다음에
+    // 한다. now는 커지기만 하는 ms다.
+    void Update(uint64 now) noexcept;
     // Update가 할 일이나 보낼 답이 있는지다.
     bool NeedsUpdate() const noexcept;
 
@@ -78,7 +79,21 @@ private:
         String toolUse;
     };
 
+    // 그림을 기다리는 부름이다. 다 되면 대화의 도구 줄에도 보인다.
+    struct Picture {
+        explicit Picture(Allocator& allocator) noexcept : toolUse(allocator) {
+        }
+
+        uint64 connection = 0;
+        uint64 ticket = 0;
+        String toolUse;
+    };
+
     AgentCallStatus Run(const AgentCall& call, StringBuilderBase& out) noexcept;
+    void KeepPicture(const AgentCall& call) noexcept;
+    void ForgetPicture(uint64 ticket) noexcept;
+    // 끝난 그림을 그것을 부른 대화에 보인다.
+    void ShowPicture(const AgentFinishedCall& call) noexcept;
     // 부름을 옮겨 적고 미룬다. chat이 있으면 그 대화에서 묻는다.
     AgentCallStatus Hold(const AgentCall& call, AgentChat* chat, StringBuilderBase& out) noexcept;
     bool Ask(Held& held, const AgentCall& call, AgentChat& chat) noexcept;
@@ -93,6 +108,7 @@ private:
     AgentTools& tools_;
     AgentChatConnections& chats_;
     Array<Held> held_;
+    Array<Picture> pictures_;
     Array<AgentFinishedCall> finished_;
     Array<uint64> known_;
 };

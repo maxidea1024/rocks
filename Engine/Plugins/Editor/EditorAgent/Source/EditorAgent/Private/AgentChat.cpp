@@ -11,6 +11,7 @@ namespace rocks::editor {
 
 namespace {
 
+constexpr StringView DroppedPicture = " (not sent; this program takes no pictures)\n";
 // 저절로 정하는 제목의 길이다(글자 수).
 constexpr usize TitleCodePoints = 40;
 
@@ -216,11 +217,20 @@ bool AgentChat::WriteContext(const AgentChatEntry& said, StringBuilderBase& out)
     out.Append("<context>\n").Append(notes_.View());
     for (const AgentChatAttachment& attachment : said.attachments) {
         if (!attachment.detail.IsEmpty()) {
-            out.Append(attachment.detail.View()).Append("\n");
+            const bool dropped =
+                attachment.kind == AgentChatAttachmentKind::Image && !TakesImages();
+            out.Append(attachment.detail.View()).Append(dropped ? DroppedPicture : "\n");
         }
     }
 
     out.Append("</context>");
+    for (const AgentChatAttachment& attachment : said.attachments) {
+        if (!attachment.content.IsEmpty()) {
+            out.Append("\n<file name=\"").Append(attachment.name.View()).Append("\">\n");
+            out.Append(attachment.content.View()).Append("\n</file>");
+        }
+    }
+
     return static_cast<bool>(out.Status());
 }
 
@@ -231,17 +241,30 @@ void AgentChat::TrySay() noexcept {
 
     const AgentChatEntry* said = Entry(toSay_);
     toSay_ = 0;
+    // 프로그램이 뜨기 전에는 그림을 받는지 모른다.
+    bool drops = false;
+    for (usize index = 0; said != nullptr && index < said->attachments.Size(); ++index) {
+        drops = drops ||
+                (said->attachments[index].kind == AgentChatAttachmentKind::Image && !TakesImages());
+    }
+
     StringBuilder<1024> context(allocator_);
     StringBuilder<4096> lines(allocator_);
     const bool told = said != nullptr && WriteContext(*said, context);
-    const auto written = told ? dialect_->Say({.context = context.View(),
-                                               .text = said->text.View(),
-                                               .attachments = said->attachments.View()},
-                                              lines)
-                              : Result<void>::Failure(ErrorCode::OutOfMemory);
+    const auto written =
+        told ? dialect_->Say({.context = context.View(),
+                              .text = said->text.View(),
+                              .attachments = drops ? Span<const AgentChatAttachment>()
+                                                   : said->attachments.View()},
+                             lines)
+             : Result<void>::Failure(ErrorCode::OutOfMemory);
     if (Post(lines, written)) {
         notes_.Clear();
         introduction_.Clear();
+        if (drops) {
+            static_cast<void>(Add(AgentChatEntryKind::Notice, {}, AgentChatFault::PicturesDropped));
+        }
+
         return;
     }
 
@@ -405,6 +428,29 @@ void AgentChat::AddLevelEdit(AgentLevelEditRecord&& edit) noexcept {
 
     static_cast<void>(Kept(edits_.TryPushBack(Move(edit)), "A level change"));
     ++revision_;
+}
+
+void AgentChat::AddToolPicture(StringView tool, Span<const uint8> png) noexcept {
+    AgentChatEntry* shown = tool.IsEmpty() ? nullptr : FindTool(tool);
+    for (usize index = 0; tool.IsEmpty() && shown == nullptr && index < entries_.Size(); ++index) {
+        AgentChatEntry& entry = entries_[index];
+        const bool waits = entry.tool && entry.tool->IsOpen() && entry.attachments.IsEmpty() &&
+                           entry.tool->kind == AgentChatToolKind::Level &&
+                           entry.tool->name.View() == "view";
+        shown = waits ? &entry : nullptr;
+    }
+
+    if (shown == nullptr) {
+        return;
+    }
+
+    AgentChatAttachment picture(allocator_);
+    picture.kind = AgentChatAttachmentKind::Image;
+    if (Kept(picture.image.TryAppend(png), "A picture") &&
+        Kept(shown->attachments.TryPushBack(Move(picture)), "A picture")) {
+        ++shown->revision;
+        ++revision_;
+    }
 }
 
 Result<void> AgentChat::CopyLevelTransactions(uint64 world, Array<uint64>& out) const noexcept {

@@ -1744,7 +1744,12 @@ TEST(ShellExtensions_ActiveViewport) {
         return editor::ActiveViewportExtension{
             .owner = "Probe",
             .renderTarget =
-                Delegate<ui::UiTextureId()>::CreateLambda([&target]() noexcept { return target; })};
+                Delegate<ui::UiTextureId()>::CreateLambda([&target]() noexcept { return target; }),
+            .camera = Delegate<Optional<editor::SceneViewCamera>()>::CreateLambda([]() noexcept {
+                editor::SceneViewCamera camera;
+                camera.fovDegrees = 60.0;
+                return Optional<editor::SceneViewCamera>(camera);
+            })};
     };
     CHECK(extensions.ActiveViewportTarget() == ui::NoUiTexture);
     auto unbound = extensions.RegisterActiveViewport({.owner = "Probe"});
@@ -1759,8 +1764,11 @@ TEST(ShellExtensions_ActiveViewport) {
     auto second = extensions.RegisterActiveViewport(makeExtension());
     CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
     CHECK(extensions.ActiveViewportTarget() == target);
+    const Optional<editor::SceneViewCamera> camera = extensions.ActiveViewportCamera();
+    CHECK(camera.HasValue() && camera.Value().fovDegrees == 60.0);
     token.Value().Reset();
     CHECK(extensions.ActiveViewportTarget() == ui::NoUiTexture);
+    CHECK(!extensions.ActiveViewportCamera().HasValue());
 }
 
 } // namespace shell_extensions_tests_file

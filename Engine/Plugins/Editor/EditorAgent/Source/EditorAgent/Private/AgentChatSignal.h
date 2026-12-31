@@ -39,14 +39,15 @@ enum class AgentChatSignalKind : uint8 {
 // 대화에 보일 문제의 종류다. 글은 창이 언어에 맞게 짓는다.
 enum class AgentChatFault : uint8 {
     None,
-    Reported,     // text가 에이전트가 말한 까닭이다
-    NoEditor,     // 에이전트가 이 에디터와 잇지 못했다
-    Forgot,       // 앞 대화를 이어 가지 못해 새로 시작했다
-    SignIn,       // 로그인이 필요하다. text는 에이전트의 말이다
-    StoppedEarly, // 끝까지 답하지 않았다. text는 까닭이다
-    NotChanged,   // 선택을 바꾸지 못했다. text는 선택의 ID다
-    NotStarted,   // 대화를 시작하기 전에 프로그램이 끝났다. text는 오류 출력이다
-    Ended         // 답하던 프로그램이 끝났다. text는 오류 출력이다
+    Reported,       // text가 에이전트가 말한 까닭이다
+    NoEditor,       // 에이전트가 이 에디터와 잇지 못했다
+    Forgot,         // 앞 대화를 이어 가지 못해 새로 시작했다
+    SignIn,         // 로그인이 필요하다. text는 에이전트의 말이다
+    StoppedEarly,   // 끝까지 답하지 않았다. text는 까닭이다
+    NotChanged,     // 선택을 바꾸지 못했다. text는 선택의 ID다
+    NotStarted,     // 대화를 시작하기 전에 프로그램이 끝났다. text는 오류 출력이다
+    Ended,          // 답하던 프로그램이 끝났다. text는 오류 출력이다
+    PicturesDropped // 프로그램이 그림을 받지 않아 붙인 그림을 빼고 보냈다
 };
 
 // 에이전트 프로그램이 쓴 줄에서 대화 창이 보일 것만 뽑은 것이다.

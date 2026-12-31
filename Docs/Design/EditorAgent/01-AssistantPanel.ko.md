@@ -120,12 +120,16 @@
 | 자동 | 지금 고른 Actor와 컴포넌트. 입력 칸 위에 칩으로 보이고 ×로 뺄 수 있다. 설정으로 끌 수 있다 |
 | `@` | Actor와 에셋을 이름으로 찾는 목록이 뜬다. 고르면 글 안에 이름이 들어가고 칩이 생긴다 |
 | 끌어 놓기 | Asset Browser의 에셋, Outliner의 Actor, 탐색기의 그림과 글 파일 |
-| 붙이기 단추 | Image File…, Viewport Screenshot, Selected Actors, Output Log Errors |
+| 붙이기 단추 | Image or File…, Viewport Screenshot, Selected Objects, Output Log Errors |
 | Ctrl+V와 Paste | 클립보드의 그림 |
 
 - 보내는 순간의 선택이 붙는다. 답을 기다리며 다른 것을 골라도 대상은 바뀌지 않는다.
-- 선택은 12개까지 적고 나머지는 수로 적는다. 그림은 긴 변 1568로 줄여 PNG로 보내고 말 하나에 다섯 장까지다. 글 파일은 경로로 보내고 에이전트가 읽는다. 프로젝트 밖의 파일은 100 KB까지 내용으로 보낸다.
-- 에이전트가 그림을 받지 못하면 그림 항목은 꺼지고 까닭을 툴팁으로 말한다.
+- 선택은 12개까지 적고 나머지는 수로 적는다. 글 파일은 경로로 보내고 에이전트가 읽는다. 프로젝트 밖의 글 파일은 에이전트가 읽을 수 없으므로 100 KB까지 내용도 보낸다.
+- **그림**은 PNG, JPEG, BMP, TGA, TIFF, PSD, 무손실 WebP를 받는다. 긴 변 1568로 줄여 PNG로 보내고, PNG가 3.5 MB를 넘으면 더 줄인다(base64로 5 MB가 모델의 상한이다). 말 하나에 다섯 장까지다. 읽지 못한 그림과 다섯 장을 넘은 그림 파일은 경로로 붙는다. HDR과 EXR도 경로다.
+- 그림은 입력 칸의 칩과 보낸 말풍선에 작게 보인다. 무엇을 보내는지 보고 알 수 있다.
+- **붙여 넣기**는 클립보드에 글이 있으면 글이 먼저다. Excel이나 Word는 글과 그림을 함께 넣기 때문이다. 글이 없고 그림이 있으면 그림을 붙인다(`EditableText::SetPasteFallback`, `platform::ReadClipboardImage`).
+- **Viewport Screenshot**은 마지막으로 쓴 viewport의 화면을 그대로 읽는다. 게임이 돌면 게임 화면이다.
+- 에이전트가 그림을 받지 못하면 Viewport Screenshot은 꺼지고 까닭을 툴팁으로 말한다. 그림을 붙여 넣으면 까닭을 알린다. 그림 파일은 경로로 붙는다.
 
 에이전트에게는 사용자의 글과 다른 content 블록으로 간다. 객체는 도구와 같은 번호로 적는다.
 

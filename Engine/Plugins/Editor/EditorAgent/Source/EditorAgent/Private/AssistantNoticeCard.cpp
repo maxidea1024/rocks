@@ -22,17 +22,17 @@ constexpr Vec2 ButtonGap{6, 6};
 constexpr usize MaxReasonBytes = usize{4} << 10;
 
 bool IsHarmless(AgentChatFault fault) noexcept {
-    return fault == AgentChatFault::Forgot || fault == AgentChatFault::NotChanged;
+    return fault == AgentChatFault::Forgot || fault == AgentChatFault::NotChanged ||
+           fault == AgentChatFault::PicturesDropped;
 }
 
 } // namespace
 
 Result<void> AssistantNoticeCard::Build() noexcept {
     AssistantParts& parts = view_.parts;
-    parts.Check(SetStyleBrush(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Recessed,
-                                                         AssistantStyle::CardRadius,
-                                                         ui::ThemeSlot::Dropdown,
-                                                         AssistantStyle::Outline)));
+    parts.Check(SetStyleBrush(
+        ui::StyleBrush::RoundedBox(ui::ThemeSlot::Recessed, AssistantStyle::CardRadius,
+                                   ui::ThemeSlot::Dropdown, AssistantStyle::Outline)));
     parts.Check(SetPadding(NoticePadding));
     return parts.Take();
 }
@@ -49,12 +49,11 @@ Result<void> AssistantNoticeCard::Refresh(const AgentChat& chat) noexcept {
     const bool harmless = IsHarmless(entry->fault);
     auto row = parts.Row(NoticeGap);
     auto column = parts.Column(NoticeGap * 0.5f);
-    parts.Add(row,
-              parts.Icon(harmless ? ui::icons::Info : assistant_icons::Failed,
-                         AssistantStyle::IconSize,
-                         harmless ? AssistantStyle::Dim()
-                                  : AssistantStyle::Slot(ui::ThemeSlot::Error)),
-              {.alignment = ui::StackAlignment::Start});
+    parts.Add(
+        row,
+        parts.Icon(harmless ? ui::icons::Info : assistant_icons::Failed, AssistantStyle::IconSize,
+                   harmless ? AssistantStyle::Dim() : AssistantStyle::Slot(ui::ThemeSlot::Error)),
+        {.alignment = ui::StackAlignment::Start});
     parts.Add(row, column, ui::Fill(1));
 
     const Text title = AssistantText::FaultTitle(*entry, view_.agent);

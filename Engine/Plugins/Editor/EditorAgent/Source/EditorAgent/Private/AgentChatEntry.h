@@ -51,7 +51,7 @@ struct AgentChatEntry {
     // Tool에서, 이것으로 시작하는 카드의 접기다.
     AgentChatFold cardFold = AgentChatFold::Auto;
     String text;
-    Array<AgentChatAttachment> attachments; // User
+    Array<AgentChatAttachment> attachments; // User와 Tool(에이전트가 본 그림)
     Array<AgentChatPlanStep> steps;         // Plan
     UniquePtr<AgentChatTool> tool;          // Tool
     Array<AgentLevelEditRecord> edits;      // Changes

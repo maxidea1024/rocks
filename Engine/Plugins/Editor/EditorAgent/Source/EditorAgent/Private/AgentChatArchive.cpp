@@ -14,10 +14,11 @@ constexpr usize ChatIdBytes = 16;
 // 파일에 적는 이름들이다. 순서는 enum과 같고, 바꾸면 앞서 적은 대화를 읽지 못한다.
 constexpr StringView TurnStates[] = {"running", "stopping", "completed",
                                      "stopped", "failed",   "interrupted"};
-constexpr StringView EntryKinds[] = {"user", "answer", "thought", "tool",
+constexpr StringView EntryKinds[] = {"user", "answer",  "thought", "tool",
                                      "plan", "changes", "notice"};
-constexpr StringView Faults[] = {"none",         "reported",   "noEditor",   "forgot", "signIn",
-                                 "stoppedEarly", "notChanged", "notStarted", "ended"};
+constexpr StringView Faults[] = {"none",   "reported",       "noEditor",   "forgot",
+                                 "signIn", "stoppedEarly",   "notChanged", "notStarted",
+                                 "ended",  "picturesDropped"};
 constexpr StringView AttachmentKinds[] = {"actor", "asset", "file", "image", "log", "element"};
 constexpr StringView StepStates[] = {"pending", "active", "done"};
 constexpr StringView ToolKinds[] = {"other",  "level", "read",    "search", "edit",
@@ -313,10 +314,9 @@ void PutItem(Reader& reader, Array<T>& items, T&& item) noexcept {
 bool IsPlainName(StringView text) noexcept {
     for (usize index = 0; index < text.ByteCount(); ++index) {
         const char character = text.Data()[index];
-        const bool plain = (character >= 'a' && character <= 'z') ||
-                           (character >= 'A' && character <= 'Z') ||
-                           (character >= '0' && character <= '9') || character == '-' ||
-                           character == '_';
+        const bool plain =
+            (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+            (character >= '0' && character <= '9') || character == '-' || character == '_';
         if (!plain) {
             return false;
         }
@@ -568,26 +568,26 @@ Result<void> ReadAgentChatOptions(StringView text, Array<AgentChatKnownOptions>&
     }
 
     Reader reader{allocator};
-    reader.List(
-        document.Root(), "agents", out,
-        [&reader](JsonValue agent, AgentChatKnownOptions& known) noexcept {
-            reader.Text(agent, "agent", known.agent);
-            ReadPicks(reader, agent, known.picks);
-            reader.List(agent, "options", known.options,
-                        [&reader](JsonValue item, AgentChatOption& option) noexcept {
-                            reader.Text(item, "id", option.id);
-                            reader.Text(item, "name", option.name);
-                            reader.Text(item, "current", option.current);
-                            option.kind =
-                                NameOf(item, "kind", OptionKinds, AgentChatOptionKind::Other);
-                            reader.List(item, "choices", option.choices,
-                                        [&reader](JsonValue from, AgentChatChoice& choice) noexcept {
-                                            reader.Text(from, "value", choice.value);
-                                            reader.Text(from, "name", choice.name);
-                                            reader.Text(from, "note", choice.note);
-                                        });
-                        });
-        });
+    reader.List(document.Root(), "agents", out,
+                [&reader](JsonValue agent, AgentChatKnownOptions& known) noexcept {
+                    reader.Text(agent, "agent", known.agent);
+                    ReadPicks(reader, agent, known.picks);
+                    reader.List(agent, "options", known.options,
+                                [&reader](JsonValue item, AgentChatOption& option) noexcept {
+                                    reader.Text(item, "id", option.id);
+                                    reader.Text(item, "name", option.name);
+                                    reader.Text(item, "current", option.current);
+                                    option.kind = NameOf(item, "kind", OptionKinds,
+                                                         AgentChatOptionKind::Other);
+                                    reader.List(item, "choices", option.choices,
+                                                [&reader](JsonValue from,
+                                                          AgentChatChoice& choice) noexcept {
+                                                    reader.Text(from, "value", choice.value);
+                                                    reader.Text(from, "name", choice.name);
+                                                    reader.Text(from, "note", choice.note);
+                                                });
+                                });
+                });
     return Move(reader.status);
 }
 

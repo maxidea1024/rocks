@@ -40,6 +40,8 @@ private:
     Remove onRemove_;
     SharedPtr<ui::WrapStack> list_;
     Array<String> names_;
+    // 그림의 크기다. 이름이 같은 그림을 가린다.
+    Array<usize> pictures_;
 };
 
 } // namespace rocks::editor

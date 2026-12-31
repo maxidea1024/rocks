@@ -6,6 +6,7 @@
 #include "AgentLevelReversal.h"
 #include "AgentObjectIds.h"
 #include "AgentToolHost.h"
+#include "AgentViewQueue.h"
 
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/RingLogSink.h>
@@ -40,6 +41,16 @@ public:
     void WriteInstructions(uint64 connection, StringBuilderBase& out) noexcept override;
     AgentCallStatus Call(const AgentCall& call, StringBuilderBase& out) noexcept override;
 
+    // 기다리던 그림을 나아가게 하고 끝난 답을 finished 뒤에 붙인다. 프레임마다 부른다. now는
+    // 커지기만 하는 ms다.
+    void UpdateViews(uint64 now, Array<AgentFinishedCall>& finished) noexcept;
+    bool HasViews() const noexcept {
+        return !views_.IsEmpty();
+    }
+
+    // 미룬 부름을 거둔다.
+    void Cancel(uint64 ticket) noexcept override;
+
     // name의 도구다. 없으면 nullptr이다.
     static const AgentTool* FindTool(StringView name) noexcept;
     // 사용자가 끌거나 고치는 중이라 지금은 레벨을 고칠 수 없는지다. 곧 끝난다.
@@ -68,6 +79,8 @@ public:
 
     // 되돌릴 수 있는 것이 바뀌었을 때마다 다른 수다. 사용자가 끄는 동안에는 바뀌지 않는다.
     uint64 ReversalStamp() const noexcept;
+
+    bool IsTryoutRunning() const noexcept;
 
 private:
     // 연결 하나가 어디까지 봤는지다.
@@ -101,6 +114,8 @@ private:
     bool Edit(const AgentCall& call, StringBuilderBase& out) noexcept;
     bool Select(const AgentCall& call, StringBuilderBase& out) noexcept;
     bool Undo(const AgentCall& call, StringBuilderBase& out) noexcept;
+    // 답을 미루고 views_에 넣는다.
+    bool View(const AgentCall& call, StringBuilderBase& out) noexcept;
     bool Assets(const AgentCall& call, StringBuilderBase& out) noexcept;
     bool ReadLog(const AgentCall& call, StringBuilderBase& out) noexcept;
 
@@ -117,7 +132,6 @@ private:
     Seen SeenBy(uint64 connection) noexcept;
     // 열린 World를 듣고 있게 한다. 열린 레벨이 없으면 거짓이다.
     bool Follow() noexcept;
-    bool IsTryoutRunning() const noexcept;
     ObjectHandle ObjectOf(JsonValue id, StringBuilderBase& why) noexcept;
     void PullLog() noexcept;
 
@@ -131,6 +145,9 @@ private:
     HashMap<uint64, Seen> seen_;
     AgentLevelEditRecord lastEdit_;
     Array<Done> done_;
+    AgentViewQueue views_;
+    // 지금 부른 것의 답을 미뤘다.
+    bool deferred_ = false;
     bool following_ = false;
     uint64 world_ = 1; // World가 바뀔 때마다 오른다
     // 로그 기록의 끝쪽이다. 로그 도구와 새 오류 알림이 함께 본다.
