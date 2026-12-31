@@ -7,6 +7,7 @@
 #include "../EditorAnimationLog.h"
 #include "../Preview/AnimationPreview.h"
 #include "../SelfCheckAssets.h"
+#include "../SelfCheckPose.h"
 #include "../SkeletonAssetCreate.h"
 #include "AnimationCompositionCreate.h"
 #include "AnimationCompositionEdits.h"
@@ -28,22 +29,14 @@
 #include <EditorBackend/AssetEditing/ObjectValue.h>
 #include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
-#include <EditorViewport/EditorPreviewScene.h>
 #include <Object/NativeClass.h>
 #include <Platform/Clock.h>
-#include <World/World.h>
-#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
-#include <WorldIntegration/Components/SkeletalMeshComponent.h>
-#include <WorldIntegration/Components/SkeletalMeshPoseView.h>
 
 namespace rocks::editor {
 
 namespace animation_composition_play_check {
 
 constexpr StringView EditorName = "Composition editor";
-constexpr float BendDegrees = 60.0f;
-// 숙였다고 볼 각도다. 클립의 끝에서는 BendDegrees다.
-constexpr float BentDegrees = 45.0f;
 
 struct ClipRow {
     StringView path;
@@ -52,8 +45,8 @@ struct ClipRow {
 };
 
 constexpr ClipRow Clips[] = {
-    {"/Game/SelfTest/A_SelfTestBend", 24, {.from = 0.0f, .to = BendDegrees}},
-    {"/Game/SelfTest/A_SelfTestReturn", 24, {.from = BendDegrees, .to = 0.0f}}};
+    {"/Game/SelfTest/A_SelfTestBend", 24, {.from = 0.0f, .to = SelfCheckBendDegrees}},
+    {"/Game/SelfTest/A_SelfTestReturn", 24, {.from = SelfCheckBendDegrees, .to = 0.0f}}};
 constexpr uint32 ClipCount = sizeof(Clips) / sizeof(Clips[0]);
 constexpr StringView ReturnSection = "Return";
 constexpr uint32 SectionCount = 2;
@@ -200,13 +193,16 @@ private:
             return;
         }
 
-        const Optional<Quat> rest = ReadLastBone();
+        const AnimationPreview& character = *Preview().Preview();
+        const Optional<Quat> rest = ReadSelfCheckLastBone(character);
         if (!Expect(rest.HasValue(), "the character has a pose")) {
             return;
         }
 
         Preview().SeekTime(middle);
-        Expect(DrawUntil([this, &rest]() noexcept { return DegreesFrom(*rest) >= BentDegrees; }),
+        Expect(DrawUntil([&]() noexcept {
+                   return SelfCheckTurnDegrees(character, *rest) >= SelfCheckBentDegrees;
+               }),
                "the end of the first clip bends the character");
         Expect(context_.capture.Execute(context_.scratchProject ? TurnedCapture : ReplayedCapture),
                "the bent character is captured");
@@ -231,31 +227,6 @@ private:
         return preview.CanSeek() && preview.Message() == AnimationCompositionPreviewMessage::None &&
                preview.State().Sections().Size() == SectionCount &&
                math::Abs(static_cast<double>(preview.State().Length()) - length) < LengthTolerance;
-    }
-
-    // 캐릭터의 마지막 본이 지금 향하는 쪽이다. 아직 자세가 없으면 비어 있다.
-    Optional<Quat> ReadLastBone() const noexcept {
-        Optional<Quat> rotation;
-        const AnimationPreview* const preview = Preview().Preview();
-        (void)preview->Scene()->GetWorld().With<SkeletalMeshComponent>(
-            preview->Character(), [&rotation](SkeletalMeshComponent& mesh) noexcept {
-                const SkeletalMeshPoseView pose = mesh.PoseView();
-                if (pose.IsReady() && !pose.component.IsEmpty()) {
-                    rotation = pose.component[pose.component.Size() - 1].rotation;
-                }
-            });
-        return rotation;
-    }
-
-    // 마지막 본이 rest에서 돌아간 각도(도)다. 자세가 없으면 0이다.
-    float DegreesFrom(const Quat& rest) const noexcept {
-        const Optional<Quat> now = ReadLastBone();
-        if (!now) {
-            return 0.0f;
-        }
-
-        const float cosine = math::Min(math::Abs(Dot(*now, rest)), 1.0f);
-        return math::RadiansToDegrees(2.0f * math::Acos(cosine));
     }
 
     // isDone이 참일 때까지 그린다. 기다림의 끝은 화면의 상태가 정하고, 시간은 상한일 뿐이다.
