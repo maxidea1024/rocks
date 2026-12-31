@@ -1,6 +1,7 @@
 #include "ScreenHost.h"
 
 #include "MemoryPlatformTexture.h"
+#include "PinnedWarpDevice.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -312,6 +313,12 @@ CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidat
     graphics::DeviceCreateReport report;
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
+    // 고정한 WARP를 쓰지 못하면 Windows의 판으로 넘어가지 않는다(까닭은 PreparePinnedWarp가
+    // 남긴다).
+    if (desc.preferSoftware && !PreparePinnedWarp()) {
+        return created;
+    }
+
     switch (backend) {
     case ScreenBackend::D3D12:
     case ScreenBackend::D3D12Warp:
