@@ -1,6 +1,6 @@
 # 숫자 struct 배열 묶음 저장 설계
 
-개정 2(교차 검증 반영), 2026-12-31. 구현하지 않았다.
+개정 3(교차 검증과 재확인 반영), 2026-12-31. 구현하지 않았다.
 
 숫자 필드로만 된 struct의 배열을 원소마다 태그형 Record로 쓰지 않고, 원소의 필드 구성을 한 번만 적은 뒤 값을 이어 붙여 저장한다. 특정 컴포넌트의 예외가 아니라 객체 그래프 저장의 공용 길이다. 바탕 문서는 [리플렉션·빌드 보강](ReflectionFoundations.ko.md)(아래 RF) 4.4·5.4–5.6절이다.
 
@@ -80,7 +80,7 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
 1. 저장할 멤버가 모두 숫자 잎이거나, 같은 조건을 만족하는 중첩 struct다. 숫자 잎은 `Bool`, 정수(8–64비트), `Enum`, `Float32`, `Float64`다.
 2. 숫자 잎이 하나 이상이다. 저장할 값이 없는 struct는 원소 수를 byte로 검사할 수 없다.
 3. 구성 노드(3.1절)가 `MaxPackedLayoutNodes`(4,096) 이하이고 깊이가 `MaxStructDepth`(16) 이하다.
-4. 중첩 struct 멤버의 위치를 알 수 있다. 생성 코드는 `address`가 있고, 런타임 struct(스크립트)는 배치가 정한 위치를 새 칸 `RuntimeStructFieldOps::memberOffset`에 채운다. 손으로 만든 함수표가 둘 다 비워 두면 대상이 아니다. 생성 코드와 스크립트 타입은 늘 채우므로 같은 스키마는 같은 판정을 받는다.
+4. 중첩 struct 값의 주소를 얻을 수 있다. 생성 코드는 `address`가 있다. 런타임 struct(스크립트)의 중첩 값은 칸이 가리키는 따로 할당된 메모리라 위치 숫자로는 찾을 수 없다. `RuntimeStructFieldOps`에 struct 값과 멤버 문맥을 받아 중첩 값의 주소를 돌려주는 함수 `nestedValue`를 더하고 런타임 struct가 채운다. 손으로 만든 함수표가 둘 다 비워 두면 대상이 아니다. 생성 코드와 스크립트 타입은 늘 채우므로 같은 스키마는 같은 판정을 받는다.
 
 저장할 멤버는 지금과 같이 그 저장 구성에서 빠지는 멤버(`Transient`, 쿠킹의 `EditorOnly`, 포함 필터 밖)를 뺀 것이다. 바깥 필드에서 전파된 플래그와 Atomic struct의 면제도 지금 규칙(`ExcludesCurrent`)을 그대로 쓴다. EditorOnly 문자열 하나만 숫자가 아닌 struct는 에디터 패키지에서 `RecordList`, 쿠킹에서 묶음이 된다.
 
@@ -135,7 +135,7 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
 - 클래스 기본값 지문은 `ObjectGraphFormatVersion`을 입력으로 쓴다(`ClassDefaults.cpp` 276행). 지문 전용 상수 `ClassDefaultsFormatVersion`(3)으로 떼어 낸다. 기본값 레코드는 묶지 않으므로(2.1절) 지문은 하나도 바뀌지 않는다.
 - `PackageFormatVersion`은 그대로 4다. 컨테이너 모양은 바뀌지 않는다.
 
-기준과 다른 값만 저장하는 차이 저장은 묶은 값을 태그형 기본값 레코드와 견주게 된다. `OmitCurrent`는 tag가 11과 20으로 다르면 원소를 하나씩 펼쳐 비교한다(4.5절). 원소 수가 다르면 바로 다르다고 답한다. 비어 있지 않은 숫자 struct 배열을 기본값으로 둔 타입에서만 일어난다.
+기준과 다른 값만 저장하는 차이 저장은 묶은 값을 태그형 기본값 레코드와 견주게 된다. `OmitCurrent`는 byte가 다르고 **지금 값을 쓰는 동안 묶음이 하나라도 들어갔으면** 바깥 tag와 무관하게 `SameWireValue`(4.5절)로 견준다. Map이나 Atomic struct 안의 배열처럼 바깥 tag가 같은 값도 여기에 든다. 견주지 않으면 기본값과 같은 값이 저장되어, 나중에 클래스 기본값을 바꿔도 따라가지 않는다. 원소 수가 다르면 바로 다르다고 답한다.
 
 ### 3.4 쿠킹 키와 재쿠킹 범위
 
@@ -159,7 +159,7 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
 
 값 쓰기는 기본이 **잎마다 멤버 함수(`encode`) 부르기**다. 잎의 필드 payload는 묶음의 값과 같은 byte라 그대로 이어 붙는다. 범위 검사와 enum 판정, `[f[i]]` 경로 진단이 지금과 같다.
 
-그 위에 **구간 복사**를 둔다. 메모리와 wire의 표현이 같은 잎(`float`, `double`, `uint32`, `uint64`, `int64`)이 붙어 있으면 한 구간으로 묶어 복사한다. 인스턴스 배열은 80 byte 복사 하나이고, 원소 사이에 빈 byte가 없으면 배열 전체가 복사 한 번이다. bool은 메모리 값이 0·1이 아닐 수 있으므로 복사하지 않는다. 두 길의 byte는 같아야 한다.
+그 위에 **구간 복사**를 둔다. 메모리와 wire의 표현이 같은 잎(`float`, `double`, `uint32`, `uint64`, `int64`)이 붙어 있으면 한 구간으로 묶어 복사한다. 인스턴스 배열은 80 byte 복사 하나이고, 원소 사이에 빈 byte가 없으면 배열 전체가 복사 한 번이다. 런타임 struct의 잎은 칸에 있으므로 늘 멤버 함수로 쓴다. bool은 메모리 값이 0·1이 아닐 수 있으므로 복사하지 않는다. 두 길의 byte는 같아야 한다.
 
 `SubstituteStruct`는 저장 도중 struct 값을 보거나 바꾸는 hook이다. `FieldCodecHooks`에 "이 타입을 보거나 바꾸는가"를 묻는 `WantsStruct(TypeId)`를 더하고 기본은 참으로 둔다. 구성 안의 **모든 struct 노드**에 한 번씩 묻고, 참인 노드는 원소마다 지금과 같은 위치로 hook을 부른 뒤 돌려받은 값에서 잎을 읽는다. 하나라도 참이면 그 노드 아래는 구간 복사를 하지 않는다.
 
@@ -186,19 +186,25 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
 
 구성에 대한 진단은 배열마다 한 번이고 경로는 배열 필드다(지금은 원소마다 `[f[i]]`로 나온다). 값 위반의 진단은 원소 번호를 그대로 가진다.
 
-지금 스키마가 더는 대상이 아니어도(문자열 멤버가 늘었다) 저장된 묶음은 위 규칙으로 읽는다. 중첩 struct 멤버의 위치를 모르는 타입(2.2절 4)이 묶음을 만나면 `Unsupported`다. 정적 배열 필드도 묶음을 읽는다. `Array<S>`를 `S x[N]`으로 바꾼 파일이 지금처럼 열려야 하기 때문이다.
+지금 스키마가 더는 대상이 아니어도(문자열 멤버가 늘었다) 저장된 묶음은 위 규칙으로 읽는다. 중첩 struct 값의 주소를 얻지 못하는 타입(2.2절 4)이 묶음을 만나면 `Unsupported`다. 정적 배열 필드도 묶음을 읽는다. `Array<S>`를 `S x[N]`으로 바꾼 파일이 지금처럼 열려야 하기 때문이다.
 
 ### 4.3 이관
 
 구성 안의 struct 버전이 지금보다 낮으면 이관한다. 이관 함수(로드 옵션의 `migrateStruct`, 다음으로 타입의 `migrate`)는 지금처럼 온전한 Record 하나를 받는다.
 
 1. 검증 단계에서 원소를 하나씩 Record로 펼쳐 이관한다. 바깥 struct 먼저, 그 결과의 안쪽 struct 나중이다.
-2. 결과를 **지금 버전의 필드 값 하나**로 다시 모은다. 원소 struct가 대상이면 묶음, 아니면 `RecordList`다. 펼친 Record와 이관 결과는 원소마다 버린다.
-3. 모은 값을 보통 필드 값처럼 검증한다. 적용 단계는 이 값만 읽고 이관을 다시 부르지 않는다. 어느 길을 탈지는 저장된 버전만으로 정하므로 두 단계가 어긋나지 않는다.
+2. 결과를 **지금 버전의 필드 값 하나**로 다시 모은다. 이관 함수는 모든 필드를 쓸 의무가 없어 결과의 필드 구성이 원소마다 다를 수 있다. 모든 결과의 구성이 같고 잎이 숫자뿐이면 묶음, 아니면 `RecordList`로 모은다. 타입이 아니라 결과 byte로 판단한다. 펼친 Record와 이관 결과는 원소마다 버린다.
+3. 모은 값은 필드 하나짜리 Record로 감싸 보관한다. 두 단계 모두 그 Record를 연 뒤 안의 필드를 보통 필드처럼 읽는다. 적용 단계는 원소의 이관을 다시 부르지 않고 검증 단계의 기록만 같은 순서로 꺼낸다. 어느 길을 탈지는 저장된 버전만으로 정하므로 두 단계가 어긋나지 않는다.
 
-이관 보관 한도(`maxMigrationBytes`)에는 모은 값의 크기만 센다. 원소마다 Record를 보관하면 인스턴스 약 9.7만 개에서 64 MiB를 넘어, struct 버전을 한 번 올리는 것만으로 큰 레벨이 열리지 않는다. 펼친 Record의 필드는 누계에 세지 않고 byte는 작업량에 센다.
+감싸는 까닭은 reader가 부모 입력 밖의 byte를 거부하기 때문이다(`RecordReader::OpenValue`). 펼친 Record와 감싼 Record는 모두 지금의 `OpenRecordBytes`로 열 수 없다.
 
-펼친 Record는 부모 입력 밖의 byte라 지금의 `OpenRecordBytes`로 열 수 없다. 문맥에 `OpenDetachedRecord(bytes, struct ID, 최소 버전, 최대 버전)`를 더하고 `GraphLoad`, `GraphApply`, `StructRecord`, `PartialRecord`의 문맥이 구현한다. 누계는 위 규칙을 따르고 수명은 호출이 끝날 때까지다.
+문맥에 셋을 더하고 `GraphLoad`·`GraphApply`, `StructRecord`, `PartialRecord`의 문맥이 구현한다.
+
+- `OpenDetachedRecord(bytes, struct ID, 최소 버전, 최대 버전)`: 입력 밖 Record를 연다. 수명은 호출이 끝날 때까지다.
+- `MigrateDetached(...)`: 결과를 보관하지 않는 이관이다. 지금의 `MigrateStruct`는 결과를 모두 보관한다.
+- `KeepMigratedField(...)`와 적용 단계의 꺼내기: 모은 값 하나를 지금의 이관 기록과 같은 순서 줄에 넣고 꺼낸다. 적용하지 않고 건너뛴 배열은 지금의 건너뛴 이관과 같이 센다.
+
+이관 보관 한도(`maxMigrationBytes`)에는 모은 값의 크기만 센다. 원소마다 Record를 보관하면 인스턴스 약 9.7만 개에서 64 MiB를 넘어, struct 버전을 한 번 올리는 것만으로 큰 레벨이 열리지 않는다. 펼친 Record의 필드는 누계에 세지 않는다. 작업량은 원소마다 `노드 수 + 행 크기`를 센다. 펼친 byte를 그대로 세면 레벨에 담을 수 있는 가장 큰 배열에서 작업량 한도를 넘는다.
 
 이관 함수가 없으면 지금처럼 `Unsupported`다.
 
@@ -213,18 +219,17 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
 - 행 크기(잎 폭의 합) 0, `원소 수 × 행 크기`의 넘침, 그 값이 남은 byte와 다름.
 - Bool 값이 0·1이 아님(검증 단계에서 그 열만 훑는다).
 
-정수 범위와 선언되지 않은 enum 값은 지금의 단일 값 규칙을 따른다. 원소 struct ID가 지금 형식과 다르면 지금처럼 `TypeMismatch`다.
+정수 범위와 선언되지 않은 enum 값은 지금의 단일 값 규칙을 따른다. 원소 struct나 중첩 struct의 ID가 지금 형식과 다르면 지금처럼 `TypeMismatch`다.
 
-원소 수는 `MaxArrayElements`와 남은 원소 누계로도 막는다. 메모리로 부푸는 비율은 `sizeof(S) / 행 크기`다. `RecordList`는 원소마다 최소 52 byte라 부푸는 정도가 작았지만, 묶음은 1 byte 열 하나로 된 파일이 큰 struct를 1,600만 개 만들 수 있다. `원소 수 × sizeof(S)`가 문맥의 전체 byte 한도의 4배를 넘으면 할당 전에 `CapacityExceeded`다. 4배는 작은 struct가 커진 정상 파일을 막지 않기 위한 여유다.
+최상위 필드의 묶음은 `OpenRecordList`와 같이 payload byte를 예산에 먼저 청구한다. 원소 수는 `MaxArrayElements`와 남은 원소 누계로도 막는다. 메모리로 부푸는 비율은 `sizeof(S) / 행 크기`다. `RecordList`는 원소마다 최소 52 byte라 부푸는 정도가 작았지만, 묶음은 1 byte 열 하나로 된 파일이 큰 struct를 1,600만 개 만들 수 있다. `원소 수 × sizeof(S)`가 문맥의 전체 byte 한도의 4배를 넘으면 할당 전에 `CapacityExceeded`다. 4배는 작은 struct가 커진 정상 파일을 막지 않기 위한 여유다.
 
 ### 4.5 펼치기와 비교
 
 Serialization에 `PackedRecordsReader`와 `PackedRecordsWriter`를 둔다. reader의 `WriteItemRecord(index, out)`는 원소 하나를 태그형 Record로 쓴다. 필드 순서와 값은 같은 구성으로 저장한 `RecordList` 항목과 같은 byte다. 한 번에 원소 하나만 펼쳐 메모리는 Record 하나 크기다. 이관, 비교, 걷기가 이것을 쓴다.
 
-ObjectSerialization에 두 함수를 둔다.
+ObjectSerialization에 `SameWireValue(wireA, a, wireB, b)`를 둔다. 값이 같은가를 답한다. byte와 tag가 모두 같으면 참이다. 다르면 컨테이너 안(Record, `RecordList`, Map, Optional, InstancedStruct, PropertyBag)까지 나란히 내려가며 견주고, 11과 20이 만나면 원소마다 펼쳐 견준다. 바깥 tag가 같고 안쪽 배열만 다른 형식인 값도 같다고 답해야 한다.
 
-- `SameWireValue(wireA, a, wireB, b)`: 값이 같은가. byte와 tag가 모두 같으면 참이다. 다르면 컨테이너 안(Record, `RecordList`, Map, Optional, InstancedStruct, PropertyBag)까지 나란히 내려가며 견주고, 11과 20이 만나면 원소마다 펼쳐 견준다. 바깥 tag가 같고 안쪽 배열만 다른 형식인 값도 같다고 답해야 한다.
-- `UnpackWireValue(wire, payload, out)`: 값 안의 묶음을 모두 `RecordList`로 바꾼다. 그래프에서 꺼낸 값을 그래프 밖에 저장할 때 쓴다. 이 함수를 거치면 2.1절 규칙이 지켜진다.
+그래프에서 꺼낸 byte를 그래프 밖에 저장하는 곳은 지금 없다(prefab 이월은 옛 override 레코드만 복사한다). 그런 곳이 생기면 값 안의 묶음을 `RecordList`로 펼쳐 저장해야 한다.
 
 ### 4.6 wire를 확인하는 곳
 
@@ -253,6 +258,11 @@ ObjectSerialization에 두 함수를 둔다.
 
 `MaxArrayElements`는 종류를 가리지 않고 올린다. 고정 폭 배열만 따로 올리면 등록 검사, MetaCompiler, 경로 쓰기, PropertyBag, 스크립트, 텍스트 codec이 모두 종류를 구분해야 하고, 숫자 struct에 문자열을 더한 순간 저장할 수 없는 배열이 생긴다. 어떤 배열이든 원소마다 최소 byte가 있어 필드 값 byte 한도가 실제 상한이다. 상수를 따로 적어 둔 MetaCompiler `SchemaModel.cs`의 `ArrayRules`도 함께 고친다.
 
+`MaxArrayElements`를 필드의 `MaxElements = 1048576`과 같은 값으로 여기고 쓰는 두 곳은 1 MiB 상수로 고정한다. 그대로 두면 앞 단계는 통과하고 저장에서 실패한다.
+
+- `SaveData.cpp`의 `MaxWorldStatePartBytes`: 세이브게임의 월드 상태를 나누는 조각 크기다. 1 MiB를 넘는 월드 상태를 저장할 수 없게 된다.
+- `PackedTangentCurve.cpp` 511행: 압축 커브의 최대 byte다.
+
 `perInstanceSmData_`와 `perInstanceSmCustomData_`에 `MaxElements = 16777216`을 단다. UE는 상한이 없다.
 
 바뀐 뒤 필드 하나(컴포넌트 하나)에 담을 수 있는 인스턴스 수다. custom data는 뺐다.
@@ -264,7 +274,7 @@ ObjectSerialization에 두 함수를 둔다.
 | prefab 본문 | 16 MiB | 23,967 | 209,710 |
 | prefab override 값(묶지 않는다) | 1 MiB | 1,497 | 1,497 |
 
-레벨 전체는 본문 1 GiB로 약 1,340만, 원소 누계 1 << 26으로 약 6,700만이므로 약 1,340만이 끝이다. custom data는 `Array<float>` 하나에 float 16,777,216개까지다(인스턴스마다 4개면 약 419만 인스턴스).
+레벨 전체는 본문 1 GiB로 약 1,340만, 원소 누계 1 << 26으로 약 6,700만이므로 약 1,340만이 끝이다. custom data는 레벨에서 `Array<float>` 하나에 float 16,777,216개까지다(인스턴스마다 4개면 약 419만 인스턴스). 일반 에셋·세이브게임·prefab은 그래프의 원소 누계 한도로 4,194,304개까지다.
 
 값 byte는 파일에 실제로 있어야 하고 본문 상한 1 GiB는 그대로라, 레벨 필드 값 한도를 올려도 작은 손상 파일이 큰 할당을 일으키지 않는다(부풀림은 4.4절이 막는다).
 
@@ -287,13 +297,11 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 | 파일 | 자리 |
 |---|---|
 | `PrefabOverrideCollect.cpp` | 1849–1865, 1987행 |
-| `PrefabInPlaceUpdate.cpp` | 311, 370–375, 439행 |
-| `PrefabOverrideMigrate.cpp` | 532, 610행 |
-| `PrefabRevertPlanner.cpp`, `PrefabInheritedText.cpp` | `FindRecordUnit`으로 꺼낸 값을 쓰는 자리 |
+| `PrefabInPlaceUpdate.cpp` | 370–375, 439행 |
 
-하나라도 빠지면 바꾸지 않은 배열이 override로 굳어 이후 원형의 변경을 받지 못한다. 원형에서 꺼낸 값을 override에 넣는 자리(이월, 되돌리기 계획)는 `UnpackWireValue`를 거친다.
+하나라도 빠지면 바꾸지 않은 배열이 override로 굳어 이후 원형의 변경을 받지 못한다. `PrefabOverrideMigrate.cpp` 532·610행은 양쪽이 모두 override 값이라 섞이지 않고, `PrefabRevertPlanner.cpp`와 `PrefabInheritedText.cpp`는 struct 배열의 byte를 보지 않는다.
 
-`contentRevision`은 본문 byte의 해시다. 복제와 문구 재발급은 본문을 다시 인코딩해 저장된 해시와 다르면 낡은 것으로 보고 멈춘다(`PrefabAssetHooks.cpp` 1316행, `PrefabTextReissue.cpp` 372행). 옛 본문을 새 형식으로 다시 인코딩하면 늘 다르다. 저장된 본문의 그래프 버전이 3이면 `packStructArrays`를 끄고 인코딩해 견준다. 새로 저장할 때는 묶어서 쓰고 그 byte로 해시를 만든다.
+`contentRevision`은 본문 byte의 해시다. 복제와 문구 재발급은 본문을 다시 인코딩해 저장된 해시와 다르면 낡은 것으로 보고 멈춘다(`PrefabAssetHooks.cpp` 1316행, `PrefabTextReissue.cpp` 372행). 옛 본문을 새 형식으로 다시 인코딩하면 늘 다르다. 저장된 본문의 그래프 버전이 3이면 `packStructArrays`를 끄고 인코딩해 견준다. 묶기를 끄는 것은 이 확인 호출뿐이다. 새 본문과 새 해시는 묶어서 만든다. 이를 위해 `ComputePrefabNormalizedRevision`·`EncodePrefabBody`·`EncodeWorldBody`에 옵션을 넘기고, 본문의 그래프 버전을 읽는 함수를 더한다.
 
 ### 6.3 저장 byte를 직접 걷는 함수
 
@@ -322,16 +330,16 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 - 대상 판정: Guid·문자열·참조·컨테이너·빈 struct·노드 4,097개·정적 배열 필드는 `RecordList`. EditorOnly 문자열이 있는 struct는 에디터와 쿠킹이 다름. 원소 0개는 `RecordList`. 포함 필터와 Atomic 면제.
 - 쓰는 곳: `EncodeObjectRecord`·`SaveStructRecord`·기본값 레코드의 byte가 바꾸기 전과 같음. 모든 등록 타입의 기본값 지문이 바꾸기 전 고정값과 같음.
 - 왕복과 옛 파일: 고정해 둔 버전 3 그래프 읽기, 다시 저장하면 버전 4, 묶음이 없으면 버전 3과 같은 byte, 버전 5는 `Unsupported`.
-- 차이 저장: 비어 있지 않은 기본값과 같으면 생략, 원소 하나·원소 수가 다르면 저장.
+- 차이 저장: 비어 있지 않은 기본값과 같으면 생략(필드 바로 아래, Map·Optional·Atomic struct 안의 배열), 원소 하나·원소 수가 다르면 저장.
 - 스키마 변화: 멤버 추가(기본값이 0이 아닌 멤버)·삭제·순서 바꿈·형 바꿈(정책 둘), 문자열 멤버가 늘어 대상이 아니게 됨, `Array<S>`에서 정적 배열로, 버전 높음(정책 둘).
-- 이관: 바깥만·안쪽만·둘 다 낮음, 이관 없음, 건너뛴 열 아래의 낮은 버전, 결과가 대상이 아닌 형식, 원소 200,000개가 이관 한도 안에 듦.
+- 이관: 바깥만·안쪽만·둘 다 낮음, 이관 없음, 건너뛴 열 아래의 낮은 버전, 결과가 대상이 아닌 형식, 일부 원소에만 필드를 쓰는 이관, 다른 struct 안에 든 배열, 레벨 한도의 가장 큰 배열이 이관·작업량 한도 안에 듦. 그래프·`StructRecord`·`PartialRecord` 세 문맥에서 같은 결과.
 - 플래그: `DuplicateTransient` 멤버가 든 배열을 복제하면 그 멤버만 기본값.
 - hook: 중첩된 플랫폼별 값이 쿠킹에서 플랫폼 값으로 나옴. 관찰 함수가 원소마다 한 번. `WantsStruct`가 거짓이면 부르지 않음.
 - 손상: 4.4절의 항목마다 하나, 모든 자리에서 자르기, 원소 수만 크게 바꾼 머리와 1 byte 열·큰 struct가 할당 없이 실패.
 - 할당 실패: 저장·검증·적용·이관의 모든 할당 자리에서 실패해도 값과 그래프가 그대로.
-- 걷기 함수마다 묶음이 섞인 레코드에서 `opaque`가 0. `SameWireValue`의 11·20 섞임(같음·값 하나 다름·원소 수 다름)과 컨테이너 안쪽에서 섞임. `UnpackWireValue` 결과가 태그형 저장과 같은 byte.
+- 걷기 함수마다 묶음이 섞인 레코드에서 `opaque`가 0. `SameWireValue`의 11·20 섞임(같음·값 하나 다름·원소 수 다름)과 컨테이너 안쪽에서 섞임. `WriteItemRecord` 결과가 태그형 저장의 항목과 같은 byte.
 - prefab: 버전 3 본문의 원형과 인스턴스를 견주어 override가 생기지 않음(배열, Map 안의 배열). 버전 3 본문의 복제와 문구 재발급이 낡음으로 판정되지 않음. 원형 갱신이 인스턴스에 전파됨.
-- 한도: 필드 누계가 노드 수만큼만 늘어남, `MaxElements`·`MaxArrayElements`·값 byte의 경계.
+- 한도: 필드 누계가 노드 수만큼만 늘어남, `MaxElements`·`MaxArrayElements`·값 byte의 경계. 1 MiB를 넘는 월드 상태 저장. 지금 `MaxArrayElements`까지 채우는 시험(`GraphLimitTests`, `ArrayGraphTests`, `BytesGraphTests`, `PropertyBagContainerTests`)은 필요한 수를 명시한 상수로 바꾼다.
 - 레벨: 인스턴스 1,300,000개를 컴포넌트 여럿에 나눈 레벨과 컴포넌트 하나에 넣은 레벨의 저장 검증·저장·열기. 뒤의 것은 struct 버전을 올린 채로도 연다.
 
 ## 8. 측정
@@ -369,7 +377,7 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 | 단계 | 내용 |
 |---|---|
 | PA1 | Serialization: wire 20, `PackedRecordsReader`·`Writer`, `WriteItemRecord`, 손상 시험 |
-| PA2 | 읽기: `FieldAcceptsWire`, 네 문맥의 `OpenPackedRecords`·`OpenDetachedRecord`, 배열 decode 셋, 이관, 걷기 함수, `SameWireValue`·`UnpackWireValue`와 prefab의 쓰는 자리, 그래프 버전 3·4, 지문 상수 분리 |
+| PA2 | 읽기: `FieldAcceptsWire`, 네 문맥의 `OpenPackedRecords`, 이관용 문맥 함수, 배열 decode 셋, 이관, 걷기 함수, `SameWireValue`와 prefab의 비교 자리, 그래프 버전 3·4, 지문 상수 분리 |
 | PA3 | 한도: `MaxArrayElements`, 레벨·저장 검증 상수, 인스턴스 필드의 `MaxElements`, 진단 |
 | PA4 | 쓰기: `PacksStructArrays`, 인코딩 두 곳, `WantsStruct`, `contentRevision` 견주기, `CookerVersion`, TestContent 재쿠킹, 레벨 시험 |
 | PA5 | LevelBench 장면과 측정, 문서의 수치 갱신 |
@@ -386,6 +394,12 @@ prefab 본문은 그래프라 묶인다. 원형 노드의 레코드는 본문 by
 
 ## 12. 변경 이력
 
+- 개정 3(2026-12-31): 개정 2의 바뀐 부분을 다시 확인한 결과를 반영했다.
+  - 모은 이관 값을 Record로 감싸 연다. 구성이 원소마다 다르면 `RecordList`로 모은다. 문맥 함수 셋을 정했다.
+  - 런타임 struct의 중첩 값은 위치 숫자가 아니라 주소 함수로 찾는다.
+  - 차이 저장의 비교를 컨테이너 안쪽 배열까지 넓혔다.
+  - `MaxArrayElements`를 올릴 때 1 MiB로 남겨야 하는 두 곳과 고칠 시험을 적었다.
+  - prefab에서 견주는 자리를 실제로 섞이는 곳만 남겼다.
 - 개정 2(2026-12-31): 교차 검증(독립 설계, 반례, 사실 확인)을 반영했다.
   - 쓰는 곳을 그래프로 좁혔다(PA-D10). 개정 1은 모든 필드 값을 묶어 노드 속성 읽기가 실패하고, prefab override와 기본값 지문이 바뀌었다.
   - 이관 결과를 다시 모은다(PA-D12). 개정 1은 struct 버전을 올리면 약 9.7만 개를 넘는 배열을 열 수 없었다.
