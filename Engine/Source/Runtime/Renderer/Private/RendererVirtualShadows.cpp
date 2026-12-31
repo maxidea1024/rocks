@@ -496,6 +496,11 @@ Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs&
     current.idleViews =
         Span<const uint64>(keys.keys, keys.count).Slice(activeKeys, keys.count - activeKeys);
     current.screens = inputs.views.Slice(0, inputs.screenViews);
+    // 지역 광원의 맵에 지형을 그리는 화면이다(BuildDraws의 contextView와 같다).
+    if (!inputs.views.IsEmpty()) {
+        current.localTerrainLods = inputs.views[0].terrainLods.View();
+    }
+
     current.terrain = inputs.terrain;
     current.terrainPolyte = inputs.terrainPolyte;
     current.materials = inputs.materials;

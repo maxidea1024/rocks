@@ -9,6 +9,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Renderer/VirtualShadowChange.h>
+#include <Renderer/VirtualShadowTerrainLod.h>
 
 namespace rocks {
 
@@ -65,6 +66,9 @@ struct VirtualShadowStateInputs {
     Span<const uint64> idleViews;
     // 지역 광원에서 물체의 그리는 거리를 재는 화면 전부다.
     Span<const RenderViewResult> screens;
+    // 지역 광원의 맵에 지형을 그리는 LOD다(그 화면의 RenderViewResult::terrainLods). 지형이 없으면
+    // 빈다.
+    Span<const float> localTerrainLods;
     // 지형이 그림자를 드리우는가와, 지형을 대신하는 Polyte의 선택이다(null이면 대신하지 않는다).
     bool terrain = false;
     const TerrainPolyteChoice* terrainPolyte = nullptr;
@@ -195,6 +199,8 @@ private:
         bool undrawn = false;
     };
 
+    static constexpr usize TerrainLodSlots = usize{VirtualShadowViewSlots} + 1;
+
     static bool IsStaticFlags(uint32 flags) noexcept {
         constexpr uint32 Needed = RowPresent | RowStill | RowComplete;
         return (flags & Needed) == Needed;
@@ -215,9 +221,15 @@ private:
     Result<void> AddMovedShifts() noexcept;
     Result<void> UpdateTerrains(const VirtualShadowStateInputs& inputs) noexcept;
     Result<void> AddTerrainBox(const TerrainRow& row) noexcept;
+    // 지형 하나가 이번에 그리는 LOD를 적고, 그려 둔 것과 너무 달라진 화면과 지역 광원에 상자를
+    // 낸다. 상자를 이미 모두 냈거나(redrawn) 정적 층에 없으면 적어 둔 것을 비우고 시작한다.
+    Result<void> UpdateTerrainLods(const VirtualShadowStateInputs& inputs, uint32 row,
+                                   const TerrainRow& now, bool redrawn) noexcept;
 
     Array<Row> rows_;
     Array<TerrainRow> terrains_;
+    // 지형 행마다 TerrainLodSlots개씩, 화면 칸 차례로 있고 끝이 지역 광원의 것이다.
+    Array<VirtualShadowTerrainLods> terrainLods_;
     Array<VirtualShadowChange> changes_;
     // 이번 갱신에서 자세히 볼 행이면 1이다.
     Array<uint8> touched_;
@@ -230,6 +242,8 @@ private:
     uint32 usedSlots_ = 0;
     uint32 activeSlots_ = 0;
     uint32 freshSlots_ = 0;
+    // 이번 프레임에 방향광을 읽는 칸의 bit다.
+    uint32 directionalSlots_ = 0;
     // 이번에 slotShifts_가 바뀐 칸의 bit다.
     uint32 movedShifts_ = 0;
     // 갱신마다 하나씩 오른다. 넘쳐도 나이(차)는 맞다.

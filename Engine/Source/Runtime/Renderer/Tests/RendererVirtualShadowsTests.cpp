@@ -1,3 +1,4 @@
+#include "TerrainDrawBench.h"
 #include "VirtualShadowRendererBench.h"
 
 #include <Core/Containers/Array.h>
@@ -15,6 +16,7 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/StaticShadowCaps.h>
 #include <Renderer/VirtualShadowDetail.h>
+#include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/NFailAllocator.h>
@@ -370,6 +372,49 @@ TEST(RendererVirtualShadows_WorldOffsetStopsFollowTheView) {
         bench.views[0].orthoWidth = 2000.0;
         REQUIRE(bench.Frame());
         CHECK(matches() && bench.Virtual().Invalidations().IsEmpty() == (stops == 0));
+    }
+}
+
+// 화면이 그리는 지형의 LOD가 많이 바뀌면 그 지형의 페이지를 버린다. 높이 차의 표가 없으면 그대로다.
+TEST(RendererVirtualShadows_TerrainLodsFollowTheView) {
+    for (uint32 measured = 0; measured < 2; ++measured) {
+        SystemAllocator allocator;
+        Bench bench(allocator);
+        float deltas[15];
+        for (float& delta : deltas) {
+            delta = 1000.0f;
+        }
+
+        render::RenderTerrainAdd terrain{terrain_draw_bench::Terrain(0),
+                                         terrain_draw_bench::TerrainAt(1000.0)};
+        terrain.desc.materials = Span<const render::RenderMaterialId>(&Surface, 1);
+        terrain.desc.lod0ScreenSizeSquared = 0.03f;
+        terrain.desc.lod1ScreenSizeSquared = 0.02f;
+        if (measured != 0) {
+            terrain.desc.mipToMipMaxDeltas = deltas;
+        }
+
+        render::SceneChangeList changes;
+        changes.terrainAdds = Span<const render::RenderTerrainAdd>(&terrain, 1);
+        bench.views[0].forcedLod = 0;
+        REQUIRE(bench.surface.ready && bench.Start(changes) && bench.Frame() && bench.Frame());
+        REQUIRE(bench.Virtual().ViewCount() == 1u);
+        CHECK(bench.Virtual().Invalidations().IsEmpty());
+        bench.views[0].forcedLod = 1;
+        REQUIRE(bench.Frame());
+
+        // 해와 지역 광원 둘 다다.
+        const render::VirtualShadowMapList& maps = *bench.Virtual().Maps();
+        uint32 clipmaps = 0;
+        uint32 locals = 0;
+        for (const render::VirtualShadowInvalidation& box : bench.Virtual().Invalidations()) {
+            CHECK(box.center == terrain.desc.bounds.origin && box.touchesStatic && !box.wholeMaps);
+            (maps.Maps()[box.firstMap].clipmap ? clipmaps : locals) += 1;
+        }
+
+        CHECK((clipmaps != 0) == (measured != 0) && (locals != 0) == (measured != 0));
+        REQUIRE(bench.Frame());
+        CHECK(bench.Virtual().Invalidations().IsEmpty());
     }
 }
 

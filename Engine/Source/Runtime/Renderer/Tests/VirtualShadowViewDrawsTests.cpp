@@ -389,9 +389,33 @@ struct TerrainStateBench {
         inputs.scene = &bench.scene.scene;
         inputs.polyte = &source;
         inputs.terrain = terrain;
+        VirtualShadowStateView views[ViewCount];
+        for (uint32 index = 0; index < viewCount; ++index) {
+            views[index] = VirtualShadowStateView{index + 1u, &bench.screens[index], shifts[index]};
+        }
+
+        const uint64 second = 2;
+        inputs.views = Span<const VirtualShadowStateView>(views, viewCount);
+        inputs.idleViews = Span<const uint64>(&second, idleSecond ? 1u : 0u);
+        if (viewCount != 0) {
+            inputs.localTerrainLods = bench.screens[0].terrainLods.View();
+        }
+
         inputs.materials = &bench.scene.materials.table;
         inputs.scheduler = &bench.scheduler;
         return state.Update(inputs).IsOk();
+    }
+
+    // 화면이 모든 지형을 이 LOD로 그린다.
+    void SetLod(uint32 view, float value) noexcept {
+        for (float& lod : bench.screens[view].terrainLods) {
+            lod = value;
+        }
+    }
+
+    // 이 화면의 방향광에 내는 상자의 bit다.
+    uint32 ViewBit(uint32 view) const noexcept {
+        return 1u << state.SlotOf(view + 1u);
     }
 
     // 지형 하나를 갱신하고 견준다.
@@ -404,7 +428,115 @@ struct TerrainStateBench {
 
     ViewDrawsBench& bench;
     VirtualShadowSceneState state;
+    // 가상 그림자를 읽는 화면의 수와, 화면마다 방향광을 읽는가(worldOffsetShift)다.
+    uint32 viewCount = 0;
+    int32 shifts[ViewCount] = {};
+    // 둘째 화면은 읽지 않지만 그 페이지를 남겨 두었다.
+    bool idleSecond = false;
 };
+
+// LOD가 0.25보다 크게 달라지면 다시 그려야 하는 높이 차다. 화면에서 작아도 마찬가지다.
+void MakeLodsMatter(TerrainRenderDesc& desc, Span<const float> deltas) noexcept {
+    desc.mipToMipMaxDeltas = deltas;
+    desc.lod0ScreenSizeSquared = 0.03f;
+    desc.lod1ScreenSizeSquared = 0.02f;
+}
+
+struct LinearDeltas {
+    LinearDeltas() noexcept {
+        usize index = 0;
+        for (int32 source = 0; source <= terrain_draw_bench::MaxLod; ++source) {
+            for (int32 target = source + 1; target <= terrain_draw_bench::MaxLod; ++target) {
+                values[index++] = 1000.0f * static_cast<float>(target - source);
+            }
+        }
+    }
+
+    float values[15];
+};
+
+// 지형을 그리는 LOD가 그려 둔 것과 많이 달라지면 그 화면의 방향광과, 첫 화면이면 지역 광원에
+// 상자를 낸다. 견주는 것은 화면마다 그린 LOD의 범위다.
+TEST(VirtualShadowSceneState_TerrainLods) {
+    ViewDrawsBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId plain[] = {DrawMaterialId};
+    const RenderMaterialId limited[] = {LimitedId};
+    const LinearDeltas deltas;
+    // 둘째에는 높이 차의 표가 없고 셋째는 늘 흔들린다. 둘은 LOD로 상자를 내지 않는다.
+    RenderTerrainAdd adds[] = {TerrainOf(0, plain), TerrainOf(1, plain), TerrainOf(2, limited)};
+    MakeLodsMatter(adds[0].desc, deltas.values);
+    MakeLodsMatter(adds[2].desc, deltas.values);
+    REQUIRE(bench.AddTerrains(adds));
+    TerrainStateBench states(bench);
+    states.viewCount = 2;
+    const VirtualShadowSceneState& state = states.state;
+    const auto only = [&](uint32 views, bool local) noexcept {
+        if (!states.Update() || state.Changes().Size() != 1) {
+            return false;
+        }
+
+        const VirtualShadowChange& change = state.Changes()[0];
+        return change.center == adds[0].desc.bounds.origin && change.touchesStatic &&
+               !change.unbounded && change.views == views && change.localLights == local;
+    };
+    const auto quiet = [&]() noexcept { return states.Update() && state.Changes().IsEmpty(); };
+    REQUIRE(states.Update() && state.Changes().Size() == 3);
+    REQUIRE(quiet());
+
+    // 첫 화면: 0.25 → 0.45는 그대로이고, 0.05는 0.45와 많이 다르다.
+    states.SetLod(0, 0.45f);
+    CHECK(quiet());
+    states.SetLod(0, 0.05f);
+    CHECK(only(states.ViewBit(0), true));
+    CHECK(quiet());
+    states.SetLod(0, 0.25f);
+    CHECK(quiet());
+
+    // 둘째 화면의 LOD는 지역 광원과 상관없다.
+    states.SetLod(1, 3.25f);
+    CHECK(only(states.ViewBit(1), false));
+    CHECK(quiet());
+
+    // 두 화면이 함께 바뀌어도 상자는 하나다.
+    states.SetLod(0, 2.0f);
+    states.SetLod(1, 1.0f);
+    CHECK(only(states.ViewBit(0) | states.ViewBit(1), true));
+
+    // 방향광을 읽지 않는 동안의 LOD는 적지 않는다. 다시 읽을 때 그려 둔 것과 견준다.
+    states.shifts[1] = VirtualShadowNoDirectionalShift;
+    states.SetLod(1, 4.0f);
+    CHECK(quiet());
+    states.shifts[1] = 0;
+    CHECK(only(states.ViewBit(1), false));
+
+    // 쉬었다 돌아온 화면도 그렇다.
+    states.viewCount = 1;
+    states.idleSecond = true;
+    states.SetLod(1, 1.0f);
+    CHECK(quiet());
+    states.viewCount = 2;
+    states.idleSecond = false;
+    CHECK(only(states.ViewBit(1), false));
+
+    // 페이지를 남기지 않은 화면은 처음부터 다시 그리므로 알릴 것이 없다.
+    states.viewCount = 1;
+    CHECK(quiet());
+    states.viewCount = 2;
+    states.SetLod(1, 4.0f);
+    CHECK(quiet());
+
+    // 높이가 바뀐 프레임에는 모든 곳에 상자 하나이고, 그때의 LOD부터 다시 적는다.
+    states.SetLod(0, 0.0f);
+    TerrainRenderDesc desc = adds[0].desc;
+    ++desc.heightmapRevision;
+    const RenderTerrainUpdate update{Terrain(0), desc};
+    SceneChangeList changes;
+    changes.terrainUpdates = Span<const RenderTerrainUpdate>(&update, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(only(NumericLimits<uint32>::Max(), true));
+    CHECK(quiet());
+}
 
 // 지형은 모양이나 머티리얼이 바뀔 때만 상자를 낸다. 상자가 그대로면 하나, 옮기면 옛 것과 새 것이다.
 TEST(VirtualShadowSceneState_TerrainChanges) {

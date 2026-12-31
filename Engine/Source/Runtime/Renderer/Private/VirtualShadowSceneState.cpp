@@ -50,7 +50,8 @@ bool ChangesOnlyByOffset(const RenderScene& scene, uint32 row) noexcept {
 using namespace virtual_shadow_scene_state;
 
 VirtualShadowSceneState::VirtualShadowSceneState(Allocator& allocator) noexcept
-    : rows_(allocator), terrains_(allocator), changes_(allocator), touched_(allocator) {
+    : rows_(allocator), terrains_(allocator), terrainLods_(allocator), changes_(allocator),
+      touched_(allocator) {
 }
 
 uint32 VirtualShadowSceneState::SlotOf(uint64 key) const noexcept {
@@ -114,6 +115,7 @@ Result<void> VirtualShadowSceneState::AssignSlots(const VirtualShadowStateInputs
     usedSlots_ = kept;
     activeSlots_ = 0;
     freshSlots_ = 0;
+    directionalSlots_ = 0;
     movedShifts_ = 0;
     for (const VirtualShadowStateView& view : inputs.views) {
         uint32 slot = SlotOf(view.key);
@@ -133,6 +135,8 @@ Result<void> VirtualShadowSceneState::AssignSlots(const VirtualShadowStateInputs
         activeSlots_ |= 1u << slot;
         slotKeys_[slot] = view.key;
         slotViews_[slot] = view.view;
+        directionalSlots_ |=
+            view.worldOffsetShift != VirtualShadowNoDirectionalShift ? 1u << slot : 0u;
         int32& shift = slotShifts_[slot];
         if ((freshSlots_ >> slot & 1u) != 0) {
             shift = view.worldOffsetShift;
@@ -475,10 +479,59 @@ Result<void> VirtualShadowSceneState::AddTerrainBox(const TerrainRow& row) noexc
     return changes_.TryPushBack(change);
 }
 
+Result<void> VirtualShadowSceneState::UpdateTerrainLods(const VirtualShadowStateInputs& inputs,
+                                                        uint32 row, const TerrainRow& now,
+                                                        bool redrawn) noexcept {
+    const bool still = now.present && now.still;
+    const Span<VirtualShadowTerrainLods> drawn(&terrainLods_[usize{row} * TerrainLodSlots],
+                                               TerrainLodSlots);
+    for (usize slot = 0; slot < TerrainLodSlots; ++slot) {
+        const bool fresh = slot < VirtualShadowViewSlots && (freshSlots_ >> slot & 1u) != 0;
+        if (redrawn || !still || fresh) {
+            drawn[slot] = VirtualShadowTerrainLods{};
+        }
+    }
+
+    const RenderTerrainTable& table = inputs.scene->Terrains();
+    const uint32 cell = still ? table.LodCell(row) : NoTerrainLodCell;
+    if (cell == NoTerrainLodCell) {
+        return Result<void>::Success();
+    }
+
+    uint32 views = 0;
+    for (uint32 left = directionalSlots_; left != 0; left &= left - 1) {
+        const uint32 slot = platform::PlatformMath::CountTrailingZeros32(left);
+        const Span<const float> lods = slotViews_[slot]->terrainLods.View();
+        if (cell < lods.Size() &&
+            AddVirtualShadowTerrainLod(table.Desc(row), lods[cell], drawn[slot])) {
+            views |= 1u << slot;
+        }
+    }
+
+    const bool local = cell < inputs.localTerrainLods.Size() &&
+                       AddVirtualShadowTerrainLod(table.Desc(row), inputs.localTerrainLods[cell],
+                                                  drawn[VirtualShadowViewSlots]);
+    if (views == 0 && !local) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = AddTerrainBox(now); !added) {
+        return added;
+    }
+
+    changes_.Last().views = views;
+    changes_.Last().localLights = local;
+    return Result<void>::Success();
+}
+
 Result<void>
 VirtualShadowSceneState::UpdateTerrains(const VirtualShadowStateInputs& inputs) noexcept {
     const usize count = inputs.scene->Terrains().RowCount();
     if (auto sized = terrains_.TryResize(math::Max(terrains_.Size(), count)); !sized) {
+        return sized;
+    }
+
+    if (auto sized = terrainLods_.TryResize(terrains_.Size() * TerrainLodSlots); !sized) {
         return sized;
     }
 
@@ -491,8 +544,14 @@ VirtualShadowSceneState::UpdateTerrains(const VirtualShadowStateInputs& inputs) 
         const bool sameShape = !now.still || (!known.undrawn && known.revision == now.revision &&
                                               known.heightmapRevision == now.heightmapRevision &&
                                               known.materials == now.materials);
-        if (known.present == now.present && (!now.present || (sameBox && sameShape))) {
+        const bool same = known.present == now.present && (!now.present || (sameBox && sameShape));
+        if (same) {
             known = now;
+            if (auto updated = UpdateTerrainLods(inputs, static_cast<uint32>(index), now, false);
+                !updated) {
+                return updated;
+            }
+
             continue;
         }
 
@@ -509,6 +568,10 @@ VirtualShadowSceneState::UpdateTerrains(const VirtualShadowStateInputs& inputs) 
         }
 
         known = now;
+        if (auto updated = UpdateTerrainLods(inputs, static_cast<uint32>(index), now, true);
+            !updated) {
+            return updated;
+        }
     }
 
     return Result<void>::Success();
