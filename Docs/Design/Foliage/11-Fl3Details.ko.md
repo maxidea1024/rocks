@@ -35,7 +35,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 
 ## 11.3 모듈과 되돌리기
 
-`FoliageEditor`는 `Foliage` 플러그인의 Editor 모듈이고 `PostEngineInit`에 실린다. 시작할 때 `LevelEditorModuleApi`를 찾아 명령, 설정, 모드를 등록하고, 끝날 때 거꾸로 푼다. 지형 편집기 모듈과 같은 틀이다. 게임과 쿠킹에는 실리지 않는다.
+`FoliageEditor`는 `Foliage` 플러그인의 Editor 모듈이고 `PostEngineInit`에 실린다. 시작할 때 `LevelEditorModuleApi`를 찾아 명령, 설정, 모드를 등록하고, 끝날 때 거꾸로 푼다. 지형 편집기 모듈과 같은 틀이다. 게임과 쿠킹에는 실리지 않는다. FL3a3에서는 셸의 World 서비스 목록에 `FoliageEditorWorldService`만 등록하고, 나머지는 FL3a4부터다.
 
 `FoliageEditorSink`가 `FoliageChangeSink`를 구현한다.
 
@@ -43,8 +43,9 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 - `SpawnCell`은 `SpawnActorRecorded`, `SpawnActors`와 `DestroyActors`는 각각 한 단계로 기록하는 `SpawnActorsRecorded`와 `DestroyActorsRecorded`를 쓴다.
 - `Prepare`는 `FoliageChangeStep`을 다 만들고 `ReserveStructural`로 자리를 잡는다. `Record`는 `RecordStructural`이고 실패하지 않는다.
 - 그래서 단계의 차례는 새 칸, 새 액터, 지운 액터, 인스턴스의 변경, 고르기다. 되돌리기는 거꾸로 하므로 인스턴스를 먼저 빼고, 지운 액터를 살리고, 만든 액터와 칸을 없앤다. 칸과 액터는 같은 핸들로 되살아난다.
-- **그만두기.** 실패, Esc, 바뀐 것이 없는 획은 `Discard`가 잡은 자리를 놓고 표시를 남긴다. 획이 끝난 뒤 모드가 `ReleaseHold`를 하고 Transaction을 취소한다. 잡아 둔 채로는 취소가 거절된다. 기록된 칸과 액터는 이 취소가 없앤다. `Discard`가 직접 지우면 두 번 지우게 된다. 그래서 칸만 만들고 아무것도 놓지 못한 획도 빈 칸과 빈 되돌리기를 남기지 않는다.
+- **그만두기.** 실패, Esc, 바뀐 것이 없는 획은 `Discard`가 잡은 자리를 놓고 표시를 남긴다. 획이 끝난 뒤 모드가 `End(false)`를 부르면 sink가 `ReleaseHold`를 하고 Transaction을 취소한다. 잡아 둔 채로는 취소가 거절된다. 기록된 칸과 액터는 이 취소가 없앤다. `Discard`가 직접 지우면 두 번 지우게 된다. 그래서 칸만 만들고 아무것도 놓지 못한 획도 빈 칸과 빈 되돌리기를 남기지 않는다.
 - 다른 Transaction 안에서는 획을 시작하지 않는다. `HoldOpen`은 가장 바깥에서만 되고, 취소는 바깥 것까지 되돌리기 때문이다.
+- 레벨을 고칠 수 있는지는 모드가 `SetLevelEditable`로 알린다. Transaction을 열기 전에 묻는 정리의 계획(11.6절)도 같은 답을 듣는다. 편집기가 여는 레벨은 영구 Level 하나이므로 다른 Level은 늘 읽기 전용이다.
 
 `FoliageChangeStep`(`StructuralStep`)은 `FoliageBlockChange`의 배열을 갖는다. 지형의 `TerrainRectChangeStep`과 같은 틀이다.
 
@@ -113,7 +114,7 @@ FL3b(CC0 묶음과 숲 레벨)는 이 뒤에 한다([10.5절](10-Presets.ko.md))
 정리는 묶음 번호와 바닥 번호를 바꾼다. 앞의 기록은 옛 번호로 적혀 있으므로 칸의 자료를 통째로 바꾸는 함수(`FoliageCellComponent::SwapEditData`)를 더한다. 타입, 바닥, 액터의 줄, 묶음, 다음 식생 번호를 함께 바꾸고 묶음과 액터 표의 판 번호를 새로 준다.
 
 - **맞바꾸기다.** 정리의 단계는 앞뒤의 사본을 고정해 두지 않고, 되돌리거나 다시 할 때마다 지금 자료와 맞바꾼다. 획을 되돌려도 늘어난 타입의 줄과 다음 번호는 남는다. 고정한 사본을 넣으면 그것이 사라져, 정리하고 새 타입을 칠한 뒤 둘을 되돌렸다 다시 하면 획을 다시 할 수 없다.
-- 맞바꾸기를 먼저 기록하고 빈 칸 액터의 삭제를 나중에 기록한다. 지울 칸의 자료는 맞바꾸지 않는다. 프리팹에서 온 칸은 정리뿐 아니라 고치기와 획도 건드리지 않는다. 프리팹과 그 override는 식생을 담지 않아(`RefusePrefabNativeEditData`) 고쳐도 사라지기 때문이다.
+- 맞바꾸기를 먼저 기록하고 빈 칸 액터의 삭제를 나중에 기록한다. 지울 칸의 자료는 맞바꾸지 않는다. 맞바꾸기의 단계는 `FoliageCellSwapStep`이고, 셋(맞바꾸기, 삭제, 고른 것 비우기)을 되돌리기 하나로 묶는 함수는 `RunFoliageCleanup`이다. 프리팹에서 온 칸은 정리뿐 아니라 고치기와 획도 건드리지 않는다. 프리팹과 그 override는 식생을 담지 않아(`RefusePrefabNativeEditData`) 고쳐도 사라지기 때문이다.
 - 정리하면 고른 것을 비운다. 앞에 남은 고르기 단계는 옛 번호의 것이라 되돌리면 맞는다. 획이 열려 있으면 정리하지 않는다. 자료가 되돌리기의 한도(256 MB)를 넘을 만큼 크면 되돌릴 수 없다고 먼저 묻는다.
 
 저절로 정리하지는 않는다. 저장할 때마다 번호가 바뀌면 되돌리기 기록이 어긋나기 때문이다.

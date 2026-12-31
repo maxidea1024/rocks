@@ -8,6 +8,7 @@
   "enabledByDefault": true,
   "modules": [
     { "name": "Foliage", "type": "Runtime" },
-    { "name": "FoliageTools", "type": "Developer", "requiresEditorData": true }
+    { "name": "FoliageTools", "type": "Developer", "requiresEditorData": true },
+    { "name": "FoliageEditor", "type": "Editor", "loadingPhase": "PostEngineInit" }
   ]
 }

@@ -6,8 +6,8 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
-#include <Ai/Tests/AiCookedSceneSupport.h>
-#include <Collision/Tests/CollisionConfigTestSupport.h>
+#include "../../../../../../Source/Runtime/Ai/Tests/AiCookedSceneSupport.h"
+#include "../../../../../../Source/Runtime/Collision/Tests/CollisionConfigTestSupport.h"
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <AssetRuntime/Tests/LoaderTestSupport.h>
-#include <AssetRuntime/Tests/SavedEntriesPreparer.h>
+#include "../../AssetRuntime/Tests/LoaderTestSupport.h"
+#include "../../AssetRuntime/Tests/SavedEntriesPreparer.h"
 
 #include <Ai/AiSystem.h>
 #include <AssetRuntime/AssetManager.h>
