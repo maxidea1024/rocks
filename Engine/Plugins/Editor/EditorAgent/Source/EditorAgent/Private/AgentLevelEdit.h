@@ -39,6 +39,12 @@ private:
     bool Set(const Operation& operation, ObjectHandle object) noexcept;
     bool Spawn(const Operation& operation) noexcept;
     bool AddComponent(const Operation& operation) noexcept;
+    // 더한 컴포넌트를 parent(없으면 actor의 루트)에 붙인다(인스펙터의 Add와 같다).
+    bool AttachAdded(const Operation& operation, ObjectHandle actor,
+                     ObjectHandle component) noexcept;
+    // 더한 컴포넌트에 label이나 타입 이름으로 겹치지 않는 이름을 준다.
+    bool SetAddedLabel(const Operation& operation, ObjectHandle actor,
+                       ObjectHandle component) noexcept;
     bool Delete(const Operation& operation) noexcept;
     bool Attach(const Operation& operation, ObjectHandle child, JsonValue parent,
                 bool keepWorld) noexcept;

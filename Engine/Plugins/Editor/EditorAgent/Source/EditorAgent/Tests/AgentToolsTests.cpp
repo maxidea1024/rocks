@@ -16,7 +16,11 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/SceneComponent.h>
+#include <WorldTestFixtures/CommandContainerFixture.generated.h>
+#include <WorldTestFixtures/CommandContainerFixture.h>
 
 using namespace rocks;
 
@@ -30,6 +34,7 @@ using editor_level_session_test::LevelScene;
 using editor_level_session_test::MainLevelId;
 using editor_level_session_test::MainLevelPath;
 using editor_level_session_test::OtherLevelId;
+using world_fixture::CommandContainerProbeComponent;
 using world_fixture::SaveActor;
 
 namespace {
@@ -84,6 +89,27 @@ struct Scene {
             }
         });
         return found;
+    }
+
+    // name인 Actor의 컴포넌트 가운데 이름이 label인 것이다. 없으면 빈 handle이다.
+    ObjectHandle ComponentNamed(StringView name, StringView label) noexcept {
+        World& world = *level.levels->GetWorld();
+        ObjectHandle found;
+        static_cast<void>(world.With<Actor>(ActorNamed(name), [&](Actor& actor) noexcept {
+            for (const ObjectHandle component : actor.Components()) {
+                const auto same = world.With<Component>(
+                    component, [&](Component& value) noexcept { return value.Label() == label; });
+                found = same && same.Value() ? component : found;
+            }
+        }));
+        return found;
+    }
+
+    // component의 월드 자리다. 자리가 없으면 원점이다.
+    Vec3d LocationOf(ObjectHandle component) noexcept {
+        const auto location = level.levels->GetWorld()->With<SceneComponent>(
+            component, [](SceneComponent& value) noexcept { return value.WorldLocation(); });
+        return location ? location.Value() : Vec3d();
     }
 
     double LifeSpanOf(StringView name) noexcept {
@@ -257,6 +283,76 @@ TEST(AgentTools_VectorsKeepAxisOrder) {
     CHECK(scene.Says(" relativeTransform.translation [100.0,20.0,50.0]"));
     CHECK(scene.Says(" relativeTransform.rotation [10,20,30]"));
     CHECK(scene.Says(" relativeTransform.scale [1.0,2.0,3.0]"));
+}
+
+// 더한 컴포넌트는 인스펙터의 Add처럼 Actor의 루트나 적은 부모에 붙고 겹치지 않는 이름을 가진다.
+TEST(AgentTools_AddAttachesTheComponent) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Did("edit",
+                      R"({"ops":[)"
+                      R"({"op":"spawn","type":"Actor","label":"Base","at":[100,20,50],"as":"a"},)"
+                      R"({"op":"add","id":"a","type":"SaveComponent","at":[1,2,3],"as":"first"},)"
+                      R"({"op":"add","id":"a","type":"SaveComponent"},)"
+                      R"({"op":"add","id":"a","type":"SaveComponent","label":"Tip",)"
+                      R"("parent":"first","at":[10,0,0]},)"
+                      R"({"op":"add","id":"a","type":"SaveComponent","label":"Loose",)"
+                      R"("parent":null,"at":[7,0,0]},)"
+                      R"({"op":"add","id":"a","type":"CommandContainerProbeComponent"}]})"));
+    CHECK(scene.LocationOf(scene.ComponentNamed("Base", "Save")) == Vec3d(101.0, 22.0, 53.0));
+    CHECK(scene.LocationOf(scene.ComponentNamed("Base", "Save1")) == Vec3d(100.0, 20.0, 50.0));
+    CHECK(scene.LocationOf(scene.ComponentNamed("Base", "Tip")) == Vec3d(111.0, 22.0, 53.0));
+    CHECK(scene.LocationOf(scene.ComponentNamed("Base", "Loose")) == Vec3d(7.0, 0.0, 0.0));
+    // 자리가 없는 컴포넌트는 붙이지 않고 더한다.
+    CHECK(!scene.ComponentNamed("Base", "CommandContainerProbe").IsNull());
+
+    REQUIRE(scene.Did("undo"));
+    CHECK(scene.ActorNamed("Base").IsNull());
+}
+
+// 구조체 목록도 숫자 목록처럼 통째로 바뀌고, 원소 하나는 구조체로 바뀐다.
+TEST(AgentTools_WritesListsOfStructs) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Did("edit", R"({"ops":[{"op":"spawn","type":"Actor","label":"Base","as":"a"},)"
+                              R"({"op":"add","id":"a","type":"CommandContainerProbeComponent",)"
+                              R"("label":"Probe","as":"c","values":{"numbers":[4,5],)"
+                              R"("entries":[{"weight":3},{},{"weight":8}]}},)"
+                              R"({"id":"c","values":{"entries[1]":{"weight":6}}}]})"));
+    World& world = *scene.level.levels->GetWorld();
+    const ObjectHandle probe = scene.ComponentNamed("Base", "Probe");
+    const auto read = [&](auto&& check) noexcept {
+        const auto seen = world.With<CommandContainerProbeComponent>(probe, check);
+        return seen && seen.Value();
+    };
+    CHECK(read([](CommandContainerProbeComponent& value) noexcept {
+        return value.numbers.Size() == 2 && value.numbers[1] == 5 && value.entries.Size() == 3 &&
+               value.entries[0].weight == 3 && value.entries[1].weight == 6 &&
+               value.entries[2].weight == 8;
+    }));
+
+    // 짧은 목록으로 바꾸면 남은 원소가 없다.
+    REQUIRE(scene.Did("edit", R"({"ops":[{"op":"spawn","type":"Actor","label":"Other","as":"b"},)"
+                              R"({"op":"add","id":"b","type":"CommandContainerProbeComponent",)"
+                              R"("label":"Probe","as":"d","values":{"entries":[{"weight":3},{}]}},)"
+                              R"({"id":"d","values":{"entries":[{"weight":9}]}}]})"));
+    const auto shrunk = world.With<CommandContainerProbeComponent>(
+        scene.ComponentNamed("Other", "Probe"), [](CommandContainerProbeComponent& value) noexcept {
+            return value.entries.Size() == 1 && value.entries[0].weight == 9;
+        });
+    CHECK(shrunk && shrunk.Value());
+
+    // 원소의 모르는 멤버는 아무것도 바꾸지 않고 까닭을 말한다.
+    CHECK(scene.Call("edit",
+                     R"({"ops":[{"op":"spawn","type":"Actor","label":"Third","as":"e"},)"
+                     R"({"op":"add","id":"e","type":"CommandContainerProbeComponent",)"
+                     R"("values":{"entries":[{"nothing":1}]}}]})") == AgentCallStatus::Failed);
+    CHECK(scene.Says("nothing"));
+    CHECK(scene.ActorNamed("Third").IsNull());
 }
 
 TEST(AgentTools_TellsWhatOthersChanged) {

@@ -9,6 +9,7 @@
 #include <EditorBackend/Commands/CommandScope.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/ActorLabels.h>
+#include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
@@ -296,7 +297,9 @@ bool AgentLevelEdit::AddComponent(const Operation& operation) noexcept {
     }
 
     const CommandResult added = levels_.StructureCommands().AddComponent(header_, actor, type);
-    if (!Succeeded(operation, added) || !Set(operation, added.created)) {
+    // at·rot·scale은 부모 기준이므로 먼저 붙인다.
+    if (!Succeeded(operation, added) || !AttachAdded(operation, actor, added.created) ||
+        !SetAddedLabel(operation, actor, added.created) || !Set(operation, added.created)) {
         return false;
     }
 
@@ -310,6 +313,47 @@ bool AgentLevelEdit::AddComponent(const Operation& operation) noexcept {
     WriteAgentName(world_, added.created, operation.out);
     operation.out.Append("\n");
     return true;
+}
+
+bool AgentLevelEdit::AttachAdded(const Operation& operation, ObjectHandle actor,
+                                 ObjectHandle component) noexcept {
+    const JsonValue parent = operation.json.Find("parent");
+    if (parent.IsValid()) {
+        return parent.IsNull() || Attach(operation, component, parent, false);
+    }
+
+    // 자리가 없는 컴포넌트는 붙일 것이 없고, 루트가 없던 Actor면 새 컴포넌트가 루트다.
+    const ObjectHandle root = RootOf(actor);
+    if (root.IsNull() || root == component ||
+        !world_.With<SceneComponent>(component, [](SceneComponent&) noexcept {})) {
+        return true;
+    }
+
+    return Succeeded(operation,
+                     levels_.StructureCommands().Attach(header_, component, root,
+                                                        AttachmentRules::KeepRelativeTransform()));
+}
+
+bool AgentLevelEdit::SetAddedLabel(const Operation& operation, ObjectHandle actor,
+                                   ObjectHandle component) noexcept {
+    String base(allocator_);
+    const JsonValue given = operation.json.Find("label");
+    const auto named = given.IsString() ? base.TryAssign(given.GetString())
+                                        : ComponentActions::NameOf(world_, component, base);
+    FieldValue label(allocator_);
+    label.kind = ValueKind::Utf8String;
+    PropertyPathBuffer path;
+    if (!named ||
+        !ComponentActions::MakeUniqueName(world_, actor, base.View(), component, label.string) ||
+        !ParsePropertyPath(world_.Objects(), world_.Access(), component, Component::LabelFieldName,
+                           path)) {
+        operation.why.Append("the label is empty or too long");
+        return false;
+    }
+
+    return Succeeded(
+        operation, levels_.Commands().SetProperty(header_, Span<const ObjectHandle>(&component, 1),
+                                                  path.View(), label));
 }
 
 bool AgentLevelEdit::Delete(const Operation& operation) noexcept {
