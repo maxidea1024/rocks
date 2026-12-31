@@ -174,3 +174,4 @@
 - 개정 113(2026-12-29): 5.2절 — 스트리밍 텍스처의 명시 LOD helper를 구현했다(TextureStreaming 5.8.1절). helper를 쓸 수 없는 읽기는 워커가 아니라 머티리얼 번역이 찾는다. mip을 바꾸는 식의 공용 헤더 `TextureResidentMip.h`를 `Engine/Shaders/Shared`에 더했다.
 - 개정 114(2026-12-29): 16.6절 SSD107 — 쿠킹의 셰이더 라이브러리 단계가 job·적중 수와 단계별 시간을 로그 한 줄로 남긴다.
 - 개정 115(2026-12-31): 7.2절 4항·12.1절 — `METAL_SM5`의 `storageBuffers`를 4에서 16으로, `storageImages`를 4에서 8로 올렸다(`VULKAN_SM5`와 같다). 엔진 compute가 구조화 버퍼를 여덟, storage image를 일곱까지 써서 Mac에서 셰이더 라이브러리 전체가 형식 검사에 실패했다. Metal은 이 종류마다 따로 정한 한도가 없고 buffer 인덱스 31개를 나눠 쓰므로, 실제 한도는 인덱스 배정(`AssignMetalBindingIndices`)이 본다. 장치 값(`MetalDevice::QueryCaps`)도 같이 올렸다. `METAL_IOS`·`METAL_IOS_SIM`은 Mobile 등급이라 4 그대로다.
+- 개정 116(2026-12-31): 16.7절 SSD108–SSD111 — 켜진 엔진 플러그인의 `Shaders` 폴더를 `/Plugin/<이름>`으로 자동 연결한다. 셰이더 타입 모듈의 종류와 집합을 정책이 검사해 에디터 전용 셰이더가 게임 쿠킹본에 들어가지 않게 한다. 16.2절 SSD52: 플러그인 모듈의 생성 원문도 `/Engine/Generated/<모듈>/`이다.
