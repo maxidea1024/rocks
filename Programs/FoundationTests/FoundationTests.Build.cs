@@ -294,7 +294,9 @@ public abstract class TestsModule : ModuleRules
         // The foliage type tests round trip foliage packages with the asset fixtures, and the settings tests read a Config test fixture context
         // (Docs/Design/Foliage/08-Fl1Details.ko.md). The cook processor tests classify dependencies of an index entry for target profiles.
         ["Foliage"] = ["Ai", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "WorldIntegration"],
-        ["FoliageTools"] = ["AssetCooker", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "ContentHashing", "LevelAssets", "LevelAssetsEditor", "Material", "Mesh", "MeshSource", "ModuleLoader", "ProductCookProcessors", "TargetProfiles"],
+        // The foliage tool tests build on the display bench of the Foliage tests, which runs a game with cooked assets (Ai to Gameplay).
+        ["FoliageTools"] = ["Ai", "AssetCooker", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "LevelAssets", "LevelAssetsEditor",
+            "Material", "Mesh", "MeshSource", "ModuleLoader", "ObjectSerialization", "ProductCookProcessors", "TargetProfiles"],
         // The editor tests of foliage paint with the stroke benches of the FoliageTools tests and open levels with the EditorBackend session test
         // support.
         ["FoliageEditor"] = ["Ai", "AssetDatabase", "AssetTestFixtures", "Collision", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay",
