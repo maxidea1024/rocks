@@ -192,7 +192,7 @@ void AssistantSetupCard::Fill(const Shown& shown) noexcept {
 
     if (allows && !shown.folder.IsEmpty()) {
         StringBuilder<256> path(parts_.GetAllocator());
-        AppendAgentNativePath(path, shown.folder);
+        AppendAgentWrappedPath(path, shown.folder);
         parts_.Check(path.Status());
         parts_.Add(content_,
                    parts_.Paragraph(

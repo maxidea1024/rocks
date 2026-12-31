@@ -255,6 +255,11 @@ TEST(AgentView_FocusesAnObject) {
 
     CHECK(scene.Call("view", R"({"focus":999})") == AgentCallStatus::Failed);
     CHECK(scene.out.View().Contains("#999 does not exist"));
+    // 이름이나 목록을 주면 번호를 얻는 길을 알린다.
+    CHECK(scene.Call("view", R"({"focus":"Ball"})") == AgentCallStatus::Failed);
+    CHECK(scene.out.View().Contains("Ball is not an object ID"));
+    CHECK(scene.Call("view", R"({"focus":["Ball"]})") == AgentCallStatus::Failed);
+    CHECK(scene.out.View().Contains("The value is not an object ID"));
     CHECK(scene.Call("view", R"({"at":[1,2]})") == AgentCallStatus::Failed);
     CHECK(scene.Call("view", R"({"rot":"up"})") == AgentCallStatus::Failed);
 }

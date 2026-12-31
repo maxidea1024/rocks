@@ -127,17 +127,19 @@ Result<void> AssistantRequestCard::Refresh(const AgentChat& chat) noexcept {
         // 상대 경로가 무엇을 가리키는지는 폴더를 알아야 안다.
         const bool told = !request->folder.IsEmpty();
         StringBuilder<256> path(parts.GetAllocator());
-        AppendAgentNativePath(path, told ? request->folder.View() : chat.ProgramFolder());
+        AppendAgentWrappedPath(path, told ? request->folder.View() : chat.ProgramFolder());
         parts.Check(path.Status());
-        const Text folder = Text::FromValue(path.View());
-        parts.Add(
-            body,
-            parts.Paragraph(
-                told ? Text::Format(Loc("EditorAgent.Request.Folder", "Runs in {Folder}"),
-                                    {{"Folder", folder}})
-                     : Text::Format(Loc("EditorAgent.Setup.Folder", "Project folder: {Folder}"),
-                                    {{"Folder", folder}}),
-                AssistantStyle::Small(), AssistantStyle::Dim()));
+        if (!path.IsEmpty()) {
+            const Text folder = Text::FromValue(path.View());
+            parts.Add(
+                body,
+                parts.Paragraph(
+                    told ? Text::Format(Loc("EditorAgent.Request.Folder", "Runs in {Folder}"),
+                                        {{"Folder", folder}})
+                         : Text::Format(Loc("EditorAgent.Setup.Folder", "Project folder: {Folder}"),
+                                        {{"Folder", folder}}),
+                    AssistantStyle::Small(), AssistantStyle::Dim()));
+        }
     }
 
     AddQuestions(*request, body);
@@ -312,6 +314,8 @@ void AssistantRequestCard::AddAnswers(const AgentChatRequest& request,
     buttons->SetUseAllottedSize(true);
     parts.Check(buttons->SetSpacing(ButtonGap));
     SharedPtr<ui::Element> rejectButton;
+    // 거절하는 단추와 까닭을 적는 단추다. 줄이 바뀌어도 떨어지지 않게 한 칸에 둔다.
+    auto rejects = parts.Row(ButtonGap.x);
     SharedPtr<ui::Element> allowButton;
     for (usize index = 0; index < request.answers.Size(); ++index) {
         const AgentChatAnswer& answer = request.answers[index];
@@ -329,7 +333,12 @@ void AssistantRequestCard::AddAnswers(const AgentChatRequest& request,
             hasReject_ = true;
             reject_ = index;
             rejectButton = button;
-        } else if (answer.role == AgentChatAnswerRole::AllowOnce && !allowButton) {
+            parts.Add(rejects, button);
+            parts.Check(buttons->TryAddSlot(rejects, {}));
+            continue;
+        }
+
+        if (answer.role == AgentChatAnswerRole::AllowOnce && !allowButton) {
             allowButton = button;
         }
 
@@ -349,11 +358,11 @@ void AssistantRequestCard::AddAnswers(const AgentChatRequest& request,
                               Delegate<void()>::CreateLambda([this]() noexcept {
                                   ShowReason(reason_->GetVisibility() == ui::Visibility::Collapsed);
                               }));
-        if (why_ && buttons) {
+        if (why_) {
             why_->SetDesiredSize({WhySize, WhySize});
             parts.Name(why_, name);
             parts.ToolTip(why_, name);
-            parts.Check(buttons->TryAddSlot(why_, {}));
+            parts.Add(rejects, why_);
         }
 
         reasonBox_ = parts.TextBox(

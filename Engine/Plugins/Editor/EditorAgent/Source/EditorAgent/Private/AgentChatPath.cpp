@@ -73,4 +73,23 @@ void AppendAgentNativePath(StringBuilderBase& out, StringView path) noexcept {
     out.Append(path.SliceBytes(begin, path.ByteCount() - begin));
 }
 
+void AppendAgentWrappedPath(StringBuilderBase& out, StringView path) noexcept {
+    constexpr StringView BreakHere = "\xE2\x80\x8B";
+    usize begin = 0;
+    for (usize index = 0; index < path.ByteCount(); ++index) {
+        // 맨 앞의 구분자(\\server)에서는 바꾸지 않는다.
+        const bool isFolderEnd = index > 0 && IsAgentPathSeparator(path.Data()[index]) &&
+                                 !IsAgentPathSeparator(path.Data()[index - 1]);
+        if (!isFolderEnd) {
+            continue;
+        }
+
+        AppendAgentNativePath(out, path.SliceBytes(begin, index + 1 - begin));
+        out.Append(BreakHere);
+        begin = index + 1;
+    }
+
+    AppendAgentNativePath(out, path.SliceBytes(begin, path.ByteCount() - begin));
+}
+
 } // namespace rocks::editor

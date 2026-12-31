@@ -20,5 +20,8 @@ StringView AgentPathName(StringView path) noexcept;
 StringView AgentPathFolder(StringView path) noexcept;
 // 화면에 보일 경로다. 구분자를 이 플랫폼의 것으로 맞춘다(Windows면 '\\').
 void AppendAgentNativePath(StringBuilderBase& out, StringView path) noexcept;
+// AppendAgentNativePath와 같되 구분자 뒤에서 줄이 바뀔 수 있다(폭 없는 공백 U+200B를 끼운다). 여러
+// 줄로 보일 글에만 쓴다: 복사하거나 여는 경로에 쓰면 그 글자가 섞인다.
+void AppendAgentWrappedPath(StringBuilderBase& out, StringView path) noexcept;
 
 } // namespace rocks::editor

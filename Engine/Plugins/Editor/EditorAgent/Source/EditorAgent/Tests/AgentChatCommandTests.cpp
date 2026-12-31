@@ -257,4 +257,20 @@ TEST(AgentChatPath_ReadsBothShapes) {
     CHECK(editor::AgentPathFolder("c.txt").IsEmpty());
 }
 
+// 여러 줄로 보일 경로는 폴더 사이에서만 끊긴다. 이름과 드라이브는 끊기지 않는다.
+TEST(AgentChatPath_WrapsBetweenFolders) {
+    SystemAllocator allocator;
+    const auto shows = [&allocator](StringView path, StringView expected) noexcept {
+        StringBuilder<256> wrapped(allocator);
+        editor::AppendAgentWrappedPath(wrapped, path);
+        StringBuilder<256> native(allocator);
+        editor::AppendAgentNativePath(native, expected);
+        return wrapped.View() == native.View();
+    };
+    CHECK(shows("C:/Users/me/Game", "C:/\xE2\x80\x8BUsers/\xE2\x80\x8Bme/\xE2\x80\x8BGame"));
+    CHECK(shows("//server/share", "//server/\xE2\x80\x8Bshare"));
+    CHECK(shows("Game", "Game"));
+    CHECK(shows("", ""));
+}
+
 } // namespace agent_chat_command_tests_file

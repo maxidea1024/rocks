@@ -447,6 +447,14 @@ ObjectHandle AgentTools::ObjectOf(JsonValue id, StringBuilderBase& why) noexcept
         number = ParseAgentId(id.RawNumber());
     }
 
+    // 이름을 번호 자리에 넣는 일이 잦다. 없는 번호와 가려 번호를 얻는 길을 알린다.
+    if (number == 0) {
+        static_cast<void>(why.TryAppendFormat(
+            "{} is not an object ID (a number such as 12); find gives the IDs\n",
+            id.IsString() ? id.GetString() : StringView("The value")));
+        return {};
+    }
+
     const ObjectHandle object = ids_.ObjectOf(number, *editor_.levels->GetWorld());
     if (object.IsNull()) {
         static_cast<void>(why.TryAppendFormat("#{} does not exist\n", number));
