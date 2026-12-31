@@ -13,6 +13,7 @@
 #include <World/World.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SkipFixture.generated.h>
+#include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 레벨 본문 견고성 시험이다(Docs/Design/LevelPackage/05-DecisionsStages.ko.md 5.3절 LP2 완료 조건):
@@ -396,6 +397,110 @@ TEST(LevelBody_SkipsUnknownTypes) {
         REQUIRE(target.Shutdown());
     }
 
+    CHECK(modules.Unregister());
+}
+
+// 저장한 클래스가 등록되지 않은 선언 subobject(Prefab 16.40.5절)도 저장한 클래스의 행으로 표를
+// 맞춘다. 그 행이 없거나 버전이 다르거나, 지금 클래스의 행으로 바뀌어 있으면 손상이다.
+TEST(LevelBody_ChecksRowsOfUnregisteredSubobjectClass) {
+    using world_fixture::SubobjectActor;
+    using world_fixture::SubobjectFancySceneComponent;
+    using world_fixture::SubobjectLogicComponent;
+    using world_fixture::SubobjectSceneComponent;
+    using world_fixture::SubobjectSwapActor;
+    BodyWorld fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    REQUIRE(fixture.world->Initialize());
+    auto level = fixture.world->CreateLevel("Swapped");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    REQUIRE(fixture.world->SpawnActor<SubobjectSwapActor>(params));
+    LevelBodyEncodeResult body(fixture.allocator);
+    REQUIRE(EncodeLevelBody(fixture.allocator, fixture.world->Objects(), fixture.types,
+                            fixture.world->Access(), level.Value(), LevelSaveConfig::Editor, body));
+
+    // SubobjectClass 교체를 뺀 SubobjectSwapActor와 교체 전 클래스만 아는 Registry다.
+    TypeRegistry reduced(fixture.allocator);
+    ModuleRegistration modules(reduced, fixture.allocator);
+    REQUIRE(RegisterWorldTypes(modules));
+    const TypeSchema& swap = GeneratedType<SubobjectSwapActor>::Schema();
+    const TypeSchema& original = GeneratedType<SubobjectActor>::Schema();
+    SubobjectSchema entries[3];
+    REQUIRE(swap.subobjects.Size() == 3 && original.subobjects.Size() == 3);
+    for (usize index = 0; index < 3; ++index) {
+        entries[index] = swap.subobjects[index];
+        entries[index].type = original.subobjects[index].type;
+    }
+
+    TypeSchema schema = swap;
+    schema.subobjects = Span<const SubobjectSchema>(entries, 3);
+    RuntimeTypeOps ops = GeneratedType<SubobjectSwapActor>::Ops();
+    ops.initSubobjectDefaults = nullptr;
+    auto scene = reduced.Register(GeneratedType<SubobjectSceneComponent>::Schema(),
+                                  GeneratedType<SubobjectSceneComponent>::Ops());
+    auto logic = reduced.Register(GeneratedType<SubobjectLogicComponent>::Schema(),
+                                  GeneratedType<SubobjectLogicComponent>::Ops());
+    auto base = reduced.Register(original, GeneratedType<SubobjectActor>::Ops());
+    REQUIRE(scene && logic && base);
+    auto owner = reduced.Register(schema, Move(ops));
+    REQUIRE(owner);
+    {
+        WorldDesc desc;
+        desc.name = "LevelBodyRows";
+        desc.context = {0x4c4254ull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made = UniquePtr<World>::TryMake(fixture.allocator, fixture.allocator, reduced, desc);
+        REQUIRE(made);
+        World& target = *made.Value();
+        REQUIRE(target.Initialize());
+        WorldBodyLoadOptions options = EditorOptions();
+        options.skipUnknownTypes = true;
+        const auto validate = [&](Span<const WorldBodyType> rows) noexcept {
+            const WorldBodyTables tables{rows, body.description.subobjects.View()};
+            auto stage = BeginLevelBody(fixture.allocator, target.Objects(), reduced,
+                                        target.Access(), body.bytes.View(), tables, options);
+            return stage ? ValidateWorldBody(*stage.Value()).Error() : stage.Error();
+        };
+        const Span<const WorldBodyType> saved = body.description.types.View();
+        CHECK(validate(saved) == ErrorCode::None);
+
+        // 저장한 클래스의 행을 빼거나, 버전을 바꾸거나, 지금 클래스의 행으로 바꾼다.
+        const TypeId fancy = GeneratedType<SubobjectFancySceneComponent>::Id();
+        Array<WorldBodyType> missing(fixture.allocator);
+        Array<WorldBodyType> newer(fixture.allocator);
+        Array<WorldBodyType> current(fixture.allocator);
+        for (const WorldBodyType& row : saved) {
+            WorldBodyType other = row;
+            if (row.type == fancy) {
+                ++other.schemaVersion;
+            } else {
+                REQUIRE(missing.TryPushBack(row));
+            }
+
+            REQUIRE(newer.TryPushBack(other));
+        }
+
+        REQUIRE(missing.Size() + 1 == saved.Size());
+        WorldBodyType now;
+        now.type = GeneratedType<SubobjectSceneComponent>::Id();
+        now.schemaVersion = GeneratedType<SubobjectSceneComponent>::Schema().version;
+        usize at = 0;
+        while (at < missing.Size() && GuidLess(missing[at].type, now.type)) {
+            ++at;
+        }
+
+        REQUIRE(current.TryAppend(missing.View()) && current.TryInsert(now, at));
+        CHECK(validate(missing.View()) == ErrorCode::CorruptData);
+        CHECK(validate(newer.View()) == ErrorCode::CorruptData);
+        CHECK(validate(current.View()) == ErrorCode::CorruptData);
+        REQUIRE(target.Shutdown());
+    }
+
+    CHECK(reduced.Unregister(owner.Value()));
+    CHECK(reduced.Unregister(base.Value()));
+    CHECK(reduced.Unregister(logic.Value()));
+    CHECK(reduced.Unregister(scene.Value()));
     CHECK(modules.Unregister());
 }
 

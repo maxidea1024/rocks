@@ -165,7 +165,6 @@ Result<GraphNodeSummary> ObjectGraphStage::NodeSummary(usize node) const noexcep
     summary.declaredSubobject = source.kind != NodeKindObject;
     summary.subobjectId = source.subobjectId;
     summary.recordType = source.storedType == TypeId{} ? source.type : source.storedType;
-    summary.recordSkipped = source.recordSkipped;
     summary.version = source.version;
     summary.skipped = source.skipped;
     summary.removed = source.removed;

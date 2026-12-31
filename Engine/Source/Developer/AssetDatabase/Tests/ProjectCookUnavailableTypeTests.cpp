@@ -165,11 +165,17 @@ TEST(ProjectCookUnavailable_DamagedTypeFile) {
     REQUIRE(cook.Collect(scene.layout, "Windows"));
     CHECK(cook.UnavailableTypes().Size() == 2);
 
+    const auto isRefused = [&]() noexcept {
+        auto damaged = cook.Collect(scene.layout, "Windows");
+        return !damaged && damaged.Error() == ErrorCode::CorruptData &&
+               cook.UnavailableTypes().IsEmpty() && cook.Disabled().IsEmpty() &&
+               cook.ErrorText().Contains("StoneEditor.rocksids.json");
+    };
     REQUIRE(scene.Write("Plugins/Stones/Source/StoneEditor", "StoneEditor.rocksids.json", "{"));
-    auto damaged = cook.Collect(scene.layout, "Windows");
-    CHECK(!damaged && damaged.Error() == ErrorCode::CorruptData);
-    CHECK(cook.UnavailableTypes().IsEmpty() && cook.Disabled().IsEmpty());
-    CHECK(cook.ErrorText().Contains("StoneEditor.rocksids.json"));
+    CHECK(isRefused());
+    // 번호 하나만 틀려도 그 타입의 검사가 빠지므로 같다.
+    REQUIRE(scene.WriteTypes("StoneEditor", "rocks::stones::StoneBrush", "bad", true));
+    CHECK(isRefused());
 }
 
 TEST(ProjectCookUnavailable_AllocationFailures) {

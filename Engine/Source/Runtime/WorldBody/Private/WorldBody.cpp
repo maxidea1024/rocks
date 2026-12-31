@@ -992,8 +992,7 @@ struct WorldBodyAccess {
                     typeUsed[row] = true;
                 }
             } else if (row == stage.types_.Size() || stage.types_[row].type != value.recordType ||
-                       (!value.recordSkipped && stage.types_[row].schemaVersion != value.version)) {
-                // 저장한 타입이 등록되지 않은 노드는 버전을 읽지 못한다 — 행이 있는지만 본다.
+                       stage.types_[row].schemaVersion != value.version) {
                 return corrupt();
             } else {
                 typeUsed[row] = true;

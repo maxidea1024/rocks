@@ -1193,12 +1193,25 @@ TEST(PrefabCook_DerivedKeyFollowsUnavailableTypes) {
     REQUIRE(scene.ready);
     ObjectHandle body{};
     REQUIRE(SaveCookOuter(scene.save, OuterId, FirstInstance, body));
+    // SaveActor는 중첩 잎(PrefabId)에만 있다.
+    World& author = *scene.save.scene.author;
+    auto level = author.With<Actor>(scene.save.scene.authored,
+                                    [](Actor& value) noexcept { return value.GetLevel(); });
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto extra = author.SpawnActor<SaveActor>(params);
+    REQUIRE(extra);
+    const ObjectHandle leafRoots[] = {scene.save.scene.authored, extra.Value()};
+    REQUIRE(SavePrefab(scene.Alloc(), *scene.save.scene.set, scene.save.scene.lock, author,
+                       MakePrefabBodySaveInput(leafRoots), FixedId(PrefabId)));
     auto original = scene.Derived(OuterId, scene.rig.processor);
     REQUIRE(original);
     const struct {
         TypeId type;
         bool changes;
     } cases[] = {{GeneratedType<SubobjectActor>::Id(), true},
+                 {GeneratedType<SaveActor>::Id(), true},
                  {GeneratedType<PrefabSoftActor>::Id(), false}};
     for (const auto& item : cases) {
         const CookUnavailableType row{.type = item.type,

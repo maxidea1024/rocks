@@ -217,9 +217,15 @@ Result<void> ProjectCookPluginMounts::CollectModuleTypes(const PluginDescriptor&
         return made;
     }
 
-    // 넘어가면 이 모듈의 타입을 아무도 검사하지 않는다.
-    if (auto read = asset_database_detail::ReadPluginTypeFile(*allocator_, path.View(), rows);
-        !read) {
+    // 넘어가면 이 모듈의 타입을 아무도 검사하지 않는다. 번호 하나만 읽지 못해도 같다.
+    usize damaged = 0;
+    Result<void> read =
+        asset_database_detail::ReadPluginTypeFile(*allocator_, path.View(), rows, &damaged);
+    if (read && damaged != 0) {
+        read = Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (!read) {
         return FailWithPath(error_, read.Error(), path.View(),
                             "cannot read the types of a plugin module that is not part of the "
                             "game, so the cook cannot check for them");

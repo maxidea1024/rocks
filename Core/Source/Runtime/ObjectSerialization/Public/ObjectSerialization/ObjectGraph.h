@@ -624,11 +624,8 @@ struct GraphNodeSummary {
     // 클래스가 등록되지 않은 선언 subobject 노드만 type과 다르다(Docs/Design/Prefab 16.40.5절).
     // 저장할 때 만든 타입 표는 이 타입으로 찾는다.
     TypeId recordType{};
-    // recordType이 등록되지 않아 Record를 읽지 않은 노드인지다. 객체는 소유 클래스의 기본값으로
-    // 만들고, version은 0이다.
-    bool recordSkipped = false;
-    // Record 저장 버전이다(recordType 기준). Record를 읽지 않은 노드(skipped·recordSkipped)는
-    // 0이다.
+    // Record 저장 버전이다(recordType 기준 — 그 타입이 등록되지 않았어도 Record header의 값이다).
+    // 건너뛴 노드(skipped)는 0이다.
     uint32 version = 0;
     // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes·skipNodes — 객체를 만들지 않는다).
     bool skipped = false;

@@ -294,8 +294,6 @@ struct LoadNode {
     // Prefab 16.40.5절 — 등록되지 않았으면 recordLease는 비고 Record를 적용하지 않는다). 같으면
     // 0이다.
     TypeId storedType{};
-    // storedType이 등록되지 않아 Record를 읽지 않은 노드인지다(표 형의 기본값으로 만든다).
-    bool recordSkipped = false;
     uint32 version = 0;
     // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes — 해석·생성·적용하지 않고 handle은 null).
     bool skipped = false;

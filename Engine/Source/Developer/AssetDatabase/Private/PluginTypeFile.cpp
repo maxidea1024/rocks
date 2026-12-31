@@ -32,7 +32,8 @@ StringView StringOf(JsonValue owner, StringView key) noexcept {
     return value.IsString() ? value.GetString() : StringView();
 }
 
-Result<void> ReadRows(Allocator& allocator, StringView path, Array<PluginTypeRow>& rows) noexcept {
+Result<void> ReadRows(Allocator& allocator, StringView path, Array<PluginTypeRow>& rows,
+                      usize& damaged) noexcept {
     Array<uint8> bytes(allocator);
     bool existed = false;
     if (auto read = ReadWholeFile(platform::PhysicalFileSystem(), path, MaxIdentityFileBytes, bytes,
@@ -59,9 +60,10 @@ Result<void> ReadRows(Allocator& allocator, StringView path, Array<PluginTypeRow
             continue;
         }
 
-        // 번호가 틀린 항목은 어느 타입과도 맞지 않으므로 넘어간다(파일은 메타 도구가 검사한다).
+        // 번호가 틀린 항목은 어느 타입과도 맞지 않는다. 다른 항목은 쓸 수 있으므로 수만 센다.
         const auto id = TryParseGuid(StringOf(entry, "id"));
         if (!id) {
+            ++damaged;
             continue;
         }
 
@@ -96,12 +98,18 @@ Result<void> MakePluginTypeFilePath(StringView folder, StringView module, String
     return Result<void>::Success();
 }
 
-Result<void> ReadPluginTypeFile(Allocator& allocator, StringView path,
-                                Array<PluginTypeRow>& rows) noexcept {
+Result<void> ReadPluginTypeFile(Allocator& allocator, StringView path, Array<PluginTypeRow>& rows,
+                                usize* damaged) noexcept {
     rows.Clear();
-    Result<void> read = ReadRows(allocator, path, rows);
+    usize unreadable = 0;
+    Result<void> read = ReadRows(allocator, path, rows, unreadable);
     if (!read) {
         rows.Clear();
+        unreadable = 0;
+    }
+
+    if (damaged != nullptr) {
+        *damaged = unreadable;
     }
 
     return read;
