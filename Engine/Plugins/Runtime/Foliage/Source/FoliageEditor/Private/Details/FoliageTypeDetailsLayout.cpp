@@ -6,8 +6,8 @@
 
 #include "FoliageReapplyField.h"
 #include "FoliageTypeEditing.h"
+#include "FoliageTypeLayouts.h"
 
-#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
@@ -18,9 +18,6 @@ namespace rocks {
 
 namespace {
 
-constexpr StringView FoliageCategories[] = {
-    "Mesh",        "Actor",          "Painting", "Placement", "Instance Settings",
-    "Scalability", "Virtual Texture"};
 // 다시 적용하는 것이 없는 묶음이다.
 constexpr StringView FoliageStaticCategories[] = {"Mesh", "Actor", "Instance Settings",
                                                   "Scalability", "Virtual Texture"};
@@ -31,12 +28,7 @@ constexpr TextLiteral ReapplyCheckToolTip =
 
 Result<void> FoliageTypeDetailsLayout::Customize(editor::InspectorLayoutBuilder& layout) noexcept {
     refresh_ = layout.RefreshRequest();
-    auto shown = layout.SortCategories(FoliageCategories);
-    if (shown) {
-        // 상자가 대신한다.
-        shown = layout.HideCategory("Reapply");
-    }
-
+    auto shown = SortFoliageTypeCategories(layout);
     if (!shown) {
         return shown;
     }

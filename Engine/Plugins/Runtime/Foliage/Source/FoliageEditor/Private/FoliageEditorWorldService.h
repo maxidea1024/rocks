@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Details/FoliagePieceChecks.h"
 #include "FoliageEditorTypeSource.h"
 #include "FoliageEditorWorld.h"
 
@@ -64,6 +65,17 @@ public:
     // 달고, 끝날 때 빈 것을 준다.
     void SetPackagesListener(Delegate<void(Span<const AssetId>)>&& listener) noexcept;
 
+    // 열린 편집 World가 있어 액터 타입의 메시를 다시 뽑을 수 있는지다.
+    bool CanUpdatePieces() const noexcept;
+    // types 가운데 클래스의 지금 메시와 다른 것을 되돌리기 하나로 고친다(UpdateFoliagePieces).
+    // 고친 수를 준다. 오류: CanUpdatePieces가 거짓이면 NotReady, 타입을 열지 못함,
+    // UpdateFoliagePieces의 오류.
+    Result<usize> UpdatePieces(Span<const AssetId> types) noexcept;
+    // 세부 정보의 줄이 보는 것이다.
+    FoliagePieceChecks& Pieces() noexcept {
+        return pieces_;
+    }
+
     // world를 열었다. 서비스 목록이 부른다. 오류: 이미 열림 InvalidArgument, 할당 실패.
     Result<void> Open(World& world, editor::TransactionHistory& history) noexcept;
 
@@ -81,6 +93,8 @@ private:
     static void Tick(void* context, World& world) noexcept;
 
     FoliageEditorWorld* FindMutable(const World& world) noexcept;
+    // 에셋 편집의 기록부다. 없으면 null이다.
+    editor::TransactionHistory* AssetHistory() const noexcept;
 
     // Register가 받는다.
     editor::EditorWorldServices* services_ = nullptr;
@@ -89,6 +103,8 @@ private:
     // Register가 만든다.
     Optional<FoliageEditorTypeSource> typeSource_;
     Array<FoliageEditorWorld> worlds_{FoliageAllocator()};
+    // 첫 World에서 본다.
+    FoliagePieceChecks pieces_;
 };
 
 } // namespace rocks

@@ -5,6 +5,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include "../../../../../../Source/Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../Private/Details/FoliageTypeLayouts.h"
 #include "../Private/Panel/FoliageDetailsPane.h"
 #include "../Private/Panel/FoliageEditorPanel.h"
 #include "../Private/Panel/FoliagePanelText.h"
@@ -13,7 +14,9 @@
 #include "FoliageModeTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/ShellContentSaving.h>
+#include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Localization/TextContext.h>
@@ -82,7 +85,9 @@ inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
 
 struct PanelScene : ModeScene {
     explicit PanelScene(AssetEnv& env) noexcept
-        : ModeScene(env), allocator(env.allocator), editors(env.allocator) {
+        : ModeScene(env), allocator(env.allocator), editors(env.allocator),
+          classLayouts(env.allocator) {
+        REQUIRE(typeLayouts.Register(classLayouts, service, notifications));
     }
 
     ~PanelScene() {
@@ -107,11 +112,13 @@ struct PanelScene : ModeScene {
                                              .saving = saving,
                                              .commands = &commands};
         if (!made ||
-            !made.Value()->Initialize(
-                {.mode = Mode(),
-                 .modes = &modes,
-                 .services = palette,
-                 .details = {.editors = &editors, .assets = {.assets = &level.base.session}}}) ||
+            !made.Value()->Initialize({.mode = Mode(),
+                                       .modes = &modes,
+                                       .services = palette,
+                                       .details = {.editors = &editors,
+                                                   .layouts = &classLayouts,
+                                                   .notifications = &notifications,
+                                                   .assets = {.assets = &level.base.session}}}) ||
             !view->Parent()->TryAddChild(made.Value())) {
             return false;
         }
@@ -177,6 +184,9 @@ struct PanelScene : ModeScene {
     SharedPtr<ui::TextShaper> shaper;
     editor::InspectorValueEditors editors;
     bool hasEditors = false;
+    editor::EditorNotifications notifications;
+    editor::InspectorClassLayouts classLayouts;
+    FoliageTypeLayouts typeLayouts;
     SharedPtr<ui::Element> panel;
 };
 

@@ -140,11 +140,26 @@
     "Foliage.Details.Nothing": {
       "source": "Select foliage types to view their details"
     },
+    "Foliage.Details.PieceCount": {
+      "source": "{Count, plural, one {# static mesh} other {# static meshes}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Foliage.Details.Pieces": {
+      "source": "Foliage Meshes"
+    },
+    "Foliage.Details.PiecesToolTip": {
+      "source": "Static meshes taken from the actor class. The foliage draws these instead of the actor."
+    },
     "Foliage.Details.ReadOnly": {
       "source": "The selected foliage types cannot be changed because at least one of their files is read-only."
     },
     "Foliage.Details.ReapplyToolTip": {
       "source": "Whether the Reapply tool applies this setting again"
+    },
+    "Foliage.Details.StalePieces": {
+      "source": "The actor class has different static meshes now. Update to draw them."
     },
     "Foliage.Details.Title": {
       "source": "Details"
@@ -154,6 +169,12 @@
     },
     "Foliage.Details.TitleOne": {
       "source": "Details: {Name}"
+    },
+    "Foliage.Details.UpdatePieces": {
+      "source": "Update"
+    },
+    "Foliage.Details.UpdatePiecesToolTip": {
+      "source": "Takes the static meshes from the actor class again. This needs an open level."
     },
     "Foliage.Fill.Question": {
       "source": "This places about {Count} foliage instances and may take a while. Do you want to continue?"

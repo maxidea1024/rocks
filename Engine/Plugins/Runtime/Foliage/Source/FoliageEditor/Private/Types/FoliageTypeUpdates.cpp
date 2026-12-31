@@ -219,7 +219,7 @@ void FoliageTypeUpdates::Update(const Editors& editors, const Edit& edit) noexce
     }
 
     auto stored = UpdateFoliagePieces(editors.world, *editors.packages, *editors.assetHistory,
-                                      source.Value());
+                                      Span<const FoliageOpenType>(&source.Value(), 1));
     if (!stored) {
         Log::Warning(LogFoliageEditor,
                      "The meshes of foliage type {Type} could not be updated: {Error}", type,

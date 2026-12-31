@@ -7,10 +7,12 @@
 #include "../Tools/FoliageTypeOpener.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Containers/Array.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Foliage/FoliageAllocator.h>
 #include <Foliage/FoliageTypeActor.generated.h>
 #include <Foliage/FoliageTypeActor.h>
 #include <FoliageTools/Actors/FoliageActorPieces.h>
@@ -41,14 +43,18 @@ private:
     EditorPackageSet& packages_;
 };
 
-} // namespace
+// 다시 적을 타입 하나다.
+struct StalePieces {
+    ObjectHandle type;
+    Array<CapturedFoliagePiece> pieces{FoliageAllocator()};
+};
 
-Result<bool> UpdateFoliagePieces(World& world, EditorPackageSet& packages,
-                                 editor::TransactionHistory& history,
-                                 const FoliageOpenType& source) noexcept {
+// source의 클래스에서 뽑는다. 에셋과 다르면 참이고 out에 담는다.
+Result<bool> CaptureStalePieces(World& world, const FoliageOpenType& source,
+                                FoliageAssetOpener& opener,
+                                Array<CapturedFoliagePiece>& out) noexcept {
     using Out = Result<bool>;
     ObjectRegistry& registry = *source.registry;
-    ObjectAccessScope scope(registry.OwnerAccess());
     ClassRef<Actor> actorClass;
     auto read = WithOpenFoliageType<FoliageTypeActor>(
         source, [&actorClass](const FoliageTypeActor& type) noexcept {
@@ -69,23 +75,70 @@ Result<bool> UpdateFoliagePieces(World& world, EditorPackageSet& packages,
         return Out::Failure(pieces.Error());
     }
 
+    out = Move(pieces.Value());
+    const auto isSame =
+        HasFoliageActorPieces(registry, registry.OwnerAccess(), source.asset,
+                              static_cast<const Array<CapturedFoliagePiece>&>(out).View(), opener);
+    return isSame ? Out::Success(!isSame.Value()) : Out::Failure(isSame.Error());
+}
+
+} // namespace
+
+Result<bool> AreFoliagePiecesStale(World& world, EditorPackageSet& packages,
+                                   const FoliageOpenType& source) noexcept {
+    ObjectAccessScope scope(source.registry->OwnerAccess());
     PackageAssetOpener opener(packages);
-    const Span<const CapturedFoliagePiece> captured = pieces.Value().View();
-    auto isSame =
-        HasFoliageActorPieces(registry, registry.OwnerAccess(), source.asset, captured, opener);
-    if (!isSame || isSame.Value()) {
-        return isSame ? Out::Success(false) : Out::Failure(isSame.Error());
+    Array<CapturedFoliagePiece> pieces(FoliageAllocator());
+    return CaptureStalePieces(world, source, opener, pieces);
+}
+
+Result<usize> UpdateFoliagePieces(World& world, EditorPackageSet& packages,
+                                  editor::TransactionHistory& history,
+                                  Span<const FoliageOpenType> sources) noexcept {
+    using Out = Result<usize>;
+    ObjectRegistry& registry = packages.Registry();
+    ObjectAccessScope scope(registry.OwnerAccess());
+    PackageAssetOpener opener(packages);
+    Array<StalePieces> stale(FoliageAllocator());
+    Array<ObjectHandle> types(FoliageAllocator());
+    for (const FoliageOpenType& source : sources) {
+        StalePieces found{.type = source.asset};
+        const auto isStale = CaptureStalePieces(world, source, opener, found.pieces);
+        if (!isStale) {
+            return Out::Failure(isStale.Error());
+        }
+
+        if (!isStale.Value()) {
+            continue;
+        }
+
+        auto kept = types.TryPushBack(found.type);
+        kept = kept ? stale.TryPushBack(Move(found)) : Move(kept);
+        if (!kept) {
+            return Out::Failure(kept.Error());
+        }
+    }
+
+    if (stale.IsEmpty()) {
+        return Out::Success(0);
     }
 
     const auto store = [&]() noexcept -> Result<void> {
-        auto stored = StoreFoliageActorPieces(registry, registry.OwnerAccess(), source.asset,
-                                              captured, opener);
-        return stored ? Result<void>::Success() : Result<void>::Failure(stored.Error());
+        for (const StalePieces& each : stale) {
+            const auto stored = StoreFoliageActorPieces(registry, registry.OwnerAccess(), each.type,
+                                                        each.pieces.View(), opener);
+            if (!stored) {
+                return Result<void>::Failure(stored.Error());
+            }
+        }
+
+        return Result<void>::Success();
     };
-    auto recorded = editor::EditRecorded(history, packages, FoliagePieceUpdateTitle,
-                                         Span<const ObjectHandle>(&source.asset, 1),
-                                         editor::RecordedWrite::CreateLambda(store));
-    return recorded ? Out::Success(true) : Out::Failure(recorded.Error());
+    const auto recorded =
+        editor::EditRecorded(history, packages, FoliagePieceUpdateTitle,
+                             static_cast<const Array<ObjectHandle>&>(types).View(),
+                             editor::RecordedWrite::CreateLambda(store));
+    return recorded ? Out::Success(stale.Size()) : Out::Failure(recorded.Error());
 }
 
 } // namespace rocks

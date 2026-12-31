@@ -12,6 +12,7 @@
 #include "../Selection/FoliageSelectionState.h"
 #include "FoliageEditCommands.h"
 #include "FoliageEditText.h"
+#include "FoliageNotification.h"
 
 #include <Base/Guid.h>
 #include <Core/Delegate.h>
@@ -40,7 +41,6 @@
 #include <Platform/PlatformMath.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Application/Commands.h>
-#include <UiFramework/Notifications/NotificationInfo.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <World/World.h>
 
@@ -438,19 +438,8 @@ void FoliageEditorMode::Notify(const FoliageEditNotice& notice) noexcept {
         }
     }
 
-    ui::NotificationInfo info(FoliageAllocator());
-    info.text = FoliageEditNoticeText(notice);
-    if (IsFoliageEditFailure(notice.kind)) {
-        info.defaultState = ui::NotificationCompletionState::Fail;
-    }
-
-    if (notice.kind == FoliageEditNoticeKind::EditFailed ||
-        notice.kind == FoliageEditNoticeKind::TypeNotCreated ||
-        notice.kind == FoliageEditNoticeKind::TypesBroken) {
-        (void)services_->notifications->AddShowLogLink(info);
-    }
-
-    auto added = services_->notifications->Add(Move(info));
+    auto added =
+        services_->notifications->Add(MakeFoliageNotification(notice, *services_->notifications));
     if (!added) {
         Log::Warning(LogFoliageEditor, "A foliage notice could not be shown: {Error}",
                      ErrorCodeName(added.Error()));

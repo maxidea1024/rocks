@@ -5,7 +5,10 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "FoliageEditorLog.h"
+#include "Tools/FoliagePackageTypeOpener.h"
+#include "Types/FoliagePieceUpdate.h"
 
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
@@ -58,13 +61,17 @@ Result<void> FoliageEditorWorldService::Open(World& world,
         return Result<void>::Failure(selection.Error());
     }
 
-    return worlds_.TryPushBack(FoliageEditorWorld{&world, &history, Move(selection.Value())});
+    auto opened =
+        worlds_.TryPushBack(FoliageEditorWorld{&world, &history, Move(selection.Value())});
+    pieces_.Reset();
+    return opened;
 }
 
 void FoliageEditorWorldService::Close(const World& world) noexcept {
     for (usize index = 0; index < worlds_.Size(); ++index) {
         if (worlds_[index].world == &world) {
             (void)worlds_.TryRemoveAt(index);
+            pieces_.Reset();
             return;
         }
     }
@@ -82,6 +89,41 @@ const FoliageEditorWorld* FoliageEditorWorldService::Find(const World& world) co
 
 FoliageEditorWorld* FoliageEditorWorldService::FindMutable(const World& world) noexcept {
     return const_cast<FoliageEditorWorld*>(Find(world));
+}
+
+editor::TransactionHistory* FoliageEditorWorldService::AssetHistory() const noexcept {
+    const editor::PanelServices* const shell = modes_ != nullptr ? modes_->Services() : nullptr;
+    editor::AssetEditing* const assets =
+        shell != nullptr && shell->assets != nullptr ? shell->assets->ReimportEditing() : nullptr;
+    return assets != nullptr ? &assets->History() : nullptr;
+}
+
+bool FoliageEditorWorldService::CanUpdatePieces() const noexcept {
+    return !worlds_.IsEmpty() && services_->AssetPackages() != nullptr && AssetHistory() != nullptr;
+}
+
+Result<usize> FoliageEditorWorldService::UpdatePieces(Span<const AssetId> types) noexcept {
+    using Out = Result<usize>;
+    if (!CanUpdatePieces()) {
+        return Out::Failure(ErrorCode::NotReady);
+    }
+
+    EditorPackageSet& packages = *services_->AssetPackages();
+    FoliagePackageTypeOpener opener(packages);
+    Array<FoliageOpenType> sources(FoliageAllocator());
+    for (const AssetId& type : types) {
+        const auto source = opener.Open(type);
+        if (!source) {
+            return Out::Failure(source.Error());
+        }
+
+        if (auto kept = sources.TryPushBack(source.Value()); !kept) {
+            return Out::Failure(kept.Error());
+        }
+    }
+
+    return UpdateFoliagePieces(*worlds_[0].world, packages, *AssetHistory(),
+                               static_cast<const Array<FoliageOpenType>&>(sources).View());
 }
 
 Result<void> FoliageEditorWorldService::Started(void* context, World& world,
@@ -123,6 +165,7 @@ void FoliageEditorWorldService::PackagesChanged(void* context, World& world,
                                        .isLevelEditable = service.CanEditLevel()});
     }
 
+    service.pieces_.Note(packages);
     (void)service.packagesListener_.ExecuteIfBound(packages);
 }
 
@@ -133,15 +176,19 @@ void FoliageEditorWorldService::Tick(void* context, World& world) noexcept {
         return;
     }
 
-    const editor::PanelServices* const shell =
-        service.modes_ != nullptr ? service.modes_->Services() : nullptr;
-    editor::AssetEditing* const assets =
-        shell != nullptr && shell->assets != nullptr ? shell->assets->ReimportEditing() : nullptr;
+    editor::TransactionHistory* const assetHistory = service.AssetHistory();
     state->updates.Run({.world = world,
                         .levelHistory = *state->history,
                         .isLevelEditable = service.CanEditLevel(),
                         .packages = service.services_->AssetPackages(),
-                        .assetHistory = assets != nullptr ? &assets->History() : nullptr});
+                        .assetHistory = assetHistory});
+    if (service.worlds_[0].world == &world) {
+        // 고친 타입의 메시는 위에서 이미 맞췄다.
+        service.pieces_.Run({.world = world,
+                             .packages = service.services_->AssetPackages(),
+                             .assetHistory = assetHistory,
+                             .scripts = FoliageScriptProgram::Of(world)});
+    }
 }
 
 } // namespace rocks

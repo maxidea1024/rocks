@@ -5,7 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../FoliageEditorLog.h"
-#include "../Mode/FoliageEditText.h"
+#include "../Mode/FoliageNotification.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -262,16 +262,11 @@ Result<AssetId> FoliageAssetRegistration::Create(const FoliageTypeCreateArgs& ar
 }
 
 void FoliageAssetRegistration::NotifyFailure() noexcept {
-    if (notifications_ == nullptr) {
-        return;
+    if (notifications_ != nullptr) {
+        // 띄우지 못하면 Add가 까닭을 남긴다.
+        (void)notifications_->Add(MakeFoliageNotification(
+            {.kind = FoliageEditNoticeKind::TypeNotCreated}, *notifications_));
     }
-
-    ui::NotificationInfo info(FoliageAllocator());
-    info.text = FoliageEditNoticeText({.kind = FoliageEditNoticeKind::TypeNotCreated});
-    info.defaultState = ui::NotificationCompletionState::Fail;
-    (void)notifications_->AddShowLogLink(info);
-    // 띄우지 못하면 Add가 까닭을 남긴다.
-    (void)notifications_->Add(Move(info));
 }
 
 } // namespace rocks

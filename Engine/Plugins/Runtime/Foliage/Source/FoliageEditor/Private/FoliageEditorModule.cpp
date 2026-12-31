@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "Assets/FoliageAssetRegistration.h"
+#include "Details/FoliageTypeLayouts.h"
 #include "FoliageEditorLog.h"
 #include "FoliageEditorWorldService.h"
 #include "Mode/FoliageEditCommands.h"
@@ -21,6 +22,7 @@
 #include <EditorViewport/Modes/EditorModeToken.h>
 #include <Foliage/FoliageAllocator.h>
 #include <FoliageEditor/FoliageEditorUserSettings.generated.h>
+#include <Inspector/InspectorModuleApi.h>
 #include <LevelEditor/LevelEditorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
@@ -71,6 +73,22 @@ public:
             return registered;
         }
 
+        auto* inspector = context.Loader().Find<editor::InspectorModuleApi>(
+            editor::InspectorModuleApi::ModuleName);
+        if (inspector == nullptr) {
+            Log::Error(LogFoliageEditor, "The foliage editor needs the module {Module}",
+                       StringView(editor::InspectorModuleApi::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto registered =
+                layouts_.Register(inspector->ClassLayouts(), service_, shell->Notifications());
+            !registered) {
+            Log::Error(LogFoliageEditor, "The foliage details could not be registered: {Error}",
+                       ErrorCodeName(registered.Error()));
+            return registered;
+        }
+
         auto serviceToken = service_.Register(shell->WorldServices(), context.Lease());
         if (!serviceToken) {
             Log::Error(LogFoliageEditor,
@@ -94,6 +112,7 @@ public:
     void Shutdown() noexcept override {
         // 모드가 서비스와 명령을 쓴다.
         modeToken_.Reset();
+        layouts_.Release();
         serviceToken_.Reset();
         assets_.Release();
         commandsToken_.Reset();
@@ -121,6 +140,7 @@ private:
     editor::CommandSetToken commandsToken_;
     FoliageAssetRegistration assets_;
     FoliageEditorWorldService service_;
+    FoliageTypeLayouts layouts_;
     editor::EditorWorldServiceToken serviceToken_;
     editor::EditorModeToken modeToken_;
 };
