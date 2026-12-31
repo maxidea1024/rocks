@@ -12,10 +12,10 @@ reuses it for the build.
 Usage: Setup.bat [-Check] [-Yes] [-WithIde] [-Android] [-ToolchainRoot <directory>] [-Skip <step name>,...]
   -Check          Check only. Exit code 0 when everything passes, 1 otherwise.
   -Yes            Install without asking.
-  -WithIde        Also check and install the Visual Studio IDE with the components in .vsconfig.
+  -WithIde        Also check and install the Visual Studio IDE with the components in .vsconfig, and generate Rocks.slnx.
   -Android        Also check and install the pinned Android NDK.
   -ToolchainRoot  Where LLVM, clang-format and ISPC are unpacked (default %LOCALAPPDATA%\Rocks\toolchains).
-  -Skip           Leave out the named steps (for example 'FXC SDK' on machines that never run shader tests; CI uses it).
+  -Skip           Leave out the named steps (for example 'Third-party' on machines that need no shader tools or browser).
   -SelfTest       Run the unit checks of this script and exit.
 #>
 [CmdletBinding()]
@@ -36,18 +36,20 @@ $BuildCommand = 'dotnet msbuild Rocks.proj -t:Test -p:Configuration=Debug -p:Roc
 # Registry location of the user environment (HKCU). Self tests pass a scratch subkey instead.
 $UserEnvironmentKey = 'Environment'
 
-# Components the build needs, installed as Build Tools for Visual Studio when no Visual Studio exists. SDK 10.0.22621 carries the pinned
-# FXC (d3dcompiler_47.dll, Engine/Source/ThirdParty/D3DCompiler/ThirdParty.json) that shader tests bootstrap. The IDE components (Clang
+# Components the build needs, installed as Build Tools for Visual Studio when no Visual Studio exists. The IDE components (Clang
 # IntelliSense) are in .vsconfig, which -WithIde installs and Visual Studio reads when it opens the repository.
 $VsToolsComponent = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
 $WindowsSdkComponent = 'Microsoft.VisualStudio.Component.Windows11SDK.26100'
-$FxcSdkComponent = 'Microsoft.VisualStudio.Component.Windows11SDK.22621'
-$VcComponents = @($VsToolsComponent, $WindowsSdkComponent, $FxcSdkComponent)
+$VcComponents = @($VsToolsComponent, $WindowsSdkComponent)
 $BuildToolsComponents = @('Microsoft.VisualStudio.Workload.VCTools') + $VcComponents
 
 # Shown when an automatic install cannot run or fails without a more specific next step.
 $ManualGuide = 'follow appendix A of Docs/Guides/BuildEnvironment.ko.md (manual install)'
 $NetworkHint = 'check the network or proxy (HTTPS_PROXY) and run Setup again'
+$BuildCli = Join-Path $RocksRoot 'out\dotnet\bin\Rocks.Build.Cli\Debug\net10.0\Rocks.Build.Cli.dll'
+
+# Exit code of `Rocks.Build.Cli bootstrap --check true` when libraries are missing (ThirdPartyBootstrapCommand.MissingExitCode).
+$ThirdPartyMissingExitCode = 3
 
 # Self tests set this to keep the fake runs of the main flow quiet.
 $script:RocksQuiet = $false
@@ -249,6 +251,18 @@ function Invoke-RocksBuildScript([string] $Script, [string[]] $Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "Build/$Script failed with exit code $LASTEXITCODE. Next: read its message above; for download errors $NetworkHint." }
 }
 
+# Steps that run the build tools need the programs and variables earlier steps installed; this process still has the environment it started with.
+function Update-RocksProcessEnvironment {
+    $fresh = Get-RocksNewShellPath
+    if (-not $env:Path.StartsWith($fresh)) { $env:Path = $fresh + ';' + $env:Path }
+    # Setup speaks English, and so do the tools it runs.
+    $env:DOTNET_CLI_UI_LANGUAGE = 'en'
+    foreach ($name in @('ROCKS_CLANG_FORMAT', 'ROCKS_ISPC')) {
+        $value = Get-RocksEnvironmentValue $name
+        if ($value) { [Environment]::SetEnvironmentVariable($name, $value) }
+    }
+}
+
 # --- Checks -----------------------------------------------------------------------------------------------------------------------------
 
 function Get-RocksToolchainTable { return Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Toolchain.json') -Raw | ConvertFrom-Json }
@@ -440,28 +454,6 @@ function Get-RocksBuildToolsStatus {
     return New-RocksStatus $true "$name, MSVC $(Split-Path -Leaf $tools), Windows SDK $($sdk[0].Name)"
 }
 
-# The pinned FXC source file (Engine/Source/ThirdParty/D3DCompiler/ThirdParty.json), as a full path in the Windows SDK.
-function Get-RocksFxcSource {
-    $manifest = Get-Content -LiteralPath (Join-Path $RocksRoot 'Engine/Source/ThirdParty/D3DCompiler/ThirdParty.json') -Raw | ConvertFrom-Json
-    $file = @($manifest.hosts.'windows-x64'.files)[0]
-    $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
-    return [pscustomobject]@{ Path = (Join-Path $kits ($file.sdkPath -replace '/', '\')); Sdk = $manifest.sdk.version }
-}
-
-# Windows SDK 10.0.22621 for the pinned FXC. Only shader tests need it (bootstrap copies the file); the build itself does not.
-function Get-RocksFxcSdkStatus {
-    $install = {
-        param($d)
-        $target = Get-RocksVsInstance
-        if (-not $target) { $target = Get-RocksVsAnyInstance }
-        if ($target) { Install-RocksVsModify $target.installationPath (ConvertTo-RocksVsAdd @($FxcSdkComponent)); return }
-        Install-RocksBuildTools
-    }
-    $fxc = Get-RocksFxcSource
-    if (-not (Test-Path -LiteralPath $fxc.Path -PathType Leaf)) { return New-RocksStatus $false "Windows SDK $($fxc.Sdk) not found ($($fxc.Path))" $install }
-    return New-RocksStatus $true "Windows SDK $($fxc.Sdk) ($(Split-Path -Leaf $fxc.Path))"
-}
-
 # Visual Studio IDE for editing (-WithIde): Community or a higher edition with the components in .vsconfig (Clang IntelliSense and the C++
 # tools). The step runs before the build tools step so a new IDE also provides the build tools.
 function Get-RocksVsIdeStatus {
@@ -608,6 +600,70 @@ function Get-RocksAndroidStatus {
     return New-RocksStatus $true "NDK $version at $ndk"
 }
 
+# Prebuilt libraries (shader compilers, browser, upscalers) in the per-user store. The build CLI knows what is missing; before the tools are
+# built the most that can be downloaded, read from the manifests, is shown instead so the question is asked with the amount in view.
+function Get-RocksThirdPartyStatus {
+    $install = {
+        Update-RocksProcessEnvironment
+        $dotnet = Find-RocksExecutable 'dotnet' $env:Path
+        if (-not $dotnet) { throw 'the .NET SDK is required for this step. Next: let Setup install it, then run Setup again.' }
+        # Builds the tools when needed, then downloads. Libraries already in the store are kept, so running it again continues.
+        & $dotnet msbuild (Join-Path $RocksRoot 'Rocks.proj') '-t:ThirdPartyBootstrap' '-v:minimal' '-nologo' '-tl:off'
+        if ($LASTEXITCODE -ne 0) {
+            throw "the download did not finish. Next: read the message above; for download errors $NetworkHint. Libraries that finished are kept."
+        }
+    }
+    $unknown = "at most $(Format-RocksDownload (Get-RocksThirdPartyLimit))"
+    $dotnet = Find-RocksExecutable 'dotnet' (Get-RocksNewShellPath)
+    if (-not $dotnet -or -not (Test-Path -LiteralPath $BuildCli -PathType Leaf)) { return New-RocksStatus $false "known after the first tool build; $unknown" $install }
+    $result = Invoke-RocksNative $dotnet @($BuildCli, 'bootstrap', '--root', $RocksRoot, '--check', 'true')
+    $last = @(($result.StdOut -split "`r?`n") | Where-Object { $_.Trim() }) | Select-Object -Last 1
+    if ($result.ExitCode -eq 0) { return New-RocksStatus $true $last }
+    if ($result.ExitCode -eq $ThirdPartyMissingExitCode) {
+        return New-RocksStatus $false (ConvertTo-RocksThirdPartyDetail $last) $install
+    }
+
+    # Tools older than this checkout, or a damaged store directory; the install rebuilds the tools and repeats the message.
+    return New-RocksStatus $false "check failed: $(Get-RocksFirstLine ($result.StdErr + "`n" + $result.StdOut))" $install
+}
+
+# The last line of `bootstrap --check true` ("A, B missing, 277 MB to download") with the time added.
+function ConvertTo-RocksThirdPartyDetail([string] $Line) {
+    if ($Line -notmatch '^(?<names>.*), (?<megabytes>\d+) MB to download$') { return $Line }
+    return $Matches['names'] + '; ' + (Format-RocksDownload ([long] $Matches['megabytes']))
+}
+
+function Format-RocksDownload([long] $Megabytes) {
+    $minutes = [math]::Max(1, [math]::Ceiling($Megabytes * 8 / 100 / 60))
+    return "$Megabytes MB to download (about $minutes min at 100 Mbit/s)"
+}
+
+# Megabytes this host downloads into an empty store: the archive, the package that replaces an SDK file, or each file with its own URL.
+function Get-RocksThirdPartyLimit {
+    $bytes = [long] 0
+    foreach ($manifest in @(Get-ChildItem -Path (Join-Path $RocksRoot '*\Source\ThirdParty\*\ThirdParty.json'))) {
+        $json = ConvertFrom-RocksJson (Get-Content -LiteralPath $manifest.FullName -Raw)
+        if (-not $json.PSObject.Properties['kind'] -or $json.kind -ne 'binary' -or -not $json.hosts.PSObject.Properties['windows-x64']) { continue }
+        $target = $json.hosts.'windows-x64'
+        if ($target.PSObject.Properties['archive']) { $bytes += $target.archive.size }
+        elseif ($json.PSObject.Properties['sdk']) { if ($json.sdk.PSObject.Properties['package']) { $bytes += $json.sdk.package.size } }
+        else { foreach ($file in $target.files) { $bytes += $file.size } }
+    }
+
+    return [long] [math]::Ceiling($bytes / 1000000)
+}
+
+# Visual Studio solution of the repository (-WithIde). It is generated, not committed; later changes to the modules need GenerateProjectFiles.bat.
+function Get-RocksSolutionStatus {
+    $solution = Join-Path $RocksRoot 'Rocks.slnx'
+    $install = {
+        Update-RocksProcessEnvironment
+        Invoke-RocksBuildScript 'GenerateProjectFiles.ps1' @()
+    }
+    if (-not (Test-Path -LiteralPath $solution -PathType Leaf)) { return New-RocksStatus $false 'Rocks.slnx is not generated yet (takes a few minutes)' $install }
+    return New-RocksStatus $true "$solution (run GenerateProjectFiles.bat to refresh it)"
+}
+
 # --- Main flow -------------------------------------------------------------------------------------------------------------------------
 
 function Write-RocksLine([int] $Index, [int] $Count, [string] $Name, [string] $State, [string] $Detail) {
@@ -674,6 +730,9 @@ function Invoke-RocksSetup($Steps, [bool] $CheckOnly, [bool] $AssumeYes, [script
     }
 
     Write-RocksText ''
+    # The build tools and scripts write UTF-8 when the console says so; without this, Windows PowerShell garbles paths outside the ANSI code page.
+    $encoding = [Console]::OutputEncoding
+    try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
     foreach ($index in $pending) {
         $step = $Steps[$index]
         $status = Invoke-RocksStepCheck $step
@@ -690,7 +749,8 @@ function Invoke-RocksSetup($Steps, [bool] $CheckOnly, [bool] $AssumeYes, [script
 
         Write-RocksLine ($index + 1) $Steps.Count $step.Name 'installing' ''
         try {
-            & $status.Install $status.Data
+            # The output of the programs it runs is shown as it comes; left in the pipeline it would become part of this function's result.
+            & $status.Install $status.Data | ForEach-Object { Write-RocksText "        $_" }
             Write-RocksLine ($index + 1) $Steps.Count $step.Name 'installed' ''
         }
         catch {
@@ -700,6 +760,7 @@ function Invoke-RocksSetup($Steps, [bool] $CheckOnly, [bool] $AssumeYes, [script
         }
     }
 
+    try { [Console]::OutputEncoding = $encoding } catch { }
     Write-RocksText ''
     Write-RocksText 'Checking again:'
     $results = Invoke-RocksChecks $Steps
@@ -727,6 +788,8 @@ function New-RocksFakeStep([string] $Name, [hashtable] $State, [bool] $Installab
             $install = {
                 param($d)
                 $d.State['installs'] += @($d.Name)
+                # Real installs run programs whose output reaches the pipeline.
+                'fake output'
                 if ($d.Fails) { throw 'fake failure' }
                 $d.State[$d.Name] = $true
             }
@@ -778,8 +841,6 @@ function Invoke-RocksSelfTest {
     Assert-Rocks (@($VcComponents | Where-Object { $ide -notcontains $_ }).Count -eq 0) 'vs: .vsconfig has every build component (an IDE install also builds)'
     Assert-Rocks ($ide -contains 'Microsoft.VisualStudio.Component.VC.Llvm.Clang' -and $ide -contains 'Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset') 'vs: .vsconfig has the Clang IDE components'
     Assert-Rocks ((Get-RocksVsRange) -match '^\[\d+\.\d+,\)$') 'vs: version range from Build/Toolchain.json'
-    $fxc = Get-RocksFxcSource
-    Assert-Rocks ($fxc.Path -like "*\bin\$($fxc.Sdk)\x64\d3dcompiler_47.dll" -and $FxcSdkComponent -like "*SDK.$((($fxc.Sdk) -split '\.')[2])") 'fxc: pinned file is the versioned copy of the SDK the wizard installs'
     Assert-Rocks ((Get-RocksToolsetVersion 'C:\x\14.52.37025') -eq [version] '14.52.37025' -and $null -eq (Get-RocksToolsetVersion 'C:\x\latest')) 'vs: toolset directory version'
 
     Assert-Rocks ((Join-RocksPathFront 'C:\a;C:\b' 'C:\llvm\bin') -eq 'C:\llvm\bin;C:\a;C:\b') 'path: prepend'
@@ -814,6 +875,14 @@ function Invoke-RocksSelfTest {
     Assert-Rocks ((ConvertTo-RocksArgument 'C:\dir with space\') -eq '"C:\dir with space\\"') 'argument: trailing backslash'
     Assert-Rocks ((ConvertTo-RocksArgument 'a"b') -eq '"a\"b"') 'argument: quote'
     Assert-Rocks ((ConvertTo-RocksArgument '') -eq '""') 'argument: empty'
+
+    # The amount shown before the question comes from the manifests; the build CLI reports the same exit code Setup looks for.
+    Assert-Rocks ((Get-RocksThirdPartyLimit) -gt 0) 'third-party: the manifests give a download size'
+    Assert-Rocks ((Format-RocksDownload 598) -eq '598 MB to download (about 1 min at 100 Mbit/s)') 'third-party: download text'
+    Assert-Rocks ((Format-RocksDownload 1500) -match 'about 2 min') 'third-party: minutes are rounded up'
+    Assert-Rocks ((ConvertTo-RocksThirdPartyDetail 'A, B missing, 277 MB to download') -eq 'A, B missing; 277 MB to download (about 1 min at 100 Mbit/s)') 'third-party: detail of a check'
+    $command = Get-Content -LiteralPath (Join-Path $RocksRoot 'Programs\Rocks.Build.Cli\ThirdPartyBootstrapCommand.cs') -Raw
+    Assert-Rocks ($command -match "MissingExitCode = $ThirdPartyMissingExitCode;") 'third-party: exit code matches the build CLI'
 
     # Main flow with fake steps: asks once, installs only what is missing, checks each step again before installing it, and returns the
     # exit code of the final check.
@@ -894,11 +963,13 @@ $steps = @(
 if ($WithIde) { $steps += @{ Name = 'VS IDE'; Check = { Get-RocksVsIdeStatus } } }
 $steps += @(
     @{ Name = 'C++ build tools'; Check = { Get-RocksBuildToolsStatus } },
-    @{ Name = 'FXC SDK'; Check = { Get-RocksFxcSdkStatus } },
     @{ Name = 'LLVM'; Check = { Get-RocksLlvmStatus } },
     @{ Name = 'clang-format'; Check = { Get-RocksClangFormatStatus } },
     @{ Name = 'ISPC'; Check = { Get-RocksIspcStatus } })
 if ($Android) { $steps += @{ Name = 'Android NDK'; Check = { Get-RocksAndroidStatus } } }
+# These two run the build tools, so they come after everything the tools need.
+$steps += @{ Name = 'Third-party'; Check = { Get-RocksThirdPartyStatus } }
+if ($WithIde) { $steps += @{ Name = 'VS solution'; Check = { Get-RocksSolutionStatus } } }
 $unknown = @($Skip | Where-Object { $name = $_; -not @($steps | Where-Object { $_.Name -eq $name }) })
 if ($unknown.Count -gt 0) { Write-Host "Unknown step in -Skip: $($unknown -join ', ')"; exit 2 }
 $steps = @($steps | Where-Object { $Skip -notcontains $_.Name })

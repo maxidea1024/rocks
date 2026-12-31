@@ -531,6 +531,34 @@ internal static partial class SelfTests
             Verify.That(actual == expected, $"LP2 warnings differ\nexpected: {expected}\nactual: {actual}");
         });
 
+        // UI 헤더의 public 필드는 LP1(ui 항목)만 본다. LP1과 LP2는 같은 헤더를 다른 폴더에서 찾으므로 경로 구분자가 섞이는
+        // Windows에서도 같은 파일로 알아야 한다.
+        suite.Add("Policy.LocalizationPropertyInUiHeader", () =>
+        {
+            using TemporaryDirectory temporary = new();
+            temporary.Write(LocalizationProbeHeader,
+                "struct Item {\n    ROCKS_PROPERTY()\n    String name;\n\nprivate:\n    ROCKS_PROPERTY()\n    String hidden;\n};\n");
+            string Allow(string publicProperty) => string.Join('\n',
+                "{",
+                "  ui: [{symbol: \"Item\", name: \"name\", reason: \"identifier\"}],",
+                "  properties: [",
+                "    {symbol: \"Item\", name: \"hidden\", reason: \"identifier\"},",
+                publicProperty,
+                "  ],",
+                "}",
+                "");
+            temporary.Write(PolicyChecks.LocalizationAllowListPath, Allow(""));
+            LocalizationPolicyResult clean = PolicyChecks.LocalizationPolicy(temporary.Root);
+            NoFailures(clean.Failures);
+            Verify.That(clean.Warnings.Count == 0, $"a public field of a UI header is checked twice\n{string.Join('\n', clean.Warnings)}");
+
+            temporary.Write(PolicyChecks.LocalizationAllowListPath,
+                Allow("    {symbol: \"Item\", name: \"name\", reason: \"identifier\"},"));
+            IReadOnlyList<CheckFailure> failures = PolicyChecks.LocalizationPolicy(temporary.Root).Failures;
+            Verify.That(failures.Count == 1 && failures[0].Rule == PolicyChecks.LocalizationAllowListRule && failures[0].Line == 5,
+                $"a duplicate properties entry of a UI header field must be reported\n{string.Join('\n', failures)}");
+        });
+
         suite.Add("Policy.LocalizationFixedFromValue", () =>
         {
             using TemporaryDirectory temporary = new();

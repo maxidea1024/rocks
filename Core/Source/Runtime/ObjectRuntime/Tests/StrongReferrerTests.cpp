@@ -279,7 +279,8 @@ TEST(StrongReferrers_BusyDuringConstruction) {
 }
 
 // 필드 대응: 대상이 든 최상위 참조 필드마다 (owner, 필드, 모양, 수)를 내고(owner 끝에), 기록할 수
-// 없는 자리(정적 배열 slots·struct bundle 안 참조)의 간선은 모양 None 항목 하나로 합쳐 낸다.
+// 없는 자리(정적 배열 slots의 두 칸)의 간선은 모양 None 항목 하나로 합쳐 낸다. 배열을 담은 struct
+// bundle은 기록할 수 있으므로 모양 Struct다(17.11절 ST4c3a4).
 TEST(StrongReferrers_CollectMapsFieldsAndUnsupported) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
@@ -310,10 +311,12 @@ TEST(StrongReferrers_CollectMapsFieldsAndUnsupported) {
     CHECK(named->shape == UndoReferenceShape::Map && named->edgeCount == 1);
 
     REQUIRE(fixture.EditHolder(fixture.holder, [&](AssignHolder& object) noexcept {
-        auto set = fixture.registry.SetReference(fixture.access, fixture.holder, object.slots[1],
-                                                 targets[0]);
-        if (!set) {
-            return set;
+        for (ObjectRef<AssignTarget>& slot : object.slots) {
+            if (auto set =
+                    fixture.registry.SetReference(fixture.access, fixture.holder, slot, targets[0]);
+                !set) {
+                return set;
+            }
         }
 
         return fixture.registry.SetReference(fixture.access, fixture.holder, object.bundle.lead,
@@ -321,9 +324,13 @@ TEST(StrongReferrers_CollectMapsFieldsAndUnsupported) {
     }) == ErrorCode::None);
     found.Clear();
     REQUIRE(CollectStrongReferrers(fixture.registry, fixture.access, first, found));
-    REQUIRE(found.Size() == 4);
-    CHECK(found[3].owner == fixture.holder && found[3].field == Guid{});
-    CHECK(found[3].shape == UndoReferenceShape::None && found[3].edgeCount == 2);
+    REQUIRE(found.Size() == 5);
+    const StrongReferenceField* bundle = entryOf(fixture.Id("bundle"));
+    REQUIRE(bundle);
+    CHECK(bundle->owner == fixture.holder && bundle->shape == UndoReferenceShape::Struct);
+    CHECK(bundle->edgeCount == 1);
+    CHECK(found[4].owner == fixture.holder && found[4].field == Guid{});
+    CHECK(found[4].shape == UndoReferenceShape::None && found[4].edgeCount == 2);
 
     // 아무도 가리키지 않으면 비어 있다.
     found.Clear();

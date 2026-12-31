@@ -12734,8 +12734,11 @@ void CheckLayeredStorages(graphics::Device& device, Allocator& allocator,
         printf("    scene LS: this device has no layered surface storage\n");
     }
 
+    // Dynamic 실행의 GBuffer 저장이다(Rect 실행과 견준다).
+    LayeredSceneImages point(allocator);
+    bool pointDrawn = false;
     for (const LayeredSceneLighting lighting :
-         {LayeredSceneLighting::Dynamic, LayeredSceneLighting::Baked}) {
+         {LayeredSceneLighting::Dynamic, LayeredSceneLighting::Rect, LayeredSceneLighting::Baked}) {
         LayeredSceneImages gbuffer(allocator);
         LayeredSceneImages forward(allocator);
         LayeredSceneImages layered(allocator);
@@ -12754,6 +12757,15 @@ void CheckLayeredStorages(graphics::Device& device, Allocator& allocator,
 
         if (layeredSupported && run(LayeredSceneRun::Layered, layered)) {
             CheckLayeredScene(gbuffer, layered, lighting, &Check);
+        }
+
+        if (lighting == LayeredSceneLighting::Rect && pointDrawn) {
+            CheckRectLayeredScene(point, gbuffer, &Check);
+        }
+
+        if (lighting == LayeredSceneLighting::Dynamic) {
+            point = Move(gbuffer);
+            pointDrawn = true;
         }
     }
 }
@@ -29182,7 +29194,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     out.irisNormal = content.irisNormal;
     out.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
-        out.lights[index] = ShadingModelLight(index, false, out.kind);
+        out.lights[index] =
+            ShadingModelLight(index, false, out.rectLight ? ShadingModelSceneKind::Rect : out.kind);
         ApplyRectSceneTexture(content, out.kind, out.lights[index]);
         ApplyIesSceneProfile(content, out, out.lights[index]);
         ApplyLightFunctionScene(out, out.lights[index]);
@@ -35756,6 +35769,23 @@ UniquePtr<ShadingModelSceneReadback> NewSceneReadback(Allocator& allocator) noex
     return Move(made.Value());
 }
 
+// 장면 comparison(H·I·J·K)의 point 자리를 rect light로 바꾼 판을 그려 CPU 식과 대조한다(셰이더
+// 시스템 16.7절 SSD113 — 장면 O에 없는 셰이딩 모델).
+void RunRectLightModels(const char* label, graphics::Device& device, Allocator& allocator,
+                        render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                        render::ShaderSet& projectShaders,
+                        const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                        const MaterialMesh& cube, Span<const SceneInstance> cubes,
+                        const ShadingModelSceneReadback& comparison,
+                        Array<render::RenderHandle>& removals) noexcept {
+    const UniquePtr<ShadingModelSceneReadback> rectRun = NewSceneReadback(allocator);
+    rectRun->kind = comparison.kind;
+    rectRun->rectLight = true;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube, cubes, false, false, removals, *rectRun);
+    CheckRectLightModels(label, comparison, *rectRun, &Check);
+}
+
 // 장면 U(35.4절 RS11a)를 그려 대조한다: 간접광 세기 1·0.5·0 판과 GI 요청 판 셋(세기 1)이다.
 // readback이 커서 heap에 둔다(RunContactShadowScenes와 같다).
 ROCKS_NOINLINE void RunIndirectLightingScenes(const char* name, graphics::Device& device,
@@ -37982,6 +38012,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckSubsurfaceTiles(name, profileRun, allocator, &Check);
                 CheckSubsurfaceSeparable(name, profileRun, allocator, &Check);
                 CheckSubsurfaceBurley(name, profileRun, allocator, &Check);
+                RunRectLightModels(
+                    name, device, allocator, handles, *resources.Shaders(),
+                    *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(SubsurfaceProfileCubes, SubsurfaceProfileCubeCount),
+                    profileRun, removals);
             }
 
             // 장면 J(Eye — TangentOutput 출력 큐브와 출력 없는 큐브, 그림자 프레임)를 그려 대조한다
@@ -37998,6 +38033,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      removals, eyeRun);
                 CheckEyeScene(name, eyeRun, &Check);
                 CheckShadingModelIndirect(name, eyeRun, allocator);
+                RunRectLightModels(name, device, allocator, handles, *resources.Shaders(),
+                                   *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                   content, cube, Span<const SceneInstance>(EyeCubes, EyeCubeCount),
+                                   eyeRun, removals);
                 // 장면 K(Hair — 큐브 둘, 그림자 프레임, 32.11절 RS9c)다.
                 const UniquePtr<ShadingModelSceneReadback> hairRunOwned =
                     NewSceneReadback(allocator);
@@ -38010,6 +38049,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      true, removals, hairRun);
                 CheckHairScene(name, hairRun, &Check);
                 CheckShadingModelIndirect(name, hairRun, allocator);
+                RunRectLightModels(
+                    name, device, allocator, handles, *resources.Shaders(),
+                    *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(HairCubes, HairCubeCount), hairRun, removals);
                 // 장면 L(ThinTranslucent — 배경만 한 번, 배경 + ThinTranslucent 큐브 한 번, 32.12절
                 // RS9d2)이다.
                 const UniquePtr<ShadingModelSceneReadback> thinBackdropOwned =
@@ -38072,6 +38115,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     false, false, removals, normalRun);
                 CheckClearCoatNormalScene(name, normalRun, &Check);
                 CheckShadingModelIndirect(name, normalRun, allocator);
+                RunRectLightModels(
+                    name, device, allocator, handles, *resources.Shaders(),
+                    *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ClearCoatNormalCubes, ClearCoatNormalCubeCount),
+                    normalRun, removals);
                 // 장면 J 켬 갈래(32.10.4절 RS9b5b — 같은 프로젝트가 Eye 홍채 법선도 켠다)다.
                 const UniquePtr<ShadingModelSceneReadback> irisRunOwned =
                     NewSceneReadback(allocator);

@@ -30,10 +30,6 @@ int failures = 0;
 // Engine/Content의 엔진 기본 머티리얼을 색인·쿠킹하지 않는다 — AssetSystem 10.4절 EC2 세부 5, MaterialSystem 11.3절 EC4b).
 string toolRoot = Path.Combine(Path.GetTempPath(), $"rocks-commandlet-engine-{Environment.ProcessId}");
 string toolExecutable = EngineCookLayout(executable, toolRoot);
-// 실행 파일에 실린 견본 플러그인 하나만 격리한 엔진에 둔다(기술자만 — 모듈은 실행 파일 안에 있다).
-const string SamplePluginFile = "Engine/Plugins/Samples/UiInventorySample/UiInventorySample.rocksplugin";
-Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(toolRoot, SamplePluginFile))!);
-File.Copy(Path.Combine(FindRepositoryRoot(executable).FullName, SamplePluginFile), Path.Combine(toolRoot, SamplePluginFile), true);
 
 async Task Check(string label, string[] arguments, int exit, string stdout, string stderr, string? directory = null)
 {
@@ -66,11 +62,11 @@ async Task CheckScriptModuleAsync(string directory)
     Directory.CreateDirectory(Path.Combine(source, "Racing"));
     File.WriteAllText(password, "module password\n");
     File.WriteAllText(Path.Combine(source, "Game", "SparksPackage.json5"), "{ name: \"Game\", sparks: 1, profile: \"core\" }\n");
-    File.WriteAllText(Path.Combine(source, "Game", "Laps.spark"), "fn Laps(count: int) -> int {\n    return count + 1;\n}\n");
+    File.WriteAllText(Path.Combine(source, "Game", "Laps.spark"), "fn Laps(count: int): int {\n    return count + 1;\n}\n");
     File.WriteAllText(Path.Combine(source, "Racing", "SparksPackage.json5"),
         "{ name: \"Racing\", sparks: 1, profile: \"core\", dependencies: [\"Game\"] }\n");
     File.WriteAllText(Path.Combine(source, "Racing", "Track.spark"),
-        "import Game.Laps;\n\nfn Finish(count: int) -> int {\n    return Laps(count);\n}\n");
+        "import Game.Laps;\n\nfn Finish(count: int): int {\n    return Laps(count);\n}\n");
     ProcessResult built = await ProcessRunner.RunAsync(new(sparksCli, ["build", source, "--out", output, "--program", list],
         directory, Timeout: TimeSpan.FromSeconds(30)));
     Console.WriteLine($"script-module build: {(built.ExitCode == 0 ? "PASS" : "FAIL")}");
@@ -2747,11 +2743,14 @@ static string EngineCookLayout(string executable, string root)
 
     // 빈 엔진 필수 목록이다(저장소 목록의 엔진 기본 머티리얼은 Content 없는 배치에서 찾을 수 없다).
     File.WriteAllText(Path.Combine(root, "Engine", "Config", "EngineContent.json5"), "{\"requiredAssets\": []}\n");
-    // 견본 플러그인의 기술자다(asset-list linked plugin — 모듈은 실행 파일에 링크돼 있고 콘텐츠는 없다).
-    string samplePlugin = Path.Combine("Engine", "Plugins", "Samples", "UiInventorySample");
-    Directory.CreateDirectory(Path.Combine(root, samplePlugin));
-    File.Copy(Path.Combine(repository.FullName, samplePlugin, "UiInventorySample.rocksplugin"),
-        Path.Combine(root, samplePlugin, "UiInventorySample.rocksplugin"), true);
+    // 시험 프로젝트가 켜는 플러그인의 기술자다(asset-list linked plugin, asset-import-unreal). 모듈은 실행 파일에 링크돼 있다.
+    foreach (string plugin in new[] { Path.Combine("Samples", "UiInventorySample"), Path.Combine("Importers", "UnrealExchange") })
+    {
+        string folder = Path.Combine("Engine", "Plugins", plugin);
+        string file = $"{Path.GetFileName(plugin)}.rocksplugin";
+        Directory.CreateDirectory(Path.Combine(root, folder));
+        File.Copy(Path.Combine(repository.FullName, folder, file), Path.Combine(root, folder, file), true);
+    }
 
     string bin = Path.Combine(root, "bin");
     Directory.CreateDirectory(bin);

@@ -31,6 +31,7 @@ enum VirtualShadowTestLight : rocks::uint32 {
     VirtualShadowTestLightCount
 };
 
+// 햇빛이 나아가는 방향이다. RenderLightDesc::direction은 이 반대(빛이 오는 쪽)다.
 inline constexpr rocks::Vec3d VirtualShadowTestSunDirection{0.0, 0.6, -0.8};
 // 방향광의 가까운 면(512000 cm)보다 앞인 물체의 거리(cm)다.
 inline constexpr double VirtualShadowTestHighDistance = 600000.0;
@@ -79,6 +80,11 @@ public:
     // 마지막 VisitPages나 Compare가 읽은 페이지 기록이다(페이지마다 VirtualShadowRecordWords칸).
     rocks::Span<const rocks::uint32> Records() const noexcept {
         return records_.View();
+    }
+
+    // 이 프레임의 페이지 표다. EndPages가 내보낸 것이라 시험이 다시 내보내거나 회수하지 않는다.
+    rocks::render::RenderHandle Table() const noexcept {
+        return pages_.Table();
     }
 
     // 장치가 쓰던 자원을 회수 목록에 넣는다. 렌더러를 닫기 전에 부른다.

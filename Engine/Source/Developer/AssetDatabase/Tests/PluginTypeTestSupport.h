@@ -23,8 +23,19 @@ inline const ModuleEntry& StonesModuleEntry() noexcept {
     return entry;
 }
 
+inline const ModuleEntry& GravelModuleEntry() noexcept {
+    static constexpr ModuleEntry entry =
+        rocks::detail::MakeModuleEntry<DefaultModuleImplementation>("GravelModule");
+    return entry;
+}
+
 inline constexpr ModuleTableRow PluginTypeRows[] = {
     {"StonesModule", &StonesModuleEntry, nullptr, 0, LoadingPhase::Default, false},
+};
+
+// 플러그인의 모듈이 없는 실행 파일의 테이블이다. 로더는 빈 테이블을 받지 않는다.
+inline constexpr ModuleTableRow OtherModuleRows[] = {
+    {"GravelModule", &GravelModuleEntry, nullptr, 0, LoadingPhase::Default, false},
 };
 
 // folder/name에 text를 쓴다(폴더도 만든다).
@@ -81,8 +92,8 @@ struct PluginTypeScene {
         }
 
         const bool isLinked = state != PluginTypeState::NotInBuild;
-        auto made = ModuleLoader::TryCreate(allocator,
-                                            isLinked ? ModuleTable(PluginTypeRows) : ModuleTable());
+        auto made = ModuleLoader::TryCreate(allocator, isLinked ? ModuleTable(PluginTypeRows)
+                                                                : ModuleTable(OtherModuleRows));
         if (!made || !layout.Initialize(project.Value().View(), StringView()) ||
             !ResolveToolPlugins(layout, plugins)) {
             return;

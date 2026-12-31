@@ -721,7 +721,9 @@ void RunPolyteRequestCases(PolyteTestLog& test, PolyteCullRun& run, uint32 strea
 uint32 AttachedCount(const PolyteCullResult& result) noexcept {
     uint32 count = 0;
     for (usize item = 0; item < result.words.Size(); item += layout::PolyteItemWords) {
-        count += result.words[item + 2] >> layout::PolyteItemAttachmentShift != 0 ? 1u : 0u;
+        const uint32 attachment = result.words[item + 2] >> layout::PolyteItemAttachmentShift &
+                                  layout::PolyteItemAttachmentMask;
+        count += attachment != 0 ? 1u : 0u;
     }
 
     return count;

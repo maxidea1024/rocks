@@ -2,8 +2,6 @@
 
 #include <stdio.h>
 
-#if SANDBOX_WINDOW_TEST_FIXTURES
-
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Input/InputEvent.h>
@@ -202,16 +200,3 @@ uint32 RunWindowTextInputChecks(Allocator& allocator) noexcept {
 }
 
 } // namespace sandbox
-
-#else
-
-namespace sandbox {
-
-rocks::uint32 RunWindowTextInputChecks(rocks::Allocator&) noexcept {
-    printf("  [NOT RUN] window text input (built without the window test fixtures)\n");
-    return 0;
-}
-
-} // namespace sandbox
-
-#endif
