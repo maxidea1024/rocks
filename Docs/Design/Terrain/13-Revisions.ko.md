@@ -484,3 +484,4 @@
 - 개정 314(2026-12-31): 풀 미리 심기 `TerrainGrassHold`를 설계하고 TN11g1·TN11g2를 구현했다(6.8.8절, TND74–TND77, 빌드 전). 코드 리뷰로 빈 구역을 다시 놓기보다 먼저 시작하게 하고, 시작 실패와 놓기 실패를 나눠 적고, 실패한 종류를 다시 읽는 동안 `Loading`이 되게 했다.
 - 개정 315(2026-12-31): 풀 종류에 `worldPositionOffsetDisableDistance`를 더했다(6.8.1절, 빌드 전). 렌더러가 이 거리를 읽게 되어 미뤄 둔 UE 필드를 들였다. UnrealExchange도 이 값을 옮긴다(24.2절).
 - 개정 316(2026-12-31): 풀 미리 심기를 셋째 묶음과 MaterialHold에 맞췄다(6.8.8절, 빌드 전). Polyte 메시가 대신 쓸 머티리얼을 기다리는 동안 `PrimitiveReadiness`가 끝났다고 답하던 것을 `overridesPending`으로 고쳤다. 두 핸들의 "준비됨"을 견준 표와 컷 시험, 놓은 뒤 몫과 메모리 시험을 더했다.
+- 개정 317(2026-12-31): 에디터 패키지로 답하는 spline 메시의 상자 `TerrainPackageSplineMeshBoxes`를 더했다(8.13.6절, 빌드 전). 편집 World 없이 레벨을 저장하는 도구에는 에셋을 읽는 곳이 없어 메시의 상자를 얻을 길이 없었다. 상자는 MeshTools의 새 함수 `BuildStaticMeshBounds`가 쿠킹과 같은 방법으로 잰다.
