@@ -34,6 +34,7 @@ namespace rocks::editor {
 
 class AgentViewPainter;
 class AssistantComposer;
+class AssistantFindBar;
 class AssistantRequestCard;
 class AssistantSetupCard;
 class AssistantSidebar;
@@ -96,6 +97,9 @@ public:
     // 대화면 새 대화를 연다. 쓰던 글은 건드리지 않는다.
     void AskAbout(const ElementHelpSubject& subject) noexcept;
 
+    // 대화 안에서 찾는 칸을 연다. 말이 없는 대화면 아무 일도 없다.
+    void OpenFind(uint32 user) noexcept;
+
     // 시험이 본다.
     AssistantSidebar& Sidebar() const noexcept {
         return *sidebar_;
@@ -121,6 +125,8 @@ public:
     SharedPtr<ui::Element> FocusDelegate() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
+                           ui::KeyChord chord) noexcept override;
     ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
     bool OnDrop(const ui::DragEvent& event) noexcept override;
 
@@ -129,6 +135,9 @@ private:
 
     SharedPtr<ui::Element> MakeTitleBar() noexcept;
     SharedPtr<ui::Element> MakeTip() noexcept;
+    SharedPtr<AssistantFindBar> MakeFindBar() noexcept;
+    void CloseFind() noexcept;
+    bool IsFinding() const noexcept;
     // 옆줄이 대화를 밀 자리가 없어 그 위에 겹치는지다.
     bool Covers() const noexcept;
     void ShowChat(const AgentChatSession* session) noexcept;
@@ -201,6 +210,7 @@ private:
     void RenameChat(StringView id, StringView title) noexcept override;
     void PinChat(StringView id, bool pinned) noexcept override;
     void CopyChat(StringView id) noexcept override;
+    void FindInChat(StringView id) noexcept override;
     void DeleteChat(StringView id) noexcept override;
     void ChooseAgent(usize index) noexcept override;
     bool IsInstalled(usize index) const noexcept override;
@@ -242,6 +252,7 @@ private:
     SharedPtr<ui::TextLabel> contextUse_;
     SharedPtr<AssistantSidebar> sidebar_;
     SharedPtr<AssistantTranscript> transcript_;
+    SharedPtr<AssistantFindBar> find_;
     SharedPtr<ui::Element> heading_;
     SharedPtr<ui::Element> tip_;
     SharedPtr<ui::VerticalStack> foot_;

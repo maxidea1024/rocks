@@ -1,6 +1,7 @@
 #include "AssistantPanel.h"
 
 #include "AssistantComposer.h"
+#include "AssistantFindBar.h"
 #include "AssistantMentionList.h"
 #include "AssistantRequestCard.h"
 #include "AssistantSetupCard.h"
@@ -28,6 +29,7 @@
 #include <UiCore/OsFileDragOperation.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -44,6 +46,10 @@ constexpr float AsksGap = 10.0f;
 constexpr float FootGap = 10.0f;
 constexpr float StartGap = 18.0f;
 constexpr float MentionGap = 6.0f;
+// 찾기 칸은 대화의 오른쪽 위에 떠 있고 스크롤 막대를 가리지 않는다.
+constexpr float FindWidth = 340.0f;
+constexpr float FindMargin = 8.0f;
+constexpr float FindScrollBar = 10.0f;
 constexpr float KeyRadius = 4.0f;
 constexpr Vec4 KeyPadding{5, 1, 5, 1};
 // 문맥이 이만큼 차면 알린다. 그 전에는 할 일이 없으므로 보이지 않는다.
@@ -148,6 +154,7 @@ Result<void> AssistantPanel::Initialize() noexcept {
     sidebar_ = parts_.Make<AssistantSidebar>(parts_, args_.library, args_.agents,
                                              static_cast<AssistantChatActions&>(*this));
     transcript_ = parts_.Make<AssistantTranscript>(view_);
+    find_ = MakeFindBar();
     heading_ = parts_.Label(Loc("EditorAgent.Start.Heading", "Let's get started"),
                             {.typeface = ui::Typeface::Medium, .size = AssistantStyle::HeadingSize},
                             AssistantStyle::Slot(ui::ThemeSlot::White));
@@ -189,6 +196,7 @@ Result<void> AssistantPanel::Initialize() noexcept {
 
     parts_.Check(sidebar_->Build());
     parts_.Check(transcript_->Build());
+    parts_.Check(find_->Build());
     parts_.Check(setup_->Build());
     parts_.Check(waiting_->Build());
     parts_.Check(composer_->Build());
@@ -201,10 +209,11 @@ Result<void> AssistantPanel::Initialize() noexcept {
     }
 
     SetShown(asks_, false);
+    SetShown(find_, false);
     SetClipToBounds(true);
     // 뒤의 것이 위에 그려진다. 좁을 때 옆줄이 대화를 덮는다.
-    const SharedPtr<ui::Element> layers[] = {transcript_,           heading_,  tip_,    foot_,
-                                             composer_->Mentions(), titleBar_, sidebar_};
+    const SharedPtr<ui::Element> layers[] = {
+        transcript_, find_, heading_, tip_, foot_, composer_->Mentions(), titleBar_, sidebar_};
     for (const SharedPtr<ui::Element>& layer : layers) {
         parts_.Check(TryAddChild(layer));
     }
@@ -268,6 +277,10 @@ void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
     }
 
     const bool another = !opened_ || id != shownChat_.View();
+    if (IsFinding()) {
+        SetShown(find_, false);
+    }
+
     opened_ = true;
     sendsWhenReady_ = sendsWhenReady_ && !another;
     parts_.Check(shownChat_.TryAssign(id));
@@ -416,6 +429,11 @@ void AssistantPanel::Refresh() noexcept {
     parts_.Check(sidebar_->Refresh(!args_.preferences.ShowsChats(), DateTime::UtcNow()));
     if (!fresh) {
         parts_.Check(transcript_->Refresh(*chat));
+        if (IsFinding()) {
+            find_->ShowResult(transcript_->FindResult());
+        }
+    } else if (IsFinding()) {
+        CloseFind();
     }
 
     const AgentChatProblem problem = chat != nullptr ? chat->Problem() : AgentChatProblem::None;
@@ -502,6 +520,13 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
     } else if (placed) {
         placed = Place(transcript_, geometry, {left, top},
                        {width, footTop - top - AssistantStyle::ChatMargin * 0.5f});
+        if (placed) {
+            const float findWidth = math::Min(FindWidth, width - FindMargin * 2);
+            placed =
+                Place(find_, geometry,
+                      {left + width - findWidth - FindMargin - FindScrollBar, top + FindMargin},
+                      {findWidth, find_->GetDesiredSize().y});
+        }
     }
 
     if (placed) {
@@ -519,6 +544,77 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
     const float above = composerTop - MentionGap - mentionHeight;
     const float mentionTop = above >= top ? above : footTop + footHeight + MentionGap;
     return Place(mentions, geometry, {columnLeft, mentionTop}, {column, mentionHeight});
+}
+
+// ---- 찾기 ----
+
+SharedPtr<AssistantFindBar> AssistantPanel::MakeFindBar() noexcept {
+    return parts_.Make<AssistantFindBar>(
+        parts_,
+        AssistantFindBar::Args{
+            .onText = Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
+                if (const AgentChat* const chat = Chat(); chat != nullptr) {
+                    transcript_->Find(text, *chat);
+                    find_->ShowResult(transcript_->FindResult());
+                }
+            }),
+            .onStep = Delegate<void(bool)>::CreateLambda([this](bool forward) noexcept {
+                transcript_->StepFind(forward);
+                find_->ShowResult(transcript_->FindResult());
+            }),
+            .onClose = Delegate<void()>::CreateLambda([this]() noexcept {
+                CloseFind();
+                composer_->Focus();
+            })});
+}
+
+bool AssistantPanel::IsFinding() const noexcept {
+    return find_ && find_->GetVisibility() != ui::Visibility::Collapsed;
+}
+
+void AssistantPanel::OpenFind(uint32 user) noexcept {
+    // 보이는 대화를 방금 바꿨을 수 있다.
+    dirty_ = true;
+    Refresh();
+    const AgentChat* const chat = Chat();
+    if (fresh_ || chat == nullptr) {
+        return;
+    }
+
+    if (!IsFinding()) {
+        SetShown(find_, true);
+        transcript_->Find(find_->Search().GetText(), *chat);
+        find_->ShowResult(transcript_->FindResult());
+        InvalidateArrangement();
+    }
+
+    find_->Focus(user);
+}
+
+void AssistantPanel::CloseFind() noexcept {
+    SetShown(find_, false);
+    if (const AgentChat* const chat = Chat(); chat != nullptr) {
+        transcript_->Find({}, *chat);
+    }
+}
+
+bool AssistantPanel::OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
+                                       ui::KeyChord chord) noexcept {
+    if (event.type == input::InputEventType::KeyDown && !chord.alt) {
+        const bool command = chord.control || chord.super;
+        if (event.key == input::Key::F && command && !chord.shift && !fresh_) {
+            OpenFind(user);
+            return true;
+        }
+
+        if (event.key == input::Key::F3 && !command && IsFinding()) {
+            transcript_->StepFind(!chord.shift);
+            find_->ShowResult(transcript_->FindResult());
+            return true;
+        }
+    }
+
+    return Element::OnPreviewKeyChord(user, event, chord);
 }
 
 // ---- 끌어 놓기 ----

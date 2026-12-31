@@ -4,6 +4,7 @@
 #include "AgentViewCamera.h"
 #include "AgentViewPainter.h"
 #include "AssistantComposer.h"
+#include "AssistantFindBar.h"
 #include "AssistantInput.h"
 #include "AssistantMentionList.h"
 #include "AssistantPanel.h"
@@ -519,6 +520,13 @@ void AssistantPanel::RenameChat(StringView id, StringView title) noexcept {
 void AssistantPanel::PinChat(StringView id, bool pinned) noexcept {
     if (AgentChatSession* const session = Find(id); session != nullptr) {
         TellIfKept(args_.library.SetPinned(*session, pinned));
+    }
+}
+
+void AssistantPanel::FindInChat(StringView id) noexcept {
+    OpenChat(id);
+    if (ui::Application* const application = ui::Application::Find(*this)) {
+        OpenFind(application->LastInputUser());
     }
 }
 

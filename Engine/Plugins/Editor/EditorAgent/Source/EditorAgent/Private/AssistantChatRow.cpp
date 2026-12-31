@@ -84,14 +84,14 @@ Result<void> AssistantChatRow::Build(StringView id) noexcept {
                          actions_.RenameChat(id_.View(), text.TrimAscii());
                      }
                  }),
-             .onExitEditingMode = Delegate<void()>::CreateLambda(
-                 [this]() noexcept { name_->SetReadOnly(true); })}));
+             .onExitEditingMode =
+                 Delegate<void()>::CreateLambda([this]() noexcept { name_->SetReadOnly(true); })}));
         parts_.Check(ui::EnableEllipsis(*name_->Label(), parts_.GetAllocator(), parts_.Shaper(),
                                         AssistantStyle::Body()));
     }
 
-    initials_ = parts_.Label(Text(), AssistantStyle::Body(),
-                             ui::ColorRef{ui::ColorSource::Foreground});
+    initials_ =
+        parts_.Label(Text(), AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
     agent_ = parts_.Label(Text(), AssistantStyle::Small(), AssistantStyle::Dim());
     more_ = parts_.MenuButton(
         parts_.Icon(ui::icons::EllipsisVerticalNarrow, AssistantStyle::SmallIconSize,
@@ -238,6 +238,11 @@ Result<void> AssistantChatRow::FillMenu(ui::MenuBuilder& menu) noexcept {
                   {.execute = Delegate<void()>::CreateLambda(
                        [this]() noexcept { actions_.PinChat(id_.View(), !pinned_); }),
                    .icon = assistant_icons::Pin});
+    menu.AddEntry(Loc("EditorAgent.Chats.Find", "Find in Chat"),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [this]() noexcept { actions_.FindInChat(id_.View()); }),
+                   .icon = assistant_icons::Search},
+                  ui::KeyChord{.key = input::Key::F, .control = true});
     menu.AddEntry(Loc("EditorAgent.Chats.CopyMarkdown", "Copy as Markdown"),
                   {.execute = Delegate<void()>::CreateLambda(
                        [this]() noexcept { actions_.CopyChat(id_.View()); }),
@@ -275,8 +280,8 @@ ui::PointerReply AssistantChatRow::OnPointerEvent(const ui::PointerEvent& event)
     ui::AffineTransform2D inverse;
     if (context_->GetGeometry().render.TryInverse(inverse)) {
         // 열지 못한 까닭은 메뉴가 남긴다.
-        static_cast<void>(context_->OpenAt(inverse.Apply(event.position), event.userId,
-                                           ui::FocusCause::Pointer));
+        static_cast<void>(
+            context_->OpenAt(inverse.Apply(event.position), event.userId, ui::FocusCause::Pointer));
     }
 
     return {.handled = true};

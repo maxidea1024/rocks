@@ -32,7 +32,8 @@ RichText::RichText(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), styles_(allocator),
       decorators_(allocator), shownSource_(allocator), plain_(allocator), accessible_(allocator),
       altText_(allocator), resolved_(allocator), segments_(allocator), objects_(allocator),
-      links_(allocator), clusterLinks_(allocator), baseDecorations_(allocator), warned_(allocator) {
+      links_(allocator), clusterLinks_(allocator), baseDecorations_(allocator),
+      highlights_(allocator), warned_(allocator) {
 }
 
 RichText::~RichText() noexcept {
@@ -572,7 +573,7 @@ Result<void> RichText::RestoreLabel() noexcept {
 
     if (restored) {
         // hover·초점 링크의 실선과 선택 바탕을 다시 입힌다(레이블이 셰이핑 때 지웠다).
-        UpdateLinkDecorations();
+        UpdateDecorations();
         UpdateSelectionPaint();
         InvalidateLayout();
     }
@@ -940,7 +941,7 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
         }
     }
 
-    // 링크 글자는 점선 밑줄이다(hover·초점이면 UpdateLinkDecorations가 실선으로 바꾼다). 링크 안
+    // 링크 글자는 점선 밑줄이다(hover·초점이면 UpdateDecorations가 실선으로 바꾼다). 링크 안
     // 객체에는 긋지 않는다.
     Array<usize> clusterLinks(allocator_);
     if (auto sized = clusterLinks.TryResize(clusters.Size()); !sized) {
@@ -1036,6 +1037,8 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     // 마크업을 바꾸면 hover·누름을 지운다(툴팁도 다시 단다 — 앞 링크의 툴팁이 남지 않게).
     hoveredLink_ = MaxSize;
     pressedLink_ = MaxSize;
+    // 강조 구간은 앞 원문의 것이다.
+    highlights_.Clear();
     // 선택도 지운다(레이블은 SetShapedText가 이미 지웠다 — 27.8절).
     selecting_ = false;
     selectionAnchor_ = 0;

@@ -17,6 +17,8 @@ public:
     virtual void RenameChat(StringView id, StringView title) noexcept = 0;
     virtual void PinChat(StringView id, bool pinned) noexcept = 0;
     virtual void CopyChat(StringView id) noexcept = 0;
+    // 대화를 열고 그 안에서 찾는 칸을 연다.
+    virtual void FindInChat(StringView id) noexcept = 0;
     // 되돌릴 수 없으므로 먼저 묻는다.
     virtual void DeleteChat(StringView id) noexcept = 0;
     // index는 AgentChatSelection::Agents의 자리다.

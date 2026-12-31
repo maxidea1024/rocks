@@ -157,6 +157,18 @@ public:
     Result<void> CopySelection() noexcept;
     bool IsContextMenuOpen() const noexcept;
 
+    // 원문 byte 구간들의 바탕을 color로 칠한다(찾은 글 강조 — 27.8a절). 코드 글자 같은 스타일의
+    // 바탕을 그 구간에서만 덮고, 고른 글과 링크 밑줄은 그대로다. 빈 ranges는 강조를 지운다. 글을
+    // 다시 만들면(SetText·Refresh) 지워진다. begin > end이거나 원문 밖이면 InvalidArgument다.
+    //
+    // 사용 예(GetPlainText에서 찾은 두 곳):
+    //   const TextByteRange found[] = {{0, 4}, {20, 24}};
+    //   (void)rich.SetHighlightRanges(found, ColorRef::FromTheme(ThemeSlot::Highlight));
+    Result<void> SetHighlightRanges(Span<const TextByteRange> ranges, ColorRef color) noexcept;
+    // 원문 byte 구간의 첫 보이는 줄 조각 상자다(이 요소 로컬, 줄 높이). 말줄임으로 숨었거나 아직
+    // 배치하지 않았으면 비어 있다.
+    Optional<Box2<float>> RangeBounds(usize begin, usize end) const noexcept;
+
     // 원문에서 객체 자리를 alt 글자로 바꾼 것이다(27.9절).
     // 글 전체가 글자 노드 하나이고, 링크만 따로 노드가 있다.
     AccessibleRole GetAccessibleRole() const noexcept override;
@@ -270,8 +282,9 @@ private:
     // 창 좌표 아래 링크 번호다(보이는 클러스터의 줄 높이 상자). 없으면 MaxSize다.
     usize LinkAt(Vec2 window) const noexcept;
     void SetHoveredLink(usize link) noexcept;
-    // 기본 장식에 hover·초점 링크의 실선 밑줄을 입혀 레이블에 준다(배치는 그대로).
-    void UpdateLinkDecorations() noexcept;
+    // 기본 장식에 hover·초점 링크의 실선 밑줄과 강조 구간의 바탕을 입혀 레이블에 준다(배치는
+    // 그대로).
+    void UpdateDecorations() noexcept;
     // 초점 자식이 초점을 얻거나 잃었다.
     void OnLinkFocusChanged() noexcept;
     Result<void> InstallToolTip() noexcept;
@@ -337,8 +350,11 @@ private:
     Array<LinkRecord> links_;
     // 클러스터마다 링크 번호(없으면 MaxSize)다.
     Array<usize> clusterLinks_;
-    // hover·초점을 입히기 전 클러스터 장식이다(링크는 점선).
+    // hover·초점과 강조를 입히기 전 클러스터 장식이다(링크는 점선).
     Array<LabelDecoration> baseDecorations_;
+    // SetHighlightRanges가 준 구간과 색이다.
+    Array<TextByteRange> highlights_;
+    ColorRef highlightColor_{};
     // 마지막으로 성공한 다시 만들기의 기본 글꼴이다(RestoreLabel이 쓴다).
     FontStyle shownFont_{};
     // 마지막으로 성공한 다시 만들기가 글꼴을 기다리는 상태였다(RestoreLabel이 쓴다).

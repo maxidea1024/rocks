@@ -35,13 +35,17 @@ constexpr float ToEndSize = 30.0f;
 constexpr Vec4 ToEndPadding{0, 0, 0, 10};
 // 남은 거리가 이 값 이하면 맨 아래를 보고 있는 것이다.
 constexpr float FollowDistance = 4.0f;
+// 찾은 글이 보이는 자리의 위아래 여백이다(위쪽에는 찾기 칸이 떠 있다). 밖이면 창의 이 몫만큼 아래로
+// 옮긴다.
+constexpr float FoundMargin = 56.0f;
+constexpr float FoundPlace = 0.35f;
 // 줄바꿈 글은 높이가 한 배치 늦게 정해지고 카드 안의 글은 그만큼 더 늦다.
 constexpr uint32 SettlingArrangements = 4;
 
 } // namespace
 
 AssistantTranscript::AssistantTranscript(Allocator& allocator, AssistantView& view) noexcept
-    : Element(allocator), view_(view), blocks_(allocator) {
+    : Element(allocator), view_(view), blocks_(allocator), finder_(allocator) {
 }
 
 AssistantTranscript::~AssistantTranscript() noexcept = default;
@@ -112,6 +116,8 @@ void AssistantTranscript::Clear() noexcept {
     from_ = 0;
     limit_ = BlockStep;
     keeps_ = 0;
+    reveals_ = 0;
+    finder_.SetText({});
     follows_ = true;
     working_->SetVisibility(ui::Visibility::Collapsed);
     earlier_->SetVisibility(ui::Visibility::Collapsed);
@@ -277,6 +283,11 @@ Result<void> AssistantTranscript::Refresh(const AgentChat& chat) noexcept {
         parts.Check(working_->Refresh(chat));
     }
 
+    // 새로 온 글도 칠한다. 사용자가 보는 자리는 옮기지 않는다.
+    if (!finder_.GetText().IsEmpty()) {
+        finder_.Update(*list_, ViewTop());
+    }
+
     if (follows_) {
         scroll_->ScrollToEnd();
     }
@@ -293,8 +304,81 @@ void AssistantTranscript::ShowEarlier() noexcept {
     view_.actions.RefreshSoon();
 }
 
+float AssistantTranscript::ViewTop() const noexcept {
+    return scroll_->GetGeometry().render.Apply(Vec2{}).y;
+}
+
+void AssistantTranscript::Find(StringView text, const AgentChat& chat) noexcept {
+    if (text == finder_.GetText()) {
+        return;
+    }
+
+    finder_.SetText(text);
+    if (!text.IsEmpty()) {
+        uint64 said = 0;
+        for (const AgentChatEntry& entry : chat.Entries()) {
+            if (entry.number >= from_) {
+                break;
+            }
+
+            said = entry.kind == AgentChatEntryKind::User ? entry.number : said;
+            const bool isSaid =
+                entry.kind == AgentChatEntryKind::User || entry.kind == AgentChatEntryKind::Answer;
+            if (said != 0 && isSaid && entry.text.View().Contains(text)) {
+                // 차례의 처음부터 만든다. 만든 뒤 Refresh가 다시 찾는다.
+                from_ = said;
+                follows_ = false;
+                if (!Refresh(chat)) {
+                    view_.actions.RefreshSoon();
+                }
+
+                break;
+            }
+        }
+    }
+
+    finder_.Update(*list_, ViewTop());
+    RevealFound();
+}
+
+void AssistantTranscript::StepFind(bool forward) noexcept {
+    if (finder_.Step(forward)) {
+        RevealFound();
+    }
+}
+
+void AssistantTranscript::RevealFound() noexcept {
+    const Optional<ui::SearchResultInfo> result = finder_.Result();
+    if (result && result->total > 0) {
+        follows_ = false;
+        keeps_ = 0;
+        reveals_ = SettlingArrangements;
+        ShowToEnd();
+        InvalidateArrangement();
+    }
+}
+
+Result<void> AssistantTranscript::ScrollToFound() noexcept {
+    const Optional<Box2<float>> found = finder_.CurrentBounds();
+    const ui::Geometry& view = scroll_->GetGeometry();
+    ui::AffineTransform2D inverse;
+    if (!found || !view.render.TryInverse(inverse)) {
+        return Result<void>::Success();
+    }
+
+    const float top = inverse.Apply(found->min).y;
+    const float bottom = inverse.Apply(found->max).y;
+    if (top >= FoundMargin && bottom <= view.size.y - FoundMargin) {
+        return Result<void>::Success();
+    }
+
+    const float offset = scroll_->GetScrollOffset() + top - view.size.y * FoundPlace;
+    return scroll_->SetScrollOffset(math::Clamp(offset, 0.0f, scroll_->GetMaxScrollOffset()));
+}
+
 void AssistantTranscript::Follow() noexcept {
     follows_ = true;
+    reveals_ = 0;
     keeps_ = 0;
     scroll_->ScrollToEnd();
     ShowToEnd();
@@ -302,6 +386,7 @@ void AssistantTranscript::Follow() noexcept {
 
 void AssistantTranscript::OnScrolled(float offset) noexcept {
     keeps_ = 0;
+    reveals_ = 0;
     follows_ = scroll_->GetMaxScrollOffset() - offset <= FollowDistance;
     ShowToEnd();
 }
@@ -341,6 +426,11 @@ Result<void> AssistantTranscript::Arrange(const ui::Geometry& geometry) noexcept
     if (keeps_ > 0) {
         --keeps_;
         return scroll_->SetScrollOffset(math::Max(0.0f, end - keptFromEnd_));
+    }
+
+    if (reveals_ > 0) {
+        --reveals_;
+        return ScrollToFound();
     }
 
     if (follows_ && scroll_->GetScrollOffset() < end) {

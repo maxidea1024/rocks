@@ -1,10 +1,14 @@
 #pragma once
 
 #include "AssistantBlock.h"
+#include "AssistantFinder.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <Core/Text/StringView.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Controls/SearchResultInfo.h>
 
 namespace rocks::ui {
 
@@ -37,6 +41,15 @@ public:
     // 보일 대화를 바꾼다. 다음 Refresh가 처음부터 다시 만든다.
     void Clear() noexcept;
     Result<void> Refresh(const AgentChat& chat) noexcept;
+    // 대화 안에서 text를 찾아 칠하고 보던 자리에서 가까운 것으로 간다. 아직 만들지 않은 앞쪽에
+    // 있으면 거기까지 만든다. 비우면 그만둔다.
+    void Find(StringView text, const AgentChat& chat) noexcept;
+    void StepFind(bool forward) noexcept;
+
+    Optional<ui::SearchResultInfo> FindResult() const noexcept {
+        return finder_.Result();
+    }
+
     // 맨 아래로 가서 새 글을 따라간다.
     void Follow() noexcept;
 
@@ -85,6 +98,11 @@ private:
     void RemoveFrom(usize index) noexcept;
     void ShowEarlier() noexcept;
     void OnScrolled(float offset) noexcept;
+    // 찾은 것이 보이게 스크롤한다. 배치가 자리 잡을 때까지 몇 번 맞춘다.
+    void RevealFound() noexcept;
+    // 보이는 영역의 위 끝이다(창 좌표).
+    float ViewTop() const noexcept;
+    Result<void> ScrollToFound() noexcept;
     void ShowToEnd() noexcept;
 
     AssistantView& view_;
@@ -103,6 +121,8 @@ private:
     float keptFromEnd_ = 0;
     float side_ = 0;
     uint32 keeps_ = 0;
+    AssistantFinder finder_;
+    uint32 reveals_ = 0;
     bool follows_ = true;
 };
 
