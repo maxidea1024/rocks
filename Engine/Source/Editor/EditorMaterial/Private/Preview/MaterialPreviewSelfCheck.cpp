@@ -16,6 +16,7 @@
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ToolBarMenuCheck.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportView.h>
@@ -24,7 +25,6 @@
 #include <Object/NativeClass.h>
 #include <Platform/Clock.h>
 #include <ToolElements/ToolBars/ToolBar.h>
-#include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
@@ -74,17 +74,13 @@ ui::MenuRow* LastSubMenuRow(ui::Element& root) noexcept {
 // 슬롯 하위 메뉴까지 열어 그 화면을 남긴다.
 bool CaptureSlotMenu(ui::Element& viewport, MaterialPreviewShape shape,
                      const PanelSelfCheckContext& context) noexcept {
-    ui::ToolBarComboButton* combo = FindIconCombo(viewport, MaterialPreviewShapeInfoOf(shape).icon);
-    if (combo == nullptr || !combo->Open() || !context.drawFrames.Execute() ||
-        combo->MenuContent() == nullptr) {
-        return false;
-    }
-
-    ui::MenuRow* slots = LastSubMenuRow(*combo->MenuContent());
-    const bool shown = slots != nullptr && slots->Open() && context.drawFrames.Execute() &&
-                       slots->IsOpen() && context.capture.Execute(MaterialPreviewSlotsCaptureName);
-    combo->Close();
-    return shown;
+    ToolBarMenuCheck menu(
+        context, ToolBarMenuCheck::FindCombo::CreateLambda([&viewport, shape]() noexcept {
+            return FindIconCombo(viewport, MaterialPreviewShapeInfoOf(shape).icon);
+        }));
+    ui::MenuRow* slots = menu.Open() ? LastSubMenuRow(*menu.Content()) : nullptr;
+    return slots != nullptr && slots->Open() && context.drawFrames.Execute() && slots->IsOpen() &&
+           context.capture.Execute(MaterialPreviewSlotsCaptureName);
 }
 
 // draw()로 프레임을 그리며 isShown()이 참이 되기를 기다린다. 방금 한 편집이 갱신을 시작하도록 먼저

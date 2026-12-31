@@ -3772,7 +3772,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                          ShellAssets& assets, ShellLevels& levels, PanelRegistry& panels,
                          ShellExtensions& extensions, ShellTryout& tryout,
                          ShellSceneRendering& scenes, AssetThumbnailService* thumbnails,
-                         const config::ConfigContext* settings, const NamePool& names,
+                         config::ConfigContext* settings, const NamePool& names,
                          RecentProjects& recent, ShellMajorTabs& majorTabs, ShellSelfTestPlan& plan,
                          const auto& expect) noexcept {
     const bool opened =
@@ -3820,8 +3820,8 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                                  ? assets.Session().Service().Index().FindByPath(boxPath.Value())
                                  : Result<const AssetIndexEntry*>::Failure(boxPath.Error());
             expect(scenes.SceneConnection() != nullptr &&
-                       RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, *world,
-                                             box ? box.Value()->id : AssetId{},
+                       RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, settings,
+                                             *world, box ? box.Value()->id : AssetId{},
                                              ViewportPanelCheck::CreateLambda(checkViewport)),
                    "the Tryout game view checks pass");
         }

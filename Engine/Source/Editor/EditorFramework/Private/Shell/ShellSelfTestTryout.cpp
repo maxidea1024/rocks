@@ -124,6 +124,13 @@ constexpr uint32 TryoutPanelFrames = 30;
 constexpr StringView TryoutNewWindowFileName = "TryoutNewWindow.ppm";
 // 함께 띄우는 플레이어 수와 그 창의 갈무리다.
 constexpr int32 TryoutSeveralPlayers = 3;
+// 그 창의 크기다. 기본 크기(640×480)로는 작은 화면(1024×720)에 창 둘이 나란히 들지 않아 놓는 규칙이
+// 겹쳐 놓는다. 어느 화면에서도 나란히 드는 크기로 연다.
+constexpr StringView TryoutSmallPlayersTag = "tryout-self-test-players";
+constexpr StringView TryoutPlayerWidthTarget = "Editor.Tryout.playerWindowWidth";
+constexpr StringView TryoutPlayerHeightTarget = "Editor.Tryout.playerWindowHeight";
+constexpr StringView TryoutSmallPlayerWidth = "320";
+constexpr StringView TryoutSmallPlayerHeight = "240";
 constexpr StringView TryoutPlayerFileNames[] = {"TryoutPlayer0.ppm", "TryoutPlayer1.ppm",
                                                 "TryoutPlayer2.ppm"};
 // 안내 글이 다 나타났다고 보는 진하기와 기다릴 시간이다. 나타났다 사라지는 6.5초를 넘는다.
@@ -1124,9 +1131,21 @@ void CheckTryoutNewWindow(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
 // 플레이어 여럿이다(57.4절): 저마다 자기 창에 게임을 그리고, 창이 겹치지 않으며, 함께 멈추고, 한
 // 창을 닫으면 모두 끝난다.
 void CheckTryoutPlayers(Allocator& allocator, ui::UiWindowSet& windows, ShellTryout& tryout,
-                        ShellSceneRendering& scenes, const auto& expect) noexcept {
+                        ShellSceneRendering& scenes, config::ConfigContext* settings,
+                        const auto& expect) noexcept {
     const TryoutPlayMode before = tryout.PlayMode();
     const int32 playersBefore = tryout.NumberOfPlayers();
+    const bool small = settings != nullptr &&
+                       settings
+                           ->AddAssignment(config::ConfigLayer::Console, TryoutSmallPlayersTag,
+                                           TryoutPlayerWidthTarget, TryoutSmallPlayerWidth)
+                           .IsOk() &&
+                       settings
+                           ->AddAssignment(config::ConfigLayer::Console, TryoutSmallPlayersTag,
+                                           TryoutPlayerHeightTarget, TryoutSmallPlayerHeight)
+                           .IsOk() &&
+                       settings->Sync().IsOk();
+    expect(small, "the Tryout players take a small window");
     TryoutPlayers& players = tryout.Players();
     tryout.SetNumberOfPlayers(TryoutSeveralPlayers);
     tryout.PlayIn(TryoutPlayMode::NewWindow);
@@ -1204,6 +1223,9 @@ void CheckTryoutPlayers(Allocator& allocator, ui::UiWindowSet& windows, ShellTry
         (void)StepTryoutFrames(windows);
     }
 
+    expect(!small || (settings->Unset(config::ConfigLayer::Console, TryoutSmallPlayersTag).IsOk() &&
+                      settings->Sync().IsOk()),
+           "the Tryout players get their window size back");
     tryout.SetNumberOfPlayers(playersBefore);
     tryout.SetPlayMode(before);
 }
@@ -1341,8 +1363,9 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
 }
 
 bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                           ShellTryout& tryout, ShellSceneRendering& scenes, World& level,
-                           AssetId box, const Delegate<bool()>& checkEjected) noexcept {
+                           ShellTryout& tryout, ShellSceneRendering& scenes,
+                           config::ConfigContext* settings, World& level, AssetId box,
+                           const Delegate<bool()>& checkEjected) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -1413,7 +1436,7 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
            "the editor panels return to the edited level after Stop");
     CheckTryoutSimulate(allocator, windows, primary, tryout, scenes, checkEjected, expect);
     CheckTryoutNewWindow(allocator, windows, primary, tryout, scenes, expect);
-    CheckTryoutPlayers(allocator, windows, tryout, scenes, expect);
+    CheckTryoutPlayers(allocator, windows, tryout, scenes, settings, expect);
     expect(RemoveTryoutScene(level, scene), "the scene of the Tryout game view is removed");
     tryout.SetFixedFrameDelta(0.0);
     return passed;
