@@ -184,6 +184,10 @@ public:
                 return Result<NetWaitOutcome>::Success(NetWaitOutcome::Woken);
             }
 
+            if (node_.broken) {
+                return Result<NetWaitOutcome>::Failure(ErrorCode::IoError);
+            }
+
             if (node_.first != nullptr) {
                 return Result<NetWaitOutcome>::Success(NetWaitOutcome::Readable);
             }

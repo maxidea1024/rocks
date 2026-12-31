@@ -343,16 +343,18 @@ private:
     };
 
     Result<void> TryInitialize() noexcept;
-    void AttachSession(crypto::ChannelSession session, uint32 remoteIndex, uint64 nowNs) noexcept;
+    // 여는 응답을 receiveNs에 받아 nowNs에 처리한다.
+    void AttachSession(crypto::ChannelSession session, uint32 remoteIndex, uint64 receiveNs,
+                       uint64 nowNs) noexcept;
 
     // 받은 datagram 하나를 body에 연다. 성공하면 평문 길이를 bodyBytes에 쓴다.
-    OpenResult OpenDatagram(Span<const uint8> datagram, uint64 nowNs, NetStatBlock& lane,
-                            Span<uint8> body, usize& bodyBytes) noexcept;
+    OpenResult OpenDatagram(Span<const uint8> datagram, NetStatBlock& lane, Span<uint8> body,
+                            usize& bodyBytes) noexcept;
     // 초당 한도를 센다. 열기에 성공한 것만 넘긴다(위조한 것이 남의 한도를 채우지 못한다). 거짓이면
-    // 버린다.
-    bool AdmitReceive(usize datagramBytes, uint64 nowNs) noexcept;
+    // 버린다. 한도는 도착한 시각으로 잰다: 멈춘 동안 고르게 온 것은 몰려 온 것이 아니다.
+    bool AdmitReceive(usize datagramBytes, uint64 receiveNs, uint64 nowNs) noexcept;
     // 열린 패킷 하나를 처리한다. 번호 순서로 불린다.
-    void ProcessPacket(const NetReceivedPacket& packet, NetTick tick) noexcept;
+    void ProcessPacket(const NetReceivedPacket& packet, uint64 nowNs, NetTick tick) noexcept;
     static bool IsBodyAckEliciting(Span<const uint8> body) noexcept;
     bool ReadBody(Span<const uint8> body, uint64 receiveNs, bool& eliciting) noexcept;
     bool HandleControlFrame(const NetFrameView& frame, uint64 receiveNs) noexcept;
@@ -451,10 +453,11 @@ private:
     uint64 buildNs_ = 0;
     NetJobClaim claim_; // 이 연결의 패킷을 만드는 작업이다
 
-    uint64 nowNs_ = 0; // 지금 처리의 시각과 tick. 이벤트에 적는다
+    // 지금 처리의 시각과 tick이다. 도착 시각이 아니다: 시한과 경계와 이벤트는 이것으로 적고, 도착
+    // 시각은 재는 데만 쓴다(7.52절). 뒤로 가지 않는다.
+    uint64 nowNs_ = 0;
     NetTick tick_;
     uint64 startNs_ = 0;
-    uint64 pathStartNs_ = 0; // 지금 주소로 옮긴 시각. 그 전에 보낸 것은 옛 길의 것이다
     uint64 closeDeadlineNs_ = 0;
     uint64 lastReceiveNs_ = 0;
     uint64 lastSendNs_ = 0;

@@ -103,8 +103,9 @@ public:
     }
 
     Result<uint32> Receive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept override {
-        // 잘려서 버린 자리는 뒤의 것을 당겨 채우므로, 한 묶음을 모두 버리면 다시 받는다.
-        while (!slots.IsEmpty()) {
+        // 잘려서 버린 자리는 뒤의 것을 당겨 채우므로, 한 묶음을 모두 버리면 다시 받는다. 긴 것만
+        // 쏟아져도 돌아오도록 횟수를 막는다.
+        for (uint32 attempt = 0; attempt < MaxSkippedErrors && !slots.IsEmpty(); ++attempt) {
             const usize count = slots.Size() < MessageBatchCount ? slots.Size() : MessageBatchCount;
             auto received = ReceiveBatch(slots.Left(count), stats);
             if (!received || received.Value().kept != 0 || !received.Value().any) {

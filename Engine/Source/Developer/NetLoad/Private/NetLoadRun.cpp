@@ -363,14 +363,13 @@ uint32 LoadRun::CountObjects() noexcept {
 void LoadRun::AddCounts(bool isEnd) noexcept {
     NetEndpoint& endpoint = server_.Host().ServerSession()->Endpoint();
     const NetStatBlock& host = endpoint.Stats().Host();
-    const NetStatBlock& lane = endpoint.LaneStats();
     NetLoadTotals& totals = report_.totals;
     const struct {
         uint64* total;
         uint64 now;
     } counts[] = {
-        {&totals.sentBytes, lane.Total(StatSocketSentBytes)},
-        {&totals.sentDatagrams, lane.Total(StatSocketSentDatagrams)},
+        {&totals.sentBytes, endpoint.LaneTotal(StatSocketSentBytes)},
+        {&totals.sentDatagrams, endpoint.LaneTotal(StatSocketSentDatagrams)},
         {&totals.rpcsEnqueued, host.Total(StatRpcEnqueued)},
         {&totals.rpcsConfirmed, host.Total(StatRpcConfirmed)},
         {&totals.rpcsUnreliableSent, host.Total(StatRpcUnreliableSent)},

@@ -56,6 +56,8 @@ TEST(NetTransportSettings_DefaultsMatchTheStructures) {
     CHECK(desc.handshake.halfOpenMs == handshake.halfOpenMs);
     CHECK(desc.socket.receiveBufferBytes == NetClientSocketBufferBytes);
     CHECK(desc.stats.role == NetStatRole::Client);
+    CHECK(desc.receiveMode == NetReceiveMode::Inline);
+    CHECK(desc.receiveQueueCapacity == NetEndpointDesc().receiveQueueCapacity);
     CHECK(NetSimulationSetting() == NetSimulationConditions{});
 
     auto id = crypto::TryNewKeyId();
@@ -66,6 +68,14 @@ TEST(NetTransportSettings_DefaultsMatchTheStructures) {
     ApplyNetTransportSettings(desc);
     CHECK(desc.socket.receiveBufferBytes == NetServerSocketBufferBytes);
     CHECK(desc.stats.role == NetStatRole::Server);
+    CHECK(desc.receiveMode == NetReceiveMode::Lane);
+
+    // 같은 것에 다시 적용해도 지금의 값이 된다.
+    REQUIRE(Set(settings, "net.recv.inline", "true"));
+    REQUIRE(Set(settings, "net.recv.queue", "9"));
+    REQUIRE(settings.Sync());
+    ApplyNetTransportSettings(desc);
+    CHECK((desc.receiveMode == NetReceiveMode::Inline && desc.receiveQueueCapacity == 256));
 }
 
 TEST(NetTransportSettings_ValuesReachTheDescription) {

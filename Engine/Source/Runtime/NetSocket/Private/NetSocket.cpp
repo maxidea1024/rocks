@@ -17,6 +17,12 @@ namespace {
 
 constexpr uint64 WaitNanosecondsPerMillisecond = 1'000'000;
 
+#if ROCKS_WITH_NET_SIMULATION
+// 시뮬레이터가 모두 삼킨 묶음을 이어서 읽는 횟수다. 쏟아지는 것을 모두 버리는 동안에도 부른
+// 쪽으로 돌아간다. 남은 것은 다음 대기가 바로 알린다.
+constexpr uint32 MaxSwallowedBatches = 64;
+#endif
+
 } // namespace
 
 struct NetSocket::State {
@@ -82,7 +88,7 @@ struct NetSocket::State {
     }
 
     Result<uint32> ReceiveSimulated(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept {
-        while (true) {
+        for (uint32 batch = 0; batch < MaxSwallowedBatches; ++batch) {
             if (const uint32 released = ReleaseIncoming(slots, stats); released != 0) {
                 return Result<uint32>::Success(released);
             }
@@ -97,6 +103,8 @@ struct NetSocket::State {
                                  slot.buffer.Left(slot.byteCount), slot.receiveTimeNs, stats);
             }
         }
+
+        return Result<uint32>::Success(ReleaseIncoming(slots, stats));
     }
 #endif
 };

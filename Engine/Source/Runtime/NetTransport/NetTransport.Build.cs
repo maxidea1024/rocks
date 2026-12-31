@@ -13,6 +13,6 @@ public sealed class NetTransport : EngineModuleRules
 
     protected override string[] PublicDependencies => ["NetSocket", "Crypto"];
 
-    // The net.conn, net.handshake, net.socket, net.capture, net.stats and net.sim console variables (NetTransportSettings.h).
-    protected override string[] PrivateDependencies => ["Config"];
+    // Task: the receive lane. Config: the net.conn, net.handshake, net.recv, net.socket, net.capture, net.stats and net.sim console variables (NetTransportSettings.h).
+    protected override string[] PrivateDependencies => ["Config", "Task"];
 }

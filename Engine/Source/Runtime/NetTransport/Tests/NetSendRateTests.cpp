@@ -127,6 +127,13 @@ TEST(NetByteWindow_CoversTheLastSecond) {
     CHECK(window.BytesPerSecond(10 * Second + 2900 * Millisecond) == 100);
     CHECK(window.BytesPerSecond(10 * Second + 3400 * Millisecond) == 50);
     CHECK(window.BytesPerSecond(20 * Second) == 0);
+
+    // 수신 lane이 적은 도착 시각은 앞의 것보다 이를 수 있다. 창 안이면 세고, 창보다 오래됐으면 같은
+    // 칸의 새 값을 지우지 않고 버린다.
+    window.Add(12 * Second, 7);
+    CHECK(window.BytesPerSecond(10 * Second + 2900 * Millisecond) == 107);
+    window.Add(11 * Second + 900 * Millisecond, 1000);
+    CHECK(window.BytesPerSecond(10 * Second + 2900 * Millisecond) == 107);
 }
 
 TEST(NetPathValidator_OnlyTheRightAnswerMoves) {

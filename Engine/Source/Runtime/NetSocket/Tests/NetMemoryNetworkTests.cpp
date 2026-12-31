@@ -190,6 +190,8 @@ TEST(NetMemoryNetwork_BrokenSocketsFailUntilRebound) {
     const NetAddress peer = sender.Value().LocalAddress();
     CHECK(target.Value().TryReceive(inbox.Slots(), stats).Error() == ErrorCode::IoError);
     CHECK(!SendByte(target.Value(), peer, 1, stats));
+    // 기다리던 스레드도 안다. 다시 기다리면 영원히 모른다.
+    CHECK(target.Value().TryWaitReadable(platform::InfiniteTimeout).Error() == ErrorCode::IoError);
     // 상대에게는 UDP처럼 보이지 않는다.
     CHECK(SendByte(sender.Value(), target.Value().LocalAddress(), 2, stats));
 

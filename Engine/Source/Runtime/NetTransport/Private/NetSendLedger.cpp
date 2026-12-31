@@ -138,6 +138,7 @@ void NetSendLedger::Resolve(Slot& slot, bool delivered, NetPacketFateSink& sink)
     fate.datagramBytes = slot.packet.datagramBytes;
     fate.delivered = delivered;
     fate.eliciting = slot.packet.eliciting;
+    fate.isOwnPath = slot.packet.number >= pathFirst_;
     if (slot.itemCount != 0) {
         fate.items = Span<const NetPacketItem>(items_.Data() + slot.firstItem % items_.Size(),
                                                slot.itemCount);
@@ -226,6 +227,7 @@ NetAckResult NetSendLedger::ProcessAck(const NetAckFrame& frame, uint64 nextNumb
     if (newest != nullptr && newest->state != SlotState::Delivered && newest->packet.eliciting) {
         result.hasRttSample = true;
         result.largestSentNs = newest->packet.sentNs;
+        result.isSampleOwnPath = largest >= pathFirst_;
     }
 
     for (uint32 word = frame.maskWords; word-- != 0;) {

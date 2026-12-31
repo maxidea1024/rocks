@@ -67,6 +67,10 @@ constinit NetStat StatSocketUnknownIndex{
     "net.socket.unknown_index", NetStatKind::Counter,
     NetStatScope::Lane,         NetStatAlways,
     NetStatUnit::Count,         "Transport datagrams for no known connection"};
+constinit NetStat StatSocketRecvQueueFull{
+    "net.socket.recv_queue_full", NetStatKind::Counter,
+    NetStatScope::Lane,           NetStatAlways,
+    NetStatUnit::Count,           "Times the receive lane stopped because its queue was full"};
 constinit NetStat StatSocketSendDropped{
     "net.socket.send_dropped", NetStatKind::Counter,
     NetStatScope::Lane,        NetStatAlways,
@@ -324,6 +328,7 @@ Result<void> TryRegisterNetTransportStats() noexcept {
                               &StatHandshakeTimeMs,
                               &StatSocketUnknownType,
                               &StatSocketUnknownIndex,
+                              &StatSocketRecvQueueFull,
                               &StatSocketSendDropped,
                               &StatCryptoSealNs,
                               &StatCryptoOpenNs,

@@ -25,6 +25,8 @@ extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeTimeMs;
 // lane 범위다.
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatSocketUnknownType;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatSocketUnknownIndex;
+// 줄에 빈 자리가 없어 수신 lane이 읽기를 멈춘 횟수다. 나머지는 OS 버퍼가 붙잡는다.
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatSocketRecvQueueFull;
 // 송신 버퍼가 차서 기다리던 datagram이 대기열에도 들어가지 못해 버린 수다.
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatSocketSendDropped;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatCryptoSealNs;

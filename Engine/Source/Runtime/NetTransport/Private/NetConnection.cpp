@@ -137,14 +137,15 @@ Result<void> NetConnection::TryInitialize() noexcept {
 }
 
 void NetConnection::AttachSession(crypto::ChannelSession session, uint32 remoteIndex,
-                                  uint64 nowNs) noexcept {
+                                  uint64 receiveNs, uint64 nowNs) noexcept {
+    nowNs_ = nowNs;
     session_ = Move(session);
     remoteIndex_ = remoteIndex;
     startNs_ = nowNs;
-    lastReceiveNs_ = nowNs;
+    lastReceiveNs_ = receiveNs;
     heard_ = true; // 여는 응답을 받은 것이다
     violationStartNs_ = nowNs;
-    receiveWindowNs_ = nowNs;
+    receiveWindowNs_ = receiveNs;
     // 열리기 전에 정한 상한은 지킨다.
     if (maximumRate_ == 0) {
         maximumRate_ = accepted_ ? settings_.rate.maximum : settings_.clientMaximumRate;
@@ -234,7 +235,7 @@ void NetConnection::CloseAfterMessages(NetCloseReason reason, StringView text) n
     }
 
     closeAfterMessages_ = true;
-    closeDeadlineNs_ = nowNs_ + CloseFlushNs;
+    closeDeadlineNs_ = 0; // 다음 갱신이 정한다. 그 앞에서 멈춘 시간은 세지 않는다
     closeReason_ = reason;
     StoreCloseText(text);
 }
@@ -314,7 +315,7 @@ void NetConnection::ReportViolation(NetViolation violation, uint32 detail) noexc
     }
 }
 
-NetConnection::OpenResult NetConnection::OpenDatagram(Span<const uint8> datagram, uint64 nowNs,
+NetConnection::OpenResult NetConnection::OpenDatagram(Span<const uint8> datagram,
                                                       NetStatBlock& lane, Span<uint8> body,
                                                       usize& bodyBytes) noexcept {
     const uint64 number = LoadLittleEndian<uint64>(datagram.Data() + NetTransportCounterOffset);
@@ -337,7 +338,6 @@ NetConnection::OpenResult NetConnection::OpenDatagram(Span<const uint8> datagram
     }
 
     // 창에서 거부한 것은 복호를 시도하지 않았으므로 실패 수가 그대로다.
-    nowNs_ = nowNs;
     if (session_.receive.AuthenticationFailures() == failures) {
         lane.Add(StatCryptoReplayRejected);
         stats_.Add(StatPacketDuplicate);
@@ -350,17 +350,17 @@ NetConnection::OpenResult NetConnection::OpenDatagram(Span<const uint8> datagram
     return OpenResult::Rejected;
 }
 
-bool NetConnection::AdmitReceive(usize datagramBytes, uint64 nowNs) noexcept {
+bool NetConnection::AdmitReceive(usize datagramBytes, uint64 receiveNs, uint64 nowNs) noexcept {
     nowNs_ = nowNs;
     if (!accepted_) {
         return true;
     }
 
-    if (nowNs >= receiveWindowNs_ + ConnectionNanosecondsPerSecond) {
+    if (receiveNs >= receiveWindowNs_ + ConnectionNanosecondsPerSecond) {
         // 한 구간을 통째로 건너뛰었으면 이어진 것이 아니다.
-        const bool adjacent = nowNs < receiveWindowNs_ + ConnectionNanosecondsPerSecond * 2;
+        const bool adjacent = receiveNs < receiveWindowNs_ + ConnectionNanosecondsPerSecond * 2;
         limitedSeconds_ = windowLimited_ && adjacent ? limitedSeconds_ + 1 : 0;
-        receiveWindowNs_ = nowNs;
+        receiveWindowNs_ = receiveNs;
         windowPackets_ = 0;
         windowBytes_ = 0;
         windowLimited_ = false;
@@ -386,8 +386,9 @@ bool NetConnection::AdmitReceive(usize datagramBytes, uint64 nowNs) noexcept {
     return false;
 }
 
-void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick) noexcept {
-    nowNs_ = packet.receiveNs;
+void NetConnection::ProcessPacket(const NetReceivedPacket& packet, uint64 nowNs,
+                                  NetTick tick) noexcept {
+    nowNs_ = nowNs;
     tick_ = tick;
     receiveAddress_ = packet.address;
     if (!history_.TryBegin(packet.number)) {
@@ -556,7 +557,7 @@ void NetConnection::ObserveAddress(const NetReceivedPacket& packet) noexcept {
             return;
         }
 
-        candidate_.Begin(packet.address, nonce, packet.receiveNs);
+        candidate_.Begin(packet.address, nonce, nowNs_);
         AddEvent(NetConnectionEventKind::PathProbe);
     }
 
@@ -566,7 +567,6 @@ void NetConnection::ObserveAddress(const NetReceivedPacket& packet) noexcept {
 void NetConnection::MoveTo(const NetAddress& address) noexcept {
     remote_ = address;
     // 다른 길이므로 잰 값이 맞지 않는다. 옛 주소로 보낸 것의 결말도 새 길의 값에 넣지 않는다.
-    pathStartNs_ = nowNs_;
     ledger_.StartPath();
     lossRun_ = 0;
     rtt_.Reset();
@@ -620,13 +620,13 @@ bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexce
     }
 
     if (frame.late != 0) {
-        loss_.AddLate(receiveNs, frame.late);
+        loss_.AddLate(nowNs_, frame.late);
     }
 
     if (result.unknownCount != 0) {
         // 손실로 본 것이 도착했다. 손실률에서 뺀다. 옛 경로로 보낸 것은 손실률에 없다(MoveTo).
         stats_.Add(StatPacketAckUnknown, result.unknownCount);
-        loss_.AddLate(receiveNs, result.lateCount);
+        loss_.AddLate(nowNs_, result.lateCount);
     }
 
     if (result.hasConfirmedAck) {
@@ -638,7 +638,7 @@ bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexce
         rtt_.AddPeerDelay(delayNs, receiveNs);
     }
 
-    if (result.hasRttSample && result.largestSentNs >= pathStartNs_) {
+    if (result.hasRttSample && result.isSampleOwnPath) {
         const uint64 before = rtt_.SmoothedNs();
         const uint64 elapsed =
             receiveNs > result.largestSentNs ? receiveNs - result.largestSentNs : 0;
@@ -682,7 +682,7 @@ bool NetConnection::HandleClose(const NetFrameView& frame) noexcept {
 }
 
 void NetConnection::OnPacketFate(const NetPacketFate& fate) noexcept {
-    const bool ownPath = fate.sentNs >= pathStartNs_;
+    const bool ownPath = fate.isOwnPath;
     if (fate.eliciting && !dropping_ && !ownPath && !fate.delivered) {
         stats_.Add(StatPacketLost);
     }
@@ -772,6 +772,10 @@ void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
         const uint64 seconds = silenceNs_ / ConnectionNanosecondsPerSecond;
         stats_.Add(StatConnUnstableSeconds, seconds - unstableSecondsCounted_);
         unstableSecondsCounted_ = seconds;
+    }
+
+    if (closeAfterMessages_ && closeDeadlineNs_ == 0) {
+        closeDeadlineNs_ = nowNs + CloseFlushNs;
     }
 
     if (closeAfterMessages_ && state_ == NetConnectionState::Open &&
