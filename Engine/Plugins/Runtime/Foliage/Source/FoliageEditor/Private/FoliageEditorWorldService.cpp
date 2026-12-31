@@ -117,7 +117,10 @@ void FoliageEditorWorldService::PackagesChanged(void* context, World& world,
     }
 
     if (FoliageEditorWorld* const state = service.FindMutable(world); state != nullptr) {
-        state->updates.Note(packages, service.services_->ChangeCause());
+        // Tryout 동안에는 Tick이 돌지 않는다. 레벨을 고칠 수 있는지는 고친 그때의 것이다.
+        state->updates.Note(packages, {.cause = service.services_->ChangeCause(),
+                                       .packages = service.services_->AssetPackages(),
+                                       .isLevelEditable = service.CanEditLevel()});
     }
 
     (void)service.packagesListener_.ExecuteIfBound(packages);

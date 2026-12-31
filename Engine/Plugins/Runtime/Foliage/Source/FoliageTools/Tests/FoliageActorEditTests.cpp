@@ -121,6 +121,8 @@ TEST(FoliageTools_StaleActorsAreCounted) {
     auto renewed = rig.Respawn();
     CHECK(renewed && renewed.Value() == BrushCount && rig.Stale() == 0);
     rig.source.attachToBase = false;
+    // 바탕을 놓을 것과 Actor를 다시 만들 것이 겹치면 한 번 센다.
+    REQUIRE(rig.Current().DestroyActor(rig.ActorOf(rig.placed[2].key)));
     CHECK(rig.Stale() == BrushCount);
     rig.source.staticMeshOnly = true;
     CHECK(rig.Stale() == BrushCount);

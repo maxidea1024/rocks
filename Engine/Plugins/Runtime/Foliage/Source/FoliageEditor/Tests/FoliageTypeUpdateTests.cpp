@@ -54,6 +54,11 @@ void MakeSphere(FoliageTypeActor& type) noexcept {
     type.actorClass = ClassRef<Actor>::Of<TriggerSphere>();
 }
 
+// 놓는 규칙만 고친다.
+void Thin(FoliageTypeActor& type) noexcept {
+    type.density *= 0.5f;
+}
+
 } // namespace
 
 // 클래스를 고치면 다음 프레임에 레벨의 되돌리기 하나로 다시 만든다. 어느 쪽을 되돌려도 다른 쪽은
@@ -137,19 +142,114 @@ TEST(FoliageEditor_StaticMeshOnlyStoresPiecesOnce) {
     CHECK(scene.AssetUndos() == 1);
 }
 
-// 되돌린 것과 까닭을 모르는 것은 모으지 않는다.
+// 어긋난 채로 두기로 한 레벨은 다른 값을 고쳐도 그대로다. 다시 실행할 것도 지워지지 않는다.
+TEST(FoliageEditor_OtherValuesKeepAStaleLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    UpdateScene scene(env);
+    REQUIRE(scene.EditBush(&MakeSphere) && scene.Settle() && scene.LevelUndos() == 1);
+    REQUIRE(scene.Document().History().Undo() && scene.Settle());
+    CHECK(scene.Entry().staleActors == BushCount);
+
+    REQUIRE(scene.EditBush(&Thin) && scene.Settle());
+    CHECK(scene.CountBushes() == BushCount && scene.Entry().staleActors == BushCount);
+    CHECK(scene.LevelUndos() == 0 && scene.Document().History().RedoCount() == 1);
+
+    // 레벨이 달라지는 값을 고치면 어긋난 것까지 함께 맞춘다.
+    REQUIRE(scene.EditBush([](FoliageTypeActor& type) noexcept { type.attachToBase = false; }));
+    REQUIRE(scene.Settle());
+    CHECK(scene.CountSpheres() == BushCount && scene.Entry().staleActors == 0);
+}
+
+// 어긋난 채 저장한 레벨을 다시 열어도 저절로 고치지 않는다. 팔레트와 놓인 것은 그대로 돌아온다.
+TEST(FoliageEditor_OpeningAStaleLevelChangesNothing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    UpdateScene scene(env);
+    REQUIRE(scene.EditBush(&MakeSphere) && scene.Settle());
+    REQUIRE(scene.Document().History().Undo() && scene.Settle());
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    {
+        auto write = scene.level.base.session.BeginWrite();
+        REQUIRE(write && scene.level.base.session.Packages().Save(
+                             FixedId(BushAsset), write.Value().Lock(), EditorSaveOptions{}));
+    }
+
+    REQUIRE(scene.level.SaveSettled() && scene.level.levels->Close());
+    REQUIRE(scene.level.levels->Open(FixedId(editor_level_session_test::MainLevelId)));
+    REQUIRE(scene.Enter() && scene.Settle());
+    CHECK(scene.CountBushes() == BushCount && scene.Entry().placed == BushCount);
+    CHECK(scene.Entry().staleActors == BushCount && scene.LevelUndos() == 0);
+    CHECK(!scene.level.levels->IsDirty());
+    Array<SoftObjectRef<FoliageType>> palette(FoliageAllocator());
+    CHECK(AppendFoliagePalette(scene.Current(), palette) && palette.Size() == 1);
+
+    // 다시 연 레벨에서도 다른 값을 고치는 것은 레벨을 건드리지 않는다.
+    REQUIRE(scene.EditBush(&Thin) && scene.Settle());
+    CHECK(scene.LevelUndos() == 0 && scene.Entry().staleActors == BushCount);
+}
+
+// Tryout 동안에는 프레임 처리가 돌지 않는다. 그동안 고친 것은 끝난 뒤에도 레벨을 바꾸지 않는다.
+TEST(FoliageEditor_TryoutEditsLeaveTheLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    UpdateScene scene(env);
+    scene.block = EditorModeBlock::Tryout;
+    scene.worldServices.Suspend();
+    REQUIRE(scene.EditBush(&MakeSphere));
+    scene.worldServices.Suspend();
+    scene.block = EditorModeBlock::None;
+    REQUIRE(scene.Settle());
+    CHECK(scene.CountBushes() == BushCount && scene.LevelUndos() == 0);
+    CHECK(scene.Entry().staleActors == BushCount);
+}
+
+// 처리하기 전에 앞의 값으로 돌아오면 하지 않고, 다른 값만 되돌리면 그대로 한다.
+TEST(FoliageEditor_PendingTypeUpdateFollowsUndo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    UpdateScene scene(env);
+    editor::TransactionHistory& assets = scene.assetEditing->History();
+    REQUIRE(scene.EditBush(&MakeSphere) && assets.Undo() && scene.Settle());
+    CHECK(scene.CountBushes() == BushCount && scene.LevelUndos() == 0);
+
+    REQUIRE(scene.EditBush(&MakeSphere) && scene.EditBush(&Thin) && assets.Undo());
+    REQUIRE(scene.Settle());
+    CHECK(scene.CountSpheres() == BushCount && scene.LevelUndos() == 1);
+}
+
+// 까닭을 모르는 변경은 고치지 않고 새 값을 기준으로 삼는다. 타입이 아닌 패키지는 지나간다.
 TEST(FoliageEditor_TypeUpdatesFollowUserEditsOnly) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    UpdateScene scene(env);
+    EditorPackageSet& packages = scene.level.base.session.Packages();
+    editor::TransactionHistory& assets = scene.assetEditing->History();
     FoliageTypeUpdates updates;
-    const AssetId type = FixedId(BushAsset);
-    const Span<const AssetId> changed(&type, 1);
-    updates.Note(changed, PackagesChangeCause::Unknown);
-    updates.Note(changed, PackagesChangeCause::Restored);
-    CHECK(!updates.HasWork());
-    updates.Note(changed, PackagesChangeCause::Edited);
-    updates.Note({}, PackagesChangeCause::Restored);
-    CHECK(updates.HasWork());
-    updates.Note(changed, PackagesChangeCause::Restored);
-    CHECK(!updates.HasWork());
+    const FoliageTypeUpdates::Editors editors{.world = scene.Current(),
+                                              .levelHistory = scene.Document().History(),
+                                              .packages = &packages,
+                                              .assetHistory = &assets};
+    const AssetId changed[] = {FixedId(BushAsset), FixedId(0x7fff),
+                               FixedId(editor_level_session_test::MainLevelId)};
+    const auto note = [&](PackagesChangeCause cause) noexcept {
+        updates.Note(changed, {.cause = cause, .packages = &packages, .isLevelEditable = true});
+        return updates.HasWork();
+    };
+    updates.Run(editors);
+    CHECK(!note(PackagesChangeCause::Edited));
+    REQUIRE(scene.EditBush(&MakeSphere));
+    CHECK(!note(PackagesChangeCause::Unknown));
+    updates.Run(editors);
+    CHECK(!note(PackagesChangeCause::Edited));
+
+    REQUIRE(assets.Undo());
+    CHECK(!note(PackagesChangeCause::Restored));
+    CHECK(!note(PackagesChangeCause::Edited));
+    REQUIRE(assets.Redo());
+    CHECK(note(PackagesChangeCause::Edited));
+    REQUIRE(assets.Undo());
+    CHECK(!note(PackagesChangeCause::Restored));
 }
 
 // 놓인 식생을 보통 Actor로 빼고 다시 넣는다.

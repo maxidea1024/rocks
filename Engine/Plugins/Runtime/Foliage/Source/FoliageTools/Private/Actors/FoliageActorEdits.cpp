@@ -162,6 +162,18 @@ bool IsFoliageActorOfClass(World& world, ObjectHandle actor, TypeId actorClass) 
     return type && type.Value().Id() == actorClass;
 }
 
+// 칸의 표가 entity로 적은 Actor를 source에 맞춰 다시 만들거나 지워야 하는지다. entity가 0이면
+// Actor가 없는 식생이다.
+bool NeedsNewFoliageActor(World& world, ObjectHandle cell, const Guid& entity,
+                          const FoliageTypeActor& source) noexcept {
+    if (!source.PlacesActors()) {
+        return !(entity == Guid{});
+    }
+
+    const ObjectHandle actor = ResolveFoliageActor(world, cell, entity);
+    return actor.IsNull() || !IsFoliageActorOfClass(world, actor, source.actorClass.Id());
+}
+
 // type의 묶음을 에셋의 값에 맞추는 변화를 만든다. 묶음이 없으면 빈 변화다.
 Result<FoliageBlockChange> PlanFoliageRespawn(World& world, ObjectHandle cell,
                                               const SoftObjectRef<FoliageType>& type,
@@ -212,18 +224,7 @@ Result<FoliageBlockChange> PlanFoliageRespawn(World& world, ObjectHandle cell,
     }
 
     for (const FoliageInstanceActor& row : rows) {
-        if (!source.PlacesActors()) {
-            if (!(row.actor == Guid{})) {
-                if (auto pushed = change.actorsBefore.TryPushBack(row); !pushed) {
-                    return Out::Failure(pushed.Error());
-                }
-            }
-
-            continue;
-        }
-
-        const ObjectHandle actor = ResolveFoliageActor(world, cell, row.actor);
-        if (!actor.IsNull() && IsFoliageActorOfClass(world, actor, source.actorClass.Id())) {
+        if (!NeedsNewFoliageActor(world, cell, row.actor, source)) {
             continue;
         }
 
@@ -231,6 +232,10 @@ Result<FoliageBlockChange> PlanFoliageRespawn(World& world, ObjectHandle cell,
             if (auto pushed = change.actorsBefore.TryPushBack(row); !pushed) {
                 return Out::Failure(pushed.Error());
             }
+        }
+
+        if (!source.PlacesActors()) {
+            continue;
         }
 
         auto entity = TryNewGuid();
@@ -266,6 +271,52 @@ usize CountRenewedFoliage(const FoliageBlockChange& change) noexcept {
     }
 
     return count;
+}
+
+// PlanFoliageRespawn이 건드릴 식생의 수다. 변화는 만들지 않는다. 편집할 때마다 부르므로 actors를
+// 되풀이해 쓴다. 오류: 할당 실패.
+Result<usize> CountStaleInCell(World& world, ObjectHandle cell,
+                               const SoftObjectRef<FoliageType>& type,
+                               const FoliageTypeActor& source, Array<Guid>& actors) noexcept {
+    using Out = Result<usize>;
+    actors.Clear();
+    usize stale = 0;
+    // 바탕을 놓아야 하는 식생은 여기서 세고, Actor를 보아야 하는 것만 모은다.
+    auto read = world.With<FoliageCellComponent>(
+        cell, [&](const FoliageCellComponent& component) noexcept -> Result<void> {
+            usize block = 0;
+            while (block < component.Types().Size() && component.Types()[block] != type) {
+                ++block;
+            }
+
+            if (block >= component.Blocks().Size()) {
+                return Result<void>::Success();
+            }
+
+            for (const FoliageInstance& instance : component.Blocks()[block].instances) {
+                if (!source.attachToBase && instance.base != FoliageInstance::NoBase) {
+                    ++stale;
+                    continue;
+                }
+
+                if (auto pushed = actors.TryPushBack(
+                        component.FindActor(static_cast<uint32>(block), instance.id));
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            return Result<void>::Success();
+        });
+    if (!read) {
+        return Out::Failure(read.Error());
+    }
+
+    for (const Guid& actor : actors) {
+        stale += NeedsNewFoliageActor(world, cell, actor, source) ? 1 : 0;
+    }
+
+    return Out::Success(stale);
 }
 
 // 식생으로 넣을 Actor 하나다.
@@ -540,14 +591,15 @@ Result<usize> CountStaleFoliageActors(World& world, const SoftObjectRef<FoliageT
         return Out::Failure(collected.Error());
     }
 
+    Array<Guid> actors(FoliageAllocator());
     usize count = 0;
     for (const ObjectHandle cell : cells) {
-        auto change = PlanFoliageRespawn(world, cell, type, source);
-        if (!change) {
-            return Out::Failure(change.Error());
+        auto stale = CountStaleInCell(world, cell, type, source, actors);
+        if (!stale) {
+            return stale;
         }
 
-        count += CountRenewedFoliage(change.Value());
+        count += stale.Value();
     }
 
     return Out::Success(count);

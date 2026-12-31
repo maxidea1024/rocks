@@ -48,7 +48,7 @@ Result<void> AppendPlacedFoliage(World& world, Span<const AssetId> types,
                     }
 
                     const Array<FoliageInstance>& plants = value.Blocks()[block].instances;
-                    listed = out.TryReserve(out.Size() + plants.Size());
+                    listed = out.TryEnsureCapacity(out.Size() + plants.Size());
                     for (usize at = 0; listed && at < plants.Size(); ++at) {
                         (void)out.TryPushBack(
                             FoliageInstanceKey{cell, static_cast<uint32>(block), plants[at].id});

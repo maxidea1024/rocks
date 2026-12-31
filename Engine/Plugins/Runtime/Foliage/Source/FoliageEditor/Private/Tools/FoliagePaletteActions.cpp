@@ -31,8 +31,9 @@ constexpr StringView UpdateTitle = "Update Foliage Actors";
 constexpr StringView IncludeTitle = "Include Actors in Foliage";
 constexpr StringView ExcludeTitle = "Exclude Actors from Foliage";
 
-// types 가운데 목록에 있는 액터 타입마다 work(type, source)를 부른다. work는 Result<usize>를 준다.
-// 합을 돌려준다.
+// types 가운데 목록에 있고 클래스를 고른 액터 타입마다 work(type, source)를 부른다. work는
+// Result<usize>를 준다. 합을 돌려준다. 여럿을 골랐을 때 아직 다 만들지 않은 타입이 나머지를 막지
+// 않는다.
 template <class Work>
 Result<usize> ForEachActorType(FoliageToolContext& context, Span<const AssetId> types,
                                const Work& work) noexcept {
@@ -52,6 +53,10 @@ Result<usize> ForEachActorType(FoliageToolContext& context, Span<const AssetId> 
         ObjectAccessScope scope(source.Value().registry->OwnerAccess());
         auto done = WithOpenFoliageType<FoliageTypeActor>(
             source.Value(), [&](const FoliageTypeActor& value) noexcept -> Result<void> {
+                if (value.actorClass.IsNull()) {
+                    return Result<void>::Success();
+                }
+
                 auto count = work(entry->type, value);
                 total += count ? count.Value() : 0;
                 return count ? Result<void>::Success() : Result<void>::Failure(count.Error());
@@ -286,8 +291,11 @@ void FoliagePaletteActions::IncludeActors(Span<const AssetId> types) noexcept {
         return IsAnyChanged(ForEachActorType(
             context_, types,
             [&](const SoftObjectRef<FoliageType>& type, const FoliageTypeActor& source) noexcept {
-                return IncludeFoliageActors(context_.world, actors.View(), type, source,
-                                            context_.sink, context_.gridSize);
+                // 메시만 그리는 타입은 Actor를 갖지 않는다.
+                return source.PlacesActors()
+                           ? IncludeFoliageActors(context_.world, actors.View(), type, source,
+                                                  context_.sink, context_.gridSize)
+                           : Result<usize>::Success(0);
             }));
     });
 }

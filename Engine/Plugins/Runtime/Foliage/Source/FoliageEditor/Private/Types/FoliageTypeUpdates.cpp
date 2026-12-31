@@ -27,16 +27,15 @@ namespace rocks {
 
 namespace {
 
-// 있었으면 빼고 참이다.
-bool TakeAsset(Array<AssetId>& assets, const AssetId& asset) noexcept {
-    for (usize index = 0; index < assets.Size(); ++index) {
-        if (assets[index] == asset) {
-            (void)assets.TryRemoveAt(index);
-            return true;
-        }
+// type의 자리다. 없으면 entries의 크기다.
+template <class Entry>
+usize IndexOf(const Array<Entry>& entries, const AssetId& type) noexcept {
+    usize index = 0;
+    while (index < entries.Size() && !(entries[index].type == type)) {
+        ++index;
     }
 
-    return false;
+    return index;
 }
 
 // 놓인 식생이 type을 가리키는 참조다. 놓인 것이 없으면 빈 참조다.
@@ -67,67 +66,156 @@ Result<SoftObjectRef<FoliageType>> FindPlacedFoliageType(World& world,
 
 } // namespace
 
-void FoliageTypeUpdates::Note(Span<const AssetId> packages,
-                              editor::PackagesChangeCause cause) noexcept {
-    for (const AssetId& package : packages) {
-        if (cause == editor::PackagesChangeCause::Restored) {
-            // 고친 것을 처리하기 전에 되돌렸다.
-            (void)TakeAsset(edited_, package);
+Optional<FoliageActorTraits> FoliageTypeUpdates::Read(EditorPackageSet& packages,
+                                                      const AssetId& type) noexcept {
+    // 닫은 것은 다시 열지 않는다.
+    if (packages.Find(type) == nullptr) {
+        return {};
+    }
+
+    FoliagePackageTypeOpener opener(packages);
+    auto source = opener.Open(type);
+    if (!source) {
+        return {};
+    }
+
+    Optional<FoliageActorTraits> traits;
+    ObjectAccessScope scope(source.Value().registry->OwnerAccess());
+    // 다른 에셋이면 실패하고 빈 채로 남는다.
+    (void)WithOpenFoliageType<FoliageTypeActor>(source.Value(),
+                                                [&traits](const FoliageTypeActor& value) noexcept {
+                                                    traits.Emplace(FoliageActorTraits::Of(value));
+                                                    return Result<void>::Success();
+                                                });
+    return traits;
+}
+
+void FoliageTypeUpdates::Note(Span<const AssetId> packages, const Change& change) noexcept {
+    if (packages.IsEmpty()) {
+        baselines_.Clear();
+        needsScan_ = true;
+        return;
+    }
+
+    for (const AssetId& type : packages) {
+        if (change.cause == editor::PackagesChangeCause::Unknown) {
+            // 닫거나 다시 읽었다. 새 값을 기준으로 삼는다.
+            if (const usize at = IndexOf(baselines_, type); at < baselines_.Size()) {
+                (void)baselines_.TryRemoveAt(at);
+            }
+
+            needsScan_ = true;
+        } else if (change.packages != nullptr) {
+            NoteOne(type, change);
+        }
+    }
+}
+
+void FoliageTypeUpdates::NoteOne(const AssetId& type, const Change& change) noexcept {
+    const Optional<FoliageActorTraits> now = Read(*change.packages, type);
+    if (!now) {
+        return;
+    }
+
+    const usize known = IndexOf(baselines_, type);
+    const bool isSettled = known < baselines_.Size() && baselines_[known].traits == *now;
+    const bool isEdited = change.cause == editor::PackagesChangeCause::Edited;
+    if (const usize at = IndexOf(edits_, type); at < edits_.Size()) {
+        Edit& edit = edits_[at];
+        if (isSettled) {
+            // 처리하기 전에 되돌아왔다.
+            (void)edits_.TryRemoveAt(at);
+        } else if (!(edit.traits == *now)) {
+            edit.traits = *now;
+            edit.isLevelEditable = isEdited ? change.isLevelEditable : edit.isLevelEditable;
+        }
+
+        return;
+    }
+
+    if (isSettled) {
+        return;
+    }
+
+    if (!isEdited) {
+        SetBaseline(type, *now);
+        return;
+    }
+
+    // 적어 둔 값이 없으면 연 프레임에 고친 것이다. 바뀐 것으로 본다.
+    if (auto added = edits_.TryPushBack(Edit{type, *now, change.isLevelEditable}); !added) {
+        Log::Warning(LogFoliageEditor, "The change of foliage type {Type} could not be followed",
+                     type);
+    }
+}
+
+void FoliageTypeUpdates::SetBaseline(const AssetId& type,
+                                     const FoliageActorTraits& traits) noexcept {
+    if (const usize at = IndexOf(baselines_, type); at < baselines_.Size()) {
+        baselines_[at].traits = traits;
+    } else if (!baselines_.TryPushBack(Baseline{type, traits})) {
+        needsScan_ = true;
+    }
+}
+
+void FoliageTypeUpdates::Scan(EditorPackageSet& packages) noexcept {
+    if (!needsScan_ && scannedCount_ == packages.Count()) {
+        return;
+    }
+
+    needsScan_ = false;
+    scannedCount_ = packages.Count();
+    for (usize index = baselines_.Size(); index-- > 0;) {
+        if (packages.Find(baselines_[index].type) == nullptr) {
+            (void)baselines_.TryRemoveAt(index);
+        }
+    }
+
+    for (usize index = 0; index < packages.Count(); ++index) {
+        const AssetId type = packages.At(index).id;
+        if (IndexOf(baselines_, type) < baselines_.Size() ||
+            IndexOf(edits_, type) < edits_.Size()) {
             continue;
         }
 
-        if (cause != editor::PackagesChangeCause::Edited || TakeAsset(settled_, package)) {
-            continue;
-        }
-
-        (void)TakeAsset(edited_, package);
-        if (auto added = edited_.TryPushBack(package); !added) {
-            Log::Warning(LogFoliageEditor, "The change of asset {Asset} could not be followed",
-                         package);
+        if (const Optional<FoliageActorTraits> traits = Read(packages, type); traits) {
+            SetBaseline(type, *traits);
         }
     }
 }
 
 void FoliageTypeUpdates::Run(const Editors& editors) noexcept {
-    // 앞의 Run이 적은 것의 알림은 이미 왔다.
-    settled_.Clear();
-    if (edited_.IsEmpty() || editors.packages == nullptr || editors.assetHistory == nullptr ||
-        editors.assetHistory->IsOpen() || editors.levelHistory.IsOpen()) {
+    // 열린 편집의 값은 아직 정해지지 않았다.
+    if (editors.packages == nullptr || editors.assetHistory == nullptr ||
+        editors.assetHistory->IsOpen()) {
+        return;
+    }
+
+    Scan(*editors.packages);
+    if (edits_.IsEmpty() || editors.levelHistory.IsOpen()) {
         return;
     }
 
     // 처리하는 동안 온 알림은 다음 몫이다.
-    const Array<AssetId> edited = Move(edited_);
-    edited_ = Array<AssetId>(FoliageAllocator());
-    for (const AssetId& type : edited) {
-        Update(editors, type);
+    const Array<Edit> edits = Move(edits_);
+    edits_ = Array<Edit>(FoliageAllocator());
+    for (const Edit& edit : edits) {
+        if (const Optional<FoliageActorTraits> now = Read(*editors.packages, edit.type); now) {
+            SetBaseline(edit.type, *now);
+            // 클래스를 아직 고르지 않았으면 맞출 것이 없다.
+            if (!(now->actorClass == TypeId{})) {
+                Update(editors, edit);
+            }
+        }
     }
 }
 
-void FoliageTypeUpdates::Update(const Editors& editors, const AssetId& type) noexcept {
-    // 그사이 닫은 것은 다시 열지 않는다.
-    if (editors.packages->Find(type) == nullptr) {
-        return;
-    }
-
+void FoliageTypeUpdates::Update(const Editors& editors, const Edit& edit) noexcept {
+    const AssetId& type = edit.type;
     FoliagePackageTypeOpener opener(*editors.packages);
     auto source = opener.Open(type);
     if (!source) {
         return;
-    }
-
-    bool hasClass = false;
-    {
-        ObjectAccessScope scope(source.Value().registry->OwnerAccess());
-        const auto read = WithOpenFoliageType<FoliageTypeActor>(
-            source.Value(), [&hasClass](const FoliageTypeActor& value) noexcept {
-                hasClass = !value.actorClass.IsNull();
-                return Result<void>::Success();
-            });
-        // 다른 에셋이거나, 클래스를 아직 고르지 않았다.
-        if (!read || !hasClass) {
-            return;
-        }
     }
 
     auto stored = UpdateFoliagePieces(editors.world, *editors.packages, *editors.assetHistory,
@@ -136,12 +224,9 @@ void FoliageTypeUpdates::Update(const Editors& editors, const AssetId& type) noe
         Log::Warning(LogFoliageEditor,
                      "The meshes of foliage type {Type} could not be updated: {Error}", type,
                      ErrorCodeName(stored.Error()));
-    } else if (stored.Value() && !settled_.TryPushBack(type)) {
-        // 같은 메시를 한 번 더 뽑을 뿐이다. 다르지 않으므로 적지 않는다.
-        return;
     }
 
-    if (!editors.isLevelEditable) {
+    if (!editors.isLevelEditable || !edit.isLevelEditable) {
         return;
     }
 

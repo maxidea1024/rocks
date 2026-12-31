@@ -24,27 +24,26 @@ public:
         : registry_(*bench.surface.plants.env.source) {
     }
 
-    template <class Fill>
+    template <class Type = FoliageTypeStaticMesh, class Fill>
     void Add(uint64 id, Fill&& fill) noexcept {
         auto package =
             NewPackage(registry_, registry_.OwnerAccess(),
                        asset_test::FixedId(FirstEditedType + types_.Size()), PackageKind::Editor);
         REQUIRE(package);
-        const ObjectHandle made = asset_test::Make<FoliageTypeStaticMesh>(
-            registry_, GeneratedType<FoliageTypeStaticMesh>::Id(), package.Value().Handle(), "");
+        const ObjectHandle made = asset_test::Make<Type>(registry_, GeneratedType<Type>::Id(),
+                                                         package.Value().Handle(), "");
         CHECK(!made.IsNull() && types_.TryPushBack(Entry{asset_test::FixedId(id), made}));
-        Edit(id, fill);
+        Edit<Type>(id, fill);
     }
 
-    template <class Fill>
+    template <class Type = FoliageTypeStaticMesh, class Fill>
     void Edit(uint64 id, Fill&& fill) noexcept {
         auto found = Open(asset_test::FixedId(id));
         REQUIRE(found);
-        CHECK(asset_test::WithBorrow<FoliageTypeStaticMesh>(registry_, found.Value().asset,
-                                                            [&](FoliageTypeStaticMesh& type) {
-                                                                fill(type);
-                                                                return true;
-                                                            }));
+        CHECK(asset_test::WithBorrow<Type>(registry_, found.Value().asset, [&](Type& type) {
+            fill(type);
+            return true;
+        }));
     }
 
     Result<FoliageOpenType> Open(const AssetId& type) noexcept override {

@@ -5,6 +5,11 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include "FoliageToolTestSupport.h"
 
+#include <Foliage/FoliageTypeActor.generated.h>
+#include <Foliage/FoliageTypeActor.h>
+#include <World/Primitives/TriggerBox.generated.h>
+#include <World/Primitives/TriggerBox.h>
+
 namespace rocks::test::foliage_palette_actions_tests_file {
 
 namespace {
@@ -12,6 +17,11 @@ namespace {
 using namespace rocks::test::foliage_tools_support;
 
 using TypeRef = SoftObjectRef<FoliageType>;
+
+// 클래스를 고르지 않은 타입, 메시만 그리는 타입, 상자를 놓는 타입이다.
+constexpr uint64 EmptyActorType = 0x7fa0;
+constexpr uint64 MeshOnlyActorType = 0x7fa1;
+constexpr uint64 BoxActorType = 0x7fa2;
 
 TypeRef RefOf(uint64 id) noexcept {
     TypeRef type(FoliageAllocator());
@@ -173,6 +183,30 @@ TEST(FoliageEditor_PaletteSelectsByType) {
     session.Actions().FindInvalid(Only(at.grass));
     at.rig.Load();
     CHECK(session.Selection().Count() == BrushCount);
+}
+
+// 여럿을 골랐을 때 Actor를 넣을 수 없는 타입은 지나가고 나머지를 한다.
+TEST(FoliageEditor_PaletteIncludesPastUnfinishedTypes) {
+    PaletteBench at;
+    at.rig.types.Add<FoliageTypeActor>(EmptyActorType, [](FoliageTypeActor&) noexcept {});
+    at.rig.types.Add<FoliageTypeActor>(MeshOnlyActorType, [](FoliageTypeActor& type) noexcept {
+        type.actorClass = ClassRef<Actor>::Of<TriggerBox>();
+        type.staticMeshOnly = true;
+    });
+    at.rig.types.Add<FoliageTypeActor>(BoxActorType, [](FoliageTypeActor& type) noexcept {
+        type.actorClass = ClassRef<Actor>::Of<TriggerBox>();
+    });
+    const TypeRef added[] = {RefOf(EmptyActorType), RefOf(MeshOnlyActorType), RefOf(BoxActorType)};
+    REQUIRE(at.Palette().Add(added) && at.rig.Current().SpawnActor<TriggerBox>({}));
+    at.rig.Load();
+    REQUIRE(at.rig.editor.History().Reset());
+
+    const AssetId types[] = {added[0].asset, added[1].asset, added[2].asset};
+    at.Palette().IncludeActors(types);
+    at.Palette().UpdateActors(types);
+    at.rig.Tick();
+    CHECK(at.rig.editor.History().UndoCount() == 1 && at.rig.notices.IsEmpty());
+    CHECK(at.Placed(types[2]) == 1 && at.Placed(types[0]) == 0 && at.Placed(types[1]) == 0);
 }
 
 } // namespace rocks::test::foliage_palette_actions_tests_file
