@@ -202,13 +202,15 @@ TEST(ClipRetargetCommand_FollowsAliases) {
     ClipRetargetBatchScene content("clip-command-alias");
     (void)content.AddClip("Walk");
     (void)content.AddClip("Run");
-    (void)content.AddClip("Jump/High");
+    (void)content.AddClip("High");
     ClipRetargetCommandScene scene("clip-command-alias-disk", content);
     REQUIRE(scene.ready);
+    // 에셋이 있는 폴더의 이름으로는 옮길 수 없으므로, Jump를 비운 뒤에 그 이름의 폴더를 만든다.
     constexpr StringView Moves[][2] = {{"/Game/Anims/Walk", "/Game/Moved/Walk"},
                                        {"/Game/Anims/Run", "/Game/Moved/Run"},
                                        {"/Game/Moved/Run", "/Game/Anims/Jump"},
-                                       {"/Game/Anims/Jump", "/Game/Moved/Sprint"}};
+                                       {"/Game/Anims/Jump", "/Game/Moved/Sprint"},
+                                       {"/Game/Anims/High", "/Game/Anims/Jump/High"}};
     {
         EditSession session(scene.context);
         REQUIRE(scene.Hold(session));
