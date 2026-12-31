@@ -46,7 +46,7 @@ public abstract class TestsModule : ModuleRules
     // Engine plugin modules whose tests EngineTests runs (Docs/Design/BuildTargets section 3.9 BD40), as "<plugin path under Engine/Plugins>/<module>".
     // The tests live in <plugin>/Source/<module>/Tests/ and include module Private headers as <Module/Private/...> through <plugin>/Source. The
     // EngineTests target enables these plugins (EngineTestsTarget.Plugins); EngineTests links their modules.
-    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools"];
+    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Samples/PlumeMousePositionSample/PlumeMousePositionSample"];
 
     // Editor plugin modules whose tests EditorTests runs, spelled like PluginTestModules. The EditorTests target enables these plugins.
     private static readonly string[] EditorPluginTestModules = ["Editor/EditorAgent/EditorAgent"];
@@ -439,6 +439,11 @@ public abstract class TestsModule : ModuleRules
         // The conversation sample tests drive the reel through a real World subtitle list (Docs/Design/UiToolkit/53-Ut6Completion/
         // 53.09-Uh4Design.ko.md section 53.9.6, UH4d), and the command tests open the written screens with a stand-in text shaper.
         ["UiConversationSample"] = ["ConfigTestFixtures", "World", "EngineAudio"],
+        // The Plume mouse position sample tests compile a particle script that calls the port with the shared Plume compiler fixtures, run its
+        // runtime on an effect instance of a game World (Engine, GameInstanceClient, PlayerController) and write and read a system package
+        // with and without the plugin type (Docs/Design/Plume/09-DataPorts/09.23-Pu8hExternalPortAndIssues.ko.md section 9.23.7).
+        ["PlumeMousePositionSample"] = ["PlumeTestFixtures", "PlumeCompiler", "PlumeSchema", "NodeGraph", "AssetTestFixtures", "ConfigTestFixtures",
+            "ModuleLoader", "Engine", "EngineAssets"],
         ["UiConversationSampleTools"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "ToolElements", "UiAssetTools", "UiWidget",
             "UiConversationSample", "UiScreens", "InputActions"],
         // The validate command and cook processor tests run the command and the cooker in process (AssetCommandlets/Tests).
@@ -745,7 +750,9 @@ public abstract class TestsModule : ModuleRules
         // the PU7a renderer tests make mesh renderers and static meshes with the asset test rig (AssetTestFixtures, ContentHashing —
         // Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md section 10.14.9). The PU8g5 CollisionQuery port tests trace
         // against a physics World (Physics — Docs/Design/Plume/09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md section 9.22.8).
-        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics"],
+        // ModuleLoader: the port golden list starts the PlumeMousePositionSample plugin module to publish its port
+        // (Docs/Design/Plume/09-DataPorts/09.23-Pu8hExternalPortAndIssues.ko.md section 9.23.4).
+        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics", "ModuleLoader"],
         // The Plume scene tests run effect components in a World with a render scene on the fake render resources of the WorldIntegration
         // render scene tests (RenderSceneTestSupport.h, RecordingDevice.h) and the hand assembled system of the EnginePlume tests
         // (Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md section 10.18.9).

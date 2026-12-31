@@ -11,7 +11,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR3·PUR4·PUR5·PUR11·PUR12·PUR16 | PU6·PU7e·PU9 직전에 렌더링 세션에 보냄 |
 | PUR17 | 렌더링 세션이 받음(2026-12-30) — TS5 구현이 계약을 지키고 시험으로 덮는다. TS5 착수 전이라 TS5 커밋 때 닫는다 |
 | PUR18·PUR19 | PU8g5a 구현과 같은 커밋에서 Plume이 문서 줄을 더하고 물리 세션·엔진 런타임 계획 세션에 알림 |
-| PUR20 | 트렁크 616361e08e에 들어옴(2026-12-30 — `PlayerController::GetMousePosition`·`GetViewportSize`, 값은 `GameInstance::SetGameScreen`, EngineRuntime ERD266). 트렁크를 합친 뒤 PU8h2 시작 |
+| PUR20 | 트렁크 616361e08e에 들어옴(2026-12-30 — `PlayerController::GetMousePosition`·`GetViewportSize`, 값은 `GameInstance::SetGameScreen`, EngineRuntime ERD266). PU8h2가 소비함(개정 207 — 24.180절) |
 | PUR21 | PU6c1 구현과 같은 커밋에서 Plume이 Renderer 23.7절 줄을 더하고 push 때 렌더링 세션에 알림 |
 | PUR22 | PU6e 전에 렌더링 세션에 보냄 |
 | PUR6 | **닫힘** — UiToolkit 15장 4절 G16·1.8절 `SColorGradientEditor`(UT6과 함께), RocksStrata 9.3절 `EditorCurve` 줄(3791a9f9a) |
