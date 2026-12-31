@@ -9,6 +9,7 @@
 #include "Follow/BakeCandidateState.h"
 #include "Follow/BakeEdits.h"
 #include "Follow/BakeFollowStep.h"
+#include "Follow/BakedMeshWatch.h"
 
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
@@ -74,6 +75,12 @@ private:
     Result<void> LockLevels(Span<const bake_extract::BakeLevel> levels,
                             Array<BakeDiagnostic>& checks) noexcept;
     BakeExtractOptions ExtractOptions() const noexcept;
+    // 후보가 미리보기를 준비하게 한다.
+    void RequestPreview(bake_session::BakeCandidateDesc& desc) const noexcept;
+    // 도는 시도의 미리보기가 구운 메시를 지켜본다.
+    void WatchMeshes(World& world) noexcept;
+    // 굽는 동안 UV가 바뀐 메시를 미리보기에 알린다.
+    void CheckBakedMeshes(World* world) noexcept;
     // 게임 스레드에서 장면을 추출한다.
     Result<void> ExtractNow(World& world, bake_session::BakeCandidateScene& scene) noexcept;
     // 처음 추출한 장면으로 시작한다. 구울 것이 없으면 끝낸다.
@@ -112,7 +119,8 @@ private:
     Result<bake_session::BakeCandidateDesc> MakeCandidateDesc() noexcept;
     void Block(Array<BakeDiagnostic>&& diagnostics, ErrorCode error) noexcept;
     void Unblock() noexcept;
-    void RetireAttempt() noexcept;
+    void RetireAttempt(World* world) noexcept;
+    void AdoptCandidate(World* world) noexcept;
     // 이미 멈춘 시도를 보고에서 뺀다.
     void DropAttempt(World* world) noexcept;
     Result<void> AllowBuild() noexcept;
@@ -145,6 +153,9 @@ private:
 
     LightBakeOutcome& outcome;
     CancelSource cancelSource;
+    // 이 세션의 모든 미리보기를 놓는다. cancelSource에 이어진다. worker만 멈춰도 화면의 것은
+    // 남는다.
+    CancelSource previewCancel;
     // 요청의 사본이다. 글자와 배열은 아래의 사본을 가리킨다.
     LightBakeRequest request;
     Array<ObjectHandle> buildLevels;
@@ -190,6 +201,7 @@ private:
     bool isFlushing = false;
     ErrorCode serveError = ErrorCode::None;
     bake_session::BakeEdits edits;
+    bake_session::BakedMeshWatch meshWatch;
     bake_session::BakeCandidateState candidateState = bake_session::BakeCandidateState::None;
     // 초벌까지 끝난 마지막 장면이다. 되돌리면 이어 구울 수 있게 폴더를 남긴다.
     Optional<ContentHash> previewedRevision;

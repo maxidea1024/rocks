@@ -161,6 +161,7 @@ bool SameExtraction(const BakeExtractResult& left, const BakeExtractResult& righ
            same;
     same = Check(left.mainLevel == right.mainLevel, "mainLevel") && same;
     same = SameArray(left.publishLevels, right.publishLevels, "publishLevels") && same;
+    same = SameArray(left.lightmapMeshes, right.lightmapMeshes, "lightmapMeshes") && same;
     return SameArray(left.levels, right.levels, "levels") && same;
 }
 

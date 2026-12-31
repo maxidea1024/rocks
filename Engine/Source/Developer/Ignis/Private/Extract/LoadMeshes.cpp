@@ -46,6 +46,7 @@ struct MeshRead {
     NamePool* names = nullptr;
     // 지문의 오류는 빌드한 메시에서만 추출의 실패다.
     ContentHash shapeKey{};
+    ContentHash uvKey{};
     ErrorCode shapeKeyError = ErrorCode::None;
     Array<AssetId> slotMaterials;
     int32 lightMapResolution = 0;
@@ -138,10 +139,13 @@ Result<void> ReadMesh(EditorPackageSet& packages, const TargetProfile& profile,
 
     auto shapeKey = ComputeStaticMeshBakeShapeKey(packages.Registry(), packages.Access(), mesh,
                                                   adjustment.Value());
-    if (shapeKey) {
+    auto uvKey = ComputeStaticMeshLightmapUvKey(packages.Registry(), packages.Access(), mesh,
+                                                adjustment.Value());
+    if (shapeKey && uvKey) {
         out.shapeKey = shapeKey.Value();
+        out.uvKey = uvKey.Value();
     } else {
-        out.shapeKeyError = shapeKey.Error();
+        out.shapeKeyError = shapeKey ? uvKey.Error() : shapeKey.Error();
     }
 
     if (auto reserved = out.slotMaterials.TryReserve(mesh.materialSlots.Size()); !reserved) {
@@ -256,6 +260,7 @@ Result<void> BuildMesh(ExtractState& state, MeshRead& read, MeshAsset& asset) no
     }
 
     asset.shapeKey = read.shapeKey;
+    asset.uvKey = read.uvKey;
     asset.slotMaterials = Move(read.slotMaterials);
     if (auto applied = ApplyRestrictions(read, asset); !applied) {
         return applied;

@@ -25,6 +25,7 @@ void AdoptSceneValues(BakeExtractResult& from, BakeExtractResult& to) noexcept {
     to.mainLevel = from.mainLevel;
     to.publishLevels = Move(from.publishLevels);
     to.levels = Move(from.levels);
+    to.lightmapMeshes = Move(from.lightmapMeshes);
     to.hasPassingFailure = from.hasPassingFailure;
 }
 

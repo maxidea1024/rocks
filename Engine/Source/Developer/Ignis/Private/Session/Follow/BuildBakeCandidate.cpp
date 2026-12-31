@@ -28,7 +28,7 @@ Result<void> CheckCurrent(ExtractGameLane& lane, StringView version,
     });
 }
 
-// 장면의 byte와 revision을 만들고, 도는 시도와 다르면 새 폴더에 쓴다.
+// 장면의 byte와 revision을 만들고, 도는 시도와 다르면 새 폴더에 쓰고 미리보기를 준비한다.
 Result<void> PackScene(const BakeCandidateDesc& desc, BakeCandidateScene& out) noexcept {
     Array<uint8> bytes(detail::IgnisAllocator());
     if (auto packed = WriteBakeScene(out.extracted->scene, bytes); !packed) {
@@ -46,7 +46,17 @@ Result<void> PackScene(const BakeCandidateDesc& desc, BakeCandidateScene& out) n
         return Result<void>::Success();
     }
 
-    return desc.folder->Open(out.revision, bytes.View(), desc.kept.View(), out.folder);
+    if (auto opened = desc.folder->Open(out.revision, bytes.View(), desc.kept.View(), out.folder);
+        !opened) {
+        return opened;
+    }
+
+    if (desc.preparesPreview) {
+        bake_preview::PrepareBakePreview(*out.extracted, desc.maximumPreviewBytes,
+                                         desc.previewCancel, out.preview);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Build(ExtractGameLane& lane, const BakeCandidateDesc& desc,

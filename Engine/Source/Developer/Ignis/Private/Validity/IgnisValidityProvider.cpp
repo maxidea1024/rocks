@@ -273,31 +273,9 @@ bool IgnisValidityProvider::Read(AssetState& state) noexcept {
 }
 
 Result<void> IgnisValidityProvider::ReadValue(AssetState& state) noexcept {
-    using namespace ignis_validity_provider;
-    if (const EditorPackageInfo* info = packages_.Find(state.id)) {
-        return ReadPackage(state, info->package);
-    }
-
-    Array<AssetId> before(detail::IgnisAllocator());
-    if (auto listed = detail::ListOpenPackages(packages_, before); !listed) {
-        return listed;
-    }
-
-    auto opened = packages_.Open(state.id);
-    if (!opened) {
-        return Result<void>::Failure(opened.Error());
-    }
-
-    auto read = ReadPackage(state, opened.Value());
-    // 닫지 못해도 읽은 값은 맞다. 남은 패키지는 열린 채로 있을 뿐이다.
-    if (auto closed = packages_.CloseTemporary(before.View()); !closed) {
-        Log::Warning(LogIgnisValidity,
-                     "A package opened for the lighting validity check could not be closed: "
-                     "{Error}; it stays open",
-                     ErrorCodeName(closed.Error()));
-    }
-
-    return read;
+    return detail::ReadPackage(packages_, state.id, [&](ObjectHandle package) noexcept {
+        return ReadPackage(state, package);
+    });
 }
 
 Result<void> IgnisValidityProvider::ReadPackage(AssetState& state, ObjectHandle package) noexcept {

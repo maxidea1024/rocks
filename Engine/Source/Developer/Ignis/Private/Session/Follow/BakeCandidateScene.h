@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../Preview/PreparedBakePreview.h"
 #include "../BakeRevisionFolder.h"
 
 #include <Core/Hash/ContentHash.h>
@@ -15,6 +16,8 @@ struct BakeCandidateScene {
     // extracted->scene도 비어 있다.
     ContentHash revision;
     BakeRevisionFolder folder;
+    // folder가 있고 미리보기를 달라고 했을 때만 만든다. 만들지 못해도 구울 수 있다.
+    bake_preview::PreparedBakePreview preview;
     // 지금 저장된 자료가 이 장면을 구운 것이다(BakeCandidateDesc::currentVersion).
     bool isCurrent = false;
 };

@@ -141,14 +141,14 @@ Result<void> LightBakeSession::Run::RunStep(bake_session::BakeFollowStep step,
         break;
     case BakeFollowStep::DropCandidate:
         candidateState = BakeCandidateState::None;
+        candidate.Scene().preview = bake_preview::PreparedBakePreview();
         Unblock();
         break;
     case BakeFollowStep::Adopt:
-        bake_session::AdoptSceneValues(*candidate.Scene().extracted, *attempt->extracted);
-        candidateState = BakeCandidateState::None;
+        AdoptCandidate(world);
         break;
     case BakeFollowStep::Retire:
-        RetireAttempt();
+        RetireAttempt(world);
         break;
     case BakeFollowStep::Launch: {
         const uint64 start = platform::MonotonicNanoseconds();
@@ -237,6 +237,7 @@ Result<void> LightBakeSession::Run::TakeCandidate(World* world) noexcept {
 
     // 다 읽은 바로 뒤에 고쳤다. 옛 장면으로 끝내거나 까닭을 보이지 않는다.
     if (hasWorld && edits.State(platform::MonotonicNanoseconds()) != BakeEditState::None) {
+        candidate.Scene().preview = bake_preview::PreparedBakePreview();
         return Result<void>::Success();
     }
 
@@ -390,6 +391,7 @@ Result<bake_session::BakeCandidateDesc> LightBakeSession::Run::MakeCandidateDesc
     desc.extract.cache = cache.Get();
     desc.streamingRows = request.streamingRows;
     desc.folder = &folder;
+    RequestPreview(desc);
     if (!hasLaunched) {
         desc.progress = progress.Task(BakeSessionStage::Extract);
         desc.currentVersion =
@@ -429,7 +431,16 @@ void LightBakeSession::Run::Unblock() noexcept {
     editStatus.error = ErrorCode::None;
 }
 
-void LightBakeSession::Run::RetireAttempt() noexcept {
+void LightBakeSession::Run::AdoptCandidate(World* world) noexcept {
+    bake_session::AdoptSceneValues(*candidate.Scene().extracted, *attempt->extracted);
+    candidateState = bake_session::BakeCandidateState::None;
+    if (hasWorld && world != nullptr && request.preview) {
+        attempt->preview.UpdateLevels(*world);
+        WatchMeshes(*world);
+    }
+}
+
+void LightBakeSession::Run::RetireAttempt(World* world) noexcept {
     // 많이 구운 장면만 되돌릴 때를 위해 남긴다.
     if (attempt->preview.Status().state == LightBakePreviewState::Ready ||
         attempt->State() == bake_session::BakeAttemptState::Computed) {
@@ -437,6 +448,7 @@ void LightBakeSession::Run::RetireAttempt() noexcept {
     }
 
     attempt->isRetiring = true;
+    attempt->preview.StopReceiving(world);
     attempt->RequestStop();
 }
 

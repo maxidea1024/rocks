@@ -1,10 +1,11 @@
 #pragma once
 
-#include "../../Validity/AssetStamp.h"
+#include "../../Validity/AssetContentStamp.h"
 #include "AssetChanges.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 
 namespace rocks::bake_extract {
@@ -38,6 +39,11 @@ public:
 
     // 이번 추출이 읽은 에셋과, 간직한 것을 쓰면서 기댄 에셋(used)이 모두 적은 판 그대로인지다.
     bool IsCurrent(const EditorPackageSet& packages, Span<const AssetId> used) const noexcept;
+
+    // 내용을 읽은 asset의 적은 판이다. 읽지 않았거나, 두 판이 섞였거나, 파생 에셋의 원본을 모르면
+    // 비어 있다.
+    Optional<bake_validity::AssetContentStamp> FindContent(const EditorPackageSet& packages,
+                                                           AssetId asset) const noexcept;
 
     // 추출이 끝까지 갔다. IsCurrent가 견준 에셋을 이제부터 지켜본다. 오류: 할당 실패.
     Result<void> Watch(Span<const AssetId> used) noexcept;

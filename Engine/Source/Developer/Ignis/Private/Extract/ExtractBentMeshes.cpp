@@ -182,6 +182,7 @@ Result<uint32> AddBentMesh(ExtractState& state, uint32 straight, const ContentHa
     bent.asset = source.asset;
     bent.skyOnly = source.skyOnly;
     bent.shapeKey = shapeKey;
+    bent.uvKey = source.uvKey;
     bent.straightMesh = straight;
     bent.curveHash = built.curveHash;
     bent.lods = Move(built.lods);

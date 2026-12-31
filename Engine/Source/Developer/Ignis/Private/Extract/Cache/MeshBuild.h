@@ -28,6 +28,9 @@ struct MeshBuild {
     // 굽기 모양 키다(빌드했으면 있다 — 인스턴스 지문의 재료, 14.9.10절). 휜 모양은
     // BentMeshShapeKey 값이다.
     ContentHash shapeKey{};
+    // 굽기 LOD의 UV를 정하는 값의 키다(ComputeStaticMeshLightmapUvKey). 휜 모양은 곧은 메시의
+    // 것이다.
+    ContentHash uvKey{};
     // 빌드했다. 거짓이면 failure가 IGN032 detail이다(1 열기, 2 빌드 — empty면 0).
     bool usable = false;
     // LOD가 하나도 없는 메시다(막 만든 메시). 그릴 것도 구울 것도 없어 진단 없이 뺀다.

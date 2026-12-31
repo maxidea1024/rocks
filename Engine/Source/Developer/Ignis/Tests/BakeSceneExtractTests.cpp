@@ -931,6 +931,10 @@ TEST(BakeSceneExtract_LodInstances) {
         CHECK(result.scene.allocations.Size() == CornellInstances * 2);
         // LOD가 달라도 컴포넌트는 하나이므로 객체 참조를 함께 쓴다.
         CHECK(result.bakedObjects.Size() == CornellInstances);
+        // 메시도 LOD와 관계없이 하나다.
+        REQUIRE(result.lightmapMeshes.Size() == 1);
+        CHECK((result.lightmapMeshes[0].mesh == result.scene.meshes[0].asset &&
+               !(result.lightmapMeshes[0].uvKey == ContentHash{})));
         REQUIRE(result.allocationObjects.Size() == CornellInstances * 2);
         for (usize a = 0; a < result.scene.allocations.Size(); ++a) {
             for (usize b = 0; b < a; ++b) {

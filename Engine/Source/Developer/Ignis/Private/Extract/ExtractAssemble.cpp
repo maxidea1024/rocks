@@ -177,6 +177,40 @@ Result<void> AddAllocationObject(ObjectHandle component, uint32& object,
     return out.allocationObjects.TryPushBack(object);
 }
 
+// 라이트맵을 받는 메시를 out.lightmapMeshes에 적는다. isLightmapped는 state.meshes마다다. 휜 모양은
+// 곧은 메시와 에셋과 UV가 같아 하나가 된다.
+Result<void> ListLightmapMeshes(const ExtractState& state, Span<const bool> isLightmapped,
+                                BakeExtractResult& out) noexcept {
+    Array<BakeLightmapMesh> meshes(state.allocator);
+    for (usize index = 0; index < state.meshes.Size(); ++index) {
+        const MeshAsset& mesh = state.meshes[index];
+        if (!isLightmapped[index]) {
+            continue;
+        }
+
+        if (auto pushed = meshes.TryPushBack({mesh.asset, mesh.uvKey}); !pushed) {
+            return pushed;
+        }
+    }
+
+    algo::Sort(meshes.View(),
+               [](const BakeLightmapMesh& left, const BakeLightmapMesh& right) noexcept {
+                   return AssetLess(left.mesh, right.mesh);
+               });
+    for (const BakeLightmapMesh& mesh : meshes) {
+        const usize count = out.lightmapMeshes.Size();
+        if (count > 0 && out.lightmapMeshes[count - 1].mesh == mesh.mesh) {
+            continue;
+        }
+
+        if (auto pushed = out.lightmapMeshes.TryPushBack(mesh); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 할당이 있는 컴포넌트의 참조를 만든다.
 Result<void> MakeBakedObjects(ExtractState& state, Span<const ObjectHandle> objects,
                               BakeExtractResult& out) noexcept {
@@ -385,6 +419,12 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         object = NoObject;
     }
 
+    // 메시마다 라이트맵을 받는 인스턴스가 있는지다.
+    Array<bool> isLightmapped(state.allocator);
+    if (auto sized = isLightmapped.TryResize(state.meshes.Size()); !sized) {
+        return sized;
+    }
+
     for (const uint32 recordNumber : order) {
         const InstanceRecord& record = state.instances[recordNumber];
         const MeshComponent& component = state.meshComponents[record.component];
@@ -431,6 +471,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         }
 
         if (record.resolution > 0) {
+            isLightmapped[component.mesh] = true;
             instance.allocation = static_cast<uint32>(scene.allocations.Size());
             const BakeAllocation allocation{static_cast<uint32>(scene.instances.Size()),
                                             record.resolution, mesh.lightmapChannel};
@@ -449,6 +490,10 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         (void)out.instanceLevels.TryPushBack(component.level);
         (void)out.instanceOwners.TryPushBack(component.owner);
         (void)out.instanceFingerprints.TryPushBack(fingerprint);
+    }
+
+    if (auto listed = ListLightmapMeshes(state, isLightmapped.View(), out); !listed) {
+        return listed;
     }
 
     return MakeBakedObjects(state, objects.View(), out);

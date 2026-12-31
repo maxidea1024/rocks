@@ -1,6 +1,5 @@
 #include "BakeAssetStamps.h"
 
-#include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Math/MathUtility.h>
 
@@ -14,28 +13,6 @@ using bake_validity::AssetStamp;
 
 bool IsMissing(const AssetStamp& stamp) noexcept {
     return stamp.kind == AssetStamp::Kind::Missing;
-}
-
-bool IsDerived(const EditorPackageSet& packages, AssetId asset) noexcept {
-    if (const EditorPackageInfo* info = packages.Find(asset)) {
-        return info->derived;
-    }
-
-    const AssetIndex* index = packages.Index();
-    if (index == nullptr) {
-        return false;
-    }
-
-    auto entry = index->FindById(asset);
-    return entry && entry.Value()->derived;
-}
-
-// 파생 에셋을 만드는 원본이다. 모르면 null이다.
-AssetId SourceOf(const EditorPackageSet& packages, AssetId derived) noexcept {
-    const AssetIndex* index = packages.Index();
-    const DerivedAssetRecipe* recipe =
-        index != nullptr ? index->FindDerivedRecipe(derived) : nullptr;
-    return recipe != nullptr ? recipe->source : AssetId{};
 }
 
 } // namespace
@@ -102,10 +79,11 @@ Result<void> BakeAssetStamps::NoteContent(const EditorPackageSet& packages,
     }
 
     entry.isContentRead = true;
-    entry.isDerived = IsDerived(packages, asset);
+    entry.isDerived = bake_validity::IsDerivedAsset(packages, asset);
     entry.round = round_;
     // 파생 에셋의 판은 원본을 고쳐도 그대로다. 아래에서 entry의 자리가 바뀔 수 있다.
-    const AssetId source = entry.isDerived ? SourceOf(packages, asset) : AssetId{};
+    const AssetId source =
+        entry.isDerived ? bake_validity::DerivedAssetSource(packages, asset) : AssetId{};
     return source.IsNull() ? Result<void>::Success() : NoteContent(packages, source);
 }
 
@@ -144,6 +122,29 @@ bool BakeAssetStamps::IsCurrent(const EditorPackageSet& packages,
         isCurrent = isCurrent && (entry.round != round_ || IsSame(packages, asset, entry));
     });
     return isCurrent;
+}
+
+Optional<bake_validity::AssetContentStamp>
+BakeAssetStamps::FindContent(const EditorPackageSet& packages, AssetId asset) const noexcept {
+    const Entry* entry = entries_.Find(asset);
+    if (entry == nullptr || !entry->isContentRead || entry->isTorn) {
+        return {};
+    }
+
+    bake_validity::AssetContentStamp stamp;
+    stamp.asset = entry->stamp;
+    if (!entry->isDerived) {
+        return stamp;
+    }
+
+    stamp.source = bake_validity::DerivedAssetSource(packages, asset);
+    const Entry* source = entries_.Find(stamp.source);
+    if (source == nullptr || !source->isContentRead || source->isTorn) {
+        return {};
+    }
+
+    stamp.sourceStamp = source->stamp;
+    return stamp;
 }
 
 Result<void> BakeAssetStamps::Watch(Span<const AssetId> used) noexcept {

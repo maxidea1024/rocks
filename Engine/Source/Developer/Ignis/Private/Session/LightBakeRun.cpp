@@ -18,10 +18,12 @@
 #include <Platform/Clock.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressScope.h>
+#include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldIntegration/Rendering/LightmapPreviewLimits.h>
 
 // 굽기 세션의 시작과 끝이다(Docs/Design/Ignis 14.16.4절): 검사, 게임 스레드의 추출, worker 띄우기,
 // 보고.
@@ -187,6 +189,15 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
     }
 
     cancelSource = Move(source.Value());
+    if (request.preview) {
+        auto linked = CancelSource::CreateLinked(detail::IgnisAllocator(), cancelSource.Token());
+        if (!linked) {
+            return Result<void>::Failure(linked.Error());
+        }
+
+        previewCancel = Move(linked.Value());
+    }
+
     bakedWorld = &world;
     persistentLevel = world.PersistentLevel();
     if (IsFollowing()) {
@@ -439,6 +450,38 @@ BakeExtractOptions LightBakeSession::Run::ExtractOptions() const noexcept {
     return out;
 }
 
+void LightBakeSession::Run::RequestPreview(bake_session::BakeCandidateDesc& desc) const noexcept {
+    desc.preparesPreview = request.preview;
+    desc.maximumPreviewBytes = MaximumLightmapPreviewBytes();
+    desc.previewCancel = previewCancel.Token();
+}
+
+void LightBakeSession::Run::WatchMeshes(World& world) noexcept {
+    bake_preview::BakePreviewFeed& feed = attempt->preview;
+    if (feed.Status().state == LightBakePreviewState::Stopped) {
+        return;
+    }
+
+    const bake_extract::BakeAssetStamps* stamps = cache.Get() != nullptr ? &cache->stamps : nullptr;
+    if (auto added = meshWatch.Add(feed.Serial(), attempt->extracted->lightmapMeshes.View(),
+                                   request.assets->Packages(), stamps);
+        !added) {
+        feed.End(&world, added.Error());
+    }
+}
+
+void LightBakeSession::Run::CheckBakedMeshes(World* world) noexcept {
+    auto* registry = world != nullptr ? world->GetSubsystem<LevelLightingRegistry>() : nullptr;
+    if (registry == nullptr) {
+        return;
+    }
+
+    const uint64 elapsed = meshWatch.Update(request.assets->Packages(), *request.profile, *registry,
+                                            request.assetChecksPerUpdate);
+    // 거의 모두 패키지를 여는 시간이다.
+    NoteJob("ReadBakedMesh", elapsed, elapsed);
+}
+
 Result<void> LightBakeSession::Run::ExtractNow(World& world,
                                                bake_session::BakeCandidateScene& scene) noexcept {
     using namespace LightBakeRun_cpp;
@@ -481,6 +524,7 @@ Result<void> LightBakeSession::Run::ExtractNow(World& world,
     desc.extract = ExtractOptions();
     desc.streamingRows = request.streamingRows;
     desc.folder = &folder;
+    RequestPreview(desc);
     // 추출 전에 열려 있던 패키지는 닫지 않는다.
     Array<AssetId> before(detail::IgnisAllocator());
     if (auto listed = detail::ListOpenPackages(packages, before); !listed) {
@@ -541,11 +585,13 @@ Result<void> LightBakeSession::Run::Launch(World* world,
     if (request.preview && world != nullptr) {
         attempt->preview.SetHidden(isPreviewHidden);
         attempt->preview.SetBars(areBarsShown);
-        // worker만 멈춰도 화면의 것이 남도록 시도가 아니라 세션의 취소에 잇는다.
         attempt->preview.Begin(*world, extracted, attempt->revision,
-                               attempt->folder.outDirectory.View(), cancelSource.Token());
+                               attempt->folder.outDirectory.View(), Move(scene.preview),
+                               previewCancel);
+        WatchMeshes(*world);
     }
 
+    scene.preview = bake_preview::PreparedBakePreview();
     if (last.Get() != nullptr &&
         attempt->preview.Status().state != LightBakePreviewState::Preparing) {
         last->preview.End(world);
@@ -606,6 +652,7 @@ Result<void> LightBakeSession::Run::Update(World* world) noexcept {
         feed->Update(world);
     }
 
+    CheckBakedMeshes(world);
     auto updated = IsFollowPhase() ? UpdateFollowing(world) : UpdateState(world);
     bake_preview::BakePreviewFeed* feed = Preview();
     if (feed != nullptr && (!updated || state == LightBakeState::Finished)) {

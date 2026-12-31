@@ -26,11 +26,17 @@ TEST(AdoptSceneValues_MatchesNewExtraction) {
     BakeExtractResult running;
     REQUIRE(ExtractBakeScene(fixture.GetWorld(), fixture.Options(), running));
     REQUIRE(setResolution(false));
+    // 거리장 설정은 굽는 모양에 닿지 않지만 메시의 키는 달라진다.
+    REQUIRE(EditAsset<StaticMesh>(fixture.set, fixture.mesh, [](StaticMesh& value) noexcept {
+        value.sourceLods[0].build.distanceFieldResolutionScale = 2.0f;
+    }));
     BakeExtractResult edited;
     BakeExtractResult expected;
     REQUIRE(ExtractBakeScene(fixture.GetWorld(), fixture.Options(), edited));
     REQUIRE(ExtractBakeScene(fixture.GetWorld(), fixture.Options(), expected));
     CHECK(running.bakeFingerprint != expected.bakeFingerprint);
+    REQUIRE((running.lightmapMeshes.Size() == 1 && expected.lightmapMeshes.Size() == 1));
+    CHECK(!(running.lightmapMeshes[0] == expected.lightmapMeshes[0]));
 
     // 후보는 같은 장면이면 장면을 비운다.
     edited.scene = BakeScene(fixture.env.allocator);
