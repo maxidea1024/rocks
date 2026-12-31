@@ -353,8 +353,9 @@ TEST(VirtualShadowCasters_SelectsTerrain) {
     const Span<const VirtualShadowTerrainRow> rows = bench.casters->TerrainRows();
     REQUIRE(rows.Size() == 3);
     const uint32 expected[] = {0, 2, 4};
-    const uint32 flags[] = {polyte_layout::PolyteDrawsStatic, polyte_layout::PolyteAlwaysVisible,
-                            0u};
+    const uint32 flags[] = {polyte_layout::PolyteDrawsStatic,
+                            polyte_layout::PolyteAlwaysVisible | polyte_layout::PolyteDeforms,
+                            polyte_layout::PolyteDeforms};
     for (usize index = 0; index < rows.Size(); ++index) {
         CHECK(rows[index].row == expected[index] && rows[index].caster.maps != 0);
         CHECK(rows[index].caster.row == (table.GpuRow(expected[index]) | flags[index]));

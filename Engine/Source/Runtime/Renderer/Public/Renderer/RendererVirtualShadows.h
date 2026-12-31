@@ -13,6 +13,7 @@
 #include <Renderer/PolyteVirtualShadowBatch.h>
 #include <Renderer/VirtualShadowCaps.h>
 #include <Renderer/VirtualShadowCasters.h>
+#include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Renderer/VirtualShadowPageRun.h>
@@ -152,6 +153,11 @@ public:
         return *views_[number];
     }
 
+    // 바뀐 물체 때문에 버릴 페이지다(9.3절). 맵 번호는 Maps()의 것이다. Maps()가 null이면 빈다.
+    Span<const VirtualShadowInvalidation> Invalidations() const noexcept {
+        return invalidations_.View();
+    }
+
     // Renderer::Views()의 화면이 몇 번째 가상 그림자 화면인가다. 아니면 NoVirtualShadow다.
     uint32 NumberOf(usize viewIndex) const noexcept;
     // 장면의 광원 행이 이 화면에서 쓰는 맵 목록의 광원 번호다. 가상 그림자를 쓰지 않으면
@@ -199,6 +205,9 @@ private:
                                       VirtualShadowMapList& maps) noexcept;
     Result<void> UpdateState(const VirtualShadowBuildInputs& inputs,
                              VirtualShadowSceneState& state) const noexcept;
+    Result<void> CollectInvalidations(const VirtualShadowBuildInputs& inputs,
+                                      const VirtualShadowMapList& maps,
+                                      const VirtualShadowSceneState& state) noexcept;
     Result<void> CollectDraws(const VirtualShadowBuildInputs& inputs,
                               const VirtualShadowMapList& maps,
                               const VirtualShadowSceneState& state) noexcept;
@@ -222,6 +231,7 @@ private:
     Array<UniquePtr<VirtualShadowViewFrame>> views_;
     usize viewCount_ = 0;
     Array<Light> lights_;
+    Array<VirtualShadowInvalidation> invalidations_;
     // polyteLights가 가리키는 물체다.
     Array<VirtualShadowCaster> polyteCasters_;
 };

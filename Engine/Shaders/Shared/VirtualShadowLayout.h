@@ -47,6 +47,9 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowPageDynamicUncached = 1u << 1u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowPageStaticUncached = 1u << 2u;
 // 화소가 직접 읽는 페이지다. 없으면 거친 페이지다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowPageDetail = 1u << 3u;
+// 이 칸이 덮는 모든 페이지의 그 층을 버린다(9.3절). 앞의 bit와 달리 위의 칸으로 모으지 않고, 상자를 담는 단에만 적는다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowPageInvalidStatic = 1u << 4u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowPageInvalidDynamic = 1u << 5u;
 
 // ---- 풀 ----
 // 층: 읽는 층(동적 물체까지 합친 깊이)과 정적 층이다.

@@ -283,6 +283,19 @@ TEST(RendererGpuVirtualShadow_DrawsEveryViewInOrder) {
         CHECK(bench.Count("Renderer.VirtualShadowRequest") == 0);
     }
 
+    // 물체가 움직이면 첫 화면만 페이지를 버린다. 가만있으면 버리지 않는다.
+    RenderInstanceTransform moved;
+    moved.id = RenderInstanceId{SlotHandle{1, 1}};
+    moved.localToWorld = Mat4d::Translation(Vec3d(1000.0, 60.0, 0.0));
+    SceneChangeList changes;
+    changes.transforms = Span<const RenderInstanceTransform>(&moved, 1);
+    REQUIRE(bench.Frame(changes));
+    constexpr StringView Invalidate = "Renderer.VirtualShadowInvalidate";
+    CHECK(bench.Count(Invalidate) == 1);
+    CHECK(bench.IndexOf(Invalidate) < bench.IndexOf("Renderer.VirtualShadowUpdatePages"));
+    CHECK(bench.IndexOf(Invalidate) > bench.IndexOf("Renderer.VirtualShadowClearRun"));
+    REQUIRE(bench.Frame() && bench.Frame());
+    CHECK(bench.Count(Invalidate) == 0);
     CHECK(logs.CountAll(LogLevel::Error) == 0);
 }
 

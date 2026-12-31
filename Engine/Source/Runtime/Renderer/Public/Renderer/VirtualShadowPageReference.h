@@ -5,9 +5,31 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Math/Vector3.h>
 #include <Renderer/VirtualShadowPageRun.h>
 
 namespace rocks::render {
+
+struct VirtualShadowInvalidation;
+struct VirtualShadowMap;
+
+// 무효화 하나가 mip에서 버리는 페이지 사각형(양 끝을 포함한다)이다.
+struct VirtualShadowInvalidatedPages {
+    bool any = false;
+    uint32 firstX = 0;
+    uint32 firstY = 0;
+    uint32 lastX = 0;
+    uint32 lastY = 0;
+
+    bool operator==(const VirtualShadowInvalidatedPages&) const noexcept = default;
+};
+
+// VirtualShadowInvalidateCompute의 셈을 배정밀도로 한 것이다(9.3절). camera는 상자와 맵의 원점을 잰
+// 점, slack은 사각형을 더 넓히는 texel 수다. slack을 작은 양수와 음수로 준 두 답이 다르면 GPU의
+// 단정밀도가 어느 쪽으로든 갈 수 있는 상자다.
+ROCKS_RENDERER_API VirtualShadowInvalidatedPages VirtualShadowInvalidatedPagesOf(
+    const VirtualShadowMap& map, uint32 mip, const VirtualShadowInvalidation& invalidation,
+    const Vec3d& camera, double slack = 0.0) noexcept;
 
 // 가상 그림자 페이지 관리의 CPU 기준 구현이다(Docs/Design/VirtualShadows 3.5·7.2절). GPU의
 // 결과(VirtualShadowPagesGpu)와 칸마다 견주는 데만 쓴다. 셰이더의 식을 옮기지 않고 규칙을 목록으로
@@ -32,6 +54,7 @@ public:
         bool staticValid = false;
         bool dynamicValid = false;
         bool staticClean = false;
+        bool dynamicStale = false;
         bool dynamicClean = false;
         bool drawnDetail = false;
         bool coarseRequest = false;
@@ -56,6 +79,11 @@ public:
         Page& target = pages_[page];
         target.staticClean = target.staticClean && !staticLayer;
         target.dynamicClean = target.dynamicClean && staticLayer;
+    }
+
+    // 제자리에서 변하는 물체가 덮은 것으로 적는다(9.4절). 시험이 culling 대신 부른다.
+    void MarkStale(uint32 page) noexcept {
+        pages_[page].dynamicStale = true;
     }
 
     // 페이지 표(VirtualShadowLayout.h의 bit)와 플래그 버퍼다. GPU의 내용과 같아야 한다.
@@ -102,6 +130,7 @@ private:
     };
 
     Result<void> Mark(const VirtualShadowPageRun& run) noexcept;
+    void Invalidate(const VirtualShadowPageRun& run) noexcept;
     Result<void> UpdatePages(const VirtualShadowPageRun& run) noexcept;
     Result<void> Allocate(const VirtualShadowPageRun& run) noexcept;
     void Link(const VirtualShadowPageRun& run) noexcept;

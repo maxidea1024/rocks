@@ -7,6 +7,7 @@ namespace rocks::render {
 
 // 페이지 관리(3장)다.
 ROCKS_SHADER_TYPE_NAME(VirtualShadowMarkPagesComputeType, "VirtualShadowMarkPagesCompute");
+ROCKS_SHADER_TYPE_NAME(VirtualShadowInvalidateComputeType, "VirtualShadowInvalidateCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowUpdatePagesComputeType, "VirtualShadowUpdatePagesCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowSortPagesComputeType, "VirtualShadowSortPagesCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowCountRequestsComputeType, "VirtualShadowCountRequestsCompute");
@@ -30,6 +31,7 @@ inline constexpr char VirtualShadowMapsName[] = "virtualShadowMaps";
 inline constexpr char VirtualShadowBlocksName[] = "virtualShadowBlocks";
 inline constexpr char VirtualShadowRemapsName[] = "virtualShadowRemaps";
 inline constexpr char VirtualShadowMarksName[] = "virtualShadowMarks";
+inline constexpr char VirtualShadowInvalidationsName[] = "virtualShadowInvalidations";
 inline constexpr char VirtualShadowPreviousOrderName[] = "virtualShadowPreviousOrder";
 inline constexpr char VirtualShadowOffsetsName[] = "virtualShadowOffsets";
 inline constexpr char VirtualShadowRecordsName[] = "virtualShadowRecords";

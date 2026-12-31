@@ -113,7 +113,8 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
     const uint32 flags =
         (twoSided ? polyte_layout::PolyteDrawsTwoSided : 0u) |
         (scene_->HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u) |
-        (state_->IsStatic(row) ? polyte_layout::PolyteDrawsStatic : 0u);
+        (state_->IsStatic(row) ? polyte_layout::PolyteDrawsStatic : 0u) |
+        (state_->Deforms(row) ? polyte_layout::PolyteDeforms : 0u);
     const VisibleInstanceGroup* const group = chunks_.Find(row);
     const auto append = [&](InstanceFacing facing) noexcept {
         const usize first = out.Size();
@@ -172,7 +173,8 @@ Result<void> VirtualShadowCasters::SelectTerrain(Span<const VirtualShadowMap> ma
 
         const uint32 flags =
             (table.HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u) |
-            (table.WorldOffsetActive(row) ? 0u : polyte_layout::PolyteDrawsStatic);
+            (table.WorldOffsetActive(row) ? polyte_layout::PolyteDeforms
+                                          : polyte_layout::PolyteDrawsStatic);
         if (auto pushed = terrainRows_.TryPushBack(
                 VirtualShadowTerrainRow{row, {table.GpuRow(row) | flags, touched}});
             !pushed) {

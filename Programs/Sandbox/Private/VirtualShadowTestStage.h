@@ -72,6 +72,11 @@ public:
     // 때는 Compare와 같다. 쓰인 페이지의 수를 돌려준다. 읽지 못하면 실패로 적고 0이다.
     rocks::uint32 VisitPages(VirtualShadowPageCheck& check) noexcept;
 
+    // 마지막 VisitPages나 Compare가 읽은 페이지 기록이다(페이지마다 VirtualShadowRecordWords칸).
+    rocks::Span<const rocks::uint32> Records() const noexcept {
+        return records_.View();
+    }
+
     // 장치가 쓰던 자원을 회수 목록에 넣는다. 렌더러를 닫기 전에 부른다.
     void Close() noexcept;
 

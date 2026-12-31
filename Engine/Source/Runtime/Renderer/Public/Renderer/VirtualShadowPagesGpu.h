@@ -6,10 +6,12 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderBase/RenderHandle.h>
+#include <Core/Math/Vector3.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/PostShaderPass.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/StatsBoard.h>
+#include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowPageRun.h>
 #include <Renderer/VirtualShadowReads.h>
 
@@ -51,6 +53,8 @@ struct VirtualShadowPagesInputs {
     uint32 frame = 0;
     // 앞쪽 합을 구하는 CS들이다.
     const LightGridPipelines* scans = nullptr;
+    // 바뀐 물체 때문에 버릴 페이지다(9.3절). 이 프레임의 첫 FinishView까지 살아 있어야 한다.
+    Span<const VirtualShadowInvalidation> invalidations;
 };
 
 // 지금 화면의 자원이다. 배치는 Shared/VirtualShadowPageLayout.h다. 이 그래프에서만 쓴다.
@@ -176,6 +180,7 @@ public:
 private:
     struct Shaders {
         PostShaderPass mark;
+        PostShaderPass invalidate;
         PostShaderPass update;
         PostShaderPass sort;
         PostShaderPass count;
@@ -190,6 +195,8 @@ private:
     // 화면 하나의 버퍼다.
     struct Run {
         uint32 view = 0;
+        // 맵 자료의 원점을 잰 카메라다.
+        Vec3d camera;
         GraphBufferView maps;
         GraphBuffer requests;
         GraphBuffer flags;

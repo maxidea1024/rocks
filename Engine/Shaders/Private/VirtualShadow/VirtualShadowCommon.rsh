@@ -27,6 +27,8 @@ struct VirtualShadowPageMap {
     uint firstMip;
     int2 next;
     uint stepsLeft;
+    // clipmap 단계다. 지역 광원에서는 뜻이 없다.
+    int level;
     uint view;
 };
 
@@ -72,8 +74,17 @@ VirtualShadowPageMap LoadVirtualShadowMap(uint map) {
     result.firstMip = second.x;
     result.next = asint(second.yz);
     result.stepsLeft = second.w;
-    result.view = VIRTUAL_SHADOW_MAPS.Load((base + VirtualShadowMapView) * 4u);
+    // 단계(VirtualShadowMapLevel)와 화면(VirtualShadowMapView)은 이어져 있다.
+    const uint2 third = VIRTUAL_SHADOW_MAPS.Load2((base + VirtualShadowMapLevel) * 4u);
+    result.level = asint(third.x);
+    result.view = third.y;
     return result;
+}
+
+// 거친 페이지를 두는 맵인가다(3.4절). 지역 광원은 늘 마지막 mip에 둔다. CPU 쪽은 HasVirtualShadowCoarsePages다.
+bool VirtualShadowHasCoarsePages(VirtualShadowPageMap map) {
+    return (map.flags & VirtualShadowMapClipmap) == 0u || map.level >= int(VirtualShadowFirstCoarseStep) ||
+           map.stepsLeft == 0u;
 }
 
 float LoadVirtualShadowMapFloat(uint map, uint word) {

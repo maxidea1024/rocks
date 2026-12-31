@@ -103,6 +103,13 @@ public:
         return row < rows_.Size() && IsStaticFlags(rows_[row].flags);
     }
 
+    // 변환이 그대로여도 그림자가 늘 달라지는 물체(스킨 메시, 켜진 WPO, 입자)인가다. 이런 물체가
+    // 덮는 페이지는 다음 프레임에 다시 그린다(9.4절). 마지막 Update가 보지 않은 행이면 거짓이다.
+    bool Deforms(uint32 row) const noexcept {
+        return row < rows_.Size() && (rows_[row].flags & RowPresent) != 0 &&
+               (rows_[row].flags & (RowDeforms | RowOffsetByDistance)) != 0;
+    }
+
     // key인 화면의 칸 번호다. 마지막 Update의 views와 idleViews에 없으면
     // NoVirtualShadowViewSlot이다.
     uint32 SlotOf(uint64 key) const noexcept;

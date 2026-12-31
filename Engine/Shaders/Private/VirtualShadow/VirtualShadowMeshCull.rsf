@@ -7,6 +7,7 @@
 #include "/Engine/Private/VirtualShadow/VirtualShadowDrawnPages.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowMeshWindow.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowOverlap.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowStale.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
 #include "/Engine/Shared/InstanceGroupLayout.h"
 
@@ -67,22 +68,6 @@ HzbCamera MeshViewCamera() {
     HzbCamera camera = (HzbCamera)0;
     camera.positionHigh = VirtualShadowMeshes.virtualShadowMeshCameraHigh.xyz;
     camera.positionLow = VirtualShadowMeshes.virtualShadowMeshCameraLow.xyz;
-    return camera;
-}
-
-// 맵의 원점에 있는 카메라다.
-HzbCamera MeshMapCamera(uint mapNumber, VirtualShadowPageMap map) {
-    const uint base = mapNumber * VirtualShadowMapWords * 4u;
-    HzbCamera camera = MeshViewCamera();
-    camera.translatedToClip =
-        float4x4(asfloat(virtualShadowMaps.Load4(base)), asfloat(virtualShadowMaps.Load4(base + 16u)),
-                 asfloat(virtualShadowMaps.Load4(base + 32u)), asfloat(virtualShadowMaps.Load4(base + 48u)));
-    camera.positionLow += asfloat(virtualShadowMaps.Load3(base + VirtualShadowMapOrigin * 4u));
-    // 원근의 clip.z는 늘 가까운 면의 거리다.
-    camera.projection = float2(0.0, camera.translatedToClip[3].z);
-    camera.ortho = (map.flags & VirtualShadowMapClipmap) != 0u;
-    // 방향광은 가까운 면보다 앞의 물체도 그림자를 드리운다(2.1절).
-    camera.nearClip = !camera.ortho;
     return camera;
 }
 
@@ -162,7 +147,8 @@ void PushMeshWindows(MeshCandidate candidate, uint mapNumber, VirtualShadowPageM
 
 void CullMeshInMap(MeshCandidate candidate, MeshObject object, uint mapNumber) {
     const VirtualShadowPageMap map = LoadVirtualShadowMap(mapNumber);
-    const HzbCamera camera = MeshMapCamera(mapNumber, map);
+    const HzbCamera camera = VirtualShadowMapCamera(mapNumber, map, VirtualShadowMeshes.virtualShadowMeshCameraHigh.xyz,
+                                                    VirtualShadowMeshes.virtualShadowMeshCameraLow.xyz);
     const HzbBox box = HzbProjectBox(object.transform, camera, object.center, object.extent);
     const float radius =
         VirtualShadowProjectedRadius(mapNumber, object.transform, camera, object.center, object.extent);
@@ -172,6 +158,8 @@ void CullMeshInMap(MeshCandidate candidate, MeshObject object, uint mapNumber) {
     // 방향광의 맵은 mip이 하나다.
     const uint mips = camera.ortho ? map.firstMip + 1u : VirtualShadowMipCount;
     [loop] for (uint mip = map.firstMip; mip < mips; ++mip) {
+        MarkVirtualShadowStale(candidate.row, mapNumber, map, mip, box, radius / float(1u << mip), coarse,
+                               VirtualShadowMeshes.virtualShadowMeshSizes.w);
         const VirtualShadowOverlap overlap = FindVirtualShadowBoxOverlap(candidate.row, mapNumber, map, mip, box);
         if (overlap.visible &&
             (always || VirtualShadowDrawsSize(map, overlap.detail, radius / float(1u << mip), coarse))) {

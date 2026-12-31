@@ -4350,6 +4350,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::FallbackVertexDesc,
     &polyte::FallbackPixelDesc,
     &virtual_shadow::MarkPagesDesc,
+    &virtual_shadow::InvalidateDesc,
     &virtual_shadow::UpdatePagesDesc,
     &virtual_shadow::SortPagesDesc,
     &virtual_shadow::CountRequestsDesc,

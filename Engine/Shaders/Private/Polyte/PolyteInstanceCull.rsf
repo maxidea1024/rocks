@@ -6,6 +6,9 @@
 #include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
 #include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
 #include "/Engine/Shared/InstanceGroupLayout.h"
+#if POLYTE_VIRTUAL_SHADOWS
+#include "/Engine/Private/VirtualShadow/VirtualShadowStale.rsh"
+#endif
 
 // 묶음의 인스턴스가 그리기 거리 안에 있는가다(Docs/Design/Renderer 55.5절, UE NaniteCullingCommon.ush의 DrawDistance).
 // view의 거리 카메라 가운데 어느 하나에서 인스턴스 bounds 중심까지의 거리로 본다. Polyte에는 정점 셰이더가 버리는 길이
@@ -65,9 +68,11 @@ void CullPolyteMapInstance(PolyteItem item, uint firstView, uint mips) {
             FindVirtualShadowBoxOverlap(item.row, shadow.map, shadow.data, shadow.mip, box);
         const float coarse = VirtualShadowDrawsStaticLayer(item.row, shadow.data) ? VirtualShadowCoarseStaticRadius
                                                                                  : VirtualShadowCoarsePolyteRadius;
+        const float size = radius / float(1u << shadow.mip);
         const bool always = (item.row & PolyteAlwaysVisible) != 0u;
-        if (overlap.visible &&
-            (always || VirtualShadowDrawsSize(shadow.data, overlap.detail, radius / float(1u << shadow.mip), coarse))) {
+        MarkVirtualShadowStale(item.row, shadow.map, shadow.data, shadow.mip, box, size, coarse,
+                               PolyteCull.polyteShadowPool.x);
+        if (overlap.visible && (always || VirtualShadowDrawsSize(shadow.data, overlap.detail, size, coarse))) {
             uint instances = 0u;
             polyteState.InterlockedAdd(PolyteStateInstances * 4u, 1u, instances);
             item.view = firstView + mip;

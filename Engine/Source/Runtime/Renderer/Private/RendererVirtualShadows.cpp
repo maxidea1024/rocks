@@ -44,7 +44,7 @@ struct RendererVirtualShadows::LocalLight {
 
 RendererVirtualShadows::RendererVirtualShadows(Allocator& allocator) noexcept
     : allocator_(&allocator), scenes_(allocator), readers_(allocator), views_(allocator),
-      lights_(allocator), polyteCasters_(allocator) {
+      lights_(allocator), invalidations_(allocator), polyteCasters_(allocator) {
 }
 
 void RendererVirtualShadows::SetSettings(const VirtualShadowSettings& settings) noexcept {
@@ -151,6 +151,7 @@ void RendererVirtualShadows::ClearFrame() noexcept {
     maps_ = nullptr;
     viewCount_ = 0;
     lights_.Clear();
+    invalidations_.Clear();
     polyteCasters_.Clear();
 }
 
@@ -365,6 +366,27 @@ Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs&
     return state.Update(current);
 }
 
+Result<void>
+RendererVirtualShadows::CollectInvalidations(const VirtualShadowBuildInputs& inputs,
+                                             const VirtualShadowMapList& maps,
+                                             const VirtualShadowSceneState& state) noexcept {
+    Array<VirtualShadowInvalidationLight> lights(*allocator_);
+    for (uint32 index = 0; index < lights_.Size(); ++index) {
+        VirtualShadowInvalidationLight light{maps.FirstMap(index), maps.MapCount(index)};
+        if (const uint32 number = lights_[index].view; number != NoVirtualShadow) {
+            light.viewSlot = state.SlotOf(
+                renderer_virtual_shadows::KeyOf(inputs.views[readers_[number]].view.id.slot));
+        }
+
+        if (auto pushed = lights.TryPushBack(light); !pushed) {
+            return pushed;
+        }
+    }
+
+    return AppendVirtualShadowInvalidations(maps.Maps(), lights.View(), state.Changes(),
+                                            *inputs.scheduler, invalidations_);
+}
+
 Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs& inputs,
                                                   const VirtualShadowMapList& maps,
                                                   const VirtualShadowSceneState& state) noexcept {
@@ -516,6 +538,10 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
 
     if (auto updated = UpdateState(inputs, entry.state); !updated) {
         return updated;
+    }
+
+    if (auto collected = CollectInvalidations(inputs, maps, entry.state); !collected) {
+        return collected;
     }
 
     if (auto collected = CollectDraws(inputs, maps, entry.state); !collected) {

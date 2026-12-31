@@ -3,7 +3,11 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector4.h>
+#include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowMapList.h>
+#include <Renderer/VirtualShadowProjection.h>
 #include <Shared/VirtualShadowPageLayout.h>
 
 #include "VirtualShadowPageCells.h"
@@ -38,7 +42,107 @@ bool StepCoarser(Span<const VirtualShadowMap> maps, uint32& map, uint32& mip, ui
     return true;
 }
 
+double LargestOf(const Vec3d& value) noexcept {
+    return math::Max(math::Max(math::Abs(value.x), math::Abs(value.y)), math::Abs(value.z));
+}
+
+// 투영한 상자다. 자리는 맵 전체를 1로 본 것이고 y는 아래로 는다.
+struct Projected {
+    bool visible = false;
+    double low[2] = {0.0, 0.0};
+    double high[2] = {1.0, 1.0};
+};
+
+// slack은 mip 0의 texel이다.
+Projected ProjectBox(const VirtualShadowProjection& projection, const Vec3d& center,
+                     const Vec3d& extent, double slack) noexcept {
+    // 깊이와 w에서 이 비율의 차이는 어느 쪽이든 맞다.
+    constexpr double DepthSlack = 1.0e-5;
+    const Mat4d toClip = VirtualShadowOriginToClip(projection);
+    const double edge = slack * 2.0 / layout::VirtualShadowMapTexels;
+    double minW = NumericLimits<double>::Max();
+    double maxW = -NumericLimits<double>::Max();
+    double maxZ = -NumericLimits<double>::Max();
+    double low[2] = {minW, minW};
+    double high[2] = {maxW, maxW};
+    bool outside[4] = {true, true, true, true};
+    for (uint32 corner = 0; corner < 8; ++corner) {
+        const Vec3d point = center - projection.origin +
+                            Vec3d((corner & 1) != 0 ? extent.x : -extent.x,
+                                  (corner & 2) != 0 ? extent.y : -extent.y,
+                                  (corner & 4) != 0 ? extent.z : -extent.z);
+        const Vec4d clip = toClip.TransformVector4(Vec4d(point.x, point.y, point.z, 1.0));
+        const double limit = clip.w + edge * math::Abs(clip.w);
+        outside[0] = outside[0] && clip.x > limit;
+        outside[1] = outside[1] && -clip.x > limit;
+        outside[2] = outside[2] && clip.y > limit;
+        outside[3] = outside[3] && -clip.y > limit;
+        minW = math::Min(minW, clip.w);
+        maxW = math::Max(maxW, clip.w);
+        maxZ = math::Max(maxZ, clip.z);
+        if (clip.w > 0.0) {
+            const double place[2] = {clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5};
+            for (uint32 axis = 0; axis < 2; ++axis) {
+                low[axis] = math::Min(low[axis], place[axis]);
+                high[axis] = math::Max(high[axis], place[axis]);
+            }
+        }
+    }
+
+    Projected result;
+    const double depthSlack = slack * DepthSlack;
+    const bool between = projection.orthographic
+                             ? maxZ > -depthSlack
+                             : maxW > projection.nearZ - depthSlack * math::Max(1.0, maxW);
+    result.visible = between && !(outside[0] || outside[1] || outside[2] || outside[3]);
+    // 광원의 앞뒤에 걸친 상자는 맵 전체를 덮는 것으로 본다.
+    if (projection.orthographic || minW > depthSlack * math::Max(1.0, maxW)) {
+        for (uint32 axis = 0; axis < 2; ++axis) {
+            result.low[axis] = math::Clamp(low[axis] - edge * 0.5, 0.0, 1.0);
+            result.high[axis] = math::Clamp(high[axis] + edge * 0.5, 0.0, 1.0);
+        }
+    }
+
+    return result;
+}
+
 } // namespace virtual_shadow_page_reference
+
+VirtualShadowInvalidatedPages
+VirtualShadowInvalidatedPagesOf(const VirtualShadowMap& map, uint32 mip,
+                                const VirtualShadowInvalidation& invalidation, const Vec3d& camera,
+                                double slack) noexcept {
+    using namespace virtual_shadow_page_reference;
+    const uint32 lastPage = SideOf(mip) - 1;
+    VirtualShadowInvalidatedPages pages;
+    if (invalidation.wholeMaps) {
+        return {true, 0, 0, lastPage, lastPage};
+    }
+
+    const Vec3d extent(static_cast<double>(invalidation.extent.x),
+                       static_cast<double>(invalidation.extent.y),
+                       static_cast<double>(invalidation.extent.z));
+    const double size = LargestOf(invalidation.center - camera) +
+                        LargestOf(map.projection.origin - camera) + LargestOf(extent);
+    const Projected box = ProjectBox(map.projection, invalidation.center,
+                                     extent + Vec3d::Splat(size / 2097152.0), slack);
+    if (!box.visible) {
+        return pages;
+    }
+
+    // 가운데를 덮는 texel에서 하나씩 넓힌다.
+    const double texels = static_cast<double>(layout::VirtualShadowMapTexels >> mip);
+    const auto pageOf = [&](double texel) noexcept {
+        const int64 whole = math::FloorToInt64(math::Clamp(texel, 0.0, texels - 1.0));
+        return static_cast<uint32>(whole >> layout::VirtualShadowPageShift);
+    };
+    pages.any = true;
+    pages.firstX = pageOf(math::Max(box.low[0] * texels + 0.5, 0.0) - 1.0);
+    pages.firstY = pageOf(math::Max(box.low[1] * texels + 0.5, 0.0) - 1.0);
+    pages.lastX = pageOf(math::Max(box.high[0] * texels - 0.5, 0.0) + 1.0);
+    pages.lastY = pageOf(math::Max(box.high[1] * texels - 0.5, 0.0) + 1.0);
+    return pages;
+}
 
 VirtualShadowPageReference::VirtualShadowPageReference(Allocator& allocator,
                                                        uint32 pageCount) noexcept
@@ -80,6 +184,10 @@ Result<void> VirtualShadowPageReference::Run(const VirtualShadowPageRun& run) no
     }
 
     Result<void> done = Mark(run);
+    if (started_ && run.numbers.run == run.numbers.frameFirst) {
+        Invalidate(run);
+    }
+
     if (done) {
         done = UpdatePages(run);
     }
@@ -119,6 +227,44 @@ Result<void> VirtualShadowPageReference::Mark(const VirtualShadowPageRun& run) n
     return Result<void>::Success();
 }
 
+void VirtualShadowPageReference::Invalidate(const VirtualShadowPageRun& run) noexcept {
+    using namespace virtual_shadow_page_reference;
+    const Span<const VirtualShadowMap> maps = run.maps->Maps();
+    for (const VirtualShadowInvalidation& entry : run.invalidations) {
+        const uint32 bits = layout::VirtualShadowPageInvalidDynamic |
+                            (entry.touchesStatic ? layout::VirtualShadowPageInvalidStatic : 0u);
+        for (uint32 bit = 0; bit < 32; ++bit) {
+            if (((entry.maps >> bit) & 1u) == 0) {
+                continue;
+            }
+
+            const VirtualShadowMap& map = maps[entry.firstMap + bit];
+            for (uint32 mip = map.firstMip; mip <= LastMipOf(map); ++mip) {
+                const VirtualShadowInvalidatedPages pages =
+                    VirtualShadowInvalidatedPagesOf(map, mip, entry, run.camera);
+                if (!pages.any) {
+                    continue;
+                }
+
+                // 사각형이 8 × 8칸 안에 드는 가장 또렷한 단에 적는다.
+                uint32 step = 0;
+                while ((pages.lastX >> step) - (pages.firstX >> step) >=
+                           layout::VirtualShadowInvalidationCells ||
+                       (pages.lastY >> step) - (pages.firstY >> step) >=
+                           layout::VirtualShadowInvalidationCells) {
+                    ++step;
+                }
+
+                for (uint32 y = pages.firstY >> step; y <= pages.lastY >> step; ++y) {
+                    for (uint32 x = pages.firstX >> step; x <= pages.lastX >> step; ++x) {
+                        flags_[FlagCellOf(map, mip, mip + step, x << step, y << step)] |= bits;
+                    }
+                }
+            }
+        }
+    }
+}
+
 Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun& run) noexcept {
     using namespace virtual_shadow_page_reference;
     const Span<const VirtualShadowMap> maps = run.maps->Maps();
@@ -156,6 +302,30 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
             const VirtualShadowMap& map = maps[page.map];
             const uint32 cell = CellOf(map, page.mip, page.x, page.y);
             const Request& request = requests_[cell];
+            uint32 invalid = 0;
+            for (uint32 level = page.mip; level < layout::VirtualShadowMipCount; ++level) {
+                invalid |= flags_[FlagCellOf(map, page.mip, level, page.x, page.y)];
+            }
+
+            page.staticValid =
+                page.staticValid && (invalid & layout::VirtualShadowPageInvalidStatic) == 0;
+            page.dynamicStale =
+                page.dynamicStale || (invalid & layout::VirtualShadowPageInvalidDynamic) != 0;
+            // 낡은 동적 층은 이 페이지를 맡은 실행이 다시 그린다. 성긴 거친 페이지는 세 프레임에 한
+            // 번이다.
+            const bool isOwner = map.clipmap ? map.view == run.view : first;
+            const int32 fromFirst =
+                map.level - static_cast<int32>(layout::VirtualShadowFirstTurnLevel);
+            const bool waits =
+                map.clipmap && fromFirst >= 0 && page.coarseRequest && !request.detail &&
+                static_cast<uint32>(fromFirst) / layout::VirtualShadowTurnLevels %
+                        layout::VirtualShadowTurnCount !=
+                    static_cast<uint32>(run.maps->Serial() % layout::VirtualShadowTurnCount);
+            if (page.dynamicStale && isOwner && !waits) {
+                page.dynamicStale = false;
+                page.dynamicValid = false;
+            }
+
             group = layout::VirtualShadowGroupAvailable;
             if (request.requested) {
                 if (request.detail && !page.drawnDetail) {
@@ -384,7 +554,9 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
         }
 
         if (drawDynamic) {
-            page.dynamicValid = map.mask == layout::VirtualShadowNone;
+            // 받는 곳 mask는 화소가 읽는 페이지만 덜 그리게 한다.
+            page.dynamicValid = map.mask == layout::VirtualShadowNone || page.coarseRequest;
+            page.dynamicStale = false;
             page.drawnDetail = !page.coarseRequest && (drawStatic || wasDetail);
             page.drawn = run.frame;
         }
