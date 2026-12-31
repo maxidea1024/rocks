@@ -978,6 +978,8 @@ private:
     // 바뀐 때만 형상(원소 묶음의 감싸기)을 바꾼다(UE UpdateMassProperties는 형상을 건드리지
     // 않는다 — 접촉 cache를 지키려고).
     void RebuildMass(BodySlot& slot, const BodyMassValues& mass) noexcept;
+    // 형상에서 빼지 못한 weld 부분을 끈다(7.1.22절). 장면의 allocator를 쓰지 않는다.
+    void DetachPart(BodySlot& slot, usize index) noexcept;
     // 칸의 자유도와 gyroscopic 표지(gyroscopicTorque && 회전 bit 잠금 없음)를 body에 넣는다.
     void ApplyGyroscopic(BodySlot& slot, bool requested) noexcept;
     // 쌓인 전이 기록을 칸의 깨움·잠듦 이벤트로 옮긴다(7.1.19절 — 살아 있는 같은 세대의 Dynamic

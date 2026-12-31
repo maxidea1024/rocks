@@ -973,7 +973,8 @@ Result<bool> JoltPhysicsScene::TraceBody(PhysicsBodyHandle body, const Vec3d& st
     for (const ElementShape& element : slot->elementShapes) {
         // 단순 역할이 없는 원소와 볼록이 아닌 원소(삼각형 메시)는 쓰지 않는다(UE GeomSweepMulti가
         // trimesh를 건너뛴다 — 7.1.29절).
-        if (!element.simpleQuery || !IsConvexGeometryKind(element.kind)) {
+        if (!element.simpleQuery || !IsConvexGeometryKind(element.kind) ||
+            slot->parts[element.part].detached) {
             continue;
         }
 
