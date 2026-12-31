@@ -53,6 +53,8 @@ public:
     bool IsFollowing(ObjectHandle actor, NetObjectId object) const noexcept;
     // 딸린 것을 leader의 묶음에 넣는다. leader의 묶음이 아직 없으면 그대로 둔다.
     Followed FollowLeader(NetObjectId object, NetObjectId leader) noexcept;
+    // FollowLeader를 불러도 바뀔 것이 없는지다. 디버그 빌드의 확인에 쓴다.
+    bool IsFollowingLeader(NetObjectId object, NetObjectId leader) const noexcept;
 
     // 배치에 필요 없어도 부모의 이동까지 보아야 하는지다. 묶음을 정한 뒤에 부른다.
     bool NeedsParentMoves(ObjectHandle actor, NetObjectId object) const noexcept;

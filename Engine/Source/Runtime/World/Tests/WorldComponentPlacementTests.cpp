@@ -738,13 +738,21 @@ TEST(WorldComponentPlacement_LosingTheParentIsTracked) {
     }
 
     REQUIRE(world.DestroyComponent(middle) && fixture.Frames(1));
-    CHECK(moves.Only(inner));
+    CHECK((moves.Only(inner) && moves.list[0].isRelinked));
     CHECK(fixture.ParentOf(inner) == fixture.Root(actor));
     CHECK(NearVector(fixture.LocationOf(inner), Vec3d(11.0, 0.0, 0.0)));
     REQUIRE(world.DestroyActor(carrier) && fixture.Frames(1));
-    CHECK(moves.Only(outer));
+    CHECK((moves.Only(outer) && moves.list[0].isRelinked));
     CHECK(fixture.ParentOf(outer).IsNull());
     CHECK(NearVector(fixture.LocationOf(outer), Vec3d(101.0, 0.0, 0.0)));
+    // 어디에도 붙지 않은 component가 없어지면 옮겨 붙을 곳이 없다.
+    const ObjectHandle loose = fixture.AddPart(actor, Vec3d(5.0, 0.0, 0.0));
+    CHECK(fixture.On(loose, [](SceneComponent& scene) noexcept { CHECK(scene.Detach()); }));
+    fixture.Attach(outer, loose);
+    CHECK(moves.Only(outer));
+    REQUIRE(world.DestroyComponent(loose) && fixture.Frames(1));
+    CHECK((moves.Only(outer) && moves.list[0].isRelinked));
+    CHECK(fixture.ParentOf(outer).IsNull());
     // 없어진 component와 Actor의 것은 목록에서 빠진다.
     world.MarkComponentMoved(inner);
     world.MarkComponentMoved(outer);
@@ -834,16 +842,30 @@ TEST(WorldComponentPlacement_RelinkedMovesAreToldApart) {
             [](SceneComponent& scene) noexcept { CHECK(scene.SetAbsolute(false, false, false)); });
     relinks(middle,
             [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(fixture.Root(other))); });
+    // 사이의 것이 같은 부모의 다른 socket으로 옮겼다. 아래의 것이 그 socket을 쓸 수 있다.
+    relinks(middle, [&](SceneComponent& scene) noexcept {
+        CHECK(
+            scene.AttachTo(fixture.Root(other), AttachmentRules::KeepRelativeTransform(), "hand"));
+    });
     relinks(middle,
             [](SceneComponent& scene) noexcept { CHECK(scene.SetAbsolute(true, false, false)); });
+    // 같은 값을 다시 쓴 것은 자리만 바뀐 것과 같다.
+    move(part);
+    CHECK(fixture.On(middle, [](SceneComponent& scene) noexcept {
+        CHECK(scene.SetAbsolute(true, false, false));
+    }));
+    CHECK(is(false));
     relinks(part, [](SceneComponent& scene) noexcept { scene.SetVisibility(false); });
     relinks(part, [](SceneComponent& scene) noexcept { CHECK(scene.SetEnabled(false)); });
     relinks(part, [](SceneComponent& scene) noexcept { CHECK(scene.Detach()); });
     relinks(part, [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(middle)); });
-    // 필드 경로로 쓴 절대 플래그도 그렇다. 그 효과는 미뤄 두었다가 낸다.
-    CHECK(fixture.Edit(part, "absoluteScale", true));
-    world.FlushDeferredEditEffects();
-    CHECK(is(true));
+    // 필드 경로로 쓴 절대 플래그도 그렇다. 자리는 미뤄 두었다가 바꾸지만 이것은 바로 적는다.
+    for (const ObjectHandle scene : {part, middle}) {
+        CHECK(fixture.Edit(scene, "absoluteScale", true));
+        CHECK(is(true));
+        world.FlushDeferredEditEffects();
+        CHECK(is(false));
+    }
 
     // 부모가 없어져 옮겨 붙은 것이다.
     move(part);
@@ -863,6 +885,11 @@ TEST(WorldComponentPlacement_RelinkedMovesAreToldApart) {
     world.MarkComponentMoved(part);
     world.MarkComponentMoved(actor);
     CHECK(world.MoveMarks() == before + 2);
+    // 아무것도 움직이지 않은 파괴 요청도 센다. 두 번 요청해도 하나다.
+    const ObjectHandle spare = fixture.AddPart(actor, Vec3d());
+    const uint64 built = world.MoveMarks();
+    CHECK((world.DestroyComponent(spare) && world.DestroyComponent(spare)));
+    CHECK(world.MoveMarks() == built + 1);
 }
 
 // 목록에 넣을 메모리가 없어도 순간이동까지 남는다. 꺼낼 메모리가 없으면 그대로 있다.
@@ -904,6 +931,22 @@ TEST(WorldComponentPlacement_MarksSurviveMemoryFailure) {
     // 메모리가 돌아오면 목록이 다시 쓰인다.
     fixture.MoveTo(parts[3], Vec3d(1.0, 0.0, 0.0));
     CHECK(moves.Only(parts[3]));
+
+    // 장부에 적힌 것도 끄면 지워진다. 뒤의 것일수록 목록에 자리가 없었다.
+    fixture.failing.FailFromAttempt(1);
+    for (const ObjectHandle part : parts) {
+        world.MarkComponentMoved(part, true);
+    }
+
+    CHECK(fixture.failing.Attempts() != 0);
+    fixture.failing.DisableFailure();
+    for (uint32 index = 1; index < Count; ++index) {
+        REQUIRE(world.TrackComponentTransform(parts[index], ComponentTransformTracking::None));
+        REQUIRE(world.TrackComponentTransform(parts[index], ComponentTransformTracking::Own));
+        CHECK(!world.TakeComponentTeleport(parts[index]));
+    }
+
+    CHECK(moves.Only(parts[0], true));
 }
 
 // 복제 표지는 시작한 Actor의, OnAwake가 끝난 component에서만 알린다. 그 앞의 것은 ComponentAdded가

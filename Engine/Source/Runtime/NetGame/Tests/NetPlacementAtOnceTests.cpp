@@ -44,21 +44,25 @@ struct Side {
     explicit Side(bool atOnce) noexcept : actors(bed.server.allocator) {
         bed.server.replication->Placements().SetReadsAtOnce(atOnce);
         for (uint32 index = 0; index < ActorCount; ++index) {
-            // 차례로 거리로 거르는 것, 필터에 이름이 없어 아무에게도 안 가는 것, 모두에게 가는
-            // 것이다.
-            const ObjectHandle actor = bed.Spawn(200.0 * index, false);
-            bed.SetRange(actor, static_cast<float>(Range));
-            REQUIRE(bed.server.SetFilter(actor, index % 3 == 0   ? NetFilterKind::Always
-                                                : index % 5 == 4 ? NetFilterKind::Custom
-                                                                 : NetFilterKind::Spatial));
-            REQUIRE(bed.server.SetReplicated(actor, true));
-            REQUIRE(actors.TryPushBack(actor));
+            REQUIRE(actors.TryPushBack(Add(index)));
         }
 
         auto added = bed.server.Server().AddGroup("Red");
         REQUIRE(added);
         group = added.Value();
         REQUIRE(bed.server.Server().SetGroupMember(group, bed.here, true));
+    }
+
+    // index에 따라 거리로 거르는 것, 필터에 이름이 없어 아무에게도 안 가는 것, 모두에게 가는
+    // 것이다.
+    ObjectHandle Add(uint32 index) noexcept {
+        const ObjectHandle actor = bed.Spawn(200.0 * index, false);
+        bed.SetRange(actor, static_cast<float>(Range));
+        CHECK(bed.server.SetFilter(actor, index % 3 == 0   ? NetFilterKind::Always
+                                          : index % 5 == 4 ? NetFilterKind::Custom
+                                                           : NetFilterKind::Spatial));
+        CHECK(bed.server.SetReplicated(actor, true));
+        return actor;
     }
 
     World& Of() noexcept {
@@ -112,7 +116,7 @@ struct Step {
 Step PickStep(RandomStream& random) noexcept {
     const auto pick = [&random](uint32 count) noexcept { return random.NextUInt32Below(count); };
     Step step;
-    step.kind = pick(34);
+    step.kind = pick(38);
     step.actor = pick(ActorCount);
     step.other = pick(ActorCount);
     step.place = Vec3d(pick(4'000) + 0.25, pick(4'000), pick(50));
@@ -231,7 +235,8 @@ void Apply(Side& side, const Step& step) noexcept {
         Change(world, step.more ? MountOf(world, actor) : ArmOf(world, actor),
                [&](SceneComponent& scene) noexcept {
                    return scene.AttachTo(step.on ? RootOf(world, other) : BaseOf(world, actor),
-                                         AttachmentRules::KeepRelativeTransform());
+                                         AttachmentRules::KeepRelativeTransform(),
+                                         step.place.z < 25.0 ? StringView("Grip") : StringView());
                });
         break;
     case 27:
@@ -240,6 +245,15 @@ void Apply(Side& side, const Step& step) noexcept {
                [&](SceneComponent& scene) noexcept {
                    return scene.SetAbsolute(step.on, false, false);
                });
+        break;
+    case 28:
+        // 복제를 껐다 바로 켠다. 새 번호로 다시 등록한다.
+        CHECK((side.bed.server.Stop(actor, step.on) && side.bed.server.SetReplicated(actor, true)));
+        break;
+    case 29:
+        // 없애고 같은 자리에 새로 만든다. 붙어 있던 것은 떨어진다.
+        CHECK(world.DestroyActor(actor));
+        side.actors[step.actor] = side.Add(step.actor);
         break;
     default:
         if (!root.IsNull()) {
@@ -532,6 +546,12 @@ TEST(NetPlacementAtOnce_PlainMovesKeepTheirGroup) {
     }
 
     CHECK((bed.IsWith(mover, mover) && bed.IsWith(other, other)));
+
+    // 붙은 것은 한 단계씩 쓴다. 그 길이 속도 때문에 다시 적는 것도 묶음은 그대로다.
+    AttachActor(bed.world, mover, RootOf(bed.world, other));
+    CHECK(skipped() == 0);
+    accelerate(mover);
+    CHECK((skipped() == 1 && skipped() == 1 && skipped() == 1));
 }
 
 // 게임이 재정의한 Velocity는 무엇이든 바꿀 수 있다. 함께 빌린 주소가 옛것이 되어도 그것에 쓰거나 그

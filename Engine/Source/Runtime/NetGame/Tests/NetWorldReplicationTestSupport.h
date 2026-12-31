@@ -75,12 +75,15 @@ public:
     WorldTypeSet(const WorldTypeSet&) = delete;
     WorldTypeSet& operator=(const WorldTypeSet&) = delete;
 
-    // 시험이 나중에 등록한 타입이다. 모듈의 타입을 기반으로 하므로 그보다 먼저 뺀다.
+    static constexpr uint32 MaxLate = 2;
+
+    // 시험이 나중에 등록한 타입이다. 모듈의 타입을 기반으로 하므로 그보다 먼저, 뒤의 것부터 뺀다.
     void Hold(Result<TypeRegistrationToken> token) noexcept;
 
 private:
     TypeRegistry& types_;
-    Optional<TypeRegistrationToken> late_;
+    Optional<TypeRegistrationToken> late_[MaxLate];
+    uint32 lateCount_ = 0;
     ModuleRegistration& modules_;
     ModuleTypeRegistrations registrations_;
     bool attached_ = false;

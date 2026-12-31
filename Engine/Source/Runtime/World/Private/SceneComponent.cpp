@@ -95,6 +95,12 @@ void SceneComponent::OnRelativeTransformAssigned() noexcept {
 
 void SceneComponent::OnAbsoluteAssigned() noexcept {
     DeferEditEffect(EditEffect::AbsoluteFlags);
+    // 전파는 미뤄도 붙은 곳을 찾는 쪽은 새 값을 바로 읽는다. 아래에 붙은 것은 이것을 거쳐 위의
+    // Actor를 따라갈 수도, 아닐 수도 있게 됐다.
+    MarkRelinked();
+    if (HasWorld()) {
+        GetWorld().MarkAttachedMoved(Handle());
+    }
 }
 
 void SceneComponent::OnVisibilityAssigned() noexcept {
@@ -119,11 +125,6 @@ void SceneComponent::ApplyEditEffects(uint16 effects) noexcept {
         // dirty로 만든다.
         if ((effects & EditEffectBit(EditEffect::AbsoluteFlags)) != 0) {
             worldDirty_ = false;
-            MarkRelinked();
-            if (HasWorld()) {
-                // 아래에 붙은 것은 이것을 거쳐 위의 Actor를 따라갈 수도, 아닐 수도 있게 됐다.
-                GetWorld().MarkAttachedMoved(Handle());
-            }
         }
 
         MarkDirty();
@@ -1340,6 +1341,8 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
         worldDirty_ = false;
         MarkRelinked();
         MarkDirty();
+        // 아래에 붙은 것이 이 socket을 자기 자리로 쓸 수 있다(이쪽을 가리킬 이름이 없을 때).
+        world.MarkAttachedMoved(self);
         return Result<void>::Success();
     }
 

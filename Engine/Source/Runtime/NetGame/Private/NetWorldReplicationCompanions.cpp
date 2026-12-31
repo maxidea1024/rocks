@@ -391,6 +391,7 @@ bool NetWorldReplication::NoteFollowed(const NetInterestSource::Followed& follow
 }
 
 void NetWorldReplication::FollowAudiences() noexcept {
+    RecheckAfterLoss();
     for (;;) {
         interestSource_.MarkUngrouped();
         // ServerReplication으로 바로 바꾼 것도 여기에 붙은 것이 안다.
@@ -458,10 +459,8 @@ void NetWorldReplication::CheckFollowed() const noexcept {
 
         // 이끄는 것이 아직 등록되지 않았으면 앞의 것을 둔다.
         const NetObjectId from = replication_.Find(leader);
-        ROCKS_ASSERT(from.IsNull() ||
-                     (replication_.FilterOf(object) == replication_.FilterOf(from) &&
-                      replication_.OwnerOf(object) == replication_.OwnerOf(from) &&
-                      replication_.GroupOf(object) == replication_.GroupOf(from)));
+        ROCKS_ASSERT(from.IsNull() || (replication_.HasAudienceOf(object, from) &&
+                                       interestSource_.IsFollowingLeader(object, from)));
     }
 #endif
 }
