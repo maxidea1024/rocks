@@ -51,6 +51,11 @@ Result<void> PackScene(const BakeCandidateDesc& desc, BakeCandidateScene& out) n
         return opened;
     }
 
+    // 그림은 클 수 있다. 버릴 장면이면 만들지 않는다.
+    if (auto running = desc.extract.cancel.CheckCancelled(); !running) {
+        return running;
+    }
+
     if (desc.preparesPreview) {
         bake_preview::PrepareBakePreview(*out.extracted, desc.maximumPreviewBytes,
                                          desc.previewCancel, out.preview);

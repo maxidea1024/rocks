@@ -215,6 +215,8 @@ Result<void> LightBakeSession::Run::TakeCandidate(World* world) noexcept {
     const bool isStopped = candidateState == BakeCandidateState::Stopping;
     candidateState = BakeCandidateState::None;
     if (isStopped) {
+        // 멈추기 전에 다 만든 것일 수 있다.
+        candidate.Scene().preview = bake_preview::PreparedBakePreview();
         return Result<void>::Success();
     }
 
