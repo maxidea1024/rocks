@@ -1,5 +1,6 @@
 #include "SkeletalMeshCookReference.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <MeshSource/MeshSource.h>
 #include <MeshTools/SkeletalMeshBakePose.h>

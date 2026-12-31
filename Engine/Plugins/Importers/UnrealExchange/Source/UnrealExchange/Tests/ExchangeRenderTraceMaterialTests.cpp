@@ -1,5 +1,6 @@
 #include "ExchangeMaterialGraphTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>

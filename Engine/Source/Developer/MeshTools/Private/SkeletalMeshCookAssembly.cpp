@@ -1,5 +1,6 @@
 #include "SkeletalMeshCookAssembly.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogCategory.h>
 

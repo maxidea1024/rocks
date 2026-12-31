@@ -1,6 +1,7 @@
 #include "../../MaterialCompiler/Tests/MaterialNodeTestSupport.h"
 #include "MaterialCookProcessorTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <MaterialCook/MaterialTranslationKey.h>

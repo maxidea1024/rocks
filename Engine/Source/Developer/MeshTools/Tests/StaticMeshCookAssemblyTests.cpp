@@ -4,6 +4,7 @@
 #include "../Private/MeshCookPolyte.h"
 #include "../Private/StaticMeshCookAssembly.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <MeshTools/StaticMeshBakeLods.h>
 #include <MeshTools/StaticMeshBakeShapeKey.h>
