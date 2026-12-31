@@ -13,7 +13,7 @@ from PIL import Image
 HERE = pathlib.Path(__file__).parent
 SUN = np.array((.589, .754, .292))                          # towards the sun: yaw 52, pitch 17 degrees, as in the demo
 WATER = 14.0
-COLORS = np.array(((.115, .135, .035), (.21, .165, .095), (.17, .155, .135)))
+COLORS = np.array(((.115, .135, .035), (.21, .165, .095), (.17, .155, .135), (.30, .25, .17)))   # grass, scree, rock, track
 
 
 def load(quick=False):
@@ -77,7 +77,7 @@ def shade(height, weights, cell):
     gy, gx = np.gradient(height, cell)
     normal = np.dstack([-gx, -gy, np.ones_like(height)]); normal /= np.linalg.norm(normal, axis=2, keepdims=True)
     lit = np.clip(normal @ SUN, 0, 1) * shadows(height, cell, SUN)
-    return (weights @ COLORS) * (lit[..., None] * np.array((3.6, 3.1, 2.4)) + (.5 + .5 * normal[..., 2:]) * np.array((.55, .70, .95)))
+    return (weights @ COLORS[:weights.shape[2]]) * (lit[..., None] * np.array((3.6, 3.1, 2.4)) + (.5 + .5 * normal[..., 2:]) * np.array((.55, .70, .95)))
 
 
 def save(path, rgb):
