@@ -59,15 +59,9 @@ internal sealed record IncludeFeatures(int ParentSteps, IReadOnlyList<string> As
                 switch (directive)
                 {
                     case "include":
-                        if (Spelling(text, code, nameEnd, end) is string spelling)
-                        {
-                            reason ??= Steps(spelling, ref steps);
-                        }
-                        else
-                        {
-                            reason ??= "an #include that names a macro";
-                        }
-
+                        // 이유가 이미 있어도 단계 수는 센다(??=의 오른쪽에 적으면 세지 않는다).
+                        string? unclear = Spelling(text, code, nameEnd, end) is string spelling ? Steps(spelling, ref steps) : "an #include that names a macro";
+                        reason ??= unclear;
                         break;
                     case "include_next" or "import" or "embed":
                         reason ??= "#" + directive;
@@ -81,7 +75,8 @@ internal sealed record IncludeFeatures(int ParentSteps, IReadOnlyList<string> As
             for (int at = code.IndexOf(AskPrefix, start, end - start, StringComparison.Ordinal); at >= 0;
                  at = code.IndexOf(AskPrefix, at + 1, end - at - 1, StringComparison.Ordinal))
             {
-                reason ??= Ask(text, code, at, end, directive, asked, ref steps);
+                string? unclear = Ask(text, code, at, end, directive, asked, ref steps);
+                reason ??= unclear;
             }
 
             start = end + 1;
@@ -156,6 +151,11 @@ internal sealed record IncludeFeatures(int ParentSteps, IReadOnlyList<string> As
         }
 
         int open = SkipBlanks(code, nameEnd, end);
+        if (open < end && code[open] == '\\')
+        {
+            return name + " split across lines";
+        }
+
         if (open >= end || code[open] != '(')
         {
             // defined(__has_include)와 #ifdef __has_include는 이름을 묻지 않는다. 매크로 본문에 이름만 적으면 다른 철자로 물을 수 있다.
@@ -197,27 +197,29 @@ internal sealed record IncludeFeatures(int ParentSteps, IReadOnlyList<string> As
             return "an absolute include path";
         }
 
+        // 가운데의 ..는 앞의 폴더와 함께 지운다. 그 폴더가 없으면 찾지 못하는 호스트가 있어 철자만으로는 알 수 없다.
         int leading = 0;
-        bool named = false;
+        int depth = 0;
+        bool folded = false;
         foreach (string part in parts)
         {
-            if (part == "..")
+            if (part == ".." && depth != 0)
             {
-                if (named)
-                {
-                    return "an include path with '..' after a directory name";
-                }
-
+                --depth;
+                folded = true;
+            }
+            else if (part == "..")
+            {
                 ++leading;
             }
             else if (part.Length != 0 && part != ".")
             {
-                named = true;
+                ++depth;
             }
         }
 
         steps = Math.Max(steps, leading);
-        return null;
+        return folded ? "an include path with '..' after a directory name" : null;
     }
 
     private static int SkipBlanks(string text, int index, int end)

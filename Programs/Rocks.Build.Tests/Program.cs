@@ -313,13 +313,16 @@ try
     Check(headerChanged.Actions.All(action => action.Module != "Game" || action.Kind != "Compile" || !action.Executed), "Private header leaked to Game compilation");
     Pass("private header invalidation with private boundary");
 
+    // 아무도 찾지 않는 이름이다. 헤더 이름 목록으로 보는 방식은 그 폴더를 보는 번역 단위를 모두 다시 컴파일하고, 정밀 include 검증(Docs/Design/BuildReuse
+    // 10장)을 켜면 하나도 다시 컴파일하지 않는다.
+    int consumers = NativeIncludeChecks.FromEnvironment() == NativeIncludeCheck.On ? 0 : 2;
     string optional = Path.Combine(include, "new_optional.h");
     File.WriteAllText(optional, "#pragma once\n");
     var addedHeader = await Build();
-    Check(addedHeader.Actions.Count(action => action.Kind == "Compile" && action.Executed) == 2, "Added optional header did not invalidate consumers");
+    Check(addedHeader.Actions.Count(action => action.Kind == "Compile" && action.Executed) == consumers, "Added optional header recompiled the wrong consumers");
     File.Delete(optional);
     var deletedHeader = await Build();
-    Check(deletedHeader.Actions.Count(action => action.Kind == "Compile" && action.Executed) == 2, "Deleted optional header did not invalidate consumers");
+    Check(deletedHeader.Actions.Count(action => action.Kind == "Compile" && action.Executed) == consumers, "Deleted optional header recompiled the wrong consumers");
     Pass("header directory membership invalidation");
 
     var database = JsonDocument.Parse(File.ReadAllText(cold.CompilationDatabasePath));

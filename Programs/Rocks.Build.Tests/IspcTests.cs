@@ -321,9 +321,9 @@ internal static class IspcTests
         NativeBuildResult included = await Build(kernel);
         Check(Ran(included, "Ispc", "Kernel") && !Ran(included, "Compile", "Kernel"), "an included .isph change reruns Ispc only");
 
-        // 원본 디렉터리에 새 .isph가 생기면(이름 목록) 다시 돈다.
+        // 원본 디렉터리에 새 .isph가 생기면(이름 목록) 다시 돈다. 정밀 include 검증을 켜면 아무도 찾지 않는 이름이라 돌지 않는다.
         Write(fixture, "kernel/extra.isph", "// new include file\n");
-        Check(Ran(await Build(kernel), "Ispc", "Kernel"), "a new .isph in the ISPC source directory reruns Ispc");
+        Check(Ran(await Build(kernel), "Ispc", "Kernel") != (kernel.IncludeCheck == NativeIncludeCheck.On), "a new .isph in the ISPC source directory reruns Ispc");
 
         // 버전 문자열이 다르면(같은 실행 파일이라도) 다시 돈다.
         Check(Ran(await Build(kernel with { Ispc = tool with { Version = tool.Version + "-other" } }), "Ispc", "Kernel"), "an ISPC version change reruns Ispc");

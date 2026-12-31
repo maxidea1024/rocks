@@ -21,6 +21,8 @@ internal static class IncludeCheckTests
         pass("include check: leading parent steps, __has_include names and spellings that need the name list");
 
         string fixture = Directory.CreateDirectory(Path.Combine(root, "include check (정밀)")).FullName;
+        ReadsFolders(request, new Files(Path.Combine(fixture, "folders")));
+        pass("include check: links, drive roots, folders that the input check skips, and folders read late");
         var project = new Project(request, Path.Combine(fixture, "plain"));
         await project.BuildAsync(NativeIncludeCheck.On);
         ChangesResolution(project);
@@ -60,6 +62,8 @@ internal static class IncludeCheckTests
         Expect("int my__has_include(int a);\nint import = embed;\n#define import_all 1\n", 0, [], null);
         // 찾는 자리를 철자로 알 수 없다.
         Expect("#define NAME <a.h>\n#include NAME\n", 0, [], "names a macro");
+        // 알 수 없는 철자가 앞에 있어도 뒤의 것을 마저 읽는다.
+        Expect("#include NAME\n#include <../a.h>\n#if __has_include(<b.h>)\n#endif\n", 1, ["b.h"], "names a macro");
         Expect("#include_next <a.h>\n", 0, [], "#include_next");
         Expect("#import <a.h>\n", 0, [], "#import");
         Expect("#embed \"a.bin\"\n", 0, [], "#embed");
@@ -71,6 +75,8 @@ internal static class IncludeCheckTests
         Expect("#define HAS __has_include\n#if HAS(<a.h>)\n#endif\n", 0, [], "under another name");
         Expect("#define HAS(x) __has_include(x)\n", 0, [], "names a macro");
         Expect("#include <a/../b.h>\n", 0, [], "'..' after a directory name");
+        Expect("#include <../a/../../b.h>\n", 2, [], "'..' after a directory name");
+        Expect("#if 1 && __has_include \\\n  (<a.h>)\n#endif\n", 0, [], "split across lines");
         Expect("#include \"/usr/a.h\"\n", 0, [], "absolute");
         Expect("#include \"C:/a.h\"\n", 0, [], "absolute");
         // 원문만 보는 빠른 길이 놓치면 안 되는 철자다.
@@ -82,6 +88,61 @@ internal static class IncludeCheckTests
         Expect("// #include NAME\n#include <a.h>\n#endif// #import\n", 0, [], null);
         Expect("#include <a.h>", 0, [], null);
         Expect("#", 0, [], null);
+    }
+
+    private static void ReadsFolders(NativeBuildRequest request, Files files)
+    {
+        string output = Directory.CreateDirectory(files.At("out")).FullName;
+        files.Write("seen/a.h", "");
+        files.Write("late/b.h", "");
+        var inventory = new IncludeInventory([files.At("seen")], [], output);
+        // 훑지 않은 폴더를 나중에 처음 읽어도, 그 폴더가 그대로였으면 그때의 것이다.
+        DateTime written = Directory.GetLastWriteTimeUtc(files.At("late"));
+        Check(inventory.HasFile(files.At("late/b.h")) && inventory.Settled(files.At("late"), written.AddSeconds(1)) && !inventory.Settled(files.At("late"), written.AddSeconds(-1)),
+            "a folder that was read late is trusted only when nothing was added since");
+        Check(inventory.Settled(files.At("seen"), written.AddSeconds(-1)) && inventory.Settled(files.At("missing"), written) && inventory.Settled(files.At("out/obj"), written),
+            "folders that are always settled");
+        Check(inventory.Unindexed(files.At("seen")) is null && inventory.Unindexed(files.At("."))!.Directories.All(child => child.Name != "seen"), "what the name index already has is not asked again");
+
+        // 드라이브 루트는 구분자 없는 모양으로 다니지만 그 드라이브의 현재 폴더가 아니다.
+        if (OperatingSystem.IsWindows())
+        {
+            string drive = Path.GetPathRoot(Environment.SystemDirectory)!;
+            string trimmed = IncludeInventory.Trim(drive);
+            Check(inventory.Directory(trimmed)?.HasDirectory(Path.GetFileName(Path.GetDirectoryName(Environment.SystemDirectory)!)) == true &&
+                IncludeInventory.Parent(trimmed + @"\a") == trimmed && IncludeInventory.Parent(trimmed) is null, "a drive root is read as the root");
+        }
+
+        // 첫 입력 확인이 열거하지 않는 폴더(중첩 작업 사본, 점으로 시작하는 폴더)의 헤더는 끝에 따로 확인한다.
+        files.Write("seen/copy/.git", "gitdir: elsewhere\n");
+        string nested = files.Write("seen/copy/n.h", "");
+        string hidden = files.Write("seen/.cache/h.h", "");
+        string source = files.Write("seen/s.cpp", "");
+        var action = new NativeAction("A:compile:1", "A", "Compile", "", [], [], [source], [files.At("seen")], [], [], [], source);
+        NativePlan plan = ActionGraph.Create(request with { RootDirectory = files.At("."), OutputDirectory = output, Targets = ["A"], Modules = [new() { Name = "A", Sources = [source] }] })
+            with
+        { Actions = [action] };
+        var inputs = new BuildInputs(files.At("."), output, null, plan);
+        Check(inputs.NoteDependency(files.At("seen/a.h"), "") && inputs.NoteDependency(source, "") && !inputs.NoteDependency(nested, "") && !inputs.NoteDependency(hidden, "") &&
+            !inputs.NoteDependency(files.At("late/b.h"), ""), "only files that the input check lists are covered by it");
+
+        // 툴체인의 링크도 그 이름으로 찾아진다. 자기를 품은 폴더를 가리키는 링크에는 들어가지 않는다.
+        files.Write("sdk/usr/include/curses.h", "");
+        files.Write("sdk/usr/include/real/part.h", "");
+        try
+        {
+            File.CreateSymbolicLink(files.At("sdk/usr/include/ncurses.h"), files.At("sdk/usr/include/curses.h"));
+            Directory.CreateSymbolicLink(files.At("sdk/usr/include/alias"), files.At("sdk/usr/include/real"));
+            Directory.CreateSymbolicLink(files.At("sdk/usr/include/real/up"), files.At("sdk/usr"));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine("  (toolchain links are not checked: " + error.Message.Trim() + ")");
+            return;
+        }
+
+        ToolchainHeaders headers = ToolchainHeaders.Of(request.Toolchain with { OwnedRoots = new Dictionary<string, string> { ["sdk"] = files.At("sdk") } });
+        Check(headers.HasFile("ncurses.h") && headers.Under("alias").Contains(Path.Combine("alias", "part.h")) && headers.Under("up").Count == 0, "linked toolchain headers are known by their link names");
     }
 
     private static void ChangesResolution(Project project)
@@ -197,6 +258,15 @@ internal static class IncludeCheckTests
         Project.Gone(project.At("y/second/present.h"), () => state = answering.Capture(asking, opened, started));
         Check(state.Names == IncludeState.Unknown && Fresh().Difference(asking, opened, state) is not null, "an answer that changed while compiling is never trusted");
 
+        // 잠긴 헤더는 상태를 알 수 없게 할 뿐이고, 풀리면 다시 읽는다.
+        bool locked = true;
+        var reading = new IncludeCheck(NativeIncludeCheck.On, plan, project.Request.Toolchain, project.Request.OutputDirectory,
+            path => locked && path.EndsWith("value.h", StringComparison.Ordinal) ? throw new IOException("the file is locked") : File.ReadAllText(path));
+        state = reading.Capture(action, dependencies);
+        Check(state.Names == IncludeState.Unknown && state.Reason == "the file is locked", "a file that cannot be read makes the state unknown");
+        locked = false;
+        Check(reading.Capture(action, dependencies).Rivals.SequenceEqual([hidden]), "a failed read is not remembered");
+
         // 대상이 없는 링크는 컴파일러가 건너뛴다. 대상이 생기면 새 파일이다.
         string target = project.At("w/target.h");
         try
@@ -222,15 +292,19 @@ internal static class IncludeCheckTests
     {
         await project.BuildAsync(NativeIncludeCheck.On);
         project.Expect("nothing changed", []);
+        // mixed는 매크로로 적은 include가 있어 이름 목록을 함께 본다. 이름 목록에 없는 자리(상위 폴더)의 새 파일도 놓치면 안 된다.
         // q는 세 번째 include 디렉터리이면서 첫 번째의 상위 폴더다. shared.h는 세 번째로 찾은 것이라 두 번째 자리의 새 파일이 가린다.
-        project.WithFile("m/shared.h", "a directory between the parent of the first and the directory itself", ["up"]);
-        project.WithFile("z/shared.h", "a later include directory", []);
-        project.WithFile("m/side.h", "the name after '..' in a directory that is not a parent", ["up"]);
+        project.WithFile("m/shared.h", "a directory between the parent of the first and the directory itself", ["mixed", "up"]);
+        project.WithFile("z/shared.h", "a later include directory", ["mixed"]);
+        project.WithFile("m/side.h", "the name after '..' in a directory that is not a parent", ["mixed", "up"]);
         // 연 헤더가 어느 include 디렉터리에도 없으면 컴파일러의 기본 폴더에서 찾았을 수 있다. 그 폴더는 모든 include 디렉터리보다 뒤다.
-        project.WithFile("z/local.h", "a header that was opened outside of every include directory", ["quoted"]);
-        project.WithFile("m/quoted.cpp", "the name of a source file", []);
+        project.WithFile("z/local.h", "a header that was opened outside of every include directory", ["mixed", "quoted"]);
+        project.WithFile("m/quoted.cpp", "the name of a source file", ["mixed"]);
         // 소스 옆의 파일은 꺾쇠로 물으면 없다. 이미 하나 있다고 새 파일을 지나치면 안 된다.
-        project.WithFile("m/beside.h", "an asked name that only existed beside the source", ["beside"]);
+        project.WithFile("m/beside.h", "an asked name that only existed beside the source", ["beside", "mixed"]);
+        project.WithFile("side.h", "the parent of a later include directory, which no name list covers", ["mixed", "up"]);
+        project.WithFile("absent.h", "a name asked for with '..' that no name list covers", ["mixed"]);
+        project.WithFile("unrelated.h", "another name in that parent", []);
     }
 
     private static async Task RejectsChangesDuringTheBuild(Project project)
@@ -330,6 +404,31 @@ internal static class IncludeCheckTests
         File.WriteAllText(unrelated, "#pragma once\n");
         Check(project.Compiled(await project.BuildAsync(NativeIncludeCheck.On)).Length == Project.Sources.Length, "an old record with another name list is not taken over");
 
+        // 이름 목록이 보지 못하는 파일(.def)은 옛 key가 같아도 컴파일한 뒤에 생긴 것일 수 있다. 새것이면 그때 있던 것으로 옮기지 않는다.
+        await project.BuildAsync(NativeIncludeCheck.On);
+        string table = project.Write("x/first/table.def", "9,\n");
+        Edit(cache, records => records.ForEach(record => record.Remove("Includes")));
+        Check((await project.BuildAsync(NativeIncludeCheck.On)).ExecutedActions == 0, "old records are taken over");
+        Check(project.Compiled(await project.BuildAsync(NativeIncludeCheck.On)).SequenceEqual(["names"]), "a file that the name list cannot see is not taken for an old one");
+        Check((await project.RunAsync()).Contains("names=15", StringComparison.Ordinal), "the new table is used");
+        if (OperatingSystem.IsWindows())
+        {
+            // 이제 새 표가 연 파일이고 원래 표가 그것과 겹치는 파일이다.
+            foreach (string path in new[] { table, project.At("y/second/table.def") })
+            {
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-2));
+                File.SetCreationTimeUtc(path, DateTime.UtcNow.AddDays(-2));
+            }
+
+            Edit(cache, records => records.ForEach(record => record.Remove("Includes")));
+            await project.BuildAsync(NativeIncludeCheck.On);
+            Check((await project.BuildAsync(NativeIncludeCheck.On)).ExecutedActions == 0, "a file older than the compile is taken over");
+        }
+
+        File.Delete(table);
+        await project.BuildAsync(NativeIncludeCheck.On);
+        Check((await project.BuildAsync(NativeIncludeCheck.On)).ExecutedActions == 0, "the build settles after the migration");
+
         // shadow: 지금 방식으로 정하고, 다시 쓸 수 있던 것이 정말 같았는지 센다.
         File.Delete(unrelated);
         NativeBuildResult shadow = await project.BuildAsync(NativeIncludeCheck.Shadow);
@@ -410,13 +509,23 @@ internal static class IncludeCheckTests
         string main = files.Write("app/main.cpp", "int Unit2() noexcept;\nint Single() noexcept;\nint main() { return Unit2() * 10 + Single(); }\n");
         var library = new NativeModuleInput
         {
-            Name = "BatchLib", Sources = [.. sources, single], PrivateIncludeDirectories = [files.At("early"), files.At("late")], PrivatePchHeader = files.At("late/pch.h"), PrivatePchMinTus = 1,
-            Unity = UnityMode.On, UnityAnchorFiles = int.MaxValue, UnityExclude = [single]
+            Name = "BatchLib",
+            Sources = [.. sources, single],
+            PrivateIncludeDirectories = [files.At("early"), files.At("late")],
+            PrivatePchHeader = files.At("late/pch.h"),
+            PrivatePchMinTus = 1,
+            Unity = UnityMode.On,
+            UnityAnchorFiles = int.MaxValue,
+            UnityExclude = [single]
         };
         var application = new NativeModuleInput { Name = "BatchApp", Kind = NativeModuleKind.Executable, Sources = [main], PrivateDependencies = ["BatchLib"] };
         NativeBuildRequest build = request with
         {
-            RootDirectory = fixture, OutputDirectory = files.At("out"), Modules = [library, application], Targets = ["BatchApp"], IncludeCheck = NativeIncludeCheck.On
+            RootDirectory = fixture,
+            OutputDirectory = files.At("out"),
+            Modules = [library, application],
+            Targets = ["BatchApp"],
+            IncludeCheck = NativeIncludeCheck.On
         };
         NativeBuildResult first = await new NativeBuildEngine().BuildAsync(build);
         Check(first.Succeeded && first.UnityBatches == 1 && first.PchActions == 1, "batch and PCH fixture build: " + first.Failure +
@@ -615,6 +724,7 @@ internal static class IncludeCheckTests
             string up = Write("src/up.cpp", "#include <../side.h>\n#include <shared.h>\nint Read_up() noexcept { return SHARED; }\n");
             string quoted = Write("src/quoted.cpp", "#include \"local.h\"\nint Read_quoted() noexcept { return LOCAL; }\n");
             string beside = Write("src/beside.cpp", "#if __has_include(<beside.h>)\n#error found\n#endif\nint Read_beside() noexcept { return 3; }\n");
+            string mixed = Write("src/mixed.cpp", "#define NAME <shared.h>\n#include NAME\n#include <../side.h>\n#if __has_include(<../absent.h>)\n#endif\nint Read_mixed() noexcept { return SHARED; }\n");
             string main = Write("app/main.cpp", "int Read_up() noexcept;\nint main() { return Read_up(); }\n");
             Request = template with
             {
@@ -623,7 +733,7 @@ internal static class IncludeCheckTests
                 Targets = ["OrderApp"],
                 Modules =
                 [
-                    new() { Name = "OrderLib", Sources = [up, quoted, beside], PrivateIncludeDirectories = [At("q/inner"), At("m"), At("q"), At("z")] },
+                    new() { Name = "OrderLib", Sources = [up, quoted, beside, mixed], PrivateIncludeDirectories = [At("q/inner"), At("m"), At("q"), At("z")] },
                     new() { Name = "OrderApp", Kind = NativeModuleKind.Executable, Sources = [main], PrivateDependencies = ["OrderLib"] }
                 ]
             };

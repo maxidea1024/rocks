@@ -162,7 +162,9 @@ internal sealed class IncrementalStore
         }
 
         // 옛 기록의 이전이다: 이름 목록까지 같으므로 지금 상태가 컴파일할 때의 상태다. 도는 중에 입력이 바뀐 빌드의 것은 버린다(ForgetMigrated).
-        bool migrated = check is not null && cached.Includes is null;
+        // 읽지 못해 알 수 없으면 옮기지 않는다. 다음 빌드가 다시 해 본다.
+        IncludeState? taken = check is not null && cached.Includes is null ? check.Capture(action, dependencies!) : null;
+        bool migrated = taken is not null && taken.Names != IncludeState.Unknown;
         if (refreshed || migrated || !listed)
         {
             actions[action.Id] = cached with
@@ -170,7 +172,7 @@ internal sealed class IncrementalStore
                 Key = keys.Listing,
                 Outputs = verified,
                 PreciseKey = migrated ? keys.Precise : cached.PreciseKey,
-                Includes = migrated ? check!.Capture(action, dependencies!) : cached.Includes
+                Includes = migrated ? taken : cached.Includes
             };
             if (migrated)
             {

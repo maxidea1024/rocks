@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
 
 namespace Rocks.Build;
 
@@ -31,6 +32,8 @@ internal sealed class IncludeInventory
     // 대상이 있는 파일인가다. 대상이 없는 링크는 clang이 건너뛴다.
     private readonly ConcurrentDictionary<string, bool> readable = new(Names);
 
+    private readonly ConcurrentDictionary<string, SourceDirectory?> unindexed = new(Names);
+
     private readonly HashSet<string> covered = new(Names);
 
     private readonly Dictionary<string, List<string>> byName = new(Names);
@@ -52,10 +55,18 @@ internal sealed class IncludeInventory
         {
             string[] current = level;
             var children = new string[current.Length][];
-            Parallel.For(0, current.Length, index => children[index] = Children(current[index]));
+            try
+            {
+                Parallel.For(0, current.Length, index => children[index] = Children(current[index]));
+            }
+            catch (AggregateException error)
+            {
+                ExceptionDispatchInfo.Capture(error.InnerExceptions[0]).Throw();
+            }
+
             foreach (string directory in current)
             {
-                foreach (string file in tree.Directory(directory)?.Files ?? [])
+                foreach (string file in List(directory)?.Files ?? [])
                 {
                     Index(directory + Path.DirectorySeparatorChar + file);
                 }
@@ -64,7 +75,7 @@ internal sealed class IncludeInventory
             level = [.. children.SelectMany(found => found).Where(covered.Add)];
         }
 
-        foreach (string path in this.produced.Where(path => Path.GetDirectoryName(path) is not string directory || !covered.Contains(directory) || !OnDisk(path)))
+        foreach (string path in this.produced.Where(path => Parent(path) is not string directory || !covered.Contains(directory) || !OnDisk(path)))
         {
             Index(path);
         }
@@ -76,8 +87,12 @@ internal sealed class IncludeInventory
     /// <summary>이름이 <paramref name="name"/>인 파일의 경로다. 훑은 폴더의 것만 있다.</summary>
     public IReadOnlyList<string> Named(ReadOnlySpan<char> name) => lookup.TryGetValue(name, out List<string>? paths) ? paths : [];
 
-    /// <summary>아래까지 훑은 폴더인가다. 아니면 <see cref="Named"/>에 그 폴더의 파일이 없으므로 <see cref="HasFile"/>로 물어야 한다.</summary>
-    public bool Covers(string directory) => covered.Contains(directory);
+    /// <summary>
+    /// 폴더 바로 아래에서 <see cref="Named"/>에 없는 것이다: 훑지 않은 폴더의 파일과, 하위 폴더 가운데 훑지 않은 것. 그 아래의 파일은
+    /// <see cref="HasFile"/>로 물어야 한다. 훑은 폴더이거나 없는 폴더면 null이다.
+    /// </summary>
+    public SourceDirectory? Unindexed(string directory) => covered.Contains(directory) ? null : unindexed.GetOrAdd(directory, key => Directory(key) is SourceDirectory listing
+        ? new(listing.Files, [.. listing.Directories.Where(child => !covered.Contains(key + Path.DirectorySeparatorChar + child.Name))]) : null);
 
     /// <summary>파일이 있는가다. 훑지 않은 폴더도 처음 물을 때 그 폴더의 목록을 읽어 답한다. 대상이 없는 링크는 없는 것이다.</summary>
     public bool HasFile(string path) => produced.Contains(path) || (OnDisk(path) && readable.GetOrAdd(path, LeadsToFile));
@@ -91,8 +106,8 @@ internal sealed class IncludeInventory
     /// <summary>폴더 바로 아래의 목록이다. 없으면 null이다.</summary>
     public SourceDirectory? Directory(string directory)
     {
-        SourceDirectory? listing = tree.Directory(directory);
-        if (!covered.Contains(directory))
+        SourceDirectory? listing = List(directory);
+        if (!covered.Contains(directory) && !readAt.ContainsKey(directory))
         {
             readAt.TryAdd(directory, DateTime.UtcNow);
         }
@@ -111,10 +126,19 @@ internal sealed class IncludeInventory
             return true;
         }
 
-        return File.Exists(path) && (moment is not DateTime start || (KnownBefore(Path.GetDirectoryName(path)!, start) && !Fingerprints.WrittenSince(path, start)));
+        return File.Exists(path) && (moment is not DateTime start || (KnownBefore(Parent(path)!, start) && !Fingerprints.WrittenSince(path, start)));
     }
 
-    /// <summary>폴더와 그 아래 모든 파일 이름의 해시다(이름 목록 방식). <paramref name="nested"/>가 거짓이면 바로 아래만 본다.</summary>
+    /// <summary>
+    /// 이미 물어본 이 폴더에 <paramref name="moment"/>(UTC)부터 지금까지 더해지거나 빠진 항목이 없는가다. 훑은 폴더는 엔진의 입력 확인이 따로 본다. 빌드 출력
+    /// 폴더에는 빌드가 늘 쓰므로 묻지 않는다.
+    /// </summary>
+    public bool Settled(string directory, DateTime moment) => IsOutput(directory) || Directory(directory) is null || KnownBefore(directory, moment);
+
+    /// <summary>
+    /// 폴더와 그 아래 모든 파일 이름의 해시다. 점으로 시작하는 폴더(<c>.vs</c> 등 — 도구가 늘 고친다)에는 들어가지 않는다. <paramref name="nested"/>가 거짓이면
+    /// 바로 아래만 본다.
+    /// </summary>
     public string NamesDigest(string directory, bool nested = true) => digests.GetOrAdd((nested ? "" : "*") + directory, _ =>
     {
         var names = new List<string>();
@@ -127,10 +151,10 @@ internal sealed class IncludeInventory
                 continue;
             }
 
-            names.AddRange((tree.Directory(current)?.Files ?? []).Select(file => Path.GetRelativePath(directory, current + Path.DirectorySeparatorChar + file)));
+            names.AddRange((List(current)?.Files ?? []).Select(file => Path.GetRelativePath(Rooted(directory), current + Path.DirectorySeparatorChar + file)));
             if (nested)
             {
-                foreach (string child in Children(current))
+                foreach (string child in Children(current).Where(child => child[child.LastIndexOf(Path.DirectorySeparatorChar) + 1] != '.'))
                 {
                     pending.Push(child);
                 }
@@ -145,7 +169,7 @@ internal sealed class IncludeInventory
 
     // 폴더에 항목이 더해지거나 빠지면 폴더의 수정 시각이 바뀐다. 그대로면 나중에 읽은 목록도 그때의 것이다.
     private bool KnownBefore(string directory, DateTime moment) => covered.Contains(directory) ||
-        (readAt.TryGetValue(directory, out DateTime read) && (read < moment || !Fingerprints.WrittenSince(directory, moment)));
+        (readAt.TryGetValue(directory, out DateTime read) && (read < moment || !Fingerprints.WrittenSince(Rooted(directory), moment)));
 
     private static bool LeadsToFile(string path)
     {
@@ -160,6 +184,17 @@ internal sealed class IncludeInventory
             return false;
         }
     }
+
+    /// <summary>
+    /// 파일이나 폴더를 품은 폴더다(<see cref="Trim"/>한 모양). 드라이브 루트에는 없으므로 null이다. <see cref="Path.GetDirectoryName(string)"/>은 드라이브 루트를
+    /// 구분자가 붙은 다른 모양으로 준다.
+    /// </summary>
+    public static string? Parent(string path) => path.LastIndexOf(Path.DirectorySeparatorChar) is int end and > 0 ? path[..end] : null;
+
+    // 구분자 없는 드라이브 이름(W:)은 그 드라이브의 현재 폴더를 뜻하므로 루트로 고쳐 읽는다.
+    private static string Rooted(string directory) => directory.Length == 0 || directory[^1] == ':' ? directory + Path.DirectorySeparatorChar : directory;
+
+    private SourceDirectory? List(string directory) => tree.Directory(Rooted(directory));
 
     private bool OnDisk(string path)
     {
@@ -182,7 +217,7 @@ internal sealed class IncludeInventory
     // Fingerprints.TreeFiles와 같다 — 점으로 시작하는 폴더만 더 들어간다). 이 폴더 자체를 직접 받으면 훑는다.
     private string[] Children(string directory)
     {
-        if (tree.Directory(directory) is not SourceDirectory listing)
+        if (List(directory) is not SourceDirectory listing)
         {
             return [];
         }
@@ -196,7 +231,7 @@ internal sealed class IncludeInventory
                 continue;
             }
 
-            SourceDirectory? inside = tree.Directory(path);
+            SourceDirectory? inside = List(path);
             if (inside is null || inside.HasFile(".git") || inside.HasDirectory(".git") || inside.HasFile(".native-build.lock") || inside.HasFile(".rocks-invocation.lock"))
             {
                 continue;
@@ -208,20 +243,32 @@ internal sealed class IncludeInventory
         return [.. children];
     }
 
-    // 링크가 자기를 품은 폴더를 가리키는가다. 들어가면 끝나지 않는다. 링크를 두 번 거쳐 돌아오는 것은 경로가 길어지다 같은 답이 되므로,
-    // 링크 아래의 링크는 조상 가운데 이미 지난 링크와 대상이 같으면 거른다.
-    private static bool PointsAbove(string link)
+    /// <summary>
+    /// 폴더 링크가 자기를 품은 폴더를 가리키는가다. 들어가면 끝나지 않는다. 링크를 두 번 거쳐 돌아오는 것은 돌아온 자리에서 참이 된다. 링크가 아닌 특수 폴더(클라우드
+    /// 동기화 폴더 등)와 끊어진 링크는 거짓이다.
+    /// </summary>
+    internal static bool PointsAbove(string link)
     {
-        string? target = System.IO.Directory.ResolveLinkTarget(link, true)?.FullName;
-        for (string? parent = Path.GetDirectoryName(link); target is not null && parent is not null; parent = Path.GetDirectoryName(parent))
+        try
         {
-            string real = System.IO.Directory.ResolveLinkTarget(parent, true)?.FullName ?? parent;
-            if (Names.Equals(Trim(real), Trim(target)))
+            if (System.IO.Directory.ResolveLinkTarget(link, true)?.FullName is not string target)
             {
-                return true;
+                return false;
+            }
+
+            for (string? parent = Path.GetDirectoryName(link); parent is not null; parent = Path.GetDirectoryName(parent))
+            {
+                if (Names.Equals(Trim(System.IO.Directory.ResolveLinkTarget(parent, true)?.FullName ?? parent), Trim(target)))
+                {
+                    return true;
+                }
             }
         }
+        catch (IOException)
+        {
+            // 서로를 가리키는 링크다. 열 수 없는 폴더라 들어가지도 못한다.
+        }
 
-        return target is null;
+        return false;
     }
 }

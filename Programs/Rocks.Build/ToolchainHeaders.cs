@@ -1,3 +1,5 @@
+using System.IO.Enumeration;
+
 namespace Rocks.Build;
 
 /// <summary>
@@ -77,7 +79,28 @@ internal sealed class ToolchainHeaders
         }
     }
 
-    // 링크로 된 폴더에는 들어가지 않는다(SDK framework의 Versions/Current — 실제 폴더를 따로 만난다).
-    private static IEnumerable<string> Files(string directory) => Directory.EnumerateFiles(directory, "*",
-        new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true });
+    // 링크로 된 파일(macOS SDK의 ncurses.h)과 폴더도 그 이름으로 찾아진다. framework 안의 폴더 링크(Headers, Versions/Current)만 건너뛴다 — 실제 폴더를
+    // 따로 만난다.
+    private static IEnumerable<string> Files(string root)
+    {
+        var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true };
+        var pending = new Stack<string>([root]);
+        while (pending.TryPop(out string? directory))
+        {
+            bool bundle = directory.Contains(FrameworkExtension + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+                directory.EndsWith(FrameworkExtension, StringComparison.Ordinal);
+            foreach ((string path, bool folder, bool link) in new FileSystemEnumerable<(string, bool, bool)>(directory,
+                         static (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.IsDirectory, (entry.Attributes & FileAttributes.ReparsePoint) != 0), options))
+            {
+                if (!folder)
+                {
+                    yield return path;
+                }
+                else if (!link || (!bundle && !IncludeInventory.PointsAbove(path)))
+                {
+                    pending.Push(path);
+                }
+            }
+        }
+    }
 }

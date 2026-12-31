@@ -42,10 +42,9 @@ internal sealed class BuildInputs
     // 이번 빌드가 의존 기록에 적은 파일 가운데 엔진의 InputSnapshot(선언 입력·header 디렉터리)이 덮지 않는 것이다.
     private readonly ConcurrentDictionary<string, string> uncoveredDependencies = new(NativeToolchains.PathComparer);
 
-    private readonly string[] coveredDirectories;
-
-    // 엔진의 InputSnapshot이 내용을 보는 파일이다(액션의 입력과 선언 입력).
-    private readonly HashSet<string> coveredFiles;
+    // 엔진의 InputSnapshot이 내용을 보는 파일이다: 액션의 입력과 선언 입력, include 디렉터리에서 열거하는 헤더. 열거가 들어가지 않는 폴더(점으로 시작하는 폴더,
+    // 중첩 작업 사본)의 헤더는 없다.
+    private readonly Lazy<HashSet<string>> coveredFiles;
 
     // 빌드 호출의 입력 메모다(메타 단계와 함께 쓴다 — Docs/Design/BuildReuse 2.6절). null이면 쓰지 않는다.
     private readonly InputMemo? memo;
@@ -64,10 +63,22 @@ internal sealed class BuildInputs
         ownedRoots = toolchain is null ? [] : OwnedRoots(toolchain);
         produced = plan is null ? new(NativeToolchains.PathComparer)
             : plan.Actions.SelectMany(action => action.Outputs).ToHashSet(NativeToolchains.PathComparer);
-        coveredDirectories = plan is null ? []
-            : plan.Actions.SelectMany(action => action.HeaderDirectories).Distinct(NativeToolchains.PathComparer).ToArray();
-        coveredFiles = plan is null ? new(NativeToolchains.PathComparer)
-            : plan.Actions.SelectMany(action => action.Inputs.Concat(action.DeclaredInputs)).ToHashSet(NativeToolchains.PathComparer);
+        coveredFiles = new(() =>
+        {
+            var covered = new HashSet<string>(NativeToolchains.PathComparer);
+            foreach (NativeAction action in plan?.Actions ?? [])
+            {
+                covered.UnionWith(action.Inputs);
+                covered.UnionWith(action.DeclaredInputs);
+            }
+
+            foreach (string directory in (plan?.Actions ?? []).SelectMany(action => action.HeaderDirectories).Distinct(NativeToolchains.PathComparer).Where(Directory.Exists))
+            {
+                covered.UnionWith(seed?.Tree(directory, true, outputRoot, root) ?? Fingerprints.TreeFiles(directory, true, outputRoot, root));
+            }
+
+            return covered;
+        });
         if (seed is not null)
         {
             foreach ((string path, string hash) in seed.RawEntries())
@@ -77,6 +88,9 @@ internal sealed class BuildInputs
                     contents.TryAdd(path, new Lazy<string>(hash));
                 }
             }
+
+            // seed는 여러 스레드가 함께 쓸 수 없으므로 지금 읽는다. 첫 InputSnapshot이 열거한 것이라 디스크를 다시 보지 않는다.
+            _ = coveredFiles.Value;
         }
     }
 
@@ -165,14 +179,13 @@ internal sealed class BuildInputs
     }
 
     /// <summary>
-    /// 의존 기록에 적은 파일을 알린다. 엔진의 InputSnapshot이 덮지 않는 파일(header 디렉터리 밖 — 상대 경로로 벗어난 include 등 — 과 헤더 확장자가 아닌
-    /// 파일)은 빌드 끝에 <see cref="ChangedDependencies"/>가 다시 읽어 대조한다. 돌려주는 값은 InputSnapshot이 덮는가다.
+    /// 의존 기록에 적은 파일을 알린다. 엔진의 InputSnapshot이 덮지 않는 파일(header 디렉터리 밖 — 상대 경로로 벗어난 include 등 — 이나 열거가
+    /// 들어가지 않는 폴더의 파일, 헤더 확장자가 아닌 파일)은 빌드 끝에 <see cref="ChangedDependencies"/>가 다시 읽어 대조한다. 돌려주는 값은 InputSnapshot이 덮는가다.
     /// </summary>
     public bool NoteDependency(string path, string hash)
     {
         string full = DirectoryPath.Full(path);
-        if (coveredFiles.Contains(full) || (Fingerprints.HeaderExtensions.Contains(Path.GetExtension(full)) &&
-                coveredDirectories.Any(directory => Fingerprints.IsUnder(full, directory))))
+        if (coveredFiles.Value.Contains(full))
         {
             return true;
         }
