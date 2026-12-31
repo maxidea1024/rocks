@@ -8,6 +8,8 @@
 #include "NavCrowdManager.h"
 #include "NavDynamicState.h"
 #include "NavElementCollection.h"
+#include "NavElementValues.h"
+#include "NavCollectedRange.h"
 #include "NavLevelDataState.h"
 #include "NavLevelLedger.h"
 #include "NavCustomLinkTable.h"
@@ -60,8 +62,22 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::NavigationWorldSubsystem)
 
 namespace rocks {
 
+using navigation::AcceptsKind;
+using navigation::BeginRange;
 using navigation::BuildsOnBeginPlay;
+using navigation::ClassifyElement;
+using navigation::CollectElement;
+using navigation::CollectRelevantElement;
+using navigation::ComponentToWorld;
+using navigation::DirtyFlagOf;
+using navigation::EndRange;
+using navigation::MakeElement;
+using navigation::MakeModifierElement;
+using navigation::MovedBounds;
 using navigation::NavBoundsRebuildDelay;
+using navigation::NavCollectedRange;
+using navigation::PlaceElement;
+using navigation::TrackTagOf;
 
 namespace {
 
@@ -86,256 +102,6 @@ constexpr usize NavMaxBoundsTileRebuilds = 32;
 // Submit 역압력(scheduler 동시 작업 한도)이 짓는 중 job 없이 이만큼 이어지면 Warning이다(4.10절
 // NV4b 교차검증 L4 — 1초).
 constexpr uint32 NavSubmitStallWarningTicks = 60;
-
-// primitive가 navmesh에 무엇을 내는지다. volume 상자는 충돌 없음이라 관여가 아니어도 따라간다.
-NavKind ClassifyElement(PrimitiveComponent& primitive) noexcept {
-    World& world = primitive.GetWorld();
-    const ObjectHandle self = primitive.Handle();
-    const ObjectHandle owner = primitive.GetOwner();
-    // link 컴포넌트는 충돌이 없어도 관여면 link다(6.3.2절).
-    bool link = false;
-    (void)world.With<NavLinkSourceComponent>(
-        self, [&](NavLinkSourceComponent&) noexcept { link = true; });
-    if (link) {
-        return primitive.CanEverAffectNavigation() ? NavKind::Link : NavKind::None;
-    }
-
-    NavKind kind = NavKind::None;
-    (void)world.With<NavModifierVolume>(owner, [&](NavModifierVolume& volume) noexcept {
-        if (volume.VolumeComponentHandle() == self) {
-            kind = NavKind::ModifierVolume;
-        }
-    });
-    (void)world.With<NavMeshBoundsVolume>(owner, [&](NavMeshBoundsVolume& volume) noexcept {
-        if (volume.BoundsComponentHandle() == self) {
-            kind = NavKind::Bounds;
-        }
-    });
-    if (kind != NavKind::None || !primitive.IsNavigationRelevant()) {
-        return kind;
-    }
-
-    return primitive.IsNavigationObstacle() ? NavKind::Obstacle : NavKind::Geometry;
-}
-
-// 갱신 방식이 이 종류의 바뀜을 받는지다(DynamicModifiersOnly는 장애물·modifier volume·link만).
-bool AcceptsKind(NavRuntimeGeneration generation, NavKind kind) noexcept {
-    switch (generation) {
-    case NavRuntimeGeneration::Static:
-        return false;
-    case NavRuntimeGeneration::DynamicModifiersOnly:
-        return kind == NavKind::Obstacle || kind == NavKind::ModifierVolume ||
-               kind == NavKind::Link || kind == NavKind::ComponentModifier;
-    case NavRuntimeGeneration::Dynamic:
-        return kind != NavKind::None;
-    }
-
-    return false;
-}
-
-// 받는 종류만 표지(Moved를 받음)를 켠다 — 표지 값은 종류다.
-uint8 TrackTagOf(NavRuntimeGeneration generation, NavKind kind) noexcept {
-    return AcceptsKind(generation, kind) ? static_cast<uint8>(kind) : uint8{0};
-}
-
-// 종류의 dirty 영역 표지다(형상 Geometry, 장애물·modifier volume DynamicModifier, 경계
-// NavigationBounds).
-uint8 DirtyFlagOf(NavKind kind) noexcept {
-    switch (kind) {
-    case NavKind::Geometry:
-        return navigation::NavDirtyGeometry;
-    case NavKind::Obstacle:
-    case NavKind::ModifierVolume:
-    case NavKind::Link:
-    case NavKind::ComponentModifier:
-        return navigation::NavDirtyDynamicModifier;
-    case NavKind::Bounds:
-        return navigation::NavDirtyNavigationBounds;
-    case NavKind::None:
-        break;
-    }
-
-    return 0;
-}
-
-// Primitive bounds의 상자다(navigation 입력이 없는 요소 — 경계 volume·충돌 없음. UE nav octree도
-// component bounds).
-Box<double> ElementBox(const PrimitiveComponent& primitive) noexcept {
-    const ComponentBounds& bounds = primitive.Bounds();
-    return Box<double>(bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent);
-}
-
-// 수집과 같은 컴포넌트 월드 transform이다(NavGeometryExport).
-Transform ComponentToWorld(const PrimitiveComponent& primitive) noexcept {
-    return Transform(primitive.WorldQuaternion(), primitive.WorldLocation(),
-                     primitive.WorldScale3D());
-}
-
-// 한 요소가 수집 geometry에 낸 범위다(색인 상자·고정 삼각형).
-struct NavCollectedRange {
-    ObjectHandle handle;
-    usize firstVertex = 0;
-    usize vertexEnd = 0;
-    usize firstIndex = 0;
-    usize indexEnd = 0;
-    usize firstModifier = 0;
-    usize modifierEnd = 0;
-    usize firstHeightfield = 0;
-    usize heightfieldEnd = 0;
-    usize firstInstanced = 0;
-    usize instancedEnd = 0;
-    usize firstFillMask = 0;
-    usize fillMaskEnd = 0;
-
-    // 지을 표면(삼각형, heightfield, 인스턴스 표면)을 냈는지다.
-    bool HasSurface() const noexcept {
-        return indexEnd != firstIndex || heightfieldEnd != firstHeightfield ||
-               instancedEnd != firstInstanced;
-    }
-
-    navigation::NavFrozenRange FrozenRange() const noexcept {
-        return {firstIndex,     indexEnd,       firstHeightfield,
-                heightfieldEnd, firstInstanced, instancedEnd};
-    }
-};
-
-// geometry 끝을 범위의 시작으로 잡는다.
-NavCollectedRange BeginRange(ObjectHandle handle, const NavGeometry& geometry) noexcept {
-    NavCollectedRange range;
-    range.handle = handle;
-    range.firstVertex = geometry.vertices.Size();
-    range.firstIndex = geometry.indices.Size();
-    range.firstModifier = geometry.modifiers.Size();
-    range.firstHeightfield = geometry.heightfields.Size();
-    range.firstInstanced = geometry.instancedSurfaces.Size();
-    range.firstFillMask = geometry.fillMasks.Size();
-    return range;
-}
-
-// geometry 끝을 범위의 끝으로 잡는다.
-void EndRange(NavCollectedRange& range, const NavGeometry& geometry) noexcept {
-    range.vertexEnd = geometry.vertices.Size();
-    range.indexEnd = geometry.indices.Size();
-    range.modifierEnd = geometry.modifiers.Size();
-    range.heightfieldEnd = geometry.heightfields.Size();
-    range.instancedEnd = geometry.instancedSurfaces.Size();
-    range.fillMaskEnd = geometry.fillMasks.Size();
-}
-
-// 요소 값을 만든다(4.10절 NV4a3a 리뷰 M1). bounds는 navigation 입력(범위의 꼭짓점과
-// heightfield·modifier·채우기 막기 상자)의 월드 AABB다 — 형상은 충돌 body에서 모으므로 render
-// bounds(boundsScale 포함)와 다르다. localBounds는 같은 점들의 컴포넌트 공간 AABB다(Moved가 새
-// transform으로 옮긴다). 입력이 없으면 primitive bounds다(localBounds 없음 — Moved가 다시 모은다).
-navigation::NavIndexedElement MakeElement(const PrimitiveComponent& primitive, NavKind kind,
-                                          const NavGeometry& geometry,
-                                          const NavCollectedRange& range) noexcept {
-    navigation::NavIndexedElement element;
-    element.kind = kind;
-    const Transform toWorld = ComponentToWorld(primitive);
-    element.scale = toWorld.scale;
-    // 인스턴스마다 놓은 형상은 표면을 쥔다. 옮기면 인스턴스마다 월드 상자가 바뀌므로 늘 다시
-    // 모은다(localBounds 없음 — 13.2절).
-    if (range.instancedEnd != range.firstInstanced) {
-        element.instanced = geometry.instancedSurfaces[range.firstInstanced];
-        element.bounds = element.instanced->bounds;
-        return element;
-    }
-
-    Box<double> world = Box<double>::Empty();
-    Box<double> local = Box<double>::Empty();
-    bool localValid = true;
-    bool any = false;
-    auto include = [&](const Vec3d& point) noexcept {
-        any = true;
-        world = world.ExpandedToInclude(point);
-        Result<Vec3d> inverse = toWorld.TryInverseTransformPoint(point);
-        if (!inverse) {
-            localValid = false;
-            return;
-        }
-
-        local = local.ExpandedToInclude(inverse.Value());
-    };
-    for (usize i = range.firstVertex; i < range.vertexEnd; ++i) {
-        include(geometry.vertices[i]);
-    }
-
-    for (usize i = range.firstHeightfield; i < range.heightfieldEnd; ++i) {
-        const NavHeightfield& field = geometry.heightfields[i];
-        navigation::ForEachCorner(field.localBounds, [&](const Vec3d& corner) noexcept {
-            include(field.ToWorld(corner));
-        });
-    }
-
-    for (usize i = range.firstFillMask; i < range.fillMaskEnd; ++i) {
-        navigation::ForEachCorner(geometry.fillMasks[i].bounds, include);
-    }
-
-    for (usize i = range.firstModifier; i < range.modifierEnd; ++i) {
-        navigation::ForEachCorner(geometry.modifiers[i].bounds, include);
-        element.usesAgentHeight =
-            element.usesAgentHeight || geometry.modifiers[i].includeAgentHeight;
-    }
-
-    if (!any) {
-        element.bounds = ElementBox(primitive);
-        return element;
-    }
-
-    element.bounds = world;
-    element.localBounds = local;
-    element.hasLocalBounds = localValid && local.IsValid();
-    return element;
-}
-
-// localBounds를 toWorld로 옮긴 월드 AABB다(꼭짓점 8개).
-Box<double> MovedBounds(const Box<double>& localBounds, const Transform& toWorld) noexcept {
-    Box<double> moved = Box<double>::Empty();
-    navigation::ForEachCorner(localBounds, [&](const Vec3d& corner) noexcept {
-        moved = moved.ExpandedToInclude(toWorld.TransformPoint(corner));
-    });
-    return moved;
-}
-
-// nav 관여 컴포넌트 요소 값이다(2.7.1절 — 낸 modifier 상자 꼭짓점 AABB, localBounds 없음). range에
-// modifier가 없으면 kind None이다(색인에 넣지 않는다).
-navigation::NavIndexedElement MakeModifierElement(const NavGeometry& geometry,
-                                                  const NavCollectedRange& range) noexcept {
-    navigation::NavIndexedElement element;
-    if (range.modifierEnd == range.firstModifier) {
-        return element;
-    }
-
-    element.kind = NavKind::ComponentModifier;
-    element.scale = Vec3d::One();
-    Box<double> bounds = Box<double>::Empty();
-    for (usize i = range.firstModifier; i < range.modifierEnd; ++i) {
-        navigation::ForEachCorner(geometry.modifiers[i].bounds, [&](const Vec3d& corner) noexcept {
-            bounds = bounds.ExpandedToInclude(corner);
-        });
-        element.usesAgentHeight =
-            element.usesAgentHeight || geometry.modifiers[i].includeAgentHeight;
-    }
-
-    element.bounds = bounds;
-    return element;
-}
-
-// 요소를 색인에 넣는다. 유효하지 않은 상자는 Warning 뒤 색인에서 뺀다(성공 — 다음 바뀜이 다시
-// 넣는다). 반환은 색인 오류(할당 등)다.
-Result<void> PlaceElement(navigation::NavElementIndex& index, ObjectHandle handle,
-                          const navigation::NavIndexedElement& element) noexcept {
-    if (!element.bounds.IsValid()) {
-        Log::Warning(navigation::LogNavigation,
-                     "Navigation element #{Slot} has non-finite bounds; it is left out of the "
-                     "nav element index",
-                     handle.slot);
-        (void)index.Remove(handle);
-        return Result<void>::Success();
-    }
-
-    return index.Set(handle, element);
-}
 
 // 좌표 순서((y, x))다.
 bool CoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
@@ -529,27 +295,6 @@ bool TileExistsAt(const NavMesh& navMesh, NavTileCoord coord) noexcept {
            state->mesh->getTileRefAt(coord.x, coord.y, 0) != 0;
 }
 
-// 요소 하나를 다시 모아 값을 만든다(등록·값 바뀜, localBounds가 없거나 scale이 바뀐 이동). 오류:
-// 수집 오류(OutOfMemory).
-Result<navigation::NavIndexedElement> CollectElement(World& world, const NavAreaTable& areas,
-                                                     const PrimitiveComponent& primitive,
-                                                     NavKind kind,
-                                                     NavCollectWarnings& warnings) noexcept {
-    const PhysicsSettings physics = WorldPhysicsSettings(world);
-    const ObjectHandle handle = primitive.Handle();
-    NavGeometry geometry;
-    NavCollectedRange range = BeginRange(handle, geometry);
-    if (Result<void> collected = CollectNavElements(
-            world, physics, areas, Span<const ObjectHandle>(&handle, 1), geometry, &warnings);
-        !collected) {
-        return Result<navigation::NavIndexedElement>::Failure(collected.Error());
-    }
-
-    EndRange(range, geometry);
-    return Result<navigation::NavIndexedElement>::Success(
-        MakeElement(primitive, kind, geometry, range));
-}
-
 // 채우다 만 색인을 끈다. 고정 범위가 아직 옮기지 않은 형상을 가리키지 않게 함께 비운다.
 void DropIndex(navigation::NavDynamicState& state) noexcept {
     state.index.Deactivate();
@@ -645,23 +390,6 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
     }
 
     return Result<void>::Success();
-}
-
-// nav 관여 컴포넌트 하나가 낸 modifier의 색인 값이다. 낸 것이 없으면 종류가 None이다(2.7.1절).
-Result<navigation::NavIndexedElement>
-CollectRelevantElement(World& world, const NavAreaTable& areas, ObjectHandle handle,
-                       NavCollectWarnings& warnings) noexcept {
-    const PhysicsSettings physics = WorldPhysicsSettings(world);
-    NavGeometry geometry;
-    NavCollectedRange range = BeginRange(handle, geometry);
-    if (Result<void> collected = CollectNavElements(
-            world, physics, areas, Span<const ObjectHandle>(&handle, 1), geometry, &warnings);
-        !collected) {
-        return Result<navigation::NavIndexedElement>::Failure(collected.Error());
-    }
-
-    EndRange(range, geometry);
-    return Result<navigation::NavIndexedElement>::Success(MakeModifierElement(geometry, range));
 }
 
 // 다시 모을 nav 관여 컴포넌트 하나와 합친 통지다.
