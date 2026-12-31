@@ -1,5 +1,9 @@
 # 에디터 AI 에이전트 연결 (EditorAgent)
 
+[1. Assistant 창](01-AssistantPanel.ko.md) · [2. 대화와 권한](02-AssistantChat.ko.md) · [3. 정한 까닭](03-Decisions.ko.md)
+
+대화 창은 1–3장의 설계로 다시 만들고 있다. 4절은 지금 코드의 설명이고, 다시 만든 부분부터 1–3장을 따른다.
+
 AI 에이전트(Claude Code, Codex 등)가 열려 있는 Rocks Strata 에디터의 레벨을 보고 고치게 하는 엔진 플러그인이다. 에디터 안의 대화 창에서 쓰거나, 터미널의 에이전트를 붙여 쓴다. 에이전트는 MCP(Model Context Protocol)로 붙는다.
 
 | 항목 | 내용 |
