@@ -28,7 +28,7 @@ ClipRetargetCommandScene::ClipRetargetCommandScene(const char* tag,
     content.Write(build::CurrentEngineVersion());
     ready = project.ready && content.ready;
     for (const StringView folder : {"Content", "Content/Rigs", "Content/Bodies", "Content/Anims",
-                                    "Content/Anims/Walk", "Content/Anims/Jump", "Content/Empty"}) {
+                                    "Content/Anims/Walk", "Content/Empty"}) {
         ready = ready && project.MakeDirectory(folder);
     }
 
