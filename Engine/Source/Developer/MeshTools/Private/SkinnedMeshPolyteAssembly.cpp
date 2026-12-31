@@ -410,6 +410,8 @@ Result<void> BuildSkinnedAssemblyLods(const SkinnedAssembly& assembly,
         if (auto built = ExpandMeshAssembly(dag, maxTriangles, scratch, expanded); !built) {
             return built;
         }
+
+        out.lostParts = fallback.indices.IsEmpty() && !expanded.indices.IsEmpty();
     }
 
     if (auto attached =

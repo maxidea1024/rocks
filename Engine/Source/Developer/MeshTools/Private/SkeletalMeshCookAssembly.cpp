@@ -84,6 +84,13 @@ Result<void> BuildSkeletalMeshAssembly(CookContext& context, NamePool& names,
                         ErrorCode::Unsupported);
     }
 
+    if (lods.lostParts) {
+        Log::Warning(LogSkeletalAssembly,
+                     "{Path}: no triangle of the parts is left in LOD 0 after the reduction. Raise "
+                     "the fallback target",
+                     context.entry->path.View());
+    }
+
     if (lods.limitedTriangles != 0) {
         Log::Warning(LogSkeletalAssembly,
                      "{Path}: LOD 0 keeps {Kept} triangles of the parts, fewer than the fallback "

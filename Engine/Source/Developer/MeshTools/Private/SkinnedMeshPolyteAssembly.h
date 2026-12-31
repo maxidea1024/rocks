@@ -48,6 +48,8 @@ struct SkinnedAssemblyLods {
     PolyteCookIssue issue = PolyteCookIssue::None;
     // 상한 때문에 설정보다 더 줄인 부품의 삼각형 수다. 상한에 걸리지 않았으면 0이다.
     uint32 limitedTriangles = 0;
+    // 줄인 부품에 삼각형이 하나도 남지 않아 lod0에 바탕만 있다.
+    bool lostParts = false;
 };
 
 // 부품만의 계층(voxel 없음)에서 부품을 얻어 바탕의 사본 뒤에 붙인다. 부품의 섹션은 부품이 쓰는

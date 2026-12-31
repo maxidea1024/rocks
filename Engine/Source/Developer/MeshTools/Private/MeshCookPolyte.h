@@ -28,6 +28,8 @@ struct CookedPolyte {
     // 조립 메시의 경고다(MeshPolyteBuild의 같은 이름).
     bool keptSmallParts = false;
     uint32 limitedFallbackTriangles = 0;
+    // 대체 메시가 비어 원본을 쓴다(MeshPolyteBuild의 같은 이름).
+    bool lostFallback = false;
     Array<MeshUnmergedPart> unmergedParts;
     Box<double> displacedBox{};
     double displacedRadius = 0.0;

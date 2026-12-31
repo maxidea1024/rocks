@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -468,6 +469,63 @@ TEST(MeshSimplify_RemovesSmallParts) {
     // 남은 것은 가장 큰 카드들이다.
     for (uint32 index = 0; index < kept * 3; ++index) {
         CHECK(indices[index] / 4 >= Parts - kept / 2);
+    }
+}
+
+// 접을 모서리가 없는 카드 셋을 삼각형 하나까지 줄이라고 하면 조각을 없애다 모두 없어진다.
+// keepLargestPart는 가장 큰 카드를 처음 그대로 남긴다.
+TEST(MeshSimplify_KeepsLargestPart) {
+    constexpr uint32 Parts = 3;
+    constexpr float Sizes[Parts] = {4.0f, 64.0f, 8.0f};
+    constexpr uint32 Corners[6] = {0, 1, 2, 2, 1, 3};
+    Vec3 positions[Parts * 4];
+    float attributes[Parts * 4] = {};
+    uint32 indices[Parts * 6] = {};
+    constexpr float Weights[1] = {1.0f};
+    const auto run = [&](bool keeps, uint32 target, MeshSimplifyMode mode) noexcept {
+        for (uint32 part = 0; part < Parts; ++part) {
+            const float at = static_cast<float>(part) * 100.0f;
+            for (uint32 corner = 0; corner < 4; ++corner) {
+                const float across = (corner & 1) != 0 ? Sizes[part] : 0.0f;
+                const float up = (corner & 2) != 0 ? Sizes[part] : 0.0f;
+                positions[part * 4 + corner] = Vec3(at + across, up, 0.0f);
+                attributes[part * 4 + corner] = static_cast<float>(corner);
+            }
+
+            for (uint32 corner = 0; corner < 6; ++corner) {
+                indices[part * 6 + corner] = part * 4 + Corners[corner];
+            }
+        }
+
+        MeshSimplifyInput input;
+        input.positions = Span<Vec3>(positions, Parts * 4);
+        input.attributes = Span<float>(attributes, Parts * 4);
+        input.attributeWeights = Weights;
+        input.indices = Span<uint32>(indices, Parts * 6);
+        input.targetTriangles = target;
+        input.lockBorders = true;
+        input.mode = mode;
+        input.removeSmallParts = true;
+        input.keepLargestPart = keeps;
+        auto reduced = SimplifyMesh(input);
+        CHECK(reduced);
+        return reduced ? reduced.Value() : MeshSimplifyResult{};
+    };
+    for (const MeshSimplifyMode mode :
+         {MeshSimplifyMode::KeepSeams, MeshSimplifyMode::CrossSeams}) {
+        CHECK(run(false, 1, mode).triangleCount == 0);
+        const MeshSimplifyResult kept = run(true, 1, mode);
+        REQUIRE(kept.triangleCount == 2);
+        // 없앤 조각의 크기가 오차에 든다.
+        CHECK(kept.error > 0.0f && kept.error < 64.0f);
+        for (uint32 corner = 0; corner < 6; ++corner) {
+            CHECK(indices[corner] == 4 + Corners[corner]);
+        }
+
+        CHECK(SameBits(positions[7], Vec3(164.0f, 64.0f, 0.0f)) && attributes[7] == 3.0f);
+        // 모두 없어지지 않는 목표와 0에서는 켜도 같다.
+        CHECK(run(true, 2, mode).triangleCount == run(false, 2, mode).triangleCount);
+        CHECK(run(true, 0, mode).triangleCount == 0);
     }
 }
 
