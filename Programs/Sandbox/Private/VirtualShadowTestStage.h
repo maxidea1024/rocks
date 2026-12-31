@@ -31,6 +31,7 @@ enum VirtualShadowTestLight : rocks::uint32 {
     VirtualShadowTestLightCount
 };
 
+// 햇빛이 나아가는 방향이다. RenderLightDesc::direction은 이 반대(빛이 오는 쪽)다.
 inline constexpr rocks::Vec3d VirtualShadowTestSunDirection{0.0, 0.6, -0.8};
 // 방향광의 가까운 면(512000 cm)보다 앞인 물체의 거리(cm)다.
 inline constexpr double VirtualShadowTestHighDistance = 600000.0;
