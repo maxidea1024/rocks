@@ -158,6 +158,12 @@ Result<void> VirtualShadowPageReference::Run(const VirtualShadowPageRun& run) no
         if (auto sized = table_.TryResize(cells); !sized) {
             return sized;
         }
+
+        if (run.discardAll) {
+            pages_.Clear();
+            order_.Clear();
+            started_ = false;
+        }
     }
 
     requests_.Clear();

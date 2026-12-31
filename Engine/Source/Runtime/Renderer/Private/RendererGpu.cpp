@@ -5243,6 +5243,12 @@ bool RendererGpu::HasFailedMaterial(RenderMaterialId id) const noexcept {
     return entry.id == id && entry.revision == material->revision && !entry.ready;
 }
 
+bool RendererGpu::IsMaterialRetryable(RenderMaterialId id) const noexcept {
+    const RenderMaterial* const material = renderer_->Materials().Find(id);
+    return material != nullptr && material->artifact != nullptr && project_ != nullptr &&
+           !HasFailedMaterial(id);
+}
+
 RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                                                        RenderMaterialId id) noexcept {
     const RenderMaterial* found = renderer_->Materials().Find(id);
@@ -7976,6 +7982,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // caster 서명이 그대로라 그 메시 그림자가 빠진 채 남는다. 셰이더 없음·Failed처럼 되풀이해도
     // 같은 것은 넣지 않는다(매 프레임 다시 굽지 않게).
     bool drawsRetryable = false;
+    // 가상 그림자의 그리기를 기록하는 동안, 위와 같은 까닭으로 뺀 묶음의 번호(기록하는 배열의 것)를
+    // 받는다(Docs/Design/VirtualShadows 9.6절). recordingDraw는 지금 기록하는 묶음이다.
+    Array<uint32>* undrawnDraws = nullptr;
+    bool undrawnDrawsLost = false;
+    uint32 recordingDraw = 0;
+    const auto noteUndrawn = [&]() noexcept {
+        drawsRetryable = true;
+        if (undrawnDraws != nullptr && !undrawnDraws->TryPushBack(recordingDraw)) {
+            undrawnDrawsLost = true;
+        }
+    };
     // 가상 텍스처의 페이지를 기록하는 동안 그 페이지에서 빠진 것이다(Docs/Design/VirtualTexture
     // 6.6절).
     Array<RuntimeVirtualTextureWait>* pageMissing = nullptr;
@@ -7986,7 +8003,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
     };
     const auto noteRetryable = [&]() noexcept {
-        drawsRetryable = true;
+        noteUndrawn();
         notePageMissing(RuntimeVirtualTextureWait{});
     };
     // Radia 카드를 기록하는 중인가와 그때 건너뛴 것이 있는가다(37.5g절 RDD45 — 그 카드를 다시
@@ -7998,7 +8015,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // mesh는 버퍼를 기다리는 메시다. 다른 것이면 null이다.
     const auto notePending = [&](RenderResourceState state, RenderMeshId mesh = {}) noexcept {
         if (state == RenderResourceState::Pending) {
-            drawsRetryable = true;
+            noteUndrawn();
             notePageMissing(mesh.IsNull() ? RuntimeVirtualTextureWait{}
                                           : RuntimeVirtualTextureWait::ForMesh(mesh));
             captureDrawsPending = captureDrawsPending || recordingCaptureView;
@@ -8093,6 +8110,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const uint32 source = static_cast<uint32>(&batch - batches.Data());
+            recordingDraw = source;
             // 가상 그림자의 지형이다. 다른 pass의 지형은 이 길로 오지 않는다.
             if (batch.terrainRow != NoTerrainRow) {
                 TerrainDrawRequest request;
@@ -8103,6 +8121,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        draws.Value()[drawCount], outcome);
                 if (!recorded) {
                     return Result<Span<const DrawBatch>>::Failure(recorded.Error());
+                }
+
+                // heightmap을 기다리는 지형은 평평하게 그려지므로 그렸어도 적는다.
+                if (outcome.retryable) {
+                    noteUndrawn();
                 }
 
                 draws.Value()[drawCount].source = source;
@@ -8454,6 +8477,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
             const uint32 source = static_cast<uint32>(&batch - batches.Data());
+            recordingDraw = source;
             if (batch.terrainRow != NoTerrainRow) {
                 TerrainDrawRequest terrainRequest;
                 terrainRequest.pageTargets = pageTargets;
@@ -8477,6 +8501,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                    draws.Value()[drawCount], outcome);
                 if (!recorded) {
                     return Result<Span<const DrawBatch>>::Failure(recorded.Error());
+                }
+
+                if (outcome.retryable) {
+                    noteUndrawn();
                 }
 
                 // 페이지만 Retry로 적는다. 그림자 캐시의 지형은 이 길로 오지 않는다.
@@ -8579,7 +8607,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        : Span<const RenderMaterialTextureOverride>();
 
             // 머티리얼 자원 자리를 잡지 못했다(그 밖의 준비 실패는 다음 revision까지 같다).
-            if (material == nullptr && materialAllocationReported_) {
+            if (material == nullptr && IsMaterialRetryable(batch.material)) {
                 noteRetryable();
             }
 
@@ -9345,7 +9373,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     uint32 viewZeroSamples = 1;
     const ShadowFrame& shadowFrame = renderer_->Shadows();
     // 가상 그림자의 열린 화면에 보통 메시, 지형, 입자를 그린다(Docs/Design/VirtualShadows 5.5절).
-    const auto addVirtualShadowMeshes = [&](const VirtualShadowViewFrame& view,
+    const auto addVirtualShadowMeshes = [&](uint32 number, const VirtualShadowViewFrame& view,
                                             const VirtualShadowPoolTarget& target,
                                             bool drawMaterials) noexcept -> Result<void> {
         const Span<const InstanceBatch> batches = view.draws.Draws();
@@ -9355,11 +9383,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         GraphPassAccesses accesses(graph);
         Array<DrawBatch> recorded(*allocator_);
+        Array<uint32> undrawn(*allocator_);
+        undrawnDraws = &undrawn;
+        undrawnDrawsLost = false;
+        ROCKS_ON_SCOPE_EXIT {
+            undrawnDraws = nullptr;
+        };
         for (usize first = 0; first < batches.Size();) {
             const usize count = SamePassCount(batches, first);
             const bool isMaterial = batches[first].pass == MeshPass::ShadowMaterial;
             const Span<const InstanceBatch> run = batches.Slice(first, count);
+            // 머티리얼 셰이더를 읽지 못한 프로젝트에서는 뺀다. 프로젝트가 바뀌면 셰이더를 다시 열며
+            // 페이지를 모두 버린다.
             if (!isMaterial || drawMaterials) {
+                const usize firstUndrawn = undrawn.Size();
                 auto draws =
                     isMaterial ? recordMaterialDraws(MeshPass::VirtualShadowMaterial, run, accesses)
                                : recordDraws(MeshPass::VirtualShadowDepth, run, accesses);
@@ -9373,9 +9410,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         return pushed;
                     }
                 }
+
+                // 묶음의 번호를 화면 전체의 것으로 바꾼다.
+                for (usize index = firstUndrawn; index < undrawn.Size(); ++index) {
+                    undrawn[index] += static_cast<uint32>(first);
+                }
             }
 
             first += count;
+        }
+
+        if (undrawnDrawsLost) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (auto reported = renderer_->VirtualShadows().ReportUndrawnMeshes(number, undrawn.View());
+            !reported) {
+            return reported;
         }
 
         // 그리지 못한 묶음도 자리를 갖는다(인덱스 수가 0).
@@ -9427,7 +9478,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         record.shadowPool = target.pool;
         if (auto added = graph.AddPass(
                 VirtualShadowMeshPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
-                [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
+                [record, failures = target.failures](GraphPassContext& pass) noexcept {
+                    ExecuteMeshPass(pass, record);
+                    platform::AtomicFetchAdd(failures, record.failures->bindFailures);
+                });
             !added) {
             return Result<void>::Failure(added.Error());
         }
@@ -9455,13 +9509,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             target ? Result<void>::Success() : Result<void>::Failure(target.Error());
         if (drawn) {
             stage = "Polyte draws";
+            Array<uint32> undrawnBins(*allocator_);
             drawn = AddVirtualShadowPolyte(sceneFrame, view, polyteScene, drawMaterials,
-                                           *parameters, importedTextures);
+                                           *parameters, importedTextures, undrawnBins);
+            const PolyteRowSource polyteRows(*renderScene, *gpuScene, renderer_->Meshes(),
+                                             renderer_->Polyte());
+            renderer_->VirtualShadows().ReportUndrawnBins(polyteRows, undrawnBins.View());
         }
 
         if (drawn) {
             stage = "mesh draws";
-            drawn = addVirtualShadowMeshes(view, target.Value(), drawMaterials);
+            drawn = addVirtualShadowMeshes(number, view, target.Value(), drawMaterials);
         }
 
         if (drawn) {
@@ -9560,6 +9618,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 inputs.depth = target;
                 inputs.parameters = parameters;
                 inputs.sections = polyteSections;
+                inputs.undrawnBins = &polytePlan.clusters.undrawnBins;
                 if (auto added = AddPolyteListPass(sceneFrame, inputs, accesses, importedTextures);
                     !added) {
                     renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
@@ -9777,9 +9836,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                          Span<const PolyteListTile>(&tile, 1));
                     }
 
+                    // 어느 타일의 bin인지는 가리지 않는다. 드물고, 한 번 더 그릴 뿐이다.
+                    const bool polyteIncomplete = !polytePlan.clusters.undrawnBins.IsEmpty();
                     if (auto exported = ExportShadowCacheEntry(
                             graph, buffers, shadowFrame, cachePlan, index,
-                            !terrainIncomplete && !meshesIncomplete && range.staticUndrawn == 0);
+                            !terrainIncomplete && !meshesIncomplete && !polyteIncomplete &&
+                                range.staticUndrawn == 0);
                         !exported) {
                         return exported;
                     }

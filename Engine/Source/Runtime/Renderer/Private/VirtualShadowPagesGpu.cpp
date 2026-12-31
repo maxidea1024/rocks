@@ -454,6 +454,7 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
              !IsReadyResource(frame.handles, recordsHandle_) ||
              !IsReadyResource(frame.handles, orderHandle_) ||
              !IsReadyResource(frame.handles, depthsHandle_);
+    discards_ = reset_ || inputs.discardAll;
     complete_ = false;
     step_ = Step::Idle;
     inputs_ = inputs;
@@ -595,7 +596,7 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     const bool first = runIndex_ == 0;
     // 풀을 처음부터 다시 시작하면 버릴 것이 없다. 뒤 실행은 첫 실행이 이미 버린 것을 이어받는다.
     const Span<const VirtualShadowInvalidation> stale =
-        first && !reset_ ? inputs_.invalidations : Span<const VirtualShadowInvalidation>{};
+        first && !discards_ ? inputs_.invalidations : Span<const VirtualShadowInvalidation>{};
     auto staleRows = UploadInvalidations(graph, stale, run_.camera);
     auto groupCounts = CreateUintBuffer(graph, pageCounts, "VirtualShadowPageCounts");
     auto blockCounts = CreateUintBuffer(graph, requestCounts, "VirtualShadowRequestCounts");
@@ -663,7 +664,7 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     pageParameters->virtualShadowCounts.view = groupCounts.Value().write;
     requestParameters->virtualShadowCounts.view = blockCounts.Value().write;
 
-    const uint32 flags = (first ? RunFirst : 0u) | (first && reset_ ? RunReset : 0u);
+    const uint32 flags = (first ? RunFirst : 0u) | (first && discards_ ? RunReset : 0u);
     VirtualShadowPageConstants constants{};
     constants.virtualShadowPool = shader::ShaderUint4{pages, VirtualShadowPoolRowPages(pages),
                                                       blocks, static_cast<uint32>(marks.Size())};

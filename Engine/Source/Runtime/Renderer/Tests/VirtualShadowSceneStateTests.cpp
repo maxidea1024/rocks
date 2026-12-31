@@ -399,6 +399,91 @@ TEST(VirtualShadowSceneState_WaitingRowsStayDirty) {
     CHECK(!wasWaiting);
 }
 
+// 그리지 못한 물체는 다음 갱신에 상자를 한 번 낸다. 다시 적으면 또 나온다. 층은 그대로다.
+TEST(VirtualShadowSceneState_UndrawnRowsAreDrawnAgain) {
+    StateBench bench;
+    REQUIRE(bench.scene.ready && bench.scene.Add(0, DrawMaterialId));
+    REQUIRE(bench.scene.Add(1, DrawMaterialId, PlainInstanceFlags | RenderInstanceMovable));
+    REQUIRE(bench.scene.Add(2, PolyteSceneBench::WorldOffsetId) && bench.Update());
+    REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+
+    // 정적인 것은 두 층, 동적인 것은 동적 층에 낸다.
+    for (uint32 step = 0; step < VirtualShadowStaticChangeLimit + 2; ++step) {
+        bench.state.ReportUndrawn(0);
+        bench.state.ReportUndrawn(0);
+        REQUIRE(bench.Rest(1));
+        CHECK(bench.HasChanges(1, true) && bench.state.IsStatic(0));
+    }
+
+    REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+    bench.state.ReportUndrawn(1);
+    REQUIRE(bench.Rest(1));
+    CHECK(bench.HasChanges(1, false) && !bench.state.IsStatic(1));
+    CHECK(Covers(bench.state.Changes()[0], Vec3d(150.0, -50.0, -50.0), Vec3d(250.0, 50.0, 50.0)));
+
+    // 늘 변하는 물체와 모르는 행은 적지 않는다.
+    bench.state.ReportUndrawn(2);
+    bench.state.ReportUndrawn(3);
+    bench.state.ReportUndrawn(NumericLimits<uint32>::Max());
+    REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+
+    // 사이에 갱신이 없던 프레임이 있어도 잊지 않는다.
+    bench.state.ReportUndrawn(0);
+    REQUIRE(bench.scene.Apply() && bench.scene.Apply() && bench.Rest(1));
+    CHECK(bench.HasChanges(1, true));
+
+    // 적은 뒤에 숨기면 지울 상자만 나오고, 다시 보일 때 표시가 남아 있지 않다.
+    bench.state.ReportUndrawn(0);
+    REQUIRE(bench.SetFlags(0, RenderInstanceVisible) && bench.Update());
+    CHECK(bench.HasChanges(1, true));
+    bench.state.ReportUndrawn(0);
+    REQUIRE(bench.SetFlags(0, PlainInstanceFlags) && bench.Update());
+    CHECK(bench.state.Changes().Size() == 1);
+    REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+
+    // 그리지 못한 프레임은 쉰 것으로 센다. 물체가 움직인 것이 아니다.
+    for (uint32 step = 0; step < VirtualShadowStillUpdates; ++step) {
+        bench.state.ReportUndrawn(1);
+        REQUIRE(bench.Rest(1) && !bench.state.Changes().IsEmpty());
+    }
+
+    CHECK(bench.state.IsStatic(1));
+}
+
+// bin으로 적으면 그 bin을 쓰는 Polyte 물체가 모두, 그것만 나온다.
+TEST(VirtualShadowSceneState_UndrawnBinsFindTheirRows) {
+    StateBench bench;
+    REQUIRE(bench.scene.ready && bench.scene.Add(0, PolyteSceneBench::MaskedId));
+    REQUIRE(bench.scene.Add(1, PolyteSceneBench::TwoSidedId));
+    REQUIRE(bench.scene.Add(2, PolyteSceneBench::MaskedId));
+    // Polyte가 없는 메시다.
+    REQUIRE(bench.scene.Add(3, PolyteSceneBench::MaskedId, PlainInstanceFlags, 1));
+    REQUIRE(bench.Rest(2) && bench.state.Changes().IsEmpty());
+    const PolyteRowSource polyte(bench.scene.scene, bench.scene.gpu, bench.scene.meshes,
+                                 bench.scene.polyte);
+    REQUIRE(polyte.IsActive() && polyte.Draws(0) && polyte.Draws(1) && polyte.Draws(2));
+    CHECK(!polyte.Draws(3));
+    const Span<const uint32> masked = polyte.BinsOf(0);
+    const Span<const uint32> other = polyte.BinsOf(1);
+    REQUIRE(masked.Size() == 1 && other.Size() == 1 && masked[0] != other[0]);
+
+    bench.state.ReportUndrawnBins(polyte, {});
+    const uint32 unused[] = {math::Max(masked[0], other[0]) + 1};
+    bench.state.ReportUndrawnBins(polyte, unused);
+    REQUIRE(bench.Update() && bench.state.Changes().IsEmpty());
+
+    const uint32 twice[] = {masked[0], masked[0]};
+    bench.state.ReportUndrawnBins(polyte, twice);
+    REQUIRE(bench.Update() && bench.HasChanges(2, true));
+    CHECK(math::Abs(bench.state.Changes()[0].center.x) < 1.0e-6);
+    CHECK(math::Abs(bench.state.Changes()[1].center.x - 400.0) < 1.0e-6);
+
+    const uint32 both[] = {math::Min(masked[0], other[0]), math::Max(masked[0], other[0])};
+    bench.state.ReportUndrawnBins(polyte, both);
+    REQUIRE(bench.Update());
+    CHECK(bench.HasChanges(3, true));
+}
+
 // 제자리에서 늘 변하는 물체는 상자가 바뀔 때만, 동적 층으로만 알린다. WPO가 거리로 꺼지는 물체는
 // 성긴 단계에서 정적이므로 모양이 바뀌어도 두 층으로 알린다.
 TEST(VirtualShadowSceneState_DeformingObjects) {

@@ -63,6 +63,8 @@ struct VirtualShadowPageRun {
     // 프레임의 첫 실행만 본다. camera는 첫 화면의 카메라다(상자를 이 점에서 잰 float로 올린다).
     Span<const VirtualShadowInvalidation> invalidations = {};
     Vec3d camera = {};
+    // 지난 페이지를 모두 버린다(VirtualShadowPagesInputs::discardAll). 프레임의 첫 실행만 본다.
+    bool discardAll = false;
 };
 
 // 풀의 가로 페이지 수다: 제곱근보다 작지 않은 2의 거듭제곱이고 128을 넘지 않는다(3.3절).

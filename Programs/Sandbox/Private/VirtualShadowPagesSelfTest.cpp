@@ -147,6 +147,8 @@ private:
     double lightTurn_ = 0.0;
     double lampShift_ = 0.0;
     double sunTurn_ = 0.6;
+    // 이 프레임이 지난 페이지를 모두 버리는가다(VirtualShadowPagesInputs::discardAll).
+    bool discardAll_ = false;
     render::RenderHandle tableHandle_;
     bool overflowed_ = false;
     bool copied_ = false;
@@ -383,6 +385,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     inputs.frame = frame_;
     inputs.scans = &scans_;
     inputs.invalidations = invalidations_.View();
+    inputs.discardAll = discardAll_;
     if (!Check(pages_.BeginFrame(frame, inputs).IsOk(), "the frame begins")) {
         return false;
     }
@@ -690,7 +693,7 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
         ViewMarks& target = views_[view];
         ok = Check(reference
                        .Run({&maps_, view, target.marks.View(), target.numbers, frame_,
-                             invalidations_.View(), camera_})
+                             invalidations_.View(), camera_, discardAll_})
                        .IsOk(),
                    "the reference runs");
         if (ok) {
@@ -726,11 +729,14 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
 void PagesTest::RunCase(const CaseDesc& desc) noexcept {
     // 풀을 읽어 보는 프레임의 간격이다(한 번에 64 MiB쯤 읽는다).
     constexpr uint32 FillEvery = 3;
+    // 페이지를 모두 버리는 프레임이다. 풀을 읽는 프레임과 읽지 않는 프레임에 번갈아 온다.
+    constexpr uint32 DiscardEvery = 11;
     Reference reference(allocator_, desc.poolPages);
     bool ok = true;
     for (uint32 index = 0; ok && index < desc.frames; ++index) {
         ++frame_;
         const bool fill = index % FillEvery == 0;
+        discardAll_ = index % DiscardEvery == DiscardEvery - 1;
         pages_.Collect(device_);
         CompareStats();
         ok = BuildMaps(desc) && BuildMarks() && BuildInvalidations() &&

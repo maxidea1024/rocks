@@ -177,7 +177,7 @@ void Execute(GraphPassContext& pass, const PassRecord& record) noexcept {
         materials.viewport = tile.viewport;
         materials.scissor = tile.scissor;
         materials.passName = StringView(record.name);
-        polyte_bins::Execute(pass, materials);
+        (void)polyte_bins::Execute(pass, materials);
     }
 }
 
@@ -294,6 +294,12 @@ Result<void> RendererGpu::AssignPolyteListColumns(graphics::Device& device, Poly
             }
 
             plan.binColumns[bin.number] = plan.columns++;
+        } else if (material == nullptr && plan.binColumns[bin.number] == 0 &&
+                   IsMaterialRetryable(bin.key.material)) {
+            // 이번에는 칸 0, 곧 구멍 없는 모양으로 그려진다.
+            if (auto pushed = plan.undrawnBins.TryPushBack(bin.number); !pushed) {
+                return pushed;
+            }
         }
     }
 
@@ -314,18 +320,19 @@ Result<void> RendererGpu::RecordPolyteListBins(
         const uint32 column = list.binColumns[bin.number];
         MaterialGpu* const material =
             column != 0 ? PrepareMaterial(frame.device, bin.key.material) : nullptr;
-        if (material == nullptr) {
-            continue;
-        }
-
         polyte_bins::Draw& draw = draws.Value()[count];
-        if (RecordPolyteBinDraw(frame, bin, *material,
+        if (material != nullptr &&
+            RecordPolyteBinDraw(frame, bin, *material,
                                 PolyteListShadersOf(list.pass, *material->polyte), state, accesses,
                                 importedTextures, declared, draw)) {
             polyte_bins::UseListRow(draw, list.lists->RowOf(list.listView, column));
             draw.displaced =
                 list.pass != PolyteListPass::RadiaCard && IsPolyteDisplaced(bin.key.material);
             ++count;
+        } else if (column != 0 && list.undrawnBins != nullptr) {
+            if (auto pushed = list.undrawnBins->TryPushBack(bin.number); !pushed) {
+                return pushed;
+            }
         }
     }
 
@@ -397,8 +404,8 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
         record.viewport = tile.viewport;
         record.scissor = tile.scissor;
         record.stencilReference = tile.stencilReference;
-        const PolyteListBins bins{inputs.pass, tile.bins, inputs.plan->binColumns.View(), &lists,
-                                  tile.listView};
+        const PolyteListBins bins{inputs.pass, tile.bins,     inputs.plan->binColumns.View(),
+                                  &lists,      tile.listView, inputs.undrawnBins};
         const graphics::PipelineDesc state = PolyteListPipelineState(
             inputs.pass, tile, sizeof(MeshDrawConstants), PolyteMeshPassBindingNames());
         if (auto recorded = RecordPolyteListBins(frame, bins, state, accesses, importedTextures,

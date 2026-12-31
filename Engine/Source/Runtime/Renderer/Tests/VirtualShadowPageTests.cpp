@@ -413,6 +413,35 @@ TEST(VirtualShadowPages_KeepsRequestedPages) {
     CHECK(pages.NewRequests() == 0 && pages.Table()[lampCell] == (lampEntry & ~Draw));
 }
 
+// 모두 버리는 프레임은 풀을 처음 쓰는 것과 같다. 그다음은 다시 이어 쓴다.
+TEST(VirtualShadowPages_DiscardAllStartsOver) {
+    SystemAllocator allocator;
+    VirtualShadowMapList maps(allocator);
+    VirtualShadowPageReference pages(allocator, 512);
+    VirtualShadowRunCounter runs;
+    const VirtualShadowPageMark marks[] = {One(0, 3, 5, 6, true), One(6, 0, 64, 70, true)};
+    const auto frame = [&](bool discardAll) noexcept {
+        maps.Begin(SmallSettings());
+        REQUIRE(maps.AddLocalLight(1, Lamp(Vec3d()), 2.0, 10.0));
+        REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), Vec3d()));
+        REQUIRE(maps.Finish());
+        runs.BeginFrame(1, 1000);
+        VirtualShadowPageRun run{&maps, 0, Span<const VirtualShadowPageMark>(marks), runs.Next(),
+                                 1};
+        run.discardAll = discardAll;
+        REQUIRE(pages.Run(run));
+        CHECK(CountBrokenPages(pages, maps) == 0);
+    };
+    frame(false);
+    CHECK(pages.NewRequests() == 2);
+    frame(false);
+    CHECK(pages.NewRequests() == 0);
+    frame(true);
+    CHECK(pages.NewRequests() == 2 && pages.FreePages() == 512 && pages.InitPages().Size() == 2);
+    frame(false);
+    CHECK(pages.NewRequests() == 0 && pages.FreePages() == 510);
+}
+
 // 거친 페이지를 화소가 읽게 되면 다시 그린다. 화소가 읽던 페이지가 거칠어지면 그대로 쓴다.
 TEST(VirtualShadowPages_RedrawsCoarsePagesForPixels) {
     SystemAllocator allocator;
