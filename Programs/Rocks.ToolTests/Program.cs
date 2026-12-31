@@ -95,6 +95,16 @@ internal static class Program
                     }
 
                     return writeTables || !tablesChanged ? 0 : 1;
+                case "unicode-block-table":
+                    // UCD 원본에서 Core의 유니코드 블록 표(UnicodeBlockTableGenerator.OutputPath)를 다시 만든다(기본은 차이만 보고,
+                    // --write면 고친다).
+                    bool blocksChanged = UnicodeBlockTableGenerator.Run(root, options.Write);
+                    if (blocksChanged)
+                    {
+                        Console.WriteLine((options.Write ? "updated " : "stale ") + UnicodeBlockTableGenerator.OutputPath);
+                    }
+
+                    return options.Write || !blocksChanged ? 0 : 1;
                 case "cldr-tables":
                     // CLDR 원본에서 Localization의 언어 태그 표(CldrTables.OutputPath)·언어 규칙·날짜·통화 표(CldrTables.RulesOutputPath·DatesOutputPath·CurrenciesOutputPath)와
                     // TextCatalog의 언어 이름 표(CldrTables.NamesOutputPath)를 다시 만든다(기본은 차이만 보고, --write면 고친다).
