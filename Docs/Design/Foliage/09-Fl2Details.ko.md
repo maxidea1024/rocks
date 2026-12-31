@@ -40,7 +40,7 @@ FL2f는 액터 클래스에서 메시를 뽑아 표시와 쿠킹에 함께 써�
 | 다시 적용 | `densityAdjustmentFactor`(1), 항목마다의 켬(`reapplyDensity`, `reapplyRadius`, `reapplyAlignToNormal`, `reapplyRandomYaw`, `reapplyScaling`과 축 셋, `reapplyRandomPitchAngle`, `reapplyGroundSlope`, `reapplyHeight`, `reapplyTerrainLayers`, `reapplyZOffset`, `reapplyCollisionWithWorld`, `reapplyVertexColorMask`), 모두 끔 |
 
 - 밀도 감쇠 곡선(`FFoliageDensityFalloff`)은 UE에서 절차 배치의 값이다. 2.1절이 칠하기에 적었으나 FL5로 옮긴다.
-- 구간은 `Interval<float>`다. 끝이 뒤집힌 값은 `ValidateValues`가 거절한다. 칠하기는 거절된 타입을 놓지 않고 까닭을 돌려준다.
+- 구간은 `Interval<float>`다. 끝이 뒤집힌 값은 `ValidatePlacement`가 거절한다. 칠하기는 거절된 타입을 놓지 않고 까닭을 돌려준다. `ValidateValues`와 나눈 까닭은, 놓을 때 쓰는 값이 틀려도 이미 놓은 것은 보여야 하기 때문이다.
 - `terrainLayers`는 `Array<SoftObjectRef<TerrainLayerInfo>>`다. UE는 layer의 이름을 적는다. Rocks의 지형은 에셋 번호로 layer를 가리키므로(`TerrainComponent::layerAllowList`) 같게 한다. 빈 원소는 없는 것으로 본다.
 - `FoliageTypeActor`의 기본값은 `density` 10, `radius` 500이다.
 

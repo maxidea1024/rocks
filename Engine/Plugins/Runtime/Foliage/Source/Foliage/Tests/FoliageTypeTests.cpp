@@ -1,6 +1,7 @@
 // 식생 타입 에셋의 시험(Docs/Design/Foliage 8.3절): UE와 같은 기본값, 값 검사의 경계, 패키지
 // 왕복(에디터·쿠킹)과 다시 저장한 byte, 메시가 hard 의존으로 적히는지.
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Foliage/FoliageModule.h>
 #include <Foliage/FoliageTypeStaticMesh.generated.h>
@@ -18,6 +19,9 @@ constexpr uint64 FoliageTypeId = 0x7f10;
 constexpr uint64 FoliageMeshId = 0x7f11;
 constexpr uint64 FoliageVirtualTextureId = 0x7f12;
 constexpr uint64 FoliagePhysicalMaterialId = 0x7f13;
+#if ROCKS_WITH_EDITOR_DATA
+constexpr uint64 FoliageTerrainLayerId = 0x7f14;
+#endif
 
 // 식생 타입 하나가 든 패키지다.
 struct FoliageTypeRig {
@@ -45,6 +49,39 @@ struct FoliageTypeRig {
     ObjectHandle handle;
     FoliageTypeStaticMesh* type = nullptr;
 };
+
+#if ROCKS_WITH_EDITOR_DATA
+bool PlacementRejected(const FoliageType& type) noexcept {
+    auto valid = type.ValidatePlacement();
+    return !valid && valid.Error() == ErrorCode::InvalidArgument;
+}
+
+// 놓을 때 쓰는 값이 기본값과 다른 종류다.
+bool FillPlacement(Allocator& allocator, FoliageType& type) noexcept {
+    type.density = 40.0f;
+    type.scaling = FoliageScaling::LockXY;
+    type.scaleX = Interval<float>(0.5f, 1.5f);
+    type.vertexColorMasks.blue.enabled = true;
+    type.vertexColorMasks.blue.threshold = 0.25f;
+    type.zOffset = Interval<float>(-3.0f, 2.0f);
+    type.alignToNormal = false;
+    type.collisionScale = Vec3d(0.5, 0.6, 0.7);
+    type.reapplyScaleZ = true;
+    return type.terrainLayers.TryEmplaceBack(allocator) &&
+           type.terrainLayers[0].TryAssign(asset_test::FixedId(FoliageTerrainLayerId),
+                                           StringView());
+}
+
+bool HasFilledPlacement(const FoliageType& type) noexcept {
+    return type.density == 40.0f && type.scaling == FoliageScaling::LockXY &&
+           type.scaleX == Interval<float>(0.5f, 1.5f) && type.vertexColorMasks.blue.enabled &&
+           type.vertexColorMasks.blue.threshold == 0.25f && !type.vertexColorMasks.red.enabled &&
+           type.zOffset == Interval<float>(-3.0f, 2.0f) && !type.alignToNormal &&
+           type.collisionScale == Vec3d(0.5, 0.6, 0.7) && type.reapplyScaleZ &&
+           type.terrainLayers.Size() == 1 &&
+           type.terrainLayers[0].asset == asset_test::FixedId(FoliageTerrainLayerId);
+}
+#endif
 
 bool Rejected(const FoliageType& type) noexcept {
     auto valid = type.ValidateValues();
@@ -83,6 +120,9 @@ bool FillValues(Allocator& allocator, FoliageTypeStaticMesh& type) noexcept {
 void CheckRoundTrip(PackageKind kind) noexcept {
     FoliageTypeRig rig(kind);
     REQUIRE(rig.type != nullptr && FillValues(rig.env.allocator, *rig.type));
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(FillPlacement(rig.env.allocator, *rig.type));
+#endif
     const PackageWriteOptions options =
         kind == PackageKind::Cooked ? asset_test::CookedOptions() : asset_test::EditorOptions();
     const Array<uint8> bytes =
@@ -117,6 +157,11 @@ void CheckRoundTrip(PackageKind kind) noexcept {
     CHECK(loaded->enableDensityScaling && loaded->enableCullDistanceScaling);
     CHECK(loaded->enableDiscardOnLoad);
     CHECK(loaded->ValidateValues());
+#if ROCKS_WITH_EDITOR_DATA
+    // 쿠킹한 에셋에는 놓을 때 쓰는 값이 없다.
+    CHECK(HasFilledPlacement(*loaded) == (kind == PackageKind::Editor));
+    CHECK(loaded->terrainLayers.IsEmpty() == (kind == PackageKind::Cooked));
+#endif
 
     auto contents =
         ReadPackage(rig.env.allocator, bytes.View(), asset_test::LoadOptions(kind).read);
@@ -211,6 +256,103 @@ TEST(Foliage_TypeValidateBounds) {
     REQUIRE(type.virtualTextures.TryEmplaceBack(rig.env.allocator));
     CHECK(Rejected(type));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+TEST(Foliage_TypePlacementDefaultsMatchUe) {
+    FoliageTypeRig rig;
+    REQUIRE(rig.type != nullptr);
+    const FoliageTypeStaticMesh& type = *rig.type;
+    CHECK(type.density == 100.0f && type.densityAdjustmentFactor == 1.0f);
+    CHECK(type.radius == 0.0f && type.singleInstanceRadius == 0.0f);
+    CHECK(!type.overrideSingleInstanceRadius && type.scaling == FoliageScaling::Uniform);
+    const Interval<float> one(1.0f, 1.0f);
+    CHECK(type.scaleX == one && type.scaleY == one && type.scaleZ == one);
+    CHECK(!type.vertexColorMasks.red.enabled && !type.vertexColorMasks.green.enabled);
+    CHECK(!type.vertexColorMasks.blue.enabled && !type.vertexColorMasks.alpha.enabled);
+    CHECK(type.vertexColorMasks.alpha.threshold == 0.5f && !type.vertexColorMasks.alpha.invert);
+    CHECK(type.zOffset == Interval<float>(0.0f, 0.0f));
+    CHECK(type.alignToNormal && type.randomYaw && !type.averageNormal);
+    CHECK(type.averageNormalSingleComponent && type.averageNormalSampleCount == 10);
+    CHECK(type.alignMaxAngle == 0.0f && type.randomPitchAngle == 0.0f);
+    CHECK(type.groundSlopeAngle == Interval<float>(0.0f, 45.0f));
+    CHECK(type.height == Interval<float>(-262144.0f, 262144.0f));
+    CHECK(type.terrainLayers.IsEmpty() && type.exclusionTerrainLayers.IsEmpty());
+    CHECK(type.minimumLayerWeight == 0.5f && type.minimumExclusionLayerWeight == 0.0f);
+    CHECK(!type.collisionWithWorld && type.collisionScale == Vec3d(0.9, 0.9, 0.9));
+    CHECK(!type.reapplyDensity && !type.reapplyRadius && !type.reapplyAlignToNormal);
+    CHECK(!type.reapplyRandomYaw && !type.reapplyScaling && !type.reapplyScaleX);
+    CHECK(!type.reapplyScaleY && !type.reapplyScaleZ && !type.reapplyRandomPitchAngle);
+    CHECK(!type.reapplyGroundSlope && !type.reapplyHeight && !type.reapplyTerrainLayers);
+    CHECK(!type.reapplyZOffset && !type.reapplyCollisionWithWorld);
+    CHECK(!type.reapplyVertexColorMask);
+    CHECK(type.ValidatePlacement());
+}
+
+// 놓을 때 쓰는 값이 틀려도 이미 놓은 것은 보여야 하므로 ValidateValues는 지나간다.
+TEST(Foliage_TypeValidatePlacementBounds) {
+    FoliageTypeRig rig;
+    REQUIRE(rig.type != nullptr);
+    FoliageTypeStaticMesh& type = *rig.type;
+    const float nan = platform::PlatformMath::QuietNaN<float>();
+    const auto checkFloat = [&](float& field, float inside, float outside) noexcept {
+        const float before = field;
+        field = inside;
+        CHECK(type.ValidatePlacement());
+        for (const float wrong : {outside, -0.5f, nan}) {
+            field = wrong;
+            CHECK(PlacementRejected(type) && type.ValidateValues());
+        }
+
+        field = before;
+    };
+    checkFloat(type.density, FoliageType::MaxDensity, 10001.0f);
+    checkFloat(type.densityAdjustmentFactor, FoliageType::MaxDensityAdjustmentFactor, 1001.0f);
+    checkFloat(type.radius, FoliageType::MaxPlacementRadius, 100001.0f);
+    checkFloat(type.singleInstanceRadius, FoliageType::MaxPlacementRadius, 100001.0f);
+    checkFloat(type.alignMaxAngle, FoliageType::MaxPlacementAngle, 360.0f);
+    checkFloat(type.randomPitchAngle, FoliageType::MaxPlacementAngle, 360.0f);
+    checkFloat(type.minimumLayerWeight, 1.0f, 1.1f);
+    checkFloat(type.minimumExclusionLayerWeight, 1.0f, 1.1f);
+    checkFloat(type.vertexColorMasks.red.threshold, 1.0f, 1.1f);
+    checkFloat(type.vertexColorMasks.alpha.threshold, 0.0f, 1.1f);
+
+    const auto checkRange = [&](Interval<float>& field, Interval<float> inside,
+                                Interval<float> outside) noexcept {
+        const Interval<float> before = field;
+        field = inside;
+        CHECK(type.ValidatePlacement());
+        field = outside;
+        CHECK(PlacementRejected(type));
+        field = Interval<float>(20.0f, 10.0f);
+        CHECK(PlacementRejected(type));
+        field = Interval<float>(1.0f, nan);
+        CHECK(PlacementRejected(type));
+        field = before;
+    };
+    const Interval<float> smallScale(0.001f, 0.001f);
+    const Interval<float> noScale(0.0f, 1.0f);
+    checkRange(type.scaleX, smallScale, noScale);
+    checkRange(type.scaleY, smallScale, noScale);
+    checkRange(type.scaleZ, smallScale, noScale);
+    checkRange(type.groundSlopeAngle, Interval<float>(0.0f, 359.0f), Interval<float>(-1.0f, 5.0f));
+    checkRange(type.height, Interval<float>(-1.0e6f, 1.0e6f), Interval<float>(nan, 0.0f));
+    checkRange(type.zOffset, Interval<float>(-9.0f, -9.0f), Interval<float>(nan, 0.0f));
+
+    for (const int32 wrong : {0, -1, FoliageType::MaxAverageNormalSamples + 1}) {
+        type.averageNormalSampleCount = wrong;
+        CHECK(PlacementRejected(type));
+    }
+
+    type.averageNormalSampleCount = 1;
+    CHECK(type.ValidatePlacement());
+    type.collisionScale = Vec3d(1.0, -0.1, 1.0);
+    CHECK(PlacementRejected(type));
+    type.collisionScale = Vec3d(0.0, 2.0, 1.0);
+    CHECK(type.ValidatePlacement());
+    type.scaling = static_cast<FoliageScaling>(5);
+    CHECK(PlacementRejected(type));
+}
+#endif
 
 TEST(Foliage_TypeRoundTripEditor) {
     CheckRoundTrip(PackageKind::Editor);
