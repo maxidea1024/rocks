@@ -75,9 +75,10 @@ public sealed class SandboxProgram : ModuleRules
         // The Polyte culling self-test builds its own meshes with PolyteBuild (Developer), so it runs outside Release only
         // (Docs/Design/Polyte section 7.2).
         bool polyteBuild = !release;
-        // The window text input self-test sends input method text to a hidden window with PlatformWindowTestFixtures (Developer), so it runs on
-        // the desktop platforms outside Release only (Docs/Design/UiToolkit section 19.2).
-        bool windowTestFixtures = !release &&
+        // The window text input self-test sends input method text to a hidden window with PlatformWindowTestFixtures. That module is test-only,
+        // so a Game target cannot reach it (Docs/Design/BuildTargets section 3.3 BD62): only the SandboxSource module has the self-test, on the
+        // desktop platforms outside Release (Docs/Design/UiToolkit section 19.2).
+        bool windowTestFixtures = sourceTarget && !release &&
             (context.Platform == NativePlatform.Windows || context.Platform == NativePlatform.MacOS);
         // --editor-source=<project> reads assets from the editor asset source (EditorAssetSourceHost, Developer). Only the SandboxSource
         // module on the desktop platforms outside Release has it; the source cooks with the shader provider (Docs/Design/RocksStrata/
@@ -106,10 +107,12 @@ public sealed class SandboxProgram : ModuleRules
                         note: "Reason shown in the iOS microphone permission dialog."),
                     DisplayName: appName)
                 : null,
-            // EditorSource holds the source mode implementation (SandboxEditorSource), which includes the EditorAssetSourceHost headers; only the
-            // module that depends on it compiles the folder.
-            Sources = editorSource ? context.Sources("Programs/Sandbox/Private", "Programs/Sandbox/EditorSource")
-                                   : context.Sources("Programs/Sandbox/Private"),
+            // EditorSource holds the source mode implementation (SandboxEditorSource), which includes the EditorAssetSourceHost headers, and
+            // WindowTests the self-test that includes the PlatformWindowTestFixtures headers; only the module that depends on them compiles the
+            // folders.
+            Sources = context.Sources(["Programs/Sandbox/Private",
+                .. (editorSource ? ["Programs/Sandbox/EditorSource"] : Array.Empty<string>()),
+                .. (windowTestFixtures ? ["Programs/Sandbox/WindowTests"] : Array.Empty<string>())]),
             // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6). Layouts shared
             // by C++ and HLSL are included as <Shared/LayeredSurfaceLayout.h> (Docs/Design/LayeredSurface section 8.2).
             PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared"), context.PathInRoot("Engine/Shaders")],
