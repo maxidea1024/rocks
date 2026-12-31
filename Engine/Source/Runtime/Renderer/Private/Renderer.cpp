@@ -2674,12 +2674,15 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
     undrawn += terrainEntries.Value();
 
+    // 반투명 쪽 묶음도 HZB 가림 판정 결과를 읽는다(27.10절).
+    const DrawRows cullRows = result.MeshRows();
+    const TranslucentCullInputs cullInputs{&cullRows, &materials_};
     // 투명(28.3절)은 view마다 뒤 → 앞이다.
-    auto translucent =
-        AppendTranslucentBatches(scene, gpuScene, result.VisibleDrawRows(), MeshPass::Translucent,
-                                 result.view.cameraLocation, maxInstanceIndices_, *allocator_,
-                                 instanceIndices_, result.translucentBatches, &instanceCandidates_,
-                                 RenderInstanceNoMainPass, &particles_, false, terrainBatches);
+    auto translucent = AppendTranslucentBatches(
+        scene, gpuScene, result.VisibleDrawRows(), MeshPass::Translucent,
+        result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+        result.translucentBatches, &instanceCandidates_, RenderInstanceNoMainPass, &particles_,
+        false, terrainBatches, cullInputs);
     if (!translucent) {
         return Result<void>::Failure(translucent.Error());
     }
@@ -2689,7 +2692,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     auto distortion = AppendTranslucentBatches(
         scene, gpuScene, result.VisibleDrawRows(), MeshPass::Distortion, result.view.cameraLocation,
         maxInstanceIndices_, *allocator_, instanceIndices_, result.distortionBatches,
-        &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, terrainBatches);
+        &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, terrainBatches,
+        cullInputs);
     if (!distortion) {
         return Result<void>::Failure(distortion.Error());
     }
@@ -2701,7 +2705,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         scene, gpuScene, result.VisibleDrawRows(), MeshPass::TranslucentVelocity,
         result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
         result.translucentVelocityBatches, &instanceCandidates_, RenderInstanceNoMainPass,
-        &particles_);
+        &particles_, false, {}, cullInputs);
     if (!translucentVelocity) {
         return Result<void>::Failure(translucentVelocity.Error());
     }
@@ -2714,7 +2718,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             scene, gpuScene, result.VisibleDrawRows(), MeshPass::RadiaFrontLayer,
             result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
             result.radiaFrontLayerBatches, &instanceCandidates_, RenderInstanceNoMainPass,
-            &particles_);
+            &particles_, false, {}, cullInputs);
         if (!frontLayer) {
             return Result<void>::Failure(frontLayer.Error());
         }
@@ -2727,7 +2731,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         scene, gpuScene, result.VisibleDrawRows(), MeshPass::SingleLayerWater,
         result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
         result.waterBatches, &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false,
-        terrainBatches);
+        terrainBatches, cullInputs);
     if (!water) {
         return Result<void>::Failure(water.Error());
     }

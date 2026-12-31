@@ -252,27 +252,28 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
       localBounds_(allocator), localToWorld_(allocator), previousLocalToWorld_(allocator),
       actorWorldPosition_(allocator), flags_(allocator), wireframeColor_(allocator),
-      drawsBackFaces_(allocator), customDepth_(allocator), staticLighting_(allocator),
-      unbuiltLightmap_(allocator), staticLightingFrame_(allocator), drawDistance_(allocator),
-      distanceFieldSelfShadowBias_(allocator), evaluateWorldOffset_(allocator),
-      worldOffsetWritesVelocity_(allocator), worldOffsetDisableDistance_(allocator),
-      sortPriority_(allocator), sortDistanceOffset_(allocator), meshBounds_(allocator),
-      worldBounds_(allocator), dirtyPending_(allocator), sectionsChanged_(allocator),
-      negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
-      materialRevision_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
-      rows_(allocator), rowLods_(allocator), instanceLods_(allocator), kind_(allocator),
-      skins_(allocator), skinSlot_(allocator), freeSkinSlots_(allocator), cloths_(allocator),
-      groups_(allocator), groupsMovedThis_(allocator), groupsMovedLast_(allocator),
-      indirectRows_(allocator), splines_(allocator), splinesMovedThis_(allocator),
-      splinesMovedLast_(allocator), keptMaterials_(allocator), keptStates_(allocator),
-      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
-      removedRows_(allocator), changedSectionRows_(allocator), movedThisFrame_(allocator),
-      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
-      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), virtualTextureVolumes_(allocator),
-      virtualTextureRows_(allocator), virtualTexturePreloads_(allocator), meshPrepares_(allocator),
-      terrains_(allocator), terrainVirtualTextures_(allocator), volumeLightmaps_(allocator),
-      lightmapTexels_(allocator), idleMovables_(allocator) {
+      drawsBackFaces_(allocator), customDepth_(allocator), occlusionTest_(allocator),
+      staticLighting_(allocator), unbuiltLightmap_(allocator), staticLightingFrame_(allocator),
+      drawDistance_(allocator), distanceFieldSelfShadowBias_(allocator),
+      evaluateWorldOffset_(allocator), worldOffsetWritesVelocity_(allocator),
+      worldOffsetDisableDistance_(allocator), sortPriority_(allocator),
+      sortDistanceOffset_(allocator), meshBounds_(allocator), worldBounds_(allocator),
+      dirtyPending_(allocator), sectionsChanged_(allocator), negativeDeterminant_(allocator),
+      dirtyFrame_(allocator), shapeFrame_(allocator), materialRevision_(allocator),
+      transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), rowLods_(allocator),
+      instanceLods_(allocator), kind_(allocator), skins_(allocator), skinSlot_(allocator),
+      freeSkinSlots_(allocator), cloths_(allocator), groups_(allocator),
+      groupsMovedThis_(allocator), groupsMovedLast_(allocator), indirectRows_(allocator),
+      splines_(allocator), splinesMovedThis_(allocator), splinesMovedLast_(allocator),
+      keptMaterials_(allocator), keptStates_(allocator), clothScratchEntries_(allocator),
+      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
+      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
+      virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
+      virtualTexturePreloads_(allocator), meshPrepares_(allocator), terrains_(allocator),
+      terrainVirtualTextures_(allocator), volumeLightmaps_(allocator), lightmapTexels_(allocator),
+      idleMovables_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -343,6 +344,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(wireframeColor_, rows);
     ensure(drawsBackFaces_, rows);
     ensure(customDepth_, rows);
+    ensure(occlusionTest_, rows);
     ensure(staticLighting_, rows);
     ensure(unbuiltLightmap_, rows);
     ensure(staticLightingFrame_, rows);
@@ -396,6 +398,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(wireframeColor_, rows);
     ResizeReserved(drawsBackFaces_, rows);
     ResizeReserved(customDepth_, rows);
+    ResizeReserved(occlusionTest_, rows);
     ResizeReserved(staticLighting_, rows);
     ResizeReserved(unbuiltLightmap_, rows);
     ResizeReserved(staticLightingFrame_, rows);
@@ -681,6 +684,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         wireframeColor_[row] = desc.wireframeColor;
         drawsBackFaces_[row] = desc.drawBackFaces;
         customDepth_[row] = desc.customDepth;
+        occlusionTest_[row] = desc.occlusionTest;
         SetStaticLighting(row, desc.staticLighting, desc.unbuiltLightmap);
         drawDistance_[row] = DrawDistanceRange{desc.minDrawDistance, desc.maxDrawDistance};
         distanceFieldSelfShadowBias_[row] = desc.distanceFieldSelfShadowBias;

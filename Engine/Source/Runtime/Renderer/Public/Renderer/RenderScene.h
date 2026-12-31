@@ -568,10 +568,18 @@ public:
         return rows_[row].worldOffsetActive && rows_[row].worldOffsetExtent <= 0.0f;
     }
 
-    // HZB occlusion 판정에서 빼는가다(53.5절 — UE CanBeOccluded): bounds를 믿을 수 없거나 custom
-    // depth를 그린다.
+    // 인스턴스가 고른 가림 판정 방식이다(27.10절).
+    RenderOcclusionTest OcclusionTest(uint32 row) const noexcept {
+        return occlusionTest_[row];
+    }
+
+    // HZB occlusion 판정에서 빼는가다(27.10절 — UE CanBeOccluded). Automatic이면 bounds를 믿을 수
+    // 없거나 custom depth를 그리는 행을 뺀다.
     bool OcclusionExempt(uint32 row) const noexcept {
-        return HasUnboundedWorldOffset(row) || customDepth_[row].enabled;
+        const RenderOcclusionTest test = occlusionTest_[row];
+        return test == RenderOcclusionTest::Never ||
+               (test == RenderOcclusionTest::Automatic &&
+                (HasUnboundedWorldOffset(row) || customDepth_[row].enabled));
     }
 
     // section 순 머티리얼과 판정이다.
@@ -1160,6 +1168,7 @@ private:
     Array<Color> wireframeColor_;
     Array<bool> drawsBackFaces_;
     Array<RenderCustomDepthDesc> customDepth_;
+    Array<RenderOcclusionTest> occlusionTest_;
     Array<RenderStaticLightingDesc> staticLighting_;
     Array<RenderUnbuiltLightmapDesc> unbuiltLightmap_;
     Array<uint64> staticLightingFrame_;

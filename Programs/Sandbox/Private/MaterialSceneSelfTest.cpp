@@ -14936,7 +14936,7 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
     meshAdds[1].desc.sections = splitSections;
     const render::RenderMaterialId meshMaterial = MaterialIdOf(TestMaterial::Translucent);
     const render::RenderMaterialId wallMaterial = MaterialIdOf(TestMaterial::LitOccluded);
-    constexpr uint32 MaxObjects = 8;
+    constexpr uint32 MaxObjects = 16;
     render::RenderInstanceAdd instances[MaxObjects];
     Check(scene.objectCount <= MaxObjects, "particle scene objects fit");
     for (uint32 index = 0; index < scene.objectCount; ++index) {

@@ -15,6 +15,7 @@
 #include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/TerrainBatchSource.h>
 #include <Renderer/TerrainDrawItem.h>
+#include <Renderer/TranslucentCullInputs.h>
 #include <Renderer/VisibleInstances.h>
 
 // InstanceIndices 묶음이다(Docs/Design/Renderer 22.7절, 23.4절 개정 32). view·pass마다 가시 행의 그
@@ -40,18 +41,22 @@ class RenderScene;
 // view 뒤에 붙인다 — view의 항목 범위는 연속이다(GPU 간추리기의 계약, RendererGpu가 검사한다).
 // InstanceIndices와 나란한 후보 목록 항목(27.4절)이다: 하위 비트는 그 view의 후보 번호(행 목록 순,
 // 묶음 행은 그리는 인스턴스마다 하나 — CandidatesOfRow. occlusion 마커 번호), 상위 비트는 간추리기
-// 묶음(depth prepass·머티리얼 depth는 P1·P2, velocity· base는 F) 소속이다. 소속 비트가 없는
+// 묶음(depth prepass·머티리얼 depth는 P1·P2, velocity·base·반투명은 F) 소속이다. 소속 비트가 없는
 // 항목(그림자 묶음)은 간추리지 않는다.
 inline constexpr uint32 InstanceCandidateIndexBits = 28;
 inline constexpr uint32 InstanceCandidateIndexMask = (1u << InstanceCandidateIndexBits) - 1u;
 inline constexpr uint32 InstanceCandidateDepthGroup = 1u << InstanceCandidateIndexBits;
 inline constexpr uint32 InstanceCandidateFinalGroup = 1u << (InstanceCandidateIndexBits + 1);
-// 소속 비트가 없는 묶음(간추리지 않는다 — 그림자·투명·Wireframe)이다.
+// 표지를 읽지 않고 뽑는 항목이다(27.10절). 소속 비트와 함께 쓴다.
+inline constexpr uint32 InstanceCandidateAlwaysSelected = 1u << (InstanceCandidateIndexBits + 2);
+// 소속 비트가 없는 묶음(간추리지 않는다 — 그림자·Wireframe·custom depth)이다.
 inline constexpr uint32 InstanceCandidateUnculledGroup = 0;
 
 // 묶음 하나다(메시 section 하나를 그린다 — instanceListOffset = offset).
 // skinned가 아닌 묶음의 skinRow 값이다(38.5a절 RS12a).
 inline constexpr uint32 NoSkinRow = 0xFFFF'FFFFu;
+// 목록에 항목이 없는 입자 묶음의 listEntry 값이다.
+inline constexpr uint32 NoBatchListEntry = 0xFFFF'FFFFu;
 // 입자가 아닌 묶음의 particleDraw 값이다(53.13절 FU13).
 inline constexpr uint32 NoParticleDraw = 0xFFFF'FFFFu;
 // 입자 묶음의 section 값이다(입자는 섹션이 없다 — 집기도 섹션 없음을 쓴다, 49.10절).
@@ -101,8 +106,11 @@ struct InstanceBatch {
     RenderTerrainVirtualTextureHeight terrainHeight = RenderTerrainVirtualTextureHeight::Mesh;
     // 입자 그리기 번호(ParticleDrawTable — 53.13절 FU13)다. 있으면 메시가 null이고, count는 입자
     // 수, offset은 particleData 안 색인 목록의 첫 dword(없으면 ParticleIdentityIndices)다.
-    // InstanceIndices에 항목이 없어 GPU 간추리기와 간접 그리기에 들어가지 않는다.
     uint32 particleDraw = NoParticleDraw;
+    // 입자 묶음이 InstanceIndices에 둔 항목의 자리다(27.10절). 항목 하나가 입자 전부를 대신해 판정
+    // 결과를 읽는다. 직접 그리는 pass의 입자는 항목이 없다. 입자가 아니면 읽지 않는다(항목이
+    // offset부터 count개다).
+    uint32 listEntry = NoBatchListEntry;
     // 투명·굴절·물 묶음의 카메라 → world bounds 중심(cm)이다. DOF view가 초점 뒤로 먼 AfterDOF
     // 반투명을 고를 때 읽는다(51.5.9절 PP2d). 다른 pass는 0이다.
     Vec3d cameraToBounds{};
@@ -155,17 +163,17 @@ AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene, const 
 // 하나 더)를 정렬해 indices·batches 끝에 붙인다. 지형 항목(terrain — 같은 pass만)을 한
 // 목록에 섞는다(45.2.12절 TNR1d2). 순서는 정렬 우선순위(TranslucencySortPriority) 오름차순 →
 // 카메라(world cm)에서 world bounds 중심까지의 거리 + 거리 덧셈 값(지형은 0) 내림차순(UE
-// SortByDistance) → 메시 먼저 → 행·section·항목 오름차순이다. candidates가 있으면 후보 그룹
-// 0(간추리기 없음)을 나란히 붙인다. 성공 값은 상한(maxIndices) 때문에 그리지 못한 인스턴스 수다.
+// SortByDistance) → 메시 먼저 → 행·section·항목 오름차순이다. candidates가 있으면 최종 묶음(F)
+// 소속의 후보를 나란히 붙인다. cull이 없거나 판정할 수 없는 항목은 늘 뽑는다(27.10절). 입자는
+// cull이 있을 때만 항목을 둔다. 성공 값은 상한(maxIndices) 때문에 그리지 못한 인스턴스 수다.
 // hiddenFlags는 AppendInstanceBatches와 같고 particles도 같다. castersOnly면 그림자를 드리우는 입자
 // 묶음만 붙인다(물체별 반투명 그림자). 오류: 할당 실패.
-ROCKS_RENDERER_API Result<uint32>
-AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene, const DrawRows& rows,
-                         MeshPass pass, const Vec3d& cameraLocation, usize maxIndices,
-                         Allocator& scratch, Array<uint32>& indices, Array<InstanceBatch>& batches,
-                         Array<uint32>* candidates = nullptr, uint32 hiddenFlags = 0,
-                         ParticleDrawTable* particles = nullptr, bool castersOnly = false,
-                         const TerrainBatchSource& terrain = {}) noexcept;
+ROCKS_RENDERER_API Result<uint32> AppendTranslucentBatches(
+    const RenderScene& scene, const GpuScene& gpuScene, const DrawRows& rows, MeshPass pass,
+    const Vec3d& cameraLocation, usize maxIndices, Allocator& scratch, Array<uint32>& indices,
+    Array<InstanceBatch>& batches, Array<uint32>* candidates = nullptr, uint32 hiddenFlags = 0,
+    ParticleDrawTable* particles = nullptr, bool castersOnly = false,
+    const TerrainBatchSource& terrain = {}, const TranslucentCullInputs& cull = {}) noexcept;
 
 // velocity를 그릴 만큼 움직였는가다(현재·이전 local→world 행렬 성분 차의 최댓값 > 1e-4 — UE
 // VelocityRendering.cpp:899–915, Renderer 22.9절). 이번 프레임에 pose가 바뀐 skinned 행도

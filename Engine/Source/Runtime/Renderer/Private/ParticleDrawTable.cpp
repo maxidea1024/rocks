@@ -104,6 +104,14 @@ const char* SpriteSettingsViolation(const RenderSpriteSettings& sprite) noexcept
     return nullptr;
 }
 
+// 입자 순서를 따지는 투명인가다(53.13절 5.3). Additive와 Modulate sprite는 순서가 색을 바꾸지 않아
+// 정렬하지 않는다. 다른 모양은 투명이면 모두 정렬한다(UE와 같다).
+bool SortsTranslucent(RenderParticleShape shape,
+                      const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return shape != RenderParticleShape::Sprite ||
+           (traits.blendMode != BlendMode::Additive && traits.blendMode != BlendMode::Modulate);
+}
+
 } // namespace
 
 ParticleSortView ShadowParticleSortView(const RenderView& view) noexcept {
@@ -294,7 +302,8 @@ void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& mate
 
     add(MeshPass::Wireframe);
     if (TranslucentPassNeeded(traits)) {
-        lists_[particle.list].translucent = true;
+        IndexList& list = lists_[particle.list];
+        list.sortsTranslucent = list.sortsTranslucent || SortsTranslucent(particle.shape, traits);
         add(MeshPass::Translucent);
         if (DistortionPassNeeded(traits)) {
             add(MeshPass::Distortion);
@@ -844,7 +853,7 @@ Result<ParticleIndexRange> ParticleDrawTable::RibbonSegments(const IndexList& li
 
     range.count = static_cast<uint32>(instances);
     // 리본마다의 순서는 투명일 때만 본다(UE와 같다).
-    WriteRibbonSegments(ribbon, subSegments, view_.sort && list.translucent, view_.origin,
+    WriteRibbonSegments(ribbon, subSegments, view_.sort && list.sortsTranslucent, view_.origin,
                         words_.Data() + range.start);
     return Result<ParticleIndexRange>::Success(range);
 }
@@ -873,7 +882,7 @@ Result<ParticleIndexRange> ParticleDrawTable::ParticleIndices(const IndexList& l
     // 읽을 속성이 없으면 정렬하지 않는다(UE — SortAttributeOffset이 INDEX_NONE).
     const bool sorted =
         view_.sort && mode != RenderParticleSortMode::None &&
-        (list.translucent || !batch.sort.onlyWhenTranslucent) &&
+        (list.sortsTranslucent || !batch.sort.onlyWhenTranslucent) &&
         (customSort ? batch.sort.customAttribute : positions.offset) != RenderParticleNoAttribute;
     const RenderParticleCull& cull = batch.cull;
     // 입자마다 고른 LOD가 이 목록의 LOD인 입자만 넣는다.

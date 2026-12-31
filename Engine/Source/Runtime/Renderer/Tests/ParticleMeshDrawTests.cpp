@@ -353,6 +353,25 @@ TEST(ParticleMeshDraw_SectionsShareTheList) {
     CHECK(bench.HasOrder(0, plain));
 }
 
+// mesh 입자는 Additive여도 투명이면 정렬한다(sprite와 다르다 — UE와 같다).
+TEST(ParticleMeshDraw_SortsEveryTranslucentBlend) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions options;
+    options.blendMode = BlendMode::Additive;
+    const renderer_test::TestMaterial additive(bench.allocator, options);
+    const RenderMaterialId additiveId{SlotHandle{2, 1}};
+    REQUIRE(additive.ready && bench.materials.table.Add(additiveId, additive.Desc()));
+    MeshData data;
+    data.sections[0].material = additiveId;
+    data.batch.sort.mode = render::RenderParticleSortMode::ViewDistance;
+    REQUIRE(bench.Build(data));
+    REQUIRE(bench.table.Draws().Size() == 1);
+    bench.table.BeginView(ViewAt(0.0));
+    const uint32 farToNear[] = {3, 2, 1, 0};
+    CHECK(bench.HasOrder(0, farToNear));
+}
+
 // Volume 머티리얼을 쓰는 mesh 묶음은 섹션마다 하나씩 볼륨 안개에 들어간다(53.13d절 FU13d). 표면
 // 머티리얼을 쓰는 섹션은 빠진다.
 TEST(ParticleMeshDraw_VolumeSectionsFillTheFog) {

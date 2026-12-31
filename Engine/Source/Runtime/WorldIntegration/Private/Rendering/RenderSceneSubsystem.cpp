@@ -2407,6 +2407,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (ParticleRow* row =
                         particleRows_.Find(static_cast<uint32>(&primitive - primitives_.Data()))) {
                     entry.desc.localBounds = row->bounds;
+                    entry.desc.occlusionTest = row->occlusionTest;
                     row->boundsDirty = false;
                 }
             }

@@ -8,6 +8,7 @@
 #include <MaterialSchema/MaterialFormatArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
+#include <MaterialSchema/MaterialTraitEnums.h>
 #include <Platform/Memory.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <Renderer/RenderMaterialTable.h>
@@ -30,6 +31,7 @@ struct TestMaterialOptions {
     // decal 쓰기 비트(MaterialDecalWrite* — DeferredDecal 영역 시험)다.
     uint8 decalWrites = 0;
     BlendMode blendMode = BlendMode::Opaque;
+    material::TranslucencyPass translucencyPass = material::TranslucencyPass::AfterDepthOfField;
     bool twoSided = false;
     bool usesOpacityMask = false;
     // 그림자 맵과 광선의 그림자다. 쿠킹한 반투명은 castsShadow가 거의 거짓이다.
@@ -112,6 +114,7 @@ struct TestMaterial {
         traits.engineDefaultMaterial = options.engineDefaultMaterial;
         traits.virtualTextureOutputs = options.virtualTextureOutputs;
         traits.blendMode = options.blendMode;
+        traits.translucencyPass = options.translucencyPass;
         traits.twoSided = options.twoSided;
         traits.shadingModels = options.shadingModels;
         traits.usesOpacityMask = options.usesOpacityMask;

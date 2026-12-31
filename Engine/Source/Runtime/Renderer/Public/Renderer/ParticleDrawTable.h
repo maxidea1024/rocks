@@ -154,8 +154,8 @@ private:
         const RenderParticleBatch* batch = nullptr;
         // 이 LOD를 고른 입자만 넣는다(AnyMeshLod면 모두).
         uint32 meshLod = 0;
-        // 이 목록을 쓰는 그리기 가운데 투명이 있다.
-        bool translucent = false;
+        // 이 목록을 쓰는 그리기 가운데 입자 순서를 따지는 투명이 있다(53.13절 5.3).
+        bool sortsTranslucent = false;
         // range를 만든 view다.
         uint32 view = 0;
         ParticleIndexRange range;

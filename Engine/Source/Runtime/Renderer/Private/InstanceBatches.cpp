@@ -4,6 +4,7 @@
 #include <Renderer/BasePassDrawState.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/ParticleDrawTable.h>
+#include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/TerrainLod.h>
@@ -191,6 +192,51 @@ Result<InstanceBatch> MakeParticleBatch(ParticleDrawTable& particles, const Rend
     return Result<InstanceBatch>::Success(batch);
 }
 
+// 입자 묶음의 목록 항목 하나를 붙인다(27.10절). 자리가 없으면 거짓이고 그 묶음은 그리지 않는다.
+// 항목의 값은 GPU Scene 행이지만 입자 셰이더는 읽지 않는다.
+Result<bool> AppendParticleListEntry(uint32 gpuRow, uint32 candidate, usize maxIndices,
+                                     Array<uint32>& indices, Array<uint32>& candidates,
+                                     InstanceBatch& batch) noexcept {
+    if (IndexRoom(indices, maxIndices) == 0) {
+        return Result<bool>::Success(false);
+    }
+
+    batch.listEntry = static_cast<uint32>(indices.Size());
+    if (auto pushed = indices.TryPushBack(gpuRow); !pushed) {
+        return Result<bool>::Failure(pushed.Error());
+    }
+
+    if (auto pushed = candidates.TryPushBack(candidate); !pushed) {
+        return Result<bool>::Failure(pushed.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 늘 뽑는 반투명 항목의 후보 값이다. 후보 번호는 읽지 않는다.
+constexpr uint32 AlwaysDrawnCandidate =
+    InstanceCandidateFinalGroup | InstanceCandidateAlwaysSelected;
+
+// 후보 목록에 없는 행의 번호다.
+constexpr uint32 NoCandidate = 0xFFFF'FFFFu;
+
+// 반투명 항목의 소속 비트다(27.10절). 후보 목록에 없는 행과, 깊이를 보지 않는 AfterMotionBlur
+// 머티리얼은 늘 뽑는다. 판정을 Always로 고른 행은 머티리얼을 따지지 않는다.
+uint32 TranslucentCandidateGroup(const RenderScene& scene, uint32 row, uint32 candidate,
+                                 RenderMaterialId id, const TranslucentCullInputs& cull) noexcept {
+    if (candidate == NoCandidate) {
+        return AlwaysDrawnCandidate;
+    }
+
+    const RenderMaterial* material = cull.materials->Find(id);
+    const bool ignoresDepth =
+        material != nullptr &&
+        material->traits.translucencyPass == material::TranslucencyPass::AfterMotionBlur;
+    return ignoresDepth && scene.OcclusionTest(row) != RenderOcclusionTest::Always
+               ? AlwaysDrawnCandidate
+               : InstanceCandidateFinalGroup;
+}
+
 // primitive 자체가 움직였는가다.
 bool IsPrimitiveMoving(const RenderScene& scene, uint32 row) noexcept {
     const Mat4d& current = scene.LocalToWorld(row);
@@ -230,11 +276,15 @@ bool EveryInstanceHasVelocity(const RenderScene& scene, uint32 row) noexcept {
                      IsPrimitiveMoving(scene, row);
 }
 
-Result<uint32> AppendTranslucentBatches(
-    const RenderScene& scene, const GpuScene& gpuScene, const DrawRows& rows, MeshPass pass,
-    const Vec3d& cameraLocation, usize maxIndices, Allocator& scratch, Array<uint32>& indices,
-    Array<InstanceBatch>& batches, Array<uint32>* candidates, uint32 hiddenFlags,
-    ParticleDrawTable* particles, bool castersOnly, const TerrainBatchSource& terrain) noexcept {
+Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
+                                        const DrawRows& rows, MeshPass pass,
+                                        const Vec3d& cameraLocation, usize maxIndices,
+                                        Allocator& scratch, Array<uint32>& indices,
+                                        Array<InstanceBatch>& batches, Array<uint32>* candidates,
+                                        uint32 hiddenFlags, ParticleDrawTable* particles,
+                                        bool castersOnly, const TerrainBatchSource& terrain,
+                                        const TranslucentCullInputs& cull) noexcept {
+    ROCKS_ASSERT(cull.candidateRows == nullptr || cull.materials != nullptr);
     // 정렬 항목(우선순위 오름차순, 거리 내림차순)이다. 지형이면 row는 지형 행, item은 terrain.items
     // 번호다.
     struct TranslucentEntry {
@@ -247,13 +297,26 @@ Result<uint32> AppendTranslucentBatches(
         uint32 lod = 0;
         uint32 item = 0;
         bool terrain = false;
+        // 이 행의 첫 후보 번호다.
+        uint32 candidate = NoCandidate;
     };
 
     Array<TranslucentEntry> entries(scratch);
     const auto add = [&entries](const TranslucentEntry& entry) noexcept {
         return entries.TryPushBack(entry);
     };
+    // 후보 행은 rows에서 몇 행을 뺀 같은 순서의 목록이라 나란히 훑는다. 그리지 않는 행도 센다.
+    usize candidatePosition = 0;
+    uint32 nextCandidate = 0;
     for (const uint32 row : rows.rows) {
+        uint32 candidate = NoCandidate;
+        if (cull.candidateRows != nullptr && candidatePosition < cull.candidateRows->rows.Size() &&
+            cull.candidateRows->rows[candidatePosition] == row) {
+            candidate = nextCandidate;
+            nextCandidate += CandidatesOfRow(scene, cull.candidateRows->instances, row);
+            ++candidatePosition;
+        }
+
         if ((scene.Flags(row) & hiddenFlags) != 0 ||
             !RowInstances(scene, gpuScene, rows.instances, row, 0, false).HasRows()) {
             continue;
@@ -276,7 +339,7 @@ Result<uint32> AppendTranslucentBatches(
 
                 if (auto added =
                         add(TranslucentEntry{scene.TranslucencySortPriority(row), distance, row, 0,
-                                             order, static_cast<uint32>(item), false});
+                                             order, static_cast<uint32>(item), false, candidate});
                     !added) {
                     return Result<uint32>::Failure(added.Error());
                 }
@@ -332,10 +395,29 @@ Result<uint32> AppendTranslucentBatches(
             InstanceBatch& batch = made.Value();
             batch.cameraToBounds = scene.WorldBounds(entry.row).origin - cameraLocation;
             batch.alphaHoldout = (scene.Flags(entry.row) & RenderInstanceAlphaHoldout) != 0;
-            if (batch.count != 0) {
-                if (auto pushed = batches.TryPushBack(batch); !pushed) {
-                    return Result<uint32>::Failure(pushed.Error());
+            if (batch.count == 0) {
+                continue;
+            }
+
+            if (candidates != nullptr && cull.candidateRows != nullptr) {
+                const uint32 group = TranslucentCandidateGroup(scene, entry.row, entry.candidate,
+                                                               batch.material, cull);
+                const uint32 number = entry.candidate == NoCandidate ? 0u : entry.candidate;
+                auto listed = AppendParticleListEntry(gpuScene.GpuRowOf(entry.row),
+                                                      (number & InstanceCandidateIndexMask) | group,
+                                                      maxIndices, indices, *candidates, batch);
+                if (!listed) {
+                    return Result<uint32>::Failure(listed.Error());
                 }
+
+                if (!listed.Value()) {
+                    ++undrawn;
+                    continue;
+                }
+            }
+
+            if (auto pushed = batches.TryPushBack(batch); !pushed) {
+                return Result<uint32>::Failure(pushed.Error());
             }
 
             continue;
@@ -365,7 +447,7 @@ Result<uint32> AppendTranslucentBatches(
             }
 
             if (pushed && candidates != nullptr) {
-                pushed = candidates->TryPushBack(InstanceCandidateUnculledGroup);
+                pushed = candidates->TryPushBack(AlwaysDrawnCandidate);
             }
 
             if (!pushed) {
@@ -376,7 +458,10 @@ Result<uint32> AppendTranslucentBatches(
         }
 
         const DrawItemKey& key = scene.LodDrawItems(entry.row, entry.lod)[entry.item];
-        const RowInstances drawn(scene, gpuScene, rows.instances, entry.row, 0, false,
+        const uint32 group =
+            TranslucentCandidateGroup(scene, entry.row, entry.candidate, key.material, cull);
+        const RowInstances drawn(scene, gpuScene, rows.instances, entry.row,
+                                 entry.candidate == NoCandidate ? 0u : entry.candidate, false,
                                  RowLods(rows, entry.row).Lod(entry.lod));
         const FacingParts parts = SplitFacing(drawn, DrawCullOf(scene, entry.row, pass, key.cull));
         for (const FacingPart& part : parts.View()) {
@@ -404,8 +489,7 @@ Result<uint32> AppendTranslucentBatches(
             batch.alphaHoldout = (scene.Flags(entry.row) & RenderInstanceAlphaHoldout) != 0;
             Result<void> appended = batches.TryPushBack(batch);
             if (appended) {
-                appended = drawn.Append(part.facing, count, InstanceCandidateUnculledGroup, indices,
-                                        candidates);
+                appended = drawn.Append(part.facing, count, group, indices, candidates);
             }
 
             if (!appended) {
@@ -432,6 +516,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         return indirectMeshes ? scene.IndirectDrawItems(row) : scene.LodDrawItems(row, order);
     };
     Array<BatchEntry> entries(scratch);
+    uint32 undrawn = 0;
     uint32 nextCandidate = 0;
     for (const uint32 row : rows.rows) {
         // 그리지 않는 행도 번호를 갖는다(후보 목록을 올리는 쪽과 같은 순서다).
@@ -507,7 +592,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                     passKey = scene.InstanceLods().Lods(row)[order].lod + 1u;
                 }
 
-                // 입자(53.13절)는 묶음마다 그리기 하나다. InstanceIndices에 항목을 두지 않는다.
+                // 입자(53.13절)는 묶음마다 그리기 하나다. 간추리는 pass면 목록에 항목 하나를 둔다.
                 if (scene.Kind(row) == RenderInstanceKind::Particles) {
                     if (particles == nullptr) {
                         continue;
@@ -520,11 +605,29 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                         return Result<uint32>::Failure(made.Error());
                     }
 
-                    ApplyPassKey(pass, passKey, made.Value());
-                    if (made.Value().count != 0) {
-                        if (auto pushed = batches.TryPushBack(made.Value()); !pushed) {
-                            return Result<uint32>::Failure(pushed.Error());
+                    InstanceBatch& batch = made.Value();
+                    ApplyPassKey(pass, passKey, batch);
+                    if (batch.count == 0) {
+                        continue;
+                    }
+
+                    if (candidates != nullptr && candidateGroup != InstanceCandidateUnculledGroup) {
+                        auto listed = AppendParticleListEntry(
+                            gpuScene.GpuRowOf(row),
+                            (candidate & InstanceCandidateIndexMask) | candidateGroup, maxIndices,
+                            indices, *candidates, batch);
+                        if (!listed) {
+                            return Result<uint32>::Failure(listed.Error());
                         }
+
+                        if (!listed.Value()) {
+                            ++undrawn;
+                            continue;
+                        }
+                    }
+
+                    if (auto pushed = batches.TryPushBack(batch); !pushed) {
+                        return Result<uint32>::Failure(pushed.Error());
                     }
 
                     continue;
@@ -546,7 +649,6 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         return Before(left, right);
     });
 
-    uint32 undrawn = 0;
     usize begin = 0;
     while (begin < entries.Size()) {
         usize end = begin;

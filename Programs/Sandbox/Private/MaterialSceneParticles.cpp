@@ -34,6 +34,9 @@ enum class ParticleSceneObject : uint8 {
     // 투명 정렬 우선순위가 메시보다 높은 물체와 같은 물체다.
     ParticleFirst,
     ParticleEqual,
+    // bounds가 벽 뒤에 있는 물체 둘이다. 뒤의 것은 가림 판정을 끈다.
+    ParticleOccluded,
+    ParticleNeverOccluded,
     MeshFirst,
     MeshEqual,
     Wall,
@@ -353,6 +356,24 @@ constexpr uint32 PriorityColumn = 5;
 constexpr uint32 EqualColumn = 6;
 constexpr Vec3d MixedSpriteColor(0.1, 0.3, 0.9);
 
+// ---- 3줄: 가림 판정 ----
+
+// 칸마다 불투명 입자와 반투명 입자가 번갈아 온다. 앞의 두 칸이 판정하는 물체다.
+constexpr uint32 OcclusionRow = 3;
+constexpr uint32 OcclusionFirstColumn = 4;
+constexpr uint32 OcclusionColumnCount = 4;
+constexpr Vec4 OcclusionColor(0.9f, 0.05f, 0.8f, static_cast<float>(SpriteOpacity));
+// bounds의 중심과 반크기다. 화면에서 벽 안에 들고 벽보다 멀다.
+constexpr Vec3d OccludedCenter(600.0, 0.0, -220.0);
+constexpr double OccludedExtent = 10.0;
+// 벽의 밝기는 화면 자리마다 조금 다르다.
+constexpr double OcclusionTolerance = 0.03;
+
+ParticleSceneObject OcclusionObject(uint32 index) noexcept {
+    return index < 2 ? ParticleSceneObject::ParticleOccluded
+                     : ParticleSceneObject::ParticleNeverOccluded;
+}
+
 void CheckBasisRow(const Array<uint8>& image, ParticleSceneCheck check) noexcept {
     uint32 wrong = 0;
     bool covered = true;
@@ -447,6 +468,41 @@ void CheckSortRow(const Array<uint8>& image, ParticleSceneCheck check) noexcept 
           "scene PT the object sort priority beats the distance between meshes and particles");
 }
 
+// 첫 프레임은 지난 HZB가 없어 넷 다 그린다. 둘째 프레임은 판정하는 물체의 둘이 사라져 벽이
+// 보인다.
+void CheckOcclusionCells(const Array<uint8> (&colors)[ParticleSceneFrames],
+                         ParticleSceneCheck check) noexcept {
+    bool isDrawn = true;
+    bool isCulled = true;
+    bool isKept = true;
+    for (uint32 index = 0; index < OcclusionColumnCount; ++index) {
+        const uint32 column = OcclusionFirstColumn + index;
+        const IntVec2 middle = CellMiddle(column, OcclusionRow);
+        // 입자 옆의 벽이다.
+        const IntVec2 beside(middle.x + CellPixels / 2 - 1, middle.y);
+        const Vec3d first = ColorAt(colors[0], middle);
+        const Vec3d second = ColorAt(colors[1], middle);
+        const Vec3d wall = ColorAt(colors[1], beside);
+        const Vec3d color = Rgb(OcclusionColor);
+        const Vec3d expected = index % 2 == 0 ? color : Blend(wall, color, SpriteOpacity);
+        printf("    scene PT occlusion %u: first (%.3f, %.3f, %.3f), second (%.3f, %.3f, %.3f), "
+               "wall (%.3f, %.3f, %.3f)\n",
+               index, first.x, first.y, first.z, second.x, second.y, second.z, wall.x, wall.y,
+               wall.z);
+        isDrawn = isDrawn && ColorError(first, expected) <= OcclusionTolerance &&
+                  ColorError(wall, expected) > 0.1;
+        if (index < 2) {
+            isCulled = isCulled && ColorError(second, wall) <= OcclusionTolerance;
+        } else {
+            isKept = isKept && ColorError(second, expected) <= OcclusionTolerance;
+        }
+    }
+
+    check(isDrawn, "scene PT draws every particle before there is an HZB to test");
+    check(isCulled, "scene PT culls opaque and translucent particles whose bounds are occluded");
+    check(isKept, "scene PT keeps occluded particles that never take the occlusion test");
+}
+
 void CheckVelocityCells(const Array<uint8>& velocity, ParticleSceneCheck check) noexcept {
     const Vec3d moving = CellCenter(5, 0);
     const Vec3d step = ToDouble(BasisCaseOf(5).sprite.velocity) * static_cast<double>(DeltaSeconds);
@@ -480,6 +536,13 @@ render::RenderInstanceDesc SpriteSceneObject(uint32 index) noexcept {
         break;
     case ParticleSceneObject::ParticleEqual:
         desc = ParticleObject(CellCenter(EqualColumn, 2), 40.0);
+        break;
+    case ParticleSceneObject::ParticleOccluded:
+        desc = ParticleObject(OccludedCenter, OccludedExtent);
+        break;
+    case ParticleSceneObject::ParticleNeverOccluded:
+        desc = ParticleObject(OccludedCenter, OccludedExtent);
+        desc.occlusionTest = render::RenderOcclusionTest::Never;
         break;
     case ParticleSceneObject::MeshFirst:
     case ParticleSceneObject::MeshEqual: {
@@ -590,6 +653,16 @@ bool BuildSpriteFrame(uint32 step, const ParticleSceneMaterials& materials,
         ok = ok && AppendBatch(frame, batch, Span<const Sprite>(&mixed, 1));
     }
 
+    for (uint32 index = 0; index < OcclusionColumnCount; ++index) {
+        Sprite sprite;
+        sprite.position =
+            ToFloat(CellCenter(OcclusionFirstColumn + index, OcclusionRow) - WorldOrigin);
+        sprite.color = OcclusionColor;
+        const RenderParticleBatch batch = WorldBatch(
+            OcclusionObject(index), index % 2 == 0 ? materials.values : materials.translucent);
+        ok = ok && AppendBatch(frame, batch, Span<const Sprite>(&sprite, 1));
+    }
+
     Sprite masked;
     masked.position = ToFloat(MaskedPosition - WorldOrigin);
     masked.size = Vec2(static_cast<float>(MaskedWidth), static_cast<float>(MaskedHeight));
@@ -610,6 +683,7 @@ void CheckSpriteScene(const Array<uint8> (&colors)[ParticleSceneFrames],
     CheckValueRow(colors[1], check);
     CheckSortRow(colors[1], check);
     CheckMaskedParticle(colors, check);
+    CheckOcclusionCells(colors, check);
     CheckVelocityCells(velocity, check);
 }
 
