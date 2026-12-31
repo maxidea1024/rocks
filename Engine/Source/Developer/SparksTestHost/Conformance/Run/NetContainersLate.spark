@@ -1,7 +1,30 @@
 class Shelf : Actor {
-    @net let Items = NetArray<int>();
+    @net(MaxCount: 6000) let Items = NetArray<int>();
     @net let Rows = NetList<int>();
     var Kid: Copy?;
+    var Waking = 0;
+    event Go();
+
+    fn Move(reader: Reader, other: Shelf) {
+        emit Go();
+        reader.Watch(other);
+    }
+
+    fn Flood(count: int) {
+        for (index in 0..<count) {
+            Items.Add(100 + index);
+        }
+    }
+
+    fn WakeWith(item: int) {
+        Waking = item;
+    }
+
+    on Enable() {
+        if (Waking != 0 && HasAuthority) {
+            Put(Waking);
+        }
+    }
 
     fn Put(item: int) {
         Items.Add(item);
@@ -79,6 +102,14 @@ class Reader : Actor {
         }
     }
 
+    fn Counts(): string {
+        if (let shelf = Source) {
+            return "${Items.Count} of ${shelf.Items.Count}";
+        }
+
+        return "";
+    }
+
     fn Matches(): bool {
         if (let shelf = Source) {
             var same = shelf.Items.Count == Items.Count && shelf.Rows.Count == Rows.Count;
@@ -126,6 +157,36 @@ class Reader : Actor {
 
     on Source.Rows.ItemRemoved(item: int) {
         _ = Rows.Remove(item);
+    }
+}
+
+// 다른 이벤트의 handler가 목록을 고친다.
+class Helper : Actor {
+    var Source: Shelf?;
+    var Target: Shelf?;
+    var Left = 1;
+
+    fn Help(from: Shelf, into: Shelf) {
+        Source = from;
+        Target = into;
+        Left = 1;
+    }
+
+    on Source.Go() {
+        if (let shelf = Target) {
+            if (HasAuthority) {
+                shelf.Put(50);
+            }
+        }
+    }
+
+    on Target.Items.Changed() {
+        if (let shelf = Target) {
+            if (HasAuthority && shelf.Items.Count > 4000 && Left > 0) {
+                Left -= 1;
+                shelf.Put(60);
+            }
+        }
     }
 }
 

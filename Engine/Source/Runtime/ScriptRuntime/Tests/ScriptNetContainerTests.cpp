@@ -479,6 +479,25 @@ TEST(ScriptNetContainers_EngineWritesKeepElementIds) {
     CHECK(bench.Traced("-30 =30 *9 "));
 }
 
+// 마지막 번호를 쓰면 1부터 새로 매긴 번호가 필드에 남는다(7b-D13). 다음에 더할 때 또 매기지 않는다.
+TEST(ScriptNetContainers_FieldKeepsTheRestartedIds) {
+    SystemAllocator allocator;
+    Stage stage(allocator);
+    REQUIRE(stage.ready);
+    Bench bench(allocator, stage);
+    REQUIRE(bench.Start(Compile(allocator, stage, stage.compiled, BagProgram), BagProgram));
+    REQUIRE(bench.Runs("Bag.AddFew", {1}));
+    const_cast<sparks::VmBuffer*>(bench.Buffer("Few"))->nextElementId = sparks::VmLastElementId;
+    REQUIRE(bench.Runs("Bag.AddFew", {2}));
+    CHECK(bench.Holds("Few", 3, {{1, 1}, {2, 2}}));
+    REQUIRE(bench.Runs("Bag.Fill"));
+    const_cast<sparks::VmBuffer*>(bench.Buffer("Items"))->nextElementId = sparks::VmLastElementId;
+    REQUIRE(bench.Runs("Bag.Edit"));
+    CHECK(bench.Holds("Items", sparks::VmLastElementId, {{3, 30}, {2, 20}}));
+    REQUIRE(bench.Runs("Bag.Fill"));
+    CHECK(bench.Holds("Items", 6, {{1, 30}, {2, 20}, {3, 10}, {4, 20}, {5, 30}}));
+}
+
 // 판정은 다음 전달 때다. 두 번의 쓰기 사이에 전달이 없으면 하나로 합쳐진다(7b-D26 — NW15가 객체
 // 하나의 적용 한 번마다 전달해야 하는 까닭이다).
 TEST(ScriptNetContainers_EachDeliveryJudgesOnce) {

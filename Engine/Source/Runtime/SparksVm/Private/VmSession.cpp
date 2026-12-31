@@ -750,6 +750,9 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         if (auto listening = StartElementListening(instance); !listening) {
             return Result<VmCallResult>::Failure(listening.Error());
         }
+
+        // 꺼져 있는 동안 쓴 표준 복제 컨테이너를 듣는 다른 객체에 Reset을 낸다(7b-D35).
+        missedElements_ = missedElements_ || HasListeners(instances_[instance].handle);
     }
 
     if (inner) {

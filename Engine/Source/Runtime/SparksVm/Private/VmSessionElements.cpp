@@ -53,6 +53,12 @@ public:
     bool Walk(Visit&& visit) noexcept {
         const uint32 startCount = ElementCount(start_);
         const uint32 endCount = ElementCount(end_);
+        // 배치가 다른 값은 견줄 수 없다. 컴파일러는 한 필드에 한 배치만 쓰지만 bytecode는 다른
+        // 배치의 버퍼도 쓸 수 있다.
+        if (startCount != 0 && endCount != 0 && !SameLayout()) {
+            return false;
+        }
+
         // 앞에서부터 같은 자리에 같은 원소가 있는 구간은 짝을 찾지 않는다(고치기와 끝에 더하기).
         uint32 aligned = 0;
         while (aligned < startCount && aligned < endCount && SameKey(aligned, aligned)) {
@@ -91,6 +97,12 @@ public:
     }
 
 private:
+    bool SameLayout() const noexcept {
+        return start_->kind == end_->kind && start_->keyBank == end_->keyBank &&
+               start_->keySlots == end_->keySlots && start_->valueBank == end_->valueBank &&
+               start_->valueSlots == end_->valueSlots;
+    }
+
     bool SameKey(uint32 before, uint32 after) const noexcept {
         return SlotsSame(VmContainerElement(start_, before), VmContainerElement(end_, after),
                          end_->keySlots, end_->keyBank, execution_);
@@ -198,6 +210,7 @@ Result<void> VmSession::StartElementListening(uint32 instance) noexcept {
         }
 
         connection.activeSince = itemSequence_;
+        connection.missed = false; // `on Enable`이 지금 값을 읽었다
         // 꺼지기 전에 둔 값은 낡았다.
         for (usize at = baselines_.Size(); at > 0; --at) {
             if (baselines_[at - 1].connection == connection.order) {
@@ -224,6 +237,69 @@ Result<void> VmSession::StartElementListening(uint32 instance) noexcept {
 
             execution_.Retain(baseline.value);
             break;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void VmSession::RestartElementListening(uint32 instance, const VmLinkedModule& module,
+                                        uint32 handler) noexcept {
+    // 경로가 배열이면 이 handler의 연결이 여럿이다.
+    for (const Connection& reset : connections_) {
+        if (reset.subscriber != instance || reset.module != &module || reset.handler != handler) {
+            continue;
+        }
+
+        for (Connection& connection : connections_) {
+            if (connection.subscriber == instance && connection.publisher == reset.publisher &&
+                connection.element != BytecodeElementEvent::None && connection.key == reset.key) {
+                connection.activeSince = itemSequence_;
+            }
+        }
+    }
+}
+
+void VmSession::NoteMissedElements(uint32 instance, const VmEventKey& key) noexcept {
+    const uint64 publisher = instances_[instance].handle;
+    if (!HasListeners(publisher)) {
+        return;
+    }
+
+    for (Connection& connection : connections_) {
+        if (connection.publisher == publisher && connection.element != BytecodeElementEvent::None &&
+            connection.key == key) {
+            connection.missed = true;
+            // 꺼진 발행자의 것은 다시 켜질 때 살핀다.
+            missedElements_ = missedElements_ || instances_[instance].enabled;
+        }
+    }
+}
+
+Result<void> VmSession::SendMissedResets() noexcept {
+    missedElements_ = false;
+    for (usize at = 0; at < connections_.Size(); ++at) {
+        const Connection connection = connections_[at];
+        if (!connection.missed) {
+            continue;
+        }
+
+        const uint32 owner = Find(connection.publisher);
+        if (owner != NoBytecodeIndex && !instances_[owner].enabled) {
+            continue; // 발행자가 다시 켜질 때 낸다
+        }
+
+        connections_[at].missed = false;
+        // 꺼진 구독자는 다시 켜질 때 스스로 읽는다.
+        if (owner == NoBytecodeIndex || !connection.active ||
+            connection.element != BytecodeElementEvent::Reset) {
+            continue;
+        }
+
+        if (auto queued = QueueForHandler(connection.subscriber, *connection.module,
+                                          connection.handler, connection.key);
+            !queued) {
+            return queued;
         }
     }
 

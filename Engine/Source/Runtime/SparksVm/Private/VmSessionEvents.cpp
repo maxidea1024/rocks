@@ -157,6 +157,11 @@ VmFaultKind VmSession::Enqueue(uint64 publisher, const VmEventKey& key,
         // 같은 루트의 미전달 항목을 폐기한다(SL 5.4절).
         for (usize at = queueHead_; at < queue_.Size(); ++at) {
             if (queue_[at].root == root) {
+                droppedElementEvents_ +=
+                    queue_[at].publisher != 0 &&
+                            (queue_[at].element != BytecodeElementEvent::None || queue_[at].reset)
+                        ? 1
+                        : 0;
                 DiscardQueued(queue_[at]); // 전달하지 않는다
             }
         }
@@ -398,6 +403,10 @@ VmFaultKind VmSession::RecordWrite(uint32 instance, const VmLinkedModule* module
     write.key = key;
     write.module = module;
     write.elements = bank == VmEventBufBank && IsNetContainer(instance, at);
+    if (write.elements && !publishes) {
+        NoteMissedElements(instance, key);
+    }
+
     write.bank = bank;
     write.at = at;
     write.slots = slots;
@@ -516,28 +525,39 @@ Result<void> VmSession::Reconnect(uint32 instance, const VmEventKey& field, uint
                 continue;
             }
 
-            ErrorCode error = ErrorCode::None;
-            const uint64 root = currentRoot_ == 0 ? nextRoot_++ : currentRoot_;
-            const VmFaultKind fault =
-                Enqueue(instances_[instance].handle, module.keys_[ref], &module, NoBytecodeIndex,
-                        currentDepth_ + 1, root, Span<const uint64>(), Span<const uint64>(),
-                        Span<VmBuffer* const>(), error);
-            if (error != ErrorCode::None) {
-                return Result<void>::Failure(error);
-            }
-
-            // 상한(큐·연쇄)에 걸리면 이 한 번은 버린다(조각은 이미 끝났다 — fault를 낼 명령이
-            // 없다).
-            if (fault == VmFaultKind::None) {
-                Item& item = queue_[queue_.Size() - 1];
-                item.target = instance;
-                item.targetSerial = instances_[instance].serial;
-                item.targetModule = &module;
-                item.targetHandler = index;
+            if (auto queued = QueueForHandler(instance, module, index, module.keys_[ref]);
+                !queued) {
+                return queued;
             }
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> VmSession::QueueForHandler(uint32 instance, const VmLinkedModule& module,
+                                        uint32 handler, const VmEventKey& key) noexcept {
+    ErrorCode error = ErrorCode::None;
+    const uint64 root = currentRoot_ == 0 ? nextRoot_++ : currentRoot_;
+    const VmFaultKind fault =
+        Enqueue(instances_[instance].handle, key, &module, NoBytecodeIndex, currentDepth_ + 1, root,
+                Span<const uint64>(), Span<const uint64>(), Span<VmBuffer* const>(), error);
+    if (error != ErrorCode::None) {
+        return Result<void>::Failure(error);
+    }
+
+    if (fault != VmFaultKind::None) {
+        const bool element =
+            module.Module().handlers[handler].element != BytecodeElementEvent::None;
+        droppedElementEvents_ += element ? 1 : 0;
+        return Result<void>::Success();
+    }
+
+    Item& item = queue_[queue_.Size() - 1];
+    item.target = instance;
+    item.targetSerial = instances_[instance].serial;
+    item.targetModule = &module;
+    item.targetHandler = handler;
     return Result<void>::Success();
 }
 
@@ -624,6 +644,10 @@ Result<void> VmSession::EndFragment() noexcept {
     writes_.Clear();
     writeValues_.Clear();
     writeBuffers_.Clear();
+    if (status && missedElements_ && !suppressWrites_) {
+        status = SendMissedResets();
+    }
+
     return status;
 }
 
@@ -1129,12 +1153,19 @@ Result<void> VmSession::Drain() noexcept {
                 continue;
             }
 
-            // 동시 실행 상한: 새 handler 실행을 건너뛰고 센다(fault 아님 — SL 9.3절).
-            if (ExecutionsFull(connection.subscriber)) {
+            // 동시 실행 상한: 새 handler 실행을 건너뛰고 센다(fault 아님 — SL 9.3절). 원소 이벤트와
+            // Reset의 handler는 멈출 수 없어(7b-D34) 상한을 채우지 않고, 건너뛰면 목록이 어긋난다.
+            if (handler.element == BytecodeElementEvent::None &&
+                ExecutionsFull(connection.subscriber)) {
                 ++skippedExecutions_;
                 TraceSkip(connection.subscriber, VmTraceSkip::ExecutionsFull, connection.module,
                           handler.function);
                 continue;
+            }
+
+            if (handler.element == BytecodeElementEvent::Reset) {
+                RestartElementListening(connection.subscriber, *connection.module,
+                                        connection.handler);
             }
 
             currentDepth_ = item.depth;

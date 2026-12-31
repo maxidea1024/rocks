@@ -63,6 +63,9 @@ constexpr bool VmIsList(VmBufferKind kind) noexcept {
 // 원소에 새로 주는 ID의 상한이다(엔진 NetSequence::LastId와 같다). 다음 번호가 이보다 크면 모든
 // 원소에 1부터 새로 매긴다. 받은 원소의 ID는 이보다 클 수 있다.
 inline constexpr uint32 VmLastElementId = uint32{1} << 31;
+// 필드에 쓰는 버퍼의 다음 번호가 필드의 것보다 이보다 많이 작으면 모든 원소에 번호를 새로 매긴
+// 버퍼다(새 번호는 원소 수를 넘지 않는다). 그 밖에 작은 것은 앞서 읽은 버퍼다.
+inline constexpr uint32 VmElementIdRestartGap = uint32{1} << 30;
 
 // 단일 버퍼의 원소 수·byte 상한이다(SparksVm 2.2절).
 inline constexpr uint64 MaxBufferElements = 16777216;

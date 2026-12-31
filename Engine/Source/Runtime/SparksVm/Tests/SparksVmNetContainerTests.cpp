@@ -3,6 +3,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
+#include "../Private/VmValues.h"
 #include "VmTestSupport.h"
 
 // NetArray 버퍼 시험이다(Docs/Design/ScriptRuntime/56-EI7b.ko.md 56.6절, EI7b2a): 연산마다 원소
@@ -260,6 +261,36 @@ TEST(SparksVmNetContainer_RenumbersPastTheLastId) {
     CHECK(lists.Apply(list, lists.insert, {0, 5}) == VmFaultKind::None);
     CHECK(Holds(list, 6, {{1, 5}, {2, 10}, {3, 20}, {4, 30}, {5, 40}}));
     lists.execution.Release(list);
+}
+
+// 한 필드에 배치가 다른 버퍼를 쓰는 bytecode도 메모리를 잘못 읽지 않고 다른 값으로 본다.
+TEST(SparksVmNetContainer_OtherLayoutsAreDifferentValues) {
+    SystemAllocator allocator;
+    VmExecution execution(allocator);
+    auto text = execution.NewString("a");
+    REQUIRE(text);
+    const uint64 number[] = {1};
+    const uint64 pair[] = {1, 2};
+    const uint64 word[] = {BufferBits(text.Value())};
+    VmBuffer* buffers[] = {
+        execution.NewContainer(VmBufferKind::NetArray, IntMarker, number).Value(),
+        execution.NewContainer(VmBufferKind::NetArray, TextMarker, word).Value(),
+        execution
+            .NewContainer(VmBufferKind::NetArray, EncodeContainerMarker(ScalarBank, 2, 0, 0), pair)
+            .Value(),
+        execution.NewContainer(VmBufferKind::Array, IntMarker, number).Value()};
+    for (const VmBuffer* const left : buffers) {
+        for (const VmBuffer* const right : buffers) {
+            CHECK(VmNetValuesSame(left, right, execution, allocator) == (left == right));
+        }
+    }
+
+    for (VmBuffer* const buffer : buffers) {
+        execution.Release(buffer);
+    }
+
+    execution.Release(text.Value());
+    CHECK(execution.LiveBuffers() == 0);
 }
 
 TEST(SparksVmNetContainer_WholeWritesKeepIdsByPosition) {

@@ -710,8 +710,8 @@ public:
     // 7b-D24).
     static constexpr uint32 MaxElementEvents = 4096;
 
-    // 상한·큐·메모리 때문에 원소 이벤트를 내지 못하고 `Reset`을 낸 횟수다(누적 — 필드와 조각마다
-    // 한 번).
+    // 상한·큐·메모리 때문에 원소 이벤트를 내지 못하고 `Reset`을 낸 횟수(필드와 조각마다 한 번)에,
+    // 큐·연쇄 상한으로 버린 원소 이벤트와 `Reset`의 수를 더한 것이다(누적).
     uint64 DroppedElementEvents() const noexcept {
         return droppedElementEvents_;
     }
@@ -1350,6 +1350,9 @@ private:
         // 활성이 된 때의 itemSequence_다(만들 때와 다시 켤 때 새로 매긴다 — 7b-D33). 원소 이벤트는
         // 자기보다 먼저 활성이 된 연결에만 간다.
         uint64 activeSince = 0;
+        // 발행자가 이벤트를 내지 않는 문맥에서 이 필드를 썼다. 발행자가 활성이면 조각 끝에 Reset을
+        // 한 번 낸다(7b-D35). 원소 이벤트와 Reset 연결만 쓴다.
+        bool missed = false;
         // 구독 instance의 handle이다(host 통지 — 미룬 해제 때 번호가 다시 쓰였을 수 있다, c3-D1).
         uint64 subscriberHandle = 0;
     };
@@ -1476,6 +1479,19 @@ private:
     // 방금 켜진 instance의 원소 이벤트 연결에 활성 순번을 새로 매기고, 이 조각에서 이미 쓴 필드면
     // 지금 값을 baselines_에 둔다. 실패는 할당자 오류다.
     Result<void> StartElementListening(uint32 instance) noexcept;
+    // 이벤트를 내지 않는 문맥이 instance의 표준 복제 컨테이너 필드 key를 썼다고 듣는 연결에
+    // 적는다(7b-D35).
+    void NoteMissedElements(uint32 instance, const VmEventKey& key) noexcept;
+    // 적어 둔 연결 가운데 발행자가 활성인 것에 Reset을 낸다. 실패는 할당자 오류다.
+    Result<void> SendMissedResets() noexcept;
+    // handler 하나에만 가는 항목을 넣는다(경로 소스가 바뀐 Changed·Reset, 놓친 Reset). 상한에 걸려
+    // 넣지 못하면 버린다: 조각이 끝난 뒤라 fault를 낼 명령이 없다. 실패는 할당자 오류다.
+    Result<void> QueueForHandler(uint32 instance, const VmLinkedModule& module, uint32 handler,
+                                 const VmEventKey& key) noexcept;
+    // Reset handler가 목록을 다시 읽기 직전이다: 이미 큐에 있는 그 필드의 원소 이벤트는 이 구독자가
+    // 받지 않는다(7b-D33).
+    void RestartElementListening(uint32 instance, const VmLinkedModule& module,
+                                 uint32 handler) noexcept;
     // instance의 필드에서 뜬 baselines_를 놓는다(NoBytecodeIndex면 전부).
     void DropBaselines(uint32 instance) noexcept;
     // 조각 끝: 표준 복제 컨테이너 필드 하나의 원소 이벤트를 큐에 넣는다(지움 → 더함 → 바뀜). 듣는
@@ -1733,6 +1749,8 @@ private:
     VmSessionBudgets budgets_;
     uint64 droppedConnections_ = 0;
     uint64 droppedElementEvents_ = 0;
+    // 활성 발행자의 missed인 연결이 있을 수 있다(조각 끝이 살핀다).
+    bool missedElements_ = false;
     uint64 skippedExecutions_ = 0;
     // native 발행(d1-D5).
     Array<Item> inbox_;

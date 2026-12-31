@@ -377,10 +377,11 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
                     VmBuffer*& from = get ? buffers[slot] : banks.b[at + slot];
                     VmBuffer*& to = get ? banks.b[at + slot] : buffers[slot];
                     // 필드의 다음 원소 ID는 줄지 않는다(7b-D13). 레지스터의 값이 앞서 읽은 것이면
-                    // 그 사이에 필드가 쓴 번호를 모른다.
+                    // 그 사이에 필드가 쓴 번호를 모른다. 번호를 1부터 새로 매긴 버퍼는 그대로 둔다.
                     if (!get && from != nullptr && to != nullptr &&
                         from->kind == VmBufferKind::NetArray &&
-                        from->nextElementId < to->nextElementId) {
+                        from->nextElementId < to->nextElementId &&
+                        to->nextElementId - from->nextElementId <= VmElementIdRestartGap) {
                         from->nextElementId = to->nextElementId;
                     }
 
