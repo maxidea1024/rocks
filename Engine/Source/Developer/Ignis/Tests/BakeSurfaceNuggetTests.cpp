@@ -2,6 +2,7 @@
 // 둘째 추출은 평가하지 않음(메모리·디스크), 깨진 값은 다시 평가, 키 항목마다 닿는 표면만 다시 평가,
 // clip·two-sided만 바꾸면 적중하고 장면에는 새 값이 담김. 텍스처 항목은
 // BakeMaterialTextureExtractTests.cpp가 본다.
+#include "ExtractBothWays.h"
 #include "../Private/Extract/ExtractSurfaceNuggets.h"
 #include "../Private/Surface/BakeSurfaceEvaluate.h"
 #include "../Private/Surface/BakeSurfacePlan.h"
@@ -36,7 +37,7 @@ constexpr Vec3d MovedIsm(2500.0, 100.0, 0.0);
 bool ExtractCached(Fixture& fixture, NuggetScene& nuggets, BakeExtractResult& out) noexcept {
     BakeExtractOptions options = fixture.Options();
     options.nuggets = nuggets.cache.Get();
-    const bool extracted = ExtractBakeScene(fixture.GetWorld(), options, out).IsOk();
+    const bool extracted = ExtractBothWays(fixture.GetWorld(), options, out).IsOk();
     PrintDiagnostics(out);
     return extracted && out.status == BakeExtractStatus::Ok;
 }

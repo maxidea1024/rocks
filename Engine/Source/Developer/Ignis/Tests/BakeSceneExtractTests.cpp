@@ -4,6 +4,7 @@
 // 원본), LOD, 부분 굽기, 거울 변환, half UV, 연 패키지 닫기, 텍스처 풀기(하늘 cube 면·회전·상자
 // 평균·쿠킹 데이터·IES·IGN030)와 장면 파일 왕복(IG3d3), ISM 가림 인스턴스와 Terrain IGN010(IG3e1).
 // Terrain 가림 메시는 IG3e2 시험이다.
+#include "ExtractBothWays.h"
 #include "AdoptLevelCopy.h"
 #include "IgnisExtractFixture.h"
 
@@ -2204,7 +2205,7 @@ TEST(BakeSceneExtract_LowQualityFollowsOption) {
     for (const bool isSupported : {true, false}) {
         options.supportLowQualityLightmaps = isSupported;
         BakeExtractResult result;
-        REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, result));
+        REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result));
         CHECK(result.scene.settings.supportLowQualityLightmaps == isSupported);
     }
 }
@@ -2423,7 +2424,7 @@ TEST(BakeSceneExtract_TextureScheduler) {
     BakeExtractOptions parallel = fixture.Options();
     parallel.scheduler = &workers;
     BakeExtractResult split;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), parallel, split).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), parallel, split).IsOk());
     REQUIRE(workers.Shutdown());
     REQUIRE(serial.scene.sky.HasValue() && split.scene.sky.HasValue());
     const Array<LinearColor>& a = serial.scene.sky.Value().faces;

@@ -1,6 +1,7 @@
 // CapturedScene 하늘의 sky 재질 추출 시험이다(Docs/Design/Ignis 14.14.6·14.14.9절): 진단(IGN005·
 // 021·033·034), 조합과의 관계, 레벨 지문, 취소, 스케줄러와 무관함. 값의 대조는
 // BakeSkyDomeTests.cpp다.
+#include "ExtractBothWays.h"
 #include "IgnisSkyDomeFixture.h"
 
 #include <Base/InitializerList.h>
@@ -194,7 +195,7 @@ TEST(BakeSkyDomeExtract_Fingerprint) {
         const auto extract = [&fixture](bool evaluateSurfaces, BakeExtractResult& out) noexcept {
             BakeExtractOptions options = fixture.Options();
             options.evaluateSurfaces = evaluateSurfaces;
-            return ExtractBakeScene(fixture.GetWorld(), options, out).IsOk() &&
+            return ExtractBothWays(fixture.GetWorld(), options, out).IsOk() &&
                    out.status == BakeExtractStatus::Ok && out.levelFingerprints.Size() == 1;
         };
         BakeExtractResult first;
@@ -277,7 +278,7 @@ TEST(BakeSkyDomeExtract_SchedulerAndCancel) {
     REQUIRE(workers.Start(config));
     BakeExtractOptions parallel = fixture.Options();
     parallel.scheduler = &workers;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), parallel, result).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), parallel, result).IsOk());
     REQUIRE(workers.Shutdown());
     REQUIRE(CapturedSky(result) != nullptr);
     CHECK(SameFaces(*CapturedSky(result), *CapturedSky(serial)));

@@ -54,6 +54,8 @@ struct ShaderFormatFacts;
 
 namespace rocks::bake_extract {
 
+class ExtractGameLane;
+
 // 객체를 아직 EntityRef로 만들지 않은 진단이다(조립 단계가 정렬하고 바꾼다).
 struct PendingDiagnostic {
     IgnisDiagnosticCode code = IgnisDiagnosticCode::NothingToBake;
@@ -374,20 +376,21 @@ struct MaterialRecord {
 };
 
 struct ExtractState {
-    ExtractState(World& extractWorld, const BakeExtractOptions& extractOptions,
+    ExtractState(ExtractGameLane& extractLane, const BakeExtractOptions& extractOptions,
                  Allocator& extractAllocator) noexcept
-        : world(extractWorld), packages(*extractOptions.packages), profile(*extractOptions.profile),
-          scheduler(extractOptions.scheduler), allocator(extractAllocator),
-          meshes(extractAllocator), meshIndex(extractAllocator), meshComponents(extractAllocator),
-          instances(extractAllocator), lights(extractAllocator), skyOnlyLights(extractAllocator),
-          directionals(extractAllocator), atmospheres(extractAllocator), fogs(extractAllocator),
-          clouds(extractAllocator), skyMeshes(extractAllocator), skySkipped(extractAllocator),
+        : lane(extractLane), profile(*extractOptions.profile), scheduler(extractOptions.scheduler),
+          allocator(extractAllocator), meshes(extractAllocator), meshIndex(extractAllocator),
+          meshComponents(extractAllocator), instances(extractAllocator), lights(extractAllocator),
+          skyOnlyLights(extractAllocator), directionals(extractAllocator),
+          atmospheres(extractAllocator), fogs(extractAllocator), clouds(extractAllocator),
+          skyMeshes(extractAllocator), skySkipped(extractAllocator),
           importanceVolumes(extractAllocator), densityVolumes(extractAllocator),
           portals(extractAllocator), skies(extractAllocator), levels(extractAllocator),
           materials(extractAllocator), skyMaterials(extractAllocator),
           translations(extractAllocator), materialTextures(extractAllocator),
-          diagnostics(extractAllocator), formats(extractOptions.formats),
-          instanceOrder(extractAllocator), textureWorkingBytes(extractOptions.textureWorkingBytes),
+          materialTextureDigests(extractAllocator), diagnostics(extractAllocator),
+          formats(extractOptions.formats), instanceOrder(extractAllocator),
+          textureWorkingBytes(extractOptions.textureWorkingBytes),
           surfaceWorkingBytes(extractOptions.surfaceWorkingBytes), nuggets(extractOptions.nuggets),
           evaluateSurfaces(extractOptions.evaluateSurfaces), cancel(extractOptions.cancel) {
     }
@@ -397,8 +400,8 @@ struct ExtractState {
         return !skies.IsEmpty() && skies[0].isCaptured && skies[0].usable;
     }
 
-    World& world;
-    EditorPackageSet& packages;
+    // World와 에디터 패키지는 이것으로만 만진다(14.20.9절 IG-V6a).
+    ExtractGameLane& lane;
     const TargetProfile& profile;
     WorkerScheduler* scheduler = nullptr;
     Allocator& allocator;
@@ -445,6 +448,8 @@ struct ExtractState {
     // 머티리얼이 읽는 텍스처의 검사 결과다(처음 닿은 순 — 텍스처마다 하나). byte는 없다: 표본이
     // 필요한 표면을 굽을 때 빌드한다(결정 IGD58).
     Array<bake_texture::BakeTextureSource> materialTextures;
+    // 같은 번호의 텍스처 해시다(TextureInputDigest). 쓸 수 없는 텍스처는 빈 해시다.
+    Array<ContentHash> materialTextureDigests;
     Array<PendingDiagnostic> diagnostics;
     // 셰이더 형식 정의 사실 표다(추출 인자).
     Span<const shader::ShaderFormatFacts> formats;

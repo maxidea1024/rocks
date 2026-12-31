@@ -2,8 +2,11 @@
 // 함수(원본·쿠킹 데이터의 mip 사슬·OnlyFirstMip·저장 채널·크기)와 추출 진단(IGN034 이유 2–4와
 // 원인·노드, 조합마다 한 번, IGN023 detail 3은 텍스처마다 한 번). 풀 수 없는 합성 참조는 시험이
 // 없다(시험 패키지로는 끊긴 참조를 만들 수 없다 — 14.8.4절과 같다).
+#include "ExtractBothWays.h"
 #include "../Private/Texture/BakeTextureBuild.h"
 #include "../Private/Texture/BakeTextureInput.h"
+#include "../Private/Bulk/BakeBulk.h"
+#include "../Private/Bulk/BakeBulkReader.h"
 #include "../Private/Texture/BakeTextureSource.h"
 #include "IgnisMaterialExtractFixture.h"
 #include "IgnisNuggetScene.h"
@@ -243,6 +246,20 @@ const BakeDiagnostic* FindFor(const BakeExtractResult& result, IgnisDiagnosticCo
     return nullptr;
 }
 
+// 창구 없이 bulk를 읽는다.
+class FileBulkReader final : public bake_bulk::BakeBulkReader {
+public:
+    explicit FileBulkReader(platform::FileSystem& files) noexcept : files_(files) {
+    }
+
+    Result<void> Read(const bake_bulk::BakeBulk& bulk, Array<uint8>& out) noexcept override {
+        return bake_bulk::ReadBakeBulk(files_, bulk, out);
+    }
+
+private:
+    platform::FileSystem& files_;
+};
+
 // 텍스처 하나를 검사하고 빌드한 결과다.
 struct BuiltTexture {
     explicit BuiltTexture(Allocator& allocator) noexcept : source(allocator), texture(allocator) {
@@ -256,8 +273,22 @@ struct BuiltTexture {
     }
 
     bool Build(Fixture& fixture, const bake_texture::BakeTextureOptions& options = {}) noexcept {
+        Array<bake_bulk::BakeBulk> bulks(fixture.env.allocator);
+        if (!bake_texture::LocateBakeTexture(fixture.set, source, options, bulks)) {
+            return false;
+        }
+
+        for (bake_bulk::BakeBulk& bulk : bulks) {
+            if (bulk.state == bake_bulk::BakeBulkState::Unsaved &&
+                !bake_bulk::CopyBakeBulk(fixture.set, bulk)) {
+                return false;
+            }
+        }
+
+        FileBulkReader reader(fixture.set.Files());
         bake_texture::BakeTextureInput input(fixture.env.allocator);
-        return bake_texture::ReadBakeTextureInput(fixture.set, source, options, input, failure)
+        return bake_texture::ReadBakeTextureInput(reader, source, options, bulks.View(), input,
+                                                  failure)
                    .IsOk() &&
                !failure.failed &&
                bake_texture::BuildBakeTexture(fixture.env.allocator, source, input, options,
@@ -615,7 +646,7 @@ TEST(BakeMaterialTextureExtract_BatchesKeepBytes) {
     BakeExtractOptions options = fixture.Options();
     options.textureWorkingBytes = 1;
     BakeExtractResult apart;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, apart).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, apart).IsOk());
     REQUIRE(apart.status == BakeExtractStatus::Ok);
     CHECK(RevisionOf(apart) == RevisionOf(together));
     // 두 텍스처의 밝기가 달라 두 표면도 다르다(같은 텍스처를 잘못 이은 것이 아니다).
@@ -732,7 +763,7 @@ TEST(BakeMaterialTextureExtract_NuggetKeys) {
     BakeExtractOptions options = fixture.Options();
     options.nuggets = nuggets.cache.Get();
     BakeExtractResult first;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, first).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, first).IsOk());
     REQUIRE(first.status == BakeExtractStatus::Ok);
     CHECK(first.surfaceStats.cached == 0);
     for (const Input input : inputs) {
@@ -773,7 +804,7 @@ TEST(BakeMaterialTextureExtract_NuggetKeys) {
 
         REQUIRE(edited);
         BakeExtractResult cached;
-        REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, cached).IsOk());
+        REQUIRE(ExtractBothWays(fixture.GetWorld(), options, cached).IsOk());
         PrintDiagnostics(cached);
         REQUIRE(cached.status == BakeExtractStatus::Ok);
         const uint32 evaluated = cached.surfaceStats.surfaces - cached.surfaceStats.cached;

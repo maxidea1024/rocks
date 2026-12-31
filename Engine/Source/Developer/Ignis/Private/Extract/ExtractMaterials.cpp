@@ -3,6 +3,7 @@
 #include "../Material/BakeMaterialUse.h"
 #include "../Material/BakeMaterialValueBuild.h"
 #include "../Material/BakeSkyProgram.h"
+#include "ExtractGameLane.h"
 #include "ExtractState.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
@@ -26,7 +27,7 @@
 // 머티리얼 번역 연결이다(Docs/Design/Ignis 14.9.1절 IG4a1): 인스턴스 섹션이 쓰는 머티리얼 조합을
 // 모아 lightBake 대상으로 번역하고(같은 variantHash는 한 번), 번역 모듈을 훑어 상태 검사(IGN005·
 // IGN021·IGN033)와 공간 판정을 하고, 조합마다 파라미터·텍스처·컬렉션 값을 만든다(14.9.3절 IG4a3b).
-// 게임 스레드에서 한다(번역 입력 조립이 Registry를 읽는다).
+// 번역은 창구의 일이다(번역 입력 조립이 Registry를 읽는다).
 namespace rocks::bake_extract {
 
 namespace extract_materials {
@@ -442,18 +443,61 @@ Result<void> FinishRecord(MaterialPass& pass, MaterialRecord& record) noexcept {
                                  IgnisDiagnosticSeverity::Info, site->Detail(), site->node);
 }
 
-Result<void> TranslateRecords(MaterialPass& pass, Span<MaterialRecord> records) noexcept {
-    for (MaterialRecord& record : records) {
-        if (auto translated = TranslateRecord(pass, record); !translated) {
-            return translated;
+// 쿠킹 목록을 만든다. 추출하는 동안 바뀌지 않아 조합들이 나눠 쓴다. 오류: 할당 실패, Registry에
+// 이름 표가 없음.
+Result<void> MakeCatalog(ExtractState& state, UniquePtr<MaterialCookCatalog>& out) noexcept {
+    return state.lane.Run(ExtractJobKind::Setup, [&](ExtractGame& game) noexcept -> Result<void> {
+        NamePool* names = game.packages.Registry().Names();
+        if (names == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (auto finished = FinishRecord(pass, record); !finished) {
-            return finished;
+        auto made =
+            UniquePtr<MaterialCookCatalog>::TryMake(state.allocator, state.allocator, *names);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
         }
+
+        out = Move(made.Value());
+        return out->Initialize();
+    });
+}
+
+// 조합들을 용도 하나로 번역한다. 창구의 일 하나가 조합 하나다. 번역 준비 자료는 머티리얼을 빌리므로
+// 조합마다 새로 만든다.
+Result<void> TranslateRecords(ExtractState& state, const MaterialCookCatalog& catalog,
+                              const shader::ShaderFormatFacts& facts, BakeMaterialUse use,
+                              Span<MaterialRecord> records) noexcept {
+    if (records.IsEmpty()) {
+        return Result<void>::Success();
     }
 
-    return Result<void>::Success();
+    // Static sky light의 하늘은 시간이 0이라 시간을 읽는 재질도 정확하다.
+    const bool isStaticSky =
+        state.CapturesSky() && state.skies[0].sky.mobility == BakeLightMobility::Static;
+    bake_material::BakeContextTable table(state.allocator);
+    if (auto built = table.Build(use, isStaticSky); !built) {
+        return built;
+    }
+
+    const material::MaterialTranslationTarget target = BakeTarget(state, facts, use);
+    return state.lane.RunEach(
+        ExtractJobKind::TranslateMaterial, records.Size(),
+        [&](ExtractGame& game, usize index) noexcept -> Result<void> {
+            ObjectRegistry& registry = game.packages.Registry();
+            uint64 opens = 0;
+            EditorDependencyOpener opener(game.packages, opens);
+            const MaterialCookGatherContext gather{&registry, game.packages.Access(), &opener,
+                                                   &catalog.Nodes()};
+            MaterialTranslationPrepared prepared(state.allocator);
+            MaterialPass pass{state,  use,    table,   registry, game.packages.Access(),
+                              opener, gather, catalog, target,   prepared};
+            if (auto translated = TranslateRecord(pass, records[index]); !translated) {
+                return translated;
+            }
+
+            return FinishRecord(pass, records[index]);
+        });
 }
 
 // 하늘에 찍는 sky 재질마다 하늘 용도의 기록을 만든다. 표면 번역을 못 쓰면 진단이 이미 있어 만들지
@@ -514,44 +558,16 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
                              FormatFactsMissing);
     }
 
-    ObjectRegistry& registry = state.packages.Registry();
-    NamePool* names = registry.Names();
-    if (names == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    MaterialCookCatalog catalog(state.allocator, *names);
-    if (auto initialized = catalog.Initialize(); !initialized) {
-        return initialized;
+    UniquePtr<MaterialCookCatalog> catalog;
+    if (auto made = extract_materials::MakeCatalog(state, catalog); !made) {
+        return made;
     }
 
     state.bakeView.deferred = (facts->renderPaths & shader::DeferredShaderRenderPaths) != 0;
     state.bakeView.capabilityTier = facts->capabilityTier;
-    uint64 opens = 0;
-    EditorDependencyOpener opener(state.packages, opens);
-    const MaterialCookGatherContext gather{&registry, state.packages.Access(), &opener,
-                                           &catalog.Nodes()};
     const auto translate = [&](extract_materials::BakeMaterialUse use,
                                Span<MaterialRecord> records) noexcept {
-        if (records.IsEmpty()) {
-            return Result<void>::Success();
-        }
-
-        // Static sky light의 하늘은 시간이 0이라 시간을 읽는 재질도 정확하다.
-        const bool isStaticSky =
-            state.CapturesSky() && state.skies[0].sky.mobility == BakeLightMobility::Static;
-        bake_material::BakeContextTable table(state.allocator);
-        if (auto built = table.Build(use, isStaticSky); !built) {
-            return built;
-        }
-
-        const material::MaterialTranslationTarget target =
-            extract_materials::BakeTarget(state, *facts, use);
-        MaterialTranslationPrepared prepared(state.allocator);
-        extract_materials::MaterialPass pass{
-            state,  use,    table,   registry, state.packages.Access(),
-            opener, gather, catalog, target,   prepared};
-        return extract_materials::TranslateRecords(pass, records);
+        return extract_materials::TranslateRecords(state, *catalog, *facts, use, records);
     };
     if (auto translated =
             translate(extract_materials::BakeMaterialUse::Surface, state.materials.View());

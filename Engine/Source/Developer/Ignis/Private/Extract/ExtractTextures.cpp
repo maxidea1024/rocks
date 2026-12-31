@@ -1,4 +1,8 @@
+#include "../Bulk/BakeBulk.h"
 #include "../Texture/BakeTextureBuild.h"
+#include "../Texture/BakeTextureInput.h"
+#include "CopyUnsavedBulks.h"
+#include "ExtractGameLane.h"
 #include "ExtractParallel.h"
 #include "ExtractState.h"
 #include "LightValues.h"
@@ -16,8 +20,8 @@
 #include <World/Lights/LightProfileBrightness.h>
 
 // 텍스처 풀기 단계다(Docs/Design/Ignis 14.8.4절 "텍스처 풀기" — 결정 IGD39·IGD41): 고른 하늘의
-// cube와 광원의 IES·source texture를 게임 스레드에서 열어 빌드 입력(원본·합성 byte와 유효 설정)을
-// 복사해 두고, 빌드·풀기·다시 표본은 텍스처 단위로 나눠 돈다(scheduler가 있으면 — 결과는 같다).
+// cube와 광원의 IES·source texture를 창구에서 열어 유효 설정과 bulk의 자리를 받아 두고, 읽기·빌드·
+// 풀기·다시 표본은 텍스처 단위로 나눠 돈다(scheduler가 있으면 — 결과는 같다).
 // 원본이 있으면 쿠킹과 같은 빌드에서 손실 부호화만 뺀 값을, 없으면 쿠킹 첫 mip을 풀고 IGN023을
 // 낸다. 검사· 읽기·빌드와 cube 표본은 머티리얼 텍스처와 같은 함수(Private/Texture)를 쓴다.
 namespace rocks::bake_extract {
@@ -46,11 +50,11 @@ uint64 TextureFailureDetail(uint64 texture,
     return texture | (static_cast<uint64>(failure.cause) << DiagnosticCauseShift);
 }
 
-// 풀 텍스처 하나다(에셋 단위 — 같은 에셋을 같은 곳에 쓰는 광원은 한 job을 나눈다). 게임 스레드가
-// 빌드 입력과 해석 정보를 복사해 두므로 빌드·풀기는 Registry 객체를 만지지 않는다.
+// 풀 텍스처 하나다(에셋 단위 — 같은 에셋을 같은 곳에 쓰는 광원은 한 job을 나눈다). 창구에서 해석
+// 정보와 bulk의 자리를 받아 두므로 읽기·빌드·풀기는 Registry 객체를 만지지 않는다.
 struct TextureJob {
     explicit TextureJob(Allocator& allocator) noexcept
-        : lights(allocator), source(allocator), input(allocator), texture(allocator),
+        : lights(allocator), source(allocator), bulks(allocator), texture(allocator),
           faces(allocator) {
     }
 
@@ -65,9 +69,9 @@ struct TextureJob {
     bake_texture::BakeTextureFailure failure;
     // IES 에셋 밝기다(TextureLightProfile).
     LightProfileBrightness brightness;
-    // 검사 결과(source.cooked면 IGN023)와 게임 스레드가 복사한 byte, 푼 첫 mip이다.
+    // 검사 결과(source.cooked면 IGN023)와 읽을 bulk, 푼 첫 mip이다.
     bake_texture::BakeTextureSource source;
-    bake_texture::BakeTextureInput input;
+    Array<bake_bulk::BakeBulk> bulks;
     bake_texture::BakeTexture texture;
     // 다시 표본한 하늘 면(한 변 resolution)이다.
     Array<LinearColor> faces;
@@ -104,11 +108,11 @@ Result<void> ReadAsset(ObjectRegistry& registry, const ObjectAccessContext& acce
     return Result<void>::Success();
 }
 
-// 텍스처 패키지 하나를 열어 job을 채운다(게임 스레드). 열 수 없거나 타입이 다르면 job.failure다.
-Result<void> LoadTexture(ExtractState& state, TextureJob& job) noexcept {
-    ObjectRegistry& registry = state.packages.Registry();
-    const ObjectAccessContext access = state.packages.Access();
-    auto opened = state.packages.Open(job.asset);
+// 텍스처 패키지 하나를 열어 job을 채운다(창구의 일). 열 수 없거나 타입이 다르면 job.failure다.
+Result<void> OpenTexture(ExtractState& state, ExtractGame& game, TextureJob& job) noexcept {
+    ObjectRegistry& registry = game.packages.Registry();
+    const ObjectAccessContext access = game.packages.Access();
+    auto opened = game.Open(job.asset);
     if (!opened) {
         return job.failure.Report(opened.Error());
     }
@@ -124,7 +128,7 @@ Result<void> LoadTexture(ExtractState& state, TextureJob& job) noexcept {
     }
 
     if (auto described = bake_texture::DescribeBakeTexture(
-            state.allocator, state.packages, state.profile, representative.Value(), job.source);
+            state.allocator, game.packages, state.profile, representative.Value(), job.source);
         !described) {
         return described;
     }
@@ -134,8 +138,7 @@ Result<void> LoadTexture(ExtractState& state, TextureJob& job) noexcept {
         return Result<void>::Success();
     }
 
-    return bake_texture::ReadBakeTextureInput(state.packages, job.source, FirstMipOptions,
-                                              job.input, job.failure);
+    return bake_texture::LocateBakeTexture(game.packages, job.source, FirstMipOptions, job.bulks);
 }
 
 // NaN·음수를 0으로 둔다.
@@ -225,16 +228,28 @@ Result<void> ResampleSky(Allocator& allocator, TextureJob& job, const SkyParams&
     return Result<void>::Success();
 }
 
-// job 하나를 빌드(또는 풀기)하고 하늘이면 다시 표본한다(나눠 돌 수 있다 — job 밖을 쓰지 않는다).
-ErrorCode RunJob(Allocator& allocator, TextureJob& job, const SkyParams& sky) noexcept {
-    if (auto built = bake_texture::BuildBakeTexture(allocator, job.source, job.input,
-                                                    FirstMipOptions, job.texture, job.failure);
-        !built) {
+// job의 bulk를 읽어 첫 mip을 빌드(또는 풀기)한다.
+Result<void> BuildJob(ExtractState& state, TextureJob& job) noexcept {
+    bake_texture::BakeTextureInput input(state.allocator);
+    if (auto read = bake_texture::ReadBakeTextureInput(state.lane, job.source, FirstMipOptions,
+                                                       job.bulks.View(), input, job.failure);
+        !read || job.failure.failed) {
+        return read;
+    }
+
+    return bake_texture::BuildBakeTexture(state.allocator, job.source, input, FirstMipOptions,
+                                          job.texture, job.failure);
+}
+
+// job 하나를 빌드하고 하늘이면 다시 표본한다(나눠 돌 수 있다 — job 밖을 바꾸지 않는다).
+ErrorCode RunJob(ExtractState& state, TextureJob& job, const SkyParams& sky) noexcept {
+    auto built = BuildJob(state, job);
+    // 복사해 둔 byte는 더 쓰지 않는다.
+    job.bulks.Reset();
+    if (!built) {
         return built.Error();
     }
 
-    // 입력 byte는 더 쓰지 않는다.
-    job.input = bake_texture::BakeTextureInput(allocator);
     if (job.failure.failed) {
         return ErrorCode::None;
     }
@@ -252,7 +267,7 @@ ErrorCode RunJob(Allocator& allocator, TextureJob& job, const SkyParams& sky) no
         return ErrorCode::None;
     }
 
-    auto resampled = ResampleSky(allocator, job, sky);
+    auto resampled = ResampleSky(state.allocator, job, sky);
     return resampled ? ErrorCode::None : resampled.Error();
 }
 
@@ -324,17 +339,30 @@ Result<void> CollectJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept 
         }
     }
 
-    for (TextureJob& job : jobs) {
-        if (job.failure.failed) {
-            continue;
-        }
+    return Result<void>::Success();
+}
 
-        if (auto loaded = LoadTexture(state, job); !loaded) {
-            return loaded;
+// job마다 텍스처를 열어 검사하고, 파일에 없는 bulk를 복사한다.
+Result<void> OpenJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept {
+    auto opened = state.lane.RunEach(
+        ExtractJobKind::ReadTexture, jobs.Size(), [&](ExtractGame& game, usize index) noexcept {
+            TextureJob& job = jobs[index];
+            return job.failure.failed ? Result<void>::Success() : OpenTexture(state, game, job);
+        });
+    if (!opened) {
+        return opened;
+    }
+
+    Array<bake_bulk::BakeBulk*> bulks(state.allocator);
+    for (TextureJob& job : jobs) {
+        for (bake_bulk::BakeBulk& bulk : job.bulks) {
+            if (auto pushed = bulks.TryPushBack(&bulk); !pushed) {
+                return pushed;
+            }
         }
     }
 
-    return Result<void>::Success();
+    return CopyUnsavedBulks(state.lane, ExtractJobKind::ReadTexture, bulks.View());
 }
 
 // 빌드·풀기·다시 표본을 돈다(scheduler가 있으면 job 단위로 나눠서).
@@ -350,11 +378,11 @@ Result<void> RunJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept {
 
     return RunExtractTasks(state, jobs.Size(), [&](usize index) noexcept {
         TextureJob& job = jobs[index];
-        return job.failure.failed ? ErrorCode::None : RunJob(state.allocator, job, sky);
+        return job.failure.failed ? ErrorCode::None : RunJob(state, job, sky);
     });
 }
 
-// 하늘 job 결과를 넣고 진단을 낸다(게임 스레드).
+// 하늘 job 결과를 넣고 진단을 낸다.
 Result<void> ApplySky(ExtractState& state, TextureJob& job) noexcept {
     SkyRecord& record = state.skies[0];
     if (job.failure.failed) {
@@ -378,16 +406,10 @@ Result<void> ApplySky(ExtractState& state, TextureJob& job) noexcept {
     return Result<void>::Success();
 }
 
-// IES 테이블(첫 채널)과 그 밝기로 다시 계산한 광원 밝기를 넣는다.
+// IES 테이블(첫 채널)을 넣는다. 밝기는 SetIesBrightness가 다시 계산한다.
 Result<void> SetIesProfile(ExtractState& state, const TextureJob& job,
                            LightRecord& record) noexcept {
     record.iesBrightness = job.brightness;
-    auto brightness = LightBrightness(state.world, record.component, job.brightness);
-    if (!brightness) {
-        return Result<void>::Failure(brightness.Error());
-    }
-
-    record.light.brightness = brightness.Value();
     BakeIesProfile& profile = record.light.iesProfile.Emplace(state.allocator);
     const Array<LinearColor>& texels = job.texture.texels;
     profile.width = job.texture.mips[0].sizeX;
@@ -424,7 +446,7 @@ Result<void> SetSourceTexture(ExtractState& state, const TextureJob& job,
     return Result<void>::Success();
 }
 
-// 광원 텍스처 job의 결과를 그 에셋을 쓰는 광원마다 넣고 진단을 낸다(게임 스레드).
+// 광원 텍스처 job의 결과를 그 에셋을 쓰는 광원마다 넣고 진단을 낸다.
 Result<void> ApplyLightTexture(ExtractState& state, const TextureJob& job) noexcept {
     const bool isIes = job.use == TextureUse::Ies;
     const uint64 detail = isIes ? IesTextureDetail : LightSourceTextureDetail;
@@ -461,6 +483,32 @@ Result<void> ApplyLightTexture(ExtractState& state, const TextureJob& job) noexc
     return Result<void>::Success();
 }
 
+// IES를 쓰는 광원의 밝기를 그 텍스처의 밝기로 다시 계산한다.
+Result<void> SetIesBrightness(ExtractState& state, const Array<TextureJob>& jobs) noexcept {
+    Array<uint32> lights(state.allocator);
+    for (const TextureJob& job : jobs) {
+        if (job.use != TextureUse::Ies || job.failure.failed) {
+            continue;
+        }
+
+        if (auto appended = lights.TryAppend(job.lights.View()); !appended) {
+            return appended;
+        }
+    }
+
+    return state.lane.RunEach(
+        ExtractJobKind::ReadComponent, lights.Size(), [&](ExtractGame& game, usize index) noexcept {
+            LightRecord& record = LightAt(state, lights[index]);
+            auto brightness = LightBrightness(game.world, record.component, record.iesBrightness);
+            if (!brightness) {
+                return Result<void>::Failure(brightness.Error());
+            }
+
+            record.light.brightness = brightness.Value();
+            return Result<void>::Success();
+        });
+}
+
 } // namespace
 
 } // namespace extract_textures
@@ -469,6 +517,10 @@ Result<void> ResolveTextures(ExtractState& state) noexcept {
     Array<extract_textures::TextureJob> jobs(state.allocator);
     if (auto collected = extract_textures::CollectJobs(state, jobs); !collected) {
         return collected;
+    }
+
+    if (auto opened = extract_textures::OpenJobs(state, jobs); !opened) {
+        return opened;
     }
 
     if (auto ran = extract_textures::RunJobs(state, jobs); !ran) {
@@ -484,7 +536,7 @@ Result<void> ResolveTextures(ExtractState& state) noexcept {
         }
     }
 
-    return Result<void>::Success();
+    return extract_textures::SetIesBrightness(state, jobs);
 }
 
 } // namespace rocks::bake_extract

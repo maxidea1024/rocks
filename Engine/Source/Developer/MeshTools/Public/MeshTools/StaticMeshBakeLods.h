@@ -11,6 +11,7 @@ class NamePool;
 class Package;
 class PackageBulkSource;
 class StaticMesh;
+class StaticMeshBakeInput;
 struct StaticMeshLodAdjustment;
 
 // 정적 메시의 굽기 LOD 자료를 빌드한다(Docs/Design/Ignis 14.8.4절 — 정적 조명 굽기 추출). out에
@@ -52,6 +53,14 @@ ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh,
 ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh,
                                                          PackageBulkSource& bulk, NamePool& names,
                                                          const StaticMeshLodAdjustment& adjustment,
+                                                         Array<StaticMeshBuildResult>& out,
+                                                         MeshDiagnostic* failure = nullptr,
+                                                         uint32* failedLod = nullptr) noexcept;
+
+// 미리 읽어 둔 입력으로 같은 빌드를 한다. 메시와 패키지를 만지지 않는다. 오류: 읽은 적이 없는 입력
+// InvalidArgument, 나머지는 위와 같다. 스레드: bulk 원본을 쓰는 스레드면 어디서나 된다.
+ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshBakeLods(const StaticMeshBakeInput& input,
+                                                         PackageBulkSource& bulk, NamePool& names,
                                                          Array<StaticMeshBuildResult>& out,
                                                          MeshDiagnostic* failure = nullptr,
                                                          uint32* failedLod = nullptr) noexcept;

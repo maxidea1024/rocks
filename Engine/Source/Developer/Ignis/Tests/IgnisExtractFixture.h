@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ExtractBothWays.h"
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "IgnisTestMaterials.h"
 #include "IgnisTestScenes.h"
@@ -263,7 +264,7 @@ struct Fixture {
                            Span<const ObjectHandle> levels = {}) noexcept {
         BakeExtractOptions options = Options();
         options.buildLevels = levels;
-        return ExtractBakeScene(*target.world, options, out);
+        return ExtractBothWays(*target.world, options, out);
     }
 
     LightBakeKey KeyOf(ObjectHandle object) noexcept {

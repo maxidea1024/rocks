@@ -2,26 +2,16 @@
 #include "ExtractParallel.h"
 #include "ExtractState.h"
 #include "LightmapReceiver.h"
+#include "LoadMeshes.h"
 #include "SkyTargets.h"
 
-#include <AssetDatabase/EditorPackageSet.h>
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
-#include <Mesh/StaticMesh/StaticMesh.generated.h>
-#include <Mesh/StaticMesh/StaticMesh.h>
-#include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <MeshTools/LightmapUvCheck.h>
 #include <MeshTools/LightmapUvLodCompare.h>
-#include <MeshTools/StaticMeshBakeLods.h>
-#include <MeshTools/StaticMeshBakeShapeKey.h>
 #include <MeshTools/StaticMeshLightmapRules.h>
-#include <MeshTools/StaticMeshLodAdjustment.h>
-#include <Object/ObjectRegistry.h>
 
-// 메시 단계다(Docs/Design/Ignis 14.8.4절 "원본 열기"·"메시 인스턴스" 2–5항): 메시 에셋마다 에디터
-// 패키지 집합에서 열어 굽기 LOD를 빌드하고(게임 스레드), 라이트맵 UV 검사·LOD 공유 대조를
-// 나눠 돌리고(scheduler), 스플라인으로 휘는 컴포넌트의 메시를 만든 뒤, 컴포넌트마다 라이트맵 조건을
-// 판정해 인스턴스를 만든다.
+// 메시 단계다(Docs/Design/Ignis 14.8.4절 "원본 열기"·"메시 인스턴스" 2–5항): 메시 에셋마다 굽기
+// LOD를 빌드하고(LoadMeshes), 라이트맵 UV 검사·LOD 공유 대조를 나눠 돌리고(scheduler), 스플라인으로
+// 휘는 컴포넌트의 메시를 만든 뒤, 컴포넌트마다 라이트맵 조건을 판정해 인스턴스를 만든다.
 namespace rocks::bake_extract {
 
 namespace extract_meshes {
@@ -30,139 +20,6 @@ namespace {
 
 // 너무 작은 해상도의 상한이다(1–3 — IGN015).
 constexpr int32 SmallLightmapResolution = 3;
-
-// 진단이 아니라 실패로 돌려줄 오류다(할당 실패). 나머지 열기·빌드 오류는 IGN032로 바꾼다.
-bool IsHardFailure(ErrorCode error) noexcept {
-    return error == ErrorCode::OutOfMemory;
-}
-
-// 에디터 객체가 담긴 패키지의 에셋 id다(없거나 찾을 수 없으면 빈 값).
-AssetId AssetOfObject(EditorPackageSet& packages, ObjectHandle object) noexcept {
-    if (object.IsNull()) {
-        return AssetId{};
-    }
-
-    auto outermost = packages.Registry().GetOutermost(packages.Access(), object);
-    if (!outermost) {
-        return AssetId{};
-    }
-
-    const EditorPackageInfo* info = packages.FindByPackage(outermost.Value());
-    return info != nullptr ? info->id : AssetId{};
-}
-
-// 열린 메시에서 굽기 LOD·슬롯 머티리얼·제약 값을 읽는다.
-Result<void> ReadMesh(MeshAsset& asset, const StaticMesh& mesh, const Package& package,
-                      EditorPackageSet& packages, const TargetProfile& profile) noexcept {
-    NamePool* names = packages.Registry().Names();
-    if (names == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (mesh.sourceLods.IsEmpty()) {
-        asset.empty = true;
-        return Result<void>::Success();
-    }
-
-    // 쿠킹과 같은 LOD를 굽는다(LOD 그룹의 플랫폼 보정 — Docs/Design/MeshAnimationAssets 5.8.3절).
-    auto adjustment = FindStaticMeshLodAdjustment(profile, *names, mesh);
-    if (!adjustment) {
-        return Result<void>::Failure(adjustment.Error());
-    }
-
-    if (auto built = BuildStaticMeshBakeLods(mesh, package, *names, adjustment.Value(), asset.lods);
-        !built) {
-        if (IsHardFailure(built.Error())) {
-            return built;
-        }
-
-        asset.failure = MeshBuildFailed;
-        return Result<void>::Success();
-    }
-
-    auto shapeKey = ComputeStaticMeshBakeShapeKey(packages.Registry(), packages.Access(), mesh,
-                                                  adjustment.Value());
-    if (!shapeKey) {
-        return Result<void>::Failure(shapeKey.Error());
-    }
-
-    asset.shapeKey = shapeKey.Value();
-    if (auto reserved = asset.slotMaterials.TryReserve(mesh.materialSlots.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (usize slot = 0; slot < mesh.materialSlots.Size(); ++slot) {
-        (void)asset.slotMaterials.TryPushBack(
-            AssetOfObject(packages, mesh.materialSlots[slot].material.Handle()));
-    }
-
-    // 제약은 render 경로(빌드한 LOD의 정점·채널 수 — 14.7.3절)로 적용한다.
-    Array<StaticMeshLodUvInfo> infos(asset.lods.GetAllocator());
-    if (auto reserved = infos.TryReserve(asset.lods.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const StaticMeshBuildResult& lod : asset.lods) {
-        (void)infos.TryPushBack(StaticMeshLodUvInfo{lod.VertexCount(), lod.texCoordChannels});
-    }
-
-    const StaticMeshLightmapSettings applied =
-        EnforceStaticMeshLightmapRestrictions(mesh, infos.View());
-    asset.resolution = applied.lightMapResolution;
-    asset.lightmapChannel = static_cast<uint32>(applied.lightMapCoordinateIndex);
-    if (applied.lightMapCoordinateIndex != mesh.lightMapCoordinateIndex) {
-        asset.adjusted |= AdjustedCoordinateIndex;
-    }
-
-    if (applied.lightMapResolution != mesh.lightMapResolution) {
-        asset.adjusted |= AdjustedResolution;
-    }
-
-    asset.materialBounds = asset.lods[0].bounds;
-    asset.shareLods = StaticMeshLodsShareStaticLighting(mesh);
-    const usize lodCount = asset.lods.Size();
-    if (!asset.checks.TryResize(lodCount) || !asset.checkNeeded.TryResize(lodCount) ||
-        !asset.lodMismatch.TryResize(lodCount)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    asset.usable = true;
-    return Result<void>::Success();
-}
-
-// 메시 에셋 하나를 열고 읽는다. 열 수 없거나 StaticMesh가 아니면 failure = 1이다.
-Result<void> LoadMesh(EditorPackageSet& packages, const TargetProfile& profile,
-                      MeshAsset& asset) noexcept {
-    auto opened = packages.Open(asset.asset);
-    if (!opened) {
-        if (IsHardFailure(opened.Error())) {
-            return Result<void>::Failure(opened.Error());
-        }
-
-        asset.failure = MeshOpenFailed;
-        return Result<void>::Success();
-    }
-
-    ObjectRegistry& registry = packages.Registry();
-    const ObjectAccessContext access = packages.Access();
-    auto representative = registry.FindChild(access, opened.Value(), "");
-    auto mesh = representative ? registry.Resolve<StaticMesh>(access, representative.Value())
-                               : Result<Borrow<StaticMesh>>::Failure(representative.Error());
-    auto package = registry.Resolve<Package>(access, opened.Value());
-    if (!mesh || !package) {
-        asset.failure = MeshOpenFailed;
-        return Result<void>::Success();
-    }
-
-    auto meshValue = mesh.Value().Get();
-    auto packageValue = package.Value().Get();
-    if (!meshValue || !packageValue) {
-        asset.failure = MeshOpenFailed;
-        return Result<void>::Success();
-    }
-
-    return ReadMesh(asset, *meshValue.Value(), *packageValue.Value(), packages, profile);
-}
 
 // 컴포넌트의 라이트맵 해상도다(override 반영).
 int32 ResolutionOf(const ExtractState& state, const MeshComponent& component) noexcept {
@@ -512,11 +369,9 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
 } // namespace extract_meshes
 
 Result<void> ResolveMeshes(ExtractState& state) noexcept {
-    // 1) 메시 에셋마다 열고 빌드한다(게임 스레드 — 에디터 객체·패키지 bulk).
-    for (MeshAsset& mesh : state.meshes) {
-        if (auto loaded = extract_meshes::LoadMesh(state.packages, state.profile, mesh); !loaded) {
-            return loaded;
-        }
+    // 1) 메시 에셋마다 읽고 빌드한다.
+    if (auto loaded = LoadMeshes(state); !loaded) {
+        return loaded;
     }
 
     // 2) 라이트맵을 받을 수 있는 컴포넌트가 쓰는 (메시, LOD)만 검사한다.

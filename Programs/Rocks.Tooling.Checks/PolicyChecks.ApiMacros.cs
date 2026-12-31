@@ -343,6 +343,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/IgnisRunner/Private/BakeVolumeFinisher.h",
         "Engine/Source/Developer/IgnisRunner/Private/WorkerPreviewLink.h",
         // 시험이 머티리얼 계산·표면·텍스처·지문·굽기 세션의 조각을 직접 돌린다(EngineModular 링크).
+        "Engine/Source/Developer/Ignis/Private/Bulk/BakeBulk.h",
+        "Engine/Source/Developer/Ignis/Private/Extract/ExtractGameLane.h",
+        "Engine/Source/Developer/Ignis/Private/Extract/ExtractScene.h",
         "Engine/Source/Developer/Ignis/Private/Extract/ExtractSurfaceNuggets.h",
         "Engine/Source/Developer/Ignis/Private/Fingerprint/BakeFingerprints.h",
         "Engine/Source/Developer/Ignis/Private/Lightmap/SplitBakedVolume.h",

@@ -1,6 +1,7 @@
 #include "ExtractBentMeshes.h"
 
 #include "../Fingerprint/BakeFingerprints.h"
+#include "ExtractGameLane.h"
 #include "ExtractParallel.h"
 
 #include <AssetNugget/NuggetKey.h>
@@ -8,6 +9,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
+#include <Core/Optional.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 #include <WorldIntegration/Components/SplineMeshComponent.h>
@@ -70,9 +72,20 @@ Result<SplineMeshCurve> CurveOf(ExtractState& state, const MeshComponent& compon
     const StaticMeshBuildResult& lod = state.meshes[component.mesh].lods[0];
     const ComponentBounds mesh = ToComponentBounds(lod.bounds);
     const ComponentBounds source = ToComponentBounds(BoundsOf(lod.positions));
-    return state.world.With<SplineMeshComponent>(
-        component.component,
-        [&](SplineMeshComponent& value) noexcept { return value.CurveFor(mesh, source); });
+    Optional<SplineMeshCurve> curve;
+    auto read = state.lane.Run(ExtractJobKind::ReadBentMesh, [&](ExtractGame& game) noexcept {
+        auto found = game.world.With<SplineMeshComponent>(
+            component.component,
+            [&](SplineMeshComponent& value) noexcept { return value.CurveFor(mesh, source); });
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        curve = found.Value();
+        return Result<void>::Success();
+    });
+    return read ? Result<SplineMeshCurve>::Success(curve.Value())
+                : Result<SplineMeshCurve>::Failure(read.Error());
 }
 
 // 단위 벡터로 맞춘 휜 방향이다. 길이가 없으면(소스가 0 벡터이거나 단면이 한 점으로 준 자리) 0이다.

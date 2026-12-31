@@ -2,6 +2,7 @@
 // 46.7절): 휜 정점과 방향, 그대로인 UV·색·섹션, 할당, 모양 번호와 나눠 쓰기, 만든 순서와 관계없음,
 // 거울상 삼각형, 빠지는 컴포넌트, 장면 파일 왕복. 지문은 BakeFingerprintTests.cpp,
 // 편집기의 판정은 IgnisValidityTests.cpp에 있다.
+#include "ExtractBothWays.h"
 #include "IgnisSplineMeshFixture.h"
 
 using namespace rocks;
@@ -359,7 +360,7 @@ TEST(SplineMeshBake_SceneFileAndScheduler) {
     BakeExtractOptions options = fixture.Options();
     options.scheduler = &scheduler;
     BakeExtractResult shared;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, shared).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, shared).IsOk());
     REQUIRE(scheduler.Shutdown());
     CHECK(RevisionOf(shared) == RevisionOf(result));
 }

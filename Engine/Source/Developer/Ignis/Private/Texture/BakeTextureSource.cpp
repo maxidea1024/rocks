@@ -35,15 +35,22 @@ IrTextureKind KindOf(TextureDimension dimension) noexcept {
     return IrTextureKind::Texture2D;
 }
 
-// object의 바깥 끝 패키지 handle이다(이미 열려 있으면 그대로다).
-Result<ObjectHandle> OpenPackageOf(EditorPackageSet& packages, ObjectHandle object) noexcept {
+// object의 바깥 끝 패키지를 열고(이미 열려 있으면 그대로다) id를 돌려준다.
+Result<AssetId> OpenPackageOf(EditorPackageSet& packages, ObjectHandle object) noexcept {
     auto id = OutermostPackageId(packages.Registry(), packages.Access(), object);
     if (!id) {
-        return Result<ObjectHandle>::Failure(id.Error());
+        return id;
     }
 
-    return id.Value().IsNull() ? Result<ObjectHandle>::Failure(ErrorCode::NotFound)
-                               : packages.Open(id.Value());
+    if (id.Value().IsNull()) {
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto opened = packages.Open(id.Value()); !opened) {
+        return Result<AssetId>::Failure(opened.Error());
+    }
+
+    return id;
 }
 
 bool HasSource(const TextureSource& source) noexcept {

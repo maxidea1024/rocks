@@ -428,9 +428,9 @@ TEST(BakeMaterialValues_InstanceChainOverrides) {
 
     // 텍스처 slot은 override를 반영한다(leaf는 middle 것을 물려받는다).
     REQUIRE(root.values.slotTextures.Size() == 1 && leaf.values.slotTextures.Size() == 1);
-    CHECK(root.values.slotTextures[0] == scene.Representative(BrickId));
-    CHECK(middle.values.slotTextures[0] == stone);
-    CHECK(leaf.values.slotTextures[0] == stone);
+    CHECK(root.values.slotTextures[0] == BrickId);
+    CHECK(middle.values.slotTextures[0] == StoneId);
+    CHECK(leaf.values.slotTextures[0] == StoneId);
 }
 
 // 그래프가 같고 파라미터 기본값만 다른 두 루트는 번역을 나누고 값은 각자 것이다. 다른 그래프의

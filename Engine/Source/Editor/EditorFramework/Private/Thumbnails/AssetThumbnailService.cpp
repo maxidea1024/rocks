@@ -48,8 +48,16 @@ AssetThumbnailService::AssetThumbnailService(Allocator& allocator, Sources&& sou
       editRevision_(sources_.editRevision.IsBound() ? sources_.editRevision.Execute() : 0),
       extensionRevision_(sources_.extensions.AssetThumbnailRevision()) {
     if (sources_.packages != nullptr) {
-        sources_.packages->SetOutsideReadStop(
+        auto added = sources_.packages->AddOutsideReadStop(
             Delegate<void()>::CreateLambda([this]() noexcept { StopWork(); }));
+        if (added) {
+            readStop_ = added.Value();
+        } else {
+            Log::Error(
+                LogEditorFramework,
+                "The asset thumbnails cannot be told to stop reading before a move ({Error})",
+                ErrorCodeName(added.Error()));
+        }
     }
 }
 
@@ -59,7 +67,7 @@ AssetThumbnailService::~AssetThumbnailService() noexcept {
     }
 
     if (sources_.packages != nullptr) {
-        sources_.packages->SetOutsideReadStop({});
+        sources_.packages->RemoveOutsideReadStop(readStop_);
     }
 
     DropPainting();
