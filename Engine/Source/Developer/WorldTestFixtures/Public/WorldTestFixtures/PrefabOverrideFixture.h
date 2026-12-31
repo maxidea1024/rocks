@@ -21,7 +21,8 @@
 // - PrefabOverrideTag: InstancedStruct에 담는 struct다.
 // - PrefabOverrideActor: 단위 종류마다 하나씩 둔 Actor다(단일 값·struct 멤버·Atomic·배열·Optional·
 //   InstancedStruct·참조·Set·단일 값 Map·값 struct Map·Registry Map·복제 제외 필드, key 항목이
-//   겨누는 Transient·복제 제외 Set, 값 종류별 단일 값 Map, 문자열 key Set·Name key Map).
+//   겨누는 Transient·복제 제외 Set, 값 종류별 단일 값 Map, 문자열 key Set·Name key Map, 묶어
+//   저장하는 struct 배열).
 // - PrefabOverrideNote: Component가 아닌 Inner 객체다(Actor 아래 추가 노드 — 소유 목록에 붙지
 // 않는다).
 namespace rocks::world_fixture {
@@ -58,7 +59,7 @@ public:
         : Actor(allocator), numbers(allocator), markers(allocator), scores(allocator),
           byKey(allocator), named(allocator), transientMarkers(allocator),
           skippedMarkers(allocator), weights(allocator), ratios(allocator), ids(allocator),
-          labels(allocator), words(allocator), nameScores(allocator) {
+          labels(allocator), words(allocator), nameScores(allocator), points(allocator) {
     }
 
     ROCKS_PROPERTY() int32 value = 0;
@@ -88,6 +89,9 @@ public:
     // 문자열 key다(명시 key 정규형 byte = 저장 Record key byte — Name은 표시 문자열, PF4e2).
     ROCKS_PROPERTY() OrderedSet<String> words;
     ROCKS_PROPERTY() OrderedMap<Name, int32> nameScores;
+    // 본문에 묶음으로 저장하는 배열이다(Docs/Design/PackedStructArray.ko.md 6.2절 — override 값은
+    // 태그형이다).
+    ROCKS_PROPERTY(Packed) Array<PrefabOverridePoint> points;
 };
 
 ROCKS_CLASS()

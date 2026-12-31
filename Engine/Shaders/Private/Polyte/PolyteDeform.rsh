@@ -49,10 +49,11 @@ float3 DeformPolytePosition(PolyteDeform deform, float3 local) {
     return result;
 }
 
-// 앞면이 도는 방향이 반대인가다: 음수 배율과, 곡선이 거울상으로 시작하는 것 가운데 하나만 참일 때다(56.5절).
-bool PolyteIsFlipped(uint row, PolyteDeform deform) {
+// 앞면이 도는 방향이 반대인가다: 음수 배율, 거울상으로 시작하는 곡선, 거울상으로 놓은 부품(PolyteAttachmentIsMirrored)
+// 가운데 참인 것이 홀수일 때다(56.5절, Docs/Design/Polyte 11.5.3절).
+bool PolyteIsFlipped(uint row, PolyteDeform deform, bool attachedMirrored) {
     const uint flags = (uint)polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneCurrentPositionFloat4].w;
     const bool negative = (flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
     const bool mirrored = deform.bends && SplineMeshFacingSign(deform.spline) < 0.0;
-    return negative != mirrored;
+    return (negative != mirrored) != attachedMirrored;
 }

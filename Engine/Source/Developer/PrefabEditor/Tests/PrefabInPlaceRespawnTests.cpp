@@ -185,6 +185,40 @@ TEST(PrefabInPlace_NodeAddedRespawns) {
     CHECK(!scene.Node(result.current, EntityOf(scene.Edit(), extra)).IsNull());
 }
 
+// 묶어 저장하는 배열(Packed)이 원형에서 바뀌면 고치지 않은 인스턴스는 다시 spawn해 새 원형 값을
+// 받는다(struct 원소 배열은 저장 형식과 상관없이 제자리로 재생하지 못하는 값이다 — 16장 C3). 고친
+// 인스턴스는 그 단위를 쓸 일이 없어 제자리이고 제 값을 지킨다. 원형 본문은 묶음, 인스턴스 기록은
+// 태그형이라 두 형식의 비교가 틀리면 고치지 않은 배열이 override로 굳는다(Docs/Design/
+// PackedStructArray.ko.md 6.2절).
+TEST(PrefabInPlace_PackedArrayRespawns) {
+    InPlaceScene scene("prefab-in-place-packed");
+    REQUIRE(scene.ready);
+    REQUIRE(SetPoints(scene.Edit(), scene.main, BaseValue));
+    REQUIRE(scene.Resave());
+    auto plain = scene.Place(FirstInstance);
+    auto edited = scene.Place(SecondInstance);
+    REQUIRE((plain && edited));
+    REQUIRE(PointsAre(scene.Edit(), scene.Node(plain.Value(), scene.mainNode), BaseValue));
+    const ObjectHandle editedMain = scene.Node(edited.Value(), scene.mainNode);
+    REQUIRE(!editedMain.IsNull());
+    REQUIRE(SetPoints(scene.Edit(), editedMain, InstanceValue));
+    REQUIRE(SetPoints(scene.Edit(), scene.main, RevisedValue));
+    REQUIRE(scene.Resave());
+
+    LogCount reason(StructureReason);
+    PrefabRebaseResult plainResult(scene.Alloc());
+    REQUIRE(scene.Rebase(plain.Value(), plainResult));
+    CheckRespawn(scene.Prefabs(), plainResult, plain.Value());
+    CHECK(reason.Count() == 1);
+    CHECK(PointsAre(scene.Edit(), scene.Node(plainResult.current, scene.mainNode), RevisedValue));
+
+    PrefabRebaseResult editedResult(scene.Alloc());
+    REQUIRE(scene.Rebase(edited.Value(), editedResult));
+    CheckInPlace(editedResult, edited.Value());
+    CHECK(reason.Count() == 1);
+    CHECK(PointsAre(scene.Edit(), editedMain, InstanceValue));
+}
+
 // 같은 NodeGuid 노드의 타입이 바뀌면 다시 spawn이다.
 TEST(PrefabInPlace_NodeTypeChangedRespawns) {
     InPlaceScene scene("prefab-in-place-node-type");

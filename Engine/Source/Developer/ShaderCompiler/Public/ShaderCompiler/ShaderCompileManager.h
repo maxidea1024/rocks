@@ -19,19 +19,23 @@
 
 // 셰이더 컴파일 관리자와 워커 풀이다(Docs/Design/ShaderSystem 10절, 11.1절 SC4·SC11·SC12, UE
 // FShaderCompilingManager 대응). job마다 전처리 → (system 도구 형식이면) 도구 조회 → 키 → 너겟 일괄
-// 조회 → 미적중을 묶음으로 나눠 워커 채널에 보냄 → 결과 게시 순서로 돈다.
+// 조회 → 미적중을 묶음으로 나눠 워커 채널에 보냄 → 묶음이 끝나는 대로 결과 게시 순서로 돈다.
 //
 // - 조정: Compile을 부른 스레드가 조정한다(너겟 요청을 시작하고 기다린다). 그 스레드는 너겟 요청의
 //   scheduler worker가 아니어야 한다(NuggetRequest.h 계약). 결과는 job 순서 그대로다.
 // - 워커 풀: 채널 workerCount개(기본 DefaultShaderWorkerCount — ShaderSystem 16.4절 SSD82). 워커는
-//   첫 묶음에서 띄운다(찬 캐시는 워커 0개). 미적중은 PlanShaderBatches로 나눈다(회차마다
-//   min(ceil(남은 job / 채널 수), maxBatchJobs)개, 원문 합 maxBatchSourceBytes가 일찍 닫는다).
+//   첫 묶음에서 띄운다(찬 캐시는 워커 0개). 미적중은 전처리 원문이 큰 것부터 PlanShaderBatches로
+//   나누고(회차마다 min(ceil(남은 job / 채널 수), maxBatchJobs)개, 원문 합 maxBatchSourceBytes가
+//   일찍 닫는다), 채널이 함께 쓰는 큐(ShaderWorkerQueue)에서 빈 채널이 하나씩 가져간다(16.7절).
+// - 한 관리자의 Compile·CompileNow는 한 번에 하나다. 여러 스레드가 쓰면 부르는 쪽이 차례를 세운다.
+//   Progress는 도는 동안 아무 스레드에서나 불러도 된다.
 // - 작업 디렉터리: `<workRoot>/<PID>/<n>/`. 시작할 때 자기 `<PID>`를 비우고, 다른 `<PID>` 가운데 그
 //   프로세스가 살아 있지 않은 것을 지운다(PID 재사용으로 살아 보이는 것은 남긴다 — SC4).
 // - 너겟: bucket shader, key = job 키. 값 0(Code)이 없는 적중은 손상으로 다시 컴파일한다.
 //   Miss·Corrupt·DigestChanged·Dropped는 다시 컴파일해 게시, Cancelled는 job 취소, 캐시 실패는
 //   required면 job 오류(CacheFailed)이고 아니면 진단만이다. Put Conflict는 결정성 위반으로 통계를
-//   남긴다. 실패 job은 게시하지 않는다.
+//   남긴다. 실패 job은 게시하지 않는다. 묶음이 끝날 때마다 바로 게시하므로, 도는 중에 프로세스가
+//   죽어도 끝난 셰이더는 다음 실행에서 적중한다(16.7절 SSD110).
 // - 진행(진행 보고 12절): 전체·완료·실패·취소·캐시 적중 job 수와 워커 job 줄의 잠정 완료 수를 원자
 //   계수로 내놓는다(Progress). 묶음이 끝나면 잠정 값을 실제 결과로 바꾼다. Compile마다 control의
 //   sink가 이 호출의 job 수(added 한 번)와 끝난 수(finished — 잠정 완료 포함, 높은 물 표시라 늘
@@ -64,7 +68,9 @@ namespace rocks::shader {
 // 워커 묶음 상한이다(UE BaseEngine.ini [DevOptions.Shaders] MaxShaderJobBatchSize — ShaderSystem
 // 16.4절 SSD82. 워커는 채널마다 살아 있으므로 묶음 크기는 메시지 파일 수만 바꾼다).
 inline constexpr uint32 DefaultShaderBatchJobs = 10;
-inline constexpr usize DefaultShaderBatchSourceBytes = usize{4} * 1024 * 1024;
+// 묶음 하나의 전처리 원문 합 상한이다. 직접광 전체를 담은 원문(280 KiB쯤)이 늘 혼자 묶음이 되는
+// 값이다. 작은 원문은 여럿이 묶인다(16.7절 SSD109).
+inline constexpr usize DefaultShaderBatchSourceBytes = usize{256} * 1024;
 // 너겟 일괄 요청 하나의 항목 상한이다(10절 개정 90). 요청은 항목마다 작업 하나를 내므로 스케줄러
 // 기본 한도(WorkerSchedulerConfig::maxInFlight 256)보다 작아야 한다.
 inline constexpr usize ShaderNuggetRequestItems = 128;
@@ -117,6 +123,14 @@ MakeShaderCompileCounterSink(ProgressCounter& counter) noexcept;
 // 같은 규칙이다 (더 쓰려면 ShaderCompileManagerConfig::workerCount). 예: 20 → 10, 8 → 5, 4 → 3.
 ROCKS_SHADERCOMPILER_API uint32 DefaultShaderWorkerCount(uint32 logicalProcessors) noexcept;
 
+// job을 워커에 보낼 순서다(16.7절 SSD109): 전처리 원문이 큰 것부터이고 같으면 원래 순서다. order는
+// sourceBytes의 색인 목록이다. 원문 크기는 걸릴 시간의 어림이다. 오래 걸리는 job을 먼저 시작해야
+// 끝에 워커 하나만 남아 도는 시간이 짧다. 어림이 틀려도 결과는 같다. 오류: 할당 실패 OutOfMemory.
+//
+// 사용 예: sourceBytes {3, 9, 3} → order {1, 0, 2}.
+ROCKS_SHADERCOMPILER_API Result<void> OrderShaderJobs(Span<const usize> sourceBytes,
+                                                      Array<usize>& order) noexcept;
+
 // 미적중 job(원문 byte 수 sourceBytes, 순서 그대로)을 묶음 크기 목록 sizes로 나눈다(SSD82, UE
 // ShaderCompilerThreadRunnable.cpp NumJobsPerWorker·Min3): 한 회차는 묶음 workers개이고 회차 시작의
 // 목표 크기는 min(ceil(남은 job / workers), maxBatchJobs)다. 원문 합이 maxBatchSourceBytes를 넘을
@@ -143,6 +157,14 @@ struct ShaderFormatSnapshot {
 ROCKS_SHADERCOMPILER_API ShaderFormatStatus
 LoadShaderFormatSnapshot(const char* directory, StringView id, ShaderFormatSnapshot& out) noexcept;
 
+// Compile을 부른 스레드가 부르는 시험 hook이다(제품 코드는 걸지 않는다).
+struct ShaderCompileManagerHooks {
+    // 끝난 묶음의 결과를 너겟 캐시에 넣을 때마다 부른다(16.7절 SSD110). jobs는 이번에 넣은 결과
+    // 수다.
+    void (*stored)(void* context, usize jobs) noexcept = nullptr;
+    void* context = nullptr;
+};
+
 struct ShaderCompileManagerConfig {
     // 결과·메시지·워커 채널 할당자다(여러 스레드의 동시 할당을 받아야 한다).
     Allocator* allocator = nullptr;
@@ -165,6 +187,7 @@ struct ShaderCompileManagerConfig {
     bool testHooks = false;
     // 모든 채널에 거는 시험 hook이다(SC7 held — 제품 코드는 걸지 않는다).
     ShaderWorkerChannelHooks channelHooks{};
+    ShaderCompileManagerHooks hooks{};
 };
 
 struct ShaderCompileJob {
@@ -239,6 +262,9 @@ struct ShaderCompileJobResult {
     String diagnostics;
     // 전처리 결과(키 5행 입력)다.
     PreprocessedShader preprocessed;
+    // 워커가 이 job을 컴파일한 시간이다(ShaderSystem 16.7절 SSD111). 너겟 적중과 워커에 가지 않은
+    // job은 0이다. 실행마다 다르므로 키·너겟·라이브러리에 넣지 않는다.
+    uint64 compileNanoseconds = 0;
 };
 
 // 진행·통계 계수다(원자 — 다른 스레드가 읽어도 된다, 진행 보고 12절).
@@ -253,11 +279,16 @@ struct ShaderCompileProgress {
     uint64 provisional = 0;
     uint64 workersStarted = 0;
     uint64 batches = 0;
+    // 같은 Compile의 앞 job과 키가 같은데 따로 컴파일한 job 수와 그 워커 시간(ns)이다(16.8절
+    // SSD116).
+    uint64 duplicates = 0;
+    uint64 duplicateNanoseconds = 0;
     // 결정성 위반(Put Conflict)·손상 적중(값 0 없음·Corrupt) 수다.
     uint64 conflicts = 0;
     uint64 corruptHits = 0;
     // Compile 단계별 누적 벽시계 시간(ns)이다: job 준비(전처리·키), 너겟 조회, 워커 컴파일,
-    // 게시(너겟 쓰기). 시작 비용을 구간별로 재는 진단이다(Docs/Design/ShaderSystem 16.4절).
+    // 게시(너겟 쓰기). 시작 비용을 구간별로 재는 진단이다(Docs/Design/ShaderSystem 16.4절). 게시는
+    // 워커가 도는 동안에도 하며, 그 시간은 컴파일에서 빼고 게시에 넣는다(합이 벽시계 시간이다).
     uint64 prepareNanoseconds = 0;
     uint64 lookupNanoseconds = 0;
     uint64 compileNanoseconds = 0;

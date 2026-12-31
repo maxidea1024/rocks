@@ -198,11 +198,11 @@ L6:
 
 function Hp.Paths()
   r0 this: Hp
-  b1: Array<string>
-  s2: int [I64]
-  b3: string
-  b4: Array<string>
-  b5: string
+  s1: int [I64]
+  b2: string
+  b3: Array<string>
+  b4: string
+  b5: Array<string>
   r6: World
   r7: AudioSystem
   r8: SoundAsset
@@ -221,15 +221,15 @@ function Hp.Paths()
   s21: int [I64]
   s22: uint8 [U8]
 L0:
-    b1 = GETF r0.Hp.Names    ; 51:9
-    s2 = CALL Hp.Next(r0)    ; 51:15
-    b3 = LOADSTR.PIECE "y"    ; 51:25
-    SETE b1[s2], b3    ; 51:9
-    SETF r0.Hp.Names, b1    ; 51:9
-    b4 = GETF r0.Hp.Names    ; 52:9
-    b5 = LOADSTR.PIECE "x"    ; 52:19
-    CALL.MUT Array.Add(b4, b5)    ; 52:9
-    SETF r0.Hp.Names, b4    ; 52:9
+    s1 = CALL Hp.Next(r0)    ; 51:15
+    b2 = LOADSTR.PIECE "y"    ; 51:25
+    b3 = GETF r0.Hp.Names    ; 51:9
+    SETE b3[s1], b2    ; 51:9
+    SETF r0.Hp.Names, b3    ; 51:9
+    b4 = LOADSTR.PIECE "x"    ; 52:19
+    b5 = GETF r0.Hp.Names    ; 52:9
+    CALL.MUT Array.Add(b5, b4)    ; 52:9
+    SETF r0.Hp.Names, b5    ; 52:9
     r6 = GETF World    ; 53:15
     r7 = GETF r6.World.Audio    ; 53:15
     r8 = GETF r0.Hp.Cue    ; 53:37

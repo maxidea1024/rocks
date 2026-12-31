@@ -53,6 +53,7 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[7] = PolyteBinRemapName;
     names.bufferViews[8] = PolyteDisplacementName;
     names.bufferViews[9] = PolyteInstanceCustomDataName;
+    names.bufferViews[10] = PolyteAttachmentsName;
     names.writableBuffers[0] = PolyteTessellationName;
     names.writableBuffers[1] = PolyteArgumentsName;
     names.writableBuffers[2] = PolyteBinArgumentsName;
@@ -69,7 +70,9 @@ Result<GraphBufferView> RemapOf(RenderGraph& graph,
                : UploadUintBuffer(graph, Span<const uint32>(&NoColumn, 1), "PolyteNoBinRemap");
 }
 
-// 줄마다의 변위 값을 올린다. 변위가 없는 줄은 아무도 읽지 않는다.
+// 줄마다의 변위 값을 올린다. 변위가 없는 줄은 아무도 읽지 않는다. 줄을 함께 쓰면 view마다의 값이
+// 아니라 거리 1 cm에 있는 1 cm가 픽셀 하나인 view의 값을 두고, 셰이더가 자기 view의 값으로 바꾼다
+// (PolyteDisplacementTable.rsh의 PolyteDisplacementInView).
 Result<GraphBufferView> UploadDisplacement(RenderGraph& graph, uint32 rows,
                                            const PolyteSettings& settings,
                                            const PolyteTessellateInputs& inputs) noexcept {
@@ -79,13 +82,15 @@ Result<GraphBufferView> UploadDisplacement(RenderGraph& graph, uint32 rows,
         return Result<GraphBufferView>::Failure(table.Error());
     }
 
-    for (usize index = 0; index < inputs.views.Size(); ++index) {
+    const bool shared = inputs.clusters.sharedRows;
+    const float diced =
+        math::Max(settings.maxPixelsPerEdge * settings.dicingRate, SmallestDicedPixels);
+    for (usize index = 0; index < (shared ? usize{1} : inputs.views.Size()); ++index) {
         const PolyteCullCamera& camera = inputs.views[index].current;
         const bool ortho = camera.viewToClip[3][3] >= 1.0f;
         // 거리 1 cm에 있는 1 cm의 픽셀 수다.
-        const float pixels = 0.5f * camera.viewToClip[1][1] * static_cast<float>(camera.viewSize.y);
-        const float diced =
-            math::Max(settings.maxPixelsPerEdge * settings.dicingRate, SmallestDicedPixels);
+        const float pixels =
+            shared ? 1.0f : 0.5f * camera.viewToClip[1][1] * static_cast<float>(camera.viewSize.y);
         for (const PolyteDisplacedColumn& column : inputs.columns) {
             RenderMaterialDisplacement displacement = column.displacement;
             if (!settings.tessellation) {
@@ -113,6 +118,8 @@ bool AreValid(const PolyteTessellateInputs& inputs, uint64 rows) noexcept {
     if (clusters.meshes == nullptr || clusters.sections.IsNull() ||
         clusters.rasterArguments.IsNull() || rows > layout::PolytePatchMaxRows ||
         inputs.views.Size() != (clusters.columns != 0 ? clusters.viewCount : 1u) ||
+        inputs.views.IsEmpty() || (clusters.columns == 0 && clusters.sharedRows) ||
+        clusters.columns >= layout::PolyteListSharedRows ||
         (clusters.columns != 0 && clusters.binRemap.IsNull())) {
         return false;
     }
@@ -203,8 +210,8 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
     }
 
     const PolyteCullOutput& culled = *clusters.culled;
-    const uint64 rowCount =
-        clusters.columns != 0 ? uint64{clusters.viewCount} * clusters.columns : clusters.binLimit;
+    const uint64 viewRows = clusters.sharedRows ? 1 : clusters.viewCount;
+    const uint64 rowCount = clusters.columns != 0 ? viewRows * clusters.columns : clusters.binLimit;
     if (culled.IsEmpty() || rowCount == 0 || inputs.columns.IsEmpty()) {
         return Out::Success(PolyteTessellationOutput{});
     }
@@ -259,6 +266,7 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
     radia_lighting::GraphViews views(graph);
     read->polyteScene.view = culled.scene;
     read->polyteSkin.view = culled.skin;
+    read->polyteAttachments.view = culled.attachments;
     read->polyteInstanceCustomData.view = culled.instanceCustomData;
     read->polyteViews.view = culled.views;
     read->polytePages.view = clusters.meshes->pages;
@@ -290,7 +298,8 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
 
     PolyteTessellateConstants constants{};
     constants.polyteTessellationSizes = shader::ShaderUint4{
-        rows, culled.capacity.material, culled.capacity.visible, clusters.columns};
+        rows, culled.capacity.material, culled.capacity.visible,
+        clusters.columns | (clusters.sharedRows ? layout::PolyteListSharedRows : 0u)};
     constants.polyteTessellationPlaces =
         shader::ShaderUint4{places.clusters, places.pending, places.patches, places.microTriangles};
     auto status = engine_compute::AddRawClear(

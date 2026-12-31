@@ -277,9 +277,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       lightmapTexels_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
       terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator),
       terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
-      terrainGrassMaps_(allocator), virtualTextureVolumes_(allocator),
-      virtualTextureVolumeComponents_(allocator), instanceLods_(allocator),
-      indirectMeshes_(allocator), decalRemoves_(allocator) {
+      terrainGrassMaps_(allocator), surfaceMaterialTraces_(allocator),
+      virtualTextureVolumes_(allocator), virtualTextureVolumeComponents_(allocator),
+      instanceLods_(allocator), indirectMeshes_(allocator), decalRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -406,6 +406,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         removes_.Clear();
         removesInFlight_ = 0;
         ClearTerrain();
+        surfaceMaterialTraces_.FinishAll(ErrorCode::NotReady);
         virtualTextureVolumes_.Clear();
         ClearLights();
         ReleaseVisualizers();
@@ -1138,6 +1139,8 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
         primitive.materialsUsed = false;
     }
 
+    ReleasePolyteOverrides(primitive);
+
     if (primitive.meshUsed) {
         if (!releasedMeshes_.TryPushBack(primitive.mesh)) {
             connection_->UnuseMesh(primitive.mesh);
@@ -1320,6 +1323,15 @@ bool RenderSceneSubsystem::IsSendable(const Primitive& primitive) const noexcept
                    connection_->IsMaterialSendable(primitive.materials[section]);
     }
 
+    // 대체 머티리얼은 옛 모습을 대신할 때만 기다린다. 아니면 추가한 뒤에 따로 보낸다.
+    const PolyteOverrideSections* const overrides = primitive.polyteOverrides.Get();
+    if (overrides != nullptr && primitive.predecessor != NoPrimitive) {
+        for (usize section = 0; sendable && section < overrides->ids.Size(); ++section) {
+            sendable = overrides->ids[section].IsNull() ||
+                       connection_->IsMaterialSendable(overrides->shown[section]);
+        }
+    }
+
     return sendable;
 }
 
@@ -1420,6 +1432,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     heldInstances_.ForEach(
         [this](const ObjectHandle&, const uint32& index) noexcept { DropInstance(index); });
     heldInstances_.Clear();
+    NotePolyteUse();
     PrepareMeshLods();
     // 다시 시작하면 칸이 늘 수 있다 — 늘어난 칸은 볼 것이 없는 옛 인스턴스다.
     const uint32 count = static_cast<uint32>(primitives_.Size());
@@ -1433,6 +1446,11 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         if (Primitive& primitive = primitives_[index]; changedRuntimeMaterials_ != nullptr) {
             primitive.textures.usesDirty =
                 primitive.textures.usesDirty || HasChangedRuntimeTextures(primitive);
+            // 부모의 Polyte 대체도 이때 물려받는다.
+            primitive.polyteOverridesDirty =
+                primitive.polyteOverridesDirty ||
+                (primitive.usesRuntimeMaterial &&
+                 HasChangedRuntimeTextures(primitive.materials.View()));
         }
 
         if (Primitive& primitive = primitives_[index]; changedRuntimeMaterials_ != nullptr) {
@@ -1481,6 +1499,11 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
             (asksEveryPrimitive || primitive.transformDirty ||
              (lighting.cells && IsInReadyCell(primitive)))) {
             UpdateLighting(index);
+        }
+
+        // 늦게 준비된 대체 머티리얼을 받고, 바뀐 것을 다시 고른다.
+        if (primitives_[index].IsOwned() && primitive.state != PrimitiveState::Pending) {
+            (void)PreparePolyteOverrides(primitives_[index]);
         }
 
         // 행을 물려받을 것도 텍스처를 다 기다렸다. 바꿀 때까지 내려가지 않게 적는다.
@@ -1572,6 +1595,7 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
         NoteIndirectMeshRefreshed(primitives_[index], swap);
     }
 
+    NotePolyteOverridesRefreshed(swap);
     // 머티리얼의 새 판은 다른 텍스처를 쓸 수 있다. 다시 시작한 것도 옛 모습이 남아 있는 동안 센다.
     // 텍스처를 기다리는 것도 적어 둔 것이 있다.
     const auto drawsListed = [&](Span<const SceneMaterialRef> materials,
@@ -1907,7 +1931,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         return;
     }
 
-    ready = ready && !AwaitsTextures(primitive);
+    ready = ready && PreparePolyteOverrides(primitive) && !AwaitsTextures(primitive);
     if (!ready) {
         if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported && !empty) {
             primitive.waitReported = true;
@@ -2348,6 +2372,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         primitive.selectionInFlight = selection;
         Span<const render::RenderMaterialId> sectionMaterials;
+        Span<const render::RenderMaterialId> polyteMaterials;
         if (needsAdd || needsSwap) {
             auto materials =
                 CopyToArena<render::RenderMaterialId>(arena, primitive.materialIds.View());
@@ -2356,6 +2381,12 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             }
 
             sectionMaterials = materials.Value();
+            auto overrides = CopyPolyteOverrides(arena, primitive);
+            if (!overrides) {
+                return Result<void>::Failure(overrides.Error());
+            }
+
+            polyteMaterials = overrides.Value();
         }
 
         if (needsSwap) {
@@ -2363,6 +2394,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.id = RowOf(primitive);
             entry.mesh = primitive.meshId;
             entry.sectionMaterials = sectionMaterials;
+            entry.polyteSectionMaterials = polyteMaterials;
             entry.sectionStates = sectionStates;
             entry.flags = flags;
             entry.staticLighting = primitive.lighting.desc;
@@ -2388,6 +2420,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
             entry.desc.drawBackFaces = distances.drawBackFaces;
             entry.desc.sectionMaterials = sectionMaterials;
+            entry.desc.polyteSectionMaterials = polyteMaterials;
             entry.desc.sectionStates = sectionStates;
             if (primitive.kind == render::RenderInstanceKind::SplineMesh) {
                 (void)world_->With<SplineMeshComponent>(
@@ -2471,6 +2504,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.boundsUpdates = meshChanges.bounds.Left(meshChanges.boundsCount);
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
+    if (auto built = BuildPolyteOverrides(arena, out); !built) {
+        return built;
+    }
+
     if (auto built = BuildMeshPrepares(arena, out); !built) {
         return built;
     }
@@ -2952,6 +2989,10 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
                 });
         }
 
+        if (primitive.polyteOverrides != nullptr) {
+            primitive.polyteOverrides->Commit(accepted);
+        }
+
         CommitInstanceLods(primitive, accepted);
         CommitIndirectMesh(primitive, accepted);
         primitive.groupInFlight = false;
@@ -2985,6 +3026,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
     // 요청은 프레임마다 새로 받는다(거부된 packet의 요청도 다시 싣지 않는다 — 48.9절 2).
     sparseVolumeTextureRequests_.Clear();
     CommitTerrain(accepted);
+    surfaceMaterialTraces_.Commit(accepted);
     virtualTextureVolumes_.Commit(accepted);
     CommitLights(accepted);
 }
@@ -3124,6 +3166,10 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
 
     if (light->role == static_cast<uint8>(RenderLightRole::VolumetricCloud)) {
         cloudDirty_ = true;
+        // 아래에서 머티리얼 사용자를 놓으므로 렌더러가 그 머티리얼로 더 그리면 안 된다.
+        if (cloudMaterialOwner_ == light->component) {
+            cloudMaterialOwner_ = ObjectHandle{};
+        }
     }
 
     // 지정 cube 사용자를 놓는다(보낸 capture cube는 제거를 실은 packet 뒤 연결이 놓는다).
@@ -4242,9 +4288,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
 
     if (cloudDirty_) {
         // 가장 최근에 들어온 볼륨 구름이다(UE VolumetricCloudStack.Last() — Renderer 44.5a절 VC1).
-        // 없으면 끈다. 머티리얼이 아직 올라오지 않았으면 머티리얼 없이(그리지 않음) 값을 먼저
-        // 보내고 다시 보낼 마커를 남긴다 — 앞 구름의 머티리얼 사용자를 이미 놓았을 수 있어 렌더러가
-        // 옛 id를 쥐고 있으면 안 된다(개정 419).
+        // 없으면 끈다. 머티리얼이 아직 올라오지 않았으면 보내지 않고 렌더러가 쥔 앞 구름을 그대로
+        // 그린다(광원 함수 머티리얼과 같다, 개정 922). 앞 구름의 머티리얼 사용자를 이미 놓았으면
+        // 렌더러가 옛 id를 쥐고 있으면 안 되므로 머티리얼 없이(그리지 않음) 보낸다(개정 419). 두
+        // 경우 모두 마커를 남겨 머티리얼이 올라오면 보낸다.
         Light* active = nullptr;
         for (Light& light : lights_) {
             if (light.live && light.role == static_cast<uint8>(RenderLightRole::VolumetricCloud) &&
@@ -4255,6 +4302,8 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
 
         render::RenderVolumetricCloudDesc cloud;
         bool loading = false;
+        bool keepsPrevious = false;
+        ObjectHandle materialOwner{};
         if (active != nullptr) {
             const RenderLightRead read = ReadRenderLight(*world_, active->component);
             if (read.role == RenderLightRole::VolumetricCloud) {
@@ -4263,16 +4312,23 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                     ResolveLightMaterial(*active, read, cloud.material);
                 loading = material == LightTextureState::Loading;
                 out.pendingLoads += loading ? 1u : 0u;
-                active->material.inFlight =
-                    material == LightTextureState::Ready ? active->material.material : AssetId{};
-                active->material.hasInFlight = true;
+                keepsPrevious = loading && !cloudMaterialOwner_.IsNull();
+                if (!keepsPrevious) {
+                    const bool ready = material == LightTextureState::Ready;
+                    active->material.inFlight = ready ? active->material.material : AssetId{};
+                    active->material.hasInFlight = true;
+                    materialOwner = ready ? active->component : ObjectHandle{};
+                }
             }
         }
 
-        out.volumetricCloudChanged = true;
-        out.volumetricCloud = cloud;
-        cloudInFlight_ = true;
         cloudDirty_ = loading;
+        if (!keepsPrevious) {
+            out.volumetricCloudChanged = true;
+            out.volumetricCloud = cloud;
+            cloudInFlight_ = true;
+            cloudMaterialOwnerInFlight_ = materialOwner;
+        }
     }
 
     if (stationaryLightOverlapDirty_) {
@@ -4340,6 +4396,10 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         if (skyInFlight_) {
             ReplaceSentTexture(skyCubemapSent_, skyCubemapInFlight_);
         }
+
+        if (cloudInFlight_) {
+            cloudMaterialOwner_ = cloudMaterialOwnerInFlight_;
+        }
     } else {
         skyDirty_ = skyDirty_ || skyInFlight_;
         fogDirty_ = fogDirty_ || fogInFlight_;
@@ -4381,6 +4441,7 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
     fogInFlight_ = false;
     atmosphereInFlight_ = false;
     cloudInFlight_ = false;
+    cloudMaterialOwnerInFlight_ = ObjectHandle{};
     stationaryLightOverlapInFlight_ = false;
     lightmapTexels_.Commit(accepted);
 }
@@ -4422,6 +4483,8 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     atmosphereInFlight_ = false;
     cloudDirty_ = false;
     cloudInFlight_ = false;
+    cloudMaterialOwner_ = ObjectHandle{};
+    cloudMaterialOwnerInFlight_ = ObjectHandle{};
     // 목록은 World의 것이 아니라 편집기가 준 것이라 남긴다. 새 연결의 장면에 다시 보낸다.
     stationaryLightOverlapDirty_ = hasStationaryLightOverlap_;
     stationaryLightOverlapInFlight_ = false;

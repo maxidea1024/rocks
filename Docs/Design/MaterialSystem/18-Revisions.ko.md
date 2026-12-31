@@ -4,6 +4,14 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 223 | 2026-12-31 | 6.10절·결정 MD15: SceneDepthWithoutWater를 Single Layer Water 재질에서 연다. 셰이딩 모델 조건을 번역 끝에 보고, 공급하지 않는 pass는 0 대신 노드의 fallback을 준다. 번역 규칙 버전 17(216–222는 다른 작업이 쓴다) |
+| 222 | 2026-12-31 | 21장 RT5의 Sandbox 장면 SP: 물리 재질을 묻는 광선을 실제 장치에서 CPU로 아는 답과 견준다(21.11절 8번). 시험 머티리얼 `/Game/SurfaceTrace` 넷, `Sandbox` 타깃과 시험 콘텐츠의 `RenderTrace` 플러그인 |
+| 221 | 2026-12-31 | 21장 RT3b: 렌더러가 요청한 섹션을 1 × 1 픽셀 view로 그린다([Renderer 17장](../Renderer/17-Stages.ko.md) TNR10 다음 행). 21.6절에서 고친 것: 요청이 장면의 시간을 가져온다. view의 위치는 깊이 범위의 가까운 끝이다. 깊이 범위는 두 구간을 1 cm씩 늘린 뒤 겹친다. 변위 한도가 없는 WPO는 거리 전체를 쓴다. 숨긴 섹션과 메시가 끈 섹션은 건너뛴다 |
+| 220 | 2026-12-30 | 21장 RT5의 모듈: 플러그인 `RenderTrace`의 Runtime 모듈, `RenderTraceSubsystem`, CVar `render_trace.enabled`. 21.8절에 오류의 구분, 내려간 물리 재질의 답, 요청 줄을 꺼내는 쪽이 하나라는 규칙을 적었다. Sandbox 장면은 RT3b 뒤다 |
+| 219 | 2026-12-30 | 21장 RT4: `RenderSceneSubsystem::RequestSurfaceMaterialTrace`. 지형 grass map의 요청 줄을 template `ReadbackRequestQueue`로 뽑아 함께 쓴다. 올라오는 mip을 기다리지 않는 `MissingMips::Ignore`. 21.7절에 앞 인스턴스, 런타임 메시가 숨긴 섹션, 준비하지 못한 메시, 잃은 장치의 규칙을 적었다. 렌더러의 그리기(RT3b)가 없으면 답이 오지 않으므로 따로 올리지 않는다 |
+| 218 | 2026-12-30 | 21장 RT3을 둘로 나누고 앞쪽(RT3a)을 구현했다: 셰이더 특성 `usesSurfaceMaterialTrace`(버전 27), `SurfaceMaterialTracePass.rsf`, RenderData `RenderSurfaceMaterialTrace`. 엔진 기본 머티리얼은 이 pass를 컴파일하지 않는다 |
+| 217 | 2026-12-30 | 21장 RT2: 노드 `RenderTrace.PhysicalMaterialOutput`과 플러그인 `RenderTrace`. 노드 모듈은 새 모듈 종류 `UncookedOnly`다(BuildTargets 개정 63). 임포터 기술자에 `loadingPhase` `None`을 적는 안은 에디터의 glTF·USD 가져오기를 없애므로 버렸다 |
+| 216 | 2026-12-30 | 21장 RT1: 출력마다의 물리 재질. 출력 종류의 `assetField`, 참조 표 `referencedPhysicalMaterials`·`layerPhysicalMaterials`(Hard), 쿠킹 데이터 `MaterialArtifact::physicalMaterialOutputs`, `MaterialRenderInfo::physicalMaterialOutputs`. `MPQ-PhysicalMaterial`을 지웠다. 번역 값 10, 너겟 0x15, 키 배치 14, 처리기 6(인스턴스 7)이라 모든 머티리얼을 다시 쿠킹한다. 생성 원문은 바뀌지 않는다 |
 | 215 | 2026-12-30 | 21장: 머티리얼 그래프가 정한 물리 재질을 광선으로 묻는 기능의 설계(UE RenderTrace 플러그인). 노드와 요청 API는 플러그인, 그리기는 렌더러다. 물리 재질은 텍스처와 같은 Hard 참조 표로 갖는다. 코드는 없다 |
 | 214 | 2026-12-30 | 4장·12.8절·19장: Polyte 대체 머티리얼 `virtualizedGeometryOverride`를 Soft 참조로 바꾸고 인스턴스에 `overrideVirtualizedGeometry`를 더한다. 쿠킹이 더는 막지 않는다(설계 [Polyte 12장](../Polyte/12-MaterialOverride.ko.md), 구현 PY17) |
 | 213 | 2026-12-29 | 6.8절: 번역 규칙 버전 16. 런타임 가상 텍스처의 읽기가 adaptive 에셋을 받고(VirtualTexture 11장), 그 UV의 생성 원문이 달라짐. |

@@ -35,7 +35,7 @@ constexpr uint32 CheckMaxObjects = 1u << 20;
 constexpr uint32 CheckMaxTotalFields = 1u << 24;
 constexpr uint32 CheckMaxTotalElements = 1u << 26;
 constexpr usize CheckMaxBytes = usize{1} << 30;
-constexpr usize CheckMaxValueBytes = usize{64} * 1024 * 1024;
+constexpr usize CheckMaxValueBytes = usize{256} * 1024 * 1024;
 
 // 텍스트로 쓸 수 없는 경로(Map·Set 항목의 Index 단계)의 맨 위 필드 뒤에 붙이는 표지다.
 constexpr StringView UnformattablePathSuffix = "[...]";

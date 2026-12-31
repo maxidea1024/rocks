@@ -4,6 +4,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 
+#include "PolytePlacement.h"
 #include "PolyteVoxelCell.h"
 
 // 삼각형과 더 작은 voxel이 지나는 칸을 찾는다(Docs/Design/Polyte 10.3.2절).
@@ -35,6 +36,11 @@ public:
     // 크기가 childSize인 격자의 칸 하나와 겹치는 칸이다. 닿기만 한 칸은 넣지 않는다. 오류: 할당
     // 실패.
     Result<void> AddCell(const VoxelCell& cell, double childSize) noexcept;
+
+    // 부품 공간의 격자에 있는 칸 하나를 메시 공간으로 옮긴 것이 지나는 칸이다. 옮긴 칸이 이 격자의
+    // 칸보다 크지 않아야 한다(크면 속이 빌 수 있다). 오류: 할당 실패.
+    Result<void> AddPlacedCell(const VoxelCell& cell, double childSize,
+                               const Placement& placement) noexcept;
 
     // position이 든 칸이다. 오류: 할당 실패.
     Result<void> AddPoint(const Vec3& position) noexcept;

@@ -46,7 +46,7 @@ public abstract class TestsModule : ModuleRules
     // Engine plugin modules whose tests EngineTests runs (Docs/Design/BuildTargets section 3.9 BD40), as "<plugin path under Engine/Plugins>/<module>".
     // The tests live in <plugin>/Source/<module>/Tests/ and include module Private headers as <Module/Private/...> through <plugin>/Source. The
     // EngineTests target enables these plugins (EngineTestsTarget.Plugins); EngineTests links their modules.
-    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Samples/PlumeMousePositionSample/PlumeMousePositionSample"];
+    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Runtime/RenderTrace/RenderTrace", "Runtime/RenderTrace/RenderTraceMaterial", "Samples/PlumeMousePositionSample/PlumeMousePositionSample"];
 
     // Editor plugin modules whose tests EditorTests runs, spelled like PluginTestModules. The EditorTests target enables these plugins.
     private static readonly string[] EditorPluginTestModules = ["Editor/EditorAgent/EditorAgent"];
@@ -359,8 +359,8 @@ public abstract class TestsModule : ModuleRules
             "StaticLighting", "StaticLightingWorld", "Terrain", "Texture", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The material preview tests edit a material package (EditorBackend documents) and store the preview shape in a Config test fixture
-        // context (Docs/Design/MaterialEditor section 6.5).
-        ["EditorMaterial"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
+        // context (Docs/Design/MaterialEditor section 6.5). The pin element tests edit the TerrainMaterial nodes (section 7.7).
+        ["EditorMaterial"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "TerrainMaterial"],
         // The texture view tests upload cooked textures through the render caches (Docs/Design/TextureEditor.ko.md section 7.3).
         ["EditorTexture"] = ["AssetTestFixtures", "ContentHashing", "WorldIntegration"],
         // The texture graph editor tests open packages in the editor asset session test scene of EditorBackend and show the graph with the
@@ -488,7 +488,8 @@ public abstract class TestsModule : ModuleRules
         // The level lighting cook tests author lighting data with atlas textures and its role tags (Docs/Design/Ignis section 14.17.8).
         ["LevelAssetsEditor"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "EngineAssets", "Gameplay",
             "GraphicsTypes", "StaticLightingCook", "StaticLightingWorld", "Texture", "WorldStreaming", "WorldTestFixtures"],
-        ["Material"] = ["AssetTestFixtures", "ContentHashing"],
+        // PhysicsAssets: the joined physical material table (Docs/Design/MaterialSystem section 21.5).
+        ["Material"] = ["AssetTestFixtures", "ContentHashing", "PhysicsAssets"],
         // The dynamic pin tests write node properties with the reflection codec (SaveStructRecord) before reading them back as a node would.
         ["MaterialSchema"] = ["ObjectSerialization"],
         // The translator tests build material graphs whose node properties and pin values are written with the reflection codec; the MS2 completion
@@ -496,8 +497,9 @@ public abstract class TestsModule : ModuleRules
         ["MaterialCompiler"] = ["ObjectSerialization", "RendererShaders", "ShaderCompiler"],
         // The material cook tests build editor packages with the asset test support and write node properties with the reflection codec
         // (Docs/Design/MaterialSystem section 12.8 MS3c), and tag real meshes with the mesh type hooks (section 12.8 MS3g). The development material
-        // shader tests drive the development shader provider with cooked material bundles (section 11.6 SP-AS6).
-        ["MaterialCook"] = ["AssetTestFixtures", "MaterialCompiler", "ShaderCompiler", "DevelopmentShaderProvider", "RendererShaders", "ShaderCompilerCommon", "ObjectSerialization", "CurveAssets", "CurveAtlas", "Curves", "Texture", "NodeGraph", "Mesh", "MeshTools", "UiRender"],
+        // shader tests drive the development shader provider with cooked material bundles (section 11.6 SP-AS6). PhysicsAssets: the physical
+        // materials that a physical material output lists (section 21.5).
+        ["MaterialCook"] = ["AssetTestFixtures", "MaterialCompiler", "ShaderCompiler", "DevelopmentShaderProvider", "RendererShaders", "ShaderCompilerCommon", "ObjectSerialization", "CurveAssets", "CurveAtlas", "Curves", "Texture", "NodeGraph", "Mesh", "MeshTools", "PhysicsAssets", "UiRender"],
         ["Mesh"] = ["AssetTestFixtures", "MeshSource", "ContentHashing"],
         ["MeshSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Mesh"],
         // The simple collision tests (moved from Mesh — PhysicsModule section 9.2 PH9a) store the shapes in a test asset fixture package; the
@@ -786,7 +788,8 @@ public abstract class TestsModule : ModuleRules
         // warnings with the Plume log capture (PlumeTestFixtures — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md section 10.17.8).
         ["PlumeTools"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
         ["ShaderCompiler"] = ["DeterministicMath", "DevelopmentShaderProvider", "RenderBase", "ShaderParameterTestFixtures"],
-        ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
+        // The replication size tests compare the compiler limits with the engine schema (NetReplication — Docs/Design/ScriptRuntime/56-EI7b.ko.md).
+        ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "NetReplication", "ObjectRuntime", "ReflectionText"],
         // The literal dictionary export tests build a settings context with the config test support and read the written file back with the
         // compiler reader (Docs/Design/ScriptRuntime/24-EI5h.ko.md section 28.6 h2-D3).
         ["SparksDictionaryExport"] = ["SparksCompiler", "ConfigTestFixtures"],
@@ -817,9 +820,14 @@ public abstract class TestsModule : ModuleRules
         // The world widget surface tests read the required engine content list from the engine directory (section 53.11.7).
         // The engine font settings tests shape text with the real text libraries through FontText (Docs/Design/Font section 15.6).
         ["UiWorld"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics", "Projects", "TextLayoutBackend", "UiWindowHost"],
-        // The terrain material tests register the TerrainMaterial nodes and compare the hole layer name with Terrain
-        // (Docs/Design/UnrealExchange section 8.7 item 15).
-        ["UnrealExchange"] = ["Animation", "AnimationRuntime", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Mesh", "MeshTools", "Terrain", "TerrainMaterial"],
+        // The render trace request tests answer the requests of the WorldIntegration scene rig and load a cooked physical material (Docs/Design/
+        // MaterialSystem section 21.11 item 8).
+        ["RenderTrace"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Material", "Mesh", "ObjectSerialization", "WorldTestFixtures"],
+        // The render trace node tests (Docs/Design/MaterialSystem section 21.11) translate graphs with the MaterialCompiler test fixtures.
+        ["RenderTraceMaterial"] = ["MaterialCompiler", "NodeGraph", "NodeGraphTools", "ObjectSerialization"],
+        // The terrain material tests register the TerrainMaterial nodes and compare the hole layer name with Terrain. The render trace
+        // material tests register the RenderTraceMaterial node (Docs/Design/UnrealExchange section 8.7 item 15).
+        ["UnrealExchange"] = ["Animation", "AnimationRuntime", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Mesh", "MeshTools", "RenderTraceMaterial", "Terrain", "TerrainMaterial"],
         // The World collision tests build the profile table from a Config test fixture context (Docs/Design/CollisionData.ko.md CD2).
         ["World"] = ["ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task", "WorldTestFixtures"],
         // The world streaming tests adopt cells whose actor calls a test hook when it wakes (PrefabHookActor).
@@ -908,6 +916,7 @@ public abstract class TestsModule : ModuleRules
         ["WorldIntegration"] = ["AssetRuntime"],
         ["MotionWarpingWorld"] = ["AssetRuntime"],
         ["AnimationBudget"] = ["AssetRuntime"],
+        ["RenderTrace"] = ["AssetRuntime"],
         ["ProceduralMesh"] = ["AssetRuntime", "Navigation"],
         ["DynamicMeshFramework"] = ["ProceduralMesh"],
         ["StaticLightingWorld"] = ["AssetRuntime"],

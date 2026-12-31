@@ -185,7 +185,7 @@ TEST(SaveGame_ContentRoundTrip) {
 TEST(SaveGame_WorldStatesRoundTrip) {
     constexpr Guid firstMap{0x4d4150ull, 1};
     constexpr Guid secondMap{0x4d4150ull, 2};
-    constexpr usize largeBytes = usize{5} * MaxArrayElements + 3;
+    constexpr usize largeBytes = usize{5} * 1024 * 1024 + 3;
     SystemAllocator allocator;
     SaveScene scene(allocator);
     REQUIRE(scene.ready);

@@ -3,12 +3,14 @@
 #include <stdio.h>
 
 #if SANDBOX_POLYTE_BUILD
+#include "PolyteTestAssembly.h"
 #include "PolyteTestMesh.h"
 #include "PolyteTestRenderer.h"
 #include "PolyteTestSkin.h"
 #include "PolyteTestSpline.h"
 #include "PolyteVisualizeCompare.h"
 #include "SandboxShaders.h"
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
@@ -104,6 +106,8 @@ struct ExportCase {
     bool voxels = false;
     // 그 다발이 스킨 메시이고 본이 이전 프레임과 다르다.
     bool skinned = false;
+    // 그 다발이 구와 잎 다발을 붙인 조립 메시다(11장).
+    bool assembly = false;
 };
 
 struct ExportImage {
@@ -153,6 +157,8 @@ private:
     bool AddWall(render::RenderGraph& graph, render::GraphTexture depth) noexcept;
     // code가 그린 것이 voxel의 brick인가다.
     bool IsVoxel(const ExportImage& image, uint32 code) const noexcept;
+    // 큰 메시의 붙임 표다. 조립 메시가 아니면 비어 있다.
+    Span<const uint32> AttachmentTable() const noexcept;
     bool AddVisualizations(const render::SceneGpuFrame& frame, const render::PolyteViewInputs& view,
                            const render::PolyteViewOutput& drawn, render::GraphTexture depth,
                            Exported& out) noexcept;
@@ -254,6 +260,7 @@ bool PolyteExportRun::AddScene(const ExportCase& drawn) noexcept {
         }
     }
 
+    renderer_.LinkAttachments(scene_);
     fallbackLinear_ = Mat4d::Scale(Vec3d(-1.5, 0.8, 1.1)) * turn;
     fallbackPosition_ = PolytePlace(ExportWallDistance, 20.0);
     fallbacks_.boxes.Clear();
@@ -388,8 +395,14 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
         layout::PolyteSectionPixelAnimation | ExportAnimatedBin << layout::PolyteSectionBinShift;
     constexpr uint32 Sections[] = {AnimatedState, AnimatedState};
     render::PolyteSettings settings = renderer_.Polyte().Settings();
-    // 가까운 다발도 voxel이 되게 한다.
-    settings.maxPixelsPerEdge = drawn.voxels ? 16.0f : settings.maxPixelsPerEdge;
+    if (drawn.assembly) {
+        // 붙임의 삼각형과 voxel이 함께 나온다. 더 크면 붙임이 하나로 합쳐진 cluster만 남는다.
+        settings.maxPixelsPerEdge = 2.0f;
+    } else if (drawn.voxels) {
+        // 가까운 다발도 voxel이 되게 한다.
+        settings.maxPixelsPerEdge = 16.0f;
+    }
+
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
     auto groups = UploadNoInstanceValues(graph);
     auto custom = render::UploadFloat4Buffer(graph, custom_.View(), "PolyteTestCurves");
@@ -520,10 +533,26 @@ bool PolyteExportRun::FillFallback(bool wall, Array<uint8>& out) const noexcept 
     return true;
 }
 
+Span<const uint32> PolyteExportRun::AttachmentTable() const noexcept {
+    const render::PolytePageStreaming& streaming = renderer_.Polyte().Streaming();
+    const uint32 link = streaming.AttachmentsOf(renderer_.MeshRow(0) - 1);
+    const Span<const ShaderFloat4> all = streaming.Attachments();
+    if (link == 0) {
+        return Span<const uint32>();
+    }
+
+    const Span<const ShaderFloat4> table = all.Slice(link - 1, all.Size() - (link - 1));
+    return Span<const uint32>(reinterpret_cast<const uint32*>(table.Data()), table.Size() * 4);
+}
+
 bool PolyteExportRun::Repose(const ExportImage& image, uint32 code, Vec3d& local) noexcept {
-    const usize item = usize{(code >> layout::PolyteVisibilityTriangleBits) - 1};
-    return skin_.FindPrevious(renderer_.Pages(), image.visible[item * layout::PolyteItemWords + 1],
-                              code & layout::PolyteVisibilityTriangleMask, local);
+    const usize item =
+        usize{(code >> layout::PolyteVisibilityTriangleBits) - 1} * layout::PolyteItemWords;
+    return skin_.FindPrevious(renderer_.Pages(), image.visible[item + 1],
+                              code & layout::PolyteVisibilityTriangleMask, AttachmentTable(),
+                              image.visible[item + 2] >> layout::PolyteItemAttachmentShift &
+                                  layout::PolyteItemAttachmentMask,
+                              local);
 }
 
 Vec3d PolyteExportRun::VelocityAt(const ExportInstance& instance, const ExportImage& image,
@@ -578,6 +607,8 @@ void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image)
     uint32 hidden = 0;
     // velocity를 쓴 voxel의 픽셀이다.
     uint32 voxels = 0;
+    // velocity를 쓴 붙임의 픽셀이다.
+    uint32 attached = 0;
     double worst = 0.0;
     for (int32 y = 0; y < ExportBufferSize.y; ++y) {
         for (int32 x = 0; x < ExportBufferSize.x; ++x) {
@@ -612,6 +643,10 @@ void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image)
 
             ++written;
             voxels += IsVoxel(image, code) ? 1u : 0u;
+            const uint32 attachment = image.visible[usize{cluster} * layout::PolyteItemWords + 2] >>
+                                          layout::PolyteItemAttachmentShift &
+                                      layout::PolyteItemAttachmentMask;
+            attached += attachment != 0 ? 1u : 0u;
             if (row >= instances_.Size()) {
                 ++wrongVelocity;
                 continue;
@@ -638,9 +673,11 @@ void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image)
     }
 
     printf("    %s Polyte export %s: %u pixels drawn, %u behind the wall, %u with velocity (%u "
-           "voxels), wrong depth %u, wrong velocity %u, largest velocity error %.6f\n",
-           test_.backend, drawn.name, covered, hidden, written, voxels, wrongDepth, wrongVelocity,
-           worst);
+           "voxels, %u of attached parts), wrong depth %u, wrong velocity %u, largest velocity "
+           "error %.6f\n",
+           test_.backend, drawn.name, covered, hidden, written, voxels, attached, wrongDepth,
+           wrongVelocity, worst);
+    (void)test_.Check(drawn.assembly == (attached > 0), "only an assembly draws attached parts");
     (void)test_.Check(drawn.voxels == (voxels > 0), "only the voxel mesh draws voxels");
     (void)test_.Check(covered > 0 && written > 0 && written < covered - hidden,
                       "some instances write velocity and some do not");
@@ -661,6 +698,11 @@ void PolyteExportRun::CompareVisualizations(const ExportCase& drawn, const Expor
         Vec3d(Dot(center, PolyteTestForward), Dot(center, PolyteTestRight), center.z);
     const uint32 bins[] = {0, 0, ExportAnimatedBin, 0, 0};
     painted.pages = renderer_.Pages();
+    // 1번 행만 작은 구다.
+    const bool assemblies[] = {drawn.assembly, false, drawn.assembly, drawn.assembly,
+                               drawn.assembly};
+    painted.attachments = AttachmentTable();
+    painted.assemblies = Span<const bool>(assemblies);
     painted.bins = Span<const uint32>(bins);
     painted.fallbackColor = ExportFallbackColor;
     const usize bytes = static_cast<usize>(PolyteTestScreen.x) *
@@ -722,6 +764,49 @@ void PolyteExportRun::Run(const ExportCase& drawn) noexcept {
 void PolyteExportRun::Close() noexcept {
     views_.Release(renderer_.Device(), renderer_.Retired());
     renderer_.Close();
+}
+
+// 구와 잎 다발을 붙인 조립 메시다. 본이 움직이는 것은 붙임의 이전 자리도 본다.
+void RunPolyteAssemblyExport(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
+                             render::ShaderSet& set, PolyteTestMesh& small) noexcept {
+    constexpr uint32 Attachments = 24;
+    PolyteTestShape base(allocator);
+    PolyteTestShape sphere(allocator);
+    PolyteTestShape leaves(allocator);
+    PolyteTestMesh plain(allocator);
+    PolyteTestMesh skinned(allocator);
+    PolyteVoxelSettings voxels;
+    voxels.enabled = true;
+    voxels.level = 1;
+    const PolyteTestShape* const parts[] = {&sphere, &leaves};
+    PolyteTestAssembly assembly(allocator, base, parts);
+    if (!test.Check(base.MakeLeaves(400, 12.0f) && sphere.MakeSphere(48, 96) &&
+                        leaves.MakeLeaves(1000, 12.0f) && assembly.Place(Attachments) &&
+                        plain.BuildAssembly(assembly, false, voxels) && base.AddBones() &&
+                        assembly.Place(Attachments) &&
+                        skinned.BuildAssembly(assembly, false, voxels),
+                    "the assemblies are built")) {
+        return;
+    }
+
+    for (const bool moving : {false, true}) {
+        PolyteExportRun run(test, device, allocator, set);
+        if (run.Open(set, moving ? skinned : plain, small)) {
+            const ExportCase cases[] = {
+                {moving ? "skinned assembly in the first pass" : "assembly in the first pass",
+                 false, true, moving, true},
+                {moving ? "skinned assembly in the second pass" : "assembly in the second pass",
+                 true, true, moving, true}};
+            for (const ExportCase& drawn : cases) {
+                run.Run(drawn);
+            }
+        }
+
+        run.Close();
+    }
+
+    (void)test.Check(plain.IsReleased() && skinned.IsReleased(),
+                     "the renderer released the assemblies");
 }
 
 } // namespace
@@ -795,6 +880,7 @@ uint32 RunPolyteExportChecks(const char* name, graphics::Device& device,
         run.Close();
     }
 
+    RunPolyteAssemblyExport(test, device, allocator, *set, small);
     (void)test.Check(large.IsReleased() && small.IsReleased() && bundle.IsReleased() &&
                          skinned.IsReleased(),
                      "the renderer released every source");

@@ -72,31 +72,36 @@ float3 MeshPassPolyteVoxelNormal(PolyteVoxelCluster voxels, uint voxel, float3 a
     return normal;
 }
 
-// voxel 하나를 정점 버퍼에서 읽은 것처럼 준다. unplaced는 본으로 옮기기 전의 위치다. 곡선은 정점 입력이 휜다.
-VertexInputAttributes LoadMeshPassPolyteVoxel(PolyteCluster cluster, PolyteVoxelCluster voxels, uint row,
-                                              uint brickIndex, uint voxel, float3 unplaced) {
+// voxel 하나를 정점 버퍼에서 읽은 것처럼 준다. unplaced는 본이나 붙임으로 옮기기 전의 위치다. 곡선은 정점 입력이 휜다.
+VertexInputAttributes LoadMeshPassPolyteVoxel(PolyteDrawCluster draw, PolyteCluster cluster,
+                                              PolyteVoxelCluster voxels, uint brickIndex, uint voxel,
+                                              float3 unplaced) {
     const PolyteVertexFrame frame = LoadPolyteVertexFrame(polytePages, voxels.attributes, voxel);
-    const PolyteSkinPose pose =
-        LoadPolyteSkinPose(sceneResources_instanceData, sceneResources_skinData, row, cluster);
+    const PolytePose pose =
+        LoadPolytePose(sceneResources_instanceData, sceneResources_skinData, polyteAttachments, draw.row,
+                       draw.attachment, cluster, false);
+    const PolytePose previousPose =
+        LoadPolytePose(sceneResources_instanceData, sceneResources_skinData, polyteAttachments, draw.row,
+                       draw.attachment, cluster, true);
     VertexInputAttributes input;
     input.position = unplaced;
     input.previousPosition = unplaced;
     float3 normal = frame.normal;
-    if (pose.current != 0u) {
+    if (PolytePoseMoves(pose)) {
         const PolyteSkinMatrix bone =
-            LoadPolyteSkinMatrix(polytePages, sceneResources_skinData, cluster, brickIndex, pose.current);
+            LoadPolytePoseMatrix(polytePages, sceneResources_skinData, cluster, brickIndex, pose);
         input.position = PolyteSkinPosition(bone, unplaced);
         input.previousPosition =
-            PolyteSkinPosition(LoadPolyteSkinMatrix(polytePages, sceneResources_skinData, cluster, brickIndex,
-                                                    pose.previous),
+            PolyteSkinPosition(LoadPolytePoseMatrix(polytePages, sceneResources_skinData, cluster, brickIndex,
+                                                    previousPose),
                                unplaced);
-        normal = PolyteSkinDirection(bone, normal);
+        normal = PolytePoseNormal(pose, bone, normal);
     }
 
     input.tangent = float4(PolytePerpendicular(normal), 1.0);
     input.normal = float4(normal, 1.0);
     input.color = frame.color;
-    LoadMeshPassPolyteTexCoords(input, voxels.attributes, voxel, row);
+    LoadMeshPassPolyteTexCoords(input, voxels.attributes, voxel, draw.row);
     return input;
 }
 
@@ -152,13 +157,14 @@ struct MeshPassPolyteBrick {
 };
 
 MeshPassPolyteBrick LoadMeshPassPolyteBrick(PolyteDrawCluster draw, PolyteCluster cluster, uint brickIndex) {
-    const PolyteSkinPose pose =
-        LoadPolyteSkinPose(sceneResources_instanceData, sceneResources_skinData, draw.row, cluster);
+    const PolytePose pose =
+        LoadPolytePose(sceneResources_instanceData, sceneResources_skinData, polyteAttachments, draw.row,
+                       draw.attachment, cluster, false);
     MeshPassPolyteBrick result;
     result.voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
     result.brick = LoadPolyteBrick(polytePages, cluster, brickIndex);
     result.placement = LoadPolyteBrickPlacement(polytePages, sceneResources_skinData, cluster, result.brick, brickIndex,
-                                                result.voxels.size, draw.row, pose.current, false);
+                                                result.voxels.size, draw.row, pose, false);
     result.transform = MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
                                            cameraPositionHigh, cameraPositionLow, translatedWorldToClip);
     result.projection = MakePolyteBrickProjection(translatedWorldToClip);
@@ -182,7 +188,7 @@ struct MeshPassPolyteVoxelHit {
 MeshPassPolyteCorners MakeMeshPassPolyteVoxelCorners(PolyteDrawCluster draw, PolyteCluster cluster,
                                                      MeshPassPolyteBrick brick, MeshPassPolyteVoxelHit hit) {
     const VertexInputAttributes input =
-        LoadMeshPassPolyteVoxel(cluster, brick.voxels, draw.row, hit.brickIndex, hit.voxel,
+        LoadMeshPassPolyteVoxel(draw, cluster, brick.voxels, hit.brickIndex, hit.voxel,
                                 PolyteUnplacedPosition(brick.brick, brick.voxels.size, hit.place));
     VertexInputVaryings vertex = MeshPassMaterialVertexWithoutOffset(input, draw.row);
     const float viewDepth = mul(float4(hit.translated, 1.0), translatedWorldToClip).w;

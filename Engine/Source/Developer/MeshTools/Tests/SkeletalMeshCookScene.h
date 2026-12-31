@@ -191,8 +191,7 @@ struct CookScene {
         });
     }
 
-    Result<void> Cook(const SkeletalMeshCookProcessor& processor, CookOut& out,
-                      NuggetCache* nuggets = nullptr, bool verify = false) noexcept {
+    CookContext MakeContext(CookOut& out) noexcept {
         entry.id = asset;
         CookContext context;
         context.allocator = cookAllocator != nullptr ? cookAllocator : &allocator;
@@ -203,12 +202,18 @@ struct CookScene {
         context.profile = &profile;
         context.cookerVersion = 1;
         context.bulkSource = &sourceBulk;
-        context.nuggets = nuggets;
-        context.verifyNuggets = verify;
         context.sink = sinkOverride != nullptr ? sinkOverride : &out.sink;
         context.failure = &out.failure;
         context.warnings = &out.warnings;
         context.dependencies = dependencies;
+        return context;
+    }
+
+    Result<void> Cook(const SkeletalMeshCookProcessor& processor, CookOut& out,
+                      NuggetCache* nuggets = nullptr, bool verify = false) noexcept {
+        CookContext context = MakeContext(out);
+        context.nuggets = nuggets;
+        context.verifyNuggets = verify;
         return processor.Cook(context);
     }
 

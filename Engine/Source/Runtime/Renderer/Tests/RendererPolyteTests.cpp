@@ -324,8 +324,8 @@ TEST(Renderer_ReportsPolyteUse) {
         packet.polyteReport = &report;
         return bench.renderer.ApplyFrame(packet, bench.renderer.FrameNumber() + 1).IsOk();
     };
-    constexpr RenderPolyteUse All{true, true};
-    constexpr RenderPolyteUse Nothing{false, true};
+    constexpr RenderPolyteUse All{true, true, true};
+    constexpr RenderPolyteUse Nothing{false, true, false};
     CHECK(report.Read(Scene.index) == All);
     // view의 렌더 경로는 게임 lane이 본다. 렌더러가 버린 view도 답을 바꾸지 않는다.
     REQUIRE(frame());
@@ -335,12 +335,17 @@ TEST(Renderer_ReportsPolyteUse) {
     settings.allowMasked = false;
     bench.renderer.Polyte().SetSettings(settings);
     REQUIRE(frame());
-    CHECK(report.Read(Scene.index) == (RenderPolyteUse{true, false}));
+    CHECK(report.Read(Scene.index) == (RenderPolyteUse{true, false, true}));
     settings.allowMasked = true;
     settings.allowSkinned = false;
     bench.renderer.Polyte().SetSettings(settings);
     REQUIRE(frame());
-    CHECK(report.Read(Scene.index) == Nothing);
+    CHECK(report.Read(Scene.index) == (RenderPolyteUse{false, true, true}));
+    settings = PolyteSettings{};
+    settings.materialOverrides = false;
+    bench.renderer.Polyte().SetSettings(settings);
+    REQUIRE(frame());
+    CHECK(report.Read(Scene.index) == (RenderPolyteUse{true, true, false}));
     // view가 없는 packet도 답을 적는다.
     bench.renderer.Polyte().SetSettings(PolyteSettings{});
     viewCount = 0;

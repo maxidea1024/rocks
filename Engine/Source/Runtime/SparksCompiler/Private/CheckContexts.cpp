@@ -109,7 +109,7 @@ struct AttributePlace {
 enum class AttributeArguments : uint8 {
     None,
     EditRange, // Min:·Max:
-    Net,       // 조건, Predicted, Group:·Min:·Max:·Precision:·MaxCount:
+    Net,       // 조건, Predicted, Group:·Min:·Max:·Precision:·MaxCount:·MaxElementBytes:
     OneString, // "..."
     AssetLiteral,
     Rpc,
@@ -130,7 +130,8 @@ constexpr AttributeRule AttributeRules[] = {
     {"edit", AttributePlace::ClassField | AttributePlace::StructField,
      AttributeArguments::EditRange, false, false, false},
     {"save", AttributePlace::ClassField, AttributeArguments::None, true, false, false},
-    {"net", AttributePlace::ClassField, AttributeArguments::Net, true, false, false},
+    {"net", AttributePlace::ClassField | AttributePlace::StructField, AttributeArguments::Net, true,
+     false, false},
     {"authorityOnly", AttributePlace::Event, AttributeArguments::None, false, false, false},
     {"formerly",
      AttributePlace::ClassField | AttributePlace::StructField | AttributePlace::EnumCase |
@@ -451,7 +452,7 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
         break;
     }
     case AttributeArguments::Net:
-        CheckNetArguments(context, declaration, arguments);
+        CheckNetArguments(context, declaration, attribute, arguments);
         break;
     case AttributeArguments::OneString:
         if (arguments.Size() != 1 || !oneString(arguments[0])) {
@@ -1112,13 +1113,16 @@ uint32 TypeChecker::WriteEffect(uint32 module, uint32 target) noexcept {
         bits |= EffectBits::Write;
         if (kind == SymbolKind::Field && !crosses) {
             const Symbol& field = c.symbols_[symbol];
+            // struct 멤버의 `@net`은 값을 줄이는 인자일 뿐이다. 쓰기 규칙은 담은 필드가 정한다.
+            const bool net =
+                HasAttribute(field.module, field.node, "net") &&
+                (field.owner == NoSymbol || c.symbols_[field.owner].kind != SymbolKind::Struct);
             if (HasAttribute(field.module, field.node, "edit") ||
-                HasAttribute(field.module, field.node, "save") ||
-                HasAttribute(field.module, field.node, "net")) {
+                HasAttribute(field.module, field.node, "save") || net) {
                 bits |= EffectBits::EditWrite;
             }
 
-            if (HasAttribute(field.module, field.node, "net")) {
+            if (net) {
                 bits |= EffectBits::NetWrite;
             }
         }

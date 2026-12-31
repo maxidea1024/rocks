@@ -157,4 +157,57 @@ TEST(MeshPolyte_ValidatesBones) {
     CHECK(polyte.TableCounts().bones == Bones && polyte.TableCounts().nodeBoneWords == 8);
 }
 
+// 조립 메시는 부품마다 붙임이 있고, 본이 움직이는 메시일 때만 붙임에 영향이 있다.
+TEST(MeshPolyte_ValidatesAssemblies) {
+    constexpr uint32 Bones = 20;
+    SystemAllocator allocator;
+    struct Counts {
+        uint32 subtrees;
+        uint32 attachments;
+        uint32 rows;
+        uint32 bones;
+        bool valid;
+    };
+
+    const Counts cases[] = {
+        {0, 0, 0, 0, true},
+        {2, 5, 0, 0, true},
+        {2, 65535, 0, 0, true},
+        {2, 65536, 0, 0, false},
+        // 붙임이 없는 부품, 부품이 없는 붙임이다.
+        {6, 5, 0, 0, false},
+        {0, 5, 0, 0, false},
+        {2, 0, 0, 0, false},
+        // 영향은 본이 움직이는 조립 메시에만, 그리고 거기에는 꼭 있다.
+        {2, 5, 3, 0, false},
+        {0, 0, 3, Bones, false},
+        {2, 5, 0, Bones, false},
+        {2, 5, 3, Bones, true},
+        {0, 0, 0, Bones, true},
+    };
+    for (const Counts& item : cases) {
+        MeshPolyte polyte(allocator);
+        REQUIRE(MakePolyte(polyte));
+        polyte.subtreeCount = item.subtrees;
+        polyte.attachmentCount = item.attachments;
+        polyte.influenceRowCount = item.rows;
+        polyte.boneCount = item.bones;
+        polyte.tables = Bulk(polyte.TableCounts().Words() * sizeof(uint32));
+        CHECK(polyte.IsAssembly() == (item.attachments != 0));
+        CHECK(ValidateMeshPolyte(polyte, Sections, item.bones).IsOk() == item.valid);
+        polyte.Reset();
+        CHECK(!polyte.IsAssembly() && polyte.subtreeCount == 0 && polyte.influenceRowCount == 0);
+    }
+
+    // 깊이의 상한은 표의 것과 같다.
+    MeshPolyte deep(allocator);
+    REQUIRE(MakePolyte(deep));
+    deep.nodeCount = 40;
+    deep.tables = Bulk(deep.TableCounts().Words() * sizeof(uint32));
+    deep.hierarchyDepth = 32;
+    CHECK(ValidateMeshPolyte(deep, Sections, 0));
+    deep.hierarchyDepth = 33;
+    CHECK(!ValidateMeshPolyte(deep, Sections, 0));
+}
+
 } // namespace mesh_polyte_tests_file

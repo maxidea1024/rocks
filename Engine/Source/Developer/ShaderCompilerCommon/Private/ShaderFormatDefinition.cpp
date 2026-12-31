@@ -108,7 +108,8 @@ constexpr NameEntry<uint32> DeviceRequirementNames[] = {
     {"GL_clip_control", DeviceRequiresGlClipControl},
     {"D3D12_TYPED_UAV_LOAD_ADDITIONAL_FORMATS", DeviceRequiresD3D12TypedUavLoadAdditionalFormats},
     {"VULKAN_DUAL_SRC_BLEND", DeviceRequiresVulkanDualSrcBlend},
-    {"GL_blend_func_extended", DeviceRequiresGlBlendFuncExtended}};
+    {"GL_blend_func_extended", DeviceRequiresGlBlendFuncExtended},
+    {"VULKAN_FRAGMENT_STORES", DeviceRequiresVulkanFragmentStores}};
 
 // DXC [[vk::image_format]] 철자(업스트림 DXC SPIR-V 문서의 지원 목록)다. 색인이 비트 번호이므로
 // 끝에만 더한다.

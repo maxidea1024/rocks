@@ -48,11 +48,13 @@ uint32 ColumnWordOf(const PolyteMaterialClusterInputs& inputs) noexcept {
     return inputs.columns == 0
                ? 0u
                : inputs.columns | (inputs.everyBin ? layout::PolyteListEveryBin : 0u) |
-                     (inputs.voxels ? layout::PolyteListVoxels : 0u);
+                     (inputs.voxels ? layout::PolyteListVoxels : 0u) |
+                     (inputs.sharedRows ? layout::PolyteListSharedRows : 0u);
 }
 
 uint64 RowCountOf(const PolyteMaterialClusterInputs& inputs) noexcept {
-    return inputs.columns != 0 ? uint64{inputs.viewCount} * inputs.columns : inputs.binLimit;
+    const uint64 viewRows = inputs.sharedRows ? 1 : inputs.viewCount;
+    return inputs.columns != 0 ? viewRows * inputs.columns : inputs.binLimit;
 }
 
 // 메인 view의 셰이더도 이름을 묶으므로 빈 표를 준다.
@@ -112,7 +114,8 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
 
     if (inputs.meshes == nullptr || inputs.sections.IsNull() || inputs.rasterArguments.IsNull() ||
         (inputs.columns != 0 && inputs.binRemap.IsNull()) ||
-        inputs.columns >= polyte_layout::PolyteListVoxels ||
+        inputs.columns >= polyte_layout::PolyteListSharedRows ||
+        (inputs.columns == 0 && inputs.sharedRows) ||
         (inputs.columns == 1 && inputs.voxels && !inputs.everyBin) ||
         rowCount >= NumericLimits<uint32>::Max() / polyte_layout::PolyteBinArgumentWords) {
         return Out::Failure(ErrorCode::InvalidArgument);

@@ -22,8 +22,8 @@ class ParameterTable;
 // 번역의 파라미터 표와 표 번호 연결을 만든다(Docs/Design/MaterialSystem 12.8절 MS3d3 7–8단계,
 // Docs/Design/Ignis 결정 IGD55). 번역은 파라미터 기본값과 에셋 필드 번호를 담지 않으므로, 출처마다
 // 소유 그래프의 파라미터 노드를 읽어 표(Material::parameters와 같은 내용)를 만들고 번역의
-// 파라미터·텍스처(SVT 포함)·컬렉션·profile 번호를 표와 참조 번호 공간에 잇는다. 머티리얼 쿠킹
-// 처리기와, 쿠킹 표가 없는 에디터 패키지를 읽는 조명 굽기가 함께 쓴다.
+// 파라미터·텍스처(SVT 포함)·컬렉션·profile·물리 재질 번호를 표와 참조 번호 공간에 잇는다. 머티리얼
+// 쿠킹 처리기와, 쿠킹 표가 없는 에디터 패키지를 읽는 조명 굽기가 함께 쓴다.
 //
 // 사용 예:
 //   MaterialTranslationLinker linker(allocator, inputs);
@@ -59,8 +59,8 @@ public:
 
     // 번역 하나의 연결이다(Finish가 false를 돌려준 뒤에 부른다). 배열은 이 객체가 쥐고 다음
     // Link까지 유효하다.
-    // 오류: 표나 참조 번호 공간에서 찾지 못한 파라미터·텍스처·컬렉션·profile이 있거나 Finish 전이면
-    // InvalidArgument(원인 Log Error), 할당 실패.
+    // 오류: 표나 참조 번호 공간에서 찾지 못한 파라미터·텍스처·컬렉션·profile·물리 재질이 있거나
+    // Finish 전이면 InvalidArgument(원인 Log Error), 할당 실패.
     Result<MaterialArtifactLinks> Link(const MaterialTranslationLinkSource& source) noexcept;
 
 private:
@@ -72,6 +72,7 @@ private:
     // profile이 노드마다 따로인 두 종류(toon·specular)다. null은 기본 행 표지가 된다.
     Result<void> LinkToonProfiles(const MaterialTranslationLinkSource& source) noexcept;
     Result<void> LinkSpecularProfiles(const MaterialTranslationLinkSource& source) noexcept;
+    Result<void> LinkPhysicalMaterials(const MaterialTranslationLinkSource& source) noexcept;
     // 출처 identity의 표 번호다(없으면 NoMaterialReference).
     uint32 ParameterIndex(const MaterialTranslationLinkSource& source,
                           Guid identity) const noexcept;
@@ -88,6 +89,7 @@ private:
     Array<uint32> profileLinks_;
     Array<uint32> toonProfileLinks_;
     Array<uint32> specularProfileLinks_;
+    Array<uint32> physicalMaterialLinks_;
 };
 
 } // namespace rocks

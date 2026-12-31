@@ -6,6 +6,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Meta/FieldNetMeta.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptModuleStanding.h>
 #include <ScriptRuntime/ScriptRegeneration.h>
@@ -165,10 +166,19 @@ struct ScriptRuntimeListener {
 //   (void)registry.Shutdown(access);
 //   (void)runtime.UnregisterClasses();
 
-// reload가 next를 now의 새 revision으로 보는지다(28장 32.4절 a-D1 — 원문 content hash, 함수 수,
-// 함수 이름·본문 hash 중 하나라도 다르다. 같은 객체는 바뀌지 않았다). ReloadModules는 바뀌지 않은
-// 모듈의 지금 revision(now 객체)을 계속 쓴다. 그래서 프로그램을 세대로 쥐는 쪽은 바뀌지 않은 모듈을
-// 새 세대에서도 now 객체로 넘기고 살려 둔다(ScriptGameSubsystem — 34장 32.92절 EI6e3b 리뷰 M1).
+// Sparks 클래스가 선언한 `@net` 필드 하나다(ScriptRuntime::NetFields).
+struct ScriptNetField {
+    Guid field{};
+    // 엔진 복제 필드와 같은 지정자다. order는 이 클래스의 `@net` 필드 가운데 선언 순서(0부터)다.
+    FieldNetMeta net{};
+};
+
+// reload가 next를 now의 새 revision으로 보는지다(28장 32.4절 a-D1 — 원문 content hash, interface
+// hash, 함수 수, 함수 이름·본문 hash, hook의 `@tick` 값 중 하나라도 다르다. 같은 객체는 바뀌지
+// 않았다). 다른 모듈의 상수를 쓴 attribute 인자는 원문이 같아도 값이 바뀔 수 있다(56장 7b-D9).
+// ReloadModules는 바뀌지 않은 모듈의 지금 revision(now 객체)을 계속 쓴다. 그래서 프로그램을 세대로
+// 쥐는 쪽은 바뀌지 않은 모듈을 새 세대에서도 now 객체로 넘기고 살려 둔다(ScriptGameSubsystem —
+// 34장 32.92절 EI6e3b 리뷰 M1).
 //
 // 사용 예:
 //   if (!ScriptModuleRevisionChanged(current, loaded)) { /* current를 새 세대에 넣는다 */ }
@@ -360,6 +370,18 @@ public:
     //   auto code = runtime.ClassCodeHash(type);
     //   if (code && code.Value() != saved.code) { /* 다시 만든다 */ }
     Result<ContentHash> ClassCodeHash(TypeId type) const noexcept;
+
+    // Sparks 클래스 type이 스스로 선언한 `@net` 필드의 복제 지정자를 선언 순서로 준다(56장 7b-D7).
+    // 물려받은 필드는 기반 클래스의 TypeId로 다시 부른다. 엔진 FieldSchema::net에는 아직 싣지
+    // 않는다(Sparks 필드는 객체 밖에 있고 복제가 그런 필드를 읽는 일은 GameNetworking NW15다). 이
+    // runtime에 등록한 Sparks 클래스가 아니거나 `@net` 필드가 없으면 비었다. 다음 reload나 등록
+    // 해제까지 유효하다.
+    //
+    // 사용 예:
+    //   for (const ScriptNetField& entry : runtime.NetFields(type)) {
+    //       if (entry.net.condition == NetFieldCondition::OwnerOnly) { ... }
+    //   }
+    Span<const ScriptNetField> NetFields(TypeId type) const noexcept;
 
     // 경로가 path인 모듈의 클래스로 만든 붙은 instance를 out 끝에 더한다(순서는 정해지지 않는다).
     // 파괴를 요청했지만 아직 정리하지 않은 객체도 든다. 실패: 할당 OutOfMemory(더한 항목은 남는다).

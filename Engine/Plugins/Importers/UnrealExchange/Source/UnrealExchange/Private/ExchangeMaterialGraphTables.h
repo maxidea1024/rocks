@@ -155,6 +155,8 @@ constexpr StringView TerrainLayerSwitchClass = "MaterialExpressionLandscapeLayer
 constexpr StringView TerrainGrassOutputClass = "MaterialExpressionLandscapeGrassOutput";
 constexpr StringView TerrainPhysicalMaterialOutputClass =
     "MaterialExpressionLandscapePhysicalMaterialOutput";
+// RenderTrace 플러그인의 노드다(8.7절 15번).
+constexpr StringView RenderTraceOutputClass = "MaterialExpressionPhysicalMaterialOutput";
 
 // 칠 layer 이름을 담는 칸이다. 구멍 layer의 이름이 UE와 Rocks에서 다르다.
 struct PaintLayerNameKey {
@@ -216,6 +218,7 @@ constexpr KeyRule KeyRules[] = {
     {TerrainLayerBlendClass, "Layers", "layers", KeyRuleKind::PinElements},
     {TerrainGrassOutputClass, "GrassTypes", "grassTypes", KeyRuleKind::PinElements},
     {TerrainPhysicalMaterialOutputClass, "Inputs", "inputs", KeyRuleKind::PinElements},
+    {RenderTraceOutputClass, "Inputs", "inputs", KeyRuleKind::PinElements},
     {{}, ExpressionGuidKey, "parameterId", KeyRuleKind::Guid},
     {NamedRerouteUsageClass, DeclarationKey, "declaration", KeyRuleKind::Declaration},
     {NamedRerouteUsageClass, "DeclarationGuid", {}, KeyRuleKind::Ignore},

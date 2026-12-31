@@ -172,6 +172,11 @@ public:
     // 읽는다. captures가 내보낸 텍스처는 놓는다. 모두 읽었으면 참이다.
     bool Run(AddPassesFunction addPasses, void* user, Captures& captures) noexcept;
 
+    // addPasses로 pass를 넣은 그래프를 일부러 실패시킨다. 없는 자원을 하나 들이므로 장치에는
+    // 아무것도 가지 않고, 이 그래프가 만들어 내보낸 handle은 모두 Failed다. 앞 프레임의 실패가 뒤
+    // 프레임으로 번지지 않는지 볼 때 쓴다. pass를 넣었고 그래프가 실패했으면 참이다.
+    bool RunFailing(AddPassesFunction addPasses, void* user) noexcept;
+
     // addPasses가 직접 내보낸 handle을 놓는다(null이면 아무것도 하지 않는다). Run 사이에 부른다.
     void Retire(rocks::render::RenderHandle handle) noexcept;
 

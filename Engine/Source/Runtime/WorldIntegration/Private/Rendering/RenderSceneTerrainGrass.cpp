@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
+#include <RenderData/RenderSurfaceMaterialTrace.h>
 #include <RenderData/RenderTargetDraw.h>
 #include <RenderData/RenderTerrainGrassMap.h>
 #include <RenderData/RendererFramePacket.h>
@@ -51,7 +52,7 @@ RenderSceneSubsystem::RequestGrassMap(SlotHandle component,
                    "A terrain grass map was requested between BuildFrame and Commit");
     }
 
-    TerrainGrassMapQueue::Entry request(allocator_);
+    TerrainGrassMapEntry request(allocator_);
     request.component = component;
     request.wanted = wanted;
     request.verts = entry->desc.numSubsections * entry->desc.subsectionSizeQuads + 1;
@@ -89,7 +90,7 @@ uint64 RenderSceneSubsystem::GrassMapMaterialVersion(const TerrainEntry& entry) 
 }
 
 Result<void>
-RenderSceneSubsystem::CheckGrassMapRequest(const TerrainGrassMapQueue::Entry& request) noexcept {
+RenderSceneSubsystem::CheckGrassMapRequest(const TerrainGrassMapEntry& request) noexcept {
     const TerrainEntry* entry = FindTerrain(request.component);
     // 그사이 component를 다시 만들었거나 숨겼을 수 있다. 다시 요청하면 그때의 답이 나온다.
     if (entry == nullptr || entry->valueSerial != request.valueSerial ||
@@ -125,8 +126,8 @@ RenderSceneSubsystem::BuildTerrainGrassMaps(FrameArena& arena,
     }
 
     usize count = 0;
-    for (TerrainGrassMapQueue::Entry& entry : terrainGrassMaps_.Entries()) {
-        if (entry.state != TerrainGrassMapQueue::State::Waiting) {
+    for (TerrainGrassMapEntry& entry : terrainGrassMaps_.Entries()) {
+        if (entry.state != ReadbackRequestState::Waiting) {
             continue;
         }
 
@@ -153,7 +154,15 @@ bool RenderSceneSubsystem::DeliverTerrainGrassMap(uint32 request, ErrorCode erro
 
 void RenderSceneSubsystem::NoteNoticesLost() noexcept {
     terrainGrassMaps_.FinishSent(ErrorCode::NotReady);
+    surfaceMaterialTraces_.FinishSent(ErrorCode::NotReady);
     renderTargets_.Drawing().LoseSent();
+}
+
+void RenderSceneSubsystem::LoseDevice() noexcept {
+    // grass map을 청한 쪽에는 연결이 떨어진 것과 같다. Destroyed는 지형이 사라졌다는 뜻으로 읽는다.
+    terrainGrassMaps_.FinishAll(ErrorCode::NotReady);
+    surfaceMaterialTraces_.FinishAll(ErrorCode::Destroyed);
+    renderTargets_.Drawing().LoseDevice();
 }
 
 // --- 연결 ---
@@ -172,35 +181,48 @@ Result<void> RenderSceneConnection::RequireLatestMaterial(const SceneMaterialRef
     // 아래는 덜 올라온 텍스처를 기다린다. 요구하지 않으면 작게 보이거나 보이지 않는 텍스처를 끝없이
     // 기다린다.
     RequireFullTextures(material);
+    auto info = FindLatestMaterial(material);
+    return info ? CheckMaterialDrawable(info.Value(), missingMips)
+                : Result<void>::Failure(info.Error());
+}
+
+Result<MaterialRenderInfo>
+RenderSceneConnection::FindLatestMaterial(const SceneMaterialRef& material) const noexcept {
+    using Info = Result<MaterialRenderInfo>;
     const Shared* shared = material.IsNull() ? nullptr : materials_.Find(material);
     MaterialRenderInfo info;
     // 런타임 머티리얼은 부모 에셋의 새 판을 기다린다.
     MaterialRenderInfo asset;
     if (shared == nullptr || !FindMaterial(material, info) ||
         !resources_.FindMaterial(LoggedAssetOf(material), asset)) {
-        return Result<void>::Failure(ErrorCode::DependencyFailed);
+        return Info::Failure(ErrorCode::DependencyFailed);
     }
 
     if (asset.refreshPending) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+        return Info::Failure(ErrorCode::NotReady);
     }
 
     if (asset.refreshFailed || info.state == MaterialRenderState::Failed) {
-        return Result<void>::Failure(ErrorCode::DependencyFailed);
+        return Info::Failure(ErrorCode::DependencyFailed);
     }
 
     const bool isSent =
         shared->replaceNeeded ? shared->replaceInFlight : shared->added || shared->addInFlight;
     if (info.state != MaterialRenderState::Ready || !isSent) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+        return Info::Failure(ErrorCode::NotReady);
     }
 
     if (material.IsRuntime()) {
         if (auto latest = runtimeMaterials_.CheckLatest(material.runtime); !latest) {
-            return latest;
+            return Info::Failure(latest.Error());
         }
     }
 
+    return Info::Success(info);
+}
+
+Result<void> RenderSceneConnection::CheckMaterialDrawable(const MaterialRenderInfo& info,
+                                                          MissingMips missingMips) const noexcept {
     if (auto textures = CheckMaterialTextures(info, missingMips); !textures) {
         return textures;
     }
@@ -234,9 +256,12 @@ Result<void> RenderSceneConnection::CheckMaterialTextures(const MaterialRenderIn
         const auto find = [&](TextureUserKind kind, TextureRenderInfo& out) noexcept {
             return resources_.FindTexture(asset, kind, out);
         };
+        // 올라오는 중인 mip을 기다리지 않으면 화면이 읽는 상태를 본다.
+        const TextureUserKind user =
+            missingMips == MissingMips::Ignore ? TextureUserKind::Streamed : TextureUserKind::Full;
         const bool isFound = missingMips == MissingMips::UseResident
-                                 ? FindMaterialTexture(TextureUserKind::Full, texture, find)
-                                 : find(TextureUserKind::Full, texture);
+                                 ? FindMaterialTexture(user, texture, find)
+                                 : find(user, texture);
         if (!isFound || texture.refreshing || texture.state == TextureRenderState::Loading ||
             texture.state == TextureRenderState::Uploading) {
             return Result<void>::Failure(ErrorCode::NotReady);
@@ -329,13 +354,16 @@ void RenderSceneConnection::DeliverResults(Span<const render::RenderNotice> noti
             continue;
         }
 
-        render::TerrainGrassMapTag tag;
-        if (!render::DecodeTerrainGrassMapTag(notice.value, tag)) {
+        render::TerrainGrassMapTag grass;
+        render::SurfaceMaterialTraceTag trace;
+        const bool isGrass = render::DecodeTerrainGrassMapTag(notice.value, grass);
+        if (!isGrass && !render::DecodeSurfaceMaterialTraceTag(notice.value, trace)) {
             continue;
         }
 
         // 취소한 요청의 결과도 가져와 lane의 자리를 비운다. 실패한 통지에는 가져갈 것이 없다.
-        ErrorCode error = notice.error != ErrorCode::None ? notice.error : tag.error;
+        const ErrorCode drawn = isGrass ? grass.error : trace.error;
+        ErrorCode error = notice.error != ErrorCode::None ? notice.error : drawn;
         render::RenderBlob pixels;
         if (notice.error == ErrorCode::None) {
             auto taken = lane_.TakeReadback(notice.frame);
@@ -347,7 +375,10 @@ void RenderSceneConnection::DeliverResults(Span<const render::RenderNotice> noti
         }
 
         for (RenderSceneSubsystem* world : worlds_) {
-            if (world->DeliverTerrainGrassMap(tag.request, error, pixels.View())) {
+            const bool isTaken =
+                isGrass ? world->DeliverTerrainGrassMap(grass.request, error, pixels.View())
+                        : world->DeliverSurfaceMaterialTrace(trace.request, error, pixels.View());
+            if (isTaken) {
                 break;
             }
         }
@@ -365,7 +396,7 @@ void RenderSceneConnection::DeliverResults(Span<const render::RenderNotice> noti
     // 장치를 잃으면 lane이 packet을 버리고 결과를 보내지 않는다.
     if (lane_.IsDeviceLost()) {
         for (RenderSceneSubsystem* world : worlds_) {
-            world->RenderTargets().Drawing().LoseDevice();
+            world->LoseDevice();
         }
     }
 

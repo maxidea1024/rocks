@@ -13,6 +13,12 @@ namespace {
 
 using NodeMap = HashMap<AssetId, uint32, SeededHash<AssetId>>;
 
+// 타입 표 지문에 덧붙이는 Packed 필드 하나다(HashTypeTable).
+struct PackedField {
+    TypeId type{};
+    Guid field{};
+};
+
 // SCC 묶음 판정에 쓰는 "아직 어느 묶음도 아님" 마커다.
 constexpr uint32 NoComponent = NumericLimits<uint32>::Max();
 
@@ -603,7 +609,7 @@ Result<void> BuildCookClassDefaults(Allocator& allocator, TypeRegistry& types,
     return Result<void>::Success();
 }
 
-Result<ContentHash> HashTypeTable(Allocator& allocator, const TypeRegistry& types) noexcept {
+Result<ContentHash> HashTypeTable(Allocator& allocator, TypeRegistry& types) noexcept {
     Array<TypeVersionEntry> list(allocator);
     if (auto listed = types.ListTypeVersions(list); !listed) {
         return Result<ContentHash>::Failure(listed.Error());
@@ -626,6 +632,36 @@ Result<ContentHash> HashTypeTable(Allocator& allocator, const TypeRegistry& type
         writer.WriteGuid(entry.type);
         writer.WriteU32(static_cast<uint32>(entry.kind));
         writer.WriteU32(entry.version);
+    }
+
+    // Packed 필드다. 칸마다 (타입, 필드) 쌍이고 하나도 없으면 아무것도 쓰지 않는다.
+    Array<PackedField> packed(allocator);
+    for (const TypeVersionEntry& entry : list) {
+        if (entry.script || (entry.kind != TypeKind::Class && entry.kind != TypeKind::Struct)) {
+            continue;
+        }
+
+        auto lease = entry.kind == TypeKind::Class
+                         ? types.Acquire(entry.type)
+                         : types.AcquireValueType(entry.type, TypeKind::Struct);
+        if (!lease) {
+            return Result<ContentHash>::Failure(lease.Error());
+        }
+
+        for (const FieldSchema& field : lease.Value().Schema().fields) {
+            if (HasFlag(field.flags, FieldFlags::Packed) &&
+                !packed.TryPushBack(PackedField{entry.type, field.id})) {
+                return Result<ContentHash>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    if (!packed.IsEmpty()) {
+        writer.WriteList(packed.Size());
+        for (const PackedField& field : packed) {
+            writer.WriteGuid(field.type);
+            writer.WriteGuid(field.field);
+        }
     }
 
     return writer.Finish();

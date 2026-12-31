@@ -18,8 +18,8 @@ public sealed class SandboxSourceTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["SandboxSource"];
 
     // The plugins that TestContent enables: the source opens and cooks packages whose types these modules define (Docs/Design/UiToolkit
-    // section 53.7.5).
-    public override IReadOnlyList<PluginReference> Plugins => [new("UiInventorySample", true), new("UiConversationSample", true)];
+    // section 53.7.5). RenderTrace: its material node (Docs/Design/MaterialSystem section 21.4).
+    public override IReadOnlyList<PluginReference> Plugins => [new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true)];
 
     public override bool CheckPublicHeaders => true;
 

@@ -1,0 +1,121 @@
+// Virtual shadow scene test material (Docs/Design/VirtualShadows 8.9, scene VS): Unlit, world position offset = (40, 0, 0) from view to world space, so a shadow pass moves the object along its own view, emissive = constant (0.3, 0.6, 0.2).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-07b5-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-07b5-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-07b5-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07b5-0001-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07b5-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.3,
+                  "g": 0.6,
+                  "b": 0.2,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07b5-0001-000000000004",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 40.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07b5-0001-000000000005",
+            "type": "Material.TransformVector",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TransformVectorProperties",
+              "value": {
+                "transformSourceType": "View",
+                "transformType": "World"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-07b5-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07b5-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07b5-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07b5-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07b5-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07b5-0001-000000000005",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07b5-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07b5-0001-000000000001",
+              "WorldPositionOffset"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

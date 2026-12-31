@@ -28,7 +28,7 @@ struct VertexInputAttributes {
 // voxel화(53.13d절)는 그대로다.
 float3 PlumeParticleRasterPosition(float3 translatedPosition) {
 #if MATERIAL_USES_SPHERICAL_PARTICLE_OPACITY && !MATERIAL_PASS_SHADOW_DEPTH && !MATERIAL_PASS_FOG_VOXELIZE
-    const float3 viewForward = ParticleMatrixColumn(translatedWorldToView, 2u);
+    const float3 viewForward = MaterialPassViewForward();
     const float radius = MaterialPassParticleRadiusValue();
     const float depth = dot(translatedPosition, viewForward);
     const float safeDepth = abs(depth) < 0.0001 ? 0.0001 : depth;

@@ -5,6 +5,7 @@
 #include "EngineHostChild.h"
 #include "FrameGenerationScreenTest.h"
 #include "GraphicsDeviceTraits.h"
+#include "GraphicsSelfTest.h"
 #include "InputEventLog.h"
 #include "MaterialSceneSelection.h"
 #include "MaterialShowcaseExhibits.h"
@@ -2791,7 +2792,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     int exitCode = 0;
-    if (!engine.Run()) {
+    // 화면을 열지 못했으면 찍을 그림이 없다. 프레임 상한까지 빈 프레임을 돌리지 않고 끝낸다. 실패는
+    // 아래의 쓰는 자리가 남긴다.
+    if (capturing && !screenHost) {
+        exitCode = 1;
+    } else if (!engine.Run()) {
         exitCode = 1;
     }
 
@@ -3640,6 +3645,11 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
 // 머티리얼도 없으므로 월드를 그리지 않는다(`--hud-only` — 기본 머티리얼의 묶음이 없으면 Fatal이다).
 // 스플래시를 띄울 수 없는 데스크톱(세션 끊김)이면 판정 불가다. 반환: 0 통과, 1 실패, 2 판정 불가.
 uint32 CheckStartupShaderStep() noexcept {
+    if (!SelfTestRunsScreenGraphics("opengl")) {
+        printf("    opengl is not the selected device\n");
+        return 2;
+    }
+
     if (platform::QueryDesktopSessionState() == platform::DesktopSessionState::Disconnected) {
         return 2;
     }
@@ -4020,9 +4030,9 @@ uint32 CheckWorldScreen() noexcept {
             return 1;
         }
 
-        if (!runs[index].isHere) {
-            printf("  [NOT RUN] engine host: world screen %s (not on this platform)\n",
-                   backend.name);
+        if (runs[index].skipReason != nullptr) {
+            printf("  [NOT RUN] engine host: world screen %s (%s)\n", backend.name,
+                   runs[index].skipReason);
             continue;
         }
 
@@ -4474,6 +4484,10 @@ bool JudgeStreamedCornell(const Array<StreamedCornellCapture>& captures) noexcep
 // 볼륨 라이트맵은 그 레벨의 물체에 쓰이지 않으므로 표본을 구로 보여 같은 것을 본다. TestContent
 // 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
 uint32 CheckStreamedCornellBox() noexcept {
+    if (!RunsOnMainScreenGraphics("streamed Cornell box")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -4553,6 +4567,10 @@ uint32 CountMismatchedTiles(const raster::RasterImage& left,
 // 레벨의 정적 메시를 묶은 prefab이 원본 레벨과 같은 그림인지 본다. 두 레벨은 광원과 PlayerStart가
 // 같다. TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
 uint32 CheckMeshBatch() noexcept {
+    if (!RunsOnMainScreenGraphics("mesh batch")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -4776,6 +4794,10 @@ StringView LogLineAfter(StringView log, StringView prefix) noexcept {
 // 있고 Error 줄이 없는지(찾지 못한 에셋·렌더 실패·탑승 경로 한계 넘음), 탑승 경로 검사 줄이 한계
 // 안인지, 전시물 색이 머티리얼대로인지 본다. 쿠킹이 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
 uint32 CheckMaterialShowcase() noexcept {
+    if (!RunsOnMainScreenGraphics("material showcase")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -4927,6 +4949,10 @@ double RegionBrightness(const raster::RasterImage& image, double fx, double fy) 
 // 가라앉아 있다(출구가 화면을 채워 가는 동안 자동 노출이 따라 내려감 — 볼륨은 밝기 하한만 건다).
 // 쿠킹이 없거나 자식 프로세스를 띄울 수 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
 uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
+    if (!RunsOnMainScreenGraphics("material showcase tunnel exposure")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5020,6 +5046,10 @@ double HdriRegionBrightness(const raster::RasterImage& image, double fx, double 
 // 실행해 capture하고, HDRI 하늘 로그 줄이 있고 Error 줄이 없는지, 하늘·해 쪽·그림자 기준을 본다.
 // 쿠킹이 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
 uint32 CheckHdriSky() noexcept {
+    if (!RunsOnMainScreenGraphics("HDRI sky")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5249,6 +5279,10 @@ bool CheckSandboxHudHiddenKeys(StringView root) noexcept {
 // `ui.input.show_keys` 거짓 자식 실행은 SandboxHudReadyHidden인지 본다. 쿠킹이 없으면 NOT
 // RUN(2), 쿠킹에 HUD가 없으면(낡은 쿠킹) 자식이 실패해 FAIL이다. 실패 수(0·1)를 돌려준다.
 uint32 CheckSandboxHud() noexcept {
+    if (!RunsOnMainScreenGraphics("sandbox HUD")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5374,6 +5408,10 @@ uint32 CountSandboxHudLines(StringView text, StringView needle) noexcept {
 // 띄워, UiOnly 동안 넣은 키는 pawn에 가지 않고 GameOnly로 돌린 뒤 넣은 키만 가는지 본다(로그 한
 // 줄). 쿠킹이 없으면 NOT RUN(2)이다.
 uint32 CheckHudUiOnlyInput() noexcept {
+    if (!RunsOnMainScreenGraphics("UI-only input keeps keys from the pawn")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5533,6 +5571,10 @@ constexpr StringView HudPaintCacheUnusedLine =
 // 옮겨졌다)을, 캡처 실행은 메뉴가 열린 채 찍힌 캡처(SandboxPauseMenu.png — 그림은 사람이 본다)를
 // 본다. 쿠킹이 없으면 NOT RUN(2), 실패 수(0·1)다.
 uint32 CheckSandboxPauseMenu() noexcept {
+    if (!RunsOnMainScreenGraphics("sandbox pause menu")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5658,6 +5700,10 @@ bool InventoryEntriesAreVirtual(StringView log, StringView line, uint64& entries
 // 화면 분량인지(1만 항목)를, 캡처 실행은 열린 채 찍힌 캡처(SandboxInventory.png — 그림은 사람이
 // 본다)를 본다. 쿠킹이 없으면 NOT RUN(2), 실패 수(0·1)다.
 uint32 CheckSandboxInventory() noexcept {
+    if (!RunsOnMainScreenGraphics("sandbox inventory")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5903,6 +5949,10 @@ uint32 CheckConversation(StringView root, const ConversationCheck& check) noexce
 // 대화 견본 검사다(UH4d): TestContent 쿠킹으로 대화·채팅·자막을 차례로 돌린다. 쿠킹이 없으면
 // NOT RUN(2), 하나라도 실패하면 1이다.
 uint32 CheckSandboxConversations() noexcept {
+    if (!RunsOnMainScreenGraphics("sandbox conversations")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -5935,6 +5985,10 @@ constexpr int32 SandboxHudPixelTolerance = 4;
 // 찍어, 캡처가 UiDemo 기준 이미지와 표시줄 자리 밖에서 허용치 안인지 본다. 쿠킹이 없으면 NOT
 // RUN(2), 실패 수(0·1)다.
 uint32 CheckSandboxHudPixels() noexcept {
+    if (!RunsOnMainScreenGraphics("sandbox HUD pixels")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -6136,9 +6190,9 @@ uint32 CheckSandboxWorldPanel() noexcept {
         const ListedScreenRun here = ResolveListedScreenRun(run.name, run.graphics);
         run.name = here.name;
         run.graphics = here.graphics;
-        if (!here.isHere) {
-            printf("  [NOT RUN] engine host: sandbox world panel %s (not on this platform)\n",
-                   run.name);
+        if (here.skipReason != nullptr) {
+            printf("  [NOT RUN] engine host: sandbox world panel %s (%s)\n", run.name,
+                   here.skipReason);
             continue;
         }
 

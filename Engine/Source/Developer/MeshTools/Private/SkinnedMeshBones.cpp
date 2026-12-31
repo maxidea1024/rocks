@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 
+#include "SkinBoneReplacement.h"
 #include "SkinInfluenceRebuild.h"
 #include "SkinPoseBake.h"
 
@@ -44,44 +45,6 @@ bool ValidInput(const BoneHierarchy& bones, const SkinnedMeshBoneRemoval& remova
     return skin_influences::ValidSkin(mesh) &&
            ValidHierarchy(bones, mesh, removal.requiredByOthers) &&
            skin_pose_bake::ValidPose(bones, mesh, removal.bakePose);
-}
-
-// 본마다 대신 쓸 본이다. 남는 본은 자기 번호다.
-Result<bool> FindReplacements(const BoneHierarchy& bones, Span<const Name> bonesToRemove,
-                              Array<uint16>& replacements) noexcept {
-    const usize count = bones.bones.Size();
-    if (auto resized = replacements.TryResize(count); !resized) {
-        return Result<bool>::Failure(resized.Error());
-    }
-
-    for (usize bone = 0; bone < count; ++bone) {
-        replacements[bone] = static_cast<uint16>(bone);
-    }
-
-    // 뺄 본은 먼저 부모를 적는다. 부모가 앞에 있으므로 차례로 따라가면 남은 조상이 된다.
-    bool removes = false;
-    for (const Name& name : bonesToRemove) {
-        const int32 bone = FindBoneIndex(bones, name);
-        if (bone >= 0 && bones.bones[static_cast<usize>(bone)].parentIndex != NoParentBone) {
-            replacements[static_cast<usize>(bone)] =
-                static_cast<uint16>(bones.bones[static_cast<usize>(bone)].parentIndex);
-            removes = true;
-        }
-    }
-
-    for (usize bone = 0; bone < count; ++bone) {
-        const int32 parent = bones.bones[bone].parentIndex;
-        if (parent == NoParentBone) {
-            continue;
-        }
-
-        const uint16 ancestor = replacements[static_cast<usize>(parent)];
-        if (replacements[bone] != bone || ancestor != parent) {
-            replacements[bone] = ancestor;
-        }
-    }
-
-    return Result<bool>::Success(removes);
 }
 
 Result<void> KeepRequired(const BoneHierarchy& bones, Span<const uint16> replacements,
@@ -130,7 +93,7 @@ Result<void> RemoveSkinnedMeshBones(const BoneHierarchy& bones,
     Allocator& allocator = mesh.influences.GetAllocator();
     Allocator& temporary = removal.scratch != nullptr ? *removal.scratch : allocator;
     Array<uint16> replacements(temporary);
-    auto removes = skinned_mesh_bones::FindReplacements(bones, removal.bonesToRemove, replacements);
+    auto removes = skin_bones::FindReplacements(bones, removal.bonesToRemove, replacements);
     if (!removes) {
         return Result<void>::Failure(removes.Error());
     }
@@ -194,7 +157,7 @@ Result<void> BakeSkinnedMeshBones(const BoneHierarchy& bones, const SkinnedMeshB
     Allocator& temporary =
         removal.scratch != nullptr ? *removal.scratch : mesh.influences.GetAllocator();
     Array<uint16> replacements(temporary);
-    auto removes = skinned_mesh_bones::FindReplacements(bones, removal.bonesToRemove, replacements);
+    auto removes = skin_bones::FindReplacements(bones, removal.bonesToRemove, replacements);
     if (!removes) {
         return Result<void>::Failure(removes.Error());
     }

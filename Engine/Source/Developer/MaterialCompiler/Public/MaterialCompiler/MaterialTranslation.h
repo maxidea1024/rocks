@@ -1,6 +1,7 @@
 #pragma once
 
 #include <MaterialCompiler/MaterialPreviewRoot.h>
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
@@ -24,8 +25,8 @@ namespace rocks::material {
 struct MaterialTranslation {
     explicit MaterialTranslation(Allocator& allocator) noexcept
         : module(allocator), diagnostics(allocator), userSceneTextures(allocator),
-          dependencies(allocator), reachedUnknownNodes(allocator), expandedSites(allocator),
-          innerSites(allocator) {
+          physicalMaterialOutputs(allocator), dependencies(allocator),
+          reachedUnknownNodes(allocator), expandedSites(allocator), innerSites(allocator) {
     }
 
     MaterialTranslation(const MaterialTranslation&) = delete;
@@ -38,6 +39,10 @@ struct MaterialTranslation {
     // UserSceneTexture 노드가 읽는 이름이다(6.10절 MS2c4 — 처음 참조 순, 번호 k의 scene texture
     // id는 MaterialUserSceneTextureFirstId + k). pass가 이름으로 입력을 묶는다.
     Array<Name> userSceneTextures;
+    // 물리 재질 출력의 재질 에셋 id다(MaterialCustomOutputKind::assetField — 21.4절). 칸 i가 출력
+    // i이고 같은 재질이 여러 칸에 있을 수 있다. 성공한 번역에는 null id가 없다. 그런 출력 노드가
+    // 없으면 빈다.
+    Array<Guid> physicalMaterialOutputs;
     // 내보낸 shading model 집합 비트다(Renderer 14.2절 번호 — 6.11절, 8.3절 MaterialShaderTraits).
     uint32 shadingModels = 0;
     // 표면 저장 배치다(6.11절 LS-G3 — 예산 루프 결과, traits.surface로 간다).

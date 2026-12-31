@@ -2451,6 +2451,11 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             return built;
         }
 
+        if (auto built = world.BuildSurfaceMaterialTraces(arena, packet); !built) {
+            ClearInFlight();
+            return built;
+        }
+
         if (index == 0) {
             carryAdds(packet.changes);
         }

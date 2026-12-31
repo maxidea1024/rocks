@@ -1,4 +1,4 @@
-#include <NodeGraph/GraphFlatten.h>
+#include "GraphFlattenProblems.h"
 
 #include <NodeGraph/GraphClone.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -62,16 +62,17 @@ struct FlattenBoundary {
     const GraphNode* output = nullptr;
 };
 
-// out의 접힌 노드 at(하위 그래프 sub)을 sub의 내용으로 바꾼다. 경계 입력에 간선이 둘 이상이면
-// false(problem MultipleEdges)다.
-Result<bool> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputType, Name outputType,
+// out의 접힌 노드 at(하위 그래프 sub)을 sub의 내용으로 바꾼다. FindFlattenProblems가 문제를 찾지
+// 않은 문서여야 한다.
+Result<void> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputType, Name outputType,
                            Array<FlattenedNodeOwner>& owners) noexcept {
     Allocator& allocator = out.nodes.GetAllocator();
     GraphNode collapsed(allocator);
     if (auto cloned = CloneGraphNode(out.nodes[at], collapsed); !cloned) {
-        return Result<bool>::Failure(cloned.Error());
+        return Result<void>::Failure(cloned.Error());
     }
 
+    // 자기 출력을 자기 입력에 이은 간선은 parentIn에만 둔다. 받는 쪽이 안의 노드이기 때문이다.
     Array<GraphEdge> parentIn(allocator);
     Array<GraphEdge> parentOut(allocator);
     Array<GraphEdge> kept(allocator);
@@ -80,20 +81,12 @@ Result<bool> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputTyp
                                    : edge.fromNode == collapsed.id ? parentOut
                                                                    : kept;
         if (auto pushed = target.TryPushBack(edge); !pushed) {
-            return Result<bool>::Failure(pushed.Error());
-        }
-    }
-
-    for (usize index = 0; index < parentIn.Size(); ++index) {
-        for (usize other = index + 1; other < parentIn.Size(); ++other) {
-            if (parentIn[index].toPin == parentIn[other].toPin) {
-                return Result<bool>::Success(false);
-            }
+            return Result<void>::Failure(pushed.Error());
         }
     }
 
     if (auto removed = out.nodes.TryRemoveAt(at); !removed) {
-        return Result<bool>::Failure(removed.Error());
+        return Result<void>::Failure(removed.Error());
     }
 
     FlattenBoundary boundary;
@@ -105,15 +98,15 @@ Result<bool> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputTyp
 
         GraphNode copy(allocator);
         if (auto cloned = CloneGraphNode(node, copy); !cloned) {
-            return Result<bool>::Failure(cloned.Error());
+            return Result<void>::Failure(cloned.Error());
         }
 
         if (auto pushed = out.nodes.TryPushBack(Move(copy)); !pushed) {
-            return Result<bool>::Failure(pushed.Error());
+            return Result<void>::Failure(pushed.Error());
         }
 
         if (auto pushed = owners.TryPushBack(FlattenedNodeOwner{node.id, sub.id}); !pushed) {
-            return Result<bool>::Failure(pushed.Error());
+            return Result<void>::Failure(pushed.Error());
         }
     }
 
@@ -123,16 +116,51 @@ Result<bool> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputTyp
     const auto isOutput = [&](Guid id) noexcept {
         return boundary.output != nullptr && boundary.output->id == id;
     };
+    // 경계 출력 k로 값을 넣는 하위 그래프의 간선과, 그 간선이 없을 때의 기본값이다.
+    const auto innerSource = [&](Name key) noexcept {
+        return boundary.output != nullptr ? detail::FindFlattenEdge(sub, boundary.output->id, &key)
+                                          : nullptr;
+    };
+    const auto outputDefault = [&](Name key) noexcept -> const PinValueEntry* {
+        return boundary.output != nullptr ? FlattenFindDefault(*boundary.output, key) : nullptr;
+    };
     // 경계 입력 k의 부모 쪽 값이다: 간선이면 그 간선, 아니면 접힌 노드 입력 k의 기본값(없으면 둘 다
     // null — 받는 쪽은 자기 기본값).
     const auto parentSource = [&](Name key, const GraphEdge*& edge,
                                   const PinValueEntry*& value) noexcept {
         edge = nullptr;
-        for (const GraphEdge& source : parentIn) {
-            edge = source.toPin == key ? &source : edge;
-        }
+        value = nullptr;
+        // 접힌 노드의 출력이 자기 입력으로 돌아오면 그 출력의 소스까지 따라간다. 입력마다 한 번이면
+        // 끝난다(끝나지 않는 고리는 Loop 문제라 여기 오지 않는다).
+        for (usize step = 0; step <= parentIn.Size(); ++step) {
+            const GraphEdge* source = nullptr;
+            for (const GraphEdge& each : parentIn) {
+                source = each.toPin == key ? &each : source;
+            }
 
-        value = edge == nullptr ? FlattenFindDefault(collapsed, key) : nullptr;
+            if (source == nullptr) {
+                value = FlattenFindDefault(collapsed, key);
+                return;
+            }
+
+            if (!(source->fromNode == collapsed.id)) {
+                edge = source;
+                return;
+            }
+
+            const GraphEdge* inner = innerSource(source->fromPin);
+            if (inner == nullptr) {
+                value = outputDefault(source->fromPin);
+                return;
+            }
+
+            if (!isInput(inner->fromNode)) {
+                edge = inner;
+                return;
+            }
+
+            key = inner->fromPin;
+        }
     };
     // 받는 쪽 (node, pin)에 경계 입력 k의 부모 쪽 값을 잇는다.
     const auto feed = [&](Name key, Guid node, Name pin, uint32 order) noexcept -> Result<void> {
@@ -156,30 +184,24 @@ Result<bool> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputTyp
 
         if (!isInput(edge.fromNode)) {
             if (auto pushed = kept.TryPushBack(edge); !pushed) {
-                return Result<bool>::Failure(pushed.Error());
+                return Result<void>::Failure(pushed.Error());
             }
 
             continue;
         }
 
         if (auto fed = feed(edge.fromPin, edge.toNode, edge.toPin, edge.order); !fed) {
-            return Result<bool>::Failure(fed.Error());
+            return Result<void>::Failure(fed.Error());
         }
     }
 
     // 부모의 C.k → W: 하위 그래프의 Z → Output.k로, 통과(Input.k' → Output.k)면 부모 쪽 값으로,
     // Output.k가 연결 없으면 Graph.Output 입력 k의 기본값으로 잇는다.
     for (const GraphEdge& consumer : parentOut) {
-        const GraphEdge* inner = nullptr;
-        for (const GraphEdge& edge : sub.edges) {
-            inner = isOutput(edge.toNode) && edge.toPin == consumer.fromPin ? &edge : inner;
-        }
-
+        const GraphEdge* inner = innerSource(consumer.fromPin);
         Result<void> linked = Result<void>::Success();
         if (inner == nullptr) {
-            const PinValueEntry* value =
-                boundary.output != nullptr ? FlattenFindDefault(*boundary.output, consumer.fromPin)
-                                           : nullptr;
+            const PinValueEntry* value = outputDefault(consumer.fromPin);
             if (value != nullptr) {
                 linked = FlattenSetDefault(out.nodes, consumer.toNode, consumer.toPin, *value);
             }
@@ -191,85 +213,65 @@ Result<bool> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputTyp
         }
 
         if (!linked) {
-            return Result<bool>::Failure(linked.Error());
+            return Result<void>::Failure(linked.Error());
         }
     }
 
     out.edges = Move(kept);
-    return Result<bool>::Success(true);
+    return Result<void>::Success();
 }
 
 } // namespace
 
 Result<bool> FlattenCollapsedGraphs(const GraphDocument& document, const Graph& main,
                                     NamePool& names, Graph& out, Array<FlattenedNodeOwner>& owners,
-                                    FlattenProblem& problem) noexcept {
-    problem = FlattenProblem{};
-    auto collapsedName = names.TryFind(CollapsedNodeTypeName);
-    if (!collapsedName) {
-        return Result<bool>::Success(false);
-    }
-
-    const Name collapsed = collapsedName.Value();
+                                    Array<FlattenProblem>& problems) noexcept {
+    problems.Clear();
+    const auto typeOf = [&](StringView name) noexcept {
+        auto found = names.TryFind(name);
+        return found ? found.Value() : Name();
+    };
+    detail::FlattenNodeTypes types;
+    types.collapsed = typeOf(CollapsedNodeTypeName);
     bool any = false;
     for (const GraphNode& node : main.nodes) {
-        any = any || node.type == collapsed;
+        any = any || (types.collapsed.IsValid() && node.type == types.collapsed);
     }
 
     if (!any) {
         return Result<bool>::Success(false);
     }
 
-    auto inputName = names.TryFind(GraphInputNodeTypeName);
-    auto outputName = names.TryFind(GraphOutputNodeTypeName);
-    const Name inputType = inputName ? inputName.Value() : Name();
-    const Name outputType = outputName ? outputName.Value() : Name();
+    types.input = typeOf(GraphInputNodeTypeName);
+    types.output = typeOf(GraphOutputNodeTypeName);
+    types.reroute = typeOf(RerouteNodeTypeName);
+    if (auto found =
+            detail::FindFlattenProblems(document, main, types, out.nodes.GetAllocator(), problems);
+        !found) {
+        return Result<bool>::Failure(found.Error());
+    }
+
+    if (!problems.IsEmpty()) {
+        return Result<bool>::Success(false);
+    }
+
     if (auto cloned = CloneGraph(main, out); !cloned) {
         return Result<bool>::Failure(cloned.Error());
     }
 
-    // 문서의 하위 그래프는 저마다 접힌 노드 하나가 가리키므로 펼침 수는 그래프 수를 넘지 않는다.
-    usize spliced = 0;
     usize index = 0;
     while (index < out.nodes.Size()) {
         const GraphNode& node = out.nodes[index];
-        if (!(node.type == collapsed)) {
-            ++index;
-            continue;
-        }
-
-        const Graph* sub = nullptr;
-        for (const Graph& graph : document.graphs) {
-            if (graph.role == GraphRole::Collapsed && graph.ownerNode == node.id) {
-                sub = &graph;
-            }
-        }
-
+        const Graph* sub =
+            node.type == types.collapsed ? detail::FindCollapsedGraph(document, node.id) : nullptr;
         if (sub == nullptr) {
-            // 하위 그래프가 없다(GI가 막는다) — 컴파일러가 모르는 노드로 진단하게 둔다.
+            // 하위 그래프가 없는 접힌 노드(GI16이 막는다)는 컴파일러가 모르는 노드로 진단하게 둔다.
             ++index;
             continue;
         }
 
-        const Guid id = node.id;
-        if (node.enableState == NodeEnableState::Disabled) {
-            problem = FlattenProblem{FlattenProblemKind::Disabled, id};
-            return Result<bool>::Success(false);
-        }
-
-        if (++spliced > document.graphs.Size()) {
-            problem = FlattenProblem{FlattenProblemKind::TooDeep, id};
-            return Result<bool>::Success(false);
-        }
-
-        auto done = FlattenSplice(out, index, *sub, inputType, outputType, owners);
-        if (!done) {
+        if (auto done = FlattenSplice(out, index, *sub, types.input, types.output, owners); !done) {
             return Result<bool>::Failure(done.Error());
-        }
-
-        if (!done.Value()) {
-            problem = FlattenProblem{FlattenProblemKind::MultipleEdges, id};
-            return Result<bool>::Success(false);
         }
     }
 

@@ -1,6 +1,7 @@
 #include "RenderTargetDrawTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <RenderData/RenderTargetDraw.h>
 #include <TestSupport/Test.h>
 #include <Texture/RenderTargetTexture.h>
@@ -56,6 +57,21 @@ TEST(WorldIntegration_RenderTargetDrawGoesWithItsMaterial) {
     const uint64 later = rig.Draw(MaterialAsset);
     REQUIRE((later != 0 && rig.Send() == 1));
     CHECK(rig.sent[0].time > request.time && rig.sent[0].material == request.material);
+}
+
+// 시간 배율은 게임 시간의 간격만 줄인다. 요청은 두 간격을 모두 싣는다.
+TEST(WorldIntegration_RenderTargetDrawCarriesScaledTime) {
+    constexpr double Step = 1.0 / 64.0;
+    constexpr double HalfScale = 0.5;
+    constexpr double Tolerance = 1.0e-6;
+    DrawRig rig;
+    REQUIRE(rig.Begin());
+    REQUIRE(rig.rig.world->Clock().SetTimeScale(HalfScale));
+    REQUIRE(rig.rig.world->Tick(Step));
+    REQUIRE((rig.Draw(MaterialAsset) != 0 && rig.Send() == 1));
+    const render::RenderTargetDrawRequest& request = rig.sent[0];
+    CHECK(math::Abs(static_cast<double>(request.deltaTime) - Step * HalfScale) < Tolerance);
+    CHECK(math::Abs(static_cast<double>(request.realDeltaTime) - Step) < Tolerance);
 }
 
 // 돌아온 요청은 뒤에 부른 것보다 먼저 다시 간다. 떠 있는 요청의 결과를 모두 기다린다.

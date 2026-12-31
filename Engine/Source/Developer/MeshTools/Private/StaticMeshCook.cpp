@@ -32,6 +32,7 @@
 #include "MeshBuildSettingsKey.h"
 #include "MeshCookCommon.h"
 #include "MeshUvDensityCook.h"
+#include "StaticMeshCookAssembly.h"
 #include "StaticMeshCookCards.h"
 #include "StaticMeshCookDistanceField.h"
 #include "StaticMeshCookPolyte.h"
@@ -68,13 +69,14 @@ struct ConvexInput {
 // 슬롯 이름·섹션 정보). mesh는 읽기 Borrow 안의 객체다.
 // 물리 쿠킹 형상 입력(7.1.30절 PH6e3b — 물리 형식 필드 전부, convex마다 bulk 정체성·transform bit,
 // lodForCollision, complex 삼각형을 쓰는지, complex 충돌 메시 키 조각)도 든다. displacement는 민
-// 대체 메시에서 뒤 LOD나 충돌 삼각형을 만들 때만 준다.
+// 대체 메시에서 뒤 LOD나 충돌 삼각형을 만들 때와 조립 메시일 때만 준다.
 Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const StaticMesh& mesh,
                              Span<const LodInput> inputs, Span<const StringView> slots,
                              MeshColorFormat color, bool device, Span<const ConvexInput> convexes,
                              bool complexTriangles, const ReferencedMeshInput& complex,
                              const PhysicsSettings& physics,
-                             Span<const mesh_cook::MeshDisplacementSource> displacement) noexcept {
+                             Span<const mesh_cook::MeshDisplacementSource> displacement,
+                             const mesh_cook::MeshAssemblyInput& assembly) noexcept {
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, StaticMeshNuggetProcessorId, context.nuggets->ProjectGeneration());
     writer.WriteGuid(TypeIdOf<StaticMesh>());
@@ -92,9 +94,11 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
 
     writer.WriteList(inputs.Size());
     for (const LodInput& input : inputs) {
-        const MeshSourceData& data = InputData(mesh, input);
         writer.WriteBool(input.baked);
-        if (auto written = mesh_cook::WriteSourceKey(writer, names, data); !written) {
+        if (auto written = input.empty
+                               ? Result<void>::Success()
+                               : mesh_cook::WriteSourceKey(writer, names, InputData(mesh, input));
+            !written) {
             return Result<ContentHash>::Failure(written.Error());
         }
 
@@ -105,7 +109,7 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
         }
 
         mesh_cook::WriteSectionKey(writer, mesh.sectionInfo.View(), input.sectionLod,
-                                   data.polygonGroupCount);
+                                   mesh_cook::InputGroupCount(mesh, input));
         mesh_cook::WriteReductionKey(writer, input);
     }
 
@@ -136,8 +140,8 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
         }
     }
 
-    if (!displacement.IsEmpty()) {
-        mesh_cook::WriteStaticMeshShapeKey(writer, mesh.virtualGeometry, displacement);
+    if (!displacement.IsEmpty() || !assembly.IsEmpty()) {
+        mesh_cook::WriteStaticMeshShapeKey(writer, mesh.virtualGeometry, displacement, assembly);
     }
 
     return writer.Finish();
@@ -779,6 +783,17 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
     }
 
+    // 2c. 조립 메시의 부품과 붙임이다(Docs/Design/Polyte 11.2절). 그러면 쿠킹하는 LOD 0은 부품까지
+    // 펼친 메시이고 거리장, 카드, 충돌, UV 밀도, 뒤 LOD의 축소가 모두 그것에서 나온다(11.7절).
+    mesh_cook::MeshAssemblyInput assembly(allocator);
+    if (auto collected =
+            mesh_cook::CollectMeshAssembly(context, *names, profileName, asset.Value(), assembly);
+        !collected) {
+        return collected;
+    }
+
+    const bool assembled = !assembly.IsEmpty();
+
     // 2. LOD 입력·키·조회·(미적중이면) 원본 로드 — 읽기 Borrow 안.
     Array<LodInput> inputs(allocator);
     Array<MeshCookWarning> selection(allocator);
@@ -850,7 +865,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         // 충돌 LOD(쿠킹 LOD 번호 — 쿠킹 패키지의 lodForCollision을 로드가 자르는 값과 같다).
         collisionLod = StaticMeshCollisionLod(mesh_cook::MapLod(inputs.View(), lodForCollision),
                                               inputs.Size());
-        sharesShape = !displacement.IsEmpty() && !inputs.IsEmpty() &&
+        sharesShape = !assembled && !displacement.IsEmpty() && !inputs.IsEmpty() &&
                       (mesh_cook::IsReductionBase(inputs.View(), 0) ||
                        (complexTriangles && complex.mesh.IsNull() && collisionLod == 0));
 
@@ -875,9 +890,9 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         for (const LodInput& input : inputs) {
             Array<MeshBuildSectionInfo> build(allocator);
             Array<MeshSectionInfo> pack(allocator);
-            if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sectionLod,
-                                                        InputData(mesh, input).polygonGroupCount,
-                                                        build, pack);
+            if (auto chosen =
+                    mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sectionLod,
+                                              mesh_cook::InputGroupCount(mesh, input), build, pack);
                 !chosen) {
                 return CookFail(context, AssetDiagnosticCode::None, chosen.Error());
             }
@@ -891,8 +906,9 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             auto localKey =
                 LocalKey(context, *names, mesh, inputs.View(), slots.View(), color, device,
                          convexInputs.View(), complexTriangles, complex, physics_,
-                         sharesShape ? displacement.View()
-                                     : Span<const mesh_cook::MeshDisplacementSource>());
+                         sharesShape || assembled ? displacement.View()
+                                                  : Span<const mesh_cook::MeshDisplacementSource>(),
+                         assembly);
             if (!localKey) {
                 return CookFail(context, AssetDiagnosticCode::None, localKey.Error());
             }
@@ -938,7 +954,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
                 MeshSource source(allocator);
                 MeshDiagnostic failure;
                 // 앞 LOD를 줄이는 LOD는 원본을 읽지 않는다.
-                auto loaded = input.reduceFrom != MeshNoIndex
+                auto loaded = input.reduceFrom != MeshNoIndex || input.empty
                                   ? Result<void>::Success()
                                   : source.Load(InputData(mesh, input), *context.bulkSource, *names,
                                                 &failure);
@@ -961,7 +977,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     // LOD와 같은 결과가 나온다.
     Array<StaticMeshBuildResult> bases(allocator);
     const bool cooksPolyte =
-        mesh_cook::CooksMeshPolyte(*context.profile, polyteSettings) || !displacement.IsEmpty();
+        !assembled &&
+        (mesh_cook::CooksMeshPolyte(*context.profile, polyteSettings) || !displacement.IsEmpty());
     mesh_cook::MeshPolyteBuild pushed(allocator);
     if (rebuild) {
         if (auto reserved = builtMesh.lods.TryReserve(inputs.Size()); !reserved) {
@@ -1005,6 +1022,18 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
                     !pushed) {
                     return CookFail(context, AssetDiagnosticCode::None, pushed.Error());
                 }
+            }
+
+            if (index == 0 && assembled) {
+                StaticMeshBuildResult expanded(allocator);
+                if (auto made = mesh_cook::BuildStaticMeshAssembly(
+                        context, *names, built, polyteSettings, displacement.View(), assembly,
+                        pushed, expanded);
+                    !made) {
+                    return made;
+                }
+
+                built = Move(expanded);
             }
 
             StaticMeshBuildResult base(allocator);
@@ -1245,20 +1274,23 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
     }
 
-    // 4b. Polyte(Docs/Design/Polyte 3.6절). 거리장과 카드는 원래 LOD 0에서 만든다.
+    // 4b. Polyte(Docs/Design/Polyte 3.6절). 거리장과 카드는 원래 LOD 0에서 만든다. 조립 메시의
+    // 모양은 LOD 0을 만들 때 이미 나왔다.
     mesh_cook::CookedPolyte polyte(allocator);
     if (!cooked.lods.IsEmpty()) {
         mesh_cook::PolyteCookInput input;
         input.mesh = asset.Value();
         input.profileName = profileName;
         input.settings = polyteSettings;
-        input.built = rebuild ? &bases[0] : nullptr;
+        input.built = rebuild && !assembled ? &bases[0] : nullptr;
         input.build = &inputs[0].build;
         input.sections = packSections[0].View();
         input.slotNames = slots.View();
         input.color = color;
         input.displacement = displacement.View();
-        input.shape = rebuild && sharesShape ? &pushed : nullptr;
+        input.assembly = &assembly;
+        input.sectionCount = static_cast<uint32>(cooked.lods[0].lod.sections.Size());
+        input.shape = rebuild && (sharesShape || assembled) ? &pushed : nullptr;
         if (auto done =
                 mesh_cook::CookStaticMeshPolyte(context, *names, input, polyte, polyteBuilds_);
             !done) {
@@ -1319,8 +1351,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         // 라이트맵 설정 제약(render 경로 — 쿠킹 LOD, Docs/Design/Ignis 14.7.3절). 쿠킹 패키지
         // 값에만 쓰고 에디터 값은 Restore가 되돌린다. 장치 없는 프로파일(서버)은 UV stream을
         // 버려 채널 수를 셀 수 없고 라이트맵을 그리지도 않으므로 값을 그대로 둔다. LOD가 없는 빈
-        // 메시도 같다.
-        if (device && !cooked.lods.IsEmpty()) {
+        // 메시와, 라이트맵을 쓰지 않는 조립 메시(Docs/Design/Polyte 11.7절)도 같다.
+        if (device && !assembled && !cooked.lods.IsEmpty()) {
             StaticMeshLodUvInfo uvInfo[StaticMeshMaxLods] = {};
             for (usize index = 0; index < cooked.lods.Size(); ++index) {
                 uvInfo[index].vertexCount = cooked.lods[index].lod.vertexCount;

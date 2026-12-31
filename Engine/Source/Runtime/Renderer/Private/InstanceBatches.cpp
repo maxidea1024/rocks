@@ -130,6 +130,47 @@ graphics::CullMode DrawCullOf(const RenderScene& scene, uint32 row, MeshPass pas
     return bothSides ? graphics::CullMode::None : cull;
 }
 
+// 행의 그리기 항목 하나를 컬 방향 part로 그리는 정렬 항목이다. key는 그 행에서 순번 lod인 LOD의
+// item번째 항목이다.
+BatchEntry MakeBatchEntry(const RenderScene& scene, uint32 row, const DrawItemKey& key, uint32 lod,
+                          usize item, uint32 passKey, const FacingPart& part,
+                          uint32 candidate) noexcept {
+    const uint32 skinRow = scene.Kind(row) == RenderInstanceKind::SkinnedMesh ? row : NoSkinRow;
+    const uint32 splineMesh = scene.SplineMesh(row) != nullptr ? 1u : 0u;
+    return BatchEntry{key.mesh.slot.index,
+                      key.mesh.slot.generation,
+                      static_cast<uint32>(part.cull),
+                      key.material.slot.index,
+                      key.material.slot.generation,
+                      key.section,
+                      passKey,
+                      skinRow,
+                      splineMesh,
+                      key.lightmapAtlas.slot.index,
+                      key.lightmapAtlas.slot.generation,
+                      key.lightmapTexCoordPair,
+                      row,
+                      part.facing,
+                      part.count,
+                      lod,
+                      static_cast<uint32>(item),
+                      candidate};
+}
+
+// entry가 첫 항목인 묶음이다. key는 그 항목의 그리기 항목이다. offset과 count는 부르는 쪽이 준다.
+InstanceBatch MakeInstanceBatch(MeshPass pass, const BatchEntry& entry, const DrawItemKey& key,
+                                uint32 offset, uint32 count) noexcept {
+    InstanceBatch batch{pass,         key.mesh,    static_cast<graphics::CullMode>(entry.cull),
+                        key.material, key.section, offset,
+                        count};
+    batch.skinRow = entry.skinRow;
+    batch.splineMesh = entry.splineMesh != 0;
+    batch.lightmapAtlas = key.lightmapAtlas;
+    batch.lightmapTexCoordPair = key.lightmapTexCoordPair;
+    ApplyPassKey(pass, entry.passKey, batch);
+    return batch;
+}
+
 // 입자 항목 하나의 묶음이다(53.13절 — 정렬·컬링 색인은 표가 view마다 한 번 만든다). 그릴 입자가
 // 없으면 count가 0이다.
 Result<InstanceBatch> MakeParticleBatch(ParticleDrawTable& particles, const RenderScene& scene,
@@ -489,18 +530,10 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                     continue;
                 }
 
-                const uint32 skinRow =
-                    scene.Kind(row) == RenderInstanceKind::SkinnedMesh ? row : NoSkinRow;
-                const uint32 splineMesh = scene.SplineMesh(row) != nullptr ? 1u : 0u;
                 const FacingParts parts = splitter.Split(cull);
                 for (const FacingPart& part : parts.View()) {
-                    if (auto pushed = entries.TryPushBack(BatchEntry{
-                            key.mesh.slot.index, key.mesh.slot.generation,
-                            static_cast<uint32>(part.cull), key.material.slot.index,
-                            key.material.slot.generation, key.section, passKey, skinRow, splineMesh,
-                            key.lightmapAtlas.slot.index, key.lightmapAtlas.slot.generation,
-                            key.lightmapTexCoordPair, row, part.facing, part.count, order,
-                            static_cast<uint32>(item), candidate});
+                    if (auto pushed = entries.TryPushBack(
+                            MakeBatchEntry(scene, row, key, order, item, passKey, part, candidate));
                         !pushed) {
                         return Result<uint32>::Failure(pushed.Error());
                     }
@@ -531,16 +564,9 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
 
         const BatchEntry& first = entries[begin];
         const DrawItemKey& key = itemsOf(first.sceneRow, first.lod)[first.item];
-        InstanceBatch batch{
-            pass,         key.mesh,    static_cast<graphics::CullMode>(entries[begin].cull),
-            key.material, key.section, static_cast<uint32>(indices.Size()),
-            left};
-        batch.skinRow = entries[begin].skinRow;
-        batch.splineMesh = entries[begin].splineMesh != 0;
-        batch.lightmapAtlas = key.lightmapAtlas;
-        batch.lightmapTexCoordPair = key.lightmapTexCoordPair;
-        ApplyPassKey(pass, entries[begin].passKey, batch);
-        if (auto pushed = batches.TryPushBack(batch); !pushed) {
+        if (auto pushed = batches.TryPushBack(
+                MakeInstanceBatch(pass, first, key, static_cast<uint32>(indices.Size()), left));
+            !pushed) {
             return Result<uint32>::Failure(pushed.Error());
         }
 
@@ -563,6 +589,161 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
     }
 
     return Result<uint32>::Success(undrawn);
+}
+
+Result<void> BuildShadowRowDraws(const RenderScene& scene, Span<ShadowRowDraws> rows,
+                                 Allocator& scratch, Array<InstanceBatch>& draws,
+                                 Array<uint32>& lists) noexcept {
+    // 행 하나가 쓰는 그리기 하나다.
+    struct Use {
+        uint32 row = 0;
+        InstanceFacing facing = InstanceFacing::Any;
+        uint32 draw = 0;
+    };
+
+    draws.Clear();
+    lists.Clear();
+    for (ShadowRowDraws& row : rows) {
+        row.uprightDraws = {};
+        row.mirroredDraws = {};
+    }
+
+    Array<BatchEntry> entries(scratch);
+    Array<Use> uses(scratch);
+    static constexpr MeshPass Passes[] = {MeshPass::ShadowDepth, MeshPass::ShadowMaterial};
+    for (const MeshPass pass : Passes) {
+        entries.Clear();
+        for (usize index = 0; index < rows.Size(); ++index) {
+            const uint32 row = rows[index].row;
+            // 입자는 GPU Scene의 행으로 그리지 않는다.
+            if (scene.Kind(row) == RenderInstanceKind::Particles) {
+                continue;
+            }
+
+            const Span<const DrawItemKey> items = scene.DrawItems(row);
+            for (usize item = 0; item < items.Size(); ++item) {
+                const DrawItemKey& key = items[item];
+                if (key.pass != pass) {
+                    continue;
+                }
+
+                const graphics::CullMode cull = DrawCullOf(scene, row, pass, key.cull);
+                FacingParts parts;
+                if (cull == graphics::CullMode::None) {
+                    parts.Add(FacingPart{InstanceFacing::Any, cull, 1});
+                } else {
+                    parts.Add(FacingPart{InstanceFacing::Upright, cull, rows[index].upright});
+                    parts.Add(FacingPart{InstanceFacing::Mirrored, FlippedCull(cull),
+                                         rows[index].mirrored});
+                }
+
+                for (const FacingPart& part : parts.View()) {
+                    if (auto pushed = entries.TryPushBack(MakeBatchEntry(
+                            scene, row, key, 0, item, 0, part, static_cast<uint32>(index)));
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        entries.Sort([](const BatchEntry& left, const BatchEntry& right) noexcept {
+            return Before(left, right);
+        });
+        for (usize index = 0; index < entries.Size(); ++index) {
+            const BatchEntry& entry = entries[index];
+            if (index == 0 || !SameKey(entries[index - 1], entry)) {
+                const DrawItemKey& key = scene.DrawItems(entry.sceneRow)[entry.item];
+                if (auto pushed = draws.TryPushBack(MakeInstanceBatch(pass, entry, key, 0, 0));
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            if (auto pushed = uses.TryPushBack(
+                    Use{entry.candidate, entry.facing, static_cast<uint32>(draws.Size()) - 1});
+                !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    // 행마다 몇 개를 쓰는지 세고, 자리를 정하고, 채운다.
+    const auto forEachList = [&](const Use& use, auto&& body) noexcept {
+        ShadowRowDraws& row = rows[use.row];
+        if (use.facing != InstanceFacing::Mirrored && row.upright != 0) {
+            body(row.uprightDraws, use.draw);
+        }
+
+        if (use.facing != InstanceFacing::Upright && row.mirrored != 0) {
+            body(row.mirroredDraws, use.draw);
+        }
+    };
+    uint32 total = 0;
+    for (const Use& use : uses) {
+        forEachList(use, [&](ElementRange& list, uint32) noexcept {
+            ++list.count;
+            ++total;
+        });
+    }
+
+    if (auto sized = lists.TryResize(total); !sized) {
+        return sized;
+    }
+
+    uint32 first = 0;
+    const auto place = [&first](ElementRange& list) noexcept {
+        list.first = first;
+        first += list.count;
+        list.count = 0;
+    };
+    for (ShadowRowDraws& row : rows) {
+        place(row.uprightDraws);
+        place(row.mirroredDraws);
+    }
+
+    for (const Use& use : uses) {
+        forEachList(use, [&](ElementRange& list, uint32 draw) noexcept {
+            lists[list.first + list.count++] = draw;
+        });
+    }
+
+    return Result<void>::Success();
+}
+
+Result<ElementRange> AppendParticleShadowDraws(const RenderScene& scene,
+                                               ParticleDrawTable& particles, uint32 row,
+                                               Array<InstanceBatch>& draws,
+                                               Array<uint32>& lists) noexcept {
+    ElementRange range;
+    range.first = static_cast<uint32>(lists.Size());
+    for (const DrawItemKey& key : scene.DrawItems(row)) {
+        if (key.pass != MeshPass::ShadowDepth && key.pass != MeshPass::ShadowMaterial) {
+            continue;
+        }
+
+        auto batch = MakeParticleBatch(particles, scene, key);
+        if (!batch) {
+            return Result<ElementRange>::Failure(batch.Error());
+        }
+
+        if (batch.Value().count == 0) {
+            continue;
+        }
+
+        auto pushed = lists.TryPushBack(static_cast<uint32>(draws.Size()));
+        if (pushed) {
+            pushed = draws.TryPushBack(batch.Value());
+        }
+
+        if (!pushed) {
+            return Result<ElementRange>::Failure(pushed.Error());
+        }
+
+        ++range.count;
+    }
+
+    return Result<ElementRange>::Success(range);
 }
 
 } // namespace rocks::render

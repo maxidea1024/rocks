@@ -384,14 +384,16 @@ bool GlesDevice::BufferViewsBound(const PipelineRecord& pipeline) const noexcept
     return DrawBufferSlotsSatisfied(pipeline.bufferSlots, bound);
 }
 
-const TextureRecord* GlesDevice::BoundTexture(uint32 stage, uint32 unit) const noexcept {
+const TextureRecord* GlesDevice::ReadableTexture(uint32 stage, uint32 slot) const noexcept {
     const TextureRecord* texture =
-        unit < MaxResourceSlots ? textures_.Find(boundTextures_[stage][unit]) : nullptr;
-    if (texture == nullptr || texture->writable) {
-        texture = textures_.Find(white_.slot);
-    }
+        slot < MaxResourceSlots ? textures_.Find(boundTextures_[stage][slot]) : nullptr;
+    return texture != nullptr && !texture->writable ? texture : nullptr;
+}
 
-    return texture;
+const TextureRecord* GlesDevice::BoundTexture(uint32 stage,
+                                              const PipelineSlotBinding& binding) const noexcept {
+    const TextureRecord* texture = ReadableTexture(stage, binding.location);
+    return texture != nullptr ? texture : textures_.Find(substitutes_.Find(binding).slot);
 }
 
 bool GlesDevice::ApplySlots(const PipelineRecord& pipeline) noexcept {
@@ -410,9 +412,9 @@ bool GlesDevice::ApplySlots(const PipelineRecord& pipeline) noexcept {
         const uint32 stage = ConstantBufferStageIndex(binding.stage);
         switch (binding.role) {
         case PipelineSlotRole::Texture: {
-            const TextureRecord* texture = BoundTexture(stage, location);
+            const TextureRecord* texture = BoundTexture(stage, binding);
             if (texture == nullptr) {
-                break;
+                return false;
             }
 
             BindPassTexture(*texture, location);

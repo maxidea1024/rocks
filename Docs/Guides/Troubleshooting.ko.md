@@ -77,6 +77,8 @@
 | 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다 | 5.15 |
 | Deferred에서만 평평한 면이 통째로 검어지거나 지형에 마름모 무늬의 그림자가 흩어진다 | 5.16 |
 | 라이트맵만 있고 볼륨 라이트맵이 없는 장면에서 구운 물체에 얼룩진 그림자가 생긴다 | 5.17 |
+| Polyte 메시에 다가가면 잠깐 두 단계가 겹쳐 보인다 | 5.18 |
+| 그래프가 한 번 실패한 뒤 `... cannot be imported`로 화면이 계속 그려지지 않는다 | 5.19 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -161,6 +163,16 @@
 | 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
 | 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
 | 정책 검사가 맥에서만 `matches no declaration; remove it`으로 실패한다 | 7.70 |
+| WARP에서 광선이 TMin보다 가까운 삼각형에 막힌다 | 7.71 |
+| lavapipe에서 Polyte 장면이 접근 위반으로 끝난다 | 7.72 |
+| Polyte 메시의 대체 메시가 줄지 않고 원본과 같거나, 이음매에 틈이 보인다 | 7.73 |
+| 되던 Sparks 스크립트의 `@net` 필드가 S0623, S1002, S1012로 컴파일되지 않는다 | 7.79 |
+| 게임이나 쿠킹이 `the Sparks module ... was built by another engine version`으로 멈춘다 | 7.80 |
+| Sparks에서 `Items[0] = Take()`나 `Items.Add(Take())` 뒤에 `Take`가 더한 원소가 사라진다 | 7.81 |
+| 다른 스크립트의 `on Enable`에서 고친 필드의 `Changed`가 오지 않는다 | 7.82 |
+| 게임의 소리가 나지 않는다(로그에는 오류가 없다) | 7.83 |
+| 같은 그래프의 오류가 실행할 때마다 다른 노드에 표시된다 | 7.84 |
+| 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다 | 7.85 |
 | `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.86 |
 | 빌드가 시작한 뒤 몇 분 동안 아무 출력이 없거나 `Process/pipe deadline expired: cmd.exe`로 실패한다 | 7.87 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
@@ -486,7 +498,7 @@
   - **가능성이 낮은 것:** 묶인 텍스처가 없을 때 셰이더가 선언한 차원과 상관없이 2D 흰 텍스처를 대신 묶는 길(`BoundTexture`, `SetTexture`). lavapipe로 같은 장면을 돌리며 중단점을 걸었더니 한 번도 지나지 않았다. 1060에서는 확인하지 않았다.
   - **다시 보면:** 먼저 System 기록에서 `nvlddmkm` 오류를 찾는다. 있으면 드라이버를 다시 시작하고(`Win+Ctrl+Shift+B`) 같은 실행 파일로 다시 돌린다. 그래도 깨지면 코드 문제이므로 그 실행 파일과 쿠킹 결과를 지우지 않고 남긴다.
   - **주의:** 손실이 나면 같은 GPU를 쓰던 다른 시험도 실패할 수 있다. 반복해서 돌리는 스크립트는 첫 손실에서 멈추게 한다.
-  - **주의:** `--self-test-device=d3d12`를 줘도 `--self-test`는 월드 화면 시험의 Vulkan 자식을 띄운다. 빼려면 `--renderer-self-test`를 쓰거나 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
+  - **주의:** `--self-test`는 창을 여는 검사에서 Vulkan 자식도 띄운다. 빼려면 `--self-test-device=d3d12`처럼 장치를 고른다. 렌더러 개정 847(2026-12-31)보다 앞의 빌드는 장치를 골라도 띄우므로 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
 
 ### 5.4 GPU trace에 빠진 프레임이 많다
 
@@ -583,6 +595,22 @@
 - **고침:** 정적 물체도 읽을 수 있는 장면에서는 자기 그림자와 같은 깊이 bias와 전이 폭을 쓴다(`ShadowSetup.cpp`).
 - **확인한 방법:** renderer self test의 장면 OS가 D3D12와 Vulkan에서 통과한다. 시험은 `ObjectShadowTests.cpp`다.
 - **스펙:** [구운 조명 30.6.6절](../Design/Renderer/30-RS7Design/30.06-BakedLighting.ko.md)
+
+### 5.18 Polyte 메시에 다가가면 잠깐 두 단계가 겹쳐 보인다
+
+- **조건:** page를 읽는 중이고, 부모 묶음(group)이 page 두 개에 걸쳐 있다.
+- **원인:** page의 종속에 "부모 cluster가 든 page"만 적었다. 부모의 묶음은 모든 page가 올라와야 그려진다. 뒤 page가 늦는 동안 부모의 묶음은 그려지지 않으므로 그 위의 거친 cluster가 남는데, 자식 묶음은 이미 올라와서 함께 그려졌다.
+- **고침:** 부모가 든 묶음의 모든 page를 종속으로 적는다(`PolytePagePlan.cpp`의 `DependOnGroup`). UE의 `CalculatePageDependenciesAndFixups`와 같다. 쿠킹한 표를 열 때도 빠진 종속을 거부한다(`PolyteTablesView::CheckParentGroups`). 옛 쿠킹 결과는 다시 쿠킹한다.
+- **확인한 방법:** `PolyteTables_RejectsMissingDependencies`와 `PolyteEncodeTests.cpp`의 `CheckParentGroups`를 더했다.
+- **스펙:** [Polyte 3장](../Design/Polyte/03-CookedData.ko.md)
+
+### 5.19 그래프가 한 번 실패한 뒤 `... cannot be imported`로 화면이 계속 그려지지 않는다
+
+- **조건:** 렌더 그래프가 한 번 실패했고(까닭은 무엇이든), 그 프레임에 초해상 이력을 새로 만들었다. 첫 프레임이거나 화면 크기를 바꾼 직후다.
+- **원인:** 실패한 그래프가 내보낸 handle은 `Failed`다. 업스케일러가 다음 프레임에 그 이력을 그대로 들였고, 들이지 못한 import는 그 그래프 전체를 실패시킨다. 오류를 받고 이력을 다시 만들려 했지만 그래프는 이미 실패한 뒤라 같은 일이 되풀이됐다. FSR과 voxel cone tracing은 한 프레임을 더 잃고 나서 풀렸다.
+- **고침:** 이력을 들이기 전에 `RenderGraph::CanImport`로 묻고, 없으면 옛 handle을 놓고 이력 없이 시작한다.
+- **확인한 방법:** `RenderGraph_CannotImportExportsOfFailedGraph`와 Sandbox의 `CheckFailedGraph`(그래프 하나를 일부러 실패시키고 다음 프레임을 본다)를 더했다.
+- **스펙:** [RenderBase 7장](../Design/RenderBase/07-RenderGraph.ko.md)
 
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
@@ -956,9 +984,10 @@
 
 ### 7.39 `.rmaterial`을 고쳤는데 시험 장면이 그대로다
 
-- **증상:** 스킨 용도(SkinnedMesh)를 더했는데 스킨 메시가 기본 머티리얼로 나온다.
+- **증상:** 스킨 용도(SkinnedMesh)를 더했는데 스킨 메시가 기본 머티리얼로 나온다. 가리키는 에셋이 없어진 옛 `.rasset`이면 머티리얼이 `MissingDependency`로 실패한다.
 - **원인:** 쿠킹은 `.rmaterial`이 아니라 임포트한 `.rasset`을 읽는다. 다시 가져오지 않으면 옛 내용으로 쿠킹한다.
-- **고침:** `RocksCommandlet asset-reimport /Game/Materials/<이름> --source=<rmaterial> --project=<rproject>`로 다시 가져오고, `.rmaterial`과 `.rasset`을 함께 커밋한다.
+- **고침:** `RocksCommandlet asset-reimport /Game/Materials/<이름> --source=<rmaterial> --project=<rproject>`로 다시 가져오고, `.rmaterial`과 `.rasset`을 함께 커밋한다. `<rproject>`는 프로젝트 폴더다. Git Bash에서는 `/Game/…`이 Windows 경로로 바뀌므로 앞에 `MSYS_NO_PATHCONV=1`을 붙인다.
+- **찾는 법:** EngineTests의 `AssetDatabase_RepositoryAssetsMatchTheirSources`가 원본보다 옛것인 `.rasset`을 모두 찾아 다시 가져오는 명령과 함께 적는다. 쿠킹이 필요 없다.
 
 ### 7.40 다층 저장(layered storage)의 밝기가 CPU 기준과 1% 안팎으로 다르다
 
@@ -1172,6 +1201,92 @@
 - **고침:** `PolicyChecks.Files`가 폴더 경로를 `Path.GetFullPath`로 맞추고, 중복 항목 7개를 지웠다.
 - **아니었던 것:** 맥에서 선언을 못 읽는 문제(대소문자, 줄바꿈, 파일 순서, `#if`)가 아니었다.
 - **스펙:** [Localization 3.5절](../Design/Localization/03-Principles.ko.md)
+
+### 7.71 WARP에서 광선이 TMin보다 가까운 삼각형에 막힌다
+
+- **증상:** 광선의 시작 거리(TMin)를 늘려 가까운 면을 건너뛰게 했는데도 일부 픽셀이 그 면에 막힌다. 픽셀마다 맞기도 틀리기도 한다. 장면 RS의 `Subsurface` 구에서 1,461픽셀 중 12개가 어두웠다.
+- **원인:** WARP의 inline ray query가 삼각형 판정에서 TMin을 지키지 않는다. `D3D10Warp.dll` 10.0.26100.10248에서 보았다. 엔진 코드가 없는 D3D12 프로그램에서도 같다: 구의 안쪽에서 광선 4,096개를 TMin 16으로 쏘면 정답은 1,003개인데 1,903개가 맞았고, 900개가 TMin보다 가까웠다. opaque, non-opaque와 인스턴스 배율 1, 2.5에서 모두 같다. 하드웨어 장치는 확인하지 않았다.
+- **가려내는 법:** TMin을 0으로 두고 시작점을 `방향 × TMin`만큼 옮겨 쏜 결과와 견준다. 장치 결함이면 옮긴 쪽만 정답과 같다. Sandbox에서는 `ProbeRayNearLimit`(`AccelerationStructureSelfTest.h`)가 장치를 검사한다.
+- **고침:** 엔진의 추적 코드는 바꾸지 않는다. 식은 맞고 WARP는 시험용 장치다. 시작점을 옮기면 원점에서 먼 곳의 정밀도가 달라지고 정상 장치까지 그 값을 떠안는다. TMin에 기대는 확인은 검사를 통과한 장치에서만 돌린다.
+
+### 7.72 lavapipe에서 Polyte 장면이 접근 위반으로 끝난다
+
+- **증상:** Vulkan 소프트웨어 장치에서 장면 RS의 Polyte 부분이 셋째 화면에서 `0xC0000005`로 끝난다. 검증 계층은 조용하고, 콜 스택은 드라이버가 만든 셰이더 코드라 이름이 없다. D3D12에서는 정상이다.
+- **조건:** 소프트웨어 래스터로 갈 cluster가 0개인 프레임이다.
+- **원인:** `PolyteMaterialClusterCountCompute`에서 할 일이 없는 스레드도 보이는 목록의 0번을 읽고 그 값을 page 주소로 썼다. 0번은 이 프레임에 아무도 쓰지 않은 자리라 옛 값이 주소가 되었고, 버퍼에서 약 2 GB 떨어진 곳을 읽었다. D3D는 버퍼 밖 읽기에 0을 주어 드러나지 않는다.
+- **확인한 방법:** cdb로 `VulkanDevice::Dispatch`에 중단점을 걸고 `rip`를 돌아갈 주소로 바꿔 dispatch를 하나씩 건너뛰었다. 다시 빌드하지 않고 죽는 pass를 가릴 수 있다. 그 pass의 레지스터에서 죽은 자리가 모두 할 일이 없는 스레드였다.
+- **고침:** 할 일이 없으면 항목을 통째로 0으로 바꾼 뒤 page를 읽는다(Polyte 5.4.2절). `PolyteRasterSoftware.rsf`에도 같은 모양이 있어 함께 고쳤다.
+- **주의:** 장면 시험은 쿠킹한 엔진 셰이더를 쓴다. 셰이더 파일만 고치고 다시 돌리면 고치기 전 셰이더가 돈다. 고친 프로젝트를 쿠킹한 뒤에 확인한다.
+
+### 7.73 Polyte 메시의 대체 메시가 줄지 않고 원본과 같거나, 이음매에 틈이 보인다
+
+- **증상:** 대체 메시의 목표를 작게 했는데 LOD 0의 삼각형 수가 원본 그대로다. 쿠킹은 경고 없이 성공한다. 목표가 조금 크면 줄기는 하지만 이음매를 따라 틈이 보인다. 잎사귀 카드처럼 크기가 비슷한 조각이 많은 메시는 조각이 한두 개만 남는다.
+- **원인:** 둘이다. 계층은 위치의 bit가 같은 정점만 붙은 것으로 보는데, 이음매 양쪽의 위치가 계산 오차만큼 달랐다. 그 자리가 열린 경계가 되어 접기가 막히고, 넓이를 지키는 설정에서는 조각 없애기가 남은 것을 모두 없앴다. 조각 없애기는 크기의 한도로 거르므로 크기가 비슷한 조각도 한꺼번에 없앴다. 대체 메시가 비면 원본을 말없이 썼다.
+- **확인한 방법:** 이음매가 어긋난 구(삼각형 130,048개)와 카드 20,000장을 줄여 삼각형 수와 열린 변의 수를 셌다. 이음매의 bit를 맞춘 구는 처음부터 문제가 없었다. 시험은 `MeshPolyteBuild_NearlyClosedSeamsStayClosed`와 `PolyteFallback_ReducesManySimilarCards`다.
+- **고침:** 같은 점으로 보는 거리 안의 위치를 모은 뒤 계층을 만든다. 목표의 절반보다 적게 남으면 접기만 다시 한다. 그래도 비면 `PolyteFallbackLimited`를 값 0으로 경고한다. `PolyteBuildVersion`이 올라 Polyte 메시를 모두 다시 쿠킹한다.
+- **스펙:** [Polyte 2.3절](../Design/Polyte/02-Build.ko.md), [3.5절](../Design/Polyte/03-CookedData.ko.md)
+
+### 7.79 되던 Sparks 스크립트의 `@net` 필드가 S0623, S1002, S1012로 컴파일되지 않는다
+
+- **증상:** 엔진을 올린 뒤 `@net` 필드에 오류가 난다. 스크립트는 고치지 않았다.
+- **조건:** bytecode 형식 27(2027-01-01)부터다. `@net var X: int`처럼 인자 없는 숫자, bool, enum, 객체 참조(`Actor?`) 필드는 그대로 컴파일된다.
+- **원인:** 전에는 컴파일러가 `@net`의 값을 검사하지 않았다. 여기서 거부하는 값은 모두 엔진이 복제를 시작할 때 거부하는 값이다.
+- **고침:** 오류가 가리키는 자리를 아래처럼 바꾼다.
+
+| 전에 되던 것 | 바꿀 것 |
+|---|---|
+| `@net var Names: Array<string> = [];` (S1012 — 가장 클 때 16,384 bit를 넘는다) | `@net(MaxCount: 16, MaxElementBytes: 32) var Names: Array<string> = [];` |
+| `@net var Bags: Array<Bag> = [];`이고 `Bag`에 문자열이 있다 (S1012) | struct 안에 상한을 적는다: `struct Bag { @net(MaxCount: 32) var Name = ""; }`. 목록에도 `MaxCount:`를 적는다 |
+| `@net var A: Array<int>? = null;` (S1002) | `?`를 뺀다. 빈 목록이 값 없음을 뜻한다 |
+| `@net var B: Array<Array<int>> = [];`, `Array<int?>` (S1002) | 안쪽을 struct에 담고 그 struct의 목록으로 바꾼다 |
+| `@net var C: Set<Tag>;`, `Map<vec3, int>` (S1002) | 키를 정수, enum, `string` 등으로 바꾸거나 struct의 `Array`로 바꾼다 |
+| `@net(Min: 0, Max: 1) var D = 0.5;` (S0623) | 실수 범위에는 정밀도를 적는다: `@net(Min: 0, Max: 1, Precision: 0.01)` |
+| `@net(Min: 5, Max: 5)`, `MaxCount: 100000`, `Group: "팀 A"`, `vec2`의 `Precision:` (S0623) | 두 끝을 다르게, 상한은 65,535까지, 그룹 이름은 ASCII 식별자로, `Precision:`은 실수와 `vec3`에만 |
+
+- **스펙:** [Sparks 언어 14.2절](../Design/SparksLanguage/14-Network.ko.md), [ScriptRuntime 56장](../Design/ScriptRuntime/56-EI7b.ko.md)
+
+### 7.80 게임이나 쿠킹이 `the Sparks module ... was built by another engine version`으로 멈춘다
+
+- **증상:** 엔진을 올리거나 다른 브랜치로 바꾼 뒤 Sparks 프로그램이 열리지 않는다. 전에는 같은 경우에 `could not be read: UnsupportedVersion`이 나와 파일이 깨진 것처럼 보였다.
+- **원인:** `.sparkc`의 bytecode 형식 버전이 실행 파일과 다르다. 파일은 멀쩡하다.
+- **고침:** 게임 타깃을 다시 빌드한다. `.sparkc`는 그때 만들어진다. 쿠킹한 콘텐츠에서 `cook the content again`이 나오면 빌드한 뒤 다시 쿠킹한다. Sparks 클래스를 쓰는 레벨과 prefab도 키에 형식 버전이 있어 함께 다시 구워진다.
+- **스펙:** [ScriptRuntime 56장](../Design/ScriptRuntime/56-EI7b.ko.md) 7b-D11
+
+### 7.81 Sparks에서 `Items[0] = Take()`나 `Items.Add(Take())` 뒤에 `Take`가 더한 원소가 사라진다
+
+- **증상:** 오른쪽이나 인자로 부른 함수가 같은 컨테이너나 struct 필드를 고치면 그 변경이 오류 없이 없어진다.
+- **원인:** 컴파일러가 컨테이너를 먼저 읽어 두고, 함수를 부른 뒤 그 앞 값에 고친 것을 통째로 다시 썼다.
+- **고침:** 바깥 값을 쓰기 바로 앞에서 읽게 했다. 이 수정이 없는 엔진에서 빌드한 `.sparkc`는 다시 빌드해야 한다.
+- **스펙:** [SparksLanguage 3.3절](../Design/SparksLanguage/03-Grammar/03.03-StatementsAndExpressions.ko.md)
+
+### 7.82 다른 스크립트의 `on Enable`에서 고친 필드의 `Changed`가 오지 않는다
+
+- **증상:** 병사가 `on Enable`에서 이미 활성인 분대의 `Count`를 올리면 값은 바뀌는데 `on Count.Changed`가 실행되지 않는다. `Awake`에서도 같다.
+- **원인:** `Awake`·`Enable`이 도는 동안에는 어느 instance의 필드든 `Changed`를 내지 않았다. 막아야 하는 것은 아직 활성이 아닌 그 instance의 필드뿐이다.
+- **고침:** 필드를 가진 instance가 활성인지로 판정한다. `on Disable`·`on Destroy` 안의 쓰기는 규칙대로 내지 않는다.
+- **스펙:** [SparksLanguage 5.3절](../Design/SparksLanguage/05-LifecycleAndEvents.ko.md)
+
+### 7.83 게임의 소리가 나지 않는다(로그에는 오류가 없다)
+
+- **로그로 가리기:** `Audio output opened` 줄의 `device` 뒤가 소리를 낸 장치다. 듣고 있는 장치와 다르면 시스템 기본 장치가 다른 것이다. `(no output)`이면 장치를 열지 못했다. `Audio output volume is multiplied by 0`이 있으면 창이 비활성이라 조용한 것이다(`audio.unfocused.volume`).
+- **둘 다 맞으면:** 게임이 소리를 만들고 있는지 출력 캡처(WAV)로 가린다. 캡처에 소리가 있으면 엔진 밖이므로 다른 프로그램에서도 같은지 본다.
+- **겪은 일:** 블루투스 스피커에서 브라우저가 소리를 내는 동안만 게임 소리가 들렸다(2026-12-31). 다른 게임도 같았으므로 데모의 문제가 아니다. 스피커나 드라이버가 까닭으로 보이지만 확인하지 않았다.
+- **고침:** 그때의 로그에는 장치 이름이 없어 가리는 데 오래 걸렸다. 장치 이름과 비활성 창의 음량을 로그에 남기게 했다.
+- **스펙:** [오디오 3.68.2절](../Design/AudioSystem/03-Design/03.68-GraphErrorsAndOutputLog.ko.md)
+
+### 7.84 같은 그래프의 오류가 실행할 때마다 다른 노드에 표시된다
+
+- **증상:** 사운드 그래프에 출력 노드를 둘 두면 "more than one output node"가 실행마다 다른 노드에 표시됐다.
+- **원인:** 노드를 id 순으로 보고 둘째부터 오류를 냈다. 노드 id는 만들 때마다 임의다.
+- **고침:** 관련된 노드 모두에 표시한다. 겹친 이름, 어긋난 변수, 순환도 같다. 다른 그래프 컴파일러에서도 "둘째부터"로 진단하는 코드는 같은 문제를 만든다.
+- **스펙:** [오디오 3.68.1절](../Design/AudioSystem/03-Design/03.68-GraphErrorsAndOutputLog.ko.md)
+
+### 7.85 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다
+
+- **증상:** 컴파일은 성공하는데 안쪽 노드의 입력이 연결 없는 것으로 다뤄진다. 편집기는 이런 연결을 막으므로 손으로 고친 문서나 도구로 만든 문서에서 생긴다.
+- **원인:** 공용 펼치기(`FlattenCollapsedGraphs`)가 이미 뺀 접힌 노드를 간선의 소스로 남겼다. 머티리얼, 사운드, 애니메이션, Control Rig, 텍스처 그래프가 모두 이 함수를 쓴다.
+- **고침:** 출력의 실제 소스를 따라가 안쪽 고리로 남긴다. 계산하는 노드가 없는 고리는 문제 `Loop`로 알리고 다섯 컴파일러가 순환 오류로 보인다. 머티리얼과 Control Rig의 함수 안에 있으면 함수를 부르는 노드에도 난다.
+- **스펙:** [NodeGraph 10.1절](../Design/NodeGraph/10-NodeRegistration.ko.md)
 
 ### 7.86 외부 라이브러리의 진단 지시문 검사가 실패한다
 

@@ -5,6 +5,7 @@
 // 메인 view는 머티리얼이 깊이를 정하는 섹션만 나누고 줄 번호가 셰이딩 bin 번호다. 깊이만 그리는 view는 모든 섹션을
 // view마다, 칸마다 나눈다: 칸 0은 고정 기능이고 나머지는 polyteBinRemap이 정한다. 칸 수에 PolyteListEveryBin이 있으면
 // 고정 기능 섹션도 polyteBinRemap을 따른다(5.8.4절). PolyteListVoxels가 있으면 마지막 칸이 voxel이다(10.6.5절).
+// PolyteListSharedRows가 있으면 view마다 나누지 않는다(VirtualShadows 5.4절).
 //
 // polyteBinState의 앞쪽은 줄마다의 상태(PolyteShadingLayout.h)와 목록의 끝을 세는 줄 하나, 뒤쪽은 목록이다. 목록의
 // 원소는 보이는 cluster의 자리다.
@@ -36,7 +37,8 @@ uint PolyteMaterialListEnd() {
 
 // view 하나의 칸 수다.
 uint PolyteListColumns() {
-    return PolyteMaterialClusters.polyteMaterialClusterSizes.w & ~(PolyteListEveryBin | PolyteListVoxels);
+    return PolyteMaterialClusters.polyteMaterialClusterSizes.w &
+           ~(PolyteListEveryBin | PolyteListVoxels | PolyteListSharedRows);
 }
 
 bool PolyteListHas(uint flag) {
@@ -47,6 +49,7 @@ bool PolyteListHas(uint flag) {
 uint PolyteRangeList(PolyteAddedCluster added, uint range) {
     const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
     const uint columns = PolyteListColumns();
+    const uint firstList = PolyteListHas(PolyteListSharedRows) ? 0u : added.view * columns;
     const bool everyBin = PolyteListHas(PolyteListEveryBin);
     const bool voxels = added.cluster.brickCount != 0u;
     const bool shown = (state & PolyteSectionHidden) == 0u;
@@ -58,10 +61,10 @@ uint PolyteRangeList(PolyteAddedCluster added, uint range) {
     if (diced) {
         list = PolyteNoList;
     } else if (columns != 0u && voxels && !everyBin) {
-        list = shown && PolyteListHas(PolyteListVoxels) ? added.view * columns + columns - 1u : PolyteNoList;
+        list = shown && PolyteListHas(PolyteListVoxels) ? firstList + columns - 1u : PolyteNoList;
     } else if (columns != 0u) {
         const uint column = material || everyBin ? polyteBinRemap[bin] : 0u;
-        list = shown ? added.view * columns + column : PolyteNoList;
+        list = shown ? firstList + column : PolyteNoList;
     } else if (shown && material && bin != 0u && !voxels) {
         // voxel은 고정 래스터가 이미 그렸다(10.6.4절).
         list = bin;

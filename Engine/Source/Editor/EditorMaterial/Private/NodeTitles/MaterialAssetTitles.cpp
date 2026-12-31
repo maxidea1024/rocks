@@ -12,12 +12,15 @@
 #include <Core/Move.h>
 #include <Material/MaterialFunctionLibraryTags.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
+#include <MaterialSchema/MaterialGuidPinKey.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
+#include <MaterialSchema/MaterialPinElementField.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
+#include <NodeGraph/NodePropertyList.h>
 #include <NodeGraph/NodePropertyReader.h>
 
 namespace rocks::editor {
@@ -40,6 +43,57 @@ bool IsCollectionType(StringView type) noexcept {
     }
 
     return false;
+}
+
+// 핀 이름으로 보일 에셋이 있는 배열 원소마다 visit(선언, 원소 id, 에셋)를 부른다. 속성을 읽지
+// 못하면 부르지 않는다(까닭은 번역이 진단한다). 오류: 할당 실패, visit의 오류.
+template <typename Visit>
+Result<void> VisitPinAssets(Allocator& allocator,
+                            const material::MaterialNodeDefinition& definition,
+                            const nodegraph::GraphNode& node, Visit&& visit) noexcept {
+    const auto skip = [](ErrorCode error) noexcept {
+        return error == ErrorCode::OutOfMemory ? Result<void>::Failure(error)
+                                               : Result<void>::Success();
+    };
+    for (const material::MaterialPinElementField& field : definition.pinElements) {
+        if (field.assetField.IsEmpty()) {
+            continue;
+        }
+
+        auto properties = nodegraph::NodePropertyReader::Open(
+            allocator, node.properties.bytes.View(), definition.propertiesSchema());
+        if (!properties) {
+            return skip(properties.Error());
+        }
+
+        auto list = properties.Value().OpenStructArray(field.field, field.elementSchema());
+        if (!list) {
+            return skip(list.Error());
+        }
+
+        for (usize index = 0; index < list.Value().Count(); ++index) {
+            auto item = list.Value().Element(index);
+            if (!item) {
+                return skip(item.Error());
+            }
+
+            const auto id = item.Value().ReadGuid(material::MaterialPinElementIdField, Guid{});
+            const auto asset = MaterialNodeAssets::ReadReference(item.Value(), field.assetField);
+            if (!id || !asset) {
+                return skip(!id ? id.Error() : asset.Error());
+            }
+
+            if (asset.Value().IsNull()) {
+                continue;
+            }
+
+            if (auto visited = visit(field, id.Value(), asset.Value()); !visited) {
+                return visited;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -121,6 +175,23 @@ Result<void> MaterialAssetTitles::Adjust(const nodegraph::GraphNode& node,
 Result<void> MaterialAssetTitles::CollectNames(const nodegraph::GraphReadView& view,
                                                Array<ShownName>& out) const noexcept {
     out.Clear();
+    // 에셋마다 한 번만 읽는다.
+    const auto add = [&](const material::MaterialNodeDefinition& definition,
+                         AssetId asset) noexcept -> Result<void> {
+        bool known = asset.IsNull();
+        for (usize index = 0; !known && index < out.Size(); ++index) {
+            known = out[index].asset == asset;
+        }
+
+        if (known) {
+            return Result<void>::Success();
+        }
+
+        ShownName shown(allocator_);
+        shown.asset = asset;
+        const Result<bool> named = ReadShownName(definition, shown.asset, shown.name);
+        return named ? out.TryPushBack(Move(shown)) : Result<void>::Failure(named.Error());
+    };
     for (const nodegraph::Graph& graph : view.Document().graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
             const material::MaterialNodeDefinition* definition = sources_.catalog.Find(node.type);
@@ -133,28 +204,50 @@ Result<void> MaterialAssetTitles::CollectNames(const nodegraph::GraphReadView& v
                 return Result<void>::Failure(asset.Error());
             }
 
-            bool known = asset.Value().IsNull();
-            for (usize index = 0; !known && index < out.Size(); ++index) {
-                known = out[index].asset == asset.Value();
-            }
-
-            if (known) {
-                continue;
-            }
-
-            ShownName shown(allocator_);
-            shown.asset = asset.Value();
-            if (auto named = ReadShownName(*definition, shown.asset, shown.name); !named) {
-                return Result<void>::Failure(named.Error());
-            }
-
-            if (auto added = out.TryPushBack(Move(shown)); !added) {
+            if (auto added = add(*definition, asset.Value()); !added) {
                 return added;
+            }
+
+            if (auto visited =
+                    VisitPinAssets(allocator_, *definition, node,
+                                   [&](const material::MaterialPinElementField&, Guid,
+                                       AssetId shown) noexcept { return add(*definition, shown); });
+                !visited) {
+                return visited;
             }
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> MaterialAssetTitles::ReadPinName(const nodegraph::GraphNode& node, Name pin,
+                                              NamePool& names, String& out) const noexcept {
+    const material::MaterialNodeDefinition* definition = sources_.catalog.Find(node.type);
+    if (definition == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    bool isNamed = false;
+    const Result<void> visited = VisitPinAssets(
+        allocator_, *definition, node,
+        [&](const material::MaterialPinElementField& field, Guid id,
+            AssetId asset) noexcept -> Result<void> {
+            const auto key = material::MaterialGuidPinKey(names, field.pinPrefix, id);
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            if (!(key.Value() == pin)) {
+                return Result<void>::Success();
+            }
+
+            const Result<bool> read =
+                ReadMaterialAssetName(allocator_, sources_.index, sources_.packages, asset, out);
+            isNamed = read && read.Value();
+            return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+        });
+    return visited ? Result<bool>::Success(isNamed) : Result<bool>::Failure(visited.Error());
 }
 
 Result<AssetId> MaterialAssetTitles::ShownAsset(const material::MaterialNodeDefinition& definition,

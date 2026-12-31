@@ -457,11 +457,12 @@ Result<void> AnimationGraphCompilation::CheckSlot(uint32 index, bool& named) noe
         return Result<void>::Failure(added.Error());
     }
 
-    return *added.Value().value == index
+    const uint32 first = *added.Value().value;
+    return first == index
                ? Result<void>::Success()
-               : Report(Code::DuplicateSlot, index, Name(),
-                        "Another node shows the same slot. Both show the same compositions",
-                        nodegraph::GraphDiagnosticSeverity::Warning);
+               : ReportClash(Code::DuplicateSlot, first, index,
+                             "Another node shows the same slot. Both show the same compositions",
+                             nodegraph::GraphDiagnosticSeverity::Warning);
 }
 
 // 로드할 때와 같은 함수로 설정을 읽어 본다. 여기서 보면 어느 노드인지 알릴 수 있다.

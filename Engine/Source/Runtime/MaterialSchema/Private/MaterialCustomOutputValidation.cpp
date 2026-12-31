@@ -42,6 +42,19 @@ usize CountOutputInputs(Span<const MaterialCustomOutputInput> inputs, StringView
     return count;
 }
 
+// 출력마다의 물리 재질 경로가 맞는가다. 배열 원소의 PhysicalMaterial 참조여야 출력 번호와 짝이
+// 된다.
+bool IsPhysicalMaterialField(const MaterialNodeDefinition& definition, StringView field) noexcept {
+    for (const MaterialAssetReferenceField& reference : definition.assetReferences) {
+        if (reference.field == field) {
+            return reference.role == MaterialAssetReferenceRole::PhysicalMaterial &&
+                   reference.elementSchema != nullptr;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 bool IsValidCustomOutput(const MaterialCustomOutputKind& kind,
@@ -65,6 +78,11 @@ bool IsValidCustomOutput(const MaterialCustomOutputKind& kind,
     }
 
     if (pins != kind.inputs.Size() || kind.dynamicInputs != (definition.dynamicPins != nullptr)) {
+        return false;
+    }
+
+    if (!kind.assetField.IsEmpty() &&
+        (!kind.dynamicInputs || !IsPhysicalMaterialField(definition, kind.assetField))) {
         return false;
     }
 

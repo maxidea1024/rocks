@@ -43,10 +43,25 @@ uint32 ExpectedMark(uint32 x, uint32 y, uint32 slice) noexcept {
     return slice == 0 ? x + Extent * y + 1u : ColumnBase + x;
 }
 
-graphics::PipelineDesc MarkPipelineDesc() noexcept {
+// 그리는 pass의 종류다: 쓰기 마스크 0인 색 대상이 있는 pass와 렌더 타깃 없는 pass.
+enum class MarkTarget : uint8 {
+    Color,
+    None
+};
+
+const char* MarkTargetName(MarkTarget target) noexcept {
+    return target == MarkTarget::Color ? "with a color target" : "without render targets";
+}
+
+graphics::PipelineDesc MarkPipelineDesc(MarkTarget target) noexcept {
     graphics::PipelineDesc desc;
-    desc.colorFormats[0] = graphics::PixelFormat::R8Unorm;
-    desc.blend[0].writeMask = graphics::ColorWriteMask::None;
+    if (target == MarkTarget::Color) {
+        desc.colorFormats[0] = graphics::PixelFormat::R8Unorm;
+        desc.blend[0].writeMask = graphics::ColorWriteMask::None;
+    } else {
+        desc.colorTargetCount = 0;
+    }
+
     desc.bindings.writableTextures[0] = "Marks";
     return desc;
 }
@@ -56,10 +71,18 @@ void PrintDeviceError(graphics::Device& device) noexcept {
            device.LastError().Data());
 }
 
-void RunMarks(graphics::Device& device, Allocator& allocator) noexcept {
-    auto pipeline = ::sandbox::shaders::CreateGraphicsPipeline(
-        device, ::sandbox::shaders::FullScreenVS, ::sandbox::shaders::PixelStorageMarkPS,
-        MarkPipelineDesc());
+Result<graphics::PipelineHandle> CreateMarkPipeline(graphics::Device& device,
+                                                    MarkTarget target) noexcept {
+    return ::sandbox::shaders::CreateGraphicsPipeline(
+        device, ::sandbox::shaders::FullScreenVS,
+        target == MarkTarget::Color ? ::sandbox::shaders::PixelStorageMarkPS
+                                    : ::sandbox::shaders::PixelStorageMarkOnlyPS,
+        MarkPipelineDesc(target));
+}
+
+void RunMarks(graphics::Device& device, Allocator& allocator, MarkTarget targetKind) noexcept {
+    printf("    %s pixel storage: drawing %s\n", storageBackendName, MarkTargetName(targetKind));
+    auto pipeline = CreateMarkPipeline(device, targetKind);
     StorageCheck(pipeline.IsOk(), "the pixel storage pipeline is created");
     if (!pipeline) {
         PrintDeviceError(device);
@@ -91,7 +114,9 @@ void RunMarks(graphics::Device& device, Allocator& allocator) noexcept {
         markDesc.depth = MarkSlices;
         markDesc.format = graphics::PixelFormat::R32Uint;
         markDesc.usage = graphics::TextureUsage::Storage;
-        auto target = graph.CreateTexture(targetDesc, "PixelStorageTarget");
+        const bool colored = targetKind == MarkTarget::Color;
+        auto target = colored ? graph.CreateTexture(targetDesc, "PixelStorageTarget")
+                              : Result<render::GraphTexture>::Success({});
         auto marks = graph.CreateTexture(markDesc, "PixelStorageMarks");
         graphics::TextureViewDesc writeDesc;
         writeDesc.mipCount = 1;
@@ -101,8 +126,13 @@ void RunMarks(graphics::Device& device, Allocator& allocator) noexcept {
         bool ok = target && marks && write;
         if (ok) {
             render::GraphPassAccesses accesses(graph);
-            accesses.TextureView(write.Value(), graphics::ResourceAccess::UavGraphics)
-                .RenderTarget(target.Value());
+            accesses.TextureView(write.Value(), graphics::ResourceAccess::UavGraphics);
+            if (colored) {
+                accesses.RenderTarget(target.Value());
+            } else {
+                accesses.EmptyTarget({Extent, Extent});
+            }
+
             const graphics::PipelineHandle handle = pipeline.Value();
             const render::GraphTextureView view = write.Value();
             ok = graph
@@ -186,6 +216,28 @@ void RunMarks(graphics::Device& device, Allocator& allocator) noexcept {
     device.Retire(pipeline.Value());
 }
 
+// 렌더 타깃 없는 패스를 지원하지 않는 장치는 파이프라인과 패스를 Unsupported로 거부한다.
+void CheckEmptyPassRejected(graphics::Device& device) noexcept {
+    auto pipeline = CreateMarkPipeline(device, MarkTarget::None);
+    StorageCheck(pipeline.Error() == ErrorCode::Unsupported,
+                 "a device without empty passes rejects the pipeline");
+    if (pipeline) {
+        device.Retire(pipeline.Value());
+    }
+
+    graphics::PassDesc pass;
+    pass.emptyExtent = {Extent, Extent};
+    auto begun = device.BeginPass(pass);
+    StorageCheck(begun.Error() == ErrorCode::Unsupported,
+                 "a device without empty passes rejects the pass");
+    if (begun) {
+        StorageCheck(device.EndFrame().IsOk(), "the unexpected pass ends");
+    }
+
+    printf("    %s pixel storage: passes without render targets are not supported\n",
+           storageBackendName);
+}
+
 } // namespace
 
 uint32 RunChecks(const char* name, graphics::Device& device, Allocator& allocator) noexcept {
@@ -195,9 +247,7 @@ uint32 RunChecks(const char* name, graphics::Device& device, Allocator& allocato
     const graphics::DeviceCaps& caps = device.Caps();
     if (!caps.features.pixelStores || caps.limits.pixel.storageImages == 0) {
         // 장치가 PS 저장 쓰기를 받지 않으면 파이프라인이 Unsupported여야 한다(조용한 대체 없음).
-        auto pipeline = ::sandbox::shaders::CreateGraphicsPipeline(
-            device, ::sandbox::shaders::FullScreenVS, ::sandbox::shaders::PixelStorageMarkPS,
-            MarkPipelineDesc());
+        auto pipeline = CreateMarkPipeline(device, MarkTarget::Color);
         // 형식에 pixelStorage 기능이 없으면(Metal) 셰이더가 라이브러리에 없어 파이프라인까지 가지
         // 못한다.
         const bool compiled =
@@ -212,7 +262,13 @@ uint32 RunChecks(const char* name, graphics::Device& device, Allocator& allocato
         return storageFailures;
     }
 
-    RunMarks(device, allocator);
+    RunMarks(device, allocator, MarkTarget::Color);
+    if (caps.limits.emptyPassExtent >= Extent) {
+        RunMarks(device, allocator, MarkTarget::None);
+    } else {
+        CheckEmptyPassRejected(device);
+    }
+
     StorageCheck(device.ValidationErrorCount() == validationBefore, "no validation errors");
     return storageFailures;
 }

@@ -27,7 +27,8 @@ public sealed record ReleaseExclusionResult(IReadOnlyList<CheckFailure> Failures
 /// 대상)을 Release 구성의 각 플랫폼(Windows x64·macOS arm64·Android arm64 가운데 그 타깃 종류가 빌드되는 곳 — Server는 Windows만)으로
 /// 규칙 평가해 다음을 거부한다.
 /// <list type="bullet">
-/// <item><c>release-developer-module</c>: 모듈 도달 집합(켠 플러그인 모듈 포함)에 Developer 모듈(<see cref="NativeModuleInput.Type"/>)이 있다.</item>
+/// <item><c>release-developer-module</c>: 모듈 도달 집합(켠 플러그인 모듈 포함)에 Developer나 UncookedOnly 모듈
+/// (<see cref="NativeModuleInput.Type"/>)이 있다.</item>
 /// <item><c>release-editor-module</c>: 도달 집합에 Editor 모듈이 있다(Release가 아닌 구성은 빌드 입력의 type 검사가 막는다).</item>
 /// <item><c>release-shader-compiler</c>: 도달 모듈의 시스템 라이브러리·prebuilt 라이브러리·링크 인자에 d3dcompiler·dxcompiler가 있다.</item>
 /// <item><c>release-windows-opengl</c>: Windows 대상이 OpenGLGraphics에 닿는다(GLES31_PC는 개발용 미리보기, UE와 같다). Android는 GLES
@@ -120,11 +121,11 @@ public static class ReleaseExclusion
         type is TargetType.Game or TargetType.Client or TargetType.Server && RuleLoader.SupportsPlatform(type, platform);
 
     /// <summary>
-    /// 모듈 종류(<see cref="NativeModuleInput.Type"/>)가 Developer인 모듈 이름이다(Docs/Design/BuildTargets 3.9절 BD38). 엔진 모듈은
+    /// 모듈 종류(<see cref="NativeModuleInput.Type"/>)가 Developer나 UncookedOnly인(출시 실행 파일에 없는) 모듈 이름이다(Docs/Design/BuildTargets 3.9절 BD38). 엔진 모듈은
     /// Group 폴더, 플러그인 모듈은 기술자가 종류를 정하므로 플러그인 경로(<c>Engine/Plugins/…/Source/&lt;모듈&gt;</c>)의 Developer 모듈도 잡힌다.
     /// </summary>
     public static IReadOnlySet<string> DeveloperModules(IReadOnlyList<NativeModuleInput> modules) =>
-        modules.Where(module => module.Type == ModuleType.Developer).Select(module => module.Name)
+        modules.Where(module => module.Type is ModuleType.Developer or ModuleType.UncookedOnly).Select(module => module.Name)
             .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>

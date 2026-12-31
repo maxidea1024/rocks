@@ -83,7 +83,7 @@ ControlRigCompileLibrary::FindGraph(const ControlRigCompileDocument& document,
 
 Result<const ControlRigCompileGraph*>
 ControlRigCompileLibrary::OpenGraph(const ControlRigCompileDocument& document, Guid graph,
-                                    nodegraph::FlattenProblem& problem) noexcept {
+                                    Array<nodegraph::FlattenProblem>& problems) noexcept {
     using Opened = Result<const ControlRigCompileGraph*>;
     if (const ControlRigCompileGraph* const opened = FindGraph(document, graph)) {
         return Opened::Success(opened);
@@ -94,11 +94,11 @@ ControlRigCompileLibrary::OpenGraph(const ControlRigCompileDocument& document, G
         return Opened::Failure(made.Error());
     }
 
-    if (auto prepared = made.Value()->Prepare(input_.registry, problem); !prepared) {
+    if (auto prepared = made.Value()->Prepare(input_.registry, problems); !prepared) {
         return Opened::Failure(prepared.Error());
     }
 
-    if (problem.kind != nodegraph::FlattenProblemKind::None) {
+    if (!problems.IsEmpty()) {
         return Opened::Success(nullptr);
     }
 

@@ -12,7 +12,7 @@
 #include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
-#include "/Engine/Private/Polyte/PolyteSkin.rsh"
+#include "/Engine/Private/Polyte/PolytePose.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
 #include "/Engine/Private/Polyte/PolyteVoxelSurface.rsh"
 
@@ -26,22 +26,22 @@ float4x4 LoadPolyteExportClip(uint row) {
                     polyteExportCamera[row + 3u]);
 }
 
-// 삼각형의 세 정점의 local 위치다. bones는 PolyteSkinPose의 값이고 deform은 곡선을 따라 휘는 값이다.
+// 삼각형의 세 정점의 local 위치다. deform은 곡선을 따라 휘는 값이다.
 struct PolyteExportTriangle {
     float3 first;
     float3 second;
     float3 third;
 };
 
-PolyteExportTriangle LoadPolyteExportTriangle(PolyteCluster cluster, uint3 corners, uint bones,
+PolyteExportTriangle LoadPolyteExportTriangle(PolyteCluster cluster, uint3 corners, PolytePose pose,
                                               PolyteDeform deform) {
     PolyteExportTriangle result;
     result.first = DeformPolytePosition(
-        deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.x, bones));
+        deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.x, pose));
     result.second = DeformPolytePosition(
-        deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.y, bones));
+        deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.y, pose));
     result.third = DeformPolytePosition(
-        deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.z, bones));
+        deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.z, pose));
     return result;
 }
 
@@ -58,12 +58,15 @@ struct PolyteExportMotion {
 PolyteExportMotion LoadPolyteTriangleMotion(PolyteDrawCluster draw, PolyteCluster cluster, uint triangleIndex,
                                             PolyteTransform transform, float2 ndc) {
     const uint3 corners = LoadPolyteTriangle(polytePages, cluster, triangleIndex);
-    const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+    const PolytePose pose =
+        LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
+    const PolytePose previousPose =
+        LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, true);
     const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
-    const PolyteExportTriangle posed = LoadPolyteExportTriangle(cluster, corners, pose.current, deform);
+    const PolyteExportTriangle posed = LoadPolyteExportTriangle(cluster, corners, pose, deform);
     PolyteExportTriangle before = posed;
-    if (pose.previous != 0u || deform.bends) {
-        before = LoadPolyteExportTriangle(cluster, corners, pose.previous, LoadPolyteDeform(draw.row, true));
+    if (PolytePoseMoves(previousPose) || deform.bends) {
+        before = LoadPolyteExportTriangle(cluster, corners, previousPose, LoadPolyteDeform(draw.row, true));
     }
 
     const float3 weights =
@@ -80,11 +83,14 @@ PolyteExportMotion LoadPolyteVoxelMotion(PolyteDrawCluster draw, PolyteCluster c
                                          PolyteTransform transform, float2 ndc, float depth) {
     const PolyteBrick brick = LoadPolyteBrick(polytePages, cluster, brickIndex);
     const float voxelSize = LoadPolyteVoxelCluster(polytePages, draw.place, cluster).size;
-    const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+    const PolytePose pose =
+        LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
+    const PolytePose previousPose =
+        LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, true);
     const PolyteBrickPlacement placement = LoadPolyteBrickPlacement(
-        polytePages, polyteSkin, cluster, brick, brickIndex, voxelSize, draw.row, pose.current, false);
+        polytePages, polyteSkin, cluster, brick, brickIndex, voxelSize, draw.row, pose, false);
     const PolyteBrickPlacement before = LoadPolyteBrickPlacement(
-        polytePages, polyteSkin, cluster, brick, brickIndex, voxelSize, draw.row, pose.previous, true);
+        polytePages, polyteSkin, cluster, brick, brickIndex, voxelSize, draw.row, previousPose, true);
     const PolyteBrickProjection projection = MakePolyteBrickProjection(transform.toClip);
     const float3 place =
         FindPolyteBrickPlace(ProjectPolyteBrick(placement, transform, projection), projection, ndc, depth);

@@ -70,9 +70,9 @@ TEST(TypeFlags_KnownFlagsAreAcceptedAndUnknownBitsRejected) {
           ErrorCode::InvalidArgument);
     CHECK(RegisterBase(types, {}, static_cast<uint32>(TypeFlags::Atomic)).Error() ==
           ErrorCode::InvalidArgument);
-    // 알려진 마지막 필드 플래그(BindOptional 131072 — Docs/Design/StateTree 7.3절) 다음 비트다.
-    FieldSchema unknown[] = {
-        Field(1, "value", FieldKind::Value, Flag(FieldFlags::BindOptional) << 1)};
+    // 알려진 마지막 필드 플래그(Packed 524288 — Docs/Design/PackedStructArray.ko.md 2.2절) 다음
+    // 비트다.
+    FieldSchema unknown[] = {Field(1, "value", FieldKind::Value, Flag(FieldFlags::Packed) << 1)};
     CHECK(RegisterBase(types, Span<const FieldSchema>(unknown, 1)).Error() ==
           ErrorCode::InvalidArgument);
 

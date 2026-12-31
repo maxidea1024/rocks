@@ -25,7 +25,7 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteCullPost = 2u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewClip = 0u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewPreviousClip = 4u;
 // 카메라 위치의 상위와 하위(xyz)다. w는 차례로 가까운 평면(cm), 소프트웨어와 하드웨어의 배율(1 cm의
-// 거리에 있는 1 cm의 픽셀 수 ÷ 한계 픽셀 수)이다.
+// 거리에 있는 1 cm의 픽셀 수 ÷ 한계 픽셀 수), 가상 그림자의 맵 번호 × 8 + mip(정수값 float)이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewCameraHigh = 8u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewCameraLow = 9u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewPreviousCameraHigh = 10u;
@@ -64,7 +64,17 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteAlwaysVisible = 1u << 31u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteWritesVelocity = 1u << 30u;
 // 모든 섹션을 양면으로 그린다(그림자만 — RenderInstanceCastShadowTwoSided). 이것도 그대로 넘긴다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsTwoSided = 1u << 29u;
-// 노드, cluster 후보, 보이는 cluster: GPU Scene 행 | 플래그, 가리키는 것, view 번호 | 플래그다.
+// 움직이지 않는 물체라 가상 그림자의 정적 층에 그린다(Docs/Design/VirtualShadows 4.1절).
+ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsStatic = 1u << 28u;
+// 변환이 그대로여도 모양이 늘 바뀐다. 덮는 가상 그림자 페이지를 다음 프레임에 다시 그린다(Docs/Design/VirtualShadows
+// 9.4절).
+ROCKS_POLYTE_CULL_CONSTANT PolyteDeforms = 1u << 27u;
+// 가상 그림자의 후보: 위의 행 | 플래그, 광원의 첫 view, 그릴 맵의 mask(지역 광원은 면, 방향광은 단계)다. 맵마다
+// view가 mip의 수만큼 이어져 있다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteMapCandidateWords = 3u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewMapScale = 8u;
+// 노드, cluster 후보, 보이는 cluster: GPU Scene 행 | 플래그, 가리키는 것, view 번호(0) | 붙임 번호 + 1(12) |
+// 플래그다. 붙임은 조립 메시의 부품 하나를 놓은 자리이고(11장), 바탕 메시나 위 단계의 것이면 0이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemWords = 3u;
 // 노드 항목이 가리키는 것: 노드 번호 | 볼 자식의 bit(28)다. cluster 항목은 cluster 자리다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemNodeMask = (1u << 28u) - 1u;
@@ -72,11 +82,26 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteItemChildShift = 28u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemAllChildren = 15u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteMaxCullViews = 4096u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemViewMask = PolyteMaxCullViews - 1u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteItemAttachmentShift = 12u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteItemAttachmentMask = 65535u;
 // 보이는 cluster를 하드웨어로 그린다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemHardware = 1u << 31u;
 // 하드웨어로 그릴 voxel cluster의 목록(Docs/Design/Polyte 10.6.2절)이다. 보이는 cluster 목록 뒤에
 // 이어지며 항목은 그 목록의 번호다. voxel을 가진 메시가 없으면 자리가 없다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteVoxelDrawWords = 1u;
+// 가상 그림자의 페이지 창이다. 보이는 목록과 voxel 목록(늘 자리가 있다) 뒤에 보이는 목록의 번호 차례로 이어진다.
+// 첫 word는 처음 페이지 x(0) y(7), 페이지 수 − 1의 가로(14) 세로(16), 층(18), mip(20)이고 둘째는 맵 번호다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteWindowWords = 2u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteWindowPageYShift = 7u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteWindowPageMask = 127u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteWindowWidthShift = 14u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteWindowHeightShift = 16u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteWindowSizeMask = 3u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteWindowLayerShift = 18u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteWindowMipShift = 20u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteWindowMipMask = 7u;
+// 창을 그리는 셰이더가 정점에서 픽셀로 넘기는 word에서 버리는 쪽(PolyteCullSide.rsh)의 자리다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteWindowSideShift = 24u;
 
 // ---- 카운터(PolyteState): uint 칸 ----
 // 세 목록의 양 끝에 넣으려 한 항목의 합이다. 용량을 넘을 수 있다.
@@ -129,6 +154,11 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteCullGroupSize = 64u;
 ROCKS_SHADER_STATIC_ASSERT(PolyteViewFloat4Count ==
                                PolyteViewCullCameras + PolyteViewCullCameraLimit,
                            "the distance cameras are the last rows of a view");
+ROCKS_SHADER_STATIC_ASSERT(PolyteMaxCullViews == 1u << PolyteItemAttachmentShift,
+                           "the attachment follows the view number in an item");
+ROCKS_SHADER_STATIC_ASSERT(((PolyteItemAttachmentMask << PolyteItemAttachmentShift) &
+                            PolyteItemHardware) == 0u,
+                           "the attachment must not reach the item flags");
 ROCKS_SHADER_STATIC_ASSERT(PolyteStateBricks < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 

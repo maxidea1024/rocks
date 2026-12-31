@@ -14,6 +14,7 @@
 #include <Graphics/GraphicsLog.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/StagingPool.h>
+#include <Graphics/SubstituteTextures.h>
 #include <Graphics/UploadRing.h>
 #include <MetalGraphics/MetalDevice.h>
 #include <Platform/Sync.h>
@@ -91,7 +92,7 @@ struct TextureRecord {
     // view면 원 텍스처의 기록이다(원 텍스처의 샘플러를 바꿀 때 따라간다, SetTextureSampler). 자원은
     // view가 스스로 붙들므로 원 텍스처를 먼저 Retire해 stale이어도 된다.
     SlotHandle source;
-    // 셰이더가 읽을 수 있다(형식이 Sampled). 아니면 SetTexture는 흰 텍스처로 대신한다.
+    // 셰이더가 읽을 수 있다(형식이 Sampled). 아니면 SetTexture는 대체 텍스처로 대신한다.
     bool sampled = false;
     // 쓰기 view(ViewAccess::ReadWrite)다.
     bool writable = false;
@@ -526,7 +527,14 @@ private:
     bool ApplySlots(const Binder& binder, const PipelineRecord& pipeline) noexcept;
     // 지금 패스에 맞는 파이프라인 상태다(스왑체인 패스면 BGRA 변형).
     id<MTLRenderPipelineState> PipelineStateFor(PipelineRecord& pipeline) noexcept;
-    const TextureRecord* BoundTexture(uint32 stage, uint32 slot) const noexcept;
+    // 텍스처 자리 binding에 묶인 텍스처다. 묶이지 않았거나 없어졌으면 그 자리의 모양과 값의 종류에
+    // 맞는 대체 텍스처이고, 대체가 없는 모양이면 null이다(그리기를 무시한다).
+    const TextureRecord* BoundTexture(uint32 stage,
+                                      const PipelineSlotBinding& binding) const noexcept;
+    // 짝 텍스처의 자리 pair에서 샘플러를 읽을 텍스처다. 묶이지 않았으면 대체 텍스처다.
+    const TextureRecord* SamplerTexture(uint32 stage, uint32 pair) const noexcept;
+    // 셰이더가 읽을 수 있는 묶인 텍스처다. 없으면 null이다.
+    const TextureRecord* ReadableTexture(uint32 stage, uint32 slot) const noexcept;
     bool StreamsBound() const noexcept;
     bool BufferViewsBound() const noexcept;
     // 간접 인자 버퍼(Indirect 용도, offset 4 byte 배수, 범위 안)다. 아니면 nil이다.
@@ -706,7 +714,7 @@ private:
     SwapChainHandle presentTarget_;
     bool presentOnEnd_ = false;
     uint64 presents_ = 0;
-    TextureHandle white_;
+    SubstituteTextures substitutes_;
     SlotHandle boundPipeline_;
     BoundVertexBuffer boundVertex_[MaxVertexStreams];
     BoundIndexBuffer boundIndex_;

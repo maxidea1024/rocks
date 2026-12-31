@@ -1,11 +1,8 @@
 #include "RenderSceneTestSupport.h"
+#include "ShaderBundleTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <MaterialSchema/MaterialArtifact.h>
-#include <MaterialSchema/MaterialFormatArtifact.h>
 #include <RenderBase/EngineShaderHost.h>
-#include <RenderBase/ShaderSet.h>
-#include <ShaderCore/ShaderLibrary.h>
 #include <TestSupport/Test.h>
 #include <World/Environment/SphereReflectionCaptureComponent.generated.h>
 #include <World/Environment/SphereReflectionCaptureComponent.h>
@@ -20,6 +17,7 @@ namespace rocks::test {
 namespace render_scene_refresh_tests_file {
 
 using namespace rocks::test::render_scene_test_support;
+using namespace rocks::test::shader_bundle_test_support;
 
 constexpr AssetId SvtAsset{Guid{0x5253524600000000ull, 2}};
 constexpr AssetId SecondSvtAsset{Guid{0x5253524600000000ull, 3}};
@@ -27,7 +25,6 @@ constexpr AssetId ProfileP{Guid{0x5253524600000000ull, 4}};
 constexpr AssetId ProfileQ{Guid{0x5253524600000000ull, 5}};
 // 새 판 desc를 알아보는 값이다(컬렉션 수는 연결이 건드리지 않는다).
 constexpr uint32 NewCollectionCount = 7;
-constexpr const char* TestFormat = "D3D12_SM6";
 
 // MaterialAsset을 쓰는 메시 하나를 렌더러에 보낸 장면이다.
 struct RefreshRig : SceneRig {
@@ -429,60 +426,13 @@ TEST(WorldIntegration_RenderSceneRefreshLightTextures) {
     CHECK(rig.resources.released.textures == 2);
 }
 
-namespace render_scene_refresh_tests_file {
-
-// 묶음 상태 하나만 답하는 공급자다.
-class RefreshProvider final : public render::ShaderProvider {
-public:
-    Result<void> RequestLibrary(const render::ShaderProvisionRequest& request,
-                                render::ShaderSet& set) noexcept override {
-        (void)request;
-        (void)set;
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
-    render::MaterialBundleProvision BundleProvision(StringView formatId,
-                                                    uint64 bundleId) const noexcept override {
-        (void)formatId;
-        (void)bundleId;
-        return provision;
-    }
-
-    render::MaterialBundleProvision provision = render::MaterialBundleProvision::Pending;
-};
-
-// 셰이더 묶음 하나를 가리키는 머티리얼 기술이다.
-struct BundleDesc {
-    BundleDesc(Allocator& allocator, uint8 key) noexcept
-        : artifact(allocator), formatArtifact(allocator) {
-        for (uint8& value : artifact.shaderSetId.bytes) {
-            value = key;
-        }
-
-        ok = formatArtifact.formatId.TryAssign(StringView(TestFormat)).IsOk();
-        formatArtifact.artifact = 0;
-        desc.artifacts = Span<const material::MaterialArtifact>(&artifact, 1);
-        desc.formatArtifacts = Span<const material::MaterialFormatArtifact>(&formatArtifact, 1);
-        desc.parameterCollectionCount = NewCollectionCount;
-        bundle = shader::MaterialShaderBundleId(artifact.shaderSetId);
-    }
-
-    material::MaterialArtifact artifact;
-    material::MaterialFormatArtifact formatArtifact;
-    render::RenderMaterialDesc desc;
-    uint64 bundle = 0;
-    bool ok = false;
-};
-
-} // namespace render_scene_refresh_tests_file
-
 // 원천 실행: 새 판의 셰이더 묶음이 게시되기 전에는 옛 판을 보이고, 게시되면 바꾼다. 공급자가 만들지
 // 못했으면 그 새 판을 버리고 옛 판이 남는다.
 TEST(WorldIntegration_RenderSceneRefreshWaitsForShaders) {
     // 장면보다 오래 산다(연결이 호스트를 가리킨다).
     SystemAllocator allocator;
     render::EngineShaderHost host(allocator);
-    RefreshProvider provider;
+    BundleStateProvider provider;
     BundleDesc first(allocator, 1);
     BundleDesc second(allocator, 2);
     BundleDesc third(allocator, 3);
@@ -494,7 +444,8 @@ TEST(WorldIntegration_RenderSceneRefreshWaitsForShaders) {
     REQUIRE(host.AttachProvider(provider));
     const uint64 bundles[] = {first.bundle, second.bundle};
     REQUIRE(host.ProjectBundles().Publish(render::ProjectBundleSource::Provider,
-                                          StringView(TestFormat), Span<const uint64>(bundles, 1)));
+                                          StringView(BundleTestFormat),
+                                          Span<const uint64>(bundles, 1)));
     rig.connection->AttachShaderHost(&host);
     CHECK(rig.connection->IsReady());
 
@@ -512,7 +463,8 @@ TEST(WorldIntegration_RenderSceneRefreshWaitsForShaders) {
     rig.connection->Commit(true);
 
     REQUIRE(host.ProjectBundles().Publish(render::ProjectBundleSource::Provider,
-                                          StringView(TestFormat), Span<const uint64>(bundles, 2)));
+                                          StringView(BundleTestFormat),
+                                          Span<const uint64>(bundles, 2)));
     REQUIRE(rig.Frame(frame));
     CHECK(rig.resources.lastVerdict == MaterialNextVerdict::Publish);
     CHECK(!rig.connection->IsWaitingForMaterialShaders());

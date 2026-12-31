@@ -1,5 +1,6 @@
 #include "TextureGraphToolsTestEnv.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/Float16.h>
 #include <Task/WorkerScheduler.h>
 #include <TextureGraphTools/TextureOutputEncode.h>
@@ -110,6 +111,38 @@ TEST(TextureGraphEvaluator_ReportsTheNodeOfAProblem) {
     CHECK(!TextureGraphProblemMessage(wide.problem.kind).IsEmpty());
     const TextureEvaluation nothing(document, Guid{1, 2}, EvaluationSize, EvaluationSize);
     CHECK(!nothing.IsOk() && nothing.result.Error() == ErrorCode::NotFound);
+}
+
+// 접힌 노드의 출력을 자기 입력에 이으면 순환이다(안에서 계산하든 지나가기만 하든).
+TEST(TextureGraphEvaluator_CollapsedNodeThatFeedsItselfIsACycle) {
+    TextureToolsEnv env;
+    for (const bool computes : {true, false}) {
+        TextureDocument document(env);
+        const Guid collapsed = document.Add(nodegraph::CollapsedNodeTypeName);
+        const Guid shown = document.Add("Texture.Invert");
+        document.Connect(collapsed, "o", collapsed, "a");
+        document.Connect(collapsed, "o", shown, "Image");
+        nodegraph::Graph sub(env.allocator);
+        sub.id = Guid{TextureNodeIdHigh, 1000};
+        sub.role = nodegraph::GraphRole::Collapsed;
+        sub.ownerNode = collapsed;
+        REQUIRE(document.document.graphs.TryPushBack(Move(sub)));
+        document.target = 1;
+        const Guid entry = document.Add(nodegraph::GraphInputNodeTypeName);
+        const Guid exit = document.Add(nodegraph::GraphOutputNodeTypeName);
+        if (computes) {
+            const Guid invert = document.Add("Texture.Invert");
+            document.Connect(entry, "a", invert, "Image");
+            document.Connect(invert, "Output", exit, "o");
+        } else {
+            document.Connect(entry, "a", exit, "o");
+        }
+
+        REQUIRE(document.ready);
+        const TextureEvaluation loop(document, shown, EvaluationSize, EvaluationSize);
+        CHECK(!loop.IsOk() && loop.problem.kind == TextureGraphProblemKind::Cycle);
+        CHECK(computes || loop.problem.node == collapsed);
+    }
 }
 
 TEST(TextureGraphEvaluator_CollectsOutputsAndRejectsBadNames) {

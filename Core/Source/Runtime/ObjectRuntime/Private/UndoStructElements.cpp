@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "ObjectRegistryAccess.h"
 #include "ObjectRegistryInternal.h"
 
 #include <Base/NumericLimits.h>
@@ -19,10 +20,19 @@ namespace {
 
 // 복사한 블록은 적용 뒤 배열의 원소가 되므로 배열 원소와 같은 할당 tag를 쓴다.
 constexpr uint32 RecordedElementTag = 0x53524145u; // 'SRAE'
+// 기록한 배열의 버퍼도 적용 뒤 객체의 배열이 쓰므로 Registry가 할당하는 버퍼와 같은 tag다.
+constexpr uint32 RecordedIndexTag = 0x53524149u;     // 'SRAI'
+constexpr uint32 RecordedReferenceTag = 0x4f524146u; // 'ORAF'
 
 // 참조 자리를 handle로 읽고 쓴다(ObjectRef<T>는 handle 하나만 담는다).
 static_assert(sizeof(ObjectRef<Object>) == sizeof(ObjectHandle) &&
               alignof(ObjectRef<Object>) == alignof(ObjectHandle));
+
+// 배열 멤버의 저장소를 멤버 주소로 읽고 쓴다(두 배열 모두 저장소 하나만 담는다).
+static_assert(sizeof(ObjectRefArray<Object>) == sizeof(ObjectRefArrayStorage) &&
+              alignof(ObjectRefArray<Object>) == alignof(ObjectRefArrayStorage));
+static_assert(sizeof(StructRefArray<ObjectHandle>) == sizeof(StructRefArrayStorage) &&
+              alignof(StructRefArray<ObjectHandle>) == alignof(StructRefArrayStorage));
 
 // 원소 struct 멤버 하나를 다루는 방법이다.
 enum class MemberShape : uint8 {
@@ -39,8 +49,20 @@ enum class MemberShape : uint8 {
     // 강한 참조를 담은 중첩 struct다.
     Nested,
     // 강한 참조를 담은 중첩 struct의 정적 배열이다.
-    NestedArray
+    NestedArray,
+    // ObjectRefArray<T>다.
+    References,
+    // StructRefArray<S>다.
+    Elements
 };
+
+ObjectRefArrayStorage& ReferencesAt(void* member) noexcept {
+    return *static_cast<ObjectRefArrayStorage*>(member);
+}
+
+StructRefArrayStorage& ElementsAt(void* member) noexcept {
+    return *static_cast<StructRefArrayStorage*>(member);
+}
 
 MemberShape ShapeOfMember(const StructView& type, usize index) noexcept {
     const FieldSchema& field = type.Schema().fields[index];
@@ -78,8 +100,93 @@ MemberShape ShapeOfMember(const StructView& type, usize index) noexcept {
         return field.element.kind == ValueKind::Struct && holdsReference()
                    ? MemberShape::NestedArray
                    : MemberShape::Unsupported;
+    case ValueKind::Array:
+        // 값 연산 표가 없는 배열이다. 강한 참조는 이 두 배열만 담는다(Array<S>는 담지 못한다).
+        if (field.element.kind == ValueKind::ObjectReference) {
+            return MemberShape::References;
+        }
+
+        return field.element.kind == ValueKind::Struct && holdsReference()
+                   ? MemberShape::Elements
+                   : MemberShape::Unsupported;
     default:
         return MemberShape::Unsupported;
+    }
+}
+
+Result<void> CopyMembers(const StructView& type, void* destination, void* source,
+                         Allocator& allocator) noexcept;
+
+// 빈 배열 destination에 source의 handle을 복사한다(간선이 아니라 값이다). 버퍼는 destination의
+// allocator로 만들고, 실패하면 destination은 비어 있다.
+Result<void> CopyReferences(ObjectRefArrayStorage& destination,
+                            const ObjectRefArrayStorage& source) noexcept {
+    if (source.size == 0) {
+        return Result<void>::Success();
+    }
+
+    auto memory = destination.allocator->Allocate(sizeof(ObjectHandle) * source.size,
+                                                  alignof(ObjectHandle), RecordedReferenceTag);
+    if (!memory) {
+        return Result<void>::Failure(memory.Error());
+    }
+
+    destination.data = static_cast<ObjectHandle*>(memory.Value());
+    destination.capacity = source.size;
+    for (; destination.size < source.size; ++destination.size) {
+        ::new (destination.data + destination.size) ObjectHandle(source.data[destination.size]);
+    }
+
+    return Result<void>::Success();
+}
+
+// 빈 배열 destination에 원소 형이 type인 source의 원소를 복사한다. 실패하면 그때까지 만든 원소가
+// destination에 남고, 배열의 소멸자가 반환한다.
+Result<void> CopyElements(const StructView& type, StructRefArrayStorage& destination,
+                          const StructRefArrayStorage& source) noexcept {
+    if (source.size == 0) {
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = *destination.allocator;
+    auto table = allocator.Allocate(sizeof(void*) * source.size, alignof(void*), RecordedIndexTag);
+    if (!table) {
+        return Result<void>::Failure(table.Error());
+    }
+
+    destination.blocks = static_cast<void**>(table.Value());
+    destination.capacity = source.size;
+    const StructElementOps& element = *destination.element;
+    while (destination.size < source.size) {
+        auto memory = allocator.Allocate(element.size, element.alignment, RecordedElementTag);
+        if (!memory) {
+            return Result<void>::Failure(memory.Error());
+        }
+
+        element.construct(memory.Value(), allocator);
+        void* const from = source.blocks[destination.size];
+        destination.blocks[destination.size++] = memory.Value();
+        if (auto copied = CopyMembers(type, memory.Value(), from, allocator); !copied) {
+            return copied;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 두 가지 배열의 handle을 원소·멤버 순서로 방문한다(null 포함). field는 방문 함수에 넘길 배열
+// 멤버의 스키마다.
+void VisitArray(const ObjectRefArrayStorage& storage, const FieldSchema& field,
+                StructReferenceVisitor visit, void* user) noexcept {
+    for (uint32 index = 0; index < storage.size; ++index) {
+        visit(user, storage.data[index], field, field.element.type);
+    }
+}
+
+void VisitArray(const StructRefArrayStorage& storage, const StructView& element,
+                StructReferenceVisitor visit, void* user) noexcept {
+    for (uint32 index = 0; index < storage.size; ++index) {
+        VisitStructReferences(element, storage.blocks[index], visit, user);
     }
 }
 
@@ -132,6 +239,20 @@ Result<void> CopyMembers(const StructView& type, void* destination, void* source
                     !copied) {
                     return copied;
                 }
+            }
+
+            break;
+        case MemberShape::References:
+            if (auto copied = CopyReferences(ReferencesAt(to), ReferencesAt(from)); !copied) {
+                return copied;
+            }
+
+            break;
+        case MemberShape::Elements:
+            if (auto copied =
+                    CopyElements(type.FieldStruct(index), ElementsAt(to), ElementsAt(from));
+                !copied) {
+                return copied;
             }
 
             break;
@@ -206,6 +327,40 @@ void CollectChange(void* user, ObjectHandle& handle, const FieldSchema&, TypeId 
     }
 }
 
+// 옛 내용의 handle을 센다(CollectChange가 그대로 남는 대상을 가린다).
+void CountHeld(void* user, ObjectHandle& handle, const FieldSchema&, TypeId) noexcept {
+    auto& state = *static_cast<ChangeCollector*>(user);
+    if (state.error != ErrorCode::None || handle.IsNull()) {
+        return;
+    }
+
+    auto found = state.counts.FindOrAdd(handle, usize{0});
+    if (!found) {
+        state.error = found.Error();
+        return;
+    }
+
+    ++*found.Value().value;
+}
+
+// 새 내용에서 짝을 찾지 못한 옛 대상이 빠지는 간선이다.
+void CollectDropped(void* user, ObjectHandle& handle, const FieldSchema&, TypeId) noexcept {
+    auto& state = *static_cast<ChangeCollector*>(user);
+    if (state.error != ErrorCode::None || handle.IsNull()) {
+        return;
+    }
+
+    usize* const remaining = state.counts.Find(handle);
+    if (remaining == nullptr || *remaining == 0) {
+        return;
+    }
+
+    --*remaining;
+    if (auto pushed = state.edges.TryPushBack(BatchEdgeChange{handle, ObjectHandle{}}); !pushed) {
+        state.error = pushed.Error();
+    }
+}
+
 // 값 멤버를 모두 무할당으로 맞바꿀 수 있는지다(CanRecordStructElement가 참인 형만 받는다).
 bool CanSwapMembers(const StructView& type) noexcept {
     const usize count = type.Schema().fields.Size();
@@ -225,8 +380,8 @@ bool CanSwapMembers(const StructView& type) noexcept {
 }
 
 // 같은 형의 두 값에서 짝이 맞는 멤버 자리를 스키마 순서로 방문한다(할당하지 않는다). visitor는
-// Value(ops, live, recorded)·Bit(ops, live, recorded)·Reference(live, recorded, 기대 타입)를
-// 가진다.
+// Value(ops, live, recorded)·Bit(ops, live, recorded)·Reference(live, recorded, 기대 타입)와
+// 배열 멤버의 Contents(live 저장소, recorded 저장소, 배열 멤버의 스키마나 원소 struct)를 가진다.
 template <class Visitor>
 void VisitMemberPairs(const StructView& type, void* live, void* recorded,
                       Visitor& visitor) noexcept {
@@ -271,6 +426,12 @@ void VisitMemberPairs(const StructView& type, void* live, void* recorded,
             }
 
             break;
+        case MemberShape::References:
+            visitor.Contents(ReferencesAt(here), ReferencesAt(there), field);
+            break;
+        case MemberShape::Elements:
+            visitor.Contents(ElementsAt(here), ElementsAt(there), type.FieldStruct(index));
+            break;
         case MemberShape::Unsupported:
         case MemberShape::Bit:
             break;
@@ -282,9 +443,31 @@ void VisitMemberPairs(const StructView& type, void* live, void* recorded,
 struct SwapChangeCollector {
     ObjectRegistry& registry;
     const ObjectAccessContext& access;
+    HashMap<ObjectHandle, usize>& counts;
     Array<BatchTargetCheck>& targets;
     Array<BatchEdgeChange>& edges;
     ErrorCode error = ErrorCode::None;
+
+    // 배열은 원소가 자리를 옮기므로 자리가 아니라 다중집합으로 견준다(StructRefArray 필드와 같다).
+    template <class Storage, class Element>
+    void Contents(Storage& live, Storage& recorded, const Element& element) noexcept {
+        if (error != ErrorCode::None) {
+            return;
+        }
+
+        // 버퍼를 맞바꾸므로 같은 allocator의 것이어야 한다.
+        if (live.allocator != recorded.allocator) {
+            error = ErrorCode::InvalidArgument;
+            return;
+        }
+
+        counts.Clear();
+        ChangeCollector state{registry, access, counts, targets, edges};
+        VisitArray(live, element, &CountHeld, &state);
+        VisitArray(recorded, element, &CollectChange, &state);
+        VisitArray(live, element, &CollectDropped, &state);
+        error = state.error;
+    }
 
     void Value(const RuntimeValueOps&, void*, void*) noexcept {
     }
@@ -315,11 +498,69 @@ struct SwapChangeCollector {
     }
 };
 
+// 구간 안에서 StructRefArray 하나의 간선을 바꾸는 상태다.
+struct ElementPublisher {
+    ObjectRegistry& registry;
+    const StructRefArrayStorage& live;
+    const StructView& element;
+};
+
+void NoteElementRemoved(void* user, ObjectHandle& handle, const FieldSchema&, TypeId) noexcept {
+    ObjectRegistryAccess::NoteBatchRemoved(static_cast<ElementPublisher*>(user)->registry, handle);
+}
+
+struct HandleSearch {
+    ObjectHandle wanted;
+    bool found = false;
+};
+
+void FindHandle(void* user, ObjectHandle& handle, const FieldSchema&, TypeId) noexcept {
+    auto& search = *static_cast<HandleSearch*>(user);
+    search.found = search.found || handle == search.wanted;
+}
+
+// 옛 원소가 쥐고 있던 대상인지다(맞바꾸기 전까지 live에 그대로 있다).
+bool HeldByLive(const void* user, ObjectHandle handle) noexcept {
+    const auto& state = *static_cast<const ElementPublisher*>(user);
+    HandleSearch search{handle};
+    VisitArray(state.live, state.element, &FindHandle, &search);
+    return search.found;
+}
+
+void PublishElementAdded(void* user, ObjectHandle& handle, const FieldSchema&, TypeId) noexcept {
+    ObjectRegistryAccess::PublishBatchTarget(static_cast<ElementPublisher*>(user)->registry, handle,
+                                             &HeldByLive, user);
+}
+
+template <class T>
+void Exchange(T& left, T& right) noexcept {
+    const T previous = left;
+    left = right;
+    right = previous;
+}
+
 } // namespace
 
 // 묶음 게시 구간의 내부 게시 함수에 닿는 통로다.
 struct UndoStructPublish {
     ObjectBatchPublish& batch;
+
+    void Contents(ObjectRefArrayStorage& live, ObjectRefArrayStorage& recorded,
+                  const FieldSchema&) noexcept {
+        ObjectRegistryAccess::SwapBatchArray(*batch.registry_, live, recorded);
+    }
+
+    // 배열 객체는 그대로이고 원소 블록과 색인만 옮긴다. 원소의 NATIVE 멤버도 블록과 함께 간다.
+    void Contents(StructRefArrayStorage& live, StructRefArrayStorage& recorded,
+                  const StructView& element) noexcept {
+        ElementPublisher state{*batch.registry_, live, element};
+        VisitArray(live, element, &NoteElementRemoved, &state);
+        VisitArray(recorded, element, &PublishElementAdded, &state);
+        Exchange(live.blocks, recorded.blocks);
+        Exchange(live.size, recorded.size);
+        Exchange(live.capacity, recorded.capacity);
+        ++live.revision;
+    }
 
     void Value(const RuntimeValueOps& ops, void* live, void* recorded) noexcept {
         ops.swap(live, recorded);
@@ -400,7 +641,8 @@ bool CanRecordStructElement(const StructView& type) noexcept {
             return false;
         }
 
-        if ((shape == MemberShape::Nested || shape == MemberShape::NestedArray) &&
+        if ((shape == MemberShape::Nested || shape == MemberShape::NestedArray ||
+             shape == MemberShape::Elements) &&
             !CanRecordStructElement(type.FieldStruct(index))) {
             return false;
         }
@@ -485,6 +727,12 @@ void VisitStructReferences(const StructView& type, void* block, StructReferenceV
 
             break;
         }
+        case MemberShape::References:
+            VisitArray(ReferencesAt(ops.address(block)), field, visit, user);
+            break;
+        case MemberShape::Elements:
+            VisitArray(ElementsAt(ops.address(block)), type.FieldStruct(index), visit, user);
+            break;
         case MemberShape::Unsupported:
         case MemberShape::Value:
         case MemberShape::Bit:
@@ -564,9 +812,10 @@ void DestroyStruct(const StructView& type, void* block, Allocator& allocator) no
 
 Result<void> AppendStructSwapChanges(ObjectRegistry& registry, const ObjectAccessContext& access,
                                      const StructView& type, void* live, void* recorded,
+                                     HashMap<ObjectHandle, usize>& counts,
                                      Array<BatchTargetCheck>& targets,
                                      Array<BatchEdgeChange>& edges) noexcept {
-    SwapChangeCollector collector{registry, access, targets, edges};
+    SwapChangeCollector collector{registry, access, counts, targets, edges};
     VisitMemberPairs(type, live, recorded, collector);
     return collector.error == ErrorCode::None ? Result<void>::Success()
                                               : Result<void>::Failure(collector.error);

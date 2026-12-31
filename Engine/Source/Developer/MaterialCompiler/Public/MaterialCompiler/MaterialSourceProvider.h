@@ -53,6 +53,13 @@ public:
         (void)asset;
         return nullptr;
     }
+
+    // asset이 물리 재질로 있는가다(21.4절 — 출력마다의 물리 재질). 거짓이면 번역이 그 입력에서
+    // 오류를 낸다. 기본은 참이다: 에셋을 확인하지 않는 provider이고, 쿠킹의 참조 대조가 잡는다.
+    virtual bool HasPhysicalMaterial(Guid asset) const noexcept {
+        (void)asset;
+        return true;
+    }
 };
 
 } // namespace rocks::material

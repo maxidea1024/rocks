@@ -137,6 +137,8 @@ ForwardAreaLight PathUnitLight(float3 normal, float3 direction) {
     area.rect = EmptyRectLightRect();
     area.roughDiffuseWeight = 1.0;
     area.falloffColor = float3(1.0, 1.0, 1.0);
+    area.rectSpecular0 = float3(0.0, 0.0, 0.0);
+    area.rectSpecular1 = float3(0.0, 0.0, 0.0);
     return area;
 }
 

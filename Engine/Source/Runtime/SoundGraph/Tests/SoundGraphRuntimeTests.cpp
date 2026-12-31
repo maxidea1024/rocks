@@ -114,8 +114,13 @@ TEST(SoundGraph_BuilderErrors) {
         const uint32 second = builder.AddNode("Sound.Gain", {}).Value();
         REQUIRE(builder.Connect(first, 0, second, 0));
         CHECK(builder.Connect(first, 0, second, 0).Error() == ErrorCode::InvalidArgument);
+        const SoundGraphBuildCode connected = builder.FirstError().code;
+        CHECK(builder.LastError().code == connected);
         CHECK(builder.AddInput("OnPlay", SoundPinType::Float, SoundValue::Float(0.0f)).Error() ==
               ErrorCode::InvalidArgument);
+        // 첫 오류는 남고, 마지막 오류는 방금 실패한 호출의 것이다.
+        CHECK(builder.FirstError().code == connected);
+        CHECK(builder.LastError().code == SoundGraphBuildCode::ReservedInputName);
     }
 
     {
