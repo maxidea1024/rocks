@@ -39,12 +39,11 @@ private:
     bool Set(const Operation& operation, ObjectHandle object) noexcept;
     bool Spawn(const Operation& operation) noexcept;
     bool AddComponent(const Operation& operation) noexcept;
-    // 더한 컴포넌트를 parent(없으면 actor의 루트)에 붙인다(인스펙터의 Add와 같다).
-    bool AttachAdded(const Operation& operation, ObjectHandle actor,
-                     ObjectHandle component) noexcept;
-    // 더한 컴포넌트에 label이나 타입 이름으로 겹치지 않는 이름을 준다.
-    bool SetAddedLabel(const Operation& operation, ObjectHandle actor,
-                       ObjectHandle component) noexcept;
+    // 더할 컴포넌트를 붙일 컴포넌트다. 적지 않았거나 null이거나 actor 자신이면 비운다(루트에
+    // 붙는다). 다른 Actor의 것이거나 자리가 없는 것이면 까닭을 쓰고 거짓이다.
+    bool FindAddParent(const Operation& operation, ObjectHandle actor,
+                       ObjectHandle& parent) noexcept;
+    bool IsSceneComponent(ObjectHandle object) noexcept;
     bool Delete(const Operation& operation) noexcept;
     bool Attach(const Operation& operation, ObjectHandle child, JsonValue parent,
                 bool keepWorld) noexcept;

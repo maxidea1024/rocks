@@ -204,7 +204,7 @@ Rocks Strata Element Tree(RocksStrata 28장 STD105 — ST5f5)가 셸 창 하나�
 
 Rocks Strata 20.12절(STD167–STD169)의 UE `FTabManager::InvokeTab` 규칙(열린 탭 앞으로 → 닫힌 자리 되살림 → 새 창)을 독 영역과 독 창 제어가 받친다.
 
-1. **`DockManager` 닫힌 자리**(UE `ETabState::ClosedTab`): 닫힌 탭은 닫힌 묶음을 기억하고, 닫은 적이 없는 탭은 선언한 자리(기준 탭 id·side·몫)를 쓴다.
+1. **`DockManager` 닫힌 자리**(UE `ETabState::ClosedTab`): 닫힌 탭은 닫힌 묶음을 기억하고, 닫은 적이 없는 탭은 선언한 자리를 쓴다. 선언은 기준 탭 id·side·몫(`SetClosedPlace`)이거나 영역 가장자리·몫(`SetClosedEdge`)이다.
    - `CloseTab`은 묶음을 트리에서 빼지 않는다(개정 18 — UE와 같다). 묶음은 비어도 남아 자리와 몫을 지키고, 화면 자리는 옆 가지가 다 쓴다(탭을 모두 접은 묶음과 같은 배치 — RocksStrata 44.4.4절). 다시 열면 그 묶음의 원래 순번으로 돌아온다(접은 탭과 같은 순번 규칙). 그래서 어떤 순서로 닫고 열어도 배치가 그대로다. 개정 17까지는 묶음을 빼고 형제 가지의 첫 묶음만 기억해서, 옆에 묶음이 둘 이상이면 뷰포트를 닫았다 열 때 Inspector가 아래로 밀려났다.
    - 묶음은 열린 탭·접은 탭·닫힌 탭이 모두 떠나면 트리에서 빠진다. 닫힌 탭이 떠나는 때는 다시 열 때(다른 곳에 붙일 때 포함), 다른 영역으로 옮길 때, `SetClosedPlace`를 다시 부를 때, 배치를 되살릴 때다. 닫힌 탭마다 묶음이 많아야 하나라 트리는 등록한 탭 수를 넘어 자라지 않는다.
    - `Result<void> SetClosedPlace(StringView id, StringView relativeTo, DockSide side, float share)`: 기본 배치 선언이다(기준 탭은 아직 등록되지 않아도 된다). 오류: 탭 생성 중 Busy, 모르는 id NotFound, 빈 relativeTo·자기 자신·side 범위 밖·몫이 0.05–0.95 밖 InvalidArgument.
