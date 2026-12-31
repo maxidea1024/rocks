@@ -286,13 +286,10 @@ Result<void> StackPanel::Arrange(const Geometry& geometry) noexcept {
 
 Vec2 StackPanel::MeasureForWidth(float width) noexcept {
     if (direction_ != StackDirection::Vertical) {
-        // 가로 쌓기는 배치(ArrangeStack)와 같은 규칙으로 잰다: Auto 칸은 원하는 폭 그대로이고, 넘칠
-        // 때 Fill 칸이 남는 폭을 가중치대로 나눠 그 폭에서 다시 잰다(Fill 칸이 없으면 원하는 크기
-        // 그대로).
+        // 가로 쌓기는 배치(ArrangeStack)와 같은 규칙으로 잰다: Auto 칸은 원하는 폭 그대로이고,
+        // Fill 칸이 남는 폭을 가중치대로 나눠 그 폭에서 다시 잰다(Fill 칸이 없으면 원하는 크기
+        // 그대로). 넘치지 않아도 다시 잰다: 좁은 폭에 놓였던 글의 원하는 높이는 그 폭의 것이다.
         const Vec2 desired = GetDesiredSize();
-        if (desired.x <= width) {
-            return desired;
-        }
 
         float fixed = 0;
         float weights = 0;
@@ -332,7 +329,7 @@ Vec2 StackPanel::MeasureForWidth(float width) noexcept {
             height = math::Max(height, size.y + slots_[i].crossBefore + slots_[i].crossAfter);
         }
 
-        return {width, height};
+        return {math::Min(desired.x, width), height};
     }
 
     float along = 0;

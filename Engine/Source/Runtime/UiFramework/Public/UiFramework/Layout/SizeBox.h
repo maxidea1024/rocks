@@ -26,6 +26,8 @@ public:
     Result<void> SetAspectRatioRange(float minimum, float maximum) noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
+    // 정한 폭과 최대 폭 안에서 내용을 잰다.
+    Vec2 MeasureForWidth(float width) noexcept override;
 
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 

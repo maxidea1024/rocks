@@ -45,6 +45,8 @@ public:
     void SetLineAlignment(StackAlignment alignment) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    // 배치된 폭으로 줄을 나누면(SetUseAllottedSize) width에서 나눈 크기다.
+    Vec2 MeasureForWidth(float width) noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
 protected:
@@ -62,6 +64,8 @@ private:
         double gaps;
     };
 
+    // 줄 길이 한도 limit으로 나눈 전체 크기다.
+    Vec2 MeasureLines(float limit) const noexcept;
     Line MeasureLine(usize begin, float limit) const noexcept;
 
     Array<WrapSlot> slots_;
