@@ -1907,6 +1907,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeRendererProperties::resolvedStaticEnabled",
+      "id": "83035460a81048c3a5c999ac05c550a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeRendererProperties::sortOrderHint",
       "id": "4baab54705914130827c75a5c3ee51b5",
       "aliases": [],
