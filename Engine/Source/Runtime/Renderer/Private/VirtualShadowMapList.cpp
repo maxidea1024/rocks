@@ -263,6 +263,15 @@ void VirtualShadowMapList::SetDetailBias(uint32 light, double bias) noexcept {
     }
 }
 
+void VirtualShadowMapList::SetWorldOffsetShift(uint32 light, int32 shift) noexcept {
+    const Light& target = lights_[light];
+    ROCKS_ASSERT(target.clipmap);
+    for (uint32 number = 0; number < target.mapCount; ++number) {
+        VirtualShadowMap& map = maps_[target.firstMap + number];
+        map.worldOffsetRange = VirtualShadowWorldOffsetRange(map.level, shift);
+    }
+}
+
 void VirtualShadowMapList::SetCoarseOnly(uint32 light) noexcept {
     const Light& target = lights_[light];
     for (uint32 number = 0; number < target.mapCount; ++number) {

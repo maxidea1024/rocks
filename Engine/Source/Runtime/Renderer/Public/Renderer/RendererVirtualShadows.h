@@ -199,6 +199,8 @@ private:
         // 이 광원을 읽는 화면(화면 번호의 bit)이다.
         uint32 readers = 0;
         float fade = 1.0f;
+        // 방향광의 VirtualShadowStateView::worldOffsetShift다.
+        int32 worldOffsetShift = VirtualShadowNoDirectionalShift;
         // 이 광원의 물체(polyteCasters_의 범위)다.
         ElementRange casters;
     };

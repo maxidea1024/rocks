@@ -27,6 +27,8 @@ struct MeshObject {
     float3 extent;
     // 묶음의 그리기 거리(InstanceGroupDistanceFloat4)다. 묶음이 아니면 0이다. 낱개 물체의 거리는 CPU가 보았다.
     float4 limits;
+    // WPO를 끄는 거리의 제곱(cm², 0이면 끄지 않는다)이다.
+    float worldOffsetDisableDistanceSquared;
 };
 
 MeshCandidate LoadMeshCandidate(uint index) {
@@ -53,6 +55,7 @@ MeshObject LoadMeshObject(uint row) {
     object.center = virtualShadowScene[base + GpuSceneBoundsCenterFloat4].xyz;
     object.extent = extent.xyz + HzbLocalPad(HzbAxisScale(object.transform),
                                              virtualShadowScene[base + GpuSceneBoundsPadFloat4].x);
+    object.worldOffsetDisableDistanceSquared = virtualShadowScene[base + GpuSceneWorldOffsetFloat4].y;
     const uint group = GpuSceneGroupLink(extent.w);
     object.limits = float4(0.0, 0.0, 0.0, 0.0);
     if (group != 0u) {
@@ -145,7 +148,9 @@ void PushMeshWindows(MeshCandidate candidate, uint mapNumber, VirtualShadowPageM
     }
 }
 
-void CullMeshInMap(MeshCandidate candidate, MeshObject object, uint mapNumber) {
+void CullMeshInMap(MeshCandidate listed, MeshObject object, uint mapNumber) {
+    MeshCandidate candidate = listed;
+    candidate.row = VirtualShadowRowInMap(listed.row, object.worldOffsetDisableDistanceSquared, mapNumber);
     const VirtualShadowPageMap map = LoadVirtualShadowMap(mapNumber);
     const HzbCamera camera = VirtualShadowMapCamera(mapNumber, map, VirtualShadowMeshes.virtualShadowMeshCameraHigh.xyz,
                                                     VirtualShadowMeshes.virtualShadowMeshCameraLow.xyz);

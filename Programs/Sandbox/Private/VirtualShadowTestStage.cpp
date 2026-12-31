@@ -12,6 +12,7 @@
 #include <Renderer/RendererGpu.h>
 #include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowCasters.h>
+#include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
@@ -142,6 +143,12 @@ bool VirtualShadowTestStage::BuildLights() noexcept {
         maps_.AddLocalLight(VirtualShadowTestLamp, lamp, 0.0, 250.0),
         maps_.AddLocalLight(VirtualShadowTestSpot, spot, 2.0, 950.0),
         maps_.AddClipmap(VirtualShadowTestSun, 0, 1, sun, view_.cameraLocation)};
+    if (added[VirtualShadowTestSun]) {
+        // 단계 8–10의 문턱이 32, 64, 128 cm다.
+        maps_.SetWorldOffsetShift(added[VirtualShadowTestSun].Value(),
+                                  render::VirtualShadowWorldOffsetShift(0.0));
+    }
+
     bool ok = maps_.Finish().IsOk();
     for (uint32 light = 0; light < VirtualShadowTestLightCount; ++light) {
         ok = ok && added[light].IsOk();

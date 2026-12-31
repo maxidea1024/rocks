@@ -7,6 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/VirtualShadowCasters.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <Shared/GpuSceneLayout.h>
@@ -230,7 +231,7 @@ public:
         : inputs_(inputs), out_(out), windows_(out.GetAllocator()) {
     }
 
-    Result<void> Add(const VirtualShadowMeshCandidate& candidate) noexcept;
+    Result<void> Add(const VirtualShadowMeshCandidate& listed) noexcept;
 
 private:
     // 사각형 하나에서 나온 창이다. variants는 이 창을 낸 사각형의 수다.
@@ -254,9 +255,13 @@ private:
     Array<Window> windows_;
 };
 
-Result<void> Builder::Add(const VirtualShadowMeshCandidate& candidate) noexcept {
-    const VirtualShadowMeshLight& light = inputs_.draws.lights[candidate.light];
-    const Object object = LoadObject(inputs_, candidate.row & polyte_layout::PolyteRowMask);
+Result<void> Builder::Add(const VirtualShadowMeshCandidate& listed) noexcept {
+    const VirtualShadowMeshLight& light = inputs_.draws.lights[listed.light];
+    const uint32 row = listed.row & polyte_layout::PolyteRowMask;
+    const Object object = LoadObject(inputs_, row);
+    const float disableDistanceSquared =
+        inputs_.scene[usize{row} * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].y;
+    VirtualShadowMeshCandidate candidate = listed;
     const Answer near = InDrawDistance(inputs_, object, light);
     if (!near.possible) {
         return Result<void>::Success();
@@ -269,6 +274,7 @@ Result<void> Builder::Add(const VirtualShadowMeshCandidate& candidate) noexcept 
 
         const uint32 number = light.firstMap + bit;
         const VirtualShadowMap& map = inputs_.maps[number];
+        candidate.row = VirtualShadowRowInMap(listed.row, disableDistanceSquared, map);
         Projected box = Project(map, object, inputs_.relativeTolerance);
         if ((candidate.row & polyte_layout::PolyteAlwaysVisible) != 0) {
             // 늘 보이는 물체는 맵 전체를 덮는 것으로 본다.

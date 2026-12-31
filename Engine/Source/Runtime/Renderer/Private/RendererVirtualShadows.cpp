@@ -406,9 +406,16 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
         const double setting = VirtualShadowSettingBias(settings_.directionalBias, movement,
                                                         desc.shadowResolutionScale);
         const double screen = VirtualShadowScreenBias(view.view);
-        maps.SetDetailBias(added.Value(), view.view.projection == ViewProjection::Orthographic
-                                              ? setting + screen
-                                              : VirtualShadowClipmapBias(setting, screen, 0.0));
+        int32 worldOffsetShift = VirtualShadowOrthographicShift;
+        if (view.view.projection == ViewProjection::Orthographic) {
+            maps.SetDetailBias(added.Value(), setting + screen);
+        } else {
+            const double bias = VirtualShadowClipmapBias(setting, screen, 0.0);
+            worldOffsetShift = VirtualShadowWorldOffsetShift(bias);
+            maps.SetDetailBias(added.Value(), bias);
+            maps.SetWorldOffsetShift(added.Value(), worldOffsetShift);
+        }
+
         if (TracesRays(view, table.IdOf(row))) {
             maps.SetCoarseOnly(added.Value());
         }
@@ -417,6 +424,7 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
         light.row = row;
         light.view = static_cast<uint32>(number);
         light.readers = 1u << number;
+        light.worldOffsetShift = worldOffsetShift;
         if (auto pushed = lights_.TryPushBack(light); !pushed) {
             return pushed;
         }
@@ -464,6 +472,12 @@ Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs&
         (void)keys.Add(key);
         if (auto pushed = views.TryPushBack(VirtualShadowStateView{key, &view}); !pushed) {
             return pushed;
+        }
+    }
+
+    for (const Light& light : lights_) {
+        if (light.view != NoVirtualShadow) {
+            views[light.view].worldOffsetShift = light.worldOffsetShift;
         }
     }
 

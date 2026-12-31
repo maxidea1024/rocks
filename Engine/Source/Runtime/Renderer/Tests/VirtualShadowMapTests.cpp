@@ -362,6 +362,18 @@ TEST(VirtualShadowDetail_BiasRules) {
     CHECK(VirtualShadowClipmapLevelAt(0.0, 0.0) < 0);
 }
 
+// WPO를 끄는 문턱은 단계에서 셋을 뺀 것(과 치우침)이고, 단계마다 거리가 두 배(제곱은 네 배)다.
+TEST(VirtualShadowDetail_WorldOffsetRanges) {
+    CHECK(VirtualShadowWorldOffsetShift(0.0) == -3);
+    CHECK(VirtualShadowWorldOffsetShift(0.25) == -3);
+    CHECK(VirtualShadowWorldOffsetShift(1.0) == -4);
+    CHECK(VirtualShadowWorldOffsetShift(1.75) == -4);
+    // 단계 10이면 2^7 = 128 cm다.
+    CHECK(VirtualShadowWorldOffsetRange(10, -3) == 16384.0);
+    CHECK(VirtualShadowWorldOffsetRange(11, -3) == 65536.0);
+    CHECK(VirtualShadowWorldOffsetRange(3, -4) == 0.25);
+}
+
 // 화면 화소와 그림자 texel의 크기가 맞는다: 치우침이 화면 값 하나뿐이면 texel은 화소의 0.5–4배
 // 안이다. 원근은 거리에, 직교는 거리와 상관없이 화소 크기에 따른다.
 TEST(VirtualShadowDetail_TexelsMatchPixels) {

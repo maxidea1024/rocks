@@ -30,6 +30,12 @@ struct VirtualShadowMap;
 ROCKS_RENDERER_API uint32 VirtualShadowMapsTouching(Span<const VirtualShadowMap> maps,
                                                     const Vec3d& center, double radius) noexcept;
 
+// 인스턴스 하나의 행 | 플래그를 맵 하나에 맞게 고친 것이다(9.7절). 셰이더의 같은 이름 함수
+// (VirtualShadowOverlap.rsh)의 기준 구현이고 시험이 쓴다. disableDistanceSquared는 GPU Scene
+// 항목의 GpuSceneWorldOffsetFloat4.y다.
+ROCKS_RENDERER_API uint32 VirtualShadowRowInMap(uint32 row, float disableDistanceSquared,
+                                                const VirtualShadowMap& map) noexcept;
+
 // 가상 그림자에 그리는 인스턴스 하나다. 광원마다 이 목록이 하나 있다.
 struct VirtualShadowCaster {
     // GPU Scene 행 | culling 후보의 플래그(Shared/PolyteCullLayout.h)다.

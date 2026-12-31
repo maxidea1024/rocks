@@ -16,6 +16,10 @@ namespace {
 // 범위에서는 어차피 잘린다).
 constexpr double MinLogInput = 1.0e-9;
 
+// 끄는 거리보다 이만큼 성긴 단계부터 WPO 없이 그린다(UE
+// r.Shadow.Virtual.Clipmap.WPODisableDistance.LodBias의 3).
+constexpr double WorldOffsetLevels = -3.0;
+
 double ClampedLog2(double value) noexcept {
     return platform::PlatformMath::Log2(math::Max(value, MinLogInput));
 }
@@ -41,6 +45,14 @@ double VirtualShadowScreenBias(const RenderView& view) noexcept {
 
 double VirtualShadowClipmapBias(double settingBias, double screenBias, double poolBias) noexcept {
     return math::Max(settingBias + screenBias, 0.0) + math::Max(poolBias, 0.0);
+}
+
+int32 VirtualShadowWorldOffsetShift(double bias) noexcept {
+    return math::CeilToInt32(WorldOffsetLevels - bias);
+}
+
+double VirtualShadowWorldOffsetRange(int32 level, int32 shift) noexcept {
+    return platform::PlatformMath::Pow(4.0, static_cast<double>(level + shift));
 }
 
 int32 VirtualShadowClipmapLevelAt(double distance, double bias) noexcept {

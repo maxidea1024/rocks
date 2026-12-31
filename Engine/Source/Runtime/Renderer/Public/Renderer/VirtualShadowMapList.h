@@ -47,6 +47,9 @@ struct VirtualShadowMap {
     uint32 view = VirtualShadowAllViews;
     // 화소가 읽을 단계나 mip을 고르는 치우침이다(SetDetailBias).
     double detailBias = 0.0;
+    // 끄는 거리의 제곱이 이보다 작은 물체는 WPO 없이 그린다(SetWorldOffsetShift). 0이면
+    // 카메라까지의 거리로 끈다.
+    double worldOffsetRange = 0.0;
     // 화면 화소로 페이지를 요청하지 않는다(SetCoarseOnly).
     bool coarseOnly = false;
     // 거짓이면 모든 물체를 읽는 층(동적 층)에 바로 그린다. 쉬지 않고 움직이는 광원이다.
@@ -152,6 +155,11 @@ public:
     // 방향광은 VirtualShadowClipmapBias, 지역 광원은 설정 + 전역의 합이다. 직교 화면의 방향광은
     // 설정 + 화면 + 전역의 합이고, 셰이더가 그 값의 내림과 점을 담는 단계 가운데 성긴 쪽을 쓴다.
     ROCKS_RENDERER_API void SetDetailBias(uint32 light, double bias) noexcept;
+
+    // 원근 화면의 방향광에서 WPO를 거리로 끄는 물체의 층을 단계마다 정한다(9.7절). light는
+    // AddClipmap이 준 번호, shift는 VirtualShadowWorldOffsetShift다. 부르지 않으면 이런 물체는 늘
+    // 동적 층에 그린다.
+    ROCKS_RENDERER_API void SetWorldOffsetShift(uint32 light, int32 shift) noexcept;
 
     // 화면이 이 광원의 그림자를 맵에서 읽지 않는다(광선 추적 그림자). 안개와 반투명이 읽을 거친
     // 페이지만 둔다.

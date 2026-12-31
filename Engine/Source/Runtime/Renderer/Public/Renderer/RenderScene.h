@@ -393,6 +393,13 @@ public:
         return rows_[row].worldOffsetExtent;
     }
 
+    // 켜진 WPO가 거리로 꺼지는가다. 끄는 거리가 없거나, "늘 평가" 머티리얼의 section이 하나라도
+    // 있으면 거짓이다(UE AnyMaterialAlwaysEvaluatesWorldPositionOffset).
+    bool WorldOffsetStopsByDistance(uint32 row) const noexcept {
+        return rows_[row].worldOffsetActive && !rows_[row].worldOffsetAlways &&
+               worldOffsetDisableDistance_[row] > 0.0;
+    }
+
     // 행의 메시만 본 켜진 WPO와 그 최대 변위(cm)다. LOD 목록이 있는 묶음의 위 두 값은 모든 LOD를
     // 합친 것이다. 첫 LOD만 그리는 쪽(광선 장면, voxel, 거리장, Radia)이 쓴다(55.6절).
     bool FirstLodWorldOffsetActive(uint32 row) const noexcept {
@@ -953,6 +960,8 @@ private:
         // 켜진 WPO 머티리얼이 있는가와 그 최대 변위(cm, 0이면 제한 없음 — 53.5절)다.
         bool worldOffsetActive = false;
         float worldOffsetExtent = 0.0f;
+        // 거리와 상관없이 늘 평가하는 WPO 머티리얼이 있는가다.
+        bool worldOffsetAlways = false;
         // 변위 머티리얼이 표면을 미는 가장 긴 거리(인스턴스 배율 1의 cm)와, bounds에 더한 길이다.
         float displacementReach = 0.0f;
         float boundsPad = 0.0f;
@@ -1002,6 +1011,7 @@ private:
         // MaxWPOExtent — 변위는 WPO가 없는 머티리얼의 값도 센다).
         bool worldOffsetActive = false;
         float worldOffsetExtent = 0.0f;
+        bool worldOffsetAlways = false;
         float displacementReach = 0.0f;
         bool pixelAnimation = false;
         // 거리장 구성이다(37.5b절 1).

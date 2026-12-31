@@ -14,6 +14,8 @@
 #include <Renderer/RendererVirtualShadows.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/StaticShadowCaps.h>
+#include <Renderer/VirtualShadowDetail.h>
+#include <Renderer/VirtualShadowMapList.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -326,6 +328,49 @@ TEST(RendererVirtualShadows_UndrawnMeshesAreDrawnAgain) {
     // 결과가 없으면 무동작이다.
     REQUIRE(bench.renderer.RemoveScene(Scene));
     CHECK(shadows.ReportUndrawnMeshes(0, draws.View()));
+}
+
+// 시야각이 바뀌어 WPO를 끄는 단계가 달라지면 그런 물체의 페이지를 버린다. 그런 물체가 없으면 버릴
+// 것이 없다. 직교 화면은 단계로 끄지 않는다.
+TEST(RendererVirtualShadows_WorldOffsetStopsFollowTheView) {
+    for (uint32 stops = 0; stops < 2; ++stops) {
+        SystemAllocator allocator;
+        renderer_test::TestMaterialOptions options;
+        options.usesWpo = true;
+        options.maxWorldPositionOffset = 5.0f;
+        Bench bench(allocator, options);
+        bench.worldOffsetDisableDistance = stops != 0 ? 3000.0 : 0.0;
+        REQUIRE(bench.surface.ready && bench.Start() && bench.Frame() && bench.Frame());
+        const auto matches = [&bench]() noexcept {
+            const render::RenderView& view = bench.renderer.Views()[0].view;
+            const render::VirtualShadowSettings& settings = bench.Virtual().Settings();
+            const double bias = render::VirtualShadowClipmapBias(
+                render::VirtualShadowSettingBias(settings.directionalBias, 0.0, 1.0f),
+                render::VirtualShadowScreenBias(view), 0.0);
+            const bool orthographic = view.projection == render::ViewProjection::Orthographic;
+            const int32 shift = render::VirtualShadowWorldOffsetShift(bias);
+            bool same = true;
+            for (const render::VirtualShadowMap& map : bench.Virtual().Maps()->Maps()) {
+                same = same && map.worldOffsetRange ==
+                                   (map.clipmap && !orthographic
+                                        ? render::VirtualShadowWorldOffsetRange(map.level, shift)
+                                        : 0.0);
+            }
+
+            return same;
+        };
+        REQUIRE(bench.Virtual().Maps() != nullptr);
+        CHECK(matches() && bench.Virtual().Invalidations().IsEmpty());
+        bench.views[0].horizontalFov = math::HalfPi<double> * 0.25;
+        REQUIRE(bench.Frame());
+        CHECK(matches() && bench.Virtual().Invalidations().IsEmpty() == (stops == 0));
+        REQUIRE(bench.Frame());
+        CHECK(bench.Virtual().Invalidations().IsEmpty());
+        bench.views[0].projection = render::ViewProjection::Orthographic;
+        bench.views[0].orthoWidth = 2000.0;
+        REQUIRE(bench.Frame());
+        CHECK(matches() && bench.Virtual().Invalidations().IsEmpty() == (stops == 0));
+    }
 }
 
 // 어느 할당이 실패해도 결과는 비거나 온전하고, 다음 프레임은 다시 된다.

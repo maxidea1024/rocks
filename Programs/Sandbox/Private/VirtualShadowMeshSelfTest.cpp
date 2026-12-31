@@ -85,6 +85,14 @@ struct MeshInstance {
     double slack = 0.0;
     // 제자리에서 변하는 물체로 넣는다. 덮는 페이지에 표시가 남아야 한다.
     bool deforms = false;
+    // 흔들림이 거리로 꺼지는 물체의 끄는 거리(cm)다. 방향광의 성긴 단계에서만 정적이다.
+    double offsetDisableDistance = 0.0;
+
+    // 이 맵에서 제자리에서 변하는가다.
+    bool DeformsIn(const render::VirtualShadowMap& map) const noexcept {
+        const double distance = offsetDisableDistance;
+        return deforms || (distance != 0.0 && distance * distance >= map.worldOffsetRange);
+    }
 };
 
 const MeshInstance MeshInstances[] = {
@@ -102,7 +110,11 @@ const MeshInstance MeshInstances[] = {
     {Vec3d(-400.0, 0.0, 0.0) - VirtualShadowTestSunDirection * VirtualShadowTestHighDistance, 2.0,
      true, false, false, 0.2},
     // 그려졌다면 첫 구를 가린다.
-    {Vec3d(270.0, 90.0, -170.0), 1.2, false, false, true}};
+    {Vec3d(270.0, 90.0, -170.0), 1.2, false, false, true},
+    // 단계 8에서는 흔들리고 9와 10에서는 서 있다. 뒤의 것은 쉬지 않는 물체라 어디서도 정적이
+    // 아니다.
+    {Vec3d(-100.0, 550.0, -150.0), 0.9, true, false, false, 0.0, false, 50.0},
+    {Vec3d(600.0, -300.0, 0.0), 0.7, false, false, false, 0.0, false, 50.0}};
 constexpr uint32 InstanceCount = sizeof(MeshInstances) / sizeof(MeshInstances[0]);
 static_assert(InstanceCount <= PolyteShadowExpectation::MaxSpheres);
 
@@ -226,6 +238,7 @@ bool MeshRun::AddScene() noexcept {
         sphere.still = instance.still;
         sphere.slack = instance.slack;
         sphere.missing = instance.missing;
+        sphere.offsetDisableDistance = instance.offsetDisableDistance;
         // 방향광만 화면의 카메라에서 거리를 잰다.
         sphere.localOnly = instance.grouped && instance.offset.Length() > GroupDistance;
         const Mat4d linear = Mat4d::Scale(Vec3d(instance.scale, size, size)) * turn;
@@ -237,6 +250,9 @@ bool MeshRun::AddScene() noexcept {
         scene_[usize{row} * render::GpuSceneInstanceFloat4Count +
                render::GpuSceneBoundsExtentFloat4]
             .w = instance.grouped ? 1.0f : 0.0f;
+        scene_[usize{row} * render::GpuSceneInstanceFloat4Count + render::GpuSceneWorldOffsetFloat4]
+            .y =
+            static_cast<float>(instance.offsetDisableDistance * instance.offsetDisableDistance);
     }
 
     uint32 first = 0;
@@ -266,8 +282,11 @@ bool MeshRun::BuildCandidates() noexcept {
         for (uint32 row = 0; row < InstanceCount; ++row) {
             const PolyteShadowSphere& sphere = spheres_[row];
             render::VirtualShadowMeshCandidate candidate;
-            candidate.row = row | (sphere.still ? polyte_layout::PolyteDrawsStatic : 0u) |
-                            (MeshInstances[row].deforms ? polyte_layout::PolyteDeforms : 0u);
+            const bool byDistance = MeshInstances[row].offsetDisableDistance != 0.0;
+            candidate.row =
+                row | (sphere.still ? polyte_layout::PolyteDrawsStatic : 0u) |
+                (MeshInstances[row].deforms || byDistance ? polyte_layout::PolyteDeforms : 0u) |
+                (byDistance ? polyte_layout::PolyteOffsetByDistance : 0u);
             candidate.light = light;
             candidate.maps = render::VirtualShadowMapsTouching(stage_.MapsOf(light), sphere.center,
                                                                sphere.radius);
@@ -541,7 +560,7 @@ void MeshRun::CompareStale() noexcept {
             const uint32 top =
                 word >> VirtualShadowMeshWindowPageYShift & VirtualShadowMeshWindowPageMask;
             drawn = drawn ||
-                    (item.certain && MeshInstances[item.row].deforms && item.map == number &&
+                    (item.certain && MeshInstances[item.row].DeformsIn(map) && item.map == number &&
                      (word >> VirtualShadowMeshWindowMipShift & VirtualShadowMeshWindowMipMask) ==
                          mip &&
                      x >= left && y >= top &&
@@ -553,7 +572,7 @@ void MeshRun::CompareStale() noexcept {
 
         bool isNear = false;
         for (uint32 row = 0; row < InstanceCount; ++row) {
-            if (!MeshInstances[row].deforms) {
+            if (!MeshInstances[row].DeformsIn(map)) {
                 continue;
             }
 

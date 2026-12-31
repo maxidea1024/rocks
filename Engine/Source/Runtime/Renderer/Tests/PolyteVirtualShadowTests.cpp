@@ -8,6 +8,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/InstanceVisibility.h>
 #include <Renderer/PolyteCullView.h>
@@ -15,6 +16,7 @@
 #include <Renderer/PolyteVirtualShadowView.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/VirtualShadowCasters.h>
+#include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowMapData.h>
 #include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowMapList.h>
@@ -394,6 +396,68 @@ TEST(VirtualShadowCasters_AppliesTheRules) {
     // 한 화면이라도 거리 안이면 그린다.
     rules.distanceViews = screens.View();
     CHECK(drawn(rules) == 0b11111u);
+}
+
+// WPO가 거리로 꺼지는 물체는 맵마다 층이 다르다. 끄는 거리가 2^ceil(단계 - 3 - 치우침)보다 작은
+// 단계에서만 움직이지 않는 물체이고, 그 밖의 맵에서는 늘 변하는 물체다.
+TEST(VirtualShadowCasters_WorldOffsetsStopPerLevel) {
+    using namespace polyte_layout;
+    CasterBench bench;
+    PolyteSceneBench& scene = bench.scene;
+    REQUIRE(scene.ready && bench.lights.ready);
+    const RenderMaterialId material = PolyteSceneBench::WorldOffsetId;
+    RenderInstanceAdd add = renderer_test::InstanceAddOf(0, renderer_test::TranslationOf(100.0));
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&material, 1);
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+    const uint32 rows[] = {0};
+    const uint32 both = PolyteAlwaysVisible | PolyteDrawsStatic | PolyteDeforms;
+    // 단계 8–10에서 문턱이 32, 64, 128 cm다. 문턱과 같으면 끄지 않는다.
+    const double distances[] = {20.0, 32.0, 33.0, 64.0, 100.0, 128.0, 5000.0};
+    const double biases[] = {0.0, 0.4, 1.0, 1.5, 4.0};
+    uint32 stopped = 0;
+    uint32 waving = 0;
+    for (const double distance : distances) {
+        add.desc.worldPositionOffsetDisableDistance = distance;
+        ++add.id.slot.generation;
+        REQUIRE(scene.Apply(changes));
+        REQUIRE(bench.Collect(bench.lights.sun, rows));
+        REQUIRE(bench.casters->Polyte().Size() == 1);
+        const uint32 row = bench.casters->Polyte()[0].row;
+        const uint32 plain = row & PolyteRowMask;
+        CHECK(row == (plain | both | PolyteOffsetByDistance));
+        const float squared = static_cast<float>(scene.scene.WorldOffsetDisableDistanceSquared(0));
+        for (const double bias : biases) {
+            bench.lights.maps.SetWorldOffsetShift(bench.lights.sun,
+                                                  VirtualShadowWorldOffsetShift(bias));
+            for (const VirtualShadowMap& map : bench.lights.MapsOf(bench.lights.sun)) {
+                const int32 power = math::CeilToInt32(map.level - 3.0 - bias);
+                const bool stops =
+                    distance < platform::PlatformMath::Pow(2.0, static_cast<double>(power));
+                const uint32 expected = plain | (stops ? uint32{PolyteDrawsStatic}
+                                                       : PolyteAlwaysVisible | PolyteDeforms);
+                CHECK(VirtualShadowRowInMap(row, squared, map) == expected);
+                stopped += stops ? 1u : 0u;
+                waving += stops ? 0u : 1u;
+                // 이런 물체가 아니면 그대로다.
+                CHECK(VirtualShadowRowInMap(plain | PolyteDeforms, squared, map) ==
+                      (plain | PolyteDeforms));
+            }
+        }
+
+        // 지역 광원은 카메라까지의 거리로 끄므로 늘 동적이다.
+        for (const VirtualShadowMap& map : bench.lights.MapsOf(bench.lights.lamp)) {
+            CHECK(VirtualShadowRowInMap(row, squared, map) ==
+                  (plain | PolyteAlwaysVisible | PolyteDeforms));
+        }
+
+        const RenderInstanceId id = add.id;
+        SceneChangeList removes;
+        removes.removes = Span<const RenderInstanceId>(&id, 1);
+        REQUIRE(scene.Apply(removes));
+    }
+
+    CHECK(stopped > 10 && waving > 10);
 }
 
 // 묶음은 chunk마다 닿는 맵을 고른다. 인스턴스를 하나씩 판정해 닿는 맵은 빠지지 않는다.

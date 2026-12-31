@@ -68,7 +68,8 @@ struct StateBench {
         const PolyteRowSource polyte(scene.scene, scene.gpu, scene.meshes, scene.polyte);
         Array<VirtualShadowStateView> views(scene.allocator);
         for (const uint32 reader : readers) {
-            if (!views.TryPushBack(VirtualShadowStateView{KeyOf(reader), &screens[reader]})) {
+            if (!views.TryPushBack(
+                    VirtualShadowStateView{KeyOf(reader), &screens[reader], shifts[reader]})) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
@@ -139,6 +140,9 @@ struct StateBench {
     // 읽는 화면(screens의 번호)과 쉬는 화면의 key다.
     Array<uint32> readers;
     Array<uint64> idle;
+    // 화면마다 WPO를 끄는 단계의 값이다.
+    int32 shifts[4] = {VirtualShadowNoDirectionalShift, VirtualShadowNoDirectionalShift,
+                       VirtualShadowNoDirectionalShift, VirtualShadowNoDirectionalShift};
 };
 
 // 멈춘 물체는 정적 층에서 시작하고, 움직이면 동적 층으로 갔다가 100번 쉰 뒤 돌아온다. 움직일 수
@@ -485,7 +489,7 @@ TEST(VirtualShadowSceneState_UndrawnBinsFindTheirRows) {
 }
 
 // 제자리에서 늘 변하는 물체는 상자가 바뀔 때만, 동적 층으로만 알린다. WPO가 거리로 꺼지는 물체는
-// 성긴 단계에서 정적이므로 모양이 바뀌어도 두 층으로 알린다.
+// 성긴 단계에서 정적이므로, 쉬고 있으면 모양이 바뀔 때 두 층으로 알린다.
 TEST(VirtualShadowSceneState_DeformingObjects) {
     StateBench bench;
     REQUIRE(bench.scene.ready && bench.scene.Add(0, PolyteSceneBench::WorldOffsetId));
@@ -499,17 +503,24 @@ TEST(VirtualShadowSceneState_DeformingObjects) {
     CHECK(!bench.state.Changes()[0].touchesStatic && bench.state.Changes()[0].unbounded);
     CHECK(bench.state.Changes()[1].touchesStatic && bench.state.Changes()[1].unbounded);
     REQUIRE(bench.Rest(VirtualShadowStillUpdates + 2) && bench.state.Changes().IsEmpty());
-    CHECK(!bench.state.IsStatic(0) && !bench.state.IsStatic(1));
+    CHECK(!bench.state.IsStatic(0) && bench.state.IsStatic(1));
+    CHECK(bench.state.Deforms(0) && bench.state.Deforms(1));
+    CHECK(!bench.state.IsOffsetByDistance(0) && bench.state.IsOffsetByDistance(1));
 
     // 플래그가 바뀌면 ShapeFrame이 오르지만 상자는 그대로다.
     const uint32 flags = PlainInstanceFlags | RenderInstanceNoReflectionCapture;
     REQUIRE(bench.SetFlags(0, flags) && bench.Update());
     CHECK(bench.state.Changes().IsEmpty());
     REQUIRE(bench.SetFlags(1, flags) && bench.Update());
-    CHECK(bench.HasChanges(1, true));
+    CHECK(bench.HasChanges(1, true) && !bench.state.IsStatic(1));
     REQUIRE(bench.Move(0, renderer_test::TranslationOf(0.0, 300.0)) && bench.Update());
     CHECK(bench.HasChanges(2, false));
+    // 자주 움직이는 동안에는 어느 단계에서도 정적 층에 없다.
     REQUIRE(bench.Move(1, renderer_test::TranslationOf(0.0, 900.0)) && bench.Update());
+    CHECK(bench.HasChanges(2, false));
+    REQUIRE(bench.Rest(VirtualShadowStillUpdates));
+    CHECK(bench.HasChanges(1, true) && bench.state.IsStatic(1) && bench.state.Deforms(1));
+    REQUIRE(bench.Move(1, renderer_test::TranslationOf(0.0, 950.0)) && bench.Update());
     CHECK(bench.HasChanges(2, true));
 
     // WPO가 없는 머티리얼로 바꾸면 100번 쉰 뒤에 정적이 된다.
@@ -517,6 +528,98 @@ TEST(VirtualShadowSceneState_DeformingObjects) {
     CHECK(!bench.state.Changes().IsEmpty() && !bench.state.IsStatic(0));
     REQUIRE(bench.Rest(VirtualShadowStillUpdates));
     CHECK(bench.state.IsStatic(0) && bench.HasChanges(1, true));
+}
+
+// WPO를 끄는 단계가 바뀌면 거리로 꺼지는 물체의 상자만, 바뀐 화면의 방향광에만 낸다.
+TEST(VirtualShadowSceneState_WorldOffsetShifts) {
+    StateBench bench;
+    REQUIRE(bench.scene.ready && bench.AddScreen(0.0) && bench.AddScreen(500.0));
+    REQUIRE(bench.scene.Add(0, DrawMaterialId));
+    REQUIRE(bench.scene.Add(1, PolyteSceneBench::WorldOffsetId));
+    const RenderMaterialId material = PolyteSceneBench::WorldOffsetId;
+    RenderInstanceAdd add = renderer_test::InstanceAddOf(2, renderer_test::TranslationOf(300.0));
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&material, 1);
+    add.desc.worldPositionOffsetDisableDistance = 2000.0;
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+    REQUIRE(bench.scene.Apply(changes));
+    REQUIRE(bench.readers.TryPushBack(0u) && bench.readers.TryPushBack(1u));
+    bench.shifts[0] = -3;
+    bench.shifts[1] = VirtualShadowOrthographicShift;
+    REQUIRE(bench.Update() && bench.Rest(1) && bench.state.Changes().IsEmpty());
+    const uint32 first = 1u << bench.state.SlotOf(StateBench::KeyOf(0));
+    const uint32 second = 1u << bench.state.SlotOf(StateBench::KeyOf(1));
+    const auto hasBox = [&bench](uint32 views, bool touchesStatic) noexcept {
+        const Span<const VirtualShadowChange> boxes = bench.state.Changes();
+        return boxes.Size() == 1 && boxes[0].views == views && !boxes[0].localLights &&
+               boxes[0].touchesStatic == touchesStatic && boxes[0].unbounded &&
+               Covers(boxes[0], Vec3d(250.0, -50.0, -50.0), Vec3d(350.0, 50.0, 50.0));
+    };
+
+    bench.shifts[0] = -4;
+    REQUIRE(bench.Rest(1));
+    CHECK(hasBox(first, true) && bench.state.IsStatic(2));
+    REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+    // 방향광을 읽지 않은 프레임은 그려 둔 페이지의 값을 잊지 않는다.
+    bench.shifts[0] = VirtualShadowNoDirectionalShift;
+    REQUIRE(bench.Rest(2) && bench.state.Changes().IsEmpty());
+    bench.shifts[0] = -4;
+    REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+    bench.shifts[0] = VirtualShadowNoDirectionalShift;
+    REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+    bench.shifts[0] = -5;
+    bench.shifts[1] = -5;
+    REQUIRE(bench.Rest(1));
+    CHECK(hasBox(first | second, true));
+
+    // 쉬던 화면은 돌아왔을 때 견준다. 아주 사라졌던 화면에는 그려 둔 것이 없다.
+    bench.readers.Clear();
+    REQUIRE(bench.readers.TryPushBack(1u) && bench.idle.TryPushBack(StateBench::KeyOf(0)));
+    bench.shifts[0] = -6;
+    REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
+    bench.idle.Clear();
+    REQUIRE(bench.readers.TryPushBack(0u) && bench.Rest(1));
+    CHECK(hasBox(first, true));
+    bench.readers.Clear();
+    REQUIRE(bench.readers.TryPushBack(1u) && bench.Rest(1));
+    bench.shifts[0] = -7;
+    REQUIRE(bench.readers.TryPushBack(0u) && bench.Rest(1) && bench.state.Changes().IsEmpty());
+
+    // 움직인 물체는 동적 층에만 있다.
+    REQUIRE(bench.Move(2, renderer_test::TranslationOf(300.0, 10.0)) && bench.Update());
+    bench.shifts[1] = -8;
+    REQUIRE(bench.Rest(1));
+    CHECK(bench.state.Changes().Size() == 1 && !bench.state.Changes()[0].touchesStatic);
+    CHECK(bench.state.Changes()[0].views == second);
+}
+
+// "늘 평가" 머티리얼은 끄는 거리가 있어도 꺼지지 않는다. 어느 단계에서도 정적 층에 두지 않는다.
+TEST(VirtualShadowSceneState_AlwaysEvaluatedOffsetsStayDynamic) {
+    StateBench bench;
+    const RenderMaterialId material = PolyteSceneBench::WorldOffsetId;
+    RenderInstanceAdd add = renderer_test::InstanceAddOf(0, renderer_test::TranslationOf(300.0));
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&material, 1);
+    add.desc.worldPositionOffsetDisableDistance = 2000.0;
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+    REQUIRE(bench.scene.ready && bench.scene.Apply(changes) && bench.Update());
+    CHECK(bench.state.IsStatic(0) && bench.state.IsOffsetByDistance(0));
+
+    PolyteSceneBench::Options options;
+    options.usesWpo = true;
+    options.alwaysEvaluatesWpo = true;
+    options.shaderSet = 0x72;
+    renderer_test::TestMaterial always(bench.scene.allocator, options);
+    RenderMaterialTable& table = bench.scene.materials.table;
+    REQUIRE(always.ready && table.Replace(material, always.Desc()));
+    bench.scene.scene.ApplyMaterialChanges(table, false);
+    table.ClearChanged();
+    REQUIRE(bench.scene.Apply() && bench.Update());
+    CHECK(bench.HasChanges(1, true));
+    CHECK(!bench.state.IsStatic(0) && !bench.state.IsOffsetByDistance(0) && bench.state.Deforms(0));
+    REQUIRE(bench.Rest(VirtualShadowStillUpdates + 2));
+    CHECK(!bench.state.IsStatic(0) && bench.state.Changes().IsEmpty());
+    bench.scene.scene.Clear(bench.scene.meshes, bench.scene.materials);
 }
 
 // 할당이 실패하면 오류를 돌려주고, 다시 부르면 이어서 쓸 수 있다.

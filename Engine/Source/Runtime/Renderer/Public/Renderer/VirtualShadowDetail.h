@@ -40,6 +40,15 @@ ROCKS_RENDERER_API int32 VirtualShadowOrthoClipmapLevelAt(double distance, doubl
                                                           double screenBias,
                                                           double poolBias) noexcept;
 
+// 방향광의 맵에서 WPO를 거리로 끄는 물체를 언제 WPO 없이 그리는지 정하는 값이다(9.7절). 단계
+// L에서는 끄는 거리가 2^(L + shift) cm보다 작으면 끈다. bias는 VirtualShadowClipmapBias다. 원근
+// 화면에만 쓴다.
+ROCKS_RENDERER_API int32 VirtualShadowWorldOffsetShift(double bias) noexcept;
+
+// 단계 level에서 끄는 거리의 제곱과 견줄 값(cm²), 곧 4^(level + shift)다. 맵 자료의
+// VirtualShadowMapWorldOffsetRange에 넣는다.
+ROCKS_RENDERER_API double VirtualShadowWorldOffsetRange(int32 level, int32 shift) noexcept;
+
 // 화면 화소 하나가 view 깊이 depth(cm)에서 덮는 폭(cm)이다. 직교 화면은 depth와 상관없다.
 ROCKS_RENDERER_API double VirtualShadowPixelSize(const RenderView& view, double depth) noexcept;
 

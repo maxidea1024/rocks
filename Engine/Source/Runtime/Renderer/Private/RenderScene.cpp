@@ -2082,6 +2082,9 @@ void RenderScene::BuildSectionItems(uint32 row, uint32 order, RenderMeshId mesh,
             totals.worldOffsetActive ||
             (material->traits.usesWpo &&
              (evaluateWorldOffset_[row] || material->traits.alwaysEvaluatesWpo));
+        totals.worldOffsetAlways =
+            totals.worldOffsetAlways ||
+            (material->traits.usesWpo && material->traits.alwaysEvaluatesWpo);
         totals.worldOffsetExtent =
             math::Max(totals.worldOffsetExtent, material->maxWorldPositionOffset);
         // 대체 메시로 그릴 때는 밀지 않지만, 무엇으로 그릴지는 view마다 정한다.
@@ -2241,6 +2244,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     const bool changed = extent != sections.worldOffsetExtent ||
                          totals.displacementReach != sections.displacementReach ||
                          worldOffsetActive != sections.worldOffsetActive ||
+                         totals.worldOffsetAlways != sections.worldOffsetAlways ||
                          firstExtent != sections.firstLodWorldOffsetExtent ||
                          firstActive != sections.firstLodWorldOffsetActive ||
                          distanceField != sections.distanceField || polyte != sections.polyte;
@@ -2248,6 +2252,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     sections.distanceField = distanceField;
     sections.worldOffsetActive = worldOffsetActive;
     sections.worldOffsetExtent = extent;
+    sections.worldOffsetAlways = totals.worldOffsetAlways;
     sections.firstLodWorldOffsetActive = firstActive;
     sections.firstLodWorldOffsetExtent = firstExtent;
     sections.displacementReach = totals.displacementReach;

@@ -16,7 +16,7 @@
 | Masked이고 opacity mask가 시간이나 카메라를 읽는다 | 늘 동적 |
 | 처음 놓였다 | 정적. `RenderInstanceMovable`이면 동적 |
 
-WPO가 거리로 꺼지는 물체는 clipmap 단계마다 다르다. 단계 `L`에서 `2^(ceil(L − 3 − 해상도 bias))` cm가 끄는 거리보다 크면 WPO 없이 정적으로 그린다(UE `WPODistanceDisableThreshold`). 상자는 늘 WPO만큼 넓힌 것을 쓴다. 다시 흔들리기 시작할 때 무효화할 자리가 그 넓이이기 때문이다. 단계마다 층이 다르므로 이런 물체의 무효화는 늘 두 층이다.
+WPO가 거리로 꺼지는 물체는 clipmap 단계마다 다르다. 단계 `L`에서 `2^(ceil(L − 3 − 해상도 bias))` cm가 끄는 거리보다 크면 WPO 없이 정적으로 그린다(UE `WPODistanceDisableThreshold`). 상자는 늘 WPO만큼 넓힌 것을 쓴다. 다시 흔들리기 시작할 때 무효화할 자리가 그 넓이이기 때문이다. 단계마다 층이 다르므로, 정적 층에 둘 수 있는 물체면 무효화는 늘 두 층이다. 100프레임을 쉬지 않은 물체는 어느 단계에서도 동적이다. "늘 평가" 머티리얼(`alwaysEvaluatesWpo`)의 섹션이 하나라도 있으면 거리로 꺼지지 않으므로 늘 동적이다(UE `AnyMaterialAlwaysEvaluatesWorldPositionOffset`).
 
 컴포넌트가 바꾸는 `shadowCacheBehavior`(UE `ShadowCacheInvalidationBehavior`: `Auto`, `Always`, `Rigid`, `Static`)는 VS8에서 더한다. 그 전에는 모두 `Auto`, 곧 위의 규칙이다.
 
@@ -55,7 +55,7 @@ WPO가 거리로 꺼지는 물체는 clipmap 단계마다 다르다. 단계 `L`�
 | 메시, LOD의 고정, 섹션 머티리얼, 머티리얼의 `MaterialRevision` | 옛 것과 새 것 | 그 물체의 층 |
 | 조명 채널, 양면 그림자, `shadowCacheBehavior` | 지금 것 | 두 층 |
 | 정적으로 돌아감 | 지금 것 | 두 층 |
-| WPO의 거리 전환이 있는 물체의 모든 변경, 지역 광원에서 WPO가 켜지거나 꺼짐 | 옛 것과 새 것 | 두 층 |
+| WPO의 거리 전환이 있는 물체의 모든 변경 | 옛 것과 새 것 | 정적 층에 둘 수 있으면 두 층, 아니면 동적 |
 | 그리는 거리의 경계를 지나 나타나거나 사라짐 | 지금 것 | 그 물체의 층 |
 | 다 그리지 못한 후보(5.8절) | 지금 것 | 두 층. 다 그릴 때까지 매 프레임 |
 

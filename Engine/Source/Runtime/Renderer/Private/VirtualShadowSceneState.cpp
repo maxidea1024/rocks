@@ -34,8 +34,8 @@ uint64 Mix(uint64 hash, uint64 value) noexcept {
 
 // 거리로 꺼지는 WPO만으로 달라지는 물체인가다. 스킨 메시나 거리로 갈리는 묶음은 WPO가 꺼져도
 // 달라진다.
-bool IsOffsetByDistance(const RenderScene& scene, uint32 row) noexcept {
-    if (!scene.WorldOffsetActive(row) || scene.WorldOffsetDisableDistanceSquared(row) <= 0.0) {
+bool ChangesOnlyByOffset(const RenderScene& scene, uint32 row) noexcept {
+    if (!scene.WorldOffsetStopsByDistance(row)) {
         return false;
     }
 
@@ -114,6 +114,7 @@ Result<void> VirtualShadowSceneState::AssignSlots(const VirtualShadowStateInputs
     usedSlots_ = kept;
     activeSlots_ = 0;
     freshSlots_ = 0;
+    movedShifts_ = 0;
     for (const VirtualShadowStateView& view : inputs.views) {
         uint32 slot = SlotOf(view.key);
         for (uint32 free = 0; slot == NoVirtualShadowViewSlot && free < VirtualShadowViewSlots;
@@ -132,6 +133,15 @@ Result<void> VirtualShadowSceneState::AssignSlots(const VirtualShadowStateInputs
         activeSlots_ |= 1u << slot;
         slotKeys_[slot] = view.key;
         slotViews_[slot] = view.view;
+        int32& shift = slotShifts_[slot];
+        if ((freshSlots_ >> slot & 1u) != 0) {
+            shift = view.worldOffsetShift;
+        } else if (view.worldOffsetShift != VirtualShadowNoDirectionalShift &&
+                   view.worldOffsetShift != shift) {
+            // 방향광을 처음 읽는 화면에는 그려 둔 것이 없다.
+            movedShifts_ |= shift != VirtualShadowNoDirectionalShift ? 1u << slot : 0u;
+            shift = view.worldOffsetShift;
+        }
     }
 
     return Result<void>::Success();
@@ -151,7 +161,7 @@ VirtualShadowSceneState::ReadRow(const VirtualShadowStateInputs& inputs, uint32 
     now.materialRevision = static_cast<uint32>(scene.MaterialRevision(row));
     now.lastChange = known.lastChange;
     now.changes = known.changes;
-    const bool byDistance = IsOffsetByDistance(scene, row);
+    const bool byDistance = ChangesOnlyByOffset(scene, row);
     uint32 flags = RowPresent | RowKnown | (known.flags & RowStill);
     flags |= inputs.polyte->IsActive() && inputs.polyte->Draws(row) ? RowPolyte : 0u;
     flags |= inputs.polyte->HasAllGpuRows(row) ? RowComplete : 0u;
@@ -299,20 +309,18 @@ Result<void> VirtualShadowSceneState::UpdateKnownRow(const RenderScene& scene, u
     const bool changedKind = (kinds & (RowUnbounded | RowDeforms | RowOffsetByDistance)) != 0;
     const bool whole = acted || changedKind ||
                        (kinds & (RowPolyte | RowComplete | RowUndrawn)) != 0 || !isComplete;
-    const bool byDistance = (now.flags & RowOffsetByDistance) != 0;
     const usize firstChange = changes_.Size();
 
     bool changedPart = false;
     if (slotsOnly && !whole) {
-        const bool touchesStatic = wasStatic || byDistance;
-        if (auto added = AddSlotChanges(scene, row, !inPlace, touchesStatic, changedPart); !added) {
+        if (auto added = AddSlotChanges(scene, row, !inPlace, wasStatic, changedPart); !added) {
             return added;
         }
     }
 
     if (!whole && !inPlace && old.materialRevision != now.materialRevision) {
         changedPart = true;
-        if (auto added = AddRowBox(now, wasStatic || byDistance); !added) {
+        if (auto added = AddRowBox(now, wasStatic); !added) {
             return added;
         }
     }
@@ -342,12 +350,10 @@ Result<void> VirtualShadowSceneState::UpdateKnownRow(const RenderScene& scene, u
             return trimmed;
         }
 
-        const bool touchesStatic = wasStatic || isStatic || byDistance || !isComplete;
+        const bool touchesStatic = wasStatic || isStatic || !isComplete;
         const bool sameBox = !moved && ((old.flags ^ now.flags) & RowUnbounded) == 0;
         if (!sameBox) {
-            if (auto added = AddRowBox(old, wasStatic || (old.flags & RowOffsetByDistance) != 0 ||
-                                                (old.flags & RowComplete) == 0);
-                !added) {
+            if (auto added = AddRowBox(old, wasStatic || (old.flags & RowComplete) == 0); !added) {
                 return added;
             }
         }
@@ -360,7 +366,7 @@ Result<void> VirtualShadowSceneState::UpdateKnownRow(const RenderScene& scene, u
         const uint32 crossed = (old.views ^ now.views) & usedSlots_;
         const bool crossedLocal = (kinds & RowInLocalRange) != 0;
         if (crossed != 0 || crossedLocal) {
-            if (auto added = AddRowBox(now, wasStatic || byDistance); !added) {
+            if (auto added = AddRowBox(now, wasStatic); !added) {
                 return added;
             }
 
@@ -383,9 +389,7 @@ Result<void> VirtualShadowSceneState::UpdateRow(const RenderScene& scene, uint32
             return UpdateKnownRow(scene, row, now);
         }
 
-        const bool touchesStatic = IsStaticFlags(known.flags) ||
-                                   (known.flags & RowOffsetByDistance) != 0 ||
-                                   (known.flags & RowComplete) == 0;
+        const bool touchesStatic = IsStaticFlags(known.flags) || (known.flags & RowComplete) == 0;
         if (auto added = AddRowBox(known, touchesStatic); !added) {
             return added;
         }
@@ -407,8 +411,26 @@ Result<void> VirtualShadowSceneState::UpdateRow(const RenderScene& scene, uint32
     now.lastChange = updates_;
     now.changes = 0;
     known = now;
-    return AddRowBox(now, IsStaticFlags(now.flags) || (now.flags & RowOffsetByDistance) != 0 ||
-                              (now.flags & RowComplete) == 0);
+    return AddRowBox(now, IsStaticFlags(now.flags) || (now.flags & RowComplete) == 0);
+}
+
+Result<void> VirtualShadowSceneState::AddMovedShifts() noexcept {
+    constexpr uint32 Needed = RowPresent | RowOffsetByDistance;
+    for (usize index = 0; movedShifts_ != 0 && index < rows_.Size(); ++index) {
+        const Row& row = rows_[index];
+        if ((row.flags & Needed) != Needed) {
+            continue;
+        }
+
+        if (auto added = AddRowBox(row, IsStaticFlags(row.flags)); !added) {
+            return added;
+        }
+
+        changes_.Last().views = movedShifts_;
+        changes_.Last().localLights = false;
+    }
+
+    return Result<void>::Success();
 }
 
 VirtualShadowSceneState::TerrainRow
@@ -514,6 +536,10 @@ Result<void> VirtualShadowSceneState::Update(const VirtualShadowStateInputs& inp
         if (auto updated = UpdateRow(*inputs.scene, row, now); !updated) {
             return updated;
         }
+    }
+
+    if (auto added = AddMovedShifts(); !added) {
+        return added;
     }
 
     if (auto updated = UpdateTerrains(inputs); !updated) {

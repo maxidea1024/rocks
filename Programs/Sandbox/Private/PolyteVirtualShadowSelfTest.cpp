@@ -50,6 +50,8 @@ struct ShadowInstance {
     uint32 mesh = 0;
     bool still = false;
     double slack = 0.0;
+    // 흔들림이 거리로 꺼지는 물체의 끄는 거리(cm)다. 방향광의 성긴 단계에서만 정적이다.
+    double offsetDisableDistance = 0.0;
 };
 
 const ShadowInstance ShadowInstances[] = {
@@ -63,7 +65,9 @@ const ShadowInstance ShadowInstances[] = {
     // 거친 mip에서는 texel 몇 개뿐이다.
     {Vec3d(150.0, 250.0, 100.0), 0.15, 0, true},
     {Vec3d(-400.0, 0.0, 0.0) - VirtualShadowTestSunDirection * VirtualShadowTestHighDistance, 2.0,
-     0, true, 0.2}};
+     0, true, 0.2},
+    // 단계 8에서는 흔들리고 9와 10에서는 서 있다.
+    {Vec3d(-100.0, 550.0, -150.0), 0.9, 0, true, 0.0, 50.0}};
 constexpr uint32 ShadowInstanceCount = sizeof(ShadowInstances) / sizeof(ShadowInstances[0]);
 static_assert(ShadowInstanceCount <= PolyteShadowExpectation::MaxSpheres);
 
@@ -132,6 +136,7 @@ bool PolyteVirtualShadowRun::AddScene() noexcept {
         sphere.still = instance.still;
         sphere.voxel = instance.mesh != 0;
         sphere.slack = instance.slack;
+        sphere.offsetDisableDistance = instance.offsetDisableDistance;
         const Mat4d linear = Mat4d::Scale(Vec3d(instance.scale, size, size)) * turn;
         if (!AppendPolyteInstance(scene_, linear, sphere.center,
                                   renderer_.MeshRow(instance.mesh))) {
@@ -139,9 +144,11 @@ bool PolyteVirtualShadowRun::AddScene() noexcept {
         }
 
         // 모든 구의 섹션은 표의 처음부터다.
-        scene_[usize{index} * render::GpuSceneInstanceFloat4Count +
-               render::GpuSceneWorldOffsetFloat4]
-            .w = 1.0f;
+        ShaderFloat4& offsets = scene_[usize{index} * render::GpuSceneInstanceFloat4Count +
+                                       render::GpuSceneWorldOffsetFloat4];
+        offsets.w = 1.0f;
+        offsets.y =
+            static_cast<float>(instance.offsetDisableDistance * instance.offsetDisableDistance);
     }
 
     renderer_.LinkAttachments(scene_);
@@ -157,7 +164,11 @@ bool PolyteVirtualShadowRun::BuildCasters() noexcept {
             const PolyteShadowSphere& sphere = spheres_[row];
             const uint32 touched =
                 render::VirtualShadowMapsTouching(maps, sphere.center, sphere.radius);
-            const uint32 flags = sphere.still ? polyte_layout::PolyteDrawsStatic : 0u;
+            const uint32 flags =
+                (sphere.still ? polyte_layout::PolyteDrawsStatic : 0u) |
+                (sphere.offsetDisableDistance != 0.0
+                     ? polyte_layout::PolyteDeforms | polyte_layout::PolyteOffsetByDistance
+                     : 0u);
             ok = ok && (touched == 0 ||
                         casters_[light]
                             .TryPushBack(render::VirtualShadowCaster{row | flags, touched})

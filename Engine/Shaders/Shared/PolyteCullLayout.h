@@ -69,6 +69,9 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsStatic = 1u << 28u;
 // 변환이 그대로여도 모양이 늘 바뀐다. 덮는 가상 그림자 페이지를 다음 프레임에 다시 그린다(Docs/Design/VirtualShadows
 // 9.4절).
 ROCKS_POLYTE_CULL_CONSTANT PolyteDeforms = 1u << 27u;
+// 끄는 거리가 있는 WPO만으로 변한다. 맵에 따라 위의 둘 가운데 하나만 맞으므로, 인스턴스 culling이 맵마다 고르고 이 bit를
+// 끈다(Docs/Design/VirtualShadows 9.7절).
+ROCKS_POLYTE_CULL_CONSTANT PolyteOffsetByDistance = 1u << 26u;
 // 가상 그림자의 후보: 위의 행 | 플래그, 광원의 첫 view, 그릴 맵의 mask(지역 광원은 면, 방향광은 단계)다. 맵마다
 // view가 mip의 수만큼 이어져 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteMapCandidateWords = 3u;

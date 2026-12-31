@@ -10,6 +10,7 @@
 #pragma once
 
 #include "/Engine/Private/Scene/HzbOcclusion.rsh"
+#include "/Engine/Private/Scene/WorldOffsetRange.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowCommon.rsh"
 #include "/Engine/Shared/PolyteCullLayout.h"
 
@@ -96,6 +97,23 @@ bool VirtualShadowDrawsSize(VirtualShadowPageMap map, bool detail, float radius,
     // 캐시하는 맵에서는 빼지 않는다. 작은 물체가 모여 만든 그림자가 캐시에서 영영 빠진다.
     const bool cached = (map.flags & VirtualShadowMapStaticLayer) != 0u;
     return (detail || radius >= coarseRadius) && (cached || radius * 2.0 >= 1.0);
+}
+
+// 행의 플래그를 이 맵에 맞게 고친다. WPO가 거리로 꺼지는 물체(PolyteOffsetByDistance)는 꺼지는 맵에서는 움직이지 않는
+// 물체이고, 아니면 늘 변하는 물체다. disableDistanceSquared는 GPU Scene의 끄는 거리의 제곱이다. 아래의 함수에는 고친 행을
+// 준다. CPU의 같은 함수는 Renderer/VirtualShadowCasters.h의 VirtualShadowRowInMap이다.
+uint VirtualShadowRowInMap(uint row, float disableDistanceSquared, uint mapNumber) {
+    uint result = row;
+    if ((row & PolyteOffsetByDistance) != 0u) {
+        const float range = LoadVirtualShadowMapFloat(mapNumber, VirtualShadowMapWorldOffsetRange);
+        // 꺼지면 상자를 넘지 않으므로 늘 보일 까닭도 없다.
+        const uint wrong = WorldOffsetStopsInRange(disableDistanceSquared, range)
+                               ? PolyteDeforms | PolyteAlwaysVisible
+                               : PolyteDrawsStatic;
+        result = row & ~(PolyteOffsetByDistance | wrong);
+    }
+
+    return result;
 }
 
 // 물체를 정적 층에 그리는가다. 정적 층이 없는 맵은 모두 동적 층에 그린다(4.2절).

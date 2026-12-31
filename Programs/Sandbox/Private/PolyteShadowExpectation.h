@@ -16,6 +16,8 @@ struct PolyteShadowSphere {
     double radius = 0.0;
     // 정적 층에도 그린다.
     bool still = false;
+    // WPO를 끄는 거리(cm)다. 0이 아니면, 거리로 흔들림이 꺼지는 맵에서만 정적 층에 그린다.
+    double offsetDisableDistance = 0.0;
     // 거친 단계가 voxel이라 표면이 두껍고 작은 구멍이 있을 수 있다.
     bool voxel = false;
     // 자리가 멀어서 float로 잃는 정밀도(cm)다.
@@ -25,6 +27,10 @@ struct PolyteShadowSphere {
     // 방향광의 맵에는 그리지 않는다.
     bool localOnly = false;
 };
+
+// 이 맵의 정적 층에도 그리는 구인가다.
+bool IsStillInMap(const PolyteShadowSphere& sphere,
+                  const rocks::render::VirtualShadowMap& map) noexcept;
 
 // 견준 texel의 수다.
 struct PolyteShadowTally {

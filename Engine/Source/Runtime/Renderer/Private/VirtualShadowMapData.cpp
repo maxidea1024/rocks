@@ -55,6 +55,7 @@ void EncodeVirtualShadowMap(const VirtualShadowMap& map, const VirtualShadowScre
     out[VirtualShadowMapMaskRadius] = FloatWord(map.maskRadius);
     out[VirtualShadowMapPixelSize] = FloatWord(screen.pixelSize);
     out[VirtualShadowMapNormalBias] = FloatWord(screen.normalBias);
+    out[VirtualShadowMapWorldOffsetRange] = FloatWord(map.worldOffsetRange);
 }
 
 } // namespace rocks::render

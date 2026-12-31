@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowMapData.h>
 #include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowMapList.h>
@@ -187,6 +188,7 @@ TEST(VirtualShadowMapData_MatchesTheProjection) {
     REQUIRE(lamp && sun);
     maps.SetDetailBias(lamp.Value(), -1.5);
     maps.SetDetailBias(sun.Value(), 0.75);
+    maps.SetWorldOffsetShift(sun.Value(), -5);
     REQUIRE(maps.Finish());
     CHECK(maps.Serial() == 1);
     const auto toFloat = [](uint32 word) noexcept {
@@ -226,6 +228,8 @@ TEST(VirtualShadowMapData_MatchesTheProjection) {
               static_cast<int32>(words[VirtualShadowMapNext + 1]) == map.nextOffset.y &&
               words[VirtualShadowMapStepsLeft] == map.stepsLeft);
         CHECK(toFloat(words[VirtualShadowMapBias]) == (map.clipmap ? 0.75 : -1.5));
+        CHECK(toFloat(words[VirtualShadowMapWorldOffsetRange]) ==
+              (map.clipmap ? VirtualShadowWorldOffsetRange(map.level, -5) : 0.0));
         CHECK(words[VirtualShadowMapView] == (map.clipmap ? 3u : VirtualShadowAllViews));
         CHECK(!map.clipmap || static_cast<int32>(words[VirtualShadowMapLevel]) == map.level);
     }

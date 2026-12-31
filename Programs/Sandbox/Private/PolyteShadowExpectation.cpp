@@ -29,6 +29,11 @@ constexpr uint32 MaxReported = 4;
 
 } // namespace polyte_shadow_expectation
 
+bool IsStillInMap(const PolyteShadowSphere& sphere, const render::VirtualShadowMap& map) noexcept {
+    const double distance = sphere.offsetDisableDistance;
+    return sphere.still && (distance == 0.0 || distance * distance < map.worldOffsetRange);
+}
+
 PolyteShadowExpectation::PolyteShadowExpectation(const render::VirtualShadowMap& map, uint32 mip,
                                                  Span<const PolyteShadowSphere> spheres,
                                                  double meshTexels) noexcept
@@ -53,7 +58,7 @@ PolyteShadowExpectation::PolyteShadowExpectation(const render::VirtualShadowMap&
                              (map.clipmap ? projection.depthRange * OrthographicShare : 0.0);
         ball.outer = sphere.radius + error;
         ball.inner = sphere.radius - error;
-        ball.still = sphere.still;
+        ball.still = IsStillInMap(sphere, map);
         ball.voxel = sphere.voxel;
     }
 }

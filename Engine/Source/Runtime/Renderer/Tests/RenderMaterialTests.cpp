@@ -829,12 +829,15 @@ TEST(RenderMaterial_WorldOffsetBoundsAndVelocity) {
     quiet.worldPositionOffsetWritesVelocity = false;
     render::RenderInstanceDesc forced = InstanceWith(unlimited);
     forced.evaluateWorldPositionOffset = false;
-    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(mixed)},
-                                      {Instance(1), off},
-                                      {Instance(2), quiet},
-                                      {Instance(3), InstanceWith(stillOnly)},
-                                      {Instance(4), InstanceWith(unlimited)},
-                                      {Instance(5), forced}};
+    // 끄는 거리가 있어도 "늘 평가" 머티리얼의 section이 하나라도 있으면 꺼지지 않는다.
+    render::RenderInstanceDesc stopping = InstanceWith(mixed);
+    stopping.worldPositionOffsetDisableDistance = 500.0;
+    render::RenderInstanceDesc stubborn = InstanceWith(unlimited);
+    stubborn.worldPositionOffsetDisableDistance = 500.0;
+    const RenderInstanceAdd adds[] = {
+        {Instance(0), stopping}, {Instance(1), off},
+        {Instance(2), quiet},    {Instance(3), InstanceWith(stillOnly)},
+        {Instance(4), stubborn}, {Instance(5), forced}};
     REQUIRE(bench.Add(adds));
     const struct {
         bool active;
@@ -849,6 +852,7 @@ TEST(RenderMaterial_WorldOffsetBoundsAndVelocity) {
         CHECK(bench.scene.WorldOffsetExtent(row) == expected[row].extent);
         CHECK(render::HasInstanceVelocity(bench.scene, row) == expected[row].velocity);
         CHECK(bench.scene.OcclusionExempt(row) == expected[row].exempt);
+        CHECK(bench.scene.WorldOffsetStopsByDistance(row) == (row == 0));
         const double pad = static_cast<double>(expected[row].extent);
         const BoxSphereBounds<double>& bounds = bench.scene.WorldBounds(row);
         CHECK(bounds.boxExtent == Vec3d(50.0 + pad, 50.0 + pad, 50.0 + pad));

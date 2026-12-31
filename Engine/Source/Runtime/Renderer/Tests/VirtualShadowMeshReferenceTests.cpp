@@ -11,6 +11,7 @@
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Renderer/VirtualShadowMeshGpu.h>
 #include <Renderer/VirtualShadowMeshInputs.h>
@@ -415,6 +416,49 @@ TEST(VirtualShadowMeshReference_HonorsDrawDistance) {
         CHECK(seen[0] && seen[1]);
         CHECK(seen[2] == (viewed == 0));
     }
+}
+
+// WPO가 거리로 꺼지는 물체는 꺼지는 단계에서만 정적 층의 페이지에, 상자가 닿는 곳에만 그린다.
+TEST(VirtualShadowMeshReference_WorldOffsetsStopPerMap) {
+    ReferenceBench bench;
+    REQUIRE(bench.ready && bench.MarkAll(true) && bench.RunPages() && bench.BuildDraws());
+    // 단계 8–10의 문턱은 32, 64, 128 cm다. 마지막 단계에서만 꺼진다.
+    constexpr float DisableDistance = 100.0f;
+    bench.lights.maps.SetWorldOffsetShift(bench.lights.sun, VirtualShadowWorldOffsetShift(0.0));
+    for (uint32 row = 0; row < InstanceCount; ++row) {
+        bench.EntryOf(row)[GpuSceneWorldOffsetFloat4].y = DisableDistance * DisableDistance;
+    }
+
+    Array<VirtualShadowMeshCandidate> candidates(bench.scene.allocator);
+    // 단계마다, 상자로 고른 항목과 늘 보이는 물체의 항목 수다. 지역 광원은 마지막 칸이다.
+    uint32 counts[2][4] = {};
+    for (uint32 always = 0; always < 2; ++always) {
+        candidates.Clear();
+        for (const VirtualShadowMeshCandidate& candidate : bench.draws.Candidates()) {
+            VirtualShadowMeshCandidate waving = candidate;
+            waving.row = (candidate.row & polyte_layout::PolyteRowMask) |
+                         polyte_layout::PolyteDrawsStatic | polyte_layout::PolyteDeforms |
+                         polyte_layout::PolyteOffsetByDistance |
+                         (always != 0 ? polyte_layout::PolyteAlwaysVisible : 0u);
+            REQUIRE(candidates.TryPushBack(waving));
+        }
+
+        VirtualShadowMeshReferenceInputs inputs = bench.Inputs();
+        inputs.draws.candidates = candidates.View();
+        bench.items.Clear();
+        REQUIRE(BuildVirtualShadowMeshReference(inputs, bench.items));
+        for (const VirtualShadowMeshReferenceItem& item : bench.items) {
+            const VirtualShadowMap& map = bench.lights.maps.Maps()[item.map];
+            const bool stops = map.clipmap && map.level == 10;
+            CHECK(PagesOf(item.window).layer ==
+                  (stops ? VirtualShadowPoolStaticLayer : VirtualShadowPoolDynamicLayer));
+            ++counts[always][map.clipmap ? static_cast<uint32>(map.level - 8) : 3u];
+        }
+    }
+
+    CHECK(counts[0][0] != 0 && counts[0][2] != 0 && counts[0][3] != 0);
+    CHECK(counts[1][2] == counts[0][2]);
+    CHECK(counts[1][0] > counts[0][0]);
 }
 
 TEST(VirtualShadowMeshReference_SurvivesFailedAllocations) {

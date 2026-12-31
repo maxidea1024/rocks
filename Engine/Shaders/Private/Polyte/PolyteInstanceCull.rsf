@@ -46,10 +46,13 @@ uint2 LoadPolyteInstanceMesh(uint row) {
 
 #if POLYTE_VIRTUAL_SHADOWS
 // 맵 하나의 mip들을 본다. firstView는 그 맵의 첫 view다.
-void CullPolyteMapInstance(PolyteItem item, uint firstView, uint mips) {
-    const uint row = item.row & PolyteRowMask;
+void CullPolyteMapInstance(PolyteItem candidate, uint firstView, uint mips) {
+    const uint row = candidate.row & PolyteRowMask;
     const uint base = row * GpuSceneInstanceFloat4Count;
     PolyteShadowView shadow = LoadPolyteShadowView(firstView);
+    // 노드와 cluster는 이 맵에 맞게 고친 플래그를 이어받는다.
+    PolyteItem item = candidate;
+    item.row = VirtualShadowRowInMap(candidate.row, polyteScene[base + GpuSceneWorldOffsetFloat4].y, shadow.map);
     const PolyteView view = LoadPolyteView(firstView);
     const HzbObject object = LoadPolyteObject(row, false);
     const HzbCamera camera = LoadPolyteCamera(firstView, view.flags, false);

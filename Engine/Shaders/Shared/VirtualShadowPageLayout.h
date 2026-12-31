@@ -43,6 +43,9 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapMaskRadius = 31u;
 // 뒤의 것이 카메라 거리 1 cm마다의 값이다. 모든 맵이 같은 값을 갖는다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapPixelSize = 32u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapNormalBias = 33u;
+// 끄는 거리의 제곱이 이보다 작은 물체는 이 맵에 WPO 없이 그린다(float, cm² — 9.7절). 0이면 맵으로 정하지 않고
+// 카메라까지의 거리로 끈다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapWorldOffsetRange = 34u;
 
 // 맵의 플래그다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapClipmap = 1u << 0u;
