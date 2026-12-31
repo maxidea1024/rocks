@@ -1101,6 +1101,8 @@ TEST(EditorViewportView_WheelHookFirst) {
     CHECK(hook.wheeled == 3.0f && view.Navigation().Revision() == pressed);
     REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
 
+    // hook이 받지 않은 누름 중의 휠은 카메라의 것이다.
+    hook.takeLeft = false;
     hook.takeWheel = true;
     REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
     CHECK(bench.Wheel(ViewTestCenter, 1.0f));
