@@ -54,8 +54,7 @@ constexpr MaterialNodeDefinition FontDefinitions[] = {
         .AssetReferences(FontReference)
         .Pins(FontSamplePins)
         .LoweringVersion(2)
-        .Menu("Font Sample", "Font", "Font Texture", "Font Sample.")
-        .Missing(MaterialPrerequisite::Font),
+        .Menu("Font Sample", "Font", "Font Texture", "Font Sample."),
     MaterialNode("Material.FontSampleParameter")
         .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&FontParameterValue)
@@ -65,8 +64,7 @@ constexpr MaterialNodeDefinition FontDefinitions[] = {
         .Pins(FontSampleParameterPins)
         .LoweringVersion(2)
         .Menu("Font Param", "Font", "Font Texture Parameters", "Font Param.")
-        .Flags(MaterialNodeFlags::Parameter)
-        .Missing(MaterialPrerequisite::Font),
+        .Flags(MaterialNodeFlags::Parameter),
 };
 
 } // namespace

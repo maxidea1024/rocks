@@ -124,7 +124,7 @@ struct FontBench : MaterialInstanceBench {
     Array<AssetId> used{env.allocator};
 };
 
-bool Describes(const MaterialTextureFinding& finding, StringView expected) noexcept {
+bool DescribesFont(const MaterialTextureFinding& finding, StringView expected) noexcept {
     auto shown =
         ResolveText(editor::DescribeMaterialTextureFinding(finding), TextContextSnapshot::Source());
     return shown && shown.Value().value.View() == expected;
@@ -231,7 +231,7 @@ TEST(MaterialInstanceFont_ReportsUnusablePages) {
         const MaterialTextureFinding found = bench.Check();
         CHECK(found.problem == MaterialTextureProblem::FontPage && found.IsError());
         CHECK(found.fontIssue == item.issue);
-        CHECK(Describes(found, item.text));
+        CHECK(DescribesFont(found, item.text));
         CHECK(bench.used.Contains(FixedId(item.font)));
     }
 
@@ -246,7 +246,7 @@ TEST(MaterialInstanceFont_ReportsUnusablePages) {
     found =
         editor::CheckMaterialInstanceTexture(*bench.set, bench.catalog.Catalog(), row, bench.used);
     REQUIRE(found && found.Value().fontIssue == FontPageIssue::MissingFont);
-    CHECK(Describes(found.Value(), "This font is missing or cannot be opened."));
+    CHECK(DescribesFont(found.Value(), "This font is missing or cannot be opened."));
 }
 
 // 셰이더는 기본 페이지의 샘플러 종류로 지어진다. 다른 종류의 페이지는 경고이고 막지 않는다.

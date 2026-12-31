@@ -2,11 +2,11 @@
 
 [목차](../README.ko.md) · [6장](README.ko.md)
 
-### 6.15 글꼴 샘플(`FontSample`·`FontSampleParameter` — `MPQ-Font` 해소, 개정 225–227)
+### 6.15 글꼴 샘플(`FontSample`·`FontSampleParameter` — `MPQ-Font` 해소, 개정 225–228)
 
 미리 구운 [글꼴](../../Font/16-Ft5Design.ko.md)의 페이지 텍스처를 머티리얼이 읽는 두 노드와 파라미터 종류 "font"를 정한다. `FontSignedDistance`는 문맥 값을 읽는 노드라 이미 구현되어 있고 이 절과 무관하다.
 
-**상태: FS1–FS3의 코드와 시험을 썼다(빌드 전). 남은 것은 FS4와 편집기 화면 확인이다.**
+**상태: FS1–FS4의 코드와 시험을 썼다(빌드 전). 남은 것은 시험 글꼴과 머티리얼의 임포트(장면 FT), 빌드와 시험, 편집기 화면 확인이다.**
 
 UE 근거(`Runtime/Engine/Private/Materials`):
 
@@ -79,7 +79,7 @@ UE 근거(`Runtime/Engine/Private/Materials`):
 
 - 두 노드가 "번역하지 않는 노드"에서 빠지고 `Font`·`FontTexturePage`를 옮긴다. 인스턴스 값은 ObjectRef 경로 값이 된다.
 - 글꼴 에셋의 교환은 아직 없다. 그래서 참조한 Font는 지금 늘 이번 임포트에 없고, 텍스처와 같은 규칙으로 `MissingUnrealDependency` 경고를 남긴다. 노드는 4항 1번 오류로 컴파일되지 않고, 인스턴스 override는 버린다.
-- UE Offline 글꼴과 페이지의 임포트는 글꼴 교환 단계의 몫이다([Unreal 교환](../../UnrealExchange/README.ko.md)에 남은 일로 적는다).
+- UE Offline 글꼴과 페이지의 임포트는 글꼴 교환 단계의 몫이다([Unreal 교환 14절](../../UnrealExchange/14-Stages.ko.md) UX16a·UX16b).
 
 #### 9. 함께 고칠 곳
 
@@ -98,4 +98,5 @@ UE 근거(`Runtime/Engine/Private/Materials`):
 | FS4 | 8항, 카탈로그 상태와 `MPQ-Font` 제거, Sandbox 장면(색 페이지·거리장 페이지·인스턴스 override를 CPU로 아는 답과 견줌) | 교환 묶음, 장면 |
 
 - `FontSample`을 TODO 노드의 예로 쓰던 시험(`MaterialPendingDiagnosticTests`·`MaterialParameterLoweringTests`·`MaterialTranslatorTests`·교환 묶음의 "번역하지 않는 노드")은 FS2에서 `TextureObjectFromCollection`으로 바꾼다.
+- **장면 FT**(`MaterialSceneFontSample.cpp`, 시험 콘텐츠 `/Game/FontSample`): 머티리얼을 페이지와 크기가 같은 render target에 그린다. 픽셀 가운데가 texel 가운데이므로 결과는 쿠킹한 페이지를 CPU로 푼 값과 같아야 한다. 색 페이지의 RGB, 같은 글꼴의 둘째 페이지, 거리장 페이지, 파라미터의 기본값, 인스턴스가 바꾼 다른 글꼴의 둘째 페이지를 본다. 뒤의 넷은 A, R, G + 2B를 세 채널에 담아 출력 핀을 모두 지난다. 텍스처 표는 월드의 렌더 코드와 같은 함수(`ResolveMaterialInstanceParameters`, `BuildMaterialTextureTable`)로 만든다. 페이지끼리 그림이 충분히 다른지도 본다.
 - FS1과 FS2는 함께 push한다. FS1만 있으면 글꼴 override가 있는 인스턴스의 쿠킹이 진단 없이 지나간다.
