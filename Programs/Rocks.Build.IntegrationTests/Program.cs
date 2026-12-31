@@ -230,14 +230,14 @@ if (args.Length == 1 && args[0] == "--public-header-checks")
 
 // 전체 실행: --root <저장소> [--compiler <clang-cl>] [--jobs <개수>]. --jobs는 이 시험이 부르는 엔진·SDK·게임 빌드의 동시 작업 수다(없으면
 // 빌드 도구의 기본값). 엔진 전체 빌드가 여러 번 들어 있어 다른 작업과 함께 도는 컴퓨터에서 줄여 쓴다. --installed-sdk Game|Server를 더하면
-// 전체 실행 대신 엔진 런타임을 모두 담은 SDK의 시험만 돈다(InstalledSdkTests).
+// 전체 실행 대신 엔진 런타임을 모두 담은 SDK의 시험만 돈다(InstalledSdkTests). 그 시험은 --header-checks off도 받는다.
 var options = new Dictionary<string, string>(StringComparer.Ordinal);
 
 for (var index = 0; index < args.Length; index += 2)
 {
-    if (index + 1 >= args.Length || args[index] is not ("--root" or "--compiler" or "--jobs" or InstalledSdkTests.Option) || !options.TryAdd(args[index], args[index + 1]))
+    if (index + 1 >= args.Length || args[index] is not ("--root" or "--compiler" or "--jobs" or InstalledSdkTests.Option or InstalledSdkTests.HeaderChecksOption) || !options.TryAdd(args[index], args[index + 1]))
     {
-        throw new ArgumentException("Expected unique --root/--compiler/--jobs/--installed-sdk options with values.");
+        throw new ArgumentException("Expected unique --root/--compiler/--jobs/--installed-sdk/--header-checks options with values.");
     }
 }
 
@@ -256,7 +256,12 @@ var toolchain = await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("
 
 if (options.TryGetValue(InstalledSdkTests.Option, out string? installedVariant))
 {
-    return await InstalledSdkTests.RunAsync(root, installedVariant, toolchain, cliJobs);
+    return await InstalledSdkTests.RunAsync(root, installedVariant, toolchain, cliJobs, options.GetValueOrDefault(InstalledSdkTests.HeaderChecksOption, "on"));
+}
+
+if (options.ContainsKey(InstalledSdkTests.HeaderChecksOption))
+{
+    throw new ArgumentException($"{InstalledSdkTests.HeaderChecksOption} is supported with {InstalledSdkTests.Option} only.");
 }
 
 // 저장소 엔진 버전(단일 출처)이다. SDK manifest·게임 생성 TU·게임 실행 파일이 이 값을 가져야 한다.

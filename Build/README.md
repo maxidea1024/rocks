@@ -218,7 +218,7 @@ dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll format -
 
 시험 DLL을 `dotnet <경로>.dll`로 직접 돌릴 때는 그 시험 프로젝트를 먼저 빌드한다. `Programs/Rocks.Tools.csproj`는 `Rocks.ToolTests`만 함께 빌드한다. 지금 소스로 만든 DLL이 아니면 시험이 시작하지 않는다.
 
-`Rocks.Build.IntegrationTests`는 작은 엔진 타깃 `SdkProbe`의 SDK(Debug·Release)를 내보내 견본 게임을 빌드하므로 빌드가 여러 번 들어 있다. 동시 작업 수는 `--jobs <개수>`로 정한다(없으면 빌드 도구의 기본값). 다른 작업과 함께 도는 컴퓨터에서는 `SdkProbe` 타깃을 같은 작업 수로 먼저 빌드해 두면 시험이 그 출력을 이어 쓴다. `--installed-sdk`는 전체 실행에 들어 있지 않다. 엔진 런타임 모듈을 모두 Development로 짓고 내보낸 SDK로 시험 게임(`Programs/SdkGame`)을 짓고 실행한다. CI의 `sdk` 작업이 돌린다([빌드 타깃](../Docs/Design/BuildTargets/03-Design/03.14-SdkEnginePlugins.ko.md) 3.14절).
+`Rocks.Build.IntegrationTests`는 작은 엔진 타깃 `SdkProbe`의 SDK(Debug·Release)를 내보내 견본 게임을 빌드하므로 빌드가 여러 번 들어 있다. 동시 작업 수는 `--jobs <개수>`로 정한다(없으면 빌드 도구의 기본값). 다른 작업과 함께 도는 컴퓨터에서는 `SdkProbe` 타깃을 같은 작업 수로 먼저 빌드해 두면 시험이 그 출력을 이어 쓴다. `--installed-sdk`는 전체 실행에 들어 있지 않다. 엔진 런타임 모듈을 모두 Development로 짓고 내보낸 SDK로 시험 게임(`Programs/SdkGame`)을 짓고 실행한다. 공개 헤더 검사는 `--header-checks off`로 끌 수 있다(타깃마다 8,500개쯤). CI의 `sdk` 작업이 돌린다([빌드 타깃](../Docs/Design/BuildTargets/03-Design/03.14-SdkEnginePlugins.ko.md) 3.14절).
 
 `format`은 C++ 소스를 clang-format 21.1.6으로, C# 소스를 `dotnet format Build/Format/Rocks.Format.slnx --verify-no-changes --severity warn`(규칙은 `.editorconfig`)으로 검사하고, 저장소의 `.cs`가 모두 그 솔루션의 프로젝트에 속하는지 확인한다. 게임 템플릿 규칙(`Templates/**/*.Build.cs`·`*.Target.cs`)과 시험 게임 규칙(`Programs/SdkGame`)은 게임 빌드가 SDK를 참조해 따로 컴파일하므로 `Build/Format/Rocks.Template.Rules.csproj`가 서식 검사에 넣는다. 새 C# 프로젝트는 그 솔루션에 더한다. `--write`를 붙이면 고친다.
 

@@ -57,7 +57,7 @@
     <!-- -p:RequireVerifiedToolchain=on rejects compilers outside Build/Toolchain.json's verified list (CI sets it as a job environment variable). -->
     <BuildModeArguments Condition="'$(RequireVerifiedToolchain)' != ''">$(BuildModeArguments) --require-verified-toolchain $(RequireVerifiedToolchain)</BuildModeArguments>
     <!-- -p:HeaderChecks=off leaves out the standalone compile of every public header (Docs/Design/BuildTargets section 3.5 BS1d). The default is on.
-         Build and Test only. -->
+         Build, Test and InstalledSdk only. -->
     <HeaderCheckArguments Condition="'$(HeaderChecks)' != ''">--header-checks $(HeaderChecks)</HeaderCheckArguments>
     <CommonArguments>--root &quot;$(RocksRoot).&quot; --configuration $(Configuration) --jobs $(Jobs) $(CompilerArgument) $(OutputArgument) $(PlatformArgument) $(BuildModeArguments)</CommonArguments>
   </PropertyGroup>
@@ -83,7 +83,7 @@
   <Target Name="InstalledSdk" DependsOnTargets="BootstrapTools">
     <Warning Condition="'$(Configuration)' != 'Debug'" Text="InstalledSdk ignores Configuration=$(Configuration); the SDK configurations come from SdkConfigurations ($(SdkConfigurations))." />
     <Error Condition="'$(SdkDestination)' == ''" Text="SdkDestination is required; use a new versioned directory." />
-    <Exec Command="$(Tool) sdk --root &quot;$(RocksRoot).&quot; --configurations $(SdkConfigurations) --variants $(SdkVariants) --jobs $(Jobs) $(CompilerArgument) $(OutputArgument) $(PlatformArgument) $(BuildModeArguments) --target $(SdkTarget) $(SdkServerTargetArgument) --destination &quot;$(SdkDestinationText)&quot;" />
+    <Exec Command="$(Tool) sdk --root &quot;$(RocksRoot).&quot; --configurations $(SdkConfigurations) --variants $(SdkVariants) --jobs $(Jobs) $(CompilerArgument) $(OutputArgument) $(PlatformArgument) $(BuildModeArguments) $(HeaderCheckArguments) --target $(SdkTarget) $(SdkServerTargetArgument) --destination &quot;$(SdkDestinationText)&quot;" />
   </Target>
   <Target Name="Game" DependsOnTargets="BootstrapTools">
     <Error Condition="'$(GameDirectory)' == ''" Text="GameDirectory is required." />

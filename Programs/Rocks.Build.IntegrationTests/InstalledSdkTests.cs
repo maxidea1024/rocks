@@ -17,6 +17,12 @@ internal static class InstalledSdkTests
     /// <summary>내보낼 변형을 고르는 옵션이다(<c>Game</c> 또는 <c>Server</c>).</summary>
     public const string Option = "--installed-sdk";
 
+    /// <summary>
+    /// 내보내기의 공개 헤더 검사를 끄는 옵션이다(<c>on</c> 또는 <c>off</c>, 없으면 켠다). 엔진 전체의 검사는 타깃마다 8,500개쯤이라, 링크와 실행만 볼 때 끈다. CI는
+    /// 켜고 돈다.
+    /// </summary>
+    public const string HeaderChecksOption = "--" + PublicHeaderChecks.Option;
+
     // 시험 게임이 도는 프레임 수다. 월드를 열고 액터를 만든 뒤 몇 번 틱한다.
     private const int Frames = 30;
 
@@ -25,7 +31,7 @@ internal static class InstalledSdkTests
 
     private static readonly TimeSpan RunLimit = TimeSpan.FromMinutes(5);
 
-    public static async Task<int> RunAsync(string root, string variantName, NativeToolchain toolchain, IReadOnlyList<string> jobs)
+    public static async Task<int> RunAsync(string root, string variantName, NativeToolchain toolchain, IReadOnlyList<string> jobs, string headerChecks)
     {
         if (variantName is not (nameof(SdkVariant.Game) or nameof(SdkVariant.Server)))
         {
@@ -70,7 +76,7 @@ internal static class InstalledSdkTests
             string[] variant = server
                 ? ["--target", "SdkProbe", "--variants", "Game+Server", "--server-target", "EngineServer"]
                 : ["--target", "Engine", "--variants", "Game"];
-            await Cli("export", ["sdk", "--root", root, "--configurations", "Development", "--destination", sdk, .. variant]);
+            await Cli("export", ["sdk", "--root", root, "--configurations", "Development", "--destination", sdk, HeaderChecksOption, headerChecks, .. variant]);
             Console.WriteLine($"Repository output size: {Megabytes(Path.Combine(root, "out"))} MB, SDK size: {Megabytes(sdk)} MB");
 
             Copy(Path.Combine(root, "Programs", "SdkGame"), game);

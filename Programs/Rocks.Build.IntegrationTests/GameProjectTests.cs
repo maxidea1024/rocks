@@ -748,9 +748,10 @@ internal static class GameProjectTests
             ["jobs"] = "4",
             ["editor-target"] = "RocksStrata",
             ["server-target"] = "EngineServer",
+            ["header-checks"] = "off",
             ["output"] = "out/x"
         }, "RocksStrata", NativeConfiguration.Development);
-        Require(arguments.SequenceEqual(["build", "--root", "R", "--jobs", "4", "--target", "RocksStrata", "--configuration", "Development", "--output",
+        Require(arguments.SequenceEqual(["build", "--root", "R", "--jobs", "4", "--header-checks", "off", "--target", "RocksStrata", "--configuration", "Development", "--output",
             "out/x-rocksstrata"]), "Editor variant build arguments: " + string.Join(" ", arguments));
 
         // SDK 도구 빌드(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.89절 f3-D3): SDK 전용 옵션을 빼고 Development, --output이면 형제 출력이다.
