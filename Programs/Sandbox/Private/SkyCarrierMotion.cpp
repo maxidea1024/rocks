@@ -259,14 +259,19 @@ void SkyCarrierMotion::OnTick(const rocks::TickContext& context) noexcept {
     UpdateSortie(touring, ship);
 }
 
-SkyCarrierPose SkyCarrierMotion::PlaceShip() noexcept {
-    const rocks::Rotator<double> sway(PitchDegrees * Wave(seconds_, PitchPeriod), 0.0,
-                                      RollDegrees * Wave(seconds_, RollPeriod));
+SkyCarrierPose SkyCarrierMotion::ShipPoseAt(double seconds) const noexcept {
+    const rocks::Rotator<double> sway(PitchDegrees * Wave(seconds, PitchPeriod), 0.0,
+                                      RollDegrees * Wave(seconds, RollPeriod));
     const rocks::Vec3d heave(
-        0.0, 0.0, SkyCarrierRiseAt(riseSeconds_) + HeaveCentimeters * Wave(seconds_, HeavePeriod));
+        0.0, 0.0, SkyCarrierRiseAt(riseSeconds_) + HeaveCentimeters * Wave(seconds, HeavePeriod));
     SkyCarrierPose ship;
     ship.location = shipLocation_ + heave;
     ship.rotation = sway.ToQuaternion();
+    return ship;
+}
+
+SkyCarrierPose SkyCarrierMotion::PlaceShip() noexcept {
+    const SkyCarrierPose ship = ShipPoseAt(seconds_);
     if (!ship_.IsNull()) {
         Place(ship_, ship.location, ship.rotation);
     }

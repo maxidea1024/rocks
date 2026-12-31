@@ -28,14 +28,20 @@ constexpr rocks::StringView CloudSampleSetting =
 constexpr rocks::StringView RadiaFastSetting = "render.radia.fast_camera";
 constexpr rocks::StringView SceneSettingsTag = "sky-carrier-tour";
 
-// 장면마다 바꾸는 설정이다. cloudKilometers가 비었으면 구름은 그대로 둔다.
+// 조종사가 고개를 돌릴 때 계기와 HUD의 글자가 통째로 번지지 않게 조종석의 모션 블러를 줄인다(같은
+// 문서 "조종석").
+constexpr rocks::StringView MotionBlurSetting = "render.motion_blur.scale";
+
+// 장면마다 바꾸는 설정이다. 빈 글과 false는 그대로 둔다는 뜻이다.
 struct SceneSettings {
     rocks::StringView cloudKilometers;
     bool fastCamera = false;
+    rocks::StringView motionBlur;
 };
 
 // SkyCarrierSortieLeg의 순서다: 이함, 활공, 조종석, 터널, 링 코스.
-constexpr SceneSettings LegSettings[] = {{}, {"10", true}, {"3", false}, {"10", true}, {{}, true}};
+constexpr SceneSettings LegSettings[] = {
+    {{}, false, {}}, {"10", true, {}}, {"3", false, "0.25"}, {"10", true, {}}, {{}, true, {}}};
 constexpr rocks::int32 NoLeg = -1;
 
 struct TourKey {
@@ -70,10 +76,10 @@ struct TourShot {
     double exposureBias = 0.0;
 };
 
-// 전투기 기수에 맞췄다가 뒤의 강습기로 옮기고, 다시 앞의 조종석으로 돌아온다.
+// 전투기 기수에 맞췄다가 뒤의 강습기로 옮긴다. 다음 장면은 화면 전체가 또렷하므로 배경이 또렷한
+// 채로 끝낸다: 흐린 채로 자르면 초점이 튄 것처럼 보인다.
 constexpr TourFocus ParkFocus[] = {{0.0, 0.0, {1330.0, 1130.0, 215.0}},
-                                   {5.6, 1.6, {-1650.0, -1200.0, 260.0}},
-                                   {10.2, 1.3, {1000.0, 1120.0, 290.0}}};
+                                   {7.0, 1.8, {-1650.0, -1200.0, 260.0}}};
 
 // 발진 장교 클로즈업의 렌즈다: 사람만 또렷하고 뒤의 전투기는 흐리다. 사람이 앞뒤로 조금 움직여도
 // 초점을 벗어나지 않게 주기장보다 조리개를 조인다.
@@ -237,6 +243,12 @@ constexpr double SortieSeconds[] = {SkyCarrierLaunchSeconds, SkyCarrierGlideSeco
 constexpr rocks::uint32 ShotCount =
     PathShotCount + sizeof(SortieSeconds) / sizeof(SortieSeconds[0]);
 
+// 카메라가 갑판에 붙어 있는 장면이다: 갑판 걷기, 발진 장교의 두 컷, 주기장.
+constexpr rocks::uint32 FirstDeckShot = 3;
+constexpr rocks::uint32 LastDeckShot = 6;
+static_assert(Shots[FirstDeckShot].seconds + Shots[4].seconds + Shots[5].seconds ==
+              Shots[LastDeckShot].seconds);
+
 constexpr double SecondsOf(rocks::uint32 shot) noexcept {
     return shot < PathShotCount ? Shots[shot].seconds : SortieSeconds[shot - PathShotCount];
 }
@@ -325,6 +337,17 @@ rocks::uint32 ShotOf(double& seconds) noexcept {
     return ShotCount - 1;
 }
 
+// 배가 제자리 origin에 있을 때의 자세 pose를 배의 자세 ship으로 옮긴다.
+void RideShip(const SkyCarrierPose& ship, const rocks::Vec3d& origin,
+              ShowcaseTourPose& pose) noexcept {
+    pose.location = ship.location + ship.rotation.RotateVector(pose.location - origin);
+    // 단위 회전의 곱이라 실패하지 않는다.
+    if (const auto turned = rocks::Rotator<double>::TryFromQuaternion(
+            ship.rotation * pose.rotation.ToQuaternion())) {
+        pose.rotation = turned.Value();
+    }
+}
+
 // 화면이 이어지는 토막의 번호다. 활공은 한 장면이 여러 컷이다.
 rocks::uint32 CutOf(double seconds) noexcept {
     const rocks::uint32 shot = ShotOf(seconds);
@@ -386,6 +409,11 @@ bool SkyCarrierTourSortieAt(double seconds, SkyCarrierSortieLeg& leg, double& le
     return true;
 }
 
+bool SkyCarrierTourOnDeckAt(double seconds) noexcept {
+    const rocks::uint32 shot = ShotOf(seconds);
+    return shot >= FirstDeckShot && shot <= LastDeckShot;
+}
+
 ShowcaseTourPose SkyCarrierTourPoseAt(const rocks::Vec3d& origin, double seconds) noexcept {
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
@@ -432,26 +460,31 @@ bool SkyCarrierPortraitOf(rocks::StringView name, const rocks::Vec3d& origin,
 }
 
 rocks::Result<ShowcaseTourPose> SkyCarrierTourCamera::PoseAt(double seconds) noexcept {
+    ShowcaseTourPose pose = still_ ? stillPose_ : SkyCarrierTourPoseAt(origin_, seconds);
     // 꺼진 투어(OnAwake의 시작 자세)는 부상을 건드리지 않는다: 항모가 제자리에 있어야 한다.
     if (IsActive() && !motion_.IsNull()) {
         double local = seconds;
         const double rise = ShotOf(local) == 0 ? local : SkyCarrierSettledSeconds;
         const rocks::Result<void> told = GetWorld().With<SkyCarrierMotion>(
-            motion_, [rise, seconds](SkyCarrierMotion& motion) noexcept {
+            motion_, [this, rise, seconds, &pose](SkyCarrierMotion& motion) noexcept {
                 // 투어 시각은 바퀴가 돌아도 계속 커지지만 장면은 한 바퀴 안의 시각으로 정한다.
                 motion.SetTourSeconds(rise, rocks::math::Fmod(seconds, SkyCarrierTourLapSeconds()),
                                       SkyCarrierDeckLapSecondsAt(seconds));
+                if (still_ || SkyCarrierTourOnDeckAt(seconds)) {
+                    RideShip(motion.NextShipPose(deltaSeconds_), origin_, pose);
+                }
             });
         if (!told) {
             return rocks::Result<ShowcaseTourPose>::Failure(told.Error());
         }
     }
 
-    return rocks::Result<ShowcaseTourPose>::Success(
-        still_ ? stillPose_ : SkyCarrierTourPoseAt(origin_, seconds));
+    return rocks::Result<ShowcaseTourPose>::Success(pose);
 }
 
 void SkyCarrierTourCamera::OnTick(const rocks::TickContext& context) noexcept {
+    // 멈춘 동안에는 배도 움직이지 않는다.
+    deltaSeconds_ = GetWorld().Clock().IsPaused() ? 0.0 : context.deltaSeconds;
     ShowcaseTourCamera::OnTick(context);
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
@@ -471,7 +504,7 @@ void SkyCarrierTourCamera::ApplySettings(rocks::int32 leg) noexcept {
 
     // 실패해도 상태를 바꾼다(장면마다 한 번만 알리고 매 프레임 되풀이하지 않는다).
     const auto changes = [](const SceneSettings& scene) noexcept {
-        return !scene.cloudKilometers.IsEmpty() || scene.fastCamera;
+        return !scene.cloudKilometers.IsEmpty() || scene.fastCamera || !scene.motionBlur.IsEmpty();
     };
     const SceneSettings before =
         settingsLeg_ == NoLeg ? SceneSettings{} : LegSettings[settingsLeg_];
@@ -490,6 +523,11 @@ void SkyCarrierTourCamera::ApplySettings(rocks::int32 leg) noexcept {
     if (changed && after.fastCamera) {
         changed = settings->AddAssignment(rocks::config::ConfigLayer::Scoped, SceneSettingsTag,
                                           RadiaFastSetting, "true");
+    }
+
+    if (changed && !after.motionBlur.IsEmpty()) {
+        changed = settings->AddAssignment(rocks::config::ConfigLayer::Scoped, SceneSettingsTag,
+                                          MotionBlurSetting, after.motionBlur);
     }
 
     if (!changed) {

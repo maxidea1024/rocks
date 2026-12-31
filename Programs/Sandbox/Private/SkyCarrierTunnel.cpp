@@ -45,10 +45,6 @@ constexpr double ChaseBankShare = 0.45;
 // 시야(도)는 빨라지면서 이만큼 넓어진다: 벽이 가장자리로 쏟아진다.
 constexpr double ChaseFieldOfView = 80.0;
 constexpr double RushFieldOfView = 22.0;
-// 제 속도로 나는 동안 화면이 잘게 떨리는 크기(도)와 빠르기(라디안/초)다.
-constexpr double ShakeDegrees = 0.10;
-constexpr double ShakePitchRate = 61.0;
-constexpr double ShakeYawRate = 47.0;
 
 // 애프터버너는 가속보다 이만큼(초) 먼저 붙고, 붙는 순간 커졌다가 이 시간(초)에 지키는 세기로
 // 가라앉는다.
@@ -312,8 +308,6 @@ ShowcaseTourPose SkyCarrierTunnelCameraAt(const rocks::Vec3d& origin, double sec
     }
 
     const double rush = RushAt(seconds);
-    camera.rotation.pitch += ShakeDegrees * rush * rocks::math::Sin(seconds * ShakePitchRate);
-    camera.rotation.yaw += ShakeDegrees * rush * rocks::math::Sin(seconds * ShakeYawRate);
     camera.fieldOfView = ChaseFieldOfView + RushFieldOfView * rush;
     return camera;
 }

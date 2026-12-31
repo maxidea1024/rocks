@@ -115,6 +115,12 @@ public:
     // 오류: 목록 할당 실패 OutOfMemory.
     rocks::Result<void> AddAircraft(const SkyCarrierRig& rig, const SkyCarrierPath& path) noexcept;
 
+    // 이번 프레임의 OnTick이 놓을 항모의 자세다. 이 액터보다 먼저 tick하는 투어 카메라가 갑판에
+    // 붙어 움직이려고 읽는다. deltaSeconds는 그 카메라가 받은 프레임 시간이다.
+    SkyCarrierPose NextShipPose(double deltaSeconds) const noexcept {
+        return ShipPoseAt(seconds_ + deltaSeconds);
+    }
+
     void OnTick(const rocks::TickContext& context) noexcept override;
 
 private:
@@ -131,6 +137,8 @@ private:
 
     // 항모의 이번 프레임 자세를 놓고 돌려준다.
     SkyCarrierPose PlaceShip() noexcept;
+    // 게임 시간 seconds의 흔들림과 지금 부상 시각의 높이를 더한 항모의 자세다.
+    SkyCarrierPose ShipPoseAt(double seconds) const noexcept;
     void UpdateFlybys() noexcept;
     // 사출 레일의 전투기와 승무원이다. ship은 항모의 자세다.
     void UpdateDeck(const SkyCarrierPose& ship) noexcept;

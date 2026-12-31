@@ -31,7 +31,12 @@ rocks::uint32 SkyCarrierTourShotAt(double seconds) noexcept;
 // 투어 시작에서 seconds 뒤가 출격 장면이면 그 구간과 구간 안의 시각(초)을 채우고 참이다.
 bool SkyCarrierTourSortieAt(double seconds, SkyCarrierSortieLeg& leg, double& legSeconds) noexcept;
 
-// 투어 시작에서 seconds 뒤의 자세다. origin은 항모 원점의 월드 위치(cm)다.
+// 투어 시작에서 seconds 뒤가 카메라가 갑판에 붙어 있는 장면이면 참이다. 이 장면의 자세는 배의
+// 흔들림을 따라 옮겨야 한다(SkyCarrierMotion::NextShipPose).
+bool SkyCarrierTourOnDeckAt(double seconds) noexcept;
+
+// 투어 시작에서 seconds 뒤의 자세다. origin은 항모 원점의 월드 위치(cm)다. 배가 흔들리지 않을 때의
+// 자세다.
 ShowcaseTourPose SkyCarrierTourPoseAt(const rocks::Vec3d& origin, double seconds) noexcept;
 
 // 갑판 승무원 한 사람을 찍는 고정 시점이다(DOF). 투어의 seconds부터 시간은 그대로 흐르고 카메라만
@@ -64,7 +69,7 @@ public:
         motion_ = motion;
     }
 
-    // 카메라를 pose에 세워 둔다. 투어의 시각과 갑판의 연기는 그대로 흐른다.
+    // 카메라를 pose에 세워 둔다(배와 함께 흔들린다). 투어의 시각과 갑판의 연기는 그대로 흐른다.
     void SetStill(const ShowcaseTourPose& pose) noexcept {
         still_ = true;
         stillPose_ = pose;
@@ -89,6 +94,8 @@ private:
 
     rocks::Vec3d origin_;
     rocks::ObjectHandle motion_;
+    // 이번 tick에서 흐른 시간(초)이다.
+    double deltaSeconds_ = 0.0;
     bool still_ = false;
     ShowcaseTourPose stillPose_;
     // 설정을 넣어 둔 구간이다. -1이면 넣은 것이 없다.

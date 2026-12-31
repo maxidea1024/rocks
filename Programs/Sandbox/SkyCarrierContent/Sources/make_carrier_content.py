@@ -434,8 +434,10 @@ def m_canopy(g):
     edge = g.fresnel(4.0, 0.04)
     g.surface("DefaultLit", BaseColor=g.vector_param("Tint", (0.74, 0.40, 0.11)), Metallic=1.0, Roughness=0.05, Specular=0.5,
               Opacity=g.lerp(g.scalar_param("Opacity", 0.5), 0.92, edge))
+    # Before the depth of field: drawn after it, the glass stays sharp on a blurred aircraft and jumps when the engine moves it.
     return "coated window glass, gold by default", {"traits.blendMode": "Translucent", "traits.applyCloudFogging": True,
-                                         "traits.translucency.lightingMode": "SurfacePerPixelLighting"}
+                                         "traits.translucency.lightingMode": "SurfacePerPixelLighting",
+                                         "traits.translucency.pass": "BeforeDepthOfField"}
 
 
 def m_emblem(g):

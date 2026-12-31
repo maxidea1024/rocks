@@ -14,6 +14,10 @@ STATE = {"Forward": (1.0, 0.0, 0.0), "Up": (0.0, 0.0, 1.0), "Velocity": (1.0, 0.
          "Distance": 1200.0, "Throttle": 0.7, "Load": 1.0, "Gear": 1.0, "Flap": 0.0, "Ramp": 0.0, "Wing": 0.0}
 
 
+# A little above the clip value of a material (opacityMaskClipValue 0.3333 and one step of 8 bits): what covers this much writes velocity.
+STROKE_OPACITY = 0.36
+
+
 def reach(mask, far):
     """Squared distance of every pixel to the nearest set pixel of its picture, up to far."""
     best = np.where(mask, 0, far * far).astype(np.int32)
@@ -200,6 +204,7 @@ if (abs(m.x) < 5.0 && abs(m.y) < 5.0)
 
 // --- drawn on the glass itself, between the seats: tactical picture
 pen.px = grain;
+float3 sweep = 0.0;
 float2 d = q - float2(0.03, 0.0);
 float r = length(d);
 if (r < 0.19)
@@ -212,7 +217,8 @@ if (r < 0.19)
     bool major = abs(fmod(abs(spoke), 30.0)) < 1.0;
     ink += Cyan * pen.on(abs((turned - spoke) / Deg * r) - 0.0006) * step(0.151, r) * step(r, major ? 0.161 : 0.156);
     float back = frac((atan2(d.x, d.y) / 6.2831853) - Time * 0.22);
-    ink += Cyan * 0.30 * pow(back, 7.0) * step(r, 0.15);
+    sweep = Cyan * 0.30 * pow(back, 7.0) * step(r, 0.15);
+    ink += sweep;
     // own aircraft, field of view, carrier, wingmen
     ink += White * max(pen.seg(float2(abs(d.x), d.y), float2(0.0, 0.010), float2(0.007, -0.008), 0.0009), pen.seg(float2(abs(d.x), d.y), float2(0.007, -0.008), float2(0.0, -0.004), 0.0009));
     ink += Cyan * 0.35 * pen.seg(float2(abs(d.x), d.y), float2(0.006, 0.012), float2(0.070, 0.132), 0.0004);
@@ -285,7 +291,9 @@ light += Green * 0.8 * $text(low - float2(0.275, -0.180), 0.022, "ENERGY");
 light += Green * 0.8 * $text(low - float2(0.525, -0.180), 0.022, "CONFIG");
 light += 0.35 * Green * (pen.seg(low, float2(0.275, -0.152), float2(0.475, -0.152), 0.0005) + pen.seg(low, float2(0.525, -0.152), float2(0.705, -0.152), 0.0005));
 float edge = saturate((0.755 - abs(q.x)) * 40.0) * saturate((0.2325 - abs(q.y)) * 60.0);
-return light * edge;
+// a: how much of the pixel a stroke covers, however dim its light is. The sweep of the radar is a glow, not a stroke.
+float3 stroke = light - sweep;
+return float4(light, saturate(3.0 * max(stroke.r, max(stroke.g, stroke.b)))) * edge;
 """
 
 DISPLAY = PEN + """
@@ -458,18 +466,23 @@ def inputs(g, asset_id):
 
 def hud(g, asset_id):
     ray = g.mul(g.camera_vector(), -1.0)
-    light = g.custom("HeadUpDisplay", shader(HUD), "Float3", Ray=ray, **inputs(g, asset_id))
+    drawn = g.custom("HeadUpDisplay", shader(HUD), "Float4", Ray=ray, **inputs(g, asset_id))
+    light = g.mask(drawn, "rgb")
     # AlphaComposite adds the light as it is: Translucent would multiply it by the opacity of the clear glass. Here the pin of
     # the output, not the one of the surface, says how much of the picture behind the glass is covered.
     g.surface("Unlit", EmissiveColor=g.mul(light, g.scalar_param("Strength", 5.0)))
-    # The symbols cover the picture behind them and write depth and velocity (the clear glass is below the clip value): motion blur
-    # then leaves them alone while the sky turns. They move on the glass, so the history of those pixels is not trusted.
+    # The symbols cover the picture behind them and write depth and velocity (the clear glass, at most 0.27, is below the clip
+    # value): motion blur then leaves them alone while the sky turns. A thin or dim stroke covers the picture just enough to be
+    # above the clip value. Without that it has no velocity of its own and smears along with the sky behind it.
+    # They move on the glass, so the history of those pixels is not trusted.
     brightest = g.max_(g.max_(g.mask(light, "r"), g.mask(light, "g")), g.mask(light, "b"))
     glass = g.add_(0.02, g.mul(g.fresnel(4.0, 0.02), 0.25))
-    g.out(Opacity=g.max_(glass, g.saturate(g.mul(brightest, 0.9))))
+    stroke = g.min_(g.mask(drawn, "a"), STROKE_OPACITY)
+    g.out(Opacity=g.max_(g.max_(glass, stroke), g.saturate(g.mul(brightest, 0.9))))
     g.op("Material.TemporalResponsivenessOutput", Input=1.0)
     return "head-up display of the assault lifter, drawn from the state of the aircraft", {
-        "traits.blendMode": "AlphaComposite", "traits.twoSided": True, "traits.outputTranslucentVelocity": True}
+        "traits.blendMode": "AlphaComposite", "traits.twoSided": True, "traits.outputTranslucentVelocity": True,
+        "traits.translucency.pass": "BeforeDepthOfField"}          # blurs with the cockpit round it, see M_CarrierCanopy
 
 
 def display(g, asset_id):

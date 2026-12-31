@@ -62,10 +62,13 @@ struct Escort {
 constexpr Escort Escorts[] = {{0.42, 2300.0, 500.0}, {0.66, -2700.0, 900.0}};
 
 constexpr double LaunchFieldOfView = 62.0;
-constexpr double CockpitFieldOfView = 90.0;
+constexpr double CockpitFieldOfView = 96.0;
+// 눈보다 뒤로 빼고 조금 올린 카메라의 자리(기체 기준 cm)다. 계기판이 화면에 들어오게 한다. 카메라는
+// 조종사의 헬멧(반지름 14.8 cm) 안에 있어야 한다: 밖으로 나가면 헬멧이 앞을 가린다.
+constexpr rocks::Vec3d CockpitEyeOffset(-13.0, 0.0, 3.0);
 // 조종사는 계기판이 보일 만큼 고개를 숙이고, 항모가 있는 쪽으로 이 비율과 한도(도)만큼 돌아본다.
 // 갑판에 닿기 직전(초 구간)에는 다시 정면을 본다.
-constexpr double CockpitPitchDegrees = -10.0;
+constexpr double CockpitPitchDegrees = -14.0;
 constexpr double GazeShare = 0.7;
 constexpr double MaxGazeYawDegrees = 12.0;
 constexpr double MaxGazePitchDegrees = 8.0;
@@ -246,7 +249,7 @@ ShowcaseTourPose SkyCarrierSortieCameraAt(const rocks::Vec3d& origin, SkyCarrier
     (void)SkyCarrierSortieAt(origin, 0, leg,
                              rocks::math::Clamp(seconds, 0.0, SkyCarrierReturnSeconds), pose);
     const rocks::Vec3d eye(SkyCarrierLifterEye.x, SkyCarrierLifterEye.y, SkyCarrierLifterEye.z);
-    camera.location = pose.location + pose.rotation.RotateVector(eye);
+    camera.location = pose.location + pose.rotation.RotateVector(eye + CockpitEyeOffset);
     // 단위 회전의 곱이라 실패하지 않는다.
     const auto rotation = rocks::Rotator<double>::TryFromQuaternion(
         pose.rotation *
