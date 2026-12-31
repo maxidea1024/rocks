@@ -625,7 +625,7 @@ TEST(NavMapConfig_MainLevelBringsItsSettings) {
 
 TEST(NavMapConfig_SwitchRemembersEarlierLevels) {
     {
-        // 주 Level의 설정이 먼저 붙은 데이터를 버리게 하면, 패키지에서 오지 않은 레벨도 알린다.
+        // 주 Level의 설정이 agent를 꺼도 먼저 편입한 레벨의 나머지 데이터는 그대로 쓴다.
         const Array<uint8> both = BothAgentsData();
         REQUIRE(!both.IsEmpty());
         CapturedWarnings warnings("has no usable navigation data");
@@ -637,8 +637,10 @@ TEST(NavMapConfig_SwitchRemembersEarlierLevels) {
         CHECK(fixture.Navigation().AttachedLevelCount() == 1u);
         CHECK(warnings.Count() == 0u);
         REQUIRE(!AdoptConfiguredMain(fixture, OnlyAgent("Walker"), both.View()).IsNull());
-        CHECK(fixture.Navigation().AttachedLevelCount() == 1u);
-        CHECK(warnings.Count() == 1u);
+        CHECK(fixture.Navigation().AttachedLevelCount() == 2u);
+        CHECK(fixture.Navigation().AgentNavMesh(0).TileCount() != 0u);
+        CHECK(fixture.Navigation().AgentNavMesh(1).TileCount() == 0u);
+        CHECK(warnings.Count() == 0u);
     }
 
     // 갱신 방식만 바뀌어도 데이터 없이 들어온 레벨을 기억하고, 내려가는 레벨은 세지 않는다.
@@ -668,19 +670,150 @@ TEST(NavMapConfig_SwitchRemembersEarlierLevels) {
     CHECK(warnings.Count() == 1u);
 }
 
-TEST(NavMapConfig_SwitchKeepsSeeds) {
+TEST(NavMapConfig_AgentTurnedOnUsesEarlierData) {
+    // 주 Level보다 먼저 들어온 레벨의 데이터도, 주 Level의 설정이 켠 agent에 붙는다.
     const Array<uint8> both = BothAgentsData();
     REQUIRE(!both.IsEmpty());
+    CapturedWarnings warnings("avigation data");
+    REQUIRE(warnings.ready);
+    LogInstallScope installed(warnings.logs);
+    AttachFixture fixture{StringView(WalkerRunnerLayer)};
+    REQUIRE(fixture.ready);
+    REQUIRE(SetMap(*fixture.world, OnlyAgent("Walker")));
+    REQUIRE(!fixture.AdoptLevel(both.View()).IsNull());
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    CHECK(navigation.IsAgentEnabled(0));
+    CHECK(!navigation.IsAgentEnabled(1));
+    CHECK(navigation.AgentNavMesh(0).TileCount() != 0u);
+    CHECK(navigation.AgentNavMesh(1).TileCount() == 0u);
+
+    // Walker를 끄고 Runner만 켠다. 데이터가 없는 주 Level은 자기 영역만 비어 있다.
+    REQUIRE(!AdoptConfiguredMain(fixture, OnlyAgent("Runner"), {}).IsNull());
+    CHECK(navigation.AgentNavMesh(0).TileCount() == 0u);
+    CHECK(navigation.AgentNavMesh(1).TileCount() != 0u);
+    CHECK(navigation.AttachedLevelCount() == 1u);
+    REQUIRE(fixture.world->BeginPlay());
+    CHECK(navigation.BuildCount() == 0u);
+    CHECK(Crosses(navigation));
+    // 데이터 없는 주 Level 하나만 알린다.
+    CHECK(warnings.Count() == 1u);
+}
+
+TEST(NavMapConfig_NavigationTurnedOnUsesEarlierData) {
+    // navigation이 없는 동안 들어온 레벨의 데이터도 켜면 붙는다. 넘겨준 byte는 World가 쥔다.
+    const Array<uint8> data = BridgeData(WideBridge);
+    REQUIRE(!data.IsEmpty());
+    AttachFixture fixture;
+    REQUIRE(fixture.ready);
+    MapChoice off;
+    off.enabled = false;
+    REQUIRE(SetMap(*fixture.world, off));
+    const Array<uint8> graph = SaveConfiguredMain(fixture, MapChoice{});
+    REQUIRE(!graph.IsEmpty());
+    {
+        Array<uint8> owned(NavigationAllocator());
+        REQUIRE(owned.TryAppend(data.View()));
+        LevelAdoptOptions options;
+        options.navigationData = LevelNavigationData::Own(Move(owned));
+        REQUIRE(!fixture.AdoptGraph(graph.View(), Move(options)).IsNull());
+    }
+
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    CHECK(!navigation.HasNavigation());
+    CHECK(navigation.AttachedLevelCount() == 0u);
+    REQUIRE(!AdoptConfiguredMain(fixture, MapChoice{}, {}).IsNull());
+    CHECK(navigation.HasNavigation());
+    CHECK(navigation.AttachedLevelCount() == 1u);
+    REQUIRE(fixture.world->BeginPlay());
+    CHECK(navigation.BuildCount() == 0u);
+    CHECK(Crosses(navigation));
+}
+
+TEST(NavMapConfig_StrictlyStaticUsesEarlierData) {
+    // 프로젝트는 Dynamic이라 먼저 들어온 레벨의 데이터를 쓰지 않았어도, 정적인 맵이면 붙인다.
+    const Array<uint8> data = BridgeData(WideBridge);
+    REQUIRE(!data.IsEmpty());
+    AttachFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.ready);
+    REQUIRE(!fixture.AdoptLevel(data.View()).IsNull());
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    CHECK(navigation.AttachedLevelCount() == 0u);
+    MapChoice choice;
+    choice.strictlyStatic = true;
+    REQUIRE(!AdoptConfiguredMain(fixture, choice, {}).IsNull());
+    CHECK(navigation.AttachedLevelCount() == 1u);
+    REQUIRE(fixture.world->BeginPlay());
+    CHECK(navigation.BuildCount() == 0u);
+    CHECK(Crosses(navigation));
+}
+
+TEST(NavMapConfig_DataOfUnusedAgentsWaits) {
+    // 꺼진 agent의 데이터만 있는 레벨은 시작할 때까지 알리지 않는다. 켠 agent의 데이터가 하나도
+    // 없으므로 형상으로 짓는다.
+    const Array<uint8> walker = BridgeData(WideBridge, StringView(WalkerLayer), "Walker");
+    REQUIRE(!walker.IsEmpty());
+    CapturedWarnings warnings("has no usable navigation data");
+    REQUIRE(warnings.ready);
+    LogInstallScope installed(warnings.logs);
+    {
+        AttachFixture fixture{StringView(WalkerRunnerLayer)};
+        REQUIRE(fixture.ready);
+        REQUIRE(SetMap(*fixture.world, OnlyAgent("Runner")));
+        REQUIRE(fixture.AddFloors(WideBridge));
+        REQUIRE(!fixture.AdoptLevel(walker.View()).IsNull());
+        NavigationWorldSubsystem& navigation = fixture.Navigation();
+        CHECK(navigation.AttachedLevelCount() == 0u);
+        REQUIRE(fixture.world->BeginPlay());
+        CHECK(navigation.BuildCount() == 1u);
+        CHECK(navigation.AgentNavMesh(1).TileCount() != 0u);
+        CHECK(warnings.Count() == 0u);
+
+        // 플레이 중에 들어오면 다음 Tick에 한 번 알린다.
+        REQUIRE(!fixture.AdoptLevel(walker.View()).IsNull());
+        CHECK(warnings.Count() == 0u);
+        REQUIRE(TickTimes(fixture, 3));
+        CHECK(warnings.Count() == 1u);
+    }
+
+    // 다른 레벨의 데이터를 쓰는 World에서는 시작할 때 알린다.
+    const Array<uint8> both = BothAgentsData();
+    REQUIRE(!both.IsEmpty());
+    AttachFixture fixture{StringView(WalkerRunnerLayer)};
+    REQUIRE(fixture.ready);
+    REQUIRE(SetMap(*fixture.world, OnlyAgent("Runner")));
+    REQUIRE(!fixture.AdoptLevel(walker.View()).IsNull());
+    REQUIRE(!fixture.AdoptLevel(both.View()).IsNull());
+    CHECK(warnings.Count() == 1u);
+    REQUIRE(fixture.world->BeginPlay());
+    CHECK(fixture.Navigation().BuildCount() == 0u);
+    CHECK(warnings.Count() == 2u);
+}
+
+TEST(NavMapConfig_AgentTurnedOnJoinsEarlierBuild) {
+    // 시작 전에 형상으로 지은 World에서 agent를 켜면 그 agent만 더 짓는다.
+    AttachFixture fixture{StringView(WalkerRunnerLayer)};
+    REQUIRE(fixture.ready);
+    REQUIRE(SetMap(*fixture.world, OnlyAgent("Walker")));
+    REQUIRE(fixture.AddFloors(WideBridge));
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    REQUIRE(navigation.Rebuild());
+    REQUIRE(navigation.BuildCount() == 1u);
+    const uint64 serial = navigation.AgentNavMesh(0).BuildSerial();
+    MapChoice choice = OnlyAgent("Walker");
+    choice.agents[1] = "Runner";
+    REQUIRE(!AdoptConfiguredMain(fixture, choice, {}).IsNull());
+    CHECK(navigation.BuildCount() == 1u);
+    CHECK(navigation.AgentNavMesh(0).BuildSerial() == serial);
+    CHECK(navigation.AgentNavMesh(1).TileCount() != 0u);
+}
+
+TEST(NavMapConfig_SwitchKeepsSeeds) {
     AttachFixture fixture{StringView(WalkerRunnerModifiersLayer)};
     REQUIRE(fixture.ready);
     REQUIRE(fixture.AddWideFloor());
-    REQUIRE(!fixture.AdoptLevel(both.View()).IsNull());
     NavigationWorldSubsystem& navigation = fixture.Navigation();
-    REQUIRE(navigation.AttachedLevelCount() == 1u);
     REQUIRE(navigation.SetNavigationSeedLocations(Span<const Vec3d>(&FarPoint, 1)));
-    // 먼저 붙은 데이터를 버리므로 갱신 상태를 새로 만든다.
     REQUIRE(!AdoptConfiguredMain(fixture, OnlyAgent("Walker"), {}).IsNull());
-    REQUIRE(navigation.AttachedLevelCount() == 0u);
     REQUIRE(fixture.world->BeginPlay());
     REQUIRE(navigation.AgentNavMesh(0).IsValid());
 

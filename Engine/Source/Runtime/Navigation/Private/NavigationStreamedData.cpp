@@ -5,6 +5,7 @@
 #include "NavDynamicState.h"
 #include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
+#include "NavLevelLedger.h"
 #include "NavLinkTable.h"
 #include "NavMeshState.h"
 #include "NavigationLog.h"
@@ -46,7 +47,7 @@ void NavigationWorldSubsystem::DiscardTileJob(usize agent, NavTileCoord coord) n
     }
 }
 
-void NavigationWorldSubsystem::DropStreamedData() noexcept {
+void NavigationWorldSubsystem::DropStreamedData(ObjectHandle main) noexcept {
     // 옛 셀 Level이 아직 World에 있어도 뗀다. 그 뒤 그 Level이 내려갈 때는 할 일이 없다.
     navigation::NavLevelDataState& state = *levelData_;
     for (;;) {
@@ -74,6 +75,9 @@ void NavigationWorldSubsystem::DropStreamedData() noexcept {
             DetachRecordedLevel(owner);
         }
     }
+
+    // 원점과 지문이 같으면 새 맵에 붙을 수 있으므로 장부에서도 지운다.
+    ForgetStreamedLevels(main);
 }
 
 void NavigationWorldSubsystem::ForgetEarlierMap(ObjectHandle main) noexcept {
@@ -141,18 +145,32 @@ void NavigationWorldSubsystem::DropGoneRetiredLevels() noexcept {
     }
 }
 
-void NavigationWorldSubsystem::AttachCell(ObjectHandle level, LevelNavigationData& data) noexcept {
+navigation::NavCellWork* NavigationWorldSubsystem::FindCellAttach(ObjectHandle level) noexcept {
+    for (usize i = 0; levelData_ && i < levelData_->cellWork.Size(); ++i) {
+        navigation::NavCellWork& work = levelData_->cellWork[i];
+        if (!work.detach && work.level == level) {
+            return &work;
+        }
+    }
+
+    return nullptr;
+}
+
+void NavigationWorldSubsystem::AttachCell(ObjectHandle level, Span<const uint8> data,
+                                          uint32 agents) noexcept {
     navigation::NavLevelDataState& state = *levelData_;
-    navigation::NavAttachedLevel record;
-    record.asset = navigation::LevelAssetOf(*world_, level);
-    record.cellIndex = navigation::CellIndexOf(*world_, level);
-    record.cell = true;
-    Result<NavLevelData> opened = NavLevelData::OpenFrame(data.Bytes());
+    navigation::NavAttachedLevel fresh;
+    const AssetId asset = navigation::LevelAssetOf(*world_, level);
+    const int32 cellIndex = navigation::CellIndexOf(*world_, level);
+    fresh.asset = asset;
+    fresh.cellIndex = cellIndex;
+    fresh.cell = true;
+    Result<NavLevelData> opened = NavLevelData::OpenFrame(data);
     if (!opened) {
         Log::Warning(navigation::LogNavigation,
                      "Navigation data of streaming cell {Cell} of level {Level} could not be "
                      "opened ({Error}); the cell has no navmesh",
-                     record.cellIndex, record.asset, ErrorCodeName(opened.Error()));
+                     cellIndex, asset, ErrorCodeName(opened.Error()));
         return;
     }
 
@@ -160,7 +178,7 @@ void NavigationWorldSubsystem::AttachCell(ObjectHandle level, LevelNavigationDat
         Log::Warning(navigation::LogNavigation,
                      "Streaming cell {Cell} of level {Level} has navigation data that is not cell "
                      "data; the cell has no navmesh",
-                     record.cellIndex, record.asset);
+                     cellIndex, asset);
         return;
     }
 
@@ -170,23 +188,43 @@ void NavigationWorldSubsystem::AttachCell(ObjectHandle level, LevelNavigationDat
         return;
     }
 
-    // 줄과 기록의 자리를 먼저 잡아 넣는 도중에는 실패하지 않게 한다.
-    navigation::NavCellWork work;
-    work.level = level;
-    if (!state.levels.Reserve(state.levels.Count() + 1) ||
-        !state.cellWork.TryReserve(state.cellWork.Size() + 1) ||
-        !record.parts.TryReserve(agentData.Size()) || !work.sources.TryReserve(agentData.Size())) {
+    // 줄과 기록의 자리를 먼저 잡아 넣는 도중에는 실패하지 않게 한다. 다른 agent의 몫을 이미 붙인
+    // 셀이면 그 기록과 줄의 일에 더한다.
+    bool reserved = state.levels.Reserve(state.levels.Count() + 1).IsOk() &&
+                    state.cellWork.TryReserve(state.cellWork.Size() + 1).IsOk();
+    if (reserved && !state.levels.Contains(level)) {
+        reserved = state.levels.Insert(level, Move(fresh)).IsOk();
+    }
+
+    if (reserved && FindCellAttach(level) == nullptr) {
+        navigation::NavCellWork work;
+        work.level = level;
+        work.data = Move(opened.Value());
+        (void)state.cellWork.TryPushBack(Move(work));
+    }
+
+    navigation::NavAttachedLevel* const found = state.levels.Find(level);
+    navigation::NavCellWork* const work = FindCellAttach(level);
+    if (!reserved || found == nullptr || work == nullptr ||
+        !found->parts.TryReserve(found->parts.Size() + agentData.Size()) ||
+        !work->sources.TryReserve(work->sources.Size() + agentData.Size())) {
         Log::Warning(navigation::LogNavigation,
                      "Navigation data of streaming cell {Cell} of level {Level} could not be "
                      "attached (OutOfMemory)",
-                     record.cellIndex, record.asset);
+                     cellIndex, asset);
+        DropEmptyCellAttach(level);
         return;
     }
 
-    const uint64 order = state.nextOrder++;
+    navigation::NavAttachedLevel& record = *found;
+    const uint64 order = ledger_->Find(level)->order;
     for (usize k = 0; k < agentData.Size(); ++k) {
         // 지원하지 않는 agent와 주 데이터를 버린 agent는 주 Level을 붙일 때 알렸다.
         const usize agent = matched[k];
+        if (agent < agents_.Size() && ((agents >> agent) & 1u) == 0) {
+            continue;
+        }
+
         if (agent == agents_.Size() || state.agents[agent].streamed.level.IsNull()) {
             Log::Debug(navigation::LogNavigation,
                        "Streaming cell {Cell} of level {Level} has navigation data for agent "
@@ -211,26 +249,28 @@ void NavigationWorldSubsystem::AttachCell(ObjectHandle level, LevelNavigationDat
         }
 
         (void)record.parts.TryPushBack(Move(part));
-        (void)work.sources.TryPushBack(k);
+        (void)work->sources.TryPushBack(navigation::NavCellSource{agent, k});
     }
 
-    if (record.parts.IsEmpty()) {
-        return;
-    }
-
-    if (!state.levels.Insert(level, Move(record))) {
-        // 자리를 잡았으므로 오지 않는다. 아직 붙인 tile은 없다.
-        Log::Warning(navigation::LogNavigation,
-                     "Navigation data of streaming cell {Cell} of level {Level} could not be "
-                     "recorded; the cell has no navmesh",
-                     record.cellIndex, record.asset);
-        return;
-    }
-
-    work.bytes = Move(data);
-    work.data = Move(opened.Value());
-    (void)state.cellWork.TryPushBack(Move(work));
+    DropEmptyCellAttach(level);
     FinishCellWorkIfImmediate();
+}
+
+void NavigationWorldSubsystem::DropEmptyCellAttach(ObjectHandle level) noexcept {
+    navigation::NavLevelDataState& state = *levelData_;
+    for (usize i = 0; i < state.cellWork.Size(); ++i) {
+        const navigation::NavCellWork& work = state.cellWork[i];
+        if (!work.detach && work.level == level) {
+            if (!work.sources.IsEmpty()) {
+                return;
+            }
+
+            (void)state.cellWork.TryRemoveAt(i);
+            break;
+        }
+    }
+
+    FinishCellAttach(level);
 }
 
 bool NavigationWorldSubsystem::MatchesMainData(const navigation::NavAttachedLevel& record,
@@ -331,14 +371,15 @@ bool NavigationWorldSubsystem::StepCellAttach(navigation::NavCellWork& work, usi
     }
 
     while (left > 0 && work.part < work.sources.Size()) {
-        navigation::NavLevelAgentPart& part = record->parts[work.part];
-        const NavLevelAgent& data = work.data.Agents()[work.sources[work.part]];
+        const navigation::NavCellSource source = work.sources[work.part];
+        navigation::NavLevelAgentPart* const part = record->Part(source.agent);
+        const NavLevelAgent& data = work.data.Agents()[source.data];
         // 주 Level이 내려갔으면 남은 tile은 놓을 자리가 없다.
-        bool finished = levelData_->agents[part.agent].streamed.level.IsNull();
+        bool finished = part == nullptr || levelData_->agents[source.agent].streamed.level.IsNull();
         if (!finished) {
             const usize count = math::Min(left, data.tiles.Size() - work.tile);
             const CellBatch batch =
-                AttachCellBatch(work.level, *record, data, work.tile, count, part);
+                AttachCellBatch(work.level, *record, data, work.tile, count, *part);
             if (batch == CellBatch::Invalid) {
                 return false;
             }
@@ -397,6 +438,10 @@ void NavigationWorldSubsystem::FinishCellAttach(ObjectHandle level) noexcept {
     if (record->parts.IsEmpty()) {
         (void)levelData_->levels.Erase(level);
     }
+
+    if (navigation::NavLedgerLevel* entry = ledger_->Find(level)) {
+        ReleaseUnusedBytes(*entry);
+    }
 }
 
 void NavigationWorldSubsystem::QueueCellDetach(ObjectHandle level,
@@ -438,6 +483,7 @@ void NavigationWorldSubsystem::ProcessCellWork(usize limit) noexcept {
         if (!StepCellAttach(work, left)) {
             // 붙인 tile의 떼기는 줄 끝에 들어간다.
             DetachRecordedLevel(level);
+            ForgetLevelData(level);
             continue;
         }
 

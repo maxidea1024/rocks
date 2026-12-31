@@ -9,6 +9,7 @@
 #include "NavDynamicState.h"
 #include "NavElementCollection.h"
 #include "NavLevelDataState.h"
+#include "NavLevelLedger.h"
 #include "NavCustomLinkTable.h"
 #include "NavLevelDataAccess.h"
 #include "NavLinkTable.h"
@@ -1177,6 +1178,12 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     links_ = Move(madeLinks.Value());
+    auto madeLedger = UniquePtr<navigation::NavLevelLedger>::TryMake(NavigationAllocator());
+    if (!madeLedger) {
+        return Result<void>::Failure(madeLedger.Error());
+    }
+
+    ledger_ = Move(madeLedger.Value());
     auto madeCustomLinks =
         UniquePtr<navigation::NavCustomLinkTable>::TryMake(NavigationAllocator());
     if (!madeCustomLinks) {
@@ -1294,34 +1301,12 @@ void NavigationWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
 
     if (!HasNavigation()) {
         LogNavigationOff();
+        ReleaseUnusedLevelBytes();
         return;
     }
 
-    // 레벨 데이터가 붙어 있으면 형상으로 짓지 않는다(5.2절 ND20 — navmesh는 붙은 tile이다).
-    if (levelData_ && !levelData_->levels.IsEmpty()) {
-        built_ = true;
-        Log::Info(navigation::LogNavigation,
-                  "Navmesh uses the navigation data of {Count} levels; it is not built from level "
-                  "geometry",
-                  levelData_->levels.Count());
-        // DynamicModifiersOnly는 modifier를 따라가도록 색인을 형상 없이 채운다(5.5절 NV5d — 실패는
-        // 다음 Tick 대체가 다시 채운다).
-        if (dynamic_) {
-            if (Result<void> filled = FillModifierIndex(); !filled) {
-                RequestFullRebuild("nav element index", filled.Error());
-            }
-        }
-
-        return;
-    }
-
-    if (levelData_) {
-        WarnPackageLevelsWithoutData();
-    }
-
-    if (Result<void> built = Rebuild(); !built) {
-        RetryOnNextTick("at BeginPlay", built.Error());
-    }
+    StartNavigation();
+    ReleaseUnusedLevelBytes();
 }
 
 void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
@@ -1431,6 +1416,7 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     customLinks_.Reset();
     // 쌓기·미상주 집합은 World 종료 때 레벨 떼기 없이 비운다(5.4절).
     levelData_.Reset();
+    ledger_.Reset();
     playing_ = false;
     geometryBuilt_ = false;
     invokers_.Clear();
@@ -1450,6 +1436,11 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexce
     StopAsyncQueries();
     DeliverAsyncPaths();
     PollMapSettings(context.unscaledDeltaSeconds);
+    // 이 레벨들의 Actor는 이미 시작했다. 더 기다려도 켜지지 않는 데이터를 알린다.
+    if (playing_ && HasNavigation()) {
+        WarnWaitingLevels();
+    }
+
     PaintDirtyCustomLinks();
     DropGoneRetiredLevels();
     // 셀 tile을 정한 수만큼 붙이고 뗀다(8.6.1절). 0이면 줄에 남는 것이 없다.
@@ -2316,7 +2307,7 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
 
     // 붙은 레벨 tile과 쌓기가 어긋나므로 다시 짓지 않는다(5.5절 — 다시 짓고 싶으면 레벨을 다시
     // 편입한다).
-    if (levelData_ && !levelData_->levels.IsEmpty()) {
+    if (UsesLevelData()) {
         Log::Warning(navigation::LogNavigation,
                      "Navmesh rebuild rejected: navigation data of {Count} levels is attached; "
                      "adopt the levels again to rebuild their navigation",
@@ -2444,37 +2435,14 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
                 continue;
             }
 
-            Result<NavMesh> built =
-                NavMeshBuilder::Build(input, bounds.View(), agents_[i].agent, agents_[i].generation,
-                                      areas_, world.GcScheduler(), static_cast<uint32>(i));
-            if (!built) {
-                // 쓰던 navmesh를 잃지 않게 이전 것을 둔다. 할당 실패는 다음 Tick에 다시 짓고(4.10절
-                // NV4a3a 리뷰 L1), 입력 오류는 다음 바뀜까지 둔다(같은 입력이면 같은 오류). 재시도
-                // 중 다시 모자라면 Warning을 되풀이하지 않는다(재확인 L3).
-                const bool transient = built.Error() == ErrorCode::OutOfMemory;
-                retry = retry || transient;
-                if (transient && buildRetrying_) {
-                    continue;
-                }
-
-                Log::Warning(navigation::LogNavigation,
-                             "Navmesh of supported agent {Index} was not built: {Error}; keeping "
-                             "the previous navmesh ({Kept}){Retry}",
-                             i, ErrorCodeName(built.Error()),
-                             navMeshes_[i].IsValid() ? StringView("valid") : StringView("none"),
-                             transient ? StringView("; retrying on the next tick")
-                                       : StringView(""));
+            if (!BuildAgentNavMesh(i, input, bounds.View(), retry)) {
                 continue;
             }
 
             // 새 navmesh는 원점이 바뀔 수 있어 활성 집합을 비운다(4.10절 NV4c 리뷰 M1). 이전
             // navmesh를 둔 agent는 집합도 그대로 맞다(재리뷰 M1 — 비우면 옛 tile을 아무도 지우지
             // 않는다).
-            navMeshes_[i] = Move(built.Value());
             replaced |= uint64{1} << i;
-            // 새 tile의 smart link를 표와 맞춘다(6.11절 ND48).
-            PaintCustomLinks(i, {}, true);
-            navigation::WarnDroppedLinks(*links_, i, navMeshes_[i].DroppedLinks());
             if (activeTiles_) {
                 dynamic_->pending[i].active.Clear();
             }
@@ -2517,6 +2485,37 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     buildRetrying_ = retry;
     fullRebuildRequested_ = retry;
     return Result<void>::Success();
+}
+
+bool NavigationWorldSubsystem::BuildAgentNavMesh(usize agent, const NavGeometry& geometry,
+                                                 Span<const Box<double>> bounds,
+                                                 bool& retry) noexcept {
+    Result<NavMesh> built =
+        NavMeshBuilder::Build(geometry, bounds, agents_[agent].agent, agents_[agent].generation,
+                              areas_, world_->GcScheduler(), static_cast<uint32>(agent));
+    if (!built) {
+        // 쓰던 navmesh를 잃지 않게 이전 것을 둔다. 할당 실패는 다음 Tick에 다시 짓고(4.10절
+        // NV4a3a 리뷰 L1), 입력 오류는 다음 바뀜까지 둔다(같은 입력이면 같은 오류). 재시도
+        // 중 다시 모자라면 Warning을 되풀이하지 않는다(재확인 L3).
+        const bool transient = built.Error() == ErrorCode::OutOfMemory;
+        retry = retry || transient;
+        if (!transient || !buildRetrying_) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh of supported agent {Index} was not built: {Error}; keeping "
+                         "the previous navmesh ({Kept}){Retry}",
+                         agent, ErrorCodeName(built.Error()),
+                         navMeshes_[agent].IsValid() ? StringView("valid") : StringView("none"),
+                         transient ? StringView("; retrying on the next tick") : StringView(""));
+        }
+
+        return false;
+    }
+
+    navMeshes_[agent] = Move(built.Value());
+    // 새 tile의 smart link를 표와 맞춘다(6.11절 ND48).
+    PaintCustomLinks(agent, {}, true);
+    navigation::WarnDroppedLinks(*links_, agent, navMeshes_[agent].DroppedLinks());
+    return true;
 }
 
 NavAgentSelection

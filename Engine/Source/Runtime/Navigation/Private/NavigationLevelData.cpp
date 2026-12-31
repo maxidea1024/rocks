@@ -7,6 +7,7 @@
 #include "NavLayeredExport.h"
 #include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
+#include "NavLevelLedger.h"
 #include "NavMeshState.h"
 #include "NavRebuildPolicy.h"
 #include "NavigationLog.h"
@@ -23,7 +24,6 @@
 #include <Navigation/NavigationAllocator.h>
 #include <Object/AssetId.h>
 #include <Physics/WorldPhysicsSettings.h>
-#include <World/LevelTransform.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
@@ -68,7 +68,8 @@ bool NavigationWorldSubsystem::AnyAgentCaptured() const noexcept {
 }
 
 bool NavigationWorldSubsystem::LevelHasData(ObjectHandle level) const noexcept {
-    return levelData_ && levelData_->levels.Find(level) != nullptr;
+    const navigation::NavLedgerLevel* entry = levelData_ ? ledger_->Find(level) : nullptr;
+    return entry != nullptr && entry->HasArea();
 }
 
 bool NavigationWorldSubsystem::TileLive(usize agent, NavTileCoord coord) const noexcept {
@@ -301,8 +302,24 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
     }
 
     // 주 Level의 데이터가 새 유효 WorldSettings의 알림보다 먼저 올 수 있다(12.5절).
+    // 장부는 navigation이 없는 동안의 레벨도 적는다(12.7.5절).
+    const Span<const uint8> bytes = data.Bytes();
+    bool recorded = false;
+    bool usedData = false;
     if (BuildsOnBeginPlay(world_->Kind())) {
-        ApplyMapSettings(level);
+        ApplyMapSettings();
+        usedData = UsesLevelData();
+        recorded = RecordLevel(level, data);
+        if (!levelData_ || !HasNavigation()) {
+            // 앞 맵의 데이터를 뗄 것이 없으므로 장부만 바꾼다.
+            if (level == world_->MainLevel()) {
+                ForgetStreamedLevels(level);
+            }
+
+            if (recorded) {
+                ReleaseUnusedBytes(*ledger_->Find(level));
+            }
+        }
     }
 
     if (!HasNavigation()) {
@@ -324,7 +341,7 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
 
     // Static·DynamicModifiersOnly Game·Tryout World만 붙인다(5.2절 ND19 — 활성 tile 모드 제외).
     if (!levelData_) {
-        if (data.IsEmpty()) {
+        if (bytes.IsEmpty()) {
             return;
         }
 
@@ -339,8 +356,8 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
     // 셀의 데이터는 주 Level이 붙인 navmesh에 얹는다. 데이터가 없는 셀은 tile이 없는 셀이라 알리지
     // 않는다(8.2절 ND67).
     if (IsCellLevel(*world_, level)) {
-        if (!data.IsEmpty()) {
-            AttachCell(level, data);
+        if (recorded && !bytes.IsEmpty()) {
+            AttachCell(level, bytes, enabledAgents_);
         }
 
         return;
@@ -349,67 +366,51 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
     // 옮긴 레벨(Docs/Design/Prefab 16.42절 T6): 저장 tile은 레벨 좌표의 축 정렬 격자라 레벨
     // Transform으로 옮겨 붙일 수 없다. 붙이지 않고 알린 뒤 쓸 데이터가 없는 레벨로 다룬다(UE는
     // 그대로 붙여 원래 자리에 길이 생긴다 — 조용한 오동작이라 따르지 않는다).
-    bool moved = false;
-    if (!data.IsEmpty()) {
-        Result<Transform> levelTransform = world_->GetLevelTransform(level);
-        moved = levelTransform && !IsIdentityLevelTransform(levelTransform.Value());
-        if (moved) {
-            Log::Warning(navigation::LogNavigation,
-                         "Level {Level} was adopted with a level transform; its saved navigation "
-                         "tiles are in the level's own coordinates and were not attached; "
-                         "generate navigation at runtime for moved levels",
-                         LevelAssetOf(*world_, level));
-        }
+    const bool moved = !bytes.IsEmpty() && navigation::IsMovedLevel(*world_, level);
+    if (moved) {
+        Log::Warning(navigation::LogNavigation,
+                     "Level {Level} was adopted with a level transform; its saved navigation "
+                     "tiles are in the level's own coordinates and were not attached; generate "
+                     "navigation at runtime for moved levels",
+                     LevelAssetOf(*world_, level));
     }
 
-    navigation::NavLevelDataState& state = *levelData_;
-    const bool first = state.levels.IsEmpty();
     const LevelAttach attached =
-        data.IsEmpty() || moved ? LevelAttach::Unusable : AttachLevel(level, data.Bytes());
+        bytes.IsEmpty() || moved || !recorded ? LevelAttach::Unusable : AttachLevel(level, bytes);
+    navigation::NavLedgerLevel* const entry = ledger_->Find(level);
     // 걷는 영역이 없는 레벨은 붙일 것도 알릴 것도 없다(데이터 모드에도 들지 않는다).
     if (attached == LevelAttach::NoArea) {
-        if (!state.levelsWithoutArea.Add(level)) {
-            Log::Warning(navigation::LogNavigation,
-                         "Level {Level} has no walkable area but could not be recorded "
-                         "(OutOfMemory); the start build may warn about it",
-                         LevelAssetOf(*world_, level));
-        }
-
         return;
     }
 
     if (attached == LevelAttach::Attached) {
-        // 처음 붙은 데이터가 형상 빌드를 대신하므로, 앞서 데이터 없이 편입한 레벨은 이제 구멍이다.
-        if (first) {
-            for (const ObjectHandle earlier : state.levelsWithoutData) {
-                WarnLevelWithoutData(earlier);
-            }
-
-            state.levelsWithoutData.Clear();
-            // 형상 빌드 재시도는 Rebuild가 거부하므로 그친다.
-            if (fullRebuildRequested_ || buildRetrying_) {
-                Log::Info(navigation::LogNavigation,
-                          "Level navigation data is attached; the pending navmesh build from "
-                          "level geometry is cancelled");
-                fullRebuildRequested_ = false;
-                buildRetrying_ = false;
-            }
+        ReleaseUnusedBytes(*entry);
+        if (!usedData) {
+            OnLevelDataStarted();
         }
 
         return;
     }
 
+    // 이 레벨의 Actor가 곧 그 agent를 켤 수 있다. 그때까지 알리지 않는다(12.7.5절).
+    if (attached == LevelAttach::Kept) {
+        entry->waiting = true;
+        return;
+    }
+
+    ForgetLevelData(level);
+
     // 쓸 데이터가 없는 레벨이다(5.2절 ND20). 데이터가 붙어 있으면 바로 알린다. 첫 빌드 뒤면
     // Static은 다시 짓지 않으므로 패키지 레벨만 알린다(코드로 만든 레벨은 저장 데이터가 없다). 그
     // 전이면 기억한다(데이터가 먼저 붙으면 그때 알리고, 형상 빌드면 잊는다).
-    if (!state.levels.IsEmpty()) {
+    if (usedData || entry == nullptr) {
         WarnLevelWithoutData(level);
     } else if (built_ || geometryBuilt_) {
         if (!LevelAssetOf(*world_, level).IsNull()) {
             WarnLevelWithoutData(level);
         }
-    } else if (!state.levelsWithoutData.TryPushBack(level)) {
-        WarnLevelWithoutData(level);
+    } else {
+        entry->waiting = true;
     }
 }
 
@@ -421,20 +422,14 @@ void NavigationWorldSubsystem::OnLevelRemoving(ObjectHandle level) noexcept {
         DropFrozenLevel(level);
     }
 
-    if (!levelData_) {
-        return;
+    if (levelData_) {
+        DetachRecordedLevel(level);
     }
 
-    navigation::NavLevelDataState& state = *levelData_;
-    (void)state.levelsWithoutArea.Erase(level);
-    for (usize i = 0; i < state.levelsWithoutData.Size(); ++i) {
-        if (state.levelsWithoutData[i] == level) {
-            (void)state.levelsWithoutData.TryRemoveAtSwap(i);
-            break;
-        }
+    // 줄에 남은 붙이기가 장부의 byte를 보므로 뗀 뒤에 지운다.
+    if (ledger_) {
+        ledger_->Erase(level);
     }
-
-    DetachRecordedLevel(level);
 }
 
 void NavigationWorldSubsystem::DetachRecordedLevel(ObjectHandle level) noexcept {
@@ -503,17 +498,11 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
     }
 
     if (kind == NavLevelDataKind::Main) {
-        DropStreamedData();
+        DropStreamedData(level);
     }
 
-    // 모든 agent의 상자가 0이면 걷는 영역 없음 표지다(5.4절 — 경계 volume 없는 레벨).
     const Span<const NavLevelAgent> agentData = opened.Value().Agents();
-    bool noArea = !agentData.IsEmpty();
-    for (const NavLevelAgent& one : agentData) {
-        noArea = noArea && one.boxes.IsEmpty();
-    }
-
-    if (noArea) {
+    if (navigation::HasNoArea(agentData)) {
         return LevelAttach::NoArea;
     }
 
@@ -532,8 +521,9 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
         return LevelAttach::Unusable;
     }
 
-    const uint64 order = state.nextOrder++;
-    NamePool* names = world_->Objects().Names();
+    navigation::NavLedgerLevel& entry = *ledger_->Find(level);
+    bool off = false;
+    bool failed = false;
     for (usize k = 0; k < agentData.Size(); ++k) {
         const usize agent = matched[k];
         if (agentData[k].boxes.IsEmpty()) {
@@ -553,38 +543,18 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
                        "Navigation data of level {Level} for agent '{Agent}' is not used: the map "
                        "settings turn the agent off",
                        asset, agentData[k].name);
+            off = true;
             continue;
         }
 
-        Result<ContentHash> fingerprint =
-            NavBuildFingerprint(agents_[agent].agent, agents_[agent].generation, areas_, names);
-        if (!fingerprint) {
-            Log::Warning(navigation::LogNavigation,
-                         "Navigation settings fingerprint of agent {Agent} could not be computed "
-                         "({Error}); the navigation data of level {Level} for it is skipped",
-                         agent, ErrorCodeName(fingerprint.Error()), asset);
-            continue;
-        }
-
-        if (!(fingerprint.Value() == agentData[k].fingerprint)) {
-            Log::Warning(navigation::LogNavigation,
-                         "Navigation data of level {Level} (agent {Agent}) was built with "
-                         "different navigation settings; rebuild the level's navigation data",
-                         asset, agent);
-            continue;
-        }
-
-        navigation::NavLevelAgentPart part;
-        part.order = order;
-        // 짓는 중 job 결과가 붙일 tile을 덮지 않게 한다(5.5절 NV5d 붙이기 세대).
-        BumpAttachStamp(agent);
-        if (AttachLevelAgent(level, kind, agentData[k], agent, part)) {
-            (void)record.parts.TryPushBack(Move(part));
+        if (!AttachMatchedAgent(level, kind, agentData[k], agent, entry.order, record)) {
+            entry.agents &= ~(uint32{1} << agent);
+            failed = true;
         }
     }
 
     if (record.parts.IsEmpty()) {
-        return LevelAttach::Unusable;
+        return off && !failed ? LevelAttach::Kept : LevelAttach::Unusable;
     }
 
     // 데이터에 없는 지원 agent는 그 레벨 영역에 navmesh가 없다(조용한 구멍을 두지 않는다). 데이터에
@@ -595,24 +565,8 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
             inData = inData || one == agent;
         }
 
-        if (inData || !IsAgentEnabled(agent)) {
-            continue;
-        }
-
-        Result<void> named =
-            WithAgentName(agentNames_, agents_[agent].name, [&](StringView name) noexcept {
-                Log::Warning(navigation::LogNavigation,
-                             "Navigation data of level {Level} has no data for supported agent "
-                             "'{Agent}'; that agent has no navmesh in the level's area (rebuild "
-                             "and save the level's navigation data)",
-                             asset, name);
-            });
-        if (!named) {
-            Log::Warning(navigation::LogNavigation,
-                         "Navigation data of level {Level} has no data for supported agent "
-                         "#{Agent}; that agent has no navmesh in the level's area (rebuild and "
-                         "save the level's navigation data)",
-                         asset, agent);
+        if (!inData && IsAgentEnabled(agent)) {
+            WarnLevelLacksAgent(level, agent, false);
         }
     }
 
@@ -629,6 +583,37 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
     }
 
     return LevelAttach::Attached;
+}
+
+bool NavigationWorldSubsystem::AttachMatchedAgent(ObjectHandle level, NavLevelDataKind kind,
+                                                  const NavLevelAgent& data, usize agent,
+                                                  uint64 order,
+                                                  navigation::NavAttachedLevel& record) noexcept {
+    const AssetId asset = LevelAssetOf(*world_, level);
+    Result<ContentHash> fingerprint = NavBuildFingerprint(
+        agents_[agent].agent, agents_[agent].generation, areas_, world_->Objects().Names());
+    if (!fingerprint) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation settings fingerprint of agent {Agent} could not be computed "
+                     "({Error}); the navigation data of level {Level} for it is skipped",
+                     agent, ErrorCodeName(fingerprint.Error()), asset);
+        return false;
+    }
+
+    if (!(fingerprint.Value() == data.fingerprint)) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation data of level {Level} (agent {Agent}) was built with different "
+                     "navigation settings; rebuild the level's navigation data",
+                     asset, agent);
+        return false;
+    }
+
+    navigation::NavLevelAgentPart part;
+    part.order = order;
+    // 짓는 중 job 결과가 붙일 tile을 덮지 않게 한다(5.5절 NV5d 붙이기 세대).
+    BumpAttachStamp(agent);
+    return AttachLevelAgent(level, kind, data, agent, part) &&
+           record.parts.TryPushBack(Move(part)).IsOk();
 }
 
 bool NavigationWorldSubsystem::MatchLevelAgents(ObjectHandle level, Span<const NavLevelAgent> data,
@@ -1229,8 +1214,10 @@ void NavigationWorldSubsystem::WarnPackageLevelsWithoutData() noexcept {
     world.ForEachLevel([&](ObjectHandle level) noexcept {
         Result<AssetId> asset = world.GetLevelAsset(level);
         // 셀의 데이터는 주 Level이 대표한다.
-        packaged = packaged || (asset && !asset.Value().IsNull() && !IsCellLevel(world, level) &&
-                                !levelData_->levelsWithoutArea.Contains(level));
+        const navigation::NavLedgerLevel* entry = ledger_->Find(level);
+        const bool empty = entry != nullptr && entry->data == navigation::NavLedgerData::NoArea;
+        packaged =
+            packaged || (asset && !asset.Value().IsNull() && !IsCellLevel(world, level) && !empty);
     });
     // 셀을 스트리밍하는 맵은 형상으로 지어도 지금 올라온 셀에만 tile이 생긴다(8.2절 ND67).
     Result<bool> streams = world.With<WorldSettings>(
@@ -1256,7 +1243,11 @@ void NavigationWorldSubsystem::ResetLevelAgents(uint64 replaced, bool all) noexc
         return;
     }
 
-    levelData_->levelsWithoutData.Clear();
+    // 형상 빌드가 데이터 없는 레벨의 영역도 담았다.
+    for (navigation::NavLedgerLevel& entry : ledger_->levels) {
+        entry.waiting = false;
+    }
+
     for (usize i = 0; i < levelData_->agents.Size(); ++i) {
         if (!all && ((replaced >> i) & 1u) == 0) {
             continue;

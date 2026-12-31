@@ -140,7 +140,6 @@ NavigationWorldSubsystem::ConfigureGeneration(World& world,
     }
 
     dynamic_.Reset();
-    levelData_.Reset();
     runtimeGeneration_ = NavRuntimeGeneration::Static;
     activeTiles_ = false;
 
@@ -172,7 +171,9 @@ NavigationWorldSubsystem::ConfigureGeneration(World& world,
     const bool attachesData =
         generation == NavRuntimeGeneration::Static ||
         (generation == NavRuntimeGeneration::DynamicModifiersOnly && !activeTiles);
-    if (attachesData && BuildsOnBeginPlay(world.Kind())) {
+    if (!attachesData || !BuildsOnBeginPlay(world.Kind())) {
+        levelData_.Reset();
+    } else if (!levelData_) {
         auto made = UniquePtr<navigation::NavLevelDataState>::TryMake(NavigationAllocator());
         if (!made) {
             return Result<void>::Failure(made.Error());
@@ -285,7 +286,7 @@ usize NavigationWorldSubsystem::ResolveDefaultAgent(const WorldNavigationSetting
     return NoDefaultNavAgent;
 }
 
-void NavigationWorldSubsystem::ApplyMapSettings(ObjectHandle adopting) noexcept {
+void NavigationWorldSubsystem::ApplyMapSettings() noexcept {
     if (world_ == nullptr || (playing_ && BuildsOnBeginPlay(world_->Kind()))) {
         return;
     }
@@ -311,116 +312,8 @@ void NavigationWorldSubsystem::ApplyMapSettings(ObjectHandle adopting) noexcept 
         mapSettingsKnown_ = CopyMapSettings(settings, mapSettings_);
     });
     if (enabledAgents != enabledAgents_ || generation != runtimeGeneration_) {
-        SwitchAgents(enabledAgents, generation, adopting);
+        SwitchNavigation(enabledAgents, generation);
     }
-}
-
-void NavigationWorldSubsystem::SwitchAgents(uint32 enabledAgents, NavRuntimeGeneration generation,
-                                            ObjectHandle adopting) noexcept {
-    // navmesh를 읽는 비동기 경로 작업과 짓는 중 job을 먼저 멈춘다.
-    StopAsyncQueries();
-    if (dynamic_) {
-        DiscardTileJobs();
-        ClearTileContexts();
-    }
-
-    enabledAgents_ = enabledAgents;
-    ReselectAsyncAgents();
-    // 주 Level보다 먼저 편입한 레벨의 데이터는 앞 설정으로 골라 붙인 것이다. 버리고 데이터 없는
-    // 레벨로 센다.
-    const bool attached = levelData_ && !levelData_->levels.IsEmpty();
-    if (attached) {
-        for (NavMesh& navMesh : navMeshes_) {
-            navMesh = NavMesh();
-        }
-    }
-
-    if (attached || generation != runtimeGeneration_) {
-        // 갱신 방식의 상태를 새로 만들어도 레벨 기록과 미리 준 seed는 잃지 않는다.
-        HashMap<ObjectHandle, navigation::NavAttachedLevel> dropped(NavigationAllocator());
-        Array<ObjectHandle> withoutData(NavigationAllocator());
-        HashSet<ObjectHandle> withoutArea(NavigationAllocator());
-        if (levelData_) {
-            dropped = Move(levelData_->levels);
-            withoutData = Move(levelData_->levelsWithoutData);
-            withoutArea = Move(levelData_->levelsWithoutArea);
-        }
-
-        Array<Vec3d> seeds(NavigationAllocator());
-        if (dynamic_) {
-            seeds = Move(dynamic_->seeds);
-        }
-
-        if (Result<void> configured = ConfigureGeneration(*world_, generation); !configured) {
-            // 다음에 다시 읽어 되풀이한다. 그때까지는 Static으로 짓는다.
-            mapSettingsKnown_ = false;
-            Log::Warning(navigation::LogNavigation,
-                         "Navmesh generation of the map settings could not be set up ({Error}); "
-                         "the navmesh does not follow world changes",
-                         ErrorCodeName(configured.Error()));
-        }
-
-        if (dynamic_) {
-            dynamic_->seeds = Move(seeds);
-        }
-
-        if (levelData_) {
-            levelData_->levelsWithoutData = Move(withoutData);
-            levelData_->levelsWithoutArea = Move(withoutArea);
-            RememberLevelsWithoutData(adopting, dropped);
-        }
-    }
-
-    if (!HasNavigation()) {
-        DropNavigation();
-        return;
-    }
-
-    // invoker 둘레만 짓던 World가 전체를 짓게 되었으면 알린다.
-    if (!invokers_.IsEmpty()) {
-        LogInvokerMode();
-    }
-
-    for (usize i = 0; i < navMeshes_.Size(); ++i) {
-        if (IsAgentEnabled(i)) {
-            continue;
-        }
-
-        navMeshes_[i] = NavMesh();
-        if (dynamic_) {
-            dynamic_->pending[i].active.Clear();
-        }
-    }
-
-    // 게임 World는 BeginPlay가 짓는다. 아직 짓지 않은 편집 World는 처음 짓는 쪽에 맡긴다.
-    if (built_ && !BuildsOnBeginPlay(world_->Kind())) {
-        fullRebuildRequested_ = true;
-        mapRebuildPending_ = true;
-    }
-}
-
-void NavigationWorldSubsystem::RememberLevelsWithoutData(
-    ObjectHandle adopting,
-    const HashMap<ObjectHandle, navigation::NavAttachedLevel>& dropped) noexcept {
-    navigation::NavLevelDataState& state = *levelData_;
-    world_->ForEachLevel([&](ObjectHandle level) noexcept {
-        for (const ObjectHandle known : state.levelsWithoutData) {
-            if (known == level) {
-                return;
-            }
-        }
-
-        // 내려가는 레벨은 OnLevelRemoving이 이미 지나 기록을 지울 때가 없다.
-        const Result<bool> leaving = world_->IsLevelPendingDestroy(level);
-        const bool counts = level != adopting && leaving && !leaving.Value() &&
-                            (dropped.Find(level) != nullptr ||
-                             !navigation::LevelAssetOf(*world_, level).IsNull()) &&
-                            !navigation::IsCellLevel(*world_, level) &&
-                            !state.levelsWithoutArea.Contains(level);
-        if (counts && !state.levelsWithoutData.TryPushBack(level)) {
-            WarnLevelWithoutData(level);
-        }
-    });
 }
 
 void NavigationWorldSubsystem::DropNavigation() noexcept {

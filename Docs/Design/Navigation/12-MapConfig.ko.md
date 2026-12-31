@@ -80,10 +80,10 @@ World Subsystem은 맵을 읽기 전에 초기화되므로 `Initialize`는 맵 �
 
 **게임·Tryout World**는 플레이 전에만 적용한다.
 1. WorldSettings listener. 맵 열기는 예약(`ReserveMainLevel`) → Director → 편입이므로 보통 여기서 정해진다.
-2. `OnLevelAdopting`의 맨 앞. 예약 없이 주 Level을 편입하면 listener보다 레벨 데이터가 먼저 온다. 이때 주 Level은 이미 정해져 있어 새 값이 보인다. 따라서 주 Level과 그 뒤 레벨의 데이터는 늘 맵 설정 뒤에 붙는다. 주 Level보다 먼저 편입한 레벨이 있고 새 설정이 agent나 갱신 방식을 바꾸면, 먼저 붙인 데이터는 떼고 데이터 없는 레벨로 센다(Warning). 이미 데이터 없는 레벨로 세던 것도 남긴다. 내려가는 중인 레벨은 세지 않는다.
+2. `OnLevelAdopting`의 맨 앞. 예약 없이 주 Level을 편입하면 listener보다 레벨 데이터가 먼저 온다. 이때 주 Level은 이미 정해져 있어 새 값이 보인다. 따라서 주 Level과 그 뒤 레벨의 데이터는 늘 맵 설정 뒤에 붙는다. 주 Level보다 먼저 편입한 레벨이 있으면 꺼진 agent의 몫만 떼고 켜진 agent의 몫을 장부에서 붙인다(12.7.5·12.7.6절). 데이터 없이 들어온 레벨은 계속 기억하고, 내려가는 중인 레벨은 세지 않는다.
 3. `OnWorldBeginPlay`의 맨 앞. 그 뒤로 고정한다.
 
-`Initialize`가 갱신 방식에 따라 만드는 것(`dynamic_`·`activeTiles_`·`levelData_`)은 `ConfigureGeneration(NavRuntimeGeneration)`으로 옮긴다. `Initialize`가 프로젝트 값으로 부르고, `strictlyStatic`이면 `ApplyMapSettings`가 `Static`으로 다시 부른다. invoker·link·custom link·관여 컴포넌트 장부는 `dynamic_` 밖에 있어 잃지 않는다. 미리 준 seed(`SetNavigationSeedLocations`)는 `dynamic_`을 다시 만들 때 옮긴다(`Static`에서는 쓰이지 않는다). 대기 중인 비동기 경로 요청이 고른 agent가 꺼지면 켜진 agent로 다시 고른다. `strictlyStatic`이 invoker 둘레만 짓기를 끄면 등록된 invoker가 쓰이지 않는다고 한 번 알린다(Warning).
+`Initialize`가 갱신 방식에 따라 만드는 것(`dynamic_`·`activeTiles_`·`levelData_`)은 `ConfigureGeneration(NavRuntimeGeneration)`으로 옮긴다. `Initialize`가 프로젝트 값으로 부르고, `strictlyStatic`이면 `ApplyMapSettings`가 `Static`으로 다시 부른다. invoker·link·custom link·관여 컴포넌트 장부는 `dynamic_` 밖에 있어 잃지 않는다. `levelData_`는 앞뒤 방식이 모두 레벨 데이터를 붙이면 그대로 둔다. 미리 준 seed(`SetNavigationSeedLocations`)는 agent만 바뀌면 그대로 남는다(`Static`에서는 쓰이지 않는다). 대기 중인 비동기 경로 요청이 고른 agent가 꺼지면 켜진 agent로 다시 고른다. `strictlyStatic`이 invoker 둘레만 짓기를 끄면 등록된 invoker가 쓰이지 않는다고 한 번 알린다(Warning).
 
 플레이 중에 바뀐 값은 적용하지 않는다. 주 Level이 있는 설정으로 바뀌었고 값이 다르면 그 설정 객체마다 Warning을 한 번 낸다. 예약한 주 Level의 설정도 주 Level의 것으로 본다(편입 때는 유효 설정이 그대로라 알림이 다시 오지 않는다). 같은 World에서 주 맵을 바꾸는 호스트(8.2절 ND65)는 두 맵의 설정이 같아야 한다. 다른 설정을 받는 일은 NV12b다.
 
@@ -157,14 +157,17 @@ agent를 나중에 켜려면 레벨마다 무엇을 가졌는지 알아야 한�
 
 byte를 쥐는 규칙:
 - 빌린 byte(패키지에서 바로 읽은 것)는 늘 쥔다. 레벨이 내려갈 때까지 유효하고 메모리가 더 들지 않는다.
-- 가져온 byte는 프로젝트에 있는 agent 가운데 붙이지 않은 몫이 있을 때만 쥔다. 모두 붙이면 놓는다. 한 번 붙였다가 끈 agent도 붙이지 않은 몫으로 센다.
-- 갱신 방식이 `Dynamic`인 World와, 프로젝트가 막아 navigation이 없는 클라이언트는 가져온 byte를 쥐지 않는다.
+- 플레이 전에는 가져온 byte도 모두 쥔다. 주 Level의 설정이 agent나 갱신 방식을 바꿀 수 있기 때문이다. `OnWorldBeginPlay`가 아래 규칙대로 놓는다. 그동안만 tile 메모리가 두 벌이다.
+- 플레이 중에는 꺼진 agent의 몫이 있을 때만 가져온 byte를 쥔다. 켜진 agent의 몫은 이미 붙었거나 붙일 수 없는 것이다. 줄에서 나눠 붙는 셀은 다 붙을 때까지 쥔다.
+- 플레이 중인 `Dynamic` World와, 프로젝트가 막아 navigation이 없는 클라이언트는 가져온 byte를 쥐지 않는다.
+
+붙이지 못한 몫(지문이 다름, 손상)은 agent bit에서 뺀다. 쓸 몫이 하나도 없는 레벨은 데이터 없음이 된다. 새 주 데이터를 편입하면 앞 맵의 주 데이터와 셀도 데이터 없음이 된다.
 
 저장은 켜진 agent만 쓰므로 보통 맵에는 붙이지 않은 몫이 없다.
 
-레벨 데이터가 꺼진 agent의 것뿐이면 붙이기 결과를 새 값 `Kept`로 한다. "쓸 데이터가 없음" Warning을 내지 않고 `levelsWithoutData`에도 넣지 않는다. 다음 Tick에 자기 Actor가 그 agent를 켤 레벨이 다시 저장하라는 말을 듣지 않게 한다.
+레벨 데이터가 꺼진 agent의 것뿐이면 붙이기 결과를 새 값 `Kept`로 한다. "쓸 데이터가 없음" Warning은 바로 내지 않는다. 다음 Tick에 자기 Actor가 그 agent를 켤 레벨이 다시 저장하라는 말을 듣지 않게 한다. 그때까지 켜지지 않으면 한 번 알린다(플레이 전이면 데이터 World로 시작할 때). 조용한 구멍을 남기지 않는다.
 
-**데이터 World**는 데이터를 붙이는 갱신 방식이면서 장부에 한 덩어리나 주 데이터가 하나라도 있는 World다. byte를 놓았어도 같다. 형상으로 지을지는 붙은 레벨 수가 아니라 이것으로 정한다. 모든 agent를 껐다 켜도 데이터 World가 형상 World로 바뀌지 않는다.
+**데이터 World**는 데이터를 붙이는 갱신 방식이면서 장부에 **켜진 agent의** 한 덩어리나 주 데이터가 하나라도 있는 World다. byte를 놓았어도 같다. 켜진 agent의 데이터가 하나도 없으면 형상으로 짓는다(맵이 고른 agent로 다시 저장하지 않은 맵도 길이 있다). 형상으로 지을지는 붙은 레벨 수가 아니라 이것으로 정한다. 모든 agent를 껐다 켜도 데이터 World가 형상 World로 바뀌지 않는다.
 
 ### 12.7.6 agent를 끄고 켜기
 
@@ -180,10 +183,10 @@ byte를 쥐는 규칙:
 2. 데이터를 붙이는 World: 장부에서 그 agent의 몫을 편입 차례로 붙인다. 셀로 나눈 맵은 주 데이터가 먼저고, 올라온 셀은 셀 줄에 넣는다.
 
 켠 뒤:
-- `DynamicModifiersOnly`: 붙인 좌표를 모두 다시 짓게 한다. 저장한 tile은 플레이 중에 바뀐 modifier를 모른다. 셀로 나눈 agent는 `streamed.allChanged`를 세워 나중에 오는 셀도 다시 짓는다. 바뀐 좌표 목록은 agent가 켜져 있던 동안만 쌓이기 때문이다.
-- 장부의 레벨 가운데 데이터에 그 agent가 없거나, 있었지만 byte를 놓은 레벨을 하나씩 Warning으로 알린다. 걷는 영역이 없는 레벨, 셀, 패키지에서 오지 않은 데이터 없는 레벨은 뺀다.
+- `DynamicModifiersOnly`: 붙인 좌표를 모두 다시 짓게 한다. 저장한 tile은 플레이 중에 바뀐 modifier를 모른다. 셀로 나눈 agent는 주 데이터가 적은 좌표를 모두 바뀐 좌표(`streamed.changed`)에 넣어 나중에 오는 셀도 다시 짓는다. 바뀐 좌표 목록은 agent가 켜져 있던 동안만 쌓이기 때문이다.
+- 장부의 레벨 가운데 데이터에 그 agent가 없거나, 있었지만 byte를 놓은 레벨을 하나씩 Warning으로 알린다. 걷는 영역이 없는 레벨, 몫이 없는 셀, 패키지에서 오지 않은 데이터 없는 레벨은 뺀다. 1에서 형상으로 지었으면 그 영역이 이미 들어 있으므로 알리지 않는다.
 
-**나중에 붙이는 함수**는 `AttachLevel`을 다시 부르지 않는다. 그 함수는 이미 적힌 레벨을 거부하고, 주 데이터면 모든 셀을 떼고 앞 맵을 잊는다. 새 함수 `AttachLevelAgentLater(level, agent)`는 있는 기록에 몫을 더하고, 장부의 차례를 쓰고, 맵 교체 단계를 하지 않는다. 쌓기는 `order`를 보고 제자리에 넣는다. `NavCellWork`는 기록의 몫을 번호 짝이 아니라 agent로 찾는다. 지금 짝(`parts[i]`와 `sources[i]`)은 몫을 더하거나 빼면 다른 agent의 tile을 붙인다.
+**나중에 붙이는 함수**는 `AttachLevel`을 다시 부르지 않는다. 그 함수는 이미 적힌 레벨을 거부하고, 주 데이터면 모든 셀을 떼고 앞 맵을 잊는다. 새 함수 `AttachLevelAgentsLater(level, agents)`는 있는 기록에 몫을 더하고, 장부의 차례를 쓰고, 맵 교체 단계를 하지 않는다. 쌓기는 `order`를 보고 제자리에 넣는다. `NavCellWork`는 기록의 몫을 번호 짝이 아니라 agent로 찾는다. 지금 짝(`parts[i]`와 `sources[i]`)은 몫을 더하거나 빼면 다른 agent의 tile을 붙인다.
 
 **navigation이 없던 World가 켜짐**: BeginPlay의 뒷부분을 `StartNavigation`으로 떼어 함께 쓴다. 데이터 World면 장부에서 붙이고, 아니면 형상으로 짓는다. 지금 `TickNavMeshes`는 `built_`가 거짓이면 바로 돌아가므로, 이 일은 설정을 적용하는 자리에서 한다. `DynamicModifiersOnly`의 색인도 그때 채운다.
 
@@ -222,7 +225,7 @@ NV12a의 "다른 설정" Warning은 없앤다. 새 주 Level 없이 앞 주 Leve
 | 단계 | 내용 |
 | --- | --- |
 | NV12a(WT7) | `WorldNavigationSettings`, agent 고르기, 갱신 방식, 클라이언트 기본값. 구현, 미빌드 |
-| NV12b1 | 레벨 데이터 장부, agent 하나씩 끄고 켜기(플레이 전 포함), `Kept` |
+| NV12b1 | 레벨 데이터 장부, agent 하나씩 끄고 켜기(플레이 전 포함), `Kept`. 구현, 미빌드 |
 | NV12b2 | 덮어쓰기 Actor, 플레이 중 적용, 갱신 방식, 편집 World의 합집합 |
 | NV12b3 | 같은 World의 주 맵 바꾸기 |
 
@@ -236,7 +239,9 @@ NV12a 시험(`NavMapConfig_`, 고르기 표와 이름 pool은 `NavSubsystem_`, �
 - 편집 World: agent를 끄고 켜면 기다린 뒤 한 번 다시 짓는다. 경계를 움직여도 꺼진 agent 때문에 전체 다시 짓기가 일어나지 않는다(다시 짓기 수로 확인).
 - 플레이 중 필드를 씀: 바뀌지 않는다.
 - 예약 없이 주 Level을 편입함: 꺼진 agent의 레벨 데이터가 붙지 않는다. 프로젝트가 `Dynamic`이고 맵이 `strictlyStatic`이면 데이터가 붙는다.
-- 주 Level의 설정이 먼저 붙은 데이터를 버리게 함: 그 레벨과 데이터 없이 들어온 레벨을 한 번씩 알리고, 내려가는 레벨은 알리지 않는다. seed가 남아 그 둘레 tile부터 짓는다.
+- 주 Level의 설정이 agent를 끔: 먼저 붙은 데이터는 켜진 agent의 몫만 남는다. 갱신 방식만 바뀌면 데이터 없이 들어온 레벨을 한 번씩 알리고, 내려가는 레벨은 알리지 않는다. seed가 남아 그 둘레 tile부터 짓는다.
+- 주 Level의 설정이 agent나 navigation을 켬(NV12b1): 먼저 들어온 레벨의 데이터가 붙고 형상으로 짓지 않는다. 프로젝트가 `Dynamic`이고 맵이 정적이어도 같다. 미리 형상으로 지었으면 켠 agent만 더 짓는다.
+- 꺼진 agent의 데이터만 있는 레벨(NV12b1): 형상으로 짓는 World에서는 알리지 않고, 데이터 World에서는 시작할 때, 플레이 중에 들어오면 다음 Tick에 한 번 알린다.
 - agent를 끄기 전에 넣은 비동기 경로 요청: 켜진 agent가 답한다.
 - invoker를 등록한 뒤 `strictlyStatic`: Warning 한 번.
 - 플레이 중 설정이 다른 주 Level을 예약하고 편입함: Warning 한 번, 설정은 그대로다.
