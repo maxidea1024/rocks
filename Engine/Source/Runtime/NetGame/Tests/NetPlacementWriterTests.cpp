@@ -453,6 +453,7 @@ TEST(NetPlacementWriter_FailedAllocationsAreRetried) {
 TEST(NetPlacementWriter_FailedTakesGiveEverythingBack) {
     constexpr uint32 Count = 40;
     uint32 failures = 0;
+    uint32 unnoted = 0;
     // 목록 둘을 패스마다 바꿔 쓴다. 큰 것이 어느 쪽에 있어도 같다.
     for (const uint32 passes : {1u, 2u}) {
         bool reached = true;
@@ -484,7 +485,10 @@ TEST(NetPlacementWriter_FailedTakesGiveEverythingBack) {
             const bool taken = placements.Take().IsOk();
             reached = server.failing.Attempts() >= attempt;
             server.failing.DisableFailure();
-            CHECK(taken != reached);
+            // 두 번 꺼냈을 수 있는 것을 적을 자리가 없으면 꺼낸 채로 둔다. 그 패스는 한 단계씩
+            // 쓴다.
+            CHECK((taken || reached));
+            unnoted += taken && reached ? 1 : 0;
             Array<MovedActor> left(server.allocator);
             REQUIRE(world.TakeMovedActors(left));
             REQUIRE(left.Size() == (taken ? 0 : Count));
@@ -502,7 +506,7 @@ TEST(NetPlacementWriter_FailedTakesGiveEverythingBack) {
     }
 
     // 꺼낼 자리를 잡다가, 앞의 것에 이을 자리를 잡다가 모자랐다.
-    CHECK(failures >= 2);
+    CHECK((failures >= 4 && unnoted == 2));
 }
 
 // 많은 Actor를 한 번에 등록한 뒤에 그 목록들을 끝까지 쥐지 않는다. PlacedActor에는 따로 보내는
