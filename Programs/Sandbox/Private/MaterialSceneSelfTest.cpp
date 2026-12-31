@@ -61,6 +61,7 @@
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
+#include "MaterialSceneSurfaceTrace.h"
 #include "MaterialSceneTargetDraw.h"
 #include "MaterialSceneTerrain.h"
 #include "MaterialSceneTerrainBlend.h"
@@ -25746,6 +25747,36 @@ void RunTargetDrawContent(const char* name, graphics::Device& device, Allocator&
     RunTargetDrawScene(input, &Check);
 }
 
+// 장면 SP(MaterialSceneSurfaceTrace.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다. 머티리얼은
+// 장면이 manager에서 스스로 읽는다.
+void RunSurfaceTraceContent(graphics::Device& device, Allocator& allocator,
+                            render::RenderLane& lane, render::EngineRenderResources& resources,
+                            const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                            AssetManager& manager, const CookedManifest& manifest,
+                            Array<render::RenderHandle>& removals) noexcept {
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    SurfaceTraceSceneInput input;
+    input.device = &device;
+    input.allocator = &allocator;
+    input.lane = &lane;
+    input.engineShaders = resources.Shaders();
+    input.projectShaders = resources.ProjectShaders();
+    input.slots = &shaderHost.SharedConstantSlots();
+    input.gpuDesc.screenSpaceReflectionQuality = 0;
+    input.gpuDesc.builtinResources = content.builtins;
+    input.gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    input.gpuDesc.irisNormal = content.irisNormal;
+    input.gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    input.gpuDesc.depthPrepass = true;
+    input.assets = &manager;
+    input.manifest = &manifest;
+    // 엔진 기본 머티리얼이 늘 마지막이다.
+    input.defaultMaterial = materialAdds[materialAddCount - 1].desc;
+    input.removals = &removals;
+    RunSurfaceTraceScene(input, &Check);
+}
+
 // 장면 VT(MaterialSceneVirtualTexture.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
 // 머티리얼은 장면이 manager에서 스스로 읽는다.
 void RunVirtualTextureContent(const char* name, graphics::Device& device, Allocator& allocator,
@@ -36026,6 +36057,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (meshes && testContent && MaterialSceneSelected("TD")) {
                 RunTargetDrawContent(name, device, allocator, lane, resources, cooked.Host(),
                                      content, plane, manager, manifest, removals);
+            }
+
+            // 장면 SP(광선이 맞은 표면의 물리 재질 — MaterialSystem 21.11절): 맞은 그리기와 물리
+            // 재질 출력의 번호가 CPU로 아는 답과 같다.
+            if (testContent && MaterialSceneSelected("SP")) {
+                RunSurfaceTraceContent(device, allocator, lane, resources, cooked.Host(), content,
+                                       manager, manifest, removals);
             }
 
             // 장면 VT(런타임 가상 텍스처 — Docs/Design/VirtualTexture 7.9절 VT5e): 판마다 가상
