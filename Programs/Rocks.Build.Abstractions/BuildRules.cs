@@ -46,7 +46,33 @@ public sealed record BuildContext(string RootDirectory, string OutputDirectory,
 
 public abstract class ModuleRules
 {
+    /// <summary>
+    /// 시험과 벤치마크만 쓰는 모듈인가다(Docs/Design/BuildTargets 3.3절 BD62). true면 Program 타깃에만 들어가고, 실행 파일이 아닌 보통 모듈은
+    /// 의존할 수 없다. 제품에 요구하는 규칙(에디터에 보이는 필드의 범주, 번역할 문구 모으기)은 이 모듈을 건너뛴다. 규칙을 평가하지 않고 소스로
+    /// 읽는 도구도 있으므로 아래 한 줄 꼴로만 적는다.
+    /// <code>
+    /// protected override bool TestOnly =&gt; true;
+    /// </code>
+    /// </summary>
+    protected virtual bool TestOnly => false;
+
     public abstract NativeModuleInput Configure(BuildContext context);
+
+    /// <summary>
+    /// <see cref="Configure"/>의 결과에 규칙의 선언(<see cref="TestOnly"/>)을 더한 모듈 입력이다. <see cref="RuleLoader"/>가 부른다. Configure를
+    /// 새로 쓴 규칙도 선언을 잃지 않는다.
+    /// </summary>
+    /// <exception cref="ArgumentException">Configure가 선언 대신 입력의 TestOnly를 직접 채웠다.</exception>
+    public NativeModuleInput Evaluate(BuildContext context)
+    {
+        NativeModuleInput module = Configure(context);
+        if (module.TestOnly && !TestOnly)
+        {
+            throw new ArgumentException($"Module rule '{module.Name}' sets NativeModuleInput.TestOnly; declare 'protected override bool TestOnly => true;' instead.");
+        }
+
+        return module with { TestOnly = TestOnly };
+    }
 }
 
 // 리플렉션 메타데이터는 모듈이 소유한다(ModuleDirectory — 리플렉션 헤더는 빌드가 표지로 찾는다, Docs/Design/ReflectionFoundations.ko.md 1.10절). 타깃은 모듈만 고른다.

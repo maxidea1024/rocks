@@ -11,6 +11,8 @@ public sealed class GcSoak : CoreModuleRules
 
     protected override string ModuleName => "GcSoak";
 
+    protected override bool TestOnly => true;
+
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 

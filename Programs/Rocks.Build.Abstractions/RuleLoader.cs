@@ -437,7 +437,7 @@ public static class RuleLoader
     {
         try
         {
-            return Create<ModuleRules>(type).Configure(context);
+            return Create<ModuleRules>(type).Evaluate(context);
         }
         catch (Exception error)
         {
