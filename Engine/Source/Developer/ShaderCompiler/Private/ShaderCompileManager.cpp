@@ -16,6 +16,7 @@
 #include <ShaderCompiler/ShaderSourceCache.h>
 #include <ShaderCore/ShaderType.h>
 #include <ShaderCompiler/ShaderWorkerChannel.h>
+#include <ShaderCompiler/ShaderWorkerQueue.h>
 #include <Task/ParallelFor.h>
 #include <stdio.h>
 #include <string.h>
@@ -116,13 +117,14 @@ void ProvisionalJob(void* context, uint32) noexcept;
 
 struct ShaderCompileManager::State {
     explicit State(Allocator& allocator) noexcept
-        : allocator(allocator), channels(allocator), systemNames(allocator),
+        : allocator(allocator), queue(allocator), channels(allocator), systemNames(allocator),
           systemVersions(allocator), systemTools(allocator) {
     }
 
     Allocator& allocator;
+    // 모든 채널이 함께 쓰는 묶음 큐다(16.7절 SSD108). 채널보다 오래 산다.
+    ShaderWorkerQueue queue;
     Array<ShaderWorkerChannel*> channels;
-    usize nextChannel = 0;
     // 도구 조회 결과(system 도구 지문 — 세션에 한 번)다.
     bool queried = false;
     Array<String> systemNames;
@@ -251,6 +253,21 @@ uint32 DefaultShaderWorkerCount(uint32 logicalProcessors) noexcept {
     }
 
     return logicalProcessors > unused ? logicalProcessors - unused : 1;
+}
+
+Result<void> OrderShaderJobs(Span<const usize> sourceBytes, Array<usize>& order) noexcept {
+    order.Clear();
+    for (usize index = 0; index < sourceBytes.Size(); ++index) {
+        if (!order.TryPushBack(index)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    order.Sort([sourceBytes](usize left, usize right) noexcept {
+        return sourceBytes[left] != sourceBytes[right] ? sourceBytes[left] > sourceBytes[right]
+                                                       : left < right;
+    });
+    return Result<void>::Success();
 }
 
 Result<void> PlanShaderBatches(Span<const usize> sourceBytes, uint32 workers, uint32 maxBatchJobs,
@@ -406,7 +423,7 @@ Result<void> ShaderCompileManager::Start() noexcept {
         launch.worker = index;
         launch.keepInput = config_.keepInput;
         launch.testHooks = config_.testHooks;
-        if (auto started = channel->Start(launch, config_.channelHooks); !started) {
+        if (auto started = channel->Start(launch, config_.channelHooks, &state->queue); !started) {
             Shutdown();
             return started;
         }
@@ -824,6 +841,7 @@ private:
             return false;
         }
 
+        // 공유 큐를 거친다(어느 채널이 답해도 같다).
         state_.channels[0]->Run(bytes.View(), result);
         if (result.outcome != ShaderWorkerBatchOutcome::Completed) {
             return false;
@@ -1008,10 +1026,12 @@ private:
         return Result<void>::Success();
     }
 
-    // 미적중을 묶음으로 나눠(PlanShaderBatches — 16.4절 SSD82) 채널에 맡기고 기다린다.
+    // 미적중을 묶음으로 나눠(PlanShaderBatches — 16.4절 SSD82) 공유 큐에 맡기고 기다린다.
     Result<void> CompileMisses() noexcept {
         Allocator& allocator = state_.allocator;
         Array<usize> sourceBytes(allocator);
+        Array<usize> order(allocator);
+        Array<usize> orderedBytes(allocator);
         Array<uint32> sizes(allocator);
         for (const usize index : pending_) {
             if (!sourceBytes.TryPushBack(out_[index].preprocessed.text.ByteCount())) {
@@ -1019,8 +1039,18 @@ private:
             }
         }
 
+        if (auto ordered = OrderShaderJobs(sourceBytes.View(), order); !ordered) {
+            return ordered;
+        }
+
+        for (const usize position : order) {
+            if (!orderedBytes.TryPushBack(sourceBytes[position])) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
         if (auto planned =
-                PlanShaderBatches(sourceBytes.View(), static_cast<uint32>(state_.channels.Size()),
+                PlanShaderBatches(orderedBytes.View(), static_cast<uint32>(state_.channels.Size()),
                                   config_.maxBatchJobs, config_.maxBatchSourceBytes, sizes);
             !planned) {
             return planned;
@@ -1040,7 +1070,7 @@ private:
             }
 
             for (uint32 item = 0; item < size; ++item) {
-                if (!batch->jobs.TryPushBack(pending_[cursor++])) {
+                if (!batch->jobs.TryPushBack(pending_[order[cursor++]])) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
             }
@@ -1053,18 +1083,23 @@ private:
             }
         }
 
-        // 채널에 돌아가며 맡긴다.
+        // 한꺼번에 맡긴다. 빈 채널이 앞에서부터 가져간다.
+        Array<ShaderWorkerTicket*> tickets(allocator);
+        if (!tickets.TryReserve(batches_.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         for (Batch* batch : batches_) {
             batch->ticket.request = batch->request.View();
             batch->ticket.out = &batch->result;
             batch->ticket.progress.job = &ProvisionalJob;
             batch->ticket.progress.context = this;
             batch->ticket.cancel = control_.cancel;
-            ShaderWorkerChannel& channel =
-                *state_.channels[state_.nextChannel++ % state_.channels.Size()];
-            (void)AtomicFetchAdd(&state_.batches, 1u);
-            channel.Post(batch->ticket);
+            (void)tickets.TryPushBack(&batch->ticket);
         }
+
+        (void)AtomicFetchAdd(&state_.batches, static_cast<uint64>(tickets.Size()));
+        state_.queue.Post(tickets.View());
 
         for (Batch* batch : batches_) {
             ShaderWorkerChannel::Wait(batch->ticket);

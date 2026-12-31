@@ -24,8 +24,11 @@
 // - 조정: Compile을 부른 스레드가 조정한다(너겟 요청을 시작하고 기다린다). 그 스레드는 너겟 요청의
 //   scheduler worker가 아니어야 한다(NuggetRequest.h 계약). 결과는 job 순서 그대로다.
 // - 워커 풀: 채널 workerCount개(기본 DefaultShaderWorkerCount — ShaderSystem 16.4절 SSD82). 워커는
-//   첫 묶음에서 띄운다(찬 캐시는 워커 0개). 미적중은 PlanShaderBatches로 나눈다(회차마다
-//   min(ceil(남은 job / 채널 수), maxBatchJobs)개, 원문 합 maxBatchSourceBytes가 일찍 닫는다).
+//   첫 묶음에서 띄운다(찬 캐시는 워커 0개). 미적중은 전처리 원문이 큰 것부터 PlanShaderBatches로
+//   나누고(회차마다 min(ceil(남은 job / 채널 수), maxBatchJobs)개, 원문 합 maxBatchSourceBytes가
+//   일찍 닫는다), 채널이 함께 쓰는 큐(ShaderWorkerQueue)에서 빈 채널이 하나씩 가져간다(16.7절).
+// - 한 관리자의 Compile·CompileNow는 한 번에 하나다. 여러 스레드가 쓰면 부르는 쪽이 차례를 세운다.
+//   Progress는 도는 동안 아무 스레드에서나 불러도 된다.
 // - 작업 디렉터리: `<workRoot>/<PID>/<n>/`. 시작할 때 자기 `<PID>`를 비우고, 다른 `<PID>` 가운데 그
 //   프로세스가 살아 있지 않은 것을 지운다(PID 재사용으로 살아 보이는 것은 남긴다 — SC4).
 // - 너겟: bucket shader, key = job 키. 값 0(Code)이 없는 적중은 손상으로 다시 컴파일한다.
@@ -64,7 +67,9 @@ namespace rocks::shader {
 // 워커 묶음 상한이다(UE BaseEngine.ini [DevOptions.Shaders] MaxShaderJobBatchSize — ShaderSystem
 // 16.4절 SSD82. 워커는 채널마다 살아 있으므로 묶음 크기는 메시지 파일 수만 바꾼다).
 inline constexpr uint32 DefaultShaderBatchJobs = 10;
-inline constexpr usize DefaultShaderBatchSourceBytes = usize{4} * 1024 * 1024;
+// 묶음 하나의 전처리 원문 합 상한이다. 직접광 전체를 담은 원문(280 KiB쯤)이 늘 혼자 묶음이 되는
+// 값이다. 작은 원문은 여럿이 묶인다(16.7절 SSD109).
+inline constexpr usize DefaultShaderBatchSourceBytes = usize{256} * 1024;
 // 너겟 일괄 요청 하나의 항목 상한이다(10절 개정 90). 요청은 항목마다 작업 하나를 내므로 스케줄러
 // 기본 한도(WorkerSchedulerConfig::maxInFlight 256)보다 작아야 한다.
 inline constexpr usize ShaderNuggetRequestItems = 128;
@@ -116,6 +121,14 @@ MakeShaderCompileCounterSink(ProgressCounter& counter) noexcept;
 // commandlet·빌드 머신에서 코어를 더 쓰지만 Rocks는 여러 세션이 한 기계를 나눠 쓰므로 모든 호스트가
 // 같은 규칙이다 (더 쓰려면 ShaderCompileManagerConfig::workerCount). 예: 20 → 10, 8 → 5, 4 → 3.
 ROCKS_SHADERCOMPILER_API uint32 DefaultShaderWorkerCount(uint32 logicalProcessors) noexcept;
+
+// job을 워커에 보낼 순서다(16.7절 SSD109): 전처리 원문이 큰 것부터이고 같으면 원래 순서다. order는
+// sourceBytes의 색인 목록이다. 원문 크기는 걸릴 시간의 어림이다. 오래 걸리는 job을 먼저 시작해야
+// 끝에 워커 하나만 남아 도는 시간이 짧다. 어림이 틀려도 결과는 같다. 오류: 할당 실패 OutOfMemory.
+//
+// 사용 예: sourceBytes {3, 9, 3} → order {1, 0, 2}.
+ROCKS_SHADERCOMPILER_API Result<void> OrderShaderJobs(Span<const usize> sourceBytes,
+                                                      Array<usize>& order) noexcept;
 
 // 미적중 job(원문 byte 수 sourceBytes, 순서 그대로)을 묶음 크기 목록 sizes로 나눈다(SSD82, UE
 // ShaderCompilerThreadRunnable.cpp NumJobsPerWorker·Min3): 한 회차는 묶음 workers개이고 회차 시작의

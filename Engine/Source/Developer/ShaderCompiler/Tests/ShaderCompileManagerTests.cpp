@@ -207,6 +207,28 @@ TEST(ShaderCompileManager_PlansWorkersAndBatchesLikeUe) {
     REQUIRE(PlanShaderBatches(bytes.View(), 1, DefaultShaderBatchJobs, 5, sizes));
     CHECK(SameSizes(sizes, {1, 1}));
 
+    // 원문이 큰 것부터이고 같으면 원래 순서다(16.7절 SSD109).
+    Array<usize> order(TestAllocator());
+    bytes.Clear();
+    for (const usize size : {usize{60}, usize{300}, usize{60}, usize{400}, usize{300}}) {
+        REQUIRE(bytes.TryPushBack(size * 1024));
+    }
+
+    REQUIRE(OrderShaderJobs(bytes.View(), order));
+    REQUIRE(order.Size() == 5);
+    CHECK(order[0] == 3 && order[1] == 1 && order[2] == 4 && order[3] == 0 && order[4] == 2);
+    // 직접광만 한 원문은 기본 상한에서 혼자 묶음이 되고, 작은 원문은 함께 묶인다.
+    Array<usize> ordered(TestAllocator());
+    for (const usize index : order) {
+        REQUIRE(ordered.TryPushBack(bytes[index]));
+    }
+
+    REQUIRE(PlanShaderBatches(ordered.View(), 1, DefaultShaderBatchJobs,
+                              DefaultShaderBatchSourceBytes, sizes));
+    CHECK(SameSizes(sizes, {1, 1, 1, 2}));
+    REQUIRE(OrderShaderJobs(Span<const usize>(), order));
+    CHECK(order.IsEmpty());
+
     // 0 인자는 거부한다.
     CHECK(PlanShaderBatches(bytes.View(), 0, 1, 1, sizes).Error() == ErrorCode::InvalidArgument);
     CHECK(PlanShaderBatches(bytes.View(), 1, 0, 1, sizes).Error() == ErrorCode::InvalidArgument);
@@ -487,6 +509,13 @@ TEST(ShaderCompileManager_CompilesDeterministically) {
         CHECK(SameCode(second[index], first[index]));
     }
 
+    // 실패와 진단도 배분과 무관하게 job 순서로 같다.
+    REQUIRE(second.Size() == first.Size());
+    for (usize index = 0; index < first.Size(); ++index) {
+        CHECK(second[index].status == first[index].status);
+        CHECK(second[index].diagnostics.View() == first[index].diagnostics.View());
+    }
+
     CHECK(secondProgress.total == 9 && secondProgress.completed == 7 &&
           secondProgress.failed == 2 && secondProgress.provisional == 0 &&
           secondProgress.batches == 7 && secondProgress.workersStarted == 3);
@@ -720,6 +749,124 @@ TEST(ShaderCompileManager_UsesTheNuggetCacheWhenTheSchedulerIsFull) {
     REQUIRE(scheduler.Shutdown());
 }
 
+// 붙든 워커를 푸는 gate다. sink가 나머지 job의 완료(잠정 완료 포함)를 다 받으면 풀린다.
+struct HeldUntilOthersFinish {
+    // 풀리지 않는 경우(남은 묶음이 붙든 채널에 갇힘)를 실패로 드러내는 상한이다. 정상 경로는
+    // 완료 이벤트로 바로 풀린다.
+    static constexpr uint32 GiveUpMilliseconds = 120'000;
+
+    explicit HeldUntilOthersFinish(uint64 others) noexcept : others(others) {
+    }
+
+    static void Finished(void* context, uint64 jobs) noexcept {
+        auto& self = *static_cast<HeldUntilOthersFinish*>(context);
+        if (self.finished.FetchAdd<platform::MemoryOrder::AcquireRelease>(jobs) + jobs >=
+            self.others) {
+            self.done.Signal();
+        }
+    }
+
+    static ShaderWorkerHeldAction Held(void* context, uint32, uint32, Span<const uint32>) noexcept {
+        auto& self = *static_cast<HeldUntilOthersFinish*>(context);
+        if (self.done.Wait(GiveUpMilliseconds) != platform::WaitResult::Signaled) {
+            self.gaveUp.Store<platform::MemoryOrder::Release>(1u);
+        }
+
+        return ShaderWorkerHeldAction::Release;
+    }
+
+    const uint64 others;
+    platform::Atomic<uint64> finished{0};
+    platform::Atomic<uint32> gaveUp{0};
+    platform::ManualResetEvent done;
+};
+
+// 워커 하나가 오래 걸리는 묶음을 도는 동안 나머지 워커가 남은 묶음을 모두 끝낸다(16.7절 SSD108).
+// 결과는 붙들지 않은 실행과 같다.
+TEST(ShaderCompileManager_FreeWorkersTakeTheRemainingBatches) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("managershare", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileManager_FreeWorkersTakeTheRemainingBatches: %s\n", skip);
+        }
+
+        return;
+    }
+
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    test.Jobs(jobs);
+    Array<ShaderCompileJobResult> expected(TestAllocator());
+    {
+        ShaderCompileManagerConfig config = test.Config("WorkPlain");
+        config.workerCount = 1;
+        ShaderCompileManager manager(config);
+        REQUIRE(manager.Start());
+        REQUIRE(manager.Compile(jobs.View(), expected));
+    }
+
+    // 붙들 job을 어디에 두어도 같다(보내는 순서의 앞과 뒤).
+    for (const usize heldJob : {usize{0}, jobs.Size() - 1}) {
+        Array<ShaderCompileJob> mixed(TestAllocator());
+        REQUIRE(mixed.TryAppend(jobs.View()));
+        mixed[heldJob].testHook = ShaderWorkerJobKind::Hold;
+        HeldUntilOthersFinish gate(jobs.Size() - 1);
+        ShaderCompileManagerConfig config = test.Config("WorkHeld");
+        config.workerCount = 2;
+        config.maxBatchJobs = 1;
+        config.testHooks = true;
+        config.channelHooks.held = &HeldUntilOthersFinish::Held;
+        config.channelHooks.context = &gate;
+        ShaderCompileManager manager(config);
+        REQUIRE(manager.Start());
+        ShaderCompileProgressSink sink;
+        sink.finished = &HeldUntilOthersFinish::Finished;
+        sink.context = &gate;
+        ShaderCompileControl control;
+        control.sinks = Span<const ShaderCompileProgressSink>(&sink, 1);
+        Array<ShaderCompileJobResult> results(TestAllocator());
+        REQUIRE(manager.Compile(mixed.View(), results, control));
+        CHECK(gate.gaveUp.Load<platform::MemoryOrder::Acquire>() == 0u);
+        REQUIRE(results.Size() == jobs.Size());
+        for (usize index = 0; index < jobs.Size(); ++index) {
+            if (index != heldJob) {
+                CHECK(results[index].status == ShaderCompileStatus::Success &&
+                      SameCode(results[index], expected[index]) &&
+                      results[index].diagnostics.View() == expected[index].diagnostics.View());
+            }
+        }
+
+        CHECK(manager.Progress().workersStarted == 2 && manager.Progress().batches == jobs.Size());
+    }
+}
+
+// 작은 컴파일을 되풀이해도 이미 띄운 워커를 다시 쓴다(번호가 작은 빈 채널 — 16.7절 SSD108).
+TEST(ShaderCompileManager_ReusesTheStartedWorker) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("managerreuse", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileManager_ReusesTheStartedWorker: %s\n", skip);
+        }
+
+        return;
+    }
+
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    test.Jobs(jobs);
+    ShaderCompileManagerConfig config = test.Config("Work");
+    config.workerCount = 3;
+    ShaderCompileManager manager(config);
+    REQUIRE(manager.Start());
+    for (usize index = 0; index < jobs.Size(); ++index) {
+        ShaderCompileJobResult result(TestAllocator());
+        REQUIRE(manager.CompileNow(jobs[index], result));
+        CHECK(result.status == ShaderCompileStatus::Success);
+    }
+
+    CHECK(manager.Progress().workersStarted == 1 && manager.Progress().batches == jobs.Size());
+}
+
 TEST(ShaderCompileManager_IsolatesFailingBatch) {
     ManagerCase test;
     const char* skip = nullptr;
@@ -733,7 +880,8 @@ TEST(ShaderCompileManager_IsolatesFailingBatch) {
 
     Array<ShaderCompileJob> jobs(TestAllocator());
     test.Jobs(jobs);
-    jobs[1].testHook = ShaderWorkerJobKind::Crash;
+    // 원문 크기가 같은 둘째 job이 뒤에 오므로 죽은 워커 뒤에 묶음이 늘 남는다.
+    jobs[0].testHook = ShaderWorkerJobKind::Crash;
     ShaderCompileManagerConfig config = test.Config("Work");
     config.workerCount = 1;
     config.maxBatchJobs = 1;
@@ -743,7 +891,7 @@ TEST(ShaderCompileManager_IsolatesFailingBatch) {
     Array<ShaderCompileJobResult> results(TestAllocator());
     REQUIRE(manager.Compile(jobs.View(), results));
     for (usize index = 0; index < jobs.Size(); ++index) {
-        if (index == 1) {
+        if (index == 0) {
             CHECK(results[index].status == ShaderCompileStatus::WorkerFailed &&
                   !results[index].diagnostics.IsEmpty() &&
                   !results[index].values.Has(ShaderNuggetValue::Code));
@@ -762,7 +910,7 @@ TEST(ShaderCompileManager_IsolatesFailingBatch) {
     ShaderCompileManager refusing(plain);
     REQUIRE(refusing.Start());
     ShaderCompileJobResult refused(TestAllocator());
-    REQUIRE(refusing.CompileNow(jobs[1], refused));
+    REQUIRE(refusing.CompileNow(jobs[0], refused));
     CHECK(refused.status == ShaderCompileStatus::InvalidJob);
 }
 
