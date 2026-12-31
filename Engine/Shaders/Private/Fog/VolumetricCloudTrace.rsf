@@ -494,8 +494,9 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
         float3 closestTransmittance = float3(1.0, 1.0, 1.0);
         float closestWeightedT = 0.0;
         float closestWeights = 0.0;
-        // 첫 표본 위치다(UE :796–805 — 주 view는 장면 픽셀 좌표·frame mod 8의 파란 잡음).
-        const uint2 noisePixel = uint2(svPosition.xy * cloudTraceMap.xy);
+        // 첫 표본 위치다(UE :796–805 — 주 view는 frame mod 8의 파란 잡음). UE는 장면 픽셀 좌표로 읽지만, 1/4
+        // 추적에서는 표를 네 칸씩 건너뛰어 이웃 텍셀의 값이 뭉친다. 추적 텍셀 좌표로 읽는다(44.5g절 VC8c 15).
+        const uint2 noisePixel = uint2(svPosition.xy);
         const float jitter = cloudTraceDepthMap.w != 0u ? BlueNoiseScalar(systemTextures_blueNoise, noisePixel, frameIndexMod8)
                                                         : VolumetricCloudFixedJitter;
         float t = tMin + jitter * stepCm;
