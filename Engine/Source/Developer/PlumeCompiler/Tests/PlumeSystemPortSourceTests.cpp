@@ -829,10 +829,10 @@ TEST(PlumeCompiler_PortNamespaceFlags) {
 }
 
 TEST(PlumeCompiler_RendererInfoGpuTarget) {
-    // 렌더러 정보 함수는 CPU만이다(9.14.2절): GPU 이미터의 호출은 대상 오류다. GPU 스크립트
-    // 컴파일은 PU9 전이라 지금은 요청 단계의 UnsupportedTarget 하나가 먼저 나와 포트 검사에 닿지
-    // 않는다(포트 대상 오류 PortFunctionTargetUnsupported는 PU9 시험 — 9.14.11절, 함수 대상 규칙은
-    // PlumeScriptPortCallTests의 GpuOnly, CPU만 등록은 PlumeRendererInfoPort 단위 시험).
+    // 렌더러 정보 함수는 CPU만이다(9.14.2절): GPU 이미터의 호출은 포트 대상 오류
+    // PortFunctionTargetUnsupported(subject 함수 이름)다. GPU 입자 단계 번역은 PU9b1부터 열려 포트
+    // 검사에 닿는다(08.27.1절, 9.14.11절 시험 줄 — 함수 대상 규칙은 PlumeScriptPortCallTests의
+    // GpuOnly, CPU만 등록은 PlumeRendererInfoPort 단위 시험).
     PortScriptEnv env;
     ScriptDoc doc(env);
     const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
@@ -847,7 +847,7 @@ TEST(PlumeCompiler_RendererInfoGpuTarget) {
     const PlumeScriptAttribute attributes[] = {{env.Intern("Particles.Count"), PlumeTypes::Int}};
     CHECK(OnlyMessage(
         doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes, {}, PlumeSimTarget::Gpu),
-        PlumeCompileMessageCode::UnsupportedTarget, ""));
+        PlumeCompileMessageCode::PortFunctionTargetUnsupported, "GetNumMeshes"));
     CHECK(doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes).succeeded);
 }
 

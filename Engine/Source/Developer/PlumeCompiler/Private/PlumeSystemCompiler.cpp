@@ -5,6 +5,7 @@
 #include "PlumeSystemBindings.h"
 #include "PlumeSystemEventChecks.h"
 #include "PlumeSystemEvents.h"
+#include "PlumeSystemGpuKernels.h"
 #include "PlumeSystemPorts.h"
 #include "PlumeSystemStatics.h"
 
@@ -170,7 +171,9 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
             }
         }
 
-        if (emitter.simTarget != PlumeSimTarget::Cpu) {
+        // GPU 이미터는 이벤트 처리기를 받지 않는다(UE와 같음 — 08.27.1절 1항). 이벤트 쓰기·포트
+        // 호출은 kernel을 만들 때 백엔드가 막는다.
+        if (emitter.simTarget != PlumeSimTarget::Cpu && !emitter.eventHandlers.IsEmpty()) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::UnsupportedTarget,
                                          emitter.name, emitter.id)) {
@@ -1241,6 +1244,13 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                                               emitter.id)) {
                     return Out::Failure(ErrorCode::OutOfMemory);
                 }
+            }
+        }
+
+        // GPU kernel(08.27.1절 3항): 결합·link가 끝나 IR과 uniform 근원이 정해진 뒤 만든다.
+        if (SystemCompileNoErrors(result)) {
+            if (auto kernels = detail::PlumeComposeGpuKernels(request, result); !kernels) {
+                return Out::Failure(kernels.Error());
             }
         }
     }

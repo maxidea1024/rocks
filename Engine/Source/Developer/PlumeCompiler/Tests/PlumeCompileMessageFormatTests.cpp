@@ -171,10 +171,23 @@ TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
         CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
     }
 
-    // 포트 code 뒤에는 폐기 호출 경고(ScriptDeprecated — 09.21.14절 PUD393) 하나만 있다.
-    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::ScriptDeprecated) + 1);
+    // 포트 code 뒤에는 폐기 호출 경고(ScriptDeprecated — 09.21.14절 PUD393)와 GPU 실행 전 경고
+    // (GpuSimulationNotAvailable — 08.27.1절)만 있다.
+    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::GpuSimulationNotAvailable) + 1);
+    CHECK(static_cast<uint32>(Code::GpuSimulationNotAvailable) ==
+          static_cast<uint32>(Code::ScriptDeprecated) + 1);
     CHECK(static_cast<uint32>(Code::ScriptDeprecated) ==
           static_cast<uint32>(Code::PortCompileTagPrefixMissing) + 1);
+}
+
+TEST(PlumeCompiler_CompileMessageFormatGpuSimulationNotAvailable) {
+    // GPU 실행 전 경고 문구 golden이다(08.27.1절 8항 — Warning, subject 이미터 이름).
+    using Code = PlumeCompileMessageCode;
+    CHECK(PlumeCompileMessageSeverity(Code::GpuSimulationNotAvailable) ==
+          PlumeCompileSeverity::Warning);
+    CHECK(FormatResolved(Code::GpuSimulationNotAvailable, "Sparks").View() ==
+          "Emitter Sparks uses GPU simulation, which does not run yet; the emitter is disabled at "
+          "run time");
 }
 
 } // namespace rocks::plume_compiler_test

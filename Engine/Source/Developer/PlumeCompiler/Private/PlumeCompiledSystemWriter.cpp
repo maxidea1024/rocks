@@ -246,7 +246,7 @@ struct CompiledWriteSections {
           systemLayout(allocator), parameterLayouts(allocator), liveConstants(allocator),
           stats(allocator), eventGenerators(allocator), eventHandlers(allocator),
           emitterOrder(allocator), staticVariables(allocator), portBindings(allocator),
-          portSources(allocator), compileTags(allocator) {
+          portSources(allocator), compileTags(allocator), gpuKernels(allocator) {
     }
 
     Array<uint8> systemScripts;
@@ -263,6 +263,7 @@ struct CompiledWriteSections {
     Array<uint8> portBindings;
     Array<uint8> portSources;
     Array<uint8> compileTags;
+    Array<uint8> gpuKernels;
 };
 
 Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
@@ -568,6 +569,63 @@ Result<void> CompiledWriteCompileTags(const PlumeCompiledSystem& compiled,
     return writer.Status();
 }
 
+// GPU kernel 표지 bit다(08.27.3절).
+constexpr uint16 CompiledWriteGpuIds = 1u << 0;
+constexpr uint16 CompiledWriteGpuCompaction = 1u << 1;
+constexpr uint16 CompiledWriteGpuNoise = 1u << 2;
+constexpr uint16 CompiledWriteGpuRandom = 1u << 3;
+
+void CompiledWriteGpuThreads(ByteWriter& writer,
+                             Span<const PlumeGpuThreadUniform> threads) noexcept {
+    writer.WriteU32LE(static_cast<uint32>(threads.Size()));
+    for (const PlumeGpuThreadUniform& thread : threads) {
+        writer.WriteU16LE(thread.slot);
+        writer.WriteU8(static_cast<uint8>(thread.value));
+        writer.WriteU8(0);
+    }
+}
+
+// GPU kernel 구역이다(Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md 8.27.3절 —
+// 이미터 차례, kernel이 하나도 없으면 쓰지 않는다).
+Result<void> CompiledWriteGpuKernels(const PlumeCompiledSystem& compiled,
+                                     CompiledWriteSections& sections) noexcept {
+    uint32 count = 0;
+    for (const PlumeCompiledEmitter& emitter : compiled.emitters) {
+        count += emitter.hasGpuKernel ? 1u : 0u;
+    }
+
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    ByteWriter writer(sections.gpuKernels);
+    writer.WriteU32LE(count);
+    for (usize index = 0; index < compiled.emitters.Size(); ++index) {
+        const PlumeCompiledEmitter& emitter = compiled.emitters[index];
+        if (!emitter.hasGpuKernel) {
+            continue;
+        }
+
+        const PlumeGpuKernelInfo& info = emitter.gpuKernel.info;
+        const uint16 flags = (info.usesIds ? CompiledWriteGpuIds : 0) |
+                             (info.usesCompaction ? CompiledWriteGpuCompaction : 0) |
+                             (info.usesNoise ? CompiledWriteGpuNoise : 0) |
+                             (info.usesRandom ? CompiledWriteGpuRandom : 0);
+        writer.WriteU32LE(static_cast<uint32>(index));
+        writer.WriteU16LE(info.floatComponents);
+        writer.WriteU16LE(info.intComponents);
+        writer.WriteU16LE(info.halfComponents);
+        writer.WriteU16LE(flags);
+        writer.WriteU32LE(info.spawnUniformSlots);
+        writer.WriteU32LE(info.updateUniformSlots);
+        CompiledWriteGpuThreads(writer, emitter.gpuSpawnThreads.View());
+        CompiledWriteGpuThreads(writer, emitter.gpuUpdateThreads.View());
+        CompiledWriteText(writer, emitter.gpuKernel.source.View());
+    }
+
+    return writer.Status();
+}
+
 // 포트 근원 구역이다(09.9.4절 — portBindings와 함께 있거나 함께 없다).
 Result<void> CompiledWritePortSources(const PlumeCompiledSystem& compiled,
                                       CompiledWriteSections& sections) noexcept {
@@ -706,6 +764,10 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         return written;
     }
 
+    if (auto written = CompiledWriteGpuKernels(compiled, sections); !written) {
+        return written;
+    }
+
     const PlumeCompiledSectionView views[] = {
         {PlumeCompiledSection::SystemScripts, sections.systemScripts.View()},
         {PlumeCompiledSection::EmitterScripts, sections.emitterScripts.View()},
@@ -720,7 +782,8 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         {PlumeCompiledSection::EmitterOrder, sections.emitterOrder.View()},
         {PlumeCompiledSection::StaticVariables, sections.staticVariables.View()},
         {PlumeCompiledSection::PortSources, sections.portSources.View()},
-        {PlumeCompiledSection::CompileTags, sections.compileTags.View()}};
+        {PlumeCompiledSection::CompileTags, sections.compileTags.View()},
+        {PlumeCompiledSection::GpuKernels, sections.gpuKernels.View()}};
     if (auto written = WritePlumeCompiledSystem(Span<const PlumeCompiledSectionView>(views), out);
         !written) {
         return written;

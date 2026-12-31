@@ -5,9 +5,11 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Plume/PlumeDataSetLayout.h>
+#include <Plume/PlumeGpuThreadUniform.h>
 #include <PlumeCompiler/PlumeCompiledEventGenerator.h>
 #include <PlumeCompiler/PlumeCompiledEventHandler.h>
 #include <PlumeCompiler/PlumeCompiledScript.h>
+#include <PlumeCompiler/PlumeGpuKernel.h>
 
 // 시스템 합성 결과의 이미터 slot 하나다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md PU4e2 결과).
@@ -24,6 +26,9 @@
 //   eventHandlers 차례 — 같은 번호가 짝, 08.21.3절). 비활성 이미터면 비어 있다.
 // - eventGenerators: 입자 생성·갱신이 쓰는 이벤트 생성기다(이름 바이트 차례). 두 스크립트가 모두
 //   성공했을 때만 채운다.
+// - hasGpuKernel·gpuKernel·gpuSpawnThreads·gpuUpdateThreads: GPU 이미터의 시뮬레이션 kernel과
+//   그 thread uniform 표다(Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md
+//   8.27.1절 6항). 켜진 GPU 이미터이고 결과에 Error가 없을 때만 있다.
 //
 // 수명: 값 타입이다(옮길 수 있고 복사할 수 없다). Name은 요청 등록표 pool의 이름이다.
 namespace rocks {
@@ -48,6 +53,10 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledEmitter {
     Array<PlumeCompiledScript> eventHandlerScripts;
     Array<PlumeCompiledEventHandler> eventHandlers;
     Array<PlumeCompiledEventGenerator> eventGenerators;
+    bool hasGpuKernel = false;
+    PlumeGpuKernel gpuKernel;
+    Array<PlumeGpuThreadUniform> gpuSpawnThreads;
+    Array<PlumeGpuThreadUniform> gpuUpdateThreads;
 };
 
 } // namespace rocks

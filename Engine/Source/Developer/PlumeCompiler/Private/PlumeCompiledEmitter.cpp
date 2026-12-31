@@ -9,7 +9,9 @@ PlumeCompiledEmitter::PlumeCompiledEmitter() noexcept
       spawnInfos(detail::PlumeCompilerAllocator()),
       eventHandlerScripts(detail::PlumeCompilerAllocator()),
       eventHandlers(detail::PlumeCompilerAllocator()),
-      eventGenerators(detail::PlumeCompilerAllocator()) {
+      eventGenerators(detail::PlumeCompilerAllocator()),
+      gpuSpawnThreads(detail::PlumeCompilerAllocator()),
+      gpuUpdateThreads(detail::PlumeCompilerAllocator()) {
 }
 
 } // namespace rocks

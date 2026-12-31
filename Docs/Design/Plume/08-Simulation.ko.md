@@ -147,3 +147,4 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.24 효과 생성 함수·효과 Actor·카탈로그(PU5h4)](08-Simulation/08.24-Pu5h4SpawnFunctions.ko.md)
 - [8.25 GPU 시뮬레이션 계획(PU9)](08-Simulation/08.25-Pu9GpuPlan.ko.md)
 - [8.26 PU9a HLSL 백엔드](08-Simulation/08.26-Pu9aHlslBackend.ko.md)
+- [8.27 PU9b1 GPU kernel 컴파일과 형식](08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md)

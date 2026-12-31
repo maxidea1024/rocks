@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
-#include <PlumeCompiler/PlumeGpuThreadUniform.h>
+#include <Plume/PlumeGpuThreadUniform.h>
 #include <PlumeCompiler/PlumeIrScript.h>
 
 // HLSL 백엔드 입력이다(Docs/Design/Plume/08-Simulation/08.26-Pu9aHlslBackend.ko.md 8.26.1절). 한

@@ -5,6 +5,7 @@
 #include <Core/Text/String.h>
 #include <Plume/PlumeCompiledEventGeneratorData.h>
 #include <Plume/PlumeCompiledEventHandlerData.h>
+#include <Plume/PlumeCompiledGpuKernelData.h>
 #include <Plume/PlumeCompiledScriptData.h>
 #include <Plume/PlumeDataSetLayout.h>
 
@@ -18,6 +19,9 @@
 // - eventHandlerScripts·eventHandlers: 처리기 차례로 짝인 처리기 스크립트(role ParticleEvent)와
 //   처리기다(Docs/Design/Plume/08-Simulation/08.21-Pu5gEvents.ko.md 8.21.4절).
 // - eventGenerators: 이 이미터가 쓰는 이벤트(이름 바이트 차례)다.
+// - hasGpuKernel·gpuKernel: GPU 이미터의 시뮬레이션 kernel이다(Docs/Design/Plume/08-Simulation/
+//   08.27-Pu9b1GpuCompileFormat.ko.md 8.27.3절 GpuKernels 구역). CPU 이미터는 hasGpuKernel이
+//   거짓이고 gpuKernel이 비어 있다.
 //
 // 사용 예:
 //   for (const PlumeCompiledEmitterData& emitter : data.emitters) {
@@ -46,6 +50,8 @@ struct ROCKS_PLUME_API PlumeCompiledEmitterData {
     Array<PlumeCompiledScriptData> eventHandlerScripts;
     Array<PlumeCompiledEventGeneratorData> eventGenerators;
     Array<PlumeCompiledEventHandlerData> eventHandlers;
+    bool hasGpuKernel = false;
+    PlumeCompiledGpuKernelData gpuKernel;
 };
 
 } // namespace rocks

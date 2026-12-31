@@ -434,6 +434,11 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
         return Loc("Plume.Compile.ScriptDeprecated",
                    "Function call \"{Name}\" is deprecated. No recommendation was provided.",
                    {.note = "Plume compile message. Name is the function call name."});
+    case PlumeCompileMessageCode::GpuSimulationNotAvailable:
+        return Loc("Plume.Compile.GpuSimulationNotAvailable",
+                   "Emitter {Name} uses GPU simulation, which does not run yet; the emitter is "
+                   "disabled at run time",
+                   {.note = "Plume compile message. Name is the emitter name."});
     case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
         return Loc("Plume.Compile.StaticVariableScriptsDiffer",
                    "Static variable {Name} has different values in system spawn and system update; "
@@ -645,6 +650,7 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::EmitterOrderCycle:
     case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
     case PlumeCompileMessageCode::ScriptDeprecated:
+    case PlumeCompileMessageCode::GpuSimulationNotAvailable:
         return PlumeCompileSeverity::Warning;
     case PlumeCompileMessageCode::OutputTagNotConstant:
         return PlumeCompileSeverity::Display;

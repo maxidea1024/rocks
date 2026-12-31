@@ -170,10 +170,14 @@ enum class PlumeCompileMessageCode : uint16 {
     // 09.21.14-Pu8g4fEngineSourceLibrary.ko.md PUD393 — UE NiagaraNodeFunctionCall Compile의
     // Warning): subject는 호출 이름, detail은 폐기 이유, suggestion은 추천 스크립트 경로다(문구는
     // 둘의 유무에 따라 UE 넷 중 하나).
-    ScriptDeprecated
+    ScriptDeprecated,
+    // GPU 이미터는 kernel까지 컴파일되지만 GPU 실행(PU9c) 전이라 런타임이 Disabled로 둔다
+    // (Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md 8.27.1절 8항 — subject는
+    // 이미터 이름, Warning). PU9c가 GPU 실행을 열 때 이 code를 내지 않는다.
+    GpuSimulationNotAvailable
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 107;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 108;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.
@@ -183,8 +187,8 @@ ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCo
 // ComparePositions까지), CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode, 결합
 // code 넷(ParameterNotProvided·EmitterStateNotWritten·SystemStateNotWritten·
 // LiveConstantTypeMismatch), DefaultPinLinkIgnored, EventSourceDisabled·EmitterOrderCycle·
-// StaticVariableScriptsDiffer·ScriptDeprecated는 Warning(결과는 성공할 수 있다),
-// OutputTagNotConstant는 Display(노드 기본값 — 실제 메시지는 노드 failureSeverity), 나머지는
+// StaticVariableScriptsDiffer·ScriptDeprecated·GpuSimulationNotAvailable은 Warning(결과는 성공할 수
+// 있다), OutputTagNotConstant는 Display(노드 기본값 — 실제 메시지는 노드 failureSeverity), 나머지는
 // Error다.
 ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
 PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;

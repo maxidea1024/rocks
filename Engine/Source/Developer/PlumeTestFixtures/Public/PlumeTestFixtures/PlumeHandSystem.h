@@ -109,6 +109,10 @@ inline constexpr uint64 HostSeed = 7;
 inline constexpr const char* DisabledTemplate = "System batch disabled: {Reason} ({Error})";
 inline constexpr const char* GpuTemplate =
     "Emitter {Name} uses GPU simulation, which is not supported yet; the emitter is disabled";
+// 설정 simTarget과 컴파일 GPU kernel 유무가 어긋남(08.27.4절).
+inline constexpr const char* GpuMismatchTemplate =
+    "Emitter {Name} simulation target does not match its compiled GPU kernel; the emitter is "
+    "disabled";
 inline constexpr const char* InterpolatedTemplate =
     "Emitter {Name} interpolated spawn setting does not match its compiled spawn script; it is "
     "disabled";

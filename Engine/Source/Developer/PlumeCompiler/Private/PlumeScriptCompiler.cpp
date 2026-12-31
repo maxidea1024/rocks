@@ -325,15 +325,10 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
         return Out::Success(Move(result));
     }
 
-    // 시스템·이미터 단계는 늘 CPU로 컴파일한다(UE 시스템 스크립트 — 요청 target을 보지 않는다).
-    if (!instance && request.target != PlumeSimTarget::Cpu) {
-        if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedTarget, StringView(),
-                                request.role)) {
-            return Out::Failure(ErrorCode::OutOfMemory);
-        }
-
-        return Out::Success(Move(result));
-    }
+    // 입자 단계는 GPU 대상도 같은 IR로 번역한다(GPU kernel은 시스템 합성이 그 IR로 만든다 —
+    // Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md 8.27.1절 2항). 대상은 포트
+    // 함수 대상 검사(PortFunctionTargetUnsupported)가 본다. 시스템·이미터 단계는 늘 CPU다(UE 시스템
+    // 스크립트 — 시스템 합성이 CPU로 요청한다).
 
     // 모으기 번역: 쓰는 속성과 모은 표를 모은다(메시지는 버린다). 코드 노드가 모른 맵 이름이
     // 모은 표나 쓴 속성에 생기면 그 표와 속성으로 다시 모은다(낮추는 차례에 매이지 않는다 —

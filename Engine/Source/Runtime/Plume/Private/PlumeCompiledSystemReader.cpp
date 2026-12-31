@@ -13,6 +13,8 @@
 #include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumeGpuThreadSelect.h>
+#include <Plume/PlumeGpuThreadValue.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
@@ -61,7 +63,8 @@ constexpr usize CompiledReadPortSuffixMinimum = 2;
 constexpr const char* CompiledReadSectionNames[PlumeCompiledSectionCount] = {
     "SystemScripts", "EmitterScripts", "ParticleLayouts",  "SystemLayout", "ParameterLayouts",
     "PortBindings",  "LiveConstants",  "RendererBindings", "Stats",        "EventGenerators",
-    "EventHandlers", "EmitterOrder",   "StaticVariables",  "PortSources",  "CompileTags"};
+    "EventHandlers", "EmitterOrder",   "StaticVariables",  "PortSources",  "CompileTags",
+    "GpuKernels"};
 
 Result<void> CompiledReadCorrupt(PlumeCompiledSection section, const char* cause) noexcept {
     Log::Error(LogPlume, "Compiled Plume system data is corrupt in {Section}: {Cause}",
@@ -2110,6 +2113,202 @@ Result<bool> CompiledReadPortSources(CompiledReadCursor& cursor, PlumeCompiledSy
     return Result<bool>::Success(true);
 }
 
+// GPU kernel 표지 bit다(08.27.3절).
+constexpr uint16 CompiledReadGpuIds = 1u << 0;
+constexpr uint16 CompiledReadGpuCompaction = 1u << 1;
+constexpr uint16 CompiledReadGpuNoise = 1u << 2;
+constexpr uint16 CompiledReadGpuRandom = 1u << 3;
+constexpr uint16 CompiledReadGpuFlags =
+    CompiledReadGpuIds | CompiledReadGpuCompaction | CompiledReadGpuNoise | CompiledReadGpuRandom;
+
+// thread uniform 표 하나다(8.27.4절). 읽은 표는 그 스크립트 uniform 표에서 같은 규칙
+// (PlumeSelectGpuThreadValue)으로 고른 slot 오름차순 표와 같아야 한다 — PU9c가 일반 uniform과
+// thread 값을 나누는 근거라 손상된 byte를 믿지 않는다.
+Result<bool> CompiledReadGpuThreads(CompiledReadCursor& cursor,
+                                    const PlumeCompiledScriptData& script, int32 emitter,
+                                    bool spawn, Array<PlumeGpuThreadUniform>& out) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (count > PlumeGpuThreadValueCount) {
+        return Result<bool>::Success(cursor.Fail("a GPU thread uniform table is too long"));
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        uint16 slot = 0;
+        uint8 value = 0;
+        uint8 reserved = 0;
+        if (!cursor.U16(slot) || !cursor.U8(value) || !cursor.U8(reserved)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (reserved != 0) {
+            return Result<bool>::Success(cursor.Fail("a reserved field is not zero"));
+        }
+
+        if (value >= PlumeGpuThreadValueCount) {
+            return Result<bool>::Success(cursor.Fail("a GPU thread uniform value is unknown"));
+        }
+
+        if (index > 0 && out[index - 1].slot >= slot) {
+            return Result<bool>::Success(
+                cursor.Fail("GPU thread uniform slots are not in increasing order"));
+        }
+
+        PlumeGpuThreadUniform entry;
+        entry.slot = slot;
+        entry.value = static_cast<PlumeGpuThreadValue>(value);
+        if (!out.TryPushBack(entry)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 같은 규칙으로 고른 칸이 모두 읽은 표에 있고, 읽은 표에 다른 칸이 없다.
+    usize matched = 0;
+    for (const PlumeCompiledUniformData& uniform : script.uniforms) {
+        PlumeGpuThreadValue value = PlumeGpuThreadValue::ExecutionCount;
+        if (!PlumeSelectGpuThreadValue(uniform.source, uniform.slotCount, emitter, spawn, value)) {
+            continue;
+        }
+
+        bool found = false;
+        for (const PlumeGpuThreadUniform& entry : out) {
+            found = found || (entry.slot == uniform.firstSlot && entry.value == value);
+        }
+
+        if (!found) {
+            return Result<bool>::Success(
+                cursor.Fail("a GPU thread uniform table misses a thread value"));
+        }
+
+        ++matched;
+    }
+
+    if (matched != out.Size()) {
+        return Result<bool>::Success(
+            cursor.Fail("a GPU thread uniform table names a slot that is not a thread value"));
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// GPU kernel 구역이다(Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md 8.27.3·
+// 8.27.4절). 스크립트·layout·stats를 읽은 뒤 부른다.
+Result<bool> CompiledReadGpuKernels(CompiledReadCursor& cursor,
+                                    PlumeCompiledSystemData& data) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (count == 0) {
+        return Result<bool>::Success(cursor.Fail("an empty section is present"));
+    }
+
+    int64 previous = -1;
+    for (uint32 kernelIndex = 0; kernelIndex < count; ++kernelIndex) {
+        uint32 emitterIndex = 0;
+        uint16 floats = 0;
+        uint16 ints = 0;
+        uint16 halves = 0;
+        uint16 flags = 0;
+        uint32 spawnSlots = 0;
+        uint32 updateSlots = 0;
+        if (!cursor.U32(emitterIndex) || !cursor.U16(floats) || !cursor.U16(ints) ||
+            !cursor.U16(halves) || !cursor.U16(flags) || !cursor.U32(spawnSlots) ||
+            !cursor.U32(updateSlots)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (static_cast<int64>(emitterIndex) <= previous || emitterIndex >= data.emitters.Size()) {
+            return Result<bool>::Success(cursor.Fail("a GPU kernel emitter is out of order"));
+        }
+
+        previous = emitterIndex;
+        PlumeCompiledEmitterData& emitter = data.emitters[emitterIndex];
+        // GPU kernel은 이벤트(처리기·쓰기)와 포트 호출을 받지 않는다(백엔드가 거부 — 8.27.4절).
+        if (!emitter.enabled || !emitter.eventHandlerScripts.IsEmpty() ||
+            !emitter.eventGenerators.IsEmpty() || !emitter.particleSpawn.externals.IsEmpty() ||
+            !emitter.particleUpdate.externals.IsEmpty() || !emitter.particleSpawn.ports.IsEmpty() ||
+            !emitter.particleUpdate.ports.IsEmpty()) {
+            return Result<bool>::Success(cursor.Fail(
+                "a GPU kernel belongs to a disabled emitter or one with events or port calls"));
+        }
+
+        const PlumeDataSetLayout& layout = emitter.particleLayout;
+        if (floats != layout.FloatComponentCount() || ints != layout.Int32ComponentCount() ||
+            halves != layout.HalfComponentCount()) {
+            return Result<bool>::Success(
+                cursor.Fail("GPU kernel components do not match the particle layout"));
+        }
+
+        if (spawnSlots != emitter.particleSpawn.stats.uniformCount ||
+            updateSlots != emitter.particleUpdate.stats.uniformCount) {
+            return Result<bool>::Success(
+                cursor.Fail("GPU kernel uniform slots do not match the scripts"));
+        }
+
+        const bool ids = (flags & CompiledReadGpuIds) != 0;
+        if ((flags & ~CompiledReadGpuFlags) != 0 || ids != emitter.persistentIds) {
+            return Result<bool>::Success(cursor.Fail("GPU kernel flags are not valid"));
+        }
+
+        PlumeCompiledGpuKernelData& kernel = emitter.gpuKernel;
+        kernel.floatComponents = floats;
+        kernel.intComponents = ints;
+        kernel.halfComponents = halves;
+        kernel.spawnUniformSlots = spawnSlots;
+        kernel.updateUniformSlots = updateSlots;
+        kernel.usesIds = ids;
+        kernel.usesCompaction = (flags & CompiledReadGpuCompaction) != 0;
+        kernel.usesNoise = (flags & CompiledReadGpuNoise) != 0;
+        kernel.usesRandom = (flags & CompiledReadGpuRandom) != 0;
+        const int32 own = static_cast<int32>(emitterIndex);
+        auto spawn = CompiledReadGpuThreads(cursor, emitter.particleSpawn, own, true,
+                                            kernel.spawnThreadUniforms);
+        if (!spawn || !spawn.Value()) {
+            return spawn;
+        }
+
+        auto update = CompiledReadGpuThreads(cursor, emitter.particleUpdate, own, false,
+                                             kernel.updateThreadUniforms);
+        if (!update || !update.Value()) {
+            return update;
+        }
+
+        StringView source;
+        if (!cursor.Text(source)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (source.IsEmpty()) {
+            return Result<bool>::Success(cursor.Fail("a GPU kernel source is empty"));
+        }
+
+        if (!kernel.source.TryAssign(source)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        emitter.hasGpuKernel = true;
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// GPU kernel 구역(선택)이다. 포트 결합까지 읽은 뒤 부른다(포트 호출 거부가 그 표를 본다).
+Result<void> CompiledReadGpuSection(const PlumeCompiledSections& sections,
+                                    PlumeCompiledSystemData& data) noexcept {
+    const Span<const uint8> gpuBytes = sections.Get(PlumeCompiledSection::GpuKernels);
+    if (gpuBytes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    CompiledReadCursor gpu(PlumeCompiledSection::GpuKernels, gpuBytes);
+    return CompiledReadFinish(CompiledReadGpuKernels(gpu, data), gpu);
+}
+
 Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
                              PlumeCompiledSystemData& data) noexcept {
     const PlumeCompiledSection required[] = {
@@ -2225,7 +2424,7 @@ Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
     }
 
     if (portBytes.IsEmpty()) {
-        return Result<void>::Success();
+        return CompiledReadGpuSection(sections, data);
     }
 
     Array<int32> slots(detail::PlumeAllocator());
@@ -2241,8 +2440,13 @@ Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
     }
 
     CompiledReadCursor sources(PlumeCompiledSection::PortSources, sourceBytes);
-    return CompiledReadFinish(CompiledReadPortSources(sources, data, scripts.View(), slots.View()),
-                              sources);
+    if (auto read = CompiledReadFinish(
+            CompiledReadPortSources(sources, data, scripts.View(), slots.View()), sources);
+        !read) {
+        return read;
+    }
+
+    return CompiledReadGpuSection(sections, data);
 }
 
 } // namespace

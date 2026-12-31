@@ -65,6 +65,9 @@ namespace rocks {
 // 27: 폐기 스크립트 호출 경고 ScriptDeprecated(09.21.14절 PUD393), 메시지 칸 detail·suggestion
 // (메시지 byte 판 3 — PUD397).
 // 28: 합친 static 변수 기록의 scriptsDiffer(10.19.4.3절 PU6d2 — 형식 판 11).
-inline constexpr uint32 PlumeCompilerVersion = 28;
+// 29: GPU 이미터 kernel(08.27절 PU9b1 — HLSL 백엔드 원문·thread uniform 표, 형식 판 12 GpuKernels
+// 구역), GPU 이미터의 UnsupportedTarget은 이벤트 처리기·백엔드 거부로 좁힘. HLSL 백엔드 원문이
+// 바뀌면 이 판을 함께 올린다.
+inline constexpr uint32 PlumeCompilerVersion = 29;
 
 } // namespace rocks
