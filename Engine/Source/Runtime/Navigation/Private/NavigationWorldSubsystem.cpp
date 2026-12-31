@@ -325,6 +325,7 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
     state.frozenInstancedGarbage = 0;
     state.geometryPending = false;
     state.relevantPending.Clear();
+    state.instancePending.Clear();
     state.frozenIndex.Deactivate();
     const bool freezes = generation == NavRuntimeGeneration::DynamicModifiersOnly;
     if (Result<void> activated = state.index.Activate(); !activated) {
@@ -355,6 +356,11 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
 
                 const navigation::NavIndexedElement element =
                     MakeElement(primitive, kind, geometry, range);
+                if (primitive.HasNavigationInstances() && !element.instanced) {
+                    // 아직 놓을 형상이 없다. 생기면 바뀜 통지가 온다(13.3절).
+                    return;
+                }
+
                 if (!freezes || kind != NavKind::Geometry) {
                     placed = PlaceElement(state.index, range.handle, element);
                     return;
@@ -1118,6 +1124,7 @@ void NavigationWorldSubsystem::DropFollowedElements() noexcept {
     state.frozenHeightfieldGarbage = 0;
     state.frozenInstancedGarbage = 0;
     state.geometryPending = false;
+    state.instancePending.Clear();
 }
 
 void NavigationWorldSubsystem::RetryOnNextTick(const char* when, ErrorCode error) noexcept {
@@ -1287,6 +1294,12 @@ void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcep
     // nav 관여 컴포넌트는 그 프레임 바뀜을 한 번에 모은다(2.7.1절 ND57 — dirty 처리 앞).
     ProcessPendingRelevant();
     if (fullRebuildRequested_) {
+        return;
+    }
+
+    // 인스턴스 메시의 표면도 그 프레임 바뀜을 한 번에 만든다. 남은 것이 있으면 그 형상 없이 tile을
+    // 짓지 않도록 다음 Tick을 기다린다(13.3절).
+    if (!ProcessPendingInstances(false) || fullRebuildRequested_) {
         return;
     }
 
@@ -2463,12 +2476,11 @@ Result<Color> NavigationWorldSubsystem::PolyOutline(uint32 agentIndex, NavPolyRe
     return Result<Color>::Success(navMesh->Areas().DrawColor(area.Value()));
 }
 
-void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& primitive,
-                                                          NavElementChange change) noexcept {
-    // 4.10절 NV4a3a: 색인을 고치고 바뀐 영역(이전·새 상자)을 쌓는다. Tick이 영역을 tile로 바꿔
-    // 다시 짓는다. 게임을 끝내는 중(EndPlay의 Actor 정리 — OnWorldEndPlay 전)의 통지는 버린다.
+bool NavigationWorldSubsystem::FollowsElementChange(PrimitiveComponent& primitive,
+                                                    NavElementChange change) noexcept {
+    // 게임을 끝내는 중(EndPlay의 Actor 정리 — OnWorldEndPlay 전)의 통지는 버린다.
     if (world_ != nullptr && world_->State() == WorldState::EndingPlay) {
-        return;
+        return false;
     }
 
     if (runtimeGeneration_ == NavRuntimeGeneration::Static) {
@@ -2484,11 +2496,18 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
                       primitive.Handle().slot);
         }
 
-        return;
+        return false;
     }
 
     // 색인 채우기(첫 전체 빌드) 전 통지는 버린다 — 채우기가 World를 훑어 덮는다.
-    if (!dynamic_ || !dynamic_->index.IsActive()) {
+    return dynamic_ && dynamic_->index.IsActive();
+}
+
+void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& primitive,
+                                                          NavElementChange change) noexcept {
+    // 4.10절 NV4a3a: 색인을 고치고 바뀐 영역(이전·새 상자)을 쌓는다. Tick이 영역을 tile로 바꿔
+    // 다시 짓는다.
+    if (!FollowsElementChange(primitive, change)) {
         return;
     }
 
@@ -2499,6 +2518,15 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
     // 주인의 nav 관여 컴포넌트를 대기에 넣는다(2.7.1절 ND58 — 아래 모든 갈래 앞이라 어느 출구든
     // 따른다. 통지 안에서는 판정·대기 넣기만 한다).
     QueueOwnerRelevant(primitive, origin);
+    if (primitive.HasNavigationInstances()) {
+        // 표면 만들기는 인스턴스 수에 비례하므로 다음 Tick에 한 번 한다(13.3절). 해제는 바로 한다.
+        if (change != NavElementChange::Unregistered) {
+            QueueInstances(primitive, origin, Span<const Transform>());
+            return;
+        }
+
+        (void)dynamic_->instancePending.Erase(primitive.Handle());
+    }
 
     // 이전 항목은 색인에서, 새 종류는 등록·값 바뀜만 다시 나눈다(해제·이동은 다시 판정하지 않는다 —
     // 소유 Actor가 먼저 빠지는 해제 순서).
@@ -2542,31 +2570,12 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
     // 등록·값 바뀜은 Static처럼 처음 한 번 알린다(재확인 L2).
     if (state.frozenIndex.IsActive() && kind == NavKind::Geometry) {
         kind = NavKind::None;
-        // 고정 뒤 편입한 데이터 레벨 형상은 고정 형상에 더한다(5.5절 NV5d — 데이터 없는 레벨 형상은
-        // 어느 tile에도 없으므로 더하지 않는다, 리뷰 L-1). 셀로 나눈 맵의 저장 셀은 자기 tile이
-        // 없어도 더한다. 다른 셀에 든 tile이 그 형상을 담고 있다(8.7.2절 규칙 6).
-        const bool cell =
-            !origin.adoptedLevel.IsNull() && navigation::IsCellLevel(*world_, origin.adoptedLevel);
-        const bool freezes =
-            cell ? origin.streaming && AnyAgentStreamsCells() : LevelHasData(origin.adoptedLevel);
-        if (freezes && !state.geometryPending) {
-            if (Result<void> frozen = FreezeElement(primitive, origin.adoptedLevel); !frozen) {
-                Log::Warning(navigation::LogNavigation,
-                             "Navigation geometry #{Slot} of an adopted level could not be "
-                             "frozen ({Error}); rebuilt navmesh tiles leave it out",
-                             handle.slot, ErrorCodeName(frozen.Error()));
-            } else if (const navigation::NavIndexedElement* placed = state.frozenIndex.Find(handle);
-                       placed != nullptr && cell) {
-                PushFrozenDirty(placed->bounds, origin, navigation::NavDirtyFrozen::Added);
+        if (FreezesOnNotice(origin) && !state.geometryPending) {
+            if (Result<void> frozen = FreezeAdoptedElement(primitive, origin); !frozen) {
+                WarnNotFrozen(handle, frozen.Error());
             }
-        } else if (!cell && !state.geometryPending && !ignoredChangeLogged_ &&
-                   change != NavElementChange::Moved) {
-            ignoredChangeLogged_ = true;
-            Log::Info(navigation::LogNavigation,
-                      "Navigation geometry #{Slot} changed after the navmesh build, but "
-                      "Navigation.runtimeGeneration is DynamicModifiersOnly; the navmesh keeps "
-                      "its built geometry (set it to Dynamic to follow geometry changes)",
-                      handle.slot);
+        } else if (change != NavElementChange::Moved) {
+            NoteIgnoredGeometry(primitive, origin);
         }
     }
 
@@ -2633,8 +2642,14 @@ void NavigationWorldSubsystem::PushElementDirty(
         return;
     }
 
-    if (!state.dirtyAreas.TryPushBack(navigation::NavDirtyArea{element.bounds, flags, origin,
-                                                               navigation::NavDirtyFrozen::None})) {
+    bool pushed = true;
+    navigation::ForEachArea(element, [&](const Box<double>& bounds) noexcept {
+        pushed = pushed && state.dirtyAreas
+                               .TryPushBack(navigation::NavDirtyArea{
+                                   bounds, flags, origin, navigation::NavDirtyFrozen::None})
+                               .IsOk();
+    });
+    if (!pushed) {
         RequestFullRebuild("dirty area", ErrorCode::OutOfMemory);
     }
 }
@@ -2981,18 +2996,20 @@ Result<void> NavigationWorldSubsystem::PushUnstoredElements() noexcept {
         area.streamedAgentsOnly = true;
         pushed = state.dirtyAreas.TryPushBack(area).IsOk();
     };
-    state.index.ForEach([&](ObjectHandle handle,
-                            const navigation::NavIndexedElement& element) noexcept {
-        if (!AcceptsKind(runtimeGeneration_, element.kind)) {
-            return;
-        }
+    state.index.ForEach(
+        [&](ObjectHandle handle, const navigation::NavIndexedElement& element) noexcept {
+            if (!AcceptsKind(runtimeGeneration_, element.kind)) {
+                return;
+            }
 
-        const uint8 height =
-            element.usesAgentHeight ? navigation::NavDirtyUseAgentHeight : uint8{0};
-        (void)world.With<Component>(handle, [&](Component& component) noexcept {
-            push(element.bounds, static_cast<uint8>(DirtyFlagOf(element.kind) | height), component);
+            const uint8 height =
+                element.usesAgentHeight ? navigation::NavDirtyUseAgentHeight : uint8{0};
+            (void)world.With<Component>(handle, [&](Component& component) noexcept {
+                navigation::ForEachArea(element, [&](const Box<double>& bounds) noexcept {
+                    push(bounds, static_cast<uint8>(DirtyFlagOf(element.kind) | height), component);
+                });
+            });
         });
-    });
     for (const navigation::NavLinkEntry& entry : links_->entries) {
         (void)world.With<Component>(entry.component, [&](Component& component) noexcept {
             push(entry.bounds, DirtyFlagOf(NavKind::Link), component);
@@ -3136,6 +3153,11 @@ Result<void> NavigationWorldSubsystem::FreezeWorldGeometry() noexcept {
         }
     }
 
+    // 고정을 기다리던 것도 지금 World에서 고정했다.
+    (void)state.instancePending.EraseIf(
+        [](const ObjectHandle&, const navigation::NavPendingInstances& pending) noexcept {
+            return pending.freezes;
+        });
     state.geometryPending = false;
     ++geometryFreezeCount_;
     return Result<void>::Success();
@@ -3143,6 +3165,14 @@ Result<void> NavigationWorldSubsystem::FreezeWorldGeometry() noexcept {
 
 void NavigationWorldSubsystem::DropFrozenLevel(ObjectHandle level) noexcept {
     navigation::NavDynamicState& state = *dynamic_;
+    // 내려가는 레벨의 형상을 뒤늦게 고정하면 뺄 때가 없다.
+    for (auto [component, pending] : state.instancePending) {
+        (void)component;
+        if (pending.freezes && pending.frozenOrigin.adoptedLevel == level) {
+            pending.freezes = false;
+        }
+    }
+
     Array<ObjectHandle>* owned = state.frozenByLevel.Find(level);
     if (owned == nullptr) {
         return;
@@ -3160,7 +3190,7 @@ void NavigationWorldSubsystem::DropFrozenLevel(ObjectHandle level) noexcept {
 
         const navigation::NavIndexedElement* element = state.frozenIndex.Find(handle);
         if (rebuilds && element != nullptr) {
-            PushFrozenDirty(element->bounds, origin, navigation::NavDirtyFrozen::Removed);
+            PushFrozenElement(*element, origin, navigation::NavDirtyFrozen::Removed);
         }
 
         state.DiscardFrozen(*range);
@@ -3489,6 +3519,7 @@ bool NavigationWorldSubsystem::RequeueLevelDataTiles() noexcept {
         fullRebuildRequested_ = false;
         ProjectPendingLinks();
         ProcessPendingRelevant();
+        (void)ProcessPendingInstances(false);
         fullRebuildRequested_ = true;
     }
 

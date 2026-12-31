@@ -84,7 +84,9 @@ virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
 
 - 지우거나 옮기기 전 transform은 바꾸는 함수가 데이터를 고치기 전에 적는다. 적을 자리는 다른 자리와 함께 먼저 잡는다. 못 잡으면 바꾸지 않고 `OutOfMemory`다.
 - 바꿔 지우기는 마지막 인스턴스를 빈 번호로 옮긴다. 겹친 span의 area는 세 겹 이상이면 넣는 차례를 탈 수 있으므로, 차례가 바뀐 인스턴스의 tile도 다시 지어 전체 빌드와 같게 한다. 앞으로 당긴 것은 서로의 차례가 그대로다.
-- navigation 표지(`NavigationTrackTag`)가 0이면 transform을 적지 않고 빈 목록을 보낸다.
+- navigation 표지(`NavigationTrackTag`)가 0이거나 바뀐 자리가 1,024곳을 넘으면 transform을 적지 않고 빈 목록을 보낸다. 받는 쪽은 빈 목록을 전체 바뀜으로 본다.
+- 한 번의 호출은 알림도 하나다. `AddInstances`와 `RemoveInstances`도 끝에서 한 번 보낸다.
+- `canEverAffectNavigation`이 거짓이면(풀 등) 부분 바뀜을 보내지 않는다. 이 값이 바뀔 때 `DataChanged`가 간다.
 
 **대기.** 인스턴스 수에 비례하는 일(transform 모으기, 표면 만들기)은 통지에서 하지 않는다. `AddInstance`를 만 번 부르면 통지도 만 번이다. `Static`, 끝나는 World, 꺼진 색인에서 일찍 나가는 규칙과 주인의 nav 관여 컴포넌트를 따라가는 일(`QueueOwnerRelevant`)은 다른 Primitive와 같다. 그다음은 이렇다.
 
@@ -113,6 +115,8 @@ virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
 - `HasUnfinishedUpdates`는 이 대기를 센다. 앞 맵의 대기를 고치는 `ForgetEarlierMap`도 이 대기의 출처를 고친다.
 - 대기를 그냥 비우는 자리는 World를 새로 훑는 `FillIndex`와 `FreezeWorldGeometry`(고정할 것만), 따라가기를 그만두는 `DropFollowedElements`뿐이다.
 - 처리하다 할당에 실패한 항목은 대기에 남긴다. 형상으로 지은 World는 전체 다시 짓기를 부르고, 레벨 데이터가 붙은 World는 다음 Tick에 다시 한다. 대기에 넣지 못하면 형상으로 지은 World는 전체 다시 짓기를, 고정할 형상이면 `geometryPending`을 켜서 World 전체를 다시 고정한다.
+- 고정하지 못한 것이 남아 있으면 그 Tick은 tile을 짓지 않는다. 그 형상이 빠진 tile을 만들지 않기 위해서다. 할당 실패가 아닌 오류는 다시 해도 같으므로 Warning 뒤 버린다.
+- 놓을 형상이 없는 요소(메시를 아직 읽지 못함, 인스턴스 0개)는 색인에 두지 않고 영역도 쌓지 않는다. `FillIndex`도 같다.
 - 디버그 표시는 Tick 사이에 옛 표면을 그릴 수 있다.
 
 **고정.** `DynamicModifiersOnly`가 편입한 레벨의 형상을 고정하는 일(5.5절)도 이 대기에서 한다. 고정할지는 통지 때 정하고 소속 레벨을 함께 적는다.
@@ -165,7 +169,7 @@ virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
 | 단계 | 내용 | 상태 |
 | --- | --- | --- |
 | NV13a | `NavInstancedSurface`, 수집·나누기·rasterize·색인·고정 형상·디버그 표시, World 접점, 관여, 빌드 판 올리기 | 구현, 빌드 전 |
-| NV13b | 앞·뒤 transform 알림, 대기와 Tick 처리, 영역 만들기 | 설계 |
+| NV13b | 앞·뒤 transform 알림, 대기와 Tick 처리, 영역 만들기 | 구현, 빌드 전 |
 | NV13c | `navigationGeometryExport` | 설계 |
 | NV13d | 65,536개에서 표면 만들기·tile 하나 짓기·전체 빌드 시간 재기 | 설계 |
 
@@ -179,7 +183,7 @@ NV13a 시험(`NavInstancedSurfaceTests.cpp`, `NavInstancedMeshTests.cpp`, `MeshB
 - 레벨 navigation 데이터로 저장하고 붙인 navmesh가 바로 지은 것과 같다.
 - `DynamicModifiersOnly`: 고정한 인스턴스 형상이 tile을 다시 지을 때 남고, 레벨을 내리면 거둬진다.
 
-NV13b 시험:
+NV13b 시험(`NavInstancedMeshChangeTests.cpp`, `InstancedStaticMeshNavigationTests.cpp`):
 
 - 더하기, 지우기(바꿔 지우기와 당기기), 옮기기, 묶음 옮기기, 비우기, `SetInstances`, 컴포넌트 이동, 등록 해제마다 navmesh가 전체 다시 짓기와 byte까지 같다.
 - 하나를 바꾸면 그 앞·뒤 자리의 tile만 다시 짓는다(다시 지은 tile 수).

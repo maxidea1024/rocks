@@ -39,6 +39,10 @@ struct ROCKS_NAVIGATION_API NavInstancedSurface {
     // 형상이 같은지다(삼각형과 채우기 값 — 인스턴스는 보지 않는다).
     bool SameShape(const NavInstancedSurface& other) const noexcept;
 
+    // toWorld에 놓은 인스턴스 하나의 월드 상자다. 표면에서 빼는 자리(비유한이거나 너무 멂)면
+    // 유효하지 않은 상자다.
+    Box<double> InstanceBox(const Transform& toWorld) const noexcept;
+
     // 월드 상자에 닿는 칸이 있는지다(경계 포함).
     bool Touches(const Box<double>& box) const noexcept;
 

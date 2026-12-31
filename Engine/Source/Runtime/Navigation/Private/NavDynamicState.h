@@ -5,6 +5,7 @@
 #include "NavDebugCollection.h"
 #include "NavElementIndex.h"
 #include "NavNoticeOrigin.h"
+#include "NavPendingInstances.h"
 #include "NavTileJob.h"
 
 #include <Core/Containers/Array.h>
@@ -124,8 +125,8 @@ struct NavDynamicState {
         : dirtyAreas(NavigationAllocator()), pending(NavigationAllocator()),
           frozenRanges(NavigationAllocator()), frozenByLevel(NavigationAllocator()),
           adoptingLevels(NavigationAllocator()), relevantPending(NavigationAllocator()),
-          jobs(NavigationAllocator()), seeds(NavigationAllocator()),
-          invokerSamples(NavigationAllocator()) {
+          instancePending(NavigationAllocator()), jobs(NavigationAllocator()),
+          seeds(NavigationAllocator()), invokerSamples(NavigationAllocator()) {
     }
 
     // 실행 중 따라가는 요소다(Dynamic은 None이 아닌 모든 종류, DynamicModifiersOnly는 형상 밖).
@@ -159,6 +160,8 @@ struct NavDynamicState {
     HashSet<ObjectHandle> adoptingLevels;
     // 다음 Tick 처음에 다시 모을 nav 관여 컴포넌트와 그 통지다(2.7.1절 ND57 — 한 프레임 바뀜 합침).
     HashMap<ObjectHandle, NavNoticeOrigin> relevantPending;
+    // 표면을 다시 만들 인스턴스 메시다. 색인을 읽거나 채우는 쪽이 먼저 처리한다(13.3절).
+    HashMap<ObjectHandle, NavPendingInstances> instancePending;
     // 경계 volume 바뀜이 쌓였다(다음 Tick이 경계를 다시 모아 바꾼다 — 4.10절 NV4a3b).
     bool boundsChanged = false;
     // 고정 범위를 넘은 경계의 지연 전체 다시 짓기를 세는 중이다(남은 초).

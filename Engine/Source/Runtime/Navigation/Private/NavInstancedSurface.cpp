@@ -112,14 +112,8 @@ NavInstancedSurface::Create(Array<Vec3d>&& vertices, Array<uint32>&& indices,
     usize kept = 0;
     for (usize at = 0; at < surface.transforms.Size(); ++at) {
         const Transform toWorld = surface.transforms[at];
-        Box<double> box = Box<double>::Empty();
-        bool finite = true;
-        navigation::ForEachCorner(local, [&](const Vec3d& corner) noexcept {
-            const Vec3d point = toWorld.TransformPoint(corner);
-            finite = finite && InCoordinateRange(point);
-            box = box.ExpandedToInclude(point);
-        });
-        if (!finite) {
+        const Box<double> box = surface.InstanceBox(toWorld);
+        if (!box.IsValid()) {
             continue;
         }
 
@@ -142,6 +136,17 @@ NavInstancedSurface::Create(Array<Vec3d>&& vertices, Array<uint32>&& indices,
     }
 
     return Created::Success(SharedPtr<const NavInstancedSurface>(Move(made.Value())));
+}
+
+Box<double> NavInstancedSurface::InstanceBox(const Transform& toWorld) const noexcept {
+    Box<double> box = Box<double>::Empty();
+    bool finite = true;
+    navigation::ForEachCorner(localBounds, [&](const Vec3d& corner) noexcept {
+        const Vec3d point = toWorld.TransformPoint(corner);
+        finite = finite && InCoordinateRange(point);
+        box = box.ExpandedToInclude(point);
+    });
+    return finite ? box : Box<double>::Empty();
 }
 
 Result<void> NavInstancedSurface::BuildCells() noexcept {

@@ -449,6 +449,15 @@ private:
               TeleportMode teleport = TeleportMode::None,
               PrimitiveInstanceId instanceId = {}) noexcept;
 
+    // --- navigation 알림(InstancedStaticMeshNavigation.cpp, Docs/Design/Navigation 13.3절) ---
+
+    // 바뀐 자리를 count개까지 적을 준비를 한다. 데이터를 고치기 전에 부른다. 오류: 할당 실패.
+    Result<void> ReserveNavigationChanges(usize count) noexcept;
+    // 인스턴스의 지금 월드 transform을 적는다. 옮기기는 고치기 앞뒤에 한 번씩 부른다.
+    void NoteNavigationChange(int32 index) noexcept;
+    // 적은 것을 navigation system에 보내고 비운다.
+    void SendNavigationChanges() noexcept;
+
     // 월드 ↔ 컴포넌트 변환이다(UE GetComponentTransform — 회전·위치·scale 성분, shear 없음).
     Transform3d ComponentToWorld() const noexcept;
     Transform ToLocal(const Transform& transform, bool worldSpace) const noexcept;
@@ -551,6 +560,9 @@ private:
     ROCKS_NATIVE() uint32 pendingElementIndex_ = NoEditElement;
     // 통지 버퍼와 구독 목록(43.5절).
     ROCKS_NATIVE() Array<InstanceIndexUpdate> updates_;
+    // navigation에 알릴 바뀐 인스턴스의 앞·뒤 월드 transform이다(변경 API 하나 동안).
+    ROCKS_NATIVE() Array<Transform> navigationChanges_;
+    ROCKS_NATIVE() bool notesNavigationChanges_ = false;
     // 번호와 안정 id의 테이블이다(43.11절). 저장 데이터를 읽은 뒤 처음 쓸 때 수를 맞춘다.
     ROCKS_NATIVE() mutable InstanceIdTable ids_;
     // 렌더러에 아직 보내지 않은 변경이다(43.12절). mutable인 까닭은 ids_와 같다(MatchedIds).

@@ -2,6 +2,7 @@
 
 // 정적 메시와 인스턴스 정적 메시를 놓는 navmesh 시험 도우미다(Docs/Design/Navigation 13.7절).
 #include "NavLevelAttachFixture.h"
+#include "NavStreamedLevelFixture.h"
 
 #include <Core/Math/Rotator.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -118,6 +119,20 @@ inline ObjectHandle AddInstanced(AttachFixture& fixture, const CubeMesh* mesh, c
                    (mesh == nullptr || component.ApplyLoadedMeshInfo(CubeAsset, mesh->info).IsOk());
         });
     return placed && placed.Value() ? added.Value() : ObjectHandle{};
+}
+
+// point의 바닥에 agent 0의 navmesh가 있는지다.
+inline bool HasNav(AttachFixture& fixture, const Vec3d& point) noexcept {
+    return nav_streamed_level_fixture::HasFloorAt(fixture.Navigation(),
+                                                  Vec3d(point.x, point.y, 0.0));
+}
+
+template <class Fn>
+bool EditInstances(AttachFixture& fixture, ObjectHandle component, Fn&& edit) noexcept {
+    return fixture.world
+        ->With<InstancedStaticMeshComponent>(
+            component, [&](InstancedStaticMeshComponent& value) noexcept { edit(value); })
+        .IsOk();
 }
 
 } // namespace rocks::test::nav_instanced_mesh

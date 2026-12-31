@@ -1663,6 +1663,17 @@ void PrimitiveComponent::NotifyNavigationDataChanged() noexcept {
     SendNavigationElementChange(NavElementChange::DataChanged);
 }
 
+void PrimitiveComponent::NotifyNavigationInstancesChanged(
+    Span<const Transform> transforms) noexcept {
+    if (!HasWorld() || !IsRegistered()) {
+        return;
+    }
+
+    if (NavigationSystem* navigation = GetWorld().GetNavigationSystem(); navigation != nullptr) {
+        navigation->OnNavigationInstancesChanged(*this, transforms);
+    }
+}
+
 void PrimitiveComponent::SendNavigationElementChange(NavElementChange change) noexcept {
     // 등록 전(레벨 채우기 중 값 설정)은 아직 수집 대상이 아니다. Registered·Unregistered는 등록
     // 표지가 서기 전(OnRegister 끝)·내려간 뒤(OnUnregister 처음)에 온다.

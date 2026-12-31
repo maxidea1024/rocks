@@ -695,6 +695,16 @@ public:
     // 않는다. 파생·소유 Actor가 자기 navigation 값(NavModifierVolume area 등)을 바꿀 때 부른다.
     void NotifyNavigationDataChanged() noexcept;
 
+    // 인스턴스 일부가 바뀌었음을 navigation system에 알린다(13.3절). HasNavigationInstances가 참인
+    // 파생이 부른다. transforms는 바뀐 인스턴스의 앞·뒤 월드 transform이다(더함은 새 것, 지움은 옛
+    // 것, 옮김은 둘 다). 비면 모두 바뀐 것으로 본다. 등록 전이거나 navigation system이 없으면
+    // 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   const Transform changed[] = {before, after};
+    //   NotifyNavigationInstancesChanged(Span<const Transform>(changed, 2));
+    void NotifyNavigationInstancesChanged(Span<const Transform> transforms) noexcept;
+
     // navmesh 수집 대상인지다(UE IsNavigationRelevant — PrimitiveComponent.cpp:3672–3687):
     // canEverAffectNavigation이 참이고, 실효 충돌에 질의가 있고, Pawn 또는 Vehicle 응답이
     // Block이다. World 장부 밖이면 거짓이다.

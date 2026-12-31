@@ -129,6 +129,9 @@ void NavigationWorldSubsystem::ForgetEarlierMap(ObjectHandle main) noexcept {
         [&](const ObjectHandle& component, navigation::NavNoticeOrigin& origin) noexcept {
             retire(component, origin);
         });
+    for (auto [component, pending] : dynamic_->instancePending) {
+        retire(component, pending.origin);
+    }
 
     // 앞 맵 때부터 있던 다른 레벨의 요소는 새 맵이 저장한 tile에 없다.
     if (Result<void> pushed = PushUnstoredElements(); !pushed) {

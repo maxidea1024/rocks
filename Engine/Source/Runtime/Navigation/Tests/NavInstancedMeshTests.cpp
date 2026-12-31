@@ -26,10 +26,6 @@ struct Instances {
                                        Place(InstanceSpots[2], 40.0, Vec3d(-1.0, 1.0, 1.0))};
 };
 
-bool HasNav(AttachFixture& fixture, const Vec3d& point) noexcept {
-    return HasFloorAt(fixture.Navigation(), Vec3d(point.x, point.y, 0.0));
-}
-
 // 인스턴스 번호 index의 월드 자리다.
 Vec3d SpotOf(AttachFixture& fixture, ObjectHandle component, int32 index) noexcept {
     auto spot = fixture.world->With<InstancedStaticMeshComponent>(
@@ -39,14 +35,6 @@ Vec3d SpotOf(AttachFixture& fixture, ObjectHandle component, int32 index) noexce
             return at ? at.Value().translation : Vec3d::Zero();
         });
     return spot ? spot.Value() : Vec3d::Zero();
-}
-
-template <class Fn>
-bool EditInstances(AttachFixture& fixture, ObjectHandle component, Fn&& edit) noexcept {
-    return fixture.world
-        ->With<InstancedStaticMeshComponent>(
-            component, [&](InstancedStaticMeshComponent& value) noexcept { edit(value); })
-        .IsOk();
 }
 
 } // namespace
