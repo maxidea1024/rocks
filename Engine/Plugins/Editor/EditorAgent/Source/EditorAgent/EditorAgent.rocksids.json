@@ -66,6 +66,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::look",
+      "id": "2cd1c0beb3ec4ad4a08e69bda66933a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::AgentChatUserSettings::sendKey",
       "id": "0ca1639a036b42af9219f13db67febad",
       "aliases": [],
@@ -89,6 +96,13 @@
       "kind": "type",
       "name": "rocks::editor::AgentChatDefaultMode",
       "id": "038ace7ce223484291c80f092877e37f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AgentChatLook",
+      "id": "924a27014df649c684faa4e3ae566987",
       "aliases": [],
       "retired": false
     },

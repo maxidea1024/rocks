@@ -30,6 +30,15 @@ enum class AgentChatSendKey : uint8 {
     ControlEnter ROCKS_ENUMERATOR(DisplayName = "Ctrl+Enter") = 1
 };
 
+// Assistant 창의 모양이다.
+ROCKS_ENUM()
+enum class AgentChatLook : uint8 {
+    // 단색 바탕이다.
+    Solid ROCKS_ENUMERATOR(DisplayName = "Solid") = 0,
+    // 떠 있는 것(제목 줄, 입력 칸, 카드, 메뉴)이 유리이고 대화가 그 밑으로 지나간다.
+    Glass ROCKS_ENUMERATOR(DisplayName = "Glass") = 1
+};
+
 // 사용자가 더한 에이전트 하나다.
 ROCKS_STRUCT()
 struct AgentChatCustomAgent {
@@ -95,6 +104,11 @@ struct AgentChatUserSettings {
                    Help = "Text that every new chat gives to the agent, for example how you name "
                           "actors.")
     String extraInstructions;
+
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Appearance", DisplayName = "Look",
+                   Help = "Glass lets the chat show through the title bar, the text box and the "
+                          "menus. It uses a little more of the graphics card.")
+    AgentChatLook look = AgentChatLook::Solid;
 
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Text Box", DisplayName = "Send With",
                    Help = "The key that sends a message. The other one starts a new line.")

@@ -84,7 +84,7 @@ AssistantPanel::AssistantPanel(const PanelContext& context, const Args& args) no
       attachments_(context.allocator, args.tools.Ids(), context.levels, context.assets,
                    context.types),
       navigator_(context, args.tools.Ids(), *this), requests_(context.allocator),
-      shownChat_(context.allocator), selection_(context.allocator) {
+      painted_(context.allocator), shownChat_(context.allocator), selection_(context.allocator) {
 }
 
 AssistantPanel::~AssistantPanel() noexcept = default;
@@ -256,7 +256,57 @@ Result<void> AssistantPanel::Initialize() noexcept {
         parts_.Check(TryAddChild(layer));
     }
 
+    if (parts_.IsGood()) {
+        parts_.SetGlass(WantsGlass());
+        ApplyLook();
+    }
+
     return parts_.Take();
+}
+
+// ---- 모양 ----
+
+bool AssistantPanel::WantsGlass() const noexcept {
+    return args_.preferences.Look() == AgentChatLook::Glass;
+}
+
+void AssistantPanel::ApplyLook() noexcept {
+    const ui::GlassStyle glass = AssistantStyle::PanelGlass();
+    parts_.ApplyLook(*composer_, glass);
+    parts_.ApplyLook(*setup_, glass);
+    parts_.ApplyLook(*waiting_, glass);
+    parts_.ApplyLook(*find_, glass);
+    parts_.ApplyLook(*composer_->Mentions(), AssistantStyle::MenuGlass());
+    for (const SharedPtr<AssistantRequestCard>& card : requests_) {
+        parts_.ApplyLook(*card, glass);
+    }
+
+    titleBar_->ApplyLook(parts_);
+    transcript_->ApplyLook();
+    ReadPaintOrder();
+}
+
+void AssistantPanel::ReadPaintOrder() noexcept {
+    painted_.Clear();
+    if (parts_.IsGlass()) {
+        for (const SharedPtr<ui::Element>& child : Element::PaintChildren()) {
+            if (child == titleBar_) {
+                continue;
+            }
+
+            parts_.Check(painted_.TryPushBack(child));
+            if (child == transcript_) {
+                parts_.Check(painted_.TryPushBack(titleBar_));
+            }
+        }
+    }
+
+    InvalidatePaintPlan();
+    NoteInputPathChanged();
+}
+
+Span<const SharedPtr<ui::Element>> AssistantPanel::PaintChildren() const noexcept {
+    return painted_.IsEmpty() ? Element::PaintChildren() : painted_.View();
 }
 
 // ---- 맞추기 ----
@@ -281,6 +331,7 @@ bool AssistantPanel::NeedsRefresh() const noexcept {
     return dirty_ || Seen() != seen_ || IsQuiet() != wasQuiet_ || EditorLink() != linkSeen_ ||
            ChangesStamp() != changesSeen_ || LinksStamp() != linksSeen_ ||
            args_.preferences.AttachesSelection() != attachesSelection_ ||
+           WantsGlass() != parts_.IsGlass() ||
            (attachesSelection_ && attachments_.SelectionSerial() != selectionSeen_);
 }
 
@@ -294,6 +345,7 @@ void AssistantPanel::PlaceSidebar() noexcept {
         isSidebarOnTop_ = covers;
         const usize last = ChildCount() - 1;
         MoveChildWithin(covers ? 0 : last, covers ? last : 0);
+        ReadPaintOrder();
     }
 }
 
@@ -467,6 +519,7 @@ void AssistantPanel::ShowRequests(const AgentChat* chat) noexcept {
         auto card = parts_.Make<AssistantRequestCard>(view_, request.number);
         if (card) {
             parts_.Check(card->Build());
+            parts_.ApplyLook(*card, AssistantStyle::PanelGlass());
             parts_.Add(asks_, card);
             parts_.Check(requests_.TryPushBack(card));
             // 카드는 초점을 빼앗지 않으므로 보지 않는 사용자에게는 말로 알린다.
@@ -501,6 +554,11 @@ void AssistantPanel::Refresh() noexcept {
     }
 
     dirty_ = false;
+    if (WantsGlass() != parts_.IsGlass()) {
+        parts_.SetGlass(WantsGlass());
+        ApplyLook();
+    }
+
     AgentChatSession* const session = args_.library.Current();
     AgentChat* const chat = session != nullptr ? session->Chat() : nullptr;
     ShowChat(session);
@@ -632,8 +690,18 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
                            {column, tipHeight});
         }
     } else if (placed) {
-        placed = Place(transcript_, geometry, {left, top},
-                       {width, footTop - top - AssistantStyle::ChatMargin * 0.5f});
+        const float room = math::Max(0.0f, footTop - top - AssistantStyle::ChatMargin * 0.5f);
+        if (parts_.IsGlass()) {
+            // 대화가 떠 있는 것들 밑으로 지나간다. 입력 칸의 아래로는 나오지 않는다.
+            const float glassHeight =
+                size.y - AssistantStyle::ChatMargin - AssistantStyle::ComposerRadius;
+            transcript_->SetInsets(top, math::Max(0.0f, glassHeight - top - room));
+            placed = Place(transcript_, geometry, {left, 0}, {width, glassHeight});
+        } else {
+            transcript_->SetInsets(0, 0);
+            placed = Place(transcript_, geometry, {left, top}, {width, room});
+        }
+
         if (placed) {
             const float findWidth = math::Min(FindWidth, width - FindMargin * 2);
             placed =

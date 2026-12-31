@@ -6,20 +6,17 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
-namespace rocks::ui {
-
-class TextShaper;
-
-} // namespace rocks::ui
-
 namespace rocks::editor {
 
-// Assistant 창의 모양으로 메뉴를 여는 단추다. 메뉴의 내용은 열 때마다 fill이 채운다.
+class AssistantParts;
+
+// Assistant 창의 모양으로 메뉴를 여는 단추다. 메뉴의 내용은 열 때마다 fill이 채운다. parts는 이
+// 요소보다 오래 산다.
 class AssistantMenu final : public ui::MenuAnchor {
     ROCKS_UI_ELEMENT(AssistantMenu, MenuAnchor)
 
 public:
-    AssistantMenu(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
+    AssistantMenu(Allocator& allocator, const AssistantParts& parts) noexcept;
     ~AssistantMenu() noexcept override;
 
     // checksAtEnd면 체크를 줄 오른쪽 끝에 그린다.
@@ -29,7 +26,7 @@ private:
     Result<SharedPtr<ui::Element>> MakeMenu() noexcept;
 
     Allocator& allocator_;
-    SharedPtr<ui::TextShaper> shaper_;
+    const AssistantParts& parts_;
     ui::MenuFill fill_;
     bool checksAtEnd_ = false;
 };

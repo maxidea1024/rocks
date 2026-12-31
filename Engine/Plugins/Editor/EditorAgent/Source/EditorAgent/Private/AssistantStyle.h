@@ -6,6 +6,7 @@
 #include <UiCore/Styles/ButtonStyle.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
 #include <UiCore/Styles/FontStyle.h>
+#include <UiCore/Styles/GlassStyle.h>
 #include <UiCore/Styles/MarkdownStyle.h>
 #include <UiCore/Styles/MenuStyle.h>
 #include <UiCore/ThemeColors.h>
@@ -79,11 +80,21 @@ struct AssistantStyle {
                                         float radius) noexcept;
     // 허락 카드의 단추다. primary면 강조한다.
     static ui::ButtonStyle CardButton(bool primary) noexcept;
-    // 이 창의 메뉴다. checksAtEnd면 체크를 오른쪽에 그린다(에이전트 메뉴).
-    static ui::MenuStyle Menu(bool checksAtEnd) noexcept;
+    // 이 창의 메뉴다. checksAtEnd면 체크를 오른쪽에 그린다(에이전트 메뉴). glass면 유리다.
+    static ui::MenuStyle Menu(bool checksAtEnd, bool glass) noexcept;
     static ui::MarkdownStyle Markdown() noexcept;
     // 카드 안의 한 줄 입력 칸이다.
     static ui::EditableTextBoxStyle TextBox() noexcept;
+    // ---- 유리(1.12절) ----
+    // 색은 바탕 brush의 채움에서 온다. 흰 것이 뒤로 지나가도 글이 읽히는 값이다.
+
+    // Panel 바탕의 떠 있는 상자다.
+    static ui::GlassStyle PanelGlass() noexcept;
+    // 더 밝은 Dropdown 바탕의 메뉴와 단추다.
+    static ui::GlassStyle MenuGlass() noexcept;
+    // 창의 폭을 다 쓰는 제목 줄이다. 가장자리가 곧아 굴절도 반사도 없다.
+    static ui::GlassStyle BarGlass() noexcept;
+
     // 끝난 일의 체크 색이다. 글보다 눈에 띄지 않게 어둡다.
     static ui::ColorRef Done() noexcept;
 

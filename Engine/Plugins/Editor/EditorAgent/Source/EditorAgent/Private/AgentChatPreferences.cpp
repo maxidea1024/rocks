@@ -75,6 +75,7 @@ void AgentChatPreferences::Update(config::ConfigContext* config) noexcept {
     }
 
     sendKey_ = settings->sendKey;
+    look_ = settings->look;
     attachSelection_ = settings->attachSelection;
     showsChats_ = settings->showsChats;
     const AgentChatUserSettings defaults(allocator_);

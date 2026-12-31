@@ -16,8 +16,8 @@ public:
 
     // 한 번만 부른다. 실패는 할당 오류다.
     Result<void> Build() noexcept;
-    // 한 화면을 넘긴다. 읽던 줄이 조금 남는다.
-    void ScrollPage(bool down) noexcept;
+    // 한 화면을 넘긴다. 읽던 줄이 조금 남는다. covered는 떠 있는 것에 가려진 높이다.
+    void ScrollPage(bool down, float covered) noexcept;
 
     bool SupportsKeyboardFocus() const noexcept override {
         return false;

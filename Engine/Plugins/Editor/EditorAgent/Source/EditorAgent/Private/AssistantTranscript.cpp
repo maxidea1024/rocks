@@ -32,7 +32,7 @@ namespace {
 
 constexpr float TurnToolsGap = 8.0f;
 constexpr float ToEndSize = 30.0f;
-constexpr Vec4 ToEndPadding{0, 0, 0, 10};
+constexpr float ToEndMargin = 10.0f;
 // 찾은 글이 보이는 자리의 위아래 여백이다(위쪽에는 찾기 칸이 떠 있다). 밖이면 창의 이 몫만큼 아래로
 // 옮긴다.
 constexpr float FoundMargin = 56.0f;
@@ -61,12 +61,16 @@ Result<void> AssistantTranscript::Build() noexcept {
     root_ = parts.Make<ui::Overlay>();
     list_ = parts.Make<AssistantChatList>(static_cast<ui::TableRowSource&>(*this));
     working_ = parts.Make<AssistantWorking>(view_);
+    // 바탕은 유리가 될 수 있도록 단추 밖의 틀이 그린다.
+    ui::ButtonStyle toEndStyle = AssistantStyle::FilledButton(
+        ui::ThemeSlot::Dropdown, ui::ThemeSlot::Hover, ToEndSize * 0.5f);
+    toEndStyle.normal = ui::StyleBrush::None();
     auto toEnd =
         parts.ButtonOf(parts.Icon(assistant_icons::ToEnd, AssistantStyle::IconSize,
                                   ui::ColorRef{ui::ColorSource::Foreground}),
-                       AssistantStyle::FilledButton(ui::ThemeSlot::Dropdown, ui::ThemeSlot::Hover,
-                                                    ToEndSize * 0.5f),
-                       Delegate<void()>::CreateRaw(this, &AssistantTranscript::Follow));
+                       toEndStyle, Delegate<void()>::CreateRaw(this, &AssistantTranscript::Follow));
+    toEnd_ =
+        parts.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, ToEndSize * 0.5f), {}, toEnd);
     const Text toEndName = Loc("EditorAgent.Transcript.ToEnd", "Go to the newest message");
     parts.Name(toEnd, toEndName);
     parts.ToolTip(toEnd, toEndName);
@@ -74,11 +78,9 @@ Result<void> AssistantTranscript::Build() noexcept {
         return parts.Take();
     }
 
-    toEnd_ = toEnd;
     toEnd->SetDesiredSize({ToEndSize, ToEndSize});
-    parts.Check(toEnd->SetSlotPlacement({.padding = ToEndPadding,
-                                         .horizontal = ui::StackAlignment::Center,
-                                         .vertical = ui::StackAlignment::End}));
+    PlaceToEnd();
+    ApplyLook();
     parts.Check(working_->Build());
     working_->SetVisibility(ui::Visibility::Collapsed);
     parts.Check(list_->Build());
@@ -395,7 +397,7 @@ void AssistantTranscript::HoldPlace() noexcept {
 }
 
 void AssistantTranscript::ScrollPage(bool down) noexcept {
-    list_->ScrollPage(down);
+    list_->ScrollPage(down, insetTop_ + insetBottom_);
 }
 
 void AssistantTranscript::ScrollToStart() noexcept {
@@ -405,6 +407,48 @@ void AssistantTranscript::ScrollToStart() noexcept {
 void AssistantTranscript::ShowToEnd() noexcept {
     const bool isAtEnd = IsFollowing() || list_->ScrollDistanceRemaining() < 1.0;
     toEnd_->SetVisibility(isAtEnd ? ui::Visibility::Collapsed : ui::Visibility::Visible);
+}
+
+void AssistantTranscript::PlaceToEnd() noexcept {
+    view_.parts.Check(toEnd_->SetSlotPlacement({.padding = {0, 0, 0, ToEndMargin + insetBottom_},
+                                                .horizontal = ui::StackAlignment::Center,
+                                                .vertical = ui::StackAlignment::End}));
+}
+
+void AssistantTranscript::ApplyLook() noexcept {
+    view_.parts.ApplyLook(*toEnd_, AssistantStyle::MenuGlass());
+}
+
+void AssistantTranscript::SetInsets(float top, float bottom) noexcept {
+    if (top == insetTop_ && bottom == insetBottom_) {
+        return;
+    }
+
+    // 목록의 위 끝이 가려진 만큼 창의 위로 옮겨 간다. 첫 행은 그만큼 커져 따로 맞출 것이 없다.
+    if (const Optional<ui::ListPlace> here = Here();
+        here && here->key && top != insetTop_ && *here->key != RootKey(0)) {
+        list_->SetPlace({.key = here->key, .offset = here->offset - (top - insetTop_)});
+    }
+
+    insetTop_ = top;
+    insetBottom_ = bottom;
+    AssistantParts& parts = view_.parts;
+    parts.Check(list_->SetScrollbarPadding({}));
+    if (top > 0 || bottom > 0) {
+        Vec4 padding = list_->GetScrollbarPadding();
+        padding.y += top;
+        padding.w += bottom;
+        parts.Check(list_->SetScrollbarPadding(padding));
+    }
+
+    PlaceToEnd();
+    // 화면에 없는 행은 들어올 때 이 여백을 받는다.
+    for (usize row = 0; row < list_->RowCount(); ++row) {
+        const ui::TableItem item = list_->ItemAtRow(row);
+        if (item.key == WorkingKey || item.key == RootKey(0)) {
+            parts.Check(BindRow(*list_->ChildAt(row), item));
+        }
+    }
 }
 
 // ---- 찾기 ----
@@ -458,7 +502,8 @@ Result<void> AssistantTranscript::Find(StringView text, const AgentChat& chat) n
     for (const Kept& kept : kept_) {
         Array<AssistantSaid::Part> parts(view_.parts.GetAllocator());
         if (found.Value() && kept.key >> KindBits == first && kept.element->CollectSaid(parts)) {
-            finder_.SkipAbove(first, parts.View(), list_->GetGeometry().render.Apply(Vec2{}).y);
+            finder_.SkipAbove(first, parts.View(),
+                              list_->GetGeometry().render.Apply(Vec2{0, insetTop_}).y);
         }
     }
 
@@ -517,9 +562,11 @@ Result<bool> AssistantTranscript::RevealFound() noexcept {
             continue;
         }
 
-        const float height = list_->GetGeometry().size.y;
-        const float top = FromTop(found->min.y).ValueOr(0.0f);
-        const float bottom = FromTop(found->max.y).ValueOr(0.0f);
+        // 떠 있는 것에 가려지지 않은 자리에서 잰다.
+        const float height =
+            math::Max(0.0f, list_->GetGeometry().size.y - insetTop_ - insetBottom_);
+        const float top = FromTop(found->min.y).ValueOr(0.0f) - insetTop_;
+        const float bottom = FromTop(found->max.y).ValueOr(0.0f) - insetTop_;
         if (top >= FoundMargin && bottom <= height - FoundMargin) {
             return Revealed::Success(false);
         }
@@ -607,7 +654,8 @@ Result<SharedPtr<ui::Element>> AssistantTranscript::CreateRow(Allocator& allocat
 Result<void> AssistantTranscript::BindRow(ui::Element& element, ui::TableItem item) noexcept {
     auto& row = static_cast<AssistantTranscriptRow&>(element);
     if (item.key == WorkingKey) {
-        return row.Show(working_, AssistantStyle::BlockGap, AssistantStyle::ChatMargin);
+        return row.Show(working_, AssistantStyle::BlockGap,
+                        AssistantStyle::ChatMargin + insetBottom_);
     }
 
     const AgentChat* const chat = view_.actions.ShownChat();
@@ -622,7 +670,7 @@ Result<void> AssistantTranscript::BindRow(ui::Element& element, ui::TableItem it
         return Result<void>::Failure(prepared.Error());
     }
 
-    const float before = *index == 0                     ? AssistantStyle::ChatMargin
+    const float before = *index == 0                     ? AssistantStyle::ChatMargin + insetTop_
                          : block.kind == Kind::Bubble    ? AssistantStyle::TurnGap
                          : block.kind == Kind::TurnTools ? TurnToolsGap
                                                          : AssistantStyle::BlockGap;

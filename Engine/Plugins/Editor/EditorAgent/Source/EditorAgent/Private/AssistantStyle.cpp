@@ -26,6 +26,17 @@ constexpr float InlineCodeRadius = 4.0f;
 constexpr float TextBoxRadius = 6.0f;
 constexpr Vec4 TextBoxPadding{10, 6, 10, 6};
 constexpr float DoneShade = 0.6f;
+constexpr float GlassBlur = 8.0f;
+constexpr float GlassEdge = 8.0f;
+constexpr float GlassThickness = 6.0f;
+constexpr float GlassSaturation = 1.2f;
+constexpr float GlassTint = 0.72f;
+constexpr float GlassRim = 0.35f;
+constexpr float GlassRimBack = 0.15f;
+constexpr float GlassRimWidth = 1.0f;
+// 뒤의 밝기를 이만큼으로 낮춘다. 바탕이 밝을수록 더 낮춰야 글과의 대비가 남는다.
+constexpr float PanelGlassBrightness = 0.7f;
+constexpr float MenuGlassBrightness = 0.5f;
 
 } // namespace
 
@@ -68,8 +79,44 @@ ui::ButtonStyle AssistantStyle::CardButton(bool primary) noexcept {
     return style;
 }
 
-ui::MenuStyle AssistantStyle::Menu(bool checksAtEnd) noexcept {
+ui::GlassStyle AssistantStyle::PanelGlass() noexcept {
+    ui::GlassStyle style;
+    style.blurStrength = GlassBlur;
+    style.bezelWidth = GlassEdge;
+    style.thickness = GlassThickness;
+    style.dispersion = 0;
+    style.saturation = GlassSaturation;
+    style.brightness = PanelGlassBrightness;
+    style.tint = {0, 0, 0, GlassTint};
+    // 외곽선의 둥근 모서리와 겹치도록 원호 그대로다.
+    style.cornerSmoothing = 0;
+    style.rimIntensity = GlassRim;
+    style.rimBackIntensity = GlassRimBack;
+    style.rimWidth = GlassRimWidth;
+    return style;
+}
+
+ui::GlassStyle AssistantStyle::MenuGlass() noexcept {
+    ui::GlassStyle style = PanelGlass();
+    style.brightness = MenuGlassBrightness;
+    return style;
+}
+
+ui::GlassStyle AssistantStyle::BarGlass() noexcept {
+    ui::GlassStyle style = PanelGlass();
+    style.bezelWidth = 0;
+    style.thickness = 0;
+    style.rimIntensity = 0;
+    style.rimBackIntensity = 0;
+    return style;
+}
+
+ui::MenuStyle AssistantStyle::Menu(bool checksAtEnd, bool glass) noexcept {
     ui::MenuStyle style = ui::DefaultMenuStyle();
+    if (glass) {
+        style.glass = MenuGlass();
+    }
+
     style.background = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, MenuRadius);
     style.background.shadow = ui::ShadowElevationHigh;
     style.outline.outlineColor = Slot(ui::ThemeSlot::DropdownOutline);

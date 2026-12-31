@@ -14,6 +14,7 @@
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/ButtonStyle.h>
 #include <UiCore/Styles/FontStyle.h>
+#include <UiCore/Styles/GlassStyle.h>
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Application/Platform.h>
@@ -68,6 +69,19 @@ public:
     const ui::Platform& GetPlatform() const noexcept {
         return platform_;
     }
+
+    // 떠 있는 것들이 유리인지다(1.12절). 이미 만든 것은 ApplyLook으로 다시 맞춘다. 메뉴는 열 때
+    // 본다.
+    void SetGlass(bool glass) noexcept {
+        glass_ = glass;
+    }
+
+    bool IsGlass() const noexcept {
+        return glass_;
+    }
+
+    // 떠 있는 상자 하나를 지금 모양에 맞춘다. glass는 유리일 때의 것이다.
+    void ApplyLook(ui::Frame& frame, const ui::GlassStyle& glass) noexcept;
 
     // 누르면 크게 보이는 작은 그림이다. file은 그림 파일의 내용이다. 화면이 없거나 읽지 못하면
     // nullptr이고 오류로 기억하지 않는다.
@@ -175,6 +189,7 @@ private:
     ui::UiRenderer* renderer_;
     ErrorCode error_{};
     bool good_ = true;
+    bool glass_ = false;
 };
 
 } // namespace rocks::editor

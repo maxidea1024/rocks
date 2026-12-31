@@ -158,6 +158,12 @@ private:
     void AnnounceEnd(const AgentChat* chat) noexcept;
     // 덮는 동안에만 옆줄을 맨 위에 그린다. 아니면 Tab이 옆줄부터 가도록 맨 앞에 둔다.
     void PlaceSidebar() noexcept;
+    bool WantsGlass() const noexcept;
+    // 떠 있는 것들을 parts_의 모양에 맞춘다.
+    void ApplyLook() noexcept;
+    // 유리면 제목 줄을 대화 위에 그린다. Tab의 순서는 그대로다.
+    void ReadPaintOrder() noexcept;
+    Span<const SharedPtr<ui::Element>> PaintChildren() const noexcept override;
     // 에이전트가 오래 조용한지다. 시간만 지나도 바뀐다.
     bool IsQuiet() const noexcept;
     // 화면에 영향을 주는 것들의 수를 더한 것이다.
@@ -293,6 +299,9 @@ private:
     Array<SharedPtr<AssistantRequestCard>> requests_;
     SharedPtr<ui::MessageDialog> question_;
     SharedPtr<ImportFileDialog> files_;
+
+    // 그리는 순서가 자식의 순서와 다를 때만 있다.
+    Array<SharedPtr<ui::Element>> painted_;
 
     // 보이는 대화다(AgentChatRecord::id).
     String shownChat_;

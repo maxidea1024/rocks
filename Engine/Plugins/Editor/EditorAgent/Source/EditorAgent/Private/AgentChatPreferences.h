@@ -51,6 +51,10 @@ public:
         return sendKey_;
     }
 
+    AgentChatLook Look() const noexcept {
+        return look_;
+    }
+
     bool AttachesSelection() const noexcept {
         return attachSelection_;
     }
@@ -76,6 +80,7 @@ private:
     UserSettingsWriter writer_;
     AgentChatDefaultMode defaultMode_ = AgentChatDefaultMode::EditLevel;
     AgentChatSendKey sendKey_ = AgentChatSendKey::Enter;
+    AgentChatLook look_ = AgentChatLook::Solid;
     bool levelToolsOnly_ = false;
     bool attachSelection_ = true;
     bool showsChats_ = false;

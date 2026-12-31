@@ -1,5 +1,6 @@
 #include "AssistantMenu.h"
 
+#include "AssistantParts.h"
 #include "AssistantStyle.h"
 
 #include <Core/Move.h>
@@ -12,8 +13,8 @@
 
 namespace rocks::editor {
 
-AssistantMenu::AssistantMenu(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept
-    : MenuAnchor(allocator), allocator_(allocator), shaper_(Move(shaper)) {
+AssistantMenu::AssistantMenu(Allocator& allocator, const AssistantParts& parts) noexcept
+    : MenuAnchor(allocator), allocator_(allocator), parts_(parts) {
 }
 
 AssistantMenu::~AssistantMenu() noexcept = default;
@@ -33,12 +34,12 @@ Result<SharedPtr<ui::Element>> AssistantMenu::MakeMenu() noexcept {
 
     auto context = SharedPtr<ui::MenuContext>::TryMake(
         allocator_, allocator_, *application,
-        ui::MenuLabelFactory::CreateLambda([&allocator = allocator_, shaper = shaper_](
-                                               const Text& text,
-                                               const ui::FontStyle& font) noexcept {
-            return ui::MakeStyledLabel(allocator, shaper, text, font);
-        }),
-        AssistantStyle::Menu(checksAtEnd_));
+        ui::MenuLabelFactory::CreateLambda(
+            [&allocator = allocator_,
+             shaper = parts_.Shaper()](const Text& text, const ui::FontStyle& font) noexcept {
+                return ui::MakeStyledLabel(allocator, shaper, text, font);
+            }),
+        AssistantStyle::Menu(checksAtEnd_, parts_.IsGlass()));
     if (!context) {
         return Made::Failure(context.Error());
     }

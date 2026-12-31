@@ -51,6 +51,10 @@ void AssistantTitleBar::SetCentered(bool centered) noexcept {
     }
 }
 
+void AssistantTitleBar::ApplyLook(AssistantParts& parts) noexcept {
+    parts.ApplyLook(*ground_, AssistantStyle::BarGlass());
+}
+
 Vec2 AssistantTitleBar::ComputeDesiredSize(float) const noexcept {
     return {ToggleLeft + ToggleSize + EndMargin, AssistantStyle::TitleHeight};
 }

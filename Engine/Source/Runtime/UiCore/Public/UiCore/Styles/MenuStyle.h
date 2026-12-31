@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Core/Math/Vector4.h>
+#include <Core/Optional.h>
 #include <UiCore/Styles/ButtonStyle.h>
+#include <UiCore/Styles/GlassStyle.h>
 #include <UiCore/Styles/TextStyle.h>
 #include <UiCore/VectorImageKey.h>
 
@@ -13,6 +15,8 @@ namespace rocks::ui {
 // 강조가 패널 끝까지 닿는다 — 강조 경계가 또렷한 VS Code식으로 개선).
 struct MenuStyle {
     StyleBrush background{};
+    // 있으면 background를 유리로 그린다(Docs/Design/UiToolkit 43.11절).
+    Optional<GlassStyle> glass{};
     StyleBrush outline{};
     Vec4 panelPadding{};
     ButtonStyle row{};

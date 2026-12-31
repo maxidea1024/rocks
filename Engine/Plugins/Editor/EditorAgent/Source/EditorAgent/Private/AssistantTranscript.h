@@ -14,6 +14,7 @@
 
 namespace rocks::ui {
 
+class Frame;
 class Overlay;
 
 } // namespace rocks::ui
@@ -78,6 +79,12 @@ public:
         return *list_;
     }
 
+    // 위와 아래에서 떠 있는 것에 가려지는 높이다(1.12.3절). 맨 위와 맨 아래로 가면 글이 가려지지
+    // 않고, 보던 글은 창에서 제자리에 있다. 배치하기 전에 부른다.
+    void SetInsets(float top, float bottom) noexcept;
+    // 떠 있는 단추를 지금 모양에 맞춘다(AssistantParts::IsGlass).
+    void ApplyLook() noexcept;
+
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
 
@@ -134,6 +141,7 @@ private:
     // 창 좌표 y를 보이는 영역의 위 끝에서 잰다.
     Optional<float> FromTop(float y) const noexcept;
     void ShowToEnd() noexcept;
+    void PlaceToEnd() noexcept;
 
     // ---- TableRowSource ----
 
@@ -154,9 +162,11 @@ private:
     SharedPtr<AssistantChatList> list_;
     // 마지막 행에 있다. 일하지 않을 때는 접혀 있다.
     SharedPtr<AssistantWorking> working_;
-    SharedPtr<ui::Element> toEnd_;
+    SharedPtr<ui::Frame> toEnd_;
     // 다음 Refresh가 보일 자리다.
     Optional<ui::ListPlace> place_;
+    float insetTop_ = 0;
+    float insetBottom_ = 0;
     bool holds_ = false;
     bool reveals_ = false;
 };

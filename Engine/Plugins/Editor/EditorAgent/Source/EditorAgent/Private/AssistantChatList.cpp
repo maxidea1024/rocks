@@ -32,8 +32,8 @@ Result<void> AssistantChatList::Build() noexcept {
     return SetWheelStep(ui::WheelScrollStep);
 }
 
-void AssistantChatList::ScrollPage(bool down) noexcept {
-    const double step = math::Max(PageOverlap, GetGeometry().size.y - PageOverlap);
+void AssistantChatList::ScrollPage(bool down, float covered) noexcept {
+    const double step = math::Max(PageOverlap, GetGeometry().size.y - covered - PageOverlap);
     const double next = math::Clamp(ScrollOffset() + (down ? step : -step), 0.0, MaxScrollOffset());
     // 유한한 값이라 실패하지 않는다.
     static_cast<void>(SetScrollOffset(next));

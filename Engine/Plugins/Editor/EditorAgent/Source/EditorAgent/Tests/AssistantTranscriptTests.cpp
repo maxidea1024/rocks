@@ -16,6 +16,8 @@ namespace rocks::editor {
 namespace assistant_transcript_tests_file {
 
 constexpr Vec2 ViewSize{500, 600};
+constexpr float CoveredTop = 42.0f;
+constexpr float CoveredBottom = 120.0f;
 
 bool IsNear(float left, float right) noexcept {
     return math::Abs(left - right) < 0.5f;
@@ -40,8 +42,33 @@ struct TranscriptScene {
     }
 
     void Draw() noexcept {
+        DrawIn(ui::Geometry::Root(ViewSize, {}));
+    }
+
+    void DrawIn(const ui::Geometry& geometry) noexcept {
         REQUIRE(transcript->Refresh(shown->chat));
-        REQUIRE(app.UpdatePaintCache(ui::Geometry::Root(ViewSize, {}), 1));
+        REQUIRE(app.UpdatePaintCache(geometry, 1));
+    }
+
+    // 떠 있는 제목 줄과 입력 칸이 위아래를 가리지 않는 단색 모양과, 가리는 유리 모양이다. 글이
+    // 보이는 자리는 같다.
+    void DrawSolid() noexcept {
+        transcript->SetInsets(0, 0);
+        DrawIn(ui::Geometry::Root({ViewSize.x, ViewSize.y - CoveredTop - CoveredBottom},
+                                  {1, 0, 0, 1, 0, CoveredTop}));
+    }
+
+    void DrawGlass(float bottom = CoveredBottom) noexcept {
+        transcript->SetInsets(CoveredTop, bottom);
+        Draw();
+    }
+
+    static float Top(const ui::Element& element) noexcept {
+        return element.GetGeometry().render.Apply(Vec2{}).y;
+    }
+
+    static float Bottom(const ui::Element& element) noexcept {
+        return Top(element) + element.GetGeometry().size.y;
     }
 
     // 에이전트가 말한다. 차례를 끝내지 않는다.
@@ -214,6 +241,91 @@ TEST(AssistantTranscript_ReturnsToThePlace) {
     CHECK(scene.transcript->Here()->key == place->key);
     CHECK(IsNear(static_cast<float>(scene.transcript->Here()->offset),
                  static_cast<float>(place->offset)));
+}
+
+// 떠 있는 것에 가려지는 띠가 있어도 맨 위와 맨 아래의 글은 가려지지 않는다. 띠가 커지면 맨 아래를
+// 따라간다.
+TEST(AssistantTranscript_KeepsTheEndsClearOfWhatFloats) {
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 40));
+    scene.DrawGlass();
+    const usize last = scene.transcript->BlockCount() - 1;
+    REQUIRE(scene.transcript->IsFollowing() && scene.transcript->BlockAt(last) != nullptr);
+    const float end = TranscriptScene::Bottom(*scene.transcript->BlockAt(last));
+    CHECK(end <= ViewSize.y - CoveredBottom && end > ViewSize.y - CoveredBottom - 40);
+
+    // 여러 줄 입력이나 허락 카드가 아래를 더 가린다.
+    scene.DrawGlass(CoveredBottom + 100);
+    REQUIRE(scene.transcript->IsFollowing());
+    CHECK(IsNear(TranscriptScene::Bottom(*scene.transcript->BlockAt(last)), end - 100));
+
+    scene.transcript->ScrollToStart();
+    scene.DrawGlass(CoveredBottom);
+    REQUIRE(scene.transcript->BlockAt(0) != nullptr);
+    const float start = TranscriptScene::Top(*scene.transcript->BlockAt(0));
+    CHECK(start >= CoveredTop && start < CoveredTop + 40);
+
+    // 막대의 길도 가려지지 않는다.
+    const Vec4 padding = scene.List().GetScrollbarPadding();
+    CHECK(padding.y >= CoveredTop && padding.w >= CoveredBottom);
+    scene.DrawSolid();
+    CHECK(scene.List().GetScrollbarPadding().y < CoveredTop);
+}
+
+// 모양을 바꿔도 보던 글이 창에서 제자리다. 한 화면을 넘기면 가려진 만큼 덜 넘긴다.
+TEST(AssistantTranscript_KeepsThePlaceWhenTheLookChanges) {
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 60));
+    scene.DrawSolid();
+    for (uint32 page = 0; page < 4; ++page) {
+        scene.transcript->ScrollPage(false);
+        scene.DrawSolid();
+    }
+
+    // 온전히 보이는 첫 블록을 본다.
+    usize middle = 0;
+    float at = 0;
+    for (usize index = 0; index < scene.transcript->BlockCount(); ++index) {
+        const AssistantBlock* const block = scene.transcript->BlockAt(index);
+        if (block != nullptr && block->GetGeometry().size.y > 0 &&
+            TranscriptScene::Top(*block) > CoveredTop + 60 && middle == 0) {
+            middle = index;
+            at = TranscriptScene::Top(*block);
+        }
+    }
+
+    REQUIRE(middle != 0);
+    scene.DrawGlass();
+    REQUIRE(scene.transcript->BlockAt(middle) != nullptr);
+    CHECK(IsNear(TranscriptScene::Top(*scene.transcript->BlockAt(middle)), at));
+    scene.DrawSolid();
+    REQUIRE(scene.transcript->BlockAt(middle) != nullptr);
+    CHECK(IsNear(TranscriptScene::Top(*scene.transcript->BlockAt(middle)), at));
+
+    scene.DrawGlass();
+    const double before = scene.List().ScrollOffset();
+    scene.transcript->ScrollPage(false);
+    const double step = before - scene.List().ScrollOffset();
+    CHECK(step > 0 && step < ViewSize.y - CoveredTop - CoveredBottom);
+}
+
+// 찾은 말은 떠 있는 것에 가려지지 않은 자리에 보인다.
+TEST(AssistantTranscript_FindsClearOfWhatFloats) {
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 60));
+    scene.DrawGlass();
+    REQUIRE(scene.transcript->Find("answer 7 ", scene.chat.chat));
+    scene.DrawGlass();
+    scene.DrawGlass();
+    bool isClear = false;
+    for (usize index = 0; index < scene.transcript->BlockCount(); ++index) {
+        const AssistantBlock* const block = scene.transcript->BlockAt(index);
+        isClear = isClear || (index / 3 == 7 && block != nullptr &&
+                              TranscriptScene::Top(*block) >= CoveredTop &&
+                              TranscriptScene::Top(*block) < ViewSize.y - CoveredBottom);
+    }
+
+    CHECK(isClear);
 }
 
 // 만들지 않은 앞쪽의 말도 찾아서 보인다. 찾는 동안 새 답이 와도 보던 자리가 움직이지 않는다.

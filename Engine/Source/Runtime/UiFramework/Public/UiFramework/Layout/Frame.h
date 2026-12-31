@@ -1,9 +1,11 @@
 #pragma once
 
 #include <Core/Math/Vector4.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <UiCore/Declarative.h>
 #include <UiCore/StackLayout.h>
+#include <UiCore/Styles/GlassStyle.h>
 #include <UiCore/Styles/StyleBrush.h>
 
 namespace rocks::ui {
@@ -50,6 +52,20 @@ public:
     Result<void> SetStyleBrush(const StyleBrush& brush) noexcept;
     const Optional<StyleBrush>& GetStyleBrush() const noexcept;
 
+    // 바탕을 유리로 그린다(Docs/Design/UiToolkit 43.11절). 뒤에 그려진 화면이 흐려져 비치고,
+    // brush의 채움 색은 style의 색조 비율(tint.a)만큼만 섞인다. 모서리·그림자·외곽선은 brush의 것
+    // 그대로다. 비우면 brush를 그대로 그린다. OnPaint를 다시 정의한 파생 요소(Button 등)는 따르지
+    // 않는다. 오류: 잘못된 스타일 InvalidArgument(그대로다), 할당 실패.
+    //
+    // 사용 예(떠 있는 입력 칸):
+    //   GlassStyle glass;
+    //   glass.tint.a = 0.7f;
+    //   (void)frame->SetStyleBrush(StyleBrush::RoundedBox(ThemeSlot::Panel, 12));
+    //   (void)frame->SetGlass(glass);
+    Result<void> SetGlass(const Optional<GlassStyle>& style) noexcept;
+    // 유리로 그리면 그 스타일, 아니면 nullptr이다.
+    const GlassStyle* GetGlass() const noexcept;
+
     LinearColor GetColor() const noexcept;
 
     void SetDesiredSize(Vec2 size) noexcept;
@@ -75,8 +91,11 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 private:
+    Allocator& allocator_;
     Brush brush_;
     Optional<StyleBrush> styleBrush_;
+    // 쓰는 요소가 드물어 따로 둔다.
+    UniquePtr<GlassStyle> glass_;
     ElementAttribute<LinearColor, InvalidateReason::Paint> color_;
     ElementAttribute<Vec2, InvalidateReason::Layout> desiredSize_;
     Vec4 padding_{};

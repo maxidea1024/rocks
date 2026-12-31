@@ -70,6 +70,10 @@ Result<void> AssistantParts::Take() noexcept {
     return Result<void>::Failure(error_);
 }
 
+void AssistantParts::ApplyLook(ui::Frame& frame, const ui::GlassStyle& glass) noexcept {
+    Check(frame.SetGlass(glass_ ? Optional<ui::GlassStyle>(glass) : Optional<ui::GlassStyle>{}));
+}
+
 SharedPtr<ui::VerticalStack> AssistantParts::Column(float spacing) noexcept {
     auto stack = Make<ui::VerticalStack>();
     if (stack) {
@@ -383,7 +387,7 @@ SharedPtr<AssistantMenu> AssistantParts::MenuButton(const SharedPtr<ui::Element>
                                                     const ui::ButtonStyle& style,
                                                     ui::MenuPlacement placement, bool checksAtEnd,
                                                     ui::MenuFill&& fill) noexcept {
-    auto menu = Make<AssistantMenu>(shaper_);
+    auto menu = Make<AssistantMenu>(*this);
     if (!menu) {
         return {};
     }
@@ -399,7 +403,7 @@ SharedPtr<AssistantMenu> AssistantParts::MenuButton(const SharedPtr<ui::Element>
 }
 
 SharedPtr<AssistantMenu> AssistantParts::ContextMenu(ui::MenuFill&& fill) noexcept {
-    auto menu = Make<AssistantMenu>(shaper_);
+    auto menu = Make<AssistantMenu>(*this);
     if (!menu) {
         return {};
     }

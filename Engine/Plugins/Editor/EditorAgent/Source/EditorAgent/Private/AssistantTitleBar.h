@@ -7,6 +7,7 @@
 
 namespace rocks::ui {
 
+class Frame;
 class InlineEditableText;
 
 } // namespace rocks::ui
@@ -30,12 +31,14 @@ public:
                        const SharedPtr<ui::InlineEditableText>& title,
                        const SharedPtr<ui::Element>& end) noexcept;
     void SetCentered(bool centered) noexcept;
+    // 바탕을 지금 모양에 맞춘다(AssistantParts::IsGlass).
+    void ApplyLook(AssistantParts& parts) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
 
 private:
-    SharedPtr<ui::Element> ground_;
+    SharedPtr<ui::Frame> ground_;
     SharedPtr<ui::Element> toggle_;
     SharedPtr<ui::InlineEditableText> title_;
     SharedPtr<ui::Element> end_;
