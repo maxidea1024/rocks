@@ -88,7 +88,7 @@ constexpr uint32 TryoutSelfTestFrames = 3;
 // World Override 메뉴가 쓰는 Transaction 제목이다(LevelEditor DirectorOverrideTitle — 41장 41.6절
 // 1, UE "Set Override Game Mode Class").
 constexpr StringView TryoutDirectorOverrideTitle = "Set Override Director Class";
-// 스크립트가 멈춘 동안의 주 창 캡처 파일이다(ShellSnapshotDirectory 안 — 사람·도구가 본다).
+// 스크립트가 멈춘 동안의 주 창 캡처 파일이다(ShellOutputFolder() 안 — 사람·도구가 본다).
 constexpr StringView ScriptStoppedFileName = "SparksStopped.ppm";
 
 // 게임 화면 갈무리 파일이다.
