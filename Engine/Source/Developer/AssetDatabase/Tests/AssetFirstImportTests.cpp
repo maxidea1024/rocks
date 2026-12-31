@@ -311,6 +311,103 @@ TEST(AssetFirstImport_OpenPackage) {
           record.Value().sources.Size() == 1);
 }
 
+// 이름으로 고른 임포터(7.1절 32의 3.1): 채우는 임포터가 없는 타입에도 처음 넣고, 그 기록이면
+// 재임포트하고, 다른 임포터의 기록이면 거부한다.
+TEST(AssetFirstImport_NamedImporter) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    FirstImportScene at(env, sources, "first-import-named");
+    REQUIRE(at.ready);
+    at.token.Release();
+    const AssetImportSourceInput single[] = {{StringView(), at.source.View()}};
+    AssetService service(env.allocator, at.scene.layout, at.scene.Config(env));
+    REQUIRE(service.Initialize());
+    REQUIRE(service.New(at.scene.lock, "BaseGameAsset", "/Game/Base", {}, at.diagnostics));
+    EditorPackageSet& set = service.Packages();
+    REQUIRE(set.Open(at.empty));
+    CountingObserver observer;
+    AssetReimportOpenResult result(env.allocator);
+    const auto run = [&](StringView path, Span<const AssetImportSourceInput> inputs,
+                         StringView importer, AssetDiagnosticCode& code) noexcept {
+        AssetDiagnostic failure;
+        auto done = service.ReimportOpen(at.scene.lock, path, inputs, {}, observer, at.diagnostics,
+                                         result, nullptr, &failure, false, importer);
+        code = failure.code;
+        return done ? ErrorCode::None : done.Error();
+    };
+    AssetDiagnosticCode code{};
+    CHECK(run("/Game/Empty", single, {}, code) == ErrorCode::InvalidArgument);
+    CHECK(run("/Game/Empty", single, "NoSuchImporter", code) == ErrorCode::NotFound &&
+          code == AssetDiagnosticCode::UnsupportedSourceFormat);
+    CHECK(run("/Game/Empty", {}, "TestImporter", code) == ErrorCode::InvalidArgument);
+    CHECK(run("/Game/Base", single, "TestImporter", code) == ErrorCode::InvalidArgument &&
+          code == AssetDiagnosticCode::TypeMismatch);
+    CHECK(observer.calls == 0 && set.Find(at.empty)->importRecord.IsEmpty() &&
+          !set.Find(at.empty)->dirty);
+
+    REQUIRE(run("/Game/Empty", single, "TestImporter", code) == ErrorCode::None);
+    const TestAsset* asset = Representative(set, at.empty);
+    REQUIRE(asset != nullptr);
+    CHECK(asset->value == 3 && asset->note.View() == "Kept" && result.newOutputs.IsEmpty() &&
+          !set.Find(at.empty)->importRecord.IsEmpty());
+    REQUIRE(at.scene.PutSource(RockSource, "value=6"));
+    REQUIRE(run("/Game/Empty", {}, "TestImporter", code) == ErrorCode::None);
+    CHECK(asset->value == 6);
+
+    auto again = at.scene.importers.Register(at.filler);
+    REQUIRE(again);
+    const usize calls = observer.calls;
+    CHECK(run("/Game/Empty", {}, "Filler", code) == ErrorCode::Unsupported && asset->value == 6 &&
+          observer.calls == calls && result.states.IsEmpty() && at.filler.calls == 0);
+}
+
+// 저장할 것에서 뺀 새 패키지(7.1절 32의 3.2): 열린 채 dirty만 꺼지고 다시 켤 수 있다. 다시 쓰인
+// 것은 결과의 새 출력에 든다. 파일이 있는 패키지는 뺄 수 없다.
+TEST(AssetFirstImport_WithdrawnOutput) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    FirstImportScene at(env, sources, "first-import-withdrawn");
+    REQUIRE(at.ready && at.scene.PutSource(RockSource, "value=3\noutputs=part"));
+    const AssetImportSourceInput single[] = {{StringView(), at.source.View()}};
+    AssetService service(env.allocator, at.scene.layout, at.scene.Config(env));
+    REQUIRE(service.Initialize());
+    EditorPackageSet& set = service.Packages();
+    REQUIRE(set.Open(at.empty));
+    CHECK(set.WithdrawUnsaved(at.empty).Error() == ErrorCode::InvalidArgument &&
+          set.WithdrawUnsaved(FixedId(0xDEAD)).Error() == ErrorCode::NotFound);
+
+    CountingObserver observer;
+    AssetReimportOpenResult result(env.allocator);
+    REQUIRE(service.ReimportOpen(at.scene.lock, "/Game/Empty", single, {}, observer, at.diagnostics,
+                                 result));
+    REQUIRE(result.newOutputs.Size() == 1);
+    const AssetId part = result.newOutputs[0];
+    REQUIRE(set.Find(part) != nullptr && set.Find(part)->unsaved && set.Find(part)->dirty);
+    Array<AssetId> first(env.allocator);
+    REQUIRE(set.PendingSaves(at.empty, first) && first.Size() == 1);
+    const uint64 generation = set.Find(part)->generation;
+    REQUIRE(set.WithdrawUnsaved(part));
+    CHECK(!set.Find(part)->dirty && set.Find(part)->unsaved &&
+          set.Find(part)->generation != generation);
+    REQUIRE(set.PendingSaves(at.empty, first));
+    CHECK(first.IsEmpty());
+    REQUIRE(set.MarkDirty(part));
+    CHECK(set.Find(part)->dirty);
+
+    // 이미 있는 출력은 새 출력이 아니다. 빠져 있던 것은 새 출력이다.
+    REQUIRE(service.ReimportOpen(at.scene.lock, "/Game/Empty", {}, {}, observer, at.diagnostics,
+                                 result));
+    CHECK(result.newOutputs.IsEmpty() && result.states.Size() == 2);
+    REQUIRE(set.WithdrawUnsaved(part));
+    REQUIRE(service.ReimportOpen(at.scene.lock, "/Game/Empty", {}, {}, observer, at.diagnostics,
+                                 result));
+    CHECK(result.newOutputs.Size() == 1 && result.newOutputs[0] == part && set.Find(part)->dirty);
+}
+
 // 할당이 실패하면 파일과 색인이 그대로이거나, 넣기가 끝까지 됐다.
 TEST(AssetFirstImport_AllocationFailures) {
     AssetEnv env;

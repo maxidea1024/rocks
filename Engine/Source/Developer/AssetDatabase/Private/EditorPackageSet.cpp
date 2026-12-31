@@ -1679,6 +1679,22 @@ Result<void> EditorPackageSet::SetDirty(AssetId id, bool dirty) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> EditorPackageSet::WithdrawUnsaved(AssetId id) noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    EditorPackageInfo& info = open_[at];
+    if (!info.unsaved) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ++info.generation;
+    info.dirty = false;
+    return Result<void>::Success();
+}
+
 Result<EditorFileCheck> EditorPackageSet::CheckFile(AssetId id) const noexcept {
     const usize at = LowerBound(id);
     if (at == open_.Size() || !(open_[at].id == id)) {

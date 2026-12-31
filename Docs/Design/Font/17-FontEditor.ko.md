@@ -155,14 +155,14 @@ class AssetReimportEdits {      // 같은 거래 안에서 임포트 앞뒤로 �
 };
 ```
 
-- 임포트 기록이 없으면 지정한 임포터의 첫 임포트다. 같은 임포터의 기록이 있으면(전에 Prebaked였다) 재임포트라 페이지 에셋을 다시 쓴다. 다른 임포터의 기록이 있으면 Unsupported다.
+- 임포트 기록이 없으면 지정한 임포터의 첫 임포트다([AssetSystem 7.1절 32의 3.1](../AssetSystem/07.32-FirstImport.ko.md)). 같은 임포터의 기록이 있으면(전에 Prebaked였다) 재임포트라 페이지 에셋을 다시 쓴다. 다른 임포터의 기록이 있으면 Unsupported다.
 - `PrebakedFontImporter`에 `fillsExistingAsset`을 주지 않는다([16.2절](16-Ft5Design.ko.md) 그대로). 주면 브라우저의 "파일로 채우기"가 On Demand 글꼴에도 떠서 묻지 않고 종류를 바꾼다.
 - 임포터는 있던 글꼴이 On Demand면 거부한다. 종류를 되돌린 글꼴은 임포트 기록이 남아 있어 브라우저의 Reimport가 쓰지 않는 자료를 조용히 굽기 때문이다. 까닭("This font is On Demand. Change its Font Type to Prebaked to bake it again.")을 진단으로 준다. 전환은 1이 먼저라 걸리지 않는다.
-- 첫 임포트를 undo하면 새로 만든 페이지 에셋은 열린 채 남는다. 저장한 적이 없고 아무도 가리키지 않으므로 "모두 저장"이 고아 파일을 만들지 않게 한다: 임포트 상태 기록(`ImportStateStep`)이 새로 만든 출력을 알고 있으므로, undo된 동안 그 패키지를 저장 목록과 닫기 물음에서 뺀다. redo하면 다시 넣는다.
+- 첫 임포트를 undo하면 새로 만든 페이지 에셋은 열린 채 남는다. 저장한 적이 없고 아무도 가리키지 않으므로 "모두 저장"이 고아 파일을 만들지 않게 한다: 임포트 상태 기록(`ImportStateStep`)이 새로 만든 출력을 알고 있으므로, undo된 동안 그 패키지를 저장 목록과 닫기 물음에서 뺀다. redo하면 다시 넣는다. 다른 패키지가 가리키고 있으면 빼지 않는다(같은 절 3.2).
 
 **Prebaked → On Demand.** Yes면 `EditFields`(`cacheType`, `prebaked`) 하나다. 조합 글꼴은 빈 채다(UE와 같다). 페이지 에셋은 지우지 않는다. 실행 취소가 다시 가리켜야 하기 때문이다. 물음이 페이지가 폴더에 남는다고 알린다. 임포트 기록과 `scalingFactor`도 남긴다. 다시 Prebaked로 바꿀 때 그 설정으로 시작한다.
 
-**Bake Settings 창**(`FontBakeDialog`): 글꼴 파일 줄(고르기)과 굽기 설정의 속성 격자, Bake·Cancel이다. 임포트 기록이 있으면 기록된 파일과 옵션으로, 없으면 빈 파일과 기본값으로 시작한다. 파일이 비었거나 설정이 잘못이면 Bake가 꺼지고 까닭을 보인다. 툴바의 `Bake Settings…`도 같은 창이고 그때는 보통 재임포트다(제목 "Reimport …"). 격자는 저장되지 않는 대리 객체를 편집한다(`SettingsDocument`와 같은 방식). `AssetWindowReimport::Request`가 옵션 대입을 받게 넓힌다. 세션의 함수는 이미 받는다.
+**Bake Settings 창**(`FontBakeDialog`): 글꼴 파일 줄(고르기)과 굽기 설정의 속성 격자, Bake·Cancel이다. 임포트 기록이 있으면 기록된 파일과 옵션으로, 없으면 빈 파일과 기본값으로 시작한다. 파일이 비었거나 설정이 잘못이면 Bake가 꺼지고 까닭을 보인다. 툴바의 `Bake Settings…`도 같은 창이고 그때는 보통 재임포트다(제목 "Reimport …"). 격자는 저장되지 않는 대리 객체를 편집한다(`SettingsDocument`와 같은 방식). `AssetWindowReimport`에 원본·옵션·전환을 함께 받는 `Import`를 더한다. 파일을 묻지 않고 바로 시작하며, 진행 창·알림·실패 창은 `Request`와 같다.
 
 ### 17.7 Texture Pages와 페이지 파일
 

@@ -115,7 +115,7 @@ struct AssetImportStateChange {
 // 열린 채 재임포트의 결과다(ReimportOpen).
 struct AssetReimportOpenResult {
     explicit AssetReimportOpenResult(Allocator& allocator) noexcept
-        : imported(allocator), propagated(allocator), states(allocator) {
+        : imported(allocator), propagated(allocator), states(allocator), newOutputs(allocator) {
     }
 
     // 주 출력·다른 출력·임포터가 고친 다른 에셋이다(Reimport의 결과와 같다 — 저장하지는 않았다).
@@ -124,6 +124,9 @@ struct AssetReimportOpenResult {
     Array<AssetId> propagated;
     // 전부터 있던 출력의 임포트 상태 변화다(이번에 만든 출력은 없다 — 실행 취소해도 남는다).
     Array<AssetImportStateChange> states;
+    // 이번에 만든 출력과, 저장할 것에서 빠져 있다가(EditorPackageSet::WithdrawUnsaved) 이번에 다시
+    // 쓴 출력이다. 되돌리는 쪽이 빼고 다시 하는 쪽이 넣는다(AssetSystem 7.1절 32의 3.2).
+    Array<AssetId> newOutputs;
 };
 
 // 추가 출력 키 하나의 지정 id다(7.1절 22 A2g). key는 출력 키 규칙(1–MaxImportOutputKeyBytes
@@ -633,6 +636,11 @@ public:
     // 대입은 UnknownProperty / InvalidArgument, 고칠 패키지가 EditorPackageSet::CheckWritable을
     // 통과하지 못함(그 진단 — 출력은 임포터를 부르기 전에 모두 본다), observer의 오류(진단 None).
     //
+    // importer가 비지 않으면 그 이름의 임포터로만 넣는다(AssetSystem 7.1절 32의 3.1). 기록이 없으면
+    // 첫 임포트이고 fillsExistingAsset은 보지 않는다. 더해지는 오류: 모르는 이름
+    // UnsupportedSourceFormat / NotFound, 다른 임포터의 기록 Unsupported(진단 None), 출력 타입이
+    // 에셋과 다름 TypeMismatch / InvalidArgument.
+    //
     // 사용 예:
     //   Array<AssetId> before(allocator);
     //   if (auto open = set.CollectOpen(before); !open) { return open; }
@@ -643,13 +651,15 @@ public:
     //       (void)set.CloseTemporary(before.View());
     //       return done;
     //   }
-    Result<void>
-    ReimportOpen(const AssetDatabaseLock& lock, StringView path,
-                 Span<const AssetImportSourceInput> overrides,
-                 Span<const reflection_text::TextAssignment> assignments,
-                 AssetReimportObserver& observer, reflection_text::TextDiagnostics& diagnostics,
-                 AssetReimportOpenResult& result, Array<EditorWarning>* warnings = nullptr,
-                 AssetDiagnostic* failure = nullptr, bool replaceSources = false) noexcept;
+    Result<void> ReimportOpen(const AssetDatabaseLock& lock, StringView path,
+                              Span<const AssetImportSourceInput> overrides,
+                              Span<const reflection_text::TextAssignment> assignments,
+                              AssetReimportObserver& observer,
+                              reflection_text::TextDiagnostics& diagnostics,
+                              AssetReimportOpenResult& result,
+                              Array<EditorWarning>* warnings = nullptr,
+                              AssetDiagnostic* failure = nullptr, bool replaceSources = false,
+                              StringView importer = {}) noexcept;
 
     // 묶음 임포트(7.1절 19 A2f3d UXR11): 서로 Hard로 참조하는 주 출력들(Unreal 교환의 Hard 순환
     // 단위 등)을 한 번에 임포트·재임포트하고 저장한다. 순서: 구성원마다 Import·Reimport와 같은

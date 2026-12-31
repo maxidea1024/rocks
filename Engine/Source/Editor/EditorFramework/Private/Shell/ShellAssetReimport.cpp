@@ -141,15 +141,21 @@ bool ShellAssetReimport::CanFill(const EditorPackageInfo& info) const noexcept {
            importers->FindFiller(type_) != nullptr;
 }
 
-bool ShellAssetReimport::CanReimport() const noexcept {
+const EditorPackageInfo* ShellAssetReimport::WritablePackage() const noexcept {
     if (released_ || IsBusy() || !editing_.IsStarted() || !editing_.Assets().CanImport()) {
-        return false;
+        return nullptr;
     }
 
     const EditorPackageInfo* info = editing_.Assets().Packages().Find(id_);
     const AssetDocument* document = editing_.Editing().FindDocument(id_);
-    return info != nullptr && document != nullptr && !info->readOnly && !info->writeProtected &&
-           !document->IsReadOnly() && (OwnsRecord(*info) || CanFill(*info));
+    const bool isWritable = info != nullptr && document != nullptr && !info->readOnly &&
+                            !info->writeProtected && !document->IsReadOnly();
+    return isWritable ? info : nullptr;
+}
+
+bool ShellAssetReimport::CanReimport() const noexcept {
+    const EditorPackageInfo* info = WritablePackage();
+    return info != nullptr && (OwnsRecord(*info) || CanFill(*info));
 }
 
 const AssetImportSourceStatus*
@@ -264,7 +270,36 @@ Result<void> ShellAssetReimport::Request(AssetReimportMode mode, DoneCallback&& 
         return Result<void>::Success();
     }
 
-    Finish(Run(StringView()));
+    Finish(Run({}));
+    return Result<void>::Success();
+}
+
+Result<void> ShellAssetReimport::Import(const AssetWindowImport& import,
+                                        DoneCallback&& done) noexcept {
+    if (released_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (IsBusy()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const EditorPackageInfo* info = WritablePackage();
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool unrecorded = info->importRecord.IsEmpty();
+    const bool canStart = unrecorded ? !import.source.IsEmpty() &&
+                                           (!import.change.importer.IsEmpty() || CanFill(*info))
+                                     : OwnsRecord(*info);
+    if (!canStart) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    done_ = Move(done);
+    firstImport_ = unrecorded;
+    Finish(Run(import));
     return Result<void>::Success();
 }
 
@@ -341,10 +376,10 @@ void ShellAssetReimport::OnPicked(const Result<bool>& chosen, Span<const String>
         return;
     }
 
-    Finish(Run(files[0].View()));
+    Finish(Run({.source = files[0].View()}));
 }
 
-bool ShellAssetReimport::Run(StringView newSource) noexcept {
+bool ShellAssetReimport::Run(const AssetWindowImport& import) noexcept {
     running_ = true;
     ROCKS_ON_SCOPE_EXIT {
         running_ = false;
@@ -360,13 +395,22 @@ bool ShellAssetReimport::Run(StringView newSource) noexcept {
         return false;
     }
 
+    // 이름으로 고른 임포터는 기록이 없어도 진행을 알리는지 알 수 있다.
+    const AssetImporterTable* importers = editing_.Assets().Importers();
+    const AssetImporter* chosen = !import.change.importer.IsEmpty() && importers != nullptr
+                                      ? importers->FindByName(import.change.importer)
+                                      : nullptr;
+    const bool reportsProgress =
+        chosen != nullptr ? chosen->Info().reportsProgress
+                          : editing_.Assets().ReimportReportsProgress(editing_.PathOf(id_));
     AssetOperationReport report(allocator_);
     Result<void> done = Result<void>::Success();
     {
         ImportProgress progress(ImportProgressKind::Reimport, 1, 0, progressWarned_,
-                                editing_.Assets().ReimportReportsProgress(editing_.PathOf(id_)));
+                                reportsProgress);
         progress.EnterItem(AssetName());
-        done = editing_.Assets().ReimportOpen(editing_.PathOf(id_), newSource, assets, report);
+        done = editing_.Assets().ReimportOpen(editing_.PathOf(id_), import.source, import.options,
+                                              import.change, assets, report);
         if (!done && done.Error() == ErrorCode::Cancelled) {
             progress.MarkCancelled();
         }

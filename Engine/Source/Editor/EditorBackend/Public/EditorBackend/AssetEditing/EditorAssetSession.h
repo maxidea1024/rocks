@@ -12,6 +12,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
+#include <EditorBackend/AssetEditing/AssetImporterSwitch.h>
 #include <EditorBackend/AssetEditing/AssetNameChoice.h>
 #include <EditorBackend/AssetEditing/AssetOperationGroup.h>
 #include <EditorBackend/AssetEditing/AssetOperationHistory.h>
@@ -501,14 +502,25 @@ public:
     //   ... 사용자가 Ctrl+Z를 누르면 editing.History().Undo() ...
     // options는 Reimport와 같다. 끌기나 열린 편집 때문에 시작하지 못하면 Busy와
     // report.editInProgress다.
+    //
+    // change는 임포터를 이름으로 고르고, 같은 실행 취소 기록에 앞뒤 편집을 묶는다(Docs/Design/Font
+    // 17.6절). 더해지는 오류: change.edits의 오류, AssetService::ReimportOpen의 importer 오류.
+    // 이번에 만든 출력은 실행 취소하면 저장할 것에서 빠지고 다시 하면 돌아온다.
     Result<void> ReimportOpen(StringView path, StringView newSource, AssetEditing& editing,
                               AssetOperationReport& report) noexcept {
-        return ReimportOpen(path, newSource, {}, editing, report);
+        return ReimportOpen(path, newSource, {}, {}, editing, report);
     }
 
     Result<void> ReimportOpen(StringView path, StringView newSource,
                               Span<const reflection_text::TextAssignment> options,
-                              AssetEditing& editing, AssetOperationReport& report) noexcept;
+                              AssetEditing& editing, AssetOperationReport& report) noexcept {
+        return ReimportOpen(path, newSource, options, {}, editing, report);
+    }
+
+    Result<void> ReimportOpen(StringView path, StringView newSource,
+                              Span<const reflection_text::TextAssignment> options,
+                              const AssetImporterSwitch& change, AssetEditing& editing,
+                              AssetOperationReport& report) noexcept;
     // ReimportStatus: path를 다시 임포트할 원본이 있는지 본다(내용은 견주지 않는다 — 원본마다 상태
     // None·MissingSource·InvalidSource). 열려 있으면 메모리의 기록을, 아니면 파일의 기록을 본다.
     // 화면이 재임포트 앞에 불러 원본이 없으면 파일을 묻는다. path는 지금 경로다(옛 경로의 별칭을

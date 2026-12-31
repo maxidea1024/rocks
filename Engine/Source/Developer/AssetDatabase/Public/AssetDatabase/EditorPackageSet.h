@@ -504,6 +504,17 @@ public:
     //   (void)set.SetDirty(heroId, false);
     Result<void> SetDirty(AssetId id, bool dirty) noexcept;
 
+    // 파일이 아직 없는 새 패키지를 저장할 것에서 뺀다(Docs/Design/AssetSystem 7.1절 32의 3.2 —
+    // 만든 재임포트를 되돌려 아무도 쓰지 않는 출력). dirty만 끄고 열린 채 둔다. 그래서 저장 물음과
+    // 자동 저장이 건너뛴다. MarkDirty나 SetDirty가 다시 넣는다. 오류: 열리지 않음 NotFound, 파일이
+    // 있는 패키지 InvalidArgument(그대로 둔다).
+    //
+    // 사용 예(되돌릴 때와 다시 할 때):
+    //   (void)set.WithdrawUnsaved(pageId);
+    //   ...
+    //   (void)set.MarkDirty(pageId);
+    Result<void> WithdrawUnsaved(AssetId id) noexcept;
+
     // 열린 패키지 파일을 디스크와 대조한다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절 —
     // 셸이 창 활성화·저장 앞에 부른다). 헤더 + 섹션 테이블 지문만 읽고 저장의 외부 변경 판정과 같은
     // 비교를 쓴다. 새 패키지는 NotSaved(디스크를 보지 않는다), 파일이 없으면 Missing, 지문이 같으면
