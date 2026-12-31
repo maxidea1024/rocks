@@ -7,6 +7,7 @@
 #include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/PluginTypeOwners.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <TestSupport/Test.h>

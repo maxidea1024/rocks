@@ -254,6 +254,9 @@
     "ElementTree.UntitledWindow": {
       "source": "(untitled window)"
     },
+    "Import.Failure.DisabledPlugin": {
+      "source": "it needs the {Plugin} plugin, which this project turns off"
+    },
     "Import.Failure.EditOpen": {
       "source": "another edit is still in progress"
     },
@@ -265,6 +268,21 @@
     },
     "Import.Failure.Locked": {
       "source": "another process has locked the project"
+    },
+    "Import.Failure.PluginNotInBuild": {
+      "source": "it needs the {Plugin} plugin, which is not part of this editor build"
+    },
+    "Import.Failure.PluginNotStarted": {
+      "source": "the {Plugin} plugin it needs did not start"
+    },
+    "Import.Failure.RetiredImporter": {
+      "source": "the {Plugin} plugin no longer has its importer ({Importer})"
+    },
+    "Import.Failure.SourceNotPickable": {
+      "source": "its importer ({Importer}) reads a set of files written by a tool, not one chosen file"
+    },
+    "Import.Failure.UnknownImporter": {
+      "source": "its importer ({Importer}) is not available"
     },
     "Import.FileDialog.AllFiles": {
       "source": "All Import Files"

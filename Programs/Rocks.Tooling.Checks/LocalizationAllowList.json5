@@ -284,6 +284,7 @@
     {symbol: "ImportFileDialog::LastDirectory", name: "return", reason: "path or URL, not translated"},
     {symbol: "ImportFileDialogRequest", name: "directory", reason: "path or URL, not translated"},
     {symbol: "ImportProgress::EnterItem", name: "name", reason: "source file name shown as entered, not translated"},
+    {symbol: "ImportSourceNotPickableReasonText", name: "importer", reason: "importer name from the import record; shown through Text::FromValue"},
     {symbol: "InlineEditableText::Args", name: "text", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "InlineEditableText::GetText", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "InlineEditableText::SetText", name: "text", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
