@@ -23,6 +23,7 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <SettingsEditor/SettingsEditorModuleApi.h>
+#include <SkeletonView/SkeletonViewModuleApi.h>
 
 namespace rocks::editor {
 
@@ -90,6 +91,12 @@ public:
                          "settings and skeleton view options stay off");
         }
 
+        auto* skeletons = loader.Find<SkeletonViewModuleApi>(SkeletonViewModuleApi::ModuleName);
+        if (skeletons == nullptr) {
+            Log::Warning(LogEditorMesh, "The mesh editors have no skeleton view module; the "
+                                        "related asset buttons stay off");
+        }
+
         return registration_.Register(
             {.extensions = shell->Extensions(),
              .kinds = shell->AssetKinds(),
@@ -99,7 +106,8 @@ public:
              .viewports = viewports,
              .materialParameters = materials != nullptr ? &materials->ParameterEditor() : nullptr,
              .settingsServices = settingsServices,
-             .notifications = &shell->Notifications()},
+             .notifications = &shell->Notifications(),
+             .relatedAssets = skeletons != nullptr ? &skeletons->RelatedAssets() : nullptr},
             context.Lease());
     }
 

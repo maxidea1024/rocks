@@ -128,9 +128,29 @@ QueryFilter StaticObjects() noexcept {
     return QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic));
 }
 
+// 켜 둔 동안 모든 할당이 실패하는 allocator다.
+class SwitchedAllocator final : public Allocator {
+public:
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag) noexcept override {
+        return fails ? Result<void*>::Failure(ErrorCode::OutOfMemory)
+                     : inner_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return inner_.Deallocate(address);
+    }
+
+    bool fails = false;
+
+private:
+    SystemAllocator inner_;
+};
+
 struct WeldScene {
-    WeldScene() noexcept {
-        auto created = physics::JoltPhysicsScene::Create(allocator, TestSettings(), nullptr);
+    // sceneAllocator는 장면이 쓰는 allocator다(null이면 시험대의 것).
+    explicit WeldScene(Allocator* sceneAllocator = nullptr) noexcept {
+        auto created = physics::JoltPhysicsScene::Create(
+            sceneAllocator != nullptr ? *sceneAllocator : allocator, TestSettings(), nullptr);
         if (created) {
             scene = Move(created.Value());
             scene->SetSimulates(true);
@@ -441,6 +461,71 @@ TEST(Physics_WeldChildCenterOfMassNudge) {
     const double boxMass = UnrealMass(RawCubeMass(ChildHalf));
     CHECK(Near(scene.Read(root).centerOfMass.z,
                (ChildOffset + ChildNudge) * boxMass / (sphereMass + boxMass), ComTolerance));
+}
+
+// 형상을 다시 만들지 못한 unweld는 그 부분을 끈다: 질량, 질의, 접촉에서 빠지고, 뗀 컴포넌트가 같은
+// 자리에 만든 body와 부딪치지 않는다. 다시 weld하면 새 부분으로 바뀐다.
+TEST(Physics_UnweldFailureTurnsThePartOff) {
+    SwitchedAllocator memory;
+    WeldScene scene(&memory);
+    REQUIRE(scene.scene);
+    // 루트의 옆에는 닿지 않고 자식의 옆에만 닿는 표적이다.
+    (void)scene.AddAt(BodyShapeElement::Box(Vec3d(ChildHalf, ChildHalf, ChildHalf)),
+                      Handle(OtherComponentSlot), Handle(OtherActorSlot),
+                      Vec3d(NearTargetX, 0.0, ChildOffset), BodyMotion::Static);
+    const uint32 initialSets = scene.scene->Stats().responseSets;
+    const PhysicsBodyHandle root = scene.Root();
+    REQUIRE(scene.WeldChildWith(root, Vec3d(0.0, 0.0, ChildOffset), ChildComponentSlot, nullptr,
+                                [](BodyWeldDesc& weld) noexcept {
+                                    (void)weld.responses.Set(CollisionChannel::Visibility,
+                                                             CollisionResponse::Ignore);
+                                }));
+    const auto sweeps = [&]() noexcept {
+        Array<HitResult> hits(scene.allocator);
+        auto traced = scene.scene->TraceBody(root, Vec3d::Zero(), Vec3d(SweepLength, 0.0, 0.0),
+                                             Quatd::Identity(), StaticObjects(), {}, hits);
+        return traced && !hits.IsEmpty();
+    };
+    CHECK(sweeps());
+
+    memory.fails = true;
+    scene.scene->UnweldBody(root, Handle(ChildComponentSlot));
+    memory.fails = false;
+    const BodyKinematics alone = scene.Read(root);
+    CHECK(NearRelative(alone.mass, UnrealMass(RawSphereMass(RootRadius)), MassTolerance));
+    CHECK(Near(alone.centerOfMass.z, 0.0, ComTolerance));
+    HitResult hit;
+    REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
+    CHECK(hit.component == Handle(RootComponentSlot));
+    CHECK(!sweeps());
+
+    // 뗀 자식의 body가 남은 원소와 겹친 채로 제자리에 있다.
+    const PhysicsBodyHandle child = scene.AddAt(
+        BodyShapeElement::Box(Vec3d(ChildHalf, ChildHalf, ChildHalf)), Handle(ChildComponentSlot),
+        Handle(ChildActorSlot), Vec3d(0.0, 0.0, ChildOffset), BodyMotion::Dynamic);
+    scene.Steps(SettleSteps);
+    CHECK(Near(scene.Read(child).location.z, ChildOffset, DistanceTolerance));
+    CHECK(Near(scene.Read(root).location.z, 0.0, DistanceTolerance));
+    REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
+    CHECK(hit.component == Handle(ChildComponentSlot));
+    CHECK(hit.elementIndex == 0);
+    scene.scene->DestroyBody(child);
+
+    // 다른 부분을 더해도 끈 부분은 꺼진 채다.
+    REQUIRE(scene.WeldChild(root, Vec3d(0.0, 0.0, -ChildOffset), SecondChildComponentSlot));
+    REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
+    CHECK(hit.component == Handle(RootComponentSlot));
+
+    REQUIRE(scene.WeldChild(root, ChildOffset));
+    REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
+    CHECK(hit.component == Handle(ChildComponentSlot));
+    CHECK(Near(hit.impactPoint.z, ChildOffset + ChildHalf, DistanceTolerance));
+    CHECK(sweeps());
+    scene.scene->UnweldBody(root, Handle(ChildComponentSlot));
+    REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
+    CHECK(hit.component == Handle(RootComponentSlot));
+    scene.scene->DestroyBody(root);
+    CHECK(scene.scene->Stats().responseSets == initialSets);
 }
 
 // 셋 이상 부분: 가운데 부분을 unweld하면 뒤 부분의 범위·원소 번호가 당겨지고, 다시 weld하면 맨 뒤로
