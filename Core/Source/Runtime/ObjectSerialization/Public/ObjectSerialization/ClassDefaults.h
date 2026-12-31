@@ -272,6 +272,10 @@ struct RevertOperation {
     Kind kind = Kind::Write;
     PathStep steps[MaxPropertyPathSteps]{};
     usize stepCount = 0;
+    // 상자에 담을 자리까지의 단계 수다(없으면 0): 검증 hook(Validate)이 있는 가장 바깥 struct, 객체
+    // 밖 필드와 setter 없는 getter 필드는 최상위 필드(1). 그 자리의 이어진 연산은 상자 하나에
+    // 재생하고 한 번 검증해 게시한다(리플렉션 B9n6).
+    usize boxSteps = 0;
     // Write·InsertElement의 값이다(그 밖의 kind는 비어 있다).
     FieldValue value;
     // 마지막 단계가 Key인지와 그 key(종류·정규형 byte)다.
@@ -328,13 +332,17 @@ PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHa
            ClassDefaultsDiagnostic* diagnostic = nullptr) noexcept;
 
 // 계획의 연산을 순서대로 경로 API로 재생한다(EraseKey는 key가 이미 없으면 성공). 최상위 setter
-// 필드 계획은 그 필드를 상자 하나에 재생한 뒤 setter를 한 번 불러 원자적이다. setter 없는 계획의
-// 컨테이너 묶음(Clear 또는 EraseKey 뒤로 같은 컨테이너 자리 연산이 이어지는 것 — 통째 재생·Name
-// key 대소문자 변형)과 PropertyBag 재생(ClearPropertyBag 뒤로 그 묶음의 서술·멤버 연산이 이어지는
-// 것)은 그 자리만 상자에 재생한 뒤 한 번 게시해 원자적이다(상자 위 실패면 그 값은 그대로 —
-// struct의 다른 멤버는 복사하지 않는다. 검증 hook이 있는 struct 안이면 그 struct를 담은 자리째
-// 상자에 담는다). 그 밖은 연산마다 원자적이고 계획
-// 전체는 원자적이지 않다(중간 실패면 앞 연산은 이미 적용됐다). 남는
+// 필드 계획은 그 필드를 상자 하나에 재생한 뒤 setter를 한 번 불러 원자적이다. setter 없는 계획은
+// 다음 묶음마다 그 자리만 상자에 재생한 뒤 한 번 게시해 원자적이다(상자 위 실패면 그 값은 그대로
+// — 둘레 struct의 다른 멤버는 복사하지 않는다):
+//   - 검증 hook이 있는 가장 바깥 struct 안의 이어진 연산(boxSteps가 같은 자리 — 중간 값이 아니라
+//     다 쓴 값을 한 번 검증한다). 객체 밖 필드와 setter 없는 getter 필드는 최상위 값째가 그
+//     자리다. 아래 묶음이 그 안에 있으면 함께 담는다.
+//   - 컨테이너(Clear 또는 EraseKey 뒤로 같은 컨테이너 자리 연산이 이어지는 것 — 통째 재생·Name key
+//     대소문자 변형).
+//   - PropertyBag(ClearPropertyBag 뒤로 그 묶음의 서술·멤버 연산이 이어지는 것).
+// 최상위 필드 통지는 묶음마다 한 번이다. 그 밖은 연산마다 원자적이고 통지하며, 계획 전체는
+// 원자적이지 않다(중간 실패면 앞 묶음·연산은 이미 적용됐다). 남는
 // 실패는 경로 API의 수명·고정·할당 오류와, PlanRevertTo 계획이면 원형 값의 쓰기 검증
 // (CapacityExceeded·InvalidArgument — 계획이 지금 스키마로 검증하지 않는다), 계획 뒤 회수된
 // PropertyBag 배치를 생성 스레드 밖에서 다시 만들어야 할 때(계획은 배치 lease를 쥐지 않는다)의

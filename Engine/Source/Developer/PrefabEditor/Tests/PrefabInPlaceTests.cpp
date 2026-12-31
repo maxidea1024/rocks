@@ -2,6 +2,7 @@
 #include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <TestSupport/Test.h>
 #include <WorldTestFixtures/CommandBagFixture.generated.h>
+#include <WorldTestFixtures/PrefabRangeFixture.generated.h>
 #include "PrefabInPlaceTestScene.h"
 
 // 제자리 갱신의 기본·값 종류·건너뛰기 시험이다(Docs/Design/Prefab/16-Pf7bInPlace.ko.md 16.24.8절
@@ -371,6 +372,41 @@ TEST(PrefabInPlace_PropertyBag) {
         [](world_fixture::CommandBagProbeComponent& value) noexcept { value.bag.Reset(); }));
     rebase();
     CheckBag(scene.Edit(), component, -1, false);
+}
+
+// 두 멤버를 함께 검증하는 struct(low ≤ high)가 바뀌면 다시 spawn하지 않고 제자리에서 갱신하고 한
+// 번만 알린다(리플렉션 B9n6 — 전에는 {5,0} 같은 중간 값이 거부돼 다시 spawn했다).
+TEST(PrefabInPlace_ValidatedStruct) {
+    using world_fixture::PrefabRange;
+    using world_fixture::PrefabRangeComponent;
+    InPlaceScene scene("prefab-in-place-range");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddMainComponent<PrefabRangeComponent>());
+    REQUIRE(scene.Resave());
+    auto placed = scene.Place();
+    REQUIRE(placed);
+    const ObjectHandle component = scene.Node(placed.Value(), ComponentNode);
+    REQUIRE(!component.IsNull());
+    PrefabRange ranges[3];
+    ranges[0].low = 5;
+    ranges[0].high = 10;
+    ranges[1].low = 20;
+    ranges[1].high = 30;
+    for (const PrefabRange& range : ranges) {
+        REQUIRE(scene.Edit().With<PrefabRangeComponent>(
+            scene.component, [&](PrefabRangeComponent& value) noexcept { value.range = range; }));
+        REQUIRE(scene.Resave());
+        NotifyCount notices(scene.Edit(), component);
+        PrefabRebaseResult result(scene.Alloc());
+        REQUIRE(scene.Rebase(placed.Value(), result));
+        CheckInPlace(result, placed.Value());
+        CHECK(scene.Node(placed.Value(), ComponentNode) == component);
+        CHECK(notices.count == 1);
+        REQUIRE(scene.Edit().With<PrefabRangeComponent>(
+            component, [&](PrefabRangeComponent& value) noexcept {
+                CHECK(value.range.low == range.low && value.range.high == range.high);
+            }));
+    }
 }
 
 // setter 필드(SceneComponent relativeTransform)는 setter로 한 번 쓴다(멤버 단위가 여럿이어도 통지

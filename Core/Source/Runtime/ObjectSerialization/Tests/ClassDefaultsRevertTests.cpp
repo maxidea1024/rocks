@@ -27,7 +27,8 @@
 // 멤버·Transient·빈 경로·레코드 없는 타입의 오류, 계획의 연산 목록, 계획 할당 실패. 다른 객체
 // Record를 기준으로 하는 PlanRevertTo(Docs/Design/Prefab 13.8.2절 — 컨테이너·key·참조 resolver)도
 // 여기서 본다. PropertyBag 필드는 클래스 기본값이면 ClearPropertyBag으로 비우고(리플렉션 B9n4a),
-// 다른 객체의 비지 않은 묶음이 기준이면 서술과 멤버를 재생한다(B9n5).
+// 다른 객체의 비지 않은 묶음이 기준이면 서술과 멤버를 재생한다(B9n5). 검증 hook이 있는 struct는
+// 상자 하나에 재생하고 한 번 검증한다(B9n6).
 using namespace rocks;
 namespace class_defaults_revert_tests_file {
 
@@ -1300,6 +1301,225 @@ TEST(ClassDefaultsRevert_SetterFieldsRevertThroughSetter) {
         // 필드마다 한 번(payload는 비교할 수 없는 값이라 늘 다르다 — 한 번).
         CHECK(notified == 5);
         created.Value().Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+}
+
+// 검증 hook이 있는 struct는 멤버를 모두 쓴 값으로 한 번 검증한다(리플렉션 B9n6 — 멤버마다 검증하면
+// {0,0} → {5,10}이 {5,0}에서 거부된다): 양방향, 중첩 hook struct(range.high ≤ limit),
+// Optional<struct>. 계획은 가장 바깥 hook struct의 단계 수를 적는다. 멤버 하나만 되돌려 최종 값이
+// hook을 어기면 거부하고 값은 그대로다.
+TEST(ClassDefaultsRevert_ValidatedStruct) {
+    SystemAllocator allocator;
+    RevertFixture fixture(allocator);
+    {
+        ObjectRegistry objects(allocator, fixture.types, {0x5256, 17});
+        const TypeId type = TypeIdOf<ValidHolder>();
+        auto made = objects.NewObject<ValidHolder>(objects.OwnerAccess(), type);
+        auto source = objects.NewObject<ValidHolder>(objects.OwnerAccess(), type);
+        REQUIRE(made && source);
+        const ObjectHandle handle = made.Value().Handle();
+        const ObjectHandle from = source.Value().Handle();
+        const auto set = [&](ObjectHandle target, int32 low, int32 high, int32 limit) noexcept {
+            EditNative<ValidHolder>(objects, target, [&](ValidHolder& value) noexcept {
+                value.box.range.low = low;
+                value.box.range.high = high;
+                value.box.limit = limit;
+            });
+        };
+        const auto expect = [&](int32 low, int32 high, int32 limit) noexcept {
+            EditNative<ValidHolder>(objects, handle, [&](ValidHolder& value) noexcept {
+                CHECK(value.box.range.low == low);
+                CHECK(value.box.range.high == high);
+                CHECK(value.box.limit == limit);
+            });
+        };
+        // source의 지금 값을 기준으로 text 위치를 되돌린다.
+        const auto revert = [&](StringView text) noexcept {
+            const PropertyPathBuffer path = fixture.Path(type, text);
+            Guid fields[MaxPropertyPathSteps];
+            for (usize step = 0; step < path.count; ++step) {
+                fields[step] = path.steps[step].fieldId;
+            }
+
+            const Array<uint8> graph = SaveAll(allocator, objects, from);
+            auto reverted = RevertTo(allocator, objects, handle, NodeRecord(graph.View()),
+                                     Span<const Guid>(fields, path.count));
+            return reverted ? ErrorCode::None : reverted.Error();
+        };
+
+        struct Pair {
+            int32 low;
+            int32 high;
+        };
+
+        const Pair pairs[] = {{5, 10}, {20, 30}, {5, 10}, {0, 0}, {-10, -5}, {0, 0}};
+        for (const Pair& pair : pairs) {
+            set(from, pair.low, pair.high, 100);
+            CHECK(revert("box.range") == ErrorCode::None);
+            expect(pair.low, pair.high, 100);
+        }
+
+        // 바깥 hook(range.high ≤ limit)도 다 쓴 값으로 본다: high를 쓸 때 limit은 아직 100이다.
+        set(from, 150, 200, 300);
+        CHECK(revert("box.range") == ErrorCode::InvalidArgument);
+        expect(0, 0, 100);
+        CHECK(revert("box") == ErrorCode::None);
+        expect(150, 200, 300);
+
+        // 멤버 하나만 되돌리면 그 결과를 검증한다.
+        set(from, 5, 10, 300);
+        set(handle, 0, 0, 300);
+        CHECK(revert("box.range.low") == ErrorCode::InvalidArgument);
+        expect(0, 0, 300);
+        CHECK(revert("box.range.high") == ErrorCode::None);
+        CHECK(revert("box.range.low") == ErrorCode::None);
+        expect(5, 10, 300);
+
+        // Optional<struct>: 만들기와 멤버 쓰기가 한 상자다.
+        EditNative<ValidHolder>(objects, from, [](ValidHolder& value) noexcept {
+            value.maybe.Emplace();
+            value.maybe.Value().low = 5;
+            value.maybe.Value().high = 10;
+        });
+        CHECK(revert("maybe") == ErrorCode::None);
+        EditNative<ValidHolder>(objects, handle, [](ValidHolder& value) noexcept {
+            REQUIRE(value.maybe.HasValue());
+            CHECK(value.maybe.Value().low == 5 && value.maybe.Value().high == 10);
+        });
+
+        // 계획의 상자 단계 수: 가장 바깥 hook struct 자리, 없으면 0이다.
+        const Array<uint8> graph = SaveAll(allocator, objects, from);
+        const auto expectBox = [&](StringView text, usize boxSteps) noexcept {
+            const PropertyPathBuffer path = fixture.Path(type, text);
+            Guid fields[MaxPropertyPathSteps];
+            for (usize step = 0; step < path.count; ++step) {
+                fields[step] = path.steps[step].fieldId;
+            }
+
+            RecordUnit unit;
+            bool found = false;
+            REQUIRE(FindRecordUnit(allocator, NodeRecord(graph.View()),
+                                   Span<const Guid>(fields, path.count), unit, found));
+            REQUIRE(found);
+            RevertPlan plan(allocator);
+            REQUIRE(PlanRevertTo(objects, objects.OwnerAccess(), handle, path.View(),
+                                 RevertBaseline{unit.wireType, unit.payload}, allocator, plan));
+            REQUIRE(!plan.operations.IsEmpty());
+            for (const RevertOperation& operation : plan.operations) {
+                CHECK(operation.boxSteps == boxSteps);
+            }
+        };
+        expectBox("box", 1);
+        expectBox("box.range.low", 1);
+        expectBox("maybe", 1);
+        expectBox("outer", 2);
+        expectBox("plain", 0);
+        made.Value().Reset();
+        source.Value().Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+}
+
+// 검증 hook struct의 되돌리기는 원자적이다(리플렉션 B9n6): 기준 값이 hook을 어기거나 적용 중 할당이
+// 어디서 실패하든 그 struct는 그대로다. 같은 계획에서 앞서 게시한 다른 struct는 남는다.
+TEST(ClassDefaultsRevert_ValidatedStructIsAtomic) {
+    SystemAllocator allocator;
+    RevertFixture fixture(allocator);
+    test::NFailAllocator failing(allocator);
+    {
+        ObjectRegistry objects(failing, fixture.types, {0x5256, 18});
+        const TypeId type = TypeIdOf<ValidHolder>();
+        auto made = objects.NewObject<ValidHolder>(objects.OwnerAccess(), type);
+        auto source = objects.NewObject<ValidHolder>(objects.OwnerAccess(), type);
+        REQUIRE(made && source);
+        const ObjectHandle handle = made.Value().Handle();
+        const ObjectHandle from = source.Value().Handle();
+        EditNative<ValidHolder>(objects, from, [](ValidHolder& value) noexcept {
+            // 네이티브 대입은 hook을 부르지 않는다 — box는 지금 규칙을 어기는 기준이다.
+            value.box.range.low = 10;
+            value.box.range.high = 5;
+            value.derived.low = 5;
+            value.derived.high = 10;
+            value.derived.extra = 1;
+            for (int32 number = 1; number <= 3; ++number) {
+                REQUIRE(value.outer.list.values.TryPushBack(number));
+            }
+
+            REQUIRE(value.outer.list.map.Add(4));
+        });
+        const Array<uint8> graph = SaveAll(allocator, objects, from);
+        const Array<uint8> before = SaveAll(allocator, objects, handle);
+        const auto unchanged = [&]() noexcept {
+            const Array<uint8> after = SaveAll(allocator, objects, handle);
+            CHECK(test::graph::SameBytes(after.View(), before.View()));
+        };
+        // text 위치의 계획을 plan 끝에 잇는다.
+        const auto append = [&](StringView text, RevertPlan& plan) noexcept {
+            const PropertyPathBuffer path = fixture.Path(type, text);
+            const Guid fields[] = {path.steps[0].fieldId};
+            RecordUnit unit;
+            bool found = false;
+            REQUIRE(FindRecordUnit(allocator, NodeRecord(graph.View()), fields, unit, found));
+            REQUIRE(found);
+            RevertPlan part(allocator);
+            REQUIRE(PlanRevertTo(objects, objects.OwnerAccess(), handle, path.View(),
+                                 RevertBaseline{unit.wireType, unit.payload}, allocator, part));
+            plan.object = part.object;
+            for (RevertOperation& operation : part.operations) {
+                REQUIRE(plan.operations.TryPushBack(Move(operation)));
+            }
+        };
+
+        // 할당 실패: 비우기나 앞 원소만 게시되지 않는다.
+        RevertPlan list(allocator);
+        append("outer", list);
+        REQUIRE(list.operations.Size() > 1);
+        uint32 failures = 0;
+        for (uint64 attempt = 1;; ++attempt) {
+            failing.FailOnAttempt(attempt);
+            auto applied = ApplyRevert(objects, objects.OwnerAccess(), list);
+            const bool exhausted = failing.Attempts() < attempt;
+            failing.DisableFailure();
+            if (exhausted) {
+                CHECK(applied);
+                break;
+            }
+
+            REQUIRE(!applied);
+            CHECK(applied.Error() == ErrorCode::OutOfMemory);
+            unchanged();
+            ++failures;
+        }
+
+        CHECK(failures > 0);
+        EditNative<ValidHolder>(objects, handle, [](ValidHolder& value) noexcept {
+            CHECK(value.outer.list.values.Size() == 3 && value.outer.list.map.Contains(4));
+            value.outer.list.values.Clear();
+            value.outer.list.map.Clear();
+        });
+
+        // 기준 값이 hook을 어긴다.
+        RevertPlan invalid(allocator);
+        append("box", invalid);
+        PropertyPathFailure failure;
+        auto rejected = ApplyRevert(objects, objects.OwnerAccess(), invalid, &failure);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+        CHECK(failure.reason == PropertyPathError::StructValidation);
+        unchanged();
+
+        // 앞 struct(derived)는 게시된 채로 남고 거부된 struct(box)는 그대로다.
+        RevertPlan both(allocator);
+        append("derived", both);
+        append("box", both);
+        rejected = ApplyRevert(objects, objects.OwnerAccess(), both);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+        EditNative<ValidHolder>(objects, handle, [](ValidHolder& value) noexcept {
+            CHECK(value.derived.low == 5 && value.derived.high == 10 && value.derived.extra == 1);
+            CHECK(value.box.range.low == 0 && value.box.range.high == 0);
+        });
+        made.Value().Reset();
+        source.Value().Reset();
         CHECK(objects.Shutdown(objects.OwnerAccess()));
     }
 }

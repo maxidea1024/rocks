@@ -3,6 +3,7 @@
 #include <PrefabEditor/PrefabOverrideRevert.h>
 #include <TestSupport/Test.h>
 #include <World/Component.generated.h>
+#include <WorldTestFixtures/PrefabRangeFixture.generated.h>
 #include "PrefabOverrideTestScene.h"
 
 // 원형 값으로 되돌리기 시험이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.8.2절 PF4f): 단일 값·
@@ -39,6 +40,8 @@ constexpr Guid RevertBagEntityId{0x52564247, 4};
 constexpr Guid RevertBagTargetId{0x52564247, 5};
 constexpr Guid RevertBagExtraId{0x52564247, 6};
 constexpr const char* RevertBagLabel = "authored label";
+// 검증 hook struct를 담은 Component의 NodeGuid다.
+constexpr Guid RevertRangeNode{0x52564e47, 1};
 
 // archetype의 node 원형 노드 위치다(없으면 Fatal 대신 CHECK 실패 + 0).
 usize IndexOf(const PrefabArchetype& archetype, const Guid& node) noexcept {
@@ -435,6 +438,58 @@ TEST(PrefabOverride_PropertyBagRoundTrip) {
     revertBag(spawned.Value(), nodes.View());
     revertBag(other.Value(), otherNodes.View());
     CHECK(scene.issues.IsEmpty());
+}
+
+// 두 멤버를 함께 검증하는 struct(low ≤ high)를 통째로 되돌린다(리플렉션 B9n6 — 전에는 low를 먼저
+// 쓴 {5,2}가 거부돼 되돌리지 못했다). 멤버 하나만 되돌려 결과가 규칙을 어기면 거부하고 값은
+// 그대로다.
+TEST(PrefabOverride_RevertValidatedStruct) {
+    using world_fixture::PrefabRange;
+    using world_fixture::PrefabRangeComponent;
+    CollectScene scene(110);
+    REQUIRE(scene.ready);
+    const ObjectHandle owner = scene.Author<world_fixture::SaveActor>();
+    auto authored = scene.source->AddComponent<PrefabRangeComponent>(owner);
+    REQUIRE(authored);
+    const auto setRange = [](World& world, ObjectHandle component, int32 low, int32 high) noexcept {
+        REQUIRE(
+            world.With<PrefabRangeComponent>(component, [&](PrefabRangeComponent& value) noexcept {
+                value.range.low = low;
+                value.range.high = high;
+            }));
+    };
+    setRange(*scene.source, authored.Value(), 5, 10);
+    const GuidTable guids{{authored.Value(), {}}, {RevertRangeNode, {}}};
+    const ObjectHandle roots[] = {owner};
+    auto archetype = scene.Make(roots, guids.Guids());
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle component = nodes[IndexOf(*archetype, RevertRangeNode)];
+    const auto expect = [&](int32 low, int32 high) noexcept {
+        REQUIRE(scene.target->With<PrefabRangeComponent>(
+            component, [&](PrefabRangeComponent& value) noexcept {
+                CHECK(value.range.low == low && value.range.high == high);
+            }));
+    };
+    setRange(*scene.target, component, 1, 2);
+    Reverting revert;
+    revert.scene = &scene;
+    revert.archetype = archetype.Get();
+    revert.instance = spawned.Value().instanceGuid;
+    revert.nodes = nodes.View();
+    const Guid rangeField = FieldOf<PrefabRangeComponent>("range");
+    const PathStep lowSteps[] = {{rangeField}, {FieldOf<PrefabRange>("low")}};
+    auto rejected = revert.Run(component, lowSteps);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    expect(1, 2);
+    const PathStep rangeSteps[] = {{rangeField}};
+    REQUIRE(revert.Run(component, rangeSteps));
+    expect(5, 10);
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
+    ExpectEmpty(set, *archetype);
 }
 
 // setter 있는 ReadOnly 필드(Component enabled)는 setter로 되돌린다.
