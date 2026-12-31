@@ -269,7 +269,8 @@ public:
 
     // --- navigation(Docs/Design/Navigation 13.2절) ---
 
-    // 인스턴스가 하나라도 있고 disableCollision이 거짓이어야 기반 규칙을 본다.
+    // 인스턴스가 하나라도 있고 disableCollision이 거짓이어야 기반 규칙을 본다. 형상 내보내기 값이
+    // Always면 disableCollision을 보지 않는다.
     bool IsNavigationRelevant() const noexcept override;
 
     // 메시 충돌 형상을 인스턴스마다 놓는다.

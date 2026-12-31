@@ -14,8 +14,10 @@ constexpr usize MaxNotedNavigationChanges = 1024;
 } // namespace
 
 bool InstancedStaticMeshComponent::IsNavigationRelevant() const noexcept {
-    return !perInstanceSmData_.IsEmpty() && !disableCollision_ &&
-           StaticMeshComponent::IsNavigationRelevant();
+    // disableCollision이면 body가 없으므로 Always일 때만 낸다.
+    const bool exports =
+        !disableCollision_ || NavigationGeometryExport() == NavigationGeometryExport::Always;
+    return !perInstanceSmData_.IsEmpty() && exports && StaticMeshComponent::IsNavigationRelevant();
 }
 
 Result<void>

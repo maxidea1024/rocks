@@ -139,7 +139,8 @@ virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
 - `Always`는 컴포넌트의 충돌 설정과 인스턴스 메시의 `disableCollision`만 넘긴다. 원소마다 있는 충돌 설정(4.6절 NV2d)은 그대로 본다. 원소 설정을 보는 것은 Rocks 규칙이고 UE에는 없다.
 - `Never`는 `PrimitiveComponent::IsNavigationRelevant`가 거짓이다. 동적 장애물(`ShapeComponent`)은 그대로 area를 낸다.
 - UE의 `No`와 `Yes`는 컴포넌트가 만든 내보내기 함수를 부를지를 가른다. Rocks는 늘 `BuildNavigationGeometry`를 부르므로 하나로 합친다. UE에서 `No`인 인스턴스 메시는 원점에 형상 하나를 내는데, 이 동작은 따르지 않는다.
-- 바꾸면 `DataChanged`를 알린다.
+- 바꾸면 `DataChanged`를 알린다. 범위 밖 값은 setter가 `InvalidArgument`로 거부한다.
+- 레벨 메시 묶기는 이 필드가 다른 메시를 함께 묶지 않는다. 묶기 키가 컴포넌트의 모든 필드를 견주므로 따로 할 일이 없다.
 
 식생 컴포넌트는 타입의 값을 이 필드에 옮겨 적는다. NV13이 들어가면 식생이 걸어 둔 `SetCanEverAffectNavigation(false)`를 푼다.
 
@@ -172,7 +173,7 @@ virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
 | --- | --- | --- |
 | NV13a | `NavInstancedSurface`, 수집·나누기·rasterize·색인·고정 형상·디버그 표시, World 접점, 관여, 빌드 판 올리기 | 구현, 빌드 전 |
 | NV13b | 앞·뒤 transform 알림, 대기와 Tick 처리, 영역 만들기 | 구현, 빌드 전 |
-| NV13c | `navigationGeometryExport` | 설계 |
+| NV13c | `navigationGeometryExport` | 구현, 빌드 전 |
 | NV13d | 65,536개에서 표면 만들기·tile 하나 짓기·전체 빌드 시간 재기 | 설계 |
 
 NV13a 시험(`NavInstancedSurfaceTests.cpp`, `NavInstancedMeshTests.cpp`, `MeshBatchNavigationTests.cpp`). 결함을 되살리는 시험 둘(일반 메시와 같은지, 묶기 앞뒤가 같은지)을 먼저 넣었다:
@@ -202,7 +203,7 @@ NV13b 시험(`NavInstancedMeshChangeTests.cpp`, `InstancedStaticMeshNavigationTe
 - 편입 레벨, 셀로 나눈 맵, `Static`, `DynamicModifiersOnly`에서 규칙대로 따르거나 따르지 않는다.
 - 할당 실패: 자리 잡기에 실패한 바꾸기는 인스턴스를 그대로 두고, 표면 만들기 실패는 대기에 남아 다음에 다시 하고, 고정할 것도 잃지 않는다.
 
-NV13c 시험:
+NV13c 시험(`WorldNavigationTests.cpp`, `NavInstancedMeshTests.cpp`, `NavHeightfieldWorldTests.cpp`, `NavGeometryExportTests.cpp`):
 
 - 세 값마다 충돌 있음과 없음, `canEverAffectNavigation` 거짓. 동적 장애물은 `Never`여도 area를 낸다.
 - 실행 중 setter, 편집 명령, undo가 navmesh를 고친다.

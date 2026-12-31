@@ -1,6 +1,6 @@
 // 인스턴스 정적 메시의 navmesh 시험이다(Docs/Design/Navigation 13.7절 NV13a): 같은 자리의 일반
 // 메시와 같은 navmesh, 컴포넌트 이동·회전·거울, 빠지는 인스턴스와 컴포넌트, 레벨 navigation 데이터,
-// DynamicModifiersOnly의 고정과 거두기.
+// DynamicModifiersOnly의 고정과 거두기, 형상 내보내기 값(NV13c).
 #include "NavInstancedMeshTestSupport.h"
 #include "NavStreamedLevelFixture.h"
 
@@ -175,6 +175,62 @@ TEST(NavInstancedMesh_LeavesOutWhatHasNoBody) {
     }));
     NavGeometry geometry;
     CHECK(surfaces(geometry) == 0u);
+}
+
+TEST(NavInstancedMesh_GeometryExportValues) {
+    // Always는 충돌을 끈 메시와 disableCollision인 인스턴스도 navmesh에서 뺀다. Never는 충돌이
+    // 있어도 빼지 않는다. 실행 중에 바꾸면 tile을 다시 짓는다.
+    AttachFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.ready);
+    const CubeMesh mesh(fixture);
+    REQUIRE(mesh.ready && fixture.AddWideFloor());
+    const Transform instances[] = {Place(InstanceSpots[0]), Place(InstanceSpots[1])};
+    const ObjectHandle instanced = AddInstanced(fixture, &mesh, Transform::Identity(), instances);
+    const ObjectHandle ordinary = AddMesh(fixture, mesh, Place(InstanceSpots[2]));
+    REQUIRE(!instanced.IsNull() && !ordinary.IsNull());
+    REQUIRE(fixture.world->BeginPlay());
+    const auto exportBoth = [&](NavigationGeometryExport value) noexcept {
+        const auto set = [value](StaticMeshComponent& component) noexcept {
+            CHECK(component.SetNavigationGeometryExport(value));
+        };
+        CHECK(fixture.world->With<StaticMeshComponent>(instanced, set));
+        CHECK(fixture.world->With<StaticMeshComponent>(ordinary, set));
+        CHECK(SettleTiles(fixture));
+    };
+    const auto blocks = [&](bool blocked) noexcept {
+        for (const Vec3d& spot : InstanceSpots) {
+            CHECK(HasNav(fixture, spot) == !blocked);
+        }
+    };
+
+    blocks(true);
+    exportBoth(NavigationGeometryExport::Never);
+    blocks(false);
+    exportBoth(NavigationGeometryExport::WhenCollidable);
+    blocks(true);
+
+    REQUIRE(EditInstances(fixture, instanced, [](InstancedStaticMeshComponent& value) noexcept {
+        CHECK(value.SetDisableCollision(true));
+    }));
+    REQUIRE(
+        fixture.world->With<StaticMeshComponent>(ordinary, [](StaticMeshComponent& value) noexcept {
+            CHECK(value.SetCollisionEnabled(CollisionEnabled::NoCollision));
+        }));
+    REQUIRE(SettleTiles(fixture));
+    blocks(false);
+    exportBoth(NavigationGeometryExport::Always);
+    blocks(true);
+    exportBoth(NavigationGeometryExport::Never);
+    blocks(false);
+
+    // 인스턴스 메시도 컴포넌트 충돌을 끈 채 Always면 넣는다.
+    REQUIRE(EditInstances(fixture, instanced, [](InstancedStaticMeshComponent& value) noexcept {
+        CHECK(value.SetDisableCollision(false));
+        CHECK(value.SetCollisionEnabled(CollisionEnabled::NoCollision));
+    }));
+    exportBoth(NavigationGeometryExport::Always);
+    blocks(true);
+    CHECK(fixture.Navigation().BuildCount() == 1u);
 }
 
 TEST(NavInstancedMesh_LevelDataMatchesBuild) {

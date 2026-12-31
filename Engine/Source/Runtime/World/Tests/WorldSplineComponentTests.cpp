@@ -632,18 +632,19 @@ TEST(Spline_ReflectionAndSaveRoundTrip) {
         CHECK(HasFlag(schema.flags, TypeFlags::WorldOnly));
         CHECK(!HasFlag(schema.flags, TypeFlags::Abstract));
         CHECK(schema.baseType == ObjectTypeIdOf<PrimitiveComponent>());
-        // PrimitiveComponent 83(복제 표지 둘, 간접광 플래그 둘, 물리 볼륨 — 35.14절, bodySettings
+        // PrimitiveComponent 84(복제 표지 둘, 간접광 플래그 둘, 물리 볼륨 — 35.14절, bodySettings
         // 포함 — CD2, Component tickSettings — A5c, 태그 — ER 31.4절, 물리 이벤트 — PH4e·PH5d,
         // returnMaterialOnMove·traceComplexOnMove — PH7b3, multiBodyOverlap — PH9c,
         // canEverAffectNavigation — NV2a, alwaysCreatePhysicsState — 9.9.10절, 접촉 쌍 이벤트 —
         // PH10, SceneComponent transformUpdated — Navigation 2.7.3절, selectable,
-        // fillCollisionUnderneathForNavigation, visibleInRayTracing) + 스플라인 10 + 굽기 필드
-        // (lightmapType, 에디터 데이터 빌드의 lightBakeSettings — Ignis 14.8.1절).
+        // fillCollisionUnderneathForNavigation, visibleInRayTracing, navigationGeometryExport) +
+        // 스플라인 10 + 굽기 필드 (lightmapType, 에디터 데이터 빌드의 lightBakeSettings —
+        // Ignis 14.8.1절).
         constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
         // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
         // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).
         constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
-        CHECK(schema.fields.Size() == 99 + PrimitiveBakeFields + ComponentEditorFields);
+        CHECK(schema.fields.Size() == 100 + PrimitiveBakeFields + ComponentEditorFields);
     }
 
     World& world = *fixture.world;

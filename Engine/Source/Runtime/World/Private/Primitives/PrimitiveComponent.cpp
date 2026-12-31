@@ -1643,14 +1643,34 @@ Result<void> PrimitiveComponent::CollectVisualizerLines(RenderVisualizerLines& o
     return Result<void>::Success();
 }
 
+Result<void>
+PrimitiveComponent::SetNavigationGeometryExport(rocks::NavigationGeometryExport value) noexcept {
+    if (static_cast<uint8>(value) > static_cast<uint8>(rocks::NavigationGeometryExport::Never)) {
+        return component_checks::Invalid();
+    }
+
+    if (navigationGeometryExport_ != value) {
+        ChangeFieldNow(EditEffect::Navigation, &PrimitiveComponent::AssignNavigationGeometryExport,
+                       value);
+        NotifyNavigationDataChanged();
+    }
+
+    return Result<void>::Success();
+}
+
 bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
-    if (!canEverAffectNavigation_) {
+    if (!canEverAffectNavigation_ ||
+        navigationGeometryExport_ == rocks::NavigationGeometryExport::Never) {
         return false;
     }
 
     Result<ResolvedCollision> resolved = TryResolveCollision();
     if (!resolved) {
         return false;
+    }
+
+    if (navigationGeometryExport_ == rocks::NavigationGeometryExport::Always) {
+        return true;
     }
 
     const ResolvedCollision& collision = resolved.Value();
