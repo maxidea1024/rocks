@@ -31,6 +31,7 @@ class EditorNotifications;
 class EditorViewportModuleApi;
 class MenuFillContext;
 class MenuRegistry;
+class RelatedAssetHistory;
 class ShellExtensions;
 
 // 블렌드 편집기의 셸 등록이다(Docs/Design/AnimationBlend 10.2, 10.11.5절): 에셋 종류, 만드는 방법
@@ -58,6 +59,8 @@ public:
         ui::Platform platform{};
         // 미리 보기의 조명 설정을 맡은 모듈이다. 없어도 된다.
         EditorViewportModuleApi* viewports = nullptr;
+        // 연 에셋의 기록이다. 없으면 창에 관련 에셋 줄이 없다.
+        RelatedAssetHistory* relatedAssets = nullptr;
     };
 
     explicit AnimationBlendRegistration(Allocator& allocator) noexcept;
@@ -92,6 +95,7 @@ private:
     ShellExtensions* extensions_ = nullptr;
     ui::Platform platform_{};
     EditorViewportModuleApi* viewports_ = nullptr;
+    RelatedAssetHistory* relatedAssets_ = nullptr;
     AnimationSkeletonPreferences* skeletons_ = nullptr;
     // 첫 Register가 만들고 다시 올릴 때도 같은 것을 쓴다. 열린 창의 명령 목록이 함께 쥔다.
     SharedPtr<ui::CommandSet> commandSet_;

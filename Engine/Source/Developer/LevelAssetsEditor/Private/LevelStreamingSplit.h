@@ -16,6 +16,7 @@
 #include <World/Level.h>
 #include <WorldStreamingEditor/StreamingPartition.h>
 
+#include "LevelMapNavigation.h"
 #include "LevelNavigationSplit.h"
 #include "LevelVolumeSplit.h"
 
@@ -40,10 +41,11 @@ public:
 // 레벨 하나를 나누는 입력과 결과다.
 struct LevelStreamingSplitState {
     explicit LevelStreamingSplitState(Allocator& stateAllocator) noexcept
-        : allocator(stateAllocator), descriptors(allocator), navigation(allocator),
-          volumes(allocator), embeddedInstances(allocator), partition(allocator),
-          actorCells(allocator), placementCells(allocator), blockingGrids(allocator),
-          clientOnlyGrids(allocator), layerTypes(allocator), baseLayers(allocator) {
+        : allocator(stateAllocator), descriptors(allocator), mapNavigation(allocator),
+          navigation(allocator), volumes(allocator), embeddedInstances(allocator),
+          partition(allocator), actorCells(allocator), placementCells(allocator),
+          blockingGrids(allocator), clientOnlyGrids(allocator), layerTypes(allocator),
+          baseLayers(allocator) {
     }
 
     Allocator& allocator;
@@ -55,6 +57,8 @@ struct LevelStreamingSplitState {
     // LevelAsset::streaming과 streamingDescriptors의 사본이다(부르는 쪽이 채운다).
     bool enabled = false;
     Array<StreamingActorDescriptor> descriptors;
+    // 본문의 WorldSettings에서 읽은 값이다. 스트리밍을 켜지 않은 레벨도 읽는다.
+    LevelMapNavigation mapNavigation;
     // 레벨의 navigation 데이터다(부르는 쪽이 SetSource로 넣는다). 나누기가 묶음을 셀에 놓는다.
     LevelNavigationSplit navigation;
     // 레벨의 구운 볼륨 라이트맵이다(부르는 쪽이 SetSource로 넣는다). 나누기가 벽돌을 셀에 놓는다.
@@ -98,9 +102,9 @@ Result<void> SplitLevelForStreaming(ObjectRegistry& registry, const ObjectAccess
                                     ObjectHandle level, Array<RootRef<Level>>& cells,
                                     void* user) noexcept;
 
-// state의 스트리밍 행을 level의 본문과 대조만 한다(3.1절 2 — 나누기가 하는 대조와 같다). state를
-// 바꾸지 않는다. 오류(진단은 host): 행이 본문과 다름 CorruptData(StreamingDescriptorsStale), 객체
-// 접근 오류, 할당 실패.
+// state의 스트리밍 행을 level의 본문과 대조만 한다(3.1절 2 — 나누기가 하는 대조와 같다). state는
+// mapNavigation만 바뀐다. 오류(진단은 host): 행이 본문과 다름
+// CorruptData(StreamingDescriptorsStale), 객체 접근 오류, 할당 실패.
 Result<void> CheckStreamingRows(ObjectRegistry& registry, const ObjectAccessContext& access,
                                 ObjectHandle level, LevelStreamingSplitState& state) noexcept;
 

@@ -10,8 +10,8 @@ ROCKS_STRUCT()
 struct FontPagePadding {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY(Edit, Category = "Padding", Min = 0) int32 x = 1;
-    ROCKS_PROPERTY(Edit, Category = "Padding", Min = 0) int32 y = 1;
+    ROCKS_PROPERTY(Edit, Category = "Padding", Min = 0, Max = 256) int32 x = 1;
+    ROCKS_PROPERTY(Edit, Category = "Padding", Min = 0, Max = 256) int32 y = 1;
 
     friend bool operator==(const FontPagePadding&, const FontPagePadding&) noexcept = default;
 };

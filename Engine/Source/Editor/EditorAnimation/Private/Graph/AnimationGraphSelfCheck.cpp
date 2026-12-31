@@ -49,8 +49,6 @@
 #include <GraphView/GraphViewRead.h>
 #include <Input/InputEvent.h>
 #include <Localization/Loc.h>
-#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
-#include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodePropertyWriter.h>
@@ -507,56 +505,20 @@ private:
     bool passed_ = true;
 };
 
-// 메시의 스켈레톤 에셋이다.
-Result<AssetId> SkeletonOfMesh(EditorPackageSet& packages, AssetId mesh) noexcept {
-    const auto object = OpenAssetObject(packages, mesh);
-    if (!object) {
-        return Result<AssetId>::Failure(object.Error());
-    }
-
-    ObjectHandle skeleton;
-    const auto read =
-        ReadObject<SkeletalMesh>(packages.Registry(), packages.Access(), object.Value(),
-                                 [&](const SkeletalMesh& value) noexcept {
-                                     skeleton = value.skeleton.Handle();
-                                     return Result<void>::Success();
-                                 });
-    return read ? AssetOfObject(packages, skeleton) : Result<AssetId>::Failure(read.Error());
-}
-
 } // namespace animation_graph_self_check
 
 Result<AssetId> MakeAnimationGraphSample(const SkeletonAssetCreateServices& services,
                                          AnimationGraphEditorNodes& nodes,
                                          const AssetEditorSampleArgs& args) noexcept {
-    EditorAssetSession* const session = services.extensions.AssetSession();
-    if (session == nullptr) {
-        return Result<AssetId>::Failure(ErrorCode::NotReady);
-    }
-
-    const auto skeleton =
-        animation_graph_self_check::SkeletonOfMesh(session->Packages(), args.skeletalMesh);
-    if (!skeleton) {
-        return Result<AssetId>::Failure(skeleton.Error());
-    }
-
-    const SkeletonAssetKind made = AnimationGraphAssetKind(services.extensions, nodes);
-    const SkeletonAssetKind sample{
-        .type = made.type,
-        .defaultName = made.defaultName,
-        .failed = made.failed,
-        .fill = SkeletonAssetKind::Fill::CreateLambda(
-            [&made, &args](const AssetCreateInitArgs& init, ObjectHandle object) noexcept {
-                auto filled = made.fill.Execute(init, object);
-                return filled ? WriteObject<AnimationGraph>(
-                                    init.packages.Registry(), init.packages.Access(), init.object,
-                                    [&args](AnimationGraph& graph) noexcept {
-                                        return graph.previewMesh.TryAssign(args.skeletalMesh, {});
-                                    })
-                              : Move(filled);
-            })};
-    return CreateSkeletonAsset(services, {.path = args.path, .type = made.type}, skeleton.Value(),
-                               sample);
+    return MakeSelfCheckMeshSample(
+        services, args, AnimationGraphAssetKind(services.extensions, nodes),
+        SelfCheckMeshWriter::CreateLambda([](const AssetCreateInitArgs& init,
+                                             AssetId mesh) noexcept {
+            return WriteObject<AnimationGraph>(init.packages.Registry(), init.packages.Access(),
+                                               init.object, [mesh](AnimationGraph& graph) noexcept {
+                                                   return graph.previewMesh.TryAssign(mesh, {});
+                                               });
+        }));
 }
 
 bool RunAnimationGraphSelfCheck(const AnimationGraphSelfCheckArgs& args,

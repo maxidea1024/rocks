@@ -72,10 +72,9 @@ UE `PackedLightAndShadowMapTextureSize`(645 — 최상위, 비EditorOnly)는 Ign
 
 | Rocks 필드 | UE | 형 | 기본 | 소비자 | 단계 |
 | --- | --- | --- | --- | --- | --- |
-| `enableAiSystem`(AI, 고급) | `bEnableAISystem` 419 | bool | 참 | AiRuntime(AI 시스템 생성 여부) | AiRuntime 후속 |
-| `aiSystemClass`(AI, 고급, `EnableIf`) | `AISystemClass` 533 | `ClassRef<Object>` | AiRuntime 기본 형 | 같음 | 같음 |
-| `navigationSystemConfig`(World, 고급) | `NavigationSystemConfig` 544 | 내비게이션 문서가 정하는 instanced 설정 | 내비게이션 기본 | Navigation(이 World에 내비게이션을 만들지·설정) | 내비게이션 후속 |
-| `navigationSystemConfigOverride`(World, 고급) | `NavigationSystemConfigOverride` 548 | `navigationSystemConfig`와 같은 형 | null | 같음(있으면 `navigationSystemConfig` 대신 — UE `GetNavigationSystemConfig` 886) | 내비게이션 후속 |
+| `enableAiSystem`(AI, 고급) | `bEnableAISystem` 419 | bool | 참 | Ai 모듈(3.5절) | WT6 |
+| `navigation`(Navigation, 고급) | `NavigationSystemConfig` 544 | `WorldNavigationSettings`([Navigation 12장](../Navigation/12-MapConfig.ko.md)) | navigation 켬, 모든 agent | Navigation | WT7 |
+| 필드로 두지 않음 | `NavigationSystemConfigOverride` 548 | — | — | 플레이 중 덮은 값은 저장하지 않으므로 `NavigationWorldSubsystem`이 갖는다(WTD6, Navigation 12.7절) | NV12b |
 | 그 단계가 정함(UE `bUseAutomaticUGCNavigation`) | 424 | bool | 거짓 | UE scene graph UGC 내비게이션 — Rocks에 대응 기능이 생길 때 그 기능이 이름을 정한다 | — |
 
 **네트워크·스트리밍·편집기**
@@ -98,6 +97,7 @@ UE `PackedLightAndShadowMapTextureSize`(645 — 최상위, 비EditorOnly)는 Ign
 
 | UE 필드 | 까닭 |
 | --- | --- |
+| `AISystemClass`(533) | UE는 `UAISystem`을 파생한 클래스로 AI 시스템을 통째로 바꾼다. Rocks의 AI 시스템은 역할마다 나뉜 World Subsystem(`AiSystem`·`EnvQueryManager`·`AiPerceptionSystem`)이고, 무엇을 넣을지는 호스트의 `worldSubsystems` 목록이 정한다. 갈아 끼울 클래스가 없으므로 필드를 두지 않는다(WTD13) |
 | `bPrecomputeVisibility`·`bPlaceCellsOnlyAlongCameraTracks`·`VisibilityCellSize`·`VisibilityAggressiveness`(380–394) | Rocks 계획에 사전 계산 가시성이 없다. 계획이 그 기능을 들이면 그 문서가 이 표에 자리를 더한다 |
 | `bMinimizeBSPSections`(458) | Rocks에 BSP가 없다 |
 | `BroadphaseSettings`·`bOverrideDefaultBroadphaseSettings`(778) | PhysX MBP 설정이다. Jolt broadphase는 다른 구조이고 물리 문서가 프로젝트 설정으로 다룬다 |
@@ -215,7 +215,7 @@ World는 유효 WorldSettings의 WT5 값(`WorldSettingsValues`)을 맡아 둔다
    - persistent 설정 spawn(Initialize), 주 예약·해제, 주 편입, 주 Level 내림, 설정 교체 수리가 모두 해당한다.
    - World는 WorldSettings listener(WT1)에 알리기 **전에** 다시 읽는다. listener는 새 값을 본다.
 2. 물리 장면 접점을 꽂거나 뺄 때(`SetPhysicsScene`): 중력 기본값의 출처가 바뀐다(3.4.3절).
-3. 프레임마다 World Tick에서 `FlushDeferredEditEffects` 뒤, `clock_.Advance` 전.
+3. 프레임마다 World Tick에서 `FlushDeferredEditEffects` 뒤, `clock_.Advance` 전. `BeginPlay`에서도 두 번 읽는다: Subsystem `OnWorldBeginPlay` 앞과 Playing이 되기 바로 앞. 맵을 연 뒤 Director·Login이 쓴 값이 플레이의 처음 값이 된다.
 4. `World::RefreshWorldSettingsValues()`를 명시로 부를 때(도구·시험, 같은 프레임 안에 반영해야 할 때).
 5. 전체 정리(EndPlay·Shutdown·초기화 실패 되돌림의 모든 Actor 정리) 끝: 설정까지 모두 정리돼 기본값이 된다. 전체 정리는 listener에 알리지 않는다(2.7절).
 
@@ -383,7 +383,7 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
   - unscaled delta·실제 시간(UE `RealDeltaSeconds`).
   - 디버그 단일 스텝 delta(요청 값).
 - `StepPlan`에 칸을 더하지 않는다. `clampedSeconds`는 지금처럼 실제 − unscaled(호스트 상한)다. 범위 자르기 양은 `deltaSeconds`와 `unscaledDeltaSeconds × timeScale`의 차이로 보인다.
-- World는 3.4.2절의 다시 읽기마다(다섯 때 모두) 유효 `min/maxUndilatedFrameTime`으로 이 범위를 정한다.
+- World는 3.4.2절의 다시 읽기마다 유효 `min/maxUndilatedFrameTime`으로 이 범위를 정한다.
 
 ### 3.4.6 WT5 시험
 
@@ -454,3 +454,29 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
   - 단일 스텝·unscaled delta를 자르지 않음.
   - `maxFrameDeltaSeconds`가 `maxUndilatedFrameTime`보다 작을 때 작은 쪽.
 - World Tick이 유효 범위를 씀(기본 0.0005·0.4), 다시 읽기·전체 정리(EndPlay·Shutdown) 때 범위를 넣음, `minUndilatedFrameTime` 60 초과는 60 + Warning.
+
+## 3.5 AI 스위치(WT6)
+
+`enableAiSystem`이 거짓인 맵에서는 AI가 시작되지 않는다. AI가 없는 맵(메뉴, 전시용 맵)에서 끈다.
+
+UE 기준(5.8 — `A` = `Engine/Source/Runtime/AIModule/Private`):
+- World는 초기화 때 `IsAISystemEnabled`가 참이면 `UAISystem`을 만든다(`E/Private/World.cpp:2066–2096·2491`). 편집기에서 필드를 바꾸면 `CreateAISystem`을 다시 부른다(`E/Private/WorldSettings.cpp:879–887`). 켜면 바로 생기고, 꺼도 이미 만든 것은 없애지 않는다.
+- `UAISystem`이 없으면 behavior tree를 올리지 않고(`A/BehaviorTree/BehaviorTreeComponent.cpp:2718`), blackboard 초기화가 실패하고(`BlackboardComponent.cpp:120`), perception 등록과 환경 질의도 하지 않는다. `AAIController`의 이동과 StateTree는 `UAISystem`을 쓰지 않는다.
+
+Rocks 규칙:
+- 값은 World가 맡는다(`WorldSettingsValues::enableAiSystem` — 3.4.2절의 다시 읽는 때). 다만 **게임·Tryout World는 플레이 중에 고정한다**. Playing이 되기 바로 앞에 읽은 값이고, 그 뒤에는 유효 WorldSettings가 다른 객체로 바뀔 때(주 Level 편입·내림, 재생성)만 새로 읽는다. 플레이 도중 필드를 써도 절반만 켜진 AI가 생기지 않는다. 편집 World는 다시 읽을 때마다 따른다(EQS 시험용 Pawn).
+- Subsystem은 스위치와 관계없이 만든다. World Subsystem은 맵을 읽기 전에 만들어지므로(4.4절) 그때는 맵의 값을 모른다.
+- **새로 거는 길만 막는다.** 검사는 Subsystem의 진입 함수(`EnvQueryManager::PrepareQueryInstance`, `AiPerceptionSystem`의 listener·원천 등록과 소음·새 Pawn 통지)에 둔다. Subsystem을 직접 부르는 코드도 같은 답을 받는다. 다른 모듈의 코드는 `FindActiveAiSubsystem<T>(world)`(꺼진 World에서 null)를 쓴다. 해제·중단·조회와 이미 건 listener를 고치는 길은 막지 않는다. 플레이 중에 맵이 바뀌어 꺼져도 앞서 건 것을 고치고 풀 수 있다.
+- 꺼진 동안 깨어난 component는 나중에 켜져도 스스로 다시 시작하지 않는다. 게임 코드가 `ConfigureSense`·`StartTree` 등을 부르면 그때 건다(perception은 감각을 모두 함께 건다). 맵을 옮기면 World를 새로 만들므로 보통은 이 일이 없다. 편집 World의 EQS 시험용 Pawn은 켜고 끄는 것을 바로 따른다.
+
+| 일 | 꺼진 World에서 |
+| --- | --- |
+| `BehaviorTreeComponent` 트리 시작·하위 트리 | `NotReady`, Info 한 줄 |
+| `BlackboardComponent::InitializeBlackboard` | `NotReady`, Info 한 줄. 이미 가진 값은 그대로다. 기본 에셋이 늦게 와도 같다 |
+| perception component | listener로 등록하지 않는다(Warning 없음). 감각 조회는 된다 |
+| 자극 원천 component | 자동 등록을 건너뛴다. 직접 부른 등록은 `NotReady`. 새 Pawn의 자동 등록도 없다 |
+| 소음·피해·접촉 등 감각 사건 | 버린다 |
+| 환경 질의 실행 | 무효 id나 null. Info를 World마다 한 번 남긴다(UE는 부를 때마다 Warning — StateTree처럼 스위치를 보지 않는 쪽이 되풀이해 낼 수 있다) |
+| 게임플레이 디버거의 EQS·perception 항목 | `none` |
+
+시험: `AiSystemSwitch_GatesNewWork`(켬·끔에서 같은 순서와 로그), `AiSystemSwitch_MapTurnsAiOffWhilePlaying`(플레이 중 끈 맵 편입 뒤 거부와 해제), `WorldSettingsValues_AiSwitchLatchesWhilePlaying`(플레이 중 고정, 맵 편입·내림, 편집 World).

@@ -17,4 +17,10 @@ Result<void> RasterizeGlyph(FT_Library library, FT_Face face, const FontFaceData
                             FontHinting hinting, const GlyphRasterRequest& request,
                             GlyphBitmap& out) noexcept;
 
+// FT_Render_Glyph가 만든 비트맵을 out에 옮긴다: 화소, 내용(Alpha나 Color), 크기, bearing이다. 회색
+// 범위는 0–255로 늘린다. scale이 1보다 작으면 평균으로 줄인다(큰 strike를 쓸 때 — UE
+// ResizeFontBitmap). 실행 중의 래스터와 미리 굽기(BakeFontGlyphs)가 함께 쓴다. 오류: OutOfMemory.
+Result<void> ReadRenderedGlyph(FT_Library library, FT_GlyphSlot slot, float scale,
+                               GlyphBitmap& out) noexcept;
+
 } // namespace rocks::text::detail

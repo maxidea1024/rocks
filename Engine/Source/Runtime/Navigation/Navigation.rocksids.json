@@ -738,6 +738,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationSettings::allowClientSideNavigation",
+      "id": "a8b9688b98994a128098b14309457abe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::areas",
       "id": "69bbc0eeb0d9437d975fe1787026a3f9",
       "aliases": [],

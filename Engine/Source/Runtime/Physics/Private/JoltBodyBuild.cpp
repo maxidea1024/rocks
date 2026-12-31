@@ -1522,6 +1522,7 @@ BodyMass ComputeBodyMass(const JPH::RefConst<JPH::Shape>& inner, Span<const Elem
                                   math::CentimetersToMeters(innerCenter.z));
     PartMass total;
     usize combined = 0;
+    bool hasDetached = false;
     if (parts.Size() > 1) {
         // weld: 부분마다 따로 계산해 합친다(UE UpdateMassProperties — 질량에 넣는 원소가 없는
         // 부분은 빠진다).
@@ -1529,7 +1530,9 @@ BodyMass ComputeBodyMass(const JPH::RefConst<JPH::Shape>& inner, Span<const Elem
         Vec3d moment = Vec3d::Zero();
         for (usize index = 0; index < parts.Size(); ++index) {
             PartMass part;
-            if (!AccumulatePartMass(elements, static_cast<uint32>(index), part)) {
+            hasDetached = hasDetached || parts[index].detached;
+            if (parts[index].detached ||
+                !AccumulatePartMass(elements, static_cast<uint32>(index), part)) {
                 continue;
             }
 
@@ -1545,7 +1548,8 @@ BodyMass ComputeBodyMass(const JPH::RefConst<JPH::Shape>& inner, Span<const Elem
             total.center = moment * (1.0 / mass);
             for (usize index = 0; index < parts.Size(); ++index) {
                 PartMass part;
-                if (!AccumulatePartMass(elements, static_cast<uint32>(index), part)) {
+                if (parts[index].detached ||
+                    !AccumulatePartMass(elements, static_cast<uint32>(index), part)) {
                     continue;
                 }
 
@@ -1565,8 +1569,9 @@ BodyMass ComputeBodyMass(const JPH::RefConst<JPH::Shape>& inner, Span<const Elem
     if (combined == 0) {
         // 루트만(또는 모든 부분이 빠짐): 원시 질량은 inner 값이다(Jolt compound 합 — 0이면 UE
         // 대체값, 질량 중심은 원점 — 7.1.21절).
+        // 뗀 부분이 남은 inner의 질량은 그 부분의 것뿐이다.
         const JPH::MassProperties raw = inner->GetMassProperties();
-        if (raw.mMass > 0.0f) {
+        if (raw.mMass > 0.0f && !hasDetached) {
             total.mass = static_cast<double>(raw.mMass);
             InertiaToRocks(raw.mInertia, total.inertia);
             total.center = innerCenterMeters;

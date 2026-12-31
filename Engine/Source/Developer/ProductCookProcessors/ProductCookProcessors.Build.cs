@@ -11,7 +11,8 @@ using Rocks.Build.Rules;
 // material combinations (TerrainMaterial — Docs/Design/Terrain section 14.5.1) and adds the terrain component data cookers to the level processor
 // (TerrainTools — Docs/Design/Terrain section 9.7.5) and the terrain grass type processor (section 6.8.2). MeshComponentCook adds the bent collision
 // of the spline meshes to the level processor (Docs/Design/EngineRuntime section 46.6). The process-wide material
-// shader bundle binding stays with the command-line tool, which runs the shader library cook stage.
+// shader bundle binding stays with the command-line tool, which runs the shader library cook stage. Plugins add their own processors
+// through the registry the module offers as a host service (Docs/Design/BuildTargets section 3.13).
 public sealed class ProductCookProcessors : EngineModuleRules
 {
     protected override string Group => "Developer";
@@ -20,10 +21,10 @@ public sealed class ProductCookProcessors : EngineModuleRules
 
     // The processor set members and the cook processor table in the public header.
     protected override string[] PublicDependencies =>
-        ["Core", "AbilitiesCook", "AssetCooker", "AnimationGraphTools", "AnimationTools", "AudioTools", "ControlRigTools", "CurveAssetTools", "FontTools", "GameFeaturesCook", "LevelAssetsEditor", "MaterialCook", "MeshComponentCook", "MeshTools", "PlumeCook",
+        ["Core", "AbilitiesCook", "AssetCooker", "AssetDatabase", "AnimationGraphTools", "AnimationTools", "AudioTools", "ControlRigTools", "CurveAssetTools", "FontTools", "GameFeaturesCook", "LevelAssetsEditor", "MaterialCook", "MeshComponentCook", "MeshTools", "PlumeCook",
             "PrefabEditor", "SoundGraphTools", "StaticLightingCook", "Tags", "TerrainMaterial", "TerrainTools", "TextureTools", "UiAssetTools"];
 
-    // AssetDatabase: the project layout and its enabled plugins. Projects: the plugin set. SparksDictionaryExport: the order of the Config folders the tag
+    // ModuleLoader: the host service of the plugin processors. Projects: the plugin set of the project. SparksDictionaryExport: the order of the Config folders the tag
     // dictionary of a project is built from, shared with the editor shell.
-    protected override string[] PrivateDependencies => ["AssetDatabase", "Projects", "SparksDictionaryExport"];
+    protected override string[] PrivateDependencies => ["ModuleLoader", "Projects", "SparksDictionaryExport"];
 }

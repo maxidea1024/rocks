@@ -8,7 +8,9 @@
 #include <EditorBackend/AssetEditing/ObjectValue.h>
 #include <EditorBackend/GraphEditing/GraphBinding.h>
 #include <Meta/GeneratedType.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
+#include <Object/NativeClass.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks::editor {
@@ -27,6 +29,8 @@ struct AnimationPreviewAssetValue {
 // 사용 예(창):
 //   panel->Build({.asset = AnimationPreviewAssetOf<AnimationGraph>(), ...});
 struct AnimationPreviewAsset {
+    // 에셋의 타입이다.
+    TypeId type{};
     // previewMesh 필드의 id다. 실행 취소가 이 필드만 되돌린다.
     Guid meshField{};
     // out을 채운다. 오류: 객체를 읽는 오류, 스켈레톤의 에셋을 찾지 못함(메시는 채웠다).
@@ -73,7 +77,8 @@ Result<void> Write(EditorPackageSet& packages, ObjectHandle object, AssetId mesh
 // Asset의 함수 묶음이다. 쓰는 곳은 Asset의 .generated.h도 include한다.
 template <class Asset>
 AnimationPreviewAsset AnimationPreviewAssetOf() noexcept {
-    return {.meshField = detail::FindDeclaredFieldId(GeneratedType<Asset>::Schema(), "previewMesh"),
+    return {.type = ObjectTypeIdOf<Asset>(),
+            .meshField = detail::FindDeclaredFieldId(GeneratedType<Asset>::Schema(), "previewMesh"),
             .read = &animation_preview_asset::Read<Asset>,
             .write = &animation_preview_asset::Write<Asset>};
 }

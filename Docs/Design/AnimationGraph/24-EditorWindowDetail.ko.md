@@ -66,7 +66,8 @@ Viewport와 Preview Parameters 탭은 AG9c가 더한다. AG9b의 배치는 21.3�
 - Details는 `GraphDetails`가 고른 노드를 따라간다. 고른 것이 없으면 에셋이다.
 - `Ctrl+F`는 Find Results 탭을 앞에 띄우고 검색 칸에 초점을 준다.
 - 프레임마다 할 일(이동 줄, 이름, 읽기 전용)은 셸의 프레임 확장이 부른다. 등록이 열린 창을 차례로 부른다. 창이 없으면 하는 일이 없다.
-- 창을 놓는 순서: 선택 통지와 끌어 놓기, Members, Details, 검사기, 찾기, 그래프 탭(탭마다 이동 줄, 캔버스의 처리기와 모델). Details는 열린 끌기를 닫으며 문서에 쓸 수 있어 검사기보다 먼저 놓는다. Members는 문서에 쓰지 않으므로 그 앞에서 떠 있는 물음을 닫고 통지를 끊는다.
+- 툴바의 오른쪽 끝에는 같은 스켈레톤을 쓰는 에셋으로 가는 단추 줄이 있다(블렌드 [10.11.7절](../AnimationBlend/10-EditorDetail/10.11-PreviewWindow.ko.md)).
+- 창을 놓는 순서: 관련 에셋 줄, 선택 통지와 끌어 놓기, Members, Details, 검사기, 찾기, 그래프 탭(탭마다 이동 줄, 캔버스의 처리기와 모델). Details는 열린 끌기를 닫으며 문서에 쓸 수 있어 검사기보다 먼저 놓는다. Members는 문서에 쓰지 않으므로 그 앞에서 떠 있는 물음을 닫고 통지를 끊는다.
 
 ## 24.5 검사와 적용의 순서(AG9b2)
 
@@ -318,4 +319,4 @@ RocksStrata의 셸 self-test가 그래프 창을 실제로 띄워 21.12절의 �
 
 **재생.** 상태 기계의 그래프로 돌아와 Idle이 도는 상태로 보일 때까지 기다린다. Preview Parameters와 같은 길로 "Moving"을 켜면 Walk만 도는 상태가 된다. 섞는 동안에는 두 상태가 함께 돈다. 앞뒤 화면을 `AnimationGraphWindowIdle.ppm`, `AnimationGraphWindowWalk.ppm`에 남긴다. 그다음 적용하지 않은 변경이 있는지 보고 Compile 명령으로 적용한다. 기다리는 것은 상태가 정하고, 시간의 상한(300초)을 넘으면 실패다. 처음에는 셰이더를 컴파일하느라 오래 걸린다.
 
-셸이 다른 편집기에도 쓸 수 있게 `makeSample`은 선택이다. 없는 편집기는 앞과 같이 기본값의 에셋으로 검사한다.
+셸이 다른 편집기에도 쓸 수 있게 `makeSample`은 선택이다. 없는 편집기는 앞과 같이 기본값의 에셋으로 검사한다. 셸은 같은 순서를 편집기의 테이블로 돈다(`ShellSelfTestEditorSamples`). 지금은 애니메이션 그래프와 컴포지션([애니메이션 컴포지션](../AnimationComposition/13-EditorDetail/13.13-Tests.ko.md) 13.13절)이 있다.

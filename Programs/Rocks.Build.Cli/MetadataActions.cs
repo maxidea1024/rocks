@@ -133,7 +133,7 @@ internal static class MetadataActions
             return new([], [], [], $"clang runs ({runs}) and dependency files ({depfiles}) differ", runs, depfiles);
         }
 
-        string stages = Path.Combine(session.OutputDirectory, ".metadata-stage");
+        string stages = Path.Combine(session.OutputDirectory, FileHashCache.MetadataStage);
         string temporary = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
         string? Unexplained(string path)
         {

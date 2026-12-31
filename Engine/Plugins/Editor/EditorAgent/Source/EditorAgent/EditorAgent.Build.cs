@@ -2,7 +2,7 @@ using Rocks.Build;
 using Rocks.Build.Rules;
 
 // Lets AI agents see and edit the open level (Docs/Design/EditorAgent/README.ko.md): an MCP server on a local channel, the tools, the change
-// log and the chat panel. The RocksStrata host loads it after the shell when the plugin is enabled (StrataPluginModules).
+// log and the chat panel. The RocksStrata host loads it after the shell when the open project enables the plugin (loading phase PostEngineInit).
 public sealed class EditorAgent : PluginModuleRules
 {
     protected override string ModuleName => "EditorAgent";

@@ -5,7 +5,8 @@ using Rocks.Build.Rules;
 // UFontFileImportFactory). It makes a FontFace and, on a new import, a Font that uses it. Developer module: editors and tool programs link
 // it. It doesn't depend on TextLayoutBackend, which only client targets link; the host passes the function that opens the faces. The cook
 // processors of both assets (stage FT4c) check them and put the font file where the loading policy says. The one of TextLibraryData (stage
-// FT7a) keeps the ICU data inside the package and leaves it out of server cooks.
+// FT7a) keeps the ICU data inside the package and leaves it out of server cooks. The prebaked font importer (chapter 16,
+// prebaked_font — UE UTrueTypeFontFactory) draws the glyphs of a font file into page textures; the host passes the function that draws them.
 public sealed class FontTools : EngineModuleRules
 {
     protected override string Group => "Developer";
@@ -19,6 +20,7 @@ public sealed class FontTools : EngineModuleRules
     // TextLayout: the font file header reader and the inspection function type.
     protected override string[] PublicDependencies => ["Core", "AssetCooker", "AssetDatabase", "Font", "TextLayout"];
 
-    // Localization: the text of the import options window (section 14.6).
-    protected override string[] PrivateDependencies => ["Localization"];
+    // Localization: the text of the import options window (section 14.6). RasterCodec: the distance fields of prebaked fonts (section
+    // 16.7). Texture: the pages of prebaked fonts.
+    protected override string[] PrivateDependencies => ["Localization", "RasterCodec", "Texture"];
 }

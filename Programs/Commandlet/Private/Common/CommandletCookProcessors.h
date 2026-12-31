@@ -16,6 +16,8 @@
 //                                  &PrepareCommandletCookProcessors, &ReleaseCommandletCookTypes};
 namespace rocks {
 
+class ModuleLoader;
+
 namespace commandlet_host {
 struct EditSession;
 } // namespace commandlet_host
@@ -28,6 +30,9 @@ struct CommandletCookProcessors {
     }
 
     ProductCookProcessors processors;
+    // 플러그인 처리기의 등록부를 찾을 로더다(PrepareCommandletCookProcessors가 넣는다 —
+    // Docs/Design/ BuildTargets 3.13절).
+    ModuleLoader* modules = nullptr;
     UniquePtr<MaterialCookRunBinding> binding;
 };
 
@@ -37,10 +42,10 @@ struct CommandletCookProcessors {
 Result<void> PrepareCommandletCookProcessors(void* state,
                                              const commandlet_host::EditSession& session) noexcept;
 
-// state(CommandletCookProcessors*)의 제품 처리기를 table에 등록하고, 아직 없으면 실행 안 표·다시
-// 만들기 hook을 전역 원천에 건다. 오류: null state InvalidArgument, RegisterProductCookProcessors의
-// 오류, 연결 할당 실패, 원천이 다른 명령에 걸려 있음 Busy(처리기 등록 뒤에 판정한다 — 실패한 명령의
-// 표는 버려진다).
+// state(CommandletCookProcessors*)의 제품 처리기와 플러그인 처리기를 table에 등록하고, 아직 없으면
+// 실행 안 표·다시 만들기 hook을 전역 원천에 건다. 오류: null state InvalidArgument,
+// RegisterProductCookProcessors와 RegisterPluginCookProcessors의 오류, 연결 할당 실패, 원천이 다른
+// 명령에 걸려 있음 Busy(처리기 등록 뒤에 판정한다 — 실패한 명령의 표는 버려진다).
 Result<void> RegisterCommandletCookProcessors(void* state, CookProcessorTable& table) noexcept;
 
 // 처리기가 기억한 타입 lease를 놓는다(AssetCookProcessorSetup::releaseTypes — 묶음이 명령의

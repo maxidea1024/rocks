@@ -8,6 +8,7 @@
 #include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
 #include "NavMeshState.h"
+#include "NavRebuildPolicy.h"
 #include "NavigationLog.h"
 
 #include <Base/NumericLimits.h>
@@ -29,6 +30,7 @@
 namespace rocks {
 
 using navigation::AgentNamed;
+using navigation::BuildsOnBeginPlay;
 using navigation::HasTileAt;
 using navigation::IsCellLevel;
 using navigation::LevelAssetOf;
@@ -122,9 +124,25 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
                                                          Span<const ObjectHandle> excludedActors,
                                                          Array<uint8>& out) noexcept {
     out.Clear();
-    // 이 세션에서 지은(또는 데이터를 붙인) navmesh만 내보낸다(5.2절 ND15).
-    if (world_ == nullptr || !built_) {
+    if (world_ == nullptr) {
         return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    // 막 고친 맵 설정으로 내보낸다(12.5절 — Tick의 기다림을 건너뛴다).
+    ApplyMapSettings();
+    if (!HasNavigation()) {
+        return Result<uint32>::Success(0);
+    }
+
+    // 이 세션에서 지은(또는 데이터를 붙인) navmesh만 내보낸다(5.2절 ND15).
+    if (!built_) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    if (mapRebuildPending_) {
+        if (Result<void> rebuilt = Rebuild(); !rebuilt) {
+            return Result<uint32>::Failure(rebuilt.Error());
+        }
     }
 
     // 빼고 다시 지으려면 색인이 모든 요소를 따라가야 한다(8.8절).
@@ -167,6 +185,10 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
     uint32 pending = 0;
     bool written = false;
     for (usize agent = 0; agent < agents_.Size(); ++agent) {
+        if (!IsAgentEnabled(agent)) {
+            continue;
+        }
+
         const NavMesh& navMesh = navMeshes_[agent];
         if (!navMesh.IsValid()) {
             Log::Warning(navigation::LogNavigation,
@@ -199,7 +221,7 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
 
         Result<void> added = Result<void>::Success();
         Result<void> named =
-            WithAgentName(*world_, agents_[agent].name, [&](StringView text) noexcept {
+            WithAgentName(agentNames_, agents_[agent].name, [&](StringView text) noexcept {
                 added = rebuilt.IsEmpty()
                             ? writer.AddAgent(navMesh, text, boxes.View(), names)
                             : writer.AddAgentReplacing(navMesh, without, rebuilt.View(), text,
@@ -275,6 +297,15 @@ NavigationWorldSubsystem::CountUnfinishedTiles(usize agent, Span<const Box<doubl
 void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
                                                LevelNavigationData& data) noexcept {
     if (world_ == nullptr) {
+        return;
+    }
+
+    // 주 Level의 데이터가 새 유효 WorldSettings의 알림보다 먼저 올 수 있다(12.5절).
+    if (BuildsOnBeginPlay(world_->Kind())) {
+        ApplyMapSettings(level);
+    }
+
+    if (!HasNavigation()) {
         return;
     }
 
@@ -517,6 +548,14 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
             continue;
         }
 
+        if (!IsAgentEnabled(agent)) {
+            Log::Debug(navigation::LogNavigation,
+                       "Navigation data of level {Level} for agent '{Agent}' is not used: the map "
+                       "settings turn the agent off",
+                       asset, agentData[k].name);
+            continue;
+        }
+
         Result<ContentHash> fingerprint =
             NavBuildFingerprint(agents_[agent].agent, agents_[agent].generation, areas_, names);
         if (!fingerprint) {
@@ -556,12 +595,12 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
             inData = inData || one == agent;
         }
 
-        if (inData) {
+        if (inData || !IsAgentEnabled(agent)) {
             continue;
         }
 
         Result<void> named =
-            WithAgentName(*world_, agents_[agent].name, [&](StringView name) noexcept {
+            WithAgentName(agentNames_, agents_[agent].name, [&](StringView name) noexcept {
                 Log::Warning(navigation::LogNavigation,
                              "Navigation data of level {Level} has no data for supported agent "
                              "'{Agent}'; that agent has no navmesh in the level's area (rebuild "
@@ -605,7 +644,7 @@ bool NavigationWorldSubsystem::MatchLevelAgents(ObjectHandle level, Span<const N
     for (usize k = 0; k < data.Size(); ++k) {
         matched[k] = agents_.Size();
         for (usize i = 0; i < agents_.Size(); ++i) {
-            Result<bool> named = AgentNamed(*world_, agents_[i].name, data[k].name);
+            Result<bool> named = AgentNamed(agentNames_, agents_[i].name, data[k].name);
             if (!named) {
                 Log::Warning(navigation::LogNavigation,
                              "Navigation data of level {Level}: supported agent names could not "

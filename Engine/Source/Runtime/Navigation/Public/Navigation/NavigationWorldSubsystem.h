@@ -16,6 +16,7 @@
 #include <World/Debug/DebugDrawSource.h>
 #include <World/Debug/DebugTextSource.h>
 #include <World/Navigation/NavigationSystem.h>
+#include <World/Navigation/WorldNavigationSettings.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -80,6 +81,9 @@ class NavCrowdManager;
 //   HasPendingLevelTiles).
 // - 진단: 수집 Warning은 대상 컴포넌트마다 한 번이다. 설정 dirtyAreaWarningSizeThreshold가 0보다
 //   크면 Game·Tryout World에서 그보다 큰 dirty 영역을 Warning으로 알린다.
+// - 맵 설정: 유효 WorldSettings의 navigation이 쓸 agent와 갱신 방식을 고른다(12장). 게임 World는
+//   플레이 전에만 받고, 편집 World는 바뀌면 잠시 뒤 다시 짓는다. 맵이나 네트워크 설정이 끄면
+//   HasNavigation이 거짓이고 navmesh가 생기지 않는다.
 // - 디버그 표시: CVar navigation.draw를 켜면 navmesh와 link를 World에 겹쳐 그린다(9장 NV8).
 //   LineBatchSubsystem이 있는 World에서만 그린다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
@@ -244,6 +248,20 @@ public:
         return activeTiles_;
     }
 
+    // 이 World가 navigation을 갖는지다(12.4절).
+    bool HasNavigation() const noexcept override {
+        return enabledAgents_ != 0;
+    }
+
+    // 이 맵이 agent를 켰는지다(12.3절 — 꺼진 agent의 navmesh는 늘 비어 있다). 범위 밖이면 거짓.
+    bool IsAgentEnabled(usize index) const noexcept {
+        return index < agents_.Size() && ((enabledAgents_ >> index) & 1u) != 0;
+    }
+
+    // crowd가 쓰는 agent 번호다: 맵의 기본 agent, 없으면 켜진 첫 agent(12.3절). 켜진 agent가
+    // 없으면 0이다.
+    usize CrowdAgent() const noexcept;
+
     // properties가 고르는 agent 번호다(SelectNavAgent — 모르는 이름·크기는 종류별로 한 번 Warning).
     usize SelectAgent(const NavAgentProperties& properties) noexcept;
 
@@ -404,6 +422,41 @@ private:
     NavMesh& Selected(const NavAgentProperties& properties) noexcept;
     // agent 번호의 navmesh다(agent가 없으면 빈 navmesh, 범위 밖이면 null — crowd 조회).
     NavMesh* CrowdQueryNavMesh(uint32 agentIndex) noexcept;
+    // 설정의 agent 이름을 World pool로 옮긴다(12.3절). World에 pool이 없으면 설정의 pool에 둔다.
+    // 이름을 읽지 못한 agent는 이름이 없다(Warning). 오류: OutOfMemory.
+    Result<void> AdoptAgentNames(World& world) noexcept;
+    // 갱신 방식에 따라 갖는 것(dynamic_·activeTiles_·levelData_)을 새로 만든다(12.5절). 실패하면
+    // Static이고 아무것도 갖지 않는다. 오류: OutOfMemory.
+    Result<void> ConfigureGeneration(World& world, NavRuntimeGeneration generation) noexcept;
+    // 유효 WorldSettings의 맵 설정을 읽어 바뀐 것을 적용한다(12.5절). 플레이 중인 게임 World는
+    // 아무것도 하지 않는다. adopting은 지금 편입하는 레벨이다(데이터를 잃은 레벨로 세지 않는다).
+    void ApplyMapSettings(ObjectHandle adopting = {}) noexcept;
+    // 켜진 agent나 갱신 방식을 바꾼다. 먼저 붙은 레벨 데이터는 버린다.
+    void SwitchAgents(uint32 enabledAgents, NavRuntimeGeneration generation,
+                      ObjectHandle adopting) noexcept;
+    // 맵 설정이 켜는 agent 마스크다. 끈 까닭은 navigationOff_에 적고 모르는 이름은 알린다.
+    uint32 ResolveMapAgents(const WorldNavigationSettings& settings, bool authority) noexcept;
+    // 켜진 agent 가운데 settings의 기본 agent 번호다(없으면 NoDefaultNavAgent). 쓸 수 없는 이름은
+    // 알린다.
+    usize ResolveDefaultAgent(const WorldNavigationSettings& settings,
+                              uint32 enabledAgents) const noexcept;
+    // 편집 World의 맵 설정이 바뀌었는지 보고 잠시 뒤 적용한다(12.5절).
+    void PollMapSettings(double seconds) noexcept;
+    void ResetMapSettings() noexcept;
+    // 데이터 없이 들어온 것이 된 레벨을 levelsWithoutData에 더한다. dropped는 방금 데이터를 버린
+    // 레벨이다. 그 밖에는 패키지 레벨만 센다.
+    void RememberLevelsWithoutData(
+        ObjectHandle adopting,
+        const HashMap<ObjectHandle, navigation::NavAttachedLevel>& dropped) noexcept;
+    // navmesh와 따라가던 것을 모두 버린다(navigation을 갖지 않는 World).
+    void DropNavigation() noexcept;
+    // 색인·대기·짓는 중 job을 버리고 바뀜을 더 따라가지 않는다. 전제: dynamic_.
+    void StopFollowingChanges() noexcept;
+    // navigation을 갖지 않는 까닭을 알린다(BeginPlay에 한 번).
+    void LogNavigationOff() const noexcept;
+    static void OnWorldSettingsChanged(void* owner, World& world, ObjectHandle previous,
+                                       ObjectHandle current) noexcept;
+    void DropCrowd(World& world) noexcept;
     // BeginPlay·Tick 빌드가 실패했을 때 다음 Tick에 다시 짓게 한다.
     void RetryOnNextTick(const char* when, ErrorCode error) noexcept;
     // 실행 중 갱신이 실패했을 때(색인·대기·commit) Warning 뒤 다음 Tick 전체 다시 짓기를 건다.
@@ -691,6 +744,8 @@ private:
     // 도는 비동기 경로 작업을 멈추고 기다린다(6.5절 ND31 — navmesh 상태를 바꾸기 전, OnTick 처음).
     // 끝낸 질의는 Done, 나머지는 대기열로 돌아간다.
     void StopAsyncQueries() noexcept;
+    // 대기 중인 요청이 고른 agent가 꺼졌으면 다시 고른다(StopAsyncQueries 뒤에 부른다).
+    void ReselectAsyncAgents() noexcept;
     // 끝난 비동기 경로 결과를 요청 차례로 전달한다(OnTick 처음 — 멈춘 뒤).
     void DeliverAsyncPaths() noexcept;
     // 대기열 전체를 worker 작업 하나로 넘긴다(OnTick 끝 — scheduler가 없으면 그 자리에서 돈다).
@@ -702,6 +757,12 @@ private:
     Array<NavAgentConfig> agents_;
     Array<NavMesh> navMeshes_;
     NavAreaTable areas_;
+    // agents_의 이름을 담은 pool이다(12.3절 — World registry pool, 없으면 설정 문맥 pool).
+    NamePool* agentNames_ = nullptr;
+    // 이 맵이 켠 agent다(bit i가 agent i — 12.3절). 0이면 navigation을 갖지 않는다.
+    uint32 enabledAgents_ = 0;
+    // 맵이 정한 기본 agent 번호다.
+    usize defaultAgent_ = NoDefaultNavAgent;
     // 지원 agent가 없을 때(Initialize 전·Deinitialize 뒤) 질의가 쓰는 빈 navmesh다.
     NavMesh empty_;
     // Static이 아니면 Initialize가 만든다(색인·dirty 영역·agent별 대기 tile).
@@ -709,6 +770,23 @@ private:
     uint64 buildCount_ = 0;
     uint64 tileRebuildCount_ = 0;
     NavRuntimeGeneration runtimeGeneration_ = NavRuntimeGeneration::Static;
+    // 프로젝트 설정의 갱신 방식이다(Editor World는 Dynamic). 맵이 Static으로 바꿀 수 있다.
+    NavRuntimeGeneration projectGeneration_ = NavRuntimeGeneration::Static;
+    bool allowClientSideNavigation_ = false;
+    // 마지막으로 적용한 맵 설정과 그때의 권한이다. mapSettingsKnown_이 거짓이면 다음에 다시 읽는다.
+    WorldNavigationSettings mapSettings_;
+    bool mapSettingsKnown_ = false;
+    bool mapAuthority_ = true;
+    // 맵 설정이 바꾼 agent로 다시 지어야 한다(편집 World).
+    bool mapRebuildPending_ = false;
+    // 편집 World가 기다리는 맵 설정과 남은 시간(초)이다.
+    WorldNavigationSettings waitingSettings_;
+    bool waitingForSettings_ = false;
+    double settingsWait_ = 0.0;
+    // 플레이 중에 온 다른 맵 설정을 알린 WorldSettings다.
+    ObjectHandle warnedSettings_;
+    // navigation을 갖지 않는 까닭이다(LogNavigationOff).
+    const char* navigationOff_ = "";
     bool skipHeightCheck_ = false;
     // Static·DynamicModifiersOnly가 따라가지 않는 바뀜을 버린 것을 알렸다(처음 한 번 Info).
     bool ignoredChangeLogged_ = false;

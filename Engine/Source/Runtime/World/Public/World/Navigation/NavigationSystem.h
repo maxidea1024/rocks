@@ -93,6 +93,14 @@ public:
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept = 0;
 
+    // 이 World가 navigation을 갖는지다(Docs/Design/Navigation 12.4절). 거짓이면 맵이나 네트워크
+    // 설정이 끈 것이라 navmesh가 생기지 않는다. 이동을 요청받은 쪽은 navigation system이 없는 것과
+    // 같게 다룬다. 참이어도 navmesh가 아직 없을 수 있다(HasNavMesh). 기본 구현은 참이다. 예: if
+    // (navigation == nullptr || !navigation->HasNavigation()) { return false; }
+    virtual bool HasNavigation() const noexcept {
+        return true;
+    }
+
     // agent가 고르는 navmesh가 있는지다(Docs/Design/Navigation 3.7절 ND55 — UE GetNavDataForProps가
     // null이 아님). 질의 전에 nav 일을 건너뛸지 정하는 쪽(EQS)이 부른다. 기본 구현은 거짓이다.
     // 예: if (navigation->HasNavMesh(agent)) { ... }
@@ -341,6 +349,9 @@ public:
     // excludedActors의 Actor는 데이터에 넣지 않는다(8.8절 — 저장 navmesh에 들지 않는 층의 Actor).
     // 그 Actor가 닿는 tile만 빼고 다시 지어 쓰고, 이 navigation system의 navmesh는 바꾸지 않는다.
     // 순서는 결과에 영향이 없고, 없는 handle은 넘어간다. 경계 volume은 넣어도 빼지 않는다.
+    //
+    // 맵이 navigation을 껐으면(HasNavigation 거짓) out은 비고 값은 0이다. 저장 쪽은 옛 데이터를
+    // 지운다.
     //
     // 사용 예:
     //   Result<uint32> pending = navigation->ExportLevelData(level, excluded.View(), bytes);
