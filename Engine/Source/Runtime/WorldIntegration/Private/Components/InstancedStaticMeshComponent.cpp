@@ -59,10 +59,9 @@ bool SameBounds(const ComponentBounds& left, const ComponentBounds& right) noexc
 InstancedStaticMeshComponent::InstancedStaticMeshComponent(Allocator& allocator) noexcept
     : StaticMeshComponent(allocator), perInstanceSmData_(allocator),
       perInstanceSmCustomData_(allocator), perInstanceRandoms_(allocator), updates_(allocator),
-      navigationChanges_(allocator),
-      ids_(allocator), renderChanges_(allocator), listeners_(allocator), instanceBodies_(allocator),
-      instanceGeometry_(allocator), instanceTriangleMaterials_(allocator),
-      instanceTriangleMasks_(allocator) {
+      navigationChanges_(allocator), ids_(allocator), renderChanges_(allocator),
+      listeners_(allocator), instanceBodies_(allocator), instanceGeometry_(allocator),
+      instanceTriangleMaterials_(allocator), instanceTriangleMasks_(allocator) {
     // UE 생성자(ISM.cpp:2354–2373): Movable(기반 기본값과 같다), 겹침은 인스턴스마다.
     SetMultiBodyOverlap(true);
 }
