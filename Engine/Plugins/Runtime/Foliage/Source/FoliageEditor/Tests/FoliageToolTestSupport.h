@@ -7,7 +7,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include "../Private/Tools/FoliageEditPrompter.h"
 #include "../Private/Tools/FoliageToolSession.h"
-#include "../Private/Tools/FoliageTypeSources.h"
+#include "../Private/Tools/FoliageTypeOpener.h"
 #include "FoliageEditorTestSupport.h"
 
 namespace rocks::test::foliage_tools_support {
@@ -18,7 +18,7 @@ using namespace rocks::test::foliage_editor;
 inline constexpr uint64 FirstEditedType = 0x7f80;
 
 // 편집하는 타입을 만들어 준다. 넣지 않은 타입은 NotFound다.
-class EditedTypes final : public FoliageTypeSources {
+class EditedTypes final : public FoliageTypeOpener {
 public:
     explicit EditedTypes(StrokeBench& bench) noexcept
         : registry_(*bench.surface.plants.env.source) {
@@ -47,14 +47,14 @@ public:
                                                             }));
     }
 
-    Result<FoliageTypeSource> Open(const AssetId& type) noexcept override {
+    Result<FoliageOpenType> Open(const AssetId& type) noexcept override {
         for (const Entry& entry : types_) {
             if (entry.type == type) {
-                return Result<FoliageTypeSource>::Success({&registry_, entry.edited});
+                return Result<FoliageOpenType>::Success({&registry_, entry.edited});
             }
         }
 
-        return Result<FoliageTypeSource>::Failure(ErrorCode::NotFound);
+        return Result<FoliageOpenType>::Failure(ErrorCode::NotFound);
     }
 
 private:
@@ -86,7 +86,7 @@ inline Ray<double> RayAt(double x, double y) noexcept {
 
 // 풀을 켠 도구다. 붓은 반지름이 BrushRadius이고 밀도를 다 쓰므로, 빈 곳에 한 번 찍으면
 // BrushCount개를 놓는다. bench가 이 객체보다 오래 산다.
-struct ToolRig {
+struct ToolRig final : editor::TransactionListener {
     explicit ToolRig(StrokeBench& painted, bool withGrass = true) noexcept
         : editor(painted), types(painted) {
         if (withGrass) {
@@ -113,13 +113,25 @@ struct ToolRig {
         values.brushSize = static_cast<float>(BrushRadius);
         values.paintDensity = 1.0f;
         session->SetValues(values);
+        CHECK(editor.History().AddListener(*this));
         if (withGrass) {
             CHECK(session->Types().Add(painted.type));
         }
     }
 
+    ~ToolRig() {
+        editor.History().RemoveListener(*this);
+    }
+
     ToolRig(const ToolRig&) = delete;
     ToolRig& operator=(const ToolRig&) = delete;
+
+    // 모드처럼 기록부의 일을 도구에 전한다.
+    void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override {
+        if (session) {
+            (void)session->OnTransactionEvent(event.kind);
+        }
+    }
 
     World& Current() noexcept {
         return editor.Current();

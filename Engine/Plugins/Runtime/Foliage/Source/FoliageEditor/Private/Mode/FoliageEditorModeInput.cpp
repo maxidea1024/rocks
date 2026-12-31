@@ -140,12 +140,9 @@ bool FoliageEditorMode::OnKey(editor::EditorViewportView& view,
         return isTaken;
     }
 
-    if (key.modifiers.control || key.modifiers.alt) {
-        return false;
-    }
-
     if (key.key == input::Key::I) {
-        if (session_->Tool() != FoliageToolKind::Paint) {
+        // Ctrl은 막지 않는다. Ctrl을 눌러야 칠하는 설정에서는 둘을 함께 누른다.
+        if (session_->Tool() != FoliageToolKind::Paint || key.modifiers.alt) {
             return false;
         }
 
@@ -155,7 +152,7 @@ bool FoliageEditorMode::OnKey(editor::EditorViewportView& view,
         return true;
     }
 
-    return KeySelection(view, key);
+    return !key.modifiers.control && !key.modifiers.alt && KeySelection(view, key);
 }
 
 bool FoliageEditorMode::KeySelection(editor::EditorViewportView& view,
@@ -215,8 +212,8 @@ bool FoliageEditorMode::OnPicked(editor::EditorViewportView& view,
         return false;
     }
 
-    // 몇 프레임 뒤에 온다. 그사이 Tryout이 시작했을 수 있다.
-    if (modes_.CanEdit()) {
+    // Alt는 카메라의 것이다. 결과는 몇 프레임 뒤에 오므로 그사이 Tryout이 시작했을 수 있다.
+    if (!click.pointer.modifiers.alt && modes_.CanEdit()) {
         askOrigin_ = &view;
         session_->Pick(item.component, item.instance, InputOf(click.pointer.modifiers));
         askOrigin_ = nullptr;
@@ -264,7 +261,7 @@ bool FoliageEditorMode::NeedsTick() const noexcept {
 void FoliageEditorMode::Tick(editor::EditorViewportView& view, double seconds) noexcept {
     (void)seconds;
     if (!modes_.CanEdit()) {
-        session_->EndPress();
+        session_->Suspend();
     }
 
     session_->Tick(InputOf(view.HeldModifiers()));

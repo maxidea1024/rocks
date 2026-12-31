@@ -145,6 +145,9 @@ TEST(FoliageEditor_GizmoMovesTheSelection) {
 
     REQUIRE(session.Gizmo().Begin(EditorViewportGizmoPart::TranslateX, {.alt = true}));
     CHECK(session.Gizmo().Apply({.translation = Vec3d(0.0, 30.0, 0.0)}));
+    // 원본이 아니라 사본을 따라간다.
+    const auto dragged = session.Gizmo().Frame(editor::EditorViewportGizmoSpace::World);
+    CHECK(dragged && (dragged->origin - before - Vec3d(0.0, 30.0, 0.0)).Length() < Tolerance);
     session.Gizmo().End();
     CHECK(rig.Count() == BrushCount + 1 && !session.Selection().Contains(plant.key));
     CHECK(rig.editor.Undo() && rig.Count() == BrushCount);
@@ -200,6 +203,27 @@ TEST(FoliageEditor_SnapFindsTheGround) {
     }
 }
 
+// 멈추면 기다리던 붙이기는 버리고, 끌던 것은 남긴다.
+TEST(FoliageEditor_SuspendDropsWaitingWork) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0);
+    ToolRig rig(bench);
+    REQUIRE(rig.editor.Paint(*bench.grass, 0.0, 0.0) == BrushCount);
+    FoliageToolSession& session = *rig.session;
+    session.SetTool(FoliageToolKind::Select);
+    session.Actions().SelectAll();
+    session.Actions().SnapSelected();
+    REQUIRE(session.Actions().NeedsTick());
+    session.Suspend();
+    CHECK(!session.Actions().NeedsTick());
+
+    REQUIRE(session.Gizmo().Begin(EditorViewportGizmoPart::TranslateX, {}));
+    CHECK(session.NeedsTick() && session.Gizmo().Apply({.translation = Vec3d(25.0, 0.0, 0.0)}));
+    session.Suspend();
+    CHECK(!session.Gizmo().IsDragging() && !rig.editor.History().IsOpen());
+    CHECK(rig.editor.History().CanUndo().allowed && !session.Gizmo().Apply({}));
+}
+
 // 메시가 없는 액터는 까닭을 알리고, 읽지 못한 메시는 기다리라고 알린다. Shift면 그 위의 것을
 // 지운다.
 TEST(FoliageEditor_FillCoversTheClickedActor) {
@@ -243,8 +267,11 @@ TEST(FoliageEditor_FillAsksFirstWhenItIsMany) {
 
     // 답하기 전에 밀도를 낮췄다. 묻는 동안에는 도구를 계속 쓸 수 있다.
     rig.types.Edit(GrassType, [](FoliageTypeStaticMesh& type) noexcept { type.density = 70.0f; });
-    session.Types().Reread();
-    rig.Load();
+    // Tryout 중의 답은 버린다.
+    rig.canEditLevel = false;
+    rig.question.accept.Execute();
+    CHECK(rig.Count() == 0 && rig.notices.IsEmpty());
+    rig.canEditLevel = true;
     rig.question.accept.Execute();
     CHECK(IsFull(rig.Count()));
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FoliageTypeSources.h"
+#include "FoliageTypeOpener.h"
 
 #include <Base/Compiler.h>
 
@@ -11,12 +11,12 @@ namespace rocks {
 class EditorPackageSet;
 
 // 편집기가 연 패키지에서 식생 타입을 찾는다. 열지 않은 것은 연다. 수명: packages를 빌린다.
-class FoliagePackageTypeSources final : public FoliageTypeSources {
+class FoliagePackageTypeOpener final : public FoliageTypeOpener {
 public:
-    explicit FoliagePackageTypeSources(EditorPackageSet& packages) noexcept : packages_(packages) {
+    explicit FoliagePackageTypeOpener(EditorPackageSet& packages) noexcept : packages_(packages) {
     }
 
-    Result<FoliageTypeSource> Open(const AssetId& type) noexcept override;
+    Result<FoliageOpenType> Open(const AssetId& type) noexcept override;
 
 private:
     EditorPackageSet& packages_;

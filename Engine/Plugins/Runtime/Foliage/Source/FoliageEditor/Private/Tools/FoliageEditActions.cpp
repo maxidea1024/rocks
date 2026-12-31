@@ -358,12 +358,13 @@ void FoliageEditActions::Fill(ObjectHandle actor) noexcept {
 }
 
 void FoliageEditActions::EraseOn(ObjectHandle actor) noexcept {
-    context_.types.Reread();
-    context_.types.Update();
     RunOnActor(actor, ActorWork::Erase);
 }
 
 void FoliageEditActions::RunOnActor(ObjectHandle actor, ActorWork work) noexcept {
+    // 묻는 동안에도 타입을 고칠 수 있다.
+    context_.types.Reread();
+    context_.types.Update();
     Array<const FoliagePaintType*> types(FoliageAllocator());
     if (auto ready = context_.types.AppendReady(types, FoliageToolTypes::Which::Enabled); !ready) {
         context_.Fail("filled", ready.Error());

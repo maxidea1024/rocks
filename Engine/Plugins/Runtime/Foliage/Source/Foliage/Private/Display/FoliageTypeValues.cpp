@@ -339,7 +339,8 @@ Result<void> FoliageTypeValues::Apply(FoliageInstancedStaticMeshComponent& compo
     const FoliageMeshPiece& piece = pieces[index];
     const Array<SoftObjectRef<MaterialBase>>& overrideMaterials = piece.overrideMaterials;
     component.SetMobility(mobility);
-    // 고르는 것은 식생 모드의 몫이다. 내비게이션은 인스턴스마다의 갱신이 들어온 뒤에 켠다.
+    // 식생 모드가 필요한 동안만 집히게 한다(FoliageWorldSubsystem::SetPickable). 내비게이션은
+    // 인스턴스마다의 갱신이 들어온 뒤에 켠다.
     component.SetSelectable(false);
     component.SetCanEverAffectNavigation(false);
     component.SetGenerateOverlapEvents(false);

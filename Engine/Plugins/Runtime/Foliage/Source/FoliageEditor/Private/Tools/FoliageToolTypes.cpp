@@ -5,7 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../FoliageEditorLog.h"
-#include "FoliageTypeSources.h"
+#include "FoliageTypeOpener.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -30,7 +30,7 @@ namespace {
 // source의 객체를 Type으로 빌려 read를 부른다. read의 결과를 그대로 준다. 오류: 다른 타입
 // TypeMismatch, 그사이 닫힌 에셋.
 template <class Type, class Read>
-Result<void> WithFoliageSource(const FoliageTypeSource& source, Read&& read) noexcept {
+Result<void> WithOpenFoliageType(const FoliageOpenType& source, Read&& read) noexcept {
     ObjectRegistry& registry = *source.registry;
     auto pointer = registry.Resolve<Type>(registry.OwnerAccess(), source.asset);
     if (!pointer) {
@@ -43,7 +43,7 @@ Result<void> WithFoliageSource(const FoliageTypeSource& source, Read&& read) noe
 
 } // namespace
 
-FoliageToolTypes::FoliageToolTypes(World& world, FoliageTypeSources& sources) noexcept
+FoliageToolTypes::FoliageToolTypes(World& world, FoliageTypeOpener& sources) noexcept
     : world_(world), sources_(sources) {
 }
 
@@ -177,9 +177,9 @@ Result<void> FoliageToolTypes::Read(FoliageToolType& entry) noexcept {
 }
 
 Result<void> FoliageToolTypes::ReadActor(FoliageToolType& entry,
-                                         const FoliageTypeSource& source) noexcept {
+                                         const FoliageOpenType& source) noexcept {
     ClassRef<Actor> actorClass;
-    auto known = WithFoliageSource<FoliageTypeActor>(
+    auto known = WithOpenFoliageType<FoliageTypeActor>(
         source, [&actorClass](const FoliageTypeActor& type) noexcept {
             actorClass = type.actorClass;
             return Result<void>::Success();
@@ -214,7 +214,7 @@ Result<void> FoliageToolTypes::ReadActor(FoliageToolType& entry,
         return Result<void>::Failure(shape.Error());
     }
 
-    return WithFoliageSource<FoliageTypeActor>(
+    return WithOpenFoliageType<FoliageTypeActor>(
         source, [&](const FoliageTypeActor& type) noexcept -> Result<void> {
             auto made = FoliagePaintType::CaptureActor(world_, entry.type, type, shape.Value());
             if (!made) {
@@ -227,12 +227,12 @@ Result<void> FoliageToolTypes::ReadActor(FoliageToolType& entry,
 }
 
 Result<void> FoliageToolTypes::ReadMesh(FoliageToolType& entry,
-                                        const FoliageTypeSource& source) noexcept {
+                                        const FoliageOpenType& source) noexcept {
     if (auto loading = Load(entry); !loading) {
         return loading;
     }
 
-    return WithFoliageSource<FoliageType>(
+    return WithOpenFoliageType<FoliageType>(
         source, [&](const FoliageType& type) noexcept -> Result<void> {
             auto made = FoliagePaintType::Capture(world_, entry.type, type);
             if (!made) {

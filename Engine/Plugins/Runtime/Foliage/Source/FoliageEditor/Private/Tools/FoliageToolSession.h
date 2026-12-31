@@ -16,6 +16,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
 #include <FoliageEditor/FoliageEditorControlType.h>
 #include <FoliageTools/Surface/FoliageSurfaceHit.h>
 #include <Object/ObjectHandle.h>
@@ -70,7 +71,8 @@ public:
         controlType_ = type;
     }
 
-    // 하나씩 놓는 중인지다. 붓의 크기와 밀도를 쓰지 않는다.
+    // 지금 누르면 하나를 놓는지, 눌려 있으면 하나를 놓는 누름인지다. 붓의 크기와 밀도를 쓰지
+    // 않는다.
     bool IsPlacingOne() const noexcept;
 
     FoliageToolTypes& Types() noexcept {
@@ -103,6 +105,10 @@ public:
     // 비운다. 할 것이 없으면 거짓이다.
     bool Cancel() noexcept;
 
+    // 열려 있는 것을 기록하고 끝내고, 기다리던 일(바닥에 붙이기, 틀린 것 찾기)은 버린다. 모드가
+    // 꺼지거나 Tryout이 시작할 때 부른다.
+    void Suspend() noexcept;
+
     bool IsPressed() const noexcept {
         return isPressed_;
     }
@@ -119,9 +125,9 @@ public:
     void Tick(const FoliageToolInput& input) noexcept;
     bool NeedsTick() const noexcept;
 
-    // 편집이 레벨을 바꿨다. isApplied면 되돌리기나 다시 하기다. 바꾸는 도중에 불려도 되도록 World를
-    // 읽지 않는다.
-    void OnHistoryChanged(bool isApplied) noexcept;
+    // 레벨의 되돌리기 기록에 일어난 일이다. 식생이 바뀌었을 수 있으면 참이다. 바꾸는 도중에 불려도
+    // 되도록 World를 읽지 않는다.
+    bool OnTransactionEvent(editor::TransactionEventKind kind) noexcept;
 
     // ray에 보일 붓의 자리다. 보일 붓이 없는 도구거나 닿은 면이 없으면 비움이다.
     Optional<FoliageSurfaceHit> FindBrush(const Ray<double>& ray) const noexcept;

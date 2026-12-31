@@ -245,6 +245,32 @@ TEST(Foliage_DisplayFindsPlantsByIdBetweenTicks) {
     CHECK(!rig.Foliage().FindDisplayed(cell, grass + 1, 3).HasValue());
 }
 
+// 평소에는 집히지 않는다. 켜면 있던 컴포넌트와 그 뒤에 만든 것이 모두 집히고, 다시 만들지 않는다.
+TEST(Foliage_DisplayIsPickableOnRequest) {
+    Garden garden(WorldKind::Editor);
+    FoliageWorldRig& rig = garden.rig;
+    const auto isPickable = [&](ObjectHandle part) noexcept {
+        bool is = false;
+        rig.Look(part, [&](const FoliageInstancedStaticMeshComponent& value) noexcept {
+            is = value.IsSelectable();
+        });
+        return is;
+    };
+    const ObjectHandle first = rig.AddCell(IntVec2(0, 0));
+    (void)rig.AddPlants(first, GrassType, 2);
+    REQUIRE(rig.Settle());
+    const ObjectHandle part = rig.Part(first, 0);
+    CHECK(!isPickable(part));
+    rig.Foliage().SetPickable(true);
+    CHECK(isPickable(part));
+    const ObjectHandle second = rig.AddCell(IntVec2(1, 0));
+    (void)rig.AddPlants(second, GrassType, 2);
+    REQUIRE(rig.Settle());
+    CHECK(isPickable(rig.Part(second, 0)) && rig.Part(first, 0) == part);
+    rig.Foliage().SetPickable(false);
+    CHECK(!isPickable(part) && !isPickable(rig.Part(second, 0)));
+}
+
 TEST(Foliage_DisplayForgetsCellRemovedBeforeItsTypeIsReady) {
     Garden garden;
     FoliageWorldRig& rig = garden.rig;

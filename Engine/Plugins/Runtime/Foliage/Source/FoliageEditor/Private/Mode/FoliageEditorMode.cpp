@@ -97,6 +97,7 @@ Result<void> FoliageEditorMode::Start(const editor::PanelServices& services) noe
     isListening_ = true;
     BuildCommands(services);
     PauseDensityScaling(true);
+    SetPickable(tool_ == FoliageToolKind::Select);
     // 고른 Actor가 남으면 Delete와 F가 무엇을 다루는지 알 수 없다(UE FEdModeFoliage::Enter).
     ClearActorSelection();
     return Result<void>::Success();
@@ -142,6 +143,8 @@ Result<void> FoliageEditorMode::MakeSession(const editor::PanelServices& service
 }
 
 void FoliageEditorMode::Exit() noexcept {
+    // 칠하던 것은 버튼을 뗀 것처럼 남긴다.
+    session_->Suspend();
     // 저장하지 못한 까닭은 Save가 로그에 남긴다. 모드는 그대로 끝난다.
     (void)preferences_->Save(session_->Values());
     Stop();
@@ -153,10 +156,11 @@ void FoliageEditorMode::Stop() noexcept {
         isListening_ = false;
     }
 
-    // 여기까지 열려 있는 획은 되돌린다. 누름은 이미 OnPressLost로 끝났다.
+    // 켜는 도중에 실패했거나 모드 객체가 먼저 사라지는 때만 열린 획이 남고, 그때는 되돌린다.
     session_.Reset();
     if (world_ != nullptr) {
         PauseDensityScaling(false);
+        SetPickable(false);
     }
 
     commands_ = {};
@@ -176,6 +180,12 @@ void FoliageEditorMode::PauseDensityScaling(bool isPaused) noexcept {
     }
 }
 
+void FoliageEditorMode::SetPickable(bool isPickable) noexcept {
+    if (auto* const foliage = world_->GetSubsystem<FoliageWorldSubsystem>(); foliage != nullptr) {
+        foliage->SetPickable(isPickable);
+    }
+}
+
 void FoliageEditorMode::ClearActorSelection() noexcept {
     if (auto changed = document_->Selection().Apply(
             {.mode = editor::SelectionMode::Replace, .handles = Span<const ObjectHandle>()});
@@ -186,23 +196,10 @@ void FoliageEditorMode::ClearActorSelection() noexcept {
 }
 
 void FoliageEditorMode::OnTransactionEvent(const editor::TransactionEvent& event) noexcept {
-    switch (event.kind) {
-    case editor::TransactionEventKind::Finalized:
-    case editor::TransactionEventKind::Canceled:
-    case editor::TransactionEventKind::UndoApplied:
-    case editor::TransactionEventKind::RedoApplied:
-    case editor::TransactionEventKind::Unrecorded:
-        break;
-    case editor::TransactionEventKind::Started:
-    case editor::TransactionEventKind::HistoryChanged:
-    case editor::TransactionEventKind::StepRecorded:
-        return;
-    }
-
     // 적용하는 도중일 수 있어 World는 다음 Tick에 읽는다.
-    session_->OnHistoryChanged(event.kind == editor::TransactionEventKind::UndoApplied ||
-                               event.kind == editor::TransactionEventKind::RedoApplied);
-    modes_.RequestUpdate();
+    if (session_->OnTransactionEvent(event.kind)) {
+        modes_.RequestUpdate();
+    }
 }
 
 // --- 도구와 값
@@ -210,6 +207,8 @@ void FoliageEditorMode::OnTransactionEvent(const editor::TransactionEvent& event
 void FoliageEditorMode::SetTool(FoliageToolKind tool) noexcept {
     tool_ = tool;
     session_->SetTool(tool);
+    // 다른 도구로 집을 때는 식생에 가린 메시를 찾는다.
+    SetPickable(tool == FoliageToolKind::Select);
     RefreshBrush();
     modes_.RequestUpdate();
 }

@@ -39,13 +39,17 @@ void FoliageToolContext::Fail(StringView what, ErrorCode error) const noexcept {
 }
 
 bool FoliageToolContext::BeginEdit(StringView title) noexcept {
-    sink.SetLevelEditable(canEditLevel.IsBound() && canEditLevel.Execute());
+    sink.SetLevelEditable(CanEditLevel());
     auto begun = sink.Begin(title);
     if (!begun) {
         Fail("edited", begun.Error());
     }
 
     return begun.IsOk();
+}
+
+bool FoliageToolContext::CanEditLevel() const noexcept {
+    return canEditLevel.IsBound() && canEditLevel.Execute();
 }
 
 bool FoliageToolContext::Select(FoliageSelection next) noexcept {

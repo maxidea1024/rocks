@@ -64,13 +64,19 @@ public:
     // 모두 되돌리고 끝낸다.
     void Cancel() noexcept;
 
+    // 하나를 놓는 획인지다.
+    bool IsPlacingOne() const noexcept {
+        return IsActive() && CurrentAction() == Action::PlaceOne;
+    }
+
     // 획의 도중이면 그 획이다. 붓의 자리를 찾을 때 준다. 없으면 null이다.
     const FoliageStroke* Current() const noexcept {
         return stroke_.HasValue() ? &*stroke_ : nullptr;
     }
 
 private:
-    // 찍을 때마다 정한다. 키를 도중에 누르고 뗄 수 있다.
+    // 찍을 때마다 정한다. 칠하는 도중에 Shift를 누르고 뗄 수 있다. 하나씩 놓는 누름은 누른 때에
+    // 정한다(fixedAction_).
     enum class Action : uint8 {
         Paint,
         PlaceOne,
@@ -95,6 +101,8 @@ private:
     FoliageToolKind tool_ = FoliageToolKind::Paint;
     Ray<double> ray_{};
     FoliageToolInput input_;
+    // 하나씩 놓는 도구로 눌렀으면 놓는지 지우는지다. 버튼보다 키를 먼저 떼어도 바뀌지 않는다.
+    Optional<Action> fixedAction_;
     // 이번 누름에 하나씩 놓기를 했는지다.
     bool hasPlaced_ = false;
     // 하나라도 읽은 타입이 있었는지다.

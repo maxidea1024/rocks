@@ -51,6 +51,11 @@ bool FoliageBrushStroke::Begin(FoliageToolKind tool, const Ray<double>& ray,
     tool_ = tool;
     ray_ = ray;
     input_ = input;
+    const bool placesOne =
+        tool == FoliageToolKind::Single ||
+        (tool == FoliageToolKind::Paint && (context_.values.placesOne || input.placesOne));
+    fixedAction_ = placesOne ? Optional<Action>(input.isShift ? Action::Erase : Action::PlaceOne)
+                             : Optional<Action>();
     hasPlaced_ = false;
     hadReadyType_ = false;
     refusedByLevel_ = 0;
@@ -71,13 +76,11 @@ FoliageBrushStroke::Action FoliageBrushStroke::CurrentAction() const noexcept {
         return Action::Reapply;
     }
 
-    if (tool_ == FoliageToolKind::Erase || input_.isShift) {
-        return Action::Erase;
+    if (fixedAction_) {
+        return *fixedAction_;
     }
 
-    const bool placesOne =
-        tool_ == FoliageToolKind::Single || context_.values.placesOne || input_.placesOne;
-    return placesOne ? Action::PlaceOne : Action::Paint;
+    return tool_ == FoliageToolKind::Erase || input_.isShift ? Action::Erase : Action::Paint;
 }
 
 Result<Optional<FoliageBrush>> FoliageBrushStroke::FindBrush() const noexcept {

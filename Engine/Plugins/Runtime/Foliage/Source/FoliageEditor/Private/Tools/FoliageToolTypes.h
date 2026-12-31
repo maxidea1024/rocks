@@ -16,8 +16,8 @@
 namespace rocks {
 
 class FoliageTypeActor;
-class FoliageTypeSources;
-struct FoliageTypeSource;
+class FoliageTypeOpener;
+struct FoliageOpenType;
 class World;
 
 // 식생 모드가 다루는 타입의 목록이다(Docs/Design/Foliage 11.7절). 타입마다 놓는 규칙과 크기를
@@ -39,7 +39,7 @@ public:
         Enabled
     };
 
-    FoliageToolTypes(World& world, FoliageTypeSources& sources) noexcept;
+    FoliageToolTypes(World& world, FoliageTypeOpener& sources) noexcept;
 
     FoliageToolTypes(const FoliageToolTypes&) = delete;
     FoliageToolTypes& operator=(const FoliageToolTypes&) = delete;
@@ -87,13 +87,13 @@ public:
 
 private:
     Result<void> Read(FoliageToolType& entry) noexcept;
-    Result<void> ReadMesh(FoliageToolType& entry, const FoliageTypeSource& source) noexcept;
-    Result<void> ReadActor(FoliageToolType& entry, const FoliageTypeSource& source) noexcept;
+    Result<void> ReadMesh(FoliageToolType& entry, const FoliageOpenType& source) noexcept;
+    Result<void> ReadActor(FoliageToolType& entry, const FoliageOpenType& source) noexcept;
     // 쿠킹한 판을 요청한다. 이미 했으면 그 요청이 실패했는지 답한다.
     Result<void> Load(FoliageToolType& entry) noexcept;
 
     World& world_;
-    FoliageTypeSources& sources_;
+    FoliageTypeOpener& sources_;
     // 주소가 바뀌지 않게 하나씩 둔다.
     Array<UniquePtr<FoliageToolType>> types_{FoliageAllocator()};
 };

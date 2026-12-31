@@ -16,6 +16,8 @@
 #include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <Foliage/FoliageAllocator.h>
 #include <FoliageTools/Surface/FoliageSurfaceTracer.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -60,8 +62,14 @@ void FoliageToolSession::SetTool(FoliageToolKind tool) noexcept {
 }
 
 bool FoliageToolSession::IsPlacingOne() const noexcept {
-    return tool_ == FoliageToolKind::Single ||
-           (tool_ == FoliageToolKind::Paint && (context_.values.placesOne || input_.placesOne));
+    if (brush_.IsActive()) {
+        return brush_.IsPlacingOne();
+    }
+
+    // Shift로 지울 때는 붓을 쓴다.
+    return !input_.isShift &&
+           (tool_ == FoliageToolKind::Single ||
+            (tool_ == FoliageToolKind::Paint && (context_.values.placesOne || input_.placesOne)));
 }
 
 // --- 누름
@@ -169,7 +177,15 @@ void FoliageToolSession::Pick(ObjectHandle component, int32 instance,
         return;
     }
 
-    // 붓이 면을 찾지 못한 자리에 무언가 보인다. 필터가 받는 면이면 충돌이 없는 것이다.
+    // 붓이 면을 찾지 못한 자리에 무언가 보인다. 필터가 받는데 충돌이 없으면 그 때문이다.
+    bool isSolid = true;
+    (void)context_.world.With<PrimitiveComponent>(
+        component,
+        [&](PrimitiveComponent& picked) noexcept { isSolid = picked.IsCollisionEnabled(); });
+    if (isSolid) {
+        return;
+    }
+
     FoliageSurfaceTracer tracer(context_.world);
     auto accepted = tracer.Accepts(component, context_.values.filter);
     if (accepted && accepted.Value() && AcceptsControl(input.isControl)) {
@@ -217,7 +233,9 @@ void FoliageToolSession::PickActor(ObjectHandle component, int32 instance,
     // 답하는 사이에 모드를 끌 수 있다.
     context_.prompter.AskFill(
         *count, Delegate<void()>::CreateLambda([weak = WeakFromThis(), actor]() noexcept {
-            if (const SharedPtr<FoliageToolSession> session = weak.Lock(); session) {
+            const SharedPtr<FoliageToolSession> session = weak.Lock();
+            // 그사이 Tryout이 시작했으면 버린다.
+            if (session && session->context_.CanEditLevel()) {
                 session->actions_.Fill(actor);
             }
         }));
@@ -255,11 +273,34 @@ void FoliageToolSession::Tick(const FoliageToolInput& input) noexcept {
     actions_.Tick();
 }
 
-bool FoliageToolSession::NeedsTick() const noexcept {
-    return isPressed_ || isTypeListStale_ || actions_.NeedsTick() || context_.types.IsWaiting();
+void FoliageToolSession::Suspend() noexcept {
+    EndPress();
+    gizmo_.End();
+    actions_.Forget();
 }
 
-void FoliageToolSession::OnHistoryChanged(bool isApplied) noexcept {
+bool FoliageToolSession::NeedsTick() const noexcept {
+    return isPressed_ || gizmo_.IsDragging() || isTypeListStale_ || actions_.NeedsTick() ||
+           context_.types.IsWaiting();
+}
+
+bool FoliageToolSession::OnTransactionEvent(editor::TransactionEventKind kind) noexcept {
+    bool isApplied = false;
+    switch (kind) {
+    case editor::TransactionEventKind::UndoApplied:
+    case editor::TransactionEventKind::RedoApplied:
+        isApplied = true;
+        break;
+    case editor::TransactionEventKind::Finalized:
+    case editor::TransactionEventKind::Canceled:
+    case editor::TransactionEventKind::Unrecorded:
+        break;
+    case editor::TransactionEventKind::Started:
+    case editor::TransactionEventKind::HistoryChanged:
+    case editor::TransactionEventKind::StepRecorded:
+        return false;
+    }
+
     gizmo_.OnFoliageChanged();
     actions_.OnFoliageChanged();
     if (isApplied) {
@@ -267,6 +308,8 @@ void FoliageToolSession::OnHistoryChanged(bool isApplied) noexcept {
         lasso_.Forget();
         isTypeListStale_ = true;
     }
+
+    return true;
 }
 
 // --- 붓의 자리

@@ -332,6 +332,24 @@ Result<void> FoliageWorldSubsystem::State::PlacePart(const Placement& at, usize 
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+void FoliageWorldSubsystem::State::SetPickable(bool pickable) noexcept {
+    if (isPickable == pickable) {
+        return;
+    }
+
+    isPickable = pickable;
+    for (const UniquePtr<FoliageDisplayCell>& cell : cells) {
+        for (const FoliageDisplayBlock& block : cell->blocks) {
+            for (const FoliageDisplayPart& part : block.parts) {
+                (void)world.With<FoliageInstancedStaticMeshComponent>(
+                    part.component, [&](FoliageInstancedStaticMeshComponent& component) noexcept {
+                        component.SetSelectable(pickable);
+                    });
+            }
+        }
+    }
+}
+
 Result<void> FoliageWorldSubsystem::State::CopyIds(const Placement& at, Span<const uint32> sources,
                                                    Array<uint32>& out) noexcept {
     return world.With<FoliageCellComponent>(
@@ -423,6 +441,9 @@ Result<ObjectHandle> FoliageWorldSubsystem::State::AddPart(const Placement& at,
             }
 
             value.SetVisibility(at.cell.isVisible);
+#if ROCKS_WITH_EDITOR_DATA
+            value.SetSelectable(isPickable);
+#endif
             return value.AttachTo(root);
         });
     if (ready) {

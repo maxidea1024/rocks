@@ -107,6 +107,16 @@ void FoliageWorldSubsystem::ReleaseActor(ObjectHandle actor) noexcept {
     }
 }
 
+void FoliageWorldSubsystem::SetPickable(bool isPickable) noexcept {
+    if (state_) {
+        state_->SetPickable(isPickable);
+    }
+}
+
+bool FoliageWorldSubsystem::IsPickable() const noexcept {
+    return state_ && state_->isPickable;
+}
+
 void FoliageWorldSubsystem::SetTypeSource(FoliageTypeSource* source) noexcept {
     if (state_) {
         state_->liveTypes.SetSource(source);

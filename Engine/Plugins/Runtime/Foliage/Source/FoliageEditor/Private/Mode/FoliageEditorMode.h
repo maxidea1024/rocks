@@ -2,7 +2,7 @@
 
 #include "../Tools/FoliageEditNotice.h"
 #include "../Tools/FoliageEditPrompter.h"
-#include "../Tools/FoliagePackageTypeSources.h"
+#include "../Tools/FoliagePackageTypeOpener.h"
 #include "../Tools/FoliageToolKind.h"
 #include "../Tools/FoliageToolPreferences.h"
 #include "../Tools/FoliageToolSession.h"
@@ -125,6 +125,7 @@ private:
     void BuildCommands(const editor::PanelServices& services) noexcept;
     void ClearActorSelection() noexcept;
     void PauseDensityScaling(bool isPaused) noexcept;
+    void SetPickable(bool isPickable) noexcept;
     void Notify(const FoliageEditNotice& notice) noexcept;
 
     FoliageToolInput InputOf(const editor::EditorViewportModifiers& held,
@@ -146,7 +147,7 @@ private:
     World* world_ = nullptr;
     editor::WorldDocument* document_ = nullptr;
     Optional<FoliageToolPreferences> preferences_;
-    Optional<FoliagePackageTypeSources> sources_;
+    Optional<FoliagePackageTypeOpener> sources_;
     SharedPtr<FoliageToolSession> session_;
     SharedPtr<ui::CommandList> commands_;
     bool isListening_ = false;

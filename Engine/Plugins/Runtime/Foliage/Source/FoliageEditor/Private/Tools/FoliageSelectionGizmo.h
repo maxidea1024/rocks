@@ -59,6 +59,11 @@ private:
     FoliageToolContext& context_;
     Optional<FoliageInstanceEdit> edit_;
     FoliageSelectionExtent extent_;
+    // 끌기를 시작한 자리와 그 뒤의 이동, 회전이다. 끄는 동안의 자리는 이것으로 정한다. 다시 재면
+    // 사본을 옮길 때 원본에 남는다.
+    FoliageSelectionExtent start_;
+    Vec3d shift_{};
+    Quatd turn_ = Quatd::Identity();
     // extent_를 잰 때의 고른 것이다.
     uint64 measuredRevision_ = 0;
     bool isStale_ = true;

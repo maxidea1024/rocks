@@ -1,4 +1,4 @@
-#include "FoliagePackageTypeSources.h"
+#include "FoliagePackageTypeOpener.h"
 
 #include <Base/Compiler.h>
 
@@ -11,8 +11,8 @@
 
 namespace rocks {
 
-Result<FoliageTypeSource> FoliagePackageTypeSources::Open(const AssetId& type) noexcept {
-    using Out = Result<FoliageTypeSource>;
+Result<FoliageOpenType> FoliagePackageTypeOpener::Open(const AssetId& type) noexcept {
+    using Out = Result<FoliageOpenType>;
     ObjectAccessScope scope(packages_.Access());
     auto package = packages_.Open(type);
     if (!package) {
@@ -22,7 +22,7 @@ Result<FoliageTypeSource> FoliagePackageTypeSources::Open(const AssetId& type) n
     // Open은 패키지를 준다. 대표 에셋은 이름이 빈 자식이다.
     ObjectRegistry& registry = packages_.Registry();
     auto asset = registry.FindChild(packages_.Access(), package.Value(), StringView());
-    return asset ? Out::Success(FoliageTypeSource{&registry, asset.Value()})
+    return asset ? Out::Success(FoliageOpenType{&registry, asset.Value()})
                  : Out::Failure(asset.Error());
 }
 

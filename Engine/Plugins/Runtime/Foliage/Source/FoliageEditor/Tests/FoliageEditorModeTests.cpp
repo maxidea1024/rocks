@@ -41,7 +41,16 @@ TEST(FoliageEditor_ModeEntersAndLeaves) {
     CHECK(mode.Commands() && !mode.NeedsTick());
     CHECK(mode.Session().Values() == FoliageToolValues());
 
+    // Select에서만 식생을 집는다.
+    CHECK(!scene.Foliage().IsPickable());
+    mode.SetTool(FoliageToolKind::Select);
+    CHECK(scene.Foliage().IsPickable());
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    CHECK(!scene.Foliage().IsPickable());
+    REQUIRE(scene.Enter() && scene.Foliage().IsPickable());
+
     mode.SetTool(FoliageToolKind::Erase);
+    CHECK(!scene.Foliage().IsPickable());
     mode.StepBrushSize(1.0f);
     mode.StepEraseDensity(3);
     const FoliageToolValues changed = mode.Session().Values();
@@ -91,16 +100,55 @@ TEST(FoliageEditor_ModePaintsFromTheViewport) {
     scene.Frame();
     CHECK(scene.CountBushes() == 0);
 
-    // 누름을 빼앗기면 그때까지 칠한 것을 남긴다.
+    // 누름을 빼앗기거나 모드를 끄면 그때까지 칠한 것을 남긴다.
     REQUIRE(scene.Press(center));
     {
         EditorModeCall call(scene.modes);
         call.Mode()->OnPressLost(*scene.view);
     }
 
+    scene.Frame();
+    CHECK(scene.CountBushes() == BushCount && !scene.Document().History().IsOpen());
+    REQUIRE(scene.Document().History().Undo());
+    scene.Frame();
+    REQUIRE(scene.CountBushes() == 0 && scene.Press(center));
     REQUIRE(scene.modes.Activate(editor::SelectionModeId));
     scene.Frame();
     CHECK(scene.CountBushes() == BushCount && !scene.Document().History().IsOpen());
+}
+
+// Esc는 끌던 것을 되돌리고, 끄는 동안 붓이 포인터를 따라간다. Alt로 집은 것은 카메라의 것이라
+// 아무것도 알리지 않고, I는 Ctrl과 함께 눌러도 듣는다.
+TEST(FoliageEditor_ModePassesDragsAndKeys) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.EnterWithBush() && scene.Press(scene.At(-90.0, 0.0)));
+    {
+        EditorModeCall call(scene.modes);
+        call.Mode()->OnDrag(*scene.view, scene.At(90.0, 0.0));
+    }
+
+    scene.Frame();
+    CHECK(scene.Document().History().IsOpen() && scene.Key(input::Key::Escape));
+    scene.Release(scene.At(90.0, 0.0));
+    scene.Frame();
+    CHECK(scene.CountBushes() == 0 && !scene.Document().History().CanUndo().allowed);
+
+    {
+        EditorModeCall call(scene.modes);
+        CHECK(call.Mode()->OnKey(
+            *scene.view, {.key = input::Key::I, .down = true, .modifiers = {.control = true}}));
+        CHECK(!call.Mode()->OnKey(
+            *scene.view, {.key = input::Key::I, .down = true, .modifiers = {.alt = true}}));
+    }
+
+    CHECK(scene.Mode()->Session().IsPlacingOne() && scene.Key(input::Key::I, false));
+    scene.Mode()->SetTool(FoliageToolKind::Fill);
+    EditorModeCall call(scene.modes);
+    const editor::EditorPickedItem picked{.component = scene.ground};
+    CHECK(call.Mode()->OnPicked(*scene.view, {.pointer = {.modifiers = {.alt = true}}}, picked));
+    CHECK(!scene.Document().History().CanUndo().allowed);
 }
 
 // Tryout이 시작하면 다음 Tick에 획이 끝나고, 도는 동안 누름과 키와 그리기가 모두 멈춘다.

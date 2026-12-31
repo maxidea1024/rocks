@@ -104,6 +104,7 @@ struct FoliageWorldSubsystem::State {
     // 부분의 인스턴스 하나를 없앤다. 끝의 것이 그 자리로 온다.
     Result<void> RemovePartInstance(FoliageDisplayPart& part, usize index) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
+    void SetPickable(bool pickable) noexcept;
     // Actor로 놓은 식생의 지금 자리다. 표를 만든 뒤에 지운 것이면 비움이다.
     Optional<FoliageInstancePlace> FindActorInstance(ObjectHandle actor) const noexcept;
     ObjectHandle FindActor(ObjectHandle cell, uint32 block, uint32 id) const noexcept;
@@ -126,6 +127,7 @@ struct FoliageWorldSubsystem::State {
 #if ROCKS_WITH_EDITOR_DATA
     FoliageActorLinks actorLinks;
     FoliageLiveTypes liveTypes;
+    bool isPickable = false;
     // SyncLiveTypes가 한 번 쓰고 버리는 자리다.
     Array<AssetId> scratchChanged{FoliageAllocator()};
 #endif

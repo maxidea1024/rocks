@@ -99,6 +99,11 @@ public:
     Result<void> HoldActor(ObjectHandle actor) noexcept;
     void ReleaseActor(ObjectHandle actor) noexcept;
 
+    // 식생을 화면에서 집을 수 있게 한다. 처음은 거짓이라 집기가 식생을 지나쳐 뒤의 것을 찾는다.
+    // 컴포넌트를 다시 만들지 않는다. 식생으로 놓은 Actor는 이 값과 상관없이 집힌다.
+    void SetPickable(bool isPickable) noexcept;
+    bool IsPickable() const noexcept;
+
     // 편집하는 타입을 답할 소스다. 소스가 답하는 타입은 저장된 에셋보다 먼저 보인다. source를
     // 빌리므로 사라지기 전에 null을 넣는다. 그러면 저장된 에셋으로 돌아간다.
     void SetTypeSource(FoliageTypeSource* source) noexcept;

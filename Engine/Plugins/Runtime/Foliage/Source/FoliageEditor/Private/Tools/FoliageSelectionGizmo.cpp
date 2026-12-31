@@ -36,17 +36,23 @@ const FoliageSelectionExtent& FoliageSelectionGizmo::Extent() noexcept {
 
 Optional<editor::EditorViewportGizmoFrame>
 FoliageSelectionGizmo::Frame(editor::EditorViewportGizmoSpace space) noexcept {
-    const FoliageSelectionExtent& extent = Extent();
+    const FoliageSelectionExtent& extent = IsDragging() ? start_ : Extent();
     if (extent.count == 0) {
         return {};
     }
 
     editor::EditorViewportGizmoFrame frame;
     frame.origin = extent.Center();
+    Quatd rotation = extent.rotation;
+    if (IsDragging()) {
+        frame.origin += shift_;
+        rotation = turn_ * rotation;
+    }
+
     if (space == editor::EditorViewportGizmoSpace::Local && extent.count == 1) {
-        frame.axisX = extent.rotation.GetAxisX();
-        frame.axisY = extent.rotation.GetAxisY();
-        frame.axisZ = extent.rotation.GetAxisZ();
+        frame.axisX = rotation.GetAxisX();
+        frame.axisY = rotation.GetAxisY();
+        frame.axisZ = rotation.GetAxisZ();
     }
 
     return frame;
@@ -56,6 +62,9 @@ bool FoliageSelectionGizmo::Begin(editor::EditorViewportGizmoPart part,
                                   const editor::EditorViewportModifiers& modifiers) noexcept {
     (void)part;
     Cancel();
+    start_ = Extent();
+    shift_ = {};
+    turn_ = Quatd::Identity();
     Array<FoliageInstanceKey> keys(FoliageAllocator());
     if (auto listed = context_.selection->current.AppendPresent(context_.world, keys); !listed) {
         context_.Fail("moved", listed.Error());
@@ -110,9 +119,12 @@ bool FoliageSelectionGizmo::Apply(const editor::EditorViewportGizmoDelta& delta)
 
     if (!moved) {
         context_.Fail("moved", moved.Error());
+        return false;
     }
 
-    return moved.IsOk();
+    shift_ = delta.translation;
+    turn_ = delta.rotation;
+    return true;
 }
 
 Result<bool> FoliageSelectionGizmo::Finish() noexcept {

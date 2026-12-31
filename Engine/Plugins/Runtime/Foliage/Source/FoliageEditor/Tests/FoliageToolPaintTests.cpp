@@ -95,7 +95,14 @@ TEST(FoliageEditor_PaintTellsWhyNothingWasPlaced) {
     const ObjectHandle box = bench.surface.AddBox(Vec3d(500.0, 0.0, 0.0), Vec3d(5.0, 5.0, 5.0));
     rig.session->Pick(box, -1, {});
     CHECK(rig.Heard(FoliageEditNoticeKind::NoCollision) == 0);
-    rig.session->Pick(bench.surface.AddPlate(0.0, 900.0), -1, {});
+    const ObjectHandle plate = bench.surface.AddPlate(0.0, 900.0);
+    rig.session->Pick(plate, -1, {});
+    CHECK(rig.Heard(FoliageEditNoticeKind::NoCollision) == 0);
+    CHECK(rig.Current().With<ProceduralMeshComponent>(
+        plate, [](ProceduralMeshComponent& value) noexcept {
+            return value.SetCollisionEnabled(CollisionEnabled::NoCollision);
+        }));
+    rig.session->Pick(plate, -1, {});
     CHECK(rig.Heard(FoliageEditNoticeKind::NoCollision) == 1);
 }
 
@@ -159,6 +166,55 @@ TEST(FoliageEditor_PaintFollowsTheHeldKeys) {
     rig.session->SetTool(FoliageToolKind::Single);
     CHECK(rig.session->IsPlacingOne() && rig.Click(100.0, 100.0) && rig.Count() == 2);
     CHECK(rig.Click(100.0, 100.0, Shift) && rig.Count() == 1);
+}
+
+// 하나를 놓는지 지우는지는 누른 때에 정한다. 버튼보다 키를 먼저 떼거나 도중에 눌러도 그대로다.
+TEST(FoliageEditor_PlacingOneIsDecidedAtThePress) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0);
+    ToolRig rig(bench);
+    rig.Load();
+    FoliageToolSession& session = *rig.session;
+    REQUIRE(session.Press(RayAt(0.0, 0.0), PlaceKey) && rig.Count() == 1);
+    rig.Tick({});
+    CHECK(session.IsPlacingOne() && rig.Count() == 1);
+    rig.Tick(Shift);
+    CHECK(session.IsPlacingOne() && rig.Count() == 1);
+    session.EndPress();
+
+    // 칠하는 도중의 I는 듣지 않는다.
+    REQUIRE(session.Press(RayAt(0.0, 0.0), {}));
+    const usize painted = rig.Count();
+    CHECK(painted > 1);
+    rig.Tick(PlaceKey);
+    CHECK(!session.IsPlacingOne());
+    session.EndPress();
+
+    // Shift로 지운 뒤 Shift를 먼저 떼어도 그 자리에 심지 않는다. 지우는 붓이 보인다.
+    session.SetTool(FoliageToolKind::Single);
+    session.SetHeld(Shift);
+    CHECK(!session.IsPlacingOne() && session.ShownBrushRadius() == BrushRadius);
+    REQUIRE(session.Press(RayAt(0.0, 0.0), Shift) && rig.Count() == 0);
+    rig.Tick({});
+    session.EndPress();
+    CHECK(rig.Count() == 0);
+}
+
+// 붓의 압력은 밀도를 줄인다. 없는 Tick의 입력은 앞의 압력을 바꾸지 않는다.
+TEST(FoliageEditor_PaintFollowsThePressure) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0);
+    ToolRig rig(bench);
+    rig.Load();
+    REQUIRE(rig.session->Press(RayAt(0.0, 0.0), {.pressure = 0.5f}));
+    const usize light = rig.Count();
+    CHECK(light > 0 && light < BrushCount);
+    rig.Tick();
+    CHECK(rig.Count() == light);
+    rig.session->Drag(RayAt(0.0, 0.0), {});
+    rig.Tick();
+    CHECK(rig.Count() == BrushCount);
+    rig.session->EndPress();
 }
 
 // Ctrl의 규칙 셋이다. 눌러야 하는 설정이면 Ctrl을 뗀 Tick에 획이 끝나고 다시 눌러도 잇지 않는다.

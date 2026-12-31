@@ -22,7 +22,7 @@
 namespace rocks {
 
 class FoliageEditPrompter;
-class FoliageTypeSources;
+class FoliageTypeOpener;
 class World;
 
 namespace editor {
@@ -42,7 +42,7 @@ struct FoliageToolContext {
         editor::TransactionHistory* history = nullptr;
         // 비어 있지 않다.
         SharedPtr<FoliageSelectionState> selection;
-        FoliageTypeSources* sources = nullptr;
+        FoliageTypeOpener* sources = nullptr;
         FoliageEditPrompter* prompter = nullptr;
         // 지금 레벨을 고칠 수 있는지 답한다. 비면 고칠 수 없다.
         Delegate<bool()> canEditLevel;
@@ -69,6 +69,9 @@ struct FoliageToolContext {
 
     // 고른 것을 되돌리기 하나로 바꾼다. 실패하면 알린다. 바꾸지 못한 것만 거짓이다.
     bool Select(FoliageSelection next) noexcept;
+
+    // 지금 레벨을 고칠 수 있는지다.
+    bool CanEditLevel() const noexcept;
 
     // 다음 획의 난수다.
     uint64 TakeSeed() noexcept;
