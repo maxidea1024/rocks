@@ -21,6 +21,7 @@ constexpr ShellSelfTestCheck Checks[] = {
     {.name = "Shell.MessageLog"},
     {.name = "Shell.Drawers", .seconds = 3},
     {.name = "Shell.Sidebar", .seconds = 2},
+    {.name = "Shell.SidePanel", .seconds = 2},
     {.name = "Shell.HomeTab"},
     {.name = "Shell.ToolBar"},
     {.name = "Shell.StatusBar"},

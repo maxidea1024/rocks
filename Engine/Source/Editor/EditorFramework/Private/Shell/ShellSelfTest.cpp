@@ -44,6 +44,7 @@
 #include "ShellSelfTestLighting.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
+#include "ShellSelfTestSidePanel.h"
 #include "ShellSelfTestSidebar.h"
 #include "ShellSparksMessageLog.h"
 #include "ShellSparksRetire.h"
@@ -4822,6 +4823,11 @@ int32 RunShellSelfTest(
     if (plan.Begin("Shell.Sidebar")) {
         expect(RunSidebarSelfTest(allocator, windows, primary, content, panels, layout),
                "the sidebar checks pass");
+    }
+
+    if (plan.Begin("Shell.SidePanel")) {
+        expect(RunSidePanelSelfTest(allocator, windows, primary, content, panels),
+               "the side panel checks pass");
     }
 
     if (plan.Begin("Shell.HomeTab")) {
