@@ -26,7 +26,8 @@ struct PlumeSystemGraphNodes {
 
 // graph(Begin을 마친 빈 시스템 문서)에 시스템 단계 틀을 더한다. emitterIds는 시스템의 이미터 slot
 // id 차례다(PlumeEmitterSlot::id — 1개 이상 PlumeSystemGraphMaxEmitters개 이하, 아니면
-// InvalidArgument). 그 밖의 오류: 조립의 오류.
+// InvalidArgument). 그 밖의 오류: 조립의 오류. 중간에 실패하면 앞에서 더한 노드가 문서에
+// 남으므로(호출 하나만 되돌린다) 그 문서는 버린다.
 //
 // 사용 예:
 //   const Guid emitters[] = {redSlotId, blueSlotId};

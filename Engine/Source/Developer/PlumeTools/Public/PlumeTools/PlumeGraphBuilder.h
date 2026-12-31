@@ -104,6 +104,14 @@ public:
 
     // 연산 노드다(op 이름 — PlumeOpTable).
     Result<Guid> Op(StringView name) noexcept;
+    // 핀 타입을 정한 연산 노드다(PlumeOpNodeProperties pinTypes — 편집기에서 숫자 핀의 타입을 고른
+    // 것과 같다, UE UNiagaraNodeOp의 핀 타입 변경). 잇지 않는 GenericNumeric 입력은 컴파일러가
+    // 타입을 정하지 못해 UnresolvedNumeric이므로, 값만 두는 숫자 입력은 여기서 타입을 준다.
+    // 타입을 정한 핀은 연산 표의 기본값 문자열을 쓰지 않고 그 타입의 0이다(Plume 6.12.5절) —
+    // 값이 따로 필요하면 SetFloats 등으로 둔다.
+    // 예: Op("Numeric::Rand Float", {{"Max", "float"}}) 뒤 SetFloats(id, "Max", {1.0f}) — 결과
+    // float. 오류: Op(name)과 같다(핀 이름·타입 검사는 컴파일러가 한다 — InvalidNodeProperties).
+    Result<Guid> Op(StringView name, Span<const PlumeGraphPinSpec> pinTypes) noexcept;
 
     // 피호출 그래프 callee에서 모듈 호출 노드의 입력 핀을 만든다(편집기 호출 노드 규칙 — UE
     // NiagaraNodeFunctionCall이 노출 입력마다 핀을 만듦): callee 주 그래프의 Input 노드 가운데

@@ -227,6 +227,11 @@ Result<Guid> PlumeGraphBuilder::Event(PlumeNodeKind kind, StringView eventType,
 }
 
 Result<Guid> PlumeGraphBuilder::Op(StringView name) noexcept {
+    return Op(name, Span<const PlumeGraphPinSpec>());
+}
+
+Result<Guid> PlumeGraphBuilder::Op(StringView name,
+                                   Span<const PlumeGraphPinSpec> pinTypes) noexcept {
     PlumeOpNodeProperties properties(allocator_);
     auto op = Intern(name);
     if (!op) {
@@ -234,6 +239,10 @@ Result<Guid> PlumeGraphBuilder::Op(StringView name) noexcept {
     }
 
     properties.op = op.Value();
+    if (auto pins = AppendPins(properties.pinTypes, pinTypes); !pins) {
+        return Result<Guid>::Failure(pins.Error());
+    }
+
     return AddRecord(PlumeNodeKind::Op, properties);
 }
 

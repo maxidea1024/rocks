@@ -18,7 +18,8 @@ namespace rocks {
 //   (void)chain.Then(solve.Value());
 //   (void)chain.End(stages.particleUpdate);
 //
-// 오류: 조립(PlumeGraphBuilder)의 오류. 실패하면 사슬 앞은 바뀌지 않는다. 수명: graph는 이 객체보다
+// 오류: 조립(PlumeGraphBuilder)의 오류. 실패하면 사슬 앞은 바뀌지 않는다(노드를 둘 더하는 호출은
+// 앞 노드가 문서에 남을 수 있다 — 그 문서는 버린다). 수명: graph는 이 객체보다
 // 오래 산다.
 class ROCKS_PLUMETOOLS_API PlumeGraphChain final {
 public:

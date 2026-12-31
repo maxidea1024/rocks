@@ -6,26 +6,14 @@
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
+#include <PlumeTools/PlumeEmitterObjects.h>
+#include <PlumeTools/PlumeEmitterSlotSpec.h>
 
 namespace rocks {
 
 class NamePool;
 struct ObjectAccessContext;
 class ObjectRegistry;
-
-// 시스템 슬롯 하나의 설명이다(PlumeEmitterSlot — 이름은 이름 pool로 바꾼다).
-struct PlumeEmitterSlotSpec {
-    Guid id;
-    StringView name;
-    ObjectHandle emitter;
-    Guid emitterVersion;
-};
-
-// 시스템 안 이미터와 그 버전 객체다.
-struct PlumeEmitterObjects {
-    ObjectHandle emitter;
-    ObjectHandle version;
-};
 
 // 시스템 에셋을 에디터 객체로 조립하는 함수들이다(Docs/Design/Plume/10-Renderers/
 // 10.20-Pu6eSandboxScene.ko.md 10.20.3절 PUD452). 그래프는 PlumeGraphBuilder로 만들어 버전·시스템의

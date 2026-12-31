@@ -78,14 +78,12 @@ constexpr StringView CallSolve = "SolveForcesAndVelocity";
 constexpr StringView CallParticleState = "ParticleState";
 
 // 모듈 static enum 값이다(PlumeLibraryEnums.cpp 차례 — UE enum 차례).
-constexpr int32 LifetimeDirectSet = 0;    // PlumeLifetimeMode DirectSet
-constexpr int32 ColorDirectSet = 1;       // PlumeColorInitializationMode DirectSet
 constexpr int32 SizeUniform = 1;          // PlumeSizeScaleMode Uniform
 constexpr int32 SizeRandomUniform = 2;    // PlumeSizeScaleMode RandomUniform
 constexpr int32 ShapeBoxPlane = 2;        // PlumeLocationShapes BoxPlane
 constexpr int32 LoopDurationInfinite = 1; // PlumeInfiniteLoopDuration Infinite
-// static bool의 VM 값이다(참 −1).
-constexpr int32 StaticFalse = 0;
+constexpr int32 LoopBehaviorOnce = 1;     // PlumeEmitterStateOptions Once
+constexpr int32 OffsetModeDefault = 0; // PlumeOffsetMode Default(기본값 None은 Offset을 읽지 않음)
 
 constexpr usize ColorChannels = 4;
 constexpr usize Vec3Channels = 3;
@@ -354,11 +352,18 @@ Result<void> SpritesEmitterUpdate(SpritesContext& context, PlumeGraphBuilder& gr
     }
 
     if (emitter.burstCount > 0) {
-        // 한 번만 터뜨린다: 반복 길이를 무한으로 두어 Emitter.LoopedAge가 0을 다시 지나지 않는다.
-        if (auto set =
-                SpritesStatic(graph, state.Value(), "Loop Duration Mode", LoopDurationInfinite);
-            !set) {
-            return set;
+        // 한 번만 터뜨린다: 반복을 한 번(Once)으로, 그 길이를 무한으로 두어 Emitter.LoopedAge가 0을
+        // 다시 지나지 않는다(Loop Duration Mode는 Once 가지에서만 읽힌다 — 기본 Infinite 반복은
+        // Loop Duration 5초마다 다시 터진다).
+        const struct {
+            StringView pin;
+            int32 value;
+        } loop[] = {{"Loop Behavior", LoopBehaviorOnce},
+                    {"Loop Duration Mode", LoopDurationInfinite}};
+        for (const auto& value : loop) {
+            if (auto set = SpritesStatic(graph, state.Value(), value.pin, value.value); !set) {
+                return set;
+            }
         }
 
         if (auto written =
@@ -384,11 +389,6 @@ Result<void> SpritesEmitterUpdate(SpritesContext& context, PlumeGraphBuilder& gr
             SpritesThen(context, graph, chain, CallSpawnRate, PlumeEngineScriptSpawnRateId);
         if (!spawn) {
             return Result<void>::Failure(spawn.Error());
-        }
-
-        if (auto set = SpritesStatic(graph, spawn.Value(), "Use Spawn Probability", StaticFalse);
-            !set) {
-            return set;
         }
     }
 
@@ -427,7 +427,10 @@ Result<void> SpritesTwoClusters(PlumeGraphBuilder& graph, PlumeGraphChain& chain
                                        {DepthFrontOffsetName, "vec3"},
                                        {DepthBackOffsetName, "vec3"}};
     auto get = graph.MapGet(Span<const PlumeGraphPinSpec>(reads));
-    auto random = graph.Op("Numeric::Rand Float");
+    // Max는 잇지 않는 숫자 핀이라 타입(float)과 값(1)을 둔다(타입을 정한 핀은 표의 기본값을 쓰지
+    // 않는다 — PlumeGraphBuilder::Op).
+    const PlumeGraphPinSpec randomTypes[] = {{"Max", "float"}};
+    auto random = graph.Op("Numeric::Rand Float", Span<const PlumeGraphPinSpec>(randomTypes));
     auto pick = graph.Op("Numeric::Round");
     auto color = graph.Op("Numeric::Lerp");
     auto offset = graph.Op("Numeric::Lerp");
@@ -456,6 +459,11 @@ Result<void> SpritesTwoClusters(PlumeGraphBuilder& graph, PlumeGraphChain& chain
         if (auto linked = graph.Connect(edge.from, edge.fromPin, edge.to, edge.toPin); !linked) {
             return linked;
         }
+    }
+
+    const float randomMax[] = {1.0f};
+    if (auto set = graph.SetFloats(random.Value(), "Max", Span<const float>(randomMax)); !set) {
+        return set;
     }
 
     const SpritesInputName colorName(CallInitialize, "Color");
@@ -515,16 +523,11 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
         return Result<void>::Failure(initialize.Error());
     }
 
-    const struct {
-        StringView pin;
-        int32 value;
-    } statics[] = {{"Lifetime Mode", LifetimeDirectSet},
-                   {"Color Mode", ColorDirectSet},
-                   {"Sprite Size Mode", randomSize ? SizeRandomUniform : SizeUniform}};
-    for (const auto& value : statics) {
-        if (auto set = SpritesStatic(graph, initialize.Value(), value.pin, value.value); !set) {
-            return set;
-        }
+    // Lifetime Mode(DirectSet)·Color Mode(DirectSet)는 callee 기본값이라 두지 않는다.
+    if (auto set = SpritesStatic(graph, initialize.Value(), "Sprite Size Mode",
+                                 randomSize ? SizeRandomUniform : SizeUniform);
+        !set) {
+        return set;
     }
 
     if (SpritesAnyNonZero(emitter.box)) {
@@ -543,6 +546,14 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
         if (auto set = SpritesStatic(graph, shape.Value(), "Shape Primitive", ShapeBoxPlane);
             !set) {
             return set;
+        }
+
+        // 두 묶음의 위치 오프셋(Offset 입력)은 Offset Mode Default 가지만 읽는다.
+        if (emitter.twoClusters) {
+            if (auto set = SpritesStatic(graph, shape.Value(), "Offset Mode", OffsetModeDefault);
+                !set) {
+                return set;
+            }
         }
     }
 

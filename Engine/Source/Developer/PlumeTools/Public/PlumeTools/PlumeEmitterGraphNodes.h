@@ -17,7 +17,8 @@ struct PlumeEmitterGraphNodes {
     Guid particleUpdate;
 };
 
-// graph(Begin을 마친 빈 이미터 문서)에 이미터 단계 틀을 더한다. 오류: 조립의 오류.
+// graph(Begin을 마친 빈 이미터 문서)에 이미터 단계 틀을 더한다. 오류: 조립의 오류. 중간에
+// 실패하면 앞에서 더한 노드가 문서에 남으므로(호출 하나만 되돌린다) 그 문서는 버린다.
 //
 // 사용 예:
 //   auto stages = AddPlumeEmitterStages(graph);

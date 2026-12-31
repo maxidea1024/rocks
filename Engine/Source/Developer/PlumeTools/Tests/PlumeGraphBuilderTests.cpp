@@ -218,8 +218,17 @@ TEST(PlumeGraphBuilder_SystemStagesEmitterCount) {
 }
 
 // 단계 틀(이미터 둘)로 만든 시스템이 실행 상태 경고 없이 컴파일되고 두 이미터 결과가 있다.
-TEST(PlumeGraphBuilder_StagesCompile) {
-    pct::ScriptEnv env;
+namespace {
+
+// 단계 틀로 이미터 둘·시스템을 조립해 컴파일한다. random이 None이 아니면 이미터 입자 생성에
+// "Numeric::Rand Float"(Max를 잇지 않음)을 두어 그 결과를 Particles.PlumeRandom에 쓴다.
+enum class StagesRandom : uint8 {
+    None,
+    Untyped,
+    Typed
+};
+
+Result<PlumeCompiledSystem> CompileStages(pct::ScriptEnv& env, StagesRandom random) noexcept {
     nodegraph::GraphDocument emitterDocuments[2] = {nodegraph::GraphDocument(env.allocator),
                                                     nodegraph::GraphDocument(env.allocator)};
     PlumeSystemCompileEmitter emitters[2];
@@ -227,22 +236,50 @@ TEST(PlumeGraphBuilder_StagesCompile) {
     for (usize index = 0; index < 2; ++index) {
         PlumeGraphBuilder emitter(env.allocator, emitterDocuments[index], env.names, env.objects,
                                   env.objects.OwnerAccess(), BuilderNodeHigh + index);
-        REQUIRE(emitter.Begin(BuilderMainGraph));
+        pct::Need(static_cast<bool>(emitter.Begin(BuilderMainGraph)), "stage graph was not built");
         auto stages = AddPlumeEmitterStages(emitter);
-        REQUIRE(stages);
+        pct::Need(static_cast<bool>(stages), "stage graph was not built");
         const PlumeEmitterGraphNodes& nodes = stages.Value();
         PlumeGraphChain emitterSpawn(emitter, nodes.map, "Output");
         const int32 active[] = {0};
-        REQUIRE(emitterSpawn.WriteInts("Emitter.ExecutionState", PlumeExecutionStateTypeName,
-                                       Span<const int32>(active)));
-        REQUIRE(emitterSpawn.End(nodes.emitterSpawn));
-        REQUIRE(PlumeGraphChain(emitter, nodes.map, "Output").End(nodes.emitterUpdate));
+        pct::Need(static_cast<bool>(emitterSpawn.WriteInts("Emitter.ExecutionState",
+                                                           PlumeExecutionStateTypeName,
+                                                           Span<const int32>(active))),
+                  "stage graph was not built");
+        pct::Need(static_cast<bool>(emitterSpawn.End(nodes.emitterSpawn)),
+                  "stage graph was not built");
+        pct::Need(static_cast<bool>(
+                      PlumeGraphChain(emitter, nodes.map, "Output").End(nodes.emitterUpdate)),
+                  "stage graph was not built");
         PlumeGraphChain particleSpawn(emitter, nodes.map, "Output");
         const float age[] = {pct::SystemSpawnAge};
-        REQUIRE(particleSpawn.WriteFloats("Particles.Age", "float", Span<const float>(age)));
-        REQUIRE(particleSpawn.End(nodes.particleSpawn));
-        REQUIRE(PlumeGraphChain(emitter, nodes.map, "Output").End(nodes.particleUpdate));
-        REQUIRE(emitter.Canonicalize());
+        pct::Need(static_cast<bool>(
+                      particleSpawn.WriteFloats("Particles.Age", "float", Span<const float>(age))),
+                  "stage graph was not built");
+        if (random != StagesRandom::None) {
+            const PlumeGraphPinSpec types[] = {{"Max", "float"}};
+            auto op = random == StagesRandom::Typed
+                          ? emitter.Op("Numeric::Rand Float", Span<const PlumeGraphPinSpec>(types))
+                          : emitter.Op("Numeric::Rand Float");
+            pct::Need(static_cast<bool>(op), "stage graph was not built");
+            if (random == StagesRandom::Typed) {
+                const float max[] = {1.0f};
+                pct::Need(
+                    static_cast<bool>(emitter.SetFloats(op.Value(), "Max", Span<const float>(max))),
+                    "stage graph was not built");
+            }
+
+            pct::Need(static_cast<bool>(particleSpawn.Store(op.Value(), "Result",
+                                                            "Particles.PlumeRandom", "float")),
+                      "stage graph was not built");
+        }
+
+        pct::Need(static_cast<bool>(particleSpawn.End(nodes.particleSpawn)),
+                  "stage graph was not built");
+        pct::Need(static_cast<bool>(
+                      PlumeGraphChain(emitter, nodes.map, "Output").End(nodes.particleUpdate)),
+                  "stage graph was not built");
+        pct::Need(static_cast<bool>(emitter.Canonicalize()), "stage graph was not built");
         emitters[index].id = pct::StageEmitterId(index);
         emitters[index].name = names[index];
         emitters[index].document = &emitterDocuments[index];
@@ -255,21 +292,43 @@ TEST(PlumeGraphBuilder_StagesCompile) {
     nodegraph::GraphDocument systemDocument(env.allocator);
     PlumeGraphBuilder system(env.allocator, systemDocument, env.names, env.objects,
                              env.objects.OwnerAccess(), BuilderNodeHigh + 2);
-    REQUIRE(system.Begin(BuilderMainGraph));
+    pct::Need(static_cast<bool>(system.Begin(BuilderMainGraph)), "stage graph was not built");
     const Guid ids[] = {pct::StageEmitterId(0), pct::StageEmitterId(1)};
     auto stages = AddPlumeSystemStages(system, Span<const Guid>(ids));
-    REQUIRE(stages);
+    pct::Need(static_cast<bool>(stages), "stage graph was not built");
     CHECK(stages.Value().emitterCount == 2);
-    REQUIRE(system.Canonicalize());
+    pct::Need(static_cast<bool>(system.Canonicalize()), "stage graph was not built");
     PlumeSystemCompileRequest request{systemDocument, env.registry};
     request.spawnOutput = stages.Value().spawn;
     request.updateOutput = stages.Value().update;
     request.emitters = Span<const PlumeSystemCompileEmitter>(emitters);
-    auto compiled = CompilePlumeSystem(request);
+    return CompilePlumeSystem(request);
+}
+
+} // namespace
+
+// 단계 틀로 만든 시스템이 상태 경고 없이 컴파일된다.
+TEST(PlumeGraphBuilder_StagesCompile) {
+    pct::ScriptEnv env;
+    auto compiled = CompileStages(env, StagesRandom::None);
     REQUIRE(compiled);
     CHECK(pct::SystemCount(compiled.Value(), PlumeCompileMessageCode::SystemStateNotWritten) == 0);
     CHECK(pct::SystemCount(compiled.Value(), PlumeCompileMessageCode::EmitterStateNotWritten) == 0);
     CHECK(compiled.Value().emitters.Size() == 2);
+}
+
+// 잇지 않은 GenericNumeric 연산 입력은 UnresolvedNumeric이고(이미터마다 하나), Op(name, pinTypes)로
+// 타입을 정하면 컴파일된다(Sandbox plume-sprites의 깊이 정렬 이미터가 쓰는 길).
+TEST(PlumeGraphBuilder_OpPinTypes) {
+    pct::ScriptEnv env;
+    auto untyped = CompileStages(env, StagesRandom::Untyped);
+    REQUIRE(untyped);
+    CHECK(pct::SystemCount(untyped.Value(), PlumeCompileMessageCode::UnresolvedNumeric) == 2);
+    pct::ScriptEnv typedEnv;
+    auto typed = CompileStages(typedEnv, StagesRandom::Typed);
+    REQUIRE(typed);
+    CHECK(pct::SystemCount(typed.Value(), PlumeCompileMessageCode::UnresolvedNumeric) == 0);
+    CHECK(typed.Value().emitters.Size() == 2);
 }
 
 } // namespace rocks::plume_tools_test
