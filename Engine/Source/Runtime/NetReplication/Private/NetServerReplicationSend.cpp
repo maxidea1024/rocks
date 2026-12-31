@@ -16,6 +16,7 @@
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetTransport/NetReliableChannel.h>
+#include <Platform/Fatal.h>
 #include <Platform/PlatformMath.h>
 
 // NetServerReplication의 보내는 절반이다: 송신 패스, 레코드 쓰기, 결말. 패킷에 무엇을 어떤 차례로
@@ -335,9 +336,16 @@ NetServerReplication::WriteRecord(NetStateWriter& writer, Connection& connection
         return bits.HasOverflowed() ? WriteOutcome::Full : WriteOutcome::Written;
     }
 
-    if (!IsWritable(slot)) {
+    // 거의 모든 패스에서 모두 담았으므로 객체의 부분을 훑지 않는다.
+    if (!AreAllWritable() && !IsWritable(slot)) {
         return WriteOutcome::NotReady;
     }
+
+#if ROCKS_BUILD_DEBUG
+    if (!IsWritable(slot)) {
+        platform::Fatal("NetServerReplication said that every object is writable but one is not");
+    }
+#endif
 
     const bool create = record.state == NetRecordState::Creating;
     bits.WriteBits(static_cast<uint8>(create ? NetRecordKind::Create : NetRecordKind::Update),
@@ -367,6 +375,28 @@ NetServerReplication::WriteRecord(NetStateWriter& writer, Connection& connection
     return outcome == WriteOutcome::Written && bits.HasOverflowed() ? WriteOutcome::Full : outcome;
 }
 
+NetServerReplication::WrittenPart NetServerReplication::PartToWrite(uint32 number, const Slot& slot,
+                                                                    const NetObjectPart& part,
+                                                                    const Record& record,
+                                                                    bool create) const noexcept {
+    const NetStateRef state = StateOf(part);
+    const NetSchema& schema = store_.Type(state)->Schema();
+    // 더한 것이 확정되지 않은 부분은 처음부터 싣는다. 잃은 레코드에만 그 부분이 있었을 수 있다.
+    const bool isUnknown = create || (part.serial != 0 && store_.Creation(state) > record.acked);
+    const uint32 since = isUnknown ? 0 : record.sent;
+    NetFieldMask fields = VisibleFields(number, slot, part, schema, since == 0);
+    if (!create) {
+        const Span<const uint32> revisions = store_.FieldRevisions(state);
+        for (usize field = 0; field < revisions.Size(); ++field) {
+            if (revisions[field] <= since) {
+                fields.Clear(field);
+            }
+        }
+    }
+
+    return WrittenPart{.state = state, .schema = &schema, .fields = fields, .since = since};
+}
+
 NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
     NetStateWriter& writer, Connection& connection, const Record& record, uint32 index, bool create,
     NetBitWriter& bits, const NetValueContext& context) const noexcept {
@@ -375,36 +405,18 @@ NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
     const bool controlling = slot.controller == number;
     const NetAudience audience = controlling ? NetAudience::Controller : NetAudience::Observer;
     const auto partCount = static_cast<uint32>(slot.parts.Size());
-    // 더한 것이 확정되지 않은 부분은 처음부터 싣는다. 잃은 레코드에만 그 부분이 있었을 수 있다.
-    const auto sinceOf = [&](const NetObjectPart& part) noexcept {
-        const bool unknown =
-            create || (part.serial != 0 && store_.Creation(StateOf(part)) > record.acked);
-        return unknown ? 0 : record.sent;
-    };
-    const auto fieldsOf = [&](const NetObjectPart& part) noexcept {
-        if (part.object.IsNull()) {
-            return NetFieldMask{};
-        }
-
-        const NetStateRef ref = StateOf(part);
-        const uint32 since = sinceOf(part);
-        NetFieldMask fields =
-            VisibleFields(number, slot, part, store_.Type(ref)->Schema(), since == 0);
-        if (create) {
-            return fields;
-        }
-
-        const Span<const uint32> revisions = store_.FieldRevisions(ref);
-        for (usize field = 0; field < revisions.Size(); ++field) {
-            if (revisions[field] <= since) {
-                fields.Clear(field);
-            }
-        }
-
-        return fields;
-    };
-
     NetFieldMask parts;
+    for (uint32 at = 0; at < partCount; ++at) {
+        if (slot.parts[at].object.IsNull()) {
+            continue;
+        }
+
+        writer.parts[at] = PartToWrite(number, slot, slot.parts[at], record, create);
+        if (create || !writer.parts[at].fields.IsEmpty()) {
+            parts.Set(at);
+        }
+    }
+
     if (create) {
         bits.WriteBits(slot.generation, NetObjectId::GenerationBits);
         bits.WriteBits(connection.streams[index], NetRpcStreamBits);
@@ -422,10 +434,6 @@ NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
                 bits.WriteBounded(slot.parts[part].schema, table_->Count() - 1);
                 changed = changed || slot.parts[part].object.IsNull();
             }
-
-            if (!slot.parts[part].object.IsNull()) {
-                parts.Set(part);
-            }
         }
 
         bits.WriteBool(changed);
@@ -433,12 +441,6 @@ NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
             WriteStructure(slot, bits);
         }
     } else {
-        for (uint32 part = 0; part < partCount; ++part) {
-            if (!fieldsOf(slot.parts[part]).IsEmpty()) {
-                parts.Set(part);
-            }
-        }
-
         // 역할과 구성은 확정될 때까지 레코드마다 싣는다. 받는 쪽이 이것으로 뒤를 읽으므로 앞
         // 레코드의 도착에 기대지 않는다.
         const bool role = CarriesRole(record);
@@ -475,22 +477,20 @@ NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
             continue;
         }
 
-        const NetObjectPart& part = slot.parts[at];
-        const NetStateRef ref = StateOf(part);
-        const NetSchema& schema = store_.Type(ref)->Schema();
-        const auto count = static_cast<uint32>(schema.Fields().Size());
+        const WrittenPart& part = writer.parts[at];
+        const auto count = static_cast<uint32>(part.schema->Fields().Size());
         if (count == 0) {
             continue;
         }
 
-        const NetFieldMask fields = fieldsOf(part);
-        const uint32 since = sinceOf(part);
-        WriteFieldMask(bits, fields, count);
+        WriteFieldMask(bits, part.fields, count);
         for (uint32 field = 0; field < count && !bits.HasOverflowed(); ++field) {
-            if (fields.Test(field)) {
+            if (part.fields.Test(field)) {
                 const usize start = bits.BitPosition();
-                schema.WriteSince(field, store_.State(ref), since, bits, audience, context);
-                connection.traffic.AddField(part.schema, field, bits.BitPosition() - start);
+                part.schema->WriteSince(field, store_.State(part.state), part.since, bits, audience,
+                                        context);
+                connection.traffic.AddField(slot.parts[at].schema, field,
+                                            bits.BitPosition() - start);
             }
         }
     }

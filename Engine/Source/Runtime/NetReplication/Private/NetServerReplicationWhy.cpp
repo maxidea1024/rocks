@@ -690,7 +690,7 @@ void NetServerReplication::DescribeSending(uint32 number, uint32 index,
 
         if (phase == static_cast<usize>(Phase::Rest)) {
             const NetSendScore of = SendScoreOf(connection, index, waited, interval);
-            out.AppendFormat(", score {:.3f}", ScoreOf(sendSettings_, of));
+            out.AppendFormat(", score {:.3f}", sendTable_.ScoreOf(of));
             out.Append(prioritizer_ != nullptr ? " before the NetPrioritizer of the game" : "");
         }
 
@@ -727,7 +727,7 @@ void NetServerReplication::DescribeSending(uint32 number, uint32 index,
         out.AppendFormat("ordered its updates {} passes ago: {} were due, {} of them waited longer "
                          "than {} passes, the longest {}",
                          counts.unsentPasses, counts.pending, counts.starved,
-                         sendSettings_.starvePasses, counts.longestWait);
+                         sendTable_.Settings().starvePasses, counts.longestWait);
     }
 
     out.Append(counts.unsentPasses != 0 ? "; nothing could go since, look at net.conn\n" : "\n");

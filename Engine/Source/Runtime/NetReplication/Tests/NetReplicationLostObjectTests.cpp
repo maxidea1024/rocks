@@ -435,6 +435,74 @@ TEST(NetReplication_ObjectsReclaimedAfterThePassWaitForTheNext) {
     }
 }
 
+// 보낼 순서를 정하는 동안 게임 코드가 객체를 회수시킨다. 앞에서 모두 쓸 수 있다고 본 뒤여도 그
+// 객체는 싣지 않는다.
+TEST(NetReplication_ObjectsReclaimedWhileOrderingWaitForTheNext) {
+    class Reclaiming final : public NetPrioritizer {
+    public:
+        Reclaiming(ServerSide& server, RootRef<ReplicatedWriter>& doomed) noexcept
+            : server_(server), doomed_(doomed) {
+        }
+
+        double Weigh(const NetFilterConnection&,
+                     const NetPriorityObject& object) const noexcept override {
+            ++asked;
+            if (asked == 1) {
+                doomed_.Reset();
+                CHECK(server_.registry.Collect(server_.access));
+            }
+
+            return object.engineWeight;
+        }
+
+        mutable uint32 asked = 0;
+
+    private:
+        ServerSide& server_;
+        RootRef<ReplicatedWriter>& doomed_;
+    };
+
+    ReplicationTypes types;
+    // 먼저 묻는 것과 나중에 묻는 것을 저마다 잃는다.
+    for (const usize lost : {usize{0}, usize{2}}) {
+        ServerSide server(types);
+        ClientSide client(types);
+        const uint32 connection = Connect(server);
+        RootRef<ReplicatedWriter> roots[3];
+        NetObjectId ids[3];
+        for (usize at = 0; at < 3; ++at) {
+            roots[at] = server.Make<ReplicatedWriter>();
+            ids[at] = Register(server, {.root = roots[at].Handle()});
+        }
+
+        server.Pass();
+        (void)Deliver(server, client, connection);
+        for (int32 at = 0; at < 3; ++at) {
+            REQUIRE(server.Get(roots[at]).SetSpeed(at + 1));
+        }
+
+        server.Pass();
+        const Reclaiming reclaiming(server, roots[lost]);
+        server.replication.SetPrioritizer(&reclaiming);
+        TestPacket packet;
+        WritePacket(server, connection, packet);
+        server.replication.SetPrioritizer(nullptr);
+        CHECK((reclaiming.asked == 3 && packet.itemCount == 2));
+        CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
+        Resolve(server, connection, packet, true);
+        for (usize at = 0; at < 3; ++at) {
+            CHECK(client.Get<ReplicatedWriter>(ids[at])->speed ==
+                  (at == lost ? 0 : static_cast<int32>(at) + 1));
+        }
+
+        server.Pass();
+        (void)Deliver(server, client, connection);
+        CHECK((!server.replication.IsRegistered(ids[lost]) &&
+               client.replication.Find(ids[lost]).IsNull()));
+        CHECK(server.replication.IsSettled(connection));
+    }
+}
+
 // 타입을 다시 읽다가 멈춘 객체를 다음 패스 전에 다시 등록해도 둘이 되지 않는다.
 TEST(NetReplication_StoppedByReloadsMayBeRegisteredAgain) {
     SystemAllocator network;
