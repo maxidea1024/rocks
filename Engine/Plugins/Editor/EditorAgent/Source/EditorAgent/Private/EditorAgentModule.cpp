@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "AssistantAskMenus.h"
 #include "AssistantPanelId.h"
 #include "AssistantStatus.h"
 #include "AssistantStyle.h"
@@ -84,11 +85,19 @@ public:
         }
 
         if (shown) {
+            shown = RegisterAskMenus(context);
+        }
+
+        if (shown) {
             shown = RegisterStatus(context);
         }
 
         if (shown) {
             shown = RegisterHelp(context);
+        }
+
+        if (shown) {
+            shown = RegisterExitQuestion(context);
         }
 
         if (!shown) {
@@ -101,8 +110,10 @@ public:
     }
 
     void Shutdown() noexcept override {
+        exit_.Reset();
         help_.Reset();
         status_.Reset();
+        askMenus_.Reset();
         menus_.Reset();
         panel_.Reset();
         frames_.Reset();
@@ -156,6 +167,28 @@ private:
                                        "Ask an AI agent that sees and edits the open level")}});
     }
 
+    Result<void> RegisterAskMenus(ModuleStartContext& context) noexcept {
+        return askMenus_.Register(
+            shell_->Menus(), AgentModuleName,
+            {.askSelection = Delegate<void()>::CreateLambda([this]() noexcept {
+                 if (OpenPanel()) {
+                     service_->AskAboutSelection();
+                 }
+             }),
+             .askAssets = Delegate<void(Span<const AssetId>)>::CreateLambda(
+                 [this](Span<const AssetId> assets) noexcept {
+                     if (OpenPanel()) {
+                         service_->AskAboutAssets(assets);
+                     }
+                 }),
+             .askLog = Delegate<void(StringView)>::CreateLambda([this](StringView lines) noexcept {
+                 if (OpenPanel()) {
+                     service_->AskAboutLog(lines);
+                 }
+             })},
+            context.Lease());
+    }
+
     Result<void> RegisterStatus(ModuleStartContext& context) noexcept {
         auto status = UniquePtr<AssistantStatus>::TryMake(
             allocator_, allocator_,
@@ -187,6 +220,39 @@ private:
 
         help_ = Move(help.Value());
         return Result<void>::Success();
+    }
+
+    // 에이전트가 일하는 동안 에디터를 닫거나 프로젝트를 바꾸면 먼저 묻는다. 레벨 저장 물음보다
+    // 앞이므로 물음이 뜬 뒤에는 레벨이 바뀌지 않는다.
+    Result<void> RegisterExitQuestion(ModuleStartContext& context) noexcept {
+        auto exit = shell_->Extensions().RegisterUnsavedWork(
+            {.owner = AgentModuleName,
+             .question = Delegate<Text()>::CreateRaw(this, &EditorAgentModule::ExitQuestion),
+             .save = Delegate<Result<void>()>::CreateLambda([this]() noexcept {
+                 service_->Library().StopAll();
+                 return Result<void>::Success();
+             }),
+             .confirm = Loc("EditorAgent.Exit.Stop", "Stop and Continue"),
+             .title = Loc("EditorAgent.Exit.Title", "The Assistant Is Working"),
+             .lease = context.Lease()});
+        if (!exit) {
+            return Result<void>::Failure(exit.Error());
+        }
+
+        exit_ = Move(exit.Value());
+        return Result<void>::Success();
+    }
+
+    Text ExitQuestion() noexcept {
+        const usize working = service_->Library().WorkingCount();
+        return working == 0
+                   ? Text()
+                   : Text::Format(
+                         Loc("EditorAgent.Exit.Question",
+                             "{Count, plural, one{An agent is} other{# agents are}} still working. "
+                             "Stop now? What was already changed stays, and you can continue the "
+                             "chat later."),
+                         {{"Count", working}});
     }
 
     void Update() noexcept {
@@ -221,6 +287,8 @@ private:
     EditorShell* shell_ = nullptr;
     UniquePtr<EditorAgentService> service_;
     UniquePtr<AssistantStatus> status_;
+    AssistantAskMenus askMenus_{allocator_};
+    ShellExtensionToken exit_;
     ShellExtensionToken help_;
     ShellExtensionToken frames_;
     ShellExtensionToken panel_;

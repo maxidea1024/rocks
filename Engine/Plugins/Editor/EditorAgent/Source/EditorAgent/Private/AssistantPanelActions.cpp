@@ -660,13 +660,45 @@ void AssistantPanel::ChooseOption(StringView option, StringView value) noexcept 
         }));
 }
 
-void AssistantPanel::AttachActors(Span<const ObjectHandle> actors) noexcept {
-    if (Array<AgentChatAttachment>* const attached = Attached(); attached != nullptr) {
-        for (const ObjectHandle actor : actors) {
-            static_cast<void>(attachments_.AddActor(actor, *attached));
+Array<AgentChatAttachment>* AssistantPanel::AttachedOrNew() noexcept {
+    if (Attached() == nullptr) {
+        composer_->ForgetChat();
+        args_.library.New();
+    }
+
+    return Attached();
+}
+
+void AssistantPanel::AttachSelection(Array<AgentChatAttachment>& attached) noexcept {
+    attachments_.AddSelection(attached);
+    // 저절로 붙은 것과 두 번 보내지 않는다.
+    selection_.Clear();
+    dirty_ = true;
+}
+
+void AssistantPanel::AskAboutSelection() noexcept {
+    if (Array<AgentChatAttachment>* const attached = AttachedOrNew(); attached != nullptr) {
+        AttachSelection(*attached);
+        composer_->Focus();
+    }
+}
+
+void AssistantPanel::AskAboutAssets(Span<const AssetId> assets) noexcept {
+    if (Array<AgentChatAttachment>* const attached = AttachedOrNew(); attached != nullptr) {
+        for (const AssetId asset : assets) {
+            static_cast<void>(attachments_.AddAsset(asset, *attached));
         }
 
         dirty_ = true;
+        composer_->Focus();
+    }
+}
+
+void AssistantPanel::AskAboutLog(StringView lines) noexcept {
+    if (Array<AgentChatAttachment>* const attached = AttachedOrNew(); attached != nullptr) {
+        static_cast<void>(attachments_.AddLogLines(lines, *attached));
+        dirty_ = true;
+        composer_->Focus();
     }
 }
 
@@ -744,10 +776,7 @@ Result<void> AssistantPanel::FillAttachMenu(ui::MenuBuilder& menu) noexcept {
         Loc("EditorAgent.Attach.Actors", "Selected Objects"),
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
              if (Array<AgentChatAttachment>* const attached = Attached(); attached != nullptr) {
-                 attachments_.AddSelection(*attached);
-                 // 저절로 붙은 것과 두 번 보내지 않는다.
-                 selection_.Clear();
-                 dirty_ = true;
+                 AttachSelection(*attached);
              }
          }),
          .canExecute = Delegate<bool()>::CreateLambda([this]() noexcept {

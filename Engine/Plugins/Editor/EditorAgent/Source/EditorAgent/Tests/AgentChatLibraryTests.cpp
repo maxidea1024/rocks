@@ -317,6 +317,30 @@ TEST(AgentChatLibrary_LimitsWorkingChats) {
     CHECK(!links[1]->running && editor.library.WorkingCount() == 0);
 }
 
+// 에디터를 닫기 전이다. 멈춘 대화의 자리가 나도 기다리던 말은 가지 않는다.
+TEST(AgentChatLibrary_StopsEveryChat) {
+    TestFolder folder("library-stop");
+    REQUIRE(folder.made);
+    Editor editor(folder, "agent --acp");
+    constexpr StringView Names[] = {"a", "b", "c"};
+    for (const StringView name : Names) {
+        static_cast<void>(editor.Start(name));
+    }
+
+    FakeLink* const waiting = editor.Start("d");
+    editor.library.StopAll();
+    editor.library.Update();
+    editor.library.Update();
+    CHECK(editor.library.WorkingCount() == 0 && !editor.library.NeedsUpdate());
+    CHECK(waiting->starts == 0);
+    REQUIRE(editor.library.Current() != nullptr);
+    CHECK(editor.library.Current()->Chat()->Waiting().Size() == 1);
+    // 사용자가 다시 보내면 간다.
+    editor.library.Continue(*editor.library.Current());
+    editor.library.Update();
+    CHECK(waiting->starts == 1);
+}
+
 TEST(AgentChatLibrary_WaitsAfterFailure) {
     TestFolder folder("library-waits");
     REQUIRE(folder.made);

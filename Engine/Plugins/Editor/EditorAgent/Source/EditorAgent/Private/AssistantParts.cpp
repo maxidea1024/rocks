@@ -1,6 +1,6 @@
 #include "AssistantParts.h"
 
-#include "AssistantPicture.h"
+#include "AssistantPictureButton.h"
 #include "AssistantStyle.h"
 
 #include <Core/Move.h>
@@ -246,9 +246,13 @@ SharedPtr<ui::Element> AssistantParts::Picture(Span<const uint8> file, Vec2 maxS
         return {};
     }
 
-    auto picture = Make<AssistantPicture>(*renderer_);
-    return picture && picture->Build(file, maxSize) ? SharedPtr<ui::Element>(Move(picture))
-                                                    : SharedPtr<ui::Element>();
+    auto picture = Make<AssistantPictureButton>(*renderer_);
+    if (!picture || !picture->Build(file, maxSize)) {
+        return {};
+    }
+
+    ToolTip(picture, Loc("EditorAgent.Picture.Enlarge", "Show the picture larger"));
+    return picture;
 }
 
 SharedPtr<ui::Element> AssistantParts::Spinner(float size) noexcept {

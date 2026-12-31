@@ -85,6 +85,8 @@ public:
     void WarmUp() noexcept;
     // 모든 프로그램을 끝낸다. 대화는 남는다.
     void EndAll() noexcept;
+    // 일하는 모든 대화를 멈춘다. 그 순간부터 레벨을 고치지 못한다. 기다리는 말은 남는다.
+    void StopAll() noexcept;
     void Update() noexcept;
     // Update가 할 일이 있는지다.
     bool NeedsUpdate() const noexcept;

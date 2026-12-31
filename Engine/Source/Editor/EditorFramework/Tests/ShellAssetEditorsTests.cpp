@@ -3149,6 +3149,31 @@ TEST(ShellExitPrompts_AsksAboutUnsavedWork) {
     CHECK(scene.exits->IsExitConfirmed() && scene.Primary().closeRequested);
 }
 
+// 저장이 아니라 그만두어도 되는지 묻는 일은 단추가 둘이다. 둘째 단추는 Cancel이고 끝내지 않는다.
+TEST(ShellExitPrompts_AsksToConfirm) {
+    HostExitBench scene;
+    REQUIRE(scene.Start());
+    ShellExtensions extensions(scene.bench.env.allocator);
+    REQUIRE(scene.AttachWork(extensions));
+    HostUnsavedWork work;
+    work.unsaved = true;
+    editor::UnsavedWorkExtension extension = work.Extension("Agent");
+    extension.confirm = Text::FromValue("Stop and Continue");
+    extension.title = Text::FromValue("Agents Are Working");
+    auto token = extensions.RegisterUnsavedWork(Move(extension));
+    REQUIRE(token);
+
+    CHECK(!scene.exits->RequestExit());
+    REQUIRE(scene.work->Dialog() != nullptr);
+    CHECK(scene.work->Dialog()->ButtonCount() == 2);
+    REQUIRE(scene.work->Dialog()->PressButton(1) && scene.bench.windows.Step());
+    CHECK(work.saves == 0 && !scene.exits->IsExitConfirmed());
+
+    CHECK(!scene.exits->RequestExit());
+    REQUIRE(scene.Press(UnsavedWorkButton::Save));
+    CHECK(work.saves == 1 && scene.exits->IsExitConfirmed());
+}
+
 TEST(ShellExitPrompts_UnsavedWorkRegistration) {
     HostExitBench scene;
     REQUIRE(scene.Start());

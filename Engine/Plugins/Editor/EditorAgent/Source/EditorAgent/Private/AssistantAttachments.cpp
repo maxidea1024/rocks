@@ -35,22 +35,9 @@ bool Finish(AgentChatAttachment&& made, const StringBuilderBase& name,
            made.detail.TryAssign(detail.View()) && out.TryPushBack(Move(made));
 }
 
-// 화면의 글이다. 여러 줄이면 한 줄로 잇는다.
+// 화면의 글이다. 여러 줄이면 한 줄로 잇는다. 레벨과 에셋의 이름이 들어 있을 수 있다.
 void AppendLine(StringView text, StringBuilderBase& out) noexcept {
-    bool spaced = false;
-    for (usize start = 0, index = 0; index <= text.ByteCount(); ++index) {
-        const bool ends = index == text.ByteCount();
-        if (!ends && static_cast<uint8>(text.Data()[index]) >= 0x20) {
-            continue;
-        }
-
-        if (index > start) {
-            out.Append(spaced ? " " : "").Append(text.SliceBytes(start, index - start));
-            spaced = true;
-        }
-
-        start = index + 1;
-    }
+    WriteAgentWord(text, out, AssistantAttachments::MaxLineBytes);
 }
 
 bool Fits(StringView name, StringView text, bool starts) noexcept {
@@ -129,6 +116,15 @@ bool AssistantAttachments::AddActor(ObjectHandle actor, Array<AgentChatAttachmen
     detail.Append("actor ");
     WriteAgentActorLine(world, ids_, actor, detail);
     return Finish(Move(made), name, detail, out);
+}
+
+bool AssistantAttachments::AddAsset(AssetId asset, Array<AgentChatAttachment>& out) noexcept {
+    if (assets_ == nullptr || !assets_->IsOpen()) {
+        return false;
+    }
+
+    const auto entry = assets_->Service().Index().FindById(asset);
+    return entry && AddAsset(entry.Value()->path.View(), out);
 }
 
 bool AssistantAttachments::AddAsset(StringView path, Array<AgentChatAttachment>& out) noexcept {
@@ -315,7 +311,46 @@ bool AssistantAttachments::AddLog(RingLogSink& log, Array<AgentChatAttachment>& 
             detail.Append(entry.level >= LogLevel::Error ? "\nerror " : "\nwarning ")
                 .Append(entry.category.View())
                 .Append(": ");
-            WriteAgentWord(entry.message.View(), detail);
+            WriteAgentWord(entry.message.View(), detail, MaxLineBytes);
+        }
+    }
+
+    return Finish(Move(made), name, detail, out);
+}
+
+bool AssistantAttachments::AddLogLines(StringView lines, Array<AgentChatAttachment>& out) noexcept {
+    if (lines.IsEmpty()) {
+        return false;
+    }
+
+    // 뒤에서부터 센다. first는 남길 첫 줄의 시작이다.
+    usize first = lines.ByteCount();
+    usize count = 1;
+    for (; first > 0; --first) {
+        if (lines.Data()[first - 1] == '\n') {
+            if (count == MaxPickedLogLines) {
+                break;
+            }
+
+            ++count;
+        }
+    }
+
+    AgentChatAttachment made(allocator_);
+    made.kind = AgentChatAttachmentKind::Log;
+    StringBuilder<128> name(allocator_);
+    StringBuilder<2048> detail(allocator_);
+    name.AppendFormat("{} log lines", count);
+    detail.Append("output log lines the user picked:");
+    StringView rest = lines.SliceBytes(first, lines.ByteCount() - first);
+    while (!rest.IsEmpty()) {
+        const usize newline = rest.Find("\n");
+        const bool last = newline == IndexNone;
+        const StringView line = last ? rest : rest.SliceBytes(0, newline);
+        rest = last ? StringView() : rest.SliceBytes(newline + 1, rest.ByteCount() - newline - 1);
+        if (!line.IsEmpty()) {
+            detail.Append("\n");
+            WriteAgentWord(line, detail, MaxLineBytes);
         }
     }
 

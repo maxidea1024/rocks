@@ -15,7 +15,6 @@ namespace {
 
 // 위치는 0.01 cm까지만 쓴다.
 constexpr double LocationSteps = 100.0;
-constexpr usize MaxWordBytes = 80;
 
 } // namespace
 
@@ -24,10 +23,10 @@ double AgentShortNumber(double value) noexcept {
     return rounded == 0.0 ? 0.0 : rounded; // -0을 없앤다
 }
 
-void WriteAgentWord(StringView text, StringBuilderBase& out) noexcept {
+void WriteAgentWord(StringView text, StringBuilderBase& out, usize maxBytes) noexcept {
     constexpr uint8 FirstVisible = 0x20;
     constexpr uint8 Delete = 0x7F;
-    const StringView shown = text.LeftBytesAtCodePoint(MaxWordBytes);
+    const StringView shown = text.LeftBytesAtCodePoint(maxBytes);
     usize written = 0;
     const auto flush = [&](usize end) noexcept {
         static_cast<void>(out.TryAppend(shown.SliceBytes(written, end - written)));

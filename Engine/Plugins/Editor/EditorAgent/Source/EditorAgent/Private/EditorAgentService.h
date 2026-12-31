@@ -11,10 +11,12 @@
 #include "AgentServer.h"
 #include "AgentTools.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 class HostServices;
@@ -56,6 +58,11 @@ public:
     bool IsPanelShown() const noexcept;
     // 사용자가 무엇인지 물은 화면 요소를 대화로 묻는다. 창을 연 뒤에 부른다.
     void AskAbout(const ElementHelpSubject& subject) noexcept;
+
+    // 다른 창의 Ask Assistant다. 창을 연 뒤에 부른다.
+    void AskAboutSelection() noexcept;
+    void AskAboutAssets(Span<const AssetId> assets) noexcept;
+    void AskAboutLog(StringView lines) noexcept;
 
     AgentChatLibrary& Library() noexcept {
         return library_;

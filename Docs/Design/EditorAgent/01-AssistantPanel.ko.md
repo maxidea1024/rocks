@@ -190,7 +190,7 @@ asset /Game/Props/Crate StaticMesh
 | Alt+F1 | 초점이 있는 창에서 열고 닫는다. 열리면 입력 칸에 초점을 준다. 가려진 탭이면 닫지 않고 앞으로 낸다 |
 | F1 | 마우스 아래의 화면 요소를 묻는다 |
 | Window 메뉴의 AI 구역 | 연다 |
-| Outliner의 Actor 메뉴, Output Log의 줄 메뉴 | Ask Assistant. 그것을 붙인 채 입력 칸에 초점을 준다 |
+| Outliner의 Actor 메뉴, Asset Browser의 에셋 메뉴, Output Log의 줄 메뉴 | Ask Assistant. 고른 것을 붙인 채 입력 칸에 초점을 준다. 읽기만 하는 대화를 보고 있었으면 새 대화를 연다. 로그는 마지막 100줄까지, 한 줄은 600바이트까지 보낸다 |
 
 Alt+F1과 F1은 모든 에디터 창에서 듣는다. 게임이 마우스를 잡고 있으면 하지 않는다.
 
@@ -223,7 +223,7 @@ F1은 요소의 이름과 툴팁, 든 패널과 메뉴 이름을 모아 "What is
 | UiFramework | `MenuAction::description`(두 줄 메뉴), 마크다운의 코드 복사 단추·표 모양·블록 단위 갱신·링크 누른 횟수 |
 | EditorFramework | 서랍 칸 `SideDrawer`, 상태 막대의 서랍 단추, 모든 창에서 듣는 명령, 마우스 아래 요소의 설명, 공개 `OutlinerDragOperation` |
 | EditorBackend | 거꾸로 쓰는 undo 단계(2.7절) |
-| ToolElements | Output Log 줄 메뉴의 확장 |
+| ToolElements | Output Log 줄 메뉴의 확장(`OutputLog::Args::fillRowMenu`). 셸이 메뉴 등록부의 `Shell.OutputLog.ContextMenu`로 채운다 |
 | PlatformWindow, PlatformBase | 클립보드의 그림, `PATH`에서 프로그램 찾기 |
 
 키보드로 모든 요소에 닿는다. 순서는 제목 줄, 옆줄, 대화, 입력 칸이다. 목록에서 F2는 이름, Delete는 지우기다. 창을 닫으면 앞서 있던 자리로 초점이 돌아간다. 답은 끝났을 때 한 번만 낭독기에 알린다. 상태는 색과 모양을 함께 쓴다. 문구는 모두 `Loc`이다.

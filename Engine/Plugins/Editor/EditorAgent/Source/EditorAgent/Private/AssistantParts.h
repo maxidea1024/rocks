@@ -68,7 +68,8 @@ public:
         return platform_;
     }
 
-    // file은 그림 파일의 내용이다. 화면이 없거나 읽지 못하면 nullptr이고 오류로 기억하지 않는다.
+    // 누르면 크게 보이는 작은 그림이다. file은 그림 파일의 내용이다. 화면이 없거나 읽지 못하면
+    // nullptr이고 오류로 기억하지 않는다.
     SharedPtr<ui::Element> Picture(Span<const uint8> file, Vec2 maxSize) noexcept;
 
     // 실패면 기억한다. 지금까지 실패가 없었으면 참이다.

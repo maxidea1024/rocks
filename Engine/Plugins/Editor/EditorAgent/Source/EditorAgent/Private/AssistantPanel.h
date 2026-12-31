@@ -87,8 +87,11 @@ public:
     // 입력 칸에 초점을 준다.
     void Focus() noexcept;
     // 지금 고른 것이나 마지막 오류를 붙인다. 다른 화면의 Ask Assistant가 부른다.
-    void AttachActors(Span<const ObjectHandle> actors) noexcept;
-    void AttachLog() noexcept;
+    // 아래 셋은 다른 창의 Ask Assistant다. 붙이고 입력 칸으로 간다. 읽기만 하는 대화를 보고 있으면
+    // 새 대화를 연다.
+    void AskAboutSelection() noexcept;
+    void AskAboutAssets(Span<const AssetId> assets) noexcept;
+    void AskAboutLog(StringView lines) noexcept;
     // "What is …?"를 보낸다. 비어 있는 대화나 이렇게 묻기만 한 대화를 이어 쓰고, 다른 이야기를 하던
     // 대화면 새 대화를 연다. 쓰던 글은 건드리지 않는다.
     void AskAbout(const ElementHelpSubject& subject) noexcept;
@@ -156,6 +159,10 @@ private:
     void TellIfKept(bool changed) noexcept;
     // 쓰던 말의 붙인 것이다. 대화가 없으면 nullptr이다.
     Array<AgentChatAttachment>* Attached() noexcept;
+    // Attached와 같고, 쓸 수 있는 대화가 아니면 새 대화를 연다.
+    Array<AgentChatAttachment>* AttachedOrNew() noexcept;
+    void AttachSelection(Array<AgentChatAttachment>& attached) noexcept;
+    void AttachLog() noexcept;
     void Ask(Text&& title, Text&& message, Delegate<void()>&& confirmed) noexcept;
     void PickFiles() noexcept;
     void OpenSettingsPage() noexcept;

@@ -357,6 +357,17 @@ void AgentChatLibrary::EndAll() noexcept {
     }
 }
 
+void AgentChatLibrary::StopAll() noexcept {
+    for (const UniquePtr<AgentChatSession>& chat : chats_) {
+        // 자리가 나도 기다리던 말이 스스로 가지 않는다.
+        chat->mayContinue = false;
+        // 이미 멈추는 중이면 한 번 더 부르지 않는다. 부르면 정리하지 못하고 끝난다.
+        if (AgentChat* const talk = chat->Chat(); talk != nullptr && !talk->IsStopping()) {
+            talk->Stop();
+        }
+    }
+}
+
 void AgentChatLibrary::Update() noexcept {
     const uint64 now = hooks_.clock.milliseconds();
     for (const UniquePtr<AgentChatSession>& chat : chats_) {

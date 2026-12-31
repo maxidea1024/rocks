@@ -598,7 +598,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                              .shaper = args.logSink ? SharedPtr<ui::TextShaper>(shaper.Value())
                                                     : SharedPtr<ui::TextShaper>(),
                              .view = {},
-                             .console = &console};
+                             .console = &console,
+                             .menus = &menus};
     // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(50장). 소스와 장면 연결이 선 뒤 켠다.
     ShellUnsavedEditsView unsavedEditsView(assetEditing.Editing(), assetSource, sceneConnection);
     ShellUnsavedEdits unsavedEdits(allocator, assets.Session().Packages(),

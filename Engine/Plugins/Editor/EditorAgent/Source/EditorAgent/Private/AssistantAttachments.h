@@ -10,6 +10,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -42,6 +43,10 @@ public:
     // 에이전트에게 이름까지 말하는 선택의 수다. 넘으면 나머지는 수로 말한다.
     static constexpr usize MaxListedSelection = 12;
     static constexpr usize MaxLogLines = 20;
+    // 로그 한 줄과 툴팁의 상한이다. 까닭과 파일 자리가 줄 끝에 있으므로 이름보다 길게 보낸다.
+    static constexpr usize MaxLineBytes = 600;
+    // 사용자가 고른 로그 줄의 상한이다.
+    static constexpr usize MaxPickedLogLines = 100;
     // 말 하나에 붙는 그림의 수다.
     static constexpr usize MaxPictures = 5;
     // 프로젝트 밖의 파일을 내용으로 보내는 상한이다.
@@ -59,6 +64,7 @@ public:
     bool AddActor(ObjectHandle actor, Array<AgentChatAttachment>& out) noexcept;
     // path는 /Game/…이다.
     bool AddAsset(StringView path, Array<AgentChatAttachment>& out) noexcept;
+    bool AddAsset(AssetId asset, Array<AgentChatAttachment>& out) noexcept;
     // 디스크의 파일이다. 그림이면 AddPicture와 같다. 글은 경로만 보내고 에이전트가 읽는다. 프로젝트
     // 밖의 짧은 글은 에이전트가 읽을 수 없으므로 내용도 보낸다. takesPictures가 거짓이면 그림도
     // 경로만 보낸다.
@@ -74,6 +80,8 @@ public:
     bool AddElement(const ElementHelpSubject& subject, Array<AgentChatAttachment>& out) noexcept;
     // 마지막 경고와 오류들이다. 없으면 거짓이다.
     bool AddLog(RingLogSink& log, Array<AgentChatAttachment>& out) noexcept;
+    // 사용자가 고른 로그의 줄들이다. 비면 거짓이다. 많으면 뒤의 것을 남긴다.
+    bool AddLogLines(StringView lines, Array<AgentChatAttachment>& out) noexcept;
 
     // text로 시작하는 것을 먼저, 그다음 text가 든 것을 찾는다. Actor가 에셋보다 앞이다.
     void Search(StringView text, usize limit, Array<AssistantMention>& out) noexcept;

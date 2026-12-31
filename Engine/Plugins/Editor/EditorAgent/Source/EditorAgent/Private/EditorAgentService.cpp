@@ -372,6 +372,24 @@ void EditorAgentService::AskAbout(const ElementHelpSubject& subject) noexcept {
     }
 }
 
+void EditorAgentService::AskAboutSelection() noexcept {
+    if (const SharedPtr<AssistantPanel> panel = panel_.Lock(); panel) {
+        panel->AskAboutSelection();
+    }
+}
+
+void EditorAgentService::AskAboutAssets(Span<const AssetId> assets) noexcept {
+    if (const SharedPtr<AssistantPanel> panel = panel_.Lock(); panel) {
+        panel->AskAboutAssets(assets);
+    }
+}
+
+void EditorAgentService::AskAboutLog(StringView lines) noexcept {
+    if (const SharedPtr<AssistantPanel> panel = panel_.Lock(); panel) {
+        panel->AskAboutLog(lines);
+    }
+}
+
 void EditorAgentService::Detach() noexcept {
     library_.EndAll();
     host_.ClearFinished();
