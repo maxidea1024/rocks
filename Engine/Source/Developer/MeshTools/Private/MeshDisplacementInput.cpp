@@ -202,7 +202,8 @@ Result<void> LoadMeshDisplacement(CookContext& context, Span<const MeshDisplacem
                                        error, source.slot);
         };
         Array<uint8> scratch(allocator);
-        auto bytes = source.bulk->ReadTransientBulk(source.source.bulk, scratch);
+        PackageBulkSource& bulk = source.bulk != nullptr ? *source.bulk : *context.bulkSource;
+        auto bytes = bulk.ReadTransientBulk(source.source.bulk, scratch);
         if (!bytes) {
             return fail(bytes.Error());
         }

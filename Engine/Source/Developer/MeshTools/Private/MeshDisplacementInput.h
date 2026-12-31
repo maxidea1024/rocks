@@ -16,6 +16,7 @@ namespace rocks::mesh_cook {
 struct MeshDisplacementSource {
     uint32 slot = 0;
     AssetId asset{};
+    // null이면 CookContext::bulkSource다.
     PackageBulkSource* bulk = nullptr;
     TextureSource source;
     PolyteHeightMapSettings settings;

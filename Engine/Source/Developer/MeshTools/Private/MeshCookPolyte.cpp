@@ -598,8 +598,7 @@ Result<void> CheckPolyteSettings(const CookContext& context,
     Log::Error(mesh_cook_polyte::LogPolyteCook,
                "{Path} cannot be voxelized: voxelLevel ({Level}), numRays ({Rays}) and rayBackUp "
                "({BackUp}) must be finite and not negative",
-               context.entry->path.View(), settings.voxelLevel, settings.numRays,
-               settings.rayBackUp);
+               CookEntryPath(context), settings.voxelLevel, settings.numRays, settings.rayBackUp);
     return CookFail(context, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument);
 }
 

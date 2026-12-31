@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookProcessor.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
@@ -37,12 +38,20 @@ enum class ReferencedMeshLod : uint8 {
     Part
 };
 
+struct ReferencedMeshBuild;
+
 // 대상 메시의 쿠킹 입력이다. mesh가 null이면 쓸 대상이 없다(이 메시를 쓴다).
 struct ReferencedMeshInput {
+    ReferencedMeshInput() noexcept;
+    ~ReferencedMeshInput();
+    ReferencedMeshInput(ReferencedMeshInput&& other) noexcept;
+    ReferencedMeshInput& operator=(ReferencedMeshInput&& other) noexcept;
+    ReferencedMeshInput(const ReferencedMeshInput&) = delete;
+    ReferencedMeshInput& operator=(const ReferencedMeshInput&) = delete;
+
     ObjectHandle mesh{};
-    // 대상을 풀 때의 프로파일이다.
-    Name profileName{};
     AssetId asset{};
+    // 대상 패키지의 bulk 원본이다. null이면 CookContext::bulkSource다(DetachBulk).
     PackageBulkSource* bulk = nullptr;
     // 만들 LOD까지의 입력이다. 마지막이 만들 LOD이고, 앞의 것은 그 LOD가 차례로 줄이는
     // 기준이다(reduceFrom은 chain 안의 번호다).
@@ -60,6 +69,8 @@ struct ReferencedMeshInput {
     bool displaced = false;
     // Cooked다. 결과의 bounds에 민 모양을 합친다.
     bool wantsCookedBounds = false;
+    // 빌드에 드는 값이다. mesh가 null이 아니면 있다.
+    UniquePtr<ReferencedMeshBuild> build;
 };
 
 // 메시가 가리키는 다른 에셋이다.
@@ -91,8 +102,14 @@ Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name p
                                    ObjectHandle self, ObjectHandle target, ReferencedMeshLod lod,
                                    ReferencedMeshInput& out) noexcept;
 
+// 푼 대상과 그 부품, 높이 그림의 bulk 원본을 비운다. 그 뒤의 빌드는 모두
+// CookContext::bulkSource에서 읽는다. 패키지를 닫은 뒤에 빌드할 때 부른다.
+void DetachBulk(ReferencedMeshInput& target) noexcept;
+
 // 푼 대상(mesh가 null이 아님)의 LOD를 그 패키지 bulk로 빌드한다. 정점 순서를 바꾸기 전 결과다.
-// pack은 그 LOD의 섹션 정보다. 밀었으면 라이트맵 UV도 있다. 오류는 BuildReferencedMesh와 같다.
+// pack은 그 LOD의 섹션 정보다. 밀었으면 라이트맵 UV도 있다. Registry를 보지 않는다. 대상과 부품에
+// 스킨 메시가 없으면 context의 allocator와 failure만 있으면 되고, scheduler와 scratch가 있으면 나눠
+// 만든다. 오류는 BuildReferencedMesh와 같다.
 Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
                                 const ReferencedMeshInput& target, StaticMeshBuildResult& out,
                                 Array<MeshSectionInfo>& pack) noexcept;
