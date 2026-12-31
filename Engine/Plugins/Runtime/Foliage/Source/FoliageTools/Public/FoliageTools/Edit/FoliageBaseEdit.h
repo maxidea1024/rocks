@@ -1,0 +1,76 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <FoliageTools/Edit/FoliageBaseMove.h>
+#include <FoliageTools/Edit/FoliageKeyChange.h>
+#include <FoliageTools/Search/FoliageRowKey.h>
+
+namespace rocks {
+
+class FoliageChangeSink;
+struct FoliageEditState;
+class World;
+
+// 바닥이 바뀐 것을 그 위의 식생이 따라가게 하는 일이다(Docs/Design/Foliage 12장). 바닥을 가리키는
+// 칸의 표도 함께 고친다. 여러 바닥을 한 번에 넘겨야 한다: 칸을 넘은 식생이 다음 칸의 같은 바닥에
+// 들어가 두 번 움직이지 않는다. 되돌리기 기록은 Finish가 한 번에 한다. 끝내지 않고 없애면 취소다.
+//
+// 사용 예(바위 하나가 움직였다):
+//   auto edit = FoliageBaseEdit::Begin(world, sink);
+//   if (!edit) { return Result<void>::Failure(edit.Error()); }
+//   const FoliageBaseMove move{.row = {cell, 0}, .after = rock};
+//   if (auto moved = edit.Value().Move(Span<const FoliageBaseMove>(&move, 1)); !moved) {
+//       return moved; // 없앨 때 취소된다
+//   }
+//   Array<FoliageKeyChange> keys(FoliageAllocator());
+//   auto finished = edit.Value().Finish(keys); // keys대로 고른 것을 바꾼다
+//
+// 모든 함수에서 없는 칸, 고칠 수 없는 레벨의 칸, 표 밖이거나 비운 줄은 지나간다. 모든 함수의 오류:
+// 이미 끝난 것 WrongContext, sink의 CheckRecording 오류, 할당 실패, FoliageInstanceEdit의 오류.
+// 오류를 준 함수는 일부만 했을 수 있다. 한 것은 Cancel이 되돌린다.
+//
+// 수명: world와 sink를 빌린다. 스레드: World의 게임 스레드 전용이다.
+class ROCKS_FOLIAGETOOLS_API FoliageBaseEdit {
+public:
+    static Result<FoliageBaseEdit> Begin(World& world, FoliageChangeSink& sink) noexcept;
+
+    FoliageBaseEdit(FoliageBaseEdit&& other) noexcept;
+    FoliageBaseEdit& operator=(FoliageBaseEdit&&) = delete;
+    FoliageBaseEdit(const FoliageBaseEdit&) = delete;
+    FoliageBaseEdit& operator=(const FoliageBaseEdit&) = delete;
+    ~FoliageBaseEdit() noexcept;
+
+    // 바닥마다 저장된 변환에서 지금 변환까지 식생을 옮기고 저장된 변환을 고친다. 밑동이 바닥의 같은
+    // 점에 남고 식생의 크기는 그대로다. 저장된 변환이나 지금 변환의 배율이 0에 가까운 바닥은 식생도
+    // 줄도 그대로 둔다. 배율이 돌아오면 처음부터의 차이로 맞는다.
+    Result<void> Move(Span<const FoliageBaseMove> moves) noexcept;
+
+    // 바닥이 지워졌다. 위의 식생을 지우고 줄을 비운다. 식생의 Actor도 지운다.
+    Result<void> Remove(Span<const FoliageRowKey> rows) noexcept;
+
+    // 자리에 맞는 칸으로 옮기고 기록한 뒤 끝낸다. FoliageInstanceEdit::Finish와 같다.
+    Result<bool> Finish(Array<FoliageKeyChange>& keys) noexcept;
+
+    // 모두 되돌리고 끝낸다. 이미 끝났으면 아무것도 하지 않는다.
+    void Cancel() noexcept;
+
+private:
+    explicit FoliageBaseEdit(UniquePtr<FoliageEditState>&& state) noexcept;
+
+    // 고치기 전마다 부른다. 기록할 수 없게 되었으면 취소한다.
+    Result<void> CheckOpen() noexcept;
+
+    // 끝났으면 비어 있다.
+    UniquePtr<FoliageEditState> state_;
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

@@ -3,7 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "FoliageInstanceEditState.h"
+#include "FoliageEditState.h"
 
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
@@ -71,8 +71,8 @@ Result<uint32> CopyFoliageBlockType(World& world, ObjectHandle from, uint32 bloc
 
 } // namespace
 
-Result<ObjectHandle> FoliageInstanceEdit::State::CellBeside(const Cell& from,
-                                                            const IntVec2& number) noexcept {
+Result<ObjectHandle> FoliageEditState::CellBeside(const Cell& from,
+                                                  const IntVec2& number) noexcept {
     // 만든 칸을 적을 자리를 먼저 잡는다. 적지 못하면 취소할 때 지울 수 없다.
     if (auto reserved = spawnedCells.TryReserve(spawnedCells.Size() + 1); !reserved) {
         return Result<ObjectHandle>::Failure(reserved.Error());
@@ -103,9 +103,9 @@ Result<ObjectHandle> FoliageInstanceEdit::State::CellBeside(const Cell& from,
         actor.Value(), [](const FoliageCellActor& cell) noexcept { return cell.FoliageHandle(); });
 }
 
-Result<void> FoliageInstanceEdit::State::CrossCells() noexcept {
+Result<void> FoliageEditState::CrossCells() noexcept {
     Array<Crossing> crossings(FoliageAllocator());
-    for (usize index = 0; index < targets.Size(); ++index) {
+    for (usize index = 0; canCrossCells && index < targets.Size(); ++index) {
         const Target& target = targets[index];
         const Cell& cell = cells[target.cell];
         if (!cell.isInPlace || target.now == target.before) {
@@ -165,7 +165,7 @@ Result<void> FoliageInstanceEdit::State::CrossCells() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> FoliageInstanceEdit::State::CrossTo(Span<const Crossing> crossings) noexcept {
+Result<void> FoliageEditState::CrossTo(Span<const Crossing> crossings) noexcept {
     using Out = Result<void>;
     const Target& head = targets[crossings[0].target];
     const Cell& from = cells[head.cell];

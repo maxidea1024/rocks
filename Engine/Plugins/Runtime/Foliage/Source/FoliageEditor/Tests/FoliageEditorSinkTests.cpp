@@ -116,6 +116,42 @@ TEST(FoliageEditor_OpenStrokeKeepsItsTransaction) {
     CHECK(rig.Paint(*bench.grass, 0.0, 0.0) == BrushCount);
 }
 
+// 남의 Transaction에 든 획은 그것을 닫지 않는다. 실패하면 만든 칸만 지운다.
+TEST(FoliageEditor_JoinedStrokeLeavesTheTransactionOpen) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0);
+    EditorRig rig(bench);
+    CHECK(rig.sink.Join().Error() == ErrorCode::NotFound && !rig.sink.IsOpen());
+    {
+        editor::TransactionScope other(rig.History(), "Other");
+        REQUIRE(rig.sink.Join());
+        CHECK(rig.sink.Join().Error() == ErrorCode::Busy);
+        {
+            FoliageStroke stroke = rig.BeginStroke();
+            CHECK(stroke.Paint(*bench.grass, StrokeBench::BrushAt(0.0, 0.0)));
+            CHECK(bench.CountCells() == 4);
+            stroke.Cancel();
+        }
+
+        rig.sink.End(false);
+        CHECK(!rig.sink.IsOpen() && rig.History().IsOpen());
+        CHECK(bench.CountAll() == 0 && bench.CountCells() == 0);
+
+        REQUIRE(rig.sink.Join());
+        {
+            FoliageStroke stroke = rig.BeginStroke();
+            CHECK(stroke.Paint(*bench.grass, StrokeBench::BrushAt(0.0, 0.0)) && stroke.Finish());
+        }
+
+        rig.sink.End(true);
+        CHECK(rig.History().IsOpen());
+    }
+
+    CHECK(!rig.History().IsOpen() && rig.History().UndoCount() == 1);
+    CHECK(bench.CountAll() == BrushCount && rig.Undo());
+    CHECK(bench.CountAll() == 0 && bench.CountCells() == 0);
+}
+
 // 놓았다가 모두 지운 획은 바뀐 것이 없다. 칸도 되돌리기도 남지 않는다.
 TEST(FoliageEditor_EmptyStrokeLeavesNothing) {
     StrokeBench bench;

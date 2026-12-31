@@ -41,9 +41,13 @@ FoliageEditorWorldService::Register(editor::EditorWorldServices& services,
 }
 
 bool FoliageEditorWorldService::CanEditLevel() const noexcept {
+    return CanWriteLevel() && modes_->CanEdit();
+}
+
+bool FoliageEditorWorldService::CanWriteLevel() const noexcept {
     const editor::PanelServices* const shell = modes_ != nullptr ? modes_->Services() : nullptr;
-    return shell != nullptr && modes_->CanEdit() && shell->levels != nullptr &&
-           shell->levels->IsOpen() && !shell->levels->IsReadOnly();
+    return shell != nullptr && shell->levels != nullptr && shell->levels->IsOpen() &&
+           !shell->levels->IsReadOnly();
 }
 
 void FoliageEditorWorldService::SetPackagesListener(
@@ -62,8 +66,21 @@ Result<void> FoliageEditorWorldService::Open(World& world,
         return Result<void>::Failure(selection.Error());
     }
 
-    auto opened =
-        worlds_.TryPushBack(FoliageEditorWorld{&world, &history, Move(selection.Value())});
+    auto follower = UniquePtr<FoliageBaseFollower>::TryMake(
+        FoliageAllocator(), world, history, selection.Value(),
+        Delegate<bool()>::CreateRaw(this, &FoliageEditorWorldService::CanWriteLevel));
+    if (!follower) {
+        return Result<void>::Failure(follower.Error());
+    }
+
+    if (auto attached = follower.Value()->Attach(); !attached) {
+        return attached;
+    }
+
+    auto opened = worlds_.TryPushBack(FoliageEditorWorld{.world = &world,
+                                                         .history = &history,
+                                                         .selection = Move(selection.Value()),
+                                                         .bases = Move(follower.Value())});
     isSuspended_ = false;
     pieces_.Reset();
     return opened;

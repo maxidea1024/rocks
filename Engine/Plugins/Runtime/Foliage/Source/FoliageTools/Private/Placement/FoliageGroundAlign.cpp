@@ -4,12 +4,26 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
 #include <Foliage/Cells/FoliageInstance.h>
 #include <FoliageTools/Placement/FoliagePaintType.h>
 #include <FoliageTools/Placement/FoliagePlacementRules.h>
 #include <FoliageTools/Surface/FoliageSurfaceTracer.h>
 
 namespace rocks {
+
+Quatd FoliageNormalRotation(const Vec3d& normal, float maxAngle) noexcept {
+    Rotator<double> align = Rotator<double>::FromDirection(normal);
+    // 메시는 X가 아니라 위쪽 축을 따라 만들어져 있다.
+    align.pitch = Rotator<double>::NormalizeAxis(align.pitch - 90.0);
+    if (maxAngle > 0.0f) {
+        const double limit = static_cast<double>(maxAngle);
+        align.pitch = math::Clamp(align.pitch, -limit, limit);
+    }
+
+    return align.ToQuaternion();
+}
 
 Result<Vec3d> FoliageGroundNormal(const FoliagePaintType& type, FoliageSurfaceTracer& tracer,
                                   const FoliageSurfaceQuery& query, const FoliageSurfaceHit& hit,

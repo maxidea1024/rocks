@@ -6,7 +6,7 @@
 
 #include "../Placement/FoliageGroundAlign.h"
 #include "../Surface/FoliageBaseNumber.h"
-#include "FoliageInstanceEditState.h"
+#include "FoliageEditState.h"
 
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
@@ -55,7 +55,7 @@ private:
 } // namespace
 
 Result<FoliageSnapOutcome>
-FoliageInstanceEdit::State::Snap(Span<const FoliagePaintType* const> types) noexcept {
+FoliageEditState::Snap(Span<const FoliagePaintType* const> types) noexcept {
     using Out = Result<FoliageSnapOutcome>;
     FoliageSnapOutcome outcome;
     FoliageSurfaceTracer tracer(world);
@@ -97,9 +97,8 @@ FoliageInstanceEdit::State::Snap(Span<const FoliagePaintType* const> types) noex
     return Out::Success(outcome);
 }
 
-Result<bool> FoliageInstanceEdit::State::SnapOne(const FoliagePaintType& type,
-                                                 FoliageSurfaceTracer& tracer,
-                                                 Target& target) noexcept {
+Result<bool> FoliageEditState::SnapOne(const FoliagePaintType& type, FoliageSurfaceTracer& tracer,
+                                       Target& target) noexcept {
     using Out = Result<bool>;
     const Cell& cell = cells[target.cell];
     const Vec3d position = cell.place.TransformPoint(Vec3d(target.now.position));

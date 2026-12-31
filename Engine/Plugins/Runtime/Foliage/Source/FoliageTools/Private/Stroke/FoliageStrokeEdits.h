@@ -15,13 +15,13 @@
 #include <Foliage/FoliageType.h>
 #include <FoliageTools/Search/FoliageFoundInstance.h>
 #include <FoliageTools/Search/FoliageInstanceKey.h>
+#include <FoliageTools/Search/FoliageRowKey.h>
 #include <FoliageTools/Stroke/FoliageBaseChange.h>
 #include <FoliageTools/Stroke/FoliageBlockChange.h>
 #include <Object/ObjectHandle.h>
 #include <Object/SoftObjectRef.h>
 #include <Meta/TypeSchema.h>
 
-#include "FoliageRowKey.h"
 #include "FoliageStrokeActors.h"
 
 namespace rocks {

@@ -61,6 +61,10 @@ public:
     // 지금 열린 레벨을 고칠 수 있는지다. Tryout 중이거나 읽기 전용이면 거짓이다.
     bool CanEditLevel() const noexcept;
 
+    // 지금 열린 레벨에 쓸 수 있는지다. CanEditLevel과 달리 Tryout 중에도 참이다. "시뮬레이션 결과
+    // 남기기"는 Tryout 중에 편집 World의 바위를 옮긴다.
+    bool CanWriteLevel() const noexcept;
+
     // 에셋 패키지가 바뀔 때마다 부를 함수다. 빈 목록이면 무엇이 바뀌었는지 모른다. 켜진 모드가 하나
     // 달고, 끝날 때 빈 것을 준다.
     void SetPackagesListener(Delegate<void(Span<const AssetId>)>&& listener) noexcept;

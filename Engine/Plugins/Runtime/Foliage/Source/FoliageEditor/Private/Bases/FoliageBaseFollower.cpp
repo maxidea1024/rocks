@@ -1,0 +1,265 @@
+#include "FoliageBaseFollower.h"
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../FoliageEditorLog.h"
+#include "../Selection/FoliageSelectionStep.h"
+#include "../Transactions/FoliageEditorSink.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Foliage/Cells/FoliageCellComponent.generated.h>
+#include <Foliage/Cells/FoliageCellComponent.h>
+#include <FoliageTools/Edit/FoliageBaseEdit.h>
+#include <FoliageTools/Edit/FoliageKeyChange.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
+#include <World/World.h>
+
+namespace rocks {
+
+namespace {
+
+// 부모를 바꾸면 월드 변환을 다시 계산해 끝자리가 달라진다. 이만큼은 움직이지 않은 것이다.
+constexpr double FoliageBaseMoveTolerance = 1.0e-3;
+constexpr double FoliageBaseTurnTolerance = 1.0e-7;
+
+bool HasFoliageBaseMoved(const Transform& before, const Transform& after) noexcept {
+    const Quatd& from = before.rotation;
+    const Quatd& to = after.rotation;
+    const auto isTurned = [&](double sign) noexcept {
+        return math::Abs(from.x - to.x * sign) > FoliageBaseTurnTolerance ||
+               math::Abs(from.y - to.y * sign) > FoliageBaseTurnTolerance ||
+               math::Abs(from.z - to.z * sign) > FoliageBaseTurnTolerance ||
+               math::Abs(from.w - to.w * sign) > FoliageBaseTurnTolerance;
+    };
+    // q와 -q는 같은 회전이다.
+    return (after.translation - before.translation).Length() > FoliageBaseMoveTolerance ||
+           (after.scale - before.scale).Length() > FoliageBaseTurnTolerance ||
+           (isTurned(1.0) && isTurned(-1.0));
+}
+
+} // namespace
+
+FoliageBaseFollower::FoliageBaseFollower(World& world, editor::TransactionHistory& history,
+                                         SharedPtr<FoliageSelectionState> selection,
+                                         Delegate<bool()>&& canWrite) noexcept
+    : world_(world), history_(history), selection_(Move(selection)), canWrite_(Move(canWrite)) {
+}
+
+FoliageBaseFollower::~FoliageBaseFollower() {
+    history_.RemoveClosingListener(*this);
+    history_.RemoveListener(*this);
+}
+
+Result<void> FoliageBaseFollower::Attach() noexcept {
+    if (auto listened = history_.AddListener(*this); !listened) {
+        return listened;
+    }
+
+    auto closing = history_.AddClosingListener(*this, editor::TransactionClosingOrder::Follow);
+    if (!closing) {
+        history_.RemoveListener(*this);
+    }
+
+    return closing;
+}
+
+void FoliageBaseFollower::OnTransactionEvent(const editor::TransactionEvent& event) noexcept {
+    if (event.kind != editor::TransactionEventKind::Started) {
+        return;
+    }
+
+    // 앞서 미룬 이동은 이 Transaction의 것이 아니다.
+    world_.FlushDeferredEditEffects();
+    auto refreshed = index_.Refresh(world_);
+    isReady_ = refreshed.IsOk();
+    if (!refreshed) {
+        Log::Warning(LogFoliageEditor,
+                     "Foliage will not follow the objects moved by this edit: {Error}",
+                     ErrorCodeName(refreshed.Error()));
+    }
+}
+
+void FoliageBaseFollower::OnTransactionClosing(editor::TransactionHistory& history,
+                                               uint64 id) noexcept {
+    (void)history;
+    (void)id;
+    if (!isReady_ || index_.Cells().IsEmpty() || !canWrite_.Execute()) {
+        return;
+    }
+
+    isReady_ = false;
+    HashSet<ObjectHandle> touched(FoliageAllocator());
+    FoliageBasePlan plan;
+    auto followed = CollectTouched(touched);
+    if (followed && !touched.IsEmpty()) {
+        const bool isDragging = history_.OpenEditCount() > 0;
+        if (!isDragging) {
+            world_.FlushDeferredEditEffects();
+        }
+
+        followed = Plan(touched, plan);
+        if (followed && !plan.IsEmpty()) {
+            // 끌기가 끝나지 않았으면 값이 아직 정해지지 않았고 구조 단계도 기록할 수 없다.
+            followed = isDragging ? Result<void>::Failure(ErrorCode::Busy) : Run(plan);
+        }
+    }
+
+    if (!followed) {
+        Log::Warning(LogFoliageEditor,
+                     "Foliage could not follow the objects moved by an edit: {Error}",
+                     ErrorCodeName(followed.Error()));
+    }
+}
+
+Result<void> FoliageBaseFollower::CollectTouched(HashSet<ObjectHandle>& out) const noexcept {
+    Array<ObjectHandle> objects(FoliageAllocator());
+    if (auto listed = history_.CollectOpenObjects(objects); !listed) {
+        return listed;
+    }
+
+    for (ObjectHandle object : objects) {
+        // 컴포넌트의 바깥은 Actor이고, 그 바깥은 Level이다.
+        while (!object.IsNull() && !out.Contains(object)) {
+            if (auto added = out.Add(object); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            auto outer = world_.Objects().GetOuter(world_.Access(), object);
+            object = outer ? outer.Value() : ObjectHandle{};
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool FoliageBaseFollower::IsTouched(ObjectHandle component,
+                                    const HashSet<ObjectHandle>& touched) const noexcept {
+    while (!component.IsNull()) {
+        ObjectHandle owner;
+        ObjectHandle parent;
+        (void)world_.With<SceneComponent>(component, [&](const SceneComponent& value) noexcept {
+            owner = value.GetOwner();
+            parent = value.Parent();
+        });
+        if (touched.Contains(component) || touched.Contains(owner)) {
+            return true;
+        }
+
+        component = parent;
+    }
+
+    return false;
+}
+
+Result<void> FoliageBaseFollower::Plan(const HashSet<ObjectHandle>& touched,
+                                       FoliageBasePlan& out) noexcept {
+    for (const FoliageBaseCell& cell : index_.Cells()) {
+        Transform place;
+        uint64 revision = 0;
+        auto read = world_.With<FoliageCellComponent>(
+            cell.component, [&](const FoliageCellComponent& value) noexcept {
+                place = value.WorldTransformOrComponents();
+                revision = value.BasesRevision();
+            });
+        // 지워진 칸과, 이 Transaction이 바닥 표를 고친 칸이다. 뒤의 것은 번호가 바뀌었을 수 있고,
+        // 고친 쪽이 이미 지금 자리에 맞춰 놓았다.
+        if (!read || revision != cell.revision) {
+            continue;
+        }
+
+        const bool hasCellMoved = HasFoliageBaseMoved(cell.place, place);
+        for (const FoliageBaseStart& base : cell.bases) {
+            if (base.component.IsNull()) {
+                continue;
+            }
+
+            if (auto planned = PlanBase(cell, base, hasCellMoved, touched, out); !planned) {
+                return planned;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FoliageBaseFollower::PlanBase(const FoliageBaseCell& cell,
+                                           const FoliageBaseStart& base, bool hasCellMoved,
+                                           const HashSet<ObjectHandle>& touched,
+                                           FoliageBasePlan& out) noexcept {
+    const FoliageRowKey row{cell.component, base.row};
+    ObjectHandle component = base.component;
+    Transform now;
+    const auto read = [&]() noexcept {
+        return static_cast<bool>(
+            world_.With<SceneComponent>(component, [&now](const SceneComponent& value) noexcept {
+                now = value.WorldTransformOrComponents();
+            }));
+    };
+    if (!read()) {
+        auto found = FoliageBaseIndex::FindComponent(world_, cell, base.row);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        component = found.Value();
+        if (component.IsNull() || !read()) {
+            const bool isDeleted = touched.Contains(base.component) || touched.Contains(base.owner);
+            return isDeleted ? out.gone.TryPushBack(row) : Result<void>::Success();
+        }
+    }
+
+    if (!HasFoliageBaseMoved(base.place, now) || !IsTouched(component, touched)) {
+        return Result<void>::Success();
+    }
+
+    return out.moves.TryPushBack(FoliageBaseMove{row, now, hasCellMoved});
+}
+
+Result<void> FoliageBaseFollower::Run(const FoliageBasePlan& plan) noexcept {
+    FoliageEditorSink sink(history_, world_);
+    sink.SetLevelEditable(true);
+    if (auto joined = sink.Join(); !joined) {
+        return joined;
+    }
+
+    Array<FoliageKeyChange> changes(FoliageAllocator());
+    {
+        auto edit = FoliageBaseEdit::Begin(world_, sink);
+        if (!edit) {
+            return Result<void>::Failure(edit.Error());
+        }
+
+        if (auto moved = edit.Value().Move(plan.moves.View()); !moved) {
+            return moved;
+        }
+
+        if (auto removed = edit.Value().Remove(plan.gone.View()); !removed) {
+            return removed;
+        }
+
+        if (auto finished = edit.Value().Finish(changes); !finished) {
+            return Result<void>::Failure(finished.Error());
+        }
+    }
+
+    sink.End(true);
+    if (changes.IsEmpty() || selection_->current.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 칸을 넘은 식생은 번호가 바뀌었다.
+    auto renamed = selection_->current.Renamed(changes.View());
+    return renamed ? FoliageSelectionStep::Change(history_, selection_, Move(renamed.Value()))
+                   : Result<void>::Failure(renamed.Error());
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

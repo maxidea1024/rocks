@@ -63,6 +63,21 @@ Result<void> FoliageEditorSink::Begin(StringView title) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> FoliageEditorSink::Join() noexcept {
+    if (IsOpen()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!history_.IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    id_ = history_.OpenId();
+    isJoined_ = true;
+    isDiscarded_ = false;
+    return Result<void>::Success();
+}
+
 void FoliageEditorSink::End(bool isKept) noexcept {
     if (!IsOpen()) {
         return;
@@ -71,6 +86,11 @@ void FoliageEditorSink::End(bool isKept) noexcept {
     DropPrepared();
     const uint64 id = id_;
     id_ = 0;
+    if (isJoined_) {
+        isJoined_ = false;
+        return;
+    }
+
     history_.ReleaseHold();
     if (isKept && !isDiscarded_) {
         if (auto ended = history_.End(id); !ended) {
@@ -118,9 +138,30 @@ Result<ObjectHandle> FoliageEditorSink::SpawnCell(World& world,
         editor::SpawnPrepare{&PrepareRecordedFoliageCell, &filled});
 }
 
-void FoliageEditorSink::Discard(World&, Span<const ObjectHandle>) noexcept {
+void FoliageEditorSink::Discard(World& world, Span<const ObjectHandle> actors) noexcept {
     DropPrepared();
     isDiscarded_ = true;
+    if (!isJoined_) {
+        return;
+    }
+
+    Array<ObjectHandle> present(FoliageAllocator());
+    auto done = present.TryReserve(actors.Size());
+    for (usize index = 0; done && index < actors.Size(); ++index) {
+        if (world.GetActorLevel(actors[index])) {
+            (void)present.TryPushBack(actors[index]);
+        }
+    }
+
+    if (done && !present.IsEmpty()) {
+        done = editor::DestroyActorsRecorded(history_, world, present.View());
+    }
+
+    if (!done) {
+        Log::Error(LogFoliageEditor,
+                   "Actors made by a failed foliage edit could not be removed: {Error}",
+                   ErrorCodeName(done.Error()));
+    }
 }
 
 Result<void> FoliageEditorSink::Prepare(World& world, Array<FoliageBlockChange>&& changes,

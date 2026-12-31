@@ -17,17 +17,27 @@
 #include <Core/Text/Name.h>
 #include <Foliage/Cells/FoliageInstance.h>
 #include <Foliage/FoliageAllocator.h>
-#include <FoliageTools/Edit/FoliageInstanceEdit.h>
+#include <FoliageTools/Edit/FoliageBaseMove.h>
+#include <FoliageTools/Edit/FoliageEditDelta.h>
+#include <FoliageTools/Edit/FoliageKeyChange.h>
+#include <FoliageTools/Edit/FoliageSnapOutcome.h>
+#include <FoliageTools/Search/FoliageInstanceKey.h>
 #include <FoliageTools/Search/FoliageInstanceSearch.h>
+#include <FoliageTools/Search/FoliageRowKey.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
 #include <Object/SoftObjectRef.h>
 
 namespace rocks {
 
+class FoliageChangeSink;
+class FoliagePaintType;
 class FoliageSurfaceTracer;
+class World;
 
-struct FoliageInstanceEdit::State {
+// 이미 놓은 식생을 고치는 명령 하나의 상태다. FoliageInstanceEdit(고른 것)과 FoliageBaseEdit(바닥을
+// 따라가는 것)이 쓴다.
+struct FoliageEditState {
     // 고치는 식생이 있는 칸이다.
     struct Cell {
         // FoliageCellComponent다.
@@ -69,13 +79,18 @@ struct FoliageInstanceEdit::State {
         IntVec2 number{};
     };
 
-    State(World& ownerWorld, FoliageChangeSink& changeSink) noexcept
+    FoliageEditState(World& ownerWorld, FoliageChangeSink& changeSink) noexcept
         : world(ownerWorld), sink(changeSink), search(ownerWorld), edits(ownerWorld, search),
           cellTable(ownerWorld) {
     }
 
     // keys를 읽어 targets를 칸, 묶음, 식생 번호의 차례로 채운다.
     Result<void> Collect(Span<const FoliageInstanceKey> wanted) noexcept;
+    // cells[cell]에서 바닥이 rows에 있는 식생을 targets에 더한다. 이미 있는 것은 그대로다. 다 더한
+    // 뒤 SortTargets를 부른다.
+    Result<void> CollectRows(usize cell, const HashSet<FoliageRowKey>& rows) noexcept;
+    // targets를 칸, 묶음, 식생 번호의 차례로 놓는다.
+    void SortTargets() noexcept;
     // component의 칸을 찾고, 처음이면 읽는다. 칸이 없으면 cells의 수다.
     Result<usize> FindOrReadCell(ObjectHandle component) noexcept;
     // first가 든 묶음이다.
@@ -84,11 +99,21 @@ struct FoliageInstanceEdit::State {
     Result<void> Move(const FoliageEditDelta& delta) noexcept;
     // group의 식생을 values의 값으로 바꾼다. values는 targets의 차례다.
     Result<void> SetGroup(const Group& group, Span<const FoliageInstance> values) noexcept;
+    // 모든 식생을 values의 값으로 바꾼다.
+    Result<void> SetAll(Span<const FoliageInstance> values) noexcept;
     Result<void> Duplicate() noexcept;
     // 묶음의 식생이 놓은 Actor의 클래스다. 하나도 없으면 0이다.
     TypeId ActorClassOf(const Group& group) noexcept;
     Result<void> Remove() noexcept;
     Result<FoliageSnapOutcome> Snap(Span<const FoliagePaintType* const> types) noexcept;
+    // --- FoliageBaseEdit의 일이다. 규칙은 그쪽에 있다.
+    Result<void> MoveBases(Span<const FoliageBaseMove> moves) noexcept;
+    Result<void> RemoveBases(Span<const FoliageRowKey> rows) noexcept;
+    // marks가 참인 식생을 지우고 targets에서 뺀다. marks는 targets의 차례다.
+    Result<void> RemoveMarked(Span<const bool> marks) noexcept;
+    // 바닥의 줄을 비운다. 위의 식생은 이미 없다.
+    Result<void> ClearBase(const FoliageRowKey& row) noexcept;
+
     // 식생 하나를 붙인다. 면이 없으면 거짓이다.
     Result<bool> SnapOne(const FoliagePaintType& type, FoliageSurfaceTracer& tracer,
                          Target& target) noexcept;
@@ -100,6 +125,9 @@ struct FoliageInstanceEdit::State {
     // from과 스트리밍 값이 같고 번호가 number인 칸이다. 없으면 만든다.
     Result<ObjectHandle> CellBeside(const Cell& from, const IntVec2& number) noexcept;
 
+    // 자리에 맞는 칸으로 옮기고 기록한다. 번호가 바뀐 식생을 keys에 담는다. 바뀐 것이 없으면
+    // 거짓이다. 거짓이거나 실패하면 부르는 쪽이 Revert한다.
+    Result<bool> Commit(Array<FoliageKeyChange>& changedKeys) noexcept;
     void Revert() noexcept;
 
     World& world;
@@ -121,6 +149,8 @@ struct FoliageInstanceEdit::State {
     bool isDuplicated = false;
     // Remove가 지운 것이 있는지다. 되돌릴 처음 값이 없으므로 그 뒤의 Move와 상관없이 바뀐 것이다.
     bool hasRemoved = false;
+    // 거짓이면 식생이 칸 밖으로 나가도 그 칸에 둔다.
+    bool canCrossCells = true;
     // 처음 값과 다르게 만들었는지다.
     bool isChanged = false;
 };

@@ -160,7 +160,7 @@ UE에 있으나 지금 넣지 않는 것:
 - 등록된 컴포넌트에 `SetInstances`로 새 묶음을 넣으면 같은 번호끼리 견줘 변환이 달라진 자리의 타일만 다시 만든다. 그래서 편집 자료가 바뀐 묶음을 다시 만들 때 인스턴스의 순서를 지킨다(식생 번호 순, 8.4절). 하나를 지우면 뒤가 모두 당겨지므로, 지우기에는 인스턴스 하나를 지우는 함수를 쓴다.
 - 들어가는 조건은 UE와 같다. 질의 충돌이 켜졌고 Pawn이나 Vehicle을 막아야 한다. 타입의 `navigationGeometryExport`(`WhenCollidable` 기본, `Always`, `Never`. UE `CustomNavigableGeometry`)로 바꾼다. 이 값을 `PrimitiveComponent::SetNavigationGeometryExport`에 그대로 옮긴다.
 - `Always`인 식생은 충돌이 없어도 게임의 결과(길)를 바꾼다. 그래서 충돌이 있는 식생과 같이 다룬다: 밀도 배율을 따르지 않고, 게임에서 한도 없이 바로 만들고, 전용 서버의 쿠킹에 남긴다. UE는 이런 식생도 줄이고, 편집기에서 지은 navmesh에는 그대로 둔다.
-- 알려진 한계: 갱신 방식이 `DynamicModifiersOnly`인 게임에서, navmesh가 형상을 고정한 뒤에 스트리밍으로 온 칸의 식생은 다시 짓는 tile에서 빠진다. 식생의 컴포넌트는 레벨을 편입한 다음 Tick에 생기는데, 고정에 더하는 것은 편입하는 동안 등록된 형상뿐이기 때문이다(내비게이션 5.5절). 저장한 tile에는 식생이 들어 있으므로 modifier가 바뀌지 않는 곳은 맞다. Navigation 세션에 알렸다.
+- 갱신 방식이 `DynamicModifiersOnly`인 게임에서는, 식생의 컴포넌트가 레벨을 편입한 다음 Tick에 생겨 고정된 형상에 들지 못한다. 이것은 엔진이 푼다([내비게이션 14장](../Navigation/README.ko.md), NV14): 저장할 때 편집 World에 있던 인스턴스 메시를 tile의 중간 결과에 함께 저장하므로, 다시 지은 tile에도 남는다. 식생이 지킬 것은 하나다. navmesh를 짓고 저장하는 동안 편집 World에 식생의 인스턴스 메시가 있어야 한다. NV14 전에는 다시 짓는 tile에서 식생이 빠진다. 우회하는 코드를 넣지 않는다.
 
 ## 8.7 배율
 
