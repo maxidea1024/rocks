@@ -1,3 +1,4 @@
+#include "EditorPackageReferences.h"
 #include "EditorPackageSetInternal.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -220,11 +221,13 @@ Result<void> EditorPackageSet::CheckPackageFile(AssetId id, bool writesReference
         return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
     }
 
-    const PackageUnresolvedImport* lost =
-        writesReferences ? FirstUnresolved(*info, approved) : nullptr;
-    if (lost != nullptr) {
-        return fail(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
-                    lost->target);
+    if (writesReferences) {
+        AssetDiagnostic diagnostic;
+        if (auto checked = editor_package_detail::CheckReferences(*allocator_, *registry_, Access(),
+                                                                  *info, approved, diagnostic);
+            !checked) {
+            return editor_package_detail::EditorFail<void>(failure, diagnostic);
+        }
     }
 
     if (info->unsaved) {
