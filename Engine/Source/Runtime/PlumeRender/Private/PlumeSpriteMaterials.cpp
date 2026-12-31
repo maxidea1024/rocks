@@ -72,23 +72,37 @@ int32 FindSpriteMaterialParameter(Span<const material::MaterialParameterInfo> pa
 
 // 수 binding의 성분 수다(vec2·vec3는 빈 성분을 1로 채운다 — NR:514–555).
 uint32 SpriteMaterialComponents(PlumeTypeId type) noexcept {
-    if (type == PlumeTypes::Vec2 || type == PlumeTypes::HalfVec2) {
+    if (type == PlumeTypes::Vec2) {
         return 2;
     }
 
-    if (type == PlumeTypes::Vec3 || type == PlumeTypes::HalfVec3) {
+    if (type == PlumeTypes::Vec3) {
         return 3;
     }
 
     return 4;
 }
 
-// binding 항목의 값이다(10.18.6절 — 못 읽으면 1, 위치는 LWC tile을 더한 월드 위치).
+// binding 항목의 값이다(10.18.6절 — 못 읽으면 1, 위치는 LWC tile을 더한 월드 위치이고 못 읽으면
+// tile 원점).
 Vec4 SpriteMaterialBoundValue(const PlumeSpriteMaterialSettings& settings,
                               const PlumeSpriteMaterialState& state,
                               const PlumeSpriteMaterialEntry& entry, const Vec3& lwcTile) noexcept {
     const PlumeRendererParameterValue& read = state.values[entry.read];
-    if (read.state != PlumeRendererParameterState::Value) {
+    const bool readable = read.state == PlumeRendererParameterState::Value;
+    if (entry.kind == PlumeSpriteMaterialValueKind::Position) {
+        // UE는 위치만 0으로 시작해 LWC 변환을 거친다(NR:532–541) — 못 읽으면 tile 원점, w = 1.
+        const double tile = static_cast<double>(PlumeLwcTileSize);
+        const float* p = read.floats;
+        const double x = readable ? static_cast<double>(p[0]) : 0.0;
+        const double y = readable ? static_cast<double>(p[1]) : 0.0;
+        const double z = readable ? static_cast<double>(p[2]) : 0.0;
+        return Vec4(static_cast<float>(x + lwcTile.x * tile),
+                    static_cast<float>(y + lwcTile.y * tile),
+                    static_cast<float>(z + lwcTile.z * tile), 1.0f);
+    }
+
+    if (!readable) {
         return Vec4(1.0f, 1.0f, 1.0f, 1.0f);
     }
 
@@ -96,12 +110,7 @@ Vec4 SpriteMaterialBoundValue(const PlumeSpriteMaterialSettings& settings,
     switch (entry.kind) {
     case PlumeSpriteMaterialValueKind::Scalar:
         return Vec4(f[0], 0.0f, 0.0f, 0.0f);
-    case PlumeSpriteMaterialValueKind::Position: {
-        const double tile = static_cast<double>(PlumeLwcTileSize);
-        return Vec4(static_cast<float>(static_cast<double>(f[0]) + lwcTile.x * tile),
-                    static_cast<float>(static_cast<double>(f[1]) + lwcTile.y * tile),
-                    static_cast<float>(static_cast<double>(f[2]) + lwcTile.z * tile), 1.0f);
-    }
+    case PlumeSpriteMaterialValueKind::Position:
     case PlumeSpriteMaterialValueKind::Vector:
     case PlumeSpriteMaterialValueKind::Texture:
         break;
@@ -195,7 +204,7 @@ bool MakeSpriteMaterialOverride(const PlumeRuntimeSpriteRenderer& sprite,
         }
 
         if (!SpriteMaterialTextureFits(SpriteMaterialTextureKind(desc, out.parameter), info)) {
-            if (SpriteMaterialFirstWarning(state, index, PlumeSpriteMaterialWarnedTexture)) {
+            if (SpriteMaterialFirstWarning(state, index, PlumeSpriteMaterialWarnedTextureKind)) {
                 Log::Warning(LogPlumeRender,
                              "Plume system {System} sprite renderer {Renderer} material texture "
                              "parameter {Parameter} gets a texture of another kind; the override "
@@ -258,8 +267,8 @@ Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& d
             }
         } else if (!material.user.handle.IsNull()) {
             asset = lookup.MaterialAsset(material.user.handle);
-            if (asset.IsNull() && !material.materialWarned) {
-                material.materialWarned = true;
+            if (asset.IsNull() && !material.userMaterialWarned) {
+                material.userMaterialWarned = true;
                 Log::Warning(LogPlumeRender,
                              "Plume system {System} sprite renderer {Renderer} User material "
                              "{Binding} is not a material asset; the renderer material is used",
@@ -269,8 +278,8 @@ Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& d
 
         if (asset.IsNull() && !settings.material.IsNull()) {
             asset = lookup.MaterialAsset(settings.material);
-            if (asset.IsNull() && !material.materialWarned) {
-                material.materialWarned = true;
+            if (asset.IsNull() && !material.rendererMaterialWarned) {
+                material.rendererMaterialWarned = true;
                 Log::Warning(LogPlumeRender,
                              "Plume system {System} sprite renderer {Renderer} material is not a "
                              "material asset; it is drawn with the default material",
@@ -282,6 +291,7 @@ Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& d
         (void)materials.TryPushBack(SceneMaterialRef(asset));
         for (usize index = 0; index < settings.entries.Size(); ++index) {
             const PlumeSpriteMaterialEntry& entry = settings.entries[index];
+            material.textureAssets[index] = AssetId();
             material.textureSlots[index] = -1;
             if (entry.kind != PlumeSpriteMaterialValueKind::Texture) {
                 continue;
@@ -312,6 +322,7 @@ Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& d
                 continue;
             }
 
+            material.textureAssets[index] = texture;
             material.textureSlots[index] = static_cast<int32>(textures.Size());
             if (auto pushed = textures.TryPushBack(texture); !pushed) {
                 return pushed;
@@ -320,6 +331,27 @@ Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& d
     }
 
     return Result<void>::Success();
+}
+
+void PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState> states,
+                                       Span<const AssetId> sent) noexcept {
+    for (PlumeRendererState& state : states) {
+        PlumeSpriteMaterialState& material = state.material;
+        for (usize index = 0; index < material.textureSlots.Size(); ++index) {
+            material.textureSlots[index] = -1;
+            const AssetId texture = material.textureAssets[index];
+            if (texture.IsNull()) {
+                continue;
+            }
+
+            for (usize slot = 0; slot < sent.Size(); ++slot) {
+                if (sent[slot] == texture) {
+                    material.textureSlots[index] = static_cast<int32>(slot);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 bool PlumeSpriteMaterialBlend(const MaterialRenderInfo& info, BlendMode& out) noexcept {

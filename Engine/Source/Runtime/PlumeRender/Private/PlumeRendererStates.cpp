@@ -80,12 +80,13 @@ bool BuildSpriteMaterialState(const PlumeSpriteMaterialSettings& settings, uint3
         !out.valueUserIndices.TryResize(settings.values.Count()) ||
         !out.objects.TryResize(settings.objects.Count()) ||
         !out.objectUserIndices.TryResize(settings.objects.Count()) ||
-        !out.textureSlots.TryResize(entries) || !out.parameters.TryResize(entries) ||
-        !out.flags.TryResize(entries)) {
+        !out.textureAssets.TryResize(entries) || !out.textureSlots.TryResize(entries) ||
+        !out.parameters.TryResize(entries) || !out.flags.TryResize(entries)) {
         return false;
     }
 
     for (usize index = 0; index < entries; ++index) {
+        out.textureAssets[index] = AssetId();
         out.textureSlots[index] = -1;
         out.parameters[index] = -1;
         out.flags[index] = 0;

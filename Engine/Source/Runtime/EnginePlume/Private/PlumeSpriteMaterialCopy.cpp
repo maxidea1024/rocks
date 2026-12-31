@@ -20,13 +20,13 @@ namespace rocks {
 
 namespace {
 
-// binding 타입의 값 종류다(UE NR:509–578의 타입 사슬). 사슬 밖 타입이면 거짓이다.
+// binding 타입의 값 종류다(UE NR:509–578의 타입 사슬). 사슬 밖 타입(Half 계열 포함 — UE 사슬에
+// 없다)이면 거짓이다.
 bool SpriteMaterialKindOf(PlumeTypeId type, PlumeSpriteMaterialValueKind& kind) noexcept {
-    if (type == PlumeTypes::Float || type == PlumeTypes::Half) {
+    if (type == PlumeTypes::Float) {
         kind = PlumeSpriteMaterialValueKind::Scalar;
     } else if (type == PlumeTypes::Vec2 || type == PlumeTypes::Vec3 || type == PlumeTypes::Vec4 ||
-               type == PlumeTypes::Color || type == PlumeTypes::HalfVec2 ||
-               type == PlumeTypes::HalfVec3 || type == PlumeTypes::HalfVec4) {
+               type == PlumeTypes::Color) {
         kind = PlumeSpriteMaterialValueKind::Vector;
     } else if (type == PlumeTypes::Position) {
         kind = PlumeSpriteMaterialValueKind::Position;

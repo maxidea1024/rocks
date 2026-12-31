@@ -1,6 +1,10 @@
 #include "PlumeSpriteBatchSupport.h"
 
+#include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/InitializerList.h>
+#include <Object/ObjectRegistry.h>
+#include <Plume/PlumeModule.h>
+#include <Plume/PlumeSystem.generated.h>
 #include <GraphicsTypes/TextureDimension.h>
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
@@ -17,6 +21,10 @@
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 #include <TestSupport/Test.h>
+
+#include "../Private/PlumeSpriteMaterials.h"
+
+#include <string.h>
 
 // PU6c4 Sprite 머티리얼 시험이다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.6·
 // 10.18.9절): 머티리얼 칸이 준비될 때까지 묶음이 없고, 준비 실패는 엔진 기본 머티리얼로 그린다.
@@ -42,6 +50,10 @@ constexpr AssetId SpriteMaterialB{Guid{0x504c534d41540000ull, 2}};
 constexpr AssetId SpriteMask{Guid{0x504c535458000000ull, 3}};
 constexpr uint32 MaskWidth = 64;
 constexpr uint32 MaskHeight = 32;
+// 칸 번호 다시 찾기 시험의 다른 텍스처다.
+constexpr AssetId SpriteNoise{Guid{0x504c535458000000ull, 4}};
+// quiet NaN의 float bit다.
+constexpr uint32 MaterialNaNBits = 0x7FC00000u;
 
 // 시험 문구(PlumeRender·EnginePlume 경고 그대로)다.
 constexpr const char* MissingParameterWarning =
@@ -53,6 +65,9 @@ constexpr const char* UserNotMaterialWarning =
 constexpr const char* TextureKindWarning =
     "Plume system {System} sprite renderer {Renderer} material texture parameter {Parameter} gets "
     "a texture of another kind; the override is not applied";
+constexpr const char* NonFiniteWarning =
+    "Plume system {System} sprite renderer {Renderer} material parameter {Parameter} value is not "
+    "finite; the override is not applied";
 constexpr const char* IgnoredBindingWarning =
     "Plume sprite renderer {Renderer} material parameter {Parameter} binding {Variable} is "
     "ignored: {Reason}";
@@ -133,7 +148,6 @@ void UseMaterialSystem(PlumeSceneRig& rig) noexcept {
     rig.source.options.spawnInfo = true;
     rig.source.AddUserInt("User.SpawnCount", MaterialSpawnPerTick);
     rig.source.AddUserInt("User.SpawnGroup", 0);
-    rig.source.AddUser("User.Glow", PlumeTypeRegistry::Name(PlumeTypes::Material), {});
     const float strength = 3.0f;
     rig.source.AddUser(
         "User.Strength", PlumeTypeRegistry::Name(PlumeTypes::Float),
@@ -141,11 +155,84 @@ void UseMaterialSystem(PlumeSceneRig& rig) noexcept {
     const float tint[2] = {0.25f, 0.5f};
     rig.source.AddUser("User.Tint", PlumeTypeRegistry::Name(PlumeTypes::Vec2),
                        Span<const uint8>(reinterpret_cast<const uint8*>(tint), sizeof(tint)));
-    const float spot[3] = {};
+    // 위치 저장 값은 double 셋이다(PlumeParameterArchive).
+    const double spot[3] = {};
     rig.source.AddUser("User.Spot", PlumeTypeRegistry::Name(PlumeTypes::Position),
                        Span<const uint8>(reinterpret_cast<const uint8*>(spot), sizeof(spot)));
     rig.source.AddUserInt("User.Count", 7);
 }
+
+// 객체 User 선언(User.Glow — Material)이 든 시스템을 에셋 Registry 안에 둔다. 저장 형식은 객체
+// 선언마다 userParameterObjects 원소가 있어야 하는데 그 배열은 Registry로만 채운다
+// (EnginePlumeObjectScene.h와 같은 길). rig의 손 조립 User 선언을 옮긴 뒤 Glow(기본 객체 없음)를
+// 더하고 rig가 그것으로 실행 데이터를 만들게 한다. rig보다 먼저 선언한다(Begin 동안 살아 있어야
+// 한다).
+struct MaterialSystemHost {
+    bool Attach(PlumeSceneRig& rig) noexcept {
+        if (!env.Ready() || !RegisterPlumeTypes(env.modules).IsOk()) {
+            return false;
+        }
+
+        ObjectRegistry& registry = *env.source;
+        auto made = NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(PackageId),
+                               PackageKind::Editor);
+        if (!made) {
+            return false;
+        }
+
+        package = made.Value().Handle();
+        packageRoot = Move(made.Value());
+        system = asset_test::Make<Asset>(registry, TypeIdOf<PlumeSystem>(), package, "");
+        if (system.IsNull()) {
+            return false;
+        }
+
+        auto glowName = rig.source.names.TryIntern("User.Glow");
+        auto glowType = rig.source.names.TryIntern(PlumeTypeRegistry::Name(PlumeTypes::Material));
+        if (!glowName || !glowType) {
+            return false;
+        }
+
+        const bool filled =
+            asset_test::WithBorrow<PlumeSystem>(registry, system, [&](PlumeSystem& value) noexcept {
+                value.determinism = rig.source.system.determinism;
+                value.randomSeed = rig.source.system.randomSeed;
+                for (const PlumeStoredParameter& stored : rig.source.system.userParameters) {
+                    auto added = value.userParameters.TryEmplaceBack(TestAllocator());
+                    if (!added || !added.Value()->value.TryAppend(stored.value.View())) {
+                        return false;
+                    }
+
+                    added.Value()->name = stored.name;
+                    added.Value()->type = stored.type;
+                }
+
+                auto glow = value.userParameters.TryEmplaceBack(TestAllocator());
+                if (!glow) {
+                    return false;
+                }
+
+                glow.Value()->name = glowName.Value();
+                glow.Value()->type = glowType.Value();
+                return registry
+                    .AddReference(registry.OwnerAccess(), system, value.userParameterObjects,
+                                  ObjectHandle{})
+                    .IsOk();
+            });
+        if (!filled) {
+            return false;
+        }
+
+        rig.systemOverride = asset_test::Pointer<PlumeSystem>(registry, system);
+        return rig.systemOverride != nullptr;
+    }
+
+    static constexpr uint64 PackageId = 0x9172;
+    asset_test::AssetEnv env;
+    RootRef<Package> packageRoot;
+    ObjectHandle package{};
+    ObjectHandle system{};
+};
 
 Name Intern(PlumeSceneRig& rig, StringView text) noexcept {
     auto interned = rig.source.names.TryIntern(text);
@@ -188,6 +275,10 @@ bool MakeMaterialData(PlumeSceneRig& rig, Edit&& edit, Patch&& patch) noexcept {
     PlumeSlotRenderers slots[1];
     slots[0].renderers = list;
     PlumeSystemRuntimeInput input = rig.source.Input();
+    if (rig.systemOverride != nullptr) {
+        input.system = rig.systemOverride;
+    }
+
     input.emitterRenderers = Span<const PlumeSlotRenderers>(slots, 1);
     input.renderDefaults.preciseMotionVectors = false;
     auto made = MakePlumeSystemRuntimeData(rig.source.Compiled(), input, TestAllocator());
@@ -244,8 +335,10 @@ bool SentMaterial(PlumeSceneRig& rig, ObjectHandle component, AssetId asset) noe
 // 머티리얼(null id)로 그린다.
 TEST(PlumeRender_SpriteMaterialReady) {
     SpriteMaterialLookup lookup;
+    MaterialSystemHost host;
     PlumeSceneRig rig;
     UseMaterialSystem(rig);
+    REQUIRE(host.Attach(rig));
     REQUIRE((rig.Begin() && rig.Prime()));
     rig.plumeScene->SetRenderAssetLookup(&lookup);
     REQUIRE(MakeMaterialData(rig, KeepProperties, UseRendererMaterial));
@@ -284,8 +377,10 @@ TEST(PlumeRender_SpriteMaterialUserBinding) {
     BatchLogs logs;
     LogInstallScope installed(logs.logs);
     SpriteMaterialLookup lookup;
+    MaterialSystemHost host;
     PlumeSceneRig rig;
     UseMaterialSystem(rig);
+    REQUIRE(host.Attach(rig));
     REQUIRE((rig.Begin() && rig.Prime()));
     rig.plumeScene->SetRenderAssetLookup(&lookup);
     rig.resources.Ensure(SpriteMaterialA).state = MaterialRenderState::Ready;
@@ -333,11 +428,15 @@ TEST(PlumeRender_SpriteMaterialOverrides) {
     BatchLogs logs;
     LogInstallScope installed(logs.logs);
     SpriteMaterialLookup lookup;
+    // 렌더 자원 항목이 desc를 가리키므로 rig보다 먼저 선언한다(rig가 먼저 사라진다).
+    SpriteMaterialDesc first;
+    SpriteMaterialDesc second;
+    MaterialSystemHost host;
     PlumeSceneRig rig;
     UseMaterialSystem(rig);
+    REQUIRE(host.Attach(rig));
     REQUIRE((rig.Begin() && rig.Prime()));
     rig.plumeScene->SetRenderAssetLookup(&lookup);
-    SpriteMaterialDesc first;
     REQUIRE(first.Add(rig.source.names, "Glow", material::MaterialParameterType::Scalar));
     REQUIRE(first.Add(rig.source.names, "Tint", material::MaterialParameterType::Vector));
     REQUIRE(first.Add(rig.source.names, "Spot", material::MaterialParameterType::DoubleVector));
@@ -403,7 +502,6 @@ TEST(PlumeRender_SpriteMaterialOverrides) {
     REQUIRE(rig.Accept());
 
     // 새 판: 매개변수 차례가 바뀌고 blend가 반투명 전용이다. 경고는 되풀이하지 않는다.
-    SpriteMaterialDesc second;
     REQUIRE(second.Add(rig.source.names, "Tint", material::MaterialParameterType::Vector));
     REQUIRE(second.Add(rig.source.names, "Glow", material::MaterialParameterType::Scalar));
     REQUIRE(second.Add(rig.source.names, "Spot", material::MaterialParameterType::Vector));
@@ -435,11 +533,13 @@ TEST(PlumeRender_SpriteMaterialTextures) {
     BatchLogs logs;
     LogInstallScope installed(logs.logs);
     SpriteMaterialLookup lookup;
+    SpriteMaterialDesc desc;
+    MaterialSystemHost host;
     PlumeSceneRig rig;
     UseMaterialSystem(rig);
+    REQUIRE(host.Attach(rig));
     REQUIRE((rig.Begin() && rig.Prime()));
     rig.plumeScene->SetRenderAssetLookup(&lookup);
-    SpriteMaterialDesc desc;
     REQUIRE(desc.Add(rig.source.names, "Mask", material::MaterialParameterType::Texture));
     REQUIRE(desc.Finish(BlendMode::Translucent, 0, material::MaterialTextureKind::Texture2D));
     FakeResources::Entry& entry = rig.resources.Ensure(SpriteMaterialA);
@@ -500,6 +600,76 @@ TEST(PlumeRender_SpriteMaterialTextures) {
     CHECK(ParticlesOf(frame).batches[0].overrideCount == 0);
     CHECK(logs.Count(TextureKindWarning) == 1);
     REQUIRE(rig.Accept());
+}
+
+// 유한하지 않은 값은 그 항목만 빼고 Warning 한 번이다(PUD439). 다른 항목은 그대로 싣는다.
+TEST(PlumeRender_SpriteMaterialNonFinite) {
+    BatchLogs logs;
+    LogInstallScope installed(logs.logs);
+    SpriteMaterialLookup lookup;
+    SpriteMaterialDesc desc;
+    MaterialSystemHost host;
+    PlumeSceneRig rig;
+    UseMaterialSystem(rig);
+    REQUIRE(host.Attach(rig));
+    REQUIRE((rig.Begin() && rig.Prime()));
+    rig.plumeScene->SetRenderAssetLookup(&lookup);
+    REQUIRE(desc.Add(rig.source.names, "Glow", material::MaterialParameterType::Scalar));
+    REQUIRE(desc.Add(rig.source.names, "Tint", material::MaterialParameterType::Vector));
+    REQUIRE(desc.Finish(BlendMode::Translucent));
+    FakeResources::Entry& entry = rig.resources.Ensure(SpriteMaterialA);
+    entry.state = MaterialRenderState::Ready;
+    entry.desc = &desc.desc;
+    float nan = 0.0f;
+    memcpy(&nan, &MaterialNaNBits, sizeof(nan));
+    const auto edit = [&rig, nan](PlumeSpriteRendererProperties& sprite) noexcept {
+        return AddBinding(rig, sprite, "Tint", "User.Tint", PlumeTypes::Vec2) &&
+               AddScalar(rig, sprite, "Glow", nan);
+    };
+    REQUIRE(MakeMaterialData(rig, edit, UseRendererMaterial));
+    const ObjectHandle component = StartEffect(rig);
+    REQUIRE(!component.IsNull());
+    for (uint32 frameIndex = 0; frameIndex < 2; ++frameIndex) {
+        RenderSceneFrame frame;
+        REQUIRE(rig.Frame(frame));
+        const render::RenderParticleFrame& particles = ParticlesOf(frame);
+        REQUIRE(particles.batches.Size() == 1);
+        const render::RenderParticleBatch& batch = particles.batches[0];
+        REQUIRE(batch.overrideCount == 1);
+        const render::RenderParticleMaterialOverride& tint =
+            particles.materialOverrides[batch.firstOverride];
+        CHECK(tint.parameter == 1);
+        CHECK(tint.value == Vec4(0.25f, 0.5f, 1.0f, 1.0f));
+        REQUIRE(rig.Accept());
+    }
+
+    CHECK(logs.Count(NonFiniteWarning) == 1);
+}
+
+// 장면이 새 목록을 받지 않으면 텍스처 칸 번호를 장면에 남은 목록에서 다시 찾는다. 그 목록에 없는
+// 에셋은 −1(덮지 않음)이라 다른 텍스처를 싣지 않는다.
+TEST(PlumeRender_SpriteMaterialTextureRebase) {
+    PlumeRendererState state(TestAllocator());
+    PlumeSpriteMaterialState& material = state.material;
+    REQUIRE(material.textureAssets.TryResize(3));
+    REQUIRE(material.textureSlots.TryResize(3));
+    material.textureAssets[0] = SpriteMask;
+    material.textureAssets[1] = AssetId();
+    material.textureAssets[2] = SpriteNoise;
+    for (usize index = 0; index < 3; ++index) {
+        material.textureSlots[index] = static_cast<int32>(index);
+    }
+
+    const AssetId sent[] = {SpriteNoise, SpriteMask};
+    PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState>(&state, 1),
+                                      Span<const AssetId>(sent));
+    CHECK(material.textureSlots[0] == 1);
+    CHECK(material.textureSlots[1] == -1);
+    CHECK(material.textureSlots[2] == 0);
+
+    PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState>(&state, 1), Span<const AssetId>());
+    CHECK(material.textureSlots[0] == -1);
+    CHECK(material.textureSlots[2] == -1);
 }
 
 } // namespace plume_sprite_material_tests_file

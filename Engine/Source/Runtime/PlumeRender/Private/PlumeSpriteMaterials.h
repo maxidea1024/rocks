@@ -26,13 +26,19 @@ struct PlumeSystemRuntimeData;
 // materials는 렌더러 상태 차례(칸 번호 = PlumeSpriteMaterialState::slot), textures는 상태 차례로
 // 이어 붙인 텍스처 항목 칸이다(항목마다 textureSlots에 칸 번호, 값이 없으면 −1). 머티리얼은 User
 // 값이 머티리얼이면 그것, 아니면 렌더러 material이다. 공간이 어긋난 User 값·머티리얼이나 텍스처로
-// 풀지 못한 객체는 렌더러마다 Warning 한 번이다(그 값은 쓰지 않는다). system은 경고에 쓰는 시스템
-// 이름이다. 앞 내용을 지운다. 오류: OutOfMemory.
+// 풀지 못한 객체는 렌더러(텍스처는 항목)마다 종류별 Warning 한 번이다(그 값은 쓰지 않는다).
+// system은 경고에 쓰는 시스템 이름이다. 앞 내용을 지운다. 실패하거나 장면이 목록을 받지 않으면
+// PlumeRebaseSpriteMaterialTextures로 칸 번호를 장면의 옛 목록에 맞춘다. 오류: OutOfMemory.
 Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& data,
                                                  const PlumeRenderAssetLookup& lookup,
                                                  StringView system, Span<PlumeRendererState> states,
                                                  Array<SceneMaterialRef>& materials,
                                                  Array<AssetId>& textures) noexcept;
+
+// 렌더러 상태마다 텍스처 항목 칸 번호를 sent(장면이 가진 행 텍스처 목록)에서 다시 찾는다. 항목이
+// 푼 에셋이 sent에 없으면 −1이다(덮지 않음 — 다른 텍스처를 싣지 않는다).
+void PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState> states,
+                                       Span<const AssetId> sent) noexcept;
 
 // 머티리얼 렌더 정보의 실효 blend를 out에 두고 참이다(첫 artifact의 셰이더 특성 — 장치 형식과
 // 상관없는 값). desc가 없거나 특성을 읽지 못하면 거짓이다.

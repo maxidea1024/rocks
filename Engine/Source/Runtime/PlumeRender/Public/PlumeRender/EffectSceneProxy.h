@@ -45,6 +45,8 @@ struct EffectSceneProxy {
     // 다를 때만 SetParticleResources를 다시 부른다). 비었으면 보낸 적 없음이다.
     Array<SceneMaterialRef> sentMaterials;
     Array<AssetId> sentTextures;
+    // 행 자원 모으기·보내기 실패를 알렸는가(성공하면 내린다 — 실패가 이어지는 동안 경고 한 줄).
+    bool resourcesWarned = false;
 };
 
 } // namespace rocks

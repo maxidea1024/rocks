@@ -15,7 +15,7 @@ class PlumeSpriteRendererProperties;
 // Sprite 렌더러의 머티리얼 설정을
 // 복사한다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.6절 "PU6c4 구현 모양").
 // 덮어쓰기 항목은 UE 차례(binding → scalar → vector → texture)다. 지원하지 않는 binding 타입·하위
-// 값 binding·User가 아닌 객체 binding은 항목을 빼고 렌더러마다 Warning 한 번(PUD437), static bool
+// 값 binding·User가 아닌 객체 binding은 항목을 빼고 binding마다 Warning 한 번(PUD437), static bool
 // 목록이 비지 않았으면 Warning 한 번이다(PUD438). emitterName은 "Emitter." 별명을 풀 이미터 고유
 // 이름, label은 경고에 쓰는 렌더러 이름이다. 앞 내용을 지운다. 오류: OutOfMemory, names.Acquire
 // 오류.

@@ -264,27 +264,41 @@ void PlumeSceneSubsystem::SendRendererResources(EffectSceneProxy& proxy,
     if (auto collected = PlumeCollectSpriteMaterialResources(
             *proxy.data, lookup, system, proxy.renderers.View(), materialScratch_, textureScratch_);
         !collected) {
-        Log::Warning(LogPlumeRender,
-                     "Effect component #{Slot} material resources were not gathered ({Error}); "
-                     "the previous resources are kept",
-                     proxy.component.slot, ErrorCodeName(collected.Error()));
+        // 장면은 옛 목록을 가진다. 칸 번호를 그 목록에 맞춰 다른 텍스처를 싣지 않는다.
+        PlumeRebaseSpriteMaterialTextures(proxy.renderers.View(), proxy.sentTextures.View());
+        if (!proxy.resourcesWarned) {
+            proxy.resourcesWarned = true;
+            Log::Warning(LogPlumeRender,
+                         "Effect component #{Slot} material resources were not gathered "
+                         "({Error}); the previous resources are kept",
+                         proxy.component.slot, ErrorCodeName(collected.Error()));
+        }
+
         return;
     }
 
     if (PlumeSceneSameList(materialScratch_, proxy.sentMaterials) &&
         PlumeSceneSameList(textureScratch_, proxy.sentTextures)) {
+        proxy.resourcesWarned = false;
         return;
     }
 
     if (auto set = scene_->SetParticleResources(proxy.primitive, materialScratch_.View(),
                                                 textureScratch_.View());
         !set) {
-        Log::Warning(LogPlumeRender,
-                     "Effect component #{Slot} material resources were not sent to the render "
-                     "scene ({Error}); the previous resources are kept",
-                     proxy.component.slot, ErrorCodeName(set.Error()));
+        PlumeRebaseSpriteMaterialTextures(proxy.renderers.View(), proxy.sentTextures.View());
+        if (!proxy.resourcesWarned) {
+            proxy.resourcesWarned = true;
+            Log::Warning(LogPlumeRender,
+                         "Effect component #{Slot} material resources were not sent to the render "
+                         "scene ({Error}); the previous resources are kept",
+                         proxy.component.slot, ErrorCodeName(set.Error()));
+        }
+
         return;
     }
+
+    proxy.resourcesWarned = false;
 
     // 기록이 실패하면 다음 tick에 같은 목록을 다시 보낸다(장면은 같은 목록을 그대로 받는다).
     proxy.sentMaterials.Clear();
