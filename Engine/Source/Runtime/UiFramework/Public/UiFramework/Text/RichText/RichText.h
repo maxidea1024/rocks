@@ -5,6 +5,7 @@
 #include <Localization/Text.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiCore/Styles/TextStyle.h>
+#include <UiFramework/Text/RichText/RichTextColorRange.h>
 #include <UiFramework/Text/RichText/RichTextDecorator.h>
 #include <UiFramework/Text/RichText/RichTextIconDecorator.h>
 #include <UiFramework/Text/RichText/RichTextLink.h>
@@ -165,6 +166,15 @@ public:
     //   const TextByteRange found[] = {{0, 4}, {20, 24}};
     //   (void)rich.SetHighlightRanges(found, ColorRef::FromTheme(ThemeSlot::Highlight));
     Result<void> SetHighlightRanges(Span<const TextByteRange> ranges, ColorRef color) noexcept;
+    // 원문 byte 구간마다 글자색을 덮는다(구문 색 — 27.8b절). 다시 셰이핑하지 않는다. 구간은
+    // 앞에서부터 겹치지 않아야 하고, 링크의 색은 덮지 않는다. 빈 colors는 지운다. 글을 다시
+    // 만들면(SetText·Refresh) 지워진다. 순서가 어긋나거나 원문 밖이면 InvalidArgument이고 앞의
+    // 색이 남는다.
+    //
+    // 사용 예("if x"의 if):
+    //   const RichTextColorRange colors[] = {{.begin = 0, .end = 2, .color = keyword}};
+    //   (void)rich.SetColorRanges(colors);
+    Result<void> SetColorRanges(Span<const RichTextColorRange> colors) noexcept;
     // 원문 byte 구간의 첫 보이는 줄 조각 상자다(이 요소 로컬, 줄 높이). 말줄임으로 숨었거나 아직
     // 배치하지 않았으면 비어 있다.
     Optional<Box2<float>> RangeBounds(usize begin, usize end) const noexcept;
@@ -205,6 +215,7 @@ private:
         FontStyle font{};
         Optional<ColorRef> color{};
         Optional<ColorRef> highlight{};
+        float highlightRadius = 0;
         bool underline = false;
         bool strikeThrough = false;
     };
@@ -282,8 +293,8 @@ private:
     // 창 좌표 아래 링크 번호다(보이는 클러스터의 줄 높이 상자). 없으면 MaxSize다.
     usize LinkAt(Vec2 window) const noexcept;
     void SetHoveredLink(usize link) noexcept;
-    // 기본 장식에 hover·초점 링크의 실선 밑줄과 강조 구간의 바탕을 입혀 레이블에 준다(배치는
-    // 그대로).
+    // 기본 장식에 hover·초점 링크의 실선 밑줄, 글자색 구간, 강조 구간의 바탕을 입혀 레이블에
+    // 준다(배치는 그대로).
     void UpdateDecorations() noexcept;
     // 초점 자식이 초점을 얻거나 잃었다.
     void OnLinkFocusChanged() noexcept;
@@ -355,6 +366,7 @@ private:
     // SetHighlightRanges가 준 구간과 색이다.
     Array<TextByteRange> highlights_;
     ColorRef highlightColor_{};
+    Array<RichTextColorRange> colors_;
     // 마지막으로 성공한 다시 만들기의 기본 글꼴이다(RestoreLabel이 쓴다).
     FontStyle shownFont_{};
     // 마지막으로 성공한 다시 만들기가 글꼴을 기다리는 상태였다(RestoreLabel이 쓴다).

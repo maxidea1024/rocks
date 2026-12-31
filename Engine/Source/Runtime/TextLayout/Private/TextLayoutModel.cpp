@@ -225,7 +225,7 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
     const double extent = alignmentWidth > 0 ? math::Max(0.0, alignmentWidth - horizontal)
                                              : (wrapWidth > 0 ? innerWrap : widest);
     // 줄 높이 = (최대 ascent + 최대 descent) × 배율(UE LineHeightPercentage — 마지막 줄은
-    // scaleLastLine일 때만). 남는 공간은 기준선 아래다.
+    // scaleLastLine일 때만). 남는 공간은 기준선 아래이고, centersLines면 위아래에 반씩이다.
     double y = metrics.margin.y;
     for (usize row = 0; row < lines.Size(); ++row) {
         auto& line = lines[row];
@@ -251,7 +251,8 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
         line.x = static_cast<float>(metrics.margin.x + shift);
         line.y = static_cast<float>(y);
         line.height = static_cast<float>(lineStride);
-        line.baseline = static_cast<float>(extents[row].ascent);
+        const double above = metrics.centersLines ? (lineStride - natural) * 0.5 : 0.0;
+        line.baseline = static_cast<float>(extents[row].ascent + above);
         y += lineStride;
         if (line.x != 0) {
             for (usize i = 0; i < line.visualCount; ++i) {

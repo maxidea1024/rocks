@@ -23,6 +23,9 @@ constexpr float DecorationThicknessDivisor = 16.0f;
 // UiToolkit 27.5절).
 constexpr float StrikeAscentFraction = 0.3f;
 
+// 글자 높이만 덮는 둥근 바탕이 글자의 양 끝 밖으로 내미는 폭이다(27.8c절).
+constexpr float RoundHighlightReach = 2.0f;
+
 float WrapLimit(float requested, bool automatic, float allotted) noexcept {
     if (!automatic || allotted == 0) {
         return requested;
@@ -54,6 +57,7 @@ Vec4 InkMargin(Vec2 shadowOffset, LinearColor shadowColor, const FontOutline& ou
 bool IsValidDecoration(const LabelDecoration& decor) noexcept {
     return (!decor.color || decor.color->IsValid()) &&
            (!decor.highlight || decor.highlight->IsValid()) &&
+           math::IsFinite(decor.highlightRadius) && decor.highlightRadius >= 0 &&
            math::IsFinite(decor.underlineOffset) && math::IsFinite(decor.lineThickness) &&
            decor.lineThickness >= 0 &&
            (decor.underline == LabelUnderline::None || decor.underline == LabelUnderline::Solid ||
@@ -965,15 +969,42 @@ Result<void> TextLabel::PaintHighlights(PaintList& list, const Geometry& area, i
     for (usize begin = firstIndex; begin < firstIndex + count;) {
         const auto& first = visual[line.firstVisual + begin];
         const Optional<ColorRef> highlight = decorations_[first.logicalIndex].highlight;
+        const float radius = decorations_[first.logicalIndex].highlightRadius;
+        const auto continues = [&](usize index) noexcept {
+            const LabelDecoration& next =
+                decorations_[visual[line.firstVisual + index].logicalIndex];
+            return next.highlight == highlight && next.highlightRadius == radius;
+        };
         usize end = begin + 1;
-        while (end < firstIndex + count &&
-               decorations_[visual[line.firstVisual + end].logicalIndex].highlight == highlight) {
+        while (end < firstIndex + count && continues(end)) {
             ++end;
         }
 
         const auto& last = visual[line.firstVisual + end - 1];
         const float length = last.x + last.advance - first.x;
-        if (highlight && length > 0) {
+        if (highlight && length > 0 && radius > 0) {
+            float ascent = 0;
+            float descent = 0;
+            for (usize index = begin; index < end; ++index) {
+                const text::TextCluster& cluster =
+                    clusters_[visual[line.firstVisual + index].logicalIndex];
+                const float base = baseline_ > 0 ? baseline_ : lineHeight_;
+                ascent = math::Max(ascent, cluster.hasMetrics ? cluster.ascent : base);
+                descent =
+                    math::Max(descent, cluster.hasMetrics ? cluster.descent : lineHeight_ - base);
+            }
+
+            const auto box = area.MakeChild(
+                {length + 2 * RoundHighlightReach, ascent + descent},
+                {1, 0, 0, 1, first.x - RoundHighlightReach, line.y + line.baseline - ascent}, {},
+                {});
+            const LinearColor fill = highlight->Resolve(list.Theme(), list.ColorContext());
+            const Brush brush = StyleBrush::RoundedBox(fill, radius, {}, 0)
+                                    .Resolve(list.Theme(), list.ColorContext());
+            if (auto added = list.TryAddBrush(box, brush, {1, 1, 1, 1}, layer); !added) {
+                return added;
+            }
+        } else if (highlight && length > 0) {
             const auto box =
                 area.MakeChild({length, line.height}, {1, 0, 0, 1, first.x, line.y}, {}, {});
             auto added =

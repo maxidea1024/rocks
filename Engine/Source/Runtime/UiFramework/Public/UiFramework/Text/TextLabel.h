@@ -34,6 +34,9 @@ struct LabelDecoration {
     Optional<ColorRef> color{};
     // 글자 뒤 바탕(그 줄 높이 상자)이다. 비어 있으면 없다.
     Optional<ColorRef> highlight{};
+    // 0보다 크면 바탕이 줄 높이 대신 글자의 자연 높이만 덮고, 양 끝을 조금 내밀고, 이 반경으로
+    // 둥글다(문장 안의 코드 — 27.8c절).
+    float highlightRadius = 0;
     LabelUnderline underline = LabelUnderline::None;
     bool strikeThrough = false;
     // 밑줄 위 끝의 기준선 아래 거리와 선 두께(px)다. 두께가 0이면 문단 규칙(문단 줄 아래 끝, 두께는

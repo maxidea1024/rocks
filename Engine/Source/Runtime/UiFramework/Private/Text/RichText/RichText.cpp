@@ -33,7 +33,7 @@ RichText::RichText(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
       decorators_(allocator), shownSource_(allocator), plain_(allocator), accessible_(allocator),
       altText_(allocator), resolved_(allocator), segments_(allocator), objects_(allocator),
       links_(allocator), clusterLinks_(allocator), baseDecorations_(allocator),
-      highlights_(allocator), warned_(allocator) {
+      highlights_(allocator), colors_(allocator), warned_(allocator) {
 }
 
 RichText::~RichText() noexcept {
@@ -329,6 +329,7 @@ RichText::ResolvedStyle RichText::Resolve(const RichTextRunStyle& style) const n
 
     resolved.color = style.color;
     resolved.highlight = style.highlight;
+    resolved.highlightRadius = style.highlightRadius ? *style.highlightRadius : 0.0f;
     resolved.underline = style.underline && *style.underline;
     resolved.strikeThrough = style.strikeThrough && *style.strikeThrough;
     return resolved;
@@ -961,6 +962,7 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
             LabelDecoration& decor = decorations[c];
             decor.color = style.color;
             decor.highlight = style.highlight;
+            decor.highlightRadius = style.highlightRadius;
             decor.underline = style.underline ? LabelUnderline::Solid : LabelUnderline::None;
             if (clusterLinks[c] != MaxSize) {
                 decor.underline = LabelUnderline::Dotted;
@@ -1039,6 +1041,7 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     pressedLink_ = MaxSize;
     // 강조 구간은 앞 원문의 것이다.
     highlights_.Clear();
+    colors_.Clear();
     // 선택도 지운다(레이블은 SetShapedText가 이미 지웠다 — 27.8절).
     selecting_ = false;
     selectionAnchor_ = 0;

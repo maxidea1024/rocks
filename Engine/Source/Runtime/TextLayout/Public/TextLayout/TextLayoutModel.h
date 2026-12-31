@@ -48,12 +48,16 @@ struct ROCKS_TEXTLAYOUT_API ParagraphMetrics {
     Vec4 margin{};
     float lineHeightScale = 1;
     bool scaleLastLine = true;
+    // 참이면 줄 높이 배율로 늘어난 공간을 줄의 위아래에 반씩 둔다(CSS half-leading — Docs/Design/
+    // UiToolkit 27.5a절). 글이 상자 안에서 가운데로 보인다. 거짓이면 모두 기준선 아래다(UE).
+    bool centersLines = false;
 
     bool IsValid() const noexcept;
     bool operator==(const ParagraphMetrics&) const noexcept = default;
 };
 
-// baseline은 줄 위에서 기준선까지다(줄 높이 배율의 남는 공간은 기준선 아래에 붙는다).
+// baseline은 줄 위에서 기준선까지다(줄 높이 배율의 남는 공간은 기준선 아래에 붙고, centersLines면
+// 위아래에 반씩 붙는다).
 //
 // width는 줄 끝 공백까지 모두 든 그리기 폭이다(UE FLineView::Size.X). justifyWidth는 정렬·넘침
 // 판정이 쓰는 폭이다: 줄바꿈 폭에서 나뉜 줄(soft line)은 줄 끝 공백을 뺀 폭, 강제 줄바꿈 앞 줄과

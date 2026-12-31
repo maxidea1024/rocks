@@ -246,11 +246,22 @@ void RichText::UpdateDecorations() noexcept {
     }
 
     const Span<const text::TextCluster> clusters = label_->ShapedClusters();
+    usize color = 0;
     for (usize c = 0; copied && c < decorations.Size() && c < clusters.Size(); ++c) {
         const usize start = c == 0 ? 0 : clusters[c - 1].byteEnd;
+        while (color < colors_.Size() && colors_[color].end <= start) {
+            ++color;
+        }
+
+        if (color < colors_.Size() && colors_[color].begin < clusters[c].byteEnd &&
+            clusterLinks_[c] == MaxSize) {
+            decorations[c].color = colors_[color].color;
+        }
+
         for (const TextByteRange& range : highlights_) {
             if (range.begin < clusters[c].byteEnd && start < range.end) {
                 decorations[c].highlight = highlightColor_;
+                decorations[c].highlightRadius = 0;
                 break;
             }
         }
@@ -285,6 +296,32 @@ Result<void> RichText::SetHighlightRanges(Span<const TextByteRange> ranges,
 
     highlights_ = Move(next);
     highlightColor_ = color;
+    UpdateDecorations();
+    InvalidatePaint();
+    return Result<void>::Success();
+}
+
+Result<void> RichText::SetColorRanges(Span<const RichTextColorRange> colors) noexcept {
+    usize reached = 0;
+    for (const RichTextColorRange& range : colors) {
+        if (range.begin < reached || range.begin > range.end || range.end > plain_.ByteCount() ||
+            !range.color.IsValid()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        reached = range.end;
+    }
+
+    if (colors.IsEmpty() && colors_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<RichTextColorRange> next(allocator_);
+    if (auto copied = next.TryAppend(colors); !copied) {
+        return copied;
+    }
+
+    colors_ = Move(next);
     UpdateDecorations();
     InvalidatePaint();
     return Result<void>::Success();
