@@ -119,6 +119,16 @@ void NavigationWorldSubsystem::ForgetBuiltShares(uint32 kept) noexcept {
     }
 }
 
+bool NavigationWorldSubsystem::HoldsLevelData(uint32 agents) const noexcept {
+    for (const navigation::NavLedgerLevel& entry : ledger_->levels) {
+        if (entry.HasArea() && (entry.agents & agents) != 0 && !entry.bytes.IsEmpty()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void NavigationWorldSubsystem::ForgetStreamedLevels(ObjectHandle main) noexcept {
     for (navigation::NavLedgerLevel& entry : ledger_->levels) {
         if (entry.level != main &&
@@ -129,8 +139,9 @@ void NavigationWorldSubsystem::ForgetStreamedLevels(ObjectHandle main) noexcept 
 }
 
 void NavigationWorldSubsystem::ReleaseUnusedBytes(navigation::NavLedgerLevel& entry) noexcept {
-    // 플레이 전에는 맵 설정이 아직 바뀔 수 있다. 빌린 byte는 메모리를 더 쓰지 않는다.
-    if (!playing_ || !entry.bytes.IsOwned()) {
+    // 플레이 전과 새 맵의 시작을 기다리는 동안에는 설정이 아직 바뀔 수 있다. 빌린 byte는 메모리를
+    // 더 쓰지 않는다.
+    if (!playing_ || startPending_ || !entry.bytes.IsOwned()) {
         return;
     }
 

@@ -341,7 +341,7 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
 
     AttachAdoptedLevel(level, bytes, recorded, usedData, newMap);
     if (newMap) {
-        if (!startPending_ && !UsesLevelData()) {
+        if (levelData_ && !startPending_ && !UsesLevelData()) {
             // 데이터가 있었지만 붙이지 못했다.
             RestartNextTick();
         }

@@ -20,7 +20,22 @@ constexpr const char* ChangedWalkerLayer = R"({
   "Navigation": { "supportedAgents": [ { "name": "Walker", "agent": { "radius": 50 } },
                                        { "name": "Runner", "agent": { "radius": 60 } } ] }
 })";
+constexpr const char* ChangedWalkerModifiersLayer = R"({
+  "Navigation": { "runtimeGeneration": "DynamicModifiersOnly",
+                  "supportedAgents": [ { "name": "Walker", "agent": { "radius": 50 } },
+                                       { "name": "Runner", "agent": { "radius": 60 } } ] }
+})";
 const Vec3d FloorExtent(50.0, 50.0, 50.0);
+// 다리 옆 틈에 더 놓는 바닥이다(cm). 저장한 데이터에는 없다.
+const Vec3d SidePoint(0.0, 380.0, 0.0);
+const Vec3d SideHalf(200.0, 80.0, SlabHalfZ);
+
+// byte를 쥔 데이터다(압축한 패키지처럼). 실패하면 비어 있다.
+LevelNavigationData OwnedCopy(Span<const uint8> data) noexcept {
+    Array<uint8> owned(NavigationAllocator());
+    (void)owned.TryAppend(data);
+    return LevelNavigationData::Own(Move(owned));
+}
 
 // 첫 맵을 편입하고 게임을 시작한 World다. 두 맵의 Level은 시작하기 전에 저장해 둔다.
 struct TwoMaps {
@@ -46,7 +61,13 @@ struct TwoMaps {
     }
 
     bool AdoptSecond(Span<const uint8> data) noexcept {
-        main = fixture.AdoptGraph(secondGraph.View(), ConfiguredMainOptions(data));
+        return AdoptSecondData(LevelNavigationData::Borrow(data));
+    }
+
+    bool AdoptSecondData(LevelNavigationData&& data) noexcept {
+        LevelAdoptOptions options = ConfiguredMainOptions({});
+        options.navigationData = Move(data);
+        main = fixture.AdoptGraph(secondGraph.View(), Move(options));
         return !main.IsNull();
     }
 
@@ -73,9 +94,12 @@ struct TwoMaps {
 
     // ShiftedLevel에 놓은 바닥에 name의 navmesh가 있는지다.
     bool HasShiftedFloor(StringView name) noexcept {
+        return HasFloorAt(ShiftedLevel + Vec3d(FloorCenterX, 0.0, 0.0), name);
+    }
+
+    bool HasFloorAt(const Vec3d& point, StringView name) noexcept {
         return fixture.Navigation()
-            .ProjectPoint(ShiftedLevel + Vec3d(FloorCenterX, 0.0, 0.0), FloorExtent,
-                          Named(fixture, name), nullptr)
+            .ProjectPoint(point, FloorExtent, Named(fixture, name), nullptr)
             .IsOk();
     }
 
@@ -278,6 +302,190 @@ TEST(NavMapSwitch_NewMapTurnsItsDataOnLater) {
     CHECK(!maps.HasShiftedFloor("Walker"));
     CHECK(navigation.BuildCount() == 1u);
     CHECK(warnings.Count() == 1u);
+}
+
+TEST(NavMapSwitch_LaterDataHasNoEarlierGeometry) {
+    // 위와 같되 modifier를 따라간다. 켠 agent의 tile을 다시 지을 때 앞 맵의 고정한 형상을 쓰지
+    // 않는다.
+    const Array<uint8> both = BothAgentsData();
+    REQUIRE(!both.IsEmpty());
+    TwoMaps maps(ChangedWalkerModifiersLayer, OnlyAgent("Walker"), OnlyAgent("Walker"));
+    REQUIRE(maps.ready);
+    REQUIRE(maps.AdoptFirst({}));
+    REQUIRE(maps.fixture.AddFloors(WideBridge, Vec3d::Zero(), maps.main));
+    REQUIRE(maps.fixture.AddBox(SidePoint - Vec3d(0.0, 0.0, SlabHalfZ), SideHalf, maps.main));
+    REQUIRE(maps.fixture.world->BeginPlay());
+    REQUIRE(maps.Settle());
+    REQUIRE(maps.HasFloorAt(SidePoint, "Walker"));
+    REQUIRE(maps.Leave());
+    REQUIRE(maps.AdoptSecond(both.View()));
+    REQUIRE(!SpawnOverride(*maps.fixture.world, OnlyAgent("Runner"),
+                           NavigationOverridePolicy::Append, false, maps.main)
+                 .IsNull());
+    REQUIRE(maps.Settle());
+    CHECK(maps.CrossesAs("Runner"));
+    CHECK(!maps.HasFloorAt(SidePoint, "Runner"));
+    CHECK(maps.fixture.Navigation().BuildCount() == 1u);
+}
+
+TEST(NavMapSwitch_OverrideStopsUpdatesBeforeTheStart) {
+    // 새 맵에 든 덮어쓰기가 시작하기 전에 갱신을 멈춘다. 비어 있지 않고 저장한 데이터를 쓴다.
+    const Array<uint8> both = BothAgentsData();
+    REQUIRE(!both.IsEmpty());
+    MapChoice fixed;
+    fixed.strictlyStatic = true;
+    for (const bool owned : {false, true}) {
+        TwoMaps maps(DynamicWalkerRunnerLayer, MapChoice{}, MapChoice{});
+        REQUIRE(maps.ready);
+        REQUIRE(maps.AdoptFirst({}));
+        REQUIRE(maps.fixture.AddFloors(WideBridge, ShiftedLevel, maps.main));
+        REQUIRE(maps.fixture.world->BeginPlay());
+        REQUIRE(maps.Settle());
+        REQUIRE(maps.Leave());
+        REQUIRE(maps.AdoptSecondData(owned ? OwnedCopy(both.View())
+                                           : LevelNavigationData::Borrow(both.View())));
+        REQUIRE(maps.fixture.AddFloors(WideBridge, Vec3d::Zero(), maps.main));
+        REQUIRE(!SpawnOverride(*maps.fixture.world, fixed, NavigationOverridePolicy::Override,
+                               false, maps.main)
+                     .IsNull());
+        REQUIRE(maps.Settle());
+        NavigationWorldSubsystem& navigation = maps.fixture.Navigation();
+        CHECK(navigation.RuntimeGeneration() == NavRuntimeGeneration::Static);
+        CHECK(maps.CrossesAs("Walker"));
+        CHECK(maps.CrossesAs("Runner"));
+        CHECK(!maps.HasShiftedFloor("Walker"));
+        CHECK(navigation.BuildCount() == 1u);
+        CHECK(navigation.AttachedLevelCount() == 1u);
+    }
+}
+
+TEST(NavMapSwitch_ReleasedDataIsBuiltFromGeometry) {
+    // Dynamic 맵에서 남는 레벨의 byte는 이미 놓았다. 데이터가 없는 정적인 맵으로 바꾸면 형상으로
+    // 짓는다.
+    const Array<uint8> both = BothAgentsData();
+    REQUIRE(!both.IsEmpty());
+    MapChoice fixed;
+    fixed.strictlyStatic = true;
+    TwoMaps maps(DynamicWalkerRunnerLayer, MapChoice{}, fixed);
+    REQUIRE(maps.ready);
+    REQUIRE(maps.AdoptFirst({}));
+    const ObjectHandle stays = maps.fixture.AdoptLevelData(OwnedCopy(both.View()));
+    REQUIRE(!stays.IsNull());
+    REQUIRE(maps.fixture.AddFloors(WideBridge, Vec3d::Zero(), stays));
+    REQUIRE(maps.fixture.world->BeginPlay());
+    REQUIRE(maps.Settle());
+    REQUIRE(maps.CrossesAs("Walker"));
+    REQUIRE(maps.Leave());
+    REQUIRE(maps.AdoptSecond({}));
+    REQUIRE(maps.Settle());
+    NavigationWorldSubsystem& navigation = maps.fixture.Navigation();
+    CHECK(navigation.RuntimeGeneration() == NavRuntimeGeneration::Static);
+    CHECK(maps.CrossesAs("Walker"));
+    CHECK(maps.CrossesAs("Runner"));
+    CHECK(navigation.BuildCount() == 2u);
+}
+
+TEST(NavMapSwitch_LoadedCellsOfTheEarlierMapAreLeftOut) {
+    // 앞 맵의 셀은 새 맵이 온 뒤에 내려간다. 그 바닥과 경계로 짓지 않고, 그 안의 덮어쓰기도 받지
+    // 않는다.
+    for (const char* layer : {WalkerRunnerLayer, WalkerRunnerModifiersLayer}) {
+        TwoMaps maps(layer, OnlyAgent("Walker"), OnlyAgent("Walker"));
+        REQUIRE(maps.ready);
+        REQUIRE(maps.AdoptFirst({}));
+        const ObjectHandle cell = maps.fixture.AdoptCell({}, 0);
+        REQUIRE(!cell.IsNull());
+        REQUIRE(maps.fixture.AddFloors(WideBridge, ShiftedLevel, cell));
+        REQUIRE(!SpawnOverride(*maps.fixture.world, OnlyAgent("Runner"),
+                               NavigationOverridePolicy::Append, false, cell)
+                     .IsNull());
+        REQUIRE(maps.fixture.world->BeginPlay());
+        REQUIRE(maps.Settle());
+        NavigationWorldSubsystem& navigation = maps.fixture.Navigation();
+        CHECK(navigation.IsAgentEnabled(1));
+        REQUIRE(maps.HasShiftedFloor("Walker"));
+        REQUIRE(maps.Leave());
+        REQUIRE(maps.AdoptSecond({}));
+        REQUIRE(maps.fixture.AddFloors(WideBridge, Vec3d::Zero(), maps.main));
+        REQUIRE(maps.Settle());
+        CHECK(!navigation.IsAgentEnabled(1));
+        CHECK(maps.CrossesAs("Walker"));
+        CHECK(!maps.HasShiftedFloor("Walker"));
+
+        REQUIRE(maps.fixture.world->DestroyLevel(cell));
+        REQUIRE(maps.fixture.TickAfterDestroy());
+        REQUIRE(maps.Settle());
+        CHECK(maps.CrossesAs("Walker"));
+        CHECK(!maps.HasShiftedFloor("Walker"));
+        CHECK(navigation.BuildCount() == 2u);
+    }
+}
+
+TEST(NavMapSwitch_StartsToFollowWithEarlierModifiers) {
+    // 정적인 맵에서 놓은 구멍은 담기지 않는다. modifier를 따라가는 맵으로 바꾸면 남는 레벨의 tile도
+    // 다시 지어 담는다.
+    const Array<uint8> both = BothAgentsData();
+    REQUIRE(!both.IsEmpty());
+    MapChoice fixed;
+    fixed.strictlyStatic = true;
+    TwoMaps maps(WalkerRunnerModifiersLayer, fixed, MapChoice{});
+    REQUIRE(maps.ready);
+    REQUIRE(maps.AdoptFirst({}));
+    REQUIRE(!maps.fixture.AdoptLevel(both.View()).IsNull());
+    REQUIRE(maps.fixture.AddFloors(WideBridge));
+    REQUIRE(maps.fixture.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = maps.fixture.Navigation();
+    REQUIRE(navigation.RuntimeGeneration() == NavRuntimeGeneration::Static);
+    REQUIRE(!maps.fixture.AddHole(Vec3d::Zero()).IsNull());
+    REQUIRE(TickTimes(maps.fixture, 3));
+    CHECK(maps.CrossesAs("Walker"));
+    REQUIRE(maps.Leave());
+    REQUIRE(maps.AdoptSecond({}));
+    REQUIRE(maps.Settle());
+    CHECK(navigation.RuntimeGeneration() == NavRuntimeGeneration::DynamicModifiersOnly);
+    CHECK(!maps.CrossesAs("Walker"));
+    CHECK(!maps.CrossesAs("Runner"));
+    CHECK(maps.HasFloorAt(Vec3d(FloorCenterX, 0.0, 0.0), "Walker"));
+}
+
+TEST(NavMapSwitch_DataWithAnotherOriginIsAttached) {
+    // 앞 맵의 데이터와 원점이 tile 격자에서 어긋난 새 맵도 자기 원점의 navmesh로 시작한다.
+    const Array<uint8> moved = BothAgentsData(Vec3d(130.0, 70.0, 0.0));
+    const Array<uint8> both = BothAgentsData();
+    REQUIRE(!moved.IsEmpty() && !both.IsEmpty());
+    for (const char* layer : {WalkerRunnerLayer, WalkerRunnerModifiersLayer}) {
+        TwoMaps maps(layer, MapChoice{}, MapChoice{});
+        REQUIRE(maps.ready);
+        REQUIRE(maps.AdoptFirst(moved.View()));
+        REQUIRE(maps.fixture.world->BeginPlay());
+        NavigationWorldSubsystem& navigation = maps.fixture.Navigation();
+        const Vec3d earlier = navigation.AgentNavMesh(0).Origin();
+        REQUIRE(maps.Leave());
+        REQUIRE(maps.AdoptSecond(both.View()));
+        REQUIRE(maps.Settle());
+        CHECK(!(navigation.AgentNavMesh(0).Origin() == earlier));
+        CHECK(maps.CrossesAs("Walker"));
+        CHECK(maps.CrossesAs("Runner"));
+        CHECK(navigation.BuildCount() == 0u);
+    }
+}
+
+TEST(NavMapSwitch_FirstMapKeepsTheNavmesh) {
+    // 주 Level 없이 시작한 Dynamic World는 첫 맵이 와도 navmesh를 비우지 않고 새 바닥만 더한다.
+    TwoMaps maps(DynamicWalkerRunnerLayer, MapChoice{}, MapChoice{});
+    REQUIRE(maps.ready);
+    REQUIRE(maps.fixture.AddFloors(WideBridge));
+    REQUIRE(maps.fixture.world->BeginPlay());
+    REQUIRE(maps.Settle());
+    REQUIRE(maps.CrossesAs("Walker"));
+    NavigationWorldSubsystem& navigation = maps.fixture.Navigation();
+    const uint64 builds = navigation.BuildCount();
+    REQUIRE(maps.AdoptFirst({}));
+    CHECK(maps.CrossesAs("Walker"));
+    REQUIRE(maps.fixture.AddBox(SidePoint - Vec3d(0.0, 0.0, SlabHalfZ), SideHalf, maps.main));
+    REQUIRE(maps.Settle());
+    CHECK(maps.CrossesAs("Walker"));
+    CHECK(maps.HasFloorAt(SidePoint, "Walker"));
+    CHECK(navigation.BuildCount() == builds);
 }
 
 TEST(NavMapSwitch_TurnsNavigationOffAndOn) {

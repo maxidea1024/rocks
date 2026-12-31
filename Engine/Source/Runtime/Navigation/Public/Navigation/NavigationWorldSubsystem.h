@@ -488,6 +488,8 @@ private:
     // 플레이 중에 레벨 데이터를 붙이지 않던 방식에서 붙이는 방식으로 바꾼 뒤, 형상으로 지은
     // navmesh에 이미 담긴 레벨의 몫을 장부에서 뺀다. kept는 그 navmesh를 그대로 쓰는 agent다.
     void ForgetBuiltShares(uint32 kept) noexcept;
+    // 켜진 agent의 데이터 가운데 아직 byte를 쥐고 있어 붙일 수 있는 것이 있는지다.
+    bool HoldsLevelData(uint32 agents) const noexcept;
     // agent 하나의 navmesh, 대기, 붙인 레벨 몫, 셀 줄의 일을 비운다. 다른 agent는 그대로다.
     void TurnAgentOff(usize agent) noexcept;
     // 막 켠 agents(bit i가 agent i)의 navmesh를 형상과 레벨 데이터로 채운다. 전제: 이미 켜진
@@ -769,6 +771,8 @@ private:
     bool IsStoredLevel(ObjectHandle level) const noexcept;
     // level이 지금 주 데이터가 붙기 전 맵의 레벨인지다(8.7.1절).
     bool IsRetiredLevel(ObjectHandle level) const noexcept;
+    // 아직 내려가지 않은 앞 맵의 레벨이다. 형상과 경계를 모을 때 뺀다. 없으면 null이다.
+    const HashSet<ObjectHandle>* RetiredLevels() const noexcept;
     // level이 저장한 navmesh에 들지 않은 셀인지다(고정 형상에서 뺀다 — 8.7.2절 규칙 6).
     bool LeavesGeometryOut(ObjectHandle level) const noexcept;
     // agent가 셀로 나눈 맵의 주 데이터를 가졌는지다(8.7절 규칙을 따른다).

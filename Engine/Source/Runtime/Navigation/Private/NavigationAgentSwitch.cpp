@@ -38,6 +38,11 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
     const bool usedData = UsesLevelData(newMain);
     const uint32 before = enabledAgents_;
     uint32 kept = before & enabledAgents;
+    // 형상을 따라가는 World가 플레이 중에 첫 주 Level을 받으면 비울 앞 맵이 없다. 새 Actor의 등록을
+    // 따라가 짓는다.
+    const bool follows = newMap && before != 0 && geometryBuilt_ && mapLevel_.IsNull() &&
+                         generation == runtimeGeneration_ &&
+                         generation == NavRuntimeGeneration::Dynamic;
     if (generation != runtimeGeneration_) {
         const bool attached = static_cast<bool>(levelData_);
         const bool activeTiles = activeTiles_;
@@ -73,13 +78,20 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
         }
 
         // 플레이 중에는 갱신만 멈추고 지금 tile을 둔다. invoker 둘레만 지었거나 담지 못한 바뀜이
-        // 있으면 전체를 짓는다.
-        if (overridden && rebuilds) {
+        // 있으면 전체를 짓는다. 새 맵의 시작을 기다리는 동안에는 둘 tile이 없다.
+        if (overridden && (rebuilds || startPending_)) {
             kept = 0;
         }
 
-        if (overridden && !attached && levelData_) {
+        // 형상으로 지은 navmesh가 덮는 레벨과, 이제 붙일 byte가 하나도 없는 World의 레벨이다.
+        if (playing_ && !attached && levelData_ &&
+            (geometryBuilt_ || !HoldsLevelData(enabledAgents))) {
             ForgetBuiltShares(kept);
+        }
+
+        // 새 상태는 아직 내려가지 않은 앞 맵의 레벨을 모른다.
+        if (newMap && !attached && levelData_) {
+            RetireEarlierLevels(newMain);
         }
 
         if (overridden && !attached && enabledAgents != 0 && MainLevelStreams()) {
@@ -109,6 +121,11 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
             LogNavigationOff();
         }
 
+        // 기다리던 시작이 없어졌으면 그 때문에 쥐고 있던 byte를 놓는다.
+        if (playing_ && !newMap) {
+            ReleaseUnusedLevelBytes();
+        }
+
         return;
     }
 
@@ -127,7 +144,7 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
         return;
     }
 
-    if (!UsesLevelData() && (newMap || startPending_)) {
+    if (!UsesLevelData() && ((newMap && !follows) || startPending_)) {
         // 새 주 Level의 Actor는 아직 등록되지 않았다. 다음 Tick의 시작이 모두 짓는다.
         RestartNextTick();
         return;
@@ -161,8 +178,9 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
         StartNavigation();
     }
 
-    if (playing_ && on != 0) {
-        RequeueStoredTiles(on);
+    // 이제 막 따라가기 시작한 World는 계속 켜져 있던 agent의 tile도 그동안의 modifier를 모른다.
+    if (const uint32 stale = stopped ? enabledAgents : on; playing_ && stale != 0) {
+        RequeueStoredTiles(stale);
     }
 
     // 새 주 Level의 byte는 아직 붙이지 않았다. 붙인 뒤에 놓는다.
@@ -284,6 +302,14 @@ void NavigationWorldSubsystem::SwitchMainMap(ObjectHandle main) noexcept {
     // 원점과 지문이 같은 앞 맵의 셀은 새 맵에 붙을 수 있으므로 먼저 떼고 잊는다.
     if (levelData_) {
         DropStreamedData(main);
+        // 붙은 것이 하나도 없는 navmesh는 앞 맵의 원점을 쓴다. 새 맵의 데이터는 원점이 다를 수
+        // 있다.
+        for (usize i = 0; i < navMeshes_.Size(); ++i) {
+            if (navMeshes_[i].IsValid() && IsLeftoverNavMesh(i)) {
+                TurnAgentOff(i);
+            }
+        }
+
         RetireEarlierLevels(main);
     } else {
         ForgetStreamedLevels(main);
@@ -313,6 +339,8 @@ void NavigationWorldSubsystem::RestartNextTick() noexcept {
         TurnAgentOff(i);
     }
 
+    // 고정한 형상에도 앞 맵의 바닥이 들어 있다.
+    DropFollowedElements();
     built_ = false;
     geometryBuilt_ = false;
     fullRebuildRequested_ = false;
@@ -333,7 +361,7 @@ void NavigationWorldSubsystem::BuildAgentsFromGeometry(uint32 agents) noexcept {
     World& world = *world_;
     auto build = [&]() noexcept -> Result<void> {
         Array<Box<double>> bounds(NavigationAllocator());
-        if (Result<void> collected = CollectNavBounds(world, bounds); !collected) {
+        if (Result<void> collected = CollectNavBounds(world, bounds, RetiredLevels()); !collected) {
             return collected;
         }
 
@@ -345,7 +373,7 @@ void NavigationWorldSubsystem::BuildAgentsFromGeometry(uint32 agents) noexcept {
         const bool follows = dynamic_ && dynamic_->index.IsActive();
         Array<ObjectHandle> components(NavigationAllocator());
         if (!activeTiles_ && !follows) {
-            Result<void> listed = CollectNavComponentHandles(world, components);
+            Result<void> listed = CollectNavComponentHandles(world, components, RetiredLevels());
             if (Result<void> linked = listed ? RefreshLinkTable(components.View()) : Move(listed);
                 !linked) {
                 return linked;

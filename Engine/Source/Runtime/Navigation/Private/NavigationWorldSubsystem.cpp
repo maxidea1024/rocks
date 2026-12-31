@@ -1455,6 +1455,7 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexce
         // 새 주 Level의 Actor가 등록되었고, 그 덮어쓰기도 위에서 적용했다.
         startPending_ = false;
         StartNavigation();
+        ReleaseUnusedLevelBytes();
     }
 
     // 이 레벨들의 Actor는 이미 시작했다. 더 기다려도 켜지지 않는 데이터를 알린다.
@@ -1700,7 +1701,7 @@ Result<void> NavigationWorldSubsystem::ListDirtyTiles(usize agent,
 bool NavigationWorldSubsystem::ApplyBoundsChange(Array<NavTileCoord>& tiles,
                                                  Array<usize>& tileEnds) noexcept {
     Array<Box<double>> bounds(NavigationAllocator());
-    if (Result<void> collected = CollectNavBounds(*world_, bounds); !collected) {
+    if (Result<void> collected = CollectNavBounds(*world_, bounds, RetiredLevels()); !collected) {
         RequestFullRebuild("navigation bounds", collected.Error());
         return false;
     }
@@ -2357,7 +2358,7 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
 Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     World& world = *world_;
     Array<Box<double>> bounds(NavigationAllocator());
-    if (auto collected = CollectNavBounds(world, bounds); !collected) {
+    if (auto collected = CollectNavBounds(world, bounds, RetiredLevels()); !collected) {
         return collected;
     }
 
@@ -2365,7 +2366,7 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     collectWarnings_.Clear();
     const PhysicsSettings physics = WorldPhysicsSettings(world);
     Array<ObjectHandle> components(NavigationAllocator());
-    if (auto listed = CollectNavComponentHandles(world, components); !listed) {
+    if (auto listed = CollectNavComponentHandles(world, components, RetiredLevels()); !listed) {
         return listed;
     }
 
@@ -3344,7 +3345,8 @@ Result<void> NavigationWorldSubsystem::FreezeWorldGeometry() noexcept {
     navigation::NavDynamicState& state = *dynamic_;
     World& world = *world_;
     Array<ObjectHandle> components(NavigationAllocator());
-    if (Result<void> listed = CollectNavComponentHandles(world, components); !listed) {
+    if (Result<void> listed = CollectNavComponentHandles(world, components, RetiredLevels());
+        !listed) {
         return listed;
     }
 
