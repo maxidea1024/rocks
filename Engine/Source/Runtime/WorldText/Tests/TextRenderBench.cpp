@@ -214,7 +214,8 @@ bool TextBench::Begin(const TextBenchOptions& options) noexcept {
     }
 
     component = added.Value();
-    return SetText("AB") && (!drawn_ || Prime(rig));
+    // 이 환경에는 엔진 글꼴이 없다. 시험이 고르기 전에는 글꼴이 없는 글자다.
+    return SetFont(0) && SetText("AB") && (!drawn_ || Prime(rig));
 }
 
 bool TextBench::SetFont(uint64 id) noexcept {

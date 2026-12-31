@@ -4,7 +4,7 @@
 
 ## 18. `TextRenderComponent`(컴포넌트 목록 CM5)
 
-레벨에 놓는 3D 글자다. [7.3절](07-Consumers.ko.md)의 계약을 구현 설계로 옮긴다. **상태: TX1(글자 배치)과 TX2(컴포넌트)를 구현했다. 페이지를 나눠 주는 TX3a와 편집기 몫(TX4의 18.9절)도 썼다. 렌더 쪽이 페이지를 읽는 TX3b가 없어 아직 글자 모양이 아니라 머티리얼의 기본 페이지가 보인다. 빌드와 시험은 남았다.**
+레벨에 놓는 3D 글자다. [7.3절](07-Consumers.ko.md)의 계약을 구현 설계로 옮긴다. **상태: TX1(글자 배치)과 TX2(컴포넌트)를 구현했다. 페이지를 나눠 주는 TX3a와 편집기 몫(TX4의 18.9절), 기본 글꼴도 썼다. 렌더 쪽이 페이지를 읽는 TX3b가 없어 아직 글자 모양이 아니라 머티리얼의 기본 페이지가 보인다. 빌드와 시험은 남았다.**
 
 UE 근거는 `Runtime/Engine`의 `Classes/Components/TextRenderComponent.h`와 `Private/Components/TextRenderComponent.cpp`(아래 `TRC`)다. `TextRenderActor`의 생성자도 `TRC` 37–67행에 있다.
 
@@ -44,7 +44,7 @@ WorldText → { WorldIntegration, Font, Localization } → { World, Material, Te
 | `horizontalSpacing`·`verticalSpacing` | `float`(글꼴 화소, Advanced) | 0 | `HorizSpacingAdjust`·`VertSpacingAdjust` |
 | `alwaysRenderAsText` | `bool`(Advanced, Rendering) | 거짓 | `bAlwaysRenderAsText` |
 
-`alwaysRenderAsText`는 선행 3(18.12절) 뒤에 더한다. 그 전에 넣으면 켜도 아무 일이 없는 필드가 된다. `font`와 슬롯 0의 기본값은 콘텐츠가 생기는 TX4에서 넣는다. 그때까지 비어 있다.
+`alwaysRenderAsText`는 선행 3(18.12절) 뒤에 더한다. 그 전에 넣으면 켜도 아무 일이 없는 필드가 된다. `font`의 기본값은 `EngineTextFontId`(`Font/EngineFontAssets.h`)다. 슬롯 0의 기본값은 글자 머티리얼이 생길 때 넣는다. 그때까지 비어 있다.
 
 - **머티리얼은 `MeshComponent`의 슬롯 0 하나에만 저장한다.** `textMaterial` 필드는 두지 않는다. `SetTextMaterial(m)`은 `SetMaterial(0, m)`이고, 읽는 쪽은 다른 메시처럼 `OverrideMaterial(0)`을 쓴다. 비었으면 `MeshSlotMaterial(0)`이 엔진의 불투명 글자 머티리얼을 준다. `NumMaterials()`는 1로 재정의한다. 기반은 메시의 구간 수를 주므로 페이지가 둘이면 슬롯도 둘로 보인다.
   - UE도 저장하는 곳은 하나다(`SetMaterial(0)`이 `TextMaterial`을 바꾼다. `TRC` 1322). 필드를 따로 두면 `SetRuntimeMaterial`이나 `SetScalarOnMaterials`가 override를 저장한 뒤로 `textMaterial`을 바꿔도 화면이 그대로다.
@@ -200,7 +200,7 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 | TX3 | 페이지 머티리얼(TX3a: 저장소의 페이지 값과 나눠 쓰기, TX3b: 렌더 쪽 해석 — 선행 1 뒤)과 언어(TX2에서 구현) | `SetFontPage`(부모를 읽는 중에 넣기, 부모의 새 판에서 파라미터가 늘고 줄기, 이름 값과 겹치기, 텍스처 사용 수가 0으로 돌아오기), 나눠 쓰기와 놓기(숨김·등록 해제), 글꼴 파라미터 둘과 없음, 런타임 머티리얼의 값 따라가기(일시정지·편집 월드·원본이 먼저 지워짐·Warning 한 번), `SetRuntimeMaterial` 뒤 `SetTextMaterial`, Preview World, 언어 전환, 편집기 언어가 원문이 아닐 때의 편집 월드, 같은 글이면 다시 만들지 않음 |
 | TX4 | 엔진 콘텐츠와 편집기, Sandbox 장면 | 놓기·편집·알림, 화면 확인, 장면(색 페이지·거리장·한글 글꼴·겹치는 반투명 글자·`alwaysRenderAsText`), 쿠킹한 게임에서 코드로 만든 글자, 서버 프로파일로 쿠킹한 글꼴의 크기 |
 
-TX1은 구현했다(2027-01-01). 시험 13개를 따로 링크한 실행 파일로 돌려 통과했고, EngineTests로는 아직 돌리지 않았다. TX2는 컴포넌트와 Actor, subsystem, 글꼴 읽기까지 썼다. 글꼴을 읽기 전의 경계(TX2b, 선행 4)도 넣었다. TX3a는 저장소의 페이지 값과 나눠 쓰기까지 썼다. 렌더 쪽이 그 값을 읽는 TX3b 전에는 화면의 글자가 부모의 기본 페이지로 그려진다. TX4는 편집기 몫(18.9절)을 썼다. 엔진 콘텐츠와 Sandbox 장면, 서버 프로파일 확인이 남았다.
+TX1은 구현했다(2027-01-01). 시험 13개를 따로 링크한 실행 파일로 돌려 통과했고, EngineTests로는 아직 돌리지 않았다. TX2는 컴포넌트와 Actor, subsystem, 글꼴 읽기까지 썼다. 글꼴을 읽기 전의 경계(TX2b, 선행 4)도 넣었다. TX3a는 저장소의 페이지 값과 나눠 쓰기까지 썼다. 렌더 쪽이 그 값을 읽는 TX3b 전에는 화면의 글자가 부모의 기본 페이지로 그려진다. TX4는 편집기 몫(18.9절)과 기본 글꼴을 썼다. 단계 리뷰 뒤에 Details 시험이 진짜 세부 보기의 행과 다시 저장한 글꼴도 보게 했다. 글자 머티리얼과 Sandbox 장면, 서버 프로파일 확인이 남았다.
 
 ### 18.12 선행
 

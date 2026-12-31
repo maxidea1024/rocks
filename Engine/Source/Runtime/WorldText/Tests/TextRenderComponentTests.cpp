@@ -1,6 +1,7 @@
 #include "TextRenderBench.h"
 
 #include <Base/InitializerList.h>
+#include <Font/EngineFontAssets.h>
 #include <Font/Font.generated.h>
 #include <Localization/Loc.h>
 #include <WorldText/TextRenderActor.generated.h>
@@ -42,7 +43,7 @@ TEST(TextRenderActor_HoldsATextWithUnrealDefaults) {
     REQUIRE(
         bench.rig.world->With<TextRenderComponent>(root, [](TextRenderComponent& text) noexcept {
             CHECK(text.GetText().IsIdentical(Loc("WorldText.DefaultText", "Text")));
-            CHECK(text.TextFont().IsNull() && text.WorldSize() == 26.0f);
+            CHECK(text.TextFont().asset == EngineTextFontId && text.WorldSize() == 26.0f);
             CHECK(text.HorizontalAlignment() == TextRenderHorizontalAlignment::Left &&
                   text.VerticalAlignment() == TextRenderVerticalAlignment::TextBottom);
             CHECK(text.XScale() == 1.0f && text.YScale() == 1.0f &&

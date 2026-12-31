@@ -8,6 +8,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EngineAssets/ComponentAssetSlots.h>
+#include <Font/EngineFontAssets.h>
 #include <Font/Font.generated.h>
 #include <Font/FontBoundsData.h>
 #include <Localization/Loc.h>
@@ -61,6 +62,8 @@ TextRenderComponent::TextRenderComponent(Allocator& allocator) noexcept
     useAsOccluder_ = false;
     canEverAffectNavigation_ = false;
     generateOverlapEvents_ = false;
+    // 경로가 빈 값이라 할당하지 않는다.
+    (void)font_.TryAssign(EngineTextFontId, StringView());
 }
 
 TextRenderComponent::~TextRenderComponent() noexcept = default;
