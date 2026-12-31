@@ -1,5 +1,7 @@
 #include "PolyteShadowExpectation.h"
 
+#include "VirtualShadowPageCheck.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
@@ -21,8 +23,6 @@ constexpr double MeshErrorShare = 0.0015;
 constexpr double PlaceError = 0.02;
 // voxel의 오차(texel)다. 줄인 메시의 오차에 칸의 두께가 더해진다.
 constexpr double VoxelTexels = 4.0;
-// 직교 깊이를 float로 담아 잃는 정밀도다. 담는 깊이의 비율이다.
-constexpr double OrthographicShare = 2.5e-7;
 // 페이지의 둘레는 모두 보고 안쪽은 이만큼씩 건너뛴다.
 constexpr uint32 InnerStep = 3;
 constexpr uint32 MaxReported = 4;
@@ -48,9 +48,10 @@ PolyteShadowExpectation::PolyteShadowExpectation(const render::VirtualShadowMap&
                             Dot(offset, projection.axisZ));
         const double texel = render::VirtualShadowTexelSize(projection, ball.center.z) *
                              static_cast<double>(1u << mip);
-        const double error = sphere.radius * MeshErrorShare + PlaceError + sphere.slack +
-                             texel * (sphere.voxel ? VoxelTexels : meshTexels) +
-                             (map.clipmap ? projection.depthRange * OrthographicShare : 0.0);
+        const double error =
+            sphere.radius * MeshErrorShare + PlaceError + sphere.slack +
+            texel * (sphere.voxel ? VoxelTexels : meshTexels) +
+            (map.clipmap ? projection.depthRange * VirtualShadowTestDepthShare : 0.0);
         ball.outer = sphere.radius + error;
         ball.inner = sphere.radius - error;
         ball.still = sphere.still;

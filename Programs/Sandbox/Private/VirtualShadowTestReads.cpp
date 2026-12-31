@@ -61,8 +61,7 @@ constexpr double TexelMargin = 0.03;
 constexpr double LevelMargin = 1.0e-3;
 // 면이 빛과 이보다 나란하면(cos) 치우침이 끝없이 커져 견주지 않는다.
 constexpr double MinSlopeCosine = 1.0e-2;
-// float로 담아 잃는 깊이다. 직교는 담는 깊이의, 원근은 거리의 비율이다.
-constexpr double OrthographicShare = 2.5e-7;
+// 원근의 깊이를 float로 담아 잃는 양이다. 거리의 비율이다.
 constexpr double DepthShare = 2.0e-6;
 constexpr double DepthSlack = 0.01;
 constexpr double BiasShare = 1.0e-3;
@@ -213,7 +212,8 @@ bool VirtualShadowTestReads::MakePoint(const VirtualShadowTestStage& stage,
             spheres[random_.NextUInt32Below(static_cast<uint32>(spheres.Size()))];
         depth = HitDepth(ray, sphere, random_.NextUInt32Below(2) == 0);
         out.normal = (ray.start + ray.direction * depth - sphere.center) * (1.0 / sphere.radius);
-        out.pushes = true;
+        // 절반은 밀지 않아 기울기 치우침만으로 자기 그림자를 피하게 한다.
+        out.pushes = random_.NextUInt32Below(2) == 0;
         // 카메라에서 너무 먼 구는 float로 옮기며 잃는 자리가 크다.
         if (depth == 0.0 || sphere.slack != 0.0) {
             return false;
@@ -473,9 +473,10 @@ void VirtualShadowTestReads::ComparePoint(const Point& point, const Place& place
     bool isSure = true;
     const double threshold =
         ThresholdOf(projection, local, InAxes(projection, point.normal), place.ndc, isSure);
-    const double slack = (projection.orthographic ? projection.depthRange * OrthographicShare
-                                                  : DepthSlack + local.z * DepthShare) +
-                         (local.z - threshold) * BiasShare;
+    const double slack =
+        (projection.orthographic ? projection.depthRange * VirtualShadowTestDepthShare
+                                 : DepthSlack + local.z * DepthShare) +
+        (local.z - threshold) * BiasShare;
     const bool shaded = isSure && drawn.back < threshold - slack;
     const bool lit = isSure && drawn.front > threshold + slack;
     if (!shaded && !lit) {
@@ -550,8 +551,12 @@ void VirtualShadowTestReads::Compare(const VirtualShadowTestStage& stage,
 void VirtualShadowTestReads::CheckTotals() noexcept {
     // 시험이 빈 채로 통과하지 않는다.
     constexpr uint32 Enough = 200;
-    for (const Tally& total : totals_) {
-        (void)test_.Check(total.shaded > Enough && total.lit > Enough && total.saved > Enough &&
+    for (uint32 light = 0; light < VirtualShadowTestLightCount; ++light) {
+        const Tally& total = totals_[light];
+        // 직교 깊이의 반올림(VirtualShadowTestDepthShare)은 texel 하나보다 길다. 방향광에서는
+        // 치우침이 막은 자기 그림자를 이 오차와 가려낼 수 없다.
+        const bool saves = light == VirtualShadowTestSun || total.saved > Enough;
+        (void)test_.Check(total.shaded > Enough && total.lit > Enough && saves &&
                               total.coarser > Enough && total.missing > Enough,
                           "the shadow reads cover each case");
     }
