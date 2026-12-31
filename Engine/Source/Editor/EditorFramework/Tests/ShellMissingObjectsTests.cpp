@@ -100,20 +100,28 @@ struct MissingObjectsBench {
         return true;
     }
 
-    // 알림이 들어가는 창 크기로 한 프레임 돈다(시험대의 기본 화면은 알림보다 작다).
-    bool NoticeFrame() noexcept {
+    // 알림이 들어가는 창 크기로, 알림의 자리가 다 열릴 때까지 돈다(시험대의 기본 화면은 알림보다
+    // 작다).
+    bool SettleNotice() noexcept {
+        constexpr double FrameSeconds = 0.05;
+        constexpr int32 Frames = 24;
         ui::BasicsBench& owner = dialogs.owner;
-        owner.clock.Advance(1);
-        owner.app.BeginFrame();
-        return static_cast<bool>(
-            owner.app.UpdatePaintCache(ui::Geometry::Root(Vec2{800, 600}, {}), 1));
+        for (int32 frame = 0; frame < Frames; ++frame) {
+            owner.clock.Advance(FrameSeconds);
+            owner.app.BeginFrame();
+            if (!owner.app.UpdatePaintCache(ui::Geometry::Root(Vec2{800, 600}, {}), 1)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // 알림의 index번째 단추를 누른다.
     bool PressNotice(usize index) noexcept {
         const SharedPtr<ui::NotificationItem> notice = missing->Notice();
         ui::Button* button = notice ? notice->ButtonAt(index) : nullptr;
-        if (button == nullptr || !NoticeFrame()) {
+        if (button == nullptr || !SettleNotice()) {
             return false;
         }
 
