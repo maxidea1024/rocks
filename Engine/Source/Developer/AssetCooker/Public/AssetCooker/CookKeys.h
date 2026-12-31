@@ -54,7 +54,8 @@ struct CookClassDefaultsTable {
 
 // 등록된 구체 클래스마다 레코드를 만들어 테이블을 채운다(ForEachClassDefaults — 쿠킹은 모든
 // 레코드를 강제로 만들어 실패를 미리 드러낸다, 비용은 구체 클래스 수 × 생성 2회). 레코드 실패는
-// 행으로 남긴다(오류가 아니다). 오류: 기억하지 않는 일시 실패(할당 등)·목록 복사의 오류.
+// Failed 행으로 남긴다(오류가 아니다 — 그 타입을 쓰는 에셋의 키만 실패한다). 오류: 타입과 상관없는
+// 실패(OutOfMemory·ShuttingDown·WrongThread·WrongContext)와 목록 복사의 오류.
 ROCKS_ASSETCOOKER_API Result<void> BuildCookClassDefaults(Allocator& allocator, TypeRegistry& types,
                                                           CookClassDefaultsTable& out) noexcept;
 

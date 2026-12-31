@@ -723,13 +723,8 @@ Result<void> ResolveDeclaredSubobjectNode(Array<LoadNode>& nodes, usize index) n
 
         node.type = owner.subobjects[entry].type;
         node.subobjectIndex = static_cast<uint32>(entry);
-        for (const FieldSchema& field : owner.fields) {
-            if (field.id == node.subobjectId) {
-                const Span<const char> name = EffectiveToolName(field);
-                node.name = StringView(name.Data(), name.Size());
-            }
-        }
-
+        const Span<const char> name = SubobjectObjectName(owner, node.subobjectId);
+        node.name = StringView(name.Data(), name.Size());
         return Result<void>::Success();
     }
 
@@ -1122,6 +1117,17 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
             node.type = desc.type;
             node.outer = desc.outer;
             node.name = desc.name;
+            // 타입과 이름은 ResolveDeclaredSubobjectNode가 소유 타입의 표에서 다시 정한다. 저장한
+            // 타입은 Record 헤더에도 있고 둘이 달라서는 안 된다(보통 노드는 Record를 열 때 본다).
+            if (desc.subobjectId != Guid{}) {
+                auto header = ReadRecordHeader(node.source);
+                if (header && header.Value().schema != desc.type) {
+                    return Output::Failure(ErrorCode::CorruptData);
+                }
+
+                node.kind = NodeKindDeclaredSubobject;
+                node.subobjectId = desc.subobjectId;
+            }
         }
     }
 

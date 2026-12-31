@@ -1,6 +1,7 @@
 #include <ReflectionTestFixtures/ClassDefaultsFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/SubobjectFixture.generated.h>
+#include <ReflectionTestFixtures/SubobjectSoftFixture.generated.h>
 #include <Base/Compiler.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -22,10 +23,10 @@
 // 클래스 기본값 레코드 시험이다(Docs/Design/RuntimeClassMetadata.ko.md '클래스 기본값 구현 명세 —
 // A5a 레코드', fixture ReflectionTestFixtures/ClassDefaultsFixture.h): 레코드 byte가 같은 객체의
 // 그래프 저장 Record와 같음(editor·cooked), 지문 공식, 게시 한 번, 레코드 없는 타입(추상·불완전
-// 레이아웃·손 함수표)과 실패 기억, 비결정 생성자, non-null Soft 기본값, 할당 실패(기억하지 않음),
-// 다른 스레드가 만든 레코드, 경로 조회, 전부 만들기. 런타임 참조 칸이 있는 손 함수표 파생의
-// 클래스·subobject 레코드와 Registry 밖 객체 경로 쓰기(PathTarget::Raw — Docs/Design/ScriptRuntime/
-// 28-EI6-Plan.ko.md 32.57절 c5b3-D1·D2·D3).
+// 레이아웃·손 함수표)과 실패 기억, 비결정 생성자, non-null Soft 기본값(클래스·선언 subobject), 할당
+// 실패(기억하지 않음), 다른 스레드가 만든 레코드, 경로 조회, 전부 만들기. 런타임 참조 칸이 있는 손
+// 함수표 파생의 클래스·subobject 레코드와 Registry 밖 객체 경로 쓰기(PathTarget::Raw —
+// Docs/Design/ScriptRuntime/ 28-EI6-Plan.ko.md 32.57절 c5b3-D1·D2·D3).
 using namespace rocks;
 namespace class_defaults_tests_file {
 
@@ -43,6 +44,8 @@ using reflection_fixture::DefaultsStrangerType;
 using reflection_fixture::DefaultsVirtual;
 using reflection_fixture::SubobjectOwner;
 using reflection_fixture::SubobjectPart;
+using reflection_fixture::SubobjectSoftOwner;
+using reflection_fixture::SubobjectSoftPart;
 
 namespace {
 
@@ -447,6 +450,99 @@ TEST(ClassDefaults_ConstructorContractViolations) {
     auto holder = AcquireClassDefaults(plain, allocator);
     REQUIRE(holder);
     CHECK(holder.Value()->SoftReferences(ClassDefaultsConfiguration::Editor).IsEmpty());
+}
+
+// 선언 subobject 레코드도 non-null Soft를 목록에 담는다. 소유 클래스가 정한 값의 목록이라 타입
+// 레코드의 목록과 다르고, 항목과 구성마다 따로다. 게시한 뒤에도 같은 자리를 돌려준다.
+TEST(ClassDefaults_SubobjectSoftReferences) {
+    SystemAllocator allocator;
+    DefaultsFixture fixture(allocator);
+    TypeLease owner = fixture.Lease(TypeIdOf<SubobjectSoftOwner>());
+    ClassDefaultsDiagnostic why;
+    auto entries = AcquireSubobjectDefaults(owner, allocator, &why);
+    REQUIRE(entries);
+    CHECK(why.reason == ClassDefaultsReason::None);
+    REQUIRE(entries.Value().Size() == 3);
+    // 선언 순서(kept, moved, cleared)의 target 값이다.
+    const uint64 targets[] = {0x10, 0x12, 0};
+    const Guid target = FieldNamed<SubobjectSoftPart>("target");
+    for (usize index = 0; index < 3; ++index) {
+        const Span<const ClassDefaultsSoftReference> cooked =
+            entries.Value()[index].SoftReferences(ClassDefaultsConfiguration::Cooked);
+        const Span<const ClassDefaultsSoftReference> editor =
+            entries.Value()[index].SoftReferences(ClassDefaultsConfiguration::Editor);
+        const usize expected = targets[index] == 0 ? 0 : 1;
+        REQUIRE(cooked.Size() == expected);
+        if (expected != 0) {
+            CHECK((cooked[0].asset == AssetId{Guid{0x5DEF, targets[index]}}));
+            REQUIRE(cooked[0].FieldIds().Size() == 1);
+            CHECK(cooked[0].fieldIds[0] == target);
+        }
+
+#if ROCKS_WITH_EDITOR_DATA
+        REQUIRE(editor.Size() == expected + 1);
+        const ClassDefaultsSoftReference& preview = editor[expected];
+        CHECK((preview.asset == AssetId{Guid{0x5DEF, 0x11}}));
+        CHECK(preview.fieldIds[0] == FieldNamed<SubobjectSoftPart>("preview"));
+        CHECK((preview.effectiveFlags & static_cast<uint32>(FieldFlags::EditorOnly)) != 0);
+        if (expected != 0) {
+            CHECK(editor[0].asset == cooked[0].asset);
+            CHECK(editor[0].fieldIds[0] == target);
+        }
+#else
+        CHECK(editor.Size() == expected);
+#endif
+    }
+
+    auto again = AcquireSubobjectDefaults(owner, allocator);
+    REQUIRE(again);
+    CHECK(again.Value().Data() == entries.Value().Data());
+}
+
+// Soft 목록이 있는 선언 subobject 레코드의 할당 실패다. scratch와 TypeRegistry allocator의 어느
+// 할당이 실패해도 OutOfMemory이고, 기억하지 않아 다음 호출이 만든다.
+TEST(ClassDefaults_SubobjectSoftAllocationFailures) {
+    SystemAllocator allocator;
+    uint32 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        DefaultsFixture fixture(allocator);
+        TypeLease owner = fixture.Lease(TypeIdOf<SubobjectSoftOwner>());
+        test::NFailAllocator failing(allocator);
+        failing.FailOnAttempt(attempt);
+        auto entries = AcquireSubobjectDefaults(owner, failing);
+        const bool exhausted = failing.Attempts() < attempt;
+        failing.DisableFailure();
+        if (exhausted) {
+            CHECK(entries);
+            break;
+        }
+
+        CHECK(!entries && entries.Error() == ErrorCode::OutOfMemory);
+        auto retried = AcquireSubobjectDefaults(owner, allocator);
+        REQUIRE(retried && retried.Value().Size() == 3);
+        CHECK(retried.Value()[0].SoftReferences(ClassDefaultsConfiguration::Cooked).Size() == 1);
+        ++failures;
+    }
+
+    CHECK(failures > 0);
+
+    // 게시는 초안 배열과 한 블록을 TypeRegistry allocator에서 받는다.
+    for (uint64 attempt = 1; attempt <= 2; ++attempt) {
+        test::NFailAllocator registryAllocator(allocator);
+        TypeRegistry types(registryAllocator);
+        ModuleRegistration registration(types, registryAllocator);
+        REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+        auto owner = types.Acquire(TypeIdOf<SubobjectSoftOwner>());
+        REQUIRE(owner);
+        registryAllocator.FailOnAttempt(attempt);
+        auto failed = AcquireSubobjectDefaults(owner.Value(), allocator);
+        registryAllocator.DisableFailure();
+        CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory);
+        CHECK(AcquireSubobjectDefaults(owner.Value(), allocator));
+        owner.Value().Reset();
+        CHECK(registration.Unregister());
+        CHECK(types.Shutdown());
+    }
 }
 
 // 할당 실패: scratch의 모든 할당 실패는 OutOfMemory이고 기억하지 않아 다음 호출이 만든다.

@@ -220,6 +220,19 @@ struct ObjectGraphSaveOptions {
     // 그 노드보다 앞의 노드이거나 기준 Outer(노드 1의 Outer — 없으면 Outer 없음)여야 한다(아니면
     // InvalidArgument — 기준 Outer와 다른 집합 밖 Outer, Outer 없음과 기준 Outer의 혼합 포함).
     bool writeNodeTable = false;
+    // 선언 subobject 노드의 SubobjectGuid를 받을 배열이다(기본 null —
+    // Docs/Design/AssetSystem 5.8절). 노드 표를 바깥이 가지는 저장(writeNodeTable 거짓 — 패키지)이
+    // 자기 표에 적을 값이다. 성공하면 결과의 노드 순서로 노드 수만큼 채우고(보통 객체 노드는 0)
+    // 실패하면 비운다. writeNodeTable이 거짓이고 이 값도 null이면 소유 객체와 함께 든 선언
+    // subobject를 적을 자리가 없으므로 InvalidArgument다. referencesOnly와 함께면
+    // InvalidArgument다. 배열은 저장이 끝날 때까지 살아 있어야 한다.
+    //
+    // 사용 예:
+    //   Array<Guid> declared(allocator);
+    //   options.declaredSubobjects = &declared;
+    //   auto saved = SaveObjectGraphSet(allocator, registry, access, set, options);
+    //   // 읽을 때: nodes[i].subobjectId = declared[i];   (GraphNodeDesc)
+    Array<Guid>* declaredSubobjects = nullptr;
     // 차이 쓰기 기준 구성과 override 집합이다(A5b). Editor는 policy.excludedFlags에 EditorOnly가
     // 없어야 하고 Cooked는 있어야 하며, 둘 다 policy.includeFlags가 0이어야 한다(아니면
     // InvalidArgument). 레코드가 없는 타입(IncompleteLayout·ManualFields)의 노드는 전부 저장하고,
@@ -233,7 +246,7 @@ struct ObjectGraphSaveOptions {
     // 담는 Struct. 건너뛴 필드는 hook(Soft 수집·struct 치환·진단)을 부르지 않는다. 노드 목록·외부
     // 참조 목록·Include·Admit hook·weak 지연·객체 참조 위치의 Required 검사는 보통 저장과 같고(Soft
     // 참조의 Required는 보지 않는다), 결과 byte와 위치 표는 빈다. baseline이 None이 아니거나
-    // writeNodeTable이면 InvalidArgument다.
+    // writeNodeTable이거나 declaredSubobjects를 주면 InvalidArgument다.
     bool referencesOnly = false;
 };
 
@@ -560,13 +573,23 @@ struct ObjectGraphLoadOptions {
 // 노드 표, Docs/Design/ObjectFoundations.ko.md 5.4절).
 struct GraphNodeDesc {
     // 노드 객체의 등록 타입이다(0이면 InvalidArgument). 노드 Record의 schema와 같아야 한다.
+    // 선언 subobject 노드(subobjectId가 0이 아님)에서는 저장한 타입이고 만들 타입은 소유 타입의
+    // 표가 정한다.
     TypeId type{};
     // 0 = 그래프 밖(hasBase면 기준 Outer, 아니면 Outer 없음 — AS 5.1 Exports outerIndex 0과 같다),
     // 1..자기 번호 − 1 = 노드(Outer가 Inner보다 앞이다).
     uint32 outer = 0;
     // 이름이다(빈 문자열은 이름 없음 또는 대표 자식 — 1.1절 규칙). byte는 Stage 수명 동안 유효해야
-    // 한다(Stage가 빌린다).
+    // 한다(Stage가 빌린다). 선언 subobject 노드에서는 저장한 이름이고 쓰지 않는다(소유 필드의 도구
+    // 이름을 쓴다).
     StringView name{};
+    // 0이 아니면 소유 노드(outer)가 만드는 선언 subobject의 SubobjectGuid다(저장의
+    // ObjectGraphSaveOptions::declaredSubobjects가 낸 값 — Docs/Design/AssetSystem 5.8절).
+    // NodeTable의 선언 subobject 노드와 같이 새 객체를 만들지 않고 소유 노드가 만든 객체에 묶는다.
+    // outer가 0이거나 앞의 보통 객체 노드가 아니거나 type이 Record 헤더의 타입과 다르면
+    // CorruptData, 소유 타입의 표에 없으면 InvalidArgument다(먼저 가리려면 소유 타입의
+    // TypeSchema::subobjects를 본다).
+    Guid subobjectId{};
 };
 
 // 단계형 복원 입력이다(ObjectGraphStage::Validate 인자).
