@@ -129,7 +129,7 @@ Result<void> AssistantComposer::Refresh(const Shown& shown) noexcept {
 void AssistantComposer::ForgetChat() noexcept {
     shown_.chat = nullptr;
     shown_.open = false;
-    static_cast<void>(bar_->Refresh(nullptr, false));
+    bar_->ForgetChat();
 }
 
 void AssistantComposer::Focus() noexcept {

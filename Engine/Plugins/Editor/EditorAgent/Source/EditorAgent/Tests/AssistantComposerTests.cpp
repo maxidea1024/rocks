@@ -8,6 +8,7 @@
 #include "AssistantBlockScene.h"
 
 #include <UiCore/Geometry.h>
+#include <UiFramework/Application/Application.h>
 
 // 입력 칸의 시험이다(Docs/Design/EditorAgent 1.11.1절): 글과 아래 줄의 자리, 좁을 때 접는 순서.
 // 글자의 폭은 5다.
@@ -166,6 +167,53 @@ TEST(AssistantComposerBar_ShowsWhatItUnfoldsInTheSameLayout) {
         CHECK(choice->GetDesiredSize().x > 50 &&
               choice->GetGeometry().size.x >= choice->GetDesiredSize().x);
     }
+}
+
+// 대화를 바꾸면 앞 대화를 잊은 뒤 같은 프레임에 새 대화를 보인다. 빈 줄이 한 프레임도 보이지
+// 않는다.
+TEST(AssistantComposer_KeepsTheBarWhileTheChatChanges) {
+    ComposerScene scene;
+    REQUIRE(scene.Build());
+    auto composer = scene.scene.parts.Make<AssistantComposer>(scene.scene.parts, scene.actions);
+    REQUIRE(composer && composer->Build());
+    const AssistantComposer::Shown shown{.chat = &scene.chat.chat, .selection = {}, .open = true};
+    ui::Application app{scene.scene.allocator};
+    app.SetRoot(composer);
+    const auto draw = [&]() noexcept {
+        REQUIRE(app.UpdatePaintCache(ui::Geometry::Root({400, 96}, {}), 1));
+    };
+    REQUIRE(composer->Refresh(shown));
+    draw();
+    draw();
+    const ui::Element* bar = nullptr;
+    const ui::Element* const column = composer->ChildAt(0);
+    for (usize index = 0; index < column->ChildCount(); ++index) {
+        bar = column->ChildAt(index)->IsA<AssistantComposerBar>() ? column->ChildAt(index) : bar;
+    }
+
+    REQUIRE(bar != nullptr);
+    const auto count = [bar]() noexcept {
+        usize shownCount = 0;
+        for (usize index = 0; index < bar->ChildCount(); ++index) {
+            const ui::Element& child = *bar->ChildAt(index);
+            shownCount += child.GetVisibility() == ui::Visibility::Visible &&
+                                  child.GetGeometry().size.x > 0 && child.GetDesiredSize().x > 0
+                              ? 1
+                              : 0;
+        }
+
+        return shownCount;
+    };
+    const usize before = count();
+    CHECK(before >= 5);
+    composer->ForgetChat();
+    CHECK(count() == before);
+    draw();
+    CHECK(count() == before);
+    REQUIRE(composer->Refresh(shown));
+    draw();
+    CHECK(count() == before);
+    app.SetRoot({});
 }
 
 // 글의 왼쪽 끝은 상자의 끝에서 20이고 오른쪽도 20이다. 빈 칸의 높이는 정한 값이다.

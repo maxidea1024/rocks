@@ -29,6 +29,11 @@ public:
     Result<void> Build() noexcept;
     // chat이 nullptr이면 고를 것이 없다.
     Result<void> Refresh(const AgentChat* chat, bool maySend) noexcept;
+    // 대화가 사라지기 전에 부른다. 보이는 것은 다음 Refresh까지 그대로 둔다(비웠다 채우면 대화를
+    // 바꿀 때마다 줄이 한 프레임 비어 보인다).
+    void ForgetChat() noexcept {
+        chat_ = nullptr;
+    }
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Vec2 MeasureForWidth(float width) noexcept override;
