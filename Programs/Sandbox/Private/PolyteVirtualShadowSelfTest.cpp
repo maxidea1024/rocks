@@ -34,7 +34,7 @@ namespace {
 
 using shader::ShaderFloat4;
 
-constexpr uint32 ShadowFrames = 4;
+constexpr uint32 ShadowFrames = VirtualShadowTestStage::MinFrames;
 // voxel의 구멍은 이만큼에 하나보다 드물다.
 constexpr uint32 HoleShare = 50;
 

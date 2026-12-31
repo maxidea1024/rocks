@@ -41,6 +41,8 @@ constexpr uint32 InvalidationsPerFrame = 12;
 constexpr uint32 FillGroupSide = 8;
 // 통계는 두 프레임 뒤에 온다: 다음 프레임이 요청하고 그다음 프레임이 읽는다.
 constexpr uint32 StatsDelay = 2;
+// 첫 전구와 해가 이만큼의 프레임마다 쉬지 않고 움직이다 멈춘다.
+constexpr uint32 MovingFrames = 6;
 
 uint32 PoolPattern(uint32 x, uint32 y, uint32 layer) noexcept {
     return (layer + 1) << 28 | y << 14 | x;
@@ -138,6 +140,13 @@ private:
     // 무효화가 버린 층과 낡았다고 적힌 페이지의 수다. 시험이 빈 채로 통과하지 않게 한다.
     uint32 staleSeen_ = 0;
     uint32 invalidationsUsed_ = 0;
+    // 쉬는 광원과, 정적 층을 쓰지 않는 맵의 수다.
+    uint32 idleSeen_ = 0;
+    uint32 uncachedSeen_ = 0;
+    // 움직인 만큼이다.
+    double lightTurn_ = 0.0;
+    double lampShift_ = 0.0;
+    double sunTurn_ = 0.6;
     render::RenderHandle tableHandle_;
     bool overflowed_ = false;
     bool copied_ = false;
@@ -173,26 +182,51 @@ bool PagesTest::BuildMaps(const CaseDesc& desc) noexcept {
     viewCount_ = 1 + random_.NextUInt32Below(MaxViews);
     maps_.Begin(settings);
     bool ok = true;
-    const uint32 lamps = random_.NextUInt32Below(4);
-    for (uint32 lamp = 0; lamp < lamps; ++lamp) {
+    const bool lampMoves = frame_ / MovingFrames % 3 == 1;
+    const bool sunMoves = frame_ / MovingFrames % 3 == 2;
+    lightTurn_ += lampMoves || sunMoves ? 1.0 : 0.0;
+    lampShift_ = lampMoves ? lightTurn_ : lampShift_;
+    sunTurn_ = sunMoves ? 0.6 + lightTurn_ * 0.001 : sunTurn_;
+    const auto lampOf = [this](uint64 lamp) noexcept {
         render::RenderLightDesc light;
         light.kind = render::RenderLightKind::Point;
-        light.position = Vec3d(lamp * 100.0, 0.0, 0.0);
+        light.position =
+            Vec3d(static_cast<double>(lamp) * 100.0, lamp == 0 ? lampShift_ : 0.0, 0.0);
         light.attenuationRadius = 800.0;
-        ok = ok &&
-             maps_.AddLocalLight(lamp, light, random_.NextFloatInRange(0.0f, 4.0f), 10.0).IsOk();
+        return light;
+    };
+    const uint32 lamps = random_.NextUInt32Below(4);
+    for (uint32 lamp = 0; lamp < lamps; ++lamp) {
+        ok = ok && maps_
+                       .AddLocalLight(lamp, lampOf(lamp), random_.NextFloatInRange(0.0f, 4.0f),
+                                      10.0)
+                       .IsOk();
     }
 
     render::RenderLightDesc sun;
     sun.kind = render::RenderLightKind::Directional;
-    sun.direction = Vec3d(0.0, 0.6, -0.8);
+    sun.direction = Vec3d(0.0, math::Sin(sunTurn_), -math::Cos(sunTurn_));
     sun.tangent = Vec3d(1.0, 0.0, 0.0);
     for (uint32 view = 0; view < viewCount_; ++view) {
         const Vec3d eye = camera_ + Vec3d(view * 3000.0, 0.0, 0.0);
         ok = ok && maps_.AddClipmap(SunKey, view, view + 1, sun, eye).IsOk();
     }
 
-    return Check(ok && maps_.Finish().IsOk(), "the map list is built");
+    // 이번에 빠진 전구와 화면은 잠시 쉰다. 페이지가 그대로 이어지고 무효화를 받는다.
+    Array<render::VirtualShadowMissingLight> missing(allocator_);
+    ok = ok && maps_.FindMissing(missing).IsOk();
+    for (const render::VirtualShadowMissingLight& light : missing) {
+        const auto kept = maps_.KeepIdle(light, light.viewKey != 0 ? sun : lampOf(light.lightKey));
+        ok = ok && kept.IsOk();
+        idleSeen_ += kept && kept.Value() ? 1u : 0u;
+    }
+
+    ok = ok && maps_.Finish().IsOk();
+    for (const render::VirtualShadowMap& map : maps_.Maps()) {
+        uncachedSeen_ += map.usesStaticLayer ? 0u : 1u;
+    }
+
+    return Check(ok, "the map list is built");
 }
 
 bool PagesTest::BuildMarks() noexcept {
@@ -204,7 +238,7 @@ bool PagesTest::BuildMarks() noexcept {
         while (marks.Size() < MarksPerView) {
             const uint32 number = random_.NextUInt32Below(mapCount);
             const render::VirtualShadowMap& map = maps[number];
-            if (map.view != render::VirtualShadowAllViews && map.view != view) {
+            if (map.idle || (map.view != render::VirtualShadowAllViews && map.view != view)) {
                 continue;
             }
 
@@ -521,6 +555,8 @@ void PagesTest::ComparePool(uint32 poolPages, Span<const uint32> modes) noexcept
                 moving = 0;
             } else if (mode == VirtualShadowInitCopyStatic + 1) {
                 moving = fixed;
+            } else if (mode == VirtualShadowInitDynamic + 1) {
+                moving = 0;
             }
 
             const usize texel = usize{y} * width + x;
@@ -740,6 +776,7 @@ void PagesTest::Close() noexcept {
     (void)Check(overflowed_, "some frames ask for more pages than the pool holds");
     (void)Check(staleSeen_ != 0 && invalidationsUsed_ > 100,
                 "changed boxes and changing objects reach the pages");
+    (void)Check(idleSeen_ != 0 && uncachedSeen_ != 0, "some lights rest and some never stop");
     (void)Check(device_.WaitIdle().IsOk(), "the device finishes the frames");
     pages_.Release(device_, retired_);
     RetireAll();

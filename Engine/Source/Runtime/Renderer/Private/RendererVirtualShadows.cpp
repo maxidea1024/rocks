@@ -28,6 +28,34 @@ uint64 KeyOf(SlotHandle slot) noexcept {
     return (uint64{slot.generation} << 32) | slot.index;
 }
 
+SlotHandle SlotOfKey(uint64 key) noexcept {
+    return SlotHandle{static_cast<uint32>(key), static_cast<uint32>(key >> 32)};
+}
+
+// 화면의 key를 겹치지 않게 모은다. 물체의 상태가 화면마다 칸을 갖고, 그 칸의 수에 상한이 있다.
+struct ViewKeys {
+    // 이미 있거나 넣었으면 참이다. 칸이 모자라면 거짓이다.
+    bool Add(uint64 key) noexcept {
+        for (uint32 index = 0; index < count; ++index) {
+            if (keys[index] == key) {
+                return true;
+            }
+        }
+
+        if (count == VirtualShadowViewSlots) {
+            return false;
+        }
+
+        keys[count++] = key;
+        return true;
+    }
+
+    uint64 keys[VirtualShadowViewSlots] = {};
+    uint32 count = 0;
+};
+
+static_assert(MaxViews <= VirtualShadowViewSlots);
+
 } // namespace renderer_virtual_shadows
 
 // 화면들이 가상 그림자로 읽는 지역 광원 하나다.
@@ -36,6 +64,8 @@ struct RendererVirtualShadows::LocalLight {
     uint32 readers = 0;
     // 광선 추적 마스크를 읽는 화면이다.
     uint32 tracing = 0;
+    // 단계나 mip을 고르는 치우침이다.
+    double bias = 0.0;
     // 화면들 가운데 가장 큰 화면 반지름(픽셀), 가장 또렷한 mip, 가장 가까운 거리(cm)다.
     double screenRadius = 0.0;
     double finestMip = NumericLimits<double>::Max();
@@ -197,6 +227,7 @@ bool RendererVirtualShadows::TracesRays(const RenderViewResult& view,
 }
 
 Result<void> RendererVirtualShadows::SelectLocalLights(const VirtualShadowBuildInputs& inputs,
+                                                       const VirtualShadowMapList& maps,
                                                        Array<LocalLight>& out) const noexcept {
     const RenderLightTable& table = inputs.scene->Lights();
     for (usize number = 0; number < readers_.Size(); ++number) {
@@ -224,17 +255,19 @@ Result<void> RendererVirtualShadows::SelectLocalLights(const VirtualShadowBuildI
 
                 found = pushed.Value();
                 found->row = row;
+                const double movement =
+                    maps.Movement(renderer_virtual_shadows::KeyOf(table.IdOf(row).slot), 0, desc);
+                found->bias = VirtualShadowSettingBias(settings_.localBias, movement,
+                                                       desc.shadowResolutionScale);
             }
 
-            const double bias =
-                VirtualShadowSettingBias(settings_.localBias, 0.0, desc.shadowResolutionScale);
             const uint32 bit = 1u << number;
             found->readers |= bit;
             found->tracing |= TracesRays(view, table.IdOf(row)) ? bit : 0u;
             found->screenRadius =
                 math::Max(found->screenRadius, LocalLightScreenRadius(view.view, desc));
             found->finestMip =
-                math::Min(found->finestMip, VirtualShadowFinestMip(view.view, desc, bias));
+                math::Min(found->finestMip, VirtualShadowFinestMip(view.view, desc, found->bias));
             found->distance =
                 math::Min(found->distance, (desc.position - view.view.cameraLocation).Length());
         }
@@ -251,7 +284,7 @@ Result<void> RendererVirtualShadows::SelectLocalLights(const VirtualShadowBuildI
 Result<void> RendererVirtualShadows::AddLocalLights(const VirtualShadowBuildInputs& inputs,
                                                     VirtualShadowMapList& maps) noexcept {
     Array<LocalLight> locals(*allocator_);
-    if (auto selected = SelectLocalLights(inputs, locals); !selected) {
+    if (auto selected = SelectLocalLights(inputs, maps, locals); !selected) {
         return selected;
     }
 
@@ -276,8 +309,7 @@ Result<void> RendererVirtualShadows::AddLocalLights(const VirtualShadowBuildInpu
             return Result<void>::Failure(added.Error());
         }
 
-        maps.SetDetailBias(added.Value(), VirtualShadowSettingBias(settings_.localBias, 0.0,
-                                                                   desc.shadowResolutionScale));
+        maps.SetDetailBias(added.Value(), local.bias);
         // 맵은 화면들이 함께 쓰므로 한 화면이라도 화소에서 읽으면 화소로 요청한다.
         if (local.tracing == local.readers) {
             maps.SetCoarseOnly(added.Value());
@@ -312,15 +344,17 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
             continue;
         }
 
-        const auto added = maps.AddClipmap(
-            renderer_virtual_shadows::KeyOf(table.IdOf(row).slot), static_cast<uint32>(number),
-            renderer_virtual_shadows::KeyOf(view.view.id.slot), desc, view.view.cameraLocation);
+        const uint64 lightKey = renderer_virtual_shadows::KeyOf(table.IdOf(row).slot);
+        const uint64 viewKey = renderer_virtual_shadows::KeyOf(view.view.id.slot);
+        const double movement = maps.Movement(lightKey, viewKey, desc);
+        const auto added = maps.AddClipmap(lightKey, static_cast<uint32>(number), viewKey, desc,
+                                           view.view.cameraLocation);
         if (!added) {
             return Result<void>::Failure(added.Error());
         }
 
-        const double setting =
-            VirtualShadowSettingBias(settings_.directionalBias, 0.0, desc.shadowResolutionScale);
+        const double setting = VirtualShadowSettingBias(settings_.directionalBias, movement,
+                                                        desc.shadowResolutionScale);
         const double screen = VirtualShadowScreenBias(view.view);
         maps.SetDetailBias(added.Value(), view.view.projection == ViewProjection::Orthographic
                                               ? setting + screen
@@ -341,15 +375,52 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
     return Result<void>::Success();
 }
 
+Result<void> RendererVirtualShadows::KeepIdleLights(const RenderLightTable& lights,
+                                                    Span<const RenderViewResult> views,
+                                                    VirtualShadowMapList& maps) const noexcept {
+    Array<VirtualShadowMissingLight> missing(*allocator_);
+    if (auto found = maps.FindMissing(missing); !found) {
+        return found;
+    }
+
+    renderer_virtual_shadows::ViewKeys keys;
+    for (const uint32 reader : readers_) {
+        (void)keys.Add(renderer_virtual_shadows::KeyOf(views[reader].view.id.slot));
+    }
+
+    for (const VirtualShadowMissingLight& light : missing) {
+        const RenderLightDesc* const desc =
+            lights.Find(RenderLightId{renderer_virtual_shadows::SlotOfKey(light.lightKey)});
+        if (desc == nullptr || (light.viewKey != 0 && !keys.Add(light.viewKey))) {
+            continue;
+        }
+
+        if (auto kept = maps.KeepIdle(light, *desc); !kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs& inputs,
+                                                 const VirtualShadowMapList& maps,
                                                  VirtualShadowSceneState& state) const noexcept {
     Array<VirtualShadowStateView> views(*allocator_);
+    renderer_virtual_shadows::ViewKeys keys;
     for (const uint32 reader : readers_) {
         const RenderViewResult& view = inputs.views[reader];
-        if (auto pushed = views.TryPushBack(
-                VirtualShadowStateView{renderer_virtual_shadows::KeyOf(view.view.id.slot), &view});
-            !pushed) {
+        const uint64 key = renderer_virtual_shadows::KeyOf(view.view.id.slot);
+        (void)keys.Add(key);
+        if (auto pushed = views.TryPushBack(VirtualShadowStateView{key, &view}); !pushed) {
             return pushed;
+        }
+    }
+
+    const uint32 activeKeys = keys.count;
+    for (uint32 light = 0; light < maps.LightCount(); ++light) {
+        if (maps.ViewKey(light) != 0) {
+            (void)keys.Add(maps.ViewKey(light));
         }
     }
 
@@ -358,6 +429,8 @@ Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs&
     current.polyte = inputs.polyte;
     current.casterRows = inputs.casterRows;
     current.views = views.View();
+    current.idleViews =
+        Span<const uint64>(keys.keys, keys.count).Slice(activeKeys, keys.count - activeKeys);
     current.screens = inputs.views.Slice(0, inputs.screenViews);
     current.terrain = inputs.terrain;
     current.terrainPolyte = inputs.terrainPolyte;
@@ -367,15 +440,15 @@ Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs&
 }
 
 Result<void>
-RendererVirtualShadows::CollectInvalidations(const VirtualShadowBuildInputs& inputs,
+RendererVirtualShadows::CollectInvalidations(WorkerScheduler& scheduler,
                                              const VirtualShadowMapList& maps,
                                              const VirtualShadowSceneState& state) noexcept {
     Array<VirtualShadowInvalidationLight> lights(*allocator_);
-    for (uint32 index = 0; index < lights_.Size(); ++index) {
+    // 쉬는 광원도 받는다. 다시 보일 때 그동안 바뀐 것이 반영되어 있어야 한다.
+    for (uint32 index = 0; index < maps.LightCount(); ++index) {
         VirtualShadowInvalidationLight light{maps.FirstMap(index), maps.MapCount(index)};
-        if (const uint32 number = lights_[index].view; number != NoVirtualShadow) {
-            light.viewSlot = state.SlotOf(
-                renderer_virtual_shadows::KeyOf(inputs.views[readers_[number]].view.id.slot));
+        if (maps.ViewKey(index) != 0) {
+            light.viewSlot = state.SlotOf(maps.ViewKey(index));
         }
 
         if (auto pushed = lights.TryPushBack(light); !pushed) {
@@ -383,8 +456,8 @@ RendererVirtualShadows::CollectInvalidations(const VirtualShadowBuildInputs& inp
         }
     }
 
-    return AppendVirtualShadowInvalidations(maps.Maps(), lights.View(), state.Changes(),
-                                            *inputs.scheduler, invalidations_);
+    return AppendVirtualShadowInvalidations(maps.Maps(), lights.View(), state.Changes(), scheduler,
+                                            invalidations_);
 }
 
 Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs& inputs,
@@ -506,6 +579,11 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
         status = AddDirectionalLights(inputs, maps);
     }
 
+    // 읽는 광원이 없는 프레임에는 GPU가 돌지 않아 남길 페이지가 없다.
+    if (status && !lights_.IsEmpty()) {
+        status = KeepIdleLights(inputs.scene->Lights(), inputs.views, maps);
+    }
+
     if (status) {
         // 화면은 번호의 차례로 그린다.
         maps.SetLastCamera(inputs.views[readers_.Last()].view.cameraLocation);
@@ -536,11 +614,11 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
         view.marks.Clear();
     }
 
-    if (auto updated = UpdateState(inputs, entry.state); !updated) {
+    if (auto updated = UpdateState(inputs, maps, entry.state); !updated) {
         return updated;
     }
 
-    if (auto collected = CollectInvalidations(inputs, maps, entry.state); !collected) {
+    if (auto collected = CollectInvalidations(*inputs.scheduler, maps, entry.state); !collected) {
         return collected;
     }
 

@@ -348,6 +348,8 @@ TEST(VirtualShadowDetail_BiasRules) {
     CHECK(Near(VirtualShadowSettingBias(bias, 0.25, 1.0f), 0.75, 1e-9));
     CHECK(Near(VirtualShadowSettingBias(bias, 7.0, 2.0f), 0.5, 1e-9));
     CHECK(Near(VirtualShadowSettingBias(bias, -1.0, 0.25f), 2.5, 1e-9));
+    // 움직일 때의 값이 더 또렷하면 쓰지 않는다. 움직이는 동안 그릴 것이 늘어나서는 안 된다.
+    CHECK(Near(VirtualShadowSettingBias({0.5f, -1.0f}, 1.0, 1.0f), 0.5, 1e-9));
     CHECK(VirtualShadowClipmapBias(-3.0, 1.0, 0.0) == 0.0);
     CHECK(VirtualShadowClipmapBias(-3.0, 1.0, 1.5) == 1.5);
     CHECK(VirtualShadowClipmapBias(1.0, 0.25, 0.5) == 1.75);

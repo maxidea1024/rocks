@@ -1,5 +1,6 @@
 #include <Renderer/VirtualShadowMapList.h>
 
+#include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <RenderData/RenderLightDesc.h>
@@ -14,18 +15,22 @@ namespace virtual_shadow_map_list {
 
 namespace layout = virtual_shadow_layout;
 
-// 지역 광원의 내용을 이어 쓸 수 있는가다. 방향, 위치, 원뿔, 반경은 첫 맵의 투영에 모두 들어 있다.
+bool SameAxes(const VirtualShadowProjection& a, const VirtualShadowProjection& b) noexcept {
+    return a.axisX == b.axisX && a.axisY == b.axisY && a.axisZ == b.axisZ;
+}
+
+// 지역 광원의 투영이 같은가다. 방향, 위치, 원뿔은 첫 맵의 투영에 모두 들어 있다.
 bool SameProjection(const VirtualShadowProjection& a, const VirtualShadowProjection& b) noexcept {
-    return a.origin == b.origin && a.axisX == b.axisX && a.axisY == b.axisY && a.axisZ == b.axisZ &&
-           a.orthographic == b.orthographic && a.scale == b.scale && a.depthRange == b.depthRange &&
-           a.nearZ == b.nearZ;
+    return a.origin == b.origin && SameAxes(a, b) && a.orthographic == b.orthographic &&
+           a.scale == b.scale && a.depthRange == b.depthRange && a.nearZ == b.nearZ;
 }
 
 } // namespace virtual_shadow_map_list
 
 VirtualShadowMapList::VirtualShadowMapList(Allocator& allocator) noexcept
     : lights_(allocator), clipmaps_(allocator), previousLights_(allocator),
-      previousClipmaps_(allocator), maps_(allocator), blocks_(allocator), remaps_(allocator) {
+      previousClipmaps_(allocator), idleLights_(allocator), maps_(allocator),
+      previousMaps_(allocator), blocks_(allocator), remaps_(allocator) {
 }
 
 void VirtualShadowMapList::Begin(const VirtualShadowSettings& settings) noexcept {
@@ -41,11 +46,14 @@ void VirtualShadowMapList::Begin(const VirtualShadowSettings& settings) noexcept
     Array<VirtualShadowClipmapLevel> clipmaps = Move(previousClipmaps_);
     previousClipmaps_ = Move(clipmaps_);
     clipmaps_ = Move(clipmaps);
-    previousMapCount_ = static_cast<uint32>(maps_.Size());
+    Array<VirtualShadowMap> maps = Move(previousMaps_);
+    previousMaps_ = Move(maps_);
+    maps_ = Move(maps);
     previousBlockCount_ = static_cast<uint32>(blocks_.Size());
     previousLastCamera_ = lastCamera_;
     lights_.Clear();
     clipmaps_.Clear();
+    idleLights_.Clear();
     maps_.Clear();
     blocks_.Clear();
     remaps_.Clear();
@@ -59,29 +67,83 @@ void VirtualShadowMapList::Reset() noexcept {
     clipmaps_.Clear();
     previousLights_.Clear();
     previousClipmaps_.Clear();
+    idleLights_.Clear();
     maps_.Clear();
+    previousMaps_.Clear();
     blocks_.Clear();
     remaps_.Clear();
-    previousMapCount_ = 0;
     previousBlockCount_ = 0;
     flagWords_ = 0;
     loweredLights_ = 0;
     finished_ = false;
 }
 
-const VirtualShadowMapList::Light* VirtualShadowMapList::FindPrevious(uint64 key, uint64 viewKey,
-                                                                      bool clipmap,
-                                                                      usize hint) const noexcept {
+VirtualShadowMapList::Light VirtualShadowMapList::Describe(const RenderLightDesc& light) noexcept {
+    Light out;
+    out.clipmap = light.kind == RenderLightKind::Directional;
+    out.kind = static_cast<uint32>(light.kind);
+    out.channels = light.lightingChannels;
+    if (out.clipmap) {
+        // 축은 단계와 카메라에 달려 있지 않다.
+        out.projection = MakeVirtualShadowClipmapLevel(light, Vec3d(), 0, 0.0).projection;
+        out.usesMask = VirtualShadowMaskRadius(light) <= VirtualShadowMaxMaskRadius;
+    } else {
+        out.radius = light.attenuationRadius;
+        out.projection = MakeVirtualShadowLocalProjection(light, 0);
+    }
+
+    return out;
+}
+
+bool VirtualShadowMapList::IsSameLight(const Light& a, const Light& b) noexcept {
+    using namespace virtual_shadow_map_list;
+    return a.kind == b.kind && a.channels == b.channels && a.radius == b.radius &&
+           (a.clipmap ? SameAxes(a.projection, b.projection)
+                      : SameProjection(a.projection, b.projection));
+}
+
+uint64 VirtualShadowMapList::TableBytes(const Light& light) noexcept {
+    const VirtualShadowMapCells cells =
+        light.clipmap ? VirtualShadowClipmapCells() : VirtualShadowLocalCells(light.firstMip);
+    return light.mapCount * cells.Bytes();
+}
+
+uint32 VirtualShadowMapList::FindPrevious(uint64 key, uint64 viewKey, bool clipmap,
+                                          usize hint) const noexcept {
     // 광원의 차례는 거의 바뀌지 않는다. 지난 프레임에 같은 자리였던 것부터 본다.
     const usize count = previousLights_.Size();
     for (usize step = 0; step < count; ++step) {
-        const Light& light = previousLights_[(hint + step) % count];
+        const usize index = (hint + step) % count;
+        const Light& light = previousLights_[index];
         if (light.key == key && light.viewKey == viewKey && light.clipmap == clipmap) {
-            return &light;
+            return static_cast<uint32>(index);
         }
     }
 
-    return nullptr;
+    return NoLight;
+}
+
+void VirtualShadowMapList::Continue(Light& light, uint32 previous) const noexcept {
+    light.previous = previous;
+    if (previous == NoLight) {
+        return;
+    }
+
+    const Light& before = previousLights_[previous];
+    if (IsSameLight(before, light)) {
+        light.changes = 0;
+        light.stillFrames = math::Min(before.stillFrames + 1, VirtualShadowMovementFrames);
+    } else {
+        light.changes = math::Min(before.changes + 1, VirtualShadowUncachedChanges);
+        light.stillFrames = 0;
+    }
+}
+
+double VirtualShadowMapList::Movement(uint64 lightKey, uint64 viewKey,
+                                      const RenderLightDesc& light) const noexcept {
+    Light now = Describe(light);
+    Continue(now, FindPrevious(lightKey, viewKey, now.clipmap, lights_.Size()));
+    return 1.0 - static_cast<double>(now.stillFrames) / VirtualShadowMovementFrames;
 }
 
 Result<uint32> VirtualShadowMapList::AddLocalLight(uint64 lightKey, const RenderLightDesc& light,
@@ -91,17 +153,15 @@ Result<uint32> VirtualShadowMapList::AddLocalLight(uint64 lightKey, const Render
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const Light* const previous = FindPrevious(lightKey, 0, false, lights_.Size());
-    Light added;
+    const uint32 previous = FindPrevious(lightKey, 0, false, lights_.Size());
+    Light added = Describe(light);
+    Continue(added, previous);
     added.key = lightKey;
-    added.kind = static_cast<uint32>(light.kind);
-    added.channels = light.lightingChannels;
     added.mapCount = mapCount;
     added.wantedMip = SelectVirtualShadowFirstMip(
-        finestMip, previous != nullptr ? previous->wantedMip : VirtualShadowNoMip);
+        finestMip, previous != NoLight ? previousLights_[previous].wantedMip : VirtualShadowNoMip);
     added.firstMip = added.wantedMip;
     added.distance = distance;
-    added.projection = MakeVirtualShadowLocalProjection(light, 0);
     const uint32 index = static_cast<uint32>(lights_.Size());
     // 면마다의 투영은 광원 값에서 다시 만들지 않도록 맵에 바로 넣는다.
     const usize firstMap = maps_.Size();
@@ -116,8 +176,10 @@ Result<uint32> VirtualShadowMapList::AddLocalLight(uint64 lightKey, const Render
 
     lights_.Last().firstMap = static_cast<uint32>(firstMap);
     for (uint32 face = 0; face < mapCount; ++face) {
-        maps_[firstMap + face].projection = MakeVirtualShadowLocalProjection(light, face);
-        maps_[firstMap + face].radius = light.attenuationRadius;
+        VirtualShadowMap& map = maps_[firstMap + face];
+        map.projection = MakeVirtualShadowLocalProjection(light, face);
+        map.radius = light.attenuationRadius;
+        map.usesStaticLayer = added.UsesStaticLayer();
     }
 
     return Result<uint32>::Success(index);
@@ -130,17 +192,16 @@ Result<uint32> VirtualShadowMapList::AddClipmap(uint64 lightKey, uint32 view, ui
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const Light* const previous = FindPrevious(lightKey, viewKey, true, lights_.Size());
+    const uint32 found = FindPrevious(lightKey, viewKey, true, lights_.Size());
+    const Light* const previous = found != NoLight ? &previousLights_[found] : nullptr;
     const double cameraDepth = VirtualShadowCameraDepth(light, camera);
     const uint32 count =
         static_cast<uint32>(settings_.lastClipmapLevel - settings_.firstClipmapLevel + 1);
-    Light added;
+    Light added = Describe(light);
+    Continue(added, found);
     added.key = lightKey;
     added.viewKey = viewKey;
     added.view = view;
-    added.clipmap = true;
-    added.kind = static_cast<uint32>(light.kind);
-    added.channels = light.lightingChannels;
     added.mapCount = count;
     added.firstMap = static_cast<uint32>(maps_.Size());
     added.firstLevel = static_cast<uint32>(clipmaps_.Size());
@@ -185,6 +246,7 @@ Result<uint32> VirtualShadowMapList::AddClipmap(uint64 lightKey, uint32 view, ui
         map.level = level.level;
         map.view = view;
         map.maskRadius = maskRadius;
+        map.usesStaticLayer = added.UsesStaticLayer();
         map.stepsLeft = count - 1 - step;
         if (map.stepsLeft > 0) {
             map.nextOffset = VirtualShadowNextLevelOffset(level, clipmaps_[levels + step + 1]);
@@ -212,21 +274,114 @@ void VirtualShadowMapList::SetLastCamera(const Vec3d& camera) noexcept {
     lastCamera_ = camera;
 }
 
+Result<void>
+VirtualShadowMapList::FindMissing(Array<VirtualShadowMissingLight>& out) const noexcept {
+    Array<bool> continued(lights_.GetAllocator());
+    if (auto sized = continued.TryResize(previousLights_.Size()); !sized) {
+        return sized;
+    }
+
+    for (const Light& light : lights_) {
+        if (light.previous != NoLight) {
+            continued[light.previous] = true;
+        }
+    }
+
+    for (usize index = 0; index < previousLights_.Size(); ++index) {
+        if (continued[index]) {
+            continue;
+        }
+
+        const Light& light = previousLights_[index];
+        if (auto pushed = out.TryPushBack({light.key, light.viewKey, static_cast<uint32>(index)});
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> VirtualShadowMapList::KeepIdle(const VirtualShadowMissingLight& missing,
+                                            const RenderLightDesc& light) noexcept {
+    if (finished_ || missing.previous >= previousLights_.Size()) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Light kept = previousLights_[missing.previous];
+    const Light now = Describe(light);
+    if (kept.idleFrames >= VirtualShadowIdleLightFrames || !kept.UsesStaticLayer() ||
+        !IsSameLight(kept, now) || kept.usesMask != now.usesMask) {
+        return Result<bool>::Success(false);
+    }
+
+    Continue(kept, missing.previous);
+    kept.view = VirtualShadowAllViews;
+    ++kept.idleFrames;
+    if (auto pushed = idleLights_.TryPushBack(kept); !pushed) {
+        return Result<bool>::Failure(pushed.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<uint64> VirtualShadowMapList::AppendIdleLights(uint64 usedBytes) noexcept {
+    // 최근에 쉬기 시작한 것부터다.
+    idleLights_.Sort([](const Light& left, const Light& right) noexcept {
+        return left.idleFrames != right.idleFrames ? left.idleFrames < right.idleFrames
+                                                   : left.previous < right.previous;
+    });
+    for (Light& light : idleLights_) {
+        const uint64 bytes = TableBytes(light);
+        if (usedBytes + bytes > VirtualShadowTableBudgetBytes) {
+            break;
+        }
+
+        usedBytes += bytes;
+        const uint32 firstMap = static_cast<uint32>(maps_.Size());
+        const uint32 firstLevel = static_cast<uint32>(clipmaps_.Size());
+        Result<void> added =
+            maps_.TryAppend(previousMaps_.View().Slice(light.firstMap, light.mapCount));
+        if (added && light.clipmap) {
+            added = clipmaps_.TryAppend(
+                previousClipmaps_.View().Slice(light.firstLevel, light.mapCount));
+        }
+
+        light.firstMap = firstMap;
+        light.firstLevel = firstLevel;
+        if (added) {
+            added = lights_.TryPushBack(light);
+        }
+
+        if (!added) {
+            return Result<uint64>::Failure(added.Error());
+        }
+
+        for (uint32 number = 0; number < light.mapCount; ++number) {
+            VirtualShadowMap& map = maps_[firstMap + number];
+            map.view = VirtualShadowAllViews;
+            map.idle = true;
+        }
+    }
+
+    return Result<uint64>::Success(usedBytes);
+}
+
 void VirtualShadowMapList::RemapLight(usize index) noexcept {
     const Light& light = lights_[index];
-    const Light* const previous = FindPrevious(light.key, light.viewKey, light.clipmap, index);
-    if (previous == nullptr || previous->kind != light.kind ||
-        previous->channels != light.channels) {
+    if (light.previous == NoLight) {
+        return;
+    }
+
+    const Light* const previous = &previousLights_[light.previous];
+    if (!IsSameLight(*previous, light) || previous->usesMask != light.usesMask ||
+        previous->UsesStaticLayer() != light.UsesStaticLayer()) {
         return;
     }
 
     if (!light.clipmap) {
-        if (previous->mapCount == light.mapCount &&
-            virtual_shadow_map_list::SameProjection(previous->projection,
-                                                    maps_[light.firstMap].projection)) {
-            for (uint32 face = 0; face < light.mapCount; ++face) {
-                remaps_[previous->firstMap + face] = {light.firstMap + face, IntVec2()};
-            }
+        for (uint32 face = 0; face < light.mapCount; ++face) {
+            remaps_[previous->firstMap + face] = {light.firstMap + face, IntVec2()};
         }
 
         return;
@@ -240,11 +395,8 @@ void VirtualShadowMapList::RemapLight(usize index) noexcept {
         }
 
         const VirtualShadowClipmapLevel& now = clipmaps_[light.firstLevel + step];
-        const bool turned = before.projection.axisX != now.projection.axisX ||
-                            before.projection.axisY != now.projection.axisY ||
-                            before.projection.axisZ != now.projection.axisZ;
         IntVec2 shift;
-        if (!turned && before.depthCenter == now.depthCenter &&
+        if (before.depthCenter == now.depthCenter &&
             VirtualShadowClipmapPageShift(before, now, shift)) {
             remaps_[previous->firstMap + old] = {light.firstMap + static_cast<uint32>(step), shift};
         }
@@ -300,31 +452,39 @@ Result<void> VirtualShadowMapList::Finish() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 지역 광원은 모두 방향광보다 앞에 있어 요청의 번호가 광원의 번호다.
     Array<VirtualShadowTableRequest> requests(lights_.GetAllocator());
+    uint64 localBytes = 0;
     uint64 clipmapBytes = 0;
     for (const Light& light : lights_) {
+        (light.clipmap ? clipmapBytes : localBytes) += TableBytes(light);
         if (light.clipmap) {
-            clipmapBytes += light.mapCount * VirtualShadowClipmapCells().Bytes();
-        } else if (auto pushed =
-                       requests.TryPushBack({light.mapCount, light.wantedMip, light.distance});
-                   !pushed) {
+            continue;
+        }
+
+        if (auto pushed = requests.TryPushBack({light.mapCount, light.wantedMip, light.distance});
+            !pushed) {
             return pushed;
         }
     }
 
-    auto lowered = FitVirtualShadowTables(requests.View(), clipmapBytes,
+    auto used = AppendIdleLights(localBytes + clipmapBytes);
+    if (!used) {
+        return Result<void>::Failure(used.Error());
+    }
+
+    auto lowered = FitVirtualShadowTables(requests.View(), used.Value() - localBytes,
                                           VirtualShadowTableBudgetBytes, lights_.GetAllocator());
     if (!lowered) {
         return Result<void>::Failure(lowered.Error());
     }
 
-    // 지역 광원은 모두 방향광보다 앞에 있다.
     for (usize index = 0; index < requests.Size(); ++index) {
         lights_[index].firstMip = requests[index].firstMip;
     }
 
     loweredLights_ = lowered.Value();
-    if (auto sized = remaps_.TryResize(previousMapCount_); !sized) {
+    if (auto sized = remaps_.TryResize(previousMaps_.Size()); !sized) {
         return sized;
     }
 
@@ -351,6 +511,10 @@ uint32 VirtualShadowMapList::FirstMap(uint32 light) const noexcept {
 
 uint32 VirtualShadowMapList::MapCount(uint32 light) const noexcept {
     return lights_[light].mapCount;
+}
+
+uint64 VirtualShadowMapList::ViewKey(uint32 light) const noexcept {
+    return lights_[light].viewKey;
 }
 
 uint32 VirtualShadowMapList::FirstReadMapOf(const Light& light, uint32 blockCount) const noexcept {
@@ -389,15 +553,19 @@ bool VirtualShadowMapList::KeepsCoarsePages(const Light& previous) const noexcep
 VirtualShadowPreviousMaps VirtualShadowMapList::Previous(uint32 light) const noexcept {
     VirtualShadowPreviousMaps out;
     const Light& now = lights_[light];
-    const Light* const previous =
-        now.clipmap ? FindPrevious(now.key, now.viewKey, true, light) : nullptr;
-    if (previous == nullptr) {
+    if (!now.clipmap || now.previous == NoLight) {
         return out;
     }
 
-    out.firstReadMap = FirstReadMapOf(*previous, previousBlockCount_);
+    // 쉬던 광원은 지난 표에 페이지가 없다.
+    const Light& previous = previousLights_[now.previous];
+    if (previous.idleFrames != 0) {
+        return out;
+    }
+
+    out.firstReadMap = FirstReadMapOf(previous, previousBlockCount_);
     out.camera = previousLastCamera_;
-    out.survivesFirstRun = KeepsCoarsePages(*previous);
+    out.survivesFirstRun = KeepsCoarsePages(previous);
     return out;
 }
 
