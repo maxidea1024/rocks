@@ -233,7 +233,7 @@ def m_far(g):
 
 HEAPS = """
 float2 door[2] = {float2(-2900.0, -1050.0), float2(2150.0, -220.0)};
-float down = (1.0 - smoothstep(500.0, 1100.0, length(at - door[0]))) * (1.0 - smoothstep(900.0, 1300.0, length(eye - door[0])));
+float down = (1.0 - smoothstep(500.0, 1100.0, length(at - door[0])));
 float out_ = (1.0 - smoothstep(350.0, 900.0, length(at - door[1]))) * (1.0 - smoothstep(1000.0, 1400.0, length(eye - door[1])));
 float lid = max(down, out_);
 float2 off = at - float2(2900.0, 3700.0);
@@ -243,6 +243,15 @@ float cover = max(saturate((weather * 0.62 + wide * 0.38 - clear) * 3.2) * (1.0 
 float up = (z - base + 270.0 * out_ + 420.0 * lid * (lump - 0.5)) / lerp(low, high, cover);
 float need = 1.0 - 0.70 * cover * sqrt(saturate(1.0 - up * 0.87)) - 0.45 * smoothstep(0.55, 1.0, lid) * (1.0 - smoothstep(0.45, 0.80, up));
 return float3(lerp(1.3, need, saturate(cover * 8.0)), up, lid);
+"""
+
+# How much is left of the lid the glide comes down through. It thins out within a second and a half once the camera is out of it, in the
+# middle of the cut: what is left of it between the camera and the horizon is finer than the step of the ray march and breaks into dots.
+# Air hides the view by the exponential of its thickness, so the thickness goes by the cube: else the view would open at the very end.
+LEFT = """
+const float2 door = float2(-2900.0, -1050.0);
+const float left = 1.0 - smoothstep(250.0, 570.0, length(eye - door));
+return lerp(1.0, left * left * left, saturate(8.0 - 8.0 * smoothstep(500.0, 1100.0, length(at - door))));
 """
 
 
@@ -278,6 +287,7 @@ def m_clouds(g):
     fine = g.sub(g.add_(g.mul(heads, .16), g.mul(puffs, .06)), .11)
     heaps = g.mul(g.saturate(g.div(g.add_(body, fine), g.scalar_param("Edge", .07))), g.smoothstep(-.03, .10, g.add_(up, g.mul(g.sub(shape, .5), .08))))
     heaps = g.mul(heaps, g.step(up, 1.15))
+    heaps = g.mul(heaps, g.custom("what is left of the first lid", LEFT, "Float1", at=ground, eye=g.mul(g.mask(eye, "rg"), .01)))
     # Shreds: thin, half as dense, at the height of the ridges and only over the valley.
     rest = g.div(g.sub(z, g.scalar_param("ShredHeight", 520.0)), g.scalar_param("ShredDepth", 170.0))
     layer = g.saturate(g.one_minus(g.mul(rest, rest)))
@@ -289,11 +299,12 @@ def m_clouds(g):
     density = g.max_(heaps, shreds)
     # Told by four reads whether the air can hold a cloud.
     coarse = g.max_(g.mul(g.saturate(g.mul(g.add_(body, .12), 30.0)), g.mul(g.step(-.08, up), g.step(up, 1.15))), g.mul(g.step(.001, layer), g.step(.001, region)))
-    # Inside the lid the air is thicker, so the horizon does not show through, and glows a little: the light that a real cloud scatters
-    # more often than the renderer follows it. Without it the way through the cloud is a flat dark grey, and with the same glow
+    # Inside the lid the air is a little thicker, so the horizon does not show through, but no more than that: a ray towards the horizon
+    # takes a sample every 75 m, and air that one sample can hide the view with breaks into dots. It also glows a little: the light that
+    # a real cloud scatters more often than the renderer follows it. Without it the way through the cloud is a flat dark grey, and with the same glow
     # everywhere a flat white. So the air comes in wisps that stream past, and the underside, which gets the least of that light, is greyer.
     wisps = g.add_(.45, g.mul(1.1, puffs))
-    extinction = g.mul(g.mul(density, g.scalar_param("Extinction", .020)), g.lerp(1.0, g.mul(wisps, g.scalar_param("LidThickness", 2.2)), lid))
+    extinction = g.mul(g.mul(density, g.scalar_param("Extinction", .020)), g.lerp(1.0, g.mul(wisps, g.scalar_param("LidThickness", 1.3)), lid))
     lit = g.mul(g.lerp(.30, 1.0, g.smoothstep(.0, .45, up)), g.add_(.62, g.mul(.70, heads)))
     glow = g.mul(extinction, g.mul(g.mul(lid, lit), g.scalar_param("LidGlow", .75)))
 
