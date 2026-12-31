@@ -92,7 +92,7 @@ struct ComposerScene {
     const ui::Element* Shown(usize index) const noexcept {
         for (usize at = 0; at < bar->ChildCount(); ++at) {
             const ui::Element* const child = bar->ChildAt(at);
-            if (child->GetVisibility() != ui::Visibility::Collapsed && index-- == 0) {
+            if (child->GetVisibility() == ui::Visibility::Visible && index-- == 0) {
                 return child;
             }
         }
@@ -145,6 +145,26 @@ TEST(AssistantComposerBar_FoldsFromTheRightWhenNarrow) {
         }
 
         CHECK(count >= 4 && right <= width);
+    }
+}
+
+// 폭이 바뀌어 다시 보이는 단추와 이름은 그 배치 한 번에 제 크기를 갖는다. 다음 갱신을 기다리지
+// 않는다.
+TEST(AssistantComposerBar_ShowsWhatItUnfoldsInTheSameLayout) {
+    ComposerScene scene;
+    REQUIRE(scene.Build() && scene.chat.FinishTurn());
+    REQUIRE(scene.bar->Refresh(&scene.chat.chat, false) && scene.Arrange(152));
+    // 붙이기, 선택 하나, ⋯, 보내기다.
+    REQUIRE(scene.Shown(3) != nullptr && scene.Shown(4) == nullptr);
+    CHECK(scene.Shown(2)->GetDesiredSize().x > 0 && scene.Shown(2)->GetGeometry().size.x == 28);
+
+    REQUIRE(scene.Arrange(700));
+    for (usize index = 1; index <= 3; ++index) {
+        const ui::Element* const choice = scene.Shown(index);
+        REQUIRE(choice != nullptr);
+        // 이름까지 보인 단추는 제 내용보다 좁지 않다.
+        CHECK(choice->GetDesiredSize().x > 50 &&
+              choice->GetGeometry().size.x >= choice->GetDesiredSize().x);
     }
 }
 
