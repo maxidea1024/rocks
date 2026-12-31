@@ -598,7 +598,8 @@ void NetEndpoint::PromoteHalfOpen(uint32 index, const NetReceiveSlot& slot,
         return;
     }
 
-    auto added = TryAddConnection(index, slot.address);
+    // 첫 패킷의 출발 주소는 꾸밀 수 있다. 다르면 처리하면서 새 주소를 확인하기 시작한다.
+    auto added = TryAddConnection(index, entry->address);
     if (!added) {
         // 항목은 시한까지 둔다. Close가 사라져도 다음 패킷에 다시 답한다.
         const bool full = added.Error() == ErrorCode::CapacityExceeded;
@@ -608,7 +609,7 @@ void NetEndpoint::PromoteHalfOpen(uint32 index, const NetReceiveSlot& slot,
 
         RefuseSession(entry->session,
                       full ? NetCloseReason::ServerFull : NetCloseReason::InternalError,
-                      remoteIndex, slot.address);
+                      remoteIndex, entry->address);
         ReturnPacket(packet);
         return;
     }

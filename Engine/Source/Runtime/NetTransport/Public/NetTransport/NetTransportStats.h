@@ -18,6 +18,7 @@ extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedRate;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedFormat;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedHalfOpenFull;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedBadKey;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedAddress;
 // 연결 수가 상한이라 ServerFull로 답한 수다.
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedFull;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeTimeMs;

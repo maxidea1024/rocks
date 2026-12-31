@@ -48,6 +48,13 @@ constinit NetStat StatHandshakeDroppedFull{
     "net.handshake.dropped.full", NetStatKind::Counter,
     NetStatScope::Host,           NetStatAlways,
     NetStatUnit::Count,           "Connections refused because the endpoint is full"};
+constinit NetStat StatHandshakeDroppedAddress{
+    "net.handshake.dropped.address",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Repeated Hello messages that came from another address"};
 constinit NetStat StatHandshakeDroppedBadKey{
     "net.handshake.dropped.bad_key",
     NetStatKind::Counter,
@@ -324,6 +331,7 @@ Result<void> TryRegisterNetTransportStats() noexcept {
                               &StatHandshakeDroppedFormat,
                               &StatHandshakeDroppedHalfOpenFull,
                               &StatHandshakeDroppedBadKey,
+                              &StatHandshakeDroppedAddress,
                               &StatHandshakeDroppedFull,
                               &StatHandshakeTimeMs,
                               &StatSocketUnknownType,

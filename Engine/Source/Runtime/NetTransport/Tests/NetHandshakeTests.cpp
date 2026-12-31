@@ -91,6 +91,11 @@ TEST(NetHandshake_RetransmissionGetsTheSameWelcome) {
     REQUIRE(again.Size() == NetWelcomeBytes);
     CHECK(platform::MemoryEquals(first, again.Data(), NetWelcomeBytes));
     CHECK(fixture.nextIndex == 2 && fixture.server.PendingCount() == 1);
+    // 다른 주소에는 답하지 않는다. 연결은 Welcome을 보낸 주소로 연다.
+    CHECK(fixture.Handle(hello, Peer(10)).IsEmpty());
+    CHECK(fixture.stats.Total(StatHandshakeDroppedAddress) == 1);
+    REQUIRE(fixture.server.Find(1) != nullptr);
+    CHECK(fixture.server.Find(1)->address == Peer(9));
     // 시한이 지나면 잊는다. 그 뒤의 같은 Hello는 새 handshake다.
     fixture.server.Update(Second * 7);
     CHECK(fixture.server.PendingCount() == 0 && !fixture.server.IsIndexUsed(1));
