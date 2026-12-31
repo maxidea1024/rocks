@@ -8,6 +8,7 @@
 #include <EditorViewport/EditorViewportKey.h>
 #include <EditorViewport/Modes/EditorModeEdit.h>
 #include <EditorViewport/Modes/EditorModeEditState.h>
+#include <EditorViewport/Modes/EditorPickedItem.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks::ui {
@@ -75,11 +76,12 @@ public:
     // 클릭과 사각형이다. 받으면 참이고 Actor 선택은 일어나지 않는다.
     virtual bool OnClick(EditorViewportView& view, const EditorViewportClick& click) noexcept;
     virtual bool OnMarquee(EditorViewportView& view, const EditorViewportMarquee& marquee) noexcept;
-    // OnClick이 받지 않은 클릭에 맞은 컴포넌트다. 화면의 GPU picking이 찾으므로 몇 프레임 뒤에
-    // 온다. 빈 곳이거나 지워지는 중이면 null이다. 받으면 참이고 Actor 선택은 일어나지 않는다. 그
-    // 사이에 모드가 바뀌었으면 오지 않는다. 예: 지형 spline의 메시를 누르면 그 segment를 고른다.
+    // OnClick이 받지 않은 클릭에 맞은 컴포넌트와 그 인스턴스다. 화면의 GPU picking이 찾으므로 몇
+    // 프레임 뒤에 온다. 빈 곳이거나, 지워지는 중이거나, 그 사이에 맞은 인스턴스가 사라졌으면
+    // 비었다. 받으면 참이고 Actor 선택은 일어나지 않는다. 그 사이에 모드가 바뀌었으면 오지 않는다.
+    // 예: 지형 spline의 메시를 누르면 그 segment를 고른다.
     virtual bool OnPicked(EditorViewportView& view, const EditorViewportClick& click,
-                          ObjectHandle component) noexcept;
+                          const EditorPickedItem& item) noexcept;
 
     // 참인 동안 프레임마다 Tick이 불린다(지금 viewport에서만). 입력을 준 뒤와 Tick 뒤에 다시
     // 묻는다. 그 밖의 때(패널 단추, 다른 스레드의 결과)에 바뀌면 EditorModeManager::RequestUpdate를

@@ -6,7 +6,7 @@
 
 레벨 편집기에서 한 가지 일에 집중하는 상태(지형 편집, 식생 칠하기 등)를 기능 모듈이 더하는 틀이다. 모드는 viewport 입력을 먼저 받고, 자기 화면을 Modes 패널에 넣고, 장면 위에 표시를 그리고, 편집 명령을 가로챌 수 있다. 첫 사용자는 지형 편집 모드다([지형](../Terrain/07-EditorMode.ko.md) 7.3절의 요구, 요청 번호 TNR11).
 
-상태: 개정 13(2026-12-28 — 조종을 놓은 화면은 모드를 건너뜀: STD334). 개정 12(2026-12-25 — 모드가 받지 않은 클릭의 picking 결과를 모드에 먼저 물음 `OnPicked`: 지형 spline의 메시). 개정 11(2026-12-24 — 모드가 viewport의 gizmo 모드를 읽고 잠깐 바꿈: 지형 spline의 접선). 개정 10(2026-12-24 — `RequestInspect`가 Actor나 컴포넌트가 아닌 레벨 객체도 보임: 지형의 edit layer). 개정 9(2026-12-23 — 편집 명령이 명령을 낸 요소를 함께 넘김: 모드가 까닭을 창으로 보임). 개정 8(2026-12-23 — 모드의 gizmo 대상을 끄는 동안 Esc는 끌기를 되돌림). 개정 7(2026-12-23 — gizmo 대상이 자기에게 보일 gizmo의 모드를 정함). 개정 6(2026-12-23 — TNR11c 리뷰 반영: Selection을 떠날 때의 알림, 움직이는 기본 단축키. 모드가 고른 것을 Inspector에 보이는 `RequestInspect`). 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
+상태: 개정 14(2027-01-01 — `OnPicked`가 맞은 인스턴스의 번호도 줌: 식생의 고르기). 개정 13(2026-12-28 — 조종을 놓은 화면은 모드를 건너뜀: STD334). 개정 12(2026-12-25 — 모드가 받지 않은 클릭의 picking 결과를 모드에 먼저 물음 `OnPicked`: 지형 spline의 메시). 개정 11(2026-12-24 — 모드가 viewport의 gizmo 모드를 읽고 잠깐 바꿈: 지형 spline의 접선). 개정 10(2026-12-24 — `RequestInspect`가 Actor나 컴포넌트가 아닌 레벨 객체도 보임: 지형의 edit layer). 개정 9(2026-12-23 — 편집 명령이 명령을 낸 요소를 함께 넘김: 모드가 까닭을 창으로 보임). 개정 8(2026-12-23 — 모드의 gizmo 대상을 끄는 동안 Esc는 끌기를 되돌림). 개정 7(2026-12-23 — gizmo 대상이 자기에게 보일 gizmo의 모드를 정함). 개정 6(2026-12-23 — TNR11c 리뷰 반영: Selection을 떠날 때의 알림, 움직이는 기본 단축키. 모드가 고른 것을 Inspector에 보이는 `RequestInspect`). 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
 
 ### 51.1 확인한 UE 5.8 사실
 
@@ -90,8 +90,9 @@ public:
     virtual void OnHover(EditorViewportView&, const Optional<EditorViewportPointer>&) noexcept;
     virtual bool OnClick(EditorViewportView&, const EditorViewportClick&) noexcept;
     virtual bool OnMarquee(EditorViewportView&, const EditorViewportMarquee&) noexcept;
-    // OnClick이 받지 않은 클릭에 맞은 컴포넌트다(빈 곳이면 null). 받으면 Actor 선택은 없다.
-    virtual bool OnPicked(EditorViewportView&, const EditorViewportClick&, ObjectHandle) noexcept;
+    // OnClick이 받지 않은 클릭에 맞은 컴포넌트와 인스턴스다. 받으면 Actor 선택은 없다.
+    virtual bool OnPicked(EditorViewportView&, const EditorViewportClick&,
+                          const EditorPickedItem&) noexcept;
     virtual Optional<input::MouseCursor> Cursor(const EditorViewportView&,
                                                 const EditorViewportPointer&) const noexcept;
 
@@ -171,6 +172,7 @@ public:
 - **gizmo 끌기 중.** 모드의 키, 모드의 명령, 편집 명령을 모두 막는다. 그 편집이 gizmo의 Transaction에 섞이기 때문이다(Strata 44장과 같은 규칙). 끌기 전에 쥔 키의 되풀이도 막고 뗌만 준다. Esc만 다르다: 모드의 gizmo 대상을 끄는 중이면 그 끌기를 되돌리고, 단추를 뗄 때까지 버린다(모드에는 주지 않는다).
 - **끌기 중에 편집이 막힐 때.** 모드의 gizmo 대상을 끄는 중에 `Block()`이 `None`이 아니게 되면(Tryout 시작) 끌기를 되돌리고, 단추를 뗄 때까지 버린다. 선택을 끄는 것은 셸이 레벨 문서에서 거두지만 모드의 대상은 자기 문서를 쓰기 때문이다. 알림이 오기 전의 걸음도 하나씩 본다.
 - **클릭에 맞은 것(개정 12).** picking은 GPU가 하므로 답이 몇 프레임 뒤에 온다. 모드가 `OnClick`에서 받지 않으면 요청하고, 답이 오면 `OnPicked`에 먼저 묻는다. 맞은 컴포넌트를 그대로 준다: `Actor::PickTarget`(42.9절 4)으로 바꾸기 전이고, 지워지는 중인 것은 빈 곳이다. 그사이 모드가 한 번이라도 바뀌었으면 묻지 않고 보통 선택을 한다. 렌더가 요청을 거부했거나 답을 잃었으면 아무 일도 없다. UE의 `HandleClick`은 누른 자리에서 바로 hit proxy를 읽어 한 번에 준다.
+- **맞은 인스턴스(개정 14).** `EditorPickedItem`은 컴포넌트와 그 안의 인스턴스 번호다. 인스턴스 묶음이 아니면 번호는 -1이다. 번호는 답을 줄 때의 것이다. 답이 오기 전에 그 인스턴스가 지워졌거나 다시 만들어졌으면 옆 칸의 것을 대신 주지 않고 비운다. 모드가 받지 않아 하는 보통 선택은 전과 같이 옆 칸도 본다.
 - `UsesTransformGizmo`가 거짓이고 `GizmoTarget`이 없으면 gizmo를 그리지도, 맞히지도 않는다.
 - **장면 위 표시.** 격자 → 모드 → gizmo 순서로 낸다. 모드가 실패하면 같은 오류는 한 번만 Error로 남기고 gizmo는 그대로 그린다.
 - **Tick.** 레벨 viewport 패널이 돌린다. `NeedsTick`이 참이면 프레임 타이머를 건다. 입력을 준 뒤, Tick 뒤, `OnUpdateRequested` 때 다시 본다. 거짓이면 타이머를 놓아 편집기가 쉴 때 프레임을 돌리지 않는다. viewport가 여럿이면 지금 viewport(`LevelViewportTracker`)만 Tick한다. 지금 viewport가 바뀌면 추적기가 앞뒤 패널에 알려 타이머를 옮긴다.

@@ -362,10 +362,10 @@ void LevelViewportInteraction::OnClick(const EditorViewportClick& click) noexcep
 }
 
 bool LevelViewportInteraction::OnPicked(const EditorViewportClick& click,
-                                        ObjectHandle component) noexcept {
+                                        const EditorPickedItem& item) noexcept {
     bool isTaken = false;
     WithMode([&](EditorMode* mode) noexcept {
-        isTaken = mode != nullptr && mode->OnPicked(view_, click, component);
+        isTaken = mode != nullptr && mode->OnPicked(view_, click, item);
     });
     NotifyModeInput(isTaken);
     return isTaken;

@@ -129,9 +129,9 @@ public:
     }
 
     bool OnPicked(EditorViewportView&, const EditorViewportClick&,
-                  ObjectHandle component) noexcept override {
+                  const EditorPickedItem& item) noexcept override {
         script_.Add('O');
-        script_.picked = component;
+        script_.picked = item.component;
         return script_.takesPicked;
     }
 

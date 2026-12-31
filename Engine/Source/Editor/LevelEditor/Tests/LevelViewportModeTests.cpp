@@ -333,14 +333,14 @@ TEST(LevelViewportMode_ClickGoesToModeFirst) {
 
     // 맞은 것도 모드가 먼저다. Selection이면 묻지 않는다.
     const ObjectHandle hit = router.actor;
-    CHECK(!input.OnPicked({}, hit) && router.a.Take("O") && router.a.picked == hit);
+    CHECK(!input.OnPicked({}, {hit}) && router.a.Take("O") && router.a.picked == hit);
     CHECK(redraws == 2);
     router.a.takesPicked = true;
     CHECK(input.OnPicked({}, {}) && router.a.Take("O") && router.a.picked.IsNull());
     CHECK(redraws == 3);
     REQUIRE(router.modes.Activate(SelectionModeId));
     router.a.events.Clear();
-    CHECK(!input.OnPicked({}, hit) && router.a.Take(""));
+    CHECK(!input.OnPicked({}, {hit}) && router.a.Take(""));
 }
 
 TEST(LevelViewportMode_KeyOwners) {
@@ -580,7 +580,7 @@ TEST(LevelViewportMode_SkipsModes) {
     CHECK(!router.Down(input::Key::G) && !router.Up(input::Key::G));
     input.OnClick({});
     CHECK(clicks == 1);
-    CHECK(!input.OnPicked({}, router.actor));
+    CHECK(!input.OnPicked({}, {router.actor}));
     input.OnHover(router.Handle());
     CHECK(router.gizmo->Hovered() == EditorViewportGizmoPart::TranslateX);
     REQUIRE(input.OnPress(router.Handle()));
