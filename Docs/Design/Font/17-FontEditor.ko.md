@@ -186,23 +186,18 @@ class AssetReimportEdits {      // 같은 거래 안에서 임포트 앞뒤로 �
 
 ### 17.9 저장 전 글꼴로 글자를 그리는 길
 
-`UiFontSource`의 새 구현 `EditedFontSource`(EditorFont 비공개)가 열린 객체를 읽어 조합 기술을 준다. **모듈에 하나**이고 모든 글꼴 창이 함께 쓴다. `AddFontSource`의 번호는 다시 쓰이지 않으므로 창마다 붙이면 열고 닫을 때마다 쌓인다.
+`UiFontSource`의 새 구현 `EditedFontSource`(EditorFont 비공개)가 열린 객체를 읽어 조합 기술을 준다. **모든 글꼴 창이 하나를 함께 쓴다.** `AddFontSource`의 번호는 다시 쓰이지 않으므로 창마다 붙이면 열고 닫을 때마다 쌓인다.
 
-1. **조합 기술 만들기.** `Font` 모듈의 `FontSpecBuilder`는 지금 `AssetLease`와 `AssetManager`에 묶여 있다. face의 자료를 주는 쪽을 인터페이스로 떼어 낸다.
+1. **조합 기술 만들기.** 미리보기의 줄은 face 하나씩이다. face의 설정과 자료로 기술을 만드는 부분만 `FontSpecBuilder`에서 떼어 `Font/FontConversions.h`에 둔다. 게임과 편집기가 같은 함수를 쓰므로 글자가 같다.
 
 ```text
-class FontFaceDataSource {                 // Font 모듈, 공개
-    virtual Result<SharedPtr<const text::FontFaceData>>
-    AcquireFace(ObjectHandle face, const FontFace& settings) noexcept = 0;
-};
-Result<text::FontFaceDesc> DescribeFontFace(ObjectRegistry&, ObjectHandle face,
-                                            int32 subFaceIndex, bool useLineOverrides,
-                                            FontFaceDataSource&);
+text::FontFaceDesc MakeFontFaceDesc(const FontFace& face, SharedPtr<const text::FontFaceData> data,
+                                    int32 subFaceIndex, bool useLineOverrides) noexcept;
 ```
 
-   `FontAssetProvider::Resolve`는 lease를 아는 구현으로 같은 코드를 쓴다. 로그와 오류는 그대로다. 편집기는 face 하나씩만 그리므로 글꼴 전체를 푸는 함수는 두지 않는다. `DescribeFontFace`는 잘못된 face를 로그 없이 오류로만 준다. 고치는 동안 편집마다 로그가 쌓이지 않게 한다. 까닭은 검사 결과로 보인다.
+   잘못된 face(`ValidateFontFace`)는 편집기가 먼저 거른다. 고치는 동안 편집마다 로그가 쌓이지 않는다. 까닭은 검사 결과로 보인다.
 
-2. **face의 자료.** 열린 패키지의 bulk 저장소(`EditorPackageInfo::store->ReadBulk`)에서 원본을 읽어 `FontFaceData::TryCreate`(메모리)로 만든다. 로딩 방식(LazyLoad·Stream)은 쓰지 않는다. (에셋, `BulkDataRef`)마다 하나를 두고 약한 참조로 기억하므로 hinting만 바꾸면 원본을 다시 읽지 않는다. 
+2. **face의 자료.** 열린 패키지의 bulk 저장소(`EditorPackageInfo::store->ReadBulk`)에서 원본을 읽어 `FontFaceData::TryCreate`(메모리)로 만든다. 로딩 방식(LazyLoad·Stream)은 쓰지 않는다. (에셋, `BulkDataRef`)마다 하나를 두고 약한 참조로 기억하므로 hinting만 바꾸면 원본을 다시 읽지 않는다.
 
 3. **방식을 고정한 face**(FD40). `text::FontDistanceFieldSettings`에 칸 둘을 더한다.
 
@@ -218,7 +213,7 @@ Result<text::FontFaceDesc> DescribeFontFace(ObjectRegistry&, ObjectHandle face,
    - 편집 통지에서는 "다시 볼 것"만 적는다. 새 조합 기술은 셸의 프레임 앞 갱신에서 만든다. `UiFontSource`의 상태는 프레임 갱신에서만 바뀌고, 준 기술의 포인터는 다음 갱신까지 유효해야 한다.
    - 그 줄의 `FontFaceDesc`가 **실제로 달라진 때만** `version`과 `Revision`을 올린다. 조합 글꼴을 바꾸면 셸 전체의 글리프 cache가 비므로, 이름이나 구간만 고친 편집이 셸을 느리게 하지 않게 한다. `version`은 늘 새 수다(undo로 앞 값이 돌아와도 앞 번호를 다시 쓰지 않는다).
 
-5. **FontText에 붙이기.** 첫 글꼴 창이 셸의 `ui::FontText`에 `AddFontSource`로 붙이고, 창마다 그 번호로 `FontTextShaper`를 만든다. 셸이 편집기에 주는 재료(`AssetEditorPreviewArgs`)에 `ui::FontText* text`를 더한다(셸 밖 시험이면 null — 안내 글). 창의 release는 레이블을 먼저 없애고 자기 키를 뺀다. 소스는 모듈의 `Shutdown`이 뗀다. `FontText`를 닫는 때(셸 끝)보다 먼저다.
+5. **FontText에 붙이기.** 첫 글꼴 창이 셸의 `ui::FontText`에 `AddFontSource`로 붙이고 마지막 창의 release가 뗀다. 모듈의 `Shutdown`에서 떼지 않는 까닭은 `FontText`가 먼저 사라졌을 수 있기 때문이다. 창마다 그 번호로 `FontTextShaper`를 만든다. 셸이 편집기에 주는 재료(`AssetEditorPreviewArgs`)에 `ui::FontText* text`를 더한다(셸 밖 시험이면 null — 안내 글). 창의 release는 레이블을 먼저 없애고 자기 키를 뺀다.
 
 6. **비용.** 크기나 글만 바꾸면 조합 기술을 다시 만들지 않는다. 배율을 끄는 동안의 큰 글자는 atlas를 넘칠 수 있고, 그때는 atlas 밖 텍스처나 다음 프레임 비움이 받는다(6.7절). 창이 가려져 있으면 줄을 만들지 않는다.
 
@@ -261,7 +256,7 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
 | `AssetDatabase` | 임포터를 지정한 첫 임포트, 임포트가 스스로 연 패키지를 `CloseTemporary`로 닫기(17.5절), 끊긴 참조의 자리(63.3절) | UI |
 | `Core` | `Core/Text/UnicodeBlocks.h` | UI |
 | `TextLayout` | 고정 래스터(17.9절 3) | UI |
-| `Font` | `FontFaceDataSource`·`DescribeFontFace`, 거리장 묶음의 `ShowIf` | UI |
+| `Font` | `MakeFontFaceDesc`, 거리장 묶음의 `ShowIf` | UI |
 | `FontTools` | `FontFaceImporter`의 `fillsExistingAsset`, `PrebakedFontImporter`가 On Demand를 거부 | UI |
 | `EditorFramework` | `AssetEditorPreviewArgs::text`, 창 내용 다시 만들기, 딸린 패키지의 저장, 닫을 때 끌기 취소, `AssetWindowReimport`의 첫 임포트와 옵션, 종류 두 줄 옮기기 | UI. Strata에 알림 |
 | `RocksStrata`·`FoundationTests` | 모듈 목록 | UI |
@@ -272,7 +267,7 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
 
 | 단계 | 내용 | 끝난 것으로 보는 조건 |
 |---|---|---|
-| UT4f1 | 글꼴 쪽 준비: 블록 표, 고정 래스터, `FontFaceDataSource`·`DescribeFontFace`, `preview.text` | 17.14절 1–3 |
+| UT4f1 | 글꼴 쪽 준비: 블록 표, 고정 래스터, `MakeFontFaceDesc`, `preview.text` | 17.14절 1–3 |
 | UT4f2 | `EditorFont` 모듈, 종류 옮기기, FontFace 창, FontFace의 첫 임포트 | 17.14절 4·5, 스냅샷 |
 | UT4f3 | 63장 AS1a | 63.5절 시험 |
 | UT4f4 | 셸과 에셋 쪽 준비: 창 내용 다시 만들기, 딸린 패키지, 끌기 취소, `CloseTemporary`, `ReimportOpen`의 전환 인자, 재임포트 옵션 | 17.14절 6 |
@@ -286,7 +281,7 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
 
 1. **블록 표**: 겹치지 않고 차례가 맞다, 수가 `Blocks.txt`와 같다, 두 끝이 모두 같은 구간만 찾는다.
 2. **고정 래스터**: 정책이 Bitmap·끔이어도 고정한 방식과 ppem이 나온다. 설정이 꺼진 face도 같다. ppem 7·257은 잘못이다. 고정 값이 다르면 다른 face다. ppem이 같은 근사와 SDF도 다르다.
-3. **`DescribeFontFace`**: 저장하지 않은 편집(hinting, 거리장, 줄 재정의)이 기술에 나온다. 같은 face를 `FontAssetProvider`로 푼 결과와 값이 같다. 잘못된 face는 오류이고 로그가 없다. hinting만 바꾸면 원본을 다시 읽지 않는다.
+3. **`MakeFontFaceDesc`**: 모든 설정이 기술에 나온다. 줄 재정의는 `useLineOverrides`와 face의 스위치가 모두 참일 때만 나오고, 아니면 값도 비어 있다.
 4. **FontFace 처음 넣기**: 기록 없는 FontFace에 넣기와 undo, Font에는 듣지 않음.
 5. **FontFace 창**: 행 열 개의 방식과 ppem, 거리장 끔이면 한 줄, 프로젝트가 끔이면 안내 글, 근사는 처음에 꺼짐, 설정을 고치면 줄이 따라 바뀜, 내보낸 파일이 원본과 byte까지 같음, 읽기 전용.
 6. **셸과 에셋**

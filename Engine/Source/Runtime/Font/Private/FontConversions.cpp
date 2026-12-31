@@ -1,4 +1,5 @@
 #include <Font/FontConversions.h>
+#include <Font/FontFace.h>
 
 namespace rocks {
 
@@ -51,6 +52,28 @@ text::FontDistanceFieldSettings ToTextFont(const FontDistanceFieldSettings& sett
     result.modeOverride.sdf = ToTextFont(settings.modeOverride.sdf);
     result.modeOverride.sdfApproximation = ToTextFont(settings.modeOverride.sdfApproximation);
     return result;
+}
+
+text::FontFaceDesc MakeFontFaceDesc(const FontFace& face, SharedPtr<const text::FontFaceData> data,
+                                    int32 subFaceIndex, bool useLineOverrides) noexcept {
+    text::FontFaceDesc desc;
+    desc.data = Move(data);
+    desc.subFaceIndex = subFaceIndex;
+    desc.hinting = ToTextFont(face.hinting);
+    desc.layoutMethod = ToTextFont(face.layoutMethod);
+    // 쓰지 않는 값은 비워 둔다. 값이 다르면 다른 face로 치기 때문이다.
+    if (useLineOverrides && face.overrideAscent) {
+        desc.overrideAscent = true;
+        desc.ascentOverride = face.ascentOverride;
+    }
+
+    if (useLineOverrides && face.overrideDescent) {
+        desc.overrideDescent = true;
+        desc.descentOverride = face.descentOverride;
+    }
+
+    desc.distanceField = ToTextFont(face.distanceField);
+    return desc;
 }
 
 } // namespace rocks

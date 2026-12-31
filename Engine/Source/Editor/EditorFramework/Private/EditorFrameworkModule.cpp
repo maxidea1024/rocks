@@ -700,6 +700,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                     .scenes = &scenes,
                                     .textures = &textures,
                                     .renderer = &renderer,
+                                    .text = &font,
                                     .commands = &commands,
                                     .menus = &menus,
                                     .settings = args.settings});
