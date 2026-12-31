@@ -512,7 +512,7 @@ public:
     virtual const DeviceCaps& Caps() const noexcept = 0;
 
     // 장치의 native 객체다(Docs/Design/Renderer 50.7절 UP3a1). 장치 수명 동안 유효하다. 스레드
-    // 안전. 오류: nativeInterop이 없는 장치(OpenGL ES·Metal·시험 장치) Unsupported.
+    // 안전. 오류: nativeInterop이 없는 장치(OpenGL ES·시험 장치) Unsupported.
     virtual Result<NativeDevice> GetNativeDevice() const noexcept {
         return Result<NativeDevice>::Failure(ErrorCode::Unsupported);
     }

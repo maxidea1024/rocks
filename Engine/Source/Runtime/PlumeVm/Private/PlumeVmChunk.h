@@ -85,4 +85,44 @@ ErrorCode RunPlumeVmChunkNeon(PlumeVmChunkContext& context) noexcept;
 int32 PlumeVmDivideInt(int32 a, int32 b) noexcept;
 float PlumeVmHalfToFloat(uint32 slot) noexcept;
 
+// float 계산(+ − × ÷ √)이 NaN을 만들거나 옮길 수 있는 연산이다. 고르기·비교·bit 연산은 입력 bit를
+// 그대로 옮겨 아니다.
+constexpr bool PlumeVmComputesFloat(PlumeVmOp op) noexcept {
+    switch (op) {
+    case PlumeVmOp::Rcp:
+    case PlumeVmOp::Rsq:
+    case PlumeVmOp::Sqrt:
+    case PlumeVmOp::Exp:
+    case PlumeVmOp::Exp2:
+    case PlumeVmOp::Log:
+    case PlumeVmOp::Log2:
+    case PlumeVmOp::Sin:
+    case PlumeVmOp::Cos:
+    case PlumeVmOp::Tan:
+    case PlumeVmOp::Asin:
+    case PlumeVmOp::Acos:
+    case PlumeVmOp::Atan:
+    case PlumeVmOp::Frac:
+    case PlumeVmOp::Noise:
+    case PlumeVmOp::Add:
+    case PlumeVmOp::Sub:
+    case PlumeVmOp::Mul:
+    case PlumeVmOp::Div:
+    case PlumeVmOp::Atan2:
+    case PlumeVmOp::Fmod:
+    case PlumeVmOp::Pow:
+    case PlumeVmOp::Noise2D:
+    case PlumeVmOp::Mad:
+    case PlumeVmOp::Lerp:
+    case PlumeVmOp::Noise3D:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// PlumeVmComputesFloat 연산 하나를 lane 하나에 스칼라 식으로 한다. 쓰지 않는 입력은 무시한다.
+// NEON 해석기가 결과가 NaN인 lane을 x64와 같은 bit로 다시 구할 때 부른다(7.13절 NaN bit).
+uint32 PlumeVmComputeScalar(PlumeVmOp op, uint32 a, uint32 b, uint32 c) noexcept;
+
 } // namespace rocks::detail

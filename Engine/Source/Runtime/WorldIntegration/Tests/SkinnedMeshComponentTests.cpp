@@ -15,7 +15,7 @@ TEST(SkinnedMesh_DefaultsMatchUe) {
     REQUIRE(world.Initialize());
     const ObjectHandle mesh = fixture.AddMesh();
     REQUIRE(!mesh.IsNull());
-    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& component) noexcept {
+    const auto checkDefaults = [](SkeletalMeshComponent& component) noexcept {
         CHECK(component.CollisionProfileName() == rocks::StringView("NoCollision"));
         CHECK(component.CanCharacterStepUpOn() == rocks::CanBeCharacterBase::Owner);
         CHECK(component.CastsShadow() && component.UsesAsOccluder());
@@ -49,7 +49,8 @@ TEST(SkinnedMesh_DefaultsMatchUe) {
         CHECK(!component.DisplaysBones());
 #endif
         CHECK(component.Mobility() == rocks::ComponentMobility::Movable);
-    }));
+    };
+    CHECK(world.With<SkeletalMeshComponent>(mesh, checkDefaults));
     REQUIRE(world.Shutdown());
 }
 
@@ -297,7 +298,7 @@ TEST(SkinnedMesh_BoolSetters) {
     REQUIRE(world.Initialize());
     const ObjectHandle mesh = fixture.AddMesh();
     REQUIRE(!mesh.IsNull());
-    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& c) noexcept {
+    const auto changeSettings = [](SkeletalMeshComponent& c) noexcept {
         c.SetSyncAttachParentLod(false);
         c.SetIgnoreLeaderPoseComponentLod(true);
         c.SetSkinWeightProfileOnRenderThread(true);
@@ -330,7 +331,8 @@ TEST(SkinnedMesh_BoolSetters) {
         c.SetDisplayBones(true);
         CHECK(c.DisplaysBones());
 #endif
-    }));
+    };
+    CHECK(world.With<SkeletalMeshComponent>(mesh, changeSettings));
     REQUIRE(world.Shutdown());
 }
 

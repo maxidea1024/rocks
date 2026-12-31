@@ -16,7 +16,7 @@
 namespace rocks::render {
 
 // 방식 수(TemporalUpscalerMethod 값 0–4)와 품질 모드 수(UpscalerQualityMode 값 0–5)다.
-inline constexpr uint32 TemporalUpscalerMethodCount = 5;
+inline constexpr uint32 TemporalUpscalerMethodCount = 6;
 inline constexpr uint32 UpscalerQualityModeCount = 6;
 
 // 고른 어댑터를 쓸 수 없는 이유다(50.5절 3).
@@ -110,9 +110,15 @@ ROCKS_RENDERER_API float DlssUpscaleRatio(UpscalerQualityMode mode) noexcept;
 // 실제 입력 범위는 어댑터가 xessGetOptimalInputResolution으로 확인한다.
 ROCKS_RENDERER_API float XeSSUpscaleRatio(UpscalerQualityMode mode) noexcept;
 
+// MetalFX 품질 모드의 출력 ÷ render 비율이다(50.8b절 UP6b — Apple은 모드를 정하지 않으므로 FSR 표와
+// 같다: NativeAA 1, Quality 1.5, Balanced 1.7, Performance 2, UltraPerformance 3). Custom·알 수
+// 없는 값은 0이다. 장치가 받는 범위는 어댑터 caps가 정한다.
+ROCKS_RENDERER_API float MetalFxUpscaleRatio(UpscalerQualityMode mode) noexcept;
+
 // 품질 모드의 화면 비율(render ÷ 출력)이다(50.5절 4). 오류: Custom InvalidArgument(호출자가 화면
 // 비율을 쓴다), Builtin에 Custom 아닌 모드 Unsupported, 알 수 없는 방식·모드 InvalidArgument.
-// DLSS는 DlssUpscaleRatio, XeSS는 XeSSUpscaleRatio 표다.
+// DLSS는 DlssUpscaleRatio, XeSS는 XeSSUpscaleRatio, MetalFX는 MetalFxUpscaleRatio
+// 표다.
 //   TemporalUpscalerQualityFraction(TemporalUpscalerMethod::Fsr, UpscalerQualityMode::Performance)
 //       → 0.5
 ROCKS_RENDERER_API Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,
@@ -125,7 +131,8 @@ ROCKS_RENDERER_API Result<float> TemporalUpscalerQualityFraction(TemporalUpscale
 ROCKS_RENDERER_API Result<UpscalerQualityMode>
 NearestUpscalerQualityMode(TemporalUpscalerMethod method, float fraction) noexcept;
 
-// 방식·이유의 로그 이름이다("Builtin"·"Fsr"·"Dlss"·"XeSS"·"SuperResolution", "NotRegistered" 등).
+// 방식·이유의 로그 이름이다("Builtin"·"Fsr"·"Dlss"·"XeSS"·"MetalFx"·"SuperResolution",
+// "NotRegistered" 등).
 ROCKS_RENDERER_API const char* TemporalUpscalerMethodName(TemporalUpscalerMethod method) noexcept;
 ROCKS_RENDERER_API const char*
 TemporalUpscalerUnavailableReasonName(TemporalUpscalerUnavailableReason reason) noexcept;

@@ -351,25 +351,36 @@ OperandColumns MakeOperands(bool integer, uint32 seed) noexcept {
 
     TestRandom random;
     random.state ^= seed;
+    // 인자의 계산 순서는 컴파일러마다 다르므로 하나씩 뽑는다. GoldenDigest를 만든 Windows 빌드의
+    // 순서(마지막 인자부터)다.
     for (uint32 row = 0; row < RandomRows; ++row) {
+        uint32 a = 0;
+        uint32 b = 0;
+        uint32 c = 0;
         switch (row % 4) {
         case 0: // 임의 bit(NaN·비정규 포함)
-            PushRow(columns, random.Next(), random.Next(), random.Next());
+            c = random.Next();
+            b = random.Next();
+            a = random.Next();
             break;
         case 1:
-            PushRow(columns, B(random.Uniform(-4.0f, 4.0f)), B(random.Uniform(-4.0f, 4.0f)),
-                    B(random.Uniform(-4.0f, 4.0f)));
+            c = B(random.Uniform(-4.0f, 4.0f));
+            b = B(random.Uniform(-4.0f, 4.0f));
+            a = B(random.Uniform(-4.0f, 4.0f));
             break;
         case 2:
-            PushRow(columns, B(random.Uniform(-1.0e6f, 1.0e6f)), B(random.Uniform(-100.0f, 100.0f)),
-                    B(random.Uniform(0.0f, 1.0f)));
+            c = B(random.Uniform(0.0f, 1.0f));
+            b = B(random.Uniform(-100.0f, 100.0f));
+            a = B(random.Uniform(-1.0e6f, 1.0e6f));
             break;
         default: // 작은 정수
-            PushRow(columns, static_cast<uint32>(static_cast<int32>(random.Next() % 200) - 100),
-                    static_cast<uint32>(static_cast<int32>(random.Next() % 70) - 35),
-                    static_cast<uint32>(static_cast<int32>(random.Next() % 200) - 100));
+            c = static_cast<uint32>(static_cast<int32>(random.Next() % 200) - 100);
+            b = static_cast<uint32>(static_cast<int32>(random.Next() % 70) - 35);
+            a = static_cast<uint32>(static_cast<int32>(random.Next() % 200) - 100);
             break;
         }
+
+        PushRow(columns, a, b, c);
     }
 
     return columns;

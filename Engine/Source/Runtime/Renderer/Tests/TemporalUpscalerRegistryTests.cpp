@@ -41,6 +41,8 @@ TEST(TemporalUpscalerRegistry_ClaimsOnlyPluginMethods) {
 
     CHECK(registry.Claim(TemporalUpscalerMethod::Dlss, &FirstFactory));
     CHECK(registry.Claim(TemporalUpscalerMethod::XeSS, &SecondFactory));
+    CHECK(registry.Claim(TemporalUpscalerMethod::MetalFx, &FirstFactory));
+    CHECK(registry.Factory(TemporalUpscalerMethod::MetalFx) == &FirstFactory);
     CHECK(registry.Factory(TemporalUpscalerMethod::Dlss) == &FirstFactory);
     CHECK(registry.Factory(TemporalUpscalerMethod::XeSS) == &SecondFactory);
 }

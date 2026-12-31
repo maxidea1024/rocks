@@ -44,8 +44,8 @@
 // 되살릴 이력의 자리가 화면 밖이다(54.4절 4항).
 #define SUPER_RESOLUTION_MASK_RESURRECTION_OFFSCREEN 16
 
-// 버림 마스크 w의 bit다: 앞 이력이 이어진다(새로 드러나지 않았다), 되살린 이력을 쓴다, 가렸던 물체의 벡터로 구멍을
-// 채웠다(jacobian을 쓰지 않는다).
+// 버림 마스크 w의 bit다: 앞 이력이 이어진다(새로 드러나지 않았다), 되살린 이력을 쓴다, 가렸던
+// 물체의 벡터로 구멍을 채웠다(jacobian을 쓰지 않는다).
 #define SUPER_RESOLUTION_REJECTION_CONTINUES 1
 #define SUPER_RESOLUTION_REJECTION_RESURRECTED 2
 #define SUPER_RESOLUTION_REJECTION_HOLE_FILLED 4

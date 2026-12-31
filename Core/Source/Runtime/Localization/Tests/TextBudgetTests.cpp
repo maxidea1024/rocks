@@ -28,10 +28,12 @@ TEST(TextPositiveWorkBudgetCountsNodesSourceOutputAndCatalogCandidate) {
         // Localized는 서식으로 읽으므로(5.2절) 노드 1 + catalog 후보 1 + 서식 byte 읽기 2(검사와
         // 출력) + 결과 출력 1 = 5다. 0만 특별 취급하는 구현은 실패한다.
         limits.maxWork = 4;
-        auto shortLocalized = ResolveText(localized.Value(), test::localization::ContextOf(catalog.Value()), limits);
+        auto shortLocalized =
+            ResolveText(localized.Value(), test::localization::ContextOf(catalog.Value()), limits);
         CHECK(!shortLocalized && shortLocalized.Error() == ErrorCode::CapacityExceeded);
         limits.maxWork = 5;
-        auto exactLocalized = ResolveText(localized.Value(), test::localization::ContextOf(catalog.Value()), limits);
+        auto exactLocalized =
+            ResolveText(localized.Value(), test::localization::ContextOf(catalog.Value()), limits);
         REQUIRE(exactLocalized);
         CHECK(exactLocalized.Value().value.View() == StringView("x"));
     }

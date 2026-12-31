@@ -13,14 +13,15 @@ namespace rocks::render {
 
 // 결과 텍스처 폭(texel)이다. 높이는 ceil((헤더 + 항목 × 5) / 폭)이다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickResultWidth = 1024;
-// 헤더 texel 수와 항목 하나의 texel 수(인스턴스 id index, generation, 묶음의 자리, 자리 세대, 섹션과 LOD)다.
-// 묶음의 인스턴스가 아니면 자리와 세대가 0이다. 섹션과 LOD는 점 항목에만 있다(49.10절): 아래 16 bit가 섹션 +
-// 1, 그 위 4 bit가 LOD + 1이다.
+// 헤더 texel 수와 항목 하나의 texel 수(인스턴스 id index, generation, 묶음의 자리, 자리 세대,
+// 섹션과 LOD)다. 묶음의 인스턴스가 아니면 자리와 세대가 0이다. 섹션과 LOD는 점 항목에만
+// 있다(49.10절): 아래 16 bit가 섹션 + 1, 그 위 4 bit가 LOD + 1이다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderTexels = 16;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickEntryTexels = 5;
 // "GPU 행 → id" 버퍼의 행 하나가 쓰는 uint 수다(항목의 앞 넷).
 ROCKS_EDITOR_PICK_CONSTANT EditorPickInstanceIdWords = 4;
-// 헤더 첫 값("PICK")과 형식 번호다(형식 6 — 묶음의 자리(55.5절 RSI3a), 섹션과 LOD 번호(49.10절)를 함께 싣는다).
+// 헤더 첫 값("PICK")과 형식 번호다(형식 6 — 묶음의 자리(55.5절 RSI3a), 섹션과 LOD 번호(49.10절)를
+// 함께 싣는다).
 ROCKS_EDITOR_PICK_CONSTANT EditorPickMagic = 0x4B434950u;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickFormatVersion = 6;
 // 헤더 texel 번호다.
@@ -55,15 +56,16 @@ ROCKS_EDITOR_PICK_CONSTANT EditorPickElementGenerationValue =
 ROCKS_EDITOR_PICK_CONSTANT EditorPickTerrainMarker = 0x80000000u;
 // packet 하나의 요소 id 상한이다(1–2^20).
 ROCKS_EDITOR_PICK_CONSTANT EditorPickMaxElementProxiesValue = 1u << 20;
-// 섹션 번호(49.10절 SP-RN2d)다. hit proxy pass의 둘째 대상과 결과 항목 다섯째 texel이 섹션 + 1을 쓴다(0 =
-// 섹션 없음 — 빈 칸·편집 요소·사각형 결과). 16 bit라 가장 큰 값이 이것이다.
+// 섹션 번호(49.10절 SP-RN2d)다. hit proxy pass의 둘째 대상과 결과 항목 다섯째 texel이 섹션 + 1을
+// 쓴다(0 = 섹션 없음 — 빈 칸·편집 요소·사각형 결과). 16 bit라 가장 큰 값이 이것이다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickMaxSectionValue = 0xFFFFu;
-// LOD 번호다. hit proxy pass의 둘째 대상 B와 결과 항목 다섯째 texel이 LOD + 1을 쓴다(0 = LOD 없음 — 카메라가
-// 인스턴스마다 LOD를 고른 묶음만 있다, 55.6절). 가장 큰 값이 이것이다(C++ RenderMaxInstanceLods).
+// LOD 번호다. hit proxy pass의 둘째 대상 B와 결과 항목 다섯째 texel이 LOD + 1을 쓴다(0 = LOD 없음 —
+// 카메라가 인스턴스마다 LOD를 고른 묶음만 있다, 55.6절). 가장 큰 값이 이것이다(C++
+// RenderMaxInstanceLods).
 ROCKS_EDITOR_PICK_CONSTANT EditorPickMaxLodValue = 8;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickEntryLodShift = 16;
-// hit proxy 드로우가 섹션 + 1과 LOD + 1을 싣는 MeshDraw.drawFlags의 시작 bit다(LOD는 4 bit, 아래 12 bit는
-// MeshDrawFlag*).
+// hit proxy 드로우가 섹션 + 1과 LOD + 1을 싣는 MeshDraw.drawFlags의 시작 bit다(LOD는 4 bit, 아래 12
+// bit는 MeshDrawFlag*).
 ROCKS_EDITOR_PICK_CONSTANT EditorPickDrawSectionShift = 16;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickDrawLodShift = 12;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickDrawLodMask = 0xFu;

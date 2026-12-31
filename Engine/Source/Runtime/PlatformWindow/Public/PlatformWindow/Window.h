@@ -95,7 +95,8 @@ struct WindowDesc {
     bool positionClientOrigin = false;
     // 저장해 둔 자리에 여는 창이 켠다(UE SWindow SaneWindowPlacement). desktopPosition이 모든
     // 모니터를 감싼 사각형 밖이면 그 자리를 버리고 centerOnOwner·centerInWorkArea로 놓는다. 그
-    // 사각형보다 큰 창은 그 축을 줄인다. Windows만 본다.
+    // 사각형보다 큰 창은 그 축을 줄인다. macOS는 어느 화면과도 겹치지 않을 때 버린다.
+    // Windows·macOS만 본다.
     bool requireOnScreen = false;
     // Custom은 Windows만 지원한다(다른 플랫폼은 Unsupported). Custom 창의 width·height는 창 전체
     // 크기다(OS 테두리가 없어 client와 같다).
@@ -110,7 +111,8 @@ struct WindowDesc {
     bool centerInWorkArea = false;
     // OS owner 창이다(Docs/Design/UiToolkit 41.3절 — 모달 창). Windows에서는 owner 위에 늘 있고
     // owner와 함께 최소화되며 작업 표시줄 단추가 없다(CreateWindowEx hWndParent). owner는 이 창보다
-    // 오래 산다. 다른 플랫폼은 무시한다(창이 따로 뜬다).
+    // 오래 산다. macOS에서는 보일 때 owner의 자식 창이 된다(owner 위에 있고 함께 옮겨지고
+    // 최소화된다). 다른 플랫폼은 무시한다(창이 따로 뜬다).
     const Window* owner = nullptr;
     // OS 최소화·최대화 단추다(모달 창은 끈다 — 41.3절, UE SupportsMinimize·SupportsMaximize).
     bool minimizable = true;
@@ -121,8 +123,8 @@ struct WindowDesc {
     bool centerOnOwner = false;
     // 처음 보일 때 최대화한다(UE FWindow InitiallyMaximized — Docs/Design/RocksStrata 43.4.1절
     // 2, 홈 창). Windows는 생성 때 visible이면 그때, 숨긴 채 만들었으면 첫 ShowAndActivate에서
-    // 최대화해 보인다. 복원 크기는 width·height다. resizable·maximizable이 모두 참일 때만이고, 다른
-    // 플랫폼은 무시한다.
+    // 최대화해 보인다. macOS는 만들 때 최대화한다. 복원 크기는 width·height다.
+    // resizable·maximizable이 모두 참일 때만이고, 다른 플랫폼은 무시한다.
     bool initiallyMaximized = false;
 };
 

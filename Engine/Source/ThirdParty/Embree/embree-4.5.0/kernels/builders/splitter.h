@@ -210,14 +210,14 @@ namespace embree
 
     struct DummySplitter
     {
-      __forceinline DummySplitter(const Scene* scene, const PrimRef& prim)
+      __forceinline DummySplitter(const Scene* scene [[maybe_unused]], const PrimRef& prim [[maybe_unused]])
       {
       }
 
-      __forceinline void operator() (const PrimRef& prim, const size_t dim, const float pos, PrimRef& left_o, PrimRef& right_o) const {
+      __forceinline void operator() (const PrimRef& prim [[maybe_unused]], const size_t dim [[maybe_unused]], const float pos [[maybe_unused]], PrimRef& left_o [[maybe_unused]], PrimRef& right_o [[maybe_unused]]) const {
       }
       
-      __forceinline void operator() (const BBox3fa& prim, const size_t dim, const float pos, BBox3fa& left_o, BBox3fa& right_o) const {
+      __forceinline void operator() (const BBox3fa& prim [[maybe_unused]], const size_t dim [[maybe_unused]], const float pos [[maybe_unused]], BBox3fa& left_o [[maybe_unused]], BBox3fa& right_o [[maybe_unused]]) const {
       }
       
     };

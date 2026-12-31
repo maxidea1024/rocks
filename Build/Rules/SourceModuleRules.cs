@@ -156,6 +156,12 @@ public abstract class SourceModuleRules : ModuleRules
     protected virtual IReadOnlyList<string> PrivateDefines(BuildContext context) => [];
 
     /// <summary>
+    /// Apple frameworks this module links (counterpart of UE PublicFrameworks). Return them only for Apple platforms; other toolchains
+    /// reject them. Example: <c>context.Platform == NativePlatform.MacOS ? ["MetalFX"] : []</c>.
+    /// </summary>
+    protected virtual IReadOnlyList<string> Frameworks(BuildContext context) => [];
+
+    /// <summary>
     /// Data folders this module reads at run time relative to the engine directory (UE RuntimeDependencies), spelled relative to the
     /// repository root. The Editor variant of an installed SDK copies them to the same relative path. Example:
     /// <code>
@@ -183,6 +189,7 @@ public abstract class SourceModuleRules : ModuleRules
             PublicIncludeDirectories = PublicIncludeDirectories(context),
             PrivateIncludeDirectories = PrivateIncludeDirectories(context),
             PrivateDefines = PrivateDefines(context),
+            Frameworks = Frameworks(context),
             PublicDependencies = PublicDependencies,
             PrivateDependencies = PrivateDependencies,
             DynamicModules = DynamicModules,

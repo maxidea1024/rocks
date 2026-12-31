@@ -45,7 +45,7 @@ namespace embree
                                const unsigned x0, const unsigned x1, const unsigned y0, const unsigned y1, const unsigned swidth, const unsigned sheight, 
                                float* Px, float* Py, float* Pz, float* U, float* V, 
                                float* Nx, float* Ny, float* Nz,
-                               const unsigned dwidth, const unsigned dheight)
+                               const unsigned dwidth, const unsigned dheight [[maybe_unused]])
       : x0(x0), x1(x1), y0(y0), y1(y1), swidth(swidth), sheight(sheight), rcp_swidth(1.0f/(swidth-1.0f)), rcp_sheight(1.0f/(sheight-1.0f)), 
         Px(Px), Py(Py), Pz(Pz), U(U), V(V), Nx(Nx), Ny(Ny), Nz(Nz), dwidth(dwidth), /*dheight(dheight),*/ count(0)
       {
@@ -116,7 +116,7 @@ namespace embree
                                const unsigned x0, const unsigned x1, const unsigned y0, const unsigned y1, const unsigned swidth, const unsigned sheight, 
                                float* Px, float* Py, float* Pz, float* U, float* V, 
                                float* Nx, float* Ny, float* Nz,
-                               const unsigned dwidth, const unsigned dheight)
+                               const unsigned dwidth, const unsigned dheight [[maybe_unused]])
       : x0(x0), x1(x1), y0(y0), y1(y1), swidth(swidth), sheight(sheight), rcp_swidth(1.0f/(swidth-1.0f)), rcp_sheight(1.0f/(sheight-1.0f)), 
         Px(Px), Py(Py), Pz(Pz), U(U), V(V), Nx(Nx), Ny(Ny), Nz(Nz), dwidth(dwidth), /*dheight(dheight),*/ count(0)
       {
@@ -169,7 +169,7 @@ namespace embree
                 vfloatx::storeu(Nz+ofs2,n.z);
               }
             } else {
-              foreach_unique_index(valid,iy,[&](const vboolx& valid, const int iy0, const int j) {
+              foreach_unique_index(valid,iy,[&](const vboolx& valid, const int iy0 [[maybe_unused]], const int j) {
                   const unsigned ofs2 = ofs[j]-j;
                   vfloatx::storeu(valid,Px+ofs2,p.x);
                   vfloatx::storeu(valid,Py+ofs2,p.y);
@@ -187,7 +187,7 @@ namespace embree
 #endif
       }
       
-      __forceinline bool final(const CatmullClarkPatch3fa& patch, const CatmullClarkRing::Type type, unsigned depth) 
+      __forceinline bool final(const CatmullClarkPatch3fa& patch [[maybe_unused]], const CatmullClarkRing::Type type, unsigned depth) 
       {
         const unsigned max_eval_depth = (type & CatmullClarkRing::TYPE_CREASES) ? PATCH_MAX_EVAL_DEPTH_CREASE : PATCH_MAX_EVAL_DEPTH_IRREGULAR;
 //#if PATCH_MIN_RESOLUTION
@@ -258,7 +258,7 @@ namespace embree
     template<typename Eval, typename Patch>
       bool stitch_col(const Patch& patch, int subPatch,
                       const bool right, const unsigned y0, const unsigned y1, const int fine_y, const int coarse_y, 
-                      float* Px, float* Py, float* Pz, float* U, float* V, float* Nx, float* Ny, float* Nz, const unsigned dx0, const unsigned dwidth, const unsigned dheight)
+                      float* Px, float* Py, float* Pz, float* U, float* V, float* Nx, float* Ny, float* Nz, const unsigned dx0, const unsigned dwidth, const unsigned dheight [[maybe_unused]])
     {
       assert(coarse_y <= fine_y);
       if (likely(fine_y == coarse_y))
@@ -300,7 +300,7 @@ namespace embree
     template<typename Eval, typename Patch>
       bool stitch_row(const Patch& patch, int subPatch, 
                       const bool bottom, const unsigned x0, const unsigned x1, const int fine_x, const int coarse_x, 
-                      float* Px, float* Py, float* Pz, float* U, float* V, float* Nx, float* Ny, float* Nz, const unsigned dy0, const unsigned dwidth, const unsigned dheight)
+                      float* Px, float* Py, float* Pz, float* U, float* V, float* Nx, float* Ny, float* Nz, const unsigned dy0, const unsigned dwidth, const unsigned dheight [[maybe_unused]])
     {
       assert(coarse_x <= fine_x);
       if (likely(fine_x == coarse_x))

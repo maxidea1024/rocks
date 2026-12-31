@@ -5,7 +5,8 @@
 
 // 셰이더 숫자·글자 찍기용 mini font다(Docs/Design/Renderer 51.4.5절 PP1e1 — UE MiniFontCommon.ush·
 // GetMiniFontTexture). UE와 같은 배치(ASCII 32–127, 글자마다 8 × 8, 가로 96칸 — 768 × 8, r 채널)의
-// 텍스처를 UE 콘텐츠 대신 코드 표로 만든다. 셰이더 쪽은 Engine/Shaders/Private/Common/MiniFont.rsh다.
+// 텍스처를 UE 콘텐츠 대신 코드 표로 만든다. 셰이더 쪽은
+// Engine/Shaders/Private/Common/MiniFont.rsh다.
 //
 // 사용 예:
 //   uint8 texels[render::MiniFontTextureWidth * render::MiniFontCharacterSize];

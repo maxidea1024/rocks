@@ -116,10 +116,14 @@ struct TableBuilder {
     }
 
     AnimationProgramRange Inputs(std::initializer_list<AnimationValueRef> inputs) noexcept {
+        return InputsOf(Span<const AnimationValueRef>(inputs.begin(), inputs.size()));
+    }
+
+    // 수가 실행 중에 정해지는 입력이다.
+    AnimationProgramRange InputsOf(Span<const AnimationValueRef> inputs) noexcept {
         AnimationProgramRange range{static_cast<uint32>(tables.valueInputs.Size()),
-                                    static_cast<uint32>(inputs.size())};
-        CHECK(tables.valueInputs.TryAppend(
-            Span<const AnimationValueRef>(inputs.begin(), inputs.size())));
+                                    static_cast<uint32>(inputs.Size())};
+        CHECK(tables.valueInputs.TryAppend(inputs));
         return range;
     }
 

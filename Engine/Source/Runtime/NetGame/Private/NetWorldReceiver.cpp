@@ -36,10 +36,10 @@ NetWorldReceiver::NetWorldReceiver(World& world) noexcept
     : world_(world), placedObjects_(world), prefabStore_(world), received_(NetAllocator()),
       baseParts_(NetAllocator()), omitted_(NetAllocator()), components_(NetAllocator()),
       toRelease_(NetAllocator()), rerooted_(NetAllocator()), rootless_(NetAllocator()),
-      releasedCompanions_(NetAllocator()), levels_(NetAllocator()), memberTypes_(NetAllocator()),
-      memberStarts_(NetAllocator()), members_(NetAllocator()), toldLocal_(NetAllocator()),
-      toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()), toldSocket_(NetAllocator()),
-      toldUnplaced_(NetAllocator()), toldLoosened_(NetAllocator()),
+      loosened_(NetAllocator()), releasedCompanions_(NetAllocator()), levels_(NetAllocator()),
+      memberTypes_(NetAllocator()), memberStarts_(NetAllocator()), members_(NetAllocator()),
+      toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()),
+      toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()), toldLoosened_(NetAllocator()),
       toldNotSpawned_(NetAllocator()) {
 }
 
@@ -185,6 +185,7 @@ Result<void> NetWorldReceiver::ReadMessage(Span<const uint8> message,
 
 void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
     RequestRerooted();
+    ReturnLoosened();
     prefabStore_.Update(*replication_, nowNs, assetWaitWarnMs_);
     (void)replication_->ApplyPending(ContextOf(stats), nowNs);
     if (stats != nullptr) {

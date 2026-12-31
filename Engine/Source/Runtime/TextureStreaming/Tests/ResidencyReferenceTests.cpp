@@ -585,25 +585,31 @@ void BudgetModels(Scene& scene, Model (&models)[TextureCount]) noexcept {
         }
     }
 
-    bool closed[TextureCount] = {};
-    for (bool changed = true; changed && total < budget;) {
-        changed = false;
-        for (const usize index : order) {
-            Model& model = models[index];
-            if (closed[index] || total >= budget ||
-                model.budgeted >= math::Min(scene.textures[index].resident, model.maximum)) {
-                continue;
-            }
+    // 남은 것은 깎은 mip에 먼저, 그다음에 이미 상주한 mip에 준다.
+    for (const bool keepsResident : {false, true}) {
+        bool closed[TextureCount] = {};
+        for (bool changed = true; changed && total < budget;) {
+            changed = false;
+            for (const usize index : order) {
+                Model& model = models[index];
+                const uint32 limit = keepsResident
+                                         ? math::Min(scene.textures[index].resident, model.maximum)
+                                         : math::Max(model.visible, model.hidden);
+                if (closed[index] || total >= budget || model.budgeted >= limit) {
+                    continue;
+                }
 
-            const int64 added = bytesOf(index, model.budgeted + 1) - bytesOf(index, model.budgeted);
-            if (total + added > budget) {
-                closed[index] = true;
-                continue;
-            }
+                const int64 added =
+                    bytesOf(index, model.budgeted + 1) - bytesOf(index, model.budgeted);
+                if (total + added > budget) {
+                    closed[index] = true;
+                    continue;
+                }
 
-            total += added;
-            ++model.budgeted;
-            changed = true;
+                total += added;
+                ++model.budgeted;
+                changed = true;
+            }
         }
     }
 

@@ -123,6 +123,8 @@ constexpr Choice Upscalers[] = {
     {"NVIDIA DLSS", "window.upscaling=1 render.temporal_upscaler=2 render.anti_aliasing.method=4",
      UpscalerCompanions},
     {"Intel XeSS", "window.upscaling=1 render.temporal_upscaler=3 render.anti_aliasing.method=4",
+     UpscalerCompanions},
+    {"Apple MetalFX", "window.upscaling=1 render.temporal_upscaler=4 render.anti_aliasing.method=4",
      UpscalerCompanions}};
 constexpr Choice UpscalerQualities[] = {{"Render Scale", "render.upscaler_quality=0"},
                                         {"Native AA", "render.upscaler_quality=1"},
@@ -155,7 +157,10 @@ constexpr Choice AntiAliasing[] = {
      "AMD FSR Native"},
     {"Intel XeSS Native AA",
      "render.anti_aliasing.method=4 render.temporal_upscaler=3 render.upscaler_quality=1", "", "",
-     "Intel XeSS Native"}};
+     "Intel XeSS Native"},
+    {"Apple MetalFX Native AA",
+     "render.anti_aliasing.method=4 render.temporal_upscaler=4 render.upscaler_quality=1", "", "",
+     "Apple MetalFX Native"}};
 // 글자는 NVIDIA가 붙인 모델의 이름이다. L과 M은 RTX 20·30에서 부담이 크다.
 constexpr Choice DlssModels[] = {{"Auto (Recommended)", "render.dlss.model=0"},
                                  {"DLSS 4 (K)", "render.dlss.model=1"},

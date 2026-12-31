@@ -172,7 +172,8 @@ internal static class ProjectFilesCommand
         // 모든 계획이 같은 소스 트리를 본다. 계획마다 다시 읽지 않는다(8.1절).
         var tree = new SourceTreeSnapshot();
         var listing = new BuildContext(root, EnginePlanning.DefaultOutput(root, platformName, Name, BaseConfiguration),
-            toolchain.Platform, toolchain.Architecture, BaseConfiguration) { Snapshot = tree };
+            toolchain.Platform, toolchain.Architecture, BaseConfiguration)
+        { Snapshot = tree };
         TargetRules[] targets = [.. RuleLoader.LoadAll(rulesPath, listing).Targets.OrderBy(target => target.Name, StringComparer.Ordinal)];
         IReadOnlyDictionary<string, (string Directory, string Name)> definitions = TargetDefinitions.Find(root, targets);
         (TargetRules Target, NativeConfiguration Configuration)[] work =

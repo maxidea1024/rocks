@@ -301,7 +301,7 @@ namespace embree
     
     void tbbRadixIteration0(const Key shift, 
                             const Ty* __restrict const src, 
-                            Ty* __restrict const dst, 
+                            Ty* __restrict const dst [[maybe_unused]], 
                             const size_t threadIndex, const size_t threadCount)
     {
       const size_t startID = (threadIndex+0)*N/threadCount;
@@ -391,7 +391,7 @@ namespace embree
       }
     }
     
-    void tbbRadixIteration(const Key shift, const bool last,
+    void tbbRadixIteration(const Key shift, const bool last [[maybe_unused]],
                            const Ty* __restrict src, Ty* __restrict dst,
                            const size_t numTasks)
     {

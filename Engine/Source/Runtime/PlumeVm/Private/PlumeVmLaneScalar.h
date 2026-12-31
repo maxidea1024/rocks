@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Platform/Memory.h>
@@ -44,29 +45,50 @@ inline VecI IotaI() noexcept {
     return 0;
 }
 
+// NaN 결과의 bit를 x64(SSE)와 같게 맞춘다(7.13절): 첫 피연산자가 NaN이면 그것, 아니면 둘째 NaN(둘
+// 다 quiet bit를 켠다), 입력에 NaN이 없으면(∞ − ∞, 0 × ∞ 등) 부호가 켜진 기본 NaN이다. x64는 명령이
+// 이미 이 규칙이라 그대로 돌려준다.
+inline VecF MatchX64NaN(VecF result, VecF a, VecF b) noexcept {
+    if constexpr (ROCKS_ARCH_ARM64) {
+        if (result != result) [[unlikely]] {
+            constexpr uint32 QuietBit = 0x00400000u;
+            constexpr uint32 DefaultNaN = 0xFFC00000u;
+            const uint32 picked = a != a ? AsI(a) : (b != b ? AsI(b) : DefaultNaN);
+            return AsF(picked | QuietBit);
+        }
+    }
+
+    return result;
+}
+
 inline VecF AddF(VecF a, VecF b) noexcept {
-    return a + b;
+    return MatchX64NaN(a + b, a, b);
 }
 
 inline VecF SubF(VecF a, VecF b) noexcept {
-    return a - b;
+    return MatchX64NaN(a - b, a, b);
 }
 
 inline VecF MulF(VecF a, VecF b) noexcept {
-    return a * b;
+    return MatchX64NaN(a * b, a, b);
 }
 
 // b가 0이 아닌 값만 넘긴다(호출자가 보호한다).
 inline VecF DivF(VecF a, VecF b) noexcept {
-    return a / b;
+    return MatchX64NaN(a / b, a, b);
 }
 
 inline VecF SqrtF(VecF a) noexcept {
-    return platform::PlatformMath::Sqrt(a);
+    return MatchX64NaN(platform::PlatformMath::Sqrt(a), a, a);
 }
 
 inline VecI Mask(bool value) noexcept {
     return value ? NumericLimits<uint32>::Max() : 0u;
+}
+
+// 결과에 x64(SSE)와 bit가 다를 수 있는 NaN이 있는가다. 연산마다 이미 맞춰(MatchX64NaN) 없다.
+inline bool HasForeignNaN(VecF) noexcept {
+    return false;
 }
 
 inline VecI CmpLtF(VecF a, VecF b) noexcept {

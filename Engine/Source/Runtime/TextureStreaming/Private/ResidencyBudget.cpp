@@ -171,13 +171,12 @@ void ResidencyPlanner::DistributeBudget() noexcept {
         }
     }
 
-    // 남으면 이미 상주한 mip을 그대로 둔다. 잠깐 필요 없어진 것을 내렸다가 다시 올리는 일을 막는다.
-    if (budgeted < effectiveBudget_) {
+    // limitOf(texture)까지 남은 예산을 나눈다.
+    const auto giveBack = [&](const auto& limitOf) noexcept {
         order_.Clear();
         for (usize index = 0; index < cycleTextures_; ++index) {
             const PlannedTexture& texture = plannedTextures_[index];
-            if (texture.alive && texture.result.budgetedMips <
-                                     math::Min(texture.residentMips, texture.result.maxMips)) {
+            if (texture.alive && texture.result.budgetedMips < limitOf(texture)) {
                 (void)order_.TryPushBack(static_cast<uint32>(index));
             }
         }
@@ -198,7 +197,7 @@ void ResidencyPlanner::DistributeBudget() noexcept {
 
                 budgeted += added;
                 ++result.budgetedMips;
-                if (result.budgetedMips < math::Min(texture.residentMips, result.maxMips)) {
+                if (result.budgetedMips < limitOf(texture)) {
                     order_[remaining] = index;
                     ++remaining;
                 }
@@ -206,7 +205,16 @@ void ResidencyPlanner::DistributeBudget() noexcept {
 
             (void)order_.TryResize(remaining);
         }
-    }
+    };
+
+    // 마지막에 깎은 것이 크면 예산이 남는다. 깎은 mip부터 상주와 상관없이 돌려준다. 상주한 것에만
+    // 돌려주면 화면에 보이는 mip이 그때까지의 이력에 달린다. UE는 상주한 것만 본다.
+    giveBack([](const PlannedTexture& texture) noexcept { return texture.result.idealMips; });
+    // 그래도 남으면 이미 상주한 mip을 그대로 둔다. 잠깐 필요 없어진 것을 내렸다가 다시 올리는 일을
+    // 막는다.
+    giveBack([](const PlannedTexture& texture) noexcept {
+        return math::Min(texture.residentMips, texture.result.maxMips);
+    });
 
     stats_.budgetedBytes = budgeted;
     RestoreFreeMips();
