@@ -481,3 +481,4 @@
 - 개정 311(2026-12-30): 도는 동안 바뀐 brush의 결과를 넣은 프레임에 낡음을 바로 적는다(18.6절). 전에는 다음 프레임의 견주기까지 맞는 결과로 남아, 그 사이에 저장하면 쿠킹이 낡은 결과를 받았다.
 - 개정 312(2026-12-30): 공유 속성 `streamingDistanceMultiplier`를 더했다(2.5절). 지형이 화면에서 요구하는 텍스처의 크기에 곱하고, 가상 텍스처의 페이지에는 곱하지 않는다.
 - 개정 317(2026-12-31): 에디터 패키지로 답하는 spline 메시의 상자 `TerrainPackageSplineMeshBoxes`를 더했다(8.13.6절, 빌드 전). 편집 World 없이 레벨을 저장하는 도구에는 에셋을 읽는 곳이 없어 메시의 상자를 얻을 길이 없었다. 상자는 MeshTools의 새 함수 `BuildStaticMeshBounds`가 쿠킹과 같은 방법으로 잰다.
+- 개정 318(2026-12-31): 에디터 패키지로 답하는 spline 감쇠 변조 `TerrainPackageSplineModulation`을 더했다(8.12.3절, 빌드 전). 읽는 코드를 TerrainEditor에서 TerrainTools의 `TerrainAssetSplineModulation`으로 옮겨 편집 World의 소스와 함께 쓴다. 텍스처 원본을 읽고 푸는 도우미(`TerrainTextureReading.h`, `TerrainTextureStrips.h`)와 `TerrainOpenedAsset`도 TerrainTools로 옮겼다.

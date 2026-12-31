@@ -4,7 +4,6 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainBrushImageDecode.h"
-#include "TerrainTextureStrips.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
@@ -13,6 +12,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Terrain/TerrainAllocator.h>
+#include <TerrainTools/Textures/TerrainTextureStrips.h>
 #include <Texture/TextureSource.h>
 
 namespace rocks {
