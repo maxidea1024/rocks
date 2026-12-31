@@ -90,6 +90,8 @@ commands.EndTransaction(inside);
 
 삭제의 검사는 위의 1·2·3을 객체마다 하고 다음을 더한다. 빈 목록·중복·한 객체가 다른 객체의 부분 트리 안이면 InvalidArgument, 대표 에셋과 패키지는 Unsupported, 선언 subobject(`ObjectOrigin::ClassSubobject`)도 Unsupported, 부분 트리의 노드 가운데 장부 타입이 있으면 Unsupported, 회수할 수 없는 때(`CheckCollectSafepoint`) Busy, 바깥의 강한 참조는 AS1-D2다. 바깥 참조는 지울 노드를 모두 모아 `FindStrongReferrers`를 한 번만 부른다(열린 객체 전체를 도는 조회라 항목마다 부르지 않는다). 이 조회는 누가 가리키는지만 알려 주므로, 함께 지우는 형제 사이의 참조는 스냅샷의 import로 본다. 2번의 outer는 그 객체의 Outer이고, 스냅샷을 찍은 뒤 지우기나 기록에 실패하면 지운 것을 되살린다. 여러 패키지의 객체를 한 번에 줘도 된다.
 
+**한계: 타입이 선언한 subobject를 가진 하위 객체는 아직 저장할 수 없다.** 패키지는 선언 subobject를 쓰는 형식이 없어 저장이 InvalidArgument로 실패한다. 읽을 때는 선언 subobject를 만들어 주므로, 읽은 뒤 다시 저장해도 실패한다. 지금 선언 subobject를 가진 엔진 타입은 모두 Actor이고 Actor는 레벨 본문에 저장하므로 걸리는 에셋은 없다. 패키지 형식에 더하는 일은 따로 한다. 그때까지 63.5절의 저장 시험은 선언 subobject가 없는 타입을 쓴다.
+
 **한계: 열지 않은 패키지의 참조는 모른다.** 파일의 import는 (에셋 id, 객체 이름의 경로)다. 다른 패키지가 하위 객체를 직접 가리키면, 지우고 저장한 뒤 그 파일을 열 때 참조가 끊긴다. 같은 이름으로 다시 만들면 새 객체에 이어진다. 하위 객체를 밖에서 가리키는 것은 드물고 UE도 막지 않는다.
 
 ### 63.3 기록 `AssetSubobjectStep`
@@ -131,10 +133,10 @@ commands.EndTransaction(inside);
 
 ### 63.5 시험(EditorTests — `AssetSubobjectEditTests`)
 
-고정물: 하위 객체 목록을 가진 에셋 타입, 하위 객체 타입(다른 에셋을 강한 참조로 가리키는 필드, 선언 subobject 하나, 부가 byte hook), 두 패키지를 연 집합.
+고정물: 하위 객체 목록을 가진 에셋 타입, 하위 객체 타입(다른 에셋을 강한 참조로 가리키는 필드, 부가 byte hook)과 그 파생(선언 subobject 하나), 두 패키지를 연 집합.
 
 - 생성: 목록에 넣고 undo하면 이름과 객체가 없고 목록도 앞과 같다. redo하면 같은 handle·이름·Outer·필드 값이다. 세 번 되풀이한다.
-- 삭제: 목록에서 빼고 지우면 저장한 파일의 export에 없다(파일을 다시 읽어 센다). undo하면 같은 handle·값·부가 byte·선언 subobject이고, 저장하면 export에 다시 있다.
+- 삭제: 목록에서 빼고 지우면 저장한 파일의 export에 없다(파일을 다시 읽어 센다). undo하면 같은 handle·값·부가 byte이고, 저장하면 export에 다시 있다. 선언 subobject는 저장하지 않는 시험에서 따로 본다.
 - 삭제하지 않고 목록에서 빼기만 하면 export에 남는다(이 기능이 필요한 까닭을 적는 시험이다).
 - 한 Transaction에서 만들고 지우기: undo와 redo를 두 번씩.
 - 지운 이름으로 다시 만들기: 새 객체가 그 이름을 쓰는 동안 앞의 undo는 새 객체를 먼저 없앤 뒤 되살린다.
@@ -163,3 +165,4 @@ commands.EndTransaction(inside);
 | 1 | 2026-12-31 | 첫 판(글꼴 편집기의 선행 작업) |
 | 2 | 2026-12-31 | 교차 검증과 Strata 검토 반영: 담는 자리, `CreatedObjects`·`Covers` 계약, 형제 사이 참조, 끊긴 참조, 진행 중인 회수, 레벨 거부, 다른 편집기 조사 |
 | 3 | 2026-12-31 | AS1a 구현하며 정한 것: 바깥 참조 조회는 한 번, 형제 참조는 스냅샷 import로 판정, Registry가 다르면 InvalidArgument. 리뷰 반영: 회수 대기 판정, 잃은 항목, 대상 목록 할당 실패(World 기록의 같은 결함 둘도) |
+| 4 | 2027-01-01 | 선언 subobject를 가진 하위 객체는 아직 저장할 수 없다는 한계를 적고, 시험의 고정물을 나눴다(셋째 묶음의 시험 실행에서 찾음) |
