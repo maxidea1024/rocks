@@ -130,7 +130,7 @@ Commandlet Debug에서 바뀐 것 없이 다시 빌드했다(executed 0, cached 
 
 | 묶음 | 초 | 구간(초) | 줄이는 방법 |
 |---|---|---|---|
-| 계획을 다시 만듦 | 22.9 | `native.build-info` 12.2, `prepare.layout` 3.4, `native.action-graph` 3.0, `native.plan-files` 1.5, `prepare.rules` 1.4, `native.validate` 1.4 | BT-P1·P2, 후보 가 |
+| 계획을 다시 만듦 | 22.8 | `native.build-info` 12.2, `prepare.layout` 3.4, `native.action-graph` 3.0, `native.plan-files` 1.5, `prepare.rules` 1.4, `native.validate` 1.4 | BT-P1·P2, 후보 가 |
 | 입력과 출력이 그대로인지 확인 | 12.1 | `native.stability-check` 4.7, `native.compile-freshness` 3.6, `native.actions` 2.5, `native.input-snapshot` 1.4 | BT-A2 |
 | 메타 단계 판정 | 11.9 | `metadata` | 후보 다 |
 | 저장소 전체 소스 훑기 | 11.6 | `prepare.source-snapshot` 6.3, `finish.source-snapshot` 5.4 | 후보 라 |
