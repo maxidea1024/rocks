@@ -12,6 +12,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Drawers/DrawerBar.h>
+#include <ToolElements/Drawers/SideDrawerArea.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiFramework/Layout/Frame.h>
 
@@ -45,6 +46,8 @@ struct ShellContent {
     // 상태 표시줄 왼쪽 서랍 단추 줄이다(독 영역 칸의 서랍 층에 붙었다 — ShellDrawers가 서랍을
     // 단다).
     SharedPtr<ui::DrawerBar> drawers;
+    // 독 영역과 그 오른쪽의 옆 칸이다(20.13절 — ShellSideDrawer가 패널을 넣는다).
+    SharedPtr<ui::SideDrawerArea> side;
     SharedPtr<ui::Frame> statusBar;
     // 상태 표시줄 글자 레이블이다(self-test가 글자를 그렸는지 본다).
     SharedPtr<ui::TextLabel> statusText;

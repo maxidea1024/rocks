@@ -11,7 +11,8 @@ ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator),
       drawerHosts_(allocator), editors_(allocator), windowCommands_(allocator),
       detaching_(allocator), preSaveHooks_(allocator), preSaves_(allocator), thumbnails_(allocator),
-      frames_(allocator), unsaved_(allocator), commandlets_(allocator), tryouts_(allocator) {
+      frames_(allocator), unsaved_(allocator), elementHelp_(allocator),
+      commandlets_(allocator), tryouts_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
@@ -22,7 +23,8 @@ ShellExtensions::~ShellExtensions() noexcept {
         (textPickerHandle_ != 0 ? 1u : 0u) + (activeViewportHandle_ != 0 ? 1u : 0u);
     if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty() ||
         !editors_.IsEmpty() || !windowCommands_.IsEmpty() || !thumbnails_.IsEmpty() ||
-        stageHandle_ != 0 || !frames_.IsEmpty() || !unsaved_.IsEmpty() || !commandlets_.IsEmpty() ||
+        stageHandle_ != 0 || !frames_.IsEmpty() || !unsaved_.IsEmpty() ||
+        !elementHelp_.IsEmpty() || !commandlets_.IsEmpty() ||
         !tryouts_.IsEmpty()) {
         Log::Error(
             LogEditorFramework,
@@ -32,11 +34,11 @@ ShellExtensions::~ShellExtensions() noexcept {
             "editor(s), {Commands} "
             "window command "
             "list(s), {PreSaves} pre-save hook(s), {Thumbnails} asset thumbnail(s), {Frames} "
-            "frame extension(s), {Unsaved} unsaved work question(s), {Commandlets} commandlet(s) "
-            "and {Tryouts} Tryout extension(s) still registered",
+            "frame extension(s), {Unsaved} unsaved work question(s), {Help} element help "
+            "extension(s), {Commandlets} commandlet(s) and {Tryouts} Tryout extension(s) still registered",
             entries_.Size(), pages_.Size(), factories, editors_.Size(), windowCommands_.Size(),
             preSaves_.Size(), thumbnails_.Size() + (stageHandle_ != 0 ? 1 : 0), frames_.Size(),
-            unsaved_.Size(), commandlets_.Size(), tryouts_.Size());
+            unsaved_.Size(), elementHelp_.Size(), commandlets_.Size(), tryouts_.Size());
     }
 
     // 남은 hook 등록을 표보다 먼저 놓는다(테이블 소멸자는 남은 등록을 Fatal로 막는다). 원소마다
@@ -89,6 +91,14 @@ Result<void> ShellExtensions::ClosePanel(StringView id) noexcept {
     }
 
     return panels_->Close(id);
+}
+
+Result<void> ShellExtensions::TogglePanel(StringView id) noexcept {
+    if (panels_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return panels_->IsShownInUsedWindow(id) ? panels_->Close(id) : panels_->Open(id);
 }
 
 Result<void> ShellExtensions::SetPanelTitle(StringView id, Text&& title) noexcept {
@@ -255,7 +265,9 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
 
                            return found->extension.panel.makeContent.Execute(context);
                        }),
-                   .icon = panel.icon};
+                   .windowSize = panel.windowSize,
+                   .icon = panel.icon,
+                   .side = panel.side};
     if (auto registered = panels_->Register(Move(desc)); !registered) {
         Log::Error(LogEditorFramework,
                    "Panel extension '{Panel}' could not be registered ({Error})", panel.id,
@@ -902,6 +914,27 @@ ShellExtensions::RegisterUnsavedWork(UnsavedWorkExtension&& extension) noexcept 
     return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, handle));
 }
 
+Result<ShellExtensionToken>
+ShellExtensions::RegisterElementHelp(ElementHelpExtension&& extension) noexcept {
+    if (extension.owner.IsEmpty() || !extension.explain.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint64 handle = nextHandle_++;
+    if (auto pushed = elementHelp_.TryPushBack({.handle = handle, .extension = Move(extension)});
+        !pushed) {
+        return Result<ShellExtensionToken>::Failure(pushed.Error());
+    }
+
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, handle));
+}
+
+void ShellExtensions::ExplainElement(const ElementHelpSubject& subject) noexcept {
+    if (!elementHelp_.IsEmpty()) {
+        elementHelp_[0].extension.explain.Execute(subject);
+    }
+}
+
 uint64 ShellExtensions::NextUnsavedWork(uint64 after) const noexcept {
     for (const UnsavedEntry& entry : unsaved_) {
         if (entry.handle > after && !entry.extension.question.Execute().IsEmpty()) {
@@ -987,6 +1020,13 @@ void ShellExtensions::Release(uint64 handle) noexcept {
     for (usize at = 0; handle != 0 && at < unsaved_.Size(); ++at) {
         if (unsaved_[at].handle == handle) {
             (void)unsaved_.TryRemoveAt(at);
+            return;
+        }
+    }
+
+    for (usize at = 0; handle != 0 && at < elementHelp_.Size(); ++at) {
+        if (elementHelp_[at].handle == handle) {
+            (void)elementHelp_.TryRemoveAt(at);
             return;
         }
     }

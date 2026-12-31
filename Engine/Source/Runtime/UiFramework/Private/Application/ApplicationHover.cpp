@@ -45,6 +45,24 @@ bool Application::IsHoveredByAnyUser(const Element& target) const noexcept {
     return false;
 }
 
+SharedPtr<Element> Application::HoveredElement(uint32 user) const noexcept {
+    for (const Hover& entry : hover_) {
+        if (entry.user != user || entry.source != PointerSource::Mouse) {
+            continue;
+        }
+
+        // 경로는 안쪽부터다. 사라진 요소는 건너뛴다.
+        for (const HoverItem& item : entry.path) {
+            SharedPtr<Element> element = item.element.Lock();
+            if (element && root_ && element->IsInputPathActive(*root_, true)) {
+                return element;
+            }
+        }
+    }
+
+    return {};
+}
+
 void Application::LeaveHoverItem(const HoverItem& item, uint32 user) noexcept {
     const SharedPtr<Element> element = item.element.Lock();
     if (!element || !item.entered) {

@@ -2,6 +2,7 @@
 
 #include "../Console/ConsoleInput.h"
 #include "../Console/ShellConsole.h"
+#include "ShellPanelButton.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -17,7 +18,6 @@
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
-#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -30,9 +30,6 @@ namespace {
 
 // 내용이 단추를 받지 않을 때 단추 줄과 내용 사이 간격이다(DrawerStyle 단추 간격의 두 배).
 constexpr float ShellDrawerHeaderGapScale = 2.0f;
-// 배치 단추의 그림과 그 둘레 여백이다(단순 버튼 여백에 더한다 — Inspector 잠금 단추와 같은 크기).
-constexpr Vec2 DockButtonIconSize{16.0f, 16.0f};
-constexpr Vec4 DockButtonContentPadding{2.0f, 1.0f, 2.0f, 1.0f};
 constexpr ui::VectorImageKey DockInLayoutIcon =
     ui::VectorImageKey::FromPath("Toolbar/DockInLayout");
 constexpr ui::VectorImageKey FocusOnDockedIcon =
@@ -494,46 +491,12 @@ Result<SharedPtr<ui::Button>> ShellDrawers::MakeDockButton(const Entry& entry,
                                                            ui::VectorImageKey icon,
                                                            const Text& name,
                                                            const Text& description) noexcept {
-    auto image = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    auto button = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
-    if (!image || !button) {
-        return Result<SharedPtr<ui::Button>>::Failure(!image ? image.Error() : button.Error());
-    }
-
-    image.Value()->SetDesiredSize(DockButtonIconSize);
-    image.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-
     ShellDrawers* self = this;
     const Entry* target = &entry;
-    Result<void> built = image.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(icon, DockButtonIconSize, ui::ThemeSlot::Foreground));
-    if (built) {
-        built = button.Value()->Construct(
-            {.content = image.Value(),
-             .contentPadding = DockButtonContentPadding,
-             .horizontalAlignment = ui::StackAlignment::Center,
-             .verticalAlignment = ui::StackAlignment::Center,
-             .onClicked = Delegate<void()>::CreateLambda(
-                 [self, target]() noexcept { (void)self->DockInLayout(target->id.View()); }),
-             .focusable = false});
-    }
-
-    if (built) {
-        built = button.Value()->SetThemeStyle(ui::SimpleButtonStyleName, ui::SimpleButtonStyle);
-    }
-
-    if (built) {
-        built = button.Value()->SetAccessibility(name, {}, ui::AccessibleBehavior::Custom,
-                                                 ui::AccessibleBehavior::Auto, false);
-    }
-
-    if (built) {
-        built =
-            ui::SetTextToolTip(*button.Value(), allocator_, shaper_,
-                               ToolTipLinesText.Format({{"Text", name}, {"Line", description}}));
-    }
-
-    return built ? Move(button) : Result<SharedPtr<ui::Button>>::Failure(built.Error());
+    return MakeShellPanelButton(
+        allocator_, shaper_, icon, name, description, Delegate<void()>::CreateLambda([self, target]() noexcept {
+            (void)self->DockInLayout(target->id.View());
+        }));
 }
 
 Result<SharedPtr<ui::Element>> ShellDrawers::MakeDockBar(Entry& entry) noexcept {

@@ -2,6 +2,8 @@
 
 #include <EditorFramework/Panels/PanelContext.h>
 #include <EditorFramework/Panels/PanelHost.h>
+#include <EditorFramework/Panels/PanelSideHost.h>
+#include <EditorFramework/Panels/PanelSidePlace.h>
 #include <EditorFramework/Panels/PanelWindowHost.h>
 
 #include <Core/Containers/Array.h>
@@ -53,6 +55,8 @@ struct PanelDesc {
     // 탭 이름 앞과 사이드바 단추의 아이콘이다(UE FTabSpawnerEntry::SetIcon, 44.4.4절 7 — 빈 키면
     // 없음, 보통 PanelIcons.h의 키).
     ui::VectorImageKey icon{};
+    // 창 오른쪽의 옆 칸에 열 패널이면 그 폭이다(20.13절 — 비우면 탭이나 새 창에 연다).
+    PanelSidePlace side{};
 };
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
@@ -124,7 +128,8 @@ public:
     Result<void> Unregister(StringView id) noexcept;
 
     // 패널을 연다(Docs/Design/RocksStrata 20.12절 STD167 — UE InvokeTab): 주 독 영역에 열려 있으면
-    // 앞으로, 떠 있는 창에 열려 있으면 그 탭과 창을 앞으로, 닫힌 자리가 있으면
+    // 앞으로, 떠 있는 창에 열려 있으면 그 탭과 창을 앞으로, 옆 칸 패널이면(PanelDesc::side — 사용자가
+    // 탭으로 바꾸지 않았을 때) 지금 창의 옆 칸에(20.13절), 닫힌 자리가 있으면
     // (DockManager::CanRestoreTab) 그 자리에, 아니면 새 창(windowSize)에 연다. 창 자리가 없으면
     // 마지막 경우는 독 영역 첫 묶음이다. 오류: 모르는 id NotFound, 그 밖은 독 영역·창 자리의 오류.
     Result<void> Open(StringView id) noexcept;
@@ -146,6 +151,23 @@ public:
     void SetWindowHost(PanelWindowHost* host) noexcept {
         windowHost_ = host;
     }
+
+    // 창 오른쪽의 옆 칸을 맡을 자리를 단다(null이면 뗀다 — 셸, 20.13절). 떼기 전에 옆 칸을 비운다.
+    void SetSideHost(PanelSideHost* host) noexcept {
+        sideHost_ = host;
+    }
+
+    // 옆 칸에 열린 패널을 탭으로 옮긴다. 내용은 그대로 옮기고, 다음에 열 때도 탭이다. 오류: 모르는
+    // id나 옆 칸에 열리지 않음 NotFound, 탭 열기의 오류(다음에 열 자리는 옆 칸으로 남는다).
+    Result<void> MoveToTab(StringView id) noexcept;
+
+    // 탭이나 떠 있는 창에 열린 패널을 옆 칸으로 옮긴다. 내용은 그대로 옮기고, 다음에 열 때도 옆
+    // 칸이다. 닫혀 있으면 옆 칸에 연다. 오류: 모르는 id NotFound, 옆 칸이 없거나 옆 칸에 열지 않는
+    // 패널 Unsupported, 닫기와 옆 칸 열기의 오류.
+    Result<void> MoveToSide(StringView id) noexcept;
+
+    // 처음 등록한 옆 칸 패널의 id다(없으면 빈 값).
+    StringView FirstSidePanel() const noexcept;
 
     // 주 독 영역에 패널을 열거나 앞으로 낼 때 먼저 부르는 함수다: 독 영역이 든 탭을 앞으로 낸다(셸
     // — 43.4.4절 5). 떠 있는 창의 패널에는 부르지 않는다. 비우면 뗀다.
@@ -196,6 +218,10 @@ public:
     // 표시 — Docs/Design/RocksStrata 20.4절·20.12절). 모르는 id는 거짓이다.
     bool IsOpen(StringView id) const noexcept;
 
+    // id 패널이 사용자가 지금 쓰는 창에 보이는지다(주 창의 앞 탭이거나 그 창의 옆 칸 — 누를 때마다
+    // 여닫는 단추가 묻는다). 떠 있는 창의 패널은 거짓이다.
+    bool IsShownInUsedWindow(StringView id) const noexcept;
+
     // id 패널이 등록되어 있는지다(열림과 무관 — 셸 self-test가 열지 않는 확장을 본다).
     bool IsRegistered(StringView id) const noexcept;
 
@@ -230,8 +256,11 @@ private:
         String owner;
         PanelContentFactory makeContent;
         Vec2 windowSize = PanelDefaultWindowSize;
+        PanelSidePlace side;
         // 마지막으로 만든 내용의 약한 참조다.
         WeakPtr<ui::Element> content;
+        // 자리에 넣은 요소다(내용이거나, 단추 줄과 내용을 묶은 것 — 옆 칸 패널만).
+        WeakPtr<ui::Element> hosted;
         // 마지막으로 만든 탭 머리 레이블이다.
         WeakPtr<ui::TextLabel> header;
 
@@ -246,6 +275,19 @@ private:
     const Entry* Find(StringView id) const noexcept;
     // spawner 중계: id 항목의 머리와 내용을 만든다(빠졌으면 NotFound).
     Result<ui::DockTabViews> Spawn(StringView id, Allocator& allocator) noexcept;
+    // 등록부 수명 동안 사는 id 문자열이다(없으면 빈 값).
+    StringView StableId(StringView id) const noexcept;
+    // 탭이나 옆 칸에 넣을 요소를 만든다(옆 칸 패널은 자리를 옮기는 단추를 함께 만든다).
+    Result<SharedPtr<ui::Element>> MakeHosted(Entry& entry, Allocator& allocator,
+                                              StringView id) noexcept;
+    // 단추 줄을 내용 위에 둔다(내용이 단추를 받지 않을 때). 이름은 옆 칸에 있을 때만 보인다.
+    Result<SharedPtr<ui::Element>> AddButtonRow(Entry& entry, Allocator& allocator, StringView id,
+                                                const SharedPtr<ui::Element>& buttons,
+                                                const SharedPtr<ui::Element>& content) noexcept;
+    // 패널을 옆 칸에 연다. hosted가 비었으면 내용을 새로 만든다.
+    Result<void> OpenInSide(Entry& entry, SharedPtr<ui::Element> hosted) noexcept;
+    // 옆 칸을 뺀 자리에 패널을 연다(20.12절 STD167).
+    Result<void> OpenInLayout(const Entry& entry) noexcept;
     // 항목 내용을 셸 재료로 만든다(host·panel은 그 자리 — 실패는 Error 로그).
     Result<SharedPtr<ui::Element>> Build(Entry& entry, Allocator& allocator, PanelHost* host,
                                          StringView panel,
@@ -256,6 +298,7 @@ private:
     PanelLabelFactory makeLabel_;
     PanelServices services_;
     PanelWindowHost* windowHost_ = nullptr;
+    PanelSideHost* sideHost_ = nullptr;
     Delegate<void()> areaRevealer_;
     Array<UniquePtr<Entry>> entries_;
     // 독 영역에 spawner를 올린 id다(독 영역에는 등록 해제가 없어 빼지 않는다 — 같은 id를 다시

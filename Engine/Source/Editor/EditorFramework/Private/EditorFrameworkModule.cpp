@@ -49,6 +49,7 @@
 #include "Shell/ShellOuterSubsystems.h"
 #include "Shell/ShellSparksEditScripts.h"
 #include "Shell/ShellPanelWindows.h"
+#include "Shell/ShellSideDrawer.h"
 #include "Shell/ShellPreviewText.h"
 #include "Shell/ShellProgress.h"
 #include "Shell/ShellProjectScreenshot.h"
@@ -105,11 +106,13 @@
 #include <Config/ConfigContext.h>
 #include <Core/Time/DateTime.h>
 #include <EditorBackend/Documents/EditorStartupSettings.generated.h>
+#include <EditorBackend/Documents/SideDrawerSettings.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.h>
 #include <EditorBackend/ProjectBuild/PlatformProjectBuildProcess.h>
 #include <EditorBackend/ProjectBuild/SdkBuildTool.h>
 #include <EditorBackend/Documents/EditorStartupSettings.h>
+#include <EditorBackend/Documents/SideDrawerSettings.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
@@ -1629,6 +1632,33 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 창 오른쪽의 옆 칸이다(20.13절). 에셋 창이 자기 옆 칸을 더하고 빼므로 에셋 창보다 먼저 만들어
+    // 나중에 부순다. 처음 더한 주 창이 되살린 패널과 닫힌 창의 패널을 받는다.
+    ShellSideDrawer sideDrawer(allocator, panels, extensions, shellCommands.MainFrame(),
+                               commands.Bindings(), shaper.Value());
+    const ui::UiWindow* mainWindow = primary.Value();
+    if (auto added = sideDrawer.AddWindow(
+            {.app = &primary.Value()->App(),
+             .area = content.Value().side,
+             .scope = content.Value().level,
+             .reveal = showLevel(),
+             .title = Delegate<Text()>::CreateLambda(
+                 [mainWindow]() noexcept { return mainWindow->Title().Clone(); })});
+        !added) {
+        Log::Error(LogEditorFramework, "The side panel could not be set up ({Error})",
+                   ErrorCodeName(added.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    if (!headless && args.settings != nullptr) {
+        sideDrawer.AttachSettings(*args.settings);
+    }
+
+    panels.SetSideHost(&sideDrawer);
+    ROCKS_ON_SCOPE_EXIT {
+        panels.SetSideHost(nullptr);
+    };
+
     // 에셋 편집 세션이 시작되지 않았으면 일반 에셋 창은 없다(대체 여는 쪽 없음 — 원인은 앞 Error).
     if (assetEditing.IsStarted()) {
         if (auto attached =
@@ -1638,7 +1668,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                      .panels = &panels,
                                      .mainFrame = &shellCommands.MainFrame(),
                                      .console = &console,
-                                     .docks = &docks});
+                                     .docks = &docks,
+                                     .side = &sideDrawer});
             !attached) {
             Log::Error(LogEditorFramework,
                        "The asset windows could not be attached ({Error}); assets without an "
@@ -1890,7 +1921,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellProjectSwitch* switcher = &projectSwitch;
     extensions.AttachRestart(ShellExtensions::RestartAction::CreateLambda(
         [switcher]() noexcept { return switcher->Restart(); }));
+    ShellSideDrawer* side = &sideDrawer;
     ROCKS_ON_SCOPE_EXIT {
+        // 끝나며 닫히는 패널을 사용자가 닫은 것으로 남기지 않는다.
+        side->StopSaving();
         extensions.Detach();
     };
 
@@ -1911,6 +1945,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Save Layout이 열린 채 저장한 transient 패널(편집 모드)은 처음 상태로 닫는다(51장 51.7절).
     extensions.CloseTransientPanels();
     panels.SetWindowHost(&panelWindows);
+    // 옆 칸은 독 배치에 들지 않는다. 배치가 선 뒤에 지난 실행의 패널을 연다(20.13절 7).
+    sideDrawer.Restore();
 
     if (headless && !args.startupLevel.IsEmpty()) {
         Log::Warning(LogEditorFramework, "The startup level option is ignored ({Reason})",
@@ -2210,6 +2246,11 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
     }
 
     if (auto registered = context.RegisterSettings<EditorStartupSettings>(); !registered) {
+        return registered;
+    }
+
+    // 창 오른쪽 옆 칸의 상태(RocksStrata 20.13절 7)다.
+    if (auto registered = context.RegisterSettings<SideDrawerSettings>(); !registered) {
         return registered;
     }
 
