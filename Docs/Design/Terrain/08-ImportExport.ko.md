@@ -51,6 +51,7 @@ component의 크기(section의 quad 수, section 수)를 바꾼 새 지형을 �
 4. edit layer를 같은 종류로 만들고 속성을 모두 베낀다. GUID만 새 값이다(UE `DuplicateLayerAndMoveBrushes`). 잠긴 layer와 숨은 layer도 그대로 옮긴다.
 5. 옛 component가 있던 곳에만 component를 만든다. Resample은 같은 칸이고, 나머지는 옛 component와 넓이가 겹치는 칸이다. UE는 모두 만든 뒤 지운다.
 6. 옛 지형을 지우고 전체 병합을 예약한다.
+7. 지형이 바뀌었다고 알린다(`OnTerrainReplaced` — 6.7절). 땅 위에 놓은 식생이 새 지형에 이어진다.
 
 undo 하나다. 제목은 "Changing Terrain Component Size"다. 실패하면 모두 되돌린다. 옛 지형을 지우지 못해도 새 지형을 없앤다. region이 있는 지형은 새 격자의 region으로 만든다(9.8.3절).
 

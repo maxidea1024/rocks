@@ -485,3 +485,4 @@
 - 개정 315(2026-12-31): 풀 종류에 `worldPositionOffsetDisableDistance`를 더했다(6.8.1절, 빌드 전). 렌더러가 이 거리를 읽게 되어 미뤄 둔 UE 필드를 들였다. UnrealExchange도 이 값을 옮긴다(24.2절).
 - 개정 316(2026-12-31): 풀 미리 심기를 셋째 묶음과 MaterialHold에 맞췄다(6.8.8절, 빌드 전). Polyte 메시가 대신 쓸 머티리얼을 기다리는 동안 `PrimitiveReadiness`가 끝났다고 답하던 것을 `overridesPending`으로 고쳤다. 두 핸들의 "준비됨"을 견준 표와 컷 시험, 놓은 뒤 몫과 메모리 시험을 더했다.
 - 개정 317(2026-12-31): 에디터 패키지로 답하는 spline 메시의 상자 `TerrainPackageSplineMeshBoxes`를 더했다(8.13.6절, 빌드 전). 편집 World 없이 레벨을 저장하는 도구에는 에셋을 읽는 곳이 없어 메시의 상자를 얻을 길이 없었다. 상자는 MeshTools의 새 함수 `BuildStaticMeshBounds`가 쿠킹과 같은 방법으로 잰다.
+- 개정 319(2027-01-01): 크기 바꾸기가 새 GUID의 지형으로 바꾼 것을 `TerrainWorldSubsystem::OnTerrainReplaced`로 알린다(6.7절, 8.9.8절, 빌드 전). 식생이 옛 지형이 지워진 것으로 보고 함께 없어지지 않게 한다(식생 12.5절).

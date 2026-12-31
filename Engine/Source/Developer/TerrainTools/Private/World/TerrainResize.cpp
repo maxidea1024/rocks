@@ -358,6 +358,8 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
     }
 
     const TerrainInfo& info = *subsystem->FindInfo(terrainGuid);
+    // 부르는 쪽이 지형의 값을 그대로 넘겼으면 지형을 지울 때 함께 사라진다.
+    const Guid oldTerrain = terrainGuid;
     const ObjectHandle oldOwner = info.Owner();
     const Optional<Transform> frame = subsystem->TerrainToWorld(terrainGuid);
     if (oldOwner.IsNull() || !frame) {
@@ -523,6 +525,7 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
     }
 
     WarnUnloadedPatchLevels(resized.terrainGuid, "resized", unloadedLevels.View());
+    subsystem->OnTerrainReplaced().Broadcast(TerrainReplacement{oldTerrain, resized.terrainGuid});
     return spawned;
 }
 
