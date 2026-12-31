@@ -53,6 +53,13 @@ struct NameLine {
     text::FontFaceDesc desc{};
 };
 
+// 파일의 내용이 잘못되어 다시 읽어도 같은 오류인지다. 그 밖의 읽기 실패는 다른 프로그램이 파일을
+// 잠깐 잡은 때처럼 다음에는 될 수 있다.
+bool IsBadContent(ErrorCode error) noexcept {
+    return error == ErrorCode::CorruptData || error == ErrorCode::Unsupported ||
+           error == ErrorCode::InvalidArgument;
+}
+
 // On Demand 글꼴의 그림이다.
 class NamePainting final : public AssetThumbnailPainting {
 public:
@@ -72,7 +79,8 @@ public:
 
             const auto data = Load(files[index]);
             if (!data) {
-                if (data.Error() == ErrorCode::OutOfMemory) {
+                // 줄이 빠진 그림이 정상 키로 파일에 남지 않게 한다.
+                if (!IsBadContent(data.Error())) {
                     return Result<void>::Failure(data.Error());
                 }
 

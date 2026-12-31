@@ -306,6 +306,9 @@ private:
     bool MixEdits(ContentHash& key) const noexcept;
     // 쥔 쪽이 있고 만들 차례인 항목 가운데 가장 먼저 요청한 것이다(없으면 null).
     Entry* NextUnpainted() noexcept;
+    // 지금 그리면 저장하지 않은 모습이 들어가는지다: 대상이나 거기서 닿는 에셋의 패키지가 고쳐진
+    // 채 열려 있다. 이런 그림은 파일에 남기지 않는다. closure_를 다시 쓴다.
+    bool ShowsUnsaved(const Entry& entry, const AssetThumbnailExtension& extension) noexcept;
     // 다음 Tick에 할 일이 있는가를 다시 셈한다.
     void NotePendingWork() noexcept;
 

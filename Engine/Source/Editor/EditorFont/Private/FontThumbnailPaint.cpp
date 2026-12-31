@@ -141,24 +141,32 @@ Result<void> DrawLine(NameLines& lines, const text::FontFaceDesc& face, Canvas& 
     float pen = lines.rightToLeft ? width - text::MeasureWidth(glyphs.View()) : 0.0f;
     const float baseline = lines.top + metrics.Value().ascender;
     text::GlyphBitmap bitmap(lines.allocator);
+    ErrorCode problem = ErrorCode::None;
+    bool hasGlyph = false;
     for (const text::ShapedGlyph& glyph : glyphs) {
         const auto opened = lines.faces.Open(glyph.face);
-        if (!opened) {
-            return Result<void>::Failure(opened.Error());
+        const auto drawn =
+            opened ? opened.Value()->Rasterize(
+                         {.glyphIndex = glyph.glyphIndex, .size = NamePoints, .scale = lines.scale},
+                         bitmap)
+                   : Result<void>::Failure(opened.Error());
+        if (!drawn && drawn.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(drawn.Error());
         }
 
-        auto drawn = opened.Value()->Rasterize(
-            {.glyphIndex = glyph.glyphIndex, .size = NamePoints, .scale = lines.scale}, bitmap);
-        if (!drawn) {
-            return drawn;
-        }
-
-        if (bitmap.width > 0 && bitmap.height > 0) {
+        // 손상된 글리프는 자리만 비운다. 줄의 나머지는 그린다.
+        hasGlyph = hasGlyph || drawn;
+        problem = drawn ? problem : drawn.Error();
+        if (drawn && bitmap.width > 0 && bitmap.height > 0) {
             BlendGlyph(bitmap, math::RoundToInt32(pen + glyph.offsetX),
                        math::RoundToInt32(baseline - glyph.offsetY), canvas);
         }
 
         pen += glyph.advance;
+    }
+
+    if (!hasGlyph && problem != ErrorCode::None) {
+        return Result<void>::Failure(problem);
     }
 
     lines.top += metrics.Value().lineHeight;

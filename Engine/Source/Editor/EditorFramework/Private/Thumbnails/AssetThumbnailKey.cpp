@@ -1,6 +1,7 @@
 #include "AssetThumbnailKey.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/Path.h>
@@ -90,6 +91,7 @@ Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset
 
     Array<AssetId> pending(closure.GetAllocator());
     Array<const PackageDependencyEntry*> dependencies(closure.GetAllocator());
+    Array<AssetId> references(closure.GetAllocator());
     Result<void> stored = pending.TryPushBack(asset);
     if (stored && !options.subject.IsNull()) {
         stored = pending.TryPushBack(options.subject);
@@ -105,6 +107,15 @@ Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset
         }
 
         stored = closure.TryInsert(current, place);
+        const EditorPackageInfo* const open =
+            options.packages != nullptr ? options.packages->Find(current) : nullptr;
+        if (stored && open != nullptr && open->dirty) {
+            stored = options.packages->References(current, references);
+            for (usize at = 0; stored && at < references.Size(); ++at) {
+                stored = pending.TryPushBack(references[at]);
+            }
+        }
+
         const auto entry = index.FindById(current);
         if (!stored || !entry) {
             continue;

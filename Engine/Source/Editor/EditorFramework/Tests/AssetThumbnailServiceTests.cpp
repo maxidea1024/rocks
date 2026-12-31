@@ -44,6 +44,29 @@ TEST(AssetThumbnailKey_FollowsContentAndDependencies) {
           ErrorCode::NotFound);
 }
 
+// 저장하지 않은 패키지는 지금 가리키는 에셋도 따른다. 색인은 저장된 의존만 안다.
+TEST(AssetThumbnailKey_FollowsUnsavedReferences) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    EditorPackageSet& packages = rig.scene.session.Packages();
+    Array<AssetId> closure(rig.env.allocator);
+    const auto saved =
+        MakeAssetThumbnailKey(rig.Index(), FixedId(CartId), 1, closure, {.packages = &packages});
+    REQUIRE(saved);
+    CHECK(saved.Value() == rig.KeyOf(CartId) && closure.Size() == 2);
+
+    REQUIRE(rig.Relink(WheelId));
+    const auto edited =
+        MakeAssetThumbnailKey(rig.Index(), FixedId(CartId), 1, closure, {.packages = &packages});
+    REQUIRE(edited && closure.Size() == 3);
+    bool hasWheel = false;
+    for (const AssetId& reached : closure) {
+        hasWheel = hasWheel || reached == FixedId(WheelId);
+    }
+
+    CHECK(hasWheel && !(edited.Value() == saved.Value()));
+}
+
 // 대신 놓는 에셋과 거기서 닿는 에셋도 키에 들어간다.
 TEST(AssetThumbnailKey_MixesSubject) {
     ThumbnailRig rig;
@@ -686,6 +709,34 @@ TEST(AssetThumbnailService_DirtyPackageStaysInMemory) {
     rig.Settle();
     CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
     CHECK(!rig.store.Has(rig.KeyOf(AxleId)));
+}
+
+// 쓰는 에셋이 저장되지 않았어도 같다.
+TEST(AssetThumbnailService_DirtyDependencyStaysInMemory) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    REQUIRE(rig.scene.session.Packages().MarkDirty(FixedId(AxleId)));
+    AssetThumbnailToken cart = rig.Request(CartId);
+    AssetThumbnailToken wheel = rig.Request(WheelId);
+    rig.Settle();
+    CHECK(rig.StateOf(CartId) == AssetThumbnailState::Ready &&
+          rig.StateOf(WheelId) == AssetThumbnailState::Ready);
+    CHECK(!rig.store.Has(rig.KeyOf(CartId)) && rig.store.Has(rig.KeyOf(WheelId)));
+}
+
+// 저장하지 않은 채 새로 가리킨 에셋을 고치면 다시 만든다.
+TEST(AssetThumbnailService_FollowsUnsavedReferences) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    REQUIRE(rig.Relink(WheelId));
+    rig.Edit(CartId);
+    AssetThumbnailToken cart = rig.Request(CartId);
+    rig.Settle();
+    REQUIRE(rig.jobs.made.Size() == 1);
+    rig.Edit(WheelId);
+    rig.Settle();
+    CHECK(rig.jobs.made.Size() == 2 && rig.StateOf(CartId) == AssetThumbnailState::Ready &&
+          rig.store.saved.IsEmpty());
 }
 
 // 대신 놓을 에셋을 찾는 종류는, 찾지 못하면 그림이 없고 생기거나 바뀌면 다시 만든다.

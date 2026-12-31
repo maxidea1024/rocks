@@ -5,6 +5,7 @@
 
 #include <Base/Compiler.h>
 #include <Core/Function.h>
+#include <Platform/Sync.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailPixelJob.h>
 #include <Object/NativeClass.h>
 #include <RasterCodec/RasterDecode.h>
@@ -50,13 +51,23 @@ struct ThumbnailBench {
                 .maxSize = ImageSize};
     }
 
-    // asset의 썸네일을 image에 그린다. 연 패키지의 수는 그대로여야 한다.
-    ErrorCode Paint(AssetId asset) noexcept {
+    // asset의 썸네일을 image에 그린다. 연 패키지의 수는 그대로여야 한다. beforeRead는 일을 맡긴
+    // 뒤, 워커가 파일을 읽기 전에 부른다.
+    ErrorCode Paint(AssetId asset, const Delegate<void()>& beforeRead = {}) noexcept {
+        platform::ManualResetEvent canRead;
+        // 워커가 하나라 이 일이 끝나야 다음 일을 시작한다.
+        auto held = Function<void(WorkerTaskContext&)>::TryCreate(
+            allocator, [&canRead](WorkerTaskContext&) noexcept { (void)canRead.Wait(); });
+        const auto holding = held ? workers.Submit(Move(held.Value()))
+                                  : Result<WorkerTaskHandle>::Failure(held.Error());
+        CHECK(holding);
         Array<AssetId> before(allocator);
         Array<AssetId> after(allocator);
         CHECK(packages.CollectOpen(before));
         auto job = MakeFontThumbnail(Args(asset));
         CHECK(packages.CollectOpen(after) && after.Size() == before.Size());
+        beforeRead.ExecuteIfBound();
+        canRead.Signal();
         // 맡긴 일이 모두 끝날 때까지 기다린다.
         CHECK(workers.Shutdown() && Start());
         if (!job) {
@@ -126,6 +137,60 @@ TEST(FontThumbnail_PaintsClosedFont) {
                              .packages = &faces.Packages(),
                              .maxSize = ImageSize})
               .Error() == ErrorCode::NotReady);
+}
+
+// face 파일 하나를 읽지 못하면 줄이 빠진 그림을 만들지 않는다. 그런 그림은 정상 키로 파일에 남는다.
+TEST(FontThumbnail_FailsWhenAFaceCannotBeRead) {
+    AssetEnv env;
+    font_face_test::FontFaceBench faces(env, "font-thumb-unread", "font-thumb-unread-engine");
+    REQUIRE(faces.ready && faces.Put(font_import_test::RobotoPath, "Title.ttf") &&
+            faces.Session().Import(faces.scene.SourcePath("Title.ttf").View(),
+                                   font_face_test::TitlePath, faces.report));
+    REQUIRE(faces.Put(font_import_test::RobotoPath, "Second.ttf") &&
+            faces.Session().Import(faces.scene.SourcePath("Second.ttf").View(), "/Game/Second",
+                                   faces.report));
+    const AssetIndexEntry* const entry = faces.scene.scene.Entry("/Game/Title_Font");
+    const AssetIndexEntry* const secondEntry = faces.scene.scene.Entry("/Game/Second");
+    REQUIRE(entry != nullptr && secondEntry != nullptr);
+    const AssetId font = entry->id;
+    const AssetId second = secondEntry->id;
+
+    // 두 face를 쓰는 글꼴로 저장하고 모두 닫는다.
+    EditorPackageSet& packages = faces.Packages();
+    const auto secondPackage = packages.Open(second);
+    const auto fontPackage = packages.Open(font);
+    REQUIRE(secondPackage && fontPackage);
+    ObjectRegistry& registry = faces.Registry();
+    const auto face = registry.FindChild(packages.Access(), secondPackage.Value(), StringView());
+    const auto object = registry.FindChild(packages.Access(), fontPackage.Value(), StringView());
+    REQUIRE(face && object);
+    Font* const value = asset_test::Pointer<Font>(registry, object.Value());
+    REQUIRE(value != nullptr);
+    auto& entries = value->compositeFont.defaultTypeface.entries;
+    const auto added = registry.AddElement(packages.Access(), object.Value(), entries);
+    REQUIRE(added && registry.SetReference(packages.Access(), object.Value(),
+                                           entries[added.Value()].face, face.Value()));
+    {
+        auto scope = faces.Session().BeginWrite();
+        REQUIRE(scope && packages.MarkDirty(font) &&
+                packages.Save(font, scope.Value().Lock(), EditorSaveOptions{}));
+    }
+
+    Array<AssetId> open(env.allocator);
+    REQUIRE(packages.Close(font) && packages.CollectOpen(open));
+    for (const AssetId& id : open) {
+        REQUIRE(packages.Close(id));
+    }
+
+    ThumbnailBench bench(env, packages);
+    REQUIRE(bench.ready && bench.Paint(font) == ErrorCode::None);
+    const String file = faces.scene.scene.ContentPath("Second.rasset");
+    bool isRemoved = false;
+    const auto remove = Delegate<void()>::CreateLambda([&file, &isRemoved]() noexcept {
+        isRemoved =
+            static_cast<bool>(platform::PhysicalFileSystem().Delete(file.Data(), file.ByteCount()));
+    });
+    CHECK(bench.Paint(font, remove) != ErrorCode::None && isRemoved);
 }
 
 // 열어 고친 것은 저장하지 않아도 보인다.
