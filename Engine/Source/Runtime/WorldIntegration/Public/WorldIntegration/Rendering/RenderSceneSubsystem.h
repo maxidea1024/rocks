@@ -31,6 +31,7 @@
 #include <WorldIntegration/Rendering/MeshPrepareRequest.h>
 #include <WorldIntegration/Rendering/ParticleMaterialState.h>
 #include <WorldIntegration/Rendering/RenderParticleSource.h>
+#include <WorldIntegration/Rendering/RenderPrimitiveReadiness.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <WorldIntegration/Rendering/TerrainGrassMapQueue.h>
 #include <WorldIntegration/Rendering/TerrainPolyteLinks.h>
@@ -286,6 +287,13 @@ public:
     // 때까지 앞 LOD를 그린다. skinned는 프레임마다 보므로 부르지 않아도 된다. 모르는 id는
     // 무동작이다.
     void MarkLodDirty(RenderPrimitiveId primitive) noexcept;
+    // 프리미티브를 지금 그릴 수 있는가다. 마지막으로 만들고 Commit한 프레임까지의 답이므로 막 넣은
+    // 것은 Waiting이다. 화면에 들어오는지(컬링)와 렌더러의 인스턴스 한도는 보지 않는다. 메시와
+    // 머티리얼을 모두 찾아보므로 프레임마다 모든 물체에 부르지 않는다.
+    // 실행 중 만든 메시(MeshComponent::RuntimeMesh)는 받아들여지면 Drawn이다. 장치가 그 버퍼를
+    // 만들지 못한 것은 여기서 알 수 없고 업로드 작업이 오류를 남긴다. 입자 행도 받아들여지면
+    // Drawn이고, 묶음의 머티리얼은 ParticleMaterialOf로 묻는다.
+    RenderPrimitiveReadiness PrimitiveReadiness(RenderPrimitiveId primitive) const noexcept;
 
     // --- 입자 행(Docs/Design/Renderer 23.7절, Docs/Design/Plume 10.18.3절) ---
     // 입자 물체 하나(RenderInstanceKind::Particles)를 장면에 넣는다. 메시·머티리얼을 기다리지 않아
@@ -858,6 +866,8 @@ private:
         uint64 sectionRevisionSent = 0;
         uint64 sectionRevisionInFlight = 0;
         bool sectionUpdateInFlight = false;
+        // 마지막 준비가 실패한 까닭이다. Pending일 때만 본다. 다음 준비가 지우고 다시 적는다.
+        ErrorCode prepareError = ErrorCode::None;
         // Live인 동안과, 옛 모습을 대신하려고 텍스처를 기다리는 동안 있다.
         TextureUserRecord textures;
         // textures를 적을 때의 간접 메시(RevisionOf)다. 뒤는 렌더러가 갖고 있는 것이 앞과 다를 때만
@@ -890,6 +900,8 @@ private:
         bool instanceLodsWhole = false;
         // 목록을 새로 만들 차례다(실패했던 머티리얼이 살아났거나 메모리가 모자랐다).
         bool instanceLodsStale = false;
+        // 목록을 만들거나 준비하지 못한 까닭이다. 다음 프레임에 다시 해서 되면 없어진다.
+        ErrorCode instanceLodsError = ErrorCode::None;
         // 간접 조명이 표면을 읽을 때 그릴 LOD(EngineRuntime 30.9.7절 ML5d)다. 위와 같이 쓰려는 것과
         // 렌더러가 갖고 있는 것이고 LOD는 하나다.
         uint32 indirectMesh = InstanceLodLists::None;
@@ -1127,6 +1139,10 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
+    // PrimitiveReadiness의 판정에서 앞 모습(predecessor)을 뺀 것이다.
+    RenderPrimitiveReadiness JudgePrimitive(const Primitive& primitive) const noexcept;
+    // 렌더러가 고를 LOD 가운데 아직 준비하거나 보낼 것이 있는가다.
+    bool AwaitsInstanceLods(const Primitive& primitive) const noexcept;
 
     // 입자 행의 머티리얼 칸이다. used면 연결 사용자를 잡았다(요청이 실패한 칸은 잡지 않고 failed).
     struct ParticleMaterialSlot {
