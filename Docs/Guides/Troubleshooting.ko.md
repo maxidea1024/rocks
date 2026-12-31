@@ -159,6 +159,7 @@
 | 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다 | 7.67 |
 | 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
 | 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
+| 맥 빌드만 `exceeded expression nesting limit of 256`이나 `format specifies type 'void *'`로 실패한다 | 7.78 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1158,6 +1159,16 @@
 - **원인:** `Programs/Rocks.Tools.csproj`는 `Rocks.Build.Tests`, `Rocks.Build.IntegrationTests`, `Rocks.Commandlet.Tests`를 빌드하지 않는다. 이것만 빌드하고 시험 DLL을 직접 돌리면 옛 DLL이 돈다.
 - **고침:** 네 시험 프로그램이 시작할 때 PDB에 적힌 소스 해시를 지금 파일과 견준다(`SourceFreshness`). 바뀌거나 없어지거나 새로 생긴 소스가 있으면 이름을 말하고 종료 코드 2로 끝난다. 오류에 적힌 `dotnet build <프로젝트> -c Debug`를 돌리고 다시 시험한다.
 - **아니었던 것:** 도구 빌드에 시험 프로젝트를 더하는 방법은 쓰지 않았다. 시험을 돌리지 않는 빌드까지 모두 느려진다.
+
+### 7.78 맥 빌드만 `exceeded expression nesting limit of 256`이나 `format specifies type 'void *'`로 실패한다
+
+- **식 중첩 한계:** fold 식(`(조건<T> && ...)`)은 인자 하나마다 식이 한 겹 깊어진다. 한계가 Apple clang은 256이고 우리가 Windows에서 쓰는 clang 22는 더 크다. 렌더러가 `ConfigContext::Register` 한 번에 핸들 295개를 넘겨 맥에서만 실패했다.
+  - **고침:** 결과를 배열에 담아 돌며 확인한다(`cvar::detail::AreHandles`). 한계를 올리는 옵션은 쓰지 않는다. 인자 수가 계속 느는 함수에는 fold 식을 쓰지 않는다.
+  - **Windows에서 재현:** `compile_commands.json`의 명령에 `/Zs /clang:-fbracket-depth=256`을 더한다.
+- **`%p` 경고(HarfBuzz):** 원본의 printf 속성은 `__GNUC__`가 있을 때만 붙어 clang-cl에서는 형식을 검사하지 않는다. Apple clang은 `%p`에 `char *`를 넘겨도 `-Wformat-pedantic`으로 거부한다. clang 20 이상은 `char *`를 받아들이므로 Windows와 Android에서는 보이지 않는다.
+  - **고침:** 인자를 `(const void *)`로 바꾼다. 외부 원본이라 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 경고를 끄는 인자는 쓰지 않는다([경고 정책](../Design/CompilerDiagnostics.ko.md)).
+  - **빠진 자리 찾기:** 맥 로그는 오류 20개에서 끊긴다. 원본의 임시 복사본에서 `%p`를 `%d`로 바꾸고 `/clang:-fgnuc-version=4.2.1 -Wformat /clang:-ferror-limit=0`으로 문법만 검사하면, `%p`에 넘긴 모든 인자의 타입이 나온다. `void *`가 아닌 것을 고친다.
+- **참고:** Git Bash는 `/`로 시작하는 인자를 파일 경로로 바꾼다. 위 옵션을 넘길 때 `MSYS2_ARG_CONV_EXCL='*'`를 지정한다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
