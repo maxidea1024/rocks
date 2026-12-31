@@ -1987,7 +1987,7 @@ RenderSceneSubsystem::FindLighting(const Primitive& primitive) const noexcept {
     RenderSceneInstanceLighting lighting;
     if (!movable) {
         lighting = staticLighting_.FindInstance(*world_, primitive.component, info.lightmapLod,
-                                                info.lightmapTexCoordIndex);
+                                                info.lightmapTexCoordIndex, primitive.mesh.asset);
     }
 
     // 라이트맵 UV 채널이 없는 메시는 렌더러가 라이트맵을 가진 인스턴스를 거부한다. 굽기에서 빛을

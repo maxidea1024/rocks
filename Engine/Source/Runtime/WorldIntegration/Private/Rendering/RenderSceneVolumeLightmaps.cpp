@@ -410,31 +410,19 @@ bool RenderSceneVolumeLightmaps::AreVolumesSettled(uint64 serial) const noexcept
     return true;
 }
 
-void RenderSceneVolumeLightmaps::PreparePreview(
-    const SharedPtr<const LightmapPreviewVolume>& volume,
-    RenderSceneConnection& connection) noexcept {
+void RenderSceneVolumeLightmaps::AddPreview(uint64 owner,
+                                            const SharedPtr<const LightmapPreviewVolume>& volume,
+                                            RenderSceneConnection& connection) noexcept {
     using namespace render_scene_volume_lightmaps_cpp;
-    PollPreviews(connection);
-    if (volume.Get() == previewSource_.Get()) {
-        return;
-    }
-
-    previewSource_ = volume;
+    crowdedOwner_ = crowdedOwner_ == owner ? 0 : crowdedOwner_;
     if (volume.Get() == nullptr || volume->view.brickSize <= 0 ||
         volume->view.indirection.IsEmpty()) {
-        while (!previews_.IsEmpty()) {
-            RemovePreview(previews_.Size() - 1, connection);
-        }
-
+        RemovePreviews(owner, connection);
         return;
     }
 
-    // 자리를 이으려던 것은 더 새것에 내준다.
-    if (previews_.Size() == MaximumPreviews) {
-        RemovePreview(previews_[1].isUsed ? 0 : 1, connection);
-    }
-
-    if (auto added = AddPreview(volume, connection); !added) {
+    MakeRoomForPreview(owner, connection);
+    if (auto added = UploadPreview(owner, volume, connection); !added) {
         Log::Warning(LogRenderVolumeLightmaps,
                      "The volume lightmap of the bake in progress could not be uploaded ({Error}); "
                      "the previous one stays",
@@ -442,14 +430,46 @@ void RenderSceneVolumeLightmaps::PreparePreview(
     }
 }
 
+void RenderSceneVolumeLightmaps::RemovePreviews(uint64 owner,
+                                                RenderSceneConnection& connection) noexcept {
+    crowdedOwner_ = crowdedOwner_ == owner ? 0 : crowdedOwner_;
+    for (usize index = previews_.Size(); index-- > 0;) {
+        if (previews_[index].owner == owner) {
+            RemovePreview(index, connection);
+        }
+    }
+}
+
+void RenderSceneVolumeLightmaps::MakeRoomForPreview(uint64 owner,
+                                                    RenderSceneConnection& connection) noexcept {
+    usize count = 0;
+    for (usize index = previews_.Size(); index-- > 0;) {
+        const PreviewVolume& preview = previews_[index];
+        if (preview.owner < owner && preview.state != VolumeState::Ready) {
+            RemovePreview(index, connection);
+        } else {
+            count += preview.owner == owner ? 1u : 0u;
+        }
+    }
+
+    // 자리를 이으려던 것은 더 새것에 내준다. 켜진 것은 둔다. 둘뿐이라 켜지지 않은 것이 있다.
+    for (usize index = previews_.Size(); count == MaximumPreviewsPerOwner && index-- > 0;) {
+        if (previews_[index].owner == owner && !previews_[index].isUsed) {
+            RemovePreview(index, connection);
+            --count;
+        }
+    }
+}
+
 Result<void>
-RenderSceneVolumeLightmaps::AddPreview(const SharedPtr<const LightmapPreviewVolume>& volume,
-                                       RenderSceneConnection& connection) noexcept {
+RenderSceneVolumeLightmaps::UploadPreview(uint64 owner,
+                                          const SharedPtr<const LightmapPreviewVolume>& volume,
+                                          RenderSceneConnection& connection) noexcept {
     if (auto reserved = ReserveRemovals(1); !reserved) {
         return reserved;
     }
 
-    if (auto reserved = previews_.TryReserve(MaximumPreviews); !reserved) {
+    if (auto reserved = previews_.TryReserve(previews_.Size() + 1); !reserved) {
         return reserved;
     }
 
@@ -465,6 +485,7 @@ RenderSceneVolumeLightmaps::AddPreview(const SharedPtr<const LightmapPreviewVolu
 
     hold.Value()->preview = volume;
     PreviewVolume preview;
+    preview.owner = owner;
     preview.id = id.Value();
     preview.hold = Move(hold.Value());
     // 위에서 자리를 잡아 실패하지 않는다.
@@ -479,10 +500,31 @@ void RenderSceneVolumeLightmaps::RemovePreview(usize index,
     (void)previews_.TryRemoveAt(index);
 }
 
-void RenderSceneVolumeLightmaps::PollPreviews(RenderSceneConnection& connection) noexcept {
+void RenderSceneVolumeLightmaps::RejectPreview(usize index,
+                                               RenderSceneConnection& connection) noexcept {
     using namespace render_scene_volume_lightmaps_cpp;
-    // 새것부터 본다. 준비된 것이 켜진 뒤에는 그보다 옛것이 필요 없다.
-    bool hasNewer = false;
+    const uint64 owner = previews_[index].owner;
+    const ErrorCode reason = previews_[index].hold->status.Reason();
+    bool hasOlderOwner = false;
+    for (const PreviewVolume& other : previews_) {
+        hasOlderOwner = hasOlderOwner || other.owner < owner;
+    }
+
+    if (reason == ErrorCode::CapacityExceeded && hasOlderOwner) {
+        crowdedOwner_ = owner;
+    } else {
+        Log::Warning(LogRenderVolumeLightmaps,
+                     "The volume lightmap of the bake in progress is not shown ({Error})",
+                     ErrorCodeName(reason));
+    }
+
+    RemovePreview(index, connection);
+}
+
+void RenderSceneVolumeLightmaps::PollPreviews(RenderSceneConnection& connection) noexcept {
+    // 새것부터 본다. 같은 미리보기의 새것이 준비된 뒤에는 켜지지 않은 옛것이 필요 없다. 새
+    // 미리보기의 것은 늘 더 뒤에 있다.
+    uint64 readyOwner = 0;
     for (usize index = previews_.Size(); index-- > 0;) {
         PreviewVolume& preview = previews_[index];
         const bool wasSent =
@@ -490,10 +532,7 @@ void RenderSceneVolumeLightmaps::PollPreviews(RenderSceneConnection& connection)
         const render::RenderVolumeLightmapState state =
             wasSent ? preview.hold->status.State() : render::RenderVolumeLightmapState::Uploading;
         if (state == render::RenderVolumeLightmapState::Rejected) {
-            Log::Warning(LogRenderVolumeLightmaps,
-                         "The volume lightmap of the bake in progress is not shown ({Error})",
-                         ErrorCodeName(preview.hold->status.Reason()));
-            RemovePreview(index, connection);
+            RejectPreview(index, connection);
             continue;
         }
 
@@ -503,30 +542,37 @@ void RenderSceneVolumeLightmaps::PollPreviews(RenderSceneConnection& connection)
             preview.hold->preview.Reset();
         }
 
-        if (hasNewer && !preview.isUsed && !preview.usedSent) {
+        if (preview.owner == readyOwner && !preview.isUsed && !preview.usedSent) {
             RemovePreview(index, connection);
             continue;
         }
 
-        hasNewer = hasNewer || preview.state == VolumeState::Ready;
+        readyOwner = preview.state == VolumeState::Ready ? preview.owner : readyOwner;
     }
 }
 
-bool RenderSceneVolumeLightmaps::IsPreviewSettled() const noexcept {
+bool RenderSceneVolumeLightmaps::IsPreviewSettled(uint64 owner) const noexcept {
+    bool isWaiting = false;
     for (const PreviewVolume& preview : previews_) {
+        if (preview.owner != owner) {
+            continue;
+        }
+
         if (preview.state == VolumeState::Ready) {
             return true;
         }
+
+        isWaiting = true;
     }
 
-    return previews_.IsEmpty();
+    return !isWaiting;
 }
 
-void RenderSceneVolumeLightmaps::UsePreview(bool isUsed) noexcept {
-    bool isTaken = !isUsed;
+void RenderSceneVolumeLightmaps::UsePreview(uint64 owner) noexcept {
+    bool isTaken = owner == 0;
     for (usize index = previews_.Size(); index-- > 0;) {
         PreviewVolume& preview = previews_[index];
-        preview.isUsed = !isTaken && preview.state == VolumeState::Ready;
+        preview.isUsed = !isTaken && preview.owner == owner && preview.state == VolumeState::Ready;
         isTaken = isTaken || preview.isUsed;
     }
 }
@@ -644,7 +690,7 @@ void RenderSceneVolumeLightmaps::Clear(RenderSceneConnection& connection) noexce
         RemovePreview(previews_.Size() - 1, connection);
     }
 
-    previewSource_.Reset();
+    crowdedOwner_ = 0;
     // 렌더러는 장면과 함께 볼륨을 뺀다. 연결이 그 packet의 마커까지 상태 칸을 쥔다.
     for (Removal& removal : removals_) {
         connection.RetireVolumeLightmap(removal.id, Move(removal.hold), true);

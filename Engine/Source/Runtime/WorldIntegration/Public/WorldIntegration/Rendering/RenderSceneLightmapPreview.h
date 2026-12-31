@@ -5,7 +5,9 @@
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RenderIds.h>
@@ -20,21 +22,24 @@ namespace rocks {
 class RenderSceneConnection;
 class RenderSceneVolumeLightmaps;
 
-// 렌더 장면 하나가 보이는 굽는 중의 조명이다(Docs/Design/Ignis 14.20.6절, Renderer 30.7.15절).
-// 등록부가 쥔 LightmapPreview의 그림을 텍스처에 올리고, 모두 준비되면 World 전체를 한 packet에서
-// 바꾼다.
+// 렌더 장면이 텍스처로 옮기는 굽는 중의 조명 하나다(Docs/Design/Ignis 14.20.6절·14.20.9절,
+// Renderer 30.7.15절). 등록부가 쥔 LightmapPreview의 그림을 텍스처에 올리고, 모두 준비되면 World
+// 전체를 한 packet에서 바꾼다. RenderSceneStaticLighting이 둘을 갖는다. 화면의 것과, 그 자리를
+// 이을 것이다.
 //
 // 켜는 조건은 모든 라이트맵의 초벌이 왔고, 그때까지의 그림을 모두 올렸고, atlas와 볼륨이
-// 준비되었고, 숨기지 않은 것이다. 볼륨은 켤 때만 기다린다. 켜진 뒤에 처음 온 볼륨은 준비될 때까지
-// 게시된 볼륨을 쓴다. 숨긴 동안에도 텍스처를 쥐고 계속 올리므로 다시 보이면 바로 켜진다.
+// 준비되었고, 숨기지 않은 것이다. 볼륨은 그림을 다 올린 뒤에 올리고, 켤 때만 기다린다. 켜진 뒤에
+// 처음 온 볼륨은 준비될 때까지 게시된 볼륨을 쓴다. 숨긴 동안에도 텍스처를 쥐고 계속 올리므로 다시
+// 보이면 바로 켜진다.
 //
-// 텍스처를 만들지 못하면 Warning을 한 번 내고 그 미리보기는 켜지 않는다(LightmapPreviewDisplay::
-// error).
+// 텍스처를 만들지 못하면 그 미리보기는 켜지 않는다(LightmapPreviewDisplay::error).
 //
-// 사용 예(RenderSceneStaticLighting::Prepare):
-//   const bool isSwitched = preview.Prepare(registry->Preview(), connection, volumes);
-//   if (isSwitched) { ... 모든 인스턴스와 광원에 다시 묻는다 ... }
-//   preview.UpdateBlocked(registry->Preview(), [&](const LightBakeKey& light) noexcept {
+// 사용 예(RenderSceneStaticLighting::PreparePreview):
+//   shown.Follow(registry->Preview(), connection, volumes);
+//   shown.Prepare(registry->Preview(), connection, volumes, uploadBytes, canCreate);
+//   shown.Show(registry->Preview(), volumes);
+//   if (shown.IsShown() != wasShown) { ... 모든 인스턴스와 광원에 다시 묻는다 ... }
+//   shown.UpdateBlocked(registry->Preview(), [&](const LightBakeKey& light) noexcept {
 //       return IsLightBaked(light);
 //   });
 //
@@ -50,10 +55,38 @@ public:
     RenderSceneLightmapPreview(const RenderSceneLightmapPreview&) = delete;
     RenderSceneLightmapPreview& operator=(const RenderSceneLightmapPreview&) = delete;
 
-    // source에 맞춰 텍스처를 만들고 올리고 켤지 정한다. 다른 미리보기이거나 null이면 앞의 것을
-    // 모두 놓는다. 켜지거나 꺼졌거나 켜진 채 다른 미리보기로 바뀌었으면 참이다.
-    bool Prepare(LightmapPreview* source, RenderSceneConnection& connection,
-                 RenderSceneVolumeLightmaps& volumes) noexcept;
+    // 맡은 미리보기를 source로 바꾼다. 다른 것이거나 null이면 앞의 것을 모두 놓는다. 프레임마다
+    // Prepare 앞에 부른다.
+    void Follow(const LightmapPreview* source, RenderSceneConnection& connection,
+                RenderSceneVolumeLightmaps& volumes) noexcept;
+
+    // source의 텍스처와 볼륨을 만들고 올린다(null이면 할 일이 없다). uploadBytes는 이번 프레임에 더
+    // 올려도 되는 byte이고, 올린 만큼 준다. canCreate가 거짓이면 텍스처를 만들지 않고 기다린다.
+    void Prepare(LightmapPreview* source, RenderSceneConnection& connection,
+                 RenderSceneVolumeLightmaps& volumes, uint64& uploadBytes, bool canCreate) noexcept;
+
+    // 화면의 것으로 켤지 정하고 source에 적는다. Prepare 뒤에, 화면의 것에만 부른다. 텍스처를
+    // 만들지 못했으면 Warning을 한 번 낸다.
+    void Show(LightmapPreview* source, RenderSceneVolumeLightmaps& volumes) noexcept;
+
+    // 텍스처와 볼륨이 모두 준비되어 바로 켤 수 있는가다.
+    bool IsReady(const RenderSceneVolumeLightmaps& volumes) const noexcept;
+
+    // 텍스처를 만들지 못했는가다.
+    bool HasFailed() const noexcept {
+        return error_ != ErrorCode::None;
+    }
+
+    // 다음 Prepare가 처음부터 다시 만든다.
+    void Restart(RenderSceneConnection& connection, RenderSceneVolumeLightmaps& volumes) noexcept;
+
+    // 앞의 미리보기가 쓰던 자리가 비었다. 그 때문에 거부된 볼륨을 다시 올린다.
+    void RetryVolume(RenderSceneConnection& connection,
+                     RenderSceneVolumeLightmaps& volumes) noexcept;
+
+    // 놓은 텍스처 가운데 아직 회수되지 않은 것이 있는가다. 회수되기 전에 새 텍스처를 만들면
+    // 상한보다 많은 메모리를 쓴다.
+    bool HasLeavingTextures(const RenderSceneConnection& connection) noexcept;
 
     // 켜져 있으면 쓰지 않을 항목을 다시 정한다. 항목에 닿는 Static 광원 하나라도 동적으로 그리고
     // 있으면 두 번 비추므로 쓰지 않는다. isLightBaked(const LightBakeKey&) -> bool은 광원이 지금
@@ -101,6 +134,14 @@ public:
         return false;
     }
 
+    // source의 바뀐 메시 목록(LightmapPreview::SetChangedMeshes)이 지난번에 부른 뒤로 달라졌는가다.
+    bool TakeChangedMeshes(const LightmapPreview* source) noexcept {
+        const uint32 revision = source != nullptr ? source->ChangedMeshesRevision() : 0;
+        const bool isChanged = revision != changedMeshesRevision_;
+        changedMeshesRevision_ = revision;
+        return isChanged;
+    }
+
     // 모두 놓는다(연결을 떼기 전). source는 지금 미리보기다(없으면 null).
     void Clear(LightmapPreview* source, RenderSceneConnection& connection) noexcept;
 
@@ -115,9 +156,19 @@ public:
         return hasNewTexels;
     }
 
+    // source의 텍스처를 갖는가다.
+    bool Holds(const LightmapPreview* source) const noexcept {
+        return source != nullptr && source->Serial() == serial_;
+    }
+
+    // 지금 미리보기의 LightmapPreview::Serial이다(없으면 0).
+    uint64 Serial() const noexcept {
+        return serial_;
+    }
+
     // source의 그림을 보이고 있는가다.
     bool IsShowing(const LightmapPreview* source) const noexcept {
-        return isShown_ && source != nullptr && source->Serial() == serial_;
+        return isShown_ && Holds(source);
     }
 
     // 켜져 있고 level을 굽는 중인가다. 그 Level의 게시된 라이트맵은 화면에 없다.
@@ -125,10 +176,12 @@ public:
         return isShown_ && levels_.Contains(level);
     }
 
-    // (key, lod)의 답을 out에 쓴다. 항목이 없으면 거짓이고, 쓰지 않을 항목이면 참이고 out은 빈
-    // 값이다. IsShowing이 참일 때만 부른다.
+    // (key, lod)의 답을 out에 쓴다. mesh와 texCoordIndex는 컴포넌트가 지금 쓰는 메시와 라이트맵 UV
+    // 채널이다. 항목이 없으면 거짓이고, 쓰지 않을 항목(동적으로 그리는 광원이 닿거나, 구운 메시나
+    // 그 UV가 아니다)이면 참이고 out은 빈 값이다. IsShowing이 참일 때만 부른다.
     bool Find(const LightmapPreview& source, const LightBakeKey& key, uint32 lod,
-              uint32 texCoordIndex, RenderSceneInstanceLighting& out) const noexcept;
+              const AssetId& mesh, uint32 texCoordIndex,
+              RenderSceneInstanceLighting& out) const noexcept;
 
 private:
     struct Atlas {
@@ -149,12 +202,16 @@ private:
     // 준비된 텍스처로 atlas를 만든다. 모두 만들었으면 참이다.
     Result<bool> FinishAtlases(const LightmapPreview& source,
                                RenderSceneConnection& connection) noexcept;
-    // 바뀐 자리를 예산만큼 올린다. 올리지 못한 자리는 다음 프레임에 다시 올린다.
-    void Upload(LightmapPreview& source, RenderSceneConnection& connection) noexcept;
+    // 바뀐 자리를 uploadBytes만큼 올린다. 올리지 못한 자리는 다음 프레임에 다시 올린다.
+    void Upload(LightmapPreview& source, RenderSceneConnection& connection,
+                uint64& uploadBytes) noexcept;
     Result<void> UploadRegion(const LightmapPreview& source, const LightmapPreviewRegion& region,
                               RenderSceneConnection& connection) noexcept;
     // 텍스처를 준비한다. 켤 수 있으면 참이다. 오류면 이 미리보기를 켤 수 없다.
-    Result<bool> PrepareImages(LightmapPreview& source, RenderSceneConnection& connection) noexcept;
+    Result<bool> PrepareImages(LightmapPreview& source, RenderSceneConnection& connection,
+                               uint64& uploadBytes, bool canCreate) noexcept;
+    // LightmapPreview::Levels를 옮겨 적는다.
+    Result<void> CopyLevels(const LightmapPreview& source) noexcept;
     void ReleaseAtlases(RenderSceneConnection& connection) noexcept;
     void NoteDisplay(LightmapPreview& source) const noexcept;
     const LightAnswer* FindAnswer(const LightBakeKey& light) const noexcept;
@@ -163,22 +220,30 @@ private:
 
     // LightmapPreviewDesc::atlases 순이다.
     Array<Atlas> atlases_;
-    // LightmapPreviewDesc::levels다.
+    // 놓은 atlas의 텍스처다(회수되지 않은 것이 남아 있을 수 있다).
+    Array<Atlas> leaving_;
+    // LightmapPreview::Levels다.
     Array<ObjectHandle> levels_;
     // LightmapPreviewDesc::entries 순이다.
     Array<bool> blocked_;
     // UpdateBlocked가 받은 답이다(light 오름차순).
     Array<LightAnswer> lightAnswers_;
     Array<uint8> scratch_;
+    // 마지막으로 올리기 시작한 볼륨이다. 거부된 것을 프레임마다 다시 올리지 않게 쥔다.
+    SharedPtr<const LightmapPreviewVolume> volume_;
     // 지금 미리보기의 LightmapPreview::Serial이다(없으면 0).
     uint64 serial_ = 0;
     // 초벌이 다 온 것을 본 때(또는 그 뒤 올리지 못한 때)의 LightmapPreview::PassedBlocks다.
     uint64 uploadStart_ = 0;
     uint32 blockedEntries_ = 0;
+    uint32 changedMeshesRevision_ = 0;
     ErrorCode error_ = ErrorCode::None;
     bool isInitialSeen_ = false;
     // 초벌이 모두 텍스처에 있다.
     bool isUploaded_ = false;
+    // 초벌이 모두 텍스처에 있고 atlas를 모두 만들었다.
+    bool areImagesReady_ = false;
+    bool isFailureReported_ = false;
     bool hasNewTexels_ = false;
     bool isShown_ = false;
 };
