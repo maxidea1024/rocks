@@ -6,6 +6,7 @@
 
 #include "../AssetObject.h"
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewPanel.h"
 #include "../SelfCheckAssets.h"
 #include "../SelfCheckPose.h"
@@ -43,6 +44,8 @@
 #include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportView.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNavigator.h>
@@ -351,6 +354,8 @@ private:
             return;
         }
 
+        // 원격 접속이면 미리보기가 Realtime을 끄고 시작해 시간이 흐르지 않는다.
+        preview.Panel()->Preview()->Viewport()->View().SetRealtime(true);
         preview.SetPlaying(true);
         Expect(DrawUntilOnlyRuns(idle_, walk_), "the preview plays the Idle state");
         const AnimationPreview& character = *preview.Panel()->Preview();
