@@ -1,11 +1,10 @@
 #pragma once
 
-#include "PrebakedTextLine.h"
-
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Font/PrebakedTextLayout.h>
 #include <UiCore/Element.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Rendering/UiTexture.h>
@@ -38,7 +37,7 @@ public:
     // line을 그린다. textures는 페이지의 차례이고, 텍스처가 없는 페이지의 글자는 그리지 않는다.
     // text는 화면 판독기가 읽는 글이다. 오류: 배율이나 거리장의 값이 양의 유한한 수가 아님
     // InvalidArgument, 할당 실패. 그때 앞에 그리던 것이 남는다.
-    Result<void> Show(const PrebakedTextLine& line, Span<const ui::UiTextureId> textures,
+    Result<void> Show(const PrebakedTextLayout& line, Span<const ui::UiTextureId> textures,
                       StringView text, const Look& look) noexcept;
     void Clear() noexcept;
 

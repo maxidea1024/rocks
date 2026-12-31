@@ -14,7 +14,6 @@
 #include "FontPageTextures.h"
 #include "FontPages.h"
 #include "FontPreviewSurface.h"
-#include "PrebakedTextLine.h"
 #include "PrebakedTextSample.h"
 #include "PreviewFace.h"
 
@@ -29,6 +28,8 @@
 #include <Font/Font.generated.h>
 #include <Font/Font.h>
 #include <Font/FontValidation.h>
+#include <Font/PrebakedFontMetrics.h>
+#include <Font/PrebakedTextLayout.h>
 #include <Localization/Loc.h>
 #include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
@@ -446,14 +447,22 @@ Result<void> FontPreviewPanel::SyncPrebaked(Text& problem) noexcept {
         return Result<void>::Success();
     }
 
-    const float em = PrebakedEmSize(data);
+    PrebakedFontMetrics metrics(allocator_);
+    if (auto assigned = metrics.Assign(data); !assigned) {
+        return assigned;
+    }
+
+    const float em = metrics.EmSize();
     if (isField && !(em > 0.0f)) {
         problem = Text(FontIssueText(FontIssue::Kind::MetricNotFinite));
         return Result<void>::Success();
     }
 
-    PrebakedTextLine line(allocator_);
-    if (auto laid = LayPrebakedText(data, sampleText_.View(), line); !laid) {
+    PrebakedTextLayout line(allocator_);
+    if (auto laid = LayPrebakedText(
+            metrics, sampleText_.View(),
+            {.verticalSpacing = metrics.Leading(), .lineBreaks = PrebakedLineBreaks::None}, line);
+        !laid) {
         return laid;
     }
 

@@ -4,7 +4,7 @@
 
 ## 18. `TextRenderComponent`(컴포넌트 목록 CM5)
 
-레벨에 놓는 3D 글자다. [7.3절](07-Consumers.ko.md)의 계약을 구현 설계로 옮긴다. **상태: 설계(교차 검증을 반영함). 코드는 없다.**
+레벨에 놓는 3D 글자다. [7.3절](07-Consumers.ko.md)의 계약을 구현 설계로 옮긴다. **상태: 설계(교차 검증과 Components·Rendering의 리뷰를 반영함). TX1(글자 배치)은 구현했고 나머지는 코드가 없다.**
 
 UE 근거는 `Runtime/Engine`의 `Classes/Components/TextRenderComponent.h`와 `Private/Components/TextRenderComponent.cpp`(아래 `TRC`)다. `TextRenderActor`의 생성자도 `TRC` 37–67행에 있다.
 
@@ -44,7 +44,7 @@ WorldText → { WorldIntegration, Font, Localization } → { World, Material, Te
 | `horizontalSpacing`·`verticalSpacing` | `float`(글꼴 화소, Advanced) | 0 | `HorizSpacingAdjust`·`VertSpacingAdjust` |
 | `alwaysRenderAsText` | `bool`(Advanced, Rendering) | 거짓 | `bAlwaysRenderAsText` |
 
-- **머티리얼은 `MeshComponent`의 슬롯 0 하나에만 저장한다.** `textMaterial` 필드는 두지 않는다. `SetTextMaterial(m)`은 `SetMaterial(0, m)`이고 `TextMaterial()`은 `GetMaterial(0)`이다. 비었으면 `MeshSlotMaterial(0)`이 엔진의 불투명 글자 머티리얼을 준다. `NumMaterials()`는 1이다.
+- **머티리얼은 `MeshComponent`의 슬롯 0 하나에만 저장한다.** `textMaterial` 필드는 두지 않는다. `SetTextMaterial(m)`은 `SetMaterial(0, m)`이고 `TextMaterial()`은 `GetMaterial(0)`이다. 비었으면 `MeshSlotMaterial(0)`이 엔진의 불투명 글자 머티리얼을 준다. `NumMaterials()`는 1로 재정의한다. 기반은 메시의 구간 수를 주므로 페이지가 둘이면 슬롯도 둘로 보인다.
   - UE도 저장하는 곳은 하나다(`SetMaterial(0)`이 `TextMaterial`을 바꾼다. `TRC` 1322). 필드를 따로 두면 `SetRuntimeMaterial`이나 `SetScalarOnMaterials`가 override를 저장한 뒤로 `textMaterial`을 바꿔도 화면이 그대로다.
 - **`worldSize`는 글꼴 높이(18.4절)가 월드에서 차지할 길이다.** 배율은 `worldSize × xScale ÷ 글꼴 높이`이고 세로는 `yScale`이다. UE는 `1 ÷ 가장 큰 칸`을 `InvDefaultSize`로 저장한다. 여기서는 저장하지 않고 글꼴에서 읽는다(18.10절 1).
 - `worldSize`의 UE 기본값은 기본 글꼴 에셋이 정하고(글꼴이 없으면 30), 그 에셋은 소스 저장소에 없다. 26은 이 설계가 정한 값이다.
@@ -69,7 +69,8 @@ struct PrebakedTextOptions {
     PrebakedLineBreaks lineBreaks = PrebakedLineBreaks::NewLines; // None·NewLines·NewLinesAndBreakTag
 };
 
-// 오류: UTF-8이 아니거나 유한하지 않거나 0 이하인 배율이면 InvalidArgument, 할당 실패.
+// 오류: UTF-8이 아닌 글, 0 이하이거나 유한하지 않은 배율, 유한하지 않은 간격 InvalidArgument,
+// 자리가 float을 넘침 Overflow, 할당 실패.
 Result<void> LayPrebakedText(const PrebakedFontMetrics& font, StringView text,
                              const PrebakedTextOptions& options, PrebakedTextLayout& out) noexcept;
 ```
@@ -80,7 +81,7 @@ Result<void> LayPrebakedText(const PrebakedFontMetrics& font, StringView text,
 - **글자.** 16.3절의 "그리는 규칙"과 "없는 문자"를 쓴다. `(kerning + horizontalSpacing) × scale.x`는 같은 줄에 앞 글자가 있고 자신이 공백류가 아닌 글자의 앞에 더한다. 16.3절에 따라 지나가는 제어 문자는 없는 것으로 친다.
 - **줄 폭**은 펜이 간 가장 먼 자리다. 간격이 음수여도 줄지 않는다. 가로 정렬은 줄마다 이 폭으로 한다.
 - `PrebakedFontMetrics`는 문자 표, 페이지 크기, 커닝, 글꼴 높이를 담은 읽기 전용 사본이다. 컴포넌트는 에셋을 쥔 채 읽을 수 없고(에셋은 다른 Registry의 객체다) 같은 글꼴을 쓰는 컴포넌트들이 하나를 나눠 가진다.
-- 편집기의 미리보기 줄은 `lineBreaks` = `None`, `verticalSpacing` = `leading`으로 부른다. 지금 시험의 값이 그대로 나온다.
+- 편집기의 미리보기 줄은 `lineBreaks` = `None`, `verticalSpacing` = `leading`으로 부른다. 옮기기 전과 같은 자리와 높이가 나온다.
 
 ### 18.5 그리기
 
@@ -107,14 +108,24 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 
 **경계.** 정렬에 쓴 상자와 칸들의 상자를 합친 것이다. 칸은 글자의 폭을 넘을 수 있어(16.3절) 정렬 상자만 쓰면 가장자리에서 글자가 사라진다.
 
-레벨을 저장할 때 글꼴을 읽지 않았으면 크기를 알 수 없다. `TryLocalBoundsFromAssets`는 에셋의 상자만 묻는데 글자의 크기는 문자 표가 정한다. 그래서 마지막 배치의 상자를 저장되는 숨은 필드 `savedBounds`에 두고, 글꼴을 읽기 전의 경계로 쓴다(물음 4).
+레벨을 저장할 때 글꼴을 읽지 않았으면 크기를 알 수 없다. `TryLocalBoundsFromAssets`는 에셋의 상자만 묻는데 글자의 크기는 문자 표가 정한다. 그래서 묻는 접점(`ComponentAssetBoundsSource`)을 넓힌다.
+
+- 접점이 상자뿐 아니라 에셋의 타입이 만든 읽기 전용 사본도 돌려준다. World는 Font를 모르므로 사본은 World나 그 아래에 두는 작은 추상 기반 형으로 넘긴다(`ComponentAssetShared`는 EngineAssets에 있어 쓸 수 없다).
+- 글꼴의 사본은 `PrebakedFontMetrics`를 담는다. `TryLocalBoundsFromAssets`가 그것으로 글을 놓아, 글꼴을 읽은 뒤와 같은 상자를 낸다. 경계를 읽는 쪽(`AssetBoundsReader`)은 에셋 16개마다 패키지를 닫으므로 사본은 에셋 객체를 가리키지 않는다.
+- 사본을 만드는 확장은 `AssetBoundsHook` 옆에 새 종류로 더하고 FontTools가 Font에 건다. 메시의 것은 그대로다. [월드 스트리밍](../WorldStreaming/README.ko.md) 2.5.1절을 함께 고친다.
+- 마지막 크기를 저장 필드에 두지 않는다. prefab 에셋의 저장은 그 값을 채우지 않아 레벨에 놓은 글자마다 override가 생기고, 글꼴을 읽지 않은 채 글을 바꿔 저장하면 옛 상자가 남는다.
+- 저장되는 상자는 원문으로 잰 크기다. 번역문이 더 길면 그 글자가 든 셀이 늦게 로드될 수 있다. 여유는 두지 않는다. 번역문의 길이를 저장할 때 알 수 없고, 어림한 여유는 모든 셀을 일찍 읽게 한다.
 
 **머티리얼.** 구간마다 페이지 텍스처가 다르므로 페이지마다 런타임 머티리얼이 하나 있어야 한다. 월드의 `TextRenderSubsystem`이 (부모 머티리얼, 글꼴의 판, 페이지)로 나눠 준다. 같은 글꼴과 머티리얼을 쓰는 글자 천 개가 머티리얼 하나를 쓴다.
 
 - subsystem의 생성 조건은 `WorldSubsystemWithPreview`다. 프리팹 편집과 썸네일의 Preview World도 글자를 그린다. 렌더 장면이 없는 월드에서는 머티리얼을 만들지 않는다.
 - 컴포넌트가 사용자 하나로 쥐고, 마지막 사용자가 놓으면 지운다. 놓는 때는 부모나 글꼴이 바뀔 때, render state를 없앨 때, 등록을 해제할 때다. 숨은 컴포넌트는 render state를 다시 만들지 않으므로 다시 만들 때만 놓으면 남는다. UE는 정리 주기(10초)마다 두 번 이어서 쓰이지 않은 것을 지운다.
 - `SectionMaterial(구간)`이 그 구간의 페이지 머티리얼을 준다. 구간이 여럿이어도 페이지가 같으면 머티리얼도 같다.
-- **부모의 모든 글꼴 파라미터에 같은 페이지를 넣는다**(UE `TRC` 334–361). 파라미터의 이름은 정해져 있지 않다. 부모는 아직 읽는 중일 수 있으므로 컴포넌트가 목록을 묻지 않는다. `RuntimeMaterialStore`에 "모든 글꼴 파라미터"를 가리키는 값을 두고, 렌더 쪽 사본(`RuntimeMaterialRenderCache`)이 부모가 준비될 때 `ListMaterialFontParameters`(머티리얼 6.15절)로 푼다(18.12절 선행 2).
+- **부모의 모든 글꼴 파라미터에 같은 페이지를 넣는다**(UE `TRC` 334–361). 파라미터의 이름은 정해져 있지 않다. 부모는 아직 읽는 중일 수 있으므로 컴포넌트가 목록을 묻지 않는다. `RuntimeMaterialStore`에 "모든 글꼴 파라미터"를 가리키는 값을 두고, 렌더 쪽 사본(`RuntimeMaterialRenderCache`)이 부모가 준비될 때 `ListMaterialFontParameters`(머티리얼 6.15절)로 푼다. `RuntimeMaterialStore::SetFontPage(id, texture)`이고 규칙은 다음과 같다.
+  - 같은 파라미터에 이름으로 넣은 텍스처(`SetTexture`)가 있으면 그쪽이 이긴다. 한 파라미터를 짚어 넣은 값이 전체에 넣은 값보다 분명하다.
+  - `ClearAll`은 페이지 값도 지운다. `Clear(이름)`은 그 이름의 값만 지우므로 페이지 값이 다시 보인다. `CopyValues`와 `CaptureValues`는 원본의 페이지 값으로 바꾼다(원본에 없으면 없어진다).
+  - 텍스처의 사용 수(`AddTextureUse`·`DropTextureUse`)와 `UsesLaneTexture`, `DropLaneTextures`가 페이지 값도 센다.
+  - 부모를 열 때마다 다시 푼다. 부모의 새 판은 글꼴 파라미터가 늘거나 줄 수 있고, 그동안 옛 판의 배치(`Entry::kept`)로 만든 사본도 있으므로 두 배치에서 각각 푼다.
 - 글꼴 파라미터가 없는 머티리얼이면 그 머티리얼이 그대로 보인다. 알리지 않는다. 글자 모양이 필요 없는 머티리얼도 쓸 수 있다.
 - 메시에 쓸 수 없는 영역(UI, 후처리)의 머티리얼은 다른 메시와 같은 규칙을 따른다. 이 컴포넌트에 따로 두지 않는다.
 - **사용자가 런타임 머티리얼을 준 경우**(`SetRuntimeMaterial`, `SetScalarOnMaterials`)에는 그것을 바꾸지 않고, 페이지마다 값을 복사한 머티리얼을 만든다(18.10절 3).
@@ -122,7 +133,7 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
   - 원본의 `version`이 오르면 다시 복사한다. 게임에서는 `OnFrameEnd`(일시정지 중에도 불리고, 그 프레임에 바꾼 값이 같은 프레임에 보인다), 편집 월드에서는 `TickInEditor`의 `OnTick`이다.
   - 원본이 먼저 지워졌으면 사본은 마지막 값으로 남는다. 컴포넌트의 render state가 다시 만들어질 때 놓는다.
 
-**보기 모드.** UE의 `bAlwaysRenderAsText`는 보기 모드가 머티리얼을 바꾸지 못하게 한다. 와이어프레임, Lighting Only, 무작위 색 같은 모드다. 조명만 끄는 Unlit은 머티리얼을 바꾸지 않으므로 상관없다. `MeshComponent`에 `AllowsViewModeOverrides()`(기본 참)를 더하고 렌더 등록이 싣는다(18.12절 선행 3).
+**보기 모드.** UE의 `bAlwaysRenderAsText`는 보기 모드가 머티리얼을 바꾸지 못하게 한다. 와이어프레임, Lighting Only, 무작위 색 같은 모드다. 조명만 끄는 Unlit은 머티리얼을 바꾸지 않으므로 상관없다. `MeshComponent`에 `AllowsViewModeOverrides()`(기본 참)를 더하고 렌더 등록이 싣는다. 렌더러는 머티리얼을 바꿔 끼우지 않고 셰이더가 화면의 보기 모드를 보므로, 이 표시가 GPU까지 가야 한다. 그 부분은 Rendering이 가상 그림자 단계 뒤에 만든다. 그때까지 보기 모드는 글자에도 그대로 적용된다(18.12절 선행 3).
 
 ### 18.6 글꼴 읽기
 
@@ -158,7 +169,7 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 
 - 놓기 목록에 "Text Render"를 더한다. 새 Actor의 글은 "Text"다.
 - `text`는 여러 줄 칸이고 문구 편집(키, 번역 상태)은 다른 `Text` 필드와 같다.
-- 글꼴 칸은 `Font`만 고른다. 고른 글꼴이 OnDemand면 칸 아래에 "On demand fonts are not drawn by text render components. Choose a prebaked font."를 보인다.
+- 글꼴 칸은 `Font`만 고른다. 고른 글꼴이 OnDemand면 칸 아래에 "On demand fonts are not drawn by text render components. Choose a prebaked font."를 보인다. 판정 함수는 창과 나눠 둔다. 컴포넌트가 경고를 넣는 저장 검사 목록(UE의 map check)은 아직 없고, 생기면 같은 함수를 쓴다. `World/LevelSaveChecks.h`는 걸리면 저장이 실패하는 구조 검사라 여기에 넣지 않는다.
 - 머티리얼은 다른 메시와 같은 Materials 칸 하나이고, 비었으면 기본 머티리얼을 보인다. 슬롯 overlay는 숨긴다(`HideFields`).
 - 아이콘은 SVG다(클래스 아이콘, 뷰포트 billboard).
 
@@ -174,27 +185,23 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 
 | 단계 | 내용 | 시험 |
 |---|---|---|
-| TX1 | `Font/PrebakedTextLayout`(편집기의 것을 옮김) | 줄바꿈 넷과 끝의 줄바꿈, 줄바꿈 없음, 정렬 셋, 간격(음수, 줄 높이가 0이 되는 값), 배율(0·음수·유한하지 않음), 빈 줄과 공백 줄의 높이, 없는 문자, 제어 문자 앞뒤의 커닝, 잘못된 칸, 높이가 0인 글꼴, UTF-8 오류. 편집기의 기존 시험이 같은 값으로 통과 |
-| TX2 | 모듈, 컴포넌트, `TextRenderActor`, 글꼴 읽기, 경계 | 정점·UV·삼각형의 방향, 뒤집기 셋, 세로 정렬 넷, 페이지가 오가는 글의 구간 순서, 값만 바꾸는 길과 **같은 글자 수로 페이지나 글꼴이 바뀔 때 새 메시**, 크기를 먼저 물은 뒤의 메시, 빈 글에서 글이 생김, 경계가 따라옴, 시작 전 기다림과 실패, 기본값, 저장 왕복, 되돌리기, 유한하지 않은 저장 값, OnDemand·거부·읽는 중·새 판, 서버 프로파일 |
-| TX3 | 페이지 머티리얼과 언어(선행 1·2 뒤) | 나눠 쓰기와 놓기(숨김·등록 해제), 글꼴 파라미터 둘과 없음, 런타임 머티리얼의 값 따라가기(일시정지·편집 월드·원본이 먼저 지워짐·Warning 한 번), `SetRuntimeMaterial` 뒤 `SetTextMaterial`, Preview World, 언어 전환, 편집기 언어가 원문이 아닐 때의 편집 월드, 같은 글이면 다시 만들지 않음 |
+| TX1 | `Font/PrebakedTextLayout`(편집기의 것을 옮김) | 줄바꿈 넷과 끝의 줄바꿈, 줄바꿈 없음, 정렬 셋, 간격(음수, 줄 높이가 0이 되는 값), 배율(0·음수·유한하지 않음), 빈 줄과 공백 줄의 높이, 없는 문자, 제어 문자 앞뒤의 커닝, 잘못된 칸, 높이가 0인 글꼴, UTF-8 오류, 넘침, 할당 실패. 편집기의 시험은 이 시험으로 옮긴다 |
+| TX2 | 모듈, 컴포넌트, `TextRenderActor`, 글꼴 읽기, 경계 | 정점·UV·삼각형의 방향, 뒤집기 셋, 세로 정렬 넷, 페이지가 오가는 글의 구간 순서, 값만 바꾸는 길과 **같은 글자 수로 페이지나 글꼴이 바뀔 때 새 메시**, 크기를 먼저 물은 뒤의 메시, 빈 글에서 글이 생김, 경계가 따라옴, 시작 전 기다림과 실패, 기본값, 저장 왕복, 되돌리기, 유한하지 않은 저장 값, OnDemand·거부·읽는 중·새 판, 서버 프로파일, 글꼴을 읽기 전에 저장한 상자가 읽은 뒤의 상자와 같음, 글자가 든 prefab을 레벨에 놓고 저장해도 override가 생기지 않음 |
+| TX3 | 페이지 머티리얼과 언어(선행 1·2 뒤) | `SetFontPage`(부모를 읽는 중에 넣기, 부모의 새 판에서 파라미터가 늘고 줄기, 이름 값과 겹치기, 텍스처 사용 수가 0으로 돌아오기), 나눠 쓰기와 놓기(숨김·등록 해제), 글꼴 파라미터 둘과 없음, 런타임 머티리얼의 값 따라가기(일시정지·편집 월드·원본이 먼저 지워짐·Warning 한 번), `SetRuntimeMaterial` 뒤 `SetTextMaterial`, Preview World, 언어 전환, 편집기 언어가 원문이 아닐 때의 편집 월드, 같은 글이면 다시 만들지 않음 |
 | TX4 | 엔진 콘텐츠와 편집기, Sandbox 장면 | 놓기·편집·알림, 화면 확인, 장면(색 페이지·거리장·한글 글꼴·겹치는 반투명 글자·`alwaysRenderAsText`), 쿠킹한 게임에서 코드로 만든 글자 |
 
-TX1은 선행이 없다. TX2는 트렁크를 합친 뒤 할 수 있다.
+TX1은 구현했다(2027-01-01). 시험 12개를 따로 링크한 실행 파일로 돌려 통과했고, EngineTests로는 아직 돌리지 않았다. TX2는 트렁크를 합친 뒤 할 수 있다.
 
-### 18.12 선행과 물음
+### 18.12 선행
 
 | 번호 | 필요한 것 | 맡은 쪽 |
 |---|---|---|
 | 선행 1 | 머티리얼 노드 `FontSampleParameter`와 `ListMaterialFontParameters`(머티리얼 6.15절 — 설계가 `feature/font-samples`에 있고 아직 합치지 않았다) | Materials |
-| 선행 2 | `RuntimeMaterialStore`의 "모든 글꼴 파라미터" 값과 렌더 쪽 해석 | Rendering과 정함 |
-| 선행 3 | 보기 모드가 바꾸지 않는 프리미티브 표시 | Rendering |
+| 선행 2 | `RuntimeMaterialStore::SetFontPage`와 렌더 쪽 해석(18.5절) | UI가 구현하고 Rendering이 리뷰 |
+| 선행 3 | 보기 모드가 바꾸지 않는 프리미티브 표시. 없어도 TX2–TX4를 할 수 있다 | `AllowsViewModeOverrides`와 등록은 UI, `RenderInstanceDesc`부터 셰이더까지는 Rendering |
+| 선행 4 | `ComponentAssetBoundsSource`가 타입의 사본을 돌려줌(18.5절 "경계") | UI가 구현하고 Components가 리뷰 |
 
-물음(컴포넌트 쪽 리뷰):
-
-1. `MeshComponent`에서 파생하고 머티리얼을 슬롯 0에만 두는 것이 맞는가.
-2. 편집기에서 잘못된 글꼴을 알리는 자리가 18.9절의 칸 아래로 충분한가. 레벨을 저장할 때의 검사 목록이 따로 있는가.
-3. `TextRenderSubsystem`이 매 프레임 문맥을 묻는 대신 쓸 공용 자리가 이미 있는가.
-4. `savedBounds`를 저장 직전에 채우는 자리가 있는가. 아니면 `ComponentAssetBoundsSource`를 글꼴의 문자 표까지 넓히는 편이 나은가.
+새 slot을 더할 때 `ComponentAssetSlots.h`의 겹친 값도 바로잡는다. `ComponentPoseRetargetAssetSlot`이 `ComponentVirtualTextureAssetSlot`과 같다. 쓰는 컴포넌트가 달라 지금은 문제가 없다. `ComponentPoseRetargetAssetSlot`을 `ComponentVirtualTextureAssetSlot + 1`로 두고 글꼴은 `ComponentControlRigAssetSlot + 1`로 한다.
 
 ### 18.13 결정
 
@@ -206,3 +213,5 @@ TX1은 선행이 없다. TX2는 트렁크를 합친 뒤 할 수 있다.
 | FD51 | 글꼴 파라미터에 값 넣기 | 저장소의 "모든 글꼴 파라미터" 값 | 컴포넌트가 머티리얼을 읽어 목록을 물음, 파라미터 이름을 약속함 |
 | FD52 | 줄 높이와 크기의 기준 | 글꼴 높이 하나(모든 줄이 같음) | UE의 줄마다 다른 높이(내용에 따라 글자가 움직임) |
 | FD53 | 구간의 순서 | 글자 순서(UE와 같음) | 페이지로 모음(겹친 반투명 글자의 순서가 달라짐) |
+| FD54 | 글꼴을 읽기 전의 경계 | 경계 접점이 글꼴의 문자 표를 돌려줌 | 마지막 크기를 저장 필드에 둠(prefab에 override가 생기고 낡은 값이 남음) |
+| FD55 | 페이지 값과 이름 값이 겹침 | 이름으로 넣은 쪽 | 페이지 값(UE는 뒤에 쓴 쪽) |

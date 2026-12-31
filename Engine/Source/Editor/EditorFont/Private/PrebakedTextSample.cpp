@@ -34,7 +34,7 @@ PrebakedTextSample::PrebakedTextSample(Allocator& allocator) noexcept
     : Element(allocator), glyphs_(allocator), text_(allocator) {
 }
 
-Result<void> PrebakedTextSample::Show(const PrebakedTextLine& line,
+Result<void> PrebakedTextSample::Show(const PrebakedTextLayout& line,
                                       Span<const ui::UiTextureId> textures, StringView text,
                                       const Look& look) noexcept {
     const bool isField = look.distanceFieldRadius != 0.0f;
