@@ -1,5 +1,7 @@
 #include "PrefabExpandTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // override 집합 펼치기 시험이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B6 —
 // ExpandPrefabOverrideSet): 기준 원형 E 위에 집합 S를 적용한 원형이 E + S 추적 spawn과 같은 노드
 // 값을 내고 기준 표지(Asset·ResolvedRevision·VariantBase)를 지닌다. Cooked 기준의 고아 항목,

@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 // 그래프 에셋의 저장, 쿠킹, 의존, 설정 키의 시험이다(Docs/Design/AnimationGraph 13.10절).
 namespace animation_graph_cook_tests {

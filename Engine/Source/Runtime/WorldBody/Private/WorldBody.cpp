@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/PerPlatformResolver.h>
 #include <Compression/Compression.h>

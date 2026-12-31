@@ -42,7 +42,7 @@
 | BD38 | `NativeModuleInput.Type`을 두고, Release 배제는 경로 대신 이 칸으로 판정한다 | 권장안 |
 | BD39 | 엔진 모듈 → 플러그인 모듈 의존 금지(동적 포함), 끈 플러그인 모듈 의존은 오류(UE는 경고), 플러그인 사이는 `plugins` 선언 필요 | 권장안 |
 | BD40 | 플러그인 시험은 `<플러그인>/Source/<모듈>/Tests/`에 두고 EngineTests가 `PluginTestModules`로 모은다. 버린 안: 플러그인마다 시험 실행 파일 | 권장안 |
-| BD41 | SDK export 타깃의 엔진 플러그인 켜기 거부. `Modular` 타깃의 플러그인은 ML5a(모듈 로더 MD23 — 플러그인 binaries 폴더·manifest)부터 허용(개정 26, 그 전에는 거부) | 권장안 |
+| BD41 | SDK export 타깃의 엔진 플러그인 켜기 거부(개정 60: 내보내는 타깃은 켜지 않고 싣기만 하고, 게임이 켠다. BD56, BD58). `Modular` 타깃의 플러그인은 ML5a(모듈 로더 MD23 — 플러그인 binaries 폴더·manifest)부터 허용(개정 26, 그 전에는 거부) | 권장안 |
 | BD42 | 정책 경로에 `Engine/Plugins` 모양 추가(`crt-number-conversion`·시험 소스·fixture 판정), 새 검사 `plugin-module-rules-base` | 권장안 |
 | BD43 | 쿠커(Commandlet)의 모듈 집합은 쿠킹 대상 출시 타깃(Game·Client, Release)의 모듈 집합과 같아야 한다: 엔진 몫은 Commandlet이 엔진 저장소 출시 타깃(지금 Sandbox) 폐포의 Runtime·ClientOnly 엔진 모듈을 링크(정책 `cooker-module-set`), 프로젝트·플러그인 몫은 ML5b 뒤 모듈 로더로 적재, 쿠커가 이름으로 대조(3.10절, 렌더 세션 요청 — 셰이더 시스템 SSD3). 버린 안: 대상 타깃마다 쿠커 링크, 모듈 없이 셰이더 타입 manifest로 쿠킹 | 권장안 |
 | BD44 | 타깃 속성 `PrerequisiteTargets`(`PrerequisiteTarget` — 이름과 조건 칸 `Platforms`·`Configurations`): `build`·`test`가 주 타깃 메타 생성 전에 선행 타깃을 자기 규칙으로 같은 구성·도구 체인·빌드 방식에서 따로 빌드한다(깊이 우선 후위, 중복 한 번, 출력은 자기 기본 출력·`--output`이면 형제). 선행 타깃은 Program이고, 주 타깃이 Developer 모듈을 빼는 구성(출시 타깃 Release)에서는 건너뛰며 그 구성을 명시하면 오류다. 없는 이름·자기 자신·중복·순환·선행 타깃을 가진 동반 타깃은 규칙 로드 오류다(3.11절, UE `PreBuildTargets`). 버린 안: Game 타깃 동반 허용(매크로 조합·빌드 정보 TU 공유가 남음), Game 매크로 워커 타깃 추가, `TestPrograms` 재사용, `Rocks.proj`에서 두 번 부르기 | 권장안 |
@@ -56,3 +56,12 @@
 | BD51 | 프로젝트를 연 앱에서 켜지 않은 엔진 플러그인의 모듈을 첫 모듈 시작 전에 로더 테이블에서 뺀다(3.13절). 기준은 해석 결과이고 타깃 참조도 센다. 버린 안: `enabled: false`로 적은 것만 빼기(기본으로 꺼진 플러그인이 에디터에서만 켜져 게임과 어긋남), 모듈마다 스스로 확인하기(플러그인마다 되풀이하고 타입과 설정은 이미 등록된 뒤) | 권장안 |
 | BD52 | 셸 뒤에 싣는 플러그인 모듈은 기술자의 `PostEngineInit`으로 정한다(3.13절). 버린 안: Strata 소스의 이름 목록(플러그인을 더할 때마다 에디터를 고침) | 권장안 |
 | BD53 | 플러그인의 에셋 타입 hook과 쿠킹 처리기는 호스트 서비스 등록부로 끼고, 하나라도 실패하면 열거나 쿠킹하지 않는다(3.13절). 버린 안: 제품 묶음이 플러그인을 직접 부르기(BD39 위반), 실패를 경고로 두기(저장과 쿠킹 결과가 조용히 틀림) | 권장안 |
+| BD54 | `Engine`과 `EngineServer` 타깃이 종류와 플랫폼이 맞는 엔진 런타임 모듈을 모두 짓는다(3.14절): `BuildAllRuntimeModules`를 규칙 로더가 펼침, 빼려면 모듈 규칙의 `SdkExclusionReason`에 까닭을 적음, 정책 `engine-runtime-coverage`, 출시 실행 파일용 검사 셋은 이 타깃 대신 게임 빌드가 함, 전체 SDK는 CI의 `sdk` 작업이 빌드. 버린 안: 모듈 이름을 손으로 더하기, 내보낼 때만 전체를 짓기 | 권장안 |
+| BD55 | 실행 파일 옆에 둘 파일(`RedistributableFiles`)이 있는 모듈은 SDK로 내보내지 않고 모듈 이름을 말하고 멈춘다(3.14절). `WebBrowserChromium`은 `SdkExclusionReason`으로 뺀다 | 권장안 |
+| BD56 | 설치 SDK의 세 변형이 엔진 플러그인을 모두 싣는다(3.14절): `CarryAllEnginePlugins`는 켜지 않고 짓기만 함, Game과 Server는 `Developer` 모듈을 싣지 않음, 엔진 데이터와 플러그인의 기술자와 데이터 폴더는 Game 변형이 실음, `NvidiaDlssUpscaler`와 `IntelXeSSUpscaler`는 `SdkExclusionReason`으로 뺌. 버린 안: 소스로 싣기, 켠 플러그인만 싣기 | 권장안 |
+| BD57 | SDK manifest의 변형마다 플러그인 목록(이름, 모듈, 스크립트 스키마, 뺀 모듈과 까닭)을 두고 판을 21로 올린다. 플러그인을 싣지 않은 SDK는 목록이 null이고 기본 활성을 받지 않는다(3.14절) | 권장안 |
+| BD58 | 게임 빌드가 SDK의 엔진 플러그인을 Game과 Server에서도 풀고, 켠 것의 모듈만 주 실행 파일에 링크하고 그 스크립트 스키마만 게임 출력에 둔다(3.14절). 버린 안: 저장 컴파일과 에디터에 켠 플러그인 목록을 따로 넘기기 | 권장안 |
+| BD59 | `enabledByDefault`인 엔진 플러그인은 SDK로 만든 게임에서도 켜진다. `Foliage`를 기본으로 켠다(3.14절). 크기를 재고 크면 다시 정함 | 권장안 |
+| BD60 | SDK는 빌드하지 않은 것까지 모든 엔진 플러그인의 `rocksids.json`을 싣는다(3.14절) | 권장안 |
+| BD61 | SDK에서는 에디터가 쿠킹한다: `RocksStrata <프로젝트> --run=asset-cook --profile=<id>`(3.14절, UE와 같음). 3.10절 2항과 3항이 먼저다. 버린 안: `RocksCommandlet`을 SDK에 싣기(라이브러리 이름과 매크로가 에디터와 다름) | 권장안 |
+| BD62 | 시험 전용 모듈은 규칙에 `TestOnly`로 선언(3.3절): Program 타깃에만 들어가고 보통 모듈은 의존하지 못함, 이름 규칙은 없앰 | 권장안 |

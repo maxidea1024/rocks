@@ -1,5 +1,6 @@
 #include <PrefabEditor/PrefabOverrideMerge.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>

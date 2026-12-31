@@ -12,6 +12,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/ScopeExit.h>

@@ -10,6 +10,7 @@
 #include <AssetDatabase/DerivedGeneratorScope.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetNugget/NuggetCache.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Move.h>

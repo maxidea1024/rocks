@@ -252,7 +252,7 @@ ROCKS_MESHSOURCE_API const char* MeshIssueName(MeshIssue issue) noexcept;
 // 않는다), 경고는 SanitizeMeshSource가 배열로 돌려준다.
 struct MeshDiagnostic {
     // AssetSystem 4.6절 진단 이름이다(InvalidMeshData·CorruptPackage·NonFiniteAttribute 등).
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     // 실패의 ErrorCode다(호출이 돌려준 것과 같다). 경고는 None이다.
     ErrorCode error = ErrorCode::None;
     MeshIssue issue = MeshIssue::None;

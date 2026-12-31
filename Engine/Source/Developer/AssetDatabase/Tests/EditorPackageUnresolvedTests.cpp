@@ -7,6 +7,7 @@
 #include <AssetDatabase/EditorCopyFields.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/OrderedMap.h>
 

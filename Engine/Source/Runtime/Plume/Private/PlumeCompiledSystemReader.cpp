@@ -822,7 +822,8 @@ Result<bool> CompiledReadEventHandlers(CompiledReadCursor& cursor,
 }
 
 // static 변수 기록은 이름 글의 ASCII 대소문자 무시 순이고 같은 이름(대소문자만 다른 것 포함)이
-// 없다. 타입은 int32 성분 하나(int·bool·enum)이고 bool 값은 0·1이다(10.17.2절).
+// 없다. 타입은 int32 성분 하나(int·bool·enum)이고 bool 값은 0·1이다(10.17.2절). 표지는 bit 0
+// (scriptsDiffer)만 쓴다(형식 판 11 — 10.19.4.3절).
 Result<bool> CompiledReadStaticVariables(CompiledReadCursor& cursor,
                                          PlumeCompiledSystemData& data) noexcept {
     uint32 count = 0;
@@ -839,8 +840,13 @@ Result<bool> CompiledReadStaticVariables(CompiledReadCursor& cursor,
         StringView name;
         PlumeTypeId type;
         int32 value = 0;
-        if (!cursor.Text(name) || !cursor.Type(type) || !cursor.I32(value)) {
+        uint32 flags = 0;
+        if (!cursor.Text(name) || !cursor.Type(type) || !cursor.I32(value) || !cursor.U32(flags)) {
             return Result<bool>::Success(false);
+        }
+
+        if ((flags & ~PlumeStaticVariableScriptsDifferFlag) != 0) {
+            return Result<bool>::Success(cursor.Fail("a static variable has unknown flags"));
         }
 
         const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
@@ -864,6 +870,7 @@ Result<bool> CompiledReadStaticVariables(CompiledReadCursor& cursor,
         PlumeCompiledStaticVariable variable(detail::PlumeAllocator());
         variable.type = type;
         variable.value = value;
+        variable.scriptsDiffer = (flags & PlumeStaticVariableScriptsDifferFlag) != 0;
         if (!variable.name.TryAppend(name) || !data.staticVariables.TryPushBack(Move(variable))) {
             return Result<bool>::Failure(ErrorCode::OutOfMemory);
         }

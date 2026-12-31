@@ -137,13 +137,13 @@ private:
         ContentHash revision{};
         SharedPtr<const PrefabArchetype> archetype;
         ErrorCode error = ErrorCode::None;
-        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        AssetDiagnosticCode code{};
     };
 
     // 키 전 실패 로그 기록 하나다.
     struct LoggedFailure {
         AssetId asset{};
-        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        AssetDiagnosticCode code{};
         AssetId related{};
     };
 

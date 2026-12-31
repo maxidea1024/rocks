@@ -62,7 +62,7 @@ enum class BoneHierarchyRole : uint8 {
 // 스켈레톤·본 계층 진단 하나다. 실패한 호출이 out 인자로 채운다(성공하면 건드리지 않는다).
 struct SkeletonDiagnostic {
     // AssetSystem 4.6절 진단 이름이다(InvalidSkeletonData·SkeletonMismatch). 할당 실패는 None이다.
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     // 실패의 ErrorCode다(호출이 돌려준 것과 같다).
     ErrorCode error = ErrorCode::None;
     SkeletonIssue issue = SkeletonIssue::None;
@@ -149,7 +149,7 @@ ROCKS_ANIMATION_API const char* ClipIssueName(ClipIssue issue) noexcept;
 struct ClipDiagnostic {
     // AssetSystem 4.6절 진단 이름이다(InvalidClipData·CorruptPackage·UnknownBoneTrack). 할당·pool
     // 오류는 None이다.
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
     ClipIssue issue = ClipIssue::None;
     // 처음 걸린 항목 번호(트랙·커브·이벤트·마커·속성)다. 없으면 ClipNoIndex다.

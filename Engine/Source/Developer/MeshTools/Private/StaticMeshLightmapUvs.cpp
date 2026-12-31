@@ -2,6 +2,7 @@
 
 #include "LightmapUvLayout.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/MathUtility.h>
 
 // 정적 메시 빌드의 라이트맵 UV 단계다(Docs/Design/Ignis 14.7.2절).

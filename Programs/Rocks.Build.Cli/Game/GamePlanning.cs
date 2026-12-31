@@ -7,9 +7,11 @@ namespace Rocks.Build.Cli;
 
 /// <summary>
 /// 게임 타깃 하나의 계획 입력이다. Metadata는 메타 배치를 거친 모듈, Targets는 빌드 근이다. Editor는 게임 Editor 타깃이면 확장 빌드 바탕
-/// (Docs/Design/RocksStrata 30.4절 4)이고 그 밖에는 null이다. Variant는 타깃이 링크하는 SDK 변형이다.
+/// (Docs/Design/RocksStrata 30.4절 4)이고 그 밖에는 null이다. Variant는 타깃이 링크하는 SDK 변형이다. EnginePluginNotice는 기본으로 켜지는 엔진 플러그인을
+/// 이 SDK가 싣지 않아 켜지 않았다는 안내다(없으면 null).
 /// </summary>
-internal sealed record GameLayout(DescriptorModuleSet ModuleSet, MetadataPlan Metadata, string[] Targets, GameEditorLink? Editor, SdkVariant Variant);
+internal sealed record GameLayout(DescriptorModuleSet ModuleSet, MetadataPlan Metadata, string[] Targets, GameEditorLink? Editor, SdkVariant Variant,
+    string? EnginePluginNotice = null);
 
 /// <summary>
 /// 게임 Editor 타깃이 SDK Editor 변형에 모듈을 더하는 Modular 확장 빌드의 값이다. HostTarget은 SDK Editor 변형 타깃 이름(<c>RocksStrata</c> —
@@ -108,17 +110,22 @@ internal static class GamePlanning
     {
         bool editor = rules.Target.Type == TargetType.Editor;
         IReadOnlyList<SdkModule> sdkModules = sdkConfiguration.Modules;
+        SdkExcludedModule[] excluded = editor ? [] : sdkConfiguration.Excluded;
+        SdkPlugin[]? carriedPlugins = sdkConfiguration.EnginePlugins;
         GameEditorLink? editorLink = null;
         SdkVariant variant = SdkVariant.Game;
         if (editor)
         {
             editorLink = EditorLink(rules.Target, descriptor, context.Platform, configuration, sdkConfiguration);
             sdkModules = sdkConfiguration.Editor!.Modules;
+            carriedPlugins = sdkConfiguration.Editor.EnginePlugins;
             variant = SdkVariant.Editor;
         }
         else if (rules.Target.Type == TargetType.Server)
         {
             sdkModules = ServerModules(rules.Target, configuration, sdkConfiguration);
+            excluded = sdkConfiguration.Server!.Excluded;
+            carriedPlugins = sdkConfiguration.Server.EnginePlugins;
             variant = SdkVariant.Server;
         }
         else if (!rules.Target.Kind.Defines.SequenceEqual(new TargetKind(TargetType.Game).Defines))
@@ -135,20 +142,29 @@ internal static class GamePlanning
                 "(the prebuilt engine libraries use the configuration default).");
         }
 
-        // Editor 타깃은 SDK 엔진 플러그인 기술자(Editor 변형과 함께 Engine/Plugins에 실린다)를 미리 빌드한 플러그인으로 함께 푼다(Docs/Design/
-        // RocksStrata 30.4절 4). Game 타깃은 엔진 플러그인을 보지 않는다(SDK Game 변형은 엔진 플러그인을 싣지 않는다 — 30.7절).
-        IReadOnlyList<PluginDescriptor> plugins = availablePlugins;
-        var prebuilt = new HashSet<string>(StringComparer.Ordinal);
-        if (editor)
+        if (rules.Target.CarryAllEnginePlugins)
         {
-            IReadOnlyList<PluginDescriptor> enginePlugins = PluginCatalog.Discover([Path.Combine(sdk, "Engine", "Plugins")]);
-            plugins = [.. enginePlugins, .. availablePlugins];
-            prebuilt.UnionWith(enginePlugins.Select(plugin => plugin.Name));
+            throw new ArgumentException($"Target {rules.Target.Name}: CarryAllEnginePlugins is for the engine targets that the installed SDK exports. A game lists the " +
+                "engine plugins it uses in its .rocksproject file or in Plugins (Docs/Design/BuildTargets section 3.14).");
         }
 
+        // SDK의 엔진 플러그인을 미리 빌드한 플러그인으로 함께 푼다(Docs/Design/BuildTargets 3.14절 BD58, Docs/Design/RocksStrata 30.4절 4).
+        IReadOnlyList<PluginDescriptor> enginePlugins = EnginePluginDescriptors(sdk);
+        string? pluginNotice = null;
+        if (carriedPlugins is null)
+        {
+            // 엔진 플러그인을 싣지 않는 타깃으로 만든 SDK다. 기본으로 켜면 모든 게임이 멈추므로 켜지 않는다. 이름을 적어 켠 플러그인은 아래 대조가 본다.
+            string[] defaults = [.. enginePlugins.Where(plugin => plugin.EnabledByDefault).Select(plugin => plugin.Name)];
+            pluginNotice = defaults.Length == 0 || rules.Target.Type == TargetType.Program ? null
+                : $"This SDK was exported without engine plugins, so the plugins that are on by default stay off: {string.Join(", ", defaults)}.";
+            enginePlugins = [.. enginePlugins.Select(plugin => plugin with { EnabledByDefault = false })];
+        }
+
+        HashSet<string> prebuilt = enginePlugins.Select(plugin => plugin.Name).ToHashSet(StringComparer.Ordinal);
         var moduleSet = DescriptorModuleSet.Resolve(
             DescriptorOwner.ForProject(descriptor, rules.Target.Name, rules.Target.Plugins) with { PrebuiltPlugins = prebuilt },
-            plugins, toolchain.Platform, configuration, rules.Target.Kind);
+            [.. enginePlugins, .. availablePlugins], toolchain.Platform, configuration, rules.Target.Kind);
+        RequireCarried(rules.Target, variant, moduleSet.IncludedPrebuiltModules, sdkModules, carriedPlugins);
         if (editorLink is not null)
         {
             editorLink = editorLink with
@@ -158,10 +174,15 @@ internal static class GamePlanning
         }
 
         var projectModules = moduleSet.Apply(rules.Modules, rules.Target.Modules);
+        RequireShipped(rules.Target, projectModules, excluded);
+        // 켜지 않은 엔진 플러그인의 모듈은 빌드가 모르게 한다. 프로젝트가 쓰면 위의 Apply가 까닭을 말한다. 켠 것의 스크립트 schema는 메타 단계가 게임 출력으로 옮긴다.
+        HashSet<string> disabled = [.. moduleSet.Modules.Where(module => module.Prebuilt && !module.Included).Select(module => module.Name)];
+        ILookup<string, string> schemas = EnabledSchemas(moduleSet, carriedPlugins).ToLookup(schema => schema.Module, schema => InstalledSdk.SafePath(sdk, schema.Path),
+            StringComparer.Ordinal);
         // SDK 모듈은 다시 생성하지 않는다. 리플렉션 모듈이면 descriptor·명세를 ImportedMetadata로 넘긴다. 타입별 본문·등록 함수 등 생성
         // 소스의 object는 SDK 라이브러리(PrebuiltLibraries)에 들어 있으므로 ReflectionSources는 비어 있다 — 게임 소유 모듈만 자기 생성
         // 소스를 낸다.
-        NativeModuleInput[] modules = [.. sdkModules.Select(module => new NativeModuleInput
+        NativeModuleInput[] modules = [.. sdkModules.Where(module => !disabled.Contains(module.Name)).Select(module => new NativeModuleInput
         {
             Name = module.Name,
             PublicIncludeDirectories = [.. module.Includes.Select(path => InstalledSdk.SafePath(sdk, path))],
@@ -185,13 +206,14 @@ internal static class GamePlanning
             LoadingPhase = Enum.Parse<LoadingPhase>(module.LoadingPhase!),
             Type = Enum.Parse<ModuleType>(module.Type!),
             ProvidesLaunch = module.ProvidesLaunch,
-            HasGlobalState = module.HasGlobalState
+            HasGlobalState = module.HasGlobalState,
+            PrebuiltBindingSchemas = [.. schemas[module.Name]]
         }), .. projectModules];
         // 켠 플러그인의 모듈은 타깃이 직접 참조하지 않아도 빌드하고 주 실행 파일에 링크한다(Docs/Design/BuildTargets 3.9절 BD36, UE와
         // 같다). 메타데이터 생성도 같은 root 집합이다.
         // 정책이 넣은 Sparks 기능의 모듈도 같다(Docs/Design/SparksRelease.ko.md 6절).
         (IReadOnlyList<NativeModuleInput> linkedModules, IReadOnlyList<string> featureModules) = rules.Target.ScriptPolicies.LinkFeatures(
-            rules.Target.Kind, configuration, moduleSet.LinkIntoPrimary(modules, rules.Target.Modules), rules.Target.Modules);
+            rules.Target.Kind, configuration, moduleSet.LinkIntoPrimary(modules, rules.Target.Modules, linkPrebuilt: !editor), rules.Target.Modules);
         modules = [.. linkedModules];
         string[] targets = [.. rules.Target.Modules.Concat(moduleSet.IncludedPluginModules).Concat(featureModules)
             .Distinct(StringComparer.OrdinalIgnoreCase)];
@@ -201,7 +223,66 @@ internal static class GamePlanning
         ModuleTypeRules.ValidateDependencies([.. modules.Where(module => !projectNames.Contains(module.Name)), .. moduleSet.WithDescriptorTypes(rules.Modules)]);
         ModuleTypeRules.ValidateReach(rules.Target.Kind, configuration, modules, targets);
         rules.Target.ScriptPolicies.ValidateReach(rules.Target.Kind, configuration, modules, targets);
-        return new(moduleSet, MetadataLayout.Apply(context, modules, targets, createDirectories), targets, editorLink, variant);
+        ReleaseModuleRules.ValidateReach(rules.Target.Kind, configuration, toolchain.Platform, modules, targets);
+        return new(moduleSet, MetadataLayout.Apply(context, modules, targets, createDirectories), targets, editorLink, variant, pluginNotice);
+    }
+
+    // SDK가 싣는 엔진 플러그인의 기술자다. 폴더가 없으면 기본으로 켜지는 플러그인이 알림 없이 빠지므로 멈춘다(Docs/Design/BuildTargets 3.14절).
+    private static IReadOnlyList<PluginDescriptor> EnginePluginDescriptors(string sdk)
+    {
+        string folder = Path.Combine(sdk, "Engine", "Plugins");
+        return Directory.Exists(folder)
+            ? PluginCatalog.Discover([folder])
+            : throw new ArgumentException($"The installed SDK has no engine plugin folder {folder}; export the SDK again.");
+    }
+
+    /// <summary>
+    /// 켠 엔진 플러그인의 모듈(included)을 SDK 변형이 싣는지 본다(Docs/Design/BuildTargets 3.14절 BD58). 종류와 플랫폼이 이번 타깃에 맞지 않는 모듈은 included에
+    /// 없으므로 묻지 않는다. plugins는 그 변형의 엔진 플러그인 목록이고, 싣지 않는 SDK면 null이다.
+    /// </summary>
+    /// <exception cref="ArgumentException">싣지 않는다. SDK에서 뺀 모듈이면 그 까닭을, 아니면 할 일을 말한다.</exception>
+    internal static void RequireCarried(TargetRules target, SdkVariant variant, IReadOnlyList<DescribedModule> included, IReadOnlyList<SdkModule> sdkModules,
+        IReadOnlyList<SdkPlugin>? plugins)
+    {
+        var carried = sdkModules.Select(module => module.Name).ToHashSet(StringComparer.Ordinal);
+        if (included.FirstOrDefault(module => !carried.Contains(module.Name)) is not { } missing)
+        {
+            return;
+        }
+
+        string? reason = plugins?.FirstOrDefault(plugin => plugin.Name == missing.OwnerName)?.Excluded.FirstOrDefault(module => module.Name == missing.Name)?.Reason;
+        throw new ArgumentException($"Target {target.Name}: engine plugin {missing.OwnerName} is enabled, but the {variant} variant of the installed SDK does not carry " +
+            $"its module {missing.Name}: " + (reason is not null ? $"{reason}. Disable the plugin for this target or platform."
+                : plugins is null ? "this SDK was exported from a target that carries no engine plugins. Export the SDK from a target with CarryAllEnginePlugins, or " +
+                    "disable the plugin."
+                : "export the SDK again with the current engine, or disable the plugin."));
+    }
+
+    // 이번 타깃이 켠 엔진 플러그인 모듈의 스크립트 schema(모듈 이름과 SDK 상대 경로)다. 이름은 <모듈>.sparkbind.json이나 <모듈>.sparkbind.json5다.
+    private static IEnumerable<(string Module, string Path)> EnabledSchemas(DescriptorModuleSet moduleSet, IReadOnlyList<SdkPlugin>? plugins)
+    {
+        var included = moduleSet.IncludedPrebuiltModules.Select(module => module.Name).ToHashSet(StringComparer.Ordinal);
+        return (plugins ?? []).SelectMany(plugin => plugin.Schemas).Select(path => (Module: Path.GetFileName(path).Split('.')[0], Path: path))
+            .Where(schema => included.Contains(schema.Module));
+    }
+
+    /// <summary>
+    /// 타깃과 프로젝트 모듈이 SDK가 싣지 않은 엔진 모듈(<see cref="SdkConfiguration.Excluded"/>)을 쓰는지 본다. 그대로 두면 "모르는 모듈"이라는 오류만 나므로 까닭을
+    /// 말한다(Docs/Design/BuildTargets 3.14절 BD54).
+    /// </summary>
+    /// <exception cref="ArgumentException">쓴다.</exception>
+    internal static void RequireShipped(TargetRules target, IReadOnlyList<NativeModuleInput> projectModules, IReadOnlyList<SdkExcludedModule> excluded)
+    {
+        var reasons = excluded.ToDictionary(module => module.Name, module => module.Reason, StringComparer.OrdinalIgnoreCase);
+        IEnumerable<(string User, string Name)> uses = target.Modules.Select(name => ($"Target {target.Name}", name))
+            .Concat(projectModules.SelectMany(module => module.AllDependencies.Concat(module.DynamicModules).Select(name => ($"Module {module.Name}", name))));
+        foreach ((string user, string name) in uses)
+        {
+            if (reasons.TryGetValue(name, out string? reason))
+            {
+                throw new ArgumentException($"{user} uses the engine module {name}, which the installed SDK leaves out: {reason}.");
+            }
+        }
     }
 
     // 게임 Server 타깃이 링크할 SDK 모듈이다(Docs/Design/BuildTargets 3.7절 BS7b). 그 구성에 Server 변형이 있어야 하고 링크 방식은 변형과 같은
@@ -257,29 +338,15 @@ internal static class GamePlanning
     }
 
     // 프로젝트가 켠 엔진 플러그인 가운데 이번 문맥에 들어가는 모듈이 있는 것의 프로젝트 manifest 엔진 항목이다(이름 순, Docs/Design/RocksStrata
-    // 30.4절 4). 그 플러그인은 SDK Editor 변형 실행 파일 manifest가 실어야 하고(경로는 그 항목 그대로) 그 모듈은 Editor 변형 모듈 선언에
-    // 있어야 한다. 아니면 SDK를 다시 내보내라는 오류다(30.4절 1 — Editor 타깃이 켠 엔진 플러그인만 실린다).
-    private static IReadOnlyList<ModularEnginePlugin> EnginePlugins(TargetRules target, DescriptorModuleSet moduleSet, SdkEditorVariant variant)
-    {
-        var carriedModules = variant.Modules.Select(module => module.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var entries = new List<ModularEnginePlugin>();
-        foreach (var plugin in moduleSet.IncludedPrebuiltModules.GroupBy(module => module.OwnerName, StringComparer.Ordinal)
-            .OrderBy(group => group.Key, StringComparer.Ordinal))
-        {
-            SdkEditorPlugin? carried = variant.Plugins.FirstOrDefault(entry => string.Equals(entry.Name, plugin.Key, StringComparison.Ordinal));
-            string? missing = plugin.Select(module => module.Name).FirstOrDefault(name => !carriedModules.Contains(name));
-            if (carried is null || missing is not null)
-            {
-                throw new ArgumentException($"Target {target.Name}: engine plugin {plugin.Key} is enabled for this project, but the installed SDK " +
-                    $"Editor variant does not carry it{(missing is null ? "" : $" (module {missing})")}; enable it in the SDK's {variant.Target} " +
-                    "target and export the SDK again, or disable it for the project.");
-            }
-
-            entries.Add(new(carried.Name, carried.Manifest));
-        }
-
-        return entries;
-    }
+    // 30.4절 4). 모듈이 변형에 있는지는 RequireCarried가 봤다. 여기서는 SDK Editor 변형 실행 파일 manifest의 항목 경로를 그대로 쓴다.
+    private static IReadOnlyList<ModularEnginePlugin> EnginePlugins(TargetRules target, DescriptorModuleSet moduleSet, SdkEditorVariant variant) =>
+    [
+        .. moduleSet.IncludedPrebuiltModules.Select(module => module.OwnerName).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(name =>
+            variant.Plugins.FirstOrDefault(entry => string.Equals(entry.Name, name, StringComparison.Ordinal)) is { } carried
+                ? new ModularEnginePlugin(carried.Name, carried.Manifest)
+                : throw new ArgumentException($"Target {target.Name}: engine plugin {name} is enabled for this project, but the module manifest of the installed SDK " +
+                    $"Editor variant ({variant.Target}) does not list it; export the SDK again."))
+    ];
 
     /// <summary>
     /// 게임 타깃의 빌드 요청이다. 빌드 방식(유니티·PCH·작업 파일 분리·시간 측정·계획 모드)은 호출자가 덧붙인다. target은 타깃 규칙의 종류다

@@ -2,6 +2,7 @@
 
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>

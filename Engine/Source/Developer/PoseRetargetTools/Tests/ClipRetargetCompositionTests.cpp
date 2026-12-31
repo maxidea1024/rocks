@@ -3,6 +3,7 @@
 #include "CompositionRetargetScene.h"
 
 #include <AssetDatabase/Tests/EditorPackageSetTestSupport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Composition/AnimationComposition.generated.h>

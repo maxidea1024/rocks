@@ -144,7 +144,7 @@ struct LightingScene {
     LightingScene(const char* projectTag, const char* engineTag, bool withProfile = true) noexcept
         : base(env, projectTag, engineTag), catalog(env.allocator),
           notices(env.allocator, notifications), kinds(env.allocator, &env.types),
-          preferences(env.allocator, nullptr, nullptr) {
+          preferences(nullptr, nullptr) {
         ready = env.Ready() && catalog.ready && notices.ready && RegisterTypes() &&
                 base.Prepare(env, nullptr) && (!withProfile || CopyProfiles()) &&
                 RegisterLevelAssetHooks(base.hooks) && base.Open(env) && MakeFiles() &&

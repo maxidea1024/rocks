@@ -1,5 +1,6 @@
 #include "ExchangeInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/FileError.h>

@@ -82,7 +82,7 @@ Result<void> TerrainMaterialCombination::Describe(const DerivedAssetRecipeView& 
 
 Result<void>
 TerrainMaterialCombination::Build(const DerivedAssetBuildContext& context) const noexcept {
-    if (auto linked = LinkTerrainVariant(context); !linked) {
+    if (auto linked = LinkMaterialDerivedInstance(context); !linked) {
         return linked;
     }
 
@@ -91,15 +91,15 @@ TerrainMaterialCombination::Build(const DerivedAssetBuildContext& context) const
         return read;
     }
 
-    auto filled =
-        FillTerrainVariant(context, [&](NamePool& names, MaterialInstance& instance) noexcept {
+    auto filled = FillMaterialDerivedInstance(
+        context, [&](NamePool& names, MaterialInstance& instance) noexcept {
             return FillCombination(context, layers, names, instance);
         });
     if (!filled) {
         return filled;
     }
 
-    return SyncTerrainVariant(context);
+    return SyncMaterialDerivedInstance(context);
 }
 
 } // namespace rocks

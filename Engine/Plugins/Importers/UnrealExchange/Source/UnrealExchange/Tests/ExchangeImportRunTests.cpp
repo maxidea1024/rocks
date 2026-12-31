@@ -1,5 +1,6 @@
 #include "ExchangeTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <UnrealExchange/ExchangeImportRun.h>

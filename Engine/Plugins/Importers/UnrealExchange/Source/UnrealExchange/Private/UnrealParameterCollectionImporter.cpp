@@ -1,6 +1,7 @@
 #include "ExchangeImporterCommon.h"
 #include "ExchangeMeshSettingTables.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 
 #include <Material/ParameterCollection.generated.h>

@@ -4,6 +4,7 @@
 #include <Animation/SkeletonMerge.h>
 #include <AnimationTools/CurveInfoImport.h>
 #include <AnimationTools/SkeletonMergeApply.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>

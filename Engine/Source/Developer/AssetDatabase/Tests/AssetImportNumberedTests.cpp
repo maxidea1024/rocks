@@ -3,6 +3,7 @@
 #include "AssetImportSequenceTestSupport.h"
 
 #include <AssetDatabase/AssetImportFile.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 번호 붙은 원본 시험이다(Docs/Design/AssetSystem 7.1절 28 A2m 1·2·4항): 이름 규칙마다의 목록,

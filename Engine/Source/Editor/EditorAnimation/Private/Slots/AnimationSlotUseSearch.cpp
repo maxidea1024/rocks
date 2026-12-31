@@ -13,6 +13,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>

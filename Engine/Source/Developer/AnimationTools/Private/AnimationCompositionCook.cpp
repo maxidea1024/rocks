@@ -4,6 +4,7 @@
 
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationCompositionValidation.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Object/ObjectRegistry.h>
 
 // 애니메이션 컴포지션 쿠킹 처리기다(Docs/Design/AnimationComposition 4.3절 — ACM1).

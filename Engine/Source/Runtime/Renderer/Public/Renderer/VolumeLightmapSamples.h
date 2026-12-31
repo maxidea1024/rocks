@@ -13,7 +13,8 @@
 //
 // 사용 예(장면 시험):
 //   for (const VolumeLightmapSampleBrick& brick : table.SampleBricks().Value()) {
-//       if (ShowsVolumeLightmapSample(table.Indirection(), table.Layout(), brick, sample)) {
+//       if (ShowsVolumeLightmapSample(table.Indirection(), table.Grid(), table.Layout(),
+//                                     brick, sample)) {
 //           const VolumeLightmapSampleSphere sphere = ReferenceVolumeLightmapSampleSphere(...);
 //       }
 //   }
@@ -61,13 +62,14 @@ struct VolumeLightmapSampleView {
 // 이 표본을 화면이 쓰는가다. 표본이 놓인 칸의 합친 색인이 이 벽돌을 가리켜야 한다. 다른 Level의
 // 조각이 그 칸을 덮으면 거짓이다. sample은 축마다 0 이상 layout.brickSize 미만이다.
 ROCKS_RENDERER_API bool ShowsVolumeLightmapSample(Span<const uint32> indirection,
+                                                  const VolumeLightmapGrid& grid,
                                                   const VolumeLightmapLayout& layout,
                                                   const VolumeLightmapSampleBrick& brick,
                                                   const IntVec3& sample) noexcept;
 
-// 표본의 구다. bounds는 볼륨이 덮는 월드 범위다.
+// 표본의 구다.
 ROCKS_RENDERER_API VolumeLightmapSampleSphere ReferenceVolumeLightmapSampleSphere(
-    const Box<double>& bounds, const VolumeLightmapLayout& layout,
+    const VolumeLightmapGrid& grid, const VolumeLightmapLayout& layout,
     const VolumeLightmapSampleBrick& brick, const IntVec3& sample,
     const VolumeLightmapSampleView& view, const VolumeLightmapSampleSettings& settings) noexcept;
 

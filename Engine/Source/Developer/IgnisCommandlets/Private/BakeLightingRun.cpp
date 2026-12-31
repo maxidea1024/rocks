@@ -4,6 +4,7 @@
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <AssetCommandlets/ProjectEngineSettings.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Config/ConfigContext.h>
 #include <MaterialCook/MaterialCookFormats.h>
 #include <Platform/File.h>

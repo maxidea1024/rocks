@@ -1,0 +1,12 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "0.1",
+  "friendlyName": "Plume Mouse Position Sample",
+  "description": "Sample external Plume data port: MousePositionPort reads the mouse cursor of the first local player controller so particle scripts can follow the cursor in pixels or in the 0-1 range.",
+  "category": "Samples",
+  "enabledByDefault": false,
+  "modules": [
+    { "name": "PlumeMousePositionSample", "type": "ClientOnly" }
+  ]
+}

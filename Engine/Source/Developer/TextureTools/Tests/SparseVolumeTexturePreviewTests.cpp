@@ -1,6 +1,7 @@
 #include "SparseVolumeImportTestSupport.h"
 
 #include <AssetDatabase/AssetImportPreview.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
 

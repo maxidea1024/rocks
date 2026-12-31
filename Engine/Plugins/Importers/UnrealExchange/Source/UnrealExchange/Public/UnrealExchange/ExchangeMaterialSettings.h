@@ -85,7 +85,7 @@ struct ExchangeMaterialSettingsInput {
 
 // 실패의 진단 코드와 detail이다. 할당·이름 pool 오류는 None이다.
 struct ExchangeMaterialFailure {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     uint64 detail = 0;
 };
 

@@ -9,6 +9,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/TemporaryFiles.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <AssetRuntime/PackageTags.h>

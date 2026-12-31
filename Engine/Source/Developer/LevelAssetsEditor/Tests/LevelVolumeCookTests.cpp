@@ -2,6 +2,7 @@
 #include "LevelNavigationTestSupport.h"
 #include "LevelVolumeTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>

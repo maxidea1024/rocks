@@ -33,6 +33,11 @@
       "file": "assets/Game/RxFunctions/MFI_Params.json"
     },
     {
+      "objectPath": "/Game/RxFunctions/MFI_UnknownKey.MFI_UnknownKey",
+      "class": "MaterialFunctionInstance",
+      "file": "assets/Game/RxFunctions/MFI_UnknownKey.json"
+    },
+    {
       "objectPath": "/Game/RxFunctions/MF_BreakOut.MF_BreakOut",
       "class": "MaterialFunction",
       "file": "assets/Game/RxFunctions/MF_BreakOut.json"

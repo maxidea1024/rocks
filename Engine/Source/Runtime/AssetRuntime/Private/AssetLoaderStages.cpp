@@ -1,5 +1,6 @@
 #include "AssetLoaderInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 
 // 로더 정리(실패·버림)·허가·완료 처리다(11.6절 6·7·9·3).

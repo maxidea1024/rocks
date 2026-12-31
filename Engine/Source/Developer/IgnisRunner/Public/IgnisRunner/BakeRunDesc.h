@@ -13,6 +13,8 @@ class ProgressTaskHandle;
 
 namespace rocks::ignis {
 
+class BakePreviewLink;
+
 // 굽기 한 번의 입력이다(Docs/Design/Ignis 14.10.12절). 가리키는 것은 RunBake보다 오래 살아야 한다.
 struct BakeRunDesc {
     // WriteBakeScene이 쓴 장면 파일이다.
@@ -30,6 +32,9 @@ struct BakeRunDesc {
     // 일이 나아갈 때마다 올리는 수다(ReadBakeScene과 CpuBackendOptions의 workCounter, 단위 파일).
     // 없으면 nullptr다.
     platform::Atomic<uint64>* workCounter = nullptr;
+    // 진행 중 미리보기를 받을 곳이다(Docs/Design/Ignis 14.20.3절). nullptr이면 미리보기를 만들지
+    // 않는다. 결과는 같고, 적은 표본으로 모두를 먼저 한 번 굽는 만큼 더 걸린다.
+    BakePreviewLink* preview = nullptr;
     BakeRunHooks hooks;
 };
 

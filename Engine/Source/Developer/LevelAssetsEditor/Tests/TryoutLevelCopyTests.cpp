@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "RecordingRegistryBinder.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <LevelAssets/LevelAssetsModule.h>

@@ -1,4 +1,5 @@
 #include <AssetDatabase/AssetImporter.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <ImageCodec/ImageDecode.h>
 #include <Meta/GeneratedType.h>

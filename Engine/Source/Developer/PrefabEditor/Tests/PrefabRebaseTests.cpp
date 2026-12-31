@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <PrefabEditor/PrefabRebase.h>
 #include "PrefabLayeredTestScene.h"
 

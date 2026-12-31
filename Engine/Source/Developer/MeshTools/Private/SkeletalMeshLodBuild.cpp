@@ -1,5 +1,6 @@
 #include "SkeletalMeshLodBuild.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <MeshTools/MeshSectionEditing.h>
 #include <MeshTools/SkinnedMeshBones.h>

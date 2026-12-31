@@ -1,6 +1,7 @@
 #include <AssetCommandlets/CommandNuggetCache.h>
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
 

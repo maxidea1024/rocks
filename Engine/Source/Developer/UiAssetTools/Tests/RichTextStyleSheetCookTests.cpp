@@ -1,4 +1,5 @@
 #include <AssetCooker/CookTargets.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageWriter.h>

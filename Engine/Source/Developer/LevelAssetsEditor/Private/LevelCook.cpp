@@ -13,6 +13,7 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <AssetDatabase/ScriptClassTags.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 
 #include "LevelComponentCook.h"

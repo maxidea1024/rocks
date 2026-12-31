@@ -4,6 +4,7 @@
 #include "ExchangeMaterialResult.h"
 #include "ExchangeParameterOverrides.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 
 #include <Material/Material.generated.h>

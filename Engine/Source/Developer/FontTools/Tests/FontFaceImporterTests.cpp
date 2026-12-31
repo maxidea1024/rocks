@@ -1,6 +1,7 @@
 #include "FontImportRig.h"
 
 #include <AssetDatabase/AssetImportPreview.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Font/Font.generated.h>

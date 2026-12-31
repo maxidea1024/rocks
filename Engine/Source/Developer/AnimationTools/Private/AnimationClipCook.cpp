@@ -6,6 +6,7 @@
 #include <Animation/ClipSource.h>
 #include <Animation/Skeleton.generated.h>
 #include <AssetCooker/CookBulkSource.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ObjectRegistry.h>

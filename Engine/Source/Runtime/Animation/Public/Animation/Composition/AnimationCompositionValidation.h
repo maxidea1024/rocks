@@ -59,7 +59,7 @@ AnimationCompositionIssueName(AnimationCompositionIssue issue) noexcept;
 struct AnimationCompositionDiagnostic {
     // InvalidAnimationComposition, 참조가 비었거나 풀리지 않으면 MissingDependency, 할당·이름 pool
     // 오류는 None이다.
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
     AnimationCompositionIssue issue = AnimationCompositionIssue::None;
     // issue가 Event·Curve·ClipPlayback일 때 어긴 클립 규칙이다.

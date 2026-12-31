@@ -1,5 +1,6 @@
 #include "MeshSourceInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <MeshSource/MeshSourceValidation.h>

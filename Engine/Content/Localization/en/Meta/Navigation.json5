@@ -160,6 +160,10 @@
       "source": "Single Area Visibility Optimization",
       "context": "rocks::NavCrowdSettings::singleAreaVisibilityOptimization DisplayName"
     },
+    "2d0d012e-cfa4-7a45-70d0-901e4fde5278": {
+      "source": "Load On Client",
+      "context": "rocks::NavigationSettingsOverride::loadOnClient DisplayName"
+    },
     "2e9cf2c4-9015-ccf4-f0e6-b8076f19decc": {
       "source": "Notify when Enabled",
       "context": "rocks::NavLinkCustomComponent::notifyWhenEnabled DisplayName"
@@ -171,6 +175,10 @@
     "310f917c-8831-658e-80e2-27813642255a": {
       "source": "Navigation area while the link is disabled; empty is Null.",
       "context": "rocks::NavLinkCustomComponent::disabledArea Help"
+    },
+    "316ed362-2ac3-2ea5-68ac-ed45dcc78a61": {
+      "source": "Navigation settings that apply when the level with this actor is loaded.",
+      "context": "rocks::NavigationSettingsOverride::settings Help"
     },
     "3344c18d-1534-7129-2124-10ee68e9d19b": {
       "source": "Tiles outside this radius are removed.",
@@ -288,6 +296,10 @@
       "source": "Base",
       "context": "rocks::NavTestActor::base DisplayName"
     },
+    "4e4733d4-39d7-a60f-33a4-64c56c073c8f": {
+      "source": "Skip",
+      "context": "rocks::NavigationOverridePolicy::Skip DisplayName"
+    },
     "4ecd6338-20d5-46ec-fee5-c6e0fd6dc7a4": {
       "source": "Nav Spline Subdivision Lod",
       "context": "rocks::NavSplineSubdivisionLod DisplayName"
@@ -311,6 +323,10 @@
     "5249ecfd-b0ba-57fb-935a-94917424cd83": {
       "source": "Width of the painted tube in centimeters.",
       "context": "rocks::SplineNavModifierComponent::strokeWidth Help"
+    },
+    "53301f21-a64c-5a05-8899-60250070c472": {
+      "source": "Append",
+      "context": "rocks::NavigationOverridePolicy::Append DisplayName"
     },
     "5694cee0-c508-9ab4-d02d-be1a4f3ea61a": {
       "source": "Enabled Area",
@@ -484,6 +500,10 @@
       "source": "Builds navmesh tiles only around navigation invokers while the game runs (needs a runtime generation mode other than Static).",
       "context": "rocks::NavigationSettings::generateOnlyAroundInvokers Help"
     },
+    "80f0d6c3-8856-5652-f57c-6eea4994f3cb": {
+      "source": "Settings",
+      "context": "rocks::NavigationSettingsOverride::settings DisplayName"
+    },
     "81916bc5-ef54-96be-ae35-e4275d37132e": {
       "source": "Largest agent radius in cm.",
       "context": "rocks::NavCrowdSettings::maxAgentRadius Help"
@@ -628,6 +648,10 @@
       "source": "Link Relative Start",
       "context": "rocks::NavLinkCustomComponent::linkRelativeStart DisplayName"
     },
+    "a25a0dd7-698b-ec00-c6fe-5da6ca9d61fc": {
+      "source": "Navigation Override Policy",
+      "context": "rocks::NavigationOverridePolicy DisplayName"
+    },
     "a3172e87-1fe8-2068-ade6-310a45fb5c07": {
       "source": "Nav Crowd Settings",
       "context": "rocks::NavCrowdSettings DisplayName"
@@ -732,6 +756,10 @@
       "source": "Agents to build navigation for (bit i is configured agent i).",
       "context": "rocks::NavigationInvokerComponent::supportedAgents Help"
     },
+    "b9a1c3e6-0acd-aad5-35a0-40069b59b11e": {
+      "source": "Applies this override on network clients too.",
+      "context": "rocks::NavigationSettingsOverride::loadOnClient Help"
+    },
     "bb3a5d0b-d00e-0927-8aa0-6b4f4266f5b3": {
       "source": "Left",
       "context": "rocks::NavLink::left DisplayName"
@@ -764,6 +792,14 @@
       "source": "Enabled",
       "context": "rocks::NavCrowdSettings::enabled DisplayName"
     },
+    "c0c0dbae-fe6b-e0d7-227e-18042ba282dd": {
+      "source": "Policy",
+      "context": "rocks::NavigationSettingsOverride::policy DisplayName"
+    },
+    "c17c2a3e-a678-2fb7-3860-32c92eac0ae9": {
+      "source": "How the settings combine with the navigation settings that are already in use.",
+      "context": "rocks::NavigationSettingsOverride::policy Help"
+    },
     "c283e592-1c17-aa28-8a97-225ef62d3f1c": {
       "source": "Acts as Invoker",
       "context": "rocks::NavTestActor::actsAsInvoker DisplayName"
@@ -791,6 +827,10 @@
     "c71414d3-dabe-c148-1149-a6954e414597": {
       "source": "End point in the owner component space.",
       "context": "rocks::NavLink::right Help"
+    },
+    "c8b3397e-5e74-b5b5-239f-179310cb7cbc": {
+      "source": "Override",
+      "context": "rocks::NavigationOverridePolicy::Override DisplayName"
     },
     "c9bf823d-d404-91cf-5c21-08c302879efd": {
       "source": "Name",
@@ -875,6 +915,10 @@
     "ddf3ef18-d844-6909-549f-49c0ab093e9d": {
       "source": "Bounds Component",
       "context": "rocks::NavMeshBoundsVolume::boundsComponent DisplayName"
+    },
+    "de8cd859-7373-8395-845c-654188003c9c": {
+      "source": "Navigation Settings Override",
+      "context": "rocks::NavigationSettingsOverride DisplayName"
     },
     "dedc9658-8dc5-e88f-84ba-e9a8af81c510": {
       "source": "Area to Replace",

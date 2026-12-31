@@ -3,6 +3,7 @@
 
 #include <Animation/Tests/ClipTestSupport.h>
 #include <Animation/Tests/EventSettingsTestSupport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Skeleton.generated.h>

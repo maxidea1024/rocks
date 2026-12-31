@@ -90,7 +90,7 @@ String IdsFile(Span<const String> entries) {
     return file;
 }
 
-// 엔진 모듈 Alpha(EditorMetaHolder — field·retired 항목도), 귀속 파일 없는 Beta, 시험 모듈
+// 엔진 모듈 Alpha(EditorMetaHolder — field·retired 항목도), 귀속 파일 없는 Beta, 시험 전용 모듈
 // AlphaTests(등록부에 없는 타입 — 걷지 않는다), 엔진 플러그인 모듈 ZedMod(EditorMetaMode)다.
 void MakeMetaRepository(const CommandScratch& scratch) {
     const StringView rules = "// rules\n";
@@ -104,7 +104,8 @@ void MakeMetaRepository(const CommandScratch& scratch) {
         IdsEntry("type", "rocks::reflection_fixture::OldType", MissingHex, true)};
     scratch.Write(AlphaIds, IdsFile(Span<const String>(alpha)).View());
     scratch.Write("Engine/Source/Runtime/Beta/Beta.Build.cs", rules);
-    scratch.Write("Engine/Source/Runtime/AlphaTests/AlphaTests.Build.cs", rules);
+    scratch.Write("Engine/Source/Runtime/AlphaTests/AlphaTests.Build.cs",
+                  "    protected override bool TestOnly => true;\n");
     const String tests[] = {IdsEntry("type", "rocks::TestOnly", MissingHex, false)};
     scratch.Write("Engine/Source/Runtime/AlphaTests/AlphaTests.rocksids.json",
                   IdsFile(Span<const String>(tests)).View());
@@ -359,9 +360,9 @@ TEST(TextSyncMetadataCommand_ProblemsChangeNothing) {
     CHECK(scratch.Read("Engine/Content/Localization/ko/Meta/Retired.json5").View() == "<missing>");
 }
 
-// 엔진의 부하 시험 모듈(NetLoad)은 호스트가 싣지 않으므로 코드 문구도 귀속 파일도 읽지 않는다(7.3절
-// "루트와 모듈 찾기"). 경로로 가리므로 프로젝트의 같은 이름 모듈은 읽는다.
-TEST(TextSyncMetadataCommand_SkipsEngineLoadModule) {
+// 시험 전용 모듈(TestOnly)은 호스트가 싣지 않으므로 코드 문구도 귀속 파일도 읽지 않는다(7.3절
+// "루트와 모듈 찾기"). 선언이 없는 프로젝트의 같은 이름 모듈은 읽는다.
+TEST(TextSyncMetadataCommand_SkipsTestOnlyModule) {
     MetaCommandRegistry registry;
     CommandScratch scratch;
     MakeMetaRepository(scratch);
@@ -373,7 +374,8 @@ TEST(TextSyncMetadataCommand_SkipsEngineLoadModule) {
 
     const String load[] = {IdsEntry("type", "rocks::LoadMissing", MissingHex, false)};
     const String loadIds = IdsFile(Span<const String>(load));
-    scratch.Write("Engine/Source/Developer/NetLoad/NetLoad.Build.cs", "// rules\n");
+    scratch.Write("Engine/Source/Developer/NetLoad/NetLoad.Build.cs",
+                  "    protected override bool TestOnly => true;\n");
     scratch.Write("Engine/Source/Developer/NetLoad/NetLoad.rocksids.json", loadIds.View());
     scratch.Write("Engine/Source/Developer/NetLoad/Private/NetLoad.cpp",
                   "auto l = Loc(\"NetLoad.X\", \"X\");\n");

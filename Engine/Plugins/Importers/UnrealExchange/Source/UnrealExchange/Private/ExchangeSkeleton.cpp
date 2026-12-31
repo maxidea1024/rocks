@@ -1,4 +1,5 @@
 #include <UnrealExchange/ExchangeSkeleton.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <UnrealExchange/ExchangeSkeletonSettings.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>

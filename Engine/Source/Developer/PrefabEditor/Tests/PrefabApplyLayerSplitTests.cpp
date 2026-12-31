@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <PrefabEditor/PrefabApplyLayers.h>
 #include <TestSupport/Test.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>

@@ -3,6 +3,7 @@
 #include <Animation/Tests/EventSettingsTestSupport.h>
 
 #include <AnimationTools/AnimationClipImport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>

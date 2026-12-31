@@ -2,6 +2,7 @@
 #include "SkeletalMeshCookScene.h"
 
 #include <AssetNugget/NuggetScc.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Platform/Memory.h>
 #include <PolyteData/PolytePageView.h>
 

@@ -1,5 +1,6 @@
 #include "ExchangeTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/FileError.h>
 #include <Core/Math/RandomStream.h>
 #include <MeshSource/MeshSourceTypes.h>

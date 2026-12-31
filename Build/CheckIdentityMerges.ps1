@@ -66,7 +66,11 @@ try {
         if ($count -eq 0) { $arguments += @($sides[$index], 'none') }
     }
     Write-Host "Checking stable identity history across $($all.Count) manifest path(s)"
-    & dotnet $MetaCompiler @arguments
+    # Passes the arguments through a response file (one per line): with every manifest path for four sides the command line exceeds the
+    # Windows limit when the temporary folder path is long.
+    $responseFile = Join-Path $temporary 'arguments.rsp'
+    [IO.File]::WriteAllLines($responseFile, [string[]]$arguments, [Text.UTF8Encoding]::new($false, $true))
+    & dotnet $MetaCompiler ('@' + $responseFile)
     if ($LASTEXITCODE -ne 0) { throw 'Identity merge check failed.' }
     Write-Host "Stable identity history checked: $($all.Count) manifest path(s)."
 } finally {

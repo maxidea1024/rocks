@@ -1,4 +1,5 @@
 #include <AssetRuntime/FilePackageBulkStore.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <Core/Assert.h>
 #include <Core/Hash/Crc32.h>

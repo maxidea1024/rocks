@@ -1,5 +1,6 @@
 #include "MeshToolsTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <MeshSource/Tests/MeshSourceTestSupport.h>
 
 // 정적 메시 빌드의 기하 시험이다(Docs/Design/MeshAnimationAssets 5.2절 3·5·8·12단계, 12절

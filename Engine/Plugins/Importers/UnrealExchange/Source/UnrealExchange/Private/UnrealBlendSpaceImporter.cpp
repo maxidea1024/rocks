@@ -2,6 +2,7 @@
 
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <AnimationTools/AnimationBlendImport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <UnrealExchange/ExchangeAnimationBlend.h>
 #include <UnrealExchange/UnrealExchangeFormat.h>
 #include <UnrealExchange/UnrealExchangeImportOptions.generated.h>

@@ -144,6 +144,10 @@
       "source": "Emitters",
       "context": "rocks::PlumeSystem::emitters DisplayName"
     },
+    "0ea55142-910b-5237-f693-2ac0efb07d39": {
+      "source": "Resolved Static Enabled",
+      "context": "rocks::PlumeRendererProperties::resolvedStaticEnabled DisplayName"
+    },
     "0ed529b5-eb38-de20-476e-2a5df84d7d85": {
       "source": "Plume Scale Profile",
       "context": "rocks::PlumeScaleProfile DisplayName"
@@ -1367,6 +1371,10 @@
     "72fb0335-2bf0-62e4-d570-92c9a920b005": {
       "source": "Persistent Ids",
       "context": "rocks::PlumeEmitterVersion::persistentIds DisplayName"
+    },
+    "732349b1-579b-5110-e7f6-d737a43174ed": {
+      "source": "Resolved Static Value",
+      "context": "rocks::PlumeMaterialStaticBoolParameter::resolvedStaticValue DisplayName"
     },
     "73375964-462d-65f4-bd97-37e24c42a6a4": {
       "source": "Plume Module Dependency Usage",

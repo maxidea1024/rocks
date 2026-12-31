@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <EditorBackend/AssetEditing/AssetOperationHistory.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>

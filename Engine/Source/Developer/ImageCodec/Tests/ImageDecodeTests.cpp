@@ -1,5 +1,6 @@
 #include "ImageFuzz.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Compression/Compression.h>
 #include <Core/Hash/Crc32.h>
 #include <Core/Memory/SystemAllocator.h>

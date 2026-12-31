@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ReflectionTestFixtures/SubobjectFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <LevelAssets/LevelBody.h>

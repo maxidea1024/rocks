@@ -5,6 +5,7 @@
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <AssetCommandlets/AssetEditCommandlet.h>
 #include <AssetCommandlets/AssetIndexCommandlet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <Core/Commandlet/Commandlet.h>
 #include <Platform/File.h>

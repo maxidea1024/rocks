@@ -5,6 +5,7 @@
 #include "ShellExitPrompts.h"
 #include "ShellLevels.h"
 #include "ShellLightBake.h"
+#include "ShellLightingPreferences.h"
 #include "ShellLightingResults.h"
 #include "ShellUnbuiltLighting.h"
 
@@ -24,10 +25,14 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Platform/Clock.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
+#include <StaticLightingWorld/Preview/LightmapPreview.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/LightBake/LightBakeImportanceVolume.generated.h>
 #include <World/LightBake/LightBakeImportanceVolume.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponent.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/Lights/PointLight.h>
 #include <World/SceneComponent.generated.h>
@@ -38,6 +43,8 @@
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::editor {
 
@@ -62,6 +69,16 @@ constexpr StringView LightIntensityField = "intensity";
 constexpr usize UnbuiltObjects = 2;
 // 다시 구워야 한다는 viewport 안내 캡처다.
 constexpr StringView UnbuiltCaptureFileName = "LightingUnbuilt.ppm";
+// 서로 겹치는 Stationary 광원이다. 정적 그림자 채널이 넷이라 하나는 받지 못한다. X가 광원 색을
+// 띠지 않는지 보도록 파란색으로 놓는다(RocksStrata 45.9절).
+constexpr usize OverlappingLights = 5;
+constexpr usize LightsWithoutChannel = 1;
+// 아이콘을 알아볼 만큼 처음 카메라 가까이에 놓는다.
+constexpr double OverlappingLightSpacing = 60.0;
+constexpr double OverlappingLightDepth = 600.0;
+constexpr double OverlappingLightHeight = 400.0;
+constexpr Color OverlappingLightColor{0, 0, 255, 255};
+constexpr StringView NoShadowChannelCaptureFileName = "LightNoShadowChannel.ppm";
 // 끝나지 않을 때의 실패 판정만이다. 판정은 상태로 한다.
 constexpr double WaitSeconds = 120.0;
 
@@ -127,6 +144,49 @@ bool PlaceScene(Allocator& allocator, World& world, AssetId floorMesh) noexcept 
         component.SetMobility(ComponentMobility::Static);
     });
     return meshed && meshed.Value() && fixed && world.Settle();
+}
+
+// 겹치는 Stationary 광원을 화면 가로로 한 줄 놓는다.
+bool PlaceOverlappingLights(World& world) noexcept {
+    const ObjectHandle level = world.MainLevel();
+    for (usize index = 0; index < OverlappingLights; ++index) {
+        const double column =
+            static_cast<double>(index) - static_cast<double>(OverlappingLights - 1) * 0.5;
+        const Vec3d location{column * OverlappingLightSpacing, OverlappingLightDepth,
+                             OverlappingLightHeight};
+        auto light = world.SpawnActor<PointLight>(
+            SpawnParams::At(Transform(Quatd(), location, Vec3d::One()), level));
+        if (!light) {
+            return false;
+        }
+
+        ObjectHandle part{};
+        (void)world.With<Actor>(light.Value(),
+                                [&](Actor& actor) noexcept { part = actor.RootComponent(); });
+        auto colored = world.With<LightComponent>(part, [](LightComponent& component) noexcept {
+            component.SetMobility(ComponentMobility::Stationary);
+            return component.SetLightColor(OverlappingLightColor).IsOk();
+        });
+        if (!colored || !colored.Value()) {
+            return false;
+        }
+    }
+
+    return world.Settle().IsOk();
+}
+
+// 그림자 채널이 없다고 표시한 광원의 수다.
+usize CountLightsWithoutChannel(World& world) noexcept {
+    usize count = 0;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        ObjectHandle part{};
+        (void)world.With<Actor>(actor,
+                                [&](Actor& value) noexcept { part = value.RootComponent(); });
+        (void)world.With<LightComponent>(part, [&](LightComponent& light) noexcept {
+            count += light.IsEditorShadowChannelMissing() ? 1 : 0;
+        });
+    });
+    return count;
 }
 
 // 놓은 점광원의 세기를 편집 명령으로 바꾼다. 바닥과 광원이 모두 다시 구워야 하는 것이 된다. 다시
@@ -199,6 +259,25 @@ ShownLighting ShownLightingOf(World* world) noexcept {
     return shown;
 }
 
+// 굽는 중의 미리보기가 설정을 따르는지다. 방금 시작한 굽기에서 부른다. worker가 뜨기 전이라 굽기는
+// 이 안에서 끝나지 않는다.
+bool PreviewFollowsSettings(ShellLightBake& bake, ShellLightingPreferences& preferences,
+                            World& world) noexcept {
+    auto* registry = world.GetSubsystem<LevelLightingRegistry>();
+    const auto isHidden = [&](bool expected) noexcept {
+        // 바뀐 설정은 다음 Update가 옮긴다.
+        bake.Tick();
+        bake.Tick();
+        const LightmapPreview* preview = registry->Preview();
+        return preview != nullptr && preview->IsHidden() == expected;
+    };
+    bool isFollowing = registry != nullptr && isHidden(false);
+    preferences.SetShowsPreview(false);
+    isFollowing = isFollowing && isHidden(true);
+    preferences.SetShowsPreview(true);
+    return isFollowing && isHidden(false);
+}
+
 } // namespace
 
 } // namespace ShellSelfTestLighting_cpp
@@ -221,6 +300,8 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
     MenuRegistry& menus = *lighting.menus;
     expect(HasEntry(menus, allocator, ShellBuildMenuName, ShellBuildLightingEntry) &&
                HasEntry(menus, allocator, ShellBuildMenuName, ShellLightingQualityEntry) &&
+               HasEntry(menus, allocator, ShellBuildMenuName, ShellPreviewLightingEntry) &&
+               HasEntry(menus, allocator, ShellBuildMenuName, ShellLightingBarsEntry) &&
                HasEntry(menus, allocator, ShellBuildMenuName, ShellCancelLightingEntry),
            "the Build menu has the lighting entries");
     expect(bake.OffReason() == LightBakeOffReason::NoLevel,
@@ -264,6 +345,9 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
         expect(!opened && opened.Error() == ErrorCode::Busy && session.LevelId() == report.id,
                "another level cannot be opened while lighting is being built");
         expect(!exits.RequestExit(), "the editor does not close while lighting is being built");
+        expect(PreviewFollowsSettings(bake, *lighting.preferences, *session.GetWorld()),
+               "the preview of the lighting build follows the settings");
+        expect(bake.PreviewPriority().Size() == 1, "the floor in view is built first");
         expect(StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); }),
                "the lighting build ends");
     }
@@ -304,6 +388,30 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
         expect(second.data == first.data && second.isSettled &&
                    !(second.publishId == first.publishId),
                "the second build replaces the lighting that is shown");
+    }
+
+    // 바꾼 아이콘의 그림까지 준비된 뒤에 찍는다.
+    if (expect(world != nullptr && PlaceOverlappingLights(*world),
+               "the overlapping stationary lights are placed")) {
+        const auto* scene = world->GetSubsystem<RenderSceneSubsystem>();
+        expect(scene != nullptr && StepUntil(windows,
+                                             [&]() noexcept {
+                                                 return CountLightsWithoutChannel(*world) ==
+                                                            LightsWithoutChannel &&
+                                                        !scene->IsWaitingForVisualizerTextures();
+                                             }),
+               "one overlapping light is marked as having no shadow channel");
+        TextureRenderInfo picture;
+        expect(
+            scene != nullptr && scene->Connection() != nullptr &&
+                scene->Connection()->FindTexture(editor_sprites::LightNoShadowChannel, picture) &&
+                picture.state == TextureRenderState::Ready,
+            "the icon of a light without a shadow channel is loaded");
+        ui::UiWindow* primary = windows.Primary();
+        ShellImage image(allocator);
+        expect(primary != nullptr && CaptureShellWindow(windows, *primary, image) &&
+                   WriteShellCapture(allocator, image, NoShadowChannelCaptureFileName),
+               "the light without a shadow channel is captured");
     }
 
     expect(session.Close(true).IsOk(), "the lighting self-test level closes");

@@ -59,6 +59,11 @@ public:
         return bytes_;
     }
 
+    // byte를 스스로 쥐는지다(Own). 거짓이면 남의 byte를 가리키거나 비었다.
+    bool IsOwned() const noexcept {
+        return owned_.HasValue();
+    }
+
     bool IsEmpty() const noexcept {
         return bytes_.IsEmpty();
     }

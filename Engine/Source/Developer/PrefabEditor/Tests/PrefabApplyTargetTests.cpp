@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Prefab/PrefabOverride.generated.h>
 #include <PrefabEditor/PrefabApplyPlan.h>
 #include <Serialization/Archive.h>

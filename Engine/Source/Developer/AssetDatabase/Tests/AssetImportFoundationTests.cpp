@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Core/Text/Path.h>
 #include <TestSupport/NFailAllocator.h>

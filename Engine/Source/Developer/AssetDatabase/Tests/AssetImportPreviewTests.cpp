@@ -1,6 +1,7 @@
 #include "../Private/AssetImportInspect.h"
 #include "AssetImportSequenceTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/TextContext.h>
 #include <TestSupport/NFailAllocator.h>

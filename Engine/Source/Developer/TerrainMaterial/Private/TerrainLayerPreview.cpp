@@ -45,12 +45,12 @@ Result<void> TerrainLayerPreview::Build(const DerivedAssetBuildContext& context)
         return checked;
     }
 
-    if (auto linked = LinkTerrainVariant(context); !linked) {
+    if (auto linked = LinkMaterialDerivedInstance(context); !linked) {
         return linked;
     }
 
-    auto filled =
-        FillTerrainVariant(context, [&](NamePool& names, MaterialInstance& instance) noexcept {
+    auto filled = FillMaterialDerivedInstance(
+        context, [&](NamePool& names, MaterialInstance& instance) noexcept {
             auto added = AddTerrainVariantLayer(names, context.recipe.value,
                                                 material::FullLayerWeight, instance);
             if (!added) {
@@ -64,7 +64,7 @@ Result<void> TerrainLayerPreview::Build(const DerivedAssetBuildContext& context)
         return filled;
     }
 
-    return SyncTerrainVariant(context);
+    return SyncMaterialDerivedInstance(context);
 }
 
 } // namespace rocks

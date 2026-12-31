@@ -356,6 +356,14 @@ Result<void> PanelRegistry::SetClosedPlace(StringView id, StringView relativeTo,
     return area_.SetClosedPlace(id, relativeTo, side, share);
 }
 
+Result<void> PanelRegistry::SetClosedEdge(StringView id, ui::DockSide side, float share) noexcept {
+    if (Find(id) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return area_.SetClosedEdge(id, side, share);
+}
+
 Result<void> PanelRegistry::SetTitle(StringView id, Text&& title) noexcept {
     Entry* entry = Find(id);
     if (entry == nullptr) {

@@ -105,7 +105,7 @@ internal sealed class SdkAssembly : IDisposable
     /// (configurationSource는 그 구성 빌드가 시작할 때의 저장소 snapshot — build-evidence의 sourceBefore).
     /// </summary>
     public async Task AddConfigurationAsync(string root, NativeConfiguration configuration, NativeToolchain configurationToolchain,
-        EngineVersion configurationEngine, SourceSnapshot configurationSource, IReadOnlyList<NativeModuleInput> modules,
+        EngineVersion configurationEngine, SourceSnapshot configurationSource, SdkContents contents,
         IReadOnlyList<MetadataModule> metadata, NativeBuildResult build, CancellationToken cancellationToken)
     {
         if (source is not null && source != configurationSource)
@@ -138,9 +138,10 @@ internal sealed class SdkAssembly : IDisposable
         Directory.CreateDirectory(configurationStage);
         try
         {
-            SdkModule[] staged = InstalledSdk.StageConfiguration(root, configurationStage, modules, metadata, build);
+            (SdkModule[] staged, SdkPlugin[]? plugins) = InstalledSdk.StageConfiguration(root, configurationStage, contents, metadata, build);
             string[] files = Merge(configuration, configurationStage);
-            configurations[configuration] = new SdkConfiguration([.. staged.Select(module => InConfiguration(configuration, module))], files, null, null);
+            configurations[configuration] = new SdkConfiguration([.. staged.Select(module => InConfiguration(configuration, module))], files, null, null,
+                contents.Excluded, InConfiguration(configuration, plugins));
         }
         finally
         {
@@ -169,7 +170,7 @@ internal sealed class SdkAssembly : IDisposable
     /// </summary>
     public async Task AddEditorVariantAsync(string root, NativeConfiguration configuration, NativeToolchain configurationToolchain,
         EngineVersion configurationEngine, SourceSnapshot configurationSource, string target, string output, IReadOnlyList<string> companionBinaries,
-        IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<MetadataModule> metadata, NativeBuildResult build, CancellationToken cancellationToken)
+        SdkContents contents, IReadOnlyList<MetadataModule> metadata, NativeBuildResult build, CancellationToken cancellationToken)
     {
         SdkConfiguration game = RequireGameVariant(SdkVariant.Editor, configuration, configurationToolchain, configurationEngine, configurationSource);
         if (game.Editor is not null)
@@ -181,7 +182,7 @@ internal sealed class SdkAssembly : IDisposable
         Directory.CreateDirectory(configurationStage);
         try
         {
-            SdkEditorVariant staged = InstalledSdk.StageEditorVariant(root, configurationStage, target, output, companionBinaries, modules, metadata, build,
+            SdkEditorVariant staged = InstalledSdk.StageEditorVariant(root, configurationStage, target, output, companionBinaries, contents, metadata, build,
                 configurationToolchain.Platform, configuration);
             string[] files = Merge(configuration, configurationStage, SdkVariant.Editor);
             configurations[configuration] = game with
@@ -191,7 +192,8 @@ internal sealed class SdkAssembly : IDisposable
                 {
                     Executable = Target(configuration, staged.Executable),
                     ModuleManifest = Target(configuration, staged.ModuleManifest),
-                    Modules = [.. staged.Modules.Select(module => InConfiguration(configuration, module))]
+                    Modules = [.. staged.Modules.Select(module => InConfiguration(configuration, module))],
+                    EnginePlugins = InConfiguration(configuration, staged.EnginePlugins)!
                 }
             };
         }
@@ -212,8 +214,7 @@ internal sealed class SdkAssembly : IDisposable
     /// 변형이 먼저 있어야 하고, 도구 모음·엔진 버전·엔진 입력 snapshot이 같아야 한다. 공개 헤더가 Game 변형과 다르면 예외다.
     /// </summary>
     public void AddServerVariant(string root, NativeConfiguration configuration, NativeToolchain configurationToolchain, EngineVersion configurationEngine,
-        SourceSnapshot configurationSource, string target, IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<MetadataModule> metadata,
-        NativeBuildResult build)
+        SourceSnapshot configurationSource, string target, SdkContents contents, IReadOnlyList<MetadataModule> metadata, NativeBuildResult build)
     {
         SdkConfiguration game = RequireGameVariant(SdkVariant.Server, configuration, configurationToolchain, configurationEngine, configurationSource);
         if (game.Server is not null)
@@ -225,12 +226,16 @@ internal sealed class SdkAssembly : IDisposable
         Directory.CreateDirectory(configurationStage);
         try
         {
-            SdkServerVariant staged = InstalledSdk.StageServerVariant(root, configurationStage, target, modules, metadata, build);
+            SdkServerVariant staged = InstalledSdk.StageServerVariant(root, configurationStage, target, contents, metadata, build);
             string[] files = Merge(configuration, configurationStage, SdkVariant.Server);
             configurations[configuration] = game with
             {
                 Files = [.. game.Files, .. files],
-                Server = staged with { Modules = [.. staged.Modules.Select(module => InConfiguration(configuration, module))] }
+                Server = staged with
+                {
+                    Modules = [.. staged.Modules.Select(module => InConfiguration(configuration, module))],
+                    EnginePlugins = InConfiguration(configuration, staged.EnginePlugins)
+                }
             };
         }
         finally
@@ -394,6 +399,9 @@ internal sealed class SdkAssembly : IDisposable
         Descriptor = module.Descriptor is null ? null : Target(configuration, module.Descriptor),
         IdentityManifest = module.IdentityManifest is null ? null : Target(configuration, module.IdentityManifest)
     };
+
+    private static SdkPlugin[]? InConfiguration(NativeConfiguration configuration, SdkPlugin[]? plugins) =>
+        plugins is null ? null : [.. plugins.Select(plugin => plugin with { Schemas = [.. plugin.Schemas.Select(path => Target(configuration, path))] })];
 
     private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
 }

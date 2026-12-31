@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetIndexCache.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
@@ -2585,6 +2586,10 @@ Result<void> AssetIndex::Verify(TypeRegistry* types,
     }
 
     return Result<void>::Success();
+}
+
+bool AssetIndexDiagnosticIsWarning(const AssetIndexDiagnostic& diagnostic) noexcept {
+    return diagnostic.code == AssetDiagnosticCode::OrphanedOutput;
 }
 
 Result<void> AppendAssetIndexDiagnosticLine(StringBuilderBase& line, const ProjectLayout& layout,

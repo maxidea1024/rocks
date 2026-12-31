@@ -1,13 +1,18 @@
 #include "ShellLightingViewFeed.h"
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <Ignis/IgnisValidityProvider.h>
-#include <Ignis/PreviewStationaryLight.h>
 #include <Ignis/UnbuiltLightmapResolution.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
+#include <World/Actor.generated.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponent.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -44,14 +49,22 @@ render::RenderOverlapLight ToOverlapLight(const PreviewStationaryLight& light) n
 ShellLightingViewFeed::ShellLightingViewFeed(Allocator& allocator, EditorLevelSession& levels,
                                              const EditorAssetSession& assets) noexcept
     : allocator_(allocator), levels_(levels), assets_(assets), viewports_(allocator),
-      changed_(allocator) {
+      changed_(allocator), lightTable_(allocator), channels_(allocator) {
 }
 
 ShellLightingViewFeed::~ShellLightingViewFeed() {
     World* world = levels_.GetWorld();
-    auto* scene = world != nullptr && generation_ == levels_.Generation()
-                      ? world->GetSubsystem<RenderSceneSubsystem>()
-                      : nullptr;
+    if (world == nullptr || generation_ != levels_.Generation()) {
+        return;
+    }
+
+    for (const ObjectHandle light : lightTable_) {
+        (void)world->With<LightComponent>(light, [](LightComponent& value) noexcept {
+            value.SetEditorShadowChannelMissing(false);
+        });
+    }
+
+    auto* scene = world->GetSubsystem<RenderSceneSubsystem>();
     if (scene == nullptr) {
         return;
     }
@@ -116,7 +129,8 @@ void ShellLightingViewFeed::Update(IgnisValidityProvider* provider) noexcept {
     isSettled_ = document == document_;
     document_ = document;
     UpdateTexelMarks(*world, *scene);
-    UpdateOverlap(*world, *scene);
+    UpdateChannels(*world);
+    UpdateOverlap(*scene);
     UpdateUnbuilt(*scene);
 }
 
@@ -133,6 +147,11 @@ void ShellLightingViewFeed::Forget() noexcept {
     texelMarks_.Clear();
     sentTexelMarks_ = texelMarks_.Revision();
     hasTexelMarks_ = false;
+    lightTable_.Clear();
+    hasLightTable_ = false;
+    hasChannelInput_ = false;
+    channels_.Clear();
+    channelRevision_ = 0;
     hasOverlap_ = false;
     hasQuery_ = false;
     // 새 문서의 판은 처음 값에서 다시 시작한다.
@@ -187,7 +206,136 @@ Result<void> ShellLightingViewFeed::SendTexelMarks(RenderSceneSubsystem& scene) 
     return added ? scene.SetLightmapTexelMarks(sources.View()) : Move(added);
 }
 
-void ShellLightingViewFeed::UpdateOverlap(World& world, RenderSceneSubsystem& scene) noexcept {
+void ShellLightingViewFeed::UpdateChannels(World& world) noexcept {
+    usize levels = 0;
+    world.ForEachLevel([&levels](ObjectHandle) noexcept { ++levels; });
+    const ChannelInput input{
+        .document = document_, .lights = world.LightRevision(), .levels = levels};
+    if (hasChannelInput_ && channelInput_ == input) {
+        return;
+    }
+
+    // 광원이 새로 들어왔으면 기다리지 않는다. 실행 취소로 되살아난 광원의 표시가 비지 않는다.
+    if (!hasChannelInput_ || channelInput_.lights != input.lights ||
+        channelInput_.levels != input.levels) {
+        hasLightTable_ = false;
+    } else if (!isSettled_) {
+        isWaiting_ = true;
+        return;
+    }
+
+    // 실패해도 같은 입력으로 다시 하지 않는다.
+    hasChannelInput_ = true;
+    channelInput_ = input;
+    if (auto assigned = AssignChannels(world); !assigned) {
+        Log::Warning(LogEditorFramework,
+                     "The static shadow channels of the stationary lights could not be assigned "
+                     "({Error})",
+                     ErrorCodeName(assigned.Error()));
+    }
+}
+
+Result<void> ShellLightingViewFeed::AssignChannels(World& world) noexcept {
+    if (!hasLightTable_) {
+        if (auto built = BuildLightTable(world); !built) {
+            return built;
+        }
+    }
+
+    Array<PreviewStationaryLight> lights(allocator_);
+    if (HasStationaryLight(world)) {
+        if (auto assigned = AssignPreviewShadowChannels(world, lightTable_.View(), lights);
+            !assigned) {
+            return assigned;
+        }
+    }
+
+    if (auto marked = MarkLights(world, lights); !marked) {
+        return marked;
+    }
+
+    channels_ = Move(lights);
+    ++channelRevision_;
+    return Result<void>::Success();
+}
+
+Result<void> ShellLightingViewFeed::BuildLightTable(World& world) noexcept {
+    Array<ObjectHandle> actors(allocator_);
+    Result<void> listed = Result<void>::Success();
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        if (listed) {
+            listed = actors.TryPushBack(actor);
+        }
+    });
+    if (!listed) {
+        return listed;
+    }
+
+    Array<ObjectHandle> components(allocator_);
+    Array<ObjectHandle> lights(allocator_);
+    for (const ObjectHandle actor : actors) {
+        components.Clear();
+        auto copied = world.With<Actor>(actor, [&components](Actor& value) noexcept {
+            return components.TryAppend(value.Components());
+        });
+        if (!copied && copied.Error() == ErrorCode::OutOfMemory) {
+            return copied;
+        }
+
+        for (const ObjectHandle component : components) {
+            if (!world.With<LightComponent>(component, [](LightComponent&) noexcept {})) {
+                continue;
+            }
+
+            if (auto added = lights.TryPushBack(component); !added) {
+                return added;
+            }
+        }
+    }
+
+    lightTable_ = Move(lights);
+    hasLightTable_ = true;
+    return Result<void>::Success();
+}
+
+bool ShellLightingViewFeed::HasStationaryLight(World& world) const noexcept {
+    for (const ObjectHandle light : lightTable_) {
+        auto isStationary = world.With<LightComponent>(light, [](LightComponent& value) noexcept {
+            return value.Mobility() == ComponentMobility::Stationary;
+        });
+        if (isStationary && isStationary.Value()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void>
+ShellLightingViewFeed::MarkLights(World& world,
+                                  const Array<PreviewStationaryLight>& lights) noexcept {
+    HashSet<ObjectHandle> missing(allocator_);
+    for (const PreviewStationaryLight& light : lights) {
+        if (light.channel != NoShadowMapChannel) {
+            continue;
+        }
+
+        if (auto added = missing.Add(light.component); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    // 없어진 광원은 건너뛴다. 그림자를 끄고 광원 함수만 있는 광원은 잃을 그림자가 없다.
+    for (const ObjectHandle light : lightTable_) {
+        (void)world.With<LightComponent>(light, [&missing, light](LightComponent& value) noexcept {
+            value.SetEditorShadowChannelMissing(missing.Contains(light) && value.CastsShadows());
+        });
+    }
+
+    return Result<void>::Success();
+}
+
+void ShellLightingViewFeed::UpdateOverlap(RenderSceneSubsystem& scene) noexcept {
     if (!IsUsed(render::RenderViewMode::StationaryLightOverlap)) {
         if (hasOverlap_) {
             scene.ClearStationaryLightOverlap();
@@ -197,34 +345,22 @@ void ShellLightingViewFeed::UpdateOverlap(World& world, RenderSceneSubsystem& sc
         return;
     }
 
-    const OverlapInput input{.document = document_, .lights = world.LightRevision()};
-    if (hasOverlap_ && sentOverlap_ == input) {
-        return;
-    }
-
-    if (hasOverlap_ && !isSettled_) {
-        isWaiting_ = true;
+    if (channelRevision_ == 0 || (hasOverlap_ && sentOverlap_ == channelRevision_)) {
         return;
     }
 
     hasOverlap_ = true;
-    sentOverlap_ = input;
-    if (auto sent = SendOverlap(world, scene); !sent) {
+    sentOverlap_ = channelRevision_;
+    if (auto sent = SendOverlap(scene); !sent) {
         Log::Warning(LogEditorFramework,
-                     "The stationary light overlap could not be computed ({Error})",
+                     "The stationary light overlap could not be sent to the viewport ({Error})",
                      ErrorCodeName(sent.Error()));
     }
 }
 
-Result<void> ShellLightingViewFeed::SendOverlap(World& world,
-                                                RenderSceneSubsystem& scene) const noexcept {
-    Array<PreviewStationaryLight> lights(allocator_);
-    if (auto assigned = AssignPreviewShadowChannels(world, lights); !assigned) {
-        return assigned;
-    }
-
+Result<void> ShellLightingViewFeed::SendOverlap(RenderSceneSubsystem& scene) const noexcept {
     Array<render::RenderOverlapLight> counted(allocator_);
-    for (const PreviewStationaryLight& light : lights) {
+    for (const PreviewStationaryLight& light : channels_) {
         if (!light.isCounted) {
             continue;
         }

@@ -12,6 +12,7 @@ namespace {
 constexpr TextLiteral ExtractTitle =
     Loc("Ignis.Progress.Extract", "Reading the scene to build lighting");
 constexpr TextLiteral BuildTitle = Loc("Ignis.Progress.Build", "Building lighting");
+constexpr TextLiteral PreparingText = Loc("Ignis.Progress.PreparePreview", "Preparing preview");
 
 // 배경 작업의 하위 작업이다.
 struct ChildDesc {
@@ -73,6 +74,18 @@ CancelToken BakeSessionProgress::BeginBake(const CancelToken& cancel) noexcept {
     }
 
     return task_.Token();
+}
+
+void BakeSessionProgress::ShowPreparing(bool isPreparing) noexcept {
+    if (isPreparing == isPreparing_) {
+        return;
+    }
+
+    isPreparing_ = isPreparing;
+    if (task_.IsValid()) {
+        const Text message = isPreparing ? Text(BakeSessionProgress_cpp::PreparingText) : Text();
+        (void)task_.SetMessage(message);
+    }
 }
 
 void BakeSessionProgress::Report(BakeSessionStage stage, uint64 done, uint64 total) noexcept {

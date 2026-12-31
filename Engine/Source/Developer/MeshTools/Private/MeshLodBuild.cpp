@@ -1,5 +1,6 @@
 #include "MeshBuildInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/Name.h>
 #include <MeshTools/MeshSectionEditing.h>
 #include <Platform/Memory.h>

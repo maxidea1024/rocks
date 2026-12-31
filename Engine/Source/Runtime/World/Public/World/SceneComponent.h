@@ -600,8 +600,15 @@ public:
         return AssetId{};
     }
 
-    // 에디터 뷰포트에 그릴 아이콘이다. EditorSprite가 먼저고, 없으면 이 컴포넌트가 루트일 때 소유
-    // Actor의 RootEditorSprite다. 둘 다 없으면 null이다.
+    // 지금 상태 때문에 EditorSprite 대신 보일 아이콘이다. null이면 바꾸지 않는다(기본). 값은 언제든
+    // 바뀔 수 있고, 바뀌면 RenderVisualizerScene::NotifyVisualizersChanged를 부른다. 아이콘이 없는
+    // 컴포넌트에 아이콘을 만들지는 못한다(EditorSprite가 null이면 묻지 않는다).
+    virtual AssetId EditorSpriteOverride() const noexcept {
+        return AssetId{};
+    }
+
+    // 에디터 뷰포트에 그릴 아이콘이다. EditorSpriteOverride, EditorSprite 순서로 먼저고, 없으면 이
+    // 컴포넌트가 루트일 때 소유 Actor의 RootEditorSprite다. 둘 다 없으면 null이다.
     AssetId DisplayedEditorSprite() const noexcept;
 
     // 아이콘에 곱할 색(sRGB)이다. 기본은 흰색(그림 그대로)이다. 라이트가 자기 색으로 재정의한다.

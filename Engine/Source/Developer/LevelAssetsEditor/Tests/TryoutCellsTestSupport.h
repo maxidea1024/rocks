@@ -3,6 +3,7 @@
 #include "LevelCellCookTestSupport.h"
 #include "LevelStreamingTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
 #include <LevelAssets/LevelAdopt.h>

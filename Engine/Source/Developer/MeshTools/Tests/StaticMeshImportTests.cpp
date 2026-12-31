@@ -1,5 +1,6 @@
 #include "../../../Runtime/MeshSource/Tests/MeshSourceTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Memory/SystemAllocator.h>

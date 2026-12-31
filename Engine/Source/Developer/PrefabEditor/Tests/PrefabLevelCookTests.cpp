@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabResolve.h>

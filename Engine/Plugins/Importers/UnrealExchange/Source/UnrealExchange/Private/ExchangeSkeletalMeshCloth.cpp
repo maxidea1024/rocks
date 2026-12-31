@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothConfig.generated.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothSharedConfig.generated.h>

@@ -128,6 +128,10 @@ Text LightmapUvText(uint64 detail) noexcept {
     case bake_extract::MissingResolution:
         return Loc("Ignis.Diagnostic.LightmapResolutionZero",
                    "The lightmap resolution is 0, so the component gets no lightmap.");
+    case bake_extract::MissingArea:
+        return Loc("Ignis.Diagnostic.LightmapUvNoArea",
+                   "The lightmap coordinates of the mesh cover no area, so its lightmap stays "
+                   "empty.");
     default:
         return Loc("Ignis.Diagnostic.LightmapUvMissing",
                    "The mesh has no lightmap coordinates in the selected UV channel, so the "
@@ -638,6 +642,15 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
                                 "The lightmap texel states could not be written ({Error}). The "
                                 "Lightmap Texel State view shows the level as unknown until its "
                                 "lighting is built again."),
+                            {{"Error", ErrorText(detail)}});
+    case IgnisDiagnosticCode::PreviewStopped:
+        return Text::Format(diagnostic.values[0] == 0
+                                ? Loc("Ignis.Diagnostic.PreviewStopped",
+                                      "The lighting preview stopped ({Error}). The build continues "
+                                      "without it.")
+                                : Loc("Ignis.Diagnostic.PreviewVolumeStopped",
+                                      "The volume lightmap could not be previewed ({Error}). The "
+                                      "build continues."),
                             {{"Error", ErrorText(detail)}});
     }
 

@@ -11,9 +11,10 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR3·PUR4·PUR5·PUR11·PUR12·PUR16 | PU6·PU7e·PU9 직전에 렌더링 세션에 보냄 |
 | PUR17 | 렌더링 세션이 받음(2026-12-30) — TS5 구현이 계약을 지키고 시험으로 덮는다. TS5 착수 전이라 TS5 커밋 때 닫는다 |
 | PUR18·PUR19 | PU8g5a 구현과 같은 커밋에서 Plume이 문서 줄을 더하고 물리 세션·엔진 런타임 계획 세션에 알림 |
-| PUR20 | 트렁크 616361e08e에 들어옴(2026-12-30 — `PlayerController::GetMousePosition`·`GetViewportSize`, 값은 `GameInstance::SetGameScreen`, EngineRuntime ERD266). 트렁크를 합친 뒤 PU8h2 시작 |
+| PUR20 | 트렁크 616361e08e에 들어옴(2026-12-30 — `PlayerController::GetMousePosition`·`GetViewportSize`, 값은 `GameInstance::SetGameScreen`, EngineRuntime ERD266). PU8h2가 소비함(개정 207 — 24.180절) |
 | PUR21 | PU6c1 구현과 같은 커밋에서 Plume이 Renderer 23.7절 줄을 더하고 push 때 렌더링 세션에 알림 |
 | PUR22 | PU6e 전에 렌더링 세션에 보냄 |
+| PUR23 | PU6d3 공용 함수 이동 커밋과 함께 지형 세션·Materials 세션에 알림 |
 | PUR6 | **닫힘** — UiToolkit 15장 4절 G16·1.8절 `SColorGradientEditor`(UT6과 함께), RocksStrata 9.3절 `EditorCurve` 줄(3791a9f9a) |
 | PUR7 | **닫힘** — SparksTools 개정 21, 13절(ef782beea). 엔진이 User 매개변수 테이블을 사전으로 내보낸다(EI5h 틀). 스크립트 쪽 효과 API는 PU15 전에 Sparks 세션에 알린다 |
 | PUR8·PUR9·PUR10·PUR15 | 담당 세션 미상 — 엔진 런타임 계획 세션·로컬라이징 세션에 공지 |
@@ -44,6 +45,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR20 | EngineRuntime 20.5절(PlayerController, Game Play 세션) | UE 대응 `bool GetMousePosition(float& x, float& y) const`(viewport 전체 기준 커서 픽셀을 입력 원천 `inputSource_`에서 바로 읽음 — 스냅숏 `playerInput_` 아님, 원천이 없거나 `HasMousePosition` 거짓이면 거짓·값 그대로, UE `PlayerController.cpp` 6166)와 `void GetViewportSize(int32& x, int32& y) const`(먼저 0, viewport가 있으면 viewport 전체 크기 — 화면 나눔의 플레이어 rect가 아님, UE 1262). 입력 스냅숏은 Plume 포트 앞 tick과 차례가 없어 프레임이 정해지지 않는다(9.23.4절 — PUD415) | PU8h2 |
 | PUR21 | Renderer 23.7절(RS0b4b 렌더 장면) | 입자 행 `AddParticlePrimitive`·`SetParticleBounds`·`ParticleInstanceOf`, 행 자원 `SetParticleResources`·`ParticleMaterialOf`·`FindParticleMaterial`·`FindParticleTexture`, 프레임 공급자 `RenderParticleSource`·`SetParticleSource`(View 뒤·단순 요소 앞), `PrimitiveComponent` 공용 행 값 읽기와 모든 행의 투명 정렬 값, `WantsRenderScenePrimitive`(10.18.3절 — Plume이 구현하고 줄을 더함) | PU6c1 |
 | PUR22 | Renderer | 인스턴스 "가림 판정 제외"·"늘 가림 판정" 플래그(UE `CanBeOccluded`, NC:537–548), Particles 행 경계 갱신이 그림자 캐시를 매번 무효로 만드는지 확인(UE `bHasDeformableMesh = false`, NC:282), 반투명 정렬 판단 blend 집합을 UE(Translucent·AlphaComposite·AlphaHoldout)와 맞춤(10.18.4·10.18.5절) | PU6e |
+| PUR23 | Terrain·MaterialCook(지형 세션·Materials 세션) | 지형 변형 함수(`DescribeTerrainVariant`·`LinkTerrainVariant`·`UseOnlyVertexInput`·`SyncTerrainVariant`) 가운데 지형과 무관한 부분을 MaterialCook 공개 `MaterialDerivedInstance.h`로 옮김(이동 커밋, 동작 같음, 지형 전용 EmptyWeightmap 의존은 남김 — 10.19.5절) | PU6d3 |
 
 ## 23.2 열린 항목
 
@@ -104,6 +106,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO54 | 포트 글(`PlumePortText` — 함수 설명 9.7.2절·문제 종류 글 9.23.2절)의 영어 Loc 테이블 수집. 글이 `Loc("키", "원문")` 호출이 아니라 정적 테이블 값이라 text-sync가 모으지 못한다(9.16절 "text-sync로 영어 테이블을 맞춘다"도 지금 테이블에 없다). text-sync가 `PlumePortText` 초기화를 모으게 하거나(Localization 세션 요청) 편집기가 등록표에서 글을 내보내는 길 가운데 고른다 | PU17 | 9.23.2절 |
 | PUO55 | `occlusionQueryMode` AlwaysEnabled·AlwaysDisabled 동작(Default가 Renderer 일반 규칙과 같은지 PU6c1에서 확인) | PUR22 뒤 | 미룬 필드 경고(10.18.4절) |
 | PUO56 | 입자 정렬 판단 blend 집합(Renderer는 반투명 pass 전부, UE는 Translucent·AlphaComposite·AlphaHoldout) — 결과 색은 같고 Additive·Modulate 정렬 비용만 다름 | PUR22(Renderer 몫) | Renderer 규칙(10.18.5절) |
+| PUO59 | 컴포넌트 User override 머티리얼의 사용 대상 알림·"사용 대상에 추가" 명령, 레벨·prefab 쿠킹의 override 진단, 렌더러 알림, 편집기가 컴파일마다 `PlumeRefreshRendererStaticValues`를 부름 | PU15–PU16 | 렌더러 실행 중 Warning과 `plume-refresh-static-values` 명령(10.19.3·10.19.4.4절) |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록

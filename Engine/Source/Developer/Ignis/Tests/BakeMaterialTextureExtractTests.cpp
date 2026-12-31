@@ -9,6 +9,7 @@
 #include "IgnisNuggetScene.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <GraphicsTypes/GraphicsPlatform.h>
 #include <Material/TextureParameterOverride.h>
 #include <MaterialCook/MaterialCookGatherContext.h>

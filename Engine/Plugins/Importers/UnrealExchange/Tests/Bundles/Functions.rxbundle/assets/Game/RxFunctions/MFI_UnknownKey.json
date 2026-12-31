@@ -1,0 +1,41 @@
+{
+  "objectPath": "/Game/RxFunctions/MFI_UnknownKey.MFI_UnknownKey",
+  "class": "MaterialFunctionInstance",
+  "ueClass": "/Script/Engine.MaterialFunctionInstance",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params",
+      "class": "MaterialFunction",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "Parent": {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params"
+    },
+    "Base": {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params"
+    },
+    "ScalarParameterValues": [],
+    "VectorParameterValues": [],
+    "DoubleVectorParameterValues": [],
+    "TextureParameterValues": [],
+    "TextureCollectionParameterValues": [],
+    "ParameterCollectionParameterValues": [],
+    "FontParameterValues": [],
+    "StaticSwitchParameterValues": [],
+    "StaticComponentMaskParameterValues": [],
+    "RuntimeVirtualTextureParameterValues": [],
+    "SparseVolumeTextureParameterValues": [],
+    "PreviewMaterial": null,
+    "StateId": {
+      "A": 7,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    },
+    "RocksUnknownKey": 1
+  },
+  "data": {}
+}

@@ -1,5 +1,6 @@
 #include "LevelEmbedCook.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 #include <ContentHashing/DeriveGuid.h>
