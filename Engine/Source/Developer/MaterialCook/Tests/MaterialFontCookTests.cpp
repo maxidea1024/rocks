@@ -2,9 +2,12 @@
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Font/Font.generated.h>
 #include <Font/Font.h>
 #include <MaterialCook/MaterialCookSources.h>
+#include <MaterialCook/MaterialInstanceParameterList.h>
+#include <MaterialCook/MaterialInstanceParameterWrite.h>
 #include <MaterialCook/MaterialTranslationKey.h>
 #include <MaterialCook/MaterialUsedTextures.h>
 #include <MaterialSchema/Nodes/Font/FontSampleParameterProperties.generated.h>
@@ -465,6 +468,64 @@ TEST(MaterialCook_FontUsedTextures) {
     CHECK(scene.UsesOnly(scene.material, scene.first));
     REQUIRE(scene.OverrideFont<MaterialInstance>(scene.child, MaterialIdValue, OutsidePage));
     CHECK(scene.UsesOnly(scene.child, scene.first));
+}
+
+// 인스턴스 편집기가 쓰는 글꼴 override: 글꼴과 페이지가 한 항목에 들어가고, 쓸 수 없는 페이지는
+// 부모의 값으로 읽힌다. 같은 값은 바뀐 것이 없고, 글꼴이 아닌 에셋은 아무것도 넣지 않는다.
+TEST(MaterialInstanceParameterWrite_Font) {
+    FontScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    const MaterialCookGatherContext gather{&registry, access, &scene.opener,
+                                           &scene.catalog.Nodes()};
+    Array<MaterialInstanceParameter> found(scene.env.allocator);
+    REQUIRE(ListMaterialInstanceParameters(gather, scene.catalog, nullptr, scene.child, found));
+    const MaterialInstanceParameter* caption = nullptr;
+    for (const MaterialInstanceParameter& item : found) {
+        caption = item.key.parameterId == CaptionId ? &item : caption;
+    }
+
+    REQUIRE(caption != nullptr);
+    CHECK(caption->type == material::MaterialParameterType::Font);
+    const Guid fontId = asset_test::FixedId(CaptionFontIdValue).value;
+    MaterialParameterValue chosen;
+    chosen.asset = fontId;
+    chosen.fontPage = 1;
+    auto changed =
+        SetMaterialParameterOverride(registry, access, scene.child, *caption, chosen, scene.first);
+    CHECK((!changed && changed.Error() == ErrorCode::TypeMismatch));
+    const auto isStored = [&](int32 page) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            registry, scene.child, [&](MaterialInstance& value) noexcept {
+                return value.fontOverrides.Size() == 1 &&
+                       value.fontOverrides[0].font.Handle() == scene.font &&
+                       value.fontOverrides[0].page == page;
+            });
+    };
+    CHECK(!isStored(1));
+    for (const bool isFirst : {true, false}) {
+        changed = SetMaterialParameterOverride(registry, access, scene.child, *caption, chosen,
+                                               scene.font);
+        CHECK((changed && changed.Value() == isFirst));
+        CHECK(isStored(1));
+    }
+
+    MaterialParameterValue value;
+    REQUIRE(ReadMaterialParameterValue(registry, access, scene.child, *caption, value));
+    CHECK((value.asset == fontId && value.fontPage == 1));
+    chosen.fontPage = OutsidePage;
+    changed =
+        SetMaterialParameterOverride(registry, access, scene.child, *caption, chosen, scene.font);
+    CHECK((changed && changed.Value()));
+    CHECK(isStored(OutsidePage));
+    REQUIRE(ReadMaterialParameterValue(registry, access, scene.child, *caption, value));
+    CHECK((value.asset == fontId && value.fontPage == 0));
+    changed = ClearMaterialParameterOverride(registry, access, scene.child, *caption);
+    CHECK((changed && changed.Value()));
+    CHECK(asset_test::WithBorrow<MaterialInstance>(
+        registry, scene.child,
+        [](MaterialInstance& instance) noexcept { return instance.fontOverrides.IsEmpty(); }));
 }
 #endif
 
