@@ -1,11 +1,11 @@
 #include "OutlinerView.h"
 
-#include "OutlinerDragOperation.h"
 #include "OutlinerViewWarnings.h"
 
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/DragDrop/OutlinerDragOperation.h>
 #include <Localization/Loc.h>
 #include <UiCore/DragEvent.h>
 #include <UiFramework/Application/UiTimer.h>

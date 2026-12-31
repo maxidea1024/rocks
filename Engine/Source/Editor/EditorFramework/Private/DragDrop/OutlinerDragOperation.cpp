@@ -1,4 +1,6 @@
-#include "OutlinerDragOperation.h"
+#include <EditorFramework/DragDrop/OutlinerDragOperation.h>
+
+#include <Core/Move.h>
 
 namespace rocks::editor {
 

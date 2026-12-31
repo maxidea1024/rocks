@@ -57,6 +57,8 @@ public:
     // 고른 에이전트를 이 프로젝트에서 실행해도 된다고 적는다. 앞서 NotAllowed였던 말을 다시 보내는
     // 것은 부른 쪽의 일이다.
     void AllowProgram() noexcept;
+    // agent의 프로그램이 이 PC에 있는지다. 디스크를 보므로 메뉴를 열 때만 부른다.
+    bool IsInstalled(const AgentChatAgent& agent) const noexcept;
 
 private:
     void Start() noexcept;

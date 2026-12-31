@@ -1,0 +1,660 @@
+#include "AgentChatMarkdown.h"
+#include "AssistantComposer.h"
+#include "AssistantMentionList.h"
+#include "AssistantPanel.h"
+#include "AssistantRequestCard.h"
+#include "AssistantStyle.h"
+#include "AssistantText.h"
+#include "AssistantTranscript.h"
+#include "EditorAgentLog.h"
+#include "EditorAgentService.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorAgent/AgentChatUserSettings.generated.h>
+#include <EditorAgent/AgentChatUserSettings.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorFramework/Import/ImportFileDialog.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellPanelIds.h>
+#include <Localization/Loc.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <SettingsEditor/SettingsEditorModuleApi.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
+#include <UiFramework/Application/Application.h>
+
+namespace rocks::editor {
+
+namespace {
+
+Result<void> CloneAll(Span<const AgentChatAttachment> from, Allocator& allocator,
+                      Array<AgentChatAttachment>& to) noexcept {
+    for (const AgentChatAttachment& attachment : from) {
+        auto copy = attachment.TryClone(allocator);
+        if (!copy) {
+            return Result<void>::Failure(copy.Error());
+        }
+
+        if (auto added = to.TryPushBack(Move(copy.Value())); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+AgentChatSession* AssistantPanel::Find(StringView id) const noexcept {
+    for (const UniquePtr<AgentChatSession>& session : args_.library.Chats()) {
+        if (session->Record().id.View() == id) {
+            return session.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+const AgentChatEntry* AssistantPanel::SaidIn(uint64 turn) const noexcept {
+    if (const AgentChat* const chat = Chat(); chat != nullptr) {
+        for (const AgentChatEntry& entry : chat->Entries()) {
+            if (entry.turn == turn && entry.kind == AgentChatEntryKind::User) {
+                return &entry;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+Array<AgentChatAttachment>* AssistantPanel::Attached() noexcept {
+    const AgentChatSession* const session = args_.library.Current();
+    return session != nullptr && session->Access() == AgentChatAccess::Open && Chat() != nullptr
+               ? &Chat()->Draft().attachments
+               : nullptr;
+}
+
+void AssistantPanel::Focus() noexcept {
+    composer_->Focus();
+}
+
+void AssistantPanel::Ask(Text&& title, Text&& message,
+                         Delegate<void()>&& confirmed) noexcept {
+    // 앞 물음이 열려 있으면 모달이라 여기에 오지 못한다.
+    question_ = parts_.Make<ui::MessageDialog>(parts_.Shaper(), parts_.GetPlatform());
+    auto run = SharedPtr<Delegate<void()>>::TryMake(allocator_, Move(confirmed));
+    if (question_ && run) {
+        parts_.Check(question_->Initialize({.category = ui::AppMessageCategory::Warning,
+                                            .type = ui::AppMessageType::YesNo,
+                                            .message = Move(message),
+                                            .title = Move(title)}));
+        parts_.Check(question_->Show(
+            *this, ui::MessageDialog::ResultCallback::CreateLambda(
+                       [run = Move(run.Value())](ui::AppReturnType result) noexcept {
+                           if (result == ui::AppReturnType::Yes) {
+                               run->Execute();
+                           }
+                       })));
+    }
+
+    if (auto shown = parts_.Take(); !shown) {
+        Log::Error(LogEditorAgent, "The question could not be shown ({Error})",
+                   ErrorCodeName(shown.Error()));
+    }
+}
+
+// ---- 대화의 요소 ----
+
+void AssistantPanel::SetFold(uint64 entry, AgentChatFold fold) noexcept {
+    if (AgentChat* const chat = Chat(); chat != nullptr) {
+        chat->SetFold(entry, fold);
+    }
+}
+
+void AssistantPanel::SetCardFold(uint64 entry, AgentChatFold fold) noexcept {
+    if (AgentChat* const chat = Chat(); chat != nullptr) {
+        chat->SetCardFold(entry, fold);
+    }
+}
+
+void AssistantPanel::Answer(uint64 request, usize answer, StringView note) noexcept {
+    if (AgentChat* const chat = Chat(); chat != nullptr) {
+        chat->Answer(request, answer, note);
+        // 카드의 단추가 사라지므로 쓰던 자리로 돌아간다.
+        composer_->Focus();
+    }
+}
+
+void AssistantPanel::SetQuestionAnswer(uint64 request, usize question, StringView text) noexcept {
+    if (AgentChat* const chat = Chat(); chat != nullptr) {
+        chat->SetQuestionAnswer(request, question, text);
+    }
+}
+
+void AssistantPanel::Copy(StringView text) noexcept {
+    const auto write = parts_.GetPlatform().writeClipboardText;
+    const Result<void> copied =
+        write != nullptr ? write(text) : Result<void>::Failure(ErrorCode::Unsupported);
+    if (!copied) {
+        Log::Warning(LogEditorAgent, "The text could not be copied ({Error})",
+                     ErrorCodeName(copied.Error()));
+    }
+}
+
+void AssistantPanel::CopyAnswer(uint64 turn) noexcept {
+    if (const AgentChat* const chat = Chat(); chat != nullptr) {
+        StringBuilder<1024> text(allocator_);
+        WriteAgentChatAnswer(*chat, turn, text);
+        Copy(text.View());
+    }
+}
+
+void AssistantPanel::EditMessage(uint64 entry) noexcept {
+    AgentChat* const chat = Chat();
+    const AgentChatEntry* const said = chat != nullptr ? chat->Entry(entry) : nullptr;
+    if (said == nullptr) {
+        return;
+    }
+
+    Array<AgentChatAttachment> attached(allocator_);
+    AgentChatWaiting& draft = chat->Draft();
+    if (CloneAll(said->attachments.View(), allocator_, attached) &&
+        draft.text.TryAssign(said->text.View())) {
+        draft.attachments = Move(attached);
+        composer_->ReadDraft();
+        composer_->Focus();
+        dirty_ = true;
+    }
+}
+
+bool AssistantPanel::CanRetry(uint64 turn) const noexcept {
+    const AgentChat* const chat = Chat();
+    return chat != nullptr && !chat->IsWorking() && SaidIn(turn) != nullptr &&
+           args_.library.Current()->Access() == AgentChatAccess::Open;
+}
+
+void AssistantPanel::Retry(uint64 turn, bool undoFirst) noexcept {
+    static_cast<void>(undoFirst);
+    const AgentChatEntry* const said = SaidIn(turn);
+    if (said == nullptr || !CanRetry(turn)) {
+        return;
+    }
+
+    // 보내면 항목의 자리가 옮겨지므로 먼저 복사한다.
+    String text(allocator_);
+    Array<AgentChatAttachment> attached(allocator_);
+    if (text.TryAssign(said->text.View()) &&
+        CloneAll(said->attachments.View(), allocator_, attached) &&
+        args_.library.Send(text.View(), Move(attached))) {
+        transcript_->Follow();
+    }
+
+    dirty_ = true;
+}
+
+bool AssistantPanel::HasUndoableChanges(uint64) const noexcept {
+    return false;
+}
+
+void AssistantPanel::UndoChanges(uint64) noexcept {
+}
+
+bool AssistantPanel::CanUndoChanges(uint64) const noexcept {
+    return false;
+}
+
+void AssistantPanel::RevertFile(uint64, usize) noexcept {
+}
+
+bool AssistantPanel::CanRevertFile(uint64, usize) const noexcept {
+    return false;
+}
+
+void AssistantPanel::ShowObject(uint32 id) noexcept {
+    navigator_.ShowObject(id);
+}
+
+void AssistantPanel::OpenFile(StringView path) noexcept {
+    navigator_.OpenFile(path);
+}
+
+void AssistantPanel::OpenLink(StringView href) noexcept {
+    navigator_.OpenLink(href);
+}
+
+void AssistantPanel::RefreshSoon() noexcept {
+    dirty_ = true;
+}
+
+void AssistantPanel::Reconnect() noexcept {
+    if (AgentChat* const chat = Chat(); chat != nullptr) {
+        chat->EndNow();
+        chat->ClearProblem();
+        chat->WarmUp();
+    }
+}
+
+void AssistantPanel::OpenLog() noexcept {
+    if (auto opened = args_.extensions.OpenPanel(ShellOutputLogPanelId); !opened) {
+        Log::Warning(LogEditorAgent, "The Output Log could not be opened ({Error})",
+                     ErrorCodeName(opened.Error()));
+    }
+}
+
+void AssistantPanel::OpenSettings() noexcept {
+    OpenSettingsPage();
+}
+
+void AssistantPanel::OpenSettingsPage() noexcept {
+    // 설정 화면 모듈은 이 모듈 뒤에 실릴 수 있어 누를 때 찾는다.
+    auto* const editor =
+        context_.modules != nullptr
+            ? context_.modules->Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName)
+            : nullptr;
+    const Result<void> shown =
+        editor != nullptr && context_.settings != nullptr
+            ? editor->ShowSection(*context_.settings, GeneratedType<AgentChatUserSettings>::Id())
+            : Result<void>::Failure(ErrorCode::NotFound);
+    if (!shown) {
+        Log::Error(LogEditorAgent, "The settings of the Assistant could not be opened ({Error})",
+                   ErrorCodeName(shown.Error()));
+    }
+}
+
+// ---- 대화 목록 ----
+
+void AssistantPanel::ShowChats(bool shows) noexcept {
+    args_.preferences.SetShowsChats(shows);
+    dirty_ = true;
+    InvalidateLayout();
+}
+
+void AssistantPanel::NewChat() noexcept {
+    if (Covers()) {
+        ShowChats(false);
+    }
+
+    const AgentChat* const chat = Chat();
+    if (chat == nullptr || !chat->Entries().IsEmpty() ||
+        args_.library.Current()->Access() != AgentChatAccess::Open) {
+        composer_->ForgetChat();
+        args_.library.New();
+    }
+
+    composer_->Focus();
+    dirty_ = true;
+}
+
+void AssistantPanel::OpenChat(StringView id) noexcept {
+    AgentChatSession* const session = Find(id);
+    if (session == nullptr) {
+        return;
+    }
+
+    if (Covers()) {
+        ShowChats(false);
+    }
+
+    if (session != args_.library.Current()) {
+        composer_->ForgetChat();
+        args_.library.Select(*session);
+    }
+
+    composer_->Focus();
+    dirty_ = true;
+}
+
+void AssistantPanel::RenameChat(StringView id, StringView title) noexcept {
+    if (AgentChatSession* const session = Find(id); session != nullptr) {
+        args_.library.Rename(*session, title);
+        dirty_ = true;
+    }
+}
+
+void AssistantPanel::PinChat(StringView id, bool pinned) noexcept {
+    if (AgentChatSession* const session = Find(id); session != nullptr) {
+        args_.library.SetPinned(*session, pinned);
+        dirty_ = true;
+    }
+}
+
+void AssistantPanel::CopyChat(StringView id) noexcept {
+    AgentChatSession* const session = Find(id);
+    if (session == nullptr || !session->Open() || session->Chat() == nullptr) {
+        return;
+    }
+
+    StringBuilder<4096> text(allocator_);
+    WriteAgentChatMarkdown(*session->Chat(), session->Record().agent.View(), text);
+    Copy(text.View());
+}
+
+void AssistantPanel::DeleteChat(StringView id) noexcept {
+    const AgentChatSession* const session = Find(id);
+    auto kept = SharedPtr<String>::TryMake(allocator_, allocator_);
+    if (session == nullptr || !kept || !kept.Value()->TryAssign(id)) {
+        return;
+    }
+
+    Ask(Loc("EditorAgent.Delete.Title", "Delete Chat"),
+        Text::Format(Loc("EditorAgent.Delete.Message",
+                         "Delete \"{Title}\"? This cannot be undone.\n\nChanges the agent made to "
+                         "the project stay. {Agent} may keep its own record of the chat."),
+                     {{"Title", AssistantText::ChatTitle(*session)},
+                      {"Agent", Text::FromValue(session->Record().agent.View())}}),
+        Delegate<void()>::CreateLambda([this, kept = Move(kept.Value())]() noexcept {
+            AgentChatSession* const deleted = Find(kept->View());
+            if (deleted == nullptr) {
+                return;
+            }
+
+            if (deleted == args_.library.Current()) {
+                composer_->ForgetChat();
+            }
+
+            if (!args_.library.Delete(*deleted)) {
+                Log::Warning(LogEditorAgent,
+                             "The chat was not deleted because another editor is using it");
+            }
+
+            dirty_ = true;
+        }));
+}
+
+void AssistantPanel::ChooseAgent(usize index) noexcept {
+    if (Covers()) {
+        ShowChats(false);
+    }
+
+    // 다음 프레임에 서비스가 그 에이전트의 새 대화를 연다.
+    composer_->ForgetChat();
+    args_.agents.Choose(index);
+    dirty_ = true;
+}
+
+bool AssistantPanel::IsInstalled(usize index) const noexcept {
+    return index < args_.agents.Agents().Size() &&
+           args_.service.IsInstalled(args_.agents.Agents()[index]);
+}
+
+void AssistantPanel::OpenAgentSettings() noexcept {
+    OpenSettingsPage();
+}
+
+void AssistantPanel::RefreshChats() noexcept {
+    dirty_ = true;
+}
+
+// ---- 입력 칸 ----
+
+void AssistantPanel::Submit() noexcept {
+    AgentChat* const chat = Chat();
+    if (chat == nullptr) {
+        return;
+    }
+
+    AgentChatWaiting& draft = chat->Draft();
+    if (draft.text.View().TrimAscii().IsEmpty() && draft.attachments.IsEmpty()) {
+        return;
+    }
+
+    dirty_ = true;
+    // 보내지 못하면 쓰던 것이 그대로 남아야 하므로 복사해서 보낸다.
+    Array<AgentChatAttachment> all(allocator_);
+    if (!CloneAll(selection_.View(), allocator_, all) ||
+        !CloneAll(draft.attachments.View(), allocator_, all) ||
+        !args_.library.Send(draft.text.View(), Move(all))) {
+        return;
+    }
+
+    draft.text.Clear();
+    draft.attachments.Clear();
+    composer_->ReadDraft();
+    transcript_->Follow();
+}
+
+void AssistantPanel::StopWork() noexcept {
+    if (AgentChat* const chat = Chat(); chat != nullptr) {
+        chat->Stop();
+    }
+}
+
+void AssistantPanel::DraftChanged(StringView text) noexcept {
+    AgentChat* const chat = Chat();
+    if (chat == nullptr) {
+        return;
+    }
+
+    if (!chat->Draft().text.TryAssign(text)) {
+        Log::Warning(LogEditorAgent, "The message could not be kept (out of memory)");
+    }
+
+    // 앞 대화를 이어 쓰기 시작했다. 보낼 때쯤 준비되어 있게 한다.
+    if (!warmed_ && !text.IsEmpty()) {
+        WarmUp();
+    }
+
+    dirty_ = true;
+}
+
+void AssistantPanel::ChooseOption(StringView option, StringView value) noexcept {
+    AgentChat* const chat = Chat();
+    if (chat == nullptr) {
+        return;
+    }
+
+    if (option != AgentChatMode::Option || value != AgentChatMode::Bypass) {
+        static_cast<void>(chat->Choose(option, value));
+        return;
+    }
+
+    Ask(Loc("EditorAgent.Bypass.Title", "Bypass Permissions"),
+        Loc("EditorAgent.Bypass.Message",
+            "The agent will run any command, change any file and use the network without asking. "
+            "Use this only for work you can throw away.\n\nIt lasts until you change the mode, "
+            "start a new chat or close the editor. Continue?"),
+        Delegate<void()>::CreateLambda([this]() noexcept {
+            if (AgentChat* const asked = Chat(); asked != nullptr) {
+                static_cast<void>(asked->Choose(AgentChatMode::Option, AgentChatMode::Bypass));
+            }
+        }));
+}
+
+void AssistantPanel::AttachActors(Span<const ObjectHandle> actors) noexcept {
+    if (Array<AgentChatAttachment>* const attached = Attached(); attached != nullptr) {
+        for (const ObjectHandle actor : actors) {
+            static_cast<void>(attachments_.AddActor(actor, *attached));
+        }
+
+        dirty_ = true;
+    }
+}
+
+void AssistantPanel::AttachLog() noexcept {
+    if (Array<AgentChatAttachment>* const attached = Attached();
+        attached != nullptr && args_.log != nullptr) {
+        static_cast<void>(attachments_.AddLog(*args_.log, *attached));
+        dirty_ = true;
+    }
+}
+
+Result<void> AssistantPanel::FillAttachMenu(ui::MenuBuilder& menu) noexcept {
+    menu.BeginSection(Loc("EditorAgent.Attach.Heading", "ATTACH"));
+    menu.AddEntry(Loc("EditorAgent.Attach.File", "Image or File..."),
+                  {.execute = Delegate<void()>::CreateRaw(this, &AssistantPanel::PickFiles),
+                   .canExecute = Delegate<bool()>::CreateLambda(
+                       [this]() noexcept { return Attached() != nullptr; }),
+                   .icon = assistant_icons::Attach,
+                   .toolTip = Loc("EditorAgent.Attach.FileTip",
+                                  "Let the agent look at a picture or read a file")});
+    menu.AddEntry(
+        Loc("EditorAgent.Attach.Actors", "Selected Objects"),
+        {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+             if (Array<AgentChatAttachment>* const attached = Attached(); attached != nullptr) {
+                 attachments_.AddSelection(*attached);
+                 // 저절로 붙은 것과 두 번 보내지 않는다.
+                 selection_.Clear();
+                 dirty_ = true;
+             }
+         }),
+         .canExecute = Delegate<bool()>::CreateLambda([this]() noexcept {
+             return Attached() != nullptr && context_.levels != nullptr &&
+                    context_.levels->IsOpen() &&
+                    !context_.levels->Document()->Selection().Elements().IsEmpty();
+         }),
+         .icon = assistant_icons::Object,
+         .toolTip = Loc("EditorAgent.Attach.ActorsTip",
+                        "Keep what is selected now, even if you select something else before "
+                        "sending")});
+    menu.AddEntry(Loc("EditorAgent.Attach.Log", "Output Log Errors"),
+                  {.execute = Delegate<void()>::CreateRaw(this, &AssistantPanel::AttachLog),
+                   .canExecute = Delegate<bool()>::CreateLambda([this]() noexcept {
+                       return Attached() != nullptr && args_.log != nullptr;
+                   }),
+                   .icon = assistant_icons::Failed,
+                   .toolTip = Loc("EditorAgent.Attach.LogTip",
+                                  "Attach the newest warnings and errors of the Output Log")});
+    return Result<void>::Success();
+}
+
+void AssistantPanel::PickFiles() noexcept {
+    if (files_ && files_->IsPending()) {
+        return;
+    }
+
+    if (!files_) {
+        files_ = parts_.Make<ImportFileDialog>(nullptr, nullptr);
+        if (files_) {
+            // 이 창이 먼저 사라지면 files_도 사라져 결과가 오지 않는다.
+            files_->SetOnPicked(ImportFileDialog::PickedCallback::CreateLambda(
+                [this](const Result<bool>& chosen, Span<const String> files) noexcept {
+                    Array<AgentChatAttachment>* const attached = Attached();
+                    if (!chosen || !chosen.Value() || attached == nullptr) {
+                        return;
+                    }
+
+                    for (const String& file : files) {
+                        static_cast<void>(attachments_.AddFile(file.View(), *attached));
+                    }
+
+                    dirty_ = true;
+                    composer_->Focus();
+                }));
+        }
+    }
+
+    if (files_) {
+        parts_.Check(ImportFileDialog::Open(
+            files_, *this,
+            {.title = Loc("EditorAgent.Attach.FileTitle", "Attach Files"), .multiple = true}));
+    }
+
+    if (auto opened = parts_.Take(); !opened) {
+        Log::Warning(LogEditorAgent, "The file dialog could not be opened ({Error})",
+                     ErrorCodeName(opened.Error()));
+    }
+}
+
+void AssistantPanel::RemoveAttachment(usize index) noexcept {
+    if (index < selection_.Size()) {
+        static_cast<void>(selection_.TryRemoveAt(index));
+    } else if (Array<AgentChatAttachment>* const attached = Attached();
+               attached != nullptr && index - selection_.Size() < attached->Size()) {
+        static_cast<void>(attached->TryRemoveAt(index - selection_.Size()));
+    }
+
+    dirty_ = true;
+}
+
+bool AssistantPanel::PasteImage() noexcept {
+    return false;
+}
+
+void AssistantPanel::EditWaiting(uint64 number) noexcept {
+    AgentChat* const chat = Chat();
+    AgentChatWaiting taken(allocator_);
+    if (chat == nullptr || !chat->TakeWaiting(number, taken)) {
+        return;
+    }
+
+    // 쓰던 글이 있으면 그 앞에 넣는다.
+    AgentChatWaiting& draft = chat->Draft();
+    if (!draft.text.IsEmpty()) {
+        StringBuilder<512> both(allocator_);
+        both.Append(taken.text.View()).Append("\n").Append(draft.text.View());
+        parts_.Check(both.Status());
+        parts_.Check(taken.text.TryAssign(both.View()));
+    }
+
+    parts_.Check(CloneAll(draft.attachments.View(), allocator_, taken.attachments));
+    draft.text = Move(taken.text);
+    draft.attachments = Move(taken.attachments);
+    if (auto kept = parts_.Take(); !kept) {
+        Log::Warning(LogEditorAgent, "The message could not be edited ({Error})",
+                     ErrorCodeName(kept.Error()));
+    }
+
+    composer_->ReadDraft();
+    composer_->Focus();
+    dirty_ = true;
+}
+
+void AssistantPanel::RemoveWaiting(uint64 number) noexcept {
+    if (AgentChat* const chat = Chat(); chat != nullptr) {
+        AgentChatWaiting taken(allocator_);
+        static_cast<void>(chat->TakeWaiting(number, taken));
+    }
+}
+
+void AssistantPanel::SendWaiting() noexcept {
+    if (AgentChatSession* const session = args_.library.Current(); session != nullptr) {
+        args_.library.Continue(*session);
+        dirty_ = true;
+    }
+}
+
+void AssistantPanel::SearchMentions(StringView text, Array<AssistantMention>& out) noexcept {
+    attachments_.Search(text, AssistantMentionList::MaxShown, out);
+}
+
+void AssistantPanel::AddMention(const AssistantMention& mention) noexcept {
+    if (Array<AgentChatAttachment>* const attached = Attached(); attached != nullptr) {
+        static_cast<void>(mention.kind == AgentChatAttachmentKind::Asset
+                              ? attachments_.AddAsset(mention.path.View(), *attached)
+                              : attachments_.AddActor(mention.actor, *attached));
+        dirty_ = true;
+    }
+}
+
+StringView AssistantPanel::SentMessage(usize back) const noexcept {
+    const AgentChat* const chat = Chat();
+    if (chat == nullptr) {
+        return {};
+    }
+
+    const Span<const AgentChatEntry> entries = chat->Entries();
+    for (usize index = entries.Size(); index-- > 0;) {
+        if (entries[index].kind == AgentChatEntryKind::User && back-- == 0) {
+            return entries[index].text.View();
+        }
+    }
+
+    return {};
+}
+
+bool AssistantPanel::FocusRequest(uint32 user) noexcept {
+    ui::Application* const application = ui::Application::Find(*this);
+    for (const SharedPtr<AssistantRequestCard>& card : requests_) {
+        if (const SharedPtr<ui::Element> button = card->FirstButton();
+            button && application != nullptr) {
+            return static_cast<bool>(application->SetFocus(user, button));
+        }
+    }
+
+    return false;
+}
+
+} // namespace rocks::editor

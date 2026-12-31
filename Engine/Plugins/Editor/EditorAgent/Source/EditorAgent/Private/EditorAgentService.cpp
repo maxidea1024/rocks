@@ -194,6 +194,10 @@ void EditorAgentService::FollowProject() noexcept {
     }
 
     project_ = Move(project);
+    if (const SharedPtr<AssistantPanel> panel = panel_.Lock(); panel) {
+        panel->ForgetChats();
+    }
+
     library_.Load();
     // 목록을 읽은 뒤 에이전트를 다시 견준다.
     agentsRevision_ = 0;
@@ -311,6 +315,14 @@ void EditorAgentService::AllowProgram() noexcept {
     }
 }
 
+bool EditorAgentService::IsInstalled(const AgentChatAgent& agent) const noexcept {
+    String directory(allocator_);
+    String program(allocator_);
+    AgentChatProgramPlaces places(allocator_);
+    return ProjectDirectory(directory) && places.ReadFromSystem() &&
+           FindAgentOfCommandLine(agent.command.View(), directory.View(), places, program);
+}
+
 Result<SharedPtr<ui::Element>> EditorAgentService::MakePanel(const PanelContext& context) noexcept {
     using Made = Result<SharedPtr<ui::Element>>;
     if (!context.shaper) {
@@ -325,6 +337,8 @@ Result<SharedPtr<ui::Element>> EditorAgentService::MakePanel(const PanelContext&
                              .agents = agents_,
                              .preferences = preferences_,
                              .tools = tools_,
+                             .extensions = extensions_,
+                             .log = log_.Get(),
                              .platform = {.readClipboardText = &platform::ReadClipboardText,
                                           .writeClipboardText = &platform::WriteClipboardText}});
     if (!panel) {

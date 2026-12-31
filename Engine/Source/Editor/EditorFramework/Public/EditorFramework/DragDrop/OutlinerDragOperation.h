@@ -10,7 +10,7 @@ namespace rocks::editor {
 
 // Outliner 끌어 부모 바꾸기 연산이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.5절 세부 11
 // — UE FActorDragDropOp·FFolderDragDropOp): 끄는 Actor handle과 폴더 id들을 쥔다. 장식 글자·판정
-// 아이콘은 공용 바탕 EditorDragOperation이 한다.
+// 아이콘은 공용 바탕 EditorDragOperation이 한다. Outliner가 만들고, Actor를 받는 다른 패널도 읽는다.
 //
 // 사용 예(본체 — 트리 행 끌기 delegate):
 //   auto op = SharedPtr<OutlinerDragOperation>::TryMake(allocator, allocator, shaper);
@@ -19,7 +19,7 @@ namespace rocks::editor {
 //
 // 수명: Application이 끌기 동안 쥔다. handle은 복사해 둔다(끄는 사이 지워진 Actor는 판정이
 // 거부한다 — NotActor). UI 스레드 전용이다.
-class OutlinerDragOperation final : public EditorDragOperation {
+class ROCKS_EDITORFRAMEWORK_API OutlinerDragOperation final : public EditorDragOperation {
     ROCKS_UI_DRAG_OPERATION(OutlinerDragOperation, EditorDragOperation)
 
 public:

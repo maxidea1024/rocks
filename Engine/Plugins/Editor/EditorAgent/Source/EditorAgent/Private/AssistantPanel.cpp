@@ -1,0 +1,561 @@
+#include "AssistantPanel.h"
+
+#include "AssistantComposer.h"
+#include "AssistantMentionList.h"
+#include "AssistantRequestCard.h"
+#include "AssistantSetupCard.h"
+#include "AssistantSidebar.h"
+#include "AssistantStyle.h"
+#include "AssistantText.h"
+#include "AssistantTranscript.h"
+#include "AssistantWaitingList.h"
+#include "EditorAgentLog.h"
+#include "EditorAgentService.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <Core/Time/DateTime.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
+#include <EditorFramework/DragDrop/OutlinerDragOperation.h>
+#include <EditorFramework/Import/ImportFileDialog.h>
+#include <Localization/Loc.h>
+#include <ToolElements/Controls/InlineEditableText.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
+#include <UiCore/DragOperation.h>
+#include <UiCore/OsFileDragOperation.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks::editor {
+
+namespace {
+
+constexpr float ToggleSize = 28.0f;
+constexpr float TitleEdge = 7.0f;
+constexpr usize MaxTitleLetters = 120;
+constexpr float AsksGap = 10.0f;
+constexpr float FootGap = 10.0f;
+constexpr float StartGap = 18.0f;
+constexpr float MentionGap = 6.0f;
+constexpr float KeyRadius = 4.0f;
+constexpr Vec4 KeyPadding{5, 1, 5, 1};
+// 문맥이 이만큼 차면 알린다. 그 전에는 할 일이 없으므로 보이지 않는다.
+constexpr uint32 ContextWarningPercent = 80;
+
+Result<void> Place(const SharedPtr<ui::Element>& element, const ui::Geometry& geometry, Vec2 at,
+                   Vec2 size) noexcept {
+    if (!element || element->GetVisibility() == ui::Visibility::Collapsed) {
+        return Result<void>::Success();
+    }
+
+    const Vec2 room{math::Max(0.0f, size.x), math::Max(0.0f, size.y)};
+    return element->ArrangeIfNeeded(
+        geometry.MakeChild(room, {1, 0, 0, 1, at.x, at.y}, {}, {}));
+}
+
+void SetShown(const SharedPtr<ui::Element>& element, bool shows) noexcept {
+    element->SetVisibility(shows ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+}
+
+} // namespace
+
+AssistantPanel::AssistantPanel(const PanelContext& context, const Args& args) noexcept
+    : Element(context.allocator), allocator_(context.allocator), context_(context), args_(args),
+      parts_(context.allocator, context.shaper, args.platform), agent_(context.allocator),
+      view_{parts_, *this, {}},
+      attachments_(context.allocator, args.tools.Ids(), context.levels, context.assets,
+                   context.types),
+      navigator_(context, args.tools.Ids(), *this), requests_(context.allocator),
+      shownChat_(context.allocator), selection_(context.allocator) {
+}
+
+AssistantPanel::~AssistantPanel() noexcept = default;
+
+SharedPtr<ui::Element> AssistantPanel::MakeTitleBar() noexcept {
+    const Text toggleName = Loc("EditorAgent.Title.Chats", "Show or hide the chats");
+    toggleIcon_ = parts_.Icon(assistant_icons::SidebarOpen, AssistantStyle::IconSize,
+                              ui::ColorRef{ui::ColorSource::Foreground});
+    toggle_ = parts_.ButtonOf(toggleIcon_, AssistantStyle::PlainButton(AssistantStyle::ChipRadius),
+                              Delegate<void()>::CreateLambda([this]() noexcept {
+                                  ShowChats(!args_.preferences.ShowsChats());
+                              }));
+    parts_.Name(toggle_, toggleName);
+    parts_.ToolTip(toggle_, toggleName);
+    title_ = parts_.Make<ui::InlineEditableText>(parts_.Shaper(), parts_.GetPlatform());
+    contextUse_ = parts_.Label({}, AssistantStyle::Small(),
+                               AssistantStyle::Slot(ui::ThemeSlot::Warning));
+    auto row = parts_.Row();
+    const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
+    parts_.Add(row, toggle_, middle);
+    ui::StackSlot fill = ui::Fill(1);
+    fill.before = TitleEdge;
+    fill.after = TitleEdge;
+    parts_.Add(row, title_, fill);
+    // 비어 있어도 펼치기 단추만큼 자리를 두어 제목이 가운데에 온다.
+    parts_.Add(row, contextUse_, {.minSize = ToggleSize, .alignment = ui::StackAlignment::Center});
+    if (!parts_.IsGood()) {
+        return {};
+    }
+
+    toggle_->SetDesiredSize({ToggleSize, ToggleSize});
+    parts_.Check(title_->Initialize(
+        {.fontSize = AssistantStyle::BodySize,
+         .maximumLength = MaxTitleLetters,
+         .doubleSelectDelay = 0,
+         .onTextCommitted = Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
+             [this](StringView text, ui::TextCommitReason reason) noexcept {
+                 if (reason != ui::TextCommitReason::Cleared && text != title_->GetText()) {
+                     RenameChat(shownChat_.View(), text.TrimAscii());
+                 }
+             })}));
+    auto bar = parts_.Column();
+    parts_.Add(bar, row, ui::Fill(1));
+    parts_.Add(bar, parts_.Line());
+    return parts_.Box(ui::StyleBrush::Color(ui::ThemeSlot::Panel), {TitleEdge, 0, TitleEdge, 0},
+                      bar);
+}
+
+SharedPtr<ui::Element> AssistantPanel::MakeTip() noexcept {
+    // F1을 키 모양으로 그린다. 좁으면 글이 줄을 바꾸도록 키를 앞에 둔다.
+    auto key = parts_.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, KeyRadius),
+                          KeyPadding,
+                          parts_.Label(Loc("EditorAgent.Start.Key", "F1"), AssistantStyle::Small(),
+                                       ui::ColorRef{ui::ColorSource::Foreground}));
+    auto row = parts_.Row(TitleEdge);
+    parts_.Add(row, key, {.alignment = ui::StackAlignment::Start});
+    parts_.Add(row,
+               parts_.Paragraph(Loc("EditorAgent.Start.Tip",
+                                    "Press it while the mouse is over anything in the editor to "
+                                    "ask about it."),
+                                AssistantStyle::Small(), AssistantStyle::Dim()),
+               ui::Fill(1));
+    return row;
+}
+
+Result<void> AssistantPanel::Initialize() noexcept {
+    titleBar_ = MakeTitleBar();
+    sidebar_ = parts_.Make<AssistantSidebar>(parts_, args_.library, args_.agents,
+                                             static_cast<AssistantChatActions&>(*this));
+    transcript_ = parts_.Make<AssistantTranscript>(view_);
+    heading_ = parts_.Label(
+        Loc("EditorAgent.Start.Heading", "Let's get started"),
+        {.typeface = ui::Typeface::Medium, .size = AssistantStyle::HeadingSize},
+        AssistantStyle::Slot(ui::ThemeSlot::White));
+    tip_ = MakeTip();
+    setup_ = parts_.Make<AssistantSetupCard>(
+        parts_, static_cast<AssistantActions&>(*this),
+        AssistantSetupCard::Buttons{.allow = Delegate<void()>::CreateLambda([this]() noexcept {
+                                        args_.service.AllowProgram();
+                                        if (AgentChat* const chat = Chat(); chat != nullptr) {
+                                            chat->ClearProblem();
+                                            WarmUp();
+                                            Submit();
+                                        }
+                                    }),
+                                    .check = Delegate<void()>::CreateLambda([this]() noexcept {
+                                        if (AgentChat* const chat = Chat(); chat != nullptr) {
+                                            chat->ClearProblem();
+                                            WarmUp();
+                                        }
+                                    }),
+                                    .adopt = Delegate<void()>::CreateLambda([this]() noexcept {
+                                        if (AgentChatSession* const session =
+                                                args_.library.Current();
+                                            session != nullptr) {
+                                            args_.library.Adopt(*session);
+                                            dirty_ = true;
+                                        }
+                                    })});
+    waiting_ = parts_.Make<AssistantWaitingList>(parts_,
+                                                 static_cast<AssistantComposerActions&>(*this));
+    composer_ = parts_.Make<AssistantComposer>(parts_,
+                                               static_cast<AssistantComposerActions&>(*this));
+    asks_ = parts_.Column(AsksGap);
+    foot_ = parts_.Column(FootGap);
+    if (!parts_.IsGood()) {
+        return parts_.Take();
+    }
+
+    parts_.Check(sidebar_->Build());
+    parts_.Check(transcript_->Build());
+    parts_.Check(setup_->Build());
+    parts_.Check(waiting_->Build());
+    parts_.Check(composer_->Build());
+    parts_.Add(foot_, setup_);
+    parts_.Add(foot_, asks_);
+    parts_.Add(foot_, waiting_);
+    parts_.Add(foot_, composer_);
+    if (!parts_.IsGood()) {
+        return parts_.Take();
+    }
+
+    SetShown(asks_, false);
+    SetClipToBounds(true);
+    // 뒤의 것이 위에 그려진다. 좁을 때 옆줄이 대화를 덮는다.
+    const SharedPtr<ui::Element> layers[] = {transcript_, heading_,
+                                             tip_,        foot_,
+                                             composer_->Mentions(), titleBar_, sidebar_};
+    for (const SharedPtr<ui::Element>& layer : layers) {
+        parts_.Check(TryAddChild(layer));
+    }
+
+    return parts_.Take();
+}
+
+// ---- 맞추기 ----
+
+AgentChat* AssistantPanel::Chat() const noexcept {
+    AgentChatSession* const session = args_.library.Current();
+    return session != nullptr ? session->Chat() : nullptr;
+}
+
+uint64 AssistantPanel::Seen() const noexcept {
+    // 모두 커지기만 하는 수라 더해도 바뀐 것을 놓치지 않는다. 대화를 지우면 목록의 수가 커지지만
+    // 그 대화의 수가 빠지므로 목록의 수는 크게 센다.
+    uint64 seen = (args_.library.Revision() + args_.agents.Revision()) << 32;
+    for (const UniquePtr<AgentChatSession>& session : args_.library.Chats()) {
+        seen += session->Chat() != nullptr ? session->Chat()->Revision() : 0;
+    }
+
+    return seen;
+}
+
+bool AssistantPanel::NeedsRefresh() const noexcept {
+    return dirty_ || Seen() != seen_ ||
+           args_.preferences.AttachesSelection() != attachesSelection_ ||
+           (attachesSelection_ && attachments_.SelectionSerial() != selectionSeen_);
+}
+
+void AssistantPanel::ForgetChats() noexcept {
+    if (composer_) {
+        composer_->ForgetChat();
+    }
+
+    dirty_ = true;
+}
+
+void AssistantPanel::ReadSelection() noexcept {
+    const bool attaches = args_.preferences.AttachesSelection();
+    const uint64 serial = attachments_.SelectionSerial();
+    if (attaches == attachesSelection_ && serial == selectionSeen_) {
+        return;
+    }
+
+    attachesSelection_ = attaches;
+    selectionSeen_ = serial;
+    selection_.Clear();
+    if (attaches) {
+        attachments_.AddSelection(selection_);
+    }
+}
+
+void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
+    const StringView id = session != nullptr ? session->Record().id.View() : StringView();
+    const StringView agent =
+        session != nullptr ? session->Record().agent.View() : args_.library.Agent();
+    if (opened_ && id == shownChat_.View() && agent == agent_.View()) {
+        return;
+    }
+
+    const bool another = !opened_ || id != shownChat_.View();
+    opened_ = true;
+    parts_.Check(shownChat_.TryAssign(id));
+    parts_.Check(agent_.TryAssign(agent));
+    view_.agent = agent_.View();
+    // 에이전트의 이름이 든 카드들도 다시 만든다.
+    transcript_->Clear();
+    while (asks_->ChildCount() > 0) {
+        asks_->RemoveSlot(*asks_->ChildAt(asks_->ChildCount() - 1));
+    }
+
+    requests_.Clear();
+    if (another) {
+        composer_->ReadDraft();
+        warmed_ = false;
+    }
+}
+
+void AssistantPanel::ShowTitle(const AgentChatSession* session) noexcept {
+    const bool shows = args_.preferences.ShowsChats();
+    parts_.SetIcon(toggleIcon_,
+                   shows ? assistant_icons::SidebarClose : assistant_icons::SidebarOpen,
+                   AssistantStyle::IconSize, ui::ColorRef{ui::ColorSource::Foreground});
+    if (title_->IsInEditMode()) {
+        return;
+    }
+
+    String said(allocator_);
+    if (session != nullptr) {
+        parts_.Check(ResolveDisplayText(AssistantText::ChatTitle(*session), said));
+    }
+
+    if (said.View() != title_->GetText()) {
+        parts_.Check(title_->SetText(said.View()));
+    }
+
+    title_->SetReadOnly(session == nullptr);
+    parts_.Check(title_->Label()->SetWrapping(0, shows ? text::TextAlignment::Left
+                                                       : text::TextAlignment::Center));
+}
+
+void AssistantPanel::ShowContext(const AgentChat* chat) noexcept {
+    const uint64 size = chat != nullptr ? chat->ContextSize() : 0;
+    const uint32 percent =
+        size > 0 ? static_cast<uint32>(math::Min<uint64>(100, chat->ContextUsed() * 100 / size))
+                 : 0;
+    const uint32 shown = percent >= ContextWarningPercent ? percent : 0;
+    if (shown == shownContext_) {
+        return;
+    }
+
+    shownContext_ = shown;
+    if (shown == 0) {
+        parts_.SetText(contextUse_, {}, AssistantStyle::Small());
+        return;
+    }
+
+    parts_.SetText(contextUse_,
+                   Text::Format(Loc("EditorAgent.Title.Context", "{Percent}% full"),
+                                {{"Percent", Text::Integer(shown)}}),
+                   AssistantStyle::Small());
+    parts_.ToolTip(contextUse_,
+                   Loc("EditorAgent.Title.ContextTip",
+                       "How much of the chat the agent can still remember. When it is full the "
+                       "agent shortens the older part. A new chat starts empty."));
+}
+
+void AssistantPanel::ShowRequests(const AgentChat* chat) noexcept {
+    const Span<const AgentChatRequest> wanted =
+        chat != nullptr ? chat->Requests() : Span<const AgentChatRequest>();
+    for (usize index = requests_.Size(); index-- > 0;) {
+        bool open = false;
+        for (const AgentChatRequest& request : wanted) {
+            open = open || request.number == requests_[index]->Request();
+        }
+
+        if (!open) {
+            asks_->RemoveSlot(*requests_[index]);
+            static_cast<void>(requests_.TryRemoveAt(index));
+        }
+    }
+
+    for (const AgentChatRequest& request : wanted) {
+        bool shown = false;
+        for (const SharedPtr<AssistantRequestCard>& card : requests_) {
+            shown = shown || card->Request() == request.number;
+        }
+
+        if (shown) {
+            continue;
+        }
+
+        auto card = parts_.Make<AssistantRequestCard>(view_, request.number);
+        if (card) {
+            parts_.Check(card->Build());
+            parts_.Add(asks_, card);
+            parts_.Check(requests_.TryPushBack(card));
+        }
+    }
+
+    for (const SharedPtr<AssistantRequestCard>& card : requests_) {
+        parts_.Check(card->Refresh(*chat));
+    }
+
+    SetShown(asks_, !requests_.IsEmpty());
+}
+
+void AssistantPanel::WarmUp() noexcept {
+    const AgentChatSession* const session = args_.library.Current();
+    if (session != nullptr && session->Chat() != nullptr &&
+        session->Chat()->Problem() == AgentChatProblem::None) {
+        warmed_ = true;
+        args_.library.WarmUp();
+    }
+
+    dirty_ = true;
+}
+
+void AssistantPanel::Refresh() noexcept {
+    if (!sidebar_ || !NeedsRefresh()) {
+        return;
+    }
+
+    dirty_ = false;
+    AgentChatSession* const session = args_.library.Current();
+    AgentChat* const chat = session != nullptr ? session->Chat() : nullptr;
+    ShowChat(session);
+    ReadSelection();
+    // 화면에 붙어 있을 때만 본 것이고, 볼 때만 프로그램을 미리 띄운다.
+    if (chat != nullptr && ui::Application::Find(*this) != nullptr) {
+        chat->MarkSeen();
+        if (!warmed_ && !session->IsSaved()) {
+            warmed_ = true;
+            args_.library.WarmUp();
+        }
+    }
+
+    const AgentChatAccess access = session != nullptr ? session->Access() : AgentChatAccess::Open;
+    const bool fresh = chat == nullptr || chat->Entries().IsEmpty();
+    fresh_ = fresh;
+    SetShown(transcript_, !fresh);
+    SetShown(heading_, fresh);
+    SetShown(tip_, fresh);
+    ShowTitle(session);
+    ShowContext(chat);
+    parts_.Check(sidebar_->Refresh(!args_.preferences.ShowsChats(), DateTime::UtcNow()));
+    if (!fresh) {
+        parts_.Check(transcript_->Refresh(*chat));
+    }
+
+    const AgentChatProblem problem = chat != nullptr ? chat->Problem() : AgentChatProblem::None;
+    parts_.Check(setup_->Refresh(
+        {.problem = problem,
+         .access = access,
+         .agent = agent_.View(),
+         .chosen = args_.library.Agent(),
+         .detail = problem == AgentChatProblem::NotInstalled
+                       ? AgentChatSelection::InstallHelp(agent_.View())
+                   : problem == AgentChatProblem::NotAllowed ? chat->ProgramShown()
+                                                             : StringView()}));
+    ShowRequests(chat);
+    parts_.Check(waiting_->Refresh(
+        chat, chat != nullptr && !chat->IsWorking() && !session->mayContinue));
+    parts_.Check(composer_->Refresh({.chat = chat,
+                                     .selection = selection_.View(),
+                                     .sendKey = args_.preferences.SendKey(),
+                                     .open = chat != nullptr && access == AgentChatAccess::Open,
+                                     .fresh = fresh}));
+    seen_ = Seen();
+    InvalidateArrangement();
+    if (auto drawn = parts_.Take(); !drawn) {
+        Log::Error(LogEditorAgent, "The Assistant window could not be updated ({Error})",
+                   ErrorCodeName(drawn.Error()));
+    }
+}
+
+// ---- 배치 ----
+
+Vec2 AssistantPanel::ComputeDesiredSize(float) const noexcept {
+    return {AssistantStyle::MinChatWidth, AssistantStyle::MinChatWidth};
+}
+
+bool AssistantPanel::Covers() const noexcept {
+    return args_.preferences.ShowsChats() &&
+           GetGeometry().size.x < AssistantStyle::SidebarWidth + AssistantStyle::MinChatWidth;
+}
+
+Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (!sidebar_) {
+        return Result<void>::Success();
+    }
+
+    const Vec2 size = geometry.size;
+    const bool shows = args_.preferences.ShowsChats();
+    // 옆줄이 덮어도 닫는 단추는 보여야 한다.
+    const float sideWidth =
+        shows ? math::Min(AssistantStyle::SidebarWidth, size.x - AssistantStyle::TitleHeight)
+              : AssistantStyle::RailWidth;
+    const float left = Covers() ? AssistantStyle::RailWidth : sideWidth;
+    const float top = AssistantStyle::TitleHeight;
+    const float width = math::Max(0.0f, size.x - left);
+    const float height = math::Max(0.0f, size.y - top);
+    const float column = math::Max(
+        0.0f, math::Min(width, AssistantStyle::MaxColumnWidth) - AssistantStyle::ChatMargin * 2);
+    const float columnLeft = left + (width - column) * 0.5f;
+
+    Result<void> placed = Place(sidebar_, geometry, {0, 0}, {sideWidth, size.y});
+    if (placed) {
+        placed = Place(titleBar_, geometry, {sideWidth, 0}, {size.x - sideWidth, top});
+    }
+
+    const float footHeight = foot_->MeasureForWidth(column).y;
+    float footTop = size.y - footHeight - AssistantStyle::ChatMargin;
+    if (fresh_) {
+        const Vec2 heading = heading_->GetDesiredSize();
+        const float tipHeight = tip_->MeasureForWidth(column).y;
+        const float total = heading.y + footHeight + tipHeight + StartGap * 2;
+        const float start = top + math::Max(AssistantStyle::ChatMargin, (height - total) * 0.5f);
+        footTop = start + heading.y + StartGap;
+        if (placed) {
+            placed = Place(heading_, geometry,
+                           {left + math::Max(0.0f, (width - heading.x) * 0.5f), start},
+                           {math::Min(heading.x, width), heading.y});
+        }
+
+        if (placed) {
+            placed = Place(tip_, geometry, {columnLeft, footTop + footHeight + StartGap},
+                           {column, tipHeight});
+        }
+    } else if (placed) {
+        placed = Place(transcript_, geometry, {left, top},
+                       {width, footTop - top - AssistantStyle::ChatMargin * 0.5f});
+    }
+
+    if (placed) {
+        placed = Place(foot_, geometry, {columnLeft, footTop}, {column, footHeight});
+    }
+
+    if (!placed) {
+        return placed;
+    }
+
+    const SharedPtr<AssistantMentionList>& mentions = composer_->Mentions();
+    const float mentionHeight = mentions->GetDesiredSize().y;
+    const float composerTop = footTop + footHeight - composer_->GetGeometry().size.y;
+    // 위에 자리가 없으면(시작 화면) 입력 칸 아래에 놓는다.
+    const float above = composerTop - MentionGap - mentionHeight;
+    const float mentionTop = above >= top ? above : footTop + footHeight + MentionGap;
+    return Place(mentions, geometry, {columnLeft, mentionTop}, {column, mentionHeight});
+}
+
+// ---- 끌어 놓기 ----
+
+ui::DragOverReply AssistantPanel::OnDragOver(const ui::DragEvent& event) noexcept {
+    const ui::DragOperation* const drag = event.operation.Get();
+    if (Attached() == nullptr || drag == nullptr) {
+        return ui::DragOverReply::Unhandled;
+    }
+
+    return drag->IsA<AssetDragOperation>() || drag->IsA<OutlinerDragOperation>() ||
+                   drag->IsA<ui::OsFileDragOperation>()
+               ? ui::DragOverReply::Accept
+               : ui::DragOverReply::Unhandled;
+}
+
+bool AssistantPanel::OnDrop(const ui::DragEvent& event) noexcept {
+    Array<AgentChatAttachment>* const attached = Attached();
+    ui::DragOperation* const drag = event.operation.Get();
+    if (attached == nullptr || drag == nullptr) {
+        return false;
+    }
+
+    if (const auto* assets = ui::DragOperationCast<AssetDragOperation>(drag)) {
+        for (const StringView path : assets->Paths()) {
+            static_cast<void>(attachments_.AddAsset(path, *attached));
+        }
+    } else if (const auto* actors = ui::DragOperationCast<OutlinerDragOperation>(drag)) {
+        for (const ObjectHandle actor : actors->Actors()) {
+            static_cast<void>(attachments_.AddActor(actor, *attached));
+        }
+    } else if (const auto* files = ui::DragOperationCast<ui::OsFileDragOperation>(drag)) {
+        for (const String& path : files->Paths()) {
+            static_cast<void>(attachments_.AddFile(path.View(), *attached));
+        }
+    } else {
+        return false;
+    }
+
+    dirty_ = true;
+    composer_->Focus();
+    return true;
+}
+
+} // namespace rocks::editor

@@ -37,6 +37,8 @@ struct AssistantStyle {
 
     // ---- 대화 ----
     static constexpr float TitleHeight = 42.0f;
+    // 넓은 창에서 글줄이 너무 길어지지 않게 하는 폭이다. 남는 자리는 양쪽에 나눈다.
+    static constexpr float MaxColumnWidth = 860.0f;
     static constexpr float ChatMargin = 18.0f;
     static constexpr float BlockGap = 18.0f;
     static constexpr float TurnGap = 34.0f;

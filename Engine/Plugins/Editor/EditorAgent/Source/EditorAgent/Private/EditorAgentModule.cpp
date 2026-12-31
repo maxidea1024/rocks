@@ -3,9 +3,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "EditorAgentService.h"
-
+#include "AssistantPanelId.h"
+#include "AssistantStyle.h"
 #include "EditorAgentLog.h"
+#include "EditorAgentService.h"
 
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
@@ -29,7 +30,7 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView AgentModuleName = "EditorAgent";
-constexpr StringView AgentToolsSection = "EditorAgent";
+constexpr StringView AgentWindowSection = "EditorAgent";
 constexpr Vec2 AgentPanelWindowSize{480, 720};
 // 기본 배치에서 오른쪽 기둥이 차지할 몫이다.
 constexpr float AgentPanelShare = 0.3f;
@@ -79,7 +80,7 @@ public:
         }
 
         if (!shown) {
-            Log::Error(LogEditorAgent, "The AI Agent panel could not be registered ({Error})",
+            Log::Error(LogEditorAgent, "The Assistant window could not be registered ({Error})",
                        ErrorCodeName(shown.Error()));
             Shutdown();
         }
@@ -97,8 +98,8 @@ public:
 private:
     Result<void> RegisterPanel(ModuleStartContext& context) noexcept {
         auto panel = shell_->Extensions().RegisterPanel(
-            {.panel = {.id = AgentChatPanelId,
-                       .displayName = AgentChatPanelName,
+            {.panel = {.id = AssistantPanelId,
+                       .displayName = AssistantPanelName,
                        .owner = AgentModuleName,
                        .makeContent = PanelContentFactory::CreateRaw(
                            service_.Get(), &EditorAgentService::MakePanel),
@@ -122,26 +123,25 @@ private:
 
         menus_ = Move(owner.Value());
         auto section = shell_->Menus().AddSection(
-            menus_, ShellToolsMenuName,
-            {.name = AgentToolsSection, .heading = Loc("EditorAgent.Menu.Section", "AI")});
+            menus_, ShellWindowMenuName,
+            {.name = AgentWindowSection, .heading = Loc("EditorAgent.Menu.Section", "AI")});
         if (!section) {
             return section;
         }
 
         return shell_->Menus().AddEntry(
-            menus_, ShellToolsMenuName, AgentToolsSection,
+            menus_, ShellWindowMenuName, AgentWindowSection,
             {.kind = MenuEntryKind::Action,
-             .name = AgentChatPanelId,
-             .label = AgentChatPanelName,
+             .name = AssistantPanelId,
+             .label = AssistantPanelName,
              .action = {.execute = Delegate<void()>::CreateRaw(this, &EditorAgentModule::OpenPanel),
                         .toolTip = Loc("EditorAgent.Menu.OpenToolTip",
-                                       "Chat with an AI agent that sees and edits the open "
-                                       "level")}});
+                                       "Ask an AI agent that sees and edits the open level")}});
     }
 
     void OpenPanel() noexcept {
-        if (auto opened = shell_->Extensions().OpenPanel(AgentChatPanelId); !opened) {
-            Log::Warning(LogEditorAgent, "The AI Agent panel could not be opened ({Error})",
+        if (auto opened = shell_->Extensions().OpenPanel(AssistantPanelId); !opened) {
+            Log::Warning(LogEditorAgent, "The Assistant window could not be opened ({Error})",
                          ErrorCodeName(opened.Error()));
         }
     }

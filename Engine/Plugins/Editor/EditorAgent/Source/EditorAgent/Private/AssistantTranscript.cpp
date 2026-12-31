@@ -17,6 +17,7 @@
 #include <UiCore/Geometry.h>
 #include <UiCore/SlotPlacement.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Scrolling/ScrollView.h>
@@ -63,7 +64,7 @@ Result<void> AssistantTranscript::Build() noexcept {
     parts.Add(column, earlier_, {.alignment = ui::StackAlignment::Center});
     parts.Add(column, list_);
     parts.Add(column, working_);
-    auto padded = parts.Pad(ListPadding, column);
+    padded_ = parts.Pad(ListPadding, column);
     auto toEnd = parts.ButtonOf(
         parts.Icon(assistant_icons::ToEnd, AssistantStyle::IconSize,
                    ui::ColorRef{ui::ColorSource::Foreground}),
@@ -86,7 +87,7 @@ Result<void> AssistantTranscript::Build() noexcept {
     scroll_->SetClipToBounds(true);
     scroll_->SetOnUserScrolled(
         Delegate<void(float)>::CreateRaw(this, &AssistantTranscript::OnScrolled));
-    parts.Check(scroll_->TryAddChild(padded));
+    parts.Check(scroll_->TryAddChild(padded_));
     parts.Check(root_->TryAddSlot(scroll_, 0));
     parts.Check(root_->TryAddSlot(toEnd_, 1));
     parts.Check(TryAddChild(root_));
@@ -315,6 +316,18 @@ Result<void> AssistantTranscript::Arrange(const ui::Geometry& geometry) noexcept
     SetGeometry(geometry);
     if (!root_) {
         return Result<void>::Success();
+    }
+
+    // 스크롤 막대는 창 끝에 두고 글만 가운데로 모은다.
+    const float side = math::Max(0.0f, (geometry.size.x - AssistantStyle::MaxColumnWidth) * 0.5f);
+    if (side != side_) {
+        auto moved = padded_->SetPadding(
+            {ListPadding.x + side, ListPadding.y, ListPadding.z + side, ListPadding.w});
+        if (!moved) {
+            return moved;
+        }
+
+        side_ = side;
     }
 
     auto arranged = root_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));

@@ -4,14 +4,56 @@
 #include "AgentChatPreferences.h"
 #include "AgentChatSelection.h"
 #include "AgentTools.h"
+#include "AssistantActions.h"
+#include "AssistantAttachments.h"
+#include "AssistantBlock.h"
+#include "AssistantChatActions.h"
+#include "AssistantComposerActions.h"
+#include "AssistantNavigator.h"
+#include "AssistantParts.h"
 
+#include <Core/Containers/Array.h>
+#include <Core/Diagnostics/RingLogSink.h>
+#include <Core/Memory/SharedPtr.h>
 #include <EditorFramework/Panels/PanelContext.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 
+namespace rocks::ui {
+
+class Button;
+class Frame;
+class InlineEditableText;
+class MessageDialog;
+class TextLabel;
+class VerticalStack;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
+
+class AssistantComposer;
+class AssistantRequestCard;
+class AssistantSetupCard;
+class AssistantSidebar;
+class AssistantTranscript;
+class AssistantWaitingList;
 class EditorAgentService;
-class AssistantPanel : public ui::Element {
+class ImportFileDialog;
+class ShellExtensions;
+
+// Assistant 창이다(Docs/Design/EditorAgent 1장). 옆줄, 제목 줄, 대화, 입력 칸을 놓고 그 단추들이
+// 시키는 일을 한다. 대화는 AgentChatLibrary에 있으므로 창을 닫았다 열어도 이어진다.
+//
+// 단추를 누른 자리에서는 화면을 다시 만들지 않는다. 대화만 바꾸고 다음 프레임의 Refresh가 맞춘다.
+//
+// 게임 스레드 전용이다. Args와 context의 것들은 이 요소보다 오래 산다.
+class AssistantPanel final : public ui::Element,
+                             private AssistantActions,
+                             private AssistantChatActions,
+                             private AssistantComposerActions {
+    ROCKS_UI_ELEMENT(AssistantPanel, Element)
+
 public:
     struct Args {
         EditorAgentService& service;
@@ -19,11 +61,176 @@ public:
         AgentChatSelection& agents;
         AgentChatPreferences& preferences;
         AgentTools& tools;
+        ShellExtensions& extensions;
+        // 붙일 로그다. 없으면 nullptr이다.
+        RingLogSink* log = nullptr;
         ui::Platform platform;
     };
+
     AssistantPanel(const PanelContext& context, const Args& args) noexcept;
+    ~AssistantPanel() noexcept override;
+
+    // 한 번만 부른다. 실패는 할당 오류다.
     Result<void> Initialize() noexcept;
+    // 바뀐 것을 화면에 맞춘다. 프레임마다 부른다.
     void Refresh() noexcept;
     bool NeedsRefresh() const noexcept;
+    // 대화 목록을 새로 읽기 전에 부른다. 다음 Refresh까지 대화를 읽지 않는다.
+    void ForgetChats() noexcept;
+
+    // 입력 칸에 초점을 준다.
+    void Focus() noexcept;
+    // 지금 고른 것이나 마지막 오류를 붙인다. 다른 화면의 Ask Assistant가 부른다.
+    void AttachActors(Span<const ObjectHandle> actors) noexcept;
+    void AttachLog() noexcept;
+
+    // 시험이 본다.
+    AssistantSidebar& Sidebar() const noexcept {
+        return *sidebar_;
+    }
+
+    AssistantTranscript& Transcript() const noexcept {
+        return *transcript_;
+    }
+
+    AssistantComposer& Composer() const noexcept {
+        return *composer_;
+    }
+
+    AssistantSetupCard& Setup() const noexcept {
+        return *setup_;
+    }
+
+    Span<const SharedPtr<AssistantRequestCard>> Requests() const noexcept {
+        return requests_.View();
+    }
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
+    bool OnDrop(const ui::DragEvent& event) noexcept override;
+
+private:
+    // ---- 짓기와 맞추기 ----
+
+    SharedPtr<ui::Element> MakeTitleBar() noexcept;
+    SharedPtr<ui::Element> MakeTip() noexcept;
+    // 옆줄이 대화를 밀 자리가 없어 그 위에 겹치는지다.
+    bool Covers() const noexcept;
+    void ShowChat(const AgentChatSession* session) noexcept;
+    void ShowTitle(const AgentChatSession* session) noexcept;
+    void ShowContext(const AgentChat* chat) noexcept;
+    void ShowRequests(const AgentChat* chat) noexcept;
+    void ReadSelection() noexcept;
+    void WarmUp() noexcept;
+    // 화면에 영향을 주는 것들의 수를 더한 것이다.
+    uint64 Seen() const noexcept;
+    AgentChat* Chat() const noexcept;
+    AgentChatSession* Find(StringView id) const noexcept;
+    const AgentChatEntry* SaidIn(uint64 turn) const noexcept;
+    // 쓰던 말의 붙인 것이다. 대화가 없으면 nullptr이다.
+    Array<AgentChatAttachment>* Attached() noexcept;
+    void Ask(Text&& title, Text&& message, Delegate<void()>&& confirmed) noexcept;
+    void PickFiles() noexcept;
+    void OpenSettingsPage() noexcept;
+
+    // ---- AssistantActions ----
+
+    void SetFold(uint64 entry, AgentChatFold fold) noexcept override;
+    void SetCardFold(uint64 entry, AgentChatFold fold) noexcept override;
+    void Answer(uint64 request, usize answer, StringView note) noexcept override;
+    void SetQuestionAnswer(uint64 request, usize question, StringView text) noexcept override;
+    void Copy(StringView text) noexcept override;
+    void CopyAnswer(uint64 turn) noexcept override;
+    void EditMessage(uint64 entry) noexcept override;
+    void Retry(uint64 turn, bool undoFirst) noexcept override;
+    bool CanRetry(uint64 turn) const noexcept override;
+    bool HasUndoableChanges(uint64 turn) const noexcept override;
+    void UndoChanges(uint64 entry) noexcept override;
+    bool CanUndoChanges(uint64 entry) const noexcept override;
+    void RevertFile(uint64 entry, usize file) noexcept override;
+    bool CanRevertFile(uint64 entry, usize file) const noexcept override;
+    void ShowObject(uint32 id) noexcept override;
+    void OpenFile(StringView path) noexcept override;
+    void OpenLink(StringView href) noexcept override;
+    void RefreshSoon() noexcept override;
+    void Reconnect() noexcept override;
+    void OpenLog() noexcept override;
+    void OpenSettings() noexcept override;
+
+    // ---- AssistantChatActions ----
+
+    void ShowChats(bool shows) noexcept override;
+    void NewChat() noexcept override;
+    void OpenChat(StringView id) noexcept override;
+    void RenameChat(StringView id, StringView title) noexcept override;
+    void PinChat(StringView id, bool pinned) noexcept override;
+    void CopyChat(StringView id) noexcept override;
+    void DeleteChat(StringView id) noexcept override;
+    void ChooseAgent(usize index) noexcept override;
+    bool IsInstalled(usize index) const noexcept override;
+    void OpenAgentSettings() noexcept override;
+    void RefreshChats() noexcept override;
+
+    // ---- AssistantComposerActions ----
+
+    void Submit() noexcept override;
+    void StopWork() noexcept override;
+    void DraftChanged(StringView text) noexcept override;
+    void ChooseOption(StringView option, StringView value) noexcept override;
+    Result<void> FillAttachMenu(ui::MenuBuilder& menu) noexcept override;
+    void RemoveAttachment(usize index) noexcept override;
+    bool PasteImage() noexcept override;
+    void EditWaiting(uint64 number) noexcept override;
+    void RemoveWaiting(uint64 number) noexcept override;
+    void SendWaiting() noexcept override;
+    void SearchMentions(StringView text, Array<AssistantMention>& out) noexcept override;
+    void AddMention(const AssistantMention& mention) noexcept override;
+    StringView SentMessage(usize back) const noexcept override;
+    bool FocusRequest(uint32 user) noexcept override;
+
+    Allocator& allocator_;
+    PanelContext context_;
+    Args args_;
+    AssistantParts parts_;
+    // 보이는 대화의 에이전트 이름이다. view_가 가리킨다.
+    String agent_;
+    AssistantView view_;
+    AssistantAttachments attachments_;
+    AssistantNavigator navigator_;
+
+    SharedPtr<ui::Element> titleBar_;
+    SharedPtr<ui::Button> toggle_;
+    SharedPtr<ui::Frame> toggleIcon_;
+    SharedPtr<ui::InlineEditableText> title_;
+    SharedPtr<ui::TextLabel> contextUse_;
+    SharedPtr<AssistantSidebar> sidebar_;
+    SharedPtr<AssistantTranscript> transcript_;
+    SharedPtr<ui::Element> heading_;
+    SharedPtr<ui::Element> tip_;
+    SharedPtr<ui::VerticalStack> foot_;
+    SharedPtr<AssistantSetupCard> setup_;
+    SharedPtr<ui::VerticalStack> asks_;
+    SharedPtr<AssistantWaitingList> waiting_;
+    SharedPtr<AssistantComposer> composer_;
+    Array<SharedPtr<AssistantRequestCard>> requests_;
+    SharedPtr<ui::MessageDialog> question_;
+    SharedPtr<ImportFileDialog> files_;
+
+    // 보이는 대화다(AgentChatRecord::id).
+    String shownChat_;
+    // 보낼 때 저절로 붙는 것이다.
+    Array<AgentChatAttachment> selection_;
+    uint64 selectionSeen_ = 0;
+    uint64 seen_ = 0;
+    float footHeight_ = 0;
+    uint32 shownContext_ = 0;
+    bool attachesSelection_ = false;
+    bool dirty_ = true;
+    bool fresh_ = true;
+    // 이 대화의 프로그램을 미리 띄워 본 뒤다.
+    bool warmed_ = false;
+    bool opened_ = false;
 };
+
 } // namespace rocks::editor

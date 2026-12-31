@@ -8,6 +8,7 @@
 
 namespace rocks::ui {
 
+class Frame;
 class Overlay;
 class ScrollView;
 
@@ -93,12 +94,14 @@ private:
     usize limit_ = BlockStep;
     SharedPtr<ui::Overlay> root_;
     SharedPtr<ui::ScrollView> scroll_;
+    SharedPtr<ui::Frame> padded_;
     SharedPtr<ui::VerticalStack> list_;
     SharedPtr<ui::Element> earlier_;
     SharedPtr<AssistantWorking> working_;
     SharedPtr<ui::Element> toEnd_;
     // 앞을 더 만든 뒤 보던 자리를 지킨다: 끝에서의 거리와 남은 배치 수다.
     float keptFromEnd_ = 0;
+    float side_ = 0;
     uint32 keeps_ = 0;
     bool follows_ = true;
 };

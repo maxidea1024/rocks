@@ -31,6 +31,8 @@ constexpr float CardGap = 9.0f;
 constexpr float HeadGap = 9.0f;
 constexpr Vec2 ButtonGap{6, 6};
 constexpr float DetailRadius = 6.0f;
+constexpr float DetailGap = 8.0f;
+constexpr float MaxDetailHeight = 260.0f;
 constexpr Vec4 DetailPadding{8, 6, 8, 6};
 constexpr usize MaxShownBytes = usize{8} << 10;
 constexpr float ChoiceRadius = 6.0f;
@@ -121,8 +123,17 @@ Result<void> AssistantRequestCard::Refresh(const AgentChat& chat) noexcept {
 }
 
 void AssistantRequestCard::AddDetail(const AgentChatRequest& request,
-                                     const SharedPtr<ui::VerticalStack>& column) noexcept {
+                                     const SharedPtr<ui::VerticalStack>& card) noexcept {
     AssistantParts& parts = view_.parts;
+    // 긴 내용은 안에서 스크롤한다. 답하는 단추가 창 밖으로 밀리면 안 된다.
+    auto column = parts.Column(DetailGap);
+    auto scroll = parts.Make<ui::ScrollView>();
+    if (scroll) {
+        scroll->SetClipToBounds(true);
+        parts.Check(scroll->TryAddChild(column));
+        parts.Add(card, scroll, {.maxSize = MaxDetailHeight});
+    }
+
     for (const AgentChatFileChange& change : request.files) {
         auto diff = parts.Make<AssistantDiffView>(view_);
         if (diff) {
