@@ -260,7 +260,11 @@ internal static class ThirdPartyKindTests
             });
             NoFailures(PolicyChecks.ThirdParty(fixture.Root));
             Verify.That(ThirdPartyManifest.Read(fixture.FilePath(BinaryLibrary)).Binary!.Host("windows-x64").Files[0] is
-                { Path: "redist/Fake/fake.dll", Role: ThirdPartyFileRole.Redist }, "redist file of a built binary was not read");
+            { Path: "redist/Fake/fake.dll", Role: ThirdPartyFileRole.Redist }, "redist file of a built binary was not read");
+            // 재배포만 하는 라이브러리는 우리가 빌드했어도 셰이더 도구가 아니다(예: CEF).
+            Verify.That(!ThirdPartyManifest.Read(fixture.FilePath(BinaryLibrary)).IsShaderTool &&
+                        !ShaderToolTableSource.Generate(fixture.Root, "windows-x64").Contains("FakeTool", StringComparison.Ordinal),
+                "a redistributable binary is not a shader tool");
         }
 
         // 정책 음성 대조(파일).
@@ -383,6 +387,15 @@ internal static class ThirdPartyKindTests
                         systemHost.Files.All(file => file.Sha256 is null && file.Role == ThirdPartyFileRole.Tool),
                 "system binary fields were not read");
             Verify.Throws<FormatException>(() => system.Binary.Host("windows-x64"));
+        }
+
+        // 다른 호스트에만 있는 도구도 표에는 들어간다(파일 목록만 빈다).
+        using (TemporaryDirectory fixture = new())
+        {
+            WriteManifestNode(fixture, SystemLibrary, SystemManifest());
+            ThirdPartyManifest system = ThirdPartyManifest.Read(fixture.FilePath(SystemLibrary));
+            Verify.That(system.IsShaderTool && ShaderToolTableSource.Generate(fixture.Root, "windows-x64").Contains(system.Name, StringComparison.Ordinal),
+                "a tool of another host must stay in the shader tool table");
         }
 
         foreach ((string label, Action<JsonObject> change) in new (string, Action<JsonObject>)[]

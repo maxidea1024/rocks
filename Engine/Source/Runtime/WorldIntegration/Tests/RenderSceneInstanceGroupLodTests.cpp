@@ -306,7 +306,12 @@ TEST(WorldIntegration_GroupLodsForcedLodSwapsTheInstance) {
 TEST(WorldIntegration_GroupLodsListComesWithTheSwap) {
     GroupLodRig rig;
     REQUIRE(rig.ShowGroup() && rig.SetMinimum(1));
-    CHECK(rig.RequestsPrepare());
+    // 새 메시를 준비하는 동안에는 앞 목록으로 그린다. 새 목록은 행의 메시로 시작하지 않는다.
+    RenderSceneFrame preparing;
+    REQUIRE(rig.ViewFrame(preparing));
+    CHECK(KeepsInstances(preparing) && Changes(preparing).meshPrepares.Size() == 1 &&
+          Changes(preparing).instanceLods.IsEmpty());
+    rig.connection->Commit(true);
     for (const bool accepted : {false, true}) {
         RenderSceneFrame frame;
         REQUIRE(rig.ViewFrame(frame));

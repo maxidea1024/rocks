@@ -47,7 +47,7 @@ float PolyteVoxelViewDepthPixel(PolyteVoxelViewVaryings varyings) : SV_Depth {
 
 EditorHitProxyTargets PolyteVoxelHitProxyPixel(PolyteVoxelViewVaryings varyings, out float depth : SV_Depth) {
     depth = PolyteVoxelViewDepth(varyings);
-    return EditorHitProxyOutput(varyings.list.source.y, varyings.list.source.z + 1u);
+    return EditorHitProxyOutput(varyings.list.source.y, varyings.list.source.z + 1u, 0u);
 }
 
 float4 PolyteVoxelEditorSelectionPixel(PolyteVoxelViewVaryings varyings, out float depth : SV_Depth) : SV_Target0 {

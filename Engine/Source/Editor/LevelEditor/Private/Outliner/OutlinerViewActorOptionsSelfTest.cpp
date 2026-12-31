@@ -41,8 +41,8 @@ constexpr StringView ActorOptionsSelfTestVisibility = "Visibility";
 constexpr StringView ActorOptionsSelfTestAttachTo = "Attach To";
 constexpr StringView ActorOptionsSelfTestDetach = "Detach";
 constexpr StringView ActorOptionsSelfTestNone = "None";
-// 메뉴에서 Actor Options 바로 앞 행이다(ActorEdit 묶음 끝 — Delete).
-constexpr StringView ActorOptionsSelfTestBefore = "Delete";
+// 메뉴에서 Actor Options 바로 앞 행이다(ActorEdit 묶음 끝 — Rename).
+constexpr StringView ActorOptionsSelfTestBefore = "Rename";
 // 검색 글이다(부모 label "SelfTestParent"의 대소문자 다른 부분 글).
 constexpr StringView ActorOptionsSelfTestSearch = "parent";
 // 부모 label이다(레벨 흐름이 바꾼 이름 — 선택기 행 이름).
@@ -118,7 +118,7 @@ ui::MenuRow* FindActorOptionsSelfTestRow(Span<const ActorOptionsSelfTestItem> it
     return nullptr;
 }
 
-// "Actor Options" 머리 바로 다음 행들이 rows이고 머리 앞이 구분선과 Delete 행(앞 묶음 끝 — 묶음
+// "Actor Options" 머리 바로 다음 행들이 rows이고 머리 앞이 구분선과 Rename 행(앞 묶음 끝 — 묶음
 // 사이 구분선은 MenuBuilder가 넣는다), 행들 뒤가 묶음 끝(구분선·끝)인지다.
 bool ActorOptionsSelfTestSectionIs(Span<const ActorOptionsSelfTestItem> items,
                                    Span<const StringView> rows) noexcept {
@@ -270,7 +270,7 @@ bool OutlinerView::CheckActorOptions(ObjectHandle parent, ObjectHandle child,
                                     ActorOptionsSelfTestDetach};
     if (!expect(openMenu() && ActorOptionsSelfTestSectionIs(items.View(), childRows),
                 "the attached actor menu has the Actor Options heading with Visibility, Attach To "
-                "and Detach after Delete")) {
+                "and Detach after Rename")) {
         LogActorOptionsSelfTestItems(items.View());
     }
 

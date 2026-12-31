@@ -165,10 +165,14 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
         sections[count].drawn = drawn;
         ++count;
     };
-    instanceLods_.ForEachUsedLod(primitive.instanceLods, add);
-    // 새 목록을 보낼 때까지는 앞에 보낸 목록으로 그린다.
-    if (primitive.instanceLods != primitive.instanceLodsSent) {
-        instanceLods_.ForEachUsedLod(primitive.instanceLodsSent, add);
+    // 화면에서 목록의 LOD를 그리는 것은 인스턴스 묶음뿐이다. 나머지는 가상 텍스처의 페이지에만
+    // 쓰고, 그 크기는 페이지의 기록이 적는다(RenderScenePageTextures.cpp).
+    if (primitive.kind == render::RenderInstanceKind::InstancedStaticMesh) {
+        instanceLods_.ForEachUsedLod(primitive.instanceLods, add);
+        // 새 목록을 보낼 때까지는 앞에 보낸 목록으로 그린다.
+        if (primitive.instanceLods != primitive.instanceLodsSent) {
+            instanceLods_.ForEachUsedLod(primitive.instanceLodsSent, add);
+        }
     }
 
     ForEachIndirectMesh(
