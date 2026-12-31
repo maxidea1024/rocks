@@ -197,8 +197,8 @@ public:
     // 프레임마다 하는 일이다(시험이 바로 부른다): 길이와 상태와 클립 목록을 에셋에 맞춘다.
     void Update() noexcept;
 
-    // 셸 self-test의 내용 검사다. 버려도 되는 프로젝트면 클립으로 채워 화면을 찍는다. 실패는
-    // Error 로그와 거짓이다.
+    // 셸 self-test의 내용 검사다. 버려도 되는 프로젝트면 클립으로 채워 화면을 찍는다. 미리 보기
+    // 메시를 적어 둔 컴포지션이면 재생까지 본다. 실패는 Error 로그와 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:

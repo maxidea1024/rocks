@@ -94,7 +94,7 @@ private:
     Result<void> RegisterKinds(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterCommands(EditorCommands& commands, const ModuleLease& lease) noexcept;
     Result<void> RegisterMenus(const Shell& shell, const ModuleLease& lease) noexcept;
-    Result<void> RegisterEditor(const ModuleLease& lease) noexcept;
+    Result<void> RegisterEditor(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
     Result<void> KeepWindow(const SharedPtr<AnimationCompositionWindow>& window) noexcept;
     Result<void> FillToolBar(ui::ToolBarBuilder& bar, const MenuFillContext& context) noexcept;

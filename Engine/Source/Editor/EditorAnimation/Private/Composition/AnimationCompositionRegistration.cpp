@@ -12,6 +12,7 @@
 #include "../Timeline/AnimationTimelinePreferences.h"
 #include "AnimationCompositionCommands.h"
 #include "AnimationCompositionCreate.h"
+#include "AnimationCompositionPlayCheck.h"
 #include "AnimationCompositionWindow.h"
 #include "Preview/AnimationCompositionPreview.h"
 
@@ -28,6 +29,7 @@
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetContextMenuContext.h>
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
+#include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorViewport/EditorPreviewViewport.h>
@@ -138,7 +140,7 @@ Result<void> AnimationCompositionRegistration::Register(const Shell& shell,
     }
 
     if (ready) {
-        ready = RegisterEditor(lease);
+        ready = RegisterEditor(shell, lease);
     }
 
     if (!ready) {
@@ -299,8 +301,12 @@ Result<void> AnimationCompositionRegistration::RegisterMenus(const Shell& shell,
              })});
 }
 
-Result<void> AnimationCompositionRegistration::RegisterEditor(const ModuleLease& lease) noexcept {
+Result<void> AnimationCompositionRegistration::RegisterEditor(const Shell& shell,
+                                                              const ModuleLease& lease) noexcept {
     using namespace animation_composition_registration;
+    const SkeletonAssetCreateServices services{.allocator = allocator_,
+                                               .extensions = shell.extensions,
+                                               .notifications = shell.notifications};
     auto editor = extensions_->RegisterAssetEditor(
         ObjectTypeIdOf<AnimationComposition>(),
         {.name = AnimationCompositionEditorName,
@@ -311,6 +317,10 @@ Result<void> AnimationCompositionRegistration::RegisterEditor(const ModuleLease&
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [this](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
                  return SelfCheck(content, context);
+             }),
+         .makeSample = AssetEditorSampleMaker::CreateLambda(
+             [services](const AssetEditorSampleArgs& args) noexcept {
+                 return MakeAnimationCompositionSample(services, args);
              }),
          .lease = lease});
     if (!editor) {

@@ -318,4 +318,4 @@ RocksStrata의 셸 self-test가 그래프 창을 실제로 띄워 21.12절의 �
 
 **재생.** 상태 기계의 그래프로 돌아와 Idle이 도는 상태로 보일 때까지 기다린다. Preview Parameters와 같은 길로 "Moving"을 켜면 Walk만 도는 상태가 된다. 섞는 동안에는 두 상태가 함께 돈다. 앞뒤 화면을 `AnimationGraphWindowIdle.ppm`, `AnimationGraphWindowWalk.ppm`에 남긴다. 그다음 적용하지 않은 변경이 있는지 보고 Compile 명령으로 적용한다. 기다리는 것은 상태가 정하고, 시간의 상한(300초)을 넘으면 실패다. 처음에는 셰이더를 컴파일하느라 오래 걸린다.
 
-셸이 다른 편집기에도 쓸 수 있게 `makeSample`은 선택이다. 없는 편집기는 앞과 같이 기본값의 에셋으로 검사한다.
+셸이 다른 편집기에도 쓸 수 있게 `makeSample`은 선택이다. 없는 편집기는 앞과 같이 기본값의 에셋으로 검사한다. 셸은 같은 순서를 편집기의 테이블로 돈다(`ShellSelfTestEditorSamples`). 지금은 애니메이션 그래프와 컴포지션([애니메이션 컴포지션](../AnimationComposition/13-EditorDetail/13.13-Tests.ko.md) 13.13절)이 있다.

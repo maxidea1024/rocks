@@ -10,6 +10,9 @@ class ShellAssetBrowsing;
 
 inline constexpr StringView NewAnimationCompositionName = "NewAnimationComposition";
 
+// 빈 컴포지션의 만들기다. 기본 슬롯의 줄과 Default 섹션이 있다.
+SkeletonAssetKind AnimationCompositionAssetKind() noexcept;
+
 // 스켈레톤을 고르고 이름을 지은 뒤 빈 컴포지션을 만든다(Docs/Design/AnimationComposition 13.2절 —
 // UE UAnimMontageFactory). 기본 슬롯의 줄과 Default 섹션이 있다. 흐름과 실패는
 // BeginSkeletonAssetCreate다.
