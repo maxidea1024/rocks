@@ -5,12 +5,20 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include "FoliageFollowTestSupport.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
+#include <FoliageTools/Cells/FoliageCellLookup.h>
+#include <Object/ConstructionContext.h>
+#include <Platform/Clock.h>
+#include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/WorldCreationPermit.h>
 
 namespace rocks::test::foliage_base_follower_tests_file {
 
 namespace {
+
+constexpr LogCategory LogFoliageFollowerTest{"FoliageFollowerTest"};
 
 using namespace rocks::test::foliage_follow;
 
@@ -26,6 +34,87 @@ struct GrassGround {
 };
 
 const Vec3d Step(40.0, 30.0, 12.0);
+
+// 되돌리기 하나로 actor의 이름만 바꾼다.
+void RenameOnce(FollowRig& rig, ObjectHandle actor) noexcept {
+    PropertyPathBuffer path;
+    auto lease = rig.Current().Objects().Types().Acquire(ObjectTypeIdOf<Actor>());
+    REQUIRE(lease && ParsePropertyPath(lease.Value(), Actor::LabelFieldName, path));
+    const EditItem items[] = {{path.View(), EditChangeKind::Committed}};
+    editor::TransactionScope scope(rig.History(), "Rename");
+    const auto rename = [](void* world, ObjectHandle object, uint32) noexcept {
+        auto named = static_cast<World*>(world)->With<Actor>(
+            object, [](Actor& value) noexcept { return value.SetLabel(StringView("Rock")); });
+        return named ? EditWrite{EditWriteState::Written, true, ErrorCode::None}
+                     : EditWrite{EditWriteState::NotWritten, false, named.Error()};
+    };
+    auto edited = EditObjects(
+        rig.Current().Objects(), rig.Current().Access(),
+        {Span<const ObjectHandle>(&actor, 1), Span<const EditItem>(items), EditOrigin::User},
+        rename, &rig.Current());
+    CHECK(edited && edited.Value().written == 1);
+}
+
+// component를 없애고 같은 이름으로 place에 다시 만든다. 스크립트의 생성 함수가 하는 일과 같다.
+// 기록하지 않는다.
+ObjectHandle Remake(FollowRig& rig, ObjectHandle component, const Transform& place) noexcept {
+    World& world = rig.Current();
+    const ObjectHandle owner = rig.OwnerOf(component);
+    auto ref = world.MakeEntityRef(FoliageAllocator(), component);
+    if (!ref || !world.DestroyComponent(component) || !rig.rig.bench.surface.rig.Tick()) {
+        return {};
+    }
+
+    auto permit = world.BeginExternalCreation();
+    if (!permit) {
+        return {};
+    }
+
+    auto context = permit.Value().CreateContext(FoliageAllocator());
+    if (!context) {
+        return {};
+    }
+
+    auto made = context.Value()->Create<SceneComponent>(ObjectTypeIdOf<SceneComponent>(), owner,
+                                                        ref.Value().subPath.View());
+    if (!made) {
+        return {};
+    }
+
+    const ObjectHandle handle = made.Value();
+    RootRef<Object> held[1];
+    const Span<const ObjectHandle> roots(&handle, 1);
+    const bool isAdded = world.PrepareComponentCluster(*context.Value(), owner, roots) &&
+                         context.Value()->Commit(roots, held) &&
+                         world.AdoptComponents(owner, Span<RootRef<Object>>(held)) &&
+                         world.With<SceneComponent>(handle,
+                                                    [&place](SceneComponent& value) noexcept {
+                                                        return value.SetRelativeTransform(place);
+                                                    }) &&
+                         world.FinishAddingComponent(handle);
+    return isAdded ? handle : ObjectHandle{};
+}
+
+// 칸 count개를 만들고 칸마다 바닥 ground의 줄 하나와 식생 하나를 둔다.
+void AddDistantCells(World& world, const FoliageBaseRef& ground, int32 count) noexcept {
+    constexpr int32 Side = 64;
+    for (int32 index = 0; index < count; ++index) {
+        FoliageCellKey key;
+        key.level = world.PersistentLevel();
+        key.cell = IntVec2(100 + index % Side, 100 + index / Side);
+        auto actor = FindOrCreateFoliageCell(world, key);
+        REQUIRE(actor);
+        ObjectHandle component;
+        REQUIRE(world.With<FoliageCellActor>(actor.Value(), [&](FoliageCellActor& cell) noexcept {
+            component = cell.FoliageHandle();
+        }));
+        REQUIRE(world.With<FoliageCellComponent>(
+            component, [&](FoliageCellComponent& cell) noexcept -> Result<void> {
+                auto base = cell.FindOrAddBase(ground);
+                return base ? Result<void>::Success() : Result<void>::Failure(base.Error());
+            }));
+    }
+}
 
 } // namespace
 
@@ -80,8 +169,44 @@ TEST(FoliageEditor_DriftedBaseIsCaughtUpWhenItMoves) {
     }
 
     CHECK(rig.IsUntouched());
+    // 이름만 바꾸었다.
+    RenameOnce(rig, rig.OwnerOf(rig.plate));
+    CHECK(rig.IsUntouched());
     rig.ShiftOnce(rig.plate, Step);
     CHECK(rig.HasMoved(Step + Vec3d(0.0, 0.0, 25.0)));
+}
+
+// 칸이 많은 레벨에서 다른 것을 고칠 때 드는 시간을 로그에 남긴다. 식생의 수는 상관없다. 첫 편집은
+// 바닥을 모두 이름으로 찾는다.
+TEST(FoliageEditor_ManyCellsDoNotSlowOtherEdits) {
+    constexpr int32 CellCount = 4000;
+    GrassGround ground;
+    const ObjectHandle other = ground.bench.surface.AddPlate(500.0, 9000.0);
+    FollowRig rig(ground.bench, ground.plate);
+    const FoliageRowKey row = RowsOf(rig.Current(), rig.plate)[0];
+    FoliageBaseRef base(FoliageAllocator());
+    REQUIRE(rig.Current().With<FoliageCellComponent>(
+        row.cell, [&](const FoliageCellComponent& cell) noexcept {
+            return cell.Bases()[row.row].CopyTo(base);
+        }));
+    AddDistantCells(rig.Current(), base, CellCount);
+    uint64 took[3] = {};
+    for (uint64& each : took) {
+        const uint64 started = platform::MonotonicNanoseconds();
+        {
+            editor::TransactionScope scope(rig.History(), "Move Other");
+            rig.Shift(other, Step);
+        }
+
+        each = (platform::MonotonicNanoseconds() - started) / 1'000;
+    }
+
+    Log::Info(
+        LogFoliageFollowerTest,
+        "Editing beside {Count} foliage cells took {First} us, then {Second} us and {Third} us",
+        CellCount, took[0], took[1], took[2]);
+    CHECK(rig.History().UndoCount() == 3);
+    CHECK(RowsOf(rig.Current(), rig.plate).Size() == static_cast<usize>(CellCount) + 1);
 }
 
 // 칸과 바위를 함께 옮기면 한 번만 움직인다.
@@ -182,6 +307,41 @@ TEST(FoliageEditor_PlantsGoWithTheirBase) {
     }
 
     CHECK(moved == onPart);
+}
+
+// 생성 함수가 같은 이름으로 다시 만든 컴포넌트는 같은 바닥이다. 식생은 지우지 않고 새 자리로
+// 옮긴다.
+TEST(FoliageEditor_PlantsFollowTheRemadeComponent) {
+    GrassGround ground;
+    const ObjectHandle table = ground.bench.surface.AddPlate(-100.0, 0.0, 50.0);
+    ObjectHandle tableOwner;
+    REQUIRE(ground.bench.Current().With<Component>(
+        table, [&](const Component& value) noexcept { tableOwner = value.GetOwner(); }));
+    const ObjectHandle part = ground.bench.surface.AddPlate(300.0, 6000.0, 300.0, tableOwner);
+    REQUIRE(ground.bench.surface.rig.Tick());
+    const usize onPart = ground.bench.PaintOnce(6000.0, 0.0);
+    REQUIRE(onPart > 0);
+    FollowRig rig(ground.bench, part);
+    Transform place;
+    REQUIRE(
+        rig.Current().With<SceneComponent>(part, [&place](const SceneComponent& value) noexcept {
+            place = value.WorldTransformOrComponents();
+        }));
+    place.translation = place.translation + Step;
+    ObjectHandle again;
+    {
+        editor::TransactionScope scope(rig.History(), "Rebuild");
+        again = Remake(rig, part, place);
+    }
+
+    REQUIRE(!again.IsNull() && again != part && rig.keys.Size() == ground.bench.CountAll());
+    usize moved = 0;
+    for (usize index = 0; index < rig.keys.Size(); ++index) {
+        const Vec3d by = FootOf(rig.Current(), rig.keys[index]) - rig.feet[index];
+        moved += (by - Step).Length() < Tolerance ? 1 : 0;
+    }
+
+    CHECK(moved == onPart && !RowsOf(rig.Current(), again).IsEmpty());
 }
 
 // 읽기 전용 레벨, 취소한 편집, 기록 없이 지운 바닥에서는 아무것도 하지 않는다.

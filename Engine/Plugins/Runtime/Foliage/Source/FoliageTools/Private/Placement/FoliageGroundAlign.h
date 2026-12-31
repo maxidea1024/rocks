@@ -17,7 +17,7 @@ struct FoliageSurfaceQuery;
 
 // 위쪽 축을 normal(단위 길이)로 눕히는 회전이다. 법선에 맞춘 식생의 회전은 이것에 맞추기 전의
 // 회전을 곱한 것이다(UE FFoliageInstance::AlignToNormal). maxAngle(도)이 0보다 크면 그만큼까지만
-// 눕힌다.
+// 눕힌다. 거의 수평인 면은 수평으로 본다.
 Quatd FoliageNormalRotation(const Vec3d& normal, float maxAngle = 0.0f) noexcept;
 
 // 이미 놓은 식생을 hit에 다시 맞출 때 쓸 월드 법선이다. 종류가 둘레의 법선을 섞으면 섞는다. query는

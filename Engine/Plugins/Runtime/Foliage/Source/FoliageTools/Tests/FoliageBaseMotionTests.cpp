@@ -121,6 +121,26 @@ TEST(FoliageTools_BaseMotionFollowsTheNewSlope) {
     }
 }
 
+// 기울였다가 도로 수평으로 돌린 바닥의 식생은 다시 맞춰도 돌지 않는다.
+TEST(FoliageTools_BaseMotionBackToLevelKeepsTheYaw) {
+    const Transform level;
+    for (const Vec3d& axis : {Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0), Vec3d(0.6, 0.8, 0.0)}) {
+        const Transform tilted(Turned(axis, 0.17), Vec3d::Zero(), Vec3d::One());
+        const FoliageInstance plant = AlignedPlant(Up, 0.0f);
+        const FoliageInstance leaning = MovedPlant(plant, Transform{}, level, tilted);
+        const FoliageInstance back = MovedPlant(leaning, Transform{}, tilted, level);
+        CHECK(TurnBetween(Quatd(back.rotation), Quatd(plant.rotation)) < Fine);
+        const Quatd again = FoliageNormalRotation(Up) * Quatd(back.preAlignRotation);
+        CHECK(TurnBetween(again, Quatd(plant.rotation)) < Fine);
+    }
+
+    // 법선에 계산 오차가 있어도 같다.
+    CHECK(TurnBetween(FoliageNormalRotation(Vec3d(-1.0e-6, 2.0e-6, 1.0)), Quatd::Identity()) <
+          Fine);
+    CHECK(TurnBetween(FoliageNormalRotation(Vec3d(1.0e-6, 0.0, -1.0)),
+                      FoliageNormalRotation(Vec3d(0.0, 0.0, -1.0))) < Fine);
+}
+
 // 배율이 0에 가까운 바닥은 따라가지 않는다.
 TEST(FoliageTools_BaseMotionRefusesFlatScale) {
     const Transform whole;

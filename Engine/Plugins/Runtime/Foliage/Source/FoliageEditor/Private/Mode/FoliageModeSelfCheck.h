@@ -67,6 +67,8 @@ private:
     bool CheckPaint() noexcept;
     bool CheckSelect() noexcept;
     bool CheckMove() noexcept;
+    // 바닥을 옮기면 식생이 따라가고, 되돌리기 하나로 함께 돌아온다.
+    bool CheckGroundMove() noexcept;
     bool CheckDelete() noexcept;
     bool CheckLassoAndErase() noexcept;
     bool CheckScreens() noexcept;

@@ -120,10 +120,12 @@ inline ObjectHandle AddTerrainCell(World& world, ObjectHandle actor, int32 colum
     return set ? solid.Value() : ObjectHandle{};
 }
 
-// 원점에서 시작하는 평평한 지형의 Actor다. 칸은 아직 없다. turn은 지형의 회전이다.
+// 원점에서 시작하는 평평한 지형의 Actor다. 칸은 아직 없다. turn은 지형의 회전이다. Proxy가
+// TerrainRegion이면 terrain에 딸린 region이다.
+template <class Proxy = Terrain>
 inline ObjectHandle SpawnEmptyTerrain(World& world, const Guid& terrain = TerrainId,
                                       const Quatd& turn = Quatd::Identity()) noexcept {
-    auto spawned = world.SpawnActorDeferred<Terrain>();
+    auto spawned = world.SpawnActorDeferred<Proxy>();
     if (!spawned) {
         return {};
     }

@@ -8,6 +8,7 @@
 #include "FoliageToolTestSupport.h"
 
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
+#include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/World/TerrainHeightsChange.h>
 #include <Terrain/World/TerrainReplacement.h>
 
@@ -209,6 +210,36 @@ TEST(FoliageEditor_PlantsStayOnRemadeTerrain) {
     }
 
     CHECK(ground.bench.CountAll() == left);
+}
+
+// region의 크기를 바꾸면 칸을 같은 지형의 다른 Actor에 다시 만든다. 식생은 새 칸으로 이어지고,
+// region이 지형과 함께 움직이면 두 Actor의 식생이 모두 따라간다.
+TEST(FoliageEditor_PlantsFollowTheTerrainRegions) {
+    GroundBench ground;
+    FollowRig rig(ground.bench, ground.cells[0]);
+    ObjectHandle region;
+    {
+        editor::TransactionScope scope(rig.History(), "Regions");
+        const TerrainInfo* const info = ground.Terrains().FindInfo(TerrainId);
+        const ObjectHandle both[] = {info->FindComponent(IntVec2{1, 0}), ground.cells[1]};
+        CHECK(editor::DestroyComponentsRecorded(rig.History(), rig.Current(),
+                                                Span<const ObjectHandle>(both)));
+        region = SpawnEmptyTerrain<TerrainRegion>(rig.Current());
+        REQUIRE(!region.IsNull());
+        ground.cells[1] = AddTerrainCell(rig.Current(), region, 1, true);
+        REQUIRE(!ground.cells[1].IsNull());
+    }
+
+    CHECK(rig.HasMoved(Vec3d::Zero()) && RowsOf(rig.Current(), ground.cells[1]).Size() == 1);
+    const Vec3d step(30.0, 0.0, 45.0);
+    {
+        editor::TransactionScope scope(rig.History(), "Move Regions");
+        rig.Shift(RootOf(rig.Current(), ground.terrain), step);
+        rig.Shift(RootOf(rig.Current(), region), step);
+    }
+
+    CHECK(ground.bench.surface.rig.Tick() && rig.HasMoved(step));
+    CHECK(rig.rig.Undo() && rig.HasMoved(Vec3d::Zero()));
 }
 
 // 크기를 바꾼 지형에는 그대로 이어지고, 지우기만 한 지형의 식생은 없어진다.

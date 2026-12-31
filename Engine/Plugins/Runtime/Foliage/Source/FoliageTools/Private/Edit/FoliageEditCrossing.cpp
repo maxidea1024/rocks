@@ -108,7 +108,8 @@ Result<void> FoliageEditState::CrossCells() noexcept {
     for (usize index = 0; canCrossCells && index < targets.Size(); ++index) {
         const Target& target = targets[index];
         const Cell& cell = cells[target.cell];
-        if (!cell.isInPlace || target.now == target.before) {
+        // 사본은 원본의 칸에 만들므로 고치지 않았어도 본다.
+        if (!cell.isInPlace || (!target.isCopy && target.now == target.before)) {
             continue;
         }
 

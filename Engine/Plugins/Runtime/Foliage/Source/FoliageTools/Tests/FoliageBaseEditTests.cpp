@@ -6,6 +6,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Diagnostics/Log.h>
+#include <Foliage/Cells/FoliageCellGrid.h>
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <Platform/Clock.h>
 
@@ -120,6 +121,34 @@ struct BaseBench {
         }
 
         return now.Size() == keys.Size() * 2;
+    }
+
+    // 모든 식생이 자리에 맞는 칸에 있는지다. eastern에 원점보다 동쪽 칸의 수를 적는다.
+    bool AreInTheirCells(usize& eastern) noexcept {
+        eastern = 0;
+        const Array<FoliageInstanceKey> now = AllKeys(bench);
+        for (const FoliageInstanceKey& key : now) {
+            const FoliageInstance value = ValueOf(Current(), key);
+            Vec3d place{};
+            ObjectHandle owner;
+            CHECK(Current().With<FoliageCellComponent>(
+                key.cell, [&](const FoliageCellComponent& cell) noexcept {
+                    place = cell.WorldTransformOrComponents().TransformPoint(Vec3d(value.position));
+                    owner = cell.GetOwner();
+                }));
+            bool isHome = false;
+            CHECK(Current().With<FoliageCellActor>(
+                owner, [&](const FoliageCellActor& actor) noexcept {
+                    const auto number = FoliageCellGrid::CellAt(place, actor.gridSize);
+                    isHome = number && number.Value() == actor.cell;
+                    eastern += actor.cell.x >= 0 ? 1 : 0;
+                }));
+            if (!isHome) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // 마지막 기록을 되돌리거나 다시 한다.
@@ -379,9 +408,14 @@ TEST(FoliageTools_PlantsAreCopiedWithTheirBase) {
 // 칸을 넘은 사본은 그 칸으로 간다. 누가 고른 적이 없으므로 바뀐 번호로 알리지 않는다.
 TEST(FoliageTools_CopiedPlantsCrossCells) {
     BaseBench rig(0.0);
+    usize eastern = 0;
+    CHECK(rig.AreInTheirCells(eastern));
+    const usize easternBefore = eastern;
     const ObjectHandle copy = rig.bench.surface.AddPlate(5.0, 60.0);
     REQUIRE(rig.bench.surface.rig.Tick());
     CHECK(rig.CopyTo(copy) && rig.HasCopies(Shifted(60.0, 0.0, 5.0)) && rig.changes.IsEmpty());
+    // 원본의 칸에 남았으면 두 배다.
+    CHECK(rig.AreInTheirCells(eastern) && eastern > easternBefore * 2);
     CHECK(rig.ReplayAll(true) && IsSame(rig.bench.CopyAll(), rig.before));
 }
 
