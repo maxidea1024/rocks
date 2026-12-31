@@ -61,3 +61,4 @@
 | 57 | 2026-12-31 | 3.8절: 정의가 .cpp에만 있는 공개 함수 템플릿은 명시적 인스턴스 대신 명시적 특수화로 export한다. macOS dyld가 `RTLD_LOCAL`로 연 라이브러리의 weak 심볼을 찾지 못한다 |
 | 58 | 2026-12-31 | 3.5절: binary 라이브러리 `build` 출처의 `redist` 파일과 `RedistributableRoot`(하위 폴더를 지키는 복사), `build.scripts`의 `.cpp`. 3.10절 4항: 쿠커 모듈 집합의 예외 `WebBrowserChromium`·`Cef`. 첫 사용처는 CEF([UI 툴킷](../UiToolkit/54-WebBrowser.ko.md) 54장). |
 | 59 | 2026-12-31 | 3.10절 2항: 엔진 플러그인의 셰이더 타입은 쿠킹 오류가 아니다(프로젝트와 프로젝트 플러그인만). 4항: 정책 `cooker-module-set`이 셰이더 타입 모듈의 종류와 집합도 본다([셰이더 시스템](../ShaderSystem/16-LaterStages/16.07-PluginShaders.ko.md) 16.7절) |
+| 60 | 2026-12-31 | 3.10절 2·4항: 엔진 플러그인의 셰이더 타입은 ML5b까지 `Editor` 모듈에만 둔다. 셰이더 타입 모듈의 단계와 쿠커의 먼저 시작한 모듈 목록도 정책이 본다([셰이더 시스템](../ShaderSystem/16-LaterStages/16.07-PluginShaders.ko.md) SSD111) |
