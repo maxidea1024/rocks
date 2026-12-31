@@ -53,10 +53,12 @@ UE의 결함 셋은 따르지 않는다. Cultures를 확정할 때 실행 취소
 
 - **종류.** 셸 표(`ShellAssetKinds.cpp`)의 `Font`·`FontFace` 두 줄을 옮긴다. `Loc` 키·아이콘·색·분류는 그대로다. `Font`는 새로 만들 수 있고 `FontFace`는 만들 수 없다(지금과 같다).
 - **편집기 둘.** `FontEditor`("Font Editor", `Font`)와 `FontFaceEditor`("Font Face Editor", `FontFace`).
-- **명령 셋** 둘, 툴바 동적 묶음 둘, 썸네일 하나(`Font` — 17.8절).
+- **명령 셋** 둘, 툴바와 Asset 메뉴의 묶음, 썸네일 하나(`Font` — 17.8절).
 - **설정.** Preview의 배경색·글자색은 사용자 설정이다(`FontEditorSettings`). UE는 창마다 검정·흰색으로 다시 시작하지만, 텍스처 편집기의 배경색과 같은 규칙을 쓴다. 글·배율·metric 표시는 창마다다(UE와 같다).
 
-의존(비공개): `ModuleLoader`·`EditorShellApi`·`EditorFramework`·`EditorBackend`·`AssetDatabase`·`Inspector`·`Config`·`Font`·`Texture`·`TextLayout`·`TextLayoutBackend`·`UiWindowHost`·`UiFramework`·`UiCore`·`ToolElements`·`Input`·`PlatformWindow`·`PlatformBase`·`DesktopDialogs`·`RasterCodec`·`ImageCodec`·`Localization`. `TextLayoutBackend`는 하위 face 이름을 읽는 `InspectFontFile` 때문이다. 에디터 모듈은 ClientOnly 모듈에 의존할 수 있다(`EditorFramework`가 이미 그렇다).
+UT4f2가 올리는 것은 종류 둘과 `FontFaceEditor`, 그 명령 셋과 메뉴다. 그동안 `Font`는 일반 에셋 창으로 열린다.
+
+다 만들었을 때의 의존(비공개, 쓰는 단계에서 더한다): `ModuleLoader`·`EditorShellApi`·`EditorFramework`·`EditorBackend`·`AssetDatabase`·`Inspector`·`Config`·`Font`·`Texture`·`TextLayout`·`TextLayoutBackend`·`UiWindowHost`·`UiFramework`·`UiCore`·`ToolElements`·`Input`·`PlatformWindow`·`PlatformBase`·`DesktopDialogs`·`RasterCodec`·`ImageCodec`·`Localization`. `TextLayoutBackend`는 하위 face 이름을 읽는 `InspectFontFile` 때문이다. 에디터 모듈은 ClientOnly 모듈에 의존할 수 있다(`EditorFramework`가 이미 그렇다).
 
 ### 17.4 Font 창
 
@@ -197,7 +199,7 @@ text::FontFaceDesc MakeFontFaceDesc(const FontFace& face, SharedPtr<const text::
 
    잘못된 face(`ValidateFontFace`)는 편집기가 먼저 거른다. 고치는 동안 편집마다 로그가 쌓이지 않는다. 까닭은 검사 결과로 보인다.
 
-2. **face의 자료.** 열린 패키지의 bulk 저장소(`EditorPackageInfo::store->ReadBulk`)에서 원본을 읽어 `FontFaceData::TryCreate`(메모리)로 만든다. 로딩 방식(LazyLoad·Stream)은 쓰지 않는다. (에셋, `BulkDataRef`)마다 하나를 두고 약한 참조로 기억하므로 hinting만 바꾸면 원본을 다시 읽지 않는다.
+2. **face의 자료.** 열린 패키지의 bulk 저장소(`EditorPackageInfo::store->ReadTransientBulk`)에서 원본을 읽어 `FontFaceData::TryCreate`(메모리)로 만든다. 로딩 방식(LazyLoad·Stream)은 쓰지 않는다. (에셋, `BulkDataRef`)마다 하나를 두고 약한 참조로 기억하므로 hinting만 바꾸면 원본을 다시 읽지 않는다.
 
 3. **방식을 고정한 face**(FD40). `text::FontDistanceFieldSettings`에 칸 둘을 더한다.
 
@@ -241,10 +243,10 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
 
 ### 17.11 FontFace 창
 
-- 배치는 위 85% Details, 아래 15% Preview다. 툴바는 Save·Browse 다음에 Reimport, Export다.
+- 배치는 위 85% Details, 아래 15% Preview다. 툴바는 Save·Browse 다음에 Reimport, Export다. Asset 메뉴에는 둘과 함께 Reimport With New File이 있다. 셋 다 창의 명령이라 단축키를 붙일 수 있다.
 - Details의 맨 위에 원본 파일 줄: 파일 이름, 툴팁은 전체 경로, 파일 고르기, 내보내기. 파일 고르기는 임포트 기록이 있으면 새 파일로 재임포트(`AssetWindowReimport`의 `NewFile`)다. 기록이 없는 FontFace(복제해서 기록이 끊긴 것 등)는 처음 넣기다([AssetSystem 7.32절](../AssetSystem/07.32-FirstImport.ko.md)): `FontFaceImporter`에 `fillsExistingAsset`을 준다. 지금 `AssetWindowReimport`는 자기 기록이 있어야 시작하므로, 채울 임포터가 있으면 새 파일로 시작하게 넓힌다. 재임포트는 `sourceData`와 하위 face 수만 바꾼다(14.4절).
 - 내보내기는 원본 byte를 그대로 쓴다. 확장자는 원본 파일의 것이고, 모르면 내용으로 정한다(ttf·otf·ttc·otc). UE는 늘 `.ttf`다.
-- 하위 face 목록: "Faces" 행에 번호·family·style·글리프 수. 읽기 전용이다. 비트맵 전용 글꼴이면 거리장을 켤 수 없다고 알린다(5.1절).
+- 하위 face 목록: "Faces" 묶음 아래 face마다 한 행이고, 값은 family·style·글리프 수다. 읽기 전용이다. 수를 보이는 `subFaceCount` 행은 숨긴다. 원본 줄과 이 묶음은 글꼴 파일이나 임포트 기록이 달라졌을 때만 다시 짓는다. 편집마다 다시 지으면 끌던 슬라이더가 끊긴다. 비트맵 전용 글꼴이면 거리장을 켤 수 없다고 알린다(5.1절).
 - 거리장: "Distance Field" 범주에서 켬·끔이 먼저이고, 해상도는 "Single-Channel Distance Field Resolution (px/em)"·"Multi-Channel Distance Field Resolution (px/em)" 묶음 둘이다(UE와 같다). 꺼져 있으면 두 묶음과 재정의 표를 숨긴다. `FontDistanceFieldSettings.h`의 `EnableIf`를 `ShowIf`로 바꾼다.
 - Preview는 17.8절이다.
 
@@ -315,3 +317,4 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
 |---|---|---|
 | 1 | 2026-12-31 | 첫 판 |
 | 2 | 2026-12-31 | 세 검증 반영: 종류 바꾸기가 앞의 자료를 버리고 전환 임포트로 바뀜, Bake Settings, 창 내용 다시 만들기, 페이지를 직접 올려 그림, 글꼴 소스는 모듈에 하나, 딸린 페이지 저장, 임포트가 undo 기록을 지우는 결함, 검사 표의 빠진 종류, UE 배치와 이름 |
+| 3 | 2026-12-31 | UT4f2 구현 반영: Asset 메뉴의 명령 셋, 하위 face 목록은 묶음 행, 원본 줄과 목록을 다시 짓는 때, 단계마다 올리는 것 |
