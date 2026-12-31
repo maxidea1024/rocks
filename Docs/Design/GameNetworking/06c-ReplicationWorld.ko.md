@@ -153,7 +153,7 @@ void OnItems(const NetElementChanges<NetArray<Item>>& changes) noexcept {
 - **앞 단계의 코드가 컨테이너를 바꿨을 때.** `Apply` 함수나 구독자가 그 컨테이너를 고치면 뒤 단계의 자리가 틀린다. 그래서 앞 단계에서 게임 코드가 돌았으면 쓰기 전의 칸과 지금 값을 언제나 다시 견줘 자리를 새로 만든다. 바뀌었는지 묻지 않는다. 바뀜을 세는 수를 컨테이너에 두면 codec과 경로 쓰기처럼 기반 `Array`로 바꾸는 길을 놓치고, 지금 값의 칸이 같은지만 보면 키를 뺐다가 다시 넣어 자리만 바뀐 것을 놓친다. 비용은 여러 단계가 함께 듣는 컨테이너에만 든다. 견줄 메모리가 없으면 원소마다의 자리를 주지 않고 `wholeChanged`를 참으로 준다(`NetElementChanges`와 `NetElementIndices` 둘 다에 있다). 받는 쪽은 컨테이너 전체를 다시 본다.
   - 한 단계 안에서 구독자가 여럿이고 앞의 구독자가 컨테이너를 고치면 뒤의 구독자가 받은 자리는 맞지 않을 수 있다. 자리로 읽기 전에 크기를 본다. 받은 컨테이너를 클라이언트가 고치는 것 자체를 개발 빌드가 경고한다(6.24절).
 - 이전 값의 만들기·복사·없애기는 `RuntimeReplicatedHandler`가 `RuntimeValueOps`로 준다. `previousOps`가 `takesPrevious`를 대신한다(null이면 받지 않는다). 복사할 수 없는 값(강한 참조를 담은 것)을 이전 값으로 받으려 하면 메타 컴파일러가 막는다(RMC3507).
-- Sparks의 `ItemAdded`·`ItemChanged`·`ItemRemoved`는 큐에 넣었다가 나중에 돈다. 그때는 자리가 틀렸을 수 있으므로 넣을 때 `NetApplyContext::Current().elements`가 가리키는 **원소를 복사해** 넣는다. `wholeChanged`면 `Changed`만 낸다.
+- Sparks의 `ItemAdded`·`ItemChanged`·`ItemRemoved`는 이 자리를 쓰지 않는다. VM이 받기 전 값과 받은 값을 원소 ID로 견주어 낸다(ScriptRuntime 56.6절 7b-D26). 그래서 Sparks 필드에 쓰는 쪽(NW15)은 받은 원소 ID를 함께 넘기고, 받은 frame 하나를 다 쓸 때마다 VM의 전달을 한 번 부른다.
 
 ## 6.21 `NetApplyContext`
 

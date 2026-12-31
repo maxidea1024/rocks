@@ -62,7 +62,7 @@ class Weapon : ScriptableComponent {
 - struct의 `var` 필드에는 값을 줄이는 인자(`Min:`·`Max:`·`Precision:`·`MaxCount:`·`MaxElementBytes:`)만 쓴다(SD92). 예: `struct ItemStack { @net(MaxCount: 32) var Name = ""; var Count = 0; }`. 그 struct를 복제할 때 쓰인다. 받는 연결을 정하는 인자는 class 필드에만 쓴다.
 - 그룹 이름은 보간 없는 문자열 리터럴이고 ASCII 식별자다. 클래스 사슬 하나에 서로 다른 그룹은 8개까지다(GN 6.10절).
 - 전송 범위를 벗어난 값을 권한 측이 쓰면 필드의 값은 그대로이고 전송 값만 범위로 잘린다. 개발 빌드가 필드 이름과 함께 경고한다(GN 6.3절). `@edit(Min:, Max:)`의 편집 범위와는 따로다.
-- `MaxCount:`(생략하면 문자열 1,024 byte, 보통 컨테이너 원소 64개, 표준 복제 타입 원소 1,024개 — GN 6.12·6.15절)를 넘긴 값을 권한 측이 쓰면 필드의 값은 그대로이고 **그 필드를 보내지 않는다**. 받는 쪽은 마지막으로 받은 값을 유지하고, 권한 측은 위치별로 보고한다. 앞부분만 잘라 보내면 받는 쪽이 온전한 값으로 오해한다. 표준 복제 타입은 넘치는 추가 자체가 실패한다.
+- `MaxCount:`(생략하면 문자열 1,024 byte, 보통 컨테이너 원소 64개, 표준 복제 타입 원소 1,024개 — GN 6.12·6.15절)를 넘긴 값을 권한 측이 쓰면 필드의 값은 그대로이고 **그 필드를 보내지 않는다**. 받는 쪽은 마지막으로 받은 값을 유지하고, 권한 측은 위치별로 보고한다. 앞부분만 잘라 보내면 받는 쪽이 온전한 값으로 오해한다. 표준 복제 타입은 넘치는 추가 자체가 실패한다: `BudgetExceeded` fault이고 필드는 그대로다. 이미 넘은 목록에서 지우거나 원소를 고치는 것은 된다.
 - 양자화한 값이 그대로면 보내지 않는다. 받는 쪽 값은 양자화된 값이므로 권한 측 값과 그 단위만큼 다를 수 있다.
 - 첫 단계에 없는 것: `NetQuantize`·`NetTolerance`·`NetApplyAtViewTime`·`NetSplit`(C++ 지정자). 필요가 확인되면 같은 자리에 인자로 더한다.
 
@@ -74,7 +74,7 @@ class Weapon : ScriptableComponent {
 2. 필드마다 엔진의 필드 통지를 낸다: 반영 hook → 변경 통지 → C++ `OnReplicated`. Sparks의 `Changed`는 이 가운데 변경 통지를 받는다. Sparks에는 `OnReplicated`에 해당하는 표기를 따로 두지 않는다. `on X.Changed`가 그 일을 한다.
 3. `Changed`를 전달한 뒤 같은 frame에 붙어 온 RPC 본문을 실행한다. 받을 때가 아닌 객체의 RPC는 대기열에서 기다린다(§14.4).
 
-통지의 문맥은 `NetApplyContext`(GN 6.21절)다. 실행부는 여기서 종류, 원소별 변경, 이전 값을 읽는다. 이전 값(`previous`)은 null일 수 있다(복사할 수 없는 타입, 메모리가 없을 때). Sparks의 `Changed`는 이전 값을 주지 않으므로 영향이 없다. 표준 복제 타입의 `ItemAdded`·`ItemChanged`·`ItemRemoved`(§14.5)는 발행 큐에 넣을 때 원소를 복사한다. handler가 도는 때에는 자리가 바뀌었을 수 있다. 원소별 변경을 알 수 없으면(`wholeChanged`) `Changed`만 낸다.
+통지의 문맥은 `NetApplyContext`(GN 6.21절)다. 실행부는 여기서 종류, 원소별 변경, 이전 값을 읽는다. 이전 값(`previous`)은 null일 수 있다(복사할 수 없는 타입, 메모리가 없을 때). Sparks의 `Changed`는 이전 값을 주지 않으므로 영향이 없다. 표준 복제 타입의 `ItemAdded`·`ItemChanged`·`ItemRemoved`(§14.5)는 `NetApplyContext`의 원소 자리를 쓰지 않는다. VM이 받기 전 값과 받은 값을 원소 ID로 견주어 낸다. 자기가 바꾼 값과 받은 값이 같은 규칙으로 간다(ScriptRuntime 56.6절 7b-D26).
 
 - 2와 3은 **네트워크 수신** 스크립트 단계다(§5.4 표의 0번). 그래서 RPC 본문은 자기보다 먼저 적용된 값과 그 `Changed`의 결과를 본다. 예측 필드만은 보정 전 값이다.
 - 생성과 함께 온 RPC의 본문은 켜진 객체면 `on Start`를 부른 뒤에 실행된다(GN 6.19절). `on Start`가 `await`로 기다리는 중일 수는 있다. 꺼진 객체는 `on Start`보다 먼저 실행된다(§14.4). 그래서 RPC 본문이 기대는 준비는 `on Awake`에 둔다.
@@ -155,9 +155,10 @@ class Inventory : ScriptableComponent {
 }
 ~~~
 
-- **자리:** class의 `@net let` 필드에만 둔다. 초기값은 그 타입의 빈 생성식이다. `var`, 지역 이름, 매개변수, 반환 타입, struct 필드, 다른 타입의 인자에 쓰면 S1011이다. 필드가 네트워크 상태(원소 ID·변경 순번)를 쥐므로 값으로 복사할 수 없다. 이 타입에 한해 `@net`이 `let`에 붙는다. 이때 `let`은 재대입만 막는다: 변경 메서드, 원소 경로 쓰기, `on Items.Changed`는 된다(§3.2·§3.11·§3.12의 `let` 규칙에서 뺀다). 여섯 이름은 prelude 타입 이름으로 예약한다(§3.7).
+- **자리:** class의 `@net let` 필드에만 둔다. 초기값은 그 타입의 빈 생성식이고 생략할 수 없다(`[]`도 안 된다). `var`, 지역 이름, 매개변수, 반환 타입, struct 필드, 이벤트 인자, 다른 타입의 인자, 초기값이 아닌 생성식에 쓰면 S1011이다. 필드 이름을 멤버 접근·원소 접근·`for`·이벤트 경로가 아닌 식에 써도 S1011이다(`let copy = Items;`). 필드가 네트워크 상태(원소 ID·변경 순번)를 쥐므로 값으로 복사할 수 없다. 이 타입에 한해 `@net`이 `let`에 붙는다. 이때 `let`은 재대입만 막는다: 변경 메서드, 원소 경로 쓰기, `on Items.Changed`는 된다(§3.2·§3.11·§3.12의 `let` 규칙에서 뺀다). 여섯 이름은 prelude 타입 이름으로 예약한다(§3.7).
+- **멤버(SD93):** `NetArray`는 `Array`에서 순서를 다루는 `Insert`·`Sort`·`Reverse`를 뺀 것이고 `NetList`는 거기에 `Insert`가 있다. `NetMap`·`NetSet`은 `Map`·`Set`과 같다. `NetArray.RemoveAt`과 `Remove`는 마지막 원소를 빈자리로 옮긴다. `NetList.Insert` 뒤의 원소는 모두 다시 나간다.
 - **쓰기:** 변경 메서드(`Add`·`Remove`·`Start` 등)는 그 필드의 쓰기다. 권한 구역 규칙(S1003)이 그대로 적용된다. `NetArray`·`NetList`·`NetMap`의 원소 안쪽 경로 쓰기(`Items[i].Count = 3`)도 그 원소의 변경으로 표시된다.
-- **이벤트:** 모두 필드 전체의 `Changed`를 갖는다. 컨테이너는 여기에 `ItemAdded(item)`·`ItemChanged(item)`·`ItemRemoved(item)`을 더한다(`NetMap`은 키와 값). 이름이 C++의 `OnAdded`·`OnChanged`·`OnRemoved`와 다른 것은 `on Items.Changed`가 이미 필드 전체의 변경이기 때문이다. 전달 시점은 `Changed`와 같고 활성화 전 적용에는 내지 않는다. 한 조각 안에서 더했다가 지운 원소는 이벤트가 없다. 원소 객체의 이벤트를 묶어 받는 경로(`on Guards.Died` — §5.2)는 `Array<T>`에만 있고 `NetArray<T>`에는 첫 단계에 두지 않는다.
+- **이벤트:** 모두 필드 전체의 `Changed`를 갖는다. 컨테이너는 여기에 `ItemAdded(item)`·`ItemChanged(item)`·`ItemRemoved(item)`을 더한다(`NetMap`은 키와 값). 이름이 C++의 `OnAdded`·`OnChanged`·`OnRemoved`와 다른 것은 `on Items.Changed`가 이미 필드 전체의 변경이기 때문이다. 전달 시점은 `Changed`와 같고 활성화 전 적용에는 내지 않는다. `NetSet`에는 `ItemChanged`가 없다. 필드 전체의 `Changed`가 먼저 나가고 지움, 더함, 바뀜이 뒤따른다. `ItemRemoved`는 지우기 전의 값을 받고, 객체 원소는 `T?`로 받는다. 한 조각 안에서 더했다가 지운 원소는 이벤트가 없다. 변경이 너무 많아 다 낼 수 없으면 원소 이벤트는 하나도 나가지 않고 `on Items.Reset()`이 한 번 온다. 경로의 대상이 바뀌었을 때도 온다(`on Target.Items.Reset()`). 원소 이벤트로 목록을 따라가는 코드는 `on Enable`과 `Reset`에서 전체를 다시 만든다(SD94). 이 이벤트들의 handler는 `Changed`처럼 `await`와 재진입 attribute를 쓸 수 없다. 아직 없는 객체를 가리키는 원소를 받으면 `ItemAdded(null)`이 먼저 오고, 대상이 생기면 `ItemChanged(대상)`이 온다. 원소 객체의 이벤트를 묶어 받는 경로(`on Guards.Died` — §5.2)는 `Array<T>`에만 있고 `NetArray<T>`에는 첫 단계에 두지 않는다.
 - `NetTimer`·`NetStopwatch`의 `Changed`는 연산(시작·멈춤·재개)에만 간다. 시간이 흐르는 것은 변경이 아니다.
 - 원소 타입은 복제 타입이어야 한다(S1002). 멤버의 정확한 시그니처는 binding schema가 정한다.
 - `@save`와 함께 쓸 수 없다(첫 단계). 저장할 값은 `@save` 필드에 옮겨 담는다.
@@ -233,8 +234,8 @@ class Dash : ScriptableComponent, NetSteppable {
 |---|---|---|
 | EI7a (완료 — 2026-12-22) | 컴파일러의 진단: `@net`·`@rpc` 인자(S0623, 인자 `Predicted`의 S1113), S1009, 재정의의 `@rpc` 금지와 `Caller`, `RpcTime`·`FromNetwork`의 이름·타입 판정(시험 schema), `?` 없는 `@net` 객체 필드의 S1002, `on Disable`·`on Destroy`의 RPC 금지, 진입 본문에 엔진 interface 구현 추가, 언어 서버 완성·hover | 없음. `RpcTime`·`FromNetwork`의 코드 생성은 EI7d다. 그때까지 읽는 자리에서 `ContractViolation`으로 멈춘다. 엔진 schema에 `SessionPlayer`·`NetRpcTime`이 생기기 전에는 `Caller`·`RpcTime`이 S0321이다(지금 문맥 이름은 객체 참조만 낼 수 있고 `NetRpcTime`은 값 struct다) |
 | EI7b1 | 복제 필드 등록: 인자 검사 보강, `MaxElementBytes:`, S1012, bytecode 형식 27, `FieldNetMeta` 변환([ScriptRuntime 56장](../ScriptRuntime/56-EI7b.ko.md)) | 없음 |
-| EI7b2 | 표준 복제 타입(S1011)과 원소 이벤트 | EI7b1 |
-| EI7b3 | 컴파일러: `NetSteppable`·예측 필드(S1010) | GN NW11 |
+| EI7b2 | 표준 복제 컨테이너(S1011)와 원소 이벤트([ScriptRuntime 56.6절](../ScriptRuntime/56-EI7b.ko.md)) | EI7b1 |
+| EI7b3 | `NetSteppable`·예측 필드(S1010), `NetTimer`·`NetStopwatch` | GN NW11 |
 | EI7c (완료 — 2026-12-22) | 컴파일러·도구·적재: `CodeStrip`(§14.7) | BuildTargets의 `ROCKS_WITH_SERVER_CODE`(있음). 설치 SDK로 하는 게임 빌드는 아직 Game·Editor 타깃만 받으므로(`GamePlanning`), 실제 Client·Server 게임 빌드는 SDK가 그 변형을 실을 때부터다 |
 | EI7d | 실행부 `ScriptNet`: 복제·RPC·수신 단계·`RpcTime`·R4(GN NW15의 몫). 클래스를 등록할 때 복제 필드와 RPC를 TypeRegistry에 함께 알려 `World::IsReplicatedClass`가 Sparks 복제 클래스를 세게 한다. 그전에는 클라이언트가 만든 Sparks 복제 클래스 Actor의 `HasAuthority`가 참이므로, §14.7로 본문을 뺀 클라이언트 빌드는 이 단계 뒤에만 낸다 | GN NW5–NW7 |
 | EI7e | 실행부: 예측(장부·난수·`Changed` 묶기) | EI7d, GN NW11 |
