@@ -40,7 +40,7 @@ public:
 | backend | 수신 | 송신 | 비고 |
 | --- | --- | --- | --- |
 | Win64 | non-blocking `WSARecvFrom` 반복 | `WSASendTo` 반복 | `SIO_UDP_CONNRESET`을 꺼서 ICMP port unreachable이 수신 오류로 돌아오지 않게 한다. Registered I/O는 NW9g 측정에서 수신·송신이 병목일 때만 더한다 |
-| Posix | `recvmsg` 반복. Linux는 `recvmmsg` | `sendmsg` 반복. Linux는 `sendmmsg` | Linux `UDP_SEGMENT`(GSO)와 `SO_REUSEPORT`는 NW9g의 측정으로 정한다(7.41절) |
+| Posix | `recvmsg` 반복. Linux는 `recvmmsg` | `sendmsg` 반복. Linux는 `sendmmsg` | Linux `UDP_SEGMENT`(GSO)와 `SO_REUSEPORT`는 BS6 뒤의 측정으로 정한다(7.60절) |
 | 메모리 | 프로세스 안 queue | 같은 queue | 시험, 프로세스 안 연결, `NetBot`의 한 프로세스 부하. 시간은 호출자가 넣는다(3.11절) |
 
 - 소켓 옵션: 수신·송신 버퍼(서버 기본 4 MiB, 클라이언트 512 KiB — `net.socket.recv_buffer`·`net.socket.send_buffer`), IP 조각 금지(DF), 수신 시각은 수신 lane이 monotonic clock으로 찍는다.

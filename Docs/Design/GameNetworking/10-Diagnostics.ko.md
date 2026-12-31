@@ -61,7 +61,7 @@ public:
 
 | 영역 | 이름(`net.` 생략) | 범위·단계 |
 | --- | --- | --- |
-| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림. 수신 lane이 내지 못한 `Ping`도 든다), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index`, `socket.recv_queue_full`(줄이 차서 수신 lane이 읽기를 멈춘 횟수, 7.52절), `socket.lane_pings`(게임 스레드가 멈춘 동안 수신 lane이 보낸 `Ping`, 7.53절) | L·0 |
+| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림. 수신 lane이 내지 못한 `Ping`도 든다), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index`, `socket.recv_queue_full`(줄이 차서 수신 lane이 읽기를 멈춘 횟수, 7.52절), `socket.lane_pings`(게임 스레드가 멈춘 동안 수신 lane이 보낸 `Ping`, 7.53절), `socket.lane_busy_ns`(수신 lane이 일한 시간), `socket.sent_wire_bytes`·`recv_wire_bytes`(UDP·IP 머리 포함, 7.56절) | L·0 |
 | handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`·`.full`(연결 수 상한)·`.address`(같은 `Hello`가 다른 주소에서 옴), `handshake.time_ms`(히스토그램) | H·0 |
 | 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | L·1 |
 | 패킷 | `packet.sent`·`recv`·`sent_bytes`·`recv_bytes`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`(NW5 — bit 단위로 채우는 frame이 생길 때), `packet.per_tick`(히스토그램) | C·0 |
@@ -283,8 +283,8 @@ wire가 달라지는 `record_guards`와 `checksum`은 서버가 정하고 접속
 
 전용 서버와 `NetMatch`가 밖으로 내는 값이다(`NetMatch`의 통계 표와 경보 값은 13.5절).
 
-- `net.metrics.interval`(기본 10 s)마다 한 묶음: 단계 0 호스트 집계, 연결 사이 분포(RTT·손실·rate·굶음의 p50·p95·최댓값), tick 시간 p50·p99·최댓값과 넘침 수, 프로세스 전체와 네트워크 단계별 CPU 시간, 메모리, 송수신 byte(UDP·IP 머리 포함)와 패킷 수, 종료 사유별 수. 용량 산정표(11.7절)와 같은 항목·단위다.
-- 내보내는 곳: (a) 로그 한 줄 JSON(`LogNetMetrics`) (b) `--net-metrics-file <경로>` JSON lines (c) `net.metrics.statsd <주소:port>` statsd 형식 UDP. 서버가 HTTP endpoint를 열지는 않는다(수집기 쪽에서 변환한다).
+- `net.metrics.interval_ms`(기본 10,000)마다 한 묶음: 단계 0 호스트 집계, 연결 사이 분포(연결마다 주고받은 양, RTT·손실·rate·굶음의 p50·p95·최댓값), tick 시간 p50·p99·최댓값과 넘침 수, 프로세스 전체와 네트워크 단계별 CPU 시간, 메모리, 송수신 byte(UDP·IP 머리 포함)와 패킷 수, 종료 사유별 수. 칸마다의 뜻과 모으는 법은 7.56절이다. 용량 산정표(11.7절)와 같은 항목·단위다.
+- 내보내는 곳: (a) 로그 한 줄 JSON(`LogNetMetrics`) (b) `net.metrics.file <경로>`(줄임 `--net-metrics-file`) JSON lines (c) `net.metrics.statsd <주소:port>` statsd 형식 UDP. 서버가 HTTP endpoint를 열지는 않는다(수집기 쪽에서 변환한다). 쓰는 일은 전용 스레드가 한다(7.57절).
 - 60 s마다 사람이 읽는 요약 한 줄을 `LogNet`에 쓴다.
 - 경보로 삼을 값: `tick.overrun`·`tick.dropped` 증가, `priority.starved` > 0 지속, `session.close.reliable_overflow`·`timeout` 급증, `handshake.dropped.*` 급증, `socket.recv_queue_full`·`socket.recv_overflow` > 0.
 
@@ -293,10 +293,10 @@ wire가 달라지는 `record_guards`와 `checksum`은 서버가 정하고 접속
 `NetBot` 프로그램. 서버 부하와 장시간 안정성을 잰다.
 
 - 인자: `--connect <주소>`, `--count N`, `--mode store|full`, `--behavior idle|wander|script:<파일>|replay:<캡처>`, `--sim <preset>`, `--duration`, `--report <파일>`.
-- `store` 방식: 전송·세션·복제 수신까지 돌고 받은 상태는 저장소에만 쓴다(게임 객체를 만들지 않는다). 입력은 입력 타입의 범위 안에서 만든 값이나 캡처의 입력이다. 프로세스 하나에 수백–수천 개를 띄운다.
+- `store` 방식: 접속, 복호, ACK, 신뢰 메시지, 레벨 보고까지 실제와 같고, 상태와 RPC의 본문은 풀지 않고 센다(NWD193). 어느 게임의 서버에나 붙으므로 게임의 타입을 모른다. 입력은 NW11 뒤에 입력 타입의 범위 안에서 만든 값이나 캡처의 입력이다. 프로세스 하나에 수백–수천 개를 띄운다.
 - `full` 방식: 게임 클라이언트를 화면 없이 돌린다(예측 포함). 게임 프로젝트의 봇 타깃으로 빌드한다. 수는 적다. 클라이언트 타깃이 있는 플랫폼에서만 된다(Linux는 Server·Program 타깃뿐이라 `store` 방식만 쓴다 — BuildTargets 3.7절).
-- 프로세스 안 봇: 서버 인자 `--net-bots N`은 같은 프로세스에 `store` 봇 N개를 메모리 소켓으로 붙인다. `Programs/NetBench`(7.34절)가 같은 코드를 쓴다. 가상 시각으로 돌릴 수 있어 CI의 결정적 규모 시험에 쓴다(11.4절).
-- 용량 측정: `--sweep <파일>`은 파일에 적은 축(연결 수·송신 상한·접속 속도 등)을 차례로 돌리고, 서버의 운영 지표(10.14절)와 합쳐 JSON과 표를 만든다(11.7절). 봇이 서버와 같은 기계에 있으면 서버의 비용은 프로세스 CPU 시간으로만 세고 결과에 `setup: local`을 적는다(11.7절). `--plan <결과 파일> --inputs <입력 파일>`은 잰 결과로 인프라 산출서를 만든다.
+- 프로세스 안 봇: 서버 인자 `--net-bots N`은 같은 프로세스에 `store` 봇 N개를 loopback 소켓으로 붙인다(NWD195, 배포 빌드에는 없다). 메모리 소켓과 가상 시각으로 돌리는 CI의 결정적 규모 시험(11.4절)은 `Programs/NetBench`(7.34절)가 같은 봇으로 한다.
+- 용량 측정: `--sweep <파일>`은 파일에 적은 축(연결 수·송신 상한·접속 속도 등)을 차례로 돌리고, 서버의 운영 지표(10.14절)와 합쳐 JSON과 표를 만든다(7.59·11.7절). 봇이 서버와 같은 기계에 있으면 서버의 비용은 프로세스 CPU 시간으로만 세고 결과에 `setup: local`을 적는다(11.7절). `--plan <결과 파일> --inputs <입력 파일>`은 잰 결과로 인프라 산출서를 만든다.
 - 매치 방식: `--match <주소> --queue <이름> --party-size <분포>`는 매치메이킹을 거쳐 게임 서버에 붙는다(13.5절).
 - 보고: 봇 쪽 수신 byte·RTT·갱신 간격 분포. 서버 쪽 판단은 10.14절 지표로 한다.
 
