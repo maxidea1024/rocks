@@ -114,7 +114,7 @@ void RenderSceneLightmapPreview::Restart(RenderSceneConnection& connection,
 
 void RenderSceneLightmapPreview::RetryVolume(RenderSceneConnection& connection,
                                              RenderSceneVolumeLightmaps& volumes) noexcept {
-    if (volumes.HasPreviewLostPlace(serial_)) {
+    if (volumes.HasFreedPlace(serial_)) {
         volumes.AddPreview(serial_, volume_, connection);
     }
 }

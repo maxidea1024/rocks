@@ -352,6 +352,7 @@ bool RenderSceneStaticLighting::PreparePreview(World& world, LevelLightingRegist
     }
 
     ShownPreview().Show(source, volumes_);
+    ShownPreview().RetryVolume(connection, volumes_);
     const bool isShown = ShownPreview().IsShown();
     const bool isSwitched =
         wasShown != isShown || (wasShown && lastSerial != ShownPreview().Serial());
@@ -381,10 +382,6 @@ bool RenderSceneStaticLighting::SwitchPreview(LevelLightingRegistry& registry,
     if (hasFailed) {
         // 앞의 것이 비운 메모리로 한 번 더 해 본다.
         ShownPreview().Restart(connection, volumes_);
-    } else {
-        // 켠 뒤에 다시 올린다. 켜진 것은 볼륨을 기다리지 않는다.
-        ShownPreview().Show(registry.Preview(), volumes_);
-        ShownPreview().RetryVolume(connection, volumes_);
     }
 
     return true;

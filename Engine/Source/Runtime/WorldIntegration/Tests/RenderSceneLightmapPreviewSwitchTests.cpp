@@ -250,6 +250,50 @@ TEST(WorldIntegration_NextPreviewVolumeDropsOldSuccessor) {
     REQUIRE(rig.Detach());
 }
 
+// 화면의 것이 잇던 볼륨을 다음 것에 내준 뒤 다음 것이 바뀌지 않고 없어지면, 그 볼륨을 다시 올린다.
+TEST(WorldIntegration_PreviewTakesBackItsVolume) {
+    for (const bool isReplaced : {false, true}) {
+        AssetEnv env;
+        REQUIRE(RegisterPreviewTypes(env));
+        SwitchRig rig(env);
+        REQUIRE(rig.ShowFirst());
+        rig.answersVolumes = false;
+        rig.Preview()->SetVolume(rig.MakeVolume());
+        REQUIRE((rig.Advance() && rig.volumes.Size() == 2u));
+        const render::RenderVolumeLightmapId yielded = rig.LastPreviewVolume()->id;
+        auto cancel = CancelSource::Create(env.allocator);
+        REQUIRE(cancel);
+        rig.cancel = cancel.Value().Token();
+        LightmapPreview* next = rig.BeginNext(false);
+        REQUIRE((next != nullptr && rig.Complete(*next, rig.MakeVolume())));
+        for (uint32 frame = 0; frame < 8; ++frame) {
+            REQUIRE(rig.Advance());
+            CHECK((rig.LooksFirst() && rig.volumes.Size() == 2u));
+        }
+
+        // 다음 것의 볼륨이 있는 동안에는 되찾지 않는다.
+        const render::RenderVolumeLightmapId taken = rig.LastPreviewVolume()->id;
+        REQUIRE((!(taken == yielded) && !(taken == rig.firstVolume)));
+        if (isReplaced) {
+            REQUIRE(rig.BeginNext(false) != nullptr);
+        } else {
+            cancel.Value().Cancel();
+        }
+
+        REQUIRE((rig.Advance() && rig.Advance() && rig.LooksFirst()));
+        PreviewRig::Volume* volume = rig.LastPreviewVolume();
+        REQUIRE((volume != nullptr && !(volume->id == rig.firstVolume)));
+        CHECK((!(volume->id == yielded) && !(volume->id == taken) && rig.volumes.Size() == 2u));
+        const render::RenderVolumeLightmapId back = volume->id;
+        volume->status->PublishReady();
+        REQUIRE((rig.Advance() && rig.Advance()));
+        volume = rig.LastPreviewVolume();
+        CHECK((volume != nullptr && volume->id == back && volume->isUsed));
+        CHECK((!rig.HasFirstVolume() && rig.volumes.Size() == 1u && rig.IsShown()));
+        REQUIRE(rig.Detach());
+    }
+}
+
 // 준비하는 동안 또 바꾸면 앞에 준비하던 것을 놓고 새로 준비한다. 화면은 그대로다.
 TEST(WorldIntegration_NextPreviewIsReplaced) {
     AssetEnv env;

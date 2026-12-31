@@ -101,7 +101,7 @@ public:
     // 것이 더 크다. 켜진 것은 하나뿐이다.
     //
     // 올리기와 렌더러의 답을 본다. 프레임마다 한 번, 아래 함수들보다 먼저 부른다. 거부된 볼륨은
-    // Warning을 내고 뺀다. 더 옛 미리보기가 쓰는 자리 때문에 들지 않은 것은 HasPreviewLostPlace로
+    // Warning을 내고 뺀다. 더 옛 미리보기가 쓰는 자리 때문에 들지 않은 것은 HasFreedPlace로
     // 답하고 Warning을 내지 않는다.
     void PollPreviews(RenderSceneConnection& connection) noexcept;
 
@@ -117,11 +117,9 @@ public:
     // owner의 보일 수 있는 볼륨이 있거나 기다릴 것이 없는가다.
     bool IsPreviewSettled(uint64 owner) const noexcept;
 
-    // 더 옛 미리보기가 쓰는 자리 때문에 owner의 마지막 볼륨이 거부되었는가다. 옛것을 뺀 뒤
-    // AddPreview로 다시 올린다.
-    bool HasPreviewLostPlace(uint64 owner) const noexcept {
-        return owner != 0 && owner == crowdedOwner_;
-    }
+    // owner의 마지막 볼륨을 AddPreview로 다시 올릴 때인가다. 더 옛 미리보기가 쓰는 자리 때문에
+    // 거부되었거나 더 새 미리보기에 자리를 내준 볼륨이 있고, 그 미리보기의 볼륨이 이제 없다.
+    bool HasFreedPlace(uint64 owner) const noexcept;
 
     // owner의 준비된 볼륨 가운데 가장 새것을 켜고 나머지는 끈다. owner가 0이면 모두 끈다.
     void UsePreview(uint64 owner) noexcept;
@@ -236,6 +234,8 @@ private:
     void RemovePreview(usize index, RenderSceneConnection& connection) noexcept;
     // 렌더러가 거부한 것을 뺀다.
     void RejectPreview(usize index, RenderSceneConnection& connection) noexcept;
+    // owner의 볼륨을 새로 정했다. 되찾을 것이 없다.
+    void ForgetLostPlace(uint64 owner) noexcept;
     // owner의 새 볼륨이 들어올 자리를 비운다.
     void MakeRoomForPreview(uint64 owner, RenderSceneConnection& connection) noexcept;
 
@@ -245,8 +245,10 @@ private:
     HashMap<VolumeLightmapKey, uint32> numbers_;
     // 올린 차례다. 마지막 것이 가장 새것이다.
     Array<PreviewVolume> previews_;
-    // HasPreviewLostPlace의 미리보기다(없으면 0).
+    // 더 옛 미리보기의 볼륨 때문에 자리가 없어 거부된 미리보기다(없으면 0).
     uint64 crowdedOwner_ = 0;
+    // 준비되지 않은 볼륨을 더 새 미리보기에 내준 미리보기다(없으면 0).
+    uint64 yieldedOwner_ = 0;
     // 용량은 늘 volumes_와 previews_의 수를 더 담는다(놓기가 실패하지 않는다).
     Array<Removal> removals_;
     usize removalsInFlight_ = 0;

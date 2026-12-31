@@ -414,7 +414,7 @@ void RenderSceneVolumeLightmaps::AddPreview(uint64 owner,
                                             const SharedPtr<const LightmapPreviewVolume>& volume,
                                             RenderSceneConnection& connection) noexcept {
     using namespace render_scene_volume_lightmaps_cpp;
-    crowdedOwner_ = crowdedOwner_ == owner ? 0 : crowdedOwner_;
+    ForgetLostPlace(owner);
     if (volume.Get() == nullptr || volume->view.brickSize <= 0 ||
         volume->view.indirection.IsEmpty()) {
         RemovePreviews(owner, connection);
@@ -432,12 +432,31 @@ void RenderSceneVolumeLightmaps::AddPreview(uint64 owner,
 
 void RenderSceneVolumeLightmaps::RemovePreviews(uint64 owner,
                                                 RenderSceneConnection& connection) noexcept {
-    crowdedOwner_ = crowdedOwner_ == owner ? 0 : crowdedOwner_;
+    ForgetLostPlace(owner);
     for (usize index = previews_.Size(); index-- > 0;) {
         if (previews_[index].owner == owner) {
             RemovePreview(index, connection);
         }
     }
+}
+
+void RenderSceneVolumeLightmaps::ForgetLostPlace(uint64 owner) noexcept {
+    crowdedOwner_ = crowdedOwner_ == owner ? 0 : crowdedOwner_;
+    yieldedOwner_ = yieldedOwner_ == owner ? 0 : yieldedOwner_;
+}
+
+bool RenderSceneVolumeLightmaps::HasFreedPlace(uint64 owner) const noexcept {
+    if (owner == 0 || (owner != crowdedOwner_ && owner != yieldedOwner_)) {
+        return false;
+    }
+
+    for (const PreviewVolume& preview : previews_) {
+        if (preview.owner != owner) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 void RenderSceneVolumeLightmaps::MakeRoomForPreview(uint64 owner,
@@ -446,6 +465,7 @@ void RenderSceneVolumeLightmaps::MakeRoomForPreview(uint64 owner,
     for (usize index = previews_.Size(); index-- > 0;) {
         const PreviewVolume& preview = previews_[index];
         if (preview.owner < owner && preview.state != VolumeState::Ready) {
+            yieldedOwner_ = preview.owner;
             RemovePreview(index, connection);
         } else {
             count += preview.owner == owner ? 1u : 0u;
@@ -691,6 +711,7 @@ void RenderSceneVolumeLightmaps::Clear(RenderSceneConnection& connection) noexce
     }
 
     crowdedOwner_ = 0;
+    yieldedOwner_ = 0;
     // 렌더러는 장면과 함께 볼륨을 뺀다. 연결이 그 packet의 마커까지 상태 칸을 쥔다.
     for (Removal& removal : removals_) {
         connection.RetireVolumeLightmap(removal.id, Move(removal.hold), true);

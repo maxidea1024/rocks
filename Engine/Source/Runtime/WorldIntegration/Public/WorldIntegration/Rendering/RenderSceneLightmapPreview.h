@@ -80,7 +80,8 @@ public:
     // 다음 Prepare가 처음부터 다시 만든다.
     void Restart(RenderSceneConnection& connection, RenderSceneVolumeLightmaps& volumes) noexcept;
 
-    // 앞의 미리보기가 쓰던 자리가 비었다. 그 때문에 거부된 볼륨을 다시 올린다.
+    // 다른 미리보기 때문에 거부되었거나 뺀 볼륨을, 그 미리보기의 볼륨이 없어졌으면 다시 올린다.
+    // Show 뒤에 부른다. 켜진 것은 볼륨을 기다리지 않으므로 화면이 꺼지지 않는다.
     void RetryVolume(RenderSceneConnection& connection,
                      RenderSceneVolumeLightmaps& volumes) noexcept;
 
