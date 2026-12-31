@@ -106,6 +106,7 @@ public:
     void SetNextBlockOverlay(VectorImageKey icon, ColorRef color) noexcept;
     // 다음에 더하는 단추 하나의 겹침 그림이 상태에 따라 바뀔 때 준다(SetNextBlockOverlay보다
     // 먼저다). 툴바를 다시 짓지 않고 배지를 바꾼다. 콤보와 위젯은 무시한다.
+    // 겹칠 자리가 아이콘이므로 아이콘이 없는 단추도 무시한다.
     //
     // 사용 예:
     //   bar.SetNextBlockLiveOverlay(Delegate<ToolBarOverlay()>::CreateLambda(

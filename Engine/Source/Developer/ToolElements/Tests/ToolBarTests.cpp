@@ -1379,6 +1379,40 @@ TEST(ToolElements_ToolBarBadgeFollowsItsState) {
     CHECK(plain->ChildCount() == 0);
 }
 
+// 약하게 묶은 대상이 사라지면 겹침을 감추고, 없는 대상을 부르지 않는다.
+TEST(ToolElements_ToolBarBadgeHidesWhenItsOwnerIsGone) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    Allocator& allocator = fixture.bench.allocator;
+    auto made = SharedPtr<ToolBarOverlay>::TryMake(
+        allocator,
+        ToolBarOverlay{.icon = icons::Plus, .color = ColorRef::FromTheme(ThemeSlot::Warning)});
+    REQUIRE(made);
+    SharedPtr<ToolBarOverlay> state = Move(made.Value());
+    ToolBarBuilder builder(allocator, fixture.bench.shaper, fixture.commands, ToolBarKind::Slim);
+    builder.SetNextBlockLiveOverlay(Delegate<ToolBarOverlay()>::CreateWeakLambda(
+        state, [shown = state.Get()]() noexcept { return *shown; }));
+    builder.AddButton(Invariant("Jobs"), icons::Recent,
+                      MenuAction{.execute = Delegate<void()>::CreateLambda([]() noexcept {})});
+    auto toolbar = builder.MakeToolBar();
+    REQUIRE(toolbar && fixture.bench.Make(toolbar.Value()));
+    const auto frame = [&fixture]() noexcept {
+        fixture.bench.app.BeginFrame();
+        return static_cast<bool>(
+            fixture.bench.app.UpdatePaintCache(Geometry::Root({600.0f, 200.0f}, {}), 1));
+    };
+    const Frame* const icon = FindToolBarIcon(*toolbar.Value()->BlockElement(0));
+    REQUIRE(icon != nullptr && icon->ChildCount() == 1);
+    const Element* const overlay = icon->ChildAt(0);
+    REQUIRE(frame());
+    CHECK(overlay->GetVisibility() == Visibility::HitTestInvisible);
+
+    state.Reset();
+    REQUIRE(frame());
+    CHECK(overlay->GetVisibility() == Visibility::Collapsed);
+    CHECK(toolbar.Value()->BlockAt(0)->ShownOverlay() == ToolBarOverlay{});
+}
+
 // 앱에 붙는 순간 이름 스타일과 칸 스타일을 받는다. 첫 프레임에 기본 모양이 보이지 않는다.
 TEST(ToolElements_ToolBarTakesItsStyleBeforeTheFirstFrame) {
     ToolBarFixture fixture;

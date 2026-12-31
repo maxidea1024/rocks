@@ -29,7 +29,9 @@ void OverlayAttribute::Bind(SharedPtr<Frame> overlay, Vec2 size,
 }
 
 void OverlayAttribute::EvaluateValue() noexcept {
-    if (const ToolBarOverlay next = source_.Execute(); !(next == shown_)) {
+    // 약하게 묶은 대상이 사라졌으면 보일 상태가 없으므로 겹침을 감춘다.
+    const ToolBarOverlay next = source_.IsBound() ? source_.Execute() : ToolBarOverlay{};
+    if (!(next == shown_)) {
         Show(next);
     }
 }
