@@ -11,6 +11,7 @@
 #include <World/WorldTypes.h>
 
 namespace rocks {
+class TypeRegistry;
 class World;
 struct GraphExternal;
 } // namespace rocks
@@ -21,12 +22,13 @@ namespace rocks::editor::detail {
 // (Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.13절 — 일반 하위 객체 기록이 받지 않는 형).
 // 등록되지 않은 형이면 그 조회 오류다.
 Result<bool> IsWorldLedgerType(World& world, TypeId type) noexcept;
+// 위와 같고 타입 등록부만 본다(World 없는 에셋 편집).
+Result<bool> IsWorldLedgerType(TypeRegistry& types, TypeId type) noexcept;
 
 // object의 형이 World 장부 형인지다(형을 읽지 못하면 그 오류).
 Result<bool> IsWorldLedgerObject(World& world, ObjectHandle object) noexcept;
 
-// 동기 회수다. 진행 중 증분 cycle을 먼저 닫는다(Marking은 취소, Sweeping·Reclaiming은 회수 없이
-// 끝냄 — Collect는 증분 cycle 안에서 Busy다). 실패는 Warning(what은 로그 문맥).
+// world의 Registry를 동기 회수한다(RegistryCollect.h).
 void CollectNow(World& world, const char* what) noexcept;
 
 // start(포함)부터 Outer 사슬이 파괴 대기 아닌 이 World Actor에 닿는지 본다(40장 40.13절 1 — 일반

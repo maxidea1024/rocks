@@ -2,6 +2,7 @@
 
 #include "SubtreeRecord.h"
 
+#include "../Transactions/RegistryCollect.h"
 #include "ImportExternals.h"
 #include "StructuralGraphLimits.h"
 
@@ -70,30 +71,14 @@ bool SubtreeHoldHas(const ObjectSlotHold& hold, ObjectHandle handle) noexcept {
 } // namespace
 
 void CollectNow(World& world, const char* what) noexcept {
-    ObjectRegistry& objects = world.Objects();
-    const GcPhase phase = objects.CollectionPhase();
-    Result<void> closed = Result<void>::Success();
-    if (phase == GcPhase::Marking) {
-        closed = objects.CancelCollection(world.Access());
-    } else if (phase != GcPhase::Idle) {
-        closed = objects.FinishCollectionDeferringReclaim(world.Access());
-    }
-
-    if (!closed) {
-        Log::Warning(LogEditorBackend,
-                     "{What} could not close the running incremental collection ({Error})", what,
-                     ErrorCodeName(closed.Error()));
-        return;
-    }
-
-    if (auto collected = objects.Collect(world.Access()); !collected) {
-        Log::Warning(LogEditorBackend, "{What} could not collect the deleted objects ({Error})",
-                     what, ErrorCodeName(collected.Error()));
-    }
+    CollectNow(world.Objects(), world.Access(), what);
 }
 
 Result<bool> IsWorldLedgerType(World& world, TypeId type) noexcept {
-    TypeRegistry& types = world.Objects().Types();
+    return IsWorldLedgerType(world.Objects().Types(), type);
+}
+
+Result<bool> IsWorldLedgerType(TypeRegistry& types, TypeId type) noexcept {
     const TypeId ledger[] = {ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<Component>(),
                              ObjectTypeIdOf<Level>()};
     for (const TypeId base : ledger) {

@@ -827,7 +827,8 @@ public:
     const EditorPackageInfo* FindByPackage(ObjectHandle package) const noexcept;
 
     // info(열린 패키지)가 열 때 잃은 참조 가운데 아직 고치지 않은 첫 기록이다. 없으면 null이다.
-    // 지금 값을 읽어 판정하므로 undo로 다시 비면 다시 나온다. 읽을 수 없는 자리와 할당 실패는 남은
+    // 지금 값을 읽어 판정하므로 undo로 다시 비면 다시 나온다. 지워진 객체의 참조는 저장되지
+    // 않으므로 세지 않고, undo가 객체를 되살리면 다시 나온다. 읽을 수 없는 자리와 할당 실패는 남은
     // 것으로 본다. 결과는 info와 같은 동안 유효하다.
     //
     // 사용 예(쓰기 전 거부):

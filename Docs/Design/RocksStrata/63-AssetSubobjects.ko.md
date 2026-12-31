@@ -6,7 +6,7 @@
 
 에셋 편집기가 에셋 패키지 안에 객체를 만들고 지우며 실행 취소까지 하는 진입점 둘이다. World의 짝은 [40장](40-PeerRequests.ko.md) 40.13절(`NewSubobjectRecorded`·`DestroySubobjectsRecorded`)이고, 구조 기록의 규칙은 [17장](17-StructuralChanges.ko.md)이다.
 
-상태: 개정 2(2026-12-31 — 교차 검증 반영). 글꼴 편집기([Font](../Font/README.ko.md) 17장)가 처음 쓴다.
+상태: 개정 3(2026-12-31 — AS1a 구현, 빌드 전). 글꼴 편집기([Font](../Font/README.ko.md) 17장)가 처음 쓴다.
 
 ### 63.1 왜 필요한가
 
@@ -84,9 +84,11 @@ commands.EndTransaction(inside);
 5. 이름: 빈 이름 InvalidArgument, 쓰는 이름 AlreadyExists.
 6. 기록 자리 확보(`ReserveStructural`)의 오류.
 
+기록부와 집합의 Registry가 다르면 무엇보다 먼저 InvalidArgument다.
+
 만들기는 `ConstructionContext`로 한다. 타입이 선언한 subobject도 같은 생성에서 만든다(40.13절 5와 같다). 기록에 실패하면 만든 객체를 `Discard`하고 그 오류를 준다.
 
-삭제의 검사는 위의 1·2·3을 객체마다 하고 다음을 더한다. 빈 목록·중복·한 객체가 다른 객체의 부분 트리 안이면 InvalidArgument, 대표 에셋과 패키지는 Unsupported, 선언 subobject(`ObjectOrigin::ClassSubobject`)도 Unsupported, 부분 트리의 노드 가운데 장부 타입이 있으면 Unsupported, 회수할 수 없는 때(`CheckCollectSafepoint`) Busy, 바깥의 강한 참조는 AS1-D2다. 여러 패키지의 객체를 한 번에 줘도 된다.
+삭제의 검사는 위의 1·2·3을 객체마다 하고 다음을 더한다. 빈 목록·중복·한 객체가 다른 객체의 부분 트리 안이면 InvalidArgument, 대표 에셋과 패키지는 Unsupported, 선언 subobject(`ObjectOrigin::ClassSubobject`)도 Unsupported, 부분 트리의 노드 가운데 장부 타입이 있으면 Unsupported, 회수할 수 없는 때(`CheckCollectSafepoint`) Busy, 바깥의 강한 참조는 AS1-D2다. 바깥 참조는 지울 노드를 모두 모아 `FindStrongReferrers`를 한 번만 부른다(열린 객체 전체를 도는 조회라 항목마다 부르지 않는다). 이 조회는 누가 가리키는지만 알려 주므로, 함께 지우는 형제 사이의 참조는 스냅샷의 import로 본다. 2번의 outer는 그 객체의 Outer이고, 스냅샷을 찍은 뒤 지우기나 기록에 실패하면 지운 것을 되살린다. 여러 패키지의 객체를 한 번에 줘도 된다.
 
 **한계: 열지 않은 패키지의 참조는 모른다.** 파일의 import는 (에셋 id, 객체 이름의 경로)다. 다른 패키지가 하위 객체를 직접 가리키면, 지우고 저장한 뒤 그 파일을 열 때 참조가 끊긴다. 같은 이름으로 다시 만들면 새 객체에 이어진다. 하위 객체를 밖에서 가리키는 것은 드물고 UE도 막지 않는다.
 
@@ -158,3 +160,4 @@ commands.EndTransaction(inside);
 |---|---|---|
 | 1 | 2026-12-31 | 첫 판(글꼴 편집기의 선행 작업) |
 | 2 | 2026-12-31 | 교차 검증과 Strata 검토 반영: 담는 자리, `CreatedObjects`·`Covers` 계약, 형제 사이 참조, 끊긴 참조, 진행 중인 회수, 레벨 거부, 다른 편집기 조사 |
+| 3 | 2026-12-31 | AS1a 구현하며 정한 것: 바깥 참조 조회는 한 번, 형제 참조는 스냅샷 import로 판정, Registry가 다르면 InvalidArgument |
