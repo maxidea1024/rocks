@@ -78,6 +78,7 @@ Windows에 든 WARP는 OS 판마다 다르고, 지금 쓰던 10.0.26100.10248에
 - [ ] WP3 (코드 끝, 묶음 빌드 전) Sandbox self-test와 `--graphics=d3d12-warp`. 완료: 저장소에서 파일을 치우면 self-test가 실패로 끝나고 명령을 안내한다.
 - [x] WP4 정책 `pinned-warp-use`, CI의 bootstrap 목록에 `Direct3DWarp`.
 - [x] WP5 문서: RayScene 10.16절과 Renderer 22.11절의 "PA는 WARP로 돌리지 않는다"를 고치고, 문제 해결 7.62, 7.71, 7.74에 결정을 적는다.
+- [ ] WP6 Strata의 창 없는 화면 시험과 UiDemo의 화면 저장도 고정한 판으로 바꾼다. 기준 그림을 새 컴퓨터에서 다시 만들 때 함께 한다.
 
 ## 개정 이력
 
