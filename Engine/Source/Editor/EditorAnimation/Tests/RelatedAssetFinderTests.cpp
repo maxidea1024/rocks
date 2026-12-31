@@ -2,22 +2,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "AnimationPreviewMeshTestSupport.h"
+#include "RelatedAssetTestBench.h"
 
-#include <Animation/Blend/AnimationBlend.generated.h>
-#include <AnimationGraph/AnimationGraph.generated.h>
-#include <AnimationGraph/AnimationGraph.h>
-#include <AnimationGraph/AnimationGraphModule.h>
-#include <AssetDatabase/AssetIndex.h>
 #include <Core/FileRead.h>
-#include <Core/Move.h>
-#include <Object/SoftObjectRef.h>
-#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
-#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
-#include <PhysicsAssets/PhysicsAssetsTypes.h>
 #include <Platform/File.h>
-#include <SkeletonView/RelatedAssetFinder.h>
-#include <SkeletonView/RelatedAssetHistory.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 창의 에셋과 같은 스켈레톤을 쓰는 에셋 찾기다(Docs/Design/MeshEditor 20.3절).
@@ -25,130 +13,7 @@ namespace related_asset_finder_tests_file {
 
 using namespace rocks;
 using namespace rocks::editor;
-using namespace rocks::editor::animation_preview_mesh_test_support;
-
-namespace {
-
-using Kind = RelatedAssetKind;
-
-constexpr uint64 GraphId = ExtraId + 16;
-constexpr uint64 BodyId = ExtraId + 17;
-constexpr uint64 OtherBodyId = ExtraId + 18;
-constexpr uint64 GallopId = ExtraId + 19;
-constexpr uint64 PonyId = ExtraId + 20;
-constexpr uint64 ZebraId = ExtraId + 21;
-constexpr uint64 UnsavedId = ExtraId + 22;
-
-AssetId IdOf(uint64 id) noexcept {
-    return id == 0 ? AssetId{} : FixedId(id);
-}
-
-// Hero 스켈레톤: 클립 Walk·Run·Jog, 블렌드 Move, 메시 Ant·bear, 그래프 Locomotion. Horse 스켈레톤:
-// 메시 Aardvark, 클립 Gallop. 물리 에셋은 Ant가 쓰는 Body와 아무도 쓰지 않는 Aloof다.
-struct RelatedBench : EditsBench {
-    RelatedBench() noexcept : history(env.allocator), finder(env.allocator, history) {
-        ready = ready && MakePreviewMeshes(*this) &&
-                RegisterAnimationGraphTypes(env.modules).IsOk() &&
-                RegisterPhysicsAssetsTypes(env.modules).IsOk() && MakeGraph() && MakeBodies() &&
-                MakeClip("/Game/Gallop", GallopId, OtherSkeletonId);
-    }
-
-    bool MakeGraph() noexcept {
-        return Create<AnimationGraph>("/Game/Locomotion", GraphId) &&
-               Change<AnimationGraph>(Asset(GraphId),
-                                      [&](AnimationGraph& graph) noexcept {
-                                          return Packages()
-                                              .Registry()
-                                              .SetReference(Packages().Access(), Asset(GraphId),
-                                                            graph.skeleton, Asset(SkeletonId))
-                                              .IsOk();
-                                      }) &&
-               Save(GraphId);
-    }
-
-    bool MakeBodies() noexcept {
-        return Create<PhysicsAsset>("/Game/Body", BodyId) && Save(BodyId) &&
-               Create<PhysicsAsset>("/Game/Aloof", OtherBodyId) && Save(OtherBodyId) &&
-               SetBody(AntId, BodyId) && Save(AntId);
-    }
-
-    // 저장하지 않는다.
-    bool SetBody(uint64 mesh, uint64 body) noexcept {
-        return Change<SkeletalMesh>(Asset(mesh), [&](SkeletalMesh& value) noexcept {
-            return Packages()
-                .Registry()
-                .SetReference(Packages().Access(), Asset(mesh), value.physicsAsset, Asset(body))
-                .IsOk();
-        });
-    }
-
-    // skeleton이 with와 호환된다고 적고 저장한다.
-    bool MakeCompatible(uint64 skeleton, uint64 with) noexcept {
-        return Change<Skeleton>(Asset(skeleton),
-                                [&](Skeleton& value) noexcept {
-                                    SoftObjectRef<Skeleton> other(
-                                        Packages().Registry().ObjectAllocator());
-                                    return other.TryAssign(FixedId(with), {}) &&
-                                           value.compatibleSkeletons.TryPushBack(Move(other));
-                                }) &&
-               Save(skeleton);
-    }
-
-    bool MakeSkeleton(StringView path, uint64 id) noexcept {
-        return Create<Skeleton>(path, id) && Save(id);
-    }
-
-    const AssetIndex& Index() noexcept {
-        return *Packages().Index();
-    }
-
-    RelatedAssetSubject MeshSubject(uint64 mesh = AntId, uint64 body = BodyId) const noexcept {
-        return {.asset = FixedId(mesh),
-                .type = ObjectTypeIdOf<SkeletalMesh>(),
-                .skeleton = FixedId(SkeletonId),
-                .physicsAsset = IdOf(body)};
-    }
-
-    RelatedAssetSubject BlendSubject(uint64 previewMesh = 0) const noexcept {
-        return {.asset = FixedId(BlendId),
-                .type = ObjectTypeIdOf<AnimationBlend>(),
-                .skeleton = FixedId(SkeletonId),
-                .previewMesh = IdOf(previewMesh)};
-    }
-
-    bool Refresh(const RelatedAssetSubject& subject) noexcept {
-        const auto changed = finder.Refresh(Index(), env.types, subject);
-        CHECK(changed);
-        return changed && changed.Value();
-    }
-
-    // kind 칸이 shown을 보이고 후보가 count개인지다.
-    bool Shows(Kind kind, uint64 shown, usize count) const noexcept {
-        for (const RelatedAssetSlot& slot : finder.Slots()) {
-            if (slot.kind == kind) {
-                return slot.shown == FixedId(shown) && slot.count == count &&
-                       finder.IsRelated(kind, slot.shown);
-            }
-        }
-
-        return false;
-    }
-
-    bool Has(Kind kind) const noexcept {
-        for (const RelatedAssetSlot& slot : finder.Slots()) {
-            if (slot.kind == kind) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    RelatedAssetHistory history;
-    RelatedAssetFinder finder;
-};
-
-} // namespace
+using namespace rocks::editor::related_asset_test_support;
 
 TEST(RelatedAssetFinder_MeshWindow) {
     RelatedBench bench;

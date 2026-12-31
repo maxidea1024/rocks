@@ -110,6 +110,8 @@ public:
    화살표 단추의 툴팁은 "Find other assets of this type and perform asset operations."이다. UE 글의 Shift-Click(새 창에서 열기)은 우리 창이 늘 따로 열리므로 뺀다. 화살표가 없는 칸은 오른쪽 클릭으로도 메뉴가 없다(UE와 같다).
 5. **수명.** 줄은 내용의 release에서 비워진다. 그 뒤 누름과 갱신은 아무 일도 하지 않는다. 열린 메뉴는 창이 닫힐 때 함께 닫힌다.
 6. **접근 이름.** 칸은 "Skeleton: SK_Hero"처럼 종류와 에셋 이름이다.
+7. **칸 요소는 종류마다 하나를 두고 고쳐 쓴다.** 한 칸의 이름이나 후보가 바뀌어도 다른 칸의 열린 메뉴가 닫히지 않는다.
+8. **모양.** UiCore의 스타일 셋(`SegmentedCombo.ButtonOnly`, `.Left`, `.Right`)을 쓴다. UE의 `SegmentedCombobox` 셋에 해당한다. 화살표 단추의 위아래 여백은 0으로 두어 높이를 여는 단추와 맞춘다. 저장 안 됨 표시는 `Common/UnsavedBadge` 아이콘이다.
 
 ## 20.5 요청
 
