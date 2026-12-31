@@ -8,8 +8,9 @@ namespace rocks {
 // 객체다(Docs/Design/Plume/09-DataPorts/09.23-Pu8hExternalPortAndIssues.ko.md 9.23.4절 "실행"·"VM
 // 함수"). 인스턴스 데이터(MousePositionInstance)에 커서와 화면 크기를 둔다. tick(시뮬레이션 앞,
 // 게임 스레드)이 첫 로컬 PlayerController 값을 읽고, GetMousePosition은 worker가 동시에 불러도
-// 된다(읽기만).
-class MousePositionPortRuntime final : public PlumePortRuntime {
+// 된다(읽기만). 시험이 직접 만들므로 export한다(EnginePlume CameraPortRuntime과 같은 까닭 — Modular
+// 링크).
+class ROCKS_PLUMEMOUSEPOSITIONSAMPLE_API MousePositionPortRuntime final : public PlumePortRuntime {
 public:
     // 인스턴스 데이터를 0으로 만든다(늘 성공).
     Result<void> InitInstance(void* data,

@@ -18,7 +18,9 @@
 #include <Gameplay/PlayerController.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/PlatformMath.h>
+#include <Object/ObjectRegistry.h>
 #include <Plume/PlumeLimits.h>
+#include <Plume/PlumeMakePortRuntime.h>
 #include <Plume/PlumePortBindInfo.h>
 #include <Plume/PlumePortInstanceContext.h>
 #include <Plume/PlumePortRegistry.h>
@@ -362,6 +364,13 @@ TEST(PlumeMousePositionSample_Bind) {
     info.inputCount = 1;
     info.outputCount = 2;
     CHECK(harness.runtime.Bind(info, nullptr).Error() == ErrorCode::NotFound);
+    // specifier가 있는 호출도 NotFound다(함수에 specifier가 없다).
+    SystemAllocator specifierAllocator;
+    PlumeCompiledSpecifierData specifier(specifierAllocator);
+    REQUIRE(specifier.key.TryAppend("Sampler").IsOk());
+    REQUIRE(specifier.value.TryAppend("Linear").IsOk());
+    info.specifiers = Span<const PlumeCompiledSpecifierData>(&specifier, 1);
+    CHECK(harness.runtime.Bind(info, harness.storage).Error() == ErrorCode::NotFound);
     // 시스템 인스턴스가 없으면 tick은 0이다(재초기화 요청 없음).
     harness.State().mouse = Vec2(5.0f, 6.0f);
     harness.State().viewportSize = IntVec2(7, 8);
@@ -454,7 +463,8 @@ TEST(PlumeMousePositionSample_WorldFlow) {
     // AI Controller와 Player 없는 PlayerController가 있어도 로컬 플레이어 값이다. 엔진 프레임을
     // 지나도 같다(값은 프레임 시작에 넣은 것).
     REQUIRE(world.SpawnActor<AiController>());
-    REQUIRE(world.SpawnActor<PlayerController>());
+    auto stray = world.SpawnActor<PlayerController>();
+    REQUIRE(stray);
     REQUIRE(fixture.Screen(ScreenSize, Optional<Vec2>(InsideCursor)));
     REQUIRE(fixture.engine->RunFrame());
     CHECK(!harness.Tick());
@@ -475,6 +485,69 @@ TEST(PlumeMousePositionSample_WorldFlow) {
     CHECK(pixel == Vec2());
     CHECK(normal == Vec2());
     CHECK(harness.State().viewportSize == IntVec2());
+
+    // Player 없는 PlayerController가 목록 앞에서 화면 값을 가져도 건너뛰고, 그 뒤에 등록된 새 로컬
+    // 플레이어의 값을 읽는다(AI Controller도 앞에 있다).
+    GameScreenState strayScreen;
+    strayScreen.size = ScreenSize;
+    strayScreen.mousePosition = Optional<Vec2>(OutsideCursor);
+    REQUIRE(static_cast<bool>(
+        world.With<PlayerController>(stray.Value(), [&](PlayerController& controller) noexcept {
+            controller.SetGameScreen(strayScreen);
+        })));
+    auto created = fixture.client->WithInstance(
+        [](GameInstance& game) noexcept { return game.CreateLocalPlayer(0); });
+    REQUIRE(created);
+    REQUIRE(fixture.engine->RunFrame());
+    REQUIRE(fixture.Screen(ScreenSize, Optional<Vec2>(InsideCursor)));
+    CHECK(!harness.Tick());
+    REQUIRE(harness.Read(pixel, normal));
+    CHECK(pixel == InsideCursor);
+    CHECK(NearVec(normal, Vec2(0.25f, 0.25f)));
+}
+
+// 플러그인 포트 객체에서 공용 길(PlumeMakePortRuntime → MakeRuntime, 모듈 할당자)로 만든 실행
+// 객체도 엔진 포트와 같은 함수로 돈다(9.23.5절 "외부 등록").
+TEST(PlumeMousePositionSample_MakeRuntime) {
+    REQUIRE(StartSample());
+    auto type = RegisterPlumeMousePositionPort();
+    REQUIRE(type);
+    MouseFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    PlumeSystemInstance* instance = fixture.AddEffect();
+    REQUIRE(instance != nullptr);
+    REQUIRE(fixture.engine->RunFrame());
+    ObjectRegistry& registry = world.Objects();
+    auto port =
+        registry.NewObject<MousePositionPort>(world.Access(), TypeIdOf<MousePositionPort>());
+    REQUIRE(port);
+    auto made = PlumeMakePortRuntime(registry, world.Access(), port.Value().Handle(), type.Value());
+    REQUIRE(made);
+    REQUIRE(made.Value() != nullptr);
+    const PlumePortRuntime& runtime = *made.Value();
+
+    PlumePortInstanceContext context;
+    context.instance = instance;
+    alignas(16) uint8 storage[sizeof(MousePositionInstance)];
+    memset(storage, 0xCD, sizeof(storage));
+    REQUIRE(runtime.InitInstance(storage, context));
+    CHECK(reinterpret_cast<MousePositionInstance*>(storage)->mouse == Vec2());
+    REQUIRE(fixture.Screen(ScreenSize, Optional<Vec2>(InsideCursor)));
+    CHECK(!runtime.TickInstance(storage, context, MouseDelta));
+    PlumePortBindInfo info;
+    info.function = names::GetMousePosition;
+    info.functionVersion = names::FunctionVersion;
+    info.inputCount = names::GetMousePositionInputs;
+    info.outputCount = names::GetMousePositionOutputs;
+    auto bound = runtime.Bind(info, storage);
+    REQUIRE(bound);
+    Vec2 pixel;
+    Vec2 normal;
+    REQUIRE(CallGetMousePosition(bound.Value(), pixel, normal));
+    CHECK(pixel == InsideCursor);
+    CHECK(NearVec(normal, Vec2(0.25f, 0.25f)));
+    runtime.DestroyInstance(storage, context);
 }
 
 } // namespace plume_mouse_position_sample_tests_file

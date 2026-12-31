@@ -23,7 +23,7 @@ namespace rocks {
 //   //        → PosX·PosY → Particles.ScreenUV
 //
 // 스레드: 다른 Object처럼 소유 스레드에서 빌려 쓴다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "MousePosition Query", Category = "Mouse")
 class ROCKS_PLUMEMOUSEPOSITIONSAMPLE_API MousePositionPort final : public PlumeDataPort {
     ROCKS_GENERATED_BODY()
 

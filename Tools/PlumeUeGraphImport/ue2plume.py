@@ -2273,9 +2273,12 @@ def convert(spec):
             retyped_pins = {}
             if port_class == "NiagaraDataInterfaceCollisionQuery":
                 retyped_pins = collision_query_pins(name, export, props["Signature"]["Name"], version)
-            elif port_class == "NiagaraDataInterfaceMousePosition" and \
-                    props["Signature"]["Name"] not in MOUSE_POSITION_FUNCTIONS:
-                raise ConvertError(f"{name}: unknown MousePosition function {props['Signature']['Name']}")
+            elif port_class == "NiagaraDataInterfaceMousePosition":
+                if props["Signature"]["Name"] not in MOUSE_POSITION_FUNCTIONS:
+                    raise ConvertError(f"{name}: unknown MousePosition function {props['Signature']['Name']}")
+                # UE 함수는 판 0뿐이다(9.23.4 — 다른 판은 결합이 늦게 NotFound로 낼 것을 변환 때 막는다).
+                if version != 0:
+                    raise ConvertError(f"{name}: MousePosition function version {version} is not 0")
 
             def port_pin_type(pin):
                 return retyped_pins.get((pin["direction"], pin["name"])) or pin_type(pin)

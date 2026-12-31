@@ -1342,24 +1342,27 @@ MOUSE_DI_CLASS = "NiagaraDataInterfaceMousePosition"
 MOUSE_DI = f"/Script/ExampleCustomDataInterface.{MOUSE_DI_CLASS}"
 
 
-def mouse_call(function):
+def mouse_call(function, version=0):
     """MousePosition 포트 호출 노드(9.23.4 PU8h2): 멤버 핀·Normalized 입력·PosX/PosY 출력."""
     pins = [pin("MousePosition", "in", MOUSE_DI, links=[f"{INPUT}.Mouse"]), pin("Normalized", "in", BOOL),
             pin("PosX", "out", FLOAT), pin("PosY", "out", FLOAT)]
     for item in pins:
         item["persistent"] = ue2plume.ZERO_PERSISTENT
+    signature = {"Name": function}
+    if version:
+        signature["FunctionVersion"] = version
     return node("NiagaraNodeFunctionCall", "Call", pins,
-                {"Signature": {"Name": function}, "FunctionScript": {}, "FunctionDisplayName": "Call"})
+                {"Signature": signature, "FunctionScript": {}, "FunctionDisplayName": "Call"})
 
 
-def mouse_nodes(function):
-    return [curve_input(INPUT, "Di", MOUSE_DI, "Mouse"), mouse_call(function)]
+def mouse_nodes(function, version=0):
+    return [curve_input(INPUT, "Di", MOUSE_DI, "Mouse"), mouse_call(function, version)]
 
 
 def test_mouse_position_port_mapping():
     # MousePosition DI(9.23.4 PU8h2 — UE 예제 플러그인): 칸 없는 포트로 옮긴다(모르는 칸은 ConvertError).
-    # 함수 GetMousePosition은 이름·판 0 그대로, 핀은 bool 입력 하나·float 출력 둘이다. 다른 함수 이름은
-    # "unknown MousePosition function" ConvertError다(조용한 대체 금지 — PUD350).
+    # 함수 GetMousePosition은 이름·판 0 그대로, 핀은 bool 입력 하나·float 출력 둘이다. 다른 함수 이름과
+    # 0이 아닌 판은 ConvertError다(조용한 대체 금지 — PUD350).
     document = run(mouse_nodes("GetMousePosition"), [curve_di(INPUT, "Di", {}, MOUSE_DI_CLASS)])
     value = find(document, "Call")["properties"]["value"]
     entry = document["version"]["portDefaults"][0]
@@ -1376,8 +1379,10 @@ def test_mouse_position_port_mapping():
                [curve_di(INPUT, "Di", {"Other": 1}, MOUSE_DI_CLASS)]),
         raises(mouse_nodes("GetMousePos"), "unknown MousePosition function GetMousePos",
                [curve_di(INPUT, "Di", {}, MOUSE_DI_CLASS)]),
+        raises(mouse_nodes("GetMousePosition", 1), "MousePosition function version 1 is not 0",
+               [curve_di(INPUT, "Di", {}, MOUSE_DI_CLASS)]),
     ]
-    return all(checks) and len(checks) == 12
+    return all(checks) and len(checks) == 13
 
 
 def test_collision_channel_enum():

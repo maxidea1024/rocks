@@ -440,8 +440,9 @@ public abstract class TestsModule : ModuleRules
         // 53.09-Uh4Design.ko.md section 53.9.6, UH4d), and the command tests open the written screens with a stand-in text shaper.
         ["UiConversationSample"] = ["ConfigTestFixtures", "World", "EngineAudio"],
         // The Plume mouse position sample tests compile a particle script that calls the port with the shared Plume compiler fixtures, run its
-        // runtime on an effect instance of a game World (Engine, GameInstanceClient, PlayerController) and write and read a system package
-        // with and without the plugin type (Docs/Design/Plume/09-DataPorts/09.23-Pu8hExternalPortAndIssues.ko.md section 9.23.7).
+        // runtime on an effect instance of a game World (Engine, GameInstanceClient, PlayerController) built from the EnginePlume test
+        // support's hand assembled system (asset and config fixtures, EngineAssets), and start the plugin module through ModuleLoader
+        // (Docs/Design/Plume/09-DataPorts/09.23-Pu8hExternalPortAndIssues.ko.md section 9.23.7).
         ["PlumeMousePositionSample"] = ["PlumeTestFixtures", "PlumeCompiler", "PlumeSchema", "NodeGraph", "AssetTestFixtures", "ConfigTestFixtures",
             "ModuleLoader", "Engine", "EngineAssets"],
         ["UiConversationSampleTools"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "ToolElements", "UiAssetTools", "UiWidget",
