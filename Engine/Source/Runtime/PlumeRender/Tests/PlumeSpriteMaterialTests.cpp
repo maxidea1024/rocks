@@ -292,7 +292,7 @@ bool MakeMaterialData(PlumeSceneRig& rig, Edit&& edit, Patch&& patch) noexcept {
 }
 
 // 렌더러 material만 둔다.
-bool UseRendererMaterial(PlumeSpriteMaterialSettings& material) noexcept {
+bool UseRendererMaterial(PlumeRendererMaterialSettings& material) noexcept {
     material.material = RendererMaterial;
     return true;
 }
@@ -462,7 +462,7 @@ TEST(PlumeRender_SpriteMaterialOverrides) {
     REQUIRE(MakeMaterialData(rig, edit, UseRendererMaterial));
     CHECK(logs.Count(IgnoredBindingWarning) == 2);
     CHECK(logs.Count(StaticBoolWarning) == 1);
-    const PlumeSpriteMaterialSettings& settings = rig.data->spriteRenderers[0].material;
+    const PlumeRendererMaterialSettings& settings = rig.data->spriteRenderers[0].material;
     // binding 셋 + scalar 넷(빠진 binding 둘은 항목이 없다).
     REQUIRE(settings.entries.Size() == 7);
     REQUIRE(settings.entryNames.Size() == 7);
@@ -546,7 +546,7 @@ TEST(PlumeRender_SpriteMaterialTextures) {
     entry.state = MaterialRenderState::Ready;
     entry.desc = &desc.desc;
     const Name mask = Intern(rig, "Mask");
-    const auto patch = [mask](PlumeSpriteMaterialSettings& material) noexcept {
+    const auto patch = [mask](PlumeRendererMaterialSettings& material) noexcept {
         material.material = RendererMaterial;
         PlumeSpriteMaterialEntry texture;
         texture.parameter = mask;
@@ -650,7 +650,7 @@ TEST(PlumeRender_SpriteMaterialNonFinite) {
 // 에셋은 −1(덮지 않음)이라 다른 텍스처를 싣지 않는다.
 TEST(PlumeRender_SpriteMaterialTextureRebase) {
     PlumeRendererState state(TestAllocator());
-    PlumeSpriteMaterialState& material = state.material;
+    PlumeRendererMaterialState& material = state.material;
     REQUIRE(material.textureAssets.TryResize(3));
     REQUIRE(material.textureSlots.TryResize(3));
     material.textureAssets[0] = SpriteMask;

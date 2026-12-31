@@ -21,7 +21,7 @@
 namespace rocks {
 
 class EffectComponent;
-class PlumeSpriteFrameBuilder;
+class PlumeParticleFrameBuilder;
 class PlumeWorldSubsystem;
 class RenderSceneSubsystem;
 
@@ -154,7 +154,7 @@ private:
     // 컴포넌트 handle → proxies_ 번호다.
     HashMap<ObjectHandle, uint32> indexOf_;
     // 프레임마다 다시 쓰는 Sprite 프레임 작성기다(Initialize가 만든다).
-    UniquePtr<PlumeSpriteFrameBuilder> sprites_;
+    UniquePtr<PlumeParticleFrameBuilder> sprites_;
     // 머티리얼·텍스처 에셋 찾기다(lookup_이 null이면 registryLookup_ — Initialize가 만든다).
     const PlumeRenderAssetLookup* lookup_ = nullptr;
     UniquePtr<PlumeRenderAssetLookup> registryLookup_;

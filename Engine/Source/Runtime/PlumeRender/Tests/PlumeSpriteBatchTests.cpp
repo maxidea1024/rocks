@@ -154,7 +154,7 @@ TEST(PlumeRender_SpriteBatchSlotTable) {
     PlumeRendererState state(TestAllocator());
     REQUIRE(SpriteBatchState(*sprite, 0, state));
 
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input = SpriteBatchInput(Span<PlumeRendererState>(&state, 1));
     REQUIRE(builder.AddRenderer(input, state, *sprite, columns.Buffer(), false, Vec3()));
     REQUIRE(builder.PlannedCount() == 1);
@@ -219,7 +219,7 @@ TEST(PlumeRender_SpriteBatchPreviousFallback) {
     REQUIRE(SpriteBatchState(*precise, 0, states[0]));
     REQUIRE(SpriteBatchState(*approximate, 1, states[1]));
 
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input = SpriteBatchInput(Span<PlumeRendererState>(states, 2));
     REQUIRE(builder.AddRenderer(input, states[0], *precise, columns.Buffer(), false, Vec3()));
     REQUIRE(builder.AddRenderer(input, states[1], *approximate, columns.Buffer(), false, Vec3()));
@@ -414,7 +414,7 @@ TEST(PlumeRender_SpriteBatchDefaults) {
 
     // world 공간: 위치 기본값은 원점 − tile × tile 크기(Position binding은 Default).
     const Vec3d origin(static_cast<double>(PlumeLwcTileSize) + 5.5, 6.0, -7.0);
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input =
         SpriteBatchInput(Span<PlumeRendererState>(&state, 1), origin);
     // Emitter 소스는 입자 0개 버퍼에서도 하나를 그린다.
@@ -523,7 +523,7 @@ TEST(PlumeRender_SpriteBatchParticleBindings) {
                                 PlumeRendererParameterState::Value, Vec4(1.0f, 2.0f, 3.0f, 4.0f)));
     REQUIRE(SpriteBatchSetValue(*sprite, state, PlumeSpriteLayoutSlot::Position,
                                 PlumeRendererParameterState::Value, Vec4(8.0f, 9.0f, 10.0f, 0.0f)));
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input =
         SpriteBatchInput(Span<PlumeRendererState>(&state, 1), Vec3d(100.0, 0.0, 0.0));
     REQUIRE(builder.AddRenderer(input, state, *sprite, columns.Buffer(), false, Vec3()));
@@ -582,7 +582,7 @@ TEST(PlumeRender_SpriteBatchSkips) {
     REQUIRE(some.layout.AddVariable("Particles.Age", PlumeTypes::Float));
     REQUIRE(some.Fill(2));
 
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input = SpriteBatchInput(states.View());
     const auto planned = [&](PlumeRendererState& state, const PlumeRuntimeSpriteRenderer& sprite,
                              const ParticleBuffer* buffer) noexcept {
@@ -648,7 +648,7 @@ TEST(PlumeRender_SpriteBatchFrameLimit) {
     PlumeRendererState state(TestAllocator());
     REQUIRE(SpriteBatchState(*sprite, 0, state));
     const PlumeSpriteBatchInput input = SpriteBatchInput(Span<PlumeRendererState>(&state, 1));
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     for (int32 copy = 0; copy < 3; ++copy) {
         REQUIRE(builder.AddRenderer(input, state, *sprite, columns.Buffer(), false, Vec3()));
     }
@@ -700,7 +700,7 @@ TEST(PlumeRender_SpriteBatchGolden) {
     FrameArena arenas[2] = {FrameArena(TestAllocator()), FrameArena(TestAllocator())};
     render::RenderParticleFrame frames[2];
     for (usize pass = 0; pass < 2; ++pass) {
-        PlumeSpriteFrameBuilder builder(TestAllocator());
+        PlumeParticleFrameBuilder builder(TestAllocator());
         REQUIRE(builder.AddRenderer(input, states[0], *first, columns.Buffer(), false, Vec3()));
         REQUIRE(builder.AddRenderer(input, states[1], *second, columns.Buffer(), false, Vec3()));
         bool overflow = false;

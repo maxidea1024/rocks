@@ -1,4 +1,4 @@
-#include "PlumeSpriteFrameBuilder.h"
+#include "PlumeParticleFrameBuilder.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -140,17 +140,17 @@ void SpriteFrameCopy(Span<T> out, uint32 first, uint32 component, uint32 count,
 
 } // namespace
 
-PlumeSpriteFrameBuilder::PlumeSpriteFrameBuilder(Allocator& allocator) noexcept
+PlumeParticleFrameBuilder::PlumeParticleFrameBuilder(Allocator& allocator) noexcept
     : planned_(allocator), inputs_(allocator), overrides_(allocator) {
 }
 
-void PlumeSpriteFrameBuilder::Clear() noexcept {
+void PlumeParticleFrameBuilder::Clear() noexcept {
     planned_.Clear();
     inputs_.Clear();
     overrides_.Clear();
 }
 
-Result<void> PlumeSpriteFrameBuilder::Add(const PlumeSpriteBatchInput& input) noexcept {
+Result<void> PlumeParticleFrameBuilder::Add(const PlumeSpriteBatchInput& input) noexcept {
     const PlumeSystemRuntimeData& data = *input.data;
     const PlumeSystemInstance& instance = *input.instance;
     // 3. 인스턴스 완료(NSRD:201).
@@ -176,7 +176,7 @@ Result<void> PlumeSpriteFrameBuilder::Add(const PlumeSpriteBatchInput& input) no
     return Result<void>::Success();
 }
 
-Result<uint32> PlumeSpriteFrameBuilder::StoreInput(const PlumeSpriteBatchInput& input) noexcept {
+Result<uint32> PlumeParticleFrameBuilder::StoreInput(const PlumeSpriteBatchInput& input) noexcept {
     if (!inputs_.IsEmpty()) {
         const PlumeSpriteBatchInput& last = inputs_[inputs_.Size() - 1];
         if (last.object == input.object && last.renderers.Data() == input.renderers.Data()) {
@@ -191,11 +191,11 @@ Result<uint32> PlumeSpriteFrameBuilder::StoreInput(const PlumeSpriteBatchInput& 
     return Result<uint32>::Success(static_cast<uint32>(inputs_.Size() - 1));
 }
 
-Result<void> PlumeSpriteFrameBuilder::AddRenderer(const PlumeSpriteBatchInput& input,
-                                                  PlumeRendererState& state,
-                                                  const PlumeRuntimeSpriteRenderer& sprite,
-                                                  const ParticleBuffer* buffer, bool localSpace,
-                                                  const Vec3& lwcTile) noexcept {
+Result<void> PlumeParticleFrameBuilder::AddRenderer(const PlumeSpriteBatchInput& input,
+                                                    PlumeRendererState& state,
+                                                    const PlumeRuntimeSpriteRenderer& sprite,
+                                                    const ParticleBuffer* buffer, bool localSpace,
+                                                    const Vec3& lwcTile) noexcept {
     const PlumeSpriteDrawSettings& settings = sprite.settings;
     // 4. 첫 tick 전(읽은 값 없음).
     if (!state.hasValues) {
@@ -277,8 +277,8 @@ Result<void> PlumeSpriteFrameBuilder::AddRenderer(const PlumeSpriteBatchInput& i
     return planned_.TryPushBack(plan);
 }
 
-Result<void> PlumeSpriteFrameBuilder::Write(FrameArena& arena, render::RenderParticleFrame& out,
-                                            bool& overflowReported, uint32 limit) noexcept {
+Result<void> PlumeParticleFrameBuilder::Write(FrameArena& arena, render::RenderParticleFrame& out,
+                                              bool& overflowReported, uint32 limit) noexcept {
     // 묶음이 없거나 실패해도 out이 옛 프레임의 Span을 들고 있지 않게 먼저 비운다.
     out.values = Span<const float>();
     out.halfValues = Span<const uint16>();
@@ -401,10 +401,10 @@ Result<void> PlumeSpriteFrameBuilder::Write(FrameArena& arena, render::RenderPar
     return Result<void>::Success();
 }
 
-void PlumeSpriteFrameBuilder::Fill(const Planned& plan, render::RenderParticleBatch& batch,
-                                   Span<float> values, Span<uint16> halves, Span<int32> ints,
-                                   uint32 firstValue, uint32 firstHalf,
-                                   uint32 firstInt) const noexcept {
+void PlumeParticleFrameBuilder::Fill(const Planned& plan, render::RenderParticleBatch& batch,
+                                     Span<float> values, Span<uint16> halves, Span<int32> ints,
+                                     uint32 firstValue, uint32 firstHalf,
+                                     uint32 firstInt) const noexcept {
     const PlumeSpriteBatchInput& input = inputs_[plan.input];
     const PlumeRendererState& state = *plan.state;
     const PlumeRuntimeSpriteRenderer& sprite = *plan.sprite;

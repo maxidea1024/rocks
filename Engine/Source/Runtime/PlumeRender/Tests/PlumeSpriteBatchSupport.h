@@ -1,7 +1,7 @@
 #pragma once
 
+#include "../Private/PlumeParticleFrameBuilder.h"
 #include "../Private/PlumeRendererStates.h"
-#include "../Private/PlumeSpriteFrameBuilder.h"
 #include "PlumeSceneRig.h"
 
 #include <EnginePlume/PlumeSystemRuntimeData.h>

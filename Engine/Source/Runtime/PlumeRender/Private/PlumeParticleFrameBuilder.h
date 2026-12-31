@@ -17,11 +17,11 @@ namespace rocks {
 class ParticleBuffer;
 struct PlumeRuntimeSpriteRenderer;
 
-// World 하나의 Sprite 입자 프레임을 만든다(Docs/Design/Plume/10-Renderers/
-// 10.18-Pu6cRenderData.ko.md 10.18.5절 — UE GenerateDynamicData·CreateViewUniformBuffer의 view와
-// 무관한 값). Add로 효과마다 렌더러 묶음을 계획하고(건너뛰기 3–9 — 9는 머티리얼 준비 중, 덮어쓰기는
-// 계획 때 푼다 — 10.18.6절), Write가 값 배열 크기를 한 번에 잡아 layout이 쓰는 열만 프레임 arena로
-// 복사한다(PUD423).
+// World 하나의 입자 프레임을 만든다(지금은 Sprite — 10.21절 PU7e3·e4가 Ribbon·Mesh를 더한다,
+// Docs/Design/Plume/10-Renderers/ 10.18-Pu6cRenderData.ko.md 10.18.5절 — UE
+// GenerateDynamicData·CreateViewUniformBuffer의 view와 무관한 값). Add로 효과마다 렌더러 묶음을
+// 계획하고(건너뛰기 3–9 — 9는 머티리얼 준비 중, 덮어쓰기는 계획 때 푼다 — 10.18.6절), Write가 값
+// 배열 크기를 한 번에 잡아 layout이 쓰는 열만 프레임 arena로 복사한다(PUD423).
 //
 // 사용 예:
 //   builder.Clear();
@@ -30,9 +30,9 @@ struct PlumeRuntimeSpriteRenderer;
 //
 // 수명: 장면 표현이 가지고 프레임마다 다시 쓴다(계획 목록 용량을 다시 쓴다). Add가 받은 입력은
 // Write까지 살아 있어야 한다. 스레드: 게임 lane 전용이다.
-class PlumeSpriteFrameBuilder {
+class PlumeParticleFrameBuilder {
 public:
-    explicit PlumeSpriteFrameBuilder(Allocator& allocator) noexcept;
+    explicit PlumeParticleFrameBuilder(Allocator& allocator) noexcept;
 
     void Clear() noexcept;
 

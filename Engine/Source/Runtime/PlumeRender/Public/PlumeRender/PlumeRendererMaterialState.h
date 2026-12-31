@@ -9,15 +9,16 @@
 
 namespace rocks {
 
-// 머티리얼 덮어쓰기 항목 하나의 경고 표지다(PlumeSpriteMaterialState::flags — 렌더러·항목마다 한
+// 머티리얼 덮어쓰기 항목 하나의 경고 표지다(PlumeRendererMaterialState::flags — 렌더러·항목마다 한
 // 번).
-inline constexpr uint8 PlumeSpriteMaterialWarnedParameter = 1u << 0;
-inline constexpr uint8 PlumeSpriteMaterialWarnedValue = 1u << 1;
-inline constexpr uint8 PlumeSpriteMaterialWarnedTexture = 1u << 2;
-inline constexpr uint8 PlumeSpriteMaterialWarnedTextureKind = 1u << 3;
+inline constexpr uint8 PlumeRendererMaterialWarnedParameter = 1u << 0;
+inline constexpr uint8 PlumeRendererMaterialWarnedValue = 1u << 1;
+inline constexpr uint8 PlumeRendererMaterialWarnedTexture = 1u << 2;
+inline constexpr uint8 PlumeRendererMaterialWarnedTextureKind = 1u << 3;
 
-// 장면 표현이 Sprite 렌더러마다 가진 머티리얼 상태다(Docs/Design/Plume/10-Renderers/
-// 10.18-Pu6cRenderData.ko.md 10.18.6절 "PU6c4 구현 모양"). PlumeRendererState가 가진다.
+// 장면 표현이 렌더러마다 가진 머티리얼 상태다(지금은 Sprite — 10.21절 PU7e가 Ribbon·Mesh에도 쓴다,
+// Docs/Design/Plume/10-Renderers/ 10.18-Pu6cRenderData.ko.md 10.18.6절 "PU6c4 구현 모양").
+// PlumeRendererState가 가진다.
 // - slot: 행 자원 목록 안 머티리얼 칸 번호(렌더러 상태 차례).
 // - userIndex·user: User 머티리얼 리더의 저장소 번호와 tick 직후 읽은 값.
 // - values·valueUserIndices: 수 binding 값과 User 번호(실행 설정 values 리더 차례).
@@ -28,14 +29,14 @@ inline constexpr uint8 PlumeSpriteMaterialWarnedTextureKind = 1u << 3;
 //   목록으로 다시 푼다(PlumeRebaseSpriteMaterialTextures).
 // - parameters·revision: 항목마다 desc 매개변수 번호(못 찾으면 −1)와 그것을 푼 머티리얼 렌더 정보
 //   revision(0은 풀지 않음 — 바뀌면 다시 푼다).
-// - flags: 항목마다 경고 표지(PlumeSpriteMaterialWarned* — 텍스처 에셋 아님과 종류 다름은 따로).
+// - flags: 항목마다 경고 표지(PlumeRendererMaterialWarned* — 텍스처 에셋 아님과 종류 다름은 따로).
 // - userWarned·userMaterialWarned·rendererMaterialWarned: User 값 공간 어긋남·User 값이 머티리얼이
 //   아님·렌더러 material이 머티리얼이 아님 경고를 했는가(셋은 따로 — 하나가 다른 것을 가리지
 //   않는다).
 //
 // 수명: PlumeRendererState가 가진다. 스레드: 게임 lane 전용이다.
-struct PlumeSpriteMaterialState {
-    explicit PlumeSpriteMaterialState(Allocator& allocator) noexcept
+struct PlumeRendererMaterialState {
+    explicit PlumeRendererMaterialState(Allocator& allocator) noexcept
         : values(allocator), valueUserIndices(allocator), objects(allocator),
           objectUserIndices(allocator), textureAssets(allocator), textureSlots(allocator),
           parameters(allocator), flags(allocator) {

@@ -72,8 +72,8 @@ render::RenderSpriteFacing RendererStateFacing(const PlumeRuntimeSpriteRenderer&
 }
 
 // 머티리얼 상태의 목록 크기를 실행 설정 사본에 맞춘다(10.18.6절). 할당 실패면 거짓이다.
-bool BuildSpriteMaterialState(const PlumeSpriteMaterialSettings& settings, uint32 slot,
-                              PlumeSpriteMaterialState& out) noexcept {
+bool BuildSpriteMaterialState(const PlumeRendererMaterialSettings& settings, uint32 slot,
+                              PlumeRendererMaterialState& out) noexcept {
     out.slot = slot;
     const usize entries = settings.entries.Size();
     if (!out.values.TryResize(settings.values.Count()) ||
@@ -96,18 +96,18 @@ bool BuildSpriteMaterialState(const PlumeSpriteMaterialSettings& settings, uint3
 }
 
 // 머티리얼 binding의 User 번호를 푼다(User 머티리얼 리더는 늘 원소 하나).
-void ResolveSpriteMaterialUsers(const PlumeSpriteMaterialSettings& settings,
+void ResolveSpriteMaterialUsers(const PlumeRendererMaterialSettings& settings,
                                 const PlumeParameterStore& users,
-                                PlumeSpriteMaterialState& state) noexcept {
+                                PlumeRendererMaterialState& state) noexcept {
     settings.user.ResolveUsers(users, Span<int32>(&state.userIndex, 1));
     settings.values.ResolveUsers(users, state.valueUserIndices.View());
     settings.objects.ResolveUsers(users, state.objectUserIndices.View());
 }
 
 // tick 직후 머티리얼 binding 값을 읽는다(User 머티리얼, 수 binding, 텍스처 binding).
-void ReadSpriteMaterialValues(const PlumeSpriteMaterialSettings& settings,
+void ReadSpriteMaterialValues(const PlumeRendererMaterialSettings& settings,
                               const PlumeSystemInstance& instance, const PlumeInstanceDataRow& at,
-                              PlumeSpriteMaterialState& state) noexcept {
+                              PlumeRendererMaterialState& state) noexcept {
     const PlumeParameterStore& users = instance.Users();
     state.user = settings.user.ReadValue(&users, Span<const int32>(&state.userIndex, 1), 0);
     settings.values.Read(at.buffer, at.row, &instance.Frame(), &users,

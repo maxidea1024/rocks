@@ -60,7 +60,7 @@ void WarnSpriteMaterialBinding(NamePool& names, StringView label, Name parameter
 
 // 항목과 그 매개변수 이름 문자열을 더한다. 오류: OutOfMemory, names.Acquire 오류.
 Result<void> PushSpriteMaterialEntry(const PlumeSpriteMaterialEntry& entry, NamePool& names,
-                                     PlumeSpriteMaterialSettings& out) noexcept {
+                                     PlumeRendererMaterialSettings& out) noexcept {
     String text(out.entryNames.GetAllocator());
     if (!entry.parameter.IsNone()) {
         auto lease = names.Acquire(entry.parameter);
@@ -84,7 +84,7 @@ Result<void> PushSpriteMaterialEntry(const PlumeSpriteMaterialEntry& entry, Name
 // 오류: OutOfMemory.
 Result<void> AddSpriteMaterialBinding(const PlumeMaterialAttributeBinding& binding,
                                       StringView emitterName, StringView label, NamePool& names,
-                                      PlumeSpriteMaterialSettings& out) noexcept {
+                                      PlumeRendererMaterialSettings& out) noexcept {
     // 이름이 빈 binding은 설정하지 않은 원소다(UE도 타입이 없어 아무것도 하지 않는다).
     if (binding.variableName.IsEmpty()) {
         return Result<void>::Success();
@@ -142,7 +142,7 @@ Result<void> AddSpriteMaterialBinding(const PlumeMaterialAttributeBinding& bindi
 
 Result<void> PlumeCopySpriteMaterial(const PlumeSpriteRendererProperties& sprite,
                                      StringView emitterName, StringView label, NamePool& names,
-                                     PlumeSpriteMaterialSettings& out) noexcept {
+                                     PlumeRendererMaterialSettings& out) noexcept {
     out.material = sprite.material.Handle();
     out.userBinding.Clear();
     out.entries.Clear();
@@ -214,7 +214,7 @@ Result<void> PlumeCopySpriteMaterial(const PlumeSpriteRendererProperties& sprite
 Result<void> PlumeBuildSpriteMaterialReaders(const PlumeDataSetLayout& instanceLayout,
                                              Span<const PlumeSimUserParameter> users,
                                              StringView label,
-                                             PlumeSpriteMaterialSettings& settings) noexcept {
+                                             PlumeRendererMaterialSettings& settings) noexcept {
     // User 머티리얼 리더는 이름이 비어도 원소 하나다(읽으면 빈 handle — 렌더러 material을 쓴다).
     const PlumeUserObjectBinding userBinding{settings.userBinding.View(), PlumeTypes::Material};
     if (auto built =

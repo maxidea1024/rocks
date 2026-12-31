@@ -3,7 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
-#include <EnginePlume/PlumeSpriteMaterialSettings.h>
+#include <EnginePlume/PlumeRendererMaterialSettings.h>
 #include <Plume/PlumeSimUserParameter.h>
 
 namespace rocks {
@@ -21,7 +21,7 @@ class PlumeSpriteRendererProperties;
 // 오류.
 Result<void> PlumeCopySpriteMaterial(const PlumeSpriteRendererProperties& sprite,
                                      StringView emitterName, StringView label, NamePool& names,
-                                     PlumeSpriteMaterialSettings& out) noexcept;
+                                     PlumeRendererMaterialSettings& out) noexcept;
 
 // 사본의 binding 목록으로 리더 셋(User 머티리얼·수 binding·텍스처 binding)을 만든다.
 // instanceLayout은 시스템 인스턴스 layout, users는 시스템 User 선언이다. 오류: OutOfMemory, 엔진
@@ -29,6 +29,6 @@ Result<void> PlumeCopySpriteMaterial(const PlumeSpriteRendererProperties& sprite
 Result<void> PlumeBuildSpriteMaterialReaders(const PlumeDataSetLayout& instanceLayout,
                                              Span<const PlumeSimUserParameter> users,
                                              StringView label,
-                                             PlumeSpriteMaterialSettings& settings) noexcept;
+                                             PlumeRendererMaterialSettings& settings) noexcept;
 
 } // namespace rocks

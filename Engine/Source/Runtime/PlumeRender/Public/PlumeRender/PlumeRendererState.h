@@ -5,7 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Plume/PlumePixelCoverageMode.h>
 #include <Plume/PlumeRendererParameterValue.h>
-#include <PlumeRender/PlumeSpriteMaterialState.h>
+#include <PlumeRender/PlumeRendererMaterialState.h>
 #include <RenderData/RenderParticles.h>
 
 namespace rocks {
@@ -52,7 +52,7 @@ struct PlumeRendererState {
     bool hasValues = false;
     float tickDeltaSeconds = 0.0f;
     uint64 tickedBuild = 0;
-    PlumeSpriteMaterialState material;
+    PlumeRendererMaterialState material;
 };
 
 } // namespace rocks

@@ -85,8 +85,8 @@ uint32 SpriteMaterialComponents(PlumeTypeId type) noexcept {
 
 // binding 항목의 값이다(10.18.6절 — 못 읽으면 1, 위치는 LWC tile을 더한 월드 위치이고 못 읽으면
 // tile 원점).
-Vec4 SpriteMaterialBoundValue(const PlumeSpriteMaterialSettings& settings,
-                              const PlumeSpriteMaterialState& state,
+Vec4 SpriteMaterialBoundValue(const PlumeRendererMaterialSettings& settings,
+                              const PlumeRendererMaterialState& state,
                               const PlumeSpriteMaterialEntry& entry, const Vec3& lwcTile) noexcept {
     const PlumeRendererParameterValue& read = state.values[entry.read];
     const bool readable = read.state == PlumeRendererParameterState::Value;
@@ -174,7 +174,8 @@ render::RenderTextureExtent SpriteMaterialExtent(const TextureRenderInfo& info) 
 }
 
 // 항목 index의 경고를 한 번만 남긴다(bit가 이미 섰으면 거짓).
-bool SpriteMaterialFirstWarning(PlumeSpriteMaterialState& state, usize index, uint8 bit) noexcept {
+bool SpriteMaterialFirstWarning(PlumeRendererMaterialState& state, usize index,
+                                uint8 bit) noexcept {
     if ((state.flags[index] & bit) != 0) {
         return false;
     }
@@ -185,12 +186,12 @@ bool SpriteMaterialFirstWarning(PlumeSpriteMaterialState& state, usize index, ui
 
 // 항목 하나의 덮어쓰기를 만든다(뺄 항목이면 거짓 — 경고는 여기서 남긴다).
 bool MakeSpriteMaterialOverride(const PlumeRuntimeSpriteRenderer& sprite,
-                                PlumeSpriteMaterialState& state, usize index,
+                                PlumeRendererMaterialState& state, usize index,
                                 const render::RenderMaterialDesc& desc, const Vec3& lwcTile,
                                 const RenderSceneSubsystem& scene, RenderPrimitiveId primitive,
                                 StringView system, uint32 renderer,
                                 render::RenderParticleMaterialOverride& out) noexcept {
-    const PlumeSpriteMaterialSettings& settings = sprite.material;
+    const PlumeRendererMaterialSettings& settings = sprite.material;
     const PlumeSpriteMaterialEntry& entry = settings.entries[index];
     const StringView name = settings.entryNames[index].View();
     out = render::RenderParticleMaterialOverride{};
@@ -204,7 +205,7 @@ bool MakeSpriteMaterialOverride(const PlumeRuntimeSpriteRenderer& sprite,
         }
 
         if (!SpriteMaterialTextureFits(SpriteMaterialTextureKind(desc, out.parameter), info)) {
-            if (SpriteMaterialFirstWarning(state, index, PlumeSpriteMaterialWarnedTextureKind)) {
+            if (SpriteMaterialFirstWarning(state, index, PlumeRendererMaterialWarnedTextureKind)) {
                 Log::Warning(LogPlumeRender,
                              "Plume system {System} sprite renderer {Renderer} material texture "
                              "parameter {Parameter} gets a texture of another kind; the override "
@@ -227,7 +228,7 @@ bool MakeSpriteMaterialOverride(const PlumeRuntimeSpriteRenderer& sprite,
         return true;
     }
 
-    if (SpriteMaterialFirstWarning(state, index, PlumeSpriteMaterialWarnedValue)) {
+    if (SpriteMaterialFirstWarning(state, index, PlumeRendererMaterialWarnedValue)) {
         Log::Warning(LogPlumeRender,
                      "Plume system {System} sprite renderer {Renderer} material parameter "
                      "{Parameter} value is not finite; the override is not applied",
@@ -239,11 +240,12 @@ bool MakeSpriteMaterialOverride(const PlumeRuntimeSpriteRenderer& sprite,
 
 } // namespace
 
-Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& data,
-                                                 const PlumeRenderAssetLookup& lookup,
-                                                 StringView system, Span<PlumeRendererState> states,
-                                                 Array<SceneMaterialRef>& materials,
-                                                 Array<AssetId>& textures) noexcept {
+Result<void> PlumeCollectRendererMaterialResources(const PlumeSystemRuntimeData& data,
+                                                   const PlumeRenderAssetLookup& lookup,
+                                                   StringView system,
+                                                   Span<PlumeRendererState> states,
+                                                   Array<SceneMaterialRef>& materials,
+                                                   Array<AssetId>& textures) noexcept {
     materials.Clear();
     textures.Clear();
     if (auto reserved = materials.TryReserve(states.Size()); !reserved) {
@@ -251,8 +253,8 @@ Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& d
     }
 
     for (PlumeRendererState& state : states) {
-        const PlumeSpriteMaterialSettings& settings = data.spriteRenderers[state.sprite].material;
-        PlumeSpriteMaterialState& material = state.material;
+        const PlumeRendererMaterialSettings& settings = data.spriteRenderers[state.sprite].material;
+        PlumeRendererMaterialState& material = state.material;
         // User 값이 머티리얼이면 먼저다(UE GetUsedMaterials). 쓸 수 없는 값은 알리고 렌더러
         // material을 쓴다.
         AssetId asset;
@@ -307,7 +309,8 @@ Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& d
 
             const AssetId texture = object.IsNull() ? AssetId() : lookup.TextureAsset(object);
             if (wrongSpace || (!object.IsNull() && texture.IsNull())) {
-                if (SpriteMaterialFirstWarning(material, index, PlumeSpriteMaterialWarnedTexture)) {
+                if (SpriteMaterialFirstWarning(material, index,
+                                               PlumeRendererMaterialWarnedTexture)) {
                     Log::Warning(LogPlumeRender,
                                  "Plume system {System} sprite renderer {Renderer} material "
                                  "texture parameter {Parameter} value is not a texture asset; "
@@ -336,7 +339,7 @@ Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& d
 void PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState> states,
                                        Span<const AssetId> sent) noexcept {
     for (PlumeRendererState& state : states) {
-        PlumeSpriteMaterialState& material = state.material;
+        PlumeRendererMaterialState& material = state.material;
         for (usize index = 0; index < material.textureSlots.Size(); ++index) {
             material.textureSlots[index] = -1;
             const AssetId texture = material.textureAssets[index];
@@ -376,8 +379,8 @@ PlumeAppendSpriteMaterialOverrides(const PlumeRuntimeSpriteRenderer& sprite,
                                    const Vec3& lwcTile, const RenderSceneSubsystem& scene,
                                    RenderPrimitiveId primitive, StringView system,
                                    Array<render::RenderParticleMaterialOverride>& out) noexcept {
-    const PlumeSpriteMaterialSettings& settings = sprite.material;
-    PlumeSpriteMaterialState& material = state.material;
+    const PlumeRendererMaterialSettings& settings = sprite.material;
+    PlumeRendererMaterialState& material = state.material;
     if (info.desc == nullptr || settings.entries.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -388,7 +391,7 @@ PlumeAppendSpriteMaterialOverrides(const PlumeRuntimeSpriteRenderer& sprite,
             const PlumeSpriteMaterialEntry& entry = settings.entries[index];
             material.parameters[index] = FindSpriteMaterialParameter(info.desc->parameters, entry);
             if (material.parameters[index] < 0 &&
-                SpriteMaterialFirstWarning(material, index, PlumeSpriteMaterialWarnedParameter)) {
+                SpriteMaterialFirstWarning(material, index, PlumeRendererMaterialWarnedParameter)) {
                 Log::Warning(LogPlumeRender,
                              "Plume system {System} sprite renderer {Renderer} material has no "
                              "{Kind} parameter named {Parameter}; the override is not applied",

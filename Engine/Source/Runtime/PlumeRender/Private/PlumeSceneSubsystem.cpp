@@ -11,10 +11,10 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/Rendering/WantsRenderScenePrimitive.h>
 
+#include "PlumeParticleFrameBuilder.h"
 #include "PlumeRegistryAssetLookup.h"
 #include "PlumeRenderLog.h"
 #include "PlumeRendererStates.h"
-#include "PlumeSpriteFrameBuilder.h"
 #include "PlumeSpriteMaterials.h"
 
 // Plume 장면 표현이다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4절 PU6c2 —
@@ -88,7 +88,7 @@ WorldSubsystemType PlumeSceneSubsystem::Type() noexcept {
 }
 
 Result<void> PlumeSceneSubsystem::Initialize(World& world) noexcept {
-    auto sprites = UniquePtr<PlumeSpriteFrameBuilder>::TryMake(allocator_, allocator_);
+    auto sprites = UniquePtr<PlumeParticleFrameBuilder>::TryMake(allocator_, allocator_);
     if (!sprites) {
         return Result<void>::Failure(sprites.Error());
     }
@@ -261,7 +261,7 @@ void PlumeSceneSubsystem::SendRendererResources(EffectSceneProxy& proxy,
     }
 
     const PlumeRenderAssetLookup& lookup = lookup_ != nullptr ? *lookup_ : *registryLookup_;
-    if (auto collected = PlumeCollectSpriteMaterialResources(
+    if (auto collected = PlumeCollectRendererMaterialResources(
             *proxy.data, lookup, system, proxy.renderers.View(), materialScratch_, textureScratch_);
         !collected) {
         // 장면은 옛 목록을 가진다. 칸 번호를 그 목록에 맞춰 다른 텍스처를 싣지 않는다.
