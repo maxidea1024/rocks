@@ -55,23 +55,24 @@
 
 ## 2.4 모드와 문
 
-에디터의 도구는 에이전트가 물어 오기를 기다리지 않고 **에디터가 막는다.** 에이전트마다 모드의 뜻이 다르고 판이 바뀌면 달라지기 때문이다. 문은 셋이다: `ReadOnly`, `Ask`, `Edit`.
+에디터의 도구는 에이전트가 물어 오기를 기다리지 않고 **에디터가 막는다.** 에이전트마다 모드의 뜻이 다르고 판이 바뀌면 달라지기 때문이다. 문은 넷이다: `Closed`(멈춘 뒤 — 2.4.2절), `ReadOnly`, `Ask`, `Edit`. 모드를 바꾸는 중에는 앞뒤 가운데 엄한 쪽이다.
 
 | 모드 | 메뉴의 설명 | 문 | 파일 쓰기 | 명령 실행 | Claude Code에 보내는 값 |
 |---|---|---|---|---|---|
-| Manual | Always ask before making changes | Ask | 묻는다 | 묻는다 | `manual` |
-| **Edit level**(기본) | Edit the level without asking. You can undo it | Edit | 묻는다 | 묻는다 | `manual` |
-| Accept edits | Also edit project text files without asking | Edit | 에디터가 허락한다 | 묻는다 | `manual` |
-| Plan | Create a plan before making changes | ReadOnly | 에이전트가 하지 않는다 | 읽는 명령만 | `plan` |
+| Manual | Asks before each change | Ask | 묻는다 | 묻는다 | `default` |
+| **Edit level**(기본) | Changes the level, asks about files | Edit | 묻는다 | 묻는다 | `default` |
+| Accept edits | Changes the level and text files | Edit | 에디터가 허락한다 | 묻는다 | `default` |
+| Plan | Makes a plan, changes nothing | ReadOnly | 에이전트가 하지 않는다 | 읽는 명령만 | `plan` |
 | Auto | The agent decides when to ask | Edit | 에이전트가 정한다 | 에이전트가 정한다 | `auto` |
-| Bypass permissions | Never ask | Edit | 묻지 않는다 | 묻지 않는다 | `bypassPermissions` |
+| Bypass permissions | Never asks, runs any command | Edit | 묻지 않는다 | 묻지 않는다 | `bypassPermissions` |
 
 - **Accept edits는 `acceptEdits`를 보내지 않는다.** 그 값은 파일을 지우고 옮기는 명령까지 묻지 않는다. 대신 `Edit`·`Write`의 물음에 에디터가 답한다. 프로젝트 안의 글 파일만이고, `.git`, 에이전트 설정, `Saved`, 에디터가 연 레벨과 에셋은 뺀다. 허락 카드의 "Allow file edits in this chat"은 이 모드로 바꾸는 것과 같다.
 - `ReadOnly`에서는 `edit`와 `undo`를 거절한다. `select`와 `view`는 된다. 거절하는 글은 "Plan mode is on. Present the plan first"다.
 - 계획을 Approve하면 Plan 직전의 모드(없으면 Edit level)로 간다. 문을 먼저 바꾸고 허락을 보낸다.
 - `Ask`에서는 도구의 답을 미루고 카드를 보인다. 에이전트가 부름을 취소하거나 연결이 끊기면 카드를 거두고, 늦게 온 허락으로 실행하지 않는다. 기다리는 사이 레벨이 바뀌었으면 거절한다.
 - 에디터의 문이 물으므로 Claude Code에는 `--allowedTools mcp__rocks`를 준다. 같은 것을 두 번 묻지 않는다.
-- ACP 에이전트의 모드는 이름이 제각각이다. `plan`이나 읽기 전용이라고 알린 모드는 `ReadOnly`, 나머지는 `Edit`다. 사용자가 문을 Manual로 정할 수 있게 ⋯ 메뉴에 Level Edits(Ask, Allow)를 둔다.
+- ACP 에이전트의 모드는 이름이 제각각이다. `plan`이나 읽기 전용이라고 알린 모드는 `ReadOnly`, 나머지는 `Edit`다.
+- 그래서 ACP 대화에는 에디터의 선택 **Level Edits**(Ask, Allow)를 ⋯ 메뉴에 둔다(`AgentChatLevelEdits`). 에이전트에게는 전하지 않고 문만 정한다. 새 대화는 Default Mode가 Manual이나 Plan이면 Ask, 아니면 Allow로 시작한다. 고른 것은 대화와 함께 저장된다. 허락 카드의 "Allow level edits in this chat"은 Allow로 바꾸는 것과 같다.
 - Bypass는 처음 고를 때 무엇이 풀리는지 말하고 확인을 받는다. 쉬는 때에만 바뀌고 프로그램을 다시 띄운다. 저장하지 않으며 새 대화와 다시 켠 에디터에는 이어지지 않는다. 켜진 동안 단추는 경고 색이다.
 - 사용자가 Claude Code에 직접 정한 허용 규칙(사용자 설정)은 그대로 듣는다. 모드 메뉴 아래에 그렇게 적는다.
 
@@ -89,9 +90,11 @@
 
 프로젝트를 여는 것만으로 명령이 실행되어서는 안 된다.
 
-1. 실행 파일은 `PATH`의 절대 경로 항목에서만 찾아 **절대 경로로 확정한다.** 프로젝트 폴더 안이면 거절한다. cmd는 지금 폴더를 `PATH`보다 먼저 보므로, 프로젝트에 둔 가짜 `npx.cmd`가 실행됐다(확인함).
+1. Windows에서는 실행 파일을 `PATH`의 절대 경로 항목에서만 찾아 **절대 경로로 확정한다**(`FindAgentChatProgram`). 프로젝트 폴더 안이면 거절한다. cmd는 지금 폴더를 `PATH`보다 먼저 보므로, 프로젝트에 둔 가짜 `npx.cmd`가 실행됐다(확인함).
 2. 자식의 환경에 `NoDefaultCurrentDirectoryInExePath=1`을 넣는다.
 3. `.cmd`로 띄울 때 `& | < > ^ % ! "`와 줄바꿈이 든 인자는 거절한다.
+   - Claude Code는 `PATH`에 없는 때가 많다. 설치 프로그램의 자리, npm 패키지, 코드 편집기의 확장도 차례로 찾는다(`FindClaudeCode`).
+   - macOS와 Linux에서는 로그인 셸(`-ilc 'exec "$0" "$@"'`)을 거친다. 창으로 띄운 에디터는 셸의 `PATH`를 받지 못한다. 인자는 셸 문법으로 다시 읽히지 않는다.
 4. 처음 실행할 때 한 번 묻는다. 카드는 확정한 경로, 인자, 프로젝트를 보인다. ACP 에이전트면 "이 에이전트는 프로젝트 폴더의 설정을 읽고 그 안의 명령을 실행할 수 있다"를 적는다. 허락의 열쇠는 경로, 인자, 프로젝트다.
 5. 허락 목록, Default Mode, Tools, Custom Agents는 프로젝트의 설정 파일이 정하면 쓰지 않는다.
 

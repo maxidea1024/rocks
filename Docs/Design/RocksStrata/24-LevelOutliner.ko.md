@@ -61,7 +61,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
   - private `Shell/ShellLevels`(레벨 세션 소유, 창 제목 갱신, 저장 물음, 메뉴 Save·Undo·Redo 연결), `PanelServices::levels`(레벨 세션 포인터 — 패널이 빌린다).
 - LevelEditor 모듈(새 — `Engine/Source/Editor/LevelEditor`, 그룹 Editor, 기능 모듈 목록 `StrataFeatureModules`에 더함)
   - `LevelEditorModule.cpp`(패널 확장·self-check — 레벨 여는 쪽은 셸 `ShellLevels`가 등록한다, STD62 개정 3).
-  - `Outliner/OutlinerModel`(STD64 — World에서 항목·자식·정렬·거르기), `OutlinerRow`·`OutlinerRowSource`(트리 줄 — 견본 이전), `OutlinerView`(본체 — 위 줄·열 머리·트리·바닥 줄, 키·문맥 메뉴·끌기), `OutlinerDragOperation`(끄는 Actor들 — 장식 "N actors").
+  - `Outliner/OutlinerModel`(STD64 — World에서 항목·자식·정렬·거르기), `OutlinerRow`·`OutlinerRowSource`(트리 줄 — 견본 이전), `OutlinerView`(본체 — 위 줄·열 머리·트리·바닥 줄, 키·문맥 메뉴·끌기), `OutlinerDragOperation`(끄는 Actor들 — 장식 "N actors". 다른 패널도 받으므로 EditorFramework 공개 `DragDrop/`에 둔다).
 - AssetBrowser: 두 번 누르기 → 종류 등록부의 여는 함수(33장 — 처음은 `AssetOpeners()`), New Level은 Add 메뉴·`AssetCreator`(33장 ST8d4c — 처음 STD68은 빈 자리 문맥 메뉴), 세션 `CreateLevel`(EditorBackend — 단계 Create).
 
 ### 24.5 세부
