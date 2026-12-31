@@ -41,8 +41,8 @@ struct PlumeSimStageLoopRange {
 //   타입·값·범위 → InvalidNodeProperties, 상태 반복 + Particles 아닌 원천·Particles 아닌 binding →
 //   InvalidNodeProperties.
 // - 켜진 단계가 100을 넘으면 TooManySimulationStages(subject 이미터 이름).
-// - Gpu 이미터: 묶음 반복(PlumeBuildSimStageLoops), 검사를 지난 켜진 단계마다 UnsupportedFeature
-//   (subject 단계 이름 — PU10a2가 뺀다).
+// - Gpu 이미터: 묶음 반복(PlumeBuildSimStageLoops). 검사를 지난 단계의 UnsupportedFeature는 단계
+//   결과 정보(PlumeComposeSimStages)가 낸다(PU10a2c까지).
 // subject의 단계 이름은 비면 id 글이다. 메시지는 role SystemSpawn, emitter는 그 이미터 id다.
 // Error가 있으면 valid가 거짓이 된다. 오류: OutOfMemory, InvalidArgument(이름이 요청 pool 밖).
 Result<void> PlumeCheckSimStages(const PlumeSystemCompileRequest& request, usize emitterIndex,

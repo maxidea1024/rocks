@@ -122,6 +122,18 @@ Result<bool> SimCheckCountBinding(const PlumeParameterBindingWithValue& binding,
     return Result<bool>::Success(value && value.Value() >= 0 && value.Value() <= maximum);
 }
 
+// thread 수 override binding이 받는 꼴이고 기본값이 int 하나인지 본다(값 범위는 static 값과 함께
+// 단계 합성이 본다 — 8.32.4절 7항). 오류: OutOfMemory.
+Result<bool> SimCheckThreadBinding(const PlumeParameterBindingWithValue& binding,
+                                   StringView emitterName) noexcept {
+    auto shape = SimCheckParameterBinding(binding.binding, SimCheckTypeInt, emitterName);
+    if (!shape || !shape.Value()) {
+        return shape;
+    }
+
+    return Result<bool>::Success(static_cast<bool>(PlumeReadBindingInt(binding)));
+}
+
 // 상태 반복 binding이 int 입자 속성인지 본다(8.32.4절 8항). 오류: OutOfMemory.
 Result<bool> SimCheckStateBinding(const PlumeAttributeBinding& binding,
                                   StringView emitterName) noexcept {
@@ -198,6 +210,19 @@ Result<bool> SimCheckStageValues(const PlumeSystemCompileRequest& request,
         auto checked = SimCheckCountBinding(*count, NumericLimits<int32>::Max(), emitterName);
         if (!checked || !checked.Value()) {
             return checked;
+        }
+    }
+
+    // thread 수 override는 DirectSet 단계만 쓴다(Particles 단계는 UE처럼 보지 않는다).
+    if (stage.iterationSource == PlumeIterationSource::DirectSet &&
+        stage.overrideGpuDispatchNumThreads) {
+        for (const PlumeParameterBindingWithValue* threads :
+             {&stage.overrideGpuDispatchNumThreadsX, &stage.overrideGpuDispatchNumThreadsY,
+              &stage.overrideGpuDispatchNumThreadsZ}) {
+            auto checked = SimCheckThreadBinding(*threads, emitterName);
+            if (!checked || !checked.Value()) {
+                return checked;
+            }
         }
     }
 
@@ -388,7 +413,6 @@ Result<void> PlumeCheckSimStages(const PlumeSystemCompileRequest& request, usize
             continue;
         }
 
-        bool stageValid = true;
         // 문서가 없는 활성 이미터는 이미터 검사가 이미 OutputNodeMissing을 냈다.
         if (emitter.document != nullptr) {
             auto checked =
@@ -399,7 +423,6 @@ Result<void> PlumeCheckSimStages(const PlumeSystemCompileRequest& request, usize
             }
 
             if (checked.Value().HasValue()) {
-                stageValid = false;
                 auto added = SimCheckReportStage(request, result, *checked.Value(), *stage,
                                                  emitter.id, valid);
                 if (!added) {
@@ -414,7 +437,6 @@ Result<void> PlumeCheckSimStages(const PlumeSystemCompileRequest& request, usize
         }
 
         if (!values.Value()) {
-            stageValid = false;
             auto added =
                 SimCheckReportStage(request, result, PlumeCompileMessageCode::InvalidNodeProperties,
                                     *stage, emitter.id, valid);
@@ -424,7 +446,6 @@ Result<void> PlumeCheckSimStages(const PlumeSystemCompileRequest& request, usize
         }
 
         if (stage->iterationSource == PlumeIterationSource::DataPort) {
-            stageValid = false;
             valid = false;
             auto added =
                 stage->dataPort.IsEmpty()
@@ -433,16 +454,6 @@ Result<void> PlumeCheckSimStages(const PlumeSystemCompileRequest& request, usize
                                           emitter.id, valid)
                     : SimCheckAddMessage(result, PlumeCompileMessageCode::IterationPortUnsupported,
                                          stage->dataPort.View(), StringView(), emitter.id);
-            if (!added) {
-                return added;
-            }
-        }
-
-        // 단계 번역·kernel 단계 함수는 PU10a2다(8.32.4절 끝).
-        if (stageValid) {
-            auto added =
-                SimCheckReportStage(request, result, PlumeCompileMessageCode::UnsupportedFeature,
-                                    *stage, emitter.id, valid);
             if (!added) {
                 return added;
             }

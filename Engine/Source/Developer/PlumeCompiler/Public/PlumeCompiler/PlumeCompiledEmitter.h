@@ -10,6 +10,7 @@
 #include <PlumeCompiler/PlumeCompiledEventGenerator.h>
 #include <PlumeCompiler/PlumeCompiledEventHandler.h>
 #include <PlumeCompiler/PlumeCompiledScript.h>
+#include <PlumeCompiler/PlumeCompiledSimStageInfo.h>
 #include <PlumeCompiler/PlumeGpuKernel.h>
 
 // 시스템 합성 결과의 이미터 slot 하나다(Docs/Design/Plume/06-ScriptGraphAndCompile/
@@ -25,6 +26,9 @@
 //   번호(layout 순서 — 타입이 등록되기 전에는 비어 있다).
 // - eventHandlerScripts·eventHandlers: 처리기 스크립트(role ParticleEvent)와 처리기 값이다(요청
 //   eventHandlers 차례 — 같은 번호가 짝, 08.21.3절). 비활성 이미터면 비어 있다.
+// - simStageScripts·simStageInfos: 켜진 시뮬레이션 단계 스크립트(role ParticleSimulationStage)와
+//   결과 정보다(요청 simStages의 켜진 단계 차례 — 08.32.6절). 스크립트는 켜진 이미터면 채우고,
+//   정보는 단계 스크립트가 모두 성공한 GPU 이미터에만 있다.
 // - eventGenerators: 입자 생성·갱신이 쓰는 이벤트 생성기다(이름 바이트 차례). 두 스크립트가 모두
 //   성공했을 때만 채운다.
 // - hasGpuKernel·gpuKernel·gpuSpawnThreads·gpuUpdateThreads: GPU 이미터의 시뮬레이션 kernel과
@@ -56,6 +60,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledEmitter {
     Array<PlumeCompiledScript> eventHandlerScripts;
     Array<PlumeCompiledEventHandler> eventHandlers;
     Array<PlumeCompiledEventGenerator> eventGenerators;
+    Array<PlumeCompiledScript> simStageScripts;
+    Array<PlumeCompiledSimStageInfo> simStageInfos;
     bool hasGpuKernel = false;
     PlumeGpuKernel gpuKernel;
     Array<PlumeGpuThreadUniform> gpuSpawnThreads;

@@ -190,10 +190,19 @@ enum class PlumeCompileMessageCode : uint16 {
     IterationPortUnsupported,
     // 단계 묶음 반복이 잘못됨(8.32.5절, PUD502): subject는 묶음 시작 이름, detail은 "not found"·
     // "end before start"·"overlap"·"ambiguous"·"loop count" 가운데 하나.
-    InvalidSimStageLoop
+    InvalidSimStageLoop,
+    // DirectSet 단계의 thread 수 override binding이 static 변수를 찾지 못함(8.32.4절 7항 — UE
+    // GetStaticVariableValue는 기본값으로 대신함, PUD504): subject는 풀린 binding 이름.
+    StageStaticBindingNotFound,
+    // 상태 반복 단계가 입자를 쓰되 제자리 부분 쓰기가 아님(Alive를 씀·부분 쓰기 끔·포트가 자기
+    // 입자를 읽음 — 8.32.6절, UE "Simulation stage '{0}' is incompatible with particle state
+    // iteration…"): subject는 단계 이름(비면 id 글).
+    ParticleStateIterationInvalid,
+    // 상태 반복 속성이 이미터 입자 layout에 없거나 int가 아님(8.32.4절 8항): subject는 속성 이름.
+    ParticleStateAttributeMissing
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 113;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 116;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.

@@ -8,16 +8,19 @@
 #include "PlumeSystemGpuKernels.h"
 #include "PlumeSystemPorts.h"
 #include "PlumeSystemSimStageChecks.h"
+#include "PlumeSystemSimStages.h"
 #include "PlumeSystemStatics.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <Plume/PlumeBindingNames.h>
 #include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumePortClassDesc.h>
 #include <Plume/PlumePortClassFlags.h>
 #include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumeResolvedBinding.h>
 #include <Plume/PlumeTypeId.h>
 #include <PlumeCompiler/PlumeIrAttributeDependencies.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
@@ -530,6 +533,41 @@ void SystemCompileSeed(Span<const PlumeScriptAttribute> particles, Name name,
     }
 }
 
+// 켜진 상태 반복 단계의 상태 속성을 남긴다(단계 kernel이 행마다 읽어 거른다 — 08.32.6절, 스크립트
+// IR에는 읽기가 없다). 오류는 할당 실패뿐이다.
+Result<void> SystemCompileSeedStageStates(NamePool& names, const PlumeSystemCompileEmitter& emitter,
+                                          Span<const PlumeScriptAttribute> particles,
+                                          Array<uint8>& kept) noexcept {
+    for (const PlumeSystemCompileSimStage& entry : emitter.simStages) {
+        if (entry.stage == nullptr || !entry.stage->enabled ||
+            !entry.stage->particleIterationStateEnabled) {
+            continue;
+        }
+
+        PlumeResolvedBinding resolved(detail::PlumeCompilerAllocator());
+        if (auto made =
+                PlumeResolveBinding(entry.stage->particleIterationStateBinding,
+                                    PlumeRendererSourceMode::Particles, emitter.name, resolved);
+            !made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        // 입자 속성이 아닌 binding은 요청 검사가 막았다.
+        if (!resolved.bound || !resolved.particle) {
+            continue;
+        }
+
+        auto name = names.TryIntern(resolved.parameterName.View());
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        SystemCompileSeed(particles, name.Value(), kept);
+    }
+
+    return Result<void>::Success();
+}
+
 // 남은 수식 속성(Particles.Previous.X·Particles.Initial.X)의 원 속성 X를 남긴다. 더했으면 grew가
 // 참이다. 오류는 할당 실패뿐이다.
 Result<void> SystemCompileKeepSources(const PlumeDataSetLayout& layout, Array<uint8>& kept,
@@ -687,6 +725,10 @@ Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter&
         }
     }
 
+    if (auto states = SystemCompileSeedStageStates(names, emitter, particles, flags); !states) {
+        return Result<bool>::Failure(states.Error());
+    }
+
     // 처리기 스크립트의 읽기·쓰기도 남길 속성을 정한다(08.21.3절 속성 합치기).
     Array<const PlumeIrScript*> scripts(detail::PlumeCompilerAllocator());
     if (!scripts.TryPushBack(&slot.particleSpawn.ir) ||
@@ -696,6 +738,13 @@ Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter&
 
     for (const PlumeCompiledScript& handler : slot.eventHandlerScripts) {
         if (!scripts.TryPushBack(&handler.ir)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 시뮬레이션 단계 스크립트도 같다(UE 다듬기는 단계를 포함한 모든 입자 스크립트를 본다).
+    for (const PlumeCompiledScript& simStage : slot.simStageScripts) {
+        if (!scripts.TryPushBack(&simStage.ir)) {
             return Result<bool>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -745,8 +794,9 @@ bool SystemCompilePortsReadOwnAttributes(Span<const PlumeCompiledPort> ports,
     return false;
 }
 
-// 이미터 그래프 전체(이미터 생성·갱신 단계, 입자 생성·갱신, 이벤트 처리기)가 자기 속성을 읽는
-// 포트를 쓰는가다(UE HasInternalAttributeReads(Owner == Provider) — 9.15.6절, 다듬기를 막는다).
+// 이미터 그래프 전체(이미터 생성·갱신 단계, 입자 생성·갱신, 이벤트 처리기, 시뮬레이션 단계)가 자기
+// 속성을 읽는 포트를 쓰는가다(UE HasInternalAttributeReads(Owner == Provider) — 9.15.6절, 다듬기를
+// 막는다).
 bool SystemCompileReadsOwnAttributes(const PlumeCompiledSystem& result,
                                      const PlumeCompiledEmitter& slot, Name emitter) noexcept {
     if (SystemCompilePortsReadOwnAttributes(slot.particleSpawn.ports.View(), Name()) ||
@@ -756,6 +806,12 @@ bool SystemCompileReadsOwnAttributes(const PlumeCompiledSystem& result,
 
     for (const PlumeCompiledScript& handler : slot.eventHandlerScripts) {
         if (SystemCompilePortsReadOwnAttributes(handler.ports.View(), Name())) {
+            return true;
+        }
+    }
+
+    for (const PlumeCompiledScript& simStage : slot.simStageScripts) {
+        if (SystemCompilePortsReadOwnAttributes(simStage.ports.View(), Name())) {
             return true;
         }
     }
@@ -968,6 +1024,16 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
+    // slot마다 그 이미터 입자를 포트가 읽는가다(단계 부분 쓰기 — 08.32.6절 PUD506).
+    Array<uint8> readsOwnParticles(allocator);
+    if (!readsOwnParticles.TryResize(request.emitters.Size())) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint8& reads : readsOwnParticles) {
+        reads = 0;
+    }
+
     // 이미터마다 입자 속성 모으기 → 입자 생성·갱신 컴파일(slot 순서).
     for (usize index = 0; index < request.emitters.Size(); ++index) {
         const PlumeSystemCompileEmitter& emitter = request.emitters[index];
@@ -977,24 +1043,39 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
         // 갱신만 읽는 속성의 기본값이다(모으기가 채우고 입자 생성 커밋이 쓴다 — 6.12.13절 PU4f1b).
         Array<PlumeMissingAttribute> missing(allocator);
-        // 단계 번호는 0 생성, 1 갱신, 2부터 처리기(요청 차례 — 08.21.3절)다. 갱신·처리기 요청은
-        // 생성 컴파일의 사슬 쓰기 속성을 받는다(06.12.20절 PUD116 규칙 7).
-        const usize stages = SystemCompileFirstHandler + emitter.eventHandlers.Size();
+        // 켜진 시뮬레이션 단계다(요청 검사가 CPU 이미터의 켜진 단계를 막았다 — 08.32.6절).
+        Array<const PlumeSystemCompileSimStage*> simStages(allocator);
+        for (const PlumeSystemCompileSimStage& entry : emitter.simStages) {
+            if (entry.stage != nullptr && entry.stage->enabled && !simStages.TryPushBack(&entry)) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        // 단계 번호는 0 생성, 1 갱신, 2부터 처리기(요청 차례 — 08.21.3절), 그 뒤 켜진 시뮬레이션
+        // 단계다. 갱신·처리기·시뮬레이션 단계 요청은 생성 컴파일의 사슬 쓰기 속성을
+        // 받는다(06.12.20절 PUD116 규칙 7).
+        const usize firstSimStage = SystemCompileFirstHandler + emitter.eventHandlers.Size();
+        const usize stages = firstSimStage + simStages.Size();
         const auto particleRequest = [&](usize stageIndex,
                                          Span<const PlumeScriptAttribute> attributes,
                                          Span<const PlumeScriptAttribute> discarded,
                                          Span<const Name> spawnWritten, bool optimize) noexcept {
             const bool spawn = stageIndex == SystemCompileSpawnStage;
+            const PlumeSystemCompileSimStage* simStage =
+                stageIndex >= firstSimStage ? simStages[stageIndex - firstSimStage] : nullptr;
             const PlumeSystemCompileEventHandler* handler =
-                stageIndex >= SystemCompileFirstHandler
+                stageIndex >= SystemCompileFirstHandler && simStage == nullptr
                     ? &emitter.eventHandlers[stageIndex - SystemCompileFirstHandler]
                     : nullptr;
-            const Guid output = handler != nullptr ? handler->output
-                                : spawn            ? emitter.particleSpawnOutput
-                                                   : emitter.particleUpdateOutput;
-            const PlumeScriptRole role = handler != nullptr ? PlumeScriptRole::ParticleEvent
-                                         : spawn            ? PlumeScriptRole::ParticleSpawn
-                                                            : PlumeScriptRole::ParticleUpdate;
+            const Guid output = simStage != nullptr  ? simStage->output
+                                : handler != nullptr ? handler->output
+                                : spawn              ? emitter.particleSpawnOutput
+                                                     : emitter.particleUpdateOutput;
+            const PlumeScriptRole role = simStage != nullptr
+                                             ? PlumeScriptRole::ParticleSimulationStage
+                                         : handler != nullptr ? PlumeScriptRole::ParticleEvent
+                                         : spawn              ? PlumeScriptRole::ParticleSpawn
+                                                              : PlumeScriptRole::ParticleUpdate;
             PlumeScriptCompileRequest stage = SystemCompileParticleRequest(
                 request, emitter, output, role, attributes, discarded, optimize);
             stage.missingDefaults = missing.View();
@@ -1009,6 +1090,10 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                 // 없는 원천은 요청 검사가 막았다 — 음수는 비활성 원천이다(결과 원천 slot -1).
                 stage.eventSourceDisabled =
                     detail::PlumeEventSourceSlot(request, index, *handler) < 0;
+            }
+
+            if (simStage != nullptr) {
+                stage.stageSource = simStage->stage->iterationSource;
             }
 
             return stage;
@@ -1057,6 +1142,11 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 
+        slot.simStageScripts.Clear();
+        if (!slot.simStageScripts.TryResize(simStages.Size())) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
         const auto compileParticles =
             [&](Span<const PlumeScriptAttribute> discarded) noexcept -> Result<void> {
             for (usize stageIndex = 0; stageIndex < stages; ++stageIndex) {
@@ -1069,9 +1159,10 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                 }
 
                 PlumeCompiledScript& target =
-                    stageIndex == SystemCompileSpawnStage ? slot.particleSpawn
-                    : stageIndex == SystemCompileUpdateStage
-                        ? slot.particleUpdate
+                    stageIndex == SystemCompileSpawnStage    ? slot.particleSpawn
+                    : stageIndex == SystemCompileUpdateStage ? slot.particleUpdate
+                    : stageIndex >= firstSimStage
+                        ? slot.simStageScripts[stageIndex - firstSimStage]
                         : slot.eventHandlerScripts[stageIndex - SystemCompileFirstHandler];
                 target = Move(compiled.Value());
             }
@@ -1083,6 +1174,10 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
             bool succeeded = slot.particleSpawn.succeeded && slot.particleUpdate.succeeded;
             for (const PlumeCompiledScript& handler : slot.eventHandlerScripts) {
                 succeeded = succeeded && handler.succeeded;
+            }
+
+            for (const PlumeCompiledScript& simStage : slot.simStageScripts) {
+                succeeded = succeeded && simStage.succeeded;
             }
 
             return succeeded;
@@ -1204,6 +1299,26 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
             }
         }
 
+        for (const PlumeCompiledScript& simStage : slot.simStageScripts) {
+            if (!SystemCompileCopyMessages(simStage, result, emitter.id)) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        if (!slot.simStageScripts.IsEmpty()) {
+            bool readsOwn = emitter.attributesReadByPorts;
+            if (!readsOwn) {
+                auto emitterName = names.TryIntern(emitter.name);
+                if (!emitterName) {
+                    return Out::Failure(emitterName.Error());
+                }
+
+                readsOwn = SystemCompileReadsOwnAttributes(result, slot, emitterName.Value());
+            }
+
+            readsOwnParticles[index] = readsOwn ? 1 : 0;
+        }
+
         slot.particleLayout.SetRequiresPersistentIds(emitter.persistentIds);
         slot.particleLayout.SetSimTarget(emitter.simTarget);
         if (auto built = SystemCompileLayout(names, particles.View(), slot.particleLayout, result);
@@ -1306,6 +1421,12 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
     // 시스템 단계 static 변수 기록(10.17.2절 — Mesh LOD binding이 읽는다).
     if (auto statics = detail::PlumeComposeStaticVariables(names, result); !statics) {
         return Out::Failure(statics.Error());
+    }
+
+    // 시뮬레이션 단계 결과 정보(08.32.6·8.32.8절 — static thread 수 binding이 위 기록을 읽는다).
+    if (auto simStages = detail::PlumeComposeSimStages(request, readsOwnParticles.View(), result);
+        !simStages) {
+        return Out::Failure(simStages.Error());
     }
 
     // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError·결합 TypeMismatch 포함).

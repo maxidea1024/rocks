@@ -5,6 +5,7 @@
 #include <Core/Text/Name.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <Plume/PlumeIterationSource.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeSimTarget.h>
 #include <PlumeCompiler/PlumeSpawnLink.h>
@@ -103,6 +104,10 @@ struct PlumeScriptCompileRequest {
     bool updateInitialValues = true;
     Name eventName;
     bool eventSourceDisabled = false;
+    // 시뮬레이션 단계 스크립트(ParticleSimulationStage)의 반복 원천이다(08.32.6절 — 다른 단계는
+    // 쓰지 않는다). Particles가 아니면 입자 속성 읽기·쓰기·남김 mask 쓰기가 UnsupportedFeature이고
+    // 입자 데이터셋을 출력하지 않는다(PUD507).
+    PlumeIterationSource stageSource = PlumeIterationSource::Particles;
     // 참(편집기)이면 즉시 상수는 uniform이고, 거짓(쿠킹)이면 rapidIterationValues로 굽는다
     // (이름·타입이 같은 값, 없으면 기본값, 없으면 0).
     bool rapidIteration = true;

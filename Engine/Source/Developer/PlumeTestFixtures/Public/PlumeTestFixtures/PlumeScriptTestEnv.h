@@ -273,6 +273,7 @@ struct ScriptDoc {
         request.eventSpawn = eventSpawn;
         request.updateInitialValues = updateInitialValues;
         request.eventName = eventName;
+        request.stageSource = stageSource;
         auto compiled = CompilePlumeScript(request);
         Need(static_cast<bool>(compiled), "CompilePlumeScript failed");
         if (optimize) {
@@ -323,6 +324,8 @@ struct ScriptDoc {
     bool eventSpawn = false;
     bool updateInitialValues = true;
     Name eventName;
+    // 요청 stageSource다(시뮬레이션 단계 — 08.32.6절).
+    PlumeIterationSource stageSource = PlumeIterationSource::Particles;
 };
 
 // 메시지 수다(code가 같은 것).

@@ -464,6 +464,15 @@ Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
+
+        // 시뮬레이션 단계 스크립트도 같다(08.32.6절 — 켜진 단계 차례).
+        for (PlumeCompiledScript& simStage : slot.simStageScripts) {
+            if (!scripts.TryPushBack(BindScript{&simStage, emitter,
+                                                PlumeScriptRole::ParticleSimulationStage, slot.id,
+                                                firstMessage})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
     }
 
     for (const BindScript& entry : scripts) {

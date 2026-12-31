@@ -54,6 +54,12 @@ Result<void> PortsScripts(const PlumeSystemCompileRequest& request, PlumeCompile
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
+
+        for (PlumeCompiledScript& simStage : emitter.simStageScripts) {
+            if (!out.TryPushBack(PortsScript{&simStage, slot, id})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
     }
 
     return Result<void>::Success();

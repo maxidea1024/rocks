@@ -72,6 +72,8 @@ namespace rocks {
 // PLUME_PORT_WORDS·포트 include, 형식 판 13 포트 구역, 컴파일 키에 포트 GPU 서술).
 // 31: 시뮬레이션 단계 요청(08.32절 PU10a1 — 이미터 요청 simStages·simStageLoops와 키 칸, 단계
 // 검사 메시지 code 다섯 더함).
-inline constexpr uint32 PlumeCompilerVersion = 31;
+// 32: 시뮬레이션 단계 스크립트 번역·단계 결과 정보(08.32절 PU10a2a — 엔진 상수 넷, 단계 반복 정보
+//     함수, 메시지 code 셋).
+inline constexpr uint32 PlumeCompilerVersion = 32;
 
 } // namespace rocks

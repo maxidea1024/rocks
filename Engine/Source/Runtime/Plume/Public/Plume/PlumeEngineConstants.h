@@ -19,7 +19,7 @@
 //   }
 namespace rocks {
 
-inline constexpr usize PlumeEngineConstantCount = 53;
+inline constexpr usize PlumeEngineConstantCount = 57;
 
 // 표 전체다(UE 순서). 프로세스 끝까지 유효하다.
 ROCKS_PLUME_API Span<const PlumeEngineConstant> PlumeEngineConstants() noexcept;

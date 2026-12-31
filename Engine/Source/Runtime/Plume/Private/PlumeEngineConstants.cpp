@@ -74,6 +74,12 @@ constexpr PlumeEngineConstant EngineConstantTable[] = {
     // 보간 생성의 생성 정보 값(UE 번역기가 외부 상수로 다루는 두 이름 — 08.18.3절).
     {"Emitter.SpawnInterval", "float"},
     {"Emitter.InterpSpawnStartDt", "float"},
+    // 시뮬레이션 단계 반복 정보(Rocks 이름 — UE는 셰이더 함수 SimulationStage_Get*만 둠, 단계
+    // 스크립트만 읽는다: 08.32.6절 PUD513). 표 차례가 형식 근원 번호라 끝에만 더한다.
+    {"Engine.SimulationStage.IterationIndex", "int"},
+    {"Engine.SimulationStage.NumIterations", "int"},
+    {"Engine.SimulationStage.LoopIndex", "int"},
+    {"Engine.SimulationStage.NumLoops", "int"},
 };
 
 static_assert(sizeof(EngineConstantTable) / sizeof(EngineConstantTable[0]) ==

@@ -15,8 +15,10 @@
 // SimulationStagesNotSupportedOnCpu, 빈·겹친 id·출력 없음·정의 밖 enum·DirectSet Custom·단계 0
 // 이름·binding·수 범위·상태 반복 + DirectSet은 오류, DataPort는 IterationPortMissing·
 // IterationPortUnsupported, 101개는 TooManySimulationStages, 맞는 묶음 반복은 지나고
-// 잘못된 묶음 InvalidSimStageLoop, 검사를 지난 GPU 단계는 UnsupportedFeature(PU10a2 전), 키는 켜진
-// 단계 값만 본다.
+// 잘못된 묶음 InvalidSimStageLoop, 키는 켜진 단계 값만 본다. 검사 오류는 컴파일 전에 멈춰 그
+// 메시지만 남고, 검사를 지난 GPU 단계는 스크립트를 컴파일한 뒤 단계 결과 정보에서
+// UnsupportedFeature (PU10a2c 전 — role ParticleSimulationStage)를 GpuSimulationNotAvailable 경고와
+// 함께 낸다.
 namespace rocks::plume_compiler_test::sim_stage_request_test {
 
 namespace {
@@ -72,6 +74,43 @@ bool SimRequestOnly(const PlumeCompiledSystem& compiled, PlumeCompileMessageCode
            compiled.messages[0].severity == PlumeCompileMessageSeverity(code);
 }
 
+// 검사를 지난 GPU 결과인가: 메시지가 GpuSimulationNotAvailable 경고 하나(subject 이미터 이름)와
+// 단계 결과 정보 메시지 count개(code, role ParticleSimulationStage, 그 이미터)뿐이다. subject가
+// 비지 않으면 단계 결과 정보 메시지의 subject가 모두 그 글이다. 단계 결과 정보 메시지가 있으면
+// 실패다(모두 Error다).
+bool SimRequestComposed(const PlumeCompiledSystem& compiled, Guid emitter, usize count,
+                        PlumeCompileMessageCode code, StringView subject = StringView()) noexcept {
+    usize warnings = 0;
+    for (const PlumeCompileMessage& message : compiled.messages) {
+        if (message.emitter != emitter) {
+            return false;
+        }
+
+        if (message.code == PlumeCompileMessageCode::GpuSimulationNotAvailable) {
+            warnings += message.subject.View() == SystemEmitterA &&
+                                message.severity == PlumeCompileSeverity::Warning
+                            ? 1
+                            : 0;
+            continue;
+        }
+
+        if (message.code != code || message.role != PlumeScriptRole::ParticleSimulationStage ||
+            (!subject.IsEmpty() && message.subject.View() != subject)) {
+            return false;
+        }
+    }
+
+    return warnings == 1 && compiled.messages.Size() == count + 1 &&
+           compiled.succeeded == (count == 0);
+}
+
+// 검사를 지나 켜진 단계 count개가 단계 결과 정보까지 간 결과인가(UnsupportedFeature — PU10a2c 전).
+bool SimRequestPassed(const PlumeCompiledSystem& compiled, Guid emitter, usize count,
+                      StringView subject = StringView()) noexcept {
+    return SimRequestComposed(compiled, emitter, count, PlumeCompileMessageCode::UnsupportedFeature,
+                              subject);
+}
+
 void SimRequestSetText(String& text, StringView value) noexcept {
     Need(text.TryAssign(value).IsOk(), "text assign failed");
 }
@@ -80,8 +119,8 @@ void SimRequestSetInt(PlumeParameterBindingWithValue& binding, int32 value) noex
     Need(static_cast<bool>(PlumeSetBindingInt(binding, value)), "binding value failed");
 }
 
-// 단계 셋(Pressure·Divergence·Advect — 각자 출력 노드)을 가진 GPU 이미터 A다. Reset이 단계 값을
-// 처음으로 되돌린다.
+// 단계 셋(Pressure·Divergence·Advect — 각자 출력 노드, 맵을 그대로 넘긴다)을 가진 GPU 이미터 A다.
+// Reset이 단계 값을 처음으로 되돌린다.
 struct SimRequestScene {
     explicit SimRequestScene(ScriptEnv& envValue) noexcept
         : env(envValue), emitter(envValue), system(envValue), stages(envValue.allocator) {
@@ -89,6 +128,7 @@ struct SimRequestScene {
         for (usize index = 0; index < SimRequestStageCount; ++index) {
             ids[index] = SimRequestId(SimRequestFirstLow + index);
             nodes[index] = SimRequestOutput(env, emitter, ids[index]);
+            emitter.Pass(nodes[index]);
         }
 
         base = emitter.Entry(0, SystemEmitterA);
@@ -134,8 +174,8 @@ struct SimRequestScene {
         return key.Value();
     }
 
-    // 묶음 반복 검사를 지나는가(메시지가 켜진 단계마다 UnsupportedFeature뿐 — 구간 값은 형식에
-    // 실리는 PU10a2 시스템 시험이 본다).
+    // 묶음 반복 검사를 지나는가(켜진 단계가 모두 단계 결과 정보까지 간다 — 구간 값은 형식에
+    // 실리는 PU10a2c 시스템 시험이 본다).
     bool LoopsPass(usize count) noexcept {
         const PlumeCompiledSystem compiled = Compile(count);
         usize enabled = 0;
@@ -143,8 +183,7 @@ struct SimRequestScene {
             enabled += stages[index].enabled ? 1 : 0;
         }
 
-        return compiled.messages.Size() == enabled &&
-               SystemCount(compiled, PlumeCompileMessageCode::UnsupportedFeature) == enabled;
+        return SimRequestPassed(compiled, base.id, enabled);
     }
 
     ScriptEnv& env;
@@ -181,8 +220,8 @@ PlumeSimStageLoop SimRequestLoop(ScriptEnv& env, StringView start, StringView en
     return loop;
 }
 
-// 메시지가 InvalidSimStageLoop 하나(subject start, detail reason)와 검사를 지난 단계의
-// UnsupportedFeature뿐인가.
+// 메시지가 InvalidSimStageLoop 하나(subject start, detail reason)뿐인가(검사 오류라 컴파일 전에
+// 멈춘다).
 bool SimRequestLoopError(const PlumeCompiledSystem& compiled, StringView start,
                          StringView reason) noexcept {
     usize loopErrors = 0;
@@ -190,7 +229,7 @@ bool SimRequestLoopError(const PlumeCompiledSystem& compiled, StringView start,
         if (message.code == PlumeCompileMessageCode::InvalidSimStageLoop) {
             loopErrors +=
                 message.subject.View() == start && message.detail.View() == reason ? 1 : 0;
-        } else if (message.code != PlumeCompileMessageCode::UnsupportedFeature) {
+        } else {
             return false;
         }
     }
@@ -206,20 +245,17 @@ TEST(PlumeCompiler_SimStageCpuAndValid) {
     SimRequestScene scene(env);
     const Guid emitterId = scene.base.id;
 
-    // GPU 이미터의 맞는 단계는 PU10a2 전이라 UnsupportedFeature다(subject 단계 이름).
+    // GPU 이미터의 맞는 단계는 PU10a2c 전이라 UnsupportedFeature다(subject 단계 이름).
     {
         const PlumeCompiledSystem compiled = scene.Compile(1);
-        CHECK(!compiled.succeeded);
-        CHECK(SimRequestOnly(compiled, PlumeCompileMessageCode::UnsupportedFeature, "Pressure",
-                             emitterId));
+        CHECK(SimRequestPassed(compiled, emitterId, 1, "Pressure"));
     }
 
     // 이름이 빈 단계의 subject는 id 글이다.
     {
         scene.stages[0].name = Name();
         const PlumeCompiledSystem compiled = scene.Compile(1);
-        CHECK(SimRequestOnly(compiled, PlumeCompileMessageCode::UnsupportedFeature,
-                             SimRequestIdText(scene.ids[0]).View(), emitterId));
+        CHECK(SimRequestPassed(compiled, emitterId, 1, SimRequestIdText(scene.ids[0]).View()));
         scene.Reset();
     }
 
@@ -257,15 +293,16 @@ TEST(PlumeCompiler_SimStageCpuAndValid) {
         scene.Reset();
     }
 
-    // GPU 이미터의 꺼진 단계는 보지 않는다(값이 잘못돼도 — 출력 노드도 없어도).
+    // GPU 이미터의 꺼진 단계는 보지 않는다(값이 잘못돼도 — 출력 노드도 없어도). 경고만 남는다.
     scene.base.simTarget = PlumeSimTarget::Gpu;
     {
         scene.stages[0].enabled = false;
         scene.stages[0].iterationSource = static_cast<PlumeIterationSource>(SimRequestBadEnum);
         scene.outputs[0] = Guid();
         const PlumeCompiledSystem compiled = scene.Compile(1);
-        CHECK(compiled.succeeded);
-        CHECK(compiled.messages.IsEmpty());
+        CHECK(SimRequestPassed(compiled, emitterId, 0));
+        CHECK(compiled.emitters[0].simStageScripts.IsEmpty());
+        CHECK(compiled.emitters[0].simStageInfos.IsEmpty());
     }
 }
 
@@ -285,16 +322,13 @@ TEST(PlumeCompiler_SimStageIdAndOutput) {
         scene.Reset();
     }
 
-    // 앞 단계와 겹친 id → 뒤 단계만 InvalidNodeProperties.
+    // 앞 단계와 겹친 id → 뒤 단계만 InvalidNodeProperties(검사 오류라 앞 단계는 컴파일하지 않는다).
     {
         scene.stages[1].id = scene.ids[0];
         const PlumeCompiledSystem compiled = scene.Compile(2);
         CHECK(!compiled.succeeded);
-        CHECK(compiled.messages.Size() == 2);
-        CHECK(SimRequestCount(compiled, PlumeCompileMessageCode::UnsupportedFeature, "Pressure") ==
-              1);
-        CHECK(SimRequestCount(compiled, PlumeCompileMessageCode::InvalidNodeProperties,
-                              SimRequestIdText(scene.ids[0]).View()) == 1);
+        CHECK(SimRequestOnly(compiled, PlumeCompileMessageCode::InvalidNodeProperties,
+                             SimRequestIdText(scene.ids[0]).View(), emitterId));
         scene.Reset();
     }
 
@@ -338,8 +372,9 @@ TEST(PlumeCompiler_SimStageIdAndOutput) {
 }
 
 TEST(PlumeCompiler_SimStageTooMany) {
-    // 켜진 단계 101개 → TooManySimulationStages 하나(subject 이미터 이름), 100개(101째가 꺼짐)는
-    // 지난다. 단계는 이름이 없어 subject가 id 글이다.
+    // 켜진 단계 101개 → TooManySimulationStages 하나(subject 이미터 이름 — 검사 오류라 컴파일 전에
+    // 멈춘다), 100개(101째가 꺼짐)는 지나 단계 결과 정보까지 간다. 단계는 이름이 없어 subject가 id
+    // 글이다.
     ScriptEnv env;
     SystemEmitterDoc emitter(env);
     SystemDefaultChains(emitter);
@@ -351,6 +386,7 @@ TEST(PlumeCompiler_SimStageTooMany) {
         PlumeSimulationStage stage(env.allocator);
         stage.id = SimRequestId(SimRequestManyLow + index);
         outputs[index] = SimRequestOutput(env, emitter, stage.id);
+        emitter.Pass(outputs[index]);
         REQUIRE(stages.TryPushBack(Move(stage)).IsOk());
     }
 
@@ -368,17 +404,15 @@ TEST(PlumeCompiler_SimStageTooMany) {
         CHECK(!compiled.succeeded);
         CHECK(SimRequestCount(compiled, PlumeCompileMessageCode::TooManySimulationStages,
                               SystemEmitterA) == 1);
-        CHECK(SystemCount(compiled, PlumeCompileMessageCode::UnsupportedFeature) == count);
-        CHECK(compiled.messages.Size() == count + 1);
+        CHECK(compiled.messages.Size() == 1);
     }
 
     stages[count - 1].enabled = false;
     {
         const PlumeCompiledSystem compiled = system.Compile(env, emitters);
-        CHECK(SystemCount(compiled, PlumeCompileMessageCode::TooManySimulationStages) == 0);
-        CHECK(SystemCount(compiled, PlumeCompileMessageCode::UnsupportedFeature) ==
-              SimRequestMaxStages);
-        CHECK(compiled.messages.Size() == SimRequestMaxStages);
+        CHECK(SimRequestPassed(compiled, emitters[0].id, SimRequestMaxStages));
+        CHECK(compiled.emitters[0].simStageScripts.Size() == SimRequestMaxStages);
+        CHECK(compiled.emitters[0].simStageInfos.Size() == SimRequestMaxStages);
     }
 }
 
@@ -399,8 +433,17 @@ TEST(PlumeCompiler_SimStageValues) {
     const auto invalid = [&](auto mutate) noexcept {
         return only(mutate, PlumeCompileMessageCode::InvalidNodeProperties, "Pressure");
     };
+    // 검사를 지나 단계 결과 정보에서 code·subject 메시지 하나를 내는가.
+    const auto composed = [&](auto mutate, PlumeCompileMessageCode code,
+                              StringView subject) noexcept {
+        mutate(scene.stages[0]);
+        const PlumeCompiledSystem compiled = scene.Compile(1);
+        const bool matched = SimRequestComposed(compiled, emitterId, 1, code, subject);
+        scene.Reset();
+        return matched;
+    };
     const auto passes = [&](auto mutate) noexcept {
-        return only(mutate, PlumeCompileMessageCode::UnsupportedFeature, "Pressure");
+        return composed(mutate, PlumeCompileMessageCode::UnsupportedFeature, "Pressure");
     };
 
     // 정의 밖 enum 넷.
@@ -498,9 +541,12 @@ TEST(PlumeCompiler_SimStageValues) {
     CHECK(invalid(
         [](PlumeSimulationStage& stage) noexcept { SimRequestSetInt(stage.elementCountZ, -1); }));
 
-    // 상태 반복: Particles 원천의 int 입자 속성은 지나고, DirectSet 원천·타입 다름은 오류.
-    CHECK(passes(
-        [](PlumeSimulationStage& stage) noexcept { stage.particleIterationStateEnabled = true; }));
+    // 상태 반복: Particles 원천의 int 입자 속성 binding은 검사를 지나고(이 이미터에 그 속성이 없어
+    // 단계 결과 정보가 ParticleStateAttributeMissing을 낸다 — subject 푼 속성 이름), DirectSet
+    // 원천·타입 다름은 오류.
+    CHECK(composed(
+        [](PlumeSimulationStage& stage) noexcept { stage.particleIterationStateEnabled = true; },
+        PlumeCompileMessageCode::ParticleStateAttributeMissing, "Particles.StateIndex"));
     CHECK(invalid([](PlumeSimulationStage& stage) noexcept {
         stage.particleIterationStateEnabled = true;
         stage.iterationSource = PlumeIterationSource::DirectSet;

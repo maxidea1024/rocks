@@ -172,8 +172,16 @@ TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
     }
 
     // 포트 code 뒤에는 폐기 호출 경고(ScriptDeprecated — 09.21.14절 PUD393), GPU 실행 전 경고
-    // (GpuSimulationNotAvailable — 08.27.1절), 시뮬레이션 단계 code 다섯(08.32.4절)만 있다.
-    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::InvalidSimStageLoop) + 1);
+    // (GpuSimulationNotAvailable — 08.27.1절), 시뮬레이션 단계 요청 code 다섯(08.32.4절)과 단계
+    // 결과 정보 code 셋(08.32.6절)만 있다.
+    CHECK(PlumeCompileMessageCodeCount ==
+          static_cast<uint32>(Code::ParticleStateAttributeMissing) + 1);
+    CHECK(static_cast<uint32>(Code::ParticleStateAttributeMissing) ==
+          static_cast<uint32>(Code::ParticleStateIterationInvalid) + 1);
+    CHECK(static_cast<uint32>(Code::ParticleStateIterationInvalid) ==
+          static_cast<uint32>(Code::StageStaticBindingNotFound) + 1);
+    CHECK(static_cast<uint32>(Code::StageStaticBindingNotFound) ==
+          static_cast<uint32>(Code::InvalidSimStageLoop) + 1);
     CHECK(static_cast<uint32>(Code::InvalidSimStageLoop) ==
           static_cast<uint32>(Code::IterationPortUnsupported) + 1);
     CHECK(static_cast<uint32>(Code::IterationPortUnsupported) ==
@@ -201,8 +209,8 @@ TEST(PlumeCompiler_CompileMessageFormatGpuSimulationNotAvailable) {
 }
 
 TEST(PlumeCompiler_CompileMessageFormatSimStages) {
-    // 시뮬레이션 단계 code 다섯의 문구 golden이다(08.32.4절 — 모두 Error). 묶음 오류는 {Detail}에
-    // 이유가 들어간다.
+    // 시뮬레이션 단계 code 여덟의 문구 golden이다(08.32.4절·8.32.6절 — 모두 Error). 묶음 오류는
+    // {Detail}에 이유가 들어간다.
     using Code = PlumeCompileMessageCode;
     struct StageText {
         Code code;
@@ -220,6 +228,14 @@ TEST(PlumeCompiler_CompileMessageFormatSimStages) {
          "Simulation stage Pressure iterates over a data port, but no data port is bound"},
         {Code::IterationPortUnsupported, "Grid",
          "Data port Grid can't be iterated by a simulation stage"},
+        {Code::StageStaticBindingNotFound, "Fluid.GridThreads",
+         "Simulation stage thread count is bound to static variable Fluid.GridThreads, which no "
+         "system or emitter script writes"},
+        {Code::ParticleStateIterationInvalid, "Pressure",
+         "Simulation stage Pressure can't use particle state iteration because it doesn't update "
+         "its particles in place"},
+        {Code::ParticleStateAttributeMissing, "Particles.StateIndex",
+         "Particle state attribute Particles.StateIndex is not an int attribute of this emitter"},
     };
 
     for (const StageText& entry : expected) {

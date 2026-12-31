@@ -10,6 +10,8 @@ PlumeCompiledEmitter::PlumeCompiledEmitter() noexcept
       eventHandlerScripts(detail::PlumeCompilerAllocator()),
       eventHandlers(detail::PlumeCompilerAllocator()),
       eventGenerators(detail::PlumeCompilerAllocator()),
+      simStageScripts(detail::PlumeCompilerAllocator()),
+      simStageInfos(detail::PlumeCompilerAllocator()),
       gpuSpawnThreads(detail::PlumeCompilerAllocator()),
       gpuUpdateThreads(detail::PlumeCompilerAllocator()),
       gpuPorts(detail::PlumeCompilerAllocator()) {

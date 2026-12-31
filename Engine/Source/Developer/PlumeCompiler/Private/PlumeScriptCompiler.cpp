@@ -304,12 +304,27 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
                                request.role != PlumeScriptRole::ParticleSpawn) ||
                               (request.spawnLink == PlumeSpawnLink::Update &&
                                request.role != PlumeScriptRole::ParticleUpdate);
+    const bool simStage = request.role == PlumeScriptRole::ParticleSimulationStage;
     if ((request.role != PlumeScriptRole::ParticleSpawn &&
          request.role != PlumeScriptRole::ParticleUpdate &&
-         request.role != PlumeScriptRole::ParticleEvent && !instance) ||
+         request.role != PlumeScriptRole::ParticleEvent && !simStage && !instance) ||
         linkMismatch) {
         if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedRole, StringView(),
                                 request.role)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Out::Success(Move(result));
+    }
+
+    // 시뮬레이션 단계는 GPU에서만 돈다(UE 5.8도 CPU 단계 없음 — 시스템 검사가 먼저 막으므로 직접
+    // 부른 경우만, 08.32.6절 PUD501). 원천 enum 밖은 요청 결함이다.
+    if (simStage && (request.target != PlumeSimTarget::Gpu ||
+                     request.stageSource > PlumeIterationSource::DirectSet)) {
+        const PlumeCompileMessageCode code = request.target != PlumeSimTarget::Gpu
+                                                 ? PlumeCompileMessageCode::UnsupportedTarget
+                                                 : PlumeCompileMessageCode::InvalidNodeProperties;
+        if (!CompilerAddMessage(result, code, StringView(), request.role)) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -441,6 +456,7 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     }
 
     result.succeeded = !translator.HasErrors();
+    result.writesAlive = translator.WritesAlive();
     result.messages = Move(translator.Messages());
     result.uniforms = Move(translator.Uniforms());
     result.linkSlots = Move(translator.LinkSlots());

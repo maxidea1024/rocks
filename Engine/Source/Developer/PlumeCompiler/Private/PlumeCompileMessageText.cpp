@@ -463,6 +463,20 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
                    "Simulation stage loop starting at {Name} is invalid: {Detail}",
                    {.note = "Plume compile message. Name is the first stage name of the loop; "
                             "Detail is the reason in English."});
+    case PlumeCompileMessageCode::StageStaticBindingNotFound:
+        return Loc("Plume.Compile.StageStaticBindingNotFound",
+                   "Simulation stage thread count is bound to static variable {Name}, which no "
+                   "system or emitter script writes",
+                   {.note = "Plume compile message. Name is the static variable name."});
+    case PlumeCompileMessageCode::ParticleStateIterationInvalid:
+        return Loc("Plume.Compile.ParticleStateIterationInvalid",
+                   "Simulation stage {Name} can't use particle state iteration because it "
+                   "doesn't update its particles in place",
+                   {.note = "Plume compile message. Name is the simulation stage name."});
+    case PlumeCompileMessageCode::ParticleStateAttributeMissing:
+        return Loc("Plume.Compile.ParticleStateAttributeMissing",
+                   "Particle state attribute {Name} is not an int attribute of this emitter",
+                   {.note = "Plume compile message. Name is the particle attribute name."});
     case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
         return Loc("Plume.Compile.StaticVariableScriptsDiffer",
                    "Static variable {Name} has different values in system spawn and system update; "
