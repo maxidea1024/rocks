@@ -290,3 +290,4 @@
 - [24.178 대표 병합본 병합 맞춤과 PU6c 첫 시험 고침](24-Revisions/24.178-RepMergeFixes.ko.md)
 - [24.179 PU6c4 Sprite 머티리얼 구현](24-Revisions/24.179-Pu6c4SpriteMaterials.ko.md)
 - [24.180 PU8h2 예제 플러그인 MousePositionPort 구현](24-Revisions/24.180-Pu8h2MousePositionSample.ko.md)
+- [24.181 PU6d 머티리얼 계약 설계](24-Revisions/24.181-Pu6dDesign.ko.md)
