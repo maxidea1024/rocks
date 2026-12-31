@@ -4,8 +4,10 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <PlumeRender/PlumeRendererState.h>
+#include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks {
@@ -18,7 +20,8 @@ struct PlumeSystemRuntimeData;
 //
 // 수명: PlumeSceneSubsystem이 가진다(옮길 수 있고 복사하지 않는다).
 struct EffectSceneProxy {
-    explicit EffectSceneProxy(Allocator& allocator) noexcept : renderers(allocator) {
+    explicit EffectSceneProxy(Allocator& allocator) noexcept
+        : renderers(allocator), sentMaterials(allocator), sentTextures(allocator) {
     }
 
     // 효과 컴포넌트다(키 — 한 컴포넌트에 표현 하나).
@@ -38,6 +41,10 @@ struct EffectSceneProxy {
     // renderers 값을 읽은 때의 인스턴스 tick 표지다(0은 읽은 적 없음). 지금 인스턴스의 표지와
     // 다르면(다시 만든 인스턴스가 아직 알림을 받지 않음) 옛 값이라 묶음을 내지 않는다.
     uint64 readTickSerial = 0;
+    // 행 자원 목록으로 마지막에 받아들여진 머티리얼(렌더러 상태 차례)·텍스처 칸이다(10.18.6절 —
+    // 다를 때만 SetParticleResources를 다시 부른다). 비었으면 보낸 적 없음이다.
+    Array<SceneMaterialRef> sentMaterials;
+    Array<AssetId> sentTextures;
 };
 
 } // namespace rocks

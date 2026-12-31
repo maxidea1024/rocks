@@ -58,6 +58,28 @@ void WarnSpriteMaterialBinding(NamePool& names, StringView label, Name parameter
                  label, lease.Value().View(), variable, reason);
 }
 
+// 항목과 그 매개변수 이름 문자열을 더한다. 오류: OutOfMemory, names.Acquire 오류.
+Result<void> PushSpriteMaterialEntry(const PlumeSpriteMaterialEntry& entry, NamePool& names,
+                                     PlumeSpriteMaterialSettings& out) noexcept {
+    String text(out.entryNames.GetAllocator());
+    if (!entry.parameter.IsNone()) {
+        auto lease = names.Acquire(entry.parameter);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        if (auto assigned = text.TryAssign(lease.Value().View()); !assigned) {
+            return assigned;
+        }
+    }
+
+    if (auto pushed = out.entryNames.TryPushBack(Move(text)); !pushed) {
+        return pushed;
+    }
+
+    return out.entries.TryPushBack(entry);
+}
+
 // attributeBindings 원소 하나를 항목으로 더한다(빼는 원소는 경고 뒤 성공).
 // 오류: OutOfMemory.
 Result<void> AddSpriteMaterialBinding(const PlumeMaterialAttributeBinding& binding,
@@ -113,7 +135,7 @@ Result<void> AddSpriteMaterialBinding(const PlumeMaterialAttributeBinding& bindi
         }
     }
 
-    return out.entries.TryPushBack(entry);
+    return PushSpriteMaterialEntry(entry, names, out);
 }
 
 } // namespace
@@ -124,6 +146,7 @@ Result<void> PlumeCopySpriteMaterial(const PlumeSpriteRendererProperties& sprite
     out.material = sprite.material.Handle();
     out.userBinding.Clear();
     out.entries.Clear();
+    out.entryNames.Clear();
     out.valueBindings.Clear();
     out.objectBindings.Clear();
     const Name user = sprite.materialUserParamBinding.name;
@@ -146,19 +169,14 @@ Result<void> PlumeCopySpriteMaterial(const PlumeSpriteRendererProperties& sprite
         }
     }
 
-    const usize constants = parameters.scalarParameters.Size() +
-                            parameters.vectorParameters.Size() +
-                            parameters.textureParameters.Size();
-    if (auto reserved = out.entries.TryReserve(out.entries.Size() + constants); !reserved) {
-        return reserved;
-    }
-
     for (const PlumeMaterialScalarParameter& scalar : parameters.scalarParameters) {
         PlumeSpriteMaterialEntry entry;
         entry.parameter = scalar.materialParameterName;
         entry.kind = PlumeSpriteMaterialValueKind::Scalar;
         entry.value = Vec4(scalar.value, 0.0f, 0.0f, 0.0f);
-        (void)out.entries.TryPushBack(entry);
+        if (auto pushed = PushSpriteMaterialEntry(entry, names, out); !pushed) {
+            return pushed;
+        }
     }
 
     for (const PlumeMaterialVectorParameter& vector : parameters.vectorParameters) {
@@ -166,7 +184,9 @@ Result<void> PlumeCopySpriteMaterial(const PlumeSpriteRendererProperties& sprite
         entry.parameter = vector.materialParameterName;
         entry.kind = PlumeSpriteMaterialValueKind::Vector;
         entry.value = Vec4(vector.value.r, vector.value.g, vector.value.b, vector.value.a);
-        (void)out.entries.TryPushBack(entry);
+        if (auto pushed = PushSpriteMaterialEntry(entry, names, out); !pushed) {
+            return pushed;
+        }
     }
 
     for (usize index = 0; index < parameters.textureParameters.Size(); ++index) {
@@ -175,7 +195,9 @@ Result<void> PlumeCopySpriteMaterial(const PlumeSpriteRendererProperties& sprite
         entry.parameter = texture.materialParameterName;
         entry.kind = PlumeSpriteMaterialValueKind::Texture;
         entry.texture = texture.texture.Handle();
-        (void)out.entries.TryPushBack(entry);
+        if (auto pushed = PushSpriteMaterialEntry(entry, names, out); !pushed) {
+            return pushed;
+        }
     }
 
     // static bool은 셰이더가 달라 묶음 덮어쓰기로 바꾸지 못한다(PU6d 쿠킹 인스턴스 — PUD438).

@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
+#include <Plume/PlumeInstanceDataRow.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumeSystemInstance.h>
 
@@ -70,6 +71,52 @@ render::RenderSpriteFacing RendererStateFacing(const PlumeRuntimeSpriteRenderer&
                : render::RenderSpriteFacing::FaceCamera;
 }
 
+// 머티리얼 상태의 목록 크기를 실행 설정 사본에 맞춘다(10.18.6절). 할당 실패면 거짓이다.
+bool BuildSpriteMaterialState(const PlumeSpriteMaterialSettings& settings, uint32 slot,
+                              PlumeSpriteMaterialState& out) noexcept {
+    out.slot = slot;
+    const usize entries = settings.entries.Size();
+    if (!out.values.TryResize(settings.values.Count()) ||
+        !out.valueUserIndices.TryResize(settings.values.Count()) ||
+        !out.objects.TryResize(settings.objects.Count()) ||
+        !out.objectUserIndices.TryResize(settings.objects.Count()) ||
+        !out.textureSlots.TryResize(entries) || !out.parameters.TryResize(entries) ||
+        !out.flags.TryResize(entries)) {
+        return false;
+    }
+
+    for (usize index = 0; index < entries; ++index) {
+        out.textureSlots[index] = -1;
+        out.parameters[index] = -1;
+        out.flags[index] = 0;
+    }
+
+    return true;
+}
+
+// 머티리얼 binding의 User 번호를 푼다(User 머티리얼 리더는 늘 원소 하나).
+void ResolveSpriteMaterialUsers(const PlumeSpriteMaterialSettings& settings,
+                                const PlumeParameterStore& users,
+                                PlumeSpriteMaterialState& state) noexcept {
+    settings.user.ResolveUsers(users, Span<int32>(&state.userIndex, 1));
+    settings.values.ResolveUsers(users, state.valueUserIndices.View());
+    settings.objects.ResolveUsers(users, state.objectUserIndices.View());
+}
+
+// tick 직후 머티리얼 binding 값을 읽는다(User 머티리얼, 수 binding, 텍스처 binding).
+void ReadSpriteMaterialValues(const PlumeSpriteMaterialSettings& settings,
+                              const PlumeSystemInstance& instance, const PlumeInstanceDataRow& at,
+                              PlumeSpriteMaterialState& state) noexcept {
+    const PlumeParameterStore& users = instance.Users();
+    state.user = settings.user.ReadValue(&users, Span<const int32>(&state.userIndex, 1), 0);
+    settings.values.Read(at.buffer, at.row, &instance.Frame(), &users,
+                         state.valueUserIndices.View(), state.values.View());
+    for (usize index = 0; index < state.objects.Size(); ++index) {
+        state.objects[index] =
+            settings.objects.ReadValue(&users, state.objectUserIndices.View(), index);
+    }
+}
+
 } // namespace
 
 Result<void> PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool defaultPixelCoverage,
@@ -94,7 +141,9 @@ Result<void> PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool d
 
         state.pixelCoverageBlend = math::Clamp(sprite.settings.pixelCoverageBlend, 0.0f, 1.0f);
         if (!state.values.TryResize(sprite.parameters.Count()) ||
-            !state.userIndices.TryResize(sprite.parameters.Count())) {
+            !state.userIndices.TryResize(sprite.parameters.Count()) ||
+            !BuildSpriteMaterialState(sprite.material, static_cast<uint32>(index),
+                                      state.material)) {
             out.Clear();
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -128,6 +177,8 @@ void PlumeReadRendererStates(const PlumeSystemRuntimeData& data,
                                                   Span<int32>(&state.visibilityTagUserIndex, 1));
             }
 
+            ResolveSpriteMaterialUsers(sprite.material, users, state.material);
+
             state.usersVersion = users.LayoutVersion();
             state.usersInstance = instanceMark;
             state.usersResolved = true;
@@ -148,6 +199,7 @@ void PlumeReadRendererStates(const PlumeSystemRuntimeData& data,
                 Span<PlumeRendererParameterValue>(&state.visibilityTagValue, 1));
         }
 
+        ReadSpriteMaterialValues(sprite.material, instance, at, state.material);
         state.hasValues = true;
         state.tickDeltaSeconds = instance.Frame().deltaTime;
         state.tickedBuild = nextBuild;
@@ -174,8 +226,12 @@ void PlumeResolveSpritePixelCoverage(PlumePixelCoverageMode mode, float blend,
         colorBlend = Vec4(0.0f, 0.0f, 0.0f, blend);
         return;
     case PlumePixelCoverageMode::Automatic:
-        // 머티리얼 실효 blend로 푼다(NRS:614–633 — 반투명 전용은 alpha, Additive는 RGBA).
-        if (materialBlend != nullptr && *materialBlend == BlendMode::Translucent) {
+        // 머티리얼 실효 blend로 푼다(NRS:614–633 — 반투명 전용은 alpha, Additive는 RGBA). 반투명
+        // 전용에 TranslucentColoredTransmittance를 넣는다(PUD436 — UE IsTranslucentOnlyBlendMode,
+        // SubstrateMaterial.cpp:71).
+        if (materialBlend != nullptr &&
+            (*materialBlend == BlendMode::Translucent ||
+             *materialBlend == BlendMode::TranslucentColoredTransmittance)) {
             colorBlend = Vec4(0.0f, 0.0f, 0.0f, blend);
             return;
         }

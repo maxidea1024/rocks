@@ -18,7 +18,8 @@ namespace rocks {
 // - material: 렌더러 material(에셋 Registry handle — 비면 null 머티리얼, 엔진 기본).
 // - userBinding·user: materialUserParamBinding 이름("User." 이름, 비면 없음)과 그 User 객체
 //   리더(늘 원소 하나 — 값이 머티리얼이면 material보다 먼저다, UE GetUsedMaterials).
-// - entries: 덮어쓰기 항목(UE 차례).
+// - entries: 덮어쓰기 항목(UE 차례), entryNames: 항목마다 매개변수 이름 문자열(경고 문구에 쓴다 —
+//   렌더 쪽은 NamePool을 갖지 않는다).
 // - valueBindings·objectBindings: 리더를 만들 binding 이름·타입 목록(values·objects 원소 차례 —
 //   실행 설정 읽기가 인스턴스 layout·User 선언으로 리더를 만든다). objectBindings 원소는 "User."
 //   이름이고 slot을 쓰지 않는다.
@@ -31,14 +32,16 @@ namespace rocks {
 // 수명: 실행 설정이 가진다. 문자열은 allocator에서 빌린다.
 struct PlumeSpriteMaterialSettings {
     explicit PlumeSpriteMaterialSettings(Allocator& allocator) noexcept
-        : userBinding(allocator), user(allocator), entries(allocator), valueBindings(allocator),
-          objectBindings(allocator), values(allocator), objects(allocator) {
+        : userBinding(allocator), user(allocator), entries(allocator), entryNames(allocator),
+          valueBindings(allocator), objectBindings(allocator), values(allocator),
+          objects(allocator) {
     }
 
     ObjectHandle material;
     String userBinding;
     PlumeUserObjectReader user;
     Array<PlumeSpriteMaterialEntry> entries;
+    Array<String> entryNames;
     Array<PlumeRendererParameterBinding> valueBindings;
     Array<PlumeRendererParameterBinding> objectBindings;
     PlumeRendererParameterReader values;

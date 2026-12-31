@@ -749,7 +749,7 @@ public abstract class TestsModule : ModuleRules
         // The Plume scene tests run effect components in a World with a render scene on the fake render resources of the WorldIntegration
         // render scene tests (RenderSceneTestSupport.h, RecordingDevice.h) and the hand assembled system of the EnginePlume tests
         // (Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md section 10.18.9).
-        ["PlumeRender"] = ["PlumeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "RenderBase"],
+        ["PlumeRender"] = ["PlumeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "RenderBase", "MaterialSchema", "GraphicsTypes"],
         // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6); the PU8a
         // port tests use the shared fixture ports and save graph owners with the asset test rig (Docs/Design/Plume/09-DataPorts/
         // 09.7-Pu8aPortFoundation.ko.md section 9.7.7).
