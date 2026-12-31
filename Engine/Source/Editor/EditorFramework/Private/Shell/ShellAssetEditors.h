@@ -39,6 +39,7 @@ class CommandSet;
 class DockWindowController;
 class DrawerBar;
 class Element;
+class HorizontalStack;
 class MenuBuilder;
 class MessageDialog;
 class Overlay;
@@ -343,6 +344,9 @@ private:
         UniquePtr<ShellMenuBar> menuBar;
         // 창 틀의 툴바 줄 자리·상태 표시줄 부품이다(MaterialEditor 5.7절 ME1b2b 세부 6).
         SharedPtr<ui::Overlay> toolBarHost;
+        // 툴바 자리 옆에 내용의 toolBarEnd나 Read Only 표시가 있는 창의 가로 줄이다(둘 다 없으면
+        // null).
+        SharedPtr<ui::HorizontalStack> toolBarLine;
         // 읽기 전용 창의 Read Only 표시다(아니면 null — ME1b4 세부 3).
         SharedPtr<ui::Element> readOnlyBadge;
         ShellStatusBar status{};
@@ -437,13 +441,17 @@ private:
     void ReleaseDocument(Entry& entry) noexcept;
     // 창 틀(툴바 자리·내용·상태 표시줄)을 짓는다(창을 더하기 전 — ME1b2b 세부 6).
     Result<SharedPtr<ui::Element>> MakeWindowFrame(Entry& entry) noexcept;
-    // 읽기 전용 창의 툴바 줄 행(툴바 줄 자리 + 오른쪽 끝 Read Only 표시 — ME1b4 세부 3)이다.
-    struct ReadOnlyRow {
-        SharedPtr<ui::Element> row;
+    // 툴바 자리 host의 오른쪽에 내용의 toolBarEnd와 Read Only 표시를 차례로 둔 줄이다(없는 것은
+    // 뺀다 — ME1b4 세부 3, MeshEditor 20.5절).
+    struct ToolBarLine {
+        SharedPtr<ui::HorizontalStack> row;
+        // 읽기 전용이 아니면 null이다.
         SharedPtr<ui::Element> badge;
     };
-    Result<ReadOnlyRow> MakeReadOnlyRow(const Entry& entry,
+    Result<ToolBarLine> MakeToolBarLine(const Entry& entry, bool isReadOnly,
                                         const SharedPtr<ui::Overlay>& host) noexcept;
+    // 놓은 내용의 toolBarEnd를 툴바 줄에서 뺀다(요소는 내용과 함께 놓는다).
+    static void RemoveToolBarEnd(Entry& entry) noexcept;
     // 열린 패키지 id가 읽기 전용인 이유다(쓸 수 없는 콘텐츠 마운트면 Content, 그 밖은 Package).
     ReadOnlyBadgeReason ReadOnlyReasonOf(AssetId id) const noexcept;
     // 창을 더한 뒤 그 창 Application으로 툴바 둘을 짓고 진행 영역을 진행 소비자에 단다.
