@@ -8,7 +8,7 @@
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Rendering/RenderPrimitiveReadiness.h>
 
-// 프리미티브를 지금 그릴 수 있는지 묻는 함수의 시험이다(Docs/Design/Terrain 6.8.8절 시험 11).
+// 프리미티브를 지금 그릴 수 있는지 묻는 함수의 시험이다(Docs/Design/Terrain 6.8.8절 시험 12).
 namespace rocks::test {
 
 namespace render_scene_primitive_readiness_tests_file {
@@ -20,6 +20,7 @@ using namespace rocks::test::shader_readiness_test_support;
 using State = RenderPrimitiveReadinessState;
 
 constexpr AssetId ReadySecondMaterial{Guid{0x5253505200000000ull, 1}};
+constexpr AssetId ReadyOverride{Guid{0x5253505200000000ull, 2}};
 constexpr uint32 NoLod = NumericLimits<uint32>::Max();
 
 RenderPrimitiveReadiness ReadinessOf(SceneRig& rig, ObjectHandle component) noexcept {
@@ -29,11 +30,11 @@ RenderPrimitiveReadiness ReadinessOf(SceneRig& rig, ObjectHandle component) noex
     return rig.scene->PrimitiveReadiness(id);
 }
 
-// 기본 머티리얼로 그리거나 LOD를 더 기다리는 것이 아닌가다.
+// 기본 머티리얼로 그리거나 LOD나 대체 머티리얼을 더 기다리는 것이 아닌가다.
 bool Is(const RenderPrimitiveReadiness& ready, State state,
         ErrorCode error = ErrorCode::None) noexcept {
     return ready.state == state && ready.error == error && !ready.usesDefaultMaterial &&
-           !ready.lodsPending;
+           !ready.lodsPending && !ready.overridesPending;
 }
 
 // 정적 메시 하나가 있는 장면이다.
@@ -90,6 +91,36 @@ struct ReadyGroupRig : ReadyRig {
 } // namespace render_scene_primitive_readiness_tests_file
 
 using namespace render_scene_primitive_readiness_tests_file;
+
+// Polyte 메시는 대체 머티리얼을 기다리는 동안 원래 머티리얼로 그린다. 렌더러가 대체를 받아들여야
+// 끝난다. 읽지 못한 대체는 기다리지 않고 알리고, 고쳐 저장하면 다시 기다린다.
+TEST(WorldIntegration_PrimitiveReadinessWaitsForPolyteOverrides) {
+    for (const bool fails : {false, true}) {
+        render::RenderMeshPolyteDesc polyte;
+        ReadyRig rig;
+        rig.resources.meshDesc.polyte = &polyte;
+        rig.resources.Ensure(MaterialAsset).polyteOverride = ReadyOverride;
+        rig.resources.Ensure(ReadyOverride).state = MaterialRenderState::Loading;
+        REQUIRE(rig.Add() && rig.Step() && rig.Step());
+        RenderPrimitiveReadiness ready = rig.Ask();
+        CHECK(ready.state == State::Drawn && ready.error == ErrorCode::None);
+        CHECK(ready.overridesPending && !ready.IsSettled());
+
+        if (fails) {
+            rig.resources.Ensure(ReadyOverride).state = MaterialRenderState::Failed;
+            REQUIRE(rig.Step());
+            CHECK(Is(rig.Ask(), State::Drawn, ErrorCode::DependencyFailed));
+            CHECK(rig.Ask().IsSettled());
+            rig.resources.listedMaterials[0] = ReadyOverride;
+        }
+
+        rig.resources.Ensure(ReadyOverride).state = MaterialRenderState::Ready;
+        REQUIRE(rig.Step(false));
+        CHECK(rig.Ask().overridesPending && !rig.Ask().IsSettled());
+        REQUIRE(rig.Step());
+        CHECK(Is(rig.Ask(), State::Drawn) && rig.Ask().IsSettled());
+    }
+}
 
 // 렌더러에 보냈어도 메시 버퍼가 올라갈 때까지는 그리지 못한다. 렌더러가 받아들이지 않은 것도
 // 기다린다.

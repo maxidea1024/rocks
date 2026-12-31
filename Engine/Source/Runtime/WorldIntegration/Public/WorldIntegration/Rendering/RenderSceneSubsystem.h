@@ -1185,6 +1185,9 @@ private:
     void PreparePrimitive(Primitive& primitive) noexcept;
     // PrimitiveReadiness의 판정에서 앞 모습(predecessor)을 뺀 것이다.
     RenderPrimitiveReadiness JudgePrimitive(const Primitive& primitive) const noexcept;
+    // 그리고 있는 프리미티브의 답에 Polyte 대체 머티리얼의 상태를 더한다.
+    void JudgePolyteOverrides(const Primitive& primitive,
+                              RenderPrimitiveReadiness& out) const noexcept;
     // 렌더러가 고를 LOD 가운데 아직 준비하거나 보낼 것이 있는가다.
     bool AwaitsInstanceLods(const Primitive& primitive) const noexcept;
 

@@ -27,8 +27,9 @@ enum class RenderPrimitiveReadinessState : uint8 {
 //   if (ready.error != ErrorCode::None) { Report(ready.error); }
 struct RenderPrimitiveReadiness {
     RenderPrimitiveReadinessState state = RenderPrimitiveReadinessState::NotInScene;
-    // 컴포넌트가 바라는 모습을 준비하지 못한 까닭이다. Drawn이어도 앞 모습으로 그리는 중이거나 LOD
-    // 목록을 만들지 못했으면 있다. 메모리가 모자랐던 것은 다음 프레임에 다시 하고, 되면 없어진다.
+    // 컴포넌트가 바라는 모습을 준비하지 못한 까닭이다. Drawn이어도 앞 모습으로 그리는 중이거나, LOD
+    // 목록을 만들지 못했거나, Polyte의 대체 머티리얼을 쓰지 못하면 있다. 메모리가 모자랐던 것은
+    // 다음 프레임에 다시 하고, 되면 없어진다.
     ErrorCode error = ErrorCode::None;
     // 준비하지 못한 머티리얼 자리를 엔진 기본 머티리얼로 그린다. 원래 머티리얼이 없는 자리는 세지
     // 않는다. Drawn일 때만 본다.
@@ -36,13 +37,16 @@ struct RenderPrimitiveReadiness {
     // 렌더러가 LOD를 고르는 물체(인스턴스 묶음 등)가 준비된 LOD만으로 그리고 있고, 나머지가 오는
     // 중이다. Drawn일 때만 본다.
     bool lodsPending = false;
+    // Polyte 메시가 대신 쓸 머티리얼을 기다리며 원래 머티리얼이나 앞의 대체로 그린다. 준비되면
+    // 모습이 바뀐다. Drawn일 때만 본다.
+    bool overridesPending = false;
 
     // 준비가 끝났는가다. 이번에 준비하지 못한 것도 참이다. 메모리가 모자랐던 것은 다음 프레임에
     // 다시 하므로 뒤에 다시 물으면 답이 바뀔 수 있다. 장면에 없는 것은 기다릴 것이 있는지 알 수
     // 없어 거짓이다.
     bool IsSettled() const noexcept {
         return state == RenderPrimitiveReadinessState::Unavailable ||
-               (state == RenderPrimitiveReadinessState::Drawn && !lodsPending);
+               (state == RenderPrimitiveReadinessState::Drawn && !lodsPending && !overridesPending);
     }
 };
 

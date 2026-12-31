@@ -1,5 +1,6 @@
-// 미리 심은 grass의 메시와 머티리얼까지 보는 시험이다(Docs/Design/Terrain 6.8.8절 시험 5, 6): 실제
+// 미리 심은 grass의 메시와 머티리얼까지 보는 시험이다(Docs/Design/Terrain 6.8.8절 시험 5, 6, 10): 실제
 // 렌더 장면 subsystem과 가짜 렌더 자원 위에서 돈다.
+#include <Base/InitializerList.h>
 #include <Material/EngineMaterialIds.h>
 #include <Terrain/Grass/TerrainGrassHold.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
@@ -104,10 +105,47 @@ struct HoldScene {
                 return false;
             }
 
+            lastAdds = 0;
+            for (const auto& packet : frame.packets) {
+                lastAdds += packet.changes.adds.Size();
+            }
+
             rig.connection->Commit(true);
         }
 
         return true;
+    }
+
+    // 다음 Tick부터 카메라 하나가 location에 있다.
+    bool LookFrom(const Vec3d& location) noexcept {
+        return fixture.world->SetViewLocations(Span<const Vec3d>(&location, 1)).IsOk();
+    }
+
+    // 렌더 장면이 지금 그릴 수 있다고 답하는 grass 컴포넌트의 수다.
+    uint32 DrawnGrass() noexcept {
+        static constexpr usize MaxComponents = 16;
+        World& world = *fixture.world;
+        const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+        uint32 drawn = 0;
+        world.ForEachActor([&](ObjectHandle actor) noexcept {
+            if (!world.With<TerrainGrassActor>(actor, [](TerrainGrassActor&) noexcept {})) {
+                return;
+            }
+
+            ObjectHandle listed[MaxComponents];
+            auto count = world.GetComponents(actor, Span<ObjectHandle>(listed));
+            for (uint32 index = 0; count && index < count.Value(); ++index) {
+                RenderPrimitiveId id;
+                (void)world.With<GrassInstancedStaticMeshComponent>(
+                    listed[index], [&](GrassInstancedStaticMeshComponent& value) noexcept {
+                        id.slot = value.RenderPrimitiveSlot();
+                    });
+                drawn += scene->PrimitiveReadiness(id).state == RenderPrimitiveReadinessState::Drawn
+                             ? 1
+                             : 0;
+            }
+        });
+        return drawn;
     }
 
     // 에셋을 읽은 것처럼 grass 컴포넌트에 메시 사본을 준다. 이미 있으면 그대로다.
@@ -152,6 +190,8 @@ struct HoldScene {
     asset_test::AssetEnv env;
     GrassTypes types{env};
     TerrainTestWorld fixture;
+    // 마지막 프레임의 packet이 더한 인스턴스 수다.
+    usize lastAdds = 0;
 };
 
 bool Is(const TerrainGrassHold& hold, State state, ErrorCode error = ErrorCode::None) noexcept {
@@ -177,6 +217,25 @@ TEST(Terrain_GrassHoldWaitsForTheMesh) {
     resources.meshUploading = false;
     REQUIRE(scene.Frames(PlantFrames));
     CHECK(Is(hold, State::Ready));
+}
+
+// 컷의 첫 프레임이다: 쥐고 기다린 자리로 카메라를 옮기면 그 프레임에 렌더러로 더 보낼 것이 없고
+// 풀이 이미 장면에 있다. 쥐지 않았으면 그 프레임에는 풀이 없다(견줌).
+TEST(Terrain_GrassHoldShowsOnTheFirstFrameOfACut) {
+    for (const bool isHeld : {true, false}) {
+        HoldScene scene;
+        REQUIRE(scene.Start() && !scene.AddTerrain(1).IsNull());
+        REQUIRE(scene.LookFrom(Vec3d(-100000.0, 0.0, 0.0)));
+        const TerrainGrassHold hold = isHeld ? scene.Hold() : TerrainGrassHold();
+        REQUIRE(scene.Frames(PlantFrames));
+        REQUIRE(hold.IsSettled() && hold.Error() == ErrorCode::None);
+
+        const uint64 started = scene.Grass().Stats().startedJobs;
+        REQUIRE(scene.LookFrom(NearView) && scene.Frames());
+        CHECK(scene.DrawnGrass() == (isHeld ? 1u : 0u));
+        CHECK(scene.lastAdds == 0);
+        CHECK(scene.Grass().Stats().startedJobs == started + (isHeld ? 0u : 1u));
+    }
 }
 
 // 메시나 머티리얼을 준비하지 못했으면 기다리지 않고 알린다. 메시를 고치면 오류가 없어진다.

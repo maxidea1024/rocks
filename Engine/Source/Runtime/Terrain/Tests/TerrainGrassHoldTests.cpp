@@ -1,4 +1,4 @@
-// 카메라가 갈 자리에 grass를 미리 심는 핸들의 시험이다(Docs/Design/Terrain 6.8.8절 시험 1–5, 7–9).
+// 카메라가 갈 자리에 grass를 미리 심는 핸들의 시험이다(Docs/Design/Terrain 6.8.8절 시험 1–5, 7–10).
 // 메시까지 보는 시험은 TerrainGrassHoldRenderTests.cpp다.
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Tests/ManagerTestSupport.h>
@@ -228,6 +228,53 @@ TEST(Terrain_GrassHoldKeepsUntilReleased) {
     }
 }
 
+// 놓으면 프레임에 하나 더 쓰던 몫이 없어지고, 심은 것의 메모리도 돌아온다. 되풀이해도 쌓이지
+// 않는다.
+TEST(Terrain_GrassHoldGivesBackItsBudgetAndMemory) {
+    const LongBases row;
+    GrassRig grass;
+    REQUIRE(grass.Start(row.bases));
+    REQUIRE(grass.LookFrom(FarView));
+    World& world = grass.rig.GetWorld();
+    // 심은 것이 쓰는 메모리 전체다.
+    const auto live = [&]() noexcept {
+        CHECK(TerrainTestCollect(world));
+        return TerrainAllocatorStats().liveBytes + grass.rig.fixture.allocator.Stats().liveBytes;
+    };
+    uint64 settled = 0;
+    for (int32 round = 0; round < 4; ++round) {
+        TerrainGrassHold hold = Hold(grass, OverColumn(4.0));
+        CHECK(grass.TicksUntilSettled(hold) < 16 && Is(hold, State::Ready));
+        REQUIRE(grass.Tick(4));
+        const usize planted = grass.Shown().Size();
+        CHECK(planted > 0);
+        const uint64 held = live();
+
+        hold.Reset();
+        REQUIRE(grass.Tick(KeepFrames + 20));
+        CHECK(grass.Shown().IsEmpty() && grass.Stats().sections == 0);
+        CHECK(grass.Stats().expiredSections == (round + 1) * planted);
+        CHECK(live() < held);
+        // 첫 두 번은 시스템의 목록이 자란다. 그 뒤로는 놓을 때마다 같은 크기로 돌아온다.
+        const uint64 after = TerrainAllocatorStats().liveBytes;
+        CHECK(round < 2 || after == settled);
+        settled = after;
+    }
+
+    // 카메라 앞에 빈 곳이 있어도 프레임에 하나만 시작한다.
+    TerrainGrassHold hold = Hold(grass, OverColumn(20.0));
+    REQUIRE(grass.LookFrom(OverColumn(4.0)));
+    uint64 before = grass.Stats().startedJobs;
+    REQUIRE(grass.Tick());
+    CHECK(grass.Stats().startedJobs == before + 2);
+    hold.Reset();
+    for (int32 frame = 0; frame < 3; ++frame) {
+        before = grass.Stats().startedJobs;
+        REQUIRE(grass.Tick());
+        CHECK(grass.Stats().startedJobs == before + 1);
+    }
+}
+
 // 매 프레임 움직이는 제외 상자가 닿아도 한 번 놓은 구역은 보이므로 끝난다. 작업을 한 번에 하나만
 // 돌려도, 상자가 닿는 가까운 구역이 먼 빈 구역의 차례를 빼앗지 않는다.
 TEST(Terrain_GrassHoldSettlesUnderAMovingBox) {
@@ -360,6 +407,39 @@ TEST(Terrain_GrassHoldReportsAFailedPlacement) {
     }
 
     CHECK(isPast && failures > 0);
+}
+
+// 놓지 못한 채 떠났던 자리를 다시 쥐면 옛 실패가 아니라 지금의 답이다. 그린 카메라가 없어 그동안
+// 살피지 않은 자리도 같다.
+TEST(Terrain_GrassHoldForgetsAnOldFailure) {
+    int32 abandoned = 0;
+    bool isPast = false;
+    for (uint64 attempt = 1; !isPast && attempt < 2000; ++attempt) {
+        GrassRig grass;
+        REQUIRE(grass.Start(OneBase));
+        TerrainGrassHold hold = Hold(grass, NearView);
+        REQUIRE(grass.Tick());
+        NFailAllocator& gate = grass.rig.fixture.worldGate;
+        gate.FailOnAttempt(attempt);
+        (void)grass.Tick();
+        isPast = gate.Attempts() < attempt;
+        // 실패한 구역은 바로 다시 시작했다. 놓은 뒤에 그 결과도 넣지 못한다.
+        hold.Reset();
+        gate.FailOnAttempt(attempt);
+        (void)grass.Tick();
+        gate.DisableFailure();
+        REQUIRE(grass.Tick(2));
+        const bool isEmpty = grass.Shown().IsEmpty();
+        abandoned += isEmpty ? 1 : 0;
+
+        hold = Hold(grass, NearView);
+        REQUIRE(grass.Tick());
+        CHECK(Is(hold, isEmpty ? State::Loading : State::Ready));
+        REQUIRE(grass.Tick(4));
+        CHECK(Is(hold, State::Ready) && grass.VisibleInstances() == GrassInstances);
+    }
+
+    CHECK(isPast && abandoned > 0);
 }
 
 // 저장된 종류를 읽는 동안에는 거리를 모르므로 멀리 쥔 자리도 기다린다.

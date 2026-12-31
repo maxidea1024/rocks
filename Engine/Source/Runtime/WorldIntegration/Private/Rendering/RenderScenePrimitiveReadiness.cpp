@@ -26,8 +26,11 @@ RenderSceneSubsystem::PrimitiveReadiness(RenderPrimitiveId primitive) const noex
         return own;
     }
 
-    // 앞 모습의 LOD는 더 준비하지 않는다. 새 모습이 끝내 오지 않으면 기다릴 것이 없다.
-    shown.lodsPending = shown.lodsPending && own.state == RenderPrimitiveReadinessState::Waiting;
+    // 앞 모습의 LOD와 대체 머티리얼은 더 준비하지 않는다. 새 모습이 끝내 오지 않으면 기다릴 것이
+    // 없다.
+    const bool isComing = own.state == RenderPrimitiveReadinessState::Waiting;
+    shown.lodsPending = shown.lodsPending && isComing;
+    shown.overridesPending = shown.overridesPending && isComing;
     shown.error = own.error;
     return shown;
 }
@@ -95,7 +98,41 @@ RenderSceneSubsystem::JudgePrimitive(const Primitive& primitive) const noexcept 
     out.state = RenderPrimitiveReadinessState::Drawn;
     out.error = primitive.instanceLodsError;
     out.lodsPending = out.error == ErrorCode::None && AwaitsInstanceLods(primitive);
+    JudgePolyteOverrides(primitive, out);
     return out;
+}
+
+void RenderSceneSubsystem::JudgePolyteOverrides(const Primitive& primitive,
+                                                RenderPrimitiveReadiness& out) const noexcept {
+    const auto fail = [&out]() noexcept {
+        out.error = out.error == ErrorCode::None ? ErrorCode::DependencyFailed : out.error;
+    };
+    if (primitive.polyteOverridesDirty) {
+        // 프레임을 만들고도 남았으면 고르다가 실패한 것이다. 원래 머티리얼로 그리고 다시 한다.
+        fail();
+        return;
+    }
+
+    if (primitive.polyteOverrides == nullptr) {
+        return;
+    }
+
+    const PolyteOverrideSections& overrides = *primitive.polyteOverrides;
+    out.overridesPending = overrides.isWaiting || overrides.HasUnsent();
+    for (const SceneMaterialRef& material : overrides.materials) {
+        MaterialRenderInfo info;
+        if (material.IsNull() || !connection_->FindMaterial(material, info)) {
+            continue;
+        }
+
+        if (info.state == MaterialRenderState::Failed) {
+            fail();
+        } else if (info.state == MaterialRenderState::Ready) {
+            out.usesDefaultMaterial =
+                out.usesDefaultMaterial ||
+                IsRenderSceneShaderFatal(connection_->ShaderReadinessOf(material));
+        }
+    }
 }
 
 bool RenderSceneSubsystem::AwaitsInstanceLods(const Primitive& primitive) const noexcept {
