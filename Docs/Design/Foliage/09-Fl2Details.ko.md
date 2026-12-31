@@ -231,7 +231,7 @@ UE의 결함 가운데 고치는 것:
 **목록과 고르기.** UE는 이런 액터를 Outliner에서 숨긴다. 뷰포트에서는 고를 수 있고, 옮기거나 지우면 식생이 따라 고친다. Rocks의 `Actor::IsListedInOutliner()`는 클래스마다 정하는 함수라 사용자의 클래스에는 쓸 수 없다. 엔진에 저장하지 않는 값 `Actor::SetListedInOutliner(bool)`(편집기 전용, 기본 참)을 더하고 함수의 기본 구현이 이 값을 준다. 거짓이면 어떤 길로도 선택되지 않으므로, 레벨 편집에서 액터만 옮기거나 지워 칸의 표와 어긋나는 일이 없다. 저장하지 않는 까닭은 플러그인을 끄거나 칸을 지웠을 때 남은 액터가 보통 액터로 보여야 하기 때문이다.
 
 - 값을 쓰는 것은 `FoliageWorldSubsystem`이다. 편집 World에서 칸의 표가 바뀌었거나 액터가 새로 올라온 Tick에 표의 액터를 모두 숨긴다. Outliner는 목록을 다시 만들 때만 이 값을 읽으므로, World에 목록 판 번호를 두고 값이 바뀌면 올린다. `OutlinerModel`이 그 번호도 본다. 클래스가 `IsListedInOutliner`를 재정의했으면 그 답이 먼저다. 같은 때에 액터에서 칸과 묶음과 식생 번호를 찾는 표도 만든다(`FindActorInstance(액터)`). `FindInstance`는 식생 액터의 컴포넌트도 받으므로 면 필터와 바닥 찾기가 액터 식생을 다른 식생과 똑같이 다룬다. 거꾸로는 `FindActor(칸, 묶음, 식생 번호)`이고 Tick을 기다리지 않는다. 표에서 빠진 액터는 다음 Tick에 다시 목록에 나온다.
-- 개별 액터의 값을 고치려면 표에서 빼 보통 액터로 바꾼다. 레벨의 액터를 식생으로 넣는 것과 짝이다(UE Exclude Actors, Include Actors). `ExcludeFoliageActors`와 `IncludeFoliageActors`를 FL2e에서 만들고 메뉴는 FL3이다. Bake는 UE처럼 정적 메시 식생만 다룬다.
+- 개별 액터의 값을 고치려면 표에서 빼 보통 액터로 바꾼다. 레벨의 액터를 식생으로 넣는 것과 짝이다(UE Exclude Actors, Include Actors). `ExcludeFoliageActors`와 `IncludeFoliageActors`를 FL2e에서 만들고 메뉴는 FL3이다.
 
 **획.** 액터를 만들고 지우는 기록은 되돌릴 때마다 전체 GC를 한 번 부른다(`SpawnActorsRecorded`). 찍을 때마다 단계를 남기면 긴 획의 되돌리기가 멈춘다. 그래서 획 동안에는 저장하지 않는 미리보기 액터(`SpawnParams::editorPreview`)를 보이고, 지울 액터는 잠시 숨기고, `Finish`가 한 번에 만들고 지운다. `Cancel`은 미리보기를 없애고 숨긴 것을 보인다. 사용자가 이미 숨겨 둔 액터는 적어 두고 보이지 않는다.
 
@@ -265,7 +265,7 @@ UE `StaticMeshOnlyComponentClass`는 8.3절의 `ComponentClass`와 같은 까닭
 
 | 단계 | 함수 |
 |---|---|
-| FL3 | 바닥에 붙이기(아래로 100 m, 다른 레벨의 면은 거절, 바닥을 새로 적고 `zOffset`은 0, 맞춘 것만 다시 맞춤), 옮기기·돌리기·크기·복사(`zOffset`은 0, 칸을 넘으면 옮김), 다른 레벨로 옮기기, 틀린 인스턴스 찾기, Bake, 타입 바꾸기와 빼기, 정리 명령 |
+| FL3 | 바닥에 붙이기(아래로 100 m, 다른 레벨의 면은 거절, 바닥을 새로 적고 `zOffset`은 0, 맞춘 것만 다시 맞춤), 옮기기·돌리기·크기·복사(`zOffset`은 0, 칸을 넘으면 옮김), 틀린 인스턴스 찾기, 타입 바꾸기와 빼기, 정리 명령 |
 | FL4 | 바닥이 움직이거나 지워질 때 |
 | FL5 | 9.5절의 "뒤 단계를 위한 자리" |
 
