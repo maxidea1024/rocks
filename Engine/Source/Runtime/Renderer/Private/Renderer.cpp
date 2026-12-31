@@ -2502,7 +2502,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // 않는다.
     particles_.BeginView(ParticleSortView{result.view.cameraLocation, ViewForwardOf(result.view),
                                           !reflectionCapture, result.view.lodDistanceFactor,
-                                          result.view.viewToClip});
+                                          result.view.viewToClip,
+                                          reflectionCapture ? ViewId{} : result.view.id});
     // 편집 hit proxy·선택 묶음(49.4·49.5절 SP-RN2 — 간추리지 않는다, Wireframe view에도 있다)이다.
     if (auto editor = AppendEditorBatches(scene, gpuScene, result, reflectionCapture, undrawn);
         !editor) {

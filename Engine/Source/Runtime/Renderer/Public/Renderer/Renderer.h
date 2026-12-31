@@ -1171,6 +1171,12 @@ public:
         return terrainCardLodBlock_;
     }
 
+    // 화면마다 그린 입자의 차례를 기록할지다(53.13절 5.4 — 시험·도구용). 렌더 lane에서 부른다. 다음
+    // ApplyFrame부터 듣고, 결과는 Particles().Orders()다. 끄면(기본) 비용이 없다.
+    void SetRecordsParticleOrder(bool records) noexcept {
+        particles_.SetRecordsOrder(records);
+    }
+
     // 마지막 ApplyFrame의 입자 그리기와 올릴 자료다(53.13절 — 다음 ApplyFrame 전까지 유효).
     const ParticleDrawTable& Particles() const noexcept {
         return particles_;

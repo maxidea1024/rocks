@@ -531,6 +531,35 @@ TEST(ParticleMeshDraw_PerParticleLods) {
     CHECK(bench.HasOrder(2, withoutLarge));
 }
 
+// 입자마다 LOD를 고르면 LOD마다 차례를 하나씩 기록한다. 그린 입자만 들어간다.
+TEST(ParticleMeshDraw_RecordsTheOrderPerLod) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    MeshData data;
+    data.UseLods(RenderMeshParticleLodMode::PerParticle);
+    bench.table.SetRecordsOrder(true);
+    REQUIRE(bench.Build(data));
+    ParticleSortView view = ViewAt(110.0);
+    view.view = render::ViewId{SlotHandle{0, 1}};
+    bench.table.BeginView(view);
+    const uint32 particles[MeshCount][2] = {{0, 0}, {1, 0}, {2, 3}};
+    const uint32 counts[MeshCount] = {1, 1, 2};
+    for (uint32 lod = 0; lod < MeshCount; ++lod) {
+        CHECK(bench.HasOrder(lod, Span<const uint32>(particles[lod], counts[lod])));
+    }
+
+    REQUIRE(bench.table.Orders().Size() == MeshCount);
+    for (uint32 lod = 0; lod < MeshCount; ++lod) {
+        const render::ParticleOrder& order = bench.table.Orders()[lod];
+        CHECK(order.meshLod == lod && order.batch == 0 && !order.sorted && !order.IsIdentity());
+        const Span<const uint32> indices = bench.table.OrderIndices(order);
+        REQUIRE(indices.Size() == counts[lod]);
+        for (uint32 at = 0; at < counts[lod]; ++at) {
+            CHECK(indices[at] == particles[lod][at]);
+        }
+    }
+}
+
 // 메시 번호가 다른 입자는 뺀다. 거리는 입자 위치가 아니라 메시 구의 중심에서 잰다.
 TEST(ParticleMeshDraw_MeshIndexAndDistance) {
     Bench bench;

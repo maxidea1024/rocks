@@ -424,6 +424,20 @@ TEST(ParticleRibbonDraw_SegmentsFollowTheView) {
     CHECK(bench.table.DroppedBatches() == 1);
 }
 
+// 리본의 목록은 입자가 아니라 구간이므로 차례로 기록하지 않는다.
+TEST(ParticleRibbonDraw_SegmentsAreNotAnOrder) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    RibbonData data;
+    bench.table.SetRecordsOrder(true);
+    REQUIRE(bench.Build(data));
+    ParticleSortView view;
+    view.view = render::ViewId{SlotHandle{0, 1}};
+    const uint32 expected[] = {0, 1, 3};
+    CHECK(bench.HasSegments(view, 1, expected));
+    CHECK(bench.table.Orders().IsEmpty());
+}
+
 // UE FNiagaraRendererRibbons::CalculateTessellationFactor와 같은 값이다.
 TEST(ParticleRibbonTessellation_MatchesTheFormula) {
     const ParticleDrawSettings settings;
