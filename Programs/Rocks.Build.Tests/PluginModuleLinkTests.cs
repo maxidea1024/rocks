@@ -160,6 +160,7 @@ internal static class PluginModuleLinkTests
         Check(libraryBuild.Succeeded && libraryBuild.ModuleOutputs.ContainsKey("Importer") && !libraryBuild.ModuleOutputs.ContainsKey("Tool"),
             "a library target builds the enabled plugin modules only: " + Failure(libraryBuild));
         pass("a target without a primary executable builds enabled plugin modules without linking them");
+        await LinksPrebuilt(request, builder, fixture, available, rules, targetModules, cold, pass);
 
         // 거부.
         NativeModuleInput[] Replace(NativeModuleInput replacement) =>
@@ -171,6 +172,64 @@ internal static class PluginModuleLinkTests
         await Rejects(builder, build with { Modules = Replace(byName["Tool"] with { PluginModules = ["Importer", "Importer"] }) },
             "listed twice", "a plugin module listed twice");
         pass("plugin module links are validated (executables only, known names, once)");
+    }
+
+    // 설치 SDK로 짓는 게임이다(Docs/Design/BuildTargets 3.14절 BD58): 엔진과 플러그인 모듈이 미리 빌드한 정적 라이브러리이고, 켠 플러그인의 모듈은 게임이 참조하지
+    // 않아도 링크되어 모듈 표에 자기 단계로 들어간다. 끄면 표에도 링크에도 없다.
+    private static async Task LinksPrebuilt(NativeBuildRequest request, NativeBuildEngine builder, string fixture, IReadOnlyList<PluginDescriptor> available,
+        NativeModuleInput[] rules, string[] targetModules, NativeBuildResult engine, Action<string> pass)
+    {
+        // Developer 모듈은 SDK 게임에 들어가지 않으므로 같은 모듈을 Runtime으로 선언한 기술자를 쓴다.
+        PluginDescriptor importer = available.Single(plugin => plugin.Name == "Importer");
+        IReadOnlyList<PluginDescriptor> carried = [importer with { Modules = [.. importer.Modules.Select(module => module with { Type = ModuleType.Runtime })] }];
+        string projectFile = Path.Combine(fixture, "SdkGame", "SdkGame.rocksproject");
+        Directory.CreateDirectory(Path.GetDirectoryName(projectFile)!);
+        File.WriteAllText(projectFile, """
+            { "fileVersion": 1, "engineVersion": "0.1", "modules": [ { "name": "Tool", "type": "Runtime" }, { "name": "Probe", "type": "Runtime" } ],
+              "targetPlatforms": ["Windows", "MacOS", "Android", "IOS"] }
+            """);
+        ProjectDescriptor project = DescriptorReader.ReadProject(projectFile);
+        NativeModuleInput[] own = [.. rules.Where(module => module.Kind == NativeModuleKind.Executable)];
+        // 게임이 SDK 모듈의 선언에서 만드는 입력과 같은 모양이다. 소스가 없고 라이브러리만 있다.
+        NativeModuleInput[] installed =
+        [
+            .. rules.Where(module => module.Name is "Core" or "Engine" or "Importer").Select(module => module with
+            {
+                Sources = [], ModuleDirectory = null, PrebuiltLibraries = [engine.ModuleOutputs[module.Name]],
+                LoadingPhase = module.Name == "Importer" ? LoadingPhase.PostDefault : LoadingPhase.Default
+            })
+        ];
+        // 같은 출력에서 켜고 끄고 다시 켠다. 증분 빌드가 모듈 표와 링크를 다시 한다.
+        foreach (bool enabled in new[] { true, false, true })
+        {
+            DescriptorModuleSet set = DescriptorModuleSet.Resolve(DescriptorOwner.ForProject(project, "Tool", [new("Importer", enabled)]) with
+            {
+                PrebuiltPlugins = new HashSet<string>(StringComparer.Ordinal) { "Importer" }
+            }, carried, request.Toolchain.Platform, NativeConfiguration.Debug, new TargetKind(TargetType.Program));
+            NativeModuleInput[] modules = [.. installed.Where(module => enabled || module.Name != "Importer"), .. set.Apply(own, targetModules)];
+            Check(set.LinkIntoPrimary(modules, targetModules).All(module => module.PluginModules.Count == 0), "a Modular editor does not link prebuilt plugin modules");
+            IReadOnlyList<NativeModuleInput> linked = set.LinkIntoPrimary(modules, targetModules, linkPrebuilt: true);
+            Check(linked.Single(module => module.Name == "Tool").PluginModules.SequenceEqual(enabled ? ["Importer"] : []) &&
+                linked.Single(module => module.Name == "Probe").PluginModules.Count == 0, "the primary executable links the enabled prebuilt plugin modules");
+            NativeBuildResult game = await builder.BuildAsync(request with
+            {
+                OutputDirectory = Path.Combine(fixture, "out-game"),
+                Modules = [.. linked],
+                Targets = targetModules
+            });
+            Check(game.Succeeded, "game with prebuilt plugin modules: " + Failure(game));
+            if (request.Toolchain.Platform == NativePlatform.Android)
+            {
+                continue;
+            }
+
+            string importerRow = enabled ? $"Engine|Core|{(int)LoadingPhase.Default}\nImporter|Engine|{(int)LoadingPhase.PostDefault}\n" : "";
+            ProcessResult tool = await ProcessRunner.RunAsync(new(game.ModuleOutputs["Tool"], [], fixture, request.Toolchain.Environment));
+            Check(tool.ExitCode == 0 && tool.StdOut.Replace("\r", "", StringComparison.Ordinal) ==
+                $"Core||{(int)LoadingPhase.Default}\n{importerRow}Tool|Core|{(int)LoadingPhase.None}\n", $"module table with the plugin {(enabled ? "on" : "off")}:\n" + tool.StdOut + tool.StdErr);
+        }
+
+        pass("a game links the prebuilt modules of the engine plugins it enables, and nothing of the others");
     }
 
     private static async Task Rejects(NativeBuildEngine builder, NativeBuildRequest request, string expected, string name)

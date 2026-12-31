@@ -208,3 +208,47 @@ jobs:
             out/**/build-evidence.json
             out/**/*report.json
             out/**/*.log
+  # The installed SDK that carries the whole engine runtime (Docs/Design/BuildTargets section 3.14, BS14a). It builds every runtime module of the
+  # engine, so it is its own job, and the Game and Server variants are separate jobs to fit the time limit and the disk. Development only.
+  sdk:
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[ci]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: windows
+            os: windows-latest
+            variant: Game
+          - leg: windows
+            os: windows-latest
+            variant: Server
+          - leg: macos
+            os: macos-15
+            variant: Game
+    name: sdk (${{ matrix.leg }}, ${{ matrix.variant }})
+    runs-on: ${{ matrix.os }}
+    env:
+      RequireVerifiedToolchain: 'on'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Install verified native formatter
+        run: ./Build/InstallFormatter.ps1
+      - name: Install pinned ISPC
+        run: ./Build/InstallIspc.ps1
+      - name: Install pinned LLVM (Windows)
+        if: runner.os == 'Windows'
+        run: ./Build/InstallLlvm.ps1
+      - name: Build the tools
+        run: |
+          dotnet build Programs/Rocks.Tools.csproj -c Debug
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build Build/Rules/Rocks.Engine.Rules.csproj -c Debug
+          exit $LASTEXITCODE
+      - name: Export the SDK, then build and run a game with it
+        run: dotnet run --project Programs/Rocks.Build.IntegrationTests -- --root . --installed-sdk ${{ matrix.variant }}

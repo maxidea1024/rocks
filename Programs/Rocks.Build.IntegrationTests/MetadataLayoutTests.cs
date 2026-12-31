@@ -28,7 +28,8 @@ internal static class MetadataLayoutTests
     }
 
     // host가 정의하는 Sparks 선언 파일(Docs/Design/ScriptRuntime/53-EI12.ko.md 53.3절 a-D5): 리플렉션이 없는 모듈도 내용 그대로 싣고, 같으면 다시
-    // 쓰지 않으며, 선언이 없어졌거나 타깃에서 빠진 모듈의 옛 파일은 지운다. 생성 schema(.sparkbind.json)는 건드리지 않는다.
+    // 쓰지 않으며, 선언이 없어졌거나 타깃에서 빠진 모듈의 옛 파일은 지운다. 생성 schema(.sparkbind.json)는 이 메타 단계가 만드는 모듈의 것만 남긴다. 설치 SDK에서
+    // 받은 플러그인 모듈의 schema도 함께 둔다(Docs/Design/BuildTargets 3.14절).
     private static void HostBindingSchemasFollowTheTarget()
     {
         using var fixture = new Fixture();
@@ -37,7 +38,8 @@ internal static class MetadataLayoutTests
         fixture.Write("B/B.sparkbind.json5", Declared);
         fixture.Write("out/Metadata/A.sparkbind.json", "{}");
         NativeModuleInput[] modules = [fixture.Module("A"), fixture.Module("B"), fixture.Module("C"), fixture.Module("D") with { ModuleDirectory = null }];
-        HostBindingSchemas.Publish(fixture.Context, modules);
+        string[] generated = ["A"];
+        HostBindingSchemas.Publish(fixture.Context, modules, generated);
         string a = fixture.Path("out/Metadata/A.sparkbind.json5");
         string b = fixture.Path("out/Metadata/B.sparkbind.json5");
         Require(File.ReadAllText(a) == Declared && File.ReadAllText(b) == Declared, "Declaration files are copied as they are");
@@ -45,16 +47,34 @@ internal static class MetadataLayoutTests
 
         DateTime old = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(a, old);
-        HostBindingSchemas.Publish(fixture.Context, [modules[0], modules[2]]);
+        HostBindingSchemas.Publish(fixture.Context, [modules[0], modules[2]], generated);
         Require(File.GetLastWriteTimeUtc(a) == old, "An unchanged declaration file is not written again");
         Require(!File.Exists(b), "The file of a module outside the target is removed");
 
         fixture.Write("A/A.sparkbind.json5", "{ hostDefined: true, types: [] }");
-        HostBindingSchemas.Publish(fixture.Context, [modules[0]]);
+        HostBindingSchemas.Publish(fixture.Context, [modules[0]], generated);
         Require(File.ReadAllText(a).Contains("types", StringComparison.Ordinal), "A changed declaration file is copied again");
         File.Delete(fixture.Path("A/A.sparkbind.json5"));
-        HostBindingSchemas.Publish(fixture.Context, [modules[0]]);
+        HostBindingSchemas.Publish(fixture.Context, [modules[0]], generated);
         Require(!File.Exists(a) && File.Exists(fixture.Path("out/Metadata/A.sparkbind.json")), "Only the declaration file is removed");
+
+        // SDK의 플러그인을 켜면 그 schema 둘을 옮기고, 끄면 지운다. 모듈을 지우면 생성 schema도 지운다.
+        fixture.Write("sdk/Plugins/Wind.sparkbind.json", "generated");
+        fixture.Write("sdk/Plugins/Wind.sparkbind.json5", "declared");
+        NativeModuleInput wind = fixture.Module("Wind") with
+        {
+            ModuleDirectory = null,
+            PrebuiltBindingSchemas = [fixture.Path("sdk/Plugins/Wind.sparkbind.json"), fixture.Path("sdk/Plugins/Wind.sparkbind.json5")]
+        };
+        string[] Published() => [.. Directory.GetFiles(fixture.Path("out/Metadata")).Select(System.IO.Path.GetFileName).Order(StringComparer.Ordinal)!];
+        fixture.Write("out/Metadata/Wind.rocksmeta.json", "kept");
+        HostBindingSchemas.Publish(fixture.Context, [modules[0], wind], generated);
+        Require(Published().SequenceEqual(["A.sparkbind.json", "Wind.rocksmeta.json", "Wind.sparkbind.json", "Wind.sparkbind.json5"]) &&
+            File.ReadAllText(fixture.Path("out/Metadata/Wind.sparkbind.json")) == "generated", "An enabled SDK plugin adds its schemas: " + string.Join(", ", Published()));
+        HostBindingSchemas.Publish(fixture.Context, [modules[0]], generated);
+        Require(Published().SequenceEqual(["A.sparkbind.json", "Wind.rocksmeta.json"]), "A disabled SDK plugin leaves no schema: " + string.Join(", ", Published()));
+        HostBindingSchemas.Publish(fixture.Context, [], []);
+        Require(Published().SequenceEqual(["Wind.rocksmeta.json"]), "A removed module leaves no generated schema: " + string.Join(", ", Published()));
 
         fixture.Write("B/B.sparkbind.json5", Declared);
         HostBindingSchemas.Stage(fixture.Root, modules[1], fixture.Path("sdk/Sparks/Schema"));
