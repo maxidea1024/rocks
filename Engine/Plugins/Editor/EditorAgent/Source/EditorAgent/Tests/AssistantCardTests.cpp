@@ -18,6 +18,7 @@
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/EditableText.h>
 
 // 대화의 카드들의 시험이다(Docs/Design/EditorAgent 1.1절의 치수).
 
@@ -459,6 +460,34 @@ TEST(AssistantRequestCard_HeldEscapeIsNotAnAnswer) {
     CHECK(scene.Answers() == 0);
     scene.Escape(false);
     CHECK(scene.Answers() == 1 && !scene.bench.scene.actions.hadNote);
+}
+
+// 적다가 닫은 까닭은 보이지 않으므로 거절과 함께 가지 않는다. 열려 있으면 함께 간다.
+TEST(AssistantRequestCard_SendsOnlyTheReasonOnScreen) {
+    for (const bool closes : {true, false}) {
+        RequestScene scene;
+        scene.clock.Advance(1);
+        const ui::Element* const reject = scene.card->FirstButton().Get();
+        REQUIRE(reject != nullptr && reject->Parent() != nullptr &&
+                reject->Parent()->ChildCount() == 2);
+        // 꺽쇠는 거절 단추와 한 칸에 있어 줄이 바뀌어도 떨어지지 않는다.
+        const ui::Element& why = *reject->Parent()->ChildAt(1);
+        CHECK(Place(why).x >= Place(*reject).x + reject->GetGeometry().size.x);
+        CHECK(Place(why).x < Place(*reject).x + reject->GetGeometry().size.x + 12);
+        scene.Press(why);
+        scene.Draw();
+        auto* const editor = ui::ElementCast<ui::EditableText>(scene.app.GetFocus(0).Get());
+        REQUIRE(editor != nullptr && editor->SetText("use the other folder"));
+        if (closes) {
+            scene.Escape(false);
+            scene.Draw();
+            CHECK(scene.Answers() == 0);
+        }
+
+        scene.Press(*reject);
+        CHECK(scene.Answers() == 1);
+        CHECK(scene.bench.scene.actions.hadNote == !closes);
+    }
 }
 
 // 창이 낮으면 명령이 안에서 스크롤하고, 머리와 답하는 단추는 카드 안에 남는다.
