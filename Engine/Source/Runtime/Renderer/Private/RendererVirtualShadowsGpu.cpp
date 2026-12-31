@@ -172,6 +172,7 @@ Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
     const bool changed = !(polyteDraws == entry.polyteDraws);
     pages.redrawAll = failed || changed || !settings.cache;
     pages.occlusion = settings.occlusion;
+    pages.poolBias = static_cast<float>(inputs.shadows->PoolBias());
     if (auto begun = entry.pages.BeginFrame(frame, pages); !begun) {
         return begun;
     }

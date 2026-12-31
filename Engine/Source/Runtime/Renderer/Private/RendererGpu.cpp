@@ -7129,6 +7129,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         renderer_->VirtualShadows().MarkUnavailable("page pool", ErrorCodeName(begun.Error()));
     }
 
+    renderer_->VirtualShadows().ReportPages(scene, virtualShadows_.StatsOf(scene));
+
     polyteViewLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
     polyteCardLists_.BeginFrame(sceneFrame, PolyteCardSettingsOf(renderer_->Polyte().Settings()));
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view

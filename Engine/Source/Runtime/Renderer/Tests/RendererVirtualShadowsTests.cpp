@@ -21,6 +21,7 @@
 #include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowMapList.h>
+#include <Renderer/VirtualShadowPagesGpu.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -495,6 +496,67 @@ TEST(RendererVirtualShadows_MeshesUseTheChosenLods) {
             CHECK(DrawnLods(bench, view, true) == test.sun[view]);
             CHECK(DrawnLods(bench, view, false) == test.local);
         }
+    }
+}
+
+// 풀이 넘쳤다는 수를 받으면 다음 프레임부터 모든 광원이 같은 만큼 성긴 단계나 mip을 쓴다(13.2절).
+TEST(RendererVirtualShadows_AFullPoolCoarsensEveryLight) {
+    for (uint32 orthographic = 0; orthographic < 2; ++orthographic) {
+        SystemAllocator allocator;
+        Bench bench(allocator);
+        // 지역 광원이 가장 또렷한 mip에서 잘리지 않게 카메라를 광원의 구 밖에 둔다.
+        constexpr uint32 LocalRows[] = {SpotRow, PointRow};
+        for (const uint32 row : LocalRows) {
+            bench.lights[row].attenuationRadius = 700.0;
+        }
+
+        if (orthographic != 0) {
+            bench.views[0].projection = render::ViewProjection::Orthographic;
+            bench.views[0].orthoWidth = 2000.0;
+        }
+
+        REQUIRE(bench.surface.ready && bench.Start() && bench.Frame());
+        const RendererVirtualShadows& shadows = bench.Virtual();
+        REQUIRE(shadows.Maps() != nullptr);
+        CHECK(shadows.PoolBias() == 0.0);
+        double before[LightCount] = {};
+        uint32 mips[LightCount] = {};
+        const auto mapOf = [&shadows](uint32 row) noexcept -> const render::VirtualShadowMap& {
+            return shadows.Maps()->Maps()[shadows.Maps()->FirstMap(shadows.LightOf(row, 0))];
+        };
+        for (uint32 row = 0; row < LightCount; ++row) {
+            REQUIRE(bench.ReadsVirtual(0, row));
+            before[row] = mapOf(row).detailBias;
+            mips[row] = mapOf(row).firstMip;
+        }
+
+        render::VirtualShadowPageStats stats;
+        stats.frame = 1;
+        stats.poolPages = shadows.Settings().maxPages;
+        stats.usedPages = stats.poolPages;
+        stats.failedRequests = stats.poolPages * 100;
+        // 다른 장면과 다른 크기의 풀에서 잰 수는 보지 않는다.
+        bench.renderer.VirtualShadows().ReportPages(render::RenderSceneId{32, 1, 0}, stats);
+        ++stats.poolPages;
+        bench.renderer.VirtualShadows().ReportPages(Scene, stats);
+        REQUIRE(bench.Frame());
+        CHECK(shadows.PoolBias() == 0.0);
+
+        --stats.poolPages;
+        bench.renderer.VirtualShadows().ReportPages(Scene, stats);
+        REQUIRE(bench.Frame());
+        CHECK(shadows.PoolBias() == render::VirtualShadowMaxPoolBias);
+        for (uint32 row = 0; row < LightCount; ++row) {
+            CHECK(math::Abs(mapOf(row).detailBias - before[row] -
+                            render::VirtualShadowMaxPoolBias) < 1e-9);
+        }
+
+        // 지역 광원은 표도 그만큼 작아진다.
+        CHECK(mapOf(SpotRow).firstMip > mips[SpotRow]);
+        CHECK(mapOf(PointRow).firstMip > mips[PointRow]);
+
+        REQUIRE(bench.renderer.RemoveScene(Scene));
+        CHECK(shadows.PoolBias() == 0.0);
     }
 }
 

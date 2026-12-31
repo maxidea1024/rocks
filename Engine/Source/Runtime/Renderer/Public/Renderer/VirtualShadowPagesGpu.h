@@ -42,6 +42,8 @@ struct VirtualShadowPageStats {
     uint32 failedRequests = 0;
     // 비우거나 정적 층을 복사한 페이지다.
     uint32 initializedPages = 0;
+    // 그 프레임에 쓴 풀의 치우침이다(VirtualShadowPagesInputs::poolBias).
+    float poolBias = 0.0f;
 };
 
 // 프레임의 입력이다.
@@ -68,6 +70,9 @@ struct VirtualShadowPagesInputs {
     uint32 polyteRevision = 0;
     // 막는 물체의 HZB를 둔다(11장). 끄면 텍스처를 놓는다. 켜면 화면마다 BuildHzb를 부른다.
     bool occlusion = false;
+    // 풀이 차서 맵 자료의 치우침에 더한 값이다(VirtualShadowPoolPressure::Bias). 센 수와 함께
+    // 돌려준다. 그리기에는 쓰지 않는다.
+    float poolBias = 0.0f;
 };
 
 // 지금 화면의 자원이다. 배치는 Shared/VirtualShadowPageLayout.h다. 이 그래프에서만 쓴다.

@@ -33,6 +33,8 @@
 #include <Renderer/VirtualShadowHiddenStats.h>
 #include <Renderer/VirtualShadowMeshGpu.h>
 #include <Renderer/VirtualShadowPageRun.h>
+#include <Renderer/VirtualShadowPagesGpu.h>
+#include <Renderer/VirtualShadowPoolPressure.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -73,6 +75,11 @@ bool HasVirtualShadowPass(const Bench& bench) noexcept {
 constexpr char Unavailable[] =
     "Virtual shadow maps cannot be drawn ({Stage}: {Reason}); the shadow atlas is used until the "
     "engine shaders are opened again or the settings change";
+
+constexpr char PoolIsFull[] =
+    "The virtual shadow pool of {Pool} pages is full even with every shadow {Bias} levels coarser: "
+    "{Failed} pages were not drawn, so their shadows are coarser still or missing. Raise "
+    "render.virtual_shadows.max_pages or lower the shadow resolution";
 
 TEST(RendererGpuVirtualShadow_DrawsEveryViewInOrder) {
     CapturedLogs logs;
@@ -213,6 +220,32 @@ TEST(RendererGpuVirtualShadow_ReportsTheHiddenMeshes) {
     CHECK(hidden.polyteInstances == 0 && hidden.polyteNodes == 0 && hidden.polyteClusters == 0);
     // 모르는 장면은 0이다.
     CHECK(bench.gpu.VirtualShadowHiddenOf(RenderSceneId{34, 1, 0}).meshes == 0);
+}
+
+// GPU가 센 수가 넘침을 알리면 치우침이 오르고, 상한에서도 넘칠 때만 한 번 알린다.
+TEST(RendererGpuVirtualShadow_CoarsensWhileThePoolIsFull) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr && heap.bench->opened);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.Start());
+    CHECK(bench.renderer.VirtualShadows().PoolBias() == 0.0);
+    bench.graphs.device.SetReadbackFill(1);
+    uint32 raisedAt = 0;
+    for (uint32 frame = 1; frame <= 12; ++frame) {
+        REQUIRE(bench.Frame());
+        const bool raised = bench.renderer.VirtualShadows().PoolBias() == VirtualShadowMaxPoolBias;
+        raisedAt = raised && raisedAt == 0 ? frame : raisedAt;
+        // 올린 치우침으로 잰 수가 온 뒤에야 알린다.
+        const float measured = bench.gpu.VirtualShadowStatsOf(Scene).poolBias;
+        CHECK(measured == 0.0f || measured == static_cast<float>(VirtualShadowMaxPoolBias));
+        CHECK(logs.Count(LogLevel::Warning, PoolIsFull) == (measured > 0.0f ? 1u : 0u));
+    }
+
+    CHECK(raisedAt > 1 && raisedAt < 8);
+    CHECK(logs.Count(LogLevel::Warning, PoolIsFull) == 1);
+    CHECK(logs.CountAll(LogLevel::Error) == 0);
 }
 
 TEST(RendererGpuVirtualShadow_WithoutShadersUsesTheAtlas) {

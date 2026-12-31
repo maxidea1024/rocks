@@ -19191,6 +19191,7 @@ struct VirtualShadowCacheCounts {
 
     bool Note(const render::VirtualShadowPageStats& stats) noexcept {
         failedRequests = math::Max(failedRequests, stats.failedRequests);
+        poolBias = math::Max(poolBias, stats.poolBias);
         while (pages.Size() <= stats.frame) {
             if (!pages.TryPushBack(Missing)) {
                 return false;
@@ -19210,6 +19211,8 @@ struct VirtualShadowCacheCounts {
 
     Array<uint32> pages;
     uint32 failedRequests = 0;
+    // 풀이 차서 그림자를 성기게 한 만큼이다. 0이 아니면 두 렌더러의 단계가 달라질 수 있다.
+    float poolBias = 0.0f;
 };
 
 // 장면 VC의 부분 하나다. 가상 그림자를 쓰지 못하는 장치면 skipped를 참으로 한다.
@@ -19418,7 +19421,8 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
         Check(renderers[Cached]->UsesVirtualShadows() && renderers[Uncached]->UsesVirtualShadows(),
               "scene VC reads virtual shadows");
         Check(isSpotUnseen, "scene VC turns away from its spot light");
-        Check(counts[Cached].failedRequests == 0 && counts[Uncached].failedRequests == 0,
+        Check(counts[Cached].failedRequests == 0 && counts[Uncached].failedRequests == 0 &&
+                  counts[Cached].poolBias == 0.0f && counts[Uncached].poolBias == 0.0f,
               "scene VC fits in the smallest page pool");
         Check(sampled * 2 > total && sums[Uncached] > 0,
               "scene VC reads the page counts of most frames");

@@ -10,6 +10,7 @@
 #include <Renderer/RendererLog.h>
 #include <Renderer/VirtualShadowMapData.h>
 #include <Renderer/VirtualShadowMapList.h>
+#include <Renderer/VirtualShadowPoolPressure.h>
 #include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowSettings.h>
 #include <RendererShaders/VirtualShadowShaderParameters.h>
@@ -340,6 +341,7 @@ void VirtualShadowPagesGpu::ReadStats(const StatsBoardInfo& info,
     VirtualShadowPageStats stats;
     stats.frame = info.frame;
     stats.poolPages = info.capacity;
+    stats.poolBias = info.bias;
     for (usize start = 0; start < words.Size(); start += Width) {
         const Span<const uint32> row = words.Slice(start, Width);
         const uint32 given = row[1] - row[2];
@@ -351,15 +353,20 @@ void VirtualShadowPagesGpu::ReadStats(const StatsBoardInfo& info,
     }
 
     stats_ = stats;
-    if (stats.failedRequests != 0 && !overflowReported_) {
-        Log::Warning(LogRenderer,
-                     "The virtual shadow pool of {Pool} pages is full: {Failed} pages were not "
-                     "drawn, so their shadows are coarser. Raise render.virtual_shadows.max_pages "
-                     "or lower the shadow resolution",
-                     stats.poolPages, stats.failedRequests);
+    // 해상도를 낮출 수 있는 동안은 몇 프레임 안에 스스로 풀린다.
+    const bool full = stats.failedRequests != 0;
+    if (full && !overflowReported_ && stats.poolBias >= VirtualShadowMaxPoolBias) {
+        overflowReported_ = true;
+        Log::Warning(
+            LogRenderer,
+            "The virtual shadow pool of {Pool} pages is full even with every shadow {Bias} "
+            "levels coarser: {Failed} pages were not drawn, so their shadows are coarser "
+            "still or missing. Raise render.virtual_shadows.max_pages or lower the shadow "
+            "resolution",
+            stats.poolPages, stats.poolBias, stats.failedRequests);
     }
 
-    overflowReported_ = stats.failedRequests != 0;
+    overflowReported_ = overflowReported_ && full;
 }
 
 void VirtualShadowPagesGpu::RequestReadback(const SceneGpuFrame& frame) noexcept {
@@ -836,7 +843,8 @@ Result<void> VirtualShadowPagesGpu::EndFrame(const SceneGpuFrame& frame) noexcep
     HandBackResource(tableHandle_, frame.retired, TableLabel);
     tableHandle_ = table.Value();
     lastFrame_ = inputs_.frame;
-    const StatsBoardInfo info{inputs_.viewCount, inputs_.poolPages, inputs_.frame};
+    const StatsBoardInfo info{inputs_.viewCount, inputs_.poolPages, inputs_.frame,
+                              inputs_.poolBias};
     if (auto exported = board_.Export(frame, info); !exported) {
         return exported;
     }

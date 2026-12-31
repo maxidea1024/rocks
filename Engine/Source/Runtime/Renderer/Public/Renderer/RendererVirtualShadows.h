@@ -17,6 +17,7 @@
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Renderer/VirtualShadowPageRun.h>
+#include <Renderer/VirtualShadowPoolPressure.h>
 #include <Renderer/VirtualShadowSceneState.h>
 #include <Renderer/VirtualShadowSettings.h>
 
@@ -36,6 +37,7 @@ class TerrainPolyteChoice;
 struct LightShadowRule;
 struct RenderViewResult;
 struct ShadowSettings;
+struct VirtualShadowPageStats;
 
 // 이 화면이나 광원이 가상 그림자를 쓰지 않는다는 번호다.
 inline constexpr uint32 NoVirtualShadow = NumericLimits<uint32>::Max();
@@ -172,6 +174,14 @@ public:
     Result<void> ReportUndrawnMeshes(usize number, Span<const uint32> draws) noexcept;
     // bins는 셰이딩 bin 번호의 오름차순이다(겹쳐도 된다). polyte는 Build에 준 장면의 것이다.
     void ReportUndrawnBins(const PolyteRowSource& polyte, Span<const uint32> bins) noexcept;
+    // GPU가 센 페이지 수다. 풀이 넘치면 다음 Build부터 그 장면의 그림자를 모두 조금 성기게
+    // 한다(13.2절). 같은 수를 여러 번 주어도 된다. 모르는 장면이면 무동작이다.
+    void ReportPages(RenderSceneId scene, const VirtualShadowPageStats& stats) noexcept;
+
+    // 이 프레임의 맵들에 더한 풀의 치우침(0–VirtualShadowMaxPoolBias)이다. Maps()가 null이면 0이다.
+    double PoolBias() const noexcept {
+        return poolBias_;
+    }
 
     // Renderer::Views()의 화면이 몇 번째 가상 그림자 화면인가다. 아니면 NoVirtualShadow다.
     uint32 NumberOf(usize viewIndex) const noexcept;
@@ -196,6 +206,7 @@ private:
         VirtualShadowMapList maps;
         // 풀에 그려 둔 물체의 상태다.
         VirtualShadowSceneState state;
+        VirtualShadowPoolPressure pressure;
     };
 
     // 화면이 읽는 광원 하나다. 맵 목록의 앞쪽 번호와 차례가 같다. 그 뒤의 쉬는 광원은 여기에 없다.
@@ -251,6 +262,7 @@ private:
     const VirtualShadowMapList* maps_ = nullptr;
     // maps_와 같은 장면의 것이다. maps_가 null이면 null이다.
     VirtualShadowSceneState* state_ = nullptr;
+    double poolBias_ = 0.0;
     Array<UniquePtr<VirtualShadowViewFrame>> views_;
     usize viewCount_ = 0;
     Array<Light> lights_;

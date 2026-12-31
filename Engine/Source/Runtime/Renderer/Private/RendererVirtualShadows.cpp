@@ -227,10 +227,21 @@ void RendererVirtualShadows::ReportUndrawnBins(const PolyteRowSource& polyte,
     }
 }
 
+void RendererVirtualShadows::ReportPages(RenderSceneId scene,
+                                         const VirtualShadowPageStats& stats) noexcept {
+    for (UniquePtr<SceneMaps>& entry : scenes_) {
+        if (entry->scene == scene) {
+            entry->pressure.Report(stats, settings_.maxPages);
+            return;
+        }
+    }
+}
+
 void RendererVirtualShadows::ClearFrame() noexcept {
     readers_.Clear();
     maps_ = nullptr;
     state_ = nullptr;
+    poolBias_ = 0.0;
     viewCount_ = 0;
     lights_.Clear();
     invalidations_.Clear();
@@ -310,7 +321,8 @@ Result<void> RendererVirtualShadows::SelectLocalLights(const VirtualShadowBuildI
                 const double movement =
                     maps.Movement(renderer_virtual_shadows::KeyOf(table.IdOf(row).slot), 0, desc);
                 found->bias = VirtualShadowSettingBias(settings_.localBias, movement,
-                                                       desc.shadowResolutionScale);
+                                                       desc.shadowResolutionScale) +
+                              poolBias_;
             }
 
             const uint32 bit = 1u << number;
@@ -410,9 +422,9 @@ Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBui
         const double screen = VirtualShadowScreenBias(view.view);
         int32 worldOffsetShift = VirtualShadowOrthographicShift;
         if (view.view.projection == ViewProjection::Orthographic) {
-            maps.SetDetailBias(added.Value(), setting + screen);
+            maps.SetDetailBias(added.Value(), setting + screen + poolBias_);
         } else {
-            const double bias = VirtualShadowClipmapBias(setting, screen, 0.0);
+            const double bias = VirtualShadowClipmapBias(setting, screen, poolBias_);
             worldOffsetShift = VirtualShadowWorldOffsetShift(bias);
             maps.SetDetailBias(added.Value(), bias);
             maps.SetWorldOffsetShift(added.Value(), worldOffsetShift);
@@ -664,6 +676,8 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
                                                 SceneMaps& entry) noexcept {
     VirtualShadowMapList& maps = entry.maps;
     maps.Begin(settings_);
+    entry.pressure.Advance();
+    poolBias_ = entry.pressure.Bias();
     Result<void> status = AddLocalLights(inputs, maps);
     if (status) {
         status = AddDirectionalLights(inputs, maps);

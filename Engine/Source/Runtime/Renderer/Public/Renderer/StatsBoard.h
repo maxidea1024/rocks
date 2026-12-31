@@ -21,6 +21,7 @@ struct StatsBoardInfo {
     uint32 rows = 0;
     uint32 capacity = 0;
     uint32 frame = 0;
+    float bias = 0.0f;
 };
 
 // GPU가 센 수를 몇 프레임 뒤에 CPU로 읽는 판(R32Uint 텍스처)이다. CS가 칸마다 수 하나를 적는다.
