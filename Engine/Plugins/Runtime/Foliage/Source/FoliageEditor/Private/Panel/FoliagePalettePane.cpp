@@ -141,7 +141,8 @@ Result<void> FoliagePalettePane::BuildParts() noexcept {
 }
 
 Result<void> FoliagePalettePane::BuildFooter() noexcept {
-    auto total = ui::MakePlainLabel(allocator_, services_.shaper, Text(), ui::NormalFontSize);
+    auto total = ui::MakePlainLabel(allocator_, services_.shaper, ui::BlankIfEmpty(Text()),
+                                    ui::NormalFontSize);
     auto update = SharedPtr<ui::ActionButton>::TryMake(allocator_, allocator_, services_.shaper);
     if (!total || !update) {
         return Result<void>::Failure(!total ? total.Error() : update.Error());

@@ -60,6 +60,25 @@ protected:
     }
 };
 
+// ThumbnailBush를 등록하고, World가 사라진 뒤에 뺀다. plants 뒤, bench 앞에 만든다.
+struct BushRegistration {
+    explicit BushRegistration(TypeRegistry& registry) noexcept
+        : types(registry), token(RegisterNativeClass<ThumbnailBush>(registry)) {
+    }
+
+    ~BushRegistration() {
+        if (token) {
+            CHECK(types.Unregister(token.Value()));
+        }
+    }
+
+    BushRegistration(const BushRegistration&) = delete;
+    BushRegistration& operator=(const BushRegistration&) = delete;
+
+    TypeRegistry& types;
+    Result<TypeRegistrationToken> token;
+};
+
 struct ThumbnailBench {
     explicit ThumbnailBench(PlantAssets& plants, WorldKind kind = WorldKind::Editor) noexcept
         : assets(plants), rig(plants, kind) {
@@ -147,6 +166,10 @@ TEST(FoliageEditor_MeshTypeThumbnailShowsTheOverrides) {
                 actor, [](const StaticMeshActor& value) noexcept {
                     return value.StaticMeshComponentHandle();
                 });
+            if (!mesh) {
+                return; // World의 WorldSettings다
+            }
+
             CHECK(mesh &&
                   bench.rig.world->With<StaticMeshComponent>(
                       mesh.Value(), [&](const StaticMeshComponent& value) noexcept {
@@ -169,8 +192,8 @@ TEST(FoliageEditor_MeshTypeThumbnailShowsTheOverrides) {
 // 액터 타입은 그 클래스의 Actor를 놓는다. 정적 메시만 그리는 타입도 같다.
 TEST(FoliageEditor_ActorTypeThumbnailShowsTheActor) {
     PlantAssets plants{0x464f4d32ull};
-    auto token = RegisterNativeClass<ThumbnailBush>(plants.env.types);
-    REQUIRE(token);
+    const BushRegistration registration(plants.env.types);
+    REQUIRE(registration.token);
     REQUIRE(plants.AddActorType(BushType, ClassRef<Actor>(ObjectTypeIdOf<ThumbnailBush>())) &&
             plants.cooked.Publish());
     // 태어나는 함수가 돌도록 게임 World를 쓴다.

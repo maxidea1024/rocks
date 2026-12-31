@@ -367,6 +367,8 @@ private:
 
         type.Value()->actorClass = ClassRef<Actor>::Of<TriggerBox>();
         type.Value()->density = 1000.0f;
+        // 간격의 기본값은 붓보다 커서 하나만 놓인다.
+        type.Value()->radius = 0.0f;
         type.Value()->alignToNormal = false;
         return true;
     }
