@@ -5,6 +5,7 @@
 #include <Base/InitializerList.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <FoliageTools/Edit/FoliageInvalidSearch.h>
 #include <Mesh/Tests/StaticMeshLodTestSupport.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
@@ -296,6 +297,29 @@ TEST(FoliageTools_FillRefusesWhatDoesNotFit) {
     auto refused = stroke.Fill(*bench.grass, usual);
     CHECK(refused && refused.Value().added == 0 && IsFull(refused.Value().refusedByLevel));
     CHECK(bench.CountCells() == 0);
+}
+
+// 충돌이 없는 바닥에 채운 것은 메시의 삼각형으로 본다. 바닥을 옮기면 모두 틀린 것이다.
+TEST(FoliageTools_FilledMeshesAreValidGround) {
+    FillBench bench;
+    const ObjectHandle actor = bench.AddFloor<StaticMeshComponent>(PlainFloor);
+    REQUIRE(bench.surface.rig.Settle());
+    const usize filled = bench.FillOnce(*bench.grass, actor);
+    REQUIRE(IsFull(filled));
+    const FoliagePaintType* const types[] = {&*bench.grass};
+    const auto countInvalid = [&]() noexcept {
+        auto search = FoliageInvalidSearch::Begin(bench.Current());
+        CHECK(search);
+        auto done = search.Value().Step(Span<const FoliagePaintType* const>(types), filled);
+        CHECK(done && search.Value().Checked() == filled && search.Value().Undecided() == 0);
+        return search.Value().Found().Size();
+    };
+    CHECK(countInvalid() == 0);
+    REQUIRE(bench.Current().With<StaticMeshComponent>(
+        bench.floor, [](StaticMeshComponent& floor) noexcept {
+            return floor.SetRelativeLocation(Vec3d(0.0, 0.0, 20.0));
+        }));
+    CHECK(countInvalid() == filled);
 }
 
 // 고른 Actor를 바닥으로 삼은 것만 지운다.

@@ -9,6 +9,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
+#include <Foliage/Cells/FoliageCellEditData.h>
 #include <Foliage/Cells/FoliageCellGrid.h>
 #include <Foliage/Cells/FoliageEditDataFormat.h>
 #include <Foliage/FoliageAllocator.h>
@@ -234,14 +235,52 @@ TEST(Foliage_CellRemovesUnusedTypesAndBases) {
     FoliageInstance based = At(5.0f);
     based.base = 1;
     REQUIRE(rig.cell.AddInstances(2, Span<const FoliageInstance>(&based, 1), rig.ids));
-    CHECK(rig.cell.RemoveUnusedTypes() == 1);
+    const Array<uint8> before = rig.Write();
+    const uint64 grass = rig.cell.BlockRevision(0);
+    FoliageCellEditData data;
+    REQUIRE(rig.cell.CopyEditData(data));
+    CHECK(!data.IsEmpty() && data.ByteSize() >= 4 * sizeof(FoliageInstance));
+    auto removed = data.RemoveUnused();
+    // 타입 2와 바닥 1이다.
+    CHECK(removed && removed.Value() == 2);
+    // 사본을 정리한 것이라 칸은 그대로다.
+    CHECK(SameBytes(rig.Write().View(), before.View()));
+    auto again = data.RemoveUnused();
+    CHECK(again && again.Value() == 0);
+
+    REQUIRE(rig.cell.SwapEditData(data));
     REQUIRE(rig.cell.Types().Size() == 2 && rig.cell.Blocks().Size() == 2);
     CHECK(rig.cell.Types()[1] == TypeRef(rig.allocator, 3) && rig.Instances(1).Size() == 1);
-    auto bases = rig.cell.RemoveUnusedBases();
-    CHECK(bases && bases.Value() == 1);
     REQUIRE(rig.cell.Bases().Size() == 1);
     CHECK(rig.cell.Bases()[0].component.entity.low == 2 && rig.Instances(1)[0].base == 0);
-    CHECK(rig.cell.RemoveUnusedTypes() == 0 && rig.cell.RemoveUnusedBases().Value() == 0);
+    CHECK(rig.cell.BlockRevision(0) > grass && rig.cell.Blocks()[0].nextId == 4);
+}
+
+// 맞바꾼 뒤에 늘어난 타입과 번호는 되돌리고 다시 해도 남는다.
+TEST(Foliage_CellSwapKeepsLaterChanges) {
+    CellRig rig;
+    REQUIRE(rig.cell.FindOrAddType(TypeRef(rig.allocator, 2)));
+    const Array<uint8> before = rig.Write();
+    FoliageCellEditData data;
+    REQUIRE(rig.cell.CopyEditData(data) && data.RemoveUnused());
+    REQUIRE(rig.cell.SwapEditData(data));
+    auto added = rig.cell.FindOrAddType(TypeRef(rig.allocator, 5));
+    REQUIRE(added && added.Value() == 1);
+    const FoliageInstance plant = At(9.0f);
+    Array<uint32> ids(rig.allocator);
+    REQUIRE(rig.cell.AddInstances(1, Span<const FoliageInstance>(&plant, 1), ids));
+    const Array<uint8> after = rig.Write();
+
+    REQUIRE(rig.cell.SwapEditData(data));
+    CHECK(SameBytes(rig.Write().View(), before.View()));
+    REQUIRE(rig.cell.SwapEditData(data));
+    CHECK(SameBytes(rig.Write().View(), after.View()));
+
+    // 타입과 묶음의 수가 다르면 맞바꾸지 않는다.
+    REQUIRE(data.blocks.TryPopBack());
+    CHECK(rig.cell.SwapEditData(data).Error() == ErrorCode::InvalidArgument);
+    CHECK(data.RemoveUnused().Error() == ErrorCode::InvalidArgument);
+    CHECK(SameBytes(rig.Write().View(), after.View()));
 }
 
 TEST(Foliage_EditDataRoundTripIsStable) {

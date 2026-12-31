@@ -32,6 +32,10 @@ public:
     Result<void> Show(ObjectHandle cell, uint32 block, TypeId type,
                       Span<const FoliageInstance> instances) noexcept;
 
+    // key의 미리보기를 place(월드)로 옮긴다. 없으면 아무 일도 하지 않는다. 오류: Actor를 옮기지
+    // 못함.
+    Result<void> Place(const FoliageInstanceKey& key, const Transform& place) noexcept;
+
     // key의 미리보기를 없앤다. 없으면 아무 일도 하지 않는다.
     void Drop(const FoliageInstanceKey& key) noexcept;
 

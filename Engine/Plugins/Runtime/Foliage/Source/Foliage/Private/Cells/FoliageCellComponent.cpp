@@ -8,6 +8,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
+#include <Foliage/Cells/FoliageCellEditData.h>
 #include <Foliage/Cells/FoliageEditDataFormat.h>
 #include <Foliage/Cells/FoliageVariation.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
@@ -27,6 +28,19 @@ namespace {
 // 묶음이 바뀔 때마다 주는 수다. 프로세스 전체에서 늘기만 한다. 칸마다 세면, 지웠다 되살린 칸이 옛
 // 묶음과 같은 수를 가져 옛 내용을 기억한 쪽이 바뀐 줄 모른다.
 platform::Atomic<uint64> lastFoliageRevision{0};
+
+// 할당기도 함께 옮겨 간다. 실패하지 않는다.
+template <class Row>
+void SwapFoliageRows(Array<Row>& left, Array<Row>& right) noexcept {
+    Array<Row> kept(Move(left));
+    left = Move(right);
+    right = Move(kept);
+}
+
+Result<void> CopyEntityId(const SoftEntityId& from, SoftEntityId& to) noexcept {
+    to.entity = from.entity;
+    return to.subPath.TryAssign(from.subPath.View());
+}
 
 } // namespace
 #endif
@@ -555,111 +569,87 @@ Result<void> FoliageCellComponent::SetActors(uint32 block,
     return Result<void>::Success();
 }
 
-usize FoliageCellComponent::RemoveUnusedTypes() noexcept {
-    // 묶음 번호가 바뀐 뒤에도 Actor의 표가 같은 식생을 가리키게 한다. 표는 묶음 번호 순이라 빈
-    // 묶음의 수만큼 당기면 된다.
-    usize keptActors = 0;
-    uint32 emptyBefore = 0;
-    uint32 seenBlock = 0;
-    for (usize index = 0; index < actors_.Size(); ++index) {
-        const uint32 block = actors_[index].block;
-        for (; seenBlock < block && seenBlock < blocks_.Size(); ++seenBlock) {
-            emptyBefore += blocks_[seenBlock].instances.IsEmpty() ? 1 : 0;
+Result<void> FoliageCellComponent::CopyEditData(FoliageCellEditData& out) const noexcept {
+    const auto copy = [this](FoliageCellEditData& data) noexcept -> Result<void> {
+        for (const SoftObjectRef<FoliageType>& type : types_) {
+            auto cloned = type.TryClone(FoliageAllocator());
+            if (!cloned) {
+                return Result<void>::Failure(cloned.Error());
+            }
+
+            if (auto pushed = data.types.TryPushBack(Move(cloned.Value())); !pushed) {
+                return pushed;
+            }
         }
 
-        // 식생이 없는 줄은 손상된 레벨에만 있다. 함께 뺀다.
-        if (block >= blocks_.Size() || blocks_[block].instances.IsEmpty()) {
-            continue;
+        for (const FoliageBaseRef& base : bases_) {
+            FoliageBaseRef row(FoliageAllocator());
+            if (auto copied = CopyEntityId(base.component, row.component); !copied) {
+                return copied;
+            }
+
+            row.worldTransform = base.worldTransform;
+            if (auto pushed = data.bases.TryPushBack(Move(row)); !pushed) {
+                return pushed;
+            }
         }
 
-        if (keptActors != index) {
-            actors_[keptActors] = Move(actors_[index]);
+        for (const FoliageActorRef& actor : actors_) {
+            FoliageActorRef row(FoliageAllocator());
+            if (auto copied = CopyEntityId(actor.actor, row.actor); !copied) {
+                return copied;
+            }
+
+            row.block = actor.block;
+            row.id = actor.id;
+            if (auto pushed = data.actors.TryPushBack(Move(row)); !pushed) {
+                return pushed;
+            }
         }
 
-        actors_[keptActors].block = block - emptyBefore;
-        ++keptActors;
+        for (const FoliageEditBlock& block : blocks_) {
+            auto made = data.blocks.TryEmplaceBack();
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            made.Value()->nextId = block.nextId;
+            if (auto copied = made.Value()->instances.TryAppend(block.instances.View()); !copied) {
+                return copied;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    out = FoliageCellEditData{};
+    auto copied = copy(out);
+    if (!copied) {
+        out = FoliageCellEditData{};
     }
 
-    if (!actors_.IsEmpty()) {
-        (void)actors_.TryRemoveAt(keptActors, actors_.Size() - keptActors);
+    return copied;
+}
+
+Result<void> FoliageCellComponent::SwapEditData(FoliageCellEditData& data) noexcept {
+    if (data.types.Size() != data.blocks.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SwapFoliageRows(types_, data.types);
+    SwapFoliageRows(bases_, data.bases);
+    SwapFoliageRows(actors_, data.actors);
+    SwapFoliageRows(blocks_, data.blocks);
+    // 묶음의 번호가 바뀌었으므로 게임이 없앤 것의 번호도 맞지 않는다.
+    removed_.Clear();
+    for (FoliageEditBlock& block : blocks_) {
+        MarkBlockChanged(block);
+    }
+
+    if (!actors_.IsEmpty() || !data.actors.IsEmpty()) {
         MarkActorsChanged();
     }
 
-    usize kept = 0;
-    const usize count = blocks_.Size() < types_.Size() ? blocks_.Size() : types_.Size();
-    for (usize index = 0; index < count; ++index) {
-        if (blocks_[index].instances.IsEmpty()) {
-            continue;
-        }
-
-        if (kept != index) {
-            types_[kept] = Move(types_[index]);
-            blocks_[kept] = Move(blocks_[index]);
-            MarkBlockChanged(blocks_[kept]);
-        }
-
-        ++kept;
-    }
-
-    const usize removed = types_.Size() - kept;
-    if (removed != 0) {
-        removed_.Clear();
-    }
-
-    (void)types_.TryRemoveAt(kept, types_.Size() - kept);
-    (void)blocks_.TryRemoveAt(kept, blocks_.Size() - kept);
-    return removed;
-}
-
-Result<usize> FoliageCellComponent::RemoveUnusedBases() noexcept {
-    // 옛 번호 → 새 번호다. NoBase는 쓰이지 않는 바닥이다.
-    Array<uint32> numbers(FoliageAllocator());
-    if (auto resized = numbers.TryResize(bases_.Size()); !resized) {
-        return Result<usize>::Failure(resized.Error());
-    }
-
-    for (uint32& number : numbers) {
-        number = FoliageInstance::NoBase;
-    }
-
-    for (const FoliageEditBlock& block : blocks_) {
-        for (const FoliageInstance& instance : block.instances) {
-            if (instance.base != FoliageInstance::NoBase) {
-                numbers[instance.base] = 0;
-            }
-        }
-    }
-
-    uint32 kept = 0;
-    for (usize index = 0; index < bases_.Size(); ++index) {
-        if (numbers[index] == FoliageInstance::NoBase) {
-            continue;
-        }
-
-        if (kept != index) {
-            bases_[kept] = Move(bases_[index]);
-        }
-
-        numbers[index] = kept;
-        ++kept;
-    }
-
-    const usize removed = bases_.Size() - kept;
-    if (removed == 0) {
-        return Result<usize>::Success(removed);
-    }
-
-    // 바닥 번호는 보이는 것이 아니므로 묶음의 revision은 그대로 둔다.
-    (void)bases_.TryRemoveAt(kept, removed);
-    for (FoliageEditBlock& block : blocks_) {
-        for (FoliageInstance& instance : block.instances) {
-            if (instance.base != FoliageInstance::NoBase) {
-                instance.base = numbers[instance.base];
-            }
-        }
-    }
-
-    return Result<usize>::Success(removed);
+    return Result<void>::Success();
 }
 
 Result<void> FoliageCellComponent::WriteNativeEditData(NativeEditDataWriter& out) const noexcept {

@@ -20,6 +20,7 @@
 namespace rocks {
 
 class CookedLevelDataReader;
+struct FoliageCellEditData;
 class NativeEditDataReader;
 class NativeEditDataWriter;
 
@@ -142,13 +143,16 @@ public:
     // InvalidArgument, Actor가 0이 아닌데 식생이 없음 NotFound, 할당 실패.
     Result<void> SetActors(uint32 block, Span<const FoliageInstanceActor> actors) noexcept;
 
-    // 인스턴스가 없는 타입을 표에서 빼고 번호를 다시 매긴다. 뺀 타입의 다음 식생 번호도 사라지므로
-    // 되돌리기 단계 하나 안에서만 부른다. 뺀 수를 돌려준다.
-    usize RemoveUnusedTypes() noexcept;
+    // 편집 데이터를 통째로 out에 복사한다. 오류(out은 비어 있다): 할당 실패.
+    Result<void> CopyEditData(FoliageCellEditData& out) const noexcept;
 
-    // 아무 인스턴스도 놓이지 않은 바닥을 표에서 빼고 번호를 다시 매긴다. 뺀 수를 돌려준다. 오류:
-    // 할당 실패.
-    Result<usize> RemoveUnusedBases() noexcept;
+    // 편집 데이터를 data와 통째로 맞바꾼다. 묶음과 Actor의 표는 새 수(BlockRevision)를 받는다.
+    // data는 이 칸의 CopyEditData에서 온 것이어야 하고, 값은 다시 보지 않는다. 두 번 부르면 처음과
+    // 같다. 오류(둘 다 그대로다): 타입과 묶음의 수가 다름 InvalidArgument.
+    //
+    // 되돌리기 단계는 이렇게 맞바꾼 것을 쥐고 있다가 되돌리거나 다시 할 때마다 부른다. 고정한
+    // 사본을 넣으면 그사이 늘어난 타입과 다음 식생 번호가 사라진다.
+    Result<void> SwapEditData(FoliageCellEditData& data) noexcept;
 
     // 레벨 저장, 되돌리기, 복제의 hook 짝이다(<Object/NativeEditData.h>). 직접 부르지 않는다.
     //

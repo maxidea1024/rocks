@@ -117,7 +117,7 @@ UE에 있으나 지금 넣지 않는 것:
 
 **바꾸는 함수.** `FoliageCellComponent`의 `AddInstances`, `RemoveInstances`(번호), `SetInstances`(번호와 새 값), `RestoreInstances`(지운 것을 옛 번호로 되살린다), `FindOrAddType`, `FindOrAddBase`, `SetBaseTransform`이다. `FindOrAddBase`는 컴포넌트와 저장된 변환이 모두 같은 바닥에만 같은 번호를 준다(9.5절). 배열을 먼저 확보하므로 실패하면 바뀌지 않는다. 되돌리기에 담는 것은 FL2가 이 함수 위에 만든다. 액터를 지우고 되돌리는 것은 native 편집 데이터 hook으로 이미 된다.
 
-빈 묶음은 저장할 때도 남는다. 줄이는 것은 `RemoveUnusedTypes`이고 번호를 한 번에 다시 매긴다. 바닥은 `RemoveUnusedBases`다. FL2의 되돌리기 단계 안에서만 부른다.
+빈 묶음은 저장할 때도 남는다. 쓰지 않는 타입과 바닥은 `FoliageCellEditData::RemoveUnused`가 한 번에 빼고 번호를 다시 매긴다. 칸의 자료를 통째로 복사하고(`CopyEditData`) 맞바꾸는(`SwapEditData`) 정리 명령만 쓴다(11.6절).
 
 타입의 에셋이 지워지면 `types_`의 원소는 번호를 그대로 갖고 읽기만 실패한다. 비어 있는 원소, 읽지 못한 원소, 값이 틀린 원소를 같게 다룬다. 표시하지 않고, 묶음은 그대로 두고, Warning을 한 번 남긴다. 다른 타입으로 바꾸면 그대로 살아난다.
 
@@ -170,6 +170,7 @@ UE에 있으나 지금 넣지 않는 것:
 | `foliage.cull_distance_scale` | 1(0–1) | `enableCullDistanceScaling`인 타입의 자르는 거리 둘에 곱하고 정수로 버린다 |
 | `foliage.discard_on_load` | 끔 | 켜면 `enableDiscardOnLoad`인 타입을 충돌까지 통째로 만들지 않는다. 게임 World에서만 듣고, 바꾸면 그 뒤에 읽는 칸부터 듣는다 |
 | `foliage.max_instances_per_frame` | 65,536 | 8.5절 |
+| `foliage.off_ground_threshold` | 5 cm(0.1–10,000) | 식생 모드의 Invalid가 바닥에서 떨어졌다고 보는 거리(11.5절) |
 
 품질 묶음 `quality.foliage`(0–3)가 `foliage.density_scale`을 0, 0.4, 0.8, 1로 둔다. UE `FoliageQuality`의 0–3과 같다. UE에서는 grass의 밀도도 이 묶음에 있지만 Rocks는 `quality.terrain`이 갖는다. 자르는 거리에는 전체 품질의 `render.view_distance_scale`도 곱해진다. 렌더러가 모든 인스턴스 메시에 이미 하므로 여기서는 하지 않는다.
 
@@ -224,7 +225,7 @@ Ignis와 정한 모양:
 
 - Ignis에 컴포넌트 타입마다 함수를 올리는 등록부를 둔다. 추출이 저장되는 액터를 훑다가 `FoliageCellComponent`를 만나면 `FoliageTools`가 올린 함수를 부른다. Ignis는 식생을 모르고, 게임에 들어가는 `Foliage`는 Ignis를 모른다. 등록부는 FL1이 트렁크에 들어간 뒤 Ignis 세션이 만든다.
 - 함수는 표시 컴포넌트가 아니라 **저장한 자료**에서 값을 낸다: 묶음마다 메시, 재질, 그림자 깃발, 인스턴스마다 월드 변환과 식생 번호. 표시 컴포넌트를 쓰면 품질 설정의 밀도 배율이 결과에 구워지고, 아직 읽지 못한 것이 빠진다.
-- 차례는 늘 같다(묶음 순서, 그 안에서 식생 번호 순). 결과를 붙이는 열쇠는 칸 액터의 entityGuid, 컴포넌트 경로, 타입 에셋, 식생 번호다. 묶음 번호는 `RemoveUnusedTypes`가 바꾸므로 쓰지 않는다.
+- 차례는 늘 같다(묶음 순서, 그 안에서 식생 번호 순). 결과를 붙이는 열쇠는 칸 액터의 entityGuid, 컴포넌트 경로, 타입 에셋, 식생 번호다. 묶음 번호는 정리(11.6절)가 바꾸므로 쓰지 않는다.
 - Static인 타입만 굽는다. 볼륨 라이트맵의 벽돌은 그림자를 드리우는 것 둘레에서 잘게 나뉘므로, 풀처럼 작은 타입을 굽기에서 빼는 필드를 타입에 더한다.
 - 인스턴스 100만 개의 추출 시간, 장면 파일의 크기, 워커의 메모리를 먼저 잰다.
 

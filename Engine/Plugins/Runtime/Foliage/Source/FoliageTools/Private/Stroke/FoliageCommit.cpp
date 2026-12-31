@@ -6,6 +6,8 @@
 
 #include "../Actors/FoliageActorPlace.h"
 
+#include <Core/Containers/HashSet.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
@@ -30,6 +32,49 @@ Guid FindFoliageActorRow(Span<const FoliageInstanceActor> rows, uint32 id) noexc
     }
 
     return first < rows.Size() && rows[first].id == id ? rows[first].actor : Guid{};
+}
+
+// 한 묶음에서 다른 묶음으로 옮긴 식생의 Actor는 만들 것과 지울 것에 함께 있다. 둘 다에서 뺀다. 같은
+// 번호로 지웠다 다시 만들면 Actor의 handle이 바뀐다. 옮기기 전에 이미 지워진 Actor는 만들 것에만
+// 있고 클래스가 없다. 옮기는 일이 지운 Actor를 되살리지는 않으므로 그것도 뺀다.
+Result<void> DropMovedFoliageActors(FoliageCommit& commit) noexcept {
+    if (commit.spawns.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    HashSet<Guid> spawned(FoliageAllocator());
+    if (auto reserved = spawned.Reserve(commit.spawns.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const FoliageActorSpawn& spawn : commit.spawns) {
+        (void)spawned.Add(spawn.params.entityGuid);
+    }
+
+    HashSet<Guid> moved(FoliageAllocator());
+    if (auto reserved = moved.Reserve(commit.destroyed.Size()); !reserved) {
+        return reserved;
+    }
+
+    usize kept = 0;
+    for (const FoliageActorRemoval& removal : commit.destroyed) {
+        if (spawned.Contains(removal.entity)) {
+            (void)moved.Add(removal.entity);
+        } else {
+            commit.destroyed[kept++] = removal;
+        }
+    }
+
+    (void)commit.destroyed.TryRemoveAt(kept, commit.destroyed.Size() - kept);
+    kept = 0;
+    for (const FoliageActorSpawn& spawn : commit.spawns) {
+        if (!moved.Contains(spawn.params.entityGuid) && !(spawn.type == TypeId{})) {
+            commit.spawns[kept++] = spawn;
+        }
+    }
+
+    (void)commit.spawns.TryRemoveAt(kept, commit.spawns.Size() - kept);
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -96,15 +141,14 @@ Result<void> AddFoliageActors(World& world, const FoliageBlockChange& change, Ty
             ++next;
         }
 
+        FoliageActorRemoval removal;
+        removal.entity = row.actor;
+        removal.actor = actor;
         if (next < change.before.Size() && change.before[next].id == row.id) {
-            if (auto moved = MoveFoliageActor(world, actor,
-                                              FoliageActorTransform(place, change.before[next]));
-                !moved) {
-                return moved;
-            }
+            removal.place = FoliageActorTransform(place, change.before[next]);
         }
 
-        if (auto pushed = out.destroyed.TryPushBack(actor); !pushed) {
+        if (auto pushed = out.destroyed.TryPushBack(removal); !pushed) {
             return pushed;
         }
     }
@@ -113,9 +157,28 @@ Result<void> AddFoliageActors(World& world, const FoliageBlockChange& change, Ty
 }
 
 Result<void> CommitFoliage(World& world, FoliageChangeSink& sink, FoliageCommit&& commit) noexcept {
+    if (auto dropped = DropMovedFoliageActors(commit); !dropped) {
+        return dropped;
+    }
+
     Array<ObjectHandle> made(FoliageAllocator());
     if (auto reserved = made.TryReserve(commit.spawns.Size()); !reserved) {
         return reserved;
+    }
+
+    Array<ObjectHandle> destroyed(FoliageAllocator());
+    if (auto reserved = destroyed.TryReserve(commit.destroyed.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const FoliageActorRemoval& removal : commit.destroyed) {
+        auto returned = removal.place ? MoveFoliageActor(world, removal.actor, *removal.place)
+                                      : Result<void>::Success();
+        if (!returned) {
+            return returned;
+        }
+
+        (void)destroyed.TryPushBack(removal.actor);
     }
 
     if (auto prepared = sink.Prepare(world, Move(commit.changes)); !prepared) {
@@ -124,8 +187,8 @@ Result<void> CommitFoliage(World& world, FoliageChangeSink& sink, FoliageCommit&
 
     auto done = commit.spawns.IsEmpty() ? Result<void>::Success()
                                         : sink.SpawnActors(world, commit.spawns.View());
-    if (done && !commit.destroyed.IsEmpty()) {
-        done = sink.DestroyActors(world, commit.destroyed.View());
+    if (done && !destroyed.IsEmpty()) {
+        done = sink.DestroyActors(world, destroyed.View());
         for (usize index = 0; !done && index < commit.spawns.Size(); ++index) {
             EntityRef entity(FoliageAllocator());
             entity.entity = commit.spawns[index].params.entityGuid;

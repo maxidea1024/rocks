@@ -5,6 +5,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Cells/FoliageCellAccess.h"
 #include "../Stroke/FoliageCommit.h"
 #include "../Surface/FoliageBaseNumber.h"
 #include "../Surface/FoliageGroundSegment.h"
@@ -19,7 +20,6 @@
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
 #include <Foliage/Cells/FoliageCellGrid.h>
-#include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <Foliage/FoliageTypeActor.h>
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <FoliageTools/Stroke/FoliageChangeSink.h>
@@ -156,23 +156,6 @@ private:
     // sink가 새로 만든 칸 Actor다.
     Array<ObjectHandle> cells_{FoliageAllocator()};
 };
-
-// 등록된 칸이다. World에 식생이 없으면 오류다.
-Result<void> CollectFoliageCells(World& world, Array<ObjectHandle>& out) noexcept {
-    const auto* foliage = world.GetSubsystem<FoliageWorldSubsystem>();
-    return foliage != nullptr ? foliage->AppendCells(out)
-                              : Result<void>::Failure(ErrorCode::DependencyFailed);
-}
-
-// 칸 컴포넌트의 Level이다. 고칠 수 없으면 null이다.
-ObjectHandle EditableFoliageLevel(World& world, FoliageChangeSink& sink,
-                                  ObjectHandle component) noexcept {
-    auto owner = world.With<Component>(
-        component, [](const Component& value) noexcept { return value.GetOwner(); });
-    auto level =
-        owner ? world.GetActorLevel(owner.Value()) : Result<ObjectHandle>::Failure(owner.Error());
-    return level && sink.CanEdit(world, level.Value()) ? level.Value() : ObjectHandle{};
-}
 
 bool IsFoliageActorOfClass(World& world, ObjectHandle actor, TypeId actorClass) noexcept {
     auto type = world.Objects().AcquireType(world.Access(), actor);

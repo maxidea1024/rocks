@@ -122,15 +122,32 @@ Result<FoliageStrokeEdits::Edit*> FoliageStrokeEdits::FindEdit(ObjectHandle cell
 
 Result<void> FoliageStrokeEdits::Add(ObjectHandle cell, uint32 block,
                                      Span<FoliageInstance> instances, TypeId actorClass) noexcept {
-    auto edit = FindEdit(cell, block);
+    auto edit = AddInstances(cell, block, instances);
     if (!edit) {
         return Result<void>::Failure(edit.Error());
+    }
+
+    if (actorClass == TypeId{}) {
+        return Result<void>::Success();
+    }
+
+    edit.Value()->actorClass = actorClass;
+    return actors_.Show(cell, block, actorClass, instances);
+}
+
+Result<FoliageStrokeEdits::Edit*>
+FoliageStrokeEdits::AddInstances(ObjectHandle cell, uint32 block,
+                                 Span<FoliageInstance> instances) noexcept {
+    using Out = Result<Edit*>;
+    auto edit = FindEdit(cell, block);
+    if (!edit) {
+        return edit;
     }
 
     // 자리를 먼저 잡아, 칸을 고친 뒤에는 실패하지 않게 한다.
     HashSet<uint32>& added = edit.Value()->added;
     if (auto reserved = added.Reserve(added.Count() + instances.Size()); !reserved) {
-        return reserved;
+        return Out::Failure(reserved.Error());
     }
 
     Array<uint32> ids(FoliageAllocator());
@@ -144,7 +161,7 @@ Result<void> FoliageStrokeEdits::Add(ObjectHandle cell, uint32 block,
             return result;
         });
     if (!changed) {
-        return changed;
+        return Out::Failure(changed.Error());
     }
 
     for (usize index = 0; index < ids.Size(); ++index) {
@@ -153,16 +170,33 @@ Result<void> FoliageStrokeEdits::Add(ObjectHandle cell, uint32 block,
     }
 
     search_->NoteChange(cell, block, before, after, {}, instances);
-    if (actorClass == TypeId{}) {
-        return Result<void>::Success();
-    }
-
-    edit.Value()->actorClass = actorClass;
-    return actors_.Show(cell, block, actorClass, instances);
+    return edit;
 }
 
 Result<void> FoliageStrokeEdits::Remove(ObjectHandle cell, uint32 block,
                                         Span<const uint32> ids) noexcept {
+    Array<Guid> actors(FoliageAllocator());
+    if (auto removed = RemoveInstances(cell, block, ids, actors); !removed) {
+        return removed;
+    }
+
+    for (const Guid& entity : actors) {
+        const ObjectHandle actor = ResolveFoliageActor(*world_, cell, entity);
+        if (actor.IsNull()) {
+            continue;
+        }
+
+        if (auto hidden = actors_.Hide(actor); !hidden) {
+            return hidden;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FoliageStrokeEdits::RemoveInstances(ObjectHandle cell, uint32 block,
+                                                 Span<const uint32> ids,
+                                                 Array<Guid>& actors) noexcept {
     auto edit = FindEdit(cell, block);
     if (!edit) {
         return Result<void>::Failure(edit.Error());
@@ -178,8 +212,6 @@ Result<void> FoliageStrokeEdits::Remove(ObjectHandle cell, uint32 block,
     if (auto reserved = removed.TryReserve(ids.Size()); !reserved) {
         return reserved;
     }
-
-    Array<Guid> actors(FoliageAllocator());
 
     uint64 before = 0;
     uint64 after = 0;
@@ -222,18 +254,74 @@ Result<void> FoliageStrokeEdits::Remove(ObjectHandle cell, uint32 block,
     }
 
     search_->NoteChange(cell, block, before, after, removed.View(), {});
-    for (const Guid& entity : actors) {
-        const ObjectHandle actor = ResolveFoliageActor(*world_, cell, entity);
-        if (actor.IsNull()) {
-            continue;
-        }
+    return Result<void>::Success();
+}
 
-        if (auto hidden = actors_.Hide(actor); !hidden) {
-            return hidden;
+Result<void> FoliageStrokeEdits::MoveTo(ObjectHandle cell, uint32 block, Span<const uint32> ids,
+                                        ObjectHandle newCell, uint32 newBlock,
+                                        Span<FoliageInstance> instances, TypeId actorClass,
+                                        MovedActors actors) noexcept {
+    using Out = Result<void>;
+    if (ids.Size() != instances.Size() || (cell == newCell && block == newBlock)) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 옛 줄은 식생과 함께 사라지므로 먼저 읽는다. ids의 차례다.
+    Array<FoliageInstanceActor> rows(FoliageAllocator());
+    if (actors == MovedActors::Keep) {
+        auto read = world_->With<FoliageCellComponent>(
+            cell, [&](const FoliageCellComponent& component) noexcept -> Out {
+                if (component.Actors().IsEmpty()) {
+                    return Out::Success();
+                }
+
+                if (auto reserved = rows.TryReserve(ids.Size()); !reserved) {
+                    return reserved;
+                }
+
+                for (const uint32 id : ids) {
+                    (void)rows.TryPushBack(FoliageInstanceActor{0, component.FindActor(block, id)});
+                }
+
+                return Out::Success();
+            });
+        if (!read) {
+            return read;
         }
     }
 
-    return Result<void>::Success();
+    Array<Guid> removed(FoliageAllocator());
+    if (auto gone = RemoveInstances(cell, block, ids, removed); !gone) {
+        return gone;
+    }
+
+    auto edit = AddInstances(newCell, newBlock, instances);
+    if (!edit) {
+        return Out::Failure(edit.Error());
+    }
+
+    if (!(actorClass == TypeId{})) {
+        edit.Value()->actorClass = actorClass;
+    }
+
+    // 새 번호는 instances의 차례로 커진다. Actor가 없는 줄은 뺀다.
+    usize kept = 0;
+    for (usize index = 0; index < rows.Size(); ++index) {
+        if (!(rows[index].actor == Guid{})) {
+            rows[kept++] = FoliageInstanceActor{instances[index].id, rows[index].actor};
+        }
+    }
+
+    if (kept == 0) {
+        return Out::Success();
+    }
+
+    (void)rows.TryResize(kept);
+    edit.Value()->hasMovedActors = true;
+    return world_->With<FoliageCellComponent>(newCell,
+                                              [&](FoliageCellComponent& component) noexcept {
+                                                  return component.SetActors(newBlock, rows.View());
+                                              });
 }
 
 Result<void> FoliageStrokeEdits::Set(ObjectHandle cell, uint32 block,
@@ -284,10 +372,13 @@ Result<void> FoliageStrokeEdits::Set(ObjectHandle cell, uint32 block,
     }
 
     search_->NoteChange(cell, block, before, after, Span<const FoliageInstance>(&old, 1), one);
+    const Transform moved = FoliageActorTransform(place, instance);
+    if (entity == Guid{}) {
+        return actors_.Place(FoliageInstanceKey{cell, block, instance.id}, moved);
+    }
+
     const ObjectHandle actor = ResolveFoliageActor(*world_, cell, entity);
-    return actor.IsNull()
-               ? Result<void>::Success()
-               : MoveFoliageActor(*world_, actor, FoliageActorTransform(place, instance));
+    return actor.IsNull() ? Result<void>::Success() : MoveFoliageActor(*world_, actor, moved);
 }
 
 bool FoliageStrokeEdits::IsAdded(const FoliageInstanceKey& key) const noexcept {
@@ -342,7 +433,8 @@ Result<void> FoliageStrokeEdits::BuildChange(const Edit& edit,
         return reserved;
     }
 
-    const usize newActors = edit.actorClass == TypeId{} ? 0 : edit.added.Count();
+    const bool hasNewActors = !(edit.actorClass == TypeId{}) || edit.hasMovedActors;
+    const usize newActors = hasNewActors ? edit.added.Count() : 0;
     if (auto reserved = out.actorsAfter.TryReserve(newActors); !reserved) {
         return reserved;
     }
@@ -405,24 +497,27 @@ Result<void> FoliageStrokeEdits::AssignActors(const Edit& edit) noexcept {
     }
 
     auto made = Result<void>::Success();
-    edit.added.ForEach([&](uint32 id) noexcept {
-        auto entity = TryNewGuid();
-        if (!entity) {
-            made = Result<void>::Failure(entity.Error());
-            return;
-        }
-
-        (void)rows.TryPushBack(FoliageInstanceActor{id, entity.Value()});
-    });
-    if (!made) {
-        return made;
-    }
-
-    SortFoliageById(rows);
     // 그사이 없어진 칸이면 기록할 것도 없다.
     auto set = world_->With<FoliageCellComponent>(
         edit.cell, [&](FoliageCellComponent& component) noexcept {
-            made = component.SetActors(edit.block, rows.View());
+            edit.added.ForEach([&](uint32 id) noexcept {
+                // Actor와 함께 옮겨 온 식생이다.
+                if (!made || !(component.FindActor(edit.block, id) == Guid{})) {
+                    return;
+                }
+
+                auto entity = TryNewGuid();
+                if (!entity) {
+                    made = Result<void>::Failure(entity.Error());
+                    return;
+                }
+
+                (void)rows.TryPushBack(FoliageInstanceActor{id, entity.Value()});
+            });
+            if (made) {
+                SortFoliageById(rows);
+                made = component.SetActors(edit.block, rows.View());
+            }
         });
     if (!set) {
         return Result<void>::Success();
@@ -457,6 +552,21 @@ Result<void> FoliageStrokeEdits::BuildCommit(FoliageCommit& out) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> FoliageStrokeEdits::Commit(FoliageChangeSink& sink) noexcept {
+    using Out = Result<bool>;
+    FoliageCommit commit;
+    if (auto built = BuildCommit(commit); !built) {
+        return Out::Failure(built.Error());
+    }
+
+    if (commit.changes.IsEmpty()) {
+        return Out::Success(false);
+    }
+
+    auto committed = CommitFoliage(*world_, sink, Move(commit));
+    return committed ? Out::Success(true) : Out::Failure(committed.Error());
 }
 
 void FoliageStrokeEdits::Revert() noexcept {

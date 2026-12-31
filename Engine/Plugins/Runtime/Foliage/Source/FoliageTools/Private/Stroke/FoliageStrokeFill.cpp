@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Surface/FoliageMeshPlacements.h"
 #include "../Surface/FoliageMeshTriangles.h"
 #include "FoliageStrokeState.h"
 
@@ -15,8 +16,6 @@
 #include <FoliageTools/Search/FoliageInstanceSearch.h>
 #include <FoliageTools/Stroke/FoliageChangeSink.h>
 #include <World/World.h>
-#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
-#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
@@ -29,12 +28,6 @@ constexpr LogCategory LogFoliageFill{"FoliageFill"};
 // 후보를 이만큼 모으면 놓고 비운다. 큰 메시의 후보를 한꺼번에 들고 있지 않는다.
 constexpr usize FoliageFillBatch = 16384;
 constexpr double FoliageFillPadding = 1.0;
-
-// 메시 하나를 놓은 곳 하나다. 인스턴스 컴포넌트면 인스턴스마다 하나다.
-struct FoliageFillPlacement {
-    FoliageSurfaceItem item;
-    Mat4d toWorld;
-};
 
 // 월드로 옮긴 삼각형이다.
 struct FoliageFillTriangle {
@@ -56,41 +49,6 @@ struct FoliageFillTriangle {
     Vec3d normal{};
     double area = 0.0;
 };
-
-// component가 메시를 놓은 곳을 out에 담는다.
-Result<void> ListFoliagePlacements(World& world, ObjectHandle component,
-                                   Array<FoliageFillPlacement>& out) noexcept {
-    out.Clear();
-    auto listed = Result<void>::Success();
-    auto instanced = world.With<InstancedStaticMeshComponent>(
-        component, [&](const InstancedStaticMeshComponent& mesh) noexcept {
-            listed = out.TryReserve(static_cast<usize>(mesh.GetInstanceCount()));
-            for (int32 index = 0; listed && index < mesh.GetInstanceCount(); ++index) {
-                FoliageFillPlacement placement;
-                placement.item.component = component;
-                placement.item.item = index;
-                auto place = mesh.GetInstanceTransform(index, true);
-                if (!place) {
-                    listed = Result<void>::Failure(place.Error());
-                    return;
-                }
-
-                placement.toWorld = place.Value().ToMatrix();
-                (void)out.TryPushBack(placement);
-            }
-        });
-    if (instanced) {
-        return listed;
-    }
-
-    FoliageFillPlacement placement;
-    placement.item.component = component;
-    auto placed = world.With<StaticMeshComponent>(
-        component, [&placement](const StaticMeshComponent& mesh) noexcept {
-            placement.toWorld = mesh.WorldMatrix();
-        });
-    return placed ? out.TryPushBack(placement) : Move(placed);
-}
 
 // actor의 정적 메시 가운데 filter가 받는 것마다 use(component, triangles)를 부른다. 오류: actor가
 // 이 World에 없음, 메시를 아직 읽는 중 NotReady, use의 오류, 할당 실패.
@@ -167,7 +125,7 @@ Result<uint64> FoliageStroke::State::EstimateFill(const FoliagePaintType& type,
                                                   ObjectHandle actor) noexcept {
     const FoliagePlacementRules& rules = type.Rules();
     double expected = 0.0;
-    Array<FoliageFillPlacement> placements(FoliageAllocator());
+    Array<FoliageMeshPlacement> placements(FoliageAllocator());
     auto visited = VisitFoliageFillMeshes(
         world, actor, settings.filter, tracer, false,
         [&](ObjectHandle component, const FoliageMeshTriangles& mesh) noexcept -> Result<void> {
@@ -175,7 +133,7 @@ Result<uint64> FoliageStroke::State::EstimateFill(const FoliagePaintType& type,
                 return listed;
             }
 
-            for (const FoliageFillPlacement& placement : placements) {
+            for (const FoliageMeshPlacement& placement : placements) {
                 const bool isMirrored = placement.toWorld.Determinant() < 0.0;
                 for (usize index = 0; index < mesh.Count(); ++index) {
                     const FoliageFillTriangle triangle(placement.toWorld, mesh, index, isMirrored);
@@ -218,13 +176,13 @@ Result<FoliageStrokeOutcome> FoliageStroke::State::FillActor(const FoliagePaintT
     CandidateSpacing others;
     bool hasOrigin = false;
     Array<Candidate> candidates(FoliageAllocator());
-    Array<FoliageFillPlacement> placements(FoliageAllocator());
+    Array<FoliageMeshPlacement> placements(FoliageAllocator());
     const auto flush = [&]() noexcept {
         auto placed = Place(type, candidates.View(), outcome);
         candidates.Clear();
         return placed;
     };
-    const auto fillPlacement = [&](const FoliageFillPlacement& placement,
+    const auto fillPlacement = [&](const FoliageMeshPlacement& placement,
                                    const FoliageMeshTriangles& mesh) noexcept -> Result<void> {
         using Filled = Result<void>;
         auto surface = tracer.Describe(placement.item);
@@ -329,7 +287,7 @@ Result<FoliageStrokeOutcome> FoliageStroke::State::FillActor(const FoliagePaintT
                 return listed;
             }
 
-            for (const FoliageFillPlacement& placement : placements) {
+            for (const FoliageMeshPlacement& placement : placements) {
                 if (auto filled = fillPlacement(placement, mesh); !filled) {
                     return filled;
                 }

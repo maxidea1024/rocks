@@ -15,8 +15,12 @@ namespace rocks::test::foliage_actor_stroke {
 
 using namespace rocks::test::foliage_stroke;
 
+// 덤불과 같은 Actor를 놓는 다른 종류다.
+inline constexpr uint64 ShrubType = 0x7f26;
+
 inline bool AddBushes(PlantAssets& plants, Span<MemoryBulkSource>) noexcept {
-    return plants.AddActorType(BushType, ClassRef<Actor>::Of<TriggerBox>());
+    return plants.AddActorType(BushType, ClassRef<Actor>::Of<TriggerBox>()) &&
+           plants.AddActorType(ShrubType, ClassRef<Actor>::Of<TriggerBox>());
 }
 
 struct ActorBench {
@@ -72,14 +76,7 @@ struct ActorBench {
     }
 
     Vec3d PlaceOf(ObjectHandle actor) noexcept {
-        ObjectHandle root;
-        Vec3d place{};
-        CHECK(Current().With<Actor>(
-            actor, [&root](const Actor& value) noexcept { root = value.RootComponent(); }));
-        CHECK(Current().With<SceneComponent>(root, [&place](const SceneComponent& value) noexcept {
-            place = value.WorldTransformOrComponents().translation;
-        }));
-        return place;
+        return PlaceOfActor(Current(), actor);
     }
 
     bool IsListed(ObjectHandle actor) noexcept {

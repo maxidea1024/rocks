@@ -35,6 +35,12 @@ constinit cvar::CVar<int32> MaxInstancesPerFrameVar =
         .Help("Foliage instances without collision that are created in one frame.")
         .Range(1, FoliageMaxInstancesLimit);
 
+constinit cvar::CVar<float> OffGroundThresholdVar =
+    cvar::Var("foliage.off_ground_threshold", 5.0f)
+        .Help("Distance (cm) from its base beyond which the foliage mode reports an instance as "
+              "invalid.")
+        .Range(0.1f, 10000.0f);
+
 // UE sg.FoliageQuality의 0–3이다(BaseScalability.ini). UE는 이 묶음에서 grass의 밀도도 바꾸지만
 // Rocks의 grass는 quality.terrain이 갖는다.
 constinit cvar::CVarGroup FoliageQualityGroup =
@@ -57,7 +63,7 @@ Result<void> RegisterFoliageConsoleSettings(config::ConfigContext& context) noex
     }
 
     return context.Register(DensityScaleVar, CullDistanceScaleVar, DiscardOnLoadVar,
-                            MaxInstancesPerFrameVar, FoliageQualityGroup);
+                            MaxInstancesPerFrameVar, OffGroundThresholdVar, FoliageQualityGroup);
 }
 
 } // namespace foliage
@@ -69,6 +75,7 @@ FoliageConsoleValues FoliageConsoleValues::Current() noexcept {
     values.cullDistanceScale = CullDistanceScaleVar.Get();
     values.discardOnLoad = DiscardOnLoadVar.Get();
     values.maxInstancesPerFrame = MaxInstancesPerFrameVar.Get();
+    values.offGroundThreshold = OffGroundThresholdVar.Get();
     return values;
 }
 

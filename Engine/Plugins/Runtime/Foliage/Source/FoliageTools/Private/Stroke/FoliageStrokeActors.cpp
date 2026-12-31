@@ -54,6 +54,13 @@ Result<void> FoliageStrokeActors::Show(ObjectHandle cell, uint32 block, TypeId t
     return Result<void>::Success();
 }
 
+Result<void> FoliageStrokeActors::Place(const FoliageInstanceKey& key,
+                                        const Transform& place) noexcept {
+    const ObjectHandle* preview = previews_.Find(key);
+    return preview != nullptr ? MoveFoliageActor(*world_, *preview, place)
+                              : Result<void>::Success();
+}
+
 void FoliageStrokeActors::Drop(const FoliageInstanceKey& key) noexcept {
     if (const ObjectHandle* preview = previews_.Find(key)) {
         (void)world_->DestroyActor(*preview);

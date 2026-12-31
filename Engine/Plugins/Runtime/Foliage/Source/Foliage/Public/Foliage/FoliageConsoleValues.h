@@ -14,6 +14,9 @@ struct FoliageConsoleValues {
     bool discardOnLoad = false;
     // foliage.max_instances_per_frame이다. 충돌이 없는 식생을 한 프레임에 이만큼까지 만든다.
     int32 maxInstancesPerFrame = 65536;
+    // foliage.off_ground_threshold(cm)다. 식생 모드가 이보다 바닥에서 떨어진 식생을 틀린 것으로
+    // 본다.
+    float offGroundThreshold = 5.0f;
 
     // 지금 스레드에 묶인 설정 snapshot의 값이다. 콘솔 변수를 등록하지 않았으면 Fatal이다.
     // 예: const FoliageConsoleValues console = FoliageConsoleValues::Current();

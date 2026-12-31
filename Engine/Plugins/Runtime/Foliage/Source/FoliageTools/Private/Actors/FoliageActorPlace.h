@@ -31,4 +31,8 @@ Result<void> CopyFoliageLayers(Span<const SoftObjectRef<Object>> layers,
 // actor가 레벨에 저장되는 Actor인지다. 게임 중에 만들었거나 편집기가 잠시 보이는 것은 거짓이다.
 bool IsSavedFoliageActor(World& world, ObjectHandle actor) noexcept;
 
+// actor의 칸을 고친 것이 레벨에 저장되는지다. 프리팹에서 온 칸은 거짓이다. 프리팹과 그 override는
+// 칸의 식생을 담지 않는다.
+bool IsSavedFoliageCell(World& world, ObjectHandle actor) noexcept;
+
 } // namespace rocks

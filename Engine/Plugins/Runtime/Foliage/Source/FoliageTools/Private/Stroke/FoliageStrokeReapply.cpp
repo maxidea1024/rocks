@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Placement/FoliageGroundAlign.h"
 #include "../Surface/FoliageGroundSegment.h"
 #include "FoliageStrokeState.h"
 
@@ -262,20 +263,12 @@ FoliageStroke::State::ReapplySurface(const FoliagePaintType& type, ReapplyTarget
     }
 
     const FoliageSurfaceHit& hit = *traced.Value();
-    Vec3d normal = hit.normal;
-    if (type.AveragesNormal()) {
-        FoliageNormalSampling sampling = type.NormalSampling();
-        // 짧은 광선이라 늘리지 않으면 비탈에서 둘레가 모두 빗나간다.
-        sampling.extension = sampling.radius * 2.0;
-        auto averaged = tracer.AverageNormal(query, hit, sampling);
-        if (!averaged) {
-            return Out::Failure(averaged.Error());
-        }
-
-        normal = averaged.Value();
+    auto normal = FoliageGroundNormal(type, tracer, query, hit);
+    if (!normal) {
+        return Out::Failure(normal.Error());
     }
 
-    if (items.groundSlope && !rules.AcceptsSlope(normal.z)) {
+    if (items.groundSlope && !rules.AcceptsSlope(normal.Value().z)) {
         return Out::Success(ReapplyVerdict::Removed);
     }
 
@@ -301,14 +294,7 @@ FoliageStroke::State::ReapplySurface(const FoliagePaintType& type, ReapplyTarget
     }
 
     if (target.realigns) {
-        // 법선은 월드의 것이고 회전은 칸 공간의 것이다.
-        const Quatd turn = target.cell.rotation;
-        const Quaternion<float> upright(turn * Quatd(target.after.preAlignRotation));
-        auto local =
-            (turn.Conjugate() * Quatd(rules.AlignedRotation(upright, normal))).TryNormalize();
-        if (local) {
-            target.after.rotation = Quaternion<float>(local.Value());
-        }
+        AlignFoliageToNormal(rules, target.cell, normal.Value(), target.after);
     }
 
     return Out::Success(ReapplyVerdict::Kept);

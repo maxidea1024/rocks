@@ -81,6 +81,12 @@ bool IsSavedFoliageActor(World& world, ObjectHandle actor) noexcept {
     return origin && origin.Value() != ObjectOrigin::Runtime;
 }
 
+bool IsSavedFoliageCell(World& world, ObjectHandle actor) noexcept {
+    auto origin = world.Objects().GetOrigin(world.Access(), actor);
+    return origin && origin.Value() != ObjectOrigin::PrefabNode &&
+           IsSavedFoliageActor(world, actor);
+}
+
 } // namespace rocks
 
 #endif // ROCKS_WITH_EDITOR_DATA

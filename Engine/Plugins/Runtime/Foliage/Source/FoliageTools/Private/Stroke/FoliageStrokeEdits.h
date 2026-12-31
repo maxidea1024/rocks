@@ -24,6 +24,7 @@
 
 namespace rocks {
 
+class FoliageChangeSink;
 struct FoliageCommit;
 class FoliageInstanceSearch;
 class World;
@@ -44,9 +45,27 @@ public:
     // FoliageCellComponent::RemoveInstances의 오류. Actor를 숨기지 못한 오류면 식생은 지워졌다.
     Result<void> Remove(ObjectHandle cell, uint32 block, Span<const uint32> ids) noexcept;
 
-    // 번호가 instance.id인 식생을 instance로 바꾸고 그 Actor를 옮긴다. 오류(그대로다):
+    // 번호가 instance.id인 식생을 instance로 바꾸고 그 Actor나 미리보기를 옮긴다. 오류(그대로다):
     // FoliageCellComponent::SetInstances의 오류. Actor를 옮기지 못한 오류면 식생은 바뀌었다.
     Result<void> Set(ObjectHandle cell, uint32 block, const FoliageInstance& instance) noexcept;
+
+    // MoveTo가 옮긴 식생의 Actor를 어떻게 할지다.
+    enum class MovedActors : uint8 {
+        // 같은 Actor를 새 줄이 가리킨다.
+        Keep,
+        // 옛 Actor는 지우고 actorClass의 새 Actor를 놓는다.
+        Replace
+    };
+
+    // cell의 묶음에서 번호가 ids인 식생을 빼고 newCell의 묶음에 instances로 넣는다. 둘은 차례와
+    // 수가 같다. 새 식생 번호를 instances에 적는다. 획을 시작할 때 있던 것이면 기록은 한쪽에서
+    // 지우고 다른 쪽에 더한 것이다. 획이 끝날 때 부르므로 미리보기를 놓지 않는다. Actor가 없던
+    // 식생은 actorClass가 0이 아니면 새 Actor를 받는다. 오류: 두 묶음이 같거나 수가 다름
+    // InvalidArgument, Add와 Remove의 오류, FoliageCellComponent::SetActors의 오류. 오류를 주면
+    // 부르는 쪽이 획을 되돌린다.
+    Result<void> MoveTo(ObjectHandle cell, uint32 block, Span<const uint32> ids,
+                        ObjectHandle newCell, uint32 newBlock, Span<FoliageInstance> instances,
+                        TypeId actorClass, MovedActors actors) noexcept;
 
     // 이 획이 더한 식생인지다.
     bool IsAdded(const FoliageInstanceKey& key) const noexcept;
@@ -55,16 +74,20 @@ public:
     usize CountAtStart(const SoftObjectRef<FoliageType>& type, const Vec3d& center, double radius,
                        Span<const FoliageFoundInstance> now) const noexcept;
 
+    // 고친 것을 sink에 한 번에 기록한다. 바뀐 것이 있으면 참이다. 바뀐 것이 없거나 실패하면
+    // 기록하지 않으므로 부르는 쪽이 Revert한다. 오류: BuildCommit과 CommitFoliage의 오류.
+    Result<bool> Commit(FoliageChangeSink& sink) noexcept;
+
+    // 고친 것을 모두 처음 값으로 되돌린다. 되돌리지 못한 묶음은 Error를 남긴다.
+    void Revert() noexcept;
+
+private:
     // 획을 끝낼 때 기록할 것을 out에 만든다. 바뀐 묶음마다 하나이고, 처음 값으로 돌아온 식생은
     // 빠진다. 그래서 바뀐 것이 없는 묶음과 그사이 없어진 칸도 빠진다. 액터 식생이면 새 Actor의
     // 번호를 정해 칸에 적고, 획 동안의 미리보기를 거둔다. 실패하면 Revert로 되돌린다. 오류: 할당
     // 실패, 난수를 얻지 못함, Actor를 옮기지 못함.
     Result<void> BuildCommit(FoliageCommit& out) noexcept;
 
-    // 고친 것을 모두 처음 값으로 되돌린다. 되돌리지 못한 묶음은 Error를 남긴다.
-    void Revert() noexcept;
-
-private:
     struct Edit {
         ObjectHandle cell;
         uint32 block = 0;
@@ -76,13 +99,21 @@ private:
         HashMap<uint32, Guid> removedActors{FoliageAllocator()};
         // 더한 식생의 Actor 클래스다. Actor를 놓지 않는 묶음이면 0이다.
         TypeId actorClass{};
+        // 다른 묶음에서 Actor와 함께 옮겨 온 식생이 있는지다.
+        bool hasMovedActors = false;
     };
 
     Edit* FindKnown(ObjectHandle cell, uint32 block) const noexcept;
+    // 묶음에 instances를 더하고 번호를 적는다. Actor는 보지 않는다.
+    Result<Edit*> AddInstances(ObjectHandle cell, uint32 block,
+                               Span<FoliageInstance> instances) noexcept;
+    // 식생을 지우고, 그 Actor를 actors에 담는다. Actor는 숨기지 않는다.
+    Result<void> RemoveInstances(ObjectHandle cell, uint32 block, Span<const uint32> ids,
+                                 Array<Guid>& actors) noexcept;
     // 없으면 만든다.
     Result<Edit*> FindEdit(ObjectHandle cell, uint32 block) noexcept;
     Result<void> BuildChange(const Edit& edit, FoliageBlockChange& out) const noexcept;
-    // 더한 식생마다 Actor의 번호를 정해 칸의 표에 적는다.
+    // 더한 식생 가운데 Actor가 없는 것마다 Actor의 번호를 정해 칸의 표에 적는다.
     Result<void> AssignActors(const Edit& edit) noexcept;
 
     World* world_;

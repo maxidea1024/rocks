@@ -6,6 +6,7 @@
 #include <Base/InitializerList.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Foliage/Cells/FoliageCellEditData.h>
 #include <World/SceneComponent.generated.h>
 
 namespace rocks::test::foliage_actor_tests_file {
@@ -148,7 +149,11 @@ TEST(Foliage_CellActorsFollowInstancesAndTypes) {
     CHECK(table.cell.ActorsRevision() > before && table.cell.Actors().Size() == 7);
     CHECK(table.cell.FindActor(2, 1) == Guid{} && table.cell.FindActor(2, 2) == ActorId(22));
     REQUIRE(table.cell.RemoveInstances(1, Span<const uint32>({1, 2, 3})));
-    CHECK(table.cell.RemoveUnusedTypes() == 1 && table.cell.Actors().Size() == 4);
+    FoliageCellEditData data;
+    REQUIRE(table.cell.CopyEditData(data));
+    auto removed = data.RemoveUnused();
+    CHECK(removed && removed.Value() == 1 && table.cell.SwapEditData(data));
+    CHECK(table.cell.Actors().Size() == 4 && data.actors.Size() == 4);
     CHECK(table.cell.FindActor(0, 3) == ActorId(3) && table.cell.FindActor(1, 2) == ActorId(22));
 }
 

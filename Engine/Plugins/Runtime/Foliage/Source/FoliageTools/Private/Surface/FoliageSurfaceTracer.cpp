@@ -202,8 +202,12 @@ FoliageSurfaceTracer::Trace(const FoliageSurfaceQuery& query,
         FoliageSurfaceHit hit;
         hit.surface.component = found.component;
         hit.surface.item = found.item;
-        if (!query.self.cell.IsNull() && FoliagePlantAt(foliage, hit.surface) == query.self) {
-            continue;
+        if (!query.self.cell.IsNull() || query.ignoredPlants != nullptr) {
+            const Optional<FoliageInstanceKey> plant = FoliagePlantAt(foliage, hit.surface);
+            if (plant && (*plant == query.self || (query.ignoredPlants != nullptr &&
+                                                   query.ignoredPlants->Contains(*plant)))) {
+                continue;
+            }
         }
 
         auto surface = SurfaceOf(found.component, found.actor);
@@ -279,7 +283,8 @@ Result<FoliageSurfaceHit> FoliageSurfaceTracer::Describe(const FoliageSurfaceIte
 
 Result<Vec3d> FoliageSurfaceTracer::AverageNormal(const FoliageSurfaceQuery& query,
                                                   const FoliageSurfaceHit& hit,
-                                                  const FoliageNormalSampling& sampling) noexcept {
+                                                  const FoliageNormalSampling& sampling,
+                                                  FoliageSurfaceVisitor* visitor) noexcept {
     using Out = Result<Vec3d>;
     // 자리를 1 cm로 반올림한 값이 seed다. 같은 자리를 다시 칠해도 법선이 떨리지 않는다.
     RandomStream random(
@@ -296,7 +301,7 @@ Result<Vec3d> FoliageSurfaceTracer::AverageNormal(const FoliageSurfaceQuery& que
         const Vec3d offset(distance * math::Cos(angle), distance * math::Sin(angle), 0.0);
         around.segment.start = query.segment.start + offset - reach;
         around.segment.end = query.segment.end + offset + reach;
-        auto found = Trace(around, sampling.singleComponent ? &sameComponent : nullptr);
+        auto found = Trace(around, sampling.singleComponent ? &sameComponent : visitor);
         if (!found) {
             return Out::Failure(found.Error());
         }

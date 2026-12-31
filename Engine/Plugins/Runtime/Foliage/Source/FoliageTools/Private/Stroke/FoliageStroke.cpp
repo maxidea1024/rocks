@@ -4,7 +4,6 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "FoliageCommit.h"
 #include "FoliageStrokeState.h"
 
 #include <Core/Math/MathUtility.h>
@@ -147,25 +146,15 @@ Result<bool> FoliageStroke::Finish() noexcept {
         return Out::Failure(open.Error());
     }
 
-    FoliageCommit commit;
-    auto committed = state_->edits.BuildCommit(commit);
-    if (committed && commit.changes.IsEmpty()) {
-        // 새로 만든 칸이 있으면 비어 있다. 함께 지운다.
+    auto committed = state_->edits.Commit(state_->sink);
+    if (!committed || !committed.Value()) {
+        // 바뀐 것이 없는데 새로 만든 칸이 있으면 비어 있다. 함께 지운다.
         Cancel();
-        return Out::Success(false);
-    }
-
-    if (committed) {
-        committed = CommitFoliage(state_->world, state_->sink, Move(commit));
-    }
-
-    if (!committed) {
-        Cancel();
-        return Out::Failure(committed.Error());
+        return committed;
     }
 
     state_.Reset();
-    return Out::Success(true);
+    return committed;
 }
 
 void FoliageStroke::Cancel() noexcept {

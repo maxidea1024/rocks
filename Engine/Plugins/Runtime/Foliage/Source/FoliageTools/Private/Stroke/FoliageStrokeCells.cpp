@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Cells/FoliageCellAccess.h"
 #include "FoliageStrokeState.h"
 
 #include <Foliage/Cells/FoliageCellActor.generated.h>
@@ -37,11 +38,7 @@ ObjectHandle FoliageStroke::State::LevelFor(const FoliageSurfaceHit& hit) const 
 }
 
 bool FoliageStroke::State::CanEditCell(ObjectHandle cell) noexcept {
-    auto owner = world.With<Component>(
-        cell, [](const Component& component) noexcept { return component.GetOwner(); });
-    auto level =
-        owner ? world.GetActorLevel(owner.Value()) : Result<ObjectHandle>::Failure(owner.Error());
-    return level && sink.CanEdit(world, level.Value());
+    return !EditableFoliageLevel(world, sink, cell).IsNull();
 }
 
 Result<ObjectHandle> FoliageStroke::State::CellAt(ObjectHandle level,

@@ -69,9 +69,11 @@ public:
     Result<FoliageSurfaceHit> Describe(const FoliageSurfaceItem& item) noexcept;
 
     // Trace(query)가 찾은 hit 둘레의 법선을 섞은 단위 법선이다. 같은 자리는 늘 같은 답을 준다.
+    // visitor는 hit를 찾을 때 쓴 것이다. 한 컴포넌트만 섞으면 쓰지 않는다.
     // 오류: 할당 실패.
     Result<Vec3d> AverageNormal(const FoliageSurfaceQuery& query, const FoliageSurfaceHit& hit,
-                                const FoliageNormalSampling& sampling) noexcept;
+                                const FoliageNormalSampling& sampling,
+                                FoliageSurfaceVisitor* visitor = nullptr) noexcept;
 
 private:
     // 컴포넌트를 가린 답이다.

@@ -28,6 +28,18 @@ inline void FillGrass(FoliageTypeStaticMesh& type) noexcept {
     type.density = GrassDensity;
 }
 
+// actor의 월드 자리다. 뿌리가 없으면 원점이다.
+inline Vec3d PlaceOfActor(World& world, ObjectHandle actor) noexcept {
+    ObjectHandle root;
+    Vec3d place{};
+    CHECK(world.With<Actor>(
+        actor, [&root](const Actor& value) noexcept { root = value.RootComponent(); }));
+    (void)world.With<SceneComponent>(root, [&place](const SceneComponent& value) noexcept {
+        place = value.WorldTransformOrComponents().translation;
+    });
+    return place;
+}
+
 // 기록을 모으고, 시험이 정한 곳에서 실패한다.
 class RecordingSink final : public FoliageDirectSink {
 public:
@@ -41,7 +53,8 @@ public:
 
     Result<ObjectHandle> SpawnCell(World& world, const FoliageCellKey& key) noexcept override {
         ++spawned;
-        return FoliageDirectSink::SpawnCell(world, key);
+        return canSpawnCells ? FoliageDirectSink::SpawnCell(world, key)
+                             : Result<ObjectHandle>::Failure(ErrorCode::OutOfMemory);
     }
 
     Result<void> Prepare(World&, Array<FoliageBlockChange>&& made) noexcept override {
@@ -61,6 +74,11 @@ public:
 
     Result<void> DestroyActors(World& world, Span<const ObjectHandle> actors) noexcept override {
         ++actorDestroys;
+        destroyedAt.Clear();
+        for (const ObjectHandle actor : actors) {
+            CHECK(destroyedAt.TryPushBack(PlaceOfActor(world, actor)));
+        }
+
         return canDestroyActors ? FoliageDirectSink::DestroyActors(world, actors)
                                 : Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -72,12 +90,15 @@ public:
     bool isOpen = true;
     bool canEdit = true;
     bool canPrepare = true;
+    bool canSpawnCells = true;
     bool canSpawnActors = true;
     bool canDestroyActors = true;
     int32 spawned = 0;
     int32 recorded = 0;
     int32 actorSpawns = 0;
     int32 actorDestroys = 0;
+    // 마지막 DestroyActors가 받은 Actor의 자리다.
+    Array<Vec3d> destroyedAt{FoliageAllocator()};
     Array<FoliageBlockChange> changes{FoliageAllocator()};
 };
 
