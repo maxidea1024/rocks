@@ -72,8 +72,7 @@ TextureGraphPreviews::TextureGraphPreviews(Allocator& allocator,
                                            const TextureGraphPreviewsArgs& args) noexcept
     : allocator_(allocator), args_(args),
       loader_(allocator, *args.packages, PreviewSourceTexels, args.bakery), image_(allocator),
-      pixels_(allocator), pictures_(allocator), mainPixels_(allocator), surface_(allocator),
-      captionText_(allocator) {
+      pixels_(allocator), pictures_(allocator), mainPixels_(allocator), surface_(allocator) {
 }
 
 TextureGraphPreviews::~TextureGraphPreviews() noexcept {
@@ -496,7 +495,7 @@ void TextureGraphPreviews::UpdateMain(const nodegraph::GraphReadView& view,
         ReleaseTexture(main_);
         mainPixels_.Reset();
         ShowHistogram();
-        SetCaption({});
+        SetCaption(Text());
         ShowDiagnostic(view, problem_);
         return;
     }
@@ -516,7 +515,7 @@ void TextureGraphPreviews::UpdateMain(const nodegraph::GraphReadView& view,
     if (refreshed) {
         nodegraph::GraphNodeTitle title(allocator_);
         const bool titled = nodegraph::ReadGraphNodeTitle(view, *node, allocator_, title).IsOk();
-        SetCaption(titled ? title.name.View() : StringView());
+        SetCaption(titled ? Text::FromValue(title.name.View()) : Text());
         problem_ = collected ? problem_ : outputProblem;
     }
 
@@ -656,7 +655,8 @@ void TextureGraphPreviews::ShowHistogram() noexcept {
                                          {{"Min", static_cast<double>(histogram_.minimum)},
                                           {"Max", static_cast<double>(histogram_.maximum)},
                                           {"Average", static_cast<double>(histogram_.average)}});
-    if (auto shown = ui::BindPlainLabel(*histogramLabel_, args_.shaper, text, ui::NormalFontSize);
+    if (auto shown = ui::BindPlainLabel(*histogramLabel_, args_.shaper, ui::BlankIfEmpty(text),
+                                        ui::NormalFontSize);
         !shown) {
         Log::Warning(LogEditorTextureGraph,
                      "The range of a texture preview could not be shown ({Error})",
@@ -728,15 +728,15 @@ void TextureGraphPreviews::ShowFailure(Picture& picture, const TextureGraphProbl
         ShowHistogram();
     }
 
-    const StringView message = problem.kind != TextureGraphProblemKind::None
-                                   ? texturegraph::TextureGraphProblemMessage(problem.kind)
-                                   : ErrorCodeName(error);
+    const Text reason = problem.kind != TextureGraphProblemKind::None
+                            ? Text(texturegraph::TextureGraphProblemText(problem.kind))
+                            : Text::FromValue(ErrorCodeName(error));
     if (const SharedPtr<TexturePreviewImage> element = picture.element.Lock()) {
-        element->ShowProblem(Text::FromValue(message));
+        element->ShowProblem(reason);
     }
 
     if (&picture == &main_) {
-        SetCaption(message);
+        SetCaption(reason);
     }
 }
 
@@ -747,7 +747,7 @@ void TextureGraphPreviews::ShowDiagnostic(const nodegraph::GraphReadView& view,
         return;
     }
 
-    StringView message = texturegraph::TextureGraphProblemMessage(problem.kind);
+    StringView message = texturegraph::TextureGraphProblemText(problem.kind).Source();
     if (problem.kind == TextureGraphProblemKind::MaterialNotLoaded &&
         !loader_.MaterialProblem().IsEmpty()) {
         message = loader_.MaterialProblem();
@@ -779,18 +779,15 @@ void TextureGraphPreviews::ShowDiagnostic(const nodegraph::GraphReadView& view,
     marked_ = problem;
 }
 
-void TextureGraphPreviews::SetCaption(StringView text) noexcept {
-    if (!caption_ || captionText_.View() == text) {
+void TextureGraphPreviews::SetCaption(const Text& text) noexcept {
+    if (!caption_ || (text.IsEmpty() && captionText_.IsEmpty()) || captionText_.IsIdentical(text)) {
         return;
     }
 
-    Result<void> shown = captionText_.TryAssign(text);
-    if (shown) {
-        shown =
-            ui::BindPlainLabel(*caption_, args_.shaper, Text::FromValue(text), ui::NormalFontSize);
-    }
-
-    if (!shown) {
+    captionText_ = text.Clone();
+    if (auto shown =
+            ui::BindPlainLabel(*caption_, args_.shaper, ui::BlankIfEmpty(text), ui::NormalFontSize);
+        !shown) {
         Log::Warning(LogEditorTextureGraph,
                      "The name of a texture preview could not be shown ({Error})",
                      ErrorCodeName(shown.Error()));

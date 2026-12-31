@@ -80,4 +80,5 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)다. 경
 | 31 | 2026-12-30 | 8.4절 Tryout 게임 UI의 언어(LZ5e5 — Strata ST10e3의 구현에 맞춤), 10장 시험 행 |
 | 32 | 2026-12-30 | 6.1절 공용 문구 경고를 바꾸는 기준과 부품 키로 남기는 문구 |
 | 33 | 2026-12-30 | 7.3절 엔진의 부하 시험 모듈(NetLoad)을 text-sync·text-check에서 뺌 |
+| 34 | 2026-12-31 | 6.1절 UI 모듈에 의존하지 않는 모듈의 겹친 문구, 텍스처 그래프의 문제 문구를 번역 대상으로 |
 | 8 | 2026-12-07 | LZ2 하위 단계(LZ2a–d)와 UI·Strata 세션 조율(11장), LZ2a 설계와 구현 반영: 호스트 문맥·`Application` 공급자·기본 공급자 설치 범위·`Element::ApplyTextContext`·`TextLabel::BindText`·`RefreshText`·`TextShaper::ShapeStyled`(9.2a절), 9.3절 문맥 반영은 프레임마다 보기 |
