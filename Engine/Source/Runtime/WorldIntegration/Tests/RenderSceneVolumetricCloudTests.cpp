@@ -56,7 +56,10 @@ struct CloudSwapRig {
 
         const render::SceneChangeList& changes = frame.packets[0].changes;
         changed = changes.volumetricCloudChanged;
-        cloud = changes.volumetricCloud;
+        if (changed) {
+            cloud = changes.volumetricCloud;
+        }
+
         pendingLoads = changes.pendingLoads;
         rig.connection->Commit(accepted);
         return true;
@@ -75,6 +78,7 @@ struct CloudSwapRig {
     SceneRig rig;
     RenderSceneFrame frame;
     bool changed = false;
+    // 마지막으로 보낸 구름이다. 보내지 않은 프레임에서는 그대로다.
     render::RenderVolumetricCloudDesc cloud;
     uint32 pendingLoads = 0;
 };
