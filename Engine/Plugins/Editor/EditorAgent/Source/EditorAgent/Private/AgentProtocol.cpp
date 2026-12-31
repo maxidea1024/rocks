@@ -142,7 +142,8 @@ AgentProtocol::AgentProtocol(Allocator& allocator, AgentToolHost& host) noexcept
 bool AgentProtocol::Handle(uint64 connection, StringView message,
                            StringBuilderBase& answer) noexcept {
     answer.Clear();
-    Reply reply(answer);
+    StringBuilder<1024> line(allocator_);
+    Reply reply(line);
     JsonDocument document(allocator_);
     const JsonError parsed = document.Parse(message);
     const JsonValue root = document.Root();
@@ -167,7 +168,14 @@ bool AgentProtocol::Handle(uint64 connection, StringView message,
         Dispatch(connection, request, reply);
     }
 
-    if (auto closed = reply.Close(); !closed) {
+    auto closed = reply.Close();
+    if (closed) {
+        // JsonWriter는 문서 끝에 줄바꿈을 붙인다. 줄을 나누는 것은 보내는 쪽(AgentServer::Send)이라
+        // 여기서는 뗀다. 두면 답마다 빈 줄이 하나 더 나간다.
+        closed = answer.TryAppend(line.View().SliceBytes(0, line.ByteCount() - 1));
+    }
+
+    if (!closed) {
         Log::Error(LogEditorAgent, "The answer to agent {Agent} could not be written ({Error})",
                    connection, ErrorCodeName(closed.Error()));
         return false;
