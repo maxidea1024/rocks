@@ -127,6 +127,14 @@ public sealed record ThirdPartyBinary(string Name, ThirdPartyBinaryOrigin Origin
 public sealed partial record ThirdPartyManifest
 {
     /// <summary>
+    /// 셰이더 도구인가다(Docs/Design/ShaderSystem 9절): 셰이더 컴파일 워커가 여는 <see cref="ThirdPartyFileRole.Runtime"/>이나 실행하는
+    /// <see cref="ThirdPartyFileRole.Tool"/> 파일이 어느 호스트에든 있는 binary 라이브러리다. 도구 표와 도구 참조 정책이 이 값 하나를 쓴다. 실행 파일 옆에
+    /// 복사하거나 링크만 하는 라이브러리(CEF, NVIDIA DLSS, Intel XeSS)는 출처와 상관없이 셰이더 도구가 아니다.
+    /// </summary>
+    public bool IsShaderTool => Binary is { } binary &&
+        binary.Hosts.Values.Any(host => host.Files.Any(file => file.Role is ThirdPartyFileRole.Runtime or ThirdPartyFileRole.Tool));
+
+    /// <summary>
     /// binary 호스트 키다(<c>&lt;플랫폼&gt;-&lt;아키텍처&gt;</c>, 소문자). 지원 개발 호스트는 Windows·macOS뿐이고, x64·ARM64 산출물을
     /// 섞지 않도록 아키텍처를 키에 넣는다.
     /// </summary>
