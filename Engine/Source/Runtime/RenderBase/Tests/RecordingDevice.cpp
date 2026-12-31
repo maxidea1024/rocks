@@ -25,8 +25,8 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       pacedPresents_(allocator), shaders_(allocator), bufferViews_(allocator),
       constantBuffers_(allocator), retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
-      mipCopies_(allocator), stagingUploads_(allocator), timestamps_(allocator),
-      timestampPool_(allocator) {
+      mipCopies_(allocator), stagingUploads_(allocator), lastRegionPixels_(allocator),
+      timestamps_(allocator), timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
     tickSource_.pool = &timestampPool_;
     // compute 그룹 수 한도는 D3D12와 같은 축별 65535다(SetComputeGroupLimit로 바꾼다).
@@ -138,6 +138,8 @@ Result<void> RecordingDevice::UpdateTextureRegion(TextureHandle texture, uint32 
     pendingUpload_ = true;
     lastRegion_ = region;
     lastRegionPitch_ = sourceRowPitch;
+    lastRegionPixels_.Clear();
+    (void)lastRegionPixels_.TryAppend(pixels);
     Record(Op::UpdateTextureRegion, (static_cast<uint64>(mipLevel) << 32) | pixels.Size());
     return Result<void>::Success();
 }

@@ -4,6 +4,7 @@
 #include <Platform/Clock.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/UiLaneRenderer.h>
+#include <string.h>
 
 namespace rocks::ui::detail {
 
@@ -469,6 +470,43 @@ Result<void> LaneUiRenderer::UpdateTexture(UiTextureId texture, Span<const uint8
     }
 
     // 목록이 같아도 이 텍스처를 그리는 창이 다시 제출한다(41.18절).
+    NoteTextureContentChanged(texture);
+    return Result<void>::Success();
+}
+
+Result<void> LaneUiRenderer::UpdateTextureRegion(UiTextureId texture, const UiTextureRegion& region,
+                                                 usize rowPitch,
+                                                 Span<const uint8> pixels) noexcept {
+    const TextureEntry* entry = textures_.Find(texture);
+    if (!entry) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto checked = CheckUiTextureRegion(entry->desc, region, rowPitch, pixels.Size());
+        !checked) {
+        return checked;
+    }
+
+    // 원본의 다른 부분은 넘기지 않는다: 사각형의 행만 붙여 담는다.
+    const usize rowBytes =
+        static_cast<usize>(region.width) * UiTextureBytesPerPixel(entry->desc.format);
+    auto blob = render::RenderBlob::TryAllocate(allocator_, rowBytes * region.height);
+    if (!blob) {
+        return Result<void>::Failure(blob.Error());
+    }
+
+    uint8* target = blob.Value().MutableView().Data();
+    for (uint32 row = 0; row < region.height; ++row) {
+        memcpy(target + row * rowBytes, pixels.Data() + row * rowPitch, rowBytes);
+    }
+
+    const graphics::TextureRegion2D rect{region.x, region.y, region.width, region.height};
+    if (auto updated =
+            lane_.UpdateTextureRegion(entry->handle, 0, rect, rowBytes, Move(blob.Value()));
+        !updated) {
+        return updated;
+    }
+
     NoteTextureContentChanged(texture);
     return Result<void>::Success();
 }

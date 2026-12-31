@@ -201,6 +201,11 @@ public:
     // 텍스처의 마지막으로 가져간 뒤 바뀐 사각형이다(새 텍스처는 전체). 없으면 false다.
     bool TakeDirtyRegion(uint32 index, AtlasRect& out) noexcept;
 
+    // TakeDirtyRegion이 준 사각형을 올리지 못했을 때 되돌린다(다음 TakeDirtyRegion이 그 뒤에 바뀐
+    // 것과 함께 다시 준다). 비우기(AdvanceFrame) 전에 부른다. atlas 밖 텍스처는 전체를 되돌리고,
+    // 범위 밖 번호는 무시한다.
+    void RestoreDirtyRegion(uint32 index, const AtlasRect& region) noexcept;
+
     // 다음 AdvanceFrame에서 비우게 한다(ui.font.flush_cache — UE Slate.FlushFontCache).
     void RequestFlush() noexcept;
 

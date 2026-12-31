@@ -846,6 +846,20 @@ bool GlyphCache::TakeDirtyRegion(uint32 index, AtlasRect& out) noexcept {
     return texture.page.Get() != nullptr && texture.page->TakeDirtyRegion(out);
 }
 
+void GlyphCache::RestoreDirtyRegion(uint32 index, const AtlasRect& region) noexcept {
+    platform::LockGuard guard(mutex_);
+    if (index >= textures_.Size()) {
+        return;
+    }
+
+    FontTexture& texture = textures_[index];
+    if (texture.page.Get() != nullptr) {
+        texture.page->RestoreDirtyRegion(region);
+    } else {
+        texture.dirty = true;
+    }
+}
+
 void GlyphCache::RequestFlush() noexcept {
     platform::LockGuard guard(mutex_);
     flushRequested_ = true;

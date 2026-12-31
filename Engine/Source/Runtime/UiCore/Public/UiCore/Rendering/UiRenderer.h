@@ -13,6 +13,15 @@ namespace rocks::ui {
 // 살 수 있는 소유자(MaterialBrush)가 WeakPtr로 본다. 내용은 없다.
 struct UiRendererLifetime {};
 
+// 영역 갱신의 규칙이다(UiRenderer::UpdateTextureRegion — 모든 구현이 같은 검사를 쓴다). 실패는 모두
+// InvalidArgument다:
+// - 갱신 텍스처(UiTextureUsage::Dynamic)가 아니거나 형식이 External
+// - 빈 사각형, 텍스처를 넘는 사각형
+// - 행 byte보다 작은 rowPitch, 마지막 행까지 담지 못한 pixelBytes
+ROCKS_UICORE_API Result<void> CheckUiTextureRegion(const UiTextureDesc& desc,
+                                                   const UiTextureRegion& region, usize rowPitch,
+                                                   usize pixelBytes) noexcept;
+
 // UI 렌더러 계약이다(UE FSlateRenderer, Docs/Design/UiToolkit 3.7·18.3절). 그래픽 타입이 없고 모든
 // 호출은 게임 lane 하나에서 한다(그래서 UE의 자원 critical section이 없다). UiRender가 RenderLane
 // 위에 구현하고(LaneUiRenderer), NullUiRenderer는 headless 실행·CPU 시험에 쓴다.
@@ -49,9 +58,19 @@ public:
     // InvalidArgument다.
     virtual Result<UiTextureId> CreateTexture(const UiTextureDesc& desc,
                                               Span<const uint8> pixels) noexcept = 0;
-    // 내용 전체를 바꾼다(영역 갱신은 Graphics 업로드 ring GX8 뒤). 정적 텍스처·렌더 타깃은
-    // InvalidArgument다.
+    // 내용 전체를 바꾼다. 정적 텍스처·렌더 타깃은 InvalidArgument다.
     virtual Result<void> UpdateTexture(UiTextureId texture, Span<const uint8> pixels) noexcept = 0;
+    // 사각형 region만 바꾼다(Docs/Design/UiToolkit 49.7절). pixels는 사각형 왼쪽 위 화소부터이고 행
+    // 간격은 rowPitch byte다. 그래서 큰 원본의 일부를 다시 담지 않고 넘긴다. 호출이 돌아오면
+    // pixels를 버려도 된다. 전체 갱신과 부른 순서대로 적용된다. 모르는 id는 NotFound, 나머지
+    // 실패는 CheckUiTextureRegion과 같고, 실패한 갱신은 내용을 바꾸지 않는다.
+    //
+    // 사용 예(폭 width인 R8 원본의 (x, y)부터 8 × 8):
+    //   const usize start = y * width + x;
+    //   renderer.UpdateTextureRegion(id, {x, y, 8, 8}, width,
+    //                                {source.Data() + start, source.Size() - start});
+    virtual Result<void> UpdateTextureRegion(UiTextureId texture, const UiTextureRegion& region,
+                                             usize rowPitch, Span<const uint8> pixels) noexcept = 0;
     // 렌더 타깃 크기를 바꾼다. id는 그대로이고 내용은 정해지지 않는다.
     virtual Result<void> ResizeRenderTarget(UiTextureId texture, uint32 width,
                                             uint32 height) noexcept = 0;

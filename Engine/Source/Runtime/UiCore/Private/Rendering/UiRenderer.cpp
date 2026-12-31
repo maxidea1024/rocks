@@ -2,6 +2,29 @@
 
 namespace rocks::ui {
 
+Result<void> CheckUiTextureRegion(const UiTextureDesc& desc, const UiTextureRegion& region,
+                                  usize rowPitch, usize pixelBytes) noexcept {
+    const uint32 bytesPerPixel = UiTextureBytesPerPixel(desc.format);
+    if (desc.usage != UiTextureUsage::Dynamic || bytesPerPixel == 0 || region.width == 0 ||
+        region.height == 0 || region.x > desc.width || region.width > desc.width - region.x ||
+        region.y > desc.height || region.height > desc.height - region.y) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize rowBytes = static_cast<usize>(region.width) * bytesPerPixel;
+    if (rowPitch < rowBytes || pixelBytes < rowBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 곱이 넘치지 않도록 나눗셈으로 견준다.
+    const usize fullRows = region.height - 1;
+    if (fullRows > 0 && rowPitch > (pixelBytes - rowBytes) / fullRows) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
 UiRenderer::UiRenderer(Allocator& allocator) noexcept : buffer_(allocator) {
 }
 

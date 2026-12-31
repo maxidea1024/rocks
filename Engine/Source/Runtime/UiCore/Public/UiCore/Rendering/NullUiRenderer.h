@@ -13,7 +13,12 @@ public:
         uint64 targetsDrawn = 0;
         uint64 passesDrawn = 0;
         uint64 packetsDrawn = 0;
+        // 성공한 갱신 수다(전체와 영역 모두).
         uint64 textureUpdates = 0;
+        // 그 가운데 영역 갱신(UpdateTextureRegion) 수다.
+        uint64 textureRegionUpdates = 0;
+        // 갱신한 화소의 byte 합이다(영역은 사각형 안의 화소만).
+        uint64 textureUpdateBytes = 0;
         uint64 passesSkipped = 0;
         uint64 materialUpdates = 0;
         // 그린 흐림 pass 수다(passesDrawn에도 든다 — Docs/Design/UiToolkit 45.6절 5항).
@@ -32,6 +37,8 @@ public:
     Result<UiTextureId> CreateTexture(const UiTextureDesc& desc,
                                       Span<const uint8> pixels) noexcept override;
     Result<void> UpdateTexture(UiTextureId texture, Span<const uint8> pixels) noexcept override;
+    Result<void> UpdateTextureRegion(UiTextureId texture, const UiTextureRegion& region,
+                                     usize rowPitch, Span<const uint8> pixels) noexcept override;
     Result<void> ResizeRenderTarget(UiTextureId texture, uint32 width,
                                     uint32 height) noexcept override;
     void ReleaseTexture(UiTextureId texture) noexcept override;
@@ -73,6 +80,16 @@ public:
         ++droppedTargets_;
     }
 
+    // 올바른 다음 텍스처 갱신 하나(전체 또는 영역)를 error로 실패시킨다(쓰는 쪽의 실패 시험).
+    void FailNextTextureUpdate(ErrorCode error) noexcept {
+        nextUpdateError_ = error;
+    }
+
+    // 마지막으로 성공한 영역 갱신의 사각형이다(없었으면 빈 사각형).
+    UiTextureRegion LastTextureRegion() const noexcept {
+        return lastRegion_;
+    }
+
     // 살아 있는 텍스처·창 표면 수다(누수 확인).
     usize LiveTextures() const noexcept;
     usize LiveWindowSurfaces() const noexcept;
@@ -97,7 +114,12 @@ protected:
     Result<void> ApplyHdrOutput(const UiHdrOutputSettings& settings) noexcept override;
 
 private:
+    // FailNextTextureUpdate로 정한 오류를 꺼낸다(없으면 성공).
+    Result<void> TakeUpdateFailure() noexcept;
+
     uint64 droppedTargets_ = 0;
+    ErrorCode nextUpdateError_ = ErrorCode::None;
+    UiTextureRegion lastRegion_{};
 
     // 갱신 검사에 쓰는 등록 때 수다.
     struct MaterialShape {

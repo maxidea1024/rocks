@@ -51,6 +51,8 @@ public:
     Result<UiTextureId> CreateTexture(const UiTextureDesc& desc,
                                       Span<const uint8> pixels) noexcept override;
     Result<void> UpdateTexture(UiTextureId texture, Span<const uint8> pixels) noexcept override;
+    Result<void> UpdateTextureRegion(UiTextureId texture, const UiTextureRegion& region,
+                                     usize rowPitch, Span<const uint8> pixels) noexcept override;
     Result<void> ResizeRenderTarget(UiTextureId texture, uint32 width,
                                     uint32 height) noexcept override;
     void ReleaseTexture(UiTextureId texture) noexcept override;

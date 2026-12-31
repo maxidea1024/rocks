@@ -1,3 +1,5 @@
+#include "AtlasUpload.h"
+
 #include <UiRender/VectorImageAtlas.h>
 
 #include <Base/NumericLimits.h>
@@ -126,6 +128,8 @@ struct VectorImageAtlas::State {
         UiTextureId slot{};
         bool dirty = true;
         UiTextureFormat format = UiTextureFormat::Rgba8Srgb;
+        // 전체를 한 번 올렸는지다. 텍스처는 화소 없이 만들므로 그 전에는 내용이 정해지지 않았다.
+        bool uploaded = false;
 
         bool IsStandalone() const noexcept {
             return !atlas;
@@ -737,16 +741,25 @@ Result<void> VectorImageAtlas::Upload() noexcept {
             continue;
         }
 
-        if (page.atlas) {
-            text::AtlasRect region;
-            (void)page.atlas->TakeDirtyRegion(region);
+        text::AtlasRect region{0, 0, page.width, page.height};
+        text::AtlasRect changed;
+        if (page.atlas && page.atlas->TakeDirtyRegion(changed) && page.uploaded) {
+            region = changed;
         }
 
-        if (auto updated = renderer_.UpdateTexture(page.slot, page.Pixels()); !updated) {
+        const AtlasPixels source{page.width, page.height, UiTextureBytesPerPixel(page.format),
+                                 page.Pixels()};
+        if (auto updated = UploadAtlasRegion(renderer_, page.slot, source, region); !updated) {
+            // 다음 Upload가 다시 올린다(page.dirty도 그대로다).
+            if (page.atlas) {
+                page.atlas->RestoreDirtyRegion(region);
+            }
+
             return updated;
         }
 
         page.dirty = false;
+        page.uploaded = true;
     }
 
     return Result<void>::Success();
