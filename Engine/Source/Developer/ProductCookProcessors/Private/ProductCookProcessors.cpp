@@ -316,6 +316,10 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = table.AddDerivedGenerator(processors.plumeStaticSwitch); !registered) {
+        return registered;
+    }
+
     return table.AddDerivedGenerator(processors.terrainPolyte,
                                      &TerrainPolyteGenerator::IsCookedFor);
 }

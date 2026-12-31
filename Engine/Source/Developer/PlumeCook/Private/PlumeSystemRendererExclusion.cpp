@@ -3,6 +3,7 @@
 #include "PlumeSystemRendererExclusion.h"
 
 #include "PlumeCookLog.h"
+#include "PlumeCookOutMarker.h"
 #include "PlumeReadRendererStaticState.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -63,18 +64,7 @@ Result<void> ExclusionWarn(const CookContext& context, AssetDiagnosticCode code,
 
 // 쿠킹 대상의 색인 항목에 렌더러 제외 표지가 있는가(옛 에셋은 없다).
 bool HasCookOutMarker(const CookContext& context) noexcept {
-    if (context.entry == nullptr) {
-        return false;
-    }
-
-    for (const PackageTag& tag : context.entry->tags) {
-        if (tag.key.View() == PlumeCookOutVersionTagKey &&
-            tag.value.View() == PlumeCookOutVersionValue) {
-            return true;
-        }
-    }
-
-    return false;
+    return PlumeHasCookOutMarker(context.entry);
 }
 
 StringView StaticText(const Optional<bool>& value, StringView missing) noexcept {

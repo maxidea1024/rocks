@@ -23,9 +23,11 @@ namespace {
 constexpr StringView RefreshUsage =
     "usage: plume-refresh-static-values <system path|AssetId>... [--apply]\n"
     "                                   [--project=<dir>] [--wait=<seconds>]\n"
-    "  Compile each particle system as the cook does and compare the saved static enabled\n"
-    "  values of its renderers (resolvedStaticEnabled) with the compiled values. Each value that\n"
-    "  differs prints '<system>: slot <n> renderer <n>: resolvedStaticEnabled <old> -> <new>'.\n"
+    "  Compile each particle system as the cook does and compare the saved static values of\n"
+    "  its renderers (resolvedStaticEnabled, and resolvedStaticValue of each sprite material\n"
+    "  static bool binding) with the compiled values. Each value that differs prints\n"
+    "  '<system>: slot <n> renderer <n>: resolvedStaticEnabled <old> -> <new>' or\n"
+    "  '<system>: slot <n> renderer <n> static bool <n>: resolvedStaticValue <old> -> <new>'.\n"
     "  --apply takes the project write lock, writes the compiled values and saves each changed\n"
     "  system (its cook tags are written again). Without --apply nothing changes.\n";
 
@@ -217,10 +219,17 @@ Result<void> RefreshSystem(CommandletOutput& output, EditSession& session,
 
     StringBuilder<LineBytes> text(allocator);
     for (const PlumeRendererStaticValueChange& change : changes) {
-        if (auto formatted = text.TryAppendFormat(
-                "{}: slot {} renderer {}: resolvedStaticEnabled {} -> {}\n", argument, change.slot,
-                change.renderer, StaticValueText(change.before), StaticValueText(change.after));
-            !formatted) {
+        const Result<void> formatted =
+            change.binding < 0
+                ? text.TryAppendFormat("{}: slot {} renderer {}: resolvedStaticEnabled {} -> {}\n",
+                                       argument, change.slot, change.renderer,
+                                       StaticValueText(change.before),
+                                       StaticValueText(change.after))
+                : text.TryAppendFormat(
+                      "{}: slot {} renderer {} static bool {}: resolvedStaticValue {} -> {}\n",
+                      argument, change.slot, change.renderer, change.binding,
+                      StaticValueText(change.before), StaticValueText(change.after));
+        if (!formatted) {
             return Result<void>::Failure(formatted.Error());
         }
     }

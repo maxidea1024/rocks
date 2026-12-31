@@ -30,7 +30,10 @@
 // slot << 32 | 렌더러 번호), 그 밖의 어긋남은 처리기 경고 PlumeRendererStaticValueOutdated(setting
 // = slot << 16 | 렌더러 번호), 저장 태그가 뺀다고 한 의존이 남으면 PlumeCookOutTagStale(related =
 // 그 의존), 쓰기가 뺀 객체 참조를 null로 쓰면 처리기 경고 PlumeRendererExcludedReferences(setting =
-// 수)다. 메시지 문구는 영어 로그로 남는다.
+// 수)다. 남은 Sprite 렌더러의 static bool binding은 파생 instance(PlumeStaticSwitchMaterial —
+// 10.19.5절)로 material을 바꾼다: 변수 모드 저장 칸이 컴파일 값과 다르면
+// PlumeRendererStaticValueStale(detail = slot << 32 | 렌더러 번호), 저장 태그가 선언하지 않은
+// 레시피면 MissingDependency(related = 파생 id)다. 메시지 문구는 영어 로그로 남는다.
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
 //   PlumeSystemCookProcessor plumeCook(allocator);
@@ -45,11 +48,12 @@ namespace rocks {
 // 이미터 의존으로 다시 컴파일 — 09.10-Pu8dPortRuntime.ko.md 9.10.8절, 5: PU8f5 포트 속성 읽기로
 // 다듬기를 막아 다시 컴파일 — 09.16-Pu8f5ParticleRead.ko.md 9.16.6절, 6: PU8g3a 포트 로드 의존
 // portLoadDependencies — 09.20-Pu8g3StaticMeshPort.ko.md 9.20.4절, 7: PU6d2 렌더러 쿠킹 제외 —
-// 10.19-Pu6dMaterialContract.ko.md 10.19.4절). 출력 배치가 바뀌면 버전을
+// 10.19-Pu6dMaterialContract.ko.md 10.19.4절, 8: PU6d3 static bool 머티리얼 교체 — 같은 파일
+// 10.19.5절). 출력 배치가 바뀌면 버전을
 // 올린다(컴파일러·형식 버전은 설정 키가 담는다 — PlumeSystemCookVersions).
 inline constexpr NuggetProcessorId PlumeSystemCookProcessorId{
     Guid{0x524f434b504c5359ull, 0x0000000000000001ull},
-    Guid{0x524f434b504c5356ull, 0x0000000000000007ull}};
+    Guid{0x524f434b504c5356ull, 0x0000000000000008ull}};
 
 class ROCKS_PLUMECOOK_API PlumeSystemCookProcessor final : public CookProcessor {
 public:

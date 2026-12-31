@@ -3,8 +3,10 @@
 #include <AssetRuntime/OutermostPackage.h>
 #include <AssetRuntime/PackageHardDependencies.h>
 #include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -13,6 +15,7 @@
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
 #include <Plume/PlumeRendererProperties.generated.h>
+#include <Plume/PlumeRendererMaterialParameters.h>
 #include <Plume/PlumeRendererProperties.h>
 #include <Plume/PlumeScript.generated.h>
 #include <Plume/PlumeScript.h>
@@ -24,6 +27,8 @@
 #include <Plume/PlumeSystem.h>
 #include <Plume/PlumeSystemRenderers.h>
 #include <PlumeSchema/PlumeCookOutTags.h>
+#include <PlumeSchema/PlumeSavedStaticSwitches.h>
+#include <PlumeSchema/PlumeStaticSwitchRecipe.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallNodeProperties.h>
@@ -36,6 +41,8 @@ namespace rocks {
 namespace {
 
 #if ROCKS_WITH_EDITOR_DATA
+constexpr LogCategory LogPlumeAssetHooks{"Plume"};
+
 // handle의 T 값을 빌려 function(const T&)을 부른다.
 template <class T, class Function>
 Result<void> WithValue(const AssetTypeHookContext& context, ObjectHandle handle,
@@ -330,6 +337,65 @@ Result<void> AddDroppedAssets(AssetTagSink& sink, StringView key, Span<const Ass
     return Result<void>::Success();
 }
 
+// 쿠킹에 남는 Sprite 렌더러의 static bool 머티리얼 레시피를 낸다(Docs/Design/Plume/10-Renderers/
+// 10.19-Pu6dMaterialContract.ko.md 10.19.5절 "선언"): material이 비지 않았고 User binding이 없고
+// 저장 값 목록이 비지 않을 때만이다. 같은 레시피는 sink가 하나로 합친다. 레시피에 쓸 수 없는
+// 이름이면 Error 로그 뒤 InvalidArgument로 저장을 거부한다.
+Result<void> DeclareStaticSwitchMaterial(const AssetTypeHookContext& context, AssetTagSink& sink,
+                                         const PlumeSystemRendererEntry& entry,
+                                         const PlumeSpriteRendererProperties& sprite) noexcept {
+    const ObjectHandle material = sprite.material.Handle();
+    const PlumeRendererMaterialParameters& parameters = sprite.materialParameters;
+    if (material.IsNull() || !sprite.materialUserParamBinding.name.IsNone() ||
+        parameters.staticBoolParameters.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    NamePool* names = context.registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SystemAllocator scratch;
+    Array<PlumeStaticSwitchValue> values(scratch);
+    usize bad = 0;
+    if (auto made = PlumeCollectSavedStaticSwitches(*names, parameters.staticBoolParameters.View(),
+                                                    values, &bad);
+        !made) {
+        if (made.Error() == ErrorCode::InvalidArgument) {
+            Log::Error(LogPlumeAssetHooks,
+                       "Plume system {Asset}: renderer {Renderer} of slot {Slot} has a static bool "
+                       "binding {Binding} whose material parameter name cannot be used (';', '=', "
+                       "'|', control characters and invalid UTF-8 are not allowed)",
+                       context.asset, entry.renderer, entry.slot, bad);
+        }
+
+        return made;
+    }
+
+    if (values.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto source = OutermostPackageId(context.registry, context.access, material);
+    if (!source) {
+        return Result<void>::Failure(source.Error());
+    }
+
+    if (source.Value().IsNull() || source.Value() == context.asset) {
+        return Result<void>::Success();
+    }
+
+    String value(scratch);
+    if (auto encoded = EncodePlumeStaticSwitchRecipe(material::PlumeSpriteVertexInputName,
+                                                     values.View(), value);
+        !encoded) {
+        return encoded;
+    }
+
+    return sink.AddDerivedAsset({PlumeStaticSwitchGeneratorName, source.Value(), value.View()});
+}
+
 // 렌더러 쿠킹 제외 판정에 쓰는 렌더러 값이다.
 struct SystemTagRenderer {
     ObjectHandle handle{};
@@ -372,7 +438,12 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
                 renderer.staticFalse = !properties.enabledBinding.rootName.IsEmpty() &&
                                        properties.resolvedStaticEnabled.HasValue() &&
                                        !properties.resolvedStaticEnabled.Value();
-                return Result<void>::Success();
+                // 레시피는 프로파일 설정이 참인 쪽(조건 2 렌더러가 빠지는 쪽)으로만 낸다(PUD449).
+                if (!renderer.enabled || renderer.staticFalse || !renderer.sprite) {
+                    return Result<void>::Success();
+                }
+
+                return DeclareStaticSwitchMaterial(context, sink, entry, *properties.AsSprite());
             });
         if (!read) {
             return read;
@@ -407,9 +478,9 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
         }
 
         Array<AssetId> all(scratch);
-        if (auto collected = CollectPackageHardDependencies(
-                scratch, context.registry, context.access, package.Value(), PackageKind::Cooked,
-                {}, all);
+        if (auto collected =
+                CollectPackageHardDependencies(scratch, context.registry, context.access,
+                                               package.Value(), PackageKind::Cooked, {}, all);
             !collected) {
             return collected;
         }
@@ -417,8 +488,8 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
         Array<AssetId> kept(scratch);
         if (!disabled.IsEmpty()) {
             if (auto collected = CollectPackageHardDependencies(
-                    scratch, context.registry, context.access, package.Value(),
-                    PackageKind::Cooked, disabled.View(), kept);
+                    scratch, context.registry, context.access, package.Value(), PackageKind::Cooked,
+                    disabled.View(), kept);
                 !collected) {
                 return collected;
             }

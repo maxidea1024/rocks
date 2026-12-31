@@ -51,6 +51,7 @@
 #include "PlumeMeshLodCook.h"
 #include "PlumeNoStoreCompileCache.h"
 #include "PlumeNuggetCompileCache.h"
+#include "PlumeStaticSwitchCook.h"
 #include "PlumeSystemRendererExclusion.h"
 
 // PlumeSystem 쿠킹 처리기다(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md
@@ -1340,6 +1341,15 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return collected;
     }
 
+    // 남은 Sprite 렌더러의 static bool 머티리얼(10.19.5절 — 파생 instance를 연다). 교환은 다른
+    // 교환 뒤에 하고 가장 먼저 되돌린다(실패 길은 소멸자가 되돌린다).
+    PlumeStaticSwitchCook switches(allocator);
+    if (auto collected = switches.Collect(context, system, compiledData, exclusion.Excluded());
+        !collected) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return collected;
+    }
+
     // 10) 형식 byte·cutout·LOD 값·portObjects를 교환해 쓰고, 성공·실패 모두 역순으로 다시 교환한다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     auto added = bulk.Add(format.View());
@@ -1385,6 +1395,17 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return SystemCookFail(context, AssetDiagnosticCode::None, exchanged.Error());
     }
 
+    if (auto exchanged = switches.Exchange(context); !exchanged) {
+        auto loadsRestored = SwapSystemLoadDependencies(registry, access, system, heldLoads);
+        auto portsRestored = SwapSystemPortObjects(registry, access, system, heldPorts);
+        (void)loadsRestored;
+        (void)lods.Restore(context);
+        (void)cutouts.Restore(context);
+        (void)SwapSystemCompiled(registry, access, system, held);
+        SystemCookReleasePorts(registry, access, system, portsRestored.IsOk(), portObjects);
+        return exchanged;
+    }
+
     CookContext write = context;
     write.bulkSource = &bulk;
     write.excludedObjects = exclusion.Excluded();
@@ -1409,6 +1430,7 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
 
     // 역순으로 모두 되돌린 뒤 사본을 놓는다. 되돌리기 실패는 에디터 객체에 쿠킹 값이 남은 것이라
     // 쓰기 오류보다 먼저 알린다.
+    auto switchesRestored = switches.Restore(context);
     auto loadsRestored = SwapSystemLoadDependencies(registry, access, system, heldLoads);
     auto portsRestored = SwapSystemPortObjects(registry, access, system, heldPorts);
     auto lodsRestored = lods.Restore(context);
@@ -1418,6 +1440,10 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
     SystemCookReleasePorts(registry, access, system, portsRestored.IsOk(), portObjects);
     if (!renderersRestored) {
         return renderersRestored;
+    }
+
+    if (!switchesRestored) {
+        return switchesRestored;
     }
 
     if (!compiledRestored) {
