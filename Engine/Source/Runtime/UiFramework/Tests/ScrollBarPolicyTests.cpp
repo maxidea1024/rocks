@@ -129,6 +129,67 @@ TEST(UiFramework_ScrollBarReserveShrinksContentAndOverlayDoesNot) {
     fits.app.Shutdown();
 }
 
+namespace {
+
+// 폭에 따라 높이가 달라지는 내용이다(접히는 글). 원하는 크기는 앞 배치의 폭을 따른다.
+class FoldingContent final : public Element {
+    ROCKS_UI_ELEMENT(FoldingContent, Element)
+
+public:
+    explicit FoldingContent(Allocator& allocator, float area) noexcept
+        : Element(allocator), area_(area), shown_(10) {
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return {shown_, area_ / shown_};
+    }
+
+    Vec2 MeasureForWidth(float width) noexcept override {
+        ++measures;
+        return {width, area_ / width};
+    }
+
+    Result<void> Arrange(const Geometry& geometry) noexcept override {
+        shown_ = geometry.size.x;
+        return Element::Arrange(geometry);
+    }
+
+    int32 measures = 0;
+
+private:
+    float area_;
+    float shown_;
+};
+
+} // namespace
+
+// 처음 보이는 프레임에도 놓일 폭에서의 높이로 넘침을 정한다. 앞 폭(여기서는 10)의 높이로 정하면
+// 없는 막대가 한 프레임 보인다.
+TEST(UiFramework_ScrollViewMeasuresItsContentAtTheWidthItGets) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    Vec2 shown;
+    const auto show = [&](float area) noexcept {
+        auto scroll = SharedPtr<ScrollView>::TryMake(allocator, allocator);
+        auto content = SharedPtr<FoldingContent>::TryMake(allocator, allocator, area);
+        REQUIRE(scroll && content && scroll.Value()->TryAddChild(content.Value()));
+        app.SetRoot(scroll.Value());
+        REQUIRE(app.UpdatePaintCache(Geometry::Root(PolicyView, {}), 1));
+        shown = content.Value()->GetGeometry().size;
+    };
+    // 폭 100에서 40이라 맞는다. 막대도 막대 칸도 없다.
+    show(4000);
+    CHECK(shown == PolicyView);
+    // 폭 100에서 60이라 넘친다. 막대 칸을 뺀 폭으로 다시 잰다.
+    const float narrow = PolicyView.x - ReserveExtent();
+    show(6000);
+    CHECK(shown == Vec2(narrow, 6000 / narrow));
+    // 폭 100에서는 맞고 막대 칸을 빼면 넘치는 내용은 막대 없이 둔다.
+    show(4900);
+    CHECK(shown == PolicyView);
+    app.Shutdown();
+}
+
 TEST(UiFramework_HideWhenNotInUseFadesAfterScrollingAndReleasesItsTimer) {
     SystemAllocator allocator;
     PolicyBench bench(allocator);

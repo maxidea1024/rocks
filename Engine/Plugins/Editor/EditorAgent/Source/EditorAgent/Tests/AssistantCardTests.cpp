@@ -408,8 +408,6 @@ struct RequestScene {
         CHECK(card->Prepass(1));
         const float height = card->MeasureForWidth(Width).y;
         CHECK(app.UpdatePaintCache(ui::Geometry::Root({Width, height}, {}), 1));
-        // 스크롤 칸은 배치에서 잰 폭으로 한 번 더 놓인다.
-        CHECK(app.UpdatePaintCache(ui::Geometry::Root({Width, height}, {}), 1));
         return height;
     }
 
