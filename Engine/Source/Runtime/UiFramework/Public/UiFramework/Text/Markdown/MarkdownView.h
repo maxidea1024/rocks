@@ -173,7 +173,8 @@ private:
     void ArrangeTableFooter(usize index, Vec2 origin) noexcept;
     // 글 블록 RichText를 로컬 원점·크기로 놓는다(원점 기록, 실패는 경고 로그).
     void ArrangeBlockText(usize index, Vec2 origin, Vec2 size) noexcept;
-    float SpacingBefore(usize index, usize& lastItem) const noexcept;
+    // 흐름 블록 index가 앞의 흐름 블록 previous와 떨어질 간격이다.
+    float SpacingBefore(usize index, usize previous) const noexcept;
     usize NearestListItem(usize index) const noexcept;
     Result<void> PaintMarker(PaintList& list, int32 layer, usize index) const noexcept;
     bool HandleLink(const RichTextLink& link) noexcept;

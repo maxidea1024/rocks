@@ -1,5 +1,6 @@
 #include "AgentValueWriter.h"
 
+#include "AgentFieldNames.h"
 #include "AgentStructMembers.h"
 
 #include <Core/Containers/Array.h>
@@ -94,6 +95,13 @@ bool AgentValueWriter::WriteAt(const Target& target, JsonValue value,
     const auto resolved = reflection_text::ResolveTextPath(context, *target.type, target.path,
                                                            TextSource::Assignment(0), path);
     if (!resolved || !resolved.Value()) {
+        if (diagnostics.Count() != 0 &&
+            diagnostics.Get(0).code == reflection_text::TextDiagnosticCode::UnknownProperty) {
+            static_cast<void>(why.TryAppendFormat("{}: no such field. ", target.path));
+            AgentFieldNames(allocator_, world_).Explain(target.object, target.path, why);
+            return false;
+        }
+
         WriteDiagnostic(diagnostics, target.path,
                         resolved ? ErrorCode::InvalidArgument : resolved.Error(), why);
         return false;

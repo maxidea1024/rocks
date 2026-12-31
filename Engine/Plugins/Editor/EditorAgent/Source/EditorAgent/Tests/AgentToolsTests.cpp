@@ -231,12 +231,22 @@ TEST(AgentTools_FailedEditChangesNothing) {
     CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp","as":"a"},)"
                              R"({"id":"a","values":{"nothing":1}}]})") == AgentCallStatus::Failed);
     CHECK(scene.Says("ops[1] failed"));
+    // 없는 필드면 있는 이름을 알려 준다.
+    CHECK(scene.Says("nothing: no such field. SaveActor has "));
+    CHECK(scene.Says("label, folderId, runtimeGrid"));
+    CHECK(!scene.Says("score"));
     CHECK(scene.ActorNamed("Lamp").IsNull());
     CHECK(!scene.level.levels->Document()->History().CanUndo().allowed);
 
     CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveAct"}]})") ==
           AgentCallStatus::Failed);
     CHECK(scene.Says("Similar: SaveActor"));
+
+    // 비슷한 이름이 있으면 그것만 알려 준다.
+    CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp",)"
+                             R"("values":{"grid":1}}]})") == AgentCallStatus::Failed);
+    CHECK(scene.Says("grid: no such field. Similar: runtimeGrid (SaveActor)"));
+    CHECK(!scene.Says("folderId"));
 
     // 인스펙터에서 고칠 수 없는 필드(Edit 지정자가 없는 필드)는 에이전트도 고치지 못한다.
     CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp",)"

@@ -27,16 +27,17 @@ constexpr float TextBoxRadius = 6.0f;
 constexpr Vec4 TextBoxPadding{10, 6, 10, 6};
 constexpr float DoneShade = 0.6f;
 constexpr float GlassBlur = 8.0f;
-constexpr float GlassEdge = 8.0f;
-constexpr float GlassThickness = 6.0f;
-constexpr float GlassSaturation = 1.2f;
-constexpr float GlassTint = 0.72f;
-constexpr float GlassRim = 0.35f;
-constexpr float GlassRimBack = 0.15f;
-constexpr float GlassRimWidth = 1.0f;
-// 뒤의 밝기를 이만큼으로 낮춘다. 바탕이 밝을수록 더 낮춰야 글과의 대비가 남는다.
-constexpr float PanelGlassBrightness = 0.5f;
-constexpr float MenuGlassBrightness = 0.3f;
+constexpr float GlassEdge = 12.0f;
+constexpr float GlassThickness = 13.0f;
+constexpr float GlassSaturation = 1.4f;
+constexpr float GlassTint = 0.45f;
+constexpr float GlassRim = 0.5f;
+constexpr float GlassRimBack = 0.2f;
+constexpr float GlassRimWidth = 1.5f;
+// 뒤가 이보다 밝아지지 않게 누른다. 흰 화면 위에서도 글이 읽히고, 어두운 뷰포트 위에서는 뒤가
+// 그대로 비친다. 바탕이 밝은 메뉴는 더 누른다.
+constexpr float PanelGlassLimit = 0.34f;
+constexpr float MenuGlassLimit = 0.3f;
 
 } // namespace
 
@@ -86,7 +87,8 @@ ui::GlassStyle AssistantStyle::PanelGlass() noexcept {
     style.thickness = GlassThickness;
     style.dispersion = 0;
     style.saturation = GlassSaturation;
-    style.brightness = PanelGlassBrightness;
+    style.brightness = 1;
+    style.highlightLimit = PanelGlassLimit;
     style.tint = {0, 0, 0, GlassTint};
     // 외곽선의 둥근 모서리와 겹치도록 원호 그대로다.
     style.cornerSmoothing = 0;
@@ -98,7 +100,7 @@ ui::GlassStyle AssistantStyle::PanelGlass() noexcept {
 
 ui::GlassStyle AssistantStyle::MenuGlass() noexcept {
     ui::GlassStyle style = PanelGlass();
-    style.brightness = MenuGlassBrightness;
+    style.highlightLimit = MenuGlassLimit;
     return style;
 }
 

@@ -41,10 +41,10 @@ TEST(AssistantLayout_KeepsEverythingInALowWindow) {
         for (const float width : {320.0f, 480.0f, 1000.0f}) {
             const Vec2 size{width, height};
             const auto columns = AssistantLayout::ReadColumns(size, false);
-            const float lines =
-                static_cast<float>(AssistantLayout::InputLines(height, OneLine, Line));
-            for (const float composer : {OneLine, OneLine + Line * (lines - 1)}) {
-                for (const float floats : {0.0f, 60.0f, 200.0f, 1200.0f}) {
+            for (const float floats : {0.0f, 60.0f, 200.0f, 1200.0f}) {
+                const float lines = static_cast<float>(
+                    AssistantLayout::InputLines(height, OneLine, Line, floats > 0));
+                for (const float composer : {OneLine, OneLine + Line * (lines - 1)}) {
                     for (const bool fresh : {false, true}) {
                         for (const bool glass : {false, true}) {
                             AssistantLayout::Heights heights = Bare(composer);
@@ -103,8 +103,9 @@ TEST(AssistantLayout_LimitsTheCard) {
     CHECK(low == 440 - 42.0f - 96 - 9 - OneLine - 10 - 18);
     CHECK(AssistantLayout::CardRoom(440, OneLine, 50) == low - 60);
     CHECK(AssistantLayout::CardRoom(200, OneLine, 0) == 0);
-    CHECK(AssistantLayout::InputLines(900, OneLine, Line) == 8);
-    CHECK(AssistantLayout::InputLines(300, OneLine, Line) == 3);
+    CHECK(AssistantLayout::InputLines(900, OneLine, Line, true) == 8);
+    CHECK(AssistantLayout::InputLines(300, OneLine, Line, false) == 3);
+    CHECK(AssistantLayout::InputLines(300, OneLine, Line, true) == 1);
 }
 
 // @ 목록은 다 들어가는 위에, 아니면 넓은 쪽에 놓이고, 자리가 없으면 줄이 0이다.

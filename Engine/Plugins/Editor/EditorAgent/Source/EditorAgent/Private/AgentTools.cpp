@@ -1,5 +1,6 @@
 #include "AgentTools.h"
 
+#include "AgentFieldNames.h"
 #include "AgentLevelEdit.h"
 #include "AgentLevelEditSummary.h"
 #include "AgentObjectText.h"
@@ -818,7 +819,9 @@ bool AgentTools::Get(const AgentCall& call, StringBuilderBase& out) noexcept {
             }
 
             if (!written) {
-                static_cast<void>(out.TryAppendFormat(" {} (no such field)\n", path));
+                static_cast<void>(out.TryAppendFormat(" {} (no such field). ", path));
+                AgentFieldNames(allocator_, world).Explain(object, path, out);
+                static_cast<void>(out.TryAppend("\n"));
             }
         }
     }

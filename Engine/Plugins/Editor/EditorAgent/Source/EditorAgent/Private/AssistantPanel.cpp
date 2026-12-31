@@ -624,17 +624,19 @@ bool AssistantPanel::Covers() const noexcept {
 }
 
 AssistantLayout::Heights AssistantPanel::MeasureHeights(Vec2 size, float column) noexcept {
-    const auto measure = [column](ui::Element& element) noexcept {
-        return element.GetVisibility() != ui::Visibility::Collapsed
-                   ? element.MeasureForWidth(column).y
-                   : 0.0f;
+    const auto isShown = [](const ui::Element& element) noexcept {
+        return element.GetVisibility() != ui::Visibility::Collapsed;
+    };
+    const auto measure = [&](ui::Element& element) noexcept {
+        return isShown(element) ? element.MeasureForWidth(column).y : 0.0f;
     };
     AssistantInput& input = composer_->Input();
     const float line = input.LineHeight();
     // 창이 낮으면 입력 칸이 덜 커진다. 한 줄일 때의 높이에서 센다.
     input.SetMaxLines(1);
     const float oneLine = composer_->MeasureForWidth(column).y;
-    input.SetMaxLines(AssistantLayout::InputLines(size.y, oneLine, line));
+    const bool hasFloats = isShown(*setup_) || isShown(*asks_) || isShown(*waiting_);
+    input.SetMaxLines(AssistantLayout::InputLines(size.y, oneLine, line, hasFloats));
 
     AssistantLayout::Heights heights;
     heights.fresh = fresh_;

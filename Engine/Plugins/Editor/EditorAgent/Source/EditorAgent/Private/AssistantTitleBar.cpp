@@ -18,6 +18,7 @@ constexpr float ToggleSize = 28.0f;
 constexpr float TitleLeft = 52.0f;
 constexpr float EndMargin = 11.0f;
 constexpr float Gap = 8.0f;
+constexpr float GroundBleed = 2.0f;
 
 } // namespace
 
@@ -81,7 +82,9 @@ Result<void> AssistantTitleBar::Arrange(const ui::Geometry& geometry) noexcept {
                              geometry.MakeChild(room, {1, 0, 0, 1, at.x, at.y}, {}, {}))
                        : Result<void>::Success();
     };
-    Result<void> placed = place(ground_, {}, size);
+    // 유리는 뒤로 지나가는 대화를 덮는다. 창의 자리가 픽셀에 맞지 않아도 위 끝의 한 줄이 비치지
+    // 않게 위로 더 덮는다. 넘친 것은 창이 자른다.
+    Result<void> placed = place(ground_, {0, -GroundBleed}, {size.x, size.y + GroundBleed});
     if (placed) {
         placed = place(toggle_, {ToggleLeft, math::Round((size.y - ToggleSize) * 0.5f)},
                        {ToggleSize, ToggleSize});

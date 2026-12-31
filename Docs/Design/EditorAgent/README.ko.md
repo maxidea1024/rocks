@@ -119,6 +119,7 @@ AssistantPanel ── AgentChatLibrary ── AgentChatSession ── AgentChat 
 | `AgentChanges` | 레벨에서 바뀐 것을 순번과 함께 512개까지 기억한다 |
 | `AgentObjectIds`, `AgentObjectIdStore` | 객체 번호를 준다. undo로 되살아나거나 다시 연 레벨의 Actor는 옛 번호를 그대로 쓴다. 다시 켠 뒤에도 같다(2.8.1절) |
 | `AgentLevelEdit`, `AgentValueWriter`, `AgentValueReader` | 편집을 에디터 명령으로 바꾸고 값을 읽고 쓴다 |
+| `AgentFieldNames` | 없는 필드를 부르면 비슷한 이름이나 고칠 수 있는 필드의 이름을 알려 준다. 에이전트가 타입을 다시 물을 일이 줄어든다 |
 | `EditorAgentService` | 셸 프레임마다 위의 것을 돌린다 |
 
 도구는 모두 게임 스레드에서 차례로 돈다. 다른 스레드는 글을 나르기만 한다.

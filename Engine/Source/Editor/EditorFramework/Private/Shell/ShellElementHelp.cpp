@@ -14,18 +14,22 @@ namespace {
 constexpr uint32 HelpUser = 0;
 // 품은 것의 이름은 가까운 몇이면 자리를 안다.
 constexpr usize MaxOwners = 6;
-// 이보다 긴 이름은 자식 글자를 모두 이은 것이다(목록이나 패널 전체) — 이름이 아니다.
+// 이보다 긴 이름은 이름이 아니다.
 constexpr usize MaxNameBytes = 200;
+// 스스로 정하지 않은 이름은 자식 글자를 모두 이은 것이다. 이보다 길면 목록이나 글 전체라 이름으로
+// 쓰지 않고, 이름이 있는 바깥 요소를 찾는다.
+constexpr usize MaxJoinedNameBytes = 80;
 
 // element의 이름을 읽는다. 스스로 정한 이름만 읽을지는 ownOnly다.
 Result<void> ReadName(const ui::Element& element, bool ownOnly, String& out) noexcept {
     out.Clear();
-    if (ownOnly && !element.HasOwnAccessibleText()) {
+    const bool own = element.HasOwnAccessibleText();
+    if (ownOnly && !own) {
         return Result<void>::Success();
     }
 
     auto read = element.GetAccessibleText(out);
-    if (read && out.ByteCount() > MaxNameBytes) {
+    if (read && out.ByteCount() > (own ? MaxNameBytes : MaxJoinedNameBytes)) {
         out.Clear();
     }
 

@@ -34,14 +34,27 @@ float Luminance(LinearColor linear) noexcept {
     return linear.r * 0.2126f + linear.g * 0.7152f + linear.b * 0.0722f;
 }
 
+// 밝은 배경을 누르는 배율이다(ui::GlassHighlightScale과 같은 식).
+float HighlightScale(float r, float g, float b, float limit) noexcept {
+    const auto square = [](float value) noexcept { return value > 0 ? value * value : 0.0f; };
+    const float level = platform::PlatformMath::Sqrt(Luminance({square(r), square(g), square(b)}));
+    return platform::PlatformMath::Pow(1 + platform::PlatformMath::Pow(level / limit, 3.0f),
+                                       -1.0f / 3.0f);
+}
+
 // 유리 셰이더가 에디터 화면(sRGB 값)에서 내는 색이다. 가장자리의 반사는 글이 놓이지 않는 자리라
 // 뺀다.
 LinearColor SeenThrough(const ui::GlassStyle& glass, LinearColor fill,
                         LinearColor behind) noexcept {
     const float luma =
         Encode(behind.r) * 0.2126f + Encode(behind.g) * 0.7152f + Encode(behind.b) * 0.0722f;
+    const auto shownOf = [&](float back) noexcept {
+        return (luma + (Encode(back) - luma) * glass.saturation) * glass.brightness;
+    };
+    const float scale = HighlightScale(shownOf(behind.r), shownOf(behind.g), shownOf(behind.b),
+                                       glass.highlightLimit);
     const auto channel = [&](float back, float tint) noexcept {
-        const float shown = (luma + (Encode(back) - luma) * glass.saturation) * glass.brightness;
+        const float shown = shownOf(back) * scale;
         const float mixed = shown + (Encode(tint) - shown) * glass.tint.a;
         return Decode(math::Clamp(mixed, 0.0f, 1.0f));
     };
@@ -68,8 +81,8 @@ using namespace assistant_glass_tests_file;
 TEST(AssistantGlass_KeepsTheTextReadable) {
     const ui::ThemeColors theme;
     const LinearColor text = theme.Get(ui::ThemeSlot::Foreground);
-    const LinearColor behinds[] = {{1, 1, 1, 1}, {1, 1, 0, 1}, {0, 1, 0, 1},
-                                   {0, 1, 1, 1}, {1, 0, 0, 1}, {0, 0, 0, 1}};
+    const LinearColor behinds[] = {{1, 1, 1, 1}, {1, 1, 0, 1}, {0, 1, 0, 1}, {0, 1, 1, 1},
+                                   {1, 0, 0, 1}, {0, 0, 1, 1}, {1, 0, 1, 1}, {0, 0, 0, 1}};
     for (const LinearColor& behind : behinds) {
         const LinearColor panel = theme.Get(ui::ThemeSlot::Panel);
         const LinearColor menu = theme.Get(ui::ThemeSlot::Dropdown);
@@ -84,6 +97,19 @@ TEST(AssistantGlass_KeepsTheTextReadable) {
         const LinearColor list = SeenThrough(AssistantStyle::MenuGlass(), menu, behind);
         CHECK(Contrast(Dimmed(text, list), list) >= MinDimContrast);
     }
+}
+
+// 어두운 뷰포트 위에서도 유리다: 뒤의 밝고 어두운 차이가 판에 남는다. 판을 고르게 칠한 것과
+// 구별되지 않으면 유리를 고른 뜻이 없다.
+TEST(AssistantGlass_ShowsWhatIsBehindInTheDark) {
+    constexpr float MinDifference = 0.06f;
+    const LinearColor fill = ui::ThemeColors().Get(ui::ThemeSlot::Panel);
+    const auto seen = [&](float encoded) noexcept {
+        const float back = Decode(encoded);
+        return Encode(SeenThrough(AssistantStyle::PanelGlass(), fill, {back, back, back, 1}).g);
+    };
+    CHECK(seen(0.22f) - seen(0.06f) >= MinDifference);
+    CHECK(seen(0.4f) - seen(0.22f) >= MinDifference / 2);
 }
 
 // 메뉴와 떠 있는 상자는 고른 모양이다. 되돌리면 단색이다.

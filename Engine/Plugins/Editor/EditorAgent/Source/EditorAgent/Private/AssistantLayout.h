@@ -28,6 +28,7 @@ struct AssistantLayout {
     static constexpr float LeastFloats = 140.0f;
     // 허락 카드가 대화 칸에서 차지하는 최대 몫이다.
     static constexpr float CardShare = 0.6f;
+    // 창이 낮아도 입력 칸이 커질 수 있는 줄 수다. 위에 뜬 것이 있으면 한 줄까지 내준다.
     static constexpr usize LeastInputLines = 3;
 
     // 폭으로 정해지는 것이다.
@@ -59,8 +60,9 @@ struct AssistantLayout {
     };
 
     static Columns ReadColumns(Vec2 size, bool showsChats) noexcept;
-    // 입력 칸이 커질 수 있는 줄 수다. oneLine은 글이 한 줄일 때 입력 칸의 높이다.
-    static usize InputLines(float height, float oneLine, float line) noexcept;
+    // 입력 칸이 커질 수 있는 줄 수다. oneLine은 글이 한 줄일 때 입력 칸의 높이다. 위에 뜬 것이
+    // 있으면 그 자리를 남긴다 — 긴 글을 쓰는 중에 허락을 물어도 대화가 보인다.
+    static usize InputLines(float height, float oneLine, float line, bool hasFloats) noexcept;
     // 허락 카드가 쓸 수 있는 높이다. others는 함께 뜬 다른 것들의 높이다.
     static float CardRoom(float height, float composer, float others) noexcept;
 

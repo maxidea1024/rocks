@@ -55,12 +55,14 @@ AssistantLayout::Columns AssistantLayout::ReadColumns(Vec2 size, bool showsChats
     return columns;
 }
 
-usize AssistantLayout::InputLines(float height, float oneLine, float line) noexcept {
-    const float room = height - Top - ChatGap - Margin - LeastChat - oneLine;
+usize AssistantLayout::InputLines(float height, float oneLine, float line,
+                                  bool hasFloats) noexcept {
+    const float room = height - Top - ChatGap - Margin - LeastChat - oneLine -
+                       (hasFloats ? LeastFloats + FloatGap : 0.0f);
     const float more = line > 0 && room > 0 ? math::Floor(room / line) : 0.0f;
     const usize lines =
         1 + static_cast<usize>(math::Min(more, static_cast<float>(AssistantStyle::ComposerLines)));
-    return math::Clamp(lines, LeastInputLines, AssistantStyle::ComposerLines);
+    return math::Clamp(lines, hasFloats ? 1 : LeastInputLines, AssistantStyle::ComposerLines);
 }
 
 float AssistantLayout::CardRoom(float height, float composer, float others) noexcept {

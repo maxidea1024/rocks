@@ -152,6 +152,28 @@ TEST(UiFramework_MarkdownTableFooterFollowsTheTable) {
     CHECK(bench.Bounds(end).min.y == top + 16 + style.blockSpacing);
 }
 
+// 빽빽한 목록은 앞 문단에 붙지만, 바탕이나 선이 있는 표·코드 뒤에서는 블록 간격만큼 떨어진다.
+TEST(UiFramework_MarkdownTightListLeavesFramedBlocks) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("| a |\n|---|\n| b |\n\n- one\n- two\n\ntext\n\n- three\n\n```\nc\n```\n\n"
+                      "1. four"));
+    REQUIRE(bench.Layout(200));
+    const MarkdownStyle& style = DefaultMarkdownStyle();
+    const usize table = bench.Find(MarkdownBlockKind::Table);
+    const usize one = bench.Find(MarkdownBlockKind::Paragraph);
+    const usize two = bench.Find(MarkdownBlockKind::Paragraph, 1);
+    const usize text = bench.Find(MarkdownBlockKind::Paragraph, 2);
+    const usize three = bench.Find(MarkdownBlockKind::Paragraph, 3);
+    const usize code = bench.Find(MarkdownBlockKind::CodeBlock);
+    const usize four = bench.Find(MarkdownBlockKind::Paragraph, 4);
+    REQUIRE(table != MaxSize && code != MaxSize && four != MaxSize);
+    CHECK(bench.Bounds(one).min.y == bench.Bounds(table).max.y + style.blockSpacing);
+    CHECK(bench.Bounds(two).min.y == bench.Bounds(one).max.y + style.itemSpacing);
+    CHECK(bench.Bounds(three).min.y == bench.Bounds(text).max.y + style.itemSpacing);
+    CHECK(bench.Bounds(four).min.y == bench.Bounds(code).max.y + style.blockSpacing);
+}
+
 // 답이 흘러오는 동안: 줄이 더 붙은 표만 아래 요소를 다시 만들고 앞의 것은 뗀다. 끝난 표는 그대로다.
 TEST(UiFramework_MarkdownTableFooterKeepsUpWithNewRows) {
     MarkdownTestBench bench;

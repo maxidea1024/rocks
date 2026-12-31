@@ -90,6 +90,12 @@ TEST(AssistantTitleBar_KeepsALongTitleBetweenTheButtons) {
     REQUIRE(scene.Arrange(400));
     const ui::Element& line = *scene.bar->ChildAt(scene.bar->ChildCount() - 1);
     CHECK(line.GetGeometry().size == Vec2(400, 1));
+    // 바탕은 위로 넘쳐, 창의 자리가 픽셀에 맞지 않아도 뒤로 지나가는 대화가 위 끝에서 비치지
+    // 않는다.
+    const ui::Geometry& ground = scene.bar->ChildAt(0)->GetGeometry();
+    CHECK(ground.layout.Apply({}).y < scene.bar->GetGeometry().layout.Apply({}).y);
+    CHECK(ground.layout.Apply(ground.size).y ==
+          scene.bar->GetGeometry().layout.Apply(scene.bar->GetGeometry().size).y);
     CHECK(line.GetGeometry().render.Apply(Vec2{}).y == AssistantStyle::TitleHeight - 1);
 }
 

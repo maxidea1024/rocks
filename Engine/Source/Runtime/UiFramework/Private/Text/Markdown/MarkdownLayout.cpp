@@ -32,6 +32,12 @@ bool IsFlowBlock(MarkdownBlockKind kind) noexcept {
            kind == MarkdownBlockKind::Table;
 }
 
+// 바탕이나 선을 두른 블록인지다.
+bool IsFramedBlock(MarkdownBlockKind kind) noexcept {
+    return kind == MarkdownBlockKind::CodeBlock || kind == MarkdownBlockKind::ThematicBreak ||
+           kind == MarkdownBlockKind::Table;
+}
+
 Box2<float> Union(const Box2<float>& a, const Box2<float>& b) noexcept {
     return Box2<float>({math::Min(a.min.x, b.min.x), math::Min(a.min.y, b.min.y)},
                        {math::Max(a.max.x, b.max.x), math::Max(a.max.y, b.max.y)});
@@ -51,17 +57,20 @@ usize MarkdownView::NearestListItem(usize index) const noexcept {
     return MarkdownDocument::NoParent;
 }
 
-float MarkdownView::SpacingBefore(usize index, usize& lastItem) const noexcept {
+float MarkdownView::SpacingBefore(usize index, usize previous) const noexcept {
     const Span<const MarkdownBlock> blocks = document_->Blocks();
     const usize item = NearestListItem(index);
     const bool tight = item != MarkdownDocument::NoParent &&
                        blocks[item].parent != MarkdownDocument::NoParent &&
                        blocks[blocks[item].parent].tight;
-    const usize previousItem = lastItem;
-    lastItem = item;
-    // 빽빽한 목록: 같은 항목 안은 붙이고, 항목 사이는 항목 간격이다.
-    if (tight) {
-        return item == previousItem ? 0.0f : style_.itemSpacing;
+    // 빽빽한 목록: 같은 항목 안은 붙이고, 항목 사이는 항목 간격이다. 바탕이나 선이 있는 블록 뒤는
+    // 목록이어도 떨어뜨린다(글끼리의 간격으로는 붙어 보인다).
+    if (tight && item == NearestListItem(previous)) {
+        return 0;
+    }
+
+    if (tight && !IsFramedBlock(blocks[previous].kind)) {
+        return style_.itemSpacing;
     }
 
     return blocks[index].kind == MarkdownBlockKind::Heading ? style_.headingSpacing
@@ -235,8 +244,8 @@ Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
     const Span<const MarkdownBlock> blocks = document_->Blocks();
     float y = 0;
     float right = 0;
-    bool first = true;
-    usize lastItem = MarkdownDocument::NoParent;
+    // 앞에 놓은 흐름 블록이다.
+    usize previous = MarkdownDocument::NoParent;
     // 측정만 할 때(apply 거짓)는 지난 배치 상자를 지우지 않는다(그리기가 쓴다).
     for (BlockRecord& record : records_) {
         if (apply) {
@@ -290,12 +299,8 @@ Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
             continue;
         }
 
-        y += first ? 0.0f : SpacingBefore(i, lastItem);
-        if (first) {
-            lastItem = NearestListItem(i);
-        }
-
-        first = false;
+        y += previous == MarkdownDocument::NoParent ? 0.0f : SpacingBefore(i, previous);
+        previous = i;
         const float available = math::Max(0.0f, width - indent);
         float height = 0;
         float blockWidth = available;
