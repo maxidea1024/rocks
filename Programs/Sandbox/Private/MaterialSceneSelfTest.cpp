@@ -13656,6 +13656,7 @@ bool MakePolyteSceneAssembly(Allocator& allocator, bool explicitTangents, Polyte
     constexpr PolyteTestPlacement Placement{0.18f, 0.28f, 50.0f, 72.0f};
     const bool leaves = PolyteSceneHasLeaves(kind);
     const bool displaced = PolyteSceneIsDisplaced(kind);
+    const bool coarse = kind == PolyteSceneMeshKind::CoarseAssembly;
     PolyteTestShape base(allocator);
     PolyteTestShape first(allocator);
     PolyteTestShape second(allocator);
@@ -13664,8 +13665,18 @@ bool MakePolyteSceneAssembly(Allocator& allocator, bool explicitTangents, Polyte
                      second.MakeLeaves(700, 24.0f)
         : displaced
             ? base.MakeSphere(16, 32) && first.MakeSphere(8, 16) && second.MakeSphere(10, 12)
+        : coarse
+            ? base.MakeSphere(10, 20) && first.MakeSphere(6, 10) && second.MakeSphere(6, 8)
             : base.MakeSphere(64, 128) && first.MakeSphere(32, 64) && second.MakeSphere(24, 40);
     base.Shrink(BaseScale);
+    if (displaced) {
+        // 둘레의 물결 여섯을 둘로, 위아래의 둘을 하나로 줄인다. 이음매와 적도는 그대로 밀리지
+        // 않는다.
+        const Vec2 partWaves(1.0f / 3.0f, 0.5f);
+        first.ScaleFirstTexCoords(partWaves);
+        second.ScaleFirstTexCoords(partWaves);
+    }
+
     PolyteVoxelSettings voxels;
     voxels.enabled = leaves;
     voxels.level = 1;
@@ -14408,9 +14419,10 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
     PolyteSceneMesh meshes[PolyteSceneMeshCount] = {
         PolyteSceneMesh(allocator), PolyteSceneMesh(allocator), PolyteSceneMesh(allocator)};
     bool built = true;
-    // 왼쪽 물체는 tangent를 저장하고 오른쪽은 삼각형의 UV에서 만든다. 성긴 구는 둘 다 저장한다.
+    // 왼쪽 물체는 tangent를 저장하고 오른쪽은 삼각형의 UV에서 만든다. 성긴 것은 둘 다 저장한다.
     // 삼각형이 18도를 차지해, 만든 tangent가 정점의 것과 9도까지 다르기 때문이다.
-    const bool storesTangents = kind == PolyteSceneMeshKind::Coarse;
+    const bool storesTangents =
+        kind == PolyteSceneMeshKind::Coarse || kind == PolyteSceneMeshKind::CoarseAssembly;
     for (uint32 index = 0; built && index < PolyteSceneObjects; ++index) {
         built = MakePolyteSceneMesh(device, handles, allocator, index == 0 || storesTangents, kind,
                                     PolyteScenePushed::Formula, meshes[index]);
@@ -19067,6 +19079,13 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
         renderer.SetSystemSettings(settings);
         gpu.SetSystemSettings(settings);
         const uint32 image = imageCount++;
+        // 구름을 추적하는 첫 자리는 프레임 번호를 8로 나눈 나머지로 고른 잡음이 정한다. 그림마다
+        // 같은 나머지로 시작해야 그림 사이의 차이가 그림자뿐이다.
+        constexpr uint64 NoiseFrames = 8;
+        if (image != 0) {
+            frame = (frame + NoiseFrames - 1) / NoiseFrames * NoiseFrames;
+        }
+
         bool isDrawn = true;
         for (uint32 step = 0; isDrawn && step < frames; ++step) {
             ++frame;
@@ -37309,7 +37328,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         PolyteSceneMeshKind::SkinnedAssembly,
                         PolyteSceneMeshKind::DisplacedAssembly,
                         PolyteSceneMeshKind::LeavesAssembly,
-                        PolyteSceneMeshKind::Coarse};
+                        PolyteSceneMeshKind::Coarse,
+                        PolyteSceneMeshKind::CoarseAssembly};
                     for (const PolyteSceneMeshKind kind : PolyteMeshKinds) {
                         RunPolyteScene(device, allocator, handles, *resources.Shaders(),
                                        *resources.ProjectShaders(),

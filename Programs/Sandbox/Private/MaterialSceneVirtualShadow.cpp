@@ -41,6 +41,10 @@ constexpr double GroundHalf = 630.0;
 constexpr uint32 RidgeObjects[2] = {5, 6};
 constexpr double RidgeHalfWidth = 110.0;
 constexpr double RidgeHeight = 70.0;
+// 가상 그림자는 지형의 깊이를 빛을 따라 150 cm 민다(VirtualShadows 5.5절). 바닥에서 그보다 멀리
+// 떠야 그림자가 진다. 광원도 그만큼 높아야 그림자가 앞의 상자까지 덮지 않는다.
+constexpr double RidgeCenterHeight = 240.0;
+constexpr double TerrainLampHeight = 900.0;
 
 const Vec3d Camera(-700.0, 0.0, 780.0);
 constexpr double CameraPitch = -48.0;
@@ -53,6 +57,17 @@ const Vec3d LampTarget(-60.0, 0.0, 0.0);
 constexpr double LampRadius = 2500.0;
 constexpr double LampOuterDegrees = 70.0;
 constexpr double LampInnerDegrees = 64.0;
+// 이 넓은 원뿔에서는 atlas의 texel이 점광원 면의 약 세 배다. 그대로면 atlas의 그림자 경계가 틀려
+// 견줄 기준이 되지 못한다.
+constexpr float LampShadowResolutionScale = 4.0f;
+// 매질은 가장 성긴 mip(한 변 128 texel)을 읽는다. 원뿔을 점광원의 한 면만큼 좁혀 texel이 조명
+// 부피의 칸보다 작게 한다.
+constexpr double MediumLampOuterDegrees = 45.0;
+constexpr double MediumLampInnerDegrees = 39.0;
+// 반투명 부분의 spot과 rect의 자리다. 반투명 조명 부피의 칸 하나(66 cm)는 중심 한 점에서 그림자를
+// 읽는다. LampPosition에서는 판 아래 칸의 줄 하나가 상자 그림자의 경계에서 texel 하나(약 11 cm)
+// 안에 놓여, 칸이 통째로 빛과 그늘로 갈린다. 여기서는 그런 칸이 가장 적다.
+const Vec3d PlateLampPosition(320.0, -30.0, 510.0);
 constexpr float RectHalfSize = 8.0f;
 constexpr Vec3d SunColor(3.0, 2.5, 2.0);
 constexpr Vec3d LampColor(3.0e5, 2.5e5, 2.0e5);
@@ -111,8 +126,11 @@ struct Limits {
 };
 
 constexpr double OutlierFraction = 0.005;
-// 그림자 없는 빛이 가장 밝은 값의 이 비율보다 작은 화소는 보지 않는다.
+// 그림자 없는 빛이 밝은 값의 이 비율보다 작은 화소는 보지 않는다.
 constexpr double MinimumLight = 0.02;
+// 밝은 값은 화소를 빛의 차례로 늘어놓아 이 자리에 있는 것이다. 가장 밝은 화소를 쓰면 반사
+// 하이라이트 하나가 다른 화소를 모두 뺀다.
+constexpr double BrightFraction = 0.99;
 // 물체의 그림자가 있어야 하는 자리(중심을 지나는 빛이 바닥에 닿는 점)의 둘레다.
 constexpr int32 FootprintRadius = 6;
 constexpr uint32 MinimumFootprint = 6;
@@ -167,7 +185,10 @@ void PlaceTerrain(const Vec3d& center, const Vec3d& half,
     desc.bounds.origin = center;
     desc.bounds.boxExtent = half;
     desc.bounds.sphereRadius = half.Length();
+    // 첫 LOD만 쓴다. 강제한 LOD는 마지막 LOD와 같아야 한다(TerrainRenderDesc::forcedLod).
     desc.forcedLod = 0;
+    desc.lastLodIndex = 0;
+    desc.lodToMaterial = desc.lodToMaterial.Left(1);
 }
 
 // 광원에서 물체의 중심을 지나 바닥(z = 0)에 닿는 점의 화소다.
@@ -226,21 +247,34 @@ struct Shares {
             return false;
         }
 
-        double brightest = 0.0;
-        for (usize pixel = 0; pixel < count; ++pixel) {
-            brightest =
-                math::Max(brightest, Brightness(open, pixel) - Brightness(images.unlit, pixel));
+        Array<double> lights(atlas.GetAllocator());
+        Array<double> sorted(atlas.GetAllocator());
+        if (!lights.TryResize(count) || !sorted.TryResize(count)) {
+            return false;
         }
 
         bool isFinite = true;
         for (usize pixel = 0; pixel < count; ++pixel) {
+            lights[pixel] = Brightness(open, pixel) - Brightness(images.unlit, pixel);
+            sorted[pixel] = lights[pixel];
+            isFinite = isFinite && PlatformMath::IsFinite(lights[pixel]);
+        }
+
+        if (!isFinite) {
+            return false;
+        }
+
+        sorted.Sort();
+        const double bright =
+            sorted[static_cast<usize>(static_cast<double>(count - 1) * BrightFraction)];
+        for (usize pixel = 0; pixel < count; ++pixel) {
             const double base = Brightness(images.unlit, pixel);
-            const double light = Brightness(open, pixel) - base;
+            const double light = lights[pixel];
             const double values[2] = {Brightness(first, pixel) - base,
                                       Brightness(second, pixel) - base};
-            isFinite = isFinite && PlatformMath::IsFinite(light) &&
-                       PlatformMath::IsFinite(values[0]) && PlatformMath::IsFinite(values[1]);
-            const bool isLit = light > 0.0 && light >= brightest * MinimumLight;
+            isFinite =
+                isFinite && PlatformMath::IsFinite(values[0]) && PlatformMath::IsFinite(values[1]);
+            const bool isLit = light > 0.0 && light >= bright * MinimumLight;
             atlas[pixel] = isLit ? math::Max(values[0] / light, 0.0) : NoShare;
             paged[pixel] = isLit ? math::Max(values[1] / light, 0.0) : NoShare;
         }
@@ -432,7 +466,7 @@ void PlaceVirtualShadowSceneRidge(render::TerrainRenderDesc& desc) noexcept {
                                static_cast<int32>(TerrainSceneComponentQuads) * 8);
     const Vec3d first = VirtualShadowSceneCenter(VirtualShadowScenePart::Terrain, RidgeObjects[0]);
     const Vec3d last = VirtualShadowSceneCenter(VirtualShadowScenePart::Terrain, RidgeObjects[1]);
-    const Vec3d center = (first + last) * 0.5;
+    const Vec3d center((first.x + last.x) * 0.5, (first.y + last.y) * 0.5, RidgeCenterHeight);
     PlaceTerrain(center, Vec3d(RidgeHalfWidth, last.y - center.y + ObjectHalf, RidgeHeight * 0.5),
                  desc);
 }
@@ -552,19 +586,34 @@ render::RenderLightDesc VirtualShadowSceneLight(VirtualShadowScenePart part, uin
 
     desc.color = LampColor * scale;
     desc.attenuationRadius = LampRadius;
-    if (desc.kind == render::RenderLightKind::Point) {
-        desc.position = PointPosition;
+    const bool isPoint = desc.kind == render::RenderLightKind::Point;
+    desc.position = isPoint ? PointPosition : LampPosition;
+    if (part == VirtualShadowScenePart::Terrain) {
+        desc.position.z = TerrainLampHeight;
+    } else if (part == VirtualShadowScenePart::Translucent && !isPoint) {
+        desc.position = PlateLampPosition;
+    }
+
+    if (isPoint) {
         return desc;
     }
 
-    desc.position = LampPosition;
-    desc.direction = (LampPosition - LampTarget).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+    desc.direction = (desc.position - LampTarget).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
     desc.tangent = radia_test::RadiaLightTangent(desc.direction);
     if (desc.kind == render::RenderLightKind::Spot) {
+        double outerDegrees = LampOuterDegrees;
+        double innerDegrees = LampInnerDegrees;
+        if (IsMedium(part)) {
+            outerDegrees = MediumLampOuterDegrees;
+            innerDegrees = MediumLampInnerDegrees;
+        } else {
+            desc.shadowResolutionScale = LampShadowResolutionScale;
+        }
+
         const float outer =
-            static_cast<float>(PlatformMath::Cos(math::DegreesToRadians(LampOuterDegrees)));
+            static_cast<float>(PlatformMath::Cos(math::DegreesToRadians(outerDegrees)));
         const float inner =
-            static_cast<float>(PlatformMath::Cos(math::DegreesToRadians(LampInnerDegrees)));
+            static_cast<float>(PlatformMath::Cos(math::DegreesToRadians(innerDegrees)));
         desc.cosOuterCone = outer;
         desc.invCosConeDifference = 1.0f / (inner - outer);
     } else {
@@ -623,6 +672,11 @@ VirtualShadowSceneSettings(VirtualShadowSceneShadow shadow) noexcept {
     settings.translucencyLightingVolume.dim = 128;
     settings.translucencyLightingVolume.innerDistance = 2000.0f;
     settings.translucencyLightingVolume.blur = false;
+    // Polyte를 화면과 그림자에서 모두 가장 자세한 cluster로 그린다. 고른 단계가 다르면 두 표면이
+    // 어긋나 구가 제 그림자를 받는데, 이 장면은 화소 하나가 약 6 cm라 그 차이가 크다.
+    settings.polyte.maxPixelsPerEdge = 0.05f;
+    settings.polyte.loadAllPages = true;
+    settings.shadows.polyteLodBias = 0.0f;
     // 하늘빛 capture를 프레임에 나누면 그림 하나의 프레임 안에 끝나지 않는다.
     settings.skyLightTimeSlice.enabled = false;
     return settings;
