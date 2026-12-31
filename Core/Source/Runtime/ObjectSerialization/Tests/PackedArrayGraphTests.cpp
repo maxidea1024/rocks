@@ -250,6 +250,37 @@ TEST(PackedArrayGraph_FlaggedMembersFollowThePolicy) {
                        holder.spots[1].note == 32 && holder.spots[1].count == 33;
             }));
 
+        // 건너뛰는 열의 값도 형식이 맞아야 한다(uint16 멤버에 70000).
+        PackedSample wide(allocator);
+        wide.Need(wide.layout.Begin(SpotId, 1));
+        wide.Need(wide.layout.AddLeaf(OnceId, WireType::U32));
+        wide.Need(wide.layout.Finish());
+        wide.Need(wide.rows.WriteU32(1));
+        wide.Need(wide.rows.WriteU32(70000));
+        const Comparison overflow = Compare(allocator, fixture, wide, 2, SpotsId, skip);
+        CHECK(overflow.same && !overflow.loaded && overflow.error == ErrorCode::Overflow);
+
+        // 배열 자신을 건너뛰면 버전이 다른 구성은 형식만 본다(이관 함수가 없어도 읽는다).
+        PackedSample session(allocator);
+        session.Need(session.layout.Begin(PlateId, 1));
+        session.Need(session.layout.AddLeaf(UnknownId, WireType::Bool));
+        session.Need(session.layout.Finish());
+        session.Need(session.rows.WriteBool(true));
+        Array<uint8> sessionBytes = session.Packed(1);
+        REQUIRE(session.ok);
+        for (bool valid : {true, false}) {
+            if (!valid) {
+                sessionBytes[sessionBytes.Size() - 1] = 2;
+            }
+
+            auto sessionGraph =
+                HolderGraph(allocator, SessionId, WireType::PackedRecords, sessionBytes.View());
+            REQUIRE(sessionGraph);
+            auto loaded = LoadAndSave(allocator, newFixture, sessionGraph.Value().View(), options);
+            CHECK(valid ? static_cast<bool>(loaded)
+                        : !loaded && loaded.Error() == ErrorCode::CorruptData);
+        }
+
         FieldDecodePolicy cooked;
         cooked.excludedFlags = static_cast<uint32>(FieldFlags::EditorOnly);
         const Comparison excluded = Compare(allocator, fixture, sample, 2, SpotsId, cooked);
@@ -387,7 +418,10 @@ TEST(PackedArrayGraph_InvalidValuesNameTheirElement) {
 
 namespace {
 
+uint32 PlateChecks = 0;
+
 Result<void> RejectNegativeWidth(const void* value) noexcept {
+    ++PlateChecks;
     return static_cast<const Plate*>(value)->width >= 0.0f
                ? Result<void>::Success()
                : Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -395,10 +429,11 @@ Result<void> RejectNegativeWidth(const void* value) noexcept {
 
 uint32 SpotChecks = 0;
 
-// 안쪽 Plate의 검증 뒤에 불리는지 폭으로 확인한다.
+// 안쪽 Plate의 검증이 먼저 끝나 있어야 받는다.
 Result<void> CountSpot(const void*) noexcept {
     ++SpotChecks;
-    return Result<void>::Success();
+    return PlateChecks == SpotChecks ? Result<void>::Success()
+                                     : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 } // namespace
@@ -420,9 +455,28 @@ TEST(PackedArrayGraph_ValidatesAppliedStructs) {
         auto goodGraph = HolderGraph(allocator, SpotsId, WireType::PackedRecords, goodBytes.View());
         REQUIRE(good.ok && goodGraph);
         SpotChecks = 0;
+        PlateChecks = 0;
         CHECK(WithLoaded(allocator, fixture, goodGraph.Value().View(), {},
                          [](const Holder& holder) { return holder.spots.Size() == 2; }));
-        CHECK(SpotChecks == 2);
+        CHECK(SpotChecks == 2 && PlateChecks == 2);
+
+        // 거부는 원소 struct 안의 멤버에서도 난다.
+        PackedSample bad(allocator);
+        bad.Need(bad.layout.Begin(SpotId, 1));
+        bad.Need(bad.layout.BeginStruct(PlateFieldId, PlateId, 1));
+        bad.Need(bad.layout.AddLeaf(WidthId, WireType::F32));
+        bad.Need(bad.layout.EndStruct());
+        bad.Need(bad.layout.Finish());
+        bad.Need(bad.rows.WriteF32(1.0f));
+        bad.Need(bad.rows.WriteF32(-1.0f));
+        const Array<uint8> badBytes = bad.Packed(2);
+        auto badGraph = HolderGraph(allocator, SpotsId, WireType::PackedRecords, badBytes.View());
+        REQUIRE(bad.ok && badGraph);
+        SpotChecks = 0;
+        PlateChecks = 0;
+        auto refused = LoadAndSave(allocator, fixture, badGraph.Value().View());
+        CHECK(!refused && refused.Error() == ErrorCode::CorruptData);
+        CHECK(SpotChecks == 1 && PlateChecks == 2);
 
         PackedSample plates(allocator);
         PlateSample(plates, 3, -1.0f);
@@ -459,6 +513,37 @@ TEST(PackedArrayGraph_ReferenceStructArraysAndObservation) {
             return holder.links.Size() == 3 && holder.links[2].weight == 7.0f &&
                    holder.links[2].target.Handle().IsNull();
         }));
+
+        // 참조 멤버와 tag가 같은 숫자 잎은 참조가 아니라 형이 바뀐 필드다. null 번호도 같다.
+        PackedSample numbers(allocator);
+        numbers.Need(numbers.layout.Begin(LinkId, 1));
+        numbers.Need(numbers.layout.AddLeaf(TargetId, WireType::U32));
+        numbers.Need(numbers.layout.AddLeaf(WeightId, WireType::F32));
+        numbers.Need(numbers.layout.Finish());
+        for (uint32 value : {0u, 1u}) {
+            numbers.Need(numbers.rows.WriteU32(value));
+            numbers.Need(numbers.rows.WriteF32(8.0f));
+        }
+
+        const Array<uint8> numberBytes = numbers.Packed(2);
+        auto numberGraph =
+            HolderGraph(allocator, LinksId, WireType::PackedRecords, numberBytes.View());
+        REQUIRE(numbers.ok && numberGraph);
+        auto retyped = LoadAndSave(allocator, fixture, numberGraph.Value().View());
+        CHECK(!retyped && retyped.Error() == ErrorCode::TypeMismatch);
+        DiagnosticLog skippedLog;
+        ObjectGraphLoadOptions skip;
+        skip.policy.retypedField = RetypedFieldPolicy::SkipAndReport;
+        skip.hooks = &skippedLog;
+        CHECK(WithLoaded(allocator, fixture, numberGraph.Value().View(), skip,
+                         [](const Holder& holder) {
+                             return holder.links.Size() == 2 && holder.links[1].weight == 8.0f &&
+                                    holder.links[1].target.Handle().IsNull();
+                         }));
+        CHECK(skippedLog.count == 1 &&
+              skippedLog.entries[0].kind == FieldDiagnosticKind::RetypedField &&
+              skippedLog.entries[0].field == TargetId &&
+              skippedLog.entries[0].value == static_cast<int64>(WireType::U32));
 
         PackedSample plates(allocator);
         PlateSample(plates, 2);
@@ -571,7 +656,9 @@ TEST(PackedArrayGraph_AllocationFailuresAndTruncationRollBack) {
         for (usize size = 0; size < packed.Size(); ++size) {
             auto cut = HolderGraph(allocator, SpotsId, WireType::PackedRecords,
                                    packed.View().Slice(0, size));
-            clean = clean && cut && !LoadAndSave(allocator, fixture, cut.Value().View());
+            REQUIRE(cut);
+            auto loaded = LoadAndSave(allocator, fixture, cut.Value().View());
+            clean = clean && !loaded && loaded.Error() == ErrorCode::CorruptData;
         }
 
         CHECK(clean);

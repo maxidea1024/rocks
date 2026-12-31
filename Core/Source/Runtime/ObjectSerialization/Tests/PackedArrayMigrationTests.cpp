@@ -315,6 +315,56 @@ TEST(PackedArrayMigration_ChecksResultsAndLimits) {
                          [](const Holder& holder) {
                              return holder.spots[1].once == 10 && holder.spots[1].count == 41;
                          }));
+
+        // 건너뛰는 멤버의 값은 이관 뒤에도 검증한다(uint16 멤버에 70000).
+        PackedSample wide(allocator);
+        wide.Need(wide.layout.Begin(SpotId, 1));
+        wide.Need(wide.layout.AddLeaf(OnceId, WireType::U32));
+        wide.Need(wide.layout.BeginStruct(PlateFieldId, PlateId, 1));
+        wide.Need(wide.layout.AddLeaf(WidthId, WireType::F32));
+        wide.Need(wide.layout.EndStruct());
+        wide.Need(wide.layout.Finish());
+        wide.Need(wide.rows.WriteU32(70000));
+        wide.Need(wide.rows.WriteF32(1.0f));
+        const Array<uint8> wideBytes = wide.Packed(1);
+        const Array<uint8> wideTagged = wide.Tagged(1);
+        auto wideGraph = HolderGraph(allocator, SpotsId, WireType::PackedRecords, wideBytes.View());
+        auto taggedGraph = HolderGraph(allocator, SpotsId, WireType::RecordList, wideTagged.View());
+        REQUIRE(wide.ok && wideGraph && taggedGraph);
+        for (Span<const uint8> source : {wideGraph.Value().View(), taggedGraph.Value().View()}) {
+            auto loaded = LoadAndSave(allocator, fixture, source, duplicate);
+            CHECK(!loaded && loaded.Error() == ErrorCode::Overflow);
+        }
+
+        // 원소 누계와 원소 메모리 한도를 넘으면 이관 함수를 한 번도 부르지 않는다.
+        PlateMigrations = 0;
+        ObjectGraphLoadOptions few;
+        few.limits.maxTotalElements = Count - 1;
+        auto many = LoadAndSave(allocator, fixture, graph.Value().View(), few);
+        CHECK(!many && many.Error() == ErrorCode::CapacityExceeded && PlateMigrations == 0);
+        PackedSample sparse(allocator);
+        sparse.Need(sparse.layout.Begin(SpotId, 1));
+        sparse.Need(sparse.layout.BeginStruct(PlateFieldId, PlateId, 1));
+        sparse.Need(sparse.layout.AddLeaf(WidthId, WireType::F32));
+        sparse.Need(sparse.layout.EndStruct());
+        sparse.Need(sparse.layout.Finish());
+        for (uint32 index = 0; index < Count; ++index) {
+            sparse.Need(sparse.rows.WriteF32(1.0f));
+        }
+
+        const Array<uint8> sparseBytes = sparse.Packed(Count);
+        auto sparseGraph =
+            HolderGraph(allocator, SpotsId, WireType::PackedRecords, sparseBytes.View());
+        REQUIRE(sparse.ok && sparseGraph);
+        ObjectGraphLoadOptions narrow;
+        narrow.limits.maxBytes = Count * sizeof(Spot) / 4;
+        CHECK(WithLoaded(allocator, fixture, sparseGraph.Value().View(), narrow,
+                         [](const Holder& holder) { return holder.spots.Size() == Count; }));
+        CHECK(PlateMigrations == Count);
+        PlateMigrations = 0;
+        narrow.limits.maxBytes -= 1;
+        auto inflated = LoadAndSave(allocator, fixture, sparseGraph.Value().View(), narrow);
+        CHECK(!inflated && inflated.Error() == ErrorCode::CapacityExceeded && PlateMigrations == 0);
     }
 
     CHECK(brokenFixture.Close());

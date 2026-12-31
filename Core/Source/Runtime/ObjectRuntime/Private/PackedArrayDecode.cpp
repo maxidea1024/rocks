@@ -17,6 +17,38 @@ bool IsCopiedLeaf(ValueKind kind) noexcept {
            kind == ValueKind::UInt64 || kind == ValueKind::Int64;
 }
 
+bool IsReferenceMember(const FieldSchema& member) noexcept {
+    return member.value.kind == ValueKind::ObjectReference ||
+           member.value.kind == ValueKind::WeakObjectReference;
+}
+
+// 작은 입력이 큰 할당을 일으키지 않게 원소 메모리를 입력 한도로 묶는다.
+Result<void> CheckElementMemory(const PackedDecodeSpace& space, usize count,
+                                usize elementBytes) noexcept {
+    uint64 memory = 0;
+    if (!TryMultiply(uint64{count}, uint64{elementBytes}, memory) ||
+        memory / MaxPackedInflation > space.maxTotalBytes) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Result<void>::Success();
+}
+
+// 이관 콜백을 부르기 전에 원소 수와 원소 메모리를 본다. 누계에 더하는 것은 이관한 값을 읽을 때다.
+Result<void> CheckBeforeMigration(FieldDecodeContext& context, usize count,
+                                  usize elementBytes) noexcept {
+    auto space = context.OpenPackedSpace();
+    if (!space) {
+        return Result<void>::Failure(space.Error());
+    }
+
+    if (count > space.Value().maxElements) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return CheckElementMemory(space.Value(), count, elementBytes);
+}
+
 // 열마다 한 번 멤버 위치에 들어가 모든 원소를 처리한다. 붙어 있는 복사 열은 한 구간으로 모은다.
 class PackedArrayDecoder {
 public:
@@ -87,6 +119,17 @@ private:
             const FieldSchema& member = schema.fields[index];
             if (HasFlag(member.flags, FieldFlags::Transient)) {
                 if (auto skipped = SkipTransientField(context_, member.id); !skipped) {
+                    return skipped;
+                }
+
+                continue;
+            }
+
+            // 참조도 U32로 저장하지만 묶음의 잎은 숫자다. 번호를 바꾸는 걷기가 잎을 보지 않으므로
+            // tag가 같아도 참조로 읽지 않는다.
+            if (IsReferenceMember(member)) {
+                if (auto skipped = SkipFieldAsRetyped(context_, member.id, node.wireType);
+                    !skipped) {
                     return skipped;
                 }
 
@@ -309,6 +352,15 @@ Result<OpenedPackedArray> OpenPackedArray(const FieldView& field,
     OpenedPackedArray opened{Move(reader.Value()), {}};
     // 건너뛰는 배열은 어느 단계도 쓰지 않으므로 이관하지 않는다.
     if (!context.Skipping() && NeedsPackedMigration(view, opened.reader.Layout(), context)) {
+        // 적용 단계는 이관하지 않고 보관본을 꺼낸다.
+        if (context.IsRecording()) {
+            if (auto checked =
+                    CheckBeforeMigration(context, opened.reader.ItemCount(), view.StructOps().size);
+                !checked) {
+                return Result<OpenedPackedArray>::Failure(checked.Error());
+            }
+        }
+
         auto migrated = MigratePackedArray(view, opened.reader, context);
         if (!migrated) {
             return Result<OpenedPackedArray>::Failure(migrated.Error());
@@ -361,16 +413,13 @@ Result<void> DecodePackedArray(ConstructionContext* construction, ObjectHandle o
         }
     }
 
-    // 작은 입력이 큰 할당을 일으키지 않게 원소 메모리를 입력 한도로 묶는다.
     auto space = context.OpenPackedSpace();
     if (!space) {
         return Result<void>::Failure(space.Error());
     }
 
-    uint64 memory = 0;
-    if (!TryMultiply(uint64{count}, uint64{elementBytes}, memory) ||
-        memory / MaxPackedInflation > space.Value().maxTotalBytes) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    if (auto checked = CheckElementMemory(space.Value(), count, elementBytes); !checked) {
+        return checked;
     }
 
     if (target != nullptr) {

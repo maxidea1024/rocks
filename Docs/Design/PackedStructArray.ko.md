@@ -180,7 +180,8 @@ RF 결정 10은 "struct 값은 용량보다 유연성을 택해 모두 태그형
    - 모르는 필드는 `UnknownField` 진단 뒤 그 열을 건너뛴다. 에디터 데이터 없는 빌드의 EditorOnly 멤버는 진단 없이 건너뛴다.
    - 저장된 `Transient`, 형이 바뀐 필드(`retypedField` 정책), 더 높은 struct 버전(`newerVersion` 정책)은 지금 정책을 따른다.
    - 이 데이터에 없어야 하는 플래그의 멤버는 `CorruptData`다.
-   - 실효 플래그가 `skippedFlags`에 걸리는 열(예: 복제할 때의 `DuplicateTransient`)은 검증만 하고 적용하지 않는다.
+   - 실효 플래그가 `skippedFlags`에 걸리는 열(예: 복제할 때의 `DuplicateTransient`)은 검증만 하고 적용하지 않는다. 이관한 원소에서도 값을 검증한다.
+   - 참조(강한·약한) 멤버에 놓인 숫자 잎은 tag가 같아도 형이 바뀐 필드다. 그래프의 참조도 U32로 저장하지만, 참조 번호를 바꾸는 걷기는 묶음의 잎을 보지 않는다. 숫자 멤버를 참조로 바꾼 파일은 태그형과 달리 번호로 해석하지 않는다.
    - 구성에 없는 멤버는 원소 기본 생성 값으로 남는다. 0으로 채우지 않는다(`Transform`의 scale 기본값은 1이다).
    - 건너뛰는 열 아래의 struct 노드는 버전을 보지 않는다. 이관도 `Unsupported`도 일으키지 않는다.
 3. 원소 메모리를 예약하고 기본 생성한 뒤 값을 옮긴다. 기본은 잎마다 멤버 함수(`decode`)에 그 잎의 byte를 필드 값으로 넘기는 것이다. byte가 필드 payload 안에 있으므로 지금의 reader 규칙 안이다. 4.1절의 구간은 복사한다. 검증 단계는 할당하지 않고, 구간 복사할 열은 값 검사가 없어 읽지 않는다.
@@ -226,7 +227,7 @@ present 알림(`MarkPresent`)은 배열 필드 자신에만 보낸다. 원소 �
 
 정수 범위와 선언되지 않은 enum 값은 지금의 단일 값 규칙을 따른다. 원소 struct나 중첩 struct의 ID가 지금 형식과 다르면 지금처럼 `TypeMismatch`다.
 
-최상위 필드의 묶음은 `OpenRecordList`와 같이 payload byte를 예산에 먼저 청구한다. 원소 수는 `MaxArrayElements`와 남은 원소 누계로도 막는다. 메모리로 부푸는 비율은 `sizeof(S) / 행 크기`다. `RecordList`는 원소마다 최소 52 byte라 부푸는 정도가 작았지만, 묶음은 1 byte 열 하나로 된 파일이 큰 struct를 1,600만 개 만들 수 있다. `원소 수 × sizeof(S)`가 문맥의 전체 byte 한도의 4배를 넘으면 할당 전에 `CapacityExceeded`다. 4배는 작은 struct가 커진 정상 파일을 막지 않기 위한 여유다.
+최상위 필드의 묶음은 `OpenRecordList`와 같이 payload byte를 예산에 먼저 청구한다. 원소 수는 `MaxArrayElements`와 남은 원소 누계로도 막는다. 메모리로 부푸는 비율은 `sizeof(S) / 행 크기`다. `RecordList`는 원소마다 최소 52 byte라 부푸는 정도가 작았지만, 묶음은 1 byte 열 하나로 된 파일이 큰 struct를 1,600만 개 만들 수 있다. `원소 수 × sizeof(S)`가 문맥의 전체 byte 한도의 4배를 넘으면 할당 전에 `CapacityExceeded`다. 이관할 묶음은 이관 함수를 부르기 전에 남은 원소 누계와 이 비율을 먼저 본다. 4배는 작은 struct가 커진 정상 파일을 막지 않기 위한 여유다.
 
 ### 4.5 펼치기와 비교
 

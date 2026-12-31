@@ -874,6 +874,22 @@ inline uint32 RetypedInnerWire(const FieldSchema& field, const FieldView& stored
     return NoRetypedWire;
 }
 
+// 형이 바뀐 필드 하나를 보고하고 정책을 따른다. 성공이면 호출자가 그 필드를 건너뛰고, Reject
+// 정책이면 TypeMismatch다. wire는 저장된 tag다.
+inline Result<void> SkipFieldAsRetyped(FieldDecodeContext& context, Guid field,
+                                       uint32 wire) noexcept {
+    if (auto reported = context.ReportRetypedField(field, wire); !reported) {
+        return Result<void>::Failure(reported.Error());
+    }
+
+    if (context.Policy().retypedField != RetypedFieldPolicy::SkipAndReport) {
+        context.NoteRejectedRetype(field, wire);
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return Result<void>::Success();
+}
+
 // 스키마에 있는 필드(field)의 저장 값(stored)이 지금 형과 다른 wire인지 판정한다(Docs/Design/
 // ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D1·c2-D8·c2-D9): 바깥 wire tag가 다르거나 컨테이너
 // 안쪽 tag가 다르면 형이 바뀐 필드다. 그러면 RetypedField(value = 다른 저장 tag)를 보고하고
@@ -895,13 +911,8 @@ inline Result<bool> SkipRetypedField(FieldDecodeContext& context, const FieldSch
         return Result<bool>::Success(false);
     }
 
-    if (auto reported = context.ReportRetypedField(field.id, retyped); !reported) {
-        return Result<bool>::Failure(reported.Error());
-    }
-
-    if (context.Policy().retypedField != RetypedFieldPolicy::SkipAndReport) {
-        context.NoteRejectedRetype(field.id, retyped);
-        return Result<bool>::Failure(ErrorCode::TypeMismatch);
+    if (auto skipped = SkipFieldAsRetyped(context, field.id, retyped); !skipped) {
+        return Result<bool>::Failure(skipped.Error());
     }
 
     return Result<bool>::Success(true);

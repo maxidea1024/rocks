@@ -43,7 +43,7 @@ struct Spot {
     Plate plate;
     String label;
     uint32 scratch = 9;
-    uint32 once = 10;
+    uint16 once = 10;
     uint32 note = 11;
 };
 
@@ -61,7 +61,8 @@ struct Inner {
 
 struct Holder final : Object {
     explicit Holder(Allocator& allocator) noexcept
-        : spots(allocator), plates(allocator), links(allocator), inner(allocator) {
+        : spots(allocator), plates(allocator), links(allocator), inner(allocator),
+          session(allocator) {
         ++Constructed;
     }
 
@@ -75,6 +76,8 @@ struct Holder final : Object {
     StructRefArray<Link> links;
     Inner inner;
     Plate fixed[2];
+    // 복제하지 않는 배열이다.
+    Array<Plate> session;
 };
 
 constexpr TypeId HolderId{0x50414b, 1};
@@ -106,6 +109,7 @@ constexpr Guid PlatesId{0x504146, 20};
 constexpr Guid LinksId{0x504146, 21};
 constexpr Guid InnerFieldId{0x504146, 22};
 constexpr Guid FixedId{0x504146, 23};
+constexpr Guid SessionId{0x504146, 24};
 constexpr Guid UnknownId{0x504146, 99};
 
 inline Span<const char> Chars(const char* text) noexcept {
@@ -130,10 +134,12 @@ inline FieldSchema Scalar(Guid id, const char* name, ValueKind kind, TypeId type
 
 inline FieldSchema StructArray(Guid id, const char* name, TypeId type,
                                ValueKind container = ValueKind::Array,
-                               uint32 maxElements = DefaultMaxElements) noexcept {
+                               uint32 maxElements = DefaultMaxElements,
+                               FieldFlags flags = FieldFlags::None) noexcept {
     FieldSchema field;
     field.id = id;
     field.kind = FieldKind::Value;
+    field.flags = static_cast<uint32>(flags);
     field.name = Chars(name);
     field.value = ValueType{container, {}};
     field.element = ValueType{ValueKind::Struct, type};
@@ -228,7 +234,7 @@ struct GeneratedType<packed_array_fixture::Spot> {
             Scalar(PlateFieldId, "plate", ValueKind::Struct, PlateId),
             Scalar(LabelId, "label", ValueKind::Utf8String),
             Scalar(ScratchId, "scratch", ValueKind::UInt32, {}, FieldFlags::Transient),
-            Scalar(OnceId, "once", ValueKind::UInt32, {}, FieldFlags::DuplicateTransient),
+            Scalar(OnceId, "once", ValueKind::UInt16, {}, FieldFlags::DuplicateTransient),
             Scalar(NoteId, "note", ValueKind::UInt32, {}, FieldFlags::EditorOnly)};
         static const TypeSchema schema{Id(), 1, fields, {"Spot", 4}};
         return schema;
@@ -327,7 +333,9 @@ struct GeneratedType<packed_array_fixture::Holder> {
             StructArray(PlatesId, "plates", PlateId, ValueKind::Array, MaxArrayElements),
             StructArray(LinksId, "links", LinkId),
             Scalar(InnerFieldId, "inner", ValueKind::Struct, InnerId),
-            StructArray(FixedId, "fixed", PlateId, ValueKind::StaticArray, 2)};
+            StructArray(FixedId, "fixed", PlateId, ValueKind::StaticArray, 2),
+            StructArray(SessionId, "session", PlateId, ValueKind::Array, DefaultMaxElements,
+                        FieldFlags::DuplicateTransient)};
         static const TypeSchema schema{Id(), 1, fields, {"Holder", 6}};
         return schema;
     }
@@ -339,7 +347,8 @@ struct GeneratedType<packed_array_fixture::Holder> {
             ClassCodecField<&Holder::plates>(PlatesId, NativeTypeKey<Plate>()),
             ClassCodecField<&Holder::links>(LinksId, NativeTypeKey<Link>()),
             ClassCodecField<&Holder::inner>(InnerFieldId, NativeTypeKey<Inner>()),
-            ClassCodecField<&Holder::fixed>(FixedId, NativeTypeKey<Plate>())};
+            ClassCodecField<&Holder::fixed>(FixedId, NativeTypeKey<Plate>()),
+            ClassCodecField<&Holder::session>(SessionId, NativeTypeKey<Plate>())};
         auto ops = MakeRuntimeTypeOps<Holder>();
         ops.fields = fields;
         ops.completeFieldLayout = true;

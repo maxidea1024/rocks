@@ -53,7 +53,8 @@ struct MigrationRun {
 };
 
 // record(view의 struct Record 하나)를 out에 지금 버전으로 쓴다. 바깥을 먼저 올리고 그 결과의 안쪽
-// struct를 올린다. 건너뛰는 멤버는 두 단계 모두 쓰지 않으므로 뺀다. 그 밖의 필드는 그대로 옮긴다.
+// struct를 올린다. 건너뛰는 멤버는 뒤의 검증이 값을 보도록 남기되, 다른 버전의 struct면 지금
+// 스키마로 볼 수 없으므로 뺀다. 그 밖의 필드는 그대로 옮긴다.
 Result<void> UpgradeRecord(const MigrationRun& run, StructView view, Span<const uint8> record,
                            ArchiveWriter& out) noexcept {
     const TypeSchema& schema = view.Schema();
@@ -105,16 +106,14 @@ Result<void> UpgradeRecord(const MigrationRun& run, StructView view, Span<const 
         const usize index = view.FieldIndex(stored.id);
         StructView nested;
         bool upgrade = false;
+        bool skipped = false;
         if (index != StructView::NoField &&
             !HasFlag(schema.fields[index].flags, FieldFlags::Transient)) {
             const FieldSchema& member = schema.fields[index];
             nested = view.FieldStruct(index);
             FieldScope scope(run.context, member, schema.id, view.FieldEnum(index), nested);
             const bool excluded = run.context.ExcludesCurrent();
-            if (!excluded && run.context.SkipsCurrent()) {
-                continue;
-            }
-
+            skipped = !excluded && run.context.SkipsCurrent();
             upgrade = !excluded && stored.wireType == PackedStructWire &&
                       member.value.kind == ValueKind::Struct && !nested.IsEmpty();
         }
@@ -126,6 +125,9 @@ Result<void> UpgradeRecord(const MigrationRun& run, StructView view, Span<const 
             }
 
             upgrade = inner.Value().schema == nested.Schema().id;
+            if (upgrade && skipped && inner.Value().schemaVersion != nested.Schema().version) {
+                continue;
+            }
         }
 
         if (auto begun = writer.Value().BeginField(stored.id); !begun) {

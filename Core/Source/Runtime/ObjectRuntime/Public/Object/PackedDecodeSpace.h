@@ -16,6 +16,8 @@ struct PackedDecodeSpace {
     uint32 maxFields = 0;
     // 문맥이 읽는 입력 전체의 byte 한도다. 원소 메모리가 이 값의 4배를 넘는 묶음은 거부한다.
     usize maxTotalBytes = 0;
+    // 남은 원소 누계다. 이관하기 전에 원소 수를 이 값으로 본다.
+    uint32 maxElements = 0;
 };
 
 } // namespace rocks

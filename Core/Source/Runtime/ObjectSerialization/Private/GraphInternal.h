@@ -187,10 +187,11 @@ inline RecordListLimits ArrayLoadLimits(const ObjectGraphLimits& limits) noexcep
 }
 
 // 묶음 배열을 읽는 codec에 내줄 한도다(Docs/Design/PackedStructArray.ko.md 4.3절). 이관의 임시
-// Record와 모은 값은 값 한도와 남은 이관 보관 한도(migrationBytes) 안이다.
+// Record와 모은 값은 값 한도와 남은 이관 보관 한도(migrationBytes) 안이고, 원소 수는 남은 원소
+// 누계(elements) 안이다.
 inline PackedDecodeSpace MakePackedDecodeSpace(Allocator& allocator,
                                                const ObjectGraphLimits& limits,
-                                               usize migrationBytes) noexcept {
+                                               usize migrationBytes, uint32 elements) noexcept {
     PackedDecodeSpace space;
     space.allocator = &allocator;
     space.archive.maxTotalBytes =
@@ -200,6 +201,7 @@ inline PackedDecodeSpace MakePackedDecodeSpace(Allocator& allocator,
     space.archive.maxOperations = NumericLimits<uint64>::Max();
     space.maxFields = limits.maxTotalFields;
     space.maxTotalBytes = limits.maxBytes;
+    space.maxElements = elements;
     return space;
 }
 

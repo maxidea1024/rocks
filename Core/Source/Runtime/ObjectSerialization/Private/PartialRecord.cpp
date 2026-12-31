@@ -265,7 +265,8 @@ public:
 
     Result<PackedDecodeSpace> OpenPackedSpace() noexcept override {
         return Result<PackedDecodeSpace>::Success(MakePackedDecodeSpace(
-            allocator_, budget_.limits, budget_.limits.maxMigrationBytes - budget_.migrationBytes));
+            allocator_, budget_.limits, budget_.limits.maxMigrationBytes - budget_.migrationBytes,
+            budget_.limits.maxTotalElements - budget_.elements));
     }
 
     Result<void> AddFields(usize count) noexcept override {

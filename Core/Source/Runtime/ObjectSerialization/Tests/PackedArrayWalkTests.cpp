@@ -183,8 +183,20 @@ TEST(PackedArrayWalk_RecordScanExpandsWantedStructs) {
         CHECK(
             ScanWireRecords(allocator, Tag(WireType::PackedRecords), packed.View(), &See, &failing)
                 .Error() == ErrorCode::Overflow);
-        CHECK(ScanWireRecords(allocator, Tag(WireType::PackedRecords), packed.View(), &See,
-                              &failing, &WantsLink));
+        PackedSample large(allocator);
+        FillSpots(large, 300);
+        const Array<uint8> largePacked = large.Packed(300);
+        REQUIRE(large.ok);
+        uint64 attempts[2] = {};
+        const Span<const uint8> sources[] = {packed.View(), largePacked.View()};
+        for (usize index = 0; index < 2; ++index) {
+            test::NFailAllocator counted(allocator);
+            CHECK(ScanWireRecords(counted, Tag(WireType::PackedRecords), sources[index], &See,
+                                  &failing, &WantsLink));
+            attempts[index] = counted.Attempts();
+        }
+
+        CHECK(attempts[0] == attempts[1]);
 
         auto rewritten =
             RewriteWireRecords(allocator, wire, packedHolder.View(), &SeeWritable, nullptr);
