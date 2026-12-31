@@ -3,6 +3,7 @@
 #include "FoliageBrushStroke.h"
 #include "FoliageEditActions.h"
 #include "FoliageLassoStroke.h"
+#include "FoliagePaletteActions.h"
 #include "FoliageSelectionGizmo.h"
 #include "FoliageToolContext.h"
 #include "FoliageToolInput.h"
@@ -12,6 +13,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Containers/Span.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
@@ -19,6 +21,7 @@
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <FoliageEditor/FoliageEditorControlType.h>
 #include <FoliageTools/Surface/FoliageSurfaceHit.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -83,6 +86,10 @@ public:
         return actions_;
     }
 
+    FoliagePaletteActions& Palette() noexcept {
+        return palette_;
+    }
+
     FoliageSelectionGizmo& Gizmo() noexcept {
         return gizmo_;
     }
@@ -129,6 +136,11 @@ public:
     // 되도록 World를 읽지 않는다.
     bool OnTransactionEvent(editor::TransactionEventKind kind) noexcept;
 
+    // 에셋 패키지가 바뀌었다. 비면 무엇인지 모른다. 다음 Tick에 그 타입의 값을 다시 읽는다.
+    void OnPackagesChanged(Span<const AssetId> packages) noexcept {
+        context_.types.Reread(packages);
+    }
+
     // ray에 보일 붓의 자리다. 보일 붓이 없는 도구거나 닿은 면이 없으면 비움이다.
     Optional<FoliageSurfaceHit> FindBrush(const Ray<double>& ray) const noexcept;
     // 보일 붓의 반지름(cm)이다.
@@ -146,6 +158,7 @@ private:
     FoliageLassoStroke lasso_{context_};
     FoliageSelectionGizmo gizmo_{context_};
     FoliageEditActions actions_{context_};
+    FoliagePaletteActions palette_{context_};
     FoliageToolKind tool_ = FoliageToolKind::Paint;
     FoliageEditorControlType controlType_ = FoliageEditorControlType::IgnoreCtrl;
     // 누른 뒤 획이 끝났어도 뗄 때까지 참이다.

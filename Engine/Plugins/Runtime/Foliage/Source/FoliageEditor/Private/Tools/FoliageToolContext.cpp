@@ -23,9 +23,9 @@ constexpr StringView FoliageSelectTitle = "Select Foliage";
 
 FoliageToolContext::FoliageToolContext(Parts&& parts) noexcept
     : world(*parts.world), history(*parts.history), selection(Move(parts.selection)),
-      prompter(*parts.prompter), canEditLevel(Move(parts.canEditLevel)), notify(Move(parts.notify)),
-      gridSize(parts.gridSize), seed(parts.seed), sink(history, world), search(world),
-      types(world, *parts.sources) {
+      sources(*parts.sources), prompter(*parts.prompter), canEditLevel(Move(parts.canEditLevel)),
+      notify(Move(parts.notify)), gridSize(parts.gridSize), seed(parts.seed), sink(history, world),
+      search(world), types(world, *parts.sources) {
 }
 
 void FoliageToolContext::Notify(FoliageEditNoticeKind kind, usize count) const noexcept {

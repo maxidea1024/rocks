@@ -28,6 +28,13 @@ struct EditBench : ActorBench {
         return RespawnFoliageActors(Current(), bench.type, source, bench.sink);
     }
 
+    // 다시 만들어야 하는 수다.
+    usize Stale() noexcept {
+        const auto stale = CountStaleFoliageActors(Current(), bench.type, source);
+        CHECK(stale);
+        return stale ? stale.Value() : NumericLimits<usize>::Max();
+    }
+
     Result<usize> Include(Span<const ObjectHandle> actors) noexcept {
         return IncludeFoliageActors(Current(), actors, bench.type, source, bench.sink);
     }
@@ -99,6 +106,27 @@ TEST(FoliageTools_RespawnForgetsBasesOfDetachedTypes) {
     for (const FoliageInstance& instance : rig.bench.CopyAll()) {
         CHECK(instance.base == FoliageInstance::NoBase);
     }
+}
+
+// 세는 것은 다시 만들 때와 같은 수고, 아무것도 바꾸지 않는다. 고칠 수 없는 레벨의 것도 센다.
+TEST(FoliageTools_StaleActorsAreCounted) {
+    EditBench rig;
+    CHECK(rig.Stale() == 0);
+    REQUIRE(rig.Current().DestroyActor(rig.ActorOf(rig.placed[3].key)));
+    CHECK(rig.Stale() == 1);
+    rig.source.actorClass = ClassRef<Actor>::Of<TriggerSphere>();
+    rig.bench.sink.canEdit = false;
+    CHECK(rig.Stale() == BrushCount && rig.Recorded() == 0);
+    rig.bench.sink.canEdit = true;
+    auto renewed = rig.Respawn();
+    CHECK(renewed && renewed.Value() == BrushCount && rig.Stale() == 0);
+    rig.source.attachToBase = false;
+    CHECK(rig.Stale() == BrushCount);
+    rig.source.staticMeshOnly = true;
+    CHECK(rig.Stale() == BrushCount);
+    rig.source.actorClass = {};
+    CHECK(CountStaleFoliageActors(rig.Current(), rig.bench.type, rig.source).Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 // 뺀 Actor는 보통 Actor로 남고, 다시 넣으면 같은 Actor가 같은 자리의 식생이 된다.

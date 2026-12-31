@@ -6,11 +6,13 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Foliage/FoliageAllocator.h>
 #include <FoliageTools/Edit/FoliageInvalidSearch.h>
 #include <FoliageTools/Search/FoliageInstanceKey.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -52,8 +54,9 @@ public:
     void RemoveSelected() noexcept;
     // 고른 것을 바닥에 붙이기를 시작한다.
     void SnapSelected() noexcept;
-    // 고른 것을 비우고 틀린 것을 찾기 시작한다. 다 찾으면 고른다.
-    void FindInvalid() noexcept;
+    // 틀린 것을 찾기 시작한다. 다 찾으면 고른다. types가 비면 고른 것을 비우고 모든 타입에서 찾고,
+    // 아니면 types에서 찾아 앞서 고른 것에 더한다.
+    void FindInvalid(Span<const AssetId> types = {}) noexcept;
 
     // actor를 켜진 타입으로 채우면 놓일 수의 어림이다. 비움이면 까닭을 알렸다.
     Optional<uint64> EstimateFill(ObjectHandle actor) noexcept;
@@ -87,6 +90,8 @@ private:
     bool isSnapWanted_ = false;
     int32 settleTicks_ = 0;
     bool isInvalidWanted_ = false;
+    // 찾을 타입이다. 비면 모두다.
+    Array<AssetId> invalidTypes_{FoliageAllocator()};
     Optional<FoliageInvalidSearch> invalid_;
 };
 

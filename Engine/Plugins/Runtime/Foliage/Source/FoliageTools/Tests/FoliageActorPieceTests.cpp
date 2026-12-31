@@ -145,8 +145,11 @@ struct StoreBench {
 
     // 바뀌었다고 답했는지다. 실패면 시험도 실패한다.
     bool Changes() noexcept {
+        // 적기 전에 묻는 답은 적을 때의 답과 거꾸로다.
+        const auto held = HasFoliageActorPieces(Registry(), Registry().OwnerAccess(), type,
+                                                pieces.View(), opener);
         auto stored = Store(type);
-        CHECK(stored);
+        CHECK(stored && held && held.Value() != stored.Value());
         return stored && stored.Value();
     }
 

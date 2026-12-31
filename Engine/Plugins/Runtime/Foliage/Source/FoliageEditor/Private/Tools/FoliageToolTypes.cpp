@@ -19,30 +19,13 @@
 #include <Foliage/FoliageType.generated.h>
 #include <Foliage/FoliageTypeActor.generated.h>
 #include <Foliage/FoliageTypeActor.h>
+#include <FoliageTools/Actors/FoliageActorEdits.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Task/TaskLane.h>
 #include <World/World.h>
 
 namespace rocks {
-
-namespace {
-
-// source의 객체를 Type으로 빌려 read를 부른다. read의 결과를 그대로 준다. 오류: 다른 타입
-// TypeMismatch, 그사이 닫힌 에셋.
-template <class Type, class Read>
-Result<void> WithOpenFoliageType(const FoliageOpenType& source, Read&& read) noexcept {
-    ObjectRegistry& registry = *source.registry;
-    auto pointer = registry.Resolve<Type>(registry.OwnerAccess(), source.asset);
-    if (!pointer) {
-        return Result<void>::Failure(pointer.Error());
-    }
-
-    auto borrowed = pointer.Value().Get();
-    return borrowed ? read(*borrowed.Value()) : Result<void>::Failure(borrowed.Error());
-}
-
-} // namespace
 
 FoliageToolTypes::FoliageToolTypes(World& world, FoliageTypeOpener& sources) noexcept
     : world_(world), sources_(sources) {
@@ -52,12 +35,22 @@ Result<void> FoliageToolTypes::Refresh() noexcept {
     for (UniquePtr<FoliageToolType>& each : types_) {
         each->isListed = false;
         each->placed = 0;
+        each->checksActors = true;
     }
 
     Array<SoftObjectRef<FoliageType>> palette(FoliageAllocator());
     auto listed = AppendFoliagePalette(world_, palette);
     for (usize index = 0; listed && index < palette.Size(); ++index) {
         auto entry = Ensure(palette[index]);
+        if (entry) {
+            entry.Value()->isListed = true;
+        } else {
+            listed = Result<void>::Failure(entry.Error());
+        }
+    }
+
+    if (listed && !pinned_.IsNull()) {
+        auto entry = Ensure(pinned_);
         if (entry) {
             entry.Value()->isListed = true;
         } else {
@@ -206,9 +199,33 @@ bool FoliageToolTypes::HasEnabled() const noexcept {
     return false;
 }
 
-void FoliageToolTypes::Reread() noexcept {
+Result<void> FoliageToolTypes::Pin(const SoftObjectRef<FoliageType>& type) noexcept {
+    if (auto copied = pinned_.TryAssign(type.asset, type.objectPath.View()); !copied) {
+        return copied;
+    }
+
+    return Refresh();
+}
+
+void FoliageToolTypes::Unpin() noexcept {
+    pinned_ = SoftObjectRef<FoliageType>(FoliageAllocator());
+    // 실패하면 다음 Refresh가 뺀다.
+    (void)Refresh();
+}
+
+void FoliageToolTypes::Reread(Span<const AssetId> types) noexcept {
     for (UniquePtr<FoliageToolType>& each : types_) {
+        bool isWanted = types.IsEmpty();
+        for (const AssetId& type : types) {
+            isWanted |= type == each->type.asset;
+        }
+
+        if (!isWanted) {
+            continue;
+        }
+
         each->isStale = true;
+        each->checksActors = true;
         // 앞에 실패한 요청은 다시 한다. 그사이 저장했을 수 있다.
         if (each->loadEnd && each->loadEnd->failure != ErrorCode::None) {
             each->ticket = {};
@@ -220,24 +237,48 @@ void FoliageToolTypes::Reread() noexcept {
 void FoliageToolTypes::Update() noexcept {
     for (UniquePtr<FoliageToolType>& each : types_) {
         FoliageToolType& entry = *each;
-        if (!entry.isStale) {
-            continue;
+        if (entry.isStale) {
+            UpdateValues(entry);
         }
 
-        const Result<void> read = Read(entry);
-        const ErrorCode problem = read ? ErrorCode::None : read.Error();
-        entry.isStale = problem == ErrorCode::NotReady;
-        if (problem != ErrorCode::None && problem != ErrorCode::NotReady &&
-            problem != entry.problem) {
-            Log::Warning(LogFoliageEditor, "Foliage type {Type} cannot be painted: {Error}",
-                         entry.type.asset, ErrorCodeName(problem));
-        }
-
-        // 기다리는 동안에는 앞의 까닭을 두어 같은 Warning을 되풀이하지 않는다.
-        if (!entry.isStale || entry.problem == ErrorCode::None) {
-            entry.problem = problem;
+        if (entry.checksActors) {
+            entry.checksActors = false;
+            entry.staleActors = entry.isActor && entry.placed > 0 ? CountStale(entry) : 0;
         }
     }
+}
+
+void FoliageToolTypes::UpdateValues(FoliageToolType& entry) noexcept {
+    const Result<void> read = Read(entry);
+    const ErrorCode problem = read ? ErrorCode::None : read.Error();
+    entry.isStale = problem == ErrorCode::NotReady;
+    if (problem != ErrorCode::None && problem != ErrorCode::NotReady && problem != entry.problem) {
+        Log::Warning(LogFoliageEditor, "Foliage type {Type} cannot be painted: {Error}",
+                     entry.type.asset, ErrorCodeName(problem));
+    }
+
+    // 기다리는 동안에는 앞의 까닭을 두어 같은 Warning을 되풀이하지 않는다.
+    if (!entry.isStale || entry.problem == ErrorCode::None) {
+        entry.problem = problem;
+    }
+}
+
+usize FoliageToolTypes::CountStale(const FoliageToolType& entry) noexcept {
+    auto source = sources_.Open(entry.type.asset);
+    if (!source) {
+        return 0;
+    }
+
+    ObjectAccessScope scope(source.Value().registry->OwnerAccess());
+    usize stale = 0;
+    const auto count = [&](const FoliageTypeActor& type) noexcept -> Result<void> {
+        // 클래스를 비운 타입은 맞출 것이 없다. 칠할 수 없는 까닭은 problem이 말한다.
+        auto counted = CountStaleFoliageActors(world_, entry.type, type);
+        stale = counted ? counted.Value() : 0;
+        return Result<void>::Success();
+    };
+    (void)WithOpenFoliageType<FoliageTypeActor>(source.Value(), count);
+    return stale;
 }
 
 Result<void> FoliageToolTypes::Read(FoliageToolType& entry) noexcept {
@@ -260,6 +301,7 @@ Result<void> FoliageToolTypes::ReadActor(FoliageToolType& entry,
             actorClass = type.actorClass;
             return Result<void>::Success();
         });
+    entry.isActor = known.IsOk();
     if (!known) {
         return known;
     }
@@ -366,7 +408,7 @@ Result<void> FoliageToolTypes::Load(FoliageToolType& entry) noexcept {
 
 bool FoliageToolTypes::IsWaiting() const noexcept {
     for (const UniquePtr<FoliageToolType>& each : types_) {
-        if (each->isStale) {
+        if (each->isStale || each->checksActors) {
             return true;
         }
     }

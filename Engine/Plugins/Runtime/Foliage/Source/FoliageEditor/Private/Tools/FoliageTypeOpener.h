@@ -7,10 +7,9 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <Object/ObjectRegistry.h>
 
 namespace rocks {
-
-class ObjectRegistry;
 
 // 열어 둔 편집하는 에셋이다. asset은 registry의 FoliageType이다.
 struct FoliageOpenType {
@@ -30,6 +29,26 @@ public:
     // 않고 쓸 때마다 부른다. 오류: 없는 에셋 NotFound, 여는 쪽의 오류.
     virtual Result<FoliageOpenType> Open(const AssetId& type) noexcept = 0;
 };
+
+// source의 객체를 Type으로 빌려 read를 부른다. read의 결과(Result<void>)를 그대로 준다. Type의
+// 생성 헤더가 있어야 한다. 오류: 다른 타입 TypeMismatch, 그사이 닫힌 에셋(Registry의 오류).
+//
+// 사용 예:
+//   auto read = WithOpenFoliageType<FoliageTypeActor>(source, [&](const FoliageTypeActor& type) {
+//       actorClass = type.actorClass;
+//       return Result<void>::Success();
+//   });
+template <class Type, class Read>
+Result<void> WithOpenFoliageType(const FoliageOpenType& source, Read&& read) noexcept {
+    ObjectRegistry& registry = *source.registry;
+    auto pointer = registry.Resolve<Type>(registry.OwnerAccess(), source.asset);
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    auto borrowed = pointer.Value().Get();
+    return borrowed ? read(*borrowed.Value()) : Result<void>::Failure(borrowed.Error());
+}
 
 } // namespace rocks
 

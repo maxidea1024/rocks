@@ -65,6 +65,9 @@
     "Foliage.Notice.InvalidUndecided": {
       "source": "{Count} foliage instances could not be checked"
     },
+    "Foliage.Notice.LevelLocked": {
+      "source": "The level is read only, so its foliage cannot be changed"
+    },
     "Foliage.Notice.MeshNotReady": {
       "source": "Some foliage was not placed because a mesh is still loading. Try again in a moment."
     },

@@ -21,6 +21,8 @@ constexpr TextLiteral BrushTooLargeText =
 constexpr TextLiteral ReadOnlyLevelText =
     Loc("Foliage.Notice.ReadOnlyLevel",
         "The level is read only, so {Count} foliage instances were not changed");
+constexpr TextLiteral LevelLockedText =
+    Loc("Foliage.Notice.LevelLocked", "The level is read only, so its foliage cannot be changed");
 constexpr TextLiteral MeshNotReadyText =
     Loc("Foliage.Notice.MeshNotReady",
         "Some foliage was not placed because a mesh is still loading. Try again in a moment.");
@@ -67,6 +69,8 @@ Text FoliageEditNoticeText(const FoliageEditNotice& notice) noexcept {
         return Text(BrushTooLargeText);
     case FoliageEditNoticeKind::ReadOnlyLevel:
         return WithCount(ReadOnlyLevelText, notice.count);
+    case FoliageEditNoticeKind::LevelLocked:
+        return Text(LevelLockedText);
     case FoliageEditNoticeKind::MeshNotReady:
         return Text(MeshNotReadyText);
     case FoliageEditNoticeKind::NoCollision:

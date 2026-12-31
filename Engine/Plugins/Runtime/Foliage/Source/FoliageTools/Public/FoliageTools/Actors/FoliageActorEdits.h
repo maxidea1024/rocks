@@ -35,6 +35,13 @@ ROCKS_FOLIAGETOOLS_API Result<usize> RespawnFoliageActors(World& world,
                                                           const FoliageTypeActor& source,
                                                           FoliageChangeSink& sink) noexcept;
 
+// 위의 함수가 다시 만들거나 바닥이나 Actor를 지울 식생의 수다. 아무것도 바꾸지 않는다. 고칠 수
+// 없는 레벨의 것도 센다. 오류: 빈 클래스 InvalidArgument, World에 식생이 없음 DependencyFailed,
+// 할당 실패.
+ROCKS_FOLIAGETOOLS_API Result<usize>
+CountStaleFoliageActors(World& world, const SoftObjectRef<FoliageType>& type,
+                        const FoliageTypeActor& source) noexcept;
+
 // keys의 식생을 지우고 그 Actor를 보통 Actor로 남긴다(UE Exclude Actors). Actor가 없는 식생은
 // 그대로 둔다. 뺀 수를 돌려준다.
 ROCKS_FOLIAGETOOLS_API Result<usize> ExcludeFoliageActors(World& world,

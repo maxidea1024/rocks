@@ -8,6 +8,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Foliage/FoliageAllocator.h>
@@ -73,9 +74,14 @@ public:
 
     bool HasEnabled() const noexcept;
 
-    // 다음 Update가 값을 모두 다시 읽게 한다. 새로 읽을 때까지 앞의 값을 쓴다. 획을 시작할 때마다
-    // 불러 그사이 고친 에셋을 따른다.
-    void Reread() noexcept;
+    // 목록에 없는 type을 Unpin까지 목록에 두고 값을 읽는다(바꿀 타입). 하나만 둔다. 오류: 할당
+    // 실패.
+    Result<void> Pin(const SoftObjectRef<FoliageType>& type) noexcept;
+    void Unpin() noexcept;
+
+    // 다음 Update가 types의 값을 다시 읽게 한다. 비면 모두다. 새로 읽을 때까지 앞의 값을 쓴다. 획을
+    // 시작할 때와 에셋이 바뀔 때 부른다.
+    void Reread(Span<const AssetId> types = {}) noexcept;
 
     // 읽어야 하는 타입을 읽는다. 아직 준비되지 않은 것은 다음에 다시 한다. 읽지 못한 타입은
     // Warning을 까닭마다 한 번 남긴다.
@@ -96,9 +102,12 @@ private:
     Result<FoliageToolType*> Ensure(const SoftObjectRef<FoliageType>& type) noexcept;
     Result<void> ListPlaced() noexcept;
     bool IsTurnedOff(const AssetId& type) const noexcept;
+    void UpdateValues(FoliageToolType& entry) noexcept;
     Result<void> Read(FoliageToolType& entry) noexcept;
     Result<void> ReadMesh(FoliageToolType& entry, const FoliageOpenType& source) noexcept;
     Result<void> ReadActor(FoliageToolType& entry, const FoliageOpenType& source) noexcept;
+    // 어긋난 액터의 수다. 읽을 수 없으면 0이다.
+    usize CountStale(const FoliageToolType& entry) noexcept;
     // 쿠킹한 판을 요청한다. 이미 했으면 그 요청이 실패했는지 답한다.
     Result<void> Load(FoliageToolType& entry) noexcept;
 
@@ -107,6 +116,8 @@ private:
     // 주소가 바뀌지 않게 하나씩 둔다.
     Array<UniquePtr<FoliageToolType>> types_{FoliageAllocator()};
     Array<AssetId> turnedOff_{FoliageAllocator()};
+    // Pin한 것이다. 없으면 빈 참조다.
+    SoftObjectRef<FoliageType> pinned_{FoliageAllocator()};
 };
 
 } // namespace rocks

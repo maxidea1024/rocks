@@ -14,7 +14,10 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <EditorBackend/AssetEditing/AssetEditing.h>
+#include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -77,6 +80,12 @@ struct ModeScene {
     ~ModeScene() {
         modeToken.Reset();
         serviceToken.Reset();
+        assetNotices.Reset();
+        if (assetEditing) {
+            level.base.session.SetReimportEditing(nullptr);
+            assetEditing.Reset();
+        }
+
         app.SetRoot({});
         CHECK(level.levels->Close(true));
         level.levels.Reset();
@@ -115,6 +124,63 @@ struct ModeScene {
         Mode()->Session().SetValues(values);
         return bush.TryAssign(FixedId(BushAsset), StringView()) &&
                foliage_palette::AddToPalette(Current(), Document().History(), bush) && Settle();
+    }
+
+    // 셸처럼 에셋의 기록부를 시작하고 그 변경을 World 서비스에 알린다.
+    bool StartAssetEditing() noexcept {
+        editor::EditorAssetSession& assets = level.base.session;
+        auto editing = UniquePtr<editor::AssetEditing>::TryMake(
+            level.allocator, level.allocator, assets.Packages(), level.levels->Documents());
+        if (!editing || !editing.Value()->Start()) {
+            return false;
+        }
+
+        assetEditing = Move(editing.Value());
+        assets.SetReimportEditing(assetEditing.Get());
+        auto notices = UniquePtr<editor::EditorWorldAssetNotices>::TryMake(
+            level.allocator, *assetEditing, worldServices);
+        if (!notices) {
+            return false;
+        }
+
+        assetNotices = Move(notices.Value());
+        return assetNotices->Start().IsOk();
+    }
+
+    // 상자 타입을 사용자처럼 되돌리기 하나로 고친다.
+    template <class Edit>
+    bool EditBush(Edit&& edit) noexcept {
+        EditorPackageSet& packages = level.base.session.Packages();
+        const ObjectHandle asset = Bush();
+        const auto write = [&]() noexcept -> Result<void> {
+            auto writable =
+                packages.Registry().ResolveForWrite<FoliageTypeActor>(packages.Access(), asset);
+            if (!writable) {
+                return Result<void>::Failure(writable.Error());
+            }
+
+            auto type = writable.Value().Get();
+            if (type) {
+                edit(*type.Value());
+            }
+
+            return type ? Result<void>::Success() : Result<void>::Failure(type.Error());
+        };
+        return editor::EditRecorded(assetEditing->History(), packages, "Edit Bush",
+                                    Span<const ObjectHandle>(&asset, 1),
+                                    editor::RecordedWrite::CreateLambda(write))
+            .IsOk();
+    }
+
+    // 상자 타입의 편집하는 판이다.
+    ObjectHandle Bush() noexcept {
+        EditorPackageSet& packages = level.base.session.Packages();
+        const EditorPackageInfo* const info = packages.Find(FixedId(BushAsset));
+        auto asset = info != nullptr ? packages.Registry().FindChild(packages.Access(),
+                                                                     info->package, StringView())
+                                     : Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+        CHECK(asset);
+        return asset ? asset.Value() : ObjectHandle{};
     }
 
     FoliageEditorMode* Mode() noexcept {
@@ -160,6 +226,7 @@ struct ModeScene {
 
     // 편집기의 한 프레임이다. 모드가 원할 때만 모드의 Tick을 부른다.
     void Frame() noexcept {
+        worldServices.Tick();
         if (Mode() != nullptr && Mode()->NeedsTick()) {
             EditorModeCall call(modes);
             call.Mode()->Tick(*view, ModeFrameSeconds);
@@ -181,15 +248,20 @@ struct ModeScene {
         return false;
     }
 
-    // 놓은 상자의 수다. 타입의 크기를 재는 미리보기는 세지 않는다.
-    usize CountBushes() noexcept {
+    // Class의 Actor 수다. 타입의 크기를 재는 미리보기는 세지 않는다.
+    template <class Class>
+    usize CountActors() noexcept {
         usize count = 0;
         World& world = Current();
-        world.ForEachActorWithPreviews([&](ObjectHandle actor) noexcept {
-            const bool isBush = world.With<TriggerBox>(actor, [](TriggerBox&) noexcept {}).IsOk();
-            count += isBush && !world.IsEditorPreviewActor(actor) ? 1 : 0;
+        world.ForEachActor([&](ObjectHandle actor) noexcept {
+            count += world.With<Class>(actor, [](Class&) noexcept {}).IsOk() ? 1 : 0;
         });
         return count;
+    }
+
+    // 놓은 상자의 수다.
+    usize CountBushes() noexcept {
+        return CountActors<TriggerBox>();
     }
 
     // 모드가 이번 프레임에 그리는 것이다.
@@ -222,6 +294,9 @@ struct ModeScene {
     editor::EditorModeManager modes;
     editor::EditorModeToken modeToken;
     editor::SceneViewElements elements;
+    // StartAssetEditing이 만든다.
+    UniquePtr<editor::AssetEditing> assetEditing;
+    UniquePtr<editor::EditorWorldAssetNotices> assetNotices;
 
 private:
     bool StartLevel(AssetEnv& env) noexcept {

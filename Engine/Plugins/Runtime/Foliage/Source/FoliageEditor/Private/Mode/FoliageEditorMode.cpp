@@ -95,6 +95,11 @@ Result<void> FoliageEditorMode::Start(const editor::PanelServices& services) noe
     }
 
     isListening_ = true;
+    service_.SetPackagesListener(Delegate<void(Span<const AssetId>)>::CreateLambda(
+        [this](Span<const AssetId> packages) noexcept {
+            session_->OnPackagesChanged(packages);
+            modes_.RequestUpdate();
+        }));
     BuildCommands(services);
     PauseDensityScaling(true);
     SetPickable(tool_ == FoliageToolKind::Select);
@@ -116,16 +121,15 @@ Result<void> FoliageEditorMode::MakeSession(const editor::PanelServices& service
 
     preferences_.Emplace(services.settings, platform::PhysicalFileSystem());
     sources_.Emplace(services.assets->Packages());
-    editor::EditorModeManager* const modes = &modes_;
-    editor::EditorLevelSession* const levels = services.levels;
+    const FoliageEditorWorldService* const service = &service_;
     FoliageToolContext::Parts parts;
     parts.world = world_;
     parts.history = &document_->History();
     parts.selection = state->selection;
     parts.sources = &*sources_;
     parts.prompter = this;
-    parts.canEditLevel = Delegate<bool()>::CreateLambda(
-        [modes, levels]() noexcept { return modes->CanEdit() && !levels->IsReadOnly(); });
+    parts.canEditLevel =
+        Delegate<bool()>::CreateLambda([service]() noexcept { return service->CanEditLevel(); });
     parts.notify = Delegate<void(const FoliageEditNotice&)>::CreateLambda(
         [this](const FoliageEditNotice& notice) noexcept { Notify(notice); });
     parts.gridSize = preferences_->GridSize();
@@ -162,6 +166,7 @@ void FoliageEditorMode::Exit() noexcept {
 void FoliageEditorMode::Stop() noexcept {
     if (isListening_) {
         document_->History().RemoveListener(*this);
+        service_.SetPackagesListener({});
         isListening_ = false;
     }
 
@@ -343,6 +348,7 @@ void FoliageEditorMode::AskFill(uint64 count, Delegate<void()>&& accept) noexcep
 Result<editor::EditorModeToken> RegisterFoliageEditorMode(editor::EditorModeManager& modes,
                                                           FoliageEditorWorldService& service,
                                                           ModuleLease lease) noexcept {
+    service.SetModes(modes);
     const auto make =
         [&modes, &service](Allocator& allocator) noexcept -> Result<UniquePtr<editor::EditorMode>> {
         using Made = Result<UniquePtr<editor::EditorMode>>;

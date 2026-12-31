@@ -528,6 +528,31 @@ Result<usize> RespawnFoliageActors(World& world, const SoftObjectRef<FoliageType
     return finished ? Out::Success(renewed) : Out::Failure(finished.Error());
 }
 
+Result<usize> CountStaleFoliageActors(World& world, const SoftObjectRef<FoliageType>& type,
+                                      const FoliageTypeActor& source) noexcept {
+    using Out = Result<usize>;
+    if (source.actorClass.IsNull()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<ObjectHandle> cells(FoliageAllocator());
+    if (auto collected = CollectFoliageCells(world, cells); !collected) {
+        return Out::Failure(collected.Error());
+    }
+
+    usize count = 0;
+    for (const ObjectHandle cell : cells) {
+        auto change = PlanFoliageRespawn(world, cell, type, source);
+        if (!change) {
+            return Out::Failure(change.Error());
+        }
+
+        count += CountRenewedFoliage(change.Value());
+    }
+
+    return Out::Success(count);
+}
+
 Result<usize> ExcludeFoliageActors(World& world, Span<const FoliageInstanceKey> keys,
                                    FoliageChangeSink& sink) noexcept {
     using Out = Result<usize>;

@@ -82,6 +82,7 @@ struct FoliageToolContext {
     World& world;
     editor::TransactionHistory& history;
     SharedPtr<FoliageSelectionState> selection;
+    FoliageTypeOpener& sources;
     FoliageEditPrompter& prompter;
     Delegate<bool()> canEditLevel;
     Delegate<void(const FoliageEditNotice&)> notify;

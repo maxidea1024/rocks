@@ -17,6 +17,8 @@ enum class FoliageEditNoticeKind : uint8 {
     BrushTooLarge,
     // 레벨이 읽기 전용이라 count개를 바꾸지 못했다.
     ReadOnlyLevel,
+    // 레벨이 읽기 전용이라 팔레트와 놓인 액터를 고칠 수 없다.
+    LevelLocked,
     // 누른 메시를 아직 읽는 중이라 정점 색이나 삼각형을 보지 못했다.
     MeshNotReady,
     // 누른 메시에 충돌이 없어 칠할 수 없다.

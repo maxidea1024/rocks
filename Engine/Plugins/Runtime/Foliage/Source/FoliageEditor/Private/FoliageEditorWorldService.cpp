@@ -9,8 +9,13 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <EditorBackend/AssetEditing/AssetEditing.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldService.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <World/World.h>
 
@@ -19,14 +24,27 @@ namespace rocks {
 Result<editor::EditorWorldServiceToken>
 FoliageEditorWorldService::Register(editor::EditorWorldServices& services,
                                     ModuleLease lease) noexcept {
+    services_ = &services;
     // Add가 열린 World에 바로 Started를 부를 수 있다.
     typeSource_.Emplace(services);
     return services.Add({.name = ServiceName,
                          .started = &FoliageEditorWorldService::Started,
                          .ended = &FoliageEditorWorldService::Ended,
                          .packagesChanged = &FoliageEditorWorldService::PackagesChanged,
+                         .tick = &FoliageEditorWorldService::Tick,
                          .context = this,
                          .lease = Move(lease)});
+}
+
+bool FoliageEditorWorldService::CanEditLevel() const noexcept {
+    const editor::PanelServices* const shell = modes_ != nullptr ? modes_->Services() : nullptr;
+    return shell != nullptr && modes_->CanEdit() && shell->levels != nullptr &&
+           shell->levels->IsOpen() && !shell->levels->IsReadOnly();
+}
+
+void FoliageEditorWorldService::SetPackagesListener(
+    Delegate<void(Span<const AssetId>)>&& listener) noexcept {
+    packagesListener_ = Move(listener);
 }
 
 Result<void> FoliageEditorWorldService::Open(World& world,
@@ -62,6 +80,10 @@ const FoliageEditorWorld* FoliageEditorWorldService::Find(const World& world) co
     return nullptr;
 }
 
+FoliageEditorWorld* FoliageEditorWorldService::FindMutable(const World& world) noexcept {
+    return const_cast<FoliageEditorWorld*>(Find(world));
+}
+
 Result<void> FoliageEditorWorldService::Started(void* context, World& world,
                                                 editor::TransactionHistory& history) noexcept {
     auto& service = *static_cast<FoliageEditorWorldService*>(context);
@@ -87,11 +109,36 @@ void FoliageEditorWorldService::Ended(void* context, World& world) noexcept {
     static_cast<FoliageEditorWorldService*>(context)->Close(world);
 }
 
-void FoliageEditorWorldService::PackagesChanged(void*, World& world,
+void FoliageEditorWorldService::PackagesChanged(void* context, World& world,
                                                 Span<const AssetId> packages) noexcept {
+    auto& service = *static_cast<FoliageEditorWorldService*>(context);
     if (auto* const foliage = world.GetSubsystem<FoliageWorldSubsystem>(); foliage != nullptr) {
         foliage->TypesChanged(packages);
     }
+
+    if (FoliageEditorWorld* const state = service.FindMutable(world); state != nullptr) {
+        state->updates.Note(packages, service.services_->ChangeCause());
+    }
+
+    (void)service.packagesListener_.ExecuteIfBound(packages);
+}
+
+void FoliageEditorWorldService::Tick(void* context, World& world) noexcept {
+    auto& service = *static_cast<FoliageEditorWorldService*>(context);
+    FoliageEditorWorld* const state = service.FindMutable(world);
+    if (state == nullptr) {
+        return;
+    }
+
+    const editor::PanelServices* const shell =
+        service.modes_ != nullptr ? service.modes_->Services() : nullptr;
+    editor::AssetEditing* const assets =
+        shell != nullptr && shell->assets != nullptr ? shell->assets->ReimportEditing() : nullptr;
+    state->updates.Run({.world = world,
+                        .levelHistory = *state->history,
+                        .isLevelEditable = service.CanEditLevel(),
+                        .packages = service.services_->AssetPackages(),
+                        .assetHistory = assets != nullptr ? &assets->History() : nullptr});
 }
 
 } // namespace rocks

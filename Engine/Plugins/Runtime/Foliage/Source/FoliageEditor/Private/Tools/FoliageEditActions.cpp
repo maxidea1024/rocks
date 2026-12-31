@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Selection/FoliagePlacedKeys.h"
 #include "../Selection/FoliageSelectionStep.h"
 #include "FoliageToolContext.h"
 
@@ -11,9 +12,6 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <Foliage/Cells/FoliageCellComponent.generated.h>
-#include <Foliage/Cells/FoliageCellComponent.h>
-#include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <FoliageTools/Edit/FoliageInstanceEdit.h>
 #include <FoliageTools/Edit/FoliageKeyChange.h>
 #include <FoliageTools/Edit/FoliageSnapOutcome.h>
@@ -62,30 +60,8 @@ void FoliageEditActions::Pick(const Optional<FoliageInstanceKey>& key, bool togg
 }
 
 void FoliageEditActions::SelectAll() noexcept {
-    const auto* foliage = context_.world.GetSubsystem<FoliageWorldSubsystem>();
-    if (foliage == nullptr) {
-        return;
-    }
-
-    Array<ObjectHandle> cells(FoliageAllocator());
     Array<FoliageInstanceKey> keys(FoliageAllocator());
-    auto listed = foliage->AppendCells(cells);
-    for (usize index = 0; listed && index < cells.Size(); ++index) {
-        const ObjectHandle cell = cells[index];
-        // 지우는 중인 칸은 With가 실패한다. 없는 것으로 본다.
-        (void)context_.world.With<FoliageCellComponent>(
-            cell, [&](const FoliageCellComponent& value) noexcept {
-                for (usize block = 0; listed && block < value.Blocks().Size(); ++block) {
-                    const Array<FoliageInstance>& plants = value.Blocks()[block].instances;
-                    listed = keys.TryReserve(keys.Size() + plants.Size());
-                    for (usize at = 0; listed && at < plants.Size(); ++at) {
-                        (void)keys.TryPushBack(
-                            FoliageInstanceKey{cell, static_cast<uint32>(block), plants[at].id});
-                    }
-                }
-            });
-    }
-
+    const auto listed = AppendPlacedFoliage(context_.world, {}, keys);
     auto all = listed ? FoliageSelection::Make(keys.View())
                       : Result<FoliageSelection>::Failure(listed.Error());
     if (!all) {
@@ -233,8 +209,17 @@ void FoliageEditActions::Snap() noexcept {
 
 // --- 틀린 것 찾기
 
-void FoliageEditActions::FindInvalid() noexcept {
-    ClearSelection();
+void FoliageEditActions::FindInvalid(Span<const AssetId> types) noexcept {
+    invalidTypes_.Clear();
+    if (auto kept = invalidTypes_.TryAppend(types); !kept) {
+        context_.Fail("checked", kept.Error());
+        return;
+    }
+
+    if (types.IsEmpty()) {
+        ClearSelection();
+    }
+
     context_.types.Reread();
     invalid_.Reset();
     isInvalidWanted_ = true;
@@ -263,6 +248,17 @@ void FoliageEditActions::StepInvalid() noexcept {
         return;
     }
 
+    for (usize index = types.Size(); !invalidTypes_.IsEmpty() && index-- > 0;) {
+        bool isWanted = false;
+        for (const AssetId& type : invalidTypes_) {
+            isWanted |= type == types[index]->Type().asset;
+        }
+
+        if (!isWanted) {
+            (void)types.TryRemoveAt(index);
+        }
+    }
+
     auto isDone = invalid_->Step(types.View(), InvalidChecksPerTick);
     if (!isDone) {
         fail(isDone.Error());
@@ -273,7 +269,11 @@ void FoliageEditActions::StepInvalid() noexcept {
         return;
     }
 
-    auto found = FoliageSelection::Make(invalid_->Found());
+    // 타입을 준 것은 앞서 고른 것에 더하고, 아니면 앞에서 비웠다.
+    const bool isNothingFound = invalid_->Found().IsEmpty();
+    auto found = context_.selection->current.Combine(
+        invalid_->Found(),
+        invalidTypes_.IsEmpty() ? FoliageSelectionChange::Replace : FoliageSelectionChange::Add);
     const usize undecided = invalid_->Undecided();
     if (!found) {
         fail(found.Error());
@@ -282,7 +282,7 @@ void FoliageEditActions::StepInvalid() noexcept {
 
     invalid_.Reset();
     isInvalidWanted_ = false;
-    if (found.Value().IsEmpty() && undecided == 0) {
+    if (isNothingFound && undecided == 0) {
         context_.Notify(FoliageEditNoticeKind::NoInvalid);
     }
 

@@ -25,6 +25,10 @@ struct FoliageToolType {
     bool isEnabled = true;
     // 열린 레벨에 놓인 수다(FoliageToolTypes::Refresh).
     usize placed = 0;
+    // 액터를 놓는 타입(FoliageTypeActor)인지다. 한 번도 읽지 못했으면 거짓이다.
+    bool isActor = false;
+    // 놓인 액터 식생 가운데 에셋의 지금 값과 어긋난 수다(CountStaleFoliageActors).
+    usize staleActors = 0;
     // 마지막으로 읽은 놓는 규칙과 모양이다. 아직 읽지 못했으면 비었다.
     Optional<FoliagePaintType> paint;
     // 값을 읽어야 하는지다. 읽지 못한 까닭이 NotReady면 참으로 남는다.
@@ -33,6 +37,9 @@ struct FoliageToolType {
     ErrorCode problem = ErrorCode::NotReady;
 
     // --- FoliageToolTypes만 쓴다.
+
+    // staleActors를 다시 세야 하는지다.
+    bool checksActors = true;
 
     // 쿠킹한 판을 읽는 요청의 끝이다. 요청보다 오래 살 수 있어 나눠 쥔다.
     struct LoadEnd {

@@ -147,6 +147,25 @@ Result<void> WriteFoliagePieces(ObjectRegistry& registry, const ObjectAccessCont
 
 } // namespace
 
+Result<bool> HasFoliageActorPieces(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle type, Span<const CapturedFoliagePiece> pieces,
+                                   FoliageAssetOpener& opener) noexcept {
+    using Out = Result<bool>;
+    auto opened = OpenFoliagePieces(registry, access, pieces, opener);
+    if (!opened) {
+        return Out::Failure(opened.Error());
+    }
+
+    auto reference = registry.Resolve<FoliageTypeActor>(access, type);
+    if (!reference) {
+        return Out::Failure(reference.Error());
+    }
+
+    auto borrowed = reference.Value().Get();
+    return borrowed ? Out::Success(HoldsFoliagePieces(*borrowed.Value(), pieces, opened.Value()))
+                    : Out::Failure(borrowed.Error());
+}
+
 Result<bool> StoreFoliageActorPieces(ObjectRegistry& registry, const ObjectAccessContext& access,
                                      ObjectHandle type, Span<const CapturedFoliagePiece> pieces,
                                      FoliageAssetOpener& opener) noexcept {

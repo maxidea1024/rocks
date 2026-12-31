@@ -59,6 +59,14 @@ ROCKS_FOLIAGETOOLS_API Result<bool> StoreFoliageActorPieces(ObjectRegistry& regi
                                                             Span<const CapturedFoliagePiece> pieces,
                                                             FoliageAssetOpener& opener) noexcept;
 
+// type이 이미 pieces 그대로인지다. 그러면 StoreFoliageActorPieces가 거짓을 준다. 되돌리기를 열기
+// 전에 본다. 오류는 같다.
+ROCKS_FOLIAGETOOLS_API Result<bool> HasFoliageActorPieces(ObjectRegistry& registry,
+                                                          const ObjectAccessContext& access,
+                                                          ObjectHandle type,
+                                                          Span<const CapturedFoliagePiece> pieces,
+                                                          FoliageAssetOpener& opener) noexcept;
+
 } // namespace rocks
 
 #endif // ROCKS_WITH_EDITOR_DATA

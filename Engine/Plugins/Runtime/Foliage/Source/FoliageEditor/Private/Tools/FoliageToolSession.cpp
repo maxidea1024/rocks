@@ -275,17 +275,19 @@ void FoliageToolSession::Tick(const FoliageToolInput& input) noexcept {
     }
 
     actions_.Tick();
+    palette_.Tick();
 }
 
 void FoliageToolSession::Suspend() noexcept {
     EndPress();
     gizmo_.End();
     actions_.Forget();
+    palette_.Forget();
 }
 
 bool FoliageToolSession::NeedsTick() const noexcept {
     return isPressed_ || gizmo_.IsDragging() || isTypeListStale_ || actions_.NeedsTick() ||
-           context_.types.IsWaiting();
+           palette_.NeedsTick() || context_.types.IsWaiting();
 }
 
 bool FoliageToolSession::OnTransactionEvent(editor::TransactionEventKind kind) noexcept {

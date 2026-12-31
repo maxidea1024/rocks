@@ -9,6 +9,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -21,13 +22,14 @@ namespace rocks {
 
 namespace editor {
 
+class EditorModeManager;
 class EditorWorldServices;
 
 } // namespace editor
 
 // 편집 World마다 식생 편집의 상태를 갖는 서비스다(Docs/Design/Foliage 11.4절). 모드가 아니라 여기에
 // 두는 까닭은, 모드를 끈 뒤에도 되돌리기가 고른 것을 바꾸기 때문이다. 저장하지 않은 타입의 편집도
-// 여기서 화면에 보인다(11.10절).
+// 여기서 화면에 보이고, 액터 타입을 고치면 놓인 액터를 새 값에 맞춘다(11.10절).
 //
 // 사용 예(모듈 Startup과 Shutdown):
 //   auto token = service.Register(shell->WorldServices(), context.Lease());
@@ -49,6 +51,19 @@ public:
     Result<editor::EditorWorldServiceToken> Register(editor::EditorWorldServices& services,
                                                      ModuleLease lease) noexcept;
 
+    // 셸 재료와 편집할 수 있는지를 묻는 곳이다. 없으면 레벨을 고치지 않는다. modes는 토큰보다 오래
+    // 산다.
+    void SetModes(editor::EditorModeManager& modes) noexcept {
+        modes_ = &modes;
+    }
+
+    // 지금 열린 레벨을 고칠 수 있는지다. Tryout 중이거나 읽기 전용이면 거짓이다.
+    bool CanEditLevel() const noexcept;
+
+    // 에셋 패키지가 바뀔 때마다 부를 함수다. 빈 목록이면 무엇이 바뀌었는지 모른다. 켜진 모드가 하나
+    // 달고, 끝날 때 빈 것을 준다.
+    void SetPackagesListener(Delegate<void(Span<const AssetId>)>&& listener) noexcept;
+
     // world를 열었다. 서비스 목록이 부른다. 오류: 이미 열림 InvalidArgument, 할당 실패.
     Result<void> Open(World& world, editor::TransactionHistory& history) noexcept;
 
@@ -63,7 +78,14 @@ private:
                                 editor::TransactionHistory& history) noexcept;
     static void Ended(void* context, World& world) noexcept;
     static void PackagesChanged(void* context, World& world, Span<const AssetId> packages) noexcept;
+    static void Tick(void* context, World& world) noexcept;
 
+    FoliageEditorWorld* FindMutable(const World& world) noexcept;
+
+    // Register가 받는다.
+    editor::EditorWorldServices* services_ = nullptr;
+    editor::EditorModeManager* modes_ = nullptr;
+    Delegate<void(Span<const AssetId>)> packagesListener_;
     // Register가 만든다.
     Optional<FoliageEditorTypeSource> typeSource_;
     Array<FoliageEditorWorld> worlds_{FoliageAllocator()};
