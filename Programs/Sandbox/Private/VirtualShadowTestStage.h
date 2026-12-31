@@ -79,6 +79,22 @@ public:
         holdsMarks_ = true;
     }
 
+    // 막는 물체의 HZB를 둔다(Docs/Design/VirtualShadows 11장). 처음에는 두지 않는다. 다음
+    // AddPages부터 따른다.
+    void SetOcclusion(bool enabled) noexcept {
+        occlusion_ = enabled;
+    }
+
+    // 프레임마다 모든 페이지를 다시 그리게 한다. 처음에는 아니다.
+    void SetRedrawsAll(bool enabled) noexcept {
+        redrawsAll_ = enabled;
+    }
+
+    // 페이지 관리다. 그리는 쪽에 넘긴다.
+    rocks::render::VirtualShadowPagesGpu& Pages() noexcept {
+        return pages_;
+    }
+
     // 요청한 페이지 가운데 더 자세한 Polyte를 기다리는 것이 있는가다. 부르는 때는 Compare와 같고,
     // 페이지의 기록만 읽는다. 읽지 못하면 실패로 적고 거짓이다.
     bool WaitsForDetail() noexcept;
@@ -162,6 +178,8 @@ private:
     rocks::uint32 frames_ = 0;
     rocks::uint32 uncachedPages_ = 0;
     bool holdsMarks_ = false;
+    bool occlusion_ = false;
+    bool redrawsAll_ = false;
     rocks::uint32 lights_[VirtualShadowTestLightCount] = {};
     rocks::Array<rocks::render::VirtualShadowPageMark> marks_;
     // 표시마다 켠 받는 곳 mask다. 거르는 맵의 것만 있다.

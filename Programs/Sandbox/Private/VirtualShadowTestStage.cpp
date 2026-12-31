@@ -327,6 +327,8 @@ VirtualShadowTestStage::AddPages(const render::SceneGpuFrame& frame) noexcept {
     inputs.maxPageAge = virtual_shadow_test_stage::MaxPageAge;
     inputs.frame = test_.frame;
     inputs.scans = &scans_;
+    inputs.redrawAll = redrawsAll_;
+    inputs.occlusion = occlusion_;
     const render::PolyteBinding* const meshes = renderer_.Binding();
     inputs.polyteRevision = meshes == nullptr ? 0u : meshes->revision;
     if (!test_.Check(render::PrepareLightGridPipelines(frame.shaders, frame.cache, scans_).IsOk(),

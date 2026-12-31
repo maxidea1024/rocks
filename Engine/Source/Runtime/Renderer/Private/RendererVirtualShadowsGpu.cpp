@@ -331,6 +331,7 @@ Result<void> RendererVirtualShadowsGpu::AddPolyte(const SceneGpuFrame& frame,
 
     inputs.maps = inputs_.shadows->Maps();
     inputs.pages = &target_.pages;
+    inputs.pageManager = &scene_->pages;
     inputs.poolPages = inputs_.shadows->Settings().maxPages;
     inputs.lights = inputs_.shadows->View(nextView_).polyteLights.View();
     inputs.bindings = target_.bindings;

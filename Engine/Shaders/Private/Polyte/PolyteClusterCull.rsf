@@ -162,20 +162,22 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
         precise const float threshold =
             view.lodScale * smallestAxis * (f16tof32(center.w & 0xFFFFu) * attachment.stretch);
         const bool leaf = ((leafWord >> (cluster % 32u)) & 1u) != 0u;
-#if POLYTE_VIRTUAL_SHADOWS
-        if (leaf && projected <= threshold) {
-            const bool finest = (polytePages.Load(header + PolyteClusterFlagsWord * 4u) & PolyteClusterFinest) != 0u;
-            const uint abandoned = polyteLeaves[leafPlace + PolyteLeafWordsPerUnit];
-            if (!finest && ((abandoned >> (cluster % 32u)) & 1u) == 0u) {
-                NotePolyteLodPending(item, object, camera, sphere);
-            }
-        }
-#endif
-
         if (projected > threshold || leaf) {
             const PolyteSkinnedBox posed =
                 PolyteClusterBox(row, attachment, page, header, asfloat(center.xyz), extent);
             const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent);
+#if POLYTE_VIRTUAL_SHADOWS
+            // 가려진 것은 그리지 않으므로 다시 그릴 까닭도 없다. 보류한 것은 Post가 적는다.
+            if (leaf && projected <= threshold && !box.occluded) {
+                const bool finest =
+                    (polytePages.Load(header + PolyteClusterFlagsWord * 4u) & PolyteClusterFinest) != 0u;
+                const uint abandoned = polyteLeaves[leafPlace + PolyteLeafWordsPerUnit];
+                if (!finest && ((abandoned >> (cluster % 32u)) & 1u) == 0u) {
+                    NotePolyteLodPending(item, object, camera, sphere);
+                }
+            }
+#endif
+
             if (box.visible && !box.occluded) {
                 const uint2 counts = polytePages.Load2(header + PolyteClusterVertexWord * 4u);
 #if POLYTE_VIRTUAL_SHADOWS
@@ -186,7 +188,7 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
                                    (f16tof32(center.w >> 16u) * posed.stretch + posed.spread) * view.hardwareScale;
                 EmitPolyteCluster(item, box.crossesNear || projected < edge, counts);
 #endif
-            } else if (box.occluded && !post) {
+            } else if (box.deferred) {
                 PushPolyteClusters(item, 1u, true);
             }
         }

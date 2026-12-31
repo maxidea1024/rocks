@@ -10,6 +10,7 @@
 #include "SandboxShaders.h"
 #include "VirtualShadowTestStage.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
@@ -68,8 +69,43 @@ const ShadowInstance ShadowInstances[] = {
      0, true, 0.2},
     // 단계 8에서는 흔들리고 9와 10에서는 서 있다.
     {Vec3d(-100.0, 550.0, -150.0), 0.9, 0, true, 0.0, 50.0}};
-constexpr uint32 ShadowInstanceCount = sizeof(ShadowInstances) / sizeof(ShadowInstances[0]);
-static_assert(ShadowInstanceCount <= PolyteShadowExpectation::MaxSpheres);
+
+// 막는 물체를 보는 장면이다. 첫 구가 점광원과 방향광의 것을, 둘째 구가 spot의 것을 막는다.
+constexpr uint32 OccluderCount = 2;
+const ShadowInstance OcclusionInstances[] = {{Vec3d(20.0, 0.0, 100.0), 0.7, 0, true},
+                                             {Vec3d(-612.0, 0.0, 216.0), 1.0, 0, true},
+                                             // 첫 구 바로 아래라 점광원에서 보이지 않는다.
+                                             {Vec3d(20.0, 0.0, -300.0), 1.0, 0, true},
+                                             {Vec3d(120.0, 90.0, -300.0), 0.4, 0, true},
+                                             {Vec3d(-80.0, -60.0, -320.0), 0.5, 1, true},
+                                             {Vec3d(20.0, 110.0, -260.0), 0.3, 0, false},
+                                             // 방향광에서 첫 구의 뒤다.
+                                             {Vec3d(20.0, 180.0, -140.0), 0.3, 0, true},
+                                             {Vec3d(20.0, 420.0, -460.0), 0.4, 1, false},
+                                             // spot에서 둘째 구의 뒤다.
+                                             {Vec3d(156.0, 0.0, -8.0), 0.8, 0, true},
+                                             {Vec3d(-250.0, 30.0, 110.0), 0.5, 0, false},
+                                             // 아무것도 막지 않는다.
+                                             {Vec3d(-300.0, -450.0, 0.0), 1.0, 0, true}};
+
+constexpr uint32 MaxShadowInstances = PolyteShadowExpectation::MaxSpheres;
+static_assert(sizeof(ShadowInstances) / sizeof(ShadowInstances[0]) <= MaxShadowInstances);
+static_assert(sizeof(OcclusionInstances) / sizeof(OcclusionInstances[0]) <= MaxShadowInstances);
+
+// 시험 하나의 장면과 방법이다.
+struct ShadowMode {
+    const char* area = "";
+    Span<const ShadowInstance> instances;
+    // 그림자가 요청한 page만 올린다. 아니면 모두 올린 뒤에 시작한다.
+    bool loadsOnDemand = false;
+    bool occlusion = false;
+};
+
+const ShadowMode ShadowModes[] = {
+    {"Polyte virtual shadows", ShadowInstances, false, false},
+    {"Polyte virtual shadows while pages load", ShadowInstances, true, false},
+    {"Polyte virtual shadows behind occluders", OcclusionInstances, false, true},
+    {"Polyte virtual shadows behind occluders while pages load", OcclusionInstances, true, true}};
 
 class PolyteVirtualShadowRun {
 public:
@@ -82,12 +118,14 @@ public:
                    Array<render::VirtualShadowCaster>(allocator)} {
     }
 
-    // loadsOnDemand면 그림자가 요청한 page만 올린다. 아니면 모두 올린 뒤에 시작한다.
     bool Open(render::ShaderSet& shaders, PolyteTestMesh& triangles, PolyteTestMesh& voxels,
-              bool loadsOnDemand) noexcept;
+              const ShadowMode& mode) noexcept;
     bool RunFrame() noexcept;
     // 같은 페이지를 요청하며 더 자세해질 것이 없을 때까지 그린 뒤 견준다.
     bool RunUntilDetailed() noexcept;
+    // 페이지를 프레임마다 모두 다시 그리며 막는 물체에 가려진 것을 거르는지 본다. 그림은 거르지
+    // 않은 것과 같고 그린 것은 줄어야 한다.
+    bool RunOcclusion() noexcept;
     void Close() noexcept;
 
 private:
@@ -96,42 +134,57 @@ private:
     bool AddPasses(const render::SceneGpuFrame& frame) noexcept;
     bool Draw() noexcept;
     PolyteShadowTally Compare() noexcept;
+    // 같은 장면을 센 수가 돌아올 때까지 그리고 그 수를 준다.
+    bool CountSteadyFrames(render::PolyteCullCounters& out) noexcept;
+    // 막는 구들을 offset만큼 옮긴다.
+    bool MoveOccluders(const Vec3d& offset) noexcept;
+    Span<const PolyteShadowSphere> Spheres() const noexcept {
+        return Span<const PolyteShadowSphere>(spheres_, instances_.Size());
+    }
 
     PolyteTestLog& test_;
     PolyteTestRenderer renderer_;
     VirtualShadowTestStage stage_;
     render::PolyteVirtualShadowGpu shadows_;
     Array<ShaderFloat4> scene_;
-    PolyteShadowSphere spheres_[ShadowInstanceCount];
+    Span<const ShadowInstance> instances_;
+    PolyteShadowSphere spheres_[MaxShadowInstances];
     Array<render::VirtualShadowCaster> casters_[VirtualShadowTestLightCount];
     PolyteShadowTally total_;
     // 자원을 묶지 못해 건너뛴 그리기 수다.
     uint32 drawFailures_ = 0;
     bool loadsOnDemand_ = false;
+    bool occludes_ = false;
+    // 막는 구들을 옮긴 거리다.
+    Vec3d moved_;
 };
 
 bool PolyteVirtualShadowRun::Open(render::ShaderSet& shaders, PolyteTestMesh& triangles,
-                                  PolyteTestMesh& voxels, bool loadsOnDemand) noexcept {
-    loadsOnDemand_ = loadsOnDemand;
-    if (loadsOnDemand) {
+                                  PolyteTestMesh& voxels, const ShadowMode& mode) noexcept {
+    instances_ = mode.instances;
+    loadsOnDemand_ = mode.loadsOnDemand;
+    occludes_ = mode.occlusion;
+    stage_.SetOcclusion(occludes_);
+    if (loadsOnDemand_) {
         renderer_.SetSettings(render::PolyteSettings{});
     }
 
     return test_.Check(shadows_.Open(shaders, shaders::Host().SharedConstantSlots()).IsOk(),
                        "the virtual shadow raster shaders open") &&
            stage_.Open(shaders) && renderer_.Track(0, triangles) && renderer_.Track(1, voxels) &&
-           (loadsOnDemand || renderer_.LoadEveryPage()) &&
+           (loadsOnDemand_ || renderer_.LoadEveryPage()) &&
            test_.Check(AddScene(), "the instances are written");
 }
 
 bool PolyteVirtualShadowRun::AddScene() noexcept {
     const Mat4d turn = MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), 0.7));
     const Vec3d base = PolytePlace(0.0, 0.0);
-    for (uint32 index = 0; index < ShadowInstanceCount; ++index) {
-        const ShadowInstance& instance = ShadowInstances[index];
+    scene_.Clear();
+    for (uint32 index = 0; index < instances_.Size(); ++index) {
+        const ShadowInstance& instance = instances_[index];
         const double size = math::Abs(instance.scale);
         PolyteShadowSphere& sphere = spheres_[index];
-        sphere.center = base + instance.offset;
+        sphere.center = base + instance.offset + (index < OccluderCount ? moved_ : Vec3d());
         sphere.radius = 100.0 * size;
         sphere.still = instance.still;
         sphere.voxel = instance.mesh != 0;
@@ -160,7 +213,7 @@ bool PolyteVirtualShadowRun::BuildCasters() noexcept {
     for (uint32 light = 0; light < VirtualShadowTestLightCount; ++light) {
         const Span<const render::VirtualShadowMap> maps = stage_.MapsOf(light);
         casters_[light].Clear();
-        for (uint32 row = 0; row < ShadowInstanceCount; ++row) {
+        for (uint32 row = 0; row < instances_.Size(); ++row) {
             const PolyteShadowSphere& sphere = spheres_[row];
             const uint32 touched =
                 render::VirtualShadowMapsTouching(maps, sphere.center, sphere.radius);
@@ -213,6 +266,7 @@ bool PolyteVirtualShadowRun::AddPasses(const render::SceneGpuFrame& frame) noexc
     draws.sections = sections.Value();
     draws.maps = &stage_.Maps();
     draws.pages = pages;
+    draws.pageManager = &stage_.Pages();
     draws.poolPages = VirtualShadowTestStage::PoolPages;
     draws.lights = Span<const render::PolyteVirtualShadowLight>(lights);
     draws.bindings = &stage_.Bindings();
@@ -224,7 +278,7 @@ bool PolyteVirtualShadowRun::AddPasses(const render::SceneGpuFrame& frame) noexc
 
 PolyteShadowTally PolyteVirtualShadowRun::Compare() noexcept {
     PolyteShadowTally tally;
-    stage_.Compare(Span<const PolyteShadowSphere>(spheres_), tally);
+    stage_.Compare(Spheres(), tally);
     (void)test_.Check(drawFailures_ == 0, "each draw binds its resources");
     (void)test_.Check(tally.holes * HoleShare <= tally.voxels, "the voxels have few holes");
     total_.covered += tally.covered;
@@ -237,7 +291,7 @@ PolyteShadowTally PolyteVirtualShadowRun::Compare() noexcept {
 }
 
 bool PolyteVirtualShadowRun::Draw() noexcept {
-    return stage_.BeginFrame(Span<const PolyteShadowSphere>(spheres_)) && BuildCasters() &&
+    return stage_.BeginFrame(Spheres()) && BuildCasters() &&
            renderer_.RunFrame(
                [this](const render::SceneGpuFrame& frame) noexcept { return AddPasses(frame); });
 }
@@ -276,15 +330,79 @@ bool PolyteVirtualShadowRun::RunUntilDetailed() noexcept {
     return test_.Check(!waits, "the requested pages become detailed") && ok;
 }
 
+bool PolyteVirtualShadowRun::CountSteadyFrames(render::PolyteCullCounters& out) noexcept {
+    // 그린 다음 프레임에 요청하고 그다음 프레임에 읽는다. 첫 프레임은 앞 장면의 HZB를 볼 수 있다.
+    constexpr uint32 Frames = 4;
+    bool ok = true;
+    for (uint32 frame = 0; ok && frame < Frames; ++frame) {
+        ok = RunFrame();
+    }
+
+    out = shadows_.Culling().Counters();
+    return ok;
+}
+
+bool PolyteVirtualShadowRun::MoveOccluders(const Vec3d& offset) noexcept {
+    moved_ = offset;
+    return test_.Check(AddScene(), "the occluders are moved");
+}
+
+bool PolyteVirtualShadowRun::RunOcclusion() noexcept {
+    stage_.HoldMarks();
+    stage_.SetRedrawsAll(true);
+    render::PolyteCullCounters culled;
+    render::PolyteCullCounters full;
+    render::PolyteCullCounters again;
+    if (!CountSteadyFrames(culled)) {
+        return false;
+    }
+
+    stage_.SetOcclusion(false);
+    if (!CountSteadyFrames(full)) {
+        return false;
+    }
+
+    stage_.SetOcclusion(true);
+    // 자리가 하나면 하나만 미루고 나머지는 그대로 그린다.
+    shadows_.SetDeferredLimit(1);
+    if (!CountSteadyFrames(again)) {
+        return false;
+    }
+
+    printf("    %s %s: %u instances and %u clusters drawn, %u and %u without occlusion, %u "
+           "instances deferred, %u with one place\n",
+           test_.backend, test_.area, culled.instances, culled.visible, full.instances,
+           full.visible, culled.postInstances, again.postInstances);
+    (void)test_.Check(culled.instances < full.instances && culled.visible < full.visible,
+                      "the occluders leave less to draw");
+    (void)test_.Check(culled.postInstances > 1 && full.postInstances == 0,
+                      "only the last occlusion textures defer instances");
+    (void)test_.Check(again.postInstances > 1 && again.instances > culled.instances &&
+                          again.instances <= full.instances,
+                      "instances without a place are drawn at once");
+    shadows_.SetDeferredLimit(NumericLimits<uint32>::Max());
+    // 막던 것이 사라지는 프레임과 돌아오는 프레임이다. 지난 HZB가 틀린 답을 준다.
+    const Vec3d places[] = {Vec3d(0.0, -900.0, 700.0), Vec3d(), Vec3d(300.0, 200.0, -50.0)};
+    for (const Vec3d& place : places) {
+        if (!MoveOccluders(place) || !RunFrame() || !RunFrame()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void PolyteVirtualShadowRun::Close() noexcept {
     // 시험이 빈 채로 통과하지 않는다.
     if (loadsOnDemand_) {
         (void)test_.Check(total_.coarseStatic != 0 && total_.coarse > total_.coarseStatic,
                           "both layers wait for pages at first");
     } else {
-        (void)test_.Check(total_.covered > 100000 && total_.coveredStatic > 50000 &&
-                              total_.voxels > 1000 && total_.clamped > 1000,
+        (void)test_.Check(total_.covered > 100000 && total_.coveredStatic > 50000,
                           "the spheres cover enough texels");
+        // 막는 물체의 장면에는 가까운 면보다 앞인 구가 없고 voxel은 거의 가려진다.
+        (void)test_.Check(occludes_ || (total_.voxels > 1000 && total_.clamped > 1000),
+                          "the voxels and the clamped sphere cover enough texels");
         (void)test_.Check(total_.coarse == 0, "no page waits when every page is loaded");
     }
 
@@ -324,18 +442,20 @@ uint32 RunPolyteVirtualShadowChecks(const char* name, graphics::Device& device,
         return test.failures;
     }
 
-    static constexpr bool LoadModes[] = {false, true};
-    for (const bool loadsOnDemand : LoadModes) {
-        test.area =
-            loadsOnDemand ? "Polyte virtual shadows while pages load" : "Polyte virtual shadows";
+    for (const ShadowMode& mode : ShadowModes) {
+        test.area = mode.area;
         PolyteVirtualShadowRun run(test, device, allocator, *set);
-        if (run.Open(*set, triangles, voxels, loadsOnDemand)) {
+        if (run.Open(*set, triangles, voxels, mode)) {
             bool ok = true;
             for (uint32 frame = 0; ok && frame < ShadowFrames; ++frame) {
                 ok = run.RunFrame();
             }
 
-            (void)(ok && loadsOnDemand && run.RunUntilDetailed());
+            if (ok && mode.loadsOnDemand) {
+                (void)run.RunUntilDetailed();
+            } else if (ok && mode.occlusion) {
+                (void)run.RunOcclusion();
+            }
         }
 
         run.Close();

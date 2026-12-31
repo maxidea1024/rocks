@@ -307,6 +307,7 @@ PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSetting
     if (!open_ || inputs.maps == nullptr || inputs.pages == nullptr ||
         inputs.pages->redraw == nullptr || inputs.poolPages == 0 || inputs.bindings == nullptr ||
         inputs.failures == nullptr || inputs.columns == 0 ||
+        (!inputs.pages->hzb.IsNull() && inputs.pageManager == nullptr) ||
         (inputs.columns > 1 && inputs.materials == nullptr) ||
         (inputs.materials != nullptr && inputs.materialParameters == nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -346,23 +347,50 @@ PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSetting
         list.virtualShadows = &shadows;
         // 그린 페이지는 여러 프레임 남는다.
         list.mustCount = true;
-        auto lists = lists_.AddLists(frame, settings, list);
-        if (!lists) {
-            return Result<void>::Failure(lists.Error());
-        }
-
-        if (auto noted = polyte_virtual_shadow_gpu::NoteOverflow(frame, *inputs.pages->redraw,
-                                                                 lists.Value());
-            !noted) {
-            return noted;
-        }
-
-        if (auto drawn = AddRaster(frame, inputs, lists.Value()); !drawn) {
+        const bool last = next >= inputs.lights.Size();
+        if (auto drawn = AddBatch(frame, settings, inputs, list, last); !drawn) {
             return drawn;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> PolyteVirtualShadowGpu::AddBatch(const SceneGpuFrame& frame,
+                                              const PolyteSettings& settings,
+                                              const PolyteVirtualShadowDrawInputs& inputs,
+                                              const PolyteListInputs& list, bool last) noexcept {
+    const auto main = lists_.AddLists(frame, settings, list);
+    if (!main) {
+        return Result<void>::Failure(main.Error());
+    }
+
+    if (auto drawn = AddRaster(frame, inputs, main.Value()); !drawn) {
+        return drawn;
+    }
+
+    if (main.Value().culled.needsPost) {
+        if (auto built = inputs.pageManager->BuildHzb(frame, false); !built) {
+            return built;
+        }
+
+        const auto post =
+            lists_.AddPostLists(frame, settings, list, main.Value(), inputs.pages->hzb);
+        if (!post) {
+            return Result<void>::Failure(post.Error());
+        }
+
+        if (auto drawn = AddRaster(frame, inputs, post.Value()); !drawn) {
+            return drawn;
+        }
+
+        if (auto built = inputs.pageManager->BuildHzb(frame, last); !built) {
+            return built;
+        }
+    }
+
+    // 두 단계가 같은 카운터를 이어서 센다.
+    return polyte_virtual_shadow_gpu::NoteOverflow(frame, *inputs.pages->redraw, main.Value());
 }
 
 Result<void> PolyteVirtualShadowGpu::AddRaster(const SceneGpuFrame& frame,
