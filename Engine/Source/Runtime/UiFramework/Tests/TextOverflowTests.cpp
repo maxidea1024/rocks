@@ -401,6 +401,11 @@ TEST(UiFramework_TextOverflowFadeDimsTheEnd) {
     CHECK(bench.label.VisibleRuns().Size() == 2);
     CHECK(bench.label.HitText({45, 5}) >= 4);
 
+    // 두 글자만 들어가는 칸에서도 앞 글자는 또렷하다. 흐린 부분은 폭의 60%까지다.
+    REQUIRE(bench.Paint({20, LineHeight}));
+    CHECK(bench.BoxCount() == 2 && bench.LetterOpacity(0) == 1);
+    CHECK(bench.LetterOpacity(1) > 0.41f && bench.LetterOpacity(1) < 0.42f);
+
     // 다 들어가면 흐리지 않다.
     REQUIRE(bench.Paint({100, LineHeight}));
     CHECK(bench.BoxCount() == LetterCount && bench.LetterOpacity(9) == 1);

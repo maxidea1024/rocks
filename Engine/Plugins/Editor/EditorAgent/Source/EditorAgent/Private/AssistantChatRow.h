@@ -71,10 +71,12 @@ private:
     String id_;
     String title_;
     SharedPtr<ui::Button> button_;
+    SharedPtr<ui::HorizontalStack> row_;
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::Element> spinner_;
     SharedPtr<ui::InlineEditableText> name_;
-    SharedPtr<ui::TextLabel> initials_;
+    // 접힌 줄의 이름이다. 앞 글자만 보이고 끝이 흐려진다.
+    SharedPtr<ui::TextLabel> narrowName_;
     SharedPtr<ui::TextLabel> agent_;
     SharedPtr<AssistantMenu> more_;
     SharedPtr<AssistantMenu> context_;

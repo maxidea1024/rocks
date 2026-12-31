@@ -38,6 +38,7 @@ class AssistantFindBar;
 class AssistantRequestCard;
 class AssistantSetupCard;
 class AssistantSidebar;
+class AssistantTitleBar;
 class AssistantTranscript;
 class AssistantWaitingList;
 class EditorAgentService;
@@ -137,7 +138,7 @@ public:
 private:
     // ---- 짓기와 맞추기 ----
 
-    SharedPtr<ui::Element> MakeTitleBar() noexcept;
+    SharedPtr<AssistantTitleBar> MakeTitleBar() noexcept;
     SharedPtr<ui::Element> MakeTip() noexcept;
     SharedPtr<AssistantFindBar> MakeFindBar() noexcept;
     void CloseFind() noexcept;
@@ -269,7 +270,10 @@ private:
     AssistantAttachments attachments_;
     AssistantNavigator navigator_;
 
-    SharedPtr<ui::Element> titleBar_;
+    // 대화 칸의 바탕과, 펼친 옆줄과 대화 사이의 세로선이다.
+    SharedPtr<ui::Element> ground_;
+    SharedPtr<ui::Element> edge_;
+    SharedPtr<AssistantTitleBar> titleBar_;
     SharedPtr<ui::Button> toggle_;
     SharedPtr<ui::Frame> toggleIcon_;
     SharedPtr<ui::InlineEditableText> title_;

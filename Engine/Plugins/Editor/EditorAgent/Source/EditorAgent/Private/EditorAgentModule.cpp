@@ -36,8 +36,7 @@ constexpr StringView AgentModuleName = "EditorAgent";
 constexpr StringView AgentWindowSection = "EditorAgent";
 constexpr Vec2 AgentPanelWindowSize{480, 720};
 // 창 옆 칸의 폭이다. 이보다 좁으면 입력 칸의 단추가 한 줄에 들어가지 않는다.
-constexpr PanelSidePlace AgentPanelSide{
-    .width = 480, .minWidth = 320, .icon = assistant_icons::Assistant};
+constexpr PanelSidePlace AgentPanelSide{.width = 480, .minWidth = 320};
 // 사용자가 탭으로 옮겼을 때 오른쪽 기둥이 차지할 몫이다.
 constexpr float AgentPanelShare = 0.3f;
 
@@ -130,6 +129,7 @@ private:
                        .makeContent = PanelContentFactory::CreateRaw(
                            service_.Get(), &EditorAgentService::MakePanel),
                        .windowSize = AgentPanelWindowSize,
+                       .icon = assistant_icons::Assistant,
                        .side = AgentPanelSide},
              .placement = {.side = ui::DockSide::Right, .share = AgentPanelShare, .edge = true},
              .lease = context.Lease(),

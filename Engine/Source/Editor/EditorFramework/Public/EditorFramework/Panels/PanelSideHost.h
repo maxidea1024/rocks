@@ -5,6 +5,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
 
@@ -35,11 +36,11 @@ public:
     virtual bool IsMainWindowInUse() const noexcept = 0;
     // id가 사용자가 지금 쓰는 창의 옆 칸에 열려 있는지다.
     virtual bool IsShownInUsedWindow(StringView id) const noexcept = 0;
-    // content를 지금 창의 옆 칸에 보이고 초점을 준다. name은 머리 줄에 놓을 이름이다. 다른 패널이
+    // content를 지금 창의 옆 칸에 보이고 초점을 준다. icon과 name은 머리 줄에 놓는다. 다른 패널이
     // 열려 있었으면 그 내용은 놓는다. 오류: 옆 칸이 있는 창이 없으면 NotReady, 요소를 넣지 못한
     // 오류(칸은 닫힌 채다).
     virtual Result<void> OpenInSide(StringView id, const PanelSidePlace& place,
-                                    const SharedPtr<ui::TextLabel>& name,
+                                    ui::VectorImageKey icon, const SharedPtr<ui::TextLabel>& name,
                                     const SharedPtr<ui::Element>& content) noexcept = 0;
     // 열려 있는 id를 지금 창으로 옮기고 초점을 준다. 오류: 열려 있지 않으면 NotFound, 요소를 옮기지
     // 못한 오류(칸은 닫힌다).

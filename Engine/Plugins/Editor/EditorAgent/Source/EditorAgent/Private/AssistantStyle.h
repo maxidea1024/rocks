@@ -32,6 +32,8 @@ struct AssistantStyle {
     static constexpr float SearchHeight = 28.5f;
     static constexpr float ChatRowHeight = 25.0f;
     static constexpr float ChatRowRadius = 5.0f;
+    // 접힌 옆줄에서 줄의 바탕이 옆줄의 끝과 떨어지는 폭이다.
+    static constexpr float NarrowRowMargin = 4.0f;
     // 펼친 옆줄이 대화를 밀 때 대화에 남아야 하는 폭이다. 모자라면 대화 위에 겹친다.
     static constexpr float MinChatWidth = 320.0f;
 
@@ -119,6 +121,7 @@ inline constexpr ui::VectorImageKey External = ui::VectorImageKey::FromPath("Ass
 inline constexpr ui::VectorImageKey Failed = ui::VectorImageKey::FromPath("Assistant/Failed");
 inline constexpr ui::VectorImageKey Mode = ui::VectorImageKey::FromPath("Assistant/Mode");
 inline constexpr ui::VectorImageKey Model = ui::VectorImageKey::FromPath("Assistant/Model");
+inline constexpr ui::VectorImageKey More = ui::VectorImageKey::FromPath("Assistant/More");
 inline constexpr ui::VectorImageKey NewChat = ui::VectorImageKey::FromPath("Assistant/NewChat");
 inline constexpr ui::VectorImageKey Object = ui::VectorImageKey::FromPath("Assistant/Object");
 inline constexpr ui::VectorImageKey Camera = ui::VectorImageKey::FromPath("Assistant/Camera");

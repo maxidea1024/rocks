@@ -79,6 +79,7 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
 
     entry.makeContent = Move(desc.makeContent);
     entry.windowSize = desc.windowSize;
+    entry.icon = desc.icon;
     entry.side = desc.side;
     // 이 id의 spawner가 이미 독 영역에 있으면(뺐다가 다시 등록) 그대로 쓴다.
     const String* spawnedId = nullptr;
@@ -434,7 +435,7 @@ Result<void> PanelRegistry::OpenInSide(Entry& entry, SharedPtr<ui::Element> host
 
     // 이름을 바꾸면 이 레이블도 바뀐다(SetTitle).
     entry.header = WeakPtr<ui::TextLabel>(name.Value());
-    return sideHost_->OpenInSide(id, entry.side, name.Value(), hosted);
+    return sideHost_->OpenInSide(id, entry.side, entry.icon, name.Value(), hosted);
 }
 
 Result<void> PanelRegistry::MoveToTab(StringView id) noexcept {

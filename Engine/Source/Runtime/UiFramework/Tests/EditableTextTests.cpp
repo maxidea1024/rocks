@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/Loc.h>
@@ -385,6 +386,33 @@ TEST(UiFramework_EditableTextBoxPicksStateBackgroundAndForeground) {
     REQUIRE(app.SetFocus(EditUser, made.Value()));
     CHECK(app.GetFocus(EditUser).Get() == &editor && editor.IsFocused());
     app.Shutdown();
+}
+
+// 한 줄 상자가 글보다 높으면 글은 가운데다(UE SEditableTextBox). 여러 줄 상자는 위에서 시작한다.
+TEST(UiFramework_EditableTextBoxCentersItsLine) {
+    for (const bool multiline : {false, true}) {
+        SystemAllocator allocator;
+        auto shaper = SharedPtr<FixedAdvanceShaper>::TryMake(allocator, allocator);
+        REQUIRE(shaper);
+        auto made = SharedPtr<EditableTextBox>::TryMake(allocator, allocator, shaper.Value(),
+                                                        Platform{}, multiline);
+        REQUIRE(made && made.Value()->Initialize("abc", EditFontSize));
+        EditableTextBox& box = *made.Value();
+        REQUIRE(box.Prepass(1));
+        const float natural = box.GetDesiredSize().y;
+        const float padding = box.GetStyle().padding.y;
+        const auto top = [&](float height) noexcept {
+            CHECK(box.ArrangeIfNeeded(Geometry::Root({120, height}, {})));
+            return box.Editor().Label().GetGeometry().render.Apply(Vec2{}).y;
+        };
+        CHECK(top(natural) == padding);
+        CHECK(top(natural + 11) == padding + (multiline ? 0.0f : 5.5f));
+
+        // 조합 창의 자리도 함께 내려간다.
+        Box2<float> bounds;
+        REQUIRE(box.Editor().GetTextBounds(0, 1, bounds));
+        CHECK(bounds.min.y == padding + (multiline ? 0.0f : 5.5f));
+    }
 }
 
 TEST(UiFramework_EditableTextBoxShowsErrorMarker) {

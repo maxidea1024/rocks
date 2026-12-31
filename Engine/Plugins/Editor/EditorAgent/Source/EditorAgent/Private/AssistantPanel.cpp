@@ -9,6 +9,7 @@
 #include "AssistantSidebar.h"
 #include "AssistantStyle.h"
 #include "AssistantText.h"
+#include "AssistantTitleBar.h"
 #include "AssistantTranscript.h"
 #include "AssistantWaitingList.h"
 #include "AssistantWorking.h"
@@ -35,14 +36,14 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
 
 namespace {
 
-constexpr float ToggleSize = 28.0f;
-constexpr float TitleEdge = 7.0f;
+constexpr float TitleGap = 8.0f;
 constexpr usize MaxTitleLetters = 120;
 constexpr float AsksGap = 10.0f;
 constexpr float FootGap = 10.0f;
@@ -86,7 +87,7 @@ AssistantPanel::AssistantPanel(const PanelContext& context, const Args& args) no
 
 AssistantPanel::~AssistantPanel() noexcept = default;
 
-SharedPtr<ui::Element> AssistantPanel::MakeTitleBar() noexcept {
+SharedPtr<AssistantTitleBar> AssistantPanel::MakeTitleBar() noexcept {
     const Text toggleName = Loc("EditorAgent.Title.Chats", "Show or hide the chats");
     toggleIcon_ = parts_.Icon(assistant_icons::SidebarOpen, AssistantStyle::IconSize,
                               ui::ColorRef{ui::ColorSource::Foreground});
@@ -99,25 +100,20 @@ SharedPtr<ui::Element> AssistantPanel::MakeTitleBar() noexcept {
     title_ = parts_.Make<ui::InlineEditableText>(parts_.Shaper(), parts_.GetPlatform());
     contextUse_ =
         parts_.Label({}, AssistantStyle::Small(), AssistantStyle::Slot(ui::ThemeSlot::Warning));
-    auto row = parts_.Row();
+    auto end = parts_.Row(TitleGap);
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
-    parts_.Add(row, toggle_, middle);
-    ui::StackSlot fill = ui::Fill(1);
-    fill.before = TitleEdge;
-    fill.after = TitleEdge;
-    parts_.Add(row, title_, fill);
-    // 비어 있어도 펼치기 단추만큼 자리를 두어 제목이 가운데에 온다.
-    parts_.Add(row, contextUse_, {.minSize = ToggleSize, .alignment = ui::StackAlignment::Center});
-    // 옆 칸과 탭을 오가는 단추들이다. 자리가 주지 않으면 없다.
+    parts_.Add(end, contextUse_, middle);
+    // 탭일 때 옆 칸으로 옮기는 단추다. 자리가 주지 않으면 없다.
     if (context_.barEnd) {
-        parts_.Add(row, context_.barEnd, middle);
+        parts_.Add(end, context_.barEnd, middle);
     }
 
+    auto bar = parts_.Make<AssistantTitleBar>();
     if (!parts_.IsGood()) {
         return {};
     }
 
-    toggle_->SetDesiredSize({ToggleSize, ToggleSize});
+    contextUse_->SetVisibility(ui::Visibility::Collapsed);
     parts_.Check(title_->Initialize(
         {.fontSize = AssistantStyle::BodySize,
          .maximumLength = MaxTitleLetters,
@@ -128,11 +124,10 @@ SharedPtr<ui::Element> AssistantPanel::MakeTitleBar() noexcept {
                      RenameChat(shownChat_.View(), text.TrimAscii());
                  }
              })}));
-    auto bar = parts_.Column();
-    parts_.Add(bar, row, ui::Fill(1));
-    parts_.Add(bar, parts_.Line());
-    return parts_.Box(ui::StyleBrush::Color(ui::ThemeSlot::Panel), {TitleEdge, 0, TitleEdge, 0},
-                      bar);
+    parts_.Check(
+        ui::EnableEllipsis(*title_->Label(), allocator_, parts_.Shaper(), AssistantStyle::Body()));
+    parts_.Check(bar->Build(parts_, toggle_, title_, end));
+    return bar;
 }
 
 SharedPtr<ui::Element> AssistantPanel::MakeTip() noexcept {
@@ -141,7 +136,7 @@ SharedPtr<ui::Element> AssistantPanel::MakeTip() noexcept {
         parts_.Box(ui::StyleBrush::RoundedBox(ui::ThemeSlot::Dropdown, KeyRadius), KeyPadding,
                    parts_.Label(Loc("EditorAgent.Start.Key", "F1"), AssistantStyle::Small(),
                                 ui::ColorRef{ui::ColorSource::Foreground}));
-    auto row = parts_.Row(TitleEdge);
+    auto row = parts_.Row(TitleGap);
     parts_.Add(row, key, {.alignment = ui::StackAlignment::Start});
     parts_.Add(row,
                parts_.Paragraph(Loc("EditorAgent.Start.Tip",
@@ -200,6 +195,9 @@ Result<void> AssistantPanel::Initialize() noexcept {
         parts_.Make<AssistantWaitingList>(parts_, static_cast<AssistantComposerActions&>(*this));
     composer_ =
         parts_.Make<AssistantComposer>(parts_, static_cast<AssistantComposerActions&>(*this));
+    // 서랍과 독 탭의 바탕색이 달라 스스로 칠한다.
+    ground_ = parts_.Box(ui::StyleBrush::Color(ui::ThemeSlot::Recessed), {}, {});
+    edge_ = parts_.Box(ui::StyleBrush::Color(ui::ThemeSlot::Dropdown), {}, {});
     asks_ = parts_.Column(AsksGap);
     foot_ = parts_.Column(FootGap);
     if (!parts_.IsGood()) {
@@ -222,11 +220,13 @@ Result<void> AssistantPanel::Initialize() noexcept {
 
     SetShown(asks_, false);
     SetShown(find_, false);
+    ground_->SetVisibility(ui::Visibility::HitTestInvisible);
     SetClipToBounds(true);
     // 뒤의 것이 위에 그려진다. 좁을 때 옆줄이 대화를 덮는다.
     // Tab도 이 순서로 간다. 옆줄은 PlaceSidebar가 옮긴다.
     const SharedPtr<ui::Element> layers[] = {
-        titleBar_, transcript_, find_, heading_, tip_, foot_, composer_->Mentions(), sidebar_};
+        ground_, titleBar_, transcript_,           find_, heading_,
+        tip_,    foot_,     composer_->Mentions(), edge_, sidebar_};
     for (const SharedPtr<ui::Element>& layer : layers) {
         parts_.Check(TryAddChild(layer));
     }
@@ -369,6 +369,9 @@ void AssistantPanel::ShowTitle(const AgentChatSession* session) noexcept {
     parts_.SetIcon(toggleIcon_,
                    shows ? assistant_icons::SidebarClose : assistant_icons::SidebarOpen,
                    AssistantStyle::IconSize, ui::ColorRef{ui::ColorSource::Foreground});
+    titleBar_->SetCentered(!shows);
+    // 접힌 옆줄은 색만으로 나뉜다.
+    edge_->SetVisibility(shows ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
     if (title_->IsInEditMode()) {
         return;
     }
@@ -383,8 +386,6 @@ void AssistantPanel::ShowTitle(const AgentChatSession* session) noexcept {
     }
 
     title_->SetReadOnly(session == nullptr);
-    parts_.Check(title_->Label()->SetWrapping(0, shows ? text::TextAlignment::Left
-                                                       : text::TextAlignment::Center));
 }
 
 void AssistantPanel::ShowContext(const AgentChat* chat) noexcept {
@@ -398,8 +399,8 @@ void AssistantPanel::ShowContext(const AgentChat* chat) noexcept {
     }
 
     shownContext_ = shown;
+    SetShown(contextUse_, shown > 0);
     if (shown == 0) {
-        parts_.SetText(contextUse_, {}, AssistantStyle::Small());
         return;
     }
 
@@ -575,7 +576,15 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
 
     Result<void> placed = Place(sidebar_, geometry, {0, 0}, {sideWidth, size.y});
     if (placed) {
+        placed = Place(ground_, geometry, {left, 0}, {width, size.y});
+    }
+
+    if (placed) {
         placed = Place(titleBar_, geometry, {sideWidth, 0}, {size.x - sideWidth, top});
+    }
+
+    if (placed) {
+        placed = Place(edge_, geometry, {sideWidth, 0}, {AssistantStyle::Outline, size.y});
     }
 
     const float footHeight = foot_->MeasureForWidth(column).y;

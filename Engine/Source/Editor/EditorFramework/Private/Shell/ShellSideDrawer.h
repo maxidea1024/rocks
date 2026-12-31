@@ -10,6 +10,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <ToolElements/Drawers/DrawerFocus.h>
+#include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
 
@@ -89,7 +90,7 @@ public:
     bool IsOpenInSide(StringView id) const noexcept override;
     bool IsMainWindowInUse() const noexcept override;
     bool IsShownInUsedWindow(StringView id) const noexcept override;
-    Result<void> OpenInSide(StringView id, const PanelSidePlace& place,
+    Result<void> OpenInSide(StringView id, const PanelSidePlace& place, ui::VectorImageKey icon,
                             const SharedPtr<ui::TextLabel>& name,
                             const SharedPtr<ui::Element>& content) noexcept override;
     Result<void> RevealInSide(StringView id) noexcept override;

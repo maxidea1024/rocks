@@ -52,8 +52,8 @@ struct PanelDesc {
     // — UE RegisterDefaultTabWindowSize, 없으면 FallbackWindowSize 1000×600). 두 축 모두 양수이거나
     // PanelEditorWindowSize다.
     Vec2 windowSize = PanelDefaultWindowSize;
-    // 탭 이름 앞과 사이드바 단추의 아이콘이다(UE FTabSpawnerEntry::SetIcon, 44.4.4절 7 — 빈 키면
-    // 없음, 보통 PanelIcons.h의 키).
+    // 탭 이름 앞, 옆 칸의 머리 줄, 사이드바 단추의 아이콘이다(UE
+    // FTabSpawnerEntry::SetIcon, 44.4.4절 7 — 빈 키면 없음, 보통 PanelIcons.h의 키).
     ui::VectorImageKey icon{};
     // 창 오른쪽의 옆 칸에 열 패널이면 그 폭이다(20.13절 — 비우면 탭이나 새 창에 연다).
     PanelSidePlace side{};
@@ -258,6 +258,7 @@ private:
         String owner;
         PanelContentFactory makeContent;
         Vec2 windowSize = PanelDefaultWindowSize;
+        ui::VectorImageKey icon;
         PanelSidePlace side;
         // 마지막으로 만든 내용의 약한 참조다.
         WeakPtr<ui::Element> content;

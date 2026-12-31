@@ -21,13 +21,15 @@ namespace rocks::editor {
 namespace {
 
 constexpr Vec4 RowPadding{8, 0, 3, 0};
-constexpr Vec4 NarrowPadding{6, 0, 2, 0};
+constexpr Vec4 NarrowPadding{7.5f, 0, 5, 0};
 constexpr float RowGap = 6.0f;
+constexpr float NarrowRowGap = 1.0f;
+constexpr Vec4 RowMargin{AssistantStyle::SidebarMargin, 0, AssistantStyle::SidebarMargin, 0};
+constexpr Vec4 NarrowRowMargin{AssistantStyle::NarrowRowMargin, 0, AssistantStyle::NarrowRowMargin,
+                               0};
 constexpr float MarkSize = 12.0f;
 constexpr float DotSize = 7.0f;
 constexpr float MoreSize = 19.0f;
-constexpr float NarrowMoreWidth = 14.0f;
-constexpr usize InitialCount = 2;
 constexpr usize MaxTitleLetters = 200;
 
 ui::ButtonStyle RowStyle(bool selected) noexcept {
@@ -42,19 +44,6 @@ ui::ButtonStyle RowStyle(bool selected) noexcept {
     }
 
     return style;
-}
-
-// 앞 글자 둘이다. 한글이나 한자도 글자 단위로 센다.
-StringView Initials(StringView title) noexcept {
-    usize letters = 0;
-    for (usize index = 0; index < title.ByteCount(); ++index) {
-        const bool starts = (static_cast<uint8>(title.Data()[index]) & 0xC0) != 0x80;
-        if (starts && letters++ == InitialCount) {
-            return title.SliceBytes(0, index);
-        }
-    }
-
-    return title;
 }
 
 } // namespace
@@ -90,11 +79,15 @@ Result<void> AssistantChatRow::Build(StringView id) noexcept {
                                         AssistantStyle::Body()));
     }
 
-    initials_ =
+    narrowName_ =
         parts_.Label(Text(), AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
+    if (narrowName_) {
+        narrowName_->SetOverflow(ui::TextOverflow::Fade);
+    }
+
     agent_ = parts_.Label(Text(), AssistantStyle::Small(), AssistantStyle::Dim());
     more_ = parts_.MenuButton(
-        parts_.Icon(ui::icons::EllipsisVerticalNarrow, AssistantStyle::SmallIconSize,
+        parts_.Icon(assistant_icons::More, AssistantStyle::IconSize,
                     ui::ColorRef{ui::ColorSource::Foreground}),
         AssistantStyle::PlainButton(AssistantStyle::ChipRadius), ui::MenuPlacement::Below,
         /*checksAtEnd*/ false, ui::MenuFill::CreateRaw(this, &AssistantChatRow::FillMenu));
@@ -103,19 +96,19 @@ Result<void> AssistantChatRow::Build(StringView id) noexcept {
     parts_.Name(more_, more);
     parts_.ToolTip(more_, more);
 
-    auto row = parts_.Row(RowGap);
+    row_ = parts_.Row(RowGap);
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
     ui::StackSlot wide = ui::Fill(1);
     wide.alignment = ui::StackAlignment::Center;
-    parts_.Add(row, icon_, middle);
-    parts_.Add(row, spinner_, middle);
-    parts_.Add(row, name_, wide);
-    parts_.Add(row, initials_, wide);
-    parts_.Add(row, agent_, middle);
-    parts_.Add(row, more_, middle);
-    parts_.Add(row, context_);
+    parts_.Add(row_, icon_, middle);
+    parts_.Add(row_, spinner_, middle);
+    parts_.Add(row_, name_, wide);
+    parts_.Add(row_, narrowName_, wide);
+    parts_.Add(row_, agent_, middle);
+    parts_.Add(row_, more_, middle);
+    parts_.Add(row_, context_);
     button_ = parts_.ButtonOf(
-        parts_.Sized(0, AssistantStyle::ChatRowHeight, row), RowStyle(false),
+        parts_.Sized(0, AssistantStyle::ChatRowHeight, row_), RowStyle(false),
         Delegate<void()>::CreateLambda([this]() noexcept { actions_.OpenChat(id_.View()); }));
     if (!parts_.IsGood()) {
         return parts_.Take();
@@ -153,8 +146,7 @@ Result<void> AssistantChatRow::Refresh(const AgentChatSession& chat, const Shown
     pinned_ = chat.Record().pinned;
     if ((!drawn_ || renamed) && !IsRenaming()) {
         parts_.Check(name_->SetText(said.View()));
-        parts_.SetText(initials_, Text::FromValue(Initials(said.View())), AssistantStyle::Body());
-        parts_.ToolTip(button_, title);
+        parts_.SetText(narrowName_, title, AssistantStyle::Body());
         parts_.Name(button_, title);
         title_ = Move(said);
     }
@@ -163,11 +155,18 @@ Result<void> AssistantChatRow::Refresh(const AgentChatSession& chat, const Shown
         shown_ = shown;
         parts_.Check(button_->SetStyle(RowStyle(shown.selected)));
         parts_.Check(button_->SetContentPadding(shown.narrow ? NarrowPadding : RowPadding));
-        more_->SetDesiredSize({shown.narrow ? NarrowMoreWidth : MoreSize, MoreSize});
+        parts_.Check(row_->SetSpacing(shown.narrow ? NarrowRowGap : RowGap));
+        parts_.Check(SetPadding(shown.narrow ? NarrowRowMargin : RowMargin));
+        more_->SetDesiredSize({MoreSize, MoreSize});
         agent_->SetVisibility(shown.tellsAgent && !shown.narrow ? ui::Visibility::HitTestInvisible
                                                                 : ui::Visibility::Collapsed);
         parts_.SetText(agent_, Text::FromValue(chat.Record().agent.View()),
                        AssistantStyle::Small());
+    }
+
+    if (arranged || renamed) {
+        // 펼친 줄은 이름이 잘렸을 때만 이름 자신이 툴팁을 보인다.
+        parts_.ToolTip(button_, shown.narrow ? title.Clone() : Text());
     }
 
     if (arranged || mark != mark_) {
@@ -196,8 +195,9 @@ void AssistantChatRow::ShowMark(Mark mark) noexcept {
     icon_->SetVisibility(draws ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
     // 좁은 줄에는 표시와 글자가 함께 들어가지 않는다.
     name_->SetVisibility(shown_.narrow ? ui::Visibility::Collapsed : ui::Visibility::Visible);
-    initials_->SetVisibility(shown_.narrow && mark == Mark::None ? ui::Visibility::HitTestInvisible
-                                                                 : ui::Visibility::Collapsed);
+    narrowName_->SetVisibility(shown_.narrow && mark == Mark::None
+                                   ? ui::Visibility::HitTestInvisible
+                                   : ui::Visibility::Collapsed);
     if (mark == Mark::Asks) {
         parts_.SetIcon(icon_, assistant_icons::Mode, MarkSize,
                        AssistantStyle::Slot(ui::ThemeSlot::Warning));

@@ -29,7 +29,9 @@ constexpr float ToolGap = AssistantStyle::SidebarRowStep - ToolHeight;
 constexpr float ContentGap = 7.0f;
 constexpr float NarrowContentGap = 3.0f;
 constexpr Vec4 ToolPadding{6, 0, 7, 0};
-constexpr Vec4 HeadingPadding{7, 18, 0, 4};
+// 접힌 옆줄에서 글자가 줄의 앞 글자와 나란하고, 넘치는 끝이 옆줄의 끝까지 간다.
+constexpr Vec4 HeadingPadding{11, 18, 0, 4};
+constexpr Vec4 NothingPadding{14, 18, Margin, 4};
 constexpr float RowGap = 2.0f;
 constexpr float SearchRadius = AssistantStyle::SearchHeight * 0.5f;
 
@@ -52,13 +54,14 @@ SharedPtr<ui::Button> AssistantSidebar::ToolRow(ui::VectorImageKey icon, const T
     ui::StackSlot wide = ui::Fill(1);
     wide.alignment = ui::StackAlignment::Center;
     label = parts_.Label(name, AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
+    // 단추의 글자색을 따른다. 평소에는 흐리고 올리면 밝다.
     parts_.Add(
         row, parts_.Icon(icon, AssistantStyle::IconSize, ui::ColorRef{ui::ColorSource::Foreground}),
         middle);
     parts_.Add(row, label, wide);
-    auto button =
-        parts_.ButtonOf(parts_.Sized(0, ToolHeight, row),
-                        AssistantStyle::PlainButton(AssistantStyle::ChipRadius), Move(onClicked));
+    ui::ButtonStyle style = AssistantStyle::PlainButton(AssistantStyle::ChipRadius);
+    style.normalForeground = AssistantStyle::Dim();
+    auto button = parts_.ButtonOf(parts_.Sized(0, ToolHeight, row), style, Move(onClicked));
     if (button) {
         parts_.Check(button->SetContentPadding(ToolPadding));
         parts_.Name(button, name);
@@ -123,7 +126,7 @@ Result<void> AssistantSidebar::Build() noexcept {
 
     searchBar_ = parts_.Sized(0, AssistantStyle::SearchHeight, search_);
     list_ = parts_.Column(RowGap);
-    nothing_ = parts_.Pad(HeadingPadding,
+    nothing_ = parts_.Pad(NothingPadding,
                           parts_.Paragraph(Loc("EditorAgent.Chats.Nothing", "No chats found"),
                                            AssistantStyle::Body(), AssistantStyle::Dim()));
     older_ = parts_.TextButton(Loc("EditorAgent.Chats.ShowMore", "Show more"), false,
@@ -136,8 +139,10 @@ Result<void> AssistantSidebar::Build() noexcept {
     parts_.Add(chats, nothing_);
     parts_.Add(chats, older_, {.alignment = ui::StackAlignment::Center});
     scroll_ = parts_.Make<ui::ScrollView>();
-    const ui::StackSlot next{.before = ToolGap};
-    parts_.Add(column, agent_);
+    // 목록은 옆줄의 전체 폭을 쓰고 줄이 스스로 여백을 둔다.
+    const ui::StackSlot first{.crossBefore = Margin, .crossAfter = Margin};
+    const ui::StackSlot next{.before = ToolGap, .crossBefore = Margin, .crossAfter = Margin};
+    parts_.Add(column, agent_, first);
     parts_.Add(column, new_, next);
     parts_.Add(column, searchButton_, next);
     parts_.Add(column, searchBar_, next);
@@ -151,7 +156,7 @@ Result<void> AssistantSidebar::Build() noexcept {
     parts_.Check(scroll_->TryAddChild(chats));
     scroll_->SetClipToBounds(true);
     parts_.Check(SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Panel)));
-    parts_.Check(SetPadding({Margin, Margin, Margin, 0}));
+    parts_.Check(SetPadding({0, Margin, 0, 0}));
     parts_.Check(TryAddChild(column));
     return parts_.Take();
 }
@@ -242,9 +247,13 @@ void AssistantSidebar::Rebuild(const Array<Line>& lines) noexcept {
     for (usize index = 0; index < lines.Size(); ++index) {
         const AssistantChatGroup group = lines[index].group;
         if (index == 0 || lines[index - 1].group != group) {
-            parts_.Add(list_, parts_.Pad(HeadingPadding, parts_.Label(AssistantChatGroupName(group),
-                                                                      AssistantStyle::Caption(),
-                                                                      AssistantStyle::Dim())));
+            auto name = parts_.Label(AssistantChatGroupName(group), AssistantStyle::Caption(),
+                                     AssistantStyle::Dim());
+            if (name) {
+                name->SetOverflow(ui::TextOverflow::Fade);
+            }
+
+            parts_.Add(list_, parts_.Pad(HeadingPadding, name));
         }
 
         const StringView id = lines[index].chat->Record().id.View();

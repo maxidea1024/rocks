@@ -285,6 +285,8 @@ private:
     void SnapSelectionToClusters() noexcept;
     // caret 폭(px)이다(UE CalculateCaretWidth — 줄 높이 기준).
     float CaretWidth() const noexcept;
+    // 글의 위 끝이다. 한 줄이면 남는 높이의 가운데에 놓는다(UE SEditableTextBox — VAlign_Center).
+    float TextTop() const noexcept;
     // 다음 배치에서 caret을 보이게 스크롤한다(22.7절).
     void RequestCaretInView() noexcept;
     // 스크롤을 [0, 내용 - 보이는 크기]로 자른다.

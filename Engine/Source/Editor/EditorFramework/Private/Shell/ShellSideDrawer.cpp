@@ -347,6 +347,7 @@ ui::SideDrawerArea* ShellSideDrawer::OpenArea() const noexcept {
 }
 
 Result<void> ShellSideDrawer::OpenInSide(StringView id, const PanelSidePlace& place,
+                                         ui::VectorImageKey icon,
                                          const SharedPtr<ui::TextLabel>& name,
                                          const SharedPtr<ui::Element>& content) noexcept {
     Window* window = Target();
@@ -366,7 +367,7 @@ Result<void> ShellSideDrawer::OpenInSide(StringView id, const PanelSidePlace& pl
     }
 
     auto buttons = MakeHeadButtons(id);
-    auto head = buttons ? MakeShellSidePanelHead(allocator_, place.icon, name, buttons.Value())
+    auto head = buttons ? MakeShellSidePanelHead(allocator_, icon, name, buttons.Value())
                         : Result<SharedPtr<ui::Element>>::Failure(buttons.Error());
     if (!head) {
         return Result<void>::Failure(head.Error());

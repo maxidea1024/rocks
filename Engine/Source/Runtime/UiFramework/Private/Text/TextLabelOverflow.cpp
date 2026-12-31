@@ -11,6 +11,8 @@ constexpr float OverflowTolerance = 0.01f;
 
 // 흐려지는 끝(TextOverflow::Fade)의 폭이다. 줄 높이에 곱한다.
 constexpr float FadeLineShare = 1.25f;
+// 칸의 폭에서 흐려지는 부분이 차지할 수 있는 몫이다.
+constexpr float FadeWidthShare = 0.6f;
 
 // 한 줄을 자른 결과다: 시각 순서 왼쪽 앞부분 leftCount개와 오른쪽 뒷부분 rightCount개를 남기고 그
 // 사이에 표지를 둔다(둘 중 하나는 0일 수 있다).
@@ -277,7 +279,9 @@ Result<void> TextLabel::PlanElision() noexcept {
 Result<void> TextLabel::PlanFade(float left, float width, usize visibleLines) noexcept {
     const auto lines = layout_.Lines();
     const auto visual = layout_.VisualClusters();
-    const float fadeWidth = math::Max(1.0f, lineHeight_ * FadeLineShare);
+    // 글자 몇 개만 들어가는 칸에서도 앞 글자는 또렷하다.
+    const float fadeWidth =
+        math::Max(1.0f, math::Min(lineHeight_ * FadeLineShare, width * FadeWidthShare));
     for (usize row = 0; row < visibleLines; ++row) {
         const text::TextLine& line = lines[row];
         if (line.justifyWidth <= width || line.visualCount == 0) {
