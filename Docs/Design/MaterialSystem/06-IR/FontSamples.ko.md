@@ -2,7 +2,7 @@
 
 [목차](../README.ko.md) · [6장](README.ko.md)
 
-### 6.15 글꼴 샘플(`FontSample`·`FontSampleParameter` — `MPQ-Font` 해소, 개정 225, 226)
+### 6.15 글꼴 샘플(`FontSample`·`FontSampleParameter` — `MPQ-Font` 해소, 개정 225–227)
 
 미리 구운 [글꼴](../../Font/16-Ft5Design.ko.md)의 페이지 텍스처를 머티리얼이 읽는 두 노드와 파라미터 종류 "font"를 정한다. `FontSignedDistance`는 문맥 값을 읽는 노드라 이미 구현되어 있고 이 절과 무관하다.
 
@@ -18,7 +18,8 @@ UE 근거(`Runtime/Engine/Private/Materials`):
 
 - 값은 (Font, 페이지 번호)다. 페이지 `n`은 `Font::prebaked.pages[n]`이고 `<Font 경로>_Page<n>` 패키지의 `Texture2D`다. 페이지마다 AssetId가 있으므로 번역과 쿠킹은 페이지를 보통 텍스처로 다룬다.
 - **Font는 편집과 쿠킹의 값이고, 실행의 값은 페이지 텍스처다.** 머티리얼이 실행 때 쥐는 것은 고른 페이지 하나다. Font와 나머지 페이지는 함께 불러오지 않는다(UE도 노드가 에디터 데이터이고 `GetReferencedTexture`가 고른 페이지만 준다).
-- 인스턴스의 override는 Font를 쥔다(3항). UE와 같다. 그래서 글꼴을 바꾼 인스턴스가 있으면 그 Font의 페이지가 모두 불려 있다. 쓰지 않는 페이지는 화면에서 요청되지 않아 스트리밍의 가장 작은 mip만 남는다. 인스턴스를 쿠킹할 때 페이지 하나로 바꾸는 방법은 쓰지 않는다: 같은 값이 편집과 실행에서 다른 형이 되고, 줄어드는 양이 작다.
+- 인스턴스의 override는 Font를 쥔다(3항). UE와 같고, 편집과 실행의 값이 같은 형으로 남는다. 인스턴스를 쿠킹할 때 페이지 하나로 바꾸는 방법은 쓰지 않는다.
+  - **비용.** 글꼴을 바꾼 인스턴스가 하나라도 불려 있으면 그 Font의 페이지가 모두 전체 크기로 메모리에 남는다. 구운 페이지는 스트리밍하지 않는다(`PrebakedFontImporter.cpp`가 mip 하나와 `neverStream`으로 만든다, [Font 16장](../../Font/16-Ft5Design.ko.md); UE `TTFontImport.cpp` 801·981도 같다). 한글처럼 페이지가 많은 글꼴에서는 이 비용이 크다. 글꼴을 노드의 기본값으로만 쓰는 머티리얼은 고른 페이지 하나만 쥔다.
 - **페이지를 고르는 규칙은 함수 하나다.** Material 모듈의 `ResolveFontPage(font, page)`가 페이지 텍스처나 거절한 까닭(글꼴 없음, Prebaked 아님, 범위 밖, 빈 칸)을 준다. 실행의 사슬 해석, 쿠킹의 값 읽기(`ReadMaterialParameterValue`), 쓰는 텍스처 목록(`MaterialUsedTextures`의 사슬), 편집기 알림이 모두 이것을 부른다.
 
 #### 2. 참조와 번역 입력
@@ -83,7 +84,8 @@ UE 근거(`Runtime/Engine/Private/Materials`):
 #### 9. 함께 고칠 곳
 
 - `TerrainGrassMaterialHash`: 지형 풀의 머티리얼 해시에 글꼴의 페이지 번호를 쓴다. 빠지면 페이지만 바꾼 머티리얼의 풀을 다시 만들지 않는다.
-- 저장할 때의 Build 의존(`MaterialAssetHooks`): 그래프의 Font와 고른 페이지, 함수 인스턴스의 `fontOverrides`의 Font와 페이지를 더한다. 페이지의 압축 설정이 바뀌면 샘플러 종류가 달라지기 때문이다.
+- 저장할 때의 Build 의존: 페이지의 압축 설정이 바뀌면 샘플러 종류가 달라지므로, 쿠킹 키가 페이지 텍스처까지 닿아야 한다. **Font 에셋이 자기 페이지를 Build 의존으로 선언한다**(Font 모듈의 `RegisterFontAssetHooks`, `ProductAssetHooks`가 등록). 머티리얼·함수·함수 인스턴스(`MaterialAssetHooks`)는 Font만 선언한다(개정 227).
+  - 머티리얼 쪽에서 페이지를 직접 선언하지 않는 까닭: 그래프 노드가 아는 것은 Font의 AssetId뿐이라 저장하는 자리에서 페이지의 이름을 알 수 없다. 쿠킹 키는 Build 간선만 따라가고 Hard 간선은 따라가지 않는다. 함수가 바뀐 뒤에는 머티리얼에 저장된 `referencedTextures`도 늦을 수 있다.
 - Font 표를 손으로 만드는 시험(`DynamicMaterialInstanceTests`, `MaterialInstanceParametersTests`)은 `Texture` 종류에 `isFont`를 켠 항목으로 바꾼다.
 
 #### 10. 단계와 시험
