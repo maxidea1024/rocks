@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
@@ -25,6 +26,7 @@
 #include <World/Navigation/NavPolyRef.h>
 #include <World/Navigation/NavPathingDistanceResult.h>
 #include <World/Navigation/NavProjectionWork.h>
+#include <World/Navigation/NavigationBuildStatus.h>
 
 namespace rocks {
 
@@ -378,6 +380,28 @@ public:
         (void)out;
         return Result<uint32>::Failure(ErrorCode::Unsupported);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 아래는 편집 World의 navmesh를 짓는 접점이다(Docs/Design/Navigation 15.3절). 편집기 코드는
+    // Navigation 모듈에 의존하지 않고 이것만 부른다. 편집 World가 아니면 아무것도 하지 않는다.
+
+    // 지금 상태다. 기본 구현은 할 일도 낡은 것도 없는 값이다.
+    virtual NavigationBuildStatus BuildStatus() const noexcept {
+        return {};
+    }
+
+    // 레벨을 연 쪽이 저장한 데이터에 들지 않은 Actor를 알린다(8.8절 — ExportLevelData의
+    // excludedActors와 같은 목록). 편입을 마친 뒤 한 번 부른다. 그 Actor가 닿는 자리를 형상이 다
+    // 온 뒤 다시 지어, 편집 World의 navmesh가 언제나 World의 모든 형상을 담게 한다. 이 일은
+    // 상태에 남은 일로 나타나지 않는다. actors는 호출 안에서만 읽는다.
+    //
+    // 사용 예:
+    //   navigation->RefreshStoredActors(opened.level, excluded.View());
+    virtual void RefreshStoredActors(ObjectHandle level, Span<const ObjectHandle> actors) noexcept {
+        (void)level;
+        (void)actors;
+    }
+#endif
 };
 
 } // namespace rocks

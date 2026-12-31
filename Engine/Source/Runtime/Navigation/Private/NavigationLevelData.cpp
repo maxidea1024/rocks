@@ -4,6 +4,7 @@
 
 #include "NavBuildLimits.h"
 #include "NavDynamicState.h"
+#include "NavEditorState.h"
 #include "NavLayeredExport.h"
 #include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
@@ -56,6 +57,13 @@ void NavigationWorldSubsystem::OnLevelAdopted(ObjectHandle level) noexcept {
 
         (void)dynamic_->adoptingLevels.Erase(level);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 맵 설정과 덮어쓰기 Actor가 이제 다 있다(15.4절).
+    if (editor_ && !level.IsNull() && level == editor_->storedLevel) {
+        OpenStoredNavigation(level);
+    }
+#endif
 }
 
 bool NavigationWorldSubsystem::DataModeCaptured(usize agent) const noexcept {
@@ -144,6 +152,13 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
     if (!built_) {
         return Result<uint32>::Failure(ErrorCode::NotReady);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 덜 온 형상으로 저장본을 바꾸지 않는다(15.6절).
+    if (editor_ && editor_->opening) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+#endif
 
     if (mapRebuildPending_) {
         if (Result<void> rebuilt = Rebuild(); !rebuilt) {
@@ -310,6 +325,17 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
     if (world_ == nullptr) {
         return;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 World는 주 Level의 저장본을 되살린다. 아직 어느 agent를 쓸지 모르므로 편입이 끝날 때까지
+    // 갖고 있는다(15.4절).
+    if (editor_ && level == world_->MainLevel()) {
+        editor_->Forget();
+        editor_->stored = Move(data);
+        editor_->storedLevel = level;
+        return;
+    }
+#endif
 
     // 주 Level의 데이터가 새 유효 WorldSettings의 알림보다 먼저 올 수 있다(12.5절).
     // 장부는 navigation이 없는 동안의 레벨도 적는다(12.7.5절).

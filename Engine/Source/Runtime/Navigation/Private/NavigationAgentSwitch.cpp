@@ -3,6 +3,7 @@
 #include <Navigation/NavigationWorldSubsystem.h>
 
 #include "NavDynamicState.h"
+#include "NavEditorState.h"
 #include "NavElementCollection.h"
 #include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
@@ -145,6 +146,12 @@ void NavigationWorldSubsystem::SwitchNavigation(uint32 enabledAgents,
             fullRebuildRequested_ = true;
             mapRebuildPending_ = true;
         }
+#if ROCKS_WITH_EDITOR_DATA
+        else if (editor_ && editor_->openedOff) {
+            // navigation을 끈 채 연 맵을 이제 켰다.
+            OpenWithoutStoredData();
+        }
+#endif
 
         return;
     }

@@ -880,6 +880,7 @@ Result<void> StaticMeshComponent::SettleEditedField(Guid field) noexcept {
 #endif
 
 void StaticMeshComponent::RestartMeshLoad() noexcept {
+    NotifyNavigationGeometryReplaced();
     // 옛 요청을 놓고 사본을 지운 뒤 새 메시를 요청한다(33.3절 3 — 등록된 동안만).
     ReleaseMeshLoad();
     ClearLoadedMeshInfo();

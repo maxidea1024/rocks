@@ -732,6 +732,24 @@ public:
         return false;
     }
 
+    // navigation이 쓸 충돌 형상을 아직 기다리는지다(Docs/Design/Navigation 15.4절 — 메시 읽기,
+    // 비동기 충돌 쿠킹). 읽는 동안에만 참이다. 메시가 없거나 읽지 못한 컴포넌트는 거짓이다. 편집
+    // World의 navigation system이 이것으로 형상이 빠진 채 tile을 짓거나 저장하지 않게 한다.
+    // 끝나면 NotifyNavigationDataChanged를 부른다. 기본은 거짓이다.
+    virtual bool IsNavigationGeometryPending() const noexcept {
+        return false;
+    }
+
+    // 기다리던 형상을 버리고 다른 것을 기다리거나 비우기 직전에
+    // 부른다(IsNavigationGeometryPending을 재정의한 클래스 — 메시 바꾸기, 쿠킹 중 메시 고치기).
+    // 편집 World에서만 통지를 보낸다. 그러지 않으면 다른 형상이 온 것을 연 레벨의 형상이 온 것으로
+    // 안다. 기다리지 않으면 아무 일도 하지 않는다.
+    //
+    // 사용 예:
+    //   NotifyNavigationGeometryReplaced();
+    //   ReleaseMeshLoad();
+    void NotifyNavigationGeometryReplaced() noexcept;
+
     // 화면에 그릴 시각화 선과 점을 out에 담는다(Docs/Design/Renderer 39.5e절 RS13d2d — UE proxy의
     // GetDynamicMeshElements에서 PDI로 그리는 몫). RenderVisualizerKind::Lines로 렌더 장면에 들어간
     // 컴포넌트만 보이는 프레임마다 불린다. 기본은 아무것도 담지 않는다. 오류: 할당 실패(그 프레임의

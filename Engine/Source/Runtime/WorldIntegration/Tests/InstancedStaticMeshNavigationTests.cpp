@@ -22,121 +22,13 @@
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
+#include "NavigationNoticeRecorder.h"
+
 namespace rocks::test::instanced_static_mesh_navigation_tests_file {
 
+using navigation_notice::NavigationNoticeRecorder;
+
 namespace {
-
-// 받은 알림을 적는다. 질의는 쓰지 않는다.
-class RecordingNavigation final : public NavigationSystem {
-public:
-    NavPathResult FindPath(const NavPathQuery&, const NavAgentProperties&) noexcept override {
-        return NavPathResult(allocator);
-    }
-
-    Result<NavLocation> ProjectPoint(const Vec3d&, const Optional<Vec3d>&,
-                                     const NavAgentProperties&,
-                                     const NavQueryFilter*) noexcept override {
-        return Result<NavLocation>::Failure(ErrorCode::NotFound);
-    }
-
-    NavRaycastResult Raycast(const Vec3d&, const Vec3d&, const NavAgentProperties&,
-                             const NavQueryFilter*) noexcept override {
-        return {};
-    }
-
-    Result<NavLocation> RandomReachablePointInRadius(const Vec3d&, double, RandomStream&,
-                                                     const NavAgentProperties&,
-                                                     const NavQueryFilter*) noexcept override {
-        return Result<NavLocation>::Failure(ErrorCode::NotFound);
-    }
-
-    Result<NavLocation> RandomPointInNavigableRadius(const Vec3d&, double, RandomStream&,
-                                                     const NavAgentProperties&,
-                                                     const NavQueryFilter*) noexcept override {
-        return Result<NavLocation>::Failure(ErrorCode::NotFound);
-    }
-
-    Result<Vec3d> PolyCenter(uint32, NavPolyRef) noexcept override {
-        return Result<Vec3d>::Failure(ErrorCode::NotReady);
-    }
-
-    bool LinkEndPoints(uint32, NavPolyRef, Vec3d&, Vec3d&) noexcept override {
-        return false;
-    }
-
-    Result<Vec3d> ClosestPointOnPoly(uint32, NavPolyRef, const Vec3d&) noexcept override {
-        return Result<Vec3d>::Failure(ErrorCode::NotReady);
-    }
-
-    NavPathWatchId WatchPath(const NavPath&, NavPathWatchDelegate,
-                             const NavPathQuery*) noexcept override {
-        return InvalidNavPathWatchId;
-    }
-
-    bool UnwatchPath(NavPathWatchId) noexcept override {
-        return false;
-    }
-
-    bool SetWatchedPathStart(NavPathWatchId, const Vec3d&) noexcept override {
-        return false;
-    }
-
-    bool SetWatchedPathEnd(NavPathWatchId, const Vec3d&) noexcept override {
-        return false;
-    }
-
-    Result<double> HeuristicScale(const NavAgentProperties&,
-                                  const NavQueryFilter*) noexcept override {
-        return Result<double>::Failure(ErrorCode::NotReady);
-    }
-
-    NavPathRequestId FindPathAsync(const NavPathQuery&, NavPathRequestDelegate,
-                                   const NavAgentProperties&) noexcept override {
-        return InvalidNavPathRequestId;
-    }
-
-    bool AbortFindPathAsync(NavPathRequestId) noexcept override {
-        return false;
-    }
-
-    void OnNavigationElementChanged(PrimitiveComponent&,
-                                    NavElementChange change) noexcept override {
-        dataChanges += change == NavElementChange::DataChanged ? 1u : 0u;
-    }
-
-    void OnNavigationInstancesChanged(PrimitiveComponent&,
-                                      Span<const Transform> transforms) noexcept override {
-        ++instanceChanges;
-        changed.Clear();
-        CHECK(changed.TryAppend(transforms));
-    }
-
-    void Clear() noexcept {
-        changed.Clear();
-        dataChanges = 0;
-        instanceChanges = 0;
-    }
-
-    // 마지막 알림이 expected 자리들을 이 차례로 실었고 그 밖의 알림이 없었는지다.
-    bool GotOnly(Span<const Vec3d> expected) const noexcept {
-        if (instanceChanges != 1 || dataChanges != 0 || changed.Size() != expected.Size()) {
-            return false;
-        }
-
-        for (usize at = 0; at < expected.Size(); ++at) {
-            if (!changed[at].translation.Equals(expected[at], 1.0e-6)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    SystemAllocator allocator;
-    Array<Transform> changed{allocator};
-    uint32 dataChanges = 0;
-    uint32 instanceChanges = 0;
-};
 
 // 컴포넌트의 월드 자리다. 알림이 월드 transform을 싣는지 본다.
 const Vec3d Base(1000.0, 0.0, 0.0);
@@ -207,7 +99,7 @@ struct Fixture {
     TypeRegistry types;
     ModuleRegistration modules;
     test::NFailAllocator gate;
-    RecordingNavigation navigation;
+    NavigationNoticeRecorder navigation;
     UniquePtr<World> world;
     ObjectHandle component;
     bool ready = false;
@@ -218,7 +110,7 @@ struct Fixture {
 TEST(InstancedStaticMeshNavigation_SendsChangedInstances) {
     Fixture fixture;
     REQUIRE(fixture.ready);
-    RecordingNavigation& navigation = fixture.navigation;
+    NavigationNoticeRecorder& navigation = fixture.navigation;
 
     // 더함은 새 자리다.
     REQUIRE(fixture.Edit([](InstancedStaticMeshComponent& value) noexcept {
@@ -305,7 +197,7 @@ TEST(InstancedStaticMeshNavigation_SendsChangedInstances) {
 TEST(InstancedStaticMeshNavigation_SendsWholeChanges) {
     Fixture fixture;
     REQUIRE(fixture.ready);
-    RecordingNavigation& navigation = fixture.navigation;
+    NavigationNoticeRecorder& navigation = fixture.navigation;
 
     // 1,024곳까지는 자리를 싣고, 넘으면 비운다.
     REQUIRE(fixture.Edit([&](InstancedStaticMeshComponent& value) noexcept {
@@ -384,7 +276,7 @@ TEST(InstancedStaticMeshNavigation_AllocationFailureSendsNothing) {
         // 경우마다 새로 만든다. 앞 경우가 키운 알림 자리를 쓰면 예약이 실패하지 않는다.
         Fixture fixture;
         REQUIRE(fixture.ready);
-        RecordingNavigation& navigation = fixture.navigation;
+        NavigationNoticeRecorder& navigation = fixture.navigation;
         REQUIRE(fixture.Edit([](InstancedStaticMeshComponent& value) noexcept {
             // 따라가지 않는 동안 더하면 알림 자리가 커지지 않는다.
             value.SetNavigationTrackTag(0);

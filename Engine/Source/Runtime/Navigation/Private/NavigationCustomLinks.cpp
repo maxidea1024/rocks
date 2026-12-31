@@ -4,6 +4,7 @@
 
 #include "NavBoundsTiles.h"
 #include "NavCustomLinkTable.h"
+#include "NavEditorState.h"
 #include "NavLevelDataState.h"
 #include "NavMeshState.h"
 #include "NavigationLog.h"
@@ -89,6 +90,9 @@ Result<void> NavigationWorldSubsystem::RegisterCustomLink(ObjectHandle link) noe
                           : StringView(""));
         (void)WithCustomNavLink(*world_, link,
                                 [id](INavLinkCustom& custom) noexcept { custom.UpdateLinkId(id); });
+#if ROCKS_WITH_EDITOR_DATA
+        NoteRekeyedLink(link);
+#endif
     }
 
     // 용량을 잡았으므로 실패하지 않는다. 칠하기는 다음 Tick 처음에 모아 한다(레벨 편입이 link마다

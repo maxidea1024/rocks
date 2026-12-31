@@ -3,6 +3,7 @@
 // 레벨 navigation 데이터 저장·로드 시험의 navigation 접점 대역이다(Docs/Design/Navigation 5.6절):
 // ExportLevelData는 정해 둔 결과와 byte를 돌려주고, OnLevelAdopting은 받은 byte를 기록한다. 질의는
 // 쓰지 않는다(NotFound·빈 결과).
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -14,7 +15,8 @@ namespace rocks::level_navigation_test {
 class RecordingNavigation final : public NavigationSystem {
 public:
     RecordingNavigation() noexcept
-        : exportBytes(allocator), exportExcluded(allocator), adopted(allocator) {
+        : exportBytes(allocator), exportExcluded(allocator), adopted(allocator),
+          refreshed(allocator) {
     }
 
     NavPathResult FindPath(const NavPathQuery&, const NavAgentProperties&) noexcept override {
@@ -117,6 +119,14 @@ public:
         return Result<uint32>::Success(exportPending);
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    void RefreshStoredActors(ObjectHandle, Span<const ObjectHandle> actors) noexcept override {
+        ++refreshes;
+        refreshed.Clear();
+        (void)refreshed.TryAppend(actors);
+    }
+#endif
+
     SystemAllocator allocator;
     Array<uint8> exportBytes;
     ErrorCode exportError = ErrorCode::None;
@@ -127,6 +137,9 @@ public:
     // 마지막 편입이 받은 byte와 편입 수다.
     Array<uint8> adopted;
     uint32 adoptions = 0;
+    // 레벨을 연 쪽이 저장한 데이터에 들지 않았다고 알린 Actor와 알린 수다.
+    Array<ObjectHandle> refreshed;
+    uint32 refreshes = 0;
 };
 
 } // namespace rocks::level_navigation_test

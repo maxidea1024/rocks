@@ -17,6 +17,7 @@
 #include "LevelEntityOrder.h"
 #include "LevelNavigationLayers.h"
 #include "LevelStreamingDescriptors.h"
+#include "TryoutLevelNavigation.h"
 #include "WorldLayerReading.h"
 
 // 편집기 레벨 저장·열기다(Docs/Design/LevelPackage 3.2절 LP3).
@@ -1165,6 +1166,56 @@ Result<LevelSaveResult> SaveLevelCopy(Allocator& allocator, EditorPackageSet& se
 
 namespace {
 
+#if ROCKS_WITH_EDITOR_DATA
+// 편집하려고 여는 주 레벨이 저장한 navmesh로 열리게 한다(Docs/Design/Navigation 15.4절).
+bool OpensWithNavigation(const World& world, bool main,
+                         const LevelInstanceOpen* instance) noexcept {
+    return main && instance == nullptr && world.Kind() == WorldKind::Editor &&
+           world.GetNavigationSystem() != nullptr;
+}
+
+// 저장한 navigation 데이터를 읽는다. 읽지 못해도 레벨은 연다 — navigation을 지은 적 없는 레벨과
+// 같고, 다시 지으면 된다.
+LevelNavigationData ReadNavigationToOpen(Allocator& allocator, EditorPackageSet& set,
+                                         AssetId asset) noexcept {
+    Array<uint8> bytes(allocator);
+    if (auto read = level_detail::ReadStoredLevelNavigation(set, asset, bytes); !read) {
+        Log::Warning(LogLevelEditing,
+                     "Stored navigation data of level {Level} could not be read ({Error}); the "
+                     "level opens without it",
+                     asset.value, ErrorCodeName(read.Error()));
+        return LevelNavigationData{};
+    }
+
+    return bytes.IsEmpty() ? LevelNavigationData{} : LevelNavigationData::Own(Move(bytes));
+}
+
+// 저장할 때 층 때문에 뺀 Actor는 저장한 navmesh에 없다. navigation system에 그 Actor를 알려 그
+// 자리를 다시 짓게 한다(15.4절).
+void RefreshLayeredNavigation(Allocator& allocator, EditorPackageSet& set, World& world,
+                              ObjectHandle level, AssetId asset) noexcept {
+    level_detail::LevelStreamingDraft streaming(allocator);
+    Array<ObjectHandle> excluded(allocator);
+    Result<void> listed = level_detail::ReadSavedLevelStreaming(set, asset, streaming);
+    if (listed) {
+        listed = ListNavigationExclusions(allocator, set, world, level, streaming, excluded);
+    }
+
+    if (!listed) {
+        Log::Warning(LogLevelEditing,
+                     "Actors of level {Level} that are left out of its stored navigation data by "
+                     "world layers could not be listed ({Error}); rebuild navigation to see them "
+                     "in the navmesh",
+                     asset.value, ErrorCodeName(listed.Error()));
+        return;
+    }
+
+    if (!excluded.IsEmpty()) {
+        world.GetNavigationSystem()->RefreshStoredActors(level, excluded.View());
+    }
+}
+#endif
+
 // 레벨을 여는 두 길이 함께 쓰는 본체다. instance가 null이면 편집하려고 여는 것(OpenLevel — 수리,
 // 읽기 전용·dirty 표시), 아니면 읽기만 하는 레벨 인스턴스(OpenLevelInstance)다.
 Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& set, World& world,
@@ -1300,6 +1351,13 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
         adopt.levelTransform = instance->transform;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    const bool opensNavigation = OpensWithNavigation(world, main, instance);
+    if (opensNavigation) {
+        adopt.navigationData = ReadNavigationToOpen(allocator, set, asset);
+    }
+
+#endif
     LevelOpenComponentRead componentRead{allocator, world, asset, componentPending.View(),
                                          stage.Value()->SkippedNodes()};
     // 편집 World는 편입 전에 WorldSettings를 수리한다(Docs/Design/WorldSettings 4.3절).
@@ -1318,6 +1376,12 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, adopted.Error(), asset);
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (opensNavigation) {
+        RefreshLayeredNavigation(allocator, set, world, adopted.Value().level, asset);
+    }
+
+#endif
     LevelOpenResult result;
     result.level = adopted.Value().level;
     result.actors = adopted.Value().actors;

@@ -47,14 +47,37 @@ Result<LevelCookBody> StoredNavigation(EditorPackageSet& packages, ObjectHandle 
     return Out::Success(stored);
 }
 
-// 레벨 에셋이 저장한 데이터를 읽는다.
-Result<void> ReadStored(EditorPackageSet& packages, AssetId asset, Array<uint8>& out) noexcept {
+// 편집 World의 navmesh를 내보낸다. 저장과 같은 Actor를 뺀다. 돌려주는 값은 ExportLevelData와 같다.
+Result<uint32> ExportEdited(Allocator& allocator, World& edit, NavigationSystem& navigation,
+                            ObjectHandle level, const TryoutLevelStreaming& streaming,
+                            Array<uint8>& out) noexcept {
+    Array<WorldLayerType> layerTypes(allocator);
+    for (const TryoutLevelStreaming::Layer& layer : streaming.layers) {
+        if (auto pushed = layerTypes.TryPushBack(layer.type); !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+    }
+
+    Array<ObjectHandle> excluded(allocator);
+    if (auto found = FindLayeredNavigationActors(allocator, edit, level, layerTypes.View(),
+                                                 streaming.descriptors.View(), {}, excluded);
+        !found) {
+        return Result<uint32>::Failure(found.Error());
+    }
+
+    return navigation.ExportLevelData(level, excluded.View(), out);
+}
+
+} // namespace tryout_level_navigation
+
+Result<void> ReadStoredLevelNavigation(EditorPackageSet& packages, AssetId asset,
+                                       Array<uint8>& out) noexcept {
     const EditorPackageInfo* info = packages.Find(asset);
     if (info == nullptr || info->store == nullptr) {
         return Result<void>::Success();
     }
 
-    auto stored = StoredNavigation(packages, info->package);
+    auto stored = tryout_level_navigation::StoredNavigation(packages, info->package);
     if (!stored) {
         return Result<void>::Failure(stored.Error());
     }
@@ -83,29 +106,6 @@ Result<void> ReadStored(EditorPackageSet& packages, AssetId asset, Array<uint8>&
     return out.TryAppend(decoded.Value());
 }
 
-// 편집 World의 navmesh를 내보낸다. 저장과 같은 Actor를 뺀다. 돌려주는 값은 ExportLevelData와 같다.
-Result<uint32> ExportEdited(Allocator& allocator, World& edit, NavigationSystem& navigation,
-                            ObjectHandle level, const TryoutLevelStreaming& streaming,
-                            Array<uint8>& out) noexcept {
-    Array<WorldLayerType> layerTypes(allocator);
-    for (const TryoutLevelStreaming::Layer& layer : streaming.layers) {
-        if (auto pushed = layerTypes.TryPushBack(layer.type); !pushed) {
-            return Result<uint32>::Failure(pushed.Error());
-        }
-    }
-
-    Array<ObjectHandle> excluded(allocator);
-    if (auto found = FindLayeredNavigationActors(allocator, edit, level, layerTypes.View(),
-                                                 streaming.descriptors.View(), {}, excluded);
-        !found) {
-        return Result<uint32>::Failure(found.Error());
-    }
-
-    return navigation.ExportLevelData(level, excluded.View(), out);
-}
-
-} // namespace tryout_level_navigation
-
 Result<void> ReadTryoutNavigation(Allocator& allocator, World& edit, ObjectHandle level,
                                   EditorPackageSet& packages, AssetId asset,
                                   const TryoutLevelStreaming& streaming,
@@ -133,7 +133,7 @@ Result<void> ReadTryoutNavigation(Allocator& allocator, World& edit, ObjectHandl
 
     Result<void> read = Result<void>::Failure(exported.Error());
     if (exported.Error() == ErrorCode::NotReady || exported.Error() == ErrorCode::Unsupported) {
-        read = tryout_level_navigation::ReadStored(packages, asset, out);
+        read = ReadStoredLevelNavigation(packages, asset, out);
         if (read) {
             Log::Debug(tryout_level_navigation::LogTryoutLevelNavigation,
                        "Level {Level} is played with the {Bytes} bytes of navigation data stored "

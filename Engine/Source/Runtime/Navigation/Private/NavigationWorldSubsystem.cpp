@@ -7,6 +7,7 @@
 #include "NavRebuildPolicy.h"
 #include "NavCrowdManager.h"
 #include "NavDynamicState.h"
+#include "NavEditorState.h"
 #include "NavElementCollection.h"
 #include "NavElementValues.h"
 #include "NavCollectedRange.h"
@@ -934,6 +935,18 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     ledger_ = Move(madeLedger.Value());
+#if ROCKS_WITH_EDITOR_DATA
+    editor_.Reset();
+    if (world.Kind() == WorldKind::Editor) {
+        auto madeEditor = UniquePtr<navigation::NavEditorState>::TryMake(NavigationAllocator());
+        if (!madeEditor) {
+            return Result<void>::Failure(madeEditor.Error());
+        }
+
+        editor_ = Move(madeEditor.Value());
+    }
+#endif
+
     auto madeCustomLinks =
         UniquePtr<navigation::NavCustomLinkTable>::TryMake(NavigationAllocator());
     if (!madeCustomLinks) {
@@ -1183,6 +1196,9 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     // 쌓기·미상주 집합은 World 종료 때 레벨 떼기 없이 비운다(5.4절).
     levelData_.Reset();
     ledger_.Reset();
+#if ROCKS_WITH_EDITOR_DATA
+    editor_.Reset();
+#endif
     playing_ = false;
     geometryBuilt_ = false;
     invokers_.Clear();
@@ -1239,6 +1255,13 @@ void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcep
         dynamic_->worldTime += context.deltaSeconds;
         dynamic_->displayTime += context.unscaledDeltaSeconds;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 연 레벨의 형상이 다 올 때까지 tile을 짓지 않는다(15.4절).
+    if (editor_ && !UpdateOpening()) {
+        return;
+    }
+#endif
 
     // 지연 전체 다시 짓기는 일시정지·시간 배율과 상관없이 센다(편집기 끌기).
     if (dynamic_ && dynamic_->boundsRebuildScheduled) {
@@ -2264,6 +2287,13 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
 
     buildRetrying_ = retry;
     fullRebuildRequested_ = retry;
+#if ROCKS_WITH_EDITOR_DATA
+    if (editor_) {
+        const uint64 built = bounds.IsEmpty() ? uint64{enabledAgents_} : replaced;
+        FinishEditorBuild(components.View(), !retry && (uint64{enabledAgents_} & ~built) == 0);
+    }
+#endif
+
     return Result<void>::Success();
 }
 
@@ -2512,9 +2542,12 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
     }
 
     // 편입 창 레벨의 통지와 내려가는 저장 셀의 해제를 실행 중 바뀜과 가린다(5.5절 NV5d, 8.7.1절).
-    const navigation::NavNoticeOrigin origin = change == NavElementChange::Unregistered
-                                                   ? RemovalOrigin(primitive)
-                                                   : ChangeOrigin(primitive);
+    navigation::NavNoticeOrigin origin = change == NavElementChange::Unregistered
+                                             ? RemovalOrigin(primitive)
+                                             : ChangeOrigin(primitive);
+#if ROCKS_WITH_EDITOR_DATA
+    origin.quiet = editor_ && NoteEditorChange(primitive, change);
+#endif
     // 주인의 nav 관여 컴포넌트를 대기에 넣는다(2.7.1절 ND58 — 아래 모든 갈래 앞이라 어느 출구든
     // 따른다. 통지 안에서는 판정·대기 넣기만 한다).
     QueueOwnerRelevant(primitive, origin);
@@ -2626,7 +2659,7 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
 void NavigationWorldSubsystem::PushElementDirty(
     const navigation::NavIndexedElement& element, ObjectHandle handle,
     const navigation::NavNoticeOrigin& origin) noexcept {
-    if (!AcceptsKind(runtimeGeneration_, element.kind)) {
+    if (origin.quiet || !AcceptsKind(runtimeGeneration_, element.kind)) {
         return;
     }
 
@@ -2725,6 +2758,12 @@ void NavigationWorldSubsystem::SyncRelevantSubscriptions() noexcept {
 
 void NavigationWorldSubsystem::QueueRelevant(ObjectHandle component,
                                              const navigation::NavNoticeOrigin& origin) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (editor_ && !origin.quiet) {
+        NoteEditorRelevantChange(component);
+    }
+#endif
+
     // 한 프레임의 여러 통지를 합친다. 처리는 다음 Tick이라 그때는 편입 창이 닫혀 있다.
     if (navigation::NavNoticeOrigin* queued = dynamic_->relevantPending.Find(component)) {
         *queued = navigation::MergeNoticeOrigins(*queued, origin);
@@ -2792,6 +2831,12 @@ void NavigationWorldSubsystem::UnregisterNavRelevant(NavRelevantComponent& compo
     if (!dynamic_) {
         return;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (editor_ && AcceptsRelevantChange()) {
+        NoteEditorRelevantChange(handle);
+    }
+#endif
 
     (void)dynamic_->relevantPending.Erase(handle);
     const navigation::NavIndexedElement* found = dynamic_->index.Find(handle);

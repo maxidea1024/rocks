@@ -6,6 +6,7 @@
 #include "RecordingNavigation.h"
 #include "TryoutCellsTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/StreamingCellRecord.generated.h>
@@ -373,5 +374,75 @@ TEST(LevelNavigationLayers_CellsAndTryoutFollowTheList) {
     CHECK(leftOut == 2u);
     CHECK(listed == 2u);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 편집하려고 연 주 레벨은 저장한 데이터와, 저장이 뺀 Actor를 navigation에 넘긴다(Docs/Design/
+// Navigation 15.4절).
+TEST(LevelNavigationLayers_OpeningPassesTheStoredData) {
+    RecordingNavigation navigation;
+    DescriptorScene scene("level-navigation-layer-open");
+    REQUIRE(scene.ready);
+    const LayeredActors actors = MakeLayeredActors(scene);
+    REQUIRE(actors.made);
+    const ObjectHandle layered[] = {actors.night, actors.otherNight, actors.dungeon, actors.rain,
+                                    actors.both};
+    Guid entities[5] = {};
+    for (usize i = 0; i < 5; ++i) {
+        entities[i] = scene.world->GetEntityId(layered[i]);
+    }
+
+    REQUIRE(scene.world->SetNavigationSystem(&navigation));
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(FirstBytes)));
+    REQUIRE(SaveAgain(scene));
+    REQUIRE(StoredBytesAre(scene, FirstBytes));
+    CHECK(navigation.adoptions == 0u);
+    CHECK(navigation.refreshes == 0u);
+
+    scene.StopWorld();
+    REQUIRE(scene.StartWorld(2, &navigation));
+    CHECK(navigation.adoptions == 1u);
+    CHECK(navigation.adopted.Size() == sizeof(FirstBytes) &&
+          memcmp(navigation.adopted.Data(), FirstBytes, sizeof(FirstBytes)) == 0);
+    CHECK(navigation.refreshes == 1u);
+    ObjectHandle opened[5];
+    for (usize i = 0; i < 5; ++i) {
+        opened[i] = scene.world->FindActorByEntityId(entities[i]);
+        REQUIRE(!opened[i].IsNull());
+    }
+
+    CHECK(SameActors(navigation.refreshed, opened));
+    // 여는 일은 레벨을 바꾸지 않는다.
+    const EditorPackageInfo* info = scene.set.Find(FixedId(MainId));
+    CHECK(info != nullptr && !info->dirty);
+}
+
+// 층이 없거나 데이터가 없는 레벨은 알릴 것이 없다. 층을 읽지 못하면 Warning 뒤 데이터만 넘긴다.
+TEST(LevelNavigationLayers_OpeningWithoutLayersOrData) {
+    RecordingNavigation navigation;
+    DescriptorLogs logs("could not be listed");
+    REQUIRE(logs.started);
+    DescriptorScene scene("level-navigation-layer-open-plain");
+    REQUIRE(scene.ready);
+    scene.StopWorld();
+    REQUIRE(scene.StartWorld(2, &navigation));
+    CHECK(navigation.adoptions == 1u);
+    CHECK(navigation.adopted.IsEmpty());
+    CHECK(navigation.refreshes == 0u);
+
+    REQUIRE(MakeLayeredActors(scene).made);
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(SecondBytes)));
+    REQUIRE(SaveAgain(scene));
+    REQUIRE(BreakNight(scene));
+    logs.Pump();
+    REQUIRE(logs.counter.warnings == 0u);
+    scene.StopWorld();
+    REQUIRE(scene.StartWorld(3, &navigation));
+    logs.Pump();
+    CHECK(logs.counter.warnings == 1u);
+    CHECK(navigation.adoptions == 2u);
+    CHECK(navigation.adopted.Size() == sizeof(SecondBytes));
+    CHECK(navigation.refreshes == 0u);
+}
+#endif
 
 } // namespace rocks::level_navigation_layers_tests_file

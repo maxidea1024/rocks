@@ -41,7 +41,10 @@ void NavigationWorldSubsystem::OnNavigationInstancesChanged(
         return;
     }
 
-    const navigation::NavNoticeOrigin origin = ChangeOrigin(primitive);
+    navigation::NavNoticeOrigin origin = ChangeOrigin(primitive);
+#if ROCKS_WITH_EDITOR_DATA
+    origin.quiet = editor_ && NoteEditorChange(primitive, NavElementChange::DataChanged);
+#endif
     QueueOwnerRelevant(primitive, origin);
     QueueInstances(primitive, origin, transforms);
 }
@@ -289,6 +292,10 @@ NavigationWorldSubsystem::UpdateInstances(PrimitiveComponent& primitive,
 void NavigationWorldSubsystem::PushSurfaceChange(
     const NavInstancedSurface* before, const NavInstancedSurface* after, ObjectHandle handle,
     const navigation::NavNoticeOrigin& origin) noexcept {
+    if (origin.quiet) {
+        return;
+    }
+
     Array<navigation::NavDirtyArea>& areas = dynamic_->dirtyAreas;
     const usize first = areas.Size();
     bool compared = before != nullptr && after != nullptr && before->SameShape(*after);
@@ -334,6 +341,10 @@ void NavigationWorldSubsystem::PushSurfaceChange(
 
 void NavigationWorldSubsystem::PushInstanceArea(
     const Box<double>& bounds, const navigation::NavNoticeOrigin& origin) noexcept {
+    if (origin.quiet) {
+        return;
+    }
+
     if (!dynamic_->dirtyAreas.TryPushBack(navigation::NavDirtyArea{
             bounds, navigation::NavDirtyGeometry, origin, navigation::NavDirtyFrozen::None})) {
         RequestFullRebuild("dirty area", ErrorCode::OutOfMemory);
