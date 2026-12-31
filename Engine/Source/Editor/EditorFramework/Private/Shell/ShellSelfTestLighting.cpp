@@ -64,6 +64,10 @@ constexpr int32 FloorLightmapResolution = 8;
 constexpr int32 GiSamples = 1;
 // 다시 굽기 전에 바꾸는 광원의 세기다(놓을 때는 기본값이다).
 constexpr float RebakeIntensity = 1234.0f;
+// 굽는 동안 바꾸는 세기다. 저마다 다른 장면이 된다.
+constexpr float FollowedIntensity = 2345.0f;
+constexpr float BlockedIntensity = 3456.0f;
+constexpr float LastIntensity = 4567.0f;
 constexpr StringView LightIntensityField = "intensity";
 // 바닥과 광원이다.
 constexpr usize UnbuiltObjects = 2;
@@ -192,7 +196,7 @@ usize CountLightsWithoutChannel(World& world) noexcept {
 // 놓은 점광원의 세기를 편집 명령으로 바꾼다. 바닥과 광원이 모두 다시 구워야 하는 것이 된다. 다시
 // 구울 수는 문서의 판이 바뀔 때 다시 세므로(Docs/Design/Ignis 14.16.7절) World의 값을 바로 바꾸면
 // 표시가 따라오지 않는다.
-bool ChangeLight(Allocator& allocator, EditorLevelSession& session) noexcept {
+bool ChangeLight(Allocator& allocator, EditorLevelSession& session, float intensity) noexcept {
     World* world = session.GetWorld();
     const WorldDocument* document = session.Document();
     if (world == nullptr || document == nullptr) {
@@ -215,7 +219,7 @@ bool ChangeLight(Allocator& allocator, EditorLevelSession& session) noexcept {
 
     FieldValue value(allocator);
     value.kind = ValueKind::Float32;
-    value.float32 = RebakeIntensity;
+    value.float32 = intensity;
     const ObjectHandle targets[] = {light};
     return session.Commands()
                .SetProperty({.document = document->Id(), .expectedRevision = document->Revision()},
@@ -259,8 +263,57 @@ ShownLighting ShownLightingOf(World* world) noexcept {
     return shown;
 }
 
+bool SetBackend(World& world, LightBakeBackend backend) noexcept {
+    return world
+        .WithWorldSettings<WorldSettings>([backend](WorldSettings& settings) noexcept {
+            settings.lightBakeSettings.backend = backend;
+        })
+        .IsOk();
+}
+
+// 굽는 동안 고친 것을 굽기가 따라가는지다(Docs/Design/Ignis 14.20.9절). 고친 것은 다음 Tick이
+// Update보다 먼저 알리므로, 계산이 그사이 끝났어도 앞의 장면으로 저장하지 않는다. 끝나면 광원의
+// 세기는 LastIntensity다.
+bool BuildFollowsEdits(Allocator& allocator, ui::UiWindowSet& windows, EditorLevelSession& session,
+                       const ShellLightingParts& lighting) noexcept {
+    const LightBakeSession& bake = lighting.bake->Session();
+    World& world = *session.GetWorld();
+    const auto restarted = [&](uint32 count) noexcept {
+        return [&bake, count]() noexcept {
+            return !bake.IsRunning() || (bake.EditStatus().restarts == count &&
+                                         bake.EditStatus().state == LightBakeEditState::Current);
+        };
+    };
+    const auto isBlocked = [&]() noexcept {
+        return bake.EditStatus().state == LightBakeEditState::Blocked;
+    };
+    if (!StepUntil(windows,
+                   [&]() noexcept {
+                       return !bake.IsRunning() || bake.State() == LightBakeState::Baking;
+                   }) ||
+        !ChangeLight(allocator, session, FollowedIntensity) || !StepUntil(windows, restarted(1)) ||
+        !bake.IsRunning()) {
+        return false;
+    }
+
+    // GPU 백엔드가 없으므로 이 장면은 구울 수 없다. 설정은 명령으로 바꾸지 않아 광원이 알린다.
+    if (!SetBackend(world, LightBakeBackend::Gpu) ||
+        !ChangeLight(allocator, session, BlockedIntensity) ||
+        !StepUntil(windows, [&]() noexcept { return !bake.IsRunning() || isBlocked(); }) ||
+        !isBlocked() || lighting.results->ProblemCount() == 0) {
+        return false;
+    }
+
+    return SetBackend(world, LightBakeBackend::Auto) &&
+           ChangeLight(allocator, session, LastIntensity) &&
+           StepUntil(windows, [&]() noexcept { return !bake.IsRunning() || !isBlocked(); }) &&
+           bake.IsRunning() && lighting.results->Count() == 0 &&
+           StepUntil(windows, [&]() noexcept { return !bake.IsRunning(); }) &&
+           bake.Outcome().result == LightBakeResult::Succeeded && bake.Outcome().restarts == 2;
+}
+
 // 굽는 중의 미리보기가 설정을 따르는지다. 방금 시작한 굽기에서 부른다. worker가 뜨기 전이라 굽기는
-// 이 안에서 끝나지 않는다.
+// 이 안에서 끝나지 않는다. 고친 것을 따라가지 않는 굽기여야 한다. 따라가면 미리보기가 뒤에 생긴다.
 bool PreviewFollowsSettings(ShellLightBake& bake, ShellLightingPreferences& preferences,
                             World& world) noexcept {
     auto* registry = world.GetSubsystem<LevelLightingRegistry>();
@@ -301,6 +354,7 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
     expect(HasEntry(menus, allocator, ShellBuildMenuName, ShellBuildLightingEntry) &&
                HasEntry(menus, allocator, ShellBuildMenuName, ShellLightingQualityEntry) &&
                HasEntry(menus, allocator, ShellBuildMenuName, ShellPreviewLightingEntry) &&
+               HasEntry(menus, allocator, ShellBuildMenuName, ShellFollowEditsEntry) &&
                HasEntry(menus, allocator, ShellBuildMenuName, ShellLightingBarsEntry) &&
                HasEntry(menus, allocator, ShellBuildMenuName, ShellCancelLightingEntry),
            "the Build menu has the lighting entries");
@@ -337,7 +391,9 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
 
     if (expect(bake.OffReason() == LightBakeOffReason::None,
                "Build Lighting is enabled with an open level")) {
+        lighting.preferences->SetFollowsEdits(false);
         bake.Build();
+        lighting.preferences->SetFollowsEdits(true);
     }
 
     if (expect(bake.IsBuilding(), "the lighting build starts")) {
@@ -372,7 +428,7 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
         return StepUntil(windows,
                          [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == count; });
     };
-    if (expect(ChangeLight(allocator, session) && showsUnbuilt(UnbuiltObjects),
+    if (expect(ChangeLight(allocator, session, RebakeIntensity) && showsUnbuilt(UnbuiltObjects),
                "changing the light needs lighting to be rebuilt")) {
         expect(StepHistory(session, true) && showsUnbuilt(0),
                "undoing the change of the light needs no lighting to be rebuilt");
@@ -380,6 +436,9 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
                "redoing the change of the light needs lighting to be rebuilt");
         bake.Build();
         expect(bake.IsBuilding(), "the second lighting build starts");
+        expect(BuildFollowsEdits(allocator, windows, session, lighting),
+               "the second lighting build follows the edits");
+        expect(bake.PreviewPriority().Size() == 1, "the rebuilt floor in view is built first");
         expect(StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); }),
                "the second lighting build ends");
         expect(StepUntil(windows, [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == 0; }),

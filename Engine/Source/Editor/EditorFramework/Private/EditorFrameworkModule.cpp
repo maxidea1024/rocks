@@ -486,6 +486,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                    ErrorCodeName(started.Error()));
     }
 
+    // 에셋 창의 끌기 중에는 굽기가 고친 장면을 읽지 않는다(Docs/Design/Ignis 14.20.9절).
+    lightBake.SetAssetEditing(&assetEditing.Editing());
+    ROCKS_ON_SCOPE_EXIT {
+        lightBake.SetAssetEditing(nullptr);
+    };
+
     // 에셋 패키지 변경을 편집 World 서비스에 넘긴다(40장 40.19절 2 — 지형 TNR23 2). 에셋 편집
     // 기반 뒤에 만들어 먼저 부순다. 걸지 못하면 서비스가 에셋 변경을 모른 채 계속한다(원인은
     // Error).

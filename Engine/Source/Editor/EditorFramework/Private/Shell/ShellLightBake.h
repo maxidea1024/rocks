@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ShellBakeEditWatch.h"
 #include "ShellLightBakeInputs.h"
 #include "ShellPreviewPriority.h"
 
@@ -20,6 +21,7 @@ class ConfigContext;
 
 namespace rocks::editor {
 
+class AssetEditing;
 class EditorAssetSession;
 class EditorLevelSession;
 class EditorNotifications;
@@ -63,7 +65,8 @@ struct ShellLightBakeDesc {
 // 셸의 조명 굽기다(Docs/Design/Ignis 14.16.7절 — UE FStaticLightingManager). 열린 레벨을
 // LightBakeSession으로 굽고, 끝나면 결과 목록과 알림에 옮긴다. 계산하는 동안에는 프로젝트의 쓰기
 // 잠금을 쥐지 않고, 저장할 차례에 받는다. Tryout 중에는 저장을 미룬다. 굽는 중의 조명을 viewport에
-// 보이고, 화면에 보이는 물체부터 굽게 한다(14.20.8절).
+// 보이고, 화면에 보이는 물체부터 굽게 한다(14.20.8절). 굽는 동안 레벨이나 에셋을 고치면 고친
+// 장면으로 다시 굽는다(14.20.9절).
 //
 // 예(셸 RunWindows):
 //   ShellLightBake lightBake(allocator, {...});
@@ -80,10 +83,17 @@ public:
     ShellLightBake(const ShellLightBake&) = delete;
     ShellLightBake& operator=(const ShellLightBake&) = delete;
 
+    // 에셋 창에서 끝나지 않은 편집이 있는 동안에는 고친 장면을 읽지 않는다. editing을 부수기 전에
+    // null로 뗀다.
+    void SetAssetEditing(const AssetEditing* editing) noexcept {
+        edits_.SetAssetEditing(editing);
+    }
+
     LightBakeOffReason OffReason() const noexcept;
 
-    // 열린 레벨의 조명을 굽는다. 장면을 모으는 동안 막는다(진행 창이 보인다). OffReason이 None이
-    // 아니면 아무것도 하지 않는다. 실패는 결과 목록과 알림에 나온다.
+    // 열린 레벨의 조명을 굽는다. 고친 것을 따라가는 설정이면 검사만 하고 돌아오고, 아니면 장면을
+    // 모으는 동안 막는다(진행 창이 보인다). OffReason이 None이 아니면 아무것도 하지 않는다. 실패는
+    // 결과 목록과 알림에 나온다.
     void Build() noexcept;
 
     // 취소를 요청한다. 굽고 있지 않으면 아무것도 하지 않는다.
@@ -93,11 +103,16 @@ public:
         return session_.IsRunning();
     }
 
+    // 굽기의 상태와 마지막 보고를 본다.
+    const LightBakeSession& Session() const noexcept {
+        return session_;
+    }
+
     // 굽는 중이면 레벨을 닫을 수 없다고 알리고 참을 돌려준다(UE
     // WarnIfLightingBuildIsCurrentlyRunning).
     bool WarnIfBuilding() noexcept;
 
-    // 프레임마다 한 번 부른다. 만든 결과를 조금씩 저장한다.
+    // 프레임마다 한 번 부른다. 고친 것을 알리고, 장면을 조금씩 읽거나 만든 결과를 조금씩 저장한다.
     void Tick() noexcept;
 
     // 끝난 굽기의 수다. 바뀌면 다시 구워야 할 물체를 다시 센다.
@@ -124,6 +139,13 @@ private:
     void FailToSave(ErrorCode error) noexcept;
     void Finish(const LightBakeOutcome& outcome) noexcept;
     void NotifyResult(const LightBakeOutcome& outcome) noexcept;
+    // 고친 것을 따라갈지다.
+    bool FollowsEdits() const noexcept;
+    // 고친 것과 끝나지 않은 편집을 세션에 알린다.
+    void NoteEdits() noexcept;
+    // 다시 띄운 굽기의 우선순위를 처음부터 고르고, 고친 장면을 구울 수 없는 까닭을 보이거나 지운다.
+    void ShowEditStatus() noexcept;
+    void NotifyBlocked() noexcept;
     // 미리보기의 설정과 먼저 구울 물체를 세션에 옮긴다.
     void UpdatePreview() noexcept;
 
@@ -134,6 +156,9 @@ private:
     // 위의 둘을 가리키므로 먼저 부서진다.
     LightBakeSession session_;
     ShellPreviewPriority priority_;
+    ShellBakeEditWatch edits_;
+    // 이 굽기에서 마지막으로 보인 편집의 상태다.
+    LightBakeEditStatus editStatus_;
     uint64 nextLockAttempt_ = 0;
     uint32 finished_ = 0;
     ProgressTaskId failedTask_ = NoProgressTask;
