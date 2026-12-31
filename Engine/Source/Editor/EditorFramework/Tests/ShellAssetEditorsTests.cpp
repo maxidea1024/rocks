@@ -416,6 +416,10 @@ struct HostEditorLog {
     // None이 아니면 물음을 열지 못한다. answerNow면 묻지 않고 바로 참을 답한다.
     ErrorCode askFail = ErrorCode::None;
     bool answerNow = false;
+    // 있으면 이 목록을 딸린 패키지로 준다. companionFail이 None이 아니면 그 오류다.
+    const Array<AssetId>* companions = nullptr;
+    ErrorCode companionFail = ErrorCode::None;
+    int companionAsks = 0;
     // 참이면 내용이 치던 칸이다(HostTypingField — 확정하면 unapplied가 켜진다). withDocks면 목록에
     // 없는 탭의 내용이 그 칸이고, 연 칸을 field에 남긴다.
     bool typing = false;
@@ -627,6 +631,16 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
                     }
 
                     return Result<void>::Success();
+                });
+        }
+
+        if (self->companions != nullptr) {
+            content.companions = Delegate<Result<void>(Array<AssetId>&)>::CreateLambda(
+                [self](Array<AssetId>& out) noexcept -> Result<void> {
+                    ++self->companionAsks;
+                    return self->companionFail == ErrorCode::None
+                               ? out.TryAppend(self->companions->View())
+                               : Result<void>::Failure(self->companionFail);
                 });
         }
 
@@ -3041,6 +3055,85 @@ TEST(AssetEditorHost_SaveAnotherAsset) {
     CHECK(log.saveAsks == 0 && !set.Find(graph)->dirty);
 }
 
+// 딸린 패키지(Docs/Design/Font 17.4절): 딸린 것만 고쳐도 제목에 표시되고 Save가 함께 저장한다. 자기
+// 자신, 겹친 것, 열리지 않은 것은 건너뛴다. 고치지 않은 것은 저장하지 않는다.
+TEST(AssetEditorHost_SaveCompanions) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    const AssetId graph = FixedId(GraphHostId);
+    const AssetId link = FixedId(LinkHostId);
+    const AssetId plain = FixedId(PlainHostId);
+    Array<AssetId> companions(bench.env.allocator);
+    REQUIRE(companions.TryPushBack(graph) && companions.TryPushBack(link) &&
+            companions.TryPushBack(link) && companions.TryPushBack(plain));
+    log.companions = &companions;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    EditorPackageSet& set = bench.scene.session.Packages();
+    REQUIRE(set.Close(plain));
+    REQUIRE(host.Open(graph));
+    host.Tick();
+    // 견본 그래프를 넣은 것은 dirty를 바꾸지 않는다.
+    CHECK(!set.Find(graph)->dirty && !host.FindTitle(graph).EndsWith("*"));
+
+    REQUIRE(set.MarkDirty(link));
+    host.Tick();
+    CHECK(host.FindTitle(graph).EndsWith("*"));
+    REQUIRE(HostSave(host, graph));
+    CHECK(!set.Find(link)->dirty && set.Find(plain) == nullptr);
+    host.Tick();
+    CHECK(!host.FindTitle(graph).EndsWith("*"));
+
+    // 다른 창이 이 에셋을 저장해도 같다.
+    REQUIRE(set.MarkDirty(link));
+    REQUIRE(set.MarkDirty(graph));
+    REQUIRE(log.window->SaveAsset(graph));
+    CHECK(!set.Find(link)->dirty && !set.Find(graph)->dirty);
+
+    // 딸린 것을 저장하는 것은 이 에셋을 저장하지 않는다.
+    REQUIRE(set.MarkDirty(link));
+    REQUIRE(set.MarkDirty(graph));
+    REQUIRE(log.window->SaveAsset(link));
+    CHECK(!set.Find(link)->dirty && set.Find(graph)->dirty);
+}
+
+// 딸린 것을 저장하지 못하거나 목록을 얻지 못하면 에셋도 저장하지 않는다. 창이 닫히면 목록을 다시
+// 묻지 않는다.
+TEST(AssetEditorHost_SaveCompanionsFails) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    const AssetId graph = FixedId(GraphHostId);
+    const AssetId link = FixedId(LinkHostId);
+    Array<AssetId> companions(bench.env.allocator);
+    REQUIRE(companions.TryPushBack(link));
+    log.companions = &companions;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    EditorPackageSet& set = bench.scene.session.Packages();
+    REQUIRE(host.Open(graph));
+    REQUIRE(set.MarkDirty(link));
+    REQUIRE(set.MarkDirty(graph));
+
+    log.companionFail = ErrorCode::OutOfMemory;
+    CHECK(!log.window->SaveAsset(graph));
+    CHECK(set.Find(link)->dirty && set.Find(graph)->dirty);
+    log.companionFail = ErrorCode::None;
+
+    // 파일이 밖에서 바뀌면 저장은 덮어쓰지 않고 거절한다.
+    constexpr uint8 Changed[] = {'c', 'h', 'a', 'n', 'g', 'e', 'd'};
+    REQUIRE(WriteContentFile(bench.env.allocator, bench.scene.project, "HostEdit/Link.rasset",
+                             Changed));
+    CHECK(!log.window->SaveAsset(graph));
+    CHECK(set.Find(link)->dirty && set.Find(graph)->dirty);
+
+    log.window->RequestClose();
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0);
+    const int asked = log.companionAsks;
+    host.Tick();
+    CHECK(log.companionAsks == asked);
+}
+
 // 치던 칸은 묻기 전에 확정된다.
 TEST(AssetEditorHost_CloseCommitsTypedValue) {
     HostBench bench;
@@ -3595,6 +3688,42 @@ TEST(AssetEditorHost_SaveAnotherAssetAsksAboutMissing) {
     REQUIRE(press(Button::Remove));
     CHECK(!missing.IsPrompting() && !set.Find(hero)->dirty);
     CHECK(scene.log.window->SaveAsset(hero));
+    missing.CloseQuestion();
+    scene.bench.host->SetMissingReferences(nullptr);
+}
+
+// 딸린 패키지가 끊긴 참조에 막히면 그것을 묻고, 지우고 저장한다고 답하면 창의 에셋까지 저장한다.
+TEST(AssetEditorHost_SaveCompanionsAsksAboutMissing) {
+    HostExitBench scene;
+    scene.bench.withBrokenAsset = true;
+    const AssetId hero = FixedId(HeroId);
+    const AssetId graph = FixedId(GraphHostId);
+    Array<AssetId> companions(scene.bench.env.allocator);
+    REQUIRE(companions.TryPushBack(hero));
+    scene.log.companions = &companions;
+    REQUIRE(scene.Start());
+    editor::ShellMissingReferences missing(scene.bench.env.allocator, *scene.bench.editing,
+                                           scene.bench.shaper);
+    scene.bench.host->SetMissingReferences(&missing);
+    EditorPackageSet& set = scene.bench.scene.session.Packages();
+    REQUIRE(set.Open(hero));
+    REQUIRE(set.MarkDirty(hero));
+    REQUIRE(scene.MarkDirty());
+
+    using Button = editor::MissingReferencesButton;
+    const auto press = [&](Button button) noexcept {
+        ui::CustomDialog* dialog = missing.Dialog();
+        return dialog != nullptr && dialog->PressButton(static_cast<usize>(button)) &&
+               scene.bench.windows.Step();
+    };
+    REQUIRE(HostSave(*scene.bench.host, graph));
+    CHECK(missing.IsPrompting() && missing.FindAsset(hero) != nullptr);
+    REQUIRE(press(Button::Cancel));
+    CHECK(set.Find(hero)->dirty && set.Find(graph)->dirty);
+
+    REQUIRE(HostSave(*scene.bench.host, graph));
+    REQUIRE(press(Button::Remove));
+    CHECK(!missing.IsPrompting() && !set.Find(hero)->dirty && !set.Find(graph)->dirty);
     missing.CloseQuestion();
     scene.bench.host->SetMissingReferences(nullptr);
 }

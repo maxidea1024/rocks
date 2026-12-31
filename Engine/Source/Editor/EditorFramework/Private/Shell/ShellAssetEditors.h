@@ -512,12 +512,18 @@ private:
     // 창(없으면 주 창), 오류는 주 창 위다.
     void SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {},
                  const SharedPtr<ui::Element>& from = {}) noexcept;
-    // 저장하고 함께 저장된 것을 알린다. 끊긴 참조 때문에 거부되면 from이 붙은 창 위에서 묻고
-    // Asked다. Failed면 로그를 남기고 보일 글을 problem에 쓴다.
+    // 저장하고 함께 저장된 것을 알린다. id의 창이 열려 있으면 딸린
+    // 패키지(AssetEditorContent::companions)를 먼저 저장한다. 끊긴 참조 때문에 거부되면 from이 붙은
+    // 창 위에서 묻고 Asked다. Failed면 로그를 남기고 보일 글을 problem에 쓴다.
     SaveResult TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
                        const SharedPtr<ui::Element>& from, Text& problem) noexcept;
-    // from이 붙은 창 위에서 끊긴 참조를 묻는다. 묻지 못했으면 거짓이다.
-    bool AskMissing(const SharedPtr<ui::Element>& from, AssetId id,
+    // entry의 딸린 패키지 가운데 저장할 것(열려 있고 dirty이며 쓸 수 있는 것)을 out에 둔다. 겹친
+    // 것과 entry의 에셋은 뺀다. 오류: companions의 오류, 할당 실패.
+    Result<void> PendingCompanions(const Entry& entry, Array<AssetId>& out) const noexcept;
+    // from이 붙은 창 위에서 저장이 거부된 id의 끊긴 참조를 묻는다. 답이 오면 id를 다시 저장하고,
+    // 비우지 못한 것이 없으면 이어서 next를 저장한다(id가 next의 딸린 패키지일 때 — 같으면 id만).
+    // 묻지 못했으면 거짓이다.
+    bool AskMissing(const SharedPtr<ui::Element>& from, AssetId id, AssetId next,
                     const AssetDiagnostic& failure) noexcept;
     bool CanSave(AssetId id) const noexcept;
     void FindInAssetBrowser(AssetId id) noexcept;

@@ -1268,6 +1268,7 @@ void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
     entry.content.hasUnapplied = {};
     entry.content.confirmClose = {};
     entry.content.confirmSave = {};
+    entry.content.companions = {};
     if (askingSave_ == &entry) {
         askingSave_ = nullptr;
     }
@@ -1433,9 +1434,17 @@ Result<void> ShellAssetEditors::BuildTitle(const Entry& entry, String& out) cons
         return Result<void>::Failure(path.Error());
     }
 
+    // 딸린 패키지만 고쳤어도 이 창의 Save가 저장할 것이 있다.
+    Array<AssetId> companions(allocator_);
+    if (!info->dirty) {
+        if (auto listed = PendingCompanions(entry, companions); !listed) {
+            return listed;
+        }
+    }
+
     out.Clear();
     auto added = out.TryAppend(path.Value().Name());
-    if (added && info->dirty) {
+    if (added && (info->dirty || !companions.IsEmpty())) {
         added = out.TryAppend(AssetEditorDirtyMark);
     }
 
@@ -1534,21 +1543,63 @@ void ShellAssetEditors::AnswerSave(uint64 ticket, bool save) noexcept {
     }
 }
 
-bool ShellAssetEditors::AskMissing(const SharedPtr<ui::Element>& from, AssetId id,
+Result<void> ShellAssetEditors::PendingCompanions(const Entry& entry,
+                                                  Array<AssetId>& out) const noexcept {
+    out.Clear();
+    if (!entry.content.companions.IsBound()) {
+        return Result<void>::Success();
+    }
+
+    Array<AssetId> all(allocator_);
+    if (auto listed = entry.content.companions.Execute(all); !listed) {
+        return listed;
+    }
+
+    const EditorPackageSet& set = editing_.Assets().Packages();
+    for (const AssetId id : all) {
+        const EditorPackageInfo* info = id == entry.id ? nullptr : set.Find(id);
+        if (info == nullptr || !info->dirty || info->readOnly || info->writeProtected) {
+            continue;
+        }
+
+        bool known = false;
+        for (const AssetId each : out) {
+            known = known || each == id;
+        }
+
+        if (known) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(id); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool ShellAssetEditors::AskMissing(const SharedPtr<ui::Element>& from, AssetId id, AssetId next,
                                    const AssetDiagnostic& failure) noexcept {
     if (!from || missing_ == nullptr || !missing_->IsRefusal(failure)) {
         return false;
     }
 
     ShellAssetEditors* self = this;
+    // 이어서 저장할 것이 없으면 빈 값이다.
+    const AssetId rest = next == id ? AssetId{} : next;
     auto asked = missing_->Ask(*from, Span<const AssetId>(&id, 1),
                                ShellMissingReferences::SaveCallback::CreateLambda(
-                                   [self, asker = WeakPtr<ui::Element>(from)](
+                                   [self, rest, asker = WeakPtr<ui::Element>(from)](
                                        const MissingReferencesAnswer& answer) noexcept {
                                        // 묻는 동안 물은 창이 닫혔으면 그 에셋의 창을 쓴다.
                                        const SharedPtr<ui::Element> window = asker.Lock();
                                        for (const AssetId asset : answer.assets) {
                                            self->SaveNow(asset, answer.drops, window);
+                                       }
+
+                                       if (!rest.IsNull() && answer.isComplete) {
+                                           self->SaveNow(rest, answer.drops, window);
                                        }
                                    }),
                                {});
@@ -1579,19 +1630,57 @@ void ShellAssetEditors::SaveNow(AssetId id, Span<const EditorApprovedDrop> appro
 ShellAssetEditors::SaveResult
 ShellAssetEditors::TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
                            const SharedPtr<ui::Element>& from, Text& problem) noexcept {
+    // 창이 닫히는 중이면 companions는 이미 비었다.
+    Array<AssetId> targets(allocator_);
+    Result<void> saved = Result<void>::Success();
+    if (const Entry* entry = FindEntry(id); entry != nullptr) {
+        saved = PendingCompanions(*entry, targets);
+    }
+
+    if (saved) {
+        saved = targets.TryPushBack(id);
+    }
+
+    // 딸린 것이 먼저다. 앞의 것을 저장하다 함께 저장된 것도 다시 저장하지 않는다.
     AssetDiagnostic failure;
-    Array<AssetId> also(allocator_);
-    auto saved = editing_.Save(id, &failure, &also, approvedDrops);
-    editing_.ReportAlsoSaved(id, also.View(), static_cast<bool>(saved));
+    AssetId failed = id;
+    Array<AssetId> done(allocator_);
+    for (usize at = 0; saved && at < targets.Size(); ++at) {
+        const AssetId target = targets[at];
+        const EditorPackageInfo* info = editing_.Assets().Packages().Find(target);
+        if (!(target == id) && (info == nullptr || !info->dirty)) {
+            continue;
+        }
+
+        Array<AssetId> also(allocator_);
+        saved = editing_.Save(target, &failure, &also, approvedDrops);
+        failed = target;
+        if (saved && !(target == id) && !also.TryPushBack(target)) {
+            Log::Info(LogEditorFramework, "Asset {Id} was also saved", target);
+        }
+
+        for (const AssetId each : also) {
+            if (!(each == id) && !done.TryPushBack(each)) {
+                Log::Info(LogEditorFramework, "Asset {Id} was also saved", each);
+            }
+        }
+    }
+
+    editing_.ReportAlsoSaved(id, done.View(), static_cast<bool>(saved));
     if (saved) {
         return SaveResult::Saved;
     }
 
-    if (AskMissing(from, id, failure)) {
+    if (AskMissing(from, failed, id, failure)) {
         return SaveResult::Asked;
     }
 
-    if (const StringView other = editing_.FailedFirstPath(id, failure); !other.IsEmpty()) {
+    StringView other = editing_.FailedFirstPath(id, failure);
+    if (other.IsEmpty() && !(failed == id)) {
+        other = editing_.PathOf(failed);
+    }
+
+    if (!other.IsEmpty()) {
         Log::Error(
             LogEditorFramework,
             "The asset {Id} could not be saved because '{Other}', which must be saved first, "

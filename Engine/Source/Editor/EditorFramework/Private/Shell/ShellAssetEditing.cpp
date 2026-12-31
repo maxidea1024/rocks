@@ -204,7 +204,7 @@ void ShellAssetEditing::ReportAlsoSaved(AssetId id, Span<const AssetId> also, bo
 
     for (const AssetId each : also) {
         Log::Info(LogEditorFramework,
-                  "'{Other}' was saved before '{Path}' because a reimport changed both",
+                  "'{Other}' was saved before '{Path}' because the two belong together",
                   PathOf(each), PathOf(id));
     }
 
