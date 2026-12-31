@@ -1,0 +1,13 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "0.1",
+  "friendlyName": "Foliage",
+  "description": "Grass, bushes and trees placed on a level by the thousand and drawn as instances.",
+  "category": "Runtime",
+  "enabledByDefault": true,
+  "modules": [
+    { "name": "Foliage", "type": "Runtime" },
+    { "name": "FoliageTools", "type": "Developer", "requiresEditorData": true }
+  ]
+}

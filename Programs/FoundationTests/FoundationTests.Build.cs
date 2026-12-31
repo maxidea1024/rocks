@@ -46,7 +46,7 @@ public abstract class TestsModule : ModuleRules
     // Engine plugin modules whose tests EngineTests runs (Docs/Design/BuildTargets section 3.9 BD40), as "<plugin path under Engine/Plugins>/<module>".
     // The tests live in <plugin>/Source/<module>/Tests/ and include module Private headers as <Module/Private/...> through <plugin>/Source. The
     // EngineTests target enables these plugins (EngineTestsTarget.Plugins); EngineTests links their modules.
-    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Samples/PlumeMousePositionSample/PlumeMousePositionSample"];
+    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Samples/PlumeMousePositionSample/PlumeMousePositionSample", "Runtime/Foliage/Foliage", "Runtime/Foliage/FoliageTools"];
 
     // Editor plugin modules whose tests EditorTests runs, spelled like PluginTestModules. The EditorTests target enables these plugins.
     private static readonly string[] EditorPluginTestModules = ["Editor/EditorAgent/EditorAgent"];
@@ -290,6 +290,10 @@ public abstract class TestsModule : ModuleRules
         ["Cloth"] = ["AssetTestFixtures", "ContentHashing"],
         ["Collision"] = ["ConfigTestFixtures"],
         // The font asset tests (Docs/Design/Font section 10 FV8) save and load packages with the asset test support.
+        // The foliage type tests round trip foliage packages with the asset fixtures, and the settings tests read a Config test fixture context
+        // (Docs/Design/Foliage/08-Fl1Details.ko.md). The cook processor tests classify dependencies of an index entry for target profiles.
+        ["Foliage"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
+        ["FoliageTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "TargetProfiles"],
         ["Font"] = ["AssetTestFixtures", "ContentHashing"],
         ["Config"] = ["ConfigTestFixtures", "CoreTypeBindings"],
         // The segment stream negative tests compress their payloads.
@@ -916,6 +920,8 @@ public abstract class TestsModule : ModuleRules
         // AssetThumbnailKey.h, AssetThumbnailStore.h: the layer thumbnail tests use the thumbnail test support of the shell.
         ["TerrainEditor"] = ["AssetRuntime", "EditorFramework"],
         ["TerrainTools"] = ["AssetRuntime"],
+        ["Foliage"] = ["AssetRuntime"],
+        ["FoliageTools"] = ["AssetRuntime"],
         ["StaticLightingCook"] = ["AssetRuntime"],
         ["GameFeatures"] = ["AssetRuntime"],
         ["GameFeaturesCook"] = ["AssetRuntime"],

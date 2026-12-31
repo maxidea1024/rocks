@@ -18,7 +18,7 @@ public sealed class RocksStrataTarget : TargetRules
     // (enabledByDefault false). They are listed so that projects can enable them, and so that text-sync, which starts every carried plugin, finds
     // their reflection types and writes their source texts (Docs/Design/RocksStrata section 40.14 item 7).
     public override IReadOnlyList<PluginReference> Plugins =>
-        [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true)];
+        [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true), new("Foliage", true)];
 
     // The Editor variant of the installed SDK is this target, so it builds every engine plugin. A project can then enable a plugin that is off here
     // (Docs/Design/BuildTargets section 3.14).

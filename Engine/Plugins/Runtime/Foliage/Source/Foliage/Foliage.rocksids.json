@@ -1,0 +1,236 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::FoliageSettings::gridSize",
+      "id": "299a52472d7b433e82438ce6c7997837",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::affectDistanceFieldLighting",
+      "id": "ddeae271d8f8452f8c63421d5eb05e65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::affectDynamicIndirectLighting",
+      "id": "f62f61e0c80343638bc6b7242b041193",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::bodySettings",
+      "id": "ddf14d70f5114541a5041382eab5d4be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::castContactShadow",
+      "id": "bf85ad700a0c4843ae16882f321aa773",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::castDynamicShadow",
+      "id": "eb0d4f8d5a144dd2a908003c65fdaaf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::castShadow",
+      "id": "03ff28def9234df380776e630a4484f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::castShadowAsTwoSided",
+      "id": "255a47ee416644d8a70a1997fb132abd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::collisionProfileName",
+      "id": "31450209fb654961ac95cd9517c62644",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::customDepthStencilValue",
+      "id": "d9f8d07b6fbd4942bcea31f74d1894c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::customDepthStencilWriteMask",
+      "id": "ad4907b19d184f98925cb635314c0c22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::enableCullDistanceScaling",
+      "id": "b52ead0c40f049b0ba83e75701f03304",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::enableDensityScaling",
+      "id": "c7f63c1bf0c04efbb930d29512079192",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::enableDiscardOnLoad",
+      "id": "c52d50a391524dd2b27fb95884b5caef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::endCullDistance",
+      "id": "d2465a81b58941bd9d19d9e12700e6b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::evaluateWorldPositionOffset",
+      "id": "a131048382434ca3997a00af91858510",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::lightingChannels",
+      "id": "694e28ac44f845bd982fbb9fc0bc88d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::mobility",
+      "id": "56cecf6989824ff3922a4a84022b5b78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::receivesDecals",
+      "id": "b8d67e8899f848cdb434b5d89d19a038",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::renderCustomDepth",
+      "id": "35a65e7d831f4743ab098bcf84c49d09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::startCullDistance",
+      "id": "c20abf134d1b4ad7b74d00450134d62f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::translucencySortPriority",
+      "id": "95b81a5f02eb49998798ece141047ac9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::virtualTextureCullMips",
+      "id": "5bc7c3b981c24a2684c5375342dfdcd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::virtualTextureMainPass",
+      "id": "4c55749f596748c3bb72dae75c5e4c1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::virtualTextures",
+      "id": "ff5259913a054e96ba4917bf0399a2d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::visibleInRayTracing",
+      "id": "19b8554747e44e7b994ac14285c69352",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::visibleInReflectionCaptures",
+      "id": "6b33bc0d555c4a9db0caf3ebd34b3d27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageType::worldPositionOffsetDisableDistance",
+      "id": "f790e7437fe343cfbfbc6f080282f484",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageTypeStaticMesh::mesh",
+      "id": "7bc8231fcb2b4f0aa5a2dc4d5426d7b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageTypeStaticMesh::overrideMaterials",
+      "id": "bc8a7ab8f09640fb9d1c463ecc10898c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageSettings",
+      "id": "49d27c72907643e0a4050ecf17ddde3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageType",
+      "id": "f990f000680e40859b99d177e5d488ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageTypeStaticMesh",
+      "id": "c868bbcc4c514b41a6e610f0cddbc951",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

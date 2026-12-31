@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-상태: 교차 검증(독립 설계, 현재 코드 반례, UE 사실 확인)을 반영했다. 굽기(8.9절)는 Ignis와 정하는 중이다.
+상태: 교차 검증(독립 설계, 현재 코드 반례, UE 사실 확인)을 반영했다. 내비게이션(8.6절)과 굽기(8.9절)는 맡은 세션과 나눴다.
 
 [2장](02-Placement.ko.md)의 2.1절과 2.2절을 구현할 수 있게 푼 것이다. 두 장이 다르면 이 장이 맞다.
 
@@ -40,19 +40,20 @@
 | 필드 | 기본값 | 놓는 곳 |
 |---|---|---|
 | `mobility` | Static | 컴포넌트 |
-| `cullDistance`(정수 구간, cm) | 0–0 | `SetCullDistances`. 앞은 흐려지기 시작하는 거리(머티리얼이 PerInstanceFadeAmount를 쓸 때만), 뒤는 자르는 거리다. 뒤가 0이면 자르지 않는다 |
+| `startCullDistance`, `endCullDistance`(cm) | 0, 0 | `SetCullDistances`. 앞은 흐려지기 시작하는 거리(머티리얼이 PerInstanceFadeAmount를 쓸 때만), 뒤는 자르는 거리다. 뒤가 0이면 자르지 않는다 |
 | `castShadow`, `castDynamicShadow`, `castContactShadow`, `affectDynamicIndirectLighting` | 켬 | 컴포넌트 |
 | `affectDistanceFieldLighting`, `castShadowAsTwoSided`, `receivesDecals` | 끔 | 컴포넌트 |
 | `visibleInRayTracing`, `visibleInReflectionCaptures`, `evaluateWorldPositionOffset` | 켬 | 컴포넌트 |
 | `worldPositionOffsetDisableDistance` | 0 | 컴포넌트 |
 | `lightingChannels`, `renderCustomDepth`, `customDepthStencilWriteMask`, `customDepthStencilValue`, `translucencySortPriority` | 컴포넌트의 기본값 | 컴포넌트 |
-| `virtualTextures`, `virtualTextureCullMips`, `virtualTextureMainPass` | 없음, 0, Exclusive | 컴포넌트 |
-| `bodySettings`(`BodySettings`) | 프로필 "NoCollision" | 컴포넌트. UE `BodyInstance`처럼 통째로 옮긴다 |
+| `virtualTextures`, `virtualTextureCullMips`, `virtualTextureMainPass` | 없음, 0, FromVirtualTexture(UE Exclusive) | 컴포넌트 |
+| `collisionProfileName`, `bodySettings`(`BodySettings`) | "NoCollision", 기본값 | 컴포넌트. UE `BodyInstance`처럼 통째로 옮긴다 |
 | `enableDensityScaling`, `enableCullDistanceScaling`, `enableDiscardOnLoad` | 끔 | 8.7절 |
 | `mesh`(`ObjectRef<StaticMesh>`), `overrideMaterials`(`Array<ObjectRef<MaterialBase>>`) | 없음 | 컴포넌트(`FoliageTypeStaticMesh`) |
 
 - 그림자 항목은 `castShadow`가 켜졌을 때만, `castShadowAsTwoSided`는 `castDynamicShadow`도 켜졌을 때만 편집할 수 있다(`EnableIf`, UE와 같다).
 - **메시와 재질은 hard 참조다**(UE와 같다). 소프트로 두면 쿠킹이 따라가지 않아(`CookConfig::cookSoftReferences`의 기본은 끔) 게임에 타입만 있고 메시가 없다. 재질이 인스턴스 메시에 쓰인다는 표시도 hard 참조를 따라 정해진다. 전용 서버에도 충돌에 쓸 메시가 함께 실린다.
+- 가상 텍스처와 물리 재질은 컴포넌트와 같은 타입으로 두려고 소프트 참조다. `FoliageTools`의 쿠킹 처리기가 이 에셋의 소프트 의존을 어느 프로필에서나 따라간다.
 
 UE에 있으나 지금 넣지 않는 것:
 
@@ -61,10 +62,10 @@ UE에 있으나 지금 넣지 않는 것:
 | 칠하기, 놓기, 다시 적용 | FL2에서 더한다 |
 | 절차 배치 | FL5에서 더한다 |
 | `includeInHlod` | HLOD(CR36)가 읽을 때 더한다 |
-| `castStaticShadow`, `affectIndirectLightingWhileHidden`, 라이트맵 해상도와 종류 | 굽기가 식생을 읽을 때 더한다(8.9절) |
+| `castStaticShadow`, `affectIndirectLightingWhileHidden`, 라이트맵 해상도와 종류 | 굽기가 식생을 읽을 때 더한다(8.9절). 라이트맵 해상도와 종류는 Ignis의 IG10 뒤다 |
 | `useAsOccluder`, `polytePixelProgrammableDistance`, 광선 추적의 WPO | 컴포넌트에 값은 있지만 렌더러가 읽지 않는다 |
 | `ShadowCacheInvalidationBehavior` | 대응하는 컴포넌트 값이 없다. 가상 그림자 맵(FLD18과 같은 때)에서 정한다 |
-| `CustomNavigableGeometry` | FL1e에서 더한다 |
+| `CustomNavigableGeometry` | FL1e에서 `navigationGeometryExport`로 더한다 |
 | `ComponentClass`, 클래스로 만든 타입, 인스턴스가 피해를 받는 이벤트 | 스크립트로 식생을 다루는 단계가 없다. 필요할 때 단계로 더한다 |
 | `NaniteOverrideMaterials` | UE에서도 읽는 코드가 없다 |
 
@@ -153,8 +154,9 @@ UE에 있으나 지금 넣지 않는 것:
 
 지금 navmesh는 인스턴스 메시를 컴포넌트마다 한 번만 읽는다(`NavGeometryExport.cpp`). 충돌이 있는 나무가 모두 빠지고 컴포넌트 원점에 메시 하나가 들어간다. 식생만의 문제가 아니므로 엔진을 고친다. Navigation 세션이 NV13으로 맡고, 식생은 그 뒤에 켠다(FL1e).
 
-- 타일을 만들 때 타일과 겹치는 인스턴스의 변환만 물어, 메시 형상 하나를 되풀이한다. 인스턴스를 바꾸면 그 상자의 타일만 다시 만든다.
-- 들어가는 조건은 UE와 같다. 질의 충돌이 켜졌고 Pawn이나 Vehicle을 막아야 한다. 타입의 `customNavigableGeometry`(정적 메시 타입의 기본은 Yes)로 바꾼다.
+- NV13의 스펙은 확정됐다(2026-12-31, 내비게이션 문서의 13장 `13-InstancedMeshes`). 타일을 만들 때 타일과 겹치는 인스턴스의 변환만 물어, 메시 형상 하나를 되풀이한다.
+- 등록된 컴포넌트에 `SetInstances`로 새 묶음을 넣으면 같은 번호끼리 견줘 변환이 달라진 자리의 타일만 다시 만든다. 그래서 편집 자료가 바뀐 묶음을 다시 만들 때 인스턴스의 순서를 지킨다(식생 번호 순, 8.4절). 하나를 지우면 뒤가 모두 당겨지므로, 지우기에는 인스턴스 하나를 지우는 함수를 쓴다.
+- 들어가는 조건은 UE와 같다. 질의 충돌이 켜졌고 Pawn이나 Vehicle을 막아야 한다. 타입의 `navigationGeometryExport`(`WhenCollidable` 기본, `Always`, `Never`. UE `CustomNavigableGeometry`)로 바꾼다. 컴포넌트에 같은 이름으로 생기는 값에 그대로 옮긴다.
 - FL1e가 끝나기 전에는 식생 컴포넌트에 `SetCanEverAffectNavigation(false)`를 건다. 원점의 엉뚱한 메시가 길을 막지 않게 하기 위해서다.
 
 ## 8.7 배율
@@ -162,7 +164,7 @@ UE에 있으나 지금 넣지 않는 것:
 | 콘솔 변수 | 기본 | 하는 일 |
 |---|---|---|
 | `foliage.density_scale` | 1(0–1) | `enableDensityScaling`인 타입의 인스턴스를 줄인다 |
-| `foliage.cull_distance_scale` | 1(0–1) | `enableCullDistanceScaling`인 타입의 `cullDistance` 둘에 곱하고 정수로 버린다 |
+| `foliage.cull_distance_scale` | 1(0–1) | `enableCullDistanceScaling`인 타입의 자르는 거리 둘에 곱하고 정수로 버린다 |
 | `foliage.discard_on_load` | 끔 | 켜면 `enableDiscardOnLoad`인 타입을 충돌까지 통째로 만들지 않는다. 게임 World에서만 듣고, 바꾸면 그 뒤에 읽는 칸부터 듣는다 |
 | `foliage.max_instances_per_frame` | 65,536 | 8.5절 |
 
@@ -208,7 +210,15 @@ UE와 다른 점:
 Ignis는 저장하지 않는 액터를 굽지 않는다(`ExtractWorld.cpp`). 카메라에 따라 있고 없는 grass 때문이다. 식생은 저장한 자료에서 늘 똑같이 만들어지므로 그 까닭이 맞지 않는다. 그대로 두면 나무가 구운 그림자와 간접광에서 빠진다. UE는 Static 식생에 인스턴스마다 표면 라이트맵을 굽는다.
 
 - FL1에서는 굽지 않는다. 표시 컴포넌트의 `castStaticShadow`를 grass처럼 끈다. 켜면 굽지 않은 것을 게임이 "구워짐"으로 보아 그림자를 잃는 설정이 있다(`render.shadow.unbuilt_preview_in_game`).
-- 굽기는 따로 단계(FL15)로 한다. 먼저 나무가 가리고 볼륨 라이트맵을 받게 하고, 그다음 표면 라이트맵이다. 방법은 Ignis와 정한다.
+- 굽기는 따로 단계(FL15)로 한다. 차례는 나무가 가리고 볼륨 라이트맵을 받는 것이 먼저, 인스턴스마다의 표면 라이트맵(Ignis IG10)이 나중이다. 지금 저장되는 인스턴스 메시도 앞의 상태다.
+
+Ignis와 정한 모양:
+
+- Ignis에 컴포넌트 타입마다 함수를 올리는 등록부를 둔다. 추출이 저장되는 액터를 훑다가 `FoliageCellComponent`를 만나면 `FoliageTools`가 올린 함수를 부른다. Ignis는 식생을 모르고, 게임에 들어가는 `Foliage`는 Ignis를 모른다. 등록부는 FL1이 트렁크에 들어간 뒤 Ignis 세션이 만든다.
+- 함수는 표시 컴포넌트가 아니라 **저장한 자료**에서 값을 낸다: 묶음마다 메시, 재질, 그림자 깃발, 인스턴스마다 월드 변환과 식생 번호. 표시 컴포넌트를 쓰면 품질 설정의 밀도 배율이 결과에 구워지고, 아직 읽지 못한 것이 빠진다.
+- 차례는 늘 같다(묶음 순서, 그 안에서 식생 번호 순). 결과를 붙이는 열쇠는 칸 액터의 entityGuid, 컴포넌트 경로, 타입 에셋, 식생 번호다. 묶음 번호는 `RemoveUnusedTypes`가 바꾸므로 쓰지 않는다.
+- Static인 타입만 굽는다. 볼륨 라이트맵의 벽돌은 그림자를 드리우는 것 둘레에서 잘게 나뉘므로, 풀처럼 작은 타입을 굽기에서 빼는 필드를 타입에 더한다.
+- 인스턴스 100만 개의 추출 시간, 장면 파일의 크기, 워커의 메모리를 먼저 잰다.
 
 ## 8.10 시험
 
