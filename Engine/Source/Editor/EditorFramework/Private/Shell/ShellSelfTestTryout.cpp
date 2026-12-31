@@ -1016,9 +1016,13 @@ void CheckTryoutSimulate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                commands->IsEnabled(PlayWorldSimulateCommand),
            "the tool bar offers Simulate when nothing runs");
     ui::Application& app = primary.App();
+    // 키가 다른 요소로 갔는지, 받은 명령이 시작을 청하지 못했는지, 시작이 실패했는지를 가른다.
     const bool pressed = PressTryoutKey(app, PlayWorldSimulateChord.key, true);
+    expect(pressed, "Alt+S is handled in the main window");
+    expect(tryout.IsTryoutInProgress(), "Alt+S asks for a Tryout session");
     bool stepped = StepTryoutFrames(windows);
     World* const world = TryoutGameWorld(tryout);
+    expect(stepped && world != nullptr, "the session of Alt+S runs");
     if (expect(pressed && stepped && world != nullptr && tryout.IsEjected() &&
                    scenes.Views().ViewCount(*world) == 2,
                "Alt+S starts with the ejected view")) {
