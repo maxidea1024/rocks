@@ -80,8 +80,8 @@ internal static class InstalledSdkTests
             Console.WriteLine($"Repository output size: {Megabytes(Path.Combine(root, "out"))} MB, SDK size: {Megabytes(sdk)} MB");
 
             Copy(Path.Combine(root, "Programs", "SdkGame"), game);
-            // 묶은 게임처럼 엔진 설정을 게임 위쪽의 Engine 폴더에 둔다. Game과 Server만 내보낸 SDK에는 아직 엔진 데이터가 없다(3.14절 BS14c).
-            Copy(Path.Combine(root, "Engine", "Config"), Path.Combine(work, "Engine", "Config"));
+            // 묶은 게임처럼 엔진 데이터를 게임 위쪽의 Engine 폴더에 둔다.
+            Copy(Path.Combine(sdk, "Engine"), Path.Combine(work, "Engine"));
             await Cli("game", "game", "--sdk", sdk, "--project", game, "--target", target, "--configuration", "Development");
             string output = GameProjectLayout.DefaultOutput(game, target, NativeConfiguration.Development);
             Console.WriteLine($"Game output size: {Megabytes(output)} MB");

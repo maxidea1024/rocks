@@ -33,7 +33,8 @@ public sealed record BuildContext(string RootDirectory, string OutputDirectory,
 
     /// <summary>
     /// 플러그인을 찾는 폴더다(Docs/Design/BuildTargets 3.9절 BD32). 엔진 저장소 빌드는 <c>Engine/Plugins</c>, 설치 SDK 게임
-    /// 빌드(<see cref="SdkDirectory"/>가 있음)는 프로젝트의 <c>Plugins</c>다. 설치 SDK는 엔진 플러그인을 싣지 않는다.
+    /// 빌드(<see cref="SdkDirectory"/>가 있음)는 프로젝트의 <c>Plugins</c>다. 설치 SDK가 싣는
+    /// 엔진 플러그인은 규칙이 없어 여기에 들지 않고, 게임 빌드가 SDK에서 따로 찾는다(3.14절).
     /// </summary>
     public string PluginRoot => PathInRoot(SdkDirectory is null ? "Engine/Plugins" : "Plugins");
 
@@ -124,8 +125,8 @@ public abstract class TargetRules
 
     /// <summary>
     /// 엔진 플러그인의 enabledByDefault를 따르는가다(Docs/Design/BuildTargets 3.9절 개정 42, UE TargetRules.bAllowEnginePluginsEnabledByDefault).
-    /// false면 <see cref="Plugins"/>에 적은 엔진 플러그인(과 그 의존)만 켠다. 설치 SDK·공개 헤더 검사 타깃처럼 엔진 플러그인을 싣지 않는
-    /// 타깃이 끈다. 사용 예:
+    /// false면 <see cref="Plugins"/>에 적은 엔진 플러그인(과 그 의존)만 켠다. 설치 SDK로 내보내는 타깃과 공개 헤더 검사 타깃처럼 엔진 플러그인을
+    /// 켜지 않는 타깃이 끈다. 사용 예:
     /// <code>
     /// public override bool AllowEnginePluginsEnabledByDefault =&gt; false;
     /// </code>
@@ -201,6 +202,16 @@ public abstract class TargetRules
     /// </code>
     /// </summary>
     public virtual bool BuildAllRuntimeModules => false;
+
+    /// <summary>
+    /// 켜지 않은 엔진 플러그인의 모듈도 짓는 타깃인가다(Docs/Design/BuildTargets 3.14절 BD56). 설치 SDK로 내보내는 타깃이 켠다. 그래야 SDK로 만든
+    /// 프로젝트가 그 플러그인을 켤 수 있다. 짓기만 하고 켜지는 않는다. 종류나 플랫폼이 맞지 않는 모듈과 <c>SdkExclusionReason</c>이 있는 모듈은 짓지 않고,
+    /// Game과 Server 타깃은 Developer 모듈도 짓지 않는다. <see cref="BuildAllRuntimeModules"/>를 켠 타깃과 Editor 타깃만 켤 수 있다. 사용 예:
+    /// <code>
+    /// public override bool CarryAllEnginePlugins =&gt; true;
+    /// </code>
+    /// </summary>
+    public virtual bool CarryAllEnginePlugins => false;
 
     public virtual bool CheckPublicHeaders => false;
 

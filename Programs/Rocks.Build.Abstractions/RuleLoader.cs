@@ -94,6 +94,12 @@ public static class RuleLoader
                 "plugins (Docs/Design/BuildTargets section 3.14).");
         }
 
+        if (target.CarryAllEnginePlugins && !target.BuildAllRuntimeModules && target.Type != TargetType.Editor)
+        {
+            throw new ArgumentException($"Target '{target.Name}': CarryAllEnginePlugins is for the targets that the installed SDK exports, which are Editor " +
+                "targets and targets with BuildAllRuntimeModules (Docs/Design/BuildTargets section 3.14).");
+        }
+
         if (!Enum.IsDefined(target.ScriptEval) || !Enum.IsDefined(target.ExternalModules))
         {
             throw new ArgumentException($"Target '{target.Name}' has an unsupported ScriptEval ({(int)target.ScriptEval}) or ExternalModules " +
@@ -213,6 +219,8 @@ public static class RuleLoader
         public override IReadOnlyList<PrerequisiteTarget> PrerequisiteTargets => inner.PrerequisiteTargets;
 
         public override bool BuildAllRuntimeModules => inner.BuildAllRuntimeModules;
+
+        public override bool CarryAllEnginePlugins => inner.CarryAllEnginePlugins;
     }
 
     /// <summary>

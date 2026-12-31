@@ -502,6 +502,10 @@ public sealed record NativeModuleInput
     // 이 모듈은 리플렉션 헤더를 찾지 않는다(미리 생성된 descriptor를 쓴다).
     public ImportedMetadata? ImportedMetadata { get; init; }
 
+    // 설치 SDK의 플러그인 모듈 전용: 게임 출력의 Metadata/로 옮길 스크립트 스키마 파일의 절대 경로다(Docs/Design/BuildTargets 3.14절). 엔진 모듈의 스키마는
+    // SDK의 Sparks/Schema/를 폴더째 읽으므로 비어 있다.
+    public IReadOnlyList<string> PrebuiltBindingSchemas { get; init; } = [];
+
     // 리플렉션 생성 소스(MetaCompiler가 낸 번역 단위)의 경로다(Docs/Design/ReflectionGeneratedSources.ko.md 6.3절). Metadata가 있는 모듈에
     // Rocks.Build.Cli의 MetadataLayout이 <out>/Generated/<Name>/Source/<Name>.module.generated.cpp(모듈의 타입 등록 함수 정의)를 넣는다.
     // 규칙이 직접 채우지 않는다. 파일은 메타 생성이 게시한 뒤, 액션 그래프를 세우기 전에 있어야 한다. 액션 그래프는 Sources와 같은

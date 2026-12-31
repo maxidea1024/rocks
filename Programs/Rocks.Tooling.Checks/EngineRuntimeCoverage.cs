@@ -60,10 +60,7 @@ public static class EngineRuntimeCoverage
                 {
                     try
                     {
-                        var set = DescriptorModuleSet.Resolve(DescriptorOwner.ForEngine(target.Name, target.Plugins, root) with
-                        {
-                            AllowEnginePluginsEnabledByDefault = target.AllowEnginePluginsEnabledByDefault
-                        }, rules.Plugins, platform, configuration, target.Kind);
+                        DescriptorModuleSet set = EngineTargetPlugins.Resolve(target, rules.Modules, rules.Plugins, root, platform, configuration);
                         set.Apply(rules.Modules, target.Modules);
                         targets.Add(new(target.Name, target.Kind, LinkClosure.Reachable([.. target.Modules, .. set.IncludedPluginModules], byName)));
                     }

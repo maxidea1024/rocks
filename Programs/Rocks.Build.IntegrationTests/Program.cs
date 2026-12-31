@@ -188,6 +188,21 @@ if (args.Length == 3 && args[0] == "--game-project-files")
     return 0;
 }
 
+// 설치 SDK의 엔진 플러그인 시험만 돈다(Docs/Design/BuildTargets 3.14절 BS14c). --game-project에도 들어 있다.
+if (args.Length == 1 && args[0] == "--game-engine-plugins")
+{
+    DirectoryInfo folder = Directory.CreateTempSubdirectory("rocks-game-engine-plugins-");
+    try
+    {
+        await GameEnginePluginTests.RunAsync(folder.FullName);
+        return 0;
+    }
+    finally
+    {
+        folder.Delete(recursive: true);
+    }
+}
+
 // 게임 프로젝트 선행 작업(SDK 연결·등록부, snapshot·규칙 탐색 제외, 게임 clean) 시험만 돈다(16절 V8·V9).
 if (args.Length == 1 && args[0] == "--game-project")
 {

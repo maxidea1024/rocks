@@ -15,9 +15,28 @@ namespace {
 
 using namespace rocks;
 
+// Checks the plugins of the project: the module of an enabled plugin starts and registers its types
+// although no code here refers to it, and a plugin that is off is not in the executable.
+Result<void> CheckPlugins(World& world) noexcept {
+    constexpr StringView Enabled = "InventoryEntryWidget"; // UiInventorySample
+    constexpr StringView Off = "ChatLineViewModel";        // UiConversationSample
+    TypeRegistry& types = world.Objects().Types();
+    auto enabled = types.AcquireByToolName({Enabled.Data(), Enabled.ByteCount()});
+    if (!enabled) {
+        return Result<void>::Failure(enabled.Error());
+    }
+    if (types.AcquireByToolName({Off.Data(), Off.ByteCount()})) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+    return Result<void>::Success();
+}
+
 // Spawns the player start and an actor with a Plume and a motion warping component. The engine
 // reports a failure and stops, so the exit code is not 0.
 Result<void> PopulateMap(World& world, PreparedLevel*, void* context) noexcept {
+    if (auto plugins = CheckPlugins(world); !plugins) {
+        return plugins;
+    }
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
         return Result<void>::Failure(start.Error());

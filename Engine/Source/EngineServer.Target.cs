@@ -17,6 +17,8 @@ public sealed class EngineServerTarget : TargetRules
     // Public headers must also compile without client code; only this target checks that combination.
     public override bool CheckPublicHeaders => true;
 
-    // The Game and Server variants of the installed SDK carry no engine plugins (Docs/Design/BuildTargets section 3.9).
+    // Carries the modules of every engine plugin and enables none, like the Engine target.
+    public override bool CarryAllEnginePlugins => true;
+
     public override bool AllowEnginePluginsEnabledByDefault => false;
 }

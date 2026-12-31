@@ -93,8 +93,7 @@ public static class ReleaseExclusion
                 // 오류(끈 플러그인·빠진 모듈 사용)도 이 타깃의 Release 빌드를 막으므로 정책 실패로 알린다.
                 try
                 {
-                    var set = DescriptorModuleSet.Resolve(DescriptorOwner.ForEngine(target.Name, target.Plugins, root) with { AllowEnginePluginsEnabledByDefault = target.AllowEnginePluginsEnabledByDefault }, rules.Plugins, platform,
-                        NativeConfiguration.Release, target.Kind);
+                    DescriptorModuleSet set = EngineTargetPlugins.Resolve(target, rules.Modules, rules.Plugins, root, platform, NativeConfiguration.Release);
                     set.Apply(rules.Modules, target.Modules);
                     targets.Add((target.Name, [.. target.Modules, .. set.IncludedPluginModules]));
                 }

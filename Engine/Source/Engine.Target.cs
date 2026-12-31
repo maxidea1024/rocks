@@ -14,7 +14,9 @@ public sealed class EngineTarget : TargetRules
 
     public override bool CheckPublicHeaders => true;
 
-    // The Game variant of the installed SDK carries no engine plugins (the Editor variant does — Docs/Design/RocksStrata section 30.4 1), so
-    // plugins enabled by default (GltfImporter, UsdImporter) stay off here (Docs/Design/BuildTargets section 3.9, revision 42).
+    // The SDK carries the modules of every engine plugin, and each game project chooses the plugins it enables. This target enables none itself
+    // (Docs/Design/BuildTargets section 3.14).
+    public override bool CarryAllEnginePlugins => true;
+
     public override bool AllowEnginePluginsEnabledByDefault => false;
 }

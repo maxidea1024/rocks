@@ -90,6 +90,14 @@ internal static class EngineRuntimeModuleTests
         Rejects(new(TargetType.Game) { All = true, Enabled = [new("Foliage", true)] }, kinds);
         Rejects(new(TargetType.Game) { All = true, Companions = ["Other"] }, kinds);
         Rejects(new(TargetType.Game) { All = true, Selected = ["Game"] }, "selects the executable module 'Game'");
+        // 켜지 않은 플러그인까지 짓는 것은 설치 SDK로 내보내는 타깃뿐이다(BD56).
+        foreach (TargetType type in Enum.GetValues<TargetType>().Where(type => type != TargetType.Editor))
+        {
+            Rejects(new(type) { Carry = true }, "CarryAllEnginePlugins is for the targets that the installed SDK exports");
+        }
+
+        RuleLoader.ValidateTargetProperties(new Probe(TargetType.Editor) { Carry = true });
+        RuleLoader.ValidateTargetProperties(new Probe(TargetType.Server) { All = true, Carry = true });
         string? project = Error(() => RuleLoader.WithRuntimeModules(new Probe(TargetType.Game) { All = true }, [Module("Sample", "Source/Sample", ModuleType.Runtime)]));
         Check(project is not null && project.Contains("no engine runtime modules", StringComparison.Ordinal), "a game project target: " + (project ?? "accepted"));
     }
@@ -167,6 +175,8 @@ internal static class EngineRuntimeModuleTests
     {
         public bool All { get; init; }
 
+        public bool Carry { get; init; }
+
         public bool Headers { get; init; }
 
         public string[] Selected { get; init; } = [];
@@ -192,5 +202,7 @@ internal static class EngineRuntimeModuleTests
         public override bool CheckPublicHeaders => Headers;
 
         public override bool BuildAllRuntimeModules => All;
+
+        public override bool CarryAllEnginePlugins => Carry;
     }
 }

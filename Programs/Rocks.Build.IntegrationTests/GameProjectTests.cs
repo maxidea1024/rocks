@@ -24,6 +24,7 @@ internal static class GameProjectTests
             Snapshot(Path.Combine(root, "snapshot"));
             await CleanAsync(Path.Combine(root, "clean"));
             Assembly(Path.Combine(root, "assembly"));
+            await GameEnginePluginTests.RunAsync(Path.Combine(root, "engine-plugins"));
             if (OperatingSystem.IsWindows())
             {
                 await Shell(Path.Combine(root, "shell"));
@@ -854,8 +855,8 @@ internal static class GameProjectTests
         Require(message.Contains("SDK file Headers/M/0/M.h differs between the Debug and Release Server builds", StringComparison.Ordinal),
             "a Server variant header that differs from the Game variant fails the export: " + message);
 
-        var without = new SdkConfiguration([], [], null, null, []);
-        var with = without with { Server = new SdkServerVariant("EngineServer", [], []) };
+        var without = new SdkConfiguration([], [], null, null, [], null);
+        var with = without with { Server = new SdkServerVariant("EngineServer", [], [], null) };
         var target = new ServerProbe();
         Require(!GamePlanning.Builds(target, NativeConfiguration.Release, without) && GamePlanning.Builds(target, NativeConfiguration.Release, with),
             "a Server target is planned only for configurations with the Server variant");

@@ -405,10 +405,10 @@ namespace Rocks.Build.Cli
                 }
 
                 var pluginSet = layout.PluginSet;
-                if (args[0] == "sdk" && pluginSet.EnabledPlugins.Count != 0)
+                if (args[0] == "sdk" || sdkVariant is not null)
                 {
-                    throw new ArgumentException($"Target {targetName}: an installed SDK does not carry engine plugins; the export target enables " +
-                        string.Join(", ", pluginSet.EnabledPlugins.Select(plugin => plugin.Name)) + ".");
+                    // 몇 시간 걸리는 빌드 전에 알린다.
+                    InstalledSdk.Contents(rules.Target, pluginSet, rules.Modules, layout.Metadata.Modules, layout.BuildRoots);
                 }
 
                 // 선행 타깃을 자기 규칙으로, 같은 옵션(구성·도구 체인·플랫폼·빌드 방식)으로 따로 빌드한다(3.11절). 목록은 이미 평탄하므로 안쪽
@@ -627,7 +627,7 @@ namespace Rocks.Build.Cli
                 if (args[0] == "sdk")
                 {
                     await sdkAssembly!.AddConfigurationAsync(root, configuration, toolchain, engineVersion, evidence.SourceBefore,
-                        InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result, InstalledSdk.Excluded(rules.Target, rules.Modules, InstalledSdk.Reachable(plan.Modules, targets)), cancellationToken);
+                        InstalledSdk.Contents(rules.Target, pluginSet, rules.Modules, plan.Modules, targets), plan.Generated, result, cancellationToken);
                 }
 
                 // Editor 변형: 선행 타깃 출력의 bin 파일(ShaderCompileWorker — 엔진 코드가 실행 파일 옆에서 찾는다)을 실행 파일 옆에 함께 싣는다.
@@ -642,13 +642,13 @@ namespace Rocks.Build.Cli
                             : throw new InvalidOperationException($"Prerequisite target {prerequisite.Name} has no bin folder at {binaries}.");
                     })];
                     await sdkAssembly!.AddEditorVariantAsync(root, configuration, toolchain, engineVersion, evidence.SourceBefore, targetName, output,
-                        companions, InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result, cancellationToken);
+                        companions, InstalledSdk.Contents(rules.Target, pluginSet, rules.Modules, plan.Modules, targets), plan.Generated, result, cancellationToken);
                 }
 
                 if (sdkVariant == SdkVariant.Server)
                 {
                     sdkAssembly!.AddServerVariant(root, configuration, toolchain, engineVersion, evidence.SourceBefore, targetName,
-                        InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result, InstalledSdk.Excluded(rules.Target, rules.Modules, InstalledSdk.Reachable(plan.Modules, targets)));
+                        InstalledSdk.Contents(rules.Target, pluginSet, rules.Modules, plan.Modules, targets), plan.Generated, result);
                 }
 
                 string? notices = args[0] is "build" or "test" && profile is null

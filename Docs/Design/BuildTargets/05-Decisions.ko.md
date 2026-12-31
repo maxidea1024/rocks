@@ -55,9 +55,9 @@
 | BD50 | ISPC 빌드 ID·인코더 신원(3.12절): 도구 빌드 ID가 Ispc action을 원본 키로 셈, `ToolchainFingerprint`는 그대로(실행 파일 간 대조 계약), ISPC 신원은 생성 정의 `ROCKS_ISPC_IDENTITY`로 인코더 너겟 키에 |
 | BD54 | `Engine`과 `EngineServer` 타깃이 종류와 플랫폼이 맞는 엔진 런타임 모듈을 모두 짓는다(3.14절): `BuildAllRuntimeModules`를 규칙 로더가 펼침, 빼려면 모듈 규칙의 `SdkExclusionReason`에 까닭을 적음, 정책 `engine-runtime-coverage`, 출시 실행 파일용 검사 셋은 이 타깃 대신 게임 빌드가 함, 전체 SDK는 CI의 `sdk` 작업이 빌드. 버린 안: 모듈 이름을 손으로 더하기, 내보낼 때만 전체를 짓기 | 권장안 |
 | BD55 | 실행 파일 옆에 둘 파일(`RedistributableFiles`)이 있는 모듈은 SDK로 내보내지 않고 모듈 이름을 말하고 멈춘다(3.14절). `WebBrowserChromium`은 `SdkExclusionReason`으로 뺀다 | 권장안 |
-| BD56 | 설치 SDK의 세 변형이 엔진 플러그인을 모두 싣는다(3.14절): `CarryAllEnginePlugins`는 켜지 않고 짓기만 함, Game과 Server는 `Developer` 모듈을 싣지 않음, 기술자와 데이터 폴더는 변형과 상관없이 실음. 버린 안: 소스로 싣기, 켠 플러그인만 싣기 | 권장안 |
-| BD57 | SDK manifest의 변형마다 플러그인 목록(이름, 모듈, 뺀 모듈과 까닭)을 두고 판을 올린다(3.14절) | 권장안 |
-| BD58 | 게임 빌드가 SDK의 엔진 플러그인을 Game과 Server에서도 풀고, 켠 것의 모듈만 주 실행 파일에 링크한다(3.14절) | 권장안 |
+| BD56 | 설치 SDK의 세 변형이 엔진 플러그인을 모두 싣는다(3.14절): `CarryAllEnginePlugins`는 켜지 않고 짓기만 함, Game과 Server는 `Developer` 모듈을 싣지 않음, 엔진 데이터와 플러그인의 기술자와 데이터 폴더는 Game 변형이 실음, `NvidiaDlssUpscaler`와 `IntelXeSSUpscaler`는 `SdkExclusionReason`으로 뺌. 버린 안: 소스로 싣기, 켠 플러그인만 싣기 | 권장안 |
+| BD57 | SDK manifest의 변형마다 플러그인 목록(이름, 모듈, 스크립트 스키마, 뺀 모듈과 까닭)을 두고 판을 21로 올린다. 플러그인을 싣지 않은 SDK는 목록이 null이고 기본 활성을 받지 않는다(3.14절) | 권장안 |
+| BD58 | 게임 빌드가 SDK의 엔진 플러그인을 Game과 Server에서도 풀고, 켠 것의 모듈만 주 실행 파일에 링크하고 그 스크립트 스키마만 게임 출력에 둔다(3.14절). 버린 안: 저장 컴파일과 에디터에 켠 플러그인 목록을 따로 넘기기 | 권장안 |
 | BD59 | `enabledByDefault`인 엔진 플러그인은 SDK로 만든 게임에서도 켜진다. `Foliage`를 기본으로 켠다(3.14절). 크기를 재고 크면 다시 정함 | 권장안 |
 | BD60 | SDK는 빌드하지 않은 것까지 모든 엔진 플러그인의 `rocksids.json`을 싣는다(3.14절) | 권장안 |
 | BD61 | SDK에서는 에디터가 쿠킹한다: `RocksStrata <프로젝트> --run=asset-cook --profile=<id>`(3.14절, UE와 같음). 3.10절 2항과 3항이 먼저다. 버린 안: `RocksCommandlet`을 SDK에 싣기(라이브러리 이름과 매크로가 에디터와 다름) | 권장안 |
