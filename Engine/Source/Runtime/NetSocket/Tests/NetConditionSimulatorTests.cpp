@@ -55,11 +55,12 @@ bool Drain(NetTestEndpoint& endpoint, Array<Arrival>& arrivals) noexcept {
             return false;
         }
 
-        if (received.Value() == 0) {
+        if (received.Value().count == 0) {
             return true;
         }
 
-        for (const NetReceiveSlot& slot : Span<NetReceiveSlot>(slots).Left(received.Value())) {
+        for (const NetReceiveSlot& slot :
+             Span<NetReceiveSlot>(slots).Left(received.Value().count)) {
             Arrival arrival;
             for (usize index = 0; index < 4; ++index) {
                 arrival.number |= uint32{slot.buffer[index]} << index * 8;
@@ -343,6 +344,7 @@ TEST(NetSimulation_SwallowedFloodsReturn) {
     uint8 buffer[32];
     NetReceiveSlot slot;
     uint32 calls = 0;
+    uint32 notDrained = 0;
     for (;; ++calls) {
         auto waited = server.socket.TryWaitReadable(0);
         REQUIRE(waited);
@@ -352,8 +354,15 @@ TEST(NetSimulation_SwallowedFloodsReturn) {
 
         slot.buffer = Span<uint8>(buffer);
         auto received = server.socket.TryReceive(Span<NetReceiveSlot>(&slot, 1), server.stats);
-        CHECK((received && received.Value() == 0));
+        CHECK((received && received.Value().count == 0));
+        // 남은 것을 두고 나왔으면 비었다고 하지 않는다.
+        waited = server.socket.TryWaitReadable(0);
+        REQUIRE((received && waited));
+        CHECK((!received.Value().isDrained || waited.Value() != NetWaitOutcome::Readable));
+        notDrained += received.Value().isDrained ? 0 : 1;
     }
+
+    CHECK(notDrained != 0);
 
     CHECK((calls > 1 && server.stats.Total(StatSocketRecvDatagrams) == Count));
     CHECK(server.stats.Total(StatSocketSimDropped) == Count);

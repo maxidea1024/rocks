@@ -67,7 +67,7 @@ TEST(NetMemoryNetwork_DeliversInOrderWithSenderAndTime) {
 
     Inbox inbox;
     auto received = second.Value().TryReceive(inbox.Slots(), receiveStats);
-    REQUIRE(received && received.Value() == 4);
+    REQUIRE(received && received.Value().count == 4);
     for (usize index = 0; index < 4; ++index) {
         CHECK(inbox.slots[index].byteCount == 1);
         CHECK(inbox.slots[index].buffer[0] == index + 1);
@@ -76,9 +76,9 @@ TEST(NetMemoryNetwork_DeliversInOrderWithSenderAndTime) {
     }
 
     received = second.Value().TryReceive(inbox.Slots(), receiveStats);
-    CHECK(received && received.Value() == 1);
+    CHECK(received && received.Value().count == 1);
     received = second.Value().TryReceive(inbox.Slots(), receiveStats);
-    CHECK(received && received.Value() == 0);
+    CHECK(received && received.Value().count == 0);
     CHECK(sendStats.Total(StatSocketSentDatagrams) == 5);
     CHECK(receiveStats.Total(StatSocketRecvDatagrams) == 5);
     CHECK(receiveStats.Total(StatSocketRecvBytes) == 5);
@@ -104,7 +104,7 @@ TEST(NetMemoryNetwork_DropsAreCounted) {
 
     Inbox inbox;
     auto received = target.Value().TryReceive(inbox.Slots(), receiveStats);
-    CHECK(received && received.Value() == 3);
+    CHECK(received && received.Value().count == 3);
     CHECK(receiveStats.Total(StatSocketRecvOverflow) == 2);
 
     // 자리보다 긴 것은 버리고 뒤의 것을 받는다.
@@ -113,7 +113,7 @@ TEST(NetMemoryNetwork_DropsAreCounted) {
     CHECK(sender.Value().TrySend(Span<const NetSendDatagram>(&tooLong, 1), sendStats));
     CHECK(SendByte(sender.Value(), target.Value().LocalAddress(), 7, sendStats));
     received = target.Value().TryReceive(inbox.Slots(), receiveStats);
-    CHECK(received && received.Value() == 1 && inbox.slots[0].buffer[0] == 7);
+    CHECK(received && received.Value().count == 1 && inbox.slots[0].buffer[0] == 7);
     CHECK(receiveStats.Total(StatSocketRecvTruncated) == 1);
 
     // 없는 노드는 UDP처럼 사라지고, 다른 종류의 주소는 실패로 센다.
@@ -164,10 +164,10 @@ TEST(NetMemoryNetwork_RebindMovesTheAddress) {
     CHECK(SendByte(sender.Value(), before, 2, stats));
     Inbox inbox;
     auto received = target.Value().TryReceive(inbox.Slots(), stats);
-    CHECK(received && received.Value() == 0);
+    CHECK(received && received.Value().count == 0);
     CHECK(SendByte(sender.Value(), after, 3, stats));
     received = target.Value().TryReceive(inbox.Slots(), stats);
-    CHECK(received && received.Value() == 1 && inbox.slots[0].buffer[0] == 3);
+    CHECK(received && received.Value().count == 1 && inbox.slots[0].buffer[0] == 3);
 
     // 옮긴 소켓 객체도 그대로 동작한다.
     NetSocket moved = Move(target.Value());
@@ -199,7 +199,7 @@ TEST(NetMemoryNetwork_BrokenSocketsFailUntilRebound) {
     CHECK(SendByte(target.Value(), peer, 3, stats));
     CHECK(SendByte(sender.Value(), target.Value().LocalAddress(), 4, stats));
     auto received = target.Value().TryReceive(inbox.Slots(), stats);
-    CHECK((received && received.Value() == 1 && inbox.slots[0].buffer[0] == 4));
+    CHECK((received && received.Value().count == 1 && inbox.slots[0].buffer[0] == 4));
 }
 
 TEST(NetMemoryNetwork_TimeOnlyMovesForward) {

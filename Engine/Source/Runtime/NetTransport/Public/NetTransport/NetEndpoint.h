@@ -8,6 +8,7 @@
 #include <NetBase/NetJobRunner.h>
 #include <NetBase/NetStageClock.h>
 #include <NetBase/NetStatPublisher.h>
+#include <NetBase/NetWatchedTime.h>
 #include <NetSocket/NetSocket.h>
 #include <NetTransport/NetConnection.h>
 #include <NetTransport/NetHandshakeLimits.h>
@@ -153,8 +154,9 @@ public:
     Result<void> TryRebind() noexcept;
 
     // 수신 lane을 세우고 다시 돌린다. 세우면 지금 소켓에 와 있는 것이 줄에 들어간 채 멈추고, 그
-    // 뒤의 것은 소켓에 남는다. 시험이 lane이 읽는 때를 정하는 데 쓴다. 방식이 Inline이면 아무 일도
-    // 하지 않는다. TryResumeReceiving의 오류는 OutOfMemory이고 다음 Receive도 그것을 돌려준다.
+    // 뒤의 것은 소켓에 남는다. 시험이 lane이 읽는 때를 정하는 데 쓴다. 세워 둔 동안은 시한과
+    // 시간으로 정하는 손실이 멈추고, 소켓에서 기다린 것도 왕복 시간에 든다. 방식이 Inline이면 아무
+    // 일도 하지 않는다. TryResumeReceiving의 오류는 OutOfMemory이고 다음 Receive도 그것을 돌려준다.
     void PauseReceiving() noexcept;
     Result<void> TryResumeReceiving() noexcept;
 
@@ -203,6 +205,14 @@ public:
 
     NetAddress LocalAddress() const noexcept;
     uint64 NowNs() const noexcept;
+
+    // 상대의 답을 기다리는 시한은 이 시계로 시작을 적고 견준다(Docs/Design/GameNetworking 7.54절).
+    // 이때까지 온 것을 모두 처리했을 때만, 한 번의 Receive에 250 ms까지 간다. 그래서 이쪽이 멈춰
+    // 있던 시간은 시한에 들지 않고, 시한이 끝났으면 답은 정말로 오지 않은 것이다. Send에서는 가지
+    // 않는다. 초기화 전에는 0이다.
+    //   startedAt = endpoint.Watched();
+    //   if (endpoint.Watched().NsSince(startedAt) >= limitNs) { ... }
+    NetWatchedTime Watched() const noexcept;
     NetConditionSimulator* Simulator() noexcept;
 
     // 표시 글에 주소를 가리는지다.
@@ -250,9 +260,12 @@ private:
         return static_cast<bool>(socket_);
     }
 
-    // 소켓이나 줄에서 꺼내 처리하고 그 수를 돌려준다.
-    uint32 ReceiveInline() noexcept;
-    uint32 ReceiveQueued() noexcept;
+    // 소켓이나 줄에서 꺼내 처리하고 그 수를 돌려준다. 다 비웠으면 언제까지 온 것을 꺼냈는지를
+    // throughNs에 쓴다.
+    uint32 ReceiveInline(uint64& throughNs) noexcept;
+    uint32 ReceiveQueued(uint64& throughNs) noexcept;
+    // 이쪽이 멈췄다 풀린 것을 모든 연결에 적는다.
+    void NoteStall() noexcept;
     void HandleDatagram(const NetReceiveSlot& slot) noexcept;
     void HandleHello(const NetReceiveSlot& slot, Span<const uint8> datagram) noexcept;
     void HandleHandshakeReply(const NetReceiveSlot& slot, Span<const uint8> datagram) noexcept;
@@ -316,6 +329,9 @@ private:
     uint32 sendCount_ = 0;
     uint32 sentThisCall_ = 0;
     uint32 welcomeCount_ = 0; // 이번 Receive에서 읽어 본 Welcome
+    // 멈췄다 풀린 뒤로 아직 소켓을 읽지 않았거나 읽는 중이다. 이때 열린 연결은 첫 패킷이 기다린
+    // 것이다.
+    bool isAfterStall_ = false;
     ErrorCode socketError_ = ErrorCode::None;
 };
 

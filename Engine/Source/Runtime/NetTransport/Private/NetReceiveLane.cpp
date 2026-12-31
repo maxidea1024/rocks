@@ -8,6 +8,12 @@
 #include <Platform/Fatal.h>
 
 namespace rocks::net {
+namespace {
+
+// 조용한 소켓도 이만큼마다 다시 본다. 다 읽은 때가 이보다 뒤처지지 않는다.
+constexpr uint32 LaneMaxWaitMs = 50;
+
+} // namespace
 
 NetReceiveLane::NetReceiveLane(Allocator& allocator) noexcept
     : allocator_(allocator), bytes_(allocator), lane_(allocator) {
@@ -194,6 +200,7 @@ NetReceiveLane::ReadOutcome NetReceiveLane::ReadBatch() noexcept {
         slots_[index].buffer = BufferOf(held_[index]);
     }
 
+    const uint64 beginNs = socket_->NowNs();
     auto received = socket_->TryReceive(Span<NetReceiveSlot>(slots_, heldCount_), stats_);
     if (!received) {
         error_.Store<platform::MemoryOrder::Release>(received.Error());
@@ -205,7 +212,7 @@ NetReceiveLane::ReadOutcome NetReceiveLane::ReadBatch() noexcept {
         return static_cast<uint32>(static_cast<usize>(slot.buffer.Data() - bytes_.Data()) /
                                    NetMaxDatagramBytes);
     };
-    const uint32 count = received.Value();
+    const uint32 count = received.Value().count;
     for (const NetReceiveSlot& slot : Span<const NetReceiveSlot>(slots_, count)) {
         if (!received_.TryPush({.address = slot.address,
                                 .receiveTimeNs = slot.receiveTimeNs,
@@ -220,6 +227,11 @@ NetReceiveLane::ReadOutcome NetReceiveLane::ReadBatch() noexcept {
     }
 
     heldCount_ -= count;
+    if (received.Value().isDrained) {
+        // 줄에 넣은 뒤에 적는다. 이 값을 본 쪽은 그 앞의 것도 줄에서 본다.
+        readThroughNs_.Store<platform::MemoryOrder::Release>(beginNs);
+    }
+
     return count != 0 ? ReadOutcome::Some : ReadOutcome::Empty;
 }
 
@@ -246,7 +258,7 @@ void NetReceiveLane::ReadUntilAsked() noexcept {
             continue;
         }
 
-        if (auto waited = socket_->TryWaitReadable(timeoutMs); !waited) {
+        if (auto waited = socket_->TryWaitReadable(math::Min(timeoutMs, LaneMaxWaitMs)); !waited) {
             error_.Store<platform::MemoryOrder::Release>(waited.Error());
             return;
         }

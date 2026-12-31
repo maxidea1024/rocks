@@ -249,7 +249,7 @@ TEST(NetPrefab_TheEarlierEntityMayStay) {
     for (uint32 round = 0; round < 3; ++round) {
         link.client.receiver->Settle(nullptr, link.client.nowNs);
         CHECK((link.client.IsLive(before) && link.Remote(actor).IsNull()));
-        link.client.nowNs += 6'000'000'000;
+        link.client.Elapse(6'000'000'000);
     }
 
     CHECK((logs.replicationWarnings > 0 && logs.replicationWarnings <= ConvoySize));

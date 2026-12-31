@@ -9,6 +9,7 @@
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetJobRunner.h>
 #include <NetBase/NetStatBlock.h>
+#include <NetBase/NetWatchedTime.h>
 #include <NetBase/NetTick.h>
 #include <NetSocket/NetSocket.h>
 #include <NetTransport/NetAck.h>
@@ -270,6 +271,12 @@ public:
         return startNs_;
     }
 
+    // 같은 때를 끝점의 지켜본 시계로 적은 것이다(NetEndpoint::Watched). 상대의 답을 기다리는 시한은
+    // 이것으로 잰다.
+    NetWatchedTime StartedAt() const noexcept {
+        return startedAt_;
+    }
+
     // 마지막 패킷의 받은 시각이다(소켓에서 읽은 때이거나, 그보다 앞서 도착한 때). 연결을 닫을지는
     // 이것이 아니라 SilenceNs로 정한다.
     uint64 LastReceiveNs() const noexcept {
@@ -345,9 +352,9 @@ private:
     };
 
     Result<void> TryInitialize() noexcept;
-    // 여는 응답을 receiveNs에 받아 nowNs에 처리한다.
+    // 여는 응답을 receiveNs에 받아 nowNs에 처리한다. startedAt은 그때의 지켜본 시각이다.
     void AttachSession(crypto::ChannelSession session, uint32 remoteIndex, uint64 receiveNs,
-                       uint64 nowNs) noexcept;
+                       uint64 nowNs, NetWatchedTime startedAt) noexcept;
 
     // 받은 datagram 하나를 body에 연다. 성공하면 평문 길이를 bodyBytes에 쓴다.
     OpenResult OpenDatagram(Span<const uint8> datagram, NetStatBlock& lane, Span<uint8> body,
@@ -368,11 +375,23 @@ private:
     bool HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexcept;
     bool HandleClose(const NetFrameView& frame) noexcept;
 
+    // 이쪽이 멈췄다 풀렸다. 앞에 보낸 것은 재지 않고, 다음 ACK로 상대에게 알린다(7.54절).
+    void NoteStall() noexcept;
+    // 재는 구간을 새로 시작한다. 표본 없이 거듭되면 그만둔다.
+    void StartMeasuring(bool keepsConfirmations) noexcept;
+    // 새로 확인된 것이 있는 지금의 속도와 회선의 상태를 적는다.
+    void NoteProgress() noexcept;
+    // 상대가 멈춰 소식이 없던 동안 낮춘 속도를 적어 둔 것으로 되돌린다.
+    void RestoreRate() noexcept;
+    void NoteRateChange(NetRateChange change, uint32 before) noexcept;
+    NetRateSample MakeRateSample(uint64 nowNs) const noexcept;
+
     // 앞 갱신에서 재어 둔 시간을 침묵에 더하고, 그 뒤로 지난 시간을 새로 재어 둔다. 받은 것이
     // 있으면 0에서 다시 시작한다.
     void WatchSilence(uint64 nowNs) noexcept;
-    // 시간이 지나 생기는 일이다: 손실 시한, timeout, 불안정, 통계.
-    void UpdateTime(uint64 nowNs, NetTick tick) noexcept;
+    // 시간이 지나 생기는 일이다: 손실 시한, timeout, 불안정, 통계. readThroughNs까지 온 것은 모두
+    // 처리했다. 손실은 그때를 기준으로 정한다: 그 뒤에 온 ACK가 아직 소켓에 있을 수 있다.
+    void UpdateTime(uint64 nowNs, uint64 readThroughNs, NetTick tick) noexcept;
     // 이번 송신의 패킷을 모두 만들어 봉인한 채 둔다. 작업에서 불리므로 이 연결의 것만 고친다.
     // 끝점이 연결 순으로 소켓에 낸다. isDetailed면 봉인의 시간을 가끔 잰다.
     void BuildPackets(uint32 worker, bool isDetailed) noexcept;
@@ -470,7 +489,9 @@ private:
     uint64 nowNs_ = 0;
     NetTick tick_;
     uint64 startNs_ = 0;
-    uint64 closeDeadlineNs_ = 0;
+    NetWatchedTime watched_; // 지금 처리의 지켜본 시각이다. 끝점이 nowNs_와 함께 정한다
+    NetWatchedTime startedAt_;
+    NetWatchedTime closeStart_; // 남은 메시지를 다 보내고 닫기를 기다리기 시작한 때
     uint64 lastReceiveNs_ = 0;
     uint64 lastSendNs_ = 0;
     uint64 pongNonce_ = 0;
@@ -492,11 +513,16 @@ private:
     uint32 closeSends_ = 0;
     uint32 cryptoSamples_ = 0;
     uint32 maximumRate_ = 0;
+    uint32 provenRate_ = 0;          // 마지막으로 새로 확인된 것이 있던 때의 속도
+    uint32 startsWithoutSample_ = 0; // 표본 없이 이어서 시작한 재는 구간의 수
+    uint8 peerStallCount_ = 0;       // 상대의 마지막 ACK가 알린 횟수
+    bool wasCongested_ = false;      // 마지막으로 새로 확인된 것이 있던 때 회선이 막혀 있었다
     bool windowLimited_ = false;
     bool peerConfirmed_ = false; // 상대가 내 receiverIndex를 안다(클라이언트가 Open을 멈춘다)
     bool hasPong_ = false;
     bool sendLimited_ = false;
     bool closeAfterMessages_ = false;
+    bool hasCloseStart_ = false;
     bool hasUnsent_ = false; // 위 계층이 더 보낼 것이 있다고 했다
     bool recordsFull_ = false;
     bool unstable_ = false;

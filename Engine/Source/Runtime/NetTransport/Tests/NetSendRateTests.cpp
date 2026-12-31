@@ -117,6 +117,28 @@ TEST(NetRate_LowersWhenDelayGrows) {
     CHECK(rate.Evaluate(sample, 0) == NetRateChange::Lowered);
 }
 
+TEST(NetRate_RestoringOnlyRaises) {
+    NetRateController rate;
+    rate.Reset({}, 0);
+    const NetRateSample bad{.lossPercent = 50.0, .lossSampleCount = 50};
+    CHECK((NetRateController::IsCongested(bad) && !NetRateController::IsCongested({})));
+    for (uint32 index = 0; index < 3; ++index) {
+        (void)rate.Evaluate(bad, 10 * Second);
+    }
+
+    const uint32 lowered = rate.BytesPerSecond();
+    REQUIRE(lowered < 50'000);
+    CHECK(rate.Restore(lowered - 1) == NetRateChange::None);
+    CHECK(rate.Restore(lowered) == NetRateChange::None);
+    CHECK(rate.BytesPerSecond() == lowered);
+    CHECK(rate.Restore(50'000) == NetRateChange::Raised);
+    CHECK(rate.BytesPerSecond() == 50'000);
+    CHECK(rate.Restore(1'000'000) == NetRateChange::Raised);
+    CHECK(rate.BytesPerSecond() == 64'000); // 상한을 넘지 않는다
+    // 다음에 평가할 때는 그대로다.
+    CHECK((!rate.IsDue(10 * Second + Second / 2 - 1) && rate.IsDue(10 * Second + Second / 2)));
+}
+
 TEST(NetByteWindow_CoversTheLastSecond) {
     NetByteWindow window;
     CHECK(window.BytesPerSecond(0) == 0);
@@ -141,7 +163,7 @@ TEST(NetPathValidator_OnlyTheRightAnswerMoves) {
     const NetAddress other = NetAddress::Ipv4Loopback(2000);
     NetPathValidator path;
     CHECK(!path.Accept(NetAddress{}, 0) && !path.TakeProbe(0, 1));
-    path.Begin(candidate, 42, 0);
+    path.Begin(candidate, 42, 0, NetWatchedTime(0));
     CHECK(path.IsCandidate(candidate) && !path.IsCandidate(other));
     // 받은 만큼만 보낸다.
     CHECK(!path.TakeProbe(0, 38));
@@ -157,13 +179,13 @@ TEST(NetPathValidator_OnlyTheRightAnswerMoves) {
 
 TEST(NetPathValidator_GivesUpAfterFiveProbes) {
     NetPathValidator path;
-    path.Begin(NetAddress::Ipv4Loopback(1000), 42, 0);
+    path.Begin(NetAddress::Ipv4Loopback(1000), 42, 0, NetWatchedTime(0));
     path.AddReceived(10'000);
     uint32 probes = 0;
     uint64 now = 0;
     for (; now < 10 * Second && path.IsActive(); now += 10 * Millisecond) {
         probes += path.TakeProbe(now, 38) ? 1 : 0;
-        (void)path.TakeExpired(now);
+        (void)path.TakeExpired(NetWatchedTime(now));
     }
 
     CHECK(probes == 5 && now >= Second && now < 2 * Second);
@@ -172,14 +194,15 @@ TEST(NetPathValidator_GivesUpAfterFiveProbes) {
 TEST(NetPathValidator_GivesUpEvenWithoutRoomToProbe) {
     NetPathValidator path;
     const NetAddress candidate = NetAddress::Ipv4Loopback(1000);
-    path.Begin(candidate, 42, 0);
+    path.Begin(candidate, 42, 0, NetWatchedTime(0));
     path.AddReceived(42);
     CHECK(path.TakeProbe(0, 38) && !path.TakeProbe(Second / 2, 38));
-    CHECK(!path.TakeExpired(Second - 1) && path.TakeExpired(Second) && !path.IsActive());
-    CHECK(!path.TakeExpired(2 * Second));
+    CHECK(!path.TakeExpired(NetWatchedTime(Second - 1)) &&
+          path.TakeExpired(NetWatchedTime(Second)) && !path.IsActive());
+    CHECK(!path.TakeExpired(NetWatchedTime(2 * Second)));
 
     // 다른 것을 보내도 같은 한도에서 뺀다.
-    path.Begin(candidate, 43, 0);
+    path.Begin(candidate, 43, 0, NetWatchedTime(0));
     path.AddReceived(38);
     CHECK(!path.TrySpend(NetAddress::Ipv4Loopback(2000), 38));
     CHECK(path.TrySpend(candidate, 38) && !path.TakeProbe(0, 38));

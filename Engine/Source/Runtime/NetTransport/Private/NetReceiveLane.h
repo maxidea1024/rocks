@@ -75,6 +75,13 @@ public:
         return error_.Load<platform::MemoryOrder::Acquire>();
     }
 
+    // 이때까지 소켓에 온 것은 모두 줄에 넣었다. Drain보다 먼저 읽는다: 이 값을 본 뒤에 줄이
+    // 비었으면 그때까지 온 것을 모두 꺼낸 것이다. 조용할 때는 많아야 50 ms 뒤처진다. 줄이 찼으면
+    // 나아가지 않는다. 소켓이 빈 것을 아직 보지 못했으면 0이다.
+    uint64 ReadThroughNs() const noexcept {
+        return readThroughNs_.Load<platform::MemoryOrder::Acquire>();
+    }
+
     // 소켓을 다시 연 뒤 부른다. 멈춘 동안에만 부른다.
     void ForgetError() noexcept;
 
@@ -159,6 +166,7 @@ private:
     BoundedSpscQueue<uint32> free_;       // 만든 스레드가 넣는다
     platform::Atomic<bool> isAsked_{false};
     platform::Atomic<ErrorCode> error_{ErrorCode::None};
+    platform::Atomic<uint64> readThroughNs_{0};
     platform::ManualResetEvent slotsReturned_;
     DedicatedLane lane_;
 

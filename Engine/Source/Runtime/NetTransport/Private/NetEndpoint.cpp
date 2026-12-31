@@ -6,6 +6,7 @@
 #include <Core/Move.h>
 #include <Crypto/Random.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetReadWatch.h>
 #include <NetBase/NetTime.h>
 #include <NetTransport/NetTransportStats.h>
 
@@ -23,6 +24,9 @@ namespace {
 
 // 한 번의 Receive가 처리하는 datagram 수의 상한이다. 홍수가 와도 tick이 끝난다.
 constexpr uint32 EndpointMaxReceiveCount = 4096;
+// Welcome을 첫 Hello를 보낸 뒤 handshakeTimeoutMs의 이만큼 안에 읽어야 믿는다. 서버가 끝나지 않은
+// 접속을 두는 시간도 같은 설정이고, 나머지는 첫 패킷이 가는 시간이다.
+constexpr uint64 EndpointFreshWelcomePercent = 80;
 // 한 번의 Receive가 읽어 보는 Welcome 수다. 서버 주소로 위조한 것이 와도 키 합의에 시간을 다 쓰지
 // 않는다.
 constexpr uint32 EndpointMaxWelcomes = 32;
@@ -49,6 +53,7 @@ struct NetEndpoint::Buffers {
     platform::Mutex gate;
     bool isGateHeld = false; // 게임 스레드가 쥐고 있다. 게임 스레드만 본다
     NetSendBacklog backlog;
+    NetReadWatch reads;
 };
 
 class NetEndpoint::GateGuard {
@@ -207,6 +212,7 @@ Result<void> NetEndpoint::TryInitialize(NetEndpointDesc desc,
     maxConnections_ = desc.maxConnections;
     maskAddresses_ = desc.maskAddresses;
     socket_ = Move(socket.Value());
+    buffers_->reads.Start(socket_->NowNs());
     if (keepAlive) {
         auto ready = keepAlive->TryInitialize({.maxConnections = desc.maxConnections,
                                                .intervalMs = desc.stallPingMs,
@@ -242,6 +248,10 @@ NetAddress NetEndpoint::LocalAddress() const noexcept {
 
 uint64 NetEndpoint::NowNs() const noexcept {
     return IsReady() ? socket_->NowNs() : 0;
+}
+
+NetWatchedTime NetEndpoint::Watched() const noexcept {
+    return IsReady() ? buffers_->reads.Clock().Now() : NetWatchedTime();
 }
 
 NetConditionSimulator* NetEndpoint::Simulator() noexcept {
@@ -320,6 +330,7 @@ Result<NetConnection*> NetEndpoint::TryAddConnection(uint32 localIndex,
     connection->remote_ = address;
     connection->nowNs_ = socket_->NowNs();
     connection->startNs_ = connection->nowNs_;
+    connection->startedAt_ = buffers_->reads.Clock().At(connection->nowNs_);
     ++nextId_;
     return Result<NetConnection*>::Success(connection);
 }
@@ -399,7 +410,15 @@ Result<uint32> NetEndpoint::Receive(NetTick tick) noexcept {
 
     welcomeCount_ = 0;
     (void)stages_.Enter(NetStage::ReceiveSocket);
-    const uint32 total = receiveLane_ ? ReceiveQueued() : ReceiveInline();
+    NetReadWatch& reads = buffers_->reads;
+    if (reads.BeginReceive(socket_->NowNs())) {
+        NoteStall();
+    }
+
+    uint64 throughNs = 0;
+    const uint32 total = receiveLane_ ? ReceiveQueued(throughNs) : ReceiveInline(throughNs);
+    reads.EndReceive(throughNs, !receiveLane_ || receiveLane_->IsRunning(), socket_->NowNs());
+    isAfterStall_ = false;
     // 처리하는 동안 게임이 멈춰도 방금 열린 연결까지 산다.
     RewriteKept();
     (void)stages_.Enter(NetStage::ReceiveProcess);
@@ -418,35 +437,47 @@ Result<uint32> NetEndpoint::Receive(NetTick tick) noexcept {
     return Result<uint32>::Success(total);
 }
 
-uint32 NetEndpoint::ReceiveInline() noexcept {
+void NetEndpoint::NoteStall() noexcept {
+    isAfterStall_ = true;
+    for (UniquePtr<NetConnection>& connection : connections_) {
+        connection->NoteStall();
+    }
+}
+
+uint32 NetEndpoint::ReceiveInline(uint64& throughNs) noexcept {
     uint32 total = 0;
     while (total < EndpointMaxReceiveCount) {
         const uint32 room = math::Min(BatchCount, EndpointMaxReceiveCount - total);
+        const uint64 beginNs = socket_->NowNs();
         auto received = socket_->TryReceive(Span<NetReceiveSlot>(buffers_->slots, room), lane_);
         if (!received) {
             socketError_ = received.Error();
             break;
         }
 
-        if (received.Value() == 0) {
-            break;
+        const uint32 count = received.Value().count;
+        total += count;
+        for (uint32 index = 0; index < count; ++index) {
+            HandleDatagram(buffers_->slots[index]);
         }
 
-        total += received.Value();
-        for (uint32 index = 0; index < received.Value(); ++index) {
-            HandleDatagram(buffers_->slots[index]);
+        throughNs = received.Value().isDrained ? beginNs : 0;
+        if (count == 0) {
+            break;
         }
     }
 
     return total;
 }
 
-uint32 NetEndpoint::ReceiveQueued() noexcept {
+uint32 NetEndpoint::ReceiveQueued(uint64& throughNs) noexcept {
     uint32 total = 0;
     while (total < EndpointMaxReceiveCount) {
         receiveLane_->Step();
         // 꺼내기 앞에 읽는다. 뒤에 읽으면 빈 줄을 본 뒤에 들어온 마지막 묶음을 두고 오류를 낸다.
+        // 다 읽은 때도 같다: 이 값을 본 뒤에 줄이 비었으면 그때까지 온 것을 모두 꺼냈다.
         const ErrorCode error = receiveLane_->Error();
+        const uint64 readThroughNs = receiveLane_->ReadThroughNs();
         const uint32 count = receiveLane_->Drain(
             EndpointMaxReceiveCount - total,
             [this](const NetReceiveSlot& slot) noexcept { HandleDatagram(slot); });
@@ -456,6 +487,7 @@ uint32 NetEndpoint::ReceiveQueued() noexcept {
                 socketError_ = error;
             }
 
+            throughNs = readThroughNs;
             break;
         }
     }
@@ -512,9 +544,10 @@ void NetEndpoint::HandleHello(const NetReceiveSlot& slot, Span<const uint8> data
     }
 
     const Span<uint8> reply = NextSendBuffer();
+    const uint64 nowNs = socket_->NowNs();
     const usize byteCount =
-        server_->HandleHello(datagram, slot.address, socket_->NowNs(), publisher_.Host(), reply,
-                             [this]() noexcept { return MakeIndex(); });
+        server_->HandleHello(datagram, slot.address, nowNs, buffers_->reads.Clock().At(nowNs),
+                             publisher_.Host(), reply, [this]() noexcept { return MakeIndex(); });
     if (byteCount != 0) {
         CommitSend(slot.address, byteCount);
     }
@@ -563,12 +596,23 @@ void NetEndpoint::HandleHandshakeReply(const NetReceiveSlot& slot,
                 break;
             }
 
+            // 이쪽이 멈춰 있어 늦게 읽었다. 서버는 이 접속을 이미 지웠을 수 있고, 그러면 서버가
+            // 모르는 연결이 된다.
+            const uint64 freshNs =
+                NetMsToNs(settings_.handshakeTimeoutMs) / 100 * EndpointFreshWelcomePercent;
+            if (handshake.NsSinceFirstHello(nowNs) >= freshNs && handshake.TryRestart(nowNs)) {
+                connection->nowNs_ = nowNs;
+                connection->startedAt_ = buffers_->reads.Clock().At(nowNs);
+                LogState(*connection, "starts over: the server may have forgotten this handshake");
+                return;
+            }
+
             publisher_.Host().Add(StatHandshakeCompleted);
             publisher_.Host().Record(StatHandshakeTimeMs,
                                      static_cast<double>(nowNs - handshake.StartNs()) /
                                          EndpointNanosecondsPerMillisecond);
-            connection->AttachSession(Move(session.Value()), remoteIndex, slot.receiveTimeNs,
-                                      nowNs);
+            connection->AttachSession(Move(session.Value()), remoteIndex, slot.receiveTimeNs, nowNs,
+                                      buffers_->reads.Clock().At(nowNs));
             connection->handshake_.Reset();
             LogState(*connection, "open");
             connection->SetState(NetConnectionState::Open);
@@ -677,7 +721,13 @@ void NetEndpoint::PromoteHalfOpen(uint32 index, const NetReceiveSlot& slot,
     const uint64 nowNs = socket_->NowNs();
     NetConnection& connection = *added.Value();
     connection.accepted_ = true;
-    connection.AttachSession(Move(entry->session), remoteIndex, slot.receiveTimeNs, nowNs);
+    connection.AttachSession(Move(entry->session), remoteIndex, slot.receiveTimeNs, nowNs,
+                             buffers_->reads.Clock().At(nowNs));
+    if (isAfterStall_) {
+        // 첫 패킷이 소켓에서 기다렸다. 상대의 첫 표본에 그 시간이 들지 않게 한다.
+        connection.NoteStall();
+    }
+
     publisher_.Host().Add(StatHandshakeCompleted);
     publisher_.Host().Record(StatHandshakeTimeMs, static_cast<double>(nowNs - entry->startNs) /
                                                       EndpointNanosecondsPerMillisecond);
@@ -721,6 +771,8 @@ void NetEndpoint::ProcessQueue(NetConnection& connection, uint64 nowNs, NetTick 
         return;
     }
 
+    connection.watched_ = Watched();
+
     // 같은 호출에서 읽은 것끼리의 순서 바뀜은 여기서 바로잡는다.
     algo::Sort(connection.queue_.View(),
                [](const NetReceivedPacket* left, const NetReceivedPacket* right) noexcept {
@@ -745,8 +797,12 @@ Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
 
     sentThisCall_ = 0;
     const uint64 nowNs = socket_->NowNs();
+    if (buffers_->reads.BeginSend(nowNs)) {
+        NoteStall();
+    }
+
     if (server_) {
-        server_->Update(nowNs);
+        server_->Update(nowNs, Watched());
     }
 
     (void)stages_.Enter(NetStage::SendApply);
@@ -795,15 +851,17 @@ void NetEndpoint::UpdateConnection(NetConnection& connection, uint64 nowNs, NetT
         return;
     }
 
+    connection.watched_ = Watched();
     if (connection.state_ != NetConnectionState::Connecting) {
-        connection.UpdateTime(nowNs, tick);
+        connection.UpdateTime(nowNs, buffers_->reads.ReadThroughNs(), tick);
         return;
     }
 
     NetHandshakeClient& handshake = *connection.handshake_;
     connection.nowNs_ = nowNs;
     connection.tick_ = tick;
-    if (nowNs >= handshake.StartNs() + NetMsToNs(settings_.handshakeTimeoutMs)) {
+    if (connection.watched_.NsSince(connection.startedAt_) >=
+        NetMsToNs(settings_.handshakeTimeoutMs)) {
         connection.FinishLater(NetCloseReason::Timeout);
     } else if (handshake.IsSendDue(nowNs)) {
         const Span<const uint8> hello = handshake.TakeHello(nowNs);

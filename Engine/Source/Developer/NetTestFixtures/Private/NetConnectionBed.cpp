@@ -131,7 +131,7 @@ void NetConnectionBed::Step() noexcept {
     EndTick();
 }
 
-void NetConnectionBed::StallServer(uint32 ticks) noexcept {
+void NetConnectionBed::StallServer(uint32 ticks, bool isLaneAlive) noexcept {
     for (uint32 tick = 0; tick < ticks; ++tick) {
         for (usize index = 1; index < endpoints_.Size(); ++index) {
             ReadSocket(*endpoints_[index]);
@@ -139,7 +139,22 @@ void NetConnectionBed::StallServer(uint32 ticks) noexcept {
             (void)endpoints_[index]->Send(tick_);
         }
 
-        ReadSocket(*endpoints_[0]);
+        if (isLaneAlive) {
+            ReadSocket(*endpoints_[0]);
+        }
+
+        EndTick();
+    }
+}
+
+void NetConnectionBed::StallClients(uint32 ticks) noexcept {
+    for (uint32 tick = 0; tick < ticks; ++tick) {
+        if (tick_.value % serverInterval_ == 0) {
+            ReadSocket(*endpoints_[0]);
+            (void)endpoints_[0]->Receive(tick_);
+            (void)endpoints_[0]->Send(tick_);
+        }
+
         EndTick();
     }
 }

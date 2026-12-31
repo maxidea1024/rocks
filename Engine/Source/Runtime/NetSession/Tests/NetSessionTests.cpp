@@ -1,4 +1,5 @@
 #include <TestSupport/Test.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -651,6 +652,31 @@ TEST(NetSession_VerificationHasADeadline) {
     CHECK(table.game.approvals == 0);
 }
 
+// 멈춘 시간은 신원 확인의 시한에 들지 않는다.
+TEST(NetSession_VerificationWaitsThroughAStall) {
+    for (const bool answers : {true, false}) {
+        Table table;
+        table.desc.server.auth = &table.delayedAuth;
+        table.desc.server.limits.authTimeoutMs = 1'000;
+        table.Start();
+        table.Join(0);
+        REQUIRE(table.bed.RunUntil([&]() noexcept { return table.delayedAuth.begun == 1; }, 60));
+        table.bed.Run(SessionTicksPerSecond / 2);
+        CHECK(table.bed.Server().Receive(table.bed.Tick()));
+        table.bed.StallServer(5 * SessionTicksPerSecond);
+        CHECK(table.bed.Server().Send(table.bed.Tick()));
+        table.bed.Run(2);
+        CHECK((table.delayedAuth.cancelled == 0 && table.clients[0].closed == 0));
+        if (answers) {
+            table.delayedAuth.Finish("steam:1", "", 0);
+            CHECK(table.RunUntilPlaying(0));
+        } else {
+            CHECK(table.RunUntilClosed(0, 1));
+            CHECK(table.clients[0].reason == NetCloseReason::AuthTimeout);
+        }
+    }
+}
+
 TEST(NetSession_LeavingWhileBeingVerifiedCancelsIt) {
     Table table;
     table.desc.server.auth = &table.delayedAuth;
@@ -899,6 +925,70 @@ TEST(NetSession_SilentConnectionsAreClosed) {
     CHECK(table.HostTotal(StatSessionJoinPendingTimeout) == 3 && table.PlayerCount() == 0);
 }
 
+// 접속 요청이 와 있는데 받기와 보내기 사이에서 멈췄다. 시한이 아니라 요청으로 답한다.
+TEST(NetSession_JoinRequestsWaitThroughAStall) {
+    struct Asker final : public NetConnectionClient {
+        void OnStateChanged(NetConnection& connection, NetConnectionState state) noexcept override {
+            closed += state == NetConnectionState::Closed ? 1 : 0;
+            reason = connection.CloseReason();
+        }
+
+        NetFrameOutcome OnMessage(NetConnection&, Span<const uint8>) noexcept override {
+            return NetFrameOutcome::Accepted;
+        }
+
+        uint32 closed = 0;
+        NetCloseReason reason = NetCloseReason::None;
+    };
+    for (const bool asks : {true, false}) {
+        Table table;
+        table.desc.server.limits.joinTimeoutMs = 1'000;
+        table.Start();
+        NetSessionServer& server = table.bed.Server();
+        Asker asker;
+        NetEndpoint endpoint;
+        NetEndpointDesc desc;
+        desc.socket.memoryNetwork = &table.bed.Network();
+        REQUIRE(endpoint.TryInitialize(Move(desc), asker));
+        REQUIRE(
+            endpoint.TryConnect(server.Endpoint().LocalAddress(), server.Endpoint().PublicKey()));
+        const auto run = [&](uint32 ticks, bool isServerStalled) noexcept {
+            for (uint32 tick = 0; tick < ticks; ++tick) {
+                (void)endpoint.Receive(table.bed.Tick());
+                (void)endpoint.Send(table.bed.Tick());
+                if (isServerStalled) {
+                    table.bed.StallServer(1);
+                } else {
+                    table.bed.Step();
+                }
+            }
+        };
+        run(10, false);
+        REQUIRE(table.PlayerCount() == 1);
+        CHECK(server.Receive(table.bed.Tick()));
+        if (asks) {
+            // 다른 빌드의 요청이다. 거절이 곧 읽었다는 증거다.
+            NetJoinRequest request;
+            request.playerName = "Kim";
+            request.buildId = "another";
+            uint8 buffer[NetMaxSessionMessageBytes];
+            auto written = TryWriteJoinRequest(request, Span<uint8>(buffer));
+            REQUIRE(written);
+            endpoint.ForEachConnection([&](NetConnection& connection) noexcept {
+                CHECK(connection.TrySendMessage(Span<const uint8>(buffer, written.Value())));
+            });
+        }
+
+        run(5 * SessionTicksPerSecond, true);
+        CHECK(server.Send(table.bed.Tick()));
+        CHECK((asker.closed == 0 && table.HostTotal(StatSessionJoinPendingTimeout) == 0));
+        run(SessionTicksPerSecond, false);
+        CHECK(asker.closed == 1);
+        CHECK((asker.reason == NetCloseReason::JoinTimeout) == !asks);
+        CHECK(table.HostTotal(StatSessionJoinPendingTimeout) == (asks ? 0 : 1));
+    }
+}
+
 // 이 상태의 서버에 메시지를 보내면 위반으로 닫히는지 본다.
 void CheckForbidden(bool loading, Span<const uint8> message) noexcept {
     Table table;
@@ -1107,6 +1197,72 @@ TEST(NetServerBrowser_GivesUpAndCancels) {
     CHECK(search.finishedCount == 1);
 }
 
+// 물은 뒤에 멈춰도 네 번을 다 묻는다.
+TEST(NetServerBrowser_StallsAreNotTheTimeout) {
+    Table table;
+    table.Start();
+    Search search;
+    REQUIRE(search.Start(table));
+    search.Run(table, 10);
+    REQUIRE(search.browser.TryQuery(table.bed.Server().Endpoint().LocalAddress()));
+    table.bed.Run(10 * SessionTicksPerSecond);
+    REQUIRE(search.RunUntilFinished(table));
+    CHECK((search.found == 1 && search.rttNs < SessionSecond / 10));
+}
+
+// 멈췄다 읽은 답에는 멈춘 시간이 섞인다. 다시 물은 답이 오면 그것을 알리고, 오지 않으면 시한에 그
+// 답이라도 알린다.
+TEST(NetServerBrowser_RepliesReadLateAreAskedAgain) {
+    for (const bool searchesLan : {false, true}) {
+        for (const bool isLastWord : {false, true}) {
+            Table table;
+            table.desc.server.serverName = "Friday";
+            table.Start();
+            Search search;
+            REQUIRE(search.Start(table, 1, 8)); // 메모리 망은 1부터 준다
+            search.Run(table, 10);
+            const NetAddress address = table.bed.Server().Endpoint().LocalAddress();
+            REQUIRE(searchesLan ? search.browser.TrySearchLan() : search.browser.TryQuery(address));
+            CHECK(search.browser.Update()); // 묻는다
+            table.bed.Run(SessionTicksPerSecond);
+            CHECK(table.HostTotal(StatQueryAnswered) == 1);
+            if (isLastWord) {
+                REQUIRE(table.bed.Network().BreakSocket(address));
+            }
+
+            CHECK(search.browser.Update()); // 늦게 읽었다
+            CHECK((search.found == 0 && search.finishedCount == 0));
+            search.Run(table, 30);
+            CHECK(search.found == (isLastWord ? 0 : 1));
+            REQUIRE(search.RunUntilFinished(table));
+            CHECK((search.found == 1 && search.finishedServers == 1));
+            CHECK(search.name.View() == StringView("Friday"));
+            CHECK((search.rttNs < SessionSecond / 10) == !isLastWord);
+            CHECK((search.address == address && search.browser.PendingCount() == 0));
+        }
+    }
+}
+
+// 더 물을 차례가 남지 않았으면 들고 있지 않는다.
+TEST(NetServerBrowser_TheLastReplyIsNotHeld) {
+    Table table;
+    table.desc.server.answersStatusQueries = true;
+    table.Start();
+    Search search;
+    REQUIRE(search.Start(table));
+    REQUIRE(search.browser.TryQuery(table.bed.Server().Endpoint().LocalAddress()));
+    // 서버가 멈춘 동안 네 번을 모두 묻는다.
+    for (uint32 tick = 0; tick < SessionTicksPerSecond + 10; ++tick) {
+        CHECK(search.browser.Update());
+        table.bed.StallServer(1);
+    }
+
+    table.bed.Run(30);
+    CHECK((table.HostTotal(StatQueryAnswered) != 0 && search.found == 0));
+    CHECK(search.browser.Update());
+    CHECK((search.found == 1 && search.finishedCount == 1));
+}
+
 TEST(NetServerBrowser_ChecksItsArguments) {
     Table table; // 소켓보다 오래 산다
     Search search;
@@ -1162,7 +1318,7 @@ TEST(NetSession_StatusQueriesAreLimited) {
     NetReceiveSlot slot;
     slot.buffer = Span<uint8>(buffer);
     auto received = one.Value().TryReceive(Span<NetReceiveSlot>(&slot, 1), stats);
-    REQUIRE(received && received.Value() == 1);
+    REQUIRE(received && received.Value().count == 1);
     CHECK(slot.byteCount < NetStatusQueryBytes);
     uint64 nonce = 0;
     NetServerStatus status;
