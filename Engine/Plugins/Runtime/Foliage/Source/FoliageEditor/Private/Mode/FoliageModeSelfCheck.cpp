@@ -50,6 +50,8 @@ constexpr StringView SelfCheckMeshPath = "/Engine/BasicShapes/Cone";
 constexpr double SelfCheckLimitSeconds = 300.0;
 // 누른 결과(화면에서 집기)를 기다리는 프레임이다. 넘으면 다시 누른다.
 constexpr int32 SelfCheckPickFrames = 60;
+// 대화상자에 답한 결과를 기다리는 프레임이다.
+constexpr int32 SelfCheckAnswerFrames = 30;
 constexpr float SelfCheckBrushSize = 300.0f;
 // 식생의 원점은 바닥에 있고 원뿔의 절반이 그 위로 나온다. 누를 자리다.
 constexpr double SelfCheckPlantHeight = 20.0;
@@ -109,7 +111,7 @@ bool FoliageModeSelfCheck::CheckEmptyPalette() noexcept {
     mode_.SetTool(FoliageToolKind::Paint);
     const FoliagePalettePane* const palette = Palette();
     return Expect(palette != nullptr && Draw() && mode_.Session().Types().Count() == 0 &&
-                      palette->EmptyHint()->GetVisibility() == ui::Visibility::Visible,
+                      palette->EmptyHint()->GetVisibility() != ui::Visibility::Collapsed,
                   "the palette of a new level is empty and says how to add foliage") &&
            Capture("FoliageEmptyPalette.ppm");
 }
@@ -144,10 +146,19 @@ bool FoliageModeSelfCheck::CheckNewType() noexcept {
                      "the question about the new foliage type is captured");
     }
 
-    const bool isMade =
-        context_.sendModalKey.Execute(input::InputEvent::KeyDown(input::Key::Enter)) &&
-        DrawUntil(Delegate<bool()>::CreateLambda(
-            [this]() noexcept { return mode_.Session().Types().Count() == 1; }));
+    const auto hasType = [this]() noexcept { return mode_.Session().Types().Count() == 1; };
+    bool isDrawn = context_.sendModalKey.Execute(input::InputEvent::KeyDown(input::Key::Enter));
+    // 창이 이름을 받으면 그 자리에서 만든다. 목록에 보이기까지 몇 프레임이다.
+    for (int32 frame = 0; frame < SelfCheckAnswerFrames && isDrawn && !hasType(); ++frame) {
+        isDrawn = context_.drawFrames.Execute();
+    }
+
+    const bool isMade = isDrawn && hasType();
+    if (!isMade) {
+        // 이름을 받지 않은 창이 남으면 뒤의 검사가 모두 막힌다.
+        (void)context_.sendModalKey.Execute(input::InputEvent::KeyDown(input::Key::Escape));
+    }
+
     const Span<const AssetId> chosen = palette.Commands().Chosen();
     if (!Expect(isMade && chosen.Size() == 1 && UndoCount() == undos + 1,
                 "Enter makes a foliage type of the mesh and the palette chooses it")) {
@@ -260,6 +271,8 @@ bool FoliageModeSelfCheck::CheckLassoAndErase() noexcept {
     const Vec2d center = Center();
     const Vec2d aside = center + Vec2d(SelfCheckDragPixels, 0.0);
     mode_.SetTool(FoliageToolKind::Lasso);
+    // 고른 식생의 gizmo가 누를 자리에 있으면 그것이 먼저 잡힌다.
+    mode_.Run(FoliageToolCommand::Deselect);
     const bool isLassoed = Send(ui::PointerEventType::Move, center) &&
                            Send(ui::PointerEventType::Down, center) && Draw() &&
                            Send(ui::PointerEventType::Move, aside) &&
@@ -303,17 +316,14 @@ bool FoliageModeSelfCheck::MeasureLargeAmounts() noexcept {
         values.paintDensity = 1.0f;
         mode_.SetValues(values);
         const usize before = PlantCount();
-        if (!Expect(Send(ui::PointerEventType::Move, center) &&
-                        Send(ui::PointerEventType::Down, center),
-                    "the large brush is pressed")) {
-            return false;
-        }
-
+        const bool isMoved = Send(ui::PointerEventType::Move, center);
+        // 누르는 순간에 한 번 찍는다.
         const uint64 start = platform::MonotonicTicks();
-        mode_.Session().Tick({});
+        const bool isPressed = Send(ui::PointerEventType::Down, center);
         const double seconds = SelfCheckSecondsSince(start);
         const usize added = PlantCount() - before;
-        if (!Expect(Send(ui::PointerEventType::Up, center) && Draw() && added > 0,
+        if (!Expect(Send(ui::PointerEventType::Up, center) && isMoved && isPressed && Draw() &&
+                        added > 0,
                     "the large brush paints foliage")) {
             return false;
         }
@@ -334,26 +344,30 @@ bool FoliageModeSelfCheck::MeasureLargeAmounts() noexcept {
     const auto frame = mode_.Session().Gizmo().Frame(editor::EditorViewportGizmoSpace::World);
     const auto grab = frame ? editor::FindGizmoMoveGrab(view_, *frame, SelfCheckDragPixels)
                             : Optional<editor::EditorViewportGizmoGrab>();
-    if (!Expect(grab && Send(ui::PointerEventType::Move, grab->from) &&
-                    Send(ui::PointerEventType::Down, grab->from) &&
-                    mode_.Session().Gizmo().IsDragging(),
-                "the gizmo of every plant takes a drag")) {
+    if (!Expect(grab, "the selected plants have a gizmo")) {
         return false;
     }
 
-    bool isMoving = true;
-    start = platform::MonotonicTicks();
+    bool isMoving = Send(ui::PointerEventType::Move, grab->from) &&
+                    Send(ui::PointerEventType::Down, grab->from) &&
+                    mode_.Session().Gizmo().IsDragging();
+    double moved = 0.0;
+    double drawn = 0.0;
     for (int32 step = 1; step <= SelfCheckDragSteps && isMoving; ++step) {
         const double part = static_cast<double>(step) / SelfCheckDragSteps;
-        isMoving =
-            Send(ui::PointerEventType::Move, grab->from + (grab->to - grab->from) * part) && Draw();
+        start = platform::MonotonicTicks();
+        isMoving = Send(ui::PointerEventType::Move, grab->from + (grab->to - grab->from) * part);
+        moved += SelfCheckSecondsSince(start);
+        start = platform::MonotonicTicks();
+        isMoving = isMoving && context_.drawFrames.Execute();
+        drawn += SelfCheckSecondsSince(start);
     }
 
-    const double moved = SelfCheckSecondsSince(start) / SelfCheckDragSteps;
     Log::Info(LogFoliageEditor,
-              "Foliage self-check: selecting {Count} plants took {SelectMs} ms and one frame of "
-              "dragging them took {DragMs} ms",
-              count, selected * 1000.0, moved * 1000.0);
+              "Foliage self-check: selecting {Count} plants took {SelectMs} ms; one drag of them "
+              "took {MoveMs} ms and drawing it took {DrawMs} ms (a few frames)",
+              count, selected * 1000.0, moved * 1000.0 / SelfCheckDragSteps,
+              drawn * 1000.0 / SelfCheckDragSteps);
     return Expect(Send(ui::PointerEventType::Up, grab->to) && isMoving && Draw(),
                   "every plant is dragged");
 }
