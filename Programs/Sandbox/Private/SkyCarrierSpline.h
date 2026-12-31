@@ -61,14 +61,15 @@ inline double SkyCarrierBankWeight(rocks::int32 step) noexcept {
 }
 
 // 조절점의 3차 B-spline이다: 위치·속도·가속이 이어진다. 구간 밖의 시각은 끝으로 자른다.
-// knotSeconds는 조절점 사이의 시간이다.
-template <rocks::usize Count>
-SkyCarrierSample SkyCarrierAlong(const SkyCarrierKnot (&knots)[Count], double seconds,
-                                 double knotSeconds = SkyCarrierKnotSeconds) noexcept {
+// knotAt(i)는 i번째 조절점(const SkyCarrierKnot&)을 주고, count는 그 수로 4 이상이다. knotSeconds는
+// 조절점 사이의 시간이다.
+template <typename KnotAt>
+SkyCarrierSample SkyCarrierAlongKnots(rocks::usize count, const KnotAt& knotAt, double seconds,
+                                      double knotSeconds = SkyCarrierKnotSeconds) noexcept {
     const double scaled =
-        rocks::math::Clamp(seconds / knotSeconds, 0.0, static_cast<double>(Count - 3));
+        rocks::math::Clamp(seconds / knotSeconds, 0.0, static_cast<double>(count - 3));
     const rocks::usize index =
-        rocks::math::Min(static_cast<rocks::usize>(scaled), Count - rocks::usize{4});
+        rocks::math::Min(static_cast<rocks::usize>(scaled), count - rocks::usize{4});
     const double u = scaled - static_cast<double>(index);
     const double v = 1.0 - u;
     const double weight[4] = {v * v * v / 6.0, (3.0 * u * u * u - 6.0 * u * u + 4.0) / 6.0,
@@ -78,7 +79,7 @@ SkyCarrierSample SkyCarrierAlong(const SkyCarrierKnot (&knots)[Count], double se
     const double bend[4] = {v, 3.0 * u - 2.0, 3.0 * v - 2.0, u};
     SkyCarrierSample sample;
     for (rocks::usize i = 0; i < 4; ++i) {
-        const SkyCarrierKnot& knot = knots[index + i];
+        const SkyCarrierKnot& knot = knotAt(index + i);
         const rocks::Vec3d at = rocks::Vec3d(knot.x, knot.y, knot.z) * SkyCarrierCentimeters;
         sample.location = sample.location + at * weight[i];
         sample.velocity = sample.velocity + at * (rate[i] / knotSeconds);
@@ -86,6 +87,17 @@ SkyCarrierSample SkyCarrierAlong(const SkyCarrierKnot (&knots)[Count], double se
     }
 
     return sample;
+}
+
+// 배열에 적은 조절점의 곡선이다.
+template <rocks::usize Count>
+SkyCarrierSample SkyCarrierAlong(const SkyCarrierKnot (&knots)[Count], double seconds,
+                                 double knotSeconds = SkyCarrierKnotSeconds) noexcept {
+    static_assert(Count >= 4);
+    return SkyCarrierAlongKnots(
+        Count,
+        [&knots](rocks::usize index) noexcept -> const SkyCarrierKnot& { return knots[index]; },
+        seconds, knotSeconds);
 }
 
 } // namespace sandbox

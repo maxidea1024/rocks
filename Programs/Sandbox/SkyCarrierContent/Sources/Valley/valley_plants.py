@@ -36,6 +36,7 @@ TREES = ("FirA", "FirB", "BroadA", "SmallA", "SaplingA", "SaplingB")
 SPACE = {"FirA": 2.3, "FirB": 2.1, "BroadA": 5.2, "SmallA": 1.5, "SaplingA": 1.4, "SaplingB": 1.1}      # metres of room round the trunk at scale 1
 STONE_SINK = {"StoneA": .10, "StoneB": .10, "StoneC": .10, "StoneD": .16, "StoneE": .2, "StoneF": .25}
 ROADSIDE, ROADSIDE_TREES = 5.0, 8.0                    # metres from the middle of a road where nothing grows
+NEAR_FLIGHT = 700.0                                     # metres: from higher up nothing small is seen, so the flight there asks for no plants
 MAX_DEPTH = 1.2                                         # how much deeper than the full ground a tree may stand
 
 
@@ -71,9 +72,9 @@ def apart(points, room, rank):
 class Planting:
     def __init__(self, land, flight):
         self.land, self.rng, self.sets = land, np.random.default_rng(SEED + 900), {k: [] for k in KINDS}
-        steps = [flight.at(cut, t) for cut in range(5) for t in np.arange(0, flight.seconds(cut), .1)]
-        self.path, self.eyes = np.array([s[0] for s in steps]), np.array([s[2] for s in steps]); self.route = cKDTree(np.concatenate((self.path, self.eyes))[:, :2])
-        self.seat = flight.camera[2][0]                   # the camera that stands on the shore
+        steps = [m for cut in flight.cuts for m in flight.moments(cut)]; self.path, self.eyes = np.array([m.lifter for m in steps]), np.array([m.eye for m in steps])
+        near = np.concatenate((self.path, self.eyes)); self.route = cKDTree(near[near[:, 2] < NEAR_FLIGHT][:, :2])
+        self.seat = flight.named("Roadside").camera[0]    # the camera that stands beside the road
 
     def add(self, kind, xy, scale, tilt, turn=None, sink=0.):
         """tilt: 0 stands upright, 1 lies along the slope."""
@@ -145,7 +146,7 @@ class Planting:
             s = which == i; self.add(kind, xy[m[s]], size[s], .8, sink=STONE_SINK[kind])
 
     def meadow(self):
-        """Flowers and ferns: thick round the camera on the shore, in drifts along the water the flight follows."""
+        """Flowers and ferns: thick round the camera beside the road, in drifts along the water the flight follows."""
         land, rng = self.land, self.rng; seat = self.seat[:2]; near = scattered(rng, 1.05, seat - 62, seat + 62); far = scattered(rng, 3., (60, 60), (EXTENT - 60, EXTENT - 60)); far = far[self.route.query(far)[0] < 260]
         for xy, thick in ((near, True), (far, False)):
             x, y = xy.T; d = np.hypot(*(xy - seat).T); shore = land.pick(land.shore, x, y); grass = land.pick(land.weights, x, y)[:, 0]; drift = fractal(x / (9 if thick else 26), y / (9 if thick else 26), 3, SEED + 960); wood = self.wood.query(xy)[0]

@@ -92,6 +92,8 @@ private:
         bool cockpit = false;
         // 골짜기를 활공하는 장면이다.
         bool gliding = false;
+        // 구름 높이에 있지만 구름 사이의 맑은 곳이다.
+        bool clearAir = false;
         // 이함 장면이면 그 구간의 시각(초), 아니면 음수다.
         double launchSeconds = -1.0;
         // 링 코스면 그 구간의 시각(초), 아니면 음수다.

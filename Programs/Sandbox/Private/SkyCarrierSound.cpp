@@ -1,6 +1,7 @@
 #include "SkyCarrierSound.h"
 
 #include "SkyCarrierCourse.h"
+#include "SkyCarrierGlide.h"
 #include "SkyCarrierRadio.h"
 #include "SkyCarrierRig.h"
 #include "SkyCarrierSortie.h"
@@ -200,7 +201,6 @@ SkyCarrierSound::Hearing SkyCarrierSound::Listen() noexcept {
     Hearing hearing;
     // 듣는 자리는 엔진이 같은 시점으로 넣는다(PlayerListenerSubsystem).
     (void)FindLocalView(GetWorld(), hearing.view);
-    hearing.cloud = CloudAt(hearing.view.camera.location.z);
     const double seconds = SkyCarrierTourSecondsIn(GetWorld(), tour_);
     hearing.radio = SkyCarrierRadioTalkAt(seconds);
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
@@ -213,6 +213,10 @@ SkyCarrierSound::Hearing SkyCarrierSound::Listen() noexcept {
         hearing.tunnelSeconds = leg == SkyCarrierSortieLeg::Tunnel ? legSeconds : -1.0;
     }
 
+    // 활공의 마지막 컷은 뭉게구름 사이의 맑은 곳을 난다. 높이로만 보면 구름 속이다.
+    hearing.clearAir =
+        hearing.gliding && SkyCarrierGlideCutAt(legSeconds) + 1 == SkyCarrierGlideCutCount;
+    hearing.cloud = hearing.clearAir ? 0.0 : CloudAt(hearing.view.camera.location.z);
     return hearing;
 }
 
@@ -254,7 +258,8 @@ void SkyCarrierSound::UpdateEmitter(const Hearing& hearing, double deltaSeconds,
     }
 
     emitter.distance = distance;
-    const double cloud = rocks::math::Max(hearing.cloud, CloudAt(location.z));
+    const double cloud =
+        hearing.clearAir ? 0.0 : rocks::math::Max(hearing.cloud, CloudAt(location.z));
     double volume =
         source.volume * (1.0 - CloudLoss * cloud) * (1.0 - EngineRadioDuck * hearing.radio);
     double cutoff = MixFrequency(OpenCutoff, CloudCutoff, cloud);

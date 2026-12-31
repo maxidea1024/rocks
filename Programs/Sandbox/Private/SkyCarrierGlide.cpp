@@ -1,7 +1,5 @@
 #include "SkyCarrierGlide.h"
 
-#include "SkyCarrierGlidePath.h"
-
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 
@@ -9,52 +7,34 @@ namespace sandbox {
 
 namespace {
 
-// 물가 컷이다. 카메라가 땅에 서 있어 자리가 골짜기 좌표다.
-constexpr rocks::uint32 ShoreCut = 2;
-
 // 기울기는 이 시간(초) 앞뒤의 가속을 섞고 중력을 이 배로 셈해 정한다. 무거운 기체가 굽이보다 먼저
 // 천천히 눕는다.
 constexpr double BankSpread = 1.2;
 constexpr double BankWeight = 1.25;
 
-static_assert(sizeof(SkyCarrierGlideAims) / sizeof(SkyCarrierGlideAims[0]) ==
-              SkyCarrierGlideCutCount);
-static_assert(sizeof(SkyCarrierGlideCutBars) / sizeof(SkyCarrierGlideCutBars[0]) ==
-              SkyCarrierGlideCutCount);
-static_assert(sizeof(SkyCarrierGlideFieldsOfView) / sizeof(SkyCarrierGlideFieldsOfView[0]) ==
-              SkyCarrierGlideCutCount);
-
-// cut에서 seconds 뒤의 강습기 자리다(골짜기 cm).
-SkyCarrierSample PathAt(rocks::uint32 cut, double seconds) noexcept {
-    switch (cut) {
-    case 0:
-        return SkyCarrierAlong(SkyCarrierGlideCloudPath, seconds);
-    case 1:
-        return SkyCarrierAlong(SkyCarrierGlideRidgePath, seconds);
-    case ShoreCut:
-        return SkyCarrierAlong(SkyCarrierGlideShorePath, seconds);
-    case 3:
-        return SkyCarrierAlong(SkyCarrierGlideLakePath, seconds);
-    default:
-        return SkyCarrierAlong(SkyCarrierGlideClimbPath, seconds);
+// 조절점의 수가 컷의 길이를 덮는지 본다. 모자라면 컷의 끝에서 기체가 멈춘다.
+constexpr bool CoversEveryCut() noexcept {
+    for (const SkyCarrierGlideCut& cut : SkyCarrierGlideCuts) {
+        if (cut.knots.Size() < 4 ||
+            static_cast<double>(cut.knots.Size() - 3) * SkyCarrierKnotSeconds < cut.seconds) {
+            return false;
+        }
     }
+
+    return true;
 }
 
-// cut에서 seconds 뒤의 카메라 조절점이다(cm). 물가 컷은 골짜기 좌표이고 나머지는 강습기에서 본 (앞,
-// 오른쪽, 위)다.
-rocks::Vec3d CameraAt(rocks::uint32 cut, double seconds) noexcept {
-    switch (cut) {
-    case 0:
-        return SkyCarrierAlong(SkyCarrierGlideCloudCamera, seconds).location;
-    case 1:
-        return SkyCarrierAlong(SkyCarrierGlideRidgeCamera, seconds).location;
-    case ShoreCut:
-        return SkyCarrierAlong(SkyCarrierGlideShoreCamera, seconds).location;
-    case 3:
-        return SkyCarrierAlong(SkyCarrierGlideLakeCamera, seconds).location;
-    default:
-        return SkyCarrierAlong(SkyCarrierGlideClimbCamera, seconds).location;
-    }
+static_assert(CoversEveryCut());
+
+// cut에서 seconds 뒤의 track(강습기, 카메라, 보는 점 가운데 하나)이다(cm).
+SkyCarrierSample Along(const SkyCarrierGlideCut& cut, SkyCarrierKnot SkyCarrierGlideKnot::* track,
+                       double seconds) noexcept {
+    return SkyCarrierAlongKnots(
+        cut.knots.Size(),
+        [&cut, track](rocks::usize index) noexcept -> const SkyCarrierKnot& {
+            return cut.knots[index].*track;
+        },
+        seconds);
 }
 
 // 땅의 모서리에서 잰 자리를 땅의 가운데에서 잰 자리로 바꾼다(cm).
@@ -86,25 +66,30 @@ rocks::uint32 SkyCarrierGlideCutAt(double seconds) noexcept {
 }
 
 double SkyCarrierGlideCutStart(rocks::uint32 cut) noexcept {
-    return cut < SkyCarrierGlideCutCount ? SkyCarrierGlideCutBars[cut] * SkyCarrierGlideBarSeconds
-                                         : SkyCarrierGlideSeconds;
+    double seconds = 0.0;
+    for (rocks::uint32 index = 0; index < rocks::math::Min(cut, SkyCarrierGlideCutCount); ++index) {
+        seconds += SkyCarrierGlideCuts[index].seconds;
+    }
+
+    return seconds;
 }
 
 SkyCarrierPose SkyCarrierGlidePoseAt(double seconds) noexcept {
-    const rocks::uint32 cut = SkyCarrierGlideCutAt(seconds);
-    const double local = seconds - SkyCarrierGlideCutStart(cut);
+    const rocks::uint32 index = SkyCarrierGlideCutAt(seconds);
+    const SkyCarrierGlideCut& cut = SkyCarrierGlideCuts[index];
+    const double local = seconds - SkyCarrierGlideCutStart(index);
     rocks::Vec3d load;
     double total = 0.0;
     for (rocks::int32 step = -SkyCarrierBankSamples; step <= SkyCarrierBankSamples; ++step) {
         const double weight = SkyCarrierBankWeight(step);
-        load = load +
-               PathAt(cut, local + BankSpread * step / SkyCarrierBankSamples).acceleration * weight;
+        const double at = local + BankSpread * step / SkyCarrierBankSamples;
+        load = load + Along(cut, &SkyCarrierGlideKnot::lifter, at).acceleration * weight;
         total += weight;
     }
 
     load = load * (1.0 / total);
     load.z = BankWeight * SkyCarrierGravity;
-    const SkyCarrierSample sample = PathAt(cut, local);
+    const SkyCarrierSample sample = Along(cut, &SkyCarrierGlideKnot::lifter, local);
     SkyCarrierPose pose;
     pose.location = ToWorld(sample.location);
     pose.rotation = SkyCarrierFacing(SkyCarrierDirection(sample.velocity), load);
@@ -112,20 +97,21 @@ SkyCarrierPose SkyCarrierGlidePoseAt(double seconds) noexcept {
 }
 
 ShowcaseTourPose SkyCarrierGlideCameraAt(double seconds) noexcept {
-    const rocks::uint32 cut = SkyCarrierGlideCutAt(seconds);
-    const double local = seconds - SkyCarrierGlideCutStart(cut);
-    const SkyCarrierSample lifter = PathAt(cut, local);
-    const SkyCarrierKnot& aim = SkyCarrierGlideAims[cut];
-    const rocks::Vec3d place = CameraAt(cut, local);
-    const rocks::Vec3d eye =
-        cut == ShoreCut ? place : lifter.location + FromHeading(lifter.velocity, place);
-    const rocks::Vec3d target =
-        lifter.location +
-        FromHeading(lifter.velocity, rocks::Vec3d(aim.x, aim.y, aim.z) * SkyCarrierCentimeters);
+    const rocks::uint32 index = SkyCarrierGlideCutAt(seconds);
+    const SkyCarrierGlideCut& cut = SkyCarrierGlideCuts[index];
+    const double local = seconds - SkyCarrierGlideCutStart(index);
+    rocks::Vec3d eye = Along(cut, &SkyCarrierGlideKnot::camera, local).location;
+    rocks::Vec3d target = Along(cut, &SkyCarrierGlideKnot::aim, local).location;
+    if (cut.frame == SkyCarrierGlideFrame::Lifter) {
+        const SkyCarrierSample lifter = Along(cut, &SkyCarrierGlideKnot::lifter, local);
+        eye = lifter.location + FromHeading(lifter.velocity, eye);
+        target = lifter.location + FromHeading(lifter.velocity, target);
+    }
+
     ShowcaseTourPose camera;
     camera.location = ToWorld(eye);
     camera.rotation = rocks::Rotator<double>::FromDirection(target - eye);
-    camera.fieldOfView = SkyCarrierGlideFieldsOfView[cut];
+    camera.fieldOfView = cut.fieldOfView;
     return camera;
 }
 
