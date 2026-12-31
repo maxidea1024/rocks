@@ -224,7 +224,7 @@ TEST(PlumeStaticSwitch_RecipeCodec) {
           StringView("PlumeSprite|B=1;A=1"), StringView("PlumeSprite|A=2"),
           StringView("PlumeSprite|A=1;a=0"), StringView("PlumeSprite|A=1;"),
           StringView("PlumeSprite|=1"), StringView("PlumeSprite|A=1;A=1"),
-          StringView("Plume\x01|A=1")}) {
+          StringView("Plume\x01|A=1"), StringView("PlumeSprite|\xff=1")}) {
         CHECK(DecodePlumeStaticSwitchRecipe(bad, input, decoded).Error() ==
               ErrorCode::InvalidArgument);
         CHECK(decoded.IsEmpty());
@@ -234,6 +234,12 @@ TEST(PlumeStaticSwitch_RecipeCodec) {
          {StringView(""), StringView("A;B"), StringView("A=B"), StringView("A|B"),
           StringView("A\nB"), StringView("A\x7f"), StringView("\xff")}) {
         CHECK(!PlumeStaticSwitchNameValid(name));
+        // String은 잘못된 UTF-8을 담지 못하므로 그런 이름은 값 목록에 넣을 수 없다(위 디코드가
+        // 거부).
+        if (!name.IsValidUtf8()) {
+            continue;
+        }
+
         Array<PlumeStaticSwitchValue> one(allocator);
         SwitchValue(one, name, true);
         CHECK(PlumeCanonicalizeStaticSwitches(one).Error() == ErrorCode::InvalidArgument);
