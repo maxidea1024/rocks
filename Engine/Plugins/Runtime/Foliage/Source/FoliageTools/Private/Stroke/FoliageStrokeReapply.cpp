@@ -416,7 +416,7 @@ FoliageStroke::State::ReapplyTo(const FoliagePaintType& type, const FoliageInsta
     }
 
     // 바로 고쳐, 뒤의 식생이 새 자리를 보고 radius를 정하게 한다.
-    auto set = edits.Set(key.cell, key.block, after);
+    auto set = edits.Set(key.cell, key.block, Span<const FoliageInstance>(&after, 1));
     return set ? Out::Success(ReapplyVerdict::Changed) : Out::Failure(set.Error());
 }
 

@@ -71,6 +71,10 @@ Result<void> FoliageCellComponent::OnRegister() noexcept {
     if (!actors_.IsEmpty()) {
         MarkActorsChanged();
     }
+
+    if (!bases_.IsEmpty()) {
+        MarkBasesChanged();
+    }
 #endif
 
     if (auto registered = SceneComponent::OnRegister(); !registered) {
@@ -263,27 +267,30 @@ Result<uint32> FoliageCellComponent::FindOrAddBase(const FoliageBaseRef& base) n
     }
 
     FoliageBaseRef copy(bases_.GetAllocator());
-    if (auto assigned = copy.component.subPath.TryAssign(base.component.subPath.View());
-        !assigned) {
-        return Out::Failure(assigned.Error());
+    if (auto copied = base.CopyTo(copy); !copied) {
+        return Out::Failure(copied.Error());
     }
 
-    copy.component.entity = base.component.entity;
-    copy.worldTransform = base.worldTransform;
     if (auto pushed = bases_.TryPushBack(Move(copy)); !pushed) {
         return Out::Failure(pushed.Error());
     }
 
+    MarkBasesChanged();
     return Out::Success(static_cast<uint32>(bases_.Size() - 1));
 }
 
-Result<void> FoliageCellComponent::SetBaseTransform(uint32 base,
-                                                    const Transform& worldTransform) noexcept {
+Result<void> FoliageCellComponent::SetBase(uint32 base, const FoliageBaseRef& value) noexcept {
     if (base >= bases_.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    bases_[base].worldTransform = worldTransform;
+    FoliageBaseRef copy(bases_.GetAllocator());
+    if (auto copied = value.CopyTo(copy); !copied) {
+        return copied;
+    }
+
+    bases_[base] = Move(copy);
+    MarkBasesChanged();
     return Result<void>::Success();
 }
 
@@ -497,6 +504,10 @@ void FoliageCellComponent::MarkActorsChanged() noexcept {
     actorsRevision_ = lastFoliageRevision.FetchAdd<platform::MemoryOrder::Relaxed>(1) + 1;
 }
 
+void FoliageCellComponent::MarkBasesChanged() noexcept {
+    basesRevision_ = lastFoliageRevision.FetchAdd<platform::MemoryOrder::Relaxed>(1) + 1;
+}
+
 Guid FoliageCellComponent::FindActor(uint32 block, uint32 id) const noexcept {
     const usize at = LowerActor(block, id);
     return at < actors_.Size() && actors_[at].block == block && actors_[at].id == id
@@ -584,11 +595,10 @@ Result<void> FoliageCellComponent::CopyEditData(FoliageCellEditData& out) const 
 
         for (const FoliageBaseRef& base : bases_) {
             FoliageBaseRef row(FoliageAllocator());
-            if (auto copied = CopyEntityId(base.component, row.component); !copied) {
+            if (auto copied = base.CopyTo(row); !copied) {
                 return copied;
             }
 
-            row.worldTransform = base.worldTransform;
             if (auto pushed = data.bases.TryPushBack(Move(row)); !pushed) {
                 return pushed;
             }
@@ -647,6 +657,10 @@ Result<void> FoliageCellComponent::SwapEditData(FoliageCellEditData& data) noexc
 
     if (!actors_.IsEmpty() || !data.actors.IsEmpty()) {
         MarkActorsChanged();
+    }
+
+    if (!bases_.IsEmpty() || !data.bases.IsEmpty()) {
+        MarkBasesChanged();
     }
 
     return Result<void>::Success();

@@ -101,9 +101,16 @@ public:
     // 실패.
     Result<uint32> FindOrAddBase(const FoliageBaseRef& base) noexcept;
 
-    // 바닥의 저장된 변환을 바꾼다. 그 바닥의 인스턴스를 새 변환에 맞춰 옮긴 뒤 부른다. 오류: base가
-    // 표 밖 InvalidArgument.
-    Result<void> SetBaseTransform(uint32 base, const Transform& worldTransform) noexcept;
+    // 바닥 base의 줄을 value로 바꾼다. 번호는 그대로다. 바닥이 움직였으면 그 바닥의 인스턴스도 새
+    // 변환에 맞춰 옮긴다. value.component가 비어 있으면 지워진 바닥이다: 그 번호는 다시 쓰지 않고
+    // FoliageCellEditData::RemoveUnused가 뺀다. 오류(그대로다): base가 표 밖 InvalidArgument, 할당
+    // 실패.
+    Result<void> SetBase(uint32 base, const FoliageBaseRef& value) noexcept;
+
+    // 바닥의 표가 바뀔 때마다 커지는 수다. BlockRevision과 같은 규칙이다. 표가 빈 채면 0이다.
+    uint64 BasesRevision() const noexcept {
+        return basesRevision_;
+    }
 
     // 묶음 끝에 인스턴스를 더하고 새 식생 번호를 ids 끝에 차례로 붙인다. instances의 id는 보지
     // 않는다. 오류: block이 표 밖이거나 FoliageInstance::Validate가 거부함 InvalidArgument, 식생
@@ -201,6 +208,7 @@ private:
     usize LowerActor(uint32 block, uint32 id) const noexcept;
 
     void MarkActorsChanged() noexcept;
+    void MarkBasesChanged() noexcept;
 #endif
 
     ROCKS_PROPERTY(Name = "types") Array<SoftObjectRef<FoliageType>> types_;
@@ -216,6 +224,7 @@ private:
     ROCKS_NATIVE() Array<FoliageRemovedInstances> removed_;
     // 저장하지 않는다. 자리는 모든 빌드에 있다.
     ROCKS_NATIVE() uint64 actorsRevision_ = 0;
+    ROCKS_NATIVE() uint64 basesRevision_ = 0;
 };
 
 } // namespace rocks

@@ -206,10 +206,8 @@ void FoliageInstanceEdit::State::Revert() noexcept {
 
 Result<usize> FoliageInstanceEdit::State::FindOrReadCell(ObjectHandle component) noexcept {
     using Out = Result<usize>;
-    for (usize index = cells.Size(); index > 0; --index) {
-        if (cells[index - 1].component == component) {
-            return Out::Success(index - 1);
-        }
+    if (const usize* known = cellNumbers.Find(component)) {
+        return Out::Success(*known);
     }
 
     Cell cell;
@@ -242,7 +240,14 @@ Result<usize> FoliageInstanceEdit::State::FindOrReadCell(ObjectHandle component)
         copied = cells.TryPushBack(rocks::Move(cell));
     }
 
-    return copied ? Out::Success(cells.Size() - 1) : Out::Failure(copied.Error());
+    if (!copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    // 실패하면 이 편집을 시작하지 못하므로 cells에 남은 것은 상관없다.
+    const usize number = cells.Size() - 1;
+    auto added = cellNumbers.Insert(component, number);
+    return added ? Out::Success(number) : Out::Failure(added.Error());
 }
 
 Result<void> FoliageInstanceEdit::State::Collect(Span<const FoliageInstanceKey> wanted) noexcept {
@@ -345,21 +350,46 @@ Result<void> FoliageInstanceEdit::State::Move(const FoliageEditDelta& delta) noe
         (void)values.TryPushBack(moved.Value());
     }
 
-    for (usize index = 0; index < targets.Size(); ++index) {
-        Target& target = targets[index];
-        if (values[index] == target.now) {
-            continue;
-        }
-
-        if (auto set = edits.Set(target.key.cell, target.key.block, values[index]); !set) {
+    for (usize first = 0; first < targets.Size();) {
+        const Group group = GroupAt(first);
+        if (auto set = SetGroup(group, values.View()); !set) {
             return set;
         }
 
-        target.now = values[index];
+        first = group.last;
     }
 
     isChanged = hasRemoved || !unit.IsIdentity();
     return Out::Success();
+}
+
+Result<void> FoliageInstanceEdit::State::SetGroup(const Group& group,
+                                                  Span<const FoliageInstance> values) noexcept {
+    Array<FoliageInstance> changed(FoliageAllocator());
+    if (auto reserved = changed.TryReserve(group.last - group.first); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = group.first; index < group.last; ++index) {
+        if (!(values[index] == targets[index].now)) {
+            (void)changed.TryPushBack(values[index]);
+        }
+    }
+
+    if (changed.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const FoliageInstanceKey& key = targets[group.first].key;
+    if (auto set = edits.Set(key.cell, key.block, changed.View()); !set) {
+        return set;
+    }
+
+    for (usize index = group.first; index < group.last; ++index) {
+        targets[index].now = values[index];
+    }
+
+    return Result<void>::Success();
 }
 
 TypeId FoliageInstanceEdit::State::ActorClassOf(const Group& group) noexcept {

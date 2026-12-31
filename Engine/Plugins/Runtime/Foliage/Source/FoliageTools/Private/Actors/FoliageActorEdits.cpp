@@ -6,6 +6,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Cells/FoliageCellAccess.h"
+#include "../Cells/FoliageCellTable.h"
 #include "../Stroke/FoliageCommit.h"
 #include "../Surface/FoliageBaseNumber.h"
 #include "../Surface/FoliageGroundSegment.h"
@@ -62,7 +63,8 @@ Result<FoliageBlockChange> CopyFoliageChange(const FoliageBlockChange& change) n
 // 명령 하나가 칸을 고치는 동안 되돌릴 값을 쥔다. 끝내지 않고 사라지면 모두 되돌린다.
 class FoliageActorEdit {
 public:
-    FoliageActorEdit(World& world, FoliageChangeSink& sink) noexcept : world_(world), sink_(sink) {
+    FoliageActorEdit(World& world, FoliageChangeSink& sink) noexcept
+        : world_(world), sink_(sink), table_(world) {
     }
 
     FoliageActorEdit(const FoliageActorEdit&) = delete;
@@ -118,11 +120,14 @@ public:
             return Result<ObjectHandle>::Failure(reserved.Error());
         }
 
-        auto actor = FindFoliageCell(world_, key);
+        auto actor = table_.Find(key);
         if (actor && actor.Value().IsNull()) {
             actor = sink_.SpawnCell(world_, key);
             if (actor) {
                 (void)cells_.TryPushBack(actor.Value());
+                if (auto added = table_.Add(key, actor.Value()); !added) {
+                    return Result<ObjectHandle>::Failure(added.Error());
+                }
             }
         }
 
@@ -152,6 +157,7 @@ private:
     World& world_;
     FoliageChangeSink& sink_;
     FoliageCommit commit_;
+    FoliageCellTable table_;
     Array<FoliageBlockChange> undo_{FoliageAllocator()};
     // sink가 새로 만든 칸 Actor다.
     Array<ObjectHandle> cells_{FoliageAllocator()};

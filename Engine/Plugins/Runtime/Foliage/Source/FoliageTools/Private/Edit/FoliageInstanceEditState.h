@@ -4,10 +4,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Cells/FoliageCellTable.h"
 #include "../Stroke/FoliageStrokeEdits.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Transform.h>
@@ -68,7 +70,8 @@ struct FoliageInstanceEdit::State {
     };
 
     State(World& ownerWorld, FoliageChangeSink& changeSink) noexcept
-        : world(ownerWorld), sink(changeSink), search(ownerWorld), edits(ownerWorld, search) {
+        : world(ownerWorld), sink(changeSink), search(ownerWorld), edits(ownerWorld, search),
+          cellTable(ownerWorld) {
     }
 
     // keys를 읽어 targets를 칸, 묶음, 식생 번호의 차례로 채운다.
@@ -79,6 +82,8 @@ struct FoliageInstanceEdit::State {
     Group GroupAt(usize first) const noexcept;
 
     Result<void> Move(const FoliageEditDelta& delta) noexcept;
+    // group의 식생을 values의 값으로 바꾼다. values는 targets의 차례다.
+    Result<void> SetGroup(const Group& group, Span<const FoliageInstance> values) noexcept;
     Result<void> Duplicate() noexcept;
     // 묶음의 식생이 놓은 Actor의 클래스다. 하나도 없으면 0이다.
     TypeId ActorClassOf(const Group& group) noexcept;
@@ -102,7 +107,11 @@ struct FoliageInstanceEdit::State {
     // 기록기가 바꾼 것을 알릴 곳이다. 여기서 찾지는 않는다.
     FoliageInstanceSearch search;
     FoliageStrokeEdits edits;
+    // 칸을 넘을 때 새 칸을 찾는다.
+    FoliageCellTable cellTable;
     Array<Cell> cells{FoliageAllocator()};
+    // 칸 컴포넌트로 cells의 번호를 찾는다. 이미 없는 칸은 들지 않는다.
+    HashMap<ObjectHandle, usize> cellNumbers{FoliageAllocator()};
     Array<Target> targets{FoliageAllocator()};
     // targets의 original과 key다. 붙일 면을 찾을 때 뺀다.
     HashSet<FoliageInstanceKey> keys{FoliageAllocator()};

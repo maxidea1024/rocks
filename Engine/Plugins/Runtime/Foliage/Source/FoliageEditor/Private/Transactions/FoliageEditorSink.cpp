@@ -123,13 +123,13 @@ void FoliageEditorSink::Discard(World&, Span<const ObjectHandle>) noexcept {
     isDiscarded_ = true;
 }
 
-Result<void> FoliageEditorSink::Prepare(World& world,
-                                        Array<FoliageBlockChange>&& changes) noexcept {
+Result<void> FoliageEditorSink::Prepare(World& world, Array<FoliageBlockChange>&& changes,
+                                        Array<FoliageBaseChange>&& bases) noexcept {
     if (auto recording = CheckRecording(); !recording) {
         return recording;
     }
 
-    auto made = FoliageChangeStep::Make(world, Move(changes));
+    auto made = FoliageChangeStep::Make(world, Move(changes), Move(bases));
     if (!made) {
         return Result<void>::Failure(made.Error());
     }

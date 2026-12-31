@@ -67,7 +67,8 @@ public:
     Result<ObjectHandle> SpawnCell(World& world, const FoliageCellKey& key) noexcept override;
     // actors를 지우지 않는다. 만들 때 기록했으므로 End의 취소가 지운다.
     void Discard(World& world, Span<const ObjectHandle> actors) noexcept override;
-    Result<void> Prepare(World& world, Array<FoliageBlockChange>&& changes) noexcept override;
+    Result<void> Prepare(World& world, Array<FoliageBlockChange>&& changes,
+                         Array<FoliageBaseChange>&& bases) noexcept override;
     Result<void> SpawnActors(World& world, Span<const FoliageActorSpawn> spawns) noexcept override;
     Result<void> DestroyActors(World& world, Span<const ObjectHandle> actors) noexcept override;
     void Record(World& world) noexcept override;

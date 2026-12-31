@@ -141,13 +141,20 @@ TEST(Foliage_CellTypesAndBasesAreShared) {
     rock.worldTransform.scale = Vec3d(1.0, 1.0, 2.0);
     CHECK(rig.cell.FindOrAddBase(rock).Value() == 2);
     // 옛 식생을 맞춘 뒤에는 앞의 번호를 준다.
-    REQUIRE(rig.cell.SetBaseTransform(0, rock.worldTransform));
+    const uint64 before = rig.cell.BasesRevision();
+    REQUIRE(rig.cell.SetBase(0, rock));
+    CHECK(rig.cell.BasesRevision() > before);
     CHECK(rig.cell.Bases()[0].worldTransform.translation == Vec3d(5.0, 0.0, 0.0));
     CHECK(rig.cell.FindOrAddBase(rock).Value() == 0);
     CHECK(rig.cell.FindOrAddBase(BaseRef(rig.allocator, 1, "other")).Value() == 3);
     CHECK(rig.cell.FindOrAddBase(FoliageBaseRef(rig.allocator)).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(!rig.cell.SetBaseTransform(4, Transform{}));
+    CHECK(!rig.cell.SetBase(4, rock));
+
+    // 비운 줄은 자리를 지키고 다시 쓰이지 않는다.
+    REQUIRE(rig.cell.SetBase(3, FoliageBaseRef(rig.allocator)));
+    CHECK(rig.cell.Bases().Size() == 4 && rig.cell.Bases()[3].component.IsNull());
+    CHECK(rig.cell.FindOrAddBase(BaseRef(rig.allocator, 1, "other")).Value() == 4);
 }
 
 TEST(Foliage_CellNeverReusesInstanceIds) {

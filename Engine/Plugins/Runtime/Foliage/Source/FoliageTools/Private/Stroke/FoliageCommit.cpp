@@ -81,6 +81,8 @@ Result<void> DropMovedFoliageActors(FoliageCommit& commit) noexcept {
 
 Result<void> AddFoliageActors(World& world, const FoliageBlockChange& change, TypeId type,
                               FoliageCommit& out) noexcept {
+    // 앞의 묶음이 더한 것은 다시 보지 않는다.
+    const usize firstSpawn = out.spawns.Size();
     ObjectHandle owner;
     Transform place;
     auto read = world.With<FoliageCellComponent>(
@@ -121,8 +123,8 @@ Result<void> AddFoliageActors(World& world, const FoliageBlockChange& change, Ty
         return Result<void>::Failure(level.Error());
     }
 
-    for (FoliageActorSpawn& spawn : out.spawns) {
-        spawn.params.level = spawn.cell == owner ? level.Value() : spawn.params.level;
+    for (usize index = firstSpawn; index < out.spawns.Size(); ++index) {
+        out.spawns[index].params.level = level.Value();
     }
 
     usize next = 0;
@@ -181,7 +183,7 @@ Result<void> CommitFoliage(World& world, FoliageChangeSink& sink, FoliageCommit&
         (void)destroyed.TryPushBack(removal.actor);
     }
 
-    if (auto prepared = sink.Prepare(world, Move(commit.changes)); !prepared) {
+    if (auto prepared = sink.Prepare(world, Move(commit.changes), Move(commit.bases)); !prepared) {
         return prepared;
     }
 

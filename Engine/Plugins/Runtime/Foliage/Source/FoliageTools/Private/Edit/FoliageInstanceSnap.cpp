@@ -147,7 +147,9 @@ Result<bool> FoliageInstanceEdit::State::SnapOne(const FoliagePaintType& type,
         AlignFoliageToNormal(type.Rules(), cell.place, normal.Value(), after);
     }
 
-    if (auto set = edits.Set(target.key.cell, target.key.block, after); !set) {
+    if (auto set =
+            edits.Set(target.key.cell, target.key.block, Span<const FoliageInstance>(&after, 1));
+        !set) {
         return Out::Failure(set.Error());
     }
 

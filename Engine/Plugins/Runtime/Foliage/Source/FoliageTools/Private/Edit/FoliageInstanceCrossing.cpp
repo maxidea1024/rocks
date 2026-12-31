@@ -84,11 +84,14 @@ Result<ObjectHandle> FoliageInstanceEdit::State::CellBeside(const Cell& from,
     key.gridSize = from.gridSize;
     key.runtimeGrid = from.runtimeGrid;
     key.worldLayers = from.worldLayers.View();
-    auto actor = FindFoliageCell(world, key);
+    auto actor = cellTable.Find(key);
     if (actor && actor.Value().IsNull()) {
         actor = sink.SpawnCell(world, key);
         if (actor) {
             (void)spawnedCells.TryPushBack(actor.Value());
+            if (auto added = cellTable.Add(key, actor.Value()); !added) {
+                return Result<ObjectHandle>::Failure(added.Error());
+            }
         }
     }
 
