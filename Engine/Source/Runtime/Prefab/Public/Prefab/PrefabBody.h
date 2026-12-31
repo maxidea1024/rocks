@@ -155,12 +155,14 @@ ROCKS_PREFAB_API Guid PrefabSubobjectNodeGuid(const Guid& owner, const Guid& sub
 // weak가 아님·되읽기 다름) InvalidArgument·PrefabExternalReference, 대상 경로 길이가
 // MaxPrefabNestingDepth 초과 CapacityExceeded·PrefabDepthExceeded, 행 수가 MaxPrefabCrossReferences
 // 초과 CapacityExceeded·PrefabCrossReferenceLimit.
-ROCKS_PREFAB_API Result<void>
-EncodePrefabBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
-                 const ObjectAccessContext& access, Span<const ObjectHandle> roots,
-                 const PrefabNodeGuids& guids, PrefabBodyEncodeResult& out,
-                 AssetDiagnostic* failure = nullptr, WorldBodyRewrite rewrite = {},
-                 const PrefabNestedTargets* nested = nullptr) noexcept;
+//
+// packStructArrays: WorldBodyEncodeOptions::packStructArrays다. 저장된 본문과 견줄 때만 끈다(새로
+// 저장할 본문은 늘 켠다).
+ROCKS_PREFAB_API Result<void> EncodePrefabBody(
+    Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+    const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
+    PrefabBodyEncodeResult& out, AssetDiagnostic* failure = nullptr, WorldBodyRewrite rewrite = {},
+    const PrefabNestedTargets* nested = nullptr, bool packStructArrays = true) noexcept;
 
 // ComputePrefabNormalizedRevision의 결과다.
 struct PrefabNormalizedRevision {
@@ -200,12 +202,29 @@ struct PrefabNormalizedRevision {
 // PrefabSelfReference로 바꾼다(self가 표에 없으면 그 행을 더한다). duplicate.textCopy와
 // duplicate.textIds는 인코딩에 그대로 넘긴다(16.34.2절 D10 — 에셋 문구 id를 사본 id에서 파생,
 // 제자리 재발급은 textCopy가 self이고 textIds가 고른 옛 id — Localization 07.03 LZ5c3e2b1b2).
+//
+// packStructArrays: 저장된 contentRevision과 견줄 때 저장된 본문이 묶음 전 형식이면 끈다(Docs/
+// Design/PackedStructArray.ko.md 6.2절 — PrefabBodyPacksArrays가 답한다). 새로 저장할 revision은
+// 늘 켠다.
 ROCKS_PREFAB_API Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
     Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
     const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
     AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo,
     const PrefabCompositionView& composition, AssetDiagnostic* failure = nullptr,
-    const PrefabNestedTargets* nested = nullptr, WorldBodyRewrite duplicate = {}) noexcept;
+    const PrefabNestedTargets* nested = nullptr, WorldBodyRewrite duplicate = {},
+    bool packStructArrays = true) noexcept;
+
+// 저장된 본문 body를 같은 byte로 다시 인코딩하려면 숫자 struct 배열을 묶어야 하는지다(그래프
+// 형식 버전이 PackedObjectGraphFormatVersion 이상). 거짓이면 묶음 전에 저장했거나 묶을 배열이
+// 없는 본문이고, 어느 쪽이든 묶지 않으면 같은 byte다. 어느 스레드에서나 부른다.
+//
+// 사용 예(복제가 원본 revision을 확인할 때):
+//   auto packs = PrefabBodyPacksArrays(body);
+//   if (!packs) { return Result<void>::Failure(packs.Error()); }
+//   auto normalized = ComputePrefabNormalizedRevision(..., nestedTargets, {}, packs.Value());
+//
+// 오류: ReadGraphFormatVersion의 오류.
+ROCKS_PREFAB_API Result<bool> PrefabBodyPacksArrays(Span<const uint8> body) noexcept;
 
 // nodeInfo가 body NodeTable과 맞는지 본다(registry 없이 — ReadGraphNodeTable). 종류 0 노드의
 // NodeGuid는 registry 없이 대조할 수 없다(Actor 행을 맞바꿔도 통과 — 본문 Actor entityGuid 대조는

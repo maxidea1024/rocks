@@ -1956,6 +1956,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::points",
+      "id": "36ec838aa54c4cea948317daeb7180cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabOverrideActor::ratios",
       "id": "bc81fed5d2b24cbbb10a95f4abc82b71",
       "aliases": [],

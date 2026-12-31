@@ -309,6 +309,11 @@ Result<void> ReissuePrefabTexts(const AssetTypeHookContext& context, Span<const 
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    auto packed = PrefabBodyPacksArrays(bytes.Value());
+    if (!packed) {
+        return ReissueFailed(self, "reading the body format", packed.Error());
+    }
+
     const WorldBodyRewrite rewrite{{}, self, chosen};
     PrefabBodyEncodeResult encoded(allocator);
     usize rewritten = 0;
@@ -369,9 +374,10 @@ Result<void> ReissuePrefabTexts(const AssetTypeHookContext& context, Span<const 
                     const PrefabNestedTargets* nestedTargets =
                         made.nested.IsEmpty() ? nullptr : &trusted;
                     step = "checking the content revision";
+                    // 묶음 전에 저장한 본문은 묶지 않고 인코딩해야 저장된 revision과 같다.
                     auto normalized = ComputePrefabNormalizedRevision(
                         allocator, temporary, context.types, access, roots.View(), lookup, self,
-                        info.View(), composition, nullptr, nestedTargets);
+                        info.View(), composition, nullptr, nestedTargets, {}, packed.Value());
                     if (!normalized) {
                         error = normalized.Error();
                     } else if (!(normalized.Value().contentRevision == revision)) {

@@ -260,6 +260,7 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
                                                                     : GraphExternalPolicy::Admit;
     graph.weakExternals = options.weakExternals;
     graph.writeNodeTable = true;
+    graph.packStructArrays = options.packStructArrays;
     graph.baseline = cooked ? GraphBaseline::Cooked : GraphBaseline::Editor;
     graph.policy.rejectMissingRequired = true;
     graph.unsaveable = options.unsaveable;

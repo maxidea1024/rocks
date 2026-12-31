@@ -3,9 +3,30 @@
 #include <Object/StructFieldCodec.h>
 #include <Serialization/PackedRecordsReader.h>
 
-// 묶음 배열(WireType::PackedRecords) 읽기의 타입 무관 본문이다(Docs/Design/
-// PackedStructArray.ko.md 4.2–4.4절). struct 원소 배열 codec(Object/ArrayFieldCodec.h)만 부른다.
+// 묶음 배열(WireType::PackedRecords) 쓰기와 읽기의 타입 무관 본문이다(Docs/Design/
+// PackedStructArray.ko.md 4장). struct 원소 배열 codec(Object/ArrayFieldCodec.h)만 부른다.
 namespace rocks::detail {
+
+// 지금 위치(Packed를 지정한 struct 원소 배열 필드)의 원소 count개를 묶음 하나로 out에 쓴다. first는
+// 첫 원소이고 원소는 stride byte마다 붙어 있다. 이 저장이 원소 struct의 멤버를 하나라도 빼면(포함
+// 필터) 아무것도 쓰지 않고 거짓을 돌려주며, 호출자가 RecordList로 쓴다. 값 검사와 진단 경로는
+// 원소를 Record로 쓸 때와 같다. 필드 누계에는 구성 노드 수를 한 번, 원소 누계에는 count를 더한다.
+//
+// 오류: 원소 0개 InvalidArgument, 한도 초과 CapacityExceeded, 할당 실패 OutOfMemory와 멤버 쓰기의
+// 오류다. 실패하면 out의 내용은 정해지지 않는다.
+//
+// 사용 예:
+//   auto packed = EncodePackedArray(array.Data(), array.Size(), sizeof(S), out, context);
+//   if (!packed) {
+//       return Result<uint32>::Failure(packed.Error());
+//   }
+//
+//   if (packed.Value()) {
+//       return Result<uint32>::Success(static_cast<uint32>(WireType::PackedRecords));
+//   }
+ROCKS_OBJECTRUNTIME_API Result<bool> EncodePackedArray(const void* first, usize count, usize stride,
+                                                       ArchiveWriter& out,
+                                                       FieldEncodeContext& context) noexcept;
 
 // 값을 채울 배열 하나다. 검증만 할 때는 쓰지 않는다.
 struct PackedArrayTarget {

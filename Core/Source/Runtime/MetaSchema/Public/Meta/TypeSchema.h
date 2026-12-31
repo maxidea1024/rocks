@@ -137,7 +137,12 @@ enum class FieldFlags : uint32 {
     // 셀이면 Entity ID 행으로 저장해 상주할 때마다 채운다. 스크립트 클래스 등록이 Sparks `T?`·
     // `Array<T>` 객체 필드에 단다 — C++ 필드에는 지정자가 없다(셀 사이 참조는 SoftEntityId로
     // 적는다). weak 참조나 그 배열에만 올 수 있고 안쪽으로 전파하지 않는다.
-    LooseReference = 262144
+    LooseReference = 262144,
+    // 숫자 struct 배열을 그래프에 묶음 하나로 저장하는 마커다(ROCKS_PROPERTY(Packed) — Docs/Design/
+    // PackedStructArray.ko.md 2.2절, UE TArray::BulkSerialize). 원소 struct의 잎이 모두 숫자인
+    // `Array<S>` 필드에만 올 수 있고(MetaCompiler·등록 InvalidArgument) 안쪽으로 전파하지 않는다.
+    // 읽기는 이 마커를 보지 않는다.
+    Packed = 524288
 };
 
 constexpr bool HasFlag(uint32 flags, TypeFlags flag) noexcept {

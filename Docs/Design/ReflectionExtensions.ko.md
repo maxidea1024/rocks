@@ -646,6 +646,7 @@ A5 `Downscale` 플랫폼별 값(AS 451행 계약):
 | `SaveGame` | 64 | 세이브게임 저장은 이 플래그가 있는 필드·멤버만 쓴다 | 세이브게임 계층(후속) |
 | `TextExportTransient` | 128 | 복사 텍스트에서 뺀다 | ReflectionText Copy |
 | `TextMapMergeByKey` | 256 | JSON import가 그 Map을 키별로 병합한다(옵션 Replace여도 — Map 필드만, 아니면 RMC2202) | ReflectionText ImportJson |
+| `Packed` | 524288 | 숫자 struct 배열을 객체 그래프에 묶어 저장한다([PackedStructArray](PackedStructArray.ko.md)). 전파하지 않는다 | 그래프 저장 |
 
 - **복제 저장**: 복제 호출자가 `excludedFlags`를 정한다. 에셋 복제 = DuplicateTransient | NonTryoutDuplicateTransient, Tryout 복제 = DuplicateTransient. 복제본 로드는 정책 없이 읽는다(빠진 필드 = 기준). decode 정책은 지금 제외 필드가 Record에 있으면 거부한다. prefab은 원형 본문에 이 필드를 보존하고 spawn 복원이 건너뛰어야 하므로, PF2가 decode 정책 칸 `skippedFlags`(있으면 건너뛰고 생성자 값을 유지, Required 검사에서도 뺌)를 더한다([Prefab](Prefab/03-ArchetypeSpawnOverride.ko.md) 3.3절 7항, D20 — 2026-11-28). 전부 저장(RCM 65행)의 override 집합 기록에서도 이 필드들의 경로를 뺀다.
 - **포함 필터** `includeFlags`(`FieldEncodePolicy`·`FieldDecodePolicy`, 0이면 끔): 0이 아니면 **필드·struct 멤버마다 자기 플래그**에 이 비트가 없으면 쓰지 않는다(UE처럼 멤버마다 표시 — 사용자 결정 U5, PR:1051-1055와 UT:543). SaveGame struct 필드의 멤버도 각각 SaveGame이어야 쓰인다. 배열 원소·Map 값·Optional 내부·InstancedStruct 내용의 struct 멤버에도 같은 규칙을 쓴다.
@@ -1152,6 +1153,7 @@ public:
 | RMC2209(새) | MetaCompiler | Deprecated가 아닌 타입의 필드가 Deprecated 클래스를 가리킴 |
 | RMC2213(새, 2026-12-04 LP1) | MetaCompiler | `SoftObjectRef<T>`(컨테이너 원소·Map 값·Soft Map 키 포함)의 T가 WorldOnly 클래스(상속 포함) — World 객체 참조는 `SoftEntityId`([LevelPackage](LevelPackage/04-CookDuplicateReferences.ko.md) 4.3절) |
 | RMC2214(새, 2026-12-19 StateTree SR2b1) | MetaCompiler | binding 용도 지정자 조합 위반: `BindInput`·`BindOutput`·`BindContext` 중 둘 이상, `BindOptional`이 `BindInput` 없이, EditorOnly 필드의 binding 지정자([StateTree](StateTree/07-PropertyBinding.ko.md) 7.3절 — 등록 `ValidBindingFieldFlags`와 같은 규칙) |
+| RMC2215(새, 2026-12-31 PA4) | MetaCompiler | `Packed` 조건 위반: struct 원소의 `Array`가 아닌 필드, 원소(중첩 포함)에 숫자·bool·enum이 아닌 멤버, `Transient`·`EditorOnly`·`DuplicateTransient`·`NonTryoutDuplicateTransient` 멤버, 멤버 없는 struct, 구성 노드 4,096개 초과([PackedStructArray](PackedStructArray.ko.md) 2.2절 — 런타임 등록도 같은 규칙) |
 | RMC2301(뜻 변경) | MetaCompiler | struct 상속 규칙 위반: 리플렉션 base 둘 이상, 필드 있는 비리플렉션 base, virtual·non-public base, virtual 함수, Binds 미러가 base이거나 base를 가짐 |
 | RMC2303(확장) | MetaCompiler | 깊이 초과에 InstancedStruct<Base>의 위치 깊이 + Base 깊이를 더한다 |
 | RMC2304(확장) | MetaCompiler | 배열 원소로 쓸 수 없는 형식에 Optional·Map·Set·StaticArray를 더한다 |

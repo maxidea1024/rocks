@@ -116,6 +116,35 @@ TEST(PrefabInPlace_OverriddenUnitKept) {
     CHECK(ScoreOf(scene.Edit(), side) == RevisedScore);
 }
 
+// 묶어 저장하는 배열(Packed)도 값 하나처럼 전파된다: 고치지 않은 인스턴스는 새 원형 값을 받고,
+// 고친 인스턴스는 제 값을 지킨다(원형 본문은 묶음, 인스턴스 기록은 태그형 — Docs/Design/
+// PackedStructArray.ko.md 6.2절).
+TEST(PrefabInPlace_PackedArray) {
+    InPlaceScene scene("prefab-in-place-packed");
+    REQUIRE(scene.ready);
+    REQUIRE(SetPoints(scene.Edit(), scene.main, BaseValue));
+    REQUIRE(scene.Resave());
+    auto plain = scene.Place(FirstInstance);
+    auto edited = scene.Place(SecondInstance);
+    REQUIRE((plain && edited));
+    const ObjectHandle plainMain = scene.Node(plain.Value(), scene.mainNode);
+    const ObjectHandle editedMain = scene.Node(edited.Value(), scene.mainNode);
+    REQUIRE((!plainMain.IsNull() && !editedMain.IsNull()));
+    REQUIRE(PointsAre(scene.Edit(), plainMain, BaseValue));
+    REQUIRE(SetPoints(scene.Edit(), editedMain, InstanceValue));
+    REQUIRE(SetPoints(scene.Edit(), scene.main, RevisedValue));
+    REQUIRE(scene.Resave());
+
+    PrefabRebaseResult plainResult(scene.Alloc());
+    REQUIRE(scene.Rebase(plain.Value(), plainResult));
+    CheckInPlace(plainResult, plain.Value());
+    CHECK(PointsAre(scene.Edit(), plainMain, RevisedValue));
+    PrefabRebaseResult editedResult(scene.Alloc());
+    REQUIRE(scene.Rebase(edited.Value(), editedResult));
+    CheckInPlace(editedResult, edited.Value());
+    CHECK(PointsAre(scene.Edit(), editedMain, InstanceValue));
+}
+
 // 원형과 같은 값의 명시 override 단위는 원형이 바뀌어도 새 원형 값으로 바뀌지 않는다(지금 기록이
 // 그 단위를 담는다).
 TEST(PrefabInPlace_ExplicitSameValueKept) {

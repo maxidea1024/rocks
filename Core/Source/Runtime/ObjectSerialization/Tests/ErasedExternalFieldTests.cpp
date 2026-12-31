@@ -1,6 +1,8 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/AssignFixture.generated.h>
 #include <ReflectionTestFixtures/TextFixture.generated.h>
+#include <Base/Endian.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/DetachedPath.h>
 #include <Object/ExternalFieldOps.h>
@@ -1197,6 +1199,22 @@ struct ArrayWorld {
     RuntimeFieldOps fieldOps[2];
 };
 
+// bytes 안 필드 id의 wire tag를 바꾼다(한 번만 나와야 한다). 필드 머리는 Guid 뒤에 tag가 온다.
+bool Retag(Array<uint8>& bytes, Guid id, WireType wire) noexcept {
+    uint8 key[sizeof(uint64) * 2];
+    StoreLittleEndian<uint64>(key, id.high);
+    StoreLittleEndian<uint64>(key + sizeof(uint64), id.low);
+    usize found = 0;
+    for (usize at = 0; at + sizeof(key) + sizeof(uint32) <= bytes.Size(); ++at) {
+        if (platform::MemoryCompare(bytes.Data() + at, key, sizeof(key)) == 0) {
+            StoreLittleEndian<uint32>(bytes.Data() + at + sizeof(key), static_cast<uint32>(wire));
+            ++found;
+        }
+    }
+
+    return found == 1;
+}
+
 PropertyPath IndexPath(PathStep& step, Guid field, uint32 index) noexcept {
     step = PathStep{field, index, PathSelector::Index};
     return PropertyPath{Span<const PathStep>(&step, 1)};
@@ -1204,7 +1222,7 @@ PropertyPath IndexPath(PathStep& step, Guid field, uint32 index) noexcept {
 
 } // namespace
 
-// 형식 지움 배열: 등록 규칙, enum·struct 원소 연산, 그래프 왕복.
+// 형식 지움 배열: 등록 규칙, enum·struct 원소 연산, 그래프 왕복, 묶음 tag 거부.
 TEST(ErasedExternalField_ArrayElements) {
     SystemAllocator allocator;
     {
@@ -1277,6 +1295,18 @@ TEST(ErasedExternalField_ArrayElements) {
                     CHECK(copy->grades.EnumAt(0) == static_cast<int64>(TextQuality::High));
                     CHECK(copy->layers.Size() == 2);
                     CHECK(static_cast<AssignInner*>(copy->layers.StructAt(0))->value == 9);
+                }
+
+                // 형식 지움 배열은 묶음을 읽지 않는다. schema로는 가릴 수 없어 decode가 tag로
+                // 거부한다(Docs/Design/PackedStructArray.ko.md 4.6절).
+                REQUIRE(Retag(bytes.Value(), LayersId, WireType::PackedRecords));
+                for (RetypedFieldPolicy retyped :
+                     {RetypedFieldPolicy::Reject, RetypedFieldPolicy::SkipAndReport}) {
+                    ObjectGraphLoadOptions options;
+                    options.policy.retypedField = retyped;
+                    CHECK(LoadObjectGraph(allocator, registry, world.types, access,
+                                          bytes.Value().View(), options)
+                              .Error() == ErrorCode::TypeMismatch);
                 }
 
                 // 원소 복제(리플렉션 27절): enum 원소는 값, struct 원소는 깊은 사본을 바로 뒤에

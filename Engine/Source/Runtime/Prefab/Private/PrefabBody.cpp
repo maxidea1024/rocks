@@ -741,8 +741,8 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
                              Span<const ObjectHandle> nodes, WorldBodyRewrite rewrite,
                              const PrefabNestedTargets* nested, EncodedNodes& out,
                              AssetDiagnostic* failure, const PrefabOmittedNodes* omitted = nullptr,
-                             const PrefabGraphPeers* peers = nullptr,
-                             StringView profileId = {}) noexcept {
+                             const PrefabGraphPeers* peers = nullptr, StringView profileId = {},
+                             bool packStructArrays = true) noexcept {
     if (nodes.Size() > MaxPrefabNodes) {
         return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabNodeLimit,
                                 ErrorCode::CapacityExceeded);
@@ -792,6 +792,7 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
     options.rewrite = rewrite;
     options.hooks = &hooks;
     options.profileId = profileId;
+    options.packStructArrays = packStructArrays;
     if (auto made = EncodeWorldBody(allocator, objects, types, access, nodes, options, out.encoded);
         !made) {
         if (hooks.OmittedStrong()) {
@@ -891,8 +892,8 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
                                   TypeRegistry& types, const ObjectAccessContext& access,
                                   Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
                                   PrefabBodyEncodeResult& out, AssetDiagnostic* failure,
-                                  WorldBodyRewrite rewrite,
-                                  const PrefabNestedTargets* nested) noexcept {
+                                  WorldBodyRewrite rewrite, const PrefabNestedTargets* nested,
+                                  bool packStructArrays) noexcept {
     Array<PrefabRoot> sorted(allocator);
     if (auto checked = CheckRoots(allocator, objects, types, access, roots, sorted, failure);
         !checked) {
@@ -919,9 +920,9 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
     }
 
     EncodedNodes encoded(allocator);
-    if (auto made =
-            EncodeNodesCore(allocator, objects, types, access, ClassDefaultsConfiguration::Editor,
-                            nodes.View(), rewrite, nested, encoded, failure);
+    if (auto made = EncodeNodesCore(
+            allocator, objects, types, access, ClassDefaultsConfiguration::Editor, nodes.View(),
+            rewrite, nested, encoded, failure, nullptr, nullptr, {}, packStructArrays);
         !made) {
         return made;
     }
@@ -1444,14 +1445,14 @@ Result<void> EncodePrefabBody(Allocator& allocator, ObjectRegistry& objects, Typ
                               const ObjectAccessContext& access, Span<const ObjectHandle> roots,
                               const PrefabNodeGuids& guids, PrefabBodyEncodeResult& out,
                               AssetDiagnostic* failure, WorldBodyRewrite rewrite,
-                              const PrefabNestedTargets* nested) noexcept {
+                              const PrefabNestedTargets* nested, bool packStructArrays) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
 
     ClearEncodeResult(out);
     auto made = EncodePrefabBodyImpl(allocator, objects, types, access, roots, guids, out, failure,
-                                     rewrite, nested);
+                                     rewrite, nested, packStructArrays);
     if (!made) {
         ClearEncodeResult(out);
     }
@@ -1571,12 +1572,21 @@ bool SameNodeInfo(Span<const PrefabNodeInfo> left, Span<const PrefabNodeInfo> ri
 
 } // namespace
 
+Result<bool> PrefabBodyPacksArrays(Span<const uint8> body) noexcept {
+    auto version = ReadGraphFormatVersion(body);
+    if (!version) {
+        return Result<bool>::Failure(version.Error());
+    }
+
+    return Result<bool>::Success(version.Value() >= PackedObjectGraphFormatVersion);
+}
+
 Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
     Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
     const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
     AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo,
     const PrefabCompositionView& composition, AssetDiagnostic* failure,
-    const PrefabNestedTargets* nested, WorldBodyRewrite duplicate) noexcept {
+    const PrefabNestedTargets* nested, WorldBodyRewrite duplicate, bool packStructArrays) noexcept {
     using Out = PrefabNormalizedRevision;
     const Span<const PackageAssetRemap> group = duplicate.table;
     PrefabBodyEncodeResult normalized(allocator);
@@ -1609,9 +1619,10 @@ Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
         rewrite = merged.View();
     }
 
-    if (auto made = EncodePrefabBody(
-            allocator, objects, types, access, roots, guids, normalized, failure,
-            WorldBodyRewrite{rewrite, duplicate.textCopy, duplicate.textIds}, nested);
+    if (auto made =
+            EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized, failure,
+                             WorldBodyRewrite{rewrite, duplicate.textCopy, duplicate.textIds},
+                             nested, packStructArrays);
         !made) {
         return Result<Out>::Failure(made.Error());
     }

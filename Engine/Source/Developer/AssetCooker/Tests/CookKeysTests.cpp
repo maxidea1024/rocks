@@ -2,7 +2,10 @@
 
 #include <AssetCooker/CookKeys.h>
 #include <Core/FileError.h>
+#include <Object/GeneratedFieldCodec.h>
+#include <Object/ModuleRegistration.h>
 #include <Platform/Thread.h>
+#include <ReflectionTestFixtures/AssignFixture.generated.h>
 #include <TestSupport/NFailAllocator.h>
 #include <ContentHashing/ContentHasher.h>
 
@@ -18,7 +21,71 @@ namespace cook_keys_tests_file {
 
 using namespace rocks::cook_test;
 
+// 숫자 struct 배열 하나를 가진 struct다(타입 표 지문의 Packed 시험).
+struct PointTable {
+    explicit PointTable(Allocator& allocator) noexcept : points(allocator) {
+    }
+
+    Array<reflection_fixture::AssignPoint> points;
+};
+
+} // namespace cook_keys_tests_file
+
+namespace rocks {
+
+template <>
+struct GeneratedType<cook_keys_tests_file::PointTable> {
+    static constexpr bool ContainsStrongReference = false;
+    static constexpr bool ContainsReferenceArray = false;
+
+    static constexpr TypeId Id() noexcept {
+        return TypeId{0x436f6f6b4b657954ull, 1};
+    }
+
+    static void Trace(const cook_keys_tests_file::PointTable&, TraceVisitor&) noexcept {
+    }
+};
+
+} // namespace rocks
+
+namespace cook_keys_tests_file {
+
 namespace {
+
+// PointTable과 그 원소 struct를 등록한다. flags는 배열 필드의 FieldFlags다.
+struct PackedTableTypes {
+    PackedTableTypes(TypeRegistry& types, Allocator& allocator, uint32 flags) noexcept
+        : registration(types, allocator) {
+        constexpr Guid PointsId{0x436f6f6b4b657954ull, 2};
+        FieldSchema field;
+        field.id = PointsId;
+        field.flags = flags;
+        field.name = {"points", 6};
+        field.value = {ValueKind::Array, TypeId{}};
+        field.element = {ValueKind::Struct, TypeIdOf<reflection_fixture::AssignPoint>()};
+        field.maxElements = MaxPoints;
+        TypeSchema schema;
+        schema.id = GeneratedType<PointTable>::Id();
+        schema.version = 1;
+        schema.fields = Span<const FieldSchema>(&field, 1);
+        schema.name = {"PointTable", 10};
+        const RuntimeStructFieldOps fieldOps[] = {
+            detail::StructFieldOps<PointTable, &PointTable::points>(PointsId)};
+        RuntimeStructOps ops = MakeRuntimeStructOps<PointTable>();
+        ops.fields = fieldOps;
+        using Point = GeneratedType<reflection_fixture::AssignPoint>;
+        ready = registration.RegisterStructIfAbsent(Point::Schema(), Point::Ops()).IsOk() &&
+                registration.RegisterStructIfAbsent(schema, ops).IsOk();
+    }
+
+    bool Unregister() noexcept {
+        return registration.Unregister().IsOk();
+    }
+
+    static constexpr uint32 MaxPoints = 16;
+    ModuleRegistration registration;
+    bool ready = false;
+};
 
 // 시험 처리기다(정체성·설정 키를 바꿔 가며 쓴다).
 class TestProcessor final : public CookProcessor {
@@ -613,6 +680,36 @@ TEST(CookKeys_ScriptTypesStayOut) {
     CHECK(!(changed.typeTable == base.typeTable));
     CHECK(CookChanged(base, changed, KeyTargets, true));
     REQUIRE(env.types.Unregister(native.Value()));
+}
+
+// Packed 필드(Docs/Design/PackedStructArray.ko.md 3.4절): 버전이 같아도 배열 필드에 Packed를 달면
+// 타입 표 지문과 모든 cook이 바뀌고 build key는 그대로다. 떼면 처음 등록과 같은 지문이다.
+TEST(CookKeys_PackedFieldsEnterTheTypeTable) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    KeyScene scene(env);
+    REQUIRE(scene.ready);
+    PackedTableTypes tagged(env.types, env.allocator, 0);
+    REQUIRE(tagged.ready);
+    CookKeySet before(env.allocator);
+    REQUIRE(Baseline(scene, before));
+    REQUIRE(tagged.Unregister());
+
+    PackedTableTypes packed(env.types, env.allocator, static_cast<uint32>(FieldFlags::Packed));
+    REQUIRE(packed.ready);
+    CookKeySet after(env.allocator);
+    REQUIRE(Baseline(scene, after));
+    CHECK(!(after.typeTable == before.typeTable));
+    CHECK(CookChanged(before, after, KeyTargets, true) &&
+          BuildChanged(before, after, KeyTargets, false));
+    REQUIRE(packed.Unregister());
+
+    PackedTableTypes again(env.types, env.allocator, 0);
+    REQUIRE(again.ready);
+    CookKeySet back(env.allocator);
+    REQUIRE(Baseline(scene, back));
+    CHECK(back.typeTable == before.typeTable);
+    REQUIRE(again.Unregister());
 }
 
 // 미리 구한 타입 표 지문(CookKeyRequest::typeTable — Docs/Design/AssetSystem 22.4.2 2):

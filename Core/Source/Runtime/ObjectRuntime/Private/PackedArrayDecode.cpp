@@ -1,3 +1,4 @@
+#include "PackedArrayLeaf.h"
 #include "PackedArrayMigration.h"
 
 #include <Base/Checked.h>
@@ -9,13 +10,6 @@ namespace {
 
 // 원소 메모리가 입력 전체 byte 한도의 몇 배까지 되어도 되는지다(PackedStructArray.ko.md 4.4절).
 constexpr uint64 MaxPackedInflation = 4;
-
-// 메모리와 wire의 표현이 같아 그대로 복사하는 잎인지다. 값 검사가 없는 종류만이다(bool과 폭이 좁은
-// 정수, enum은 멤버 함수로 읽는다). 대상은 little-endian이다(Base/Endian.h).
-bool IsCopiedLeaf(ValueKind kind) noexcept {
-    return kind == ValueKind::Float32 || kind == ValueKind::Float64 || kind == ValueKind::UInt32 ||
-           kind == ValueKind::UInt64 || kind == ValueKind::Int64;
-}
 
 bool IsReferenceMember(const FieldSchema& member) noexcept {
     return member.value.kind == ValueKind::ObjectReference ||

@@ -478,7 +478,7 @@ private:
     // 컴포넌트 질의 기준 자세를 지금 컴포넌트 자세로 둔다(13.3절 6 — body와 맞춘 때).
     void RecordBodyReferencePose() noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmData", Edit, Category = "Instances",
+    ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmData", Edit, Category = "Instances", Packed,
                    MaxElements = 16777216, Apply = "OnInstanceDataAssigned",
                    DisplayName = "Instances", Help = "Instances of the mesh, in component space.")
     Array<InstancedStaticMeshInstanceData> perInstanceSmData_;

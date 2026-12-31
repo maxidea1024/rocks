@@ -16,10 +16,9 @@ namespace rocks::detail {
 // 플래그가 제외(IsExcluded)인 멤버는 쓰지 않는다. Required 검사 모드는 Required 위치를 품지 않는
 // 멤버(CarriesRequired가 거짓)도 쓰지 않는다 — 출력은 버리므로 형식과 무관하고, 검사와 무관한 기준
 // 값(예: 생성자의 미선언 enum)의 저장 검증이 검사를 실패시키지 않으며 비용·버퍼가 준다. thunk가 쓴
-// wire는 필드 단위
-// FieldWireType으로 다시 확인한다(TypeMismatch). 쓴 TLV 수를 AddFields로 그래프 누계에 더한다.
-// 작업량은 out의 청구로 센다(호출자가 out의 WorkUsed를 청구한다). 실패하면 out의 내용은 정해지지
-// 않는다.
+// wire는 필드 단위 FieldAcceptsWire로 다시 확인한다(TypeMismatch). 쓴 TLV 수를 AddFields로 그래프
+// 누계에 더한다. 작업량은 out의 청구로 센다(호출자가 out의 WorkUsed를 청구한다). 실패하면 out의
+// 내용은 정해지지 않는다.
 inline Result<uint32> EncodeStructRecord(StructView view, const void* value, ArchiveWriter& out,
                                          FieldEncodeContext& context) noexcept {
     if (view.IsEmpty() || !value) {
@@ -80,16 +79,15 @@ inline Result<uint32> EncodeStructRecord(StructView view, const void* value, Arc
             return Result<uint32>::Failure(begun.Error());
         }
 
-        const usize referenceMark = context.ReferenceMark();
+        const FieldEncodeMark mark = context.Mark();
         auto wire = ops.encode(ops, value, out, context);
         if (!wire) {
             return wire;
         }
 
-        // thunk가 스키마 필드의 wire를 썼는지 다시 확인한다(배열은 원소에 따라 ValueArray·
-        // RecordList).
-        auto expected = FieldWireType(member, context.ReferenceWireType());
-        if (!expected || expected.Value() != wire.Value()) {
+        // thunk가 스키마 필드의 wire를 썼는지 다시 확인한다(배열은 원소에 따라 ValueArray,
+        // RecordList나 PackedRecords).
+        if (!FieldAcceptsWire(member, wire.Value(), context.ReferenceWireType())) {
             return Result<uint32>::Failure(ErrorCode::TypeMismatch);
         }
 
@@ -100,7 +98,7 @@ inline Result<uint32> EncodeStructRecord(StructView view, const void* value, Arc
         if (guard.active) {
             const usize payload = record.Value().LastFieldPayloadOffset();
             auto omit = context.OmitCurrent(
-                wire.Value(), out.View().Slice(payload, out.ByteCount() - payload), referenceMark);
+                wire.Value(), out.View().Slice(payload, out.ByteCount() - payload), mark);
             if (!omit) {
                 return Result<uint32>::Failure(omit.Error());
             }

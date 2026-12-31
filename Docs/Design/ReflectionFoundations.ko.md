@@ -451,7 +451,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema&, Ru
 | C++ 형식 | FieldKind | 원소 | wire |
 |---|---|---|---|
 | `Array<T>`(스칼라·Guid·String·AssetId·Digest·enum·SoftObjectRef) | Value | T의 종류 | ValueArray(13) |
-| `Array<S>`(참조 없는 struct, Binds 포함) | Value | Struct | RecordList(11) |
+| `Array<S>`(참조 없는 struct, Binds 포함) | Value | Struct | RecordList(11). `Packed` 필드는 그래프에서 PackedRecords(20) — [PackedStructArray](PackedStructArray.ko.md) |
 | `ObjectRefArray<T>`(원소 null 허용) | ObjectReference | ObjectReference | ValueArray(원소 tag = `ReferenceWireType()`) |
 | `StructRefArray<S>`(참조 struct) | Value | Struct | RecordList(11) |
 
@@ -1050,13 +1050,13 @@ EngineVersion CurrentEngineVersion() noexcept {
 7. 툴체인 지문에 빌드 구성을 넣지 않는다(8절). B7은 구성 사이 지문 동일을 시험하고, 구성 사이 쿠킹 byte 비교 시험은 쿠커가 생기는 A4에서 한다.
 8. WorldOnly는 상속되는 플래그다(2.2절). `Required`는 저장·쿠킹에서만 거부한다(2.3절).
 9. 미선언 enum 값·높은 struct 버전은 기본 거부이고, 정책으로 보고 후 계속을 고를 수 있다(6.1절) — 새 빌드가 쓴 데이터를 손상으로 오진하지 않는다.
-10. struct 값은 용량보다 유연성을 택해 Binds Core 값 타입까지 모두 태그형 중첩 Record로 저장한다(4.4절, 2026-11-13 사용자 결정 — 고정 배치 없음).
+10. struct 값은 용량보다 유연성을 택해 Binds Core 값 타입까지 모두 태그형 중첩 Record로 저장한다(4.4절, 2026-11-13 사용자 결정 — 고정 배치 없음). 예외는 소유 타입이 `Packed`로 지정한 숫자 struct 배열이다. 객체 그래프에 저장할 때 필드 구성을 배열마다 한 번만 적는다([PackedStructArray](PackedStructArray.ko.md), 2026-12-31 사용자 결정).
 11. struct 마이그레이션은 타입이 등록하고(`RuntimeStructOps.migrate`, UE의 타입별 버전 처리 대응) 로드 옵션은 override다(4.4·4.6절).
 12. `ObjectRefArray` 원소는 null을 허용한다(5.2절, 2026-11-13 사용자 결정 — UE `TArray<TObjectPtr>`와 같고 슬롯 배열을 표현한다). Required는 원소마다 non-null이다.
 13. 로드는 필드별 `MaxElements`를 걸지 않고 `MaxArrayElements`와 그래프 한도로만 막는다(5.5절) — 상한을 낮춰도 기존 에셋이 열리고 넘친 데이터는 다시 저장할 때 드러난다. MaxElements 변경에 Version을 올릴 필요가 없다.
 14. 정수 배열 원소의 wire 폭은 단일 값과 같다(5.4절 — UInt8·UInt16도 U32). UE는 native 폭으로 쓰지만, 결정 10처럼 용량보다 정수 폭 확장의 wire 호환을 택한다. 대용량 byte·수치 데이터는 bulk data(A1)다.
 15. `StructRefArray`의 원소 struct는 `ObjectRefArray`·`StructRefArray`(와 리플렉션 B9f4의 `ObjectRefMap`)를 담지 않는다(B5, RMC2304). 허용하려면 원소 블록 header에 (컨테이너, 소유 블록)을 두고 Registry가 소유 사슬을 검증하며 다단 경로·staged API가 필요하다. UE에는 실례가 있으므로(`ULandscapeGrassType::GrassVarieties`의 `FGrassVariety` 안 `TArray<TObjectPtr>`, 머티리얼·메시) 랜드스케이프·폴리지·World(B8) 소비자가 요구할 때 연다(권고안으로 진행, 2026-11-13).
-16. struct 원소 배열도 결정 10의 태그형 항목 Record다. `Array<rocks::Vec3>`는 원소당 약 168 B라 필드 하나가 기본 `maxValueBytes`(4 MiB)에 약 2.5만 개다 — UE는 inner struct 타입을 배열당 한 번 쓰고 native Serialize struct는 원소당 24 B다(의도적 차이). 정점 같은 대량 수치는 bulk data(A1), 한도 확장(필드 값 한도 64 MiB — ObjectFoundations 결정 4)은 A0-O graph v2가 맡는다(권고안으로 진행, 2026-11-13).
+16. struct 원소 배열도 결정 10의 태그형 항목 Record다. `Array<rocks::Vec3>`는 원소당 약 168 B라 필드 하나가 기본 `maxValueBytes`(4 MiB)에 약 2.5만 개다 — UE는 inner struct 타입을 배열당 한 번 쓰고 native Serialize struct는 원소당 24 B다(의도적 차이). 정점 같은 대량 수치는 bulk data(A1), 한도 확장(필드 값 한도 64 MiB — ObjectFoundations 결정 4)은 A0-O graph v2가 맡는다(권고안으로 진행, 2026-11-13). `Packed`로 지정한 숫자 struct 배열은 예외다(결정 10).
 17. 도구 빌드 ID는 패키지 Summary(에디터·쿠킹 모두)에 넣지 않는다(8.1절). ID는 소스 편집·구성·호스트 도구 버전으로 바뀌므로 Summary에 있으면 쿠킹 byte의 구성 사이 동일(AS 시나리오 13·25)이 깨지고, 쿠킹 패키지 이름(내용 주소)이 엔진 빌드마다 바뀌며, 에디터 패키지는 다시 저장할 때마다 VCS 변경과 재쿠킹을 낳는다(Rockpile도 같은 이유로 Record 밖에 둔다). 쿠킹 보고서와 AssetIndex 캐시 header에 진단용으로만 남기고, AssetIndex 캐시 키는 형식·Unicode·스키마 버전으로 한다(2026-11-14, 기존 결정성 요구에 맞춘 정리).
 18. 툴체인 지문의 대상은 effective triple(MSVC 환경 버전 접미 제거), 컴파일러 식별은 버전 줄 허용 목록 + 컴파일러·링커 바이너리 해시, 빌드 환경은 컴파일러 동작을 바꾸는 환경 변수·기본 config 파일을 지운다(8.1절).
 19. 도구 빌드 ID의 "규칙" 입력은 규칙이 만든 액션으로 대신하고, MetaCompiler 생성 헤더는 입력에 넣는다(8.1절).
