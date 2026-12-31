@@ -161,7 +161,7 @@
 | 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
 | 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
 | 정책 검사가 맥에서만 `matches no declaration; remove it`으로 실패한다 | 7.70 |
-| `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.71 |
+| `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.86 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1172,7 +1172,7 @@
 - **아니었던 것:** 맥에서 선언을 못 읽는 문제(대소문자, 줄바꿈, 파일 순서, `#if`)가 아니었다.
 - **스펙:** [Localization 3.5절](../Design/Localization/03-Principles.ko.md)
 
-### 7.71 외부 라이브러리의 진단 지시문 검사가 실패한다
+### 7.86 외부 라이브러리의 진단 지시문 검사가 실패한다
 
 - **증상:** 제품 빌드는 경고 없이 끝나는데 시험 타깃의 마지막 단계 `Rocks.ToolTests native`에서 `<라이브러리>: upstream diagnostic directives hide warnings`가 나온다.
 - **원인:** 원본에 있는 `#pragma warning(disable: …)`이 실제 경고를 가리고 있다. clang-cl은 MSVC 번호 일부를 따른다(4996은 `-Wdeprecated-declarations`, 4100은 `-Wunused-parameter`). 검사는 지시문을 지운 사본을 같은 인자로 컴파일해 이것을 찾는다.
