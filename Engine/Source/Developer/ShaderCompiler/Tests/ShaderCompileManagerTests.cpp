@@ -982,6 +982,37 @@ TEST(ShaderCompileManager_StoresFinishedBatchesWhileOthersRun) {
     REQUIRE(scheduler.Shutdown());
 }
 
+// 키가 같은 job의 수와 워커 시간을 센다(16.8절 SSD116의 측정). 다른 Compile의 job과는 겹치지
+// 않는다.
+TEST(ShaderCompileManager_CountsJobsWithTheSameInput) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("managerduplicate", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileManager_CountsJobsWithTheSameInput: %s\n", skip);
+        }
+
+        return;
+    }
+
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    test.Jobs(jobs);
+    ShaderCompileManagerConfig config = test.Config("Work");
+    config.workerCount = 1;
+    ShaderCompileManager manager(config);
+    REQUIRE(manager.Start());
+    const ShaderCompileJob repeated[] = {jobs[0], jobs[1], jobs[0], jobs[0]};
+    Array<ShaderCompileJobResult> results(TestAllocator());
+    REQUIRE(manager.Compile(Span<const ShaderCompileJob>(repeated), results));
+    REQUIRE(results.Size() == 4);
+    CHECK(results[0].key == results[2].key && SameCode(results[0], results[2]));
+    const ShaderCompileProgress first = manager.Progress();
+    CHECK(first.duplicates == 2 && first.duplicateNanoseconds == results[2].compileNanoseconds +
+                                                                     results[3].compileNanoseconds);
+    REQUIRE(manager.Compile(Span<const ShaderCompileJob>(repeated, 2), results));
+    CHECK(manager.Progress().duplicates == first.duplicates);
+}
+
 // 작은 컴파일을 되풀이해도 이미 띄운 워커를 다시 쓴다(번호가 작은 빈 채널 — 16.7절 SSD108).
 TEST(ShaderCompileManager_ReusesTheStartedWorker) {
     ManagerCase test;

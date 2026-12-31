@@ -5,6 +5,7 @@
 #include <Base/PlacementNew.h>
 #include <Core/Diagnostics/Log.h>
 #include <ContentHashing/ContentHasher.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/FileError.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
@@ -142,6 +143,8 @@ struct ShaderCompileManager::State {
     uint64 cacheHits = 0;
     uint64 provisional = 0;
     uint64 batches = 0;
+    uint64 duplicates = 0;
+    uint64 duplicateNanoseconds = 0;
     uint64 conflicts = 0;
     uint64 corruptHits = 0;
     uint64 prepareNanoseconds = 0;
@@ -474,6 +477,8 @@ ShaderCompileProgress ShaderCompileManager::Progress() const noexcept {
     progress.cacheHits = AtomicLoad(&state_->cacheHits);
     progress.provisional = AtomicLoad(&state_->provisional);
     progress.batches = AtomicLoad(&state_->batches);
+    progress.duplicates = AtomicLoad(&state_->duplicates);
+    progress.duplicateNanoseconds = AtomicLoad(&state_->duplicateNanoseconds);
     progress.conflicts = AtomicLoad(&state_->conflicts);
     progress.corruptHits = AtomicLoad(&state_->corruptHits);
     progress.prepareNanoseconds = AtomicLoad(&state_->prepareNanoseconds);
@@ -1124,6 +1129,29 @@ private:
         state_.queue.Post(tickets.View());
 
         CollectFinished();
+        return CountDuplicates();
+    }
+
+    // 키가 같아 한 번만 컴파일해도 되었던 job의 수와 워커 시간을 센다(16.8절 SSD116의 측정). 시험
+    // hook job은 종류가 키에 들지 않아 뺀다.
+    Result<void> CountDuplicates() noexcept {
+        HashSet<ContentHash, SeededHash<ContentHash>> keys(state_.allocator);
+        for (const usize index : pending_) {
+            if (jobs_[index].testHook != ShaderWorkerJobKind::Compile) {
+                continue;
+            }
+
+            auto added = keys.Add(out_[index].key);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            if (added.Value() == InsertOutcome::AlreadyPresent) {
+                (void)AtomicFetchAdd(&state_.duplicates, 1u);
+                (void)AtomicFetchAdd(&state_.duplicateNanoseconds, out_[index].compileNanoseconds);
+            }
+        }
+
         return Result<void>::Success();
     }
 

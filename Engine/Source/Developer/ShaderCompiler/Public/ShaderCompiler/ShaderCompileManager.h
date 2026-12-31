@@ -279,6 +279,10 @@ struct ShaderCompileProgress {
     uint64 provisional = 0;
     uint64 workersStarted = 0;
     uint64 batches = 0;
+    // 같은 Compile의 앞 job과 키가 같은데 따로 컴파일한 job 수와 그 워커 시간(ns)이다(16.8절
+    // SSD116).
+    uint64 duplicates = 0;
+    uint64 duplicateNanoseconds = 0;
     // 결정성 위반(Put Conflict)·손상 적중(값 0 없음·Corrupt) 수다.
     uint64 conflicts = 0;
     uint64 corruptHits = 0;

@@ -574,7 +574,8 @@ private:
                   "Shader library cook times for {Profile}: {Jobs} jobs, {Hits} cache hits, "
                   "{Workers} scheduler workers; material bundles {Collect} ms, libraries "
                   "{Libraries} ms (prepare {Prepare} ms, lookup {Lookup} ms, compile {Compile} ms, "
-                  "publish {Publish} ms)",
+                  "publish {Publish} ms); {Duplicates} jobs repeated another job's input "
+                  "({DuplicateTime} ms of worker time)",
                   request_.profile->id.View(), progress.total, progress.cacheHits,
                   request_.scheduler != nullptr ? request_.scheduler->Stats().workerCount : 0u,
                   collectNanoseconds_ / NanosecondsPerMillisecond,
@@ -582,7 +583,8 @@ private:
                   progress.prepareNanoseconds / NanosecondsPerMillisecond,
                   progress.lookupNanoseconds / NanosecondsPerMillisecond,
                   progress.compileNanoseconds / NanosecondsPerMillisecond,
-                  progress.publishNanoseconds / NanosecondsPerMillisecond);
+                  progress.publishNanoseconds / NanosecondsPerMillisecond, progress.duplicates,
+                  progress.duplicateNanoseconds / NanosecondsPerMillisecond);
     }
 
     ShaderLibraryCookDesc Desc(const ShaderFormatSnapshot* const* format,
