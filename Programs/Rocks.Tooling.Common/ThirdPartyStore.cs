@@ -25,6 +25,7 @@ public enum ThirdPartyStoreStatus { Installed, Present, System }
 /// 쓴다(브라우저로 받은 파일 포함). download 출처 파일도 URL의 마지막 조각 이름으로 찾는다.</item>
 /// <item><see cref="Offline"/>: 받지 않는다. 저장소에 이미 있고 검사를 통과한 것만 쓰고, 없으면 오류다.</item>
 /// <item><see cref="WindowsSdkRoot"/>: Windows SDK 루트(<c>Windows Kits\10</c>). 없으면 환경(<c>WindowsSdkDir</c>)·레지스트리·기본 위치에서 찾는다.</item>
+/// <item><see cref="Report"/>: 받기 시작과 진행을 한 줄씩 받는 함수. 없으면 알리지 않는다.</item>
 /// <item><see cref="Fetch"/>: archive를 받는 함수(시험 주입용). 없으면 HTTPS로 받고, GitHub Release asset이 인증 없이 받아지지 않으면(비공개
 /// 저장소) <c>gh release download</c>로 받는다. download 출처는 파일마다 같은 함수로 받는다(URL·SHA-256·크기를 archive 값으로 넘긴다).</item>
 /// </list>
@@ -39,8 +40,13 @@ public sealed record ThirdPartyStoreOptions
 
     public string? WindowsSdkRoot { get; init; }
 
+    public Action<string>? Report { get; init; }
+
     public Func<ThirdPartyArchive, string, CancellationToken, Task>? Fetch { get; init; }
 }
+
+/// <summary>아직 저장소에 없는 라이브러리와 bootstrap이 받을 byte 수다. 설치된 SDK에서 복사하는 것은 0이다.</summary>
+public sealed record ThirdPartyPending(string Library, long DownloadBytes);
 
 /// <summary>
 /// 미리 빌드한 바이너리(manifest <c>kind: binary</c>)의 사용자 단위 내용 주소 저장소다(Docs/Design/ShaderSystem 8절 2항).
@@ -65,6 +71,12 @@ public static class ThirdPartyStore
 
     // 파일 해시를 구할 때 한 번에 읽는 byte 수다.
     private const int HashReadBytes = 1 << 20;
+
+    // 받는 중에 진행을 알리는 간격이다.
+    private const long ReportBytes = 25_000_000;
+
+    // 이 시간 동안 한 byte도 오지 않으면 끊긴 것으로 본다. HttpClient의 제한 시간은 머리글을 받을 때까지만 잰다.
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(60);
 
     /// <summary>저장소 잠금 파일 이름이다.</summary>
     public const string LockFileName = ".lock";
@@ -148,24 +160,9 @@ public static class ThirdPartyStore
     public static async Task<IReadOnlyList<ThirdPartyStoreEntry>> BootstrapAsync(string repositoryRoot, string hostKey, ThirdPartyStoreOptions options,
         string? library = null, CancellationToken cancellationToken = default)
     {
-        string root = Path.GetFullPath(repositoryRoot);
-        IReadOnlyList<string> libraries = library is null
-            ? ThirdPartyManifest.LibraryDirectories(root)
-            : [Path.Combine(root, ThirdPartyManifest.FindLibrary(root, library))];
         List<ThirdPartyStoreEntry> entries = [];
-        foreach (string directory in libraries)
+        foreach (ThirdPartyManifest manifest in BinaryManifests(repositoryRoot, library))
         {
-            ThirdPartyManifest manifest = ThirdPartyManifest.Read(directory);
-            if (manifest.Kind != ThirdPartyKind.Binary)
-            {
-                if (library is not null)
-                {
-                    throw new FormatException($"{library}: not a binary library (kind {manifest.Kind})");
-                }
-
-                continue;
-            }
-
             if (await InstallAsync(manifest, hostKey, options, cancellationToken) is ThirdPartyStoreEntry entry)
             {
                 entries.Add(entry);
@@ -173,6 +170,74 @@ public static class ThirdPartyStore
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// <see cref="BootstrapAsync"/>가 새로 넣을 라이브러리와 받을 양이다. 받거나 쓰지 않는다. 저장소에 있는 것은 bootstrap처럼 내용까지 검사한다.
+    /// </summary>
+    /// <returns>저장소에 없는 것만. 비어 있으면 bootstrap이 할 일이 없다.</returns>
+    /// <exception cref="FormatException"><see cref="BootstrapAsync"/>와 같다.</exception>
+    /// <exception cref="InvalidOperationException">손상된 저장소 디렉터리.</exception>
+    public static IReadOnlyList<ThirdPartyPending> Pending(string repositoryRoot, string hostKey, ThirdPartyStoreOptions options, string? library = null)
+    {
+        List<ThirdPartyPending> pending = [];
+        foreach (ThirdPartyManifest manifest in BinaryManifests(repositoryRoot, library))
+        {
+            ThirdPartyBinary binary = manifest.Binary!;
+            if (binary.Origin == ThirdPartyBinaryOrigin.System || (!binary.Hosts.ContainsKey(hostKey) && binary.Origin != ThirdPartyBinaryOrigin.Build))
+            {
+                continue;
+            }
+
+            ThirdPartyHost host = binary.Host(hostKey);
+            string directory = DirectoryOf(Path.GetFullPath(options.StoreRoot), host);
+            if (Directory.Exists(directory))
+            {
+                Present(manifest, host, directory);
+                continue;
+            }
+
+            pending.Add(new(manifest.Name, DownloadBytes(manifest, host, options)));
+        }
+
+        return pending;
+    }
+
+    private static long DownloadBytes(ThirdPartyManifest manifest, ThirdPartyHost host, ThirdPartyStoreOptions options)
+    {
+        if (host.Archive is ThirdPartyArchive archive)
+        {
+            return archive.Size;
+        }
+
+        if (manifest.Binary!.Sdk is not ThirdPartySdk sdk)
+        {
+            return host.Files.Sum(file => file.Size!.Value);
+        }
+
+        bool installed = InstalledSdkProblem(manifest, host, sdk, options.WindowsSdkRoot ?? WindowsSdkRoot()) is null;
+        return installed ? 0 : sdk.Package?.Archive.Size ?? 0;
+    }
+
+    // 저장소 루트의 binary manifest들(루트·이름 순)이다. library를 주면 그 하나이고, binary가 아니면 오류다.
+    private static IEnumerable<ThirdPartyManifest> BinaryManifests(string repositoryRoot, string? library)
+    {
+        string root = Path.GetFullPath(repositoryRoot);
+        IReadOnlyList<string> libraries = library is null
+            ? ThirdPartyManifest.LibraryDirectories(root)
+            : [Path.Combine(root, ThirdPartyManifest.FindLibrary(root, library))];
+        foreach (string directory in libraries)
+        {
+            ThirdPartyManifest manifest = ThirdPartyManifest.Read(directory);
+            if (manifest.Kind == ThirdPartyKind.Binary)
+            {
+                yield return manifest;
+            }
+            else if (library is not null)
+            {
+                throw new FormatException($"{library}: not a binary library (kind {manifest.Kind})");
+            }
+        }
     }
 
     /// <summary>
@@ -223,6 +288,8 @@ public static class ThirdPartyStore
         string partial = Path.Combine(storeRoot, PartialPrefix + Guid.NewGuid().ToString("N"));
         string content = Path.Combine(partial, "content");
         Directory.CreateDirectory(content);
+        long size = DownloadBytes(manifest, host, options);
+        options.Report?.Invoke(size == 0 ? $"{manifest.Name}: copying from the installed SDK" : $"{manifest.Name}: downloading {Megabytes(size)} MB");
         try
         {
             if (host.Archive is ThirdPartyArchive archive)
@@ -314,10 +381,13 @@ public static class ThirdPartyStore
             return;
         }
 
-        await DownloadAsync(archive, destination, cancellationToken);
+        await DownloadAsync(archive, destination, options.Report, cancellationToken);
     }
 
-    private static async Task DownloadAsync(ThirdPartyArchive archive, string destination, CancellationToken cancellationToken)
+    /// <summary>byte 수를 MB(10진)로 올림한 값이다. 받을 양을 사람에게 보일 때 쓴다.</summary>
+    public static long Megabytes(long bytes) => (bytes + 999_999) / 1_000_000;
+
+    private static async Task DownloadAsync(ThirdPartyArchive archive, string destination, Action<string>? report, CancellationToken cancellationToken)
     {
         using var client = new HttpClient();
         using HttpResponseMessage response = await ConnectAsync(client, archive, cancellationToken);
@@ -325,7 +395,7 @@ public static class ThirdPartyStore
         {
             await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken);
             await using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            await body.CopyToAsync(file, cancellationToken);
+            await CopyAsync(body, file, archive, report, cancellationToken);
             return;
         }
 
@@ -340,6 +410,47 @@ public static class ThirdPartyStore
         throw new InvalidOperationException($"download failed: {archive.Url} returned {(int)response.StatusCode}");
     }
 
+    // 큰 파일은 ReportBytes마다 받은 양을 알린다. 느린 회선에서 멈춘 것과 받는 중을 구별하기 위해서다.
+    private static async Task CopyAsync(Stream body, Stream file, ThirdPartyArchive archive, Action<string>? report, CancellationToken cancellationToken)
+    {
+        byte[] buffer = new byte[HashReadBytes];
+        long copied = 0;
+        long next = ReportBytes;
+        int read;
+        while ((read = await ReadAsync(body, buffer, archive, cancellationToken)) > 0)
+        {
+            await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            copied += read;
+            if (copied >= next && copied < archive.Size)
+            {
+                report?.Invoke($"  {Megabytes(copied)} of {Megabytes(archive.Size)} MB");
+                next = copied + ReportBytes;
+            }
+        }
+    }
+
+    private static async Task<int> ReadAsync(Stream body, byte[] buffer, ThirdPartyArchive archive, CancellationToken cancellationToken)
+    {
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        stall.CancelAfter(StallTimeout);
+        try
+        {
+            return await body.ReadAsync(buffer, stall.Token);
+        }
+        catch (IOException error)
+        {
+            throw DownloadFailed(archive, error.Message, error);
+        }
+        catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw DownloadFailed(archive, $"no data for {StallTimeout.TotalSeconds:F0} seconds", error);
+        }
+    }
+
+    private static InvalidOperationException DownloadFailed(ThirdPartyArchive archive, string reason, Exception error) =>
+        new($"download failed: {archive.Url} ({reason}). Next: check the network or proxy (HTTPS_PROXY) and run bootstrap again, or download " +
+            $"{archive.FileName} on another computer and pass its directory with --mirror", error);
+
     private static async Task<HttpResponseMessage> ConnectAsync(HttpClient client, ThirdPartyArchive archive, CancellationToken cancellationToken)
     {
         try
@@ -348,8 +459,11 @@ public static class ThirdPartyStore
         }
         catch (HttpRequestException error)
         {
-            throw new InvalidOperationException($"download failed: {archive.Url} ({error.Message}). Next: check the network or proxy (HTTPS_PROXY) and run " +
-                $"bootstrap again, or download {archive.FileName} on another computer and pass its directory with --mirror", error);
+            throw DownloadFailed(archive, error.Message, error);
+        }
+        catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw DownloadFailed(archive, "the server did not answer in time", error);
         }
     }
 

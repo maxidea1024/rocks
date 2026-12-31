@@ -67,6 +67,7 @@ jobs:
       # Setup wizard (Docs/Design/SetupWizard.ko.md): unit checks under both Windows shells (Setup.bat falls back to Windows PowerShell 5.1),
       # then the real check. The check reads the environment a new terminal gets, so Windows first writes the pinned LLVM (first on this job's
       # PATH) to the front of the system PATH and ROCKS_CLANG_FORMAT and ROCKS_ISPC to the user environment; the runner is discarded after the job.
+      # This job downloads no third-party binaries, so that step is left out.
       - name: Setup wizard self test and check
         if: matrix.suite == 'main'
         run: |
@@ -80,7 +81,7 @@ jobs:
             [Environment]::SetEnvironmentVariable('ROCKS_CLANG_FORMAT', $env:ROCKS_CLANG_FORMAT, 'User')
             [Environment]::SetEnvironmentVariable('ROCKS_ISPC', $env:ROCKS_ISPC, 'User')
             git config --global core.longpaths true
-            ./Build/Setup.ps1 -Check
+            ./Build/Setup.ps1 -Check -Skip 'Third-party'
             exit $LASTEXITCODE
           }
           sh ./Setup.sh --self-test
