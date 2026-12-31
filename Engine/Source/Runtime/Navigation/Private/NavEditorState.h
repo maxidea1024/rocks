@@ -18,8 +18,7 @@ struct NavWaitingGeometry {
     ObjectHandle owner;
     // 연 레벨과 함께 들어왔다. 저장한 navmesh가 이 형상을 이미 담고 있다.
     bool adopted = false;
-    // 형상이 이번 프레임에 왔다. 다음 갱신이 뺀다. 메시 하나의 도착이 통지를 여러 번 낸다(기본
-    // 충돌, 형상).
+    // 형상이 왔다. 다음 갱신이 뺀다. 메시 하나의 도착이 통지를 여러 번 낸다(기본 충돌, 형상).
     bool arrived = false;
 };
 

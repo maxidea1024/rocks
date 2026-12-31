@@ -363,8 +363,8 @@ public:
     // 그 Actor가 닿는 tile만 빼고 다시 지어 쓰고, 이 navigation system의 navmesh는 바꾸지 않는다.
     // 순서는 결과에 영향이 없고, 없는 handle은 넘어간다. 경계 volume은 넣어도 빼지 않는다.
     //
-    // 맵이 navigation을 껐으면(HasNavigation 거짓) out은 비고 값은 0이다. 저장 쪽은 옛 데이터를
-    // 지운다.
+    // 맵이 navigation을 껐거나(HasNavigation 거짓) 편집 World에 경계 volume이 하나도 없으면 out은
+    // 비고 값은 0이다. 저장 쪽은 옛 데이터를 지운다.
     //
     // 사용 예:
     //   Result<uint32> pending = navigation->ExportLevelData(level, excluded.View(), bytes);

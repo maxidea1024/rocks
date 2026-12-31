@@ -148,6 +148,21 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
         return Result<uint32>::Success(0);
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 경계 volume이 없는 World에는 저장할 navmesh가 없다(15.6절). 옛 데이터를 남기면 게임이 그것을
+    // 붙인다. 지은 적이 없거나 다시 짓기를 기다려도 같다.
+    if (editor_) {
+        Array<Box<double>> bounds(NavigationAllocator());
+        if (Result<void> collected = CollectNavBounds(*world_, bounds); !collected) {
+            return Result<uint32>::Failure(collected.Error());
+        }
+
+        if (bounds.IsEmpty()) {
+            return Result<uint32>::Success(0);
+        }
+    }
+#endif
+
     // 이 세션에서 지은(또는 데이터를 붙인) navmesh만 내보낸다(5.2절 ND15).
     if (!built_) {
         return Result<uint32>::Failure(ErrorCode::NotReady);

@@ -460,9 +460,8 @@ void NavigationWorldSubsystem::PollWaitingGeometry() noexcept {
 
     for (const ObjectHandle handle : settled) {
         NavWaitingGeometry& entry = *editor.waiting.Find(handle);
-        // 형상이 온 프레임에 바로 다른 것으로 바꿨다. 앞 형상을 뺀 통지까지 조용히 지나갔다.
+        // 온 뒤에 다른 형상을 다시 기다린다. 앞 형상을 뺀 것은 평소의 바뀜으로 지나갔다.
         if (entry.arrived && IsGeometryPending(*world_, handle)) {
-            RequestAllTiles();
             entry.adopted = false;
             entry.arrived = false;
             continue;
@@ -574,8 +573,10 @@ bool NavigationWorldSubsystem::NoteEditorChange(PrimitiveComponent& primitive,
         RequestAllTiles();
     }
 
-    if (!editor_->opening || change == NavElementChange::Registered ||
-        navigation::ClassifyElement(primitive) != NavKind::Link) {
+    // 관여를 끈 link는 이제 link로 나뉘지 않는다. 색인을 채울 때 붙인 표지로 안다.
+    const bool link = primitive.NavigationTrackTag() == static_cast<uint8>(NavKind::Link) ||
+                      navigation::ClassifyElement(primitive) == NavKind::Link;
+    if (!editor_->opening || change == NavElementChange::Registered || !link) {
         return false;
     }
 
@@ -598,8 +599,8 @@ bool NavigationWorldSubsystem::NoteWaitingChange(PrimitiveComponent& primitive,
     const bool waits = !removed && primitive.IsNavigationGeometryPending();
     NavWaitingGeometry* entry = editor.waiting.Find(handle);
     if (entry == nullptr) {
-        // 메시 요청은 등록 통지 뒤에 나간다. 다음 갱신이 실제로 기다리는지 본다.
-        const bool tracks = (waits || change == NavElementChange::Registered) &&
+        // 메시 요청은 등록이나 바뀜 통지 뒤에 나간다. 다음 갱신이 실제로 기다리는지 본다.
+        const bool tracks = !removed && change != NavElementChange::Moved &&
                             GivesGeometry(navigation::ClassifyElement(primitive));
         if (tracks && !editor.waiting.Insert(
                           handle, NavWaitingGeometry{primitive.GetOwner(), false, false})) {
@@ -609,7 +610,7 @@ bool NavigationWorldSubsystem::NoteWaitingChange(PrimitiveComponent& primitive,
         return false;
     }
 
-    if (entry->adopted && !waits && change == NavElementChange::DataChanged) {
+    if (entry->adopted && !waits && primitive.IsNavigationGeometryArriving()) {
         editor.adoptedWaiting -= entry->arrived ? 0u : 1u;
         entry->arrived = true;
         return true;
@@ -621,11 +622,11 @@ bool NavigationWorldSubsystem::NoteWaitingChange(PrimitiveComponent& primitive,
         RequestAllTiles();
     }
 
-    if (waits) {
+    if (removed) {
+        (void)editor.waiting.Erase(handle);
+    } else {
         entry->adopted = false;
         entry->arrived = false;
-    } else {
-        (void)editor.waiting.Erase(handle);
     }
 
     return false;

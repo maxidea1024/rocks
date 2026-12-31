@@ -982,17 +982,20 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
 
     loadedMeshInfo_ = true;
     OnMeshInfoChanged();
-    // 메시 기본 충돌을 자기 값으로 들인다(UE UpdateCollisionFromStaticMesh — Rocks는 사본이
-    // 들어올 때가 그 자리다). 아래 물리 재생성이 새 값으로 body를 만든다.
-    if (useDefaultCollision_) {
-        if (auto used = UseExternalCollision(loadedMesh_.defaultCollision); !used) {
-            Log::Warning(LogStaticMeshLoad,
-                         "Static mesh {Asset} default collision was not applied: {Error}",
-                         requested, ErrorCodeName(used.Error()));
+    // 여기서 나가는 navigation 통지는 기다리던 형상이 온 것이다(Docs/Design/Navigation 15.4절).
+    ArriveNavigationGeometry([&]() noexcept {
+        // 메시 기본 충돌을 자기 값으로 들인다(UE UpdateCollisionFromStaticMesh — Rocks는 사본이
+        // 들어올 때가 그 자리다). 아래 물리 재생성이 새 값으로 body를 만든다.
+        if (useDefaultCollision_) {
+            if (auto used = UseExternalCollision(loadedMesh_.defaultCollision); !used) {
+                Log::Warning(LogStaticMeshLoad,
+                             "Static mesh {Asset} default collision was not applied: {Error}",
+                             requested, ErrorCodeName(used.Error()));
+            }
         }
-    }
 
-    OnLoadedMeshChanged();
+        OnLoadedMeshChanged();
+    });
     return Result<void>::Success();
 }
 
