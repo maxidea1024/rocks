@@ -7,6 +7,12 @@
 //   PLUME_USES_IDS       영속 ID를 쓰면 1
 //   PLUME_USES_PORTS     포트 GPU 함수를 부르면 1(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.3절)
 //   PLUME_PORT_WORDS     포트 word 수(포트 구역 크기)
+// 시뮬레이션 단계가 있는 원문(08.32-Pu10aSimulationStages.ko.md 8.32.7절)은 퍼뮤테이션마다 더 정한다
+// (없으면 0 — 단계 없는 원문).
+//   PLUME_SIMULATION_STAGE     퍼뮤테이션 번호(0 생성·갱신, n 단계 n — 컴파일 환경이 줌)
+//   PLUME_PARTICLE_PARTIAL     단계가 부분 쓰기면 1(입력을 쓰기 버퍼에서 읽음)
+//   PLUME_STAGE_UNIFORM_SLOTS  단계 IR의 uniform slot 수
+//   PLUME_THREAD_GROUP_X·Y·Z   단계 퍼뮤테이션의 thread 묶음 크기(컴파일 환경이 단계 결과 정보로 줌)
 //
 // 버퍼 배치(GLES 한도 — 저장 버퍼 4·compute uniform 128 벡터 — 안, PUD478): 읽기는 typed
 // Buffer<uint> 셋(이전 데이터·uniform·free ID), 쓰기는 raw UAV 셋(이번 데이터·인스턴스 수·ID 표).
@@ -35,6 +41,20 @@
 #error "Plume kernel definitions must precede PlumeSimulation.rsh"
 #endif
 
+#ifndef PLUME_SIMULATION_STAGE
+#define PLUME_SIMULATION_STAGE 0
+#endif
+#ifndef PLUME_PARTICLE_PARTIAL
+#define PLUME_PARTICLE_PARTIAL 0
+#endif
+#ifndef PLUME_STAGE_UNIFORM_SLOTS
+#define PLUME_STAGE_UNIFORM_SLOTS 0
+#endif
+#if PLUME_SIMULATION_STAGE != 0 && (!defined(PLUME_THREAD_GROUP_X) || \
+                                    !defined(PLUME_THREAD_GROUP_Y) || !defined(PLUME_THREAD_GROUP_Z))
+#error "Plume simulation stage permutations need PLUME_THREAD_GROUP_X, _Y and _Z"
+#endif
+
 // thread 묶음 크기다(UE NiagaraComputeMaxThreadGroupSize).
 #define PLUME_THREAD_GROUP_SIZE 64
 // 생성 정보 칸 수다(UE NIAGARA_MAX_GPU_SPAWN_INFOS).
@@ -44,7 +64,11 @@
 // ID 칸이 비었다는 표지(UpdateId가 없는 행)이자 ID 표의 빈 칸 값(−1)이다.
 static const uint PlumeNoId = 0xFFFFFFFFu;
 
+#if !PLUME_PARTICLE_PARTIAL
+// 부분 쓰기 단계는 입력을 쓰기 버퍼에서 읽는다(같은 자원을 SRV·UAV로 함께 바인딩할 수 없음 — UE
+// NIAGARA_PARTICLE_PARTIAL_ENABLED).
 Buffer<uint> PlumeInputData;
+#endif
 Buffer<uint> PlumeUniformWords;
 RWByteAddressBuffer PlumeOutputData;
 RWByteAddressBuffer PlumeInstanceCounts;
@@ -88,6 +112,15 @@ cbuffer PlumeSimulationConstants {
     uint4 PlumeSpawnInfoStarts[PLUME_MAX_SPAWN_INFOS / 4];
     // 칸 k: x = SpawnInterval float bit, y = InterpStartDt float bit, z = SpawnGroup, w = H(seed).
     uint4 PlumeSpawnInfoParams[PLUME_MAX_SPAWN_INFOS];
+#if PLUME_SIMULATION_STAGE != 0
+    // 단계 dispatch 값(8.32.7절): x 단계 uniform 시작, y 반복 번호 | 반복 수 << 16, z 묶음 번호 |
+    // 묶음 수 << 16, w 0.
+    uint4 PlumeStageInfo;
+    // thread 공간 경계(xyz — NumGroups면 묶음 수 × 묶음 크기), w 0.
+    uint4 PlumeStageBounds;
+    // 선형 번호 배수(x는 y 배수 = 띄운 X thread 수, y는 z 배수), zw 0.
+    uint4 PlumeStageLinear;
+#endif
 };
 
 // 생성 thread가 고른 생성 정보다(8.25.4절). 값은 bit 그대로다.
@@ -181,6 +214,22 @@ uint PlumePortDatum(uint index) {
 }
 #endif
 
+#if PLUME_PARTICLE_PARTIAL
+// 부분 쓰기 단계: 입력은 같은 행의 쓰기 버퍼 값이다(출력 시작·stride).
+uint PlumeInputFloat(uint component, uint row) {
+    return PlumeOutputData.Load((PlumeOutputFloatStart + component * PlumeOutputStride + row) * 4u);
+}
+
+uint PlumeInputInt(uint component, uint row) {
+    return PlumeOutputData.Load((PlumeOutputIntStart + component * PlumeOutputStride + row) * 4u);
+}
+
+uint PlumeInputHalf(uint component, uint row) {
+    const uint word =
+        PlumeOutputData.Load((PlumeOutputHalfStart + component * PlumeOutputStride + row) * 4u);
+    return asuint(DecodeHalf(word & 0xFFFFu));
+}
+#else
 uint PlumeInputFloat(uint component, uint row) {
     return PlumeInputData[PlumeInputFloatStart + component * PlumeInputStride + row];
 }
@@ -194,6 +243,7 @@ uint PlumeInputHalf(uint component, uint row) {
     const uint word = PlumeInputData[PlumeInputHalfStart + component * PlumeInputStride + row];
     return asuint(DecodeHalf(word & 0xFFFFu));
 }
+#endif
 
 #if PLUME_USES_IDS
 // 생성 thread e의 영속 ID와 tag다(UE AcquireID — FreeIDList[thread − spawnStart]).
@@ -230,6 +280,62 @@ void PlumeStoreRow(uint output, PlumeRow row) {
     }
 #endif
 }
+
+#if PLUME_SIMULATION_STAGE != 0
+// 단계 uniform slot 값이다(단계 uniform 시작 + slot).
+uint PlumeStageUniform(uint slot) {
+    return PlumeUniformWords[PlumeStageInfo.x + slot];
+}
+
+// 단계 반복 정보 thread 값 넷이다(8.32.7절 — 반복·묶음 수는 32767 이하라 16 bit).
+uint PlumeStageIterationIndex() {
+    return PlumeStageInfo.y & 0xFFFFu;
+}
+
+uint PlumeStageNumIterations() {
+    return PlumeStageInfo.y >> 16;
+}
+
+uint PlumeStageLoopIndex() {
+    return PlumeStageInfo.z & 0xFFFFu;
+}
+
+uint PlumeStageNumLoops() {
+    return PlumeStageInfo.z >> 16;
+}
+
+// 부분 쓰기 단계의 성분 하나 저장이다(백엔드가 성분 종류마다 부른다).
+#if PLUME_FLOAT_COMPONENTS > 0
+void PlumeStoreFloat(uint component, uint output, uint value) {
+    PlumeOutputData.Store((PlumeOutputFloatStart + component * PlumeOutputStride + output) * 4u,
+                          value);
+}
+#endif
+
+#if PLUME_INT_COMPONENTS > 0
+void PlumeStoreInt(uint component, uint output, uint value) {
+    PlumeOutputData.Store((PlumeOutputIntStart + component * PlumeOutputStride + output) * 4u,
+                          value);
+}
+#endif
+
+#if PLUME_HALF_COMPONENTS > 0
+void PlumeStoreHalf(uint component, uint output, uint value) {
+    PlumeOutputData.Store((PlumeOutputHalfStart + component * PlumeOutputStride + output) * 4u,
+                          EncodeHalf(asfloat(value)));
+}
+#endif
+
+// 죽이는 단계에서 버린 행(i < end, 남김 mask 거짓)의 ID 칸을 −1로 지운다(8.32.6절 — 남는 행은
+// PlumeStoreRow가 새 행을 쓴다. 단계 앞에서 표를 지우지 않으므로 버린 행이 자기 칸을 지운다).
+void PlumeClearDroppedId(uint i, uint end, PlumeRow row) {
+#if PLUME_USES_IDS
+    if (i < end && (row.keep & 0x80000000u) == 0u && row.id != PlumeNoId) {
+        PlumeIdToIndex.Store(row.id * 4u, PlumeNoId);
+    }
+#endif
+}
+#endif
 
 #if !PLUME_NO_COMPACTION
 groupshared uint PlumeGroupKeepCount;

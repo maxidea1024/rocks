@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <PlumeCompiler/PlumeGpuKernelInfo.h>
 
@@ -23,6 +24,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeGpuKernel {
 
     String source;
     PlumeGpuKernelInfo info;
+    // 단계마다 IR uniform slot 수(요청 stages 차례 — 08.32.7절).
+    Array<uint32> stageUniformSlots;
 };
 
 } // namespace rocks

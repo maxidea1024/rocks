@@ -2134,7 +2134,7 @@ Result<bool> CompiledReadGpuThreads(CompiledReadCursor& cursor,
         return Result<bool>::Success(false);
     }
 
-    if (count > PlumeGpuThreadValueCount) {
+    if (count > PlumeGpuThreadTableMaxEntries) {
         return Result<bool>::Success(cursor.Fail("a GPU thread uniform table is too long"));
     }
 

@@ -1327,6 +1327,15 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         }
     }
 
+    // 시뮬레이션 단계 결과 정보 (가)(08.32.7절 PUD514): kernel이 단계 쓰기·상태 반복을 쓰므로 결합
+    // 앞이다. thread 수 binding은 static 합치기 뒤 (나)가 정한다.
+    Array<uint8> simStagesReady(allocator);
+    if (auto simStages = detail::PlumeComposeSimStages(request, readsOwnParticles.View(), result,
+                                                       simStagesReady);
+        !simStages) {
+        return Out::Failure(simStages.Error());
+    }
+
     // 결합은 모든 단계가 성공했을 때만 한다(오류 결과의 스크립트는 비어 있다).
     if (SystemCompileNoErrors(result)) {
         if (auto bound = plume_compiler_detail::BindPlumeSystem(request, result); !bound) {
@@ -1423,10 +1432,10 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         return Out::Failure(statics.Error());
     }
 
-    // 시뮬레이션 단계 결과 정보(08.32.6·8.32.8절 — static thread 수 binding이 위 기록을 읽는다).
-    if (auto simStages = detail::PlumeComposeSimStages(request, readsOwnParticles.View(), result);
-        !simStages) {
-        return Out::Failure(simStages.Error());
+    // 시뮬레이션 단계 thread 수 (나)(08.32.4절 7항 — static thread 수 binding이 위 기록을 읽는다).
+    if (auto threads = detail::PlumeResolveSimStageThreads(request, simStagesReady.View(), result);
+        !threads) {
+        return Out::Failure(threads.Error());
     }
 
     // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError·결합 TypeMismatch 포함).

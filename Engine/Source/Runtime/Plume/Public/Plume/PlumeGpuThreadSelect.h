@@ -21,9 +21,21 @@
 // 스레드: 상태가 없어 어느 스레드에서든 부를 수 있다.
 namespace rocks {
 
-// 고르는 uniform이면 참이고 out에 값을 둔다. 엔진 상수 번호가 범위 밖이면 거짓이다.
+// 고르는 uniform이면 참이고 out에 값을 둔다(0–4만 — 단계 값 5–8은 고르지 않는다). 엔진 상수
+// 번호가 범위 밖이면 거짓이다.
 ROCKS_PLUME_API bool PlumeSelectGpuThreadValue(const PlumeUniformSource& source, uint32 slotCount,
                                                int32 emitter, bool spawn,
                                                PlumeGpuThreadValue& out) noexcept;
+
+// 시뮬레이션 단계 kernel의 규칙이다(08.32-Pu10aSimulationStages.ko.md 8.32.7절): 근원 조건은
+// 위와 같고 엔진 상수가 ExecutionCount·SimStageIterationIndex·SimStageNumIterations·
+// SimStageLoopIndex·SimStageNumLoops 가운데 하나면 참이다.
+//
+// 사용 예:
+//   PlumeGpuThreadValue value;
+//   if (PlumeSelectGpuStageThreadValue(uniform.source, uniform.slotCount, emitter, value)) { ... }
+ROCKS_PLUME_API bool PlumeSelectGpuStageThreadValue(const PlumeUniformSource& source,
+                                                    uint32 slotCount, int32 emitter,
+                                                    PlumeGpuThreadValue& out) noexcept;
 
 } // namespace rocks

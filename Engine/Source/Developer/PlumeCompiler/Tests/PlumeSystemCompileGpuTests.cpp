@@ -3,6 +3,7 @@
 #include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
+#include <Core/Text/StringBuilder.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledSections.h>
 #include <Plume/PlumeCompiledSystemData.h>
@@ -12,6 +13,7 @@
 #include <Plume/PlumePortGpuDesc.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumeSimTarget.h>
+#include <Plume/PlumeSimulationStage.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <Plume/PlumeUniformSourceKind.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
@@ -298,6 +300,10 @@ uint32 GpuCompileGetU32(const Array<uint8>& section, usize at) noexcept {
     return value;
 }
 
+// 단계 포트 시험의 단계 id다.
+constexpr uint64 GpuStagePortIdHigh = 0x51A7;
+constexpr uint64 GpuStagePortIdLow = 0x9001;
+
 // 포트 타입 번호다(엔진 포트는 이름으로 찾으면 등록된다).
 PlumeTypeId GpuPortType(StringView name) noexcept {
     auto type = PlumeTypeRegistry::Find(name);
@@ -542,6 +548,77 @@ TEST(PlumeCompiler_SystemGpuKernelArrayPorts) {
         "#include \"/Engine/Private/Plume/Ports/PlumeArrayPort.rsh\"\n\nvoid PlumeSpawn"));
     CHECK(source.Contains("    PlumeArrayPort_LastIndex(0u, "));
     CHECK(source.Contains("    PlumeArrayPort_Get1(0u, "));
+}
+
+TEST(PlumeCompiler_SystemGpuKernelStagePorts) {
+    // 시뮬레이션 단계가 부르는 포트 GPU 함수(08.32.7절): 단계 n의 칸은 쪽 1 + n이고 단계 함수가 그
+    // base로 부른다. 단계 thread 표는 단계 차례로 하나(thread 값 없음 — 빈 표)이고 단계 uniform
+    // slot 수가 kernel에 있다. PU10a2c 전이라 단계는 UnsupportedFeature지만 kernel은 있다.
+    PortScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDoc system(env, true, StringView(), {}, false, 1);
+    emitterDoc.WriteFloat(emitterDoc.emitterSpawn, "Emitter.Rate", SystemEmitterRate);
+    emitterDoc.Pass(emitterDoc.emitterUpdate);
+    emitterDoc.Pass(emitterDoc.particleSpawn);
+    emitterDoc.Pass(emitterDoc.particleUpdate);
+    ScriptDoc& doc = emitterDoc.doc;
+    PlumeSimulationStage stage(env.allocator);
+    stage.id = Guid{GpuStagePortIdHigh, GpuStagePortIdLow};
+    stage.name = env.Intern("Sample");
+    const Guid output = doc.Output(PlumeScriptRole::ParticleSimulationStage, stage.id);
+    Guid front;
+    StringView pin;
+    emitterDoc.Front(output, front, pin);
+    const PlumeTypeId arrayType = GpuPortType("FloatArrayPort");
+    const Guid values = PortInput(doc, "Values", "FloatArrayPort");
+    const Guid last = PortCall(doc, arrayType, "LastIndex");
+    const Guid get = PortCall(doc, arrayType, "Get");
+    const Guid stageSet = doc.MapSet({{"Particles.Value", "float"}});
+    doc.Connect(values, "Output", last, "Array interface");
+    doc.Connect(values, "Output", get, "Array interface");
+    doc.Connect(last, "Index", get, "Index");
+    doc.Connect(front, pin, stageSet, "Source");
+    doc.Connect(get, "Value", stageSet, "Particles.Value");
+    doc.Connect(stageSet, "Dest", output, "Source");
+    PlumeSystemCompileSimStage entry;
+    entry.stage = &stage;
+    entry.output = output;
+    PlumeSystemCompileEmitter emitters[] = {emitterDoc.Entry(0, SystemEmitterA)};
+    emitters[0].simTarget = PlumeSimTarget::Gpu;
+    emitters[0].simStages = Span<const PlumeSystemCompileSimStage>(&entry, 1);
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    CHECK(!compiled.succeeded);
+    REQUIRE(compiled.messages.Size() == 2);
+    CHECK(SystemCount(compiled, PlumeCompileMessageCode::GpuSimulationNotAvailable) == 1);
+    CHECK(SystemCount(compiled, PlumeCompileMessageCode::UnsupportedFeature) == 1);
+    const PlumeCompiledEmitter& emitter = compiled.emitters[0];
+    REQUIRE(emitter.hasGpuKernel);
+    REQUIRE(emitter.gpuPorts.Size() == 1);
+    CHECK(emitter.gpuPorts[0].side == 2);
+    CHECK(emitter.gpuPorts[0].base == 0);
+    CHECK(emitter.gpuPorts[0].words == 2);
+    CHECK(emitter.gpuKernel.info.portWords == 2);
+    REQUIRE(emitter.gpuStageThreads.Size() == 1);
+    CHECK(emitter.gpuStageThreads[0].IsEmpty());
+    REQUIRE(emitter.gpuKernel.stageUniformSlots.Size() == 1);
+    REQUIRE(emitter.simStageScripts.Size() == 1);
+    CHECK(emitter.gpuKernel.stageUniformSlots[0] ==
+          emitter.simStageScripts[0].ir.Uniforms().Size());
+    // 단계는 Value 하나만 쓰는 부분 쓰기다(행 자리는 그 float 성분).
+    REQUIRE(emitter.simStageInfos.Size() == 1);
+    CHECK(emitter.simStageInfos[0].partialParticleUpdate);
+    const auto value = emitter.particleLayout.FindVariable("Particles.Value");
+    REQUIRE(static_cast<bool>(value));
+    const uint32 component = emitter.particleLayout.Variable(value.Value()).floatStart;
+    StringBuilder<> store(TestAllocator());
+    REQUIRE(static_cast<bool>(
+        store.TryAppendFormat("PlumeStoreFloat({}u, i, row.values[{}]);", component, component)));
+    const StringView source = emitter.gpuKernel.source.View();
+    CHECK(source.Contains("#define PLUME_STAGE_COUNT 1\n"));
+    CHECK(source.Contains("#if PLUME_SIMULATION_STAGE == 1\nvoid PlumeStage1("));
+    CHECK(source.Contains("    PlumeArrayPort_LastIndex(0u, "));
+    CHECK(source.Contains("    PlumeArrayPort_Get1(0u, "));
+    CHECK(source.Contains(store.View()));
 }
 
 TEST(PlumeCompiler_SystemGpuKernelEmitterPropertiesPort) {
@@ -822,7 +899,7 @@ TEST(PlumeCompiler_SystemGpuKernelFormatRoundTrip) {
 TEST(PlumeCompiler_SystemGpuKernelFormatRejects) {
     // GpuKernels 구역의 손상 byte는 CorruptData와 이유 로그이고 out은 그대로다(8.27.4절): 빈 구역,
     // 이미터 범위, 성분 수, slot 수, 모르는 표지·IDs 표지와 영속 ID 어긋남,
-    // 표 길이·예약 byte·모르는 값·순서·빠진 칸·다른 값, 빈 원문.
+    // 표 길이·예약 byte·모르는 값·생성 표의 단계 값·순서·빠진 칸·다른 값, 빈 원문.
     ScriptEnv env;
     GpuCompileScene scene(env);
     const PlumeCompiledSystem compiled =
@@ -888,7 +965,7 @@ TEST(PlumeCompiler_SystemGpuKernelFormatRejects) {
     {
         Array<uint8> section = GpuCompileCopy(base);
         GpuCompilePutU32(section, GpuCompileSpawnCountOffset,
-                         static_cast<uint32>(PlumeGpuThreadValueCount) + 1);
+                         static_cast<uint32>(PlumeGpuThreadTableMaxEntries) + 1);
         CHECK(GpuCompileRejects(valid, section, "a GPU thread uniform table is too long"));
     }
 
@@ -902,6 +979,16 @@ TEST(PlumeCompiler_SystemGpuKernelFormatRejects) {
         Array<uint8> section = GpuCompileCopy(base);
         section[GpuCompileSpawnFirstOffset + GpuCompileValueOffset] = PlumeGpuThreadValueCount;
         CHECK(GpuCompileRejects(valid, section, "a GPU thread uniform value is unknown"));
+    }
+
+    {
+        // 생성 표의 단계 반복 정보 값(5 — 08.32.7절): 생성 규칙은 고르지 않는 값이라 원래 칸이
+        // 빠진다.
+        Array<uint8> section = GpuCompileCopy(base);
+        section[GpuCompileSpawnFirstOffset + GpuCompileValueOffset] =
+            static_cast<uint8>(PlumeGpuThreadValue::StageIteration);
+        CHECK(
+            GpuCompileRejects(valid, section, "a GPU thread uniform table misses a thread value"));
     }
 
     {

@@ -1,9 +1,11 @@
 #include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Plume/PlumePortGpuDesc.h>
+#include <PlumeCompiler/PlumeCompiledSimStageInfo.h>
 #include <PlumeCompiler/PlumeHlslBackend.h>
 #include <PlumeCompiler/PlumeIrSignature.h>
 #include <TestSupport/RepositoryFile.h>
@@ -567,6 +569,303 @@ uint32 HlslTestIntrinsicCalls(StringView text, StringView name) noexcept {
     return found;
 }
 
+// 시뮬레이션 단계 golden(08.32-Pu10aSimulationStages.ko.md 8.32.10절)의 단계 수·포트 include·외부
+// 칸이다. DirectSet 단계는 배열 포트 IsValidIndex를 부른다(입자에 닿지 않는 효과 명령).
+constexpr usize HlslTestStageCount = 7;
+constexpr StringView HlslTestStageIncludes[] = {"/Engine/Private/Plume/Ports/PlumeArrayPort.rsh"};
+constexpr PlumeGpuKernelExternal HlslTestStageExternals[] = {{"PlumeArrayPort_IsValidIndex", 0}};
+constexpr uint32 HlslTestStageWords = 2;
+constexpr PlumeGpuThreadUniform HlslTestStagePartialThreads[] = {
+    {0, PlumeGpuThreadValue::StageIteration}, {1, PlumeGpuThreadValue::ExecutionCount}};
+constexpr PlumeGpuThreadUniform HlslTestStageWatchThreads[] = {
+    {0, PlumeGpuThreadValue::StageNumLoops}};
+constexpr PlumeGpuThreadUniform HlslTestStageGridThreads[] = {
+    {0, PlumeGpuThreadValue::StageLoop}, {1, PlumeGpuThreadValue::StageNumIterations}};
+constexpr PlumeGpuThreadUniform HlslTestStageVolumeThreads[] = {
+    {0, PlumeGpuThreadValue::ExecutionCount}};
+// 단계 1의 부분 쓰기 row 자리(float 1·half 0)와 상태 범위다.
+constexpr uint16 HlslTestStagePartialSlots[] = {1, 3};
+constexpr int32 HlslTestStageStateMin = -3;
+constexpr int32 HlslTestStageStateMax = 5;
+constexpr uint32 HlslTestStageUniformSlots[HlslTestStageCount] = {3, 0, 1, 1, 2, 1, 0};
+constexpr StringView HlslTestStageCountTemplate =
+    "Plume HLSL backend: {Count} simulation stages exceed the limit {Limit}";
+constexpr StringView HlslTestStageMissingTemplate =
+    "Plume HLSL backend: {Stage} has no IR or stage info";
+constexpr StringView HlslTestStageDataPortTemplate =
+    "Plume HLSL backend cannot iterate {Stage} over a data port yet";
+constexpr StringView HlslTestStageSourceTemplate =
+    "Plume HLSL backend: {Stage} has an unknown iteration source";
+constexpr StringView HlslTestStageFlagsTemplate =
+    "Plume HLSL backend: {Stage} has contradictory write flags";
+constexpr StringView HlslTestStageLayoutTemplate =
+    "Plume HLSL backend: {Stage} needs the update output layout for data set 0";
+constexpr StringView HlslTestStageSlotsTemplate =
+    "Plume HLSL backend: {Stage} lists partial write slots but doesn't update its particles "
+    "partially";
+constexpr StringView HlslTestStageSlotOrderTemplate =
+    "Plume HLSL backend: {Stage} partial write slot {Slot} is outside {Count} components or out of "
+    "order";
+constexpr StringView HlslTestStageStateTemplate =
+    "Plume HLSL backend: {Stage} state iteration component {Component} is outside {Count} int "
+    "components";
+constexpr StringView HlslTestStageDirectTemplate =
+    "Plume HLSL backend: {Stage} iterates a direct set but touches the particle data set "
+    "(instruction {Index})";
+constexpr StringView HlslTestStagePartialTemplate =
+    "Plume HLSL backend: {Stage} partial write slot {Slot} has no output";
+constexpr StringView HlslTestStageRowTemplate =
+    "Plume HLSL backend: {Stage} writes row slot {Slot} {Count} times (each slot needs one output)";
+constexpr StringView HlslTestStageIdTemplate =
+    "Plume HLSL backend: {Stage} kills particles without updating their persistent IDs";
+constexpr StringView HlslTestThreadUnknownTemplate =
+    "Plume HLSL backend: {Side} thread uniform slot {Slot} has the unknown value {Value}";
+constexpr StringView HlslTestSpawnStageValueTemplate =
+    "Plume HLSL backend: spawn thread uniform slot {Slot} is a simulation stage value";
+constexpr StringView HlslTestStageThreadTemplate =
+    "Plume HLSL backend: {Side} thread uniform slot {Slot} must be the execution count or a stage "
+    "iteration value";
+constexpr StringView HlslTestThreadTypeTemplate =
+    "Plume HLSL backend: {Side} thread uniform slot {Slot} has type {Type}";
+constexpr StringView HlslTestThreadTwiceTemplate =
+    "Plume HLSL backend: {Side} thread uniform slot {Slot} is listed twice";
+constexpr StringView HlslTestAcquireIdTemplate =
+    "Plume HLSL backend: {Side} IR acquires a persistent ID (instruction {Index})";
+constexpr StringView HlslTestNoAdvanceTemplate =
+    "Plume HLSL backend: {Side} IR reads the particle data set without advancing (instruction "
+    "{Index})";
+
+// 단계 정보다(원천·쓰기 플래그 — 나머지는 기본값).
+PlumeCompiledSimStageInfo HlslTestStageInfo(PlumeIterationSource source, bool writes, bool alive,
+                                            bool partial) noexcept {
+    PlumeCompiledSimStageInfo info(TestAllocator());
+    info.source = source;
+    info.writesParticles = writes;
+    info.writesAlive = alive;
+    info.partialParticleUpdate = partial;
+    return info;
+}
+
+// 단계 IR을 끝낸다(입자 데이터셋 0 layout은 HlslTestFull과 같은 {2, 1, 1}).
+PlumeIrScript HlslTestStageFinish(PlumeIrBuilder& ir) noexcept {
+    auto script = ir.Finish();
+    Need(static_cast<bool>(script), "simulation stage IR was rejected");
+    return Move(script.Value());
+}
+
+// 입력을 그대로 넘기는 Particles 단계 IR이다(성분 셋 또는 넷 — half가 거짓이면 half 0을 쓰지
+// 않음, updateId가 참이면 int 0으로 ID 표를 고침). 검사 시험이 쓴다.
+PlumeIrScript HlslTestStageCopyIr(bool half, bool updateId) noexcept {
+    PlumeIrBuilder ir;
+    const uint16 set = ir.AddDataSet({{2, 1, 1}, {2, 1, 1}});
+    const PlumeIrValue position = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    const PlumeIrValue age = ir.Input(set, PlumeVmComponentKind::Float, 1);
+    const PlumeIrValue persistent = ir.Input(set, PlumeVmComponentKind::Int32, 0);
+    const PlumeIrValue color = ir.Input(set, PlumeVmComponentKind::Half, 0);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, position);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, age);
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, persistent);
+    if (half) {
+        ir.Output(set, PlumeVmComponentKind::Half, 0, color);
+    }
+
+    if (updateId) {
+        ir.UpdateId(set, persistent);
+    }
+
+    return HlslTestStageFinish(ir);
+}
+
+// 시뮬레이션 단계 kernel(골든 SimStages.hlsl — 8.32.10절): 생성·갱신은 HlslTestFull(영속 ID)이고
+// 단계 일곱은
+// 1 Particles 부분 쓰기(float 1·half 0) + 상태 반복(int 0, −3–5) + 반복 번호·ExecutionCount·단계
+//   uniform,
+// 2 Particles 죽임(난수 남김 mask — 압축과 버린 행 ID −1),
+// 3 Particles 행 전체(단계 uniform 더하기 — 압축 없는 저장),
+// 4 Particles 쓰지 않음 + 상태 반복(int 최솟값–0 — 효과 명령이 모두 걸러져 함수가 빔),
+// 5 DirectSet 2D NumThreadsNoClipping(묶음 번호·반복 수를 포트에),
+// 6 DirectSet 3D NumThreads(행 번호·ExecutionCount를 포트에 — 자름),
+// 7 DirectSet 1D NumGroups(행 번호를 포트에)다.
+struct HlslTestStageKernel {
+    HlslTestStageKernel() noexcept : infos(TestAllocator()) {
+    }
+
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    PlumeIrScript scripts[HlslTestStageCount];
+    Array<PlumeCompiledSimStageInfo> infos;
+    PlumeGpuKernelStage stages[HlslTestStageCount];
+};
+
+void HlslTestStageScripts(PlumeIrScript (&scripts)[HlslTestStageCount]) noexcept {
+    const PlumeIrType oneInt[] = {PlumeIrType::Int};
+    const PlumeIrType oneBool[] = {PlumeIrType::Bool};
+    PlumeIrBuilder ir;
+
+    // 1: 부분 쓰기 + 상태 반복.
+    uint16 set = ir.AddDataSet({{2, 1, 1}, {2, 1, 1}});
+    const uint32 iteration = ir.AddUniform(PlumeIrType::Int);
+    const uint32 executions = ir.AddUniform(PlumeIrType::Int);
+    const uint32 rate = ir.AddUniform(PlumeIrType::Float);
+    const PlumeIrValue position = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    const PlumeIrValue age = ir.Input(set, PlumeVmComponentKind::Float, 1);
+    const PlumeIrValue persistent = ir.Input(set, PlumeVmComponentKind::Int32, 0);
+    const PlumeIrValue pass = ir.Uniform(iteration);
+    const PlumeIrValue count = ir.Uniform(executions);
+    const PlumeIrValue grow = ir.Uniform(rate);
+    const PlumeIrValue passFloat = ir.Compute(PlumeVmOp::I2F, {pass});
+    const PlumeIrValue older = ir.Compute(PlumeVmOp::Add, {age, grow});
+    const PlumeIrValue countFloat = ir.Compute(PlumeVmOp::I2F, {count});
+    const PlumeIrValue tint = ir.Compute(PlumeVmOp::Add, {passFloat, countFloat});
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, position);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, older);
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, persistent);
+    ir.Output(set, PlumeVmComponentKind::Half, 0, tint);
+    ir.UpdateId(set, persistent);
+    scripts[0] = HlslTestStageFinish(ir);
+
+    // 2: 죽임.
+    set = ir.AddDataSet({{2, 1, 1}, {2, 1, 1}});
+    const PlumeIrValue killedPosition = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    const PlumeIrValue killedAge = ir.Input(set, PlumeVmComponentKind::Float, 1);
+    const PlumeIrValue killedId = ir.Input(set, PlumeVmComponentKind::Int32, 0);
+    const PlumeIrValue killedColor = ir.Input(set, PlumeVmComponentKind::Half, 0);
+    const PlumeIrValue half = ir.ConstantFloat(0.5f);
+    const PlumeIrValue chance = ir.Compute(PlumeVmOp::Random, {half});
+    ir.AcquireIndex(set, ir.Compute(PlumeVmOp::CmpLt, {chance, half}));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, killedPosition);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, killedAge);
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, killedId);
+    ir.Output(set, PlumeVmComponentKind::Half, 0, killedColor);
+    ir.UpdateId(set, killedId);
+    scripts[1] = HlslTestStageFinish(ir);
+
+    // 3: 행 전체.
+    set = ir.AddDataSet({{2, 1, 1}, {2, 1, 1}});
+    const uint32 offset = ir.AddUniform(PlumeIrType::Float);
+    const PlumeIrValue start = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    const PlumeIrValue shift = ir.Uniform(offset);
+    const PlumeIrValue moved = ir.Compute(PlumeVmOp::Add, {start, shift});
+    const PlumeIrValue wholeAge = ir.Input(set, PlumeVmComponentKind::Float, 1);
+    const PlumeIrValue wholeId = ir.Input(set, PlumeVmComponentKind::Int32, 0);
+    const PlumeIrValue wholeColor = ir.Input(set, PlumeVmComponentKind::Half, 0);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, moved);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, wholeAge);
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, wholeId);
+    ir.Output(set, PlumeVmComponentKind::Half, 0, wholeColor);
+    ir.UpdateId(set, wholeId);
+    scripts[2] = HlslTestStageFinish(ir);
+
+    // 4: 쓰지 않음 + 상태 반복(입력 복사와 쓰지 않는 묶음 수 slot — 효과 명령이 모두 걸러짐).
+    set = ir.AddDataSet({{2, 1, 1}, {2, 1, 1}});
+    static_cast<void>(ir.AddUniform(PlumeIrType::Int));
+    const PlumeIrValue watchPosition = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    const PlumeIrValue watchAge = ir.Input(set, PlumeVmComponentKind::Float, 1);
+    const PlumeIrValue watchId = ir.Input(set, PlumeVmComponentKind::Int32, 0);
+    const PlumeIrValue watchColor = ir.Input(set, PlumeVmComponentKind::Half, 0);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, watchPosition);
+    ir.Output(set, PlumeVmComponentKind::Float, 1, watchAge);
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, watchId);
+    ir.Output(set, PlumeVmComponentKind::Half, 0, watchColor);
+    ir.UpdateId(set, watchId);
+    scripts[3] = HlslTestStageFinish(ir);
+
+    // 5: DirectSet 2D — 묶음 번호·반복 수.
+    static_cast<void>(ir.AddDataSet({{2, 1, 1}, {2, 1, 1}}));
+    const uint32 loop = ir.AddUniform(PlumeIrType::Int);
+    const uint32 iterations = ir.AddUniform(PlumeIrType::Int);
+    uint32 valid = ir.AddExternal(0, "IsValidIndex", oneInt, oneBool);
+    const PlumeIrValue loopIndex = ir.Uniform(loop);
+    static_cast<void>(ir.ExternalCall(valid, {loopIndex}));
+    const PlumeIrValue iterationCount = ir.Uniform(iterations);
+    static_cast<void>(ir.ExternalCall(valid, {iterationCount}));
+    scripts[4] = HlslTestStageFinish(ir);
+
+    // 6: DirectSet 3D — 행 번호·ExecutionCount.
+    static_cast<void>(ir.AddDataSet({{2, 1, 1}, {2, 1, 1}}));
+    const uint32 elements = ir.AddUniform(PlumeIrType::Int);
+    valid = ir.AddExternal(0, "IsValidIndex", oneInt, oneBool);
+    const PlumeIrValue element = ir.ExecIndex();
+    static_cast<void>(ir.ExternalCall(valid, {element}));
+    const PlumeIrValue elementCount = ir.Uniform(elements);
+    static_cast<void>(ir.ExternalCall(valid, {elementCount}));
+    scripts[5] = HlslTestStageFinish(ir);
+
+    // 7: DirectSet 1D — 행 번호.
+    static_cast<void>(ir.AddDataSet({{2, 1, 1}, {2, 1, 1}}));
+    valid = ir.AddExternal(0, "IsValidIndex", oneInt, oneBool);
+    const PlumeIrValue cell = ir.ExecIndex();
+    static_cast<void>(ir.ExternalCall(valid, {cell}));
+    scripts[6] = HlslTestStageFinish(ir);
+}
+
+void HlslTestBuildStages(HlslTestStageKernel& kernel) noexcept {
+    HlslTestFull(kernel.spawn, kernel.update);
+    HlslTestStageScripts(kernel.scripts);
+    kernel.infos.Clear();
+    PlumeCompiledSimStageInfo partial =
+        HlslTestStageInfo(PlumeIterationSource::Particles, true, false, true);
+    partial.stateIteration = true;
+    partial.stateComponent = 0;
+    partial.stateMin = HlslTestStageStateMin;
+    partial.stateMax = HlslTestStageStateMax;
+    PlumeCompiledSimStageInfo watch =
+        HlslTestStageInfo(PlumeIterationSource::Particles, false, false, false);
+    watch.stateIteration = true;
+    watch.stateComponent = 0;
+    watch.stateMin = NumericLimits<int32>::Min();
+    watch.stateMax = 0;
+    PlumeCompiledSimStageInfo grid =
+        HlslTestStageInfo(PlumeIterationSource::DirectSet, false, false, false);
+    grid.dispatchType = PlumeGpuDispatchType::TwoD;
+    grid.elementType = PlumeDirectDispatchElementType::NumThreadsNoClipping;
+    PlumeCompiledSimStageInfo volume =
+        HlslTestStageInfo(PlumeIterationSource::DirectSet, false, false, false);
+    volume.dispatchType = PlumeGpuDispatchType::ThreeD;
+    volume.elementType = PlumeDirectDispatchElementType::NumThreads;
+    PlumeCompiledSimStageInfo line =
+        HlslTestStageInfo(PlumeIterationSource::DirectSet, false, false, false);
+    line.dispatchType = PlumeGpuDispatchType::OneD;
+    line.elementType = PlumeDirectDispatchElementType::NumGroups;
+    const bool pushed =
+        kernel.infos.TryPushBack(Move(partial)) &&
+        kernel.infos.TryPushBack(
+            HlslTestStageInfo(PlumeIterationSource::Particles, true, true, false)) &&
+        kernel.infos.TryPushBack(
+            HlslTestStageInfo(PlumeIterationSource::Particles, true, false, false)) &&
+        kernel.infos.TryPushBack(Move(watch)) && kernel.infos.TryPushBack(Move(grid)) &&
+        kernel.infos.TryPushBack(Move(volume)) && kernel.infos.TryPushBack(Move(line));
+    Need(pushed, "simulation stage infos did not fit");
+    const Span<const PlumeGpuThreadUniform> threads[HlslTestStageCount] = {
+        HlslTestStagePartialThreads, {}, {}, HlslTestStageWatchThreads, HlslTestStageGridThreads,
+        HlslTestStageVolumeThreads,  {}};
+    for (usize index = 0; index < HlslTestStageCount; ++index) {
+        PlumeGpuKernelStage& stage = kernel.stages[index];
+        stage.ir = &kernel.scripts[index];
+        stage.info = &kernel.infos[index];
+        stage.threadUniforms = threads[index];
+        stage.externals = kernel.infos[index].source == PlumeIterationSource::DirectSet
+                              ? Span<const PlumeGpuKernelExternal>(HlslTestStageExternals)
+                              : Span<const PlumeGpuKernelExternal>();
+        stage.partialSlots =
+            index == 0 ? Span<const uint16>(HlslTestStagePartialSlots) : Span<const uint16>();
+    }
+}
+
+PlumeGpuKernelRequest HlslTestStageRequest(const HlslTestStageKernel& kernel) noexcept {
+    PlumeGpuKernelRequest request = HlslTestRequest(kernel.spawn, kernel.update);
+    request.spawnThreadUniforms = HlslTestFullSpawnThreads;
+    request.updateThreadUniforms = HlslTestFullUpdateThreads;
+    request.includes = HlslTestStageIncludes;
+    request.portWords = HlslTestStageWords;
+    request.stages = kernel.stages;
+    return request;
+}
+
 } // namespace
 
 TEST(PlumeCompiler_HlslMinimalGolden) {
@@ -1010,6 +1309,368 @@ TEST(PlumeCompiler_HlslIncludesAvoidIntrinsics) {
     // 검사 자체가 호출을 찾는다(주석·식별자 일부는 세지 않음).
     CHECK(HlslTestIntrinsicCalls("x = min(a, b);", "min") == 1);
     CHECK(HlslTestIntrinsicCalls("x = PlumeOp_min(a, b); // min(a, b)", "min") == 0);
+}
+
+TEST(PlumeCompiler_HlslSimStagesGolden) {
+    HlslTestStageKernel stages;
+    HlslTestBuildStages(stages);
+    const PlumeGpuKernelRequest request = HlslTestStageRequest(stages);
+    auto kernel = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(kernel));
+    CHECK(HlslTestMatchesGolden("SimStages.hlsl", kernel.Value().source.View()));
+    const PlumeGpuKernelInfo& info = kernel.Value().info;
+    CHECK(info.usesIds);
+    CHECK(info.usesCompaction);
+    CHECK(info.usesRandom);
+    CHECK(info.portWords == HlslTestStageWords);
+    REQUIRE(kernel.Value().stageUniformSlots.Size() == HlslTestStageCount);
+    for (usize index = 0; index < HlslTestStageCount; ++index) {
+        CHECK(kernel.Value().stageUniformSlots[index] == HlslTestStageUniformSlots[index]);
+    }
+
+    // 같은 요청은 같은 byte다.
+    auto again = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(again));
+    CHECK(again.Value().source.View() == kernel.Value().source.View());
+}
+
+// 단계 서술은 단계 IR도 본다(8.32.7절 결과): 영속 ID·난수를 단계만 쓰면 kernel 정보에 나온다.
+// 압축은 단계 0만 본다(단계 압축은 퍼뮤테이션 정의).
+TEST(PlumeCompiler_HlslStageInfoScansStages) {
+    PlumeIrScript spawn;
+    PlumeIrScript update;
+    HlslTestMinimal(spawn, update);
+    PlumeIrBuilder ir;
+    const uint16 set = ir.AddDataSet({{1, 0, 0}, {1, 0, 0}});
+    const PlumeIrValue x = ir.Input(set, PlumeVmComponentKind::Float, 0);
+    const PlumeIrValue random = ir.Compute(PlumeVmOp::Random, {x});
+    ir.AcquireIndex(set, ir.Compute(PlumeVmOp::CmpLt, {random, x}));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, x);
+    const PlumeIrScript stageIr = HlslTestStageFinish(ir);
+    const PlumeCompiledSimStageInfo killing =
+        HlslTestStageInfo(PlumeIterationSource::Particles, true, true, false);
+    PlumeGpuKernelStage stage;
+    stage.ir = &stageIr;
+    stage.info = &killing;
+    PlumeGpuKernelRequest request = HlslTestRequest(spawn, update);
+    request.stages = Span<const PlumeGpuKernelStage>(&stage, 1);
+    auto kernel = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(kernel));
+    CHECK(kernel.Value().info.usesRandom);
+    CHECK(!kernel.Value().info.usesIds);
+    CHECK(!kernel.Value().info.usesCompaction);
+    const StringView source = kernel.Value().source.View();
+    CHECK(HlslTestContains(source,
+                           "#if PLUME_SIMULATION_STAGE == 0\n#define PLUME_NO_COMPACTION 1\n"));
+    CHECK(HlslTestContains(source,
+                           "#elif PLUME_SIMULATION_STAGE == 1\n#define PLUME_NO_COMPACTION 0\n"));
+}
+
+TEST(PlumeCompiler_HlslRejectsBadStageShapes) {
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    HlslTestStageKernel kernel;
+    HlslTestBuildStages(kernel);
+    PlumeGpuKernelRequest request = HlslTestStageRequest(kernel);
+    PlumeGpuKernelStage stages[HlslTestStageCount];
+    const auto reset = [&]() noexcept {
+        for (usize index = 0; index < HlslTestStageCount; ++index) {
+            stages[index] = kernel.stages[index];
+        }
+
+        request.stages = stages;
+    };
+    const auto rejected = [&](ErrorCode code) noexcept {
+        auto result = CompilePlumeIrToHlsl(request);
+        return !result && result.Error() == code;
+    };
+
+    // 단계 수 101.
+    PlumeGpuKernelStage many[PlumeGpuKernelMaxStages + 1];
+    for (PlumeGpuKernelStage& stage : many) {
+        stage = kernel.stages[2];
+    }
+
+    request.stages = many;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageCountTemplate, "Count=101;Limit=100;") == 1);
+
+    // IR·정보 없음.
+    reset();
+    stages[1].ir = nullptr;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    reset();
+    stages[6].info = nullptr;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageMissingTemplate, "Stage=stage 2;") == 1);
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageMissingTemplate, "Stage=stage 7;") == 1);
+
+    // DataPort 원천(PU10c 전 Unsupported)·enum 밖 원천.
+    reset();
+    const PlumeCompiledSimStageInfo port =
+        HlslTestStageInfo(PlumeIterationSource::DataPort, false, false, false);
+    stages[4].info = &port;
+    CHECK(rejected(ErrorCode::Unsupported));
+    CHECK(logs.Count(LogLevel::Error, HlslTestStageDataPortTemplate) == 1);
+    const PlumeCompiledSimStageInfo unknown =
+        HlslTestStageInfo(static_cast<PlumeIterationSource>(7), false, false, false);
+    stages[4].info = &unknown;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.Count(LogLevel::Error, HlslTestStageSourceTemplate) == 1);
+
+    // 플래그 모순 넷: 쓰지 않는 부분 쓰기, 쓰지 않는 죽임, 입자를 쓰는 DirectSet, 행 전체 + 상태
+    // 반복.
+    reset();
+    const PlumeCompiledSimStageInfo idlePartial =
+        HlslTestStageInfo(PlumeIterationSource::Particles, false, false, true);
+    stages[2].info = &idlePartial;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    const PlumeCompiledSimStageInfo idleKill =
+        HlslTestStageInfo(PlumeIterationSource::Particles, false, true, false);
+    stages[2].info = &idleKill;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    const PlumeCompiledSimStageInfo writingDirect =
+        HlslTestStageInfo(PlumeIterationSource::DirectSet, true, false, false);
+    stages[2].info = &writingDirect;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    PlumeCompiledSimStageInfo stateWhole =
+        HlslTestStageInfo(PlumeIterationSource::Particles, true, false, false);
+    stateWhole.stateIteration = true;
+    stateWhole.stateComponent = 0;
+    stages[2].info = &stateWhole;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageFlagsTemplate, "Stage=stage 3;") == 4);
+
+    // Particles 단계 layout이 갱신 출력과 다름.
+    reset();
+    PlumeIrBuilder ir;
+    const uint16 narrow = ir.AddDataSet({{1, 1, 1}, {1, 1, 1}});
+    ir.AcquireIndex(narrow, ir.ConstantBool(true));
+    const PlumeIrScript narrowIr = HlslTestStageFinish(ir);
+    stages[3].ir = &narrowIr;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageLayoutTemplate, "Stage=stage 4;") == 1);
+
+    // 부분 쓰기가 아닌데 행 자리, 성분 수 밖, 엄격 오름차순 아님.
+    reset();
+    stages[2].partialSlots = HlslTestStagePartialSlots;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageSlotsTemplate, "Stage=stage 3;") == 1);
+    reset();
+    const uint16 outside[] = {1, 4};
+    stages[0].partialSlots = outside;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageSlotOrderTemplate,
+                         "Stage=stage 1;Slot=4;Count=4;") == 1);
+    const uint16 backwards[] = {3, 1};
+    stages[0].partialSlots = backwards;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    const uint16 repeated[] = {1, 1};
+    stages[0].partialSlots = repeated;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageSlotOrderTemplate,
+                         "Stage=stage 1;Slot=1;Count=4;") == 2);
+
+    // 상태 반복 성분이 int 성분 밖(int 성분 하나).
+    reset();
+    PlumeCompiledSimStageInfo stateOutside =
+        HlslTestStageInfo(PlumeIterationSource::Particles, false, false, false);
+    stateOutside.stateIteration = true;
+    stateOutside.stateComponent = 1;
+    stages[3].info = &stateOutside;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    stateOutside.stateComponent = -1;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageStateTemplate,
+                         "Stage=stage 4;Component=1;Count=1;") == 1);
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageStateTemplate,
+                         "Stage=stage 4;Component=-1;Count=1;") == 1);
+
+    // 바른 단계는 통과한다.
+    reset();
+    CHECK(static_cast<bool>(CompilePlumeIrToHlsl(request)));
+}
+
+TEST(PlumeCompiler_HlslRejectsBadStageScripts) {
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    HlslTestStageKernel kernel;
+    HlslTestBuildStages(kernel);
+    PlumeGpuKernelRequest request = HlslTestStageRequest(kernel);
+    PlumeGpuKernelStage stages[HlslTestStageCount];
+    const auto reset = [&]() noexcept {
+        for (usize index = 0; index < HlslTestStageCount; ++index) {
+            stages[index] = kernel.stages[index];
+        }
+
+        request.stages = stages;
+    };
+    const auto rejected = [&](ErrorCode code) noexcept {
+        auto result = CompilePlumeIrToHlsl(request);
+        return !result && result.Error() == code;
+    };
+
+    // 단계 외부 칸 수가 IR과 다름·빈 GPU 함수(생성·갱신과 같은 규칙).
+    reset();
+    stages[4].externals = {};
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestExternalCountTemplate,
+                         "Side=stage 5;Expected=1;Count=0;") == 1);
+    const PlumeGpuKernelExternal missing[] = {{StringView(), 0}};
+    stages[4].externals = missing;
+    CHECK(rejected(ErrorCode::Unsupported));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestExternalTemplate,
+                         "Name=IsValidIndex;Side=stage 5;Index=1;") == 1);
+
+    // 단계 IR의 이벤트 데이터셋·noAdvance 입력·AcquireId.
+    reset();
+    PlumeIrBuilder ir;
+    uint16 set = ir.AddDataSet({{2, 1, 1}, {2, 1, 1}});
+    const uint16 events = ir.AddDataSet({{1, 0, 0}, {0, 0, 0}});
+    static_cast<void>(set);
+    static_cast<void>(ir.Input(events, PlumeVmComponentKind::Float, 0));
+    const PlumeIrScript eventIr = HlslTestStageFinish(ir);
+    stages[3].ir = &eventIr;
+    CHECK(rejected(ErrorCode::Unsupported));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestEventTemplate,
+                         "DataSet=1;Side=stage 4;Index=0;") == 1);
+
+    reset();
+    set = ir.AddDataSet({{2, 1, 1}, {2, 1, 1}});
+    const PlumeIrValue first = ir.Input(set, PlumeVmComponentKind::Float, 0, true);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Float, 0, first);
+    const PlumeIrScript fixedIr = HlslTestStageFinish(ir);
+    stages[3].ir = &fixedIr;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestNoAdvanceTemplate, "Side=stage 4;Index=0;") == 1);
+
+    reset();
+    set = ir.AddDataSet({{2, 1, 1}, {2, 1, 1}});
+    const PlumeIrValue acquired = ir.Project(ir.AcquireId(set), 0);
+    ir.AcquireIndex(set, ir.ConstantBool(true));
+    ir.Output(set, PlumeVmComponentKind::Int32, 0, acquired);
+    const PlumeIrScript acquiringIr = HlslTestStageFinish(ir);
+    stages[3].ir = &acquiringIr;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestAcquireIdTemplate, "Side=stage 4;Index=0;") == 1);
+
+    // DirectSet 단계가 입자 데이터셋에 닿음(단계 2의 IR — 첫 명령이 Input).
+    reset();
+    stages[6].ir = &kernel.scripts[1];
+    stages[6].externals = {};
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageDirectTemplate, "Stage=stage 7;Index=0;") ==
+          1);
+
+    // 부분 쓰기: 행 자리(half 0 = row 3)에 Output이 없음(빈 행의 0이 저장되지 않게).
+    reset();
+    const PlumeIrScript noHalfIr = HlslTestStageCopyIr(false, true);
+    const uint16 halfSlot[] = {3};
+    stages[0].ir = &noHalfIr;
+    stages[0].threadUniforms = {};
+    stages[0].partialSlots = halfSlot;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStagePartialTemplate, "Stage=stage 1;Slot=3;") ==
+          1);
+
+    // 행 자리 밖 Output은 쓰지 않은 속성의 커밋이라 저장하지 않는다(half 0 계산이 모두 죽음).
+    reset();
+    const uint16 floatOnly[] = {1};
+    stages[0].partialSlots = floatOnly;
+    {
+        auto kernelFloat = CompilePlumeIrToHlsl(request);
+        REQUIRE(static_cast<bool>(kernelFloat));
+        const StringView source = kernelFloat.Value().source.View();
+        CHECK(HlslTestContains(source, "        PlumeStoreFloat(1u, i, row.values[1]);\n"));
+        CHECK(!HlslTestContains(source, "PlumeStoreHalf("));
+        CHECK(!HlslTestContains(source, "PlumeStageIterationIndex()"));
+    }
+
+    // 행 전체: 성분 하나를 쓰지 않음(half 0).
+    reset();
+    const PlumeIrScript threeIr = HlslTestStageCopyIr(false, true);
+    stages[2].ir = &threeIr;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageRowTemplate,
+                         "Stage=stage 3;Slot=3;Count=0;") == 1);
+
+    // 죽이는 단계가 영속 ID를 고치지 않음(생성이 AcquireId를 씀).
+    reset();
+    const PlumeIrScript noIdIr = HlslTestStageCopyIr(true, false);
+    stages[1].ir = &noIdIr;
+    CHECK(rejected(ErrorCode::InvalidArgument));
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageIdTemplate, "Stage=stage 2;") == 1);
+
+    // 쓰지 않는 단계는 같은 IR이 지난다(효과 명령이 걸러짐).
+    reset();
+    stages[2].ir = &threeIr;
+    const PlumeCompiledSimStageInfo idle =
+        HlslTestStageInfo(PlumeIterationSource::Particles, false, false, false);
+    stages[2].info = &idle;
+    CHECK(static_cast<bool>(CompilePlumeIrToHlsl(request)));
+}
+
+TEST(PlumeCompiler_HlslRejectsBadStageThreadUniforms) {
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    HlslTestStageKernel kernel;
+    HlslTestBuildStages(kernel);
+    PlumeGpuKernelRequest request = HlslTestStageRequest(kernel);
+    PlumeGpuKernelStage stages[HlslTestStageCount];
+    for (usize index = 0; index < HlslTestStageCount; ++index) {
+        stages[index] = kernel.stages[index];
+    }
+
+    request.stages = stages;
+    const auto rejected = [&]() noexcept {
+        auto result = CompilePlumeIrToHlsl(request);
+        return !result && result.Error() == ErrorCode::InvalidArgument;
+    };
+
+    // 생성 표의 단계 값(5 — 생성 slot 1은 Int).
+    const PlumeGpuThreadUniform spawnStage[] = {{0, PlumeGpuThreadValue::SpawnInterval},
+                                                {1, PlumeGpuThreadValue::StageIteration}};
+    request.spawnThreadUniforms = spawnStage;
+    CHECK(rejected());
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestSpawnStageValueTemplate, "Slot=1;") == 1);
+    request.spawnThreadUniforms = HlslTestFullSpawnThreads;
+
+    // enum 밖 값(갱신 표).
+    const PlumeGpuThreadUniform unknown[] = {{0, static_cast<PlumeGpuThreadValue>(9)}};
+    request.updateThreadUniforms = unknown;
+    CHECK(rejected());
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestThreadUnknownTemplate,
+                         "Side=update;Slot=0;Value=9;") == 1);
+    request.updateThreadUniforms = HlslTestFullUpdateThreads;
+
+    // 단계 표: 생성 값(SpawnGroup — Int라 형은 맞음), 같은 slot 둘, 형 불일치(slot 2는 Float).
+    const PlumeGpuThreadUniform spawnValue[] = {{0, PlumeGpuThreadValue::SpawnGroup}};
+    stages[0].threadUniforms = spawnValue;
+    CHECK(rejected());
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestStageThreadTemplate, "Side=stage 1;Slot=0;") ==
+          1);
+    const PlumeGpuThreadUniform twice[] = {{0, PlumeGpuThreadValue::StageIteration},
+                                           {0, PlumeGpuThreadValue::StageLoop}};
+    stages[0].threadUniforms = twice;
+    CHECK(rejected());
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestThreadTwiceTemplate, "Side=stage 1;Slot=0;") ==
+          1);
+    const PlumeGpuThreadUniform mistyped[] = {{2, PlumeGpuThreadValue::StageNumLoops}};
+    stages[0].threadUniforms = mistyped;
+    CHECK(rejected());
+    CHECK(logs.CountWith(LogLevel::Error, HlslTestThreadTypeTemplate,
+                         "Side=stage 1;Slot=2;Type=float;") == 1);
+
+    // 단계 값 넷과 ExecutionCount는 모두 받는다.
+    const PlumeGpuThreadUniform all[] = {{0, PlumeGpuThreadValue::StageNumIterations},
+                                         {1, PlumeGpuThreadValue::StageLoop}};
+    stages[0].threadUniforms = all;
+    auto kernelAll = CompilePlumeIrToHlsl(request);
+    REQUIRE(static_cast<bool>(kernelAll));
+    CHECK(HlslTestContains(kernelAll.Value().source.View(),
+                           "    const uint t3 = PlumeStageNumIterations();\n"
+                           "    const uint t4 = PlumeStageLoopIndex();\n"));
 }
 
 } // namespace rocks::plume_compiler_test

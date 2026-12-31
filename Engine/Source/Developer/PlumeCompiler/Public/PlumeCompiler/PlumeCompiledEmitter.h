@@ -34,8 +34,10 @@
 // - hasGpuKernel·gpuKernel·gpuSpawnThreads·gpuUpdateThreads: GPU 이미터의 시뮬레이션 kernel과
 //   그 thread uniform 표다(Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md
 //   8.27.1절 6항). 켜진 GPU 이미터이고 결과에 Error가 없을 때만 있다.
-// - gpuPorts: kernel 포트 구역 칸(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.2절 3항 — 쪽 0 slot
-//   오름차순 뒤 쪽 1). kernel이 있을 때만 채운다.
+// - gpuStageThreads: 켜진 단계마다의 thread uniform 표다(simStageScripts 차례 — ExecutionCount와
+//   단계 반복 정보 넷, 08.32-Pu10aSimulationStages.ko.md 8.32.7절). kernel이 있을 때만 채운다.
+// - gpuPorts: kernel 포트 구역 칸(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.2절 3항 — 쪽 번호 차례:
+//   생성 0, 갱신 1, 단계 n은 1 + n). kernel이 있을 때만 채운다.
 //
 // 수명: 값 타입이다(옮길 수 있고 복사할 수 없다). Name은 요청 등록표 pool의 이름이다.
 namespace rocks {
@@ -66,6 +68,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledEmitter {
     PlumeGpuKernel gpuKernel;
     Array<PlumeGpuThreadUniform> gpuSpawnThreads;
     Array<PlumeGpuThreadUniform> gpuUpdateThreads;
+    Array<Array<PlumeGpuThreadUniform>> gpuStageThreads;
     Array<PlumeGpuKernelPort> gpuPorts;
 };
 

@@ -123,13 +123,9 @@ Result<SimStagesOutcome> SimStagesThreadValue(const PlumeSystemCompileRequest& r
     return added ? Out::Success(SimStagesOutcome::Reported) : Out::Failure(added.Error());
 }
 
-// dispatch 값을 info에 둔다(8.32.8절). 받지 못하는 thread 수면 메시지를 내고 Reported다.
-Result<SimStagesOutcome> SimStagesDispatch(const PlumeSystemCompileRequest& request,
-                                           const PlumeSimulationStage& stage,
-                                           StringView emitterName, Guid emitter,
-                                           PlumeCompiledSystem& result,
-                                           PlumeCompiledSimStageInfo& info) noexcept {
-    using Out = Result<SimStagesOutcome>;
+// dispatch 차원·원소 뜻과 차원 기본 thread 수를 info에 둔다(8.32.8절 — override 값은 (나)).
+void SimStagesDispatchShape(const PlumeSimulationStage& stage,
+                            PlumeCompiledSimStageInfo& info) noexcept {
     info.dispatchType = PlumeGpuDispatchType::OneD;
     info.elementType = PlumeDirectDispatchElementType::NumThreads;
     info.threadX = SimStagesOneDThreads;
@@ -137,21 +133,31 @@ Result<SimStagesOutcome> SimStagesDispatch(const PlumeSystemCompileRequest& requ
     info.threadZ = 1;
     // Particles 단계는 override를 보지 않는다(UE도 Particles 단계에서 보지 않음).
     if (stage.iterationSource != PlumeIterationSource::DirectSet) {
-        return Out::Success(SimStagesOutcome::Ok);
+        return;
     }
 
     info.dispatchType = stage.directDispatchType;
     info.elementType = stage.directDispatchElementType;
-    if (!stage.overrideGpuDispatchNumThreads) {
-        if (stage.directDispatchType == PlumeGpuDispatchType::TwoD) {
-            info.threadX = SimStagesTwoDThreads;
-            info.threadY = SimStagesTwoDThreads;
-        } else if (stage.directDispatchType == PlumeGpuDispatchType::ThreeD) {
-            info.threadX = SimStagesThreeDThreads;
-            info.threadY = SimStagesThreeDThreads;
-            info.threadZ = SimStagesThreeDThreads;
-        }
+    if (stage.directDispatchType == PlumeGpuDispatchType::TwoD) {
+        info.threadX = SimStagesTwoDThreads;
+        info.threadY = SimStagesTwoDThreads;
+    } else if (stage.directDispatchType == PlumeGpuDispatchType::ThreeD) {
+        info.threadX = SimStagesThreeDThreads;
+        info.threadY = SimStagesThreeDThreads;
+        info.threadZ = SimStagesThreeDThreads;
+    }
+}
 
+// DirectSet + override 단계의 thread 수를 info에 둔다(8.32.4절 7항). 받지 못하는 thread 수면
+// 메시지를 내고 Reported다.
+Result<SimStagesOutcome> SimStagesOverrideThreads(const PlumeSystemCompileRequest& request,
+                                                  const PlumeSimulationStage& stage,
+                                                  StringView emitterName, Guid emitter,
+                                                  PlumeCompiledSystem& result,
+                                                  PlumeCompiledSimStageInfo& info) noexcept {
+    using Out = Result<SimStagesOutcome>;
+    if (stage.iterationSource != PlumeIterationSource::DirectSet ||
+        !stage.overrideGpuDispatchNumThreads) {
         return Out::Success(SimStagesOutcome::Ok);
     }
 
@@ -290,8 +296,9 @@ Result<SimStagesOutcome> SimStagesState(const PlumeSystemCompileRequest& request
 } // namespace
 
 Result<void> PlumeComposeSimStages(const PlumeSystemCompileRequest& request,
-                                   Span<const uint8> readsOwnParticles,
-                                   PlumeCompiledSystem& result) noexcept {
+                                   Span<const uint8> readsOwnParticles, PlumeCompiledSystem& result,
+                                   Array<uint8>& ready) noexcept {
+    ready.Clear();
     for (usize index = 0; index < request.emitters.Size(); ++index) {
         const PlumeSystemCompileEmitter& emitter = request.emitters[index];
         PlumeCompiledEmitter& slot = result.emitters[index];
@@ -324,12 +331,7 @@ Result<void> PlumeComposeSimStages(const PlumeSystemCompileRequest& request,
             info.name = stage.name;
             info.source = stage.iterationSource;
             info.executeBehavior = stage.executeBehavior;
-            auto dispatch =
-                SimStagesDispatch(request, stage, emitter.name, emitter.id, result, info);
-            if (!dispatch) {
-                return Result<void>::Failure(dispatch.Error());
-            }
-
+            SimStagesDispatchShape(stage, info);
             auto writes = SimStagesWrites(request, stage, script, slot.particleLayout, readsOwn,
                                           emitter.id, result, info);
             if (!writes) {
@@ -342,19 +344,53 @@ Result<void> PlumeComposeSimStages(const PlumeSystemCompileRequest& request,
                 return Result<void>::Failure(state.Error());
             }
 
+            const bool passed = writes.Value() == SimStagesOutcome::Ok &&
+                                state.Value() == SimStagesOutcome::Ok;
+            if (!slot.simStageInfos.TryPushBack(Move(info)) ||
+                !ready.TryPushBack(passed ? uint8{1} : uint8{0})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PlumeResolveSimStageThreads(const PlumeSystemCompileRequest& request,
+                                         Span<const uint8> ready,
+                                         PlumeCompiledSystem& result) noexcept {
+    usize readyIndex = 0;
+    for (usize index = 0; index < request.emitters.Size(); ++index) {
+        const PlumeSystemCompileEmitter& emitter = request.emitters[index];
+        PlumeCompiledEmitter& slot = result.emitters[index];
+        usize infoIndex = 0;
+        for (const PlumeSystemCompileSimStage& entry : emitter.simStages) {
+            if (infoIndex >= slot.simStageInfos.Size()) {
+                break;
+            }
+
+            if (entry.stage == nullptr || !entry.stage->enabled) {
+                continue;
+            }
+
+            const PlumeSimulationStage& stage = *entry.stage;
+            PlumeCompiledSimStageInfo& info = slot.simStageInfos[infoIndex++];
+            const bool passed = readyIndex < ready.Size() && ready[readyIndex] != 0;
+            ++readyIndex;
+            auto threads =
+                SimStagesOverrideThreads(request, stage, emitter.name, emitter.id, result, info);
+            if (!threads) {
+                return Result<void>::Failure(threads.Error());
+            }
+
             // 단계 kernel·형식은 PU10a2c다 — 그때까지 단계가 말없이 빠지지 않게 막는다.
-            if (dispatch.Value() == SimStagesOutcome::Ok &&
-                writes.Value() == SimStagesOutcome::Ok && state.Value() == SimStagesOutcome::Ok) {
+            if (passed && threads.Value() == SimStagesOutcome::Ok) {
                 if (auto added = SimStagesReportStage(request, result,
                                                       PlumeCompileMessageCode::UnsupportedFeature,
                                                       stage, emitter.id);
                     !added) {
                     return added;
                 }
-            }
-
-            if (!slot.simStageInfos.TryPushBack(Move(info))) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
     }

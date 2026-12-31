@@ -10,7 +10,8 @@
 // 엔진 상수 표다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절 읽기 규칙 4). UE
 // FNiagaraConstants::Init의 SystemParameters 51개와 같은 이름·타입·순서이고, 끝에 UE 번역기가 외부
 // 상수로 다루는 보간 생성 값 둘(Emitter.SpawnInterval·Emitter.InterpSpawnStartDt — 08.18.3절)을
-// 더한 53개다. 컴파일러는 이 표로 엔진 상수 타입을 검사하고, 런타임은 같은 표로 값을 채운다.
+// 더하고, 시뮬레이션 단계 반복 정보 넷(Engine.SimulationStage.* — 08.32.6절 PUD513)을 끝에 더한
+// 57개다. 컴파일러는 이 표로 엔진 상수 타입을 검사하고, 런타임은 같은 표로 값을 채운다.
 //
 // 사용 예:
 //   if (const PlumeEngineConstant* constant = FindPlumeEngineConstant(name)) {

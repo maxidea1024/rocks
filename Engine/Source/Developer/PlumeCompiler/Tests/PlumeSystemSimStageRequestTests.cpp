@@ -74,12 +74,14 @@ bool SimRequestOnly(const PlumeCompiledSystem& compiled, PlumeCompileMessageCode
            compiled.messages[0].severity == PlumeCompileMessageSeverity(code);
 }
 
-// 검사를 지난 GPU 결과인가: 메시지가 GpuSimulationNotAvailable 경고 하나(subject 이미터 이름)와
-// 단계 결과 정보 메시지 count개(code, role ParticleSimulationStage, 그 이미터)뿐이다. subject가
-// 비지 않으면 단계 결과 정보 메시지의 subject가 모두 그 글이다. 단계 결과 정보 메시지가 있으면
-// 실패다(모두 Error다).
+// 검사를 지난 GPU 결과인가: 메시지가 GpuSimulationNotAvailable 경고(kernel이면 하나, 아니면 없음 —
+// 결합 앞 단계 결과 정보 오류가 kernel을 막는다, 8.32.7절 PUD514, subject 이미터 이름)와 단계 결과
+// 정보 메시지 count개(code, role ParticleSimulationStage, 그 이미터)뿐이다. subject가 비지 않으면
+// 단계 결과 정보 메시지의 subject가 모두 그 글이다. 단계 결과 정보 메시지가 있으면 실패다(모두
+// Error다).
 bool SimRequestComposed(const PlumeCompiledSystem& compiled, Guid emitter, usize count,
-                        PlumeCompileMessageCode code, StringView subject = StringView()) noexcept {
+                        PlumeCompileMessageCode code, StringView subject = StringView(),
+                        bool kernel = true) noexcept {
     usize warnings = 0;
     for (const PlumeCompileMessage& message : compiled.messages) {
         if (message.emitter != emitter) {
@@ -100,7 +102,8 @@ bool SimRequestComposed(const PlumeCompiledSystem& compiled, Guid emitter, usize
         }
     }
 
-    return warnings == 1 && compiled.messages.Size() == count + 1 &&
+    const usize expected = kernel ? 1 : 0;
+    return warnings == expected && compiled.messages.Size() == count + expected &&
            compiled.succeeded == (count == 0);
 }
 
@@ -434,16 +437,16 @@ TEST(PlumeCompiler_SimStageValues) {
         return only(mutate, PlumeCompileMessageCode::InvalidNodeProperties, "Pressure");
     };
     // 검사를 지나 단계 결과 정보에서 code·subject 메시지 하나를 내는가.
-    const auto composed = [&](auto mutate, PlumeCompileMessageCode code,
-                              StringView subject) noexcept {
+    const auto composed = [&](auto mutate, PlumeCompileMessageCode code, StringView subject,
+                              bool kernel) noexcept {
         mutate(scene.stages[0]);
         const PlumeCompiledSystem compiled = scene.Compile(1);
-        const bool matched = SimRequestComposed(compiled, emitterId, 1, code, subject);
+        const bool matched = SimRequestComposed(compiled, emitterId, 1, code, subject, kernel);
         scene.Reset();
         return matched;
     };
     const auto passes = [&](auto mutate) noexcept {
-        return composed(mutate, PlumeCompileMessageCode::UnsupportedFeature, "Pressure");
+        return composed(mutate, PlumeCompileMessageCode::UnsupportedFeature, "Pressure", true);
     };
 
     // 정의 밖 enum 넷.
@@ -546,7 +549,7 @@ TEST(PlumeCompiler_SimStageValues) {
     // 원천·타입 다름은 오류.
     CHECK(composed(
         [](PlumeSimulationStage& stage) noexcept { stage.particleIterationStateEnabled = true; },
-        PlumeCompileMessageCode::ParticleStateAttributeMissing, "Particles.StateIndex"));
+        PlumeCompileMessageCode::ParticleStateAttributeMissing, "Particles.StateIndex", false));
     CHECK(invalid([](PlumeSimulationStage& stage) noexcept {
         stage.particleIterationStateEnabled = true;
         stage.iterationSource = PlumeIterationSource::DirectSet;

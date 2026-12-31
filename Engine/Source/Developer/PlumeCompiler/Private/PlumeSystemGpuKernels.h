@@ -17,6 +17,10 @@ namespace rocks::detail {
 // 포트 GPU 함수는 전역 포트 등록표의 GPU 서술로 찾아 외부 칸·include·포트 칸(gpuPorts)을 만든다
 // (08.28-Pu9g1PortGpuFunctions.ko.md 8.28.2절): word 합이 PlumeGpuKernelMaxPortWords를 넘으면
 // UnsupportedTarget, specifier가 있는 GPU 함수 호출은 InternalError다.
+// 켜진 시뮬레이션 단계(08.32-Pu10aSimulationStages.ko.md 8.32.7절)는 요청 stages로 넘긴다: thread
+// 표는 PlumeSelectGpuStageThreadValue로 골라 gpuStageThreads에 두고, 부분 쓰기 row 자리는
+// setAttributes 변수의 성분을 particleLayout에서 풀며, 포트 쪽 번호는 1 + n이다. 단계 정보 수가
+// 단계 스크립트 수와 다르거나 쓴 변수가 layout 밖이면(컴파일러 결함) InternalError다.
 // 전제: 결과에 Error가 없다(결합·link가 끝났다). 오류: OutOfMemory.
 Result<void> PlumeComposeGpuKernels(const PlumeSystemCompileRequest& request,
                                     PlumeCompiledSystem& result) noexcept;

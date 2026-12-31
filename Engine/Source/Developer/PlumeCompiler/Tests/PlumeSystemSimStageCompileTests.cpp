@@ -3,6 +3,9 @@
 #include <Base/InitializerList.h>
 #include <Core/Guid.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <Plume/PlumeDataSetLayout.h>
+#include <Plume/PlumeGpuThreadValue.h>
 #include <Plume/PlumeParameterBindings.h>
 #include <Plume/PlumeSimulationStage.h>
 #include <TestSupport/Test.h>
@@ -33,12 +36,14 @@ constexpr uint32 StageInfoOneD = 64;
 constexpr uint32 StageInfoTwoD = 8;
 constexpr uint32 StageInfoThreeD = 4;
 
-// 단계 그래프 꼴이다: 맵 통과, Mass 쓰기, Mass·Age 쓰기, 남김 mask 거짓 쓰기.
+// 단계 그래프 꼴이다: 맵 통과, Mass 쓰기, Mass·Age 쓰기, 남김 mask 거짓 쓰기, 반복 번호(엔진 상수
+// Engine.SimulationStage.IterationIndex)를 Phase에 쓰기.
 enum class StageInfoGraph : uint8 {
     Pass,
     Mass,
     MassAge,
-    Kill
+    Kill,
+    Iteration
 };
 
 // 이미터 A(GPU)와 시스템이다. 이미터 생성은 static Emitter.GridX(int 32)·Emitter.GridFlag(bool)를
@@ -79,6 +84,14 @@ struct StageInfoScene {
         emitter.Front(output, node, pin);
         if (graph == StageInfoGraph::Pass) {
             emitter.doc.Connect(node, pin, output, "Source");
+        } else if (graph == StageInfoGraph::Iteration) {
+            const StringView engine = "Engine.SimulationStage.IterationIndex";
+            const Guid get = emitter.doc.MapGet({{engine, "int"}});
+            const Guid set = emitter.doc.MapSet({{"Particles.Phase", "int"}});
+            emitter.doc.Connect(node, pin, get, "Source");
+            emitter.doc.Connect(node, pin, set, "Source");
+            emitter.doc.Connect(get, engine, set, "Particles.Phase");
+            emitter.doc.Connect(set, "Dest", output, "Source");
         } else if (graph == StageInfoGraph::Kill) {
             const Guid set = emitter.doc.MapSet({{"DataInstance.Alive", "bool"}});
             emitter.doc.SetValue(set, "DataInstance.Alive", IntBytes({StageInfoAliveFalse}));
@@ -135,8 +148,16 @@ usize StageInfoCount(const PlumeCompiledSystem& compiled, PlumeCompileMessageCod
     return count;
 }
 
+// 결합 앞 단계 결과 정보 (가)의 code인가(그 오류가 있으면 kernel이 없어 GpuSimulationNotAvailable
+// 경고도 없다 — 8.32.7절 PUD514). thread 수 (나)의 오류는 kernel 뒤라 경고가 있다.
+bool StageInfoBeforeKernel(PlumeCompileMessageCode code) noexcept {
+    return code == PlumeCompileMessageCode::ParticleStateAttributeMissing ||
+           code == PlumeCompileMessageCode::ParticleStateIterationInvalid ||
+           code == PlumeCompileMessageCode::InternalError;
+}
+
 // 단계 결과 정보 메시지(GpuSimulationNotAvailable 경고 말고)가 code·subject 하나뿐이고 role이
-// ParticleSimulationStage인가.
+// ParticleSimulationStage인가(경고는 (나)·UnsupportedFeature일 때만 하나).
 bool StageInfoOnly(const PlumeCompiledSystem& compiled, PlumeCompileMessageCode code,
                    StringView subject) noexcept {
     usize others = 0;
@@ -151,8 +172,9 @@ bool StageInfoOnly(const PlumeCompiledSystem& compiled, PlumeCompileMessageCode 
                   message.role == PlumeScriptRole::ParticleSimulationStage;
     }
 
+    const usize warnings = StageInfoBeforeKernel(code) ? 0 : 1;
     return !compiled.succeeded && others == 1 && matched &&
-           SystemCount(compiled, PlumeCompileMessageCode::GpuSimulationNotAvailable) == 1;
+           SystemCount(compiled, PlumeCompileMessageCode::GpuSimulationNotAvailable) == warnings;
 }
 
 // 입자 layout에서 name의 변수 번호다.
@@ -268,6 +290,66 @@ TEST(PlumeCompiler_SimStageInfoWrites) {
     CHECK(kill.writesParticles);
     CHECK(!kill.partialParticleUpdate);
     CHECK(kill.setAttributes.IsEmpty());
+}
+
+TEST(PlumeCompiler_SimStageKernel) {
+    // 단계가 있는 GPU 이미터의 kernel(PU10a2b — 08.32.7절): 단계 함수가 단계 차례로 있고, 단계
+    // thread 표(반복 번호를 고름)·단계 uniform slot 수가 단계 차례이며, 부분 쓰기 행 자리가 쓴
+    // 속성의 layout 성분이고, 죽이는 단계는 압축과 버린 행 ID 지우기를 부른다.
+    ScriptEnv env;
+    StageInfoScene scene(env);
+    scene.Add("Pass", StageInfoGraph::Pass);
+    scene.Add("Mass", StageInfoGraph::Mass);
+    scene.Add("Iteration", StageInfoGraph::Iteration);
+    scene.Add("Kill", StageInfoGraph::Kill);
+    const PlumeCompiledSystem compiled = scene.Compile();
+    const PlumeCompiledEmitter& slot = compiled.emitters[0];
+    CHECK(SystemCount(compiled, PlumeCompileMessageCode::GpuSimulationNotAvailable) == 1);
+    CHECK(SystemCount(compiled, PlumeCompileMessageCode::InternalError) == 0);
+    CHECK(SystemCount(compiled, PlumeCompileMessageCode::UnsupportedTarget) == 0);
+    REQUIRE(slot.hasGpuKernel);
+    REQUIRE(slot.simStageScripts.Size() == 4);
+    REQUIRE(slot.gpuStageThreads.Size() == 4);
+    REQUIRE(slot.gpuKernel.stageUniformSlots.Size() == 4);
+    for (usize index = 0; index < 4; ++index) {
+        CHECK(slot.gpuKernel.stageUniformSlots[index] ==
+              slot.simStageScripts[index].ir.Uniforms().Size());
+    }
+
+    // 반복 번호 단계만 thread 값(StageIteration) 하나를 고른다.
+    CHECK(slot.gpuStageThreads[0].IsEmpty());
+    CHECK(slot.gpuStageThreads[1].IsEmpty());
+    REQUIRE(slot.gpuStageThreads[2].Size() == 1);
+    CHECK(slot.gpuStageThreads[2][0].value == PlumeGpuThreadValue::StageIteration);
+    CHECK(slot.gpuStageThreads[3].IsEmpty());
+
+    const PlumeDataSetLayout& layout = slot.particleLayout;
+    const PlumeDataSetVariable mass = layout.Variable(StageInfoIndex(compiled, "Particles.Mass"));
+    const PlumeDataSetVariable phase = layout.Variable(StageInfoIndex(compiled, "Particles.Phase"));
+    StringBuilder<> massStore(TestAllocator());
+    StringBuilder<> phaseStore(TestAllocator());
+    REQUIRE(static_cast<bool>(massStore.TryAppendFormat(
+        "        PlumeStoreFloat({}u, i, row.values[{}]);\n", mass.floatStart, mass.floatStart)));
+    REQUIRE(static_cast<bool>(phaseStore.TryAppendFormat(
+        "        PlumeStoreInt({}u, i, row.values[{}]);\n", phase.int32Start,
+        layout.FloatComponentCount() + phase.int32Start)));
+    const StringView source = slot.gpuKernel.source.View();
+    CHECK(source.Contains("#define PLUME_STAGE_COUNT 4\n"));
+    for (const StringView head : {"#if PLUME_SIMULATION_STAGE == 1\nvoid PlumeStage1(",
+                                  "#if PLUME_SIMULATION_STAGE == 2\nvoid PlumeStage2(",
+                                  "#if PLUME_SIMULATION_STAGE == 3\nvoid PlumeStage3(",
+                                  "#if PLUME_SIMULATION_STAGE == 4\nvoid PlumeStage4("}) {
+        CHECK(source.Contains(head));
+    }
+
+    CHECK(source.Contains(massStore.View()));
+    CHECK(source.Contains(phaseStore.View()));
+    CHECK(source.Contains(" = PlumeStageIterationIndex();\n"));
+    CHECK(source.Contains("    PlumeClearDroppedId(i, count, row);\n"));
+    // 죽이는 단계만 압축한다(단계 0은 압축 없음 — 남김 mask가 상수 참).
+    CHECK(source.Contains("#elif PLUME_SIMULATION_STAGE == 4\n#define PLUME_NO_COMPACTION 0\n"));
+    CHECK(source.Contains("#elif PLUME_SIMULATION_STAGE == 2\n#define PLUME_NO_COMPACTION 1\n"
+                          "#define PLUME_PARTICLE_PARTIAL 1\n"));
 }
 
 TEST(PlumeCompiler_SimStageInfoDirectSetThreads) {
@@ -450,7 +532,10 @@ TEST(PlumeCompiler_SimStageInfoState) {
                              "Whole") == 1);
         CHECK(StageInfoCount(compiled, PlumeCompileMessageCode::ParticleStateIterationInvalid,
                              "Kill") == 1);
-        CHECK(compiled.messages.Size() == 5);
+        // (가) 오류라 kernel·경고가 없다. 지난 단계의 UnsupportedFeature는 (나)가 낸다.
+        CHECK(SystemCount(compiled, PlumeCompileMessageCode::GpuSimulationNotAvailable) == 0);
+        CHECK(!compiled.emitters[0].hasGpuKernel);
+        CHECK(compiled.messages.Size() == 4);
     }
 
     // 다듬기가 켜져도 상태 속성은 남는다(Phase를 읽는 스크립트가 없어도 — 단계 kernel이 읽는다).

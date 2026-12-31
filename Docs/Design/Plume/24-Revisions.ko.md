@@ -312,3 +312,4 @@
 - [24.200 PU9g4 EmitterPropertiesPort GPU 함수](24-Revisions/24.200-Pu9g4EmitterPropertiesGpu.ko.md)
 - [24.201 PU10a 시뮬레이션 단계 설계](24-Revisions/24.201-Pu10aSimulationStages.ko.md)
 - [24.202 PU10a2 나눔과 반복 정보 근원](24-Revisions/24.202-Pu10a2Split.ko.md)
+- [24.203 PU10a2b kernel 단계 함수 설계](24-Revisions/24.203-Pu10a2bKernelStages.ko.md)

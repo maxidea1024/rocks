@@ -14,6 +14,7 @@ PlumeCompiledEmitter::PlumeCompiledEmitter() noexcept
       simStageInfos(detail::PlumeCompilerAllocator()),
       gpuSpawnThreads(detail::PlumeCompilerAllocator()),
       gpuUpdateThreads(detail::PlumeCompilerAllocator()),
+      gpuStageThreads(detail::PlumeCompilerAllocator()),
       gpuPorts(detail::PlumeCompilerAllocator()) {
 }
 

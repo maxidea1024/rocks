@@ -21,10 +21,21 @@ enum class PlumeGpuThreadValue : uint8 {
     // Emitter.SpawnGroup(Int).
     SpawnGroup = 3,
     // Engine.Emitter.TotalSpawnedParticles(Int) — 프레임 시작 값 + 그 생성 정보의 시작 행.
-    TotalSpawnedParticles = 4
+    TotalSpawnedParticles = 4,
+    // 시뮬레이션 단계 반복 정보(Int — 08.32-Pu10aSimulationStages.ko.md 8.32.7절, PUD513): 단계
+    // kernel만 고른다(PlumeSelectGpuStageThreadValue). Engine.SimulationStage.IterationIndex·
+    // NumIterations·LoopIndex·NumLoops.
+    StageIteration = 5,
+    StageNumIterations = 6,
+    StageLoop = 7,
+    StageNumLoops = 8
 };
 
 // 값 수다(형식 읽기가 범위를 본다).
-inline constexpr uint8 PlumeGpuThreadValueCount = 5;
+inline constexpr uint8 PlumeGpuThreadValueCount = 9;
+
+// thread uniform 표 하나의 칸 수 상한이다: 생성은 0–4 다섯, 갱신은 ExecutionCount 하나, 단계는
+// ExecutionCount와 단계 넷이다(엔진 상수마다 uniform이 하나라 칸이 겹치지 않는다).
+inline constexpr uint8 PlumeGpuThreadTableMaxEntries = 5;
 
 } // namespace rocks
