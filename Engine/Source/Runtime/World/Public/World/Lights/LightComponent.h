@@ -51,7 +51,21 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // 뷰포트 아이콘은 라이트 색을 띤다(UE FSpriteSceneProxy — ALight면 LightColor). UE는 8비트 값을
     // 선형 값으로 읽어 곱하므로 그 선형 값을 sRGB로 옮긴다. Sky Light는 이 class가 아니라 흰색이다.
+    // 그림자 채널을 받지 못한 광원의 그림은 X가 제 색으로 보이게 흰색이다(RocksStrata 45.9절).
     Color EditorSpriteTint() const noexcept override;
+    AssetId EditorSpriteOverride() const noexcept override;
+
+    // 지금 구우면 정적 그림자 채널을 받지 못하는 Stationary 광원이라는 표시다(RocksStrata 45.9절 —
+    // UE PreviewShadowMapChannel이 없는 광원). 켜면 뷰포트 아이콘이 X 그림이 된다. 채널을 배정하는
+    // 편집기 셸이 고친다. 저장·복제·실행 취소에 들지 않고, 같은 값이면 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   light.SetEditorShadowChannelMissing(channel == NoShadowMapChannel && light.CastsShadows());
+    void SetEditorShadowChannelMissing(bool missing) noexcept;
+
+    bool IsEditorShadowChannelMissing() const noexcept {
+        return editorShadowChannelMissing_;
+    }
 #endif
 
     // 빛이 나가는 방향(월드 +X 축 단위 벡터 — UE GetDirection)이다. 월드 행렬 축이 0이면 +X다.
@@ -525,6 +539,9 @@ protected:
                    Help = "Multiplies the scene color to create the bloom color.")
     Color bloomTint_ = Color::White();
     ROCKS_SETTER(AssignBloomTint, bloomTint_)
+    // SetEditorShadowChannelMissing의 값이다. 자리는 모든 빌드에 있고 쿠킹 빌드에서는 늘
+    // 거짓이다(리플렉션 선언은 조건 블록 안에 둘 수 없다 — RMC2501).
+    ROCKS_NATIVE() bool editorShadowChannelMissing_ = false;
 };
 
 } // namespace rocks

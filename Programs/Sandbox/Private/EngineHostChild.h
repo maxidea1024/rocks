@@ -54,12 +54,21 @@ rocks::platform::ProcessArgument MainScreenGraphicsArgument() noexcept;
 // Windows 에서만 그대로 돌려준다. 이 플랫폼에서 돌지 않는 것은 null이다.
 const char* ListedScreenGraphics(const char* listed) noexcept;
 
+// 목록의 backend로 돌지 않는 까닭이다(NOT RUN 줄에 적는다). 이 플랫폼에 없거나
+// `--self-test-device`로 다른 장치를 골랐다. 돌아야 하면 null이다.
+const char* ListedScreenSkipReason(const char* listed) noexcept;
+
+// 기준 backend(MainScreenGraphics) 하나로만 도는 검사를 해도 되는가다. `--self-test-device`로 다른
+// 장치를 골랐으면 "[NOT RUN] engine host: <what> (…)"을 찍고 거짓이다. 그런 검사는 맨 앞에서
+// 부르고, 거짓이면 2(NOT RUN)를 돌려준다.
+bool RunsOnMainScreenGraphics(const char* what) noexcept;
+
 // 목록에 적은 실행을 이 플랫폼의 것으로 바꾼 것이다. 이름 앞의 backend도 함께 바뀐다.
 struct ListedScreenRun {
     char name[64] = {};
     char graphics[32] = {};
-    // 이 플랫폼에서 돈다.
-    bool isHere = false;
+    // 돌지 않는 까닭이다(ListedScreenSkipReason). 돌아야 하면 null이다.
+    const char* skipReason = nullptr;
 };
 
 // name은 `<backend>` 또는 `<backend>-<까닭>`이고 graphics는 `--graphics=<backend>`다.

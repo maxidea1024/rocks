@@ -6,6 +6,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Quaternion.h>
+#include <PolyteData/PolyteAttachmentTable.h>
 #include <Renderer/SkinRecords.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/PolyteCullLayout.h>
@@ -35,6 +36,36 @@ Mat4d BoneMatrix(uint32 bone, bool previous) noexcept {
            MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), angle)) *
            Mat4d::Translation(place);
 }
+
+// 가중치로 섞은 본 하나의 지금과 이전 변환이다.
+struct BlendedBone {
+    BlendedBone() noexcept {
+        current.At(3, 3) = previous.At(3, 3) = 0.0;
+    }
+
+    void Add(uint32 bone, double weight) noexcept {
+        const Mat4d now = BoneMatrix(bone, false);
+        const Mat4d before = BoneMatrix(bone, true);
+        for (usize element = 0; element < 16; ++element) {
+            current.m[element] += now.m[element] * weight;
+            previous.m[element] += before.m[element] * weight;
+        }
+    }
+
+    // 지금의 자리 local을 이전 자리로 옮긴다. 되돌릴 수 없으면 거짓이다.
+    bool Rewind(Vec3d& local) const noexcept {
+        auto inverse = current.TryInverse();
+        if (!inverse) {
+            return false;
+        }
+
+        local = previous.TransformPoint(inverse.Value().TransformPoint(local));
+        return true;
+    }
+
+    Mat4d current = Mat4d::Scale(Vec3d());
+    Mat4d previous = Mat4d::Scale(Vec3d());
+};
 
 } // namespace
 
@@ -75,7 +106,8 @@ void PolyteTestSkin::Attach(Array<ShaderFloat4>& scene, PolyteTestPose pose) noe
     extent.x = extent.y = extent.z = SkinnedExtent;
 }
 
-const PolytePageView* PolyteTestSkin::FindPage(Span<const uint32> pages, uint32 unit) noexcept {
+const PolytePageView* PolyteTestSkin::FindPage(Span<const uint32> pages, uint32 unit,
+                                               bool assembly) noexcept {
     if (const uint32* const known = pageOf_.Find(unit)) {
         return &pages_[*known];
     }
@@ -86,8 +118,8 @@ const PolytePageView* PolyteTestSkin::FindPage(Span<const uint32> pages, uint32 
     }
 
     const usize count = math::Min(usize{layout::PolyteStreamingPageWords}, pages.Size() - first);
-    auto page =
-        PolytePageView::Open(pages.Slice(first, count), PolyteTestShape::SectionCount, Bones);
+    auto page = PolytePageView::Open(pages.Slice(first, count), PolyteTestShape::SectionCount,
+                                     Bones, assembly);
     const uint32 index = static_cast<uint32>(pages_.Size());
     if (!page || !pages_.TryPushBack(page.Value()) || !pageOf_.FindOrAdd(unit, index)) {
         return nullptr;
@@ -97,8 +129,28 @@ const PolytePageView* PolyteTestSkin::FindPage(Span<const uint32> pages, uint32 
 }
 
 bool PolyteTestSkin::FindPrevious(Span<const uint32> pages, uint32 place, uint32 surface,
+                                  Span<const uint32> table, uint32 attachment,
                                   Vec3d& local) noexcept {
-    const PolytePageView* const page = FindPage(pages, place >> layout::PolytePlaceUnitShift);
+    BlendedBone blended;
+    if (attachment != 0) {
+        const usize first = usize{attachment - 1} * PolyteAttachmentWords;
+        if (first + PolyteAttachmentWords > table.Size()) {
+            return false;
+        }
+
+        const PolyteAttachmentRecord record =
+            ReadPolyteAttachment(table.Slice(first, PolyteAttachmentWords));
+        for (uint32 index = 0; index < record.influenceCount; ++index) {
+            const PolyteAttachmentInfluence influence =
+                ReadPolyteAttachmentInfluence(table, record, index);
+            blended.Add(influence.bone, static_cast<double>(influence.weight));
+        }
+
+        return blended.Rewind(local);
+    }
+
+    const PolytePageView* const page =
+        FindPage(pages, place >> layout::PolytePlaceUnitShift, !table.IsEmpty());
     if (page == nullptr || (place & layout::PolytePlaceClusterBits) >= page->ClusterCount()) {
         return false;
     }
@@ -116,26 +168,12 @@ bool PolyteTestSkin::FindPrevious(Span<const uint32> pages, uint32 place, uint32
         owner = vertices[0];
     }
 
-    Mat4d current = Mat4d::Scale(Vec3d());
-    Mat4d previous = current;
-    current.At(3, 3) = previous.At(3, 3) = 0.0;
     for (uint32 index = 0; index < cluster.influences; ++index) {
         const PolytePageInfluence influence = page->Influence(cluster, owner, index);
-        const Mat4d now = BoneMatrix(influence.bone, false);
-        const Mat4d before = BoneMatrix(influence.bone, true);
-        for (usize element = 0; element < 16; ++element) {
-            current.m[element] += now.m[element] * static_cast<double>(influence.weight);
-            previous.m[element] += before.m[element] * static_cast<double>(influence.weight);
-        }
+        blended.Add(influence.bone, static_cast<double>(influence.weight));
     }
 
-    auto inverse = current.TryInverse();
-    if (!inverse) {
-        return false;
-    }
-
-    local = previous.TransformPoint(inverse.Value().TransformPoint(local));
-    return true;
+    return blended.Rewind(local);
 }
 
 } // namespace sandbox

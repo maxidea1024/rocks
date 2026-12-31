@@ -7,6 +7,7 @@
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>

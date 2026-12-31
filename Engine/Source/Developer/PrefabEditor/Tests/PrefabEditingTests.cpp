@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>

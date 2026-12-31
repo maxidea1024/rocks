@@ -365,6 +365,36 @@ void AnimationPreviewPanel::RequestRedraw() noexcept {
 
 // --- 메시 ---
 
+RelatedAssetSubject AnimationPreviewPanel::RelatedSubject() const noexcept {
+    if (!preview_) {
+        return {};
+    }
+
+    // 스켈레톤을 읽지 못하면 빈 id로 남는다. 그때 줄은 창의 에셋만 보인다.
+    AnimationPreviewAssetValue value;
+    (void)args_.asset.read(assets_->Packages(), object_, value);
+    return {.asset = args_.id,
+            .type = args_.asset.type,
+            .skeleton = value.skeleton,
+            .previewMesh = ShownMesh()};
+}
+
+AssetId AnimationPreviewPanel::ShownMesh() const noexcept {
+    if (!preview_->IsFollowing()) {
+        return picker_.Shown();
+    }
+
+    AssetId shown;
+    if (const ObjectHandle character = preview_->ShownCharacter(); !character.IsNull()) {
+        (void)preview_->Scene()->GetWorld().With<SkeletalMeshComponent>(
+            character, [&shown](SkeletalMeshComponent& mesh) noexcept {
+                shown = mesh.GetSkinnedAsset().asset;
+            });
+    }
+
+    return shown;
+}
+
 void AnimationPreviewPanel::ChooseMesh(AssetId mesh) noexcept {
     if (!CanChangeMesh()) {
         return;

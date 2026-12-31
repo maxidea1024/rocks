@@ -1,5 +1,7 @@
 #include "D3D12DeviceImpl.h"
 
+#include <Graphics/EmptyPass.h>
+
 // GX3·GX4 명령 기록이다: 패스 attachment(BeginPass), compute 파이프라인·dispatch, 간접 그리기·
 // dispatch, viewport·scissor·스텐실 기준, 버퍼·텍스처 복사, UAV clear와 기록 중 버퍼 상태 추적.
 namespace rocks::graphics::d3d12 {
@@ -145,9 +147,9 @@ Result<CommandContext*> D3D12Device::BeginPass(const PassDesc& pass) noexcept {
                                              "the device has no async compute queue");
         }
 
-        if (pass.colorCount != 0 || !pass.depth.texture.IsNull()) {
+        if (pass.colorCount != 0 || !pass.depth.texture.IsNull() || !pass.emptyExtent.IsZero()) {
             return FailCode<CommandContext*>(ErrorCode::InvalidArgument,
-                                             "an async compute pass cannot have attachments");
+                                             "an async compute pass cannot rasterize");
         }
 
         if (recording_) {
@@ -171,9 +173,18 @@ Result<CommandContext*> D3D12Device::BeginPass(const PassDesc& pass) noexcept {
             ErrorCode::Unsupported, "pass has more color attachments than the device supports");
     }
 
+    const char* emptyDetail = nullptr;
+    if (auto empty =
+            CheckEmptyPass(caps_.limits, pass.emptyExtent,
+                           pass.colorCount != 0 || !pass.depth.texture.IsNull(), emptyDetail);
+        !empty) {
+        return FailCode<CommandContext*>(empty.Error(), emptyDetail);
+    }
+
     // attachment 확인: 살아 있는 텍스처, view 아님, 용도, 같은 크기·표본 수, 중복 없음.
-    uint32 width = 0;
-    uint32 height = 0;
+    // 렌더 타깃이 없으면 emptyExtent가 크기다(compute·복사 기록은 0).
+    uint32 width = pass.emptyExtent.width;
+    uint32 height = pass.emptyExtent.height;
     uint32 samples = 1;
     bool sized = false;
     const auto check = [&](TextureHandle handle, bool depth, uint32 mip,
@@ -438,9 +449,8 @@ void D3D12Device::RequireBufferState(ID3D12Resource* resource,
 
 bool D3D12Device::PrepareDraw(bool indexed) noexcept {
     const PipelineRecord* pipeline = pipelines_.Find(boundPipeline_);
-    if (!recording_ || pipeline == nullptr || pipeline->compute ||
-        (target_.colorCount == 0 && target_.depth.IsNull()) || !StreamsBound() ||
-        !BufferViewsBound() || !ConstantsBound(*pipeline) ||
+    if (!recording_ || pipeline == nullptr || pipeline->compute || target_.width == 0 ||
+        !StreamsBound() || !BufferViewsBound() || !ConstantsBound(*pipeline) ||
         (target_.depthReadOnly && pipeline->writesDepthStencil) ||
         pipeline->sampleCount != target_.sampleCount) {
         return false;

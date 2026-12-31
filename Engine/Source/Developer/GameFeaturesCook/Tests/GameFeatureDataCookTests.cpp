@@ -1,6 +1,7 @@
 #include "../../../Runtime/GameFeatures/Tests/GameFeatureTestScene.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/PackageReader.h>
 #include <GameFeaturesCook/GameFeatureDataCook.h>

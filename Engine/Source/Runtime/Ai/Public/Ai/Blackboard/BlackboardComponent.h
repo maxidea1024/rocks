@@ -75,7 +75,8 @@ public:
     // 값을 소멸한 뒤 key 번호 순으로 기본값을 만든다. 동기 key가 있으면 AiSystem에 등록하고 같은
     // 에셋 사슬을 쓰는 다른 blackboard 중 처음으로 동기할 것에서 자기 에셋 key의 동기 값을
     // 복사한다(통지 없음). 오류(값을 소멸하고 에셋 없음 상태): 할당 실패, 동기 key인데 AiSystem이
-    // 없으면 Error 로그 뒤 NotReady.
+    // 없으면 Error 로그 뒤 NotReady. 맵이 AI를 껐으면(IsAiSystemEnabled 거짓) NotReady이고 지금
+    // 값은 그대로다.
     Result<void> InitializeBlackboard(SharedPtr<const BlackboardLayout> layout) noexcept;
 
     bool HasValidAsset() const noexcept {

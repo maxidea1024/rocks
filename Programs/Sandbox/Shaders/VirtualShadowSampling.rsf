@@ -1,0 +1,27 @@
+// 가상 그림자의 한 번 읽기(VirtualShadowSampling.rsh)의 self-test 셰이더다(Docs/Design/VirtualShadows 8.9절 VS5b). 점마다
+// SampleVirtualShadow를 부른 결과를 적는다. C++ 거울과 답은 VirtualShadowTestReads.cpp다.
+#define VIRTUAL_SHADOW_MAPS Pages
+#define VIRTUAL_SHADOW_POOL Pool
+
+ByteAddressBuffer Pages;
+Texture2DArray<uint> Pool;
+
+#include "/Engine/Private/VirtualShadow/VirtualShadowSampling.rsh"
+
+// 점마다 넷이다: 자리와 화면 깊이, 법선과 플래그(1 법선 쪽으로 민다, 2 거친 페이지만 읽는다), 첫 맵 번호와 광원의 종류, 0.
+Buffer<float4> Points;
+// 점마다 uint 둘이다: 플래그(1 페이지가 있다, 2 막혔다), 막은 물체까지의 거리(float).
+RWByteAddressBuffer Results;
+
+[numthreads(64, 1, 1)] void SampleCS(uint3 id : SV_DispatchThreadID) {
+    const uint first = id.x * 4u;
+    const float4 place = Points[first];
+    const float4 surface = Points[first + 1u];
+    const float4 light = Points[first + 2u];
+    const uint flags = uint(surface.w);
+    VirtualShadowQuery query = MakeVirtualShadowQuery(place.xyz, surface.xyz, place.w);
+    query.pushes = (flags & 1u) != 0u;
+    query.coarse = (flags & 2u) != 0u;
+    const VirtualShadowSample found = SampleVirtualShadow(uint(light.x), uint(light.y), query);
+    Results.Store2(id.x * 8u, uint2((found.found ? 1u : 0u) | (found.occluded ? 2u : 0u), asuint(found.distance)));
+}

@@ -5,6 +5,7 @@
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Json.h>

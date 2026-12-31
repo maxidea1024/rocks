@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Core/Math/Float16.h>
@@ -7,8 +8,11 @@
 #include <MeshTools/StaticMeshBakeInput.h>
 #include <MeshTools/StaticMeshBakeLods.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
+#include <Object/ObjectRegistry.h>
 
 #include "StaticMeshBakeInputData.h"
+#include "MeshCookCommon.h"
+#include "StaticMeshCookReference.h"
 #include "StaticMeshLodBuild.h"
 
 // 정적 메시 굽기 LOD 빌드(Docs/Design/Ignis 14.8.4절).
@@ -62,7 +66,7 @@ Result<void> Build(const mesh_cook::StaticMeshBakeInputData& data, Bulk& bulk, N
         MeshSource source(allocator);
         const bool reducesBase = lod.input.reduceFrom != MeshNoIndex;
         // 앞 LOD를 줄이는 LOD는 원본을 읽지 않는다.
-        if (!reducesBase) {
+        if (!reducesBase && !lod.input.empty) {
             if (auto loaded = source.Load(lod.source, bulk, names, failure); !loaded) {
                 return fail(Move(loaded));
             }
@@ -136,6 +140,36 @@ Result<void> BuildStaticMeshBakeLods(const StaticMeshBakeInput& input, PackageBu
     }
 
     return static_mesh_bake_lods::Build(*input.Data(), bulk, names, out, failure, failedLod);
+}
+
+Result<void> BuildStaticMeshBakeOccluder(CookContext& context, ObjectHandle mesh,
+                                         StaticMeshBuildResult& out) noexcept {
+    NamePool* names = context.registry->Names();
+    if (names == nullptr || mesh.IsNull()) {
+        return mesh_cook::CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    mesh_cook::ReferencedMeshInput target;
+    if (auto resolved =
+            mesh_cook::ResolveReferencedMesh(context, *names, Name(), ObjectHandle{}, mesh,
+                                             mesh_cook::ReferencedMeshLod::First, target);
+        !resolved) {
+        return resolved;
+    }
+
+    StaticMeshBuildResult built(out.positions.GetAllocator());
+    Array<MeshSectionInfo> sections(*context.allocator);
+    if (auto done = mesh_cook::BuildReferencedLod(context, *names, target, built, sections);
+        !done) {
+        return done;
+    }
+
+    if (!target.chain[target.chainCount - 1].build.useFullPrecisionUVs) {
+        static_mesh_bake_lods::RoundTexCoordsToHalf(built);
+    }
+
+    out = Move(built);
+    return Result<void>::Success();
 }
 
 } // namespace rocks

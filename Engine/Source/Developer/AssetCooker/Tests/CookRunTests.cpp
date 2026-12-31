@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetCooker/CookRun.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageTags.h>

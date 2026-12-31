@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Result.h>
+#include <PolyteBuild/PolyteAttachment.h>
 #include <PolyteBuild/PolyteClusterSet.h>
 #include <PolyteBuild/PolyteVoxelSettings.h>
 
@@ -16,7 +17,7 @@ namespace rocks {
 class WorkerScheduler;
 
 // 빌드 결과가 바뀌면 올린다(너겟 키 — 2.5절). MeshOptimizer 버전을 바꿔도 올린다.
-inline constexpr uint32 PolyteBuildVersion = 6;
+inline constexpr uint32 PolyteBuildVersion = 8;
 
 // 한 묶음의 cluster 수다. 목표로 나누면 상한을 넘지 않는다.
 inline constexpr uint32 PolyteGroupTargetClusters = 24;
@@ -89,9 +90,30 @@ struct PolyteClusterGroup {
     // 자식의 단계 가운데 가장 큰 것이다.
     uint32 level = 0;
     bool root = false;
+    // 함께 줄이는 붙임이다. PolyteDag::groupAttachments 안의 자리다. 자식 cluster 없이 붙임만 있을
+    // 수도 있다.
+    uint32 firstAttachment = 0;
+    uint32 attachmentCount = 0;
 };
 
-// 계층 전체다. 묶음은 자식이 먼저 나오는 차례이고 루트 묶음이 끝에 모여 있다.
+// 조립 메시의 부품 하나다. 자기 cluster와 묶음은 이어져 있고 좌표는 부품 공간이다. 부품의 루트
+// 묶음은 부모 오차가 PolyteRootError다: 거친 단계로 넘어가는 때는 붙임을 가진 묶음이 정한다.
+struct PolyteAssemblyPart {
+    uint32 firstCluster = 0;
+    uint32 clusterCount = 0;
+    uint32 firstGroup = 0;
+    uint32 groupCount = 0;
+    // 입력의 부품 번호다. 바탕 메시에 넣거나 붙임이 없는 부품은 결과에 없으므로 번호가 다를 수
+    // 있다.
+    uint32 source = 0;
+    uint32 rootClusters = 0;
+    // 붙임 가운데 끝까지 거친 단계로 합쳐지지 않은 것이다. 멀리서도 부품의 뿌리로 그린다.
+    uint32 unmergedAttachments = 0;
+    uint32 leafTriangles = 0;
+};
+
+// 계층 전체다. 묶음은 자식이 먼저 나오는 차례이고 루트 묶음이 끝에 모여 있다. 조립 메시는 부품의
+// 계층이 부품 차례로 앞에 있고, 그 뒤에 바탕 메시와 거친 단계의 계층이 있다.
 //
 // 그릴 cluster를 고르는 규칙: cluster의 (lodSphere, lodError)는 충분히 작고 그 묶음의
 // (lodSphere, parentLodError)는 그렇지 않은 cluster를 그린다. 구와 오차가 위로 갈수록 줄지 않으므로
@@ -99,24 +121,45 @@ struct PolyteClusterGroup {
 // 계층의 잎은 lodError가 0이 아니다).
 struct PolyteDag {
     explicit PolyteDag(Allocator& allocator) noexcept
-        : set(allocator), groups(allocator), groupClusters(allocator) {
+        : set(allocator), groups(allocator), groupClusters(allocator), parts(allocator),
+          attachments(allocator), groupAttachments(allocator) {
     }
 
     Span<const uint32> Children(const PolyteClusterGroup& group) const noexcept {
         return groupClusters.View().Slice(group.firstChild, group.childCount);
     }
 
+    // 묶음이 가진 붙임의 번호다.
+    Span<const uint32> Attachments(const PolyteClusterGroup& group) const noexcept {
+        return groupAttachments.View().Slice(group.firstAttachment, group.attachmentCount);
+    }
+
+    // 부품의 것이 아닌 첫 묶음이다.
+    uint32 FirstMeshGroup() const noexcept {
+        return parts.IsEmpty() ? 0 : parts.Last().firstGroup + parts.Last().groupCount;
+    }
+
+    // 묶음과 cluster를 가진 부품의 번호다. 부품의 것이 아니면 parts.Size()다.
+    ROCKS_POLYTEBUILD_API uint32 PartOfGroup(uint32 group) const noexcept;
+    ROCKS_POLYTEBUILD_API uint32 PartOfCluster(uint32 cluster) const noexcept;
+
     PolyteClusterSet set;
     Array<PolyteClusterGroup> groups;
     Array<uint32> groupClusters;
-    // 잎 cluster의 상자와 넓이(cm²), 삼각형 수다. 상대 오차의 기준 길이에 쓴다.
+    // 조립 메시가 아니면 셋 모두 비어 있다.
+    Array<PolyteAssemblyPart> parts;
+    Array<PolyteAttachment> attachments;
+    Array<uint32> groupAttachments;
+    // 잎 cluster의 상자와 넓이(cm²), 삼각형 수다. 상대 오차의 기준 길이에 쓴다. 붙임은 놓인
+    // 자리마다 센다.
     Vec3 boxMin{};
     Vec3 boxMax{};
     double surfaceArea = 0.0;
-    uint32 leafTriangles = 0;
+    uint64 leafTriangles = 0;
     // 메시의 본 수다. 본이 움직이지 않는 메시는 0이다.
     uint32 boneCount = 0;
-    // 루트 cluster 수다. 1이 보통이다. 크면 멀리 있을 때에도 그만큼 그려야 한다.
+    // 루트 cluster 수다. 합쳐지지 않은 붙임은 부품의 뿌리 수만큼 센다. 1이 보통이다. 크면 멀리 있을
+    // 때에도 그만큼 그려야 한다.
     uint32 rootClusters = 0;
 };
 

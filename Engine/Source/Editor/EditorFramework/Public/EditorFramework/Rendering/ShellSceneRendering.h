@@ -280,8 +280,8 @@ public:
     // 없으면 0과 참이다.
     // - SettlingTextures: 새로 쓰기 시작한 뒤 아직 다 올라오지 않은 텍스처의 수다. 장면이 움직여도
     //   0이 된다.
-    // - AreTexturesSettled: 지금 카메라에 필요한 mip이 모두 올라왔는가다. 어느 뷰포트든 움직이는
-    //   것이 있으면 끝내 참이 되지 않을 수 있으므로 상한을 둔다.
+    // - AreTexturesSettled: 지금 카메라에 필요한 mip과 뷰포트 아이콘의 텍스처가 모두 올라왔는가다.
+    //   어느 뷰포트든 움직이는 것이 있으면 끝내 참이 되지 않을 수 있으므로 상한을 둔다.
     uint32 SettlingTextures() const noexcept;
     bool AreTexturesSettled() const noexcept;
 

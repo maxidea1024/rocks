@@ -1,5 +1,6 @@
 #include "TextToolCommand.h"
 
+#include "BuildRuleScan.h"
 #include "CodeTextRules.h"
 #include "StableIdTypes.h"
 
@@ -43,14 +44,11 @@ constexpr StringView ToolHeaderExtensions[] = {".h", ".inl"};
 // 들어가지 않는 폴더 이름이다(시험 문구, 다른 엔진용 코드, 외부 코드).
 constexpr StringView ToolSkippedFolders[] = {"Tests", "Extras", "ThirdParty"};
 
-// 읽지 않는 모듈 이름의 끝이다: 어디서나 시험 모듈·시험 도구 모듈, `Programs` 아래에서는 측정
-// 프로그램도(TextBench는 비용을 재려고 리터럴이 아닌 키로 Loc을 부른다).
+// `Programs` 아래에서 읽지 않는 실행 파일 이름의 끝이다: 시험 실행 파일과 측정 프로그램(TextBench는
+// 비용을 재려고 리터럴이 아닌 키로 Loc을 부른다). 다른 시험 전용 모듈은 규칙의 TestOnly 선언으로
+// 가린다(BuildRuleScan.h).
 constexpr StringView ToolProgramsFolder = "Programs";
-constexpr StringView ToolSkippedModuleSuffixes[] = {"Tests", "TestFixtures"};
-constexpr StringView ToolSkippedProgramSuffixes[] = {"Bench"};
-// 이름으로는 가릴 수 없는 엔진의 부하 시험 모듈이다(저장소 기준 경로 — 시험과 벤치만 링크해
-// text-sync 호스트가 싣지 않는다). 프로젝트의 같은 이름 모듈은 경로가 달라 걸리지 않는다.
-constexpr StringView ToolSkippedEngineModules[] = {"Engine/Source/Developer/NetLoad"};
+constexpr StringView ToolSkippedProgramSuffixes[] = {"Tests", "Bench"};
 
 // 오늘 날짜를 `YYYY-MM-DD`로 쓸 때 월·일의 십의 자리와 조립 버퍼 크기다.
 constexpr int32 ToolDecimalRadix = 10;
@@ -123,21 +121,9 @@ bool ToolIsSkippedFolder(StringView name) noexcept {
     return false;
 }
 
-bool ToolIsSkippedModule(StringView relative, StringView name, bool programs) noexcept {
-    for (const StringView skipped : ToolSkippedEngineModules) {
-        if (relative == skipped) {
-            return true;
-        }
-    }
-
-    for (const StringView suffix : ToolSkippedModuleSuffixes) {
-        if (name.EndsWith(suffix, StringComparison::CaseSensitive)) {
-            return true;
-        }
-    }
-
+bool ToolIsSkippedProgram(StringView name) noexcept {
     for (const StringView suffix : ToolSkippedProgramSuffixes) {
-        if (programs && name.EndsWith(suffix, StringComparison::CaseSensitive)) {
+        if (name.EndsWith(suffix, StringComparison::CaseSensitive)) {
             return true;
         }
     }
@@ -595,7 +581,8 @@ Result<void> TextToolCommand::ReadToolModules(StringView path) noexcept {
     for (usize index = 0; index < descriptor.ModuleCount(); ++index) {
         const ModuleDescriptor& module = descriptor.Module(index);
         if (module.type != DescriptorModuleType::Developer &&
-            module.type != DescriptorModuleType::Editor) {
+            module.type != DescriptorModuleType::Editor &&
+            module.type != DescriptorModuleType::UncookedOnly) {
             continue;
         }
 
@@ -760,17 +747,33 @@ Result<void> TextToolCommand::Walk(StringView relative, bool programs, usize dom
     }
 
     const StringView name = ToolLastName(relative);
-    bool module = false;
+    const String* rules = nullptr;
     for (const String& file : files) {
         const StringView fileName = ToolLastName(file.View());
-        module = module ||
-                 (fileName.ByteCount() == name.ByteCount() + ToolBuildRulesSuffix.ByteCount() &&
-                  fileName.StartsWith(name, StringComparison::CaseSensitive) &&
-                  fileName.EndsWith(ToolBuildRulesSuffix, StringComparison::CaseSensitive));
+        if (fileName.ByteCount() == name.ByteCount() + ToolBuildRulesSuffix.ByteCount() &&
+            fileName.StartsWith(name, StringComparison::CaseSensitive) &&
+            fileName.EndsWith(ToolBuildRulesSuffix, StringComparison::CaseSensitive)) {
+            rules = &file;
+            break;
+        }
     }
 
-    if (module) {
-        if (ToolIsSkippedModule(relative, name, programs)) {
+    if (rules != nullptr) {
+        if (programs && ToolIsSkippedProgram(name)) {
+            return Result<void>::Success();
+        }
+
+        String rulesPath(allocator_);
+        if (auto joined = JoinPath(relative, ToolLastName(rules->View()), rulesPath); !joined) {
+            return joined;
+        }
+
+        auto testOnly = ReadTestOnly(rules->View(), rulesPath.View());
+        if (!testOnly) {
+            return Result<void>::Failure(testOnly.Error());
+        }
+
+        if (testOnly.Value()) {
             return Result<void>::Success();
         }
 
@@ -847,6 +850,38 @@ Result<void> TextToolCommand::Walk(StringView relative, bool programs, usize dom
     }
 
     return Result<void>::Success();
+}
+
+// 모듈 규칙 파일 하나가 시험 전용 모듈의 것인지다(TestOnly — Docs/Design/BuildTargets 3.3절 BD62).
+// 읽을 수 없는 꼴의 선언은 오류로 알리고 보통 모듈로 본다. shown은 출력할 경로다.
+Result<bool> TextToolCommand::ReadTestOnly(StringView path, StringView shown) noexcept {
+    bool existed = false;
+    if (auto read = ReadWholeFile(files_, path, ToolMaxSourceBytes, bytes_, existed); !read) {
+        // 너무 큰 파일은 ScanFile이 같은 파일을 읽을 때 알린다.
+        return read.Error() == ErrorCode::CapacityExceeded
+                   ? Result<bool>::Success(false)
+                   : Result<bool>::Failure(FailedAt(path, read.Error()).Error());
+    }
+
+    if (!existed) {
+        return Result<bool>::Success(false);
+    }
+
+    const BuildRuleTestOnlyScan scan = ScanBuildRuleTestOnly(
+        StringView(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size()));
+    if (scan.value == BuildRuleTestOnly::Unreadable) {
+        ++scanErrors_;
+        if (auto printed =
+                Print(CommandletStream::Error,
+                      "{}:{}:{}: error: TestOnly must be declared as 'protected override bool "
+                      "TestOnly => true;'\n",
+                      shown, scan.line, scan.column);
+            !printed) {
+            return Result<bool>::Failure(printed.Error());
+        }
+    }
+
+    return Result<bool>::Success(scan.value == BuildRuleTestOnly::True);
 }
 
 // 모듈 module의 귀속 파일 하나를 읽어 지금 루트의 메타데이터 모듈 목록에 더하고 꼴 오류를 알린다.

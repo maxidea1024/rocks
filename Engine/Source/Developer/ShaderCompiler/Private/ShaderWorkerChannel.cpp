@@ -57,7 +57,7 @@ bool ParseNumber(StringView text, uint32& value) noexcept {
 
 struct ShaderWorkerChannel::State {
     explicit State(Allocator& allocator) noexcept
-        : allocator(allocator), executable(allocator), directory(allocator), queue(allocator),
+        : allocator(allocator), executable(allocator), directory(allocator), ownQueue(allocator),
           line(allocator) {
     }
 
@@ -69,11 +69,10 @@ struct ShaderWorkerChannel::State {
     bool testHooks = false;
     ShaderWorkerChannelHooks hooks;
     platform::Thread thread;
-    platform::Mutex mutex;
-    platform::ConditionVariable changed;
-    Array<ShaderWorkerTicket*> queue;
-    bool stopping = false;
-    bool running = false;
+    // 공유 큐를 받지 않은 채널이 쓰는 자기 큐다.
+    ShaderWorkerQueue ownQueue;
+    ShaderWorkerQueue* queue = nullptr;
+    uint32 seat = 0;
     // 아래는 채널 스레드만 쓴다.
     platform::Process process;
     uint32 sequence = 0;
@@ -86,22 +85,8 @@ struct ShaderWorkerChannel::State {
     }
 
     void Loop() noexcept {
-        while (true) {
-            ShaderWorkerTicket* pending = nullptr;
-            {
-                platform::LockGuard lock(mutex);
-                while (queue.IsEmpty() && !stopping) {
-                    (void)changed.Wait(mutex);
-                }
-
-                if (queue.IsEmpty()) {
-                    break;
-                }
-
-                pending = queue[0];
-                (void)queue.TryRemoveAt(0);
-            }
-
+        ShaderWorkerTicket* pending = nullptr;
+        while ((pending = queue->Next(seat, pending)) != nullptr) {
             if (pending->cancel.IsCancellationRequested()) {
                 // 대기 묶음은 워커를 띄우지 않고 끝낸다(UE CancelCompilation이 대기 job을 뺀다).
                 ResetResult(*pending->out);
@@ -110,8 +95,6 @@ struct ShaderWorkerChannel::State {
             } else {
                 Batch(*pending->out, pending->request, pending->progress, pending->cancel);
             }
-
-            pending->done.Signal();
         }
 
         // 입력 pipe를 닫으면 워커는 EOF로 끝난다(11절 6·7항).
@@ -482,7 +465,8 @@ ShaderWorkerChannel::~ShaderWorkerChannel() noexcept {
 }
 
 Result<void> ShaderWorkerChannel::Start(const ShaderWorkerLaunch& launch,
-                                        const ShaderWorkerChannelHooks& hooks) noexcept {
+                                        const ShaderWorkerChannelHooks& hooks,
+                                        ShaderWorkerQueue* shared) noexcept {
     if (state_ != nullptr) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -508,30 +492,37 @@ Result<void> ShaderWorkerChannel::Start(const ShaderWorkerLaunch& launch,
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    state->queue = shared != nullptr ? shared : &state->ownQueue;
+    auto seat = state->queue->Join();
+    if (!seat) {
+        state->~State();
+        (void)allocator_.Deallocate(state);
+        return Result<void>::Failure(seat.Error());
+    }
+
+    state->seat = seat.Value();
     platform::ThreadOptions options;
     options.name = "ShaderWorkerChannel";
     if (state->thread.Start(&State::Entry, state, options) != platform::ThreadStatus::Success) {
+        state->queue->Stop(state->seat);
         state->~State();
         (void)allocator_.Deallocate(state);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
-    state->running = true;
     state_ = state;
     return Result<void>::Success();
 }
 
 void ShaderWorkerChannel::Post(ShaderWorkerTicket& ticket) noexcept {
-    ticket.out->outcome = ShaderWorkerBatchOutcome::ShutDown;
-    if (state_ != nullptr) {
-        platform::LockGuard lock(state_->mutex);
-        if (!state_->stopping && state_->queue.TryPushBack(&ticket)) {
-            state_->changed.NotifyAll();
-            return;
-        }
+    if (state_ == nullptr) {
+        ticket.out->outcome = ShaderWorkerBatchOutcome::ShutDown;
+        ShaderWorkerCompletions::Finish(ticket);
+        return;
     }
 
-    ticket.done.Signal();
+    ShaderWorkerTicket* const tickets[] = {&ticket};
+    state_->queue->Post(Span<ShaderWorkerTicket* const>(tickets));
 }
 
 void ShaderWorkerChannel::Wait(ShaderWorkerTicket& ticket) noexcept {
@@ -555,12 +546,7 @@ void ShaderWorkerChannel::Shutdown() noexcept {
         return;
     }
 
-    {
-        platform::LockGuard lock(state_->mutex);
-        state_->stopping = true;
-        state_->changed.NotifyAll();
-    }
-
+    state_->queue->Stop(state_->seat);
     (void)state_->thread.Join();
     state_->~State();
     (void)allocator_.Deallocate(state_);

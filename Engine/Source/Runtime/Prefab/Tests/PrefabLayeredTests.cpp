@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <World/SceneComponent.h>
 #include "PrefabExpandTestScene.h"
 

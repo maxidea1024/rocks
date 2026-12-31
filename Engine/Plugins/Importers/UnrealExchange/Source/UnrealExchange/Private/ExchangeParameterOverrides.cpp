@@ -3,6 +3,7 @@
 #include "ExchangeJsonRead.h"
 #include "ExchangeSettingValues.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>

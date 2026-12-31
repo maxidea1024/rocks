@@ -1,0 +1,24 @@
+// 표에 없는 요청을 묶음마다 센다(엔진 셰이더 타입 VirtualShadowCountRequestsCompute — Docs/Design/VirtualShadows
+// 3.5절).
+#include "/Engine/Private/VirtualShadow/VirtualShadowAllocate.rsh"
+
+[numthreads(64, 1, 1)]
+void VirtualShadowCountRequestsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint block = UnwrapLinearGroupId(groupId);
+    const uint blocks = VirtualShadowPages.virtualShadowPool.z;
+    uint counted = 0u;
+    if (block < blocks) {
+        const VirtualShadowNewRequest request = FindVirtualShadowNewRequest(block, groupIndex);
+        counted = request.wanted ? 1u << (16u * request.tier) : 0u;
+    }
+
+    const uint total = GroupSumUint(counted, groupIndex);
+    if (groupIndex == 0u && block < blocks) {
+        virtualShadowCounts[VirtualShadowCountPlace(block, 0u)] = total & 0xFFFFu;
+        virtualShadowCounts[VirtualShadowCountPlace(block, 1u)] = total >> 16u;
+        // 합의 끝 칸이다. 그 자리의 앞쪽 합이 모두의 수가 된다.
+        if (block == 0u) {
+            virtualShadowCounts[2u * blocks] = 0u;
+        }
+    }
+}

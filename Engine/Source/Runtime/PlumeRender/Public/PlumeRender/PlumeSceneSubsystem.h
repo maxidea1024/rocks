@@ -7,10 +7,14 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Core/TypeKey.h>
 #include <EnginePlume/PlumeSceneBridge.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <PlumeRender/EffectSceneProxy.h>
+#include <PlumeRender/PlumeRenderAssetLookup.h>
+#include <World/Materials/SceneMaterialRef.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderParticleSource.h>
 
@@ -33,9 +37,14 @@ class RenderSceneSubsystem;
 // - tick한 효과만 본다: tick 알림(OnEffectTicked)마다 인스턴스 tick 번호(TickSerial)가 지난번과
 //   다르면 렌더러 값을 읽고(binding·enabled·보이기 tag — 그 tick 번호를 기억) EffectComponent::
 //   UpdateSceneBounds를 부른다(참이면 SceneBounds를 행 경계로 보낸다).
+// - 값을 읽은 뒤 렌더러마다 머티리얼(User binding 값이 머티리얼이면 그것, 아니면 렌더러 material)과
+//   덮어쓰기 텍스처를 에셋 id로 풀어(PlumeRenderAssetLookup) 행 자원 목록을 만들고, 마지막으로
+//   받아들여진 목록과 다를 때만 SetParticleResources로 보낸다(10.18.6절 — 실패는 Warning, 앞 목록이
+//   남는다).
 // - BuildParticles는 행이 실린 효과마다 Sprite 묶음을 낸다(10.18.5절). 실효 그리기가 거짓이거나,
 //   인스턴스가 없거나 다른 실행 설정으로 돌거나, 지금 인스턴스 값을 아직 읽지 않았으면 그 효과를
-//   건너뛴다. 머티리얼은 PU6c4가 싣는다(지금 묶음 머티리얼은 비어 있다).
+//   건너뛴다. 머티리얼 칸이 준비 중이면 그 렌더러 묶음을 빼고, 준비되면 머티리얼과 매개변수
+//   덮어쓰기를 싣는다(10.18.6절).
 //
 // 사용 예(시험 — 엔진이 모듈 시작으로 catalog에 올린다):
 //   const WorldSubsystemType types[] = {PlumeWorldSubsystem::Type(), RenderSceneSubsystem::Type(),
@@ -109,6 +118,13 @@ public:
         defaultPixelCoverage_ = enabled;
     }
 
+    // 머티리얼·텍스처 객체를 에셋 id로 바꾸는 길을 건다(null이면 기본 — World 에셋 매니저
+    // Registry, 10.18.6절). 시험이 에셋 매니저 없이 머티리얼을 볼 때 쓴다. 바꾼 길은 다음 tick
+    // 알림부터 듣는다. lookup은 떼거나 subsystem이 정리될 때까지 살아 있어야 한다.
+    void SetRenderAssetLookup(const PlumeRenderAssetLookup* lookup) noexcept {
+        lookup_ = lookup;
+    }
+
 private:
     // 행을 빼고 표현을 지운다(index의 표현 — 마지막 표현을 그 자리로 옮긴다).
     void RemoveProxyAt(uint32 index) noexcept;
@@ -118,6 +134,8 @@ private:
     void UpdateTickedProxy(EffectSceneProxy& proxy) noexcept;
     // 실행 설정이 바뀌었으면 렌더러 상태를 다시 만들고 tick 직후 값을 읽는다.
     void ReadRendererValues(EffectSceneProxy& proxy, const EffectComponent& effect) noexcept;
+    // 렌더러 상태의 머티리얼·텍스처를 풀어 행 자원 목록이 바뀌었으면 보낸다(10.18.6절).
+    void SendRendererResources(EffectSceneProxy& proxy, StringView system) noexcept;
 
     Allocator& allocator_;
     World* world_ = nullptr;
@@ -129,6 +147,12 @@ private:
     HashMap<ObjectHandle, uint32> indexOf_;
     // 프레임마다 다시 쓰는 Sprite 프레임 작성기다(Initialize가 만든다).
     UniquePtr<PlumeSpriteFrameBuilder> sprites_;
+    // 머티리얼·텍스처 에셋 찾기다(lookup_이 null이면 registryLookup_ — Initialize가 만든다).
+    const PlumeRenderAssetLookup* lookup_ = nullptr;
+    UniquePtr<PlumeRenderAssetLookup> registryLookup_;
+    // 행 자원 목록을 모으는 작업 칸이다(효과마다 다시 쓴다).
+    Array<SceneMaterialRef> materialScratch_;
+    Array<AssetId> textureScratch_;
     bool defaultPixelCoverage_ = true;
     // BuildParticles마다 하나 오르는 장면 build 번호다(tick 뒤 첫 build에서만 묶음 deltaSeconds를
     // 싣는다 — World pause 중에도 오른다, PUD435).

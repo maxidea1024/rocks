@@ -1,4 +1,5 @@
 #include "PackageEditing.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 
@@ -454,8 +455,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 글꼴 파일에 윤곽이 없는 하위 face가 있다는 경고다(Font 14.4절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::FontFaceNotScalable);
+    // 마지막 값은 대체 메시를 설정대로 만들지 못했다는 경고다(Polyte 3.6절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PolyteFallbackLimited);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -518,6 +519,8 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultUnused));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::HardDependencyBudgetExceeded));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::EmptyMesh));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteAssemblyPart));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteFallbackLimited));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::UnknownMaskColors));
     CHECK(StringView(AssetDiagnosticName(AssetDiagnosticCode::UnknownMaskColors)) ==
           "UnknownMaskColors");
@@ -525,6 +528,11 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontExtensionMismatch));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontFaceCountReduced));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontFaceNotScalable));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontCharactersMissing));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedMorphDropped));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeRendererStaticValueStale));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeRendererStaticValueOutdated));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCookOutTagStale));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeRendererExcludedReferences));
 }
 } // namespace package_load_tests_file

@@ -7,6 +7,8 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Object/AssetId.h>
 
@@ -80,7 +82,13 @@ public:
     Result<void> Adjust(const nodegraph::GraphNode& node,
                         nodegraph::GraphNodeTitle& title) const noexcept;
 
-    // 제목에 보이는 에셋과 그 이름이다. 모르는 에셋의 이름은 비었다.
+    // node의 입력 핀 pin에 보일 에셋의 이름을 out에 쓴다(MED123 — 물리 재질 출력처럼 배열 원소의
+    // 에셋마다 핀을 만드는 노드, MaterialPinElementField::assetField). names는 핀 키의 pool이다.
+    // 그런 핀이 아니거나 에셋이 없거나 모르면 거짓이고 out은 그대로다. 오류: 할당 실패.
+    Result<bool> ReadPinName(const nodegraph::GraphNode& node, Name pin, NamePool& names,
+                             String& out) const noexcept;
+
+    // 제목이나 핀에 보이는 에셋과 그 이름이다. 모르는 에셋의 이름은 비었다.
     struct ShownName {
         explicit ShownName(Allocator& allocator) noexcept : name(allocator) {
         }
@@ -89,7 +97,7 @@ public:
         String name;
     };
 
-    // view의 노드 제목에 보이는 에셋을 하나씩 out에 모은다(먼저 비운다). 오류: 할당 실패.
+    // view의 노드 제목과 핀에 보이는 에셋을 하나씩 out에 모은다(먼저 비운다). 오류: 할당 실패.
     Result<void> CollectNames(const nodegraph::GraphReadView& view,
                               Array<ShownName>& out) const noexcept;
 

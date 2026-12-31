@@ -11,9 +11,11 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/Rendering/WantsRenderScenePrimitive.h>
 
+#include "PlumeRegistryAssetLookup.h"
 #include "PlumeRenderLog.h"
 #include "PlumeRendererStates.h"
 #include "PlumeSpriteFrameBuilder.h"
+#include "PlumeSpriteMaterials.h"
 
 // Plume 장면 표현이다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4절 PU6c2 —
 // UE FNiagaraSceneProxy 등록·post-tick 경계 갱신 NC:1767–1780).
@@ -41,10 +43,27 @@ const SubsystemKey* PlumeSceneOptionalDependencies() noexcept {
 
 constexpr usize PlumeSceneOptionalDependencyCount = 2;
 
+// 두 목록이 같은가다.
+template <class T>
+bool PlumeSceneSameList(const Array<T>& left, const Array<T>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!(left[index] == right[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 PlumeSceneSubsystem::PlumeSceneSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), proxies_(allocator), indexOf_(allocator) {
+    : allocator_(allocator), proxies_(allocator), indexOf_(allocator), materialScratch_(allocator),
+      textureScratch_(allocator) {
 }
 
 PlumeSceneSubsystem::~PlumeSceneSubsystem() noexcept = default;
@@ -74,7 +93,13 @@ Result<void> PlumeSceneSubsystem::Initialize(World& world) noexcept {
         return Result<void>::Failure(sprites.Error());
     }
 
+    auto lookup = UniquePtr<PlumeRegistryAssetLookup>::TryMake(allocator_, world);
+    if (!lookup) {
+        return Result<void>::Failure(lookup.Error());
+    }
+
     sprites_ = Move(sprites.Value());
+    registryLookup_ = UniquePtr<PlumeRenderAssetLookup>(Move(lookup.Value()));
     world_ = &world;
     return Result<void>::Success();
 }
@@ -225,6 +250,64 @@ void PlumeSceneSubsystem::ReadRendererValues(EffectSceneProxy& proxy,
     // 이 tick 뒤 첫 build가 buildSerial_ + 1이다.
     PlumeReadRendererStates(*data, *instance, buildSerial_ + 1, proxy.renderers);
     proxy.readTickSerial = instance->TickSerial();
+    SendRendererResources(proxy, instance->SystemName());
+}
+
+void PlumeSceneSubsystem::SendRendererResources(EffectSceneProxy& proxy,
+                                                StringView system) noexcept {
+    // 그릴 행이 없으면 보낼 곳이 없다(행을 다시 만들면 표현도 새로 만든다).
+    if (proxy.primitive.IsNull()) {
+        return;
+    }
+
+    const PlumeRenderAssetLookup& lookup = lookup_ != nullptr ? *lookup_ : *registryLookup_;
+    if (auto collected = PlumeCollectSpriteMaterialResources(
+            *proxy.data, lookup, system, proxy.renderers.View(), materialScratch_, textureScratch_);
+        !collected) {
+        // 장면은 옛 목록을 가진다. 칸 번호를 그 목록에 맞춰 다른 텍스처를 싣지 않는다.
+        PlumeRebaseSpriteMaterialTextures(proxy.renderers.View(), proxy.sentTextures.View());
+        if (!proxy.resourcesWarned) {
+            proxy.resourcesWarned = true;
+            Log::Warning(LogPlumeRender,
+                         "Effect component #{Slot} material resources were not gathered "
+                         "({Error}); the previous resources are kept",
+                         proxy.component.slot, ErrorCodeName(collected.Error()));
+        }
+
+        return;
+    }
+
+    if (PlumeSceneSameList(materialScratch_, proxy.sentMaterials) &&
+        PlumeSceneSameList(textureScratch_, proxy.sentTextures)) {
+        proxy.resourcesWarned = false;
+        return;
+    }
+
+    if (auto set = scene_->SetParticleResources(proxy.primitive, materialScratch_.View(),
+                                                textureScratch_.View());
+        !set) {
+        PlumeRebaseSpriteMaterialTextures(proxy.renderers.View(), proxy.sentTextures.View());
+        if (!proxy.resourcesWarned) {
+            proxy.resourcesWarned = true;
+            Log::Warning(LogPlumeRender,
+                         "Effect component #{Slot} material resources were not sent to the render "
+                         "scene ({Error}); the previous resources are kept",
+                         proxy.component.slot, ErrorCodeName(set.Error()));
+        }
+
+        return;
+    }
+
+    proxy.resourcesWarned = false;
+
+    // 기록이 실패하면 다음 tick에 같은 목록을 다시 보낸다(장면은 같은 목록을 그대로 받는다).
+    proxy.sentMaterials.Clear();
+    proxy.sentTextures.Clear();
+    if (!proxy.sentMaterials.TryAppend(materialScratch_.View()) ||
+        !proxy.sentTextures.TryAppend(textureScratch_.View())) {
+        proxy.sentMaterials.Clear();
+        proxy.sentTextures.Clear();
+    }
 }
 
 void PlumeSceneSubsystem::UpdateTickedProxy(EffectSceneProxy& proxy) noexcept {
@@ -272,7 +355,7 @@ Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const r
 
     sprites_->Clear();
     ++buildSerial_;
-    for (const EffectSceneProxy& proxy : proxies_) {
+    for (EffectSceneProxy& proxy : proxies_) {
         // 1. 행이 아직 실리지 않음(null 행 포함).
         const render::RenderInstanceId object = scene_->ParticleInstanceOf(proxy.primitive);
         if (object.slot.IsNull() || !proxy.data || proxy.renderers.IsEmpty()) {
@@ -297,6 +380,9 @@ Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const r
             input.renderers = proxy.renderers.View();
             input.componentOrigin = effect.WorldLocation();
             input.buildSerial = buildSerial_;
+            input.scene = scene_;
+            input.primitive = proxy.primitive;
+            input.system = instance->SystemName();
             added = sprites_->Add(input);
         });
         if (!added) {

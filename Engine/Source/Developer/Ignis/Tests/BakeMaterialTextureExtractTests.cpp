@@ -15,6 +15,7 @@
 #include "SavedAssetFixture.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <GraphicsTypes/GraphicsPlatform.h>
 #include <Material/TextureParameterOverride.h>

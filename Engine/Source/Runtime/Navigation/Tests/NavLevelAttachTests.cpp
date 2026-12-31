@@ -716,6 +716,50 @@ TEST(NavLevelAttach_ExportRoundTrip) {
     CHECK(warnings.Count() == 0u);
 }
 
+TEST(NavLevelAttach_FindsMissingAgents) {
+    // 쿠킹 검사(12.8절): 맵이 쓰는 프로젝트 agent 가운데 데이터에 없는 것을 찾는다.
+    const Array<uint8> walker = BridgeData(WideBridge, StringView(WalkerLayer), "Walker");
+    REQUIRE(!walker.IsEmpty());
+    const Array<NavAgentFingerprint> prints = Fingerprints(StringView(WalkerRunnerLayer));
+    REQUIRE(prints.Size() == 2u);
+    SystemAllocator allocator;
+    const auto named = [&](StringView text) noexcept {
+        String name(allocator);
+        CHECK(name.TryAssign(text));
+        return name;
+    };
+    const String onlyWalker[] = {named("Walker")};
+    const String both[] = {named("Runner"), named("Walker")};
+    const String unknown[] = {named("Ghost")};
+    const struct {
+        Span<const String> agents;
+        usize missing;
+    } cases[] = {{{}, 1}, {onlyWalker, 0}, {both, 1}, {unknown, 0}};
+    for (const auto& row : cases) {
+        Array<String> missing(allocator);
+        REQUIRE(FindMissingLevelAgents(walker.View(), prints.View(), row.agents, missing));
+        REQUIRE(missing.Size() == row.missing);
+        CHECK(missing.IsEmpty() || NameIs(missing[0], "Runner"));
+    }
+
+    // 걷는 영역이 없는 데이터는 어느 agent도 필요하지 않다.
+    AttachFixture source{StringView(WalkerLayer)};
+    REQUIRE(source.ready);
+    REQUIRE(source.AddFloors(WideBridge));
+    REQUIRE(source.world->BeginPlay());
+    auto empty = source.world->CreateLevel("NavNoAreaLevel");
+    REQUIRE(empty);
+    Array<uint8> noArea(allocator);
+    REQUIRE(source.Navigation().ExportLevelData(empty.Value(), {}, noArea));
+    Array<String> missing(allocator);
+    REQUIRE(FindMissingLevelAgents(noArea.View(), prints.View(), {}, missing));
+    CHECK(missing.IsEmpty());
+
+    // 열 수 없는 데이터는 오류다.
+    constexpr uint8 junk[] = {1, 2, 3, 4};
+    CHECK(!FindMissingLevelAgents(junk, prints.View(), {}, missing));
+}
+
 TEST(NavLevelAttach_FindsUnusableAgents) {
     // 쿠킹 검사(NV5b2): 프로젝트 지문 표에 비춰 런타임 붙이기가 버릴 agent를 찾는다.
     const Array<uint8> walker = BridgeData(WideBridge, StringView(WalkerLayer), "Walker");

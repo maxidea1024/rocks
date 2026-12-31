@@ -3,6 +3,7 @@
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/DerivedGeneratorScope.h>
 #include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>

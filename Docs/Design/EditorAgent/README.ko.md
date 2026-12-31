@@ -27,7 +27,7 @@ UE와 다른 점은 다음과 같다.
 
 ## 2. 켜고 끄기
 
-기본으로 켜져 있다. `EditorAgent.rocksplugin`의 `enabledByDefault`가 `true`이고, 모듈 종류가 `Editor`라 게임 빌드에는 들어가지 않는다. 호스트는 기능 모듈 다음에 이 모듈을 싣는다(`StrataModules.cpp`의 `StrataPluginModules`).
+기본으로 켜져 있다. `EditorAgent.rocksplugin`의 `enabledByDefault`가 `true`이고, 모듈 종류가 `Editor`라 게임 빌드에는 들어가지 않는다. 단계가 `PostEngineInit`이라 에디터가 기능 모듈 다음에 싣는다([빌드 타깃](../BuildTargets/03-Design/03.13-PluginExtensionPoints.ko.md) 3.13절).
 
 - **프로젝트에서 끄기.** 프로젝트 기술자의 `plugins`에 `{ "name": "EditorAgent", "enabled": false }`를 적는다. 그 프로젝트를 연 에디터는 채널을 열지 않는다. 다시 빌드하지 않아도 된다.
 - **빌드에서 빼기.** `RocksStrata.Target.cs`의 `Plugins`에 `new("EditorAgent", false)`를 더한다. 모듈이 없으므로 호스트가 건너뛴다.
@@ -137,7 +137,7 @@ AgentChatPanel ── AgentChat ── AgentChatDialect(Claude Code 또는 ACP) 
 | `state` | 프로젝트, 레벨, 저장하지 않은 변경, 선택, Actor 목록. Actor가 40개를 넘으면 타입마다 센 수 |
 | `find` | 이름 조각과 타입으로 Actor 찾기. `types`를 주면 놓을 수 있는 타입 찾기 |
 | `get` | 기본값과 다른 값. `paths`를 주면 그 필드만 |
-| `edit` | `set`, `spawn`, `add`, `delete`를 순서대로. 하나라도 실패하면 아무것도 바뀌지 않는다 |
+| `edit` | `set`, `spawn`, `add`, `delete`를 순서대로. 하나라도 실패하면 아무것도 바뀌지 않는다. `add`는 인스펙터의 Add와 같은 코드(`ComponentActions::AddWithin`)로 컴포넌트를 `parent`에 붙이고, `label`이나 타입 이름으로 겹치지 않는 이름을 준다. `parent`는 같은 Actor의 scene 컴포넌트다. 없거나 `null`이거나 Actor 자신이면 루트다. 목록 필드는 `get`이 보이는 모양의 목록으로 통째로 바꾼다. Optional 필드는 담긴 값의 모양 그대로 쓰고 `null`이면 끈다 |
 | `select` | 객체를 선택해 사용자에게 보인다 |
 | `undo` | 되돌리기와 다시 하기 |
 | `assets` | 프로젝트 에셋 찾기 |

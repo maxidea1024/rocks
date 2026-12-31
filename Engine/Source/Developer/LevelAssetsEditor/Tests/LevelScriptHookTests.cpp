@@ -17,6 +17,7 @@
 #include <LevelAssetsEditor/LevelCook.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <AssetNugget/ScriptClassCookSource.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Object/ClassRef.h>
 #include <World/Component.generated.h>
 #include <World/LevelScript.generated.h>

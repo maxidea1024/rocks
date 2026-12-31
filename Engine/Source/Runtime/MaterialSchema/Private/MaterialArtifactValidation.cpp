@@ -1,5 +1,6 @@
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
+#include <MaterialSchema/MaterialCustomOutputKind.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialTextureSampleScale.h>
 
@@ -167,6 +168,10 @@ Result<void> ValidateMaterialArtifact(const MaterialArtifact& artifact,
         if (collection >= tables.collections) {
             return corrupt();
         }
+    }
+
+    if (artifact.physicalMaterialOutputs.Size() > MaxPhysicalMaterialOutputs) {
+        return corrupt();
     }
 
     return Result<void>::Success();

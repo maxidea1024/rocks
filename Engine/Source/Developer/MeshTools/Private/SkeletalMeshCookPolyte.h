@@ -7,6 +7,7 @@
 #include <MeshTools/SkinnedMeshBuilder.h>
 
 #include "MeshCookPolyte.h"
+#include "SkeletalMeshCookAssembly.h"
 #include "SkeletalMeshLodBuild.h"
 
 // 스킨 메시 쿠킹의 Polyte 단계다(Docs/Design/Polyte 8.4절).
@@ -28,6 +29,10 @@ struct SkinnedPolyteCookInput {
     Span<const StringView> slotNames;
     // 쿠킹한 LOD다. 섹션과 boneMap의 수, morph target과 천이 있는지를 본다.
     const SkinnedRenderLod* lod = nullptr;
+    // 조립 메시면 그 부품과 붙임이다(Docs/Design/Polyte 11.6절). 아니면 null이다. 이때 built는
+    // BuildSkeletalMeshAssembly의 expanded이고 assemblyBuild는 built가 있을 때만 있다.
+    const MeshAssemblyInput* assembly = nullptr;
+    const SkeletalMeshAssemblyBuild* assemblyBuild = nullptr;
 };
 
 // Polyte를 만들 수 있는 메시인지다. morph target이나 천이 있으면 보통 메시로 그리고 까닭을 로그로
@@ -36,7 +41,8 @@ bool CanCookSkinnedMeshPolyte(const CookContext& context, const SkinnedRenderLod
 
 // 이 메시의 Polyte를 너겟에서 찾거나 만든다. 켜지 않았거나 만들 수 없는 메시면 out이 비고
 // 성공이다. builds는 만든 횟수다. 오류(진단은 context.failure): FindOrBuildPolyte의 오류, LOD 0을
-// 다시 만들 때 원본 로드 InvalidSource와 빌드의 진단 코드.
+// 다시 만들 때 원본 로드 InvalidSource와 빌드의 진단 코드, 조립 메시면 BuildSkeletalMeshAssembly의
+// 오류.
 Result<void> CookSkinnedMeshPolyte(CookContext& context, NamePool& names,
                                    const SkinnedPolyteCookInput& input, CookedPolyte& out,
                                    uint64& builds) noexcept;

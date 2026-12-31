@@ -4,6 +4,7 @@
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
 #include <AssetDatabase/DuplicateNameSequence.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>

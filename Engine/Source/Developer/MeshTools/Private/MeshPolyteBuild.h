@@ -28,12 +28,21 @@ enum class PolyteCookIssue : uint8 {
     // page나 계층 노드가 지나치게 많다.
     TooLarge,
     // 메시가 너무 커서 위치를 격자에 담지 못한다.
-    PositionRange
+    PositionRange,
+    // 조립 메시의 노드가 지나치게 깊다.
+    TooDeep
+};
+
+// 조립 메시에서, 끝까지 거친 단계로 합쳐지지 않은 붙임을 가진 부품이다(11.3.2절).
+struct MeshUnmergedPart {
+    uint32 part = 0;
+    uint32 attachments = 0;
 };
 
 struct MeshPolyteBuild {
     explicit MeshPolyteBuild(Allocator& allocator) noexcept
-        : encoded(allocator), uvDensities(allocator), fallback(allocator) {
+        : encoded(allocator), uvDensities(allocator), unmergedParts(allocator),
+          fallback(allocator) {
     }
 
     PolyteCookIssue issue = PolyteCookIssue::None;
@@ -42,15 +51,23 @@ struct MeshPolyteBuild {
     // 섹션마다 UV 채널 MeshUvDensityChannels개의 밀도다(MeshPolyte::uvDensities).
     Array<float> uvDensities;
     // 가장 자세한 단계의 삼각형 수와 가장 거친 단계의 cluster 수다.
-    uint32 leafTriangles = 0;
+    uint64 leafTriangles = 0;
     uint32 rootClusters = 0;
     // 높이 그림으로 민 메시인지와 그 bounds다(9.8절).
     bool displaced = false;
     MeshBuildBounds displacedBounds;
     // 삼각형이 너무 많아 목표 오차에 이르기 전에 멈췄다.
     bool displacementTruncated = false;
+    // 조립 메시의 경고다. 번호는 부르는 쪽이 준 부품의 것이다.
+    Array<MeshUnmergedPart> unmergedParts;
+    // 작은 부품이 지나치게 많아 바탕 메시에 굽지 않고 붙임으로 두었다.
+    bool keptSmallParts = false;
+    // 삼각형의 상한 때문에 설정보다 더 줄인 대체 메시의 삼각형 수다. 상한에 걸리지 않았으면 0이다.
+    uint32 limitedFallbackTriangles = 0;
+    // 줄인 대체 메시에 삼각형이 하나도 남지 않아 원본을 LOD 0으로 쓴다. 쿠킹이 경고한다.
+    bool lostFallback = false;
     // 참이면 fallback이 LOD 0을 대신한다. 거짓이면 스킨 메시이거나, 설정이 줄이지 않고 밀지도 않은
-    // 메시다.
+    // 메시이거나, lostFallback이다.
     bool hasFallback = false;
     // fallback이 원본의 표면에서 벗어난 크기(cm)다. 줄이지 않았으면 0이다.
     float fallbackError = 0.0f;
@@ -67,6 +84,23 @@ AreMeshVoxelSettingsValid(const VirtualGeometrySettings& settings) noexcept;
 // 0이면 1이고, 1보다 크면 16의 배수로 올려 1024에서 자른다(UE FNaniteBuilderModule::Build).
 ROCKS_MESHTOOLS_API PolyteVoxelSettings
 MeshVoxelSettings(const VirtualGeometrySettings& settings) noexcept;
+
+// 높이 그림으로 민 결과다(9.8절).
+struct MeshDisplacementResult {
+    // 거짓이면 밀 섹션이 없어 결과 메시가 비었다.
+    bool displaced = false;
+    // 삼각형이 너무 많아 목표 오차에 이르기 전에 멈췄다.
+    bool truncated = false;
+};
+
+// mesh를 나누고 밀어 displaced에 쓴다. slots는 머티리얼 슬롯 번호마다의 높이 그림이고 비었으면 하는
+// 일이 없다. 나누는 목표와 UV 채널은 settings의 것이다. 계약: displaced는 비어 있다. 오류:
+// BuildStaticMeshPolyte의 높이 그림 쪽과 같다.
+Result<MeshDisplacementResult> DisplaceStaticMesh(const StaticMeshBuildResult& mesh,
+                                                  const VirtualGeometrySettings& settings,
+                                                  Span<const PolyteHeightMap* const> slots,
+                                                  WorkerScheduler* scheduler, Allocator& temporary,
+                                                  StaticMeshBuildResult& displaced) noexcept;
 
 // 빌드한다. 같은 입력이면 결과가 bit까지 같다. scheduler가 있으면 나눠 만들고 이때 scratch는 여러
 // 스레드가 함께 쓸 수 있어야 한다. scratch가 null이면 out의 할당기를 쓴다. out의 앞 내용은 버린다.

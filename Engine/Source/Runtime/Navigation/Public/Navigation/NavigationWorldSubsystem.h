@@ -11,11 +11,13 @@
 #include <Navigation/NavInvokerSettings.h>
 #include <Navigation/NavLevelDataKind.h>
 #include <Navigation/NavMesh.h>
+#include <Navigation/NavigationOverridePolicy.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavTileCoord.h>
 #include <World/Debug/DebugDrawSource.h>
 #include <World/Debug/DebugTextSource.h>
 #include <World/Navigation/NavigationSystem.h>
+#include <World/Navigation/WorldNavigationSettings.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -24,8 +26,10 @@ class NavTileBuildContext;
 class NavTileData;
 class WorkerScheduler;
 struct NavDroppedLink;
+struct NavGeometry;
 struct NavLevelAgent;
 class NavRelevantComponent;
+class NavigationSettingsOverride;
 class Component;
 
 namespace navigation {
@@ -33,6 +37,8 @@ struct NavDynamicState;
 struct NavLevelDataState;
 struct NavAttachedLevel;
 struct NavCellWork;
+struct NavLedgerLevel;
+struct NavLevelLedger;
 struct NavLevelAgentPart;
 struct NavLinkTable;
 struct NavCustomLinkTable;
@@ -80,6 +86,9 @@ class NavCrowdManager;
 //   HasPendingLevelTiles).
 // - 진단: 수집 Warning은 대상 컴포넌트마다 한 번이다. 설정 dirtyAreaWarningSizeThreshold가 0보다
 //   크면 Game·Tryout World에서 그보다 큰 dirty 영역을 Warning으로 알린다.
+// - 맵 설정: 유효 WorldSettings의 navigation이 쓸 agent와 갱신 방식을 고른다(12장). 게임 World는
+//   플레이 전에만 받고, 편집 World는 바뀌면 잠시 뒤 다시 짓는다. 맵이나 네트워크 설정이 끄면
+//   HasNavigation이 거짓이고 navmesh가 생기지 않는다.
 // - 디버그 표시: CVar navigation.draw를 켜면 navmesh와 link를 World에 겹쳐 그린다(9장 NV8).
 //   LineBatchSubsystem이 있는 World에서만 그린다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
@@ -244,6 +253,20 @@ public:
         return activeTiles_;
     }
 
+    // 이 World가 navigation을 갖는지다(12.4절).
+    bool HasNavigation() const noexcept override {
+        return enabledAgents_ != 0;
+    }
+
+    // 이 맵이 agent를 켰는지다(12.3절 — 꺼진 agent의 navmesh는 늘 비어 있다). 범위 밖이면 거짓.
+    bool IsAgentEnabled(usize index) const noexcept {
+        return index < agents_.Size() && ((enabledAgents_ >> index) & 1u) != 0;
+    }
+
+    // crowd가 쓰는 agent 번호다: 맵의 기본 agent, 없으면 켜진 첫 agent(12.3절). 켜진 agent가
+    // 없으면 0이다.
+    usize CrowdAgent() const noexcept;
+
     // properties가 고르는 agent 번호다(SelectNavAgent — 모르는 이름·크기는 종류별로 한 번 Warning).
     usize SelectAgent(const NavAgentProperties& properties) noexcept;
 
@@ -386,6 +409,13 @@ public:
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override;
 
+    // 올라온 설정 덮어쓰기를 등록한다(12.7절). NavigationSettingsOverride가 스스로 부른다. 게임을
+    // 시작할 때 등록되어 있던 것은 등록한 차례로, 플레이 중에 등록한 것은 다음 Tick에 적용한다.
+    // 값은 등록할 때 읽는다. 메모리가 모자라면 무시한다(Warning).
+    void RegisterSettingsOverride(const NavigationSettingsOverride& source) noexcept;
+    // 등록을 푼다. 게임에서 이미 적용한 것은 되돌리지 않는다.
+    void UnregisterSettingsOverride(ObjectHandle source) noexcept;
+
     // CVar navigation.draw가 켜져 있으면 view 둘레의 navmesh를
     // 그린다(Docs/Design/Navigation 9.5절). World에 LineBatchSubsystem이 있으면 Initialize가
     // 공급자로 등록한다.
@@ -401,9 +431,151 @@ private:
         bool warnedLocation = false;
     };
 
+    // 설정 하나를 agent 번호로 푼 값이다(12.7.3절).
+    struct ResolvedSettings {
+        // 켠 agent다(bit i가 agent i). 0이면 navigation이 없다.
+        uint32 agents = 0;
+        usize defaultAgent = NoDefaultNavAgent;
+        NavRuntimeGeneration generation = NavRuntimeGeneration::Static;
+        // navigation이 없는 까닭이다(LogNavigationOff).
+        const char* off = "";
+    };
+
+    // 등록된 설정 덮어쓰기 하나다. 플레이 중에는 Actor가 내려간 뒤에도 적용하므로 값을 쥔다.
+    struct SettingsOverride {
+        ObjectHandle source;
+        NavigationOverridePolicy policy = NavigationOverridePolicy::Override;
+        // 네트워크 클라이언트에서도 적용한다.
+        bool onClient = false;
+        // 클라이언트에서도 navigation을 만든다(settings.createOnClient).
+        bool createOnClient = true;
+        ResolvedSettings value;
+        // 읽은 필드 값의 해시다. 편집 World가 바뀌었는지 볼 때 쓴다.
+        uint64 fields = 0;
+    };
+
     NavMesh& Selected(const NavAgentProperties& properties) noexcept;
     // agent 번호의 navmesh다(agent가 없으면 빈 navmesh, 범위 밖이면 null — crowd 조회).
     NavMesh* CrowdQueryNavMesh(uint32 agentIndex) noexcept;
+    // 설정의 agent 이름을 World pool로 옮긴다(12.3절). World에 pool이 없으면 설정의 pool에 둔다.
+    // 이름을 읽지 못한 agent는 이름이 없다(Warning). 오류: OutOfMemory.
+    Result<void> AdoptAgentNames(World& world) noexcept;
+    // 갱신 방식에 따라 갖는 것(dynamic_·activeTiles_·levelData_)을 만든다(12.5절). levelData_는 새
+    // 방식도 레벨 데이터를 붙이면 그대로 둔다. 실패하면 Static이고 dynamic_을 갖지 않는다. 오류:
+    // OutOfMemory.
+    Result<void> ConfigureGeneration(World& world, NavRuntimeGeneration generation) noexcept;
+    // 유효 WorldSettings의 맵 설정을 읽어 바뀐 것을 적용한다(12.5절). 플레이 중인 게임 World는
+    // 아무것도 하지 않는다.
+    void ApplyMapSettings() noexcept;
+    // 유효 WorldSettings의 맵 설정을 mapValue_에 읽는다. 앞서 읽은 것과 같으면 거짓이다.
+    bool ReadMapValue() noexcept;
+    // 켜진 agent나 갱신 방식을 바꾼다(12.7.6절). 계속 켜져 있는 agent의 navmesh는 건드리지 않는다.
+    // 갱신 방식이 바뀌어 레벨 데이터를 쓰거나 쓰지 않게 되면 모두 비우고 다시 붙인다. newMain은
+    // 플레이 중에 편입하는 주 Level이다(SwitchMainMap만 준다). 그 레벨의 데이터는 붙이지 않는다.
+    void SwitchNavigation(uint32 enabledAgents, NavRuntimeGeneration generation,
+                          ObjectHandle newMain = {}) noexcept;
+    // 플레이 중에 새 주 Level main을 편입할 때, 앞 맵의 것을 비우고 새 맵의 설정으로
+    // 바꾼다(12.7.7절). main의 데이터를 붙이기 전에 부른다.
+    void SwitchMainMap(ObjectHandle main) noexcept;
+    // source의 덮어쓰기가 앞 맵과 함께 사라지는지다.
+    bool LeavesWithEarlierMap(ObjectHandle source) const noexcept;
+    // 모든 navmesh를 비우고 다음 Tick에 시작한다. 새 맵의 Actor가 등록된 뒤라야 형상을 모은다.
+    void RestartNextTick() noexcept;
+    // 아직 navmesh에 담지 않은 실행 중 바뀜이 있는지다. 경계 바뀜은 세지 않는다.
+    bool HasUnfinishedUpdates() const noexcept;
+    // 쌓인 실행 중 바뀜을 이 자리에서 모두 담는다. 담지 못한 것이 있으면 거짓이다.
+    bool FinishUpdates() noexcept;
+    // 플레이 중에 레벨 데이터를 붙이지 않던 방식에서 붙이는 방식으로 바꾼 뒤, 형상으로 지은
+    // navmesh에 이미 담긴 레벨의 몫을 장부에서 뺀다. kept는 그 navmesh를 그대로 쓰는 agent다.
+    void ForgetBuiltShares(uint32 kept) noexcept;
+    // 켜진 agent의 데이터 가운데 아직 byte를 쥐고 있어 붙일 수 있는 것이 있는지다.
+    bool HoldsLevelData(uint32 agents) const noexcept;
+    // agent 하나의 navmesh, 대기, 붙인 레벨 몫, 셀 줄의 일을 비운다. 다른 agent는 그대로다.
+    void TurnAgentOff(usize agent) noexcept;
+    // 막 켠 agents(bit i가 agent i)의 navmesh를 형상과 레벨 데이터로 채운다. 전제: 이미 켜진
+    // 것으로 적혀 있고 navmesh가 비었다. except 레벨의 데이터는 붙이지 않는다.
+    void TurnAgentsOn(uint32 agents, ObjectHandle except) noexcept;
+    // 다른 agent를 두고 agents만 지금 World의 형상으로 짓는다(활성 tile 모드는 빈 navmesh다).
+    void BuildAgentsFromGeometry(uint32 agents) noexcept;
+    // agent 하나를 지을 형상과 link를 모은다. 그 agent의 데이터를 붙일 레벨은 뺀다.
+    Result<void> CollectAgentGeometry(usize agent, NavGeometry& geometry) noexcept;
+    // agent 하나를 짓는다. 새 navmesh로 바꿨으면 참이다. 실패하면 옛 navmesh를 두고 Warning을 낸다.
+    // 메모리가 모자랐으면 retry를 켠다.
+    bool BuildAgentNavMesh(usize agent, const NavGeometry& geometry, Span<const Box<double>> bounds,
+                           bool& retry) noexcept;
+    // 막 켠 agents의 저장한 tile을 실행 중 바뀜에 맞춰 다시 짓게 한다(DynamicModifiersOnly).
+    void RequeueStoredTiles(uint32 agents) noexcept;
+    // 켜진 agent의 navmesh를 시작한다. 레벨 데이터를 쓰는 World가 아니면 형상으로 짓는다.
+    void StartNavigation() noexcept;
+    // 설정의 이름을 agent 번호로 푼다. 모르는 이름은 알린다.
+    ResolvedSettings ResolveSettings(const WorldNavigationSettings& settings,
+                                     bool authority) const noexcept;
+    // settings가 켜는 agent 마스크다. 끈 까닭은 off에 적는다.
+    uint32 ResolveMapAgents(const WorldNavigationSettings& settings, bool authority,
+                            const char*& off) const noexcept;
+    // 덮어쓰기 하나를 value에 적용한다(12.7.3절 표).
+    static void ApplyOverride(ResolvedSettings& value, const ResolvedSettings& over,
+                              NavigationOverridePolicy policy) noexcept;
+    // 덮어쓰기 하나를 settingsValue_에 적용한다(게임 World). 네트워크 클라이언트의 허락을 본다.
+    void ApplyGameOverride(const SettingsOverride& one) noexcept;
+    // overrides를 차례로 적용하고 agent와 갱신 방식을 바꾼다(게임 World).
+    void ApplyOverrides(Span<const SettingsOverride> overrides) noexcept;
+    SettingsOverride ReadOverride(const NavigationSettingsOverride& source) const noexcept;
+    // 편집 World에서 필드가 바뀐 덮어쓰기를 다시 읽는다.
+    void RereadEditedOverrides() noexcept;
+    // 기본 agent와 navigation이 없는 까닭을 settingsValue_대로 바꾼다.
+    void UseSettingsValue() noexcept;
+    // settingsValue_대로 agent와 갱신 방식을 바꾼다. 플레이 중에는 Static으로만 바꾼다(12.7.6절).
+    void ApplySettingsValue() noexcept;
+    // 켜진 agent 가운데 settings의 기본 agent 번호다(없으면 NoDefaultNavAgent). 쓸 수 없는 이름은
+    // 알린다.
+    usize ResolveDefaultAgent(const WorldNavigationSettings& settings,
+                              uint32 enabledAgents) const noexcept;
+    // 편집 World는 맵 설정과 덮어쓰기가 바뀌었는지 보고 잠시 뒤 적용한다(12.5절). 플레이 중인 게임
+    // World는 새로 등록된 덮어쓰기를 적용한다.
+    void PollMapSettings(double seconds) noexcept;
+    void ResetMapSettings() noexcept;
+    // 편입하는 레벨을 장부에 적는다(12.7.5절). 쓸 데이터가 있으면 data를 옮겨 가진다. 적지 못하면
+    // 거짓이다(Warning).
+    bool RecordLevel(ObjectHandle level, LevelNavigationData& data) noexcept;
+    // 막 편입한 level의 데이터 bytes를 붙이고, 쓸 데이터가 없으면 알린다. usedData는 이 레벨 전에도
+    // 데이터를 쓰던 World인지, newMap은 플레이 중에 온 새 주 Level인지다.
+    void AttachAdoptedLevel(ObjectHandle level, Span<const uint8> bytes, bool recorded,
+                            bool usedData, bool newMap) noexcept;
+    // 데이터로 붙인 navmesh를 쓰는 World인지다. 켠 agent의 데이터를 가진 레벨이 있으면 참이다.
+    // 이때는 형상으로 전체를 짓지 않는다(5.2절 ND20). except 레벨은 세지 않는다.
+    bool UsesLevelData(ObjectHandle except = {}) const noexcept;
+    // 붙일 수 없는 레벨 데이터를 데이터 없음으로 바꾼다.
+    void ForgetLevelData(ObjectHandle level) noexcept;
+    // main보다 먼저 들어온 앞 맵의 주 데이터와 셀 데이터를 장부에서 데이터 없음으로 바꾼다.
+    void ForgetStreamedLevels(ObjectHandle main) noexcept;
+    // 플레이 중에 더 쓰지 않을 가져온 byte를 놓는다(12.7.5절).
+    void ReleaseUnusedBytes(navigation::NavLedgerLevel& entry) noexcept;
+    void ReleaseUnusedLevelBytes() noexcept;
+    // 데이터 없이 들어온 패키지 레벨을 알릴 것으로 적는다.
+    void MarkLevelsWithoutData() noexcept;
+    // 처음으로 레벨 데이터가 붙었다. 앞서 데이터 없이 들어온 레벨을 알리고 형상 빌드를 그친다.
+    void OnLevelDataStarted() noexcept;
+    // 켠 agent의 데이터가 끝내 오지 않은 레벨을 알린다.
+    void WarnWaitingLevels() noexcept;
+    // 장부의 레벨에서 agents의 몫을 편입한 차례로 붙인다.
+    void AttachRecordedLevels(uint32 agents, ObjectHandle except = {}) noexcept;
+    // 이미 편입한 레벨 하나에서 agents의 몫을 더 붙인다(AttachLevel과 달리 맵을 바꾸는 일은 하지
+    // 않는다).
+    void AttachLevelAgentsLater(ObjectHandle level, uint32 agents) noexcept;
+    // 레벨 데이터에 agent의 몫이 없음(released면 byte를 이미 놓았음)을 알린다.
+    void WarnLevelLacksAgent(ObjectHandle level, usize agent, bool released) noexcept;
+    // navmesh와 따라가던 것을 모두 버린다(navigation을 갖지 않는 World).
+    void DropNavigation() noexcept;
+    // 색인·대기·짓는 중 job을 버리고 바뀜을 더 따라가지 않는다. 전제: dynamic_.
+    void StopFollowingChanges() noexcept;
+    // 색인과 고정한 형상을 버린다. 다음에 시작할 때 다시 채운다. dynamic_이 없으면 할 일이 없다.
+    void DropFollowedElements() noexcept;
+    // navigation을 갖지 않는 까닭을 알린다(BeginPlay에 한 번).
+    void LogNavigationOff() const noexcept;
+    static void OnWorldSettingsChanged(void* owner, World& world, ObjectHandle previous,
+                                       ObjectHandle current) noexcept;
+    void DropCrowd(World& world) noexcept;
     // BeginPlay·Tick 빌드가 실패했을 때 다음 Tick에 다시 짓게 한다.
     void RetryOnNextTick(const char* when, ErrorCode error) noexcept;
     // 실행 중 갱신이 실패했을 때(색인·대기·commit) Warning 뒤 다음 Tick 전체 다시 짓기를 건다.
@@ -455,12 +627,19 @@ private:
         Attached,
         // 데이터가 걷는 영역 없음 표지다(모든 agent의 상자 0 — 경계 volume 없는 레벨).
         NoArea,
+        // 데이터가 꺼진 agent의 것뿐이다. 장부가 쥐고 있다가 켜면 붙인다(12.7.5절).
+        Kept,
         // 쓸 몫이 하나도 없다(Warning을 냈다).
         Unusable,
     };
 
     // 레벨 데이터를 열고 agent마다 붙여 기록한다(5.5절).
     LevelAttach AttachLevel(ObjectHandle level, Span<const uint8> data) noexcept;
+    // 지문을 확인하고 agent 하나의 데이터를 붙여 record에 몫을 더한다(자리는 잡아 두었다). 버리면
+    // 거짓이다(Warning).
+    bool AttachMatchedAgent(ObjectHandle level, NavLevelDataKind kind, const NavLevelAgent& data,
+                            usize agent, uint64 order,
+                            navigation::NavAttachedLevel& record) noexcept;
     // agent 하나의 데이터를 붙이고 part에 기록한다(데이터만 있는 navmesh 만들기, 재배치, 경계, 자리
     // 키우기, 쌓기). 버리면 거짓이다(Warning).
     bool AttachLevelAgent(ObjectHandle level, NavLevelDataKind kind, const NavLevelAgent& data,
@@ -482,9 +661,11 @@ private:
     // agent 몫 전체의 tile 수다).
     bool StackLevelTiles(ObjectHandle level, usize agent, Span<NavTileData> tiles, usize total,
                          navigation::NavLevelAgentPart& part) noexcept;
-    // 스트리밍 셀의 데이터를 열어 주 데이터와 맞는 agent 몫의 붙이기를 줄에 넣는다(8.6.1절 —
-    // NavigationStreamedData.cpp). 넣으면 data를 옮겨 가진다.
-    void AttachCell(ObjectHandle level, LevelNavigationData& data) noexcept;
+    // 스트리밍 셀의 데이터를 열어 agents 가운데 주 데이터와 맞는 몫의 붙이기를 줄에 넣는다(8.6.1절
+    // — NavigationStreamedData.cpp). data는 장부가 쥔 byte다. 이미 줄에 있는 셀이면 그 일에 더한다.
+    void AttachCell(ObjectHandle level, Span<const uint8> data, uint32 agents) noexcept;
+    // level의 붙이기가 줄에 있으면 그 일이다. 없으면 nullptr이다.
+    navigation::NavCellWork* FindCellAttach(ObjectHandle level) noexcept;
     // 셀 데이터의 agent 하나가 주 데이터와 맞는지다(아니면 Warning).
     bool MatchesMainData(const navigation::NavAttachedLevel& record, const NavLevelAgent& data,
                          usize agent) const noexcept;
@@ -505,6 +686,8 @@ private:
     bool StepCellAttach(navigation::NavCellWork& work, usize& left) noexcept;
     // 줄 맨 앞의 떼기를 left개까지 한다(한 만큼 left를 줄인다).
     void StepCellDetach(navigation::NavCellWork& work, usize& left) noexcept;
+    // 셀의 붙이기에 할 몫이 하나도 없으면 줄에서 뺀다.
+    void DropEmptyCellAttach(ObjectHandle level) noexcept;
     // 붙이기가 끝난 셀의 기록에서 tile이 하나도 붙지 않은 agent 몫을 뺀다.
     void FinishCellAttach(ObjectHandle level) noexcept;
     // 셀의 떼기를 줄에 넣는다(record는 이미 기록에서 뺀 것). 넣지 못하면 바로 뗀다.
@@ -514,10 +697,12 @@ private:
     // 게임 중이 아니거나 설정이 0이면 줄을 바로 비운다.
     void FinishCellWorkIfImmediate() noexcept;
     // 새 주 데이터가 오기 전에 앞 맵의 주 데이터와 셀 몫을 모두 뗀다.
-    void DropStreamedData() noexcept;
+    void DropStreamedData(ObjectHandle main) noexcept;
     // 새 주 데이터를 붙인 뒤 앞 맵에서 온 통지를 새 맵의 바뀜으로 세지 않게 한다. 앞 맵의 레벨을
     // 기억하고, 새 맵이 저장하지 않은 요소는 실행 중 바뀜으로 쌓는다(8.7.2절 규칙 5·9).
     void ForgetEarlierMap(ObjectHandle main) noexcept;
+    // 앞 맵에서 남아 곧 내려갈 레벨을 기억한다. 전제: levelData_.
+    void RetireEarlierLevels(ObjectHandle main) noexcept;
     // 기억한 앞 맵의 레벨이 World에 하나도 없으면 기억을 비운다.
     void DropGoneRetiredLevels() noexcept;
     // 붙은 레벨의 기록을 빼고 뗀다(기록이 없으면 그대로). 셀은 남은 붙이기를 버리고 떼기를 줄에
@@ -540,6 +725,8 @@ private:
     void WarnLevelWithoutData(ObjectHandle level) noexcept;
     // 데이터 없이 형상으로 지을 때 패키지 레벨이 있으면 알린다(5.2절 ND20).
     void WarnPackageLevelsWithoutData() noexcept;
+    // 주 Level이 셀을 스트리밍하는지다.
+    bool MainLevelStreams() noexcept;
     // 형상 빌드가 navmesh를 바꾼 agent(all이면 모두)의 쌓기·미상주·base를 비운다.
     void ResetLevelAgents(uint64 replaced, bool all) noexcept;
     // 레벨 데이터가 하나라도 붙어 있는지다.
@@ -551,7 +738,7 @@ private:
     bool DataModeCaptured(usize agent) const noexcept;
     // 어느 agent든 데이터 모드인지다(전체 다시 짓기 대체 — 5.5절 NV5d).
     bool AnyAgentCaptured() const noexcept;
-    // level에 데이터가 붙어 있는지다.
+    // level이 자기 영역의 데이터를 가졌는지다. 꺼진 agent의 데이터만 있어도 참이다.
     bool LevelHasData(ObjectHandle level) const noexcept;
     // 데이터 모드에서 coord가 다시 지을 좌표인지다(쌓기에 있거나 navmesh 경계 — base와 붙은 레벨
     // 상자의 합 — 안의 tile, 5.5절 NV5d). 셀이 아직 올라오지 않은 좌표와 내려가는 셀이 맨 위인
@@ -584,6 +771,8 @@ private:
     bool IsStoredLevel(ObjectHandle level) const noexcept;
     // level이 지금 주 데이터가 붙기 전 맵의 레벨인지다(8.7.1절).
     bool IsRetiredLevel(ObjectHandle level) const noexcept;
+    // 아직 내려가지 않은 앞 맵의 레벨이다. 형상과 경계를 모을 때 뺀다. 없으면 null이다.
+    const HashSet<ObjectHandle>* RetiredLevels() const noexcept;
     // level이 저장한 navmesh에 들지 않은 셀인지다(고정 형상에서 뺀다 — 8.7.2절 규칙 6).
     bool LeavesGeometryOut(ObjectHandle level) const noexcept;
     // agent가 셀로 나눈 맵의 주 데이터를 가졌는지다(8.7절 규칙을 따른다).
@@ -691,6 +880,8 @@ private:
     // 도는 비동기 경로 작업을 멈추고 기다린다(6.5절 ND31 — navmesh 상태를 바꾸기 전, OnTick 처음).
     // 끝낸 질의는 Done, 나머지는 대기열로 돌아간다.
     void StopAsyncQueries() noexcept;
+    // 대기 중인 요청이 고른 agent가 꺼졌으면 다시 고른다(StopAsyncQueries 뒤에 부른다).
+    void ReselectAsyncAgents() noexcept;
     // 끝난 비동기 경로 결과를 요청 차례로 전달한다(OnTick 처음 — 멈춘 뒤).
     void DeliverAsyncPaths() noexcept;
     // 대기열 전체를 worker 작업 하나로 넘긴다(OnTick 끝 — scheduler가 없으면 그 자리에서 돈다).
@@ -702,6 +893,12 @@ private:
     Array<NavAgentConfig> agents_;
     Array<NavMesh> navMeshes_;
     NavAreaTable areas_;
+    // agents_의 이름을 담은 pool이다(12.3절 — World registry pool, 없으면 설정 문맥 pool).
+    NamePool* agentNames_ = nullptr;
+    // 이 맵이 켠 agent다(bit i가 agent i — 12.3절). 0이면 navigation을 갖지 않는다.
+    uint32 enabledAgents_ = 0;
+    // 맵이 정한 기본 agent 번호다.
+    usize defaultAgent_ = NoDefaultNavAgent;
     // 지원 agent가 없을 때(Initialize 전·Deinitialize 뒤) 질의가 쓰는 빈 navmesh다.
     NavMesh empty_;
     // Static이 아니면 Initialize가 만든다(색인·dirty 영역·agent별 대기 tile).
@@ -709,6 +906,34 @@ private:
     uint64 buildCount_ = 0;
     uint64 tileRebuildCount_ = 0;
     NavRuntimeGeneration runtimeGeneration_ = NavRuntimeGeneration::Static;
+    // 프로젝트 설정의 갱신 방식이다(Editor World는 Dynamic). 맵이 Static으로 바꿀 수 있다.
+    NavRuntimeGeneration projectGeneration_ = NavRuntimeGeneration::Static;
+    bool allowClientSideNavigation_ = false;
+    // 마지막으로 적용한 맵 설정과 그때의 권한이다. mapSettingsKnown_이 거짓이면 다음에 다시 읽는다.
+    WorldNavigationSettings mapSettings_;
+    bool mapSettingsKnown_ = false;
+    bool mapAuthority_ = true;
+    // 맵 설정이 바꾼 agent로 다시 지어야 한다(편집 World).
+    bool mapRebuildPending_ = false;
+    // 맵 설정을 푼 값과, 거기에 덮어쓰기를 적용한 지금 값이다(12.7.3절).
+    ResolvedSettings mapValue_;
+    ResolvedSettings settingsValue_;
+    // 등록된 차례의 덮어쓰기다.
+    Array<SettingsOverride> overrides_;
+    // 플레이 중에 등록되어 다음 Tick에 적용할 것이다.
+    Array<SettingsOverride> newOverrides_;
+    // overrides_가 바뀐 횟수와, 편집 World가 기다리는 횟수, 마지막으로 적용한 횟수다.
+    uint64 overridesRevision_ = 0;
+    uint64 waitingOverrides_ = 0;
+    uint64 appliedOverrides_ = 0;
+    // 편집 World가 기다리는 맵 설정과 남은 시간(초)이다.
+    WorldNavigationSettings waitingSettings_;
+    bool waitingForSettings_ = false;
+    double settingsWait_ = 0.0;
+    // 마지막으로 편입한 주 Level이다. 내려간 뒤에도 남는다.
+    ObjectHandle mapLevel_;
+    // navigation을 갖지 않는 까닭이다(LogNavigationOff).
+    const char* navigationOff_ = "";
     bool skipHeightCheck_ = false;
     // Static·DynamicModifiersOnly가 따라가지 않는 바뀜을 버린 것을 알렸다(처음 한 번 Info).
     bool ignoredChangeLogged_ = false;
@@ -747,6 +972,8 @@ private:
     // 레벨 navigation 데이터 붙이기 상태다(Static·DynamicModifiersOnly Game·Tryout World만 —
     // 활성 tile 모드 제외 — Initialize가 만든다).
     UniquePtr<navigation::NavLevelDataState> levelData_;
+    // 편입한 레벨의 장부다(12.7.5절 — Initialize가 만든다).
+    UniquePtr<navigation::NavLevelLedger> ledger_;
     // 형상을 고정한 수다(시험 — GeometryFreezeCount).
     uint64 geometryFreezeCount_ = 0;
     // 데이터 모드 전체 다시 짓기 대체가 할당 실패로 되풀이 중이다(Warning은 처음 한 번).
@@ -755,6 +982,8 @@ private:
     bool freezeRetrying_ = false;
     // 형상 전체 빌드를 했다(5.2절 ND20 — 데이터 없는 레벨 Warning 판정).
     bool geometryBuilt_ = false;
+    // 다음 Tick에 navigation을 시작한다(RestartNextTick).
+    bool startPending_ = false;
     // off-mesh link 표·투영 대기다(6.3.2절 — Initialize가 만든다).
     UniquePtr<navigation::NavLinkTable> links_;
     // smart link 표다(6.11절 ND46 — Initialize가 만든다).

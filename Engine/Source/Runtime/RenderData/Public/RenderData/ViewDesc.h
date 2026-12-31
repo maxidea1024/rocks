@@ -207,9 +207,12 @@ enum class PolyteVisualization : uint8 {
     // 원래 화면과 위의 종류를 칸마다 함께 보인다.
     Overview = 12,
     // 보통 메시로 그린 인스턴스와 그 이유다. Polyte가 그린 픽셀은 초록이다.
-    Fallback = 13
+    Fallback = 13,
+    // 조립 메시의 부품이다. 조립 메시 자신의 cluster는 어두운 파랑, 조립 메시가 아니면 회색이다.
+    AssemblyParts = 14
 };
-inline constexpr uint8 LastPolyteVisualization = static_cast<uint8>(PolyteVisualization::Fallback);
+inline constexpr uint8 LastPolyteVisualization =
+    static_cast<uint8>(PolyteVisualization::AssemblyParts);
 
 // 표면 저장 시각화다(Docs/Design/LayeredSurface 13장 — UE Substrate 보기 메뉴). 표면이 없는 화소는
 // 어둡다.

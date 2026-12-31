@@ -1,5 +1,6 @@
 #include "ExchangeImporterCommon.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Collision/BodyMaterial.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>

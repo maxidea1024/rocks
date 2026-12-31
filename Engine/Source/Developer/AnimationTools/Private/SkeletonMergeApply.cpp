@@ -1,5 +1,7 @@
 #include <AnimationTools/SkeletonMergeApply.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // 본 병합 결과를 스켈레톤에 쓴다(Docs/Design/MeshAnimationAssets 6.6절 5).
 namespace rocks {
 

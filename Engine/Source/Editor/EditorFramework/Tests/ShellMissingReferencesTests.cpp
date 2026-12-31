@@ -6,6 +6,7 @@
 #include "../Private/Shell/ShellReferenceLocation.h"
 #include "../Private/Shell/ShellSaveContent.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <AssetTestFixtures/CombinationAssets.generated.h>

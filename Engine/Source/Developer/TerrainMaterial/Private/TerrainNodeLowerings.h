@@ -16,6 +16,9 @@ inline constexpr StringView MixedInputsMessage =
     "Cannot mix MaterialAttributes and non MaterialAttributes nodes";
 inline constexpr StringView UnreadablePropertiesMessage = "Terrain node properties cannot be read";
 
+// PhysicalMaterialOutput의 핀 키 접두다.
+inline constexpr StringView TerrainPhysicalMaterialPinPrefix = "M_";
+
 // 동적 핀이다(nodegraph::DynamicPinsFn).
 Result<void> LayerBlendPins(const nodegraph::DynamicPinsInput& input,
                             nodegraph::PinList& out) noexcept;

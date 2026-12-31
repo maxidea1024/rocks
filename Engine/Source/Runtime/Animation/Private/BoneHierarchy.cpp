@@ -1,4 +1,5 @@
 #include "AnimationInternal.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 #include <Core/Algorithms.h>

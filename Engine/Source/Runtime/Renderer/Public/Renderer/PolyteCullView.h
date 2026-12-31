@@ -25,11 +25,25 @@ struct PolyteCullCamera {
     uint32 hzbMips = 0;
 };
 
+// 직교 투영의 카메라인가다.
+ROCKS_RENDERER_API bool IsOrthographicPolyteCamera(const PolyteCullCamera& camera) noexcept;
+
 // 볼 인스턴스 하나다. row의 위쪽 bit는 플래그다(Shared/PolyteCullLayout.h PolyteAlwaysVisible·
 // PolyteWritesVelocity).
 struct PolyteCullCandidate {
     uint32 row = 0;
     uint32 view = 0;
+};
+
+// 가상 그림자의 후보다(Docs/Design/VirtualShadows 5.2절). 광원 하나의 view는 맵마다 mip의 수만큼
+// 이어져 있고, 그 광원의 여러 맵을 후보 하나가 본다.
+struct PolyteMapCandidate {
+    // PolyteCullCandidate::row와 같다. PolyteDrawsStatic이면 정적 층에 그린다.
+    uint32 row = 0;
+    // 광원의 첫 view다.
+    uint32 view = 0;
+    // 그릴 맵(지역 광원은 면, 방향광은 단계)의 bit다.
+    uint32 maps = 0;
 };
 
 // 보이는 cluster를 그리는 방식이다.
@@ -70,6 +84,9 @@ struct PolyteCullView {
     // 어느 하나에서 거리 안이면 그린다. 0개면 거리로 빼지 않는다(Renderer 55.5절).
     shader::ShaderFloat4 cullCameras[PolyteCullCameraCount] = {};
     uint32 cullCameraCount = 0;
+    // 가상 그림자의 view만 쓴다: VirtualShadowMapList의 맵 번호와 그 맵의 mip이다.
+    uint32 shadowMap = 0;
+    uint32 shadowMip = 0;
 };
 
 // 장면 view의 상수가 정한 카메라로 view를 만든다. forward는 보는 방향(단위 길이), size는 그리는

@@ -1,0 +1,19 @@
+// 새로 그릴 페이지를 초기화한다(엔진 셰이더 타입 VirtualShadowInitPagesCompute — Docs/Design/VirtualShadows 3.6절).
+// group의 x가 페이지 안의 타일, y가 목록의 자리다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+
+[numthreads(32, 32, 1)]
+void VirtualShadowInitPagesCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID) {
+    const uint item = virtualShadowInitPages.Load(groupId.y * 4u);
+    const uint page = item & ((1u << VirtualShadowInitModeShift) - 1u);
+    const uint mode = item >> VirtualShadowInitModeShift;
+    const uint2 texel = VirtualShadowTileTexel(page, groupId.x, threadId.xy);
+    uint depth = 0u;
+    if (mode == VirtualShadowInitCopyStatic) {
+        depth = virtualShadowDepths[uint3(texel, VirtualShadowPoolStaticLayer)];
+    } else if (mode == VirtualShadowInitBoth) {
+        virtualShadowDepths[uint3(texel, VirtualShadowPoolStaticLayer)] = 0u;
+    }
+
+    virtualShadowDepths[uint3(texel, VirtualShadowPoolDynamicLayer)] = depth;
+}

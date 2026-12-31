@@ -36,7 +36,7 @@ namespace rocks::shader {
 
 // 메시지 형식 버전이다(필드·의미를 바꾸면 올린다 — 다른 버전의 워커는 BadMessageVersion으로
 // 끝난다).
-inline constexpr uint32 ShaderWorkerMessageVersion = 6;
+inline constexpr uint32 ShaderWorkerMessageVersion = 7;
 // 파일 앞 magic(4 byte)과 버전(u32)의 크기다.
 inline constexpr usize ShaderWorkerMagicBytes = 4;
 inline constexpr usize ShaderWorkerPrefixBytes = ShaderWorkerMagicBytes + sizeof(uint32);
@@ -200,6 +200,9 @@ struct ShaderWorkerJobResult {
     // 실패 job의 진단 또는 성공 job의 경고(영어, 도구 원문 — ShaderSystem 16.4절 SSD79)다. 경고
     // 없는 성공 job은 비어 있다.
     String diagnostics;
+    // 컴파일에 걸린 시간이다(성공·실패 모두, 도구 적재는 뺀다 — ShaderSystem 16.7절 SSD111, 메시지
+    // 버전 7). 시험 job은 0이다.
+    uint64 compileNanoseconds = 0;
 };
 
 struct ShaderWorkerToolCheck {

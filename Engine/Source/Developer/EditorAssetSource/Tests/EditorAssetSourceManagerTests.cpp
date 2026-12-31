@@ -1,5 +1,6 @@
 #include "EditorAssetSourceManagerSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <TestSupport/NFailAllocator.h>

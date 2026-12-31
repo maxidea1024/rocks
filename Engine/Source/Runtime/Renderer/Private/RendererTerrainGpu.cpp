@@ -261,6 +261,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     if (terrain.overLimit) {
         outcome.incomplete = true;
         outcome.pending = true;
+        outcome.retryable = true;
         return Result<bool>::Success(false);
     }
 
@@ -268,6 +269,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         item.row < terrain.recordOfRow.Size() ? terrain.recordOfRow[item.row] : NoTerrainRecord;
     if (record == NoTerrainRecord || !table.IsRowAlive(item.row)) {
         outcome.incomplete = true;
+        outcome.retryable = true;
         return Result<bool>::Success(false);
     }
 
@@ -289,6 +291,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         const bool wireframe = item.pass == MeshPass::Wireframe;
         const bool density = item.pass == MeshPass::LightmapDensity;
         const bool editor = IsEditorMeshPass(item.pass);
+        const bool virtualShadow = item.pass == MeshPass::VirtualShadowDepth;
         // Lightmap Density 셰이더가 없는 집합이면 렌더러가 view를 Lit으로 바꾸므로 알리지 않는다.
         if (density && !lightmapDensityOpen_[EditorTerrainInput]) {
             outcome.incomplete = true;
@@ -297,7 +300,8 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
 
         const bool open = density || (editor      ? EditorPassOpen(item.pass, EditorTerrainInput)
                                       : wireframe ? wireframeTerrainOpen_
-                                                  : terrainPositionOpen_);
+                                      : virtualShadow ? virtualShadowsOpen_
+                                                      : terrainPositionOpen_);
         if (!open) {
             bool& reported = editor      ? hitProxyTerrainMissingReported_
                              : wireframe ? terrainWireframeMissingReported_
@@ -316,9 +320,10 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             return Result<bool>::Success(false);
         }
 
-        positionShaders = density     ? &lightmapDensityShaders_[EditorTerrainInput]
-                          : editor    ? &EditorPassShaders(item.pass, EditorTerrainInput)
-                          : wireframe ? &wireframeTerrainShaders_
+        positionShaders = density         ? &lightmapDensityShaders_[EditorTerrainInput]
+                          : editor        ? &EditorPassShaders(item.pass, EditorTerrainInput)
+                          : wireframe     ? &wireframeTerrainShaders_
+                          : virtualShadow ? &virtualShadowDepthShaders_[EditorTerrainInput]
                           : item.pass == MeshPass::ShadowDepth ? &shadowTerrainShaders_
                                                                : &depthTerrainShaders_;
     } else {
@@ -345,6 +350,8 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             outcome.translucencyVolumeMarkMissing || choice.translucencyVolumeMarkMissing;
         if (choice.shaders == nullptr) {
             outcome.incomplete = true;
+            outcome.retryable = outcome.retryable ||
+                                (chosen.passes == nullptr && IsMaterialRetryable(item.material));
             return Result<bool>::Success(false);
         }
 
@@ -360,6 +367,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         heightmapState ? heightmapState.Value() : RenderResourceState::Failed;
     if (request.skipUnready && state != RenderResourceState::Ready) {
         outcome.incomplete = true;
+        outcome.retryable = outcome.retryable || state == RenderResourceState::Pending;
         return Result<bool>::Success(false);
     }
 
@@ -373,6 +381,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             ReportTerrainRecordFailure(*frame.buffers, item.row, TerrainRecordStep::HeightmapImport,
                                        "heightmap import", imported.Error(), StringView());
             outcome.incomplete = true;
+            outcome.retryable = true;
             return Result<bool>::Success(false);
         }
 
@@ -381,6 +390,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         if (state == RenderResourceState::Pending) {
             outcome.pending = true;
             outcome.incomplete = true;
+            outcome.retryable = true;
         }
 
         auto black = TerrainFallbackHeightmap(frame);
@@ -427,6 +437,9 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
                 *frame.buffers, item.row, TerrainRecordStep::GeometryState, "shared geometry state",
                 geometryState ? ErrorCode::DependencyFailed : geometryState.Error(), StringView());
             outcome.incomplete = true;
+            outcome.retryable =
+                outcome.retryable ||
+                (geometryState && geometryState.Value() == RenderResourceState::Pending);
             return Result<bool>::Success(false);
         }
     }
@@ -440,6 +453,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
                                    "shared geometry import",
                                    !vertices ? vertices.Error() : indices.Error(), StringView());
         outcome.incomplete = true;
+        outcome.retryable = true;
         return Result<bool>::Success(false);
     }
 
@@ -456,7 +470,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         pipeline = VertexInputPositionPipelineFor(
             *frame.cache, item.pass, item.cull, layout,
             item.pass == MeshPass::ShadowDepth || item.pass == MeshPass::CustomDepth ||
-                    IsEditorMeshPass(item.pass)
+                    IsVirtualShadowPass(item.pass) || IsEditorMeshPass(item.pass)
                 ? 1u
                 : request.sampleCount,
             *positionShaders, StringView(), request.customStencil);
@@ -468,6 +482,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             *frame.buffers, item.row, TerrainRecordStep::Pipeline, "pipeline", pipeline.Error(),
             pipeline.Error() == ErrorCode::DependencyFailed ? device.LastError() : StringView());
         outcome.incomplete = true;
+        outcome.retryable = true;
         return Result<bool>::Success(false);
     }
 
@@ -498,6 +513,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             ReportTerrainRecordFailure(*frame.buffers, item.row, TerrainRecordStep::Material, step,
                                        made.Error(), StringView());
             outcome.incomplete = true;
+            outcome.retryable = true;
             return Result<bool>::Success(false);
         }
 
@@ -537,6 +553,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     if (positionShaders != nullptr) {
         draw.slotMap = &positionShaders->slotMap;
         draw.resourceMap = positionShaders->resourceMap.Get();
+        draw.passMap = positionShaders->passMap.Get();
         draw.terrainSlots = &positionShaders->terrainSlots;
     } else {
         draw.terrainSlots = &materialShaders->terrainSlots;

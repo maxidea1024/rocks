@@ -9,6 +9,7 @@
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <AnimationTools/AnimationClipAnalysis.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>
@@ -381,7 +382,7 @@ Span<const Transform> SkeletalMeshBakePoses::PoseOf(uint32 lod) const noexcept {
 bool SkeletalMeshLodBakesPose(const SkeletalMesh& mesh, uint32 lod) noexcept {
     const SkeletalMeshSourceLod& source = mesh.sourceLods[lod];
     if ((source.bakePose.IsNull() && source.bakePoseOverride.IsNull()) ||
-        !ChooseSkeletalLodBuild(mesh, lod).hasInput) {
+        !ChooseSkeletalLodBuild(mesh, lod).IsCooked()) {
         return false;
     }
 

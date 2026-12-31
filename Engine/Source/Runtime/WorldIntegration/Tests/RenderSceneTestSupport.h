@@ -151,6 +151,8 @@ struct FakeResources final : public RenderSceneResources {
         uint64 revision = 1;
         // Ready 머티리얼의 텍스처 칸이다(desc의 textures와 같은 순서).
         Span<const AssetId> textures;
+        // Ready 머티리얼의 물리 재질 출력마다의 재질이다.
+        Span<const AssetId> physicalOutputs;
         // 텍스처 칸을 읽는 배율이다. 비어 있으면 모든 칸을 메시 UV 0 그대로 읽는다.
         Span<const MaterialTextureScale> textureScales;
         // 텍스처의 큰 mip이 다 올라온 때의 번호와, 머티리얼의 모양이 텍스처에 달렸는지다.
@@ -174,6 +176,8 @@ struct FakeResources final : public RenderSceneResources {
         AssetId firstVolume{};
         // Ready 머티리얼을 Polyte로 그릴 수 있는지다(Docs/Design/Polyte 8.1.1절).
         material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
+        // Ready 머티리얼의 Polyte 대체 머티리얼이다(12.4절).
+        AssetId polyteOverride{};
     };
 
     bool UsesAssetManager(const AssetManager& manager) const noexcept override {
@@ -330,6 +334,7 @@ struct FakeResources final : public RenderSceneResources {
         out.textureScales = !ready                           ? Span<const MaterialTextureScale>{}
                             : entry->textureScales.IsEmpty() ? PlainScales(entry->textures.Size())
                                                              : entry->textureScales;
+        out.physicalMaterialOutputs = ready ? entry->physicalOutputs : Span<const AssetId>{};
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
         out.subsurfaceProfileSettings = Span<const material::SubsurfaceProfileSettings>(
@@ -355,6 +360,7 @@ struct FakeResources final : public RenderSceneResources {
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
         out.polyte = entry->polyte;
+        out.polyteOverride = ready ? entry->polyteOverride : AssetId{};
         out.hasTexturedShape = entry->hasTexturedShape;
         out.worldOffsetReach = entry->worldOffsetReach;
         out.displacementReach = entry->displacementReach;
@@ -558,6 +564,7 @@ struct FakeResources final : public RenderSceneResources {
     Entry& Ensure(const RenderTargetRef& asset) noexcept {
         Entry* entry = Find(asset);
         if (entry == nullptr) {
+            CHECK(count < MaxEntries);
             entry = &entries[count++];
             entry->asset = asset;
             entry->state = asset == EngineDefaultSurfaceMaterialId ? MaterialRenderState::Ready

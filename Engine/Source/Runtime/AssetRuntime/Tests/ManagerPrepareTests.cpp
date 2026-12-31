@@ -1,6 +1,7 @@
 #include "ManagerTestSupport.h"
 #include "PrepareTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>

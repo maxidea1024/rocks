@@ -1,5 +1,6 @@
 #include "AssetFixtureValues.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Platform/Thread.h>
 
 // 패키지 그래프 시험이다(Docs/Design/AssetSystem 11.3절, 14절 7·28): 3노드 하드 순환을 어떤

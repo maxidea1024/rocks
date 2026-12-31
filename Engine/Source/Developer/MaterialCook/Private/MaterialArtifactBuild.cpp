@@ -387,7 +387,8 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
     source.textures = value.textures.View();
     if (links.parameters.Size() != value.parameters.Size() ||
         links.collections.Size() != value.collections.Size() || !AllPresent(links.collections) ||
-        !ValidConstantLinks(source, links)) {
+        links.physicalMaterialOutputs.Size() != value.physicalMaterialOutputs.Size() ||
+        !AllPresent(links.physicalMaterialOutputs) || !ValidConstantLinks(source, links)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -396,6 +397,7 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
     out.traits.Clear();
     out.collections.Clear();
     out.userSceneTextures.Clear();
+    out.physicalMaterialOutputs.Clear();
     auto setId = MaterialShaderSetId(value);
     if (!setId) {
         return Result<void>::Failure(setId.Error());
@@ -427,6 +429,11 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
     }
 
     if (auto copied = out.collections.TryAppend(links.collections); !copied) {
+        return copied;
+    }
+
+    if (auto copied = out.physicalMaterialOutputs.TryAppend(links.physicalMaterialOutputs);
+        !copied) {
         return copied;
     }
 

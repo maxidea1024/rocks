@@ -63,7 +63,8 @@ struct ShaderLibraryCookStageConfig {
     StringView workerExecutable{};
     // /Engine 밖에 더 mount할 원문 디렉터리다.
     Span<const ShaderCookSourceDirectory> sourceDirectories{};
-    // 워커 수(0이면 관리자 기본값)다.
+    // 워커 수다. 요청이 정한 수(CookArtifactRequest::workerProcesses)가 먼저이고, 둘 다 0이면
+    // 관리자 기본값이다.
     uint32 workerCount = 0;
     // 머티리얼 셰이더 묶음 원천이다(시험용 — null이면 Run마다 MaterialShaderBundleSources()의
     // 원천, 16.5절 SSD87).

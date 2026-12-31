@@ -1,6 +1,7 @@
 #include "FontEntryNames.h"
 #include "FontFileCheck.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/NamePool.h>
 #include <Font/Font.generated.h>

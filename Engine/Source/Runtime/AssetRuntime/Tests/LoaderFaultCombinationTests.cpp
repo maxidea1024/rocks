@@ -1,5 +1,6 @@
 #include "LoaderTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 
 // 로더 결함 단계·종료 시점 조합 시험이다(Docs/Design/AssetSystem 11.6절 4·6·9·14·16, 14절

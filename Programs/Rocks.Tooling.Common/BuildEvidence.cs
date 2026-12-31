@@ -278,6 +278,9 @@ public sealed class BuildEvidence
     /// <summary>실행을 시작할 때 찍은 저장소 소스 snapshot이다(여러 빌드가 같은 입력으로 돌았는지 비교한다 — 다중 구성 SDK 내보내기).</summary>
     public SourceSnapshot SourceBefore => document.SourceBefore;
 
+    /// <summary>있으면 <see cref="FinishAsync"/>가 구간별 시간을 한 줄로 알린다(<see cref="BuildPhases.Summary"/>).</summary>
+    public BuildPhases? Phases { get; set; }
+
     public string EvidencePath => Path.Combine(OutputDirectory, "build-evidence.json");
 
     public static async Task<BuildEvidence> StartAsync(string root, string preset,
@@ -426,6 +429,7 @@ public sealed class BuildEvidence
         EnsureOpen();
         finished = true;
         string? snapshotError = null;
+        long snapshotStart = Stopwatch.GetTimestamp();
         try
         {
             document.SourceAfter = SourceSnapshot.Capture(root);
@@ -439,6 +443,12 @@ public sealed class BuildEvidence
 
         document.GitAfter = await CaptureGitAsync(root, environment, cancellationToken);
         document.FinishedUnixNs = UnixNanoseconds(DateTime.UtcNow);
+        if (Phases is not null)
+        {
+            document.Steps.Add(new("finish.source-snapshot", ["finish.source-snapshot"], 0, Stopwatch.GetElapsedTime(snapshotStart).Ticks * 100, "PASS", false));
+            Console.WriteLine(BuildPhases.Summary(Phases.Elapsed, document.Steps));
+        }
+
         List<EvidenceStep> testSteps = document.Steps.Where(step => step.Tests).ToList();
         document.TestsStatus = testSteps.Count == 0 ? "NOT RUN" : testSteps.All(step => step.Status == "PASS") ? "PASS" : "FAIL";
         document.Error = snapshotError ?? (!document.SourceStableDuringRun ? "Source inputs changed during the build/test interval" : error);

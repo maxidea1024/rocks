@@ -38,6 +38,18 @@ const char* DescribeFontIssue(FontIssue::Kind kind) noexcept {
         return "the code point goes past U+10FFFF or maps to a character that doesn't exist";
     case Kind::MetricNotFinite:
         return "a font metric is not finite";
+    case Kind::CharacterMetricNotFinite:
+        return "the width of the character is not finite";
+    case Kind::PageInfoMismatch:
+        return "the page sizes don't match the pages";
+    case Kind::CharacterOutsidePage:
+        return "the character box goes past the page";
+    case Kind::InvalidDistanceFieldRadius:
+        return "the distance field radius is negative or not finite";
+    case Kind::PageSizeChanged:
+        return "the page texture has another size than when the font was baked; reimport the font";
+    case Kind::PageContentChanged:
+        return "the pixels of the page texture changed after the font was baked";
     }
 
     return "unknown problem";

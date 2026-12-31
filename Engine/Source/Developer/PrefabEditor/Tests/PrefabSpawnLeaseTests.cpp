@@ -1,5 +1,6 @@
 #include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <string.h>

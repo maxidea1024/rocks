@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/PerPlatformResolver.h>
 #include <Compression/Compression.h>
@@ -260,6 +261,7 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
                                                                     : GraphExternalPolicy::Admit;
     graph.weakExternals = options.weakExternals;
     graph.writeNodeTable = true;
+    graph.packStructArrays = options.packStructArrays;
     graph.baseline = cooked ? GraphBaseline::Cooked : GraphBaseline::Editor;
     graph.policy.rejectMissingRequired = true;
     graph.unsaveable = options.unsaveable;
@@ -610,6 +612,7 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
                                   WorldBodyTableCheck& out) noexcept {
     out.readOnly = false;
     out.changedDefaults.Clear();
+    out.skippedTypes.Clear();
     out.configuration = options.configuration;
     SetDiagnostic(options.diagnostic, AssetDiagnosticCode::None);
     auto corrupt = [&]() noexcept {
@@ -657,6 +660,10 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
                          "{Label} node type {Type} is not registered; its objects are skipped and "
                          "the body opens without them",
                          options.label, row.type);
+            if (auto noted = out.skippedTypes.TryPushBack(row.type); !noted) {
+                return noted;
+            }
+
             continue;
         }
 
@@ -801,7 +808,8 @@ WorldBodyStage::WorldBodyStage(Allocator& allocator, ObjectRegistry& registry, T
     : allocator_(allocator), bytes_(bytes), label_(label),
       graph_(allocator, registry, types, access,
              WithSkipHooks(options, skipHooks_, skipUnknownTypes, retypedNote_)),
-      types_(allocator), subobjects_(allocator), changedDefaults_(allocator) {
+      types_(allocator), subobjects_(allocator), changedDefaults_(allocator),
+      skippedTypes_(allocator) {
     skipHooks_.user = options.hooks;
 }
 
@@ -880,6 +888,7 @@ struct WorldBodyAccess {
         }
 
         made.changedDefaults_ = Move(judged.changedDefaults);
+        made.skippedTypes_ = Move(judged.skippedTypes);
         made.readOnly_ = judged.readOnly;
         made.diagnostic_ = options.diagnostic;
         made.afterApply_ = options.afterApply;

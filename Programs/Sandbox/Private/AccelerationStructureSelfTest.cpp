@@ -4,6 +4,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector3.h>
 #include <Graphics/AccelerationStructure.h>
 #include <Graphics/DeviceCaps.h>
 #include <Platform/Memory.h>
@@ -531,7 +532,304 @@ void CheckUnsupported(Device& device) noexcept {
     StructureCheck(frame && device.EndFrame(), "the frame without ray queries is submitted");
 }
 
+// --- 광선의 가장 짧은 거리 ---
+//
+// 구의 안쪽 조금 안에서 해 방향으로 광선을 쏜다. 껍질까지는 8~24 cm다. 한 삼각형에 광선이 여럿
+// 지나가고 부딪히는 각도가 다양해야 결함이 드러난다. 픽셀마다 맞기도 틀리기도 하기 때문이다.
+
+constexpr uint32 NearLimitRings = 64;
+constexpr uint32 NearLimitSegments = 128;
+constexpr uint32 NearLimitRayCount = 4096;
+constexpr uint32 NearLimitGroupSize = 64;
+constexpr double NearLimitSphereRadius = 257.5;
+constexpr double NearLimitOriginRadius = 249.5;
+// 앞 절반의 광선은 0, 뒤 절반은 이 거리부터 본다.
+constexpr float NearLimitDistance = 16.0f;
+constexpr double NearLimitMinimumCosine = 0.3;
+
+// AccelerationStructure.rsf NearLimitRay의 거울이다.
+struct NearLimitRay {
+    float origin[3] = {};
+    float minDistance = 0.0f;
+    float direction[3] = {};
+    float maxDistance = 0.0f;
+};
+
+static_assert(sizeof(NearLimitRay) == 32, "NearLimitRay mirrors AccelerationStructure.rsf");
+
+struct NearLimitScene {
+    BufferHandle vertices;
+    BufferHandle indices;
+    BufferHandle instance;
+    BufferHandle rays;
+    BufferHandle distances;
+    BufferHandle bottomStorage;
+    BufferHandle topStorage;
+    BufferHandle scratch;
+    BufferViewHandle bottom;
+    BufferViewHandle top;
+    BufferViewHandle raysRead;
+    BufferViewHandle distancesWrite;
+    PipelineHandle trace;
+};
+
+template <typename T>
+Span<const uint8> BytesOfArray(const Array<T>& values) noexcept {
+    return Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
+                             values.Size() * sizeof(T));
+}
+
+bool FillNearLimitSphere(Array<Vec3>& vertices, Array<uint32>& indices) noexcept {
+    constexpr double Pi = math::Pi<double>;
+    for (uint32 ring = 0; ring <= NearLimitRings; ++ring) {
+        const double polar = Pi * ring / NearLimitRings;
+        for (uint32 segment = 0; segment <= NearLimitSegments; ++segment) {
+            const double turn = 2.0 * Pi * (segment % NearLimitSegments) / NearLimitSegments;
+            const double across = NearLimitSphereRadius * math::Sin(polar);
+            const Vec3 vertex(static_cast<float>(across * math::Cos(turn)),
+                              static_cast<float>(across * math::Sin(turn)),
+                              static_cast<float>(NearLimitSphereRadius * math::Cos(polar)));
+            if (!vertices.TryPushBack(vertex)) {
+                return false;
+            }
+        }
+    }
+
+    for (uint32 ring = 0; ring < NearLimitRings; ++ring) {
+        for (uint32 segment = 0; segment < NearLimitSegments; ++segment) {
+            const uint32 first = ring * (NearLimitSegments + 1) + segment;
+            const uint32 below = first + NearLimitSegments + 1;
+            for (const uint32 index : {first, first + 1, below, first + 1, below + 1, below}) {
+                if (!indices.TryPushBack(index)) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+// 해 쪽 원뿔 안에 고르게 흩은 자리(피보나치 나선)에서 모두 해 쪽으로 쏜다.
+bool FillNearLimitRays(Array<NearLimitRay>& rays) noexcept {
+    const Vec3d light = Vec3d(-0.55, -0.35, 0.75).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+    const Vec3d side = Cross(light, Vec3d(0.0, 0.0, 1.0)).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+    const Vec3d other = Cross(light, side);
+    constexpr double GoldenAngle = 2.39996322972865332;
+    for (const float minDistance : {0.0f, NearLimitDistance}) {
+        for (uint32 index = 0; index < NearLimitRayCount; ++index) {
+            const double cosine =
+                1.0 - (1.0 - NearLimitMinimumCosine) * (index + 0.5) / NearLimitRayCount;
+            const double sine = math::Sqrt(1.0 - cosine * cosine);
+            const double turn = GoldenAngle * index;
+            const Vec3d origin = (light * cosine + side * (sine * math::Cos(turn)) +
+                                  other * (sine * math::Sin(turn))) *
+                                 NearLimitOriginRadius;
+            NearLimitRay ray;
+            ray.origin[0] = static_cast<float>(origin.x);
+            ray.origin[1] = static_cast<float>(origin.y);
+            ray.origin[2] = static_cast<float>(origin.z);
+            ray.minDistance = minDistance;
+            ray.direction[0] = static_cast<float>(light.x);
+            ray.direction[1] = static_cast<float>(light.y);
+            ray.direction[2] = static_cast<float>(light.z);
+            ray.maxDistance = 10000.0f;
+            if (!rays.TryPushBack(ray)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool CreateNearLimitScene(Device& device, Allocator& allocator, RayTriangleGeometry (&geometry)[1],
+                          NearLimitScene& scene) noexcept {
+    Array<Vec3> vertices(allocator);
+    Array<uint32> indices(allocator);
+    Array<NearLimitRay> rays(allocator);
+    Array<float> distances(allocator);
+    if (!FillNearLimitSphere(vertices, indices) || !FillNearLimitRays(rays) ||
+        !distances.TryResize(rays.Size())) {
+        return false;
+    }
+
+    platform::MemorySet(distances.Data(), 0, distances.Size() * sizeof(float));
+    constexpr BufferUsage Input = BufferUsage::ShaderRead | BufferUsage::Raw;
+    scene.vertices =
+        MakeBuffer(device, vertices.Size() * sizeof(Vec3), Input, 0, BytesOfArray(vertices));
+    scene.indices =
+        MakeBuffer(device, indices.Size() * sizeof(uint32), Input, 0, BytesOfArray(indices));
+    scene.rays = MakeBuffer(device, rays.Size() * sizeof(NearLimitRay),
+                            BufferUsage::ShaderRead | BufferUsage::Structured, sizeof(NearLimitRay),
+                            BytesOfArray(rays));
+    scene.distances =
+        MakeBuffer(device, distances.Size() * sizeof(float),
+                   BufferUsage::ShaderRead | BufferUsage::ShaderWrite | BufferUsage::Structured,
+                   sizeof(float), BytesOfArray(distances));
+    if (scene.vertices.IsNull() || scene.indices.IsNull() || scene.rays.IsNull() ||
+        scene.distances.IsNull()) {
+        return false;
+    }
+
+    geometry[0].vertices = scene.vertices;
+    geometry[0].vertexStride = sizeof(Vec3);
+    geometry[0].vertexCount = static_cast<uint32>(vertices.Size());
+    geometry[0].indices = scene.indices;
+    geometry[0].indexFormat = IndexFormat::UInt32;
+    geometry[0].triangleCount = static_cast<uint32>(indices.Size() / 3);
+    auto bottom = device.QueryBottomLevelSizes(geometry, PanelFlags);
+    auto top = device.QueryTopLevelSizes(1, AccelerationStructureBuildFlags::PreferFastTrace);
+    if (!bottom || !top) {
+        PrintStructureError(device);
+        return false;
+    }
+
+    scene.bottomStorage =
+        MakeBuffer(device, bottom.Value().storageBytes, BufferUsage::AccelerationStructure, 0, {});
+    scene.topStorage =
+        MakeBuffer(device, top.Value().storageBytes, BufferUsage::AccelerationStructure, 0, {});
+    Array<uint8> zeros(allocator);
+    if (zeros.TryResize(static_cast<usize>(
+            math::Max(bottom.Value().buildScratchBytes, top.Value().buildScratchBytes)))) {
+        platform::MemorySet(zeros.Data(), 0, zeros.Size());
+        scene.scratch = MakeBuffer(device, zeros.Size(),
+                                   BufferUsage::ShaderWrite | BufferUsage::Raw, 0, zeros.View());
+    }
+
+    if (scene.bottomStorage.IsNull() || scene.topStorage.IsNull() || scene.scratch.IsNull()) {
+        return false;
+    }
+
+    scene.bottom = MakeStructureView(device, scene.bottomStorage, 0, bottom.Value().storageBytes,
+                                     AccelerationStructureLevel::Bottom);
+    scene.top = MakeStructureView(device, scene.topStorage, 0, top.Value().storageBytes,
+                                  AccelerationStructureLevel::Top);
+    auto address = device.GetAccelerationStructureAddress(scene.bottom);
+    if (!address) {
+        return false;
+    }
+
+    RayInstance instance[1];
+    instance[0].SetId(1, 0xff);
+    instance[0].blasAddress = address.Value();
+    scene.instance = MakeBuffer(device, sizeof(instance), Input, 0, BytesOf(instance));
+    scene.raysRead = MakeStructuredView(device, scene.rays, ViewAccess::Read);
+    scene.distancesWrite = MakeStructuredView(device, scene.distances, ViewAccess::ReadWrite);
+    ComputePipelineDesc desc;
+    desc.bindings.bufferViews[0] = "RayScene";
+    desc.bindings.bufferViews[1] = "NearLimitRays";
+    desc.bindings.writableBuffers[0] = "NearLimitDistances";
+    auto trace =
+        ::sandbox::shaders::CreateComputePipeline(device, ::sandbox::shaders::RayNearLimitCS, desc);
+    if (!trace) {
+        PrintStructureError(device);
+        return false;
+    }
+
+    scene.trace = trace.Value();
+    return !scene.instance.IsNull() && !scene.top.IsNull() && !scene.raysRead.IsNull() &&
+           !scene.distancesWrite.IsNull();
+}
+
+bool TraceNearLimitScene(Device& device, const RayTriangleGeometry (&geometry)[1],
+                         const NearLimitScene& scene) noexcept {
+    auto frame = device.BeginPass(PassDesc{});
+    if (!frame) {
+        return false;
+    }
+
+    CommandContext& commands = *frame.Value();
+    BottomLevelBuild bottom[1];
+    bottom[0].destination = scene.bottom;
+    bottom[0].geometry = geometry;
+    bottom[0].flags = PanelFlags;
+    bottom[0].scratch = scene.scratch;
+    TopLevelBuild top;
+    top.destination = scene.top;
+    top.instances = scene.instance;
+    top.instanceCount = 1;
+    top.scratch = scene.scratch;
+    const bool built =
+        commands.BuildBottomLevels(bottom).IsOk() && commands.BuildTopLevel(top).IsOk();
+    if (built) {
+        commands.SetPipeline(scene.trace);
+        commands.SetBufferView(0, scene.top);
+        commands.SetBufferView(1, scene.raysRead);
+        commands.SetWritableBufferView(0, scene.distancesWrite);
+        commands.Dispatch(2 * NearLimitRayCount / NearLimitGroupSize);
+    }
+
+    return device.EndFrame() && built;
+}
+
+::sandbox::RayNearLimit JudgeNearLimit(Device& device, Allocator& allocator,
+                                       const NearLimitScene& scene) noexcept {
+    Array<uint8> bytes(allocator);
+    Array<float> distances(allocator);
+    if (!bytes.TryResize(2 * NearLimitRayCount * sizeof(float)) ||
+        !distances.TryResize(2 * NearLimitRayCount) ||
+        !device.ReadBuffer(scene.distances, 0, bytes.View())) {
+        return ::sandbox::RayNearLimit::Unknown;
+    }
+
+    platform::MemoryCopy(distances.Data(), bytes.Data(), bytes.Size());
+    uint32 found = 0;
+    uint32 closer = 0;
+    uint32 tooNear = 0;
+    for (uint32 index = 0; index < NearLimitRayCount; ++index) {
+        const float all = distances[index];
+        const float limited = distances[NearLimitRayCount + index];
+        found += all > 0.0f ? 1u : 0u;
+        closer += all > 0.0f && all < NearLimitDistance ? 1u : 0u;
+        tooNear += limited >= 0.0f && limited < NearLimitDistance ? 1u : 0u;
+    }
+
+    printf("    ray near limit: %u rays, %u reach the shell, %u of them before %.0f cm, %u hits "
+           "before the limit\n",
+           NearLimitRayCount, found, closer, static_cast<double>(NearLimitDistance), tooNear);
+    // 제한이 없는 광선은 모두 껍질에 닿고 그중 많은 수가 제한보다 가까워야 검사가 뜻이 있다.
+    if (found != NearLimitRayCount || closer < NearLimitRayCount / 4) {
+        return ::sandbox::RayNearLimit::Unknown;
+    }
+
+    return tooNear == 0 ? ::sandbox::RayNearLimit::Kept : ::sandbox::RayNearLimit::Ignored;
+}
+
+void RetireNearLimitScene(Device& device, const NearLimitScene& scene) noexcept {
+    if (!scene.trace.IsNull()) {
+        device.Retire(scene.trace);
+    }
+
+    for (const BufferViewHandle view :
+         {scene.bottom, scene.top, scene.raysRead, scene.distancesWrite}) {
+        if (!view.IsNull()) {
+            device.Retire(view);
+        }
+    }
+
+    for (const BufferHandle buffer :
+         {scene.vertices, scene.indices, scene.instance, scene.rays, scene.distances,
+          scene.bottomStorage, scene.topStorage, scene.scratch}) {
+        if (!buffer.IsNull()) {
+            device.Retire(buffer);
+        }
+    }
+}
+
 } // namespace
+
+::sandbox::RayNearLimit ProbeNearLimit(Device& device, Allocator& allocator) noexcept {
+    NearLimitScene scene;
+    RayTriangleGeometry geometry[1];
+    const bool traced = CreateNearLimitScene(device, allocator, geometry, scene) &&
+                        TraceNearLimitScene(device, geometry, scene);
+    const ::sandbox::RayNearLimit limit =
+        traced ? JudgeNearLimit(device, allocator, scene) : ::sandbox::RayNearLimit::Unknown;
+    const bool idle = device.WaitIdle().IsOk();
+    RetireNearLimitScene(device, scene);
+    return idle ? limit : ::sandbox::RayNearLimit::Unknown;
+}
 
 uint32 RunChecks(const char* name, Device& device, Allocator& allocator) noexcept {
     structureFailures = 0;
@@ -565,6 +863,11 @@ namespace sandbox {
 rocks::uint32 RunAccelerationStructureChecks(const char* name, rocks::graphics::Device& device,
                                              rocks::Allocator& allocator) noexcept {
     return rocks::acceleration_structure_self_test::RunChecks(name, device, allocator);
+}
+
+RayNearLimit ProbeRayNearLimit(rocks::graphics::Device& device,
+                               rocks::Allocator& allocator) noexcept {
+    return rocks::acceleration_structure_self_test::ProbeNearLimit(device, allocator);
 }
 
 } // namespace sandbox

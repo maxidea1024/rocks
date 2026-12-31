@@ -89,7 +89,7 @@ struct ExchangeAssetOutcome {
     // 만든·다시 임포트한(계획이면 기존) 에셋이다.
     AssetId id{};
     // 실패의 진단 코드와 원본 오류다(Failed만).
-    AssetDiagnosticCode failure = AssetDiagnosticCode::None;
+    AssetDiagnosticCode failure{};
     ErrorCode error = ErrorCode::None;
 };
 

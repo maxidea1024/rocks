@@ -9,8 +9,10 @@ internal static class Executor
 {
     // 프로세스 시간 제한이다(Docs/Design/UnityBuildPch.ko.md 13.1절). 큰 실행 파일의 링크는 디스크 속도에 묶여 느린 디스크가 바쁘면
     // 컴파일 제한을 넘긴다. 산출물에 영향을 주지 않으므로 action key에 넣지 않는다.
-    internal static readonly TimeSpan LinkTimeLimit = TimeSpan.FromMinutes(20);
-    internal static readonly TimeSpan ActionTimeLimit = TimeSpan.FromMinutes(5);
+    // 링크는 여러 스레드로 돌아 CPU 시간의 합이 금방 커지므로 합을 보지 않는다.
+    internal static readonly ProcessTimeLimit LinkTimeLimit = new(TimeSpan.FromMinutes(20), Idle: TimeSpan.FromMinutes(5), Maximum: TimeSpan.FromMinutes(60));
+    internal static readonly ProcessTimeLimit ActionTimeLimit = new(TimeSpan.FromMinutes(5), Idle: TimeSpan.FromMinutes(5), Maximum: TimeSpan.FromMinutes(30),
+        Cpu: TimeSpan.FromMinutes(5));
 
     public static async Task<NativeActionResult> RunAsync(NativeBuildRequest request, NativeAction action,
         string outputRoot, string toolchainKey, IncrementalStore store, CancellationToken cancellationToken,
@@ -90,8 +92,8 @@ internal static class Executor
                 }
 
                 process = await (runProcess ?? ProcessRunner.RunAsync)(new ProcessSpec(action.Tool,
-                    processArguments, workingDirectory, request.Toolchain.Environment, Timeout: TimeLimitOf(action),
-                    MeasureUsage: request.MeasureProcesses), cancellationToken);
+                    processArguments, workingDirectory, request.Toolchain.Environment,
+                    MeasureUsage: request.MeasureProcesses, TimeLimit: TimeLimitOf(action) with { Extended = cpu => NoticeExtended(action, cpu) }), cancellationToken);
                 usage = process.Usage;
             }
 
@@ -213,11 +215,17 @@ internal static class Executor
         };
     }
 
-    private static TimeSpan TimeLimitOf(NativeAction action) => action.Kind == "Link" ? LinkTimeLimit : ActionTimeLimit;
+    private static ProcessTimeLimit TimeLimitOf(NativeAction action) => action.Kind == "Link" ? LinkTimeLimit : ActionTimeLimit;
 
-    // 시간 초과의 오류 글이다. 링크도 컴파일러 드라이버로 돌므로 도구 이름만으로는 어느 action인지 알 수 없다.
-    private static string TimeoutDiagnostic(NativeAction action) =>
-        $"{action.Kind} action for {action.Outputs[0]} exceeded its {TimeLimitOf(action).TotalMinutes:0}-minute time limit.";
+    // 시간 초과의 오류 글이다. 링크도 컴파일러 드라이버로 돌므로 도구 이름만으로는 어느 action인지 알 수 없다. 까닭은 예외의 글에 있다.
+    private static string TimeoutDiagnostic(NativeAction action) => $"{action.Kind} action for {action.Outputs[0]} was stopped by its time limit.";
+
+    private static void NoticeExtended(NativeAction action, TimeSpan cpu)
+    {
+        ProcessTimeLimit limit = TimeLimitOf(action);
+        Console.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Build: the {action.Kind} action for {action.Outputs[0]} passed {limit.Base.TotalMinutes:0} minutes but is still working ({cpu.TotalSeconds:0} s of CPU time); it may run up to {limit.Maximum.TotalMinutes:0} minutes."));
+    }
 
     // action 임시 디렉터리 안의 depfile 이름이다(response file 이름과 같은 이유로 '+'를 쓴다).
     internal const string DepfileName = "dependencies+.d";

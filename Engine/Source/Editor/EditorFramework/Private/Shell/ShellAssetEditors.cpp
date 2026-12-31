@@ -36,8 +36,10 @@
 #include <ToolElements/Docking/DockWindowController.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerStyle.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -51,6 +53,8 @@ namespace {
 
 // dirty 에셋 창 제목 끝 표지다(UE 에셋 편집기 탭 "*").
 constexpr StringView AssetEditorDirtyMark = "*";
+// 툴바와 내용의 toolBarEnd 사이다(UE AssetEditorToolkit.cpp GenerateToolbar의 MiscWidgets 여백).
+constexpr float ToolBarEndGap = 4.0f;
 constexpr TextLiteral AssetEditorErrorTitleText = Loc("AssetWindow.Error.Title", "Asset");
 constexpr TextLiteral AssetEditorOpenFailedText =
     Loc("AssetWindow.Error.Open", "The asset could not be opened ({Error}, {Diagnostic}).");
@@ -332,6 +336,7 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
             release.Execute();
         }
 
+        RemoveToolBarEnd(entry);
         undo();
     };
 
@@ -687,14 +692,15 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
         added = drawerBar->Attach(cell.Value(), ShellDrawerCellDrawerLayer);
     }
 
-    // 읽기 전용 문서면 툴바 줄 끝에 Read Only 표시를 둔다(ME1b4 세부 3 — 툴바 줄 묶음 수는
-    // 그대로다).
-    SharedPtr<ui::Element> badge;
-    if (added && entry.document != nullptr && entry.document->IsReadOnly()) {
-        auto made = MakeReadOnlyRow(entry, host.Value());
+    // 내용의 toolBarEnd와, 읽기 전용 문서의 Read Only 표시는 툴바 줄 끝에 둔다(MeshEditor 20.5절,
+    // ME1b4 세부 3 — 툴바 줄 묶음 수는 그대로다).
+    ToolBarLine line;
+    const bool isReadOnly = entry.document != nullptr && entry.document->IsReadOnly();
+    if (added && (isReadOnly || entry.content.toolBarEnd)) {
+        auto made = MakeToolBarLine(entry, isReadOnly, host.Value());
         if (made) {
-            badge = Move(made.Value().badge);
-            added = stack.Value()->TryAddSlot(made.Value().row, ui::Auto);
+            line = Move(made.Value());
+            added = stack.Value()->TryAddSlot(line.row, ui::Auto);
         } else {
             added = Result<void>::Failure(made.Error());
         }
@@ -716,38 +722,72 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
     }
 
     entry.toolBarHost = Move(host.Value());
-    entry.readOnlyBadge = Move(badge);
+    entry.toolBarEndCell = Move(line.endCell);
+    entry.readOnlyBadge = Move(line.badge);
     entry.status = Move(status.Value());
     entry.drawerBar = Move(drawerBar);
     entry.drawers = Move(drawers);
     return Result<SharedPtr<ui::Element>>::Success(Move(stack.Value()));
 }
 
-Result<ShellAssetEditors::ReadOnlyRow>
-ShellAssetEditors::MakeReadOnlyRow(const Entry& entry,
+Result<ShellAssetEditors::ToolBarLine>
+ShellAssetEditors::MakeToolBarLine(const Entry& entry, bool isReadOnly,
                                    const SharedPtr<ui::Overlay>& host) noexcept {
-    auto badge = BuildReadOnlyBadge(allocator_, makeLabel_, shaper_, ReadOnlyReasonOf(entry.id));
-    if (!badge) {
-        return Result<ReadOnlyRow>::Failure(badge.Error());
-    }
-
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
     if (!row) {
-        return Result<ReadOnlyRow>::Failure(row.Error());
+        return Result<ToolBarLine>::Failure(row.Error());
     }
 
-    // 툴바 줄이 남은 너비를 채우고 표시는 오른쪽 끝이다(UE 툴바 HorizontalBox 오른쪽 AutoWidth 칸).
-    Result<void> added = row.Value()->TryAddSlot(host, ui::Fill(1));
-    if (added) {
-        added = row.Value()->TryAddSlot(badge.Value(), ui::Auto);
+    ToolBarLine line;
+    line.row = Move(row.Value());
+    // 툴바 자리가 남은 너비를 채우고 나머지는 오른쪽 끝이다(UE AssetEditorToolkit.cpp
+    // GenerateToolbar의 가로 상자 — 툴바, 더한 위젯, Read Only).
+    Result<void> added = line.row->TryAddSlot(host, ui::Fill(1));
+    if (added && entry.content.toolBarEnd) {
+        // 툴바와 한 띠로 보이게 같은 바탕의 칸에 넣는다(UE도 더한 위젯을 툴바 바탕으로 감싼다).
+        auto cell = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+        if (!cell) {
+            return Result<ToolBarLine>::Failure(cell.Error());
+        }
+
+        line.endCell = Move(cell.Value());
+        line.endCell->SetContentAlignment(ui::StackAlignment::Fill, ui::StackAlignment::Center);
+        added = line.endCell->SetStyleBrush(ui::DefaultSlimToolBarStyle().background);
+        if (added) {
+            added = line.endCell->SetPadding({ToolBarEndGap, 0.0f, 0.0f, 0.0f});
+        }
+
+        if (added) {
+            added = line.endCell->TryAddChild(entry.content.toolBarEnd);
+        }
+
+        if (added) {
+            added = line.row->TryAddSlot(line.endCell, ui::Auto);
+        }
+    }
+
+    if (added && isReadOnly) {
+        auto badge =
+            BuildReadOnlyBadge(allocator_, makeLabel_, shaper_, ReadOnlyReasonOf(entry.id));
+        if (!badge) {
+            return Result<ToolBarLine>::Failure(badge.Error());
+        }
+
+        line.badge = Move(badge.Value());
+        added = line.row->TryAddSlot(line.badge, ui::Auto);
     }
 
     if (!added) {
-        return Result<ReadOnlyRow>::Failure(added.Error());
+        return Result<ToolBarLine>::Failure(added.Error());
     }
 
-    return Result<ReadOnlyRow>::Success(
-        ReadOnlyRow{.row = Move(row.Value()), .badge = Move(badge.Value())});
+    return Result<ToolBarLine>::Success(Move(line));
+}
+
+void ShellAssetEditors::RemoveToolBarEnd(Entry& entry) noexcept {
+    if (entry.toolBarEndCell && entry.content.toolBarEnd) {
+        (void)entry.toolBarEndCell->RemoveChild(*entry.content.toolBarEnd);
+    }
 }
 
 bool ShellAssetEditors::IsReadOnly(AssetId id) const noexcept {
@@ -1188,6 +1228,7 @@ void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
         release.Execute();
     }
 
+    RemoveToolBarEnd(entry);
     if (entry.reimport) {
         entry.reimport->Release();
     }

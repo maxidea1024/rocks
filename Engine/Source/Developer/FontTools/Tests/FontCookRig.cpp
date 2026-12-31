@@ -94,6 +94,11 @@ uint32 FontCookLogs::Count() noexcept {
     return counter_.count;
 }
 
+uint32 FontCookLogs::Warnings() noexcept {
+    (void)logs_.Pump();
+    return counter_.warnings;
+}
+
 LogSystemConfig FontCookLogs::Config() noexcept {
     LogSystemConfig config;
     config.mode = LogMode::Manual;
@@ -102,7 +107,11 @@ LogSystemConfig FontCookLogs::Config() noexcept {
 }
 
 Result<void> FontCookLogs::Counter::Write(const LogEvent& event) noexcept {
-    count += event.level == LogLevel::Error && event.category == "FontTools" ? 1u : 0u;
+    if (event.category == "FontTools") {
+        count += event.level == LogLevel::Error ? 1u : 0u;
+        warnings += event.level == LogLevel::Warning ? 1u : 0u;
+    }
+
     return Result<void>::Success();
 }
 

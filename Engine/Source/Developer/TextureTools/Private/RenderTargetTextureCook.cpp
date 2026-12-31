@@ -1,5 +1,6 @@
 #include <TextureTools/RenderTargetTextureCook.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/RenderTargetTexture.generated.h>

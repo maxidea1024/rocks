@@ -1,5 +1,6 @@
 #include "LevelNavigationCook.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <LevelAssets/LevelBody.h>
@@ -94,6 +95,36 @@ Result<void> LevelNavigationCook::WarnUnusable(Span<const NavAgentFingerprint> e
 
         if (auto pushed =
                 PushLevelCookWarning(context_, AssetDiagnosticCode::None, AssetId{}, agent.reason);
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> LevelNavigationCook::WarnMissing(const LevelMapNavigation& map,
+                                              Span<const NavAgentFingerprint> expected) noexcept {
+    if (!map.enabled || bytes_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<String> missing(*context_.allocator);
+    if (auto found = FindMissingLevelAgents(bytes_.View(), expected, map.agents.View(), missing);
+        !found) {
+        // 열 수 없는 데이터는 Read가 알렸다.
+        return found.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(found.Error())
+                                                       : Result<void>::Success();
+    }
+
+    for (const String& agent : missing) {
+        Log::Warning(level_navigation_cook::LogLevelNavigationCook,
+                     "Level {Level} navigation data has no data for agent '{Agent}' that the map "
+                     "uses; that agent has no navmesh at runtime (rebuild and save the level's "
+                     "navigation data)",
+                     context_.entry->id.value, agent.View());
+        if (auto pushed = PushLevelCookWarning(context_, AssetDiagnosticCode::None, AssetId{},
+                                               ErrorCode::NotFound);
             !pushed) {
             return pushed;
         }

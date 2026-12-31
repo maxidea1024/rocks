@@ -2,6 +2,7 @@
 
 #include "ControlRigCompileTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 
 #include <Animation/Skeleton.generated.h>

@@ -381,8 +381,11 @@ TEST(NavTestActor_UsesTheChosenAgent) {
     const Vec3d corner(-2800.0, -2800.0, 0.0);
     const ObjectHandle start = scene.Place(corner, true);
     REQUIRE(!start.IsNull() && !scene.Place(Vec3d(2800.0, 2800.0, 0.0)).IsNull());
-    const Result<Name> walker = scene.settings.names.TryIntern(StringView("Walker"));
-    const Result<Name> jumper = scene.settings.names.TryIntern(StringView("Jumper"));
+    // 레벨에 든 이름은 World pool의 것이다.
+    NamePool* const names = scene.world->Objects().Names();
+    REQUIRE(names != nullptr);
+    const Result<Name> walker = names->TryIntern(StringView("Walker"));
+    const Result<Name> jumper = names->TryIntern(StringView("Jumper"));
     REQUIRE(walker && jumper);
     scene.Edit(start,
                [&](NavTestActor& value) noexcept { value.agent.preferredAgent = jumper.Value(); });

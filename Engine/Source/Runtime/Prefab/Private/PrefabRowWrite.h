@@ -63,8 +63,7 @@ public:
     Result<void> RestoreWeak(ObjectRegistry& registry, const ObjectAccessContext& access) noexcept;
 
 private:
-    Result<void> Fail(ErrorCode error,
-                      AssetDiagnosticCode code = AssetDiagnosticCode::None) const noexcept;
+    Result<void> Fail(ErrorCode error, AssetDiagnosticCode code = {}) const noexcept;
     Result<void> Issue(AssetDiagnosticCode code, usize row) noexcept;
     Result<void> RowFailed(usize row, ErrorCode error, PropertyPathError reason) noexcept;
     Result<void> WriteElements(ObjectRegistry& registry, const ObjectAccessContext& access,

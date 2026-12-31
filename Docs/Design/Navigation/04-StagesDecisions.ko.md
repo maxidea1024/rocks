@@ -19,6 +19,7 @@
 | NV9 | 월드 스트리밍 셀의 navigation 데이터(8장 — NV9a·b·c·d·e) | NV5, 월드 스트리밍 WS7 |
 | NV10 | 시험용 Actor와 링크 정의 그리기, 모서리 띄우기(10장 — NV10a·b·c·d, 구현) | NV6, NV8 |
 | NV11 | heightfield 입력과 지형 아래 채우기(11장 — NV11a·b, 구현) | NV5, PH13 |
+| NV12 | 맵별 설정(12장 — NV12a 구현, NV12b1–b3 플레이 중 덮어쓰기는 설계) | NV5, WT6 |
 
 CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM16 순이다. 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push.
 
@@ -157,12 +158,12 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - Rocks.patch: `findPath`가 누적 비용(`float* pathCost`, null 허용)을 돌려준다(끝 node — 부분 경로면 가장 가까운 node의 누적 비용). `NavPath::cost`는 이 값이다(3.2절).
 
 **NV3c 수집·설정**
-- `NavigationSettings::areas`(`Array<NavAreaDefinition>` — 검사는 3.6절). subsystem은 Initialize에서 area 표를 만든다(기본 area 이름은 World registry pool에 넣는다). `ConfigContext::Names()`(설정 문맥 Registry의 pool — 공개 접근자 추가)와 World registry pool이 다르거나 World pool이 없으면 Warning(3.6절).
+- `NavigationSettings::areas`(`Array<NavAreaDefinition>` — 검사는 3.6절). subsystem은 Initialize에서 area 표를 만든다(기본 area 이름은 World registry pool에 넣는다). `ConfigContext::Names()`(설정 문맥 Registry의 pool — 공개 접근자 추가)와 World registry pool이 다르면 Debug, World pool이 없으면 Warning(3.6절).
 - ShapeComponent `dynamicObstacleArea`(`Name`, Category Navigation — 비면 Obstacle. UE `bUseSystemDefaultObstacleAreaClass`·`AreaClassOverride`를 하나로). 원소마다 modifier(UE `CreateAreaModifiers` — `NavigationModifier.cpp:971–1035`): 상자는 원소 center·rotation을 적용한 컴포넌트 공간 AABB를 컴포넌트 transform으로(UE `CalcAABB(Identity)`), 캡슐은 원기둥(반경 r, 높이 2 × halfHeight — Rocks halfHeight는 반구 포함, transform은 아래로 halfHeight · 원소 · 컴포넌트), 구는 원기둥(반경 r, 높이 2r, 원소 center 아래로 r — 차이 16), 실린더(Rocks — center가 가운데)는 원기둥(아래로 halfHeight · 원소 · 컴포넌트), Convex는 점(원소 · 컴포넌트 transform — 점 없는 쿠킹 convex는 NV2b 표면 정점). 삼각형 메시·TaperedCapsule은 없다(UE와 같다). 질의 충돌 없는 원소도 낸다(UE는 body setup 원소를 그대로 쓴다).
 - `NavModifierVolume`(`Navigation` 모듈 Actor — UE `ANavModifierVolume`, `NS/Private/NavModifierVolume.cpp`): 선언 root `BoxComponent`(충돌 없음·`canEverAffectNavigation` 거짓·Static — `NavMeshBoundsVolume`과 같다), `area`(`Name` — 비면 Null, UE 기본 `UNavArea_Null`), `areaToReplace`(`Name` — 비면 없음). area가 Default이고 바꾸기가 없으면 modifier를 내지 않는다(UE). 모양은 상자 꼭짓점 8개(반 크기 · 컴포넌트 transform)의 Convex다 — UE brush는 convex 원소로 칠하므로 cell 중심이 안쪽인 cell만 칠한다(축 정렬 상자 판정보다 가장자리 한 cell 좁다). 배치 Actor라 stable ID를 등록한다.
 - 수집 `CollectNavGeometry(world, physics, areas, out)`: 형상 삼각형과 modifier를 함께 모은다. 빌드는 잘못된 modifier 하나로 전체를 거부하므로(모든 agent의 navmesh가 갱신되지 않는다) 수집이 빌드 검사 조건을 모두 먼저 거른다 — 모르는 area 이름·Null 바꾸기·모양 도우미 `InvalidArgument`(3점 미만 Convex·비유한 transform 등 — 도우미는 로그가 없다)는 Warning 뒤 그 modifier만 빼고, LowHeight 바꾸기는 Warning 뒤 뺀다(효과가 없다 — 2.6절). 파괴 요청된 Actor·컴포넌트는 빠진다.
 - 장애물 이동·volume 생김·바뀜은 통지가 없다(NV4 dirty 영역). 장애물 형상 크기 바뀜은 NV2 통지로 다시 짓는다.
-- NV3c 리뷰 반영: 설정 문맥 pool과 World pool이 다르면 project area 이름을 World pool에 문자열로 다시 넣는다(Warning은 남긴다 — World 쪽 Name이 project area를 찾는다). World pool이 없으면 Warning 뒤 이름 없는 표다(번호로 쓰는 기본 area·이름 없는 장애물·volume 기본값만 동작 — 실제 World는 registry pool을 준다). `ConfigContext::Names()`는 소유 스레드 검사(Fatal)를 한다. 쿠킹 convex 장애물의 표면 정점은 정렬해 같은 점을 지운 뒤 hull로 넘긴다. 기본 이름과 겹친 project area 하나로 project area 전부를 버리는 것은 설계대로 둔다(설정 검사·`Create` Warning이 항목 번호를 밝힌다). 수집 Warning(모르는 이름 등)에 대상 식별과 대상별 한 번 제한을 더하는 것은 NV4 증분 빌드에서 한다(재빌드 흐름이 바뀐다).
+- NV3c 리뷰 반영: 설정 문맥 pool과 World pool이 다르면 project area 이름을 World pool에 문자열로 다시 넣는다(World 쪽 Name이 project area를 찾는다. 정상 경우라 로그는 Debug다 — 12.3절). World pool이 없으면 Warning 뒤 이름 없는 표다(번호로 쓰는 기본 area·이름 없는 장애물·volume 기본값만 동작 — 실제 World는 registry pool을 준다). `ConfigContext::Names()`는 소유 스레드 검사(Fatal)를 한다. 쿠킹 convex 장애물의 표면 정점은 정렬해 같은 점을 지운 뒤 hull로 넘긴다. 기본 이름과 겹친 project area 하나로 project area 전부를 버리는 것은 설계대로 둔다(설정 검사·`Create` Warning이 항목 번호를 밝힌다). 수집 Warning(모르는 이름 등)에 대상 식별과 대상별 한 번 제한을 더하는 것은 NV4 증분 빌드에서 한다(재빌드 흐름이 바뀐다).
 - 구현 반영: 원소 하나의 modifier는 공개 `AppendBodyElementModifier(element, toWorld, physics, area, out)`(시험이 원소별로 본다 — `AppendBodyElementTriangles`와 짝)다. transform 합성은 UE `FTransform` 곱과 같은 `Transform3d::MultiplyDiscardShear`다. 등록되지 않은 volume 상자·장애물 Shape는 빠진다. subsystem `Areas()`가 표를 보인다. 설정 area가 표를 만들지 못하면(기본 이름 겹침 — 설정 검사 훅이 못 잡는 경우) Warning 뒤 기본 area만의 표다(설정 문맥은 검사를 통과한 값만 게시하므로 나머지 거부는 생기지 않는다). Deinitialize는 표를 비운다.
 
 ### 4.9 시험(NV3)

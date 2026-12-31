@@ -7,8 +7,10 @@
 // 이웃한 cluster는 같은 정점을 따로 갖는다. 모든 pass가 이 함수를 불러야 bit까지 같은 자리가 나와 틈이 없다.
 //
 // 사용 예:
-//   const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
-//   const float3 local = LoadPolytePosedPosition(polytePages, polyteSkin, cluster, vertexIndex, pose.current);
+//   const uint bones = LoadPolyteRowBones(polyteScene, polyteSkin, row, false);
+//   if (bones != 0u) {
+//       const PolyteSkinMatrix bone = LoadPolyteBone(polyteSkin, bones, index);
+//   }
 #pragma once
 
 #include "/Engine/Private/Polyte/PolytePage.rsh"
@@ -16,12 +18,6 @@
 
 // 본 하나의 float4 수다(행 벡터 4×3 affine의 열 셋).
 static const uint PolyteSkinBoneElements = 3u;
-
-// 인스턴스의 본이 시작하는 자리다. 0이면 skin하지 않는다(정적 메시, 또는 pose가 없는 스킨 메시).
-struct PolyteSkinPose {
-    uint current;
-    uint previous;
-};
 
 struct PolyteSkinMatrix {
     float4 column0;
@@ -38,28 +34,20 @@ struct PolyteSkinnedBox {
     float spread;
 };
 
-PolyteSkinPose LoadPolyteRowPose(Buffer<float4> scene, Buffer<float4> skin, uint row) {
+// 인스턴스의 본이 시작하는 자리다. 0이면 skin하지 않는다(정적 메시, 또는 pose가 없는 스킨 메시). previous면 이전
+// 프레임의 본이다.
+uint LoadPolyteRowBones(Buffer<float4> scene, Buffer<float4> skin, uint row, bool previous) {
     const uint slot = (uint)scene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].y;
-    PolyteSkinPose pose = (PolyteSkinPose)0;
+    uint bones = 0u;
     if (slot != 0u) {
         const float4 header = skin[slot - 1u];
         // 본 수가 0이면 이번 프레임에 pose가 없다.
         if (header.z > 0.0) {
-            pose.current = (uint)header.x;
-            pose.previous = (uint)header.y;
+            bones = (uint)(previous ? header.y : header.x);
         }
     }
 
-    return pose;
-}
-
-PolyteSkinPose LoadPolyteSkinPose(Buffer<float4> scene, Buffer<float4> skin, uint row, PolyteCluster cluster) {
-    PolyteSkinPose pose = (PolyteSkinPose)0;
-    if (cluster.influences != 0u) {
-        pose = LoadPolyteRowPose(scene, skin, row);
-    }
-
-    return pose;
+    return bones;
 }
 
 PolyteSkinMatrix LoadPolyteBone(Buffer<float4> skin, uint bones, uint bone) {
@@ -120,17 +108,6 @@ float3 PolyteSkinPosition(PolyteSkinMatrix blend, float3 position) {
 float3 PolyteSkinDirection(PolyteSkinMatrix blend, float3 direction) {
     return normalize(float3(dot(direction, blend.column0.xyz), dot(direction, blend.column1.xyz),
                             dot(direction, blend.column2.xyz)));
-}
-
-// 정점의 local 위치(cm)다. bones는 PolyteSkinPose의 값이다.
-float3 LoadPolytePosedPosition(ByteAddressBuffer pages, Buffer<float4> skin, PolyteCluster cluster, uint vertexIndex,
-                               uint bones) {
-    precise float3 position = LoadPolytePosition(pages, cluster, vertexIndex);
-    if (bones != 0u) {
-        position = PolyteSkinPosition(LoadPolyteSkinMatrix(pages, skin, cluster, vertexIndex, bones), position);
-    }
-
-    return position;
 }
 
 // 상자를 본마다 옮겨 합치는 동안의 값이다.

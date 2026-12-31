@@ -12,7 +12,7 @@ namespace rocks::font_import {
 
 // 파일 때문에 실패한 까닭이다. code가 None이면 파일과 상관없는 실패다(할당, 검사 함수 없음).
 struct FontFileProblem {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     // 열리지 않은 하위 face의 번호다.
     uint64 detail = 0;
 };

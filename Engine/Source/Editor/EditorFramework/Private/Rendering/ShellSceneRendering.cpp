@@ -31,8 +31,9 @@ constexpr SlotHandle ShellTestViewSlot{0, 1};
 constexpr float ShellTestFogDensity = 2.0e-3f;
 
 // 프레임에 실을 일이 있는가다: 장면 제거, view가 있는 packet, 바뀜이 있는 packet(37.13절 4), 지형
-// grass map(Renderer 55.7절)이나 render target 그리기(RenderTargetTexture 7.4절) 요청이 있는
-// packet(view가 없어도 그린다), 가상 텍스처의 미리 부르기가 있는 packet(한 번만 싣는다).
+// grass map(Renderer 55.7절)이나 표면 물리 재질(MaterialSystem 21.6절)이나 render target
+// 그리기(RenderTargetTexture 7.4절) 요청이 있는 packet(view가 없어도 그린다), 가상 텍스처의 미리
+// 부르기가 있는 packet(한 번만 싣는다).
 bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
                       Span<const render::RenderSceneId> removed) noexcept {
     if (!removed.IsEmpty()) {
@@ -41,8 +42,8 @@ bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
 
     for (const render::RendererFramePacket& packet : packets) {
         if (!packet.views.IsEmpty() || !packet.terrainGrassMaps.IsEmpty() ||
-            !packet.targetDraws.requests.IsEmpty() || render::HasSceneChanges(packet.changes) ||
-            render::HasSceneRequests(packet.changes)) {
+            !packet.surfaceMaterialTraces.IsEmpty() || !packet.targetDraws.requests.IsEmpty() ||
+            render::HasSceneChanges(packet.changes) || render::HasSceneRequests(packet.changes)) {
             return true;
         }
     }
@@ -991,7 +992,18 @@ uint32 ShellSceneRendering::SettlingTextures() const noexcept {
 }
 
 bool ShellSceneRendering::AreTexturesSettled() const noexcept {
-    return connection_ == nullptr || textures_->Streamer().IsSettled();
+    if (connection_ == nullptr) {
+        return true;
+    }
+
+    // 아이콘은 스트리밍하지 않으므로 streamer가 모른다. 쉬면 다 올라온 뒤 다시 그리지 못한다.
+    for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
+        if (connection_->WorldAt(index).IsWaitingForVisualizerTextures()) {
+            return false;
+        }
+    }
+
+    return textures_->Streamer().IsSettled();
 }
 
 uint64 ShellSceneRendering::PendingContentCount() const noexcept {

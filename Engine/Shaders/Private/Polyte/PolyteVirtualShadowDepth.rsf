@@ -1,0 +1,102 @@
+// Polyte의 고정 기능 칸과 voxel 칸을 가상 그림자의 풀에 그린다(엔진 셰이더 타입 PolyteVirtualShadowVertex·Pixel,
+// PolyteVirtualShadowVoxelVertex·Pixel — Docs/Design/VirtualShadows 5.4절). 대상 없는 512 × 512 pass이고 instance 하나가 창
+// 하나다. 목록의 뜻은 PolyteListCorner.rsh·PolyteListBrick.rsh와 같다.
+//
+// root 상수 PolyteListDraw의 polyteListDrawControl.w가 창이 시작하는 word다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteVirtualShadowParameters.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Polyte/PolyteListBrick.rsh"
+#include "/Engine/Private/Polyte/PolyteListCorner.rsh"
+#include "/Engine/Private/Polyte/PolyteVirtualShadow.rsh"
+
+VirtualShadowTarget LoadPolyteListTarget(uint instanceId) {
+    return LoadPolyteShadowTarget(PolyteListVisible(instanceId), PolyteListDraw.polyteListDrawControl.w);
+}
+
+// ---- 삼각형 ----
+
+struct PolyteVirtualShadowVaryings {
+    precise float4 position : SV_Position;
+    nointerpolation uint2 target : TEXCOORD0;
+};
+
+PolyteVirtualShadowVaryings PolyteVirtualShadowVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const PolyteListCorner corner = LoadPolyteListCorner(vertexId, instanceId);
+    PolyteVirtualShadowVaryings varyings = (PolyteVirtualShadowVaryings)0;
+    varyings.position = PolyteListNoPosition();
+    if (corner.visible) {
+        const VirtualShadowTarget target = LoadPolyteListTarget(instanceId);
+        varyings.position = VirtualShadowTargetClip(target, corner.translatedWorldPosition);
+        varyings.target = PackPolyteShadowTarget(target, corner.side);
+    }
+
+    return varyings;
+}
+
+void PolyteVirtualShadowPixel(PolyteVirtualShadowVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
+    if (!PolyteIsCulledSide(PolyteShadowTargetSide(varyings.target), isFrontFace)) {
+        WritePolyteShadowDepth(varyings.target, varyings.position.xy, varyings.position.z);
+    }
+}
+
+// ---- voxel ----
+
+struct PolyteVirtualShadowVoxelVaryings {
+    float4 position : SV_Position;
+    PolyteListBrickVaryings list;
+    nointerpolation uint2 target : TEXCOORD7;
+    // 직교인가(1)와, 직교면 view 깊이 1 cm마다의 device Z, 원근이면 가까운 면의 거리다.
+    nointerpolation float2 projection : TEXCOORD8;
+};
+
+PolyteBrickProjection PolyteVirtualShadowProjection(float2 packed) {
+    PolyteBrickProjection projection;
+    projection.isOrthographic = packed.x != 0.0;
+    projection.nearClip = !projection.isOrthographic;
+    projection.nearPlane = packed.y;
+    // 원근의 clip.z는 늘 가까운 면의 거리다.
+    projection.depthTerms = projection.isOrthographic ? float2(packed.y, 0.0) : float2(0.0, packed.y);
+    return projection;
+}
+
+PolyteVirtualShadowVoxelVaryings PolyteVirtualShadowVoxelVertex(uint vertexId : SV_VertexID,
+                                                                uint instanceId : SV_InstanceID) {
+    const VirtualShadowTarget target = LoadPolyteListTarget(instanceId);
+    const uint base = target.window.map * VirtualShadowMapWords * 4u;
+    PolyteListBrickView view;
+    view.toClip = float4x4(asfloat(virtualShadowMaps.Load4(base)), asfloat(virtualShadowMaps.Load4(base + 16u)),
+                           asfloat(virtualShadowMaps.Load4(base + 32u)), asfloat(virtualShadowMaps.Load4(base + 48u)));
+    view.cameraHigh = cameraPositionHigh;
+    view.cameraLow = cameraPositionLow + asfloat(virtualShadowMaps.Load3(base + VirtualShadowMapOrigin * 4u));
+    // 직교의 깊이는 가까울수록 크므로 view 깊이로는 줄어든다.
+    const float depthScale = length(float3(view.toClip[0].z, view.toClip[1].z, view.toClip[2].z));
+    PolyteVirtualShadowVoxelVaryings varyings = (PolyteVirtualShadowVoxelVaryings)0;
+    varyings.projection = target.isOrthographic ? float2(1.0, -depthScale) : float2(0.0, view.toClip[3].z);
+    view.projection = PolyteVirtualShadowProjection(varyings.projection);
+    view.pixel = 2.0 / float(VirtualShadowMapTexels >> target.window.mip).xx;
+    const PolyteListBrick brick = LoadPolyteListBrickAt(PolyteListVisible(instanceId), vertexId, view);
+    varyings.position = PolyteListNoPosition();
+    varyings.list = brick.varyings;
+    varyings.target = PackPolyteShadowTarget(target, PolyteCullNone);
+    const float depth = PolyteBrickDeviceDepth(brick.frame, view.projection, brick.nearest);
+    if (brick.visible && depth > 0.0) {
+        varyings.position = VirtualShadowWindowClip(target.window, float4(brick.varyings.ndc, depth, 1.0));
+    }
+
+    return varyings;
+}
+
+void PolyteVirtualShadowVoxelPixel(PolyteVirtualShadowVoxelVaryings varyings) {
+    const PolyteBrickProjection projection = PolyteVirtualShadowProjection(varyings.projection);
+    // 가림의 잡음은 맵의 texel을 따른다. 창을 나누는 자리가 달라져도 같은 칸이 남는다.
+    const VirtualShadowWindow window = DecodePolyteWindow(varyings.target);
+    const float2 texel = floor(varyings.position.xy) + float2(window.page * VirtualShadowPageTexels);
+    const PolyteBrickHit hit = TracePolyteListBrick(varyings.list, projection, texel);
+    const float depth =
+        PolyteBrickDeviceDepth(UnpackPolyteBrickFrame(varyings.list.brick), projection, hit.depth);
+    if (hit.found && depth > 0.0) {
+        WritePolyteShadowDepth(varyings.target, varyings.position.xy, depth);
+    }
+}

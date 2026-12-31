@@ -104,6 +104,9 @@
     "AssetKind.PhysicalMaterialMask": {
       "source": "Physical Material Mask"
     },
+    "AssetKind.PhysicsAsset": {
+      "source": "Physics Asset"
+    },
     "AssetKind.PrefabAsset": {
       "source": "Prefab"
     },
@@ -883,6 +886,21 @@
     },
     "Shell.MessageLog.Warnings": {
       "source": "Warnings"
+    },
+    "Shell.MissingPlugins.Disabled": {
+      "source": "{Asset} needs the {Plugin} plugin, which this project turns off. Turn it on in {ProjectFile} and restart the editor."
+    },
+    "Shell.MissingPlugins.NotInBuild": {
+      "source": "{Asset} needs the {Plugin} plugin, which is not part of this editor build."
+    },
+    "Shell.MissingPlugins.NotStarted": {
+      "source": "{Asset} needs {Type} from the {Plugin} plugin, which did not start. See the log."
+    },
+    "Shell.MissingPlugins.ReadOnly": {
+      "source": "Its objects were left out and the level is open read-only, so nothing is lost."
+    },
+    "Shell.MissingPlugins.Retired": {
+      "source": "{Asset} uses {Type}, which the {Plugin} plugin no longer has."
     },
     "Shell.MissingReferences.CancelToolTip": {
       "source": "Do not save these assets, so the references stay in their files"

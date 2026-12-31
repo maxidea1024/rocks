@@ -16,8 +16,8 @@ namespace rocks::mesh_cook {
 
 struct CookedPolyte {
     explicit CookedPolyte(Allocator& allocator) noexcept
-        : shape(allocator), pageBytes(allocator), tables(allocator), pageWords(allocator),
-          fallback(allocator), fallbackBytes(allocator) {
+        : unmergedParts(allocator), shape(allocator), pageBytes(allocator), tables(allocator),
+          pageWords(allocator), fallback(allocator), fallbackBytes(allocator) {
     }
 
     PolyteCookIssue issue = PolyteCookIssue::None;
@@ -25,6 +25,12 @@ struct CookedPolyte {
     // 민 메시인지와 그 bounds다(MeshPolyteBuild의 같은 이름).
     bool displaced = false;
     bool displacementTruncated = false;
+    // 조립 메시의 경고다(MeshPolyteBuild의 같은 이름).
+    bool keptSmallParts = false;
+    uint32 limitedFallbackTriangles = 0;
+    // 대체 메시가 비어 원본을 쓴다(MeshPolyteBuild의 같은 이름).
+    bool lostFallback = false;
+    Array<MeshUnmergedPart> unmergedParts;
     Box<double> displacedBox{};
     double displacedRadius = 0.0;
     // 수만 채운다. bulk 참조는 StoreStaticMeshPolyte가 만든다.

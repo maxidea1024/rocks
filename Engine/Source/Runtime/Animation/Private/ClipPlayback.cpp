@@ -1,6 +1,7 @@
 #include "AnimationInternal.h"
 
 #include <Animation/ClipAttributes.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>
 

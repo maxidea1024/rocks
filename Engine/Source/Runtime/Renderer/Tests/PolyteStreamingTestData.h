@@ -9,6 +9,7 @@
 #include <Renderer/PolytePageStreaming.h>
 #include <TestSupport/Test.h>
 
+#include "../../../Developer/PolyteBuild/Tests/PolyteAssemblyTestData.h"
 #include "../../../Developer/PolyteBuild/Tests/PolyteTestMeshes.h"
 
 // Polyte 스트리밍 시험이 쓰는 메시, 소스, GPU 표의 사본이다(Docs/Design/Polyte 7.2절).
@@ -26,6 +27,11 @@ struct StreamedMesh {
     // sectionCount는 만든 메시의 섹션 수다. skin이 있으면 본이 움직이는 메시다.
     void Build(const polyte_test::TestMesh& mesh, uint32 sectionCount, uint32 rootPageCount = 1,
                const polyte_test::TestSkin* skin = nullptr);
+
+    // 부품을 여러 번 놓은 조립 메시다.
+    void Build(const polyte_test::TestTree& tree, uint32 sectionCount, uint32 rootPageCount = 1);
+
+    void Build(const PolyteDag& dag, uint32 sectionCount, uint32 rootPageCount);
 
     render::RenderMeshPolyteDesc Desc(render::RenderStreamSource* source) const noexcept;
 
@@ -46,7 +52,7 @@ struct StreamedMesh {
     uint32 sections = 1;
     // 대체 메시의 오차(cm)다.
     float fallbackError = 0.0f;
-    // 가장 자세한 cluster의 삼각형 수다(원본에서 퇴화한 삼각형을 뺀 수).
+    // 가장 자세한 cluster의 삼각형 수다(원본에서 퇴화한 삼각형을 뺀 수). 부품은 한 번만 센다.
     uint32 finestTriangles = 0;
 };
 
@@ -90,7 +96,8 @@ private:
 // 렌더러가 올리는 대로 따라가는 GPU 자원의 사본이다. 바뀐 구간만 옮기므로 구간이 빠지면 틀린다.
 struct GpuMirror {
     explicit GpuMirror(Allocator& allocator) noexcept
-        : pages(allocator), hierarchy(allocator), leaves(allocator), rows(allocator) {
+        : pages(allocator), hierarchy(allocator), leaves(allocator), rows(allocator),
+          attachments(allocator) {
     }
 
     // 갱신 결과를 옮기고 MarkUploaded를 부른다. all이면 표를 통째로 옮긴다(새 버퍼).
@@ -100,6 +107,22 @@ struct GpuMirror {
     Array<uint32> hierarchy;
     Array<uint32> leaves;
     Array<shader::ShaderUint4> rows;
+    Array<shader::ShaderFloat4> attachments;
+};
+
+// 자리마다 mesh의 어느 page가 올라와 있는지 내용으로 찾는다.
+class MirrorPages {
+public:
+    MirrorPages(const GpuMirror& gpu, const StreamedMesh& mesh);
+
+    // unit에서 시작하는 page의 번호다. mesh의 것이 아니면 시험이 실패한다.
+    uint32 PageOf(uint32 unit);
+
+private:
+    const GpuMirror& gpu_;
+    const StreamedMesh& mesh_;
+    // 자리마다 page 번호 + 1이다. 아직 찾지 않았으면 0이다.
+    Array<uint32> known_;
 };
 
 // 자리 place에 있는 cluster의 삼각형을 corners에 더한다(삼각형마다 셋).
@@ -108,11 +131,19 @@ void AppendClusterCorners(const GpuMirror& gpu, uint32 place, uint32 sectionCoun
 
 // GPU 표만 보고 고른 절단면이다.
 struct MirrorCut {
-    explicit MirrorCut(Allocator& allocator) noexcept : corners(allocator) {
+    explicit MirrorCut(Allocator& allocator) noexcept : corners(allocator), drawn(allocator) {
     }
 
-    // 삼각형마다 셋이다.
+    // 고른 cluster 하나다. attachment는 표의 번호이고, 붙임에 속하지 않으면 PolyteNoAttachment다.
+    struct Drawn {
+        uint32 unit = 0;
+        uint32 cluster = 0;
+        uint32 attachment = PolyteNoAttachment;
+    };
+
+    // 삼각형마다 셋이다. 붙임의 것은 부품 공간 그대로다.
     Array<Vec3> corners;
+    Array<Drawn> drawn;
     uint32 clusters = 0;
     float worstError = 0.0f;
 };
@@ -122,11 +153,18 @@ struct MirrorCut {
 void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint32 sectionCount,
                      MirrorCut& out);
 
+// 조립 메시의 것이다. 붙임 표는 mesh의 것을 읽는다.
+void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, const StreamedMesh& mesh,
+                     MirrorCut& out);
+
 // 이음매 없이 닫힌 구를 만든다.
 void BuildSphere(StreamedMesh& out, uint32 rings, uint32 rootPageCount = 1);
 
 // 어떤 오차로 골라도 닫혀 있는지 보고, 가장 고운 절단면의 삼각형 수를 준다.
 uint32 CheckClosed(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh);
+
+// 어떤 오차로 골라도 조립 메시를 빈틈없이 한 번씩 덮는지 보고, 가장 고운 절단면의 삼각형 수를 준다.
+uint32 CheckCovered(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh);
 
 // 이웃이 없는 모서리 수다. 위치가 bit까지 같아야 같은 점이다.
 uint32 CountOpenEdges(const Array<Vec3>& corners);

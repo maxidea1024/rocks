@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Json.h>
 #include <TestSupport/NFailAllocator.h>

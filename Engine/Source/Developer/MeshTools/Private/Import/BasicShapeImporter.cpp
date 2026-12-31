@@ -1,5 +1,6 @@
 #include <MeshTools/Import/BasicShapeImporter.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/Json.h>

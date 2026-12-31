@@ -77,6 +77,7 @@
 - **history export·import.** `ViewHistory` 소유자(`DeviceResourceOwner`)가 history 텍스처를 가진다(Renderer 5.1절).
   - 이번 프레임은 이전 history를 `ImportTexture`(처음 상태 SRV)로 읽고, 새 history를 그래프 텍스처로 만들어 `ExportTexture`한다. 같은 텍스처를 한 프레임에 읽고 쓰지 않는다(이중 버퍼, UE TAA와 같다).
   - export는 그래프 실행이 성공했을 때만 소유자에게 넘어간다. 검증 실패로 그래프를 버리면(8절) export가 없고, `ViewHistory`는 그 history를 무효로 표시해 다음 프레임에 reset한다. 이전 프레임의 history를 한 번 더 쓰지 않는다(시간 순서가 어긋난 history를 쓰지 않는다).
+  - **들이기 전에 묻는다(개정 126).** 실패한 그래프가 내보낸 handle은 `Failed`다. 들이지 못한 `ImportTexture`·`ImportBuffer`는 그 그래프 전체를 실패시키므로, 소유자가 묻지 않고 들이면 한 번의 실패가 뒤의 모든 프레임으로 번진다. 없으면 새로 만들어 이어 갈 수 있는 자원은 들이기 전에 `RenderGraph::CanImport`(또는 handle 표의 상태)로 묻고, 없으면 옛 handle을 놓고 이력 없이 시작한다. import의 오류를 받은 뒤 이력을 버리는 것은 늦다.
   - **풀 반납(결정 R15).** history 텍스처는 풀 자원이다. 새 history export가 성공하면 소유자는 이전 history를 `Retire`하고, 그 자원은 마지막 사용 fence 뒤 `GraphResourcePool`로 돌아가 같은 desc의 다음 할당이 다시 쓴다(7.4절). 그래서 매 프레임 history를 만들고 놓아도 정상 상태에서는 장치 생성·해제 없이 2–3장이 돈다. UE도 같은 구조다(위 표 "history 수명"). import lease가 있으므로 GPU가 읽는 동안 반납되지 않는다.
   - history가 없는 프레임(첫 프레임·cut·크기 변경, Renderer 5.1절)은 import하지 않고, history 없음 퍼뮤테이션이나 내장 자원을 명시적으로 묶는다(7.4절 "조용히 대체하지 않는다").
 - **mip view 그래프 자원.** `GraphTextureView`는 (텍스처, mip 범위, slice 범위, SRV·UAV)다. 상태 추적과 상충 검사는 subresource 단위이므로 한 Compute pass가 mip k의 SRV와 mip k+1…k+n의 UAV를 함께 가질 수 있다(HZB). 범위가 겹치면 한 pass 안 상충 접근이다. 장치 view는 GX2의 텍스처 view(mip·slice 범위)로 낮춘다. 버퍼도 같은 방식의 `GraphBufferView`(버퍼, 형식·범위, SRV·UAV)를 둔다(개정 36, 4.4절 "GX3·GX4 compute 연결 설계" (3)).

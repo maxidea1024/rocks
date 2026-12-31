@@ -3,6 +3,7 @@
 #include <AssetCooker/CookTargets.h>
 #include <AssetCooker/CookConfig.h>
 #include <AssetNugget/NuggetCache.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>

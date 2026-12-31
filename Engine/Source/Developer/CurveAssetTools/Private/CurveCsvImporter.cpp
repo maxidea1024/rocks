@@ -1,5 +1,6 @@
 #include "CurveImportSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Assert.h>
 #include <Core/Text/Csv.h>
 #include <CurveAssetTools/CurveCsvImporter.h>

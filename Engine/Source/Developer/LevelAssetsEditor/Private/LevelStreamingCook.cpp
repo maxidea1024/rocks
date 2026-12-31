@@ -1,5 +1,6 @@
 #include "LevelStreamingCook.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingCellRecord.generated.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>

@@ -1,5 +1,7 @@
 #include "AssetLoaderInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // AssetLoader 공개 API와 이름 함수다(Docs/Design/AssetSystem 11.6절).
 namespace rocks {
 

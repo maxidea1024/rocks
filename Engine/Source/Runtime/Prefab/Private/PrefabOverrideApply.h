@@ -338,7 +338,7 @@ private:
     FieldCodecHooks* requiredHooks_ = nullptr;
     Array<PrefabOverrideIssue>* sink_ = nullptr;
     Array<PrefabOverrideIssue> local_;
-    AssetDiagnosticCode failure_ = AssetDiagnosticCode::None;
+    AssetDiagnosticCode failure_{};
     // 참조 풀기가 쓰는 지금 항목과 노드 handle이다. pending_은 지금 값 항목이 사라진 노드를
     // 가리킨 참조 주소다(항목이 적용되면 진단으로 확정한다).
     EntryRef current_;

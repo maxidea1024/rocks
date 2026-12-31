@@ -44,6 +44,12 @@ enum class GraphicsSelfTestScope : rocks::uint8 {
 // 대조·생성 실패 probe는 건너뛴다. 모르는 이름이면 false이고 고른 장치는 그대로다.
 bool SelectGraphicsSelfTestDevice(rocks::StringView token) noexcept;
 
+// 창을 여는 검사가 이 backend로 돌아도 되는가다(엔진 호스트 검사의 자식 실행, Renderer 22.11절).
+// graphics는 `--graphics=<이름>`의 이름(d3d12, d3d12-warp, d3d11, vulkan, opengl, metal)이다.
+// 장치를 고르지 않았으면 늘 참이고, 골랐으면 그 장치의 이름만 참이다. 창이 없는 장치(d3d11-warp,
+// vulkan-software, opengl-es-on-gl-core)를 고르면 모두 거짓이다.
+bool SelfTestRunsScreenGraphics(rocks::StringView graphics) noexcept;
+
 int RunGraphicsSelfTest(rocks::Allocator& allocator, rocks::ModuleLoader& modules,
                         bool gpuValidation,
                         GraphicsSelfTestScope scope = GraphicsSelfTestScope::All) noexcept;

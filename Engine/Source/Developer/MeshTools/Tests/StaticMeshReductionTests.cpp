@@ -1,5 +1,6 @@
 // 정적 메시 LOD 축소 시험이다(Docs/Design/MeshAnimationAssets 5.7.1절): 삼각형·정점 목표, 최소 수,
 // 섹션과 머티리얼 경계, 속성(법선·tangent·UV·색), 위치 합치기, 줄이지 않는 설정, 결정성, 오류.
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -83,6 +84,48 @@ bool MakeGrid(uint32 cells, uint32 sections, float wave, float tiling,
     }
 
     return out.texCoords.TryAppend(second.View()).IsOk();
+}
+
+// 정점이 경도 이음매와 극점에서 나뉜 구다(UV가 끊기는 곳 — DCC 도구가 내보내는 모양).
+bool MakeSphere(uint32 rings, uint32 segments, float radius, StaticMeshBuildResult& out) noexcept {
+    out.texCoordChannels = 1;
+    for (uint32 ring = 0; ring <= rings; ++ring) {
+        const float v = static_cast<float>(ring) / static_cast<float>(rings);
+        const float polar = v * math::Pi<float>;
+        for (uint32 segment = 0; segment <= segments; ++segment) {
+            const float u = static_cast<float>(segment) / static_cast<float>(segments);
+            // 한 바퀴 돈 이음매와 아래 극점의 위치는 계산 오차만큼 어긋난다(도구가 만든 메시에
+            // 흔하다).
+            const float azimuth = u * 2.0f * math::Pi<float>;
+            const Vec3 around(math::Cos(azimuth), math::Sin(azimuth), 0.0f);
+            const float across = math::Sin(polar);
+            const Vec3 normal(around.x * across, around.y * across, math::Cos(polar));
+            if (!out.positions.TryPushBack(normal * radius) || !out.normals.TryPushBack(normal) ||
+                !out.tangents.TryPushBack(Vec3(-around.y, around.x, 0.0f)) ||
+                !out.binormalSigns.TryPushBack(1.0f) || !out.texCoords.TryPushBack(Vec2(u, v))) {
+                return false;
+            }
+        }
+    }
+
+    const uint32 side = segments + 1;
+    for (uint32 ring = 0; ring < rings; ++ring) {
+        for (uint32 segment = 0; segment < segments; ++segment) {
+            const uint32 a = ring * side + segment;
+            const uint32 b = a + side;
+            const uint32 lower[] = {a, b, b + 1};
+            const uint32 upper[] = {a, b + 1, a + 1};
+            if ((ring + 1 != rings && !out.indices.TryAppend(Span<const uint32>(lower, 3))) ||
+                (ring != 0 && !out.indices.TryAppend(Span<const uint32>(upper, 3)))) {
+                return false;
+            }
+        }
+    }
+
+    MeshBuildSection range;
+    range.triangleCount = static_cast<uint32>(out.indices.Size() / 3);
+    range.maxVertex = out.VertexCount() - 1;
+    return out.sections.TryPushBack(range).IsOk();
 }
 
 uint32 Triangles(const StaticMeshBuildResult& mesh) noexcept {
@@ -175,6 +218,30 @@ TEST(StaticMeshReduction_TriangleTargets) {
     REQUIRE(ReduceStaticMeshLod(base, settings, least));
     CHECK(Triangles(least) <= StaticMeshReductionMinTriangles && Triangles(least) >= 60);
     CHECK(IsConsistent(least));
+}
+
+// 이음매와 아래 극점의 위치가 아주 조금 어긋난 구다. 떨어진 것으로 보면 극점 둘레가 열린 경계가
+// 되어 120개쯤에서 막히고, 그보다 적게 바라면 기준 사본(가장 무거운 LOD)이 되었다. 붙은 것으로 보면
+// 목표까지 고르게 줄어든다.
+TEST(StaticMeshReduction_NearlyClosedSeamsReachTheTarget) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult base(allocator);
+    REQUIRE(MakeSphere(48, 96, 50.0f, base));
+    REQUIRE(Triangles(base) == 9024);
+    const Vec3& seam = base.positions[static_cast<usize>(24) * 97];
+    const Vec3& turned = base.positions[static_cast<usize>(24) * 97 + 96];
+    REQUIRE(seam.y != turned.y && math::Abs(seam.y - turned.y) < MeshPointsSameThreshold);
+    MeshReductionSettings settings;
+    for (const float percent : {0.08f, 0.02f, 0.012f, 0.008f, 0.0f}) {
+        settings.percentTriangles = percent;
+        StaticMeshBuildResult reduced(allocator);
+        REQUIRE(ReduceStaticMeshLod(base, settings, reduced));
+        const uint32 target = math::Max(static_cast<uint32>(math::Ceil(9024.0f * percent)),
+                                        StaticMeshReductionMinTriangles);
+        CHECK(Triangles(reduced) <= target && Triangles(reduced) + 8 >= target);
+        CHECK(reduced.maxDeviation > 0.0f && reduced.maxDeviation < 10.0f);
+        CHECK(IsConsistent(reduced));
+    }
 }
 
 TEST(StaticMeshReduction_VertexTargets) {

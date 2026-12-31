@@ -40,6 +40,7 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/Crypto/Private/SegmentStreamInternal.h",
         "Core/Source/Runtime/Launch/Private/AutoLoadChoice.h",
         "Core/Source/Runtime/Launch/Private/BuildIdentity.h",
+        "Core/Source/Runtime/Launch/Private/PluginExclusion.h",
         "Core/Source/Runtime/Launch/Private/TerminationRequest.h",
         "Core/Source/Runtime/ModuleLoader/Private/ModuleManifest.h",
         "Core/Source/Runtime/PlatformBase/Private/Common/CrashReportingInternal.h",
@@ -250,6 +251,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetPlanner.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetSettings.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetTrace.h",
+        // 시험이 RenderTrace의 CVar를 직접 등록한다(MaterialSystem 21.11절 — EngineModular 링크).
+        "Engine/Plugins/Runtime/RenderTrace/Source/RenderTrace/Private/RenderTraceSettings.h",
         // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeRigGraphHash.h",
         // 시험이 Control Rig 노드의 CVar를 등록하고 디버그 기록과 표시를 직접 돌린다(ControlRig 11.7절 — EngineModular 링크).
@@ -437,6 +440,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EnginePlume/Private/SkeletalMeshPortRuntime.h",
         // 시험이 CollisionQuery 실행 객체를 실패하는 할당자로 직접 만들고 앞 tick·뒤 tick·프레임 끝을 부른다(Plume PU8g5b — 9.22.8절, 위와 같은 까닭).
         "Engine/Source/Runtime/EnginePlume/Private/CollisionQueryPortRuntime.h",
+        // 시험이 MousePosition 실행 객체와 서술을 직접 쓴다(Plume PU8h2 — 9.23.7절, 위와 같은 까닭).
+        "Engine/Plugins/Samples/PlumeMousePositionSample/Source/PlumeMousePositionSample/Private/MousePositionPortDesc.h",
+        "Engine/Plugins/Samples/PlumeMousePositionSample/Source/PlumeMousePositionSample/Private/MousePositionPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",

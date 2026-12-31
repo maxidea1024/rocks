@@ -55,6 +55,7 @@
 | MXR16 | 렌더(49장) | 인스턴스마다 섹션 숨김과 외곽선에서 빼기(13.3절 — MXR2의 섹션 숨기기를 대신한다). 물리 세션이 구현(MX5r — 개정 49) | MX5b·MX6 |
 | MXR17 | 엔진 런타임(30장 — 렌더 세션에 알림) | 정적 메시의 고정 LOD 그리기(13.3절): 렌더 메시 키와 캐시가 `forcedLodModel`을 따른다. 물리 세션이 구현 | MX5a |
 | MXR18 | Rocks Strata 29장·31장 | 필드 경로 행이 `InstancedStruct` 안을 지남(29장 ST6d9), 설정 절 하나를 다른 화면에서 고치는 `EditSection`(31장 세부 17). 물리 세션이 개정·구현하고 Strata에 알림. MX5d |
+| MXR20 | Strata(에셋 편집기 창 틀) | 툴바 오른쪽 끝의 칸 `AssetEditorContent::toolBarEnd`(UE `AddToolbarWidget` — 20.5절). 물리 세션이 구현하고 Strata가 확인한다 | MX9i2 |
 
 ### 4.4 시험
 

@@ -2,7 +2,7 @@ using Rocks.Build;
 using Rocks.Tooling.Common;
 
 /// <summary>
-/// action의 시간 제한(Docs/Design/UnityBuildPch.ko.md 13.1절)을 확인한다: 링크만 길고, 시간 초과는 action 종류·출력·제한 시간이 든
+/// action의 시간 제한(Docs/Design/UnityBuildPch.ko.md 13.1절)을 확인한다: 링크만 길고 CPU 시간의 합을 보지 않으며, 시간 초과는 action 종류·출력·까닭이 든
 /// 실패이며, 실패한 실행은 출력과 기록을 남기지 않는다. 실제로 기다리지 않고 실행기에 넘어온 제한과 던진 예외로 본다.
 /// </summary>
 internal static class ActionTimeLimitTests
@@ -27,12 +27,12 @@ internal static class ActionTimeLimitTests
         NativeAction Action(string kind) => new("time-limit-" + kind, "Fixture", kind, "fake",
             ["{OUTPUT0}"], [Path.Combine(outputRoot, kind + ".out")], [input], [], [], [], []);
 
-        async Task<TimeSpan?> LimitOf(string kind)
+        async Task<ProcessTimeLimit?> LimitOf(string kind)
         {
-            TimeSpan? limit = null;
+            ProcessTimeLimit? limit = null;
             var executed = await Executor.RunAsync(request, Action(kind), outputRoot, "fixture", store, CancellationToken.None, (spec, _) =>
             {
-                limit = spec.Timeout;
+                limit = spec.TimeLimit;
                 File.WriteAllText(spec.Arguments[0], "output");
                 return Task.FromResult(new ProcessResult(0, "", ""));
             });
@@ -40,13 +40,14 @@ internal static class ActionTimeLimitTests
             return limit;
         }
 
-        Check(await LimitOf("Link") == TimeSpan.FromMinutes(20), "A link action must get the 20-minute limit.");
+        Check(await LimitOf("Link") is { Cpu: null } link && link.Base == TimeSpan.FromMinutes(20) && link.Maximum == TimeSpan.FromMinutes(60),
+            "A link action must get the 20-minute limit without a CPU limit.");
         foreach (string kind in OtherKinds)
         {
-            Check(await LimitOf(kind) == TimeSpan.FromMinutes(5), $"A {kind} action must keep the 5-minute limit.");
+            Check(await LimitOf(kind) is { } limit && limit.Base == TimeSpan.FromMinutes(5) && limit.Cpu == limit.Base && limit.Maximum == TimeSpan.FromMinutes(30), $"A {kind} action must keep the 5-minute limit.");
         }
 
-        foreach ((string kind, string limit) in new[] { ("Link", "20-minute"), ("Compile", "5-minute") })
+        foreach (string kind in new[] { "Link", "Compile" })
         {
             NativeAction action = Action(kind);
             // 위에서 성공한 실행의 key다. 입력을 바꿔 다시 실행하게 하고, 시간 초과 뒤 입력을 되돌려 그 기록이 지워졌는지 본다.
@@ -62,8 +63,8 @@ internal static class ActionTimeLimitTests
             });
             File.WriteAllText(input, "input");
             Check(!expired.Succeeded && expired.Executed && expired.StdErr.Contains($"{kind} action for {action.Outputs[0]}", StringComparison.Ordinal) &&
-                expired.StdErr.Contains(limit, StringComparison.Ordinal) && expired.StdErr.Contains("deadline expired: fake", StringComparison.Ordinal),
-                "A timeout must fail the action and name its kind, output and limit: " + expired.StdErr);
+                expired.StdErr.Contains("deadline expired: fake", StringComparison.Ordinal),
+                "A timeout must fail the action and name its kind, output and reason: " + expired.StdErr);
             Check(File.ReadAllText(action.Outputs[0]) == "output" && !store.IsCurrent(action, key),
                 "A timed out action must keep the previous output and drop its cache entry.");
             Check(staged.Length != 0 && !Directory.Exists(Path.GetDirectoryName(staged)),

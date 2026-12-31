@@ -4,6 +4,7 @@
 #include <Animation/Blend/AnimationBlendValidation.h>
 #include <Animation/ClipSource.h>
 #include <Animation/Skeleton.generated.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Optional.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/PlatformMath.h>

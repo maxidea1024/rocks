@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Prefab/PrefabInstance.h>
 #include <World/SceneComponent.h>
 

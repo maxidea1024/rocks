@@ -332,7 +332,7 @@ struct PackageUnresolvedImport {
     // MissingDependency(대상 패키지·대표 에셋·객체 없음, outer import 미해결) 또는
     // TypeMismatch(대표 에셋이 Hard 의존 expectedType의 파생이 아님·객체가 import 선언 타입의
     // 파생이 아님).
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
 };
 

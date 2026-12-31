@@ -217,18 +217,29 @@ public:
             return Result<Span<const uint8>>::Failure(spent.Error());
         }
 
-        // 부분 Record는 옵션 override가 없다 — 타입이 등록한 마이그레이션만 쓴다.
-        const RecordMigration own = frame->structure.StructOps().migrate;
-        if (!own) {
-            return Result<Span<const uint8>>::Failure(ErrorCode::Unsupported);
-        }
-
-        auto migrated = own(allocator_, type, fromVersion, toVersion, record);
+        auto migrated = MigrateDetached(type, fromVersion, toVersion, record,
+                                        frame->structure.StructOps().migrate);
         if (!migrated) {
             return Result<Span<const uint8>>::Failure(migrated.Error());
         }
 
-        const usize bytes = migrated.Value().Size();
+        return KeepMigratedField(type, fromVersion, Move(migrated.Value()));
+    }
+
+    Result<Array<uint8>> MigrateDetached(TypeId type, uint32 fromVersion, uint32 toVersion,
+                                         Span<const uint8> record,
+                                         RecordMigration own) noexcept override {
+        // 부분 Record는 옵션 override가 없다 — 타입이 등록한 마이그레이션만 쓴다.
+        if (!own) {
+            return Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
+        }
+
+        return own(allocator_, type, fromVersion, toVersion, record);
+    }
+
+    Result<Span<const uint8>> KeepMigratedField(TypeId type, uint32 fromVersion,
+                                                Array<uint8>&& content) noexcept override {
+        const usize bytes = content.Size();
         if (bytes > budget_.limits.maxBytes ||
             bytes > budget_.limits.maxMigrationBytes - budget_.migrationBytes) {
             return Result<Span<const uint8>>::Failure(ErrorCode::CapacityExceeded);
@@ -243,13 +254,19 @@ public:
         StoredStructMigration stored(allocator_);
         stored.type = type;
         stored.from = fromVersion;
-        stored.bytes = Move(migrated.Value());
+        stored.bytes = Move(content);
         if (!kept.TryPushBack(Move(stored))) {
             return Result<Span<const uint8>>::Failure(ErrorCode::OutOfMemory);
         }
 
         budget_.migrationBytes += bytes;
         return Result<Span<const uint8>>::Success(kept[kept.Size() - 1].bytes.View());
+    }
+
+    Result<PackedDecodeSpace> OpenPackedSpace() noexcept override {
+        return Result<PackedDecodeSpace>::Success(MakePackedDecodeSpace(
+            allocator_, budget_.limits, budget_.limits.maxMigrationBytes - budget_.migrationBytes,
+            budget_.limits.maxTotalElements - budget_.elements));
     }
 
     Result<void> AddFields(usize count) noexcept override {
@@ -890,7 +907,7 @@ Result<UnitRecord> MakeUnitRecord(Allocator& allocator, const TypeLease& lease,
                 return Out::Failure(expected.Error());
             }
 
-            if (expected.Value() != wireType) {
+            if (!detail::FieldAcceptsWire(field, wireType, ReferenceWire)) {
                 return Out::Failure(ErrorCode::TypeMismatch);
             }
 

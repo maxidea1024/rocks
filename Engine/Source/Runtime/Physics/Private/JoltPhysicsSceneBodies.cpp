@@ -742,7 +742,8 @@ bool JoltPhysicsScene::WarnSimulatedCylinder(const BodySlot& slot) const noexcep
 
 bool JoltPhysicsScene::WarnSimulatedTriangleMesh(const BodySlot& slot) const noexcept {
     for (const ElementShape& element : slot.elementShapes) {
-        if (element.kind == BodyGeometryKind::TriangleMesh && element.simpleQuery) {
+        if (element.kind == BodyGeometryKind::TriangleMesh && element.simpleQuery &&
+            !slot.parts[element.part].detached) {
             Log::Warning(LogPhysics,
                          "Physics body #{Slot} simulates a triangle mesh element; triangle meshes "
                          "are meant for static or kinematic bodies and do not collide with other "

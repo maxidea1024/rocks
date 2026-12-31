@@ -1,5 +1,6 @@
 #include "VdbSources.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>

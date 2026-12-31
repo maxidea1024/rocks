@@ -349,9 +349,8 @@ struct CookScene {
         });
     }
 
-    Result<void> Cook(const StaticMeshCookProcessor& processor, CookOut& out,
-                      NuggetCache* nuggets = nullptr, bool verify = false,
-                      CookDependencyOpener* dependencies = nullptr) noexcept {
+    // 메시를 쿠킹하는 문맥이다. out과 opener보다 오래 쓰지 않는다.
+    CookContext MakeContext(CookOut& out, CookDependencyOpener* dependencies) noexcept {
         entry.id = asset;
         CookContext context;
         context.allocator = &allocator;
@@ -362,12 +361,19 @@ struct CookScene {
         context.profile = &profile;
         context.cookerVersion = 1;
         context.bulkSource = &sourceBulk;
-        context.nuggets = nuggets;
-        context.verifyNuggets = verify;
         context.sink = &out.sink;
         context.failure = &out.failure;
         context.warnings = &out.warnings;
         context.dependencies = dependencies;
+        return context;
+    }
+
+    Result<void> Cook(const StaticMeshCookProcessor& processor, CookOut& out,
+                      NuggetCache* nuggets = nullptr, bool verify = false,
+                      CookDependencyOpener* dependencies = nullptr) noexcept {
+        CookContext context = MakeContext(out, dependencies);
+        context.nuggets = nuggets;
+        context.verifyNuggets = verify;
         return processor.Cook(context);
     }
 

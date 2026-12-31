@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/Thread.h>
 #include <TestSupport/Test.h>
 
 // IME 기록 버퍼·적용 규칙 시험이다(Docs/Design/UiToolkit 19.2절): 표지 경계 순서, 연속 확정,
@@ -63,6 +64,10 @@ public:
     }
 
     void SetText(uint32 begin, uint32 length, Span<const char16_t> value) noexcept override {
+        if (onSetText) {
+            onSetText.Execute();
+        }
+
         Array<char16_t> next(allocator_);
         for (usize i = 0; i < begin; ++i) {
             (void)next.TryPushBack(text[i]);
@@ -120,6 +125,8 @@ public:
     uint32 begins = 0;
     uint32 ends = 0;
     uint32 edits = 0;
+    // 글자를 바꾸기 전에 부른다.
+    Delegate<void()> onSetText;
     // 확정을 받은 뒤 부른다(글자가 바뀌었다는 처리기).
     Delegate<void()> onEnd;
 
@@ -262,9 +269,19 @@ TEST(PlatformWindow_TextInputSessionDropsRecordsOfReleasedContexts) {
     CHECK(second.TextIs(u"\uD55C"));
 
     // IME를 허용하지 않는 문맥(비밀번호)은 기록하지 않는다 — 확정 문자는 Text 이벤트로 온다.
+    // 허용이 바뀐 것은 창이 알릴 때 다시 묻는다.
     second.allow = false;
+    CHECK(session.AcceptsInputMethod());
+    session.UpdateInputMethodAllowed();
     CHECK(!session.AcceptsInputMethod());
     CHECK(!session.Record(TextInputRecordKind::Commit, Units(u"x"), 0).serial);
+    CHECK(!session.RecordOverflow().serial);
+    second.allow = true;
+    session.UpdateInputMethodAllowed();
+    CHECK(session.AcceptsInputMethod());
+    CHECK(session.Deactivate(second) && !session.AcceptsInputMethod());
+    session.UpdateInputMethodAllowed();
+    CHECK(!session.AcceptsInputMethod());
 }
 
 // 끄며 확정한 글자의 처리기가 세션을 다시 켜면 그 문맥이 남는다.
@@ -284,6 +301,84 @@ TEST(PlatformWindow_TextInputSessionKeepsAContextActivatedByTheCommitHandler) {
     CHECK(second.TextIs(u"b") && first.TextIs(u"a"));
     CHECK(session.Deactivate(second));
     CHECK(session.Active() == nullptr);
+}
+
+// 처리기는 세션의 잠금 밖에서 돈다. 그 안에서 세션의 어느 함수를 불러도 멈추지 않고, 남은 기록은
+// 처리기가 끈 문맥에 먼저 들어간다.
+TEST(PlatformWindow_TextInputSessionCanBeCalledFromItsHandlers) {
+    SystemAllocator allocator;
+    FakeClient first(allocator);
+    FakeClient second(allocator);
+    TextInputSession session;
+    session.Activate(first);
+    (void)RecordOrZero(session, TextInputRecordKind::Commit, u"a");
+    const uint32 last = RecordOrZero(session, TextInputRecordKind::Commit, u"b");
+    first.onEnd = Delegate<void()>::CreateLambda([&]() noexcept {
+        first.onEnd.Unbind();
+        CHECK(session.Active() == &first && session.AcceptsInputMethod());
+        CHECK(session.PendingCount() == 1 && !session.IsComposing());
+        // 초점을 옮긴다.
+        CHECK(session.Deactivate(first));
+        session.Activate(second);
+        CHECK(!session.Cancel(first) && session.Cancel(second));
+        session.UpdateInputMethodAllowed();
+    });
+    CHECK(session.Process(last));
+    CHECK(first.TextIs(u"ab") && first.ends == 2 && second.edits == 0);
+    CHECK(session.Active() == &second && session.PendingCount() == 0);
+    CHECK(session.Process(RecordOrZero(session, TextInputRecordKind::Commit, u"c")));
+    CHECK(second.TextIs(u"c") && first.TextIs(u"ab"));
+}
+
+// 문맥이 받는 글자는 복사본이다. 처리기가 기록을 버리고 새로 넣어도 바뀌지 않는다.
+TEST(PlatformWindow_TextInputSessionKeepsTheTextWhileAHandlerRecords) {
+    SystemAllocator allocator;
+    FakeClient client(allocator);
+    TextInputSession session;
+    session.Activate(client);
+    const uint32 serial = RecordOrZero(session, TextInputRecordKind::Commit, u"abc");
+    uint32 next = 0;
+    client.onSetText = Delegate<void()>::CreateLambda([&]() noexcept {
+        client.onSetText.Unbind();
+        CHECK(session.Cancel(client));
+        next = RecordOrZero(session, TextInputRecordKind::Commit, u"xyz");
+    });
+    CHECK(session.Process(serial));
+    CHECK(client.TextIs(u"abc") && session.PendingCount() == 1);
+    CHECK(session.Process(next));
+    CHECK(client.TextIs(u"abcxyz"));
+}
+
+// macOS처럼 다른 스레드가 기록한다. 처리기가 도는 동안에도 기록할 수 있다(처리기 안에서 그 스레드를
+// 기다리므로, 잠금을 쥐고 있으면 멈춘다).
+TEST(PlatformWindow_TextInputSessionRecordsFromAnotherThreadDuringAHandler) {
+    SystemAllocator allocator;
+    FakeClient client(allocator);
+    TextInputSession session;
+    session.Activate(client);
+    struct Recorder {
+        TextInputSession& session;
+        uint32 serial = 0;
+    } recorder{session};
+    client.onEnd = Delegate<void()>::CreateLambda([&]() noexcept {
+        client.onEnd.Unbind();
+        platform::Thread thread;
+        CHECK(thread.Start(
+                  [](void* raw) noexcept {
+                      auto& value = *static_cast<Recorder*>(raw);
+                      if (value.session.AcceptsInputMethod()) {
+                          value.serial =
+                              RecordOrZero(value.session, TextInputRecordKind::Commit, u"b");
+                      }
+                  },
+                  &recorder) == platform::ThreadStatus::Success);
+        CHECK(thread.Join() == platform::ThreadStatus::Success);
+    });
+    CHECK(session.Process(RecordOrZero(session, TextInputRecordKind::Commit, u"a")));
+    // 처리기 안에서 온 기록은 자기 표지에서 처리한다.
+    CHECK(client.TextIs(u"a") && recorder.serial != 0 && session.PendingCount() == 1);
+    CHECK(session.Process(recorder.serial));
+    CHECK(client.TextIs(u"ab") && session.PendingCount() == 0);
 }
 
 // 기록이 넘치면 남은 조합을 지우고 확정은 지키며, 그래도 넘치면 '끝' 하나만 남긴다.

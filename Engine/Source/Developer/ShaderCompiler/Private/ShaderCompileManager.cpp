@@ -5,6 +5,7 @@
 #include <Base/PlacementNew.h>
 #include <Core/Diagnostics/Log.h>
 #include <ContentHashing/ContentHasher.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/FileError.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
@@ -16,6 +17,8 @@
 #include <ShaderCompiler/ShaderSourceCache.h>
 #include <ShaderCore/ShaderType.h>
 #include <ShaderCompiler/ShaderWorkerChannel.h>
+#include <ShaderCompiler/ShaderWorkerCompletions.h>
+#include <ShaderCompiler/ShaderWorkerQueue.h>
 #include <Task/ParallelFor.h>
 #include <stdio.h>
 #include <string.h>
@@ -116,13 +119,14 @@ void ProvisionalJob(void* context, uint32) noexcept;
 
 struct ShaderCompileManager::State {
     explicit State(Allocator& allocator) noexcept
-        : allocator(allocator), channels(allocator), systemNames(allocator),
+        : allocator(allocator), queue(allocator), channels(allocator), systemNames(allocator),
           systemVersions(allocator), systemTools(allocator) {
     }
 
     Allocator& allocator;
+    // 모든 채널이 함께 쓰는 묶음 큐다(16.7절 SSD108). 채널보다 오래 산다.
+    ShaderWorkerQueue queue;
     Array<ShaderWorkerChannel*> channels;
-    usize nextChannel = 0;
     // 도구 조회 결과(system 도구 지문 — 세션에 한 번)다.
     bool queried = false;
     Array<String> systemNames;
@@ -136,6 +140,8 @@ struct ShaderCompileManager::State {
     uint64 cacheHits = 0;
     uint64 provisional = 0;
     uint64 batches = 0;
+    uint64 duplicates = 0;
+    uint64 duplicateNanoseconds = 0;
     uint64 conflicts = 0;
     uint64 corruptHits = 0;
     uint64 prepareNanoseconds = 0;
@@ -146,15 +152,23 @@ struct ShaderCompileManager::State {
 
 namespace compile_manager_detail {
 
+struct Batch;
+
+// 끝난 ticket에서 그 묶음을 찾는다.
+struct BatchTicket final : ShaderWorkerTicket {
+    Batch* batch = nullptr;
+};
+
 // 묶음 하나다(요청 byte·결과·ticket·job 색인).
 struct Batch {
     explicit Batch(Allocator& allocator) noexcept
         : request(allocator), result(allocator), jobs(allocator) {
+        ticket.batch = this;
     }
 
     Array<uint8> request;
     ShaderWorkerBatchResult result;
-    ShaderWorkerTicket ticket;
+    BatchTicket ticket;
     Array<usize> jobs;
 };
 
@@ -251,6 +265,21 @@ uint32 DefaultShaderWorkerCount(uint32 logicalProcessors) noexcept {
     }
 
     return logicalProcessors > unused ? logicalProcessors - unused : 1;
+}
+
+Result<void> OrderShaderJobs(Span<const usize> sourceBytes, Array<usize>& order) noexcept {
+    order.Clear();
+    for (usize index = 0; index < sourceBytes.Size(); ++index) {
+        if (!order.TryPushBack(index)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    order.Sort([sourceBytes](usize left, usize right) noexcept {
+        return sourceBytes[left] != sourceBytes[right] ? sourceBytes[left] > sourceBytes[right]
+                                                       : left < right;
+    });
+    return Result<void>::Success();
 }
 
 Result<void> PlanShaderBatches(Span<const usize> sourceBytes, uint32 workers, uint32 maxBatchJobs,
@@ -406,7 +435,7 @@ Result<void> ShaderCompileManager::Start() noexcept {
         launch.worker = index;
         launch.keepInput = config_.keepInput;
         launch.testHooks = config_.testHooks;
-        if (auto started = channel->Start(launch, config_.channelHooks); !started) {
+        if (auto started = channel->Start(launch, config_.channelHooks, &state->queue); !started) {
             Shutdown();
             return started;
         }
@@ -445,6 +474,8 @@ ShaderCompileProgress ShaderCompileManager::Progress() const noexcept {
     progress.cacheHits = AtomicLoad(&state_->cacheHits);
     progress.provisional = AtomicLoad(&state_->provisional);
     progress.batches = AtomicLoad(&state_->batches);
+    progress.duplicates = AtomicLoad(&state_->duplicates);
+    progress.duplicateNanoseconds = AtomicLoad(&state_->duplicateNanoseconds);
     progress.conflicts = AtomicLoad(&state_->conflicts);
     progress.corruptHits = AtomicLoad(&state_->corruptHits);
     progress.prepareNanoseconds = AtomicLoad(&state_->prepareNanoseconds);
@@ -518,14 +549,16 @@ public:
             AddPhase(state_.compileNanoseconds, phaseStart);
             outcome = Move(compiled);
         } else {
+            // 게시한 시간은 Publish가 따로 셌다.
+            phaseStart += publishing_;
             AddPhase(state_.compileNanoseconds, phaseStart);
         }
 
-        if (outcome) {
-            // 취소 뒤에도 이미 성공한 결과는 게시한다(내용 주소 너겟이라 맞는 값이다).
-            Publish();
-            AddPhase(state_.publishNanoseconds, phaseStart);
-        } else {
+        if (unstored_ != 0) {
+            LogUnstored();
+        }
+
+        if (!outcome) {
             // 실행 실패(할당)로 멈췄으면 돌지 못한 job을 실패로 끝낸다(sink 합계 = job 수).
             for (usize index = 0; index < out_.Size(); ++index) {
                 if (counted_[index] == Uncounted) {
@@ -824,6 +857,7 @@ private:
             return false;
         }
 
+        // 공유 큐를 거친다(어느 채널이 답해도 같다).
         state_.channels[0]->Run(bytes.View(), result);
         if (result.outcome != ShaderWorkerBatchOutcome::Completed) {
             return false;
@@ -1008,10 +1042,12 @@ private:
         return Result<void>::Success();
     }
 
-    // 미적중을 묶음으로 나눠(PlanShaderBatches — 16.4절 SSD82) 채널에 맡기고 기다린다.
+    // 미적중을 묶음으로 나눠(PlanShaderBatches — 16.4절 SSD82) 공유 큐에 맡기고 기다린다.
     Result<void> CompileMisses() noexcept {
         Allocator& allocator = state_.allocator;
         Array<usize> sourceBytes(allocator);
+        Array<usize> order(allocator);
+        Array<usize> orderedBytes(allocator);
         Array<uint32> sizes(allocator);
         for (const usize index : pending_) {
             if (!sourceBytes.TryPushBack(out_[index].preprocessed.text.ByteCount())) {
@@ -1019,8 +1055,18 @@ private:
             }
         }
 
+        if (auto ordered = OrderShaderJobs(sourceBytes.View(), order); !ordered) {
+            return ordered;
+        }
+
+        for (const usize position : order) {
+            if (!orderedBytes.TryPushBack(sourceBytes[position])) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
         if (auto planned =
-                PlanShaderBatches(sourceBytes.View(), static_cast<uint32>(state_.channels.Size()),
+                PlanShaderBatches(orderedBytes.View(), static_cast<uint32>(state_.channels.Size()),
                                   config_.maxBatchJobs, config_.maxBatchSourceBytes, sizes);
             !planned) {
             return planned;
@@ -1040,7 +1086,7 @@ private:
             }
 
             for (uint32 item = 0; item < size; ++item) {
-                if (!batch->jobs.TryPushBack(pending_[cursor++])) {
+                if (!batch->jobs.TryPushBack(pending_[order[cursor++]])) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
             }
@@ -1053,29 +1099,74 @@ private:
             }
         }
 
-        // 채널에 돌아가며 맡긴다.
+        // 한꺼번에 맡긴다. 빈 채널이 앞에서부터 가져간다.
+        Array<ShaderWorkerTicket*> tickets(allocator);
+        if (!tickets.TryReserve(batches_.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         for (Batch* batch : batches_) {
             batch->ticket.request = batch->request.View();
             batch->ticket.out = &batch->result;
             batch->ticket.progress.job = &ProvisionalJob;
             batch->ticket.progress.context = this;
             batch->ticket.cancel = control_.cancel;
-            ShaderWorkerChannel& channel =
-                *state_.channels[state_.nextChannel++ % state_.channels.Size()];
-            (void)AtomicFetchAdd(&state_.batches, 1u);
-            channel.Post(batch->ticket);
+            batch->ticket.completions = &completions_;
+            (void)tickets.TryPushBack(&batch->ticket);
         }
 
-        for (Batch* batch : batches_) {
-            ShaderWorkerChannel::Wait(batch->ticket);
-            // 잠정 값을 실제 결과로 바꾼다(진행 보고 10.3절).
-            const uint64 reported = static_cast<uint64>(batch->result.reportedJobs);
-            (void)AtomicFetchSub(&state_.provisional, reported);
-            (void)provisional_.FetchSub<MemoryOrder::AcquireRelease>(reported);
-            Collect(*batch);
+        (void)AtomicFetchAdd(&state_.batches, static_cast<uint64>(tickets.Size()));
+        state_.queue.Post(tickets.View());
+
+        CollectFinished();
+        return CountDuplicates();
+    }
+
+    // 키가 같아 한 번만 컴파일해도 되었던 job의 수와 워커 시간을 센다(16.8절 SSD116의 측정). 시험
+    // hook job은 종류가 키에 들지 않아 뺀다.
+    Result<void> CountDuplicates() noexcept {
+        HashSet<ContentHash, SeededHash<ContentHash>> keys(state_.allocator);
+        for (const usize index : pending_) {
+            if (jobs_[index].testHook != ShaderWorkerJobKind::Compile) {
+                continue;
+            }
+
+            auto added = keys.Add(out_[index].key);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            if (added.Value() == InsertOutcome::AlreadyPresent) {
+                (void)AtomicFetchAdd(&state_.duplicates, 1u);
+                (void)AtomicFetchAdd(&state_.duplicateNanoseconds, out_[index].compileNanoseconds);
+            }
         }
 
         return Result<void>::Success();
+    }
+
+    // 먼저 끝난 묶음부터 정산하고 그 결과를 바로 게시한다(16.7절 SSD110). 게시하는 동안 끝난 묶음은
+    // 다음 차례에 한꺼번에 받는다. 취소 뒤에도 이미 성공한 결과는 게시한다(내용 주소 너겟이라 맞는
+    // 값이다).
+    void CollectFinished() noexcept {
+        for (usize left = batches_.Size(); left > 0;) {
+            ShaderWorkerTicket* ticket = completions_.Take();
+            while (ticket != nullptr) {
+                ShaderWorkerTicket* const next = ticket->next;
+                // 채널 스레드가 묶음과 목록에서 손을 뗄 때까지 기다린다.
+                ShaderWorkerChannel::Wait(*ticket);
+                Batch& batch = *static_cast<BatchTicket*>(ticket)->batch;
+                // 잠정 값을 실제 결과로 바꾼다(진행 보고 10.3절).
+                const uint64 reported = static_cast<uint64>(batch.result.reportedJobs);
+                (void)AtomicFetchSub(&state_.provisional, reported);
+                (void)provisional_.FetchSub<MemoryOrder::AcquireRelease>(reported);
+                Collect(batch);
+                --left;
+                ticket = next;
+            }
+
+            Publish();
+        }
     }
 
     void Destroy(Batch* batch) noexcept {
@@ -1171,6 +1262,7 @@ private:
         for (usize item = 0; item < batch.jobs.Size(); ++item) {
             const usize index = batch.jobs[item];
             const ShaderWorkerJobResult& job = result.response.jobs[item];
+            out_[index].compileNanoseconds = job.compileNanoseconds;
             if (job.status != ShaderWorkerJobStatus::Success) {
                 Fail(index, StatusOf(job.status), job.diagnostics.View());
                 continue;
@@ -1210,11 +1302,11 @@ private:
         }
     }
 
-    // 게시하지 못한 결과를 알린다(16.4절 SSD84 — 다음 실행이 다시 컴파일한다): Warning 한 번과
-    // job마다 진단, required 캐시면 job 실패다.
+    // 게시하지 못한 결과를 센다(16.4절 SSD84 — 다음 실행이 다시 컴파일한다): job마다 진단, required
+    // 캐시면 job 실패다. Warning은 Compile 끝에 한 번이다.
     void PublishFailed(Span<const usize> part, ErrorCode error) noexcept {
-        LogUnstored(part.Size(), error);
         for (const usize index : part) {
+            Unstored(index, error);
             if (config_.cache->IsRequired()) {
                 Fail(index, ShaderCompileStatus::CacheFailed,
                      "the required nugget cache failed to store", ErrorCodeName(error));
@@ -1225,28 +1317,49 @@ private:
         }
     }
 
-    static void LogUnstored(usize count, ErrorCode error) noexcept {
-        Log::Warning(LogShaderCompileManager,
-                     "{Count} compiled shader(s) could not be stored in the nugget cache ({Error})",
-                     static_cast<uint64>(count), ErrorCodeName(error));
+    // 저장하지 못한 결과 하나를 센다. 오류는 job 번호가 가장 작은 실패의 것을 남긴다(끝난 순서에
+    // 따라 로그가 달라지지 않게 — 16.7절 SSD110).
+    void Unstored(usize index, ErrorCode error) noexcept {
+        if (unstored_ == 0 || index < unstoredJob_) {
+            unstoredJob_ = index;
+            unstoredError_ = error;
+        }
+
+        ++unstored_;
     }
 
-    // 새로 만든 결과를 게시한다. 일괄 요청 하나의 항목 수를 ShaderNuggetRequestItems로 막는다.
+    void LogUnstored() const noexcept {
+        Log::Warning(LogShaderCompileManager,
+                     "{Count} compiled shader(s) could not be stored in the nugget cache ({Error})",
+                     static_cast<uint64>(unstored_), ErrorCodeName(unstoredError_));
+    }
+
+    // 마지막 게시 뒤에 모인 결과를 게시한다. 일괄 요청 하나의 항목 수를 ShaderNuggetRequestItems로
+    // 막는다.
     void Publish() noexcept {
-        if (config_.cache == nullptr) {
+        if (config_.cache == nullptr || publish_.IsEmpty()) {
             return;
         }
 
+        const uint64 start = platform::MonotonicNanoseconds();
+        PublishAll();
+        if (config_.hooks.stored != nullptr) {
+            config_.hooks.stored(config_.hooks.context, publish_.Size());
+        }
+
+        publish_.Clear();
+        const uint64 elapsed = platform::MonotonicNanoseconds() - start;
+        publishing_ += elapsed;
+        (void)AtomicFetchAdd(&state_.publishNanoseconds, elapsed);
+    }
+
+    void PublishAll() noexcept {
         const Span<const usize> all = publish_.View();
         for (usize start = 0; start < all.Size();) {
             const usize left = all.Size() - start;
             const usize count = left < ShaderNuggetRequestItems ? left : ShaderNuggetRequestItems;
             PublishPart(all.Slice(start, count));
             start += count;
-        }
-
-        if (unstored_ != 0) {
-            LogUnstored(unstored_, unstoredError_);
         }
     }
 
@@ -1346,11 +1459,10 @@ private:
                              "nugget conflict: the same key produced different shader bytes\n");
         }
 
-        // 저장하지 못한 결과는 다음 실행이 다시 컴파일한다 — 수를 모아 Publish가 한 번 알린다.
+        // 저장하지 못한 결과는 다음 실행이 다시 컴파일한다 — 수를 모아 Compile 끝에 한 번 알린다.
         if (result.failed ||
             (result.status == NuggetStatus::Dropped && result.error != ErrorCode::None)) {
-            unstoredError_ = unstored_ == 0 ? result.error : unstoredError_;
-            ++unstored_;
+            Unstored(index, result.error);
         }
 
         if (result.failed && config_.cache->IsRequired()) {
@@ -1368,9 +1480,14 @@ private:
     usize sinkCount_ = 0;
     Array<usize> pending_;
     Array<Batch*> batches_;
+    // 끝난 묶음의 목록이다(채널 스레드가 넣고 Compile을 부른 스레드가 받는다).
+    ShaderWorkerCompletions completions_;
+    // 정산했고 아직 게시하지 않은 job과 지금까지 게시에 쓴 시간이다.
     Array<usize> publish_{state_.allocator};
-    // 저장하지 못한 결과 수와 첫 오류다(Publish가 Warning으로 알린다).
+    uint64 publishing_ = 0;
+    // 저장하지 못한 결과 수와, 그 가운데 번호가 가장 작은 job과 그 오류다(LogUnstored).
     usize unstored_ = 0;
+    usize unstoredJob_ = 0;
     ErrorCode unstoredError_ = ErrorCode::None;
     Array<uint8> counted_{state_.allocator};
     // 병렬 준비 앞에서 한 system 도구 조회 결과다(그 형식의 job이 없으면 true).

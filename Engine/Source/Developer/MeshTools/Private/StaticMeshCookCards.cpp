@@ -1,6 +1,7 @@
 #include "StaticMeshCookCards.h"
 
 #include <AssetNugget/NuggetScc.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Math/MathUtility.h>

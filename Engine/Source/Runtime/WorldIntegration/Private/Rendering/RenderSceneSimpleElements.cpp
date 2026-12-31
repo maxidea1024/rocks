@@ -478,7 +478,9 @@ void RenderSceneSubsystem::RemoveVisualizer(SlotHandle visualizer) noexcept {
         return;
     }
 
-    UpdateVisualizerTexture(entry, AssetId{});
+    UpdateVisualizerTexture(entry.texture, AssetId{});
+    UpdateVisualizerTexture(entry.nextTexture, AssetId{});
+    entry.waitsForTexture = false;
     entry.live = false;
     entry.component = ObjectHandle{};
     visualizersChanged_ = true;
@@ -504,27 +506,26 @@ render::RenderSimpleElementCollection RenderSceneSubsystem::VisualizerCollection
                 : render::RenderSimpleElementCollection::Editor;
 }
 
-void RenderSceneSubsystem::UpdateVisualizerTexture(Visualizer& visualizer,
+void RenderSceneSubsystem::UpdateVisualizerTexture(VisualizerTexture& texture,
                                                    AssetId wanted) noexcept {
-    if (wanted == visualizer.texture || connection_ == nullptr) {
+    if (wanted == texture.id || connection_ == nullptr) {
         return;
     }
 
     // 렌더러는 sprite 텍스처를 프레임마다만 쓴다 — 연결은 사용자 0이 된 텍스처를 다음 받아들여진
     // packet의 lane 표지 뒤에 놓으므로 지금 놓아도 이미 만든 packet은 안전하다.
-    if (visualizer.textureUsed) {
-        connection_->UnuseTexture(visualizer.texture);
+    if (texture.used) {
+        connection_->UnuseTexture(texture.id);
     }
 
-    visualizer.texture = wanted;
-    visualizer.textureUsed = false;
-    visualizer.textureReported = false;
+    texture = VisualizerTexture{};
+    texture.id = wanted;
     if (wanted.IsNull()) {
         return;
     }
 
     if (auto used = connection_->UseTexture(wanted); !used) {
-        visualizer.textureReported = true;
+        texture.reported = true;
         Log::Warning(LogRenderSceneVisualizers,
                      "Sprite texture {Asset} could not be requested ({Error}); the sprite is not "
                      "drawn",
@@ -532,26 +533,85 @@ void RenderSceneSubsystem::UpdateVisualizerTexture(Visualizer& visualizer,
         return;
     }
 
-    visualizer.textureUsed = true;
+    texture.used = true;
+}
+
+bool RenderSceneSubsystem::IsVisualizerTextureReady(
+    const VisualizerTexture& texture) const noexcept {
+    TextureRenderInfo info;
+    return texture.used && connection_ != nullptr && connection_->FindTexture(texture.id, info) &&
+           info.state == TextureRenderState::Ready;
+}
+
+bool RenderSceneSubsystem::IsVisualizerTextureSettled(
+    const VisualizerTexture& texture) const noexcept {
+    if (!texture.used || connection_ == nullptr) {
+        return true;
+    }
+
+    TextureRenderInfo info;
+    return connection_->FindTexture(texture.id, info) &&
+           info.state != TextureRenderState::Loading && info.state != TextureRenderState::Uploading;
+}
+
+bool RenderSceneSubsystem::TakeVisualizersChanged() noexcept {
+    if (visualizersWaiting_) {
+        visualizersWaiting_ = false;
+        for (Visualizer& visualizer : visualizers_) {
+            if (!visualizer.live || !visualizer.waitsForTexture) {
+                continue;
+            }
+
+            if (IsVisualizerTextureSettled(visualizer.texture) &&
+                IsVisualizerTextureSettled(visualizer.nextTexture)) {
+                visualizer.waitsForTexture = false;
+                visualizersChanged_ = true;
+            } else {
+                visualizersWaiting_ = true;
+            }
+        }
+    }
+
+    const bool changed = visualizersChanged_;
+    visualizersChanged_ = false;
+    return changed;
 }
 
 bool RenderSceneSubsystem::ResolveVisualizerSprite(Visualizer& visualizer, AssetId sprite,
                                                    bool visible, TextureRenderInfo& info) noexcept {
-    // 숨어 있어도 텍스처는 미리 잡는다(보이면 바로 그린다).
-    UpdateVisualizerTexture(visualizer, sprite);
-    if (!visible || !visualizer.textureUsed || connection_ == nullptr ||
-        !connection_->FindTexture(visualizer.texture, info)) {
+    // 그리던 그림이 있으면 새 그림이 올라올 때까지 그것을 그린다. 숨어 있어도 텍스처는 미리
+    // 잡는다(보이면 바로 그린다).
+    VisualizerTexture& shown = visualizer.texture;
+    VisualizerTexture& next = visualizer.nextTexture;
+    const bool replaces = sprite != shown.id && !sprite.IsNull() && IsVisualizerTextureReady(shown);
+    UpdateVisualizerTexture(next, replaces ? sprite : AssetId{});
+    if (!replaces) {
+        UpdateVisualizerTexture(shown, sprite);
+    } else if (IsVisualizerTextureSettled(next)) {
+        UpdateVisualizerTexture(shown, AssetId{});
+        shown = next;
+        next = VisualizerTexture{};
+    }
+
+    const bool waits = !IsVisualizerTextureSettled(shown) || !IsVisualizerTextureSettled(next);
+    // 기다림이 끝난 것을 여기서 먼저 보면, 이번에 그리지 않는 같은 장면의 화면은 모른다.
+    // visualizersWaiting_은 TakeVisualizersChanged가 알릴 때까지 둔다.
+    visualizersChanged_ = visualizersChanged_ || (visualizer.waitsForTexture && !waits);
+    visualizer.waitsForTexture = waits;
+    visualizersWaiting_ = visualizersWaiting_ || waits;
+    if (!visible || !shown.used || connection_ == nullptr ||
+        !connection_->FindTexture(shown.id, info)) {
         return false;
     }
 
     if (info.state == TextureRenderState::Failed ||
         info.state == TextureRenderState::CpuPlaceholder || !ReadsAsFloat(info)) {
-        if (!visualizer.textureReported) {
-            visualizer.textureReported = true;
+        if (!shown.reported) {
+            shown.reported = true;
             Log::Warning(
                 LogRenderSceneVisualizers,
                 "Sprite texture {Asset} is not drawable ({State}); the sprite is not drawn",
-                visualizer.texture, TextureRenderStateName(info.state));
+                shown.id, TextureRenderStateName(info.state));
         }
 
         return false;
@@ -563,13 +623,16 @@ bool RenderSceneSubsystem::ResolveVisualizerSprite(Visualizer& visualizer, Asset
 void RenderSceneSubsystem::ReleaseVisualizers() noexcept {
     for (Visualizer& visualizer : visualizers_) {
         if (visualizer.live) {
-            UpdateVisualizerTexture(visualizer, AssetId{});
+            UpdateVisualizerTexture(visualizer.texture, AssetId{});
+            UpdateVisualizerTexture(visualizer.nextTexture, AssetId{});
         }
 
+        visualizer.waitsForTexture = false;
         visualizer.live = false;
         visualizer.component = ObjectHandle{};
     }
 
+    visualizersWaiting_ = false;
     freeVisualizers_.Clear();
     for (uint32 index = 0; index < visualizers_.Size(); ++index) {
         // 할당이 실패하면 그 칸은 다시 쓰지 않는다(새 칸을 늘린다 — 동작은 같다).

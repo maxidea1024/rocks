@@ -2,6 +2,7 @@
 
 #include "SceneImageDifference.h"
 
+#include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Rotator.h>
@@ -61,11 +62,11 @@ constexpr double LimitMargin = 0.01;
 
 // LOD run이다. 문턱은 배율을 곱하지 않은 화면 크기다. 어느 프레임에서도 인스턴스의 화면 크기가
 // 문턱에서 LodMargin(비율)보다 멀다. 인스턴스가 움직이는 프레임에는 LOD가 바뀌지 않는다.
-constexpr float LodScreenSizes[InstanceGroupSceneLods] = {1.0f, 0.068f, 0.056f};
+constexpr float LodScreenSizes[InstanceGroupSceneLods] = {1.0f, 0.0626f, 0.0536f};
 constexpr float LodScreenScale = 1.25f;
 constexpr double LodMargin = 1.0e-4;
-// cube 메시의 경계 구 반지름이다(SelfTest의 MeshDescOf).
-constexpr double CubeSphereRadius = 86.61;
+// cube 메시의 경계다(SelfTest의 MeshDescOf).
+const BoxSphereBounds<double> CubeBounds{Vec3d(), Vec3d(50.0, 50.0, 50.0), 86.61};
 constexpr uint32 LodSections[InstanceGroupSceneLods] = {1, 1, 2};
 
 // 벽과 묶음의 id다. 낱개 cube는 0부터 InstanceCount까지다.
@@ -215,15 +216,10 @@ Mat4d WorldAt(InstanceGroupSceneMode mode, uint32 index, uint32 step) noexcept {
     return matrix * ComponentAt(mode, GroupOf(index), step);
 }
 
-// 배율이다. 회전과 배율만 있는 변환이라 축의 길이가 배율이다.
-double LargestScale(const Mat4d& matrix) noexcept {
-    double largest = 0.0;
-    for (int row = 0; row < 3; ++row) {
-        const Vec3d axis(matrix.At(row, 0), matrix.At(row, 1), matrix.At(row, 2));
-        largest = math::Max(largest, axis.Length());
-    }
-
-    return largest;
+// 낱개 정적 메시가 LOD를 고르는 경계 구의 반지름이다(컴포넌트 경계의 식). 축마다 배율이 다르고
+// 회전도 있으면 메시의 반지름에 가장 큰 배율을 곱한 것보다 작다.
+double SphereRadiusOf(const Mat4d& world) noexcept {
+    return TransformBoxSphereBounds(CubeBounds, world).sphereRadius;
 }
 
 MeshLodView LodViewAt(uint32 step) noexcept {
@@ -236,9 +232,9 @@ MeshLodView LodViewAt(uint32 step) noexcept {
 uint32 LodAt(uint32 index, uint32 step) noexcept {
     const Mat4d world = WorldAt(InstanceGroupSceneMode::LodMeshes, index, step);
     const MeshLodView view = LodViewAt(step);
-    return static_cast<uint32>(SelectStaticMeshLod(
-        Span<const MeshLodView>(&view, 1), world.GetTranslation(),
-        CubeSphereRadius * LargestScale(world), LodScreenSizes, 0, LodScreenScale));
+    return static_cast<uint32>(SelectStaticMeshLod(Span<const MeshLodView>(&view, 1),
+                                                   world.GetTranslation(), SphereRadiusOf(world),
+                                                   LodScreenSizes, 0, LodScreenScale));
 }
 
 render::RenderInstanceId MeshId(uint32 index, uint32 generation) noexcept {
@@ -841,8 +837,7 @@ void CheckInstanceGroupSceneLods(Span<const InstanceGroupSceneReadback> runs,
         const MeshLodView view = LodViewAt(step);
         for (uint32 index = 0; index < InstanceCount; ++index) {
             const Mat4d world = WorldAt(InstanceGroupSceneMode::LodMeshes, index, step);
-            const double size = MeshScreenSize(view, world.GetTranslation(),
-                                               CubeSphereRadius * LargestScale(world));
+            const double size = MeshScreenSize(view, world.GetTranslation(), SphereRadiusOf(world));
             for (uint32 lod = 1; lod < InstanceGroupSceneLods; ++lod) {
                 const double threshold =
                     static_cast<double>(LodScreenSizes[lod]) * static_cast<double>(LodScreenScale);

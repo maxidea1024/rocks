@@ -58,6 +58,18 @@ const MaterialCustomOutputKind* FindOutputType(Span<const MaterialCustomOutputKi
     return nullptr;
 }
 
+// 출력마다 물리 재질을 주는 첫 출력이다. 머티리얼의 목록이 하나라 이런 종류도 하나다.
+const MaterialCustomOutputKind*
+FindPhysicalMaterialOutput(Span<const MaterialCustomOutputKind> outputs) noexcept {
+    for (const MaterialCustomOutputKind& kind : outputs) {
+        if (!kind.assetField.IsEmpty()) {
+            return &kind;
+        }
+    }
+
+    return nullptr;
+}
+
 // 묶음 혼자서 볼 수 있는 검사다.
 Result<void> ValidateGroup(const MaterialNodeGroup& group) noexcept {
     usize count = 0;
@@ -81,7 +93,9 @@ Result<void> ValidateGroup(const MaterialNodeGroup& group) noexcept {
         // 앞에서 같은 종류나 이름이 먼저 찾아지면 중복이다.
         if (definition == nullptr || !detail::IsValidCustomOutput(kind, *definition) ||
             FindOutputType(group.customOutputs, kind.type) != &kind ||
-            FindOutputName(group.customOutputs, kind) != &kind) {
+            FindOutputName(group.customOutputs, kind) != &kind ||
+            (!kind.assetField.IsEmpty() &&
+             FindPhysicalMaterialOutput(group.customOutputs) != &kind)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
@@ -248,7 +262,9 @@ Result<MaterialNodeRegistration> MaterialNodeLibrary::Register(MaterialNodeGroup
         for (const MaterialCustomOutputKind& kind : group.customOutputs) {
             bool taken = FindOutputName(BuiltinMaterialCustomOutputs(), kind) != nullptr;
             for (const Entry& entry : entries_) {
-                taken = taken || FindOutputName(entry.group.customOutputs, kind) != nullptr;
+                taken = taken || FindOutputName(entry.group.customOutputs, kind) != nullptr ||
+                        (!kind.assetField.IsEmpty() &&
+                         FindPhysicalMaterialOutput(entry.group.customOutputs) != nullptr);
             }
 
             if (taken) {

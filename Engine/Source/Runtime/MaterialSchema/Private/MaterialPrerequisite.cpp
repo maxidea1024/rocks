@@ -15,7 +15,6 @@ constexpr StringView PrerequisiteIds[MaterialPrerequisiteCount] = {
     "MPQ-SpecularProfile",
     "MPQ-ToonShading",
     "MPQ-NeuralProfile",
-    "MPQ-PhysicalMaterial",
     "MPQ-VirtualizedGeometry",
     "MPQ-ColoredTransmittance",
     "MPQ-LightBake",

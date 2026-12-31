@@ -11,4 +11,7 @@ public sealed class IntelXeSSUpscaler : PluginModuleRules
 
     protected override string[] PrivateDependencies =>
         ["Renderer", "RenderGraph", "RenderBase", "Graphics", "ModuleLoader", "Core", "IntelXeSS", "VulkanHeaders"];
+
+    protected override string? SdkExclusionReason(BuildContext context) =>
+        "it needs libxess.dll next to the executable, and the installed SDK has no packaging rule for such files";
 }

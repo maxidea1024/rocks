@@ -12,7 +12,9 @@ Result<void> PrepareCommandletCookProcessors(void* state,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    static_cast<CommandletCookProcessors*>(state)->processors.layout = &session.layout;
+    CommandletCookProcessors& cook = *static_cast<CommandletCookProcessors*>(state);
+    cook.processors.layout = &session.layout;
+    cook.modules = session.context->modules;
     return Result<void>::Success();
 }
 
@@ -24,6 +26,13 @@ Result<void> RegisterCommandletCookProcessors(void* state, CookProcessorTable& t
     CommandletCookProcessors& cook = *static_cast<CommandletCookProcessors*>(state);
     if (auto registered = RegisterProductCookProcessors(&cook.processors, table); !registered) {
         return registered;
+    }
+
+    if (cook.modules != nullptr) {
+        if (auto registered = RegisterPluginCookProcessors(*cook.modules, cook.processors, table);
+            !registered) {
+            return registered;
+        }
     }
 
     if (cook.binding) {
@@ -47,7 +56,7 @@ Result<void> RegisterCommandletCookProcessors(void* state, CookProcessorTable& t
 }
 
 void ReleaseCommandletCookTypes(void* state) noexcept {
-    static_cast<CommandletCookProcessors*>(state)->processors.prefab.ReleaseTypes();
+    ReleaseProductCookTypes(static_cast<CommandletCookProcessors*>(state)->processors);
 }
 
 } // namespace rocks

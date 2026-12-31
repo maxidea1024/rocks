@@ -23,6 +23,9 @@ struct BoxPartitionLimits {
     uint32 minItems = 1;
     uint32 maxItems = 1;
     uint32 maxWeight = NumericLimits<uint32>::Max();
+    // 묶음 하나의 무게 합의 하한이다. 원소 하나의 무게가 maxWeight의 절반을 넘지 않고 이 값이 그
+    // 4분의 1을 넘지 않으면 늘 지킬 수 있다.
+    uint32 minWeight = 0;
     // 묶음 수의 상한이다.
     uint32 maxParts = NumericLimits<uint32>::Max();
 };

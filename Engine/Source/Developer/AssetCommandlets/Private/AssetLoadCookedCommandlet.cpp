@@ -1,6 +1,7 @@
 #include <AssetCommandlets/AssetCookCommandlet.h>
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <AssetCooker/CookPublish.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/CookedPackageIo.h>
 #include <AssetRuntime/PackageRangeReader.h>

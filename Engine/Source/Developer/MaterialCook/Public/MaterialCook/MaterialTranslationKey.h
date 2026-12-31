@@ -32,15 +32,16 @@ namespace rocks {
 // 13: 아래 14에서 위 12가 빠진 것(합치기 전 스트리밍 쪽의 번호).
 // 14: 텍스처를 읽는 배율(part 6 — Docs/Design/TextureStreaming 5.7.6절), 상주 mip에 맞춘 절대 mip
 // 표본과 전체 상주 표시(5.8.1절).
+// 15: 물리 재질 출력의 재질(part 15 — 21.5절).
 inline constexpr NuggetProcessorId MaterialTranslationNuggetId{
     Guid{0x524f434b4d415452ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d41544eull, 0x0000000000000014ull}};
+    Guid{0x524f434b4d41544eull, 0x0000000000000015ull}};
 
 // 번역 너겟 bucket이다(소문자 규칙 — UE "MaterialTranslation" 버킷 대응, 12.1절).
 inline constexpr char MaterialTranslationBucket[] = "material_translation";
 
 // 키 본문 배치 버전이다(배치가 바뀌면 올린다).
-inline constexpr uint32 MaterialTranslationKeyLayoutVersion = 13;
+inline constexpr uint32 MaterialTranslationKeyLayoutVersion = 14;
 
 // 생성 원문이 기대는 MaterialCommon.rsh 계약 버전이다(그 계약이 바뀌면 올린다 — 7.2절).
 inline constexpr uint32 MaterialCommonContractVersion = 2;

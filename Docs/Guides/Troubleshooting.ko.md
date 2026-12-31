@@ -77,6 +77,8 @@
 | 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다 | 5.15 |
 | Deferred에서만 평평한 면이 통째로 검어지거나 지형에 마름모 무늬의 그림자가 흩어진다 | 5.16 |
 | 라이트맵만 있고 볼륨 라이트맵이 없는 장면에서 구운 물체에 얼룩진 그림자가 생긴다 | 5.17 |
+| Polyte 메시에 다가가면 잠깐 두 단계가 겹쳐 보인다 | 5.18 |
+| 그래프가 한 번 실패한 뒤 `... cannot be imported`로 화면이 계속 그려지지 않는다 | 5.19 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -154,7 +156,14 @@
 | WARP에서 프레임 생성을 켜면 프로그램이 죽는다 | 7.62 |
 | `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다 | 7.63 |
 | `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다 | 7.64 |
+| 고친 것이 적은데도 빌드의 앞이나 끝에서 자식 프로세스 없이 30초~1분씩 멈춘다 | 7.65 |
+| 바쁜 PC에서 컴파일이나 링크가 `exceeded its 5-minute time limit`(링크는 `20-minute`)으로 실패한다 | 7.66 |
+| 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다 | 7.67 |
 | 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
+| 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
+| WARP에서 광선이 TMin보다 가까운 삼각형에 막힌다 | 7.71 |
+| lavapipe에서 Polyte 장면이 접근 위반으로 끝난다 | 7.72 |
+| Polyte 메시의 대체 메시가 줄지 않고 원본과 같거나, 이음매에 틈이 보인다 | 7.73 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -176,6 +185,7 @@
 | 블렌드 격자에서 표본을 끄는 사이 실행 취소하면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고친 뒤 내용이 사라진다 | 8.19 |
 | 글자를 그리다가 `ft_hash_num_lookup`에서 접근 위반으로 죽는다 | 8.20 |
 | UI Automation 클라이언트 여럿이 동시에 처음 붙으면 몇 개만 실패하거나 오래 기다린다 | 8.21 |
+| macOS에서 입력기로 글자를 확정하다가 프로그램이 멈춘다 | 8.22 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -477,7 +487,7 @@
   - **가능성이 낮은 것:** 묶인 텍스처가 없을 때 셰이더가 선언한 차원과 상관없이 2D 흰 텍스처를 대신 묶는 길(`BoundTexture`, `SetTexture`). lavapipe로 같은 장면을 돌리며 중단점을 걸었더니 한 번도 지나지 않았다. 1060에서는 확인하지 않았다.
   - **다시 보면:** 먼저 System 기록에서 `nvlddmkm` 오류를 찾는다. 있으면 드라이버를 다시 시작하고(`Win+Ctrl+Shift+B`) 같은 실행 파일로 다시 돌린다. 그래도 깨지면 코드 문제이므로 그 실행 파일과 쿠킹 결과를 지우지 않고 남긴다.
   - **주의:** 손실이 나면 같은 GPU를 쓰던 다른 시험도 실패할 수 있다. 반복해서 돌리는 스크립트는 첫 손실에서 멈추게 한다.
-  - **주의:** `--self-test-device=d3d12`를 줘도 `--self-test`는 월드 화면 시험의 Vulkan 자식을 띄운다. 빼려면 `--renderer-self-test`를 쓰거나 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
+  - **주의:** `--self-test`는 창을 여는 검사에서 Vulkan 자식도 띄운다. 빼려면 `--self-test-device=d3d12`처럼 장치를 고른다. 렌더러 개정 847(2026-12-31)보다 앞의 빌드는 장치를 골라도 띄우므로 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
 
 ### 5.4 GPU trace에 빠진 프레임이 많다
 
@@ -574,6 +584,22 @@
 - **고침:** 정적 물체도 읽을 수 있는 장면에서는 자기 그림자와 같은 깊이 bias와 전이 폭을 쓴다(`ShadowSetup.cpp`).
 - **확인한 방법:** renderer self test의 장면 OS가 D3D12와 Vulkan에서 통과한다. 시험은 `ObjectShadowTests.cpp`다.
 - **스펙:** [구운 조명 30.6.6절](../Design/Renderer/30-RS7Design/30.06-BakedLighting.ko.md)
+
+### 5.18 Polyte 메시에 다가가면 잠깐 두 단계가 겹쳐 보인다
+
+- **조건:** page를 읽는 중이고, 부모 묶음(group)이 page 두 개에 걸쳐 있다.
+- **원인:** page의 종속에 "부모 cluster가 든 page"만 적었다. 부모의 묶음은 모든 page가 올라와야 그려진다. 뒤 page가 늦는 동안 부모의 묶음은 그려지지 않으므로 그 위의 거친 cluster가 남는데, 자식 묶음은 이미 올라와서 함께 그려졌다.
+- **고침:** 부모가 든 묶음의 모든 page를 종속으로 적는다(`PolytePagePlan.cpp`의 `DependOnGroup`). UE의 `CalculatePageDependenciesAndFixups`와 같다. 쿠킹한 표를 열 때도 빠진 종속을 거부한다(`PolyteTablesView::CheckParentGroups`). 옛 쿠킹 결과는 다시 쿠킹한다.
+- **확인한 방법:** `PolyteTables_RejectsMissingDependencies`와 `PolyteEncodeTests.cpp`의 `CheckParentGroups`를 더했다.
+- **스펙:** [Polyte 3장](../Design/Polyte/03-CookedData.ko.md)
+
+### 5.19 그래프가 한 번 실패한 뒤 `... cannot be imported`로 화면이 계속 그려지지 않는다
+
+- **조건:** 렌더 그래프가 한 번 실패했고(까닭은 무엇이든), 그 프레임에 초해상 이력을 새로 만들었다. 첫 프레임이거나 화면 크기를 바꾼 직후다.
+- **원인:** 실패한 그래프가 내보낸 handle은 `Failed`다. 업스케일러가 다음 프레임에 그 이력을 그대로 들였고, 들이지 못한 import는 그 그래프 전체를 실패시킨다. 오류를 받고 이력을 다시 만들려 했지만 그래프는 이미 실패한 뒤라 같은 일이 되풀이됐다. FSR과 voxel cone tracing은 한 프레임을 더 잃고 나서 풀렸다.
+- **고침:** 이력을 들이기 전에 `RenderGraph::CanImport`로 묻고, 없으면 옛 handle을 놓고 이력 없이 시작한다.
+- **확인한 방법:** `RenderGraph_CannotImportExportsOfFailedGraph`와 Sandbox의 `CheckFailedGraph`(그래프 하나를 일부러 실패시키고 다음 프레임을 본다)를 더했다.
+- **스펙:** [RenderBase 7장](../Design/RenderBase/07-RenderGraph.ko.md)
 
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
@@ -947,9 +973,10 @@
 
 ### 7.39 `.rmaterial`을 고쳤는데 시험 장면이 그대로다
 
-- **증상:** 스킨 용도(SkinnedMesh)를 더했는데 스킨 메시가 기본 머티리얼로 나온다.
+- **증상:** 스킨 용도(SkinnedMesh)를 더했는데 스킨 메시가 기본 머티리얼로 나온다. 가리키는 에셋이 없어진 옛 `.rasset`이면 머티리얼이 `MissingDependency`로 실패한다.
 - **원인:** 쿠킹은 `.rmaterial`이 아니라 임포트한 `.rasset`을 읽는다. 다시 가져오지 않으면 옛 내용으로 쿠킹한다.
-- **고침:** `RocksCommandlet asset-reimport /Game/Materials/<이름> --source=<rmaterial> --project=<rproject>`로 다시 가져오고, `.rmaterial`과 `.rasset`을 함께 커밋한다.
+- **고침:** `RocksCommandlet asset-reimport /Game/Materials/<이름> --source=<rmaterial> --project=<rproject>`로 다시 가져오고, `.rmaterial`과 `.rasset`을 함께 커밋한다. `<rproject>`는 프로젝트 폴더다. Git Bash에서는 `/Game/…`이 Windows 경로로 바뀌므로 앞에 `MSYS_NO_PATHCONV=1`을 붙인다.
+- **찾는 법:** EngineTests의 `AssetDatabase_RepositoryAssetsMatchTheirSources`가 원본보다 옛것인 `.rasset`을 모두 찾아 다시 가져오는 명령과 함께 적는다. 쿠킹이 필요 없다.
 
 ### 7.40 다층 저장(layered storage)의 밝기가 CPU 기준과 1% 안팎으로 다르다
 
@@ -1116,12 +1143,67 @@
 - **원인:** 경로는 쓸 패키지만 좁힌다. 셰이더 라이브러리는 파일 하나라 프로젝트의 머티리얼 전체 몫을 다시 만든다.
 - **고침:** 빨리 확인하려면 필요한 폴더와 그 의존만 담은 작은 프로젝트를 저장소 밖에 만들어 쿠킹한다. 결과를 기준으로 남길 때는 원래 프로젝트를 쿠킹한다.
 
+### 7.65 고친 것이 적은데도 빌드의 앞이나 끝에서 자식 프로세스 없이 30초~1분씩 멈춘다
+
+- **증상:** 번역 단위가 70개뿐인 `ShaderCompileWorker`도 도구 모음 확인(`native.toolchain-key`)에 30~70초, 빌드 끝의 확인(`native.stability-check`)에 37~65초가 걸린다. 같은 빌드가 1초 안에 끝날 때도 있다.
+- **원인:** 파일의 크기·시각·ID를 묻기만 하면서 파일을 읽기 권한으로 열었다. 그렇게 열면 파일마다 0.4~1.0 ms가 든다. 빌드는 이것을 수만 개 파일에 여러 번 한다. 해시를 다시 계산해서가 아니다.
+- **고침:** 읽기 권한 없이 묻는다(`FileIdentity`). 파일마다 0.01~0.14 ms다.
+- **다시 볼 때:** 빌드 끝의 `Build time:` 줄이 오래 걸린 구간을 알려 준다. 전체는 `build-evidence.json`의 `steps`에 있다.
+- **스펙:** [UnityBuildPch 4.6절](../Design/UnityBuildPch.ko.md)
+
+### 7.66 바쁜 PC에서 컴파일이나 링크가 시간 제한으로 실패한다
+
+- **증상:** 오류가 `exceeded its 5-minute time limit`(링크는 `20-minute`)이다. 다시 빌드하면 된다. 96분과 75분을 돈 빌드가 이렇게 끝난 적이 있다.
+- **원인:** 제한을 벽시계로만 재었다. CPU나 디스크를 기다리느라 늦은 도구도 멈춘 도구로 보았다.
+- **고침:** 제한을 넘겨도 CPU 시간이나 입출력이 늘고 있으면 끊지 않는다. 컴파일은 30분, 링크는 60분이 마지막 한도다. 지금의 오류는 `was stopped by its time limit`이고 끊은 까닭이 함께 나온다. Mac은 아직 전처럼 기준 시간에 끊는다.
+- **스펙:** [UnityBuildPch 13.1절](../Design/UnityBuildPch.ko.md)
+
+### 7.67 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다
+
+- **증상:** 임포트 하나가 만든 에셋 여럿 가운데 딸린 것(예: 미리 구운 글꼴의 페이지 텍스처)의 파일이 사라지면, 주 에셋을 재임포트해도 되살아나지 않는다.
+- **조건:** 주 에셋이 그 딸린 에셋을 Hard 참조로 가리킬 때다.
+- **원인:** 재임포트가 임포터를 부르기 전에 주 에셋의 끊긴 참조를 모두 거부했다. 재임포트가 다시 만들 출력을 가리키는 참조도 막았으므로, 고칠 방법이 없었다.
+- **확인한 방법:** 미리 구운 글꼴 임포터를 설계하며 코드를 읽다가 찾았다. 시험 `AssetReimportLostOutput_*`를 더했다.
+- **고침:** 임포트 기록에 있는 출력을 가리키는 끊긴 참조는 막지 않는다. 그 밖의 끊긴 참조는 전처럼 거부한다. 임포트한 뒤에도 끊긴 칸이 남으면 아무 파일도 저장하지 않는다. 원본이 그 출력을 더는 만들지 않으면 null로 저장하고 경고한다.
+- **스펙:** [AssetSystem 7.1절 18](../Design/AssetSystem/07-AssetIndex.ko.md)
+
 ### 7.68 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다
 
 - **증상:** 병합은 충돌 없이 끝나고 C++도 빌드되는데 엔진 쿠킹이 셰이더 `CompileError`로 끝난다. Development 에디터는 엔진 셰이더를 소스에서 지으므로 "The D3D12_SM6 shader library could not be built"를 내고 시작하지 못한다.
 - **원인:** 한쪽 브랜치가 셰이더 함수의 인자를 바꾸고, 다른 쪽 브랜치가 옛 인자로 부르는 파일을 새로 더했다. 고친 파일이 서로 달라 git은 충돌로 보지 않는다. 처음 본 것은 `EditorHitProxyOutput`에 LOD 인자를 더한 변경과, 그 함수를 두 인자로 부르는 새 `PolyteVoxelViewDepth.rsf`다.
 - **확인한 방법:** 부르는 곳의 인자를 맞춘 뒤 엔진 쿠킹이 끝까지 돈다(34개, 오류 0).
 - **고침:** 셰이더 함수의 인자를 바꾼 변경을 병합하면 쿠킹하기 전에 `git grep -n "<함수 이름>(" -- Engine Programs`로 부르는 곳을 모두 본다. 부르는 곳이 여러 줄에 걸치면 닫는 괄호까지 읽는다.
+
+### 7.69 도구 시험이 옛 DLL로 돌아 고친 코드를 보지 않는다
+
+- **증상:** 고친 뒤 시험이 통과했는데 새로 더한 시험이 결과에 없다. 지금은 시험 프로그램이 `The DLLs in ... were not built from the current sources`로 시작하지 않는다.
+- **원인:** `Programs/Rocks.Tools.csproj`는 `Rocks.Build.Tests`, `Rocks.Build.IntegrationTests`, `Rocks.Commandlet.Tests`를 빌드하지 않는다. 이것만 빌드하고 시험 DLL을 직접 돌리면 옛 DLL이 돈다.
+- **고침:** 네 시험 프로그램이 시작할 때 PDB에 적힌 소스 해시를 지금 파일과 견준다(`SourceFreshness`). 바뀌거나 없어지거나 새로 생긴 소스가 있으면 이름을 말하고 종료 코드 2로 끝난다. 오류에 적힌 `dotnet build <프로젝트> -c Debug`를 돌리고 다시 시험한다.
+- **아니었던 것:** 도구 빌드에 시험 프로젝트를 더하는 방법은 쓰지 않았다. 시험을 돌리지 않는 빌드까지 모두 느려진다.
+
+### 7.71 WARP에서 광선이 TMin보다 가까운 삼각형에 막힌다
+
+- **증상:** 광선의 시작 거리(TMin)를 늘려 가까운 면을 건너뛰게 했는데도 일부 픽셀이 그 면에 막힌다. 픽셀마다 맞기도 틀리기도 한다. 장면 RS의 `Subsurface` 구에서 1,461픽셀 중 12개가 어두웠다.
+- **원인:** WARP의 inline ray query가 삼각형 판정에서 TMin을 지키지 않는다. `D3D10Warp.dll` 10.0.26100.10248에서 보았다. 엔진 코드가 없는 D3D12 프로그램에서도 같다: 구의 안쪽에서 광선 4,096개를 TMin 16으로 쏘면 정답은 1,003개인데 1,903개가 맞았고, 900개가 TMin보다 가까웠다. opaque, non-opaque와 인스턴스 배율 1, 2.5에서 모두 같다. 하드웨어 장치는 확인하지 않았다.
+- **가려내는 법:** TMin을 0으로 두고 시작점을 `방향 × TMin`만큼 옮겨 쏜 결과와 견준다. 장치 결함이면 옮긴 쪽만 정답과 같다. Sandbox에서는 `ProbeRayNearLimit`(`AccelerationStructureSelfTest.h`)가 장치를 검사한다.
+- **고침:** 엔진의 추적 코드는 바꾸지 않는다. 식은 맞고 WARP는 시험용 장치다. 시작점을 옮기면 원점에서 먼 곳의 정밀도가 달라지고 정상 장치까지 그 값을 떠안는다. TMin에 기대는 확인은 검사를 통과한 장치에서만 돌린다.
+
+### 7.72 lavapipe에서 Polyte 장면이 접근 위반으로 끝난다
+
+- **증상:** Vulkan 소프트웨어 장치에서 장면 RS의 Polyte 부분이 셋째 화면에서 `0xC0000005`로 끝난다. 검증 계층은 조용하고, 콜 스택은 드라이버가 만든 셰이더 코드라 이름이 없다. D3D12에서는 정상이다.
+- **조건:** 소프트웨어 래스터로 갈 cluster가 0개인 프레임이다.
+- **원인:** `PolyteMaterialClusterCountCompute`에서 할 일이 없는 스레드도 보이는 목록의 0번을 읽고 그 값을 page 주소로 썼다. 0번은 이 프레임에 아무도 쓰지 않은 자리라 옛 값이 주소가 되었고, 버퍼에서 약 2 GB 떨어진 곳을 읽었다. D3D는 버퍼 밖 읽기에 0을 주어 드러나지 않는다.
+- **확인한 방법:** cdb로 `VulkanDevice::Dispatch`에 중단점을 걸고 `rip`를 돌아갈 주소로 바꿔 dispatch를 하나씩 건너뛰었다. 다시 빌드하지 않고 죽는 pass를 가릴 수 있다. 그 pass의 레지스터에서 죽은 자리가 모두 할 일이 없는 스레드였다.
+- **고침:** 할 일이 없으면 항목을 통째로 0으로 바꾼 뒤 page를 읽는다(Polyte 5.4.2절). `PolyteRasterSoftware.rsf`에도 같은 모양이 있어 함께 고쳤다.
+- **주의:** 장면 시험은 쿠킹한 엔진 셰이더를 쓴다. 셰이더 파일만 고치고 다시 돌리면 고치기 전 셰이더가 돈다. 고친 프로젝트를 쿠킹한 뒤에 확인한다.
+
+### 7.73 Polyte 메시의 대체 메시가 줄지 않고 원본과 같거나, 이음매에 틈이 보인다
+
+- **증상:** 대체 메시의 목표를 작게 했는데 LOD 0의 삼각형 수가 원본 그대로다. 쿠킹은 경고 없이 성공한다. 목표가 조금 크면 줄기는 하지만 이음매를 따라 틈이 보인다. 잎사귀 카드처럼 크기가 비슷한 조각이 많은 메시는 조각이 한두 개만 남는다.
+- **원인:** 둘이다. 계층은 위치의 bit가 같은 정점만 붙은 것으로 보는데, 이음매 양쪽의 위치가 계산 오차만큼 달랐다. 그 자리가 열린 경계가 되어 접기가 막히고, 넓이를 지키는 설정에서는 조각 없애기가 남은 것을 모두 없앴다. 조각 없애기는 크기의 한도로 거르므로 크기가 비슷한 조각도 한꺼번에 없앴다. 대체 메시가 비면 원본을 말없이 썼다.
+- **확인한 방법:** 이음매가 어긋난 구(삼각형 130,048개)와 카드 20,000장을 줄여 삼각형 수와 열린 변의 수를 셌다. 이음매의 bit를 맞춘 구는 처음부터 문제가 없었다. 시험은 `MeshPolyteBuild_NearlyClosedSeamsStayClosed`와 `PolyteFallback_ReducesManySimilarCards`다.
+- **고침:** 같은 점으로 보는 거리 안의 위치를 모은 뒤 계층을 만든다. 목표의 절반보다 적게 남으면 접기만 다시 한다. 그래도 비면 `PolyteFallbackLimited`를 값 0으로 경고한다. `PolyteBuildVersion`이 올라 Polyte 메시를 모두 다시 쿠킹한다.
+- **스펙:** [Polyte 2.3절](../Design/Polyte/02-Build.ko.md), [3.5절](../Design/Polyte/03-CookedData.ko.md)
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
@@ -1264,6 +1346,15 @@
 - **조건:** UI Automation을 처음 쓰는 순간이 겹칠 때만이다. `PlatformWindow_AccessibilitySurvivesPublishingWhileRead`는 혼자 돌리면 늘 실패했고, 다른 시험 뒤에 돌리면 통과했다.
 - **원인:** Windows의 동작이다. 스레드 쪽은 엔진 없는 프로그램에서 20번 중 20번 같았다. 프로세스 쪽은 최소 provider만 있는 창에서도 60번 중 4번 기다렸다.
 - **고침:** 스레드 쪽은 클라이언트를 만드는 구간을 잠금으로 하나씩 지나게 한다(`Win64AccessibilityClient::Start`). 프로세스 쪽은 다시 읽으면 된다. 재 본 경우 모두 두 번째에 되었다. 도구를 만들 때 재시도 한도를 `TransactionTimeout`보다 길게 둔다.
+
+### 8.22 macOS에서 입력기로 글자를 확정하다가 프로그램이 멈춘다
+
+- **증상:** 글자를 확정할 때 도는 처리기(값이 바뀌었다는 알림 등)가 다른 입력란으로 초점을 옮기면 게임 스레드가 멈춘다. 이어서 키를 누르면 메인 스레드도 멈춘다.
+- **조건:** macOS만이다. Windows 창은 이 잠금이 없다.
+- **원인:** `MacWindow`가 재진입할 수 없는 잠금을 쥔 채 입력란의 함수를 불렀다. 처리기 안에서 창의 텍스트 함수가 다시 불리면 같은 잠금을 또 기다린다.
+- **확인한 방법:** 코드를 읽고 찾았다. 멈춤을 재현하지는 않았고, 고친 뒤의 macOS 빌드와 실행도 아직 확인하지 않았다. Windows에서는 공용 `TextInputSession`의 시험 셋(`PlatformWindow_TextInputSession…`)이 처리기 안의 호출과 다른 스레드의 기록을 본다. 실제 창은 Sandbox `--self-test`의 "window text input"이 macOS에서 본다.
+- **고침:** 잠금을 `TextInputSession` 안으로 옮겼다. 기록 하나를 글자까지 복사해 꺼낸 뒤, 잠금을 풀고 입력란의 함수를 부른다. 메인 스레드는 입력란을 부르지 않는다.
+- **스펙:** [UiToolkit 19.2절](../Design/UiToolkit/19-WindowInputContract.ko.md)
 
 ## 3. 항목을 더하는 방법
 

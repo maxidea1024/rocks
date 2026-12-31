@@ -194,7 +194,7 @@ void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
     const Span<const float> attributes = set.Attributes(cluster);
     const uint32 stride = set.format.Stride();
     if (piece.voxels) {
-        MeasureBricks(set, cluster, out);
+        MeasureBricks(set, cluster, format.boneWeightBits != 0, out);
     } else {
         MeasurePositions(set, piece, format.grid, out);
     }
@@ -257,7 +257,7 @@ void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
                     (out.sectionTable ? out.sectionRanges : 0);
     out.triangleWords = WordsForBits(uint64{piece.triangleCount} * PolyteTriangleBits);
     out.attributeWords = WordsForBits(uint64{piece.vertexCount} * out.attributeBits);
-    if (set.format.influences != 0 && !piece.voxels) {
+    if (format.boneWeightBits != 0 && !piece.voxels) {
         MeasureSkin(set, piece, format.boneWeightBits, out);
     }
 }

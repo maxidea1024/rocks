@@ -5,6 +5,7 @@
 #include <Base/InitializerList.h>
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/ManagerTestSupport.h>
 #include <Base/Compiler.h>

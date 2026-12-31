@@ -62,6 +62,8 @@ class AssetKindRegistry;
 class EditorAssetSession;
 class EditorViewportModuleApi;
 class PreviewSceneTab;
+class RelatedAssetBar;
+class RelatedAssetHistory;
 class ShellAssetBrowsing;
 class ShellExtensions;
 struct PanelSelfCheckContext;
@@ -81,6 +83,8 @@ struct AnimationCompositionWindowArgs {
     EditorViewportModuleApi* viewports = nullptr;
     // 스켈레톤 보기의 사용자 설정이다. 없으면 처음 값만 보이고 고칠 수 없다.
     AnimationSkeletonPreferences* skeletons = nullptr;
+    // 연 에셋의 기록이다. 없으면 관련 에셋 줄이 없다.
+    RelatedAssetHistory* relatedAssets = nullptr;
 };
 
 // 컴포지션 편집기 창의 내용이다(Docs/Design/AnimationComposition 13.3, 13.14절 — UE
@@ -162,6 +166,12 @@ public:
         return preview_;
     }
 
+    // 툴바 오른쪽 끝에 놓는 관련 에셋 줄이다(Docs/Design/AnimationBlend 10.11.7절). 기록이나 종류
+    // 등록부가 없거나, Build 전이거나 Release 뒤면 null이다.
+    const SharedPtr<RelatedAssetBar>& RelatedAssets() const noexcept {
+        return relatedAssets_;
+    }
+
     // Skeleton Tree 탭이다. Release 뒤에도 요소는 남지만 비어 있다.
     AnimationSkeletonTreeTab* SkeletonTree() const noexcept {
         return skeletonTree_.Get();
@@ -197,8 +207,8 @@ public:
     // 프레임마다 하는 일이다(시험이 바로 부른다): 길이와 상태와 클립 목록을 에셋에 맞춘다.
     void Update() noexcept;
 
-    // 셸 self-test의 내용 검사다. 버려도 되는 프로젝트면 클립으로 채워 화면을 찍는다. 실패는
-    // Error 로그와 거짓이다.
+    // 셸 self-test의 내용 검사다. 버려도 되는 프로젝트면 클립으로 채워 화면을 찍는다. 미리 보기
+    // 메시를 적어 둔 컴포지션이면 재생까지 본다. 실패는 Error 로그와 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:
@@ -296,6 +306,8 @@ private:
     SharedPtr<AnimationCompositionPreview> preview_;
     SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<AnimationSkeletonTreeTab> skeletonTree_;
+    // preview_의 화면을 읽는다. Release가 먼저 놓는다.
+    SharedPtr<RelatedAssetBar> relatedAssets_;
     SharedPtr<AnimationCompositionSectionsPanel> sections_;
     SharedPtr<ui::CommandList> windowCommands_;
     // 눈금에 마지막으로 준 미리 보기의 시간이다. 같으면 다시 주지 않아 눈금만 옮길 수 있다.

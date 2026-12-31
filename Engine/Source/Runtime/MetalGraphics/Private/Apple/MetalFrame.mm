@@ -1,6 +1,7 @@
 #include "MetalDeviceImpl.h"
 
 #include <Graphics/ConstantBuffer.h>
+#include <Graphics/EmptyPass.h>
 #include <Platform/Memory.h>
 
 // 프레임·패스 시작과 제출, 명령 기록(CommandContext)이다. 기록은 command buffer 하나에 render
@@ -205,6 +206,14 @@ Result<CommandContext*> MetalDevice::BeginPass(const PassDesc& pass) noexcept {
     if (pass.colorCount > caps_.limits.colorAttachments) {
         return fail(ErrorCode::Unsupported,
                     "pass has more color attachments than the device supports");
+    }
+
+    const char* emptyDetail = nullptr;
+    if (auto empty = CheckEmptyPass(caps_.limits, pass.emptyExtent,
+                                    pass.colorCount != 0 || !pass.depth.texture.IsNull(),
+                                    emptyDetail);
+        !empty) {
+        return fail(empty.Error(), emptyDetail);
     }
 
     // attachment 확인: 살아 있는 텍스처, view 아님, 용도, 같은 크기·표본 수, 중복 없음.
@@ -631,7 +640,8 @@ void MetalDevice::SetTexture(ShaderStage stage, uint32 slot, TextureHandle handl
     const TextureRecord* record = textures_.Find(handle.slot);
     SlotHandle bound = handle.slot;
     if (record == nullptr || !record->sampled) {
-        bound = white_.slot;
+        // 그리기 때 대체 텍스처로 푼다(BoundTexture).
+        bound = {};
         ++nullTextureBindings_;
     }
 
@@ -645,7 +655,7 @@ void MetalDevice::ClearTexture(ShaderStage stage, uint32 slot) noexcept {
         return;
     }
 
-    // 기록 시작 때와 같은 빈 칸이다(그리기 때 흰 텍스처로 풀고 세지 않는다).
+    // 기록 시작 때와 같은 빈 칸이다(그리기 때 대체 텍스처로 풀고 세지 않는다).
     boundTextures_[stageIndex][slot] = {};
 }
 
@@ -809,14 +819,21 @@ bool MetalDevice::ApplyConstants(const Binder& binder, const PipelineRecord& pip
     return true;
 }
 
-const TextureRecord* MetalDevice::BoundTexture(uint32 stage, uint32 slot) const noexcept {
+const TextureRecord* MetalDevice::ReadableTexture(uint32 stage, uint32 slot) const noexcept {
     const TextureRecord* texture =
         slot < MaxResourceSlots ? textures_.Find(boundTextures_[stage][slot]) : nullptr;
-    if (texture == nullptr || !texture->sampled) {
-        texture = textures_.Find(white_.slot);
-    }
+    return texture != nullptr && texture->sampled ? texture : nullptr;
+}
 
-    return texture;
+const TextureRecord* MetalDevice::BoundTexture(uint32 stage,
+                                               const PipelineSlotBinding& binding) const noexcept {
+    const TextureRecord* texture = ReadableTexture(stage, binding.location);
+    return texture != nullptr ? texture : textures_.Find(substitutes_.Find(binding).slot);
+}
+
+const TextureRecord* MetalDevice::SamplerTexture(uint32 stage, uint32 pair) const noexcept {
+    const TextureRecord* texture = ReadableTexture(stage, pair);
+    return texture != nullptr ? texture : textures_.Find(substitutes_.ForSampler().slot);
 }
 
 template <class Binder>
@@ -841,7 +858,11 @@ bool MetalDevice::ApplySlots(const Binder& binder, const PipelineRecord& pipelin
         const NSUInteger location = binding.location;
         switch (binding.role) {
         case PipelineSlotRole::Texture: {
-            const TextureRecord* bound = BoundTexture(stage, binding.location);
+            const TextureRecord* bound = BoundTexture(stage, binding);
+            if (bound == nullptr) {
+                return false;
+            }
+
             binder.Texture(stage,
                            bound->sampleView ? bound->sampleView.Get() : bound->texture.Get(),
                            location);
@@ -852,7 +873,7 @@ bool MetalDevice::ApplySlots(const Binder& binder, const PipelineRecord& pipelin
             // 준 값, 없으면 짝 텍스처 desc 샘플러다(9.13절 3항).
             id<MTLSamplerState> sampler = boundSamplers_[stage][binding.location];
             if (sampler == nil) {
-                sampler = BoundTexture(stage, binding.pair)->sampler;
+                sampler = SamplerTexture(stage, binding.pair)->sampler;
             }
 
             binder.Sampler(stage, sampler, location);

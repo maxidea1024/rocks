@@ -20,10 +20,7 @@ internal static class EnginePlanning
     public static EngineLayout Layout(LoadedRules rules, BuildContext context, string root, NativeToolchain toolchain,
         NativeConfiguration configuration, bool createDirectories)
     {
-        var pluginSet = DescriptorModuleSet.Resolve(DescriptorOwner.ForEngine(rules.Target.Name, rules.Target.Plugins, root) with
-        {
-            AllowEnginePluginsEnabledByDefault = rules.Target.AllowEnginePluginsEnabledByDefault
-        }, rules.Plugins, toolchain.Platform, configuration, rules.Target.Kind);
+        DescriptorModuleSet pluginSet = EngineTargetPlugins.Resolve(rules.Target, rules.Modules, rules.Plugins, root, toolchain.Platform, configuration);
         (IReadOnlyList<NativeModuleInput> ruleModules, IReadOnlyList<string> featureModules) = rules.Target.ScriptPolicies.LinkFeatures(rules.Target.Kind,
             configuration, pluginSet.LinkIntoPrimary(pluginSet.Apply(rules.Modules, rules.Target.Modules), rules.Target.Modules), rules.Target.Modules);
         string[] buildRoots = [.. rules.Target.Modules.Concat(pluginSet.IncludedPluginModules).Concat(featureModules)

@@ -478,9 +478,9 @@ private:
     // 컴포넌트 질의 기준 자세를 지금 컴포넌트 자세로 둔다(13.3절 6 — body와 맞춘 때).
     void RecordBodyReferencePose() noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmData", Edit, Category = "Instances",
-                   Apply = "OnInstanceDataAssigned", DisplayName = "Instances",
-                   Help = "Instances of the mesh, in component space.")
+    ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmData", Edit, Category = "Instances", Packed,
+                   MaxElements = 16777216, Apply = "OnInstanceDataAssigned",
+                   DisplayName = "Instances", Help = "Instances of the mesh, in component space.")
     Array<InstancedStaticMeshInstanceData> perInstanceSmData_;
     ROCKS_SETTER(AssignPerInstanceSmData, perInstanceSmData_)
     ROCKS_PROPERTY(ReadOnly, Name = "numCustomDataFloats", Edit, Category = "Instances", Min = 0,
@@ -489,7 +489,8 @@ private:
     int32 numCustomDataFloats_ = 0;
     ROCKS_SETTER(AssignNumCustomDataFloats, numCustomDataFloats_)
     ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmCustomData", Edit, Category = "Instances",
-                   Apply = "OnCustomDataAssigned", DisplayName = "Custom Data",
+                   MaxElements = 16777216, Apply = "OnCustomDataAssigned",
+                   DisplayName = "Custom Data",
                    Help = "Custom values of all instances, one block per instance.")
     Array<float> perInstanceSmCustomData_;
     ROCKS_SETTER(AssignPerInstanceSmCustomData, perInstanceSmCustomData_)

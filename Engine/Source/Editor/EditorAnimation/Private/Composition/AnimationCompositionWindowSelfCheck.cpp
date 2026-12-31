@@ -6,6 +6,7 @@
 #include "../SelfCheckAssets.h"
 #include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelineView.h"
+#include "AnimationCompositionPlayCheck.h"
 #include "AnimationCompositionWindow.h"
 #include "Preview/AnimationCompositionPreview.h"
 #include "Preview/AnimationCompositionSectionsPanel.h"
@@ -193,6 +194,15 @@ bool AnimationCompositionWindow::SelfCheck(const PanelSelfCheckContext& context)
                         docks_->IsTabWellHidden(AnimationCompositionViewportTab),
                     EditorName, "the tab wells of the viewport and the timeline are hidden",
                     passed);
+    if (HasAnimationCompositionPreviewMesh(*session_, composition_)) {
+        return RunAnimationCompositionPlayCheck({.allocator = allocator_,
+                                                 .window = *this,
+                                                 .assets = *session_,
+                                                 .composition = composition_},
+                                                context) &&
+               passed;
+    }
+
     if (!context.scratchProject || !context.capture.IsBound() || !context.drawFrames.IsBound()) {
         return passed;
     }

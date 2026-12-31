@@ -11,6 +11,14 @@
 
 namespace rocks {
 
+namespace {
+
+bool SameText(StringView a, StringView b) noexcept {
+    return a.ByteCount() == b.ByteCount() && memcmp(a.Data(), b.Data(), a.ByteCount()) == 0;
+}
+
+} // namespace
+
 Result<void> NavSettingsFingerprints(const NavigationSettings* settings, NamePool& names,
                                      Array<NavAgentFingerprint>& out) noexcept {
     const Span<const NavAreaDefinition> areas =
@@ -67,9 +75,7 @@ Result<void> FindUnusableLevelAgents(Span<const uint8> data,
     for (const NavLevelAgent& agent : opened.Value().Agents()) {
         const NavAgentFingerprint* match = nullptr;
         for (const NavAgentFingerprint& row : expected) {
-            const StringView name = row.name.View();
-            if (name.ByteCount() == agent.name.ByteCount() &&
-                memcmp(name.Data(), agent.name.Data(), name.ByteCount()) == 0) {
+            if (SameText(row.name.View(), agent.name)) {
                 match = &row;
                 break;
             }
@@ -86,6 +92,52 @@ Result<void> FindUnusableLevelAgents(Span<const uint8> data,
         }
 
         if (!out.TryPushBack(Move(dropped))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FindMissingLevelAgents(Span<const uint8> data,
+                                    Span<const NavAgentFingerprint> expected,
+                                    Span<const String> mapAgents, Array<String>& out) noexcept {
+    Result<NavLevelData> opened = NavLevelData::Open(data);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    const Span<const NavLevelAgent> stored = opened.Value().Agents();
+    bool walkable = false;
+    for (const NavLevelAgent& agent : stored) {
+        walkable = walkable || !agent.boxes.IsEmpty();
+    }
+
+    if (!walkable) {
+        return Result<void>::Success();
+    }
+
+    for (const NavAgentFingerprint& row : expected) {
+        bool wanted = mapAgents.IsEmpty();
+        for (const String& name : mapAgents) {
+            wanted = wanted || SameText(name.View(), row.name.View());
+        }
+
+        bool found = false;
+        for (const NavLevelAgent& agent : stored) {
+            found = found || SameText(agent.name, row.name.View());
+        }
+
+        if (!wanted || found) {
+            continue;
+        }
+
+        String name(out.GetAllocator());
+        if (Result<void> assigned = name.TryAssign(row.name.View()); !assigned) {
+            return assigned;
+        }
+
+        if (!out.TryPushBack(Move(name))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }

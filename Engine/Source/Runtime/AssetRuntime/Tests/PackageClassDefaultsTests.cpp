@@ -1,5 +1,6 @@
 #include "PackageEditing.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ObjectSerialization/ClassDefaults.h>
 
 // 클래스 기본값 지문 시험이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5c 지문 연결', AssetSystem

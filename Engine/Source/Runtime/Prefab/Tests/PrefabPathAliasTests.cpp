@@ -1,5 +1,6 @@
 #include "PrefabExpandTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Prefab/PrefabAlias.h>
 
 // 접두 별칭 시험이다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.12·16.33.13절 PF7e3c1): 펼친

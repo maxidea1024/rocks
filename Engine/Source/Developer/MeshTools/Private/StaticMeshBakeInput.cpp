@@ -52,18 +52,18 @@ Result<void> CopySlotNames(const StaticMesh& mesh, NamePool& names, Array<String
 Result<void> ReadLod(const StaticMesh& mesh, const mesh_cook::LodInput& input,
                      Array<mesh_cook::StaticMeshBakeLodInput>& out) noexcept {
     Allocator& allocator = out.GetAllocator();
-    const MeshSourceData& source = mesh_cook::InputData(mesh, input);
     mesh_cook::StaticMeshBakeLodInput lod(allocator);
     lod.input = input;
-    if (input.reduceFrom == MeshNoIndex) {
-        if (auto copied = CopySource(source, lod.source); !copied) {
+    if (input.reduceFrom == MeshNoIndex && !input.empty) {
+        if (auto copied = CopySource(mesh_cook::InputData(mesh, input), lod.source); !copied) {
             return copied;
         }
     }
 
     Array<MeshSectionInfo> pack(allocator);
-    if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sectionLod,
-                                                source.polygonGroupCount, lod.sections, pack);
+    if (auto chosen =
+            mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sectionLod,
+                                      mesh_cook::InputGroupCount(mesh, input), lod.sections, pack);
         !chosen) {
         return chosen;
     }
@@ -88,7 +88,7 @@ Result<void> StaticMeshBakeInput::ListBulks(Array<BulkDataRef>& out) const noexc
     }
 
     for (const mesh_cook::StaticMeshBakeLodInput& lod : data_->lods) {
-        if (lod.input.reduceFrom != MeshNoIndex) {
+        if (lod.input.reduceFrom != MeshNoIndex || lod.input.empty) {
             continue;
         }
 

@@ -1,5 +1,6 @@
 #include "AssetFixtureValues.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <TestSupport/NFailAllocator.h>
 #include <stdio.h>

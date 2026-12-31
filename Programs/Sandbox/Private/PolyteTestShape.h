@@ -30,6 +30,9 @@ struct PolyteTestShape {
     // 영향도 담는다. 거짓이면 할당 실패다.
     bool MakeTwoSided(const PolyteTestShape& leaves) noexcept;
 
+    // 가운데를 두고 크기만 factor배로 바꾼다.
+    void Shrink(float factor) noexcept;
+
     // 만든 구나 잎 다발에 z축을 따라 선 본 BoneCount개의 영향을 담는다. 가중치는 heights의
     // 매끄러운 함수고, 보통 메시와 Polyte가 같은 값을 읽도록 정점마다 합이 꼭 255인 8 bit 정수다.
     // 거짓이면 할당 실패다.

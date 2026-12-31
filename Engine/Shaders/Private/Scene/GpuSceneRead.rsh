@@ -53,8 +53,33 @@ struct GpuSceneInstance {
     uint spline;
 };
 
-// 그리기 안 인스턴스 번호(SV_InstanceID) → GPU Scene 인스턴스 번호다.
+#if defined(GPU_SCENE_DRAWS_VIRTUAL_SHADOW)
+#include "/Engine/Shared/VirtualShadowMeshLayout.h"
+
+// 가상 그림자의 풀에 그리는 pass의 인스턴스 목록은 GPU가 만든다(Docs/Design/VirtualShadows 5.5절). 항목마다 GPU Scene 행 뒤에
+// 그릴 창이 이어진다. 이 인스턴스의 항목이 있는 칸이다.
+uint GpuSceneVirtualShadowItem(uint instanceId) {
+    const uint slot = MeshDraw.drawFlags >> VirtualShadowMeshDrawShift;
+    return sceneResources_instanceIndices[slot * VirtualShadowMeshHeadWords] +
+           instanceId * VirtualShadowMeshInstanceWords;
+}
+
+// 이 그리기의 항목 하나가 그리는 인스턴스 수다. 입자만 1이 아니다. 정점 셰이더는 간접 인자를 읽지 못한다.
+uint GpuSceneVirtualShadowItemInstances() {
+    const uint slot = MeshDraw.drawFlags >> VirtualShadowMeshDrawShift;
+    return sceneResources_instanceIndices[slot * VirtualShadowMeshHeadWords + 1u];
+}
+#endif
+
+// 그리기 안 인스턴스 번호(SV_InstanceID) → GPU Scene 인스턴스 번호다. 가상 그림자의 풀에도 그리는 원문은 include하기 전에
+// GPU_SCENE_DRAWS_VIRTUAL_SHADOW를 "이 그리기가 풀에 그리는가"인 식으로 정한다.
 uint GpuSceneInstanceIndex(uint instanceId) {
+#if defined(GPU_SCENE_DRAWS_VIRTUAL_SHADOW)
+    if (GPU_SCENE_DRAWS_VIRTUAL_SHADOW) {
+        return sceneResources_instanceIndices[GpuSceneVirtualShadowItem(instanceId)];
+    }
+#endif
+
     return sceneResources_instanceIndices[MeshDraw.instanceListOffset + instanceId];
 }
 

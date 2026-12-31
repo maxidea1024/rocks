@@ -25,6 +25,8 @@ try
 }
 catch (OperationCanceledException)
 {
+    FileHashCache.BuildInputs.Save();
+    FileHashCache.SourceSnapshots.Save();
     return CancelSignal.ReportCancelled();
 }
 catch (Exception error)
@@ -93,7 +95,7 @@ namespace Rocks.Build.Cli
                 // 게임 프로젝트의 Sparks 단계만 돈다(편집기 저장 경로 — Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.86절).
                 SparksCommand.Name => SparksCommand.Options,
                 // 설치 SDK 내보내기는 데스크톱만이다: platform·android-*·ios-*·adb가 표에 없어 파싱이 거부한다.
-                "sdk" => new HashSet<string>(["root", "target", "configuration", "configurations", "output", "compiler", "rules", "jobs", "destination", "register", SdkExportCommand.VariantsOption, SdkExportCommand.EditorTargetOption, SdkExportCommand.ServerTargetOption, MetadataLayout.VerifySourcesOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
+                "sdk" => new HashSet<string>(["root", "target", "configuration", "configurations", "output", "compiler", "rules", "jobs", "destination", "register", SdkExportCommand.VariantsOption, SdkExportCommand.EditorTargetOption, SdkExportCommand.ServerTargetOption, MetadataLayout.VerifySourcesOption, PublicHeaderChecks.Option, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 // 미리 빌드한 바이너리를 사용자 저장소에 받는다(build·test는 받지 않는다, Docs/Design/ShaderSystem 8절 2항).
                 "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "windows-sdk"], StringComparer.Ordinal),
@@ -229,6 +231,7 @@ namespace Rocks.Build.Cli
                 throw new ArgumentException("--compiler is not used for --platform android; pass --android-ndk instead.");
             }
 
+            var phases = new BuildPhases();
             string androidAbi = options.GetValueOrDefault("android-abi", "arm64");
             int androidApi = int.TryParse(options.GetValueOrDefault("android-api", "26"), out var api) ? api
                 : throw new ArgumentException("android-api must be an integer.");
@@ -282,6 +285,7 @@ namespace Rocks.Build.Cli
                 Console.WriteLine(notice);
             }
 
+            phases.Mark("prepare.toolchain");
             // 옵션 값은 출력을 만들기 전에 확인하고, 미검증 실패는 아래 evidence를 시작한 뒤 FAIL로 남긴다(6.2절).
             bool requireVerified = ToolchainCheck.RequireVerified(options.GetValueOrDefault(ToolchainCheck.RequireVerifiedOption));
             if (!requireVerified && ToolchainCheck.Notice(toolchain) is string unverified)
@@ -355,8 +359,10 @@ namespace Rocks.Build.Cli
                 ? RuleLoader.PrerequisitesOf(rules.Target, ruleSet.Targets, toolchain.Platform, configuration)
                 : [];
 
+            phases.Mark("prepare.rules");
             Directory.CreateDirectory(output);
             await using var invocationLock = await OutputInvocationLock.AcquireAsync(output, cancellationToken);
+            phases.Mark("prepare.output-lock");
             // 앞 실행의 PASS 보고서가 이번 실행의 실패(메타 단계·빌드 예외 포함)를 성공으로 보이게 하지 않는다.
             // 파일 하나 컴파일은 빌드 보고서(action-report)를 바꾸지 않는다.
             if (!singleFile)
@@ -367,7 +373,13 @@ namespace Rocks.Build.Cli
             Directory.CreateDirectory(Path.Combine(output, "Generated"));
             // 파일 해시를 빌드 사이에 기억한다(Docs/Design/ReflectionHeaderParser.ko.md HP7c — 툴체인·입력 파일 재해시). 작업 사본의 out 하나를 모든 대상이 함께 쓴다.
             FileHashCache.BuildInputs.Attach(Path.Combine(root, "out", ".rocks-file-hashes.json"));
+            phases.Mark("prepare.file-hashes");
             var evidence = await BuildEvidence.StartAsync(root, Path.GetRelativePath(Path.Combine(root, "out"), output), toolchain.Environment);
+            // 나란히 도는 다른 빌드가 방금 읽은 소스를 다시 읽지 않게 바로 저장한다(Docs/Design/UnityBuildPch.ko.md 4.8절).
+            FileHashCache.SourceSnapshots.Share();
+            phases.Mark("prepare.source-snapshot");
+            phases.RecordTo(evidence);
+            evidence.Phases = phases;
             evidence.SetConfiguration(configuration.ToString(), targetName, configuration == NativeConfiguration.Asan ? "address" : "none", toolchain.CompilerPath, toolchain.Identity);
             evidence.SetToolchainVerified(toolchain.ToolchainVerified, toolchain.StlClangCheck);
             if (ToolchainCheck.Enforce(toolchain, requireVerified) is string rejected)
@@ -385,16 +397,18 @@ namespace Rocks.Build.Cli
                 // 그 사용은 오류), 주 실행 파일에 링크하도록 표시한다. 켠 플러그인 모듈은 타깃이 참조하지 않아도 빌드 대상이다.
                 // 규칙 해석·플러그인 적용·메타 배치는 projectfiles와 같은 함수다(Docs/Design/ProjectFiles.ko.md 8.1절).
                 EngineLayout layout = EnginePlanning.Layout(rules, context, root, toolchain, configuration, createDirectories: true);
+                phases.Mark("prepare.layout");
+                phases.RecordTo(evidence);
                 if (rules.Target.ScriptPolicies.ReleaseNotice(targetName, rules.Target.Kind, configuration) is { } scriptNotice)
                 {
                     Console.WriteLine(scriptNotice);
                 }
 
                 var pluginSet = layout.PluginSet;
-                if (args[0] == "sdk" && pluginSet.EnabledPlugins.Count != 0)
+                if (args[0] == "sdk" || sdkVariant is not null)
                 {
-                    throw new ArgumentException($"Target {targetName}: an installed SDK does not carry engine plugins; the export target enables " +
-                        string.Join(", ", pluginSet.EnabledPlugins.Select(plugin => plugin.Name)) + ".");
+                    // 몇 시간 걸리는 빌드 전에 알린다.
+                    InstalledSdk.Contents(rules.Target, pluginSet, rules.Modules, layout.Metadata.Modules, layout.BuildRoots);
                 }
 
                 // 선행 타깃을 자기 규칙으로, 같은 옵션(구성·도구 체인·플랫폼·빌드 방식)으로 따로 빌드한다(3.11절). 목록은 이미 평탄하므로 안쪽
@@ -421,6 +435,7 @@ namespace Rocks.Build.Cli
 
                 string[] buildRoots = layout.BuildRoots;
                 var plan = layout.Metadata;
+                FileHashCache.BuildInputs.Refresh();
                 // 메타 단계 세션: 입력 메모(native와 함께 쓴다)·판정 기록·보고(Docs/Design/BuildReuse 2장).
                 MetadataSession metaSession = MetadataSession.Create(context, toolchain);
                 var metaStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -453,6 +468,7 @@ namespace Rocks.Build.Cli
                     return 1;
                 }
 
+                FileHashCache.BuildInputs.Share();
                 // 파일 하나 컴파일: 메타 생성까지 평소처럼 한 뒤 고른 소스의 논리 명령만 돈다(증분 기록·보고서·평소 object는 그대로다).
                 if (options.TryGetValue(SingleFileCommand.Option, out string? files))
                 {
@@ -529,6 +545,7 @@ namespace Rocks.Build.Cli
                     "on" => throw new ArgumentException($"--{PlanOnlyOption} on is supported by 'build' only."),
                     _ => throw new ArgumentException($"{PlanOnlyOption} must be on or off.")
                 };
+                FileHashCache.BuildInputs.Refresh();
                 var nativeStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 var result = await new NativeBuildEngine().BuildAsync(EnginePlanning.Request(toolchain, configuration, rules.Target, root, output,
                     modules, targets, engineVersion, Jobs(options)) with
@@ -610,7 +627,7 @@ namespace Rocks.Build.Cli
                 if (args[0] == "sdk")
                 {
                     await sdkAssembly!.AddConfigurationAsync(root, configuration, toolchain, engineVersion, evidence.SourceBefore,
-                        InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result, cancellationToken);
+                        InstalledSdk.Contents(rules.Target, pluginSet, rules.Modules, plan.Modules, targets), plan.Generated, result, cancellationToken);
                 }
 
                 // Editor 변형: 선행 타깃 출력의 bin 파일(ShaderCompileWorker — 엔진 코드가 실행 파일 옆에서 찾는다)을 실행 파일 옆에 함께 싣는다.
@@ -625,13 +642,13 @@ namespace Rocks.Build.Cli
                             : throw new InvalidOperationException($"Prerequisite target {prerequisite.Name} has no bin folder at {binaries}.");
                     })];
                     await sdkAssembly!.AddEditorVariantAsync(root, configuration, toolchain, engineVersion, evidence.SourceBefore, targetName, output,
-                        companions, InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result, cancellationToken);
+                        companions, InstalledSdk.Contents(rules.Target, pluginSet, rules.Modules, plan.Modules, targets), plan.Generated, result, cancellationToken);
                 }
 
                 if (sdkVariant == SdkVariant.Server)
                 {
                     sdkAssembly!.AddServerVariant(root, configuration, toolchain, engineVersion, evidence.SourceBefore, targetName,
-                        InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result);
+                        InstalledSdk.Contents(rules.Target, pluginSet, rules.Modules, plan.Modules, targets), plan.Generated, result);
                 }
 
                 string? notices = args[0] is "build" or "test" && profile is null

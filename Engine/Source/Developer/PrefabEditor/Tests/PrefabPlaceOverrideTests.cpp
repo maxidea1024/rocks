@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabRevision.h>
 #include <WorldTestFixtures/SkipFixture.generated.h>

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <ImageCodec/ImageDecode.h>

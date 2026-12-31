@@ -1,5 +1,6 @@
 #include "PackageEditing.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Checked.h>
 #include <Platform/Memory.h>
 

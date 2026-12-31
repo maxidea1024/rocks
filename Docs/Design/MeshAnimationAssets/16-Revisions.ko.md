@@ -69,3 +69,4 @@
 - 개정 63(2026-12-28): 슬롯 UV 밀도를 쿠킹이 채운다(TextureStreaming TS2c1) — 4.3절·5.5.1절 4. 처리기 버전은 정적 메시 16, 스킨 메시 10이다(트렁크와 합치며 정한 번호). 개정 58·60·61은 물리 세션 몫이다.
 - 개정 64(2026-12-29): 애니메이션 속성(AnimationRuntime AR7b) — 7.2절·7.4절: `ClipSourceData::attributes`와 `ClipPlaybackData::attributes`. 저장 형식이 바뀌어 클립의 쿠킹 처리기 버전을 3으로 올렸다.
 - 개정 65(2026-12-29): 클립 임포트 명세가 애니메이션 속성을 받는다(AnimationRuntime AR7e) — 7.6.2절. 재임포트하면 모두 새것으로 바꾼다. 옮기지 못한 것은 수만 받아 경고한다.
+- 개정 66(2026-12-31): 이음매나 극점이 계산 오차만큼 어긋난 메시를 아주 적게 줄이면 LOD 0의 사본이 쿠킹되던 결함을 고쳤다 — 5.7.1절 2·4. 같은 점으로 보는 거리 안의 위치는 늘 합친다(삼각형 9,024개인 구를 1%로 줄일 때 오차가 102 cm에서 4.8 cm가 된다). 접기로 닿을 수 없는 목표를 주어도 결과가 비지 않게 가장 큰 조각을 남긴다. 공용 축소기에 `MeshSimplifyInput::keepLargestPart`를 더했고, 정적 메시와 스킨 메시의 LOD 축소가 켠다. `StaticMeshReductionVersion` 2, `SkinnedMeshReductionVersion` 3이라 줄인 LOD를 다시 쿠킹한다. Polyte 대체 메시는 켜지 않는다(Polyte가 정한다).

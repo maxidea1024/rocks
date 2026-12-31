@@ -1,6 +1,7 @@
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingCellRecord.generated.h>

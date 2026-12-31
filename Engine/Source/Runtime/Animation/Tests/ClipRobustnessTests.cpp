@@ -1,5 +1,6 @@
 #include "ClipTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <TestSupport/NFailAllocator.h>

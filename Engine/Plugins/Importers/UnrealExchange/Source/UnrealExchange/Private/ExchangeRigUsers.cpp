@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/ControlRigModuleRigs.h>

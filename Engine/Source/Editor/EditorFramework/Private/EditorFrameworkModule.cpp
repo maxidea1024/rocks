@@ -35,6 +35,7 @@
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
+#include "Shell/ShellMissingPlugins.h"
 #include "Shell/ShellLightBake.h"
 #include "Shell/ShellLightingMenu.h"
 #include "Shell/ShellLightingPreferences.h"
@@ -473,6 +474,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                    &extensions.AssetPreSave());
     assetEditing.SetNotifications(&notifications);
     levels.SetNotifications(&notifications);
+    // 끈 플러그인의 타입이 있는 레벨을 열면 그 플러그인을 알린다(Docs/Design/BuildTargets 3.15절).
+    ShellMissingPlugins missingPlugins(allocator, plugins, *args.modules, notifications);
+    levels.SetMissingPlugins(&missingPlugins);
+    ROCKS_ON_SCOPE_EXIT {
+        levels.SetMissingPlugins(nullptr);
+    };
     if (auto started = assetEditing.Start(); !started) {
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",

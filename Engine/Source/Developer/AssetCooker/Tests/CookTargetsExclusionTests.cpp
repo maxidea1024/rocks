@@ -1,6 +1,7 @@
 #include "CookTestSupport.h"
 
 #include <AssetCooker/CookProcessor.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 
 // 처리기의 의존 판정 시험이다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정"): Skip한 Hard·Soft

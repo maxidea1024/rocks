@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
+#include <PolyteBuild/PolyteCut.h>
 #include <PolyteBuild/PolyteDag.h>
 
 // Polyte를 쓰지 않는 경로가 그릴 거친 메시를 계층에서 만든다(Docs/Design/Polyte 3.5절, UE
@@ -60,5 +61,21 @@ struct PolyteFallbackMesh {
 ROCKS_POLYTEBUILD_API Result<void> BuildPolyteFallback(const PolyteDag& dag,
                                                        const PolyteFallbackSettings& settings,
                                                        PolyteFallbackMesh& out) noexcept;
+
+// 목표에 맞는 절단면을 메시 공간에 펼친다. 위상을 다시 줄이지 않고 cluster를 그대로 잇는다. 원본이
+// 필요하지만 다 펴면 너무 큰 조립 메시의 거리장, 충돌, 뒤 LOD에 쓴다(11.7절). 삼각형 수의 목표는
+// 조금 넘을 수 있다. scratch가 null이면 out의 할당기를 쓴다. 나머지는 BuildPolyteFallback과 같다.
+// 오류: 할당 실패.
+//
+// 사용 예:
+//   PolyteCutTarget target;
+//   target.triangles = 2'000'000;
+//   target.error = 0.1f * PolyteRelativeErrorUnit(dag);
+//   PolyteFallbackMesh expanded(allocator);
+//   if (auto done = ExpandPolyteMesh(dag, target, nullptr, expanded); !done) { return done; }
+ROCKS_POLYTEBUILD_API Result<void> ExpandPolyteMesh(const PolyteDag& dag,
+                                                    const PolyteCutTarget& target,
+                                                    Allocator* scratch,
+                                                    PolyteFallbackMesh& out) noexcept;
 
 } // namespace rocks

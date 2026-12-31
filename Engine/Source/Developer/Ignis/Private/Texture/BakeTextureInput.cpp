@@ -3,6 +3,7 @@
 #include "../Bulk/BakeBulkReader.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 namespace rocks::bake_texture {
 

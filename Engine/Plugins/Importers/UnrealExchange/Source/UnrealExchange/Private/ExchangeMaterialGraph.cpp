@@ -4,6 +4,7 @@
 #include "ExchangeMaterialGraphTables.h"
 #include "ExchangeSettingValues.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Hash/Sha256.h>
 #include <Core/Text/NamePool.h>

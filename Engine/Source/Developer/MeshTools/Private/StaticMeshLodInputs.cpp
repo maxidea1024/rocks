@@ -1,5 +1,6 @@
 #include "StaticMeshLodInputs.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
@@ -211,6 +212,25 @@ Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName,
 
         if (auto pushed = inputs.TryPushBack(input); !pushed) {
             return pushed;
+        }
+    }
+
+    if (!mesh.assembly.IsEmpty()) {
+        if (inputs.IsEmpty()) {
+            LodInput input;
+            input.empty = true;
+            input.screenSize = 1.0f;
+            if (!mesh.sourceLods.IsEmpty()) {
+                input.build = mesh.sourceLods[0].build;
+            }
+
+            if (auto pushed = inputs.TryPushBack(input); !pushed) {
+                return pushed;
+            }
+        }
+
+        for (LodInput& input : inputs) {
+            input.build.generateLightmapUVs = false;
         }
     }
 

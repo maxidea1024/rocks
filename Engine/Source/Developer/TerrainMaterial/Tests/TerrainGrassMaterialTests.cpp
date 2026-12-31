@@ -13,6 +13,8 @@
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainPhysicalMaterialInput.generated.h>
@@ -458,7 +460,8 @@ TEST(TerrainGrassMaterial_HashIsStable) {
         };
         return registry.AddReference(access, scene.parent, value.layerTextures, brick).IsOk() &&
                addEmpty(value.layerSparseVolumeTextures) && addEmpty(value.layerVirtualTextures) &&
-               addEmpty(value.layerToonProfiles) && addEmpty(value.layerSpecularProfiles);
+               addEmpty(value.layerToonProfiles) && addEmpty(value.layerSpecularProfiles) &&
+               addEmpty(value.layerPhysicalMaterials);
     }));
     CHECK(scene.HashOf(scene.parent) == first);
 }

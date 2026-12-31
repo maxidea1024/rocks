@@ -26,9 +26,10 @@ struct PagePlan {
 };
 
 // out의 pages·parts·groups·groupParents·pageDependencies·rootPageCount를 채운다. 뿌리 묶음을 먼저
-// 루트 page에 모두 놓고, 그다음은 거친 단계부터, 한 단계 안에서는 가까운 묶음끼리 놓는다. pieces의
-// 앞 dag.set.clusters.Size()개는 cluster와 번호가 같고 나머지는 next로 이어진다. 오류: 할당 실패,
-// page가 65536개를 넘으면 CapacityExceeded.
+// 루트 page에 모두 놓고, 그다음은 거친 단계부터, 한 단계 안에서는 가까운 묶음끼리 놓는다. 조립
+// 메시는 부품의 뿌리, 메시, 부품마다의 나머지 차례다. pieces의 앞 dag.set.clusters.Size()개는
+// cluster와 번호가 같고 나머지는 next로 이어진다. 오류: 할당 실패, page가 65536개를 넘으면
+// CapacityExceeded.
 Result<void> PlanPages(const PolyteDag& dag, Span<const ClusterPiece> pieces,
                        Span<const ClusterCode> codes, uint32 minimumResidencyKb, PagePlan& plan,
                        PolyteEncodedMesh& out) noexcept;

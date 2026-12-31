@@ -314,7 +314,8 @@ WriteFailure(CommandletOutput& output, Allocator& allocator, StringView command,
              ErrorCode error) noexcept;
 
 // 에셋을 가리키는 인수(논리 경로나 AssetId)의 패키지 id를 id에 둔다. 경로는 세션의 색인에서
-// 찾는다. AssetId는 색인에 있는지 보지 않는다(여는 쪽이 NotFound를 낸다). 거짓이면 `<명령>:
+// 찾고, 없으면 별칭으로 찾아 경고 줄(AliasResolved)을 쓴다. 그래서 옮긴 에셋의 옛 경로도 된다.
+// AssetId는 색인에 있는지 보지 않는다(여는 쪽이 NotFound를 낸다). 거짓이면 `<명령>:
 // <코드>: <argument>: <이유>` 줄을 쓰고 failure에 종료 코드 1을 두었다(할당·출력 쓰기 실패는 그
 // 오류).
 //
@@ -356,12 +357,14 @@ ROCKS_ASSETCOMMANDLETS_API Result<int32> FlushCache(CommandletOutput& output, Al
 
 // 프로젝트가 켠 플러그인 모듈을 plugins에 모은다(OpenSession과 세션 없이 타입만 여는
 // asset-load-cooked <대상>이 쓴다). 이 실행 파일에 없는 모듈은 `<명령>: warning: <모듈>: ...` 줄을
-// 쓰고 계속한다. 거짓이면 `<명령>: <코드>: <경로>: <이유>` 줄을 쓰고 failure에 종료 코드를 두었다
+// 쓰고, 없는 Developer 모듈(scope가 RuntimeAndDeveloper일 때)은 `<명령>: note: ...` 줄을 쓰고
+// 계속한다. 거짓이면 `<명령>: <코드>: <경로>: <이유>` 줄을 쓰고 failure에 종료 코드를 두었다
 // (할당·출력 쓰기 실패는 그 오류).
 ROCKS_ASSETCOMMANDLETS_API bool
 CollectPluginModules(CommandletOutput& output, Allocator& allocator, StringView command,
                      const ProjectLayout& layout, const ModuleLoader& modules,
-                     ProjectPluginModules& plugins, Result<int32>& failure) noexcept;
+                     ProjectPluginModules& plugins, Result<int32>& failure,
+                     PluginModuleScope scope = PluginModuleScope::Runtime) noexcept;
 
 // 프로젝트를 열고(write면 바로 잠그고 — 색인은 잠금 아래에서 만든다) 타입을 등록하고 서비스를
 // 만든다. engineDirectory는 OpenProject와 같다. 실패하면 `<명령>: <코드>: <대상>: <설명>` 줄을 쓰고

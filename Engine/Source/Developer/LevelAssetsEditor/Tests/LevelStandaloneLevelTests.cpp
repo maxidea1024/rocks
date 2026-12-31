@@ -3,6 +3,7 @@
 #include "LevelEmbedTestSupport.h"
 #include "LevelStreamingTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/MathUtility.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelInstanceActor.generated.h>

@@ -13,12 +13,6 @@ namespace {
 
 namespace skin_pose_bake_file {
 
-// 기준 pose의 정점을 본의 새 자리로 옮기는 행렬이다. 움직이지 않은 본은 moved가 거짓이다.
-struct BoneMove {
-    Mat4d matrix = Mat4d::Identity();
-    bool moved = false;
-};
-
 // 옮긴 정점 값이다. 모두 성공한 뒤 메시와 바꾼다.
 struct Moved {
     explicit Moved(Allocator& allocator) noexcept
@@ -44,38 +38,6 @@ struct Job {
 
 bool SameTransform(const Transform& a, const Transform& b) noexcept {
     return platform::MemoryEquals(&a, &b, sizeof(Transform));
-}
-
-// 본마다의 이동을 구한다. 부모가 앞에 있으므로 한 번에 끝난다.
-Result<void> FindMoves(const Job& job, Array<BoneMove>& moves) noexcept {
-    const usize count = job.bones.bones.Size();
-    Array<Mat4d> reference(job.scratch);
-    Array<Mat4d> component(job.scratch);
-    if (!reference.TryResize(count) || !component.TryResize(count) || !moves.TryResize(count)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (usize bone = 0; bone < count; ++bone) {
-        const int32 parent = job.bones.bones[bone].parentIndex;
-        const Mat4d local = job.bones.referencePose[bone].ToMatrix();
-        reference[bone] =
-            parent == NoParentBone ? local : local * reference[static_cast<usize>(parent)];
-        component[bone] = reference[bone];
-        // 루트는 빠지지 않는다. 남은 본은 기준 pose 그대로다.
-        if (job.replacements[bone] == bone || parent == NoParentBone) {
-            continue;
-        }
-
-        const bool moved = moves[static_cast<usize>(parent)].moved ||
-                           !SameTransform(job.pose[bone], job.bones.referencePose[bone]);
-        if (moved) {
-            component[bone] = job.pose[bone].ToMatrix() * component[static_cast<usize>(parent)];
-            moves[bone].matrix = job.mesh.inverseBindMatrices[bone] * component[bone];
-            moves[bone].moved = true;
-        }
-    }
-
-    return Result<void>::Success();
 }
 
 // 정점 하나를 옮긴다. 움직인 본의 영향이 없으면 거짓이고 값은 그대로다.
@@ -137,7 +99,9 @@ bool MoveVertex(const Job& job, Span<const BoneMove> moves, uint32 vertex) noexc
 Result<void> MoveVertices(const Job& job) noexcept {
     const StaticMeshBuildResult& mesh = job.mesh.mesh;
     Array<BoneMove> moves(job.scratch);
-    if (auto found = FindMoves(job, moves); !found) {
+    if (auto found = FindBoneMoves(job.bones, job.pose, job.replacements,
+                                   job.mesh.inverseBindMatrices.View(), job.scratch, moves);
+        !found) {
         return found;
     }
 
@@ -189,6 +153,40 @@ bool ValidPose(const BoneHierarchy& bones, const SkinnedMeshBuildResult& mesh,
     }
 
     return true;
+}
+
+Result<void> FindBoneMoves(const BoneHierarchy& bones, Span<const Transform> pose,
+                           Span<const uint16> replacements, Span<const Mat4d> inverseBind,
+                           Allocator& scratch, Array<BoneMove>& moves) noexcept {
+    const usize count = bones.bones.Size();
+    Array<Mat4d> reference(scratch);
+    Array<Mat4d> component(scratch);
+    if (!reference.TryResize(count) || !component.TryResize(count) || !moves.TryResize(count)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize bone = 0; bone < count; ++bone) {
+        const int32 parent = bones.bones[bone].parentIndex;
+        const Mat4d local = bones.referencePose[bone].ToMatrix();
+        reference[bone] =
+            parent == NoParentBone ? local : local * reference[static_cast<usize>(parent)];
+        component[bone] = reference[bone];
+        // 루트는 빠지지 않는다. 남은 본은 기준 pose 그대로다.
+        if (replacements[bone] == bone || parent == NoParentBone) {
+            continue;
+        }
+
+        const bool moved =
+            moves[static_cast<usize>(parent)].moved ||
+            !skin_pose_bake_file::SameTransform(pose[bone], bones.referencePose[bone]);
+        if (moved) {
+            component[bone] = pose[bone].ToMatrix() * component[static_cast<usize>(parent)];
+            moves[bone].matrix = inverseBind[bone] * component[bone];
+            moves[bone].moved = true;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> BakeRemovedBones(const BoneHierarchy& bones, Span<const Transform> pose,

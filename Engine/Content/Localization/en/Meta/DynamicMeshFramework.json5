@@ -92,10 +92,6 @@
       "source": "Constant",
       "context": "rocks::DynamicMeshColorMode::Constant DisplayName"
     },
-    "6c7af65b-cebe-940f-753c-85702f0db365": {
-      "source": "Rendering",
-      "context": "Category Rendering"
-    },
     "72d5c5b8-1f8e-b9ac-9129-ea66b0aae726": {
       "source": "Leaves the UVs out of the collision mesh even when the physics settings support UVs from hit results. Saves memory and build time.",
       "context": "rocks::DynamicMeshComponent::disableUvHitResults_ Help"

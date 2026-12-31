@@ -39,6 +39,11 @@ private:
     bool Set(const Operation& operation, ObjectHandle object) noexcept;
     bool Spawn(const Operation& operation) noexcept;
     bool AddComponent(const Operation& operation) noexcept;
+    // 더할 컴포넌트를 붙일 컴포넌트다. 적지 않았거나 null이거나 actor 자신이면 비운다(루트에
+    // 붙는다). 다른 Actor의 것이거나 자리가 없는 것이면 까닭을 쓰고 거짓이다.
+    bool FindAddParent(const Operation& operation, ObjectHandle actor,
+                       ObjectHandle& parent) noexcept;
+    bool IsSceneComponent(ObjectHandle object) noexcept;
     bool Delete(const Operation& operation) noexcept;
     bool Attach(const Operation& operation, ObjectHandle child, JsonValue parent,
                 bool keepWorld) noexcept;

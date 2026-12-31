@@ -1,5 +1,6 @@
 #include "ExchangeMeshTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <UnrealExchange/ExchangeClothSettings.h>
 #include <UnrealExchange/ExchangeSkeletalMesh.h>

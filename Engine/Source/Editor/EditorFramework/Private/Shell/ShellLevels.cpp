@@ -1,6 +1,7 @@
 #include "ShellLevels.h"
 
 #include "ShellLevelConfig.h"
+#include "ShellMissingPlugins.h"
 #include "ShellTryout.h"
 
 #include <EditorFramework/Commands/CommandMenuItems.h>
@@ -376,6 +377,7 @@ Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
         return opened;
     }
 
+    NoticeMissingPlugins();
     RevealLevel();
 
     return Result<void>::Success();
@@ -392,6 +394,7 @@ Result<void> ShellLevels::OpenLevelQuiet(AssetId id, AssetDiagnostic* failure) n
 
     auto opened = OpenSession(id, failure);
     if (opened) {
+        NoticeMissingPlugins();
         RevealLevel();
     }
 
@@ -536,6 +539,21 @@ bool ShellLevels::SaveLevel() noexcept {
     NoticeMissingReferences(saved.Value().missingReferences);
     saved_.ExecuteIfBound(session_.LevelId());
     return true;
+}
+
+void ShellLevels::NoticeMissingPlugins() noexcept {
+    if (missingPlugins_ == nullptr || session_.SkippedTypes().IsEmpty()) {
+        return;
+    }
+
+    String name(allocator_);
+    if (auto named = LevelName(name); !named) {
+        Log::Warning(LogEditorFramework, "The level name could not be built ({Error})",
+                     ErrorCodeName(named.Error()));
+        return;
+    }
+
+    missingPlugins_->ReportLevel(name.View(), session_.SkippedTypes());
 }
 
 void ShellLevels::NoticeMissingReferences(uint32 count) noexcept {

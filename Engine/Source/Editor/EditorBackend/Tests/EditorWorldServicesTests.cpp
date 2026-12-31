@@ -1,5 +1,6 @@
 #include "EditorLevelSessionTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>

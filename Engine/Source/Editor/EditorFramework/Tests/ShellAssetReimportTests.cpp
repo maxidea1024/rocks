@@ -6,6 +6,7 @@
 #include "ShellNotificationTestSupport.h"
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>

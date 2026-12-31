@@ -10,7 +10,9 @@ namespace rocks {
 
 class Font;
 class ObjectRegistry;
+class Texture2D;
 struct CompositeFontDesc;
+struct FontPageInfo;
 struct PrebakedFontData;
 struct TypefaceDesc;
 
@@ -40,6 +42,11 @@ private:
     Result<void> CheckFace(ObjectHandle face, int32 subFaceIndex, usize item) noexcept;
     Result<void> CheckScaling(float scaling) noexcept;
     Result<void> CheckPrebaked(const PrebakedFontData& prebaked) noexcept;
+    Result<void> CheckPages(const PrebakedFontData& prebaked) noexcept;
+    // hasPageSizes면 칸이 페이지 안인지도 본다.
+    Result<void> CheckCharacters(const PrebakedFontData& prebaked, bool hasPageSizes) noexcept;
+    Result<void> CheckPageSource(const Texture2D& page, const FontPageInfo& info,
+                                 usize item) noexcept;
 
     ObjectRegistry& registry_;
     const ObjectAccessContext& access_;

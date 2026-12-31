@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <AssetTestFixtures/MeshAssets.generated.h>
 #include <AssetTestFixtures/MeshAssets.h>

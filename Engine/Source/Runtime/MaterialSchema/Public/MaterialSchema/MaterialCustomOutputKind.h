@@ -19,6 +19,10 @@
 // EvaluateMaterialCustomOutputPrevious_<name><번호>도 만든다.
 namespace rocks::material {
 
+// 출력마다 물리 재질을 주는 종류(assetField)의 최대 입력 수다(Docs/Design/MaterialSystem 21.4절,
+// UE RenderTracePhysicalMaterialOutputs).
+inline constexpr usize MaxPhysicalMaterialOutputs = 16;
+
 // 종류 하나다. MaterialCustomOutput이나 MaterialDynamicCustomOutput으로 만든다.
 //
 // 수명: 문자열과 배열은 등록한 모듈의 정적 data다.
@@ -40,10 +44,28 @@ struct MaterialCustomOutputKind {
     // dynamicInputs일 때 핀마다의 성분 수(1–4)다.
     uint8 dynamicWidth = 1;
     MaterialCustomOutputMissing dynamicMissing = MaterialCustomOutputMissing::Error;
+    // 비지 않으면 출력마다 물리 재질이 있다(MaterialSystem 21.4절). 값은 노드의 참조 선언
+    // (MaterialAssetReferenceField::field) 가운데 역할이 PhysicalMaterial인 배열 경로이고, 배열
+    // 원소 i의 참조가 출력 i의 물리 재질이다. 번역이 목록을 만들어 쿠킹 데이터에 담는다
+    // (MaterialArtifact::physicalMaterialOutputs). dynamicInputs일 때만 쓴다. 목록이 머티리얼에
+    // 하나뿐이라 이 값을 둔 종류도 하나만 등록된다.
+    StringView assetField;
 
     constexpr MaterialCustomOutputKind NormalRoot() const noexcept {
         MaterialCustomOutputKind copy = *this;
         copy.normalRoot = true;
+        return copy;
+    }
+
+    // 출력마다 물리 재질을 주는 종류로 만든다.
+    //
+    // 사용 예:
+    //   MaterialDynamicCustomOutput("MyModule.SurfaceOutput", "Surface", "SURFACE", 1,
+    //                               MaterialCustomOutputMissing::Error)
+    //       .PhysicalMaterials("inputs[].physicalMaterial")
+    constexpr MaterialCustomOutputKind PhysicalMaterials(StringView field) const noexcept {
+        MaterialCustomOutputKind copy = *this;
+        copy.assetField = field;
         return copy;
     }
 };

@@ -4,6 +4,7 @@
 #include "ClipRetargetRunner.h"
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 namespace rocks {
 

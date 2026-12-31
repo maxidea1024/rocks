@@ -1,6 +1,7 @@
 #include <UnrealExchange/ExchangeAnimationBlend.h>
 #include <UnrealExchange/ExchangeBlendSpaceSettings.h>
 #include <Animation/Blend/AnimationBlend.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 
 #include "ExchangeAnimationData.h"

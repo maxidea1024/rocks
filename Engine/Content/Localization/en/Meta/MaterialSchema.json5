@@ -480,6 +480,10 @@
       "source": "Sparse Volume Texture Sample Properties",
       "context": "rocks::material::SparseVolumeTextureSampleProperties DisplayName"
     },
+    "172cad2d-1edd-2a9c-88fc-603d39368849": {
+      "source": "First Factor",
+      "context": "rocks::material::MaterialTextureSample::firstFactor DisplayName"
+    },
     "175b77ad-d9c3-328d-5b06-6005a8bd4f76": {
       "source": "Added Vertex Inputs",
       "context": "rocks::material::MaterialTraitOverrides::addedVertexInputs DisplayName"
@@ -532,6 +536,10 @@
       "source": "Const Coordinate",
       "context": "rocks::material::TextureSampleParameterSubUvProperties::constCoordinate DisplayName"
     },
+    "1992ce0a-0ff9-374c-1d07-3f4e30148458": {
+      "source": "Material Texture Sample Factor",
+      "context": "rocks::material::MaterialTextureSampleFactor DisplayName"
+    },
     "1993b9fc-1223-f8f3-00f2-e012ed56e3a5": {
       "source": "Billboard",
       "context": "rocks::material::SpeedTreeGeometryType::Billboard DisplayName"
@@ -559,6 +567,10 @@
     "1a5634a5-61dd-5096-2a56-a2ce9b4bb4c6": {
       "source": "Const Coordinate",
       "context": "rocks::material::TextureSampleParameter2DArrayProperties::constCoordinate DisplayName"
+    },
+    "1a87d20e-dee4-d254-307c-5f2abfe0b02b": {
+      "source": "Texture Sample Factors",
+      "context": "rocks::material::MaterialArtifact::textureSampleFactors DisplayName"
     },
     "1b0c7f6a-ef8e-e3c3-14da-a35472ff91c9": {
       "source": "Local Space",
@@ -1020,10 +1032,6 @@
       "source": "Use Material Attributes",
       "context": "rocks::material::MaterialTraitsDesc::useMaterialAttributes DisplayName"
     },
-    "2e555877-bc3e-9e87-d319-326661674a3d": {
-      "source": "Material Texture Sampling Scale",
-      "context": "rocks::material::MaterialTextureSamplingScale DisplayName"
-    },
     "2eae8b62-5e6c-c918-6cc2-5769324e0076": {
       "source": "Subtract",
       "context": "rocks::material::OperatorKind::Subtract DisplayName"
@@ -1280,10 +1288,6 @@
       "source": "Operand Count",
       "context": "rocks::material::MaterialConstantInstruction::operandCount DisplayName"
     },
-    "39749b17-ed3b-84f3-2ad1-f7bc433248c9": {
-      "source": "Switch",
-      "context": "Category Switch"
-    },
     "398b6fa9-32c2-f1dc-5261-98953eba7f1e": {
       "source": "Subsurface Profile Settings",
       "context": "rocks::material::SubsurfaceProfileSettings DisplayName"
@@ -1423,6 +1427,10 @@
     "3f28e3aa-19bd-4b28-b96e-c6c747bb3e4b": {
       "source": "Parameter",
       "context": "rocks::material::MaterialTextureSlot::parameter DisplayName"
+    },
+    "3f702516-a3f0-535e-03a6-61f2f1d1df27": {
+      "source": "Kind",
+      "context": "rocks::material::MaterialTextureSample::kind DisplayName"
     },
     "3fb62f5a-33cf-5b36-6f79-1e13e6121637": {
       "source": "None",
@@ -2204,6 +2212,10 @@
       "source": "Parameter Id",
       "context": "rocks::material::ScalarParameterProperties::parameterId DisplayName"
     },
+    "5d932cad-7f45-b4ee-8604-285b9108f79e": {
+      "source": "Material Texture Sample",
+      "context": "rocks::material::MaterialTextureSample DisplayName"
+    },
     "5d99f4c5-acf1-dffa-712e-ed688cb05af1": {
       "source": "Normal",
       "context": "rocks::material::SamplerType::Normal DisplayName"
@@ -2335,10 +2347,6 @@
     "62736d11-acdb-6b78-9aaa-c143b769a37e": {
       "source": "Scattering Distribution",
       "context": "rocks::material::SubsurfaceProfileSettings::scatteringDistribution DisplayName"
-    },
-    "62ea2595-fd00-aa85-8ae0-ae3512318d92": {
-      "source": "Constant",
-      "context": "Category Constant"
     },
     "634974ed-a4fc-4844-fe15-4c14e6966b04": {
       "source": "G",
@@ -3196,6 +3204,10 @@
       "source": "None",
       "context": "rocks::material::MaterialSamplerSource::None DisplayName"
     },
+    "83c4c359-f541-83b6-2242-34878875b959": {
+      "source": "Texture",
+      "context": "rocks::material::MaterialTextureSample::texture DisplayName"
+    },
     "83ee0793-f2bd-e620-2e3e-b6d7e1e1aa43": {
       "source": "Inverse Linear Interpolate",
       "context": "Category Inverse Linear Interpolate"
@@ -3364,10 +3376,6 @@
       "source": "Vector 3",
       "context": "rocks::material::ConvertValueType::Vector3 DisplayName"
     },
-    "8926a9cc-c8d1-3ef7-e9a7-7799cca7719a": {
-      "source": "Noise",
-      "context": "Category Noise"
-    },
     "893cfc8e-2bf9-f99e-6df5-ffb2f753c08a": {
       "source": "Displacement Center",
       "context": "rocks::material::MaterialDisplacementTraits::center DisplayName"
@@ -3440,13 +3448,13 @@
       "source": "Texture Sample Parameter Volume Properties",
       "context": "rocks::material::TextureSampleParameterVolumeProperties DisplayName"
     },
+    "8c1ecf72-69f0-311a-87db-3f8986cf735e": {
+      "source": "Slopes",
+      "context": "rocks::material::MaterialTextureSample::slopes DisplayName"
+    },
     "8c4458b6-b0d4-a1f9-25dd-ec9a0bfe9d51": {
       "source": "Sort Priority",
       "context": "rocks::material::TextureSampleParameterCubeArrayProperties::sortPriority DisplayName"
-    },
-    "8c49ab5f-0f7e-7b71-a8dd-6047053ad9fd": {
-      "source": "Sampling Scale",
-      "context": "rocks::material::MaterialTextureSamplingScale::samplingScale DisplayName"
     },
     "8c72a98f-cd3e-5b96-c74a-3e4164372941": {
       "source": "Adaptive Filtered Importance Sampling",
@@ -3471,10 +3479,6 @@
     "8cc8edd0-ac06-ad07-9000-54bfd5fb667f": {
       "source": "Texture Cube Array",
       "context": "rocks::material::TextureCollectionMemberType::TextureCubeArray DisplayName"
-    },
-    "8d034729-fdeb-3afc-9686-352ce302de76": {
-      "source": "Texture Slot",
-      "context": "rocks::material::MaterialTextureSamplingScale::textureSlot DisplayName"
     },
     "8d0de710-fb14-27e2-5c30-9347c261a7c8": {
       "source": "Tangent Properties",
@@ -3600,6 +3604,10 @@
       "source": "Material Attributes",
       "context": "rocks::material::MaterialAggregateAttributeType::MaterialAttributes DisplayName"
     },
+    "902f2f6a-4fb2-19dd-9028-aae78f0b85e1": {
+      "source": "Row",
+      "context": "rocks::material::MaterialTextureSampleFactor::row DisplayName"
+    },
     "907d9cfb-7eb8-92d3-a39f-17d81093d2ef": {
       "source": "Parameter Name",
       "context": "rocks::material::SparseVolumeTextureSampleParameterProperties::parameterName DisplayName"
@@ -3711,10 +3719,6 @@
     "93930546-7476-b3ed-c01c-e9a0eedc2d53": {
       "source": "Float Vectors",
       "context": "rocks::material::MaterialArtifact::floatVectors DisplayName"
-    },
-    "939c253f-44b1-cb07-594c-392053d306ad": {
-      "source": "Uv Channel",
-      "context": "rocks::material::MaterialTextureSamplingScale::uvChannel DisplayName"
     },
     "93cfcae7-31e1-4fdd-3d3a-2cb6c8a1861d": {
       "source": "Default",
@@ -3975,6 +3979,10 @@
     "9f1fd32e-0cda-8762-fa3f-db70ecde9af1": {
       "source": "Shadow Density Scale",
       "context": "rocks::material::MaterialTranslucencyTraits::shadowDensityScale DisplayName"
+    },
+    "9f2c6a69-2ac5-794e-459a-7bcb8dc5d17d": {
+      "source": "Uv Channel",
+      "context": "rocks::material::MaterialTextureSample::uvChannel DisplayName"
     },
     "9f45db6c-02b5-1c46-44a5-401f4a98c4bf": {
       "source": "Clamp",
@@ -4296,6 +4304,10 @@
       "source": "Restrict to Blend Relatives",
       "context": "rocks::material::LayerStackLayer::restrictToBlendRelatives DisplayName"
     },
+    "aa2725d9-2d2e-09e5-ca3c-22f30e9039e2": {
+      "source": "Material Texture Sample Kind",
+      "context": "rocks::material::MaterialTextureSampleKind DisplayName"
+    },
     "aa3e2562-2552-8330-9248-b4dd1507bc27": {
       "source": "World Position Origin Type",
       "context": "rocks::material::EvaluatePhysicsIntegerFieldProperties::worldPositionOriginType DisplayName"
@@ -4371,6 +4383,10 @@
     "ad3acac4-8394-a088-56bc-93fa7737814e": {
       "source": "Parameter Collection Value Properties",
       "context": "rocks::material::ParameterCollectionValueProperties DisplayName"
+    },
+    "ad59d081-d12f-8ed5-2de8-97d9e25b5b51": {
+      "source": "Texture Samples",
+      "context": "rocks::material::MaterialArtifact::textureSamples DisplayName"
     },
     "ad7594da-43f4-dda5-7c23-5c34642ef2eb": {
       "source": "And",
@@ -4572,6 +4588,10 @@
       "source": "Shares one value across all call sites of the containing function.",
       "context": "rocks::material::TextureSampleParameter2DProperties::shared Help"
     },
+    "b59e3a4c-4ca6-9af7-fea8-baeb352f7530": {
+      "source": "Measured",
+      "context": "rocks::material::MaterialTextureSampleKind::Measured DisplayName"
+    },
     "b5a4984a-eb7e-71f2-c1d2-3df748989308": {
       "source": "Velocity From Depth Only",
       "context": "rocks::material::MaterialTraitsDesc::translucencyVelocityFromDepth DisplayName"
@@ -4659,6 +4679,10 @@
     "baa66b76-10ae-144a-8b27-1686d2815d28": {
       "source": "Shared",
       "context": "rocks::material::VectorParameterProperties::shared DisplayName"
+    },
+    "bb3e5a65-73b5-33b6-ceff-bfc3be87faf4": {
+      "source": "Not Sampled",
+      "context": "rocks::material::MaterialTextureSampleKind::NotSampled DisplayName"
     },
     "bb443ce2-fa14-0ffb-6b51-c4ca4a209c6c": {
       "source": "Texture",
@@ -4891,6 +4915,10 @@
     "c5653320-0fd2-217e-5735-9e12ee0a1bb8": {
       "source": "Sampler Type",
       "context": "rocks::material::SamplerType DisplayName"
+    },
+    "c5679eb6-e98d-41e5-2f6c-99e3986fb0b1": {
+      "source": "Unmeasured",
+      "context": "rocks::material::MaterialTextureSampleKind::Unmeasured DisplayName"
     },
     "c582f38e-44ba-a333-dd25-4252a05a83a4": {
       "source": "Constant 2Vector",
@@ -5568,6 +5596,10 @@
       "source": "Mode",
       "context": "rocks::material::FloatToUIntProperties::mode DisplayName"
     },
+    "de09bcd5-6882-7261-1650-3fd969f1a4c4": {
+      "source": "Factor Count",
+      "context": "rocks::material::MaterialTextureSample::factorCount DisplayName"
+    },
     "de19ee68-58f6-0d8e-31bc-0e3843aa8cc5": {
       "source": "Blend",
       "context": "rocks::material::LayerBlendMode::Blend DisplayName"
@@ -6016,6 +6048,10 @@
       "source": "Shader Offsets",
       "context": "rocks::material::LocalPositionProperties::includedOffsets DisplayName"
     },
+    "ed2b48cb-83e1-6384-6ce0-32a38da90d04": {
+      "source": "Component",
+      "context": "rocks::material::MaterialTextureSampleFactor::component DisplayName"
+    },
     "ed2f82d4-a1ca-971c-26c3-9841374f622b": {
       "source": "Material Attributes",
       "context": "rocks::material::FunctionInputType::MaterialAttributes DisplayName"
@@ -6071,6 +6107,10 @@
     "efb9e3f5-68b4-4c8b-d741-4953620a82a5": {
       "source": "Group",
       "context": "rocks::material::AntialiasedTextureMaskProperties::group DisplayName"
+    },
+    "eff1c570-1ee0-504f-ccec-2c4b8ce21bd7": {
+      "source": "Divides",
+      "context": "rocks::material::MaterialTextureSampleFactor::divides DisplayName"
     },
     "f00f6972-9c2d-338b-11bd-8a7c4564f5de": {
       "source": "Is Default Meshpaint Texture",
@@ -6215,6 +6255,10 @@
     "f477ec3c-b9e2-abbd-6732-0c72c52300e5": {
       "source": "Sleeping Threshold",
       "context": "rocks::material::PhysicsFieldScalarType::SleepingThreshold DisplayName"
+    },
+    "f490130e-6af2-cf37-4664-c73268ff3ba4": {
+      "source": "Parameter",
+      "context": "rocks::material::MaterialTextureSampleFactor::parameter DisplayName"
     },
     "f4983a0a-a733-1ca9-d2d0-fa4bdcb42344": {
       "source": "PostProcessInput1",

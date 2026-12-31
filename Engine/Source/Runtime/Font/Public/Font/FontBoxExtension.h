@@ -11,10 +11,10 @@ ROCKS_STRUCT()
 struct FontBoxExtension {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY(Edit, Category = "Extend Box") int32 top = 0;
-    ROCKS_PROPERTY(Edit, Category = "Extend Box") int32 bottom = 0;
-    ROCKS_PROPERTY(Edit, Category = "Extend Box") int32 left = 0;
-    ROCKS_PROPERTY(Edit, Category = "Extend Box") int32 right = 0;
+    ROCKS_PROPERTY(Edit, Category = "Extend Box", Min = 0, Max = 1024) int32 top = 0;
+    ROCKS_PROPERTY(Edit, Category = "Extend Box", Min = 0, Max = 1024) int32 bottom = 0;
+    ROCKS_PROPERTY(Edit, Category = "Extend Box", Min = 0, Max = 1024) int32 left = 0;
+    ROCKS_PROPERTY(Edit, Category = "Extend Box", Min = 0, Max = 1024) int32 right = 0;
 
     friend bool operator==(const FontBoxExtension&, const FontBoxExtension&) noexcept = default;
 };

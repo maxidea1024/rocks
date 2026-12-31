@@ -10,7 +10,7 @@ namespace animation_blend_issue_texts {
 // ---- 블렌드와 클립의 문제 ----
 
 constexpr TextLiteral MissingSkeletonText =
-    Loc("AnimationBlendEditor.Issue.MissingSkeleton", "The blend has no skeleton.");
+    Loc("AnimationBlendEditor.Issue.MissingSkeleton", "No skeleton is set.");
 constexpr TextLiteral MissingClipText =
     Loc("AnimationBlendEditor.Issue.MissingClip", "The animation clip is missing.");
 constexpr TextLiteral DuplicateClipText =

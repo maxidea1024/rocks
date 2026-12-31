@@ -1,5 +1,6 @@
 #include "EditorAssetSessionTestSupport.h"
 #include "TryoutSessionTestSupport.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>

@@ -124,6 +124,10 @@
       "source": "Weight",
       "context": "rocks::ClothRenderMapping::weight DisplayName"
     },
+    "0fb97d73-b8da-6962-3c88-546cb6622a95": {
+      "source": "Brick Count",
+      "context": "rocks::MeshPolyte::brickCount DisplayName"
+    },
     "0fef0ebf-8b30-a38d-5116-4b772425db3c": {
       "source": "Recompute Tangents",
       "context": "rocks::MeshBuildSettings::recomputeTangents DisplayName"
@@ -571,6 +575,10 @@
     "35b1e414-dd0f-c72a-960b-ef88ff81caf9": {
       "source": "Path",
       "context": "rocks::MeshLodImportFile::path DisplayName"
+    },
+    "368bd6ed-6dc4-7d2c-55dc-bdaabe4641a5": {
+      "source": "Voxel Count",
+      "context": "rocks::MeshPolyte::voxelCount DisplayName"
     },
     "36fb41e7-9a55-12ab-4b13-44d53ed5769f": {
       "source": "Weighted Value",
@@ -2108,6 +2116,10 @@
       "source": "LOD Group",
       "context": "rocks::StaticMesh::lodGroup DisplayName"
     },
+    "cfc057f2-cd11-d413-74c4-c36dc797428b": {
+      "source": "Voxel Cluster Count",
+      "context": "rocks::MeshPolyte::voxelClusterCount DisplayName"
+    },
     "d006363f-d9a6-8bd2-b18e-c39b2e7a3ce8": {
       "source": "Long Range Attachment",
       "context": "Category Long Range Attachment"
@@ -2571,6 +2583,10 @@
     "fd65408d-0e9e-7b25-a48d-5bbd8ef81a90": {
       "source": "Tangent Basis",
       "context": "rocks::SkinnedRenderLod::tangentBasis DisplayName"
+    },
+    "fe922b92-ad25-0dfb-f834-fc20d29e996c": {
+      "source": "Fallback Error",
+      "context": "rocks::MeshPolyte::fallbackError DisplayName"
     },
     "fead656b-faf4-7d52-9c8d-67f42fc68c5e": {
       "source": "Auto",

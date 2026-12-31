@@ -2,6 +2,7 @@
 #include "EditorAssetSourceDeliverSupport.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <Platform/Thread.h>

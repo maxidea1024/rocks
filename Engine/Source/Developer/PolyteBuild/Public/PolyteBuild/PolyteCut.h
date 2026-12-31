@@ -17,13 +17,20 @@ struct PolyteCutTarget {
     uint32 extraTriangles = 0;
 };
 
+// 붙임에 속하지 않는 cluster의 붙임 번호다.
+inline constexpr uint32 PolyteNoAttachment = NumericLimits<uint32>::Max();
+
 struct PolyteCut {
-    explicit PolyteCut(Allocator& allocator) noexcept : clusters(allocator) {
+    explicit PolyteCut(Allocator& allocator) noexcept
+        : clusters(allocator), attachments(allocator) {
     }
 
-    // cluster 번호다(작은 번호부터).
+    // cluster 번호와, 그 cluster를 놓는 붙임 번호다(clusters와 같은 수). 조립 메시가 아니면 모두
+    // PolyteNoAttachment다. 붙임이 없는 것이 먼저이고 그 뒤는 붙임 차례이며, 저마다 작은 cluster
+    // 번호부터다.
     Array<uint32> clusters;
-    uint32 triangleCount = 0;
+    Array<uint32> attachments;
+    uint64 triangleCount = 0;
     // 고른 cluster의 오차 가운데 가장 큰 것(cm)이다.
     float error = 0.0f;
 };
@@ -64,7 +71,9 @@ ROCKS_POLYTEBUILD_API Result<void> SelectPolyteCut(const PolyteDag& dag, const P
 
 // 계층을 절단면까지 자른다: 절단면보다 자세한 cluster를 버리고 절단면의 cluster를 잎으로 삼는다.
 // lodError는 그대로 둔다(원본과의 차이다). boxMin·boxMax·surfaceArea는 자르기 전 값 그대로이고
-// leafTriangles는 새 잎의 것이다. 오류: 할당 실패(그때 dag는 그대로다).
+// leafTriangles는 새 잎의 것이다. 부품은 붙임들이 함께 쓰므로 가장 자세해야 하는 붙임에 맞춰
+// 자른다. 위 단계가 대신하게 된 붙임과, 붙임이 남지 않은 부품은 빠지고 번호가 다시 매겨진다. 오류:
+// 할당 실패(그때 dag는 그대로다).
 ROCKS_POLYTEBUILD_API Result<void> TrimPolyteDag(PolyteDag& dag,
                                                  const PolyteCutTarget& target) noexcept;
 

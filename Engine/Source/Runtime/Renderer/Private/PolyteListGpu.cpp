@@ -73,6 +73,7 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     cull.meshes = inputs.meshes;
     cull.candidates = inputs.candidates;
     cull.views = inputs.views;
+    cull.virtualShadows = inputs.virtualShadows;
     const auto culled = culling_.AddMain(frame, settings, cull);
     if (!culled) {
         return Out::Failure(culled.Error());
@@ -111,6 +112,7 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     list.viewCount = static_cast<uint32>(inputs.views.Size());
     list.binRemap = out.binRemap;
     list.everyBin = inputs.everyBin;
+    list.sharedRows = inputs.virtualShadows != nullptr;
     list.voxels = out.culled.hasVoxels;
     const auto clusters = clusters_.AddClusters(frame, list);
     if (!clusters) {

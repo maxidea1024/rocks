@@ -3,6 +3,7 @@
 #include "StaticMeshCookScene.h"
 
 #include <AssetNugget/NuggetScc.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <PolyteData/PolytePageView.h>
 #include <Mesh/Common/MeshPolyteValidation.h>

@@ -58,13 +58,13 @@ struct TextureBuiltMip {
 // 빌드 경고 하나다(SrgbIgnored·PreserveBorderWithWrap·EncoderUnavailable·PlatformFormatFallback —
 // 각 한 번, 형식 경고의 detail은 대체 전 PixelFormat 번호).
 struct TextureBuildWarning {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     uint64 detail = 0;
 };
 
 // 빌드 실패다(code·error·detail — 반환 오류와 같은 error).
 struct TextureBuildFailure {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
     uint64 detail = 0;
 };

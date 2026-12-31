@@ -1,5 +1,6 @@
 #include "SkeletalMeshClothCook.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothUnsupportedSettings.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
@@ -289,7 +290,10 @@ void WriteClothKey(NuggetKeyWriter& writer, const SkeletalMesh& mesh,
 
     writer.WriteList(sourceLods.Size());
     for (const uint32 sourceLod : sourceLods) {
-        const Array<SkeletalMeshClothBinding>& bindings = mesh.sourceLods[sourceLod].clothBindings;
+        // 원본 LOD가 하나도 없는 조립 메시도 LOD 0을 쿠킹한다.
+        const Span<const SkeletalMeshClothBinding> bindings =
+            sourceLod < mesh.sourceLods.Size() ? mesh.sourceLods[sourceLod].clothBindings.View()
+                                               : Span<const SkeletalMeshClothBinding>{};
         writer.WriteList(bindings.Size());
         for (const SkeletalMeshClothBinding& binding : bindings) {
             writer.WriteU32(binding.section);

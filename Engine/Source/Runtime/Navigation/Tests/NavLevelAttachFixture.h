@@ -432,6 +432,11 @@ struct AttachFixture {
     // 빈 Level을 저장했다 다시 읽어 data와 함께 편입한다(레벨 로더 대신). asset이 비지 않으면
     // 패키지 레벨이다.
     ObjectHandle AdoptLevel(Span<const uint8> data, AssetId asset = {}) noexcept {
+        return AdoptLevelData(LevelNavigationData::Borrow(data), asset);
+    }
+
+    // AdoptLevel과 같되 byte를 쥔 데이터를 넘길 수 있다.
+    ObjectHandle AdoptLevelData(LevelNavigationData&& data, AssetId asset = {}) noexcept {
         // 원본 Level은 하나를 만들어 두고 매번 다시 읽는다(다시 읽은 객체는 새것이다).
         if (source.IsNull()) {
             auto created = world->CreateLevel("NavDataLevel");
@@ -450,7 +455,7 @@ struct AttachFixture {
         LevelAdoptOptions options;
         options.levelInstanceGuid = Guid{LevelInstanceHigh, ++levelCount};
         options.levelAsset = asset;
-        options.navigationData = LevelNavigationData::Borrow(data);
+        options.navigationData = Move(data);
         options.levelTransform = levelTransform;
         return AdoptGraph(bytes.Value().View(), Move(options));
     }

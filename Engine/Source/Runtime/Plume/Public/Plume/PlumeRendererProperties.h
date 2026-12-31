@@ -4,6 +4,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
@@ -95,6 +96,11 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // 편집기 디버그 그리기(UE bDebugDrawEnabled — PU17).
     ROCKS_PROPERTY(EditorOnly) bool debugDrawEnabled = false;
+    // enabledBinding의 풀린 static 값 사본이다(Docs/Design/Plume/10-Renderers/
+    // 10.19-Pu6dMaterialContract.ko.md 10.19.4.4절 — UE에는 없는 칸). 저장 태그 hook과 쿠킹
+    // 처리기가 렌더러 쿠킹 제외를 이 칸으로 판정하고, 처리기가 컴파일 값과 견준다. 풀리지 않으면
+    // 비어 있다. 채우는 길은 PlumeRefreshRendererStaticValues(PlumeCook)다.
+    ROCKS_PROPERTY(EditorOnly) Optional<bool> resolvedStaticEnabled;
 #endif
 };
 

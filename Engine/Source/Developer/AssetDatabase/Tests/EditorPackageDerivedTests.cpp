@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/DerivedAssetResolve.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 
 // 패키지 집합의 파생 에셋 시험이다(Docs/Design/AssetSystem 24.6절): 만들어 열기와 같은 byte, 실패한

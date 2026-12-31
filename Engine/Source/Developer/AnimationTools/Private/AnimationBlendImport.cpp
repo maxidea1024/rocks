@@ -4,6 +4,7 @@
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <Animation/ClipSource.h>
 #include <Animation/Skeleton.generated.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>

@@ -14,5 +14,8 @@
 - [3.10 쿠커와 대상 타깃의 모듈 집합](03.10-CookerModuleSet.ko.md)
 - [3.11 선행 타깃](03.11-PrerequisiteTargets.ko.md)
 - [3.12 ISPC 원본](03.12-IspcSources.ko.md)
+- [3.13 플러그인이 꺼지고 끼어드는 자리](03.13-PluginExtensionPoints.ko.md)
+- [3.14 설치 SDK의 엔진 런타임과 엔진 플러그인](03.14-SdkEnginePlugins.ko.md)
+- [3.15 없는 플러그인의 타입 알리기](03.15-MissingPluginTypes.ko.md)
 
 타깃 규칙 `ScriptEval`·`ExternalModules`와 그 값이 실리는 `BuildInfo`, 패키징 순서(게임 타깃 빌드 → 쿠킹에 Sparks 프로그램 목록 전달 → 서명)는 [Sparks 출시](../../SparksRelease.ko.md) 4·6절에 있다.

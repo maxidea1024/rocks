@@ -155,7 +155,7 @@ TEST(PlumeRender_SpriteBatchSlotTable) {
     REQUIRE(SpriteBatchState(*sprite, 0, state));
 
     PlumeSpriteFrameBuilder builder(TestAllocator());
-    const PlumeSpriteBatchInput input = SpriteBatchInput(Span<const PlumeRendererState>(&state, 1));
+    const PlumeSpriteBatchInput input = SpriteBatchInput(Span<PlumeRendererState>(&state, 1));
     REQUIRE(builder.AddRenderer(input, state, *sprite, columns.Buffer(), false, Vec3()));
     REQUIRE(builder.PlannedCount() == 1);
     FrameArena arena(TestAllocator());
@@ -220,7 +220,7 @@ TEST(PlumeRender_SpriteBatchPreviousFallback) {
     REQUIRE(SpriteBatchState(*approximate, 1, states[1]));
 
     PlumeSpriteFrameBuilder builder(TestAllocator());
-    const PlumeSpriteBatchInput input = SpriteBatchInput(Span<const PlumeRendererState>(states, 2));
+    const PlumeSpriteBatchInput input = SpriteBatchInput(Span<PlumeRendererState>(states, 2));
     REQUIRE(builder.AddRenderer(input, states[0], *precise, columns.Buffer(), false, Vec3()));
     REQUIRE(builder.AddRenderer(input, states[1], *approximate, columns.Buffer(), false, Vec3()));
     FrameArena arena(TestAllocator());
@@ -309,6 +309,7 @@ TEST(PlumeRender_SpriteBatchAutomatic) {
 TEST(PlumeRender_SpriteBatchPixelCoverage) {
     constexpr float Blend = 0.5f;
     const BlendMode translucent = BlendMode::Translucent;
+    const BlendMode colored = BlendMode::TranslucentColoredTransmittance;
     const BlendMode additive = BlendMode::Additive;
     const BlendMode opaque = BlendMode::Opaque;
     const struct {
@@ -323,6 +324,8 @@ TEST(PlumeRender_SpriteBatchPixelCoverage) {
         {PlumePixelCoverageMode::EnabledRgb, nullptr, true, Vec4(Blend, Blend, Blend, 0.0f)},
         {PlumePixelCoverageMode::EnabledA, nullptr, true, Vec4(0.0f, 0.0f, 0.0f, Blend)},
         {PlumePixelCoverageMode::Automatic, &translucent, true, Vec4(0.0f, 0.0f, 0.0f, Blend)},
+        // 반투명 전용에 ColoredTransmittance를 넣는다(PUD436).
+        {PlumePixelCoverageMode::Automatic, &colored, true, Vec4(0.0f, 0.0f, 0.0f, Blend)},
         {PlumePixelCoverageMode::Automatic, &additive, true, Vec4(Blend, Blend, Blend, Blend)},
         {PlumePixelCoverageMode::Automatic, &opaque, false, Vec4()},
         {PlumePixelCoverageMode::Automatic, nullptr, false, Vec4()},
@@ -413,7 +416,7 @@ TEST(PlumeRender_SpriteBatchDefaults) {
     const Vec3d origin(static_cast<double>(PlumeLwcTileSize) + 5.5, 6.0, -7.0);
     PlumeSpriteFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input =
-        SpriteBatchInput(Span<const PlumeRendererState>(&state, 1), origin);
+        SpriteBatchInput(Span<PlumeRendererState>(&state, 1), origin);
     // Emitter 소스는 입자 0개 버퍼에서도 하나를 그린다.
     REQUIRE(builder.AddRenderer(input, state, *sprite, columns.Buffer(), false,
                                 Vec3(1.0f, 0.0f, 0.0f)));
@@ -522,7 +525,7 @@ TEST(PlumeRender_SpriteBatchParticleBindings) {
                                 PlumeRendererParameterState::Value, Vec4(8.0f, 9.0f, 10.0f, 0.0f)));
     PlumeSpriteFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input =
-        SpriteBatchInput(Span<const PlumeRendererState>(&state, 1), Vec3d(100.0, 0.0, 0.0));
+        SpriteBatchInput(Span<PlumeRendererState>(&state, 1), Vec3d(100.0, 0.0, 0.0));
     REQUIRE(builder.AddRenderer(input, state, *sprite, columns.Buffer(), false, Vec3()));
     FrameArena arena(TestAllocator());
     render::RenderParticleFrame frame;
@@ -581,8 +584,7 @@ TEST(PlumeRender_SpriteBatchSkips) {
 
     PlumeSpriteFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input = SpriteBatchInput(states.View());
-    const auto planned = [&](const PlumeRendererState& state,
-                             const PlumeRuntimeSpriteRenderer& sprite,
+    const auto planned = [&](PlumeRendererState& state, const PlumeRuntimeSpriteRenderer& sprite,
                              const ParticleBuffer* buffer) noexcept {
         builder.Clear();
         CHECK(builder.AddRenderer(input, state, sprite, buffer, false, Vec3()));
@@ -645,7 +647,7 @@ TEST(PlumeRender_SpriteBatchFrameLimit) {
     REQUIRE(sprite != nullptr);
     PlumeRendererState state(TestAllocator());
     REQUIRE(SpriteBatchState(*sprite, 0, state));
-    const PlumeSpriteBatchInput input = SpriteBatchInput(Span<const PlumeRendererState>(&state, 1));
+    const PlumeSpriteBatchInput input = SpriteBatchInput(Span<PlumeRendererState>(&state, 1));
     PlumeSpriteFrameBuilder builder(TestAllocator());
     for (int32 copy = 0; copy < 3; ++copy) {
         REQUIRE(builder.AddRenderer(input, state, *sprite, columns.Buffer(), false, Vec3()));
@@ -694,7 +696,7 @@ TEST(PlumeRender_SpriteBatchGolden) {
                                     PlumeRendererState(TestAllocator())};
     REQUIRE(SpriteBatchState(*first, 0, states[0]));
     REQUIRE(SpriteBatchState(*second, 1, states[1]));
-    const PlumeSpriteBatchInput input = SpriteBatchInput(Span<const PlumeRendererState>(states, 2));
+    const PlumeSpriteBatchInput input = SpriteBatchInput(Span<PlumeRendererState>(states, 2));
     FrameArena arenas[2] = {FrameArena(TestAllocator()), FrameArena(TestAllocator())};
     render::RenderParticleFrame frames[2];
     for (usize pass = 0; pass < 2; ++pass) {

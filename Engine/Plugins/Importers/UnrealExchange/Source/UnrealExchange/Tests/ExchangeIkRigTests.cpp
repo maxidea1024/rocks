@@ -2,6 +2,7 @@
 #include "ExchangeImportTestSupport.h"
 #include "ExchangeMeshTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <IkRig/BodyMoverIkSolverDefinition.generated.h>
 #include <IkRig/FullBodyIkSolverDefinition.generated.h>

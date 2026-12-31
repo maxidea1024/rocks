@@ -13,6 +13,7 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <AssetDatabase/ScriptClassTags.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 
 #include "LevelComponentCook.h"
@@ -515,6 +516,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         // — Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절).
         if (auto merged = MergeWorldBodySoftUses(placementSoft.View(), cooked.softUses); !merged) {
             return LevelCookFail(context, AssetDiagnosticCode::None, merged.Error());
+        }
+    }
+
+    // 맵이 쓰는 agent는 본문을 해석해야 안다.
+    if (navigationChecked_) {
+        if (auto warned = navigation.WarnMissing(streaming.mapNavigation, navigation_.View());
+            !warned) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, warned.Error());
         }
     }
 

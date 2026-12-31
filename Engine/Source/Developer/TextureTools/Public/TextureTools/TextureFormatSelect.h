@@ -93,7 +93,7 @@ struct TextureFormatRequest {
 inline constexpr usize TextureFormatMaxWarnings = 2;
 
 struct TextureFormatWarning {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     // 대체 전 PixelFormat 번호다.
     uint64 detail = 0;
 };

@@ -50,6 +50,7 @@ ID는 이 문서가 붙인다. CP는 Core 선행, GX는 Graphics 확장, RB는 R
 | GX12 | transient heap·aliasing barrier | 구현(개정 33, 8절 "GX12·RG5 transient aliasing 설계", D3D12·Vulkan; D3D11·GLES는 풀) | GX5 | RG5 | L | 4.4절 |
 | GX13 | subpass·framebuffer fetch(tiled GPU용) | 후속(개정 40 결정: 모바일 렌더러·SH6과 함께) | GX4·GX5 | 모바일 렌더러(RS8 on-tile resolve) | M | 4.4절 |
 | GX14 | 텍스처 할당 크기, 장치 메모리 사용량·예산 | 구현(개정 118) | GX1 | 텍스처 스트리밍 TS3 | S | 4.4절 |
+| GX15 | 렌더 타깃 없는 pass | 구현(개정 125, D3D12·Vulkan) | GX4 | 가상 그림자 VS4 | S | 4.4절 |
 | RB1 | 렌더 lane·프레임 slot·전달 타입 등록·완료 통지·`RenderHandle` 예약 | 구현(설정 snapshot 포함, 12절) | CP1·CP6·GX7·GX10·GX11 | RB2–RB7 | M | 5절 |
 | RB2 | 장치 자원 소유자·내장 자원 팩·대체 자원 | 부분(lease·Retire는 RB1·RG1 `RenderHandleTable`. 내장 자원 팩 1차·`Pending`·`Failed` 대체는 개정 40 — 18.3절 RR7, 장치 재생성은 후속 RR18) | GX2·GX7·GX8·GX11 | RB6 | M | 6절 |
 | RB3 | 셰이더 집합 | 구현(SH2e3, 엔진 호스트 연결 RR11은 개정 45 — 9.12절, 남은 것은 18.3절 RR9) | SH2·P14·P6b·GX1·GX11·CP7 | RB4 | M | 9.2절 |
@@ -316,3 +317,8 @@ RenderCore가 쓰는 RHI 기능군과 Rocks Graphics의 차이다. "SH2" 열은 
   - `Device::QueryMemoryUsage()`는 장치가 스스로 센 값이다. 스트리밍 텍스처(`TextureDesc::isStreamed`), 그 가운데 fence를 기다리는 것, 그 밖의 텍스처·버퍼·transient heap·가속 구조를 나눠 준다. 스왑체인의 화면 버퍼와 시스템 메모리는 세지 않는다. Metal은 아직 세지 않아 0이다.
   - `Device::QueryMemoryBudget()`은 운영체제가 준 몫이다. D3D12·D3D11은 DXGI의 LOCAL `Budget`, Vulkan은 `VK_EXT_memory_budget`(없으면 장치 전용 heap의 크기), OpenGL ES는 0(모름)이다.
   - 자원 기록이 `CountedDeviceMemory`를 갖는다. 기록이 사라질 때 저절로 빠지므로 새 자원 종류를 더할 때는 만들 때 채우고 회수 대기로 넘길 때 함께 옮기기만 하면 된다.
+- **GX15 렌더 타깃 없는 pass(구현 — 개정 125).** 색도 깊이도 없이 정한 크기로 래스터화하고 픽셀 셰이더가 storage image에만 쓴다. 가상 그림자가 페이지 풀에 깊이를 모으는 데 쓴다([가상 그림자 5.3절](../VirtualShadows/05-Raster.ko.md)).
+  - `PassDesc::emptyExtent`가 그리는 범위다. attachment가 있으면 0이어야 한다. 둘 다 없으면 지금처럼 compute·복사 기록이다. 규칙은 `CheckEmptyPass`(`EmptyPass.h`) 하나이고 다섯 backend, 기록 장치, 렌더 그래프가 함께 쓴다.
+  - `DeviceLimits::emptyPassExtent`가 한 변의 상한이다. D3D12는 16384, Vulkan은 `maxFramebufferWidth`·`Height`와 `maxViewportDimensions` 가운데 가장 작은 값이다. D3D11·OpenGL ES·Metal은 쓰는 기능이 없어 0이고, 요청하면 `Unsupported`다.
+  - 파이프라인도 색 대상과 깊이 형식이 모두 없어야 한다. 표본은 하나다. 지원하지 않는 장치에서는 파이프라인 생성이 `Unsupported`다.
+  - 렌더 그래프는 `GraphPassAccesses::EmptyTarget`이나 렌더 타깃 멤버의 `emptyExtent`로 받는다. 쓴 자원을 아무도 읽지 않으면 다른 pass처럼 없앤다.

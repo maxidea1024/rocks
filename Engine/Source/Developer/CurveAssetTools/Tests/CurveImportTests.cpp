@@ -1,5 +1,6 @@
 #include "CurveImportTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <CurveAssetTools/CurveAssetImporterSet.h>
 #include <CurveAssets/ColorCurveAsset.generated.h>

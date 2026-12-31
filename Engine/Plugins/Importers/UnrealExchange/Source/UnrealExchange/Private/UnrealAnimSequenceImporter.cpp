@@ -2,6 +2,7 @@
 
 #include <Animation/AnimationClip.generated.h>
 #include <AnimationTools/AnimationClipImport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <UnrealExchange/ExchangeAnimationClip.h>
 #include <UnrealExchange/UnrealExchangeFormat.h>
 #include <UnrealExchange/UnrealExchangeImportOptions.generated.h>
