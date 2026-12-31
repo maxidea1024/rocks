@@ -90,6 +90,9 @@ TEST(AssistantAttachments_KeepsPickedLogLines) {
     CHECK(scene.made.Last().name.View() == "2 log lines");
     CHECK(scene.Detail().EndsWith("\n[Asset] one\n[Asset] two"));
 
+    REQUIRE(scene.maker.AddLogLines("[Asset] one", scene.made));
+    CHECK(scene.made.Last().name.View() == "1 log line");
+
     // 많으면 마지막 줄들이다.
     constexpr usize Extra = 5;
     StringBuilder<4096> many(scene.allocator);

@@ -1,6 +1,7 @@
 #include "../Private/AgentChatProgram.h"
 #include "../Private/AgentPicture.h"
 #include "../Private/AssistantActionsCard.h"
+#include "../Private/AssistantBubble.h"
 #include "../Private/AssistantDiffView.h"
 #include "../Private/AssistantNoticeCard.h"
 #include "../Private/AssistantPictureButton.h"
@@ -375,6 +376,29 @@ TEST(AssistantRequestCard_NamesTheFileOnce) {
     REQUIRE(card && card->Build() && card->Refresh(bench.chat.chat));
     CHECK(FindLabel(*card, "Scripts/Door.spark") != nullptr);
     CHECK(request.title.IsEmpty() || FindLabel(*card, request.title.View()) == nullptr);
+}
+
+// 말에 붙인 것들은 말풍선 안에서 옆으로 이어지고, 모자랄 때만 줄을 바꾼다.
+TEST(AssistantBubble_PutsTheAttachmentsSideBySide) {
+    CardScene bench;
+    Array<AgentChatAttachment> attached(bench.chat.allocator);
+    for (const StringView name : {StringView("Crate"), StringView("Ball")}) {
+        AgentChatAttachment made(bench.chat.allocator);
+        REQUIRE(made.name.TryAssign(name) && attached.TryPushBack(Move(made)));
+    }
+
+    REQUIRE(bench.chat.chat.Send("hello", Move(attached)));
+    auto bubble = bench.scene.parts.Make<AssistantBubble>(bench.scene.view,
+                                                          bench.chat.chat.Entries()[0].number);
+    REQUIRE(bubble && bubble->Build() && bubble->Refresh(bench.chat.chat));
+    CardScene::Arrange(*bubble, Width);
+    const ui::TextLabel* const crate = FindLabel(*bubble, "Crate");
+    const ui::TextLabel* const ball = FindLabel(*bubble, "Ball");
+    REQUIRE(crate != nullptr && ball != nullptr);
+    CHECK(Place(*crate).y == Place(*ball).y && Place(*ball).x > Place(*crate).x);
+    constexpr float Narrow = 130;
+    CardScene::Arrange(*bubble, Narrow);
+    CHECK(Place(*crate).y < Place(*ball).y);
 }
 
 // 계획은 대화에 답으로 남으므로 카드에는 제목과 단추만 있다.

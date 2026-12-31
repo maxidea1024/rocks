@@ -56,6 +56,10 @@ bool Finish(AgentChatAttachment&& made, const StringBuilderBase& name,
     return static_cast<bool>(out.TryPushBack(Move(made)));
 }
 
+void AppendLogName(usize count, StringBuilderBase& out) noexcept {
+    out.AppendFormat("{} log {}", count, count == 1 ? "line" : "lines");
+}
+
 // 화면의 글이다. 여러 줄이면 한 줄로 잇는다. 레벨과 에셋의 이름이 들어 있을 수 있다.
 void AppendLine(StringView text, StringBuilderBase& out) noexcept {
     WriteAgentWord(text, out, AssistantAttachments::MaxLineBytes);
@@ -338,7 +342,7 @@ bool AssistantAttachments::AddLog(RingLogSink& log, Array<AgentChatAttachment>& 
     made.kind = AgentChatAttachmentKind::Log;
     StringBuilder<128> name(allocator_);
     StringBuilder<2048> detail(allocator_);
-    name.AppendFormat("{} log lines", count);
+    AppendLogName(count, name);
     detail.Append("output log:");
     for (usize index = first; index < entries.Size(); ++index) {
         const RingLogEntry& entry = entries[index];
@@ -375,7 +379,7 @@ bool AssistantAttachments::AddLogLines(StringView lines, Array<AgentChatAttachme
     made.kind = AgentChatAttachmentKind::Log;
     StringBuilder<128> name(allocator_);
     StringBuilder<2048> detail(allocator_);
-    name.AppendFormat("{} log lines", count);
+    AppendLogName(count, name);
     detail.Append("output log lines the user picked:");
     StringView rest = lines.SliceBytes(first, lines.ByteCount() - first);
     while (!rest.IsEmpty()) {
