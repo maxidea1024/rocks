@@ -29,6 +29,7 @@ class Element;
 
 namespace rocks::editor {
 
+struct AgentChatScript;
 class AssistantPanel;
 struct ElementHelpSubject;
 struct PanelContext;
@@ -68,6 +69,15 @@ public:
     AgentChatLibrary& Library() noexcept {
         return library_;
     }
+
+    AgentChatPreferences& Preferences() noexcept {
+        return preferences_;
+    }
+
+    // self-test: 프로그램 대신 script대로 답하는 빈 목록을 연다. 그동안의 대화는 디스크에 적지
+    // 않는다. nullptr이면 그 대화를 버리고 다음 Update에서 프로젝트의 대화로 돌아간다. script는
+    // 그때까지 산다.
+    void Rehearse(const AgentChatScript* script) noexcept;
 
     // 셸에서 떨어진다. 에이전트 프로그램과 연결을 끝내고 에디터 세션에서 손을 뗀다. 다시 붙으면
     // Update가 이어진다.
@@ -115,6 +125,8 @@ private:
     String project_;
     uint64 agentsRevision_ = 0;
     bool started_ = false; // 한 셸에서 한 번만 열어 본다(실패를 프레임마다 되풀이하지 않는다)
+    // 대본대로 답하는 동안만 있다.
+    const AgentChatScript* script_ = nullptr;
     bool diskNoted_ = false;
     // 저장하지 못한 것을 창이 열리면 알린다.
     bool tellsUnsaved_ = false;

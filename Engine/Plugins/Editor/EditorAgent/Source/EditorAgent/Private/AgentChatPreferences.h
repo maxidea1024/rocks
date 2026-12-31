@@ -4,6 +4,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorAgent/AgentChatUserSettings.h>
@@ -52,7 +53,12 @@ public:
     }
 
     AgentChatLook Look() const noexcept {
-        return look_;
+        return preview_ ? *preview_ : look_;
+    }
+
+    // 설정은 두고 이 모양으로 보인다. 비면 설정대로다. self-test가 쓴다.
+    void Preview(Optional<AgentChatLook> look) noexcept {
+        preview_ = look;
     }
 
     bool AttachesSelection() const noexcept {
@@ -81,6 +87,7 @@ private:
     AgentChatDefaultMode defaultMode_ = AgentChatDefaultMode::EditLevel;
     AgentChatSendKey sendKey_ = AgentChatSendKey::Enter;
     AgentChatLook look_ = AgentChatLook::Solid;
+    Optional<AgentChatLook> preview_;
     bool levelToolsOnly_ = false;
     bool attachSelection_ = true;
     bool showsChats_ = false;

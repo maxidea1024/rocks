@@ -138,7 +138,9 @@ void AgentChatLibrary::CheckAgent(AgentChatSession& chat) noexcept {
 }
 
 void AgentChatLibrary::SetAgent(const AgentChatAgent& agent) noexcept {
-    if (agent_.name.View() == agent.name.View() && agent_.command.View() == agent.command.View()) {
+    // 목록을 새로 읽었으면 같은 에이전트라도 대화를 연다.
+    if (current_ != nullptr && agent_.name.View() == agent.name.View() &&
+        agent_.command.View() == agent.command.View()) {
         return;
     }
 

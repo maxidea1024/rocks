@@ -50,7 +50,8 @@ public:
     void Load() noexcept;
     // 고를 수 있는 에이전트다. 저장된 대화의 에이전트가 여기에 없거나 명령이 다르면 읽기만 한다.
     void SetAgents(Span<const AgentChatAgent> agents) noexcept;
-    // 새 대화가 말할 에이전트다. 바뀌면 그 에이전트의 새 대화를 연다.
+    // 새 대화가 말할 에이전트다. 바뀌었거나 보는 대화가 없으면(Load 뒤) 그 에이전트의 새 대화를
+    // 연다.
     void SetAgent(const AgentChatAgent& agent) noexcept;
     // 새 대화의 모드다(AgentChatMode). 에디터의 모드를 쓰는 에이전트에만 듣는다.
     void SetDefaultMode(StringView mode) noexcept;

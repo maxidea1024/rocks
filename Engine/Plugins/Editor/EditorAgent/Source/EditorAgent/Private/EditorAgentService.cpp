@@ -2,6 +2,7 @@
 
 #include "AgentChatClock.h"
 #include "AgentChatProcess.h"
+#include "AgentChatScriptLink.h"
 #include "AssistantPanel.h"
 #include "AssistantPanelId.h"
 #include "EditorAgentLog.h"
@@ -260,7 +261,30 @@ void EditorAgentService::SendFinished() noexcept {
     host_.ClearFinished();
 }
 
+void EditorAgentService::Rehearse(const AgentChatScript* script) noexcept {
+    library_.EndAll();
+    // 되돌아갈 때도 대본을 쓰던 대화를 여기서 모두 부순다.
+    script_ = script;
+    store_.Close();
+    if (const SharedPtr<AssistantPanel> panel = panel_.Lock(); panel) {
+        panel->ForgetChats();
+    }
+
+    library_.Load();
+    agentsRevision_ = 0;
+    if (script == nullptr) {
+        objects_.Save();
+        project_.Clear();
+    }
+}
+
 Result<UniquePtr<AgentChatLink>> EditorAgentService::MakeLink() noexcept {
+    if (script_ != nullptr) {
+        auto script = UniquePtr<AgentChatScriptLink>::TryMake(allocator_, allocator_, *script_);
+        return script ? Result<UniquePtr<AgentChatLink>>::Success(Move(script.Value()))
+                      : Result<UniquePtr<AgentChatLink>>::Failure(script.Error());
+    }
+
     auto made =
         UniquePtr<AgentChatProcess>::TryMake(allocator_, allocator_, &platform::WakeMessageWait);
     return made ? Result<UniquePtr<AgentChatLink>>::Success(Move(made.Value()))
@@ -306,6 +330,11 @@ AgentChatProblem EditorAgentService::BuildCommand(const AgentChatRecord& record,
 
 AgentChatProblem EditorAgentService::PrepareChat(const AgentChatRecord& record,
                                                  AgentChatCommand& command) noexcept {
+    if (script_ != nullptr) {
+        command.acp = false;
+        return AgentChatProblem::None;
+    }
+
     if (IsTurnedOffByProject()) {
         return AgentChatProblem::TurnedOff;
     }

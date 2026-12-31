@@ -33,6 +33,11 @@ public:
     // root는 Assistant 폴더, project는 프로젝트의 절대 경로다. 만들지는 않는다. 오류는 할당 오류다.
     Result<void> Open(StringView root, StringView project) noexcept;
 
+    // 열지 않은 것으로 돌아간다. 맡긴 쓰기는 마저 한다.
+    void Close() noexcept {
+        project_.Clear();
+    }
+
     bool IsOpen() const noexcept {
         return !project_.IsEmpty();
     }

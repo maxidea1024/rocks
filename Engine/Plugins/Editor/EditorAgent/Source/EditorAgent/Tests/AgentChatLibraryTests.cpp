@@ -599,6 +599,22 @@ TEST(AgentChatLibrary_TakesOverAClosedChat) {
     CHECK(second.Send("three"));
 }
 
+// 에디터를 켜 둔 채 프로젝트를 바꾸면 목록을 새로 읽는다. 에이전트가 그대로여도 새 대화가 열려야
+// 말할 수 있다.
+TEST(AgentChatLibrary_OpensAChatAfterReloading) {
+    TestFolder folder("library-reload");
+    REQUIRE(folder.made);
+    Editor editor(folder, "agent --acp");
+    editor::AgentChatAgent agent(editor.allocator);
+    REQUIRE(agent.name.TryAssign("Agent") && agent.command.TryAssign("agent --acp"));
+    REQUIRE(editor.store.Open(folder.At("Assistant"), "C:/Other"));
+    editor.library.Load();
+    CHECK(editor.library.Current() == nullptr);
+    editor.library.SetAgent(agent);
+    REQUIRE(editor.library.Current() != nullptr);
+    CHECK(editor.Send("one"));
+}
+
 TEST(AgentChatLibrary_TellsWhenToolsNeverConnect) {
     TestFolder folder("library-no-tools");
     REQUIRE(folder.made);

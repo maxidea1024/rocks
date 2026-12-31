@@ -4,7 +4,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "AssistantAskMenus.h"
+#include "AssistantPanel.h"
 #include "AssistantPanelId.h"
+#include "AssistantSelfCheck.h"
 #include "AssistantStatus.h"
 #include "AssistantStyle.h"
 #include "EditorAgentLog.h"
@@ -133,6 +135,7 @@ private:
                        .side = AgentPanelSide},
              .placement = {.side = ui::DockSide::Right, .share = AgentPanelShare, .edge = true},
              .lease = context.Lease(),
+             .selfCheck = PanelSelfCheck::CreateRaw(this, &EditorAgentModule::SelfCheck),
              .openOnRegister = false});
         if (!panel) {
             return Result<void>::Failure(panel.Error());
@@ -140,6 +143,17 @@ private:
 
         panel_ = Move(panel.Value());
         return Result<void>::Success();
+    }
+
+    bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+        auto* panel = ui::ElementCast<AssistantPanel>(&content);
+        if (panel == nullptr) {
+            Log::Error(LogEditorAgent,
+                       "Shell self-test check failed: the Assistant content is an AssistantPanel");
+            return false;
+        }
+
+        return CheckAssistantPanel(*service_, *panel, context);
     }
 
     Result<void> RegisterMenu(ModuleStartContext& context) noexcept {
