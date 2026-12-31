@@ -237,8 +237,8 @@ public:
         return asking_ != nullptr || chainOpen_;
     }
 
-    // 프레임 갱신: 제목을 맞추고, 지난 프레임에 빠진 창 내용의 lease를 놓고, 등록이 빠졌고 창도
-    // 없는 편집기의 메뉴를 놓는다.
+    // 프레임 갱신: 청한 창의 내용을 다시 만들고(Docs/Design/Font 17.4절), 제목을 맞추고, 지난
+    // 프레임에 빠진 창 내용의 lease를 놓고, 등록이 빠졌고 창도 없는 편집기의 메뉴를 놓는다.
     void Tick() noexcept;
 
     // 열린 창 수다(닫히는 중인 창 포함).
@@ -314,6 +314,10 @@ private:
             }
         }
 
+        void RequestContentRebuild() noexcept override {
+            rebuildRequested = true;
+        }
+
         void ShowError(const Text& errorTitle, const Text& message) noexcept override;
         void Notify(ui::NotificationInfo&& notice, bool showLog) noexcept override;
         void SetStatusMessage(const Text& message) noexcept override;
@@ -343,6 +347,11 @@ private:
         AssetEditorMenuContext menuContext{};
         // 창 메뉴 막대다(창이 빠지는 알림에서 창보다 먼저 부순다 — UiToolkit 33.21절 4).
         UniquePtr<ShellMenuBar> menuBar;
+        // 내용이 놓이는 칸이다(내용 위에 서랍 층이 겹친다).
+        SharedPtr<ui::Overlay> contentCell;
+        // 창 틀의 툴바 줄 칸과 거기 놓은 줄이다. 줄은 내용을 다시 만들 때 함께 다시 짓는다.
+        SharedPtr<ui::Overlay> toolBarCell;
+        SharedPtr<ui::Element> toolBarLine;
         // 창 틀의 툴바 줄 자리·상태 표시줄 부품이다(MaterialEditor 5.7절 ME1b2b 세부 6).
         SharedPtr<ui::Overlay> toolBarHost;
         // 내용의 toolBarEnd를 넣은 툴바 줄 오른쪽 칸이다(내용이 주지 않으면 null).
@@ -362,6 +371,8 @@ private:
         // 마지막으로 건 제목 글자다.
         String title;
         bool closing = false;
+        // 다음 Tick에 내용을 다시 만든다(RequestContentRebuild).
+        bool rebuildRequested = false;
         // 내용을 놓기 전에 배치를 저장했다(한 번만 — ME1b3 세부 9).
         bool layoutSaved = false;
         // 마지막으로 물은 끝내기 사슬 번호다(한 사슬에서 같은 창은 한 번만 묻는다).
@@ -425,6 +436,8 @@ private:
     // 저장 배치를 docks에 적용한다·docks 배치를 저장한다(ME1b3 세부 9 — 원인 로그는 LayoutFile).
     void RestoreLayout(Entry& entry) noexcept;
     void SaveLayout(Entry& entry) noexcept;
+    // entry 창(띄운 창 포함)의 초점을 비워 치던 칸을 확정한다.
+    void CommitFocus(Entry& entry) noexcept;
     // entry의 초점을 비워 치던 칸을 확정한 뒤 적용하지 않은 값이 있는지 본다(닫히는 중이거나
     // 연결점이 없으면 거짓).
     bool CommitAndCheckUnapplied(Entry& entry) noexcept;
@@ -437,10 +450,21 @@ private:
     void StopChain() noexcept;
     // 내용 release를 한 번 부르고 공장 명령 목록을 창 Application에서 뗀다.
     void ReleaseContent(Entry& entry) noexcept;
+    // entry의 내용을 같은 문서로 다시 만든다(Docs/Design/Font 17.4절). 닫기나 저장을 묻는 중이면
+    // 요청을 남겨 두고, 실패하면 오류 창을 보이고 창을 닫는다(ShellAssetEditorRebuild.cpp).
+    void RebuildContent(Entry& entry) noexcept;
+    // 놓은 내용을 창 틀과 메뉴에서 빼고 다음 Tick까지 붙잡는다. 오류: 할당 실패.
+    Result<void> TakeOutContent(Entry& entry) noexcept;
+    // 새 내용을 만들어 창 틀·메뉴·단축키·독 창 제어에 넣고 배치를 되살린다. 오류: 대표 객체·공장·
+    // 창 틀의 오류(만든 내용은 entry에 남는다 — 부르는 쪽이 놓는다).
+    Result<void> PutNewContent(Entry& entry) noexcept;
     // 내용을 놓고(release) 문서를 닫는다(entry.document가 null이 된다 — 패키지는 남는다).
     void ReleaseDocument(Entry& entry) noexcept;
     // 창 틀(툴바 자리·내용·상태 표시줄)을 짓는다(창을 더하기 전 — ME1b2b 세부 6).
     Result<SharedPtr<ui::Element>> MakeWindowFrame(Entry& entry) noexcept;
+    // 툴바 자리를 만들어 창 틀의 툴바 줄 칸에 놓는다. 내용의 toolBarEnd나 Read Only 표시가 있으면
+    // 그것과 한 줄이고, 없으면 툴바 자리만이다.
+    Result<void> PlaceToolBarLine(Entry& entry) noexcept;
     // 툴바 자리 host의 오른쪽에 내용의 toolBarEnd와 Read Only 표시를 차례로 둔 줄이다(없는 것은
     // 뺀다 — ME1b4 세부 3, MeshEditor 20.5절).
     struct ToolBarLine {
@@ -456,6 +480,8 @@ private:
     static void RemoveToolBarEnd(Entry& entry) noexcept;
     // 열린 패키지 id가 읽기 전용인 이유다(쓸 수 없는 콘텐츠 마운트면 Content, 그 밖은 Package).
     ReadOnlyBadgeReason ReadOnlyReasonOf(AssetId id) const noexcept;
+    // 그 창 Application으로 툴바 줄을 짓는다(명령 목록과 문맥은 지금 내용의 것).
+    Result<void> BuildToolBar(Entry& entry) noexcept;
     // 창을 더한 뒤 그 창 Application으로 툴바 둘을 짓고 진행 영역을 진행 소비자에 단다.
     Result<void> BuildWindowBars(Entry& entry) noexcept;
     // 진행 소비자에서 창 진행 영역을 떼고 확장 서랍 자리를 뗀다(창 빠짐·Detach·되돌림 — entry를
@@ -486,12 +512,18 @@ private:
     // 창(없으면 주 창), 오류는 주 창 위다.
     void SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {},
                  const SharedPtr<ui::Element>& from = {}) noexcept;
-    // 저장하고 함께 저장된 것을 알린다. 끊긴 참조 때문에 거부되면 from이 붙은 창 위에서 묻고
-    // Asked다. Failed면 로그를 남기고 보일 글을 problem에 쓴다.
+    // 저장하고 함께 저장된 것을 알린다. id의 창이 열려 있으면 딸린
+    // 패키지(AssetEditorContent::companions)를 먼저 저장한다. 끊긴 참조 때문에 거부되면 from이 붙은
+    // 창 위에서 묻고 Asked다. Failed면 로그를 남기고 보일 글을 problem에 쓴다.
     SaveResult TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
                        const SharedPtr<ui::Element>& from, Text& problem) noexcept;
-    // from이 붙은 창 위에서 끊긴 참조를 묻는다. 묻지 못했으면 거짓이다.
-    bool AskMissing(const SharedPtr<ui::Element>& from, AssetId id,
+    // entry의 딸린 패키지 가운데 저장할 것(열려 있고 dirty이며 쓸 수 있는 것)을 out에 둔다. 겹친
+    // 것과 entry의 에셋은 뺀다. 오류: companions의 오류, 할당 실패.
+    Result<void> PendingCompanions(const Entry& entry, Array<AssetId>& out) const noexcept;
+    // from이 붙은 창 위에서 저장이 거부된 id의 끊긴 참조를 묻는다. 답이 오면 id를 다시 저장하고,
+    // 비우지 못한 것이 없으면 이어서 next를 저장한다(id가 next의 딸린 패키지일 때 — 같으면 id만).
+    // 묻지 못했으면 거짓이다.
+    bool AskMissing(const SharedPtr<ui::Element>& from, AssetId id, AssetId next,
                     const AssetDiagnostic& failure) noexcept;
     bool CanSave(AssetId id) const noexcept;
     void FindInAssetBrowser(AssetId id) noexcept;
@@ -533,6 +565,9 @@ private:
     Array<UniquePtr<Entry>> entries_;
     // 빠진 창 내용의 lease다(창이 내용을 놓은 다음 Tick에 놓는다 — 내용 코드 보존).
     Array<ModuleLease> retired_;
+    // 다시 만들며 뺀 내용이다. 이 프레임에 아직 그것을 가리키는 것이 있을 수 있어 다음 Tick에
+    // 놓는다.
+    Array<AssetEditorContent> replaced_;
     SharedPtr<ui::MessageDialog> message_;
     uint64 requestId_ = 0;
     // 닫기 물음의 답을 기다리는 창과 물음 번호다(늦게 온 옛 답을 가린다).

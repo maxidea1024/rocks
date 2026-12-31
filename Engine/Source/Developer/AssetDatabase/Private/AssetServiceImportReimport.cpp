@@ -180,8 +180,17 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
     Allocator& allocator = *allocator_;
     const AssetImportGroupMember& member = *run.member;
     const Span<const AssetImportSourceInput> overrides = member.sources;
+    AssetImporter* named = nullptr;
     if (!member.importer.IsEmpty()) {
-        return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        if (!open) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        }
+
+        named = importers_ != nullptr ? importers_->FindByName(member.importer) : nullptr;
+        if (named == nullptr) {
+            return FailImport<void>(failure, AssetDiagnosticCode::UnsupportedSourceFormat,
+                                    ErrorCode::NotFound);
+        }
     }
 
     auto parsed = layout_->ParsePath(member.path);
@@ -251,11 +260,18 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
     // 기록 없는 에셋의 첫 임포트다(7.1절 32). 닫힌 채면 색인이 임포터를 골랐다.
     const bool unrecorded = mainInfo->importRecord.IsEmpty();
     if (open && unrecorded) {
-        importer = !overrides.IsEmpty() && importers_ != nullptr ? importers_->FindFiller(main.type)
-                                                                 : nullptr;
+        if (!overrides.IsEmpty() && importers_ != nullptr) {
+            importer = named != nullptr ? named : importers_->FindFiller(main.type);
+        }
+
         if (importer == nullptr) {
             return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
                                     mainId);
+        }
+
+        if (importer->Info().outputType != main.type) {
+            return FailImport<void>(failure, AssetDiagnosticCode::TypeMismatch,
+                                    ErrorCode::InvalidArgument, mainId);
         }
     }
 
@@ -302,6 +318,12 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
                                                mainId, importer, failure);
             !chosen) {
             return chosen;
+        }
+
+        // 다른 임포터가 넣은 에셋의 원본과 옵션은 이 임포터의 것이 아니다.
+        if (named != nullptr && named != importer) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::Unsupported,
+                                    mainId);
         }
     } else {
         bool same = recorded.importerId == main.importRecord.importerId &&

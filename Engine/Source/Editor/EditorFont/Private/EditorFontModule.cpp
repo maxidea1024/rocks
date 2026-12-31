@@ -6,8 +6,10 @@
 #include "EditorFontLog.h"
 #include "FontEditorRegistration.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorFont/FontEditorSettings.generated.h>
 #include <EditorShellApi/EditorShell.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
@@ -20,6 +22,11 @@ namespace {
 // Shutdown이 놓는다. 셸 뒤에 싣는 에디터 기능 모듈이다(EditorTexture 뒤 — StrataFeatureModules).
 class EditorFontModule final : public ModuleImplementation {
 public:
+    // 글꼴 편집기 사용자 설정(Editor branch FontEditor 절)을 등록한다.
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<FontEditorSettings>();
+    }
+
     EditorFontModule() noexcept : registration_(allocator_) {
     }
 

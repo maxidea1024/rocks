@@ -259,6 +259,42 @@ TEST(UiWindowHost_UiAtlasUploadDoesNotResubmitOtherWindows) {
     CHECK(StepTargets(windows, renderer) == 0);
 }
 
+// 그리기 자원을 올리지 못한 프레임은 그 Step의 실패다. 목록이 그대로여도 다음 Step이 창을 다시
+// 제출해야 화면이 옛 그림으로 남지 않는다.
+TEST(UiWindowHost_FailedUploadResubmitsTheWindow) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    auto full = icons.Register("Test/Full", ContentBytes(ContentFullSquare));
+    auto left = icons.Register("Test/Left", ContentBytes(ContentLeftHalf));
+    REQUIRE(full && left);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto image = SharedPtr<Image>::TryMake(allocator, allocator);
+    auto native = UniquePtr<FakeContentWindow>::TryMake(allocator);
+    REQUIRE(root && image && native);
+    const Vec2 side{ContentImageSide, ContentImageSide};
+    REQUIRE(image.Value()->SetBrush(Brush::Vector(full.Value(), side)));
+    REQUIRE(root.Value()->TryAddChild(image.Value()));
+    REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(native.Value())), root.Value(),
+                        Invariant("Upload")));
+    CHECK(StepTargets(windows, renderer) == 1);
+    CHECK(StepTargets(windows, renderer) == 0);
+
+    REQUIRE(image.Value()->SetBrush(Brush::Vector(left.Value(), side)));
+    renderer.FailNextTextureUpdate(ErrorCode::OutOfMemory);
+    const uint64 drawn = renderer.Statistics().targetsDrawn;
+    const auto failed = windows.Step();
+    REQUIRE(!failed);
+    CHECK(failed.Error() == ErrorCode::OutOfMemory);
+    CHECK(renderer.Statistics().targetsDrawn == drawn);
+    CHECK(renderer.DroppedTargetCount() == 1);
+
+    // 아무것도 바꾸지 않았는데 다시 제출한다. 그 뒤로는 쉰다.
+    CHECK(StepTargets(windows, renderer) == 1);
+    CHECK(StepTargets(windows, renderer) == 0);
+}
+
 // 색각 설정이 바뀌면 그리기 목록이 같아도 모든 창을 한 번 다시 제출한다(Docs/Design/Renderer
 // 51.8.8절). 같은 설정을 다시 주면 제출하지 않는다.
 TEST(UiWindowHost_ColorVisionResubmitsEveryWindow) {

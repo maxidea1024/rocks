@@ -310,9 +310,11 @@ AssetThumbnailService::MakeKey(Entry& entry, const AssetThumbnailExtension& exte
         subject = found.Value();
     }
 
-    auto key = MakeAssetThumbnailKey(
-        sources_.index, entry.asset, extension.version, closure_,
-        {.subject = subject, .followsSoft = extension.followsSoftDependencies});
+    auto key = MakeAssetThumbnailKey(sources_.index, entry.asset, extension.version, closure_,
+                                     {.subject = subject,
+                                      .followsSoft = extension.followsSoftDependencies,
+                                      .showsName = extension.showsName,
+                                      .packages = sources_.packages});
     if (key) {
         // 실패하면 앞의 키가 그대로이므로 그 키의 대상도 그대로 둔다.
         entry.subject = subject;
@@ -682,6 +684,31 @@ AssetThumbnailService::Entry* AssetThumbnailService::NextUnpainted() noexcept {
     return next;
 }
 
+bool AssetThumbnailService::ShowsUnsaved(const Entry& entry,
+                                         const AssetThumbnailExtension& extension) noexcept {
+    if (extension.isSnapshot || sources_.packages == nullptr) {
+        return false;
+    }
+
+    const auto key = MakeAssetThumbnailKey(sources_.index, entry.asset, extension.version, closure_,
+                                           {.subject = entry.subject,
+                                            .followsSoft = extension.followsSoftDependencies,
+                                            .packages = sources_.packages});
+    if (!key) {
+        // 닿는 에셋을 모르면 저장된 모습이라고 볼 수 없다.
+        return true;
+    }
+
+    for (const AssetId& reached : closure_) {
+        const EditorPackageInfo* const package = sources_.packages->Find(reached);
+        if (package != nullptr && package->dirty) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void AssetThumbnailService::StartPainting() noexcept {
     if (painting_) {
         return;
@@ -713,9 +740,7 @@ Result<void> AssetThumbnailService::BeginPainting(const Entry& entry) noexcept {
     painting.Value()->key = entry.key;
     painting.Value()->lease = extension->lease;
     painting.Value()->indexRevision = indexRevision_;
-    const EditorPackageInfo* package =
-        sources_.packages != nullptr ? sources_.packages->Find(entry.asset) : nullptr;
-    painting.Value()->isUnsaved = !extension->isSnapshot && package != nullptr && package->dirty;
+    painting.Value()->isUnsaved = ShowsUnsaved(entry, *extension);
     auto job = extension->make.Execute(AssetThumbnailArgs{
         .allocator = allocator_,
         .asset = entry.asset,

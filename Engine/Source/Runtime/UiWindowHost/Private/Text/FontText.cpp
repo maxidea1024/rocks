@@ -96,6 +96,28 @@ struct FontFieldPlacement {
     PaintDistanceField field{};
 };
 
+// 비트맵 글리프를 그릴 자리다.
+struct FontBitmapPlacement {
+    Box2<float> uv{};
+    // 펜 위치에서 왼쪽 위까지의 거리다(y는 아래가 양수).
+    Vec2 offset{};
+    Vec2 size{};
+};
+
+// 정해진 크기의 비트맵만 가진 글꼴이 목표보다 작으면 자리를 bitmapRenderScale만큼 키운다(UE
+// ElementBatcher 3657행). UE는 bearing을 키우지 않아 글자가 펜에서 어긋나지만 여기서는 함께 키운다.
+FontBitmapPlacement PlaceFontBitmap(const text::CachedGlyph& entry,
+                                    const text::FontTextureInfo& info) noexcept {
+    const Vec2 texture(static_cast<float>(info.width), static_cast<float>(info.height));
+    const Vec2 extent(static_cast<float>(entry.rect.width), static_cast<float>(entry.rect.height));
+    const Vec2 low(static_cast<float>(entry.rect.x) / texture.x,
+                   static_cast<float>(entry.rect.y) / texture.y);
+    const Vec2 bearing(static_cast<float>(entry.bearingX), -static_cast<float>(entry.bearingY));
+    return {.uv = {low, low + Vec2(extent.x / texture.x, extent.y / texture.y)},
+            .offset = bearing * entry.bitmapRenderScale,
+            .size = extent * entry.bitmapRenderScale};
+}
+
 // cache의 거리장 글리프를 그릴 자리로 바꾼다(UE ElementBatcher 3447–3461행 — quad 사각형, 칸 안쪽
 // uv, spread·bias). 그릴 화소가 없으면 false다.
 bool PlaceFontField(const text::CachedGlyph& entry, const text::FontTextureInfo& info,
@@ -747,24 +769,18 @@ Result<bool> FontText::RasterGlyph(const text::ShapedGlyph& glyph, float size, f
         return Result<bool>::Success(true);
     }
 
-    const float width = static_cast<float>(info.Value().width);
-    const float height = static_cast<float>(info.Value().height);
-    const Vec2 extent(static_cast<float>(entry.rect.width), static_cast<float>(entry.rect.height));
-    const Vec2 low(static_cast<float>(entry.rect.x) / width,
-                   static_cast<float>(entry.rect.y) / height);
+    const FontBitmapPlacement placed = PlaceFontBitmap(entry, info.Value());
     PaintGlyph paint;
-    paint.position = Vec2(penX + glyph.offsetX + static_cast<float>(entry.bearingX),
-                          top - static_cast<float>(entry.bearingY) - glyph.offsetY);
-    paint.size = extent;
-    paint.uv = {low, low + Vec2(extent.x / width, extent.y / height)};
-    paint.source = {
-        .resolver = this,
-        .face = glyph.face,
-        .glyphIndex = glyph.glyphIndex,
-        .size = size,
-        .penOffset = Vec2(-static_cast<float>(entry.bearingX), static_cast<float>(entry.bearingY)),
-        .skew = skew,
-        .resourceRevision = resourceRevision_};
+    paint.position = Vec2(penX + glyph.offsetX, top - glyph.offsetY) + placed.offset;
+    paint.size = placed.size;
+    paint.uv = placed.uv;
+    paint.source = {.resolver = this,
+                    .face = glyph.face,
+                    .glyphIndex = glyph.glyphIndex,
+                    .size = size,
+                    .penOffset = -placed.offset,
+                    .skew = skew,
+                    .resourceRevision = resourceRevision_};
     out = {{cluster, paint}, entry.texture};
     return Result<bool>::Success(true);
 }
@@ -981,15 +997,11 @@ Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float sc
         return Result<ResolvedGlyph>::Success(resolved);
     }
 
-    const float width = static_cast<float>(info.Value().width);
-    const float height = static_cast<float>(info.Value().height);
-    const Vec2 extent(static_cast<float>(entry.rect.width), static_cast<float>(entry.rect.height));
-    const Vec2 low(static_cast<float>(entry.rect.x) / width,
-                   static_cast<float>(entry.rect.y) / height);
+    const FontBitmapPlacement placed = PlaceFontBitmap(entry, info.Value());
     resolved.resource = textures_.Resource(entry.texture);
-    resolved.uv = {low, low + Vec2(extent.x / width, extent.y / height)};
-    resolved.offset = Vec2(static_cast<float>(entry.bearingX), -static_cast<float>(entry.bearingY));
-    resolved.size = extent;
+    resolved.uv = placed.uv;
+    resolved.offset = placed.offset;
+    resolved.size = placed.size;
     return Result<ResolvedGlyph>::Success(resolved);
 }
 

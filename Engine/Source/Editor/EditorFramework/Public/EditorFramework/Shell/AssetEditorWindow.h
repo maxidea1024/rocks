@@ -28,6 +28,22 @@ public:
     // mip· 층 칸, Docs/Design/TextureEditor.ko.md 3장 2). 툴바가 아직 없거나 창이 닫히는 중이면
     // 아무 일도 없다(지을 때 지금 값으로 채운다).
     virtual void RequestToolBarRebuild() noexcept = 0;
+    // 다음 프레임에 이 창의 내용을 다시 만든다(Docs/Design/Font 17.4절). 문서의 내용에 따라 탭과
+    // 배치 묶음(AssetEditorContent::layoutVariant)이 달라지는 편집기가 쓴다. 문서와 실행 취소
+    // 기록, 창의 자리와 크기는 그대로이고, 지금 배치를 저장한 뒤 내용의 release를 부르고 공장을
+    // 다시 부른다. 열린 그래프 편집과 값 끌기는 취소된다.
+    //
+    // - 버릴 내용의 처리기 안에서 불러도 된다. 여러 번 불러도 한 번만 다시 만든다.
+    // - 닫기나 저장을 묻는 중이면 답이 온 뒤에 한다. 적용하지 않은 값(hasUnapplied)은 묻지 않고
+    //   내용과 함께 버려지므로 청하기 전에 정리한다.
+    // - 창이 닫히는 중이거나 공장 안에서 부르면 아무 일도 없다. 다시 만들 수 없는 host도 같다.
+    // - 공장이 실패하면 오류 창을 보이고 창을 닫는다. 저장하지 않은 편집은 패키지에 남는다.
+    //
+    // 사용 예(문서가 바뀐 것을 보고):
+    //   if (kind != shownKind_) { window_->RequestContentRebuild(); }
+    virtual void RequestContentRebuild() noexcept {
+    }
+
     // 이 창 위에 오류 창(글과 OK)을 띄운다. 앞 오류 창은 닫는다. 창 내용이 아직 붙지 않았거나 이미
     // 놓았으면 Warning 로그만 남는다.
     virtual void ShowError(const Text& title, const Text& message) noexcept = 0;

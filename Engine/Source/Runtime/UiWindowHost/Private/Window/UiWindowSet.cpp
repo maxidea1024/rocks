@@ -983,6 +983,11 @@ Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
         drawn = renderer_.DrawWindows(buffer);
     }
 
+    // 창과 끼운 화면은 이미 그렸다고 적었다. 버린 것을 알려 다음 차례에 다시 그리게 한다.
+    if (!drawn) {
+        renderer_.NoteDroppedTargets(buffer.Targets().Size());
+    }
+
     buffer.Clear();
     // 한도를 넘었으면 atlas를 비운다. revision이 올라 다음 그리기가 목록을 다시 만든다.
     (void)icons_.AdvanceFrame();
