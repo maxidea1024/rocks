@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "Assets/FoliageAssetRegistration.h"
 #include "FoliageEditorLog.h"
 #include "FoliageEditorWorldService.h"
 #include "Mode/FoliageEditCommands.h"
@@ -60,6 +61,16 @@ public:
             return registered;
         }
 
+        const FoliageAssetRegistration::Shell assets{.kinds = shell->AssetKinds(),
+                                                     .menus = shell->Menus(),
+                                                     .extensions = shell->Extensions(),
+                                                     .notifications = shell->Notifications()};
+        if (auto registered = assets_.Register(assets, context.Lease()); !registered) {
+            Log::Error(LogFoliageEditor, "The foliage assets could not be registered: {Error}",
+                       ErrorCodeName(registered.Error()));
+            return registered;
+        }
+
         auto serviceToken = service_.Register(shell->WorldServices(), context.Lease());
         if (!serviceToken) {
             Log::Error(LogFoliageEditor,
@@ -84,6 +95,7 @@ public:
         // 모드가 서비스와 명령을 쓴다.
         modeToken_.Reset();
         serviceToken_.Reset();
+        assets_.Release();
         commandsToken_.Reset();
     }
 
@@ -107,6 +119,7 @@ private:
     // 토큰은 자기가 가리키는 것보다 뒤에 둔다. 켜다가 실패하면 거꾸로 놓인다.
     ui::CommandSet commandSet_{FoliageAllocator()};
     editor::CommandSetToken commandsToken_;
+    FoliageAssetRegistration assets_;
     FoliageEditorWorldService service_;
     editor::EditorWorldServiceToken serviceToken_;
     editor::EditorModeToken modeToken_;

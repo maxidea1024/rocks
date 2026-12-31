@@ -15,11 +15,8 @@
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
-#include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/AssetNameChoice.h>
-#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
-#include <EditorBackend/AssetEditing/ObjectValue.h>
 #include <EditorFramework/Shell/PathPickerMode.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellPathDialogArgs.h>
@@ -45,9 +42,6 @@ constexpr TextLiteral SaveTypesTitle =
 // 새 타입의 처음 자리다. 엔진 폴더의 메시는 그 옆에 둘 수 없다.
 constexpr StringView NewTypeFolder = "/Game";
 constexpr StringView EngineFolder = "/Engine/";
-constexpr StringView NewMeshTypeName = "NewFoliageType";
-constexpr StringView NewActorTypeName = "NewActorFoliageType";
-constexpr StringView MeshTypeSuffix = "_FoliageType";
 
 bool IsFoliageTypeClass(const TypeId& type) noexcept {
     return type == ObjectTypeIdOf<FoliageTypeStaticMesh>() ||
@@ -234,7 +228,7 @@ void FoliageTypeAdder::AskForMeshTypes() noexcept {
     auto asked = Result<void>::Success();
     if (isSingle) {
         asked = name.TryAppend(FoliageAssetName(path));
-        asked = asked ? name.TryAppend(MeshTypeSuffix) : Move(asked);
+        asked = asked ? name.TryAppend(FoliageTypeNameSuffix) : Move(asked);
     }
 
     if (asked) {
@@ -265,7 +259,7 @@ void FoliageTypeAdder::CreateMeshTypes(StringView path) noexcept {
         if (!isSingle && named && entry != nullptr) {
             named = name.TryAppend("/");
             named = named ? name.TryAppend(FoliageAssetName(entry->path.View())) : Move(named);
-            named = named ? name.TryAppend(MeshTypeSuffix) : Move(named);
+            named = named ? name.TryAppend(FoliageTypeNameSuffix) : Move(named);
         }
 
         // 그사이 지운 메시는 지나간다.
@@ -273,8 +267,13 @@ void FoliageTypeAdder::CreateMeshTypes(StringView path) noexcept {
             continue;
         }
 
-        const auto made = named ? CreateType(name.View(), NewType::StaticMesh, mesh, isSingle)
-                                : Result<AssetId>::Failure(named.Error());
+        const auto made =
+            named ? CreateFoliageType(*services_.assets,
+                                      {.path = name.View(),
+                                       .mesh = mesh,
+                                       .choice = isSingle ? editor::AssetNameChoice::Exact
+                                                          : editor::AssetNameChoice::FirstFree})
+                  : Result<AssetId>::Failure(named.Error());
         if (!made || !created.TryPushBack(made.Value())) {
             link_->mode->Notify({.kind = FoliageEditNoticeKind::TypeNotCreated});
             break;
@@ -287,14 +286,16 @@ void FoliageTypeAdder::CreateMeshTypes(StringView path) noexcept {
     }
 }
 
-void FoliageTypeAdder::CreateNew(NewType kind) noexcept {
+void FoliageTypeAdder::CreateNew(FoliageTypeKind kind) noexcept {
     const auto create = [weak = WeakFromThis(), kind](StringView path) noexcept {
         const SharedPtr<FoliageTypeAdder> self = weak.Lock();
         if (!self || !self->CanEdit()) {
             return;
         }
 
-        const auto made = self->CreateType(path, kind, {}, true);
+        const auto made = CreateFoliageType(
+            *self->services_.assets,
+            {.path = path, .kind = kind, .choice = editor::AssetNameChoice::Exact});
         if (!made) {
             self->link_->mode->Notify({.kind = FoliageEditNoticeKind::TypeNotCreated});
             return;
@@ -305,59 +306,11 @@ void FoliageTypeAdder::CreateNew(NewType kind) noexcept {
             self->onAdded_.ExecuteIfBound(Span<const AssetId>(&type, 1));
         }
     };
-    auto asked = OpenNameDialog(Text(SaveTypeTitle), NewTypeFolder,
-                                kind == NewType::Actor ? NewActorTypeName : NewMeshTypeName,
+    auto asked = OpenNameDialog(Text(SaveTypeTitle), NewTypeFolder, NewFoliageTypeName(kind),
                                 Delegate<void(StringView)>::CreateLambda(create));
     if (!asked) {
         Fail(asked.Error());
     }
-}
-
-Result<AssetId> FoliageTypeAdder::CreateType(StringView path, NewType kind, const AssetId& mesh,
-                                             bool isExact) noexcept {
-    EditorPackageSet& packages = services_.assets->Packages();
-    ObjectHandle source;
-    if (!mesh.IsNull()) {
-        // 만드는 동안에는 다른 패키지를 열 수 없다.
-        const auto package = packages.Open(mesh);
-        const auto object = package ? packages.Registry().FindChild(packages.Access(),
-                                                                    package.Value(), StringView())
-                                    : Result<ObjectHandle>::Failure(package.Error());
-        if (!object) {
-            Log::Error(LogFoliageEditor, "'{Path}' could not open its mesh {Mesh} ({Error})", path,
-                       mesh, ErrorCodeName(object.Error()));
-            return Result<AssetId>::Failure(object.Error());
-        }
-
-        source = object.Value();
-    }
-
-    const auto fill = [source](const editor::AssetCreateInitArgs& args) noexcept -> Result<void> {
-        if (source.IsNull()) {
-            return Result<void>::Success();
-        }
-
-        ObjectRegistry& registry = args.packages.Registry();
-        const ObjectAccessContext access = args.packages.Access();
-        return editor::WriteObject<FoliageTypeStaticMesh>(
-            registry, access, args.object, [&](FoliageTypeStaticMesh& type) noexcept {
-                return registry.SetReference(access, args.object, type.mesh, source);
-            });
-    };
-    editor::AssetOperationReport report(FoliageAllocator());
-    const auto created = services_.assets->CreateAsset(
-        path,
-        kind == NewType::Actor ? ObjectTypeIdOf<FoliageTypeActor>()
-                               : ObjectTypeIdOf<FoliageTypeStaticMesh>(),
-        editor::AssetCreateInitializer::CreateLambda(fill), report,
-        isExact ? editor::AssetNameChoice::Exact : editor::AssetNameChoice::FirstFree);
-    if (!created) {
-        Log::Error(LogFoliageEditor, "'{Path}' could not be created ({Error}, {Diagnostic})", path,
-                   ErrorCodeName(created.Error()), AssetDiagnosticName(report.diagnostic.code));
-        return Result<AssetId>::Failure(created.Error());
-    }
-
-    return Result<AssetId>::Success(report.id);
 }
 
 } // namespace rocks

@@ -14,6 +14,9 @@
     "AssetCategory.Basic": {
       "source": "Basic"
     },
+    "AssetCategory.Foliage": {
+      "source": "Foliage"
+    },
     "AssetCategory.Gameplay": {
       "source": "Gameplay"
     },

@@ -11,6 +11,21 @@
     "Foliage.Add.SaveTitle": {
       "source": "Create Foliage Type"
     },
+    "Foliage.Asset.Actor": {
+      "source": "Actor Foliage"
+    },
+    "Foliage.Asset.CreateFromMesh": {
+      "source": "Create Static Mesh Foliage"
+    },
+    "Foliage.Asset.CreateFromMeshToolTip": {
+      "source": "Creates a foliage type that places each selected static mesh."
+    },
+    "Foliage.Asset.MeshMenuHeading": {
+      "source": "Foliage"
+    },
+    "Foliage.Asset.StaticMesh": {
+      "source": "Static Mesh Foliage"
+    },
     "Foliage.Blocked.Tryout": {
       "source": "Foliage cannot be edited during a Tryout"
     },

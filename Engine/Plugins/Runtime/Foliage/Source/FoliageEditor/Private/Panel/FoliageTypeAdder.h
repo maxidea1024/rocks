@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Assets/FoliageTypeCreation.h"
 #include "FoliagePaletteServices.h"
 
 #include <Base/Compiler.h>
@@ -31,11 +32,6 @@ struct FoliagePanelLink;
 // 수명: 묻는 창이 이 객체보다 오래 남을 수 있어 SharedPtr로 만든다. UI 스레드 전용이다.
 class FoliageTypeAdder final : public EnableSharedFromThis<FoliageTypeAdder> {
 public:
-    enum class NewType : uint8 {
-        StaticMesh,
-        Actor
-    };
-
     // 저장할 곳을 묻는다. 이름이 비었으면 폴더만 묻는다. 고르면 그 논리 경로로 accept를 부른다.
     using AskPath = Delegate<Result<void>(const Text& title, StringView folder, StringView name,
                                           Delegate<void(StringView)>&& accept)>;
@@ -70,7 +66,7 @@ public:
 
     bool CanCreate() const noexcept;
     // 이름을 물어 빈 타입을 만들고 더한다.
-    void CreateNew(NewType kind) noexcept;
+    void CreateNew(FoliageTypeKind kind) noexcept;
 
 private:
     Result<void> Sort(Span<const AssetId> assets, Array<AssetId>& types,
@@ -83,9 +79,6 @@ private:
     Result<void> OpenNameDialog(const Text& title, StringView folder, StringView name,
                                 Delegate<void(StringView)>&& accept) noexcept;
     void CreateMeshTypes(StringView path) noexcept;
-    // mesh가 0이면 빈 타입이다.
-    Result<AssetId> CreateType(StringView path, NewType kind, const AssetId& mesh,
-                               bool isExact) noexcept;
     void Fail(ErrorCode error) noexcept;
 
     FoliagePaletteServices services_;

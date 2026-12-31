@@ -296,7 +296,7 @@ TEST(FoliageEditor_PaletteAddsTypes) {
             accept.ExecuteIfBound("/Game/Foliage/Fern");
             return Result<void>::Success();
         }));
-    scene.Adder().CreateNew(FoliageTypeAdder::NewType::Actor);
+    scene.Adder().CreateNew(FoliageTypeKind::Actor);
     REQUIRE(scene.Update());
     CHECK(scene.Views().Items().TypeCount() == 3 && scene.Commands().Chosen().Size() == 1);
     CHECK(scene.Document().History().UndoCount() == 1);

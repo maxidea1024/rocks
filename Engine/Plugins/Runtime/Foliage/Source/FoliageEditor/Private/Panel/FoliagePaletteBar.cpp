@@ -225,7 +225,7 @@ Result<SharedPtr<ui::Element>> FoliagePaletteBar::MakeAddMenu() noexcept {
     ui::MenuBuilder menu(context.Value(), add_.Get());
     menu.BeginSection(Text(CreateHeading));
     const auto addNew = [&](const TextLiteral& name, const TextLiteral& toolTip,
-                            FoliageTypeAdder::NewType kind) noexcept {
+                            FoliageTypeKind kind) noexcept {
         FoliageTypeAdder* const adder = args_.adder.Get();
         menu.AddEntry(
             Text(name),
@@ -234,8 +234,8 @@ Result<SharedPtr<ui::Element>> FoliagePaletteBar::MakeAddMenu() noexcept {
              .canExecute = Delegate<bool()>::CreateWeak(args_.adder, &FoliageTypeAdder::CanCreate),
              .toolTip = Text(toolTip)});
     };
-    addNew(CreateMeshName, CreateMeshToolTip, FoliageTypeAdder::NewType::StaticMesh);
-    addNew(CreateActorName, CreateActorToolTip, FoliageTypeAdder::NewType::Actor);
+    addNew(CreateMeshName, CreateMeshToolTip, FoliageTypeKind::StaticMesh);
+    addNew(CreateActorName, CreateActorToolTip, FoliageTypeKind::Actor);
 
     editor::ShellAssetBrowsing* const browsing = args_.services.browsing;
     if (browsing != nullptr && browsing->CanMakeAssetPicker()) {
