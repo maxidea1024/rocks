@@ -57,13 +57,13 @@ struct PassRecord {
     StringView passName{};
 };
 
-// 묶지 못한 그리기는 건너뛰고 pass마다 한 번 알린다.
+// 묶지 못한 그리기는 건너뛰고 pass마다 한 번 알린다. 돌려주는 값은 건너뛴 수다.
 template <typename Parameters>
-void Execute(GraphPassContext& pass, const PassRecord<Parameters>& record) noexcept {
+uint32 Execute(GraphPassContext& pass, const PassRecord<Parameters>& record) noexcept {
     graphics::CommandContext& commands = pass.Commands();
     commands.SetViewport(record.viewport);
     commands.SetScissor(record.scissor);
-    bool reported = false;
+    uint32 failures = 0;
     for (const Draw& draw : record.draws) {
         if (draw.displaced && record.displacedArguments.IsNull()) {
             continue;
@@ -75,12 +75,11 @@ void Execute(GraphPassContext& pass, const PassRecord<Parameters>& record) noexc
             !pass.SetParameters(*material.resourceMap, record.parameters) ||
             !pass.SetParameters(*material.passMap, record.polyte) ||
             !BindMaterial(pass, material)) {
-            if (!reported) {
+            if (failures++ == 0) {
                 Log::Error(LogRenderer,
                            "Polyte {Pass} could not bind its constants or scene resources; the "
                            "draw is skipped",
                            record.passName);
-                reported = true;
             }
 
             continue;
@@ -95,6 +94,8 @@ void Execute(GraphPassContext& pass, const PassRecord<Parameters>& record) noexc
             pass.Buffer(draw.displaced ? record.displacedArguments : record.arguments),
             draw.argumentOffset);
     }
+
+    return failures;
 }
 
 // 셰이딩 타일을 칠하는 pass의 입력이다. view 하나의 base pass와 velocity pass가 같은 값을 쓴다

@@ -50,6 +50,9 @@ struct PolyteVirtualShadowDrawInputs {
     PolyteVirtualShadowMaterials* materials = nullptr;
     // 머티리얼 셰이더가 읽는 장면 자원이다. materials와 함께 준다. 그래프 arena의 것이다.
     const MeshPassParameters* materialParameters = nullptr;
+    // 실행할 때 묶지 못해 건너뛴 그리기의 수를 여기에 더한다(VirtualShadowPoolTarget::failures).
+    // 그래프를 실행할 때까지 살아야 한다.
+    uint32* failures = nullptr;
 };
 
 // Polyte 메시를 가상 그림자의 풀에 그린다(Docs/Design/VirtualShadows 5.4절). 광원의 맵과 mip마다

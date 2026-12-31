@@ -29,8 +29,7 @@ namespace rocks::render {
 class RendererGpu::VirtualShadowMaterials final : public PolyteVirtualShadowMaterials {
 public:
     VirtualShadowMaterials(RendererGpu& renderer, Span<const PolyteShadingBin> bins,
-                           const PolyteListPlan& plan,
-                           Array<ImportedTexture>& importedTextures) noexcept
+                           PolyteListPlan& plan, Array<ImportedTexture>& importedTextures) noexcept
         : renderer_(renderer), bins_(bins), plan_(plan), importedTextures_(importedTextures) {
     }
 
@@ -38,8 +37,8 @@ public:
     RecordDraws(const SceneGpuFrame& frame, const graphics::PipelineDesc& state,
                 const PolyteListOutput& lists, GraphPassAccesses& accesses) noexcept override {
         using Out = Result<Span<const polyte_bins::Draw>>;
-        const PolyteListBins list{PolyteListPass::Shadow, bins_, plan_.binColumns.View(), &lists,
-                                  0};
+        const PolyteListBins list{PolyteListPass::Shadow, bins_, plan_.binColumns.View(), &lists, 0,
+                                  &plan_.undrawnBins};
         Array<GraphTexture> declared(*renderer_.allocator_);
         Span<const polyte_bins::Draw> draws;
         if (auto recorded = renderer_.RecordPolyteListBins(frame, list, state, accesses,
@@ -54,7 +53,7 @@ public:
 private:
     RendererGpu& renderer_;
     Span<const PolyteShadingBin> bins_;
-    const PolyteListPlan& plan_;
+    PolyteListPlan& plan_;
     Array<ImportedTexture>& importedTextures_;
 };
 
@@ -94,11 +93,13 @@ Result<void> RendererGpu::OpenVirtualShadowDepth(ShaderSet& shaders,
     return virtualShadows_.Open(shaders, slots);
 }
 
-Result<void>
-RendererGpu::AddVirtualShadowPolyte(const SceneGpuFrame& frame, const VirtualShadowViewFrame& view,
-                                    const PolyteSceneBuffers& scene, bool materials,
-                                    const MeshPassParameters& parameters,
-                                    Array<ImportedTexture>& importedTextures) noexcept {
+Result<void> RendererGpu::AddVirtualShadowPolyte(const SceneGpuFrame& frame,
+                                                 const VirtualShadowViewFrame& view,
+                                                 const PolyteSceneBuffers& scene, bool materials,
+                                                 const MeshPassParameters& parameters,
+                                                 Array<ImportedTexture>& importedTextures,
+                                                 Array<uint32>& undrawnBins) noexcept {
+    undrawnBins.Clear();
     if (view.polyteLights.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -128,7 +129,12 @@ RendererGpu::AddVirtualShadowPolyte(const SceneGpuFrame& frame, const VirtualSha
         inputs.materialParameters = &parameters;
     }
 
-    return virtualShadows_.AddPolyte(frame, inputs);
+    if (auto drawn = virtualShadows_.AddPolyte(frame, inputs); !drawn) {
+        return drawn;
+    }
+
+    plan.undrawnBins.Sort([](uint32 left, uint32 right) noexcept { return left < right; });
+    return undrawnBins.TryAppend(plan.undrawnBins.View());
 }
 
 } // namespace rocks::render

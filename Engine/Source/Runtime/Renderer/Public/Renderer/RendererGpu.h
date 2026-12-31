@@ -3185,6 +3185,9 @@ private:
     // PrepareMaterial이 지금 값의 머티리얼을 만들지 못한 것으로 적었는가다. 값이 바뀔 때까지 다시
     // 해 보지 않는다. 아직 만들지 않았거나 메모리가 모자랐던 것이면 거짓이다.
     bool HasFailedMaterial(RenderMaterialId id) const noexcept;
+    // PrepareMaterial이 null을 준 머티리얼을 다음 프레임에 다시 하면 만들 수 있는가다. 메모리가
+    // 모자랐던 것만 참이다.
+    bool IsMaterialRetryable(RenderMaterialId id) const noexcept;
     // 머티리얼 값(텍스처 묶기·상수 버퍼)을 entry에 채운다. 실패하면 까닭(영어 — 로그)이고 상수
     // 버퍼는 그대로다. 성공하면 nullptr이고 앞 상수 버퍼를 replaced에 돌려준다(없으면 null).
     const char* FillMaterialValues(graphics::Device& device, const RenderMaterial& material,
@@ -3292,6 +3295,8 @@ private:
     struct TerrainDrawOutcome {
         bool incomplete = false;
         bool pending = false;
+        // 제대로 그리지 못한 것 가운데 다시 하면 그려질 수 있는 것이 있는가다.
+        bool retryable = false;
         bool translucentVolume = false;
         bool translucencyVolumeMarkMissing = false;
     };
@@ -3871,7 +3876,7 @@ private:
     // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
     struct PolyteListPlan {
         explicit PolyteListPlan(Allocator& allocator) noexcept
-            : binColumns(allocator), displaced(allocator) {
+            : binColumns(allocator), displaced(allocator), undrawnBins(allocator) {
         }
 
         bool IsEmpty() const noexcept {
@@ -3885,6 +3890,9 @@ private:
         uint32 columns = 1;
         // 변위 머티리얼의 칸들이다(PolyteListInputs::displaced).
         Array<PolyteDisplacedColumn> displaced;
+        // 이번에 제대로 그리지 못했지만 다시 하면 그려질 수 있는 bin이다. 차례가 없고 겹칠 수 있다.
+        // 그림자처럼 결과를 다음 프레임에 남기는 쪽이 본다.
+        Array<uint32> undrawnBins;
     };
 
     // 그림자 묶음 하나의 목록이다(5.8.2절).
@@ -3924,6 +3932,8 @@ private:
         const MeshPassParameters* parameters = nullptr;
         // 섹션 상태 표(R32Uint)다.
         GraphBufferView sections;
+        // PolyteListBins의 같은 이름과 같다.
+        Array<uint32>* undrawnBins = nullptr;
     };
 
     // Radia 카드 페이지 하나에 그릴 Polyte 물체다(5.8.4절).
@@ -3972,7 +3982,8 @@ private:
     // MaterialGpu::polyte다.
     static const MaterialPassShaders& PolyteListShadersOf(PolyteListPass pass,
                                                           const MaterialGpu& material) noexcept;
-    // bin마다 칸을 준다. pass에 머티리얼 셰이더가 필요 없는 bin은 0으로 남는다. 오류: 할당 실패.
+    // bin마다 칸을 준다. pass에 머티리얼 셰이더가 필요 없는 bin은 0으로 남는다. 머티리얼의 자리를
+    // 잡지 못한 bin도 0으로 남고 plan.undrawnBins에 적는다. 오류: 할당 실패.
     Result<void> AssignPolyteListColumns(graphics::Device& device, PolyteListPass pass,
                                          Span<const PolyteShadingBin> bins,
                                          PolyteListPlan& plan) noexcept;
@@ -3984,6 +3995,8 @@ private:
         Span<const uint32> binColumns;
         const PolyteListOutput* lists = nullptr;
         uint32 listView = 0;
+        // 기록하지 못한 bin을 더한다(PolyteListPlan::undrawnBins). null이면 적지 않는다.
+        Array<uint32>* undrawnBins = nullptr;
     };
 
     // state는 pass의 상태이고 셰이더는 이 함수가 채운다. 갖추지 못한 머티리얼은 뺀다. out은 그래프
@@ -4048,12 +4061,14 @@ private:
                                    Array<ImportedTexture>& importedTextures) noexcept;
     // 가상 그림자의 열린 화면에 Polyte 물체를 그린다(Docs/Design/VirtualShadows 5.4절). materials가
     // 거짓이면 머티리얼이 깊이를 정하는 섹션도 고정 기능 셰이더로 그린다. parameters는 장면
-    // 자원이고 그래프 arena의 것이다. 오류: 할당·그래프·파이프라인 오류.
+    // 자원이고 그래프 arena의 것이다. 이번에 제대로 그리지 못했지만 다시 하면 그려질 수 있는 셰이딩
+    // bin을 undrawnBins에 번호 오름차순으로 담는다. 오류: 할당·그래프·파이프라인 오류.
     Result<void> AddVirtualShadowPolyte(const SceneGpuFrame& frame,
                                         const VirtualShadowViewFrame& view,
                                         const PolyteSceneBuffers& scene, bool materials,
                                         const MeshPassParameters& parameters,
-                                        Array<ImportedTexture>& importedTextures) noexcept;
+                                        Array<ImportedTexture>& importedTextures,
+                                        Array<uint32>& undrawnBins) noexcept;
     // bin의 velocity를 머티리얼 셰이더로 쓰면 그 머티리얼이다(Docs/Design/Polyte 6.1.2절).
     // motionVectorOffset은 offset도 쓰는 머티리얼을 찾는가, 쓰지 않는 머티리얼을 찾는가다. 아니면
     // nullptr이다.

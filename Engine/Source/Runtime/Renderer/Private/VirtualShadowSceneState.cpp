@@ -63,6 +63,40 @@ uint32 VirtualShadowSceneState::SlotOf(uint64 key) const noexcept {
     return NoVirtualShadowViewSlot;
 }
 
+void VirtualShadowSceneState::ReportUndrawn(uint32 row) noexcept {
+    if (row < rows_.Size() && (rows_[row].flags & (RowPresent | RowDeforms)) == RowPresent) {
+        rows_[row].flags = static_cast<uint16>(rows_[row].flags | RowUndrawn);
+    }
+}
+
+void VirtualShadowSceneState::ReportUndrawnTerrain(uint32 row) noexcept {
+    if (row < terrains_.Size() && terrains_[row].present && terrains_[row].still) {
+        terrains_[row].undrawn = true;
+    }
+}
+
+void VirtualShadowSceneState::ReportUndrawnBins(const PolyteRowSource& polyte,
+                                                Span<const uint32> bins) noexcept {
+    if (bins.IsEmpty() || !polyte.IsActive()) {
+        return;
+    }
+
+    constexpr uint32 Needed = RowPresent | RowPolyte;
+    for (usize index = 0; index < rows_.Size(); ++index) {
+        const uint32 row = static_cast<uint32>(index);
+        if ((rows_[index].flags & Needed) != Needed || !polyte.Draws(row)) {
+            continue;
+        }
+
+        for (const uint32 bin : polyte.BinsOf(row)) {
+            if (algo::BinarySearch(bins, bin) != algo::NotFound) {
+                ReportUndrawn(row);
+                break;
+            }
+        }
+    }
+}
+
 Result<void> VirtualShadowSceneState::AssignSlots(const VirtualShadowStateInputs& inputs) noexcept {
     uint32 kept = 0;
     const auto keep = [&](uint64 key) noexcept {
@@ -263,8 +297,8 @@ Result<void> VirtualShadowSceneState::UpdateKnownRow(const RenderScene& scene, u
     const uint32 kinds = old.flags ^ now.flags;
     const bool acted = !slotsOnly && (moved || (shape && (!inPlace || group != nullptr)));
     const bool changedKind = (kinds & (RowUnbounded | RowDeforms | RowOffsetByDistance)) != 0;
-    const bool whole =
-        acted || changedKind || (kinds & (RowPolyte | RowComplete)) != 0 || !isComplete;
+    const bool whole = acted || changedKind ||
+                       (kinds & (RowPolyte | RowComplete | RowUndrawn)) != 0 || !isComplete;
     const bool byDistance = (now.flags & RowOffsetByDistance) != 0;
     const usize firstChange = changes_.Size();
 
@@ -432,7 +466,7 @@ VirtualShadowSceneState::UpdateTerrains(const VirtualShadowStateInputs& inputs) 
         const bool sameBox = known.center == now.center && known.extent == now.extent &&
                              known.unbounded == now.unbounded && known.still == now.still;
         // 늘 흔들리는 지형은 상자가 같으면 알릴 것이 없다(제자리에서 변하는 물체와 같다).
-        const bool sameShape = !now.still || (known.revision == now.revision &&
+        const bool sameShape = !now.still || (!known.undrawn && known.revision == now.revision &&
                                               known.heightmapRevision == now.heightmapRevision &&
                                               known.materials == now.materials);
         if (known.present == now.present && (!now.present || (sameBox && sameShape))) {

@@ -1,5 +1,6 @@
 #include <Renderer/RendererVirtualShadows.h>
 
+#include <Core/Containers/BitArray.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -176,9 +177,58 @@ float RendererVirtualShadows::FadeOf(uint32 light) const noexcept {
     return lights_[light].fade;
 }
 
+Result<void> RendererVirtualShadows::ReportUndrawnMeshes(usize number,
+                                                         Span<const uint32> draws) noexcept {
+    if (state_ == nullptr || draws.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const VirtualShadowMeshDraws& meshes = views_[number]->draws;
+    BitArray undrawn(*allocator_);
+    if (auto sized = undrawn.TryResize(meshes.Draws().Size()); !sized) {
+        return sized;
+    }
+
+    for (const uint32 draw : draws) {
+        undrawn[draw] = true;
+    }
+
+    const auto uses = [&](const ElementRange& range) noexcept {
+        for (const uint32 draw : meshes.DrawLists().Slice(range.first, range.count)) {
+            if (undrawn[draw]) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    for (const ShadowRowDraws& row : meshes.Rows()) {
+        if (uses(row.uprightDraws) || uses(row.mirroredDraws)) {
+            state_->ReportUndrawn(row.row);
+        }
+    }
+
+    // 입자는 늘 변하므로 적을 것이 없다.
+    for (const VirtualShadowViewRow& row : meshes.ViewRows()) {
+        if (row.terrain && uses(row.draws)) {
+            state_->ReportUndrawnTerrain(row.row);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void RendererVirtualShadows::ReportUndrawnBins(const PolyteRowSource& polyte,
+                                               Span<const uint32> bins) noexcept {
+    if (state_ != nullptr) {
+        state_->ReportUndrawnBins(polyte, bins);
+    }
+}
+
 void RendererVirtualShadows::ClearFrame() noexcept {
     readers_.Clear();
     maps_ = nullptr;
+    state_ = nullptr;
     viewCount_ = 0;
     lights_.Clear();
     invalidations_.Clear();
@@ -627,6 +677,7 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
     }
 
     maps_ = &maps;
+    state_ = &entry.state;
     viewCount_ = readers_.Size();
     return Result<void>::Success();
 }

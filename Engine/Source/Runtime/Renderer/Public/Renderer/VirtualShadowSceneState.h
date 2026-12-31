@@ -110,6 +110,16 @@ public:
                (rows_[row].flags & (RowDeforms | RowOffsetByDistance)) != 0;
     }
 
+    // 그림자를 드리우는 장면 행을 이번에 그리지 못했다. 다음 Update가 그 행의 상자를 다시
+    // 낸다(9.6절). 다시 하면 그려질 수 있는 것만 적는다. 늘 변하는 물체는 덮는 페이지가 언제나 다시
+    // 그려지므로 무동작이다. 마지막 Update가 보지 않은 행도 무동작이다.
+    void ReportUndrawn(uint32 row) noexcept;
+    // 지형 component(RenderTerrainTable의 행)를 이번에 그리지 못했다. 규칙은 ReportUndrawn과 같다.
+    void ReportUndrawnTerrain(uint32 row) noexcept;
+    // 셰이딩 bin들(번호 오름차순, 겹쳐도 된다)을 그리지 못했다. 그 bin을 쓰는 Polyte 물체를 모두
+    // 적는다. polyte는 마지막 Update에 준 것과 같은 장면의 것이다.
+    void ReportUndrawnBins(const PolyteRowSource& polyte, Span<const uint32> bins) noexcept;
+
     // key인 화면의 칸 번호다. 마지막 Update의 views와 idleViews에 없으면
     // NoVirtualShadowViewSlot이다.
     uint32 SlotOf(uint64 key) const noexcept;
@@ -132,7 +142,9 @@ private:
         // 지역 광원에서 그리는 거리 안이다.
         RowInLocalRange = 1u << 7,
         // 움직이지 않으므로 정적 층에 둘 수 있다.
-        RowStill = 1u << 8
+        RowStill = 1u << 8,
+        // 마지막 갱신 뒤에 그리지 못했다. ReadRow는 켜지 않으므로 다음 갱신이 이 행을 다시 본다.
+        RowUndrawn = 1u << 9
     };
 
     // 장면 행 하나의 기억이다. 모든 행을 훑으므로 작게 둔다.
@@ -164,6 +176,8 @@ private:
         bool present = false;
         bool unbounded = false;
         bool still = false;
+        // 마지막 갱신 뒤에 그리지 못했다.
+        bool undrawn = false;
     };
 
     static bool IsStaticFlags(uint32 flags) noexcept {

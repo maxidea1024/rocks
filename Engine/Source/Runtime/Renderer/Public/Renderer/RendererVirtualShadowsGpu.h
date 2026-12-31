@@ -65,6 +65,9 @@ struct VirtualShadowPoolTarget {
     // 풀에 그리는 셰이더의 View, Scene, ShadowDepth 상수다.
     const SharedConstantBindings* bindings = nullptr;
     const VirtualShadowDrawParameters* pool = nullptr;
+    // 실행할 때 묶지 못해 건너뛴 그리기의 수다. 풀에 그리는 pass가 원자적으로 더한다. 0이 아니면
+    // 다음 프레임이 페이지를 모두 버린다(9.6절).
+    uint32* failures = nullptr;
 };
 
 // 렌더러의 가상 그림자 GPU 자원이다(Docs/Design/VirtualShadows 8.1절). 장면마다 풀과 메시 목록을,
@@ -127,8 +130,8 @@ public:
     AddMeshes(const SceneGpuFrame& frame, Span<const VirtualShadowMeshTemplate> templates,
               GraphBufferView scene, GraphBufferView instanceGroups) noexcept;
 
-    // 열린 화면의 Polyte 물체를 그린다. maps, pages, poolPages, lights, bindings는 이 함수가
-    // 채운다. 오류는 PolyteVirtualShadowGpu::AddDraws와 같다.
+    // 열린 화면의 Polyte 물체를 그린다. maps, pages, poolPages, lights, bindings, failures는 이
+    // 함수가 채운다. 오류는 PolyteVirtualShadowGpu::AddDraws와 같다.
     ROCKS_RENDERER_API Result<void> AddPolyte(const SceneGpuFrame& frame,
                                               PolyteVirtualShadowDrawInputs inputs) noexcept;
 
@@ -169,6 +172,8 @@ private:
         RenderSceneId scene;
         // 마지막으로 연 렌더러 프레임이다.
         uint64 lastFrame = 0;
+        // VirtualShadowPoolTarget::failures가 가리킨다.
+        uint32 drawFailures = 0;
         VirtualShadowPagesGpu pages;
         VirtualShadowMeshGpu meshes;
         // 화면 번호마다 하나다.

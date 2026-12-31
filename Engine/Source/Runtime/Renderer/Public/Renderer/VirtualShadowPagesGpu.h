@@ -55,6 +55,9 @@ struct VirtualShadowPagesInputs {
     const LightGridPipelines* scans = nullptr;
     // 바뀐 물체 때문에 버릴 페이지다(9.3절). 이 프레임의 첫 FinishView까지 살아 있어야 한다.
     Span<const VirtualShadowInvalidation> invalidations;
+    // 지난 페이지를 모두 버리고 빈 풀에서 시작한다. 지난 프레임의 그리기가 실행할 때에야 실패해
+    // 무엇이 빠졌는지 모를 때 쓴다(9.6절). Previous는 그대로다.
+    bool discardAll = false;
 };
 
 // 지금 화면의 자원이다. 배치는 Shared/VirtualShadowPageLayout.h다. 이 그래프에서만 쓴다.
@@ -241,6 +244,8 @@ private:
     VirtualShadowPagesInputs inputs_;
     // 기록과 차례가 아직 없다.
     bool reset_ = true;
+    // 기록과 차례를 처음으로 되돌린다. reset_이면 참이다.
+    bool discards_ = true;
     uint32 runIndex_ = 0;
     VirtualShadowRunNumbers numbers_;
     VirtualShadowReads previous_;
