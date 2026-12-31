@@ -161,6 +161,7 @@
 | 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
 | 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
 | 정책 검사가 맥에서만 `matches no declaration; remove it`으로 실패한다 | 7.70 |
+| `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.71 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1170,6 +1171,15 @@
 - **고침:** `PolicyChecks.Files`가 폴더 경로를 `Path.GetFullPath`로 맞추고, 중복 항목 7개를 지웠다.
 - **아니었던 것:** 맥에서 선언을 못 읽는 문제(대소문자, 줄바꿈, 파일 순서, `#if`)가 아니었다.
 - **스펙:** [Localization 3.5절](../Design/Localization/03-Principles.ko.md)
+
+### 7.71 외부 라이브러리의 진단 지시문 검사가 실패한다
+
+- **증상:** 제품 빌드는 경고 없이 끝나는데 시험 타깃의 마지막 단계 `Rocks.ToolTests native`에서 `<라이브러리>: upstream diagnostic directives hide warnings`가 나온다.
+- **원인:** 원본에 있는 `#pragma warning(disable: …)`이 실제 경고를 가리고 있다. clang-cl은 MSVC 번호 일부를 따른다(4996은 `-Wdeprecated-declarations`, 4100은 `-Wunused-parameter`). 검사는 지시문을 지운 사본을 같은 인자로 컴파일해 이것을 찾는다.
+- **조건:** 그 라이브러리를 컴파일하는 타깃의 시험에서만 나온다. EditorTests의 도구 시험이 처음 돌기 전까지 NanoSvg의 `sscanf`·`strncpy`·`fopen`은 드러나지 않았다. 이 검사는 전에 첫 실패 라이브러리에서 멈춰 뒤의 라이브러리도 가렸다.
+- **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다.
+- **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
+- **스펙:** [CompilerDiagnostics](../Design/CompilerDiagnostics.ko.md) "외부 원본 내부 진단 지시문"
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

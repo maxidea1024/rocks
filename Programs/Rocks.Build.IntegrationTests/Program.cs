@@ -36,6 +36,13 @@ if (args.Length == 1 && args[0] == "--package-microphone")
     return 0;
 }
 
+// 시험 타깃이 만드는 프로그램의 목록 시험만 본다(빠른 확인 — 전체 실행에도 들어 있다).
+if (args.Length == 1 && args[0] == "--test-programs")
+{
+    TestProgramsTests.Run();
+    return 0;
+}
+
 // 묶음 문구(앱 이름·권한 창 이유의 번역)만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 // 현재 디렉터리가 저장소 루트여야 한다.
 if (args.Length == 1 && args[0] == "--package-text")
