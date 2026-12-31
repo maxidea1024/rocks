@@ -46,6 +46,8 @@ TestMaterialOptions GlassOptions() noexcept {
     options.usesDistortion = true;
     options.writesVelocity = true;
     options.frontLayerTranslucency = true;
+    // 앞층 반사 pass는 빛을 받는 shading model만 그린다.
+    options.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
     options.shaderSet = 0x61;
     return options;
 }
