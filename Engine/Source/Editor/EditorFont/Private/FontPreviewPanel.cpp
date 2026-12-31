@@ -11,7 +11,11 @@
 #include "FontIssueText.h"
 #include "FontMetricKey.h"
 #include "FontMetricLabel.h"
+#include "FontPageTextures.h"
+#include "FontPages.h"
 #include "FontPreviewSurface.h"
+#include "PrebakedTextLine.h"
+#include "PrebakedTextSample.h"
 #include "PreviewFace.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -22,6 +26,8 @@
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Font/Font.generated.h>
+#include <Font/Font.h>
 #include <Font/FontValidation.h>
 #include <Localization/Loc.h>
 #include <Object/ObjectRegistry.h>
@@ -58,6 +64,8 @@ constexpr TextLiteral NoRendererText =
     Loc("FontEditor.Preview.NoRenderer", "The preview is not available here.");
 constexpr TextLiteral UnreadableFontText =
     Loc("FontEditor.Preview.UnreadableFont", "The font could not be read ({Error}).");
+constexpr TextLiteral NotBakedText =
+    Loc("FontEditor.Preview.NotBaked", "This font has no characters. Bake the font again.");
 constexpr TextLiteral UndrawableText =
     Loc("FontEditor.Preview.Undrawable", "The text could not be drawn with this font ({Error}).");
 
@@ -137,6 +145,10 @@ void FontPreviewPanel::Release() noexcept {
     colorPopup_.Release();
     if (surface_) {
         surface_->ReleaseColors();
+    }
+
+    if (prebaked_) {
+        prebaked_->Clear();
     }
 
     // 레이블이 글꼴을 놓은 뒤에 소스에서 줄을 뺀다.
@@ -225,7 +237,22 @@ Result<void> FontPreviewPanel::BuildSamples() noexcept {
                                                             .vertical = ui::StackAlignment::Start});
     }
 
+    if (built && args_.isPrebaked) {
+        built = BuildPrebakedSample();
+    }
+
     return built ? TryAddSlot(SharedPtr<ui::Element>(surface_), ui::Fill(1.0f)) : Move(built);
+}
+
+Result<void> FontPreviewPanel::BuildPrebakedSample() noexcept {
+    auto sample = SharedPtr<PrebakedTextSample>::TryMake(allocator_, allocator_);
+    if (!sample) {
+        return Result<void>::Failure(sample.Error());
+    }
+
+    prebaked_ = Move(sample.Value());
+    return grid_->TryAddSlot(SharedPtr<ui::Element>(prebaked_),
+                             {.horizontal = ui::StackAlignment::Start});
 }
 
 Result<void> FontPreviewPanel::BuildControls() noexcept {
@@ -246,6 +273,9 @@ Result<void> FontPreviewPanel::BuildControls() noexcept {
     textBox_ = Move(textBox.Value());
     scaleBox_ = Move(scaleBox.Value());
     metricsBox_ = Move(metricsBox.Value());
+    // 표시는 On Demand 글꼴의 배치에서 나온다.
+    metricsBox_->SetVisibility(args_.isPrebaked ? ui::Visibility::Collapsed
+                                                : ui::Visibility::Visible);
 
     // 처음 글은 창의 언어로 푼다. 풀지 못하면 원문이다.
     const Text initial(InitialSampleText);
@@ -334,6 +364,16 @@ void FontPreviewPanel::Refresh() noexcept {
         return;
     }
 
+    const Result<void> updated = prebaked_ ? RefreshPrebaked() : RefreshRows();
+    Report(updated ? ErrorCode::None : updated.Error());
+    if (wantedPicker_) {
+        const FontPreviewColor which = *wantedPicker_;
+        wantedPicker_ = {};
+        ShowColorPicker(which);
+    }
+}
+
+Result<void> FontPreviewPanel::RefreshRows() noexcept {
     Text problem;
     CompositeFontView view(allocator_);
     if (!sampleShaper_) {
@@ -359,12 +399,83 @@ void FontPreviewPanel::Refresh() noexcept {
     shownRows_ = rows_.Size();
     key_->SetVisibility(drawsMetrics_ && shownRows_ != 0 ? ui::Visibility::HitTestInvisible
                                                          : ui::Visibility::Collapsed);
-    Report(updated ? ErrorCode::None : updated.Error());
-    if (wantedPicker_) {
-        const FontPreviewColor which = *wantedPicker_;
-        wantedPicker_ = {};
-        ShowColorPicker(which);
+    return updated;
+}
+
+Result<void> FontPreviewPanel::RefreshPrebaked() noexcept {
+    Text problem;
+    Result<void> updated = Result<void>::Success();
+    if (args_.pages == nullptr) {
+        problem = Text(NoRendererText);
+    } else {
+        updated = SyncPrebaked(problem);
     }
+
+    const bool isShown = updated && problem.IsEmpty();
+    prebaked_->SetVisibility(isShown ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    if (!isShown) {
+        prebaked_->Clear();
+    }
+
+    return updated ? ShowProblem(Move(problem)) : Move(updated);
+}
+
+Result<void> FontPreviewPanel::SyncPrebaked(Text& problem) noexcept {
+    const TransactionHistory& history = args_.document->History();
+    auto borrowed = history.Registry().Resolve<Font>(history.Access(), args_.font);
+    const auto font = borrowed ? borrowed.Value().Get() : Result<Font*>::Failure(borrowed.Error());
+    Array<FontPageView> pages(allocator_);
+    if (auto read = font ? ReadFontPages(history, *args_.packages, args_.font, pages)
+                         : Result<void>::Failure(font.Error());
+        !read) {
+        problem = Text::Format(UnreadableFontText,
+                               {{"Error", Text::FromValue(ErrorCodeName(read.Error()))}});
+        return Result<void>::Success();
+    }
+
+    const PrebakedFontData& data = font.Value()->prebaked;
+    const float radius = data.distanceFieldRadius;
+    const bool isField = radius != 0.0f;
+    if (data.characters.IsEmpty() || pages.IsEmpty()) {
+        problem = Text(NotBakedText);
+        return Result<void>::Success();
+    }
+
+    if (isField && (!math::IsFinite(radius) || radius < 0.0f)) {
+        problem = Text(FontIssueText(FontIssue::Kind::InvalidDistanceFieldRadius));
+        return Result<void>::Success();
+    }
+
+    const float em = PrebakedEmSize(data);
+    if (isField && !(em > 0.0f)) {
+        problem = Text(FontIssueText(FontIssue::Kind::MetricNotFinite));
+        return Result<void>::Success();
+    }
+
+    PrebakedTextLine line(allocator_);
+    if (auto laid = LayPrebakedText(data, sampleText_.View(), line); !laid) {
+        return laid;
+    }
+
+    // 이 글에 쓰는 페이지만 올린다. 올리지 못한 페이지의 까닭은 Texture Pages가 보인다.
+    Array<ui::UiTextureId> textures(allocator_);
+    if (auto sized = textures.TryResize(pages.Size()); !sized) {
+        return sized;
+    }
+
+    for (const PrebakedTextQuad& quad : line.quads) {
+        if (quad.page >= pages.Size() || textures[quad.page] != ui::NoUiTexture) {
+            continue;
+        }
+
+        const auto texture =
+            args_.pages->Load(pages[quad.page], isField ? FontPageTextureUse::DistanceField
+                                                        : FontPageTextureUse::Picture);
+        textures[quad.page] = texture ? texture.Value() : ui::NoUiTexture;
+    }
+
+    return prebaked_->Show(line, textures.View(), sampleText_.View(),
+                           {.scale = scale_, .distanceFieldRadius = radius, .emSize = em});
 }
 
 void FontPreviewPanel::OpenColorPicker(FontPreviewColor which) noexcept {
@@ -559,6 +670,11 @@ Result<void> FontPreviewPanel::BindSample(Row& row) noexcept {
 
 void FontPreviewPanel::RebindSamples() noexcept {
     if (released_) {
+        return;
+    }
+
+    if (prebaked_) {
+        update_.Request();
         return;
     }
 

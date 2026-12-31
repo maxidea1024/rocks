@@ -39,7 +39,9 @@ class EditDocument;
 class EditedFontFiles;
 class EditedFontSource;
 class FontMetricLabel;
+class FontPageTextures;
 class FontPreviewSurface;
+class PrebakedTextSample;
 struct EditedFontFile;
 
 // 미리보기의 재료다. 포인터는 모두 Release까지 산다. text만 null일 수 있다(셸 밖 — 안내 글을
@@ -52,6 +54,10 @@ struct FontPreviewPanelArgs {
     ui::FontText* text = nullptr;
     EditedFontSource* source = nullptr;
     EditedFontFiles* files = nullptr;
+    // 올려 둔 페이지 텍스처다(Prebaked). 렌더러가 없으면 null이고 안내 글을 보인다.
+    FontPageTextures* pages = nullptr;
+    // 문서의 글꼴이 Prebaked인지다. 열려 있는 동안 종류가 바뀌면 창이 내용을 다시 만든다.
+    bool isPrebaked = false;
     // 배경색과 글자색이 있는 사용자 설정이다. 모든 Font 창이 함께 쓴다.
     FontEditorPreferences* preferences = nullptr;
 };
@@ -63,6 +69,7 @@ inline constexpr float MaxFontPreviewScale = 10.0f;
 // Font 창의 Preview 탭이다(Docs/Design/Font 17.8절 — UE FFontEditor의 Font Preview). 기본
 // typeface의 entry마다 한 줄로 같은 글을 그린다. 저장하지 않은 편집도 보인다. 줄은 그 entry의 face
 // 하나로만 그리므로 그 face에 없는 글자는 빠진 글자로 보인다. 그릴 수 없는 줄은 까닭을 보인다.
+// Prebaked 글꼴이면 구운 페이지로 한 줄을 그린다.
 //
 // 문서나 글꼴이 쓰는 FontFace가 바뀌면 부르는 쪽이 Invalidate를 부른다. 다음 프레임에 맞춘다.
 //
@@ -127,6 +134,11 @@ public:
         return rows_[row].problem;
     }
 
+    // 구운 페이지로 그리는 줄이다. On Demand면 null이다(시험·self-test).
+    const PrebakedTextSample* PrebakedSample() const noexcept {
+        return prebaked_.Get();
+    }
+
     // 줄이 하나도 없는 까닭이다(줄이 있으면 빈 글).
     const Text& Problem() const noexcept {
         return problem_;
@@ -172,10 +184,15 @@ private:
     };
 
     Result<void> BuildSamples() noexcept;
+    Result<void> BuildPrebakedSample() noexcept;
     Result<void> BuildControls() noexcept;
     Result<void> AddRow() noexcept;
     void RemoveLastRow() noexcept;
 
+    Result<void> RefreshRows() noexcept;
+    Result<void> RefreshPrebaked() noexcept;
+    // 문자 표로 놓은 글을 그린다. 그릴 수 없으면 까닭을 problem에 준다.
+    Result<void> SyncPrebaked(Text& problem) noexcept;
     Result<void> SyncRows(const CompositeFontView& view) noexcept;
     Result<void> SyncRow(Row& row, const TypefaceEntryView& entry, bool useLineOverrides) noexcept;
     // 줄에 글자 대신 까닭을 보인다.
@@ -198,6 +215,7 @@ private:
     SharedPtr<ui::Grid> grid_{};
     SharedPtr<ui::TextLabel> message_{};
     SharedPtr<ui::Element> key_{};
+    SharedPtr<PrebakedTextSample> prebaked_{};
     ColorPickerPopup colorPopup_;
     // 다음 갱신에 고르기를 열 색이다.
     Optional<FontPreviewColor> wantedPicker_{};

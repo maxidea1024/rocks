@@ -74,8 +74,8 @@ bool IsOpaque(Span<const uint8> pixels, raster::PixelFormat format) noexcept {
     return true;
 }
 
-// from의 화소를 to의 형식으로 바꾼다. 둘 다 알파가 있다. 색에서 회색으로는 빨강을 쓴다(페이지의
-// 색은 셋이 같다).
+// from의 화소를 to의 형식으로 바꾼다. to는 알파가 있다. from에 알파가 없으면 불투명하다. 색에서
+// 회색으로는 빨강을 쓴다(페이지의 색은 셋이 같다).
 void ConvertPixels(Span<const uint8> from, raster::PixelFormat fromFormat, Span<uint8> to,
                    raster::PixelFormat toFormat) noexcept {
     const uint32 fromChannels = raster::ChannelCount(fromFormat);
@@ -92,7 +92,8 @@ void ConvertPixels(Span<const uint8> from, raster::PixelFormat fromFormat, Span<
         }
 
         WriteChannel(target, toChannels - 1, toBytes,
-                     ReadChannel(source, fromChannels - 1, fromBytes));
+                     HasAlpha(fromFormat) ? ReadChannel(source, fromChannels - 1, fromBytes)
+                                          : MaxChannel);
     }
 }
 
@@ -164,6 +165,28 @@ Result<FontPageFileCheck> DecodeFontPage(Allocator& allocator, Span<const uint8>
 
     ConvertPixels(image.pixels.View(), source, Span<uint8>(pixels.Data(), pixels.Size()), target);
     return Checked::Success(check);
+}
+
+Result<void> ConvertFontPageToRgba8(const FontPageShape& shape, Span<const uint8> pixels,
+                                    Array<uint8>& out) noexcept {
+    out.Clear();
+    const raster::PixelFormat source = ToRasterFormat(shape.format);
+    if (source == raster::PixelFormat::Invalid) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const usize count = usize{shape.width} * shape.height;
+    if (count == 0 || pixels.Size() != count * raster::PixelBytes(source)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    constexpr raster::PixelFormat Target = raster::PixelFormat::RGBA8;
+    if (auto sized = out.TryResize(count * raster::PixelBytes(Target)); !sized) {
+        return sized;
+    }
+
+    ConvertPixels(pixels, source, Span<uint8>(out.Data(), out.Size()), Target);
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor

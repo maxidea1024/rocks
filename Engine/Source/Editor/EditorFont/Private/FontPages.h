@@ -45,6 +45,12 @@ struct FontPageUpdate {
 Result<void> ReadFontPages(const TransactionHistory& history, const EditorPackageSet& packages,
                            ObjectHandle font, Array<FontPageView>& out) noexcept;
 
+// 페이지의 지금 원본 화소를 읽는다. 돌려준 것은 scratch나 패키지의 저장소를 가리키며 다음 편집까지
+// 산다. 오류: 끊기거나 닫힌 페이지 NotFound, 저장소의 읽기 오류.
+Result<Span<const uint8>> ReadFontPagePixels(const EditorPackageSet& packages,
+                                             const FontPageView& page,
+                                             Array<uint8>& scratch) noexcept;
+
 // 페이지의 원본 화소를 PNG로 path에 쓴다(Docs/Design/Font 17.7절). 저장하지 않은 편집도 지금
 // 내용으로 나간다. 오류: 끊긴 페이지 NotFound, 잘못된 경로 InvalidArgument, 읽기·부호화·쓰기의
 // 오류.

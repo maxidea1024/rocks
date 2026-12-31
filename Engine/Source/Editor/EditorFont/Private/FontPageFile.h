@@ -61,4 +61,9 @@ Result<FontPageFileCheck> DecodeFontPage(Allocator& allocator, Span<const uint8>
                                          StringView path, const FontPageShape& shape,
                                          Array<uint8>& pixels) noexcept;
 
+// 정수 형식의 페이지를 화면에 그릴 RGBA8로 out에 바꾼다. 알파가 없는 형식은 불투명하다. 오류:
+// 화소의 수가 모양과 다름 InvalidArgument, 실수 형식 Unsupported, 할당 실패.
+Result<void> ConvertFontPageToRgba8(const FontPageShape& shape, Span<const uint8> pixels,
+                                    Array<uint8>& out) noexcept;
+
 } // namespace rocks::editor

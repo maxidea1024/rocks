@@ -40,6 +40,11 @@ inline constexpr StringView FontEditorName = "FontEditor";
 inline constexpr StringView FontEditorCompositeFontTab = "FontEditor.CompositeFont";
 inline constexpr StringView FontEditorPreviewTab = "FontEditor.Preview";
 inline constexpr StringView FontEditorDetailsTab = "FontEditor.Details";
+// Prebaked 글꼴의 창에만 있다. Composite Font 탭은 On Demand 글꼴의 창에만 있다.
+inline constexpr StringView FontEditorTexturePagesTab = "FontEditor.TexturePages";
+inline constexpr StringView FontEditorPageDetailsTab = "FontEditor.PageDetails";
+// Prebaked 글꼴의 창이 배치를 따로 저장하는 이름이다(AssetEditorContent::layoutVariant).
+inline constexpr StringView FontEditorPrebakedLayout = "Prebaked";
 
 inline constexpr StringView FontEditorToolBarName = "AssetEditor.FontEditor.ToolBar";
 inline constexpr StringView FontEditorAssetMenuName = "AssetEditor.FontEditor.MainMenu.Asset";

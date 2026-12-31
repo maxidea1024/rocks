@@ -112,6 +112,17 @@ Result<void> ReadFontPages(const TransactionHistory& history, const EditorPackag
     return Result<void>::Success();
 }
 
+Result<Span<const uint8>> ReadFontPagePixels(const EditorPackageSet& packages,
+                                             const FontPageView& page,
+                                             Array<uint8>& scratch) noexcept {
+    const EditorPackageInfo* const info = packages.Find(page.asset);
+    if (page.texture.IsNull() || info == nullptr || info->store == nullptr) {
+        return Result<Span<const uint8>>::Failure(ErrorCode::NotFound);
+    }
+
+    return info->store->ReadTransientBulk(page.pixels, scratch);
+}
+
 Result<void> ExportFontPage(Allocator& allocator, const EditorPackageSet& packages,
                             const FontPageView& page, StringView path) noexcept {
     // Directory는 드라이브의 루트를 잃는다("C:/x.png"가 "C:"가 된다).
@@ -121,13 +132,8 @@ Result<void> ExportFontPage(Allocator& allocator, const EditorPackageSet& packag
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const EditorPackageInfo* const info = packages.Find(page.asset);
-    if (page.texture.IsNull() || info == nullptr || info->store == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
     Array<uint8> scratch(allocator);
-    const auto pixels = info->store->ReadTransientBulk(page.pixels, scratch);
+    const auto pixels = ReadFontPagePixels(packages, page, scratch);
     if (!pixels) {
         return Result<void>::Failure(pixels.Error());
     }

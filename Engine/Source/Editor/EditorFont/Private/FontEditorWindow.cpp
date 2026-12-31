@@ -9,7 +9,10 @@
 #include "EditorFontLog.h"
 #include "FontEditorCommands.h"
 #include "FontFileImport.h"
+#include "FontPages.h"
+#include "FontPagesPanel.h"
 #include "FontPreviewPanel.h"
+#include "PrebakedTextSample.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -20,9 +23,12 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFont/FontEditorIds.h>
 #include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellNewAssetDialogs.h>
+#include <Font/Font.generated.h>
+#include <Font/Font.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
 #include <Object/ObjectRegistry.h>
@@ -41,10 +47,14 @@ namespace font_editor_window_file {
 // UE FFontEditor의 기본 배치다: 왼쪽 65%(위 85% 글꼴, 아래 15% 미리보기), 오른쪽 세부.
 constexpr float PreviewShare = 0.15f;
 constexpr float DetailsShare = 0.35f;
+// Prebaked는 오른쪽을 글꼴의 세부와 페이지의 세부로 반씩 나눈다.
+constexpr float PageDetailsShare = 0.5f;
 constexpr ui::VectorImageKey CompositeFontIcon = ui::VectorImageKey::FromPath("AssetBrowser/Font");
 constexpr TextLiteral CompositeFontTabText = Loc("FontEditor.Tab.CompositeFont", "Composite Font");
+constexpr TextLiteral TexturePagesTabText = Loc("FontEditor.Tab.TexturePages", "Texture Pages");
 constexpr TextLiteral PreviewTabText = Loc("FontEditor.Tab.Preview", "Preview");
 constexpr TextLiteral DetailsTabText = Loc("FontEditor.Tab.Details", "Details");
+constexpr TextLiteral PageDetailsTabText = Loc("FontEditor.Tab.PageDetails", "Page Details");
 
 void SelfExpect(bool condition, StringView what, bool& passed) noexcept {
     if (!condition) {
@@ -59,7 +69,8 @@ void SelfExpect(bool condition, StringView what, bool& passed) noexcept {
 
 using namespace font_editor_window_file;
 
-FontEditorWindow::FontEditorWindow(Allocator& allocator) noexcept : allocator_(allocator) {
+FontEditorWindow::FontEditorWindow(Allocator& allocator) noexcept
+    : allocator_(allocator), pageAssets_(allocator) {
 }
 
 FontEditorWindow::~FontEditorWindow() noexcept {
@@ -89,9 +100,16 @@ Result<void> FontEditorWindow::Build(const FontEditorWindowArgs& args) noexcept 
     packages_ = &editor.details.assets->Packages();
     font_ = editor.details.object;
     asset_ = asset->GetAssetId();
-    Result<void> built = BuildImport(editor);
-    if (built) {
-        built = BuildPanel(args);
+    window_ = editor.window;
+    isPrebaked_ = ReadsPrebaked();
+    Result<void> built = Result<void>::Success();
+    if (isPrebaked_) {
+        built = BuildPages(args);
+    } else {
+        built = BuildImport(editor);
+        if (built) {
+            built = BuildPanel(args);
+        }
     }
 
     if (built) {
@@ -197,6 +215,59 @@ Result<void> FontEditorWindow::BuildPanel(const FontEditorWindowArgs& args) noex
          .chooseFile = Move(chooseFile)});
 }
 
+Result<void> FontEditorWindow::BuildPages(const FontEditorWindowArgs& args) noexcept {
+    if (ui::UiRenderer* const renderer = args.editor->preview.renderer) {
+        auto textures =
+            UniquePtr<FontPageTextures>::TryMake(allocator_, allocator_, *packages_, *renderer);
+        if (!textures) {
+            return Result<void>::Failure(textures.Error());
+        }
+
+        pageTextures_ = Move(textures.Value());
+    }
+
+    auto panel = SharedPtr<FontPagesPanel>::TryMake(allocator_, allocator_);
+    if (!panel) {
+        return Result<void>::Failure(panel.Error());
+    }
+
+    // 반만 지은 패널도 Release가 놓도록 먼저 쥔다.
+    pagesPanel_ = Move(panel.Value());
+    auto built =
+        pagesPanel_->Initialize({.document = document_,
+                                 .font = font_,
+                                 .packages = packages_,
+                                 .textures = pageTextures_.Get(),
+                                 .shaper = shaper_,
+                                 .chosenChanged = Delegate<void()>::CreateWeak(
+                                     SharedFromThis(), &FontEditorWindow::ShowChosenPage)});
+    if (!built) {
+        return built;
+    }
+
+    // 닫히는 문서의 통지 안이다. 패널이 다음 프레임에 다시 알린다.
+    FontPagesPanel* const pages = pagesPanel_.Get();
+    return pageDetails_.Initialize({.extensions = args.extensions,
+                                    .details = &args.editor->details,
+                                    .editing = args.editor->details.assets->ReimportEditing(),
+                                    .closed = Delegate<void()>::CreateLambda(
+                                        [pages]() noexcept { pages->AnnounceChosen(); })});
+}
+
+void FontEditorWindow::ShowChosenPage() noexcept {
+    if (released_) {
+        return;
+    }
+
+    const FontPageView* const page = pagesPanel_->ChosenPage();
+    const auto shown =
+        page != nullptr ? pageDetails_.Show(page->asset, page->texture) : pageDetails_.Show({}, {});
+    if (!shown) {
+        Log::Error(LogEditorFont, "The details of a font page could not be shown ({Error})",
+                   ErrorCodeName(shown.Error()));
+    }
+}
+
 Result<void> FontEditorWindow::BuildPreview(const FontEditorWindowArgs& args) noexcept {
     auto preview = SharedPtr<FontPreviewPanel>::TryMake(allocator_, allocator_, shaper_);
     if (!preview) {
@@ -210,6 +281,8 @@ Result<void> FontEditorWindow::BuildPreview(const FontEditorWindowArgs& args) no
                                  .text = args.editor->preview.text,
                                  .source = args.source,
                                  .files = args.files,
+                                 .pages = pageTextures_.Get(),
+                                 .isPrebaked = isPrebaked_,
                                  .preferences = args.preferences});
 }
 
@@ -247,8 +320,12 @@ Result<void> FontEditorWindow::BuildDocks() noexcept {
                                           Move(spawner.Value()));
         return added ? area.SetTabIcon(id, icon) : Move(added);
     };
-    Result<void> ready = add(FontEditorCompositeFontTab, CompositeFontTabText, CompositeFontIcon,
-                             SharedPtr<ui::Element>(panel_), {});
+    // 그 종류에 없는 탭은 등록하지 않는다. 그래서 Window 메뉴에도 없다.
+    const StringView mainTab = isPrebaked_ ? FontEditorTexturePagesTab : FontEditorCompositeFontTab;
+    Result<void> ready = isPrebaked_ ? add(mainTab, TexturePagesTabText, CompositeFontIcon,
+                                           SharedPtr<ui::Element>(pagesPanel_), {})
+                                     : add(mainTab, CompositeFontTabText, CompositeFontIcon,
+                                           SharedPtr<ui::Element>(panel_), {});
     if (ready) {
         ready = add(FontEditorPreviewTab, PreviewTabText, panel_icons::Viewport,
                     SharedPtr<ui::Element>(preview_), {});
@@ -259,8 +336,14 @@ Result<void> FontEditorWindow::BuildDocks() noexcept {
                     details_.lease);
     }
 
+    if (ready && isPrebaked_) {
+        const AssetDetailsContent& page = pageDetails_.Content();
+        ready = add(FontEditorPageDetailsTab, PageDetailsTabText, panel_icons::Details,
+                    page.element, page.lease);
+    }
+
     if (ready) {
-        ready = area.OpenTab(FontEditorCompositeFontTab);
+        ready = area.OpenTab(mainTab);
     }
 
     if (ready) {
@@ -269,6 +352,11 @@ Result<void> FontEditorWindow::BuildDocks() noexcept {
 
     if (ready) {
         ready = area.DockAtEdge(FontEditorDetailsTab, ui::DockSide::Right, DetailsShare);
+    }
+
+    if (ready && isPrebaked_) {
+        ready = area.Dock(FontEditorPageDetailsTab, FontEditorDetailsTab, ui::DockSide::Bottom,
+                          PageDetailsShare);
     }
 
     if (!ready) {
@@ -315,8 +403,18 @@ void FontEditorWindow::Release() noexcept {
         panel_->Release();
     }
 
+    pageDetails_.Release();
+    if (pagesPanel_) {
+        pagesPanel_->Release();
+    }
+
     if (preview_) {
         preview_->Release();
+    }
+
+    // 그리던 요소가 놓은 뒤다.
+    if (pageTextures_) {
+        pageTextures_->Release();
     }
 
     if (details_.release.IsBound()) {
@@ -325,16 +423,34 @@ void FontEditorWindow::Release() noexcept {
     }
 
     detailsLayout_.Detach();
+    window_ = nullptr;
     packages_ = nullptr;
     document_ = nullptr;
 }
 
 void FontEditorWindow::InvalidateContent() noexcept {
-    panel_->Invalidate();
+    if (isPrebaked_) {
+        pagesPanel_->Invalidate();
+    } else {
+        panel_->Invalidate();
+    }
+
     preview_->Invalidate();
 }
 
+bool FontEditorWindow::ReadsPrebaked() const noexcept {
+    const TransactionHistory& history = document_->History();
+    auto borrowed = history.Registry().Resolve<Font>(history.Access(), font_);
+    const auto font = borrowed ? borrowed.Value().Get() : Result<Font*>::Failure(borrowed.Error());
+    return font ? font.Value()->cacheType == FontCacheType::Prebaked : isPrebaked_;
+}
+
 void FontEditorWindow::OnRevisionChanged(const EditDocument&, uint64) noexcept {
+    if (window_ != nullptr && ReadsPrebaked() != isPrebaked_) {
+        // 탭이 달라진다. 이 내용은 이번 프레임까지만 보인다.
+        window_->RequestContentRebuild();
+    }
+
     InvalidateContent();
     detailsLayout_.OnDocumentChanged();
 }
@@ -360,7 +476,63 @@ void FontEditorWindow::OnTransactionEvent(const TransactionEvent& event) noexcep
     }
 }
 
-bool FontEditorWindow::UsesAnyOf(Span<const AssetId> packages) const noexcept {
+Result<void> FontEditorWindow::SyncPageAssets() noexcept {
+    const uint64 revision = document_->Revision();
+    if (pageAssetsRevision_ == Optional<uint64>(revision)) {
+        return Result<void>::Success();
+    }
+
+    Array<FontPageView> pages(allocator_);
+    if (auto read = ReadFontPages(document_->History(), *packages_, font_, pages); !read) {
+        return read;
+    }
+
+    pageAssets_.Clear();
+    for (const FontPageView& page : pages) {
+        if (page.asset.IsNull()) {
+            continue;
+        }
+
+        if (auto added = pageAssets_.TryPushBack(page.asset); !added) {
+            return added;
+        }
+    }
+
+    pageAssetsRevision_ = revision;
+    return Result<void>::Success();
+}
+
+Result<void> FontEditorWindow::AppendCompanions(Array<AssetId>& out) noexcept {
+    if (released_ || !isPrebaked_) {
+        return Result<void>::Success();
+    }
+
+    const auto synced = SyncPageAssets();
+    return synced ? out.TryAppend(pageAssets_.View()) : Result<void>::Failure(synced.Error());
+}
+
+bool FontEditorWindow::UsesAnyOf(Span<const AssetId> packages) noexcept {
+    return isPrebaked_ ? UsesAnyPageOf(packages) : UsesAnyFaceOf(packages);
+}
+
+bool FontEditorWindow::UsesAnyPageOf(Span<const AssetId> packages) noexcept {
+    if (!SyncPageAssets()) {
+        // 읽지 못하는 까닭은 패널이 알린다.
+        return true;
+    }
+
+    for (const AssetId page : pageAssets_) {
+        for (const AssetId changed : packages) {
+            if (changed == page) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+bool FontEditorWindow::UsesAnyFaceOf(Span<const AssetId> packages) const noexcept {
     CompositeFontView view(allocator_);
     if (!ReadCompositeFont(document_->History(), font_, view)) {
         // 읽지 못하는 까닭은 패널이 알린다.
@@ -417,25 +589,45 @@ void FontEditorWindow::RequestColor(FontPreviewColor which) noexcept {
 }
 
 bool FontEditorWindow::SelfCheck(const PanelSelfCheckContext& context) const noexcept {
+    if (!SelfCheckTabs()) {
+        return false;
+    }
+
     bool passed = true;
-    SelfExpect(docks_ && details_.element && panel_ && preview_,
+    // 기본과 대체 typeface는 늘 있다.
+    SelfExpect(isPrebaked_ || panel_->SectionCount() >= 2,
+               "the composite font panel shows its families", passed);
+    // 페이지와 미리보기는 다음 프레임에 채운다.
+    if (context.drawFrames.IsBound()) {
+        SelfExpect(context.drawFrames.Execute(), "the window draws", passed);
+        SelfExpect(!isPrebaked_ || !pagesPanel_->Pages().IsEmpty() ||
+                       !pagesPanel_->Problem().IsEmpty(),
+                   "the texture pages show pages or why they cannot", passed);
+        const PrebakedTextSample* const baked = preview_->PrebakedSample();
+        SelfExpect(preview_->RowCount() != 0 || (baked != nullptr && !baked->Glyphs().IsEmpty()) ||
+                       !preview_->Problem().IsEmpty(),
+                   "the preview shows text or why it cannot", passed);
+    }
+
+    return passed;
+}
+
+bool FontEditorWindow::SelfCheckTabs() const noexcept {
+    bool passed = true;
+    const bool hasMain =
+        isPrebaked_ ? pagesPanel_ && pageDetails_.Content().element : static_cast<bool>(panel_);
+    SelfExpect(docks_ && details_.element && hasMain && preview_,
                "the window has its dock area and tab contents", passed);
     if (!passed) {
         return false;
     }
 
-    SelfExpect(docks_->IsOpen(FontEditorCompositeFontTab) && docks_->IsOpen(FontEditorPreviewTab) &&
+    const bool showsMain = isPrebaked_ ? docks_->IsOpen(FontEditorTexturePagesTab) &&
+                                             docks_->IsOpen(FontEditorPageDetailsTab)
+                                       : docks_->IsOpen(FontEditorCompositeFontTab);
+    SelfExpect(showsMain && docks_->IsOpen(FontEditorPreviewTab) &&
                    docks_->IsOpen(FontEditorDetailsTab),
-               "the composite font, preview, and details tabs are open", passed);
-    // 기본과 대체 typeface는 늘 있다.
-    SelfExpect(panel_->SectionCount() >= 2, "the composite font panel shows its families", passed);
-    // 미리보기는 다음 프레임에 채운다.
-    if (context.drawFrames.IsBound()) {
-        SelfExpect(context.drawFrames.Execute(), "the window draws", passed);
-        SelfExpect(preview_->RowCount() != 0 || !preview_->Problem().IsEmpty(),
-                   "the preview shows text or why it cannot", passed);
-    }
-
+               "the tabs of this font type are open", passed);
     return passed;
 }
 

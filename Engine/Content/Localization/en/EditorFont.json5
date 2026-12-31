@@ -203,11 +203,41 @@
     "FontEditor.Issues.FaceErrors": {
       "source": "This font face has errors. Open it to fix them."
     },
+    "FontEditor.Issues.RepeatedReason": {
+      "source": "{Reason} ({Count, plural, one {# place} other {# places}})",
+      "args": {
+        "Count": "number"
+      }
+    },
     "FontEditor.Issues.TwoReasons": {
       "source": "{First}\n{Second}"
     },
     "FontEditor.Name": {
       "source": "Font Editor"
+    },
+    "FontEditor.PageDetails.NoPage": {
+      "source": "Select a texture page to see its details."
+    },
+    "FontEditor.Pages.ListName": {
+      "source": "Texture pages"
+    },
+    "FontEditor.Pages.MissingPage": {
+      "source": "Missing page"
+    },
+    "FontEditor.Pages.NoPages": {
+      "source": "This font has no texture pages. Bake the font again."
+    },
+    "FontEditor.Pages.PageName": {
+      "source": "Page {Number}"
+    },
+    "FontEditor.Pages.PageToolTip": {
+      "source": "Page {Number}\n{Width} x {Height}"
+    },
+    "FontEditor.Pages.UndrawablePage": {
+      "source": "This page could not be shown ({Error})."
+    },
+    "FontEditor.Pages.Unreadable": {
+      "source": "The texture pages could not be read ({Error})."
     },
     "FontEditor.Preview.BaselineKey": {
       "source": "Baseline"
@@ -229,6 +259,9 @@
     },
     "FontEditor.Preview.NoRenderer": {
       "source": "The preview is not available here."
+    },
+    "FontEditor.Preview.NotBaked": {
+      "source": "This font has no characters. Bake the font again."
     },
     "FontEditor.Preview.SampleText": {
       "source": "The quick brown fox jumps over the lazy dog"
@@ -272,8 +305,14 @@
     "FontEditor.Tab.Details": {
       "source": "Details"
     },
+    "FontEditor.Tab.PageDetails": {
+      "source": "Page Details"
+    },
     "FontEditor.Tab.Preview": {
       "source": "Preview"
+    },
+    "FontEditor.Tab.TexturePages": {
+      "source": "Texture Pages"
     },
     "FontFaceEditor.Commands.Category": {
       "source": "Font Face Editor"

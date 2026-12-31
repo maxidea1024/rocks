@@ -3,9 +3,14 @@
 #include "CompositeFontEdits.h"
 #include "FontDetailsLayout.h"
 #include "FontEditorPreferences.h"
+#include "FontPageDetails.h"
+#include "FontPageTextures.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
@@ -24,10 +29,12 @@ class DockManager;
 
 namespace rocks::editor {
 
+class AssetEditorWindow;
 class CompositeFontPanel;
 class EditedFontFiles;
 class EditedFontSource;
 class FontFileImport;
+class FontPagesPanel;
 class FontPreviewPanel;
 class ShellExtensions;
 struct PanelSelfCheckContext;
@@ -45,9 +52,12 @@ struct FontEditorWindowArgs {
 };
 
 // Font 창 내용이다(Docs/Design/Font 17.4절 — UE FFontEditor). 독 영역 하나에 Composite Font와 그
-// 아래 Preview, 오른쪽에 Details를 둔다. 문서가 바뀌거나 글꼴이 쓰는 FontFace가 다른 창에서 바뀌면
-// 패널과 미리보기를 다시 맞춘다. Release 뒤에는 문서·명령·객체를 쓰지 않는다(AssetEditorContent
-// 계약). 소유 스레드 전용이다.
+// 아래 Preview, 오른쪽에 Details를 둔다. Prebaked 글꼴이면 Composite Font 자리에 Texture Pages가
+// 있고, Details 아래에 고른 페이지의 Page Details가 있다. 종류는 지을 때 정하고, 열려 있는 동안
+// 바뀌면 창에 내용을 다시 만들게 한다.
+//
+// 문서가 바뀌거나 글꼴이 쓰는 FontFace·페이지가 다른 창에서 바뀌면 패널과 미리보기를 다시 맞춘다.
+// Release 뒤에는 문서·명령·객체를 쓰지 않는다(AssetEditorContent 계약). 소유 스레드 전용이다.
 //
 // 수명: SharedPtr로 만든다. 독 영역과 탭 내용은 셸 창이 쥐고, 이 객체는 host가 쥔 release가 쥔다.
 //
@@ -83,8 +93,27 @@ public:
         return commands_;
     }
 
+    // 지을 때 글꼴이 Prebaked였는지다.
+    bool IsPrebaked() const noexcept {
+        return isPrebaked_;
+    }
+
+    // 함께 저장할 페이지 에셋을 out 끝에 붙인다(AssetEditorContent::companions). 문서가 바뀐 뒤에만
+    // 다시 읽는다. 오류: 할당 실패.
+    Result<void> AppendCompanions(Array<AssetId>& out) noexcept;
+
+    // Composite Font 탭이다. Prebaked면 null이다.
     const SharedPtr<CompositeFontPanel>& Panel() const noexcept {
         return panel_;
+    }
+
+    // Texture Pages 탭이다. On Demand면 null이다.
+    const SharedPtr<FontPagesPanel>& PagesPanel() const noexcept {
+        return pagesPanel_;
+    }
+
+    const FontPageDetails& PageDetails() const noexcept {
+        return pageDetails_;
     }
 
     const SharedPtr<FontPreviewPanel>& Preview() const noexcept {
@@ -100,8 +129,8 @@ public:
         return import_;
     }
 
-    // 셸 self-test 내용 검사다: 탭 셋이 열려 있고, 패널에 typeface가 둘 이상이고, 미리보기가
-    // 줄이나 그릴 것이 없는 까닭을 보인다. 실패는 Error 로그와 거짓이다.
+    // 셸 self-test 내용 검사다: 그 종류의 탭이 모두 열려 있고, 패널이 typeface나 페이지를 보이고,
+    // 미리보기가 글자나 그릴 것이 없는 까닭을 보인다. 실패는 Error 로그와 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) const noexcept;
 
 private:
@@ -110,13 +139,22 @@ private:
 
     Result<void> BuildImport(const AssetEditorArgs& editor) noexcept;
     Result<void> BuildPanel(const FontEditorWindowArgs& args) noexcept;
+    Result<void> BuildPages(const FontEditorWindowArgs& args) noexcept;
     Result<void> BuildPreview(const FontEditorWindowArgs& args) noexcept;
     Result<void> BuildDetails(const FontEditorWindowArgs& args) noexcept;
     Result<void> BuildDocks() noexcept;
     Result<void> Listen() noexcept;
     void ChooseFile(const TypefaceEntryRef& entry) noexcept;
-    // 글꼴의 entry가 packages 가운데 하나의 face를 쓰는지다.
-    bool UsesAnyOf(Span<const AssetId> packages) const noexcept;
+    void ShowChosenPage() noexcept;
+    // 글꼴의 지금 종류다. 읽지 못하면 지을 때의 종류다.
+    bool ReadsPrebaked() const noexcept;
+    // 글꼴이 packages 가운데 하나의 face나 페이지를 쓰는지다.
+    bool UsesAnyOf(Span<const AssetId> packages) noexcept;
+    bool UsesAnyPageOf(Span<const AssetId> packages) noexcept;
+    bool UsesAnyFaceOf(Span<const AssetId> packages) const noexcept;
+    // 페이지 에셋의 목록을 문서에 맞춘다.
+    Result<void> SyncPageAssets() noexcept;
+    bool SelfCheckTabs() const noexcept;
     void InvalidateContent() noexcept;
 
     Allocator& allocator_;
@@ -130,11 +168,20 @@ private:
     // 세부 보기가 빌려 다시 지을 때마다 읽는다. 세부 내용보다 먼저 선언해 나중에 부순다.
     InspectorInstanceLayout detailsLayouts_[1]{};
     AssetDetailsContent details_{};
+    AssetEditorWindow* window_ = nullptr;
     SharedPtr<FontFileImport> import_;
     SharedPtr<CompositeFontPanel> panel_;
+    // 페이지를 그리는 텍스처다. 렌더러가 없으면 null이다. 패널과 미리보기를 놓은 뒤에 놓는다.
+    UniquePtr<FontPageTextures> pageTextures_;
+    SharedPtr<FontPagesPanel> pagesPanel_;
+    FontPageDetails pageDetails_;
+    // 글꼴의 페이지 에셋과, 그것을 읽은 문서의 revision이다.
+    Array<AssetId> pageAssets_;
+    Optional<uint64> pageAssetsRevision_{};
     SharedPtr<FontPreviewPanel> preview_;
     SharedPtr<ui::CommandList> commands_;
     SharedPtr<ui::DockManager> docks_;
+    bool isPrebaked_ = false;
     bool hearsDocument_ = false;
     bool hearsHistory_ = false;
     bool released_ = false;

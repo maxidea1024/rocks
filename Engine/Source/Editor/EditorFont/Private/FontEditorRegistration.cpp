@@ -285,8 +285,22 @@ FontEditorRegistration::MakeFontWindow(const AssetEditorArgs& args) noexcept {
                                               .source = &source_,
                                               .files = &files_,
                                               .preferences = &preferences_});
-    return built ? MakeWindowContent(allocator_, window.Value(), fontWindows_)
-                 : Made::Failure(built.Error());
+    if (!built) {
+        return Made::Failure(built.Error());
+    }
+
+    auto content = MakeWindowContent(allocator_, window.Value(), fontWindows_);
+    if (content && window.Value()->IsPrebaked()) {
+        content.Value().layoutVariant = FontEditorPrebakedLayout;
+        // 창은 release가 쥔다. 놓은 창은 줄 것이 없다.
+        content.Value().companions = Delegate<Result<void>(Array<AssetId>&)>::CreateLambda(
+            [weak = WeakPtr<FontEditorWindow>(window.Value())](Array<AssetId>& out) noexcept {
+                const auto live = weak.Lock();
+                return live ? live->AppendCompanions(out) : Result<void>::Success();
+            });
+    }
+
+    return content;
 }
 
 bool FontEditorRegistration::SelfCheck(ui::Element& content,
