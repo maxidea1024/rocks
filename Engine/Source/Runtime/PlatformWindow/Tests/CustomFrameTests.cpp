@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/ScopeExit.h>
 #include <PlatformWindow/Window.h>
+#include <PlatformWindow/WindowScaleOverride.h>
 #include <PlatformWindow/WorkAreaLimit.h>
 #include <TestSupport/Test.h>
 
@@ -305,6 +306,27 @@ TEST(PlatformWindow_WorkAreaLimitActsAsASmallScreen) {
     REQUIRE(area);
     CHECK(area.Value().max.x - area.Value().min.x <= Limit.x);
     CHECK(area.Value().max.y - area.Value().min.y <= Limit.y);
+}
+
+// 배율을 정하면 창이 그 배율의 모니터에 있는 것처럼 열린다. 논리 크기는 그대로고 픽셀이 는다.
+TEST(PlatformWindow_ScaleOverrideActsAsADenseMonitor) {
+    if (!Window::SupportsFrame(WindowFrame::Custom)) {
+        return;
+    }
+
+    SetWindowScaleOverride(1.5f);
+    const ScopeExit restore([]() noexcept { SetWindowScaleOverride(0); });
+    SystemAllocator allocator;
+    auto window = Window::Create(allocator, {.title = "Dense monitor",
+                                             .width = 400,
+                                             .height = 200,
+                                             .visible = false,
+                                             .frame = WindowFrame::Custom});
+    REQUIRE(window);
+    CHECK(window.Value()->DpiScale() == 1.5f);
+    CHECK(window.Value()->Width() == 600 && window.Value()->Height() == 300);
+    REQUIRE(window.Value()->SetClientSize(200, 100));
+    CHECK(window.Value()->Width() == 300 && window.Value()->Height() == 150);
 }
 
 TEST(PlatformWindow_CustomFrameRejectedOnUnsupportedPlatforms) {

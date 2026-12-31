@@ -25,6 +25,7 @@
 #include <ModuleLoader/ProjectManifestPluginCheck.h>
 #include <Platform/Atomics.h>
 #include <PlatformWindow/Window.h>
+#include <PlatformWindow/WindowScaleOverride.h>
 #include <PlatformWindow/WorkAreaLimit.h>
 #include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
@@ -71,6 +72,8 @@ constexpr rocks::StringView SelfTestListArgument = "--self-test-list";
 constexpr rocks::StringView SelfTestFolderArgument = "--self-test-folder=";
 // 작은 화면에서 도는 것처럼 창을 놓는다(`--self-test-screen=1024x720` — 작업 영역의 크기).
 constexpr rocks::StringView SelfTestScreenArgument = "--self-test-screen=";
+// 창이 이 배율의 모니터에 있는 것처럼 연다(`--ui-scale=150` — 100이 그대로다).
+constexpr rocks::StringView UiScaleArgument = "--ui-scale=";
 // 켜 둔 에디터의 창을 밖의 스크립트가 찍게 한다(Docs/Design/RocksStrata 16.16절 —
 // `--capture-requests= <폴더>`).
 constexpr rocks::StringView CaptureRequestsArgument = "--capture-requests=";
@@ -80,6 +83,9 @@ constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
 // self-test가 흉내 낼 수 있는 화면의 크기다(픽셀).
 constexpr rocks::uint32 SelfTestScreenMinimum = 320;
 constexpr rocks::uint32 SelfTestScreenMaximum = 16384;
+// 흉내 낼 수 있는 화면 배율이다(%). Windows의 설정이 허락하는 범위다.
+constexpr rocks::uint32 UiScaleMinimum = 100;
+constexpr rocks::uint32 UiScaleMaximum = 500;
 // 버전 칸 글자의 byte 상한이다(접두와 "65535.65535.65535"가 들어간다).
 constexpr rocks::usize SplashVersionBytes = 64;
 // 엔진 폴더 경로의 byte 상한이다(FindEngineDirectory).
@@ -158,10 +164,10 @@ rocks::StringView ArgumentValue(rocks::Span<const rocks::StringView> arguments,
 // 값을 빠뜨린 인자가 없는지다(RocksStrata 16.15절). `--self-test-only=`나
 // `--self-test-only Tryout`을 못 본 척하면 고른 것 대신 전부를 돈다.
 bool HasSelfTestValues(rocks::Span<const rocks::StringView> arguments) noexcept {
-    constexpr rocks::StringView Prefixes[] = {SelfTestTypeArgument,   SelfTestScriptsArgument,
-                                              SelfTestOnlyArgument,   SelfTestSkipArgument,
-                                              SelfTestPartArgument,   SelfTestFolderArgument,
-                                              SelfTestScreenArgument, CaptureRequestsArgument};
+    constexpr rocks::StringView Prefixes[] = {
+        SelfTestTypeArgument,   SelfTestScriptsArgument, SelfTestOnlyArgument,
+        SelfTestSkipArgument,   SelfTestPartArgument,    SelfTestFolderArgument,
+        SelfTestScreenArgument, CaptureRequestsArgument, UiScaleArgument};
     for (const rocks::StringView argument : arguments) {
         for (const rocks::StringView prefix : Prefixes) {
             if (argument == prefix || argument == prefix.SliceBytes(0, prefix.ByteCount() - 1)) {
@@ -174,6 +180,24 @@ bool HasSelfTestValues(rocks::Span<const rocks::StringView> arguments) noexcept 
     }
 
     return true;
+}
+
+// 창의 배율을 정한다. 인자가 없으면 모니터 그대로다. 배율로 읽을 수 없으면 거짓이다.
+bool ApplyUiScale(rocks::StringView percent) noexcept {
+    if (percent.IsEmpty()) {
+        return true;
+    }
+
+    const auto value = rocks::TryParseUInt32(percent);
+    if (value && value.Value() >= UiScaleMinimum && value.Value() <= UiScaleMaximum) {
+        rocks::platform::SetWindowScaleOverride(static_cast<float>(value.Value()) / 100.0f);
+        return true;
+    }
+
+    rocks::Log::Error(rocks::editor::LogRocksStrata,
+                      "The UI scale {Scale} is not a percentage from {Min} to {Max}", percent,
+                      UiScaleMinimum, UiScaleMaximum);
+    return false;
 }
 
 // self-test의 화면 크기를 정한다. 인자가 없으면 모니터 그대로다. 크기로 읽을 수 없으면 거짓이다.
@@ -610,7 +634,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.graphicsValidation = HasArgument(arguments, GraphicsValidationArgument);
     args.gpuValidation = HasArgument(arguments, GpuValidationArgument);
     args.softwareDevice = HasArgument(arguments, WarpArgument);
-    if (!HasSelfTestValues(arguments) ||
+    if (!HasSelfTestValues(arguments) || !ApplyUiScale(ArgumentValue(arguments, UiScaleArgument)) ||
         (args.selfTest && !ApplySelfTestScreen(ArgumentValue(arguments, SelfTestScreenArgument)))) {
         return rocks::editor::ShellInvalidArgumentsExitCode;
     }
