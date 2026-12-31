@@ -1,4 +1,5 @@
 // 가상 그림자 맵 안에서 광선을 따라가 광원의 면이 얼마나 가려졌는지 구한다(Docs/Design/VirtualShadows 6.2절, 10.2절).
+// 광선 하나와 방향광의 묶음이 여기 있고, 지역 광원의 묶음은 VirtualShadowLocalRays.rsh에 있다.
 // 광원이 크면 그림자의 가장자리가 멀수록 번진다. 한 번 읽는 함수는 VirtualShadowSampling.rsh의 SampleVirtualShadow다.
 //
 // include하기 전에 VIRTUAL_SHADOW_MAPS와 VIRTUAL_SHADOW_POOL을 정한다(VirtualShadowSampling.rsh와 같다). compute
@@ -52,8 +53,9 @@ struct VirtualShadowRay {
 
 struct VirtualShadowRayHit {
     bool hit;
-    // 막은 표면의 깊이다.
+    // 막은 표면의 깊이와, 같은 맵에서 광선이 시작한 깊이다.
     float depth;
+    float startDepth;
 };
 
 struct VirtualShadowTraceQuery {
@@ -112,12 +114,18 @@ bool LoadVirtualShadowRayDepth(VirtualShadowRay ray, VirtualShadowPageMap data, 
     return true;
 }
 
-// 광선 하나가 막혔는가다. 먼 곳에서 표면 쪽으로 오면서 견준다. 표본은 표면 근처가 촘촘하다.
-VirtualShadowRayHit TraceVirtualShadowRay(VirtualShadowRay ray, uint samples, float stepNoise) {
-    const VirtualShadowPageMap data = LoadVirtualShadowMap(ray.map);
+// 광선 하나가 막혔는가다. 먼 곳에서 표면 쪽으로 오면서 견준다. 표본은 표면 근처가 촘촘하다. samples가 0이면 시작점만
+// 본다.
+//
+// 광선이 두 맵에 걸치면 crosses가 참이고 ray는 끝의 맵, home은 시작점의 맵에 옮긴 같은 광선이다. ray의 맵을 벗어나면
+// home으로 옮기고 되돌아가지 않는다.
+VirtualShadowRayHit TraceVirtualShadowRay(VirtualShadowRay ray, VirtualShadowRay home, bool crosses, uint samples,
+                                          float stepNoise) {
+    VirtualShadowPageMap data = LoadVirtualShadowMap(ray.map);
     VirtualShadowRayHit result;
     result.hit = false;
     result.depth = 0.0;
+    result.startDepth = 0.0;
     // 지금까지 본 마지막 표면과 그 기울기다.
     bool hasSurface = false;
     float surfaceDepth = 0.0;
@@ -125,11 +133,22 @@ VirtualShadowRayHit TraceVirtualShadowRay(VirtualShadowRay ray, uint samples, fl
     float slope = 0.0;
     float previousDepth = 0.0;
     [loop] for (uint index = 0u; index <= samples && !result.hit; ++index) {
-        const float remaining = 1.0 - (float(index + 1u) - stepNoise) / float(samples);
+        const float remaining = 1.0 - (float(index + 1u) - stepNoise) / float(max(samples, 1u));
         const float time = index == samples ? 0.0 : remaining * remaining;
-        const float3 place = ray.start + ray.step * time;
+        float3 place = ray.start + ray.step * time;
         float stored = 0.0;
-        if (!LoadVirtualShadowRayDepth(ray, data, place.xy, stored)) {
+        bool found = LoadVirtualShadowRayDepth(ray, data, place.xy, stored);
+        if (!found && crosses) {
+            crosses = false;
+            ray = home;
+            data = LoadVirtualShadowMap(ray.map);
+            // 깊이를 재는 축이 바뀌어 앞의 기울기는 뜻이 없다.
+            slope = ray.slopeLimit;
+            place = ray.start + ray.step * time;
+            found = LoadVirtualShadowRayDepth(ray, data, place.xy, stored);
+        }
+
+        if (!found) {
             continue;
         }
 
@@ -159,6 +178,7 @@ VirtualShadowRayHit TraceVirtualShadowRay(VirtualShadowRay ray, uint samples, fl
         previousDepth = place.z;
     }
 
+    result.startDepth = ray.start.z;
     return result;
 }
 
@@ -248,10 +268,10 @@ VirtualShadowTraceResult TraceDirectionalVirtualShadow(uint firstMap, float3 toL
                                0.0);
         ray.start = float3(from.texel + offset, from.depth + lift);
         ray.step = float3(to.texel - from.texel, to.depth - from.depth);
-        const VirtualShadowRayHit found =
-            TraceVirtualShadowRay(ray, query.samples, frac(query.stepNoise + float(count) * VirtualShadowGoldenStep));
+        const VirtualShadowRayHit found = TraceVirtualShadowRay(
+            ray, ray, false, query.samples, frac(query.stepNoise + float(count) * VirtualShadowGoldenStep));
         if (found.hit) {
-            distanceSum += max(found.depth - ray.start.z, 0.0) / ray.depthScale;
+            distanceSum += max(found.depth - found.startDepth, 0.0) / ray.depthScale;
         } else {
             ++misses;
         }

@@ -12,7 +12,6 @@
 
 float DirectionalVirtualShadow(uint2 viewPixel, uint layer) {
     const uint lightIndex = VirtualShadowMaskRoot.virtualShadowMaskRun.x;
-    const uint frame = VirtualShadowMaskRoot.virtualShadowMaskRun.z;
     const VirtualShadowMaskPixel pixel = LoadVirtualShadowMaskPixel(viewPixel);
     const VirtualShadowLight light = LoadVirtualShadowLight(lightIndex);
     // 요청하지 않은 화소는 조명도 0이다.
@@ -25,16 +24,8 @@ float DirectionalVirtualShadow(uint2 viewPixel, uint layer) {
         return 1.0;
     }
 
-    VirtualShadowTraceQuery query;
-    query.lightNoise = float2(VirtualShadowNoise(viewPixel, layer, 0u, frame),
-                              VirtualShadowNoise(viewPixel, layer, 1u, frame));
-    query.texelNoise = float2(VirtualShadowNoise(viewPixel, layer, 2u, frame),
-                              VirtualShadowNoise(viewPixel, layer, 3u, frame));
-    query.stepNoise = VirtualShadowNoise(viewPixel, layer, 4u, frame);
-    query.rays = VirtualShadowMaskRoot.virtualShadowMaskRays.x;
-    query.samples = VirtualShadowMaskRoot.virtualShadowMaskRays.y;
-    StartVirtualShadowTrace(pixel, light.map - 1u, light.direction, VirtualShadowMaskRoot.virtualShadowMaskScale.y,
-                            query.stepNoise, query);
+    VirtualShadowTraceQuery query = MakeVirtualShadowTrace(viewPixel, layer);
+    StartVirtualShadowTrace(pixel, light.map - 1u, light.direction, query);
 
     const uint base = lightIndex * ForwardLightFloat4Count;
     const float sinRadius =

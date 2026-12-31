@@ -1,3 +1,5 @@
+#include "VirtualShadowRayScene.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/MathUtility.h>
@@ -16,6 +18,14 @@
 namespace rocks::render::virtual_shadow_ray_tests {
 
 using virtual_shadow_layout::VirtualShadowMapTexels;
+using virtual_shadow_ray_scene::DefaultPush;
+using virtual_shadow_ray_scene::Far;
+using virtual_shadow_ray_scene::HalfPlaneCover;
+using virtual_shadow_ray_scene::IsDroppedPage;
+using virtual_shadow_ray_scene::Pi;
+using virtual_shadow_ray_scene::Randomize;
+using virtual_shadow_ray_scene::Surfaces;
+using virtual_shadow_ray_scene::Unit;
 using virtual_shadow_rays::Answer;
 using virtual_shadow_rays::DirectionalRays;
 using virtual_shadow_rays::Page;
@@ -24,24 +34,14 @@ using virtual_shadow_rays::Query;
 static_assert(virtual_shadow_rays::MapTexels == VirtualShadowMapTexels &&
               virtual_shadow_rays::PageTexels == virtual_shadow_layout::VirtualShadowPageTexels);
 
-constexpr double Pi = 3.14159265358979323846;
 constexpr int32 FirstLevel = 6;
 constexpr int32 LastLevel = 16;
-constexpr double Far = 1.0e9;
-// 기본 설정에서 화면의 깊이를 따라가 건너뛰는 거리 ÷ 카메라까지의 거리다(세로 시야각 90도).
-constexpr double DefaultPush = 0.015;
-
-// 축에 나란한 상자다(cm).
-struct Box3 {
-    Vec3d low;
-    Vec3d high;
-};
 
 // 땅(점과 법선)과 상자들이 있는 장면을 방향광의 맵으로 본 것이다.
 class Scene {
 public:
     Scene(Allocator& allocator, const Vec3d& toLight, const Vec3d& camera) noexcept
-        : levels_(allocator), boxes_(allocator), toLight_(toLight), camera_(camera) {
+        : levels_(allocator), surfaces_(allocator), toLight_(toLight), camera_(camera) {
         RenderLightDesc sun;
         sun.kind = RenderLightKind::Directional;
         sun.direction = toLight;
@@ -54,11 +54,11 @@ public:
     }
 
     void AddBox(const Vec3d& low, const Vec3d& high) noexcept {
-        CHECK(boxes_.TryPushBack(Box3{low, high}));
+        surfaces_.AddBox(low, high);
     }
 
     void SetGround(const Vec3d& normal) noexcept {
-        ground_ = normal;
+        surfaces_.SetGround(normal);
     }
 
     // 페이지를 군데군데 빼고 most단계 안의 성긴 페이지로 대신한다. 0이면 모두 있다.
@@ -70,7 +70,8 @@ public:
         const uint32 last = static_cast<uint32>(levels_.Size()) - 1;
         IntVec2 place = page;
         uint32 coarser = 0;
-        while (coarser < dropped_ && step + coarser < last && IsDropped(step + coarser, place)) {
+        while (coarser < dropped_ && step + coarser < last &&
+               IsDroppedPage(step + coarser, place)) {
             place = VirtualShadowNextLevelPage(place, step + coarser);
             ++coarser;
         }
@@ -82,7 +83,8 @@ public:
         const VirtualShadowProjection& map = levels_[step].projection;
         const double u = ((texel.x + 0.5) * 2.0 / VirtualShadowMapTexels - 1.0) / map.scale;
         const double v = (1.0 - (texel.y + 0.5) * 2.0 / VirtualShadowMapTexels) / map.scale;
-        const double along = FirstHit(map.origin + map.axisX * u + map.axisY * v, map.axisZ);
+        const double along =
+            surfaces_.FirstHit(map.origin + map.axisX * u + map.axisY * v, map.axisZ, -Far);
         return along >= Far ? 0.0 : math::Max(0.5 - along / (2.0 * map.depthRange), 0.0);
     }
 
@@ -104,74 +106,18 @@ public:
     }
 
 private:
-    // 셋에 하나를 뺀다. 표의 규칙처럼, 성긴 단계로 옮긴 광선이 그 단계에서 같은 답을 얻는다.
-    bool IsDropped(uint32 step, const IntVec2& page) const noexcept {
-        const uint32 mixed = (static_cast<uint32>(page.x) * 73856093u) ^
-                             (static_cast<uint32>(page.y) * 19349663u) ^ (step * 83492791u);
-        return (mixed >> 7) % 3 == 0;
-    }
-
     // 한 단계 성긴 맵에서 같은 자리를 담은 페이지다.
     IntVec2 VirtualShadowNextLevelPage(const IntVec2& page, uint32 step) const noexcept {
         const IntVec2 offset = VirtualShadowNextLevelOffset(levels_[step], levels_[step + 1]);
         return IntVec2((page.x >> 1) + offset.x, (page.y >> 1) + offset.y);
     }
 
-    // origin을 지나는 직선이 빛을 따라 처음 닿는 표면까지의 거리다. 거리는 음수일 수 있다.
-    double FirstHit(const Vec3d& origin, const Vec3d& direction) const noexcept {
-        double nearest = Far;
-        const double facing = Dot(ground_, direction);
-        if (math::Abs(facing) > 1.0e-9) {
-            nearest = -Dot(ground_, origin) / facing;
-        }
-
-        for (const Box3& box : boxes_) {
-            double enter = -Far;
-            double leave = Far;
-            const double starts[] = {origin.x, origin.y, origin.z};
-            const double steps[] = {direction.x, direction.y, direction.z};
-            const double lows[] = {box.low.x, box.low.y, box.low.z};
-            const double highs[] = {box.high.x, box.high.y, box.high.z};
-            for (uint32 axis = 0; axis < 3; ++axis) {
-                if (math::Abs(steps[axis]) < 1.0e-12) {
-                    leave = starts[axis] < lows[axis] || starts[axis] > highs[axis] ? -Far : leave;
-                    continue;
-                }
-
-                const double a = (lows[axis] - starts[axis]) / steps[axis];
-                const double b = (highs[axis] - starts[axis]) / steps[axis];
-                enter = math::Max(enter, math::Min(a, b));
-                leave = math::Min(leave, math::Max(a, b));
-            }
-
-            if (enter <= leave) {
-                nearest = math::Min(nearest, enter);
-            }
-        }
-
-        return nearest;
-    }
-
     Array<VirtualShadowClipmapLevel> levels_;
-    Array<Box3> boxes_;
+    Surfaces surfaces_;
     Vec3d toLight_;
     Vec3d camera_;
-    Vec3d ground_{0.0, 0.0, 1.0};
     uint32 dropped_ = 0;
 };
-
-Vec3d Unit(double x, double y, double z) noexcept {
-    const Vec3d value(x, y, z);
-    return value * (1.0 / value.Length());
-}
-
-void Randomize(RandomStream& random, Query& query) noexcept {
-    query.lightNoise =
-        Vec2d(random.NextFloatInRange(0.0f, 1.0f), random.NextFloatInRange(0.0f, 1.0f));
-    query.texelNoise =
-        Vec2d(random.NextFloatInRange(0.0f, 1.0f), random.NextFloatInRange(0.0f, 1.0f));
-    query.stepNoise = random.NextFloatInRange(0.0f, 1.0f);
-}
 
 // 화소 여럿의 평균이다.
 Answer Average(const Scene& scene, double sinRadius, Query query, uint32 pixels,
@@ -185,21 +131,6 @@ Answer Average(const Scene& scene, double sinRadius, Query query, uint32 pixels,
     }
 
     return Answer{sum.visibility / pixels, sum.distance / pixels};
-}
-
-// 높이 height에서 x가 0보다 큰 쪽을 모두 덮은 판이, 땅의 점 (x, 0, 0)에서 본 광원의 원판을 가리는
-// 넓이의 몫이다. 원판의 점이 판 아래인가는 원판의 좌표의 일차식이므로 활꼴의 넓이가 된다.
-double HalfPlaneCover(const Vec3d& toLight, double sinRadius, double x, double height) noexcept {
-    Vec3d tangent;
-    Vec3d bitangent;
-    virtual_shadow_rays::MakeBasis(toLight, tangent, bitangent);
-    const double middle = x * toLight.z + height * toLight.x;
-    const double slopeX = x * tangent.z + height * tangent.x;
-    const double slopeY = x * bitangent.z + height * bitangent.x;
-    const double reach = math::Sqrt(slopeX * slopeX + slopeY * slopeY) * sinRadius;
-    const double side = math::Clamp(middle / reach, -1.0, 1.0);
-    const double rest = math::Sqrt(1.0 - side * side);
-    return 0.5 + (side * rest + platform::PlatformMath::Atan2(side, rest)) / Pi;
 }
 
 // 반평면의 반그림자가 광원의 원판에서 가려진 넓이와 같다.

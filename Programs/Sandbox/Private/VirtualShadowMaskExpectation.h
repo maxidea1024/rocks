@@ -9,12 +9,14 @@
 #include <Renderer/VirtualShadowMaskGpu.h>
 #include <Renderer/VirtualShadowRays.h>
 
+#include "VirtualShadowMaskReceiver.h"
 #include "VirtualShadowMaskScene.h"
 
 namespace sandbox {
 
-// 가상 그림자 화면 마스크의 기대값을 CPU에서 구한다(셰이더 VirtualShadowDirectionalMask.rsf).
-// 광선은 Renderer/VirtualShadowRays.h의 식이다. 장치를 쓰지 않는다.
+// 방향광의 가상 그림자 화면 마스크의 기대값을 CPU에서 구한다(셰이더
+// VirtualShadowDirectionalMask.rsf). 광선은 Renderer/VirtualShadowRays.h의 식이다. 장치를 쓰지
+// 않는다.
 //
 // 셰이더는 이웃한 화소들의 광선이 모두 같은 답이면 일찍 끝낸다. 어느 화소들이 묶이는지는 장치마다
 // 달라서, 일찍 끝냈을 때 나올 수 있는 값도 맞는 것으로 본다. 또 방향광의 맵은 깊이의 범위가 넓어서
@@ -70,14 +72,7 @@ private:
     // 옮겨 보는 자리의 수다. 첫째는 옮기지 않은 것이다.
     static constexpr rocks::uint32 Places = 5;
 
-    struct Surface {
-        rocks::Vec3d position;
-        rocks::Vec3d normal;
-        rocks::uint32 shadingModel = 0;
-        double viewDepth = 0.0;
-        // 두께로 읽는 표면이 아니면 음수다.
-        double opacity = -1.0;
-    };
+    using Surface = VirtualShadowMaskReceiver::Surface;
 
     struct PixelState {
         bool received = false;
@@ -86,17 +81,8 @@ private:
         rocks::uint32 blocked = 0;
     };
 
-    bool LoadSurface(const rocks::IntVec2& pixel, Surface& out) const noexcept;
     void FindPlaces(rocks::uint32 light, const Surface& surface,
                     rocks::Vec3d (&out)[Places]) const noexcept;
-    float DepthAt(const rocks::IntVec2& pixel) const noexcept;
-    // 화면의 깊이를 따라 막히지 않고 갈 수 있는 거리다.
-    double ScreenReach(const rocks::Vec3d& position, const rocks::Vec3d& direction, double reach,
-                       double stepNoise) const noexcept;
-    double Noise(const rocks::IntVec2& pixel, rocks::uint32 layer, rocks::uint32 index,
-                 rocks::uint32 frame) const noexcept;
-    double Finish(rocks::uint32 light, const Surface& surface, double visibility,
-                  double distance) const noexcept;
     void ComputePixel(rocks::uint32 light, rocks::uint32 layer, const Settings& settings,
                       const rocks::IntVec2& pixel) noexcept;
     // 나올 수 있는 값 rays_ + 2개를 out에 쓴다: 끝까지 쏜 값, 첫 광선이 빗나가 끝낸 값, 앞의 n개가
@@ -106,6 +92,7 @@ private:
                              float* out) const noexcept;
 
     const VirtualShadowMaskScene& scene_;
+    VirtualShadowMaskReceiver receiver_;
     rocks::uint32 rays_ = 0;
     rocks::Array<float> full_;
     // 화소마다, 옮긴 자리마다 TracePixel의 값이다.

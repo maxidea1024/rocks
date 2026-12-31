@@ -218,7 +218,9 @@ VirtualShadowSample SampleVirtualShadow(uint firstMap, uint lightKind, VirtualSh
     const float bias = min(VirtualShadowSlopeBiasScale * max(dot(slope, center - texel), 0.0), maxBias);
     result.occluded = stored > place.depth + bias;
     if (result.occluded) {
-        const float behind = clipmap ? (stored - place.depth) / depthScale : place.w - nearPlane / stored;
+        // 원근의 깊이는 near / w라서, 두 깊이의 비가 광원에서 잰 거리의 비다.
+        const float behind = clipmap ? (stored - place.depth) / depthScale
+                                     : length(mapPosition - projection.origin) * (1.0 - place.depth / stored);
         result.distance = max(behind, 0.0);
     }
 

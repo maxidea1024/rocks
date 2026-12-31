@@ -17,12 +17,22 @@ namespace rocks::render {
 namespace virtual_shadow_mask_gpu {
 
 TraceScopeName DirectionalPassName("Renderer.VirtualShadowDirectionalMask");
+TraceScopeName LocalPassName("Renderer.VirtualShadowLocalMask");
 
 graphics::PipelineBindingNames DirectionalNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = VirtualShadowMapsName;
     names.bufferViews[1] = VirtualShadowLightDataName;
     names.writableTextures[0] = VirtualShadowDirectionalMaskName;
+    return names;
+}
+
+graphics::PipelineBindingNames LocalNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = VirtualShadowMapsName;
+    names.bufferViews[1] = VirtualShadowLightDataName;
+    names.bufferViews[2] = VirtualShadowLightGridName;
+    names.writableTextures[0] = VirtualShadowLocalMaskName;
     return names;
 }
 
@@ -36,7 +46,8 @@ bool HasInputs(const VirtualShadowMaskInputs& inputs) noexcept {
            !inputs.reads.pool.IsNull() && !inputs.lightData.IsNull() && !inputs.depth.IsNull() &&
            !inputs.gbufferA.IsNull() && !inputs.gbufferB.IsNull() && !inputs.blueNoise.IsNull() &&
            inputs.renderSize.x > 0 && inputs.renderSize.y > 0 &&
-           !inputs.directionalLights.IsEmpty() && IsInRange(inputs.directional);
+           (!inputs.directionalLights.IsEmpty() || !inputs.lightGrid.IsNull()) &&
+           IsInRange(inputs.directional) && IsInRange(inputs.local);
 }
 
 VirtualShadowMaskConstants MakeConstants(const VirtualShadowMaskInputs& inputs,
@@ -61,9 +72,24 @@ Result<GraphTexture> OpacityOf(RenderGraph& graph, const VirtualShadowMaskInputs
                                       graphics::TextureDimension::Texture2DArray);
 }
 
+// 두 CS의 자원 가운데 같은 것을 채운다.
+template <typename Parameters>
+void SetShared(Parameters& parameters, const VirtualShadowMaskInputs& inputs,
+               GraphTexture opacity) noexcept {
+    parameters.virtualShadowMaps.view = inputs.reads.pages;
+    parameters.virtualShadowPool.texture = inputs.reads.pool;
+    parameters.virtualShadowLightData.view = inputs.lightData;
+    parameters.sceneDepth.texture = inputs.depth;
+    parameters.gbufferA.texture = inputs.gbufferA;
+    parameters.gbufferB.texture = inputs.gbufferB;
+    parameters.gbufferD.texture = opacity;
+    parameters.virtualShadowBlueNoise.texture = inputs.blueNoise;
+}
+
 Result<GraphTexture> AddDirectional(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                     const VirtualShadowMaskShaders& opened,
-                                    const VirtualShadowMaskInputs& inputs) noexcept {
+                                    const VirtualShadowMaskInputs& inputs,
+                                    GraphTexture opacity) noexcept {
     using Out = Result<GraphTexture>;
     const uint32 layers = static_cast<uint32>(inputs.directionalLights.Size());
     auto mask =
@@ -73,24 +99,12 @@ Result<GraphTexture> AddDirectional(RenderGraph& graph, PipelineCache& cache, Sh
         return Out::Failure(mask.Error());
     }
 
-    auto opacity = OpacityOf(graph, inputs);
-    if (!opacity) {
-        return Out::Failure(opacity.Error());
-    }
-
     auto* parameters = graph.AllocateParameters<VirtualShadowDirectionalMaskParameters>();
     if (parameters == nullptr) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
-    parameters->virtualShadowMaps.view = inputs.reads.pages;
-    parameters->virtualShadowPool.texture = inputs.reads.pool;
-    parameters->virtualShadowLightData.view = inputs.lightData;
-    parameters->sceneDepth.texture = inputs.depth;
-    parameters->gbufferA.texture = inputs.gbufferA;
-    parameters->gbufferB.texture = inputs.gbufferB;
-    parameters->gbufferD.texture = opacity.Value();
-    parameters->virtualShadowBlueNoise.texture = inputs.blueNoise;
+    SetShared(*parameters, inputs, opacity);
     parameters->virtualShadowDirectionalMask.view = mask.Value().write;
     for (uint32 layer = 0; layer < layers; ++layer) {
         const VirtualShadowMaskConstants constants =
@@ -108,15 +122,45 @@ Result<GraphTexture> AddDirectional(RenderGraph& graph, PipelineCache& cache, Sh
     return Out::Success(mask.Value().texture);
 }
 
-} // namespace virtual_shadow_mask_gpu
+Result<GraphTexture> AddLocal(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                              const VirtualShadowMaskShaders& opened,
+                              const VirtualShadowMaskInputs& inputs,
+                              GraphTexture opacity) noexcept {
+    using Out = Result<GraphTexture>;
+    auto mask = post_pass::CreateTarget(graph, true, inputs.renderSize,
+                                        VirtualShadowLocalMaskFormat, "VirtualShadowLocalMask");
+    if (!mask) {
+        return Out::Failure(mask.Error());
+    }
 
-Result<void> OpenVirtualShadowMask(Allocator& allocator, ShaderSet& shaders,
-                                   const SharedConstantSlotTable& slots,
-                                   VirtualShadowMaskShaders& out) noexcept {
-    auto pass = post_pass::OpenPass(
-        allocator, shaders, VirtualShadowDirectionalMaskComputeType, 0,
-        shader::ShaderParameterLayoutOf<VirtualShadowDirectionalMaskParameters>(),
-        virtual_shadow_mask_gpu::DirectionalNames());
+    auto* parameters = graph.AllocateParameters<VirtualShadowLocalMaskParameters>();
+    if (parameters == nullptr) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    SetShared(*parameters, inputs, opacity);
+    parameters->virtualShadowLightGrid.view = inputs.lightGrid;
+    parameters->virtualShadowLocalMask.view = mask.Value().write;
+    // 광원 번호와 층은 읽지 않는다.
+    const VirtualShadowMaskConstants constants = MakeConstants(inputs, inputs.local, 0, 0);
+    if (auto added = engine_compute::AddSharedDispatch(
+            graph, cache, shaders, opened.local.entry, *opened.local.map, LocalNames(), parameters,
+            constants, *inputs.bindings, opened.localSlots, post_pass::GroupsOf(inputs.renderSize),
+            LocalPassName);
+        !added) {
+        return Out::Failure(added.Error());
+    }
+
+    return Out::Success(mask.Value().texture);
+}
+
+// 셰이더 하나와 그 공유 상수의 자리를 연다.
+Result<void> OpenOne(Allocator& allocator, ShaderSet& shaders, const SharedConstantSlotTable& slots,
+                     const shader::ShaderTypeName& type,
+                     const shader::ShaderParameterLayout& layout,
+                     const graphics::PipelineBindingNames& names, PostShaderPass& outPass,
+                     SharedConstantSlotMap& outSlots) noexcept {
+    auto pass = post_pass::OpenPass(allocator, shaders, type, 0, layout, names);
     if (!pass) {
         return Result<void>::Failure(pass.Error());
     }
@@ -134,8 +178,35 @@ Result<void> OpenVirtualShadowMask(Allocator& allocator, ShaderSet& shaders,
         return Result<void>::Failure(slotMap.Error());
     }
 
-    out.directional = Move(pass.Value());
-    out.directionalSlots = slotMap.Value();
+    outPass = Move(pass.Value());
+    outSlots = slotMap.Value();
+    return Result<void>::Success();
+}
+
+} // namespace virtual_shadow_mask_gpu
+
+Result<void> OpenVirtualShadowMask(Allocator& allocator, ShaderSet& shaders,
+                                   const SharedConstantSlotTable& slots,
+                                   VirtualShadowMaskShaders& out) noexcept {
+    VirtualShadowMaskShaders opened;
+    if (auto directional = virtual_shadow_mask_gpu::OpenOne(
+            allocator, shaders, slots, VirtualShadowDirectionalMaskComputeType,
+            shader::ShaderParameterLayoutOf<VirtualShadowDirectionalMaskParameters>(),
+            virtual_shadow_mask_gpu::DirectionalNames(), opened.directional,
+            opened.directionalSlots);
+        !directional) {
+        return directional;
+    }
+
+    if (auto local = virtual_shadow_mask_gpu::OpenOne(
+            allocator, shaders, slots, VirtualShadowLocalMaskComputeType,
+            shader::ShaderParameterLayoutOf<VirtualShadowLocalMaskParameters>(),
+            virtual_shadow_mask_gpu::LocalNames(), opened.local, opened.localSlots);
+        !local) {
+        return local;
+    }
+
+    out = Move(opened);
     return Result<void>::Success();
 }
 
@@ -148,14 +219,32 @@ AddVirtualShadowMaskPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto directional =
-        virtual_shadow_mask_gpu::AddDirectional(graph, cache, shaders, opened, inputs);
-    if (!directional) {
-        return Out::Failure(directional.Error());
+    auto opacity = virtual_shadow_mask_gpu::OpacityOf(graph, inputs);
+    if (!opacity) {
+        return Out::Failure(opacity.Error());
     }
 
     VirtualShadowMaskTargets targets;
-    targets.directional = directional.Value();
+    if (!inputs.directionalLights.IsEmpty()) {
+        auto directional = virtual_shadow_mask_gpu::AddDirectional(graph, cache, shaders, opened,
+                                                                   inputs, opacity.Value());
+        if (!directional) {
+            return Out::Failure(directional.Error());
+        }
+
+        targets.directional = directional.Value();
+    }
+
+    if (!inputs.lightGrid.IsNull()) {
+        auto local = virtual_shadow_mask_gpu::AddLocal(graph, cache, shaders, opened, inputs,
+                                                       opacity.Value());
+        if (!local) {
+            return Out::Failure(local.Error());
+        }
+
+        targets.local = local.Value();
+    }
+
     return Out::Success(targets);
 }
 

@@ -16,6 +16,8 @@
 // 페이지와 texel의 깊이를 답한다. 단위 시험은 식으로 정한 표면을 주어 그림자의 정의와 견주고, GPU
 // 시험은 GPU에 올린 것과 같은 값을 주어 GPU의 결과와 견준다. 엔진은 부르지 않는다.
 //
+// 지역 광원은 VirtualShadowLocalRays.h에 있다.
+//
 // 사용 예:
 //   const DirectionalRays<Scene> rays(levels, bias, false, scene);
 //   const Answer shadow = rays.Trace(toLight, sinRadius, query);
@@ -46,6 +48,8 @@ struct Query {
     Vec3d camera;
     Vec3d normal{0.0, 0.0, 1.0};
     double push = 0.0;
+    // 화면 화소 하나가 그 점에서 덮는 폭(cm)이다. 지역 광원만 쓴다.
+    double pixelSize = 1.0;
     Vec2d lightNoise{0.5, 0.5};
     Vec2d texelNoise{0.5, 0.5};
     double stepNoise = 0.5;
@@ -96,6 +100,79 @@ inline void MakeBasis(const Vec3d& n, Vec3d& tangent, Vec3d& bitangent) noexcept
     const double b = n.x * n.y * a;
     tangent = Vec3d(1.0 + sign * n.x * n.x * a, sign * b, -sign * n.x);
     bitangent = Vec3d(b, sign + n.y * n.y * a, -n.y);
+}
+
+// 광선 위 한 자리에서 읽은 것이다.
+struct RayStep {
+    // 광선의 깊이와 저장된 깊이다. 비었으면 아주 먼 깊이다.
+    double reference = 0.0;
+    double stored = 0.0;
+    // 가려진 뒤를 이어 볼 때의 기울기 한도다.
+    double slopeLimit = 0.0;
+    // 다른 맵으로 옮겨 왔다. 앞의 기울기를 쓰지 않는다.
+    bool moved = false;
+};
+
+// 광선 하나를 먼 곳에서 표면 쪽으로 따라간다. 막혔으면 참이고 hitDepth에 막은 깊이를 적는다.
+//
+// load(time, step)은 광선의 time 자리(시작이 0, 끝이 1)를 읽는다. 읽을 페이지가 없으면 거짓이다.
+// 거짓이어도 step.moved와 slopeLimit는 채운다.
+template <typename Load>
+bool FollowRay(const Load& load, uint32 samples, double noise, double& hitDepth) noexcept {
+    bool hasSurface = false;
+    double surfaceDepth = 0.0;
+    double surfaceTime = 0.0;
+    double slope = 0.0;
+    double previous = 0.0;
+    for (uint32 index = 0; index <= samples; ++index) {
+        double time = 0.0;
+        if (index < samples) {
+            const double remaining =
+                1.0 - (static_cast<double>(index + 1) - noise) / static_cast<double>(samples);
+            time = remaining * remaining;
+        }
+
+        RayStep step;
+        const bool found = load(time, step);
+        if (step.moved) {
+            slope = step.slopeLimit;
+        }
+
+        if (!found) {
+            continue;
+        }
+
+        if (!hasSurface) {
+            hasSurface = true;
+            surfaceDepth = step.stored;
+            surfaceTime = time;
+            if (step.stored > step.reference) {
+                hitDepth = step.stored;
+                return true;
+            }
+        } else {
+            const double tolerance = math::Abs(step.reference - previous) * Tolerance;
+            double compared = step.stored;
+            if (step.stored - step.reference > tolerance) {
+                compared = surfaceDepth + slope * (time - surfaceTime);
+            } else if (step.stored != surfaceDepth) {
+                slope = math::Clamp((step.stored - surfaceDepth) / (time - surfaceTime),
+                                    -step.slopeLimit, step.slopeLimit);
+                surfaceDepth = step.stored;
+                surfaceTime = time;
+            }
+
+            const double behind = compared - step.reference;
+            if (behind > 0.0 && behind < tolerance) {
+                hitDepth = compared;
+                return true;
+            }
+        }
+
+        previous = step.reference;
+    }
+
+    return false;
 }
 
 // 방향광의 맵들이다. levels는 또렷한 단계부터이고 이어져 있다.
@@ -272,53 +349,13 @@ private:
     bool TraceOne(uint32 step, const Vec3d& anchor, const Vec3d& anchorPosition, const Vec3d& begin,
                   const Vec3d& along, double noise, uint32 samples,
                   double& hitDepth) const noexcept {
-        const double limit = MaxExtrapolation * DepthScale(step);
-        bool hasSurface = false;
-        double surfaceDepth = 0.0;
-        double surfaceTime = 0.0;
-        double slope = 0.0;
-        double previous = 0.0;
-        for (uint32 index = 0; index <= samples; ++index) {
-            const double remaining =
-                1.0 - (static_cast<double>(index + 1) - noise) / static_cast<double>(samples);
-            const double time = index == samples ? 0.0 : remaining * remaining;
+        const auto load = [&](double time, RayStep& found) noexcept {
             const Vec3d place = begin + along * time;
-            double stored = 0.0;
-            if (!Load(step, anchor, anchorPosition, Vec2d(place.x, place.y), stored)) {
-                continue;
-            }
-
-            if (!hasSurface) {
-                hasSurface = true;
-                surfaceDepth = stored;
-                surfaceTime = time;
-                if (stored > place.z) {
-                    hitDepth = stored;
-                    return true;
-                }
-            } else {
-                const double tolerance = math::Abs(place.z - previous) * Tolerance;
-                double compared = stored;
-                if (stored - place.z > tolerance) {
-                    compared = surfaceDepth + slope * (time - surfaceTime);
-                } else if (stored != surfaceDepth) {
-                    slope =
-                        math::Clamp((stored - surfaceDepth) / (time - surfaceTime), -limit, limit);
-                    surfaceDepth = stored;
-                    surfaceTime = time;
-                }
-
-                const double behind = compared - place.z;
-                if (behind > 0.0 && behind < tolerance) {
-                    hitDepth = compared;
-                    return true;
-                }
-            }
-
-            previous = place.z;
-        }
-
-        return false;
+            found.reference = place.z;
+            found.slopeLimit = MaxExtrapolation * DepthScale(step);
+            return Load(step, anchor, anchorPosition, Vec2d(place.x, place.y), found.stored);
+        };
+        return FollowRay(load, samples, noise, hitDepth);
     }
 
     Span<const VirtualShadowClipmapLevel> levels_;

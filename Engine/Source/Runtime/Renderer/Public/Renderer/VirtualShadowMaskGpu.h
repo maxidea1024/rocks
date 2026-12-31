@@ -25,11 +25,16 @@
 //   ... // View 상수, GBuffer, 광원 데이터, 파란 잡음, 그리는 크기
 //   auto targets = AddVirtualShadowMaskPasses(graph, cache, shaders, opened, inputs);
 //   lighting.virtualShadowDirectionalMask = targets.Value().directional;
+//   lighting.virtualShadowLocalMask = targets.Value().local;
 namespace rocks::render {
 
 // 방향광 마스크의 형식이다. 값은 조명이 곱할 그림자다(1이면 막히지 않았다).
 inline constexpr graphics::PixelFormat VirtualShadowDirectionalMaskFormat =
     graphics::PixelFormat::R16Float;
+// 지역 광원 마스크의 형식이다. 화소마다 광원 열여섯의 값을 4 bit씩 담는다
+// (Renderer/VirtualShadowMaskBits.h).
+inline constexpr graphics::PixelFormat VirtualShadowLocalMaskFormat =
+    graphics::PixelFormat::RGBA16Uint;
 
 // 광선과 표본의 수의 한도다. 이보다 크면 InvalidArgument다.
 inline constexpr uint32 VirtualShadowMaxRays = 64;
@@ -39,9 +44,11 @@ inline constexpr uint32 VirtualShadowMaxRaySamples = 64;
 struct VirtualShadowMaskShaders {
     PostShaderPass directional;
     SharedConstantSlotMap directionalSlots;
+    PostShaderPass local;
+    SharedConstantSlotMap localSlots;
 
     bool IsOpen() const noexcept {
-        return directional.map != nullptr;
+        return directional.map != nullptr && local.map != nullptr;
     }
 };
 
@@ -53,7 +60,7 @@ struct VirtualShadowRayCounts {
     uint32 samples = 8;
 };
 
-// 화면 하나의 입력이다(같은 그래프의 자원).
+// 화면 하나의 입력이다(같은 그래프의 자원). 방향광과 지역 광원 가운데 하나는 있어야 한다.
 struct VirtualShadowMaskInputs {
     VirtualShadowReads reads;
     // View가 묶여 있어야 한다. 기록 때 복사한다.
@@ -69,9 +76,13 @@ struct VirtualShadowMaskInputs {
     // 시스템 텍스처 BlueNoise2D다.
     GraphTexture blueNoise;
     IntVec2 renderSize{0, 0};
-    // 마스크를 만들 방향광의 광원 번호다. 배열의 자리가 층 번호다. 비어 있지 않다.
+    // 마스크를 만들 방향광의 광원 번호다. 배열의 자리가 층 번호다. 비어 있으면 방향광의 마스크를
+    // 만들지 않는다.
     Span<const uint32> directionalLights;
     VirtualShadowRayCounts directional;
+    // 이 화면의 light grid다. null이면 지역 광원의 마스크를 만들지 않는다.
+    GraphBufferView lightGrid;
+    VirtualShadowRayCounts local;
     // 방향광의 각반지름(sin)에 곱하는 배율이다.
     float sourceAngleScale = 1.0f;
     // 화면의 깊이를 따라가 건너뛰는 거리를 화면의 세로 반폭으로 나눈 것이다. 0이면 건너뛰지 않는다.
@@ -83,8 +94,11 @@ struct VirtualShadowMaskInputs {
 // 화면 하나의 결과다.
 struct VirtualShadowMaskTargets {
     // 방향광의 마스크다. 크기는 renderSize이고(화면 사각형의 왼쪽 위가 0), 층은 directionalLights의
-    // 차례다. 가상 그림자를 받지 않는 화소는 0이다.
+    // 차례다. 가상 그림자를 받지 않는 화소는 0이다. 방향광을 주지 않았으면 null이다.
     GraphTexture directional;
+    // 지역 광원의 마스크다. 크기는 renderSize다. light grid를 주지 않았으면 null이다. 광원의
+    // 자리는 Renderer/VirtualShadowMaskBits.h의 규칙으로 센다.
+    GraphTexture local;
 };
 
 // 셰이더를 연다. 오류: 이 장치의 셰이더 집합에 없으면 NotFound, 장치가 받지 않으면
@@ -93,8 +107,8 @@ ROCKS_RENDERER_API Result<void> OpenVirtualShadowMask(Allocator& allocator, Shad
                                                       const SharedConstantSlotTable& slots,
                                                       VirtualShadowMaskShaders& out) noexcept;
 
-// 방향광마다 CS 하나를 넣는다. 오류: 빈 입력이나 한도를 넘는 수, 열지 않은 셰이더면
-// InvalidArgument, 그 밖에는 할당·파이프라인·그래프 오류다.
+// 방향광마다 CS 하나와, 지역 광원을 모두 다루는 CS 하나를 넣는다. 오류: 빈 입력이나 한도를 넘는 수,
+// 열지 않은 셰이더면 InvalidArgument, 그 밖에는 할당·파이프라인·그래프 오류다.
 ROCKS_RENDERER_API Result<VirtualShadowMaskTargets>
 AddVirtualShadowMaskPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                            const VirtualShadowMaskShaders& opened,

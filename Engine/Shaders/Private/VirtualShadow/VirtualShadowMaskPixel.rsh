@@ -6,6 +6,7 @@
 
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 #include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowLocalRays.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowRays.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowReceiver.rsh"
 
@@ -77,6 +78,20 @@ float VirtualShadowNoise(uint2 viewPixel, uint slot, uint index, uint frame) {
                            frame + (slot * VirtualShadowNoisePerLight + index) * VirtualShadowNoiseStride);
 }
 
+// 화소의 난수와 광선의 수를 채운다. 시작점은 StartVirtualShadowTrace가 채운다.
+VirtualShadowTraceQuery MakeVirtualShadowTrace(uint2 viewPixel, uint slot) {
+    const uint frame = VirtualShadowMaskRoot.virtualShadowMaskRun.z;
+    VirtualShadowTraceQuery query = (VirtualShadowTraceQuery)0;
+    query.lightNoise =
+        float2(VirtualShadowNoise(viewPixel, slot, 0u, frame), VirtualShadowNoise(viewPixel, slot, 1u, frame));
+    query.texelNoise =
+        float2(VirtualShadowNoise(viewPixel, slot, 2u, frame), VirtualShadowNoise(viewPixel, slot, 3u, frame));
+    query.stepNoise = VirtualShadowNoise(viewPixel, slot, 4u, frame);
+    query.rays = VirtualShadowMaskRoot.virtualShadowMaskRays.x;
+    query.samples = VirtualShadowMaskRoot.virtualShadowMaskRays.y;
+    return query;
+}
+
 // 화면의 깊이 버퍼를 따라 막히지 않고 갈 수 있는 거리(cm)다. 화면의 표면과 그림자 맵의 표면이 어긋난 만큼(LOD의 차이)을
 // 건너뛰는 데 쓴다. 막히면 그 앞에서 멈추므로 닿은 그림자가 남는다.
 float VirtualShadowScreenReach(float3 position, float3 direction, float reach, float stepNoise) {
@@ -104,10 +119,11 @@ float VirtualShadowScreenReach(float3 position, float3 direction, float reach, f
     return reach;
 }
 
-// 광선이 떠날 자리와 화소의 값을 채운다. 난수는 부르는 쪽이 채운다. toLight는 빛이 오는 쪽의 단위 벡터, screenRatio는
-// 화면의 깊이를 따라가는 거리를 화면 세로 반폭으로 나눈 것이다.
-void StartVirtualShadowTrace(VirtualShadowMaskPixel pixel, uint firstMap, float3 toLight, float screenRatio,
-                             float stepNoise, inout VirtualShadowTraceQuery query) {
+// 광선이 떠날 자리와 화소의 값을 채운다. toLight는 빛이 오는 쪽의 단위 벡터다.
+void StartVirtualShadowTrace(VirtualShadowMaskPixel pixel, uint firstMap, float3 toLight,
+                             inout VirtualShadowTraceQuery query) {
+    // 화면의 깊이를 따라가는 거리를 화면 세로 반폭으로 나눈 것이다.
+    const float screenRatio = VirtualShadowMaskRoot.virtualShadowMaskScale.y;
     const VirtualShadowPageMap first = LoadVirtualShadowMap(firstMap);
     const float reach =
         screenRatio * 0.5 * renderSize.y * VirtualShadowPixelSizeAt(firstMap, first, pixel.viewDepth);
@@ -122,7 +138,7 @@ void StartVirtualShadowTrace(VirtualShadowMaskPixel pixel, uint firstMap, float3
 
     if (!VirtualShadowSkipsScreenRay(pixel.shadingModel)) {
         query.position += query.normal * VirtualShadowNormalPush(firstMap, first, length(query.position));
-        query.push = reach > 0.0 ? VirtualShadowScreenReach(query.position, toLight, reach, stepNoise) : 0.0;
+        query.push = reach > 0.0 ? VirtualShadowScreenReach(query.position, toLight, reach, query.stepNoise) : 0.0;
     }
 }
 

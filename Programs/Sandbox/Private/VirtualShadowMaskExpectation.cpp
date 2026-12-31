@@ -2,13 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
-#include <Core/Math/Vector4.h>
-#include <Platform/PlatformMath.h>
-#include <RenderBase/NoiseTextures.h>
-#include <RenderData/MaterialEnums.h>
-#include <Renderer/GBufferEncoding.h>
 #include <Renderer/LightGrid.h>
-#include <Renderer/RenderView.h>
 #include <Shared/VirtualShadowPageLayout.h>
 
 namespace sandbox {
@@ -17,16 +11,9 @@ using namespace rocks;
 
 namespace virtual_shadow_mask_expectation {
 
-// 셰이더의 상수다(VirtualShadowMaskPixel.rsh, VirtualShadowRays.rsh, VirtualShadowSampling.rsh).
-constexpr uint32 NoisePerLight = 6;
-constexpr uint32 NoiseStride = 1021;
-constexpr uint32 ScreenSamples = 4;
-constexpr double ScreenRetreat = 1.5;
-constexpr double DensityScale = 0.05;
-constexpr double MaxOpacity = 0.999;
+// 셰이더의 상수다(VirtualShadowMaskPixel.rsh, VirtualShadowRays.rsh).
 constexpr double TransmissionRadius = 0.0436332313;
 constexpr double MaskedSinRadius = 0.02;
-constexpr double MinNormalBias = 0.02;
 // 이보다 크게 다르면 다른 값이다. R16Float의 반올림과 식의 float 오차다.
 constexpr double ValueTolerance = 0.004;
 // 두께로 읽는 표면은 막은 거리의 오차가 더 실린다.
@@ -39,38 +26,18 @@ constexpr double DepthError = 1.5 / 16777216.0;
 // texel 자리의 오차다(16384 안의 float).
 constexpr double TexelError = 0.004;
 constexpr float NoValue = -1.0f;
-constexpr usize PixelCount =
-    usize{VirtualShadowMaskScene::ViewWidth} * VirtualShadowMaskScene::ViewHeight;
-
-bool IsModel(uint32 model, ShadingModel wanted) noexcept {
-    return model == static_cast<uint32>(wanted);
-}
-
-bool MeasuresThickness(uint32 model) noexcept {
-    return IsModel(model, ShadingModel::Subsurface) ||
-           IsModel(model, ShadingModel::TwoSidedFoliage);
-}
-
-bool SkipsScreenRay(uint32 model) noexcept {
-    return MeasuresThickness(model) || IsModel(model, ShadingModel::SubsurfaceProfile) ||
-           IsModel(model, ShadingModel::Hair) || IsModel(model, ShadingModel::Eye);
-}
-
-// 빛을 등지면 검은 모델인가다.
-bool BackSideIsBlack(uint32 model, bool transmission) noexcept {
-    return IsModel(model, ShadingModel::DefaultLit) || IsModel(model, ShadingModel::Cloth) ||
-           (IsModel(model, ShadingModel::SubsurfaceProfile) && !transmission);
-}
+constexpr usize PixelCount = VirtualShadowMaskWorld::ViewPixels;
 
 usize IndexOf(const IntVec2& pixel) noexcept {
-    return static_cast<usize>(pixel.y * VirtualShadowMaskScene::ViewWidth + pixel.x);
+    return static_cast<usize>(pixel.y * VirtualShadowMaskWorld::ViewWidth + pixel.x);
 }
 
 } // namespace virtual_shadow_mask_expectation
 
 VirtualShadowMaskExpectation::VirtualShadowMaskExpectation(
     Allocator& allocator, const VirtualShadowMaskScene& scene) noexcept
-    : scene_(scene), full_(allocator), accepted_(allocator), states_(allocator) {
+    : scene_(scene), receiver_(scene.World()), full_(allocator), accepted_(allocator),
+      states_(allocator) {
 }
 
 bool VirtualShadowMaskExpectation::Compute(uint32 light, uint32 layer,
@@ -88,8 +55,8 @@ bool VirtualShadowMaskExpectation::Compute(uint32 light, uint32 layer,
         value = NoValue;
     }
 
-    for (int32 y = 0; y < VirtualShadowMaskScene::ViewHeight; ++y) {
-        for (int32 x = 0; x < VirtualShadowMaskScene::ViewWidth; ++x) {
+    for (int32 y = 0; y < VirtualShadowMaskWorld::ViewHeight; ++y) {
+        for (int32 x = 0; x < VirtualShadowMaskWorld::ViewWidth; ++x) {
             ComputePixel(light, layer, settings, IntVec2(x, y));
         }
     }
@@ -97,114 +64,17 @@ bool VirtualShadowMaskExpectation::Compute(uint32 light, uint32 layer,
     return true;
 }
 
-float VirtualShadowMaskExpectation::DepthAt(const IntVec2& pixel) const noexcept {
-    return scene_
-        .Pixels()[static_cast<usize>((pixel.y + VirtualShadowMaskScene::ViewTop) *
-                                         VirtualShadowMaskScene::SceneWidth +
-                                     pixel.x + VirtualShadowMaskScene::ViewLeft)]
-        .depth;
-}
-
-// 자리는 카메라에서 잰 것이다. 빛을 받는 표면이 아니면 거짓이다.
-bool VirtualShadowMaskExpectation::LoadSurface(const IntVec2& pixel, Surface& out) const noexcept {
-    using namespace virtual_shadow_mask_expectation;
-    const VirtualShadowMaskScene::Texels& texels = scene_.Pixels()[static_cast<usize>(
-        (pixel.y + VirtualShadowMaskScene::ViewTop) * VirtualShadowMaskScene::SceneWidth + pixel.x +
-        VirtualShadowMaskScene::ViewLeft)];
-    out.shadingModel = texels.b[3] & render::GBufferShadingModelMask;
-    if (!(texels.depth > 0.0f) || IsModel(out.shadingModel, ShadingModel::Unlit)) {
-        return false;
-    }
-
-    out.position = scene_.Unproject(
-        (pixel.x + 0.5) / VirtualShadowMaskScene::ViewWidth * 2.0 - 1.0,
-        1.0 - (pixel.y + 0.5) / VirtualShadowMaskScene::ViewHeight * 2.0, texels.depth);
-    const auto channel = [&texels](uint32 shift) noexcept {
-        return ((texels.a >> shift) & render::GBufferNormalMax) /
-                   static_cast<double>(render::GBufferNormalMax) * 2.0 -
-               1.0;
-    };
-    const Vec3d normal(channel(0), channel(10), channel(20));
-    out.normal = normal * (1.0 / normal.Length());
-    out.viewDepth = Dot(out.position, render::ViewForwardOf(scene_.View()));
-    out.opacity = MeasuresThickness(out.shadingModel) ? texels.d[3] / 255.0 : -1.0;
-    return true;
-}
-
-double VirtualShadowMaskExpectation::Noise(const IntVec2& pixel, uint32 layer, uint32 index,
-                                           uint32 frame) const noexcept {
-    using namespace virtual_shadow_mask_expectation;
-    constexpr uint32 Log2Extent = 7;
-    static_assert(render::BlueNoise2DExtent == 1u << Log2Extent, "the noise table is 128 wide");
-    constexpr uint32 StepX = 3242174889u;
-    constexpr uint32 StepY = 2447445414u;
-    const uint32 turn = frame + (layer * NoisePerLight + index) * NoiseStride;
-    const uint32 mask = render::BlueNoise2DExtent - 1;
-    const uint32 x = (static_cast<uint32>(pixel.x) + ((turn * StepX) >> (32 - Log2Extent))) & mask;
-    const uint32 y = (static_cast<uint32>(pixel.y) + ((turn * StepY) >> (32 - Log2Extent))) & mask;
-    return (render::BlueNoise2DTexels()[usize{y} * render::BlueNoise2DExtent + x] + 0.5) / 256.0;
-}
-
-double VirtualShadowMaskExpectation::ScreenReach(const Vec3d& position, const Vec3d& direction,
-                                                 double reach, double stepNoise) const noexcept {
-    using namespace virtual_shadow_mask_expectation;
-    constexpr int32 Width = VirtualShadowMaskScene::ViewWidth;
-    constexpr int32 Height = VirtualShadowMaskScene::ViewHeight;
-    const auto project = [this](const Vec3d& point) noexcept {
-        const Vec4d clip = scene_.View().translatedWorldToClip.TransformVector4(
-            Vec4d(point.x, point.y, point.z, 1.0));
-        return Vec3d(clip.x, clip.y, clip.z) * (1.0 / clip.w);
-    };
-    const Vec3d start = project(position);
-    const Vec3d across = project(position + direction * reach) - start;
-    const Vec2d startPixel((start.x * 0.5 + 0.5) * Width, (0.5 - start.y * 0.5) * Height);
-    const IntVec2 first(math::Clamp(static_cast<int32>(startPixel.x), 0, Width - 1),
-                        math::Clamp(static_cast<int32>(startPixel.y), 0, Height - 1));
-    const float startDepth = DepthAt(first);
-    for (uint32 index = 0; index < ScreenSamples; ++index) {
-        const double time = (index + 0.5 + stepNoise) / ScreenSamples;
-        const IntVec2 place(math::FloorToInt32(startPixel.x + across.x * 0.5 * Width * time),
-                            math::FloorToInt32(startPixel.y - across.y * 0.5 * Height * time));
-        if (place.x >= 0 && place.y >= 0 && place.x < Width && place.y < Height) {
-            const float depth = DepthAt(place);
-            if (depth != startDepth && start.z + across.z * time < static_cast<double>(depth)) {
-                return reach * math::Max(time - ScreenRetreat / ScreenSamples, 0.0);
-            }
-        }
-    }
-
-    return reach;
-}
-
-double VirtualShadowMaskExpectation::Finish(uint32 light, const Surface& surface, double visibility,
-                                            double distance) const noexcept {
-    using namespace virtual_shadow_mask_expectation;
-    const shader::ShaderFloat4& cell =
-        scene_.LightData()[usize{light} * render::ForwardLightFloat4Count +
-                           render::ForwardLightShadowRow];
-    double shadow = math::Clamp((visibility - 0.5) * static_cast<double>(cell.w) + 0.5, 0.0, 1.0);
-    if (surface.opacity >= 0.0) {
-        const double density = -DensityScale * platform::PlatformMath::Log(
-                                                   1.0 - math::Min(surface.opacity, MaxOpacity));
-        const double through = platform::PlatformMath::Exp(-density * distance);
-        shadow = through + (1.0 - through) * shadow;
-        shadow *= shadow;
-    }
-
-    return 1.0 + (shadow - 1.0) * static_cast<double>(cell.z);
-}
-
 // 빛의 방향으로 깊이의 오차만큼, 맵의 두 축으로 texel 자리의 오차만큼 옮긴다.
 void VirtualShadowMaskExpectation::FindPlaces(uint32 light, const Surface& surface,
                                               Vec3d (&out)[Places]) const noexcept {
     using namespace virtual_shadow_mask_expectation;
     namespace rays = render::virtual_shadow_rays;
-    const VirtualShadowMaskScene::LightPages pages{scene_, light};
+    const VirtualShadowMaskScene::LightPages pages = scene_.PagesOf(light);
     const Span<const render::VirtualShadowClipmapLevel> levels = scene_.Levels(light);
     const rays::DirectionalRays<VirtualShadowMaskScene::LightPages> tracer(
-        levels, scene_.Bias(light), scene_.Screen().orthographic, pages);
+        levels, scene_.Bias(light), scene_.World().Screen().orthographic, pages);
     uint32 step = tracer.StepAt(surface.position.Length());
-    const Vec3d texel = tracer.Project(step, scene_.Screen().camera + surface.position);
+    const Vec3d texel = tracer.Project(step, scene_.World().Screen().camera + surface.position);
     const IntVec2 page(static_cast<int32>(texel.x) / rays::PageTexels,
                        static_cast<int32>(texel.y) / rays::PageTexels);
     step += pages.FindPage(step, page).coarser;
@@ -227,12 +97,12 @@ void VirtualShadowMaskExpectation::ComputePixel(uint32 light, uint32 layer,
     PixelState& state = states_[index];
     full_[index] = 0.0f;
     Surface surface;
-    if (!LoadSurface(pixel, surface)) {
+    if (!receiver_.LoadSurface(pixel, surface)) {
         return;
     }
 
     const render::RenderLightDesc& desc = scene_.Light(light);
-    if (BackSideIsBlack(surface.shadingModel, desc.transmission)) {
+    if (VirtualShadowMaskReceiver::BackSideIsBlack(surface.shadingModel, desc.transmission)) {
         const double facing =
             Dot(surface.normal, desc.direction) + static_cast<double>(desc.sourceRadius);
         state.uncertain = math::Abs(facing) < FacingTolerance;
@@ -267,30 +137,8 @@ uint32 VirtualShadowMaskExpectation::TracePixel(uint32 light, uint32 layer,
     using namespace virtual_shadow_mask_expectation;
     namespace rays = render::virtual_shadow_rays;
     const render::RenderLightDesc& desc = scene_.Light(light);
-    const render::VirtualShadowScreen& screen = scene_.Screen();
-    const double reach = settings.screenRayLength * 0.5 * VirtualShadowMaskScene::ViewHeight *
-                         screen.pixelSize * (screen.orthographic ? 1.0 : surface.viewDepth);
-    const auto noise = [&](uint32 number) noexcept {
-        return Noise(pixel, layer, number, settings.noiseFrame);
-    };
-    rays::Query query;
-    query.lightNoise = Vec2d(noise(0), noise(1));
-    query.texelNoise = Vec2d(noise(2), noise(3));
-    query.stepNoise = noise(4);
-    query.rays = settings.counts.rays;
-    query.samples = settings.counts.samples;
-    query.normal =
-        IsModel(surface.shadingModel, ShadingModel::Hair) ? desc.direction : surface.normal;
-    query.push = reach;
-    Vec3d position = surface.position;
-    if (!SkipsScreenRay(surface.shadingModel)) {
-        const double bias =
-            screen.normalBias * (screen.orthographic ? 1.0 : surface.position.Length());
-        position = position + query.normal * math::Max(bias, MinNormalBias);
-        query.push =
-            reach > 0.0 ? ScreenReach(position, desc.direction, reach, query.stepNoise) : 0.0;
-    }
-
+    rays::Query query = receiver_.Start(pixel, layer, surface, desc.direction, settings.counts,
+                                        settings.screenRayLength, settings.noiseFrame);
     // 배율은 pass에 float로 간다.
     double sinRadius = static_cast<double>(desc.sourceRadius) * settings.sourceAngleScale;
     if (surface.opacity >= 0.0) {
@@ -299,20 +147,25 @@ uint32 VirtualShadowMaskExpectation::TracePixel(uint32 light, uint32 layer,
             sinRadius, scene_.UsesMask(light) ? math::Min(widened, MaskedSinRadius) : widened);
     }
 
-    query.camera = screen.camera;
-    query.position = screen.camera + position;
-    const VirtualShadowMaskScene::LightPages pages{scene_, light};
+    const VirtualShadowMaskScene::LightPages pages = scene_.PagesOf(light);
     const rays::DirectionalRays<VirtualShadowMaskScene::LightPages> tracer(
-        scene_.Levels(light), scene_.Bias(light), screen.orthographic, pages);
+        scene_.Levels(light), scene_.Bias(light), scene_.World().Screen().orthographic, pages);
+    const shader::ShaderFloat4& cell =
+        scene_.LightData()[usize{light} * render::ForwardLightFloat4Count +
+                           render::ForwardLightShadowRow];
+    const auto finish = [&](double visibility, double distance) noexcept {
+        return static_cast<float>(
+            VirtualShadowMaskReceiver::Finish(cell, surface, visibility, distance));
+    };
     rays::RayOutcome outcomes[render::VirtualShadowMaxRays];
     const rays::Answer answer =
         tracer.Trace(desc.direction, sinRadius, query, Span<rays::RayOutcome>(outcomes, rays_));
-    out[0] = static_cast<float>(Finish(light, surface, answer.visibility, answer.distance));
+    out[0] = finish(answer.visibility, answer.distance);
     uint32 blocked = 0;
     double distance = 0.0;
     bool allBlocked = true;
     if (!outcomes[0].blocked) {
-        out[1] = static_cast<float>(Finish(light, surface, 1.0, 0.0));
+        out[1] = finish(1.0, 0.0);
     }
 
     for (uint32 ray = 0; ray < rays_; ++ray) {
@@ -321,7 +174,7 @@ uint32 VirtualShadowMaskExpectation::TracePixel(uint32 light, uint32 layer,
         distance += outcomes[ray].distance;
         // 둘째 광선부터 끝낼 수 있다.
         if (allBlocked && ray >= 1) {
-            out[ray + 1] = static_cast<float>(Finish(light, surface, 0.0, distance / (ray + 1)));
+            out[ray + 1] = finish(0.0, distance / (ray + 1));
         }
     }
 
@@ -334,8 +187,8 @@ VirtualShadowMaskExpectation::Compare(Span<const float> actual) const noexcept {
     Difference result;
     double sum = 0.0;
     double worst = 0.0;
-    for (int32 y = 0; y < VirtualShadowMaskScene::ViewHeight; ++y) {
-        for (int32 x = 0; x < VirtualShadowMaskScene::ViewWidth; ++x) {
+    for (int32 y = 0; y < VirtualShadowMaskWorld::ViewHeight; ++y) {
+        for (int32 x = 0; x < VirtualShadowMaskWorld::ViewWidth; ++x) {
             const IntVec2 pixel(x, y);
             const usize index = IndexOf(pixel);
             const PixelState& state = states_[index];
@@ -358,7 +211,7 @@ VirtualShadowMaskExpectation::Compare(Span<const float> actual) const noexcept {
             result.partial += state.blocked > 0 && state.blocked < rays_ ? 1u : 0u;
             sum += value - wanted;
             Surface surface;
-            const bool measures = LoadSurface(pixel, surface) && surface.opacity >= 0.0;
+            const bool measures = receiver_.LoadSurface(pixel, surface) && surface.opacity >= 0.0;
             const double tolerance = measures ? ThicknessTolerance : ValueTolerance;
             double nearest = math::Abs(value - wanted);
             const usize stride = usize{rays_} + 2;

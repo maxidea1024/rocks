@@ -199,7 +199,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 그림자의 페이지를 버리는 CS(VirtualShadows 9.3절)가 더해졌다.
     // 가상 그림자의 목록이 넘친 것을 적는 CS와 다시 그릴 페이지를 정하는 CS(VirtualShadows 9.6절)가
     // 더해졌다.
-    REQUIRE(types.Size() == 589);
+    // 가상 그림자의 화면 마스크를 만드는 CS 둘(VirtualShadows 10장)이 더해졌다.
+    REQUIRE(types.Size() == 590);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -768,7 +769,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절). voxel을 그리는
         // 타입은 열이다(10.6절).
         usize polyteCombinations;
-        // 가상 그림자의 CS 열다섯, Polyte를 풀에 그리는 VS·PS 넷, Polyte culling CS 셋의 가상
+        // 가상 그림자의 CS 열여섯, Polyte를 풀에 그리는 VS·PS 넷, Polyte culling CS 셋의 가상
         // 그림자 판, 보통 메시의 CS 셋, 메시 정점 입력 다섯과 지형의 VS·PS다(VirtualShadows 3·5장).
         // Polyte와 같은 형식에만 있다.
         usize virtualShadowCombinations;
@@ -786,7 +787,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 47, 37, 18, 13, 2, 23, 6, 11},
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 47, 38, 18, 13, 2, 23, 6, 11},
                         {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);

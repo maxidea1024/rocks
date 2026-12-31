@@ -118,6 +118,25 @@ struct alignas(16) VirtualShadowDirectionalMaskParameters {
         virtualShadowDirectionalMask;
 };
 
+// 지역 광원들의 화면 마스크를 만드는 CS의 자원이다(10.5절 — 엔진 타입 VirtualShadowLocalMaskCompute).
+// light grid를 더 읽고 마스크 하나에 쓴다. 나머지는 위와 같다.
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowLocalMaskResources")
+struct alignas(16) VirtualShadowLocalMaskParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> virtualShadowPool;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> virtualShadowLightData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> virtualShadowLightGrid;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> virtualShadowBlueNoise;
+    // 채널마다 광원 넷의 4 bit다(VirtualShadowMask.rsh).
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderUint4, shader::ShaderImageRgba16ui>>
+        virtualShadowLocalMask;
+};
+
 // 화면 마스크를 만드는 CS들의 상수다(48 byte): virtualShadowMaskRun = (광원 번호, 마스크의 층, 잡음을
 // 옮기는 프레임, 0), virtualShadowMaskRays = (광선의 수, 광선마다의 표본 수, 0, 0),
 // virtualShadowMaskScale = (방향광의 각반지름에 곱하는 배율, 화면의 깊이를 따라가는 거리를 화면 세로
