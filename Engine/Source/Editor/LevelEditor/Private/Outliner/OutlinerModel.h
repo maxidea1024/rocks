@@ -6,6 +6,8 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
+#include <Core/Containers/Span.h>
 #include <Core/Hash/TypeHash.h>
 #include <EditorBackend/WorldEditing/ActorFolderTree.h>
 #include <Localization/Loc.h>
@@ -97,11 +99,13 @@ public:
     bool IsFiltering() const noexcept;
     StringView Filter() const noexcept;
     // 안에 Actor가 하나도 없는 폴더를 뺄지다(46.6절 Hide Empty Folders — UE
-    // FHideEmptyFoldersFilter, 기본 거짓). 바꾸면 KeepFolder가 정한 폴더를 잊는다. 오류: 할당 실패.
+    // FHideEmptyFoldersFilter, 기본 거짓). 바꾸면 KeepFolders가 정한 폴더를 잊는다. 오류: 할당
+    // 실패.
     Result<void> SetHideEmptyFolders(bool hide) noexcept;
-    // 비어 있어도 보일 폴더 하나를 정한다(방금 만든 폴더 — 만들자마자 사라지지 않게). 영이면
-    // 없앤다. 다음 Rebuild·거르기·정렬부터 듣는다.
-    void KeepFolder(const Guid& folder) noexcept;
+    // 비어 있어도 보일 폴더를 정한다(방금 만들거나 복제한 폴더 — 만들자마자 사라지지 않게). 앞에
+    // 정한 것은 잊고, 비면 모두 없앤다. 다음 Rebuild·거르기·정렬부터 듣는다. 오류: 할당 실패(그때는
+    // 일부만 정해질 수 있다).
+    Result<void> KeepFolders(Span<const Guid> folders) noexcept;
     // 정렬이다(column 오름·내림). 오류: 할당 실패.
     Result<void> SetSort(OutlinerSortColumn column, bool ascending) noexcept;
     OutlinerSortColumn SortColumn() const noexcept;
@@ -151,8 +155,8 @@ private:
     HashMap<Guid, uint32> folderIndex_;
     String query_;
     String worldLabel_;
-    // 비어 있어도 보일 폴더다(영이면 없다).
-    Guid keptFolder_{};
+    // 비어 있어도 보일 폴더다.
+    HashSet<Guid> keptFolders_;
     bool hideEmptyFolders_ = false;
     OutlinerSortColumn sortColumn_ = OutlinerSortColumn::Label;
     bool ascending_ = true;

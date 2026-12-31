@@ -7,6 +7,7 @@
 #include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewPanel.h"
 #include "../Preview/AnimationPreviewSceneTab.h"
+#include "../Preview/AnimationSkeletonTreeTab.h"
 #include "AnimationBlendCommands.h"
 #include "AnimationBlendGrid.h"
 #include "Preview/AnimationBlendPreview.h"
@@ -40,6 +41,7 @@ Result<void> AnimationBlendWindow::BuildPreview(const AnimationBlendWindowArgs& 
     if (auto built = preview_->Build(
             {.editor = args.editor,
              .viewports = args.viewports,
+             .skeletons = args.skeletons,
              .edits = &edits_,
              .asset = asset_,
              .notify = Delegate<void(Text&&, Text&&)>::CreateLambda(
@@ -81,6 +83,18 @@ Result<SharedPtr<ui::Element>> AnimationBlendWindow::MakeGridContent() noexcept 
                  : Made::Failure(added.Error());
 }
 
+Result<void> AnimationBlendWindow::BuildSkeletonTree(const AnimationBlendWindowArgs& args,
+                                                     ui::DockManager& area) noexcept {
+    auto tree = AddAnimationSkeletonTreeTab(allocator_, area, AnimationBlendSkeletonTreeTab,
+                                            *args.editor, preview_->Panel());
+    if (!tree) {
+        return Result<void>::Failure(tree.Error());
+    }
+
+    skeletonTree_ = Move(tree.Value());
+    return Result<void>::Success();
+}
+
 Result<void> AnimationBlendWindow::BuildPreviewScene(const AnimationBlendWindowArgs& args,
                                                      ui::DockManager& area) noexcept {
     auto scene = AddAnimationPreviewSceneTab(allocator_, area, AnimationBlendPreviewSceneTab,
@@ -115,6 +129,10 @@ void AnimationBlendWindow::ReleasePreview() noexcept {
     // 만들다 실패한 창에는 앞의 것만 있다.
     if (grid_) {
         grid_->View().SetOnPreviewMoved({});
+    }
+
+    if (skeletonTree_) {
+        skeletonTree_->Release();
     }
 
     if (previewScene_) {

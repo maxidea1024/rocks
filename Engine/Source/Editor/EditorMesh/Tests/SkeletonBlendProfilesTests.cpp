@@ -2,12 +2,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/SkeletonBlendProfiles.h"
 #include "SkeletonModelTestSupport.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NameText.h>
 #include <Platform/PlatformMath.h>
+#include <SkeletonView/SkeletonBlendProfiles.h>
 #include <TestSupport/Test.h>
 
 // 스켈레톤의 블렌드 프로필을 고치는 규칙 시험이다(Docs/Design/MeshEditor 17.9절 MX9e3): 만들기,

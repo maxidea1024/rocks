@@ -39,6 +39,18 @@ internal static class ProcessReviewTests
                 SelfProcess.Command(["child", "--review-marker", marker], options.Root), cancellation.Token));
             Verify.That(!File.Exists(marker), "Pre-cancelled call launched a child");
         });
+        // 들여쓰기를 뺀 byte 출력(ProcessSpec.CompactUtf8Output)은 줄 앞 공백과 줄 끝만 버린다: 줄 안의 공백, 여러 byte 글자, 읽기 버퍼 경계를
+        // 걸친 긴 줄과 긴 들여쓰기가 그대로다. 문자열 출력은 비고, 줄 콜백과 함께 쓰면 거부한다.
+        suite.Add("process-review-compact-output-drops-only-indentation", async () =>
+        {
+            ProcessSpec command = SelfProcess.Command(["child", "--review-indented"], options.Root) with { CompactUtf8Output = true };
+            ProcessResult result = await ProcessRunner.RunAsync(command);
+            Verify.Equal(0, result.ExitCode, "Exit code");
+            Verify.Equal("", result.StdOut, "Compact stdout string");
+            string expected = string.Concat(ReviewIndentedLines().Select(line => line.TrimStart(' ')));
+            Verify.Equal(expected, System.Text.Encoding.UTF8.GetString(result.Utf8StdOut.Span), "Compact stdout bytes");
+            Verify.Throws<ArgumentException>(() => ProcessRunner.RunAsync(command with { OnOutputLine = _ => { } }).GetAwaiter().GetResult());
+        });
         // 줄 콜백은 줄이 오는 대로 불린다(ScriptRuntime 36-EI6f4.ko.md 32.114절 b-D2): 자식은 첫 줄을 쓴 뒤 부모 콜백이 만드는 표시 파일을
         // 기다리므로, 끝에 모아 부르면 자식이 자기 기한에 실패한다(명시 gate — 시간 운이 없다).
         suite.Add("process-review-line-callbacks-stream", async () =>
@@ -184,6 +196,10 @@ internal static class ProcessReviewTests
         });
     }
 
+    // --review-indented 자식이 쓰는 줄이다. 긴 줄과 긴 들여쓰기는 ProcessRunner의 읽기 버퍼(64 KiB)보다 크다.
+    private static string[] ReviewIndentedLines() =>
+        ["{", "  \"name\": \"가 나  다\",", "", new string(' ', 70_000) + "\"deep\": 1,", "    \"long\": \"" + string.Concat(Enumerable.Repeat("가 b", 30_000)) + "\"", "}"];
+
     // Program.ChildAsync에서 기존 child mode보다 먼저 호출한다. shell/Python 없이 스스로를 실행한다.
     public static async Task<int?> TryRunChildAsync(string[] arguments)
     {
@@ -212,6 +228,17 @@ internal static class ProcessReviewTests
 
             Console.Out.WriteLine("second");
             Console.Error.WriteLine("problem");
+            return 0;
+        }
+
+        if (arguments.SequenceEqual(new[] { "--review-indented" }))
+        {
+            using Stream output = Console.OpenStandardOutput();
+            foreach (string line in ReviewIndentedLines())
+            {
+                await output.WriteAsync(System.Text.Encoding.UTF8.GetBytes(line + Environment.NewLine));
+            }
+
             return 0;
         }
 

@@ -14,7 +14,6 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <ToolElements/Time/TrackItem.h>
-#include <UiFramework/Controls/SpinCommitReason.h>
 
 namespace rocks::ui {
 
@@ -30,11 +29,14 @@ struct TrackHit;
 
 namespace rocks::editor {
 
+class AnimationCurveCommands;
+class AnimationEventCommands;
 class EditorCommands;
 class ShellAssetBrowsing;
 
-// 이 편집기의 명령 셋에 Zoom to Fit을 정의한다. 오류: 명령 정의의 오류.
-Result<void> DefineAnimationCompositionCommands(ui::CommandSet& set) noexcept;
+// 이 편집기의 명령 셋에 Zoom to Fit, 미리 보기의 재생, "Apply to Asset"을 정의한다. 오류: 명령
+// 정의의 오류.
+Result<void> DefineAnimationCompositionCommands(ui::CommandSet& set, Allocator& allocator) noexcept;
 
 // 컴포지션 타임라인의 단축키, 오른쪽 메뉴, 이름 팝업, 두 번 누르기다(Docs/Design/
 // AnimationComposition 13.14.6절 — UE FAnimTimelineTrack_Montage, SMontageEditor). 단축키는 트랙이
@@ -62,6 +64,8 @@ public:
         // 세그먼트의 클립을 연다, Asset Browser에서 보인다. 없으면 그 항목이 꺼진다.
         AssetHandler openAsset{};
         AssetHandler browseAsset{};
+        // 번호의 커브를 Curve Editor에서 연다. 없으면 Edit Curve가 없다.
+        Delegate<void(uint32)> editCurve{};
     };
 
     explicit AnimationCompositionCommands(Allocator& allocator) noexcept;
@@ -96,7 +100,26 @@ public:
         return slots_;
     }
 
+    // Start 전에는 null이다.
+    AnimationEventCommands* Events() const noexcept {
+        return events_.Get();
+    }
+
+    // Start 전에는 null이다.
+    AnimationCurveCommands* Curves() const noexcept {
+        return curves_.Get();
+    }
+
 private:
+    // 고른 것 가운데 복사할 수 있는 종류다. 섹션은 세지 않는다.
+    enum class CopiedKind : uint8 {
+        None,
+        Segments,
+        Events,
+        // 클립보드의 글은 한 종류라 함께 복사하지 않는다.
+        Both,
+    };
+
     // 트랙의 자리에 여는 것이다.
     enum class Popup : uint8 {
         Menu,
@@ -113,18 +136,28 @@ private:
         ui::TrackItemId item = ui::TrackItemId::None;
         // 슬롯 줄의 번호다. 머리 줄이나 빈 곳이면 비어 있다.
         Optional<uint32> track{};
+        // 이벤트 트랙 줄의 번호다. 다른 줄이면 비어 있다.
+        Optional<uint32> eventTrack{};
+        // 커브 줄의 번호다. 다른 줄이면 비어 있다.
+        Optional<uint32> curve{};
     };
 
     Result<SharedPtr<ui::CommandList>> MakeList(const ui::CommandSet& set,
                                                 const EditorCommands& shell,
                                                 Span<const Guid> commands, bool isMenu) noexcept;
     Result<void> MakeLists(const EditorCommands* shell) noexcept;
+    Result<void> StartEvents() noexcept;
+    Result<void> StartCurves(Delegate<void(uint32)>&& editCurve) noexcept;
+    // 이벤트와 커브의 명령이 알리는 곳이다. workspace_.onNotice에 전한다.
+    Delegate<void(const Text&)> MakeNotice() noexcept;
     void AttachHandlers() noexcept;
     Text DescribeCommand(Guid command) const noexcept;
+    CopiedKind FindCopiedKind() const noexcept;
+    void Paste(bool fromMenu) noexcept;
 
     bool OnKey(const ui::KeyEvent& key) noexcept;
     void OnRightClick(const ui::PointerEvent& event, double time, const ui::TrackHit& hit) noexcept;
-    void OnDoubleClick(const ui::TrackHit& hit) noexcept;
+    void OnDoubleClick(const ui::PointerEvent& event, const ui::TrackHit& hit) noexcept;
 
     void RemoveSelected() noexcept;
     void ZoomToSelection() noexcept;
@@ -141,6 +174,10 @@ private:
     Result<SharedPtr<ui::Element>> MakeNamePopup() noexcept;
     void AddSectionItems(ui::MenuBuilder& menu, uint32 number) noexcept;
     void AddSegmentItems(ui::MenuBuilder& menu, uint32 number) noexcept;
+    // 고른 이벤트의 항목이다.
+    void AddEventItems(ui::MenuBuilder& menu) noexcept;
+    // 이벤트 트랙의 빈 곳이다.
+    void AddEventTrackItems(ui::MenuBuilder& menu) noexcept;
     void AddTrackItems(ui::MenuBuilder& menu) noexcept;
     void AddNewSection(ui::MenuBuilder& menu) noexcept;
     void AddCommand(ui::MenuBuilder& menu, Guid command, const Text& label = {}) noexcept;
@@ -150,8 +187,6 @@ private:
     void AddReplace(ui::MenuBuilder& menu, uint32 number) noexcept;
     Result<void> FillReplace(ui::MenuBuilder& menu, uint32 number) noexcept;
     void CommitName(StringView name) noexcept;
-    void CommitSectionTime(uint32 number, double shown, double typed, bool isFrame,
-                           ui::SpinCommitReason reason) noexcept;
 
     Allocator& allocator_;
     AnimationCompositionWorkspace workspace_{};
@@ -161,6 +196,9 @@ private:
     AnimationCompositionSegmentCommands segments_;
     AnimationCompositionSectionCommands sections_;
     AnimationCompositionSlotCommands slots_;
+    // 메뉴 항목이 약하게 가리킨다. 놓은 뒤에도 다음 Start까지 남는다. 그 안에서 놓을 수 있다.
+    SharedPtr<AnimationEventCommands> events_;
+    SharedPtr<AnimationCurveCommands> curves_;
 
     // 셋이 없으면 null이다.
     SharedPtr<ui::CommandList> keys_;

@@ -89,7 +89,7 @@ TEST(MotionWarp_ActorEndsAtTheTargetPose) {
 
         MotionWarpEventSettings settings(allocator);
         settings.ignoreHeight = false;
-        settings.rotationTimeRatio = static_cast<float>(Between(random, 0.2, 1.0));
+        settings.rotationPace.endRatio = static_cast<float>(Between(random, 0.2, 1.0));
         settings.rotationOffset.yaw = Between(random, -180.0, 180.0);
         const Vec3d target =
             scene.ActorLocation() +
@@ -161,7 +161,7 @@ TEST(MotionWarp_SlerpSpreadsTheTurnEvenly) {
     CHECK(math::Abs(YawOf(scene.ActorRotation()) - 40.0) < 1.0e-2);
 
     // 비율이 0.5면 구간의 절반에서 마치고 그대로 있다. 한 번에 지나가도 같다.
-    settings.rotationTimeRatio = 0.5f;
+    settings.rotationPace.endRatio = 0.5f;
     for (const uint32 frames : {1u, 7u, 40u}) {
         Scene half;
         half.animation.Add(0.0f, Vec3d());
@@ -192,7 +192,7 @@ TEST(MotionWarp_SlerpSpreadsTheTurnEvenly) {
 TEST(MotionWarp_TargetTurnRestartsTheWarp) {
     SystemAllocator allocator;
     MotionWarpEventSettings settings = RotationOnly(allocator, MotionWarpRotationMethod::Slerp);
-    settings.rotationTimeRatio = 0.5f;
+    settings.rotationPace.endRatio = 0.5f;
     for (const bool follows : {false, true}) {
         Scene scene;
         scene.animation.Add(0.0f, Vec3d());
@@ -237,7 +237,7 @@ TEST(MotionWarp_OppositeTargetsAreReached) {
 TEST(MotionWarp_MotionAfterTheTurnUsesTheNewDirection) {
     SystemAllocator allocator;
     MotionWarpEventSettings settings = RotationOnly(allocator, MotionWarpRotationMethod::Slerp);
-    settings.rotationTimeRatio = 0.5f;
+    settings.rotationPace.endRatio = 0.5f;
     Scene scene;
     scene.animation.Add(0.0f, Vec3d());
     scene.animation.Add(1.0f, Vec3d(100.0, 0.0, 0.0));

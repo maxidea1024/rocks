@@ -518,6 +518,34 @@ ROCKS_OBJECTSERIALIZATION_API Result<WireRecordRewrite>
 RewriteWireRecords(Allocator& scratch, uint32 wireType, Span<uint8> payload, WireRecordVisit visit,
                    void* user) noexcept;
 
+// ScanWireRecords가 찾은 Record 하나를 받는 콜백이다. type은 Record 머리의 스키마 ID이고 record는
+// 그 Record 전체다(콜백 동안만 유효). 실패를 돌려주면 걷기가 그 오류로 끝난다.
+using WireRecordScanVisit = Result<void> (*)(void* user, Guid type,
+                                             Span<const uint8> record) noexcept;
+
+// ScanWireRecords의 결과다.
+struct WireRecordScan {
+    // visit에 넘긴 Record 수다.
+    usize visited = 0;
+    // 걸을 수 없는 자리 수다(모르는 wire tag·자를 수 없는 원소 — 그 안의 Record는 넘기지 못했다).
+    // Bytes는 struct Record를 담지 않으므로 세지 않는다. 다른 걷기와 다르다.
+    usize opaque = 0;
+};
+
+// RewriteWireRecords와 같은 곳을 읽기만 하며 걸어 struct Record를 모두 visit에 넘긴다. 저장한 값
+// 안에서 어떤 struct를 찾을 때 쓴다(Docs/Design/Prefab 16.44절).
+//
+// 사용 예:
+//   auto scanned = ScanWireRecords(allocator, value.wireType, value.payload.View(),
+//                                  &CollectSlots, &found);
+//   if (scanned && scanned.Value().opaque != 0) { /* 보지 못한 자리가 있다 */ }
+//
+// 오류: visit null InvalidArgument, Record·컨테이너 손상 CorruptData, 중첩 깊이가 MaxStructDepth를
+// 넘음 CapacityExceeded, visit의 오류, 할당 실패.
+ROCKS_OBJECTSERIALIZATION_API Result<WireRecordScan>
+ScanWireRecords(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
+                WireRecordScanVisit visit, void* user) noexcept;
+
 // ScanWireTexts가 찾은 에셋 문구(Localized)·코드 문구(CodeLiteral) Text 값 하나를 받는 콜백이다.
 // value의 원문·키는 payload를 가리키는 view라 콜백 동안만 유효하다(id는 값이다). 실패를 돌려주면
 // 걷기가 그 오류로 끝난다. 값을 읽으려면 부르는 쪽이 <Serialization/TextWire.h>를 include한다(이

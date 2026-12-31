@@ -17,7 +17,8 @@ namespace rocks::editor {
 // 캔버스의 노드 층이다(Docs/Design/NodeGraph 11.4절 NG5b GD-V17). 노드 Element를 그래프 노드
 // 순서(id 순)대로 쥐고, 자식 geometry를 배율 zoom·이동 (위치 − viewOffset) × zoom으로 놓는다(측정은
 // 확대와 무관 — GD-V6). 패널 밖 노드는 배치·그리기·적중 순회에서 뺀다. 그리기 순서는 선택되지 않은
-// 노드(그래프 순서) 다음 선택 노드(그래프 순서)다(NG5c — UE SGraphPanel 291–316행). 선택되지 않은
+// 노드(그래프 순서) 다음 선택 노드(그래프 순서)다(NG5c — UE SGraphPanel 291–316행). 연결 노드는 그
+// 뒤에 같은 순서로 온다(11.4.23절 GD-V169 — 고른 노드보다도 앞에 보인다). 선택되지 않은
 // 노드의 그림자는 자식보다 먼저 이 층이 그린다(뒤 노드 그림자가 앞 노드 본문을 덮지 않게 — 선택
 // 노드는 자기 그림자를 그린다).
 //
@@ -51,13 +52,13 @@ public:
     void SetView(const GraphViewTransform& view) noexcept;
     void SetNodeStyle(const GraphNodeStyle& style) noexcept;
 
-    // index번째 노드를 그리기 순서로 센다(선택되지 않은 노드 다음 선택 노드 — 범위 밖이면 null).
+    // index번째 노드를 그리기 순서로 센다(위의 순서 — 범위 밖이면 null).
     // 층 전체를 훑는다(시험·진단).
     GraphNodeElement* NodeInPaintOrder(usize index) const noexcept;
 
     // 측정한 상자가 그래프 좌표 point를 담은 노드 가운데 맨 위(그리기 순서의 마지막)다. 없으면
-    // null이다.
-    GraphNodeElement* TopNodeAt(Vec2 point) const noexcept;
+    // null이다. skipLinks면 연결 노드를 지나친다.
+    GraphNodeElement* TopNodeAt(Vec2 point, bool skipLinks) const noexcept;
 
     // 측정한 상자가 area(그래프 좌표)와 겹치는 노드의 id를 그래프 순서로 담는다. 측정하지 않은
     // 노드는 뺀다. out은 비우고 채운다. 오류: 할당 실패.
@@ -115,7 +116,8 @@ private:
     struct ShownNode {
         Guid id;
         uint32 key = 0;
-        bool selected = false;
+        // 그리기 순서의 앞자리다(작으면 먼저 그린다). 같으면 id 순이다.
+        uint8 rank = 0;
     };
 
     template <typename Visitor>

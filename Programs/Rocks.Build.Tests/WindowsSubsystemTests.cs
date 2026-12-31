@@ -4,7 +4,7 @@ using Rocks.Build;
 /// Windows 실행 파일 링크 인자(Docs/Design/CrashHandlingAndLaunch.ko.md 7.4·14.4절)를 검사한다. 실행 파일의 subsystem은 기본이
 /// <c>/SUBSYSTEM:CONSOLE</c>이고 <see cref="WindowsSubsystem.Windows"/>이면 <c>/SUBSYSTEM:WINDOWS</c>다. 정확히 하나만 들어가고, 바꾸면
 /// link action key가 바뀐다. 정적 라이브러리의 Windows subsystem은 입력 오류다. 모든 구성이 PDB 경로를 파일 이름만 남기도록
-/// <c>/PDBALTPATH:%_PDB%</c>를 넣는다. 다른 플랫폼 toolchain은 subsystem 인자를 넣지 않는다.
+/// <c>/PDBALTPATH:%_PDB%</c>를 넣는다. 다른 플랫폼 toolchain은 subsystem 인자를 넣지 않는다. 주 스레드 스택은 Windows와 macOS가 예약한다.
 /// </summary>
 internal static class WindowsSubsystemTests
 {
@@ -49,6 +49,15 @@ internal static class WindowsSubsystemTests
             Check(Count(Link(request).Arguments, "/SUBSYSTEM:") == 0 && Count(Link(request).Arguments, "/PDBALTPATH:") == 0 &&
                   Count(Link(request).Arguments, "/STACK:") == 0,
                 "non-Windows link must not receive Windows linker options");
+            // macOS 실행 파일은 Windows와 같은 주 스레드 스택을 예약한다. 다른 플랫폼은 OS 기본을 쓴다.
+            foreach (NativeConfiguration configuration in Enum.GetValues<NativeConfiguration>())
+            {
+                var arguments = Link(request with { Configuration = configuration }).Arguments;
+                int expected = request.Toolchain.Platform == NativePlatform.MacOS ? 1 : 0;
+                Check(arguments.Count(argument => argument == "-Wl,-stack_size,0xB74000") == expected &&
+                      arguments.Count(argument => argument.Contains("stack_size", StringComparison.Ordinal)) == expected,
+                    configuration + " link must reserve the main thread stack on macOS only");
+            }
         }
 
         // subsystem은 실행 파일에만 뜻이 있다. 정적 라이브러리의 Windows subsystem과 정의되지 않은 값은 거부한다.

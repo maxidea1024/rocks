@@ -350,7 +350,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 | Ray Tracing | 간접광·반사(Lighting의 줄을 그대로 다시 보인다), 광선 추적 그림자와 그 광선 수·노이즈 제거, 추적하는 반사의 세밀함·튕김 수, Ray Traced 간접광의 세밀함·튕김 수·노이즈 제거, Radia의 광선(거리장, 하드웨어)과 맞은 자리의 조명 |
 | Sky | 구름 켬·끔, 구름 표본 수, 구름 해상도, 구름 그림자, 볼륨 안개, 광선 축, 반투명 조명 볼륨 |
 | Effects | bloom, 렌즈 플레어, 모션 블러, 피사계 심도, 필름 그레인, 색수차, 비네트, 자동 노출 |
-| Detail | 비등방 필터, 그리기 거리, Polyte 켬·끔, Polyte의 삼각형 크기, 가림 제거, 표면 아래 산란, 거친 굴절 |
+| Detail | 텍스처 품질(Low, Medium, High), 텍스처 메모리(400·600·1000·3000 MB), 비등방 필터, 그리기 거리, Polyte 켬·끔, Polyte의 삼각형 크기, 가림 제거, 표면 아래 산란, 거친 굴절 |
 | OSD | 화면에 늘 띄울 것: 프레임률(프레임을 생성하는 동안은 그린 것 / 표시한 것), 프레임 시간(ms), 렌더·출력 해상도, 놓을 구석(시작은 왼쪽 위). 모두 끈 채 시작하고 품질 묶음과 상관없다. 오른쪽 구석의 표시는 옵션창이 열린 동안 숨는다 |
 | Debug | 검증용 화면: Lit, Unlit, Wireframe, Detail Lighting, Lighting Only, Reflections, Polyte(13종), Radia(13종), 거리장(메시, 전역), 후처리(지역 노출, HDR, 피사계 심도, 모션 블러, 재투영, TSR, 색 보정) |
 
@@ -365,6 +365,8 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 외부 업스케일러의 이름 뒤에는 이 실행에서 읽은 버전을 붙인다(예: `NVIDIA DLSS 310.9.16`, `AMD FSR 3.1.6`). 표에는 적지 않고 렌더러에 묻는다(Renderer 50.8a절). 품질 모드의 Native AA는 DLSS를 고른 동안 DLAA로 보인다: NVIDIA가 부르는 이름이다. 저장하는 파일에는 표의 이름만 쓰고, 이름을 고친 값은 옛 이름도 읽는다(`formerLabel`).
 
 DLSS 모델(`render.dlss.model`)은 DLSS나 DLAA를 고른 동안만 보인다. 시작은 Auto이고 SDK가 품질 모드마다 정한다. DLSS 4.5의 M과 L은 RTX 20·30에서 부담이 커서 기본으로 삼지 않는다.
+
+텍스처 품질은 스트리밍이 텍스처의 가장 큰 밉을 몇 단 올리지 않을지 정한다(`render.texture_streaming.mip_bias` — High 0, Medium 1, Low 2). 텍스처 메모리는 스트리밍 풀의 크기다(`pool_size_mb`). 엔진의 품질 묶음 `quality.texture`는 풀만 바꾸는데, 데모의 텍스처는 모두 더해 약 350 MB라 풀을 줄여도 화면이 거의 그대로다. 그래서 두 값을 따로 고른다. 품질 묶음 Low는 텍스처 품질 Medium과 400 MB, Medium은 High와 600 MB, High와 Ultra는 High와 1000·3000 MB다.
 
 TSR(`render.anti_aliasing.method=4`)은 엔진의 기본 안티에일리어싱이고, 렌더 배율이 100 %보다 작으면 업스케일도 한다. 외부 업스케일러와 DLAA도 이 방식 위에서 돌린다: 외부 방식을 쓸 수 없으면 렌더러가 TAA보다 TSR을 먼저 쓴다. TSR 품질은 `quality.anti_aliasing` 묶음이다. Ultra부터 이력을 출력의 두 배 해상도로 쌓는다.
 

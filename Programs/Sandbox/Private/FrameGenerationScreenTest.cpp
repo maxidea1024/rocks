@@ -19,7 +19,7 @@ namespace FrameGenerationScreenTest_cpp {
 
 namespace {
 
-// 장면이 준비된 뒤 찍을 때까지의 프레임 수다. 앞 프레임은 이보다 하나 적다.
+// 장면이 준비된 뒤 찍기를 요청할 때까지의 프레임 수다. 앞 프레임은 이보다 하나 적다.
 constexpr uint32 SettleFrames = 58;
 constexpr uint32 FrameLimit = 3600;
 // 켠 창은 장면과 UI를 층에 그린 뒤 합친다. 부호화한 값을 한 번 더 반올림하므로 1까지 다를 수 있다.
@@ -42,11 +42,12 @@ constexpr const char* NoDither = "--set=render.post_processing.quantization_dith
 constexpr const char* FixedPreExposure = "--set=render.eye_adaptation.pre_exposure_override=1";
 // Paced로 여러 장을 내보낸 뒤에 창 크기를 바꾼다.
 constexpr const char* ResizeFrame = "20";
-// 켠 창을 껐다가 다시 켠다. Rejoined는 찍기 한 프레임 앞에서 켜므로 찍는 프레임이 생성되고,
-// Restarted는 찍는 프레임에 켜므로 이력이 없어 생성되지 않아야 한다.
+// 켠 창을 껐다가 다시 켠다. 실행은 찍기를 요청한 프레임(58)의 다음 프레임까지 같은 갈무리에 덮어
+// 그리고 끝나므로 파일에 남는 것은 59번째다. Rejoined는 그 한 프레임 앞에서 켜므로 남는 프레임이
+// 생성되고, Restarted는 바로 그 프레임에 켜므로 이력이 없어 생성되지 않아야 한다.
 constexpr const char* TurnOffStep = "20:render.frame_generation=0";
-constexpr const char* RejoinStep = "57:render.frame_generation=1";
-constexpr const char* RestartStep = "58:render.frame_generation=1";
+constexpr const char* RejoinStep = "58:render.frame_generation=1";
+constexpr const char* RestartStep = "59:render.frame_generation=1";
 static_assert(SettleFrames == 58);
 
 enum ShotIndex : usize {
@@ -73,7 +74,7 @@ struct Shot {
     bool isBefore = false;
     // 도중에 껐다가 이 단계에서 다시 켠다.
     const char* turnOnStep = nullptr;
-    // 찍는 프레임에 생성 프레임이 없어야 한다.
+    // 파일에 남는 프레임에 생성 프레임이 없어야 한다.
     bool lacksGenerated = false;
 
     bool HasGenerated() const noexcept {

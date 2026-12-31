@@ -61,7 +61,7 @@ namespace embree
       ParallelPrefixSumState<Value> state;
       
       /* initial run just sets up start values for subtasks */
-      parallel_prefix_sum( state, size_t(0), size_t(N), size_t(1024), identity, [&](const range<size_t>& r, const Value& sum) -> Value {
+      parallel_prefix_sum( state, size_t(0), size_t(N), size_t(1024), identity, [&](const range<size_t>& r, const Value& sum [[maybe_unused]]) -> Value {
           
           Value s = identity;
           for (size_t i=r.begin(); i<r.end(); i++) s = add(s,src[i]);

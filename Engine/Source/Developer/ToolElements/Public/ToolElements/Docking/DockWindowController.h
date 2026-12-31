@@ -154,6 +154,7 @@ private:
         bool IsTabActive(StringView id) const noexcept override;
         Result<bool> CloseTab(StringView id) noexcept override;
         bool FlashTab(StringView id) noexcept override;
+        DockManager* FindTabArea(StringView id) noexcept override;
         Result<void> WriteFloatingWindows(const DockManager& saved,
                                           JsonWriter& writer) noexcept override;
         Result<void> BeginRestore(DockManager& restoring, JsonValue floating) noexcept override;

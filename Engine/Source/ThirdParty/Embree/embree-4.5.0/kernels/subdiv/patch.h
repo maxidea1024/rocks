@@ -109,7 +109,7 @@ namespace embree
       /* creates BilinearPatch from a CatmullClarkPatch */
       template<typename Allocator>
       __noinline static Ref create(const Allocator& alloc, const CatmullClarkPatch& patch,
-                                   const BezierCurve* border0, const BezierCurve* border1, const BezierCurve* border2, const BezierCurve* border3) {
+                                   const BezierCurve* border0 [[maybe_unused]], const BezierCurve* border1 [[maybe_unused]], const BezierCurve* border2 [[maybe_unused]], const BezierCurve* border3 [[maybe_unused]]) {
         return Ref(BILINEAR_PATCH, new (alloc(sizeof(BilinearPatch))) BilinearPatch(patch));
       }
 
@@ -323,7 +323,7 @@ namespace embree
       return nullptr;
     }
 
-    static __forceinline bool final(const CatmullClarkPatch& patch, const typename CatmullClarkRing::Type type, size_t depth) 
+    static __forceinline bool final(const CatmullClarkPatch& patch [[maybe_unused]], const typename CatmullClarkRing::Type type, size_t depth) 
     {
       const size_t max_eval_depth = (type & CatmullClarkRing::TYPE_CREASES) ? PATCH_MAX_EVAL_DEPTH_CREASE : PATCH_MAX_EVAL_DEPTH_IRREGULAR;
 //#if PATCH_MIN_RESOLUTION

@@ -1,6 +1,8 @@
 // Generated file (tests only). Do not edit by hand: Rocks.ToolTests cldr-tables --root . --write
 // CLDR 49, generator version 2. Rule sets without a key that also has number data
-// (checked only by the generator's own example check): cardinal 8, cardinal 21, cardinal 24, cardinal 25, cardinal 26, cardinal 31, cardinal 34, cardinal 35, cardinal 38, ordinal 7, ordinal 19, ordinal 20.
+// (checked only by the generator's own example check): cardinal 8, cardinal 21, cardinal 24,
+// cardinal 25, cardinal 26, cardinal 31, cardinal 34, cardinal 35, cardinal 38, ordinal 7, ordinal
+// 19, ordinal 20.
 #pragma once
 
 #include <Base/Types.h>

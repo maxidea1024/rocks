@@ -3,6 +3,7 @@
 #include <Animation/RootMotionMode.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionSourceList.h>
 #include <Core/Memory/SharedPtr.h>
+#include <MotionWarping/MotionWarpStep.h>
 #include <Object/ObjectHandle.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 
@@ -28,5 +29,10 @@ struct MotionWarpAdvance {
     // RootMotionMode::Everything에서 전체 움직임을 대신할 재생이다. 없으면 null이다.
     AnimationCompositionHandle replacing;
 };
+
+// source의 이번 진행이 step의 구간을 끄지 않은 채로 지나는지다. 끈 구간이라도 벗어났다가 다시
+// 들어서면 참이다.
+bool PassesOpenWindow(const MotionWarpStep& step,
+                      const AnimationCompositionRootMotionSource& source) noexcept;
 
 } // namespace rocks::detail

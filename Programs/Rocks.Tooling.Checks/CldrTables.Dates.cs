@@ -62,9 +62,34 @@ public static partial class CldrTables
     // skeleton 패턴이 쓸 수 있는 필드다(필드 → 그것이 뜻하는 skeleton 글자).
     private static readonly Dictionary<string, char> SkeletonFields = new(StringComparer.Ordinal)
     {
-        ["y"] = 'y', ["M"] = 'M', ["MM"] = 'M', ["MMM"] = 'M', ["MMMM"] = 'M', ["MMMMM"] = 'M', ["L"] = 'M', ["LL"] = 'M', ["LLL"] = 'M',
-        ["LLLL"] = 'M', ["LLLLL"] = 'M', ["d"] = 'd', ["dd"] = 'd', ["E"] = 'E', ["EEE"] = 'E', ["EEEE"] = 'E', ["ccc"] = 'E', ["cccc"] = 'E',
-        ["cccccc"] = 'E', ["h"] = 'h', ["hh"] = 'h', ["K"] = 'h', ["H"] = 'H', ["HH"] = 'H', ["m"] = 'm', ["mm"] = 'm', ["ss"] = 's', ["a"] = 'a',
+        ["y"] = 'y',
+        ["M"] = 'M',
+        ["MM"] = 'M',
+        ["MMM"] = 'M',
+        ["MMMM"] = 'M',
+        ["MMMMM"] = 'M',
+        ["L"] = 'M',
+        ["LL"] = 'M',
+        ["LLL"] = 'M',
+        ["LLLL"] = 'M',
+        ["LLLLL"] = 'M',
+        ["d"] = 'd',
+        ["dd"] = 'd',
+        ["E"] = 'E',
+        ["EEE"] = 'E',
+        ["EEEE"] = 'E',
+        ["ccc"] = 'E',
+        ["cccc"] = 'E',
+        ["cccccc"] = 'E',
+        ["h"] = 'h',
+        ["hh"] = 'h',
+        ["K"] = 'h',
+        ["H"] = 'H',
+        ["HH"] = 'H',
+        ["m"] = 'm',
+        ["mm"] = 'm',
+        ["ss"] = 's',
+        ["a"] = 'a',
         ["B"] = 'a',
     };
     // 원본(CLDR 49)이 틀린 skeleton 패턴의 고침이다(5.9절): gd는 주 기준 해(Y — 연말에 해가 틀린다), es-AR·fr-CM은 12시간인데 오전·오후가 없다(부모
@@ -504,7 +529,7 @@ public static partial class CldrTables
                      $"{string.Join(", ", profile.Names.Select(namePool.Add))}, {zones.IndexOf(profile.Zone)}}},");
         }
 
-        Line($"// Date profiles {profiles.Count} for {table.Count} keys (Gregorian calendar), {patternPool.Texts.Count} patterns, " +
+        AppendComment(text, "// ", $"Date profiles {profiles.Count} for {table.Count} keys (Gregorian calendar), {patternPool.Texts.Count} patterns, " +
              $"{namePool.Texts.Count} name lists, {zones.Count} time zone formats.");
         Line("#pragma once");
         Line();
@@ -616,7 +641,29 @@ public static partial class CldrTables
             text.Append($"//   {name}\n//     {hash}\n");
         }
 
-        text.Append($"//   {directory}*{fileName} ({files} files; SHA-256 of the sorted \"name hash\" lines)\n");
+        AppendComment(text, "//   ", $"{directory}*{fileName} ({files} files; SHA-256 of the sorted \"name hash\" lines)");
         text.Append($"//     {Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(grouped.ToString())))}\n");
+    }
+
+    // 주석 글을 낱말 사이에서 나누어 서식 검사의 줄 길이(100자) 안에 적는다. prefix는 줄마다 붙는다("//"로 시작한다).
+    private static void AppendComment(StringBuilder text, string prefix, string comment)
+    {
+        const int MaxColumns = 100;
+        string line = prefix;
+        bool empty = true;
+        foreach (string word in comment.Split(' '))
+        {
+            if (!empty && line.Length + 1 + word.Length > MaxColumns)
+            {
+                text.Append(line).Append('\n');
+                line = prefix;
+                empty = true;
+            }
+
+            line += empty ? word : " " + word;
+            empty = false;
+        }
+
+        text.Append(line).Append('\n');
     }
 }

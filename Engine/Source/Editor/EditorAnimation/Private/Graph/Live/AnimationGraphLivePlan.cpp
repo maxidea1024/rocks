@@ -1,0 +1,328 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "AnimationGraphLivePlan.h"
+
+#include "AnimationGraphPoseSource.h"
+
+#include <AnimationGraph/AnimationNodeKeys.h>
+#include <AnimationGraph/AnimationNodeType.h>
+#include <AnimationGraph/AnimationPinType.h>
+#include <AnimationGraphTools/AnimationGraphCatalog.h>
+#include <Core/Move.h>
+#include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/NodeTypeRegistry.h>
+
+namespace rocks::editor {
+
+namespace animation_graph_live_plan {
+
+// 가장 큰 입력을 글로 말하는 노드다.
+bool ShowsTopInput(StringView key) noexcept {
+    return key == AnimationMultiBlendNodeKey || key == AnimationSelectByBoolNodeKey ||
+           key == AnimationSelectByIntNodeKey || key == AnimationSelectByNameNodeKey;
+}
+
+} // namespace animation_graph_live_plan
+
+AnimationGraphLivePlan::AnimationGraphLivePlan(Allocator& allocator) noexcept
+    : allocator_(allocator), nodes_(allocator), byId_(allocator), sources_(allocator),
+      names_(allocator), machines_(allocator), states_(allocator), transitions_(allocator) {
+}
+
+void AnimationGraphLivePlan::Clear() noexcept {
+    nodes_.Clear();
+    byId_.Clear();
+    sources_.Clear();
+    names_.Clear();
+    machines_.Clear();
+    states_.Clear();
+    transitions_.Clear();
+}
+
+Result<void> AnimationGraphLivePlan::Build(const nodegraph::GraphReadView& view,
+                                           const AnimationGraphCatalog& catalog,
+                                           const AnimationGraphSourceMap& map) noexcept {
+    Clear();
+    Work work(allocator_, view, catalog, map);
+    Result<void> filled = Fill(work);
+    if (!filled) {
+        Clear();
+    }
+
+    return filled;
+}
+
+Result<void> AnimationGraphLivePlan::Fill(Work& work) noexcept {
+    if (auto built = work.walk.Build(work.view); !built) {
+        return built;
+    }
+
+    if (auto added = AddProgram(work.map); !added) {
+        return added;
+    }
+
+    const Span<const nodegraph::Graph> graphs = work.view.Document().graphs.View();
+    for (const nodegraph::Graph& graph : graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (auto added = AddDocumentNode(work, node); !added) {
+                return added;
+            }
+        }
+    }
+
+    // 문서의 노드를 모두 안 뒤다.
+    for (const nodegraph::Graph& graph : graphs) {
+        if (auto added = AddSources(work, graph); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<uint32> AnimationGraphLivePlan::AddNode(Guid id, NodeKind kind, uint32 index) noexcept {
+    if (const uint32* const found = byId_.Find(id)) {
+        return Result<uint32>::Success(*found);
+    }
+
+    const auto added = static_cast<uint32>(nodes_.Size());
+    if (auto pushed = nodes_.TryPushBack(Node{.id = id, .kind = kind, .index = index}); !pushed) {
+        return Result<uint32>::Failure(pushed.Error());
+    }
+
+    if (auto inserted = byId_.Insert(Guid(id), uint32(added)); !inserted) {
+        return Result<uint32>::Failure(inserted.Error());
+    }
+
+    return Result<uint32>::Success(added);
+}
+
+Result<void> AnimationGraphLivePlan::AddProgram(const AnimationGraphSourceMap& map) noexcept {
+    for (usize index = 0; index < map.poses.Size(); ++index) {
+        const auto added =
+            AddNode(map.poses[index].node, NodeKind::Pose, static_cast<uint32>(index));
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    for (usize machine = 0; machine < map.machines.Size(); ++machine) {
+        const AnimationSourceMachine& source = map.machines[machine];
+        const auto index = static_cast<uint32>(machine);
+        // 분기점인지는 문서의 종류를 보고 안다.
+        for (const AnimationSourceNode& state :
+             map.states.View().Slice(source.firstState, source.stateCount)) {
+            const auto added = AddNode(state.node, NodeKind::State, index);
+            const auto listed =
+                added ? states_.TryPushBack(added.Value()) : Result<void>::Failure(added.Error());
+            if (!listed) {
+                return Result<void>::Failure(listed.Error());
+            }
+        }
+
+        for (const AnimationSourceNode& transition :
+             map.transitions.View().Slice(source.firstTransition, source.transitionCount)) {
+            const auto added = AddNode(transition.node, NodeKind::Transition, index);
+            const auto listed = added ? transitions_.TryPushBack(added.Value())
+                                      : Result<void>::Failure(added.Error());
+            if (!listed) {
+                return Result<void>::Failure(listed.Error());
+            }
+        }
+    }
+
+    return machines_.TryAppend(map.machines.View());
+}
+
+Result<void> AnimationGraphLivePlan::AddDocumentNode(const Work& work,
+                                                     const nodegraph::GraphNode& node) noexcept {
+    using namespace animation_graph_live_plan;
+    const nodegraph::NodeTypeRegistry& registry = work.view.Registry();
+    if (registry.IsReroute(node.type) || registry.IsBoundary(node.type) ||
+        registry.IsCollapsed(node.type)) {
+        const auto added = AddNode(node.id, NodeKind::Relay, 0);
+        return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    }
+
+    const AnimationNodeType* const type = work.catalog.Find(node.type);
+    if (type == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (type->kind == AnimationNodeKind::Output) {
+        // 프로그램에도 있지만 화면에는 들어오는 선의 값을 보인다.
+        const auto added = AddNode(node.id, NodeKind::Result, 0);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        nodes_[added.Value()].kind = NodeKind::Result;
+        return Result<void>::Success();
+    }
+
+    const uint32 found = Find(node.id);
+    if (found == NoIndex) {
+        return Result<void>::Success();
+    }
+
+    if (type->kind == AnimationNodeKind::StateJunction) {
+        nodes_[found].kind = NodeKind::Junction;
+        return Result<void>::Success();
+    }
+
+    return nodes_[found].kind == NodeKind::Pose && ShowsTopInput(type->key)
+               ? AddInputNames(nodes_[found], work.map)
+               : Result<void>::Success();
+}
+
+Result<void> AnimationGraphLivePlan::AddInputNames(Node& entry,
+                                                   const AnimationGraphSourceMap& map) noexcept {
+    entry.firstName = static_cast<uint32>(names_.Size());
+    for (const String& name : map.InputNames(entry.index)) {
+        auto copied = name.TryClone(allocator_);
+        if (!copied) {
+            return Result<void>::Failure(copied.Error());
+        }
+
+        if (auto added = names_.TryPushBack(Move(copied.Value())); !added) {
+            return added;
+        }
+
+        ++entry.nameCount;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationGraphLivePlan::AddSources(const Work& work,
+                                                const nodegraph::Graph& graph) noexcept {
+    const nodegraph::NodeTypeRegistry& registry = work.view.Registry();
+    // 출구는 들어오는 선, 나머지는 나가는 선이 지나는 자세다.
+    const auto takesIncoming = [&](uint32 node) noexcept {
+        if (node == NoIndex) {
+            return false;
+        }
+
+        if (nodes_[node].kind == NodeKind::Result) {
+            return true;
+        }
+
+        const nodegraph::GraphNode* const found = nodes_[node].kind == NodeKind::Relay
+                                                      ? work.view.FindNode(graph, nodes_[node].id)
+                                                      : nullptr;
+        return found != nullptr && registry.IsGraphOutput(found->type);
+    };
+    for (const nodegraph::GraphEdge& edge : graph.edges) {
+        const uint32 from = Find(edge.fromNode);
+        if (from != NoIndex && nodes_[from].kind == NodeKind::Relay) {
+            if (auto added = AddSource(from, edge.fromPin, work, graph, edge); !added) {
+                return added;
+            }
+        }
+
+        const uint32 to = Find(edge.toNode);
+        if (takesIncoming(to)) {
+            if (auto added = AddSource(to, edge.toPin, work, graph, edge); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationGraphLivePlan::AddSource(uint32 node, Name pin, const Work& work,
+                                               const nodegraph::Graph& graph,
+                                               const nodegraph::GraphEdge& edge) noexcept {
+    if (FindSource(node, pin) != nullptr) {
+        return Result<void>::Success();
+    }
+
+    const Optional<uint32> traced = Trace(work, graph, edge);
+    if (!traced) {
+        return Result<void>::Success();
+    }
+
+    const auto added = static_cast<uint32>(sources_.Size());
+    if (auto pushed = sources_.TryPushBack(
+            Source{.pin = pin, .node = *traced, .next = nodes_[node].firstSource});
+        !pushed) {
+        return pushed;
+    }
+
+    nodes_[node].firstSource = added;
+    return Result<void>::Success();
+}
+
+Optional<uint32> AnimationGraphLivePlan::Trace(const Work& work, const nodegraph::Graph& graph,
+                                               const nodegraph::GraphEdge& edge) const noexcept {
+    const AnimationGraphSourceWalk::End end = work.walk.Follow(graph, edge);
+    if (end.isLoop) {
+        return Optional<uint32>(NoIndex);
+    }
+
+    const AnimationNodeType* const type =
+        end.node != nullptr ? work.catalog.Find(end.node->type) : nullptr;
+    if (end.node == nullptr || (type != nullptr && !IsAnimationPoseSource(type->kind))) {
+        return {};
+    }
+
+    const uint32 found = Find(end.node->id);
+    const bool isKnown = found != NoIndex && nodes_[found].kind == NodeKind::Pose;
+    return Optional<uint32>(isKnown ? found : NoIndex);
+}
+
+uint32 AnimationGraphLivePlan::Find(Guid id) const noexcept {
+    const uint32* const found = byId_.Find(id);
+    return found != nullptr ? *found : NoIndex;
+}
+
+const AnimationGraphLivePlan::Source* AnimationGraphLivePlan::FindSource(uint32 node,
+                                                                         Name pin) const noexcept {
+    for (uint32 index = nodes_[node].firstSource; index != NoIndex; index = sources_[index].next) {
+        if (sources_[index].pin == pin) {
+            return &sources_[index];
+        }
+    }
+
+    return nullptr;
+}
+
+uint32 AnimationGraphLivePlan::FindState(uint32 machine, uint32 state) const noexcept {
+    return machine < machines_.Size() && state < machines_[machine].stateCount
+               ? states_[machines_[machine].firstState + state]
+               : NoIndex;
+}
+
+uint32 AnimationGraphLivePlan::FindTransition(uint32 machine, uint32 transition) const noexcept {
+    return machine < machines_.Size() && transition < machines_[machine].transitionCount
+               ? transitions_[machines_[machine].firstTransition + transition]
+               : NoIndex;
+}
+
+uint32 AnimationGraphLivePlan::StateNumber(uint32 node) const noexcept {
+    const NodeKind kind = nodes_[node].kind;
+    const uint32 machine = nodes_[node].index;
+    if ((kind != NodeKind::State && kind != NodeKind::Junction) || machine >= machines_.Size()) {
+        return NoIndex;
+    }
+
+    for (uint32 state = 0; state < machines_[machine].stateCount; ++state) {
+        if (states_[machines_[machine].firstState + state] == node) {
+            return state;
+        }
+    }
+
+    return NoIndex;
+}
+
+StringView AnimationGraphLivePlan::InputName(uint32 node, uint32 index) const noexcept {
+    return index < nodes_[node].nameCount ? names_[nodes_[node].firstName + index].View()
+                                          : StringView();
+}
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

@@ -247,7 +247,7 @@ struct FakeResources final : public RenderSceneResources {
             skinned = meshDesc;
             skinned.boneCount = skinnedBoneCount;
             skinned.influencesPerVertex = render::RenderMeshInfluencesLow;
-            skinned.morphTargetCount = mesh.lod + 1;
+            skinned.morphTargetCount = mesh.lod == morphlessLod ? 0 : mesh.lod + 1;
             skinned.polyte = mesh.lod == 0 ? skinnedPolyte : nullptr;
             out.desc = &skinned;
         }
@@ -618,6 +618,8 @@ struct FakeResources final : public RenderSceneResources {
     AssetId waitingAsset{};
     // 이 LOD만 section이 둘이다(머티리얼 slot 0·1).
     uint32 twoSectionLod = NumericLimits<uint32>::Max();
+    // 스킨 메시의 이 LOD에는 morph target이 없다.
+    uint32 morphlessLod = NumericLimits<uint32>::Max();
     // null이 아니면 이 머티리얼의 요청은 NotFound다.
     AssetId missingMaterial{};
     uint32 lightmapTexCoordIndex = 0;
@@ -856,12 +858,13 @@ struct SceneRig {
     render::RenderLane lane{laneGate, device};
     bool laneStarted = false;
     FakeResources resources;
+    // 첫 World와 그 장면의 할당을 실패시킨다(평소에는 그대로 통과한다). packet이 장면이 할당한 것을
+    // 나눠 가지므로 arena보다 먼저 둔다.
+    NFailAllocator worldGate{allocator};
     FrameArena arena{allocator};
     WorldSubsystemType subsystems[SceneRigSubsystemCount];
     // 연결의 allocator다(null이면 allocator — StartConnection 전에 정한다).
     Allocator* connectionAllocator = nullptr;
-    // 첫 World와 그 장면의 할당을 실패시킨다(평소에는 그대로 통과한다).
-    NFailAllocator worldGate{allocator};
     UniquePtr<RenderSceneConnection> connection;
     UniquePtr<World> world;
     RenderSceneSubsystem* scene = nullptr;
@@ -889,6 +892,17 @@ inline bool Accept(SceneRig& rig) noexcept {
 
     rig.connection->Update();
     return true;
+}
+
+// 마지막 BuildFrame의 첫 packet 변경이다.
+inline const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
+    return frame.packets[0].changes;
+}
+
+// 인스턴스를 넣고 빼거나 메시를 바꾸는 변경이 없는지다.
+inline bool KeepsInstances(const RenderSceneFrame& frame) noexcept {
+    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty() &&
+           Changes(frame).meshUpdates.IsEmpty();
 }
 
 } // namespace rocks::test::render_scene_test_support

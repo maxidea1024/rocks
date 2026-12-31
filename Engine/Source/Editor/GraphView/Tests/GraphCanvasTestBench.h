@@ -18,6 +18,8 @@
 namespace rocks::editor::test {
 
 inline constexpr Vec2 CanvasViewport{800, 600};
+// CanvasBench::AddDisabledGate가 놓는 노드다.
+inline constexpr Guid CanvasGateNode = nodegraph_test::Id(96);
 
 // Strata.GraphEditor 셋의 명령 수다(정리·주석 16개, 그래프 이동 둘, 보기 북마크 — 번호마다 셋,
 // 모두 지우기).
@@ -72,6 +74,34 @@ struct CanvasBench {
         app.SetClock(clock.Function());
         app.SetRoot(root);
         return Paint();
+    }
+
+    // 통과 쌍이 없는 종류의 꺼진 노드를 놓고 SampleParamB의 값을 잇는다(Make 앞에서 부른다). 표본의
+    // SampleToggle은 꺼졌어도 통과 쌍이 있어 닿은 선이 끈 모양이 아니다.
+    bool AddDisabledGate() noexcept {
+        using namespace nodegraph_test;
+        const nodegraph::PinDescriptor pins[] = {InputPin(env.pinIn, TestFloatType, "In"),
+                                                 OutputPin(env.pinOut, TestFloatType, "Out")};
+        nodegraph::NodeTypeDescriptor gate;
+        gate.type = env.Intern("Test.Gate");
+        gate.staticPins = pins;
+        gate.capabilities =
+            nodegraph::DefaultNodeCapabilities | nodegraph::NodeCapabilities::AllowDisable;
+        if (!env.registry.RegisterNodeType(env.domain, gate, ModuleLease())) {
+            return false;
+        }
+
+        nodegraph::GraphNode node = MakeNode(env, CanvasGateNode, gate.type);
+        node.enableState = nodegraph::NodeEnableState::Disabled;
+        return sample.Main().nodes.TryPushBack(Move(node)) &&
+               sample.layout.graphs[0].nodes.TryPushBack(
+                   MakeLayout(env, CanvasGateNode, 200, 100)) &&
+               sample.Main().edges.TryPushBack(GateEdge());
+    }
+
+    nodegraph::GraphEdge GateEdge() const noexcept {
+        return nodegraph_test::MakeEdge(nodegraph_test::SampleParamB, env.pinValue, CanvasGateNode,
+                                        env.pinIn);
     }
 
     // 호스트 프레임과 같은 순서다 — 합성 포인터 이동 뒤 배치·그리기(Docs/Design/UiToolkit 20.14절).

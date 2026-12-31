@@ -43,6 +43,7 @@ constexpr StringView FolderSelfTestBadName = "Props/Small";
 // 문맥 메뉴 항목 글이다(원문).
 constexpr StringView FolderSelfTestCreateRow = "Create Folder";
 constexpr StringView FolderSelfTestSubfolderRow = "Create Subfolder";
+constexpr StringView FolderSelfTestDuplicateHierarchyRow = "Duplicate Hierarchy";
 constexpr StringView FolderSelfTestSelectRow = "Select";
 constexpr StringView FolderSelfTestMoveToRow = "Move To";
 constexpr StringView FolderSelfTestMakeCurrentRow = "Make Current Folder";
@@ -179,7 +180,7 @@ bool OutlinerView::CheckFolders(ObjectHandle parent, ObjectHandle child,
                tree_->IsSelected(propsKey) && OnlySelectedFolder() == renamed,
            "renaming keeps the folder row selected");
 
-    // 문맥 메뉴: 폴더 하나면 네 항목이 있다. Move To를 펼친 화면도 남긴다.
+    // 문맥 메뉴: 폴더 하나면 다섯 항목이 있다. Move To를 펼친 화면도 남긴다.
     const bool menuOpened =
         contextMenu_ && contextMenu_->OpenAt(Vec2{}, 0, ui::FocusCause::Pointer).IsOk();
     ui::Element* content = menuOpened ? contextMenu_->MenuContent() : nullptr;
@@ -187,12 +188,14 @@ bool OutlinerView::CheckFolders(ObjectHandle parent, ObjectHandle child,
     ui::MenuRow* moveRow = FindFolderSelfTestRow(content, FolderSelfTestMoveToRow);
     const ui::MenuRow* selectRow = FindFolderSelfTestRow(content, FolderSelfTestSelectRow);
     expect(FindFolderSelfTestRow(content, FolderSelfTestCreateRow) != nullptr &&
-               subfolderRow != nullptr && selectRow != nullptr && selectRow->HasSubMenu() &&
-               moveRow != nullptr && moveRow->HasSubMenu() &&
+               subfolderRow != nullptr &&
+               FindFolderSelfTestRow(content, FolderSelfTestDuplicateHierarchyRow) != nullptr &&
+               selectRow != nullptr && selectRow->HasSubMenu() && moveRow != nullptr &&
+               moveRow->HasSubMenu() &&
                FindFolderSelfTestRow(content, FolderSelfTestMakeCurrentRow) != nullptr &&
                FindFolderSelfTestRow(content, FolderSelfTestClearCurrentRow) != nullptr,
-           "the folder menu has Create Folder, Create Subfolder, Select, Move To and the current "
-           "folder entries");
+           "the folder menu has Create Folder, Create Subfolder, Duplicate Hierarchy, Select, Move "
+           "To and the current folder entries");
     if (menuOpened) {
         expect(context.capture.Execute(FolderSelfTestMenuCapture), "the folder menu is captured");
     }
@@ -242,6 +245,8 @@ bool OutlinerView::CheckFolders(ObjectHandle parent, ObjectHandle child,
     }
 
     expect(context.capture.Execute(FolderSelfTestTreeCapture), "the folder tree is captured");
+    expect(CheckFolderDuplicate(props, subfolder, parent, child, context),
+           "the Outliner duplicates folders with their contents");
 
     // 폴더를 끈다: 자기 안·Actor는 거부, World 줄은 맨 위로 옮긴다.
     const ui::PointerReply outerDrag = BeginRowDrag(propsKey, ui::PointerEvent{});

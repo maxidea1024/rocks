@@ -23,8 +23,8 @@ using nodegraph::GraphNode;
 using nodegraph::NodeNameCheck;
 using nodegraph::NodeNameIssue;
 
-constexpr StringView MachineField = "machine";
-constexpr StringView StateField = "state";
+constexpr StringView MachineField = AnimationNodeMachineField;
+constexpr StringView StateField = AnimationNodeStateField;
 
 constexpr bool CanRename(AnimationNodeKind kind) noexcept {
     return IsAnimationMachinePart(kind) || kind == AnimationNodeKind::StateMachine ||
@@ -51,33 +51,6 @@ public:
     Renamer(const GraphDocument& document, const AnimationGraphCatalog& catalog,
             Allocator& allocator, GraphCommandList& out) noexcept
         : document_(document), catalog_(catalog), allocator_(allocator), out_(out) {
-    }
-
-    // type인 node와 이름이 겹치면 안 되는 다른 노드 가운데 name인 것이 있는지다. onlyKind면 종류가
-    // 같은 것만 본다. 읽을 수 없는 노드는 건너뛴다. 컴파일이 진단한다.
-    Result<bool> HasOther(const Graph& graph, const GraphNode& node, const AnimationNodeType& type,
-                          StringView name, bool onlyKind) noexcept {
-        for (const Graph& each : document_.graphs) {
-            if (IsAnimationMachinePart(type.kind) && &each != &graph) {
-                continue;
-            }
-
-            for (const GraphNode& other : each.nodes) {
-                const AnimationNodeType* otherType = catalog_.Find(other.type);
-                if (otherType == nullptr || other.id == node.id ||
-                    !(onlyKind ? otherType->kind == type.kind
-                               : SharesAnimationName(otherType->kind, type.kind))) {
-                    continue;
-                }
-
-                auto matches = TextIs(other, *otherType, AnimationNodeNameField, name);
-                if (!matches || matches.Value()) {
-                    return matches;
-                }
-            }
-        }
-
-        return Result<bool>::Success(false);
     }
 
     // node의 field를 text로 바꾸는 명령을 더한다.
@@ -129,7 +102,9 @@ public:
     Result<void> RenameStateReaders(const Graph& machine, StringView old,
                                     StringView name) noexcept {
         String machineName(allocator_);
-        if (auto read = ReadMachineName(machine, machineName); !read) {
+        if (auto read =
+                ReadAnimationMachineName(document_, catalog_, machine, allocator_, machineName);
+            !read) {
             return read;
         }
 
@@ -195,35 +170,6 @@ private:
         return isInMachine ? nodegraph::FindOwnerGraph(document_, *context) : nullptr;
     }
 
-    // machine 그래프를 가진 노드의 이름이다. 값 노드가 이름으로 찾을 수 없으면 비운다: 이름이
-    // 없거나, 읽을 수 없거나, 다른 상태 기계와 겹친다.
-    Result<void> ReadMachineName(const Graph& machine, String& out) noexcept {
-        const Graph* parent = nodegraph::FindOwnerGraph(document_, machine);
-        for (usize index = 0; parent != nullptr && index < parent->nodes.Size(); ++index) {
-            const GraphNode& node = parent->nodes[index];
-            const AnimationNodeType* type = catalog_.Find(node.type);
-            if (!(node.id == machine.ownerNode) || type == nullptr ||
-                type->kind != AnimationNodeKind::StateMachine) {
-                continue;
-            }
-
-            auto read = ReadAnimationNodeName(node, *type, allocator_);
-            if (!read) {
-                return read.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(read.Error())
-                                                              : Result<void>::Success();
-            }
-
-            auto isShared = HasOther(*parent, node, *type, read.Value(), true);
-            if (!isShared) {
-                return Result<void>::Failure(isShared.Error());
-            }
-
-            return isShared.Value() ? Result<void>::Success() : out.TryAssign(read.Value());
-        }
-
-        return Result<void>::Success();
-    }
-
     const GraphDocument& document_;
     const AnimationGraphCatalog& catalog_;
     Allocator& allocator_;
@@ -269,7 +215,8 @@ Result<nodegraph::NodeNameCheck> AnimationGraphSchema::BuildNodeRename(
     }
 
     Renamer renamer(view.Document(), catalog_, allocator, out);
-    auto taken = renamer.HasOther(graph, node, *type, name, false);
+    auto taken = HasOtherAnimationNodeName(view.Document(), catalog_, graph, node, *type, name,
+                                           false, allocator);
     if (!taken) {
         return Checked::Failure(taken.Error());
     }
@@ -284,7 +231,8 @@ Result<nodegraph::NodeNameCheck> AnimationGraphSchema::BuildNodeRename(
     }
 
     // 같은 이름이 또 있으면 읽는 노드가 어느 것을 가리키는지 알 수 없다.
-    auto isShared = renamer.HasOther(graph, node, *type, old.Value(), true);
+    auto isShared = HasOtherAnimationNodeName(view.Document(), catalog_, graph, node, *type,
+                                              old.Value(), true, allocator);
     if (!isShared) {
         return Checked::Failure(isShared.Error());
     }

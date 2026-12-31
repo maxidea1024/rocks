@@ -59,7 +59,7 @@ Result<void> GraphCanvas::OpenMenu(Vec2 graphPoint, Span<const GraphPinRef> from
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (model_->IsReadOnly()) {
+    if (IsReadOnly()) {
         Log::Info(LogGraphView, "A graph canvas node menu was not opened; the graph is read-only");
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
@@ -219,7 +219,7 @@ GraphActionMenu* GraphCanvas::OpenedActionMenu() const noexcept {
 }
 
 bool GraphCanvas::ActionMenuAvailable() const noexcept {
-    return actionAnchor_.Get() != nullptr && model_.Get() != nullptr && !model_->IsReadOnly();
+    return actionAnchor_.Get() != nullptr && !IsReadOnly();
 }
 
 bool GraphCanvas::CanPlaceNode() const noexcept {
@@ -253,7 +253,7 @@ void GraphCanvas::ChooseAction(const nodegraph::GraphActionEntry& entry) noexcep
     const nodegraph::GraphActionEntry chosen = entry;
     CloseActionMenu();
     if (host.chosen.IsBound()) {
-        if (model_.Get() == nullptr || model_->IsReadOnly()) {
+        if (IsReadOnly()) {
             Log::Info(LogGraphView, "A graph canvas node menu entry was not run; the graph is "
                                     "closed or read-only");
             return;
@@ -269,7 +269,7 @@ void GraphCanvas::ChooseAction(const nodegraph::GraphActionEntry& entry) noexcep
 bool GraphCanvas::PlaceAction(const nodegraph::GraphActionEntry& entry, Vec2 point,
                               Span<const GraphPinRef> fromPins, uint32 user) noexcept {
     const SharedPtr<GraphViewModel> model = model_;
-    if (model.Get() == nullptr || model->IsReadOnly()) {
+    if (IsReadOnly()) {
         Log::Info(LogGraphView,
                   "A graph canvas node entry was not run; the graph is closed or read-only");
         return false;

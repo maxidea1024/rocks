@@ -255,6 +255,7 @@ Result<void> TryoutPlayer::StartSession(const TryoutPlayerStart& start,
     args.game.localPlayerSubsystems = PlayerSubsystems;
     args.fixedFrameDeltaSeconds = start.fixedFrameDeltaSeconds;
     args.sessionId = start.sessionId;
+    sessionId_ = start.sessionId;
     args.mapName = start.mapName;
     // 이름 pool과 태그 사전은 편집 World와 같은 셸의 것이다(40.12절 SN1a·SN1b).
     args.names = &services_.names;

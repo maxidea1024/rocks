@@ -5,6 +5,7 @@
 #include "AnimationGraphMembersView.h"
 
 #include "../../EditorAnimationLog.h"
+#include "../Live/AnimationGraphLive.h"
 #include "AnimationGraphMemberRow.h"
 #include "AnimationGraphMembersRowMetrics.h"
 #include "AnimationGraphMembersSectionRow.h"
@@ -13,7 +14,9 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <GraphView/GraphActiveCanvas.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphNodeActivity.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/InlineEditableText.h>
@@ -64,9 +67,10 @@ Result<void> AnimationGraphMembersView::Start(AnimationGraphMembersArgs&& args) 
     }
 
     if (!shaper_ || args.packages == nullptr || args.nodes == nullptr || args.edits == nullptr ||
-        args.graphs == nullptr || args.signatures == nullptr || !args.model || !args.canvas ||
-        args.navigator == nullptr || args.asset.IsNull() || args.object.IsNull() ||
-        args.generic == nullptr || args.bindings == nullptr) {
+        args.graphs == nullptr || args.signatures == nullptr || !args.model || !args.active ||
+        !args.active->canvas.Lock() || !args.reveal.IsBound() || !args.openGraph.IsBound() ||
+        args.asset.IsNull() || args.object.IsNull() || args.generic == nullptr ||
+        args.bindings == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -239,6 +243,7 @@ void AnimationGraphMembersView::Update() noexcept {
         tree_->Refresh();
     }
 
+    ShowRunning();
     AskPending();
     OpenPendingName();
 }
@@ -247,6 +252,10 @@ bool AnimationGraphMembersView::NeedsUpdate() const noexcept {
     // 끌기와 이름 고치기는 그 끝이 프레임을 부른다.
     return started_ && ((IsStale() && !MustWait()) || renameKey_ != NoAnimationGraphMemberKey ||
                         request_.waits || CanEdit() != shownEditable_);
+}
+
+SharedPtr<GraphCanvas> AnimationGraphMembersView::Canvas() const noexcept {
+    return args_.active ? args_.active->canvas.Lock() : SharedPtr<GraphCanvas>();
 }
 
 bool AnimationGraphMembersView::CanEdit() const noexcept {
@@ -262,7 +271,8 @@ const AnimationGraphCatalog& AnimationGraphMembersView::Catalog() const noexcept
 }
 
 ui::Platform AnimationGraphMembersView::ClipboardPlatform() const noexcept {
-    ui::Platform used = args_.canvas ? args_.canvas->Clipboard().platform : ui::Platform{};
+    const SharedPtr<GraphCanvas> canvas = Canvas();
+    ui::Platform used = canvas ? canvas->Clipboard().platform : ui::Platform{};
     if (used.readClipboardText == nullptr) {
         used.readClipboardText = &platform::ReadClipboardText;
     }
@@ -341,7 +351,7 @@ void AnimationGraphMembersView::Rebuild() noexcept {
             auto rebuilt = model_.Rebuild({.view = members.view,
                                            .layout = members.layout,
                                            .context = members.context,
-                                           .presenter = args_.canvas->PinPresenter().Get(),
+                                           .presenter = Canvas()->PinPresenter().Get(),
                                            .assetName = assetName_.View()});
             changed = rebuilt && rebuilt.Value();
             return rebuilt ? Result<void>::Success() : Result<void>::Failure(rebuilt.Error());
@@ -429,12 +439,12 @@ void AnimationGraphMembersView::OnTreeSelectionChanged(ui::SelectionCause cause)
     }
 
     syncing_ = true;
-    args_.canvas->ClearSelection();
+    Canvas()->ClearSelection();
     syncing_ = false;
 }
 
 void AnimationGraphMembersView::OnGraphSelectionChanged() noexcept {
-    if (!syncing_ && started_ && !args_.canvas->Selection().IsEmpty()) {
+    if (!syncing_ && started_ && !Canvas()->Selection().IsEmpty()) {
         SelectSilently(NoAnimationGraphMemberKey);
     }
 }
@@ -459,7 +469,7 @@ void AnimationGraphMembersView::SelectMember(uint64 key) noexcept {
 
     SelectSilently(key);
     syncing_ = true;
-    args_.canvas->ClearSelection();
+    Canvas()->ClearSelection();
     syncing_ = false;
 }
 
@@ -501,6 +511,33 @@ AnimationGraphMemberRow* AnimationGraphMembersView::RowFor(uint64 key) const noe
     }
 
     return nullptr;
+}
+
+bool AnimationGraphMembersView::IsRunning(uint64 key) const noexcept {
+    const AnimationGraphMember* const member = model_.Find(key);
+    if (args_.live == nullptr || member == nullptr ||
+        member->kind != AnimationGraphMemberKind::Graph) {
+        return false;
+    }
+
+    const Guid owner = member->place.node;
+    return owner == Guid{}
+               ? args_.live->IsShowing()
+               : args_.live->Values().Activity(owner).kind == GraphNodeActivityKind::Running;
+}
+
+void AnimationGraphMembersView::ShowRunning() noexcept {
+    if (args_.live == nullptr || shownLive_ == args_.live->FrameRevision()) {
+        return;
+    }
+
+    // 줄은 다시 묶일 때 스스로 묻는다.
+    shownLive_ = args_.live->FrameRevision();
+    for (usize at = 0; at < tree_->ChildCount(); ++at) {
+        if (auto* row = ui::ElementCast<AnimationGraphMemberRow>(tree_->ChildAt(at))) {
+            row->SetRunning(IsRunning(row->Key()));
+        }
+    }
 }
 
 uint64 AnimationGraphMembersView::RowKeyAt(Vec2 window) const noexcept {

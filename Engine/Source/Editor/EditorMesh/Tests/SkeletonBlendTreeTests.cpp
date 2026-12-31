@@ -4,10 +4,10 @@
 
 #include "../Private/Skeleton/SkeletonBlendCell.h"
 #include "../Private/Skeleton/SkeletonBlendHeader.h"
-#include "../Private/Skeleton/SkeletonBlendProfiles.h"
 #include "SkeletonTreeEditTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <SkeletonView/SkeletonBlendProfiles.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Menus/MenuBuilder.h>

@@ -1,8 +1,11 @@
 #pragma once
 
+#include <AnimationGraph/AnimationLayerResult.h>
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Error.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
@@ -10,6 +13,7 @@
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <Object/AssetId.h>
 #include <WorldIntegration/Components/AnimationGraphShared.h>
+#include <WorldIntegration/Components/AnimationLayerPlacement.h>
 
 namespace rocks {
 
@@ -20,6 +24,17 @@ class NamePool;
 struct SkeletalMeshLayerChange {
     Name path;
     AssetId graph;
+};
+
+// 고른 레이어를 넣지 못한 까닭이다. 편집기가 보인다.
+struct SkeletalMeshLayerFailure {
+    Name path;
+    // 넣지 못한 그래프다.
+    AssetId graph;
+    // Rejected나 LoadFailed다.
+    AnimationLayerPlacement placement = AnimationLayerPlacement::Rejected;
+    AnimationLayerResult result{};
+    ErrorCode error = ErrorCode::None;
 };
 
 // 게임이 고른 레이어 하나다.
@@ -88,7 +103,8 @@ public:
     // 자리의 사용 여부를 bit 하나로 적는다.
     using SlotMask = uint64;
 
-    explicit SkeletalMeshAnimationLayers(Allocator& allocator) noexcept : layers_(allocator) {
+    explicit SkeletalMeshAnimationLayers(Allocator& allocator) noexcept
+        : layers_(allocator), failures_(allocator) {
     }
 
     // changes를 한 묶음으로 고른다. 이미 쓰고 있는 그래프면 기다리던 다른 것만 취소한다. 오류:
@@ -127,6 +143,16 @@ public:
         return layers_.View();
     }
 
+    // --- 넣지 못한 것(편집기의 빌드에서만 적는다) ---
+
+    // 경로마다 마지막 것 하나다. 같은 경로를 다시 고르거나 Clear하면 지운다. 버린 레이어의 것도
+    // 남는다.
+    void NoteFailure(const SkeletalMeshLayerFailure& failure) noexcept;
+    // path에 graph를 넣었다. 다른 그래프를 넣지 못한 까닭은 남는다.
+    void ForgetFailure(Name path, AssetId graph) noexcept;
+    // 없으면 nullptr이다. 다음 변경까지 유효하다.
+    const SkeletalMeshLayerFailure* FindFailure(Name path) const noexcept;
+
     // 앞의 호출 뒤로 쓰지 않게 된 로드 자리다. 새로 쓰기 시작했어도 들어 있으므로, 놓은 다음에
     // 부탁한다.
     SlotMask TakeReleasedSlots() noexcept {
@@ -142,6 +168,8 @@ private:
     static_assert(ComponentAnimationLayerAssetSlotCount == sizeof(SlotMask) * 8);
 
     Array<SkeletalMeshAnimationLayer> layers_;
+    // Choose가 자리를 잡아 두어 NoteFailure는 실패하지 않는다.
+    Array<SkeletalMeshLayerFailure> failures_;
     SlotMask used_ = 0;
     SlotMask released_ = 0;
     uint32 lastGroup_ = 0;

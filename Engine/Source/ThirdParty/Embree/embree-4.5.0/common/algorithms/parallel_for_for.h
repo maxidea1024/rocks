@@ -8,7 +8,7 @@
 namespace embree
 {
   template<typename ArrayArray, typename Func>
-    __forceinline void sequential_for_for( ArrayArray& array2, const size_t minStepSize, const Func& func ) 
+    __forceinline void sequential_for_for( ArrayArray& array2, const size_t minStepSize [[maybe_unused]], const Func& func ) 
   {
     size_t k=0;
     for (size_t i=0; i!=array2.size(); ++i) {

@@ -24,6 +24,8 @@ namespace rocks {
 
 // 레벨 자체 태그의 예약 접두사다(Level.Objects 등 — 노드 태그 키에 쓸 수 없다).
 inline constexpr StringView LevelReservedTagPrefix = "Level.";
+// prefab 자체 태그의 예약 접두사다(Prefab.BodyType 등). 쿠킹 키가 읽는다.
+inline constexpr StringView PrefabReservedTagPrefix = "Prefab.";
 
 // 노드 태그 수집 hook이다(LevelNodeTagsExtension의 확장 값).
 struct LevelNodeTagsHook {
@@ -64,9 +66,9 @@ RegisterLevelNodeTags(AssetTypeHookTable& table, TypeId nodeType,
 //   auto done = CollectLevelNodeTags(allocator, *set.Hooks(), world.Objects(), world.Access(),
 //                                    encoded.nodes.View(), tags);
 //
-// 오류: 키가 LevelReservedTagPrefix·AssetBundleTagPrefix로 시작하거나 LevelLightingDataTagKey임
-// InvalidArgument(레벨·패키지 저장이 내는 태그와 섞인다), hook·타입 조회 오류(모두 Error 로그),
-// 할당 실패.
+// 오류: 키가 LevelReservedTagPrefix·PrefabReservedTagPrefix·AssetBundleTagPrefix로 시작하거나
+// LevelLightingDataTagKey임 InvalidArgument(레벨·패키지 저장이 내는 태그와 섞인다), hook·타입 조회
+// 오류(모두 Error 로그), 할당 실패.
 ROCKS_LEVELASSETSEDITOR_API Result<void>
 CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable& table,
                      ObjectRegistry& registry, const ObjectAccessContext& access,

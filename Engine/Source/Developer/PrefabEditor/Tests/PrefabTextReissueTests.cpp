@@ -1,8 +1,12 @@
+#include "../../LevelAssetsEditor/Tests/LevelRecordTagsTestHook.h"
+
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <Localization/Text.h>
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Prefab/PrefabBody.h>
+#include <WorldTestFixtures/CommandContainerFixture.generated.h>
 #include <WorldTestFixtures/DuplicateTextFixture.generated.h>
 #include "PrefabSessionOneLevelTestScene.h"
 
@@ -25,6 +29,8 @@ constexpr const char* ReissueLeafPath = "/Game/Prefabs/ReissueLeaf";
 constexpr Guid ReissueNestedSlot{0x52495353ull, 1};
 // 본문과 중첩 구성이 함께 있는 시험의 Leaf 배치다.
 constexpr Guid ReissueSharedSlot{0x52495353ull, 2};
+// 본문 Actor에 더한 컴포넌트의 NodeGuid다.
+constexpr Guid ReissueEntriesNode{0x52495353ull, 3};
 // hook 문맥에 넘길 남의 id다(대표 id와 다름).
 constexpr uint64 ReissueStrangerId = 5863;
 constexpr TextId ReissueTitleId{0x7e5b, 1};
@@ -269,14 +275,25 @@ bool ReissueContains(Span<const Guid> values, Guid value) noexcept {
 // 그대로이고, 클래스 기본값 문구는 그 id를 골라도 그대로다(본문에 쓰지 않는 기본값 — 클래스 소유).
 // Entity는 그대로다. 준 contentRevision은 새 본문의 해시와 같고 쓰기 전 메모리 칸은 그대로다.
 // 본문에 없는 id만 고르면 아무것도 주지 않는다. hook 문맥 id가 대표 id와 다르면 InvalidArgument,
-// 저장한 contentRevision이 본문과 어긋나면(낡음) Unsupported이고 아무것도 주지 않는다.
+// 저장한 contentRevision이 본문과 어긋나면(낡음) Unsupported이고 아무것도 주지 않는다. 저장한 값의
+// 색인 태그(Docs/Design/Prefab 16.44절)는 그대로다.
 TEST(PrefabAsset_ReissueChosenBodyTextIds) {
     SaveScene save("prefab-text-reissue-body");
     REQUIRE(save.ready);
+    auto numbers = record_tags_test::RegisterNumberTags<world_fixture::CommandContainerEntry>(
+        save.scene.hooks);
+    REQUIRE(numbers);
     World& world = *save.side.world;
     const ObjectHandle first = save.Spawn<DuplicateTextActor>();
     const ObjectHandle second = save.Spawn<DuplicateTextActor>();
     REQUIRE(!first.IsNull() && !second.IsNull());
+    auto entries = world.AddComponent<world_fixture::CommandContainerProbeComponent>(first);
+    REQUIRE(
+        (entries &&
+         world.With<world_fixture::CommandContainerProbeComponent>(
+             entries.Value(), [](world_fixture::CommandContainerProbeComponent& value) noexcept {
+                 return value.entries.TryPushBack(world_fixture::CommandContainerEntry{});
+             })));
     REQUIRE(world.With<DuplicateTextActor>(first, [&](DuplicateTextActor& actor) noexcept {
         actor.title = ReissueText(ReissueTitleId, "Title");
         return actor.lines.TryPushBack(ReissueText(ReissueLineId, "Line")).IsOk();
@@ -288,7 +305,11 @@ TEST(PrefabAsset_ReissueChosenBodyTextIds) {
     const Guid firstEntity = EntityOf(world, first);
     const Guid secondEntity = EntityOf(world, second);
     const ObjectHandle roots[] = {first, second};
-    REQUIRE(save.Save(save.Input({}, roots)));
+    PrefabSaveInput input = save.Input({}, roots);
+    input.guids.nodeGuid = [](ObjectHandle, void*) noexcept {
+        return Result<Guid>::Success(ReissueEntriesNode);
+    };
+    REQUIRE(save.Save(input));
     REQUIRE(world.DestroyActor(first) && world.DestroyActor(second));
     REQUIRE(world.Settle());
     const PrefabAsset* asset = save.Asset(OuterId);
@@ -332,6 +353,7 @@ TEST(PrefabAsset_ReissueChosenBodyTextIds) {
     CHECK(written->contentRevision ==
           ComputePrefabContentRevision(capture.bytes.View(), written->nodeInfo.View()));
     CHECK(!(written->contentRevision == revision));
+    CHECK(written->recordTags.Size() == 1 && written->recordTags[0].value.View() == "1");
     capture.fields->Restore(registry, access, representative);
     CHECK(save.Asset(OuterId)->contentRevision == revision);
 

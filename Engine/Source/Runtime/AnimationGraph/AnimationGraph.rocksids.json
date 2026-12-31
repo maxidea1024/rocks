@@ -325,8 +325,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationGraph::previewLayer",
+      "id": "c6c9c0b0c22b43939ac63bbf0b98a338",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationGraph::previewMesh",
       "id": "a279f62ae937478aa7f93a1363ad47d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationGraph::previewOuterGraph",
+      "id": "f771e64b66a44d5da25e38786ebf5e03",
       "aliases": [],
       "retired": false
     },

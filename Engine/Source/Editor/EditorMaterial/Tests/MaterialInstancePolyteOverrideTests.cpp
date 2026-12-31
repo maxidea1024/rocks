@@ -61,9 +61,34 @@ TEST(MaterialInstancePolyteOverride_Edits) {
     REQUIRE(bench.Redo());
     CHECK(StoresPolyte(bench, true, chosen));
 
-    // 다른 종류의 에셋은 쓰지 않는다.
+    // 다른 종류의 에셋은 쓰지 않고 칸도 앞 값으로 돌아간다.
     (void)bench.SetSetting(PolyteMaterialAsset, bench.Asset(NewTextureId));
     CHECK(StoresPolyte(bench, true, chosen));
+    CHECK(ShowsPolyte(bench, true, chosen));
+    // 인스턴스도 머티리얼이다.
+    REQUIRE(bench.SetSetting(PolyteMaterialAsset, bench.Asset(ParentInstanceId)));
+    CHECK(StoresPolyte(bench, true, FixedId(ParentInstanceId)));
+}
+
+// 물려받은 대체 머티리얼이 지워졌어도 켜고 없음으로 끊을 수 있다. 다른 속성도 고칠 수 있다.
+TEST(MaterialInstancePolyteOverride_CutsMissingAsset) {
+    constexpr uint64 DeletedMaterialId = 0x504F4C5944454Cull;
+    MaterialInstanceBench bench;
+    REQUIRE(bench.ok);
+    const AssetId deleted = FixedId(DeletedMaterialId);
+    REQUIRE(bench.WithMaterial(BaseMaterialId, [&](Material& material) noexcept {
+        return material.virtualizedGeometryOverride.TryAssign(deleted, StringView()).IsOk();
+    }));
+    REQUIRE(bench.Start());
+    CHECK(ShowsPolyte(bench, false, deleted));
+    REQUIRE(bench.SetSetting(PolyteToggle, bench.Bool(true)));
+    CHECK(StoresPolyte(bench, true, deleted));
+    REQUIRE(bench.SetSetting("overridePhysicalMaterial", bench.Bool(true)));
+    CHECK(StoresPolyte(bench, true, deleted));
+    FieldValue none = bench.Asset(DeletedMaterialId);
+    none.guid = Guid{};
+    REQUIRE(bench.SetSetting(PolyteMaterialAsset, none));
+    CHECK(StoresPolyte(bench, true, AssetId{}));
 }
 
 // 없음으로 덮은 인스턴스는 물려받은 값을 보이지 않는다.

@@ -2,6 +2,7 @@
 
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/InstanceLodSelection.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
 #include <Shared/PolyteCullLayout.h>
@@ -16,21 +17,29 @@ ShadowCasterLists::ShadowCasterLists(Allocator& allocator, const RenderScene& sc
       staticPolyte_(allocator), movingPolyte_(allocator), bins_(allocator) {
 }
 
-Result<void> ShadowCasterLists::Begin(bool split, bool usePolyte) noexcept {
+Result<void> ShadowCasterLists::Begin(bool split, bool usePolyte,
+                                      const InstanceLodSelection* lods) noexcept {
     staticMeshes_.Clear();
     movingMeshes_.Clear();
     staticPolyte_.Clear();
     movingPolyte_.Clear();
     split_ = split;
     usePolyte_ = usePolyte && source_->IsActive();
+    lods_ = lods;
     return usePolyte_ ? bins_.Reset(source_->Bins()) : Result<void>::Success();
 }
 
 Result<void> ShadowCasterLists::Add(uint32 row, Array<ShadowStaticCaster>& signatures) noexcept {
-    // GPU 행을 기다리는 물체는 다음 프레임에 나타난다. 캐시에 담으면 빠진 채로 남는다.
-    const bool moving =
-        split_ && (ShadowCasterOftenMoving(*scene_, row) || !source_->HasAllGpuRows(row));
     const bool polyte = usePolyte_ && source_->Draws(row);
+    // Polyte는 cluster마다 고르므로 묶음의 LOD를 읽지 않는다.
+    const InstanceGroupLods* const lods =
+        lods_ != nullptr && !polyte && scene_->InstanceGroup(row) != nullptr ? lods_->Find(row)
+                                                                             : nullptr;
+    // GPU 행을 기다리는 물체는 다음 프레임에 나타난다. 캐시에 담으면 빠진 채로 남는다. LOD가 바뀌고
+    // 있는 묶음을 담으면 카메라가 걷는 동안 캐시 전체를 매 프레임 다시 그린다.
+    const bool moving =
+        split_ && (ShadowCasterOftenMoving(*scene_, row) || !source_->HasAllGpuRows(row) ||
+                   (lods != nullptr && !lods_->IsSettled(*lods)));
     if (polyte) {
         bins_.Add(source_->BinsOf(row));
     }
@@ -45,9 +54,9 @@ Result<void> ShadowCasterLists::Add(uint32 row, Array<ShadowStaticCaster>& signa
         return Result<void>::Success();
     }
 
-    return signatures.TryPushBack(ShadowStaticCaster{row, scene_->ShapeFrame(row),
-                                                     scene_->MaterialRevision(row),
-                                                     polyte ? source_->PageRevisionOf(row) : 0});
+    return signatures.TryPushBack(ShadowStaticCaster{
+        row, scene_->ShapeFrame(row), scene_->MaterialRevision(row),
+        polyte ? source_->PageRevisionOf(row) : 0, lods != nullptr ? lods->hash : 0});
 }
 
 Result<void> ShadowCasterLists::AppendInstances(const DrawRows& rows,

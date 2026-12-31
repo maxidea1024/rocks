@@ -14,6 +14,8 @@
 #include "../Tools/TerrainToolTable.h"
 #include "EditLayers/TerrainEditLayerCategory.h"
 #include "EditLayers/TerrainEditLayerSection.h"
+#include "ScriptBrush/TerrainScriptBrushCategory.h"
+#include "ScriptBrush/TerrainScriptBrushSection.h"
 #include "Layers/TerrainLayerFileRows.h"
 #include "Layers/TerrainLayerSection.h"
 #include "Layers/TerrainNewLayerRows.h"
@@ -39,12 +41,16 @@ namespace {
 
 constexpr StringView PanelNewCategory("New Terrain");
 constexpr StringView PanelBrushCategory("Brush Settings");
+constexpr StringView PanelScriptBrushToolCategory("Script Brush");
+constexpr TextLiteral PanelScriptBrushToolCategoryText =
+    Loc("TerrainEditor.Panel.Category.ScriptBrush", "Script Brush");
 constexpr TextLiteral PanelNewCategoryText = Loc("TerrainEditor.Panel.Category.New", "New Terrain");
 constexpr TextLiteral PanelBrushCategoryText =
     Loc("TerrainEditor.Panel.Category.Brush", "Brush Settings");
 
 // 도구 설정의 모든 필드다. 보통 줄은 숨기고 배치가 차례를 정한다.
 constexpr StringView PanelFields[] = {"quadsPerSection",
+                                      "scriptBrush",
                                       "sectionsPerComponent",
                                       "newRegionGridSize",
                                       "componentCount",
@@ -155,12 +161,17 @@ TerrainPanelLayout::~TerrainPanelLayout() = default;
 Result<void> TerrainPanelLayout::Attach(TerrainEditMode& mode) noexcept {
     auto layers = SharedPtr<TerrainLayerSection>::TryMake(allocator_, allocator_);
     auto editLayers = SharedPtr<TerrainEditLayerSection>::TryMake(allocator_, allocator_);
+    auto brushes = SharedPtr<TerrainScriptBrushSection>::TryMake(allocator_, allocator_);
     auto files = SharedPtr<TerrainLayerFileRows>::TryMake(allocator_, allocator_);
     auto newRows = SharedPtr<TerrainNewLayerRows>::TryMake(allocator_, allocator_);
     auto made = layers ? layers.Value()->Attach(mode) : Result<void>::Failure(layers.Error());
     if (made) {
         made = editLayers ? editLayers.Value()->Attach(mode)
                           : Result<void>::Failure(editLayers.Error());
+    }
+
+    if (made) {
+        made = brushes ? brushes.Value()->Attach(mode) : Result<void>::Failure(brushes.Error());
     }
 
     if (made && (!files || !newRows)) {
@@ -180,6 +191,7 @@ Result<void> TerrainPanelLayout::Attach(TerrainEditMode& mode) noexcept {
         newRows_ = Move(newRows.Value());
         layers_ = Move(layers.Value());
         editLayers_ = Move(editLayers.Value());
+        scriptBrushes_ = Move(brushes.Value());
         mode_ = &mode;
     }
 
@@ -203,6 +215,11 @@ void TerrainPanelLayout::Detach() noexcept {
     if (newRows_) {
         newRows_->Detach();
         newRows_.Reset();
+    }
+
+    if (scriptBrushes_) {
+        scriptBrushes_->Detach();
+        scriptBrushes_.Reset();
     }
 
     if (editLayers_) {
@@ -253,10 +270,11 @@ Result<void> TerrainPanelLayout::Customize(editor::InspectorLayoutBuilder& layou
         return AddSculptRows(layout);
     }
 
-    auto added = shape_.tool == TerrainToolKind::ImportExport ? AddTransferRows(layout)
-                 : shape_.tool == TerrainToolKind::Resize     ? AddResizeRows(layout)
-                 : shape_.tool == TerrainToolKind::Splines    ? AddSplineRows(layout)
-                                                              : AddBrushRows(layout);
+    auto added = shape_.tool == TerrainToolKind::ImportExport  ? AddTransferRows(layout)
+                 : shape_.tool == TerrainToolKind::Resize      ? AddResizeRows(layout)
+                 : shape_.tool == TerrainToolKind::Splines     ? AddSplineRows(layout)
+                 : shape_.tool == TerrainToolKind::ScriptBrush ? AddScriptBrushRows(layout)
+                                                               : AddBrushRows(layout);
     return added ? AddEditLayerRows(layout) : Move(added);
 }
 
@@ -268,7 +286,37 @@ Result<void> TerrainPanelLayout::AddEditLayerRows(editor::InspectorLayoutBuilder
     auto added =
         layout.EditCategory(PanelEditLayerCategory, editor::InspectorCategoryPriority::Default,
                             Text(PanelEditLayerCategoryText));
-    return added ? editLayers_->AddRows(layout, PanelEditLayerCategory) : Move(added);
+    if (added) {
+        added = editLayers_->AddRows(layout, PanelEditLayerCategory);
+    }
+
+    if (added) {
+        added = layout.EditCategory(PanelScriptBrushCategory,
+                                    editor::InspectorCategoryPriority::Default,
+                                    Text(PanelScriptBrushCategoryText));
+    }
+
+    return added ? scriptBrushes_->AddRows(layout, PanelScriptBrushCategory) : Move(added);
+}
+
+Result<void>
+TerrainPanelLayout::AddScriptBrushRows(editor::InspectorLayoutBuilder& layout) noexcept {
+    auto added = layout.EditCategory(PanelScriptBrushToolCategory,
+                                     editor::InspectorCategoryPriority::Default,
+                                     Text(PanelScriptBrushToolCategoryText));
+    if (!added) {
+        return added;
+    }
+
+    editor::InspectorCustomRow row;
+    row.tag = "scriptBrush";
+    row.field = "scriptBrush";
+    row.enabled = Delegate<bool()>::CreateLambda(
+        [weak = WeakPtr<TerrainPanelLayout>(WeakFromThis())]() noexcept {
+            const SharedPtr<TerrainPanelLayout> self = weak.Lock();
+            return self && self->mode_ != nullptr && !self->shape_.blocksScriptBrush;
+        });
+    return layout.AddCustomRow(PanelScriptBrushToolCategory, Move(row));
 }
 
 Result<void> TerrainPanelLayout::HideFields(editor::InspectorLayoutBuilder& layout) noexcept {
@@ -533,6 +581,8 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     Shape shape{.tool = mode_->Tool(), .showsEditLayers = mode_->ShowsEditLayers()};
     const bool isTransfer = shape.tool == TerrainToolKind::ImportExport;
     if (shape.tool != TerrainToolKind::New && !isTransfer) {
+        const TerrainEditBlock block =
+            shape.tool == TerrainToolKind::ScriptBrush ? mode_->Block() : TerrainEditBlock::None;
         shape.showsMask = IsTerrainMaskTool(shape.tool) ||
                           (ShowsTerrainRegionMask(shape.tool) && mode_->HasSelectedRegion());
         shape.hasHoleless =
@@ -542,6 +592,10 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
             shape.tool == TerrainToolKind::Visibility || TerrainPaintToolOf(shape.tool);
         bool limitsLayers = false;
         Read([&](const TerrainToolSettings& settings) noexcept {
+            // layer 때문에 놓을 수 없어도 고른 클래스는 비울 수 있어야 한다. 비우지 못하면 지형을
+            // 누를 때마다 까닭만 나온다.
+            shape.blocksScriptBrush = block != TerrainEditBlock::None &&
+                                      (settings.scriptBrush.IsNull() || !IsTerrainToolBlock(block));
             shape.isWorldPattern =
                 shape.brush == TerrainBrushKind::Pattern && settings.brushImage.usesWorldSpace;
             limitsLayers = isRestricted &&
@@ -645,6 +699,7 @@ void TerrainPanelLayout::Refresh() noexcept {
     SyncCells();
     layers_->Refresh();
     editLayers_->Refresh();
+    scriptBrushes_->Refresh();
     if (hasFileRows) {
         fileRows_->Refresh();
     } else if (isNew) {

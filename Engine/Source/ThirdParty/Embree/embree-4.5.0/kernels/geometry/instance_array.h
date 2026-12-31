@@ -42,7 +42,7 @@ namespace embree
       return primID_ != unsigned(-1);
     }
 
-    void fill(const PrimRef* prims, size_t& i, size_t end, Scene* scene)
+    void fill(const PrimRef* prims, size_t& i, size_t end [[maybe_unused]], Scene* scene [[maybe_unused]])
     {
       assert(end-i == 1);
       const PrimRef& prim = prims[i]; i++;
@@ -51,7 +51,7 @@ namespace embree
       new (this) InstanceArrayPrimitive(geomID, primID);
     }
 
-    __forceinline LBBox3fa fillMB(const PrimRef* prims, size_t& i, size_t end, Scene* scene, size_t itime)
+    __forceinline LBBox3fa fillMB(const PrimRef* prims, size_t& i, size_t end [[maybe_unused]], Scene* scene, size_t itime)
     {
       assert(end-i == 1);
       const PrimRef& prim = prims[i]; i++;
@@ -62,7 +62,7 @@ namespace embree
       return instanceArray->linearBounds(primID,itime);
     }
 
-    __forceinline LBBox3fa fillMB(const PrimRefMB* prims, size_t& i, size_t end, Scene* scene, const BBox1f time_range)
+    __forceinline LBBox3fa fillMB(const PrimRefMB* prims, size_t& i, size_t end [[maybe_unused]], Scene* scene, const BBox1f time_range)
     {
       assert(end-i == 1);
       const PrimRefMB& prim = prims[i]; i++;

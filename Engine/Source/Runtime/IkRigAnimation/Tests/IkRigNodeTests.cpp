@@ -167,8 +167,7 @@ TEST(IkRigNode_EveryPinCombination) {
         }
 
         inputs[count++] = scene.Vector("Elbow", Vec3(1.0f, 8.0f, 2.0f));
-        REQUIRE(scene.StartIk({hand, elbow},
-                              std::initializer_list<AnimationValueRef>(inputs, inputs + count)));
+        REQUIRE(scene.StartIkWith({hand, elbow}, Span<const AnimationValueRef>(inputs, count)));
         const Vec3 tip = scene.Solve();
         CHECK(Near(scene.At(Child), Vec3(1.0f, 8.0f, 2.0f)));
         const Vec3 clip = IkNodeScene::ClipTip();

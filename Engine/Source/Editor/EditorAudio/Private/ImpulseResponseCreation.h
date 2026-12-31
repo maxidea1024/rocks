@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
+#include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
@@ -53,6 +54,7 @@ public:
 
     // 메뉴를 더한다. 오류: 두 번째 AlreadyExists, 메뉴 등록부의 오류(남는 등록이 없다).
     Result<void> Register(const Shell& shell, ModuleLease lease) noexcept;
+    // 메뉴를 떼고 답을 기다리는 이름 짓기를 놓는다. 그 뒤에 이름을 확정하면 Cancelled다.
     void Release() noexcept;
 
     // 묶음 항목을 채운다. 오류: 문맥에 AssetContextMenuContext가 없으면 NotFound, 할당 실패.
@@ -75,6 +77,8 @@ private:
     const ShellExtensions* extensions_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
     MenuOwnerToken menu_;
+    // 답을 기다리는 이름 짓기다. 만드는 함수가 this를 잡으므로 등록을 풀 때 먼저 놓는다.
+    AssetBrowsingToken naming_;
 };
 
 } // namespace rocks::editor

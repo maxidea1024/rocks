@@ -22,9 +22,16 @@ constexpr StringView Folder = "/Game/Moves";
 
 struct CreateBench : BlendEditorBench {
     SkeletonAssetCreateServices Services() noexcept {
+        if (!pending) {
+            auto made = SharedPtr<AssetBrowsingToken>::TryMake(screen.allocator);
+            CHECK(made);
+            pending = made ? Move(made.Value()) : SharedPtr<AssetBrowsingToken>();
+        }
+
         return {.allocator = screen.allocator,
                 .extensions = extensions,
-                .notifications = notifications};
+                .notifications = notifications,
+                .pending = pending};
     }
 
     void Begin(uint32 axisCount) noexcept {
@@ -60,6 +67,9 @@ struct CreateBench : BlendEditorBench {
                    }) &&
                matches;
     }
+
+    // 등록이 쥐는 자리다. 놓으면 요청이 끝난다.
+    SharedPtr<AssetBrowsingToken> pending;
 };
 
 } // namespace

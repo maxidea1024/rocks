@@ -3,6 +3,8 @@
 #include <AnimationGraphTools/AnimationGraphSourceMap.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Algorithms.h>
+#include <Core/Move.h>
+#include <Core/Text/String.h>
 
 // 프로그램의 번호와 문서의 노드를 잇는 부분이다(Docs/Design/AnimationGraph 21.6절).
 namespace rocks {
@@ -19,12 +21,72 @@ AnimationSourceNode AnimationGraphCompilation::SourceOf(uint32 index) const noex
     return {isFlattened ? owners_[at].graph : scopes_[nodes_[index].scope].source->id, id};
 }
 
+Optional<uint32> AnimationGraphCompilation::BlendOf(uint32 index) const noexcept {
+    const uint32 asset = nodes_[index].asset;
+    if (asset == None || references_[asset].kind != AnimationReferenceKind::Blend) {
+        return Optional<uint32>();
+    }
+
+    // 에셋의 번호는 종류 안에서 센다.
+    uint32 blend = 0;
+    for (const AnimationReference& reference : references_.View().Slice(0, asset)) {
+        blend += reference.kind == AnimationReferenceKind::Blend ? 1 : 0;
+    }
+
+    return Optional<uint32>(blend);
+}
+
+Result<void> AnimationGraphCompilation::AddInputNames(uint32 index,
+                                                      AnimationGraphSourceMap& out) const noexcept {
+    const auto first = static_cast<uint32>(out.inputNames.Size());
+    if (auto added = out.firstInputNames.TryPushBack(uint32(first)); !added) {
+        return added;
+    }
+
+    uint32 count = 0;
+    for (const Input& input : InputsOf(index)) {
+        // 상태 기계가 상태의 자세를 가리키는 숨은 입력에는 핀이 없다.
+        count += input.pin != None && IsPoseInput(index, input) ? 1 : 0;
+    }
+
+    if (count < 2) {
+        return Result<void>::Success();
+    }
+
+    for (const Input& input : InputsOf(index)) {
+        if (input.pin == None || !IsPoseInput(index, input)) {
+            continue;
+        }
+
+        const AnimationNodePin& pin = PinsOf(index)[input.pin].type;
+        String name(out.inputNames.GetAllocator());
+        if (auto copied = name.TryAssign(pin.displayName.IsEmpty() ? pin.key : pin.displayName);
+            !copied) {
+            return copied;
+        }
+
+        if (auto added = out.inputNames.TryPushBack(Move(name)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // Run이 성공한 뒤에 부른다.
 Result<void> AnimationGraphCompilation::FillSourceMap(Span<const uint8> program,
                                                       AnimationGraphSourceMap& out) const noexcept {
     out.Clear();
     for (const uint32 index : poseOrder_) {
         if (auto added = out.poses.TryPushBack(SourceOf(index)); !added) {
+            return added;
+        }
+
+        if (auto added = out.blends.TryPushBack(BlendOf(index)); !added) {
+            return added;
+        }
+
+        if (auto added = AddInputNames(index, out); !added) {
             return added;
         }
     }
@@ -92,8 +154,8 @@ AnimationGraphCompilation::AddValueSources(uint32 index,
                 ? AnimationValueRef::Make(AnimationValueTable::Parameter, node.parameter)
                 : AnimationValueRef::Make(AnimationValueTable::Result, node.firstResult + output);
         ++output;
-        if (auto added =
-                out.values.TryPushBack(AnimationSourceValue{SourceOf(index), pin.name, value});
+        if (auto added = out.values.TryPushBack(AnimationSourceValue{
+                SourceOf(index), pin.name, value, ToAnimationValueType(pin.type.type)});
             !added) {
             return added;
         }

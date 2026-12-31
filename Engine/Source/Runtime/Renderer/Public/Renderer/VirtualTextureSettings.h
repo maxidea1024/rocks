@@ -13,6 +13,8 @@ struct VirtualTextureBudget {
     uint32 continuousUpdates = 1;
     uint32 pageFreeThreshold = 15;
     uint32 dirtyKeepFrames = 8;
+    // 페이지 테이블의 자리를 늘리는 칸이다. 타일이 2^11개 이상인 adaptive에서만 쓴다.
+    uint32 cellChanges = 4;
 };
 
 // 페이지와 풀의 설정이다. 내용을 누가 그리는지와 상관없다(Docs/Design/VirtualTexture 3.7절).

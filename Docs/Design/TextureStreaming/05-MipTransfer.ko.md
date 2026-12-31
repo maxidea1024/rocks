@@ -292,7 +292,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 - 120프레임이 지나면 텍스처가 올라오지 않아도 바꾼다. 프레임 수는 그리고 있는 옛 모습에 센다. 렌더 상태를 매 프레임 다시 만드는 물체도 옛 모습은 그대로라 이 상한에 걸린다. LOD를 되돌려 옛 모습으로 돌아가면 0부터 다시 센다.
 
 **크기를 재지 않는 쓰임.** 데칼, 후처리, 광원 함수, Plume, UI 머티리얼이 그렇다. 이런 사용자가 있는 머티리얼의 텍스처를 메시의 기록만으로 정하면, 멀리 있는 메시와 가까운 데칼이 함께 쓰는 텍스처가 흐려진다.
-- 머티리얼의 사용자도 종류(`MaterialUserKind`: 잰다, 재지 않는다)를 갖는다. 캐시(`MaterialRenderCache`, `RuntimeMaterialRenderCache`, `RenderSceneResources`)의 `Acquire`와 `Release`, `RenderSceneConnection`의 `UseMaterial`과 `UnuseMaterial`이 받는다. 기본은 "재지 않는다"다. 재는 쪽은 메시 프리미티브(LOD 미리 읽기, 스킨 Polyte 포함), 지형 component(5.10.6절), 엔진 기본 머티리얼이다.
+- 머티리얼의 사용자도 종류(`MaterialUserKind`: 잰다, 재지 않는다)를 갖는다. 캐시(`MaterialRenderCache`, `RuntimeMaterialRenderCache`, `RenderSceneResources`)의 `Acquire`와 `Release`, `RenderSceneConnection`의 `UseMaterial`과 `UnuseMaterial`이 받는다. 기본은 "재지 않는다"다. 재는 쪽은 메시 프리미티브(LOD 미리 읽기, 스킨 Polyte, 인스턴스 LOD 목록 포함), 지형 component(5.10.6절), 엔진 기본 머티리얼이다.
 - 연결은 머티리얼을 늘 "잰다"로 한 번 잡는다. 재지 않는 사용자가 하나라도 있는 동안에만 "재지 않는다"로 하나 더 잡는다. 두 번째 것은 상주 목표만 바꾸므로 렌더러의 제거를 기다리지 않고 바로 놓는다. 그래서 놓기를 기다리는 목록은 종류를 몰라도 된다.
 - 런타임 머티리얼도 부모를 같은 방식으로 잡는다. 부모를 기본값으로 잡으면 런타임 머티리얼 하나가 부모의 텍스처를 모두 전체 상주로 만든다. 자기가 바꾼 텍스처는 스스로 센다.
 - 장면을 거치지 않고 캐시를 바로 쓰는 쪽(머티리얼 미리보기, UI)도 이 기본값으로 안전하다.

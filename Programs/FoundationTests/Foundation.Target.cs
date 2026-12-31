@@ -67,6 +67,9 @@ public sealed class EditorTestsTarget : TargetRules
     // section 16.2); RocksStrata itself is Modular and cannot check public headers.
     public override IReadOnlyList<string> Modules => ["EditorTests", "EditorShellApi", "EditorFramework"];
 
+    // Editor plugins whose module tests EditorTests runs (FoundationTests.Build.cs EditorPluginTestModules).
+    public override IReadOnlyList<PluginReference> Plugins => [new("EditorAgent", true)];
+
     public override bool CheckPublicHeaders => true;
 
     public override string TestExecutable => "EditorTests";

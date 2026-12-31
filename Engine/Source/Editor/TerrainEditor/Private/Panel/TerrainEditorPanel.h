@@ -104,6 +104,10 @@ public:
     ui::NoticeBox* PatchNotice() const noexcept {
         return patchNotice_.Get();
     }
+    // 스크립트 brush의 알림이다(18.10.4절).
+    ui::NoticeBox* ScriptBrushNotice() const noexcept {
+        return scriptBrushNotice_.Get();
+    }
     ui::Button* FixPatchesButton() const noexcept {
         return fixPatches_.Get();
     }
@@ -147,6 +151,7 @@ private:
     Result<void> BuildInspector(const Args& args) noexcept;
     Result<void> BuildStack() noexcept;
     Result<void> BuildPatchNotice() noexcept;
+    Result<void> BuildScriptBrushNotice() noexcept;
     Result<void> BuildToolModes() noexcept;
     // 탭마다 도구 막대 하나다. 지금 탭의 것만 보인다.
     Result<void> BuildTools() noexcept;
@@ -189,6 +194,7 @@ private:
     // 알림과 단추를 함께 보이고 감춘다.
     SharedPtr<ui::VerticalStack> patches_;
     SharedPtr<ui::NoticeBox> patchNotice_;
+    SharedPtr<ui::NoticeBox> scriptBrushNotice_;
     SharedPtr<ui::Button> fixPatches_;
     SharedPtr<ui::SegmentedControl> toolModes_;
     SharedPtr<ui::ToolBar> tools_[TerrainToolModeCount];

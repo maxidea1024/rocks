@@ -4,15 +4,13 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"
+#include "../World/TerrainOwnerUnder.h"
 #include "../World/TerrainWorldNames.h"
 #include "TerrainPatchChange.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
-#include <Core/Math/IntVector.h>
-#include <Core/Math/MathUtility.h>
-#include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
@@ -246,47 +244,6 @@ Result<PatchLayerPlace> PatchFindLayerPlace(World& world, const TerrainWorldSubs
     return PlaceResult::Success(PatchLayerPlace{});
 }
 
-int32 PatchCell(double vertex, int32 quads) noexcept {
-    // 지형의 칸 번호는 이보다 훨씬 작다.
-    constexpr double CellLimit = 1.0e6;
-    return static_cast<int32>(
-        math::Clamp(math::Floor(vertex / static_cast<double>(quads)), -CellLimit, CellLimit));
-}
-
-// 패치의 원점 아래에 component가 있는 지형이다. 없으면 색인의 첫 지형, 지형이 없으면 null이다.
-ObjectHandle PatchChooseTerrain(TerrainWorldSubsystem& subsystem, const Vec3d& location) noexcept {
-    ObjectHandle first{};
-    for (usize index = 0; index < subsystem.InfoCount(); ++index) {
-        const TerrainInfo& info = subsystem.InfoAt(index);
-        if (info.Owner().IsNull()) {
-            continue;
-        }
-
-        if (first.IsNull()) {
-            first = info.Owner();
-        }
-
-        const Optional<Transform> frame = subsystem.TerrainToWorld(info.TerrainGuid());
-        if (!frame || info.ComponentSizeQuads() <= 0) {
-            continue;
-        }
-
-        // 크기가 0인 지형은 원점 아래인지 알 수 없다.
-        const auto local = frame->TryInverseTransformPoint(location);
-        if (!local) {
-            continue;
-        }
-
-        const IntVec2 key{PatchCell(local.Value().x, info.ComponentSizeQuads()),
-                          PatchCell(local.Value().y, info.ComponentSizeQuads())};
-        if (!info.FindComponent(key).IsNull()) {
-            return info.Owner();
-        }
-    }
-
-    return first;
-}
-
 // owner의 첫 패치 layer를 준다. 없으면 만든다.
 Result<Guid> PatchLayerOf(World& world, ObjectHandle owner, const TerrainSettings& settings,
                           TerrainChangeSink& sink) noexcept {
@@ -433,8 +390,9 @@ Result<void> TerrainPatchBinding::Bind(World& world, ObjectHandle patch,
     Guid layer = value.editLayer;
     if (place.Value().kind != PatchLayerKind::Patch) {
         if (terrain.IsNull()) {
-            terrain = value.terrain.IsNull() ? PatchChooseTerrain(*subsystem, value.location)
-                                             : value.terrain;
+            terrain = value.terrain.IsNull()
+                          ? TerrainOwnerUnder(world, *subsystem, value.location, {})
+                          : value.terrain;
         }
 
         if (terrain.IsNull()) {

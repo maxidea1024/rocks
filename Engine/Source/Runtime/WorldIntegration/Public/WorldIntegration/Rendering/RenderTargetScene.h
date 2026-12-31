@@ -4,8 +4,10 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Move.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
+#include <RenderBase/RenderNotices.h>
 #include <Texture/RenderTargetTexture.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/Textures/RenderTargetRef.h>
@@ -82,7 +84,7 @@ public:
     //
     // 돌려주는 값은 CancelDraw에 주는 번호다. 바로 돌려주는 오류: 연결이 없거나 정수 형식이면
     // Unsupported, 블렌드하지 못하는 형식이면 UnsupportedCapability, 모르는 대상이나 머티리얼
-    // NotFound, null InvalidArgument, 2D가 아니면 TypeMismatch, 끝나지 않은 요청이 256개면
+    // NotFound, null InvalidArgument, 2D가 아니면 TypeMismatch, 끝나지 않은 요청이 1024개면
     // CapacityExceeded, 할당 실패. BuildFrame과 Commit 사이에 부르면 치명 오류다.
     //
     // 사용 예:
@@ -94,10 +96,47 @@ public:
     // done을 부르지 않게 하고, 아직 보내지 않은 요청이면 버린다. 이미 보낸 요청은 그려질 수 있다.
     // 모르는 번호나 끝난 번호는 무시한다.
     void CancelDraw(uint64 number) noexcept;
+    // source의 mip 0을 destination에 옮긴다. DrawMaterial의 요청과 한 줄에 서고 쓰기도 스스로
+    // 끝낸다. 둘 다 2D이고 크기와 형식이 같아야 한다. 오류: DrawMaterial의 대상과 같고(형식의
+    // 제한은 없다), 같은 대상 둘이면 InvalidArgument. 크기나 형식이 다른 것은 뒤에 알고 Error를
+    // 남긴다.
+    Result<void> Copy(const RenderTargetRef& destination, const RenderTargetRef& source) noexcept;
+
+    // 여러 쓰기와 읽기를 한 차례로 잇는다(7.7절). EndGroup까지 부른 Upload, Copy, DrawMaterial,
+    // Clear, Read가 모두 부른 순서로 돌고, Read는 앞선 요청이 끝난 내용을 읽는다. 같은 프레임
+    // 안에서 닫아야 한다(연 채 프레임을 만들면 치명 오류다). 돌려주는 값은 CancelGroup에 주는
+    // 번호다. 오류: 이미 열려 있으면 Busy, 연결이 없으면 Unsupported, 할당 실패.
+    //
+    // 사용 예:
+    //   auto group = targets.BeginGroup();
+    //   (void)targets.Upload(input, 0, region, rowBytes, Move(pixels));
+    //   (void)targets.Copy(output, input);
+    //   (void)targets.DrawMaterial(output, brush);   // input을 읽는 머티리얼이다
+    //   auto read = targets.Read(output);
+    //   (void)targets.EndGroup(Move(done));          // done 안에서 TakeRead(read.Value())
+    Result<uint64> BeginGroup() noexcept;
+    // 묶음을 닫는다. done은 요청과 읽기가 모두 끝나면 한 번 불리고 첫 오류를 받는다. 곧바로 거절된
+    // 부르기도 오류로 센다. 성공이면 읽기를 모두 TakeRead로 가져갈 수 있고, 실패면 읽기는 이미
+    // 놓였다. 하나가 실패하면 보내지 않은 나머지를 버린다. 불리는 때는 DrawMaterial의 done과 같다.
+    // 오류(done을 부르지 않는다): 열린 묶음이 없으면 InvalidArgument(그사이 연결을 떼었다).
+    Result<void> EndGroup(RenderTargetDrawDone done = {}) noexcept;
+    // done을 부르지 않게 하고 남은 요청과 읽기를 버린다. 이미 보낸 요청은 그려질 수 있다. 모르는
+    // 번호는 무시한다.
+    void CancelGroup(uint64 number) noexcept;
+    // 열린 묶음에서 곧바로 거절된 부르기의 첫 오류다. 없으면 None이다. 스크립트처럼 돌려주는 값을
+    // 볼 수 없는 쪽이 부른 뒤 누가 틀렸는지 가린다.
+    ErrorCode GroupError() const noexcept {
+        return drawing_.GroupError();
+    }
+
+    // 다음에 부를 때까지 열린 묶음이 target에 쓰는 것을 거절한다(InvalidArgument와 Warning). 빈
+    // 값을 주면 푼다. 읽기용으로 준 대상에 스크립트가 그리지 못하게 한다.
+    void ProtectInGroup(const RenderTargetRef& target) noexcept;
 
     // 아래는 TextureRenderCache의 WriteTarget, UploadRenderTarget, ClearRenderTarget,
     // FinishRenderTargetWrite, ReadRenderTarget, TakeRenderTargetRead, CancelRenderTargetRead다.
-    // 연결이 없으면 Unsupported이고, 다른 World가 만든 번호는 NotFound다.
+    // 연결이 없으면 Unsupported이고, 다른 World가 만든 번호는 NotFound다. 묶음 안에서 부른 Upload,
+    // Clear, Read는 줄에 서고, Upload와 Clear는 쓰기도 스스로 끝낸다.
     //
     // DrawMaterial의 요청이 남아 있는 동안에는 순서를 지키려고 둘이 다르다. 대상과 상관없다. 다른
     // 대상이라도 남은 그리기가 읽을 수 있다.
@@ -111,6 +150,10 @@ public:
     Result<void> Upload(const RenderTargetRef& target, uint32 mipLevel,
                         const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
                         Span<const uint8> pixels) noexcept;
+    // 픽셀을 복사하지 않고 넘겨받는다. 실패해도 pixels는 없어진다.
+    Result<void> Upload(const RenderTargetRef& target, uint32 mipLevel,
+                        const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
+                        render::RenderBlob&& pixels) noexcept;
     Result<void> Clear(const RenderTargetRef& target, const LinearColor& color) noexcept;
     Result<void> FinishWrite(const RenderTargetRef& target,
                              RenderTargetMips mips = RenderTargetMips::Rebuild) noexcept;
@@ -128,6 +171,14 @@ public:
     const RuntimeRenderTargetStore& Store() const noexcept {
         return store_;
     }
+
+    // --- RenderTargetDrawing이 부른다. 줄에 선 요청의 차례가 왔다 ---
+    Result<void> UploadNow(const RenderTargetRef& target, uint32 mipLevel,
+                           const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
+                           render::RenderBlob&& pixels) noexcept;
+    Result<void> PostHeldRead(uint64 number) noexcept;
+    // 결과를 가져가지 않고 본다. 오류: TakeRead와 같다.
+    Result<void> CheckRead(uint64 number) const noexcept;
 
     // --- RenderSceneSubsystem이 부른다 ---
     // 장면 연결의 캐시를 잇고 뗀다. 이으면 쓰는 중인 에셋을 다시 요청한다(실패는 Error를 남기고 그
@@ -157,7 +208,17 @@ private:
     Result<void> CheckUsable(const RenderTargetRef& target) const noexcept;
     // number를 지운다. 없으면 거짓이다.
     bool DropRead(uint64 number) noexcept;
+    // 열린 묶음 안의 부르기가 실패했으면 묶음의 실패로 적는다. result를 그대로 돌려준다.
+    template <class T>
+    Result<T> NoteInGroup(Result<T>&& result) noexcept {
+        if (!result) {
+            drawing_.NoteGroupError(result.Error());
+        }
 
+        return Move(result);
+    }
+
+    Allocator& allocator_;
     RuntimeRenderTargetStore store_;
     TextureRenderCache* textures_ = nullptr;
     Array<AssetUse> assets_;

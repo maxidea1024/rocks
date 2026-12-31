@@ -444,9 +444,14 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     }
 
     // 렌더러 후처리 사슬이 대상에 바로 쓴다(Renderer 29.2절 RS6a — 첫 view가 지운다).
+    // 층에 그리는 창은 층만 준다. 스왑체인은 UI가 층을 합칠 때 쓴다(51.8.17절).
     render::RendererDisplayTarget display;
-    display.swapChain = target.swapChain;
-    display.texture = target.layer;
+    if (target.IsLayer()) {
+        display.texture = target.layer;
+    } else {
+        display.swapChain = target.swapChain;
+    }
+
     display.format = format;
     display.clear = packet.clear;
     display.size = IntVec2(static_cast<int32>(width_), static_cast<int32>(height_));

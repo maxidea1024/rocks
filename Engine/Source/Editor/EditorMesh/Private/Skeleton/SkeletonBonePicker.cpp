@@ -2,7 +2,6 @@
 
 #include "../EditorMeshLog.h"
 #include "SkeletonBonePickerRow.h"
-#include "SkeletonModel.h"
 #include "SkeletonState.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -10,6 +9,7 @@
 #include <Core/Move.h>
 #include <Input/InputTypes.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonModel.h>
 #include <UiCore/KeyEvent.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>

@@ -335,8 +335,14 @@ TEST(AnimationCompositionDraft_RandomEdits) {
             CHECK(draft.MoveSections(Indices(picked).Slice(0, segment < 3 ? 1 : 0), offset));
             break;
         case 5:
-            CHECK(draft.Events().MoveEvents(Indices(picked).Slice(0, segment < 3 ? 1 : 0), offset,
-                                            random.NextBool() ? 1 : -1));
+            if (segment < draft.Events().Events().Size()) {
+                const uint32 tracks = static_cast<uint32>(draft.Events().Tracks().Size());
+                const AnimationEventMove move{
+                    .event = segment, .track = static_cast<int32>(random.NextUInt32Below(tracks))};
+                CHECK(draft.Events().MoveEvents(Span<const AnimationEventMove>(&move, 1), offset,
+                                                random.NextBool() ? draft.Length() : 0.0));
+            }
+
             break;
         case 6:
             CHECK(count == 0 || draft.ReplaceSegmentClip(track, segment, MakeClip(Fresh, 0.75)));

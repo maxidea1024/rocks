@@ -12,6 +12,8 @@ namespace animation_preview_clock_tests_file {
 
 using namespace rocks;
 using rocks::editor::AnimationPreviewClock;
+using rocks::editor::PlaceOnPreviewFloor;
+using rocks::editor::PreviewFloorPath;
 using rocks::editor::WrapOntoPreviewFloor;
 
 namespace {
@@ -114,6 +116,52 @@ TEST(EditorAnimation_PreviewFloorWraps) {
     // 바닥이 없다.
     const Vec2d away = WrapOntoPreviewFloor(Vec2d(5.0, 0.0), 0.0);
     CHECK(away.x == 5.0 && away.y == 0.0);
+}
+
+TEST(EditorAnimation_PreviewFloorCountsLaps) {
+    CHECK(PlaceOnPreviewFloor(Vec2d(Radius, 0.0), Radius).laps == 0.0);
+    CHECK(PlaceOnPreviewFloor(Vec2d(Radius + 10.0, 0.0), Radius).laps == 1.0);
+    CHECK(PlaceOnPreviewFloor(Vec2d(0.0, -Radius * 3.0 + 10.0), Radius).laps == 1.0);
+    CHECK(PlaceOnPreviewFloor(Vec2d(0.0, -Radius * 3.0 - 10.0), Radius).laps == 2.0);
+    CHECK(PlaceOnPreviewFloor(Vec2d(Radius * 7.0 + 10.0, 0.0), Radius).laps == 4.0);
+    CHECK(PlaceOnPreviewFloor(Vec2d(5.0, 0.0), 0.0).laps == 0.0);
+}
+
+// 바닥 밖에 있는 동안에도 가장자리를 넘을 때만 건너뛴 것이다.
+TEST(EditorAnimation_PreviewFloorPathJumps) {
+    PreviewFloorPath path;
+    CHECK(!path.HasJumped());
+    // 처음 놓는 자리는 이어진 것이 아니다.
+    (void)path.Follow(Vec2d(0.0, 0.0), Radius, true);
+    CHECK(path.HasJumped());
+    (void)path.Follow(Vec2d(990.0, 0.0), Radius, true);
+    CHECK(!path.HasJumped());
+    const Vec2d over = path.Follow(Vec2d(1010.0, 0.0), Radius, true);
+    CHECK(path.HasJumped() && Near(over.x, -990.0));
+    const Vec2d after = path.Follow(Vec2d(1020.0, 0.0), Radius, true);
+    CHECK(!path.HasJumped() && Near(after.x, -980.0));
+    // 거꾸로 넘어도 같다.
+    const Vec2d back = path.Follow(Vec2d(990.0, 0.0), Radius, true);
+    CHECK(path.HasJumped() && Near(back.x, 990.0));
+
+    (void)path.Follow(Vec2d(980.0, 0.0), Radius, false);
+    CHECK(path.HasJumped());
+    (void)path.Follow(Vec2d(970.0, 0.0), Radius, true);
+    CHECK(!path.HasJumped());
+    path.Forget();
+    (void)path.Follow(Vec2d(960.0, 0.0), Radius, true);
+    CHECK(path.HasJumped());
+
+    // 접히지 않았으면 바닥의 크기가 바뀌어도 자리가 그대로다. 접힌 채로는 같은 바퀴여도 건너뛴다.
+    constexpr double Wider = 1100.0;
+    (void)path.Follow(Vec2d(960.0, 0.0), Wider, true);
+    CHECK(!path.HasJumped());
+    const Vec2d narrow = path.Follow(Vec2d(2500.0, 0.0), Radius, true);
+    CHECK(path.HasJumped() && Near(narrow.x, 500.0));
+    const Vec2d wide = path.Follow(Vec2d(2500.0, 0.0), Wider, true);
+    CHECK(path.HasJumped() && Near(wide.x, 300.0));
+    (void)path.Follow(Vec2d(2501.0, 0.0), Wider, true);
+    CHECK(!path.HasJumped());
 }
 
 } // namespace animation_preview_clock_tests_file

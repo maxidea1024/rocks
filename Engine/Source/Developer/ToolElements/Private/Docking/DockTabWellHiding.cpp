@@ -144,6 +144,11 @@ Result<void> DockManager::SetHideTabWell(StringView id, bool hide) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!hide) {
+        // 저장하지 않는 탭이 빠져도 다시 숨기지 않는다.
+        nodes_[stack].hidesWhenAlone = false;
+    }
+
     if (nodes_[stack].hideTabWell == hide) {
         return Result<void>::Success();
     }
@@ -227,9 +232,20 @@ void DockManager::SyncTabWellHiding() noexcept {
     const SlotHandle topLeft = floating_ ? TopLeftStack() : SlotHandle{};
     for (auto it = nodes_.begin(); it != nodes_.end(); ++it) {
         Node& node = *it;
-        if (node.hideTabWell &&
-            (node.kind != Kind::Stack || node.tabs.Size() != 1 || it.Handle() == topLeft)) {
+        const bool canHide =
+            node.kind == Kind::Stack && node.tabs.Size() == 1 && it.Handle() != topLeft;
+        // 저장하지 않는 탭 때문에 켜 둔 탭 줄은 그 탭이 모두 빠지면 다시 숨긴다. 저장하는 탭이
+        // 더해지거나 빠졌으면 잊는다.
+        const bool isAlone =
+            node.kind == Kind::Stack && it.Handle() != topLeft && PersistentCount(node) == 1;
+        if (node.hideTabWell && !canHide) {
             node.hideTabWell = false;
+            node.hidesWhenAlone = isAlone;
+        } else if (node.hidesWhenAlone && canHide) {
+            node.hideTabWell = isAlone;
+            node.hidesWhenAlone = false;
+        } else {
+            node.hidesWhenAlone = node.hidesWhenAlone && isAlone;
         }
     }
 

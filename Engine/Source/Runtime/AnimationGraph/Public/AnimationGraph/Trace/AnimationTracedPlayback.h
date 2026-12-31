@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/AnimationReference.h>
 #include <Base/Types.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Text/Name.h>
 
 namespace rocks {
@@ -24,6 +25,13 @@ struct AnimationTracedPlayback {
     bool leadsSync = false;
     // 마커로 맞췄는지다. 거짓이면 길이 비율이다.
     bool usesMarkers = false;
+    // 컴포지션의 자리로 옮겨졌는지다. 다음 갱신에도 옮겨지므로 DebugSetPlaybackPosition이
+    // Unsupported다. 같은 그룹에서도 혼자 가는 재생(ExclusiveLead)은 거짓이다.
+    bool followsComposition = false;
+    // 블렌드의 축 값이다: 노드가 준 입력과 그것을 완화한 것. 가중은 완화한 것으로 구한다. 클립이면
+    // 0이다.
+    Vec2d blendInput;
+    Vec2d blendSmoothed;
 };
 
 } // namespace rocks

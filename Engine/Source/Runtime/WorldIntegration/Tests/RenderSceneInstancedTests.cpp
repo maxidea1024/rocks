@@ -130,6 +130,13 @@ struct InstancedRig : SceneRig {
             shown.slots.Clear();
         }
 
+        // 메시를 바꿔도 행의 자리는 그대로다.
+        for (const render::RenderInstanceMeshUpdate& update : Changes().meshUpdates) {
+            if (instance.slot.IsNull() || !(update.id == instance)) {
+                return false;
+            }
+        }
+
         for (const render::RenderInstanceGroupUpdate& update : Changes().instanceGroupUpdates) {
             if (instance.slot.IsNull() || !(update.id == instance) || !shown.Apply(update)) {
                 return false;
@@ -150,9 +157,16 @@ struct InstancedRig : SceneRig {
         return frame.packets[0].changes;
     }
 
-    // 장면 인스턴스를 넣거나 빼지 않았다.
+    // 장면 인스턴스를 넣거나 빼거나 메시를 바꾸지 않았다.
     bool KeepsInstance() const noexcept {
-        return Changes().adds.IsEmpty() && Changes().removes.IsEmpty();
+        return Changes().adds.IsEmpty() && Changes().removes.IsEmpty() &&
+               Changes().meshUpdates.IsEmpty();
+    }
+
+    // 장면 인스턴스를 둔 채 메시만 바꿨다.
+    bool SwapsMesh() const noexcept {
+        return Changes().adds.IsEmpty() && Changes().removes.IsEmpty() &&
+               Changes().meshUpdates.Size() == 1;
     }
 
     ObjectHandle actor{};
@@ -435,6 +449,47 @@ TEST(WorldIntegration_RenderSceneInstancedLodRevert) {
         CHECK(rig.KeepsInstance() && rig.instance == first);
         CHECK(rig.Matches());
     }
+}
+
+// LOD를 바꿔도 자리를 처음부터 다시 보내지 않는다. 기다리는 동안과 바꾸는 packet에서 바뀐 자리만
+// 보낸다. 거부된 packet의 변경은 다시 싣는다.
+TEST(WorldIntegration_RenderSceneInstancedSwapSendsChangedSlots) {
+    InstancedRig rig;
+    REQUIRE(rig.Show(3));
+    const render::RenderInstanceId first = rig.instance;
+    rig.resources.waitingLod = 1;
+    REQUIRE(rig.ForceLod(1));
+    REQUIRE(rig.Edit([](InstancedStaticMeshComponent& ism) noexcept {
+        return ism.UpdateInstanceTransform(2, RenderAt(640.0)).IsOk();
+    }));
+    REQUIRE(rig.Step());
+    REQUIRE(rig.KeepsInstance() && rig.Changes().instanceGroupUpdates.Size() == 1);
+    CHECK(!rig.Changes().instanceGroupUpdates[0].all && rig.Matches());
+
+    rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    REQUIRE(rig.Edit([](InstancedStaticMeshComponent& ism) noexcept {
+        return ism.UpdateInstanceTransform(0, RenderAt(-30.0)).IsOk();
+    }));
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Step(accepted));
+        REQUIRE(rig.SwapsMesh() && rig.Changes().instanceGroupUpdates.Size() == 1);
+        CHECK(rig.Changes().meshUpdates[0].id == first);
+        CHECK(!rig.Changes().instanceGroupUpdates[0].all);
+        CHECK(rig.Changes().instanceGroupUpdates[0].transformSlots.Size() == 1);
+    }
+
+    CHECK(rig.scene->FindInstanceLod(first) == 1u && rig.Matches());
+    REQUIRE(rig.Step());
+    CHECK(rig.KeepsInstance() && rig.Changes().instanceGroupUpdates.IsEmpty());
+
+    // 바꾼 뒤의 변경도 같은 행에 간다.
+    REQUIRE(rig.Edit([](InstancedStaticMeshComponent& ism) noexcept {
+        return ism.AddInstance(RenderAt(70.0)).IsOk() && ism.RemoveInstance(0).IsOk();
+    }));
+    REQUIRE(rig.Step());
+    REQUIRE(rig.KeepsInstance() && rig.Changes().instanceGroupUpdates.Size() == 1);
+    CHECK(!rig.Changes().instanceGroupUpdates[0].all);
+    CHECK(rig.instance == first && rig.Matches());
 }
 
 // 새 추가가 거부된 뒤 다시 기다리게 되면 갱신은 앞 인스턴스로 돌아간다.

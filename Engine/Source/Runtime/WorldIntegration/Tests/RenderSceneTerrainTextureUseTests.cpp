@@ -230,6 +230,32 @@ TEST(WorldIntegration_TerrainTextureUsesFollowUpdates) {
     CHECK(rig.StaysQuiet());
 }
 
+// 거리 배율은 화면에 필요한 크기에만 곱한다. 가상 텍스처의 페이지에 필요한 크기는 그대로다. 배율만
+// 바뀌면 그 목록만 다시 적는다.
+TEST(WorldIntegration_TerrainTextureUsesStreamingMultiplier) {
+    TerrainUseRig rig;
+    REQUIRE(rig.Open() && rig.Paint());
+    render::TerrainRenderDesc desc = rig.Values(Vec2d(100.0, 100.0));
+    desc.streamingDistanceMultiplier = 2.5f;
+    REQUIRE(rig.Add(Vec2d(100.0, 100.0), rig.grass) && rig.Update(desc, rig.grass) && rig.Step());
+    REQUIRE(rig.recorded.LiveCount() == 2);
+    CHECK(rig.recorded.Measures(GrassTexture, 250.0f, 1 - rig.recorded.PageUser()));
+    CHECK(rig.recorded.Fixes(GrassTexture, TerrainPageSize));
+
+    rig.recorded.ClearCounts();
+    desc.streamingDistanceMultiplier = 0.5f;
+    REQUIRE(rig.Update(desc, rig.grass) && rig.Step());
+    CHECK(rig.recorded.sets == 1 &&
+          rig.recorded.Measures(GrassTexture, 50.0f, 1 - rig.recorded.PageUser()));
+    CHECK(rig.recorded.Fixes(GrassTexture, TerrainPageSize));
+
+    // 0이면 화면이 요구하는 크기가 없다.
+    desc.streamingDistanceMultiplier = 0.0f;
+    REQUIRE(rig.Update(desc, rig.grass) && rig.Step());
+    CHECK(rig.recorded.Measures(GrassTexture, 0.0f, 1 - rig.recorded.PageUser()));
+    CHECK(rig.recorded.Fixes(GrassTexture, TerrainPageSize));
+}
+
 // 새 머티리얼을 기다리는 동안 렌더러는 앞 값을 그린다. 기록도 그때까지 앞의 것이다.
 TEST(WorldIntegration_TerrainTextureUsesWaitForMaterials) {
     TerrainUseRig rig;

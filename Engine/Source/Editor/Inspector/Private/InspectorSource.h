@@ -675,6 +675,13 @@ private:
     // 모양 명령(SetOptional·SetInstancedType)을 받을 kind 마디다(오류: 없는 키 NotFound, 다른 종류
     // Unsupported, 읽기 전용·읽지 못함·명령 없음 PermissionDenied, 끌기 중 Busy).
     Result<InspectorNode*> ShapeCommandNode(uint64 key, InspectorNodeKind kind) noexcept;
+    // 행의 값 칸이다. MakeValueElement가 뒤에 붙는 요소를 더한다.
+    Result<SharedPtr<ui::Element>> MakeValueCell(const ui::PropertyGridItem& item,
+                                                 Allocator& allocator) noexcept;
+    // 값 칸 value 뒤에 배치가 준 요소를 붙인 줄이다(29장 ST6d27). 공장이 빈 것을 주면 value다.
+    Result<SharedPtr<ui::Element>> AddAfterValue(const InspectorRowFactory& factory,
+                                                 const SharedPtr<ui::Element>& value,
+                                                 Allocator& allocator) const noexcept;
     // 공장이 만든 칸을 다시 보일 칸으로 기억하고 그 Element를 돌려준다.
     Result<SharedPtr<ui::Element>> KeepCell(uint64 key, InspectorValueCell&& cell) noexcept;
     // key 원소 행의 머리 마디다(원소 행이 아니면 null).

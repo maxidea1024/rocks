@@ -19,11 +19,12 @@ ROCKS_LAYERED_UINT LayeredMaxOperators = 15;
 ROCKS_LAYERED_UINT LayeredMaxBases = 4;
 // base pass가 렌더 타깃으로 내는 uint 수다. 그 뒤는 배열 텍스처로 간다.
 ROCKS_LAYERED_UINT LayeredTargetWords = 3;
-// 화소 데이터 배열 텍스처의 장(Docs/Design/LayeredSurface 8.6절)이다: 단어 0–2, 산란 데이터 두 단어, 단어 3부터.
+// 화소 데이터 배열 텍스처의 장(Docs/Design/LayeredSurface 8.6절)이다: 단어 0–2, 산란 데이터 두
+// 단어, 단어 3부터.
 ROCKS_LAYERED_UINT LayeredScatterSlice = 3;
 ROCKS_LAYERED_UINT LayeredExtraWordSlice = 5;
-// 구운 조명을 받는 view는 배열 끝에 정적 그림자 채널 넷을 묶은 장 하나를 더 둔다(Docs/Design/Renderer 30.7.6절).
-// PS 저장 이미지 view는 렌더 타깃 장을 빼고 이 장부터 본다.
+// 구운 조명을 받는 view는 배열 끝에 정적 그림자 채널 넷을 묶은 장 하나를 더
+// 둔다(Docs/Design/Renderer 30.7.6절). PS 저장 이미지 view는 렌더 타깃 장을 빼고 이 장부터 본다.
 ROCKS_LAYERED_UINT LayeredStorageFirstSlice = 3;
 // 산란 데이터 uint 수다.
 ROCKS_LAYERED_UINT LayeredScatterWords = 2;
@@ -39,8 +40,8 @@ ROCKS_LAYERED_UINT LayeredKindComplex = 3;
 ROCKS_LAYERED_UINT LayeredKindWater = 4;
 ROCKS_LAYERED_UINT LayeredKindHair = 5;
 ROCKS_LAYERED_UINT LayeredKindEye = 6;
-// Toon은 closure가 늘 하나라 복합 배치(UE COMPLEXPATH_MODE_TOON) 대신 단어 셋을 쓴다(Docs/Design/ToonShading
-// 결정 TOD2).
+// Toon은 closure가 늘 하나라 복합 배치(UE COMPLEXPATH_MODE_TOON) 대신 단어 셋을
+// 쓴다(Docs/Design/ToonShading 결정 TOD2).
 ROCKS_LAYERED_UINT LayeredKindToon = 7;
 ROCKS_LAYERED_UINT LayeredKindMask = 0x7;
 
@@ -58,7 +59,8 @@ ROCKS_LAYERED_UINT LayeredFlagSelfShadowOnly = 0x40;
 ROCKS_LAYERED_UINT LayeredFlagSubsurface = 0x80;
 ROCKS_LAYERED_UINT LayeredFlagMask = 0xF8;
 
-// 머리의 나머지 칸이다. occlusion은 GBuffer C 알파와 같은 부호의 byte다(구운 조명이 있는 view는 간접 조도 × AO, 아니면 AO).
+// 머리의 나머지 칸이다. occlusion은 GBuffer C 알파와 같은 부호의 byte다(구운 조명이 있는 view는
+// 간접 조도 × AO, 아니면 AO).
 ROCKS_LAYERED_UINT LayeredOcclusionShift = 8;
 ROCKS_LAYERED_UINT LayeredHeaderCommonBits = 16;
 ROCKS_LAYERED_UINT LayeredHeaderCommonMask = 0xFFFF;
@@ -160,8 +162,7 @@ ROCKS_SHADER_STATIC_ASSERT(LayeredMaxClosures < (1u << LayeredClosureCountBits),
                            "the closure count fits its header field");
 ROCKS_SHADER_STATIC_ASSERT(LayeredMaxBases < (1u << LayeredBasisCountBits),
                            "the basis count fits its header field");
-ROCKS_SHADER_STATIC_ASSERT(LayeredMaxBases <= LayeredBasisTypesBits,
-                           "every basis has a type bit");
+ROCKS_SHADER_STATIC_ASSERT(LayeredMaxBases <= LayeredBasisTypesBits, "every basis has a type bit");
 ROCKS_SHADER_STATIC_ASSERT((1u << (LayeredComplexPathShift + LayeredComplexPathBits)) <=
                                LayeredHeaderRoughRefraction,
                            "the rough refraction bit follows the complex path");

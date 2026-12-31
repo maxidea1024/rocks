@@ -100,7 +100,7 @@ Slate는 형제 계수를 합으로 나눈다. 정적 메시 오른쪽 기둥의
 
 1. 셸 타입 세션에서 도구 이름 "StaticMesh"·"SkeletalMesh"의 타입을 찾는다(`TypeRegistry::AcquireByToolName` — EditorFramework는 Mesh 모듈에 의존하지 않는다).
 2. 에셋 세션 `CreateAsset`으로 `/Game/SelfTest/SM_SelfTestMesh`·`/Game/SelfTest/SK_SelfTestMesh`를 만든다. 초기화는 비우고 타입 기본값을 쓴다.
-3. 종류 등록부로 연다. 편집기 이름이 6.1절과 같고 내용이 독 영역이며 창이 그려지는지 본다. 캡처는 `StaticMeshWindow.ppm`·`SkeletalMeshWindow.ppm`이다.
+3. 종류 등록부로 연다. 편집기 이름이 6.1절과 같고 내용이 독 영역이며 창이 그려지는지 본다. 캡처는 `StaticMeshWindow.ppm`·`SkeletalMeshWindow.ppm`이다. 미리보기가 쓰는 메시와 머티리얼, 셰이더가 다 올라온 뒤에 찍는다. 그 전에는 미리보기가 검다.
 4. 편집기 모듈 검사(`RunAssetEditorSelfCheck`)를 돌린다.
 5. 같은 에셋을 다시 열면 새 창이 생기지 않고 같은 창이다(UE `FAssetEditorManager` — 열린 편집기를 앞으로).
 6. 창을 닫는다. 패키지는 열린 채다.

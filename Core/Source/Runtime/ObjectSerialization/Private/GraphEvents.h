@@ -5,6 +5,7 @@
 #include <Object/FieldCodec.h>
 #include <Object/FieldEncodeContext.h>
 #include <Object/RuntimeTypeOps.h>
+#include <ObjectSerialization/ObjectGraph.h>
 
 // 이벤트 바인딩 기록이다(Docs/Design/EventReflection.ko.md ED19–ED22 — EV3a1). 이벤트 필드 TLV는
 // 살아 있는 리플렉션 바인딩이 하나 이상일 때만 쓰고, wire는 RecordList(항목마다 고정 schema
@@ -53,9 +54,11 @@ Result<void> DecodeEventBindings(const FieldView& field, FieldDecodeContext& con
 // Commit 뒤 보류 바인딩을 만든다(nodes = 게시된 노드 handle). keepUnresolved면 함수 없음·서명
 // 다름 바인딩을 미해결 레코드로 보존한다(ED24). 실패한 바인딩은 버리고(보존한 것도 진단은 낸다)
 // EventBindingDropped 진단을 hooks에 낸다(hooks가 없으면 조용히 버린다). 발행자가 그 사이 살아 있지
-// 않으면 진단 없이 건너뛴다. 반환: 만든 바인딩 수.
+// 않으면 진단 없이 건너뛴다. deferred가 있으면 대상이 살아 있지 않은 바인딩과 같은 필드의 그 뒤
+// 바인딩을 거기에 더한다(ObjectGraphLoadOptions::deferredEvents). 반환: 만든 바인딩 수.
 usize BindPendingEvents(ObjectRegistry& registry, const ObjectAccessContext& access,
                         Span<const ObjectHandle> nodes, Span<const PendingEventBinding> pending,
-                        FieldCodecHooks* hooks, bool keepUnresolved) noexcept;
+                        FieldCodecHooks* hooks, bool keepUnresolved,
+                        Array<GraphDeferredEvent>* deferred) noexcept;
 
 } // namespace rocks::graph_detail

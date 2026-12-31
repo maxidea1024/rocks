@@ -502,6 +502,49 @@ TEST(ModuleLoaderRejectsLoadsFromOtherThreads) {
     CHECK(JournalIs(started));
 }
 
+namespace {
+
+struct AdoptThreadProbe {
+    ModuleLoader* loader = nullptr;
+    ModuleLoadCode before = ModuleLoadCode::Success;
+    ModuleLoadCode after = ModuleLoadCode::NotFound;
+};
+
+void AdoptOnForeignThread(void* context) noexcept {
+    auto* probe = static_cast<AdoptThreadProbe*>(context);
+    probe->before = probe->loader->Load("Alpha").code;
+    probe->loader->AdoptCurrentThread();
+    probe->after = probe->loader->Load("Alpha").code;
+}
+
+} // namespace
+
+// AdoptCurrentThread를 부른 스레드가 로더 스레드가 된다. 넘긴 스레드의 Load는 WrongThread이고, 다시
+// 넘겨받으면 적재와 파괴(로더 스레드만 할 수 있다)를 할 수 있다.
+TEST(ModuleLoaderAdoptCurrentThreadMovesLoaderThread) {
+    ResetProbes();
+    SystemAllocator allocator;
+    UniquePtr<ModuleLoader> loader = MakeLoader(allocator, ModuleTable(ChainRows));
+    REQUIRE(loader);
+
+    AdoptThreadProbe probe;
+    probe.loader = loader.Get();
+    platform::Thread thread;
+    REQUIRE(thread.Start(&AdoptOnForeignThread, &probe) == platform::ThreadStatus::Success);
+    REQUIRE(thread.Join() == platform::ThreadStatus::Success);
+
+    CHECK(probe.before == ModuleLoadCode::WrongThread);
+    CHECK(probe.after == ModuleLoadCode::Success);
+    CHECK(loader->IsStarted("Alpha"));
+    CHECK(loader->Load("Delta").code == ModuleLoadCode::WrongThread);
+
+    // 되찾기 전에 끝내면 로더 파괴가 Fatal이므로 CHECK만 쓴다.
+    loader->AdoptCurrentThread();
+    CHECK(loader->Load("Delta").IsOk());
+    loader->ShutdownGroup(ModuleGroup::Process);
+    CHECK(!loader->IsStarted("Alpha"));
+}
+
 // 형식 있는 조회는 검사 없는 static_cast이고, 표에 없는 이름은 NotFound report다. 모듈은
 // Startup에서 호스트 서비스를 찾고 이 모듈의 lease를 복사해 둘 수 있다(로더가 발급한 원자 계수).
 TEST(ModuleLoaderFindsModulesServicesAndCountsLeases) {

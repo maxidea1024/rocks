@@ -1,5 +1,5 @@
-// Radia 시각화의 종류다(Docs/Design/Renderer 37.5j절 5). C++ RadiaVisualization과 값이 같다. 읽는 쪽은
-// Radia/RadiaVisualizeScene.rsf다.
+// Radia 시각화의 종류다(Docs/Design/Renderer 37.5j절 5). C++ RadiaVisualization과 값이 같다. 읽는
+// 쪽은 Radia/RadiaVisualizeScene.rsf다.
 #pragma once
 
 #if defined(ROCKS_SHADER_MODEL_MAJOR)

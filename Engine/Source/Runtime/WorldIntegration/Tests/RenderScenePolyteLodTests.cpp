@@ -557,7 +557,9 @@ TEST(WorldIntegration_PolyteLodKeepsToldLodWithoutMemory) {
 
 // 막은 것을 적는 프레임의 어느 할당이 실패해도 다음 프레임들이 끝내고, 잡은 것을 남기지 않는다.
 TEST(WorldIntegration_PolyteLodRecoversFromAllocationFailure) {
-    for (const int32 before : {0, 1}) {
+    // 렌더러에 준비를 맡기는 프레임과 메시를 바꾸는 프레임이다. 사이의 프레임은 끝난 것을
+    // 컴포넌트에 알릴 뿐이라 할당하지 않는다.
+    for (const int32 before : {0, 2}) {
         uint64 attempt = 1;
         for (bool failed = true; failed && attempt < MaxFailedAttempts; ++attempt) {
             PolyteRig rig;

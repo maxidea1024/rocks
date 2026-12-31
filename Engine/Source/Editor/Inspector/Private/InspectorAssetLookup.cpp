@@ -219,6 +219,16 @@ Result<void> AppendAssetDisplayName(const InspectorAssetContext& context, AssetI
     return out.TryAppend(AssetLeafName(entry.Value()->path.View()));
 }
 
+Result<void> AppendAssetPath(const InspectorAssetContext& context, AssetId asset,
+                             String& out) noexcept {
+    auto entry = IndexOf(context).FindById(asset);
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    return out.TryAppend(entry.Value()->path.View());
+}
+
 Result<void> AppendAssetReferenceText(const InspectorAssetContext& context, TypeRegistry& types,
                                       AssetId asset, String& out) noexcept {
     auto entry = IndexOf(context).FindById(asset);

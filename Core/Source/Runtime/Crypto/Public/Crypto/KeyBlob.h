@@ -217,31 +217,39 @@ template <KeyBlobKey TKey>
 [[nodiscard]] Result<UnwrappedKey<TKey>> TryUnwrapKeyWithPassword(Span<const uint8> password,
                                                                   Span<const uint8> blob) noexcept;
 
-// 정의는 KeyBlob.cpp에 있고 위 10개 타입으로만 인스턴스화한다. Modular에서 시험·다른 모듈이
-// 부르므로 인스턴스를 export한다(Docs/Design/BuildTargets 3.8절 BS8d5).
-#define ROCKS_CRYPTO_KEYBLOB_EXTERN(TKey)                                                          \
-    extern template ROCKS_CRYPTO_API Result<usize> TryGetKeyBlobBytes<TKey>(                       \
-        const TKey&, KeyBlobWrapMethod) noexcept;                                                  \
-    extern template ROCKS_CRYPTO_API Result<usize> TryWrapKey<TKey>(                               \
-        const KdfKey&, KeyId, const TKey&, KeyId, Span<uint8>) noexcept;                           \
-    extern template ROCKS_CRYPTO_API Result<usize> TryWrapKeyWithPassword<TKey>(                   \
-        Span<const uint8>, PasswordCost, const TKey&, KeyId, Span<uint8>) noexcept;                \
-    extern template ROCKS_CRYPTO_API Result<UnwrappedKey<TKey>> TryUnwrapKey<TKey>(                \
-        const KdfKey&, Span<const uint8>) noexcept;                                                \
-    extern template ROCKS_CRYPTO_API Result<UnwrappedKey<TKey>> TryUnwrapKeyWithPassword<TKey>(    \
-        Span<const uint8>, Span<const uint8>) noexcept;
+// 정의는 KeyBlob.cpp에 있고 위 10개 타입의 명시적 특수화뿐이다. Modular에서 시험·다른 모듈이
+// 부르므로 export한다(Docs/Design/BuildTargets 3.8절 BS8d5). 명시적 인스턴스는 weak 심볼이라 macOS
+// dyld가 RTLD_LOCAL로 연 라이브러리에서 찾지 못한다. 특수화는 보통 심볼이다.
+#define ROCKS_CRYPTO_KEYBLOB_DECLARE(TKey)                                                         \
+    template <>                                                                                    \
+    [[nodiscard]] ROCKS_CRYPTO_API Result<usize> TryGetKeyBlobBytes<TKey>(                         \
+        const TKey& key, KeyBlobWrapMethod method) noexcept;                                       \
+    template <>                                                                                    \
+    [[nodiscard]] ROCKS_CRYPTO_API Result<usize> TryWrapKey<TKey>(                                 \
+        const KdfKey& wrapKey, KeyId wrapKeyId, const TKey& key, KeyId keyId,                      \
+        Span<uint8> blob) noexcept;                                                                \
+    template <>                                                                                    \
+    [[nodiscard]] ROCKS_CRYPTO_API Result<usize> TryWrapKeyWithPassword<TKey>(                     \
+        Span<const uint8> password, PasswordCost cost, const TKey& key, KeyId keyId,               \
+        Span<uint8> blob) noexcept;                                                                \
+    template <>                                                                                    \
+    [[nodiscard]] ROCKS_CRYPTO_API Result<UnwrappedKey<TKey>> TryUnwrapKey<TKey>(                  \
+        const KdfKey& wrapKey, Span<const uint8> blob) noexcept;                                   \
+    template <>                                                                                    \
+    [[nodiscard]] ROCKS_CRYPTO_API Result<UnwrappedKey<TKey>> TryUnwrapKeyWithPassword<TKey>(      \
+        Span<const uint8> password, Span<const uint8> blob) noexcept;
 
-ROCKS_CRYPTO_KEYBLOB_EXTERN(AeadKey)
-ROCKS_CRYPTO_KEYBLOB_EXTERN(MacKey)
-ROCKS_CRYPTO_KEYBLOB_EXTERN(KdfKey)
-ROCKS_CRYPTO_KEYBLOB_EXTERN(Ed25519SigningKey)
-ROCKS_CRYPTO_KEYBLOB_EXTERN(KxKeyPair)
-ROCKS_CRYPTO_KEYBLOB_EXTERN(BoxKeyPair)
-ROCKS_CRYPTO_KEYBLOB_EXTERN(KemKeyPair)
-ROCKS_CRYPTO_KEYBLOB_EXTERN(SecretStreamKey)
-ROCKS_CRYPTO_KEYBLOB_EXTERN(SegmentStreamKey)
-ROCKS_CRYPTO_KEYBLOB_EXTERN(ChannelServerKey)
+ROCKS_CRYPTO_KEYBLOB_DECLARE(AeadKey)
+ROCKS_CRYPTO_KEYBLOB_DECLARE(MacKey)
+ROCKS_CRYPTO_KEYBLOB_DECLARE(KdfKey)
+ROCKS_CRYPTO_KEYBLOB_DECLARE(Ed25519SigningKey)
+ROCKS_CRYPTO_KEYBLOB_DECLARE(KxKeyPair)
+ROCKS_CRYPTO_KEYBLOB_DECLARE(BoxKeyPair)
+ROCKS_CRYPTO_KEYBLOB_DECLARE(KemKeyPair)
+ROCKS_CRYPTO_KEYBLOB_DECLARE(SecretStreamKey)
+ROCKS_CRYPTO_KEYBLOB_DECLARE(SegmentStreamKey)
+ROCKS_CRYPTO_KEYBLOB_DECLARE(ChannelServerKey)
 
-#undef ROCKS_CRYPTO_KEYBLOB_EXTERN
+#undef ROCKS_CRYPTO_KEYBLOB_DECLARE
 
 } // namespace rocks::crypto

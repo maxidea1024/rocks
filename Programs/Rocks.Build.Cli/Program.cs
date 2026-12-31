@@ -739,11 +739,10 @@ namespace Rocks.Build.Cli
                     var testStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     // 제한은 멈춘 시험을 끊는 장치다. 네이티브 시험은 그래프 한도 fixture처럼 큰 입력을 쓰고 Asan은 계측 때문에
                     // 몇 배 느리므로(Windows CI 러너 Asan에서 기본값 5분을 넘겼다) 구성별로 넉넉히 둔다.
+                    // 출력은 받는 대로 흘린다. 제한에 걸려 끊겨도 어느 시험까지 끝났는지 남는다(runner는 시험마다 stdout을 비운다).
                     TimeSpan nativeLimit = configuration is NativeConfiguration.Asan or NativeConfiguration.Coverage ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(15);
                     var native = await ProcessRunner.RunAsync(new(executable, ["--seed", "7351", "--json", report], root, toolchain.Environment,
-                        Timeout: nativeLimit), cancellationToken);
-                    Console.Write(native.StdOut);
-                    Console.Error.Write(native.StdErr);
+                        Timeout: nativeLimit, OnOutputLine: Console.WriteLine, OnErrorLine: Console.Error.WriteLine), cancellationToken);
                     evidence.RecordStep("foundation", [executable, "--seed", "7351", "--json", report], native.ExitCode, System.Diagnostics.Stopwatch.GetElapsedTime(testStart), tests: true);
                     if (native.ExitCode != 0)
                     {
@@ -823,12 +822,12 @@ namespace Rocks.Build.Cli
                     {
                         var command = new[] { HostTool(root, "Rocks.ToolTests") }.Concat(check).ToArray();
                         var checkStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                        // 제한은 멈춘 검사를 끊는 장치다. meta는 시험마다 MetaCompiler·Clang을 띄워 3코어 macOS
-                        // 러너에서 병렬로도 9분 넘게 걸리므로(128건) 다른 검사보다 넉넉히 둔다.
-                        TimeSpan checkLimit = check[0] == "meta" ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(10);
-                        var tested = await ProcessRunner.RunAsync(new("dotnet", command, root, toolchain.Environment, Timeout: checkLimit), cancellationToken);
-                        Console.Write(tested.StdOut);
-                        Console.Error.Write(tested.StdErr);
+                        // 제한은 멈춘 검사를 끊는 장치다. meta는 시험마다 MetaCompiler·Clang을 띄우고 실행 하나가 AST JSON을 두 벌
+                        // (에디터·게임 조합) 읽어 CPU를 25초 가까이 쓴다. 3–4코어 CI 러너에서 약 100분 걸리므로 다른 검사보다
+                        // 넉넉히 둔다(탐침 하나의 멈춤은 MetaTests.ProbeTimeout이 끊는다).
+                        TimeSpan checkLimit = check[0] == "meta" ? TimeSpan.FromMinutes(150) : TimeSpan.FromMinutes(10);
+                        var tested = await ProcessRunner.RunAsync(new("dotnet", command, root, toolchain.Environment, Timeout: checkLimit,
+                            OnOutputLine: Console.WriteLine, OnErrorLine: Console.Error.WriteLine), cancellationToken);
                         evidence.RecordStep(check[0], command, tested.ExitCode, System.Diagnostics.Stopwatch.GetElapsedTime(checkStart), tests: true);
                         if (tested.ExitCode != 0)
                         {

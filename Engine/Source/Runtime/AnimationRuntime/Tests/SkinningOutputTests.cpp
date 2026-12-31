@@ -349,10 +349,13 @@ TEST(SkinningOutput_HistoryReopen) {
 
         history.EndFrame();
     };
+    CHECK(!history.IsPreviousCopied());
     REQUIRE(RunFrame(history, 2, LayoutA, 1, 1.0f));
+    CHECK(history.IsPreviousCopied());
     rewrite(2.0f);
-    CHECK(PreviousValue(history) == 2.0f);
+    CHECK(PreviousValue(history) == 2.0f && history.IsPreviousCopied());
     REQUIRE(RunFrame(history, 2, LayoutA, 2, 3.0f));
+    CHECK(!history.IsPreviousCopied());
     rewrite(4.0f);
     CHECK(PreviousValue(history) == 2.0f && history.Current()[0].columns[0][3] == 4.0f);
     history.InvalidatePrevious();
@@ -420,6 +423,111 @@ TEST(SkinningOutput_RotatedBind) {
                             Span<SkinningMatrix>(out, 2));
     CHECK(NearVector(SkinPoint(out[1], Vec3(20.0f, -3.0f, 1.0f)), Vec3(3.0f, 4.0f, 5.0f)));
     CHECK(NearVector(SkinPoint(out[1], Vec3(15.0f, 0.0f, 0.0f)), Vec3(3.0f, 4.0f, 5.0f)));
+}
+
+// LOD가 바뀐 프레임의 이전 행렬: 두 배치에 있는 본은 지난 값을 옮기고, 앞 배치에 없는 본은 그
+// 배치에 있는 가장 가까운 조상을 따라 움직인다.
+TEST(SkinningOutput_RemapPrevious) {
+    SkinAssets assets;
+    REQUIRE(assets.ready);
+    const auto compute = [&](Span<const uint16> map, Span<const BoneVisibility> visibility,
+                             Span<SkinningMatrix> out) noexcept {
+        ComputeSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                map, visibility, out);
+    };
+    const auto isSame = [](const SkinningMatrix& a, const SkinningMatrix& b) noexcept {
+        return memcmp(&a, &b, sizeof(a)) == 0;
+    };
+    const uint16 all[] = {Root, Arm, Hand, Leg};
+    const uint16 coarse[] = {Root, Arm};
+    // 지난 프레임: 팔을 돌려 옮겼다.
+    const Transform3f formerArm(Quat::FromUnitAxisAngle(Vec3::Up(), 0.5f), Vec3(10.0f, 3.0f, 0.0f),
+                                Vec3::Splat(2.0f));
+    assets.component[Arm] = formerArm;
+    assets.component[Leg].translation = Vec3(0.0f, 7.0f, -20.0f);
+    SkinningMatrix fineBefore[BoneCount];
+    SkinningMatrix coarseBefore[2];
+    compute(all, {}, fineBefore);
+    compute(coarse, {}, coarseBefore);
+    // 이번 프레임: 팔과 손이 따로 움직였다.
+    const Transform3f arm(Quat::FromUnitAxisAngle(Vec3::Forward(), -0.25f), Vec3(12.0f, 0.0f, 1.0f),
+                          Vec3::One());
+    assets.component[Arm] = arm;
+    assets.component[Hand].translation = Vec3(18.0f, 1.0f, 2.0f);
+    SkinningMatrix fine[BoneCount];
+    compute(all, {}, fine);
+
+    // 거칠어진다: 모두 앞 배치에 있다. 자리는 번호가 아니라 본으로 찾는다.
+    const uint16 sparse[] = {Arm, Leg};
+    SkinningMatrix now[2];
+    SkinningMatrix previous[BoneCount];
+    compute(sparse, {}, now);
+    RemapPreviousSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                  sparse, {}, now, {all, fineBefore},
+                                  Span<SkinningMatrix>(previous, 2));
+    CHECK(isSame(previous[0], fineBefore[Arm]) && isSame(previous[1], fineBefore[Leg]));
+
+    // 고와진다: 손은 팔을, 다리는 루트를 따라왔다.
+    RemapPreviousSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                  all, {}, fine, {coarse, coarseBefore}, previous);
+    CHECK(isSame(previous[Root], coarseBefore[0]) && isSame(previous[Arm], coarseBefore[1]));
+    // 손의 정점이 지금 있는 곳을 팔의 공간으로 보내고, 팔의 지난 자리로 되돌린다.
+    const Vec3 point(16.0f, -1.0f, 0.5f);
+    const Result<Vec3> inArm = arm.TryInverseTransformPoint(SkinPoint(fine[Hand], point));
+    REQUIRE(inArm);
+    const Vec3 formerPoint = formerArm.TransformPoint(inArm.Value());
+    CHECK(NearVector(SkinPoint(previous[Hand], point), formerPoint));
+    CHECK(NearVector(SkinPoint(previous[Leg], point), SkinPoint(fine[Leg], point)));
+
+    // 새 배치에 조상이 없어도 같다.
+    const uint16 handOnly[] = {Hand};
+    compute(handOnly, {}, Span<SkinningMatrix>(now, 1));
+    RemapPreviousSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                  handOnly, {}, Span<const SkinningMatrix>(now, 1),
+                                  {coarse, coarseBefore}, Span<SkinningMatrix>(previous, 1));
+    CHECK(NearVector(SkinPoint(previous[0], point), formerPoint));
+
+    // 앞 배치에 조상이 하나도 없다.
+    const uint16 legOnly[] = {Leg};
+    RemapPreviousSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                  handOnly, {}, Span<const SkinningMatrix>(now, 1),
+                                  {legOnly, Span<const SkinningMatrix>(fineBefore, 1)},
+                                  Span<SkinningMatrix>(previous, 1));
+    CHECK(isSame(previous[0], now[0]));
+
+    // 조상을 숨겼거나 크기가 0이면 뒤집을 수 없다.
+    const BoneVisibility hidden[BoneCount] = {BoneVisibility::Visible,
+                                              BoneVisibility::ExplicitlyHidden,
+                                              BoneVisibility::Visible, BoneVisibility::Visible};
+    compute(handOnly, hidden, Span<SkinningMatrix>(now, 1));
+    RemapPreviousSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                  handOnly, hidden, Span<const SkinningMatrix>(now, 1),
+                                  {coarse, coarseBefore}, Span<SkinningMatrix>(previous, 1));
+    CHECK(isSame(previous[0], now[0]));
+    assets.component[Arm].scale = Vec3::Zero();
+    compute(handOnly, {}, Span<SkinningMatrix>(now, 1));
+    RemapPreviousSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                  handOnly, {}, Span<const SkinningMatrix>(now, 1),
+                                  {coarse, coarseBefore}, Span<SkinningMatrix>(previous, 1));
+    CHECK(isSame(previous[0], now[0]));
+
+    // 한 축만 0이고 기준 자세가 돌아가 있으면 반올림 때문에 행렬식이 0이 아니다. 그래도 뒤집지
+    // 않는다. 고르게 작은 본은 뒤집는다.
+    const Transform3f tilted(
+        Quat::FromUnitAxisAngle(Vec3(1.0f, 2.0f, 3.0f) / math::Sqrt(14.0f), 0.7f), Vec3::Zero(),
+        Vec3::One());
+    memcpy(assets.inverseBind.Data() + Arm * SkinnedInverseBindMatrixBytes, tilted.ToMatrix().m,
+           SkinnedInverseBindMatrixBytes);
+    assets.component[Arm].scale = Vec3(1.0f, 1.0f, 0.0f);
+    RemapPreviousSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                  handOnly, {}, Span<const SkinningMatrix>(now, 1),
+                                  {coarse, coarseBefore}, Span<SkinningMatrix>(previous, 1));
+    CHECK(isSame(previous[0], now[0]));
+    assets.component[Arm].scale = Vec3::Splat(0.001f);
+    RemapPreviousSkinningMatrices(assets.bones, assets.component.View(), assets.inverseBind.View(),
+                                  handOnly, {}, Span<const SkinningMatrix>(now, 1),
+                                  {coarse, coarseBefore}, Span<SkinningMatrix>(previous, 1));
+    CHECK(!isSame(previous[0], now[0]));
 }
 
 // morph: driven 표, morph 아닌 target, 커브 없는 target, 문턱, clamp, 음수.

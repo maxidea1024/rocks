@@ -390,7 +390,7 @@ namespace embree
     }
 
     /* returns the projected area */
-    __forceinline float projectedPrimitiveArea(const size_t i) const {
+    __forceinline float projectedPrimitiveArea(const size_t i [[maybe_unused]]) const {
       return 1.0f;
     }
   

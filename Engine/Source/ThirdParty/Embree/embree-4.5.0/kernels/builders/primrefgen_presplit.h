@@ -234,7 +234,7 @@ namespace embree
       
       /* first try */
       progressMonitor(0);
-      PrimInfo pinfo = parallel_prefix_sum( pstate, size_t(0), geometry->size(), size_t(1024), PrimInfo(empty), [&](const range<size_t>& r, const PrimInfo& base) -> PrimInfo {
+      PrimInfo pinfo = parallel_prefix_sum( pstate, size_t(0), geometry->size(), size_t(1024), PrimInfo(empty), [&](const range<size_t>& r, const PrimInfo& base [[maybe_unused]]) -> PrimInfo {
 	  return geometry->createPrimRefArray(prims,r,r.begin(),geomID);
 	}, [](const PrimInfo& a, const PrimInfo& b) -> PrimInfo { return PrimInfo::merge(a,b); });
 
@@ -251,7 +251,7 @@ namespace embree
 #endif
     
     template<typename SplitPrimitiveFunc, typename ProjectedPrimitiveAreaFunc, typename PrimVector>
-    PrimInfo createPrimRefArray_presplit(size_t numPrimRefs,
+    PrimInfo createPrimRefArray_presplit(size_t numPrimRefs [[maybe_unused]],
                                          PrimVector& prims,
                                          const PrimInfo& pinfo,
                                          const SplitPrimitiveFunc& splitPrimitive,
@@ -440,7 +440,7 @@ namespace embree
       if (pinfo.size() != numPrimRefs)
 	{
 	  progressMonitor(0);
-	  pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfo(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k, size_t geomID, const PrimInfo& base) -> PrimInfo {
+	  pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfo(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k [[maybe_unused]], size_t geomID, const PrimInfo& base) -> PrimInfo {
 	      return mesh->createPrimRefArray(prims,r,base.size(),(unsigned)geomID);
 	    }, [](const PrimInfo& a, const PrimInfo& b) -> PrimInfo { return PrimInfo::merge(a,b); });
 	}

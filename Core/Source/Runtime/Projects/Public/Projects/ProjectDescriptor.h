@@ -9,10 +9,11 @@
 #include <Projects/PluginReference.h>
 
 // 프로젝트 기술자(`<이름>.rocksproject`) 읽기다(Docs/Design/RocksStrata 30.4절 5 — UE
-// FProjectDescriptor 대응). 형식·값 규칙은 C# Rocks.Build `DescriptorReader.ReadProject`와 같다: 엄격한
-// JSON(주석·끝 쉼표·중복 키 없음, 1 MiB 이하, 깊이 16), 모르는 키 오류, 필수 fileVersion(=1)·
-// engineVersion("주.부"), 선택 engineAssociation·description·modules·plugins(조건 칸 포함)·
-// targetPlatforms(생략은 모든 플랫폼). 참조의 platforms 조건은 targetPlatforms 안이어야 한다.
+// FProjectDescriptor 대응). 형식·값 규칙은 C# Rocks.Build `DescriptorReader.ReadProject`와 같다:
+// 엄격한 JSON(주석·끝 쉼표·중복 키 없음, 1 MiB 이하, 깊이 16), 모르는 키 오류, 필수
+// fileVersion(=1)· engineVersion("주.부"), 선택 engineAssociation·description·modules·plugins(조건
+// 칸 포함)· targetPlatforms(생략은 모든 플랫폼). 참조의 platforms 조건은 targetPlatforms 안이어야
+// 한다.
 namespace rocks {
 
 class ROCKS_PROJECTS_API ProjectDescriptor final {
@@ -27,8 +28,9 @@ public:
     ProjectDescriptor(const ProjectDescriptor&) = delete;
     ProjectDescriptor& operator=(const ProjectDescriptor&) = delete;
 
-    // path(UTF-8) 기술자를 읽어 내용을 바꾼다. 이름은 파일 이름(확장자 `.rocksproject` 앞, 식별자)이다.
-    // 실패하면 내용은 빈 기술자이고 ErrorText()가 "<경로>: <영어 이유>"다(C#과 같은 문장).
+    // path(UTF-8) 기술자를 읽어 내용을 바꾼다. 이름은 파일 이름(확장자 `.rocksproject` 앞,
+    // 식별자)이다. 실패하면 내용은 빈 기술자이고 ErrorText()가 "<경로>: <영어 이유>"다(C#과 같은
+    // 문장).
     //
     // 사용 예(Launch — 프로젝트 manifest가 필요한지):
     //   ProjectDescriptor descriptor;
@@ -41,8 +43,8 @@ public:
     // JSON·이름·키·값 위반은 CorruptData, 할당 실패 OutOfMemory.
     Result<void> TryRead(StringView path) noexcept;
 
-    // 프로젝트 이름(파일 이름에서 확장자를 뺀 것)이다. 아래 접근자가 주는 문자열은 다음 TryRead 전까지
-    // 유효하다.
+    // 프로젝트 이름(파일 이름에서 확장자를 뺀 것)이다. 아래 접근자가 주는 문자열은 다음 TryRead
+    // 전까지 유효하다.
     StringView Name() const noexcept {
         return name_;
     }

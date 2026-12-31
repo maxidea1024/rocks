@@ -60,7 +60,8 @@ Rocks:
 10. **패널 World.** `EditorWorldView`가 게임 World 여럿을 받는다. 메뉴 글은 이번에 시작한 플레이어가 둘 이상이면 `{Level} (Tryout {Number})`다. 한 게임이 맵을 옮기는 사이에도 글이 바뀌지 않는다. 보던 게임이 끝나면 `Auto`로 돌아간다. 맵을 옮기는 동안은 고른 것을 지킨다. 다른 게임을 보다가 주 플레이어의 조종을 놓으면 viewport만 주 플레이어를 보이고 Outliner는 고른 것을 지킨다.
 11. **Keep Simulation Changes**는 지금 보는 게임에서 가져온다(54.7절).
 12. **메뉴.** Play Options에 `Multiplayer Options` 묶음(Modes와 Tip 사이)을 두고 `Number of Players` 스핀 상자를 넣는다. `Net Mode`는 서버에 붙는 방식이 생길 때 넣는다. 고를 수 없는 항목을 미리 보이지 않는다.
-13. **설정.** `TryoutPlaySettings`에 `numberOfPlayers`(1–10, 기본 1), `playerWindowWidth`·`playerWindowHeight`(기본 640, 480), `routeGamepadToSecondPlayer`(기본 꺼짐), `soloAudioInFirstPlayer`(기본 꺼짐)를 더한다. 뒤의 넷은 Editor Preferences의 `Multiplayer Options` 범주에 보인다.
+13. **밖에서 닿기.** `ShellTryoutHost::RunInEverySession`은 도는 게임마다 `Engine`과 `ShellTryoutSession`을 준다. 세션의 번호(다시 쓰지 않음), 플레이어의 번호와 수, 멈춰 있는지다. 게임의 액터나 컴포넌트를 핸들로 기억하는 창은 세션의 번호를 함께 둔다. 다시 시작한 게임의 `Engine`은 끝난 게임과 같은 주소에 있을 수 있다.
+14. **설정.** `TryoutPlaySettings`에 `numberOfPlayers`(1–10, 기본 1), `playerWindowWidth`·`playerWindowHeight`(기본 640, 480), `routeGamepadToSecondPlayer`(기본 꺼짐), `soloAudioInFirstPlayer`(기본 꺼짐)를 더한다. 뒤의 넷은 Editor Preferences의 `Multiplayer Options` 범주에 보인다.
 
 ### 57.5 단계
 
@@ -89,3 +90,4 @@ Rocks:
 | 3 | 2026-12-27 | ST10d5b 구현: `TryoutPlayers`, `PlaceNextTryoutWindow`, `CopyTryoutLevelBody`, 설정 셋, Play Options의 `Number of Players`. 실패하면 앞의 게임은 다음 셸 프레임에 끝남(4절 1). Simulate는 하나만(4절 6). 저장한 스크립트의 반영은 ST10d5c 전까지 주 플레이어만 |
 | 4 | 2026-12-27 | ST10d5c 구현: Worlds 묶음에 게임 여럿, 게임마다의 소리와 `Solo Audio in First Player`, 게임패드 넘기기(다음 플레이어로 돌아감), 스크립트 반영을 게임마다 하고 알림은 하나. ST10d5b 리뷰 반영: 에디터의 주 창을 앞으로 내지 않음(4절 2), 옮긴 창의 자리만 기억하고 화면 안으로 맞춤(4절 4), 실패한 시작이 끝나는 때(4절 1), UE의 자리 저장과 여러 모니터 사실 정정 |
 | 5 | 2026-12-27 | ST10d5c 리뷰 반영: 시작한 뒤 앞에 오는 창과 키보드를 받는 게임을 마지막 플레이어로 바꿈(UE와 같음, 4절 2), 고른 게임이 맵을 옮기는 동안 다른 게임의 알림에 고른 것이 풀리지 않음(4절 10), 조종을 놓은 게임은 게임패드를 받지 않음(4절 7), 스크립트 반영 알림을 게임 프레임 뒤에 모음(4절 9), 주 플레이어에 소리가 없어도 음량과 믹스가 나머지 게임에 닿음(4절 8) |
+| 6 | 2026-12-29 | `RunInEverySession`이 세션의 번호, 플레이어, 멈춤을 함께 줌(4절 13). 애니메이션 그래프 창이 Tryout의 캐릭터를 기억할 때 쓴다(AnimationGraph 26.6절) |

@@ -35,6 +35,8 @@
 - 닫기는 버튼 콜백 안에서 탭 머리(그 버튼 포함)를 지우지 않도록 다음 프레임에 한다(자기 콜백 안 제거 금지).
 - 툴팁(UW4e, 2026-12-04): `DockManager::SetTextShaper`로 셰이퍼를 준 도킹 영역은 닫기 버튼에 UE와 같은 툴팁 "Close Tab"을 단다(공용 도우미 `SetTextToolTip` — UiFramework `Popups/TextToolTip.h`). 떼어 낸 창의 영역은 원래 영역의 셰이퍼를 물려받는다. 셰이퍼가 없으면 툴팁이 없다. UE 툴팁의 단축키 표시는 탭 닫기 명령이 생길 때 단다(지금 닫기 명령·단축키가 없다). 접근 이름은 "Close Tab"이다.
 
+탭을 열거나 닫거나 고를 때 뒤로 가는 탭의 머리만 초점을 놓는다. 다른 묶음의 내용에 있는 초점은 그대로다. `DockManager`는 활성 자식을 비우기 전에 머리의 상태를 바꾼다. 비운 뒤에 바꾸면 모든 초점이 입력 경로 밖으로 보여 풀린다(시험 `GraphView_TabsFollowTheFocus`).
+
 `Application::ReleaseInputForSubtree`는 포커스 변경·capture 정리 콜백에 재진입해 불려도 요청을 버리지 않는다(RF1 — UW4e와 함께, 2026-12-04): 그 순간 subtree 안에 있던 초점·capture 항목을 약한 참조로 골라 두고, 바깥 정리(`SetFocus`·`ResetInput`·포인터 취소·대상 없는 정리)가 끝나는 곳에서 놓는다. 그 사이 다른 대상으로 바뀌었거나 이미 놓인 항목은 놓지 않는다. 대상 없는 정리 요청(`nullptr`)은 표지 하나로 미루고, 대상 있는 재진입 요청도 그 표지를 세운다(재진입 아닌 정리처럼 만료·비활성 대상도 함께 놓는다). 처리 중 콜백이 다시 요청하면 같은 처리에서 이어 놓는다. `SetFocus`는 미룬 놓기가 끝난 뒤의 초점으로 키보드 툴팁을 정한다(새 초점이 풀렸으면 예약하지 않는다). 재진입이면 `OnFocusLost`·`OnPointerCaptureLost`가 `ReleaseInputForSubtree`가 돌아간 뒤(호출자가 행을 떼거나 다른 항목에 다시 묶은 뒤)에 오므로, 놓기 콜백에서 값을 확정하는 요소는 묶인 항목을 포인터가 아닌 키로 다시 찾는다(PropertyGrid 값 칸처럼). 시험 `UiFramework_ReleaseInputForSubtree*`(초점·capture 취소·대상 없는 정리·연쇄), `UiFramework_ToolTipKeyboardNotScheduledWhenDeferredReleaseDropsFocus`.
 
 ### 6.2 배치 복원의 모르는 탭(DK1 — 2026-12-12, Rocks Strata ST7c4 요청)

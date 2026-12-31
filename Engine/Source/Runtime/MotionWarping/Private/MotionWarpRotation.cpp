@@ -1,4 +1,4 @@
-#include "MotionWarpPiece.h"
+#include "MotionWarpPaceShare.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
@@ -30,12 +30,6 @@ Rotator<double> ToRotator(const Quatd& rotation) noexcept {
 
 } // namespace motion_warp_rotation
 
-float MotionWarpRotationDeadline(const MotionWarpStep& step) noexcept {
-    const float startedAt = step.state.startedAt;
-    const float ratio = step.window.warp->rotationTimeRatio;
-    return ratio >= 1.0f ? step.window.end : startedAt + (step.window.end - startedAt) * ratio;
-}
-
 Quat WarpRotation(const MotionWarpStep& step, const Quatd& wanted,
                   const MotionWarpPiece& piece) noexcept {
     using namespace motion_warp_rotation;
@@ -44,9 +38,11 @@ Quat WarpRotation(const MotionWarpStep& step, const Quatd& wanted,
     const Quatd target = NormalizedRotation(piece.frame.Rotation().Conjugate() * wanted);
     const Quatd remaining = NormalizedRotation(Quatd(piece.remaining.rotation));
     const Quatd moved = NormalizedRotation(Quatd(piece.motion.rotation));
-    const float length = piece.end - piece.begin;
-    const double limit = double{settings.maxRotationRate} * double{length};
+    const auto limitFrom = [&](float begin) noexcept {
+        return double{settings.maxRotationRate} * math::Max(double{piece.end - begin}, 0.0);
+    };
     if (settings.rotationMethod == MotionWarpRotationMethod::Scale) {
+        const double limit = limitFrom(piece.begin);
         const Rotator<double> to = ToRotator(target);
         const Rotator<double> rest = ToRotator(remaining);
         Rotator<double> turned = ToRotator(moved);
@@ -56,14 +52,16 @@ Quat WarpRotation(const MotionWarpStep& step, const Quatd& wanted,
     }
 
     // 남은 차이 가운데 이 조각에서 돌 비율이다.
-    const float left = MotionWarpRotationDeadline(step) - piece.begin;
-    double share = left <= length ? 1.0 : double{length} / double{left};
+    const bool usesPace = UsesRotationPace(settings);
+    double share = usesPace ? RotationShare(step, piece) : 1.0;
     if (settings.rotationMethod != MotionWarpRotationMethod::Slerp) {
+        // 돌기 시작하기 전의 시간은 세지 않는다. 구간의 끝까지를 미리 볼 때 다르다.
+        const float begin =
+            usesPace ? math::Max(piece.begin, FindPaceSpan(settings.rotationPace, step).begin)
+                     : piece.begin;
+        const double limit = limitFrom(begin);
         const double angle = math::RadiansToDegrees(AngularDistance(remaining, target));
-        const double allowed = angle <= limit ? 1.0 : limit / angle;
-        share = settings.rotationMethod == MotionWarpRotationMethod::ConstantRate
-                    ? allowed
-                    : math::Min(share, allowed);
+        share = math::Min(share, angle <= limit ? 1.0 : limit / angle);
     }
 
     const Quatd toward = Slerp(remaining, target, share);

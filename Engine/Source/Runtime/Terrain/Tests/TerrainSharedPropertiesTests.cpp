@@ -180,6 +180,7 @@ constexpr uint64 TerrainSharedVirtualTextureHigh = 0x99;
 constexpr uint64 TerrainSharedVirtualTextureLow = 0xaa;
 constexpr int32 TerrainSharedVirtualTextureLods = 3;
 constexpr int32 TerrainSharedVirtualTextureLodBias = 2;
+constexpr float TerrainSharedStreamingMultiplier = 2.5f;
 // 덮어쓴 region에서 주인과 다른 채 남는 필드 수다(castShadow·holdout·stencil·castFarShadow).
 constexpr usize TerrainSharedKeptOverrides = 4;
 
@@ -241,6 +242,7 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
     proxy.customDepthStencilValue = TerrainSharedStencil;
     proxy.holdout = true;
     proxy.maxDrawDistance = TerrainSharedDrawDistance;
+    proxy.streamingDistanceMultiplier = TerrainSharedStreamingMultiplier;
     proxy.negativeZBoundsExtension = TerrainSharedNegativeZ;
     proxy.positiveZBoundsExtension = TerrainSharedPositiveZ;
     proxy.maxPaintedLayersPerComponent = TerrainSharedPaintedLayers;
@@ -389,6 +391,8 @@ void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
     put("customDepthStencilValue", region.customDepthStencilValue == owner.customDepthStencilValue);
     put("holdout", region.holdout == owner.holdout);
     put("maxDrawDistance", region.maxDrawDistance == owner.maxDrawDistance);
+    put("streamingDistanceMultiplier",
+        region.streamingDistanceMultiplier == owner.streamingDistanceMultiplier);
     put("negativeZBoundsExtension",
         region.negativeZBoundsExtension == owner.negativeZBoundsExtension);
     put("positiveZBoundsExtension",

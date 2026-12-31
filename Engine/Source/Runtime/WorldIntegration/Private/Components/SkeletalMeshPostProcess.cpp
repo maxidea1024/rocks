@@ -462,9 +462,9 @@ void SkeletalMeshComponent::EndStoppedPostProcessEvents() noexcept {
 
 // --- 갱신 ---
 
-void SkeletalMeshComponent::AdvancePostProcess(double deltaSeconds) noexcept {
+bool SkeletalMeshComponent::AdvancePostProcess(double deltaSeconds) noexcept {
     if (!IsPostProcessPlaying() || !AllowsPostProcessLod()) {
-        return;
+        return false;
     }
 
     constexpr bool IsStarting = false;
@@ -472,7 +472,10 @@ void SkeletalMeshComponent::AdvancePostProcess(double deltaSeconds) noexcept {
         Log::Warning(skeletal_mesh_post_process::LogSkeletalMeshPostProcess,
                      "Post process animation graph {Asset} was not updated this frame: {Error}",
                      postProcess_->playback.Asset(), ErrorCodeName(updated.Error()));
+        return false;
     }
+
+    return true;
 }
 
 Result<void> SkeletalMeshComponent::UpdatePostProcess(double deltaSeconds,

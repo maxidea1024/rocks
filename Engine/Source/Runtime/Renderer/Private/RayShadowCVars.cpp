@@ -60,6 +60,19 @@ constinit CVar<float> SelfIntersectionDistanceVar =
               "r.RayTracing.Shadows.AvoidSelfIntersectionTraceDistance).")
         .Range(0.0f, 1000.0f);
 
+constinit CVar<float> PolyteErrorScaleVar =
+    cvar::Var("render.ray_shadows.polyte_error_scale", Defaults.polyteErrorScale)
+        .Help("On surfaces drawn with Polyte, shadow rays pass through back faces up to this many "
+              "times the error between the drawn clusters and the fallback mesh that the rays "
+              "meet. 0 uses render.ray_shadows.self_intersection_distance alone.")
+        .Range(0.0f, 100.0f);
+
+constinit CVar<float> PolyteErrorMaxDistanceVar =
+    cvar::Var("render.ray_shadows.polyte_error_max_distance", Defaults.polyteErrorMaxDistance)
+        .Help("Longest distance in centimeters that render.ray_shadows.polyte_error_scale can "
+              "give.")
+        .Range(0.0f, 10000.0f);
+
 constinit CVar<bool> TwoSidedVar = cvar::Var("render.ray_shadows.two_sided", Defaults.twoSided)
                                        .Help("Back faces block shadow rays too (UE "
                                              "r.RayTracing.Shadows.EnableTwoSidedGeometry).");
@@ -131,7 +144,8 @@ Result<void> RegisterRayShadowCVars(config::ConfigContext& context) noexcept {
     return context.Register(
         cvars::EnabledVar, cvars::DirectionalVar, cvars::PointVar, cvars::SpotVar, cvars::RectVar,
         cvars::MaxLightsVar, cvars::SamplesVar, cvars::NormalBiasVar,
-        cvars::SelfIntersectionDistanceVar, cvars::TwoSidedVar, cvars::AcceptFirstHitVar,
+        cvars::SelfIntersectionDistanceVar, cvars::PolyteErrorScaleVar,
+        cvars::PolyteErrorMaxDistanceVar, cvars::TwoSidedVar, cvars::AcceptFirstHitVar,
         cvars::SubsurfaceDistanceVar, cvars::SubsurfaceFadeStartVar, cvars::SubsurfaceFadeEndVar,
         cvars::DenoiserEnabledVar, cvars::DenoiserReconstructionSamplesVar,
         cvars::DenoiserPrefilterPassesVar, cvars::DenoiserTemporalVar,
@@ -150,6 +164,8 @@ RayShadowSettings RayShadowSettingsFromCVars() noexcept {
     settings.samples = cvars::SamplesVar.Get();
     settings.normalBias = cvars::NormalBiasVar.Get();
     settings.selfIntersectionDistance = cvars::SelfIntersectionDistanceVar.Get();
+    settings.polyteErrorScale = cvars::PolyteErrorScaleVar.Get();
+    settings.polyteErrorMaxDistance = cvars::PolyteErrorMaxDistanceVar.Get();
     settings.twoSided = cvars::TwoSidedVar.Get();
     settings.acceptFirstHit = cvars::AcceptFirstHitVar.Get();
     settings.subsurfaceDistance = cvars::SubsurfaceDistanceVar.Get();

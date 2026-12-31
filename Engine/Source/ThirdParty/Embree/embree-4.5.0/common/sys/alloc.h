@@ -63,7 +63,7 @@ namespace embree
         return (pointer) alignedMalloc(n*sizeof(value_type),alignment);
       }
 
-      __forceinline void deallocate( pointer p, size_type n ) {
+      __forceinline void deallocate( pointer p, size_type n [[maybe_unused]] ) {
         return alignedFree(p);
       }
 
@@ -130,11 +130,11 @@ namespace embree
       typedef std::size_t size_type;
       typedef std::ptrdiff_t difference_type;
 
-      __forceinline pointer allocate( size_type n ) {
+      __forceinline pointer allocate( size_type n [[maybe_unused]] ) {
         throw std::runtime_error("no allocation supported");
       }
 
-      __forceinline void deallocate( pointer p, size_type n ) {
+      __forceinline void deallocate( pointer p [[maybe_unused]], size_type n [[maybe_unused]] ) {
       }
 
       __forceinline void construct( pointer p, const_reference val ) {

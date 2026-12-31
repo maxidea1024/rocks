@@ -17,6 +17,7 @@
 #include <AnimationGraph/AnimationValueRef.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationGraph/AnimationValueType.h>
+#include <AnimationGraph/Trace/AnimationPoseCaptureKey.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipEventFilterContext.h>
 #include <AnimationRuntime/ClipEventHit.h>
@@ -39,15 +40,22 @@
 namespace rocks {
 
 class AnimationGraphUnit;
+class AnimationPoseCaptures;
 class AnimationStateMachineContext;
 class AnimationSyncGroups;
 class AnimationTransitionStack;
+struct AnimationCapturedPose;
 struct AnimationFoundState;
 struct AnimationGraphTrace;
 struct AnimationNodeType;
 struct AnimationPoseRecord;
 struct AnimationTransitionRequestOptions;
 struct AnimationUnitTotals;
+
+#if ROCKS_WITH_EDITOR_DATA
+// DebugCapturePoses의 부탁 한 번이 살아 있는 평가의 수다.
+inline constexpr uint32 AnimationPoseCaptureEvaluations = 60;
+#endif
 
 // 캐릭터 하나가 재생하는 그래프다(Docs/Design/AnimationGraph 14.4절). 갱신에서 시간을 옮기고
 // 이벤트와 root motion을 모으고, 평가에서 자세와 커브와 속성을 만든다. 갱신만 하고 평가를
@@ -310,6 +318,26 @@ public:
     // 있음 Unsupported.
     Result<void> DebugSetPlaybackPosition(Name graph, const ContentHash& program, uint32 node,
                                           double seconds) noexcept;
+
+    // keys의 노드가 내는 자세와 커브를 평가마다 남긴다(28.2절). 부탁은 평가
+    // AnimationPoseCaptureEvaluations번 뒤에 저절로 끝나고, 같은 열쇠로 다시 부르면 늘어난다. 보는
+    // 동안 프레임마다 부르고 그만 볼 때는 부르지 않으면 된다. 여러 곳이 부탁하면 합쳐진다.
+    // options.isQuery인 평가는 남기지 않고 수도 줄이지 않는다. 부탁이 없으면 평가에 드는 일이 없다.
+    //
+    // 새 열쇠가 있었으면 참이다. 그 자세는 다음 평가 뒤에 있다. 이 그래프에 없는 열쇠도 받는다(돌지
+    // 않는 노드와 같다). 오류: 할당 실패.
+    //
+    // 사용 예:
+    //   (void)instance.DebugCapturePoses(keys);
+    //   ...다음 평가 뒤...
+    //   const AnimationCapturedPose* const pose = instance.DebugCapturedPose(keys[0]);
+    //   if (pose != nullptr && pose->state == AnimationPoseCaptureState::Captured) { ... }
+    Result<bool> DebugCapturePoses(Span<const AnimationPoseCaptureKey> keys) noexcept;
+
+    // 부탁한 것의 지금이다. 부탁한 적이 없거나 끝났으면 nullptr이다. 다음에 평가하거나 부탁할
+    // 때까지 유효하다.
+    const AnimationCapturedPose*
+    DebugCapturedPose(const AnimationPoseCaptureKey& key) const noexcept;
 #endif
 
     // 평가에 쓰는 버퍼다. 진단과 시험이 수를 본다.
@@ -401,6 +429,9 @@ private:
                                   AnimationGraphTrace& out) const noexcept;
 
     // --- 평가 ---
+    // Evaluate의 본문이다. 밖에서 남길 자세의 시작과 끝을 알린다.
+    Result<void> EvaluateGraph(const RequiredBones& required, Pose& pose, PoseChannels& channels,
+                               const AnimationGraphEvaluation& options) noexcept;
     Result<void> SizeWorkPose(Array<Transform3f>& pose) noexcept;
 
     Allocator& allocator_;
@@ -449,6 +480,11 @@ private:
     bool hasWaitingLayers_ = false;
     // 바꾼 뒤로 성공한 갱신이 없는 레이어가 있을 수 있다(AnimationGraphUnit::EndContinuedLayers).
     bool hasContinuedLayers_ = false;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 남길 자세를 부탁받았을 때만 있다.
+    UniquePtr<AnimationPoseCaptures> captures_;
+#endif
 
     // 그래프의 실행 상태다. Initialize가 만든다. 위의 것을 쓰므로 먼저 지운다.
     UniquePtr<AnimationGraphUnit> unit_;

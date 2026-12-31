@@ -564,6 +564,7 @@ bool SkeletalMeshComponent::ComputeAnimationPose() noexcept {
     }
 
     ApplyPostProcess(*mesh);
+    TakeAttributeMotion();
     return true;
 }
 
@@ -767,10 +768,12 @@ void SkeletalMeshComponent::EvaluateBaseAttributes(const RequiredBones& required
 
 void SkeletalMeshComponent::RestoreReferencePose() noexcept {
     clipLocalShown_ = false;
+    StopAttributeMotion();
     CatchUpShownPose();
     ForgetInertialPose();
 
-    if (!clipPoseApplied_) {
+    // 밖에서 받은 자세는 그만둘 때 지운다.
+    if (!clipPoseApplied_ || debugPose_) {
         return;
     }
 

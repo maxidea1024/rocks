@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
@@ -58,6 +59,9 @@ public:
     GraphNavigator(const GraphNavigator&) = delete;
     GraphNavigator& operator=(const GraphNavigator&) = delete;
 
+    // 그래프를 새 탭으로 여는 함수다. 열었으면 참이다.
+    using OpenInNewTabHandler = Delegate<bool(Guid graph)>;
+
     // canvas를 따른다. 지금 보이는 그래프가 첫 자리다. 모델은 나중에 넣어도 된다. 오류: 빈 canvas
     // InvalidArgument, 이미 시작함 AlreadyExists, 할당·구독 실패(시작하지 않은 상태다).
     Result<void> Start(const SharedPtr<GraphCanvas>& canvas) noexcept;
@@ -86,10 +90,15 @@ public:
     // NavigateToChildGraph — 갈 곳을 보고 고른다). 없으면 거짓이다.
     bool OpenChildMenu() noexcept;
     // node의 하위 그래프로 간다. 여럿이면 종류가 적은 첫 역할이다. 하위 그래프가 없으면 거짓이다.
-    // 노드를 두 번 누를 때 부른다.
+    // 노드를 두 번 누를 때 부른다. Shift를 누르고 있으면 새 탭으로 연다(OpenByInput).
     bool Enter(Guid node) noexcept;
     // graph로 간다. 문서에 없으면 거짓이다(Warning).
     bool Open(Guid graph) noexcept;
+    // 사용자가 고른 graph로 간다. Shift를 누르고 있고 SetOnOpenInNewTab이 있으면 새 탭으로 열고,
+    // 아니면 Open이다. 하위 그래프 목록과 경로의 조각과 Enter가 부른다.
+    bool OpenByInput(Guid graph) noexcept;
+    // 새 탭으로 여는 처리기다(11.4.23절 GD-V177). 없으면 Shift를 보지 않는다. GraphTabs가 쓴다.
+    void SetOnOpenInNewTab(OpenInNewTabHandler&& handler) noexcept;
 
     // 주 그래프부터 지금 그래프까지의 경로를 out에 담는다(먼저 비운다). 보이는 그래프가 없으면
     // 비었다(닫힌 모델도 그렇다). 오류: 할당 실패, 문서 읽기 오류, 보던 그래프가 문서에서
@@ -134,6 +143,7 @@ private:
     GraphHistory history_;
     WeakPtr<GraphCanvas> canvas_;
     SharedPtr<GraphViewModel> model_;
+    OpenInNewTabHandler onOpenInNewTab_;
     // 지나온 길을 따라가는 중이면 그 자리다. 캔버스의 알림이 새 항목을 만들지 않는다.
     Optional<usize> moving_;
     uint64 revision_ = 1;

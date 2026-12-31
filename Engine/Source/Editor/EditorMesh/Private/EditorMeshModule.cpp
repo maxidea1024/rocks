@@ -15,8 +15,6 @@
 #include <EditorMesh/ClothEditSettings.h>
 #include <EditorMesh/ClothPaintSettings.generated.h>
 #include <EditorMesh/ClothPaintSettings.h>
-#include <EditorMesh/SkeletonViewSettings.generated.h>
-#include <EditorMesh/SkeletonViewSettings.h>
 #include <EditorShellApi/EditorShell.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
 #include <Inspector/InspectorModuleApi.h>
@@ -39,17 +37,13 @@ public:
     }
 
     // 메시 편집기 CVar(덧씌움 줄 — Docs/Design/MeshEditor 8.3절 5)와 천 칠하기 사용자 설정(14.6절
-    // 3), 스켈레톤 보기 사용자 설정(17.2절), 천 편집 프로젝트 설정(15.4절 3)을 올린다.
+    // 3), 천 편집 프로젝트 설정(15.4절 3)을 올린다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         if (auto registered = RegisterMeshEditorCVars(context); !registered) {
             return registered;
         }
 
         if (auto registered = context.RegisterSettings<ClothPaintSettings>(); !registered) {
-            return registered;
-        }
-
-        if (auto registered = context.RegisterSettings<SkeletonViewSettings>(); !registered) {
             return registered;
         }
 

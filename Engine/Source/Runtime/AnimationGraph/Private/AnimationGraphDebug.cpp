@@ -1,5 +1,6 @@
 #include "AnimationActiveTransition.h"
 #include "AnimationGraphUnit.h"
+#include "AnimationPoseCaptures.h"
 #include "AnimationStateMachine.h"
 #include "Nodes/StateMachineAnimationNode.h"
 
@@ -8,6 +9,7 @@
 #include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -16,6 +18,29 @@ namespace rocks {
 
 void AnimationGraphUnit::ForceState(uint32 machine, uint32 state, uint64 update) noexcept {
     MachineState(Program().Machines()[machine]).ForceState(state, update);
+}
+
+Result<bool>
+AnimationGraphInstance::DebugCapturePoses(Span<const AnimationPoseCaptureKey> keys) noexcept {
+    if (keys.IsEmpty()) {
+        return Result<bool>::Success(false);
+    }
+
+    if (!captures_) {
+        auto made = UniquePtr<AnimationPoseCaptures>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Result<bool>::Failure(made.Error());
+        }
+
+        captures_ = Move(made.Value());
+    }
+
+    return captures_->Ask(keys);
+}
+
+const AnimationCapturedPose*
+AnimationGraphInstance::DebugCapturedPose(const AnimationPoseCaptureKey& key) const noexcept {
+    return captures_ ? captures_->Find(key) : nullptr;
 }
 
 Result<void> AnimationGraphInstance::DebugSetState(Name machine, Name state) noexcept {

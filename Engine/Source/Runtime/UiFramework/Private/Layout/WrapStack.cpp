@@ -127,7 +127,10 @@ WrapStack::Line WrapStack::MeasureLine(usize begin, float limit) const noexcept 
         const auto& slot = slots_[line.end];
         const Vec2 desired = slot.placement.PaddedSize(child->GetDesiredSize());
         const bool wholeLine = !slot.forceNewLine && limit < slot.fillLineWhenSizeLessThan;
-        const float length = wholeLine ? limit : (vertical ? desired.y : desired.x);
+        const float wanted = vertical ? desired.y : desired.x;
+        const float length = wholeLine            ? limit
+                             : slot.shrinksToLine ? math::Min(wanted, limit)
+                                                  : wanted;
         if (line.last != count) {
             if (slot.forceNewLine || wholeLine || line.length + gap + length > limit) {
                 break;
@@ -231,6 +234,10 @@ Result<void> WrapStack::Arrange(const Geometry& geometry) noexcept {
             const auto& slot = slots_[i];
             const Vec2 desired = slot.placement.PaddedSize(child->GetDesiredSize());
             float length = vertical ? desired.y : desired.x;
+            if (slot.shrinksToLine) {
+                length = math::Min(length, limit);
+            }
+
             if ((!slot.forceNewLine && limit < slot.fillLineWhenSizeLessThan) ||
                 (i == line.last && slot.fillEmptySpace)) {
                 length = static_cast<float>(math::Max(0.0, line.length - along));

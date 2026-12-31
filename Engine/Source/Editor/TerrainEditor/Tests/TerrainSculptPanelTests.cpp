@@ -107,13 +107,13 @@ TEST(TerrainSculptPanel_RowsFollowTool) {
     SculptPanelScene scene(env);
     REQUIRE(scene.StartSculpt(env));
     TerrainEditMode& mode = *scene.Mode();
-    REQUIRE(scene.Rows().RootCount() == 5);
+    REQUIRE(scene.Rows().RootCount() == 6);
     CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
     CHECK(scene.HasCategory(1, "Tool Settings", {{"strength"}}));
     CHECK(scene.HasCategory(2, "Brush Settings",
                             {{"BrushRadius", "brushFalloff", "usesClay", "applyWithoutMoving"}}));
     CHECK(scene.HasEditLayers(3));
-    CHECK(scene.HasCategory(4, "Target Layers", {{"Layers", "LayerList"}}));
+    CHECK(scene.HasCategory(5, "Target Layers", {{"Layers", "LayerList"}}));
 
     REQUIRE(mode.SetTool(TerrainToolKind::Erase) && scene.Update());
     // 붓이 하나뿐이면 고르는 줄이 없다.
@@ -153,7 +153,7 @@ TEST(TerrainSculptPanel_ErosionRows) {
     REQUIRE(scene.StartSculpt(env));
     TerrainEditMode& mode = *scene.Mode();
     REQUIRE(mode.SetTool(TerrainToolKind::Erosion) && scene.Update());
-    REQUIRE(scene.Rows().RootCount() == 5);
+    REQUIRE(scene.Rows().RootCount() == 6);
     CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
     CHECK(scene.HasCategory(1, "Tool Settings",
                             {{"strength", "combinesLayers", "erosionThreshold", "erosionIterations",
@@ -181,7 +181,7 @@ TEST(TerrainSculptPanel_RampCells) {
     const float chosen[] = {1.0f};
     REQUIRE(scene.tools.Selection().WriteRegion(IntVec2(3, 3), IntVec2(3, 3), chosen));
     REQUIRE(mode.SetTool(TerrainToolKind::Ramp) && scene.Update());
-    REQUIRE(scene.Rows().RootCount() == 3);
+    REQUIRE(scene.Rows().RootCount() == 4);
     CHECK(scene.HasCategory(
         0, "Tool Settings",
         {{"RampHint", "RampButtons", "combinesLayers", "rampWidth", "rampSideFalloff"}}));
@@ -241,7 +241,7 @@ TEST(TerrainSculptPanel_MirrorCells) {
     REQUIRE(scene.StartSculpt(env));
     TerrainEditMode& mode = *scene.Mode();
     REQUIRE(mode.SetTool(TerrainToolKind::Mirror) && scene.Update());
-    REQUIRE(scene.Rows().RootCount() == 3);
+    REQUIRE(scene.Rows().RootCount() == 4);
     CHECK(scene.HasCategory(
         0, "Tool Settings",
         {{"mirrorPoint", "mirror.operation", "MirrorButtons", "mirror.smoothingWidth"}}));
@@ -432,7 +432,7 @@ TEST(TerrainSculptPanel_MaskRowsNeedRegion) {
     REQUIRE(scene.tools.Selection().WriteRegion(IntVec2(3, 3), IntVec2(3, 3), chosen));
     scene.modes.RequestUpdate();
     REQUIRE(scene.Update());
-    REQUIRE(scene.Rows().RootCount() == 6);
+    REQUIRE(scene.Rows().RootCount() == 7);
     CHECK(scene.HasCategory(3, "Select Mask", {{"ClearRegion", "usesRegion", "invertsRegion"}}));
     // 구멍은 영역을 따르지만 설정은 보이지 않는다(UE).
     REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Visibility) && scene.Update());
@@ -441,7 +441,7 @@ TEST(TerrainSculptPanel_MaskRowsNeedRegion) {
     scene.tools.Selection().ClearRegion();
     scene.modes.RequestUpdate();
     REQUIRE(scene.Update());
-    CHECK(scene.Rows().RootCount() == 5);
+    CHECK(scene.Rows().RootCount() == 6);
 }
 
 // Mask 도구의 영역 줄은 늘 보이고, 단추는 영역이 있어야 켜진다.
@@ -489,10 +489,10 @@ TEST(TerrainSculptPanel_HoleRows) {
     ServiceTerrainScene& setup = scene.tools.setup;
     REQUIRE(MakeHoleMaterial(setup, HoleMaskedPath, HoleMaskedId, true));
     REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Visibility) && scene.Update());
-    REQUIRE(scene.Rows().RootCount() == 4);
+    REQUIRE(scene.Rows().RootCount() == 5);
     CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
     CHECK(scene.HasCategory(1, "Brush Settings", {{"BrushRadius", "brushFalloff"}}));
-    CHECK(scene.HasCategory(3, "Target Layers",
+    CHECK(scene.HasCategory(4, "Target Layers",
                             {{"restriction", "HoleNotice", "Layers", "LayerList"}}));
     CHECK(Part<ui::NoticeBox>(scene.MakeCell("HoleNotice")) != nullptr);
 
@@ -501,7 +501,7 @@ TEST(TerrainSculptPanel_HoleRows) {
     scene.modes.RequestUpdate();
     REQUIRE(scene.Update());
     CHECK(scene.RowKey("HoleNotice") == 0);
-    CHECK(scene.HasCategory(3, "Target Layers", {{"restriction", "Layers", "LayerList"}}));
+    CHECK(scene.HasCategory(4, "Target Layers", {{"restriction", "Layers", "LayerList"}}));
 }
 
 TEST(TerrainSculptPanel_BrushShapeButtons) {

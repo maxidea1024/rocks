@@ -486,6 +486,10 @@ Result<void> MaterialInstanceEditing::Prepare(PreparedWrite& write) noexcept {
             [&](const MaterialInstanceObject& settings) noexcept {
                 if (standIn_ == nullptr) {
                     opened = OpenMaterialSettingAssets(packages_, settings, write.settingAssets);
+                    if (opened) {
+                        opened = CheckPolyteMaterialSetting(packages_, instance_, settings);
+                    }
+
                     return;
                 }
 

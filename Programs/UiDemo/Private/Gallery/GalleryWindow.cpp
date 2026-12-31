@@ -8,6 +8,7 @@
 #include "OutputLog/OutputLogView.h"
 #include "ProjectSettings/ProjectSettingsView.h"
 #include "TextPage.h"
+#include "WebBrowser/WebBrowserPage.h"
 #include "WebImages/WebImagesPage.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -432,6 +433,16 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
 
         webImages_ = Move(page.Value());
         result = AddTab(dock, WebImagesTab, webImages_->Root());
+    }
+
+    if (result) {
+        auto browser = WebBrowserPage::Create(context_);
+        if (!browser) {
+            return Fail("web browser page", browser);
+        }
+
+        webBrowser_ = Move(browser.Value());
+        result = AddTab(dock, WebBrowserTab, webBrowser_->Root());
     }
 
     if (result) {

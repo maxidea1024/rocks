@@ -103,7 +103,15 @@ private:
         out.axisX = Vec3(rowX.x / determinant, rowY.x / determinant, rowZ.x / determinant);
         out.axisY = Vec3(rowX.y / determinant, rowY.y / determinant, rowZ.y / determinant);
         out.axisZ = Vec3(rowX.z / determinant, rowY.z / determinant, rowZ.z / determinant);
-        out.translation = -BlendAxes(out, transform.translation, Vec3());
+        // 이동만은 Arm64에서도 두 번 반올림한다. Embree가 local2world를 Vec3fx로 들고, Vec3fx의
+        // madd는 Arm64에서 FMA를 쓰지 않는다(common/math/vec3fa.h). 외적은 vfloat4라 FMA다.
+        const Vec3& t = transform.translation;
+        const auto blend = [&](float x, float y, float z) noexcept {
+            return t.x * x + (t.y * y + t.z * z);
+        };
+        out.translation = -Vec3(blend(out.axisX.x, out.axisY.x, out.axisZ.x),
+                                blend(out.axisX.y, out.axisY.y, out.axisZ.y),
+                                blend(out.axisX.z, out.axisY.z, out.axisZ.z));
         return out;
     }
 

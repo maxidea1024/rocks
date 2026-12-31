@@ -76,7 +76,7 @@ void PolyteViewDepthMaterialPixel(PolyteViewDepthMaterialVaryings varyings, bool
 EditorHitProxyTargets PolyteHitProxyMaterialPixel(PolyteViewDepthMaterialVaryings varyings,
                                                   bool isFrontFace : SV_IsFrontFace) {
     PolyteViewDepthMaterialDiscard(varyings, isFrontFace);
-    return EditorHitProxyOutput(varyings.surface.x, varyings.surface.z + 1u);
+    return EditorHitProxyOutput(varyings.surface.x, varyings.surface.z + 1u, 0u);
 }
 
 float4 PolyteEditorSelectionMaterialPixel(PolyteViewDepthMaterialVaryings varyings,

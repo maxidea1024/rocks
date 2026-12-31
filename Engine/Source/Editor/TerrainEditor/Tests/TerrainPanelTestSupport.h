@@ -229,15 +229,17 @@ struct PanelSceneOf : Base {
         return true;
     }
 
-    // index번 범주가 edit layer 목록인지다.
+    // index번 범주가 edit layer 목록이고 그다음이 그 layer의 스크립트 brush 목록인지다.
     bool HasEditLayers(uint32 index) noexcept {
-        return HasCategory(index, "Edit Layers", {{"EditLayers", "EditLayerList"}});
+        return HasCategory(index, "Edit Layers", {{"EditLayers", "EditLayerList"}}) &&
+               HasCategory(index + 1, "Edit Layer Script Brushes", {{"ScriptBrushList"}});
     }
 
-    // 첫 범주의 줄이 tags와 같은 차례인지다. 다른 범주는 도구에 따라 보이는 edit layer 목록뿐이다.
+    // 첫 범주의 줄이 tags와 같은 차례인지다. 다른 범주는 도구에 따라 보이는 edit layer와
+    // 그 brush의 목록뿐이다.
     bool HasRows(Span<const StringView> tags) noexcept {
         const bool showsLayers = Mode()->ShowsEditLayers();
-        if (Rows().RootCount() != (showsLayers ? 2u : 1u) || (showsLayers && !HasEditLayers(1)) ||
+        if (Rows().RootCount() != (showsLayers ? 3u : 1u) || (showsLayers && !HasEditLayers(1)) ||
             Rows().ChildCount(Rows().RootKey(0)) != tags.Size()) {
             return false;
         }

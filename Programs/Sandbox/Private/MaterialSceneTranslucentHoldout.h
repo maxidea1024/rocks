@@ -39,8 +39,8 @@ inline constexpr rocks::uint32 TranslucentHoldoutSceneViewCount = 2;
 // 두 반투명 머티리얼의 opacity다(M_Translucent·M_AlphaHoldout 원본).
 inline constexpr double TranslucentHoldoutSceneOpacity = 0.35;
 
-constexpr rocks::uint32 TranslucentHoldoutSceneModeIndex(
-    TranslucentHoldoutSceneMode mode) noexcept {
+constexpr rocks::uint32
+TranslucentHoldoutSceneModeIndex(TranslucentHoldoutSceneMode mode) noexcept {
     return static_cast<rocks::uint32>(mode);
 }
 

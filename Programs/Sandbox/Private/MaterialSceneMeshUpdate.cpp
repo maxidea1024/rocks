@@ -253,6 +253,7 @@ bool MeshUpdateScene::Fill(uint32 frame, render::SceneChangeList& changes) noexc
         const uint32 first = frame == 0 ? 0u : FirstSwapped;
         changes.adds = Span<const render::RenderInstanceAdd>(adds_ + first,
                                                              MeshUpdateSceneObjectCount - first);
+        FillIndirectMeshes(changes);
     } else {
         const Mat4d localToWorld = TransformOf(MovingObject, frame);
         moved_ = {IdOf(MovingObject), localToWorld, localToWorld.GetTranslation(), false};
@@ -320,6 +321,19 @@ bool MeshUpdateScene::RequestPrepares(render::SceneChangeList& changes) noexcept
 
     changes.meshPrepares = requests_;
     return true;
+}
+
+// 게임 lane처럼 카드에 찍을 메시를 따로 정해 둔다. 이것이 없으면 그리는 메시가 바뀔 때마다 카드를
+// 다시 찍는 것이 맞다(Docs/Design/Renderer 53.14.7절).
+void MeshUpdateScene::FillIndirectMeshes(render::SceneChangeList& changes) noexcept {
+    for (uint32 index = 0; index < BoxCount; ++index) {
+        const uint32 object = FirstSwapped + index;
+        indirectMeshes_[index].id = IdOf(object);
+        indirectMeshes_[index].mesh = MeshOf(object, 0);
+        indirectMeshes_[index].sectionMaterials = MaterialsOf(object, 0);
+    }
+
+    changes.indirectMeshes = indirectMeshes_;
 }
 
 // 자세는 프레임마다 바뀐다. 메시를 바꾼 프레임에는 새 메시의 본 순서로 적은 지난 자세도 보낸다.

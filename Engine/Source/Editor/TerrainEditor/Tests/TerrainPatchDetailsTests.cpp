@@ -5,14 +5,13 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Base/InitializerList.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
-#include <Inspector/InspectorClassLayout.h>
-#include <Inspector/InspectorView.h>
 #include <Object/PropertyPath.h>
 #include <Terrain/EditLayers/TerrainPatchLayer.generated.h>
 #include <Terrain/EditLayers/TerrainPatchLayer.h>
@@ -31,17 +30,14 @@
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/NoticeBox.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
-#include <ToolElements/PropertyGrid/PropertyGrid.h>
-#include <ToolElements/PropertyGrid/PropertyGridItem.h>
-#include <ToolElements/PropertyGrid/PropertyGridSource.h>
-#include <UiFramework/Controls/Button.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/World.h>
 
+#include "../Private/Panel/Details/TerrainEditLayerOptions.h"
 #include "../Private/Panel/Patch/TerrainPatchActions.h"
 #include "../Private/Panel/Patch/TerrainPatchDetails.h"
-#include "../Private/Panel/Patch/TerrainPatchLayerChoices.h"
+#include "TerrainDetailsTestSupport.h"
 #include "TerrainPanelTestSupport.h"
 
 namespace rocks::test::terrain_editor::patch_details_tests_file {
@@ -54,12 +50,11 @@ using editor::TransactionScope;
 namespace {
 
 // 지형 둘과 패치를 보이는 Inspector 하나를 더한 장면이다.
-struct PatchDetailsScene : PanelScene {
-    explicit PatchDetailsScene(AssetEnv& env) noexcept : PanelScene(env), layouts(env.allocator) {
-    }
+struct PatchDetailsScene : details_support::DetailsSceneOf<PanelScene> {
+    using DetailsSceneOf::DetailsSceneOf;
 
     ~PatchDetailsScene() {
-        inspector.Reset();
+        CloseInspector();
         details.Reset();
     }
 
@@ -72,17 +67,12 @@ struct PatchDetailsScene : PanelScene {
         second = Owner(tools.AddTerrain());
         auto made = SharedPtr<TerrainPatchDetails>::TryMake(allocator, allocator,
                                                             tools.setup.service, notifications);
-        auto view =
-            SharedPtr<editor::InspectorView>::TryMake(allocator, allocator, shaper, ui::Platform{});
-        if (first.IsNull() || second.IsNull() || !made || !view ||
-            !made.Value()->Register(layouts) ||
-            !view.Value()->Initialize({.editors = &editors, .layouts = &layouts})) {
+        if (first.IsNull() || second.IsNull() || !made || !made.Value()->Register(layouts)) {
             return false;
         }
 
         details = made.Value();
-        inspector = view.Value();
-        return Settle();
+        return OpenInspector() && Settle();
     }
 
     World& GetWorld() noexcept {
@@ -191,81 +181,8 @@ struct PatchDetailsScene : PanelScene {
         return problem && problem.Value() == TerrainPatchProblem::None;
     }
 
-    bool Inspect(Span<const ObjectHandle> objects) noexcept {
-        editor::EditorLevelSession& levels = *tools.setup.level.levels;
-        const bool isSet = inspector
-                               ->SetTargets({.document = levels.Document(),
-                                             .commands = &levels.Commands(),
-                                             .objects = objects})
-                               .IsOk();
-        inspector->FlushPending();
-        return isSet;
-    }
-
-    ui::PropertyGridSource& Shown() noexcept {
-        return inspector->Grid()->Source();
-    }
-
-    // 필드의 도구 이름이나 단추 줄의 이름이 name인 줄의 key다. 없으면 0이다.
-    uint64 FindUnder(uint64 parent, StringView name) noexcept {
-        for (uint32 index = 0; index < Shown().ChildCount(parent); ++index) {
-            const uint64 key = Shown().ChildKey(parent, index);
-            ui::PropertyGridItem item;
-            if (Shown().Describe(key, item) &&
-                (item.internalName == name || item.persistId.EndsWith(name))) {
-                return key;
-            }
-
-            if (const uint64 found = FindUnder(key, name)) {
-                return found;
-            }
-        }
-
-        return 0;
-    }
-
-    uint64 FindShown(StringView name) noexcept {
-        for (uint32 index = 0; index < Shown().RootCount(); ++index) {
-            if (const uint64 found = FindUnder(Shown().RootKey(index), name)) {
-                return found;
-            }
-        }
-
-        return 0;
-    }
-
-    // 줄의 값 칸이나 줄 전체다. 없으면 null이다.
-    SharedPtr<ui::Element> ShownCell(StringView name) noexcept {
-        ui::PropertyGridItem item;
-        const uint64 key = FindShown(name);
-        if (key == 0 || !Shown().Describe(key, item)) {
-            return {};
-        }
-
-        auto whole = Shown().MakeWholeRowElement(item, allocator);
-        if (whole && whole.Value()) {
-            return whole.Value();
-        }
-
-        auto made = Shown().MakeValueElement(item, allocator);
-        return made ? made.Value() : SharedPtr<ui::Element>{};
-    }
-
-    bool PressRow(StringView name) noexcept {
-        const SharedPtr<ui::Element> cell = ShownCell(name);
-        auto* const button = Part<ui::Button>(cell);
-        if (button == nullptr) {
-            return false;
-        }
-
-        PressElement(*button);
-        return Settle();
-    }
-
     editor::EditorNotifications notifications;
-    editor::InspectorClassLayouts layouts;
     SharedPtr<TerrainPatchDetails> details;
-    SharedPtr<editor::InspectorView> inspector;
     ObjectHandle first{};
     ObjectHandle second{};
     uint64 requests = 0;
@@ -378,22 +295,24 @@ TEST(TerrainPatchDetails_LayerChoices) {
     const ObjectHandle patches[] = {scene.AddPatch(scene.first, firstLayer),
                                     scene.AddPatch(scene.second, secondLayer)};
 
-    TerrainPatchLayerChoices choices;
-    REQUIRE(choices.patches.TryPushBack(patches[0]));
+    TerrainEditLayerOptions choices(
+        TerrainEditLayerOptions::ForPatches(),
+        Delegate<World*()>::CreateLambda([&scene]() noexcept { return &scene.GetWorld(); }));
+    REQUIRE(choices.targets.TryPushBack(patches[0]));
     Array<String> options(TerrainAllocator());
-    REQUIRE(choices.Read(scene.GetWorld(), options));
+    REQUIRE(choices.Read(options));
     REQUIRE(options.Size() == 2);
     String name(TerrainAllocator());
     bool hasHills = false;
     bool hasRoads = false;
     for (const String& option : options) {
-        REQUIRE(choices.Describe(scene.GetWorld(), option.View(), name));
+        REQUIRE(choices.Describe(option.View(), name));
         hasHills = hasHills || name.View() == StringView("Hills");
         hasRoads = hasRoads || name.View() == StringView("Roads");
     }
 
     CHECK(hasHills && hasRoads);
-    REQUIRE(choices.Describe(scene.GetWorld(), "00000000-0000-0001-0000-000000000002", name));
+    REQUIRE(choices.Describe("00000000-0000-0001-0000-000000000002", name));
     CHECK(name.View() == StringView("Layer Not Found"));
 
     // Inspector의 칸에는 None이 더 있다.
@@ -403,9 +322,9 @@ TEST(TerrainPatchDetails_LayerChoices) {
     REQUIRE(combo != nullptr);
     CHECK(combo->OptionCount() == 3);
 
-    REQUIRE(choices.patches.TryPushBack(patches[1]));
+    REQUIRE(choices.targets.TryPushBack(patches[1]));
     options.Clear();
-    REQUIRE(choices.Read(scene.GetWorld(), options));
+    REQUIRE(choices.Read(options));
     CHECK(options.IsEmpty());
     CHECK(scene.tools.setup.EditorErrors() == 0 && scene.tools.setup.EditorWarnings() == 0);
 }

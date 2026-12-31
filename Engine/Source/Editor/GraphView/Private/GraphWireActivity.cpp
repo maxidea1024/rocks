@@ -23,10 +23,23 @@ float LevelAt(Span<const float> history, float fraction) noexcept {
 GraphWireLook ApplyWireActivity(const GraphWireLook& look,
                                 const GraphWireActivity& activity) noexcept {
     GraphWireLook out = look;
-    if (activity.kind == GraphWireActivityKind::Value) {
-        const float level = ClampLevel(activity.level);
-        out.color = look.color *
-                    (GraphDisabledWireColorScale + (1.0f - GraphDisabledWireColorScale) * level);
+    const float level = ClampLevel(activity.level);
+    const float shade = GraphDisabledWireColorScale + (1.0f - GraphDisabledWireColorScale) * level;
+    switch (activity.kind) {
+    case GraphWireActivityKind::Value:
+        out.color = look.color * shade;
+        break;
+    case GraphWireActivityKind::Idle:
+        out.color = look.color * GraphDisabledWireColorScale;
+        out.thickness = GraphIdleWireThickness;
+        break;
+    case GraphWireActivityKind::Weight:
+        out.color = look.color * shade;
+        out.thickness = math::Lerp(GraphWeightWireMinThickness, GraphWeightWireMaxThickness, level);
+        break;
+    case GraphWireActivityKind::None:
+    case GraphWireActivityKind::Signal:
+        break;
     }
 
     return out;

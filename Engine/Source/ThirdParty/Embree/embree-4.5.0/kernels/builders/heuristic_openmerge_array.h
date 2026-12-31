@@ -82,7 +82,7 @@ namespace embree
         }
 
         /*! move ranges */
-        __forceinline void moveExtentedRange(const PrimInfoExtRange& set, const PrimInfoExtRange& lset, PrimInfoExtRange& rset)
+        __forceinline void moveExtentedRange(const PrimInfoExtRange& set [[maybe_unused]], const PrimInfoExtRange& lset, PrimInfoExtRange& rset)
         {
           const size_t left_ext_range_size = lset.ext_range_size();
           const size_t right_size = rset.size();

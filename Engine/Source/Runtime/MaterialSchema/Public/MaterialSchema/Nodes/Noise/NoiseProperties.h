@@ -25,17 +25,17 @@ struct NoiseProperties {
     ROCKS_PROPERTY(Edit, Category = "Noise") float outputMin = -1.0f;
     ROCKS_PROPERTY(Edit, Category = "Noise") float outputMax = 1.0f;
     ROCKS_PROPERTY(Edit, Category = "Noise", SliderMin = 2, SliderMax = 8) float levelScale = 2.0f;
-    ROCKS_PROPERTY(
-        Edit, Category = "Noise",
-        EnableIf = "noiseFunction == NoiseFunction::GradientALU || noiseFunction == "
-                   "NoiseFunction::ValueALU || noiseFunction == NoiseFunction::GradientTex || "
-                   "noiseFunction == NoiseFunction::VoronoiALU")
+    ROCKS_PROPERTY(Edit, Category = "Noise",
+                   EnableIf =
+                       "noiseFunction == NoiseFunction::GradientALU || noiseFunction == "
+                       "NoiseFunction::ValueALU || noiseFunction == NoiseFunction::GradientTex || "
+                       "noiseFunction == NoiseFunction::VoronoiALU")
     bool tiling = false;
-    ROCKS_PROPERTY(
-        Edit, Category = "Noise", SliderMin = 4,
-        EnableIf = "tiling && (noiseFunction == NoiseFunction::GradientALU || noiseFunction == "
-                   "NoiseFunction::ValueALU || noiseFunction == NoiseFunction::GradientTex || "
-                   "noiseFunction == NoiseFunction::VoronoiALU)")
+    ROCKS_PROPERTY(Edit, Category = "Noise", SliderMin = 4,
+                   EnableIf =
+                       "tiling && (noiseFunction == NoiseFunction::GradientALU || noiseFunction == "
+                       "NoiseFunction::ValueALU || noiseFunction == NoiseFunction::GradientTex || "
+                       "noiseFunction == NoiseFunction::VoronoiALU)")
     uint32 repeatSize = 512;
 };
 
