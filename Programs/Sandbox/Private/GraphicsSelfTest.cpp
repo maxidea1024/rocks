@@ -1327,6 +1327,14 @@ bool SelectGraphicsSelfTestDevice(StringView token) noexcept {
     return false;
 }
 
+bool SelfTestRunsScreenGraphics(StringView graphics) noexcept {
+    // 창의 "opengl"은 OpenGL ES 장치다.
+    return selectedDevice == nullptr ||
+           GraphicsSelfTestDeviceTokenMatches(selectedDevice, graphics == StringView("opengl")
+                                                                  ? StringView("opengl-es")
+                                                                  : graphics);
+}
+
 int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuValidation,
                         GraphicsSelfTestScope scope) noexcept {
     selfTestModules = &modules;
