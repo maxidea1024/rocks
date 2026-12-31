@@ -6,7 +6,7 @@
 
 `Font`와 `FontFace`를 더블클릭하면 열리는 편집기 창 둘이다. UE 5.8 `FontEditor` 모듈에 대응한다. [5.5절](05-ImportCook.ko.md)의 요구를 채운다. 에셋의 칸과 검사는 [4장](04-Assets.ko.md), 미리 구운 글꼴은 [16장](16-Ft5Design.ko.md), 셸 계약은 [Rocks Strata](../RocksStrata/README.ko.md) 33장, 에셋 안 객체의 실행 취소는 [Rocks Strata 63장](../RocksStrata/63-AssetSubobjects.ko.md)이 정한다.
 
-상태: 개정 6(2027-01-01 — UT4f6 구현 반영). 세 검증(독립 설계, 반례, 사실 확인)은 개정 2에서 반영했다.
+상태: 개정 8(2027-01-01 — UT4f7 구현 반영). 세 검증(독립 설계, 반례, 사실 확인)은 개정 2에서 반영했다.
 
 ### 17.1 확인한 UE 5.8 사실
 
