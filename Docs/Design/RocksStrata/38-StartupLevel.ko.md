@@ -96,7 +96,7 @@
      - 색인 Revision이 바뀌면 배치 때 모델을 다시 만들고 고른 폴더를 경로로 다시 찾는다(사라졌으면 가장 가까운 조상).
 6. **빈 화면 단추(SL3).**
    - `PanelContext::mainFrameCommands`(`SharedPtr<const ui::CommandList>` — `ShellLevels::MainFrameCommandList()`, 셸 수명)를 더한다.
-   - Outliner 빈 화면 글 아래에 단추 둘이 그 목록의 `MainFrameNewLevelCommand`·`MainFrameOpenLevelCommand`를 실행한다. 켜짐은 명령을 따른다. 목록이 없으면(셸 밖 시험) 단추를 두지 않는다.
+   - Outliner 빈 화면 글 아래에 단추 둘이 그 목록의 `MainFrameNewLevelCommand`·`MainFrameOpenLevelCommand`를 실행한다. 켜짐은 명령을 따른다. 목록이 없으면(셸 밖 시험) 단추를 두지 않는다. 폭이 모자라면 단추가 줄을 바꾸고 줄마다 가운데에 모인다.
    - 재료: `PanelServices::mainFrameCommands`도 같은 값을 든다(`EditorFrameworkModule`이 `levels.MainFrameCommandList()`로 채우고 `PanelRegistry`·`ToolPartsGallery`가 그대로 넘긴다). `MakeOutlinerPanel`은 `Initialize` 전에 `OutlinerView::SetMainFrameCommands`로 준다.
    - 모양: 빈 자리는 세로 줄(안내 글 "No level is open" 가운데, 그 아래 단추 줄 — 단추 줄 위와 단추 사이 간격은 `CustomDialog.ButtonGap` 테마 값)을 패널 가운데에 둔다. 단추 글은 명령 정의의 `label`("New Level..."·"Open Level..."), 툴팁은 `description`이다(메뉴와 같은 문구 — 새 Loc 키가 없다). 누르면 `Execute(id)`, 켜짐은 `BindEnabled`로 `IsEnabled(id)`를 묻는다(Tryout 중 꺼짐 — 세부 4).
    - 목록은 있는데 정의가 없으면(셸 명령 등록 계약 위반) Error 로그(명령 id) 뒤 그 단추만 빠진다. 셸 안(레벨 세션이 있음)인데 목록이 없으면 Warning이다. 목록은 `Initialize` 전에만 받는다(뒤에 주면 Warning 뒤 무시).
