@@ -15,6 +15,7 @@
 #include "PlumeRegistryAssetLookup.h"
 #include "PlumeRenderLog.h"
 #include "PlumeRendererStates.h"
+#include "PlumeRibbonVertexUpdate.h"
 #include "PlumeSpriteMaterials.h"
 
 // Plume 장면 표현이다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4절 PU6c2 —
@@ -390,20 +391,34 @@ Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const r
     ++buildSerial_;
     lastBuiltBatches_ = 0;
     for (EffectSceneProxy& proxy : proxies_) {
-        // 1. 행이 아직 실리지 않음(null 행 포함).
-        const render::RenderInstanceId object = scene_->ParticleInstanceOf(proxy.primitive);
-        if (object.slot.IsNull() || !proxy.data || proxy.renderers.IsEmpty()) {
+        // null 행은 그릴 곳이 없다(UE 장면 proxy 없음 — Ribbon 정점 자료도 만들지 않는다).
+        if (proxy.primitive.IsNull() || !proxy.data || proxy.renderers.IsEmpty()) {
             continue;
         }
 
+        const render::RenderInstanceId object = scene_->ParticleInstanceOf(proxy.primitive);
         Result<void> added = Result<void>::Success();
         (void)world_->With<EffectComponent>(proxy.component, [&](EffectComponent& effect) noexcept {
-            // 2. 실효 그리기 거짓, 3. 인스턴스 없음·옛 실행 설정으로 돎, 4. 이 인스턴스의 값을
-            // 아직 읽지 않음(첫 tick 전 — 다시 만든 인스턴스 포함).
+            // 3. 인스턴스 없음·옛 실행 설정으로 돎, 4. 이 인스턴스의 값을 아직 읽지 않음(첫 tick
+            // 전 — 다시 만든 인스턴스 포함).
             const PlumeSystemInstance* instance = effect.Instance();
-            if (!effect.IsRenderingEffective() || instance == nullptr ||
-                effect.InstanceSystemData() != proxy.data.Get() ||
+            if (instance == nullptr || effect.InstanceSystemData() != proxy.data.Get() ||
                 instance->TickSerial() != proxy.readTickSerial) {
+                return;
+            }
+
+            // Ribbon 정점 자료는 건너뛰기 1·2·5–9보다 먼저 읽은 tick 번호로만 다시 만든다(10.21.4절
+            // PUD460 — 그리지 않은 build 뒤 일시정지 중에 그릴 수 있게 되어도 지금 입자 버퍼와 같은
+            // tick의 자료를 그린다).
+            if (auto updated = PlumeUpdateRibbonVertexData(
+                    *proxy.data, *instance, proxy.readTickSerial, proxy.renderers.View());
+                !updated) {
+                added = Move(updated);
+                return;
+            }
+
+            // 1. 행이 아직 실리지 않음, 2. 실효 그리기 거짓.
+            if (object.slot.IsNull() || !effect.IsRenderingEffective()) {
                 return;
             }
 
@@ -413,6 +428,7 @@ Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const r
             input.instance = instance;
             input.renderers = proxy.renderers.View();
             input.componentOrigin = effect.WorldLocation();
+            input.componentToWorld = effect.WorldMatrix();
             input.buildSerial = buildSerial_;
             input.scene = scene_;
             input.primitive = proxy.primitive;

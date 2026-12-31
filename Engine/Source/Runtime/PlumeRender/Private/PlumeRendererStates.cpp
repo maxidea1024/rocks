@@ -75,8 +75,8 @@ render::RenderSpriteFacing RendererStateFacing(const PlumeRuntimeSpriteRenderer&
 }
 
 // 머티리얼 상태의 목록 크기를 실행 설정 사본에 맞춘다(10.18.6절). 할당 실패면 거짓이다.
-bool BuildSpriteMaterialState(const PlumeRendererMaterialSettings& settings, uint32 slot,
-                              PlumeRendererMaterialState& out) noexcept {
+bool BuildRendererMaterialState(const PlumeRendererMaterialSettings& settings, uint32 slot,
+                                PlumeRendererMaterialState& out) noexcept {
     out.slot = slot;
     const usize entries = settings.entries.Size();
     if (!out.values.TryResize(settings.values.Count()) ||
@@ -98,18 +98,18 @@ bool BuildSpriteMaterialState(const PlumeRendererMaterialSettings& settings, uin
 }
 
 // 머티리얼 binding의 User 번호를 푼다(User 머티리얼 리더는 늘 원소 하나).
-void ResolveSpriteMaterialUsers(const PlumeRendererMaterialSettings& settings,
-                                const PlumeParameterStore& users,
-                                PlumeRendererMaterialState& state) noexcept {
+void ResolveRendererMaterialUsers(const PlumeRendererMaterialSettings& settings,
+                                  const PlumeParameterStore& users,
+                                  PlumeRendererMaterialState& state) noexcept {
     settings.user.ResolveUsers(users, Span<int32>(&state.userIndex, 1));
     settings.values.ResolveUsers(users, state.valueUserIndices.View());
     settings.objects.ResolveUsers(users, state.objectUserIndices.View());
 }
 
 // tick 직후 머티리얼 binding 값을 읽는다(User 머티리얼, 수 binding, 텍스처 binding).
-void ReadSpriteMaterialValues(const PlumeRendererMaterialSettings& settings,
-                              const PlumeSystemInstance& instance, const PlumeInstanceDataRow& at,
-                              PlumeRendererMaterialState& state) noexcept {
+void ReadRendererMaterialValues(const PlumeRendererMaterialSettings& settings,
+                                const PlumeSystemInstance& instance, const PlumeInstanceDataRow& at,
+                                PlumeRendererMaterialState& state) noexcept {
     const PlumeParameterStore& users = instance.Users();
     state.user = settings.user.ReadValue(&users, Span<const int32>(&state.userIndex, 1), 0);
     settings.values.Read(at.buffer, at.row, &instance.Frame(), &users,
@@ -136,7 +136,7 @@ bool BuildSpriteRendererState(const PlumeRuntimeSpriteRenderer& sprite, bool def
     out.pixelCoverageBlend = math::Clamp(sprite.settings.pixelCoverageBlend, 0.0f, 1.0f);
     return state.values.TryResize(sprite.parameters.Count()) &&
            state.userIndices.TryResize(sprite.parameters.Count()) &&
-           BuildSpriteMaterialState(sprite.material, slot, state.material);
+           BuildRendererMaterialState(sprite.material, slot, state.material);
 }
 
 // enabled 리더(원소 0개면 binding 없음)의 User 번호를 푼다.
@@ -167,7 +167,7 @@ void ResolveSpriteUsers(const PlumeRuntimeSpriteRenderer& sprite, const PlumePar
         sprite.visibilityTag.ResolveUsers(users, Span<int32>(&state.visibilityTagUserIndex, 1));
     }
 
-    ResolveSpriteMaterialUsers(sprite.material, users, state.material);
+    ResolveRendererMaterialUsers(sprite.material, users, state.material);
 }
 
 // Sprite 렌더러의 tick 직후 값을 읽는다.
@@ -183,7 +183,7 @@ void ReadSpriteValues(const PlumeRuntimeSpriteRenderer& sprite, const PlumeSyste
                                   Span<PlumeRendererParameterValue>(&state.visibilityTagValue, 1));
     }
 
-    ReadSpriteMaterialValues(sprite.material, instance, at, state.material);
+    ReadRendererMaterialValues(sprite.material, instance, at, state.material);
 }
 
 } // namespace
@@ -208,6 +208,13 @@ Result<void> PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool d
                 out.Clear();
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
+        } else if (slot.kind == PlumeRendererKind::Ribbon) {
+            // Ribbon은 입자가 아닌 binding을 읽지 않고 머티리얼 binding만 읽는다(10.21.4절).
+            if (!BuildRendererMaterialState(data.ribbonRenderers[slot.index].material, group,
+                                            state.material)) {
+                out.Clear();
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
         }
 
         state.material.slot = group;
@@ -220,7 +227,7 @@ Result<void> PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool d
 
 void PlumeWarnUndrawnRenderers(const PlumeSystemRuntimeData& data) noexcept {
     for (const PlumeRendererDrawSlot& slot : data.rendererDrawOrder) {
-        if (slot.kind == PlumeRendererKind::Sprite) {
+        if (slot.kind == PlumeRendererKind::Sprite || slot.kind == PlumeRendererKind::Ribbon) {
             continue;
         }
 
@@ -243,8 +250,10 @@ void PlumeReadRendererStates(const PlumeSystemRuntimeData& data,
     for (PlumeRendererState& state : states) {
         const bool resolve = !state.usersResolved || state.usersInstance != instanceMark ||
                              state.usersVersion != users.LayoutVersion();
-        // Ribbon은 enabled만 읽는다(UE 리본은 parameter store를 읽지 않는다 — 10.21.2절). Mesh의
-        // 속성·User 객체 리더는 PU7e4, Light 리더는 PU7e6이 읽는다.
+        // Ribbon은 enabled와 머티리얼 binding만 읽는다(UE 리본 layout은 parameter store를 읽지
+        // 않는다 — 10.21.2절, 머티리얼 binding은 모든 렌더러가 읽는다 — UE
+        // ProcessMaterialParameterBindings). Mesh의 속성·User 객체 리더는 PU7e4, Light 리더는
+        // PU7e6이 읽는다.
         switch (state.kind) {
         case PlumeRendererKind::Sprite: {
             const PlumeRuntimeSpriteRenderer& sprite = data.spriteRenderers[state.index];
@@ -259,9 +268,11 @@ void PlumeReadRendererStates(const PlumeSystemRuntimeData& data,
             const PlumeRuntimeRibbonRenderer& ribbon = data.ribbonRenderers[state.index];
             if (resolve) {
                 ResolveEnabledUser(ribbon.enabled, users, state);
+                ResolveRendererMaterialUsers(ribbon.material, users, state.material);
             }
 
             ReadEnabledValue(ribbon.enabled, instance, at, state);
+            ReadRendererMaterialValues(ribbon.material, instance, at, state.material);
             break;
         }
         case PlumeRendererKind::Mesh: {

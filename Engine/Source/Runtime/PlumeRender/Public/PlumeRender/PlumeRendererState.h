@@ -6,6 +6,7 @@
 #include <EnginePlume/PlumeRendererKind.h>
 #include <Plume/PlumeRendererParameterValue.h>
 #include <PlumeRender/PlumeRendererMaterialState.h>
+#include <PlumeRender/PlumeRibbonRendererState.h>
 #include <PlumeRender/PlumeSpriteRendererState.h>
 
 namespace rocks {
@@ -14,9 +15,9 @@ namespace rocks {
 // 10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4·10.18.5절, 10.21-Pu7eRenderConnection.ko.md
 // 10.21.2절). 실행 설정이 바뀌면 다시 만든다. 상태 목록 차례는 실행 설정 rendererDrawOrder다.
 // - kind·index: 렌더러 종류와 그 종류 실행 설정 목록(spriteRenderers 등) 안 번호.
-// - sprite: Sprite 종류별 값(kind가 Sprite일 때만 뜻이 있다).
-// - values·userIndices: tick 직후 읽은 입자가 아닌 binding 값과 그 User 번호(리더 차례 — 지금은
-//   Sprite만 읽는다),
+// - sprite·ribbon: Sprite·Ribbon 종류별 값(kind가 그 종류일 때만 뜻이 있다).
+// - values·userIndices: tick 직후 읽은 입자가 아닌 binding 값과 그 User 번호(리더 차례 — Sprite만
+//   읽는다, Ribbon은 입자가 아닌 binding이 없다),
 //   usersVersion·usersInstance는 User 번호를 푼 저장소 판과 인스턴스 표지(TickSerial() >> 32 —
 //   인스턴스마다 고유, usersResolved가 참일 때만 뜻이 있다). 판은 저장소마다 따로 세므로 인스턴스를
 //   다시 만들면 표지로 다시 푼다.
@@ -27,18 +28,18 @@ namespace rocks {
 //   지난 build 뒤 tick했을 때만 묶음 deltaSeconds가 그 값, PUD430·PUD435). World 프레임 번호가
 //   아니라 build 번호를 쓰는 까닭은 World pause 중에는 Plume tick이 돌지 않아 프레임 번호도
 //   그대로이기 때문이다.
-// - material: 머티리얼 참조·덮어쓰기 상태(10.18.6절 — 지금은 Sprite만 푼다, Ribbon·Mesh는
-//   PU7e3·e4).
+// - material: 머티리얼 참조·덮어쓰기 상태(10.18.6절 — Sprite·Ribbon이 푼다, Mesh는 PU7e4).
 //
 // 수명: EffectSceneProxy가 가진다. 스레드: 게임 lane 전용이다.
 struct PlumeRendererState {
     explicit PlumeRendererState(Allocator& allocator) noexcept
-        : values(allocator), userIndices(allocator), material(allocator) {
+        : ribbon(allocator), values(allocator), userIndices(allocator), material(allocator) {
     }
 
     PlumeRendererKind kind = PlumeRendererKind::Sprite;
     uint32 index = 0;
     PlumeSpriteRendererState sprite;
+    PlumeRibbonRendererState ribbon;
     Array<PlumeRendererParameterValue> values;
     Array<int32> userIndices;
     uint32 usersVersion = 0;

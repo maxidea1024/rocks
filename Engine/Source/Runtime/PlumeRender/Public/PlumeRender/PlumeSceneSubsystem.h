@@ -45,10 +45,11 @@ class RenderSceneSubsystem;
 //   덮어쓰기 텍스처를 에셋 id로 풀어(PlumeRenderAssetLookup) 렌더러 상태마다 행 자원 묶음을 만들고,
 //   마지막으로 받아들여진 묶음과 다를 때만 SetParticleResources로 보낸다(10.18.6·10.21.3절 — 실패는
 //   Warning, 앞 묶음이 남는다).
-// - BuildParticles는 행이 실린 효과마다 Sprite 묶음을 낸다(10.18.5절). 실효 그리기가 거짓이거나,
-//   인스턴스가 없거나 다른 실행 설정으로 돌거나, 지금 인스턴스 값을 아직 읽지 않았으면 그 효과를
-//   건너뛴다. 머티리얼 칸이 준비 중이면 그 렌더러 묶음을 빼고, 준비되면 머티리얼과 매개변수
-//   덮어쓰기를 싣는다(10.18.6절).
+// - BuildParticles는 행이 실린 효과마다 Sprite·Ribbon 묶음을 낸다(10.18.5·10.21.4절). Ribbon 정점
+//   자료는 건너뛰기보다 먼저, 읽은 tick 번호가 바뀌었을 때만 다시 만든다(null 행은 만들지 않는다).
+//   실효 그리기가 거짓이거나, 인스턴스가 없거나 다른 실행 설정으로 돌거나, 지금 인스턴스 값을 아직
+//   읽지 않았으면 그 효과를 건너뛴다. 머티리얼 칸이 준비 중이면 그 렌더러 묶음을 빼고, 준비되면
+//   머티리얼과 매개변수 덮어쓰기를 싣는다(10.18.6절).
 //
 // 사용 예(시험 — 엔진이 모듈 시작으로 catalog에 올린다):
 //   const WorldSubsystemType types[] = {PlumeWorldSubsystem::Type(), RenderSceneSubsystem::Type(),

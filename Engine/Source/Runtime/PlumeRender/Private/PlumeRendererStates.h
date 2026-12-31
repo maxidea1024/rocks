@@ -16,21 +16,21 @@ struct PlumeSystemRuntimeData;
 
 // data의 렌더러마다 상태를 rendererDrawOrder 차례로 만든다(Docs/Design/Plume/10-Renderers/
 // 10.21-Pu7eRenderConnection.ko.md 10.21.2절 — Sprite는 Automatic 풀이, NRS:111–119·179–188).
-// 행 자원 머티리얼 칸은 Sprite 상태 차례로 매긴다(묶음 행 자원은 PU7e2). 앞 내용을 지운다.
+// 행 자원 묶음 번호는 상태 번호다(10.21.3절). 앞 내용을 지운다.
 // defaultPixelCoverage는 프로젝트 기본값(참이면 Enabled — UE DefaultPixelCoverageMode)이다.
 // 오류: OutOfMemory(그때 out은 비어 있다).
 Result<void> PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool defaultPixelCoverage,
                                       Array<PlumeRendererState>& out) noexcept;
 
-// 아직 그리지 않는 종류(Ribbon·Mesh·Light — PU7e3·e4·e6 전)의 렌더러마다 Warning 한 줄을
+// 아직 그리지 않는 종류(Mesh·Light — PU7e4·e6 전)의 렌더러마다 Warning 한 줄을
 // 낸다(10.21.2절 미지원 종류 경고 — 조용히 그리지 않는 일이 없게 한다). 장면 subsystem이 실행
 // 설정마다 한 번 부른다.
 void PlumeWarnUndrawnRenderers(const PlumeSystemRuntimeData& data) noexcept;
 
 // tick 직후 binding·enabled 값을 읽고 tick 간격과 nextBuild(이 tick 뒤 첫 장면 build 번호)를
 // 적는다(UE PostSystemTick 렌더러 값 읽기 — Sprite는 binding·enabled·보이기 tag·머티리얼,
-// Ribbon·Mesh는 지금 enabled만, Light는 PU7e6). 인스턴스나 User 저장소 판이 바뀌었으면 User 번호를
-// 다시 푼다. states는 data로 만든 것이어야 한다.
+// Ribbon은 enabled·머티리얼, Mesh는 지금 enabled만, Light는 PU7e6). 인스턴스나 User 저장소 판이
+// 바뀌었으면 User 번호를 다시 푼다. states는 data로 만든 것이어야 한다.
 void PlumeReadRendererStates(const PlumeSystemRuntimeData& data,
                              const PlumeSystemInstance& instance, uint64 nextBuild,
                              Array<PlumeRendererState>& states) noexcept;

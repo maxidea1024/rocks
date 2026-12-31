@@ -173,6 +173,23 @@ render::RenderTextureExtent SpriteMaterialExtent(const TextureRenderInfo& info) 
     return {info.width, info.height, volume ? info.depth : array ? info.slices : 1u};
 }
 
+// 렌더러 상태의 머티리얼 사본이다(Sprite·Ribbon — 다른 종류는 아직 묶음 머티리얼이 없어 null).
+const PlumeRendererMaterialSettings*
+PlumeRendererMaterialOf(const PlumeSystemRuntimeData& data,
+                        const PlumeRendererState& state) noexcept {
+    switch (state.kind) {
+    case PlumeRendererKind::Sprite:
+        return &data.spriteRenderers[state.index].material;
+    case PlumeRendererKind::Ribbon:
+        return &data.ribbonRenderers[state.index].material;
+    case PlumeRendererKind::Mesh:
+    case PlumeRendererKind::Light:
+        break;
+    }
+
+    return nullptr;
+}
+
 // 항목 index의 경고를 한 번만 남긴다(bit가 이미 섰으면 거짓).
 bool SpriteMaterialFirstWarning(PlumeRendererMaterialState& state, usize index,
                                 uint8 bit) noexcept {
@@ -185,13 +202,12 @@ bool SpriteMaterialFirstWarning(PlumeRendererMaterialState& state, usize index,
 }
 
 // 항목 하나의 덮어쓰기를 만든다(뺄 항목이면 거짓 — 경고는 여기서 남긴다).
-bool MakeSpriteMaterialOverride(const PlumeRuntimeSpriteRenderer& sprite,
-                                PlumeRendererMaterialState& state, usize index,
-                                const render::RenderMaterialDesc& desc, const Vec3& lwcTile,
-                                const RenderSceneSubsystem& scene, RenderPrimitiveId primitive,
-                                StringView system, uint32 renderer,
+bool MakeSpriteMaterialOverride(const PlumeRendererMaterialSettings& settings,
+                                PlumeRendererKind kind, PlumeRendererMaterialState& state,
+                                usize index, const render::RenderMaterialDesc& desc,
+                                const Vec3& lwcTile, const RenderSceneSubsystem& scene,
+                                RenderPrimitiveId primitive, StringView system, uint32 renderer,
                                 render::RenderParticleMaterialOverride& out) noexcept {
-    const PlumeRendererMaterialSettings& settings = sprite.material;
     const PlumeSpriteMaterialEntry& entry = settings.entries[index];
     const StringView name = settings.entryNames[index].View();
     out = render::RenderParticleMaterialOverride{};
@@ -207,11 +223,12 @@ bool MakeSpriteMaterialOverride(const PlumeRuntimeSpriteRenderer& sprite,
 
         if (!SpriteMaterialTextureFits(SpriteMaterialTextureKind(desc, out.parameter), info)) {
             if (SpriteMaterialFirstWarning(state, index, PlumeRendererMaterialWarnedTextureKind)) {
-                Log::Warning(LogPlumeRender,
-                             "Plume system {System} sprite renderer {Renderer} material texture "
-                             "parameter {Parameter} gets a texture of another kind; the override "
-                             "is not applied",
-                             system, renderer, name);
+                Log::Warning(
+                    LogPlumeRender,
+                    "Plume system {System} {RendererKind} renderer {Renderer} material texture "
+                    "parameter {Parameter} gets a texture of another kind; the override "
+                    "is not applied",
+                    system, PlumeRendererKindName(kind), renderer, name);
             }
 
             return false;
@@ -231,9 +248,9 @@ bool MakeSpriteMaterialOverride(const PlumeRuntimeSpriteRenderer& sprite,
 
     if (SpriteMaterialFirstWarning(state, index, PlumeRendererMaterialWarnedValue)) {
         Log::Warning(LogPlumeRender,
-                     "Plume system {System} sprite renderer {Renderer} material parameter "
+                     "Plume system {System} {RendererKind} renderer {Renderer} material parameter "
                      "{Parameter} value is not finite; the override is not applied",
-                     system, renderer, name);
+                     system, PlumeRendererKindName(kind), renderer, name);
     }
 
     return false;
@@ -257,17 +274,18 @@ Result<void> PlumeCollectRendererMaterialResources(
     }
 
     for (PlumeRendererState& state : states) {
-        // 묶음은 렌더러 상태마다 하나다(묶음 번호 = 상태 번호). 아직 Sprite만 자원을 담는다
-        // (Ribbon·Mesh는 PU7e3·e4, Light 묶음은 빈다).
+        // 묶음은 렌더러 상태마다 하나다(묶음 번호 = 상태 번호). Sprite·Ribbon이 머티리얼 하나와
+        // 텍스처를 담는다(Mesh는 PU7e4, Light 묶음은 빈다).
         (void)groups.TryPushBack(PlumeResourceGroupRange{});
         PlumeResourceGroupRange& group = groups.Last();
         group.materialBegin = static_cast<uint32>(materials.Size());
         group.textureBegin = static_cast<uint32>(textures.Size());
-        if (state.kind != PlumeRendererKind::Sprite) {
+        const PlumeRendererMaterialSettings* found = PlumeRendererMaterialOf(data, state);
+        if (found == nullptr) {
             continue;
         }
 
-        const PlumeRendererMaterialSettings& settings = data.spriteRenderers[state.index].material;
+        const PlumeRendererMaterialSettings& settings = *found;
         PlumeRendererMaterialState& material = state.material;
         // User 값이 머티리얼이면 먼저다(UE GetUsedMaterials). 쓸 수 없는 값은 알리고 렌더러
         // material을 쓴다.
@@ -275,20 +293,24 @@ Result<void> PlumeCollectRendererMaterialResources(
         if (material.user.wrongSpace) {
             if (!material.userWarned) {
                 material.userWarned = true;
-                Log::Warning(LogPlumeRender,
-                             "Plume system {System} sprite renderer {Renderer} User material "
-                             "{Binding} holds an object of another object space; the renderer "
-                             "material is used",
-                             system, state.index, settings.userBinding.View());
+                Log::Warning(
+                    LogPlumeRender,
+                    "Plume system {System} {RendererKind} renderer {Renderer} User material "
+                    "{Binding} holds an object of another object space; the renderer "
+                    "material is used",
+                    system, PlumeRendererKindName(state.kind), state.index,
+                    settings.userBinding.View());
             }
         } else if (!material.user.handle.IsNull()) {
             asset = lookup.MaterialAsset(material.user.handle);
             if (asset.IsNull() && !material.userMaterialWarned) {
                 material.userMaterialWarned = true;
-                Log::Warning(LogPlumeRender,
-                             "Plume system {System} sprite renderer {Renderer} User material "
-                             "{Binding} is not a material asset; the renderer material is used",
-                             system, state.index, settings.userBinding.View());
+                Log::Warning(
+                    LogPlumeRender,
+                    "Plume system {System} {RendererKind} renderer {Renderer} User material "
+                    "{Binding} is not a material asset; the renderer material is used",
+                    system, PlumeRendererKindName(state.kind), state.index,
+                    settings.userBinding.View());
             }
         }
 
@@ -296,10 +318,11 @@ Result<void> PlumeCollectRendererMaterialResources(
             asset = lookup.MaterialAsset(settings.material);
             if (asset.IsNull() && !material.rendererMaterialWarned) {
                 material.rendererMaterialWarned = true;
-                Log::Warning(LogPlumeRender,
-                             "Plume system {System} sprite renderer {Renderer} material is not a "
-                             "material asset; it is drawn with the default material",
-                             system, state.index);
+                Log::Warning(
+                    LogPlumeRender,
+                    "Plume system {System} {RendererKind} renderer {Renderer} material is not a "
+                    "material asset; it is drawn with the default material",
+                    system, PlumeRendererKindName(state.kind), state.index);
             }
         }
 
@@ -325,11 +348,13 @@ Result<void> PlumeCollectRendererMaterialResources(
             if (wrongSpace || (!object.IsNull() && texture.IsNull())) {
                 if (SpriteMaterialFirstWarning(material, index,
                                                PlumeRendererMaterialWarnedTexture)) {
-                    Log::Warning(LogPlumeRender,
-                                 "Plume system {System} sprite renderer {Renderer} material "
-                                 "texture parameter {Parameter} value is not a texture asset; "
-                                 "the override is not applied",
-                                 system, state.index, settings.entryNames[index].View());
+                    Log::Warning(
+                        LogPlumeRender,
+                        "Plume system {System} {RendererKind} renderer {Renderer} material "
+                        "texture parameter {Parameter} value is not a texture asset; "
+                        "the override is not applied",
+                        system, PlumeRendererKindName(state.kind), state.index,
+                        settings.entryNames[index].View());
                 }
 
                 continue;
@@ -368,12 +393,11 @@ bool PlumeSpriteMaterialBlend(const MaterialRenderInfo& info, BlendMode& out) no
 }
 
 Result<void>
-PlumeAppendSpriteMaterialOverrides(const PlumeRuntimeSpriteRenderer& sprite,
-                                   PlumeRendererState& state, const MaterialRenderInfo& info,
-                                   const Vec3& lwcTile, const RenderSceneSubsystem& scene,
-                                   RenderPrimitiveId primitive, StringView system,
-                                   Array<render::RenderParticleMaterialOverride>& out) noexcept {
-    const PlumeRendererMaterialSettings& settings = sprite.material;
+PlumeAppendRendererMaterialOverrides(const PlumeRendererMaterialSettings& settings,
+                                     PlumeRendererState& state, const MaterialRenderInfo& info,
+                                     const Vec3& lwcTile, const RenderSceneSubsystem& scene,
+                                     RenderPrimitiveId primitive, StringView system,
+                                     Array<render::RenderParticleMaterialOverride>& out) noexcept {
     PlumeRendererMaterialState& material = state.material;
     if (info.desc == nullptr || settings.entries.IsEmpty()) {
         return Result<void>::Success();
@@ -386,11 +410,12 @@ PlumeAppendSpriteMaterialOverrides(const PlumeRuntimeSpriteRenderer& sprite,
             material.parameters[index] = FindSpriteMaterialParameter(info.desc->parameters, entry);
             if (material.parameters[index] < 0 &&
                 SpriteMaterialFirstWarning(material, index, PlumeRendererMaterialWarnedParameter)) {
-                Log::Warning(LogPlumeRender,
-                             "Plume system {System} sprite renderer {Renderer} material has no "
-                             "{Kind} parameter named {Parameter}; the override is not applied",
-                             system, state.index, SpriteMaterialKindName(entry.kind),
-                             settings.entryNames[index].View());
+                Log::Warning(
+                    LogPlumeRender,
+                    "Plume system {System} {RendererKind} renderer {Renderer} material has no "
+                    "{Kind} parameter named {Parameter}; the override is not applied",
+                    system, PlumeRendererKindName(state.kind), state.index,
+                    SpriteMaterialKindName(entry.kind), settings.entryNames[index].View());
             }
         }
 
@@ -404,8 +429,8 @@ PlumeAppendSpriteMaterialOverrides(const PlumeRuntimeSpriteRenderer& sprite,
         }
 
         render::RenderParticleMaterialOverride value;
-        if (!MakeSpriteMaterialOverride(sprite, material, index, *info.desc, lwcTile, scene,
-                                        primitive, system, state.index, value)) {
+        if (!MakeSpriteMaterialOverride(settings, state.kind, material, index, *info.desc, lwcTile,
+                                        scene, primitive, system, state.index, value)) {
             continue;
         }
 

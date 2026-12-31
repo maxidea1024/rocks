@@ -15,10 +15,13 @@
 namespace rocks {
 
 class ParticleBuffer;
+struct PlumeRendererMaterialSettings;
+struct PlumeRuntimeRibbonRenderer;
 struct PlumeRuntimeSpriteRenderer;
 
-// World 하나의 입자 프레임을 만든다(지금은 Sprite — 10.21절 PU7e3·e4가 Ribbon·Mesh를 더한다,
-// Docs/Design/Plume/10-Renderers/ 10.18-Pu6cRenderData.ko.md 10.18.5절 — UE
+// World 하나의 입자 프레임을 만든다(Sprite·Ribbon — Mesh는 10.21절 PU7e4가 더한다,
+// Docs/Design/Plume/10-Renderers/ 10.18-Pu6cRenderData.ko.md 10.18.5절·10.21-Pu7eRenderConnection.ko.md
+// 10.21.4절 — UE
 // GenerateDynamicData·CreateViewUniformBuffer의 view와 무관한 값). Add로 효과마다 렌더러 묶음을
 // 계획하고(건너뛰기 3–9 — 9는 머티리얼 준비 중, 덮어쓰기는 계획 때 푼다 — 10.18.6절), Write가 값
 // 배열 크기를 한 번에 잡아 layout이 쓰는 열만 프레임 arena로 복사한다(PUD423).
@@ -47,6 +50,14 @@ public:
                              const PlumeRuntimeSpriteRenderer& sprite, const ParticleBuffer* buffer,
                              bool localSpace, const Vec3& lwcTile) noexcept;
 
+    // Ribbon 렌더러 하나의 묶음을 계획한다(Add가 이미터를 본 뒤 부른다 — 건너뛰기 4·5·7, 보관 정점
+    // 자료 없음·빈 sortedIndices, 9는 여기서 본다, 10.21.4절). state.ribbon의 정점 자료는
+    // PlumeRegenerateRibbon이 만든 것이고, input.instance가 있으면 그 tick 표지가 자료를 만든
+    // tick과 같아야 한다(다르면 입자 버퍼와 맞지 않아 묶음을 내지 않는다). 시험이 이미터 없이 부를
+    // 때는 instance가 null이다. 인자 뜻은 AddRenderer와 같다. 오류: OutOfMemory.
+    Result<void> AddRibbon(const PlumeSpriteBatchInput& input, PlumeRendererState& state,
+                           const PlumeRuntimeRibbonRenderer& ribbon, const ParticleBuffer* buffer,
+                           bool localSpace, const Vec3& lwcTile) noexcept;
     // 계획한 묶음 수다.
     usize PlannedCount() const noexcept {
         return planned_.Size();
@@ -65,8 +76,11 @@ private:
     struct Planned {
         // inputs_ 안 번호다(목록이 자라도 유효).
         uint32 input = 0;
+        // 묶음 모양이다(sprite·ribbon 가운데 그 종류의 렌더러 사본만 null이 아니다).
+        PlumeRendererKind kind = PlumeRendererKind::Sprite;
         const PlumeRendererState* state = nullptr;
         const PlumeRuntimeSpriteRenderer* sprite = nullptr;
+        const PlumeRuntimeRibbonRenderer* ribbon = nullptr;
         const ParticleBuffer* buffer = nullptr;
         bool localSpace = false;
         Vec3 lwcTile{};
@@ -86,9 +100,19 @@ private:
         uint32 ints = 0;
     };
 
+    // 묶음 머티리얼을 푼다(건너뛰기 9 — 준비 중이면 거짓). plan의 머티리얼·blend·덮어쓰기 구간을
+    // 채운다. 오류: OutOfMemory.
+    Result<bool> PlanMaterial(const PlumeSpriteBatchInput& input, PlumeRendererState& state,
+                              const PlumeRendererMaterialSettings& settings, const Vec3& lwcTile,
+                              Planned& plan) noexcept;
     void Fill(const Planned& plan, render::RenderParticleBatch& batch, Span<float> values,
               Span<uint16> halves, Span<int32> ints, uint32 firstValue, uint32 firstHalf,
               uint32 firstInt) const noexcept;
+    // Ribbon 묶음 하나를 채운다(값 복사와 RenderRibbonBatch — 배열은 arena로 옮긴다, 10.21.4절).
+    // 오류: arena 할당 실패.
+    Result<void> FillRibbon(const Planned& plan, render::RenderParticleBatch& batch,
+                            FrameArena& arena, Span<float> values, Span<uint16> halves,
+                            uint32 firstValue, uint32 firstHalf) const noexcept;
 
     // input을 inputs_에 둔다(같은 input을 이미 두었으면 그 번호).
     Result<uint32> StoreInput(const PlumeSpriteBatchInput& input) noexcept;

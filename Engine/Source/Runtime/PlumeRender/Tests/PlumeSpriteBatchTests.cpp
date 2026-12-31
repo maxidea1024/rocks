@@ -305,8 +305,8 @@ TEST(PlumeRender_SpriteBatchAutomatic) {
 }
 
 // PU7e1b: 렌더러 상태는 그리기 순서 차례로 서고(Mesh가 Sprite보다 앞인 시스템도), 종류와 종류 목록
-// 안 번호를 가진다. 행 자원 머티리얼 칸은 Sprite 상태 차례로 매긴다. 아직 그리지 않는 종류는
-// 렌더러마다 경고 한 줄이다(10.21.2절).
+// 안 번호를 가진다. 행 자원 묶음 번호는 상태 번호다(PU7e2). 아직 그리지 않는 종류(Mesh)는
+// 렌더러마다 경고 한 줄이고 Sprite·Ribbon은 경고하지 않는다(10.21.2절).
 TEST(PlumeRender_SpriteBatchStatesDrawOrder) {
     constexpr const char* UndrawnWarning =
         "Plume {Kind} renderer {Index} of {System}.{Emitter} is not drawn yet";
@@ -317,6 +317,7 @@ TEST(PlumeRender_SpriteBatchStatesDrawOrder) {
     SpriteBatchData data;
     REQUIRE(data.Add(particles, empty, false) != nullptr);
     REQUIRE(data.Add(particles, empty, false) != nullptr);
+    REQUIRE(data.data.ribbonRenderers.TryEmplaceBack(TestAllocator()));
     // 그리기 순서: Mesh 0, Sprite 1, Ribbon 0, Sprite 0.
     PlumeRendererDrawSlot mesh;
     mesh.kind = PlumeRendererKind::Mesh;
@@ -343,12 +344,19 @@ TEST(PlumeRender_SpriteBatchStatesDrawOrder) {
     CHECK(states[1].index == 1);
     CHECK(states[1].material.slot == 1);
     CHECK(states[2].kind == PlumeRendererKind::Ribbon);
+    CHECK(states[2].index == 0);
+    CHECK(states[2].material.slot == 2);
+    // 새 상태의 Ribbon 몫은 비어 있다(평활 0 — UE render state 다시 만들기와 같은 자리).
+    CHECK(!states[2].ribbon.hasData);
+    CHECK(states[2].ribbon.generatedTickSerial == 0);
+    CHECK(states[2].ribbon.smoothing.totalSegmentLength == 0.0f);
+    CHECK(states[2].ribbon.smoothing.angle == 0.0f);
     CHECK(states[3].kind == PlumeRendererKind::Sprite);
     CHECK(states[3].index == 0);
     CHECK(states[3].material.slot == 3);
 
     PlumeWarnUndrawnRenderers(data.data);
-    CHECK(logs.Count(UndrawnWarning) == 2);
+    CHECK(logs.Count(UndrawnWarning) == 1);
 }
 
 // pixel coverage: 모드마다 켜짐·색 비율(Enabled는 0), Automatic은 머티리얼 blend로(없으면 끔),

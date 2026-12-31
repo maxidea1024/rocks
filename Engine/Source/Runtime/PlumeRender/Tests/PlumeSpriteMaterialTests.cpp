@@ -54,18 +54,19 @@ constexpr uint32 MaskHeight = 32;
 constexpr uint32 MaterialNaNBits = 0x7FC00000u;
 
 // 시험 문구(PlumeRender·EnginePlume 경고 그대로)다.
-constexpr const char* MissingParameterWarning =
-    "Plume system {System} sprite renderer {Renderer} material has no {Kind} parameter named "
-    "{Parameter}; the override is not applied";
+constexpr const char* MissingParameterWarning = "Plume system {System} {RendererKind} renderer "
+                                                "{Renderer} material has no {Kind} parameter named "
+                                                "{Parameter}; the override is not applied";
 constexpr const char* UserNotMaterialWarning =
-    "Plume system {System} sprite renderer {Renderer} User material {Binding} is not a material "
+    "Plume system {System} {RendererKind} renderer {Renderer} User material {Binding} is not a "
+    "material "
     "asset; the renderer material is used";
-constexpr const char* TextureKindWarning =
-    "Plume system {System} sprite renderer {Renderer} material texture parameter {Parameter} gets "
-    "a texture of another kind; the override is not applied";
-constexpr const char* NonFiniteWarning =
-    "Plume system {System} sprite renderer {Renderer} material parameter {Parameter} value is not "
-    "finite; the override is not applied";
+constexpr const char* TextureKindWarning = "Plume system {System} {RendererKind} renderer "
+                                           "{Renderer} material texture parameter {Parameter} gets "
+                                           "a texture of another kind; the override is not applied";
+constexpr const char* NonFiniteWarning = "Plume system {System} {RendererKind} renderer {Renderer} "
+                                         "material parameter {Parameter} value is not "
+                                         "finite; the override is not applied";
 constexpr const char* IgnoredBindingWarning =
     "Plume {Kind} renderer {Renderer} material parameter {Parameter} binding {Variable} is "
     "ignored: {Reason}";
