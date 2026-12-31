@@ -11,8 +11,266 @@
     "AssetKind.FontFace": {
       "source": "Font Face"
     },
+    "FontEditor.AddFamily": {
+      "source": "Add Sub-Font Family"
+    },
+    "FontEditor.AddFamilyToolTip": {
+      "source": "Add a sub-font family to this composite font"
+    },
+    "FontEditor.Commands.Background": {
+      "source": "Background"
+    },
+    "FontEditor.Commands.BackgroundToolTip": {
+      "source": "Changes the background color of the font preview"
+    },
+    "FontEditor.Commands.Category": {
+      "source": "Font Editor"
+    },
+    "FontEditor.Commands.Foreground": {
+      "source": "Foreground"
+    },
+    "FontEditor.Commands.ForegroundToolTip": {
+      "source": "Changes the foreground color of the font preview"
+    },
     "FontEditor.CreateFailed": {
       "source": "{Name} could not be created"
+    },
+    "FontEditor.DefaultStyleNote": {
+      "source": "This font uses the default font of the engine. The fonts below are ignored."
+    },
+    "FontEditor.Entry.ChooseFileToolTip": {
+      "source": "Choose a font file from this computer"
+    },
+    "FontEditor.Entry.NameToolTip": {
+      "source": "The name of this font within the font family (click to edit)"
+    },
+    "FontEditor.Entry.RemoveToolTip": {
+      "source": "Remove this font from the font family"
+    },
+    "FontEditor.Entry.SubFaceToolTip": {
+      "source": "The face of the font file to use"
+    },
+    "FontEditor.EntryName.Empty": {
+      "source": "The font name cannot be empty or \"None\"."
+    },
+    "FontEditor.EntryName.Repeated": {
+      "source": "Another font of this font family already uses this name."
+    },
+    "FontEditor.Family.AddFont": {
+      "source": "Add Font"
+    },
+    "FontEditor.Family.AddFontToolTip": {
+      "source": "Add a new font to this font family"
+    },
+    "FontEditor.Family.AddOverride": {
+      "source": "Add Font Override"
+    },
+    "FontEditor.Family.AddOverrideToolTip": {
+      "source": "Overrides a font of the default font family, so that the characters of this font family use the font chosen here"
+    },
+    "FontEditor.Family.AddRange": {
+      "source": "Add Character Range"
+    },
+    "FontEditor.Family.AddRangeToolTip": {
+      "source": "Add a new character range to this sub-font family"
+    },
+    "FontEditor.Family.Cultures": {
+      "source": "Cultures:"
+    },
+    "FontEditor.Family.CulturesToolTip": {
+      "source": "An optional list of cultures that this sub-font family should be used with, separated by semicolons. Those cultures favor it and the others ignore it."
+    },
+    "FontEditor.Family.Default": {
+      "source": "Default Font Family"
+    },
+    "FontEditor.Family.DefaultToolTip": {
+      "source": "The font family that will be used as the primary font source. All sub-font families should match the size and style of this one."
+    },
+    "FontEditor.Family.Fallback": {
+      "source": "Fallback Font Family"
+    },
+    "FontEditor.Family.FallbackToolTip": {
+      "source": "The font family that will be used for characters that neither the default font family nor any sub-font family supports."
+    },
+    "FontEditor.Family.RemoveToolTip": {
+      "source": "Remove this sub-font family from the composite font"
+    },
+    "FontEditor.Family.Scaling": {
+      "source": "Scaling Factor:"
+    },
+    "FontEditor.Family.ScalingToolTip": {
+      "source": "Scales the characters of this font family so that their size matches the default font family.\nOnly scalable fonts are scaled, not bitmap fonts."
+    },
+    "FontEditor.Family.Sub": {
+      "source": "Sub-Font Family #{Number, number}",
+      "args": {
+        "Number": "number"
+      }
+    },
+    "FontEditor.Family.SubToolTip": {
+      "source": "The name of this font family (click to edit)"
+    },
+    "FontEditor.Import.AskFailed": {
+      "source": "The font file could not be chosen ({Error})."
+    },
+    "FontEditor.Import.Failed": {
+      "source": "{File} could not be imported to {Path}. {Reason}"
+    },
+    "FontEditor.Import.FileTitle": {
+      "source": "Choose Font File"
+    },
+    "FontEditor.Import.NotAssigned": {
+      "source": "{Path} was created, but the font changed in the meantime. Choose the new font face in the typeface entry."
+    },
+    "FontEditor.Import.PathTaken": {
+      "source": "{Path} already exists. Choose another name."
+    },
+    "FontEditor.Import.PathTitle": {
+      "source": "Choose Where to Create the Font Face"
+    },
+    "FontEditor.Issue.CharacterMetricNotFinite": {
+      "source": "The advance of a character is not a number."
+    },
+    "FontEditor.Issue.CharacterOutsidePage": {
+      "source": "A character is outside of the page texture."
+    },
+    "FontEditor.Issue.CharacterPageOutOfRange": {
+      "source": "A character is on a page that does not exist."
+    },
+    "FontEditor.Issue.DefaultSizeOutOfRange": {
+      "source": "The default size must be between 1 and 1000."
+    },
+    "FontEditor.Issue.EmptyCulture": {
+      "source": "A culture name is empty."
+    },
+    "FontEditor.Issue.EmptyDefaultTypeface": {
+      "source": "The default font family needs at least one font."
+    },
+    "FontEditor.Issue.EmptySubTypeface": {
+      "source": "This sub-font family needs at least one font."
+    },
+    "FontEditor.Issue.InvalidCharacterRange": {
+      "source": "The first character must not come after the last one, and both must be U+10FFFF or lower."
+    },
+    "FontEditor.Issue.InvalidCodePointMapping": {
+      "source": "A code point has no character, or is above U+10FFFF."
+    },
+    "FontEditor.Issue.InvalidDistanceFieldRadius": {
+      "source": "The distance field radius must be 0 or greater."
+    },
+    "FontEditor.Issue.MetricNotFinite": {
+      "source": "A font metric is not a number."
+    },
+    "FontEditor.Issue.NegativeCharacterBox": {
+      "source": "A character has a negative position or size."
+    },
+    "FontEditor.Issue.PageContentChanged": {
+      "source": "The page texture was edited after the font was baked."
+    },
+    "FontEditor.Issue.PageInfoMismatch": {
+      "source": "The page information does not match the pages. Bake the font again."
+    },
+    "FontEditor.Issue.PageSizeChanged": {
+      "source": "The size of the page texture changed after the font was baked. Another font may use the same texture. Bake the font again."
+    },
+    "FontEditor.Issue.RepeatedCulture": {
+      "source": "A culture is listed more than once."
+    },
+    "FontEditor.Issue.RepeatedEntryName": {
+      "source": "Another font of this font family already uses this name."
+    },
+    "FontEditor.Issue.ScalingNotPositive": {
+      "source": "The scaling factor must be greater than 0."
+    },
+    "FontEditor.Issue.SubFaceCountUnknown": {
+      "source": "The number of faces in the font file is not known. Reimport the font face to check the face number."
+    },
+    "FontEditor.Issue.SubFaceOutOfRange": {
+      "source": "The font file has no face with this number."
+    },
+    "FontEditor.Issue.Unknown": {
+      "source": "This font has an invalid setting."
+    },
+    "FontEditor.Issue.UnreadableFace": {
+      "source": "Choose a font face. The font face is empty or could not be read."
+    },
+    "FontEditor.Issue.UnreadablePage": {
+      "source": "The page texture is empty or could not be read."
+    },
+    "FontEditor.Issues.FaceErrors": {
+      "source": "This font face has errors. Open it to fix them."
+    },
+    "FontEditor.Issues.TwoReasons": {
+      "source": "{First}\n{Second}"
+    },
+    "FontEditor.Name": {
+      "source": "Font Editor"
+    },
+    "FontEditor.Preview.BaselineKey": {
+      "source": "Baseline"
+    },
+    "FontEditor.Preview.DrawFontMetrics": {
+      "source": "Draw Font Metrics"
+    },
+    "FontEditor.Preview.DrawFontMetricsToolTip": {
+      "source": "Draws the line height, the glyph bounds and the baseline over the preview text"
+    },
+    "FontEditor.Preview.GlyphBoundsKey": {
+      "source": "Glyph Bounds"
+    },
+    "FontEditor.Preview.GraphemeClusterBoundsKey": {
+      "source": "Grapheme Cluster Bounds"
+    },
+    "FontEditor.Preview.LineBoundsKey": {
+      "source": "Line Bounds"
+    },
+    "FontEditor.Preview.NoRenderer": {
+      "source": "The preview is not available here."
+    },
+    "FontEditor.Preview.SampleText": {
+      "source": "The quick brown fox jumps over the lazy dog"
+    },
+    "FontEditor.Preview.ScaleToolTip": {
+      "source": "How many times the default size to draw the text"
+    },
+    "FontEditor.Preview.Undrawable": {
+      "source": "The text could not be drawn with this font ({Error})."
+    },
+    "FontEditor.Preview.UnreadableFont": {
+      "source": "The font could not be read ({Error})."
+    },
+    "FontEditor.Range.Custom": {
+      "source": "Custom"
+    },
+    "FontEditor.Range.FirstCharacterToolTip": {
+      "source": "The first character of this range, as the character itself.\nFor A-Z, enter A."
+    },
+    "FontEditor.Range.FirstDecimalToolTip": {
+      "source": "The first character of this range, as a decimal number.\nFor A-Z, enter 65."
+    },
+    "FontEditor.Range.FirstHexToolTip": {
+      "source": "The first character of this range, as a hexadecimal number.\nFor A-Z, enter 0x41."
+    },
+    "FontEditor.Range.LastCharacterToolTip": {
+      "source": "The last character of this range, as the character itself.\nFor A-Z, enter Z."
+    },
+    "FontEditor.Range.LastDecimalToolTip": {
+      "source": "The last character of this range, as a decimal number.\nFor A-Z, enter 90."
+    },
+    "FontEditor.Range.LastHexToolTip": {
+      "source": "The last character of this range, as a hexadecimal number.\nFor A-Z, enter 0x5A."
+    },
+    "FontEditor.Range.RemoveToolTip": {
+      "source": "Remove this character range from the sub-font family"
+    },
+    "FontEditor.Tab.CompositeFont": {
+      "source": "Composite Font"
+    },
+    "FontEditor.Tab.Details": {
+      "source": "Details"
+    },
+    "FontEditor.Tab.Preview": {
+      "source": "Preview"
     },
     "FontFaceEditor.Commands.Category": {
       "source": "Font Face Editor"

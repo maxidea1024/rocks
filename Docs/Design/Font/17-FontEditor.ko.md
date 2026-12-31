@@ -56,7 +56,7 @@ UE의 결함 셋은 따르지 않는다. Cultures를 확정할 때 실행 취소
 - **명령 셋** 둘, 툴바와 Asset 메뉴의 묶음, 썸네일 하나(`Font` — 17.8절).
 - **설정.** Preview의 배경색·글자색은 사용자 설정이다(`FontEditorSettings`). UE는 창마다 검정·흰색으로 다시 시작하지만, 텍스처 편집기의 배경색과 같은 규칙을 쓴다. 글·배율·metric 표시는 창마다다(UE와 같다).
 
-UT4f2가 올리는 것은 종류 둘과 `FontFaceEditor`, 그 명령 셋과 메뉴다. 그동안 `Font`는 일반 에셋 창으로 열린다.
+UT4f2가 종류 둘과 `FontFaceEditor`를, UT4f5가 `FontEditor`와 사용자 설정을 올린다. 명령 셋과 메뉴도 그때 함께다.
 
 다 만들었을 때의 의존(비공개, 쓰는 단계에서 더한다): `ModuleLoader`·`EditorShellApi`·`EditorFramework`·`EditorBackend`·`AssetDatabase`·`Inspector`·`Config`·`Font`·`Texture`·`TextLayout`·`TextLayoutBackend`·`UiWindowHost`·`UiFramework`·`UiCore`·`ToolElements`·`Input`·`PlatformWindow`·`PlatformBase`·`DesktopDialogs`·`RasterCodec`·`ImageCodec`·`Localization`. `TextLayoutBackend`는 하위 face 이름을 읽는 `InspectFontFile` 때문이다. 에디터 모듈은 ClientOnly 모듈에 의존할 수 있다(`EditorFramework`가 이미 그렇다).
 
@@ -84,7 +84,7 @@ UT4f2가 올리는 것은 종류 둘과 `FontFaceEditor`, 그 명령 셋과 메�
   - Save는 딸린 것을 먼저, 글꼴을 마지막에 저장한다. 딸린 것이 하나라도 실패하면 글꼴은 저장하지 않고, 실패한 파일의 이름을 보인다. 앞서 저장한 것은 저장된 채다. 끊긴 참조로 거부되면 그 참조를 묻고, 답이 오면 글꼴까지 이어서 저장한다.
   - 사용자가 고르지 않은 파일이 저장됐으므로 "Saved Rock and 2 other assets" 알림을 띄운다(재임포트가 함께 저장할 때와 같다).
   - 끝내기 물음은 더할 것이 없다. 창을 닫을 때는 저장을 묻지 않고, 끝낼 때의 Save Content가 열린 패키지를 모두 세므로 페이지도 이미 줄로 나온다. 거기서 페이지만 끄는 것은 사용자의 선택이라 막지 않는다.
-- **Details.** `compositeFont`는 숨긴다. 일반 배열 편집은 `FontSubTypeface`를 목록에서 빼기만 하고 객체를 지우지 않아 파일에 끊긴 객체가 남는다(63.1절). Font Type 행은 17.6절이 다룬다.
+- **Details.** `compositeFont`는 숨긴다(`FontDetailsLayout`). 일반 배열 편집은 `FontSubTypeface`를 목록에서 빼기만 하고 객체를 지우지 않아 파일에 끊긴 객체가 남는다(63.1절). Font Type 행은 17.6절이 다룬다.
 - **닫기.** 셸의 `CloseDocument`가 내용을 버리기 전에 `EditCommands::CancelDocumentDrags`를 부른다. 배율을 끄는 도중 창이 닫혀도 열린 끌기가 남지 않는다. 모든 에셋 편집기에 듣는다.
 
 ### 17.5 조합 글꼴 패널
@@ -94,11 +94,11 @@ UT4f2가 올리는 것은 종류 둘과 `FontFaceEditor`, 그 명령 셋과 메�
 1. **Default Font Family.** 머리글과 툴팁, 본문은 entry 칸들이다.
 2. **Fallback Font Family.** 머리글 오른쪽에 Scaling Factor와 Add Font Override.
 3. **보조 typeface마다.** 머리글(누르면 이름을 고침 — 비면 "Sub-Font Family #N". 그 기본 문구를 그대로 확정하면 이름을 비운 채 둔다), Cultures, Scaling Factor, Add Font Override, 삭제. 본문은 문자 구간 칸들, 그 아래 entry 칸들.
-4. **Add Sub-Font Family** 단추.
+4. **Add Sub-Font Family** 단추. 더하면 바로 이름을 고치게 한다.
 
 **entry 칸**(`TypefaceEntryTile`)
 
-- 이름(`InlineEditableText`)은 그 entry의 글꼴로 그린다(UE와 같다. 읽지 못하는 face면 셸 글꼴): 빈 이름·"None"과 같은 typeface 안의 같은 이름은 까닭을 보이고 거절한다. 이름 비교는 `Name`의 비교(대소문자 무시)다.
+- 이름(`InlineEditableText`)은 셸 글꼴로 그린다(UE도 같다 — `GetPreviewFontStyle`은 어디서도 부르지 않는다). 그 글꼴의 모양은 Preview가 보인다. 빈 이름·"None"과 같은 typeface 안의 같은 이름은 까닭을 보이고 거절한다. 이름 비교는 `Name`의 비교(대소문자 무시)다.
 - 에셋 칸(`InspectorObjectEntryBox`, `FontFace`만). 바꾸면 하위 face 번호는 0이 된다(UE와 같다). 비울 수 있다.
 - 파일 고르기: 글꼴 파일 하나를 고른다(처음 폴더는 마지막으로 쓴 폴더) → 새 FontFace를 둘 곳을 묻는다(처음 폴더는 이 Font의 폴더. `/Engine` 글꼴이면 `/Game`. 이름은 파일 이름) → `EditorAssetSession::Import`로 가져온다(임포터는 `FontFaceImporter`, 옵션은 `createFont = No`) → entry에 넣고 → 그 FontFace 창을 연다. 가져오기는 새 파일이라 실행 취소되지 않고, entry에 넣는 것만 undo 하나다(UE와 같다).
   - 임포트는 열린 모든 창의 undo 기록을 지웠다. 끝 정리가 스스로 연 패키지를 닫을 때 닫기 guard를 거치는 `CloseOpened`를 불렀기 때문이다. 복제와 새 에셋 만들기도 같았다. UT4f4가 묻지 않고 닫는 `DiscardOpened`로 모두 고친다([RocksStrata 19.5절](../RocksStrata/19-EditDocuments.ko.md)).
@@ -123,7 +123,7 @@ UT4f2가 올리는 것은 종류 둘과 `FontFaceEditor`, 그 명령 셋과 메�
 
 **편집은 모두 `EditCommands`를 지난다.** `Font`의 `compositeFont`를 고치는 것은 `EditFields`(필드 하나), `FontSubTypeface`의 칸은 그 객체에 `SetProperty`나 `EditFields`다. 보조 typeface를 더하고 지우는 것은 63장의 진입점과 `EditFields`를 거래 하나로 묶는다. 담는 자리는 (이 Font, `compositeFont`)다. 지울 때는 목록에서 먼저 뺀다. 거래의 제목은 UE의 것을 쓴다(Add Font, Delete Font, Rename Font, Set Font Face Asset, Change Sub-Face, Set Scaling Factor, Add Character Range, Delete Character Range, Update Character Range, Add Sub-Font Family, Delete Sub-Font Family, Set Font Family Display Name, Add Font Override). Cultures는 "Set Cultures"다.
 
-**다시 짓기.** 편집마다 패널 전체를 다시 지으면 스크롤 자리와 키 초점을 잃는다. 패널은 typeface·entry·구간의 수와 차례가 그대로면 칸의 값만 맞추고, 바뀌었을 때만 그 typeface의 칸들을 다시 짓는다. 보조 typeface는 객체 handle로 짝을 찾는다.
+**다시 짓기.** 편집마다 패널 전체를 다시 지으면 스크롤 자리와 키 초점을 잃는다. 문서가 바뀌면 다음 프레임에 한 번 맞춘다. 보조 typeface의 구역은 객체 handle로 짝을 찾아, 어긋난 자리부터 빼고 넣는다. entry와 구간의 칸은 수만 맞춘다: 끝에서 더하거나 빼고, 남은 칸에 값을 다시 묶는다. 같은 값을 다시 묶는 것은 아무 일도 아니다.
 
 **읽기 전용 창**에서는 모든 칸이 꺼지고 더하기·지우기 단추가 없다. 에셋 칸의 찾아가기는 남는다.
 
@@ -181,7 +181,8 @@ class AssetReimportEdits {      // 같은 거래 안에서 임포트 앞뒤로 �
 - 화면이 위, 그 아래에 글 칸·배율·Draw Font Metrics(On Demand만)다. 글 칸은 초점을 받으면 모두 선택한다.
 - **On Demand**: 기본 typeface의 entry마다 한 줄이다. 왼쪽 열은 entry 이름(셸 글꼴), 오른쪽은 글이다. 크기는 `defaultSize` × 배율이다. entry마다 그 face 하나만 든 조합 기술을 만들어 그리므로 다른 face로 넘어가지 않는다. 없는 글자는 그 face의 U+FFFD, 그것도 없으면 `.notdef`로 보인다. face가 비었거나 읽지 못하는 줄은 글자 레이블을 만들지 않고 그 까닭을 셸 글꼴로 보인다. 읽지 못하는 글꼴로 레이블을 만들면 `FontText`가 셸 글꼴로 바꿔 그려 멀쩡해 보인다.
 - **Prebaked**: 글을 `prebaked`의 문자 표로 한 줄 놓는다. 자리 계산은 16.7·16.8절의 규칙이다. 페이지 텍스처의 칸을 그린다. 거리장 페이지는 알파를 R8로 올려 UiRender의 거리장 글자 경로(`PaintDistanceField`)로 그린다. 그 경로는 페이지의 값을 이미 받는다: `pixelSpread` = 2 × `distanceFieldRadius`, `bias` = 0.5, `emSpread` = `pixelSpread` ÷ 굽기 높이.
-- **metric 표시**: 색과 뜻은 UE와 같다(글리프 칸 주황, 글자 묶음 칸 노랑, 기준선 빨강, 줄 칸 초록). 오른쪽 아래에 범례. 자리는 그린 레이블의 `ShapedGlyphs`·`ShapedClusters`·`Baseline`·`LineHeight`에서 읽는다. 따로 셰이핑하지 않으므로 표시와 글자가 어긋나지 않는다.
+- **metric 표시**: 색과 뜻은 UE와 같다(글리프 칸 주황, 글자 묶음 칸 노랑, 기준선 빨강, 줄 칸 초록). 오른쪽 아래에 범례. 자리는 그린 레이블의 배치에서 읽는다(`FontMetricLabel::CollectMetrics`). 따로 셰이핑하지 않으므로 표시와 글자가 어긋나지 않는다. 글자 묶음 칸은 그 묶음의 글리프 칸을 모두 담는 칸이다.
+- **배경색과 글자색**: 툴바의 두 명령이 Preview 탭을 보이고 그 위에 색 고르기를 연다. 끌기를 놓을 때마다 바로 바뀌고 사용자 설정에 저장된다. 취소하면 연 때의 색으로 돌아간다(UE와 같다). 열려 있는 Font 창이 모두 함께 바뀐다.
 - 폭을 넘는 글은 잘리고, 줄이 많으면 세로로 스크롤한다.
 
 **FontFace Preview**(`FontFacePreviewPanel`)
@@ -325,3 +326,4 @@ face가 entry 안에서는 멀쩡해도 face 자신이 잘못일 수 있다(`Val
 | 1 | 2026-12-31 | 첫 판 |
 | 2 | 2026-12-31 | 세 검증 반영: 종류 바꾸기가 앞의 자료를 버리고 전환 임포트로 바뀜, Bake Settings, 창 내용 다시 만들기, 페이지를 직접 올려 그림, 글꼴 소스는 모듈에 하나, 딸린 페이지 저장, 임포트가 undo 기록을 지우는 결함, 검사 표의 빠진 종류, UE 배치와 이름 |
 | 3 | 2026-12-31 | UT4f2 구현 반영: Asset 메뉴의 명령 셋, 하위 face 목록은 묶음 행, 원본 줄과 목록을 다시 짓는 때, 단계마다 올리는 것 |
+| 4 | 2026-12-31 | UT4f5 구현 반영: entry 이름은 셸 글꼴, 칸을 맞추는 방식, metric 자리, 색 고르기 |

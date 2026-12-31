@@ -4,6 +4,7 @@
 #include "../Private/FontFaceEditorWindow.h"
 #include "../Private/FontFacePreviewPanel.h"
 #include "FontFaceTestBench.h"
+#include "PlainDetails.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
@@ -17,7 +18,6 @@
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
-#include <UiFramework/Layout/Overlay.h>
 
 // FontFace 창이다(Docs/Design/Font 17.11절). 셸처럼 등록한 편집기의 공장으로 연다: 탭 둘과 명령,
 // 재임포트가 끝난 뒤의 세부, 여닫기를 되풀이해도 글꼴 소스가 하나인 것, 놓은 뒤의 명령.
@@ -30,6 +30,7 @@ using asset_test::AssetEnv;
 using editor::AssetReimportMode;
 using font_face_test::FontFaceBench;
 using font_face_test::ShellText;
+using font_test::PlainDetails;
 
 namespace {
 
@@ -58,34 +59,6 @@ public:
     bool enabled = true;
     int recorded = 0;
     int newFile = 0;
-};
-
-// 세부 자리의 빈 요소와, 놓인 수다.
-struct PlainDetails {
-    editor::AssetDetailsExtension Extension(Allocator& allocator) noexcept {
-        PlainDetails* self = this;
-        Allocator* memory = &allocator;
-        return {.make = editor::AssetDetailsFactory::CreateLambda(
-                    [self, memory](const editor::AssetDetailsArgs& args) noexcept {
-                        using Made = Result<editor::AssetDetailsContent>;
-                        auto element = SharedPtr<ui::Overlay>::TryMake(*memory, *memory);
-                        if (!element) {
-                            return Made::Failure(element.Error());
-                        }
-
-                        self->layouts = args.instanceLayouts;
-                        editor::AssetDetailsContent content;
-                        content.element = SharedPtr<ui::Element>(element.Value());
-                        content.release =
-                            Delegate<void()>::CreateLambda([self]() noexcept { ++self->released; });
-                        return Made::Success(Move(content));
-                    }),
-                .lease = {}};
-    }
-
-    // 보기처럼 빌려 두고 창을 다 지은 뒤에 읽는다.
-    Span<const editor::InspectorInstanceLayout> layouts{};
-    int released = 0;
 };
 
 struct WindowBench {

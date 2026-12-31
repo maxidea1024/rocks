@@ -2,8 +2,8 @@ using Rocks.Build;
 using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
-// Font editor (Docs/Design/Font chapter 17): registers the Font and FontFace asset kinds and the font face asset editor (a window with a dock
-// area of a Details tab and a Preview tab on the shell asset editor host). Loaded at run time by the RocksStrata host (StrataFeatureModules,
+// Font editor (Docs/Design/Font chapter 17): registers the Font and FontFace asset kinds and the font and font face asset editors (windows
+// with a dock area of tabs on the shell asset editor host). Loaded at run time by the RocksStrata host (StrataFeatureModules,
 // DynamicModules) after EditorTexture.
 public sealed class EditorFont : EngineModuleRules
 {
@@ -15,18 +15,20 @@ public sealed class EditorFont : EngineModuleRules
     // registers with the shell extensions and fails without the shell.
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    protected override string[] PublicDependencies => ["Core"];
+    // ObjectRuntime, MetaSchema and CoreTypeBindings: the font editor user settings (their generated Settings reflection).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema", "CoreTypeBindings"];
 
     // ModuleLoader and EditorShellApi: the module entry and finding the shell. EditorFramework: the shell extensions, the menus and commands,
-    // and the export file dialog. Inspector: the source file and face rows of the details. EditorBackend and AssetDatabase: the asset document
-    // and the font file in its package. AssetRuntime and ObjectRuntime: the package bulk store and the open object. Font, TextLayout and
-    // TextLayoutBackend: the asset types, the font face description and the inspection of the font file. UiWindowHost: the shell text renderer
-    // that draws the preview. ToolElements, UiFramework and UiCore: the window content. PlatformWindow: the text box clipboard. PlatformBase:
-    // the exported file. Localization: the text.
+    // and the file dialogs. Inspector: the details rows and the asset boxes of the typeface entries. EditorBackend and AssetDatabase: the
+    // asset document and the font file in its package. AssetRuntime: the package bulk store. Font, TextLayout and TextLayoutBackend: the asset
+    // types, the font face description and the inspection of the font file. FontTools: the importer of the font files that the Font window
+    // adds. Config: the preview colors in the user settings. UiWindowHost: the shell text renderer that draws the preview. ToolElements,
+    // UiFramework and UiCore: the window content. PlatformWindow: the text box clipboard. PlatformBase: the exported file. Localization: the
+    // text.
     protected override string[] PrivateDependencies =>
     [
-        "ModuleLoader", "EditorShellApi", "EditorFramework", "Inspector", "EditorBackend", "AssetDatabase", "AssetRuntime", "ObjectRuntime",
-        "MetaSchema", "Font", "TextLayout", "TextLayoutBackend", "UiWindowHost", "ToolElements", "UiFramework", "UiCore", "PlatformWindow",
-        "PlatformBase", "Localization"
+        "ModuleLoader", "EditorShellApi", "EditorFramework", "Inspector", "EditorBackend", "AssetDatabase", "AssetRuntime", "Font",
+        "FontTools", "Config", "TextLayout", "TextLayoutBackend", "UiWindowHost", "ToolElements", "UiFramework", "UiCore",
+        "PlatformWindow", "PlatformBase", "Localization"
     ];
 }

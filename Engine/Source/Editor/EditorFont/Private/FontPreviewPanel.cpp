@@ -22,6 +22,7 @@
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Font/FontValidation.h>
 #include <Localization/Loc.h>
 #include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
@@ -64,9 +65,6 @@ constexpr TextLiteral UndrawableText =
 constexpr float RowGap = 8.0f;
 constexpr float NameGap = 12.0f;
 constexpr float ScaleBoxMinWidth = 56.0f;
-// defaultSize가 가질 수 있는 범위다(Font.h). 벗어난 값은 검사가 알리고 여기서는 잘라 그린다.
-constexpr int32 MinBaseSize = 1;
-constexpr int32 MaxBaseSize = 1000;
 
 } // namespace font_preview_panel_file
 
@@ -93,8 +91,7 @@ Result<void> FontPreviewPanel::Initialize(FontPreviewPanelArgs&& args) noexcept 
     initialized_ = true;
     args_ = Move(args);
     if (!shaper_ || args_.document == nullptr || args_.font.IsNull() || args_.packages == nullptr ||
-        args_.source == nullptr || args_.files == nullptr || !args_.background.IsBound() ||
-        !args_.foreground.IsBound()) {
+        args_.source == nullptr || args_.files == nullptr || args_.preferences == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -137,6 +134,7 @@ void FontPreviewPanel::Release() noexcept {
 
     released_ = true;
     update_.Stop();
+    colorPopup_.Release();
     if (surface_) {
         surface_->ReleaseColors();
     }
@@ -176,7 +174,14 @@ Result<void> FontPreviewPanel::BuildSamples() noexcept {
     grid_ = Move(grid.Value());
     message_ = Move(message.Value());
     key_ = Move(key.Value());
-    surface_->BindColors(Move(args_.background), Move(args_.foreground));
+    // 요소가 붙기 전에 그려도 고른 색이다. 묶은 뒤에는 다른 창이나 설정 창에서 바꾼 색도 따른다.
+    const FontEditorPreferences* const preferences = args_.preferences;
+    surface_->BindColors(Delegate<LinearColor()>::CreateLambda([preferences]() noexcept {
+                             return preferences->ColorOf(FontPreviewColor::Background);
+                         }),
+                         Delegate<LinearColor()>::CreateLambda([preferences]() noexcept {
+                             return preferences->ColorOf(FontPreviewColor::Foreground);
+                         }));
     message_->SetVisibility(ui::Visibility::Collapsed);
     key_->SetVisibility(ui::Visibility::Collapsed);
 
@@ -209,6 +214,15 @@ Result<void> FontPreviewPanel::BuildSamples() noexcept {
                                             .padding = padding,
                                             .horizontal = ui::StackAlignment::End,
                                             .vertical = ui::StackAlignment::End});
+    }
+
+    if (built) {
+        built = colorPopup_.Initialize(allocator_, shaper_);
+    }
+
+    if (built) {
+        built = surface_->TryAddSlot(colorPopup_.Anchor(), {.horizontal = ui::StackAlignment::Start,
+                                                            .vertical = ui::StackAlignment::Start});
     }
 
     return built ? TryAddSlot(SharedPtr<ui::Element>(surface_), ui::Fill(1.0f)) : Move(built);
@@ -346,11 +360,37 @@ void FontPreviewPanel::Refresh() noexcept {
     key_->SetVisibility(drawsMetrics_ && shownRows_ != 0 ? ui::Visibility::HitTestInvisible
                                                          : ui::Visibility::Collapsed);
     Report(updated ? ErrorCode::None : updated.Error());
+    if (wantedPicker_) {
+        const FontPreviewColor which = *wantedPicker_;
+        wantedPicker_ = {};
+        ShowColorPicker(which);
+    }
+}
+
+void FontPreviewPanel::OpenColorPicker(FontPreviewColor which) noexcept {
+    wantedPicker_ = which;
+    update_.Request();
+}
+
+void FontPreviewPanel::ShowColorPicker(FontPreviewColor which) noexcept {
+    FontEditorPreferences* const preferences = args_.preferences;
+    const auto opened = colorPopup_.Open({}, preferences->ColorOf(which),
+                                         Delegate<void(LinearColor)>::CreateLambda(
+                                             [preferences, which](LinearColor chosen) noexcept {
+                                                 // 실패는 설정을 쓰는 쪽이 남긴다.
+                                                 (void)preferences->SetColor(which, chosen);
+                                             }));
+    if (!opened) {
+        Log::Warning(LogEditorFont, "The font preview color picker could not open ({Error})",
+                     ErrorCodeName(opened.Error()));
+    }
 }
 
 Result<void> FontPreviewPanel::SyncRows(const CompositeFontView& view) noexcept {
     const Array<TypefaceEntryView>& entries = view.families[0].entries;
-    baseSize_ = static_cast<float>(math::Clamp(view.defaultSize, MinBaseSize, MaxBaseSize));
+    // 벗어난 크기는 세부가 알리고 여기서는 잘라 그린다.
+    baseSize_ =
+        static_cast<float>(math::Clamp(view.defaultSize, MinDefaultFontSize, MaxDefaultFontSize));
     while (rows_.Size() > entries.Size()) {
         RemoveLastRow();
     }

@@ -1,0 +1,143 @@
+#pragma once
+
+#include "CompositeFontEdits.h"
+#include "FontDetailsLayout.h"
+#include "FontEditorPreferences.h"
+
+#include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <EditorBackend/Documents/DocumentListener.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
+#include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks::ui {
+
+class CommandList;
+class CommandSet;
+class DockManager;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class CompositeFontPanel;
+class EditedFontFiles;
+class EditedFontSource;
+class FontFileImport;
+class FontPreviewPanel;
+class ShellExtensions;
+struct PanelSelfCheckContext;
+
+// Font 창 하나를 지을 재료다(모두 필수). editor는 host의 공장 인자, extensions는 세부
+// 공장(Inspector), commandSet은 모듈의 명령 셋, source·files·preferences는 모든 창이 나눈다. 창
+// 내용의 release까지 산다.
+struct FontEditorWindowArgs {
+    const AssetEditorArgs* editor = nullptr;
+    ShellExtensions* extensions = nullptr;
+    SharedPtr<ui::CommandSet> commandSet{};
+    EditedFontSource* source = nullptr;
+    EditedFontFiles* files = nullptr;
+    FontEditorPreferences* preferences = nullptr;
+};
+
+// Font 창 내용이다(Docs/Design/Font 17.4절 — UE FFontEditor). 독 영역 하나에 Composite Font와 그
+// 아래 Preview, 오른쪽에 Details를 둔다. 문서가 바뀌거나 글꼴이 쓰는 FontFace가 다른 창에서 바뀌면
+// 패널과 미리보기를 다시 맞춘다. Release 뒤에는 문서·명령·객체를 쓰지 않는다(AssetEditorContent
+// 계약). 소유 스레드 전용이다.
+//
+// 수명: SharedPtr로 만든다. 독 영역과 탭 내용은 셸 창이 쥐고, 이 객체는 host가 쥔 release가 쥔다.
+//
+// 사용 예(등록의 창 공장):
+//   auto window = SharedPtr<FontEditorWindow>::TryMake(allocator, allocator);
+//   if (auto built = window.Value()->Build(args); !built) { … }
+//   // Docks()를 창 내용으로, Commands()를 창 명령 목록으로 넘긴다
+class FontEditorWindow final : public EnableSharedFromThis<FontEditorWindow>,
+                               private DocumentListener,
+                               private TransactionListener {
+public:
+    explicit FontEditorWindow(Allocator& allocator) noexcept;
+    ~FontEditorWindow() noexcept;
+
+    FontEditorWindow(const FontEditorWindow&) = delete;
+    FontEditorWindow& operator=(const FontEditorWindow&) = delete;
+
+    // 탭과 명령 목록을 짓는다. 오류: 재료가 모자람 InvalidArgument, 패널·미리보기·세부 공장·독
+    // 영역의 오류(지은 것은 놓는다).
+    Result<void> Build(const FontEditorWindowArgs& args) noexcept;
+    // 문서와 글꼴을 놓는다(한 번 — 두 번째는 아무것도 하지 않는다).
+    void Release() noexcept;
+
+    // Preview 탭을 보이고 그 위에 색 고르기를 연다.
+    void RequestColor(FontPreviewColor which) noexcept;
+    bool CanChooseColor() const noexcept;
+
+    const SharedPtr<ui::DockManager>& Docks() const noexcept {
+        return docks_;
+    }
+
+    const SharedPtr<ui::CommandList>& Commands() const noexcept {
+        return commands_;
+    }
+
+    const SharedPtr<CompositeFontPanel>& Panel() const noexcept {
+        return panel_;
+    }
+
+    const SharedPtr<FontPreviewPanel>& Preview() const noexcept {
+        return preview_;
+    }
+
+    const FontDetailsLayout& DetailsLayout() const noexcept {
+        return detailsLayout_;
+    }
+
+    // 글꼴 파일 가져오기다(셸의 에셋 찾아가기가 없으면 null — 시험).
+    const SharedPtr<FontFileImport>& Import() const noexcept {
+        return import_;
+    }
+
+    // 셸 self-test 내용 검사다: 탭 셋이 열려 있고, 패널에 typeface가 둘 이상이고, 미리보기가
+    // 줄이나 그릴 것이 없는 까닭을 보인다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) const noexcept;
+
+private:
+    void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
+    void OnTransactionEvent(const TransactionEvent& event) noexcept override;
+
+    Result<void> BuildImport(const AssetEditorArgs& editor) noexcept;
+    Result<void> BuildPanel(const FontEditorWindowArgs& args) noexcept;
+    Result<void> BuildPreview(const FontEditorWindowArgs& args) noexcept;
+    Result<void> BuildDetails(const FontEditorWindowArgs& args) noexcept;
+    Result<void> BuildDocks() noexcept;
+    Result<void> Listen() noexcept;
+    void ChooseFile(const TypefaceEntryRef& entry) noexcept;
+    // 글꼴의 entry가 packages 가운데 하나의 face를 쓰는지다.
+    bool UsesAnyOf(Span<const AssetId> packages) const noexcept;
+    void InvalidateContent() noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    EditDocument* document_ = nullptr;
+    EditorPackageSet* packages_ = nullptr;
+    ObjectHandle font_{};
+    AssetId asset_{};
+    // 세부 보기가 부른다 — 세부 내용보다 먼저 선언해 나중에 부순다.
+    FontDetailsLayout detailsLayout_;
+    // 세부 보기가 빌려 다시 지을 때마다 읽는다. 세부 내용보다 먼저 선언해 나중에 부순다.
+    InspectorInstanceLayout detailsLayouts_[1]{};
+    AssetDetailsContent details_{};
+    SharedPtr<FontFileImport> import_;
+    SharedPtr<CompositeFontPanel> panel_;
+    SharedPtr<FontPreviewPanel> preview_;
+    SharedPtr<ui::CommandList> commands_;
+    SharedPtr<ui::DockManager> docks_;
+    bool hearsDocument_ = false;
+    bool hearsHistory_ = false;
+    bool released_ = false;
+};
+
+} // namespace rocks::editor

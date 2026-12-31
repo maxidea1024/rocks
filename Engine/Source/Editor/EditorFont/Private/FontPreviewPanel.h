@@ -1,12 +1,13 @@
 #pragma once
 
+#include "ColorPickerPopup.h"
 #include "CompositeFontView.h"
+#include "FontEditorPreferences.h"
 #include "FrameUpdate.h"
 
 #include <Core/Containers/Array.h>
-#include <Core/Delegate.h>
-#include <Core/Math/Color.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
@@ -51,9 +52,8 @@ struct FontPreviewPanelArgs {
     ui::FontText* text = nullptr;
     EditedFontSource* source = nullptr;
     EditedFontFiles* files = nullptr;
-    // 배경색과 글자색이다. Release 뒤에는 부르지 않는다.
-    Delegate<LinearColor()> background{};
-    Delegate<LinearColor()> foreground{};
+    // 배경색과 글자색이 있는 사용자 설정이다. 모든 Font 창이 함께 쓴다.
+    FontEditorPreferences* preferences = nullptr;
 };
 
 // 글자 크기에 곱하는 배율의 범위다(UE FFontEditor와 같다).
@@ -97,6 +97,9 @@ public:
     // 배율을 바꾼다. 범위로 자른다.
     void SetPreviewScale(float scale) noexcept;
     void SetDrawsMetrics(bool draws) noexcept;
+    // 색 고르기 팝업을 미리보기 위에 연다. 다음 갱신에 열므로 이제 막 보인 탭에서도 된다. 고른 색은
+    // 바로 설정에 저장된다.
+    void OpenColorPicker(FontPreviewColor which) noexcept;
 
     float PreviewScale() const noexcept {
         return scale_;
@@ -138,6 +141,10 @@ public:
         return key_.Get();
     }
 
+    const ColorPickerPopup& ColorPopup() const noexcept {
+        return colorPopup_;
+    }
+
     ui::EditableTextBox* TextBox() const noexcept {
         return textBox_.Get();
     }
@@ -177,6 +184,7 @@ private:
     void RebindSamples() noexcept;
     // 줄 대신 까닭 하나를 보인다. 빈 글이면 숨긴다.
     Result<void> ShowProblem(Text&& problem) noexcept;
+    void ShowColorPicker(FontPreviewColor which) noexcept;
     // 같은 오류가 이어지면 한 번만 남긴다.
     void Report(ErrorCode error) noexcept;
 
@@ -190,6 +198,9 @@ private:
     SharedPtr<ui::Grid> grid_{};
     SharedPtr<ui::TextLabel> message_{};
     SharedPtr<ui::Element> key_{};
+    ColorPickerPopup colorPopup_;
+    // 다음 갱신에 고르기를 열 색이다.
+    Optional<FontPreviewColor> wantedPicker_{};
     SharedPtr<ui::EditableTextBox> textBox_{};
     SharedPtr<ui::NumericEntryBox> scaleBox_{};
     SharedPtr<ui::CheckBox> metricsBox_{};

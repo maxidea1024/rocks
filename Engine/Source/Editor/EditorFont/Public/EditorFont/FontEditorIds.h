@@ -34,4 +34,25 @@ inline constexpr Guid FontFaceReimportNewFileCommand{FontFaceEditorCommandDomain
 inline constexpr Guid FontFaceExportCommand{FontFaceEditorCommandDomain, 3};
 inline constexpr uint32 FontFaceEditorCommandCount = 3;
 
+// Font 창의 셸 등록 이름과 탭 id다(배치 파일 `AssetEditor-FontEditor`, 메뉴
+// `AssetEditor.FontEditor.*`).
+inline constexpr StringView FontEditorName = "FontEditor";
+inline constexpr StringView FontEditorCompositeFontTab = "FontEditor.CompositeFont";
+inline constexpr StringView FontEditorPreviewTab = "FontEditor.Preview";
+inline constexpr StringView FontEditorDetailsTab = "FontEditor.Details";
+
+inline constexpr StringView FontEditorToolBarName = "AssetEditor.FontEditor.ToolBar";
+inline constexpr StringView FontEditorAssetMenuName = "AssetEditor.FontEditor.MainMenu.Asset";
+// 미리보기 색을 고르는 묶음이다.
+inline constexpr StringView FontEditorPreviewSection = "FontPreview";
+
+// Font 창의 명령 셋이다. 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다.
+inline constexpr StringView FontEditorCommandSetName = "Strata.FontEditor";
+// 명령 id 영역이다("STRFONTE").
+inline constexpr uint64 FontEditorCommandDomain = 0x535452464F4E5445ull;
+// 미리보기의 배경색과 글자색을 고른다.
+inline constexpr Guid FontBackgroundColorCommand{FontEditorCommandDomain, 1};
+inline constexpr Guid FontForegroundColorCommand{FontEditorCommandDomain, 2};
+inline constexpr uint32 FontEditorCommandCount = 2;
+
 } // namespace rocks::editor
