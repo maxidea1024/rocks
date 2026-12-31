@@ -7,6 +7,7 @@
 #include "../EditorAnimationLog.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
 #include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationRelatedAssets.h"
 #include "../Preview/AnimationSkeletonPreferences.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphCommands.h"
@@ -38,6 +39,7 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
@@ -81,6 +83,7 @@ Result<void> AnimationGraphEditorRegistration::Register(const Shell& shell,
     commands_ = &shell.commands;
     preferences_ = &shell.preferences;
     viewports_ = shell.viewports;
+    relatedAssets_ = shell.relatedAssets;
     skeletons_ = &shell.skeletons;
     Result<void> ready = RegisterKind(shell, lease);
     if (ready) {
@@ -137,6 +140,7 @@ void AnimationGraphEditorRegistration::Release() noexcept {
     commands_ = nullptr;
     preferences_ = nullptr;
     skeletons_ = nullptr;
+    relatedAssets_ = nullptr;
     viewports_ = nullptr;
 }
 
@@ -344,7 +348,8 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
                        .generic = commands_->FindSet(GenericCommandSetName),
                        .graphEditor = commands_->FindSet(GraphEditorCommandSetName),
                        .viewports = viewports_,
-                       .skeletons = skeletons_});
+                       .skeletons = skeletons_,
+                       .relatedAssets = relatedAssets_});
     if (built) {
         built = KeepWindow(window);
     }
@@ -358,6 +363,7 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
         .commands = window->Commands(),
         .elementCommands = window->ElementCommands(),
         .docks = window->Docks(),
+        .toolBarEnd = SharedPtr<ui::Element>(window->RelatedAssets()),
         .release = Delegate<void()>::CreateLambda([window]() noexcept { window->Release(); }),
         .confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
             [window](AssetEditorCloseReply&& reply) noexcept {
@@ -370,7 +376,13 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
 bool AnimationGraphEditorRegistration::SelfCheck(ui::Element& content,
                                                  const PanelSelfCheckContext& context) noexcept {
     if (const SharedPtr<AnimationGraphWindow> window = FindWindow(&content)) {
-        return window->SelfCheck(context);
+        const bool passed = window->SelfCheck(context);
+        // 기록이 없는 셸에는 줄이 없다.
+        return (relatedAssets_ == nullptr ||
+                CheckAnimationRelatedAssets(window->RelatedAssets(), window->Preview()->Panel(),
+                                            RelatedAssetKind::AnimationGraph,
+                                            AnimationGraphEditorName)) &&
+               passed;
     }
 
     Log::Error(LogEditorAnimation,

@@ -22,6 +22,7 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <PlatformWindow/Clipboard.h>
+#include <SkeletonView/SkeletonViewModuleApi.h>
 
 namespace rocks::editor {
 
@@ -57,6 +58,15 @@ public:
                          "settings tab stays off");
         }
 
+        auto* const skeletonViews =
+            context.Loader().Find<SkeletonViewModuleApi>(SkeletonViewModuleApi::ModuleName);
+        if (skeletonViews == nullptr) {
+            Log::Warning(LogEditorAnimation, "The animation editors have no skeleton view module; "
+                                             "the related asset buttons stay off");
+        }
+
+        RelatedAssetHistory* const relatedAssets =
+            skeletonViews != nullptr ? &skeletonViews->RelatedAssets() : nullptr;
         auto blends =
             blends_.Register({.extensions = shell->Extensions(),
                               .kinds = shell->AssetKinds(),
@@ -66,7 +76,8 @@ public:
                               .skeletons = skeletonPreferences_,
                               .platform = {.readClipboardText = &platform::ReadClipboardText,
                                            .writeClipboardText = &platform::WriteClipboardText},
-                              .viewports = viewports},
+                              .viewports = viewports,
+                              .relatedAssets = relatedAssets},
                              context.Lease());
         if (!blends) {
             return blends;
@@ -79,7 +90,8 @@ public:
                                         .notifications = shell->Notifications(),
                                         .preferences = graphPreferences_,
                                         .skeletons = skeletonPreferences_,
-                                        .viewports = viewports},
+                                        .viewports = viewports,
+                                        .relatedAssets = relatedAssets},
                                        context.Lease());
         if (!graphs) {
             blends_.Release();
@@ -96,7 +108,8 @@ public:
              .skeletons = skeletonPreferences_,
              .platform = {.readClipboardText = &platform::ReadClipboardText,
                           .writeClipboardText = &platform::WriteClipboardText},
-             .viewports = viewports},
+             .viewports = viewports,
+             .relatedAssets = relatedAssets},
             context.Lease());
         if (!compositions) {
             graphs_.Release();

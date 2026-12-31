@@ -40,6 +40,8 @@
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 
 // 시험 실행기(Programs/FoundationTests/Private/Main.cpp)가 정의한다.
 namespace rocks::test {
@@ -452,6 +454,12 @@ bool MoveMarker(World& world, ObjectHandle marker, const Vec3d& at) noexcept {
     return moved && moved.Value();
 }
 
+// 영구 Level의 WorldSettings로 navigation을 끈다.
+Result<void> TurnMapNavigationOff(World& world, PreparedLevel*, void*) noexcept {
+    return world.WithWorldSettings<WorldSettings>(
+        [](WorldSettings& value) noexcept { value.navigation.enabled = false; });
+}
+
 // Navigation 시험 접점을 거는 범위다.
 struct HooksScope {
     explicit HooksScope(const navigation::NavTileJobTestHooks& value) noexcept : hooks(value) {
@@ -575,6 +583,31 @@ TEST(AiMove_NoNavigationFails) {
     });
     REQUIRE(built);
     CHECK(!built.Value());
+}
+
+// 맵이 navigation을 끈 World는 NavigationSystem이 있어도 없는 것과 같다(Docs/Design/Navigation
+// 12.4절): 투영하지 않고 직선 이동도 질의를 만들지 못한다.
+TEST(AiMove_MapWithoutNavigationFails) {
+    FinishRecord record;
+    Fixture fixture;
+    fixture.game.defaultMap.populate = &TurnMapNavigationOff;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(world.GetNavigationSystem() != nullptr);
+    CHECK(!world.GetNavigationSystem()->HasNavigation());
+    const Agent agent = SpawnAgent<AiController>(world, Vec3d());
+    REQUIRE(!agent.pathFollowing.IsNull());
+    Record(world, agent, record);
+    int finished = 0;
+    for (const bool usePathfinding : {false, true}) {
+        const PathFollowingRequestResult moved =
+            MoveToLocation(world, agent, Vec3d(500.0, 0.0, 0.0), usePathfinding, true);
+        CHECK(moved.code == PathFollowingRequestResultCode::Failed);
+        CHECK(moved.moveId.IsValid());
+        ++finished;
+        REQUIRE(record.count == finished);
+        CHECK(record.last.code == PathFollowingResultCode::Invalid);
+    }
 }
 
 // 39.5절: 질의 만들기 — filter·표지, 비용 상한 heuristic(무한 배수·clamp 최소), 기본 filter 사본.

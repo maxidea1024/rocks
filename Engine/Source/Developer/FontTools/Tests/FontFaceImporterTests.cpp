@@ -1,8 +1,6 @@
-#include "../../../Runtime/TextLayoutBackend/Tests/TextLibrariesTestSupport.h"
-#include "../../AssetDatabase/Tests/AssetImportSceneTestSupport.h"
+#include "FontImportRig.h"
 
 #include <AssetDatabase/AssetImportPreview.h>
-#include <AssetRuntime/Package.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Font/Font.generated.h>
@@ -24,47 +22,17 @@ namespace {
 using namespace rocks::asset_test;
 using namespace rocks::asset_database_test;
 using namespace rocks::editor_set_test;
+using namespace rocks::font_import_test;
 using namespace rocks::import_scene_test;
-using reflection_text::TextDiagnostics;
-
-#define ROCKS_GENERATED_FONTS "Engine/Source/ThirdParty/TestFontGenerated/generated-2026-11-24/"
-
-constexpr const char* OpenTypePath = ROCKS_GENERATED_FONTS "Roboto-Ascii.otf";
-constexpr const char* CollectionPath = ROCKS_GENERATED_FONTS "Roboto-NotoNaskhArabic.ttc";
-constexpr const char* EmojiPath = ROCKS_GENERATED_FONTS "NotoColorEmoji-U1F600.ttf";
-constexpr const char* WoffPath = ROCKS_GENERATED_FONTS "Roboto-Regular.woff";
-constexpr const char* RobotoPath = "Engine/Source/ThirdParty/TestFontRoboto/"
-                                   "roboto-3-classic-v3.016/hinted/static/Roboto-Regular.ttf";
-
-#undef ROCKS_GENERATED_FONTS
 
 // 글꼴 임포터를 등록한 임포트 장면이다.
-struct FontImportScene {
+struct FontImportScene : FontImportRig {
     FontImportScene(AssetEnv& env, Sources& sources, const char* tag) noexcept
-        : env(env), scene(env, sources, tag),
-          service(env.allocator, scene.layout, scene.Config(env)), tokens(env.allocator),
-          diagnostics(env.allocator), warnings(env.allocator), result(env.allocator),
-          bytes(env.allocator), source(env.allocator) {
+        : FontImportRig(env, sources, tag), tokens(env.allocator) {
         importer.SetInspector(&text::InspectFontFile);
         ready = scene.ready && RegisterFontTypes(env.modules) &&
                 RegisterFontFaceImporter(&importer, scene.importers, tokens) &&
                 service.Initialize();
-    }
-
-    // fontPath의 글꼴을 원본 파일 name으로 둔다.
-    bool Put(const char* fontPath, StringView name) noexcept {
-        return textlayouttest::ReadTestFile(fontPath, bytes) && PutBytes(name);
-    }
-
-    // 지금 bytes를 원본 파일 name으로 둔다.
-    bool PutBytes(StringView name) noexcept {
-        source.Clear();
-        if (!source.TryAppend("SourceArt/") || !source.TryAppend(name)) {
-            return false;
-        }
-
-        scene.files.Remove(source.View());
-        return scene.files.AddFile(source.View(), bytes.View());
     }
 
     // 마지막에 둔 원본을 path에 임포트한다. option은 "이름=값" 하나씩이다.
@@ -101,40 +69,6 @@ struct FontImportScene {
         return done ? ErrorCode::None : done.Error();
     }
 
-    // 경고가 이 하나뿐인지다.
-    bool Warned(AssetDiagnosticCode code, uint64 detail) const noexcept {
-        return warnings.Size() == 1 && warnings[0].diagnostic.code == code &&
-               warnings[0].diagnostic.detail == detail;
-    }
-
-    // path의 에셋을 열어 fn(에셋, 패키지)을 부르고 닫는다. 타입이 다르면 거짓이다.
-    template <class T, class Fn>
-    bool With(StringView path, Fn&& fn) noexcept {
-        auto parsed = scene.layout.ParsePath(path);
-        if (!parsed) {
-            return false;
-        }
-
-        auto entry = service.Index().FindByPath(parsed.Value());
-        if (!entry) {
-            return false;
-        }
-
-        const AssetId id = entry.Value()->id;
-        EditorPackageSet& packages = service.Packages();
-        Array<AssetId> before(env.allocator);
-        if (!packages.CollectOpen(before) || !packages.Open(id)) {
-            return false;
-        }
-
-        const ObjectHandle package = packages.Find(id)->package;
-        auto asset = packages.Registry().FindChild(packages.Access(), package, "");
-        T* value = asset ? Pointer<T>(packages.Registry(), asset.Value()) : nullptr;
-        const bool passed =
-            value != nullptr && fn(*value, *Pointer<Package>(packages.Registry(), package));
-        return packages.CloseOpened(before.View()) && passed;
-    }
-
     // path가 하위 face faceCount개와 지금 bytes를 든 FontFace인지다.
     bool IsFace(StringView path, int32 faceCount) noexcept {
         return With<FontFace>(path, [&](const FontFace& face, Package& package) noexcept {
@@ -169,18 +103,9 @@ struct FontImportScene {
         });
     }
 
-    AssetEnv& env;
-    ImportScene scene;
     FontFaceImporter importer;
-    AssetService service;
+    // 임포터보다 먼저 놓는다.
     Array<AssetImporterRegistration> tokens;
-    TextDiagnostics diagnostics;
-    Array<EditorWarning> warnings;
-    AssetImportResult result;
-    AssetDiagnostic failure;
-    Array<uint8> bytes;
-    String source;
-    bool ready = false;
 };
 
 constexpr StringView DefaultEntry[] = {"Default"};

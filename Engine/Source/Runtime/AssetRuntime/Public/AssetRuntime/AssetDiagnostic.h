@@ -529,11 +529,14 @@ enum class AssetDiagnosticCode : uint16 {
     // 글꼴(Docs/Design/Font 14.4·14.5절): 쿠킹이 거부한 Font·FontFace(InvalidFontAsset — 오류, 어긴
     // 규칙은 로그), 글꼴 파일의 확장자가 내용과 다름(FontExtensionMismatch — 경고, detail =
     // text::FontFileKind 값), 재임포트에서 하위 face가 줄어듦(FontFaceCountReduced — 경고, detail =
-    // 새 수), 거리장을 만들 수 없는 하위 face(FontFaceNotScalable — 경고, detail = 하위 face 번호).
+    // 새 수), 거리장을 만들 수 없는 하위 face(FontFaceNotScalable — 경고, detail = 하위 face 번호),
+    // 미리 구울 문자로 이름을 대고 고른 것이 글꼴에 없음(FontCharactersMissing — 경고, detail = 수.
+    // 문자는 로그 — 16.4절).
     InvalidFontAsset,
     FontExtensionMismatch,
     FontFaceCountReduced,
     FontFaceNotScalable,
+    FontCharactersMissing,
     // 조립 메시의 쿠킹 경고 둘이다(Docs/Design/Polyte 11.3절 — 수는 로그). 부품의 붙임이 거친
     // 단계로 합쳐지지 않아 멀리서도 부품마다 그린다(PolyteAssemblyPart, setting = 부품 번호.
     // 0xFFFFFFFF면 아주 작은 부품이 지나치게 많아 메시에 굽지 못했다). 설정대로면 대체 메시가 너무

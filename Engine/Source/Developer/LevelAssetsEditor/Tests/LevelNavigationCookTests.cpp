@@ -7,11 +7,17 @@
 
 #include <AssetCooker/CookConfig.h>
 #include <Base/InitializerList.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/StreamingCellRecord.h>
 #include <Navigation/NavLevelData.h>
+#include <Navigation/NavSettingsFingerprint.h>
 #include <Navigation/NavigationAllocator.h>
 #include <World/Actor.generated.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
+#include <string.h>
 
 // 스트리밍 레벨의 navigation 데이터 쿠킹 시험이다(Docs/Design/Navigation 8.4·8.10절 NV9b): tile이
 // 셀 하나에 한 번씩 들고, 주 데이터는 좌표만 적고, Actor 없는 셀이 생기고, 다시 쿠킹하면 같은
@@ -200,6 +206,57 @@ TEST(LevelNavigationCook_LevelsWithoutUsableData) {
         for (const StreamingCellRecord& cell : level.asset->streamingCells) {
             CHECK(cell.navigationData.IsEmpty());
         }
+    }
+}
+
+// 맵이 쓰는 agent의 navmesh가 저장한 데이터에 없으면 알린다. 맵이 끈 agent는 알리지 않는다
+// (Docs/Design/Navigation 12.8절).
+TEST(LevelNavigationCook_WarnsAgentsTheMapMisses) {
+    const Array<uint8> whole = StripNavigation(0.0);
+    REQUIRE(!whole.IsEmpty());
+    const struct {
+        const char* name;
+        bool enabled;
+        const char* agent;
+        uint32 warnings;
+    } cases[] = {{"level-navigation-cook-agents-all", true, nullptr, 1},
+                 {"level-navigation-cook-agents-used", true, "Runner", 1},
+                 {"level-navigation-cook-agents-unused", true, "Walker", 0},
+                 {"level-navigation-cook-agents-off", false, nullptr, 0}};
+    for (const auto& row : cases) {
+        DescriptorLogs logs("has no data for agent 'Runner' that the map uses");
+        REQUIRE(logs.started);
+        RecordingNavigation navigation;
+        DescriptorScene scene(row.name);
+        REQUIRE(scene.ready);
+        REQUIRE(scene.world->With<WorldSettings>(
+            scene.world->LevelWorldSettings(scene.level), [&](WorldSettings& value) noexcept {
+                value.navigation.enabled = row.enabled;
+                if (row.agent != nullptr) {
+                    auto name = scene.env.names.TryIntern(StringView(row.agent, strlen(row.agent)));
+                    CHECK(name && value.navigation.supportedAgents.TryPushBack(name.Value()));
+                }
+            }));
+        REQUIRE(SaveWith(scene, navigation, whole.View(), false));
+
+        // 프로젝트의 첫 agent는 데이터의 것이고 Runner는 데이터에 없다.
+        Result<NavLevelData> opened = NavLevelData::Open(whole.View());
+        REQUIRE(opened);
+        Array<NavAgentFingerprint> expected(scene.env.allocator);
+        NavAgentFingerprint stored(scene.env.allocator);
+        stored.fingerprint = opened.Value().Agents()[0].fingerprint;
+        REQUIRE(expected.TryPushBack(Move(stored)));
+        NavAgentFingerprint runner(scene.env.allocator);
+        REQUIRE(runner.name.TryAssign("Runner"));
+        REQUIRE(expected.TryPushBack(Move(runner)));
+        LevelCookProcessor processor(scene.env.allocator);
+        processor.SetNavigationFingerprints(Move(expected));
+        CellCookOptions options;
+        options.processor = &processor;
+        CellCook cooked(scene.env.allocator);
+        REQUIRE(CookMain(scene, cooked, options));
+        logs.Pump();
+        CHECK(logs.counter.warnings == row.warnings);
     }
 }
 

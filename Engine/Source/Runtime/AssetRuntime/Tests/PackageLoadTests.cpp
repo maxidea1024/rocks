@@ -527,6 +527,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontExtensionMismatch));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontFaceCountReduced));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontFaceNotScalable));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontCharactersMissing));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedMorphDropped));
 }
 } // namespace package_load_tests_file

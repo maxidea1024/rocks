@@ -468,6 +468,35 @@ bool EnabledPluginSet::IncludesModule(const ModuleDescriptor& module,
     return typeAllowed && editorDataAllowed && module.platforms.Contains(context.platform);
 }
 
+Result<void>
+EnabledPluginSet::AppendDisabledEnginePlugins(Array<const PluginDescriptor*>& out) const noexcept {
+    if (catalog_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = 0; index < catalog_->Count(); ++index) {
+        bool enabled = false;
+        for (const usize on : order_) {
+            enabled = enabled || on == index;
+        }
+
+        if (enabled || catalog_->OriginAt(index) != PluginOrigin::Engine) {
+            continue;
+        }
+
+        const PluginDescriptor& plugin = catalog_->At(index);
+        if (plugin.ModuleCount() == 0) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(&plugin); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 StringView EnabledPluginSet::DescribeDifference(Span<const StringView> built, PluginDifference mode,
                                                 Span<char> out) const noexcept {
     Allocator& allocator = detail::ProjectsAllocator();

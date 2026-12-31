@@ -125,9 +125,13 @@ struct LevelOpenResult {
 // 오류(진단은 failure): 패키지 열기 오류, LevelAsset이 아님 TypeMismatch, 본문 읽기·해석
 // 오류(CorruptPackage·UnsupportedVersion 등), 수리 오류(그때 열지 않는다 — 객체는 GC가 회수한다),
 // 편입 오류(같은 Entity ID AlreadyExists, 둘째 주 편입 AlreadyExists 등), 할당 실패.
+// skippedTypes가 있으면 등록되지 않아 건너뛴 타입의 번호로 바꾼다(TypeId 정렬, 없으면 빈다 — 실패한
+// 열기에서도 바꿀 수 있다). 어느 플러그인의 타입인지는 PluginTypeOwners로 찾는다
+// (Docs/Design/BuildTargets 3.15절).
 ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
 OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
-          AssetDiagnostic* failure = nullptr, bool main = true) noexcept;
+          AssetDiagnostic* failure = nullptr, bool main = true,
+          Array<TypeId>* skippedTypes = nullptr) noexcept;
 
 // OpenLevelInstance 입력이다.
 struct LevelInstanceOpen {

@@ -19,7 +19,17 @@ Result<void> FontCookProcessor::Cook(CookContext& context) const noexcept {
         return font_cook::Fail(context, AssetDiagnosticCode::None, checked.Error());
     }
 
+    const FontIssue* refused = nullptr;
     for (const FontIssue& issue : issues) {
+        if (issue.kind == FontIssue::Kind::PageContentChanged) {
+            // 페이지를 손질한 것은 바른 작업이다. 다시 구운 글꼴의 페이지를 함께 쓰는 사본일 수도
+            // 있어 알리기만 한다.
+            Log::Warning(LogFontTools, "{Path}: page {Item}: {Issue}",
+                         font_cook::AssetPath(context), issue.item, DescribeFontIssue(issue.kind));
+            continue;
+        }
+
+        refused = refused == nullptr ? &issue : refused;
         Log::Error(LogFontTools,
                    "{Path}: the font can't be cooked: {Issue} ({Part}, sub typeface "
                    "{SubTypeface}, item {Item})",
@@ -27,10 +37,10 @@ Result<void> FontCookProcessor::Cook(CookContext& context) const noexcept {
                    FontIssuePartName(issue.part), issue.subTypeface, issue.item);
     }
 
-    // 알림(SubFaceCountUnknown)도 거부한다. 번호가 맞는지 모르는 글꼴을 배포하지 않는다.
-    if (!issues.IsEmpty()) {
+    // 알림 SubFaceCountUnknown도 거부한다. 번호가 맞는지 모르는 글꼴을 배포하지 않는다.
+    if (refused != nullptr) {
         return font_cook::Fail(context, AssetDiagnosticCode::InvalidFontAsset,
-                               ErrorCode::InvalidArgument, static_cast<uint64>(issues[0].kind));
+                               ErrorCode::InvalidArgument, static_cast<uint64>(refused->kind));
     }
 
     return WriteCookedPackage(context, 0);

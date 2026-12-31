@@ -28,8 +28,9 @@ struct NavAsyncPathRequest {
     }
 
     NavPathRequestId id = InvalidNavPathRequestId;
-    // 요청 때 고른 지원 agent 번호다.
+    // 요청 때 고른 지원 agent 번호다. 맵 설정이 그 agent를 끄면 agent로 다시 고른다.
     usize agentIndex = 0;
+    NavAgentProperties agent;
     // 질의 사본이다(filter는 query.filter가 이 사본을 가리킨다).
     NavPathQuery query;
     NavQueryFilter filter;

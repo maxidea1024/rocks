@@ -1,3 +1,6 @@
+#include "EditorPackageReferences.h"
+#include "EditorPackageSetInternal.h"
+
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Object/PathKey.h>
 #include <Object/PropertyPath.h>
@@ -234,32 +237,37 @@ bool IsListed(Span<const EditorUnresolvedReference> listed,
     return false;
 }
 
-} // namespace
-
-bool EditorPackageSet::IsUnresolvedTarget(const EditorPackageInfo& info,
-                                          AssetId target) const noexcept {
+// target을 가리키던 자리가 아직 비어 있는지다(자리가 없으면 참). 오류: 할당 실패다.
+Result<bool> JudgeTarget(Allocator& allocator, ObjectRegistry& registry,
+                         const ObjectAccessContext& access, const EditorPackageInfo& info,
+                         AssetId target) noexcept {
     bool hasSite = false;
-    const ObjectAccessContext access = Access();
     for (const EditorUnresolvedSite& entry : info.openUnresolvedSites) {
         if (entry.site.target != target) {
             continue;
         }
 
         hasSite = true;
-        auto nulls = UnresolvedSiteScan(*allocator_, *registry_, access, entry.site, nullptr).Run();
-        // 읽을 수 없는 자리(이벤트 바인딩, 바뀐 형, 사라진 객체)와 할당 실패는 남은 것으로 본다.
+        auto nulls = UnresolvedSiteScan(allocator, registry, access, entry.site, nullptr).Run();
+        if (!nulls && nulls.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(nulls.Error());
+        }
+
+        // 읽을 수 없는 자리(이벤트 바인딩, 바뀐 형, 사라진 객체)는 남은 것으로 본다.
         if (!nulls || nulls.Value() > entry.droppedNulls) {
-            return true;
+            return Result<bool>::Success(true);
         }
     }
 
     // 자리가 없으면 무엇을 잃는지 알 수 없다.
-    return !hasSite;
+    return Result<bool>::Success(!hasSite);
 }
 
-const PackageUnresolvedImport*
-EditorPackageSet::FirstUnresolved(const EditorPackageInfo& info,
-                                  Span<const EditorApprovedDrop> approved) const noexcept {
+// approved에 없고 isLeft(대상)가 참인 첫 기록이다. 없으면 null이다.
+template <class IsLeft>
+const PackageUnresolvedImport* FirstLeft(const EditorPackageInfo& info,
+                                         Span<const EditorApprovedDrop> approved,
+                                         IsLeft isLeft) noexcept {
     AssetId resolved{};
     for (const PackageUnresolvedImport& record : info.openUnresolved) {
         // 같은 대상의 기록은 대개 이어져 있다(import가 에셋 순이다).
@@ -267,8 +275,7 @@ EditorPackageSet::FirstUnresolved(const EditorPackageInfo& info,
             continue;
         }
 
-        if (!IsApprovedDrop(approved, info.id, record.target) &&
-            IsUnresolvedTarget(info, record.target)) {
+        if (!IsApprovedDrop(approved, info.id, record.target) && isLeft(record.target)) {
             return &record;
         }
 
@@ -276,6 +283,51 @@ EditorPackageSet::FirstUnresolved(const EditorPackageInfo& info,
     }
 
     return nullptr;
+}
+
+} // namespace
+
+Result<void> editor_package_detail::CheckReferences(Allocator& allocator, ObjectRegistry& registry,
+                                                    const ObjectAccessContext& access,
+                                                    const EditorPackageInfo& info,
+                                                    Span<const EditorApprovedDrop> approved,
+                                                    AssetDiagnostic& diagnostic) noexcept {
+    ErrorCode error = ErrorCode::InvalidArgument;
+    const PackageUnresolvedImport* lost = FirstLeft(info, approved, [&](AssetId target) noexcept {
+        auto judged = JudgeTarget(allocator, registry, access, info, target);
+        if (!judged) {
+            error = judged.Error();
+            return true;
+        }
+
+        return judged.Value();
+    });
+    if (lost == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (error != ErrorCode::InvalidArgument) {
+        diagnostic = EditorDiagnostic(AssetDiagnosticCode::None, error, info.id);
+        return Result<void>::Failure(error);
+    }
+
+    diagnostic = EditorDiagnostic(AssetDiagnosticCode::MissingDependency, error, info.id);
+    diagnostic.related = lost->target;
+    return Result<void>::Failure(error);
+}
+
+bool EditorPackageSet::IsUnresolvedTarget(const EditorPackageInfo& info,
+                                          AssetId target) const noexcept {
+    // 판정하지 못한 것은 남은 것으로 본다.
+    auto judged = JudgeTarget(*allocator_, *registry_, Access(), info, target);
+    return !judged || judged.Value();
+}
+
+const PackageUnresolvedImport*
+EditorPackageSet::FirstUnresolved(const EditorPackageInfo& info,
+                                  Span<const EditorApprovedDrop> approved) const noexcept {
+    return FirstLeft(info, approved,
+                     [&](AssetId target) noexcept { return IsUnresolvedTarget(info, target); });
 }
 
 Result<void>
@@ -349,8 +401,17 @@ Result<void> EditorPackageSet::PlanUnresolved(const EditorPackageInfo& info,
     for (const PackageUnresolvedImport& record : info.openUnresolved) {
         const bool isKnown =
             !dropped.IsEmpty() && dropped[dropped.Size() - 1].target == record.target;
-        if (!isKnown && !IsUnresolvedTarget(info, record.target)) {
-            continue;
+        if (!isKnown) {
+            auto judged = JudgeTarget(*allocator_, *registry_, Access(), info, record.target);
+            if (!judged) {
+                diagnostic = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                                     judged.Error(), info.id);
+                return Result<void>::Failure(judged.Error());
+            }
+
+            if (!judged.Value()) {
+                continue;
+            }
         }
 
         if (!options.dropUnresolved &&

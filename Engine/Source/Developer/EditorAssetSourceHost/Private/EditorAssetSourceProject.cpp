@@ -1,6 +1,7 @@
 #include "EditorAssetSourceHostInternal.h"
 
 #include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/AssetTypeHookSetRegistry.h>
 #include <AssetDatabase/AssetTypeSession.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetDatabase/ProjectPluginModules.h>
@@ -116,7 +117,9 @@ Result<void> ProjectOpen(EditorAssetSourceProject::Impl& impl, StringView projec
 
     // 플러그인이 정의한 에셋 타입도 등록한다(에셋 명령 OpenSession과 같다 — Docs/Design/UiToolkit/
     // 53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 6항 b).
-    if (auto collected = impl.plugins.Collect(impl.layout, impl.modules); !collected) {
+    if (auto collected =
+            impl.plugins.Collect(impl.layout, impl.modules, PluginModuleScope::RuntimeAndDeveloper);
+        !collected) {
         Log::Error(detail::LogEditorAssetSourceHost,
                    "The project plugins could not be resolved: {Reason}", impl.plugins.ErrorText());
         return collected;
@@ -127,6 +130,13 @@ Result<void> ProjectOpen(EditorAssetSourceProject::Impl& impl, StringView projec
                      "Plugin module '{Module}' is not linked into this host; its asset types are "
                      "not available",
                      name);
+    }
+
+    for (const StringView name : impl.plugins.NotLinkedTools()) {
+        Log::Info(detail::LogEditorAssetSourceHost,
+                  "Plugin tool module '{Module}' is not linked into this host; its cook processors "
+                  "and asset hooks are not available",
+                  name);
     }
 
     impl.types.SetExtraModules(impl.plugins.Linked());
@@ -140,6 +150,12 @@ Result<void> ProjectOpen(EditorAssetSourceProject::Impl& impl, StringView projec
             : RegisterProductTypeHooks(nullptr, impl.hooks, impl.hookTokens);
     if (!registered) {
         return Result<void>::Failure(registered.Error());
+    }
+
+    // 플러그인의 hook이다(Docs/Design/BuildTargets 3.13절).
+    if (auto plugins = RegisterPluginTypeHooks(impl.modules, impl.hooks, impl.hookTokens);
+        !plugins) {
+        return plugins;
     }
 
     return ProjectOpenService(impl);

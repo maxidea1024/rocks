@@ -51,6 +51,11 @@ public:
     // 목록이 빈다. 오류: EnabledPluginSet::TryResolve와 같다(프로젝트가 없으면 늘 성공).
     Result<void> Resolve(const PluginResolveContext& context) noexcept;
 
+    // 읽은 프로젝트 기술자의 경로다(이 객체가 사는 동안 유효하다). 프로젝트가 없으면 빈 값이다.
+    StringView ProjectFile() const noexcept {
+        return hasProject_ ? project_.FilePath() : StringView();
+    }
+
     // 찾은 플러그인 전부(켜지지 않은 것 포함, 이름 순)다.
     const PluginCatalog& Catalog() const noexcept {
         return catalog_;

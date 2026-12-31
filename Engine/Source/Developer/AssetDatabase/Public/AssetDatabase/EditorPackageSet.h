@@ -1105,8 +1105,9 @@ public:
     // NewerVersion / Unsupported, 쓰기 보호·OS 읽기 전용 파일 PermissionDenied(진단 None), 미해결
     // 참조 MissingDependency / InvalidArgument(related), 파일이 밖에서 바뀌었거나 사라짐
     // ExternalModification / StaleHandle, 파일 읽기 오류, 할당 실패. 저장하지 않은 새 패키지는
-    // 파일을 보지 않는다.
-    Result<void> CheckWritable(AssetId id, AssetDiagnostic* failure = nullptr) const noexcept;
+    // 파일을 보지 않는다. approved에 있는 미해결 참조는 막지 않는다(FirstUnresolved와 같다).
+    Result<void> CheckWritable(AssetId id, AssetDiagnostic* failure = nullptr,
+                               Span<const EditorApprovedDrop> approved = {}) const noexcept;
 
     // 열린 패키지 id의 파일을 다른 내용으로 통째로 바꿀 수 있는지 본다(Duplicate의
     // EditorDuplicateOptions::overwrites — 그때는 id를 닫아 두어야 한다). 지금의 내용은 버려지므로
@@ -1252,8 +1253,10 @@ private:
     // 대조한다(CheckFile과 저장의 외부 변경 판정 공용). 오류: 대상 열기·지문 읽기의 IO 실패·할당
     // 실패.
     Result<EditorFileCheck> ProbeFile(const EditorPackageInfo& info, String& target) const noexcept;
-    // CheckWritable과 CheckReplaceable이다. writesReferences면 미해결 참조가 있을 때 실패한다.
+    // CheckWritable과 CheckReplaceable이다. writesReferences면 approved에 없는 미해결 참조가 있을
+    // 때 실패한다.
     Result<void> CheckPackageFile(AssetId id, bool writesReferences,
+                                  Span<const EditorApprovedDrop> approved,
                                   AssetDiagnostic* failure) const noexcept;
     // 절대 경로 path 패키지 파일의 헤더 + 섹션 테이블 지문을 out에 읽는다: 없으면 Missing,
     // 헤더·테이블이 깨졌으면 Modified(out 그대로), 읽었으면 Same. 오류: 열기·읽기의 IO 실패, 할당

@@ -158,10 +158,6 @@ Result<void> AudioEngineSubsystem::PrepareAudioData(AssetManager& assets,
         return fail(root, own.Error());
     }
 
-    if (HasPreparedRecord(assets, lease)) {
-        return Result<void>::Success();
-    }
-
     // 닿는 에셋을 먼저 모두 모은다(너비 우선, 에셋마다 한 번 — 순환이 있어도 끝난다).
     HashSet<AssetId, SeededHash<AssetId>> seen(allocator_);
     Array<AssetLease> reached(allocator_);
@@ -202,7 +198,7 @@ Result<void> AudioEngineSubsystem::PrepareAudioData(AssetManager& assets,
         }
     }
 
-    // 기록하지 못해도 준비는 끝났다. 다음에 의존을 다시 찾을 뿐이다.
+    // 기록하지 못해도 준비는 끝났다. 다음 재생이 의존을 다시 찾을 뿐이다.
     (void)preparedAssets_.InsertOrAssign(root, PreparedAudioData{&assets, lease.Object()});
     return Result<void>::Success();
 }
@@ -228,11 +224,7 @@ Result<Value> AudioEngineSubsystem::MakeLoadedValue(AssetManager& assets, const 
         return Output::Failure(ErrorCode::TypeMismatch);
     }
 
-    const auto prepareAndMake = [&]() noexcept -> Output {
-        if (auto ready = PrepareAudioData(assets, lease); !ready) {
-            return Output::Failure(ready.Error());
-        }
-
+    const auto makeNow = [&]() noexcept -> Output {
         Output made = Output::Failure(ErrorCode::NotFound);
         auto accessed = assets.With(lease, [&](ObjectHandle) noexcept {
             ObjectRegistry& registry = assets.Registry();
@@ -241,16 +233,20 @@ Result<Value> AudioEngineSubsystem::MakeLoadedValue(AssetManager& assets, const 
         return accessed ? Move(made) : Output::Failure(accessed.Error());
     };
 
-    // 준비한 뒤에 하드 참조가 바뀌었으면 새 대상의 데이터가 없다. 기록을 지우고 한 번만 다시
-    // 준비한다(3.67.5절).
-    const bool recorded = HasPreparedRecord(assets, lease);
-    Output made = prepareAndMake();
-    if (!recorded || made || made.Error() != ErrorCode::NotReady) {
-        return made;
+    // 한 번 준비한 에셋은 의존을 다시 찾지 않고 만든다. NotReady면 그 뒤에 하드 참조가
+    // 바뀌었을 수 있으므로 지금 참조로 다시 준비한다(3.67.5절).
+    if (HasPreparedRecord(assets, lease)) {
+        Output made = makeNow();
+        if (made || made.Error() != ErrorCode::NotReady) {
+            return made;
+        }
     }
 
-    (void)preparedAssets_.Erase(lease.Asset());
-    return prepareAndMake();
+    if (auto ready = PrepareAudioData(assets, lease); !ready) {
+        return Output::Failure(ready.Error());
+    }
+
+    return makeNow();
 }
 
 Result<SoundSourceRef> AudioEngineSubsystem::MakeLoadedPlayable(AssetManager& assets,

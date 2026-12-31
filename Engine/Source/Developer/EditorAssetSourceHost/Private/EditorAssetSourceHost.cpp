@@ -4,6 +4,7 @@
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetDatabase/AssetTypeHookSetRegistry.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetCacheSettings.h>
@@ -513,6 +514,13 @@ Result<void> HostRegisterProcessors(EditorAssetSourceHost::Impl& impl) noexcept 
         return registered;
     }
 
+    // 플러그인의 처리기다(Docs/Design/BuildTargets 3.13절).
+    if (auto registered =
+            RegisterPluginCookProcessors(*impl.desc.modules, *impl.product, impl.processors);
+        !registered) {
+        return registered;
+    }
+
     impl.materialParts.table = &impl.product->bundles;
     impl.materialParts.rebuilder = &impl.product->rebuilder;
     impl.materialParts.formats = impl.product->formats.View();
@@ -750,6 +758,14 @@ Result<void> EditorAssetSourceHost::Start(const EditorAssetSourceHostDesc& desc)
             ? hookSetup.registerHooks(hookSetup.state, impl_->hooks, impl_->hookTokens)
             : RegisterProductTypeHooks(nullptr, impl_->hooks, impl_->hookTokens);
     if (auto step = HostStep(impl_, HostStageTypeHooks, hooks); !step) {
+        return step;
+    }
+
+    // 플러그인의 hook이다(Docs/Design/BuildTargets 3.13절).
+    if (auto step =
+            HostStep(impl_, HostStageTypeHooks,
+                     RegisterPluginTypeHooks(*desc.modules, impl_->hooks, impl_->hookTokens));
+        !step) {
         return step;
     }
 
