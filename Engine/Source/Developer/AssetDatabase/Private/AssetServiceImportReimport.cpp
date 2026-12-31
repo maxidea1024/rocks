@@ -148,21 +148,21 @@ Result<void> AssetService::CheckRecordedReferences(ImportRun& run,
             continue;
         }
 
-        for (const ImportOutput& holder : outputs) {
-            if (auto added = run.lostOutputs.TryPushBack({holder.asset, target.asset}); !added) {
-                return FailImport<void>(failure, AssetDiagnosticCode::None, added.Error(),
-                                        run.mainId);
-            }
+        if (auto added = run.lostOutputs.TryPushBack(target.asset); !added) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, added.Error(), run.mainId);
         }
     }
 
-    if (run.gate != nullptr) {
-        run.gate->ApproveDrops(run.lostOutputs.View());
+    for (const ImportOutput& holder : outputs) {
+        if (auto allowed = run.AllowLostReferences(holder.asset); !allowed) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, allowed.Error(),
+                                    run.mainId);
+        }
     }
 
     // 그 밖의 미해결 import가 있으면 저장할 수 없다(asset-set과 같다 — 복제·ID 수정과 같은 규칙).
     const PackageUnresolvedImport* lost =
-        set_.FirstUnresolved(*set_.Find(run.mainId), run.lostOutputs.View());
+        set_.FirstUnresolved(*set_.Find(run.mainId), run.lostReferences.View());
     if (lost == nullptr) {
         return Result<void>::Success();
     }
@@ -568,6 +568,10 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
             adopted.id = candidate.id;
             adopted.type = candidate.type;
             adopted.asset = set_.Registry().FindChild(set_.Access(), opened.Value(), "").Value();
+            step = run.AllowLostReferences(candidate.id);
+        }
+
+        if (step) {
             step = run.existing.TryPushBack(rocks::Move(adopted));
         }
 

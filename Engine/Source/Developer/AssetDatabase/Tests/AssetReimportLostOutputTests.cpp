@@ -25,11 +25,13 @@ public:
 };
 
 // 주 출력 `/Game/Rock`이 추가 출력 `/Game/Rock_extra`를 가리키는 임포트를 한 뒤 추가 출력의 파일을
-// 지운 장면이다. setting이 있으면 지우기 전에 주 출력에 대입한다.
+// 지운 장면이다. setting이 있으면 지우기 전에 주 출력에 대입한다. content는 첫 원본이고 `extra`가
+// 첫 출력이어야 한다.
 struct LostScene {
-    LostScene(AssetEnv& env, Sources& sources, const char* tag, StringView setting = {}) noexcept
+    LostScene(AssetEnv& env, Sources& sources, const char* tag, StringView setting = {},
+              StringView content = LinkedSource) noexcept
         : env(env), scene(env, sources, tag), diagnostics(env.allocator), result(env.allocator) {
-        if (!scene.ready || !scene.PutSource(RockSource, LinkedSource)) {
+        if (!scene.ready || !scene.PutSource(RockSource, content)) {
             return;
         }
 
@@ -41,7 +43,7 @@ struct LostScene {
             return;
         }
 
-        if (result.outputs.Size() != 1) {
+        if (result.outputs.IsEmpty()) {
             return;
         }
 
@@ -119,7 +121,8 @@ TEST(AssetReimportLostOutput_ComesBack) {
     CHECK(at.result.outputs.Size() == 1 && at.result.outputs[0].id == fresh);
 }
 
-// 다시 임포트한 원본이 그 출력을 더는 만들지 않으면 참조도 비워지므로 역시 된다.
+// 다시 임포트한 원본이 그 출력을 더는 만들지 않으면 임포터가 참조를 비운다. 그 칸은 null로 저장하고
+// 알린다.
 TEST(AssetReimportLostOutput_MayStayGone) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -129,13 +132,53 @@ TEST(AssetReimportLostOutput_MayStayGone) {
     REQUIRE(at.ready && at.scene.PutSource(RockSource, "value=3"));
     AssetService service(env.allocator, at.scene.layout, at.scene.Config(env));
     REQUIRE(service.Initialize());
-    REQUIRE(at.Reimport(service));
+    Array<EditorWarning> warnings(env.allocator);
+    REQUIRE(service.Reimport(at.scene.lock, "/Game/Rock", {}, {}, at.diagnostics, at.result,
+                             &warnings, &at.failure));
     CHECK(at.result.outputs.IsEmpty() && !at.scene.files.Has("Content/Rock_extra.rasset"));
+    usize dropped = 0;
+    for (const EditorWarning& warning : warnings) {
+        dropped += warning.kind == EditorWarningKind::DroppedUnresolvedImport &&
+                           warning.diagnostic.asset == at.rock &&
+                           warning.diagnostic.related == at.lost
+                       ? 1
+                       : 0;
+    }
+
+    CHECK(dropped > 0 && dropped == warnings.Size());
     REQUIRE(service.Packages().Open(at.rock));
     const TestAsset* rock = Representative(service.Packages(), at.rock);
     REQUIRE(rock != nullptr);
     CHECK(rock->value == 3 && rock->hard.Handle().IsNull());
     REQUIRE(service.Packages().CloseOpened({}));
+    CHECK(Matches(env, at.scene, service.Index()));
+}
+
+// 열린 채 하면 저장은 사용자가 한다. 비운 칸을 다른 끊긴 참조처럼 저장이 묻고, 버리기로 하면
+// 저장한다.
+TEST(AssetReimportLostOutput_MayStayGoneWhileOpen) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    LostScene at(env, sources, "lost-gone-open");
+    REQUIRE(at.ready && at.scene.PutSource(RockSource, "value=3"));
+    AssetService service(env.allocator, at.scene.layout, at.scene.Config(env));
+    REQUIRE(service.Initialize());
+    EditorPackageSet& set = service.Packages();
+    REQUIRE(set.Open(at.rock));
+    AcceptingObserver observer;
+    AssetReimportOpenResult opened(env.allocator);
+    REQUIRE(service.ReimportOpen(at.scene.lock, "/Game/Rock", {}, {}, observer, at.diagnostics,
+                                 opened, nullptr, &at.failure));
+    CHECK(opened.imported.outputs.IsEmpty());
+    auto saved = set.Save(at.rock, at.scene.lock, {}, nullptr, &at.failure);
+    CHECK(!saved && at.failure.code == AssetDiagnosticCode::MissingDependency &&
+          at.failure.related == at.lost);
+    const EditorApprovedDrop drops[] = {{at.rock, at.lost}};
+    EditorSaveOptions options;
+    options.approvedDrops = drops;
+    CHECK(set.Save(at.rock, at.scene.lock, options, nullptr, &at.failure));
     CHECK(Matches(env, at.scene, service.Index()));
 }
 
@@ -164,25 +207,79 @@ TEST(AssetReimportLostOutput_ComesBackWhileOpen) {
           Matches(env, at.scene, service.Index()));
 }
 
-// 임포터가 쓰지 않는 칸이 잃은 출력을 가리키면 다시 만든 뒤에도 끊긴 채다. 저장이 막고 파일은
-// 그대로다.
-TEST(AssetReimportLostOutput_SaveStillChecksReferences) {
+// 임포터가 쓰지 않는 칸이 잃은 출력을 가리키면 다시 만든 뒤에도 끊긴 채다. 다른 출력도 하나도
+// 저장하지 않는다.
+TEST(AssetReimportLostOutput_LeftoverReferencesSaveNothing) {
     AssetEnv env;
     REQUIRE(env.Ready());
     Sources sources(env.allocator);
     REQUIRE(MakeSources(env, sources));
-    LostScene at(env, sources, "lost-kept", "editorRef=/Game/Rock_extra");
-    REQUIRE(at.ready);
-    Array<uint8> before(env.allocator);
-    REQUIRE(before.TryAppend(at.scene.files.Bytes("Content/Rock.rasset")));
+    LostScene at(env, sources, "lost-kept", "editorRef=/Game/Rock_extra",
+                 "value=2\noutputs=extra,fresh\nreference=extra");
+    REQUIRE(at.ready &&
+            at.scene.PutSource(RockSource, "value=3\noutputs=extra,fresh,more\nreference=extra"));
+    Array<uint8> rock(env.allocator);
+    Array<uint8> fresh(env.allocator);
+    REQUIRE(rock.TryAppend(at.scene.files.Bytes("Content/Rock.rasset")) &&
+            fresh.TryAppend(at.scene.files.Bytes("Content/Rock_fresh.rasset")));
+    const usize packages = PackageFiles(at.scene);
     AssetService service(env.allocator, at.scene.layout, at.scene.Config(env));
     REQUIRE(service.Initialize());
     auto done = at.Reimport(service);
     CHECK(!done && done.Error() == ErrorCode::InvalidArgument &&
           at.failure.code == AssetDiagnosticCode::MissingDependency &&
-          at.failure.related == at.lost);
-    CHECK(SameBytes(at.scene.files.Bytes("Content/Rock.rasset"), before.View()) &&
-          service.Packages().Count() == 0);
+          at.failure.asset == at.rock && at.failure.related == at.lost);
+    CHECK(SameBytes(at.scene.files.Bytes("Content/Rock.rasset"), rock.View()) &&
+          SameBytes(at.scene.files.Bytes("Content/Rock_fresh.rasset"), fresh.View()) &&
+          PackageFiles(at.scene) == packages && service.Packages().Count() == 0);
+    CHECK(Matches(env, at.scene, service.Index()));
+}
+
+// 기록에서 빠진 출력을 다시 청해 이어받을 때도, 그것이 잃은 출력을 가리키는 것은 막지 않는다.
+TEST(AssetReimportLostOutput_AdoptedOutputsMayPointAtLostOnes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    ImportScene scene(env, sources, "lost-adopted");
+    REQUIRE(scene.ready &&
+            scene.PutSource(RockSource, "value=2\noutputs=extra,fresh\nreference=extra"));
+    const String source = scene.Absolute(env.allocator, RockSource);
+    const AssetImportSourceInput inputs[] = {{DefaultImportSourceRole, source.View()}};
+    TextDiagnostics diagnostics(env.allocator);
+    AssetImportResult result(env.allocator);
+    AssetId rock{};
+    AssetId fresh{};
+    {
+        AssetService service(env.allocator, scene.layout, scene.Config(env));
+        REQUIRE(service.Initialize());
+        REQUIRE(service.Import(scene.lock, "/Game/Rock", inputs, {}, {}, diagnostics, result));
+        REQUIRE(result.outputs.Size() == 2);
+        rock = result.id;
+        fresh = result.outputs[1].id;
+        Assignments assignments(env.allocator);
+        assignments.Add("editorRef=/Game/Rock_extra");
+        REQUIRE(service.Set(scene.lock, "/Game/Rock_fresh", assignments.list.View(), false,
+                            diagnostics));
+        REQUIRE(service.Packages().CloseOpened({}));
+        // fresh가 기록에서 빠진다(파일은 남는다).
+        REQUIRE(scene.PutSource(RockSource, LinkedSource));
+        REQUIRE(service.Reimport(scene.lock, "/Game/Rock", {}, {}, diagnostics, result));
+        REQUIRE(result.outputs.Size() == 1 && service.FlushCache(scene.lock));
+    }
+
+    scene.files.Remove("Content/Rock_extra.rasset");
+    REQUIRE(scene.PutSource(RockSource, "value=3\noutputs=extra,fresh\nreference=extra"));
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    REQUIRE(service.Packages().Open(rock));
+    AcceptingObserver observer;
+    AssetReimportOpenResult opened(env.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(service.ReimportOpen(scene.lock, "/Game/Rock", {}, {}, observer, diagnostics, opened,
+                                 nullptr, &failure));
+    REQUIRE(opened.imported.outputs.Size() == 2);
+    CHECK(opened.imported.outputs[1].id == fresh);
 }
 
 // 기록 출력이 아닌 에셋을 잃은 것은 임포트가 고칠 수 없다. 임포터를 부르기 전에 막는다.
