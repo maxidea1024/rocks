@@ -197,6 +197,53 @@ TEST(ClipRetargetCommand_FindsAssetsAndFolders) {
     CHECK(!scene.Has("Anims/Walk_Dwarf.rasset"));
 }
 
+// 옮긴 에셋은 옛 경로로도 찾고 원본마다 경고 한 줄을 쓴다. 옛 경로에 폴더가 생겼으면 그 폴더다.
+TEST(ClipRetargetCommand_FollowsAliases) {
+    ClipRetargetBatchScene content("clip-command-alias");
+    (void)content.AddClip("Walk");
+    (void)content.AddClip("Run");
+    (void)content.AddClip("Jump/High");
+    ClipRetargetCommandScene scene("clip-command-alias-disk", content);
+    REQUIRE(scene.ready);
+    constexpr StringView Moves[][2] = {{"/Game/Anims/Walk", "/Game/Moved/Walk"},
+                                       {"/Game/Anims/Run", "/Game/Moved/Run"},
+                                       {"/Game/Moved/Run", "/Game/Anims/Jump"},
+                                       {"/Game/Anims/Jump", "/Game/Moved/Sprint"}};
+    {
+        EditSession session(scene.context);
+        REQUIRE(scene.Hold(session));
+        for (const auto& move : Moves) {
+            AssetMoveResult moved(scene.allocator);
+            REQUIRE(session.service->Move(session.lock, move[0], move[1], moved));
+        }
+    }
+
+    CHECK(scene.Run({"/Game/Anims/Walk", "/Game/Anims/Run", "--check"}) == 0);
+    CHECK(scene.IsSaying("/Game/Moved/Walk -> /Game/Moved/Walk_Dwarf: will be written\n"
+                         "/Game/Moved/Sprint -> /Game/Moved/Sprint_Dwarf: will be written\n"
+                         "2 to write, 0 used as they are, 0 skipped, 0 failed\n"));
+    for (const StringView old : {"/Game/Anims/Walk", "/Game/Anims/Run"}) {
+        auto line = TryFormat(scene.allocator, "clip-retarget: AliasResolved: {}: warning ", old);
+        REQUIRE(line);
+        CHECK(scene.IsFailingWith(line.Value().View()));
+    }
+
+    // 옛 이름과 같은 폴더가 있으면 지금 있는 폴더가 이긴다.
+    CHECK(scene.Run({"/Game/Anims/Jump", "--check"}) == 0);
+    CHECK(scene.IsSaying("/Game/Anims/Jump/High -> /Game/Anims/Jump/High_Dwarf: will be written\n"
+                         "1 to write, 0 used as they are, 0 skipped, 0 failed\n"));
+    CHECK(scene.captured.error.IsEmpty());
+
+    // 옮길 때도 옛 경로로 끝까지 간다.
+    CHECK(scene.Run({"/Game/Anims/Walk", OutFolder}) == 0);
+    CHECK(scene.Has("Dwarf/Walk_Dwarf.rasset"));
+
+    // 별칭 표가 깨졌으면 없는 에셋이라고 하지 않고 그 표를 알린다.
+    REQUIRE(scene.project.WriteFile("Config/AssetAliases.json", "{"));
+    CHECK(scene.Run({"/Game/Anims/Walk", "--check"}) == 1);
+    CHECK(scene.IsFailingWith("clip-retarget: CorruptAliasTable: /Game/Anims/Walk: "));
+}
+
 // 리타깃 에셋이나 메시가 없거나 타입이 다르면 아무것도 쓰지 않는다.
 TEST(ClipRetargetCommand_NeedsTheRetargetAndTheMeshes) {
     ClipRetargetBatchScene content("clip-command-assets");

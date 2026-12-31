@@ -37,6 +37,29 @@ Result<bool> IsFolder(const EditSession& session, StringView argument) noexcept 
                                  ErrorCode::NotFound);
 }
 
+// 색인에 없는 argument를 별칭으로 볼 것인지다. 별칭 표를 읽지 못했으면 참이다(그 오류를 알리게).
+// 끝이 /인 것과 마운트의 이름은 폴더일 뿐이다. 오류: OutOfMemory.
+Result<bool> IsAliased(const EditSession& session, StringView argument) noexcept {
+    if (argument.EndsWith("/", StringComparison::CaseSensitive)) {
+        return Result<bool>::Success(false);
+    }
+
+    ErrorCode error = ErrorCode::None;
+    auto path = session.layout.ParsePath(argument);
+    if (path) {
+        auto entry = session.service->FindEntry(path.Value());
+        error = entry ? ErrorCode::None : entry.Error();
+    } else {
+        error = path.Error();
+    }
+
+    if (error == ErrorCode::OutOfMemory) {
+        return Result<bool>::Failure(error);
+    }
+
+    return Result<bool>::Success(path && error != ErrorCode::NotFound);
+}
+
 } // namespace
 
 } // namespace ClipRetargetSources_cpp
@@ -105,11 +128,22 @@ Result<int32> ClipRetargetSources::Add(CommandletOutput& output, const EditSessi
             return Result<int32>::Failure(found.Error());
         }
 
-        return found.Value()
-                   ? Result<int32>::Success(ContinueCommand)
-                   : Fail(output, *allocator_, ClipRetargetName, ClipRetargetFailed,
-                          "NotFound: {}: no asset, and no folder with clips or compositions",
-                          argument);
+        if (found.Value()) {
+            return Result<int32>::Success(ContinueCommand);
+        }
+
+        // 그런 폴더도 없으면 옮긴 에셋의 옛 경로일 수 있다. 별칭이 있거나 별칭 표를 읽지 못하면
+        // ResolveAssetArgument가 풀고 알린다.
+        auto isAliased = IsAliased(session, argument);
+        if (!isAliased) {
+            return Result<int32>::Failure(isAliased.Error());
+        }
+
+        if (!isAliased.Value()) {
+            return Fail(output, *allocator_, ClipRetargetName, ClipRetargetFailed,
+                        "NotFound: {}: no asset, and no folder with clips or compositions",
+                        argument);
+        }
     }
 
     AssetId asset;
