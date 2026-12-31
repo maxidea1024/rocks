@@ -643,7 +643,7 @@ uint32 RunNamedRendererChecks(const char* backend, graphics::Device& device,
                               Allocator& allocator) noexcept {
     uint32 found = 0;
     for (const NamedRendererCheck& check : NamedRendererChecks) {
-        if (MaterialSceneSelected(StringView(check.name))) {
+        if (BeginMaterialScene(StringView(check.name))) {
             found += check.run(backend, device, allocator);
         }
     }
