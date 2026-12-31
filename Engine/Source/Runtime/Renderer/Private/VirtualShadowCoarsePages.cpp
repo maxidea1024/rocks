@@ -38,6 +38,10 @@ bool AllOutside(const HalfSpace& side, Span<const Vec4d> points) noexcept {
 
 } // namespace virtual_shadow_coarse_pages
 
+bool HasVirtualShadowCoarsePages(const VirtualShadowMap& map) noexcept {
+    return !map.clipmap || map.level >= VirtualShadowFirstCoarseLevel || map.stepsLeft == 0;
+}
+
 bool ViewSeesVirtualShadowMap(const RenderView& view, const VirtualShadowMap& map) noexcept {
     using virtual_shadow_coarse_pages::AllOutside;
     using virtual_shadow_coarse_pages::HalfSpace;
@@ -97,8 +101,7 @@ Result<void> AppendVirtualShadowCoarseMarks(const VirtualShadowMapList& maps, ui
         VirtualShadowPageMark mark;
         mark.map = index;
         if (map.clipmap) {
-            const bool coarse = map.level >= VirtualShadowFirstCoarseLevel || map.stepsLeft == 0;
-            if (map.view != number || !coarse) {
+            if (map.view != number || !HasVirtualShadowCoarsePages(map)) {
                 continue;
             }
 

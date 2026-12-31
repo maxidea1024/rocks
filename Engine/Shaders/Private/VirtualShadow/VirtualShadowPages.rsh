@@ -6,6 +6,7 @@
 //   virtualShadowRun = (이 실행의 번호, 이 프레임 첫 실행의 번호, 지난 프레임 첫 실행의 번호, 이 번호보다 전에
 //                       요청된 페이지는 놓는다)
 //   virtualShadowFrame = (화면, 프레임 번호, 지난 맵의 수, 플래그 VirtualShadowRun*)
+//   virtualShadowCache = (무효화 항목의 수, 이번에 다시 그릴 거친 페이지의 차례, 0, 0)
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

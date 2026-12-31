@@ -24,10 +24,13 @@
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/VirtualShadowCasters.h>
+#include <Renderer/VirtualShadowCoarsePages.h>
+#include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Renderer/VirtualShadowMeshGpu.h>
 #include <Renderer/VirtualShadowMeshInputs.h>
 #include <Renderer/VirtualShadowMeshReference.h>
+#include <Renderer/VirtualShadowPageReference.h>
 #include <Renderer/VirtualShadowPagesGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -80,15 +83,17 @@ struct MeshInstance {
     // 메시가 아직 없어 그려지지 않는다.
     bool missing = false;
     double slack = 0.0;
+    // 제자리에서 변하는 물체로 넣는다. 덮는 페이지에 표시가 남아야 한다.
+    bool deforms = false;
 };
 
 const MeshInstance MeshInstances[] = {
     {Vec3d(300.0, 100.0, -200.0), 1.0, true},
     // 점광원에서 앞의 구를 조금 가린다.
     {Vec3d(150.0, 40.0, -60.0), 0.5},
-    {Vec3d(-350.0, 200.0, 50.0), 0.5},
+    {Vec3d(-350.0, 200.0, 50.0), 0.5, false, false, false, 0.0, true},
     {Vec3d(100.0, -450.0, 100.0), -1.0, true},
-    {Vec3d(500.0, 400.0, -100.0), -0.8},
+    {Vec3d(500.0, 400.0, -100.0), -0.8, false, false, false, 0.0, true},
     // 묶음의 하나는 그리기 거리의 안, 하나는 밖이다.
     {Vec3d(-200.0, -500.0, -300.0), 1.0, false, true},
     {Vec3d(-700.0, 400.0, 0.0), 1.0, true, true},
@@ -159,6 +164,7 @@ private:
     bool UploadMesh(render::RenderGraph& graph, DrawRecord& record) noexcept;
     bool ReadList() noexcept;
     void CompareList() noexcept;
+    void CompareStale() noexcept;
 
     PolyteTestLog& test_;
     render::ShaderSet& shaders_;
@@ -193,6 +199,9 @@ private:
     // 넘친 프레임에 꼭 있어야 했던 항목의 수다.
     uint32 overflowItems_ = 0;
     PolyteShadowTally total_;
+    // 변하는 물체의 표시가 있던 페이지와 없던 페이지의 수다.
+    uint32 stalePages_ = 0;
+    uint32 steadyPages_ = 0;
     // 창 크기마다 지금까지 그린 항목의 수다.
     uint32 sizes_[VirtualShadowMeshWindowSizes] = {};
 };
@@ -257,7 +266,8 @@ bool MeshRun::BuildCandidates() noexcept {
         for (uint32 row = 0; row < InstanceCount; ++row) {
             const PolyteShadowSphere& sphere = spheres_[row];
             render::VirtualShadowMeshCandidate candidate;
-            candidate.row = row | (sphere.still ? polyte_layout::PolyteDrawsStatic : 0u);
+            candidate.row = row | (sphere.still ? polyte_layout::PolyteDrawsStatic : 0u) |
+                            (MeshInstances[row].deforms ? polyte_layout::PolyteDeforms : 0u);
             candidate.light = light;
             candidate.maps = render::VirtualShadowMapsTouching(stage_.MapsOf(light), sphere.center,
                                                                sphere.radius);
@@ -500,6 +510,78 @@ void MeshRun::CompareList() noexcept {
     }
 }
 
+// 변하는 물체가 이번에 그려진 페이지에는 표시가 있고, 그런 물체가 닿지 않는 페이지에는 없다. 받는
+// 곳 mask로 매 프레임 다시 그리는 맵에는 늘 없다.
+void MeshRun::CompareStale() noexcept {
+    // 물체의 상자는 구를 감싸고 돌아가 있다. 그 상자를 감싸는 구의 배율이고, 여유는 texel이다.
+    constexpr double BoxRadius = 1.7321;
+    constexpr double Slack = 2.0;
+    const Span<const render::VirtualShadowMap> maps = stage_.Maps().Maps();
+    const Span<const uint32> records = stage_.Records();
+    const Vec3d camera = stage_.View().cameraLocation;
+    uint32 missing = 0;
+    uint32 extra = 0;
+    for (usize base = 0; base < records.Size(); base += VirtualShadowRecordWords) {
+        const uint32 number = records[base + VirtualShadowRecordMap];
+        if (number >= maps.Size()) {
+            continue;
+        }
+
+        const uint32 state = records[base + VirtualShadowRecordState];
+        const uint32 x = state & 0xffu;
+        const uint32 y = state >> VirtualShadowRecordPageYShift & 0xffu;
+        const uint32 mip = state >> VirtualShadowRecordMipShift & 0xfu;
+        const render::VirtualShadowMap& map = maps[number];
+        const bool keepsMarks =
+            map.mask == VirtualShadowNone || render::HasVirtualShadowCoarsePages(map);
+        bool drawn = false;
+        for (const VirtualShadowMeshReferenceItem& item : expected_) {
+            const uint32 word = item.window;
+            const uint32 left = word & VirtualShadowMeshWindowPageMask;
+            const uint32 top =
+                word >> VirtualShadowMeshWindowPageYShift & VirtualShadowMeshWindowPageMask;
+            drawn = drawn ||
+                    (item.certain && MeshInstances[item.row].deforms && item.map == number &&
+                     (word >> VirtualShadowMeshWindowMipShift & VirtualShadowMeshWindowMipMask) ==
+                         mip &&
+                     x >= left && y >= top &&
+                     x - left <= (word >> VirtualShadowMeshWindowWidthShift &
+                                  VirtualShadowMeshWindowSizeMask) &&
+                     y - top <= (word >> VirtualShadowMeshWindowHeightShift &
+                                 VirtualShadowMeshWindowSizeMask));
+        }
+
+        bool isNear = false;
+        for (uint32 row = 0; row < InstanceCount; ++row) {
+            if (!MeshInstances[row].deforms) {
+                continue;
+            }
+
+            render::VirtualShadowInvalidation box;
+            box.center = spheres_[row].center;
+            box.extent = Vec3::Splat(static_cast<float>(spheres_[row].radius * BoxRadius));
+            const render::VirtualShadowInvalidatedPages pages =
+                render::VirtualShadowInvalidatedPagesOf(map, mip, box, camera, Slack);
+            isNear = isNear || (pages.any && x >= pages.firstX && x <= pages.lastX &&
+                                y >= pages.firstY && y <= pages.lastY);
+        }
+
+        const bool stale = (state & VirtualShadowDynamicStale) != 0;
+        stalePages_ += stale ? 1u : 0u;
+        steadyPages_ += stale ? 0u : 1u;
+        missing += keepsMarks && drawn && !stale ? 1u : 0u;
+        extra += stale && (!keepsMarks || !isNear) ? 1u : 0u;
+    }
+
+    if (missing != 0 || extra != 0) {
+        printf("    %u pages miss the mark of a changing object, %u have one without it\n", missing,
+               extra);
+    }
+
+    (void)test_.Check(missing == 0 && extra == 0,
+                      "the pages under a changing object are marked to be drawn again");
+}
+
 bool MeshRun::RunFrame(bool comparesDepth, uint32 capacity) noexcept {
     meshes_.Collect(renderer_.Device());
     if (capacity != 0) {
@@ -522,6 +604,7 @@ bool MeshRun::RunFrame(bool comparesDepth, uint32 capacity) noexcept {
     if (ok && comparesDepth) {
         PolyteShadowTally tally;
         stage_.Compare(spheres, tally);
+        CompareStale();
         total_.covered += tally.covered;
         total_.coveredStatic += tally.coveredStatic;
         total_.clamped += tally.clamped;
@@ -550,6 +633,8 @@ void MeshRun::Close() noexcept {
                           total_.clamped > 1000,
                       "the spheres cover enough texels");
     (void)test_.Check(sizes_[0] != 0 && sizes_[1] != 0, "more than one window size is drawn");
+    (void)test_.Check(stalePages_ > 10 && steadyPages_ > 10,
+                      "changing objects cover some of the pages");
     reads_.CheckTotals();
     reads_.Close();
     meshes_.Release(renderer_.Device(), renderer_.Retired());

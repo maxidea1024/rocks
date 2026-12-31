@@ -4,6 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
+#include <Platform/Memory.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/RendererLog.h>
@@ -33,6 +34,7 @@ TraceScopeName ClearRunPassName("Renderer.VirtualShadowClearRun");
 TraceScopeName CopyMapsPassName("Renderer.VirtualShadowCopyMaps");
 TraceScopeName ClearBoardPassName("Renderer.VirtualShadowClearStats");
 TraceScopeName MarkPassName("Renderer.VirtualShadowMarkPages");
+TraceScopeName InvalidatePassName("Renderer.VirtualShadowInvalidate");
 TraceScopeName UpdatePassName("Renderer.VirtualShadowUpdatePages");
 TraceScopeName SortPassName("Renderer.VirtualShadowSortPages");
 TraceScopeName CountPassName("Renderer.VirtualShadowCountRequests");
@@ -67,6 +69,7 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[3] = VirtualShadowMarksName;
     names.bufferViews[4] = VirtualShadowPreviousOrderName;
     names.bufferViews[5] = VirtualShadowOffsetsName;
+    names.bufferViews[6] = VirtualShadowInvalidationsName;
     names.writableBuffers[0] = VirtualShadowRecordsName;
     names.writableBuffers[1] = VirtualShadowOrderName;
     names.writableBuffers[2] = VirtualShadowTableName;
@@ -220,6 +223,44 @@ Result<GraphBufferView> UploadMarks(RenderGraph& graph,
         "VirtualShadowMarks");
 }
 
+// 상자의 중심은 카메라에서 double로 뺀 뒤 줄인다. 그 오차는 셰이더가 상자를 늘려 덮는다.
+Result<GraphBufferView> UploadInvalidations(RenderGraph& graph,
+                                            Span<const VirtualShadowInvalidation> invalidations,
+                                            const Vec3d& camera) noexcept {
+    auto words = graph.Arena().TryNewArray<uint32>(invalidations.Size() *
+                                                   layout::VirtualShadowInvalidationWords);
+    if (!words) {
+        return Result<GraphBufferView>::Failure(words.Error());
+    }
+
+    for (usize number = 0; number < invalidations.Size(); ++number) {
+        const VirtualShadowInvalidation& entry = invalidations[number];
+        const Vec3d center = entry.center - camera;
+        const float box[] = {static_cast<float>(center.x),
+                             static_cast<float>(center.y),
+                             static_cast<float>(center.z),
+                             entry.extent.x,
+                             entry.extent.y,
+                             entry.extent.z};
+        static_assert(layout::VirtualShadowInvalidationExtent ==
+                          layout::VirtualShadowInvalidationCenter + 3 &&
+                      layout::VirtualShadowInvalidationWords ==
+                          layout::VirtualShadowInvalidationExtent + 3);
+        uint32* const row = words.Value().Data() + number * layout::VirtualShadowInvalidationWords;
+        row[layout::VirtualShadowInvalidationFirstMap] = entry.firstMap;
+        row[layout::VirtualShadowInvalidationFirstMap + 1] = entry.maps;
+        row[layout::VirtualShadowInvalidationFirstMap + 2] =
+            (entry.touchesStatic ? layout::VirtualShadowInvalidationStatic : 0u) |
+            (entry.wholeMaps ? layout::VirtualShadowInvalidationWholeMap : 0u);
+        platform::MemoryCopy(row + layout::VirtualShadowInvalidationCenter, box, sizeof(box));
+    }
+
+    return engine_compute::UploadRawBuffer(
+        graph,
+        engine_compute::BytesOf(Span<const uint32>(words.Value().Data(), words.Value().Size())),
+        "VirtualShadowInvalidations");
+}
+
 } // namespace virtual_shadow_pages_gpu
 
 VirtualShadowPagesGpu::VirtualShadowPagesGpu(Allocator& allocator) noexcept
@@ -234,6 +275,7 @@ Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
     };
 
     const Request requests[] = {{&VirtualShadowMarkPagesComputeType, &opened.mark},
+                                {&VirtualShadowInvalidateComputeType, &opened.invalidate},
                                 {&VirtualShadowUpdatePagesComputeType, &opened.update},
                                 {&VirtualShadowSortPagesComputeType, &opened.sort},
                                 {&VirtualShadowCountRequestsComputeType, &opened.count},
@@ -492,6 +534,7 @@ VirtualShadowPagesGpu::BeginView(const SceneGpuFrame& frame, uint32 view,
 
     run_ = Run{};
     run_.view = view;
+    run_.camera = screen.camera;
     graphics::BufferViewDesc mapsDesc;
     mapsDesc.kind = graphics::BufferViewKind::Raw;
     auto mapsView = graph.CreateBufferView(maps.Value(), mapsDesc);
@@ -549,14 +592,20 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     auto order = radia_lighting::CreateRawBuffer(
         graph, uint64{layout::VirtualShadowOrderPages} + pages, OrderLabel);
     auto markRows = UploadMarks(graph, marks);
+    const bool first = runIndex_ == 0;
+    // 풀을 처음부터 다시 시작하면 버릴 것이 없다. 뒤 실행은 첫 실행이 이미 버린 것을 이어받는다.
+    const Span<const VirtualShadowInvalidation> stale =
+        first && !reset_ ? inputs_.invalidations : Span<const VirtualShadowInvalidation>{};
+    auto staleRows = UploadInvalidations(graph, stale, run_.camera);
     auto groupCounts = CreateUintBuffer(graph, pageCounts, "VirtualShadowPageCounts");
     auto blockCounts = CreateUintBuffer(graph, requestCounts, "VirtualShadowRequestCounts");
     auto* pageParameters = graph.AllocateParameters<VirtualShadowPageParameters>();
     auto* sortParameters = graph.AllocateParameters<VirtualShadowPageParameters>();
     auto* requestParameters = graph.AllocateParameters<VirtualShadowPageParameters>();
-    if (!order || !markRows || !groupCounts || !blockCounts) {
+    if (!order || !markRows || !staleRows || !groupCounts || !blockCounts) {
         return Result<void>::Failure(!order         ? order.Error()
                                      : !markRows    ? markRows.Error()
+                                     : !staleRows   ? staleRows.Error()
                                      : !groupCounts ? groupCounts.Error()
                                                     : blockCounts.Error());
     }
@@ -594,6 +643,7 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     shared.virtualShadowBlocks.view = blocks_;
     shared.virtualShadowRemaps.view = remaps_;
     shared.virtualShadowMarks.view = markRows.Value();
+    shared.virtualShadowInvalidations.view = staleRows.Value();
     shared.virtualShadowPreviousOrder.view = previousOrder;
     shared.virtualShadowRecords.view = views.Write(records_);
     shared.virtualShadowOrder.view = views.Write(order.Value());
@@ -613,7 +663,6 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     pageParameters->virtualShadowCounts.view = groupCounts.Value().write;
     requestParameters->virtualShadowCounts.view = blockCounts.Value().write;
 
-    const bool first = runIndex_ == 0;
     const uint32 flags = (first ? RunFirst : 0u) | (first && reset_ ? RunReset : 0u);
     VirtualShadowPageConstants constants{};
     constants.virtualShadowPool = shader::ShaderUint4{pages, VirtualShadowPoolRowPages(pages),
@@ -622,6 +671,9 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
                                                      numbers_.previousFrameFirst, numbers_.expired};
     constants.virtualShadowFrame = shader::ShaderUint4{
         run_.view, inputs_.frame, static_cast<uint32>(inputs_.maps->Remaps().Size()), flags};
+    constants.virtualShadowCache = shader::ShaderUint4{
+        static_cast<uint32>(stale.Size()),
+        static_cast<uint32>(inputs_.maps->Serial() % layout::VirtualShadowTurnCount), 0, 0};
     auto kept = graph.Arena().TryNew<VirtualShadowPageConstants>(constants);
     if (!kept) {
         return Result<void>::Failure(kept.Error());
@@ -632,6 +684,12 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
         recorder.Dispatch(
             shaders_.mark, pageParameters, MarkPassName,
             WrapGroupCount(GroupsFor(static_cast<uint32>(marks.Size()), SmallGroupThreads)));
+    }
+
+    if (!stale.IsEmpty()) {
+        recorder.Dispatch(
+            shaders_.invalidate, pageParameters, InvalidatePassName,
+            WrapGroupCount(GroupsFor(static_cast<uint32>(stale.Size()), SmallGroupThreads)));
     }
 
     recorder.Dispatch(shaders_.update, pageParameters, UpdatePassName,

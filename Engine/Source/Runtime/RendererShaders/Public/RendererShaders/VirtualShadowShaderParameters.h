@@ -21,6 +21,8 @@ struct alignas(16) VirtualShadowPageParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowBlocks;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowRemaps;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMarks;
+    // CPU가 정한 무효화다(9.3절).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowInvalidations;
     // 지난 실행이 남긴 페이지의 차례다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowPreviousOrder;
     // 세어 둔 수의 앞쪽 합이다.
@@ -44,12 +46,13 @@ struct alignas(16) VirtualShadowPageParameters {
         virtualShadowStats;
 };
 
-// 그 상수다(48 byte — 뜻은 VirtualShadow/VirtualShadowPages.rsh).
+// 그 상수다(64 byte — 뜻은 VirtualShadow/VirtualShadowPages.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowPages", RootConstants)
 struct alignas(16) VirtualShadowPageConstants {
     shader::ShaderUint4 virtualShadowPool;
     shader::ShaderUint4 virtualShadowRun;
     shader::ShaderUint4 virtualShadowFrame;
+    shader::ShaderUint4 virtualShadowCache;
 };
 
 // 화면의 화소가 읽을 페이지를 요청하는 CS의 자원이다(3.4절 — 엔진 타입

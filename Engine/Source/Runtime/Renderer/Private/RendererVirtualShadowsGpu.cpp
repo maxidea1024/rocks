@@ -161,6 +161,7 @@ Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
     pages.maxPageAge = renderer_virtual_shadows_gpu::MaxPageAge;
     pages.frame = static_cast<uint32>(frame.number);
     pages.scans = inputs.scans;
+    pages.invalidations = inputs.shadows->Invalidations();
     if (auto begun = entry.pages.BeginFrame(frame, pages); !begun) {
         return begun;
     }

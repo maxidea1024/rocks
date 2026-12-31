@@ -2,10 +2,12 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
 
 namespace rocks::render {
 
 class VirtualShadowMapList;
+struct VirtualShadowInvalidation;
 
 // 페이지 관리 한 번의 번호들이다(Docs/Design/VirtualShadows 3.5절 "화면이 여럿일 때"). 화면마다 한
 // 번 실행하고 실행마다 번호가 하나씩 는다. 페이지의 나이를 이 번호로 센다.
@@ -58,6 +60,9 @@ struct VirtualShadowPageRun {
     Span<const VirtualShadowPageMark> marks;
     VirtualShadowRunNumbers numbers;
     uint32 frame = 0;
+    // 프레임의 첫 실행만 본다. camera는 첫 화면의 카메라다(상자를 이 점에서 잰 float로 올린다).
+    Span<const VirtualShadowInvalidation> invalidations = {};
+    Vec3d camera = {};
 };
 
 // 풀의 가로 페이지 수다: 제곱근보다 작지 않은 2의 거듭제곱이고 128을 넘지 않는다(3.3절).

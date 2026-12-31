@@ -16,6 +16,7 @@
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowInvalidation.h>
 #include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowPageReference.h>
@@ -35,6 +36,7 @@ TraceScopeName PoolFillPass("SelfTest.VirtualShadowPoolFill");
 constexpr uint32 MaxViews = 2;
 constexpr uint64 SunKey = 100;
 constexpr uint32 MarksPerView = 40;
+constexpr uint32 InvalidationsPerFrame = 12;
 // 채우는 CS(VirtualShadowPool.rsf)의 그룹 한 변이다.
 constexpr uint32 FillGroupSide = 8;
 // 통계는 두 프레임 뒤에 온다: 다음 프레임이 요청하고 그다음 프레임이 읽는다.
@@ -60,6 +62,9 @@ struct CaseDesc {
     uint32 poolPages = render::VirtualShadowMinPages;
     uint32 maxPageAge = 0;
     uint32 frames = 0;
+    // 해의 단계 범위다. 17부터는 거친 페이지가 세 프레임에 한 번 다시 그려진다.
+    int32 firstLevel = 8;
+    int32 lastLevel = 10;
 };
 
 class PagesTest {
@@ -70,7 +75,7 @@ public:
           handles_(allocator), pool_(allocator, device), arena_(allocator),
           cache_(allocator, device), retired_(allocator), maps_(allocator), pages_(allocator),
           views_{ViewMarks(allocator), ViewMarks(allocator)}, records_(allocator),
-          words_(allocator), expectedStats_(allocator) {
+          words_(allocator), expectedStats_(allocator), invalidations_(allocator) {
     }
 
     bool Open() noexcept;
@@ -86,8 +91,9 @@ public:
     }
 
 private:
-    bool BuildMaps() noexcept;
+    bool BuildMaps(const CaseDesc& desc) noexcept;
     bool BuildMarks() noexcept;
+    bool BuildInvalidations() noexcept;
     bool Record(const CaseDesc& desc, bool restoreRecords, bool fill) noexcept;
     bool AddRecordsCopy(render::RenderGraph& graph, render::GraphBuffer records) noexcept;
     bool AddFill(render::RenderGraph& graph, render::GraphTexture depths,
@@ -128,6 +134,10 @@ private:
     Array<uint32> records_;
     Array<uint32> words_;
     Array<render::VirtualShadowPageStats> expectedStats_;
+    Array<render::VirtualShadowInvalidation> invalidations_;
+    // 무효화가 버린 층과 낡았다고 적힌 페이지의 수다. 시험이 빈 채로 통과하지 않게 한다.
+    uint32 staleSeen_ = 0;
+    uint32 invalidationsUsed_ = 0;
     render::RenderHandle tableHandle_;
     bool overflowed_ = false;
     bool copied_ = false;
@@ -154,10 +164,10 @@ bool PagesTest::Open() noexcept {
            Check(pages_.Open(shaders_).IsOk(), "the page shaders open");
 }
 
-bool PagesTest::BuildMaps() noexcept {
+bool PagesTest::BuildMaps(const CaseDesc& desc) noexcept {
     render::VirtualShadowSettings settings;
-    settings.firstClipmapLevel = 8;
-    settings.lastClipmapLevel = 10;
+    settings.firstClipmapLevel = desc.firstLevel;
+    settings.lastClipmapLevel = desc.lastLevel;
     camera_ = camera_ + Vec3d(random_.NextFloatInRange(-900.0f, 900.0f),
                               random_.NextFloatInRange(-900.0f, 900.0f), 0.0);
     viewCount_ = 1 + random_.NextUInt32Below(MaxViews);
@@ -216,6 +226,49 @@ bool PagesTest::BuildMarks() noexcept {
         }
     }
 
+    return true;
+}
+
+// 맵 둘레의 임의의 상자다. 페이지 경계에 닿아 단정밀도로 갈리는 것은 뺀다.
+bool PagesTest::BuildInvalidations() noexcept {
+    // 모호한지 보는 폭(texel)이다. 광원 바로 앞의 상자에서 셰이더의 오차보다 넉넉하다.
+    constexpr double Slack = 0.5;
+    const auto next = [this]() noexcept { return random_.NextFloatInRange(-1.0f, 1.0f); };
+    invalidations_.Clear();
+    const Span<const render::VirtualShadowMap> maps = maps_.Maps();
+    for (uint32 count = 0; count < InvalidationsPerFrame; ++count) {
+        const uint32 number = random_.NextUInt32Below(static_cast<uint32>(maps.Size()));
+        const render::VirtualShadowMap& map = maps[number];
+        const double reach = map.clipmap ? static_cast<double>(1u << (map.level + 1)) : 800.0;
+        // 작은 상자가 많게 한다.
+        const double size = reach / static_cast<double>(1u << random_.NextUInt32Below(10));
+        render::VirtualShadowInvalidation box;
+        box.center = map.projection.origin + Vec3d(next(), next(), next()) * reach;
+        box.extent = Vec3(static_cast<float>(size * math::Abs(next())),
+                          static_cast<float>(size * math::Abs(next())),
+                          static_cast<float>(size * math::Abs(next())));
+        box.firstMap = number;
+        box.maps = number + 1 < maps.Size() && random_.NextUInt32Below(2) == 0 ? 3u : 1u;
+        box.touchesStatic = random_.NextUInt32Below(2) == 0;
+        box.wholeMaps = random_.NextUInt32Below(40) == 0;
+        bool ambiguous = false;
+        for (uint32 step = 0; step < (box.maps == 3u ? 2u : 1u); ++step) {
+            const render::VirtualShadowMap& each = maps[number + step];
+            const uint32 mips = each.clipmap ? 1 : VirtualShadowMipCount;
+            for (uint32 mip = each.firstMip; mip < mips; ++mip) {
+                ambiguous =
+                    ambiguous ||
+                    render::VirtualShadowInvalidatedPagesOf(each, mip, box, camera_, Slack) !=
+                        render::VirtualShadowInvalidatedPagesOf(each, mip, box, camera_, -Slack);
+            }
+        }
+
+        if (!ambiguous && !Check(invalidations_.TryPushBack(box).IsOk(), "the boxes allocate")) {
+            return false;
+        }
+    }
+
+    invalidationsUsed_ += static_cast<uint32>(invalidations_.Size());
     return true;
 }
 
@@ -296,6 +349,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     inputs.maxPageAge = desc.maxPageAge;
     inputs.frame = frame_;
     inputs.scans = &scans_;
+    inputs.invalidations = invalidations_.View();
     if (!Check(pages_.BeginFrame(frame, inputs).IsOk(), "the frame begins")) {
         return false;
     }
@@ -500,6 +554,7 @@ void PagesTest::CompareRecords(const Reference& reference) noexcept {
                     page.mip << VirtualShadowRecordMipShift |
                     (page.staticValid ? VirtualShadowStaticValid : 0u) |
                     (page.dynamicValid ? VirtualShadowDynamicValid : 0u) |
+                    (page.dynamicStale ? VirtualShadowDynamicStale : 0u) |
                     (page.staticClean ? VirtualShadowStaticClean : 0u) |
                     (page.dynamicClean ? VirtualShadowDynamicClean : 0u) |
                     (page.drawnDetail ? VirtualShadowDrawnDetail : 0u) |
@@ -509,6 +564,7 @@ void PagesTest::CompareRecords(const Reference& reference) noexcept {
                    row[VirtualShadowRecordDrawn] == page.drawn;
         }
 
+        staleSeen_ += page.used && page.dynamicStale ? 1u : 0u;
         if (!same && wrong++ == 0) {
             printf("    page %zu: map %u, state 0x%08x, requested %u, drawn %u; the reference %u, "
                    "0x%08x, %u, %u\n",
@@ -543,7 +599,8 @@ void PagesTest::CompareOrder(const Reference& reference) noexcept {
     (void)Check(wrong == 0, "the order of the pages matches the reference");
 }
 
-// 쓰고 있는 페이지의 일부에 무엇을 그린 것처럼 한다. 그러면 다음에 정적 층을 복사한다.
+// 쓰고 있는 페이지의 일부에 무엇을 그린 것처럼 한다. 그러면 다음에 정적 층을 복사한다. 일부는
+// 변하는 물체가 그려진 것으로 적는다.
 void PagesTest::MarkDrawnPages(Reference& reference) noexcept {
     for (uint32 page = 0; page < reference.Pages().Size(); ++page) {
         if (!reference.Pages()[page].used || random_.NextUInt32Below(3) == 0) {
@@ -554,6 +611,11 @@ void PagesTest::MarkDrawnPages(Reference& reference) noexcept {
         reference.MarkDrawn(page, staticLayer);
         records_[usize{page} * VirtualShadowRecordWords + VirtualShadowRecordState] &=
             ~(staticLayer ? VirtualShadowStaticClean : VirtualShadowDynamicClean);
+        if (random_.NextUInt32Below(4) == 0) {
+            reference.MarkStale(page);
+            records_[usize{page} * VirtualShadowRecordWords + VirtualShadowRecordState] |=
+                VirtualShadowDynamicStale;
+        }
     }
 }
 
@@ -591,9 +653,11 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
     bool ok = true;
     for (uint32 view = 0; ok && view < viewCount_; ++view) {
         ViewMarks& target = views_[view];
-        ok =
-            Check(reference.Run({&maps_, view, target.marks.View(), target.numbers, frame_}).IsOk(),
-                  "the reference runs");
+        ok = Check(reference
+                       .Run({&maps_, view, target.marks.View(), target.numbers, frame_,
+                             invalidations_.View(), camera_})
+                       .IsOk(),
+                   "the reference runs");
         if (ok) {
             (void)CompareInit(reference, target, modes);
             (void)CompareWords(target.flags, reference.Flags(),
@@ -634,8 +698,8 @@ void PagesTest::RunCase(const CaseDesc& desc) noexcept {
         const bool fill = index % FillEvery == 0;
         pages_.Collect(device_);
         CompareStats();
-        ok = BuildMaps() && BuildMarks() && Record(desc, index != 0, fill) &&
-             Compare(desc, reference, fill);
+        ok = BuildMaps(desc) && BuildMarks() && BuildInvalidations() &&
+             Record(desc, index != 0, fill) && Compare(desc, reference, fill);
         if (ok) {
             MarkDrawnPages(reference);
         }
@@ -650,7 +714,7 @@ void PagesTest::RunCase(const CaseDesc& desc) noexcept {
 }
 
 void PagesTest::SkipList() noexcept {
-    (void)BuildMaps();
+    (void)BuildMaps(CaseDesc{});
 }
 
 void PagesTest::Retire(render::RenderHandle& handle) noexcept {
@@ -674,6 +738,8 @@ void PagesTest::RetireAll() noexcept {
 
 void PagesTest::Close() noexcept {
     (void)Check(overflowed_, "some frames ask for more pages than the pool holds");
+    (void)Check(staleSeen_ != 0 && invalidationsUsed_ > 100,
+                "changed boxes and changing objects reach the pages");
     (void)Check(device_.WaitIdle().IsOk(), "the device finishes the frames");
     pages_.Release(device_, retired_);
     RetireAll();
@@ -705,6 +771,7 @@ uint32 RunChecks(const char* name, graphics::Device& device, Allocator& allocato
         test.RunCase({"a larger pool, short lived pages", 640, 3, 10});
         test.SkipList();
         test.RunCase({"after a list the GPU did not see", 640, 1000, 6});
+        test.RunCase({"coarse levels take turns", 512, 1000, 10, 15, 19});
     }
 
     test.Close();

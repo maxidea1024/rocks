@@ -39,6 +39,33 @@ VirtualShadowRecord RemapVirtualShadowRecord(VirtualShadowRecord record) {
     return record;
 }
 
+// 페이지를 덮는 피라미드의 칸들이 받은 무효화를 모은다. 상자를 담는 단이 저마다 다르므로 꼭대기까지 본다.
+uint GatherVirtualShadowInvalidation(VirtualShadowPageMap map, uint mip, uint2 page) {
+    const uint base = VirtualShadowFlagsStart(map, mip);
+    uint found = 0u;
+    [loop] for (uint level = mip; level < VirtualShadowMipCount; ++level) {
+        found |= virtualShadowFlags.Load((base + VirtualShadowCellOf(mip, level, page >> (level - mip))) * 4u);
+    }
+
+    return found;
+}
+
+// 낡았다고 적힌 동적 층을 이번 실행이 다시 그릴 것인가다(9.4절). 지역 광원의 페이지는 화면들이 함께 쓰므로 프레임의 첫
+// 실행만, 방향광의 페이지는 그 화면의 실행만 본다. 그래서 같은 프레임에 두 번 그리지 않는다. 성긴 단계의 거친 페이지는 자기
+// 차례를 기다린다.
+bool VirtualShadowRedrawsStale(VirtualShadowPageMap map, uint state, uint request) {
+    const uint4 frame = VirtualShadowPages.virtualShadowFrame;
+    if ((map.flags & VirtualShadowMapClipmap) == 0u) {
+        return (frame.w & VirtualShadowRunFirst) != 0u;
+    }
+
+    const bool waits = map.level >= int(VirtualShadowFirstTurnLevel) && (state & VirtualShadowCoarseRequest) != 0u &&
+                       (request & VirtualShadowRequestDetail) == 0u;
+    const uint turn = uint(map.level - int(VirtualShadowFirstTurnLevel)) / VirtualShadowTurnLevels %
+                      VirtualShadowTurnCount;
+    return map.view == frame.x && (!waits || turn == VirtualShadowPages.virtualShadowCache.y);
+}
+
 // 페이지 하나를 처리하고 무리를 돌려준다.
 uint UpdateVirtualShadowPage(uint page) {
     const uint4 run = VirtualShadowPages.virtualShadowRun;
@@ -59,15 +86,19 @@ uint UpdateVirtualShadowPage(uint page) {
     uint group = VirtualShadowGroupEmpty;
     if (record.map != VirtualShadowNone) {
         const VirtualShadowPageMap map = LoadVirtualShadowMap(record.map);
-        const uint cell = map.table + VirtualShadowCellOf(map.firstMip, VirtualShadowRecordMip(record.state),
-                                                          VirtualShadowRecordPage(record.state));
+        const uint mip = VirtualShadowRecordMip(record.state);
+        const uint2 place = VirtualShadowRecordPage(record.state);
+        const uint cell = map.table + VirtualShadowCellOf(map.firstMip, mip, place);
         const uint request = virtualShadowRequests.Load(cell * 4u);
-        if ((request & VirtualShadowInvalidateStatic) != 0u) {
-            record.state &= ~VirtualShadowStaticValid;
+        if (VirtualShadowPages.virtualShadowCache.x != 0u) {
+            const uint invalid = GatherVirtualShadowInvalidation(map, mip, place);
+            record.state &= (invalid & VirtualShadowPageInvalidStatic) != 0u ? ~VirtualShadowStaticValid : ~0u;
+            record.state |= (invalid & VirtualShadowPageInvalidDynamic) != 0u ? VirtualShadowDynamicStale : 0u;
         }
 
-        if ((request & VirtualShadowInvalidateDynamic) != 0u) {
-            record.state &= ~VirtualShadowDynamicValid;
+        if ((record.state & VirtualShadowDynamicStale) != 0u &&
+            VirtualShadowRedrawsStale(map, record.state, request)) {
+            record.state &= ~(VirtualShadowDynamicStale | VirtualShadowDynamicValid);
         }
 
         group = VirtualShadowGroupAvailable;

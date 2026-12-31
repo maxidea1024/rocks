@@ -60,13 +60,22 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowBlockCells = 64u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRequested = 1u << 0u;
 // 화소가 직접 읽는다. 없으면 거친 페이지다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowRequestDetail = 1u << 1u;
-// 층의 내용을 믿을 수 없게 되었다(4.4절).
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidateStatic = 1u << 2u;
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidateDynamic = 1u << 3u;
 
 // ---- CPU가 적는 요청의 항목: 4칸 ----
 // 맵 번호, mip(0) | 플래그(8), 처음 페이지 x(0) y(8)와 끝(포함) x(16) y(24)이다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMarkWords = 4u;
+
+// ---- CPU가 적는 무효화의 항목(9.3절): 9칸 ----
+// 첫 맵 번호, 그 맵부터 센 맵의 mask, 플래그, 상자의 중심(맵 자료의 카메라에서 잰 float 셋, cm), 반폭(float 셋)이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidationWords = 9u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidationFirstMap = 0u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidationCenter = 3u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidationExtent = 6u;
+// 정적 층에도 닿는다. 상자를 보지 않고 맵 전체를 버린다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidationStatic = 1u << 0u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidationWholeMap = 1u << 1u;
+// 상자의 사각형을 담는 피라미드의 단은 한 변이 이만큼의 칸 안이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowInvalidationCells = 8u;
 
 // ---- 플래그 버퍼: 맵마다의 페이지 사각형, 플래그 피라미드, mask 피라미드의 차례다 ----
 // 맵마다 mip 8 × 둘(그릴 페이지, 할당된 페이지) × 4칸이다. 칸은 (128 − x0, 128 − y0, x1 + 1, y1 + 1)이고
@@ -102,6 +111,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowDrawnDetail = 1u << 24u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowLodPending = 1u << 25u;
 // 마지막 요청이 거친 페이지였다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowCoarseRequest = 1u << 26u;
+// 읽는 층의 움직이는 물체가 낡았다(9.4절). 그 페이지를 요청하는 화면의 다음 실행이 DynamicValid를 끄는 것으로 바꾼다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowDynamicStale = 1u << 27u;
 // 이번 실행의 무리(아래)다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupShift = 28u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupMask = 3u << 28u;
@@ -111,6 +122,12 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupEmpty = 0u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupAvailable = 1u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupUsed = 2u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowGroupCount = 3u;
+
+// ---- 거친 페이지의 차례(9.4절) ----
+// 이 단계부터 거친 페이지의 낡은 동적 층을 프레임마다 두 단계씩만 다시 그린다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowFirstTurnLevel = 17u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowTurnLevels = 2u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowTurnCount = 3u;
 
 // ---- 페이지의 차례: 시작 자리 한 칸 뒤에 페이지 번호가 이어진다 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowOrderHead = 0u;

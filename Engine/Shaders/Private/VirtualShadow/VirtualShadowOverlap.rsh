@@ -36,6 +36,23 @@ uint4 LoadVirtualShadowRect(uint mapNumber, uint mip, uint kind) {
                          : uint4(VirtualShadowMapPages - words.xy, words.zw - 1u);
 }
 
+// 맵의 원점에 있는 카메라다. viewHigh와 viewLow는 맵 자료의 카메라(원점을 잰 자리)이고, 물체의 위치도 이 둘을 기준으로
+// 나눠 준다.
+HzbCamera VirtualShadowMapCamera(uint mapNumber, VirtualShadowPageMap map, float3 viewHigh, float3 viewLow) {
+    const VirtualShadowClipRows projection = LoadVirtualShadowClipRows(mapNumber);
+    HzbCamera camera = (HzbCamera)0;
+    camera.positionHigh = viewHigh;
+    camera.positionLow = viewLow + projection.origin;
+    camera.translatedToClip =
+        float4x4(projection.rows[0], projection.rows[1], projection.rows[2], projection.rows[3]);
+    // 원근의 clip.z는 늘 가까운 면의 거리다.
+    camera.projection = float2(0.0, projection.rows[3].z);
+    camera.ortho = (map.flags & VirtualShadowMapClipmap) != 0u;
+    // 방향광은 가까운 면보다 앞의 물체도 그림자를 드리운다(2.1절).
+    camera.nearClip = !camera.ortho;
+    return camera;
+}
+
 // pages(양 끝을 포함한다)의 플래그를 모은다. 사각형이 2 × 2칸 안에 드는 단을 읽으므로 둘레의 것이 섞일 수 있다. 빠지는 것은
 // 없다.
 uint GatherVirtualShadowFlags(VirtualShadowPageMap map, uint mip, uint4 pages) {
@@ -55,19 +72,19 @@ uint GatherVirtualShadowFlags(VirtualShadowPageMap map, uint mip, uint4 pages) {
     return flags;
 }
 
-// texels는 물체가 그 mip에서 덮는 texel 사각형(양 끝을 포함한다), uncached는 그리려는 층의 플래그
-// (VirtualShadowPage*Uncached)다.
+// texels는 물체가 그 mip에서 덮는 texel 사각형(양 끝을 포함한다), kind는 견줄 페이지 사각형(VirtualShadowRect*), wanted는
+// 찾는 페이지의 플래그(VirtualShadowPage*)다.
 VirtualShadowOverlap FindVirtualShadowOverlap(uint mapNumber, VirtualShadowPageMap map, uint mip, uint4 texels,
-                                              uint uncached) {
-    const uint4 drawn = LoadVirtualShadowRect(mapNumber, mip, VirtualShadowRectDraw);
+                                              uint kind, uint wanted) {
+    const uint4 bounds = LoadVirtualShadowRect(mapNumber, mip, kind);
     const uint4 covered = texels >> VirtualShadowPageShift;
     VirtualShadowOverlap overlap;
-    overlap.pages = uint4(max(covered.xy, drawn.xy), min(covered.zw, drawn.zw));
+    overlap.pages = uint4(max(covered.xy, bounds.xy), min(covered.zw, bounds.zw));
     overlap.visible = all(overlap.pages.xy <= overlap.pages.zw);
     overlap.detail = false;
     if (overlap.visible) {
         const uint flags = GatherVirtualShadowFlags(map, mip, overlap.pages);
-        overlap.visible = (flags & uncached) != 0u;
+        overlap.visible = (flags & wanted) != 0u;
         overlap.detail = (flags & VirtualShadowPageDetail) != 0u;
     }
 
@@ -91,20 +108,27 @@ uint VirtualShadowUncachedOf(bool toStatic) {
     return toStatic ? VirtualShadowPageStaticUncached : VirtualShadowPageDynamicUncached;
 }
 
-// 투영한 상자가 그릴 페이지와 겹치는가다. 늘 보이는 물체는 맵 전체를 덮는 것으로 본다.
-VirtualShadowOverlap FindVirtualShadowBoxOverlap(uint row, uint mapNumber, VirtualShadowPageMap map, uint mip,
-                                                 HzbBox box) {
+// 투영한 상자가 kind(VirtualShadowRect*)의 사각형에서 wanted(VirtualShadowPage*)가 켜진 페이지와 겹치는가다. 늘 보이는
+// 물체는 맵 전체를 덮는 것으로 본다.
+VirtualShadowOverlap FindVirtualShadowBoxPages(uint row, uint mapNumber, VirtualShadowPageMap map, uint mip, HzbBox box,
+                                               uint kind, uint wanted) {
     const int size = int(VirtualShadowMapTexels >> mip);
     const bool always = (row & PolyteAlwaysVisible) != 0u;
     const HzbRect rect = HzbRectOf(box, int2(size, size));
     VirtualShadowOverlap overlap = (VirtualShadowOverlap)0;
     if (always || (box.between && !box.outside && rect.coversPixel)) {
         const uint4 texels = always ? uint4(0u, 0u, uint(size - 1), uint(size - 1)) : uint4(rect.pixels);
-        overlap = FindVirtualShadowOverlap(mapNumber, map, mip, texels,
-                                           VirtualShadowUncachedOf(VirtualShadowDrawsStaticLayer(row, map)));
+        overlap = FindVirtualShadowOverlap(mapNumber, map, mip, texels, kind, wanted);
     }
 
     return overlap;
+}
+
+// 투영한 상자가 그릴 페이지와 겹치는가다.
+VirtualShadowOverlap FindVirtualShadowBoxOverlap(uint row, uint mapNumber, VirtualShadowPageMap map, uint mip,
+                                                 HzbBox box) {
+    return FindVirtualShadowBoxPages(row, mapNumber, map, mip, box, VirtualShadowRectDraw,
+                                     VirtualShadowUncachedOf(VirtualShadowDrawsStaticLayer(row, map)));
 }
 
 // 투영한 반지름(mip 0의 texel)이다. camera는 맵의 원점에 있다. 원근의 texel 폭은 깊이 1 cm마다의 값이다.

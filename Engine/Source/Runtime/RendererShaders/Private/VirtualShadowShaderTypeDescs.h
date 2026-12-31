@@ -41,6 +41,9 @@ MakePageType(const shader::ShaderTypeName& type, const char* path,
 
 inline constexpr shader::ShaderTypeDesc MarkPagesDesc = MakePageType(
     VirtualShadowMarkPagesComputeType, "/Engine/Private/VirtualShadow/VirtualShadowMarkPages.rsf");
+inline constexpr shader::ShaderTypeDesc InvalidateDesc =
+    MakePageType(VirtualShadowInvalidateComputeType,
+                 "/Engine/Private/VirtualShadow/VirtualShadowInvalidate.rsf");
 inline constexpr shader::ShaderTypeDesc UpdatePagesDesc =
     MakePageType(VirtualShadowUpdatePagesComputeType,
                  "/Engine/Private/VirtualShadow/VirtualShadowUpdatePages.rsf");

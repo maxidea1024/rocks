@@ -313,7 +313,7 @@ TEST(VirtualShadowCasters_SplitsAndFlags) {
     const uint32 expected[] = {0, 1, 3, 4};
     const uint32 flags[] = {polyte_layout::PolyteDrawsStatic, 0u,
                             polyte_layout::PolyteDrawsStatic | polyte_layout::PolyteDrawsTwoSided,
-                            polyte_layout::PolyteAlwaysVisible};
+                            polyte_layout::PolyteAlwaysVisible | polyte_layout::PolyteDeforms};
     for (usize index = 0; index < polyte.Size(); ++index) {
         const uint32 row = expected[index];
         CHECK(polyte[index].row == (scene.gpu.GpuRowOf(row) | flags[index]));
