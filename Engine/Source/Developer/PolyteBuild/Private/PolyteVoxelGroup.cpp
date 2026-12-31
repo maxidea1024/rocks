@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <DeterministicMath/DeterministicMath.h>
 
+#include "PolyteAttachedRoots.h"
 #include "PolyteBoxPartition.h"
 #include "PolyteSphereMath.h"
 #include "PolyteVoxelBricks.h"
@@ -144,8 +145,11 @@ private:
     }
 
     Result<void> FillCells(VoxelFill& fill) const noexcept {
-        for (const uint32 child : input_.children) {
+        for (usize index = 0; index < input_.children.Size(); ++index) {
+            const uint32 child = input_.children[index];
             const PolyteCluster& cluster = set_.clusters[child];
+            const Placement* const placement =
+                input_.placements.IsEmpty() ? nullptr : input_.placements[index];
             const Span<const Vec3> positions = set_.Positions(cluster);
             const Span<const uint8> triangles = set_.Triangles(cluster);
             for (usize first = 0; first < triangles.Size() && !fill.IsFull(); first += 3) {
@@ -164,7 +168,8 @@ private:
                         continue;
                     }
 
-                    if (auto added = fill.AddCell(CellOf(brick, cell), childSize); !added) {
+                    if (auto added = AddChildCell(fill, CellOf(brick, cell), childSize, placement);
+                        !added) {
                         return added;
                     }
                 }
@@ -175,13 +180,19 @@ private:
                     break;
                 }
 
-                if (auto added = fill.AddCell(cell, childSize); !added) {
+                if (auto added = AddChildCell(fill, cell, childSize, placement); !added) {
                     return added;
                 }
             }
         }
 
         return Result<void>::Success();
+    }
+
+    static Result<void> AddChildCell(VoxelFill& fill, const VoxelCell& cell, double childSize,
+                                     const Placement* placement) noexcept {
+        return placement != nullptr ? fill.AddPlacedCell(cell, childSize, *placement)
+                                    : fill.AddCell(cell, childSize);
     }
 
     static VoxelCell CellOf(const PolyteBrick& brick, uint32 cell) noexcept {
@@ -472,7 +483,8 @@ private:
 
     // 원본의 한 자리에서 속성을 읽어 row_에 둔다. 본의 영향은 weights_에 더한다.
     Result<void> ReadPoint(const SurfacePoint& point) noexcept {
-        const WorkMesh& mesh = source_.Mesh();
+        const WorkMesh& mesh = source_.MeshAt(point);
+        const PolyteAttachment* const attachment = source_.AttachmentAt(point);
         const PolyteVertexFormat& format = set_.format;
         const usize stride = format.Stride();
         const uint32* corners = &mesh.indices[usize{point.triangle} * 3];
@@ -494,13 +506,22 @@ private:
                                               static_cast<double>(values[at]) * weights[corner]);
             }
 
-            if (auto added = AddInfluences(values, weights[corner]); !added) {
-                return added;
+            if (attachment == nullptr) {
+                if (auto added = AddInfluences(values, weights[corner]); !added) {
+                    return added;
+                }
             }
 
             // voxel의 영향은 brick의 본이 대신한다. 칸은 옳은 값으로 채워 둔다.
             for (uint32 at = format.AttributeCount(); corner == nearest && at < stride; ++at) {
                 row_[at] = values[at];
+            }
+        }
+
+        if (attachment != nullptr) {
+            WriteAttachmentInfluences(*attachment, format, row_.View());
+            if (auto added = AddInfluences(row_.View(), 1.0); !added) {
+                return added;
             }
         }
 

@@ -277,6 +277,14 @@ public:
     //   if (!latest && latest.Error() == ErrorCode::NotReady) { return; } // 다음 프레임에 다시
     Result<void> RequireLatestMaterial(const SceneMaterialRef& material,
                                        MissingMips missingMips) noexcept;
+    // material의 물리 재질 출력마다의 재질이다(MaterialRenderInfo::physicalMaterialOutputs). 이번
+    // packet까지 보내면 렌더러가 그리는 판의 것이고, 그런 출력이 없으면 비어 있다. 출력이 있으면
+    // 화면처럼 그릴 수 있는지도 본다(지금 올라온 mip으로 읽는다). 돌려준 span은 이번 BuildFrame
+    // 동안 유효하다. 월드의 변경을 만든 뒤에 묻는다(Docs/Design/MaterialSystem 21.7절).
+    //
+    // 오류: RequireLatestMaterial과 같다. 출력이 없는 머티리얼은 텍스처와 셰이더를 보지 않는다.
+    Result<Span<const AssetId>>
+    FindPhysicalMaterialOutputs(const SceneMaterialRef& material) const noexcept;
     // material이 읽는 텍스처의 모든 mip을 요구한다. 아직 물을 차례가 아닌 머티리얼을 미리 올릴 때
     // 부른다. 요구는 마지막으로 부른 뒤 BuildFrame 120번 동안 남는다. 준비되지 않은 머티리얼과
     // null에는 아무것도 하지 않는다. 할당에 실패하면 다음 호출이 다시 한다.
@@ -912,6 +920,13 @@ private:
     // render target 그리기 하나의 결과를 그 World에 넘기고 lane의 자리를 비운다.
     void DeliverTargetDraw(const render::RenderNotice& notice,
                            const render::RenderTargetDrawTag& draw) noexcept;
+    // 이번 packet까지 보내면 렌더러에 있는 판이 저장한 내용 그대로면 그 정보다. 오류: 새 판이나
+    // 보내기를 기다리면 NotReady, 머티리얼이나 가장 나중의 새 판이 실패했거나 사용자가 없으면
+    // DependencyFailed.
+    Result<MaterialRenderInfo> FindLatestMaterial(const SceneMaterialRef& material) const noexcept;
+    // Ready인 info의 텍스처와 셰이더로 그릴 수 있는가다. 오류는 RequireLatestMaterial과 같다.
+    Result<void> CheckMaterialDrawable(const MaterialRenderInfo& info,
+                                       MissingMips missingMips) const noexcept;
     // info의 텍스처가 모두 저장한 내용 그대로, 모든 mip과 함께 보이는가다(RequireLatestMaterial의
     // 텍스처 몫). info는 Ready다. 오류: 읽거나 올리는 중이거나 아직 덜 올라왔으면 NotReady, 실패한
     // 텍스처나 읽지 못하는 칸이 있으면 DependencyFailed. 큰 mip만 읽지 못한 텍스처는 missingMips를

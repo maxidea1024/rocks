@@ -152,7 +152,7 @@ Result<void> CollectShaderMember(GraphPassAccesses& out, GraphPassKind kind,
 Result<void> CollectRenderTargets(GraphPassAccesses& out, GraphPassKind kind,
                                   const GraphRenderTargetParameter& targets,
                                   const char** reason) noexcept {
-    if (targets.colorCount == 0 && !targets.hasDepth) {
+    if (targets.colorCount == 0 && !targets.hasDepth && targets.emptyExtent.IsZero()) {
         return Result<void>::Success();
     }
 
@@ -170,6 +170,10 @@ Result<void> CollectRenderTargets(GraphPassAccesses& out, GraphPassKind kind,
 
     if (targets.hasDepth) {
         out.DepthTarget(targets.depth);
+    }
+
+    if (!targets.emptyExtent.IsZero()) {
+        out.EmptyTarget(targets.emptyExtent);
     }
 
     return Result<void>::Success();

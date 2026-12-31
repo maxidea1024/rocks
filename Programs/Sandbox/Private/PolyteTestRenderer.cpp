@@ -226,7 +226,8 @@ render::SceneGpuFrame PolyteTestRenderer::MakeFrame(render::RenderGraph& graph) 
 }
 
 bool PolyteTestRenderer::Prepare(const render::SceneGpuFrame& frame) noexcept {
-    return log_.Check(gpu_.Prepare(frame, polyte_).IsOk() && gpu_.Binding() != nullptr,
+    return log_.Check(gpu_.Prepare(frame, polyte_).IsOk() &&
+                          (meshCount_ == 0 || gpu_.Binding() != nullptr),
                       "the Polyte buffers are ready");
 }
 
@@ -355,6 +356,14 @@ bool PolyteTestRenderer::EndFrame() noexcept {
 bool PolyteTestRenderer::IsStreaming() const noexcept {
     const render::PolyteStreamingStats stats = polyte_.Streaming().Stats();
     return stats.rootPages + stats.streamingPages < pageCount_;
+}
+
+void PolyteTestRenderer::LinkAttachments(Array<ShaderFloat4>& scene) const noexcept {
+    for (usize first = 0; first < scene.Size(); first += render::GpuSceneInstanceFloat4Count) {
+        const uint32 row = static_cast<uint32>(scene[first + render::GpuSceneWorldOffsetFloat4].z);
+        scene[first + render::GpuSceneBoundsPadFloat4].z =
+            row == 0 ? 0.0f : static_cast<float>(polyte_.Streaming().AttachmentsOf(row - 1));
+    }
 }
 
 bool PolyteTestRenderer::LoadEveryPage() noexcept {

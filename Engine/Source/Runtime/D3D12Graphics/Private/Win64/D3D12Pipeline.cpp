@@ -586,19 +586,26 @@ Result<ComRef<ID3D12RootSignature>> D3D12Device::RootSignatureFor(const Pipeline
     return Outcome::Success(Move(signature));
 }
 
-const TextureRecord* D3D12Device::BoundTexture(uint32 stage, uint32 slot) const noexcept {
+const TextureRecord* D3D12Device::ReadableTexture(uint32 stage, uint32 slot) const noexcept {
     const TextureRecord* texture =
         slot < MaxResourceSlots ? textures_.Find(boundTextures_[stage][slot]) : nullptr;
-    if (texture == nullptr || !texture->hasSrv || texture->writable) {
-        texture = textures_.Find(white_.slot);
-    }
+    return texture != nullptr && texture->hasSrv && !texture->writable ? texture : nullptr;
+}
 
-    return texture;
+const TextureRecord* D3D12Device::BoundTexture(uint32 stage,
+                                               const PipelineSlotBinding& binding) const noexcept {
+    const TextureRecord* texture = ReadableTexture(stage, binding.location);
+    return texture != nullptr ? texture : textures_.Find(substitutes_.Find(binding).slot);
+}
+
+const TextureRecord* D3D12Device::SamplerTexture(uint32 stage, uint32 pair) const noexcept {
+    const TextureRecord* texture = ReadableTexture(stage, pair);
+    return texture != nullptr ? texture : textures_.Find(substitutes_.ForSampler().slot);
 }
 
 // root 인자를 건다(그리기·dispatch 직전). SRV·UAV table은 CPU 전용 heap의 원본을 shader-visible
 // ring으로 복사하고(바로 앞 같은 목록이면 다시 쓴다), 넘친 CBV table은 ring에 CBV를 만든다. ring이
-// 다 찼으면 거짓이다(그리기를 무시한다).
+// 다 찼거나, 묶지 않은 텍스처를 대신할 것이 없으면 거짓이다(그리기를 무시한다).
 bool D3D12Device::ApplyRootBindings(const PipelineRecord& pipeline) noexcept {
     const bool compute = pipeline.compute;
     ID3D12RootSignature* signature = pipeline.rootSignature.Get();
@@ -630,7 +637,12 @@ bool D3D12Device::ApplyRootBindings(const PipelineRecord& pipeline) noexcept {
                 const PipelineSlotBinding& binding =
                     pipeline.slots.bindings[tables.srvBindings[entry]];
                 if (binding.role == PipelineSlotRole::Texture) {
-                    sources[entry] = BoundTexture(stageIndex, binding.location)->srv;
+                    const TextureRecord* texture = BoundTexture(stageIndex, binding);
+                    if (texture == nullptr) {
+                        return false;
+                    }
+
+                    sources[entry] = texture->srv;
                 } else {
                     const BufferViewRecord* view =
                         bufferViews_.Find(boundViews_[binding.slot].slot);
@@ -656,7 +668,7 @@ bool D3D12Device::ApplyRootBindings(const PipelineRecord& pipeline) noexcept {
                 } else if (binding.role == PipelineSlotRole::SharedSampler) {
                     return false;
                 } else {
-                    sources[entry] = BoundTexture(stageIndex, binding.pair)->sampler;
+                    sources[entry] = SamplerTexture(stageIndex, binding.pair)->sampler;
                 }
             }
 

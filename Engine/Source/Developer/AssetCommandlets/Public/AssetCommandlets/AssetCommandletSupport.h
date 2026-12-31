@@ -6,6 +6,7 @@
 #include <AssetDatabase/AssetImportArguments.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/AssetTypeSession.h>
+#include <AssetDatabase/DisabledPluginImporters.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetDatabase/ProjectPluginModules.h>
 #include <AssetRuntime/AssetTypeHooks.h>
@@ -98,6 +99,8 @@ ROCKS_ASSETCOMMANDLETS_API PackageReadOptions IndexReadOptions() noexcept;
 // 세션의 임포터 등록이다(7.1절 18 A2f1b — 타입 등록 뒤·서비스 만들기 전에 부른다): table(세션
 // TypeRegistry에 묶인 표)에 임포터를 등록하고 토큰을 tokens에 둔다(세션이 서비스 뒤에 해제한다).
 // 실패하면 그 오류로 명령이 실패한다. 제품은 실제 임포터를(A5 텍스처), 시험은 시험 임포터를 준다.
+// 플러그인의 임포터는 여기서 등록하지 않는다. OpenSession이 등록부(AssetImporterSetRegistry)에서
+// 프로젝트가 켠 플러그인의 묶음을 등록한다(Docs/Design/BuildTargets 3.15절 BD68).
 struct AssetImporterSetup {
     Result<void> (*registerImporters)(void* state, AssetImporterTable& table,
                                       Array<AssetImporterRegistration>& tokens) noexcept = nullptr;
@@ -277,7 +280,8 @@ struct EditSession {
           types(*command.allocator, *command.modules, command.typeModule),
           hooks(*command.allocator, types.Types()), hookTokens(*command.allocator),
           importers(*command.allocator, types.Types()), importerTokens(*command.allocator),
-          warnings(*command.allocator), diagnostics(*command.allocator) {
+          disabledImporters(*command.allocator), warnings(*command.allocator),
+          diagnostics(*command.allocator) {
     }
 
     const AssetCommandContext* context;
@@ -294,6 +298,9 @@ struct EditSession {
     // 임포터 표와 등록 토큰이다(토큰이 표보다, 서비스가 둘보다 먼저 사라진다).
     AssetImporterTable importers;
     Array<AssetImporterRegistration> importerTokens;
+    // 프로젝트가 끈 플러그인의 임포터다(Docs/Design/BuildTargets 3.15절 BD68). 가져오기에는 쓰지
+    // 않고 어느 플러그인을 켜야 하는지 알리는 데만 쓴다.
+    DisabledPluginImporters disabledImporters;
     UniquePtr<AssetService> service;
     AssetDatabaseLock lock;
     Array<EditorWarning> warnings;
@@ -314,7 +321,8 @@ WriteFailure(CommandletOutput& output, Allocator& allocator, StringView command,
              ErrorCode error) noexcept;
 
 // 에셋을 가리키는 인수(논리 경로나 AssetId)의 패키지 id를 id에 둔다. 경로는 세션의 색인에서
-// 찾는다. AssetId는 색인에 있는지 보지 않는다(여는 쪽이 NotFound를 낸다). 거짓이면 `<명령>:
+// 찾고, 없으면 별칭으로 찾아 경고 줄(AliasResolved)을 쓴다. 그래서 옮긴 에셋의 옛 경로도 된다.
+// AssetId는 색인에 있는지 보지 않는다(여는 쪽이 NotFound를 낸다). 거짓이면 `<명령>:
 // <코드>: <argument>: <이유>` 줄을 쓰고 failure에 종료 코드 1을 두었다(할당·출력 쓰기 실패는 그
 // 오류).
 //

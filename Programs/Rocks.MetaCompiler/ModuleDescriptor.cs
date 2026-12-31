@@ -52,7 +52,8 @@ internal static class ModuleDescriptor
     // 26: 함수 flag ScriptIo(효과 `io` — Docs/Design/SparksRelease.ko.md 7.3절). 파생 모듈의 상속 함수가 flag를 잃지 않는다.
     // 27: 클래스 flag NoDefaultRoot(스크립트 파생이 기본 뿌리를 받지 않음 — Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D2). 파생 모듈이 상속한다.
     // 28: 함수 net(RPC 지정자)과 매개변수의 값 지정자(Docs/Design/GameNetworking 8.10절). 파생 모듈이 물려받은 것까지 클래스의 RPC를 센다.
-    internal const int DescriptorSchema = 28;
+    // 29: 필드 flag Packed(숫자 struct 배열의 묶음 저장 — Docs/Design/PackedStructArray.ko.md 2.2절). 파생 모듈의 상속 필드가 flag를 잃지 않는다.
+    internal const int DescriptorSchema = 29;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
@@ -714,7 +715,8 @@ internal static class ModuleDescriptor
                 (field.Spec.TextExportTransient, "TextExportTransient"), (field.Spec.TextMapMergeByKey, "TextMapMergeByKey"),
                 (field.Spec.ScriptReadOnly, "ScriptReadOnly"), (field.Spec.ScriptWritable, "ScriptWritable"), (field.Spec.Notify, "Notify"),
                 (field.Spec.LazyLoad, "LazyLoad"), (field.Spec.BindInput, "BindInput"), (field.Spec.BindOutput, "BindOutput"),
-                (field.Spec.BindContext, "BindContext"), (field.Spec.BindOptional, "BindOptional") })
+                (field.Spec.BindContext, "BindContext"), (field.Spec.BindOptional, "BindOptional"),
+                (field.Spec.Packed, "Packed") })
             {
                 if (set)
                 {
@@ -1215,7 +1217,7 @@ internal static class ModuleDescriptor
                 string[] fieldFlags = field.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
                 if (fieldFlags.Any(flag => flag is not ("Transient" or "ReadOnly" or "EditorOnly" or "Required" or "DuplicateTransient" or
                         "NonTryoutDuplicateTransient" or "SaveGame" or "TextExportTransient" or "TextMapMergeByKey" or "ScriptReadOnly" or "ScriptWritable" or
-                        "Notify" or "LazyLoad" or "BindInput" or "BindOutput" or "BindContext" or "BindOptional")) ||
+                        "Notify" or "LazyLoad" or "BindInput" or "BindOutput" or "BindContext" or "BindOptional" or "Packed")) ||
                     fieldFlags.Distinct(StringComparer.Ordinal).Count() != fieldFlags.Length)
                 {
                     throw Invalid("unknown or duplicate field flag");
@@ -1238,6 +1240,12 @@ internal static class ModuleDescriptor
                 if (fieldFlags.Contains("TextMapMergeByKey", StringComparer.Ordinal) && kind != "Map")
                 {
                     throw Invalid("TextMapMergeByKey on a field that is not a map");
+                }
+
+                // Packed는 struct 원소 배열에만 쓴다(원본 선언의 RMC2215 — 원소 struct의 조건은 그 모듈의 생성과 런타임 등록이 본다).
+                if (fieldFlags.Contains("Packed", StringComparer.Ordinal) && (kind != "Array" || elementKind != "Struct"))
+                {
+                    throw Invalid("Packed on a field that is not an array of structs");
                 }
 
                 // Required와 복제 제외 플래그의 조합은 원본 선언의 RMC2202와 같이 거부한다(리플렉션 B9h1).
@@ -1289,6 +1297,7 @@ internal static class ModuleDescriptor
                         TextExportTransient = fieldFlags.Contains("TextExportTransient"),
                         TextMapMergeByKey = fieldFlags.Contains("TextMapMergeByKey"),
                         LazyLoad = fieldFlags.Contains("LazyLoad"),
+                        Packed = fieldFlags.Contains("Packed"),
                         ToolName = toolName == fieldName ? "" : toolName,
                         // 정적 배열의 maxElements는 지정자가 아니라 N이다(리플렉션 B9g).
                         MaxElements = fixedArray ? 0 : maxElements,

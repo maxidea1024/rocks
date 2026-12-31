@@ -849,7 +849,18 @@ int32 SkinnedMeshComponent::ComputeMinLod() const noexcept {
     return ClampLodIndex(first < count ? first : -1, 0, count - 1);
 }
 
-int32 SkinnedMeshComponent::ChooseLod(int32 desiredFromRender, int32 leaderLod) const noexcept {
+void SkinnedMeshComponent::SetDesiredLodFromRender(int32 lod) noexcept {
+    desiredLodFromRender_ = lod < 0 ? NoRenderLod : lod;
+    lodBiasFromRender_ = skinned_mesh_settings::LodBias();
+}
+
+int32 SkinnedMeshComponent::LodForDesired(int32 desired) const noexcept {
+    return ChooseLod(desired < 0 ? NoRenderLod : desired, skinned_mesh_settings::LodBias(),
+                     NoLeaderLod);
+}
+
+int32 SkinnedMeshComponent::ChooseLod(int32 desiredFromRender, int32 lodBias,
+                                      int32 leaderLod) const noexcept {
     const int32 count = NumLods();
     if (count == 0) {
         return 0;
@@ -870,7 +881,7 @@ int32 SkinnedMeshComponent::ChooseLod(int32 desiredFromRender, int32 leaderLod) 
     } else if (parentLod >= 0) {
         next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
     } else if (desiredFromRender != NoRenderLod) {
-        next = ClampLodIndex(desiredFromRender + skinned_mesh_settings::LodBias(), 0, maxLod);
+        next = ClampLodIndex(desiredFromRender + lodBias, 0, maxLod);
     } else {
         next = ClampLodIndex(predictedLod_, minLod, maxLod);
     }
@@ -896,7 +907,7 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
 
     const int32 old = predictedLod_;
     const int32 oldRender = RenderLod();
-    const int32 next = ChooseLod(desiredLodFromRender_, leaderLod);
+    const int32 next = ChooseLod(desiredLodFromRender_, lodBiasFromRender_, leaderLod);
     predictedLod_ = next;
     renderLod_ = RenderLodFor(next, drawsPolyteFromRender_);
     if (renderLod_ != oldRender) {
@@ -946,7 +957,7 @@ int32 SkinnedMeshComponent::DesiredSyncLod() const noexcept {
         return -1;
     }
 
-    return desiredLodFromRender_ + skinned_mesh_settings::LodBias();
+    return desiredLodFromRender_ + lodBiasFromRender_;
 }
 
 void SkinnedMeshComponent::SetSyncLod(int32 lod) noexcept {

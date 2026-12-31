@@ -270,7 +270,7 @@ uint32 PixelsWritten(const Array<uint8>& image, usize pixels) noexcept {
 bool HasStillOffsets(const PolyteSceneRun& run) noexcept {
     return run.scene == PolyteSceneCase::Shadowed || run.scene == PolyteSceneCase::Editor ||
            run.scene == PolyteSceneCase::Cards ||
-           (run.scene == PolyteSceneCase::Still && run.meshes == PolyteSceneMeshKind::Displaced);
+           (run.scene == PolyteSceneCase::Still && PolyteSceneIsDisplaced(run.meshes));
 }
 
 Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
@@ -576,7 +576,7 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
         PolyteSceneHasLeaves(run.meshes) ? LeavesPixelsPerEdge : FinestPixelsPerEdge;
     settings.polyte.loadAllPages = !run.streamed;
     settings.polyte.tessellation = run.tessellation;
-    if (run.meshes == PolyteSceneMeshKind::Displaced) {
+    if (PolyteSceneIsDisplaced(run.meshes)) {
         // 두 값의 곱이 작은 삼각형의 변 길이다.
         const float pixels =
             run.scene == PolyteSceneCase::Shadowed ? DisplacedShadowPixels : DisplacedPixels;

@@ -84,8 +84,9 @@ struct RayShadowPolyteImages {
 
 using RayShadowPolyteCheckFn = void (*)(bool, const char*) noexcept;
 
-// 화면들을 식으로 구한 답과 견준다.
-void CheckRayShadowPolyteScene(const RayShadowPolyteImages& images,
+// 화면들을 식으로 구한 답과 견준다. keepsNearLimit이 거짓이면 광선의 가장 짧은 거리에 기대는
+// 확인(늘린 거리에서 구가 밝다)은 하지 않고 까닭을 적는다.
+void CheckRayShadowPolyteScene(const RayShadowPolyteImages& images, bool keepsNearLimit,
                                RayShadowPolyteCheckFn check) noexcept;
 
 } // namespace sandbox

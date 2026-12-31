@@ -108,7 +108,7 @@ Result<void> PolyteGpu::Upload(const SceneGpuFrame& frame, RendererPolyte& polyt
         return Result<void>::Failure(pages.Error());
     }
 
-    SceneTableContents tables[3];
+    SceneTableContents tables[4];
     tables[0].bytes = engine_compute::BytesOf(streaming.Hierarchy());
     tables[0].dirty = streaming.DirtyHierarchy();
     tables[0].strideBytes = polyte_layout::PolyteNodeWords * sizeof(uint32);
@@ -124,9 +124,14 @@ Result<void> PolyteGpu::Upload(const SceneGpuFrame& frame, RendererPolyte& polyt
     tables[2].strideBytes = sizeof(uint32);
     tables[2].format = graphics::PixelFormat::R32Uint;
     tables[2].name = "PolyteLeaves";
-    SceneTableBuffer* const buffers[] = {&hierarchy_, &meshes_, &leaves_};
-    GraphBufferView views[3];
-    for (uint32 index = 0; index < 3; ++index) {
+    tables[3].bytes = engine_compute::BytesOf(streaming.Attachments());
+    tables[3].dirty = streaming.DirtyAttachments();
+    tables[3].strideBytes = sizeof(shader::ShaderFloat4);
+    tables[3].format = graphics::PixelFormat::RGBA32Float;
+    tables[3].name = "PolyteAttachments";
+    SceneTableBuffer* const buffers[] = {&hierarchy_, &meshes_, &leaves_, &attachments_};
+    GraphBufferView views[4];
+    for (uint32 index = 0; index < 4; ++index) {
         tables[index].all = tablesStale_;
         if (auto updated = buffers[index]->Update(frame, *allocator_, tables[index]); !updated) {
             return updated;
@@ -167,6 +172,7 @@ Result<void> PolyteGpu::Upload(const SceneGpuFrame& frame, RendererPolyte& polyt
         binding_.hierarchy = views[0];
         binding_.meshes = views[1];
         binding_.leaves = views[2];
+        binding_.attachments = views[3];
         binding_.maxHierarchyDepth = depth;
         binding_.hasVoxels = streaming.HasVoxels();
     }
@@ -292,6 +298,7 @@ void PolyteGpu::Release(graphics::Device& device, Array<RenderHandle>& retired) 
     hierarchy_.Release(retired, "PolyteHierarchy");
     meshes_.Release(retired, "PolyteMeshes");
     leaves_.Release(retired, "PolyteLeaves");
+    attachments_.Release(retired, "PolyteAttachments");
     slotCapacity_ = 0;
     binding_ = PolyteBinding{};
     preparedFrame_ = NumericLimits<uint64>::Max();

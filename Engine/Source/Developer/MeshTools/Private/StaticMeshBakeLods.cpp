@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Core/Math/Float16.h>
@@ -6,8 +7,10 @@
 #include <MeshSource/MeshSource.h>
 #include <MeshTools/StaticMeshBakeLods.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
+#include <Object/ObjectRegistry.h>
 
 #include "MeshCookCommon.h"
+#include "StaticMeshCookReference.h"
 #include "StaticMeshLodBuild.h"
 #include "StaticMeshLodInputs.h"
 
@@ -61,7 +64,6 @@ Result<void> Build(const StaticMesh& mesh, Bulk& bulk, NamePool& names,
 
     for (usize index = 0; index < inputs.Size(); ++index) {
         const mesh_cook::LodInput& input = inputs[index];
-        const MeshSourceData& data = mesh_cook::InputData(mesh, input);
         const auto fail = [&](Result<void> result) noexcept {
             if (failedLod != nullptr) {
                 *failedLod = static_cast<uint32>(index);
@@ -72,16 +74,18 @@ Result<void> Build(const StaticMesh& mesh, Bulk& bulk, NamePool& names,
 
         MeshSource source(allocator);
         // 앞 LOD를 줄이는 LOD는 원본을 읽지 않는다.
-        if (input.reduceFrom == MeshNoIndex) {
-            if (auto loaded = source.Load(data, bulk, names, failure); !loaded) {
+        if (input.reduceFrom == MeshNoIndex && !input.empty) {
+            if (auto loaded = source.Load(mesh_cook::InputData(mesh, input), bulk, names, failure);
+                !loaded) {
                 return fail(Move(loaded));
             }
         }
 
         Array<MeshBuildSectionInfo> build(allocator);
         Array<MeshSectionInfo> pack(allocator);
-        if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sectionLod,
-                                                    data.polygonGroupCount, build, pack);
+        if (auto chosen =
+                mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sectionLod,
+                                          mesh_cook::InputGroupCount(mesh, input), build, pack);
             !chosen) {
             return fail(Move(chosen));
         }
@@ -128,6 +132,36 @@ Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh, PackageBulkSource& 
                                      Array<StaticMeshBuildResult>& out, MeshDiagnostic* failure,
                                      uint32* failedLod) noexcept {
     return static_mesh_bake_lods::Build(mesh, bulk, names, adjustment, out, failure, failedLod);
+}
+
+Result<void> BuildStaticMeshBakeOccluder(CookContext& context, ObjectHandle mesh,
+                                         StaticMeshBuildResult& out) noexcept {
+    NamePool* names = context.registry->Names();
+    if (names == nullptr || mesh.IsNull()) {
+        return mesh_cook::CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    mesh_cook::ReferencedMeshInput target;
+    if (auto resolved =
+            mesh_cook::ResolveReferencedMesh(context, *names, Name(), ObjectHandle{}, mesh,
+                                             mesh_cook::ReferencedMeshLod::First, target);
+        !resolved) {
+        return resolved;
+    }
+
+    StaticMeshBuildResult built(out.positions.GetAllocator());
+    Array<MeshSectionInfo> sections(*context.allocator);
+    if (auto done = mesh_cook::BuildReferencedLod(context, *names, target, built, sections);
+        !done) {
+        return done;
+    }
+
+    if (!target.chain[target.chainCount - 1].build.useFullPrecisionUVs) {
+        static_mesh_bake_lods::RoundTexCoordsToHalf(built);
+    }
+
+    out = Move(built);
+    return Result<void>::Success();
 }
 
 } // namespace rocks

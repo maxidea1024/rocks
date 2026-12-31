@@ -35,6 +35,14 @@ unknown nonzero wire tag는 그대로 열거하고 skip할 수 있다. 알려진
 
 `RecordListWriter`는 바깥 `ArchiveWriter` 위에 목록을 제자리로 쓴다(리플렉션 struct 원소 배열). `Begin(out, count, limits)`가 최종 항목 수를 쓰고(count > maxItems이거나 4 + count × 52 > maxPayloadBytes면 쓰기 전에 CapacityExceeded), 항목마다 `BeginItem`이 u64 길이 자리만 쓰며 항목 Record는 호출자가 `RecordWriter`로 out에 바로 쓴 뒤 `EndItem`이 길이를 채운다(out이 길이 자리보다 짧거나 Record envelope가 아니면 InvalidArgument, maxItemBytes 초과나 지금까지의 payload > maxPayloadBytes는 CapacityExceeded). `End`는 항목 수가 count와 같고 전체가 maxPayloadBytes 안인지 확인한다. 같은 항목을 같은 순서로 쓰면 `RecordListBuilder::Finish`의 payload와 같은 byte다.
 
+## PackedRecords (wire tag 20)
+
+`WireType::PackedRecords`는 숫자로만 된 struct의 배열을 한 덩어리로 담는다(설계: `Docs/Design/PackedStructArray.ko.md`). payload는 u8 형식 번호 1, u32 원소 수(1 이상), u32 노드 수, 원소 struct(ID·버전·자식 수), 앞순서로 적은 구성 노드, 원소마다 이어 붙인 숫자 값이다. 필드 구성을 배열마다 한 번만 적으므로 원소마다 Record envelope를 쓰는 RecordList보다 작다. 필드 값 자리에만 오고 컨테이너 안 자리에는 오지 않는다.
+
+- `PackedRecordLayout`: 원소 구성을 앞순서로 쌓는다. 노드 4,096개, 깊이 16까지다.
+- `PackedRecordsWriter`: `Begin(out, layout, count, maxItems, maxBytes)`이 머리를 쓰고, 호출자가 값을 out에 바로 쓴 뒤 `End`가 크기를 확인한다.
+- `PackedRecordsReader`: `Open`·`OpenField`가 머리를 모두 검증하고 구성과 값 범위를 내준다. `WriteItemRecord(index, out)`는 원소 하나를 RecordList 항목과 같은 byte의 Record로 펼친다. 형식 번호가 다르면 Unsupported, 머리나 크기가 맞지 않으면 CorruptData, 원소 수가 한도를 넘으면 CapacityExceeded다. Bool 값은 `CheckBools`가 본다.
+
 ## ValueArray (wire tag 13)
 
 `WireType::ValueArray`는 단일 값 원소 배열이다(`Serialization/ValueArray.h`). payload는 u32 원소 wire tag, u32 count, count개의 원소 payload(그 wire tag의 Archive 표현을 이어 붙인다 — Bool 1, U32·F32 4, U64·I64·F64 8, Guid 16, String·Bytes u64 길이 + byte, SoftObjectReference Guid + String, InstancedStruct u64 길이 + 내용, Text 형태 byte + 내용)다. 원소 tag는 `WireSlot::ArrayElement` 자리의 것이고 Record·RecordList·ValueArray·Optional·Set·Map과 모르는 tag는 원소가 될 수 없다. 원소마다 Record envelope(최소 52 byte)를 쓰지 않으므로 원소 수가 많아도 값 하나의 byte 한도 안에 든다.

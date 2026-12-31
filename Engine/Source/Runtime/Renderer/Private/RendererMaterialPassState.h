@@ -59,6 +59,10 @@ struct MaterialPassStateDesc {
 // 편집 pass(49.4·49.5절 SP-RN2 — hit proxy 둘·선택 깊이)인가다.
 bool IsEditorMeshPass(MeshPass pass) noexcept;
 
+// 가상 그림자의 풀에 그리는 pass(Docs/Design/VirtualShadows 8.1절)인가다. 붙인 대상이 없고 표본은
+// 하나다.
+bool IsVirtualShadowPass(MeshPass pass) noexcept;
+
 // 편집 pass의 색 형식이다(hit proxy id RendererHitProxyFormat, 선택 코드
 // RendererEditorSelectionFormat).
 graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept;
@@ -80,8 +84,9 @@ void SetEditorMeshPassTargets(graphics::PipelineDesc& state, MeshPass pass) noex
 void SetMaterialPassState(graphics::PipelineDesc& state,
                           const MaterialPassStateDesc& desc) noexcept;
 
-// View 상수 표본 수가 대상 표본 수와 같아야 하는 pass인가다(31.10절 RS8c1 — 그림자 depth는 clip만
-// 쓰고 view 0 View 블록을 함께 쓴다, 재질 voxel화와 반투명 그림자 깊이는 view와 무관하다).
+// View 상수 표본 수가 대상 표본 수와 같아야 하는 pass인가다(31.10절 RS8c1 — 그림자 depth와 가상
+// 그림자는 clip만 쓰고 view 0 View 블록을 함께 쓴다, 재질 voxel화와 반투명 그림자 깊이는 view와
+// 무관하다).
 bool MaterialPassReadsViewSamples(MeshPass pass) noexcept;
 
 } // namespace rocks::render

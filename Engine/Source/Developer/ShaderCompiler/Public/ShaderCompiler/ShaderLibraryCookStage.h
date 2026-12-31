@@ -3,6 +3,7 @@
 #include <AssetCooker/CookArtifacts.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Module/ModuleEntry.h>
 #include <Core/Text/StringView.h>
 #include <ShaderCompiler/MaterialShaderBundleSource.h>
 #include <ShaderCompiler/ShaderCookRegistrySource.h>
@@ -15,10 +16,11 @@
 //
 // Run 흐름(SSD45): 형식 목록(graphicsBackends 순서) → 형식 정의 대조(위반 InvalidSetting) → 등록부
 // 원천에서 Freeze된 등록부(프로젝트 소속 타입이 있으면 Unsupported — ModuleLoader ML5b 전) → 원문
-// /Engine·관리자·너겟(request.nuggets — null이면 없이) → 형식마다 메모리
-// 라이브러리와 cookKey(SSD46) → 같은 cookKey의 재사용 후보면 Reuse, 아니면 staging 파일 + Produce.
-// job 실패는 형식마다 진단 하나(UnsupportedCapability 또는 DependencyFailed — 상세는 Log)이고
-// 게시하지 않는다. verify 쿠킹은 캐시 없이 다시 만든 byte와 대조한다(다르면 NuggetMismatch).
+// /Engine·켜진 엔진 플러그인의 셰이더 폴더(16.9절)·관리자·너겟(request.nuggets — null이면 없이) →
+// 형식마다 메모리 라이브러리와 cookKey(SSD46) → 같은 cookKey의 재사용 후보면 Reuse, 아니면 staging
+// 파일 + Produce. job 실패는 형식마다 진단 하나(UnsupportedCapability 또는 DependencyFailed —
+// 상세는 Log)이고 게시하지 않는다. verify 쿠킹은 캐시 없이 다시 만든 byte와 대조한다(다르면
+// NuggetMismatch).
 //
 // Project 라이브러리(16.5절 SSD87·SSD88 — 엔진 전용 쿠킹 포함, AssetSystem 10.4절): 머티리얼 셰이더
 // 묶음 원천(config.bundles, 없으면 MaterialShaderBundleSources()의 원천)이 있으면, 원천에서
@@ -45,7 +47,7 @@ namespace rocks::shader {
 inline constexpr NuggetProcessorId ShaderLibraryCookStageId{
     ShaderLibraryCookerGuid, Guid{0x52534c434f4f4b31ull, 0x0000000000000002ull}};
 
-// 단계가 원문 트리에 더 mount하는 디렉터리 하나다(시험 원문 루트 — 제품은 /Engine만).
+// 단계가 원문 트리에 더 mount하는 디렉터리 하나다(시험 원문 루트).
 struct ShaderCookSourceDirectory {
     // 가상 디렉터리(/Plugin/<이름> 또는 /Project).
     StringView virtualRoot;
@@ -61,9 +63,13 @@ struct ShaderLibraryCookStageConfig {
     StringView engineDirectory{};
     // 워커 실행 파일이다. 비면 이 실행 파일 옆의 ShaderCompileWorker다.
     StringView workerExecutable{};
-    // /Engine 밖에 더 mount할 원문 디렉터리다.
+    // 이 실행 파일의 모듈 표다(ModuleLoader::Table). 표에 모듈이 든 엔진 플러그인의 셰이더 폴더를
+    // 연결한다(16.9절). 비면 플러그인을 연결하지 않는다.
+    ModuleTable modules{};
+    // /Engine과 플러그인 밖에 더 mount할 원문 디렉터리다.
     Span<const ShaderCookSourceDirectory> sourceDirectories{};
-    // 워커 수(0이면 관리자 기본값)다.
+    // 워커 수다. 요청이 정한 수(CookArtifactRequest::workerProcesses)가 먼저이고, 둘 다 0이면
+    // 관리자 기본값이다.
     uint32 workerCount = 0;
     // 머티리얼 셰이더 묶음 원천이다(시험용 — null이면 Run마다 MaterialShaderBundleSources()의
     // 원천, 16.5절 SSD87).

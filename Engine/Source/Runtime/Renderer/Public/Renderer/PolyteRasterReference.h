@@ -18,10 +18,14 @@ struct PolyteRasterReferenceInputs {
     Span<const uint32> pages;
     uint32 sectionCount = 1;
     uint32 boneCount = 0;
+    // page에 조립 메시의 것이 있을 수 있다(PolytePageView::Open의 assembly).
+    bool assembly = false;
     // GPU Scene 항목(행마다 GpuSceneInstanceFloat4Count개)이다.
     Span<const shader::ShaderFloat4> scene;
     // skin 자료(SkinRecords.h)다. 스킨 메시가 없으면 비워도 된다.
     Span<const shader::ShaderFloat4> skin;
+    // 조립 메시의 붙임 표다. 조립 메시가 없으면 비워도 된다.
+    Span<const shader::ShaderFloat4> attachments;
     // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h). 휘는 행이 없으면 비어도 된다.
     Span<const shader::ShaderFloat4> instanceCustomData;
     // 섹션 상태 표다.

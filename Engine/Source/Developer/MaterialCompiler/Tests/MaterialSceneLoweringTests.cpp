@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
@@ -7,6 +8,8 @@
 #include <MaterialSchema/Nodes/Depth/SceneDepthProperties.h>
 #include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
 #include <MaterialSchema/Nodes/Math/ComponentMaskProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
 #include <MaterialSchema/Nodes/Texture/SceneColorProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SceneColorProperties.h>
 #include <MaterialSchema/Nodes/Texture/SceneTextureProperties.generated.h>
@@ -93,6 +96,12 @@ Guid AddSceneTexture(GraphFixture& fixture, SceneTextureId id) noexcept {
     SceneTextureProperties properties;
     properties.sceneTextureId = id;
     return fixture.Add("Material.SceneTexture", fixture.env.Save(properties));
+}
+
+Guid AddPreset(GraphFixture& fixture, ShadingModelPreset model) noexcept {
+    SurfaceFromShadingModelProperties properties;
+    properties.shadingModelOverride = model;
+    return fixture.Add("Material.SurfaceFromShadingModel", fixture.env.Save(properties));
 }
 
 constexpr uint32 Bit(SceneTextureId id) noexcept {
@@ -370,7 +379,7 @@ TEST(MaterialScene_UserSceneTexture) {
     CHECK(out.userSceneTextures.Size() == 5);
 }
 
-// SceneDepthWithoutWater: PostProcess는 된다. Surface는 Single Layer Water가 없어 UE 문구, 정점
+// SceneDepthWithoutWater: PostProcess는 된다. Single Layer Water가 아닌 Surface는 UE 문구, 정점
 // 문맥도 오류다.
 TEST(MaterialScene_SceneDepthWithoutWater) {
     TranslatorEnv env;
@@ -397,6 +406,100 @@ TEST(MaterialScene_SceneDepthWithoutWater) {
     MaterialTranslation stage(env.allocator);
     REQUIRE(Run(vertex, Translucent(), stage));
     CHECK(HasMessage(stage, "Cannot read scene depth without water from the vertex shader."));
+}
+
+// 셰이딩 모델 집합은 표면을 다 번역한 뒤에 정해진다. 그 표면의 입력에 이어진
+// SceneDepthWithoutWater도 Single Layer Water인지를 바르게 안다. 모델은 preset 노드나 머티리얼
+// 속성이 정한다.
+TEST(MaterialScene_SceneDepthWithoutWaterInWater) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    constexpr StringView NotWater =
+        "Can only read scene depth below water when material Shading Model is Single Layer Water "
+        "or when material Domain is PostProcess.";
+    constexpr StringView NotSurface =
+        "Can only read scene depth below water when material Domain is set to Surface or "
+        "PostProcess.";
+    constexpr StringView IsTranslucentText =
+        "Can only read scene depth below water when material Blend Mode isn't translucent.";
+    const auto preset = [&](ShadingModelPreset model, const MaterialTraitsDesc& traits,
+                            MaterialTranslation& out) noexcept {
+        GraphFixture fixture(env);
+        const Guid surface = AddPreset(fixture, model);
+        const Guid depth = fixture.Add("Material.SceneDepthWithoutWater",
+                                       env.Save(SceneDepthWithoutWaterProperties()));
+        fixture.Connect(depth, "Result", surface, "Roughness");
+        fixture.Connect(surface, "Result", OutputNodeId, "Surface");
+        return Run(fixture, traits, out);
+    };
+
+    for (BlendMode blend : {BlendMode::Opaque, BlendMode::Masked}) {
+        MaterialTranslation water(env.allocator);
+        REQUIRE(preset(ShadingModelPreset::SingleLayerWater, Traits(blend), water));
+        CHECK(water.succeeded);
+        CHECK(FindExtern(water, "SceneDepthWithoutWaterAt") != nullptr);
+
+        MaterialTranslation lit(env.allocator);
+        REQUIRE(preset(ShadingModelPreset::DefaultLit, Traits(blend), lit));
+        CHECK(!lit.succeeded);
+        CHECK(HasMessage(lit, NotWater));
+        CHECK(!HasMessage(lit, IsTranslucentText));
+    }
+
+    MaterialTranslation blended(env.allocator);
+    REQUIRE(preset(ShadingModelPreset::SingleLayerWater, Traits(BlendMode::Translucent), blended));
+    CHECK(!blended.succeeded);
+    CHECK(HasMessage(blended, IsTranslucentText));
+    CHECK(!HasMessage(blended, NotWater));
+
+    // 머티리얼 속성이 정한 모델과 고전 핀이다.
+    for (ShadingModelPreset model :
+         {ShadingModelPreset::SingleLayerWater, ShadingModelPreset::DefaultLit}) {
+        GraphFixture classic(env);
+        const Guid depth = classic.Add("Material.SceneDepthWithoutWater",
+                                       env.Save(SceneDepthWithoutWaterProperties()));
+        classic.Connect(depth, "Result", OutputNodeId, "Roughness");
+        MaterialTraitsDesc traits = Traits(BlendMode::Opaque);
+        traits.shadingModel = model;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Run(classic, traits, out));
+        CHECK(out.succeeded == (model == ShadingModelPreset::SingleLayerWater));
+        CHECK(HasMessage(out, NotWater) == (model != ShadingModelPreset::SingleLayerWater));
+    }
+
+    // Surface가 아닌 영역은 영역이 정하는 집합을 따른다. Volume은 머티리얼 속성, decal은
+    // DefaultLit이다.
+    for (MaterialDomain domain : {MaterialDomain::Volume, MaterialDomain::DeferredDecal}) {
+        GraphFixture other(env);
+        const Guid depth = other.Add("Material.SceneDepthWithoutWater",
+                                     env.Save(SceneDepthWithoutWaterProperties()));
+        other.Connect(depth, "Result", OutputNodeId, "EmissiveColor");
+        MaterialTraitsDesc traits =
+            Traits(domain == MaterialDomain::Volume ? BlendMode::Additive : BlendMode::Translucent,
+                   domain);
+        traits.shadingModel = ShadingModelPreset::SingleLayerWater;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Run(other, traits, out));
+        CHECK(!out.succeeded);
+        CHECK(HasMessage(out, domain == MaterialDomain::Volume ? NotSurface : NotWater));
+    }
+
+    // 결과에 닿지 않는 노드는 진단하지 않는다.
+    GraphFixture unused(env);
+    unused.Add("Material.SceneDepthWithoutWater", env.Save(SceneDepthWithoutWaterProperties()));
+    MaterialTranslation quiet(env.allocator);
+    REQUIRE(Run(unused, Traits(BlendMode::Opaque), quiet));
+    CHECK(quiet.succeeded);
+}
+
+// scene 공급이 없는 pass는 물 없는 깊이로 0이 아니라 노드의 대체 깊이를 받는다.
+TEST(MaterialScene_DepthWithoutWaterFallsBackToItsArgument) {
+    const MaterialContextValue* depth = FindMaterialContextValue("SceneDepthWithoutWaterAt");
+    REQUIRE(depth != nullptr);
+    CHECK(depth->defaultArgument == 1);
+    const MaterialContextValue* scene = FindMaterialContextValue("SceneDepthAt");
+    REQUIRE(scene != nullptr);
+    CHECK(scene->defaultArgument == NoDefaultArgument);
 }
 
 // DecalBufferTexture는 불투명·Masked Surface만, PathTracingBufferTexture는 PostProcess만이다.

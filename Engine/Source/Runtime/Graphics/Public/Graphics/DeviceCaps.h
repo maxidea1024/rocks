@@ -73,6 +73,10 @@ struct DeviceLimits {
     // color attachment(MRT) 수다(D3D 8, Vulkan maxColorAttachments, OpenGL ES GL_MAX_DRAW_BUFFERS와
     // GL_MAX_COLOR_ATTACHMENTS의 작은 값).
     uint32 colorAttachments = 0;
+    // 렌더 타깃 없는 패스(PassDesc::emptyExtent)의 한 변 상한이다(D3D12 16384, Vulkan
+    // maxFramebufferWidth·Height와 maxViewportDimensions의 가장 작은 값). 0이면 그런 패스와
+    // 파이프라인을 지원하지 않는다(D3D11, Metal, OpenGL ES).
+    uint32 emptyPassExtent = 0;
     // pass 하나의 색 대상과 픽셀 단계의 storage buffer·image를 합한 한도다(Vulkan
     // maxFragmentCombinedOutputResources, OpenGL ES GL_MAX_COMBINED_SHADER_OUTPUT_RESOURCES). 둘 다
     // 넷까지만 보장한다. D3D와 Metal은 나눠 갖지 않으므로 NotApplicableLimit다.

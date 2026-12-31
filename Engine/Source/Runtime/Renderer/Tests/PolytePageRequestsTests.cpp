@@ -23,6 +23,17 @@ struct RequestBench {
         : mesh(allocator), source(allocator, mesh), streaming(allocator), gpu(allocator),
           values(allocator), words(allocator) {
         BuildSphere(mesh, rings);
+        Start(streamingSlots);
+    }
+
+    RequestBench(const polyte_test::TestTree& tree, uint32 streamingSlots)
+        : mesh(allocator), source(allocator, mesh), streaming(allocator), gpu(allocator),
+          values(allocator), words(allocator) {
+        mesh.Build(tree, 2);
+        Start(streamingSlots);
+    }
+
+    void Start(uint32 streamingSlots) {
         streaming.SetCapacity(PlentyOfSlots, streamingSlots);
         ready = streaming.Track(0, mesh.Desc(&source)).IsOk() &&
                 values.TryResize(mesh.PageCount()).IsOk() && Step();
@@ -350,6 +361,44 @@ TEST(PolyteRequests_StaysWatertightUnderRandomRequests) {
     }
 
     (void)CheckClosed(bench.gpu, bench.row, bench.mesh);
+}
+
+// 조립 메시의 page를 내리면 그 묶음의 문도 닫혀, 붙임 대신 거친 cluster가 그려진다.
+TEST(PolyteRequests_EvictingClosesTheAttachments) {
+    SystemAllocator allocator;
+    polyte_test::TestTree tree(allocator);
+    tree.Fill(40, polyte_test::PlacementShape::Any);
+    polyte_test::TestMesh large(allocator);
+    polyte_test::MakeSphere(large, 90, 180);
+    tree.parts[0] = polyte_test::PartInputOf(large);
+    RequestBench bench(tree, PlentyOfSlots);
+    REQUIRE(bench.ready);
+    const uint32 coarse = CheckCovered(bench.gpu, bench.row, bench.mesh);
+    bench.AskAll();
+    REQUIRE(bench.Settle() && bench.streaming.Stats().streamingPages == bench.StreamedPages());
+    const uint32 finest = CheckCovered(bench.gpu, bench.row, bench.mesh);
+    CHECK(finest > coarse);
+
+    // 자리를 하나씩 줄이며 아무 page나 요청한다.
+    LcgFractionStream random(63);
+    for (uint32 slots = bench.StreamedPages(); slots-- > 0;) {
+        bench.streaming.SetCapacity(PlentyOfSlots, slots);
+        bench.AskNothing();
+        const float place = random.NextFraction() * static_cast<float>(bench.StreamedPages() - 1);
+        bench.Ask(bench.RootPages() + static_cast<uint32>(place));
+        REQUIRE(bench.Settle());
+        CHECK(bench.streaming.Stats().streamingPages <= slots);
+        (void)CheckCovered(bench.gpu, bench.row, bench.mesh);
+    }
+
+    CHECK(bench.streaming.Stats().evictedPages != 0);
+    CHECK(CheckCovered(bench.gpu, bench.row, bench.mesh) == coarse);
+
+    // 다시 올리면 처음처럼 열린다.
+    bench.streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
+    bench.AskAll();
+    REQUIRE(bench.Settle());
+    CHECK(CheckCovered(bench.gpu, bench.row, bench.mesh) == finest);
 }
 
 // 설정이 자리를 줄이면 쓰는 page까지 내리고, 다시 읽으려고 되풀이하지 않는다.

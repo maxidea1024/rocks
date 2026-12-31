@@ -1160,9 +1160,10 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
     }
 
     if (inputs.sceneDepth.IsNull() || inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
-        inputs.distantSkyLightLut.IsNull() || inputs.volumetricFogIntegrated.IsNull() ||
-        inputs.shadows.maps.IsNull() || inputs.shadows.avsm.IsNull() ||
-        inputs.indirectVolume.IsNull() || inputs.indirectGrid.IsNull() ||
+        inputs.virtualShadows.pages.IsNull() || inputs.distantSkyLightLut.IsNull() ||
+        inputs.volumetricFogIntegrated.IsNull() || inputs.shadows.maps.IsNull() ||
+        inputs.shadows.avsm.IsNull() || inputs.indirectVolume.IsNull() ||
+        inputs.indirectGrid.IsNull() ||
         (view.heterogeneousVolumeShadows.cameraRecordOffset >= 0 &&
          inputs.shadows.avsmWrite.IsNull())) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
@@ -1541,6 +1542,9 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             parameters->sceneDepth.texture = inputs.sceneDepth;
             parameters->forwardLight.lightData.view = inputs.lightData;
             parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
+            parameters->forwardLight.virtualShadowPages.view = inputs.virtualShadows.pages;
+            parameters->forwardLight.virtualShadowPool.texture = inputs.virtualShadows.pool;
+            DeclareVirtualShadowReads(inputs.virtualShadows, srv, accesses);
             parameters->heterogeneousVolumeLights.view = lights.Value();
             parameters->heterogeneousVolumeLightingCache.texture = cacheRead;
             parameters->skyDistantLightLut.texture = inputs.distantSkyLightLut;

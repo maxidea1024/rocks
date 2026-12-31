@@ -13,6 +13,7 @@
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/StagingPool.h>
+#include <Graphics/SubstituteTextures.h>
 #include <Graphics/TimestampRing.h>
 
 // OpenGL ES 3.2 장치의 공통 구현이다(설계: Docs/Design/OpenGLESGraphics.ko.md). 플랫폼 층
@@ -639,8 +640,12 @@ private:
     // 파이프라인 slot 표대로 자원을 건다. 공유 샘플러에 준 값이 없으면 거짓이다(그리기·dispatch를
     // 무시한다, RenderBase 9.13절 3항).
     bool ApplySlots(const PipelineRecord& pipeline) noexcept;
-    // 단계·유닛에 묶인 텍스처 기록이다(없거나 쓰기 view면 흰 텍스처).
-    const TextureRecord* BoundTexture(uint32 stage, uint32 unit) const noexcept;
+    // 텍스처 자리 binding에 묶인 텍스처다. 묶이지 않았거나 없어졌으면 그 자리의 모양과 값의 종류에
+    // 맞는 대체 텍스처이고, 대체가 없는 모양이면 null이다(그리기를 무시한다).
+    const TextureRecord* BoundTexture(uint32 stage,
+                                      const PipelineSlotBinding& binding) const noexcept;
+    // 셰이더가 읽을 수 있는 묶인 텍스처다. 없으면 null이다.
+    const TextureRecord* ReadableTexture(uint32 stage, uint32 slot) const noexcept;
     void ReleaseViewSource(const BufferViewRecord& view) noexcept;
     Result<GLuint> CompileShader(GLenum stage, StringView source) noexcept;
     void StoreLog(GLuint object, bool shader) noexcept;
@@ -754,7 +759,7 @@ private:
         uint32 resolveSlices[MaxColorTargets] = {};
     };
     PassTarget pass_;
-    TextureHandle white_;
+    SubstituteTextures substitutes_;
     // 지금 기록의 스왑체인(BeginFrame)과 EndFrame이 present할지다.
     SwapChainHandle presentTarget_;
     bool presentOnEnd_ = false;
@@ -794,7 +799,7 @@ private:
     // 기록의 그리기별 상수 값이다(기록 시작 때 0, 그리기·dispatch 때 program에 올린다).
     alignas(16) uint8 constants_[MaxDrawConstantBytes] = {};
     uint64 ignoredDraws_ = 0;
-    // SetTexture가 흰 텍스처로 대신 묶은 수다(NullTextureBindings).
+    // SetTexture가 묶지 못한 수다(NullTextureBindings).
     uint64 nullTextureBindings_ = 0;
     uint64 validationErrors_ = 0;
     // 마지막으로 제출한 fence 값이다.

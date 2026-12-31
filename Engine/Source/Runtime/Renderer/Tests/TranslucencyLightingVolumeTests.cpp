@@ -436,11 +436,15 @@ struct InjectFactorProbe {
     mutable uint32 atmosphere = 0;
     mutable uint32 heterogeneousCalls = 0;
     mutable uint32 record = 0;
+    mutable Vec3d virtualShadowAt;
+    mutable uint32 virtualShadowCalls = 0;
+    mutable uint32 virtualShadowLight = 0;
 };
 
 constexpr double ProbeLightFunction = 0.5;
 constexpr double ProbeCloud = 0.2;
 constexpr double ProbeHeterogeneous = 0.25;
+constexpr double ProbeVirtualShadow = 0.75;
 
 render::TranslucencyVolumeInjectSamplers ProbeSamplers(const InjectFactorProbe& probe) noexcept {
     render::TranslucencyVolumeInjectSamplers samplers;
@@ -465,6 +469,14 @@ render::TranslucencyVolumeInjectSamplers ProbeSamplers(const InjectFactorProbe& 
         recorded->heterogeneousAt = position;
         ++recorded->heterogeneousCalls;
         return ProbeHeterogeneous;
+    };
+    samplers.virtualShadow = [](const void* context, uint32 lightIndex,
+                                const Vec3d& position) noexcept {
+        const auto* recorded = static_cast<const InjectFactorProbe*>(context);
+        recorded->virtualShadowLight = lightIndex;
+        recorded->virtualShadowAt = position;
+        ++recorded->virtualShadowCalls;
+        return ProbeVirtualShadow;
     };
     return samplers;
 }
@@ -1504,6 +1516,77 @@ TEST(Renderer_TranslucencyLightingVolumeShadowFactors) {
         CHECK(VolumeNear(sample(1, 3, IntVec3(6, 4, 4)).ambient.x, outerPlain * ProbeHeterogeneous,
                          1e-9 * outerPlain));
     }
+}
+
+// 가상 그림자를 읽는 광원(칸 6.y가 음수)은 묶음에 들지 않고, 방향광도 단으로 나누지 않은 항목
+// 하나다. 그 항목만 가시도를 조명 위치에서 곱한다. 방향광은 directionalCsm을 따른다.
+TEST(Renderer_TranslucencyLightingVolumeVirtualShadows) {
+    SystemAllocator allocator;
+    render::RenderLightDesc lights[3];
+    lights[0].kind = render::RenderLightKind::Directional;
+    lights[0].direction = Vec3d(0.0, 0.0, 1.0);
+    lights[0].color = Vec3d(2.0, 1.0, 0.5);
+    for (uint32 index = 1; index < 3; ++index) {
+        lights[index].kind = render::RenderLightKind::Point;
+        lights[index].attenuationRadius = 1000.0;
+        lights[index].color = Vec3d(100.0, 100.0, 100.0);
+    }
+
+    shader::ShaderFloat4 data[3 * render::ForwardLightFloat4Count] = {};
+    for (uint32 index = 0; index < 3; ++index) {
+        render::PackForwardLightData(lights[index], Vec3d(),
+                                     data + index * render::ForwardLightFloat4Count, false);
+    }
+
+    // 해는 맵 0부터, 광원 1은 맵 20부터다. 광원 2는 그림자가 없다.
+    data[render::ForwardLightShadowRow].y = render::ForwardLightVirtualShadowValue(0);
+    data[render::ForwardLightFloat4Count + render::ForwardLightShadowRow].y =
+        render::ForwardLightVirtualShadowValue(20);
+    const render::TranslucencyLightingVolumeLight candidates[] = {Candidate(0, Vec3d(), 0.0, true),
+                                                                  Candidate(1, Vec3d(), 100.0),
+                                                                  Candidate(2, Vec3d(), 100.0)};
+    render::TranslucencyLightingVolumeSettings settings;
+    settings.dim = InjectDim;
+    render::TranslucencyLightingVolumeInjection injection(allocator);
+    REQUIRE(render::BuildTranslucencyLightingVolumeInjection(InjectBounds(), settings, candidates,
+                                                             data, injection));
+    REQUIRE(injection.dispatches.Size() == 6);
+    constexpr uint32 Stride = render::TranslucencyLightingVolumeInjectEntryUints;
+    constexpr uint32 Virtual = render::TranslucencyLightingVolumeInjectEntryVirtualShadow;
+    CHECK(DispatchIs(injection.dispatches[0], 0, 0, 1) &&
+          DispatchIs(injection.dispatches[1], 0, 1, 1) &&
+          DispatchIs(injection.dispatches[2], 0, 2, 1));
+    CHECK(injection.entries[0] == 2 && EntryBatched(injection, 0) &&
+          (injection.entries[7] & Virtual) == 0);
+    CHECK(injection.entries[Stride] == 0 && injection.entries[Stride + 7] == Virtual);
+    CHECK(injection.entries[2 * Stride] == 1 && injection.entries[2 * Stride + 7] == Virtual);
+
+    InjectFactorProbe probe;
+    render::TranslucencyVolumeInjectOptions options;
+    const auto sample = [&](uint32 dispatch) noexcept {
+        return render::TranslucencyLightingVolumeInjectVoxel(
+            data, injection.entries.View(), injection.dispatches[dispatch], InjectSpace(),
+            IntVec3(5, 4, 4), options);
+    };
+    // 표본기가 없으면 빛이다.
+    const double sun = sample(1).ambient.x;
+    const double point = sample(2).ambient.x;
+    const double unshadowed = sample(0).ambient.x;
+    REQUIRE(sun > 0.0 && point > 0.0);
+    CHECK(VolumeNear(point, unshadowed, 1e-9 * point));
+
+    options.samplers = ProbeSamplers(probe);
+    const Vec3d P(75.0, 25.0, 25.0);
+    CHECK(VolumeNear(sample(2).ambient.x, point * ProbeVirtualShadow, 1e-9 * point));
+    CHECK(probe.virtualShadowCalls == 1 && probe.virtualShadowLight == 1);
+    CHECK(VolumeNear((probe.virtualShadowAt - (P + P * (25.0 / P.Length()))).Length(), 0.0, 1e-9));
+    CHECK(VolumeNear(sample(1).ambient.x, sun * ProbeVirtualShadow, 1e-9 * sun));
+    CHECK(probe.virtualShadowCalls == 2 && probe.virtualShadowLight == 0);
+    CHECK(VolumeNear((probe.virtualShadowAt - (P - Vec3d(0.0, 0.0, 25.0))).Length(), 0.0, 1e-9));
+    options.directionalCsm = false;
+    CHECK(VolumeNear(sample(1).ambient.x, sun, 1e-9 * sun));
+    CHECK(VolumeNear(sample(0).ambient.x, unshadowed, 1e-9 * unshadowed));
+    CHECK(probe.virtualShadowCalls == 2);
 }
 
 // TLV5b2 표지(52.11절): 축소 rect(UE GetScaledRect — min 자르기, max 자르기의 1 이상), HZB 시험

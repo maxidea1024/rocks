@@ -77,6 +77,8 @@
 | 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다 | 5.15 |
 | Deferred에서만 평평한 면이 통째로 검어지거나 지형에 마름모 무늬의 그림자가 흩어진다 | 5.16 |
 | 라이트맵만 있고 볼륨 라이트맵이 없는 장면에서 구운 물체에 얼룩진 그림자가 생긴다 | 5.17 |
+| Polyte 메시에 다가가면 잠깐 두 단계가 겹쳐 보인다 | 5.18 |
+| 그래프가 한 번 실패한 뒤 `... cannot be imported`로 화면이 계속 그려지지 않는다 | 5.19 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -159,6 +161,14 @@
 | 임포트로 만든 텍스처 파일을 지운 뒤 주 에셋을 재임포트하면 `MissingDependency`로 거부된다 | 7.67 |
 | 병합한 뒤 엔진 셰이더가 "no matching function for call to"로 실패한다 | 7.68 |
 | 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.69 |
+| WARP에서 광선이 TMin보다 가까운 삼각형에 막힌다 | 7.71 |
+| lavapipe에서 Polyte 장면이 접근 위반으로 끝난다 | 7.72 |
+| Polyte 메시의 대체 메시가 줄지 않고 원본과 같거나, 이음매에 틈이 보인다 | 7.73 |
+| WARP에서 광선이 두 삼각형이 맞닿은 모서리를 뚫고 지나간다 | 7.74 |
+| 잎사귀 카드가 많은 메시를 줄이면 카드가 메시의 한쪽에만 남는다 | 7.75 |
+| 광선이 맞은 지형 능선의 법선이 래스터와 다르다 | 7.76 |
+| 광선을 잠깐 쉰 view가 다시 쏘면 지형 BLAS를 모두 다시 빌드한다 | 7.77 |
+| 맥 빌드만 `exceeded expression nesting limit of 256`이나 `format specifies type 'void *'`로 실패한다 | 7.78 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -181,6 +191,9 @@
 | 글자를 그리다가 `ft_hash_num_lookup`에서 접근 위반으로 죽는다 | 8.20 |
 | UI Automation 클라이언트 여럿이 동시에 처음 붙으면 몇 개만 실패하거나 오래 기다린다 | 8.21 |
 | macOS에서 입력기로 글자를 확정하다가 프로그램이 멈춘다 | 8.22 |
+| 깨진 참조를 가진 객체를 지웠는데도 에셋 저장이 `MissingDependency`로 거부된다 | 8.23 |
+| 액터나 하위 객체의 삭제를 실행 취소해도 가끔 되살아나지 않거나, 지운 객체가 파일에 남는다 | 8.24 |
+| 에셋을 임포트하거나 복제하거나 새로 만들면 열려 있던 모든 창의 실행 취소 기록이 사라진다 | 8.25 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -482,7 +495,7 @@
   - **가능성이 낮은 것:** 묶인 텍스처가 없을 때 셰이더가 선언한 차원과 상관없이 2D 흰 텍스처를 대신 묶는 길(`BoundTexture`, `SetTexture`). lavapipe로 같은 장면을 돌리며 중단점을 걸었더니 한 번도 지나지 않았다. 1060에서는 확인하지 않았다.
   - **다시 보면:** 먼저 System 기록에서 `nvlddmkm` 오류를 찾는다. 있으면 드라이버를 다시 시작하고(`Win+Ctrl+Shift+B`) 같은 실행 파일로 다시 돌린다. 그래도 깨지면 코드 문제이므로 그 실행 파일과 쿠킹 결과를 지우지 않고 남긴다.
   - **주의:** 손실이 나면 같은 GPU를 쓰던 다른 시험도 실패할 수 있다. 반복해서 돌리는 스크립트는 첫 손실에서 멈추게 한다.
-  - **주의:** `--self-test-device=d3d12`를 줘도 `--self-test`는 월드 화면 시험의 Vulkan 자식을 띄운다. 빼려면 `--renderer-self-test`를 쓰거나 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
+  - **주의:** `--self-test`는 창을 여는 검사에서 Vulkan 자식도 띄운다. 빼려면 `--self-test-device=d3d12`처럼 장치를 고른다. 렌더러 개정 847(2026-12-31)보다 앞의 빌드는 장치를 골라도 띄우므로 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
 
 ### 5.4 GPU trace에 빠진 프레임이 많다
 
@@ -579,6 +592,22 @@
 - **고침:** 정적 물체도 읽을 수 있는 장면에서는 자기 그림자와 같은 깊이 bias와 전이 폭을 쓴다(`ShadowSetup.cpp`).
 - **확인한 방법:** renderer self test의 장면 OS가 D3D12와 Vulkan에서 통과한다. 시험은 `ObjectShadowTests.cpp`다.
 - **스펙:** [구운 조명 30.6.6절](../Design/Renderer/30-RS7Design/30.06-BakedLighting.ko.md)
+
+### 5.18 Polyte 메시에 다가가면 잠깐 두 단계가 겹쳐 보인다
+
+- **조건:** page를 읽는 중이고, 부모 묶음(group)이 page 두 개에 걸쳐 있다.
+- **원인:** page의 종속에 "부모 cluster가 든 page"만 적었다. 부모의 묶음은 모든 page가 올라와야 그려진다. 뒤 page가 늦는 동안 부모의 묶음은 그려지지 않으므로 그 위의 거친 cluster가 남는데, 자식 묶음은 이미 올라와서 함께 그려졌다.
+- **고침:** 부모가 든 묶음의 모든 page를 종속으로 적는다(`PolytePagePlan.cpp`의 `DependOnGroup`). UE의 `CalculatePageDependenciesAndFixups`와 같다. 쿠킹한 표를 열 때도 빠진 종속을 거부한다(`PolyteTablesView::CheckParentGroups`). 옛 쿠킹 결과는 다시 쿠킹한다.
+- **확인한 방법:** `PolyteTables_RejectsMissingDependencies`와 `PolyteEncodeTests.cpp`의 `CheckParentGroups`를 더했다.
+- **스펙:** [Polyte 3장](../Design/Polyte/03-CookedData.ko.md)
+
+### 5.19 그래프가 한 번 실패한 뒤 `... cannot be imported`로 화면이 계속 그려지지 않는다
+
+- **조건:** 렌더 그래프가 한 번 실패했고(까닭은 무엇이든), 그 프레임에 초해상 이력을 새로 만들었다. 첫 프레임이거나 화면 크기를 바꾼 직후다.
+- **원인:** 실패한 그래프가 내보낸 handle은 `Failed`다. 업스케일러가 다음 프레임에 그 이력을 그대로 들였고, 들이지 못한 import는 그 그래프 전체를 실패시킨다. 오류를 받고 이력을 다시 만들려 했지만 그래프는 이미 실패한 뒤라 같은 일이 되풀이됐다. FSR과 voxel cone tracing은 한 프레임을 더 잃고 나서 풀렸다.
+- **고침:** 이력을 들이기 전에 `RenderGraph::CanImport`로 묻고, 없으면 옛 handle을 놓고 이력 없이 시작한다.
+- **확인한 방법:** `RenderGraph_CannotImportExportsOfFailedGraph`와 Sandbox의 `CheckFailedGraph`(그래프 하나를 일부러 실패시키고 다음 프레임을 본다)를 더했다.
+- **스펙:** [RenderBase 7장](../Design/RenderBase/07-RenderGraph.ko.md)
 
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
@@ -952,9 +981,10 @@
 
 ### 7.39 `.rmaterial`을 고쳤는데 시험 장면이 그대로다
 
-- **증상:** 스킨 용도(SkinnedMesh)를 더했는데 스킨 메시가 기본 머티리얼로 나온다.
+- **증상:** 스킨 용도(SkinnedMesh)를 더했는데 스킨 메시가 기본 머티리얼로 나온다. 가리키는 에셋이 없어진 옛 `.rasset`이면 머티리얼이 `MissingDependency`로 실패한다.
 - **원인:** 쿠킹은 `.rmaterial`이 아니라 임포트한 `.rasset`을 읽는다. 다시 가져오지 않으면 옛 내용으로 쿠킹한다.
-- **고침:** `RocksCommandlet asset-reimport /Game/Materials/<이름> --source=<rmaterial> --project=<rproject>`로 다시 가져오고, `.rmaterial`과 `.rasset`을 함께 커밋한다.
+- **고침:** `RocksCommandlet asset-reimport /Game/Materials/<이름> --source=<rmaterial> --project=<rproject>`로 다시 가져오고, `.rmaterial`과 `.rasset`을 함께 커밋한다. `<rproject>`는 프로젝트 폴더다. Git Bash에서는 `/Game/…`이 Windows 경로로 바뀌므로 앞에 `MSYS_NO_PATHCONV=1`을 붙인다.
+- **찾는 법:** EngineTests의 `AssetDatabase_RepositoryAssetsMatchTheirSources`가 원본보다 옛것인 `.rasset`을 모두 찾아 다시 가져오는 명령과 함께 적는다. 쿠킹이 필요 없다.
 
 ### 7.40 다층 저장(layered storage)의 밝기가 CPU 기준과 1% 안팎으로 다르다
 
@@ -1159,6 +1189,71 @@
 - **고침:** 네 시험 프로그램이 시작할 때 PDB에 적힌 소스 해시를 지금 파일과 견준다(`SourceFreshness`). 바뀌거나 없어지거나 새로 생긴 소스가 있으면 이름을 말하고 종료 코드 2로 끝난다. 오류에 적힌 `dotnet build <프로젝트> -c Debug`를 돌리고 다시 시험한다.
 - **아니었던 것:** 도구 빌드에 시험 프로젝트를 더하는 방법은 쓰지 않았다. 시험을 돌리지 않는 빌드까지 모두 느려진다.
 
+### 7.71 WARP에서 광선이 TMin보다 가까운 삼각형에 막힌다
+
+- **증상:** 광선의 시작 거리(TMin)를 늘려 가까운 면을 건너뛰게 했는데도 일부 픽셀이 그 면에 막힌다. 픽셀마다 맞기도 틀리기도 한다. 장면 RS의 `Subsurface` 구에서 1,461픽셀 중 12개가 어두웠다.
+- **원인:** WARP의 inline ray query가 삼각형 판정에서 TMin을 지키지 않는다. `D3D10Warp.dll` 10.0.26100.10248에서 보았다. 엔진 코드가 없는 D3D12 프로그램에서도 같다: 구의 안쪽에서 광선 4,096개를 TMin 16으로 쏘면 정답은 1,003개인데 1,903개가 맞았고, 900개가 TMin보다 가까웠다. opaque, non-opaque와 인스턴스 배율 1, 2.5에서 모두 같다. 하드웨어 장치는 확인하지 않았다.
+- **가려내는 법:** TMin을 0으로 두고 시작점을 `방향 × TMin`만큼 옮겨 쏜 결과와 견준다. 장치 결함이면 옮긴 쪽만 정답과 같다. Sandbox에서는 `ProbeRayNearLimit`(`AccelerationStructureSelfTest.h`)가 장치를 검사한다.
+- **고침:** 엔진의 추적 코드는 바꾸지 않는다. 식은 맞고 WARP는 시험용 장치다. 시작점을 옮기면 원점에서 먼 곳의 정밀도가 달라지고 정상 장치까지 그 값을 떠안는다. TMin에 기대는 확인은 검사를 통과한 장치에서만 돌린다.
+
+### 7.72 lavapipe에서 Polyte 장면이 접근 위반으로 끝난다
+
+- **증상:** Vulkan 소프트웨어 장치에서 장면 RS의 Polyte 부분이 셋째 화면에서 `0xC0000005`로 끝난다. 검증 계층은 조용하고, 콜 스택은 드라이버가 만든 셰이더 코드라 이름이 없다. D3D12에서는 정상이다.
+- **조건:** 소프트웨어 래스터로 갈 cluster가 0개인 프레임이다.
+- **원인:** `PolyteMaterialClusterCountCompute`에서 할 일이 없는 스레드도 보이는 목록의 0번을 읽고 그 값을 page 주소로 썼다. 0번은 이 프레임에 아무도 쓰지 않은 자리라 옛 값이 주소가 되었고, 버퍼에서 약 2 GB 떨어진 곳을 읽었다. D3D는 버퍼 밖 읽기에 0을 주어 드러나지 않는다.
+- **확인한 방법:** cdb로 `VulkanDevice::Dispatch`에 중단점을 걸고 `rip`를 돌아갈 주소로 바꿔 dispatch를 하나씩 건너뛰었다. 다시 빌드하지 않고 죽는 pass를 가릴 수 있다. 그 pass의 레지스터에서 죽은 자리가 모두 할 일이 없는 스레드였다.
+- **고침:** 할 일이 없으면 항목을 통째로 0으로 바꾼 뒤 page를 읽는다(Polyte 5.4.2절). `PolyteRasterSoftware.rsf`에도 같은 모양이 있어 함께 고쳤다.
+- **주의:** 장면 시험은 쿠킹한 엔진 셰이더를 쓴다. 셰이더 파일만 고치고 다시 돌리면 고치기 전 셰이더가 돈다. 고친 프로젝트를 쿠킹한 뒤에 확인한다.
+
+### 7.73 Polyte 메시의 대체 메시가 줄지 않고 원본과 같거나, 이음매에 틈이 보인다
+
+- **증상:** 대체 메시의 목표를 작게 했는데 LOD 0의 삼각형 수가 원본 그대로다. 쿠킹은 경고 없이 성공한다. 목표가 조금 크면 줄기는 하지만 이음매를 따라 틈이 보인다. 잎사귀 카드처럼 크기가 비슷한 조각이 많은 메시는 조각이 한두 개만 남는다.
+- **원인:** 둘이다. 계층은 위치의 bit가 같은 정점만 붙은 것으로 보는데, 이음매 양쪽의 위치가 계산 오차만큼 달랐다. 그 자리가 열린 경계가 되어 접기가 막히고, 넓이를 지키는 설정에서는 조각 없애기가 남은 것을 모두 없앴다. 조각 없애기는 크기의 한도로 거르므로 크기가 비슷한 조각도 한꺼번에 없앴다. 대체 메시가 비면 원본을 말없이 썼다.
+- **확인한 방법:** 이음매가 어긋난 구(삼각형 130,048개)와 카드 20,000장을 줄여 삼각형 수와 열린 변의 수를 셌다. 이음매의 bit를 맞춘 구는 처음부터 문제가 없었다. 시험은 `MeshPolyteBuild_NearlyClosedSeamsStayClosed`와 `PolyteFallback_ReducesManySimilarCards`다.
+- **고침:** 같은 점으로 보는 거리 안의 위치를 모은 뒤 계층을 만든다. 목표의 절반보다 적게 남으면 접기만 다시 한다. 그래도 비면 `PolyteFallbackLimited`를 값 0으로 경고한다. `PolyteBuildVersion`이 올라 Polyte 메시를 모두 다시 쿠킹한다.
+- **스펙:** [Polyte 2.3절](../Design/Polyte/02-Build.ko.md), [3.5절](../Design/Polyte/03-CookedData.ko.md)
+
+### 7.74 WARP에서 광선이 두 삼각형이 맞닿은 모서리를 뚫고 지나간다
+
+- **증상:** 틈이 없는 평면인데 광선 하나가 빗나가 뒤의 것을 맞거나 아무것도 맞지 않는다. 장면 W의 `ray hits find the shading normal of the raster`가 픽셀 (83,162) 하나에서만 실패했다. WARP 1.0.23에서 나왔고, `D3D10Warp.dll` 10.0.26100.10248에서는 통과했다.
+- **조건:** 광선이 두 삼각형이 공유하는 모서리에 정확히 놓일 때다. 장면 W는 카메라와 바닥의 자리 때문에 픽셀 36개의 광선이 바닥의 대각선 위에 있었다.
+- **원인:** WARP가 그런 광선을 가끔 두 삼각형 모두에서 놓친다. DXR 규격의 "Watertightness" 절은 모서리를 공유하는 삼각형 사이에 틈이 보이면 안 된다고 정하므로 장치의 결함이다. 옛 판에도 있다. 놓치는 자리가 달라 이 장면에서 드러나지 않았을 뿐이다.
+- **확인한 방법:** 엔진 코드가 없는 D3D12 프로그램에서 같은 평면에 광선을 쏘았다. 새 판은 같은 픽셀 (83,162)를 놓쳤고, 옛 판은 대각선을 반대로 그으면 (172,162)를 놓쳤다. 공유 모서리에 놓인 광선 200,000개 가운데 옛 판은 9,199개, 새 판은 9,285개를 놓쳤다. 삼각형 안쪽을 지나는 200,000개는 두 판 모두 하나도 놓치지 않았다. 하드웨어 장치는 확인하지 않았다.
+- **고침:** 시험 장면의 바닥을 Y로 10 cm 옮겼다(`SkinnedSceneFloorY`). 모든 픽셀의 광선이 대각선에서 0.07 cm 넘게 떨어진다. 고친 뒤 장면 W는 WARP 두 판에서 모두 실패 없이 끝난다. 허용 오차는 그대로 0이고, 검사는 모든 장치에서 돈다. 엔진의 추적 코드는 바꾸지 않는다.
+- **주의:** 광선과 래스터를 픽셀마다 견주는 장면을 만들 때는 바닥의 대각선이 픽셀 중심의 광선과 겹치지 않게 놓는다.
+
+### 7.75 잎사귀 카드가 많은 메시를 줄이면 카드가 메시의 한쪽에만 남는다
+
+- **증상:** 크기가 비슷한 카드 수천 장으로 된 메시를 많이 줄이면 한쪽 절반은 비고 반대쪽은 빽빽하다. Polyte 계층, 대체 메시, 보통 메시의 LOD가 모두 그렇다.
+- **원인:** 둘이다. 축소 라이브러리는 오차가 거의 같은 조각을 삼각형의 차례대로 없앴다. 또 전체 상자를 0–1로 줄여 float로 계산하므로, 작은 조각은 좌표가 큰 쪽에 있을수록 반올림 오차가 커서 남았다. 차례만 섞어서는 고쳐지지 않는다.
+- **확인한 방법:** 똑같은 카드 20,000장을 5%로 줄이고 y축을 여덟 구간으로 나눠 남은 삼각형을 셌다. 고치기 전은 `0 0 2 40 192 389 651 727`, 차례만 섞으면 `0 0 10 72 231 426 682 580`, 고친 뒤는 `268 259 256 212 272 274 238 222`다. 저장소의 풀(SM_TerrainGrassTall) 400포기를 합친 메시도 5%에서 149–417이던 구간이 216–248이 됐다. 한 덩어리로 이어진 메시는 결과가 bit까지 같다.
+- **고침:** 모서리를 접어 줄이기 전에 떨어진 조각의 차례를 섞고(`MeshPartOrder`) 좁은 자리에 모은 뒤(`MeshPartPacking`), 줄이고 나서 되돌린다. 움직이지 않은 정점은 bit까지 그대로다. 버전이 올라 Polyte와 줄인 LOD를 모두 다시 쿠킹한다.
+- **남은 한계:** `PreserveArea`로 많이 줄인 대체 메시는 묶음마다 다르게 넓힌 카드 가운데 큰 쪽에 몰릴 수 있다. 화면에 그리는 계층은 고르다.
+- **스펙:** [Polyte 2.2절](../Design/Polyte/02-Build.ko.md), [3.5절](../Design/Polyte/03-CookedData.ko.md)
+
+### 7.76 광선이 맞은 지형 능선의 법선이 래스터와 다르다
+
+- **증상:** 반사나 히트 시각화에서 멀거나 비스듬한 능선의 법선이 화면과 조금 다르다. 장면 RT의 `ray hits find the shading normal of the raster`가 24,742픽셀 가운데 11픽셀에서 실패했다.
+- **원인:** 지형의 정점 입력이 heightmap의 법선을 읽을 때, 히트의 compute 셰이더에서는 늘 mip 0을 읽었다. 래스터는 화면 미분으로 mip을 고른다. 머티리얼의 다른 텍스처는 이미 광선의 폭에서 구한 기울기를 썼다.
+- **고침:** 지형의 법선도 같은 기울기로 읽는다(`PrepareRayMaterialPlaces`, RayScene 8.3.3절). 셰이더가 바뀌었으므로 다시 쿠킹한다.
+- **주의:** 고친 뒤에도 비스듬한 능선의 몇 픽셀은 래스터와 mip이 하나 다를 수 있다. 광선의 폭은 둥근 원뿔이고 래스터의 미분은 화면의 축을 따르는데, 이 샘플러는 mip 사이를 섞지 않는다. 장면 RT는 이런 픽셀을 CPU의 정답과 견준다(8.5.2절).
+
+### 7.77 광선을 잠깐 쉰 view가 다시 쏘면 지형 BLAS를 모두 다시 빌드한다
+
+- **증상:** 광선 추적을 쓰지 않는 프레임이 하나라도 끼면, 다음에 쏘는 프레임의 `RaySceneStats`에서 지형의 빌드 수가 component 수만큼 나온다. 바뀐 것이 없으면 0이어야 한다. 장면 RT의 `waits for the heightmap and builds terrain only when its LOD changes`가 실패했다.
+- **원인:** `RaySceneTerrain::BeginUpdate`가 이번 프레임에 광선을 쏘지 않은 view의 상태를 바로 지웠다. BLAS 캐시는 120프레임 동안 남기지만, 칸의 번호를 잃어 새로 빌드했다.
+- **고침:** view의 상태도 마지막으로 쏜 프레임부터 120프레임 동안 남긴다(RayScene 4.8절).
+
+### 7.78 맥 빌드만 `exceeded expression nesting limit of 256`이나 `format specifies type 'void *'`로 실패한다
+
+- **식 중첩 한계:** fold 식(`(조건<T> && ...)`)은 인자 하나마다 식이 한 겹 깊어진다. 한계가 Apple clang은 256이고 우리가 Windows에서 쓰는 clang 22는 더 크다. 렌더러가 `ConfigContext::Register` 한 번에 핸들 295개를 넘겨 맥에서만 실패했다.
+  - **고침:** 결과를 배열에 담아 돌며 확인한다(`cvar::detail::AreHandles`). 한계를 올리는 옵션은 쓰지 않는다. 인자 수가 계속 느는 함수에는 fold 식을 쓰지 않는다.
+  - **Windows에서 재현:** `compile_commands.json`의 명령에 `/Zs /clang:-fbracket-depth=256`을 더한다.
+- **`%p` 경고(HarfBuzz):** 원본의 printf 속성은 `__GNUC__`가 있을 때만 붙어 clang-cl에서는 형식을 검사하지 않는다. Apple clang은 `%p`에 `char *`를 넘겨도 `-Wformat-pedantic`으로 거부한다. clang 20 이상은 `char *`를 받아들이므로 Windows와 Android에서는 보이지 않는다.
+  - **고침:** 인자를 `(const void *)`로 바꾼다. 외부 원본이라 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 경고를 끄는 인자는 쓰지 않는다([경고 정책](../Design/CompilerDiagnostics.ko.md)).
+  - **빠진 자리 찾기:** 맥 로그는 오류 20개에서 끊긴다. 원본의 임시 복사본에서 `%p`를 `%d`로 바꾸고 `/clang:-fgnuc-version=4.2.1 -Wformat /clang:-ferror-limit=0`으로 문법만 검사하면, `%p`에 넘긴 모든 인자의 타입이 나온다. `void *`가 아닌 것을 고친다.
+- **참고:** Git Bash는 `/`로 시작하는 인자를 파일 경로로 바꾼다. 위 옵션을 넘길 때 `MSYS2_ARG_CONV_EXCL='*'`를 지정한다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
@@ -1309,6 +1404,31 @@
 - **확인한 방법:** 코드를 읽고 찾았다. 멈춤을 재현하지는 않았고, 고친 뒤의 macOS 빌드와 실행도 아직 확인하지 않았다. Windows에서는 공용 `TextInputSession`의 시험 셋(`PlatformWindow_TextInputSession…`)이 처리기 안의 호출과 다른 스레드의 기록을 본다. 실제 창은 Sandbox `--self-test`의 "window text input"이 macOS에서 본다.
 - **고침:** 잠금을 `TextInputSession` 안으로 옮겼다. 기록 하나를 글자까지 복사해 꺼낸 뒤, 잠금을 풀고 입력란의 함수를 부른다. 메인 스레드는 입력란을 부르지 않는다.
 - **스펙:** [UiToolkit 19.2절](../Design/UiToolkit/19-WindowInputContract.ko.md)
+
+### 8.23 깨진 참조를 가진 객체를 지웠는데도 에셋 저장이 `MissingDependency`로 거부된다
+
+- **증상:** 대상 파일이 없는 참조를 가진 객체를 에셋에서 지웠다. 파일에 남는 깨진 참조는 없는데 저장이 계속 거부된다.
+- **원인:** 저장 전 검사(`EditorPackageSet`)가 읽을 수 없는 자리를 모두 "아직 깨져 있다"로 셌다. 지운 객체의 자리도 읽을 수 없는 자리였다.
+- **확인한 방법:** 코드를 읽고 찾았다. 시험 `EditorPackageUnresolved_DestroyedPartAsksAgainWhenRevived`를 더했다. 이 시험은 아직 실행하지 않았다.
+- **고침:** `IsObjectGone`을 더해 지운 객체의 자리는 세지 않는다. 자리의 기록은 남긴다. 실행 취소로 객체가 돌아오면 저장이 다시 막히고 원래 대상을 알려 준다.
+- **스펙:** [AssetSystem 7.33절](../Design/AssetSystem/07.33-UnresolvedSave.ko.md)
+
+### 8.24 액터나 하위 객체의 삭제를 실행 취소해도 가끔 되살아나지 않거나, 지운 객체가 파일에 남는다
+
+- **증상:** 삭제의 실행 취소나 생성의 다시 실행이 일부 객체를 되살리지 못한다. 그 뒤 실행 취소와 다시 실행을 되풀이하면, 지워졌어야 할 객체가 남는다.
+- **조건:** 첫째는 증분 회수가 끝나기 전에 실행 취소할 때다. 둘째는 한 편집에서 만들고 지운 객체의 되살리기가 한 번 실패한 뒤다.
+- **원인:** 둘이다. `InspectLifecycle`은 회수를 기다리는 객체와 회수가 끝난 슬롯을 모두 `Retired`로 주는데, 기록은 이것을 회수가 끝난 것으로 보았다. 그리고 한 번 없다고 본 객체를 뒤의 모든 적용에서 건너뛰었다.
+- **확인한 방법:** 코드를 읽고 찾았다. 시험 `SubobjectEdit_UndoDuringDeferredReclaim`과 `SubobjectEdit_FailedRestoreRecovers`를 더했다. 두 시험은 아직 실행하지 않았다.
+- **고침:** `HasRunningReclaim`이 참이면 되살리기 전에 회수를 끝낸다. 객체가 있는지는 적용할 때마다 다시 본다.
+- **스펙:** [RocksStrata 63.3절](../Design/RocksStrata/63-AssetSubobjects.ko.md)
+
+### 8.25 에셋을 임포트하거나 복제하거나 새로 만들면 열려 있던 모든 창의 실행 취소 기록이 사라진다
+
+- **증상:** 에셋 창에서 값을 고친 뒤 다른 에셋을 임포트, 복제, 고급 복사하거나 새로 만든다. 그러면 고친 창에서 실행 취소를 할 수 없다. 에셋 창이나 레벨을 열다가 실패해도 같다.
+- **원인:** 이 동작들은 패키지를 잠깐 열었다가 닫는다. 닫을 때 부른 `Close`와 `CloseOpened`가 닫기 guard(`AssetEditing`)에 알리고, guard는 무엇이 닫히든 실행 취소 기록을 모두 비운다.
+- **확인한 방법:** 코드를 읽고 찾았다. 시험 `AssetUndoKept_*` 넷과 `EditorPackageSave_DiscardOpened`, `EditorPackageSave_OpenedPackages`를 더했다. 이 시험들은 아직 실행하지 않았다.
+- **고침:** 한 호출이 연 패키지는 범위 객체 `OpenedPackages`가 닫는다. 이 객체는 guard에 묻지 않는 `DiscardOpened`를 부른다. 사용자가 볼 수 있는 패키지를 닫을 때는 지금처럼 묻는다. 임포트가 열려 있던 에셋을 직접 고쳤을 때는 앞의 기록이 맞지 않으므로 기록을 비운다(`OnContentReplaced`).
+- **스펙:** [RocksStrata 19.5절](../Design/RocksStrata/19-EditDocuments.ko.md)
 
 ## 3. 항목을 더하는 방법
 

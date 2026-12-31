@@ -627,6 +627,13 @@ Result<void> AssetEditing::CollectReferencers(AssetId id, Array<AssetId>& out) n
     return Result<void>::Success();
 }
 
+void AssetEditing::OnContentReplaced(AssetId id) noexcept {
+    Log::Info(LogEditorBackend,
+              "An import changed the open asset {Asset}; the asset undo history is cleared", id);
+    // 기록 중이거나 적용 중이면 끝난 뒤에 비운다.
+    History().RequestReset();
+}
+
 void AssetEditing::OnClosed(Span<const AssetId> ids) noexcept {
     // CheckClose가 기록부가 쉬는 것을 보았다 — Reset은 실패하지 않아야 한다.
     if (auto reset = History().Reset(); !reset) {

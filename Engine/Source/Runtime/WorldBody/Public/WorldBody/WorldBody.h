@@ -196,6 +196,10 @@ struct WorldBodyEncodeOptions {
     // 남는다). Cooked 구성에만 준다(Editor면 덮어쓴 값을 잃으므로 InvalidArgument). 인코딩이 끝날
     // 때까지 살아 있어야 한다.
     StringView profileId{};
+    // Packed 필드(숫자 struct 배열)를 묶음으로 저장하는지다(ObjectGraphSaveOptions::
+    // packStructArrays). 묶음이 생기기 전에 저장한 본문의 해시와 견주거나 그 본문을 제자리에서
+    // 고치려고 다시 인코딩할 때만 끈다(Docs/Design/PackedStructArray.ko.md 6.2절).
+    bool packStructArrays = true;
 };
 
 // EncodeWorldBody의 결과다.

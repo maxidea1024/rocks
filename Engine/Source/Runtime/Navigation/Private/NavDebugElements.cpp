@@ -107,6 +107,31 @@ bool DrawInputHeightfield(const NavHeightfield& field, const Vec3d& viewer, doub
     return true;
 }
 
+// 인스턴스 표면에서 상자가 면 거리(제곱) 안에 드는 인스턴스를 그린다. 반환은 DrawInputTriangle과
+// 같다.
+bool DrawInputInstances(const NavInstancedSurface& surface, const Vec3d& viewer,
+                        double limitSquared, LineBatcher& out) noexcept {
+    for (usize i = 0; i < surface.transforms.Size(); ++i) {
+        if (limitSquared != 0.0 &&
+            HorizontalDistanceSquared(surface.boxes[i], viewer) > limitSquared) {
+            continue;
+        }
+
+        const Transform& toWorld = surface.transforms[i];
+        for (usize at = 0; at + 2 < surface.indices.Size(); at += 3) {
+            if (!DrawInputTriangle(
+                    toWorld.TransformPoint(surface.vertices[surface.indices[at]]),
+                    toWorld.TransformPoint(surface.vertices[surface.indices[at + 1]]),
+                    toWorld.TransformPoint(surface.vertices[surface.indices[at + 2]]), viewer,
+                    limitSquared, out)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 Result<bool> UpdateDebugCollection(World& world, const PhysicsSettings& physics,
@@ -150,6 +175,13 @@ void DrawDebugCollection(const NavDebugCollection& collection, const Vec3d& view
         if (!DrawInputTriangle(vertices[indices[i]], vertices[indices[i + 1]],
                                vertices[indices[i + 2]], viewer,
                                math::Square(collection.fillDistance), out)) {
+            return;
+        }
+    }
+
+    for (const SharedPtr<const NavInstancedSurface>& surface :
+         collection.geometry.instancedSurfaces) {
+        if (!DrawInputInstances(*surface, viewer, math::Square(collection.fillDistance), out)) {
             return;
         }
     }

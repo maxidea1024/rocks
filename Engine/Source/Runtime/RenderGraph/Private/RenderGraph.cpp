@@ -1,5 +1,6 @@
 #include "RenderGraphInternal.h"
 
+#include <Graphics/EmptyPass.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
@@ -229,6 +230,16 @@ GraphPassAccesses& GraphPassAccesses::DepthTarget(const GraphDepthTarget& target
     target_.kind = GraphTargetKind::Texture;
     target_.depth = target;
     target_.hasDepth = true;
+    return *this;
+}
+
+GraphPassAccesses& GraphPassAccesses::EmptyTarget(const graphics::PassExtent& extent) noexcept {
+    if (target_.kind == GraphTargetKind::SwapChain) {
+        target_ = {};
+    }
+
+    target_.kind = GraphTargetKind::Texture;
+    target_.emptyExtent = extent;
     return *this;
 }
 
@@ -861,6 +872,15 @@ Result<GraphTexture> RenderGraph::ImportTexture(RenderHandle handle, const char*
     return Result<GraphTexture>::Success(GraphTexture{imported.Value(), state_->serial});
 }
 
+bool RenderGraph::CanImport(RenderHandle handle) const noexcept {
+    if (state_ == nullptr || state_->executed || handle.IsNull()) {
+        return false;
+    }
+
+    const auto status = state_->handles->State(handle);
+    return status && status.Value() == RenderResourceState::Ready;
+}
+
 Result<GraphTexture> RenderGraph::ImportDeviceTexture(graphics::TextureHandle texture,
                                                       const char* name,
                                                       const GraphImportOptions& options) noexcept {
@@ -1069,11 +1089,21 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
 
     if (target.kind == GraphTargetKind::Texture) {
         if (target.colorCount > graphics::MaxColorTargets ||
-            (target.colorCount == 0 && !target.hasDepth)) {
+            (target.colorCount == 0 && !target.hasDepth && target.emptyExtent.IsZero())) {
             return reject(RecordGraphError(state, ErrorCode::InvalidArgument, true,
                                            "pass '{}' has no attachments or more than {} color "
                                            "attachments",
                                            passName, graphics::MaxColorTargets));
+        }
+
+        const char* emptyDetail = nullptr;
+        if (auto empty =
+                graphics::CheckEmptyPass(state.device->Caps().limits, target.emptyExtent,
+                                         target.colorCount != 0 || target.hasDepth, emptyDetail);
+            !empty) {
+            return reject(RecordGraphError(
+                state, empty.Error(), true, "pass '{}' cannot rasterize {}x{} without targets: {}",
+                passName, target.emptyExtent.width, target.emptyExtent.height, emptyDetail));
         }
 
         const auto foreign = [&state](GraphTexture texture) noexcept {

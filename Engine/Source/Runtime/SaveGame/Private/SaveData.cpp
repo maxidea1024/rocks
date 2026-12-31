@@ -4,8 +4,8 @@ namespace rocks {
 
 namespace {
 
-// 조각 하나의 상한이다. 배열 필드의 길이 상한과 같다.
-constexpr usize MaxWorldStatePartBytes = MaxArrayElements;
+// 조각 하나의 상한이다. SavedWorldState::bytes의 MaxElements와 같다.
+constexpr usize MaxWorldStatePartBytes = usize{1024} * 1024;
 
 } // namespace
 

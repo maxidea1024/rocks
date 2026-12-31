@@ -519,6 +519,74 @@ TEST(MeshTypeHooks_StaticMeshDisplacementDependency) {
     }
 }
 
+// 조립 메시의 부품도 Build 의존이다. 같은 부품은 한 번만 적고, 가상 기하를 끄면 쿠킹이 읽지
+// 않으므로 의존이 아니다. 스킨 메시는 스킨 부품도 갖는다.
+TEST(MeshTypeHooks_AssemblyPartDependencies) {
+    HookScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle owner = scene.Make<StaticMesh>(2);
+    const ObjectHandle skinned = scene.Make<SkeletalMesh>(3);
+    const ObjectHandle first = scene.Make<StaticMesh>(4);
+    const ObjectHandle second = scene.Make<SkeletalMesh>(5);
+    REQUIRE(!owner.IsNull() && !skinned.IsNull() && !first.IsNull() && !second.IsNull());
+    const auto edit = [&]<class T>(ObjectHandle mesh, auto&& fn) noexcept {
+        auto borrowed = scene.registry->ResolveForWrite<T>(scene.Access(), mesh);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value && fn(*value.Value());
+    };
+    const auto add = [&](ObjectHandle mesh, MeshAssembly& assembly, ObjectHandle part,
+                         bool skeletal) noexcept {
+        auto added = scene.registry->AddElement(scene.Access(), mesh, assembly.parts);
+        if (!added) {
+            return false;
+        }
+
+        MeshAssemblyPart& made = assembly.parts[added.Value()];
+        return skeletal ? scene.registry
+                              ->SetElementReference(scene.Access(), mesh, assembly.parts,
+                                                    added.Value(), made.skeletalMesh, part)
+                              .IsOk()
+                        : scene.registry
+                              ->SetElementReference(scene.Access(), mesh, assembly.parts,
+                                                    added.Value(), made.staticMesh, part)
+                              .IsOk();
+    };
+    REQUIRE(edit.operator()<StaticMesh>(owner, [&](StaticMesh& value) noexcept {
+        return add(owner, value.assembly, first, false) &&
+               add(owner, value.assembly, ObjectHandle{}, false) &&
+               add(owner, value.assembly, first, false);
+    }));
+    REQUIRE(edit.operator()<SkeletalMesh>(skinned, [&](SkeletalMesh& value) noexcept {
+        return add(skinned, value.assembly, second, true) &&
+               add(skinned, value.assembly, first, false) &&
+               add(skinned, value.assembly, second, true);
+    }));
+    for (const bool enabled : {false, true}) {
+        const auto enable = [&](auto& value) noexcept {
+            value.virtualGeometry.enabled = enabled;
+            return true;
+        };
+        REQUIRE(edit.operator()<StaticMesh>(owner, enable) &&
+                edit.operator()<SkeletalMesh>(skinned, enable));
+        AssetDependencySink statics(scene.allocator);
+        AssetDependencySink skeletals(scene.allocator);
+        REQUIRE(scene.table.CollectBuildDependencies(*scene.registry, scene.Access(), owner,
+                                                     TypeIdOf<StaticMesh>(), MeshId(2), statics) &&
+                scene.table.CollectBuildDependencies(*scene.registry, scene.Access(), skinned,
+                                                     TypeIdOf<SkeletalMesh>(), MeshId(3),
+                                                     skeletals));
+        REQUIRE(statics.Dependencies().Size() == (enabled ? usize{1} : usize{0}) &&
+                skeletals.Dependencies().Size() == (enabled ? usize{2} : usize{0}));
+        CHECK(!enabled || (statics.Dependencies()[0].asset == MeshId(4) &&
+                           skeletals.Dependencies()[0].asset == MeshId(4) &&
+                           skeletals.Dependencies()[1].asset == MeshId(5)));
+    }
+}
+
 TEST(MeshTypeHooks_SkeletalMeshTags) {
     HookScene scene;
     REQUIRE(scene.ready);

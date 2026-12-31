@@ -53,11 +53,13 @@ struct PolyteSceneBench {
 
     using Options = renderer_test::TestMaterialOptions;
 
-    PolyteSceneBench() noexcept
+    // growthRows는 GPU Scene의 처음 행 수이자 늘리는 단위다. 작게 주면 버퍼가 늘기를 기다리는
+    // 물체를 만들 수 있다.
+    explicit PolyteSceneBench(uint32 growthRows = render::GpuSceneGrowthRows) noexcept
         : encoded(allocator), source(allocator, encoded), mesh(50.0), meshes(allocator),
           materials(allocator), scene(allocator, Scene),
-          gpu(allocator, render::GpuSceneDesc{GpuRows, FrameSlots}), polyte(allocator),
-          atlases(allocator) {
+          gpu(allocator, render::GpuSceneDesc{GpuRows, FrameSlots, 0, growthRows}),
+          polyte(allocator), atlases(allocator) {
         BuildPolyteSphere(encoded);
         desc = encoded.Desc(&source);
         desc.uvDensities = Span<const float>(UvDensities, render::RenderMeshPolyteUvChannels);
@@ -108,7 +110,8 @@ struct PolyteSceneBench {
                 meshes.Add(renderer_test::BoxMeshId(1), mesh.desc).IsOk() &&
                 polyte.TrackMesh(0, desc).IsOk();
         if (ready) {
-            meshes.SetPolyteRow(renderer_test::BoxMeshId(), polyte.RowOf(0));
+            meshes.SetPolyteRow(renderer_test::BoxMeshId(), polyte.RowOf(0),
+                                polyte.AttachmentsOf(0));
         }
     }
 
@@ -130,6 +133,8 @@ struct PolyteSceneBench {
         }
 
         gpu.MarkUploaded();
+        // 렌더러처럼 원하는 크기의 버퍼를 만들어 둔다. 다음 프레임부터 쓴다.
+        gpu.SetBufferRows(gpu.WantedRows());
         return true;
     }
 

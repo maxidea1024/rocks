@@ -89,8 +89,9 @@ struct PropertyGridItem {
     PropertyGridText displayName{};
     // 이름 아래에 흐리게 보이는 글이다(여러 줄이 된다). 비면 없다. 검색하지 않는다.
     PropertyGridText nameNote{};
-    // 값에 고칠 것이 있을 때 이름 아래(nameNote 다음)에 경고 아이콘과 함께 보이는 글이다. 이름
-    // 칸보다 길면 줄을 바꾸고 행이 높아진다. 비면 없다. 검색하지 않는다.
+    // 값에 고칠 것이 있을 때 이름과 값 아래에 경고 아이콘과 함께 보이는 글이다. 행 전체 폭을 쓰고,
+    // 길면 줄을 바꾸며 행이 높아진다. 이름 칸이나 행 전체를 원본이 만든 행과 배열 원소의 행에도
+    // 보인다(범주에는 없다 — Docs/Design/UiToolkit 35.21절). 비면 없다. 검색하지 않는다.
     PropertyGridText nameWarning{};
     // nameWarning이 오류인가다(값을 아예 쓸 수 없다). 아이콘과 글의 색이 다르다.
     bool nameWarningIsError = false;

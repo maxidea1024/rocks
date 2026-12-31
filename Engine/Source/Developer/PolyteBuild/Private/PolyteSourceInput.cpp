@@ -107,7 +107,8 @@ Result<void> GatherAttributes(const PolyteSourceVertices& source, const PolyteVe
         }
 
         if (format.colors) {
-            const Vec4& color = source.colors[vertex];
+            const Vec4 color =
+                source.colors.IsEmpty() ? Vec4(1.0f, 1.0f, 1.0f, 1.0f) : source.colors[vertex];
             values[format.ColorAt()] = color.x;
             values[format.ColorAt() + 1] = color.y;
             values[format.ColorAt() + 2] = color.z;
@@ -115,15 +116,18 @@ Result<void> GatherAttributes(const PolyteSourceVertices& source, const PolyteVe
         }
 
         for (uint32 channel = 0; channel < format.texCoordChannels; ++channel) {
-            const Vec2& uv = source.texCoords[channel * vertices + vertex];
+            const Vec2 uv = channel < source.texCoordChannels
+                                ? source.texCoords[channel * vertices + vertex]
+                                : Vec2(0.0f, 0.0f);
             values[format.UvAt(channel)] = uv.x;
             values[format.UvAt(channel) + 1] = uv.y;
         }
 
         // 쓰지 않는 칸은 본 번호도 0이다. 그래야 같은 영향이 같은 값이다.
         for (uint32 influence = 0; influence < format.influences; ++influence) {
-            const usize place = vertex * format.influences + influence;
-            const uint16 weight = source.boneWeights[place];
+            const usize place = vertex * source.influencesPerVertex + influence;
+            const uint16 weight =
+                influence < source.influencesPerVertex ? source.boneWeights[place] : uint16{0};
             const uint32 at = format.InfluenceAt(influence);
             values[at] = weight != 0 ? static_cast<float>(source.bones[place]) : 0.0f;
             values[at + 1] = static_cast<float>(weight);

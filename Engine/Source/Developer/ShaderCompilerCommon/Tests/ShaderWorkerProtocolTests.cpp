@@ -130,6 +130,9 @@ TEST(ShaderWorkerProtocol_ResponseRoundTrips) {
     CHECK(value.Value()->bytes.TryAppend(code));
     // 성공 job의 경고는 진단으로 간다(SSD79).
     AddShaderJobWarnings(*job.Value(), "DXC", "warning: w");
+    // 컴파일 시간(ShaderSystem 16.7절 SSD111, 메시지 버전 7)은 u32를 넘는 ns도 그대로 간다.
+    constexpr uint64 TenMinutes = 600'000'000'000ull;
+    job.Value()->compileNanoseconds = TenMinutes;
     auto failed = response.jobs.TryEmplaceBack(allocator);
     REQUIRE(failed);
     FailShaderJob(*failed.Value(), ShaderWorkerJobStatus::CompileError, "DXC compile failed",
@@ -154,6 +157,7 @@ TEST(ShaderWorkerProtocol_ResponseRoundTrips) {
     CHECK(back.jobs[0].status == ShaderWorkerJobStatus::Success &&
           back.jobs[0].values.Size() == 1 && back.jobs[0].values[0].bytes.Size() == 5 &&
           back.jobs[0].diagnostics.View() == StringView("DXC: warning: w\n"));
+    CHECK(back.jobs[0].compileNanoseconds == TenMinutes && back.jobs[1].compileNanoseconds == 0);
     CHECK(back.jobs[1].status == ShaderWorkerJobStatus::CompileError &&
           back.jobs[1].values.IsEmpty() &&
           back.jobs[1].diagnostics.View() == StringView("DXC compile failed: error: x"));

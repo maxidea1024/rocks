@@ -159,7 +159,8 @@ private:
                 left.Add(boxes_[items[at - 1]]);
                 weight += boxes_[items[at - 1]].weight;
                 const uint32 rest = range.count - at;
-                if (at < limits_.minItems || rest < limits_.minItems) {
+                if (at < limits_.minItems || rest < limits_.minItems ||
+                    weight < limits_.minWeight || total - weight < limits_.minWeight) {
                     continue;
                 }
 

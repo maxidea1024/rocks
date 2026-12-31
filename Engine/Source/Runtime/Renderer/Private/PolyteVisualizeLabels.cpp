@@ -50,6 +50,8 @@ const char* NameOf(PolyteVisualization mode) noexcept {
         return "Polyte Overview";
     case PolyteVisualization::Fallback:
         return "Polyte Fallback";
+    case PolyteVisualization::AssemblyParts:
+        return "Polyte Assembly Parts";
     }
 
     return "";
@@ -103,6 +105,11 @@ void AddMeaning(LabelWriter& writer, const PolyteVisualizationLabels& labels) no
         break;
     case PolyteVisualization::Overdraw:
         writer.Text("Brighter: more triangles or voxel bricks over the pixel");
+        break;
+    case PolyteVisualization::AssemblyParts:
+        writer.Text("A color for each part of the assembly");
+        writer.Text("Dark blue: the assembly itself");
+        writer.Text("Gray: not an assembly");
         break;
     case PolyteVisualization::Fallback:
         writer.Text("Green: drawn with Polyte");

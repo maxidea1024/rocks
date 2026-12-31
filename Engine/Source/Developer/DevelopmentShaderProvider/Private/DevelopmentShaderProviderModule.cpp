@@ -11,6 +11,7 @@
 #include <Core/Move.h>
 #include <Engine/PendingWorkRegistry.h>
 #include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 
 namespace rocks::shader {
@@ -72,6 +73,8 @@ public:
         // CVar는 설정 문맥이 묶인 스레드에서만 읽는다. 설정 문맥 없이 엔진 묶음을 시작하는
         // 호스트(Sandbox self-test)는 기본값이다.
         DevelopmentShaderProviderOptions options;
+        // 로더의 표는 모듈이 하나라도 시작한 뒤에는 바뀌지 않는다.
+        options.modules = context.Loader().Table();
         if (config::detail::CurrentBinding().snapshot != nullptr) {
             options.watchSources = RecompileOnSaveVar.Get();
             options.debugSymbols = ShaderSymbolsVar.Get();

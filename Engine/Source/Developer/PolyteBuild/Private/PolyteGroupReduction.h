@@ -25,6 +25,9 @@ struct GroupReductionInput {
     const PolyteVoxelSettings* voxels = nullptr;
     const VoxelSource* voxelSource = nullptr;
     const DroppedVoxels* dropped = nullptr;
+    // 자식마다, 부품 공간에 있는 voxel을 놓는 변환이다(메시 공간의 것이면 null). brick과 뺀 칸만
+    // 부품 공간이고 나머지 값은 이미 옮겨져 있다. 비어 있으면 모두 메시 공간이다.
+    Span<const Placement* const> placements;
     // 자식의 단계 가운데 가장 큰 것이다.
     uint32 level = 0;
     // voxel cluster 하나의 brick 상한이다.

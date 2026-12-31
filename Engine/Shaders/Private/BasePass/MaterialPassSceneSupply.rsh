@@ -28,10 +28,16 @@
 #define MATERIAL_SUPPLY_DBUFFER 0
 #endif
 
+// 1이면 sceneDepth가 물을 그리기 전의 깊이다(물 pass만 — 32.13.6절).
+#ifndef MATERIAL_PASS_SCENE_DEPTH_WITHOUT_WATER
+#define MATERIAL_PASS_SCENE_DEPTH_WITHOUT_WATER 0
+#endif
+
 #include "/Engine/Shared/ShadingModelDefinitions.h"
 #include "/Engine/Shared/SceneSupplyLayout.h"
 // GBuffer 해독은 shading model 칸만 쓴다. GBuffer 인코딩 전체(Deferred/GBufferEncoding.rsh)는 ClearCoat 아래
 // 법선 설정을 기본값으로 정의해 버려 이 파일(생성 Material.rsh 앞)이 include하면 안 된다.
+#include "/Engine/Private/BasePass/MaterialPassView.rsh"
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 #include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Translucency/SceneColorEncoding.rsh"
@@ -43,14 +49,14 @@
 
 // UE View.ScreenPositionScaleBias다: NDC → buffer UV = ndc × xy + wz.
 float4 MaterialPassScreenPositionScaleBias() {
-    return float4(renderSize.x * invBufferSize.x * 0.5, -renderSize.y * invBufferSize.y * 0.5,
-                  (renderSize.y * 0.5 + viewRectMin.y) * invBufferSize.y,
-                  (renderSize.x * 0.5 + viewRectMin.x) * invBufferSize.x);
+    return float4(MaterialPassRenderSize.x * invBufferSize.x * 0.5, -MaterialPassRenderSize.y * invBufferSize.y * 0.5,
+                  (MaterialPassRenderSize.y * 0.5 + MaterialPassViewRectMin.y) * invBufferSize.y,
+                  (MaterialPassRenderSize.x * 0.5 + MaterialPassViewRectMin.x) * invBufferSize.x);
 }
 
 // UE View.BufferBilinearUVMinMax다(view 사각형 안 texel 중심 범위).
 float4 MaterialPassBufferBilinearUvMinMax() {
-    return float4((viewRectMin + 0.5) * invBufferSize, (viewRectMin + renderSize - 0.5) * invBufferSize);
+    return float4((MaterialPassViewRectMin + 0.5) * invBufferSize, (MaterialPassViewRectMin + MaterialPassRenderSize - 0.5) * invBufferSize);
 }
 
 // UE ScreenAlignedPosition이다.
@@ -70,7 +76,7 @@ float2 MaterialPassScreenUvFromOffsetFractionOf(float4 screenPosition, float2 of
 
 // UE ViewportUVToBufferUV다(clamp 없음).
 float2 MaterialPassViewportUvToBufferUv(float2 viewportUv) {
-    return (viewportUv * renderSize + viewRectMin) * invBufferSize;
+    return (viewportUv * MaterialPassRenderSize + MaterialPassViewRectMin) * invBufferSize;
 }
 
 // UE ClampSceneTextureUV(비-PP 갈래)다.
@@ -97,6 +103,30 @@ float MaterialPassSceneDepthAtUv(float2 bufferUv) {
     sceneDepth.GetDimensions(width, height);
     return MaterialPassConvertFromDeviceZ(sceneDepth.Load(MaterialPassScenePointTexel(bufferUv, width, height)));
 }
+
+#if MATERIAL_PASS_SCENE_DEPTH_WITHOUT_WATER
+// 표본 넷이 view 사각형 밖을 읽지 않게 두는 안쪽 여백(texel)이다(UE GetSingleLayerWaterRefractionUVMinMax).
+static const float MaterialPassWithoutWaterGuardBand = 0.55;
+
+// UE WaterSampleSceneDepthWithoutWater다: device Z를 bilinear로 섞은 뒤 view 깊이로 바꾼다. 정수 Load 넷이
+// bilinear clamp 표본과 같다.
+float MaterialPassSceneDepthWithoutWaterAtUv(float2 bufferUv) {
+    const float2 minimumUv = (MaterialPassViewRectMin + MaterialPassWithoutWaterGuardBand) * invBufferSize;
+    const float2 maximumUv = (MaterialPassViewRectMin + MaterialPassRenderSize - MaterialPassWithoutWaterGuardBand) * invBufferSize;
+    uint width = 0u;
+    uint height = 0u;
+    sceneDepth.GetDimensions(width, height);
+    const float2 position = clamp(bufferUv, minimumUv, maximumUv) * float2(width, height) - 0.5;
+    const int2 base = int2(floor(position));
+    const float2 f = position - float2(base);
+    const int2 last = int2(width, height) - int2(1, 1);
+    const int2 low = clamp(base, int2(0, 0), last);
+    const int2 high = clamp(base + int2(1, 1), int2(0, 0), last);
+    const float top = lerp(sceneDepth.Load(int3(low.x, low.y, 0)), sceneDepth.Load(int3(high.x, low.y, 0)), f.x);
+    const float bottom = lerp(sceneDepth.Load(int3(low.x, high.y, 0)), sceneDepth.Load(int3(high.x, high.y, 0)), f.x);
+    return MaterialPassConvertFromDeviceZ(lerp(top, bottom, f.y));
+}
+#endif
 
 // UE CalcSceneAO다(화면 AO r — point clamp, SceneTexturesCommon.ush:148–155).
 float MaterialPassSceneAmbientOcclusionAtUv(float2 bufferUv) {
@@ -350,8 +380,12 @@ float4 MaterialPassDBufferTextureLookupAt(float2 bufferUv, uint dbufferIndex) {
     MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))
 #define MaterialPassSceneDepthAt(c, a0) MaterialPassSceneDepthAtUv((a0))
 #define MaterialPassSceneColorAt(c, a0) MaterialPassSceneColorAtUv((a0))
-// UE SceneDepthWithoutWater의 water 없는 갈래(fallback 깊이)다 — Rocks에는 single layer water가 없다.
+// UE MaterialExpressionSceneDepthWithoutWater다: 물 pass는 물 없는 깊이, 그 밖의 pass는 노드의 대체 깊이다.
+#if MATERIAL_PASS_SCENE_DEPTH_WITHOUT_WATER
+#define MaterialPassSceneDepthWithoutWaterAt(c, a0, a1) MaterialPassSceneDepthWithoutWaterAtUv((a0))
+#else
 #define MaterialPassSceneDepthWithoutWaterAt(c, a0, a1) (a1)
+#endif
 #define MaterialPassSceneTextureDefaultUv(c, a0) MaterialPassSceneTextureDefaultUvOf((c))
 // UE ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, id), id)다(비-PP 갈래는 id와 무관).
 #define MaterialPassSceneTextureUvFromViewportUv(c, a0, a1) \
@@ -359,7 +393,7 @@ float4 MaterialPassDBufferTextureLookupAt(float2 bufferUv, uint dbufferIndex) {
 #define MaterialPassSceneTextureClampUv(c, a0, a1) MaterialPassClampToBufferBilinear((a0))
 #define MaterialPassSceneTextureLookup(c, a0, a1, a2) MaterialPassSceneTextureLookupAt((a0), (uint)(a1), (a2))
 // UE GetSceneTextureViewSize(비-PP 갈래)다: (view 크기, 역수).
-#define MaterialPassSceneTextureViewSize(c, a0) float4(renderSize, invRenderSize)
+#define MaterialPassSceneTextureViewSize(c, a0) float4(MaterialPassRenderSize, MaterialPassInvRenderSize)
 // UE ClampSceneTextureUV(ViewportUVToBufferUV(uv), 0)다(28.7.2절 — DBuffer 노드의 좌표 입력).
 #define MaterialPassDBufferUvFromViewportUv(c, a0) \
     MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))

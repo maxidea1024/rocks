@@ -1,5 +1,6 @@
 #include "GraphEvents.h"
 #include "GraphSaveInternal.h"
+#include "WireWalk.h"
 
 #include <Base/Endian.h>
 #include <Object/GeneratedFieldCodec.h>
@@ -13,6 +14,7 @@ namespace rocks {
 namespace {
 
 using namespace graph_detail;
+using namespace wire_walk;
 
 constexpr uint32 Wire(WireType type) noexcept {
     return static_cast<uint32>(type);
@@ -168,140 +170,6 @@ public:
 private:
     const TypeLease& lease_;
 };
-
-// 스키마 없이 Record를 따라가는 읽기의 한도다: 입력 크기 안이면 무엇이든 읽는다(입력은 이미 검증된
-// 그래프·수집 결과 — 손상은 CorruptData로 끝난다).
-ArchiveLimits WalkLimits(usize bytes) noexcept {
-    ArchiveLimits limits;
-    limits.maxTotalBytes = bytes;
-    limits.maxValueBytes = bytes;
-    limits.maxOperations = NumericLimits<uint64>::Max();
-    limits.maxWork = NumericLimits<uint64>::Max();
-    return limits;
-}
-
-// 스키마 없는 Record 읽기의 필드 수 한도다(Record 하나 — 그래프 누계 기본값과 같다).
-constexpr uint32 WalkMaxFields = 1024 * 1024;
-
-Result<RecordReader> OpenWalk(Allocator& allocator, Span<const uint8> record) noexcept {
-    auto header = ReadRecordHeader(record);
-    if (!header) {
-        return Result<RecordReader>::Failure(header.Error());
-    }
-
-    return RecordReader::Open(allocator, record, header.Value().schema,
-                              header.Value().schemaVersion, header.Value().schemaVersion,
-                              {WalkLimits(record.Size()), WalkMaxFields});
-}
-
-// PropertyBag 값 내용(리플렉션 B9n — 버전 + 서술 + 배치 Record, 길이 prefix 없음)의 Record 범위다
-// (빈 묶음은 빈 범위). 형식이 맞지 않거나 버전이 다르면 CorruptData, 서술 수 상한을 넘으면
-// CapacityExceeded다. schema 없는 걷기가 InstancedStruct 내용처럼 그 Record로 내려간다.
-Result<Span<const uint8>> PropertyBagRecordOf(Span<const uint8> content) noexcept {
-    using Out = Result<Span<const uint8>>;
-    auto created = ArchiveReader::Create(content, WalkLimits(content.Size()));
-    if (!created) {
-        return Out::Failure(created.Error());
-    }
-
-    auto wire = ReadPropertyBagField(created.Value(), static_cast<uint32>(MaxPropertyBagProperties),
-                                     nullptr);
-    if (!wire) {
-        return Out::Failure(wire.Error() == ErrorCode::InvalidArgument ? ErrorCode::CorruptData
-                                                                       : wire.Error());
-    }
-
-    if (wire.Value().version != PropertyBagFormatVersion) {
-        return Out::Failure(ErrorCode::CorruptData);
-    }
-
-    return Out::Success(wire.Value().record);
-}
-
-// reader의 지금 위치부터 자리 값 하나를 읽고 그 byte 범위를 돌려준다(원본 안). Record·
-// InstancedStruct·PropertyBag은 원소·Map 값 자리 배치(u64 길이 + 내용)이고 범위는 내용이다.
-Result<Span<const uint8>> SliceSlotValue(ArchiveReader& reader, Span<const uint8> source,
-                                         uint32 wire) noexcept {
-    using Out = Result<Span<const uint8>>;
-    const usize start = reader.Position();
-    Result<void> read = Result<void>::Success();
-    switch (static_cast<WireType>(wire)) {
-    case WireType::Bool: {
-        auto value = reader.ReadBool();
-        read = value ? Result<void>::Success() : Result<void>::Failure(value.Error());
-        break;
-    }
-    case WireType::U32:
-    case WireType::F32: {
-        auto value = reader.ReadRaw(4);
-        read = value ? Result<void>::Success() : Result<void>::Failure(value.Error());
-        break;
-    }
-    case WireType::U64:
-    case WireType::I64:
-    case WireType::F64: {
-        auto value = reader.ReadRaw(8);
-        read = value ? Result<void>::Success() : Result<void>::Failure(value.Error());
-        break;
-    }
-    case WireType::Guid: {
-        auto value = reader.ReadRaw(16);
-        read = value ? Result<void>::Success() : Result<void>::Failure(value.Error());
-        break;
-    }
-    case WireType::String:
-    case WireType::Bytes: {
-        auto value = reader.ReadBytes();
-        read = value ? Result<void>::Success() : Result<void>::Failure(value.Error());
-        break;
-    }
-    case WireType::SoftObjectReference: {
-        auto asset = reader.ReadRaw(16);
-        if (!asset) {
-            return Out::Failure(asset.Error());
-        }
-
-        auto path = reader.ReadBytes();
-        read = path ? Result<void>::Success() : Result<void>::Failure(path.Error());
-        break;
-    }
-    case WireType::Text: {
-        auto value = ReadTextWire(reader);
-        read = value ? Result<void>::Success() : Result<void>::Failure(value.Error());
-        break;
-    }
-    case WireType::Record:
-    case WireType::InstancedStruct:
-    case WireType::PropertyBag: {
-        auto length = reader.ReadU64();
-        if (!length) {
-            return Out::Failure(length.Error());
-        }
-
-        if (length.Value() > reader.Remaining()) {
-            return Out::Failure(ErrorCode::CorruptData);
-        }
-
-        const usize content = reader.Position();
-        auto skipped = reader.ReadRaw(static_cast<usize>(length.Value()));
-        if (!skipped) {
-            return Out::Failure(skipped.Error());
-        }
-
-        return Out::Success(
-            Span<const uint8>(source.Data() + content, static_cast<usize>(length.Value())));
-    }
-    default:
-        return Out::Failure(ErrorCode::Unsupported);
-    }
-
-    if (!read) {
-        return Out::Failure(read.Error() == ErrorCode::InvalidArgument ? ErrorCode::CorruptData
-                                                                       : read.Error());
-    }
-
-    return Out::Success(Span<const uint8>(source.Data() + start, reader.Position() - start));
-}
 
 bool IsKeyWire(uint32 wire) noexcept {
     switch (static_cast<WireType>(wire)) {
@@ -667,13 +535,6 @@ struct WalkSchema {
         return lease != nullptr ? lease->FieldStruct(index) : view.FieldStruct(index);
     }
 };
-
-// 원본 안 읽기 실패의 오류다(받지 않는 자리 wire도 손상 — RewriteValue와 같다).
-ErrorCode WalkError(ErrorCode code) noexcept {
-    return code == ErrorCode::InvalidArgument || code == ErrorCode::Unsupported
-               ? ErrorCode::CorruptData
-               : code;
-}
 
 // 버퍼 안 U32 참조 자리 하나의 map 결과를 모은다(0은 null — map을 부르지 않는다).
 Result<void> RewriteReferenceSlot(ReferenceRewrite& state, Span<const uint8> slot) noexcept {
@@ -1086,8 +947,14 @@ Result<void> RewriteFieldReferences(ReferenceRewrite& state, const FieldSchema& 
         return Result<void>::Success();
     }
 
-    if (expected.Value() != wire) {
+    if (!detail::FieldAcceptsWire(field, wire, Wire(WireType::U32))) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 묶음의 잎은 숫자뿐이라 참조가 없다. 머리만 검사한다.
+    if (wire == Wire(WireType::PackedRecords)) {
+        auto packed = OpenPackedWalk(state.scratch, payload);
+        return packed ? Result<void>::Success() : Result<void>::Failure(packed.Error());
     }
 
     switch (field.value.kind) {
@@ -1226,8 +1093,10 @@ struct WireScan {
     WireGuidVisit guid = nullptr;
     // 있으면 Record마다 부른다(RewriteWireRecords — readBase·writeBase를 같이 쓴다).
     WireRecordVisit record = nullptr;
-    // 있으면 Record마다 부른다(ScanWireRecords — 읽기만 한다).
+    // 있으면 Record마다 부른다(ScanWireRecords — 읽기만 한다). recordWants가 있으면 그 답이 참인
+    // struct만 넘긴다.
     WireRecordScanVisit recordVisit = nullptr;
+    WireRecordWants recordWants = nullptr;
     const uint8* readBase = nullptr;
     uint8* writeBase = nullptr;
     usize rewritten = 0;
@@ -1424,6 +1293,56 @@ Result<void> ScanWireSlots(WireScan& state, ArchiveReader& reader, Span<const ui
     return Result<void>::Success();
 }
 
+bool WantsRecord(const WireScan& state, Guid type) noexcept {
+    return state.recordWants == nullptr || state.recordWants(state.user, type);
+}
+
+// 묶음 배열 하나다. 잎이 숫자뿐이라 참조 번호·Guid·Soft·Text 걷기는 찾을 것이 없어 머리만
+// 검사한다. Record를 읽는 걷기는 원하는 struct가 구성에 있을 때만 원소를 하나씩 펼친다. 펼친 사본을
+// 고쳐도 원본이 바뀌지 않으므로 Record를 고치는 걷기에는 볼 수 없는 자리다.
+Result<void> ScanWirePackedRecords(WireScan& state, Span<const uint8> payload,
+                                   uint32 depth) noexcept {
+    auto opened = OpenPackedWalk(state.scratch, payload);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    if (state.record != nullptr) {
+        ++state.opaque;
+        return Result<void>::Success();
+    }
+
+    if (state.recordVisit == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const PackedRecordsReader& packed = opened.Value();
+    bool wanted = WantsRecord(state, packed.Layout().Structure());
+    for (const PackedRecordNode& node : packed.Layout().Nodes()) {
+        wanted = wanted ||
+                 (node.wireType == Wire(WireType::Record) && WantsRecord(state, node.structure));
+    }
+
+    if (!wanted) {
+        return Result<void>::Success();
+    }
+
+    const ArchiveLimits limits = WalkLimits(NumericLimits<usize>::Max());
+    ArchiveWriter item(state.scratch, limits);
+    for (uint32 index = 0; index < packed.ItemCount(); ++index) {
+        item.Clear();
+        if (auto written = packed.WriteItemRecord(index, item, {limits, WalkMaxFields}); !written) {
+            return written;
+        }
+
+        if (auto scanned = ScanWireRecord(state, item.View(), depth); !scanned) {
+            return scanned;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 필드 값 배치의 값 하나다.
 Result<void> ScanWireValue(WireScan& state, uint32 wire, Span<const uint8> payload,
                            uint32 depth) noexcept {
@@ -1452,6 +1371,8 @@ Result<void> ScanWireValue(WireScan& state, uint32 wire, Span<const uint8> paylo
         break;
     case WireType::Record:
         return ScanWireRecord(state, payload, depth);
+    case WireType::PackedRecords:
+        return ScanWirePackedRecords(state, payload, depth);
     case WireType::InstancedStruct:
         return payload.IsEmpty() ? Result<void>::Success() : ScanWireRecord(state, payload, depth);
     case WireType::PropertyBag: {
@@ -1470,7 +1391,7 @@ Result<void> ScanWireValue(WireScan& state, uint32 wire, Span<const uint8> paylo
         break;
     case WireType::Bytes:
         // 수동 codec 값일 수 있어 안을 볼 수 없다. struct Record는 들지 않는다.
-        state.opaque += state.recordVisit == nullptr ? 1 : 0;
+        state.opaque += state.record == nullptr && state.recordVisit == nullptr ? 1 : 0;
         return Result<void>::Success();
     default:
         // 모르는 tag는 안을 볼 수 없다.
@@ -1574,9 +1495,12 @@ Result<void> ScanWireRecord(WireScan& state, Span<const uint8> record, uint32 de
             return Result<void>::Failure(header.Error());
         }
 
-        ++state.visited;
-        if (auto visited = state.recordVisit(state.user, header.Value().schema, record); !visited) {
-            return visited;
+        if (WantsRecord(state, header.Value().schema)) {
+            ++state.visited;
+            if (auto visited = state.recordVisit(state.user, header.Value().schema, record);
+                !visited) {
+                return visited;
+            }
         }
     }
 
@@ -2163,13 +2087,14 @@ Result<WireRecordRewrite> RewriteWireRecords(Allocator& scratch, uint32 wireType
 
 Result<WireRecordScan> ScanWireRecords(Allocator& scratch, uint32 wireType,
                                        Span<const uint8> payload, WireRecordScanVisit visit,
-                                       void* user) noexcept {
+                                       void* user, WireRecordWants wants) noexcept {
     if (visit == nullptr) {
         return Result<WireRecordScan>::Failure(ErrorCode::InvalidArgument);
     }
 
     WireScan state{scratch};
     state.recordVisit = visit;
+    state.recordWants = wants;
     state.user = user;
     if (auto scanned = ScanWireValue(state, wireType, payload, 0); !scanned) {
         return Result<WireRecordScan>::Failure(scanned.Error());

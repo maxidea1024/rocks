@@ -47,7 +47,8 @@ struct MeshSimplifyInput {
     // 정점마다의 표시다. 비어 있으면 모두 0이다. 위치가 같은 정점은 하나만 잠가도 함께 잠긴다.
     Span<const uint8> vertexFlags;
     // 삼각형 목록이다. 앞에서부터 줄인 결과를 쓴다. 정점은 지우지 않으므로 쓰이지 않는 정점이
-    // 남는다(BuildVertexFetchOrder로 당긴다).
+    // 남는다(BuildVertexFetchOrder로 당긴다). 떨어진 조각의 차례는 그대로다. 크기가 비슷한 조각은
+    // 목록의 앞뒤를 가리지 않고 고르게 없앤다.
     Span<uint32> indices;
     // 이 수까지 줄인다. 위상이나 maxError 때문에 더 많이 남을 수 있다.
     uint32 targetTriangles = 0;
@@ -60,6 +61,14 @@ struct MeshSimplifyInput {
     // 먼저 없어진다. 거짓이면 모서리를 접어서만 줄이므로 정점이 잠겼거나 경계로만 된 조각은 남는다.
     // IgnoreTopology는 이 값을 보지 않는다.
     bool removeSmallParts = false;
+    // removeSmallParts가 가장 큰 조각까지 없애지 않게 한다. 접어서 더 줄지 않는 메시는 조각을
+    // 없애도 목표에 이르지 못해 모두 없어질 수 있다(열린 경계를 잠근 카드 따위). 참이면
+    // 그때 처음 메시에서 접기만 다시 하고, 가장 큰 조각을 남기는 만큼만 조각을 없앤다. 목표보다
+    // 많이 남을 수 있다. 다른 경우의 결과는 거짓일 때와 bit까지 같다. targetTriangles가 0이면 보지
+    // 않는다.
+    //
+    // 예: 메시의 거친 LOD처럼 비어 있으면 안 되는 결과를 만들 때 켠다.
+    bool keepLargestPart = false;
 };
 
 struct MeshSimplifyResult {

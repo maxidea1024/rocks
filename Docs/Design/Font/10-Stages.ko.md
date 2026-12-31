@@ -23,7 +23,7 @@
 | FT4 | FontTools: 임포터·재임포트·같은 이름 Font·쿠킹 처리기·서버 쿠킹 | FT3, FP6(서버 쿠킹) | FV11–FV13 | FT3 뒤 |
 | FT5 | 미리 구운 글꼴 임포터(페이지 패키지 포함 — FT5a–FT5d, [16장](16-Ft5Design.ko.md)) | FT4 | FV14 | FT4 뒤 |
 | FT6 | GPU atlas·SDF 셰이더 연결 | FT2, FP4 | FV15 | UiToolkit UT2 |
-| FT7 | 사용처: 기본 글꼴 콘텐츠·엔진 글꼴 설정·게임 글꼴 서비스·제품 고지(세부 단계 FT7a–FT7d는 [15장](15-Ft7Design.ko.md)), 내장 UI 글꼴(내장 자원 묶음 뒤), Canvas(FP5), `TextRenderComponent`(CM5), 머티리얼 노드(머티리얼 단계), 편집기(UT4) | 각 항목 | FV16 | 각 소비자 단계 |
+| FT7 | 사용처: 기본 글꼴 콘텐츠·엔진 글꼴 설정·게임 글꼴 서비스·제품 고지(세부 단계 FT7a–FT7d는 [15장](15-Ft7Design.ko.md)), 내장 UI 글꼴(내장 자원 묶음 뒤), Canvas(FP5), `TextRenderComponent`(CM5), 머티리얼 노드(머티리얼 단계), 편집기(UT4 — 세부 단계 UT4f1–UT4f7은 [17장](17-FontEditor.ko.md) 17.13절) | 각 항목 | FV16 | 각 소비자 단계 |
 | FT8 | (Rocks 추가) WOFF·WOFF2 임포트 | FT4 | FV17 | 요구 시 |
 
 ### 10.3 시험(사용 예·양성·음성·경계를 규칙마다)

@@ -2458,8 +2458,22 @@ TEST(WorldIntegration_RenderSceneLightFunction) {
     CHECK(frame.packets[0].changes.pendingLoads == 0);
     rig.connection->Commit(true);
 
-    // 실패한 머티리얼: Warning 한 번 뒤 광원 함수 없이 보낸다. 옛 머티리얼은 받아들여진 뒤 놓인다.
+    // 바꾼 머티리얼이 올라오는 동안에는 보내지 않고 렌더러가 쥔 앞 것을 놓지 않는다.
+    broken.state = MaterialRenderState::Loading;
     REQUIRE(setFunction(rect, BrokenLightFunctionAsset));
+    for (int32 waiting = 0; waiting < 3; ++waiting) {
+        REQUIRE(rig.Frame(frame));
+        CHECK(frame.packets[0].changes.lightUpdates.IsEmpty() &&
+              frame.packets[0].changes.materialRemoves.IsEmpty());
+        CHECK(frame.packets[0].changes.pendingLoads == 1);
+        rig.connection->Commit(true);
+        REQUIRE(rig.Settle());
+    }
+
+    CHECK(rig.resources.Find(LightFunctionAsset)->releases == 0);
+
+    // 실패한 머티리얼: Warning 한 번 뒤 광원 함수 없이 보낸다. 옛 머티리얼은 받아들여진 뒤 놓인다.
+    broken.state = MaterialRenderState::Failed;
     REQUIRE(rig.Frame(frame));
     (void)logs.Pump();
     REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);

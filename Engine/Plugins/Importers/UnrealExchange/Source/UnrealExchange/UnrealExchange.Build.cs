@@ -2,7 +2,7 @@ using Rocks.Build.Rules;
 
 // Unreal exchange importer (Docs/Design/UnrealExchange section 10.1): reads exchange bundles written by the RocksExport Unreal Engine
 // plugin and imports them as Rocks assets. The plugin descriptor (UnrealExchange.rocksplugin) gives the module type (Developer: never in
-// Release game targets) and folder. It is disabled by default; the command-line tool (Commandlet) and EngineTests enable it.
+// Release game targets) and folder. It is disabled by default; the module adds its importers to the AssetDatabase registry, so a project uses them by enabling the plugin.
 // Stage UX1a adds the bundle reader, path mapping and import order (section 10.4); stage UX1c adds the import plan, the existing asset
 // lookup, the kind importer table and the asset-import-unreal command (section 10.5). Stage UX2b adds the common kind import frame
 // (section 10.6: the reflected import options struct, asset document re-reading, settings translation) and the texture import (section
@@ -29,6 +29,7 @@ public sealed class UnrealExchange : PluginModuleRules
         ["Core", "ObjectRuntime", "ReflectionText", "AssetRuntime", "MeshSource", "AssetDatabase", "AssetCommandlets", "Texture", "Mesh",
          "MeshTools", "Animation", "AnimationTools", "Curves", "IkRig", "PoseRetarget", "ControlRig", "MaterialSchema", "Material", "NodeGraph", "MaterialCompiler"];
 
+    // ModuleLoader: the module start context that finds the importer registry.
     // ImageCodec: the source size limits shared with file imports (ImageDecodeLimits defaults — section 4.6 item 2).
     // ObjectSerialization: material graph node property records (section 8.7 item 14).
     // MaterialCook: the material importer's node registry and reference sync, the same as the material file importer (section 8.7 item 14);
@@ -37,5 +38,5 @@ public sealed class UnrealExchange : PluginModuleRules
     // material importer's output type (section 19.2, stage UX9b). CurveAssets: the float curve importer's output type (section 21.3). Physics, PhysicsAssets: the physics asset importer (section 22.2, stage UX12b).
     // Terrain: the output type of the grass type importer (section 23.2, stage UX13b).
     // ControlRigTools: the graph domain, node catalog and compiler the Control Rig graph conversion uses (sections 28.6-28.9).
-    protected override string[] PrivateDependencies => ["ContentHashing", "ImageCodec", "ObjectSerialization", "MaterialCook", "AssetCooker", "CurveAssets", "CurveAtlas", "Physics", "PhysicsAssets", "Terrain", "ControlRigTools"];
+    protected override string[] PrivateDependencies => ["ModuleLoader", "ContentHashing", "ImageCodec", "ObjectSerialization", "MaterialCook", "AssetCooker", "CurveAssets", "CurveAtlas", "Physics", "PhysicsAssets", "Terrain", "ControlRigTools"];
 }

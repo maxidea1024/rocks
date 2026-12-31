@@ -6,6 +6,7 @@
 #include <Base/InitializerList.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/ActorDuplicate.h>
+#include <EditorBackend/WorldEditing/ComponentDuplicate.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Brushes/TerrainBrush.generated.h>
 #include <Terrain/Patches/TerrainPatchComponent.generated.h>
@@ -715,6 +716,79 @@ TEST(TerrainDuplicate_Patches) {
     CHECK(scene.LayerOf<TerrainPatchComponent>(lone) == scene.placer.layer);
     CHECK(world.With<TerrainPatchComponent>(
         lone, [](TerrainPatchComponent& value) noexcept { CHECK(value.Priority() > 1005.0); }));
+    CHECK(scene.editor.EditorErrors() == 0);
+}
+
+// 원 패치 컴포넌트만 같은 Actor 안에 복제하면 같은 지형의 같은 layer에 붙는 다른 패치다. 우선순위는
+// 다시 정하고, 원래 패치를 꺼도 사본 혼자 같은 땅을 만든다. undo와 redo가 사본을 없애고 되살린다.
+TEST(TerrainDuplicate_PatchComponentAlone) {
+    DuplicateScene scene(true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    editor::TransactionHistory& history = scene.editor.History();
+    ObjectHandle patch;
+    {
+        auto unrecorded = history.BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(scene.placer.Prepare());
+        patch = scene.placer.Add({.height = PatchHigh, .radius = 12.0, .priority = 1005.0});
+        REQUIRE(!patch.IsNull());
+        REQUIRE(world.With<TerrainPatchComponent>(
+            patch, [](TerrainPatchComponent& value) noexcept { return value.MarkPlaced(); }));
+        scene.placer.Process(TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
+    }
+
+    Array<uint16> shaped(TerrainAllocator());
+    scene.Heights(OpsTerrainGuid(), shaped);
+    ObjectHandle copies[1];
+    {
+        const ObjectHandle sources[] = {patch};
+        TransactionScope scope(history, "Duplicate Component");
+        REQUIRE(editor::DuplicateComponentsRecorded(history, world, sources, copies));
+    }
+
+    const ObjectHandle copy = copies[0];
+    REQUIRE(!copy.IsNull());
+    CHECK(copy != patch && world.GetOwningActor(copy) == world.GetOwningActor(patch));
+    CHECK(scene.TerrainOf<TerrainPatchComponent>(copy) == scene.Owner());
+    CHECK(scene.LayerOf<TerrainPatchComponent>(copy) == scene.placer.layer);
+    const auto keyOf = [&](ObjectHandle object) noexcept {
+        auto key = world.With<TerrainPatchComponent>(
+            object, [](TerrainPatchComponent& value) noexcept { return value.PatchKey(); });
+        CHECK(key);
+        return key ? key.Value() : Guid{};
+    };
+    CHECK(keyOf(copy) != Guid{} && keyOf(copy) != keyOf(patch));
+    CHECK(world.With<TerrainPatchComponent>(
+        copy, [](TerrainPatchComponent& value) noexcept { CHECK(value.Priority() > 1005.0); }));
+    CHECK(scene.merge.PatchBindings().ProblemCount() == 0);
+
+    // 원래 패치를 끈 땅은 사본 혼자 만든 것이다.
+    const auto enable = [&](bool isEnabled) noexcept {
+        auto unrecorded = history.BeginUnrecorded();
+        REQUIRE(unrecorded);
+        CHECK(world.With<TerrainPatchComponent>(patch, [&](TerrainPatchComponent& value) noexcept {
+            return value.SetPatchEnabled(isEnabled);
+        }));
+        CHECK(scene.merge.ProcessPending());
+    };
+    Array<uint16> heights(TerrainAllocator());
+    enable(false);
+    scene.Heights(OpsTerrainGuid(), heights);
+    CHECK(DuplicateNearHeights(heights, shaped));
+    enable(true);
+    Array<uint16> both(TerrainAllocator());
+    scene.Heights(OpsTerrainGuid(), both);
+
+    REQUIRE(history.Undo());
+    scene.merge.Tick();
+    CHECK(!world.With<TerrainPatchComponent>(copy, [](TerrainPatchComponent&) noexcept {}));
+    scene.Heights(OpsTerrainGuid(), heights);
+    CHECK(OpsSameHeights(heights, shaped));
+    REQUIRE(history.Redo());
+    scene.merge.Tick();
+    scene.Heights(OpsTerrainGuid(), heights);
+    CHECK(OpsSameHeights(heights, both));
     CHECK(scene.editor.EditorErrors() == 0);
 }
 

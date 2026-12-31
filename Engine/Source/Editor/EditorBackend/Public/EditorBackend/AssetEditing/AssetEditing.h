@@ -181,6 +181,7 @@ private:
     // 뒤 기록부를 Reset하고(늘 — 다른 패키지 기록이 닫힌 객체를 고정할 수 있다) 문서를 닫는다.
     Result<void> CheckClose(Span<const AssetId> ids) noexcept override;
     void OnClosed(Span<const AssetId> ids) noexcept override;
+    void OnContentReplaced(AssetId id) noexcept override;
 
     // EditorPackageUndoRetention(AssetSystem 23.4절): 기록부가 그 패키지를 건드린 기록의 범위다.
     BulkRetention RetentionOf(AssetId package) const noexcept override;

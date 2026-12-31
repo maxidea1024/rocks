@@ -84,6 +84,14 @@ struct DrawBatch {
     // skin 자료 때문에 정적 셰이더와 자리가 다르다). 없으면 pass 값이다.
     const SharedConstantSlotMap* slotMap = nullptr;
     const ShaderResourceMap* resourceMap = nullptr;
+    // 머티리얼 없는 그리기가 가상 그림자의 풀을 읽고 쓰는 지도다. 없으면 null이다.
+    const ShaderResourceMap* passMap = nullptr;
+    // 간접 인자 앞에 놓인 머리의 byte 수다. firstArg는 그 뒤의 인자부터 센다.
+    uint64 indirectOffset = 0;
+    // 가상 그림자 그리기의 자리(VirtualShadowMeshWindowSizes)다. 다른 pass는 0이다.
+    uint32 virtualShadowSlot = 0;
+    // 이 그리기를 만든 묶음의 번호다. 그리지 못한 묶음은 그리기가 없으므로 번호가 건너뛴다.
+    uint32 source = 0;
     // 지형 그리기의 heightmap 묶기 자리와 그 그래프 텍스처다(45.2.10절 TNR1b3b2 — 지형이 아니면
     // null). 실행이 머티리얼 다음에 단계마다 묶고 그린 뒤 푼다(BindTerrainHeightmap).
     const TerrainBindingSlots* terrainSlots = nullptr;
