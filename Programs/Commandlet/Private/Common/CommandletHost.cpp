@@ -29,6 +29,7 @@
 #include <LocalizationTools/TextImportCommandlet.h>
 #include <LocalizationTools/TextStatusCommandlet.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
+#include <MeshCommandlets/MeshLodImportCommandlet.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <NetCommandlets/NetQueryCommandlet.h>
 #include <NetCommandlets/NetReportCommandlet.h>
@@ -61,6 +62,8 @@ namespace {
 
 // Unreal 교환 플러그인 모듈 이름이다(호스트가 시작해 옵션 타입을 등록한다).
 constexpr StringView UnrealExchangeModuleName = "UnrealExchange";
+// 메시 파일 읽기를 올리는 플러그인 모듈이다(asset-import-lod).
+constexpr StringView MeshReaderModules[] = {"GltfImporter", "UsdImporter"};
 
 // 명령 호스트의 임포터 칸은 하나라서(AssetCommandContext::importers) 임포터를 한 묶음으로 등록한다:
 // 제품 임포터 묶음(ProductAssetImporters — 에디터 셸과 같은 묶음, Docs/Design/RocksStrata 23장
@@ -563,6 +566,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
 
     registered = registry.Register({"asset-import", "Import a source file into a new asset.",
                                     &RunAssetImportCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    MeshLodCommandContext lodContext{&assetContext, MeshReaderModules};
+    registered = registry.Register({MeshLodImportName, "Read a mesh file into a static mesh LOD.",
+                                    &RunMeshLodImportCommand, &lodContext});
     if (!registered) {
         return 1;
     }

@@ -364,3 +364,21 @@ MXD17·MXD18의 구현 규칙이다. 나누어 만든다: a) 메시 파일 읽�
    - AssetDatabase: `.gltf`와 외부 버퍼, 없는 버퍼, 등록 없는 확장자, 루트 밖 파일.
    - EditorMesh: 원본 bulk 두기와 떼기, 할당 실패마다 메시와 실행 취소 기록이 그대로(되돌리기는 창이 연 Transaction의 취소가 맡는다), 콤보 글(정적·스킨)과 첫 항목, 기록이 있을 때 묻지 않음, 파일이 없을 때 물음, 취소, 묻는 동안 LOD가 지워짐, 실행 취소와 다시 하기, 파일 이름 칸, 스킨 단추의 켜짐과 도움말, "+ LODs"의 건너뛰기·일부 실패·취소.
    - self-test: LOD Import 콤보를 펼친 캡처(`StaticMeshLodImportMenu.ppm`)와, 만든 glTF로 LOD를 하나 넣은 뒤의 LOD 1 범주 캡처(`StaticMeshLodImported.ppm`), 그 범주의 섹션 묶음을 펼친 캡처(`StaticMeshLodSections.ppm` — 머티리얼 칸, Material Slot, 섹션 체크 상자가 겹치지 않는지 본다).
+
+### 10.15 명령 `asset-import-lod`
+
+에디터를 열지 않고 LOD를 파일에서 넣는다. 10.14절의 정적 메시 규칙과 함수를 그대로 쓴다. 생성 스크립트로 만드는 콘텐츠(식생·돌처럼 LOD마다 파일이 따로 있는 메시)가 LOD를 한 에셋에 담을 수 있게 하려는 것이다.
+
+```
+asset-import-lod <path|AssetId> <lod> <source> [--project=<dir>] [--wait=<초>]
+```
+
+1. **인자.** `<lod>`는 1부터 7까지의 십진수다(`StaticMeshMaxLods` − 1). LOD 0은 `asset-reimport`가 맡는다. 지금 LOD 수와 같으면 끝에 더하고, 작으면 그 LOD를 바꾼다. 크면 InvalidArgument이고 메시의 LOD 수를 적는다. `<source>`는 메시 파일 하나다. 상대 경로는 작업 디렉터리 기준이다(`asset-import`와 같다). 글롭이나 여러 LOD를 한 번에 받는 형식은 두지 않는다.
+2. **결과.** 메시 패키지를 저장하고 표준 출력에 `asset-import-lod: <path> <AssetId>` 한 줄을 쓴다. 경고는 표준 오류이고 종료 코드는 0이다: 지원하지 않는 정점 속성을 뺐음, 파일이 원본 루트 밖이라 절대 경로로 기록했음, 옛 원본을 읽지 못해 섹션 값을 잇지 못했음, 메시에 LOD 그룹이 있는데 있던 LOD를 바꿨음(그룹이 그 LOD를 다시 만들 수 있다. 편집기는 그룹을 뗄지 묻지만 명령은 묻지 않는다).
+3. **다시 넣기.** 같은 인자로 다시 부르면 그 LOD를 파일로 바꾼다. 빌드 설정·화면 크기·이름이 같은 섹션의 값은 지켜진다(10.14절 2). 기본 메시의 `asset-reimport`는 따로 넣은 LOD를 그대로 둔다(10.3절). 그래서 생성 스크립트는 기본 메시와 LOD를 매번 차례로 다시 넣어도 된다.
+4. **설정.** 화면 크기·빌드 설정·섹션 값은 받지 않는다. `asset-set`이 이미 한다(`autoComputeLodScreenSize`, `sourceLods[1].screenSize`, `sectionInfo[…]`).
+5. **실패**(종료 1, 메시와 파일은 그대로): 에셋 없음, 정적 메시가 아님, LOD 번호, 읽을 수 없는 확장자(UnsupportedSourceFormat), 파일 없음(MissingSource), 파일 손상(InvalidSource), 삼각형 없음, 읽기 전용이거나 밖에서 바뀐 패키지, 쓰기 잠금. 사용법 오류는 2다. 쓰는 중에 실패하면 저장하지 않으므로 디스크의 메시는 처음 그대로다.
+6. **스킨 메시는 받지 않는다**(Unsupported). 스킨 LOD는 본 검사, 천 다시 붙이기, 가중치 프로필과 모프 옮기기의 결과를 사람이 보고 정해야 하고, 그 흐름의 일부(모프 옮기기)가 편집기 모듈에 있다. 필요해지면 그 부분을 MeshTools로 옮긴 뒤 같은 명령이 받게 한다.
+7. **모듈.** `Engine/Source/Developer/MeshCommandlets`(Developer). MeshTools는 명령을 모르고 AssetCommandlets는 메시를 모르게 두려고 나눴다(`PoseRetargetCommandlets`와 같은 자리). 메시 파일 읽기는 `MeshFileReaderRegistry`에서 찾는다. 에셋 세션은 임포터 플러그인 모듈을 시작하지 않으므로, 호스트가 문맥(`MeshLodCommandContext::readerModules`)에 읽기를 올리는 모듈 이름을 주고 명령이 시작한다.
+8. **편집.** `EditObjects` 한 번(출처 Tool)으로 `sourceLods`·`materialSlots`·`sectionInfo`를 쓰고 세 경로를 override로 기록한다(편집기와 같다). 파일에 법선·접선이 없을 때 새 LOD가 다시 계산하는 규칙은 편집기와 함께 쓰도록 MeshTools의 `DescribeImportedNormals`로 옮긴다.
+9. **시험**(EngineTests `MeshLodCommand_*`): 사용법과 도움말, LOD 더하기와 다시 부르기(화면 크기·섹션 값이 남음), 새 슬롯, 법선 없는 파일, 기록된 파일 자리, 저장 뒤 다시 열기, 5항의 실패마다 파일이 그대로임, 잠금, 기본 메시 재임포트 뒤에도 LOD가 남음.

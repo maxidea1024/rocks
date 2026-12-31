@@ -8,6 +8,7 @@ asset-import <path> (--cube=<cube 지정>|--array=<파일 목록>|--cube-array=<
 asset-import <path> --source.<역할>=<파일>… [--importer=<이름>] [설정…]
 asset-import … [--asset-id=<AssetId>] [--output-asset-id.<key>=<AssetId>…]   (7.1절 22 A2g — id 지정)
 asset-reimport <path> [--source=<파일> | --source.<역할>=<파일>…] [설정…]
+asset-import-lod <path|AssetId> <lod> <source>   (정적 메시의 LOD 하나를 파일에서 넣거나 바꾼다 — MeshEditor 10.15절, MeshCommandlets 모듈)
 asset-new <Type> <path> [<속성>=<값>…] [--asset-id=<AssetId>]   (--asset-id는 7.1절 27 A2l — id 지정)
 asset-set <path> <속성>=<값> [<속성>=<값>…]
 asset-list [--type=<Type>] [--under=<path>] [--mount=Game|Engine]   (기본: 모든 마운트 — 4.7절 4)
@@ -47,7 +48,7 @@ nugget-gc --max-bytes=<n> --unused-days=<n> [--shared-shaders]   (Rockpile backe
 - 위치 인자 원본은 하나뿐이다. `--cube-layout`·`--volume-tile`은 위치 인자 원본과 함께, `--cube`·`--array`·`--cube-array`·`--volume`은 위치 인자 원본 없이 쓴다.
 - `asset-reimport`의 원본 재지정: 원본이 하나면 `--source=<파일>`, 여럿이면 역할마다 `--source.<역할>=<파일>`(역할은 5.4절: `px`…`nz`, slice `slice:0`…, CubeArray `cube:<i>.<면>`). 기록에 없는 역할은 `InvalidImportOption`.
 - 종료 코드: 0 성공(경고만 있어도 0), 1 실행 실패(진단은 표준 오류에 `<진단 코드>: <path>: <설명>` 한 줄씩 — 임포터가 거부한 옵션 값은 `InvalidImportOption`), 2 사용법 오류(모르는 명령·옵션, 같은 옵션 두 번, 값이 필요한 옵션에 값 없음, 위치 인자 수·조합 오류).
-- 쓰기 잠금(8절)을 잡는 명령: `asset-import`·`asset-reimport`·`asset-new`·`asset-set`·`asset-move`·`asset-duplicate`·`asset-delete`·`asset-fix-duplicate-id`·`asset-alias-remove`·`asset-alias-prune`·`asset-orphans-delete`·`asset-index-rebuild`(캐시 기록)·`asset-cook`(쿠킹 동안 에디터 패키지가 바뀌지 않게, 쿠킹 출력 보호)·`engine-font-content`·`ui-conversation-content`·`ui-gallery-content`·`ui-inventory-content`·`ui-sample-content`(견본과 엔진 글꼴 쓰기 — UiToolkit 51.5절, Font 14.7절·15.3절). 나머지는 잠금 없이 읽는다(캐시는 읽기만).
+- 쓰기 잠금(8절)을 잡는 명령: `asset-import`·`asset-import-lod`·`asset-reimport`·`asset-new`·`asset-set`·`asset-move`·`asset-duplicate`·`asset-delete`·`asset-fix-duplicate-id`·`asset-alias-remove`·`asset-alias-prune`·`asset-orphans-delete`·`asset-index-rebuild`(캐시 기록)·`asset-cook`(쿠킹 동안 에디터 패키지가 바뀌지 않게, 쿠킹 출력 보호)·`engine-font-content`·`ui-conversation-content`·`ui-gallery-content`·`ui-inventory-content`·`ui-sample-content`(견본과 엔진 글꼴 쓰기 — UiToolkit 51.5절, Font 14.7절·15.3절). 나머지는 잠금 없이 읽는다(캐시는 읽기만).
 
 제품 명령 실행 파일의 에셋 타입 모듈은 Animation·Mesh·Texture이고, `asset-cook`의 처리기는 텍스처(12.14절)·정적 메시·스킨 메시·애니메이션 클립([메시·애니메이션 에셋](../MeshAnimationAssets/13-Stages.ko.md) 13.1절 1)이며 그 밖의 타입은 기본 처리기다. 타입 hook은 텍스처(설정 정규화·원본 재구성)와 애니메이션(스켈레톤 Build 의존)이다.
 
