@@ -89,6 +89,7 @@ TEST(NetLoad_BurstSpawnsJoinsAndDestroys) {
     CHECK(totals.objectsAtEnd < totals.objectsAtStart + desc.burstActors);
     CHECK(totals.connectionTicks < uint64{desc.connections} * desc.ticks);
     CHECK(totals.connectionTicks > uint64{desc.connections} * desc.ticks / 2);
+    CHECK(totals.deferredJudgements == 0);
 }
 
 TEST(NetLoad_CrowdGathersEveryone) {

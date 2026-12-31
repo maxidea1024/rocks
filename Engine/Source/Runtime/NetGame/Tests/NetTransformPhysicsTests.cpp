@@ -1,6 +1,7 @@
 #include "NetPrefabTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <NetGame/NetComponentState.generated.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -484,6 +485,60 @@ TEST(NetTransform_WeldsAloneAreTold) {
     }
 
     CHECK((isWhole && split != 0));
+}
+
+// 복제하는 component가 움직이며 부모의 body에 합쳐지거나 풀려도 그 패스에 나간다.
+TEST(NetTransform_WeldedPartsAreTold) {
+    PhysicsLink link;
+    World& server = link.Server();
+    const ObjectHandle crate = link.AddCrate(Vec3d(0.0, 0.0, Height), false);
+    const ObjectHandle root = RootOf(server, crate);
+    auto added = server.AddComponent<BoxComponent>(crate);
+    REQUIRE(added);
+    const ObjectHandle part = added.Value();
+    // 기본 상자는 겹침만 알리고, 그런 것은 합치지 않는다.
+    CHECK(server.With<BoxComponent>(part, [](BoxComponent& box) noexcept {
+        return box.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics);
+    }));
+    AttachComponent(server, part, root);
+    FlagComponent(server, part);
+    double x = Apart;
+    MoveComponent(server, part, Vec3d(x, 0.0, 0.0));
+    link.Settle();
+    const NetComponentWriter& parts = link.server.replication->Components();
+    const auto placement = [&]() noexcept {
+        auto read = server.With<NetComponentState>(
+            parts.StateOf(part),
+            [](NetComponentState& state) noexcept { return state.Placement(); });
+        CHECK(read);
+        return read ? read.Value() : NetPlacement{};
+    };
+    const auto move = [&]() noexcept {
+        x += 10.0;
+        MoveComponent(server, part, Vec3d(x, 0.0, 0.0));
+    };
+    REQUIRE((placement().mode == NetPlacementMode::Attached && !placement().welded));
+    for (const bool welds : {true, false}) {
+        move();
+        CHECK(server.With<BoxComponent>(part, [&](BoxComponent& box) noexcept {
+            if (welds) {
+                box.WeldTo(root, StringView(), true); // 상자는 물리로 움직이지 않는다
+            } else {
+                box.UnWeldFromParent();
+            }
+
+            CHECK(box.IsWelded() == welds);
+        }));
+        const uint64 before = parts.WrittenAtOnce();
+        link.Settle(1);
+        CHECK((placement().welded == welds && placement().location.x == x));
+        CHECK(parts.WrittenAtOnce() == before);
+        move();
+        link.Settle(1);
+        CHECK((placement().welded == welds && placement().location.x == x));
+        // 합쳐진 것을 옮기면 부모의 body에 다시 합치므로 붙은 곳부터 다시 정한다.
+        CHECK(parts.WrittenAtOnce() == before + (welds ? 0 : 1));
+    }
 }
 
 // 앞의 body에 합쳐져 있던 것은, 사이의 것이 풀리거나 떨어지면 사이의 것이 스스로 움직이지 않아도

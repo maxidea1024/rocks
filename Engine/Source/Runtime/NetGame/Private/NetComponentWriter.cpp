@@ -6,6 +6,7 @@
 #include "NetWorldErrors.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
 #include <NetReplication/NetTypeNames.h>
@@ -157,7 +158,7 @@ void NetComponentWriter::Drop(ObjectHandle actor, const NetComponentStates& stat
     }
 }
 
-void NetComponentWriter::Update() noexcept {
+void NetComponentWriter::Update(bool areAudiencesFollowed) noexcept {
     for (const ObjectHandle component : recheck_) {
         world_.MarkComponentMoved(component);
     }
@@ -167,23 +168,113 @@ void NetComponentWriter::Update() noexcept {
         return; // 적힌 것은 World에 남아 있다
     }
 
-    for (const MovedComponent& moved : moved_) {
-        const Target target{.actor = moved.actor,
-                            .object = replication_.Find(moved.actor),
-                            .component = moved.component,
-                            .state = StateOf(moved.component)};
-        if (target.object.IsNull() || target.state.IsNull()) {
-            continue;
-        }
-
-        if (!Write(target, moved.teleported, true)) {
-            world_.MarkComponentMoved(moved);
-        }
+    constexpr usize BatchSize = BorrowBatch<SceneComponent>::MaxCount;
+    bool isAtOnce = readsAtOnce_ && areAudiencesFollowed;
+    for (usize from = 0; from < moved_.Size(); from += BatchSize) {
+        isAtOnce = UpdateBatch(moved_.View().Mid(from, BatchSize), isAtOnce);
     }
 
     const usize used = moved_.Size();
     moved_.Clear();
     movedTrim_.EndPass(used, moved_);
+}
+
+NetComponentWriter::Marks NetComponentWriter::Now() const noexcept {
+    return Marks{.moves = world_.MoveMarks(), .audiences = replication_.AudienceMarks()};
+}
+
+bool NetComponentWriter::UpdateBatch(Span<const MovedComponent> moved, bool isAtOnce) noexcept {
+    constexpr uint32 BatchSize = BorrowBatch<SceneComponent>::MaxCount;
+    const auto count = static_cast<uint32>(moved.Size());
+    ObjectHandle components[BatchSize];
+    ObjectHandle states[BatchSize];
+    BorrowBatch<SceneComponent> scenes;
+    BorrowBatch<NetComponentState> written;
+    const ObjectAccessContext access = world_.Access();
+    // 빌린 주소는 이 문맥에서만 쓴다.
+    const ObjectAccessScope scope(access);
+    for (uint32 index = 0; index < count; ++index) {
+        components[index] = moved[index].component;
+        states[index] = StateOf(moved[index].component);
+    }
+
+    // 한 묶음이라도 빌리지 못했으면 하나씩 읽어 하나씩 실패한다.
+    ObjectRegistry& objects = world_.Objects();
+    bool isBorrowed =
+        isAtOnce &&
+        objects.ResolveMany(access, Span<const ObjectHandle>(components, count), scenes).IsOk() &&
+        objects.ResolveMany(access, Span<const ObjectHandle>(states, count), written).IsOk();
+    for (uint32 index = 0; index < count; ++index) {
+        const MovedComponent& entry = moved[index];
+        const NetObjectId object = replication_.Find(entry.actor);
+        if (object.IsNull()) {
+            continue;
+        }
+
+        if (isBorrowed && WriteAtOnce(entry, object, scenes.At(index), written.At(index))) {
+            ++writtenAtOnce_;
+            continue;
+        }
+
+        const Target target{.actor = entry.actor,
+                            .object = object,
+                            .component = entry.component,
+                            .state = StateOf(entry.component)};
+        if (target.state.IsNull()) {
+            continue;
+        }
+
+        // 부모의 GetSocketTransform은 게임이 재정의할 수 있고, 거기서 뒤의 것을 옮기거나 떼거나
+        // 없앨 수 있다. 되돌려 적는 것은 이쪽이 한 일이라 견준 뒤에 한다.
+        const Marks before = Now();
+        const auto done = Write(target, entry.teleported, true);
+        if (Now() != before) {
+            isBorrowed = false;
+            isAtOnce = false;
+        }
+
+        if (!done) {
+            world_.MarkComponentMoved(entry);
+        }
+    }
+
+    return isAtOnce;
+}
+
+bool NetComponentWriter::WriteAtOnce(const MovedComponent& moved, NetObjectId object,
+                                     const SceneComponent* scene,
+                                     NetComponentState* state) noexcept {
+    if (moved.isRelinked || moved.teleported || scene == nullptr || state == nullptr) {
+        return false;
+    }
+
+    // Own이면 바로 위의 것에 붙은 값이다(ReadPlace). 절대 플래그, 따르는지, 보임, 용접은 바뀔 때
+    // isRelinked로 적히므로 앞에 쓴 그대로다.
+    const NetPlacement current = state->Placement();
+    if (current.mode != NetPlacementMode::Attached ||
+        scene->TransformTracking() != ComponentTransformTracking::Own) {
+        return false;
+    }
+
+    NetPlacement next = current;
+    NetPlacementSource::SetTransform(next, scene->AttachedTransform());
+    if (NetPlacementSource::Repair(next, current)) {
+        return false; // 오류를 알리는 것은 Write다
+    }
+
+#if ROCKS_BUILD_DEBUG
+    // 다시 정하라고 적는 곳이 빠지면 여기서 드러난다.
+    ROCKS_ASSERT(source_.IsStillAttached(object, *scene, next));
+    const auto values = NetPlacementSource::ReadValues(world_, moved.component);
+    ROCKS_ASSERT(!values ||
+                 (values.Value().absolute == next.absolute &&
+                  values.Value().follows == next.Follows() &&
+                  values.Value().welded == next.welded && values.Value().shown == state->Shown()));
+#else
+    (void)object;
+#endif
+    state->SetPlacement(next);
+    return true;
 }
 
 void NetComponentWriter::WriteLast(ObjectHandle actor, NetObjectId object,

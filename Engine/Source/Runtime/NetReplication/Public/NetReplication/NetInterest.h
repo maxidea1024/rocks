@@ -115,6 +115,7 @@ struct NetInterestWhy {
 //   interest.SetPlace(car, position, false); // 움직인 것이다
 //   interest.VisitNewRoots([&](uint32 root) noexcept { /* 지금 자리로 SetPlace */ });
 //   interest.VisitStale([&](uint32 member, uint32 root) noexcept {
+//       interest.SetPlace(member, PositionOf(member), false);
 //       interest.SetOffset(member, DistanceBetween(member, root));
 //   });
 //   interest.SetViews(connection, views);
@@ -273,7 +274,8 @@ public:
     ROCKS_NETREPLICATION_API void SetOffset(uint32 index, double offset) noexcept;
 
     // 거리를 다시 정해야 하는 구성원을 준다. fn(구성원, 뿌리). 뿌리 자신은 주지 않는다. fn은
-    // SetOffset과 NoteScale(그 뿌리)만 부른다. Judge가 반경을 다시 구하면 비워진다.
+    // SetOffset과 NoteScale(그 뿌리), 구성원의 SetPlace만 부른다. Judge가 반경을 다시 구하면
+    // 비워진다.
     template <typename Fn>
     void VisitStale(Fn&& fn) const noexcept {
         for (const uint32 root : stale_) {

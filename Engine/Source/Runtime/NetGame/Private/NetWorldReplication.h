@@ -156,6 +156,17 @@ public:
         return followsSkipped_;
     }
 
+    // NetPlacementWriter, NetComponentWriter, NetInterestSource의 SetReadsAtOnce다.
+    void SetReadsAtOnce(bool atOnce) noexcept {
+        placements_.SetReadsAtOnce(atOnce);
+        componentStates_.SetReadsAtOnce(atOnce);
+        interestSource_.SetReadsAtOnce(atOnce);
+    }
+
+    const NetInterestSource& InterestSource() const noexcept {
+        return interestSource_;
+    }
+
     NetPlacementWriter& Placements() noexcept {
         return placements_;
     }
@@ -311,6 +322,9 @@ private:
     // 움직인 것 모두의 묶음(7.15절)과 딸린 것의 받는 연결을 맞춘다. 배치를 쓰기 앞에 부른다.
     // 메모리가 없어 못 한 것은 표시가 남아 다음에 다시 한다.
     void FollowAudiences() noexcept;
+    // 끝까지 맞췄으면 참이다. 못 맞추는 것은 딸린 것뿐이고 component의 배치는 딸린 것을 가리키지
+    // 않는다. 그래도 그 패스는 앞에 쓴 것을 믿지 않는다.
+    bool TryFollowAudiences() noexcept;
     // 디버그 빌드에서, 꺼낸 것 모두의 묶음과 받는 연결이 다시 구한 것과 같은지 본다. 다시 정하라고
     // 적는 곳이 빠지면 여기서 드러난다.
     void CheckFollowed() const noexcept;
@@ -393,6 +407,8 @@ private:
     NetPlacementSource placementSource_;
     NetInterestSource interestSource_;
     uint64 followsSkipped_ = 0;
+    // FollowAudiences가 끝까지 맞춘 때의 AudienceMarks다. 그 뒤로 바뀌었으면 붙은 것이 아직 모른다.
+    uint64 followedMarks_ = 0;
     uint32 lostSeen_ = 0;
     NetPlacementWriter placements_;
     NetComponentWriter componentStates_;

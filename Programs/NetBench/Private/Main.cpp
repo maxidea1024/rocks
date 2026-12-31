@@ -94,7 +94,9 @@ void PrintTable(const BenchOptions& options, const NetLoadSummary& result,
            static_cast<unsigned long long>(totals.fieldsQuantized),
            static_cast<unsigned long long>(totals.fieldsShared), totals.mostWorkers,
            static_cast<unsigned long long>(totals.repairedRuns));
-    printf("  plaintext hash %016llx\n", static_cast<unsigned long long>(totals.plaintextHash));
+    printf("  plaintext hash %016llx, %llu judgements deferred\n",
+           static_cast<unsigned long long>(totals.plaintextHash),
+           static_cast<unsigned long long>(totals.deferredJudgements));
     if (load.scene == NetLoadScene::Steady) {
         printf("  goal (network p99 <= %.0f ms, memory <= %.0f MiB, none of the worst): %s\n",
                NetLoadGoalMs, NetLoadGoalMiB, GoalName(load, result));
@@ -136,8 +138,9 @@ void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
         PrintText(options.settings[index].value);
     }
 
-    printf("},\"plaintextHash\":\"%016llx\"",
-           static_cast<unsigned long long>(totals.plaintextHash));
+    printf("},\"plaintextHash\":\"%016llx\",\"deferredJudgements\":%llu",
+           static_cast<unsigned long long>(totals.plaintextHash),
+           static_cast<unsigned long long>(totals.deferredJudgements));
     PrintSpread("network_ms", result.network);
     for (usize stage = 0; stage < NetStageCount; ++stage) {
         char name[64];

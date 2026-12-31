@@ -237,6 +237,7 @@ void NetInterestSource::Place(ObjectHandle actor, uint32 index, bool isTeleport,
                               const Vec3d* known) noexcept {
     NetInterest& interest = replication_.Interest();
     const bool isPlaced = interest.HasPlace(index);
+    membersRead_ += interest.RootOf(index) != index ? 1 : 0;
     const auto place = PlaceOf(actor, known);
     if (place && interest.SetPlace(index, place.Value(), isTeleport)) {
         return;
@@ -246,19 +247,25 @@ void NetInterestSource::Place(ObjectHandle actor, uint32 index, bool isTeleport,
         return; // 루트를 잃었다. 마지막 자리에 있는 것으로 본다
     }
 
-    auto type = world_.Objects().AcquireType(world_.Access(), actor);
-    const StringView name = type ? NetTypeName(type.Value()) : StringView("an unknown type");
-    if (isPlaced && IsFirst(toldLost_, actor)) {
-        Log::Error(LogNetGame,
-                   "Actor #{Slot} of {Type} moved to a place that is not finite; its distance to "
-                   "players is measured from its last place",
-                   actor.slot, name);
-    } else if (!isPlaced && interest.RootOf(index) == index && IsFirst(toldEverywhere_, actor)) {
+    if (isPlaced) {
+        TellLost(actor);
+    } else if (interest.RootOf(index) == index && IsFirst(toldEverywhere_, actor)) {
+        auto type = world_.Objects().AcquireType(world_.Access(), actor);
         Log::Warning(LogNetGame,
                      "Actor #{Slot} of {Type} replicates by distance but has no place, so every "
                      "connection receives it. Give it a root component or set its filter to "
                      "Always",
-                     actor.slot, name);
+                     actor.slot, type ? NetTypeName(type.Value()) : StringView("an unknown type"));
+    }
+}
+
+void NetInterestSource::TellLost(ObjectHandle actor) noexcept {
+    if (IsFirst(toldLost_, actor)) {
+        auto type = world_.Objects().AcquireType(world_.Access(), actor);
+        Log::Error(LogNetGame,
+                   "Actor #{Slot} of {Type} moved to a place that is not finite; its distance to "
+                   "players is measured from its last place",
+                   actor.slot, type ? NetTypeName(type.Value()) : StringView("an unknown type"));
     }
 }
 
@@ -288,14 +295,19 @@ void NetInterestSource::NoteMoved(const MovedActor& moved, NetObjectId object,
     }
 
     NetInterest& interest = replication_.Interest();
-    Place(moved.actor, object.Index(), moved.teleported, known);
-    if (interest.HasMembers(object.Index())) {
+    const uint32 index = object.Index();
+    const uint32 root = interest.RootOf(index);
+    if (root != 0 && root != index && !replication_.IsCompanion(object)) {
+        // 뿌리에 대한 자리가 바뀌었을 수 있다. Finish가 묶음 전체를 다시 재며 이것도 읽는다.
+        interest.NoteMemberMoved(index);
+        return;
+    }
+
+    // 딸린 것의 거리는 재지 않으므로 Finish가 읽지 않는다.
+    Place(moved.actor, index, moved.teleported, known);
+    if (interest.HasMembers(index)) {
         // 뿌리가 커지면 붙은 것이 모두 멀어진다. 그것들에는 이동이 적히지 않는다.
-        interest.NoteScale(object.Index(),
-                           net_interest_source_detail::ScaleOf(world_, moved.actor));
-    } else if (!replication_.IsCompanion(object)) {
-        // 뿌리에 대한 자리가 바뀌었을 수 있다.
-        interest.NoteMemberMoved(object.Index());
+        interest.NoteScale(index, net_interest_source_detail::ScaleOf(world_, moved.actor));
     }
 }
 
@@ -306,36 +318,107 @@ void NetInterestSource::Finish() noexcept {
     interest.VisitNewRoots(
         [this](uint32 root) noexcept { Place(ActorAt(root), root, false, nullptr); });
 
-    uint32 from = 0;
-    auto center = Result<Vec3d>::Failure(ErrorCode::NotFound);
+    constexpr uint32 BatchSize = BorrowBatch<Actor>::MaxCount;
+    uint32 members[BatchSize];
+    uint32 roots[BatchSize];
+    uint32 count = 0;
+    Hub hub;
+    const auto measure = [&]() noexcept {
+        Measure(Span<const uint32>(members, count), Span<const uint32>(roots, count), hub);
+        count = 0;
+    };
     interest.VisitStale([&](uint32 member, uint32 root) noexcept {
         if (replication_.IsCompanion(replication_.IdAt(member))) {
             return;
         }
 
-        if (from != root) {
-            from = root;
-            const ObjectHandle hub = ActorAt(root);
-            center = net_interest_source_detail::PlaceOf(world_, hub);
-            interest.NoteScale(root, net_interest_source_detail::ScaleOf(world_, hub));
-        }
-
-        // 한쪽을 읽지 못하면 앞의 거리를 둔다.
-        const auto place = net_interest_source_detail::PlaceOf(world_, ActorAt(member));
-        if (!place || !center) {
-            return;
-        }
-
-        const double offset = Distance(place.Value(), center.Value());
-        if (math::IsFinite(offset)) {
-            interest.SetOffset(member, offset);
-        } else {
-            // 유한한 자리로 돌아올 때까지 패스마다 다시 잰다.
-            world_.MarkActorMoved(ActorAt(member));
+        members[count] = member;
+        roots[count] = root;
+        if (++count == BatchSize) {
+            measure();
         }
     });
+    measure();
 
     replication_.VisitStaleCells([this](uint32 root) noexcept { FindCells(root); });
+}
+
+void NetInterestSource::Measure(Span<const uint32> members, Span<const uint32> roots,
+                                Hub& hub) noexcept {
+    constexpr uint32 BatchSize = BorrowBatch<Actor>::MaxCount;
+    const auto count = static_cast<uint32>(members.Size());
+    ObjectHandle actors[BatchSize];
+    ObjectHandle components[BatchSize];
+    BorrowBatch<Actor> owners;
+    BorrowBatch<SceneComponent> scenes;
+    const ObjectAccessContext access = world_.Access();
+    // 빌린 주소는 이 문맥에서만 쓴다.
+    const ObjectAccessScope scope(access);
+    for (uint32 index = 0; index < count; ++index) {
+        actors[index] = ActorAt(members[index]);
+    }
+
+    ObjectRegistry& objects = world_.Objects();
+    bool isBorrowed =
+        readsAtOnce_ &&
+        objects.ResolveMany(access, Span<const ObjectHandle>(actors, count), owners).IsOk();
+    for (uint32 index = 0; isBorrowed && index < count; ++index) {
+        const Actor* const owner = owners.At(index);
+        components[index] = owner != nullptr ? owner->RootComponent() : ObjectHandle{};
+    }
+
+    isBorrowed =
+        isBorrowed &&
+        objects.ResolveMany(access, Span<const ObjectHandle>(components, count), scenes).IsOk();
+    const uint64 marks = world_.MoveMarks();
+    for (uint32 index = 0; index < count; ++index) {
+        if (hub.root != roots[index]) {
+            hub.root = roots[index];
+            const ObjectHandle actor = ActorAt(hub.root);
+            const auto center = net_interest_source_detail::PlaceOf(world_, actor);
+            hub.center = center ? Optional<Vec3d>(center.Value()) : Optional<Vec3d>();
+            replication_.Interest().NoteScale(hub.root,
+                                              net_interest_source_detail::ScaleOf(world_, actor));
+        }
+
+        // 자리를 읽다가 부모의 GetSocketTransform에서 게임이 뒤의 것의 루트를 바꾸거나 없앨 수
+        // 있다. 그러면 거기서부터 하나씩 다시 찾는다.
+        isBorrowed = isBorrowed && world_.MoveMarks() == marks;
+        ++membersRead_;
+        Optional<Vec3d> place;
+        if (!isBorrowed) {
+            const auto read = net_interest_source_detail::PlaceOf(world_, actors[index]);
+            place = read ? Optional<Vec3d>(read.Value()) : Optional<Vec3d>();
+        } else if (const SceneComponent* const scene = scenes.At(index); scene != nullptr) {
+            place = scene->WorldLocation();
+        }
+
+        MeasureMember(actors[index], members[index], place, hub);
+    }
+}
+
+void NetInterestSource::MeasureMember(ObjectHandle actor, uint32 member,
+                                      const Optional<Vec3d>& place, const Hub& hub) noexcept {
+    if (!place) {
+        return; // 루트를 잃었다. 마지막 자리와 거리를 둔다
+    }
+
+    NetInterest& interest = replication_.Interest();
+    if (!interest.SetPlace(member, *place, false) && interest.HasPlace(member)) {
+        TellLost(actor);
+    }
+
+    if (!hub.center) {
+        return;
+    }
+
+    const double offset = Distance(*place, *hub.center);
+    if (math::IsFinite(offset)) {
+        interest.SetOffset(member, offset);
+    } else {
+        // 유한한 자리로 돌아올 때까지 패스마다 다시 잰다.
+        world_.MarkActorMoved(actor);
+    }
 }
 
 void NetInterestSource::FindCells(uint32 root) noexcept {

@@ -466,6 +466,8 @@ TEST(NetReplication_StoppedByReloadsMayBeRegisteredAgain) {
         failing.DisableFailure();
         REQUIRE(!server.replication.Capture().Find(child.Handle()).IsValid());
         REQUIRE(server.Get(child).SetSpeed(9));
+        const uint64 marks = server.replication.AudienceMarks();
+        const uint32 lost = server.replication.LostRegistrations();
 
         NetObjectId now = id;
         if (part) {
@@ -477,6 +479,8 @@ TEST(NetReplication_StoppedByReloadsMayBeRegisteredAgain) {
         }
 
         CHECK(server.replication.Find(child.Handle()) == now);
+        CHECK((server.replication.LostRegistrations() == lost + 1 &&
+               server.replication.AudienceMarks() != marks));
         server.Pass();
         (void)Deliver(server, client, connection);
         (void)Deliver(server, client, connection);

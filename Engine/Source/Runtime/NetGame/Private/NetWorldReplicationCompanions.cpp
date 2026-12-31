@@ -391,6 +391,13 @@ bool NetWorldReplication::NoteFollowed(const NetInterestSource::Followed& follow
 }
 
 void NetWorldReplication::FollowAudiences() noexcept {
+    if (TryFollowAudiences()) {
+        CheckFollowed();
+        followedMarks_ = replication_.AudienceMarks();
+    }
+}
+
+bool NetWorldReplication::TryFollowAudiences() noexcept {
     RecheckAfterLoss();
     for (;;) {
         interestSource_.MarkUngrouped();
@@ -402,12 +409,11 @@ void NetWorldReplication::FollowAudiences() noexcept {
 
         const auto moved = placements_.Take();
         if (!moved) {
-            return;
+            return false;
         }
 
         if (moved.Value().IsEmpty()) {
-            CheckFollowed();
-            return;
+            return true;
         }
 
         bool complete = true;
@@ -437,7 +443,7 @@ void NetWorldReplication::FollowAudiences() noexcept {
         }
 
         if (!complete) {
-            return; // 방금 표시한 것을 다시 꺼내면 끝나지 않는다
+            return false; // 방금 표시한 것을 다시 꺼내면 끝나지 않는다
         }
     }
 }
