@@ -208,7 +208,7 @@ class Dash : ScriptableComponent, NetSteppable {
 |---|---|
 | 클라이언트 전용(`Server`를 뺌) | 서버 RPC 본문, 그 `Validate:` 함수(다른 곳에서 쓰지 않을 때), 복제 클래스의 권한 이벤트 handler 본문(아래), 복제 클래스의 권한 구역 |
 | 전용 서버(`Client`를 뺌) | `AllClients`·`OwnerClient` RPC 본문 |
-| 그 밖(에디터, Tryout, 개발 실행, 플레이어 호스팅이나 클라이언트 실행 파일의 단독 플레이를 지원하는 게임) | 없음 |
+| 그 밖(에디터, Tryout, 개발 실행, 클라이언트 실행 파일의 단독 플레이를 지원하는 게임) | 없음 |
 
 - **때:** 타입 검사와 모든 진단이 끝난 뒤, bytecode를 만들기 전이다. 그래서 진단은 대상과 무관하게 같다. 뺀 구역에서만 쓰는 import·상수·함수에 미사용 오류를 내지 않는다.
 - **남는 것:** 호출하는 쪽, 필드, RPC 표, FunctionId·RpcId. schema 해시는 본문과 무관하므로 양쪽 빌드의 schema가 맞는다(GN 6.2절). 접속은 정적 토큰 표의 해시도 보므로, 그 표는 제거 전의 에셋 목록으로 만든다(GN 6.9절).
@@ -237,7 +237,7 @@ class Dash : ScriptableComponent, NetSteppable {
 | EI7b2 | 표준 복제 컨테이너(S1011)와 원소 이벤트([ScriptRuntime 56.6절](../ScriptRuntime/56-EI7b.ko.md)) | EI7b1 |
 | EI7b3 | `NetSteppable`·예측 필드(S1010), `NetTimer`·`NetStopwatch` | GN NW11 |
 | EI7c (완료 — 2026-12-22) | 컴파일러·도구·적재: `CodeStrip`(§14.7) | BuildTargets의 `ROCKS_WITH_SERVER_CODE`(있음). 설치 SDK로 하는 게임 빌드는 아직 Game·Editor 타깃만 받으므로(`GamePlanning`), 실제 Client·Server 게임 빌드는 SDK가 그 변형을 실을 때부터다 |
-| EI7d1 | 자기 기기에서 도는 RPC: 발행 큐, 시작 전 객체의 대기, `Validate:`의 개발 빌드 검사, `FromNetwork`, bytecode 형식 29의 RPC 테이블([ScriptRuntime 58장](../ScriptRuntime/58-Rpc.ko.md)). 상대에게 갈 RPC는 버리고 알린다 | 없음 |
+| EI7d1 (완료 — 2027-01-01) | 자기 기기에서 도는 RPC: 발행 큐, 시작 전 객체의 대기, `Validate:`의 개발 빌드 검사, `FromNetwork`, bytecode 형식 29의 RPC 테이블([ScriptRuntime 58장](../ScriptRuntime/58-Rpc.ko.md)). 상대에게 갈 RPC는 버리고 알린다 | 없음 |
 | EI7d2 | 네트워크 실행부: 복제·RPC 보내기와 받기·수신 단계·`Caller`·`RpcTime`·R4. 클래스를 등록할 때 복제 필드와 RPC를 TypeRegistry에 함께 알려 `World::IsReplicatedClass`가 Sparks 복제 클래스를 세게 한다. 그전에는 클라이언트가 만든 Sparks 복제 클래스 Actor의 `HasAuthority`가 참이므로, §14.7로 본문을 뺀 클라이언트 빌드는 이 단계 뒤에만 낸다 | EI7d1, GN NW15(`RpcTime`은 NW11) |
 | EI7e | 실행부: 예측(장부·난수·`Changed` 묶기) | EI7d2, GN NW11 |
 
