@@ -1465,6 +1465,8 @@ private:
     // 시작 값은 기록했다), 할당 실패는 error(기록 없음).
     VmFaultKind RecordWrite(uint32 instance, const VmLinkedModule* module, const VmEventKey& key,
                             uint32 bank, uint32 at, uint32 slots, ErrorCode& error) noexcept;
+    // instance의 자리 at에 이 조각의 시작 값이 이미 있어 RecordWrite가 새로 남기지 않는지다.
+    bool HasStartValue(uint32 instance, uint32 bank, uint32 at) const noexcept;
     // 조각 끝: Changed 자리 확정·취소, 소스 필드가 바뀐 연결 다시 풀기. 실패는 할당자 오류.
     Result<void> EndFragment() noexcept;
     // instance의 쓰기 기록을 지운다(시작 값을 놓고 확보한 Changed 자리를 취소 — Detach).
@@ -1770,6 +1772,8 @@ private:
     bool ExecutionsFull(uint32 instance) const noexcept;
     // Buf 필드 at에 incoming을 두면 instance 메모리 예산 안인지다.
     bool FitsInstanceMemory(uint32 instance, uint32 at, const VmBuffer* incoming) const noexcept;
+    // 같은 판정을 논리 크기 incomingBytes로 한다.
+    bool FitsInstanceMemory(uint32 instance, uint32 at, uint64 incomingBytes) const noexcept;
     // fault 처리(LC6d3).
     Array<FaultRecord> faults_;
     Array<VmIgnoredSite> ignored_;

@@ -1,7 +1,9 @@
 #include <Core/Hash/TypeHash.h>
 #include <Platform/Memory.h>
 #include <SparksVm/Vm.h>
+#include "VmContainerLayout.h"
 #include "VmLibrary.h"
+#include "VmValues.h"
 
 // 컨테이너 명령이다(Docs/Design/SparksVm.ko.md 2.2절, LC5b2). 원소 배열은 삽입 순서이고 원소 하나는
 // key slot 뒤 값 slot이다. Map·Set은 원소 배열 뒤에 열린 주소 해시 색인(원소 번호 + 1, 0은 빈
@@ -39,21 +41,8 @@ struct VmBankView {
     VmBuffer** b = nullptr;
 };
 
-struct VmLayout {
-    uint32 valueBank = 0;
-    uint32 valueSlots = 0;
-    uint32 keyBank = 0;
-    uint32 keySlots = 0;
-};
-
-VmLayout VmDecodeMarker(uint32 marker) noexcept {
-    VmLayout layout;
-    layout.valueSlots = marker & 0x1F;
-    layout.valueBank = (marker >> 5) & 0x3;
-    layout.keySlots = (marker >> 8) & 0x1F;
-    layout.keyBank = (marker >> 13) & 0x3;
-    return layout;
-}
+using detail::VmDecodeMarker;
+using detail::VmLayout;
 
 bool VmHashed(const VmBuffer* buffer) noexcept {
     return VmIsHashed(buffer->kind);
@@ -183,15 +172,18 @@ void VmLoadKey(uint64* key, const VmBankView& banks, uint32 bank, uint32 at,
 } // namespace
 
 VmFaultKind VmExecution::Reserve(VmBuffer*& slot, uint64 needed, uint32 marker, uint64 budget,
-                                 ErrorCode& error) noexcept {
-    // 공유된 버퍼(참조 둘 이상)는 복제하고, 자리가 모자라면 늘린다(SparksVm 2.2절 COW). 빈
-    // 컨테이너는 표지의 배치를 적는다(Set은 원소를 key 자리에).
+                                 const WriteInputs& inputs, ErrorCode& error) noexcept {
+    // 공유된 버퍼(참조 둘 이상)는 복제하고, 자리가 모자라면 늘린다(SparksVm 2.2절 COW). 참조가
+    // 둘이어도 다른 하나가 곧 되쓸 자리면 그대로 고친다. 빈 컨테이너는 표지의 배치를 적는다(Set은
+    // 원소를 key 자리에).
     VmBuffer* current = slot;
     if (current == nullptr) {
         return VmFaultKind::ContractViolation; // null 컨테이너(`T?`)는 컴파일러가 먼저 꺼낸다
     }
 
-    if (current->references == 1 && current->capacity >= needed) {
+    if (current->capacity >= needed &&
+        (current->references == 1 ||
+         (current->references == 2 && WritesBackInPlace(slot, needed, inputs)))) {
         return VmFaultKind::None;
     }
 
@@ -286,6 +278,7 @@ VmFaultKind VmExecution::Reserve(VmBuffer*& slot, uint64 needed, uint32 marker, 
         }
 
         --current->references;
+        ++copiedContainers_;
     }
 
     slot = grown;
@@ -340,7 +333,7 @@ Result<VmBuffer*> VmExecution::NewContainer(VmBufferKind kind, uint32 marker,
     buffer->nextElementId = previous != nullptr ? previous->nextElementId : 1;
     ErrorCode error = ErrorCode::None;
     const VmFaultKind fault =
-        count == 0 ? VmFaultKind::None : Reserve(buffer, count, marker, 0, error);
+        count == 0 ? VmFaultKind::None : Reserve(buffer, count, marker, 0, WriteInputs(), error);
     if (error != ErrorCode::None || fault != VmFaultKind::None) {
         Release(buffer);
         return Result<VmBuffer*>::Failure(error != ErrorCode::None ? error
@@ -389,6 +382,12 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
     const uint32 bb = DecodeB(word);
     const uint32 c = DecodeC(word);
     const VmLayout layout = VmDecodeMarker(marker);
+    // 넣는 값과 key다. 자기를 담게 되는 쓰기를 가른다(ScriptRuntime 57장 ip-D2).
+    VmBuffer* written[2] = {};
+    WriteInputs inputs;
+    inputs.buffers = Span<VmBuffer* const>(written, 2);
+    // 이 명령이 사슬에서 처음 고치는 명령인지다. 그러면 값이 정말 바뀌는지 적는다(ip-D5).
+    const bool first = writtenInPlace_ == nullptr;
     // 캡처의 component 초안은 원소·key로 담지 않는다(EI2f9 f9-D3 — 초안은 instance 자리 하나).
     if (op == Opcode::Append || op == Opcode::Put || op == Opcode::SetE) {
         const uint32 valueAt = op == Opcode::Append ? bb : c;
@@ -404,6 +403,9 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             (op != Opcode::Append && layout.keyBank == VmBufBank && !VmMayHoldChild(banks.b[bb]))) {
             return VmFaultKind::ContractViolation;
         }
+
+        written[0] = layout.valueBank == VmBufBank ? banks.b[valueAt] : nullptr;
+        written[1] = op != Opcode::Append && layout.keyBank == VmBufBank ? banks.b[bb] : nullptr;
     }
 
     // 표지의 묶음이 버퍼의 배치(key 자리면 useKey)와 같은지다. 배치가 아직 없는(빈) 버퍼는 맞는
@@ -454,6 +456,18 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             previous[slot] = target[slot];
         }
 
+        if (first && writtenInPlace_ != nullptr) {
+            bool same = true;
+            for (uint32 slot = 0; slot < slots && same; ++slot) {
+                same =
+                    bank == VmBufBank
+                        ? VmValuesSame(VmChild(previous[slot]), banks.b[at + slot], *this)
+                        : previous[slot] == (bank == VmScalarBank ? banks.s : banks.r)[at + slot];
+            }
+
+            inPlaceChanged_ = !same;
+        }
+
         VmStore(buffer, target, banks, bank, at, slots);
         for (uint32 slot = 0; slot < slots && bank == VmBufBank; ++slot) {
             Release(VmChild(previous[slot]));
@@ -466,7 +480,7 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
         const uint32 found = VmFind(banks.b[at], key);
         VmBuffer*& slot = banks.b[at];
         const uint64 needed = found == VmNoElement ? uint64(slot->count) + 1 : slot->count;
-        if (const VmFaultKind fault = Reserve(slot, needed, marker, budget, error);
+        if (const VmFaultKind fault = Reserve(slot, needed, marker, budget, inputs, error);
             fault != VmFaultKind::None || error != ErrorCode::None) {
             return fault;
         }
@@ -529,7 +543,7 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             }
 
             if (const VmFaultKind fault =
-                    Reserve(slot, uint64(slot->count) + 1, marker, budget, error);
+                    Reserve(slot, uint64(slot->count) + 1, marker, budget, inputs, error);
                 fault != VmFaultKind::None || error != ErrorCode::None) {
                 return fault;
             }
@@ -545,7 +559,8 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             return VmFaultKind::ContractViolation;
         }
 
-        if (const VmFaultKind fault = Reserve(slot, uint64(slot->count) + 1, marker, budget, error);
+        if (const VmFaultKind fault =
+                Reserve(slot, uint64(slot->count) + 1, marker, budget, inputs, error);
             fault != VmFaultKind::None || error != ErrorCode::None) {
             return fault;
         }
@@ -595,7 +610,7 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             return VmFaultKind::IndexOutOfRange;
         }
 
-        if (const VmFaultKind fault = Reserve(slot, slot->count, marker, budget, error);
+        if (const VmFaultKind fault = Reserve(slot, slot->count, marker, budget, inputs, error);
             fault != VmFaultKind::None || error != ErrorCode::None) {
             return fault;
         }

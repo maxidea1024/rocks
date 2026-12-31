@@ -302,6 +302,14 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
                 return VmFaultKind::ContractViolation;
             }
 
+            // 이 필드의 버퍼를 앞 명령이 복제하지 않고 고쳤는지다(ScriptRuntime 57장 ip-D5).
+            bool inPlace = false;
+            if (!get && bank == static_cast<uint32>(BytecodeBank::Buf)) {
+                inPlace = writtenInPlace_ != nullptr && writtenInPlace_ == banks.b[bb] &&
+                          buffers[0] == banks.b[bb];
+                writtenInPlace_ = nullptr;
+            }
+
             // instance 메모리 예산(SparksRuntime 2.6절 — Buf 필드 쓰기에서 거부).
             if (!get && !staging && bank == static_cast<uint32>(BytecodeBank::Buf) &&
                 !session_->FitsInstanceMemory(instance, where, banks.b[bb])) {
@@ -334,7 +342,8 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
             // 쓰기는 알리지 않는다.
             bool changed = false;
             if (!get && !staging && !session_->initializing_) {
-                for (uint32 slot = 0; slot < c && !changed; ++slot) {
+                changed = inPlace && inPlaceChanged_;
+                for (uint32 slot = 0; slot < c && !changed && !inPlace; ++slot) {
                     if (bank == static_cast<uint32>(BytecodeBank::Buf)) {
                         changed = !VmValuesSame(buffers[slot], banks.b[bb + slot], *this);
                     } else {

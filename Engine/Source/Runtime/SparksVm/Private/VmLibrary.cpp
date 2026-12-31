@@ -461,7 +461,18 @@ void VmLibrary::Put(VmLibraryContext& context, uint32 at, VmBuffer* value) noexc
 
 VmFaultKind VmLibrary::Reserve(VmLibraryContext& context, VmBuffer*& slot, uint64 needed,
                                uint32 marker) noexcept {
-    return context.execution->Reserve(slot, needed, marker, context.budget, context.error);
+    VmBuffer* written[VmMaxOperands] = {};
+    const VmSignature& signature = *context.signature;
+    for (uint32 index = 1; index < signature.operandCount; ++index) {
+        const VmTypeNode& operand = context.Operand(index);
+        written[index] =
+            operand.bank == static_cast<uint8>(BytecodeBank::Buf) ? context.Buffer(index) : nullptr;
+    }
+
+    VmExecution::WriteInputs inputs;
+    inputs.buffers = Span<VmBuffer* const>(written, signature.operandCount);
+    inputs.window = true;
+    return context.execution->Reserve(slot, needed, marker, context.budget, inputs, context.error);
 }
 
 void VmLibrary::FreeShell(VmLibraryContext& context, VmBuffer* buffer) noexcept {

@@ -442,6 +442,7 @@ void VmExecution::Unwind() noexcept {
 
     ReleaseRange(0, buffers_.Size());
     frames_.Clear();
+    writtenInPlace_ = nullptr;
 }
 
 void VmExecution::ReleaseHeld(const VmLinkedModule& link, uint32 function, uint64* refs,

@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.6.0"
+compiler "sparks 0.7.0"
 profile full
 content c9dec015dd5084c5146685dacfede1383f4c260546d496b0d9417d150f97f641
 interface 475ba4db4e897dafa89b2245fcb4b747ab86e6089ec8f12ab63c9f50d8015d4f
@@ -11,7 +11,7 @@ t4 = "Paced"
 t5 = "Paced.on FixedTick"
 t6 = "Paced.on LateTick"
 t7 = "ScriptableComponent"
-t8 = "sparks 0.6.0"
+t8 = "sparks 0.7.0"
 t9 = "Main"
 class0 = Pacer : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
   hook Tick Pacer.on Tick phase=PostPhysics priority=-3

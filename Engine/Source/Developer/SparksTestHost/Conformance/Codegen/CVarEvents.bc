@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.6.0"
+compiler "sparks 0.7.0"
 profile full
 content 075a7cac032b4bc34c3eb9d65fc5c2c4428340c4ba74e1171318edd4e920c95b
 interface 084e2a9d37c07cb85e79797efa7255b3f764a4f2d0dbf89f3440de571b2fd569
@@ -17,7 +17,7 @@ t10 = "x>void"
 t11 = "CVars.Changed"
 t12 = "CVars"
 t13 = "Changed"
-t14 = "sparks 0.6.0"
+t14 = "sparks 0.7.0"
 t15 = "Main"
 ref0 = field Listener.Count args ">i64"
 ref1 = event CVars.Changed args "x>void"

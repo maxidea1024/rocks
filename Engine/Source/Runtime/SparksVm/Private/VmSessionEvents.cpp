@@ -354,18 +354,28 @@ Result<void> VmSession::NoteExternalWrite(uint32 instance, const VmEventKey& key
     return Result<void>::Success();
 }
 
+bool VmSession::HasStartValue(uint32 instance, uint32 bank, uint32 at) const noexcept {
+    // 앞 기록이 Changed를 낼 수 없는 문맥(중첩 Disable 등)의 쓰기였으면 지금 값을 시작 값으로 새로
+    // 남긴다.
+    const bool publishes = !suppressWrites_ && instances_[instance].enabled;
+    for (const Write& write : writes_) {
+        if (write.instance == instance && write.bank == bank && write.at == at &&
+            (write.reserved || !publishes)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 VmFaultKind VmSession::RecordWrite(uint32 instance, const VmLinkedModule* module,
                                    const VmEventKey& key, uint32 bank, uint32 at, uint32 slots,
                                    ErrorCode& error) noexcept {
     // 활성 instance의 필드만 Changed를 낸다(초기화·Awake·Enable 중이면 아직 활성이 아니다).
     const bool publishes = !suppressWrites_ && instances_[instance].enabled;
-    for (const Write& write : writes_) {
-        // 조각에서 처음 쓴 것만 남긴다(시작 값). 앞 기록이 Changed를 낼 수 없는 문맥(중첩 Disable
-        // 등)의 쓰기였으면 지금 값을 시작 값으로 새로 남긴다.
-        if (write.instance == instance && write.bank == bank && write.at == at &&
-            (write.reserved || !publishes)) {
-            return VmFaultKind::None;
-        }
+    // 조각에서 처음 쓴 것만 남긴다(시작 값).
+    if (HasStartValue(instance, bank, at)) {
+        return VmFaultKind::None;
     }
 
     Write write;

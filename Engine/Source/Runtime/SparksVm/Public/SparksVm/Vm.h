@@ -342,6 +342,12 @@ public:
         return liveBytes_;
     }
 
+    // 고치려는 컨테이너를 다른 곳도 쥐고 있어 원소까지 모두 복제한 횟수다. 늘어나기만 한다. 필드의
+    // 목록을 고치는 코드가 원소 수만큼 느려지는지 볼 때 쓴다(ScriptRuntime 57장).
+    uint64 CopiedContainers() const noexcept {
+        return copiedContainers_;
+    }
+
 private:
     friend class detail::VmLibrary;
     friend class VmDebugger;
@@ -433,10 +439,29 @@ private:
     // 실행한다. 반환: fault 종류(None이면 성공). 할당자 실패는 error.
     VmFaultKind Container(Opcode op, uint32 word, uint32 marker, const Banks& banks, uint64 budget,
                           ErrorCode& error) noexcept;
-    // 레지스터 slot의 컨테이너가 이 실행만 쥔 버퍼이고 원소 needed개 자리가 있게 한다(COW 복제·
-    // 증가). 빈 컨테이너는 marker의 배치를 적는다.
+    // 쓰는 명령 하나의 입력이다. buffers는 넣는 값과 key의 Buf(null이 섞여도 된다), window는 결과를
+    // 호출 창에 쓰는 명령(언어 함수)인지다.
+    struct WriteInputs {
+        Span<VmBuffer* const> buffers;
+        bool window = false;
+    };
+
+    // 레지스터 slot의 컨테이너를 고쳐도 되고 원소 needed개 자리가 있게 한다(COW 복제·증가). 필드나
+    // 바깥 값에 곧 되쓸 버퍼는 함께 쥐었어도 복제하지 않는다(WritesBackInPlace). 빈 컨테이너는
+    // marker의 배치를 적는다. 성공하면 부른 쪽은 반드시 값을 바꾼다.
     VmFaultKind Reserve(VmBuffer*& slot, uint64 needed, uint32 marker, uint64 budget,
-                        ErrorCode& error) noexcept;
+                        const WriteInputs& inputs, ErrorCode& error) noexcept;
+    // 참조가 둘인 레지스터 slot의 버퍼를 그대로 고쳐도 되는지다(VmWriteBack.cpp — ScriptRuntime
+    // 57장). 다른 참조 하나가 되쓸 자리이고 뒤의 명령이 반드시 되쓸 때만 참이다. needed는 고친 뒤의
+    // 원소 수다.
+    bool WritesBackInPlace(VmBuffer* const& slot, uint64 needed,
+                           const WriteInputs& inputs) noexcept;
+    // 필드 참조 ref의 자리가 stored를 쥐고 있고, 원소가 count개가 된 뒤의 SETF가 fault 없이
+    // 끝나는지다.
+    bool FieldTakesInPlace(uint32 ref, uint64 object, const VmBuffer* stored,
+                           uint64 count) noexcept;
+    // StructField 참조 ref의 배치다: TYPE 필드, 또는 엔진 struct 필드의 host 묶음(SparksVm 6.5절).
+    bool StructFieldOf(uint32 ref, BytecodeTypeField& out) const noexcept;
     // struct·Buf Result 명령(NEWS·GETSF·SETSF·OK·ERR — VmStructs.cpp)을 실행한다.
     VmFaultKind Structured(Opcode op, uint32 word, uint32 extra, const Banks& banks, uint64 budget,
                            ErrorCode& error) noexcept;
@@ -488,6 +513,13 @@ private:
     uint32 ignored_ = 0;
     // 방금 원소 수 상한을 넘긴 SETF의 필드 참조다. 그 fault를 만드는 MakeFault가 싣고 비운다.
     uint32 limitedField_ = NoBytecodeIndex;
+    // 지금 명령의 다음 명령이다(모듈 단어 번호). 버퍼를 고치는 명령 앞에서만 적는다.
+    uint32 nextWord_ = 0;
+    // 복제하지 않고 고친 필드의 버퍼와, 값이 정말 바뀌었는지다(57장 ip-D5). 필드와 레지스터가 같은
+    // 버퍼라 SETF가 견줄 수 없다. 다음 SETF가 읽고 비운다. 비교에만 쓰고 가리키는 곳을 읽지 않는다.
+    const VmBuffer* writtenInPlace_ = nullptr;
+    bool inPlaceChanged_ = false;
+    uint64 copiedContainers_ = 0;
     // 참이면 Call이 로그 기록을 지우지 않는다(session의 hook 사슬이 여러 호출의 기록을 모은다).
     bool keepLogs_ = false;
     // Call이 실행 중이다(host 콜백 안에서 같은 실행 문맥을 다시 부르면 바깥 frame·레지스터가 무효가

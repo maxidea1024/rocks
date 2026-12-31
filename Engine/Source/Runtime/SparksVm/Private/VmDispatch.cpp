@@ -713,6 +713,7 @@ Result<VmCallResult> VmExecution::RunLoop(const VmLimits& limits) noexcept {
         case Opcode::Err: {
             // struct·Buf Result 명령(VmStructs.cpp — SparksVm 2.2절).
             const uint32 extra = InfoOf(op).extra ? words[pc++] : 0;
+            nextWord_ = pc;
             ErrorCode error = ErrorCode::None;
             Banks banks;
             banks.s = s;
@@ -1096,6 +1097,7 @@ Result<VmCallResult> VmExecution::RunLoop(const VmLimits& limits) noexcept {
                 fault = CallHost(op, word, 0, banks, error);
                 settle();
             } else {
+                nextWord_ = pc;
                 fault = CallLanguage(DecodeBx(word), window, limits.memoryBytes, at, error);
             }
             if (error != ErrorCode::None) {
@@ -1133,6 +1135,7 @@ Result<VmCallResult> VmExecution::RunLoop(const VmLimits& limits) noexcept {
         case Opcode::GetVal: {
             // 컨테이너 명령(VmContainers.cpp — SparksVm 2.2절).
             const uint32 marker = InfoOf(op).extra ? DecodeAx(words[pc++]) : 0;
+            nextWord_ = pc;
             ErrorCode error = ErrorCode::None;
             Banks banks;
             banks.s = s;

@@ -148,6 +148,33 @@ private:
     void ToWindow(Span<const uint32> values, SourceSpan span) noexcept;
     void FromWindow(uint32 value, uint32 offset, SourceSpan span) noexcept;
     void Instruction(const IrInstruction& i, uint32 layoutIndex) noexcept;
+
+    // 다 쓴 Buf 레지스터를 비우는 때다.
+    enum class ReleaseWhen : uint8 {
+        BlockStart, // 앞 블록에서 살아 있었지만 이 블록부터 쓰지 않는다
+        BeforeCall, // 호출의 인자를 창에 옮긴 뒤, 부르기 전
+        AfterRead   // 읽은 명령의 뒤
+    };
+
+    // 레지스터 하나를 비우는 자리다. instruction은 IR 명령 번호다(BlockStart면 블록의 첫 명령).
+    struct Release {
+        uint32 instruction = 0;
+        uint32 at = 0;
+        ReleaseWhen when = ReleaseWhen::AfterRead;
+        uint32 address = 0; // 낸 LOADNULL의 함수 안 주소
+    };
+
+    // 다 쓴 컨테이너·struct 레지스터를 비우는 자리를 releases_에 인코딩 순서로 적는다(ScriptRuntime
+    // 57장 ip-D7). liveIn·liveOut은 배치 순서의 블록마다 words개 단어인 생존 비트다.
+    bool PlanReleases(Span<const uint64> liveIn, Span<const uint64> liveOut, uint32 words,
+                      bool keepLocals) noexcept;
+    // 다 쓰면 비울 Buf 값인지다. 문자열과 Text는 고치는 연산이 없어 아니다.
+    bool HoldsMutable(uint32 vreg) const noexcept;
+    // 계획의 다음 항목들이 instruction의 when이면 LOADNULL.B를 낸다.
+    void ReleaseRegisters(uint32 instruction, ReleaseWhen when, SourceSpan span) noexcept;
+    // 호출이 끝난 창에서 values를 옮겼던 자리와, 결과를 꺼낸 Buf 자리 result를 비운다(없으면
+    // NoWindowSlot).
+    void ReleaseWindow(Span<const uint32> values, uint32 result, SourceSpan span) noexcept;
     void EncodeCall(const IrInstruction& i) noexcept;
     void EncodeNew(const IrInstruction& i) noexcept;
     void EncodeCompare(const IrInstruction& i) noexcept;
@@ -190,7 +217,13 @@ private:
     Array<uint32> start_;     // 묶음 첫 레지스터 → 생존 시작 위치(없으면 Max)
     Array<uint32> end_;       // 묶음 첫 레지스터 → 생존 끝 위치
     Array<uint32> physFirst_; // 묶음 첫 레지스터 → 실제 레지스터
-    Array<uint32> stringOf_;  // 가상 레지스터 → LOADSTR한 문자열 번호(리터럴 생성의 이름)
+    Array<Release> releases_; // 다 쓴 레지스터를 비우는 자리(인코딩 순서)
+    usize nextRelease_ = 0;   // 아직 내지 않은 첫 항목
+    Array<uint8> released_;   // 가상 레지스터 → 다 쓰면 비우는 값인지
+    Array<uint64> liveIn_;    // 배치 순서의 블록마다 처음에 살아 있는 값(liveWords_개 단어의 비트)
+    uint32 liveWords_ = 0;
+    uint32 current_ = 0;     // 지금 인코딩하는 IR 명령 번호
+    Array<uint32> stringOf_; // 가상 레지스터 → LOADSTR한 문자열 번호(리터럴 생성의 이름)
     Array<uint32> blockAddress_;
     Array<uint32> addresses_;          // 배치 순서의 명령 → 함수 안 주소(끝에 함수 길이)
     uint32 statement_ = NoIrStatement; // 다음 단어가 시작하는 문장의 원문 위치

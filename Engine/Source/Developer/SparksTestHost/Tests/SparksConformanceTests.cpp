@@ -684,9 +684,9 @@ fn Size(items: Set<int>): int {
                     "Word() -> \"a, \\\"b\\\" -> c\" (2 steps)\n"
                     "Half(3.0) -> 1.5 (3 steps)\nPass(error(3)) -> error(3) (2 steps)\n"
                     "Make() -> Pair(A: 1) (4 steps)\n"
-                    "Total({\"a, b\": [1, 2], \"c\": []}) -> 3 (54 steps)\n"
+                    "Total({\"a, b\": [1, 2], \"c\": []}) -> 3 (57 steps)\n"
                     "  log info \"total 3\"\n"
-                    "Size({}) -> 0 (4 steps)\n",
+                    "Size({}) -> 0 (5 steps)\n",
                     report));
         PrintFailures(report);
         CHECK(report.Failures().IsEmpty());

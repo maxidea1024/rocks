@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.6.0"
+compiler "sparks 0.7.0"
 profile full
 content 035144ca129d521553a12dbcdbdd4aa4ca4916c3f8fce428b4121efae5ed1556
 interface 5713155a1b15f76f4aea4b01fe314f7597a2f1f5390f4cde49377a3e1cf51d57
@@ -9,7 +9,7 @@ t2 = "Gun"
 t3 = "count"
 t4 = "int"
 t5 = "ScriptableComponent"
-t6 = "sparks 0.6.0"
+t6 = "sparks 0.7.0"
 t7 = "Main"
 class0 = Gun : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
 

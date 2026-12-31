@@ -4,6 +4,7 @@
 
 #include "VmArithmetic.h"
 #include "VmLibrary.h"
+#include "VmValues.h"
 
 // Array·NetArray·NetList·Map·Set·Result·Random 언어 함수다(Docs/Design/SparksVm.ko.md 6a절, SL 부록
 // B). 값을 바꾸는 메서드는 수신자(Buf 창 0번)를 그 자리에서 바꾼다(COW — 공유된 버퍼는 먼저 복제).
@@ -326,13 +327,36 @@ VmFaultKind ClearAll(C& call) noexcept {
     return VmFaultKind::None;
 }
 
+// 뒤집어도 그대로인 목록인지다(원소가 하나 이하면 참). 바뀌지 않는 쓰기는 버퍼를 확보하지 않는다 —
+// 확보하면 필드가 바뀐 것으로 알린다(ScriptRuntime 57장 ip-D5).
+bool Symmetric(const C& call, VmBuffer* buffer) noexcept {
+    for (uint32 low = 0, high = buffer->count; low + 1 < high; ++low) {
+        --high;
+        const uint64* left = ValueOf(buffer, low);
+        const uint64* right = ValueOf(buffer, high);
+        for (uint32 slot = 0; slot < buffer->valueSlots; ++slot) {
+            if (left[slot] == right[slot]) {
+                continue;
+            }
+
+            // 다른 버퍼는 필드의 바뀜 판정과 같이 내용으로 견준다.
+            if (buffer->valueBank != VmBuf ||
+                !VmValuesSame(Child(left[slot]), Child(right[slot]), *call.execution)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 VmFaultKind ArrayReverse(C& call) noexcept {
     if (!Fits(call)) {
         return VmFaultKind::ContractViolation;
     }
 
     VmBuffer* current = call.Buffer(0);
-    if (current == nullptr || current->count < 2) {
+    if (current == nullptr || Symmetric(call, current)) {
         return VmFaultKind::None;
     }
 
@@ -388,8 +412,14 @@ VmFaultKind ArrayCompact(C& call) noexcept {
     }
 
     VmBuffer* current = call.Buffer(0);
-    if (current == nullptr || current->count == 0) {
-        return VmFaultKind::None;
+    uint32 dead = 0;
+    while (current != nullptr && dead < current->count &&
+           !DeadSlot(call, current, Slots(current) + uint64(dead) * Stride(current))) {
+        ++dead;
+    }
+
+    if (current == nullptr || dead == current->count) {
+        return VmFaultKind::None; // 뺄 것이 없으면 버퍼를 확보하지 않는다(57장 ip-D5)
     }
 
     if (const VmFaultKind fault = Own(call, current->count);
@@ -490,15 +520,8 @@ VmFaultKind ArraySort(C& call) noexcept {
         return VmFaultKind::None;
     }
 
-    if (const VmFaultKind fault = Own(call, current->count);
-        fault != VmFaultKind::None || call.error != ErrorCode::None) {
-        return fault;
-    }
-
-    VmBuffer* buffer = call.Buffer(0);
     const VmTypeCode code = call.Node(call.Operand(0).child[0]).code;
-    Span<uint64> values(Slots(buffer), buffer->count);
-    algo::Sort(values, [code](uint64 left, uint64 right) noexcept {
+    const auto before = [code](uint64 left, uint64 right) noexcept {
         if (code == VmTypeCode::String) {
             return StringView::CompareBytes(VmStringOf(Child(left)), VmStringOf(Child(right))) < 0;
         }
@@ -512,7 +535,25 @@ VmFaultKind ArraySort(C& call) noexcept {
         }
 
         return left < right;
-    });
+    };
+    // 이미 그 순서면 버퍼를 확보하지 않는다(57장 ip-D5).
+    uint32 ordered = 1;
+    while (ordered < current->count &&
+           !before(Slots(current)[ordered], Slots(current)[ordered - 1])) {
+        ++ordered;
+    }
+
+    if (ordered == current->count) {
+        return VmFaultKind::None;
+    }
+
+    if (const VmFaultKind fault = Own(call, current->count);
+        fault != VmFaultKind::None || call.error != ErrorCode::None) {
+        return fault;
+    }
+
+    VmBuffer* buffer = call.Buffer(0);
+    algo::Sort(Span<uint64>(Slots(buffer), buffer->count), before);
     return VmFaultKind::None;
 }
 

@@ -1,5 +1,7 @@
 #include <Platform/Memory.h>
 #include <SparksVm/Vm.h>
+#include "VmContainerLayout.h"
+#include "VmValues.h"
 
 // struct·Buf Result 명령이다(Docs/Design/SparksVm.ko.md 2.2절, LC5b3). struct 값 버퍼는 TYPE 구역의
 // 배치대로 bank 묶음 순(Scalar·Ref·Buf) slot이고 끝의 Buf slot이 원소 버퍼다. Buf Result는 slot 0이
@@ -23,22 +25,6 @@ VmBuffer* VmStructChild(uint64 bits) noexcept {
 
 uint64 VmStructBits(VmBuffer* buffer) noexcept {
     return static_cast<uint64>(reinterpret_cast<usize>(buffer));
-}
-
-// 필드가 struct 버퍼의 자기 bank 구역 안인지다(Buf 필드는 끝의 capacity slot, 그 밖은 앞쪽) —
-// 다른 struct의 필드 참조가 버퍼 밖이나 다른 bank를 읽지 않게 한다(SparksVm 2.2절).
-bool FieldFits(const VmBuffer* buffer, const BytecodeTypeField& field) noexcept {
-    // struct 버퍼: count = 전체 slot, capacity = Buf slot 수, indexCapacity = Scalar slot 수
-    // (LC5d2 리뷰 B3 — Scalar 값을 Ref handle로 읽지 않게 bank 구역을 정확히 대조한다).
-    const uint64 scalars = buffer->indexCapacity;
-    const uint64 split = uint64(buffer->count) - buffer->capacity;
-    const uint64 end = uint64(field.offset) + field.slots;
-    if (field.bank == VmStructBufBank) {
-        return field.offset >= split && end <= buffer->count;
-    }
-
-    return field.bank == VmStructScalarBank ? end <= scalars
-                                            : field.offset >= scalars && end <= split;
 }
 
 // 필드 명령의 값 bank다(GETSF·SETSF의 S·R·B 순).
@@ -69,20 +55,6 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
         VmBuffer* previous = banks.b[at];
         banks.b[at] = value;
         Release(previous);
-    };
-    // StructField 참조 ref의 배치다: TYPE 필드, 또는 엔진 struct 필드의 host 묶음(6.5절).
-    auto fieldOf = [&](uint32 ref, BytecodeTypeField& out) noexcept {
-        const uint32 detail = module.refs[ref].detail;
-        if (detail != NoBytecodeIndex) {
-            out = module.typeFields[detail];
-            return true;
-        }
-
-        const VmHostBinding& host = link_->hosts_[ref];
-        out.bank = host.bank;
-        out.slots = host.slots;
-        out.offset = host.offset;
-        return host.slots != 0;
     };
     // bank 레지스터 at의 묶음을 다른 버퍼에 넣을 수 있는지다(중첩 상한 — Buf 묶음은 1 slot).
     auto mayStore = [&](uint32 bank, uint32 at, uint32 slots) noexcept {
@@ -170,8 +142,8 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
         // A ← struct B의 필드(C slot).
         BytecodeTypeField field;
         VmBuffer* value = banks.b[bb];
-        if (!fieldOf(DecodeAx(extra), field) || value == nullptr ||
-            value->kind != VmBufferKind::Struct || !FieldFits(value, field)) {
+        if (!StructFieldOf(DecodeAx(extra), field) || value == nullptr ||
+            value->kind != VmBufferKind::Struct || !detail::VmFieldFits(value, field)) {
             return VmFaultKind::ContractViolation; // null struct·다른 struct
         }
 
@@ -184,13 +156,19 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
         // struct A의 필드 ← B(C slot). 공유된 struct는 먼저 복제한다(COW).
         BytecodeTypeField field;
         VmBuffer*& slot = banks.b[a];
-        if (!fieldOf(DecodeAx(extra), field) || slot == nullptr ||
-            slot->kind != VmBufferKind::Struct || !FieldFits(slot, field) ||
+        if (!StructFieldOf(DecodeAx(extra), field) || slot == nullptr ||
+            slot->kind != VmBufferKind::Struct || !detail::VmFieldFits(slot, field) ||
             !mayStore(VmFieldBank(op), bb, c)) {
             return VmFaultKind::ContractViolation;
         }
 
-        if (slot->references > 1) {
+        // 필드나 바깥 값에 곧 되쓸 struct는 복제하지 않는다(ScriptRuntime 57장).
+        const bool buffered = VmFieldBank(op) == VmStructBufBank;
+        WriteInputs inputs;
+        inputs.buffers = Span<VmBuffer* const>(banks.b + bb, buffered ? 1 : 0);
+        const bool first = writtenInPlace_ == nullptr;
+        if (slot->references > 2 ||
+            (slot->references == 2 && !WritesBackInPlace(slot, slot->count, inputs))) {
             const Allocation allocation =
                 AllocateBytes(VmBufferKind::Struct, uint64(slot->count) * sizeof(uint64), budget);
             error = allocation.error;
@@ -221,6 +199,19 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
 
         uint64* target = VmStructSlots(slot) + field.offset;
         const uint64 previous = target[0]; // Buf 필드는 slot 하나다
+        if (first && writtenInPlace_ != nullptr) {
+            // 이 명령이 처음 고친다: 값이 정말 바뀌는지 적는다(57장 ip-D5).
+            bool same = true;
+            for (uint32 at = 0; at < c && same; ++at) {
+                same =
+                    bank == VmStructBufBank
+                        ? VmValuesSame(VmStructChild(target[at]), banks.b[bb + at], *this)
+                        : target[at] == (bank == VmStructScalarBank ? banks.s : banks.r)[bb + at];
+            }
+
+            inPlaceChanged_ = !same;
+        }
+
         store(slot, target, bank, bb, c);
         if (bank == VmStructBufBank) {
             Release(VmStructChild(previous));

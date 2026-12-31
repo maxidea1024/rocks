@@ -51,6 +51,8 @@ namespace {
 
 constexpr uint32 NoPosition = NumericLimits<uint32>::Max();
 constexpr uint32 BitsPerWord = 64;
+// 호출의 결과를 꺼낸 Buf 창 자리가 없다.
+constexpr uint32 NoWindowSlot = NumericLimits<uint32>::Max();
 constexpr uint32 WidthCount = 8; // I8…I64, U8…U64
 
 uint32 BankIndex(IrBank bank) noexcept {
@@ -144,9 +146,10 @@ BytecodeEncoder::BytecodeEncoder(TypeChecker& checker, uint32 module, BytecodeMo
       fieldIndex_(checker.allocator_), memberRanges_(checker.allocator_),
       memberNets_(checker.allocator_), order_(checker.allocator_), layoutOf_(checker.allocator_),
       firstPos_(checker.allocator_), start_(checker.allocator_), end_(checker.allocator_),
-      physFirst_(checker.allocator_), stringOf_(checker.allocator_),
-      blockAddress_(checker.allocator_), addresses_(checker.allocator_),
-      fixups_(checker.allocator_), switchFixups_(checker.allocator_) {
+      physFirst_(checker.allocator_), releases_(checker.allocator_), released_(checker.allocator_),
+      liveIn_(checker.allocator_), stringOf_(checker.allocator_), blockAddress_(checker.allocator_),
+      addresses_(checker.allocator_), fixups_(checker.allocator_),
+      switchFixups_(checker.allocator_) {
 }
 
 bool BytecodeEncoder::Fail(ErrorCode error) noexcept {
@@ -1378,6 +1381,219 @@ bool BytecodeEncoder::Allocate(bool keepLocals) noexcept {
         return false;
     }
 
+    liveIn_ = ::rocks::Move(liveIn);
+    liveWords_ = words;
+    return PlanReleases(liveIn_.View(), liveOut.View(), words, keepLocals);
+}
+
+bool BytecodeEncoder::HoldsMutable(uint32 vreg) const noexcept {
+    const uint32 type = f_->registers[TupleFirst(vreg)].type;
+    if (f_->registers[vreg].bank != IrBank::Buf || type == NoType) {
+        return false;
+    }
+
+    const uint32 value = checker_.NonOptional(type);
+    return value != checker_.stringType_ && !checker_.IsLanguage(value, "Text");
+}
+
+bool BytecodeEncoder::PlanReleases(Span<const uint64> liveIn, Span<const uint64> liveOut,
+                                   uint32 words, bool keepLocals) noexcept {
+    const IrFunction& f = *f_;
+    const uint32 registers = static_cast<uint32>(f.registers.Size());
+    releases_.Clear();
+    nextRelease_ = 0;
+
+    // 비울 수 있는 값이다. 매개변수와 this는 부른 쪽의 창이라 빼고, 디버거에 보일 지역도 뺀다.
+    Array<uint8>& released = released_;
+    if (!released.TryResize(registers)) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    bool any = false;
+    for (uint32 vreg = 0; vreg < registers; ++vreg) {
+        released[vreg] = start_[vreg] != NoPosition && HoldsMutable(vreg) ? 1 : 0;
+    }
+
+    if (f.self != NoIrRegister) {
+        released[f.self] = 0;
+    }
+
+    for (const uint32 parameter : f.parameters) {
+        released[parameter] = 0;
+    }
+
+    for (const IrLocal& local : f.locals) {
+        if (keepLocals && local.first != NoIrRegister) {
+            released[local.first] = 0;
+        }
+    }
+
+    for (const uint8 entry : released) {
+        any = any || entry != 0;
+    }
+
+    if (!any) {
+        return true;
+    }
+
+    // 블록의 끝까지 살아 있거나 끝 명령이 읽은 값(다음 블록의 처음에서 가른다)과, 명령을 거꾸로
+    // 훑으며 그 뒤에 살아 있는 값이다.
+    Array<uint64> leaving(checker_.allocator_);
+    Array<uint64> live(checker_.allocator_);
+    Array<Release> block(checker_.allocator_);
+    if (!leaving.TryResize(usize(words) * order_.Size()) || !live.TryResize(words)) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    auto has = [](const uint64* set, uint32 vreg) noexcept {
+        return (set[vreg / BitsPerWord] >> (vreg % BitsPerWord) & 1) != 0;
+    };
+    for (uint64& word : leaving) {
+        word = 0;
+    }
+
+    for (usize at = 0; at < order_.Size(); ++at) {
+        const IrBlock& entry = f.blocks[order_[at]];
+        const IrInstruction& last = f.instructions[entry.first + entry.count - 1];
+        for (uint32 word = 0; word < words; ++word) {
+            live[word] = liveOut[at * words + word];
+        }
+
+        ForEachAccess(
+            f, last,
+            [&](uint32 vreg) noexcept {
+                live[vreg / BitsPerWord] |= uint64(1) << (vreg % BitsPerWord);
+            },
+            [](uint32) noexcept {});
+        ForEachSuccessor(f, last, [&](uint32 next) noexcept {
+            const usize base = usize(layoutOf_[next]) * words;
+            for (uint32 word = 0; word < words; ++word) {
+                leaving[base + word] |= live[word];
+            }
+        });
+    }
+
+    // 바로 함수를 떠나는 명령이면 비울 것이 없다. frame의 레지스터를 VM이 모두 놓는다.
+    auto leaves = [&](uint32 number) noexcept {
+        const IrOp op = f.instructions[number].op;
+        return op == IrOp::Return || op == IrOp::ReturnError || op == IrOp::EndExecution ||
+               op == IrOp::Fault;
+    };
+    for (usize at = 0; at < order_.Size(); ++at) {
+        const IrBlock& entry = f.blocks[order_[at]];
+        const uint32 lastNumber = entry.first + entry.count - 1;
+        const uint64* in = liveIn.Data() + at * words;
+        const uint64* arrived = leaving.Data() + at * words;
+        for (uint32 vreg = 0; vreg < registers; ++vreg) {
+            if (leaves(entry.first) || released[vreg] == 0 || !has(arrived, vreg) ||
+                has(in, vreg)) {
+                continue;
+            }
+
+            // 그 레지스터를 이 블록에서 살아 있는 다른 값이 받았거나 이미 비우기로 했으면 지나간다.
+            const uint32 phys = physFirst_[vreg];
+            bool taken = false;
+            for (uint32 other = 0; other < registers && !taken; ++other) {
+                taken =
+                    f.registers[other].bank == IrBank::Buf && has(in, other) && Phys(other) == phys;
+            }
+
+            for (usize made = releases_.Size(); made > 0 && !taken; --made) {
+                const Release& earlier = releases_[made - 1];
+                if (earlier.instruction != entry.first || earlier.when != ReleaseWhen::BlockStart) {
+                    break;
+                }
+
+                taken = earlier.at == phys;
+            }
+
+            if (!taken &&
+                !releases_.TryPushBack(Release{entry.first, phys, ReleaseWhen::BlockStart})) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+        }
+
+        // 끝 명령은 빼고 거꾸로 본다. 그 명령 뒤에는 단어를 둘 자리가 없다.
+        for (uint32 word = 0; word < words; ++word) {
+            live[word] = liveOut[at * words + word];
+        }
+
+        block.Clear();
+        bool stored = true;
+        for (uint32 index = entry.first + entry.count; index > entry.first; --index) {
+            const uint32 number = index - 1;
+            const IrInstruction& current = f.instructions[number];
+            const bool last = number == lastNumber;
+            const usize firstOfThis = block.Size();
+            // 이 명령이 쓰는 값인지, 다른 결과가 phys를 받았는지다.
+            auto writes = [&](uint32 vreg) noexcept {
+                bool found = false;
+                ForEachAccess(
+                    f, current, [](uint32) noexcept {},
+                    [&](uint32 written) noexcept { found = found || written == vreg; });
+                return found;
+            };
+            auto covered = [&](uint32 vreg) noexcept {
+                bool found = false;
+                ForEachAccess(
+                    f, current, [](uint32) noexcept {},
+                    [&](uint32 written) noexcept {
+                        found =
+                            found || (written != vreg && f.registers[written].bank == IrBank::Buf &&
+                                      Phys(written) == physFirst_[vreg]);
+                    });
+                return found;
+            };
+            auto consider = [&](uint32 vreg) noexcept {
+                if (last || released[vreg] == 0 || has(live.Data(), vreg)) {
+                    return;
+                }
+
+                const uint32 phys = physFirst_[vreg];
+                for (usize made = firstOfThis; made < block.Size(); ++made) {
+                    if (block[made].at == phys) {
+                        return;
+                    }
+                }
+
+                // 호출의 인자는 부르기 전에 비운다. 결과가 같은 레지스터를 받아도 된다.
+                const bool argument = current.op == IrOp::Call && !writes(vreg);
+                if (argument || (!covered(vreg) && !leaves(number + 1))) {
+                    stored =
+                        stored && block.TryPushBack(Release{number, phys,
+                                                            argument ? ReleaseWhen::BeforeCall
+                                                                     : ReleaseWhen::AfterRead});
+                }
+            };
+            ForEachAccess(f, current, consider, consider);
+            // 거꾸로 훑으므로 이 명령의 항목은 부른 뒤, 부르기 전 순으로 둔다.
+            algo::Sort(Span<Release>(block.Data() + firstOfThis, block.Size() - firstOfThis),
+                       [](const Release& left, const Release& right) noexcept {
+                           return left.when != right.when ? left.when > right.when
+                                                          : left.at > right.at;
+                       });
+            ForEachAccess(
+                f, current, [](uint32) noexcept {},
+                [&](uint32 vreg) noexcept {
+                    live[vreg / BitsPerWord] &= ~(uint64(1) << (vreg % BitsPerWord));
+                });
+            ForEachAccess(
+                f, current,
+                [&](uint32 vreg) noexcept {
+                    live[vreg / BitsPerWord] |= uint64(1) << (vreg % BitsPerWord);
+                },
+                [](uint32) noexcept {});
+        }
+
+        for (usize left = block.Size(); left > 0; --left) {
+            stored = stored && releases_.TryPushBack(block[left - 1]);
+        }
+
+        if (!stored) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+    }
+
     return true;
 }
 
@@ -1486,27 +1702,38 @@ void BytecodeEncoder::RecordLocals(uint32 index) noexcept {
         entry.bank = static_cast<BytecodeBank>(BankOf(local.first));
         entry.flags = parameter ? BytecodeLocalParameter : uint8(0);
         const usize firstRun = out_.locals.Size();
-        for (const uint32 block : order_) {
+        // 블록 block의 명령 [from, to)에서 값이 있다고 적는다. emptied는 to 앞 명령이 부르기 전에
+        // 레지스터를 비운 주소다(없으면 Max).
+        const auto add = [&](uint32 block, uint32 from, uint32 to, uint32 emptied) noexcept {
             const IrBlock& at = f.blocks[block];
-            uint32 from = local.begin > at.first ? local.begin : at.first;
-            uint32 to = local.end < at.first + at.count ? local.end : at.first + at.count;
+            from = local.begin > from ? local.begin : from;
+            to = local.end < to ? local.end : to;
             if (from >= to) {
-                continue;
+                return true;
             }
 
             from = firstPos_[block] + from - at.first;
             to = firstPos_[block] + to - at.first;
             from = from > aliveFrom ? from : aliveFrom;
-            to = to < aliveTo ? to : aliveTo;
-            if (from >= to || addresses_[from] >= addresses_[to]) {
-                continue;
+            if (to > aliveTo) {
+                to = aliveTo;
+                emptied = NumericLimits<uint32>::Max();
+            }
+
+            if (from >= to) {
+                return true;
+            }
+
+            const uint32 until = addresses_[to] < emptied ? addresses_[to] : emptied;
+            if (addresses_[from] >= until) {
+                return true;
             }
 
             // 배치가 이어지면 앞 구간을 늘린다.
             if (out_.locals.Size() > firstRun &&
                 out_.locals[out_.locals.Size() - 1].endAddress == addresses_[from]) {
-                out_.locals[out_.locals.Size() - 1].endAddress = addresses_[to];
-                continue;
+                out_.locals[out_.locals.Size() - 1].endAddress = until;
+                return true;
             }
 
             if (entry.name == NoBytecodeIndex) {
@@ -1519,9 +1746,56 @@ void BytecodeEncoder::RecordLocals(uint32 index) noexcept {
             }
 
             entry.firstAddress = addresses_[from];
-            entry.endAddress = addresses_[to];
-            if (auto pushed = out_.locals.TryPushBack(entry); !pushed) {
-                Fail(pushed.Error());
+            entry.endAddress = until;
+            const auto pushed = out_.locals.TryPushBack(entry);
+            return pushed ? true : Fail(pushed.Error());
+        };
+        usize next = 0; // 아직 보지 않은 releases_의 항목
+        for (usize layout = 0; layout < order_.Size(); ++layout) {
+            const uint32 block = order_[layout];
+            const IrBlock& at = f.blocks[block];
+            const uint32 end = at.first + at.count;
+            if (released_[local.first] == 0) {
+                if (!add(block, at.first, end, NumericLimits<uint32>::Max())) {
+                    return;
+                }
+
+                continue;
+            }
+
+            // 다 쓰면 비우는 값이다(PlanReleases). 생존 구간 안에도 레지스터가 빈 곳이 있다: 다시
+            // 쓰기 전과, 값을 쓰지 않는 갈래다.
+            constexpr uint32 Absent = NumericLimits<uint32>::Max();
+            const uint64 live = liveIn_[layout * liveWords_ + local.first / BitsPerWord];
+            uint32 from = (live >> (local.first % BitsPerWord) & 1) != 0 ? at.first : Absent;
+            for (uint32 number = at.first; number < end; ++number) {
+                if (from == Absent) {
+                    ForEachAccess(
+                        f, f.instructions[number], [](uint32) noexcept {},
+                        [&](uint32 written) noexcept {
+                            from = written == local.first ? number + 1 : from;
+                        });
+                }
+
+                for (; next < releases_.Size() && releases_[next].instruction == number; ++next) {
+                    const Release& release = releases_[next];
+                    if (release.at != entry.first || release.when == ReleaseWhen::BlockStart ||
+                        from == Absent) {
+                        continue;
+                    }
+
+                    const uint32 emptied = release.when == ReleaseWhen::BeforeCall
+                                               ? release.address + 1
+                                               : NumericLimits<uint32>::Max();
+                    if (!add(block, from, number + 1, emptied)) {
+                        return;
+                    }
+
+                    from = Absent;
+                }
+            }
+
+            if (from != Absent && !add(block, from, end, NumericLimits<uint32>::Max())) {
                 return;
             }
         }
@@ -1566,6 +1840,40 @@ void BytecodeEncoder::Move(uint32 bank, uint32 to, uint32 from, SourceSpan span)
 
     const Opcode op = bank == 0 ? Opcode::MovS : bank == 1 ? Opcode::MovR : Opcode::MovB;
     Word(EncodeABC(op, to, from, 0), span);
+}
+
+void BytecodeEncoder::ReleaseRegisters(uint32 instruction, ReleaseWhen when,
+                                       SourceSpan span) noexcept {
+    for (; nextRelease_ < releases_.Size(); ++nextRelease_) {
+        Release& release = releases_[nextRelease_];
+        if (release.instruction != instruction || release.when != when) {
+            return;
+        }
+
+        release.address = static_cast<uint32>(out_.words.Size()) - firstWord_;
+        Word(EncodeABC(Opcode::LoadNullB, release.at, 0, 0), span);
+    }
+}
+
+void BytecodeEncoder::ReleaseWindow(Span<const uint32> values, uint32 result,
+                                    SourceSpan span) noexcept {
+    const uint32 window = registers_[static_cast<uint32>(BytecodeBank::Buf)];
+    uint32 slot = 0;
+    for (const uint32 value : values) {
+        if (value == NoIrRegister || f_->registers[value].bank != IrBank::Buf) {
+            continue;
+        }
+
+        if (HoldsMutable(value) || slot == result) {
+            Word(EncodeABC(Opcode::LoadNullB, window + slot, 0, 0), span);
+        }
+
+        ++slot; // Buf 값은 한 자리다
+    }
+
+    if (result != NoWindowSlot && result >= slot) {
+        Word(EncodeABC(Opcode::LoadNullB, window + result, 0, 0), span);
+    }
 }
 
 void BytecodeEncoder::ToWindow(Span<const uint32> values, SourceSpan span) noexcept {
@@ -1761,6 +2069,8 @@ bool BytecodeEncoder::EncodeBody(uint32 index, bool keepLocals) noexcept {
         // 문장의 시작은 블록을 넘지 않는다. 다음 블록은 다른 경로로도 온다 — 그 단어에 두면
         // 실행하지 않은 문장에서 멈춘다.
         statement_ = NoIrStatement;
+        ReleaseRegisters(entryBlock.first, ReleaseWhen::BlockStart,
+                         function.instructions[entryBlock.first].span);
         for (uint32 instruction = entryBlock.first;
              instruction < entryBlock.first + entryBlock.count; ++instruction) {
             if (auto pushed =
@@ -1773,7 +2083,9 @@ bool BytecodeEncoder::EncodeBody(uint32 index, bool keepLocals) noexcept {
             // 명령이 다른 문장이면 그 문장이 이긴다.
             const IrInstruction& current = function.instructions[instruction];
             statement_ = current.statement != NoIrStatement ? current.statement : statement_;
+            current_ = instruction;
             Instruction(current, static_cast<uint32>(at));
+            ReleaseRegisters(instruction, ReleaseWhen::AfterRead, current.span);
         }
     }
 
@@ -2044,6 +2356,7 @@ void BytecodeEncoder::Instruction(const IrInstruction& i, uint32 layoutIndex) no
 
         ToWindow(values.View(), span);
         Word(EncodeABx(Opcode::Emit, 0, Bx(SymbolRef(BytecodeRefKind::Event, i.extra))), span);
+        ReleaseWindow(values.View(), NoWindowSlot, span);
         return;
     }
     case IrOp::WaitEvent:
@@ -2324,6 +2637,8 @@ void BytecodeEncoder::EncodeCall(const IrInstruction& i) noexcept {
         Word(EncodeABC(Opcode::LoadNullB, Phys(receiver), 0, 0), span);
     }
 
+    // 여기서 다 쓴 인자는 창만 쥐게 한다. 받은 함수가 고칠 때 복제하지 않는다.
+    ReleaseRegisters(current_, ReleaseWhen::BeforeCall, span);
     Word(EncodeABx(op, 0, ref), span);
     uint32 offset = 0;
     if (mutating && i.a != NoIrRegister && BankOf(i.a) == BankOf(receiver)) {
@@ -2335,10 +2650,14 @@ void BytecodeEncoder::EncodeCall(const IrInstruction& i) noexcept {
         FromWindow(receiver, 0, span);
     }
 
-    if (movesReceiver) {
-        Word(EncodeABC(Opcode::LoadNullB, registers_[static_cast<uint32>(BytecodeBank::Buf)], 0, 0),
-             span);
-    }
+    // 창에 남은 버퍼를 놓는다: 인자와 옮긴 결과다. 다른 Sparks 함수의 인자는 RET이 놓으므로 옮긴
+    // 수신자만 남는다.
+    const bool callee = op == Opcode::Call || op == Opcode::CallW;
+    const uint32 left = !callee ? i.c : movesReceiver ? 1 : 0;
+    const bool returned =
+        i.a != NoIrRegister && f.registers[i.a].bank == IrBank::Buf && HoldsMutable(i.a);
+    ReleaseWindow(Span<const uint32>(f.operands.Data() + i.b, left),
+                  returned ? offset : NoWindowSlot, span);
 }
 
 void BytecodeEncoder::EncodeNew(const IrInstruction& i) noexcept {

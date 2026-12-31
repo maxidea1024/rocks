@@ -1951,9 +1951,14 @@ uint64 VmBufferLogicalBytes(const VmBuffer* buffer) noexcept {
 
 bool VmSession::FitsInstanceMemory(uint32 instance, uint32 at,
                                    const VmBuffer* incoming) const noexcept {
+    return FitsInstanceMemory(instance, at, VmLogicalBytes(incoming));
+}
+
+bool VmSession::FitsInstanceMemory(uint32 instance, uint32 at,
+                                   uint64 incomingBytes) const noexcept {
     // instance 필드가 직접 쥔 버퍼의 크기 합(원소 버퍼는 바깥 버퍼에 원소 크기로만 든다 — R22
     // 근사).
-    uint64 total = VmLogicalBytes(incoming);
+    uint64 total = incomingBytes;
     const Array<VmBuffer*>& buffers = instances_[instance].buffers;
     for (usize slot = 0; slot < buffers.Size(); ++slot) {
         if (slot != at) {
