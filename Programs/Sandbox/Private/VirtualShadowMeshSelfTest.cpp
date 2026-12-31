@@ -189,7 +189,6 @@ private:
     // 그래프가 끝난 뒤에 읽는 것이다.
     render::RenderHandle argumentsHandle_;
     render::RenderHandle instancesHandle_;
-    render::RenderHandle tableHandle_;
     render::RenderHandle flagsHandle_;
     Array<uint32> words_;
     Array<uint32> table_;
@@ -388,11 +387,11 @@ bool MeshRun::AddPasses(const render::SceneGpuFrame& frame) noexcept {
         out = exported ? exported.Value() : render::RenderHandle{};
         return exported.IsOk();
     };
-    return test_.Check(
-        meshes_.EndFrame(frame).IsOk() && exportBuffer(list.Value().arguments, argumentsHandle_) &&
-            exportBuffer(list.Value().instanceBuffer, instancesHandle_) &&
-            exportBuffer(pages->table, tableHandle_) && exportBuffer(pages->flags, flagsHandle_),
-        "the mesh frame ends");
+    return test_.Check(meshes_.EndFrame(frame).IsOk() &&
+                           exportBuffer(list.Value().arguments, argumentsHandle_) &&
+                           exportBuffer(list.Value().instanceBuffer, instancesHandle_) &&
+                           exportBuffer(pages->flags, flagsHandle_),
+                       "the mesh frame ends");
 }
 
 // 자리마다의 인자와 항목을 읽어 items_에 모은다. 용량을 벗어난 자리는 거짓이다.
@@ -458,7 +457,7 @@ void MeshRun::CompareList() noexcept {
     const usize tableWords = stage_.Maps().Blocks().Size() * VirtualShadowBlockCells;
     const bool read =
         table_.TryResize(tableWords).IsOk() && flags_.TryResize(stage_.Maps().FlagWords()).IsOk() &&
-        renderer_.ReadWords(tableHandle_, 0, Span<uint32>(table_.Data(), table_.Size())) &&
+        renderer_.ReadWords(stage_.Table(), 0, Span<uint32>(table_.Data(), table_.Size())) &&
         renderer_.ReadWords(flagsHandle_, 0, Span<uint32>(flags_.Data(), flags_.Size()));
     if (!test_.Check(read, "the page table reads back") || !ReadList()) {
         return;
@@ -611,8 +610,7 @@ bool MeshRun::RunFrame(bool comparesDepth, uint32 capacity) noexcept {
         reads_.Compare(stage_, spheres, table_.View());
     }
 
-    render::RenderHandle* const handles[] = {&argumentsHandle_, &instancesHandle_, &tableHandle_,
-                                             &flagsHandle_};
+    render::RenderHandle* const handles[] = {&argumentsHandle_, &instancesHandle_, &flagsHandle_};
     for (render::RenderHandle* const handle : handles) {
         renderer_.Retire(*handle);
         *handle = render::RenderHandle{};

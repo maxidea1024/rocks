@@ -106,19 +106,20 @@ bool VirtualShadowTestStage::BuildLights() noexcept {
     render::RenderLightDesc lamp;
     lamp.kind = render::RenderLightKind::Point;
     lamp.position = base + Vec3d(0.0, 0.0, 250.0);
-    lamp.direction = Vec3d(0.0, 0.0, -1.0);
+    // 광원의 direction은 빛이 오는 쪽이다.
+    lamp.direction = Vec3d(0.0, 0.0, 1.0);
     lamp.tangent = Vec3d(1.0, 0.0, 0.0);
     lamp.attenuationRadius = 2000.0;
     lamp.castShadows = true;
     render::RenderLightDesc spot = lamp;
     spot.kind = render::RenderLightKind::Spot;
     spot.position = base + Vec3d(-900.0, 0.0, 300.0);
-    spot.direction = Vec3d(0.96, 0.0, -0.28);
+    spot.direction = Vec3d(-0.96, 0.0, 0.28);
     spot.tangent = Vec3d(0.0, 1.0, 0.0);
     spot.cosOuterCone = 0.8f;
     render::RenderLightDesc sun = lamp;
     sun.kind = render::RenderLightKind::Directional;
-    sun.direction = VirtualShadowTestSunDirection;
+    sun.direction = VirtualShadowTestSunDirection * -1.0;
     // spot은 늘 가만히 있다.
     lamp.position.x += moved * LampStep;
     sun.direction = (sun.direction + Vec3d(0.0, moved * SunStep, 0.0)).NormalizedOr(sun.direction);
