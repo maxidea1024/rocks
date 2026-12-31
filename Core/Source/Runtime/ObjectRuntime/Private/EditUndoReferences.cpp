@@ -944,7 +944,8 @@ Result<void> UndoReferencePlan::PrepareStruct(ObjectRegistry& registry,
 
     unit.place = place.Value();
     return AppendStructSwapChanges(registry, access, type, unit.place,
-                                   UndoReferenceAccess::Blocks(record)[0], targets_, edges_);
+                                   UndoReferenceAccess::Blocks(record)[0], counts_, targets_,
+                                   edges_);
 }
 
 void UndoReferencePlan::Publish(ObjectBatchPublish& batch) noexcept {
