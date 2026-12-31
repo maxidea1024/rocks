@@ -564,15 +564,15 @@ Result<void> MarkdownView::OnPaint(PaintList& list, int32 layer) const noexcept 
              layer});
     };
     const auto addRounded = [&](const Box2<float>& box, const ColorRef& color,
-                                float radius) noexcept {
+                                const Vec4& radii) noexcept {
         const Vec2 size = box.max - box.min;
         PaintBox shape{GetGeometry().MakeChild(size, {1, 0, 0, 1, box.min.x, box.min.y}, {}, {})};
         shape.color = color.Resolve(list.Theme(), list.ColorContext());
         shape.layer = layer;
-        if (radius > 0) {
+        if (radii != Vec4{}) {
             shape.roundedBox = true;
             shape.roundedSize = size;
-            shape.cornerRadius = Vec4{radius, radius, radius, radius};
+            shape.cornerRadius = radii;
         }
 
         return list.TryAddBox(shape);
@@ -588,7 +588,9 @@ Result<void> MarkdownView::OnPaint(PaintList& list, int32 layer) const noexcept 
         const Box2<float>& box = record.bounds;
         switch (block.kind) {
         case MarkdownBlockKind::CodeBlock:
-            painted = addRounded(box, style_.codeBackground, style_.codeRadius);
+            painted = addRounded(
+                box, style_.codeBackground,
+                {style_.codeRadius, style_.codeRadius, style_.codeRadius, style_.codeRadius});
             break;
         case MarkdownBlockKind::Heading:
             if (block.level <= MarkdownRuledHeadingLevels) {
@@ -609,7 +611,15 @@ Result<void> MarkdownView::OnPaint(PaintList& list, int32 layer) const noexcept 
         case MarkdownBlockKind::TableRow:
             if (style_.tableRows) {
                 if (!block.header) {
-                    painted = addRounded(box, style_.tableRow, style_.tableRowRadius);
+                    // 줄들이 한 덩어리로 보이게 바깥 모서리만 둥글다.
+                    const usize firstRow = block.parent + 1;
+                    const usize firstBody =
+                        blocks[firstRow].header ? records_[firstRow].subtreeEnd : firstRow;
+                    const float top = i == firstBody ? style_.tableRowRadius : 0.0f;
+                    const float bottom = record.subtreeEnd == records_[block.parent].subtreeEnd
+                                             ? style_.tableRowRadius
+                                             : 0.0f;
+                    painted = addRounded(box, style_.tableRow, {top, top, bottom, bottom});
                 }
             } else if (block.header) {
                 painted =

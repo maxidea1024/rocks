@@ -20,7 +20,7 @@ constexpr float MenuCheckMargin = 6.0f;
 constexpr Vec4 MenuIconPadding{2, 0, 3, 0};
 constexpr float MenuDescriptionPadding = 1.0f;
 constexpr Vec4 MenuHeading{8, 5, 8, 8};
-constexpr float TableRowRadius = 6.0f;
+constexpr float TableRowRadius = 8.0f;
 constexpr float CodeRadius = 6.0f;
 constexpr float InlineCodeRadius = 4.0f;
 constexpr float TextBoxRadius = 6.0f;

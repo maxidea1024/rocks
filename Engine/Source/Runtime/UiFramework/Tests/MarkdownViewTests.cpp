@@ -345,6 +345,40 @@ TEST(UiFramework_MarkdownViewTableColumns) {
     CHECK(bench.Bounds(second).max.x > 5);
 }
 
+// 줄마다 바탕을 그리는 표는 한 덩어리로 보인다. 첫 줄의 위와 마지막 줄의 아래 모서리만 둥글고,
+// 머리 줄은 바탕이 없다. 줄이 하나면 네 모서리가 둥글다.
+TEST(UiFramework_MarkdownViewRoundsTheTableRowsTogether) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    MarkdownStyle style;
+    style.tableRows = true;
+    style.tableRowRadius = 8;
+    style.tableRowGap = 1;
+    bench.view->SetStyle(style);
+    const auto radii = [&bench](StringView markdown, usize count,
+                                const Vec4* expected) noexcept -> bool {
+        PaintList list(bench.allocator);
+        if (!bench.Set(markdown) || !bench.Layout(200) || !bench.view->OnPaint(list, 0) ||
+            list.Boxes().Size() != count) {
+            return false;
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            if (list.Boxes()[index].cornerRadius != expected[index]) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const Vec4 three[] = {{8, 8, 0, 0}, {}, {0, 0, 8, 8}};
+    CHECK(radii("| h |\n|---|\n| a |\n| b |\n| c |", 3, three));
+    // 뒤에 다른 글과 표가 와도 저마다 센다.
+    const Vec4 apart[] = {{8, 8, 8, 8}, {8, 8, 0, 0}, {0, 0, 8, 8}};
+    CHECK(radii("| h |\n|---|\n| a |\n\ntext\n\n| h |\n|---|\n| b |\n| c |\n\nend", 3, apart));
+    CHECK(radii("| h |\n|---|", 0, nullptr));
+}
+
 // 빈 셀과 이스케이프한 \|는 표 셀이 된다.
 TEST(UiFramework_MarkdownViewTableEdgeCells) {
     MarkdownTestBench bench;
