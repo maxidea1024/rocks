@@ -151,12 +151,13 @@ self-test는 창이 늘면서 한 번에 60분이 넘게 걸린다. 끝의 창 �
 | `--self-test-list` | 고른 검사의 이름과 걸리는 시간(초)을 도는 차례로 알리고 끝낸다. 창과 장치를 만들지 않는다 |
 | `--self-test-folder=<폴더>` | self-test 프로젝트와 캡처를 둘 폴더다. 없으면 `Saved/RocksStrata`다. 여러 개를 함께 돌리면 저마다 다른 폴더를 준다 |
 
-- **이름.** `Tryout`, `Level.Viewport`, `NewAsset.StaticMesh`처럼 점으로 묶는다. 끝에 `*`를 쓰면 앞이 같은 것 모두다(`NewAsset.*`). 대소문자는 가리지 않는다. 어느 검사와도 맞지 않는 이름이 하나라도 있거나 고른 것이 없으면 그 이름을 Error로 알리고 `InvalidArguments`로 끝낸다. 오타 하나로 아무것도 검사하지 않고 통과하면 안 된다.
-- **기대는 검사.** 앞 검사가 만든 것을 쓰는 검사는 표의 `needs`에 그 이름을 적는다. 고르면 함께 돈다. 기대는 검사를 skip으로 뺐으면 오류다. 지금은 셋이다. Save Content 물음은 앞의 머티리얼 창 검사가 열어 둔 사본을 썼는데, 자기 사본을 만들도록 바꿔 따로 돌 수 있다.
+- **이름.** `Tryout`, `Level.Viewport`, `NewAsset.StaticMesh`처럼 점으로 묶는다. 끝에 `*`를 쓰면 앞이 같은 것 모두다(`NewAsset.*`). 대소문자는 가리지 않는다. 어느 검사와도 맞지 않는 이름이 하나라도 있거나, 고른 것이 없거나, 인자의 값이 비었으면 그 이름을 Error로 알리고 `InvalidArguments`로 끝낸다. 오타 하나로 아무것도 검사하지 않고 통과하면 안 된다.
+- **기대는 검사.** 앞 검사가 만든 것을 쓰는 검사는 표의 `needs`에 그 이름을 적는다(둘까지). 고르면 함께 돈다. 기대는 검사를 skip으로 뺐으면 오류다. 기대는 것이 없으면 건너뛰지 않고 실패한다. Save Content 물음은 앞의 머티리얼 창 검사가 열어 둔 사본을 썼는데, 자기 사본을 만들도록 바꿔 따로 돌 수 있다.
 
 | 검사 | 기대는 것 |
 |---|---|
 | `SampleAssets` | `NewAsset.SoundGraph`가 만든 소리 에셋 |
+| `Level.Tryout`, `Level.Viewport` | 레벨에 끌어다 놓는, `NewAsset.SoundGraph`가 만든 소리 에셋 |
 | `Level.Tryout`, `Level.Picture`, `Level.Viewport` | `Level`이 만들어 연 레벨 |
 | `MeshPreview.SkeletalMesh`, `Sample.*` | `MeshPreview.Import`가 임포트한 스킨 메시 |
 
@@ -165,7 +166,7 @@ self-test는 창이 늘면서 한 번에 60분이 넘게 걸린다. 끝의 창 �
 - **늘 하는 것.** 셸 구조 검사와 끝의 "열린 레벨이 없다" 검사는 고르지 않아도 한다. 다른 검사가 모두 그 위에 선다.
 - **사용자 프로젝트.** 콘텐츠를 바꾸는 검사(`scratchOnly`)는 self-test가 만든 프로젝트에서만 있다. 프로젝트를 준 실행에서 그 이름을 고르면 맞는 것이 없다는 오류다.
 - **되풀이 없애기.** 에셋 새로 고침 검사(`AssetRefresh`)는 메시가 보일 때까지 기다리려고 메시 편집기의 창 검사를 통째로 한 번 더 돌았다(200초). 로드가 끝날 때까지 기다리는 것으로 바꾼다. 그 창 검사는 `MeshPreview.StaticMesh`가 한다.
-- **함께 돌릴 때.** 프로젝트와 캡처 말고 나누어 쓰는 것은 엔진 콘텐츠와 셰이더 캐시인데, 에디터 여러 개가 함께 쓰는 자리라 그대로 둔다. WARP는 CPU를 모두 쓰므로 프로세스 수만큼 빨라지지는 않는다.
+- **함께 돌릴 때.** self-test는 폴더의 `SelfTest.lock`을 잠그고 돈다. 같은 폴더를 쓰는 self-test가 이미 돌고 있으면 그 프로젝트를 지우지 않고 오류로 끝낸다. 프로젝트와 캡처 말고 나누어 쓰는 것은 엔진 콘텐츠와 셰이더 캐시인데, 에디터 여러 개가 함께 쓰는 자리라 그대로 둔다. WARP는 CPU를 모두 쓰므로 프로세스 수만큼 빨라지지는 않는다.
 - **시험.** 고르기(그대로, `*`, 대소문자, 맞지 않는 이름, 빈 항목), 빼기, 기대는 것 더하기와 뺀 것에 기대는 오류, 나누기(모두 모으면 전부, 몫마다 기대는 것이 있음, 같은 답, 빈 몫, 틀린 글), 표의 이름이 겹치지 않고 `needs`가 앞에 있음, 돌지 않은 것 찾기를 EditorTests가 장치 없이 본다.
 
 ### 16.11 개정 기록
@@ -182,4 +183,4 @@ self-test는 창이 늘면서 한 번에 60분이 넘게 걸린다. 끝의 창 �
 | 8 | self-test 프레임 돌리기(16.14절): `DrawShellFrames`는 Step 오류만 실패로 본다 — 다시 그린 창이 없음은 실패가 아니고, 그려졌는지는 캡처(NotReady 재시도)가 본다. 시간에 따라 갈리던 "The shell drew no frame" 실패 여섯 건 해소 |
 | 9 | 셸의 시작 단계 넘기기(16.14절 — 사용자 보고 "스플래시가 5–7%에서 한참 멈춘다"): `EditorShellArgs::enterStartupStage`로 장치 생성 직전 Shaders, lane 시작 뒤 FirstFrame. 셰이더 컴파일이 FirstFrame 첫머리에 문구 없이 묻혀 있었다 |
 | 10 | 16.5절 1·16.6절 STD300(사용자 보고 "자동 시험 끝에 빨강·초록 화면이 잠깐 보인다", 종료 때 사용 중 GPU 자원 해제): self-test가 창을 하나도 띄우지 않음, 그래픽 검증을 늘 켜고 오류가 있으면 실패, `--graphics-validation`·`--gpu-validation` |
-| 12 | self-test를 고르고 나누기(16.15절): 검사마다 이름, `--self-test-only`·`--self-test-skip`·`--self-test-part`·`--self-test-list`·`--self-test-folder`, 기대는 검사, 빠진 검사 알림, 에셋 새로 고침 검사의 되풀이 없애기 |
+| 12 | self-test를 고르고 나누기(16.15절, 리뷰 반영: 둘에 기대는 검사, 폴더 잠금, 빈 값 오류): 검사마다 이름, `--self-test-only`·`--self-test-skip`·`--self-test-part`·`--self-test-list`·`--self-test-folder`, 기대는 검사, 빠진 검사 알림, 에셋 새로 고침 검사의 되풀이 없애기 |

@@ -30,6 +30,9 @@ class ConfigContext;
 
 namespace rocks::editor {
 
+// 인자를 잘못 준 종료 코드다(호스트와 셸이 같은 값을 쓴다).
+inline constexpr int32 ShellInvalidArgumentsExitCode = 2;
+
 // 프로젝트를 열지 못한 종료 코드다(Docs/Design/RocksStrata 22.2절 STD43 — 호스트가 위치 인자를 풀지
 // 못할 때와 셸이 세션을 열지 못할 때 같은 값을 쓴다).
 inline constexpr int32 ShellProjectOpenFailedExitCode = 12;
