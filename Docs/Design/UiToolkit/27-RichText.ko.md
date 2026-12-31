@@ -131,8 +131,10 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 ### 27.8c 글자 둘레만 칠하는 바탕(2026-12-31)
 
 - 지금의 `highlight`는 줄 높이를 꽉 채운다. 문장 안의 코드 글자에 쓰면 줄 간격까지 칠해져 아래로 늘어지고, 두 줄로 나뉘면 위아래가 붙는다.
-- `LabelDecoration`과 `RichTextRunStyle`에 `highlightRadius`를 더한다. 0(기본)이면 지금과 같다. 0보다 크면 그 글자의 자연 높이(ascent + descent)만 칠하고, 양 끝을 2씩 내밀고, 그 반경으로 둥글린다. 이어진 같은 바탕은 줄마다 상자 하나다.
-- 내민 2는 글자를 밀지 않는다. 옆 글자와의 사이는 글자 사이 공백이 만든다.
+- `LabelDecoration`과 `RichTextRunStyle`에 `highlightRadius`를 더한다. 0(기본)이면 지금과 같다. 0보다 크면 그 글자의 자연 높이(ascent + descent)만 칠하고, 양 끝을 3씩 내밀고, 그 반경으로 둥글린다. 이어진 같은 바탕은 줄마다 상자 하나다.
+- 바탕을 두르는 글자의 양 끝에는 4를 비운다(2027-01-01). 처음에는 내민 폭이 글자를 밀지 않게 했는데, 쉼표처럼 공백 없이 이어지는 글자에 바탕이 붙었다.
+  - `TextShapeRun`과 `text::ParagraphRun`의 `spaceBefore`·`spaceAfter`가 그 폭이다. 셰이퍼는 run의 양 끝 클러스터의 `advance`에 더하고, `TextCluster`의 `spaceLeft`·`spaceRight`에 적는다. 줄바꿈·선택·커서는 `advance`만 보므로 따로 고칠 것이 없다. RTL 글자면 앞이 오른쪽이다.
+  - 바탕은 비운 폭을 빼고 칠한다. 이어진 같은 바탕 안에서는 글꼴이 바뀌어도 벌어지지 않는다.
 - 찾은 글 강조와 고른 글은 지금처럼 줄 높이를 채운다.
 
 ### 27.9 레이블 쪽 바탕(UW4r1 — `TextLabel`)

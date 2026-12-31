@@ -7,6 +7,7 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/PlainLabel.h>
 
+#include "../RoundHighlight.h"
 #include "RichTextLinkTarget.h"
 #include "RichTextObjectText.h"
 
@@ -459,7 +460,23 @@ Result<void> RichText::BuildRuns(Span<const Segment> segments, Span<const Resolv
                                  Array<TextShapeRun>& runs) noexcept {
     // 셰이핑 run: 글꼴이 같은 이웃 글자 구간을 묶고, 객체는 따로다(중앙 정렬 객체는 우선 높이만큼
     // 기준선 위 — 셰이핑 뒤 문단 값으로 고친다).
-    for (const Segment& segment : segments) {
+    // 둥근 바탕의 양 끝에는 옆 글자와의 사이를 둔다(27.8c절). 이어진 같은 바탕은 한 덩어리다.
+    const auto isRound = [&](usize index) noexcept {
+        return !segments[index].object && resolved[segments[index].index].highlight &&
+               resolved[segments[index].index].highlightRadius > 0.0f;
+    };
+    const auto continues = [&](usize index) noexcept {
+        if (index == 0 || index >= segments.Size() || !isRound(index - 1) || !isRound(index)) {
+            return false;
+        }
+
+        const ResolvedStyle& before = resolved[segments[index - 1].index];
+        const ResolvedStyle& after = resolved[segments[index].index];
+        return before.highlight == after.highlight &&
+               before.highlightRadius == after.highlightRadius;
+    };
+    for (usize index = 0; index < segments.Size(); ++index) {
+        const Segment& segment = segments[index];
         TextShapeRun run;
         run.byteEnd = segment.end;
         if (segment.object) {
@@ -471,9 +488,13 @@ Result<void> RichText::BuildRuns(Span<const Segment> segments, Span<const Resolv
             run.objectDescent = object.baselineOffset ? *object.baselineOffset : 0.0f;
         } else {
             run.font = resolved[segment.index].font;
-            if (!runs.IsEmpty() && !runs[runs.Size() - 1].object &&
-                runs[runs.Size() - 1].font == run.font) {
-                runs[runs.Size() - 1].byteEnd = run.byteEnd;
+            run.spaceBefore = isRound(index) && !continues(index) ? RoundHighlightSpace : 0.0f;
+            run.spaceAfter = isRound(index) && !continues(index + 1) ? RoundHighlightSpace : 0.0f;
+            TextShapeRun* const last = runs.IsEmpty() ? nullptr : &runs[runs.Size() - 1];
+            if (last != nullptr && !last->object && last->font == run.font &&
+                last->spaceAfter == 0.0f && run.spaceBefore == 0.0f) {
+                last->byteEnd = run.byteEnd;
+                last->spaceAfter = run.spaceAfter;
                 continue;
             }
         }

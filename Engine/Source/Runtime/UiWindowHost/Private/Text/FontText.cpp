@@ -1083,7 +1083,9 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
                                                 .objectAdvance = run.objectAdvance,
                                                 .objectAscent = run.objectAscent,
                                                 .objectDescent = run.objectDescent,
-                                                .font = runFont});
+                                                .font = runFont,
+                                                .spaceBefore = run.spaceBefore,
+                                                .spaceAfter = run.spaceAfter});
         if (!added) {
             return FinishAssetText(label, plain, source, assets, Move(added));
         }

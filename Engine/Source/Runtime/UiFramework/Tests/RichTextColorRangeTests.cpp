@@ -102,8 +102,8 @@ TEST(UiFramework_RichTextRangesSurviveARebuildOfTheSameText) {
     CHECK(!bench.At(4).highlight.HasValue());
 }
 
-// 반경이 있는 바탕은 글자 높이만 덮고 양 끝을 2 내민다. 두 줄로 나뉘면 줄마다 하나이고 서로
-// 닿지 않는다. 찾은 글 강조는 그 위에서 줄 높이를 채운다.
+// 반경이 있는 바탕은 글자 높이만 덮고 양 끝을 3 내민다. 옆 글자와는 4를 비워 닿지 않는다. 두 줄로
+// 나뉘면 줄마다 하나이고 서로 닿지 않는다. 찾은 글 강조는 그 위에서 줄 높이를 채운다.
 TEST(UiFramework_RichTextRoundHighlightHugsTheText) {
     ColorRangeTestBench bench;
     REQUIRE(bench.Build("ab<Mark>cdefgh</>", 25));
@@ -121,8 +121,10 @@ TEST(UiFramework_RichTextRoundHighlightHugsTheText) {
 
     REQUIRE(rounded.Size() == 2);
     const float top = rounded[0].geometry.layout.Apply({}).y;
-    CHECK(rounded[0].geometry.layout.Apply({}).x == 8.0f);
-    CHECK(rounded[0].geometry.size.x == 19.0f);
+    CHECK(rounded[0].geometry.layout.Apply({}).x == 11.0f);
+    CHECK(rounded[0].geometry.size.x == 16.0f);
+    CHECK(rounded[1].geometry.layout.Apply({}).x == -3.0f);
+    CHECK(rounded[1].geometry.size.x == 26.0f);
     CHECK(rounded[0].geometry.size.y == 12.5f);
     CHECK(top == 6.25f);
     CHECK(rounded[1].geometry.layout.Apply({}).y == top + 25.0f);
@@ -131,6 +133,28 @@ TEST(UiFramework_RichTextRoundHighlightHugsTheText) {
     REQUIRE(bench.rich.rich->SetHighlightRanges(found, ColorRangeTestKey));
     CHECK(bench.At(2).highlightRadius == 0.0f);
     CHECK(bench.At(3).highlightRadius == 3.0f);
+}
+
+// 이어진 같은 바탕 안에서는 글꼴이 바뀌어도 벌어지지 않는다. 바탕이 없는 글은 그대로다.
+TEST(UiFramework_RichTextRoundHighlightKeepsItsDistance) {
+    ColorRangeTestBench bench;
+    REQUIRE(bench.rich.Make());
+    REQUIRE(bench.rich.rich->Styles().Set(
+        "Mark", {.highlight = ColorRangeTestMark, .highlightRadius = 3.0f}));
+    REQUIRE(bench.rich.rich->Styles().Set("Heavy", {.typeface = Typeface::Bold}));
+    REQUIRE(bench.rich.Set("ab<Mark>c<Heavy>d</>e</>,f"));
+    const auto clusters = bench.rich.rich->Label()->ShapedClusters();
+    REQUIRE(clusters.Size() == 7);
+    const float letter = clusters[0].advance;
+    CHECK(clusters[1].advance == letter && clusters[5].advance == letter);
+    CHECK(clusters[2].spaceLeft == 4.0f && clusters[2].advance == letter + 4.0f);
+    CHECK(clusters[3].advance == letter);
+    CHECK(clusters[4].spaceRight == 4.0f && clusters[4].advance == letter + 4.0f);
+
+    REQUIRE(bench.rich.Set("ab<Heavy>cd</>ef"));
+    for (const text::TextCluster& cluster : bench.rich.rich->Label()->ShapedClusters()) {
+        CHECK(cluster.spaceLeft == 0.0f && cluster.spaceRight == 0.0f);
+    }
 }
 
 } // namespace rocks::ui

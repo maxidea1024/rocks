@@ -18,6 +18,9 @@ namespace rocks::text {
 // 객체 — Docs/Design/UiToolkit 27.5절, UE run GetMaxHeight·GetBaseLine). 줄 높이는 그 줄의 최대
 // ascent + 최대 descent다. 거짓이면 문단 값(Layout의 baseline·lineHeight)을 쓴다. descent는
 // 음수일 수 있다(기준선 위에 뜬 객체). ascent + descent는 0 이상이어야 한다.
+//
+// spaceLeft·spaceRight는 advance 가운데 글자의 왼쪽·오른쪽에 비운 폭(px)이다(ParagraphRun의
+// spaceBefore·spaceAfter). 배치는 advance만 보고, 글자 바탕은 이만큼을 빼고 칠한다.
 struct TextCluster {
     usize byteEnd = 0;
     float advance = 0;
@@ -28,6 +31,8 @@ struct TextCluster {
     bool hasMetrics = false;
     float ascent = 0;
     float descent = 0;
+    float spaceLeft = 0;
+    float spaceRight = 0;
 };
 
 enum class TextAlignment : uint8 {

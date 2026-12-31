@@ -1,3 +1,4 @@
+#include "RoundHighlight.h"
 #include "TextLabelReveal.h"
 
 #include <UiFramework/Text/TextLabel.h>
@@ -22,9 +23,6 @@ constexpr float DecorationThicknessDivisor = 16.0f;
 // 글꼴 값이 있는 클러스터의 취소선 가운데는 기준선에서 ascent의 이 비율만큼 위다(Docs/Design/
 // UiToolkit 27.5절).
 constexpr float StrikeAscentFraction = 0.3f;
-
-// 글자 높이만 덮는 둥근 바탕이 글자의 양 끝 밖으로 내미는 폭이다(27.8c절).
-constexpr float RoundHighlightReach = 2.0f;
 
 float WrapLimit(float requested, bool automatic, float allotted) noexcept {
     if (!automatic || allotted == 0) {
@@ -985,6 +983,9 @@ Result<void> TextLabel::PaintHighlights(PaintList& list, const Geometry& area, i
         const auto& last = visual[line.firstVisual + end - 1];
         const float length = last.x + last.advance - first.x;
         if (highlight && length > 0 && radius > 0) {
+            // 옆 글자와 떼려고 비운 폭은 칠하지 않는다.
+            const float left = first.x + clusters_[first.logicalIndex].spaceLeft;
+            const float right = last.x + last.advance - clusters_[last.logicalIndex].spaceRight;
             float ascent = 0;
             float descent = 0;
             for (usize index = begin; index < end; ++index) {
@@ -997,9 +998,8 @@ Result<void> TextLabel::PaintHighlights(PaintList& list, const Geometry& area, i
             }
 
             const auto box = area.MakeChild(
-                {length + 2 * RoundHighlightReach, ascent + descent},
-                {1, 0, 0, 1, first.x - RoundHighlightReach, line.y + line.baseline - ascent}, {},
-                {});
+                {right - left + 2 * RoundHighlightReach, ascent + descent},
+                {1, 0, 0, 1, left - RoundHighlightReach, line.y + line.baseline - ascent}, {}, {});
             LinearColor fill = highlight->Resolve(list.Theme(), list.ColorContext());
             fill.a *= opacity;
             const Brush brush = StyleBrush::RoundedBox(fill, radius, {}, 0)
