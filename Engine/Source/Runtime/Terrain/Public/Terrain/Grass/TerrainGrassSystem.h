@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <Terrain/Grass/TerrainGrassHold.h>
 #include <Terrain/Grass/TerrainGrassSystemStats.h>
 
 namespace rocks {
@@ -52,6 +53,18 @@ public:
 
     void ClearExclusionBoxes() noexcept;
 
+    // 카메라가 곧 갈 자리(world, cm)의 grass를 심어 두고, 핸들을 놓을 때까지 지우지 않는다. 컷
+    // 직후에 빈 땅이 보이지 않게 한다. 한 위치에 핸들 하나이고 여럿을 함께 쥘 수 있다. 움직이는
+    // 카메라면 길의 몇 자리를 쥔다. 카메라 둘레의 grass를 만드는 속도는 그대로이고, 쥔 자리에 같은
+    // 상한을 한 벌 더 쓴다. 쓰는 차례와 약속하지 않는 것은 TerrainGrassHold의 주석에 있다. 오류:
+    // 유한하지 않은 위치 InvalidArgument, World에 붙기 전이나 끝난 뒤 NotReady, 할당 실패
+    // OutOfMemory.
+    //
+    // 사용 예:
+    //   auto held = terrains->Grass().HoldAround(nextCamera);
+    //   if (held) { flowers_ = Move(held.Value()); }
+    Result<TerrainGrassHold> HoldAround(const Vec3d& viewLocation) noexcept;
+
     // 참이면 grass를 네 배 빨리 만든다(UE SetGrassCreationPrioritized). 화면이 멈춰 보여도 되는
     // 동안(지형 편집 모드, 로딩 화면) 켠다.
     void SetPrioritized(bool prioritized) noexcept;
@@ -83,7 +96,7 @@ private:
 
     struct State;
 
-    Result<void> Initialize() noexcept;
+    Result<void> Initialize(World& world) noexcept;
     // 도는 작업을 기다리고 모두 놓는다. 컴포넌트는 World가 지운다.
     void Deinitialize(World& world) noexcept;
     // 색인에 든 component의 grass 입력이 바뀌었거나 새로 들었다. 값은 다음 Tick에 읽는다.

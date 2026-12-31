@@ -53,10 +53,12 @@ struct RaySurfaceDifference {
     float firstRaster[3] = {};
 };
 
-// ignored(pixel, channel)가 참인 채널은 견주지 않는다. 비우면 모두 견준다.
+// ignored(pixel, channel)가 참인 채널과 skipped(픽셀마다 하나)가 0이 아닌 픽셀은 견주지 않는다.
+// 비우면 모두 견준다. skipped의 크기가 픽셀 수와 다르면 결과의 readable이 거짓이다.
 struct RaySurfaceFilter {
     bool (*ignored)(const RaySurfaceImages& images, rocks::int32 pixel,
                     rocks::uint32 channel) noexcept = nullptr;
+    rocks::Span<const rocks::uint8> skipped;
 };
 
 RaySurfaceDifference CompareRaySurface(const RaySurfaceImages& images, RaySurfaceKind kind,

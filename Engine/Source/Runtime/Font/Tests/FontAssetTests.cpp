@@ -203,6 +203,41 @@ TEST(Font_SettingsConvertToTextLayout) {
     CHECK(converted.modeOverride.sdfApproximation == text::FontRasterMode::Sdf);
 }
 
+// 게임과 글꼴 편집기가 face의 기술을 만드는 함수다(Docs/Design/Font 17.9절).
+TEST(Font_FaceDescriptionCarriesEverySetting) {
+    FontAssetScene scene;
+    REQUIRE(scene.ready);
+    asset_test::TestBulkSource bulk;
+    FillEveryField(scene, bulk);
+    REQUIRE(scene.ready);
+    SystemAllocator allocator;
+    auto data = text::FontFaceData::TryCreate(allocator, FaceBytes);
+    REQUIRE(data);
+
+    constexpr int32 SubFace = 3;
+    FontFace& face = scene.EditFace();
+    const text::FontFaceDesc desc = MakeFontFaceDesc(face, data.Value(), SubFace, true);
+    CHECK(desc.data.Get() == data.Value().Get());
+    CHECK(desc.subFaceIndex == SubFace);
+    CHECK(desc.hinting == text::FontHinting::Monochrome);
+    CHECK(desc.layoutMethod == text::FontLayoutMethod::BoundingBox);
+    CHECK(desc.overrideAscent && desc.ascentOverride == -100);
+    CHECK(desc.overrideDescent && desc.descentOverride == 100);
+    CHECK(desc.distanceField == ToTextFont(face.distanceField));
+    CHECK(!desc.distanceField.isFixed);
+
+    // 조합 글꼴이 재정의를 끄면 값도 비운다. 남으면 같은 face가 둘로 열린다.
+    const text::FontFaceDesc plain = MakeFontFaceDesc(face, data.Value(), SubFace, false);
+    CHECK(!plain.overrideAscent && plain.ascentOverride == 0);
+    CHECK(!plain.overrideDescent && plain.descentOverride == 0);
+
+    // face의 스위치가 꺼진 값도 비운다.
+    face.overrideAscent = false;
+    const text::FontFaceDesc descentOnly = MakeFontFaceDesc(face, data.Value(), SubFace, true);
+    CHECK(!descentOnly.overrideAscent && descentOnly.ascentOverride == 0);
+    CHECK(descentOnly.overrideDescent && descentOnly.descentOverride == 100);
+}
+
 // 모든 칸이 에디터 패키지와 쿠킹 패키지를 거쳐도 그대로다. 저장하지 않는 칸과 에디터 칸만 다르다.
 TEST(Font_EveryFieldSurvivesPackages) {
     for (PackageKind kind : {PackageKind::Editor, PackageKind::Cooked}) {

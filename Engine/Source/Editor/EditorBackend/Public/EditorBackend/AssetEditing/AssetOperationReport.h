@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/PluginTypeOwners.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 
@@ -47,11 +48,54 @@ struct AssetCopyResult {
     AssetId id{};
 };
 
+// 다시 가져올 에셋의 임포터가 이 실행에 없을 때 아는 것이다(Docs/Design/BuildTargets 3.15절 BD69).
+struct MissingImporter {
+    explicit MissingImporter(Allocator& allocator) noexcept
+        : importer(allocator), plugin(allocator) {
+    }
+
+    MissingImporter(MissingImporter&&) noexcept = default;
+    MissingImporter& operator=(MissingImporter&&) noexcept = default;
+
+    void Clear() noexcept {
+        isMissing = false;
+        importer.Clear();
+        plugin.Clear();
+        state = PluginTypeState::Available;
+    }
+
+    // other를 복사한다. 오류: 할당 실패(이 값은 비워진다).
+    Result<void> TryAssign(const MissingImporter& other) noexcept {
+        Clear();
+        if (auto copied = importer.TryAssign(other.importer.View()); !copied) {
+            return copied;
+        }
+
+        if (auto copied = plugin.TryAssign(other.plugin.View()); !copied) {
+            Clear();
+            return copied;
+        }
+
+        state = other.state;
+        isMissing = other.isMissing;
+        return Result<void>::Success();
+    }
+
+    // 임포터가 없는지다. 거짓이면 다른 값은 뜻이 없다.
+    bool isMissing = false;
+    // 기록된 임포터 이름이다.
+    String importer;
+    // 임포터를 가진 플러그인의 보일 이름이다. 찾지 못했으면 비고 state는 뜻이 없다.
+    String plugin;
+    PluginTypeState state = PluginTypeState::Available;
+};
+
 // 조작 하나의 결과다. 조작마다 처음에 비운다(Clear). 실패해도 그때까지 안 것(진단·참조자)을 담는다.
 struct AssetOperationReport {
     explicit AssetOperationReport(Allocator& allocator) noexcept
         : warnings(allocator), path(allocator), imported(allocator), copied(allocator),
-          referencerPaths(allocator), moveConflicts(allocator), trashFile(allocator) {
+          referencerPaths(allocator), moveConflicts(allocator), trashFile(allocator),
+          missingImporter(allocator) {
     }
 
     AssetOperationReport(AssetOperationReport&&) noexcept = default;
@@ -68,6 +112,7 @@ struct AssetOperationReport {
         referencerPaths.Clear();
         moveConflicts.Clear();
         trashFile.Clear();
+        missingImporter.Clear();
         closedPackage = false;
         discardedEdits = false;
         unsavedEdits = false;
@@ -103,6 +148,9 @@ struct AssetOperationReport {
     // 삭제가 파일을 옮긴 휴지통 경로다(비면 되살릴 파일이 없다 — 저장하지 않은 새 패키지, 파일 없는
     // missing 패키지, 이미 디스크에 없던 파일).
     String trashFile;
+    // 재임포트를 거부했거나(UnsupportedSourceFormat) 상태를 물은 에셋의 임포터가 없을 때 그
+    // 까닭이다.
+    MissingImporter missingImporter;
     // 삭제가 열린 대상 패키지를 닫았다(실패한 삭제에서도 참일 수 있다 — 닫은 뒤 서비스가
     // 실패하면, 예: `/Engine` 엔진 잠금 Busy. 화면은 닫힌 문서를 알린다).
     bool closedPackage = false;

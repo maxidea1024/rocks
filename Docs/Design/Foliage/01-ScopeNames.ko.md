@@ -123,7 +123,7 @@ FL0d가 가장 크다. SDK의 Game과 Server 변형에는 월드도 렌더러도
 |---|---|---|
 | `InstancedStaticMeshComponent`(물리, 렌더 포함) | 있다([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md)) | 배치 |
 | 인스턴스 묶음 렌더링과 Polyte 연결 | 있다([렌더러 55장](../Renderer/55-InstancedMeshDesign.ko.md)). 지금은 컴포넌트의 모든 인스턴스가 같은 LOD다(55.6절). 인스턴스 LOD는 지형 세션이 구현했고 트렁크에 들어가기를 기다린다 | 배치. Polyte가 아닌 나무는 인스턴스 LOD가 있어야 쓸 만하다 |
-| 지형 높이 변경 통지 | 지형 6.7절의 설계만 있다. 코드에서 `OnHeightsChanged`를 찾지 못했다 | 배치 |
+| 지형 높이 변경 통지 | `TerrainWorldSubsystem::OnHeightsChanged()`(지형 6.7절, 에디터 데이터 빌드) | 배치 |
 | 에디터 모드 틀 | 있다(`EditorViewport/Modes`) | 식생 모드 |
 | 노드 그래프와 그래프 편집 화면 | 있다. 텍스처 그래프가 같은 길로 만들어졌다 | 식물 그래프 |
 | Polyte voxel | 있다. 장면 검사와 측정이 남았다([10장](../Polyte/10-Voxel.ko.md)) | 먼 나무 |

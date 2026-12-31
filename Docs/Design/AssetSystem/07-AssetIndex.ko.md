@@ -322,7 +322,7 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
       - 결과·명령 출력 줄은 이번에 낸 출력 모두다(기존 출력 갱신 포함 — 새로 만든 것만이 아니다). 명령은 `asset-import`와 인자 해석·출력을 같이 쓴다(`--importer=`·위치 인자 원본은 사용법 오류, `--source=`는 한 번, `--source=`와 `--source.<역할>=`은 섞지 않는다).
       - 시험 임포터 계약: 임포트가 정하는 필드(값·`hard` 참조 — 없으면 null)는 매번 모두 쓴다(제자리 갱신이 옛 값을 남기지 않는다), 추가 TestAsset 출력도 값을 쓴다. 재임포트 여부는 `lastReimport`로 확인한다.
       - 리뷰 반영(필수 둘·권장 넷):
-        - 성공한 새 임포트·재임포트는 이번에 연 패키지(출력과 그 의존)를 `CloseOpened(before)`로 닫는다. 열린 채 두면 같은 서비스의 다음 재임포트가 "열림 → Busy"에 걸린다. 저장한 깨끗한 패키지이고 원래 열려 있던 패키지는 그것들을 참조할 수 없으므로 잃는 것이 없다. 결과 객체를 보려면 다시 연다(`Info`·`Packages().Open`). 닫기 실패(할당·Discard)는 성공을 바꾸지 않는다 — 저장은 끝났고 남은 패키지는 열린 채다(호출자가 Close한다, 할당 실패 시험이 "삼킨 실패면 GC 표이거나 열린 패키지가 남는다"로 단언한다). 버린 대안: 열린 채 두고 계약에 적기(에디터식 — 임포트 직후 재임포트가 늘 Busy라 쓸 수 없다, 메모리 되돌리기는 에디터 트랜잭션 단계).
+        - 성공한 새 임포트·재임포트는 이번에 연 패키지(출력과 그 의존)를 닫기 guard에 묻지 않는 `DiscardOpened(before)`로 닫는다(개정 79 — `CloseOpened`는 guard를 거쳐 에디터의 실행 취소 기록을 모두 지웠다. 실패했을 때의 닫기도 같다). 열린 채 두면 같은 서비스의 다음 재임포트가 "열림 → Busy"에 걸린다. 저장한 깨끗한 패키지이고 원래 열려 있던 패키지는 그것들을 참조할 수 없으므로 잃는 것이 없다. 결과 객체를 보려면 다시 연다(`Info`·`Packages().Open`). 닫기 실패(할당·Discard)는 성공을 바꾸지 않는다 — 저장은 끝났고 남은 패키지는 열린 채다(호출자가 Close한다, 할당 실패 시험이 "삼킨 실패면 GC 표이거나 열린 패키지가 남는다"로 단언한다). 버린 대안: 열린 채 두고 계약에 적기(에디터식 — 임포트 직후 재임포트가 늘 Busy라 쓸 수 없다, 메모리 되돌리기는 에디터 트랜잭션 단계).
         - 판정은 색인 요약으로 하고 열기는 파일 기록으로 하므로, 파일 기록의 owner·임포터 id·버전·출력 id 목록이 색인 요약과 다르면(색인 뒤 밖에서 바뀜) `ExternalModification` / StaleHandle로 거부한다(Open의 "다른 id"와 같은 진단).
         - 기록 출력 타입(주 출력 포함)이 그 패키지의 대표 타입(색인)과 다르면 `TypeMismatch` / TypeMismatch(asset = 그 출력)로 거부한다 — 손 편집 기록에서 임포터가 `Output(key, T)`로 T 아닌 객체를 받지 않게.
         - 옵션 Record 시험은 사례마다 기대 오류를 짝지었다. 할당 실패 시험은 진단 None을 단언하고 먼저 저장된 기존 출력을 반복마다 처음 내용으로 되돌린다.
@@ -432,7 +432,7 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
       1. `EditorPackageInfo::saves` — `Save` 성공마다 1 오른다(dirty fence). `Relocate`(파일 이동)·`FixDuplicateId`·`Duplicate`·`WriteCopy`는 올리지 않는다. — ST4e1
       2. `SetDirty(id, bool)` — 세대를 올린다. unsaved 패키지는 늘 dirty(거짓 무시). 오류: 열리지 않음 NotFound. — ST4e1
       3. `FindByPackage(ObjectHandle package)` — Package handle → 열린 패키지 정보(handle 표). — ST4e1
-      4. 닫기 guard `EditorPackageCloseGuard`(`CheckClose`·`OnClosed`)와 `SetCloseGuard` — 공개 `Close`·`CloseOpened`가 닫기 전에 묻고 닫은 뒤 알린다(한 호출 안에서 연 패키지의 되돌리기 닫기 — 열기 실패·`FixDuplicateId` — 는 묻지 않는다). — ST4e2a 완료
+      4. 닫기 guard `EditorPackageCloseGuard`(`CheckClose`·`OnClosed`)와 `SetCloseGuard` — 공개 `Close`·`CloseOpened`가 닫기 전에 묻고 닫은 뒤 알린다(한 호출 안에서 연 패키지의 되돌리기 닫기 — 열기 실패·`FixDuplicateId`, 그리고 `CloseTemporary`·`DiscardOpened` — 는 묻지 않는다). — ST4e2a 완료. 개정 79: `OnContentReplaced` — 임포트가 전부터 열려 있던 패키지를 기록 없이 고쳤음을 알린다
       5. `CheckFile(id) → {Same, Modified, Missing, NotSaved}`, `MarkMissing(id)`(`EditorPackageInfo::missing` 표지 — unsaved로 두지 않는다, 늘 dirty, 다음 저장이 같은 파일 이름으로 쓴다). — ST4e3 완료
       6. `WriteCopy(id, absolutePath, EditorCopyFields* fields, warnings, failure)` — 같은 id 사본(저장과 같은 쓰기·재검증, 세대·dirty·saves·정보·색인 불변, Content 아래 경로 거부, 읽지 않은 bulk의 `LostBulk`). — ST4e4a 완료
       7. `OpenFromCopy(id, copyPath, logicalPath, original, warnings, failure)` — 원래 파일 상태 대조(`StaleAutosave`), 내용은 사본·bulk는 사본에서 뗌, 파일 이름·지문은 원래 파일(없으면 unsaved), dirty. — ST4e4a 완료

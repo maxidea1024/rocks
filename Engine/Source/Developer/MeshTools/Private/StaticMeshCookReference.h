@@ -15,11 +15,19 @@
 // 7.1.30절 PH6e5a)와 거리장 대체 메시(Docs/Design/Renderer 37.5a절)가 함께 쓴다.
 namespace rocks::mesh_cook {
 
+// 다른 메시를 만드는 규칙의 버전이다. 같은 입력에서 결과가 달라지게 고치면 올린다.
+// 2: 충돌 LOD가 높이 그림으로 민 모양을 쓴다(Docs/Design/Polyte 9.8.4절).
+inline constexpr uint32 ReferencedMeshVersion = 2;
+
 // 대상 메시의 어느 LOD를 만드는지다.
 enum class ReferencedMeshLod : uint8 {
-    // 대상의 충돌 LOD다(대상 lodForCollision을 대상 쿠킹 LOD 번호로 옮겨 자른다).
+    // 대상의 충돌 LOD다(대상 lodForCollision을 대상 쿠킹 LOD 번호로 옮겨 자른다). 높이 그림으로
+    // 미는 메시면 쿠킹한 메시처럼 민 모양이다.
     Collision,
-    // 대상의 가장 고운 LOD다.
+    // 대상을 쿠킹했을 때의 LOD 0이다. 높이 그림으로 미는 메시면 민 모양이고, 결과의 bounds는 쿠킹한
+    // 메시의 상자다(밀기 전과 민 뒤를 모두 담는다).
+    Cooked,
+    // 대상의 가장 고운 LOD다. 조립 메시가 아니면 밀기 전 모양이다.
     First,
     // 쿠킹하는 메시 자신의 가장 고운 LOD다(target에 self를 준다). 쿠킹이 만든 LOD 0과 같도록
     // 라이트맵 UV도 만든다(Docs/Design/Polyte 3.5절). 조립 메시면 바탕만이다.
@@ -46,6 +54,12 @@ struct ReferencedMeshInput {
     // 만들 LOD가 대상의 LOD 0이거나 그것을 줄인 것이고 대상이 조립 메시다. 그러면 LOD 0은 부품까지
     // 펼친 메시다(Docs/Design/Polyte 11.7절). Own과 Part는 늘 거짓이다.
     bool assembly = false;
+    // 만들 LOD가 대상의 LOD 0이거나 그것을 줄인 것이고 대상을 높이 그림으로 민다. 그러면 LOD 0은 민
+    // 대체 메시다(Docs/Design/Polyte 9.8.4절). Collision과 Cooked만 참이고 조립 메시면
+    // 거짓이다(펼친 메시에 민 바탕이 이미 있다).
+    bool displaced = false;
+    // Cooked다. 결과의 bounds에 민 모양을 합친다.
+    bool wantsCookedBounds = false;
 };
 
 // 메시가 가리키는 다른 에셋이다.
@@ -70,20 +84,22 @@ Result<ReferencedAsset> OpenReferencedAsset(CookContext& context, ObjectHandle o
 // 채운다. 오류(진단은 context.failure, related = 대상 패키지 id): 의존을 열 수 없음·dependencies
 // 없음·대상이 StaticMesh가 아님·패키지 밖 객체 MissingDependency, 대상 원본 LOD 수 상한 초과
 // InvalidSetting, 대상 LOD 입력 없음(빈 메시 포함 — 이 메시로 조용히 바꾸지 않는다) InvalidSource,
-// Registry·할당 오류. 대상이 조립 메시면 CollectMeshAssembly의 오류도 난다.
+// Registry·할당 오류. 대상이 조립 메시면 CollectMeshAssembly의 오류, 미는 메시면
+// CollectMeshDisplacement의 오류도 난다. 대상의 높이 그림 경고는 대상을 쿠킹할 때 나오므로 여기서는
+// 알리지 않는다.
 Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name profileName,
                                    ObjectHandle self, ObjectHandle target, ReferencedMeshLod lod,
                                    ReferencedMeshInput& out) noexcept;
 
 // 푼 대상(mesh가 null이 아님)의 LOD를 그 패키지 bulk로 빌드한다. 정점 순서를 바꾸기 전 결과다.
-// pack은 그 LOD의 섹션 정보다. 오류는 BuildReferencedMesh와 같다.
+// pack은 그 LOD의 섹션 정보다. 밀었으면 라이트맵 UV도 있다. 오류는 BuildReferencedMesh와 같다.
 Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
                                 const ReferencedMeshInput& target, StaticMeshBuildResult& out,
                                 Array<MeshSectionInfo>& pack) noexcept;
 
 // 푼 대상(mesh가 null이 아님)의 LOD를 그 패키지 bulk로 빌드하고 패킹한다(대상의 섹션 정보·빌드
 // 설정, 색 형식은 color). bounds는 빌드한 메시의 bounds다. 오류: 원본 로드 실패 InvalidSource(그
-// 오류), 빌드 실패는 그 진단 코드, 할당 실패.
+// 오류), 빌드 실패는 그 진단 코드, 부품과 높이 그림의 오류, 할당 실패.
 Result<void> BuildReferencedMesh(CookContext& context, NamePool& names,
                                  const ReferencedMeshInput& target, MeshColorFormat color,
                                  StaticMeshRenderLod& lod, Array<uint8>& bytes,

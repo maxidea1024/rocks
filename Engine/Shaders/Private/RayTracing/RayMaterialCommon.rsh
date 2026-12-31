@@ -4,9 +4,14 @@
 //
 // 사용 예:
 //   #include "/Engine/Private/RayTracing/RayMaterialCommon.rsh"
-//   MaterialNeighborX = RayMaterialInputs(RayMaterialVaryings(corners, right, place + float2(1.0, 0.0)), 1u, true);
-//   MaterialNeighborY = RayMaterialInputs(RayMaterialVaryings(corners, below, place + float2(0.0, 1.0)), 2u, true);
-//   MaterialInputs inputs = RayMaterialInputs(RayMaterialVaryings(corners, center, place), 0u, true);
+//   RayMaterialPlaces places;
+//   places.here = RayMaterialVaryings(corners, center, place);
+//   places.right = RayMaterialVaryings(corners, right, place + float2(1.0, 0.0));
+//   places.below = RayMaterialVaryings(corners, below, place + float2(0.0, 1.0));
+//   PrepareRayMaterialPlaces(places);
+//   MaterialNeighborX = RayMaterialInputs(places.right, 1u, true);
+//   MaterialNeighborY = RayMaterialInputs(places.below, 2u, true);
+//   MaterialInputs inputs = RayMaterialInputs(places.here, 0u, true);
 //   FinishRayMaterialInputs(inputs);
 #pragma once
 
@@ -37,6 +42,22 @@ VertexInputVaryings RayMaterialVaryings(VertexInputVaryings corners[3], float2 b
         corners[0].position * weights.x + corners[1].position * weights.y + corners[2].position * weights.z;
     varyings.position = float4(place + 0.5, clipPosition.z / clipPosition.w, clipPosition.w);
     return varyings;
+}
+
+// 평가할 자리와 텍스처의 기울기를 구할 이웃 둘이다.
+struct RayMaterialPlaces {
+    VertexInputVaryings here;
+    VertexInputVaryings right;
+    VertexInputVaryings below;
+};
+
+// 세 자리의 머티리얼 입력을 만들기 전에 부른다. 정점 입력이 직접 읽는 텍스처(지형의 법선)의 기울기를 정한다.
+void PrepareRayMaterialPlaces(RayMaterialPlaces places) {
+#if VERTEX_INPUT_TERRAIN
+    const float2 here = places.here.weightHeightTexCoords.zw;
+    TerrainNormalGradient =
+        float4(places.right.weightHeightTexCoords.zw - here, places.below.weightHeightTexCoords.zw - here);
+#endif
 }
 
 // corner는 0 = 이 자리, 1과 2 = 이웃이다.

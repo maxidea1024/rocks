@@ -40,8 +40,8 @@ public:
         : lastFolderPath(allocator), referencers(allocator), failures(allocator),
           failurePaths(allocator), conflictAnswers(allocator), conflictPath(allocator),
           importReasons(allocator), importSources(allocator), importDiagnostics(allocator),
-          optionsAnswers(allocator), lastSinglePath(allocator), lastSequencePath(allocator),
-          advancedTarget(allocator) {
+          missingImporter(allocator), optionsAnswers(allocator), lastSinglePath(allocator),
+          lastSequencePath(allocator), advancedTarget(allocator) {
     }
 
     void ConfirmDelete(const AssetBrowserDeletePrompt& prompt,
@@ -189,6 +189,7 @@ public:
         for (const editor::AssetBrowserImportFailure& failure : list.failures) {
             (void)importReasons.TryPushBack(failure.reason);
             (void)importDiagnostics.TryPushBack(failure.diagnostic);
+            (void)missingImporter.TryAssign(failure.missingImporter);
             String copy(importSources.GetAllocator());
             (void)copy.TryAssign(failure.source.View());
             (void)importSources.TryPushBack(Move(copy));
@@ -270,6 +271,8 @@ public:
     Array<AssetBrowserImportFailureReason> importReasons;
     Array<String> importSources;
     Array<AssetDiagnosticCode> importDiagnostics;
+    // 마지막 실패 줄의 없는 임포터다.
+    editor::MissingImporter missingImporter;
     // 임포트 창을 묻자마자 부른다(물음이 열리는 바퀴 안 — 한 번 쓰고 지운다).
     Delegate<void()> onOptions;
     // 임포트 창 물음이다.

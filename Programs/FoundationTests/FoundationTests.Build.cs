@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorTextureGraph", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "EditorInputActions", "TranslationEditor", "LevelMeshBatchingEditor", "EditorCurves"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorFont", "EditorTextureGraph", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "EditorInputActions", "TranslationEditor", "LevelMeshBatchingEditor", "EditorCurves"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -255,7 +255,8 @@ public abstract class TestsModule : ModuleRules
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
         // The Advanced Copy plan tests (Docs/Design/RocksStrata section 36.3 item 23) create a level with the level asset hooks to see it filtered.
         // The create menu test (Docs/Design/RocksStrata section 33.12 item 9) shapes menu labels with the GraphView test shaper.
-        ["AssetBrowser"] = ["AssetTestFixtures", "Curves", "GraphView", "LevelAssetsEditor"],
+        // The unknown type tests (Docs/Design/BuildTargets section 3.15) resolve the plugins of a project with ProjectPluginSet.
+        ["AssetBrowser"] = ["AssetTestFixtures", "Curves", "GraphView", "LevelAssetsEditor", "Projects"],
         // The plugin processor cook test (Docs/Design/BuildTargets section 3.13) registers its set through ProductCookProcessors.
         ["AssetCommandlets"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves", "ProductCookProcessors"],
         ["AssetCooker"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
@@ -362,6 +363,9 @@ public abstract class TestsModule : ModuleRules
         ["EditorMaterial"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "TerrainMaterial"],
         // The texture view tests upload cooked textures through the render caches (Docs/Design/TextureEditor.ko.md section 7.3).
         ["EditorTexture"] = ["AssetTestFixtures", "ContentHashing", "WorldIntegration"],
+        // The font face tests import real font files into the editor asset session test scene of EditorBackend and open the font face
+        // (Docs/Design/Font section 17.14).
+        ["EditorFont"] = ["AssetTestFixtures", "ContentHashing", "FontTools"],
         // The texture graph editor tests open packages in the editor asset session test scene of EditorBackend and show the graph with the
         // GraphView test commands and shaper (Docs/Design/TextureGraph.ko.md chapter 9).
         ["EditorTextureGraph"] = ["AssetTestFixtures", "ContentHashing"],
@@ -786,7 +790,7 @@ public abstract class TestsModule : ModuleRules
         // The Plume tools tests make mesh renderers and static meshes in an editor package with the asset test rig and count the flipbook
         // warnings with the Plume log capture (PlumeTestFixtures — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md section 10.17.8).
         ["PlumeTools"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
-        ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
+        ["ShaderCompiler"] = ["DeterministicMath", "DevelopmentShaderProvider", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         // The literal dictionary export tests build a settings context with the config test support and read the written file back with the
         // compiler reader (Docs/Design/ScriptRuntime/24-EI5h.ko.md section 28.6 h2-D3).
@@ -860,6 +864,7 @@ public abstract class TestsModule : ModuleRules
         // ShellUnsavedEdits.h: the Apply tests drive the shell unsaved edits with the shell test support (Docs/Design/MaterialEditor chapter 12).
         ["EditorMaterial"] = ["AssetRuntime", "EditorFramework"],
         ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
+        ["EditorFont"] = ["AssetRuntime", "EditorFramework"],
         // ShellUnsavedEdits.h: the Apply tests and the preview window tests drive the shell unsaved edits with the shell test support
         // (Docs/Design/AnimationBlend section 10, Docs/Design/AnimationGraph section 23).
         ["EditorAnimation"] = ["EditorFramework"],

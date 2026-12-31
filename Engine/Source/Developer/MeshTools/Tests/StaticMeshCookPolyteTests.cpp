@@ -7,6 +7,8 @@
 #include <Base/InitializerList.h>
 #include <PolyteData/PolytePageView.h>
 #include <Mesh/Common/MeshPolyteValidation.h>
+#include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
+#include <MeshTools/StaticMeshCollisionBuild.h>
 #include <Platform/Memory.h>
 
 // 정적 메시 쿠킹의 Polyte 단계 시험이다(Docs/Design/Polyte 3.6절): 만드는 조건, 로드한 데이터,
@@ -15,11 +17,13 @@ using namespace rocks;
 namespace static_mesh_cook_polyte_tests_file {
 
 using rocks::test::mesh_cook_nugget_test::NuggetScene;
+using rocks::test::static_mesh_cook_test::BuildSceneBounds;
 using rocks::test::static_mesh_cook_test::CookAndLoad;
 using rocks::test::static_mesh_cook_test::CookOut;
 using rocks::test::static_mesh_cook_test::CookScene;
 using rocks::test::static_mesh_cook_test::Loaded;
 using rocks::test::static_mesh_cook_test::SceneDependencies;
+using rocks::test::static_mesh_cook_test::SceneMeshDependencies;
 
 namespace {
 
@@ -488,6 +492,34 @@ TEST(StaticMeshCookPolyte_DisplacesTheMesh) {
     CHECK(Near(mesh->renderData.box.max.x, 50.0, 0.1));
 }
 
+// 쿠킹하지 않고 구한 상자도 민 모양을 담고 쿠킹한 값과 bit까지 같다(BuildStaticMeshBounds).
+TEST(StaticMeshCookPolyte_BuildsDisplacedBounds) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeDisplacedSphere(scene, 72, true));
+    StaticMeshCookProcessor processor;
+    for (const bool isPushed : {true, false}) {
+        REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+            value.virtualGeometry.enabled = isPushed;
+            return true;
+        }));
+        SceneDependencies dependencies(scene);
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        REQUIRE(scene.Cook(processor, out, nullptr, false, &dependencies) &&
+                scene.Load(out.sink.Bytes(), loaded));
+        const StaticMesh* mesh = scene.LoadedMesh(loaded);
+        REQUIRE(mesh != nullptr);
+
+        SceneMeshDependencies opener(scene, dependencies);
+        auto built = BuildSceneBounds(scene, opener);
+        REQUIRE(built);
+        const StaticMeshRenderData& data = mesh->renderData;
+        CHECK(built.Value().boxMin == data.box.min && built.Value().boxMax == data.box.max);
+        CHECK(built.Value().sphereRadius == data.sphereRadius);
+        CHECK((built.Value().boxMax.x > 50.5) == isPushed);
+    }
+}
+
 // 줄여서 만드는 뒤 LOD는 민 대체 메시를 줄이고, 자기 원본을 가진 LOD는 밀지 않는다. 장치가 없는
 // 프로파일의 bounds와 충돌도 같다.
 TEST(StaticMeshCookPolyte_DisplacedLods) {
@@ -531,6 +563,161 @@ TEST(StaticMeshCookPolyte_DisplacedLods) {
           mesh->renderData.lods[0].positions.byteSize == 0);
     CHECK(Near(mesh->renderData.box.max.x, PushedRadius, 0.1));
     CHECK(mesh->cookedCollision.triangles.hash == collision);
+}
+
+namespace {
+
+// 충돌 삼각형이 쿠킹한 렌더 LOD의 것과 bit까지 같은지다.
+bool MatchesCookedLod(CookScene& scene, const StaticMeshCollisionBuild& built,
+                      const Package& package, const StaticMeshRenderLod& lod) noexcept {
+    auto bytes = package.BulkBytes(lod.data);
+    Array<Vec3d> vertices(scene.allocator);
+    Array<uint32> indices(scene.allocator);
+    if (!built.triangles || !bytes ||
+        !ExtractStaticMeshCollisionTriangles(lod, bytes.Value(), vertices, indices)) {
+        return false;
+    }
+
+    const TriangleMeshData& mesh = *built.triangles;
+    bool same = !vertices.IsEmpty() && mesh.vertices.Size() == vertices.Size() &&
+                mesh.indices.Size() == indices.Size();
+    for (usize index = 0; same && index < vertices.Size(); ++index) {
+        same = mesh.vertices[index] == vertices[index];
+    }
+
+    for (usize index = 0; same && index < indices.Size(); ++index) {
+        same = mesh.indices[index] == indices[index];
+    }
+
+    return same;
+}
+
+} // namespace
+
+// 쿠킹 중에 만드는 충돌 소스(휘는 메시의 충돌)도 쿠킹한 메시와 같은 민 모양이다. 상자는 충돌 LOD와
+// 관계없이 쿠킹한 상자이고, 줄여서 만드는 충돌 LOD는 민 대체 메시를 줄이며, 자기 원본을 가진 충돌
+// LOD는 밀지 않는다. 높이 그림의 경고는 메시를 쿠킹할 때만 나온다.
+TEST(StaticMeshCookPolyte_BuildsDisplacedCollision) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeDisplacedSphere(scene, 73, true));
+    REQUIRE(scene.EditTexture([](Texture2D& value) noexcept {
+        value.srgb = 1;
+        return true;
+    }));
+    REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+        // 라이트맵 UV는 뒤 LOD를 줄이는 결과를 바꾼다. 다른 메시를 만드는 빌드는 밀지 않는 LOD의
+        // 라이트맵 UV를 만들지 않으므로 끈다.
+        value.sourceLods[0].build.generateLightmapUVs = false;
+        StaticMeshSourceLod reduced(scene.allocator);
+        reduced.hasSource = false;
+        reduced.reduction.percentTriangles = 0.5f;
+        StaticMeshSourceLod own(scene.allocator);
+        MeshSource sphere(scene.allocator);
+        own.hasSource = true;
+        own.build.generateLightmapUVs = false;
+        return mesh_tools_test::BuildUvSphere(sphere, 50.0f, 24, 12) &&
+               sphere.Store(scene.sourceBulk, scene.names, own.source).IsOk() &&
+               value.sourceLods.TryPushBack(Move(reduced)).IsOk() &&
+               value.sourceLods.TryPushBack(Move(own)).IsOk();
+    }));
+    StaticMeshCookProcessor processor;
+    SceneDependencies dependencies(scene);
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    REQUIRE(scene.Cook(processor, out, nullptr, false, &dependencies) &&
+            scene.Load(out.sink.Bytes(), loaded));
+    const StaticMesh* mesh = scene.LoadedMesh(loaded);
+    const Package* package = scene.LoadedPackage(loaded);
+    REQUIRE(mesh != nullptr && package != nullptr && mesh->renderData.lods.Size() == 3);
+    CHECK(CountDisplacementWarnings(out, 1) == 1);
+    SceneMeshDependencies opener(scene, dependencies);
+    for (const int32 lod : {0, 1, 2}) {
+        REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+            value.lodForCollision = lod;
+            return true;
+        }));
+        CookOut level(scene.allocator);
+        CookContext context = scene.MakeContext(level, &opener);
+        StaticMeshCollisionBuild built(scene.allocator);
+        REQUIRE(BuildStaticMeshCollision(context, scene.asset, built));
+        CHECK(level.warnings.IsEmpty());
+        const StaticMeshRenderData& data = mesh->renderData;
+        CHECK(built.box.min == data.box.min && built.box.max == data.box.max);
+        CHECK(built.sphereRadius == data.sphereRadius && built.box.max.x > 50.5);
+        CHECK(MatchesCookedLod(scene, built, *package, data.lods[static_cast<usize>(lod)]));
+    }
+}
+
+// 다른 메시의 복잡 충돌로 쓰는 미는 메시도 자기를 쿠킹할 때와 같은 민 모양이다(UE도 그 메시의 렌더
+// 데이터를 쓴다). 그 높이 그림이 바뀌면 쓰는 메시도 다시 만든다. 틀린 높이 그림은 미는 메시를
+// 가리키며 실패한다.
+TEST(StaticMeshCookPolyte_ComplexCollisionUsesTheDisplacedShape) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeDisplacedSphere(scene, 74, true));
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-displaced-complex");
+    REQUIRE(nuggets.ready);
+    StaticMeshCookProcessor processor;
+    SceneDependencies dependencies(scene);
+    const auto collision = [&](CookOut& out) noexcept {
+        Loaded loaded;
+        if (!scene.Cook(processor, out, nuggets.cache.Get(), false, &dependencies) ||
+            !scene.Load(out.sink.Bytes(), loaded)) {
+            return ContentHash{};
+        }
+
+        const StaticMesh* mesh = scene.LoadedMesh(loaded);
+        return mesh != nullptr ? mesh->cookedCollision.triangles.hash : ContentHash{};
+    };
+    CookOut own(scene.allocator);
+    const ContentHash expected = collision(own);
+    REQUIRE(expected != ContentHash{});
+
+    // 같은 구와 높이 그림을 가진 형제 메시를 만들고, 이 메시는 밀지 않으면서 형제를 복잡 충돌로
+    // 쓴다.
+    const ObjectHandle sibling = scene.MakeSibling(1.0);
+    REQUIRE(!sibling.IsNull());
+    VirtualGeometrySettings settings;
+    REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+        settings = value.virtualGeometry;
+        value.virtualGeometry.enabled = false;
+        return true;
+    }));
+    {
+        MeshSource sphere(scene.allocator);
+        auto borrowed = scene.editor->ResolveForWrite<StaticMesh>(scene.EditorAccess(), sibling);
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        StaticMesh& other = *value.Value();
+        REQUIRE(scene.editor->AddElement(scene.EditorAccess(), sibling, other.displacementMaps));
+        REQUIRE((mesh_tools_test::BuildUvSphere(sphere, 50.0f, Segments, Rings) &&
+                 sphere.Store(scene.sourceBulk, scene.names, other.sourceLods[0].source)));
+        other.virtualGeometry = settings;
+        other.displacementMaps[0].magnitude = PushMagnitude;
+        other.displacementMaps[0].center = PushCenter;
+        REQUIRE(scene.editor->SetElementReference(
+            scene.EditorAccess(), sibling, other.displacementMaps, 0,
+            other.displacementMaps[0].texture, scene.otherTexture));
+    }
+
+    CookOut plain(scene.allocator);
+    const ContentHash flat = collision(plain);
+    CHECK(flat != ContentHash{} && flat != expected);
+    REQUIRE(scene.SetComplex(sibling));
+    CookOut complex(scene.allocator);
+    CHECK(collision(complex) == expected);
+
+    Array<float> heights(scene.allocator);
+    REQUIRE(FillHeights(heights, false) && scene.SetHeights(MapWidth, MapHeight, heights.View()));
+    CookOut smooth(scene.allocator);
+    const ContentHash changed = collision(smooth);
+    CHECK(changed != ContentHash{} && changed != expected && changed != flat);
+
+    REQUIRE(scene.SetHeights(0, 0, {}));
+    CookOut failed(scene.allocator);
+    CHECK(!scene.Cook(processor, failed, nullptr, false, &dependencies));
+    CHECK(failed.failure.code == AssetDiagnosticCode::InvalidSource &&
+          failed.failure.related == scene.otherAsset);
 }
 
 // 높이 원본, 주소 방식, 크기와 중심이 바뀌면 다시 만든다. 그 밖에는 적중하고 결과가 같다.

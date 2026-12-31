@@ -10,6 +10,8 @@
 
 namespace rocks {
 
+class TerrainHeightChanges;
+
 // World 병합 처리 한 번(TerrainWorldMerge::Process)의 선택이다(Docs/Design/Terrain 5.7절
 // TN2d4c2).
 //
@@ -35,6 +37,9 @@ struct TerrainWorldMergeOptions {
     // 로드되지 않아 이번에 패치가 빠진 레벨을 더한다(15.7절 — 이미 있으면 더하지 않는다). 부르는
     // 쪽이 레벨의 이름을 찾아 알린다. null이면 처리가 레벨의 id로 Warning을 남긴다.
     Array<AssetId>* missingPatchLevels = nullptr;
+    // 앞의 병합 결과와 높이나 구멍이 달라진 곳을 더한다(6.7절). 처리가 실패해도 그때까지 바꾼 것이
+    // 들어 있다. 부르는 쪽이 모아 두었다가 알린다. null이면 견주지 않는다.
+    TerrainHeightChanges* heightChanges = nullptr;
 };
 
 } // namespace rocks

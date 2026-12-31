@@ -1985,6 +1985,8 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
 | B9n4b | 에디터 소비자 — Inspector 요약·컨테이너 명령(28.6절) | SR0b4b |
 | B9n5 | 비지 않은 묶음 기준으로 되돌리기(28.6절 B9n5) | — |
 | B9n6 | 검증 hook이 있는 struct를 상자 하나로 되돌리기(28.6절 B9n6) | B9n5 |
+| B9n7 | struct 배열 등 상자에 담을 수 있는 모든 값을 통째로 되돌리기([값 통째 되돌리기](WholeValueRevert.ko.md) — 구현 전) | B9n6 |
+| B9n8 | 강한 참조를 담은 컨테이너·정적 배열 되돌리기(같은 문서 5절 — 구현 전) | B9n7 |
 
 MetaCompiler(C#)를 바꾸는 B9n1은 착수 때 MetaCompiler 세션에 알린다.
 

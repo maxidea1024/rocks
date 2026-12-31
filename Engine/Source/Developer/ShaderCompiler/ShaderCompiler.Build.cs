@@ -7,7 +7,8 @@ using Rocks.Build.Rules;
 /// and grows the compile manager and worker pool (SH1). Format definitions come from ShaderCompilerCommon. AssetNugget: key writer and the nugget
 /// cache. AssetCooker: the shader library cook artifact stage (ShaderSystem section 16.1 SSD44 — this module registers it at Startup).
 /// ModuleLoader: the cook stage starts the engine module set to fill the shader type registry (BuildTargets section 3.10 item 4).
-/// HostConfig: the engine folder used as the nugget root without a project. It checks tool names against the tool table (ShaderToolTable)
+/// HostConfig: the engine folder used as the nugget root without a project. Projects: the engine plugin catalog, to mount the shader folders of
+/// the enabled plugins (ShaderSystem section 16.9). It checks tool names against the tool table (ShaderToolTable)
 /// but never opens tool binaries (policy check shader-tool-binary-load). Progress: the compile control (cancel token and progress sinks into a
 /// ProgressCounter) and the shader-compile command progress output (CommandProgress — Docs/Design/ProgressReporting sections 9.5 and 12).
 /// </summary>
@@ -23,5 +24,5 @@ public sealed class ShaderCompiler : EngineModuleRules
     protected override string[] PublicDependencies => ["ContentHashing", "ShaderCore", "ShaderCompilerCommon", "AssetNugget", "AssetCooker", "Progress", "PlatformBase", "Core"];
 
     // Not used by the public headers, so dependents do not see them (Docs/Design/BuildTargets section 3.5 BS3b).
-    protected override string[] PrivateDependencies => ["HostConfig", "ModuleLoader", "TargetProfiles", "Task"];
+    protected override string[] PrivateDependencies => ["HostConfig", "ModuleLoader", "Projects", "TargetProfiles", "Task"];
 }

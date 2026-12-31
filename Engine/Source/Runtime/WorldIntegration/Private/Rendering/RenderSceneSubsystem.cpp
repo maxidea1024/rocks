@@ -1699,6 +1699,7 @@ bool RenderSceneSubsystem::PrepareRuntimeMesh(MeshComponent& component,
     if (!primitive.sceneMesh) {
         auto used = connection_->UseSceneMesh(mesh);
         if (!used) {
+            primitive.prepareError = used.Error();
             if (!primitive.sceneMeshFailureReported) {
                 primitive.sceneMeshFailureReported = true;
                 Log::Warning(LogRenderScene,
@@ -1726,6 +1727,7 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
     if (!primitive.materialsUsed) {
         if (!primitive.materials.TryResize(sections) ||
             !primitive.materialIds.TryResize(sections)) {
+            primitive.prepareError = ErrorCode::OutOfMemory;
             return false;
         }
 
@@ -1801,6 +1803,7 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
 void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     ++primitive.waitFrames;
     primitive.stalled = false;
+    primitive.prepareError = ErrorCode::None;
     bool ready = false;
     bool restore = false;
     bool empty = false;
@@ -1814,6 +1817,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         if (mesh.IsNull() || !loaded) {
             primitive.stalled = mesh.IsNull() || !AwaitsMeshLoad(primitive.component);
             if (primitive.stalled) {
+                primitive.prepareError =
+                    mesh.IsNull() ? ErrorCode::None : ErrorCode::DependencyFailed;
                 DropPredecessor(primitive);
             }
 
@@ -1834,6 +1839,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             auto used = connection_->UseMesh(mesh, held);
             if (!used) {
                 // 다음 프레임에 다시 잡는다(할당 실패·id 한도는 풀릴 수 있다).
+                primitive.prepareError = used.Error();
                 if (!primitive.meshErrorReported) {
                     primitive.meshErrorReported = true;
                     Log::Error(LogRenderScene,
@@ -1852,6 +1858,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         MeshRenderInfo info;
         const bool found = connection_->FindMesh(mesh, info);
         const bool failed = found && info.state == MeshRenderState::Failed;
+        primitive.prepareError = failed ? info.error : ErrorCode::None;
         // 빈 메시는 그릴 것도 기다릴 것도 없다(MeshAnimationAssets 5.5.2절 5) — 옛 그림을 바로
         // 뺀다.
         empty = found && info.state == MeshRenderState::Empty;
@@ -1957,6 +1964,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
 bool RenderSceneSubsystem::AssignInstance(Primitive& primitive) noexcept {
     auto instance = AllocateInstance();
     if (!instance) {
+        primitive.prepareError = instance.Error();
         return false;
     }
 

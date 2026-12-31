@@ -10,6 +10,7 @@ class Frame;
 class HorizontalStack;
 class MenuAnchor;
 class PropertyGridRowIndent;
+class PropertyGridRowWarning;
 class ResetToDefaultButton;
 class Splitter;
 
@@ -17,11 +18,10 @@ class Splitter;
 // 원소가 이 행이다: [들여쓰기 띠 → 펼침 화살표 → 편집 조건 체크 상자(있을 때) → 이름 → 이름 뒤
 // 확장] | 값 칸 | 오른쪽 열(되돌리기). 세 칸은 행 전체를 차지하는 분할 막대이고(들여쓰기·체크
 // 상자는 이름 칸 안 — 깊이와 상관없이 열 경계가 같다, UE NameColumnBox) 열 나눔은 격자
-// 공유(PropertyGridColumns)다. 한 행 전체 공장이 있으면 이름·값 대신 그것이다. 편집 조건이 꺼졌거나
-// enabled가 거짓이면 이름·값을 비활성으로 둔다. 배열 머리는 값 칸에 "{n} Array
-// element(s)"·더하기·비우기, 원소는 이름 "Index [n]"(Map은 원본 이름 — 키)과 값 뒤 원소
-// 메뉴(Insert·Delete·Duplicate — Set·Map은 Delete만)를
-// 둔다.
+// 공유(PropertyGridColumns)다. 경고는 그 아래에 행 전체 폭으로 놓인다(35.21절). 한 행 전체 공장이
+// 있으면 이름·값 대신 그것이다. 편집 조건이 꺼졌거나 enabled가 거짓이면 이름·값을 비활성으로 둔다.
+// 배열 머리는 값 칸에 "{n} Array element(s)"·더하기·비우기, 원소는 이름 "Index [n]"(Map은 원본 이름
+// — 키)과 값 뒤 원소 메뉴(Insert·Delete·Duplicate — Set·Map은 Delete만)를 둔다.
 class ROCKS_TOOLELEMENTS_API PropertyGridPropertyRow final : public PropertyGridRow {
     ROCKS_UI_ELEMENT(PropertyGridPropertyRow, PropertyGridRow)
 
@@ -66,9 +66,13 @@ private:
     Result<void> AddLead(PropertyGrid& grid, const PropertyGridItem& data, const TableItem& item,
                          HorizontalStack& target) noexcept;
     Result<SharedPtr<Element>> MakeName(PropertyGrid& grid, const PropertyGridItem& item) noexcept;
-    // 이름 아래의 경고 줄이다(PropertyGridItem::nameWarning).
-    static Result<SharedPtr<Element>> MakeNameWarning(PropertyGrid& grid,
-                                                      const PropertyGridItem& item) noexcept;
+    // 경고가 있으면 행 전체 폭의 경고 줄을 단다(PropertyGridItem::nameWarning — 35.21절).
+    Result<void> AddWarning(PropertyGrid& grid, const PropertyGridItem& data,
+                            uint32 depth) noexcept;
+    // 경고 줄의 아이콘이 시작하는 x다.
+    float WarningStart() const noexcept;
+    // 행 폭이 width일 때 경고 줄의 높이다. 경고가 없으면 0이다.
+    float MeasureWarning(float width) noexcept;
     Result<SharedPtr<Element>> MakeValue(PropertyGrid& grid, const PropertyGridItem& item) noexcept;
     Result<SharedPtr<Element>> MakeArrayHeaderValue(PropertyGrid& grid,
                                                     const PropertyGridItem& item) noexcept;
@@ -82,11 +86,13 @@ private:
     // 검색 강조를 이름 레이블에 건다(강조할 행일 때만). 묶인 이름이면 host의 문맥으로 먼저 푼다
     // (host가 없으면 붙은 뒤 ApplyTextContext가 다시 건다).
     Result<void> ApplyNameHighlight(const UiHostServices* host) noexcept;
-    // 이름 칸에 툴팁을 단다(35.20절). 이름이 줄어들어 있으면 여는 순간 전체 이름을 맨 위에 넣는다.
-    // 이름과 도움말이 앞서 단 것과 같으면 그대로 둔다(다시 달면 떠 있는 툴팁이 닫힌다).
+    // 이름 칸과 경고 줄에 툴팁을 단다(35.20절). 이름이 줄어들어 있으면 여는 순간 전체 이름을 맨
+    // 위에 넣는다. 이름과 도움말이 앞서 단 것과 같으면 그대로 둔다(다시 달면 떠 있는 툴팁이
+    // 닫힌다).
     Result<void> SetNameToolTip(const PropertyGridItem& data) noexcept;
-    // 앞의 툴팁을 help와 data의 이름으로 바꾼다(SetNameToolTip이 부른다).
-    Result<void> ReplaceNameToolTip(const PropertyGridItem& data, const Text& help) noexcept;
+    // target의 앞 툴팁을 help와 data의 이름으로 바꾼다(SetNameToolTip이 부른다).
+    Result<void> ReplaceNameToolTip(Element& target, const PropertyGridItem& data,
+                                    const Text& help) noexcept;
     Result<SharedPtr<Splitter>> MakeColumns(PropertyGrid& grid, const SharedPtr<Element>& name,
                                             const SharedPtr<Element>& value,
                                             const SharedPtr<Element>& right) noexcept;
@@ -100,7 +106,9 @@ private:
     SharedPtr<TextLabel> name_;
     // 이름 칸 전체(기본 이름 레이블·원본 이름 공장·배열 원소 "Index [n]")다.
     SharedPtr<Element> nameElement_;
-    // nameElement_에 단 툴팁의 이름과 도움말이다. hasNameToolTip_이 거짓이면 아직 달지 않았다.
+    SharedPtr<PropertyGridRowWarning> warning_;
+    // nameElement_와 warning_에 단 툴팁의 이름과 도움말이다. hasNameToolTip_이 거짓이면 아직 달지
+    // 않았다.
     Text toolTipName_;
     Text toolTipHelp_;
     bool hasNameToolTip_ = false;

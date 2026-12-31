@@ -321,7 +321,7 @@ struct hb_serialize_context_t
   {
     DEBUG_MSG_LEVEL (SERIALIZE, this->start, 0, +1,
 		     "start [%p..%p] (%lu bytes)",
-		     this->start, this->end,
+		     (const void *) this->start, (const void *) this->end,
 		     (unsigned long) (this->end - this->start));
 
     assert (!current);
@@ -331,7 +331,7 @@ struct hb_serialize_context_t
   {
     DEBUG_MSG_LEVEL (SERIALIZE, this->start, 0, -1,
 		     "end [%p..%p] serialized %u bytes; %s",
-		     this->start, this->end,
+		     (const void *) this->start, (const void *) this->end,
 		     (unsigned) (this->head - this->start),
 		     successful () ? "successful" : "UNSUCCESSFUL");
 

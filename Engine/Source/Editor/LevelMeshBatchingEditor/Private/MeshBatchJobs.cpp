@@ -7,11 +7,11 @@
 #include "LevelMeshBatchingEditorLog.h"
 #include "MeshBatchProgress.h"
 #include "MeshBatchSummary.h"
-#include "OpenedPackages.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/OpenedPackages.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>

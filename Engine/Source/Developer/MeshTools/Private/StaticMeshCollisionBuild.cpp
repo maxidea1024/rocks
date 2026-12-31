@@ -9,12 +9,11 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <MeshTools/StaticMeshCook.h>
-#include <MeshTools/StaticMeshReduction.h>
-#include <MeshTools/StaticMeshVertexOrder.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 
 #include "MeshCookCommon.h"
+#include "MeshCookVersions.h"
 #include "StaticMeshCookReference.h"
 
 // 쿠킹 중 정적 메시 충돌 소스(Docs/Design/EngineRuntime 46.6절).
@@ -193,7 +192,7 @@ Result<void> Build(CookContext& mesh, AssetId id, StaticMeshCollisionBuild& out)
     mesh_cook::ReferencedMeshInput baseInput;
     if (auto resolved = mesh_cook::ResolveReferencedMesh(
             mesh, *names, profileName, ObjectHandle{}, asset.Value(),
-            mesh_cook::ReferencedMeshLod::First, baseInput);
+            mesh_cook::ReferencedMeshLod::Cooked, baseInput);
         !resolved) {
         return resolved;
     }
@@ -263,11 +262,7 @@ Result<void> BuildStaticMeshCollision(CookContext& context, AssetId mesh,
 }
 
 void WriteStaticMeshCollisionBuildKey(NuggetKeyWriter& writer) noexcept {
-    writer.WriteU32(StaticMeshBuildVersion);
-    writer.WriteU32(MeshMikkTSpacePatchVersion);
-    writer.WriteU32(MeshBuildThresholdVersion);
-    writer.WriteU32(StaticMeshReductionVersion);
-    writer.WriteU32(StaticMeshVertexOrderVersion);
+    mesh_cook::WriteMeshCookVersions(writer, mesh_cook::StaticMeshCollisionVersions());
 }
 
 } // namespace rocks

@@ -13,6 +13,7 @@
 
 namespace rocks {
 
+class TerrainHeightChanges;
 class TerrainInfo;
 class TerrainWorldSubsystem;
 class World;
@@ -48,7 +49,10 @@ public:
     // 넣지 않는다). 칸 목록이 그대로면(TerrainInfo::ComponentsRevision) 바로 돌아온다. 칸
     // 목록을 만들지 못하면 Warning과 함께 그 지형 전체의 높이 병합을 예약한다. 예약하지 못한 것은
     // Warning이다.
-    bool Check() noexcept;
+    //
+    // changes가 있으면 기준 뒤에 생기거나 없어진 칸을 바뀐 바닥으로 더한다(6.7절). 처음 보는 지형은
+    // 더하지 않는다. 편집이 칸을 바꿀 수 있는 때, 곧 Transaction이 열려 있을 때만 넘긴다.
+    bool Check(TerrainHeightChanges* changes = nullptr) noexcept;
 
 private:
     struct Entry {
@@ -69,6 +73,10 @@ private:
     // 없어진 칸의 이웃을 예약한다.
     static bool RequestNeighbors(TerrainWorldSubsystem& subsystem, const TerrainInfo& info,
                                  const Entry& entry) noexcept;
+
+    // 기준과 견줘 생기거나 없어진 칸을 changes에 더한다.
+    static void NoteCells(const TerrainInfo& info, const Entry& entry,
+                          TerrainHeightChanges& changes) noexcept;
 
     // 색인에 없는 지형의 기준을 버린다.
     void DropGone(const TerrainWorldSubsystem& subsystem) noexcept;

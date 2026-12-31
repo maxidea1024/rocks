@@ -4,6 +4,7 @@
 #include "NavCoordinates.h"
 #include "NavSampleRange.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
 #include <Navigation/NavAreaModifier.h>
@@ -69,7 +70,91 @@ ErrorCode RasterizeTriangles(rcContext& context, const rcConfig& config, Span<co
                : ErrorCode::OutOfMemory;
 }
 
-// 채움 여부가 fills인 삼각형과 heightfield를 target에 넣는다.
+// 상자가 수평 범위에 닿는지다(경계 포함). 높이는 rasterize가 자른다.
+bool TouchesHorizontally(const Box<double>& box, const Box<double>& range) noexcept {
+    return box.min.x <= range.max.x && range.min.x <= box.max.x && box.min.y <= range.max.y &&
+           range.min.y <= box.max.y;
+}
+
+// surface의 인스턴스 instance를 Recast 꼭짓점·삼각형으로 만든다(앞 값은 지운다).
+ErrorCode PlaceInstance(const NavInstancedSurface& surface, uint32 instance, const Vec3d& origin,
+                        Array<float>& vertices, Array<int>& triangles) noexcept {
+    if (!vertices.TryResize(surface.vertices.Size() * SlicePointFloats) ||
+        !triangles.TryResize(surface.indices.Size())) {
+        return ErrorCode::OutOfMemory;
+    }
+
+    const Transform& toWorld = surface.transforms[instance];
+    for (usize at = 0; at < surface.vertices.Size(); ++at) {
+        ToRecastPoint(toWorld.TransformPoint(surface.vertices[at]), origin,
+                      &vertices[at * SlicePointFloats]);
+    }
+
+    // Recast 좌표는 손잡이가 바뀌므로 둘째와 셋째를 바꾼다(1.3절). 거울이면 그대로다. 첫 꼭짓점은
+    // 인스턴스마다 펴는 길(AppendBodyElementTriangles)과 같아야 겹친 span의 결과도 같다.
+    const Vec3d& scale = toWorld.scale;
+    const bool mirrored = scale.x * scale.y * scale.z < 0.0;
+    for (usize at = 0; at < surface.indices.Size(); at += SliceTriangleCorners) {
+        triangles[at] = static_cast<int>(surface.indices[at]);
+        triangles[at + 1] = static_cast<int>(surface.indices[at + (mirrored ? 1 : 2)]);
+        triangles[at + 2] = static_cast<int>(surface.indices[at + (mirrored ? 2 : 1)]);
+    }
+
+    return ErrorCode::None;
+}
+
+// 채움 여부가 fills인 표면에서 tile에 닿는 인스턴스를 번호 차례로 target에 넣는다.
+ErrorCode RasterizeInstances(rcContext& context, const rcConfig& config,
+                             const NavTileRasterInput& input, bool fills,
+                             NavTileRasterBuffers& buffers, rcHeightfield& target) noexcept {
+    if (input.cellNumbers.IsEmpty()) {
+        return ErrorCode::None;
+    }
+
+    const Box<double> range = SliceWorldBox(input.origin, config);
+    usize next = 0;
+    usize firstCell = 0;
+    for (const SharedPtr<const NavInstancedSurface>& shared : input.geometry.instancedSurfaces) {
+        const NavInstancedSurface& surface = *shared;
+        const usize endCell = firstCell + surface.cells.Size();
+        buffers.instances.Clear();
+        for (; next < input.cellNumbers.Size() && input.cellNumbers[next] < endCell; ++next) {
+            if (surface.fillUnderneath != fills) {
+                continue;
+            }
+
+            const NavInstanceCell& cell = surface.cells[input.cellNumbers[next] - firstCell];
+            for (usize at = cell.first; at < static_cast<usize>(cell.first) + cell.count; ++at) {
+                const uint32 instance = surface.cellInstances[at];
+                if (TouchesHorizontally(surface.boxes[instance], range) &&
+                    !buffers.instances.TryPushBack(instance)) {
+                    return ErrorCode::OutOfMemory;
+                }
+            }
+        }
+
+        firstCell = endCell;
+        algo::Sort(buffers.instances.View(), [](uint32 a, uint32 b) noexcept { return a < b; });
+        for (const uint32 instance : buffers.instances) {
+            if (const ErrorCode error = PlaceInstance(
+                    surface, instance, input.origin, buffers.sliceVertices, buffers.sliceTriangles);
+                error != ErrorCode::None) {
+                return error;
+            }
+
+            if (const ErrorCode error =
+                    RasterizeTriangles(context, config, buffers.sliceVertices.View(),
+                                       buffers.sliceTriangles.View(), buffers.areas, target);
+                error != ErrorCode::None) {
+                return error;
+            }
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+// 채움 여부가 fills인 삼각형, 인스턴스, heightfield를 target에 넣는다.
 ErrorCode RasterizeMatching(rcContext& context, const rcConfig& config,
                             const NavTileRasterInput& input, bool fills,
                             NavTileRasterBuffers& buffers, rcHeightfield& target) noexcept {
@@ -91,6 +176,11 @@ ErrorCode RasterizeMatching(rcContext& context, const rcConfig& config,
 
     if (const ErrorCode error = RasterizeTriangles(context, config, input.vertices,
                                                    buffers.triangles.View(), buffers.areas, target);
+        error != ErrorCode::None) {
+        return error;
+    }
+
+    if (const ErrorCode error = RasterizeInstances(context, config, input, fills, buffers, target);
         error != ErrorCode::None) {
         return error;
     }
@@ -128,6 +218,15 @@ bool AnyFills(const NavTileRasterInput& input) noexcept {
     for (const uint32 number : input.heightfieldNumbers) {
         if (input.geometry.heightfields[number].fillUnderneath) {
             return true;
+        }
+    }
+
+    if (!input.cellNumbers.IsEmpty()) {
+        for (const SharedPtr<const NavInstancedSurface>& surface :
+             input.geometry.instancedSurfaces) {
+            if (surface->fillUnderneath) {
+                return true;
+            }
         }
     }
 
@@ -235,7 +334,7 @@ ErrorCode AddFilledSpans(rcContext& context, const rcConfig& config, const rcHei
 NavTileRasterBuffers::NavTileRasterBuffers() noexcept
     : triangles(NavigationAllocator()), areas(NavigationAllocator()),
       sliceVertices(NavigationAllocator()), sliceTriangles(NavigationAllocator()),
-      fillMask(NavigationAllocator()) {
+      instances(NavigationAllocator()), fillMask(NavigationAllocator()) {
 }
 
 ErrorCode SliceHeightfield(const NavHeightfield& field, const Vec3d& origin, const rcConfig& config,

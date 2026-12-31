@@ -1,4 +1,5 @@
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/OpenedPackages.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
@@ -188,13 +189,9 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
     }
 
     // 호출 전에 열린 패키지(끝나면 이 호출이 연 원본을 닫는다 — Copy와 같다).
-    Array<AssetId> before(*allocator_);
-    if (auto reserved = before.TryReserve(Packages().Count()); !reserved) {
-        return reserved;
-    }
-
-    for (usize at = 0; at < Packages().Count(); ++at) {
-        (void)before.TryPushBack(Packages().At(at).id);
+    OpenedPackages opened(*allocator_, Packages());
+    if (auto begun = opened.Begin(); !begun) {
+        return begun;
     }
 
     // 묶음 원본을 모두 연다(복제 hook이 아직 쓰지 않은 원본의 기록도 읽는다 — Docs/Design/Prefab/
@@ -211,13 +208,6 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
         if (auto opened = Packages().Open(entry.sourceId, &report.warnings, &report.diagnostic);
             !opened) {
             (void)report.path.TryAssign(entry.source.Text());
-            if (auto closed = Packages().CloseOpened(before.View()); !closed) {
-                Log::Warning(LogEditorBackend,
-                             "The advanced copy sources could not be closed ({Error}); they stay "
-                             "open",
-                             ErrorCodeName(closed.Error()));
-            }
-
             return Result<void>::Failure(opened.Error());
         }
     }
@@ -225,12 +215,6 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
     // 4. 한 묶음(기록 하나) 안에서 요청 차례대로 복제한다.
     auto group = BeginGroup();
     if (!group) {
-        if (auto closed = Packages().CloseOpened(before.View()); !closed) {
-            Log::Warning(LogEditorBackend,
-                         "The advanced copy sources could not be closed ({Error}); they stay open",
-                         ErrorCodeName(closed.Error()));
-        }
-
         return Result<void>::Failure(group.Error());
     }
 
@@ -329,11 +313,7 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
     }
 
     group.Value().End();
-    if (auto closed = Packages().CloseOpened(before.View()); !closed) {
-        Log::Warning(LogEditorBackend,
-                     "The advanced copy sources could not be closed ({Error}); they stay open",
-                     ErrorCodeName(closed.Error()));
-    }
+    opened.Close("an advanced copy");
 
     if (!outcome) {
         return outcome;

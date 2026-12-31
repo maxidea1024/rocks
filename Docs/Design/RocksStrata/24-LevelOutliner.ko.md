@@ -74,7 +74,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 6. **저장 물음 흐름.** `ShellLevels::ConfirmDiscard(then)`: 깨끗하면 바로 then. dirty면 모달 대화상자(Save·Don't Save·Cancel). Save → `Save` 성공이면 then, 실패면 오류 대화상자 후 멈춤. Don't Save → `Close(true)` 뒤 then. Cancel → 멈춤. 창 닫기는 then = 닫기 표지를 켜고 `RequestClose`(두 번째 닫기 요청은 묻지 않는다).
 7. **self-test(STD70)** 는 LevelEditor 모듈 self-check가 `scratchProject`일 때 한다. Outliner 행 확인은 모델과 트리 보이는 줄(배치 뒤)로 본다.
 8. **ST9a1 구현 세부.**
-   - `Open`: 열린 레벨과 같은 id면 아무것도 하지 않는다. 실패하면 호출 전에 열려 있던 패키지 목록으로 `EditorPackageSet::CloseOpened`를 불러 이 호출이 연 레벨·의존 패키지를 닫는다(닫기 실패는 Warning). 읽기 전용으로 열리면(`LevelOpenResult::readOnly`) 건너뛴 수와 함께 Warning이다.
+   - `Open`: 열린 레벨과 같은 id면 아무것도 하지 않는다. 실패하면 호출 전에 열려 있던 패키지 목록으로 `EditorPackageSet::DiscardOpened`를 불러 이 호출이 연 레벨·의존 패키지를 닫는다(닫기 실패는 Warning). 읽기 전용으로 열리면(`LevelOpenResult::readOnly`) 건너뛴 수와 함께 Warning이다.
    - `Close`·closer: 문서 끌기 취소(`EditCommands::CancelDocumentDrags`) → 문서 표 해제 → 문서 → World → 집합 `Close`(저장하지 않은 편집은 버린다). `Close`의 패키지 닫기 실패는 Warning(레벨은 닫힌다), closer는 그 오류를 돌려준다(성공하면 id가 집합에 없다는 계약). 다른 id는 dirty·버리기 아님 Busy, 그 밖은 집합 `Close`다. 소멸자는 열린 레벨을 버리고 닫는다(dirty면 Warning, 관찰자는 부르지 않는다).
    - `CreateLevel(path, report)`(`EditorAssetSession`): `/Game` 아래만, 경로가 차 있으면 복제 이름 규칙(`DuplicateNameSequence`)의 첫 빈 경로, `NewLevelAsset` → 저장 → 집합에서 닫기(복제 사본과 같다 — 여는 쪽이 `OpenLevel`로 연다). 저장이 실패하면 만든 새 패키지를 닫는다. 단계는 `AssetOperationKind::Create`(before = after = 만든 경로)이고 `CreatesPackage`에 든다(되돌리기 휴지통·다시 하기 되살리기 — 복제와 같은 갈래, 로그 이름 "create", Asset Browser 메뉴 글 "Create" — `Undo Create 'NewLevel'`). 세션은 설정의 `types`를 쥔다(새 레벨 본문 인코딩).
    - 저장 잠금: `LevelEditing::SaveLevel`·`WorldDocument::SaveLevel`이 `const AssetDatabaseLock&`를 받는다(쓰기 구간 `AssetWriteScope::Lock()`이 const다 — 집합 `Save`와 같다).

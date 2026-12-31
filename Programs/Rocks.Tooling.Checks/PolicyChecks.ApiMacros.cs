@@ -57,6 +57,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/AssetDatabase/Private/AssetImportInspect.h",
         // 시험이 하위 face의 entry 이름 규칙을 직접 본다(Font 14.4절).
         "Engine/Source/Developer/FontTools/Private/FontEntryNames.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshCookVersions.h",
         "Engine/Source/Developer/SparksTools/Private/DapFollowedProcesses.h",
         "Engine/Source/Developer/TerrainTools/Private/Patch/TerrainPatchBase.h",
         "Engine/Source/Developer/TerrainTools/Private/ScriptBrush/TerrainBrushStageInputs.h",

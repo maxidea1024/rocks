@@ -16,11 +16,19 @@ bool IsKnownFontRasterMode(FontRasterMode mode) noexcept {
     return false;
 }
 
+bool IsValidFontPpem(uint32 ppem) noexcept {
+    return ppem >= MinFontDistanceFieldPpem && ppem <= MaxFontDistanceFieldPpem;
+}
+
 bool IsValidFontPpemTable(const FontDistanceFieldPpem& table) noexcept {
-    const auto inRange = [](uint32 ppem) noexcept {
-        return ppem >= MinFontDistanceFieldPpem && ppem <= MaxFontDistanceFieldPpem;
-    };
-    return inRange(table.low) && inRange(table.medium) && inRange(table.high);
+    return IsValidFontPpem(table.low) && IsValidFontPpem(table.medium) &&
+           IsValidFontPpem(table.high);
+}
+
+bool IsValidFixedFontRaster(const FontFaceRaster& raster) noexcept {
+    return IsKnownFontRasterMode(raster.mode) &&
+           (raster.mode == FontRasterMode::Bitmap ? raster.distanceFieldPpem == 0
+                                                  : IsValidFontPpem(raster.distanceFieldPpem));
 }
 
 // 등급으로 표 값을 고른다(UE: 1 이하 low, 3 이상 high, 나머지 medium).
@@ -42,12 +50,21 @@ bool IsValidFontDistanceFieldSettings(const FontDistanceFieldSettings& settings)
     return IsValidFontPpemTable(settings.sdfPpem) && IsValidFontPpemTable(settings.msdfPpem) &&
            IsKnownFontRasterMode(settings.modeOverride.msdf) &&
            IsKnownFontRasterMode(settings.modeOverride.sdf) &&
-           IsKnownFontRasterMode(settings.modeOverride.sdfApproximation);
+           IsKnownFontRasterMode(settings.modeOverride.sdfApproximation) &&
+           (!settings.isFixed || IsValidFixedFontRaster(settings.fixedRaster));
 }
 
 FontFaceRaster ResolveFontFaceRaster(const FontDistanceFieldSettings& settings,
                                      const FontRasterPolicy& policy) noexcept {
-    if (!settings.enabled || !policy.enabled || !IsValidFontDistanceFieldSettings(settings)) {
+    if (!IsValidFontDistanceFieldSettings(settings)) {
+        return {};
+    }
+
+    if (settings.isFixed) {
+        return settings.fixedRaster;
+    }
+
+    if (!settings.enabled || !policy.enabled) {
         return {};
     }
 

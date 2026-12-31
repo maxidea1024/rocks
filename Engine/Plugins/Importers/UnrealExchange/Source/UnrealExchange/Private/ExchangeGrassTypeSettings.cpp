@@ -66,9 +66,9 @@ constexpr VarietyTable MakeVarietyTable(bool usesQualityLevels) noexcept {
         Row("bAffectDistanceFieldLighting"),
         Row("bCastDynamicShadow"),
         Row("bCastContactShadow"),
+        Renamed("InstanceWorldPositionOffsetDisableDistance", "worldPositionOffsetDisableDistance"),
         // Rocks 필드가 없다(UE 기본값 — FGrassVariety 생성자).
         UnsupportedRow("bUseLandscapeLightmap", "false"),
-        UnsupportedRow("InstanceWorldPositionOffsetDisableDistance", "0"),
         UnsupportedRow("ShadowCacheInvalidationBehavior", R"("Auto")"),
         // Rocks 인스턴스는 늘 CPU에 있다.
         Row("bKeepInstanceBufferCPUCopy", Kind::Ignore),

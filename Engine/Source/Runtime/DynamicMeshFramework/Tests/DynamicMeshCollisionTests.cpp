@@ -407,6 +407,25 @@ TEST(DynamicMeshCollision_LimitIsReportedWhenCollisionTurnsOn) {
     CHECK(bench.Misses(20.0, 20.0) && logs.Warnings() == before + 1);
 }
 
+// navmesh에 늘 형상을 내면 충돌이 꺼져 있어도 알린다.
+TEST(DynamicMeshCollision_LimitIsReportedForNavigation) {
+    LogCounts logs;
+    CollisionBench bench;
+    REQUIRE(logs.ready && bench.ready);
+    REQUIRE(bench.Edit([](DynamicMeshComponent& mesh) noexcept {
+        return mesh.SetCollisionEnabled(CollisionEnabled::NoCollision);
+    }));
+    REQUIRE(bench.Edit([](DynamicMeshComponent& mesh) noexcept {
+        return mesh.SetNavigationGeometryExport(NavigationGeometryExport::Always);
+    }));
+    REQUIRE(bench.Command("dynamic_mesh.max_collision_triangles 3"));
+    const uint32 before = logs.Warnings();
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.SetComplexAsSimpleCollision(true); });
+    REQUIRE(bench.EditMesh(&BuildSlab));
+    REQUIRE(bench.EditMesh([](DynamicMesh& mesh) noexcept { return RaiseAll(mesh, 5.0); }));
+    CHECK(logs.Warnings() == before + 1);
+}
+
 TEST(DynamicMeshCollision_TriangleLimit) {
     LogCounts logs;
     CollisionBench bench;

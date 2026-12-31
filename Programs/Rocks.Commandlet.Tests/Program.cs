@@ -19,6 +19,9 @@ string sparksCli = args.Length == 4 ? Path.GetFullPath(args[3]) : "";
 
 // 시험 프로젝트의 최소 기술자다(필수인 fileVersion과 engineVersion만 — 에셋 명령이 기술자를 읽어 프로젝트가 켠 플러그인을 푼다, UiToolkit 53.7.5절 6항 b).
 const string MinimalProjectDescriptor = "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n";
+// 교환 임포터는 프로젝트가 플러그인을 켜야 쓴다(Docs/Design/BuildTargets 3.15절 BD68).
+const string ExchangeProjectDescriptor =
+    "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": \"UnrealExchange\", \"enabled\": true } ] }\n";
 
 string executable = Path.GetFullPath(args[1]);
 string workingDirectory = Path.GetDirectoryName(executable)!;
@@ -2292,7 +2295,8 @@ try
 {
     string project = Path.Combine(unrealDirectory, "Unreal");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Unreal.rocksproject"), MinimalProjectDescriptor);
+    string descriptor = Path.Combine(project, "Unreal.rocksproject");
+    File.WriteAllText(descriptor, ExchangeProjectDescriptor);
     string projectOption = $"--project={project}";
     string bundle = Path.Combine(FindRepositoryRoot(executable).FullName, "Engine", "Plugins", "Importers", "UnrealExchange", "Tests",
         "Bundles", "Basic.rxbundle");
@@ -2330,6 +2334,23 @@ try
         reimported);
     ProcessResult plainReimport = await RunUnreal("asset-reimport", "/Game/Unreal/Game/Textures/T_Rock", projectOption);
     ReportUnreal("asset-reimport of an exchange texture", plainReimport.ExitCode == 0, plainReimport);
+
+    // 플러그인을 끈 프로젝트(BuildTargets 3.15절 BD68·BD69): 교환 명령은 아무것도 하지 않고 1, 다시 가져오기와 상태는 플러그인 이름을 알린다.
+    File.WriteAllText(descriptor, MinimalProjectDescriptor);
+    byte[] importedTexture = File.ReadAllBytes(Path.Combine(project, "Content", "Unreal", "Game", "Textures", "T_Rock.rasset"));
+    ProcessResult disabled = await RunUnreal("asset-import-unreal", bundle, textureOnly, projectOption);
+    ReportUnreal("asset-import-unreal with the plugin off", disabled.ExitCode == 1 && disabled.StdOut.Length == 0 &&
+        disabled.StdErr.Contains("asset-import-unreal: PluginDisabled: the Unreal Exchange plugin is turned off in ", StringComparison.Ordinal) &&
+        File.ReadAllBytes(Path.Combine(project, "Content", "Unreal", "Game", "Textures", "T_Rock.rasset")).AsSpan().SequenceEqual(importedTexture),
+        disabled);
+    ProcessResult disabledReimport = await RunUnreal("asset-reimport", "/Game/Unreal/Game/Textures/T_Rock", projectOption);
+    ReportUnreal("asset-reimport of an exchange texture with the plugin off", disabledReimport.ExitCode == 1 &&
+        disabledReimport.StdErr.Contains(" of the Unreal Exchange plugin, which ", StringComparison.Ordinal), disabledReimport);
+    ProcessResult disabledInfo = await RunUnreal("asset-info", "/Game/Unreal/Game/Textures/T_Rock", "--import", "--json", projectOption);
+    ReportUnreal("asset-info --import with the plugin off", disabledInfo.ExitCode == 0 && disabledInfo.StdOut.StartsWith('{') &&
+        disabledInfo.StdErr.Contains(" of the Unreal Exchange plugin, which ", StringComparison.Ordinal), disabledInfo);
+    File.WriteAllText(descriptor, ExchangeProjectDescriptor);
+
     ProcessResult notFound = await RunUnreal("asset-import-unreal", bundle, "--only=/Game/Nope.Nope", "--dry-run", projectOption);
     ReportUnreal("asset-import-unreal only not in the bundle", notFound.ExitCode == 1 &&
         notFound.StdErr.Contains("asset-import-unreal: NotFound: /Game/Nope.Nope: not in the bundle", StringComparison.Ordinal), notFound);
