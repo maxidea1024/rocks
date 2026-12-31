@@ -88,6 +88,30 @@ TEST(AssistantFinder_CountsTheWholeChatAndWraps) {
     CHECK(!scene.finder.Result());
 }
 
+// 찾는 한 글자로 끝나는 글도 세기, 칠하기, 자리 찾기가 끝난다.
+TEST(AssistantFinder_StopsAtTheLastLetter) {
+    FinderScene scene;
+    REQUIRE(scene.Say(AgentChatEntryKind::User, "banana"));
+    REQUIRE(scene.Say(AgentChatEntryKind::User, "a"));
+    const SharedPtr<ui::RichText> first = scene.Show("banana");
+    const SharedPtr<ui::RichText> second = scene.Show("a");
+    REQUIRE(first && second);
+    const AssistantSaid::Part firstParts[] = {{"banana", first}};
+    const AssistantSaid::Part secondParts[] = {{"a", second}};
+
+    scene.finder.SetText("a");
+    REQUIRE(scene.Update(1));
+    CHECK(scene.Shows(1, 4));
+    CHECK(scene.finder.Step(false) && scene.Shows(4, 4));
+    scene.finder.Paint(1, firstParts);
+    scene.finder.Paint(2, secondParts);
+    CHECK(Painted(*first) == 3 && Painted(*second) == 1);
+    CHECK(Selected(*second) == "a");
+    static_cast<void>(scene.finder.CurrentBounds(2, secondParts));
+    scene.finder.SkipAbove(2, secondParts, 1000.0f);
+    CHECK(scene.Shows(4, 4));
+}
+
 // 보던 항목이나 그 뒤의 첫 것을 고른다. 없으면 마지막 것이다.
 TEST(AssistantFinder_StartsWhereTheUserLooks) {
     FinderScene scene;

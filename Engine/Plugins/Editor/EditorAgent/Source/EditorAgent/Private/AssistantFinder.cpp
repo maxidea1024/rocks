@@ -12,9 +12,12 @@ namespace {
 // 글 안에 놓인 칩이나 아이콘의 자리다(U+FFFC).
 constexpr StringView ObjectMark = "\xEF\xBF\xBC";
 
+// from부터 처음 나오는 자리다. 끝을 넘은 from은 없음이다: StringView::Find는 그런 시작 위치를
+// 마지막 글자로 되돌리므로, 글이 찾는 한 글자로 끝나면 같은 자리를 끝없이 돌려준다.
 usize FindNext(StringView text, StringView wanted, usize from) noexcept {
-    return text.Find(wanted, StringComparison::IgnoreAsciiCase, StringSearchDirection::FromStart,
-                     from);
+    return from < text.ByteCount() ? text.Find(wanted, StringComparison::IgnoreAsciiCase,
+                                               StringSearchDirection::FromStart, from)
+                                   : IndexNone;
 }
 
 // 대화의 글과 화면의 글을 앞에서부터 나란히 걸으며 자리를 옮긴다. 둘은 칩과 아이콘의 자리에서만
