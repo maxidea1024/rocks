@@ -70,7 +70,7 @@ GTX 1060에서 재고, 넘으면 원인을 구간별로 잰 뒤 이 표를 고�
 | 셰이더 시스템 | FL0c(PS3) |
 | Polyte | PY15e(정적), PY15f(스킨) 조립 메시. FL14의 전제다 |
 | 렌더러 | 스킨 메시 인스턴스의 GPU Scene 자리와 자세 버퍼, velocity 표시, 멈춘 나무의 정적 그림자, 광선 장면과 Radia에서 종류마다 나눠 쓰는 BLAS와 카드(5.5절), 인스턴스 LOD |
-| 지형 | `TerrainInfo::OnHeightsChanged` 구현. 획이 끝날 때와 되돌리기, 다시 하기에 한 번씩 부르고, 구멍만 바뀐 때도 부른다. layer 가중치는 `TerrainWorldEdit`의 `ReadMergedWeights`로 읽으므로 새 함수가 필요 없다 |
+| 지형 | 바닥이 바뀐 알림은 지형 개정 313의 `TerrainWorldSubsystem::OnHeightsChanged()`가 준다. 더 요청할 것은 없다. layer 가중치는 `TerrainWorldEdit`의 `ReadMergedWeights`로 읽으므로 새 함수가 필요 없다 |
 | 머티리얼 | `Wind` 노드, 스킨 인스턴스 usage(`bUsedWithInstancedSkinnedMesh` 대응) |
 | 컴포넌트 카탈로그 | CR35의 "식생: 문서 없음"을 이 문서로 고침, CM11과 CM18의 선행 정리. CM18의 두 컴포넌트는 엔진이 아니라 `Foliage` 플러그인에 있다 |
 | HLOD(CR36) | 식생 타입의 `includeInHlod`를 읽는 것. HLOD가 생길 때 필드를 더한다 |
