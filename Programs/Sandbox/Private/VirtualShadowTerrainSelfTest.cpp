@@ -47,7 +47,7 @@ using shader::ShaderFloat4;
 
 TraceScopeName DrawPassName("SelfTest.VirtualShadowTerrain");
 
-constexpr uint32 DrawFrames = 3;
+constexpr uint32 DrawFrames = VirtualShadowTestStage::MinFrames;
 constexpr uint32 TileCount = VirtualShadowTestPlane::SideTiles * VirtualShadowTestPlane::SideTiles;
 constexpr uint32 SubsectionQuads = 7;
 constexpr uint32 SubsectionVertices = SubsectionQuads + 1;

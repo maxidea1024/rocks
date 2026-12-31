@@ -37,7 +37,7 @@ void EncodeVirtualShadowMap(const VirtualShadowMap& map, const VirtualShadowScre
     out[VirtualShadowMapOrigin] = FloatWord(origin.x);
     out[VirtualShadowMapOrigin + 1] = FloatWord(origin.y);
     out[VirtualShadowMapOrigin + 2] = FloatWord(origin.z);
-    out[VirtualShadowMapFlags] = VirtualShadowMapStaticLayer |
+    out[VirtualShadowMapFlags] = (map.usesStaticLayer ? VirtualShadowMapStaticLayer : 0u) |
                                  (map.clipmap ? VirtualShadowMapClipmap : 0u) |
                                  (map.coarseOnly ? VirtualShadowMapCoarseOnly : 0u) |
                                  (screen.orthographic ? VirtualShadowMapOrthographicView : 0u);

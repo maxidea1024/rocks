@@ -561,23 +561,43 @@ TEST(VirtualShadowPages_RandomFrames) {
     Array<VirtualShadowPageMark> marks(allocator);
     Vec3d camera;
     uint32 failed = 0;
+    uint32 idleMaps = 0;
+    uint32 uncachedPages = 0;
+    double shift = 0.0;
     for (uint32 frame = 0; frame < 60; ++frame) {
+        // 첫 전구는 여덟 프레임마다 움직이다 멈춘다.
+        shift += frame / 8 % 2 != 0 ? 1.0 : 0.0;
+        const auto lampAt = [shift](uint64 lamp) noexcept {
+            return Lamp(Vec3d(static_cast<double>(lamp) * 100.0, lamp == 0 ? shift : 0.0, 0.0));
+        };
         camera = camera + Vec3d(random.NextFloatInRange(-900.0f, 900.0f),
                                 random.NextFloatInRange(-900.0f, 900.0f), 0.0);
         maps.Begin(SmallSettings());
         const uint32 lamps = random.NextUInt32Below(4);
         for (uint32 lamp = 0; lamp < lamps; ++lamp) {
-            REQUIRE(maps.AddLocalLight(lamp, Lamp(Vec3d(lamp * 100.0, 0.0, 0.0)),
-                                       random.NextFloatInRange(0.0f, 4.0f), 10.0));
+            REQUIRE(
+                maps.AddLocalLight(lamp, lampAt(lamp), random.NextFloatInRange(0.0f, 4.0f), 10.0));
         }
 
-        REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), camera));
+        const auto sun = maps.AddClipmap(SunKey, 0, 1, Sun(), camera);
+        REQUIRE(sun);
+        Array<VirtualShadowMissingLight> missingLights(allocator);
+        REQUIRE(maps.FindMissing(missingLights));
+        for (const VirtualShadowMissingLight& light : missingLights) {
+            REQUIRE(maps.KeepIdle(light, lampAt(light.lightKey)));
+        }
+
         REQUIRE(maps.Finish());
         marks.Clear();
         const uint32 mapCount = static_cast<uint32>(maps.Maps().Size());
         for (uint32 count = 0; count < 40; ++count) {
             const uint32 number = random.NextUInt32Below(mapCount);
             const VirtualShadowMap& map = maps.Maps()[number];
+            if (map.idle) {
+                ++idleMaps;
+                continue;
+            }
+
             const uint32 mip =
                 map.clipmap
                     ? 0
@@ -614,7 +634,8 @@ TEST(VirtualShadowPages_RandomFrames) {
         CHECK(missing == pages.FailedRequests());
         // 방향광의 임의 칸: 같은 월드 자리의 성긴 단계를 차례로 보아 처음 있는 페이지여야 한다.
         for (uint32 count = 0; count < 300; ++count) {
-            const uint32 number = mapCount - 3 + random.NextUInt32Below(3);
+            const uint32 firstLevel = maps.FirstMap(sun.Value());
+            const uint32 number = firstLevel + random.NextUInt32Below(3);
             const VirtualShadowMap& map = maps.Maps()[number];
             const uint32 x = random.NextUInt32Below(VirtualShadowMapPages);
             const uint32 y = random.NextUInt32Below(VirtualShadowMapPages);
@@ -625,7 +646,7 @@ TEST(VirtualShadowPages_RandomFrames) {
             const Vec3d point =
                 map.projection.origin + map.projection.axisX * u - map.projection.axisY * v;
             uint32 expected = 0;
-            for (uint32 step = 0; number + step < mapCount && expected == 0; ++step) {
+            for (uint32 step = 0; number + step < firstLevel + 3 && expected == 0; ++step) {
                 const VirtualShadowMap& coarse = maps.Maps()[number + step];
                 const Vec2d place =
                     VirtualShadowTexelOf(VirtualShadowClipOf(coarse.projection, point));
@@ -662,6 +683,8 @@ TEST(VirtualShadowPages_RandomFrames) {
                     ++used;
                     const uint32 entry = pages.Table()[CellOf(map, mip, page.x, page.y)];
                     const bool drawn = (entry & VirtualShadowTableDrawDynamic) != 0;
+                    uncachedPages += map.usesStaticLayer ? 0u : 1u;
+                    CHECK(map.usesStaticLayer || (entry & VirtualShadowTableDrawStatic) == 0);
                     bits |= VirtualShadowPageAllocated |
                             (page.coarseRequest ? 0u : VirtualShadowPageDetail) |
                             (drawn ? VirtualShadowPageDynamicUncached : 0u) |
@@ -695,7 +718,7 @@ TEST(VirtualShadowPages_RandomFrames) {
         }
     }
 
-    CHECK(failed > 0);
+    CHECK(failed > 0 && idleMaps != 0 && uncachedPages != 0);
 }
 
 } // namespace virtual_shadow_page_tests_file

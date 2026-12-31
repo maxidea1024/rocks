@@ -34,6 +34,15 @@ constexpr uint32 MaxMarkSide = 4;
 constexpr double SmallCasterTexels = 8.0;
 // VirtualShadowSettings::normalBias다.
 constexpr float NormalBias = 0.5f;
+// 점광원과 방향광이 움직이는 마지막 프레임이다(첫 프레임은 0). 그 뒤로는 가만히 있다. 몇 번을 이어
+// 움직이면 정적 층을 쓰지 않고, 멈추면 다시 쓴다.
+constexpr uint32 LastMovingFrame = 4;
+static_assert(LastMovingFrame > render::VirtualShadowUncachedChanges &&
+              LastMovingFrame + 1 < VirtualShadowTestStage::MinFrames);
+// 한 프레임에 점광원이 옮겨 가는 거리(cm)와 방향광이 도는 양이다. 멀리 있는 물체(600000 cm)도
+// clipmap 안에 남을 만큼 작다.
+constexpr double LampStep = 5.0;
+constexpr double SunStep = 0.0001;
 
 class SphereCheck final : public VirtualShadowPageCheck {
 public:
@@ -91,7 +100,9 @@ bool VirtualShadowTestStage::BeginFrame(Span<const PolyteShadowSphere> spheres) 
 }
 
 bool VirtualShadowTestStage::BuildLights() noexcept {
+    using namespace virtual_shadow_test_stage;
     const Vec3d base = PolytePlace(0.0, 0.0);
+    const double moved = math::Min(frames_++, LastMovingFrame);
     render::RenderLightDesc lamp;
     lamp.kind = render::RenderLightKind::Point;
     lamp.position = base + Vec3d(0.0, 0.0, 250.0);
@@ -108,6 +119,9 @@ bool VirtualShadowTestStage::BuildLights() noexcept {
     render::RenderLightDesc sun = lamp;
     sun.kind = render::RenderLightKind::Directional;
     sun.direction = VirtualShadowTestSunDirection;
+    // spot은 늘 가만히 있다.
+    lamp.position.x += moved * LampStep;
+    sun.direction = (sun.direction + Vec3d(0.0, moved * SunStep, 0.0)).NormalizedOr(sun.direction);
     render::VirtualShadowSettings settings;
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 10;
@@ -274,6 +288,12 @@ uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcep
         }
 
         for (uint32 layer = 0; layer < VirtualShadowPoolLayers; ++layer) {
+            // 정적 층을 쓰지 않는 맵은 그 층을 그리지도 지우지도 않는다.
+            if (layer == VirtualShadowPoolStaticLayer && !maps[number].usesStaticLayer) {
+                ++uncachedPages_;
+                continue;
+            }
+
             const uint32* const texels =
                 &depths_[layerTexels * layer + usize{page / row} * VirtualShadowPageTexels * width +
                          usize{page % row} * VirtualShadowPageTexels];
@@ -299,6 +319,7 @@ void VirtualShadowTestStage::Compare(Span<const PolyteShadowSphere> spheres,
 }
 
 void VirtualShadowTestStage::Close() noexcept {
+    (void)test_.Check(uncachedPages_ != 0, "the moving lights drew pages without a static layer");
     pages_.Release(renderer_.Device(), renderer_.Retired());
 }
 

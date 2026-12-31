@@ -28,6 +28,7 @@ namespace rocks::render {
 
 class ParticleDrawTable;
 class PolyteRowSource;
+class RenderLightTable;
 class RenderMaterialTable;
 class RenderScene;
 class TerrainPolyteChoice;
@@ -183,7 +184,7 @@ private:
         VirtualShadowSceneState state;
     };
 
-    // 맵 목록의 광원 하나다. 목록의 번호와 차례가 같다.
+    // 화면이 읽는 광원 하나다. 맵 목록의 앞쪽 번호와 차례가 같다. 그 뒤의 쉬는 광원은 여기에 없다.
     struct Light {
         uint32 row = 0;
         // 방향광의 화면 번호다. 지역 광원은 NoVirtualShadow다.
@@ -198,15 +199,19 @@ private:
     struct LocalLight;
 
     Result<void> SelectLocalLights(const VirtualShadowBuildInputs& inputs,
+                                   const VirtualShadowMapList& maps,
                                    Array<LocalLight>& out) const noexcept;
     Result<void> AddLocalLights(const VirtualShadowBuildInputs& inputs,
                                 VirtualShadowMapList& maps) noexcept;
     Result<void> AddDirectionalLights(const VirtualShadowBuildInputs& inputs,
                                       VirtualShadowMapList& maps) noexcept;
+    // 이번에 읽지 않는 광원의 페이지를 잠시 남긴다(9.5절).
+    Result<void> KeepIdleLights(const RenderLightTable& lights, Span<const RenderViewResult> views,
+                                VirtualShadowMapList& maps) const noexcept;
     Result<void> UpdateState(const VirtualShadowBuildInputs& inputs,
+                             const VirtualShadowMapList& maps,
                              VirtualShadowSceneState& state) const noexcept;
-    Result<void> CollectInvalidations(const VirtualShadowBuildInputs& inputs,
-                                      const VirtualShadowMapList& maps,
+    Result<void> CollectInvalidations(WorkerScheduler& scheduler, const VirtualShadowMapList& maps,
                                       const VirtualShadowSceneState& state) noexcept;
     Result<void> CollectDraws(const VirtualShadowBuildInputs& inputs,
                               const VirtualShadowMapList& maps,

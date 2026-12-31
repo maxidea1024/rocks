@@ -489,7 +489,7 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
             continue;
         }
 
-        const bool drawStatic = !page.staticValid;
+        const bool drawStatic = map.usesStaticLayer && !page.staticValid;
         const bool drawDynamic = drawStatic || !page.dynamicValid;
         uint32 bits = layout::VirtualShadowPageAllocated;
         bits |= page.coarseRequest ? 0u : layout::VirtualShadowPageDetail;
@@ -544,9 +544,11 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
             page.staticClean = true;
             page.dynamicClean = true;
             page.staticValid = true;
-        } else if (drawDynamic && !page.dynamicClean) {
-            if (auto pushed = init_.TryPushBack({number, layout::VirtualShadowInitCopyStatic});
-                !pushed) {
+        } else if (drawDynamic && (!map.usesStaticLayer || !page.dynamicClean)) {
+            // 정적 층이 없으면 복사할 것이 없다. 비우고 모두 다시 그린다.
+            const uint32 mode = map.usesStaticLayer ? layout::VirtualShadowInitCopyStatic
+                                                    : layout::VirtualShadowInitDynamic;
+            if (auto pushed = init_.TryPushBack({number, mode}); !pushed) {
                 return pushed;
             }
 
@@ -557,7 +559,8 @@ Result<void> VirtualShadowPageReference::Prepare(const VirtualShadowPageRun& run
             // 받는 곳 mask는 화소가 읽는 페이지만 덜 그리게 한다.
             page.dynamicValid = map.mask == layout::VirtualShadowNone || page.coarseRequest;
             page.dynamicStale = false;
-            page.drawnDetail = !page.coarseRequest && (drawStatic || wasDetail);
+            page.drawnDetail =
+                !page.coarseRequest && (drawStatic || !map.usesStaticLayer || wasDetail);
             page.drawn = run.frame;
         }
 
