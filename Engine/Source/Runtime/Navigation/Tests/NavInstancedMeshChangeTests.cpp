@@ -437,16 +437,23 @@ TEST(NavInstancedChange_StoppingKeepsPendingChange) {
 }
 
 TEST(NavInstancedChange_ExportSeesPendingChange) {
-    // Tick 전에 Actor를 빼고 저장해도, 빼면서 다시 짓는 tile에는 막 더한 인스턴스가 든다.
+    // Tick 전에 Actor를 빼고 저장해도, 빼면서 다시 짓는 tile에는 막 더한 인스턴스가 든다. 옛
+    // 인스턴스가 닿지 않는 tile을 쓴다. 닿으면 색인이 낡았어도 컴포넌트를 다시 모은다.
     Scene scene;
     REQUIRE(scene.ready);
-    const Vec3d beside = Free + Vec3d(250.0, 0.0, 0.0);
+    const Vec3d added(-2600.0, 1500.0, 0.0);
+    const Vec3d beside = added + Vec3d(250.0, 0.0, 0.0);
+    const NavMesh& navMesh = scene.Navigation().AgentNavMesh(0);
+    const NavTileCoord tile = TileAt(navMesh, added, DefaultTileWidth);
+    REQUIRE(TileAt(navMesh, beside, DefaultTileWidth) == tile);
+    REQUIRE(TileAt(navMesh, Vec3d(First.x - 2.0 * CubeHalf, added.y, 0.0), DefaultTileWidth) !=
+            tile);
     const ObjectHandle wall = AddMesh(scene.fixture, scene.mesh, Place(beside));
     REQUIRE(!wall.IsNull());
     REQUIRE(SettleTiles(scene.fixture));
     REQUIRE(!HasNav(scene.fixture, beside));
-    REQUIRE(scene.Edit([](InstancedStaticMeshComponent& value) noexcept {
-        CHECK(value.AddInstance(Place(Free)));
+    REQUIRE(scene.Edit([&](InstancedStaticMeshComponent& value) noexcept {
+        CHECK(value.AddInstance(Place(added)));
     }));
     ObjectHandle owner;
     REQUIRE(scene.fixture.world->With<StaticMeshComponent>(
@@ -462,7 +469,7 @@ TEST(NavInstancedChange_ExportSeesPendingChange) {
     REQUIRE(!loaded.AdoptLevel(bytes.View()).IsNull());
     REQUIRE(loaded.world->BeginPlay());
     CHECK(HasNav(loaded, beside));
-    CHECK(!HasNav(loaded, Free));
+    CHECK(!HasNav(loaded, added));
 }
 
 TEST(NavInstancedChange_AdoptionFreezesStoredShape) {

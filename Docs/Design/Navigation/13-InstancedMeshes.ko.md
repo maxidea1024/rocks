@@ -114,7 +114,9 @@ virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
 
 - `HasUnfinishedUpdates`는 이 대기를 센다. 앞 맵의 대기를 고치는 `ForgetEarlierMap`도 이 대기의 출처를 고친다.
 - 대기를 그냥 비우는 자리는 World를 새로 훑는 `FillIndex`와 `FreezeWorldGeometry`(고정할 것만), 따라가기를 그만두는 `DropFollowedElements`뿐이다.
-- 처리하다 할당에 실패한 항목은 대기에 남긴다. 형상으로 지은 World는 전체 다시 짓기를 부르고, 레벨 데이터가 붙은 World는 다음 Tick에 다시 한다. 대기에 넣지 못하면 형상으로 지은 World는 전체 다시 짓기를, 고정할 형상이면 `geometryPending`을 켜서 World 전체를 다시 고정한다.
+- 처리하다 할당에 실패한 항목은 대기에 남긴다. 형상으로 지은 World는 전체 다시 짓기를 부르고, 레벨 데이터가 붙은 World는 다음 Tick에 다시 한다. 대기에 넣지 못하면 형상으로 지은 World는 전체 다시 짓기를, 고정할 형상이면 `geometryPending`을 켜서 World 전체를 다시 고정한다. 셀이면 컴포넌트 bounds를 `NavDirtyFrozen::Added`로 쌓아 먼저 지은 이웃 셀의 tile도 다시 짓는다.
+- `OnLevelAdopted`에서 할당에 실패해 고정하지 못한 형상은 다음 Tick의 모양으로 고정한다. 그 사이 BeginPlay가 인스턴스를 옮겼으면 저장한 tile과 다를 수 있다. 이때 Warning이 하나 나간다.
+- `ForgetEarlierMap`은 앞 맵 레벨의 고정을 그만둔다. `FreezeWorldGeometry`가 그 레벨을 빼는 것과 같다.
 - 고정하지 못한 것이 남아 있으면 그 Tick은 tile을 짓지 않는다. 그 형상이 빠진 tile을 만들지 않기 위해서다. 할당 실패가 아닌 오류는 다시 해도 같으므로 Warning 뒤 버린다.
 - 놓을 형상이 없는 요소(메시를 아직 읽지 못함, 인스턴스 0개)는 색인에 두지 않고 영역도 쌓지 않는다. `FillIndex`도 같다.
 - 디버그 표시는 Tick 사이에 옛 표면을 그릴 수 있다.

@@ -119,6 +119,12 @@ void NavigationWorldSubsystem::QueueInstances(PrimitiveComponent& primitive,
             // 고정한다.
             if (freezes) {
                 state.geometryPending = true;
+                // 먼저 지은 이웃 셀의 tile도 이 형상을 담아야 한다. 표면을 만들 수 없으므로
+                // 컴포넌트 bounds를 쓴다.
+                if (navigation::IsCellLevel(*world_, origin.adoptedLevel)) {
+                    PushFrozenDirty(navigation::ElementBox(primitive), origin,
+                                    navigation::NavDirtyFrozen::Added);
+                }
             } else {
                 RequestFullRebuild("instanced mesh queue", ErrorCode::OutOfMemory);
             }

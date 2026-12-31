@@ -131,6 +131,10 @@ void NavigationWorldSubsystem::ForgetEarlierMap(ObjectHandle main) noexcept {
         });
     for (auto [component, pending] : dynamic_->instancePending) {
         retire(component, pending.origin);
+        // 앞 맵의 형상은 새 맵의 tile에 들지 않는다(FreezeWorldGeometry와 같다).
+        if (pending.freezes && IsRetiredLevel(pending.frozenOrigin.adoptedLevel)) {
+            pending.freezes = false;
+        }
     }
 
     // 앞 맵 때부터 있던 다른 레벨의 요소는 새 맵이 저장한 tile에 없다.

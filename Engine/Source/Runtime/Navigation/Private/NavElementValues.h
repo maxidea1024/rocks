@@ -38,6 +38,9 @@ uint8 DirtyFlagOf(NavElementKind kind) noexcept;
 // 수집과 같은 컴포넌트 월드 transform이다.
 Transform ComponentToWorld(const PrimitiveComponent& primitive) noexcept;
 
+// Primitive bounds의 월드 상자다. 형상을 모으지 않는다.
+Box<double> ElementBox(const PrimitiveComponent& primitive) noexcept;
+
 // 수집한 범위로 요소 값을 만든다. 낸 것이 없으면 primitive bounds를 쓴다.
 NavIndexedElement MakeElement(const PrimitiveComponent& primitive, NavElementKind kind,
                               const NavGeometry& geometry, const NavCollectedRange& range) noexcept;

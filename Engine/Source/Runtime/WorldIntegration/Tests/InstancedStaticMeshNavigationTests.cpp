@@ -361,9 +361,6 @@ TEST(InstancedStaticMeshNavigation_SendsWholeChanges) {
 
 TEST(InstancedStaticMeshNavigation_AllocationFailureSendsNothing) {
     // 알림 자리를 잡지 못한 호출은 인스턴스를 그대로 두고 알리지 않는다.
-    Fixture fixture;
-    REQUIRE(fixture.ready);
-    RecordingNavigation& navigation = fixture.navigation;
     using Change = Result<void> (*)(InstancedStaticMeshComponent&) noexcept;
     const Change changes[] = {
         [](InstancedStaticMeshComponent& value) noexcept {
@@ -383,8 +380,21 @@ TEST(InstancedStaticMeshNavigation_AllocationFailureSendsNothing) {
         },
     };
     constexpr uint64 MaxAttempts = 64;
-    uint32 failures = 0;
     for (const Change change : changes) {
+        // 경우마다 새로 만든다. 앞 경우가 키운 알림 자리를 쓰면 예약이 실패하지 않는다.
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        RecordingNavigation& navigation = fixture.navigation;
+        REQUIRE(fixture.Edit([](InstancedStaticMeshComponent& value) noexcept {
+            // 따라가지 않는 동안 더하면 알림 자리가 커지지 않는다.
+            value.SetNavigationTrackTag(0);
+            const Transform more[] = {At(40.0), At(50.0), At(60.0),  At(70.0),
+                                      At(80.0), At(90.0), At(100.0), At(110.0)};
+            const bool added = value.AddInstances(more).IsOk();
+            value.SetNavigationTrackTag(1);
+            return added;
+        }));
+        uint32 failures = 0;
         bool succeeded = false;
         for (uint64 attempt = 1; attempt < MaxAttempts && !succeeded; ++attempt) {
             navigation.Clear();
@@ -408,9 +418,8 @@ TEST(InstancedStaticMeshNavigation_AllocationFailureSendsNothing) {
         }
 
         CHECK(succeeded);
+        CHECK(failures > 0u);
     }
-
-    CHECK(failures > 0u);
 }
 
 } // namespace rocks::test::instanced_static_mesh_navigation_tests_file
