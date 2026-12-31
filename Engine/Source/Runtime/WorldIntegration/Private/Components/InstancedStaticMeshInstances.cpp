@@ -26,7 +26,7 @@ Array<T>&& OwnArray(Allocator& allocator, Array<T>& source, Array<T>& copy) noex
 } // namespace
 
 InstancedStaticMeshInstances::InstancedStaticMeshInstances(Allocator& allocator) noexcept
-    : allocator_(&allocator), instances_(allocator), customData_(allocator) {
+    : allocator_(&allocator), instances_(allocator), customData_(allocator), randoms_(allocator) {
 }
 
 Result<void>
@@ -68,8 +68,32 @@ InstancedStaticMeshInstances::Assign(Array<InstancedStaticMeshInstanceData>&& in
 
     instances_ = OwnArray(*allocator_, instances, copiedInstances);
     customData_ = OwnArray(*allocator_, customData, copiedCustomData);
+    randoms_.Clear();
     numCustomDataFloats_ = numCustomDataFloats;
     largestScale_ = largestScale;
+    payload_ = SharedPtr<const render::RenderInstancePayload>();
+    hasBounds_ = false;
+    return Result<void>::Success();
+}
+
+Result<void> InstancedStaticMeshInstances::SetRandoms(Array<float>&& randoms) noexcept {
+    if (randoms.Size() != instances_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const float value : randoms) {
+        // NaN은 어느 비교도 참이 아니다.
+        if (!(value >= 0.0f && value < 1.0f)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    Array<float> copied(*allocator_);
+    if (auto made = CopyForeignArray(*allocator_, randoms, copied); !made) {
+        return made;
+    }
+
+    randoms_ = OwnArray(*allocator_, randoms, copied);
     payload_ = SharedPtr<const render::RenderInstancePayload>();
     hasBounds_ = false;
     return Result<void>::Success();
@@ -100,7 +124,14 @@ Result<void> InstancedStaticMeshInstances::Prepare(int32 randomSeed,
         payload.transforms[index] = instanced_render::ToMatrix(instances_[index].transform);
     }
 
-    instanced_render::FillRandoms(randomSeed, 0, payload.randoms.View());
+    if (randoms_.IsEmpty()) {
+        instanced_render::FillRandoms(randomSeed, 0, payload.randoms.View());
+    } else {
+        for (usize index = 0; index < randoms_.Size(); ++index) {
+            payload.randoms[index] = randoms_[index];
+        }
+    }
+
     payload_ = Move(made.Value());
     preparedSeed_ = randomSeed;
     hasBounds_ = meshBounds != nullptr && !instances_.IsEmpty();
