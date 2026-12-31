@@ -10,6 +10,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <Foliage/FoliageAllocator.h>
+#include <FoliageTools/Placement/FoliageYaw.h>
 
 namespace rocks {
 
@@ -98,11 +99,7 @@ Result<FoliagePlacementRules> FoliagePlacementRules::Capture(const FoliageType& 
 uint32 FoliagePlacementRules::DesiredCount(double area, double densityScale,
                                            RandomStream& random) const noexcept {
     const float chance = random.NextFloat01();
-    const double count = area * static_cast<double>(density_) * densityScale / FoliageDensityArea;
-    if (!math::IsFinite(count) || !(area > 0.0) || !(densityScale > 0.0)) {
-        return 0;
-    }
-
+    const double count = ExpectedCount(area, densityScale);
     if (count > 1.0) {
         constexpr uint32 Most = NumericLimits<uint32>::Max();
         return count >= static_cast<double>(Most) ? Most : static_cast<uint32>(math::Round(count));
@@ -111,12 +108,26 @@ uint32 FoliagePlacementRules::DesiredCount(double area, double densityScale,
     return static_cast<double>(chance) < count ? 1u : 0u;
 }
 
-usize FoliagePlacementRules::KeptCount(double area, double densityScale) const noexcept {
+double FoliagePlacementRules::ExpectedCount(double area, double densityScale) const noexcept {
     const double count = area * static_cast<double>(density_) * densityScale / FoliageDensityArea;
-    if (!math::IsFinite(count) || !(count > 0.0)) {
-        return 0;
+    return math::IsFinite(count) && area > 0.0 && densityScale > 0.0 ? count : 0.0;
+}
+
+uint32 FoliagePlacementRules::PieceCount(double area, double densityScale,
+                                         RandomStream& random) const noexcept {
+    const double chance = random.NextDouble01();
+    const double count = ExpectedCount(area, densityScale);
+    constexpr uint32 Most = NumericLimits<uint32>::Max();
+    if (count >= static_cast<double>(Most)) {
+        return Most;
     }
 
+    const double whole = math::Floor(count);
+    return static_cast<uint32>(whole) + (chance < count - whole ? 1u : 0u);
+}
+
+usize FoliagePlacementRules::KeptCount(double area, double densityScale) const noexcept {
+    const double count = ExpectedCount(area, densityScale);
     constexpr double Most = static_cast<double>(NumericLimits<uint32>::Max());
     return static_cast<usize>(math::Round(math::Min(count, Most)));
 }
@@ -219,6 +230,17 @@ Quaternion<float> FoliagePlacementRules::RandomRotation(RandomStream& random) co
     const float pitch = random.NextFloat01() * randomPitchAngle_;
     const float yaw = random.NextFloat01() * 360.0f;
     return Rotator<float>(pitch, randomYaw_ ? yaw : 0.0f, 0.0f).ToQuaternion();
+}
+
+Quaternion<float> FoliagePlacementRules::RandomizeYaw(const Quaternion<float>& before,
+                                                      RandomStream& random) const noexcept {
+    const float yaw = random.NextFloat01() * 360.0f;
+    return WithFoliageYaw(before, randomYaw_ ? yaw : 0.0f);
+}
+
+Quaternion<float> FoliagePlacementRules::RandomizePitch(const Quaternion<float>& before,
+                                                        RandomStream& random) const noexcept {
+    return WithFoliagePitch(before, random.NextFloat01() * randomPitchAngle_);
 }
 
 Quaternion<float> FoliagePlacementRules::AlignedRotation(const Quaternion<float>& before,

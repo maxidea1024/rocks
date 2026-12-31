@@ -245,9 +245,10 @@ struct FoliageWorldRig {
     }
 
     // place에 칸을 놓고 FoliageCellComponent를 돌려준다.
-    ObjectHandle AddCell(IntVec2 number, const Vec3d& place = Vec3d::Zero()) noexcept {
+    ObjectHandle AddCell(IntVec2 number, const Vec3d& place = Vec3d::Zero(),
+                         const Quatd& turn = Quatd::Identity()) noexcept {
         auto spawned = world->SpawnActor<FoliageCellActor>(
-            SpawnParams::At(Transform(Quatd::Identity(), place, Vec3d::One())));
+            SpawnParams::At(Transform(turn, place, Vec3d::One())));
         ObjectHandle component;
         CHECK(spawned &&
               world->With<FoliageCellActor>(spawned.Value(), [&](FoliageCellActor& actor) noexcept {

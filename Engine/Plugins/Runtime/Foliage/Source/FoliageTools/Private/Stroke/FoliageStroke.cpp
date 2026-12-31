@@ -108,6 +108,38 @@ Result<FoliageStrokeOutcome> FoliageStroke::Erase(const FoliagePaintType& type,
                : Out::Failure(ErrorCode::InvalidArgument);
 }
 
+Result<FoliageStrokeOutcome> FoliageStroke::Reapply(const FoliagePaintType& type,
+                                                    const FoliageBrush& brush) noexcept {
+    using Out = Result<FoliageStrokeOutcome>;
+    if (auto open = CheckOpen(); !open) {
+        return Out::Failure(open.Error());
+    }
+
+    return IsFoliageBrushFinite(brush) && brush.radius > 0.0
+               ? state_->Reapply(type, brush)
+               : Out::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<uint64> FoliageStroke::EstimateFill(const FoliagePaintType& type,
+                                           ObjectHandle actor) noexcept {
+    auto open = CheckOpen();
+    return open ? state_->EstimateFill(type, actor) : Result<uint64>::Failure(open.Error());
+}
+
+Result<FoliageStrokeOutcome> FoliageStroke::Fill(const FoliagePaintType& type,
+                                                 ObjectHandle actor) noexcept {
+    auto open = CheckOpen();
+    return open ? state_->FillActor(type, actor)
+                : Result<FoliageStrokeOutcome>::Failure(open.Error());
+}
+
+Result<FoliageStrokeOutcome> FoliageStroke::EraseOnActor(const FoliagePaintType& type,
+                                                         ObjectHandle actor) noexcept {
+    auto open = CheckOpen();
+    return open ? state_->EraseOnActor(type, actor)
+                : Result<FoliageStrokeOutcome>::Failure(open.Error());
+}
+
 Result<bool> FoliageStroke::Finish() noexcept {
     using Out = Result<bool>;
     if (auto open = CheckOpen(); !open) {

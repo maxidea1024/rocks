@@ -67,30 +67,46 @@ public:
 
 struct StrokeBench {
     explicit StrokeBench(SurfaceBench::EditGrass edit = &FillGrass) noexcept
-        : surface(edit), search(surface.Current()), type(FoliageAllocator()) {
+        : StrokeBench(edit, [](PlantAssets&, Span<MemoryBulkSource>) noexcept { return true; }) {
+    }
+
+    StrokeBench(SurfaceBench::EditGrass edit, SurfaceBench::AddMeshes meshes) noexcept
+        : surface(edit, meshes), search(surface.Current()), type(FoliageAllocator()) {
         REQUIRE(type.TryAssign(asset_test::FixedId(GrassType), StringView()));
         AssetRequest request;
         request.id = type.asset;
         auto held = surface.plants.cooked.manager->RequestAsset(request);
         REQUIRE(held && surface.rig.Settle());
-        // 쿠킹한 판에는 놓는 값이 없다. 같은 값의 편집하는 판을 따로 만든다.
+        grass = Capture(edit);
+        REQUIRE(grass);
+    }
+
+    // 같은 종류를 다른 값으로 놓는다. 쿠킹한 판에는 놓는 값이 없으므로 편집하는 판을 따로 만든다.
+    template <class Edit>
+    Optional<FoliagePaintType> Capture(Edit&& edit) noexcept {
         ObjectRegistry& registry = *surface.plants.env.source;
-        auto package = NewPackage(registry, registry.OwnerAccess(),
-                                  asset_test::FixedId(EditedGrassType), PackageKind::Editor);
-        REQUIRE(package);
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(),
+                       asset_test::FixedId(EditedGrassType + captured++), PackageKind::Editor);
+        CHECK(package);
+        if (!package) {
+            return {};
+        }
+
+        Optional<FoliagePaintType> made;
         const ObjectHandle edited = asset_test::Make<FoliageTypeStaticMesh>(
             registry, GeneratedType<FoliageTypeStaticMesh>::Id(), package.Value().Handle(), "");
         CHECK(asset_test::WithBorrow<FoliageTypeStaticMesh>(
             registry, edited, [&](FoliageTypeStaticMesh& source) noexcept {
                 edit(source);
-                auto captured = FoliagePaintType::Capture(surface.Current(), type, source);
-                if (captured) {
-                    grass.Emplace(Move(captured.Value()));
+                auto paint = FoliagePaintType::Capture(surface.Current(), type, source);
+                if (paint) {
+                    made.Emplace(Move(paint.Value()));
                 }
 
-                return captured.IsOk();
+                return paint.IsOk();
             }));
-        REQUIRE(grass);
+        return made;
     }
 
     World& Current() noexcept {
@@ -159,6 +175,8 @@ struct StrokeBench {
     SoftObjectRef<FoliageType> type;
     RecordingSink sink;
     Optional<FoliagePaintType> grass;
+    // 만든 편집하는 판의 수다.
+    uint64 captured = 0;
 };
 
 inline bool IsSame(const Array<FoliageInstance>& left,

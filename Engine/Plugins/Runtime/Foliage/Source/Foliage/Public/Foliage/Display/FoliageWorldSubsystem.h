@@ -6,6 +6,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/TypeKey.h>
+#include <Foliage/Display/FoliageDisplayedInstance.h>
 #include <Foliage/Display/FoliageInstancePlace.h>
 #include <Object/ObjectHandle.h>
 #include <World/World.h>
@@ -64,8 +65,18 @@ public:
     bool HasPendingInstances() const noexcept;
 
     // 인스턴스 컴포넌트의 index 번이 어느 식생인지다. 충돌 질의의 결과를 그대로 넣는다. 식생의
-    // 컴포넌트가 아니거나 번호가 범위 밖이면 비움이다.
+    // 컴포넌트가 아니거나 번호가 범위 밖이면 비움이다. 편집 World에서 식생을 지우고 다음 Tick이
+    // 되기 전에는 지운 것이 아직 보이는데, 그것도 비움이다.
     Optional<FoliageInstancePlace> FindInstance(ObjectHandle component, int32 index) const noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 위의 반대다: 식생을 보이는 인스턴스다. cell은 FoliageCellComponent, id는
+    // FoliageInstance::id다. 아직 만들지 않았거나 보이지 않거나 편집 World가 아니면 비움이다.
+    //
+    // 예: 이미 놓은 나무의 바닥을 찾을 때 그 나무 자신에 맞지 않게 질의에서 뺀다.
+    Optional<FoliageDisplayedInstance> FindDisplayed(ObjectHandle cell, uint32 block,
+                                                     uint32 id) const noexcept;
+#endif
 
     // 게임에서 식생 하나를 없앤다. 콘솔 변수로 밀도를 바꿔도 돌아오지 않고, 칸이 내려갔다 올라오면
     // 돌아온다. 저장 게임에 남기는 것은 게임의 일이다. 그 컴포넌트의 다른 인스턴스의 번호가 바뀔 수

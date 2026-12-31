@@ -8,9 +8,11 @@
 
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
+#include <Foliage/Cells/FoliageCellComponent.generated.h>
+#include <Foliage/Cells/FoliageCellComponent.h>
+#include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <FoliageTools/Placement/FoliagePaintType.h>
 #include <FoliageTools/Search/FoliageInstanceSearch.h>
-#include <FoliageTools/Stroke/FoliageChangeSink.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
 #include <World/World.h>
@@ -32,14 +34,94 @@ Result<FoliageStrokeOutcome> FoliageStroke::State::Erase(const FoliagePaintType&
 
     const double area = math::Pi<double> * brush.radius * brush.radius;
     const usize kept = type.Rules().KeptCount(area, settings.eraseDensity);
+    auto thinned = Thin(found.View(), kept, brush.pressure, outcome);
+    return thinned ? Out::Success(outcome) : Out::Failure(thinned.Error());
+}
+
+Result<void> FoliageStroke::State::Thin(Span<const FoliageFoundInstance> found, usize kept,
+                                        float pressure, FoliageStrokeOutcome& outcome) noexcept {
     if (found.Size() <= kept) {
-        return Out::Success(outcome);
+        return Result<void>::Success();
     }
 
-    const double pressure = math::Clamp(static_cast<double>(brush.pressure), 0.0, 1.0);
+    const double share = math::Clamp(static_cast<double>(pressure), 0.0, 1.0);
     const usize count =
-        static_cast<usize>(math::Round(static_cast<double>(found.Size() - kept) * pressure));
-    auto removed = RemoveRandom(found.View(), count, outcome);
+        static_cast<usize>(math::Round(static_cast<double>(found.Size() - kept) * share));
+    return RemoveRandom(found, count, outcome);
+}
+
+Result<FoliageStrokeOutcome> FoliageStroke::State::EraseOnActor(const FoliagePaintType& type,
+                                                                ObjectHandle actor) noexcept {
+    using Out = Result<FoliageStrokeOutcome>;
+    FoliageStrokeOutcome outcome;
+    const auto* foliage = world.GetSubsystem<FoliageWorldSubsystem>();
+    if (foliage == nullptr) {
+        return Out::Failure(ErrorCode::DependencyFailed);
+    }
+
+    Array<ObjectHandle> all(FoliageAllocator());
+    if (auto listed = foliage->AppendCells(all); !listed) {
+        return Out::Failure(listed.Error());
+    }
+
+    Array<FoliageInstanceKey> keys(FoliageAllocator());
+    for (const ObjectHandle cell : all) {
+        const usize first = keys.Size();
+        auto read = Result<void>::Success();
+        // 지우는 중인 칸은 With가 실패한다. 없는 것으로 본다.
+        (void)world.With<FoliageCellComponent>(
+            cell, [&](const FoliageCellComponent& value) noexcept {
+                for (usize block = 0; block < value.Blocks().Size(); ++block) {
+                    if (value.Types()[block] != type.Type()) {
+                        continue;
+                    }
+
+                    const Array<FoliageInstance>& instances = value.Blocks()[block].instances;
+                    read = keys.TryReserve(keys.Size() + instances.Size());
+                    for (usize index = 0; read && index < instances.Size(); ++index) {
+                        (void)keys.TryPushBack(FoliageInstanceKey{cell, static_cast<uint32>(block),
+                                                                  instances[index].id});
+                    }
+
+                    break;
+                }
+            });
+        if (!read) {
+            return Out::Failure(read.Error());
+        }
+
+        usize kept = first;
+        ObjectHandle known;
+        bool isOnActor = false;
+        for (usize index = first; index < keys.Size(); ++index) {
+            auto base = BaseOf(keys[index]);
+            if (!base) {
+                return Out::Failure(base.Error());
+            }
+
+            if (base.Value() != known) {
+                known = base.Value();
+                auto owner = world.With<Component>(
+                    known, [](const Component& value) noexcept { return value.GetOwner(); });
+                isOnActor = owner && owner.Value() == actor;
+            }
+
+            if (isOnActor && !known.IsNull()) {
+                keys[kept++] = keys[index];
+            }
+        }
+
+        if (kept != first && !CanEditCell(cell)) {
+            outcome.refusedByLevel += kept - first;
+            kept = first;
+        }
+
+        // 줄이는 것이라 실패하지 않는다.
+        (void)keys.TryResize(kept);
+    }
+
+    outcome.removed = keys.Size();
+    auto removed = RemoveAll(keys.View());
     return removed ? Out::Success(outcome) : Out::Failure(removed.Error());
 }
 
@@ -56,11 +138,7 @@ Result<void> FoliageStroke::State::RemoveRandom(Span<const FoliageFoundInstance>
     for (const FoliageFoundInstance& instance : found) {
         if (instance.key.cell != cell) {
             cell = instance.key.cell;
-            auto owner = world.With<Component>(
-                cell, [](const Component& component) noexcept { return component.GetOwner(); });
-            auto level = owner ? world.GetActorLevel(owner.Value())
-                               : Result<ObjectHandle>::Failure(owner.Error());
-            canEdit = level && sink.CanEdit(world, level.Value());
+            canEdit = CanEditCell(cell);
         }
 
         if (!canEdit) {

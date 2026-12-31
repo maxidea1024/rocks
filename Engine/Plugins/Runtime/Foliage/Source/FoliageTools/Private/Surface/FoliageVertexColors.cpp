@@ -1,27 +1,22 @@
 #include <FoliageTools/Surface/FoliageVertexColors.h>
 
-#include "FoliageMeshVertices.h"
+#include "FoliageMeshTriangles.h"
 
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include <AssetRuntime/AssetManager.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Move.h>
-#include <EngineAssets/ComponentAssetLoader.h>
 #include <Foliage/FoliageAllocator.h>
-#include <Mesh/StaticMesh/StaticMeshLodVertices.h>
 #include <MeshRepresentation/TriangleBvh.h>
-#include <Object/ObjectRegistry.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 #include <WorldIntegration/Components/SplineMeshComponent.h>
-#include <WorldIntegration/Components/SplineMeshCurve.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
@@ -50,70 +45,15 @@ Vec3d FoliageTriangleRatios(const Vec3d& a, const Vec3d& b, const Vec3d& c,
     return Vec3d(onA, onB, onC) * (1.0 / sum);
 }
 
-uint8 FoliageMixChannel(const Vec3d& ratios, uint8 a, uint8 b, uint8 c) noexcept {
-    const double mixed = ratios.x * a + ratios.y * b + ratios.z * c;
-    return static_cast<uint8>(math::Clamp(mixed + 0.5, 0.0, 255.0));
-}
-
 } // namespace
 
 struct FoliageVertexColors::Mesh {
-    explicit Mesh(Allocator& allocator) noexcept
-        : triangles(allocator), positions(allocator), indices(allocator), colors(allocator) {
+    explicit Mesh(Allocator& allocator) noexcept : search(allocator) {
     }
 
-    TriangleBvh triangles;
-    Array<Vec3> positions;
-    Array<uint32> indices;
-    Array<Color> colors;
-    // 메시 상자의 대각선(메시 공간 cm)이다.
-    double size = 0.0;
+    FoliageMeshTriangles triangles;
+    TriangleBvh search;
 };
-
-namespace {
-
-// lod의 삼각형과 색을 복사한다. curve가 있으면 정점을 휜 자리로 옮긴다.
-template <class Mesh>
-Result<void> CopyFoliageColorMesh(const StaticMeshLodVertices& lod, const SplineMeshCurve* curve,
-                                  Mesh& out) noexcept {
-    const usize count = lod.VertexCount();
-    if (auto reserved = out.positions.TryReserve(count); !reserved) {
-        return reserved;
-    }
-
-    if (auto reserved = out.colors.TryReserve(count); !reserved) {
-        return reserved;
-    }
-
-    if (auto reserved = out.indices.TryReserve(lod.IndexCount()); !reserved) {
-        return reserved;
-    }
-
-    Vec3d low;
-    Vec3d high;
-    for (uint32 vertex = 0; vertex < count; ++vertex) {
-        const Vec3d flat(lod.Position(vertex));
-        const Vec3d position = curve != nullptr ? curve->DeformPoint(flat) : flat;
-        low = vertex == 0 ? position
-                          : Vec3d(math::Min(low.x, position.x), math::Min(low.y, position.y),
-                                  math::Min(low.z, position.z));
-        high = vertex == 0 ? position
-                           : Vec3d(math::Max(high.x, position.x), math::Max(high.y, position.y),
-                                   math::Max(high.z, position.z));
-        // 자리를 앞에서 잡았으므로 실패하지 않는다.
-        (void)out.positions.TryPushBack(Vec3(position));
-        (void)out.colors.TryPushBack(lod.VertexColor(vertex));
-    }
-
-    for (usize position = 0; position < lod.IndexCount(); ++position) {
-        (void)out.indices.TryPushBack(lod.Index(position));
-    }
-
-    out.size = (high - low).Length();
-    return out.triangles.Build(out.positions.View(), out.indices.View());
-}
-
-} // namespace
 
 FoliageVertexColors::FoliageVertexColors(World& world) noexcept
     : world_(&world), meshes_(FoliageAllocator()), bentMeshes_(FoliageAllocator()) {
@@ -126,12 +66,10 @@ FoliageVertexColors::FindOrRead(ObjectHandle component) noexcept {
     using Out = Result<const Mesh*>;
     World& world = *world_;
     AssetId asset;
-    auto ready = world.With<StaticMeshComponent>(
-        component, [&asset](const StaticMeshComponent& mesh) noexcept {
-            asset = mesh.GetStaticMesh().asset;
-            return mesh.HasLoadedMeshInfo();
-        });
-    if (!ready || asset.IsNull()) {
+    auto found = world.With<StaticMeshComponent>(
+        component,
+        [&asset](const StaticMeshComponent& mesh) noexcept { asset = mesh.GetStaticMesh().asset; });
+    if (!found || asset.IsNull()) {
         // 절차 메시처럼 에셋이 없는 면이다.
         return Out::Success(nullptr);
     }
@@ -147,57 +85,30 @@ FoliageVertexColors::FindOrRead(ObjectHandle component) noexcept {
         return Out::Success(known->Get());
     }
 
-    ComponentAssetLoader* loader = world.GetSubsystem<ComponentAssetLoader>();
-    AssetManager* manager = loader != nullptr ? loader->Manager() : nullptr;
-    const AssetLease* lease =
-        loader != nullptr ? loader->FindLease(component, StaticMeshComponent::StaticMeshAssetSlot)
-                          : nullptr;
-    if (!ready.Value() || manager == nullptr || lease == nullptr) {
-        return Out::Failure(ErrorCode::NotReady);
-    }
-
     auto made = UniquePtr<Mesh>::TryMake(FoliageAllocator(), FoliageAllocator());
     if (!made) {
         return Out::Failure(made.Error());
     }
 
     UniquePtr<Mesh> mesh = Move(made.Value());
-    bool colored = false;
-    auto copy = [&](const SplineMeshCurve* curve) noexcept {
-        auto read = Result<void>::Success();
-        auto opened = manager->With(*lease, [&](ObjectHandle object) noexcept {
-            read = WithFoliageMeshVertices(
-                manager->Registry(), object,
-                [&](const StaticMeshLodVertices& lod) noexcept -> Result<void> {
-                    colored = lod.HasColors();
-                    return colored ? CopyFoliageColorMesh(lod, curve, *mesh)
-                                   : Result<void>::Success();
-                });
-        });
-        return opened ? Move(read) : Result<void>::Failure(opened.Error());
-    };
     auto read =
-        isBent ? world.With<SplineMeshComponent>(component,
-                                                 [&copy](const SplineMeshComponent& bent) noexcept {
-                                                     const SplineMeshCurve curve = bent.Curve();
-                                                     return copy(&curve);
-                                                 })
-               : copy(nullptr);
+        ReadFoliageMeshTriangles(world, component, FoliageMeshRead::OnlyColored, mesh->triangles);
     if (!read && read.Error() == ErrorCode::Unsupported) {
         Log::Warning(LogFoliageSurface,
                      "Foliage does not check the vertex colors of static mesh {Asset}: its LOD 0 "
                      "vertices are not in memory",
                      asset);
         read = Result<void>::Success();
-        colored = false;
+    }
+
+    if (read && !mesh->triangles.colors.IsEmpty()) {
+        read = mesh->search.Build(mesh->triangles.positions.View(), mesh->triangles.indices.View());
+    } else if (read) {
+        mesh.Reset();
     }
 
     if (!read) {
         return Out::Failure(read.Error());
-    }
-
-    if (!colored) {
-        mesh.Reset();
     }
 
     const Mesh* answer = mesh.Get();
@@ -252,12 +163,12 @@ Result<Optional<Color>> FoliageVertexColors::ColorAt(const FoliageSurfaceHit& hi
         return Out::Success(NullOpt);
     }
 
-    const double reach =
-        math::Max(mesh->size * FoliageColorReachRatio, FoliageColorSmallestReach * stepLength);
+    const double reach = math::Max(mesh->triangles.size * FoliageColorReachRatio,
+                                   FoliageColorSmallestReach * stepLength);
     const Vec3d along = step * (reach / stepLength);
     // 닿은 자리에서 양쪽으로 찾아 가까운 쪽을 쓴다. 얇은 메시의 뒷면을 고르지 않는다.
-    const TriangleBvhHit above = mesh->triangles.ClosestHit(center, along);
-    const TriangleBvhHit below = mesh->triangles.ClosestHit(center, along * -1.0);
+    const TriangleBvhHit above = mesh->search.ClosestHit(center, along);
+    const TriangleBvhHit below = mesh->search.ClosestHit(center, along * -1.0);
     const bool useAbove =
         above.triangle != TriangleBvhNoTriangle &&
         (below.triangle == TriangleBvhNoTriangle || above.distance <= below.distance);
@@ -267,18 +178,12 @@ Result<Optional<Color>> FoliageVertexColors::ColorAt(const FoliageSurfaceHit& hi
     }
 
     const Vec3d point = center + along * (useAbove ? nearest.distance : -nearest.distance);
-    const usize first = static_cast<usize>(nearest.triangle) * 3;
-    const uint32 corners[3] = {mesh->indices[first], mesh->indices[first + 1],
-                               mesh->indices[first + 2]};
-    const Vec3d ratios = FoliageTriangleRatios(Vec3d(mesh->positions[corners[0]]),
-                                               Vec3d(mesh->positions[corners[1]]),
-                                               Vec3d(mesh->positions[corners[2]]), point);
-    const Color a = mesh->colors[corners[0]];
-    const Color b = mesh->colors[corners[1]];
-    const Color c = mesh->colors[corners[2]];
-    return Out::Success(Optional<Color>(
-        Color(FoliageMixChannel(ratios, a.r, b.r, c.r), FoliageMixChannel(ratios, a.g, b.g, c.g),
-              FoliageMixChannel(ratios, a.b, b.b, c.b), FoliageMixChannel(ratios, a.a, b.a, c.a))));
+    const FoliageMeshTriangles& triangles = mesh->triangles;
+    const usize triangle = nearest.triangle;
+    const Vec3d ratios =
+        FoliageTriangleRatios(triangles.Corner(triangle, 0), triangles.Corner(triangle, 1),
+                              triangles.Corner(triangle, 2), point);
+    return Out::Success(Optional<Color>(triangles.ColorAt(triangle, ratios)));
 }
 
 } // namespace rocks

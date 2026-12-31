@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Foliage/FoliageType.h>
 #include <FoliageTools/Placement/FoliagePlacementRules.h>
+#include <FoliageTools/Placement/FoliageReapplyRules.h>
 #include <FoliageTools/Surface/FoliageFitCheck.h>
 #include <FoliageTools/Surface/FoliageNormalSampling.h>
 #include <Object/SoftObjectRef.h>
@@ -49,6 +50,11 @@ public:
         return rules_;
     }
 
+    // 다시 적용할 항목이다.
+    const FoliageReapplyRules& Reapply() const noexcept {
+        return reapply_;
+    }
+
     const FoliageFitShape& Shape() const noexcept {
         return shape_;
     }
@@ -72,6 +78,7 @@ private:
 
     SoftObjectRef<FoliageType> type_;
     FoliagePlacementRules rules_;
+    FoliageReapplyRules reapply_;
     FoliageFitShape shape_;
     FoliageNormalSampling normalSampling_;
     bool checksCollision_ = false;

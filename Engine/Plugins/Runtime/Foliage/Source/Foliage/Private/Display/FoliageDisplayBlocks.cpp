@@ -238,6 +238,13 @@ Result<void> FoliageWorldSubsystem::State::PlacePart(const Placement& at, usize 
         return assigned;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    Array<uint32> ids(FoliageAllocator());
+    if (auto copied = CopyIds(at, sources, ids); !copied) {
+        return copied;
+    }
+#endif
+
     Array<FoliageDisplayPart>& parts = at.block.parts;
     if (index < parts.Size()) {
         Result<void> set = world.With<FoliageInstancedStaticMeshComponent>(
@@ -247,6 +254,9 @@ Result<void> FoliageWorldSubsystem::State::PlacePart(const Placement& at, usize 
             });
         if (set) {
             parts[index].sources = Move(kept);
+#if ROCKS_WITH_EDITOR_DATA
+            parts[index].ids = Move(ids);
+#endif
         }
 
         return set;
@@ -264,8 +274,72 @@ Result<void> FoliageWorldSubsystem::State::PlacePart(const Placement& at, usize 
     (void)parts.TryEmplaceBack();
     parts[index].component = added.Value();
     parts[index].sources = Move(kept);
+#if ROCKS_WITH_EDITOR_DATA
+    parts[index].ids = Move(ids);
+#endif
     return Result<void>::Success();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> FoliageWorldSubsystem::State::CopyIds(const Placement& at, Span<const uint32> sources,
+                                                   Array<uint32>& out) noexcept {
+    return world.With<FoliageCellComponent>(
+        at.cell.component, [&](const FoliageCellComponent& cell) noexcept -> Result<void> {
+            if (at.blockIndex >= cell.Blocks().Size()) {
+                return Result<void>::Success();
+            }
+
+            const Array<FoliageInstance>& instances = cell.Blocks()[at.blockIndex].instances;
+            if (auto reserved = out.TryReserve(sources.Size()); !reserved) {
+                return reserved;
+            }
+
+            for (const uint32 source : sources) {
+                if (source >= instances.Size()) {
+                    // 쿠킹한 데이터에서 놓은 칸이다.
+                    out.Clear();
+                    break;
+                }
+
+                (void)out.TryPushBack(instances[source].id);
+            }
+
+            return Result<void>::Success();
+        });
+}
+
+Optional<FoliageDisplayedInstance>
+FoliageWorldSubsystem::State::FindDisplayed(ObjectHandle cell, uint32 block,
+                                            uint32 id) const noexcept {
+    const FoliageDisplayCell* found = IsGameWorld() ? nullptr : Find(cell);
+    if (found == nullptr || block >= found->blocks.Size()) {
+        return {};
+    }
+
+    for (const FoliageDisplayPart& part : found->blocks[block].parts) {
+        // 편집 World에서는 놓은 차례가 식생 번호 순이다.
+        usize first = 0;
+        usize last = part.ids.Size();
+        while (first < last) {
+            const usize middle = first + (last - first) / 2;
+            if (part.ids[middle] < id) {
+                first = middle + 1;
+            } else {
+                last = middle;
+            }
+        }
+
+        if (first < part.ids.Size() && part.ids[first] == id) {
+            FoliageDisplayedInstance shown;
+            shown.component = part.component;
+            shown.index = static_cast<int32>(first);
+            return Optional<FoliageDisplayedInstance>(shown);
+        }
+    }
+
+    return {};
+}
+#endif
 
 Result<ObjectHandle> FoliageWorldSubsystem::State::AddPart(const Placement& at,
                                                            InstancedStaticMeshInstances&& instances,
@@ -386,13 +460,24 @@ Optional<FoliageInstancePlace> FoliageWorldSubsystem::State::FindInstance(Object
     found.block = place->block;
     found.index = part->sources[static_cast<usize>(index)];
 #if ROCKS_WITH_EDITOR_DATA
-    (void)world.With<FoliageCellComponent>(found.cell, [&](FoliageCellComponent& cell) noexcept {
-        // 편집 데이터가 바뀌고 아직 다시 놓지 않았으면 번호가 맞지 않을 수 있다.
-        const auto blocks = cell.Blocks();
-        if (found.block < blocks.Size() && found.index < blocks[found.block].instances.Size()) {
-            found.id = blocks[found.block].instances[found.index].id;
+    if (static_cast<usize>(index) < part->ids.Size()) {
+        // 편집 데이터가 바뀌고 아직 다시 놓지 않았으면 자리가 밀렸거나 지워졌을 수 있다.
+        found.id = part->ids[static_cast<usize>(index)];
+        auto exists = world.With<FoliageCellComponent>(
+            found.cell, [&](const FoliageCellComponent& cell) noexcept {
+                if (found.block >= cell.Blocks().Size()) {
+                    return false;
+                }
+
+                const FoliageEditBlock& block = cell.Blocks()[found.block];
+                const usize at = block.Find(found.id);
+                found.index = static_cast<uint32>(at);
+                return at < block.instances.Size();
+            });
+        if (!exists || !exists.Value()) {
+            return {};
         }
-    });
+    }
 #endif
 
     return found;
@@ -436,6 +521,11 @@ Result<void> FoliageWorldSubsystem::State::RemoveInstance(ObjectHandle component
     // 컴포넌트가 끝의 인스턴스를 빈 자리로 옮긴다(SetSupportRemoveAtSwap).
     const uint32 source = part->sources[static_cast<usize>(index)];
     (void)part->sources.TryRemoveAtSwap(static_cast<usize>(index));
+#if ROCKS_WITH_EDITOR_DATA
+    if (static_cast<usize>(index) < part->ids.Size()) {
+        (void)part->ids.TryRemoveAtSwap(static_cast<usize>(index));
+    }
+#endif
     (void)world.With<FoliageCellComponent>(at.cell, [&](FoliageCellComponent& cell) noexcept {
         cell.AddRemovedInstance(at.block, source);
     });

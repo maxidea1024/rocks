@@ -13,6 +13,7 @@
 #include <Foliage/FoliageTypeStaticMesh.h>
 #include <FoliageTools/Placement/FoliageBrushSampling.h>
 #include <FoliageTools/Placement/FoliagePlacementRules.h>
+#include <FoliageTools/Placement/FoliageReapplyRules.h>
 #include <FoliageTools/Placement/FoliageYaw.h>
 #include <TestSupport/Test.h>
 
@@ -301,6 +302,73 @@ TEST(FoliageTools_YawKeepsTilt) {
     // 정확히 뒤집힌 회전도 단위 회전을 준다.
     const Quaternion<float> flipped = WithFoliageYaw(Quaternion<float>(1.0f, 0.0f, 0.0f, 0.0f), 10);
     CHECK(math::Abs(flipped.LengthSquared() - 1.0f) < 1.0e-5f);
+}
+
+// pitch만 바뀌고 yaw는 그대로다.
+TEST(FoliageTools_PitchKeepsYaw) {
+    for (const float yaw : {0.0f, 30.0f, 179.0f, -120.0f}) {
+        const Quaternion<float> tilted = WithFoliagePitch(FromDegrees(20.0f, yaw), 5.0f);
+        CHECK(SameRotation(tilted, FromDegrees(5.0f, yaw)));
+        CHECK(SameRotation(WithFoliagePitch(tilted, 120.0f), FromDegrees(120.0f, yaw)));
+        // 120도에서 돌아와도 yaw가 뒤집히지 않는다.
+        CHECK(
+            SameRotation(WithFoliagePitch(FromDegrees(120.0f, yaw), 0.0f), FromDegrees(0.0f, yaw)));
+    }
+}
+
+// 면을 어떻게 나눠도 합의 평균이 같다.
+TEST(FoliageTools_RulesPieceCountIsUnbiased) {
+    RulesRig rig;
+    rig.type.density = 1400.0f;
+    auto rules = rig.Rules();
+    REQUIRE(rules);
+    RandomStream random(5);
+    constexpr int32 Pieces = 10000;
+    for (const double area : {1000.0, 250.0}) {
+        uint64 sum = 0;
+        for (int32 index = 0; index < Pieces; ++index) {
+            const uint32 count = rules->PieceCount(area, 1.0, random);
+            CHECK(count == static_cast<uint32>(area * 0.0014) ||
+                  count == static_cast<uint32>(area * 0.0014) + 1);
+            sum += count;
+        }
+
+        CHECK(math::Abs(static_cast<double>(sum) - area * 0.0014 * Pieces) < 250.0);
+    }
+
+    CHECK(rules->PieceCount(-1.0, 1.0, random) == 0 && rules->ExpectedCount(1.0e6, -1.0) == 0.0);
+    CHECK(rules->ExpectedCount(1.0e6, 0.5) == 700.0);
+}
+
+// 묶인 크기 축은 하나만 켜도 함께 다시 뽑고, 충돌은 충돌을 보는 종류에서만 켜진다.
+TEST(FoliageTools_ReapplyRulesFollowTheType) {
+    RulesRig rig;
+    FoliageType& type = rig.type;
+    CHECK(!FoliageReapplyRules::Of(type).ChangesInstances());
+    type.reapplyScaleY = true;
+    CHECK(!FoliageReapplyRules::Of(type).scaleY);
+    type.reapplyScaling = true;
+    struct Expected {
+        FoliageScaling scaling;
+        bool x;
+        bool z;
+    };
+    for (const Expected& expected : {Expected{FoliageScaling::Free, false, false},
+                                     Expected{FoliageScaling::LockXY, true, false},
+                                     Expected{FoliageScaling::LockXZ, false, false},
+                                     Expected{FoliageScaling::LockYZ, false, true},
+                                     Expected{FoliageScaling::Uniform, true, true}}) {
+        type.scaling = expected.scaling;
+        const FoliageReapplyRules rules = FoliageReapplyRules::Of(type);
+        CHECK(rules.scaleY && rules.scaleX == expected.x && rules.scaleZ == expected.z);
+        CHECK(rules.ChangesInstances());
+    }
+
+    type.reapplyScaling = false;
+    type.reapplyCollisionWithWorld = true;
+    CHECK(!FoliageReapplyRules::Of(type).ChangesInstances());
+    type.collisionWithWorld = true;
+    CHECK(FoliageReapplyRules::Of(type).collision);
 }
 
 // 선분의 가운데는 붓의 원 안에 고르게 있고, 선분은 법선을 따라 구를 뚫는다.

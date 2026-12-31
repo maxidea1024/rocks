@@ -10,6 +10,7 @@
 #include <FoliageTools/Stroke/FoliageBrush.h>
 #include <FoliageTools/Stroke/FoliagePaintSettings.h>
 #include <FoliageTools/Stroke/FoliageStrokeOutcome.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
@@ -42,6 +43,8 @@ class ROCKS_FOLIAGETOOLS_API FoliageStroke {
 public:
     // 한 번 찍을 때 뽑는 후보의 최대 수다.
     static constexpr usize MaxCandidates = 100000;
+    // 한 번 채울 때 놓을 수 있는 최대 수다.
+    static constexpr uint32 MaxFillInstances = 2097152;
 
     // 같은 seed와 같은 붓은 같은 식생을 놓는다. 오류: settings의 gridSize가 FoliageSettings의 범위
     // 밖 InvalidArgument, 할당 실패.
@@ -69,6 +72,29 @@ public:
     // 않는다. 오류: Paint와 같다.
     Result<FoliageStrokeOutcome> Erase(const FoliagePaintType& type,
                                        const FoliageBrush& brush) noexcept;
+
+    // 붓 안에 이미 놓은 type에 에셋의 Reapply 범주에서 켠 항목을 다시 적용한다: 먼저 밀도, 그다음
+    // 식생마다의 값이다. 한 획에서 같은 식생은 한 번만 고치고, 이 획이 놓은 것은 고치지 않는다. 면
+    // 필터는 밀도에만 듣는다. 오류: Paint와 같다.
+    Result<FoliageStrokeOutcome> Reapply(const FoliagePaintType& type,
+                                         const FoliageBrush& brush) noexcept;
+
+    // Fill이 놓을 수의 어림이다. 색, 높이, radius, 충돌에서 떨어질 것까지 센다. 수가 크면 부르는
+    // 쪽이 먼저 묻는다. 오류: 아직 읽는 중인 메시가 있음 NotReady, Actor가 이 World에 없음,
+    // 할당 실패.
+    Result<uint64> EstimateFill(const FoliagePaintType& type, ObjectHandle actor) noexcept;
+
+    // actor의 정적 메시 표면을 type으로 채운다(UE Foliage 모드의 Fill). 충돌이 없는 메시도 채우고,
+    // 이미 있는 수와 견주지 않으므로 다시 부르면 더 는다. 지형 layer와 평균 법선은 보지 않는다.
+    // 정점이 메모리에 없는 메시는 Warning을 남기고 지나간다. 오류(아무것도 놓지 않는다):
+    // EstimateFill의 오류, 어림한 수가 MaxFillInstances나 장치의 장면 한도를 넘음
+    // CapacityExceeded.
+    Result<FoliageStrokeOutcome> Fill(const FoliagePaintType& type, ObjectHandle actor) noexcept;
+
+    // actor의 컴포넌트를 바닥으로 삼은 type을 모두 지운다. 오류: World에 FoliageWorldSubsystem이
+    // 없음 DependencyFailed.
+    Result<FoliageStrokeOutcome> EraseOnActor(const FoliagePaintType& type,
+                                              ObjectHandle actor) noexcept;
 
     // 기록하고 끝낸다. 바뀐 것이 있으면 참이다. 바뀐 것이 없으면 sink에 기록하지 않는다. 오류(모두
     // 되돌리고 끝난다): sink의 Prepare 오류.

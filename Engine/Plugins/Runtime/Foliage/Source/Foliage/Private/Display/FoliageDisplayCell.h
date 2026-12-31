@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Transform.h>
@@ -17,6 +18,11 @@ struct FoliageDisplayPart {
     ObjectHandle component;
     // 컴포넌트의 인스턴스마다 그 식생의 묶음 안 번호다.
     Array<uint32> sources{FoliageAllocator()};
+#if ROCKS_WITH_EDITOR_DATA
+    // 인스턴스마다 그 식생의 번호(FoliageInstance::id)다. 놓은 뒤에 칸의 편집 데이터가 바뀌어도
+    // 맞다. 쿠킹한 칸이면 비어 있다.
+    Array<uint32> ids{FoliageAllocator()};
+#endif
 };
 
 enum class FoliageDisplayState : uint8 {

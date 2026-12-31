@@ -49,12 +49,12 @@ Result<FoliageStrokeOutcome> FoliageStroke::State::Paint(const FoliagePaintType&
         return Out::Failure(collected.Error());
     }
 
-    return Fill(type, brush, desired, existing.View());
+    return FillBrush(type, brush, desired, existing.View());
 }
 
 Result<FoliageStrokeOutcome>
-FoliageStroke::State::Fill(const FoliagePaintType& type, const FoliageBrush& brush, usize desired,
-                           Span<const FoliageFoundInstance> existing) noexcept {
+FoliageStroke::State::FillBrush(const FoliagePaintType& type, const FoliageBrush& brush,
+                                usize desired, Span<const FoliageFoundInstance> existing) noexcept {
     using Out = Result<FoliageStrokeOutcome>;
     constexpr usize BucketCount = FoliagePlacementRules::WeightBucketCount;
     FoliageStrokeOutcome outcome;
@@ -178,25 +178,23 @@ Result<bool> FoliageStroke::State::FindCandidate(const FoliagePaintType& type,
     }
 
     if (spacing > 0.0) {
-        const Vec3d local = out.hit.position - others.origin;
-        const Vec3d reach(spacing, spacing, spacing);
-        const bool isFree = others.grid.VisitInBox(
-            local - reach, local + reach, [&](uint32, const Vector3<float>& other) noexcept {
-                return (Vec3d(other) - local).LengthSquared() > spacing * spacing;
-            });
-        if (!isFree || search.HasAny(out.hit.position, spacing)) {
-            return Out::Success(false);
-        }
-
         // 뒤의 규칙에서 떨어져도 자리를 차지한다(UE와 같다).
-        if (auto added =
-                others.grid.Add(static_cast<uint32>(others.grid.Count()), Vector3<float>(local));
-            !added) {
-            return Out::Failure(added.Error());
+        auto taken = TakeSpace(out.hit.position, spacing, others);
+        if (!taken || !taken.Value()) {
+            return taken;
         }
     }
 
-    auto accepted = AcceptsPaintedValues(type, out, outcome);
+    auto accepted = AcceptsColor(type, out.hit);
+    if (!accepted && accepted.Error() == ErrorCode::NotReady) {
+        ++outcome.waitingForMesh;
+        return Out::Success(false);
+    }
+
+    if (accepted && accepted.Value()) {
+        accepted = AcceptsLayers(type, out.hit, out.bucket);
+    }
+
     if (!accepted || !accepted.Value()) {
         return accepted;
     }
@@ -210,30 +208,47 @@ Result<bool> FoliageStroke::State::FindCandidate(const FoliagePaintType& type,
     return Out::Success(true);
 }
 
-Result<bool> FoliageStroke::State::AcceptsPaintedValues(const FoliagePaintType& type,
-                                                        Candidate& out,
-                                                        FoliageStrokeOutcome& outcome) noexcept {
+Result<bool> FoliageStroke::State::TakeSpace(const Vec3d& position, double spacing,
+                                             CandidateSpacing& others) noexcept {
     using Out = Result<bool>;
-    const FoliagePlacementRules& rules = type.Rules();
-    if (rules.UsesVertexColor()) {
-        auto color = colors.ColorAt(out.hit);
-        if (!color && color.Error() == ErrorCode::NotReady) {
-            ++outcome.waitingForMesh;
-            return Out::Success(false);
-        }
-
-        if (!color) {
-            return Out::Failure(color.Error());
-        }
-
-        if (color.Value() && !rules.AcceptsVertexColor(*color.Value())) {
-            return Out::Success(false);
-        }
+    const Vec3d local = position - others.origin;
+    const Vec3d reach(spacing, spacing, spacing);
+    const bool isFree = others.grid.VisitInBox(
+        local - reach, local + reach, [&](uint32, const Vector3<float>& other) noexcept {
+            return (Vec3d(other) - local).LengthSquared() > spacing * spacing;
+        });
+    if (!isFree || search.HasAny(position, spacing)) {
+        return Out::Success(false);
     }
 
-    out.bucket = FoliagePlacementRules::WeightBucketCount - 1;
+    auto added = others.grid.Add(static_cast<uint32>(others.grid.Count()), Vector3<float>(local));
+    return added ? Out::Success(true) : Out::Failure(added.Error());
+}
+
+Result<bool> FoliageStroke::State::AcceptsColor(const FoliagePaintType& type,
+                                                const FoliageSurfaceHit& hit) noexcept {
+    using Out = Result<bool>;
+    const FoliagePlacementRules& rules = type.Rules();
+    if (!rules.UsesVertexColor()) {
+        return Out::Success(true);
+    }
+
+    auto color = colors.ColorAt(hit);
+    if (!color) {
+        return Out::Failure(color.Error());
+    }
+
+    return Out::Success(!color.Value() || rules.AcceptsVertexColor(*color.Value()));
+}
+
+Result<bool> FoliageStroke::State::AcceptsLayers(const FoliagePaintType& type,
+                                                 const FoliageSurfaceHit& hit,
+                                                 usize& bucket) noexcept {
+    using Out = Result<bool>;
+    const FoliagePlacementRules& rules = type.Rules();
+    bucket = FoliagePlacementRules::WeightBucketCount - 1;
     if (!rules.InclusionLayers().IsEmpty()) {
-        auto weight = weights.Largest(out.hit, rules.InclusionLayers());
+        auto weight = weights.Largest(hit, rules.InclusionLayers());
         if (!weight) {
             return Out::Failure(weight.Error());
         }
@@ -243,12 +258,12 @@ Result<bool> FoliageStroke::State::AcceptsPaintedValues(const FoliagePaintType& 
                 return Out::Success(false);
             }
 
-            out.bucket = FoliagePlacementRules::WeightBucket(*weight.Value());
+            bucket = FoliagePlacementRules::WeightBucket(*weight.Value());
         }
     }
 
     if (!rules.ExclusionLayers().IsEmpty()) {
-        auto weight = weights.Largest(out.hit, rules.ExclusionLayers());
+        auto weight = weights.Largest(hit, rules.ExclusionLayers());
         if (!weight) {
             return Out::Failure(weight.Error());
         }

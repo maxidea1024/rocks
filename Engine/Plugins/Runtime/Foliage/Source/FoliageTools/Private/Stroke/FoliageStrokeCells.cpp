@@ -36,6 +36,14 @@ ObjectHandle FoliageStroke::State::LevelFor(const FoliageSurfaceHit& hit) const 
     return world.PersistentLevel();
 }
 
+bool FoliageStroke::State::CanEditCell(ObjectHandle cell) noexcept {
+    auto owner = world.With<Component>(
+        cell, [](const Component& component) noexcept { return component.GetOwner(); });
+    auto level =
+        owner ? world.GetActorLevel(owner.Value()) : Result<ObjectHandle>::Failure(owner.Error());
+    return level && sink.CanEdit(world, level.Value());
+}
+
 Result<ObjectHandle> FoliageStroke::State::CellAt(ObjectHandle level,
                                                   const Vec3d& position) noexcept {
     using Out = Result<ObjectHandle>;

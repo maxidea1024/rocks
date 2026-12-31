@@ -6,12 +6,17 @@
 #include <Core/Containers/HashSet.h>
 #include <Core/Containers/Span.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Foliage/Cells/FoliageInstance.h>
 #include <Foliage/FoliageAllocator.h>
+#include <Foliage/FoliageType.h>
+#include <FoliageTools/Search/FoliageFoundInstance.h>
+#include <FoliageTools/Search/FoliageInstanceKey.h>
 #include <FoliageTools/Stroke/FoliageBlockChange.h>
 #include <Object/ObjectHandle.h>
+#include <Object/SoftObjectRef.h>
 
 namespace rocks {
 
@@ -31,6 +36,17 @@ public:
     // 번호가 ids인 식생을 지운다. 오류(그대로다): FoliageCellComponent::RemoveInstances의 오류.
     Result<void> Remove(ObjectHandle cell, uint32 block, Span<const uint32> ids) noexcept;
 
+    // 번호가 instance.id인 식생을 instance로 바꾼다. 오류(그대로다):
+    // FoliageCellComponent::SetInstances의 오류.
+    Result<void> Set(ObjectHandle cell, uint32 block, const FoliageInstance& instance) noexcept;
+
+    // 이 획이 더한 식생인지다.
+    bool IsAdded(const FoliageInstanceKey& key) const noexcept;
+
+    // 획을 시작할 때 구(월드 cm) 안에 있던 type의 수다. now는 지금 구 안에 있는 것이다.
+    usize CountAtStart(const SoftObjectRef<FoliageType>& type, const Vec3d& center, double radius,
+                       Span<const FoliageFoundInstance> now) const noexcept;
+
     // 바뀐 묶음마다 하나를 out 뒤에 붙인다. 처음 값으로 돌아온 식생은 빠지고, 그래서 바뀐 것이 없는
     // 묶음과 그사이 없어진 칸도 빠진다. 오류: 할당 실패.
     Result<void> BuildChanges(Array<FoliageBlockChange>& out) const noexcept;
@@ -48,6 +64,8 @@ private:
         HashSet<uint32> added{FoliageAllocator()};
     };
 
+    Edit* FindKnown(ObjectHandle cell, uint32 block) const noexcept;
+    // 없으면 만든다.
     Result<Edit*> FindEdit(ObjectHandle cell, uint32 block) noexcept;
     Result<void> BuildChange(const Edit& edit, FoliageBlockChange& out) const noexcept;
 

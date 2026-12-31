@@ -59,6 +59,10 @@ public:
     // 본다. 오류: 할당 실패.
     Result<bool> Accepts(ObjectHandle component, const FoliageSurfaceFilter& filter) noexcept;
 
+    // 광선 없이 고른 면의 종류, Actor, 바닥을 답한다. 자리와 법선은 부르는 쪽이 채운다. 놓을 수
+    // 있는지는 보지 않는다. 채우기가 충돌이 없는 메시의 삼각형에 쓴다. 오류: 할당 실패.
+    Result<FoliageSurfaceHit> Describe(const FoliageSurfaceItem& item) noexcept;
+
     // Trace(query)가 찾은 hit 둘레의 법선을 섞은 단위 법선이다. 같은 자리는 늘 같은 답을 준다.
     // 오류: 할당 실패.
     Result<Vec3d> AverageNormal(const FoliageSurfaceQuery& query, const FoliageSurfaceHit& hit,

@@ -80,6 +80,13 @@ Optional<FoliageInstancePlace> FoliageWorldSubsystem::FindInstance(ObjectHandle 
     return state_ ? state_->FindInstance(component, index) : Optional<FoliageInstancePlace>();
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+Optional<FoliageDisplayedInstance>
+FoliageWorldSubsystem::FindDisplayed(ObjectHandle cell, uint32 block, uint32 id) const noexcept {
+    return state_ ? state_->FindDisplayed(cell, block, id) : Optional<FoliageDisplayedInstance>();
+}
+#endif
+
 Result<void> FoliageWorldSubsystem::RemoveInstance(ObjectHandle component, int32 index) noexcept {
     return state_ ? state_->RemoveInstance(component, index)
                   : Result<void>::Failure(ErrorCode::NotFound);

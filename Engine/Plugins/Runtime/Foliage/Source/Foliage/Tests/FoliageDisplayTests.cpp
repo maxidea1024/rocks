@@ -158,6 +158,8 @@ TEST(Foliage_DisplayPlacesEachBlockWithItsTypeValues) {
     REQUIRE(place.HasValue());
     CHECK(place->cell == cell && place->block == tree && place->index == 1 && place->id == 2);
     CHECK(!rig.Foliage().FindInstance(treePart, 2).HasValue());
+    // 게임에서는 식생 번호로 찾지 않는다.
+    CHECK(!rig.Foliage().FindDisplayed(cell, tree, 2).HasValue());
     CHECK(!rig.Foliage().FindInstance(cell, 0).HasValue());
 
     // 칸마다 저장하지 않는 액터 하나다.
@@ -214,6 +216,33 @@ TEST(Foliage_DisplaySplitsLargeBlocks) {
     CHECK(rig.Count(parts[0]) == static_cast<int32>(PartLimit) && rig.Count(parts[1]) == 1);
     const auto last = rig.Foliage().FindInstance(parts[1], 0);
     CHECK(last.HasValue() && last->index == PartLimit && last->id == PartLimit + 1);
+}
+
+// 식생을 지우고 아직 다시 놓지 않은 동안에도 보이는 인스턴스와 식생이 바르게 이어진다.
+TEST(Foliage_DisplayFindsPlantsByIdBetweenTicks) {
+    Garden garden(WorldKind::Editor);
+    FoliageWorldRig& rig = garden.rig;
+    const ObjectHandle cell = rig.AddCell(IntVec2(0, 0));
+    const uint32 grass = rig.AddPlants(cell, GrassType, 5);
+    CHECK(!rig.Foliage().FindDisplayed(cell, grass, 3).HasValue());
+    REQUIRE(rig.Settle());
+    const ObjectHandle part = rig.Part(cell, grass);
+    const auto shown = rig.Foliage().FindDisplayed(cell, grass, 3);
+    CHECK(shown.HasValue() && shown->component == part && shown->index == 2);
+
+    constexpr uint32 Second = 2;
+    REQUIRE(rig.world->With<FoliageCellComponent>(cell, [&](FoliageCellComponent& value) noexcept {
+        return value.RemoveInstances(grass, Span<const uint32>(&Second, 1));
+    }));
+    CHECK(rig.Count(part) == 5 && !rig.Foliage().FindInstance(part, 1).HasValue());
+    const auto third = rig.Foliage().FindInstance(part, 2);
+    CHECK(third.HasValue() && third->id == 3 && third->index == 1);
+
+    REQUIRE(rig.Tick());
+    const auto moved = rig.Foliage().FindDisplayed(cell, grass, 3);
+    CHECK(rig.Count(part) == 4 && moved.HasValue() && moved->index == 1);
+    CHECK(!rig.Foliage().FindDisplayed(cell, grass, Second).HasValue());
+    CHECK(!rig.Foliage().FindDisplayed(cell, grass + 1, 3).HasValue());
 }
 
 TEST(Foliage_DisplayForgetsCellRemovedBeforeItsTypeIsReady) {

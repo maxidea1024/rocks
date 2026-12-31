@@ -7,7 +7,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include "../../Foliage/Tests/FoliageDisplayTestSupport.h"
 
+#include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Optional.h>
 #include <FoliageTools/Surface/FoliageSurfaceTracer.h>
 #include <Physics/PhysicsWorldSubsystem.h>
@@ -34,9 +36,16 @@ inline bool IsNear(double left, double right) noexcept {
 struct SurfaceBench {
     using EditGrass = void (*)(FoliageTypeStaticMesh&) noexcept;
 
-    explicit SurfaceBench(EditGrass grass = [](FoliageTypeStaticMesh&) noexcept {}) noexcept
+    // 식생이 아닌 메시를 더 넣는다. bulks는 메시마다 하나씩 쓴다.
+    using AddMeshes = bool (*)(PlantAssets&, Span<MemoryBulkSource> bulks) noexcept;
+
+    explicit SurfaceBench(
+        EditGrass grass = [](FoliageTypeStaticMesh&) noexcept {},
+        AddMeshes meshes = [](PlantAssets&,
+                              Span<MemoryBulkSource>) noexcept { return true; }) noexcept
         : isPublished(RegisterProceduralMeshTypes(plants.env.modules) &&
                       RegisterTerrainTypes(plants.env.modules) &&
+                      meshes(plants, Span<MemoryBulkSource>(bulks)) &&
                       plants.AddType(GrassType, grass) &&
                       plants.AddType(TreeType,
                                      [](FoliageTypeStaticMesh& type) noexcept {
@@ -181,6 +190,8 @@ struct SurfaceBench {
     // AddTree가 적는 바닥의 옛 자리다. 지금 자리와 다르다.
     static constexpr Vec3d StoredBase{7.0, 8.0, 9.0};
 
+    SystemAllocator allocator;
+    MemoryBulkSource bulks[2] = {MemoryBulkSource(allocator), MemoryBulkSource(allocator)};
     PlantAssets plants{0x464f4c35ull};
     bool isPublished = false;
     WorldSubsystemType subsystems[2];

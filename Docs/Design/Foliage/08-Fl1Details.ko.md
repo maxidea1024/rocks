@@ -128,7 +128,7 @@ UE에 있으나 지금 넣지 않는 것:
 - 인스턴스 컴포넌트는 저장하지 않는 `FoliageDisplayActor`(`SpawnParams::transient`)에 둔다. 칸 액터와 같은 Level에 하나씩 만든다. 칸 액터에 두면 저장과 되돌리기와 Inspector에 섞인다. 지형 grass와 같다(`TerrainGrassActor`). 목록에 나오지 않고 고를 수 없다.
 - 표시 액터를 칸 컴포넌트에 **붙이지 않는다**. 칸을 지울 때 편집기가 붙은 자식을 떼는 기록을 남겨, 되돌리면 이미 없는 자식을 찾는다(`StructuralEdits.cpp`). 칸의 월드 변환에 만들고, 칸이 옮겨지거나 숨거나 보이게 되면 Tick에서 따라간다.
 - `FoliageInstancedStaticMeshComponent`는 묶음마다 하나 이상이다. 하나에 `min(65,536, RenderSceneSubsystem::MaxSceneInstances())`개까지 담는다. 장면의 한도를 넘으면 들어가지 못한 컴포넌트가 통째로 그려지지 않고 렌더러가 "GPU Scene is full" Error를 남긴다. 그래서 따로 세지 않는다.
-- 충돌 질의의 결과에서 칸과 인스턴스를 찾는 함수를 준다: `FoliageWorldSubsystem::FindInstance(component, index)`가 칸 컴포넌트, 묶음, 묶음 안의 번호, 식생 번호(편집 자료일 때)를 준다.
+- 충돌 질의의 결과에서 칸과 인스턴스를 찾는 함수를 준다: `FoliageWorldSubsystem::FindInstance(component, index)`가 칸 컴포넌트, 묶음, 묶음 안의 번호, 식생 번호(편집 자료일 때)를 준다. 거꾸로는 `FindDisplayed(칸, 묶음, 식생 번호)`다. 편집 자료의 표시는 인스턴스마다 식생 번호를 함께 갖는다. 그래서 칸을 고친 뒤 다음 Tick 전에 물어도 맞는 식생을 주고, 이미 없앤 식생이면 비어 있다.
 
 **인스턴스의 난수.** 머티리얼의 PerInstanceRandom은 지금 `seed와 배열의 번호`로 정해진다. seed가 0이면 액터의 entityId에서 얻는데, 저장하지 않는 액터는 만들 때마다 새 번호라 칸을 다시 읽을 때마다 색이 바뀐다. seed를 고정해도 순서에 걸린다. 쿠킹은 순서를 바꾸고(8.8절), 하나를 지우면 뒤의 모든 나무가 바뀐다.
 

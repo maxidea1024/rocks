@@ -77,6 +77,13 @@ struct FoliageWorldSubsystem::State {
     void DestroyParts(FoliageDisplayBlock& block, usize first) noexcept;
 
     Optional<FoliageInstancePlace> FindInstance(ObjectHandle component, int32 index) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // sources의 식생 번호를 out에 담는다. 쿠킹한 칸이면 비운다.
+    Result<void> CopyIds(const Placement& at, Span<const uint32> sources,
+                         Array<uint32>& out) noexcept;
+    Optional<FoliageDisplayedInstance> FindDisplayed(ObjectHandle cell, uint32 block,
+                                                     uint32 id) const noexcept;
+#endif
     Result<void> RemoveInstance(ObjectHandle component, int32 index) noexcept;
     FoliageDisplayPart* FindPart(const PartPlace& place) const noexcept;
 

@@ -13,4 +13,12 @@ namespace rocks {
 ROCKS_FOLIAGETOOLS_API Quaternion<float> WithFoliageYaw(const Quaternion<float>& rotation,
                                                         float yawDegrees) noexcept;
 
+// 반대로 +Z 둘레의 회전은 그대로 두고 기울기를 pitchDegrees만의 것으로 바꾼다. 정확히 뒤집힌 회전은
+// yaw가 정해지지 않으므로 0으로 본다.
+//
+// 예: WithFoliagePitch(Rotator<float>(10, 30, 0).ToQuaternion(), 5)는 Rotator<float>(5, 30, 0)의
+// 회전이다.
+ROCKS_FOLIAGETOOLS_API Quaternion<float> WithFoliagePitch(const Quaternion<float>& rotation,
+                                                          float pitchDegrees) noexcept;
+
 } // namespace rocks

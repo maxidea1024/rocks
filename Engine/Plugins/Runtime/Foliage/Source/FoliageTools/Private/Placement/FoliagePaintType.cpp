@@ -126,6 +126,7 @@ Result<FoliagePaintType> FoliagePaintType::Capture(World& world,
     }
 
     made.shape_.collisionScale = Vec3d(source.collisionScale);
+    made.reapply_ = FoliageReapplyRules::Of(source);
     made.checksCollision_ = source.collisionWithWorld;
     made.averagesNormal_ = source.averageNormal;
     made.normalSampling_.radius = made.shape_.footprint.radius;

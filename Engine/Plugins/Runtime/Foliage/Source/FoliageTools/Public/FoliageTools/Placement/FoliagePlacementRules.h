@@ -50,6 +50,13 @@ public:
     // 넓이와 배율은 0이다. 난수를 늘 한 번 쓴다.
     uint32 DesiredCount(double area, double densityScale, RandomStream& random) const noexcept;
 
+    // area(cm²)에 놓을 수의 기댓값이다. 음수이거나 유한하지 않은 넓이와 배율은 0이다.
+    double ExpectedCount(double area, double densityScale) const noexcept;
+
+    // 삼각형 하나처럼 여럿으로 나뉜 면의 한 조각에 놓을 수다. DesiredCount와 달리 소수 부분을 늘
+    // 확률로 바꾸므로, 면을 어떻게 나눠도 합의 평균이 같다. 난수를 늘 한 번 쓴다.
+    uint32 PieceCount(double area, double densityScale, RandomStream& random) const noexcept;
+
     // area(cm²)를 지울 때 남길 수다. densityScale은 붓의 지우기 밀도다. 음수이거나 유한하지 않은
     // 넓이와 배율은 0이다.
     usize KeptCount(double area, double densityScale) const noexcept;
@@ -91,6 +98,12 @@ public:
     float RandomZOffset(RandomStream& random) const noexcept;
     // 법선에 맞추기 전의 회전이다. 난수를 두 번 쓴다.
     Quaternion<float> RandomRotation(RandomStream& random) const noexcept;
+    // before의 yaw만 새로 정한다. 임의 yaw를 쓰지 않는 종류면 0이다. 난수를 한 번 쓴다.
+    Quaternion<float> RandomizeYaw(const Quaternion<float>& before,
+                                   RandomStream& random) const noexcept;
+    // before의 yaw는 두고 pitch만 새로 뽑는다. 난수를 한 번 쓴다.
+    Quaternion<float> RandomizePitch(const Quaternion<float>& before,
+                                     RandomStream& random) const noexcept;
     // before를 단위 법선에 맞춘 회전이다. alignMaxAngle을 넘게 기울이지 않는다. alignToNormal은
     // 보지 않으므로 부르는 쪽이 AlignsToNormal을 먼저 본다.
     Quaternion<float> AlignedRotation(const Quaternion<float>& before,

@@ -251,6 +251,23 @@ Result<bool> FoliageSurfaceTracer::Accepts(ObjectHandle component,
                    : Result<bool>::Failure(surface.Error());
 }
 
+Result<FoliageSurfaceHit> FoliageSurfaceTracer::Describe(const FoliageSurfaceItem& item) noexcept {
+    using Out = Result<FoliageSurfaceHit>;
+    auto surface = SurfaceOfBase(item.component);
+    if (!surface) {
+        return Out::Failure(surface.Error());
+    }
+
+    FoliageSurfaceHit hit;
+    hit.surface = item;
+    hit.kind = surface.Value().kind;
+    auto owner = world_->With<Component>(
+        item.component, [](const Component& value) noexcept { return value.GetOwner(); });
+    hit.actor = owner ? owner.Value() : ObjectHandle{};
+    (void)FindBase(surface.Value(), hit);
+    return Out::Success(hit);
+}
+
 Result<Vec3d> FoliageSurfaceTracer::AverageNormal(const FoliageSurfaceQuery& query,
                                                   const FoliageSurfaceHit& hit,
                                                   const FoliageNormalSampling& sampling) noexcept {
