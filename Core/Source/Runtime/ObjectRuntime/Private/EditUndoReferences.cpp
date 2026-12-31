@@ -937,6 +937,13 @@ Result<void> UndoReferencePlan::PrepareStruct(ObjectRegistry& registry,
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
+    // 간선을 모으는 동안의 할당 콜백이 struct 안 배열의 원소를 바꾸지 못하게 고정한다. 게시는
+    // 고정된 객체를 받지 않으므로 이 함수가 끝나면 놓는다.
+    auto pin = registry.PinForEncode(access, object);
+    if (!pin) {
+        return Result<void>::Failure(pin.Error());
+    }
+
     auto place = LocateStructField(registry, access, object, record.FieldId());
     if (!place) {
         return Result<void>::Failure(place.Error());
