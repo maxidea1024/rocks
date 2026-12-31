@@ -19,10 +19,15 @@ jobs:
       # Windows uses the verified toolchain of Build/Toolchain.json (LLVM 22.1.8) with the image's default MSVC; macOS keeps the older
       # JSON AST shape covered (Apple clang 17), so both shapes run the meta tests (Docs/Design/ClangVersionSupport.ko.md section 6.3).
       # Every configuration runs the whole meta check, which takes about 100 minutes on the 3 or 4 core runners. Debug, ASan and Release in one
-      # job would pass the 6 hour job limit, so the asan and release suites are their own jobs; the main suite holds everything else.
+      # job would pass the 6 hour job limit, so the asan and release suites are their own jobs. The editor suite (Windows only) is its own job
+      # too: the Rocks Strata build takes about 50 minutes and its self-test draws thousands of frames on the software device (WARP), about an
+      # hour on 20 hardware threads and several hours on a runner. The main suite holds everything else.
       matrix:
         leg: [windows, macos]
-        suite: [main, asan, release]
+        suite: [main, asan, release, editor]
+        exclude:
+          - leg: macos
+            suite: editor
         include:
           - leg: windows
             os: windows-latest
@@ -86,16 +91,29 @@ jobs:
       - name: Build and test Foundation through MSBuild
         if: matrix.suite == 'main'
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Foundation /v:minimal
+      # The downloads below call Rocks.Build.Cli; the main suite built it in the step above.
+      - name: Build the build tool
+        if: matrix.suite == 'editor'
+        run: dotnet msbuild Rocks.proj /t:BootstrapTools /v:minimal
       # Chromium files of the web page engine (Docs/Design/UiToolkit/54-WebBrowser.ko.md): EngineTests opens a real page.
       - name: Download CEF
-        if: matrix.suite == 'main'
+        if: matrix.suite == 'main' || matrix.suite == 'editor'
         run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Cef
-      # SDK files of the Windows upscaler plugins: every target that reaches IntelXeSS or NvidiaDlss needs them to be planned at all. The other
-      # prebuilt binaries stay out of CI.
+      # SDK files of the Windows upscaler plugins: every target that reaches IntelXeSS or NvidiaDlss needs them to be planned at all. The
+      # editor suite also downloads the shader tools below; the other prebuilt binaries stay out of CI.
       - name: Download the upscaler SDKs (Windows)
-        if: matrix.leg == 'windows' && matrix.suite == 'main'
+        if: matrix.leg == 'windows' && (matrix.suite == 'main' || matrix.suite == 'editor')
         run: |
           foreach ($library in 'IntelXeSS', 'NvidiaDlss') {
+            dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      # Shader tools: Rocks Strata compiles its shaders when it starts. The compile worker opens all three together, also when the only format
+      # is D3D12.
+      - name: Download the shader tools (Windows)
+        if: matrix.suite == 'editor'
+        run: |
+          foreach ($library in 'DirectXShaderCompiler', 'SpirvCross', 'SpirvTools') {
             dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -122,13 +140,17 @@ jobs:
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineTests /p:NativeOutput=out/ci-engine /v:minimal
       # Rocks Strata (Docs/Design/RocksStrata section 16.7, ST3e): the first Editor target. Development build, then the shell self-test (hidden
       # window on the WARP device, structure and pixel sample checks). Editor module tests run through the EditorTests runner.
-      - name: Build and self-test Rocks Strata (Windows)
-        if: runner.os == 'Windows' && matrix.suite == 'main'
+      # The self-test has its own time limit, below the 6 hour job limit, so a slow runner still reports which step ran out of time and keeps
+      # the reports.
+      - name: Build Rocks Strata (Windows)
+        if: matrix.suite == 'editor'
+        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=RocksStrata /p:NativeOutput=out/ci-strata /v:minimal
+      - name: Self-test Rocks Strata (Windows)
+        if: matrix.suite == 'editor'
+        timeout-minutes: 280
         run: |
-          dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=RocksStrata /p:NativeOutput=out/ci-strata /v:minimal
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./out/ci-strata/bin/RocksStrata.exe --self-test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          exit $LASTEXITCODE
       - name: Test Editor modules (Windows)
         if: runner.os == 'Windows' && matrix.suite == 'main'
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EditorTests /p:NativeOutput=out/ci-editor /v:minimal
