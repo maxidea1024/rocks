@@ -108,6 +108,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FoliageSettings::followTerrain",
+      "id": "2b8bc86148cd4a7b8bc43d6a8450fef6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FoliageSettings::gridSize",
       "id": "299a52472d7b433e82438ce6c7997837",
       "aliases": [],

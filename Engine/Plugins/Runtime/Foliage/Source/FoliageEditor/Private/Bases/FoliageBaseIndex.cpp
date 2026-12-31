@@ -10,6 +10,10 @@
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
+#include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Actors/TerrainProxy.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
+#include <Terrain/Components/TerrainCollisionComponent.h>
 #include <World/EntityRef.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
@@ -172,7 +176,21 @@ Result<void> FoliageBaseIndex::RefreshBase(World& world, const FoliageBaseCell& 
         base.owner = {};
     }
 
+    ReadTerrain(world, base);
     return Result<void>::Success();
+}
+
+void FoliageBaseIndex::ReadTerrain(World& world, FoliageBaseStart& base) noexcept {
+    base.terrain = {};
+    if (base.component.IsNull() ||
+        !world.With<TerrainCollisionComponent>(base.component,
+                                               [](const TerrainCollisionComponent&) noexcept {})) {
+        return;
+    }
+
+    (void)world.With<TerrainProxy>(base.owner, [&base](const TerrainProxy& proxy) noexcept {
+        base.terrain = proxy.terrainGuid;
+    });
 }
 
 } // namespace rocks

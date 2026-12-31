@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <FoliageTools/Edit/FoliageBaseMove.h>
+#include <FoliageTools/Edit/FoliageBaseRebind.h>
 #include <FoliageTools/Edit/FoliageKeyChange.h>
 #include <FoliageTools/Search/FoliageRowKey.h>
 
@@ -16,6 +17,7 @@ namespace rocks {
 
 class FoliageChangeSink;
 struct FoliageEditState;
+struct FoliageTerrainSnap;
 class World;
 
 // 바닥이 바뀐 것을 그 위의 식생이 따라가게 하는 일이다(Docs/Design/Foliage 12장). 바닥을 가리키는
@@ -54,6 +56,25 @@ public:
 
     // 바닥이 지워졌다. 위의 식생을 지우고 줄을 비운다. 식생의 Actor도 지운다.
     Result<void> Remove(Span<const FoliageRowKey> rows) noexcept;
+
+    // 없어진 지형 컴포넌트 위의 식생을 그 자리의 새 컴포넌트에 잇고 옛 줄을 비운다. 식생은 움직이지
+    // 않는다. 지형이나 그 자리의 컴포넌트가 없으면 식생을 지운다. 지형의 크기나 region의 격자를
+    // 바꾼 뒤에 쓴다.
+    //
+    // 사용 예:
+    //   const FoliageBaseRebind rebind{.row = {cell, 0}, .terrain = newTerrain};
+    //   auto rebound = edit.Value().Rebind(Span<const FoliageBaseRebind>(&rebind, 1));
+    Result<void> Rebind(Span<const FoliageBaseRebind> rebinds) noexcept;
+
+    // 바뀐 땅에 식생을 다시 붙인다(12.6절). 지형의 위쪽 축을 따라 옮기고, 바닥을 그 자리의
+    // 컴포넌트로 바꾸고, 법선에 맞춘 식생은 새 기울기에 다시 맞춘다. 크기와 띄운 높이는 그대로다.
+    // 이미 땅에 닿아 있는 식생은 바꾸지 않는다. 지형의 높이를 읽지 못한 곳의 식생도 그대로다.
+    // 지형이 없으면 아무것도 하지 않는다. Move와 Rebind 뒤에 부르면 옮긴 자리에서 붙인다.
+    Result<void> SnapToTerrain(const FoliageTerrainSnap& snap) noexcept;
+
+    // Finish가 식생을 다른 칸으로 보내지 않게 한다. 기록 없이 고칠 때 쓴다: 앞선 기록이 그 칸에서
+    // 그 번호를 찾아야 한다.
+    void KeepInCells() noexcept;
 
     // 자리에 맞는 칸으로 옮기고 기록한 뒤 끝낸다. FoliageInstanceEdit::Finish와 같다.
     Result<bool> Finish(Array<FoliageKeyChange>& keys) noexcept;

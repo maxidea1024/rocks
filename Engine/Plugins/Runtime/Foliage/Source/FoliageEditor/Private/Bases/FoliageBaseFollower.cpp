@@ -15,6 +15,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 #include <FoliageTools/Edit/FoliageBaseEdit.h>
 #include <FoliageTools/Edit/FoliageKeyChange.h>
 #include <World/SceneComponent.generated.h>
@@ -48,16 +49,38 @@ bool HasFoliageBaseMoved(const Transform& before, const Transform& after) noexce
 
 FoliageBaseFollower::FoliageBaseFollower(World& world, editor::TransactionHistory& history,
                                          SharedPtr<FoliageSelectionState> selection,
-                                         Delegate<bool()>&& canWrite) noexcept
-    : world_(world), history_(history), selection_(Move(selection)), canWrite_(Move(canWrite)) {
+                                         FoliageFollowHooks&& hooks) noexcept
+    : world_(world), history_(history), selection_(Move(selection)), hooks_(Move(hooks)) {
 }
 
 FoliageBaseFollower::~FoliageBaseFollower() {
     history_.RemoveClosingListener(*this);
     history_.RemoveListener(*this);
+    if (TerrainWorldSubsystem* const terrains = Terrains()) {
+        (void)terrains->OnHeightsChanged().Remove(heightsHandle_);
+        (void)terrains->OnTerrainReplaced().Remove(replacedHandle_);
+    }
 }
 
 Result<void> FoliageBaseFollower::Attach() noexcept {
+    // 앞서 단 것은 없앨 때 뗀다. 지형 모듈이 없는 World에는 따라갈 땅도 없다.
+    if (TerrainWorldSubsystem* const terrains = Terrains()) {
+        auto heights =
+            terrains->OnHeightsChanged().TryAddRaw(this, &FoliageBaseFollower::OnHeightsChanged);
+        if (!heights) {
+            return Result<void>::Failure(heights.Error());
+        }
+
+        heightsHandle_ = heights.Value();
+        auto replaced =
+            terrains->OnTerrainReplaced().TryAddRaw(this, &FoliageBaseFollower::OnTerrainReplaced);
+        if (!replaced) {
+            return Result<void>::Failure(replaced.Error());
+        }
+
+        replacedHandle_ = replaced.Value();
+    }
+
     if (auto listened = history_.AddListener(*this); !listened) {
         return listened;
     }
@@ -71,10 +94,15 @@ Result<void> FoliageBaseFollower::Attach() noexcept {
 }
 
 void FoliageBaseFollower::OnTransactionEvent(const editor::TransactionEvent& event) noexcept {
+    const bool isReplayed = event.kind == editor::TransactionEventKind::UndoApplied ||
+                            event.kind == editor::TransactionEventKind::RedoApplied ||
+                            event.kind == editor::TransactionEventKind::Canceled;
+    wasReplayed_ = wasReplayed_ || (isReplayed && event.contentChanged);
     if (event.kind != editor::TransactionEventKind::Started) {
         return;
     }
 
+    DropEdited();
     // 앞서 미룬 이동은 이 Transaction의 것이 아니다.
     world_.FlushDeferredEditEffects();
     auto refreshed = index_.Refresh(world_);
@@ -90,7 +118,8 @@ void FoliageBaseFollower::OnTransactionClosing(editor::TransactionHistory& histo
                                                uint64 id) noexcept {
     (void)history;
     (void)id;
-    if (!isReady_ || index_.Cells().IsEmpty() || !canWrite_.Execute()) {
+    if (!isReady_ || index_.Cells().IsEmpty() || !hooks_.canWrite.Execute()) {
+        DropEdited();
         return;
     }
 
@@ -98,14 +127,14 @@ void FoliageBaseFollower::OnTransactionClosing(editor::TransactionHistory& histo
     HashSet<ObjectHandle> touched(FoliageAllocator());
     FoliageBasePlan plan;
     auto followed = CollectTouched(touched);
-    if (followed && !touched.IsEmpty()) {
+    if (followed && (!touched.IsEmpty() || !edited_.IsEmpty())) {
         const bool isDragging = history_.OpenEditCount() > 0;
         if (!isDragging) {
             world_.FlushDeferredEditEffects();
         }
 
         followed = Plan(touched, plan);
-        if (followed && !plan.IsEmpty()) {
+        if (followed && (!plan.IsEmpty() || !edited_.IsEmpty())) {
             // 끌기가 끝나지 않았으면 값이 아직 정해지지 않았고 구조 단계도 기록할 수 없다.
             followed = isDragging ? Result<void>::Failure(ErrorCode::Busy) : Run(plan);
         }
@@ -116,6 +145,8 @@ void FoliageBaseFollower::OnTransactionClosing(editor::TransactionHistory& histo
                      "Foliage could not follow the objects moved by an edit: {Error}",
                      ErrorCodeName(followed.Error()));
     }
+
+    DropEdited();
 }
 
 Result<void> FoliageBaseFollower::CollectTouched(HashSet<ObjectHandle>& out) const noexcept {
@@ -203,6 +234,13 @@ Result<void> FoliageBaseFollower::PlanBase(const FoliageBaseCell& cell,
             }));
     };
     if (!read()) {
+        const bool isDeleted = touched.Contains(base.component) || touched.Contains(base.owner);
+        if (base.terrain != Guid{}) {
+            // 지형은 컴포넌트의 이름을 다시 쓴다. 같은 이름이 같은 자리라는 뜻이 아니므로 이름으로
+            // 찾지 않는다.
+            return isDeleted ? PlanTerrain(row, base.terrain, out) : Result<void>::Success();
+        }
+
         auto found = FoliageBaseIndex::FindComponent(world_, cell, base.row);
         if (!found) {
             return Result<void>::Failure(found.Error());
@@ -210,7 +248,6 @@ Result<void> FoliageBaseFollower::PlanBase(const FoliageBaseCell& cell,
 
         component = found.Value();
         if (component.IsNull() || !read()) {
-            const bool isDeleted = touched.Contains(base.component) || touched.Contains(base.owner);
             return isDeleted ? out.gone.TryPushBack(row) : Result<void>::Success();
         }
     }
@@ -236,12 +273,22 @@ Result<void> FoliageBaseFollower::Run(const FoliageBasePlan& plan) noexcept {
             return Result<void>::Failure(edit.Error());
         }
 
+        if (auto rebound = edit.Value().Rebind(plan.rebinds.View()); !rebound) {
+            return rebound;
+        }
+
         if (auto moved = edit.Value().Move(plan.moves.View()); !moved) {
             return moved;
         }
 
         if (auto removed = edit.Value().Remove(plan.gone.View()); !removed) {
             return removed;
+        }
+
+        if (!edited_.IsEmpty()) {
+            if (auto snapped = SnapGrounds(edit.Value(), edited_, true); !snapped) {
+                return snapped;
+            }
         }
 
         if (auto finished = edit.Value().Finish(changes); !finished) {

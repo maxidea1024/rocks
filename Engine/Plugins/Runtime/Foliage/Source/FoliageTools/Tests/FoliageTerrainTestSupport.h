@@ -1,6 +1,6 @@
 #pragma once
 
-// 식생을 칠할 작은 지형이다: component 하나, 평평한 충돌, layer 둘의 가중치.
+// 식생을 칠할 작은 지형이다: +x로 이어지는 component, 평평한 충돌, layer 둘의 가중치.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -33,36 +33,18 @@ inline usize TerrainVertex(int32 x, int32 y) noexcept {
     return static_cast<usize>(y * (TerrainQuads + 1) + x);
 }
 
-// 원점에서 시작하는 평평한 지형이다. 풀 layer는 정점 (2, 1)이 1이고 바위 layer는 정점 (2, 1)이
-// 0.2이다. 나머지 정점은 풀이 grassElsewhere이고 바위가 0이다. weighted가 거짓이면 편집 데이터가
-// 없어 가중치를 읽지 못한다.
-inline ObjectHandle SpawnTerrain(World& world, bool weighted, uint8 grassElsewhere = 0) noexcept {
-    auto spawned = world.SpawnActorDeferred<Terrain>();
-    if (!spawned) {
-        return {};
-    }
-
-    const ObjectHandle actor = spawned.Value();
-    auto root = world.With<TerrainProxy>(actor, [](TerrainProxy& proxy) noexcept {
-        proxy.terrainGuid = TerrainId;
-        proxy.componentSizeQuads = TerrainQuads;
-        proxy.subsectionSizeQuads = TerrainQuads;
-        proxy.numSubsections = 1;
-        return proxy.SceneRootHandle();
-    });
-    const Transform place(Quatd::Identity(), Vec3d::Zero(),
-                          Vec3d(TerrainScale, TerrainScale, TerrainScale));
-    if (!root || !world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
-            return scene.SetRelativeTransform(place);
-        })) {
-        return {};
-    }
-
+// actor에 column번째 칸을 더하고 충돌 컴포넌트를 돌려준다. 칸은 +x로 이어진다. 풀 layer는 정점
+// (2, 1)이 1이고 바위 layer는 정점 (2, 1)이 0.2이다. 나머지 정점은 풀이 grassElsewhere이고 바위가
+// 0이다. weighted가 거짓이면 편집 데이터가 없어 높이와 가중치를 읽지 못한다. 평평한 충돌은 바꾸지
+// 않으므로, 병합 높이를 고친 뒤에는 보이는 땅과 다르다.
+inline ObjectHandle AddTerrainCell(World& world, ObjectHandle actor, int32 column, bool weighted,
+                                   uint8 grassElsewhere = 0) noexcept {
+    const IntVec2 sectionBase{column * TerrainQuads, 0};
     const Transform local(Quatd::Identity(),
-                          TerrainComponent::ExpectedRelativeLocation(IntVec2{0, 0}, IntVec2{0, 0}),
+                          TerrainComponent::ExpectedRelativeLocation(sectionBase, IntVec2{0, 0}),
                           Vec3d::One());
-    auto shown = world.AddComponent<TerrainComponent>(actor);
-    auto solid = world.AddComponent<TerrainCollisionComponent>(actor);
+    auto shown = world.AddComponentDeferred<TerrainComponent>(actor);
+    auto solid = world.AddComponentDeferred<TerrainCollisionComponent>(actor);
     if (!shown || !solid) {
         return {};
     }
@@ -72,6 +54,7 @@ inline ObjectHandle SpawnTerrain(World& world, bool weighted, uint8 grassElsewhe
             .With<TerrainComponent>(
                 shown.Value(),
                 [&](TerrainComponent& component) noexcept -> Result<void> {
+                    component.sectionBase = sectionBase;
                     if (auto placed = component.SetRelativeTransform(local); !placed || !weighted) {
                         return placed;
                     }
@@ -107,9 +90,10 @@ inline ObjectHandle SpawnTerrain(World& world, bool weighted, uint8 grassElsewhe
             .IsOk() &&
         world.With<TerrainCollisionComponent>(solid.Value(),
                                               [&](TerrainCollisionComponent& value) noexcept {
+                                                  value.sectionBase = sectionBase;
                                                   return value.SetRelativeTransform(local);
                                               }) &&
-        world.FinishSpawning(actor);
+        world.FinishAddingComponent(shown.Value()) && world.FinishAddingComponent(solid.Value());
     if (!filled) {
         return {};
     }
@@ -134,6 +118,39 @@ inline ObjectHandle SpawnTerrain(World& world, bool weighted, uint8 grassElsewhe
                                              })
             .IsOk();
     return set ? solid.Value() : ObjectHandle{};
+}
+
+// 원점에서 시작하는 평평한 지형의 Actor다. 칸은 아직 없다. turn은 지형의 회전이다.
+inline ObjectHandle SpawnEmptyTerrain(World& world, const Guid& terrain = TerrainId,
+                                      const Quatd& turn = Quatd::Identity()) noexcept {
+    auto spawned = world.SpawnActorDeferred<Terrain>();
+    if (!spawned) {
+        return {};
+    }
+
+    const ObjectHandle actor = spawned.Value();
+    auto root = world.With<TerrainProxy>(actor, [&terrain](TerrainProxy& proxy) noexcept {
+        proxy.terrainGuid = terrain;
+        proxy.componentSizeQuads = TerrainQuads;
+        proxy.subsectionSizeQuads = TerrainQuads;
+        proxy.numSubsections = 1;
+        return proxy.SceneRootHandle();
+    });
+    const Transform place(turn, Vec3d::Zero(), Vec3d(TerrainScale, TerrainScale, TerrainScale));
+    const bool isPlaced = root &&
+                          world.With<SceneComponent>(root.Value(),
+                                                     [&](SceneComponent& scene) noexcept {
+                                                         return scene.SetRelativeTransform(place);
+                                                     }) &&
+                          world.FinishSpawning(actor);
+    return isPlaced ? actor : ObjectHandle{};
+}
+
+// 칸 하나인 지형이다. 충돌 컴포넌트를 돌려준다.
+inline ObjectHandle SpawnTerrain(World& world, bool weighted, uint8 grassElsewhere = 0) noexcept {
+    const ObjectHandle actor = SpawnEmptyTerrain(world);
+    return actor.IsNull() ? ObjectHandle{}
+                          : AddTerrainCell(world, actor, 0, weighted, grassElsewhere);
 }
 
 } // namespace rocks::test::foliage_terrain

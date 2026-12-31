@@ -23,9 +23,9 @@ public sealed class FoliageEditor : PluginModuleRules
     // actor is filled with many plants, and its clipboard. Mesh: static meshes dropped on
     // the palette. Inspector: the details of the selected types. ScriptRuntime and
     // ScriptWorld: noticing reloaded scripts of actor foliage. PlatformBase: the file system the user settings are saved to. Task:
-    // the lane that hears about loaded meshes. WorldIntegration: the static mesh actor of the thumbnails.
+    // the lane that hears about loaded meshes. Terrain: the notices of changed ground, which plants follow. WorldIntegration: the static mesh actor of the thumbnails.
     protected override string[] PrivateDependencies => ["AssetDatabase", "AssetRuntime", "Config", "EditorBackend", "EditorFramework",
         "EditorShellApi", "EditorViewport", "EngineAssets", "Foliage", "FoliageTools", "Input", "Inspector", "LevelEditor", "Localization", "Mesh", "ModuleLoader",
-        "PlatformBase", "PlatformWindow", "RenderData", "ScriptRuntime", "ScriptWorld", "Task", "ToolElements", "UiCore", "UiFramework", "World",
+        "PlatformBase", "PlatformWindow", "RenderData", "ScriptRuntime", "ScriptWorld", "Task", "Terrain", "ToolElements", "UiCore", "UiFramework", "World",
         "WorldIntegration"];
 }

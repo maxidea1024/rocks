@@ -9,6 +9,7 @@
 #include "Types/FoliagePieceUpdate.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
@@ -20,6 +21,8 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
+#include <Foliage/FoliageSettings.generated.h>
+#include <Foliage/FoliageSettings.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -50,6 +53,25 @@ bool FoliageEditorWorldService::CanWriteLevel() const noexcept {
            !shell->levels->IsReadOnly();
 }
 
+bool FoliageEditorWorldService::FollowsTerrain() const noexcept {
+    const editor::PanelServices* const shell = modes_ != nullptr ? modes_->Services() : nullptr;
+    const auto* const project =
+        shell == nullptr || shell->settings == nullptr
+            ? nullptr
+            : static_cast<const FoliageSettings*>(
+                  shell->settings->FindSettings(GeneratedType<FoliageSettings>::Id()));
+    return project != nullptr ? project->followTerrain : FoliageSettings{}.followTerrain;
+}
+
+Result<FoliageOpenType> FoliageEditorWorldService::OpenType(const AssetId& type) noexcept {
+    EditorPackageSet* const packages = services_ != nullptr ? services_->AssetPackages() : nullptr;
+    if (packages == nullptr) {
+        return Result<FoliageOpenType>::Failure(ErrorCode::NotReady);
+    }
+
+    return FoliagePackageTypeOpener(*packages).Open(type);
+}
+
 void FoliageEditorWorldService::SetPackagesListener(
     Delegate<void(Span<const AssetId>)>&& listener) noexcept {
     packagesListener_ = Move(listener);
@@ -66,9 +88,14 @@ Result<void> FoliageEditorWorldService::Open(World& world,
         return Result<void>::Failure(selection.Error());
     }
 
-    auto follower = UniquePtr<FoliageBaseFollower>::TryMake(
-        FoliageAllocator(), world, history, selection.Value(),
-        Delegate<bool()>::CreateRaw(this, &FoliageEditorWorldService::CanWriteLevel));
+    FoliageFollowHooks hooks;
+    hooks.canWrite = Delegate<bool()>::CreateRaw(this, &FoliageEditorWorldService::CanWriteLevel);
+    hooks.followsTerrain =
+        Delegate<bool()>::CreateRaw(this, &FoliageEditorWorldService::FollowsTerrain);
+    hooks.openType = Delegate<Result<FoliageOpenType>(const AssetId&)>::CreateRaw(
+        this, &FoliageEditorWorldService::OpenType);
+    auto follower = UniquePtr<FoliageBaseFollower>::TryMake(FoliageAllocator(), world, history,
+                                                            selection.Value(), Move(hooks));
     if (!follower) {
         return Result<void>::Failure(follower.Error());
     }
@@ -202,6 +229,7 @@ void FoliageEditorWorldService::Tick(void* context, World& world) noexcept {
         service.pieces_.Reset();
     }
 
+    state->bases->Tick();
     editor::TransactionHistory* const assetHistory = service.AssetHistory();
     state->updates.Run({.world = world,
                         .levelHistory = *state->history,

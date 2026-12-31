@@ -21,6 +21,8 @@
 
 namespace rocks {
 
+struct FoliageOpenType;
+
 namespace editor {
 
 class EditorModeManager;
@@ -98,6 +100,11 @@ private:
     static void Suspended(void* context, World& world) noexcept;
 
     FoliageEditorWorld* FindMutable(const World& world) noexcept;
+    // 바뀐 땅에 식생을 붙이는지다(FoliageSettings::followTerrain). 설정을 읽을 곳이 없으면
+    // 기본값이다.
+    bool FollowsTerrain() const noexcept;
+    // type의 편집하는 판이다. 오류: 에셋 세션이 없음 NotReady, FoliagePackageTypeOpener의 오류.
+    Result<FoliageOpenType> OpenType(const AssetId& type) noexcept;
     // 에셋 편집의 기록부다. 없으면 null이다.
     editor::TransactionHistory* AssetHistory() const noexcept;
 

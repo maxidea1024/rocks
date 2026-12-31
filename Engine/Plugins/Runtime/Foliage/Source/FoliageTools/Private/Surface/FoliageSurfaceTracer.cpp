@@ -6,13 +6,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "FoliageNormalSpread.h"
 #include "FoliagePlantMatch.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <Collision/CollisionProfileTable.h>
-#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Math/RandomStream.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
@@ -47,9 +46,6 @@
 namespace rocks {
 
 namespace {
-
-// 이보다 큰 좌표는 난수를 고를 때 반올림하지 않고 자른다(cm).
-constexpr double FoliageSeedLimit = 9.0e15;
 
 template <class T>
 bool IsFoliageObject(World& world, ObjectHandle object) noexcept {
@@ -139,12 +135,6 @@ bool PassesFoliageFilter(const FoliageSurfaceFilter& filter, FoliageSurfaceKind 
     }
 
     return false;
-}
-
-uint64 FoliageSeedPart(double value) noexcept {
-    const double rounded = math::Floor(value + 0.5);
-    return static_cast<uint64>(
-        static_cast<int64>(math::Clamp(rounded, -FoliageSeedLimit, FoliageSeedLimit)));
 }
 
 // 한 컴포넌트의 면만 받는다.
@@ -286,9 +276,7 @@ Result<Vec3d> FoliageSurfaceTracer::AverageNormal(const FoliageSurfaceQuery& que
                                                   const FoliageNormalSampling& sampling,
                                                   FoliageSurfaceVisitor* visitor) noexcept {
     using Out = Result<Vec3d>;
-    // 자리를 1 cm로 반올림한 값이 seed다. 같은 자리를 다시 칠해도 법선이 떨리지 않는다.
-    RandomStream random(
-        HashCombine(FoliageSeedPart(hit.position.x), FoliageSeedPart(hit.position.y)));
+    FoliageNormalSpread spread(hit.position, sampling.radius);
     FoliageSurfaceQuery around = query;
     const Vec3d along = query.segment.end - query.segment.start;
     const double length = along.Length();
@@ -296,9 +284,7 @@ Result<Vec3d> FoliageSurfaceTracer::AverageNormal(const FoliageSurfaceQuery& que
     SingleComponentVisitor sameComponent(hit.surface.component);
     Vec3d sum = hit.normal;
     for (int32 index = 0; index < sampling.sampleCount; ++index) {
-        const double angle = random.NextDouble01() * math::TwoPi<double>;
-        const double distance = math::Sqrt(random.NextDouble01()) * sampling.radius;
-        const Vec3d offset(distance * math::Cos(angle), distance * math::Sin(angle), 0.0);
+        const Vec3d offset = spread.Next();
         around.segment.start = query.segment.start + offset - reach;
         around.segment.end = query.segment.end + offset + reach;
         auto found = Trace(around, sampling.singleComponent ? &sameComponent : visitor);

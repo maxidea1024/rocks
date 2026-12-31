@@ -47,6 +47,9 @@ private:
     static Result<void> RefreshBase(World& world, const FoliageBaseCell& cell,
                                     FoliageBaseStart& base, bool hasNewActors) noexcept;
 
+    // component가 바뀌었을 때 어느 지형의 것인지 적는다.
+    static void ReadTerrain(World& world, FoliageBaseStart& base) noexcept;
+
     // 등록한 차례다.
     Array<FoliageBaseCell> cells_{FoliageAllocator()};
     // 마지막으로 본 World::SpawnedActorTotal이다. 그대로면 못 찾은 바닥을 다시 찾지 않는다.

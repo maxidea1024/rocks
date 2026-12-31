@@ -33,6 +33,14 @@ struct FoliageSettings {
                           "that is already placed keeps the size it was made with.")
     int32 gridSize = DefaultGridSize;
 
+    // 지형의 높이를 고치거나 구멍을 뚫으면 그 위의 식생을 따라가게 하는지다(12.6절). 끄면 식생이
+    // 제자리에 남는다. UE의 기본은 끔이다(FoliageLandscapeSnappingMode).
+    ROCKS_PROPERTY(Edit, Category = "Editing",
+                   Help = "Keep foliage on the terrain when the terrain is sculpted: the plants "
+                          "move with the ground and are removed where a hole is painted. The "
+                          "changes are part of the same undo step.")
+    bool followTerrain = true;
+
     // 설정 문맥이 층을 게시할 때 부른다(Validate 훅 — 어긴 층은 얹을 때 거부한다). 오류: gridSize가
     // [MinGridSize, MaxGridSize] 밖이면 InvalidArgument(칸 이름을 담은 Warning을 남긴다).
     ROCKS_FOLIAGE_API static Result<void> Validate(const FoliageSettings& settings) noexcept;

@@ -71,8 +71,9 @@ FoliagePaintType::FoliagePaintType(FoliagePlacementRules&& rules) noexcept
     : type_(FoliageAllocator()), rules_(Move(rules)) {
 }
 
-Result<FoliagePaintType> FoliagePaintType::CaptureRules(const SoftObjectRef<FoliageType>& type,
-                                                        const FoliageType& source) noexcept {
+Result<FoliagePaintType>
+FoliagePaintType::CaptureWithoutShape(const SoftObjectRef<FoliageType>& type,
+                                      const FoliageType& source) noexcept {
     using Out = Result<FoliagePaintType>;
     if (type.asset.IsNull()) {
         return Out::Failure(ErrorCode::InvalidArgument);
@@ -111,7 +112,7 @@ Result<FoliagePaintType> FoliagePaintType::CaptureActor(World& world,
         return Out::Failure(known.Error());
     }
 
-    auto made = CaptureRules(type, source);
+    auto made = CaptureWithoutShape(type, source);
     if (made) {
         made.Value().SetShape(shape, source);
         // staticMeshOnly면 정적 메시 식생처럼 칸에 인스턴스만 놓는다.
@@ -126,7 +127,7 @@ Result<FoliagePaintType> FoliagePaintType::Capture(World& world,
                                                    const SoftObjectRef<FoliageType>& type,
                                                    const FoliageType& source) noexcept {
     using Out = Result<FoliagePaintType>;
-    auto made = CaptureRules(type, source);
+    auto made = CaptureWithoutShape(type, source);
     if (!made) {
         return made;
     }

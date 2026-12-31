@@ -18,6 +18,7 @@
 #include <Foliage/Cells/FoliageInstance.h>
 #include <Foliage/FoliageAllocator.h>
 #include <FoliageTools/Edit/FoliageBaseMove.h>
+#include <FoliageTools/Edit/FoliageBaseRebind.h>
 #include <FoliageTools/Edit/FoliageEditDelta.h>
 #include <FoliageTools/Edit/FoliageKeyChange.h>
 #include <FoliageTools/Edit/FoliageSnapOutcome.h>
@@ -33,6 +34,9 @@ namespace rocks {
 class FoliageChangeSink;
 class FoliagePaintType;
 class FoliageSurfaceTracer;
+class FoliageTerrainAreas;
+class FoliageTerrainGround;
+struct FoliageTerrainSnap;
 class World;
 
 // 이미 놓은 식생을 고치는 명령 하나의 상태다. FoliageInstanceEdit(고른 것)과 FoliageBaseEdit(바닥을
@@ -73,6 +77,12 @@ struct FoliageEditState {
         usize last = 0;
     };
 
+    // 지형에서 볼 곳이다.
+    struct GroundAreas {
+        const FoliageTerrainGround& ground;
+        const FoliageTerrainAreas& areas;
+    };
+
     // 다른 칸으로 보낼 식생이다.
     struct Crossing {
         usize target = 0;
@@ -86,9 +96,14 @@ struct FoliageEditState {
 
     // keys를 읽어 targets를 칸, 묶음, 식생 번호의 차례로 채운다.
     Result<void> Collect(Span<const FoliageInstanceKey> wanted) noexcept;
-    // cells[cell]에서 바닥이 rows에 있는 식생을 targets에 더한다. 이미 있는 것은 그대로다. 다 더한
-    // 뒤 SortTargets를 부른다.
-    Result<void> CollectRows(usize cell, const HashSet<FoliageRowKey>& rows) noexcept;
+    // cells[cell]에서 바닥이 rows에 있는 식생을 targets에 더한다. 이미 있는 것은 그대로다. within이
+    // 있으면 밑동이 그 안에 있는 것만 더한다. 다 더한 뒤 SortTargets를 부른다.
+    Result<void> CollectRows(usize cell, const HashSet<FoliageRowKey>& rows,
+                             const GroundAreas* within = nullptr) noexcept;
+    // rows 가운데 고칠 수 있고 비지 않은 것을 usable에 담고, 그 위의 식생을 CollectRows로 모두 모아
+    // 차례대로 놓는다.
+    Result<void> CollectOnBases(Span<const FoliageRowKey> rows, HashSet<FoliageRowKey>& usable,
+                                const GroundAreas* within = nullptr) noexcept;
     // targets를 칸, 묶음, 식생 번호의 차례로 놓는다.
     void SortTargets() noexcept;
     // component의 칸을 찾고, 처음이면 읽는다. 칸이 없으면 cells의 수다.
@@ -109,6 +124,16 @@ struct FoliageEditState {
     // --- FoliageBaseEdit의 일이다. 규칙은 그쪽에 있다.
     Result<void> MoveBases(Span<const FoliageBaseMove> moves) noexcept;
     Result<void> RemoveBases(Span<const FoliageRowKey> rows) noexcept;
+    Result<void> RebindBases(Span<const FoliageBaseRebind> rebinds) noexcept;
+    Result<void> SnapToTerrain(const FoliageTerrainSnap& snap) noexcept;
+    // target의 밑동을 surface(월드)로 옮긴 값이다. normal이 있으면 회전도 그것에 다시 맞춘다. 바닥
+    // 번호는 그대로다. 오류: 저장할 수 없는 값.
+    Result<FoliageInstance> OnSurface(const Target& target, const Vec3d& surface,
+                                      const FoliagePaintType* type, const Vec3d* normal) noexcept;
+    // target의 밑동(월드)이다. 띄운 높이를 뺀 자리다.
+    Vec3d FootOf(const Cell& cell, const FoliageInstance& instance) const noexcept;
+    // 칸의 묶음 block의 종류다. 오류: 칸이 없음, 할당 실패.
+    Result<SoftObjectRef<FoliageType>> TypeOf(ObjectHandle cell, uint32 block) noexcept;
     // marks가 참인 식생을 지우고 targets에서 뺀다. marks는 targets의 차례다.
     Result<void> RemoveMarked(Span<const bool> marks) noexcept;
     // 바닥의 줄을 비운다. 위의 식생은 이미 없다.

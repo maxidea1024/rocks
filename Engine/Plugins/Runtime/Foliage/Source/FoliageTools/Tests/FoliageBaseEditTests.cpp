@@ -152,6 +152,18 @@ TEST(FoliageTools_BaseAcrossCellsMovesPlantsOnce) {
     CHECK(rig.Follow(Shifted(60.0, 90.0, 5.0)) && rig.HasFollowed(Shifted(60.0, 90.0, 5.0)));
 }
 
+// 기록 없이 고칠 때는 자리가 칸 밖이어도 그 칸과 번호에 남는다.
+TEST(FoliageTools_PlantsCanBeKeptInTheirCells) {
+    BaseBench rig(0.0);
+    FoliageBaseEdit edit = rig.Begin();
+    edit.KeepInCells();
+    const Array<FoliageBaseMove> moves = rig.MovesTo(Shifted(60.0, 0.0, 0.0));
+    CHECK(edit.Move(moves.View()));
+    auto finished = edit.Finish(rig.changes);
+    CHECK(finished && finished.Value() && rig.changes.IsEmpty());
+    CHECK(rig.HasFollowed(Shifted(60.0, 0.0, 0.0)));
+}
+
 // 칸도 함께 옮겨졌으면 식생은 이미 따라왔다. 저장된 변환만 고친다.
 TEST(FoliageTools_BaseMovedWithItsCell) {
     BaseBench rig;
