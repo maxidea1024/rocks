@@ -63,7 +63,7 @@ UE의 layer는 DetourTileCache 형식이고 다각형화도 tile cache builder�
 
 ## 14.4 데이터 형식
 
-`NavLevelDataVersion`을 3으로 올린다. 옛 데이터는 `Unsupported`이고, navmesh를 다시 지어 저장하고 쿠킹해야 한다.
+`NavLevelDataVersion`을 3으로 올리고, 쓰기는 늘 3이다. **판 2도 읽는다.** agent 항목과 tile의 형식이 같으므로 `hasSurfaces`가 거짓이고 표면 길이가 0인 데이터로 다루면 된다. `OpenFrame`이 판을 `ReadAgent`에 넘기고, 판 2에서는 새 두 값을 읽지 않는다. 그래서 `Static`으로 도는 맵은 다시 짓지 않아도 된다. 판 1과 그 밖의 판은 지금처럼 `Unsupported`다.
 
 - agent 항목에 표면을 담았는지(`hasSurfaces`)를 둔다. 표면이 하나도 없는 것과 담지 않은 것을 가른다.
 - tile 항목에 표면 byte를 둔다. 없으면 길이가 0이다.
@@ -146,7 +146,7 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 
 첫 줄이 없으면 시작 지점 둘레처럼 메시보다 먼저 켜진 좌표에 14.1절의 문제가 남는다. 둘째 줄은 `DynamicModifiersOnly`의 뜻(형상 바뀜을 따르지 않음) 그대로다. tile을 버리면 표면도 버린다.
 
-**표면이 없는 데이터.** `DynamicModifiersOnly` World가 표면 없는 데이터를 만나면 tile은 붙이고 Warning을 레벨마다 한 번 남긴다. 그 tile은 실행 중 modifier를 따르지 않는다. World 형상으로 대신 짓지 않는다. 그 길이 14.1절의 문제다. 쿠킹도 같은 Warning을 낸다.
+**표면이 없는 데이터.** `DynamicModifiersOnly` World가 표면 없는 데이터(판 2와, 담지 않은 판 3)를 만나면 tile은 붙이고 Warning을 레벨마다 한 번 남긴다. Warning에는 레벨, agent, 실행 중 modifier를 따르지 않는다는 것, 할 일을 적는다: `rebuild the navigation data of the level (RocksStrata <project> --run=build-navigation --level=<path>) and save it`. 그 tile은 실행 중 modifier를 따르지 않는다. World 형상으로 대신 짓지 않는다. 그 길이 14.1절의 문제다. 쿠킹도 같은 Warning을 낸다.
 
 **agent 켜기**(12.7절).
 
@@ -197,7 +197,7 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 
 - **재현**(`NavLateGeometryTests.cpp`): 고정한 뒤 편입한 레벨의 메시가 편입이 끝나고 읽힘, 메시를 읽기 전에 tile을 다시 지음. 지금 코드에서 실패해야 한다.
 - **같은 결과**: 표면에서 지은 tile과 형상부터 지은 tile의 byte가 같다. modifier 없음, 하나, 겹친 여럿, tile 경계에 걸침, 통째로 비움, agent 높이를 쓰는 것, 바꾸기(`replaceArea`), 링크가 있는 tile. heightfield, 인스턴스 메시, 아래 채우기, 여러 층, 분할 방식 셋.
-- **형식**: 왕복, 두 번 쓴 byte가 같음, 표면만 있는 좌표, 바닥이 가장자리에만 있는 좌표가 담기지 않음, 모든 byte 변이에서 Fatal 없음, 푼 길이를 속인 표면, 판 2 `Unsupported`, 셀로 나누고 합친 결과가 같음(표면만 있는 좌표 포함).
+- **형식**: 왕복, 두 번 쓴 byte가 같음, 표면만 있는 좌표, 바닥이 가장자리에만 있는 좌표가 담기지 않음, 모든 byte 변이에서 Fatal 없음, 푼 길이를 속인 표면, 판 2를 표면 없는 데이터로 읽음(다시 쓰면 판 3), 판 1 `Unsupported`, 셀로 나누고 합친 결과가 같음(표면만 있는 좌표 포함).
 - **재배치**: 원점이 다른 navmesh에 붙인 뒤 다시 짓기(허용 오차로 견줌), 원점은 같고 높이 바닥이 다른 두 레벨, 바닥이 다른 셀.
 - **쌓기**: 위 레벨이 표면만 있는 좌표에서 아래 바닥이 보임(`Static`과 `DynamicModifiersOnly`), 위 레벨의 modifier를 치우면 위 바닥이 나옴, 아래 tile이 빈 채 위 레벨을 뗀 뒤 modifier를 치움, 형상 World에 데이터 레벨을 붙였다 뗀 뒤 형상 표면으로 짓기.
 - **실행**: 다시 짓는 동안 형상을 한 번도 모으지 않음(수집 횟수), 통째로 비운 modifier를 치우면 tile이 생김, 옆 셀이 없는 채 다시 지어도 그 셀의 형상이 남음, 표면 없는 데이터의 Warning 한 번, 손상된 표면, 할당 실패 뒤 다시 하기, 셀을 떼는 동안 도는 job, 전체 다시 짓기를 요청해도 표면 없는 좌표의 tile이 남음, 표면만 있는 좌표의 미상주 질의와 `IsDataReadyAround`.
@@ -218,10 +218,11 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 | NV14b | 데이터 형식 판 3, 셀 나누기, `ExportLevelData`와 쿠킹 | NV14a |
 | NV14c | 실행 중 다시 짓기, 활성 tile 모드, 형상 고정 지우기, 5·8·13장 고치기 | NV14b |
 | NV14d | 재기 | NV14c |
+| NV14e | 한꺼번에 다시 짓는 명령(14.12절) | NV14b, NV15a |
 
 셋(a–c)은 한 묶음으로 push한다. 형식만 바뀌면 맵을 두 번 다시 쿠킹하게 된다.
 
-**다시 만들 것**: navigation 데이터가 있는 레벨은 모두 navmesh를 다시 짓고 저장한 뒤 쿠킹해야 한다. 저장만으로는 고쳐지지 않는다. navmesh를 짓지 않은 세션의 저장은 옛 byte를 그대로 옮기고, 쿠킹은 판이 다른 데이터를 버린다.
+**다시 만들 것**: navigation 데이터가 있고 게임에서 `DynamicModifiersOnly`로 도는 레벨은 navmesh를 다시 짓고 저장한 뒤 쿠킹해야 한다. 저장만으로는 표면이 생기지 않는다. navmesh를 짓지 않은 세션의 저장은 옛 byte를 그대로 옮긴다. `Static` 레벨은 판 2 그대로 쓴다. 2027-01-01에 세어 보니 저장소의 레벨 여섯(`TestContent` 다섯, `TestContentSponza` 하나)에는 navigation 데이터가 하나도 없다. 저장소 밖 프로젝트는 세지 않았다.
 
 ## 14.9 결정
 
@@ -249,3 +250,17 @@ tile 길이가 0일 수 없다고 보는 자리를 함께 고친다. 그대로 �
 | 회차 | 지적 | 처리 |
 | --- | --- | --- |
 | 1 | 22건(높음 2, 중간~높음 6, 중간 6, 중간~낮음 6, 낮음 2) | 모두 반영했다. 저장할 단계와 형식의 뼈대는 그대로다. 크게 바뀐 것은 표면을 만드는 때(ND117), 겹친 레벨의 규칙(ND118), 활성 tile 모드(ND120), UE 서술 둘(14.2절, 차이 103)이다. 지금 코드의 결함 하나(NV14-0)도 여기서 나왔다 |
+
+## 14.12 한꺼번에 다시 짓는 명령(NV14e)
+
+셸 명령 틀([Strata 55장](../RocksStrata/55-ShellCommandlets.ko.md))에 `build-navigation`을 더한다. 레벨을 열고 저장하는 함수(`OpenCommandletLevel`, `SaveCommandletLevel`)는 이미 있고, navmesh를 짓는 명령은 없다.
+
+- 쓰기: `RocksStrata <프로젝트> --run=build-navigation [--level=<경로>]… [--check]`. `--level`이 없으면 프로젝트의 모든 레벨이다.
+- 레벨마다 열고, 메시 같은 컴포넌트 에셋을 모두 읽을 때까지 `ComponentAssetLoader`를 돌린 뒤 navmesh를 짓고, 대기 tile이 없는 것을 본 뒤 저장한다. 읽기를 기다리지 않으면 메시가 빠진 navmesh를 저장한다.
+- 경계 volume도 저장한 navigation 데이터도 없는 레벨은 건너뛰고 저장하지 않는다.
+- 읽지 못한 메시가 있으면 그 레벨은 저장하지 않고 실패로 센다. 나머지 레벨은 계속한다. 하나라도 실패하면 종료 코드가 1이다.
+- `--check`는 저장하지 않고 다시 지어야 할 레벨(판이 옛것, 설정 지문이 다름, 필요한 표면이 없음)을 적는다. 있으면 1이다.
+
+명령은 `World`의 `NavigationSystem`만 보고 부른다. 그래서 `NavigationSystem`에 모든 navmesh를 짓는 가상 함수를 더한다. UE는 `ResavePackages -BuildNavigationData`와 World Partition의 `WorldPartitionNavigationDataBuilder`로 같은 일을 한다.
+
+**먼저 있어야 할 것(NV15).** 이 명령을 설계하다가 Strata에서 navmesh를 지을 길이 없는 것을 알았다. `NavigationWorldSubsystem`은 `TickInEditor`가 거짓이라 편집 World에서 갱신되지 않고, 처음 짓기인 `Rebuild()`를 부르는 에디터 코드도 없다. 그래서 Strata로 저장한 레벨에는 navigation 데이터가 들어갈 수 없다. 2장이 "Strata 연결 때 확인"으로 남긴 자리다. NV15가 이것을 풀고, 이 명령은 그 첫 단계(NV15a)를 쓴다.
