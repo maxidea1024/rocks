@@ -378,7 +378,7 @@ TEST(LevelBody_SkipsUnknownTypes) {
         auto adopted = AdoptLevelBody(fixture.allocator, target, *stage.Value());
         REQUIRE(adopted);
         CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0 &&
-              adopted.Value().droppedEntries >= 3);
+              adopted.Value().droppedEntries >= 3 && adopted.Value().brokenLinks == 0);
         // 클러스터 가입(06-World 6.9절)은 건너뛴 노드(null) 자리를 빼고 한다: 남은 Actor가
         // 소속이다. persistent Level의 WorldSettings는 그 Level 클러스터 소속이라 빼고 센다.
         usize members = 0;
