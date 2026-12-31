@@ -41,9 +41,10 @@ float AxisValue(const Vec3& value, uint32 axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
 }
 
-// 정점마다 위치를 빌려 올 정점을 고른다. threshold가 0이면 위치가 같은 첫 정점, 아니면 축마다
-// threshold 안에 있는 정점 가운데 차례가 앞선 것이다(UE BuildWeldedVertexIDRemap — Rocks는 z 대신
-// 가장 긴 축으로 정렬해 바닥처럼 납작한 메시에서도 견줄 정점이 적다).
+} // namespace
+
+// UE BuildWeldedVertexIDRemap이다. Rocks는 z 대신 가장 긴 축으로 정렬해 바닥처럼 납작한 메시에서도
+// 견줄 정점이 적다.
 Result<void> FindPositionOwners(Span<const Vec3> positions, float threshold,
                                 Array<uint32>& owners) noexcept {
     if (auto filled = Fill(owners, positions.Size(), NoVertex); !filled) {
@@ -103,6 +104,8 @@ Result<void> FindPositionOwners(Span<const Vec3> positions, float threshold,
 
     return Result<void>::Success();
 }
+
+namespace {
 
 void PutVector(Span<float> values, uint32 at, const Vec3& value) noexcept {
     values[at] = value.x;

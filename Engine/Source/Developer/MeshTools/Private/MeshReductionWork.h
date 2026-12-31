@@ -114,6 +114,11 @@ Result<void> Fill(Array<T>& array, usize count, const T& value) noexcept {
     return Result<void>::Success();
 }
 
+// 정점마다 위치를 빌려 올 정점을 고른다. threshold가 0이면 위치가 같은 첫 정점이고, 아니면 축마다
+// threshold 안에 있는 정점 가운데 하나다. 빌려 주는 정점은 자기 번호를 갖는다. 오류: 할당 실패.
+Result<void> FindPositionOwners(Span<const Vec3> positions, float threshold,
+                                Array<uint32>& owners) noexcept;
+
 // base의 배열 크기·index·위치가 바른지다.
 bool ValidBase(const StaticMeshBuildResult& base) noexcept;
 

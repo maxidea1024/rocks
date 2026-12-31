@@ -26,7 +26,7 @@ namespace mesh_cook_polyte {
 
 constexpr LogCategory LogPolyteCook{"MeshCookPolyte"};
 // 너겟 머리의 형식 버전이다(배치가 바뀌면 올린다).
-constexpr uint32 PolyteHeaderVersion = 7;
+constexpr uint32 PolyteHeaderVersion = 8;
 // 이보다 오래 걸린 빌드를 로그에 남긴다.
 constexpr uint64 PolyteSlowBuildNs = 1'000'000'000;
 // 변위를 끝까지 나누지 못한 경고의 setting이다(앞 번호는 MeshDisplacementInput.cpp가 쓴다).
@@ -74,8 +74,8 @@ Result<void> CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     return to.uvDensities.TryAppend(from.uvDensities.View());
 }
 
-// 머리: 버전, 까닭, 루트 cluster 수, 민 메시인지와 그 bounds, 조립 메시의 경고, shape의 수들과 UV
-// 밀도, page마다 byte 수, 대체 메시가 있는지와 그 배치다.
+// 머리: 버전, 까닭, 루트 cluster 수, 민 메시인지와 그 bounds, 조립 메시와 대체 메시의 경고, shape의
+// 수들과 UV 밀도, page마다 byte 수, 대체 메시가 있는지와 그 배치다.
 Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) noexcept {
     out.Clear();
     ByteWriter writer(out);
@@ -88,6 +88,7 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     PutHeaderBounds(writer, cooked.displacedBox, cooked.displacedRadius);
     writer.WriteU8(cooked.keptSmallParts ? 1 : 0);
     writer.WriteU32LE(cooked.limitedFallbackTriangles);
+    writer.WriteU8(cooked.lostFallback ? 1 : 0);
     writer.WriteU32LE(static_cast<uint32>(cooked.unmergedParts.Size()));
     for (const MeshUnmergedPart& part : cooked.unmergedParts) {
         writer.WriteU32LE(part.part);
@@ -156,6 +157,7 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     ReadHeaderBounds(reader, out.displacedBox, out.displacedRadius);
     out.keptSmallParts = ReadFlag(reader, valid);
     out.limitedFallbackTriangles = reader.ReadU32LE();
+    out.lostFallback = ReadFlag(reader, valid);
     const uint32 unmerged = reader.ReadU32LE();
     if (!valid || reader.Failed() ||
         reader.Remaining() < uint64{unmerged} * sizeof(MeshUnmergedPart)) {
@@ -478,6 +480,23 @@ Result<void> WarnAssembly(const CookContext& context, const CookedPolyte& cooked
         }
     }
 
+    return Result<void>::Success();
+}
+
+// 대체 메시를 설정대로 만들지 못했다는 경고다(3.5절). 값은 남긴 비율(%)이고, 0이면 비어서 원본을
+// 쓴다.
+Result<void> WarnFallback(const CookContext& context, const CookedPolyte& cooked) noexcept {
+    if (cooked.lostFallback) {
+        Log::Warning(LogPolyteCook,
+                     "{Path}: no triangle of the fallback mesh is left after the reduction. LOD 0 "
+                     "keeps all {Triangles} triangles of the source. Raise the fallback target",
+                     context.entry->path.View(), cooked.shape.triangleCount);
+        if (auto warned = CookWarn(context, AssetDiagnosticCode::PolyteFallbackLimited, 0);
+            !warned) {
+            return warned;
+        }
+    }
+
     if (cooked.limitedFallbackTriangles == 0) {
         return Result<void>::Success();
     }
@@ -524,6 +543,10 @@ Result<void> Warn(const CookContext& context, const CookedPolyte& cooked) noexce
 
     if (warned) {
         warned = WarnAssembly(context, cooked);
+    }
+
+    if (warned) {
+        warned = WarnFallback(context, cooked);
     }
 
     return warned ? Result<void>::Success()
@@ -617,6 +640,7 @@ Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& buil
     out.displacementTruncated = built.displacementTruncated;
     out.keptSmallParts = built.keptSmallParts;
     out.limitedFallbackTriangles = built.limitedFallbackTriangles;
+    out.lostFallback = built.lostFallback;
     out.unmergedParts = Move(built.unmergedParts);
     out.displacedBox = Box<double>(built.displacedBounds.boxMin, built.displacedBounds.boxMax);
     out.displacedRadius = built.displacedBounds.sphereRadius;

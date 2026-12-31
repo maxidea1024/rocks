@@ -722,7 +722,7 @@ TEST(StaticMeshCookAssembly_CountsUnmergedPartsOfTheMesh) {
 
 namespace {
 
-// 조립 메시의 결과에 경고 셋을 적어 준다.
+// 조립 메시의 결과에 경고 넷을 적어 준다.
 class WarningSource final : public mesh_cook::PolyteCookSource {
 public:
     WarningSource(CookContext& context, mesh_cook::MeshPolyteBuild& built) noexcept
@@ -732,6 +732,7 @@ public:
     Result<void> Build(mesh_cook::CookedPolyte& out) noexcept override {
         built_.keptSmallParts = true;
         built_.limitedFallbackTriangles = static_cast<uint32>(built_.leafTriangles / 4);
+        built_.lostFallback = true;
         built_.hasFallback = false;
         for (const mesh_cook::MeshUnmergedPart part :
              {mesh_cook::MeshUnmergedPart{2, 30}, mesh_cook::MeshUnmergedPart{5, 7}}) {
@@ -783,9 +784,10 @@ TEST(StaticMeshCookAssembly_WarningsSurviveTheNugget) {
         mesh_cook::CookedPolyte cooked(scene.allocator);
         REQUIRE(mesh_cook::FindOrBuildPolyte(context, query, source, cooked, builds));
         CHECK(builds == 1);
-        REQUIRE(out.warnings.Size() == 4);
-        const uint32 settingsOf[] = {2, 5, 0xFFFFFFFFu, 25};
-        for (usize index = 0; index < 4; ++index) {
+        REQUIRE(out.warnings.Size() == 5);
+        // 대체 메시의 경고는 값이 남긴 비율이고, 0은 비어서 원본을 쓴다는 뜻이다.
+        const uint32 settingsOf[] = {2, 5, 0xFFFFFFFFu, 0, 25};
+        for (usize index = 0; index < 5; ++index) {
             CHECK(out.warnings[index].code == (index < 3
                                                    ? AssetDiagnosticCode::PolyteAssemblyPart
                                                    : AssetDiagnosticCode::PolyteFallbackLimited));

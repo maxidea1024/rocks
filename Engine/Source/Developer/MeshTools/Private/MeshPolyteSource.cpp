@@ -2,6 +2,8 @@
 
 #include <Core/Math/Color.h>
 
+#include "MeshReductionWork.h"
+
 namespace rocks::mesh_cook {
 
 namespace {
@@ -10,6 +12,26 @@ namespace mesh_polyte_source {
 
 constexpr float ColorByteMax = 255.0f;
 
+// 이음매나 극점의 위치는 계산 오차만큼 어긋날 수 있다. 그대로 두면 그 자리가 열린 경계가 되어
+// 줄일 때 틈이 벌어지고, 심하면 대체 메시가 비어 원본이 쓰인다.
+Result<void> WeldPositions(Span<const Vec3> positions, Array<Vec3>& out) noexcept {
+    Array<uint32> owners(out.GetAllocator());
+    if (auto found = mesh_reduction::FindPositionOwners(positions, MeshPointsSameThreshold, owners);
+        !found) {
+        return found;
+    }
+
+    if (auto reserved = out.TryReserve(positions.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const uint32 owner : owners) {
+        (void)out.TryPushBack(positions[owner]);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace mesh_polyte_source
 
 } // namespace
@@ -17,6 +39,11 @@ constexpr float ColorByteMax = 255.0f;
 Result<void> FillPolyteSource(const StaticMeshBuildResult& mesh, Span<const uint32> sectionNumbers,
                               PolyteSourceArrays& out) noexcept {
     using mesh_polyte_source::ColorByteMax;
+    if (auto welded = mesh_polyte_source::WeldPositions(mesh.positions.View(), out.positions);
+        !welded) {
+        return welded;
+    }
+
     if (!out.colors.TryReserve(mesh.colors.Size()) ||
         !out.sections.TryResize(mesh.indices.Size() / 3)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -45,7 +72,7 @@ Result<void> FillPolyteSource(const StaticMeshBuildResult& mesh, Span<const uint
 PolyteSourceVertices PolyteVerticesOf(const StaticMeshBuildResult& mesh,
                                       const PolyteSourceArrays& source) noexcept {
     PolyteSourceVertices vertices;
-    vertices.positions = mesh.positions.View();
+    vertices.positions = source.positions.View();
     vertices.normals = mesh.normals.View();
     vertices.tangents = mesh.tangents.View();
     vertices.binormalSigns = mesh.binormalSigns.View();
