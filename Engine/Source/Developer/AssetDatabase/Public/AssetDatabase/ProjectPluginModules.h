@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
@@ -11,6 +12,7 @@ namespace rocks {
 
 class ModuleLoader;
 class ProjectLayout;
+class ProjectPluginSet;
 
 // ProjectPluginModules가 모을 모듈의 범위다.
 enum class PluginModuleScope : uint8 {
@@ -39,6 +41,7 @@ enum class PluginModuleScope : uint8 {
 class ROCKS_ASSETDATABASE_API ProjectPluginModules {
 public:
     explicit ProjectPluginModules(Allocator& allocator) noexcept;
+    ~ProjectPluginModules() noexcept;
     ProjectPluginModules(const ProjectPluginModules&) = delete;
     ProjectPluginModules& operator=(const ProjectPluginModules&) = delete;
 
@@ -68,6 +71,12 @@ public:
         return notLinkedTools_.View();
     }
 
+    // 마지막 Collect가 해석한 플러그인이다(켜지지 않은 것도 카탈로그에 있다). Collect한 적이 없거나
+    // 실패했으면 null이다. 다음 Collect나 소멸까지 유효하다.
+    const ProjectPluginSet* Plugins() const noexcept {
+        return plugins_.Get();
+    }
+
     // 마지막 Collect 실패의 `<경로>: <이유>`다(성공이나 할당 실패면 빈 문자열).
     StringView ErrorText() const noexcept {
         return error_.View();
@@ -83,6 +92,7 @@ private:
     Result<void> CollectNames(const ProjectLayout& layout, PluginModuleScope scope) noexcept;
 
     Allocator* allocator_;
+    UniquePtr<ProjectPluginSet> plugins_;
     // 세 목록이 빌리는 이름이다.
     Array<Module> names_;
     Array<StringView> linked_;

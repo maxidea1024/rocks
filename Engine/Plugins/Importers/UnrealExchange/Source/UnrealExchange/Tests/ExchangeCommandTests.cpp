@@ -1,5 +1,6 @@
 #include "../../../../../../Source/Developer/AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../../../../../Source/Runtime/AssetRuntime/Tests/AssetTestSupport.h"
+#include "ExchangeTestProject.h"
 #include "ExchangeTestSupport.h"
 
 #include <AssetRuntime/PackageTags.h>
@@ -129,10 +130,9 @@ struct Run {
 struct CommandScene {
     explicit CommandScene(Allocator& allocator, const char* tag) noexcept
         : root(tag), bundle(allocator), project(allocator) {
-        ready =
-            root.made && exchange_test::FixtureSourcePath("Basic.rxbundle", bundle) &&
-            project.TryAppendFormat("--project={}", root.Root()) &&
-            WriteText("Scene.rocksproject", "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n");
+        ready = root.made && exchange_test::FixtureSourcePath("Basic.rxbundle", bundle) &&
+                project.TryAppendFormat("--project={}", root.Root()) &&
+                WriteText("Scene.rocksproject", exchange_test::ExchangeProjectDescriptor);
     }
 
     bool WriteText(StringView relative, StringView text) noexcept {
@@ -584,6 +584,43 @@ TEST(UnrealExchangeCommand_EachWriteFailure) {
     }
 
     CHECK(stageFailures >= 2);
+}
+
+// 플러그인을 끈 프로젝트에서는 묶음을 읽기 전에 멈춘다(Docs/Design/BuildTargets 3.15절 BD69): 새
+// 에셋, 이미 있는 에셋, --dry-run 모두 플러그인과 프로젝트 파일을 알리고 1이며 파일을 바꾸지
+// 않는다.
+TEST(UnrealExchangeCommand_PluginDisabled) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene(env.allocator, "exchange-plugin-off");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.WriteText("Scene.rocksproject", exchange_test::PlainProjectDescriptor));
+    const StringView create[] = {scene.bundle.View(), "--only=/Game/Textures/T_Rock.T_Rock",
+                                 scene.project.View()};
+    const StringView dryRun[] = {scene.bundle.View(), "--only=/Game/Textures/T_Rock.T_Rock",
+                                 scene.project.View(), "--dry-run"};
+    const auto refuses = [&env](Span<const StringView> args) noexcept {
+        KindState kinds;
+        Run run(env.allocator, &kinds);
+        return run.Call(args) == 1 && run.captured.out.IsEmpty() && kinds.texture.calls == 0 &&
+               run.Error("asset-import-unreal: PluginDisabled: the Unreal Exchange plugin is "
+                         "turned off in ") &&
+               run.Error("Scene.rocksproject\n");
+    };
+    CHECK(refuses(create));
+    CHECK(refuses(dryRun));
+    CHECK(!scene.Exists("Intermediate/AssetIndex.cache") &&
+          !scene.Exists("Content/Unreal/Game/Textures/T_Rock.rasset"));
+
+    // 이미 있는 에셋: 건너뛰고 성공으로 끝나지 않는다.
+    REQUIRE(WriteKeptTexture(env, scene.root));
+    CHECK(refuses(create));
+
+    // 켜면 같은 명령이 다시 가져온다.
+    REQUIRE(scene.WriteText("Scene.rocksproject", exchange_test::ExchangeProjectDescriptor));
+    KindState kinds;
+    Run run(env.allocator, &kinds);
+    CHECK(run.Call(create) == 0 && kinds.texture.calls == 1);
 }
 
 } // namespace exchange_command_tests_file

@@ -1,6 +1,8 @@
 #include <AssetCommandlets/AssetEditCommandlet.h>
 #include <AssetCommandlets/AssetCommandletSupport.h>
 
+#include "DisabledImporterNotes.h"
+
 #include <Core/Containers/Array.h>
 #include <ReflectionText/TextAssignments.h>
 #include <Core/FileError.h>
@@ -1010,8 +1012,18 @@ Result<int32> RunImportCommand(void* context, Span<const StringView> args, Comma
     }
 
     if (!imported) {
-        return WriteFailure(output, allocator, name, parsed.positional[0], session.diagnostics,
-                            diagnostic, imported.Error());
+        auto written = WriteFailure(output, allocator, name, parsed.positional[0],
+                                    session.diagnostics, diagnostic, imported.Error());
+        if (!written) {
+            return written;
+        }
+
+        // 임포터가 끈 플러그인의 것이면 그 이름을 더 알린다(Docs/Design/BuildTargets 3.15절 BD69).
+        const StringView source = parsed.sources.IsEmpty() ? StringView() : parsed.sources[0].path;
+        auto noted = reimport
+                         ? NoteReimportFailure(output, allocator, name, session, diagnostic.asset)
+                         : NoteImportFailure(output, allocator, name, session, source, importer);
+        return noted ? Move(written) : Result<int32>::Failure(noted.Error());
     }
 
     StringBuilder<LineBytes> line(allocator);
@@ -1353,6 +1365,15 @@ Result<int32> RunImportStatus(Allocator& allocator, const EditArgs& parsed, Edit
         parsed.json ? AppendImportJson(status, text) : AppendImportLines(status, text);
     if (!formatted) {
         return Result<int32>::Failure(formatted.Error());
+    }
+
+    // JSON 출력을 흐리지 않게 알림은 표준 오류에 쓴다.
+    if (status.Owned() && status.importer == AssetDiagnosticCode::UnsupportedSourceFormat) {
+        if (auto noted = NoteRecordedImporter(output, allocator, InfoName, session,
+                                              parsed.positional[0], status.importerId);
+            !noted) {
+            return Result<int32>::Failure(noted.Error());
+        }
     }
 
     return Write(output, CommandletStream::Output, text.View(), 0);
