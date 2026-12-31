@@ -853,11 +853,29 @@ internal static class GameProjectTests
         Require(message.Contains("SDK file Headers/M/0/M.h differs between the Debug and Release Server builds", StringComparison.Ordinal),
             "a Server variant header that differs from the Game variant fails the export: " + message);
 
-        var without = new SdkConfiguration([], [], null, null);
-        var with = without with { Server = new SdkServerVariant("EngineServer", []) };
+        var without = new SdkConfiguration([], [], null, null, []);
+        var with = without with { Server = new SdkServerVariant("EngineServer", [], []) };
         var target = new ServerProbe();
         Require(!GamePlanning.Builds(target, NativeConfiguration.Release, without) && GamePlanning.Builds(target, NativeConfiguration.Release, with),
             "a Server target is planned only for configurations with the Server variant");
+
+        // SDK가 싣지 않은 엔진 모듈(Docs/Design/BuildTargets 3.14절 BD54)을 쓰면 "모르는 모듈" 대신 까닭을 말한다. 공개, 비공개, 동적 의존과 타깃 목록을 본다.
+        SdkExcludedModule[] excluded = [new("Browser", "big files")];
+        NativeModuleInput user = new() { Name = "Sample", Sources = [] };
+        NativeModuleInput[] users =
+        [
+            user with { PublicDependencies = ["Browser"] }, user with { PrivateDependencies = ["Core", "browser"] }, user with { DynamicModules = ["Browser"] }
+        ];
+        foreach (NativeModuleInput module in users)
+        {
+            string shipped = Failure<ArgumentException>(() => GamePlanning.RequireShipped(target, [module], excluded));
+            Require(shipped.StartsWith("Module Sample uses the engine module", StringComparison.Ordinal) && shipped.EndsWith("leaves out: big files.", StringComparison.Ordinal),
+                "a dependency on an excluded engine module: " + shipped);
+        }
+
+        GamePlanning.RequireShipped(target, [user with { PublicDependencies = ["Core"] }], excluded);
+        string selected = Failure<ArgumentException>(() => GamePlanning.RequireShipped(target, [], [new("Probe", "not here")]));
+        Require(selected.StartsWith("Target ProbeServer uses the engine module Probe", StringComparison.Ordinal), "a target that selects an excluded module: " + selected);
     }
 
     private sealed class ServerProbe : TargetRules
@@ -1092,18 +1110,21 @@ internal static class GameProjectTests
     }
 
     // action이 InvalidOperationException으로 끝나야 하고 그 문장을 돌려준다.
-    private static string Failure(Action action)
+    private static string Failure(Action action) => Failure<InvalidOperationException>(action);
+
+    // action이 TException으로 끝나야 하고 그 문장을 돌려준다.
+    private static string Failure<TException>(Action action) where TException : Exception
     {
         try
         {
             action();
         }
-        catch (InvalidOperationException error)
+        catch (TException error)
         {
             return error.Message;
         }
 
-        throw new InvalidOperationException("Expected an InvalidOperationException from the operation");
+        throw new InvalidOperationException($"Expected {typeof(TException).Name} from the operation");
     }
 
     private static async Task Expect(Func<Task> action, string fragment)

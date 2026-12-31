@@ -18,6 +18,9 @@ public sealed class WebBrowserChromium : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
+    // CEF puts about 400 MB of files next to the executable, and the SDK export has no rule for them yet (Docs/Design/BuildTargets section 3.14 BD55).
+    protected override string? SdkExclusionReason(BuildContext context) => "the CEF files it needs next to the executable (about 400 MB) are not packaged yet";
+
     protected override string[] PublicDependencies => ["Core", "WebBrowser"];
 
     protected override string[] PrivateDependencies => ["Input", "ModuleLoader", "PlatformBase"];

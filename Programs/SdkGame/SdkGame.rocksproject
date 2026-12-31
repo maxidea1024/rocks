@@ -1,0 +1,11 @@
+{
+  "fileVersion": 1,
+  "engineVersion": "0.1",
+  "description": "Test game of the installed SDK that carries the engine runtime",
+  "modules": [
+    { "name": "SdkGame", "type": "Runtime", "loadingPhase": "Default" },
+    { "name": "SdkGameLaunch", "type": "Runtime", "loadingPhase": "Default" },
+    { "name": "SdkGameServerLaunch", "type": "ServerOnly", "loadingPhase": "Default" }
+  ],
+  "targetPlatforms": ["Windows", "MacOS"]
+}

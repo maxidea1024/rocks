@@ -56,13 +56,23 @@ public abstract class ModuleRules
     /// </summary>
     protected virtual bool TestOnly => false;
 
+    /// <summary>
+    /// 이 모듈을 설치 SDK에 싣지 않는 까닭이다(영어 문장, Docs/Design/BuildTargets 3.14절 BD54, UE <c>PrecompileForTargets = None</c> 대응). null(기본)이면
+    /// 싣는다. SDK는 엔진 런타임 모듈을 모두 싣는 것이 기본이므로, 컴파일 오류를 피하려고 빼지 않고 실을 수 없는 까닭이 있을 때만 적는다. 이 모듈에
+    /// 의존한 게임은 이 문장을 본다. 플랫폼마다 다르게 정할 수 있다. 사용 예:
+    /// <code>
+    /// protected override string? SdkExclusionReason(BuildContext context) =&gt; "its redistributable files are not packaged yet";
+    /// </code>
+    /// </summary>
+    protected virtual string? SdkExclusionReason(BuildContext context) => null;
+
     public abstract NativeModuleInput Configure(BuildContext context);
 
     /// <summary>
-    /// <see cref="Configure"/>의 결과에 규칙의 선언(<see cref="TestOnly"/>)을 더한 모듈 입력이다. <see cref="RuleLoader"/>가 부른다. Configure를
+    /// <see cref="Configure"/>의 결과에 규칙의 선언(<see cref="TestOnly"/>, <see cref="SdkExclusionReason"/>)을 더한 모듈 입력이다. <see cref="RuleLoader"/>가 부른다. Configure를
     /// 새로 쓴 규칙도 선언을 잃지 않는다.
     /// </summary>
-    /// <exception cref="ArgumentException">Configure가 선언 대신 입력의 TestOnly를 직접 채웠다.</exception>
+    /// <exception cref="ArgumentException">Configure가 선언 대신 입력의 칸을 직접 채웠거나, 까닭이 빈 문장이다.</exception>
     public NativeModuleInput Evaluate(BuildContext context)
     {
         NativeModuleInput module = Configure(context);
@@ -71,7 +81,18 @@ public abstract class ModuleRules
             throw new ArgumentException($"Module rule '{module.Name}' sets NativeModuleInput.TestOnly; declare 'protected override bool TestOnly => true;' instead.");
         }
 
-        return module with { TestOnly = TestOnly };
+        string? exclusion = SdkExclusionReason(context);
+        if (module.SdkExclusionReason is not null && module.SdkExclusionReason != exclusion)
+        {
+            throw new ArgumentException($"Module rule '{module.Name}' sets NativeModuleInput.SdkExclusionReason; override 'SdkExclusionReason(BuildContext)' instead.");
+        }
+
+        if (exclusion is not null && string.IsNullOrWhiteSpace(exclusion))
+        {
+            throw new ArgumentException($"Module rule '{module.Name}' declares an empty SdkExclusionReason; say why the installed SDK leaves the module out.");
+        }
+
+        return module with { TestOnly = TestOnly, SdkExclusionReason = exclusion };
     }
 }
 
@@ -168,7 +189,18 @@ public abstract class TargetRules
     public virtual ExternalModulesPolicy ExternalModules => ExternalModulesPolicy.DevOnly;
 
     /// <summary>두 Sparks 정책을 묶은 값이다(<see cref="Rocks.Build.ScriptPolicies"/>).</summary>
-    public ScriptPolicies ScriptPolicies => new(ScriptEval, ExternalModules);
+    public ScriptPolicies ScriptPolicies => new(ScriptEval, ExternalModules) { LibrariesOnly = BuildAllRuntimeModules };
+
+    /// <summary>
+    /// 게임이 쓸 수 있는 엔진 모듈(<c>Core/Source/Runtime</c>, <c>Engine/Source/Runtime</c>)을 종류가 맞는 것 모두 짓는 타깃인가다(Docs/Design/BuildTargets
+    /// 3.14절 BD54). 설치 SDK로 내보내는 타깃이 켠다. 규칙 로더가 <see cref="Modules"/>를 펼친 타깃으로 바꾸므로 읽는 쪽은 펼친 목록만 본다. 실행 파일이 없는
+    /// 타깃이라서, 출시 실행 파일에 무엇이 들어가는지를 보는 검사는 이 타깃 대신 SDK로 짓는 게임이 받는다. Game과 Server의 Monolithic 타깃만 켤 수 있고,
+    /// 실행 파일, 동반 타깃, 플러그인을 가질 수 없다. 사용 예:
+    /// <code>
+    /// public override bool BuildAllRuntimeModules =&gt; true;
+    /// </code>
+    /// </summary>
+    public virtual bool BuildAllRuntimeModules => false;
 
     public virtual bool CheckPublicHeaders => false;
 

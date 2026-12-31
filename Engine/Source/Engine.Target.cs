@@ -1,15 +1,16 @@
 using Rocks.Build.Rules;
 
 // Target that builds all engine runtime modules (counterpart of UE's Engine/Source/*.Target.cs). It is the default target of the Installed SDK export,
-// and game projects depend on the modules this target builds.
+// and game projects depend on the modules this target builds. It has no executable: a game links only the modules it depends on.
 public sealed class EngineTarget : TargetRules
 {
     public override string Name => "Engine";
 
-    // CoreTypeBindings: Core value type reflection bindings (Docs/Design/ReflectionFoundations.ko.md section 4.5). It must be in the SDK for game modules
-    // to reflect Core value type fields.
-    // Launch: the common entry layer every game executable uses (ROCKS_IMPLEMENT_APPLICATION, crash reporting).
-    public override IReadOnlyList<string> Modules => ["ObjectSerialization", "Localization", "CoreTypeBindings", "Launch"];
+    // The rule loader fills the list from Core/Source/Runtime and Engine/Source/Runtime (Docs/Design/BuildTargets section 3.14). A module that the SDK
+    // cannot carry declares SdkExclusionReason in its own rule.
+    public override IReadOnlyList<string> Modules => [];
+
+    public override bool BuildAllRuntimeModules => true;
 
     public override bool CheckPublicHeaders => true;
 

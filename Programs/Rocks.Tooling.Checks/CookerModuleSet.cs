@@ -55,7 +55,9 @@ public static class CookerModuleSet
             IReadOnlyList<string>? cookerModules = null;
             foreach (TargetRules target in rules.Targets)
             {
-                bool shipped = target.Type is TargetType.Game or TargetType.Client && RuleLoader.SupportsPlatform(target.Type, platform);
+                // 설치 SDK로 내보내는 타깃은 실행 파일이 없어 셰이더 라이브러리를 여는 쪽이 아니고, 어느 게임도 쓰지 않는 모듈까지 짓는다(3.14절 BD54).
+                bool shipped = target.Type is TargetType.Game or TargetType.Client && !target.BuildAllRuntimeModules &&
+                    RuleLoader.SupportsPlatform(target.Type, platform);
                 if (!shipped && target != cooker)
                 {
                     continue;

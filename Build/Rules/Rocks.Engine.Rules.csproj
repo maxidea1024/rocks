@@ -5,6 +5,7 @@
     - Core/Source/**/<Module>.Build.cs, *.Target.cs: foundation library (Core layer) modules.
     - Engine/Source/**, Engine/Plugins/**: game engine layer modules and engine plugins.
     - Programs/**: modules and targets of executable programs (C++). C# tool projects (Programs/Rocks.*) are not rules and are excluded.
+      Programs/SdkGame is a game project of the installed SDK test; the game build compiles its rules.
   -->
   <ItemGroup>
     <ProjectReference Include="../../Programs/Rocks.Build.Abstractions/Rocks.Build.Abstractions.csproj" />
@@ -13,6 +14,6 @@
     <Compile Include="../../Core/Source/**/*.Build.cs;../../Core/Source/**/*.Target.cs" />
     <Compile Include="../../Engine/Source/**/*.Build.cs;../../Engine/Source/**/*.Target.cs" />
     <Compile Include="../../Engine/Plugins/**/*.Build.cs;../../Engine/Plugins/**/*.Target.cs" />
-    <Compile Include="../../Programs/**/*.Build.cs;../../Programs/**/*.Target.cs" Exclude="../../Programs/Rocks.*/**" />
+    <Compile Include="../../Programs/**/*.Build.cs;../../Programs/**/*.Target.cs" Exclude="../../Programs/Rocks.*/**;../../Programs/SdkGame/**" />
   </ItemGroup>
 </Project>

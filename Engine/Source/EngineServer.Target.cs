@@ -9,8 +9,10 @@ public sealed class EngineServerTarget : TargetRules
 
     public override TargetType Type => TargetType.Server;
 
-    // Same modules as the Engine target: a game module builds against both variants.
-    public override IReadOnlyList<string> Modules => ["ObjectSerialization", "Localization", "CoreTypeBindings", "Launch"];
+    // Filled by the rule loader like the Engine target, without ClientOnly modules (Docs/Design/BuildTargets section 3.14).
+    public override IReadOnlyList<string> Modules => [];
+
+    public override bool BuildAllRuntimeModules => true;
 
     // Public headers must also compile without client code; only this target checks that combination.
     public override bool CheckPublicHeaders => true;

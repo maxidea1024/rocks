@@ -45,12 +45,16 @@ public sealed record SdkEditorPlugin(string Name, string Manifest);
 
 // 설치 SDK 구성 하나의 Server 변형이다(Docs/Design/BuildTargets 3.7절 BS7b). Target은 만든 엔진 타깃 이름, Modules는 클라이언트 코드를 뺀 정적
 // 라이브러리의 모듈 선언이다(라이브러리·descriptor는 <c>Configurations/&lt;구성&gt;/Server/</c> 아래, include는 Game 변형과 같은 한 벌 Headers/).
-public sealed record SdkServerVariant(string Target, SdkModule[] Modules);
+// Excluded는 이 변형에 들어갈 종류지만 싣지 않은 엔진 런타임 모듈이다.
+public sealed record SdkServerVariant(string Target, SdkModule[] Modules, SdkExcludedModule[] Excluded);
+
+// SDK가 싣지 않은 엔진 런타임 모듈 하나다(Docs/Design/BuildTargets 3.14절 BD54). Reason은 모듈 규칙의 SdkExclusionReason이고, 이 모듈에 의존한 게임이 본다.
+public sealed record SdkExcludedModule(string Name, string Reason);
 
 // 설치 SDK의 구성 하나다(Docs/Design/ProjectFiles.ko.md 10.3절). Modules는 그 구성의 모듈 선언(라이브러리·descriptor는 그 구성 디렉터리 아래,
 // include는 한 벌 Headers/), Files는 그 구성에만 있는 파일(Configurations/<구성>/ 아래 — 변형 파일 포함)의 SDK 상대 경로다. Editor·Server는 그
-// 구성의 변형이다(없으면 null — sdk --variants에 그 이름이 없었다).
-public sealed record SdkConfiguration(SdkModule[] Modules, string[] Files, SdkEditorVariant? Editor, SdkServerVariant? Server);
+// 구성의 변형이다(없으면 null — sdk --variants에 그 이름이 없었다). Excluded는 Game 변형에 들어갈 종류지만 싣지 않은 엔진 런타임 모듈이다.
+public sealed record SdkConfiguration(SdkModule[] Modules, string[] Files, SdkEditorVariant? Editor, SdkServerVariant? Server, SdkExcludedModule[] Excluded);
 
 // Configurations는 구성 이름 → 구성이다. Files는 manifest를 뺀 SDK 전체 파일의 내용 해시다.
 public sealed record SdkManifest(int Version, SdkEngineVersion? EngineVersion, Dictionary<string, SdkConfiguration> Configurations, string Platform,
@@ -94,7 +98,9 @@ public static class InstalledSdk
     // 불일치로 알린다).
     // 19: Licenses/<Lib>/에 그 라이브러리의 manifest(ThirdParty.json)를 더한다(Docs/Design/Font/15-Ft7Design.ko.md 15.8절 — 게임 빌드가 고지 파일을
     // 만든다. 이전 SDK에는 없으므로 버전 불일치로 알린다).
-    internal const int ManifestVersion = 19;
+    // 20: Game과 Server 변형이 엔진 런타임 모듈을 모두 싣고, SdkConfiguration과 SdkServerVariant에 Excluded(싣지 않은 모듈과 까닭)를 더했다(Docs/Design/
+    // BuildTargets 3.14절 BD54 — 이전 SDK에는 월드와 렌더러가 없어 "모르는 모듈" 대신 버전 불일치로 알린다).
+    internal const int ManifestVersion = 20;
 
     /// <summary>
     /// SDK 타깃에서 도달하는 모듈만 고른다. 규칙 로더는 모든 모듈 규칙을 읽으므로 타깃이 쓰지 않는(빌드되지 않은)
@@ -137,6 +143,26 @@ public static class InstalledSdk
                 "packaging/ABI rule before exporting this module.");
         }
     }
+
+    // 실행 파일 옆에 둘 파일이 있는 모듈은 정적 라이브러리 변형이 싣지 않는다(Docs/Design/BuildTargets 3.14절 BD55). 게임 빌드가 그 파일을 받을 길이 없어서,
+    // 조용히 빠뜨리는 대신 멈춘다. Editor 변형은 빌드 출력의 bin을 그대로 실으므로 이 검사를 받지 않는다.
+    private static void RequireNoRedistributables(NativeModuleInput module)
+    {
+        if (module.RedistributableFiles.Count != 0)
+        {
+            throw new NotSupportedException($"SDK module '{module.Name}' puts {module.RedistributableFiles.Count} files next to the executable " +
+                "(RedistributableFiles), which the installed SDK does not carry. Declare SdkExclusionReason in the engine module that uses it, or add an SDK packaging " +
+                "rule for the files (Docs/Design/BuildTargets section 3.14).");
+        }
+    }
+
+    /// <summary>
+    /// 이 타깃이 짓지 않은 엔진 런타임 모듈과 그 까닭이다(manifest의 Excluded). 엔진 런타임을 모두 짓는 타깃만 목록이 있다. 다른 타깃(시험용 작은 SDK)은 고른
+    /// 모듈만 싣는 것이 일이라 비어 있다.
+    /// </summary>
+    internal static SdkExcludedModule[] Excluded(TargetRules target, IReadOnlyList<NativeModuleInput> modules) => target.BuildAllRuntimeModules
+        ? [.. EngineRuntimeModules.ExcludedFrom(target.Kind, modules).Select(module => new SdkExcludedModule(module.Name, module.SdkExclusionReason!))]
+        : [];
 
     /// <summary>
     /// 빌드한 구성 하나의 SDK 배치를 stage 디렉터리에 만든다(헤더·라이브러리·메타데이터·라이선스·도구·스크립트). 구성 사이 합치기와 manifest는
@@ -182,11 +208,11 @@ public static class InstalledSdk
     /// 내용이 같은지 본다). 도구·템플릿·스크립트는 Game 변형이 싣는다. 돌려주는 변형의 경로는 stage 기준이다.
     /// </summary>
     internal static SdkServerVariant StageServerVariant(string root, string stage, string target, IReadOnlyList<NativeModuleInput> modules,
-        IReadOnlyList<MetadataModule> metadata, NativeBuildResult build)
+        IReadOnlyList<MetadataModule> metadata, NativeBuildResult build, SdkExcludedModule[] excluded)
     {
         SdkModule[] packaged = StageStaticModules(root, stage, ServerDirectory + "/", modules, metadata, build);
         ThirdPartyManifest.CopySdkLicenses(root, stage, packaged.Select(module => module.Name).ToArray());
-        return new SdkServerVariant(target, packaged);
+        return new SdkServerVariant(target, packaged, excluded);
     }
 
     // Monolithic 빌드의 정적 라이브러리 모듈을 stage에 싣고 모듈 선언을 돌려준다. 공개 헤더는 Headers/<M>/<n>/, 라이브러리·메타데이터·Sparks
@@ -198,6 +224,7 @@ public static class InstalledSdk
         foreach (var module in modules.Where(module => module.Kind == NativeModuleKind.StaticLibrary))
         {
             RequirePackageable(module);
+            RequireNoRedistributables(module);
             var includes = new List<string>();
             foreach (var directory in module.PublicIncludeDirectories)
             {
@@ -1013,6 +1040,7 @@ public static class InstalledSdk
         }
 
         VerifyModules(sdk, modules, configurationFiles);
+        VerifyExcluded(selected.Excluded, modules, $"SDK configuration '{configuration}'");
         // Editor 변형(Docs/Design/RocksStrata 30.4절 1): 실행 파일·실행 파일 manifest·모듈 선언이 그 구성의 검증된 파일이어야 한다.
         if (selected.Editor is SdkEditorVariant editor)
         {
@@ -1045,11 +1073,24 @@ public static class InstalledSdk
                 throw new InvalidDataException($"SDK {configuration} Server variant has incomplete declarations.");
             }
 
+            VerifyExcluded(server.Excluded, server.Modules, $"SDK {configuration} Server variant");
+
             RequireDistinctModules(server.Modules, $"SDK {configuration} Server variant contains duplicate module names.");
             VerifyModules(sdk, server.Modules, configurationFiles);
         }
 
         return new VerifiedSdk(manifest, stamp);
+    }
+
+    // 싣지 않은 모듈 목록(Docs/Design/BuildTargets 3.14절 BD54)은 이름과 까닭이 있고, 이름은 겹치지 않으며 실은 모듈과도 다르다.
+    private static void VerifyExcluded(SdkExcludedModule[]? excluded, SdkModule[] modules, string owner)
+    {
+        if (excluded is null || excluded.Any(module => string.IsNullOrEmpty(module?.Name) || string.IsNullOrEmpty(module.Reason)) ||
+            excluded.Select(module => module.Name).Concat(modules.Select(module => module.Name)).Distinct(StringComparer.OrdinalIgnoreCase).Count() !=
+            excluded.Length + modules.Length)
+        {
+            throw new InvalidDataException($"{owner} has an incomplete or duplicate list of excluded modules.");
+        }
     }
 
     private static void RequireDistinctModules(SdkModule[] modules, string message)

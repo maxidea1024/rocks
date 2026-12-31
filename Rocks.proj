@@ -4,6 +4,8 @@
     <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
     <RocksTarget Condition="'$(RocksTarget)' == ''">Foundation</RocksTarget>
     <SdkTarget Condition="'$(SdkTarget)' == ''">Engine</SdkTarget>
+    <!-- Target of the Server variant (empty: EngineServer). The integration tests export small targets (Docs/Design/BuildTargets section 3.14). -->
+    <SdkServerTargetArgument Condition="'$(SdkServerTarget)' != ''">--server-target $(SdkServerTarget)</SdkServerTargetArgument>
     <!-- Without GameTarget the game build uses the target named like the .rocksproject (Docs/Design/ProjectFiles.ko.md 11.1). -->
     <GameTargetArgument Condition="'$(GameTarget)' != ''">--target $(GameTarget)</GameTargetArgument>
     <!-- Configurations of the installed SDK (Docs/Design/ProjectFiles.ko.md 10.3), joined with '+': -p:SdkConfigurations=Debug+Release.
@@ -81,7 +83,7 @@
   <Target Name="InstalledSdk" DependsOnTargets="BootstrapTools">
     <Warning Condition="'$(Configuration)' != 'Debug'" Text="InstalledSdk ignores Configuration=$(Configuration); the SDK configurations come from SdkConfigurations ($(SdkConfigurations))." />
     <Error Condition="'$(SdkDestination)' == ''" Text="SdkDestination is required; use a new versioned directory." />
-    <Exec Command="$(Tool) sdk --root &quot;$(RocksRoot).&quot; --configurations $(SdkConfigurations) --variants $(SdkVariants) --jobs $(Jobs) $(CompilerArgument) $(OutputArgument) $(PlatformArgument) $(BuildModeArguments) --target $(SdkTarget) --destination &quot;$(SdkDestinationText)&quot;" />
+    <Exec Command="$(Tool) sdk --root &quot;$(RocksRoot).&quot; --configurations $(SdkConfigurations) --variants $(SdkVariants) --jobs $(Jobs) $(CompilerArgument) $(OutputArgument) $(PlatformArgument) $(BuildModeArguments) --target $(SdkTarget) $(SdkServerTargetArgument) --destination &quot;$(SdkDestinationText)&quot;" />
   </Target>
   <Target Name="Game" DependsOnTargets="BootstrapTools">
     <Error Condition="'$(GameDirectory)' == ''" Text="GameDirectory is required." />

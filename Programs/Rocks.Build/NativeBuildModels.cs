@@ -469,6 +469,10 @@ public sealed record NativeModuleInput
     // 직접 채우지 않는다.
     public bool TestOnly { get; init; }
 
+    // 설치 SDK에 싣지 않는 까닭이다(영어 문장, Docs/Design/BuildTargets 3.14절 BD54). null이면 싣는다. 규칙의 선언(ModuleRules.SdkExclusionReason)을 규칙
+    // 로더가 옮긴다. Configure가 직접 채우지 않는다.
+    public string? SdkExclusionReason { get; init; }
+
     // 이 실행 파일에 링크할 켠 플러그인 모듈이다(Docs/Design/BuildTargets 3.9절 BD36, UE AddModuleToBinary). 빌드가 타깃의 주 실행
     // 파일(TargetRules.Modules[0])에 채우고 규칙은 채우지 않는다(RuleLoader가 거부). 의존이 아니므로 include·정의를 받지 않고, 링크 폐포 뒤에
     // 그 모듈과 링크 폐포를 링크하며 모듈 표에 보통 행(기술자 단계로 시작)으로 싣는다. 실행 파일만 가질 수 있다. Sparks 정책이 넣은 엔진

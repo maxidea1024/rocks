@@ -57,7 +57,7 @@ public static class RuleLoader
 
     /// <summary>
     /// 타깃 종류와 Program 속성, 플랫폼 표를 검사한다(Docs/Design/BuildTargets 3.1절, BS2a). <c>CompileWithEditor</c>·<c>WithEditorData</c>는
-    /// Program만 켤 수 있다. 플랫폼은 Game·Client가 Windows·macOS·Android, Editor가 Windows·macOS, Server가 Windows(Linux는 BS6),
+    /// Program만 켤 수 있다(그 밖은 <see cref="ValidateTargetProperties"/>). 플랫폼은 Game·Client가 Windows·macOS·Android, Editor가 Windows·macOS, Server가 Windows(Linux는 BS6),
     /// Program은 모두다. 어기면 <see cref="ArgumentException"/>이다.
     /// </summary>
     public static void ValidateTargetKind(TargetRules target, NativePlatform platform)
@@ -85,6 +85,13 @@ public static class RuleLoader
         {
             throw new ArgumentException($"Target '{target.Name}' is a {target.Type} target; CompileWithEditor and WithEditorData are Program target " +
                 "properties.");
+        }
+
+        if (target.BuildAllRuntimeModules && (target.Type is not (TargetType.Game or TargetType.Server) || target.LinkType != NativeLinkType.Monolithic ||
+            target.CompanionTargets.Count != 0 || target.Plugins.Count != 0))
+        {
+            throw new ArgumentException($"Target '{target.Name}': BuildAllRuntimeModules is for Monolithic Game and Server targets without companion targets or " +
+                "plugins (Docs/Design/BuildTargets section 3.14).");
         }
 
         if (!Enum.IsDefined(target.ScriptEval) || !Enum.IsDefined(target.ExternalModules))
@@ -166,11 +173,12 @@ public static class RuleLoader
             modules.AddRange(companion.Modules.Where(module => !modules.Contains(module, StringComparer.OrdinalIgnoreCase)));
         }
 
-        return new CompanionTarget(target, modules);
+        return new TargetWithModules(target, modules);
     }
 
-    // 동반 타깃의 모듈을 더한 타깃이다. 모듈 목록 밖은 원래 타깃 그대로다.
-    private sealed class CompanionTarget(TargetRules inner, IReadOnlyList<string> modules) : TargetRules
+    // 모듈 목록을 바꾼 타깃이다(동반 타깃의 모듈 더하기, 엔진 런타임 모듈 펼치기). 목록 밖은 원래 타깃 그대로다. TargetRules에 재정의할 수 있는 속성을
+    // 더하면 여기에도 넘긴다(EngineRuntimeModuleTests가 빠진 것을 잡는다).
+    private sealed class TargetWithModules(TargetRules inner, IReadOnlyList<string> modules) : TargetRules
     {
         public override string Name => inner.Name;
 
@@ -203,6 +211,37 @@ public static class RuleLoader
         public override IReadOnlyList<string> CompanionTargets => inner.CompanionTargets;
 
         public override IReadOnlyList<PrerequisiteTarget> PrerequisiteTargets => inner.PrerequisiteTargets;
+
+        public override bool BuildAllRuntimeModules => inner.BuildAllRuntimeModules;
+    }
+
+    /// <summary>
+    /// <see cref="TargetRules.BuildAllRuntimeModules"/>를 켠 타깃이면 종류가 맞는 엔진 런타임 모듈(<see cref="EngineRuntimeModules.For"/>)을 모듈 목록에 더한
+    /// 타깃이다. 아니면 target 그대로다. <see cref="LoadAll"/>이 모든 타깃에 부르므로 <see cref="TargetRules.Modules"/>를 읽는 쪽은 펼친 목록만 본다.
+    /// </summary>
+    /// <exception cref="ArgumentException">타깃이 실행 파일을 고르거나, modules에 엔진 런타임 모듈이 없다(게임 프로젝트의 규칙).</exception>
+    public static TargetRules WithRuntimeModules(TargetRules target, IReadOnlyList<NativeModuleInput> modules)
+    {
+        if (!target.BuildAllRuntimeModules)
+        {
+            return target;
+        }
+
+        if (modules.FirstOrDefault(module => module.Kind == NativeModuleKind.Executable && target.Modules.Contains(module.Name, StringComparer.OrdinalIgnoreCase)) is
+            { } executable)
+        {
+            throw new ArgumentException($"Target '{target.Name}' sets BuildAllRuntimeModules but selects the executable module '{executable.Name}'. Such a target " +
+                "builds engine libraries only, so it skips the checks for shipping executables (Docs/Design/BuildTargets section 3.14).");
+        }
+
+        IReadOnlyList<string> runtime = EngineRuntimeModules.For(target.Kind, modules);
+        if (runtime.Count == 0)
+        {
+            throw new ArgumentException($"Target '{target.Name}' sets BuildAllRuntimeModules, but these rules have no engine runtime modules; only targets of the " +
+                "engine repository use it (Docs/Design/BuildTargets section 3.14).");
+        }
+
+        return new TargetWithModules(target, [.. target.Modules, .. runtime.Where(module => !target.Modules.Contains(module, StringComparer.OrdinalIgnoreCase))]);
     }
 
     /// <summary>
@@ -389,6 +428,7 @@ public static class RuleLoader
             ValidateTargetProperties(target);
         }
 
+        targets = [.. targets.Select(target => WithRuntimeModules(target, modules))];
         ValidatePrerequisites(targets);
 
         // type 사이 의존 규칙(Docs/Design/BuildTargets 3.3절 BD25)은 타깃과 무관하게 규칙 로드 때 본다.

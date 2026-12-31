@@ -106,7 +106,7 @@ internal sealed class SdkAssembly : IDisposable
     /// </summary>
     public async Task AddConfigurationAsync(string root, NativeConfiguration configuration, NativeToolchain configurationToolchain,
         EngineVersion configurationEngine, SourceSnapshot configurationSource, IReadOnlyList<NativeModuleInput> modules,
-        IReadOnlyList<MetadataModule> metadata, NativeBuildResult build, CancellationToken cancellationToken)
+        IReadOnlyList<MetadataModule> metadata, NativeBuildResult build, SdkExcludedModule[] excluded, CancellationToken cancellationToken)
     {
         if (source is not null && source != configurationSource)
         {
@@ -140,7 +140,7 @@ internal sealed class SdkAssembly : IDisposable
         {
             SdkModule[] staged = InstalledSdk.StageConfiguration(root, configurationStage, modules, metadata, build);
             string[] files = Merge(configuration, configurationStage);
-            configurations[configuration] = new SdkConfiguration([.. staged.Select(module => InConfiguration(configuration, module))], files, null, null);
+            configurations[configuration] = new SdkConfiguration([.. staged.Select(module => InConfiguration(configuration, module))], files, null, null, excluded);
         }
         finally
         {
@@ -213,7 +213,7 @@ internal sealed class SdkAssembly : IDisposable
     /// </summary>
     public void AddServerVariant(string root, NativeConfiguration configuration, NativeToolchain configurationToolchain, EngineVersion configurationEngine,
         SourceSnapshot configurationSource, string target, IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<MetadataModule> metadata,
-        NativeBuildResult build)
+        NativeBuildResult build, SdkExcludedModule[] excluded)
     {
         SdkConfiguration game = RequireGameVariant(SdkVariant.Server, configuration, configurationToolchain, configurationEngine, configurationSource);
         if (game.Server is not null)
@@ -225,7 +225,7 @@ internal sealed class SdkAssembly : IDisposable
         Directory.CreateDirectory(configurationStage);
         try
         {
-            SdkServerVariant staged = InstalledSdk.StageServerVariant(root, configurationStage, target, modules, metadata, build);
+            SdkServerVariant staged = InstalledSdk.StageServerVariant(root, configurationStage, target, modules, metadata, build, excluded);
             string[] files = Merge(configuration, configurationStage, SdkVariant.Server);
             configurations[configuration] = game with
             {

@@ -108,6 +108,7 @@ internal static class GamePlanning
     {
         bool editor = rules.Target.Type == TargetType.Editor;
         IReadOnlyList<SdkModule> sdkModules = sdkConfiguration.Modules;
+        SdkExcludedModule[] excluded = editor ? [] : sdkConfiguration.Excluded;
         GameEditorLink? editorLink = null;
         SdkVariant variant = SdkVariant.Game;
         if (editor)
@@ -119,6 +120,7 @@ internal static class GamePlanning
         else if (rules.Target.Type == TargetType.Server)
         {
             sdkModules = ServerModules(rules.Target, configuration, sdkConfiguration);
+            excluded = sdkConfiguration.Server!.Excluded;
             variant = SdkVariant.Server;
         }
         else if (!rules.Target.Kind.Defines.SequenceEqual(new TargetKind(TargetType.Game).Defines))
@@ -158,6 +160,7 @@ internal static class GamePlanning
         }
 
         var projectModules = moduleSet.Apply(rules.Modules, rules.Target.Modules);
+        RequireShipped(rules.Target, projectModules, excluded);
         // SDK 모듈은 다시 생성하지 않는다. 리플렉션 모듈이면 descriptor·명세를 ImportedMetadata로 넘긴다. 타입별 본문·등록 함수 등 생성
         // 소스의 object는 SDK 라이브러리(PrebuiltLibraries)에 들어 있으므로 ReflectionSources는 비어 있다 — 게임 소유 모듈만 자기 생성
         // 소스를 낸다.
@@ -201,7 +204,27 @@ internal static class GamePlanning
         ModuleTypeRules.ValidateDependencies([.. modules.Where(module => !projectNames.Contains(module.Name)), .. moduleSet.WithDescriptorTypes(rules.Modules)]);
         ModuleTypeRules.ValidateReach(rules.Target.Kind, configuration, modules, targets);
         rules.Target.ScriptPolicies.ValidateReach(rules.Target.Kind, configuration, modules, targets);
+        ReleaseModuleRules.ValidateReach(rules.Target.Kind, configuration, toolchain.Platform, modules, targets);
         return new(moduleSet, MetadataLayout.Apply(context, modules, targets, createDirectories), targets, editorLink, variant);
+    }
+
+    /// <summary>
+    /// 타깃과 프로젝트 모듈이 SDK가 싣지 않은 엔진 모듈(<see cref="SdkConfiguration.Excluded"/>)을 쓰는지 본다. 그대로 두면 "모르는 모듈"이라는 오류만 나므로 까닭을
+    /// 말한다(Docs/Design/BuildTargets 3.14절 BD54).
+    /// </summary>
+    /// <exception cref="ArgumentException">쓴다.</exception>
+    internal static void RequireShipped(TargetRules target, IReadOnlyList<NativeModuleInput> projectModules, IReadOnlyList<SdkExcludedModule> excluded)
+    {
+        var reasons = excluded.ToDictionary(module => module.Name, module => module.Reason, StringComparer.OrdinalIgnoreCase);
+        IEnumerable<(string User, string Name)> uses = target.Modules.Select(name => ($"Target {target.Name}", name))
+            .Concat(projectModules.SelectMany(module => module.AllDependencies.Concat(module.DynamicModules).Select(name => ($"Module {module.Name}", name))));
+        foreach ((string user, string name) in uses)
+        {
+            if (reasons.TryGetValue(name, out string? reason))
+            {
+                throw new ArgumentException($"{user} uses the engine module {name}, which the installed SDK leaves out: {reason}.");
+            }
+        }
     }
 
     // 게임 Server 타깃이 링크할 SDK 모듈이다(Docs/Design/BuildTargets 3.7절 BS7b). 그 구성에 Server 변형이 있어야 하고 링크 방식은 변형과 같은
