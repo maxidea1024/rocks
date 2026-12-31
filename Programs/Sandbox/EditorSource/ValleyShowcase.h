@@ -22,10 +22,13 @@ namespace sandbox {
 
 struct ValleyLand;
 struct ValleyPlants;
+struct ValleyRoads;
 
 // 공중 항모 데모가 활공하는 골짜기다(`--showcase sky-carrier-valley` —
-// Docs/Design/SkyCarrierGlide.ko.md). 스크립트가 쓴 땅과 심은 자리(ValleyFiles.h)를 읽어 지형,
-// 인스턴스 숲, 물, 먼 산, 안개를 만든다. `--save-level`로 /Game/SkyCarrier/Maps/L_Valley에 저장하면
+// Docs/Design/SkyCarrierGlide.ko.md, SkyCarrierGlideJourney.ko.md). 스크립트가 쓴 땅과 길과 심은
+// 자리(ValleyFiles.h)를 읽어 지형, 스플라인으로 낸 길, 인스턴스 숲, 물, 먼 산, 안개를 만든다.
+// 길까지 만든 땅은 늘 valley.ground로 쓰고, 심은 자리가 그 땅에 맞춘 것이 아니면 실패한다:
+// valley_plants.py를 돌리고 다시 한다. `--save-level`로 /Game/SkyCarrier/Maps/L_Valley에 저장하면
 // 데모가 그 레벨을 읽는다.
 //
 // 저장하는 것은 땅에 속한 것뿐이다. 해, 하늘, 노출은 화면으로 볼 때만 Update가 둔다(데모에서는 항모
@@ -46,7 +49,11 @@ public:
 private:
     // /Game/SkyCarrier/Valley 아래 folder의 name 에셋이다. 없으면 까닭을 남기고 NotFound다.
     rocks::Result<rocks::AssetId> FindAsset(const char* folder, rocks::StringView name) noexcept;
-    rocks::Result<void> SpawnLand(rocks::World& world, const ValleyLand& land) noexcept;
+    // 지형을 만들고 길을 낸다. land는 길까지 병합한 땅으로 바뀐다.
+    rocks::Result<void> SpawnLand(rocks::World& world, const ValleyRoads& roads,
+                                  ValleyLand& land) noexcept;
+    // 병합한 높이와 칠을 land에 읽는다.
+    rocks::Result<void> ReadGround(rocks::World& world, ValleyLand& land) noexcept;
     // 한 종류를 구역과 거리 단계마다 인스턴스 컴포넌트 하나로 심는다.
     rocks::Result<void> Plant(rocks::World& world, const ValleyPlants& plants) noexcept;
     // 물의 평면과 먼 산이다.

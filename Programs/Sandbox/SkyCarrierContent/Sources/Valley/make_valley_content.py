@@ -36,6 +36,7 @@ from make_terrain import terrain_id  # noqa: E402
 ROOT = "/Game/SkyCarrier/Valley"
 OUT, SHEETS = SOURCES / "Export" / "Valley", SOURCES / "Textures" / "Valley"
 TERRAIN = REPO / "Programs/Sandbox/TestContentTerrain/Sources/Terrain"
+TRACK = SOURCES / "Textures" / "ValleyTrack"
 TOOL = os.environ.get("ROCKS_COMMANDLET", str(REPO / "out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe"))
 MASK, NORMAL = ["--compressionSettings=Masks", "--srgb=false"], ["--compressionSettings=Normalmap", "--flipGreenChannel=true"]
 # The pictures of leaves keep the share of covered pixels in every mip, or the crowns would get thin with distance.
@@ -45,6 +46,20 @@ LOOKS = {
     "Fir": {"Tint": (.92, 1.0, .80), "Through": (.85, 1.05, .45)}, "Sapling": {"Tint": (1.0, 1.08, .82), "Through": (.95, 1.15, .45)},
     "Broad": {"Tint": (1.05, 1.0, .72), "Through": (1.25, 1.30, .42)}, "Small": {"Tint": (1.05, 1.0, .75), "Through": (1.2, 1.25, .45)},
 }
+
+
+# --- the gravel of the roads ----------------------------------------------------------------------------------------
+
+def track_sheets():
+    """T_TerrainTrack_BH and _NRA, packed like the other layers of the terrain. "Gravel Ground 01" from Poly Haven (CC0): https://polyhaven.com/a/gravel_ground_01"""
+    md5 = {"diff": "0623c95826e91134453acd905df42ca7", "nor_dx": "161cdecd7bd71a0db74eca15df7158c5", "arm": "12e3d4cd89c8291e0ad13f46384e502e", "disp": "75e2627757a8655ae1ce605fc94b6e8e"}
+    TRACK.mkdir(parents=True, exist_ok=True); done = subprocess.run([sys.executable, "-I", "-c", PACK, str(TERRAIN), str(TRACK / "Originals"), str(TRACK), json.dumps(["Track", "gravel_ground_01", md5])])
+    if done.returncode:
+        sys.exit("make_valley_content.py: the pictures of the gravel road could not be packed")
+
+
+# pack_textures.py of the terrain with another list of layers.
+PACK = "import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import pack_textures as p; p.LAYERS = [json.loads(sys.argv[4])]; sys.argv = sys.argv[1:4]; p.main()"
 
 
 # --- the water, the horizon and the grass ---------------------------------------------------------------------------
@@ -303,9 +318,9 @@ def imports(only):
     for layer in valley_materials.GROUND:
         for kind, options in (("BH", []), ("NRA", ["--srgb=false"])):
             name = f"T_Terrain{layer.name}_{kind}"
-            step(f"{ROOT}/Ground/{name}", ["asset-import", f"{ROOT}/Ground/{name}", relative(TERRAIN / f"{name}.png"), "--compressionSettings=BC7", *options, f"--asset-id={terrain_id('asset', name)}"])
+            step(f"{ROOT}/Ground/{name}", ["asset-import", f"{ROOT}/Ground/{name}", relative((TRACK if layer.name == "Track" else TERRAIN) / f"{name}.png"), "--compressionSettings=BC7", *options, f"--asset-id={terrain_id('asset', name)}"])
         colour = [f"layerUsageDebugColor.{c}={v}" for c, v in zip("rgba", (*layer.debug_color, 1))]
-        step(f"{ROOT}/Ground/LI_{layer.name}", ["asset-new", "TerrainLayerInfo", f"{ROOT}/Ground/LI_{layer.name}", f"layerName={layer.name}", "blendMethod=FinalWeightBlending", *colour,
+        step(f"{ROOT}/Ground/LI_{layer.name}", ["asset-new", "TerrainLayerInfo", f"{ROOT}/Ground/LI_{layer.name}", f"layerName={layer.name}", "blendMethod=PremultipliedAlphaBlending", "blendGroup=Ground", *colour,
                                                  f"--asset-id={asset_id('LI_Valley' + layer.name)}"])
     for name in valley_materials.MATERIALS:
         step(f"{ROOT}/Materials/{name}", ["asset-import", f"{ROOT}/Materials/{name}", relative(SOURCES / f"Materials/{name}.rmaterial"), f"--asset-id={asset_id(name)}"])

@@ -3,7 +3,7 @@
 Every thing is set on the lowest of all the surfaces the terrain can show at its distance (valley_ground.py), measured at its middle
 and round its foot, so nothing stands in the air at any level of detail. --check measures everything again from the written file.
 
-    python valley_plants.py            # writes Export/Valley/valley.land and valley.plants, then checks them
+    python valley_plants.py            # reads Export/Valley/valley.ground, writes valley.plants, then checks them
     python valley_plants.py --check    # only checks
 """
 import argparse
@@ -12,13 +12,13 @@ import struct
 import sys
 import time
 
+import blake3
 import numpy as np
 from numba import njit
 from scipy.spatial import cKDTree
 
 import valley_glide
 import valley_ground
-import valley_preview
 from valley_land import EXTENT, SEED, WATER, fractal, smoothstep
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -35,12 +35,13 @@ KINDS = {
 TREES = ("FirA", "FirB", "BroadA", "SmallA", "SaplingA", "SaplingB")
 SPACE = {"FirA": 2.3, "FirB": 2.1, "BroadA": 5.2, "SmallA": 1.5, "SaplingA": 1.4, "SaplingB": 1.1}      # metres of room round the trunk at scale 1
 STONE_SINK = {"StoneA": .10, "StoneB": .10, "StoneC": .10, "StoneD": .16, "StoneE": .2, "StoneF": .25}
+ROADSIDE, ROADSIDE_TREES = 5.0, 8.0                    # metres from the middle of a road where nothing grows
 MAX_DEPTH = 1.2                                         # how much deeper than the full ground a tree may stand
 
 
 class Land:
     def __init__(self):
-        self.height, self.weights, self.cell = valley_preview.load(); self.ground = valley_ground.Ground(self.height, self.cell); gy, gx = np.gradient(self.height, self.cell)
+        self.height, self.weights, self.cell, raw = valley_ground.read_ground(OUT / "valley.ground"); self.hash = blake3.blake3(raw).digest(); self.roads = cKDTree(np.concatenate([v[:, :2] for v in np.load(OUT / "roads.npz").values()])); self.ground = valley_ground.Ground(self.height, self.cell); gy, gx = np.gradient(self.height, self.cell)
         self.slopes = np.stack((gx, gy), -1); near = self.height > WATER
         from scipy.ndimage import distance_transform_edt
         self.shore = np.where(near, distance_transform_edt(near), -distance_transform_edt(~near)) * self.cell                               # metres from the water, negative in it
@@ -86,6 +87,7 @@ class Planting:
         x, y = xy[:, :1] + spread[..., 0], xy[:, 1:] + spread[..., 1]; plane = (spread * slope[:, None]).sum(-1)
         lowest = np.min([(g.at(x, y, s) - plane).min(1) for s in range(len(g.surfaces) if every else 1)], 0); full = (g.at(x, y) - plane).max(1)
         fine = full - lowest < (MAX_DEPTH if kind in TREES else .8 * scale if kind.startswith("Stone") or kind == "Log" else .5 if kind.startswith("Bush") else .22)
+        fine &= self.land.roads.query(xy)[0] > (ROADSIDE_TREES if kind in TREES else ROADSIDE)
         if kind in TREES or kind == "BushA":              # nothing tall near the lifter or a camera
             top = lowest + {"BroadA": 20, "SmallA": 5, "BushA": 1.3}.get(kind, 26) * scale; far, at = cKDTree(np.concatenate((self.path, self.eyes))).query(np.stack((xy[:, 0], xy[:, 1], top), 1)); fine &= far > 25
         normal = np.stack((-slope[:, 0], -slope[:, 1], np.ones(n)), 1); normal /= np.linalg.norm(normal, axis=1, keepdims=True)
@@ -155,31 +157,32 @@ class Planting:
 
 
 def write(land, planting):
-    code = valley_ground.coded(land.height, land.cell); (OUT / "valley.land").write_bytes(struct.pack("<4sIIf", b"RKVL", 1, len(code), land.cell) + code.astype("<u2").tobytes() + np.rint(land.weights * 255).astype(np.uint8).transpose(2, 0, 1).tobytes())
     parts = [(k, np.concatenate(v) if v else np.zeros((0, 8), np.float32)) for k, v in planting.sets.items()]
-    (OUT / "valley.plants").write_bytes(struct.pack("<4sII", b"RKVP", 1, len(parts)) + b"".join(struct.pack("<16sI", k.encode(), len(v)) for k, v in parts) + b"".join(v.astype("<f4").tobytes() for _, v in parts))
+    (OUT / "valley.plants").write_bytes(struct.pack("<4sI32sI", b"RKVP", 2, land.hash, len(parts)) + b"".join(struct.pack("<16sI", k.encode(), len(v)) for k, v in parts) + b"".join(v.astype("<f4").tobytes() for _, v in parts))
 
 
 def read():
-    raw = (OUT / "valley.plants").read_bytes(); magic, version, count = struct.unpack_from("<4sII", raw); assert magic == b"RKVP" and version == 1; at = 12 + 20 * count; result = {}
+    raw = (OUT / "valley.plants").read_bytes(); magic, version, ground, count = struct.unpack_from("<4sI32sI", raw); assert magic == b"RKVP" and version == 2; at = 44 + 20 * count; result = {}
     for i in range(count):
-        name, n = struct.unpack_from("<16sI", raw, 12 + 20 * i); result[name.rstrip(b"\0").decode()] = np.frombuffer(raw, "<f4", n * 8, at).reshape(-1, 8).astype(np.float64); at += n * 32
-    assert at == len(raw); return result
+        name, n = struct.unpack_from("<16sI", raw, 44 + 20 * i); result[name.rstrip(b"\0").decode()] = np.frombuffer(raw, "<f4", n * 8, at).reshape(-1, 8).astype(np.float64); at += n * 32
+    assert at == len(raw); return ground, result
 
 
 def check():
     """Measures the gap under the foot of everything, from the written files, on finer rings than the planting used."""
-    raw = (OUT / "valley.land").read_bytes(); magic, version, size, cell = struct.unpack_from("<4sIIf", raw); assert magic == b"RKVL" and version == 1
-    height = (np.frombuffer(raw, "<u2", size * size, 16).reshape(size, size).astype(np.float64) - 32768) / 128 * cell; ground = valley_ground.Ground(height, cell); good = True; total = 0
+    height, _, cell, raw = valley_ground.read_ground(OUT / "valley.ground"); ground = valley_ground.Ground(height, cell); planted_on, sets = read(); good = planted_on == blake3.blake3(raw).digest(); total = 0
+    if not good:
+        print("valley.plants was made for another valley.ground")
+    roads = cKDTree(np.concatenate([v[:, :2] for v in np.load(OUT / "roads.npz").values()]))
     around = np.linspace(0, 2 * np.pi, 20, endpoint=False) + .07; ring = np.stack((np.cos(around), np.sin(around), 0 * around), 1); foot = np.concatenate([[(0, 0, 0)], ring, ring * .7, ring * .35])
-    for kind, items in read().items():
-        reach, depth, every = KINDS[kind]; worst, count, deepest = -1e9, 0, 0.; total += len(items)
+    for kind, items in sets.items():
+        reach, depth, every = KINDS[kind]; blocked = (roads.query(items[:, :2])[0] < ROADSIDE).sum() if len(items) else 0; worst, count, deepest = -1e9, 0, 0.; total += len(items)
         for start in range(0, len(items), 20000):
             p = items[start:start + 20000]; u, w = p[:, None, 3:6], p[:, None, 6:7]; v = foot[None] * (reach * p[:, 7])[:, None, None] - np.array((0, 0, 1.)) * (depth * p[:, 7])[:, None, None]
             v = np.broadcast_to(v, (len(p), len(foot), 3)); t = 2 * np.cross(np.broadcast_to(u, v.shape), v); v = v + w * t + np.cross(np.broadcast_to(u, v.shape), t) + p[:, None, :3]
             gap = np.max([v[..., 2] - ground.at(v[..., 0], v[..., 1], s) for s in range(len(ground.surfaces) if every else 1)], 0).max(1); worst = max(worst, gap.max()); count += (gap > .035).sum(); deepest = max(deepest, (ground.at(p[:, 0], p[:, 1]) - p[:, 2]).max())
-        ok = count == 0; good &= ok; print(f"{kind:9s} {len(items):7d}  highest foot {worst * 100:7.1f} cm over the ground, deepest {deepest:5.2f} m  {'ok' if ok else f'{count} IN THE AIR'}")
-    print(total, "things,", "nothing in the air" if good else "SOMETHING STANDS IN THE AIR"); return good
+        ok = count == 0 and blocked == 0; good &= ok; print(f"{kind:9s} {len(items):7d}  highest foot {worst * 100:7.1f} cm over the ground, deepest {deepest:5.2f} m  {'ok' if ok else f'{count} IN THE AIR, {blocked} ON A ROAD'}")
+    print(total, "things,", "nothing in the air or on a road" if good else "SOMETHING IS WRONG"); return good
 
 
 if __name__ == "__main__":

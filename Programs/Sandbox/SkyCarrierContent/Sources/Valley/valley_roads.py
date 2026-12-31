@@ -3,7 +3,7 @@
 The engine shapes and paints the ground from these splines (ValleyShowcase, TerrainSplineEdit). Here the ways are only chosen: a road
 along the lake that keeps its distance from the water, a road up the side valley with a limited grade, and hairpins up to the shoulder.
 
-    python valley_roads.py                    # writes Export/Valley/valley.roads and prints lengths, grades, cuts and fills
+    python valley_roads.py                    # writes Export/Valley/valley.land and valley.roads and prints lengths, grades, cuts and fills
     python valley_roads.py --sheet <file>     # also draws the glide over a rough copy of the shaped land (a sketch, not the engine)
 """
 import argparse
@@ -18,6 +18,7 @@ from scipy.interpolate import splev, splprep
 from scipy.ndimage import distance_transform_edt, gaussian_filter, gaussian_filter1d
 from scipy.spatial import cKDTree
 
+import valley_ground
 import valley_preview
 from valley_preview import at
 
@@ -230,7 +231,7 @@ def sheet(path, r, roads):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); parser.add_argument("--sheet"); args = parser.parse_args()
-    r, roads = build(); points, segments = write(OUT / "valley.roads", roads); np.savez(OUT / "roads.npz", **{k: v.line for k, v in roads.items()})
+    r, roads = build(); valley_ground.write_land(OUT / "valley.land", r.height, r.weights, r.cell); points, segments = write(OUT / "valley.roads", roads); np.savez(OUT / "roads.npz", **{k: v.line for k, v in roads.items()})
     print(f"{points} points, {segments} segments, {sum(v.along[-1] for v in roads.values()) / 1000:.1f} km -> {OUT / 'valley.roads'}")
     if args.sheet:
         sheet(args.sheet, r, roads)

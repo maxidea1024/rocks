@@ -15,11 +15,12 @@ import make_terrain  # noqa: E402
 from make_showcase import Graph, asset_id, param_id  # noqa: E402
 
 WATER = 1400.0                                          # cm, height of the water (valley_land.py WATER)
-# The painted layers in the order of the weights in valley.land. The tints lean to the olive, brown and grey of the look we want.
+# The painted layers in the order of the weights in valley.ground (valley.land has the first three; the splines of the roads paint Track). The tints lean to the olive, brown and grey of the look we want.
 GROUND = [
     make_terrain.Layer("Grass", 2.0, False, .7, (.10, .45, .08), (.62, .74, .42), .95, 1.0, 1.0),
     make_terrain.Layer("Scree", 2.0, True, .6, (.75, .55, .20), (.98, .84, .66), .7, 1.0, 1.1),
     make_terrain.Layer("Rock", 6.8, True, .8, (.35, .35, .40), (.92, .88, .82), .35, 1.2, 1.0),
+    make_terrain.Layer("Track", 3.0, False, .6, (.85, .70, .45), (.95, .92, .84), .8, 1.0, 1.0),
 ]
 
 

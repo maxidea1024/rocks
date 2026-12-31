@@ -9,6 +9,7 @@
 #include "SkyCarrierSky.h"
 #include "TerrainShowcaseSupport.h"
 #include "ValleyFiles.h"
+#include "ValleyRoadSplines.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -31,6 +32,8 @@
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/World/TerrainCreate.h>
 #include <TerrainTools/World/TerrainCreateParams.h>
+#include <TerrainTools/World/TerrainHeightExport.h>
+#include <TerrainTools/World/TerrainWeightExport.h>
 #include <World/Actor.generated.h>
 #include <World/Camera/CameraComponent.generated.h>
 #include <World/Environment/HeightFog.generated.h>
@@ -61,9 +64,8 @@ constexpr int32 CoarsestLod = 2;
 // 물의 높이(m)다(valley_land.py WATER).
 constexpr double WaterHeight = 14.0;
 
-constexpr const char* LandFile = "/Sources/Export/Valley/valley.land";
-constexpr const char* PlantsFile = "/Sources/Export/Valley/valley.plants";
-constexpr const char* LayerNames[ValleyLayerCount] = {"Grass", "Scree", "Rock"};
+constexpr StringView FilesFolder = "/Sources/Export/Valley";
+constexpr const char* LayerNames[ValleyLayerCount] = {"Grass", "Scree", "Rock", "Track"};
 
 // 심은 종류 하나를 그리는 규칙이다. 거리마다의 모양은 메시의 LOD이고, 렌더러가 인스턴스마다 화면
 // 크기로 고른다(make_valley_content.py PLANTS).
@@ -229,28 +231,36 @@ ValleyShowcase::ValleyShowcase(Allocator& allocator, EditorPackageSet& packages,
 
 Result<void> ValleyShowcase::Populate(World& world) noexcept {
     ValleyLand land(allocator_);
+    ValleyRoads roads(allocator_);
     Array<ValleyPlants> plants(allocator_);
-    String path(allocator_);
-    if (auto named = path.TryAppend(packages_.Layout().Root()); !named) {
+    String folder(allocator_);
+    if (auto named = folder.TryAppend(packages_.Layout().Root()); !named) {
         return named;
     }
 
-    const usize root = path.View().ByteCount();
-    if (auto named = path.TryAppend(LandFile); !named) {
+    if (auto named = folder.TryAppend(FilesFolder); !named) {
+        return named;
+    }
+
+    String path(allocator_);
+    const auto use = [&](StringView name) noexcept -> Result<void> {
+        path.Clear();
+        if (auto named = path.TryAppend(folder.View()); !named) {
+            return named;
+        }
+
+        if (auto named = path.TryAppend("/"); !named) {
+            return named;
+        }
+
+        return path.TryAppend(name);
+    };
+    if (auto named = use("valley.land"); !named) {
         return named;
     }
 
     if (auto read = ReadValleyLand(allocator_, path.View(), land); !read) {
         return read;
-    }
-
-    String plantsPath(allocator_);
-    if (auto named = plantsPath.TryAppend(path.View().SliceBytes(0, root)); !named) {
-        return named;
-    }
-
-    if (auto named = plantsPath.TryAppend(PlantsFile); !named) {
-        return named;
     }
 
     const double extent = (land.size - 1) * static_cast<double>(land.cell);
@@ -260,12 +270,31 @@ Result<void> ValleyShowcase::Populate(World& world) noexcept {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    if (auto read = ReadValleyPlants(allocator_, plantsPath.View(), extent, plants); !read) {
+    if (auto named = use("valley.roads"); !named) {
+        return named;
+    }
+
+    if (auto read = ReadValleyRoads(allocator_, path.View(), extent, roads); !read) {
         return read;
     }
 
-    if (auto spawned = SpawnLand(world, land); !spawned) {
+    if (auto spawned = SpawnLand(world, roads, land); !spawned) {
         return spawned;
+    }
+
+    // 심을 자리는 길까지 만든 땅에서 정한다. 땅이 달라졌으면 다시 정해야 한다.
+    ContentHash ground;
+    if (auto written = WriteValleyGround(allocator_, folder.View(), "valley.ground", land, ground);
+        !written) {
+        return written;
+    }
+
+    if (auto named = use("valley.plants"); !named) {
+        return named;
+    }
+
+    if (auto read = ReadValleyPlants(allocator_, path.View(), extent, ground, plants); !read) {
+        return read;
     }
 
     for (const ValleyPlants& kind : plants) {
@@ -338,7 +367,8 @@ Result<AssetId> ValleyShowcase::FindAsset(const char* folder, StringView name) n
     return Result<AssetId>::Success(found.Value()->id);
 }
 
-Result<void> ValleyShowcase::SpawnLand(World& world, const ValleyLand& land) noexcept {
+Result<void> ValleyShowcase::SpawnLand(World& world, const ValleyRoads& roads,
+                                       ValleyLand& land) noexcept {
     constexpr int32 ComponentQuads = SubsectionQuads * Subsections;
     if ((land.size - 1) % ComponentQuads != 0) {
         Log::Error(LogValley, "A land of {Size} vertices does not fill whole terrain components",
@@ -399,7 +429,68 @@ Result<void> ValleyShowcase::SpawnLand(World& world, const ValleyLand& land) noe
     }
 
     terrainGuid_ = guid.Value();
-    return ProcessShowcaseTerrain(world, terrainGuid_, packages_);
+    if (auto made = SpawnValleyRoads(world, terrain.Value(), terrainGuid_, roads,
+                                     layers[ValleyLayerCount - 1].name);
+        !made) {
+        return made;
+    }
+
+    if (auto processed = ProcessShowcaseTerrain(world, terrainGuid_, packages_); !processed) {
+        return processed;
+    }
+
+    if (auto read = ReadGround(world, land); !read) {
+        return read;
+    }
+
+    return CheckValleyRoads(land, roads);
+}
+
+Result<void> ValleyShowcase::ReadGround(World& world, ValleyLand& land) noexcept {
+    const usize count = land.heights.Size();
+    TerrainHeightImage heights;
+    if (auto read = ReadTerrainMergedHeights(world, terrainGuid_, heights); !read) {
+        return read;
+    }
+
+    if (heights.values.Size() != count) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    land.heights.Clear();
+    if (auto kept = land.heights.TryAppend(heights.values.View()); !kept) {
+        return kept;
+    }
+
+    for (usize layer = 0; layer < ValleyLayerCount; ++layer) {
+        char text[32];
+        FixedStringBuilder name{Span<char>(text)};
+        if (!name.TryAppendFormat("LI_{}", StringView(LayerNames[layer]))) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        auto info = FindAsset("Ground", name.View());
+        if (!info) {
+            return Result<void>::Failure(info.Error());
+        }
+
+        TerrainWeightImage weights;
+        if (auto read = ReadTerrainMergedWeights(world, terrainGuid_, info.Value(), weights);
+            !read) {
+            return read;
+        }
+
+        if (weights.values.Size() != count) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        land.weights[layer].Clear();
+        if (auto kept = land.weights[layer].TryAppend(weights.values.View()); !kept) {
+            return kept;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> ValleyShowcase::Plant(World& world, const ValleyPlants& plants) noexcept {

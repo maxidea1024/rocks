@@ -1,5 +1,7 @@
 #include "ValleyFiles.h"
 
+#include <ContentHashing/ContentHasher.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/FileRead.h>
@@ -19,11 +21,18 @@ constexpr LogCategory LogValleyFiles{"Sandbox.Valley"};
 
 constexpr uint64 MaxFileBytes = 256ull * 1024 * 1024;
 constexpr uint32 FileVersion = 1;
+constexpr uint32 PlantsVersion = 2;
 constexpr char LandMagic[4] = {'R', 'K', 'V', 'L'};
+constexpr char GroundMagic[4] = {'R', 'K', 'V', 'G'};
+constexpr char RoadsMagic[4] = {'R', 'K', 'V', 'R'};
 constexpr char PlantsMagic[4] = {'R', 'K', 'V', 'P'};
 // 지형이 받는 가장 큰 정점 수와 한 파일의 가장 많은 종류다.
 constexpr uint32 MaxLandSize = 8193;
 constexpr uint32 MaxKinds = 256;
+// 한 파일의 가장 많은 길과 조절점, 구간이다.
+constexpr uint32 MaxRoads = 64;
+constexpr uint32 MaxRoadParts = 65536;
+constexpr usize RoadNameBytes = 16;
 constexpr double CentimetersPerMeter = 100.0;
 
 // 심은 것 하나의 기록이다: 자리(m), 회전(xyzw), 크기.
@@ -39,6 +48,27 @@ struct PlaceRecord {
 };
 
 static_assert(sizeof(PlaceRecord) == 32);
+
+// 길의 조절점 하나의 기록이다: 자리(m)와 방향(도).
+struct RoadPointRecord {
+    float x;
+    float y;
+    float z;
+    float yaw;
+    float pitch;
+};
+
+static_assert(sizeof(RoadPointRecord) == 20);
+
+// 길의 구간 하나의 기록이다: 두 조절점, 종류(ValleyRoadKind), 길의 번호.
+struct RoadSegmentRecord {
+    uint32 start;
+    uint32 end;
+    uint32 kind;
+    uint32 road;
+};
+
+static_assert(sizeof(RoadSegmentRecord) == 16);
 
 Result<void> Fail(StringView path, const char* what, ErrorCode error) noexcept {
     Log::Error(LogValleyFiles, "{Path} cannot be used: {What} ({Error})", path, StringView(what),
@@ -79,7 +109,7 @@ private:
     usize at_ = 0;
 };
 
-Result<void> ReadFile(StringView path, Array<uint8>& bytes) noexcept {
+Result<void> ReadFile(StringView path, const char* script, Array<uint8>& bytes) noexcept {
     bool existed = false;
     if (auto read =
             ReadWholeFile(platform::PhysicalFileSystem(), path, MaxFileBytes, bytes, existed);
@@ -87,15 +117,23 @@ Result<void> ReadFile(StringView path, Array<uint8>& bytes) noexcept {
         return Fail(path, "the file could not be read", read.Error());
     }
 
-    return existed ? Result<void>::Success()
-                   : Fail(path, "run Sources/Valley/valley_plants.py first", ErrorCode::NotFound);
+    return existed ? Result<void>::Success() : Fail(path, script, ErrorCode::NotFound);
 }
 
-bool HasHeader(ByteReader& reader, const char (&magic)[4]) noexcept {
+constexpr const char* RunRoads = "run Sources/Valley/valley_roads.py first";
+constexpr const char* RunPlants = "run Sources/Valley/valley_plants.py first";
+
+template <class T>
+Result<void> Append(Array<uint8>& bytes, const T* values, usize count) noexcept {
+    return bytes.TryAppend(
+        Span<const uint8>(reinterpret_cast<const uint8*>(values), count * sizeof(T)));
+}
+
+bool HasHeader(ByteReader& reader, const char (&magic)[4], uint32 expected = FileVersion) noexcept {
     char found[4] = {};
     uint32 version = 0;
     return reader.Read(found) && StringView(found, 4) == StringView(magic, 4) &&
-           reader.Read(version) && version == FileVersion;
+           reader.Read(version) && version == expected;
 }
 
 } // namespace
@@ -106,7 +144,7 @@ StringView ValleyPlants::Name() const noexcept {
 
 Result<void> ReadValleyLand(Allocator& allocator, StringView path, ValleyLand& out) noexcept {
     Array<uint8> bytes(allocator);
-    if (auto read = ReadFile(path, bytes); !read) {
+    if (auto read = ReadFile(path, RunRoads, bytes); !read) {
         return read;
     }
 
@@ -123,7 +161,9 @@ Result<void> ReadValleyLand(Allocator& allocator, StringView path, ValleyLand& o
     }
 
     bool complete = reader.Read(out.heights.Data(), count * sizeof(uint16));
-    for (Array<uint8>& layer : out.weights) {
+    out.weights[ValleyLayerCount - 1].Clear();
+    for (usize index = 0; index < ValleyPaintedCount; ++index) {
+        Array<uint8>& layer = out.weights[index];
         if (auto sized = layer.TryResize(count); !sized) {
             return sized;
         }
@@ -139,17 +179,124 @@ Result<void> ReadValleyLand(Allocator& allocator, StringView path, ValleyLand& o
     return Result<void>::Success();
 }
 
-Result<void> ReadValleyPlants(Allocator& allocator, StringView path, double extent,
-                              Array<ValleyPlants>& out) noexcept {
+Result<void> ReadValleyRoads(Allocator& allocator, StringView path, double extent,
+                             ValleyRoads& out) noexcept {
     Array<uint8> bytes(allocator);
-    if (auto read = ReadFile(path, bytes); !read) {
+    if (auto read = ReadFile(path, RunRoads, bytes); !read) {
         return read;
     }
 
     ByteReader reader(bytes.View());
+    uint32 roads = 0;
+    uint32 points = 0;
+    uint32 segments = 0;
+    if (!HasHeader(reader, RoadsMagic) || !reader.Read(roads) || roads > MaxRoads ||
+        !reader.Read(points) || points > MaxRoadParts || !reader.Read(segments) ||
+        segments > MaxRoadParts) {
+        return Fail(path, "it is not a valley roads file", ErrorCode::CorruptData);
+    }
+
+    // 이름은 사람이 볼 때만 쓴다.
+    char names[MaxRoads * RoadNameBytes];
+    if (!reader.Read(names, roads * RoadNameBytes)) {
+        return Fail(path, "its list of roads is cut short", ErrorCode::CorruptData);
+    }
+
+    if (auto reserved = out.points.TryReserve(points); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.segments.TryReserve(segments); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 index = 0; index < points; ++index) {
+        RoadPointRecord record;
+        if (!reader.Read(record)) {
+            return Fail(path, "it ends in the middle of the points", ErrorCode::CorruptData);
+        }
+
+        ValleyRoadPoint point;
+        point.location =
+            Vec3d(record.x - extent * 0.5, record.y - extent * 0.5, record.z) * CentimetersPerMeter;
+        point.rotation = Rotator<double>(record.pitch, record.yaw, 0.0);
+        if (!point.location.IsFinite() || !point.rotation.IsFinite()) {
+            return Fail(path, "a point has a broken place", ErrorCode::CorruptData);
+        }
+
+        if (auto added = out.points.TryPushBack(point); !added) {
+            return added;
+        }
+    }
+
+    for (uint32 index = 0; index < segments; ++index) {
+        RoadSegmentRecord record;
+        if (!reader.Read(record)) {
+            return Fail(path, "it ends in the middle of the segments", ErrorCode::CorruptData);
+        }
+
+        if (record.start >= points || record.end >= points || record.road >= roads ||
+            record.kind > static_cast<uint32>(ValleyRoadKind::Fence)) {
+            return Fail(path, "a segment joins what is not there", ErrorCode::CorruptData);
+        }
+
+        const ValleyRoadSegment segment{record.start, record.end,
+                                        static_cast<ValleyRoadKind>(record.kind)};
+        if (auto added = out.segments.TryPushBack(segment); !added) {
+            return added;
+        }
+    }
+
+    return reader.IsAtEnd()
+               ? Result<void>::Success()
+               : Fail(path, "it is longer than its header says", ErrorCode::CorruptData);
+}
+
+Result<void> WriteValleyGround(Allocator& allocator, StringView directory, StringView fileName,
+                               const ValleyLand& land, ContentHash& hash) noexcept {
+    const uint32 size = static_cast<uint32>(land.size);
+    Array<uint8> bytes(allocator);
+    bool isComplete = Append(bytes, GroundMagic, 4).IsOk() &&
+                      Append(bytes, &FileVersion, 1).IsOk() && Append(bytes, &size, 1).IsOk() &&
+                      Append(bytes, &land.cell, 1).IsOk() &&
+                      Append(bytes, land.heights.Data(), land.heights.Size()).IsOk();
+    for (const Array<uint8>& layer : land.weights) {
+        isComplete = isComplete && Append(bytes, layer.Data(), layer.Size()).IsOk();
+    }
+
+    if (!isComplete) {
+        return Fail(fileName, "there is no memory to write it", ErrorCode::OutOfMemory);
+    }
+
+    auto saved = WriteFileAtomically(platform::PhysicalFileSystem(), allocator, directory, fileName,
+                                     bytes.View());
+    if (!saved) {
+        return Fail(fileName, "it could not be written", saved.Error());
+    }
+
+    hash = ContentHasher::Hash(bytes.View());
+    return Result<void>::Success();
+}
+
+Result<void> ReadValleyPlants(Allocator& allocator, StringView path, double extent,
+                              const ContentHash& ground, Array<ValleyPlants>& out) noexcept {
+    Array<uint8> bytes(allocator);
+    if (auto read = ReadFile(path, RunPlants, bytes); !read) {
+        return read;
+    }
+
+    ByteReader reader(bytes.View());
+    ContentHash plantedOn;
     uint32 kinds = 0;
-    if (!HasHeader(reader, PlantsMagic) || !reader.Read(kinds) || kinds > MaxKinds) {
-        return Fail(path, "it is not a valley plants file", ErrorCode::CorruptData);
+    if (!HasHeader(reader, PlantsMagic, PlantsVersion) || !reader.Read(plantedOn.bytes) ||
+        !reader.Read(kinds) || kinds > MaxKinds) {
+        return Fail(path, "it is no valley plants file of this version; run valley_plants.py again",
+                    ErrorCode::CorruptData);
+    }
+
+    if (!(plantedOn == ground)) {
+        return Fail(path, "the ground has changed since; run Sources/Valley/valley_plants.py again",
+                    ErrorCode::NotReady);
     }
 
     uint32 counts[MaxKinds] = {};
