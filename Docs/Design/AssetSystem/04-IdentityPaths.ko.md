@@ -58,7 +58,7 @@
 | `PrefabCycle`(기준·중첩 사슬이 자기에게 돌아옴), `PrefabDepthExceeded`(기준 사슬 길이 `MaxPrefabBaseDepth`·중첩 깊이 `MaxPrefabNestingDepth` 초과), `PrefabMissingBase`·`PrefabMissingNested`(기준·중첩 prefab이 없음), `PrefabCrossReferenceLimit`(본문에서 중첩 노드로 가는 참조 행이 `MaxPrefabCrossReferences` 초과) | 프리팹 variant·중첩([Prefab](../Prefab/12-Pf6NestingVariant.ko.md) 15.3절 — PF6a에서 `AssetDiagnosticCode`에 등록, 2026-12-10. 모두 오류 — 순환은 편집 `InvalidArgument`·로드 `CorruptData`(`CorruptPackage`), 한도 `CapacityExceeded`, 없음 `MissingDependency`) |
 | `PrefabAddedNodeAbsorbed`(Apply로 원형에 들어간 추가 노드를 그 원형 노드로 흡수 — 같은 NodeGuid·Outer·타입), `PrefabAddedNodeAddressChanged`(흡수로 Actor 노드 Entity가 바뀌어 다른 Level·세이브 참조를 고칠 수 없음 — 비Actor 노드는 SoftEntityId가 소유 Actor와 이름으로 가리켜 내지 않는다), `PrefabApplySkipped`(Apply가 고른 항목을 옮기지 못하고 건너뜀) | 프리팹 Apply([Prefab](../Prefab/17-Pf7cApply.ko.md) 16.28.7절·16.29절 — PF7c1에서 `AssetDiagnosticCode`에 등록, 2026-12-11. 모두 경고 — spawn·펼치기·Apply는 성공하고 진단만 남긴다. 중첩 층 흡수의 쿡 거부는 PF8) |
 
-#### 4.6.1 진단 코드 헤더 나누기(개정 74 — 구현, 빌드 전)
+#### 4.6.1 진단 코드 헤더 나누기(개정 75 — 구현, 빌드 전)
 
 **문제.** `AssetDiagnostic.h` 하나에 코드 목록(`enum class AssetDiagnosticCode`)과 진단 struct가 함께 있다. 공개·내부 헤더 83개가 이 헤더를 include하므로, 목록 끝에 코드 하나를 더해도 목록을 쓰지 않는 파일까지 다시 컴파일된다. 2026-12-31까지 14일 동안 커밋 88개가 이 헤더를 고쳤다.
 
