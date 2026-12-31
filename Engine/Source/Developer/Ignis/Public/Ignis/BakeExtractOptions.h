@@ -7,6 +7,7 @@
 
 namespace rocks {
 
+class BakeExtractCache;
 class EditorPackageSet;
 class NuggetCache;
 struct TargetProfile;
@@ -43,6 +44,10 @@ inline constexpr uint64 BakeSurfaceWorkingBytes = 512ull << 20;
 //   처리한다.
 // - nuggets: 머티리얼 표면을 두고 다시 쓰는 에셋 너겟 캐시다(호스트가 연 것 — 결정 IGD60). null이면
 //   모두 평가한다(결과는 같다). 캐시 실패는 필수 설정(IsRequired)일 때만 추출 오류다.
+// - cache: 추출이 만든 것(메시 빌드, 머티리얼 번역 등)을 간직했다가 다음 추출에서 다시 쓴다.
+// null이면
+//   모두 새로 만든다(결과는 같다). 추출하는 사이에 에셋이 바뀌어 앞뒤가 다른 판을 읽었으면
+//   NotReady다. 그대로 다시 추출하면 된다. 한 cache로 두 추출을 함께 돌리지 않는다.
 // - evaluateSurfaces: 거짓이면 머티리얼 표면을 평가하지 않는다. 지문만 필요할 때(구운 결과가
 //   최신인지 확인) 쓴다. 지문은 같고, scene.materialSurfaces·instanceSurfaces의 채널이 비어
 //   굽기에 넘길 수 없다.
@@ -69,6 +74,7 @@ struct BakeExtractOptions {
     uint64 textureWorkingBytes = BakeTextureWorkingBytes;
     uint64 surfaceWorkingBytes = BakeSurfaceWorkingBytes;
     NuggetCache* nuggets = nullptr;
+    BakeExtractCache* cache = nullptr;
     bool evaluateSurfaces = true;
     bool supportLowQualityLightmaps = true;
     LightBakeSettingOverrides overrides;

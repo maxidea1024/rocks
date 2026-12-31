@@ -2,6 +2,7 @@
 
 #include "BakeMaterialConstantBlock.h"
 
+#include <AssetRuntime/OutermostPackage.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/ParameterCollectionFlatten.h>
@@ -31,11 +32,11 @@ StatusResult FailWith(ErrorCode error) noexcept {
 
 // 번역 텍스처 slot의 텍스처다: 파라미터 slot은 override를 덮은 값, 없으면 번역의 기본 텍스처다.
 // 번호 공간은 slot 종류가 정한다(sparse volume texture는 SVT 표 — MaterialSystem 6.14절 8항).
-Result<void> FillSlotTextures(Span<const material::IrTexture> slots,
-                              const MaterialArtifactLinks& links,
-                              const MaterialReferenceTables& references,
-                              Span<const ObjectHandle> parameterTextures,
-                              BakeMaterialValues& out) noexcept {
+// 핸들은 패키지를 닫으면 죽으므로 에셋 id로 남긴다.
+Result<void>
+FillSlotTextures(const BakeMaterialValueInputs& inputs, Span<const material::IrTexture> slots,
+                 const MaterialArtifactLinks& links, const MaterialReferenceTables& references,
+                 Span<const ObjectHandle> parameterTextures, BakeMaterialValues& out) noexcept {
     for (usize slot = 0; slot < links.textures.Size(); ++slot) {
         ObjectHandle texture{};
         const uint32 parameter = links.textureParameters[slot];
@@ -50,7 +51,17 @@ Result<void> FillSlotTextures(Span<const material::IrTexture> slots,
                                    : references.textures[links.textures[slot]];
         }
 
-        if (auto pushed = out.slotTextures.TryPushBack(texture); !pushed) {
+        AssetId asset;
+        if (!texture.IsNull()) {
+            auto package = OutermostPackageId(*inputs.registry, inputs.access, texture);
+            if (!package && package.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(package.Error());
+            }
+
+            asset = package ? package.Value() : AssetId{};
+        }
+
+        if (auto pushed = out.slotTextures.TryPushBack(asset); !pushed) {
             return pushed;
         }
     }
@@ -114,7 +125,7 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
     out.slotExtents.Clear();
     out.collections.Clear();
     out.collectionVectors.Clear();
-    out.overridesProfile = false;
+    out.overriddenProfile = AssetId{};
 
     ObjectRegistry& registry = *inputs.registry;
     const MaterialReferenceTables& references = inputs.prepared->References();
@@ -160,7 +171,7 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
         return FailWith(made.Error());
     }
 
-    if (auto filled = FillSlotTextures(source.textures, links.Value(), references,
+    if (auto filled = FillSlotTextures(inputs, source.textures, links.Value(), references,
                                        parameterTextures.View(), out);
         !filled) {
         return FailWith(filled.Error());
@@ -176,7 +187,15 @@ Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
         return FailWith(profile.Error());
     }
 
-    out.overridesProfile = !profile.Value().IsNull();
+    if (!profile.Value().IsNull()) {
+        auto asset = OutermostPackageId(registry, inputs.access, profile.Value());
+        if (!asset) {
+            return FailWith(asset.Error());
+        }
+
+        out.overriddenProfile = asset.Value();
+    }
+
     return StatusResult::Success(BakeMaterialValueStatus::Ready);
 }
 

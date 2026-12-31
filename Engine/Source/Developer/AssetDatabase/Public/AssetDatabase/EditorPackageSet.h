@@ -345,6 +345,13 @@ struct EditorPackageInfo {
     // fence다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절 — 기록 뒤 저장했으면 undo한
     // 상태는 디스크와 다르다. UE FTransactionPackageDirtyFenceCounter).
     uint64 saves = 0;
+
+    // 내용이 파일과 다른지다: 새로 만들었거나, 파일이 사라졌거나, 연 뒤에 고쳤다. dirty만 보면 여는
+    // 동안 원본을 다시 지은 패키지도 고친 것으로 보인다. 그 패키지는 다시 열어도 같은 값이다.
+    bool HasUnsavedContent() const noexcept {
+        return unsaved || missing || (dirty && generation != openGeneration);
+    }
+
     // 이 패키지의 파일 bulk 저장소다(Package가 소유 — 저장의 bulk source·Rebind).
     FilePackageBulkStore* store = nullptr;
     // 이 패키지 객체들의 override 집합이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5b' — 차이
@@ -906,15 +913,23 @@ public:
     Result<void> DetachUnder(AssetMount mount, StringView fromFile,
                              AssetDiagnostic* failure = nullptr) noexcept;
 
-    // 집합 밖에서 패키지 파일을 읽는 쪽(ReadPackageBulkFile을 부르는 워커)을 멈출 함수를 건다(비면
-    // 뗀다). DetachUnder가 먼저 부른다. Windows는 안의 파일이 하나라도 열려 있으면 폴더의 이름을
-    // 바꾸지 못하기 때문이다. 받는 쪽은 돌아가기 전에 연 파일을 모두 닫는다. 하나만 건다(덮어쓴다).
-    // 거는 쪽이 자기 수명이 끝나기 전에 뗀다.
+    // 집합 밖에서 패키지 파일을 읽는 쪽(ReadPackageBulkFile을 부르는 스레드)을 멈출 함수를 건다.
+    // DetachUnder가 먼저 건 차례대로 부른다. Windows는 안의 파일이 하나라도 열려 있으면 폴더의
+    // 이름을 바꾸지 못하기 때문이다. 받는 쪽은 돌아가기 전에 연 파일을 모두 닫는다. 거는 쪽이 자기
+    // 수명이 끝나기 전에 뗀다. 오류: 바인딩 없는 stop InvalidArgument, 할당 실패.
     //
     // 사용 예:
-    //   set.SetOutsideReadStop(Delegate<void()>::CreateLambda([this]() noexcept { StopWork(); }));
-    void SetOutsideReadStop(Delegate<void()>&& stop) noexcept {
-        outsideReadStop_ = Move(stop);
+    //   auto added = set.AddOutsideReadStop(
+    //       Delegate<void()>::CreateLambda([this]() noexcept { StopWork(); }));
+    //   ...
+    //   set.RemoveOutsideReadStop(added.Value());
+    Result<DelegateHandle> AddOutsideReadStop(Delegate<void()>&& stop) noexcept {
+        return outsideReadStops_.TryAdd(Move(stop));
+    }
+
+    // 빈 handle이나 이미 뗀 것이면 아무것도 하지 않는다.
+    void RemoveOutsideReadStop(DelegateHandle handle) noexcept {
+        (void)outsideReadStops_.Remove(handle);
     }
 
     // `/Engine` 쓰기 구간을 연다·닫는다(4.7절 5 "EC1b 구현 세부" 1). 바깥 구간이 엔진 쓰기 잠금을
@@ -1357,8 +1372,8 @@ private:
     bool creating_ = false;
     // 공개 닫기의 guard다(SetCloseGuard — 없으면 null).
     EditorPackageCloseGuard* closeGuard_ = nullptr;
-    // 파일을 옮기기 전에 집합 밖의 읽기를 멈춘다(SetOutsideReadStop — 없으면 빈다).
-    Delegate<void()> outsideReadStop_;
+    // 파일을 옮기기 전에 집합 밖의 읽기를 멈춘다(AddOutsideReadStop).
+    MulticastDelegate<void()> outsideReadStops_;
     // 저장이 실행 취소 기록을 물을 곳이다(SetUndoRetention — 없으면 null).
     const EditorPackageUndoRetention* undoRetention_ = nullptr;
 };

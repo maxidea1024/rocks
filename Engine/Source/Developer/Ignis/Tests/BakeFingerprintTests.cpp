@@ -1,6 +1,7 @@
 // 굽기 입력 지문 시험이다(Docs/Design/Ignis 14.9.10절 "지문" — IG4b1): 값마다 항목 지문과 레벨 지문
 // 가운데 무엇이 달라지는지, 만드는 순서·품질·seed·−0과 관계없음, 표면을 평가하지 않은 추출과 같음,
 // 막힌 추출의 빈 지문, 부분 굽기, Level 인스턴스와 bakedLevels.
+#include "ExtractBothWays.h"
 #include "../Private/Extract/LightValues.h"
 #include "../Private/Fingerprint/BakeFingerprints.h"
 #include "AdoptLevelCopy.h"
@@ -98,7 +99,7 @@ bool CastsShadow(const BakeInstance& instance) noexcept {
 bool ExtractPrints(Fixture& fixture, TestWorld& target, BakeExtractResult& out) noexcept {
     BakeExtractOptions options = fixture.Options();
     options.evaluateSurfaces = false;
-    const bool extracted = ExtractBakeScene(*target.world, options, out).IsOk();
+    const bool extracted = ExtractBothWays(*target.world, options, out, fixture.cache).IsOk();
     PrintDiagnostics(out);
     return extracted && out.status == BakeExtractStatus::Ok;
 }
@@ -763,7 +764,7 @@ TEST(BakeFingerprint_PartialBuild) {
     partialOptions.evaluateSurfaces = false;
     partialOptions.buildLevels = levels;
     BakeExtractResult partial;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), partialOptions, partial).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), partialOptions, partial, fixture.cache).IsOk());
     REQUIRE(partial.status == BakeExtractStatus::Ok);
     CHECK(SameLevels(whole, partial));
     // 굽지 않는 Level의 인스턴스는 할당이 없다. 직접광을 가리므로 항목 지문은 남고 전체를 구울 때와
@@ -850,7 +851,7 @@ TEST(BakeFingerprint_LevelInstances) {
     extractOptions.evaluateSurfaces = false;
     extractOptions.supportLowQualityLightmaps = !extractOptions.supportLowQualityLightmaps;
     BakeExtractResult other;
-    REQUIRE(ExtractBakeScene(world, extractOptions, other));
+    REQUIRE(ExtractBothWays(world, extractOptions, other, fixture.cache));
     CHECK(SameLevels(two, other));
     CHECK(two.bakeFingerprint != other.bakeFingerprint);
 }
@@ -882,7 +883,7 @@ TEST(BakeFingerprint_PublishLevels) {
         BakeExtractOptions extractOptions = fixture.Options();
         extractOptions.evaluateSurfaces = false;
         extractOptions.buildLevels = levels;
-        const auto extracted = ExtractBakeScene(world, extractOptions, out);
+        const auto extracted = ExtractBothWays(world, extractOptions, out, fixture.cache);
         return extracted ? ErrorCode::None : extracted.Error();
     };
     // 할당이 있는 인스턴스의 Level이 모두 고른 것인지다.

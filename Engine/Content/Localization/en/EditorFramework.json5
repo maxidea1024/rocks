@@ -701,6 +701,12 @@
     "Shell.Lighting.Completed": {
       "source": "Lighting build completed"
     },
+    "Shell.Lighting.EditBlocked": {
+      "source": "The edited level cannot be built"
+    },
+    "Shell.Lighting.EditBlockedDetail": {
+      "source": "The lighting is not saved until the problems are fixed or the edit is undone."
+    },
     "Shell.Lighting.Failed": {
       "source": "Lighting build failed"
     },
@@ -725,6 +731,9 @@
         "Time": "duration"
       }
     },
+    "Shell.Lighting.Unreadable": {
+      "source": "The edited level could not be read ({Error}). The build tries again by itself."
+    },
     "Shell.MajorTab.Home": {
       "source": "Home"
     },
@@ -748,6 +757,12 @@
     },
     "Shell.Menu.Build.CancelLightingTip": {
       "source": "Stops the lighting build that is running."
+    },
+    "Shell.Menu.Build.FollowEdits": {
+      "source": "Update While Editing"
+    },
+    "Shell.Menu.Build.FollowEditsTip": {
+      "source": "Starts the build over with the new scene when you edit the level during the build. Turn it off to finish a long build with the scene it started with."
     },
     "Shell.Menu.Build.High": {
       "source": "High"
