@@ -220,10 +220,7 @@ bool NetPlacementWriter::UpdateBlocks(Span<const MovedActor> moved, NetJobRunner
     runner.Run(count, [this, moved](usize at, uint32) noexcept {
         Read(*blocks_[at], moved.Mid(at * BlockSize, BlockSize));
     });
-    const NetJobTimes& times = runner.LastTimes();
-    work.workNs += times.workNs;
-    work.workers = math::Max(work.workers, times.workers);
-    work.repaired += times.repaired;
+    work.Add(runner.LastTimes());
 
     bool isAtOnce = true;
     for (usize index = 0; index < moved.Size(); ++index) {

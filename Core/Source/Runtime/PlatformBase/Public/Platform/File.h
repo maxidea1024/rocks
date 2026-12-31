@@ -52,7 +52,11 @@ enum class FileOpenMode {
     ReadWriteExisting,
     CreateNew,
     // 기존 파일은 검사 완료 전에 잘릴 수 있으며 이후 Open 실패가 원본 복원을 의미하지 않는다.
-    CreateAlways
+    CreateAlways,
+    // 쓰기만 한다. 없으면 만들고, 쓴 것은 언제나 그때의 파일 끝에 붙는다(Seek은 쓰는 자리를 바꾸지
+    // 않는다). 여러 핸들이나 프로세스가 한 파일에 함께 붙여도 서로의 것을 덮지 않는다. 한 번의
+    // Write가 나뉘지 않는다는 보장은 없다. 읽기는 실패한다. AsyncWriteFile은 받지 않는다.
+    Append
 };
 
 enum class FileSeekOrigin {

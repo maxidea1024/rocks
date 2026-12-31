@@ -300,14 +300,22 @@ uint64 NetStatPublisher::Total(const NetStat& stat) const noexcept {
 
 NetHistogram NetStatPublisher::Distribution(const NetStat& stat) const noexcept {
     const HistogramState* state = FindHistogram(stat);
-    if (state == nullptr) {
-        NetHistogram empty;
-        empty.firstBound = NetHistogramFirstBound(stat.Unit());
-        return empty;
+    const NetHistogram sum = LifetimeDistribution(stat);
+    return state == nullptr || state->baseline.Count() == 0 ? sum : sum.Since(state->baseline);
+}
+
+uint64 NetStatPublisher::LifetimeTotal(const NetStat& stat) const noexcept {
+    return Tracks(stat) && stat.Kind() == NetStatKind::Counter ? SumCounter(stat) : 0;
+}
+
+NetHistogram NetStatPublisher::LifetimeDistribution(const NetStat& stat) const noexcept {
+    if (FindHistogram(stat) != nullptr) {
+        return SumHistogram(stat);
     }
 
-    const NetHistogram sum = SumHistogram(stat);
-    return state->baseline.Count() == 0 ? sum : sum.Since(state->baseline);
+    NetHistogram empty;
+    empty.firstBound = NetHistogramFirstBound(stat.Unit());
+    return empty;
 }
 
 NetStatSample NetStatPublisher::Sample(const NetStat& stat, uint32 age) const noexcept {

@@ -10,6 +10,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <NetDiagnostics/NetMetrics.h>
 #include <NetGame/NetHostTypes.h>
 #include <NetGame/NetPlayer.h>
 #include <NetReplication/NetServerRpcs.h>
@@ -178,6 +179,9 @@ private:
     void RemoveEntry(ObjectHandle player) noexcept;
     void RemoveLeftPlayers(GameInstance& game) noexcept;
     void HandleSocketFailure(ErrorCode error) noexcept;
+    // 운영 지표를 켠다. 켜지 못해도 서버는 돈다.
+    void StartMetrics(StringView serverName, uint32 tickRate) noexcept;
+    NetMetricsState MetricsState() noexcept;
     void UpdateTick() noexcept;
     void RecordTickStats() noexcept;
     // 끝점의 시계가 모은 단계의 시간을 통계에 넣고 비운다.
@@ -217,6 +221,10 @@ private:
     uint64 lastStepNs_ = 0;
     // 통계에 이미 더한 값이다.
     NetTickStats recordedTicks_;
+    // 전용 서버가 듣는 동안만 돈다. 세션의 끝점을 읽는다.
+    NetMetrics metrics_;
+    // 마지막 송신을 나눠 맡은 스레드 수다. 게임 스레드도 든다.
+    uint32 workers_ = 1;
     // 듣기 시작할 때 정하고 접속하는 쪽에 알린 것이다.
     double tickMs_ = 0.0;
     uint32 checksumInterval_ = 0;

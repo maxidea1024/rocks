@@ -18,6 +18,8 @@ public sealed class DedicatedServer : EngineModuleRules
 
     // HostConfig, LogHost, TraceControl, TraceCapture: the settings, log and trace boot. Localization: the source text provider.
     // NetSession: the net.tick.rate console variable. NetGame: the network host of the game, so that every dedicated server takes players.
+    // NetDiagnostics: whether the writer of the server metrics is stuck at exit.
     protected override string[] PrivateDependencies =>
-        ["HostConfig", "Projects", "LogHost", "TraceControl", "TraceCapture", "Localization", "NetSession", "NetGame"];
+        ["HostConfig", "Projects", "LogHost", "TraceControl", "TraceCapture", "Localization", "NetSession", "NetGame",
+            "NetDiagnostics"];
 }

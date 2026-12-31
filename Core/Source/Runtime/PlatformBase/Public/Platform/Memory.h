@@ -13,6 +13,12 @@ ROCKS_PLATFORMBASE_API void* AlignedAllocate(usize bytes, usize alignment) noexc
 // 이 계층에는 소유권 ledger가 없으므로 foreign pointer나 중복 해제를 검증하지 않는다.
 ROCKS_PLATFORMBASE_API void AlignedFree(void* address) noexcept;
 
+// 이 프로세스가 지금 차지한 실제 메모리(byte)를 쓰고 true를 돌려준다. Windows는 working set,
+// POSIX는 resident set이다. 다른 프로세스와 나눠 쓰는 쪽(실행 파일 등)도 든다. OS 조회가 실패하면
+// false이고 bytes는 그대로다. 어느 스레드에서나 부를 수 있다. 운영 지표가 쓴다. 자주 부를 만큼 싸지
+// 않다.
+ROCKS_PLATFORMBASE_API bool TryProcessResidentMemory(uint64& bytes) noexcept;
+
 // ---- byte 범위 연산(UE FMemory::Memcpy·Memmove·Memset·Memzero·Memcmp 대응) ----
 // C 표준 함수(memcpy 등)를 직접 부르지 않고 이 함수를 쓴다. 컴파일러 builtin으로 내려가므로 크기가
 // 상수면 인라인 명령으로 바뀐다. 모든 함수는 bytes가 0이면 포인터를 보지 않는다(null이어도 된다 —

@@ -313,8 +313,19 @@ TEST(NetStat_PublisherAggregatesRatesAndDistributions) {
     first.Add(TestBytes, 7);
     first.Record(TestSize, 9.0);
     CHECK(publisher.Total(TestBytes) == 7 && publisher.Distribution(TestSize).Count() == 1);
+    // Reset 앞의 것과 뗀 블록의 것도 든 누적이다.
+    CHECK(publisher.LifetimeTotal(TestBytes) == 457);
+    CHECK(publisher.LifetimeDistribution(TestSize).Count() == 2);
     publisher.Detach(first);
     publisher.Detach(unmeasured);
+    publisher.Reset();
+    CHECK(publisher.LifetimeTotal(TestBytes) == 457);
+    CHECK((publisher.LifetimeDistribution(TestSize).Count() == 2 &&
+           publisher.LifetimeDistribution(TestSize).sum == 73.0));
+    // 종류가 다르거나 등록하지 않은 것은 0이다.
+    CHECK((publisher.LifetimeTotal(TestSize) == 0 && publisher.LifetimeTotal(TestRtt) == 0));
+    CHECK(publisher.LifetimeTotal(TestNeverRegistered) == 0);
+    CHECK(publisher.LifetimeDistribution(TestBytes).Count() == 0);
 }
 
 TEST(NetStat_PublisherHistoryWraps) {

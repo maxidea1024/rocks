@@ -10,17 +10,20 @@ TEST(DedicatedServerArguments_DefaultsRunUntilStopped) {
     auto parsed = ParseDedicatedServerArguments({}, rejected);
     REQUIRE(parsed);
     CHECK(parsed.Value().frames == 0 && parsed.Value().configPath == nullptr);
+    CHECK(parsed.Value().metricsPath.IsEmpty());
 }
 
 TEST(DedicatedServerArguments_ReadsKnownArguments) {
-    const StringView arguments[] = {"--set=net.tick.rate=30", "--frames", "120",
-                                    "--trace=default",        "--config", "Server.json5",
-                                    "--device-profile=Server"};
+    const StringView arguments[] = {
+        "--set=net.tick.rate=30",  "--frames",           "120",
+        "--trace=default",         "--config",           "Server.json5",
+        "--device-profile=Server", "--net-metrics-file", "Saved/metrics.jsonl"};
     StringView rejected;
     auto parsed = ParseDedicatedServerArguments(arguments, rejected);
     REQUIRE(parsed);
     CHECK(parsed.Value().frames == 120);
     CHECK(StringView(parsed.Value().configPath) == StringView("Server.json5"));
+    CHECK(parsed.Value().metricsPath == StringView("Saved/metrics.jsonl"));
     CHECK(rejected.IsEmpty());
 }
 
@@ -30,9 +33,17 @@ TEST(DedicatedServerArguments_RejectsUnknownAndIncomplete) {
         usize count;
     };
 
-    const Case cases[] = {{{"--window", ""}, 1},  {{"--frames", ""}, 1},   {{"--frames", "0"}, 2},
-                          {{"--frames", "x"}, 2}, {{"--frames", "-1"}, 2}, {{"--config", ""}, 1},
-                          {{"--config", ""}, 2},  {{"Map", ""}, 1},        {{"--set", ""}, 1}};
+    const Case cases[] = {{{"--window", ""}, 1},
+                          {{"--frames", ""}, 1},
+                          {{"--frames", "0"}, 2},
+                          {{"--frames", "x"}, 2},
+                          {{"--frames", "-1"}, 2},
+                          {{"--config", ""}, 1},
+                          {{"--net-metrics-file", ""}, 1},
+                          {{"--net-metrics-file", ""}, 2},
+                          {{"--config", ""}, 2},
+                          {{"Map", ""}, 1},
+                          {{"--set", ""}, 1}};
     for (const Case& test : cases) {
         StringView rejected;
         auto parsed = ParseDedicatedServerArguments(

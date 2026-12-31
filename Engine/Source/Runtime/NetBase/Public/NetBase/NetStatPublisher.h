@@ -97,6 +97,11 @@ public:
     // 히스토그램의 지금 누적 분포다. Reset 뒤로 센다.
     NetHistogram Distribution(const NetStat& stat) const noexcept;
 
+    // Reset과 무관한 누적값이다. 앞서 읽은 것과의 차로 구간의 값을 구하는 쪽이 쓴다. 뗀 블록의 것도
+    // 들어 있다. 등록하지 않았거나 종류가 다른 통계는 0이다.
+    uint64 LifetimeTotal(const NetStat& stat) const noexcept;
+    NetHistogram LifetimeDistribution(const NetStat& stat) const noexcept;
+
     // 이력에 든 칸 수다(최대 NetStatHistoryCount).
     uint32 SampleCount() const noexcept {
         return sampleCount_;

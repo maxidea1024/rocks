@@ -84,6 +84,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
         // 시험이 handshake·상태 wire·World 복제를 세션 없이 직접 돌린다(GameNetworking — EngineModular 링크).
+        "Engine/Source/Runtime/NetDiagnostics/Private/NetMetricsText.h",
         "Engine/Source/Runtime/NetReplication/Private/NetClientReferences.h",
         "Engine/Source/Runtime/NetReplication/Private/NetCompareReferences.h",
         "Engine/Source/Runtime/NetReplication/Private/NetLevelWire.h",

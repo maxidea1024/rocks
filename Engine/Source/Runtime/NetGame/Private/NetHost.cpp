@@ -218,6 +218,10 @@ const NetHostEnd& NetHost::LastEnd() const noexcept {
     return shared_->lastEnd;
 }
 
+ErrorCode NetHost::ServerFailure() const noexcept {
+    return shared_ ? shared_->serverFailure : ErrorCode::None;
+}
+
 uint32 NetHost::PlayerCount() const noexcept {
     return server_ ? server_->PlayerCount() : 0;
 }

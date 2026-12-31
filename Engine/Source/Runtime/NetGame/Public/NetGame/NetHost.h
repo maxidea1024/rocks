@@ -78,6 +78,10 @@ public:
     // 마지막 접속이 끝난 까닭이다. 다음 접속이 끝날 때까지 그대로다.
     const NetHostEnd& LastEnd() const noexcept;
 
+    // 듣던 소켓이 죽어 엔진을 끝내려 하는 서버면 그 오류다. 아니면 None이다. 서버를 띄운 쪽이
+    // Engine::Run 뒤, Engine::Shutdown 앞에 읽어 프로세스의 종료 코드를 정한다.
+    ErrorCode ServerFailure() const noexcept;
+
     // 로그인한 접속자(NetPlayer)다. 들어온 차례다. 서버가 아니면 0이다.
     uint32 PlayerCount() const noexcept;
     // 범위 밖이면 null handle이다.

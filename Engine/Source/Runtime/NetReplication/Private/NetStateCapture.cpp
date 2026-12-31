@@ -468,10 +468,7 @@ void NetStateCapture::CaptureBatch(usize count, const NetValueContext& context,
     const NetReferenceCodec* const known = context.references;
     runner.Run(count,
                [this, known](usize at, uint32) noexcept { QuantizePlain(*jobs_[at], known); });
-    const NetJobTimes& times = runner.LastTimes();
-    result.work.workNs += times.workNs;
-    result.work.workers = math::Max(result.work.workers, times.workers);
-    result.work.repaired += times.repaired;
+    result.work.Add(runner.LastTimes());
     result.jobs += static_cast<uint32>(count);
     ++result.batches;
 

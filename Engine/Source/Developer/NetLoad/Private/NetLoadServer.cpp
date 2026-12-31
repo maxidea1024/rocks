@@ -173,6 +173,11 @@ Result<void> NetLoadServer::TryPrepareSettings(const NetLoadDesc& desc) noexcept
         }
     }
 
+    // 재는 것에 지표의 메모리와 로그가 섞이지 않는다. 지표의 비용은 desc.settings로 켜서 잰다.
+    if (auto set = SetNumber("net.metrics.interval_ms", 0); !set) {
+        return set;
+    }
+
     // 메모리의 합격선은 캡처 ring을 빼고 본다(11.4절).
     if (auto set = SetNumber("net.capture.ring_bytes", 0); !set) {
         return set;
