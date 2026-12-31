@@ -156,6 +156,7 @@
 | `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다 | 7.64 |
 | 고친 것이 적은데도 빌드의 앞이나 끝에서 자식 프로세스 없이 30초~1분씩 멈춘다 | 7.65 |
 | 바쁜 PC에서 컴파일이나 링크가 `exceeded its 5-minute time limit`(링크는 `20-minute`)으로 실패한다 | 7.66 |
+| 도구 시험이 `were not built from the current sources`로 시작하지 않는다 | 7.67 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1131,6 +1132,13 @@
 - **원인:** 제한을 벽시계로만 재었다. CPU나 디스크를 기다리느라 늦은 도구도 멈춘 도구로 보았다.
 - **고침:** 제한을 넘겨도 CPU 시간이나 입출력이 늘고 있으면 끊지 않는다. 컴파일은 30분, 링크는 60분이 마지막 한도다. 지금의 오류는 `was stopped by its time limit`이고 끊은 까닭이 함께 나온다. Mac은 아직 전처럼 기준 시간에 끊는다.
 - **스펙:** [UnityBuildPch 13.1절](../Design/UnityBuildPch.ko.md)
+
+### 7.67 도구 시험이 옛 DLL로 돌아 고친 코드를 보지 않는다
+
+- **증상:** 고친 뒤 시험이 통과했는데 새로 더한 시험이 결과에 없다. 지금은 시험 프로그램이 `The DLLs in ... were not built from the current sources`로 시작하지 않는다.
+- **원인:** `Programs/Rocks.Tools.csproj`는 `Rocks.Build.Tests`, `Rocks.Build.IntegrationTests`, `Rocks.Commandlet.Tests`를 빌드하지 않는다. 이것만 빌드하고 시험 DLL을 직접 돌리면 옛 DLL이 돈다.
+- **고침:** 네 시험 프로그램이 시작할 때 PDB에 적힌 소스 해시를 지금 파일과 견준다(`SourceFreshness`). 바뀌거나 없어지거나 새로 생긴 소스가 있으면 이름을 말하고 종료 코드 2로 끝난다. 오류에 적힌 `dotnet build <프로젝트> -c Debug`를 돌리고 다시 시험한다.
+- **아니었던 것:** 도구 빌드에 시험 프로젝트를 더하는 방법은 쓰지 않았다. 시험을 돌리지 않는 빌드까지 모두 느려진다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
