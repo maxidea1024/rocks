@@ -249,10 +249,11 @@ TEST(WorldIntegration_TerrainTextureUsesStreamingMultiplier) {
           rig.recorded.Measures(GrassTexture, 50.0f, 1 - rig.recorded.PageUser()));
     CHECK(rig.recorded.Fixes(GrassTexture, TerrainPageSize));
 
-    // 0이면 화면이 요구하는 크기가 없다.
+    // 0이면 가장 작은 mip만 요구한다. 기록할 수 있는 가장 작은 계수다(RenderSceneTextureUses.cpp의
+    // SmallestTexelFactor).
     desc.streamingDistanceMultiplier = 0.0f;
     REQUIRE(rig.Update(desc, rig.grass) && rig.Step());
-    CHECK(rig.recorded.Measures(GrassTexture, 0.0f, 1 - rig.recorded.PageUser()));
+    CHECK(rig.recorded.Measures(GrassTexture, 1.0e-6f, 1 - rig.recorded.PageUser()));
     CHECK(rig.recorded.Fixes(GrassTexture, TerrainPageSize));
 }
 

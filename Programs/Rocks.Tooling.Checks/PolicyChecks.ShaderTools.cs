@@ -58,12 +58,6 @@ public static partial class PolicyChecks
     // OpenSystem이 아닌 Open 호출이다(DynamicLibrary::Open(absolutePath)). DynamicLibrary를 쓰는 파일에서만 본다.
     private static readonly Regex AbsoluteOpenCall = Pattern("\\bOpen\\s*\\(");
 
-    // 셰이더 도구 binary인가다: 워커가 여는 runtime·tool 파일이 있는 binary 라이브러리다. 실행 파일 옆에 복사만 하는 redist와 헤더·import
-    // 라이브러리만 가진 vendor 런타임 SDK(NvidiaDlss·IntelXeSS — Docs/Design/Renderer 50.7·50.8절)는 셰이더 도구가 아니다.
-    private static bool IsShaderToolBinary(ThirdPartyManifest manifest) =>
-        manifest.Binary is null || manifest.Binary.Hosts.Values.Any(host =>
-            host.Files.Any(file => file.Role is ThirdPartyFileRole.Runtime or ThirdPartyFileRole.Tool));
-
     private static bool UnderAny(string relative, IEnumerable<string> prefixes) =>
         prefixes.Any(prefix => relative.StartsWith(prefix, StringComparison.Ordinal));
 
@@ -98,8 +92,7 @@ public static partial class PolicyChecks
                 continue; // manifest 오류는 ThirdParty 검사가 보고한다.
             }
 
-            // 셰이더 도구 binary만 본다(IsShaderToolBinary).
-            if (manifest.Kind != ThirdPartyKind.Binary || !IsShaderToolBinary(manifest))
+            if (!manifest.IsShaderTool)
             {
                 continue;
             }

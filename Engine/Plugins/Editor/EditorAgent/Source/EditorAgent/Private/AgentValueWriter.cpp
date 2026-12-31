@@ -1,5 +1,7 @@
 #include "AgentValueWriter.h"
 
+#include "AgentStructMembers.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
@@ -18,11 +20,6 @@ namespace {
 
 constexpr usize RotationAngles = 3;
 constexpr usize RotationMembers = 4;
-
-StringView FieldToolName(const FieldSchema& field) noexcept {
-    const Span<const char> name = field.toolName.IsEmpty() ? field.name : field.toolName;
-    return StringView(name.Data(), name.Size());
-}
 
 // 단일 값이 아니라 필드를 통째로 바꿔야 하는 종류인지다.
 bool IsWholeValue(ValueKind kind) noexcept {
@@ -146,9 +143,14 @@ bool AgentValueWriter::WriteAt(const Target& target, JsonValue value,
 
 bool AgentValueWriter::WriteMembers(const Target& target, StructView view, JsonValue list,
                                     StringBuilderBase& why) noexcept {
-    const Span<const FieldSchema> fields = view.Schema().fields;
+    const AgentStructMembers members(view);
+    if (members.Count() == 0) {
+        static_cast<void>(why.TryAppendFormat("{}: expected an object of members", target.path));
+        return false;
+    }
+
     // 회전은 사람이 읽는 각도로 받는다(AgentValueReader와 짝이다).
-    const bool angles = fields.Size() == RotationMembers && list.Size() == RotationAngles &&
+    const bool angles = members.Count() == RotationMembers && list.Size() == RotationAngles &&
                         target.path.EndsWith("rotation");
     double turned[RotationMembers] = {};
     if (angles) {
@@ -171,9 +173,9 @@ bool AgentValueWriter::WriteMembers(const Target& target, StructView view, JsonV
         turned[1] = rotation.y;
         turned[2] = rotation.z;
         turned[3] = rotation.w;
-    } else if (list.Size() != fields.Size()) {
+    } else if (list.Size() != members.Count()) {
         static_cast<void>(why.TryAppendFormat("{}: expected {} numbers but got {}", target.path,
-                                              fields.Size(), list.Size()));
+                                              members.Count(), list.Size()));
         return false;
     }
 
@@ -182,9 +184,9 @@ bool AgentValueWriter::WriteMembers(const Target& target, StructView view, JsonV
     TextCodecContext context(world_.Objects().Types(), options, diagnostics, allocator_);
     StringBuilder<256> member(allocator_);
     StringBuilder<64> number(allocator_);
-    for (usize index = 0; index < fields.Size(); ++index) {
+    for (usize index = 0; index < members.Count(); ++index) {
         member.Clear();
-        member.AppendFormat("{}.{}", target.path, FieldToolName(fields[index]));
+        member.AppendFormat("{}.{}", target.path, members.Name(index));
         const Target inner{target.object, target.type, member.View()};
         if (!angles) {
             if (!WriteAt(inner, list.At(index), why)) {
