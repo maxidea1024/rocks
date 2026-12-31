@@ -151,10 +151,11 @@ Result<void> FontEditorWindow::BuildImport(const AssetEditorArgs& editor) noexce
             .font = asset_,
             .kinds = editor.details.kinds,
             .dialogs = SharedPtr<NewAssetDialogs>(dialogs.Value()),
-            .assign = Delegate<bool(const TypefaceEntryRef&, ObjectHandle)>::CreateLambda(
+            .assign = Delegate<Result<void>(const TypefaceEntryRef&, ObjectHandle)>::CreateLambda(
                 [weak = WeakFromThis()](const TypefaceEntryRef& entry, ObjectHandle face) noexcept {
                     const auto live = weak.Lock();
-                    return live && live->panel_ && live->panel_->AssignFace(entry, face);
+                    return live && live->panel_ ? live->panel_->AssignFace(entry, face)
+                                                : Result<void>::Failure(ErrorCode::NotReady);
                 })});
     if (!import) {
         return Result<void>::Failure(import.Error());

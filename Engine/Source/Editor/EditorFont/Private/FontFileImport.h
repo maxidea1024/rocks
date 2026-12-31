@@ -32,8 +32,8 @@ struct FontFileImportArgs {
     AssetId font{};
     AssetKindRegistry* kinds = nullptr;
     SharedPtr<NewAssetDialogs> dialogs{};
-    // entry에 새 face를 넣는다. 그사이 entry가 바뀌었으면 거짓이다.
-    Delegate<bool(const TypefaceEntryRef&, ObjectHandle)> assign{};
+    // entry에 새 face를 넣는다. 그사이 entry가 바뀌었거나 사라졌으면 NotFound다.
+    Delegate<Result<void>(const TypefaceEntryRef&, ObjectHandle)> assign{};
 };
 
 // 조합 글꼴 패널의 "파일 고르기"다(Docs/Design/Font 17.5절 — UE

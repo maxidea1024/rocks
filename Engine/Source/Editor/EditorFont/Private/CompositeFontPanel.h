@@ -82,9 +82,10 @@ public:
     // 지금 다시 맞춘다.
     void Refresh() noexcept;
 
-    // entry가 읽은 때 그대로면 face를 바꾼다. 묻는 창을 거친 가져오기가 부른다. 그사이 바뀌었으면
-    // 거짓이다.
-    bool AssignFace(const TypefaceEntryRef& entry, ObjectHandle face) noexcept;
+    // entry가 읽은 때 그대로면 face를 바꾼다. 묻는 창을 거친 가져오기가 부른다. 오류: 그사이
+    // entry가 바뀌었거나 사라졌음 NotFound, 놓은 뒤 NotReady, 읽기 전용 PermissionDenied, 편집의
+    // 오류.
+    Result<void> AssignFace(const TypefaceEntryRef& entry, ObjectHandle face) noexcept;
 
     // 지금 보이는 글꼴의 검사 결과다.
     Span<const FontIssue> Issues() const noexcept {

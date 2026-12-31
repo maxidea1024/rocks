@@ -77,6 +77,16 @@ bool CompositeFontEdits::CanEdit() const noexcept {
     return !args_.document->IsReadOnly();
 }
 
+Result<void> CompositeFontEdits::CheckListed(const FontFamilyRef& family) const noexcept {
+    CompositeFontView view(allocator_);
+    if (auto read = ReadCompositeFont(args_.document->History(), args_.font, view); !read) {
+        return read;
+    }
+
+    return view.Find(family) != nullptr ? Result<void>::Success()
+                                        : Result<void>::Failure(ErrorCode::NotFound);
+}
+
 template <class T, class Write>
 Result<void> CompositeFontEdits::EditObject(ObjectHandle object, StringView field, StringView title,
                                             uint64 transaction, Write&& write) noexcept {
@@ -150,6 +160,10 @@ Result<void> CompositeFontEdits::EditSub(const FontFamilyRef& family, StringView
                                          StringView title, Write&& write) noexcept {
     if (family.kind != FontFamilyKind::Sub || family.sub.IsNull()) {
         return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto listed = CheckListed(family); !listed) {
+        return listed;
     }
 
     return EditObject<FontSubTypeface>(family.sub, field, title, 0, Forward<Write>(write));
@@ -308,6 +322,10 @@ Result<void> CompositeFontEdits::BeginScaling(const FontFamilyRef& family) noexc
     if (family.kind == FontFamilyKind::Default ||
         (family.kind == FontFamilyKind::Sub && family.sub.IsNull())) {
         return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto listed = CheckListed(family); !listed) {
+        return listed;
     }
 
     const TransactionHistory& history = args_.document->History();
@@ -534,8 +552,10 @@ Result<void> CompositeFontEdits::SetDisplayName(const FontFamilyRef& family,
 
 Result<void> CompositeFontEdits::SetCultures(const FontFamilyRef& family,
                                              StringView cultures) noexcept {
-    NamePool& names = *args_.document->History().Registry().Names();
-    Array<Name> wanted(allocator_);
+    ObjectRegistry& registry = args_.document->History().Registry();
+    NamePool& names = *registry.Names();
+    // 객체의 필드로 옮기므로 객체의 allocator로 만든다(이동 대입은 allocator도 옮긴다).
+    Array<Name> wanted(registry.ObjectAllocator());
     StringView rest = cultures;
     while (!rest.IsEmpty()) {
         const usize found = rest.Find(";");

@@ -203,7 +203,7 @@ Result<void> CharacterRangeTile::BuildBounds(ui::StackPanel& column) noexcept {
         SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
     auto first = BuildBound(false);
     auto last = BuildBound(true);
-    auto dash = ui::MakePlainLabel(allocator_, context_->ui.shaper, Text::FromValue("-"),
+    auto dash = ui::MakePlainLabel(allocator_, context_->ui.shaper, Text(Invariant("-")),
                                    context_->ui.fontSize);
     if (!row || !first || !last || !dash) {
         return Result<void>::Failure(!row     ? row.Error()
@@ -330,6 +330,10 @@ Result<void> CharacterRangeTile::Sync(const FontFamilyView& family, uint32 index
         shown = ShowBlock();
     }
 
+    if (shown && hasFocus_) {
+        FillBlocks();
+    }
+
     if (shown) {
         shown = marker_->Show(notes);
     }
@@ -361,7 +365,7 @@ Result<void> CharacterRangeTile::ShowBlock() noexcept {
     const int32 block = context_->blocks != nullptr ? context_->blocks->IndexOf(range_) : -1;
     const StringView name =
         block >= 0 ? context_->blocks->Names()[static_cast<usize>(block)] : StringView{};
-    // 구간이 수십 개일 수 있으므로 목록은 펼칠 때 채운다.
+    // 구간이 수십 개일 수 있으므로 목록은 펼치거나 초점이 들어올 때 채운다.
     listsBlocks_ = false;
     Result<void> shown = blocks_->SetOptions(block >= 0 ? Span<const StringView>(&name, 1)
                                                         : Span<const StringView>{},
@@ -377,6 +381,15 @@ Result<void> CharacterRangeTile::ShowBlock() noexcept {
 
     return ui::SetTextToolTip(*blocks_, allocator_, context_->ui.shaper,
                               Text::FromValue(toolTip.View()));
+}
+
+void CharacterRangeTile::OnFocusWithinChanged(uint32 user, bool within) noexcept {
+    SizeBox::OnFocusWithinChanged(user, within);
+    hasFocus_ = within;
+    if (within) {
+        // 알림 안에서는 트리를 바꿀 수 없다. 다음에 맞출 때 목록을 채운다.
+        (void)context_->requestSync.ExecuteIfBound();
+    }
 }
 
 void CharacterRangeTile::FillBlocks() noexcept {

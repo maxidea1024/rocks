@@ -13,12 +13,15 @@
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/InlineEditableText.h>
+#include <ToolElements/Controls/SearchableComboBox.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // 조합 글꼴 패널이다(Docs/Design/Font 17.5·17.10절): 구역과 칸이 문서를 따르고, 더하면 바로 이름을
@@ -85,7 +88,7 @@ struct PanelBench {
         for (int frame = 0; frame < 4; ++frame) {
             clock.Advance(0.016);
             app.BeginFrame();
-            CHECK(app.PrepareLayout(ui::Geometry::Root(PanelView, {}), 1));
+            CHECK(app.PrepareLayout(ui::Geometry::Root(size, {}), 1));
         }
     }
 
@@ -132,6 +135,7 @@ struct PanelBench {
     ui::ManualClock clock;
     ui::Application app;
     SharedPtr<CompositeFontPanel> panel;
+    Vec2 size = PanelView;
     TypefaceEntryRef chosen{};
     int chosenCount = 0;
     bool ready = false;
@@ -272,6 +276,61 @@ TEST(CompositeFontPanel_EditsRanges) {
     CHECK(section.RangeCount() == 0);
 }
 
+// 블록 목록은 펼치지 않아도 초점이 있으면 다 있다: 닫힌 콤보의 ↑↓가 앞뒤 블록을 고른다.
+TEST(CompositeFontPanel_StepsRangeBlocks) {
+    AssetEnv env;
+    PanelBench at(env, "font-panel-blocks", "font-panel-blocks-engine");
+    REQUIRE(at.ready && at.Press(at.panel->AddFamilyButton()));
+    at.Key(input::Key::Escape);
+    FontFamilySection& section = *at.panel->Section(2);
+    REQUIRE(at.Press(section.AddRangeButton()) && section.RangeCount() == 1);
+    editor::CharacterRangeTile& tile = *section.RangeTile(0);
+    CHECK(tile.Blocks()->OptionCount() == 0);
+    REQUIRE(at.app.SetFocus(0, *tile.Blocks()->Combo()));
+    at.Frames();
+    const usize count = tile.Blocks()->OptionCount();
+    REQUIRE(count > 300);
+    at.Key(input::Key::Down);
+    const FontCodePointRange first = at.font.View().families[2].ranges[0];
+    CHECK(first.last > first.first && tile.Range() == first);
+    // 고른 뒤에도 목록이 남아 이어서 고른다.
+    CHECK(tile.Blocks()->OptionCount() == count);
+    at.Key(input::Key::Down);
+    const FontCodePointRange second = at.font.View().families[2].ranges[0];
+    CHECK(!(second == first));
+    at.Key(input::Key::Up);
+    CHECK(at.font.View().families[2].ranges[0] == first);
+}
+
+// 다시 맞춰도 칸이 쥔 글꼴 파일을 다시 읽지 않는다.
+TEST(CompositeFontPanel_KeepsFontFiles) {
+    AssetEnv env;
+    PanelBench at(env, "font-panel-files", "font-panel-files-engine");
+    REQUIRE(at.ready);
+    editor::TypefaceEntryTile& tile = *at.panel->Section(0)->EntryTile(0);
+    REQUIRE(tile.File());
+    const WeakPtr<const editor::EditedFontFile> before(tile.File());
+    at.Changed();
+    CHECK(tile.File() && before.Lock() == tile.File());
+}
+
+// 더한 칸이 화면 밖이면 보이는 데까지 스크롤한다.
+TEST(CompositeFontPanel_ScrollsToAddedEntries) {
+    AssetEnv env;
+    PanelBench at(env, "font-panel-scroll", "font-panel-scroll-engine");
+    REQUIRE(at.ready);
+    at.size = {700, 300};
+    at.Frames();
+    FontFamilySection& section = *at.panel->Section(0);
+    CHECK(at.panel->Scroll()->GetScrollOffset() == 0.0f);
+    for (int added = 0; added < 8; ++added) {
+        REQUIRE(at.Press(section.AddEntryButton()));
+        at.Key(input::Key::Escape);
+    }
+
+    CHECK(section.EntryCount() == 9 && at.panel->Scroll()->GetScrollOffset() > 0.0f);
+}
+
 // 파일 고르기는 그때의 entry를 넘긴다. 답이 올 때 entry가 다르면 넣지 않는다.
 TEST(CompositeFontPanel_AssignsChosenFaces) {
     AssetEnv env;
@@ -282,17 +341,18 @@ TEST(CompositeFontPanel_AssignsChosenFaces) {
     at.Key(input::Key::Escape);
     REQUIRE(at.Press(section.EntryTile(1)->ChooseFileButton()));
     REQUIRE(at.chosenCount == 1 && at.chosen.index == 1);
-    CHECK(at.panel->AssignFace(at.chosen, at.font.faces.face));
+    REQUIRE(at.panel->AssignFace(at.chosen, at.font.faces.face));
     at.Changed();
     CHECK(at.font.View().families[0].entries[1].face == at.font.faces.face &&
           at.panel->Issues().IsEmpty());
-    CHECK(!at.panel->AssignFace(at.chosen, {}));
+    CHECK(at.panel->AssignFace(at.chosen, {}).Error() == ErrorCode::NotFound);
     CHECK(at.font.View().families[0].entries[1].face == at.font.faces.face);
 
     // 놓은 뒤에는 아무것도 고치지 않는다.
     at.chosen.seen.face = at.font.faces.face;
     at.panel->Release();
-    CHECK(!at.panel->AssignFace(at.chosen, {}) && at.panel->SectionCount() == 0);
+    CHECK(at.panel->AssignFace(at.chosen, {}).Error() == ErrorCode::NotReady &&
+          at.panel->SectionCount() == 0);
 }
 
 } // namespace composite_font_panel_tests_file

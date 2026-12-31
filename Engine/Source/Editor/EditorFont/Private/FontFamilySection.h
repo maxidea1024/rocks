@@ -68,6 +68,9 @@ public:
         return entries_[index].Get();
     }
 
+    // 같은 칸을 스크롤에 넘길 때 쓴다.
+    SharedPtr<ui::Element> EntryElement(usize index) const noexcept;
+
     usize RangeCount() const noexcept {
         return ranges_.Size();
     }

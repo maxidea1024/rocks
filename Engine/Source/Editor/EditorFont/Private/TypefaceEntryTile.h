@@ -52,6 +52,11 @@ public:
         return entry_;
     }
 
+    // 하위 face 목록을 읽은 파일이다(시험). face가 비었거나 읽지 못했으면 null이다.
+    const SharedPtr<const EditedFontFile>& File() const noexcept {
+        return file_;
+    }
+
     // 칸의 부품이다(시험).
     ui::InlineEditableText* NameText() const noexcept {
         return name_.Get();

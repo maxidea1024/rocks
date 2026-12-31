@@ -52,7 +52,7 @@ struct FontFamilyView {
 
     // 이 이름의 entry 번호다(Name의 비교 — 대소문자 무시). 없으면 entries.Size()다. except 번째는
     // 보지 않는다.
-    usize IndexOfName(Name name, usize except = static_cast<usize>(-1)) const noexcept;
+    usize IndexOfName(Name name, usize except = IndexNone) const noexcept;
 
     FontFamilyRef ref{};
     Array<TypefaceEntryView> entries;

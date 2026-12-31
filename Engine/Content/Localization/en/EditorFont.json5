@@ -113,8 +113,11 @@
     "FontEditor.Import.AskFailed": {
       "source": "The font file could not be chosen ({Error})."
     },
+    "FontEditor.Import.AssignFailed": {
+      "source": "{Path} was created, but it could not be used in the typeface entry ({Error})."
+    },
     "FontEditor.Import.Failed": {
-      "source": "{File} could not be imported to {Path}. {Reason}"
+      "source": "{File} could not be imported to {Path}: {Reason}."
     },
     "FontEditor.Import.FileTitle": {
       "source": "Choose Font File"

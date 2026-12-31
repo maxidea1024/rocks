@@ -57,7 +57,8 @@ Optional<uint32> ReadCodePointCharacter(StringView text) noexcept {
 
 Optional<uint32> ReadCodePointHex(StringView text) noexcept {
     StringView digits = text.TrimAscii();
-    if (digits.StartsWith("0x") || digits.StartsWith("U+")) {
+    if (digits.StartsWith("0x") || digits.StartsWith("0X") || digits.StartsWith("U+") ||
+        digits.StartsWith("u+")) {
         digits = digits.SliceBytes(2, digits.ByteCount() - 2);
     }
 

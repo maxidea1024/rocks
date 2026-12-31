@@ -60,6 +60,8 @@ public:
         return range_;
     }
 
+    void OnFocusWithinChanged(uint32 user, bool within) noexcept override;
+
     // 칸의 부품이다(시험).
     ui::SearchableComboBox* Blocks() const noexcept {
         return blocks_.Get();
@@ -102,8 +104,10 @@ private:
     // 처음과 끝, 적는 방법의 차례다.
     SharedPtr<ui::EditableTextBox> boxes_[2][NotationCount];
     SharedPtr<ui::Button> remove_;
-    // 콤보에 모든 블록이 들었다. 펼치기 전에는 지금 블록의 이름만 있다.
+    // 콤보에 모든 블록이 들었다. 펼치거나 초점이 들어오기 전에는 지금 블록의 이름만 있다.
     bool listsBlocks_ = false;
+    // 초점이 이 칸 안에 있다. 닫힌 콤보의 ↑↓가 항목을 바로 고르므로 목록이 다 있어야 한다.
+    bool hasFocus_ = false;
     // 부품이 range_를 보이고 있다.
     bool bound_ = false;
 };

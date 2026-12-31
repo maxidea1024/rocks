@@ -42,13 +42,16 @@ constexpr TextLiteral PathTitleText =
 constexpr TextLiteral AskFailedText =
     Loc("FontEditor.Import.AskFailed", "The font file could not be chosen ({Error}).");
 constexpr TextLiteral ImportFailedText =
-    Loc("FontEditor.Import.Failed", "{File} could not be imported to {Path}. {Reason}");
+    Loc("FontEditor.Import.Failed", "{File} could not be imported to {Path}: {Reason}.");
 constexpr TextLiteral PathTakenText =
     Loc("FontEditor.Import.PathTaken", "{Path} already exists. Choose another name.");
 constexpr TextLiteral NotAssignedText =
     Loc("FontEditor.Import.NotAssigned",
         "{Path} was created, but the font changed in the meantime. Choose the new font face in the "
         "typeface entry.");
+constexpr TextLiteral AssignFailedText =
+    Loc("FontEditor.Import.AssignFailed",
+        "{Path} was created, but it could not be used in the typeface entry ({Error}).");
 
 // 이름이 글자로 시작하지 않는 파일의 앞에 붙인다.
 constexpr StringView FaceNamePrefix = "Font";
@@ -219,12 +222,18 @@ bool FontFileImport::ImportTo(StringView file, StringView path) noexcept {
     const auto face =
         package ? packages.Registry().FindChild(packages.Access(), package.Value(), StringView())
                 : Result<ObjectHandle>::Failure(package.Error());
-    if (!face || !args_.assign.Execute(entry_, face.Value())) {
+    const Result<void> assigned =
+        face ? args_.assign.Execute(entry_, face.Value()) : Result<void>::Failure(face.Error());
+    if (!assigned) {
         Log::Warning(LogEditorFont,
                      "The font face '{Path}' was created but not assigned to its typeface entry "
                      "({Error})",
-                     path, ErrorCodeName(face ? ErrorCode::NotFound : face.Error()));
-        ShowError(Text::Format(NotAssignedText, {{"Path", Text::FromValue(path)}}));
+                     path, ErrorCodeName(assigned.Error()));
+        // entry가 바뀐 것은 사용자가 이어서 고르면 된다. 그 밖은 오류를 보인다.
+        ShowError(face && assigned.Error() == ErrorCode::NotFound
+                      ? Text::Format(NotAssignedText, {{"Path", Text::FromValue(path)}})
+                      : Text::Format(AssignFailedText, {{"Path", Text::FromValue(path)},
+                                                        {"Error", ErrorText(assigned.Error())}}));
         return false;
     }
 

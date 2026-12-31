@@ -320,13 +320,16 @@ Result<void> TypefaceEntryTile::ShowName() noexcept {
 }
 
 Result<void> TypefaceEntryTile::ShowSubFaces() noexcept {
-    file_ = {};
+    // 보이던 파일을 쥔 채 연다. 먼저 놓으면 이 칸만 쓰는 파일은 맞출 때마다 다시 읽힌다.
+    SharedPtr<const EditedFontFile> file;
     if (!entry_.seen.face.IsNull() && context_->openFace.IsBound()) {
         // 읽지 못하는 face의 까닭은 검사와 미리보기가 알린다.
-        if (auto file = context_->openFace.Execute(entry_.seen.face); file) {
-            file_ = Move(file.Value());
+        if (auto opened = context_->openFace.Execute(entry_.seen.face); opened) {
+            file = Move(opened.Value());
         }
     }
+
+    file_ = Move(file);
 
     // 하위 face가 하나면 고를 것이 없다.
     if (!file_ || file_->faces.Size() <= 1) {

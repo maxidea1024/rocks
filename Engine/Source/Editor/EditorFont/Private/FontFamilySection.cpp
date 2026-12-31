@@ -459,6 +459,10 @@ Result<void> FontFamilySection::BuildTiles(ui::StackPanel& column) noexcept {
     return column.TryAddSlot(SharedPtr<ui::Element>(entryTiles_), ui::Auto);
 }
 
+SharedPtr<ui::Element> FontFamilySection::EntryElement(usize index) const noexcept {
+    return SharedPtr<ui::Element>(entries_[index]);
+}
+
 Result<void> FontFamilySection::Sync(const FontFamilyView& family,
                                      Span<const FontIssue> issues) noexcept {
     if (!entryTiles_ || family.ref.kind != family_.kind) {

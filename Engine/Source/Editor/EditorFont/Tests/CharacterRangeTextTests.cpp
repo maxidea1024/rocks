@@ -44,8 +44,9 @@ TEST(FontCharacterRange_ReadsCodePoints) {
         CHECK(!ReadCodePointCharacter(unknown));
     }
 
-    for (const StringView same : {StringView("AC00"), StringView("0xac00"), StringView("U+AC00"),
-                                  StringView("  0xAC00 ")}) {
+    for (const StringView same :
+         {StringView("AC00"), StringView("0xac00"), StringView("U+AC00"), StringView("0XAC00"),
+          StringView("u+ac00"), StringView("  0xAC00 ")}) {
         CHECK(ReadCodePointHex(same) == Optional<uint32>(0xAC00));
     }
 

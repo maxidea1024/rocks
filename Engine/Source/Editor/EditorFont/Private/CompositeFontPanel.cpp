@@ -312,6 +312,11 @@ void CompositeFontPanel::StartPendingRename() noexcept {
                                            ui::ScrollIntoViewAlignment::Nearest);
             section->BeginRenameFamily();
         } else {
+            if (wanted.entry < section->EntryCount()) {
+                scroll_->RequestScrollIntoView(section->EntryElement(wanted.entry),
+                                               ui::ScrollIntoViewAlignment::Nearest);
+            }
+
             section->BeginRenameEntry(wanted.entry);
         }
 
@@ -332,9 +337,19 @@ void CompositeFontPanel::AddFamily() noexcept {
     }
 }
 
-bool CompositeFontPanel::AssignFace(const TypefaceEntryRef& entry, ObjectHandle face) noexcept {
-    return !released_ && edits_ && edits_->CanEdit() &&
-           context_->Accept(edits_->SetEntryFace(entry, face));
+Result<void> CompositeFontPanel::AssignFace(const TypefaceEntryRef& entry,
+                                            ObjectHandle face) noexcept {
+    if (released_ || !edits_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!edits_->CanEdit()) {
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    Result<void> assigned = edits_->SetEntryFace(entry, face);
+    (void)context_->Accept(assigned);
+    return assigned;
 }
 
 bool CompositeFontPanel::HasFaceErrors(ObjectHandle face) noexcept {

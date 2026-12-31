@@ -118,6 +118,14 @@ TEST(CompositeFontEdits_RejectsChangedEntries) {
     REQUIRE(at.edits.RemoveSubFamily(family));
     CHECK(at.edits.AddEntry(family).Error() == ErrorCode::NotFound);
     CHECK(at.edits.RemoveSubFamily(family).Error() == ErrorCode::NotFound);
+    const uint64 removed = at.font.document->Revision();
+    const StringView title = at.font.UndoTitle();
+    CHECK(at.edits.SetDisplayName(family, "Late").Error() == ErrorCode::NotFound);
+    CHECK(at.edits.SetCultures(family, "ko").Error() == ErrorCode::NotFound);
+    CHECK(at.edits.AddRange(family).Error() == ErrorCode::NotFound);
+    CHECK(at.edits.SetScaling(family, 2.0f).Error() == ErrorCode::NotFound);
+    CHECK(at.edits.BeginScaling(family).Error() == ErrorCode::NotFound && !at.edits.IsScaling());
+    CHECK(at.font.document->Revision() == removed && at.font.UndoTitle() == title);
 }
 
 TEST(CompositeFontEdits_SubFamilies) {

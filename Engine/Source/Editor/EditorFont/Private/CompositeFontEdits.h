@@ -111,6 +111,9 @@ public:
 
 private:
     // object의 최상위 필드 하나를 write로 고친다. write는 바뀌었는지를 준다.
+    // family가 지금 글꼴에 있는지다. 없으면(지워졌다) NotFound다. 지워진 객체도 실행 취소를 위해
+    // 살아 있으므로 객체의 조회로는 알 수 없다.
+    Result<void> CheckListed(const FontFamilyRef& family) const noexcept;
     template <class T, class Write>
     Result<void> EditObject(ObjectHandle object, StringView field, StringView title,
                             uint64 transaction, Write&& write) noexcept;
