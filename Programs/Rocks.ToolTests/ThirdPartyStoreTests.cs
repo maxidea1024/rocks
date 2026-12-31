@@ -70,6 +70,67 @@ internal static class ThirdPartyStoreTests
         suite.Add("ThirdPartyStore.QuarantineAttribute", QuarantineAttribute);
         suite.Add("ThirdPartyStore.RecordBlake3", () => RecordBlake3());
         suite.Add("ThirdPartyStore.DownloadOrigin", () => DownloadOrigin());
+        suite.Add("ThirdPartyStore.PackageOrigin", () => PackageOrigin());
+    }
+
+    // package 출처(Docs/Design/PinnedWarp.ko.md 2절): 패키지 하나를 받아 manifest가 적은 파일만 꺼낸다. 하나라도 틀리면 아무것도 설치하지 않는다.
+    private static async Task PackageOrigin()
+    {
+        using TemporaryDirectory fixture = new();
+        string mirror = fixture.FilePath("packages");
+        Directory.CreateDirectory(mirror);
+        byte[] library = "fake test library\n"u8.ToArray();
+        byte[] license = "fake license\n"u8.ToArray();
+
+        // name의 패키지를 entries로 만들고, 그 패키지에서 library와 license를 꺼내는 manifest를 읽는다.
+        ThirdPartyManifest WithPackage(string name, params (string Entry, byte[] Content)[] entries)
+        {
+            string path = Path.Combine(mirror, name + ".nupkg");
+            using (ZipArchive zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                foreach ((string entry, byte[] content) in entries)
+                {
+                    using Stream stream = zip.CreateEntry(entry).Open();
+                    stream.Write(content);
+                }
+            }
+
+            return Parse(fixture, "Fake" + name, $$"""
+                { "schema": 1, "kind": "binary", "name": "Fake{{name}}", "version": "1.0",
+                  "package": { "url": "https://127.0.0.1:1/{{name}}.nupkg", "sha256": "{{Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)))}}", "size": {{new FileInfo(path).Length}} },
+                  "hosts": { "windows-x64": { "files": [
+                    { "path": "fake.dll", "packagePath": "build/x64/fake.dll", "sha256": "{{Convert.ToHexStringLower(SHA256.HashData(library))}}", "size": {{library.Length}}, "role": "test" },
+                    { "path": "LICENSE.TXT", "packagePath": "LICENSE.TXT", "sha256": "{{Convert.ToHexStringLower(SHA256.HashData(license))}}", "size": {{license.Length}}, "role": "notice" } ] } },
+                  "notes": [ "fixture" ] }
+                """);
+        }
+
+        const string entry = "build/x64/fake.dll";
+        ThirdPartyManifest good = WithPackage("Good", (entry, library), ("LICENSE.TXT", license), ("build/arm64/fake.dll", license));
+        string store = fixture.FilePath("store");
+        ThirdPartyStoreEntry? installed = await ThirdPartyStore.InstallAsync(good, Host, new() { StoreRoot = store, Mirror = mirror });
+        string directory = Path.Combine(store, good.Binary!.Host(Host).StoreKey!);
+        Verify.That(installed is { Status: ThirdPartyStoreStatus.Installed } && File.ReadAllBytes(Path.Combine(directory, "fake.dll")).SequenceEqual(library) &&
+                    File.ReadAllBytes(Path.Combine(directory, "LICENSE.TXT")).SequenceEqual(license) && !Directory.Exists(Path.Combine(directory, "build")),
+            "only the listed package files are installed");
+        Verify.That(await ThirdPartyStore.InstallAsync(good, Host, new() { StoreRoot = store, Offline = true }) is { Status: ThirdPartyStoreStatus.Present },
+            "an installed package needs no download");
+        Verify.That(await ThirdPartyStore.InstallAsync(good, "macos-arm64", new() { StoreRoot = store }) is null, "package binary on another host");
+
+        // 저장소의 파일이 바뀌었으면 있다고 하지 않는다.
+        File.AppendAllText(Path.Combine(directory, "fake.dll"), "x");
+        await Verify.ThrowsAsync<InvalidOperationException>(() => ThirdPartyStore.InstallAsync(good, Host, new() { StoreRoot = store, Offline = true }));
+
+        ThirdPartyManifest noEntry = WithPackage("NoEntry", ("LICENSE.TXT", license));
+        ThirdPartyManifest changed = WithPackage("Changed", (entry, license), ("LICENSE.TXT", license));
+        ThirdPartyManifest damaged = WithPackage("Damaged", (entry, library), ("LICENSE.TXT", license));
+        File.AppendAllText(Path.Combine(mirror, "Damaged.nupkg"), "x");
+        foreach ((string label, ThirdPartyManifest manifest, string packages) in new[] { ("missing", good, fixture.FilePath("empty")),
+            ("no-entry", noEntry, mirror), ("changed", changed, mirror), ("damaged", damaged, mirror) })
+        {
+            string target = fixture.FilePath("store-" + label);
+            await ExpectNothingInstalled(manifest, target, new() { StoreRoot = target, Mirror = packages });
+        }
     }
 
     // download 출처(BuildTargets 3.5절 개정 45): 파일마다 받아 SHA-256·크기를 검사하고 manifest 경로에 둔다. 저장소 디렉터리 이름은

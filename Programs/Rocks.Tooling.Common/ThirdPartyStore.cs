@@ -46,9 +46,9 @@ public sealed record ThirdPartyStoreOptions
 /// 미리 빌드한 바이너리(manifest <c>kind: binary</c>)의 사용자 단위 내용 주소 저장소다(Docs/Design/ShaderSystem 8절 2항).
 /// <list type="bullet">
 /// <item>위치: Windows <c>%LOCALAPPDATA%\Rocks\ThirdParty\&lt;키&gt;\</c>, macOS <c>~/Library/Application Support/Rocks/ThirdParty/&lt;키&gt;/</c>. 키는
-/// archive SHA-256(build 출처), 파일 목록 지문(download 출처) 또는 파일 SHA-256(sdk 출처)이다(<see cref="ThirdPartyHost.StoreKey"/>).
+/// archive SHA-256(build 출처), 파일 목록 지문(download·package 출처) 또는 파일 SHA-256(sdk 출처)이다(<see cref="ThirdPartyHost.StoreKey"/>).
 /// archive 단위로 풀어 두므로 한 도구의 공유 라이브러리가 같은 디렉터리의 다른 라이브러리를 찾는다. download 출처는 파일마다 받아 SHA-256·크기를
-/// 검사한 뒤 manifest 경로에 둔다.</item>
+/// 검사한 뒤 manifest 경로에 둔다. package 출처는 공식 패키지 하나를 받아 manifest가 적은 파일만 꺼낸다.</item>
 /// <item>명시적인 bootstrap 명령에서만 받는다(UE GitDependencies와 같은 역할, SHA-256 검사). 빌드 action과 워커는 받지 않고
 /// <see cref="Verify"/>로 확인만 한다.</item>
 /// <item>순서: 저장소 아래 임시 디렉터리(<c>.partial-*</c>)에 받기 → archive SHA-256·크기 검사 → 풀기 → 파일 집합·SHA-256·크기 검사 →
@@ -140,7 +140,7 @@ public static class ThirdPartyStore
 
     /// <summary>
     /// 저장소 루트의 binary 라이브러리(두 외부 라이브러리 루트, 루트·이름 순)를 모두, 또는 <paramref name="library"/> 하나를 bootstrap한다.
-    /// 호스트 항목이 없는 sdk·system 라이브러리(호스트 전용)는 결과에서 빠진다. 사용 예(명령):
+    /// 호스트 항목이 없는 sdk·package·system 라이브러리(호스트 전용)는 결과에서 빠진다. 사용 예(명령):
     /// <c>Rocks.Build.Cli bootstrap --root . [--library DirectXShaderCompiler] [--mirror &lt;dir&gt;] [--offline true]</c>.
     /// </summary>
     /// <exception cref="FormatException">manifest 오류, 없는 라이브러리, binary가 아닌 라이브러리 지정, build 출처의 호스트 누락.</exception>
@@ -182,7 +182,7 @@ public static class ThirdPartyStore
     /// <param name="hostKey">호스트 키(<see cref="ThirdPartyManifest.CurrentHostKey"/>).</param>
     /// <param name="options">저장소·미러·오프라인 설정.</param>
     /// <param name="cancellationToken">취소. 취소되면 임시 디렉터리를 지우고 최종 디렉터리는 만들지 않는다.</param>
-    /// <returns>결과. 호스트 항목이 없으면 null이다(sdk·system 출처는 호스트 전용일 수 있다). build 출처의 호스트 누락은 오류다.</returns>
+    /// <returns>결과. 호스트 항목이 없으면 null이다(sdk·package·system 출처는 호스트 전용일 수 있다). build 출처의 호스트 누락은 오류다.</returns>
     /// <exception cref="InvalidOperationException">SHA-256·크기·파일 집합 불일치, 오프라인인데 없음, 다른 bootstrap 실행 중, 손상된 저장소 디렉터리.</exception>
     /// <exception cref="FormatException">build 출처 manifest가 이 호스트를 적지 않았다(호스트 누락).</exception>
     public static async Task<ThirdPartyStoreEntry?> InstallAsync(ThirdPartyManifest manifest, string hostKey, ThirdPartyStoreOptions options,
@@ -235,6 +235,11 @@ public static class ThirdPartyStore
             else if (binary.Origin == ThirdPartyBinaryOrigin.Download)
             {
                 await DownloadFilesAsync(manifest, host, partial, content, options, cancellationToken);
+            }
+            else if (binary.Package is ThirdPartyArchive package)
+            {
+                await AcquirePackageFilesAsync(manifest.Name, package, host.Files.Select(file => (file, file.PackagePath!)), partial, content, options,
+                    cancellationToken);
             }
             else
             {
@@ -529,20 +534,26 @@ public static class ThirdPartyStore
             throw new InvalidOperationException(problem);
         }
 
-        string downloaded = Path.Combine(partial, "package");
         Console.WriteLine($"note: {problem}; using the official package {package.Archive.Url} ({package.Archive.Size / 1_000_000} MB) instead");
-        await AcquireAsync(package.Archive, downloaded, options, cancellationToken);
-        CheckDigest(manifest.Name, package.Archive.FileName, downloaded, package.Archive.Sha256, package.Archive.Size);
+        await AcquirePackageFilesAsync(manifest.Name, package.Archive, host.Files.Select(file => (file, $"{package.Root}/{file.SdkPath}")), partial,
+            content, options, cancellationToken);
+    }
+
+    // 공식 패키지(zip 형식)를 받아 SHA-256을 확인하고, files의 파일만 꺼내 확인한다. files의 둘째 값은 패키지 안의 경로다.
+    private static async Task AcquirePackageFilesAsync(string library, ThirdPartyArchive package, IEnumerable<(ThirdPartyHostFile File, string Name)> files,
+        string partial, string content, ThirdPartyStoreOptions options, CancellationToken cancellationToken)
+    {
+        string downloaded = Path.Combine(partial, "package");
+        await AcquireAsync(package, downloaded, options, cancellationToken);
+        CheckDigest(library, package.FileName, downloaded, package.Sha256, package.Size);
         using ZipArchive zip = ZipFile.OpenRead(downloaded);
-        foreach (ThirdPartyHostFile item in host.Files)
+        foreach ((ThirdPartyHostFile file, string name) in files)
         {
-            string name = $"{package.Root}/{item.SdkPath}";
-            ZipArchiveEntry entry = zip.GetEntry(name)
-                ?? throw new InvalidOperationException($"{manifest.Name}: {package.Archive.FileName} has no {name}");
-            string target = Path.Combine(content, item.Path);
+            ZipArchiveEntry entry = zip.GetEntry(name) ?? throw new InvalidOperationException($"{library}: {package.FileName} has no {name}");
+            string target = Path.Combine(content, file.Path);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             entry.ExtractToFile(target);
-            CheckDigest(manifest.Name, name, target, item.Sha256!, item.Size!.Value);
+            CheckDigest(library, name, target, file.Sha256!, file.Size!.Value);
         }
     }
 
