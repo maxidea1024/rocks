@@ -153,6 +153,13 @@ public:
     // 타깃은 비었거나 옛 내용인데 요소는 그렸다고 안다 — Docs/Design/UiToolkit 53.10.8절 6항).
     // 제출한 프레임을 버릴 수 없는 렌더러는 0이다(기본).
     virtual uint64 DroppedTargetCount() const noexcept;
+    // 모아 둔 대상을 그리지 못하고 버렸음을 알린다(DroppedTargetCount가 count만큼 는다). 그 대상을
+    // 그렸다고 여긴 창과 보관 표면이 다시 그린다. 세지 않는 렌더러에서는 아무 일도 하지
+    // 않는다(기본).
+    //
+    // 사용 예(글리프를 올리지 못해 프레임을 내지 않는다):
+    //   if (!uploaded) { renderer.NoteDroppedTargets(buffer.Targets().Size()); }
+    virtual void NoteDroppedTargets(usize count) noexcept;
 
     // buffer의 대상을 그린다. 내용은 돌아오기 전에 복사된다. 대상이 없으면 아무것도 하지 않는다.
     // 실패: 모르는 창 표면·오프스크린 대상 NotFound, 오프스크린 대상이 렌더 타깃이 아니거나 크기가

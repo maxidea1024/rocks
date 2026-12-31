@@ -40,6 +40,9 @@ uint64 UiRenderer::DroppedTargetCount() const noexcept {
     return 0;
 }
 
+void UiRenderer::NoteDroppedTargets(usize) noexcept {
+}
+
 Result<bool> UiRenderer::IsInitialUploadComplete(UiTextureId) const noexcept {
     return Result<bool>::Failure(ErrorCode::Unsupported);
 }

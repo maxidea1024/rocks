@@ -904,6 +904,10 @@ uint64 LaneUiRenderer::DroppedTargetCount() const noexcept {
     return laneRenderer_.DroppedTargets();
 }
 
+void LaneUiRenderer::NoteDroppedTargets(usize count) noexcept {
+    laneRenderer_.NoteDroppedTargets(count);
+}
+
 Result<void> LaneUiRenderer::DrawWindows(UiDrawBuffer& buffer) noexcept {
     lastDrawWaitMilliseconds_ = 0;
     if (buffer.Targets().IsEmpty()) {

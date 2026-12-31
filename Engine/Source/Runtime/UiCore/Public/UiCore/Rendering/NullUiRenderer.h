@@ -75,9 +75,8 @@ public:
         return droppedTargets_;
     }
 
-    // 렌더 lane이 대상 하나를 버린 것으로 친다(DroppedTargetCount를 쓰는 쪽의 시험).
-    void NoteDroppedTarget() noexcept {
-        ++droppedTargets_;
+    void NoteDroppedTargets(usize count) noexcept override {
+        droppedTargets_ += count;
     }
 
     // 올바른 다음 텍스처 갱신 하나(전체 또는 영역)를 error로 실패시킨다(쓰는 쪽의 실패 시험).

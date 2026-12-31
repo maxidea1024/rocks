@@ -240,4 +240,4 @@ UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`
 - `VectorImageAtlas::Upload`도 같다. 다만 페이지 텍스처는 화소 없이 만들므로(내용이 정해지지 않음) 첫 업로드는 전체다.
 - 올리기가 실패하면 사각형을 되돌린다(`FontAtlasPage::RestoreDirtyRegion`, `GlyphCache::RestoreDirtyRegion`). 되돌린 사각형은 그 뒤에 바뀐 것과 합쳐져 다음 `Upload`가 올린다.
 
-**시험.** 영역 갱신 검사(경계·간격·크기·종류), lane에 간 사각형·행 간격·화소, 글리프 하나를 더한 뒤 그 칸만 올리는지, 실패 뒤 같은 칸을 다시 올리는지(글리프·벡터 그림), 벡터 페이지의 첫 업로드가 전체인지, 되돌린 사각형이 새 사각형과 합쳐지는지를 본다. GPU 결과는 UO3의 `--pixel-check`가 전과 같은 기준으로 확인한다(장치의 사각형 업로드 자체는 RenderBase 시험의 몫이다).
+**시험.** 영역 갱신 검사(경계·간격·크기·종류), lane에 간 사각형·행 간격·화소, 글리프 하나를 더한 뒤 그 칸만 올리는지, 실패 뒤 같은 칸을 다시 올리는지(글리프·벡터 그림), 벡터 페이지의 첫 업로드가 전체인지, 되돌린 사각형이 새 사각형과 합쳐지는지를 본다. GPU 결과는 UO3의 `--pixel-check`가 전과 같은 기준으로 확인한다. 비트맵 글꼴과 아이콘은 장면들이 나눠 쓰므로 둘째 장면부터 영역 갱신을 지난다. 장치의 사각형 업로드 자체는 Sandbox의 `UploadSelfTest`가 본다. 업로드가 실패한 프레임의 창을 다음 `Step`이 다시 제출하는지는 `UiWindowHost_FailedUploadResubmitsTheWindow`가 본다(53.10.8절 6항).
