@@ -454,8 +454,9 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 글꼴 파일에 윤곽이 없는 하위 face가 있다는 경고다(Font 14.4절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::FontFaceNotScalable);
+    // 마지막 값은 Plume 렌더러 쿠킹 제외가 남은 참조를 null로 썼다는 경고다(Plume 10.19.4절).
+    constexpr uint32 last =
+        static_cast<uint32>(AssetDiagnosticCode::PlumeRendererExcludedReferences);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -526,5 +527,9 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontFaceCountReduced));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontFaceNotScalable));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedMorphDropped));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeRendererStaticValueStale));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeRendererStaticValueOutdated));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCookOutTagStale));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeRendererExcludedReferences));
 }
 } // namespace package_load_tests_file

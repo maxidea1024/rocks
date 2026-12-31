@@ -1,6 +1,7 @@
 #include <Base/Compiler.h>
 
 #include <AssetRuntime/OutermostPackage.h>
+#include <AssetRuntime/PackageHardDependencies.h>
 #include <Core/Algorithms.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -22,6 +23,7 @@
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
 #include <Plume/PlumeSystemRenderers.h>
+#include <PlumeSchema/PlumeCookOutTags.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallNodeProperties.h>
@@ -307,6 +309,43 @@ Result<void> CallBuildDependencies(const AssetTypeHookContext& context,
 // 시스템 태그다(Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.3절 PU6d1):
 // 쿠킹 범위(CollectPlumeSystemRenderers)에 켜진 Sprite 렌더러가 있으면 머티리얼 사용 대상 유도
 // 태그 VertexInputType=PlumeSprite를 한 번 낸다(PUD443).
+// all에 있고 kept에 없는 id를 key 값으로 낸다(두 목록 모두 GuidLess 순).
+Result<void> AddDroppedAssets(AssetTagSink& sink, StringView key, Span<const AssetId> all,
+                              Span<const AssetId> kept) noexcept {
+    usize at = 0;
+    for (const AssetId asset : all) {
+        while (at < kept.Size() && GuidLess(kept[at].value, asset.value)) {
+            ++at;
+        }
+
+        if (at < kept.Size() && kept[at] == asset) {
+            continue;
+        }
+
+        if (auto added = sink.AddAsset(key, asset); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 렌더러 쿠킹 제외 판정에 쓰는 렌더러 값이다.
+struct SystemTagRenderer {
+    ObjectHandle handle{};
+    bool enabled = true;
+    bool sprite = false;
+    // enabledBinding이 묶였고 저장 칸 resolvedStaticEnabled가 거짓이다(10.19.4.4절).
+    bool staticFalse = false;
+};
+
+// 시스템 태그다(Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.3절·
+// 10.19.4.2절). 범위는 CollectPlumeSystemRenderers(쿠킹 처리기와 같다).
+// - VertexInputType=PlumeSprite: 켜진 Sprite 렌더러가 하나라도 있으면 한 번(프로파일 설정을 모르는
+//   저장 때라, 설정이 거짓이어도 남는 렌더러 기준 — 덜 빼는 쪽).
+// - PlumeCookOutDisabled·PlumeCookOutStatic: 빠지는 렌더러만 참조하는 Hard 의존 id(쿠킹 구성 —
+//   CollectPackageHardDependencies를 제외 없이·제외해 부른 차이).
+// - PlumeCookOutVersion: 늘 낸다.
 Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
         return base;
@@ -320,27 +359,91 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
         return collected;
     }
 
+    Array<ObjectHandle> disabled(scratch);
+    Array<ObjectHandle> staticDisabled(scratch);
     bool sprite = false;
     for (const PlumeSystemRendererEntry& entry : renderers) {
+        SystemTagRenderer renderer;
+        renderer.handle = entry.handle;
         auto read = WithValue<PlumeRendererProperties>(
             context, entry.handle, [&](const PlumeRendererProperties& properties) noexcept {
-                sprite = sprite || (properties.enabled && properties.AsSprite() != nullptr);
+                renderer.enabled = properties.enabled;
+                renderer.sprite = properties.AsSprite() != nullptr;
+                renderer.staticFalse = !properties.enabledBinding.rootName.IsEmpty() &&
+                                       properties.resolvedStaticEnabled.HasValue() &&
+                                       !properties.resolvedStaticEnabled.Value();
                 return Result<void>::Success();
             });
         if (!read) {
             return read;
         }
 
-        if (sprite) {
-            break;
+        sprite = sprite || (renderer.enabled && renderer.sprite);
+        if (!renderer.enabled) {
+            if (auto pushed = disabled.TryPushBack(renderer.handle); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (!renderer.enabled || renderer.staticFalse) {
+            if (auto pushed = staticDisabled.TryPushBack(renderer.handle); !pushed) {
+                return pushed;
+            }
         }
     }
 
-    if (!sprite) {
-        return Result<void>::Success();
+    if (sprite) {
+        if (auto added =
+                sink.Add(material::VertexInputTypeTagKey, material::PlumeSpriteVertexInputName);
+            !added) {
+            return added;
+        }
     }
 
-    return sink.Add(material::VertexInputTypeTagKey, material::PlumeSpriteVertexInputName);
+    if (!staticDisabled.IsEmpty()) {
+        auto package = context.registry.GetOutermost(context.access, context.object);
+        if (!package) {
+            return Result<void>::Failure(package.Error());
+        }
+
+        Array<AssetId> all(scratch);
+        if (auto collected = CollectPackageHardDependencies(
+                scratch, context.registry, context.access, package.Value(), PackageKind::Cooked,
+                {}, all);
+            !collected) {
+            return collected;
+        }
+
+        Array<AssetId> kept(scratch);
+        if (!disabled.IsEmpty()) {
+            if (auto collected = CollectPackageHardDependencies(
+                    scratch, context.registry, context.access, package.Value(),
+                    PackageKind::Cooked, disabled.View(), kept);
+                !collected) {
+                return collected;
+            }
+
+            if (auto added =
+                    AddDroppedAssets(sink, PlumeCookOutDisabledTagKey, all.View(), kept.View());
+                !added) {
+                return added;
+            }
+        }
+
+        if (auto collected = CollectPackageHardDependencies(
+                scratch, context.registry, context.access, package.Value(), PackageKind::Cooked,
+                staticDisabled.View(), kept);
+            !collected) {
+            return collected;
+        }
+
+        if (auto added = AddDroppedAssets(sink, PlumeCookOutStaticTagKey, all.View(), kept.View());
+            !added) {
+            return added;
+        }
+    }
+
+    return sink.Add(PlumeCookOutVersionTagKey, PlumeCookOutVersionValue);
 }
 #endif
 

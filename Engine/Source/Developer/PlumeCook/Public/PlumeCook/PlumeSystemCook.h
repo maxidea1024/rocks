@@ -22,7 +22,14 @@
 // related = 시스템 — 09.14절 9.14.6)이다. 포트 로드 의존(PlumeDataPort::CollectLoadDependencies —
 // 09.20절 9.20.4)은 OpenForReference로 열어 Hard 의존 portLoadDependencies에 적는다: 열지 못하면
 // 그 진단(related = 그 에셋), 경로의 객체가 없으면 MissingDependency(related = 그 에셋)다.
-// 메시지 문구는 영어 로그로 남는다.
+// 렌더러 쿠킹 제외(10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.4절 PU6d2): 색인 항목에 표지
+// PlumeCookOutVersion이 있으면 꺼진 렌더러와(프로파일 plumeCookOutStaticDisabledRenderers가 참이면)
+// 저장 칸 resolvedStaticEnabled가 거짓인 렌더러를 쿠킹 패키지에서 뺀다(Info 로그 한 줄씩). 저장
+// 칸이 렌더러를 빼는데 컴파일 값이 거짓으로 풀리지 않으면 PlumeRendererStaticValueStale(detail =
+// slot << 32 | 렌더러 번호), 그 밖의 어긋남은 처리기 경고 PlumeRendererStaticValueOutdated(setting
+// = slot << 16 | 렌더러 번호), 저장 태그가 뺀다고 한 의존이 남으면 PlumeCookOutTagStale(related =
+// 그 의존), 쓰기가 뺀 객체 참조를 null로 쓰면 처리기 경고 PlumeRendererExcludedReferences(setting =
+// 수)다. 메시지 문구는 영어 로그로 남는다.
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
 //   PlumeSystemCookProcessor plumeCook(allocator);
@@ -36,11 +43,12 @@ namespace rocks {
 // portObjects — Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.6절, 4: PU8d2 포트
 // 이미터 의존으로 다시 컴파일 — 09.10-Pu8dPortRuntime.ko.md 9.10.8절, 5: PU8f5 포트 속성 읽기로
 // 다듬기를 막아 다시 컴파일 — 09.16-Pu8f5ParticleRead.ko.md 9.16.6절, 6: PU8g3a 포트 로드 의존
-// portLoadDependencies — 09.20-Pu8g3StaticMeshPort.ko.md 9.20.4절). 출력 배치가 바뀌면 버전을
+// portLoadDependencies — 09.20-Pu8g3StaticMeshPort.ko.md 9.20.4절, 7: PU6d2 렌더러 쿠킹 제외 —
+// 10.19-Pu6dMaterialContract.ko.md 10.19.4절). 출력 배치가 바뀌면 버전을
 // 올린다(컴파일러·형식 버전은 설정 키가 담는다 — PlumeSystemCookVersions).
 inline constexpr NuggetProcessorId PlumeSystemCookProcessorId{
     Guid{0x524f434b504c5359ull, 0x0000000000000001ull},
-    Guid{0x524f434b504c5356ull, 0x0000000000000006ull}};
+    Guid{0x524f434b504c5356ull, 0x0000000000000007ull}};
 
 class ROCKS_PLUMECOOK_API PlumeSystemCookProcessor final : public CookProcessor {
 public:
@@ -55,6 +63,13 @@ public:
     // 버전 묶음(CurrentPlumeSystemCookVersions)을 쓴다.
     void WriteSettingsKey(NuggetKeyWriter& writer,
                           const AssetIndexEntry& entry) const noexcept override;
+
+    // 저장 태그(PlumeCookOutStatic — 설정이 거짓이면 PlumeCookOutDisabled)가 가리키는 Hard 의존은
+    // Skip이다(10.19.4.2절 — 쿠킹에서 빠지는 렌더러만 쓰던 에셋). 표지 PlumeCookOutVersion이 없는
+    // 옛 에셋은 Default다. 할당하지 않는다(태그를 그 자리에서 훑는다).
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override;
 
     Result<void> Cook(CookContext& context) const noexcept override;
 

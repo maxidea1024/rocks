@@ -59,7 +59,8 @@ Result<void> AddSlotRenderers(ObjectRegistry& registry, const ObjectAccessContex
                 continue;
             }
 
-            const PlumeSystemRendererEntry entry{slot.index, static_cast<uint32>(item), renderer};
+            const PlumeSystemRendererEntry entry{slot.index, static_cast<uint32>(item), renderer,
+                                                 emitter.versions[index]};
             if (auto pushed = out.TryPushBack(entry); !pushed) {
                 return pushed;
             }
