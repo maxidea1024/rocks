@@ -20,6 +20,7 @@
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 #include <WorldIntegration/Rendering/MissingMips.h>
 #include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
+#include <WorldIntegration/Rendering/RenderMaterialHoldStatus.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
@@ -277,6 +278,18 @@ public:
     //   if (!latest && latest.Error() == ErrorCode::NotReady) { return; } // 다음 프레임에 다시
     Result<void> RequireLatestMaterial(const SceneMaterialRef& material,
                                        MissingMips missingMips) noexcept;
+    // 미리 쥔 머티리얼(RenderSceneSubsystem::HoldMaterial)이 어디까지 준비됐는지를 지금 판으로
+    // 판정한다(Docs/Design/MaterialHold 3.2절). Empty와 NoRenderer는 나오지 않는다. 사용자가 없는
+    // 머티리얼이면 Loading이다. 월드의 변경을 만든 뒤에 묻는다.
+    //
+    // RequireLatestMaterial은 저장한 내용 그대로를 한 번 그리는 쪽의 답이라 다르다. 여기서는 새
+    // 판을 기다리는 동안에도 앞 판이 나오면 Ready이고, 읽지 못한 텍스처, 큰 mip, sparse volume
+    // texture가 있어도 Ready이며 error로 알린다. 모든 mip을 스스로 요구하지 않는다
+    // (RequireFullTextures를 따로 부른다).
+    RenderMaterialHoldStatus JudgeHeldMaterial(const SceneMaterialRef& material) const noexcept;
+    // Polyte로 그릴 때 material 대신 쓸 머티리얼이다(MaterialRenderInfo::polyteOverride — 로드하지
+    // 못한 것일 수도 있다). 준비되지 않았거나 없으면 null이다.
+    SceneMaterialRef PolyteOverrideOf(const SceneMaterialRef& material) const noexcept;
     // material의 물리 재질 출력마다의 재질이다(MaterialRenderInfo::physicalMaterialOutputs). 이번
     // packet까지 보내면 렌더러가 그리는 판의 것이고, 그런 출력이 없으면 비어 있다. 출력이 있으면
     // 화면처럼 그릴 수 있는지도 본다(지금 올라온 mip으로 읽는다). 돌려준 span은 이번 BuildFrame
@@ -933,6 +946,12 @@ private:
     // 따른다.
     Result<void> CheckMaterialTextures(const MaterialRenderInfo& info,
                                        MissingMips missingMips) const noexcept;
+    // JudgeHeldMaterial의 텍스처 몫이다. 모든 mip이 올라오는 중인 텍스처가 있으면 거짓이다. 읽지
+    // 못한 텍스처나 큰 mip이 있으면 lacksTexture를 참으로 한다(없으면 그대로 둔다). info는 Ready다.
+    bool JudgeHeldTextures(const MaterialRenderInfo& info, bool& lacksTexture) const noexcept;
+    // material의 sparse volume texture 가운데 실패했거나 요청이 거부된 것이 있는가다.
+    bool LacksSparseVolume(const SceneMaterialRef& material, const Shared& shared,
+                           const MaterialRenderInfo& info) const noexcept;
     // asset과 asset을 부모로 쓰는 런타임 머티리얼을 다시 보내게 표시한다. listsStale이면
     // profile·SVT 목록도 새로 잡는다. 쓰는 머티리얼이 있었으면 참이다.
     bool MarkMaterialRefreshed(AssetId asset, bool listsStale) noexcept;

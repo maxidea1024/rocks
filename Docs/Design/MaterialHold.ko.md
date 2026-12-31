@@ -1,6 +1,6 @@
 # 머티리얼 미리 쥐기(MaterialHold) 설계
 
-기준일: 2026-12-31, 개정 2(리뷰 셋 반영). 구현은 Showcase 세션이 맡는다.
+기준일: 2026-12-31, 개정 3(MH1 구현). 구현은 Showcase 세션이 맡는다.
 
 곧 쓸 머티리얼을 화면에 나오기 전에 올려 두는 방법을 정한다. 장면이 순간에 바뀌는 컷에서 새 머티리얼이 그 프레임에 바로 나오게 한다.
 
@@ -90,7 +90,7 @@ valleyCloudsHold_.Reset();
 1. 머티리얼 에셋과 셰이더 묶음을 읽었다. 소스 실행이면 셰이더 컴파일도 끝났다.
 2. 텍스처의 모든 mip이 올라와 있고, 쥔 동안 내려가지 않는다. 읽지 못한 텍스처나 mip이 있으면 있는 것까지로 준비된 것으로 보고 `Error()`로 알린다.
 3. 렌더러가 머티리얼을 받았다.
-4. Polyte 메시가 대신 쓰는 머티리얼(`MaterialRenderInfo::polyteOverride`)이 있으면 그것도 1–3을 만족하거나 실패가 정해졌다. 실패하면 메시는 원래 머티리얼로 그린다.
+4. Polyte 메시가 대신 쓰는 머티리얼(`MaterialRenderInfo::polyteOverride`)이 있으면 그것도 1–3을 만족하거나 실패가 정해졌다. 실패하면 메시는 원래 머티리얼로 그리고, `Error()`는 `DependencyFailed`다. 대체 머티리얼의 텍스처를 읽지 못했을 때도 같다.
 
 `Ready`가 약속하지 않는 것:
 - **파이프라인.** 처음 그리는 프레임은 드라이버 컴파일 때문에 길어질 수 있다. 지금은 그 자리에서 만들므로 그림은 틀리지 않는다. PipelinePrewarm 7장의 기다림이 들어오면 section이 빠지거나 기본 머티리얼로 그려질 수 있으므로, 그때 `Ready`의 뜻을 함께 고친다.
@@ -176,7 +176,7 @@ Result<RenderMaterialHold> HoldMaterial(const SceneMaterialRef& material) noexce
 - 지형. 지형 component는 칠한 layer의 조합마다 만든 파생 머티리얼로 그린다. 원본을 쥐어도 조합은 읽히지 않는다.
 - 런타임 머티리얼로 render target에 그리기. 그리는 순간의 값을 담은 사본을 쓰므로 사본의 등록을 기다린다.
 - UI 머티리얼. UI는 따로 잡는다.
-- 지형의 풀. 카메라 둘레에 심는 일이라 머티리얼이 준비돼도 남는다(Terrain에 따로 묻는다).
+- 지형의 풀. 카메라 둘레에 심는 일이라 머티리얼이 준비돼도 남는다. 미리 심는 기능은 Terrain이 따로 설계했다(지형 개정 314, `Terrain/06-Grass.ko.md` 6.8.8절). 멀리서 심으면 풀 텍스처의 작은 mip만 있을 수 있으므로, 풀 머티리얼은 이 기능으로 함께 쥔다.
 - 메시 자체. 메시를 함께 바꾸거나 숨긴 메시를 처음 보이면 메시는 지금처럼 기다린다. 메시 쥐기는 필요가 생기면 같은 모양으로 더한다.
 
 ## 6. 단계와 완료 조건
@@ -216,5 +216,6 @@ Result<RenderMaterialHold> HoldMaterial(const SceneMaterialRef& material) noexce
 
 ## 8. 개정
 
+- 개정 3(2026-12-31): MH1을 구현했다. 공개 타입은 `RenderMaterialHold`, `RenderMaterialHoldState`, `RenderMaterialHoldStatus`이고 목록은 `Private/Rendering/RenderMaterialHoldList`다. 대체 머티리얼이 실패했을 때도 `DependencyFailed`로 알리는 것을 정했다. 지형 풀을 미리 심는 설계를 5장에 이었다.
 - 개정 2(2026-12-31): Rendering, Materials, 반례 리뷰를 반영했다. 잡지 않은 것을 놓지 않음, 상태를 굳히지 않고 프레임마다 판정, 셰이더를 먼저 봄, Polyte 대체 머티리얼을 함께 쥠, 큰 mip과 SVT의 실패를 알림, 모든 mip을 쥔 동안 고정, 장치를 잃었을 때, 기다림의 상한, 지형은 통하지 않음, 받아들여진 뒤에만 `Ready`.
 - 개정 1(2026-12-31): 처음 썼다. 조율과 Rendering의 의견(핸들, 실패 상태, 메모리 주석, 놓는 순서, 다시 컴파일된 머티리얼, 파이프라인을 약속하지 않는 이름)을 넣었다.

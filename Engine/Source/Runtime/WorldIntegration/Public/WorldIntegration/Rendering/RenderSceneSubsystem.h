@@ -49,6 +49,7 @@
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Rendering/PolyteOverrideSections.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
+#include <WorldIntegration/Rendering/RenderMaterialHold.h>
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
 #include <WorldIntegration/Rendering/RenderSceneLightmapTexels.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
@@ -214,6 +215,23 @@ public:
     const RenderTargetScene& RenderTargets() const noexcept {
         return renderTargets_;
     }
+
+    // 곧 쓸 머티리얼을 미리 올려 쥔다(Docs/Design/MaterialHold). 에셋과 이 World의 런타임
+    // 머티리얼을 받는다. 준비는 다음 프레임부터 시작하고, 핸들의 State가 어디까지 갔는지를 준다.
+    // 읽기 실패도 여기가 아니라 State가 알린다. 같은 머티리얼을 여러 번 쥐면 핸들마다 따로 센다.
+    //
+    // 쥔 동안 그 머티리얼의 텍스처는 모든 mip이 메모리에 남고, 놓은 뒤에도 최대 120프레임 남는다.
+    // 큰 텍스처를 쓰는 머티리얼을 오래 쥐면 다른 텍스처의 스트리밍 예산이 준다. 런타임 머티리얼은
+    // 값을 모두 정한 뒤에 쥐는 것이 좋다.
+    //
+    // 오류: null이면 InvalidArgument, 이 World의 것이 아닌 런타임 머티리얼이면 NotFound, World가
+    // 끝났으면 ShuttingDown, 할당 실패.
+    //
+    // 사용 예(컷 3초 전):
+    //   auto held = scene->HoldMaterial(valleyClouds);
+    //   if (!held) { return held.Error(); }
+    //   valleyCloudsHold_ = Move(held.Value());     // 사라지거나 Reset하면 놓는다
+    Result<RenderMaterialHold> HoldMaterial(const SceneMaterialRef& material) noexcept;
 
     // 이 World의 가상 텍스처 볼륨을 렌더러로 보내는 곳이다(Docs/Design/VirtualTexture 5.3절).
     const VirtualTextureVolumeSender& VirtualTextureVolumes() const noexcept {
@@ -649,7 +667,7 @@ public:
     bool DeliverSurfaceMaterialTrace(uint32 request, ErrorCode error,
                                      Span<const uint8> pixel) noexcept;
     // 장치를 잃었다. 끝나지 않은 grass map 요청을 NotReady로, 표면 물리 재질과 render target 그리기
-    // 요청을 Destroyed로 끝낸다.
+    // 요청을 Destroyed로 끝낸다. 미리 쥔 머티리얼은 다른 연결이 붙을 때까지 Failed다.
     void LoseDevice() noexcept;
     // lane이 통지를 잃었다. 보낸 grass map, 표면 물리 재질, render target 그리기 요청을 끝낸다.
     void NoteNoticesLost() noexcept;
@@ -1822,6 +1840,8 @@ private:
     RuntimeMaterialStore runtimeMaterials_;
     RuntimeMaterialScene runtimeMaterialScene_{*this};
     PostProcessAssetCache postProcessAssets_;
+    // 미리 쥔 머티리얼이다. 처음 쥘 때 만든다(HoldMaterial).
+    SharedPtr<detail::RenderMaterialHoldList> materialHolds_;
     RenderSceneStaticLighting staticLighting_;
     // 굽지 않은 정적 메시의 라이트맵 크기 질의와 다음 Prepare가 다시 물을 것인가다.
     RenderUnbuiltLightmapQuery unbuiltLightmapQuery_;
