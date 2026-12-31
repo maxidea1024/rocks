@@ -10,6 +10,7 @@
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <AnimationGraphTools/AnimationGraphSourceMap.h>
+#include <Base/InitializerList.h>
 #include <Core/Algorithms.h>
 #include <NodeGraph/GraphValidation.h>
 
@@ -407,8 +408,8 @@ Result<void> AnimationGraphCompilation::FindRoots() noexcept {
         }
 
         if (scope.result != None) {
-            if (auto reported = Report(Code::DuplicateOutput, index, Name(),
-                                       DuplicateResultMessage(scope.role));
+            if (auto reported = ReportClash(Code::DuplicateOutput, scope.result, index,
+                                            DuplicateResultMessage(scope.role));
                 !reported) {
                 return reported;
             }
@@ -471,10 +472,10 @@ Result<void> AnimationGraphCompilation::AddSavedPose(uint32 index) noexcept {
         return Result<void>::Failure(added.Error());
     }
 
-    return *added.Value().value == index
-               ? Result<void>::Success()
-               : ReportFormat(Code::DuplicateSavedPose, index, Name(),
-                              "Another saved pose is also named '{}'", text.Value());
+    const uint32 first = *added.Value().value;
+    return first == index ? Result<void>::Success()
+                          : ReportSameName(Code::DuplicateSavedPose, first, index,
+                                           "Another saved pose is also named '{}'", text.Value());
 }
 
 Result<void> AnimationGraphCompilation::Write(Array<uint8>& out) noexcept {
@@ -557,6 +558,34 @@ AnimationGraphCompilation::Report(Code code, uint32 node, Name pin, StringView m
         node != None ? SourceOf(node) : AnimationSourceNode{input_.document.mainGraph, Guid{}};
     return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset, source.graph,
                             source.node, pin, message);
+}
+
+Result<void>
+AnimationGraphCompilation::ReportClash(Code code, uint32 first, uint32 second, StringView message,
+                                       nodegraph::GraphDiagnosticSeverity severity) noexcept {
+    for (const uint32 index : {first, second}) {
+        if (nodes_[index].clashReported) {
+            continue;
+        }
+
+        nodes_[index].clashReported = true;
+        if (auto reported = Report(code, index, Name(), message, severity); !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::ReportSameName(Code code, uint32 first, uint32 second,
+                                                       StringView format,
+                                                       StringView name) noexcept {
+    StringBuilder<> message(allocator_);
+    if (auto formatted = message.TryAppendFormat(format, name); !formatted) {
+        return formatted;
+    }
+
+    return ReportClash(code, first, second, message.View());
 }
 
 Result<void> CompileAnimationGraph(const AnimationGraphCompileInput& input, Allocator& allocator,

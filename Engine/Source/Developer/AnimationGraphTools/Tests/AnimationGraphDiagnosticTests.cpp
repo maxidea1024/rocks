@@ -117,10 +117,45 @@ TEST(AnimationGraphDiagnostics_Outputs) {
         CHECK(scene.FailsOnlyWith(Code::MissingOutput));
     }
 
+    // 어느 노드가 먼저인지는 id가 정하므로 모두에 알린다. 셋이어도 노드마다 하나다.
     GraphScene scene(env);
-    scene.AddReferenceOutput();
+    const Guid first = scene.Add(AnimationOutputNodeKey);
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", first, "Result");
     const Guid second = scene.Add(AnimationOutputNodeKey);
-    CHECK(scene.FailsOnlyWith(Code::DuplicateOutput, second));
+    CHECK(scene.FailsOnlyAt(Code::DuplicateOutput, {{first}, {second}}));
+    const Guid third = scene.Add(AnimationOutputNodeKey);
+    CHECK(scene.FailsOnlyAt(Code::DuplicateOutput, {{first}, {second}, {third}}));
+}
+
+// 노드의 id는 만들 때 임의로 정해진다. 순서를 뒤집어도 표시되는 노드가 같다.
+TEST(AnimationGraphDiagnostics_ClashesDoNotDependOnIds) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    for (const bool isReversed : {false, true}) {
+        const auto addPair = [&](GraphScene& scene, StringView type, const Array<uint8>& one,
+                                 const Array<uint8>& other, Guid(&out)[2]) noexcept {
+            scene.SetNextId(isReversed ? 200 : 100);
+            out[0] = scene.Add(type, one);
+            scene.SetNextId(isReversed ? 100 : 200);
+            out[1] = scene.Add(type, other);
+            scene.SetNextId(300);
+        };
+
+        Guid pair[2];
+        {
+            GraphScene scene(env);
+            const Array<uint8> none(env.Memory());
+            addPair(scene, AnimationOutputNodeKey, none, none, pair);
+            scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", pair[0], "Result");
+            CHECK(scene.FailsOnlyAt(Code::DuplicateOutput, {{pair[0]}, {pair[1]}}));
+        }
+
+        GraphScene scene(env);
+        addPair(scene, AnimationSavePoseNodeKey, env.SavedPoseName("Base"),
+                env.SavedPoseName("base"), pair);
+        scene.AddReferenceOutput();
+        CHECK(scene.FailsOnlyAt(Code::DuplicateSavedPose, {{pair[0]}, {pair[1]}}));
+    }
 }
 
 TEST(AnimationGraphDiagnostics_PoseInputs) {
@@ -155,11 +190,28 @@ TEST(AnimationGraphDiagnostics_Cycles) {
         const Guid second = scene.Add("Animation.Add.Float");
         scene.Connect(first, "Result", second, "A");
         scene.Connect(second, "Result", first, "A");
+        // 고리에 이어지기만 한 노드에는 알리지 않는다.
+        scene.Connect(scene.Add("Animation.Add.Float"), "Result", first, "B");
         scene.AddWeightOutput(second, "Result");
-        CHECK(scene.FailsOnlyWith(Code::Cycle, second));
+        CHECK(scene.FailsOnlyAt(Code::Cycle, {{first}, {second}}));
     }
 
-    // 저장한 자세가 자기를 읽는다. 문서의 간선으로는 순환이 아니다.
+    {
+        // 노드를 나눠 쓰는 고리 둘이다. 어느 길로 먼저 가든 모두 표시된다.
+        GraphScene scene(env);
+        const Guid shared = scene.Add("Animation.Add.Float");
+        const Guid inner = scene.Add("Animation.Add.Float");
+        const Guid outer = scene.Add("Animation.Add.Float");
+        scene.Connect(inner, "Result", shared, "A");
+        scene.Connect(outer, "Result", shared, "B");
+        scene.Connect(shared, "Result", inner, "A");
+        scene.Connect(inner, "Result", outer, "A");
+        scene.AddWeightOutput(shared, "Result");
+        CHECK(scene.FailsOnlyAt(Code::Cycle, {{shared}, {inner}, {outer}}));
+    }
+
+    // 저장한 자세가 자기를 읽는다. 문서의 간선으로는 순환이 아니다. 고리 밖에서 읽는 노드에는
+    // 알리지 않는다.
     GraphScene scene(env);
     const Guid save = scene.Add(AnimationSavePoseNodeKey, env.SavedPoseName("Loop"));
     const Guid inside = scene.Add(AnimationUsePoseNodeKey, env.SavedPoseName("Loop"));
@@ -169,7 +221,7 @@ TEST(AnimationGraphDiagnostics_Cycles) {
     scene.Connect(blend, "Pose", save, "Pose");
     scene.Connect(scene.Add(AnimationUsePoseNodeKey, env.SavedPoseName("Loop")), "Pose",
                   scene.Add(AnimationOutputNodeKey), "Result");
-    CHECK(scene.FailsOnlyWith(Code::SavedPoseCycle, inside));
+    CHECK(scene.FailsOnlyAt(Code::SavedPoseCycle, {{save}, {inside}, {blend}}));
 }
 
 // 재경유만으로 된 순환은 접힌 그래프를 편 뒤에만 생긴다. 편집한 그래프 하나 안에서는 문서의
@@ -190,10 +242,7 @@ TEST(AnimationGraphDiagnostics_RerouteCycleThroughACollapsedGraph) {
     scene.ConnectIn(InnerGraphId, inner.entry, "In", inside, nodegraph::ReroutePinIn);
     scene.ConnectIn(InnerGraphId, inside, nodegraph::ReroutePinOut, inner.exit, "Out");
 
-    const auto compiled = scene.Compile();
-    CHECK(!compiled && compiled.Error() == ErrorCode::InvalidArgument);
-    REQUIRE(scene.diagnostics.items.Size() == 1);
-    CHECK(scene.diagnostics.items[0].code == static_cast<uint32>(Code::Cycle));
+    CHECK(scene.FailsOnlyAt(Code::Cycle, {{outside}, {inside, InnerGraphId}}));
 }
 
 TEST(AnimationGraphDiagnostics_PropertiesAndPinValues) {
@@ -496,9 +545,9 @@ TEST(AnimationGraphDiagnostics_SavedPoses) {
     {
         GraphScene scene(env);
         scene.AddReferenceOutput();
-        (void)scene.Add(AnimationSavePoseNodeKey, env.SavedPoseName("Base"));
+        const Guid first = scene.Add(AnimationSavePoseNodeKey, env.SavedPoseName("Base"));
         const Guid second = scene.Add(AnimationSavePoseNodeKey, env.SavedPoseName("base"));
-        CHECK(scene.FailsOnlyWith(Code::DuplicateSavedPose, second));
+        CHECK(scene.FailsOnlyAt(Code::DuplicateSavedPose, {{first}, {second}}));
     }
 
     for (const StringView name : {StringView(""), StringView("Missing")}) {
@@ -529,10 +578,9 @@ TEST(AnimationGraphDiagnostics_Slots) {
         scene.Connect(second, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
         REQUIRE(scene.Compile());
         CHECK(!scene.program.IsEmpty());
-        // 결과에 가까운 노드부터 보고, 뒤에 본 노드에 알린다.
         CHECK(name == "Face" ? scene.diagnostics.items.IsEmpty()
-                             : scene.HasOnly(Code::DuplicateSlot, first, MainGraphId,
-                                             nodegraph::GraphDiagnosticSeverity::Warning));
+                             : scene.HasOnlyAt(Code::DuplicateSlot, {{first}, {second}},
+                                               nodegraph::GraphDiagnosticSeverity::Warning));
     }
 }
 
