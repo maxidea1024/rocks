@@ -4,6 +4,7 @@
 #include "NavCrowdWorldTestSupport.h"
 #include "NavMapSettingsTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 
 namespace rocks::test::nav_map_config_tests_file {

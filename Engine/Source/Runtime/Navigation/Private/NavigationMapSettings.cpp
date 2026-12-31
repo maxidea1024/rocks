@@ -12,6 +12,7 @@
 #include "NavRebuildPolicy.h"
 #include "NavigationLog.h"
 
+#include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>

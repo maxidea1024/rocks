@@ -23,6 +23,7 @@
 #include "NavPathWatchList.h"
 #include "NavigationLog.h"
 
+#include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>

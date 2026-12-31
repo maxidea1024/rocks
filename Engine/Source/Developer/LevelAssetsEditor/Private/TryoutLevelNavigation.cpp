@@ -1,5 +1,6 @@
 #include "TryoutLevelNavigation.h"
 
+#include <Base/Compiler.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelAsset.generated.h>

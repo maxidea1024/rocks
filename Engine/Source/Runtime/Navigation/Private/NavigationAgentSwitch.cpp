@@ -14,6 +14,7 @@
 #include "NavTileJob.h"
 #include "NavigationLog.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>

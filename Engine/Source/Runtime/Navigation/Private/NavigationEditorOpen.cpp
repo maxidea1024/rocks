@@ -6,6 +6,7 @@
 
 #include <Navigation/NavigationWorldSubsystem.h>
 
+#include "NavBoxOrder.h"
 #include "NavBuildLimits.h"
 #include "NavDynamicState.h"
 #include "NavEditorState.h"
@@ -43,24 +44,12 @@ namespace {
 
 using NavKind = navigation::NavElementKind;
 
-bool BoxBefore(const Box<double>& a, const Box<double>& b) noexcept {
-    const double left[6] = {a.min.x, a.min.y, a.min.z, a.max.x, a.max.y, a.max.z};
-    const double right[6] = {b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z};
-    for (int i = 0; i < 6; ++i) {
-        if (left[i] != right[i]) {
-            return left[i] < right[i];
-        }
-    }
-
-    return false;
-}
-
 // 저장한 상자처럼 순서를 정하고 같은 상자는 하나만 남긴다(NavLevelDataWriter의 규칙).
 void SortBoxes(Array<Box<double>>& boxes) noexcept {
-    algo::Sort(boxes.View(), &BoxBefore);
+    algo::Sort(boxes.View(), &navigation::BoxComesBefore);
     usize distinct = 0;
     for (usize i = 0; i < boxes.Size(); ++i) {
-        if (distinct == 0 || BoxBefore(boxes[distinct - 1], boxes[i])) {
+        if (distinct == 0 || navigation::BoxComesBefore(boxes[distinct - 1], boxes[i])) {
             boxes[distinct++] = boxes[i];
         }
     }
@@ -75,7 +64,7 @@ bool SameBoxes(Span<const Box<double>> a, Span<const Box<double>> b) noexcept {
     }
 
     for (usize i = 0; i < a.Size(); ++i) {
-        if (BoxBefore(a[i], b[i]) || BoxBefore(b[i], a[i])) {
+        if (navigation::BoxComesBefore(a[i], b[i]) || navigation::BoxComesBefore(b[i], a[i])) {
             return false;
         }
     }

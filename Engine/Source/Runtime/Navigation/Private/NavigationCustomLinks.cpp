@@ -9,6 +9,7 @@
 #include "NavMeshState.h"
 #include "NavigationLog.h"
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
 #include <Object/Interface.h>

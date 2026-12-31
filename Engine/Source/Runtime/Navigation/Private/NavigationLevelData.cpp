@@ -13,6 +13,7 @@
 #include "NavRebuildPolicy.h"
 #include "NavigationLog.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
