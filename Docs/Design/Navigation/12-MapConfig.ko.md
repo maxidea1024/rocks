@@ -41,7 +41,7 @@
 
 `agents_`와 `navMeshes_`의 자리와 번호는 프로젝트 설정 그대로 둔다. link와 invoker의 agent 마스크가 그 번호를 쓰기 때문이다(저장한 레벨 데이터는 이름으로 맞춘다). subsystem은 `uint32 enabledAgents_`(bit i = 설정 agent i)와 `defaultAgent_`를 더 가진다.
 
-- 설정 문맥과 World의 이름 pool은 다를 수 있다(패키지 게임이 그렇다 — `Name` 비교는 pool이 다르면 늘 다르다). `Initialize`가 agent 이름을 World pool로 옮겨 담는다(area 이름의 `ReinternAreaNames`와 같다). 그 뒤의 비교는 모두 World pool의 `Name`이다. 지금은 옮기지 않아, World에 저장된 `preferredAgent`가 게임에서 맞지 않고 크기로 고른다. 이 결함도 NV12a가 고친다.
+- 설정 문맥과 World의 이름 pool은 다를 수 있다(패키지 게임이 그렇다 — `Name` 비교는 pool이 다르면 늘 다르다). `Initialize`가 agent 이름을 World pool로 옮겨 담는다(area 이름의 `ReinternAreaNames`와 같다). 그 뒤의 비교는 모두 World pool의 `Name`이다. pool이 다른 것은 정상이므로 옮길 때 Warning이 아니라 Debug 한 줄을 남긴다.
 - 맵의 이름 목록에서 빈 이름 원소는 무시한다. 빈 이름만 있으면 빈 목록과 같다.
 - 프로젝트에 없는 이름은 Warning 뒤 무시한다. 이름을 주었는데 맞는 agent가 하나도 없으면 이 World는 navigation을 갖지 않는다. 모든 agent로 조용히 넓히지 않는다.
 - `defaultAgent`가 꺼졌거나 모르는 이름이면 Warning 뒤 비운 것과 같다.
@@ -80,12 +80,12 @@ World Subsystem은 맵을 읽기 전에 초기화되므로 `Initialize`는 맵 �
 
 **게임·Tryout World**는 플레이 전에만 적용한다.
 1. WorldSettings listener. 맵 열기는 예약(`ReserveMainLevel`) → Director → 편입이므로 보통 여기서 정해진다.
-2. `OnLevelAdopting`의 맨 앞. 예약 없이 주 Level을 편입하면 listener보다 레벨 데이터가 먼저 온다. 이때 주 Level은 이미 정해져 있어 새 값이 보인다. 따라서 레벨 데이터는 늘 맵 설정 뒤에 붙는다.
+2. `OnLevelAdopting`의 맨 앞. 예약 없이 주 Level을 편입하면 listener보다 레벨 데이터가 먼저 온다. 이때 주 Level은 이미 정해져 있어 새 값이 보인다. 따라서 주 Level과 그 뒤 레벨의 데이터는 늘 맵 설정 뒤에 붙는다. 주 Level보다 먼저 편입한 레벨이 있고 새 설정이 agent나 갱신 방식을 바꾸면, 먼저 붙인 데이터는 떼고 데이터 없는 레벨로 센다(Warning). 이미 데이터 없는 레벨로 세던 것도 남긴다. 내려가는 중인 레벨은 세지 않는다.
 3. `OnWorldBeginPlay`의 맨 앞. 그 뒤로 고정한다.
 
-`Initialize`가 갱신 방식에 따라 만드는 것(`dynamic_`·`activeTiles_`·`levelData_`)은 `ConfigureGeneration(NavRuntimeGeneration)`으로 옮긴다. `Initialize`가 프로젝트 값으로 부르고, `strictlyStatic`이면 `ApplyMapSettings`가 `Static`으로 다시 부른다. invoker·link·custom link·관여 컴포넌트 장부는 `dynamic_` 밖에 있어 잃지 않는다. 미리 준 seed(`SetNavigationSeedLocations`)는 `Static`에서 쓰이지 않는다.
+`Initialize`가 갱신 방식에 따라 만드는 것(`dynamic_`·`activeTiles_`·`levelData_`)은 `ConfigureGeneration(NavRuntimeGeneration)`으로 옮긴다. `Initialize`가 프로젝트 값으로 부르고, `strictlyStatic`이면 `ApplyMapSettings`가 `Static`으로 다시 부른다. invoker·link·custom link·관여 컴포넌트 장부는 `dynamic_` 밖에 있어 잃지 않는다. 미리 준 seed(`SetNavigationSeedLocations`)는 `dynamic_`을 다시 만들 때 옮긴다(`Static`에서는 쓰이지 않는다). 대기 중인 비동기 경로 요청이 고른 agent가 꺼지면 켜진 agent로 다시 고른다. `strictlyStatic`이 invoker 둘레만 짓기를 끄면 등록된 invoker가 쓰이지 않는다고 한 번 알린다(Warning).
 
-플레이 중에 바뀐 값은 적용하지 않는다. 주 Level이 있는 설정으로 바뀌었고 값이 다르면 그 설정 객체마다 Warning을 한 번 낸다. 같은 World에서 주 맵을 바꾸는 호스트(8.2절 ND65)는 두 맵의 설정이 같아야 한다. 다른 설정을 받는 일은 NV12b다.
+플레이 중에 바뀐 값은 적용하지 않는다. 주 Level이 있는 설정으로 바뀌었고 값이 다르면 그 설정 객체마다 Warning을 한 번 낸다. 예약한 주 Level의 설정도 주 Level의 것으로 본다(편입 때는 유효 설정이 그대로라 알림이 다시 오지 않는다). 같은 World에서 주 맵을 바꾸는 호스트(8.2절 ND65)는 두 맵의 설정이 같아야 한다. 다른 설정을 받는 일은 NV12b다.
 
 **편집 World**는 Tick마다 비교하고, 바뀌면 `NavBoundsRebuildDelay`(0.5초)를 기다린 뒤 적용한다(배열을 고치는 중간 값에 전체를 다시 짓지 않게). 기다리는 동안 또 바뀌면 다시 센다. 적용은 비동기 질의와 tile job을 멈추고, 새로 꺼진 agent의 navmesh를 비우고, 전체 다시 짓기를 요청한다.
 - 갱신 방식은 늘 `Dynamic`이고 `dynamic_`을 유지한다. navigation을 끄면 색인만 끄고, 다시 켜면 `Rebuild`가 색인을 채운다. `strictlyStatic`과 `createOnClient`는 영향이 없다. 아직 한 번도 짓지 않은 편집 World(`built_` 거짓)는 값만 적용하고, 짓기는 원래 시작하는 쪽에 맡긴다.
@@ -93,7 +93,7 @@ World Subsystem은 맵을 읽기 전에 초기화되므로 `Initialize`는 맵 �
 
 ## 12.6 클라이언트 기본값
 
-지금은 네트워크 클라이언트 World도 navmesh를 짓거나 붙인다. NV12는 이것을 UE 기본(만들지 않음)으로 바꾼다. 클라이언트에서 navmesh를 쓰는 프로젝트(누른 곳으로 이동)는 `allowClientSideNavigation`을 켠다. 이동 모드 `NavWalking`은 아직 늘 Walking으로 움직이므로 이 변경의 영향을 받지 않는다. 구현할 때 클라이언트 예측이 navmesh를 요구하는지 함께 정한다.
+네트워크 클라이언트 World는 UE처럼 기본으로 navigation을 갖지 않는다. 클라이언트에서 navmesh를 쓰는 프로젝트(누른 곳으로 이동)는 `allowClientSideNavigation`을 켠다. 클라이언트 예측은 navmesh를 요구하지 않는다. 이동 모드 `NavWalking`은 늘 Walking으로 움직인다.
 
 ## 12.7 플레이 중 덮어쓰기(NV12b)
 
@@ -103,25 +103,29 @@ UE `ANavSystemConfigOverride`에 대응하는 Actor다. 스트리밍된 레벨�
 
 저장한 데이터가 하나라도 붙으면 형상으로 짓지 않는다(ND20). 맵이 agent를 넓힌 뒤 다시 저장하지 않으면 새 agent는 게임에서 navmesh가 없다. 지금 검사(`FindUnusableLevelAgents`)는 데이터에 있는 agent만 보므로 알 수 없다. 쿠킹은 **맵에서 켜졌는데 데이터에 없는 agent**도 Warning으로 알린다.
 
-남는 한계: 두 맵이 같은 하위 레벨을 쓰면 하위 레벨의 데이터에는 마지막으로 저장한 맵의 agent만 들어간다. 위 검사가 다른 맵을 쿠킹할 때 알린다.
+남는 한계: 두 맵이 같은 하위 레벨을 쓰면 하위 레벨의 데이터에는 마지막으로 저장한 맵의 agent만 들어간다. 하위 레벨에도 자기 WorldSettings가 있고, 쿠킹은 레벨마다 그 레벨의 설정으로 검사한다. 하위 레벨의 설정이 비어 있으면(모든 agent) agent를 줄인 맵에서 저장한 하위 레벨은 빠진 agent를 알린다. 뜻한 것이면 하위 레벨의 `supportedAgents`를 맵과 같게 둔다.
 
 ## 12.9 단계와 시험
 
 | 단계 | 내용 |
 | --- | --- |
-| NV12a(WT7) | `WorldNavigationSettings`, agent 고르기, 갱신 방식, 클라이언트 기본값 |
+| NV12a(WT7) | `WorldNavigationSettings`, agent 고르기, 갱신 방식, 클라이언트 기본값. 구현, 미빌드 |
 | NV12b | 플레이 중 덮어쓰기 Actor |
 
-NV12a 시험(`NavMapConfig_`):
+NV12a 시험(`NavMapConfig_`, 고르기 표와 이름 pool은 `NavSubsystem_`, 쿠킹은 `NavLevelAttach_`·`LevelNavigationCook_`, 이동 요청은 `AiMove_`):
 - agent 둘 가운데 하나만 고름: 그 agent만 navmesh가 있고, 꺼진 이름·작은 크기의 질의도 켜진 agent로 간다. 레벨 저장에 켜진 agent만 들어간다.
 - 고른 이름이 프로젝트에 없음: Warning, navmesh 없음.
 - `enabled` 거짓: 경로 없음, `HasNavMesh` 거짓, 컴포넌트 등록·해제와 World 종료가 정상, 색인 없음.
 - `strictlyStatic`: 프로젝트가 `Dynamic`이어도 플레이 중 물체를 옮겼을 때 tile을 다시 짓지 않는다. 붙은 레벨 데이터는 쓴다.
 - `defaultAgent`: 크기를 모르는 질의가 그 agent로 간다. 크기를 준 질의는 크기로 고른다.
 - 권한 없는 World: 프로젝트 기본(꺼짐), 프로젝트 켬, 프로젝트 켬 + 맵 끔.
-- 편집 World: agent를 끄고 켜면 다음 Tick에 따라온다. 경계를 움직여도 꺼진 agent 때문에 전체 다시 짓기가 일어나지 않는다(다시 짓기 수로 확인).
+- 편집 World: agent를 끄고 켜면 기다린 뒤 한 번 다시 짓는다. 경계를 움직여도 꺼진 agent 때문에 전체 다시 짓기가 일어나지 않는다(다시 짓기 수로 확인).
 - 플레이 중 필드를 씀: 바뀌지 않는다.
 - 예약 없이 주 Level을 편입함: 꺼진 agent의 레벨 데이터가 붙지 않는다. 프로젝트가 `Dynamic`이고 맵이 `strictlyStatic`이면 데이터가 붙는다.
+- 주 Level의 설정이 먼저 붙은 데이터를 버리게 함: 그 레벨과 데이터 없이 들어온 레벨을 한 번씩 알리고, 내려가는 레벨은 알리지 않는다. seed가 남아 그 둘레 tile부터 짓는다.
+- agent를 끄기 전에 넣은 비동기 경로 요청: 켜진 agent가 답한다.
+- invoker를 등록한 뒤 `strictlyStatic`: Warning 한 번.
+- 플레이 중 설정이 다른 주 Level을 예약하고 편입함: Warning 한 번, 설정은 그대로다.
 - 프로젝트 첫 agent를 끈 맵의 crowd 이동: 켜진 agent의 navmesh에서 움직인다.
 - navigation이 없는 World: 레벨 데이터가 있어도 Warning이 없고, 직선 이동 요청도 실패하고, 저장하면 데이터가 지워진다.
 - 편집 World에서 껐다 켠 뒤 물체를 옮기면 tile이 따라온다. 배열에 빈 이름을 더해도 다시 짓지 않는다. 적용을 기다리는 중에 저장하면 새 agent 묶음으로 저장된다.

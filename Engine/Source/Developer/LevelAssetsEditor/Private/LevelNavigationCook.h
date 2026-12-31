@@ -9,6 +9,7 @@
 #include <Navigation/NavSettingsFingerprint.h>
 
 #include "LevelCookParts.h"
+#include "LevelMapNavigation.h"
 #include "LevelStreamingSplit.h"
 
 namespace rocks::level_detail {
@@ -25,6 +26,11 @@ public:
     // 알린다. 읽지 못하면 Warning을 남기고 데이터 없이 이어 간다. 오류(진단은 context): 할당 실패.
     Result<void> Read(const LevelCookBody& stored,
                       const Array<NavAgentFingerprint>* expected) noexcept;
+
+    // 맵이 켠 프로젝트 agent 가운데 읽은 데이터에 없는 것을 알린다(12.8절 — 게임에서 그 agent의
+    // navmesh가 없다). 데이터가 없거나 걷는 영역이 없으면 알리지 않는다. 오류: 할당 실패.
+    Result<void> WarnMissing(const LevelMapNavigation& map,
+                             Span<const NavAgentFingerprint> expected) noexcept;
 
     // 읽은 데이터다. 비면 레벨에 데이터가 없다.
     Span<const uint8> Bytes() const noexcept {

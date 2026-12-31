@@ -1,6 +1,6 @@
 # WorldSettings
 
-기준일: 2026-12-31 · 개정 16 · 상태: **WT3·WT5a–WT5d·WT6(AI 스위치) 구현, WTR6 Sparks 끝 — WT4는 Strata**
+기준일: 2026-12-31 · 개정 17 · 상태: **WT3·WT5a–WT5d·WT6(AI 스위치)·WT7(내비게이션, 미빌드) 구현, WTR6 Sparks 끝 — WT4는 Strata**
 
 레벨마다 하나씩 있는 설정 Actor다. 주 Level의 것이 World 전체의 설정이 된다. UE `AWorldSettings`(`EN/Classes/GameFramework/WorldSettings.h`)에 해당한다. [Ignis](../Ignis/README.ko.md) 14.1절이 선행 단계로 정했다(결정 IGD14 — 없는 기반을 다른 자리에 임시로 두지 않고 정식으로 먼저 만든다).
 
