@@ -1795,7 +1795,7 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
     CHECK(basedDump.View().Contains("native-base"));
 
     // 읽기: 마지막 native 항목(48 byte)의 종류와 채움 byte. CLAS 구역에서 그 뒤에는 클래스
-    // interface 표(형식 23)와 버튼 테이블(형식 26)이 있다.
+    // interface 표(형식 23), 버튼 테이블(형식 26), 복제 필드 테이블(형식 27)이 있다.
     usize classes = NoBytecodeIndex;
     for (usize section = 0; section < 16 && classes == NoBytecodeIndex; ++section) {
         const usize at = SectionAt(file.View(), section);
@@ -1810,8 +1810,10 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
                          (uint32(file[classes + 6]) << 16) | (uint32(file[classes + 7]) << 24);
     const usize interfaceTable = 4 + 16 * loaded.classInterfaces.Size();
     const usize buttonTable = 4 + 24 * loaded.editorButtons.Size();
-    const usize last =
-        classes + 8 + length - buttonTable - interfaceTable - (1 + 3 + 16 + 16 + 4 + 4 + 4);
+    REQUIRE(loaded.netFields.IsEmpty());
+    constexpr usize NetTable = 4;
+    const usize last = classes + 8 + length - NetTable - buttonTable - interfaceTable -
+                       (1 + 3 + 16 + 16 + 4 + 4 + 4);
     auto tampered = [&](usize offset, uint8 value) noexcept {
         Array<uint8> copy(allocator);
         static_cast<void>(copy.TryAppend(file.View()));
