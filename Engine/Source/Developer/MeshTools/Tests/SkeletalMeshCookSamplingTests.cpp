@@ -4,6 +4,7 @@
 // 표·영역을 만들지 않고, 에디터 객체는 그대로다. 빌더 자체는 SkeletalMeshSamplingBuildTests.cpp다.
 #include "SkeletalMeshCookScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/Common/MeshAliasTableData.h>
 
 namespace skeletal_mesh_cook_sampling_tests_file {

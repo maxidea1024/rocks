@@ -67,6 +67,7 @@ struct Record {
     const PolyteVirtualShadowParameters* parameters = nullptr;
     GraphBuffer arguments;
     uint32 windowStart = 0;
+    // PolyteVirtualShadowDrawInputs::failures다.
     uint32* failures = nullptr;
     // 머티리얼 칸의 그리기다(그래프 arena). 없으면 null이다.
     const polyte_bins::PassRecord<PolyteClusterListParameters>* materials = nullptr;
@@ -82,6 +83,7 @@ void Execute(GraphPassContext& pass, const Record& record) noexcept {
     scissor.width = WindowTexels;
     scissor.height = WindowTexels;
     commands.SetScissor(scissor);
+    uint32 failures = 0;
     for (usize index = 0; index < record.columnCount; ++index) {
         const Column& column = record.columns[index];
         commands.SetPipeline(column.pipeline);
@@ -93,15 +95,17 @@ void Execute(GraphPassContext& pass, const Record& record) noexcept {
             commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
             commands.DrawIndirect(pass.Buffer(record.arguments),
                                   PolyteShadingGpu::ArgumentOffset(column.row));
-        } else if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+        } else if (failures++ == 0) {
             Log::Error(LogRenderer, "Polyte virtual shadows could not bind their constants or "
                                     "resources; Polyte meshes do not cast virtual shadows");
         }
     }
 
     if (record.materials != nullptr) {
-        polyte_bins::Execute(pass, *record.materials);
+        failures += polyte_bins::Execute(pass, *record.materials);
     }
+
+    platform::AtomicFetchAdd(record.failures, failures);
 }
 
 // 대상이 없는 pass에 그리는 파이프라인의 상태다. 버리는 쪽은 섹션마다 PS가 정한다.
@@ -281,7 +285,7 @@ Result<void>
 PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                  const PolyteVirtualShadowDrawInputs& inputs) noexcept {
     if (!open_ || inputs.maps == nullptr || inputs.pages == nullptr || inputs.poolPages == 0 ||
-        inputs.bindings == nullptr || inputs.columns == 0 ||
+        inputs.bindings == nullptr || inputs.failures == nullptr || inputs.columns == 0 ||
         (inputs.columns > 1 && inputs.materials == nullptr) ||
         (inputs.materials != nullptr && inputs.materialParameters == nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -343,14 +347,13 @@ Result<void> PolyteVirtualShadowGpu::AddRaster(const SceneGpuFrame& frame,
     }
 
     RenderGraph& graph = frame.graph;
-    auto failures = graph.Arena().TryNew<uint32>(0u);
     auto* parameters = graph.AllocateParameters<PolyteVirtualShadowParameters>();
     graphics::TextureViewDesc depthsDesc;
     depthsDesc.dimension = graphics::TextureViewDimension::Texture2DArray;
     depthsDesc.mipCount = 1;
     depthsDesc.access = graphics::ViewAccess::ReadWrite;
     auto depths = graph.CreateTextureView(inputs.pages->depths, depthsDesc);
-    if (!failures || parameters == nullptr || !depths) {
+    if (parameters == nullptr || !depths) {
         return Result<void>::Failure(!depths ? depths.Error() : ErrorCode::OutOfMemory);
     }
 
@@ -404,7 +407,7 @@ Result<void> PolyteVirtualShadowGpu::AddRaster(const SceneGpuFrame& frame,
     record.parameters = parameters;
     record.arguments = lists.clusters.arguments;
     record.windowStart = lists.culled.windowStart;
-    record.failures = failures.Value();
+    record.failures = inputs.failures;
     if (inputs.columns > 1) {
         const auto constants = PoolConstants(frame.device, record.windowStart);
         if (!constants) {

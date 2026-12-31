@@ -1,5 +1,6 @@
 #include "ExchangeRigGraphConversion.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ControlRigTools/ControlRigCompiler.h>
 #include <ControlRigTools/ControlRigDiagnosticCode.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>

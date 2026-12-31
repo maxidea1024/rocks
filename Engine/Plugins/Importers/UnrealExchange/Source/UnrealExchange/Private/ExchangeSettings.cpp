@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
@@ -77,6 +78,7 @@ StringView EnumName(StringView value) noexcept {
 
 Result<void> Warn(TranslateState& state, uint64 detail, StringView key) noexcept {
     ExchangeSettingWarning warning;
+    warning.code = AssetDiagnosticCode::UnsupportedSetting;
     warning.detail = detail;
     warning.key = key;
     return state.warnings.TryPushBack(warning);

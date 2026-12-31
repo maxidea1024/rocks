@@ -700,10 +700,13 @@ public:
     uint32 LiveVisualizers() const noexcept;
     // 지난번에 부른 뒤로 항목이 들고 나거나 그림이 달라졌는지다. 부르면 지운다. 시각화 항목은
     // packet의 바뀜에 들지 않으므로, 필요할 때만 그리는 화면(에디터 셸)이 프레임마다 묻는다.
-    bool TakeVisualizersChanged() noexcept {
-        const bool changed = visualizersChanged_;
-        visualizersChanged_ = false;
-        return changed;
+    // 기다리던 시각화 텍스처(아이콘과 Billboard)를 그릴 수 있게 됐거나 읽지 못한 것도 바뀜이다.
+    bool TakeVisualizersChanged() noexcept;
+
+    // 시각화 항목이 아직 올라오지 않은 텍스처를 기다리는지다. 다 올라오면 다시 그려야 하므로,
+    // 필요할 때만 도는 화면은 그동안 쉬지 않는다.
+    bool IsWaitingForVisualizerTextures() const noexcept {
+        return visualizersWaiting_;
     }
 
     // 지난번에 부른 뒤로 packet의 texturesSettling이 참에서 거짓이 됐는지다. 부르면 지운다.
@@ -713,6 +716,13 @@ public:
         const bool ended = textureWaitEnded_;
         textureWaitEnded_ = false;
         return ended;
+    }
+
+    // 지난번에 부른 뒤로 화면에 있는 굽기 미리보기의 라이트맵을 고쳤는지다. 부르면 지운다.
+    // 텍스처의 일부만 고치므로 packet에는 바뀜이 없다. 필요할 때만 그리는 화면(에디터 셸)이
+    // 프레임을 만든 뒤마다 묻고 그 장면을 다시 그린다(Docs/Design/Ignis 14.20.8절).
+    bool TakeLightmapPreviewUploaded() noexcept {
+        return staticLighting_.TakePreviewUploaded();
     }
 
     // 마지막 BuildChanges가 받아들여졌는지다(참이면 실은 변경을 지운다).
@@ -1895,20 +1905,31 @@ private:
     Array<render::RenderLocalFogVolumeId> localFogVolumeRemoves_;
     Array<render::RenderHeterogeneousVolumeId> heterogeneousVolumeRemoves_;
     // 시각화 컴포넌트 목록(39.5e절 RS13d2)과 프레임 작업 목록이다.
+    // sprite 텍스처 사용(연결 사용자 — 39.5e절 RS13d2b)과 실패 보고 마커다.
+    struct VisualizerTexture {
+        AssetId id{};
+        bool used = false;
+        bool reported = false;
+    };
+
     struct Visualizer {
         ObjectHandle component;
         RenderVisualizerKind kind = RenderVisualizerKind::Arrow;
         uint32 generation = 0;
         bool live = false;
-        // Billboard sprite 텍스처 사용(연결 사용자 — 39.5e절 RS13d2b)과 실패 보고 마커다.
-        AssetId texture{};
-        bool textureUsed = false;
-        bool textureReported = false;
+        // 지금 그리는 sprite 텍스처다.
+        VisualizerTexture texture;
+        // 다 올라오면 texture를 대신할 텍스처다(없으면 null id). 그때까지 앞 그림을 그린다.
+        VisualizerTexture nextTexture;
+        // 둘 가운데 아직 올라오지 않은 것이 있다.
+        bool waitsForTexture = false;
     };
 
     Array<Visualizer> visualizers_;
     Array<uint32> freeVisualizers_;
     bool visualizersChanged_ = false;
+    // waitsForTexture인 항목이 있을 수 있다.
+    bool visualizersWaiting_ = false;
     Array<render::RenderSimpleLine> visualizerLines_;
     // 물체에 가리지 않는 선이다(ShapeLine::isForeground).
     Array<render::RenderSimpleLine> visualizerForegroundLines_;
@@ -1938,9 +1959,12 @@ private:
     Array<ObjectHandle> visualizerBuiltComponents_;
     uint32 visualizerPickNext_ = 0;
     bool visualizerIdLimitReported_ = false;
-    // Billboard sprite 텍스처 사용을 원하는 asset에 맞춘다(연결 UseTexture·UnuseTexture — 실패는
-    // Warning 한 번).
-    void UpdateVisualizerTexture(Visualizer& visualizer, AssetId wanted) noexcept;
+    // sprite 텍스처 사용을 원하는 asset에 맞춘다(연결 UseTexture·UnuseTexture — 실패는 Warning 한
+    // 번).
+    void UpdateVisualizerTexture(VisualizerTexture& texture, AssetId wanted) noexcept;
+    // 그 텍스처의 상태가 더 바뀌지 않는지다(Ready, 실패, 쓰지 않음).
+    bool IsVisualizerTextureSettled(const VisualizerTexture& texture) const noexcept;
+    bool IsVisualizerTextureReady(const VisualizerTexture& texture) const noexcept;
     // sprite 텍스처를 잡고, 지금 그릴 수 있으면 info를 채워 참을 돌려준다(Billboard·EditorSprite
     // 공통). visible이 거짓이어도 텍스처는 잡는다. 그릴 수 없는 텍스처는 칸마다 한 번 Warning이다.
     bool ResolveVisualizerSprite(Visualizer& visualizer, AssetId sprite, bool visible,
@@ -1994,6 +2018,10 @@ private:
     // 장면 볼륨 구름 다시 보내기(Renderer 44.5a절 VC1 — 대기와 같은 규칙)다.
     bool cloudDirty_ = false;
     bool cloudInFlight_ = false;
+    // 렌더러가 쥔 구름 머티리얼의 사용자를 잡고 있는 구름 컴포넌트다. 없으면 null이다. 이것이 살아
+    // 있는 동안 새 구름의 머티리얼이 올라오는 중이면 앞 구름을 그대로 그린다.
+    ObjectHandle cloudMaterialOwner_{};
+    ObjectHandle cloudMaterialOwnerInFlight_{};
     // Stationary Light Overlap 광원 목록(Ignis 14.19.4절 — 다시 보내기는 대기와 같은 규칙)이다.
     Array<render::RenderOverlapLight> stationaryLightOverlap_;
     bool hasStationaryLightOverlap_ = false;

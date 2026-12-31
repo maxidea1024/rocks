@@ -3,6 +3,7 @@
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
 #include <AssetNugget/NuggetRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>

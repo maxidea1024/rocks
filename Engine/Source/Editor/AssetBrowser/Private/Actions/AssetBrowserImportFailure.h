@@ -21,7 +21,7 @@ struct AssetBrowserImportFailure {
     String source;
     AssetBrowserImportFailureReason reason = AssetBrowserImportFailureReason::Failed;
     ErrorCode error = ErrorCode::None;
-    AssetDiagnosticCode diagnostic = AssetDiagnosticCode::None;
+    AssetDiagnosticCode diagnostic{};
     String detail;
 };
 

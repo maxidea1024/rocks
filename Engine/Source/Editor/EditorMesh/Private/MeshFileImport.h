@@ -75,7 +75,7 @@ Result<void> ReadMeshFile(EditorAssetSession& assets, const MeshFileReaderRegist
 
 // 실패를 Error 로그에 남기고 창에 보일 까닭을 준다.
 Text MeshImportFailure(StringView subject, StringView path, ErrorCode error,
-                       AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept;
+                       AssetDiagnosticCode code = {}) noexcept;
 
 // 파일을 쓴 뒤 알릴 것(소스 폴더 밖의 절대 경로, 빠진 속성)을 로그에 남기고 경고 수를 준다.
 // recorded는 파일의 자리를 메시에 적었는지다(적지 않았으면 경로는 알리지 않는다).

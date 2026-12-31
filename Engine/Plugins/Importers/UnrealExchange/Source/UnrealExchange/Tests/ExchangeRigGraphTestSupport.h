@@ -4,6 +4,7 @@
 #include "ExchangeRigGraphText.h"
 #include "ExchangeRigLibraries.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ControlRig/ControlRigHierarchy.h>
 #include <ControlRig/RigExecuteInput.h>
 #include <ControlRig/RigExecuteResult.h>

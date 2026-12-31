@@ -1,5 +1,6 @@
 #include "ImageCodecInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Module/ModuleEntry.h>
 
 // ImageCodec 모듈 진입점과 판별·분기다(Docs/Design/AssetSystem 12.9절).

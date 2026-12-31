@@ -1,5 +1,6 @@
 #include <UnrealExchange/ExchangeIkRig.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>

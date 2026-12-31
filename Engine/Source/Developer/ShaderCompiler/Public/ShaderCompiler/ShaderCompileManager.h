@@ -19,7 +19,7 @@
 
 // 셰이더 컴파일 관리자와 워커 풀이다(Docs/Design/ShaderSystem 10절, 11.1절 SC4·SC11·SC12, UE
 // FShaderCompilingManager 대응). job마다 전처리 → (system 도구 형식이면) 도구 조회 → 키 → 너겟 일괄
-// 조회 → 미적중을 묶음으로 나눠 워커 채널에 보냄 → 결과 게시 순서로 돈다.
+// 조회 → 미적중을 묶음으로 나눠 워커 채널에 보냄 → 묶음이 끝나는 대로 결과 게시 순서로 돈다.
 //
 // - 조정: Compile을 부른 스레드가 조정한다(너겟 요청을 시작하고 기다린다). 그 스레드는 너겟 요청의
 //   scheduler worker가 아니어야 한다(NuggetRequest.h 계약). 결과는 job 순서 그대로다.
@@ -34,7 +34,8 @@
 // - 너겟: bucket shader, key = job 키. 값 0(Code)이 없는 적중은 손상으로 다시 컴파일한다.
 //   Miss·Corrupt·DigestChanged·Dropped는 다시 컴파일해 게시, Cancelled는 job 취소, 캐시 실패는
 //   required면 job 오류(CacheFailed)이고 아니면 진단만이다. Put Conflict는 결정성 위반으로 통계를
-//   남긴다. 실패 job은 게시하지 않는다.
+//   남긴다. 실패 job은 게시하지 않는다. 묶음이 끝날 때마다 바로 게시하므로, 도는 중에 프로세스가
+//   죽어도 끝난 셰이더는 다음 실행에서 적중한다(16.7절 SSD110).
 // - 진행(진행 보고 12절): 전체·완료·실패·취소·캐시 적중 job 수와 워커 job 줄의 잠정 완료 수를 원자
 //   계수로 내놓는다(Progress). 묶음이 끝나면 잠정 값을 실제 결과로 바꾼다. Compile마다 control의
 //   sink가 이 호출의 job 수(added 한 번)와 끝난 수(finished — 잠정 완료 포함, 높은 물 표시라 늘
@@ -156,6 +157,14 @@ struct ShaderFormatSnapshot {
 ROCKS_SHADERCOMPILER_API ShaderFormatStatus
 LoadShaderFormatSnapshot(const char* directory, StringView id, ShaderFormatSnapshot& out) noexcept;
 
+// Compile을 부른 스레드가 부르는 시험 hook이다(제품 코드는 걸지 않는다).
+struct ShaderCompileManagerHooks {
+    // 끝난 묶음의 결과를 너겟 캐시에 넣을 때마다 부른다(16.7절 SSD110). jobs는 이번에 넣은 결과
+    // 수다.
+    void (*stored)(void* context, usize jobs) noexcept = nullptr;
+    void* context = nullptr;
+};
+
 struct ShaderCompileManagerConfig {
     // 결과·메시지·워커 채널 할당자다(여러 스레드의 동시 할당을 받아야 한다).
     Allocator* allocator = nullptr;
@@ -178,6 +187,7 @@ struct ShaderCompileManagerConfig {
     bool testHooks = false;
     // 모든 채널에 거는 시험 hook이다(SC7 held — 제품 코드는 걸지 않는다).
     ShaderWorkerChannelHooks channelHooks{};
+    ShaderCompileManagerHooks hooks{};
 };
 
 struct ShaderCompileJob {
@@ -273,7 +283,8 @@ struct ShaderCompileProgress {
     uint64 conflicts = 0;
     uint64 corruptHits = 0;
     // Compile 단계별 누적 벽시계 시간(ns)이다: job 준비(전처리·키), 너겟 조회, 워커 컴파일,
-    // 게시(너겟 쓰기). 시작 비용을 구간별로 재는 진단이다(Docs/Design/ShaderSystem 16.4절).
+    // 게시(너겟 쓰기). 시작 비용을 구간별로 재는 진단이다(Docs/Design/ShaderSystem 16.4절). 게시는
+    // 워커가 도는 동안에도 하며, 그 시간은 컴파일에서 빼고 게시에 넣는다(합이 벽시계 시간이다).
     uint64 prepareNanoseconds = 0;
     uint64 lookupNanoseconds = 0;
     uint64 compileNanoseconds = 0;

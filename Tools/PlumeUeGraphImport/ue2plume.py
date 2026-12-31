@@ -226,7 +226,9 @@ DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
               "NiagaraDataInterfaceDebugDraw": "DebugDrawPort",
               "NiagaraDataInterfaceStaticMesh": "StaticMeshPort",
               "NiagaraDataInterfaceSkeletalMesh": "SkeletalMeshPort",
-              "NiagaraDataInterfaceCollisionQuery": "CollisionQueryPort"}
+              "NiagaraDataInterfaceCollisionQuery": "CollisionQueryPort",
+              # UE 예제 플러그인 ExampleCustomDataInterface의 DI다(9.23.4 PU8h2 — Rocks는 PlumeMousePositionSample 플러그인).
+              "NiagaraDataInterfaceMousePosition": "MousePositionPort"}
 # 렌더러 정보 DI class → 렌더러 참조 UE 칸(09.14.11 PU8f3). 스크립트 원본은 렌더러가 없어 빈 참조만 옮긴다.
 RENDERER_INFO_FIELDS = {"NiagaraDataInterfaceSpriteRendererInfo": "SpriteRenderer",
                         "NiagaraDataInterfaceMeshRendererInfo": "MeshRenderer"}
@@ -250,7 +252,7 @@ DATA_PORTS |= {ue: item[0] for ue, item in ARRAY_PORTS.items()}
 # 이 테이블의 DI 타입은 그 포트 단계까지 dataPort이고, 테이블에도 DATA_PORTS·CURVE_PORTS에도 없는 DI는
 # ConvertError다(조용한 대체 금지 — PUD350). 등급은 B·C·later(물·머리카락·Chaos — 각 기능 모듈 몫)뿐이고
 # 등급 A는 모두 대응이 있다(ue2plume_tests의 test_blocked_ports가 본다). MRQ는 제외(1.4절)라 이 테이블에도 없고,
-# UE 예제 플러그인 MousePosition은 PU8h2가 DATA_PORTS에 대응 줄을 더한다(9.23.4절 — 그 전에는 ConvertError).
+# UE 예제 플러그인 MousePosition은 DATA_PORTS에 대응이 있다(9.23.4 PU8h2 — 플러그인 PlumeMousePositionSample).
 BLOCKED_PORTS = {
     "NiagaraDataInterfaceArrayDistributionInt": ("ArrayIntDistributionPort", "B"),
     "NiagaraDataInterfaceTexture": ("TexturePort", "B"),
@@ -372,6 +374,8 @@ STATIC_MESH_VC_FILTER_FUNCTIONS = ("RandomTriCoordUsingVertexColorFilter",
                                    "DeprecatedRandomTriCoordUsingVertexColorFilter")
 # CollisionQuery DI의 CPU 함수다(9.22.2 PU8g5). 나머지(깊이·거리장·광선 추적 GPU 함수)는 PU9까지 서술에 없다.
 COLLISION_QUERY_FUNCTIONS = ("PerformCollisionQuerySyncCPU", "PerformCollisionQueryAsyncCPU")
+# MousePosition DI의 함수다(UE NiagaraDataInterfaceMousePosition.cpp — 함수 하나, 판 0, 9.23.4 PU8h2).
+MOUSE_POSITION_FUNCTIONS = ("GetMousePosition",)
 # UE NDICollisionQueryLocal의 GPU 함수다(PU9까지 Rocks 서술에 없다 — 9.22.7).
 COLLISION_QUERY_GPU_FUNCTIONS = ("QuerySceneDepthGPU", "QueryScenePartialDepthGPU", "QueryCustomDepthGPU",
                                  "QueryMeshDistanceFieldGPU", "IssueAsyncRayTraceGpu", "CreateAsyncRayTraceGpu",
@@ -739,6 +743,11 @@ def convert_data_port(di_class, props, where, warnings):
         return port, convert_debug_draw_port(props, where)
     if di_class == "NiagaraDataInterfaceCollisionQuery":
         # 칸이 없다(9.22.7 PU8g5c — UE UNiagaraDataInterfaceCollisionQuery의 저장 칸은 없다).
+        if props:
+            raise ConvertError(f"{where}: unknown {di_class} fields {sorted(props)}")
+        return port, {}
+    if di_class == "NiagaraDataInterfaceMousePosition":
+        # 칸이 없다(9.23.4 PU8h2 — UE UNiagaraDataInterfaceMousePosition의 저장 칸은 없다).
         if props:
             raise ConvertError(f"{where}: unknown {di_class} fields {sorted(props)}")
         return port, {}
@@ -2264,6 +2273,12 @@ def convert(spec):
             retyped_pins = {}
             if port_class == "NiagaraDataInterfaceCollisionQuery":
                 retyped_pins = collision_query_pins(name, export, props["Signature"]["Name"], version)
+            elif port_class == "NiagaraDataInterfaceMousePosition":
+                if props["Signature"]["Name"] not in MOUSE_POSITION_FUNCTIONS:
+                    raise ConvertError(f"{name}: unknown MousePosition function {props['Signature']['Name']}")
+                # UE 함수는 판 0뿐이다(9.23.4 — 다른 판은 결합이 늦게 NotFound로 낼 것을 변환 때 막는다).
+                if version != 0:
+                    raise ConvertError(f"{name}: MousePosition function version {version} is not 0")
 
             def port_pin_type(pin):
                 return retyped_pins.get((pin["direction"], pin["name"])) or pin_type(pin)

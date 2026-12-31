@@ -122,7 +122,7 @@
 
 ## 11.4 쿠킹 데이터
 
-`PolyteLayoutVersion` 4, `PolyteBuildVersion` 7, `PolyteHeaderVersion` 7이다.
+`PolyteLayoutVersion` 4, `PolyteBuildVersion` 8, `PolyteHeaderVersion` 8이다.
 
 ### 11.4.1 붙임 표
 

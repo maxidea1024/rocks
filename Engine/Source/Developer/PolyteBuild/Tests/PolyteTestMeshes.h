@@ -59,6 +59,9 @@ void MakeTerrain(TestMesh& mesh, uint32 cells, float size, float height);
 // 서로 떨어진 잎사귀 카드(사각형)다.
 void MakeCards(TestMesh& mesh, uint32 count);
 
+// 격자에 놓은 정사각형 카드다. 한 변은 5 cm이고 97장마다 되풀이해 growth(cm)씩 커진다.
+void MakeSimilarCards(TestMesh& mesh, uint32 count, float growth);
+
 // 반지름 radius cm 공 안에 고르게 흩어진 잎(한 변 size cm인 사각형)이다. 아무 쪽으로나 향하고,
 // 위쪽 절반은 섹션 1이다.
 void MakeLeaves(TestMesh& mesh, uint32 count, float radius, float size);

@@ -42,9 +42,10 @@ struct Reduced {
     float error = 0.0f;
 };
 
+// target까지 한 번 줄인다. removeSmallParts면 떨어진 작은 조각을 먼저 없앤다.
 Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights,
                           Span<const uint8> flags, uint32 target, float maxError,
-                          Reduced& out) noexcept {
+                          bool removeSmallParts, Reduced& out) noexcept {
     out.positions.Clear();
     out.attributes.Clear();
     out.indices.Clear();
@@ -69,8 +70,8 @@ Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights,
     input.targetTriangles = target;
     input.maxError = maxError;
     input.mode = MeshSimplifyMode::CrossSeams;
-    // 잎사귀 카드처럼 떨어진 조각은 접어서는 줄지 않는다.
-    input.removeSmallParts = true;
+    input.removeSmallParts = removeSmallParts;
+    input.keepLargestPart = removeSmallParts;
     auto reduced = SimplifyMesh(input);
     if (!reduced) {
         return Result<void>::Failure(reduced.Error());
@@ -80,22 +81,49 @@ Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights,
     return out.indices.TryResize(static_cast<usize>(reduced.Value().triangleCount) * 3);
 }
 
+// target까지 줄인다. 떨어진 조각은 크기의 한도를 키워 가며 없애므로, 잎사귀 카드처럼 크기가 비슷한
+// 조각이 많으면 한도 하나에서 거의 모두 없어진다. 이때는 조각을 하나씩 접어 목표에서 멈춘다.
+Result<void> SimplifyTo(const WorkMesh& work, const ReductionWeights& weights,
+                        Span<const uint8> flags, uint32 target, float maxError,
+                        Reduced& out) noexcept {
+    if (auto done = SimplifyOnce(work, weights, flags, target, maxError, true, out); !done) {
+        return done;
+    }
+
+    const usize kept = out.indices.Size() / 3;
+    if (target >= work.TriangleCount() || kept >= target / 2) {
+        return Result<void>::Success();
+    }
+
+    Reduced folded(out.positions.GetAllocator());
+    if (auto done = SimplifyOnce(work, weights, flags, target, maxError, false, folded); !done) {
+        return done;
+    }
+
+    const usize triangles = folded.indices.Size() / 3;
+    if (triangles > kept && triangles <= target) {
+        out = Move(folded);
+    }
+
+    return Result<void>::Success();
+}
+
 // 두 목표를 모두 채울 때까지 줄인다.
 Result<void> SimplifyWithFlags(const WorkMesh& work, const ReductionWeights& weights,
                                Span<const uint8> flags, const Targets& targets,
                                Reduced& out) noexcept {
     const uint32 minimum = math::Min(targets.triangles, ErrorModeMinTriangles);
     const bool byError = targets.error > 0.0f && minimum < work.TriangleCount();
-    if (auto done = SimplifyOnce(work, weights, flags, byError ? minimum : work.TriangleCount(),
-                                 byError ? targets.error : NumericLimits<float>::Max(), out);
+    if (auto done = SimplifyTo(work, weights, flags, byError ? minimum : work.TriangleCount(),
+                               byError ? targets.error : NumericLimits<float>::Max(), out);
         !done) {
         return done;
     }
 
     return out.indices.Size() / 3 <= targets.triangles
                ? Result<void>::Success()
-               : SimplifyOnce(work, weights, flags, targets.triangles, NumericLimits<float>::Max(),
-                              out);
+               : SimplifyTo(work, weights, flags, targets.triangles, NumericLimits<float>::Max(),
+                            out);
 }
 
 // 두 목표를 채우되, 많이 나빠지지 않으면 UV 이음매를 지킨다(2.2절).

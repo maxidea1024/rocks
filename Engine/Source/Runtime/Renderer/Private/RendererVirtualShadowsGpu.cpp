@@ -2,6 +2,7 @@
 
 #include <Core/Move.h>
 #include <Graphics/Device.h>
+#include <Platform/Atomics.h>
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/Renderer.h>
@@ -162,6 +163,8 @@ Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
     pages.frame = static_cast<uint32>(frame.number);
     pages.scans = inputs.scans;
     pages.invalidations = inputs.shadows->Invalidations();
+    // 지난 그래프는 이미 실행됐다. 빠진 것이 무엇인지 알 수 없으므로 모두 다시 그린다.
+    pages.discardAll = platform::AtomicExchange(&entry.drawFailures, 0u) != 0;
     if (auto begun = entry.pages.BeginFrame(frame, pages); !begun) {
         return begun;
     }
@@ -292,7 +295,7 @@ RendererVirtualShadowsGpu::BeginView(const SceneGpuFrame& frame,
         return Out::Failure(made.Error());
     }
 
-    target_ = VirtualShadowPoolTarget{pages.Value(), &bound, pool};
+    target_ = VirtualShadowPoolTarget{pages.Value(), &bound, pool, &scene_->drawFailures};
     viewOpen_ = true;
     return Out::Success(target_);
 }
@@ -328,6 +331,7 @@ Result<void> RendererVirtualShadowsGpu::AddPolyte(const SceneGpuFrame& frame,
     inputs.poolPages = inputs_.shadows->Settings().maxPages;
     inputs.lights = inputs_.shadows->View(nextView_).polyteLights.View();
     inputs.bindings = target_.bindings;
+    inputs.failures = target_.failures;
     return polyte_.AddDraws(frame, inputs_.polyte, inputs);
 }
 

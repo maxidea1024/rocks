@@ -2,6 +2,7 @@
 #include "ExchangeMeshTestSupport.h"
 
 #include <AssetCommandlets/AssetCookCommandlet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>

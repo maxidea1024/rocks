@@ -29,6 +29,44 @@ internal static class ShaderToolPolicyTests
         suite.Add("Policy.RepositoryCookerModuleSet",
             () => NoFailures(CookerModuleSet.Check(options.Root, ReleaseExclusion.DefaultRulesAssembly(options.Root))));
         suite.Add("Policy.CookerModuleSetControls", CookerControls);
+        suite.Add("Policy.RepositoryEngineRuntimeCoverage",
+            () => NoFailures(EngineRuntimeCoverage.Check(options.Root, ReleaseExclusion.DefaultRulesAssembly(options.Root))));
+        suite.Add("Policy.EngineRuntimeCoverageControls", RuntimeCoverageControls);
+    }
+
+    // 엔진 런타임 모듈을 게임 구성으로 짓는 타깃(Docs/Design/BuildTargets 3.14절 BD54)의 음성 대조다.
+    private static void RuntimeCoverageControls()
+    {
+        static NativeModuleInput Module(string name, string folder, Rocks.Build.Descriptors.ModuleType type = Rocks.Build.Descriptors.ModuleType.Runtime) =>
+            new() { Name = name, ModuleDirectory = $"{folder}/{name}", Type = type };
+        NativeModuleInput[] modules =
+        [
+            Module("Core", "Core/Source/Runtime"), Module("World", "Engine/Source/Runtime"),
+            Module("Window", "Engine/Source/Runtime", Rocks.Build.Descriptors.ModuleType.ClientOnly),
+            Module("Browser", "Engine/Source/Runtime", Rocks.Build.Descriptors.ModuleType.ClientOnly) with { SdkExclusionReason = "big files" },
+            Module("Tools", "Engine/Source/Developer", Rocks.Build.Descriptors.ModuleType.Developer)
+        ];
+        static EngineRuntimeCoverage.EvaluatedTarget Target(string name, TargetType type, params string[] built) =>
+            new(name, new(type), new HashSet<string>(built, StringComparer.OrdinalIgnoreCase));
+        EngineRuntimeCoverage.EvaluatedTarget game = Target("Engine", TargetType.Game, "Core", "World", "Window");
+        EngineRuntimeCoverage.EvaluatedTarget server = Target("EngineServer", TargetType.Server, "Core", "World");
+        EngineRuntimeCoverage.EvaluatedTarget sandbox = Target("Sandbox", TargetType.Game, "Core", "Browser");
+        IReadOnlyList<CheckFailure> Check(NativePlatform platform, params EngineRuntimeCoverage.EvaluatedTarget[] targets) =>
+            EngineRuntimeCoverage.Analyze(modules, targets, platform, NativeConfiguration.Release);
+        void Single(IReadOnlyList<CheckFailure> failures, string expected) =>
+            Verify.That(failures.Count == 1 && failures[0].ToString().Contains(expected, StringComparison.Ordinal), $"expected '{expected}': " + string.Join('\n', failures));
+
+        NoFailures(Check(NativePlatform.Windows, game, server, sandbox));
+        // Server 타깃은 Windows에서만 짓는다.
+        NoFailures(Check(NativePlatform.Android, game, sandbox));
+        Single(Check(NativePlatform.Windows, game, sandbox), "target EngineServer is missing");
+        Single(Check(NativePlatform.Windows, Target("Engine", TargetType.Game, "Core", "World"), server, sandbox), "target Engine does not build module Window");
+        Single(Check(NativePlatform.Windows, game, Target("EngineServer", TargetType.Server, "Core"), sandbox), "target EngineServer does not build module World");
+        Single(Check(NativePlatform.Windows, game, server), "module Browser is left out of the installed SDK");
+        Single(Check(NativePlatform.Windows, Target("Engine", TargetType.Game, "Core", "World", "Window", "Browser"), server, sandbox),
+            "module Browser declares SdkExclusionReason but a module of target Engine depends on it");
+        // 에디터 데이터를 켠 타깃과 내보내는 타깃은 뺀 모듈의 게임 구성 컴파일을 대신하지 못한다.
+        Single(Check(NativePlatform.Windows, game, server, Target("Strata", TargetType.Editor, "Browser")), "module Browser is left out of the installed SDK");
     }
 
     // 저장소의 셰이더 도구 표에는 이 다섯만 있다(Docs/Design/ShaderSystem 9절). 셰이더와 상관없는 binary 라이브러리를 더했는데 여기서 걸리면, 그

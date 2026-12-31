@@ -12,6 +12,7 @@
 #include <PhysicsAssets/PhysicsAssetsTypes.h>
 #include <RenderData/RenderSurfaceMaterialTrace.h>
 #include <RenderTrace/RenderTraceSubsystem.h>
+#include <WorldIntegration/WorldIntegrationSettings.h>
 
 // RenderTraceSubsystem의 시험이 함께 쓰는 World다(Docs/Design/MaterialSystem 21.11절 8번). 렌더러
 // 대신 시험이 답을 게시하고, 표면 종류가 있는 물리 재질 하나를 쿠킹해 로드해 둔다.
@@ -28,7 +29,8 @@ inline constexpr AssetId UnloadedMaterial{Guid{0x5254524143450000ull, 2}};
 inline constexpr uint8 IceOutput = 1;
 inline constexpr uint8 UnloadedOutput = 2;
 
-// 콘솔 변수를 읽는 설정 문맥이다. 만든 스레드에 묶인다.
+// 콘솔 변수를 읽는 설정 문맥이다. 만든 스레드에 묶인다. 이 문맥이 있으면 WorldIntegration도 자기
+// 변수를 여기에서 읽으므로 함께 등록한다.
 struct TraceSettings {
     TraceSettings(Allocator& allocator, TypeRegistry& types) noexcept
         : names(allocator), objects(allocator, types, {0x52545345ull, 1}, NamedRegistry()) {
@@ -39,8 +41,9 @@ struct TraceSettings {
         ready = names.Initialize(NamePoolConfig{}).IsOk() && made.IsOk();
         if (ready) {
             context = Move(made.Value());
-            ready = context->Initialize().IsOk() && RegisterRenderTraceSettings(*context).IsOk() &&
-                    context->Sync().IsOk();
+            ready = context->Initialize().IsOk() &&
+                    RegisterWorldIntegrationSettings(*context).IsOk() &&
+                    RegisterRenderTraceSettings(*context).IsOk() && context->Sync().IsOk();
         }
     }
 

@@ -4,6 +4,7 @@
 
 #include "../Private/MeshAssemblyCollect.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 

@@ -813,7 +813,7 @@ public:
     ObjectHandle output{};
     // 재임포트가 돌려줄 기존 출력이다(null이면 새 임포트).
     ObjectHandle existing{};
-    AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
+    AssetDiagnosticCode failCode{};
     uint64 failDetail = 0;
 
 private:

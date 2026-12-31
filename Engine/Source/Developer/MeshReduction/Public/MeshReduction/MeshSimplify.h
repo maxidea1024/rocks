@@ -60,6 +60,14 @@ struct MeshSimplifyInput {
     // 먼저 없어진다. 거짓이면 모서리를 접어서만 줄이므로 정점이 잠겼거나 경계로만 된 조각은 남는다.
     // IgnoreTopology는 이 값을 보지 않는다.
     bool removeSmallParts = false;
+    // removeSmallParts가 가장 큰 조각까지 없애지 않게 한다. 접어서 더 줄지 않는 메시는 조각을
+    // 없애도 목표에 이르지 못해 모두 없어질 수 있다(열린 경계를 잠근 카드 따위). 참이면
+    // 그때 처음 메시에서 접기만 다시 하고, 가장 큰 조각을 남기는 만큼만 조각을 없앤다. 목표보다
+    // 많이 남을 수 있다. 다른 경우의 결과는 거짓일 때와 bit까지 같다. targetTriangles가 0이면 보지
+    // 않는다.
+    //
+    // 예: 메시의 거친 LOD처럼 비어 있으면 안 되는 결과를 만들 때 켠다.
+    bool keepLargestPart = false;
 };
 
 struct MeshSimplifyResult {

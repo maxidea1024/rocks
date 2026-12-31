@@ -6,6 +6,7 @@
 #include "AssetImportRun.h"
 
 #include <AssetDatabase/AssetService.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/Path.h>

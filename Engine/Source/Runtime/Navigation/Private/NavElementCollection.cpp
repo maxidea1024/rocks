@@ -30,6 +30,17 @@ Result<void> AppendFrozenSurface(const NavGeometry& source, const NavFrozenRange
     return Result<void>::Success();
 }
 
+Result<void> ListFollowedElements(const NavDynamicState& state,
+                                  Array<ObjectHandle>& handles) noexcept {
+    bool listed = true;
+    auto add = [&](ObjectHandle handle, const NavIndexedElement&) noexcept {
+        listed = listed && handles.TryPushBack(handle).IsOk();
+    };
+    state.index.ForEach(add);
+    state.frozenIndex.ForEach(add);
+    return listed ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
 Result<void> CollectElementsInBox(World& world, const PhysicsSettings& physics,
                                   const NavAreaTable& areas, const NavDynamicState& state,
                                   const Box<double>& box, Array<ObjectHandle>& handles,
@@ -47,6 +58,13 @@ Result<void> CollectElementsInBox(World& world, const PhysicsSettings& physics,
         return found;
     }
 
+    return CollectListedElements(world, physics, areas, state, handles, warnings, geometry);
+}
+
+Result<void> CollectListedElements(World& world, const PhysicsSettings& physics,
+                                   const NavAreaTable& areas, const NavDynamicState& state,
+                                   Array<ObjectHandle>& handles, NavCollectWarnings& warnings,
+                                   NavGeometry& geometry) noexcept {
     // 따라가는 색인과 고정 색인 handle을 늘 handle 순으로 합친다(같은 tile 입력 순서가 짓는 때와
     // 무관하다 — 5.5절 NV5d).
     algo::Sort(handles.View(), &ObjectHandleLess);

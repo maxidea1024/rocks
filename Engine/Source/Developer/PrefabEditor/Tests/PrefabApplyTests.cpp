@@ -1,5 +1,7 @@
 #include "PrefabAppliedTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // Apply to source 마무리 시험이다(Docs/Design/Prefab/19-Pf7c2Apply.ko.md 16.29.12절 PF7c2c):
 // 인스턴스 I에서 고른 항목을 ApplyPrefabInstance로 원형 P에 올리면 P가 저장되고 원 World의 I·I2가
 // 새 원형으로 전파되며 올린 항목의 명시 표지가 지워진다. 입력이 어긋나거나 열기·저장이 실패하면

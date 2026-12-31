@@ -1,5 +1,6 @@
 #include "SkeletalMeshCookAssembly.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogCategory.h>
 
@@ -81,6 +82,13 @@ Result<void> BuildSkeletalMeshAssembly(CookContext& context, NamePool& names,
                    context.entry->path.View());
         return CookFail(context, AssetDiagnosticCode::PolyteTooManyMaterials,
                         ErrorCode::Unsupported);
+    }
+
+    if (lods.lostParts) {
+        Log::Warning(LogSkeletalAssembly,
+                     "{Path}: no triangle of the parts is left in LOD 0 after the reduction. Raise "
+                     "the fallback target",
+                     context.entry->path.View());
     }
 
     if (lods.limitedTriangles != 0) {

@@ -43,6 +43,7 @@ Result<void> BuildFallback(const PolyteDag& dag, const StaticMeshBuildResult& me
 
     // 모두 없어지면 줄이지 않은 것을 쓴다.
     if (fallback.indices.IsEmpty()) {
+        out.lostFallback = true;
         return Result<void>::Success();
     }
 

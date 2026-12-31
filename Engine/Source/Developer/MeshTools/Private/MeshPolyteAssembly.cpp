@@ -29,6 +29,7 @@ Result<void> TakeFallback(const PolyteDag& dag, const MeshAssemblySources& sourc
     out.fallback.maxDeviation = fallback.error;
     out.fallbackError = fallback.error;
     out.hasFallback = !fallback.indices.IsEmpty();
+    out.lostFallback = fallback.indices.IsEmpty();
     return Result<void>::Success();
 }
 

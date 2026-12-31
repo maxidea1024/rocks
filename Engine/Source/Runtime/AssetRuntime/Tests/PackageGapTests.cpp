@@ -1,5 +1,6 @@
 #include "PackageEditing.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Object/ConstructionContext.h>
 #include <Platform/Thread.h>

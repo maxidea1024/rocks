@@ -14,7 +14,9 @@ namespace rocks::render {
 struct RenderLightDesc;
 struct RenderView;
 
-// 설정의 치우침이다. movement는 광원의 최근 움직임(0 멈춤 – 1 움직임)이고 두 값을 잇는다.
+// 설정의 치우침이다. movement는 광원의 최근 움직임(0 멈춤 – 1 움직임 —
+// VirtualShadowMapList::Movement)이고 두 값을 잇는다. 움직일 때의 값이 멈춘 때의 값보다 작으면 멈춘
+// 때의 값을 쓴다.
 // 광원의 shadowResolutionScale이 2면 한 단계 또렷해진다.
 ROCKS_RENDERER_API double VirtualShadowSettingBias(const VirtualShadowResolutionBias& bias,
                                                    double movement,

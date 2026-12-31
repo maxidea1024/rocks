@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Hash/TypeHash.h>
 

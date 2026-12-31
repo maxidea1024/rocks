@@ -1,4 +1,5 @@
 #include "AssetDatabaseInternal.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/AtomicFileWrite.h>
 
 #include <AssetDatabase/AssetAliasTable.h>

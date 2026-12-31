@@ -65,12 +65,16 @@ struct MapBench {
         ready = Build();
     }
 
-    // 다음 프레임의 목록을 만든다. 맵은 지난 프레임과 같다.
-    bool Build() noexcept {
+    // 다음 프레임의 목록을 만든다. 맵은 지난 프레임과 같다. changes면 광원 둘이 바뀐 것이다.
+    bool Build(bool changes = false) noexcept {
+        channels_ ^= changes ? 2u : 0u;
+        RenderLightDesc lampLight = LocalLight(RenderLightKind::Point, Vec3d(), lampRadius_);
+        RenderLightDesc sunLight = SunLight();
+        lampLight.lightingChannels = channels_;
+        sunLight.lightingChannels = channels_;
         maps.Begin(ThreeLevels());
-        const auto addedLamp = maps.AddLocalLight(
-            1, LocalLight(RenderLightKind::Point, Vec3d(), lampRadius_), finestMip_, 10.0);
-        const auto addedSun = maps.AddClipmap(2, 0, 1, SunLight(), Vec3d());
+        const auto addedLamp = maps.AddLocalLight(1, lampLight, finestMip_, 10.0);
+        const auto addedSun = maps.AddClipmap(2, 0, 1, sunLight, Vec3d());
         const bool built = addedLamp && addedSun && maps.Finish();
         lamp = built ? addedLamp.Value() : 0;
         sun = built ? addedSun.Value() : 0;
@@ -89,6 +93,7 @@ struct MapBench {
 private:
     double lampRadius_;
     double finestMip_;
+    uint32 channels_ = 1;
 };
 
 struct CasterBench {

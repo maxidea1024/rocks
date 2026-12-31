@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookConfig.h>
 #include <AssetNugget/NuggetFileSystemBackend.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/FileRead.h>
 #include <Task/WorkerScheduler.h>

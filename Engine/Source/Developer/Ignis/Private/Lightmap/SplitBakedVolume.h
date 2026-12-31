@@ -23,7 +23,8 @@ namespace rocks::bake_publish {
 //
 // 실패: CorruptData(벽돌의 Level이 장면에 없음), OutOfMemory. 실패하면 out의 내용은
 // 정해지지 않는다.
-Result<void> SplitBakedVolume(const BakeExtractResult& extracted, const ignis::BakedVolume& baked,
-                              BakedVolumeParts& out) noexcept;
+ROCKS_IGNIS_API Result<void> SplitBakedVolume(const BakeExtractResult& extracted,
+                                              const ignis::BakedVolume& baked,
+                                              BakedVolumeParts& out) noexcept;
 
 } // namespace rocks::bake_publish

@@ -465,6 +465,14 @@ public sealed record NativeModuleInput
     // (PluginModuleRules)가 정한다. Release 배제 정책이 Developer 모듈을 이 칸으로 찾는다. 실행 파일·서드파티는 Runtime이다.
     public Descriptors.ModuleType Type { get; init; } = Descriptors.ModuleType.Runtime;
 
+    // 시험과 벤치마크만 쓰는 모듈인가다(Docs/Design/BuildTargets 3.3절 BD62). 규칙의 선언(ModuleRules.TestOnly)을 규칙 로더가 옮긴다. Configure가
+    // 직접 채우지 않는다.
+    public bool TestOnly { get; init; }
+
+    // 설치 SDK에 싣지 않는 까닭이다(영어 문장, Docs/Design/BuildTargets 3.14절 BD54). null이면 싣는다. 규칙의 선언(ModuleRules.SdkExclusionReason)을 규칙
+    // 로더가 옮긴다. Configure가 직접 채우지 않는다.
+    public string? SdkExclusionReason { get; init; }
+
     // 이 실행 파일에 링크할 켠 플러그인 모듈이다(Docs/Design/BuildTargets 3.9절 BD36, UE AddModuleToBinary). 빌드가 타깃의 주 실행
     // 파일(TargetRules.Modules[0])에 채우고 규칙은 채우지 않는다(RuleLoader가 거부). 의존이 아니므로 include·정의를 받지 않고, 링크 폐포 뒤에
     // 그 모듈과 링크 폐포를 링크하며 모듈 표에 보통 행(기술자 단계로 시작)으로 싣는다. 실행 파일만 가질 수 있다. Sparks 정책이 넣은 엔진
@@ -493,6 +501,10 @@ public sealed record NativeModuleInput
     // 설치 SDK 모듈 전용: 미리 생성된 descriptor와 identity 명세다. 다시 생성하지 않고 import만 한다.
     // 이 모듈은 리플렉션 헤더를 찾지 않는다(미리 생성된 descriptor를 쓴다).
     public ImportedMetadata? ImportedMetadata { get; init; }
+
+    // 설치 SDK의 플러그인 모듈 전용: 게임 출력의 Metadata/로 옮길 스크립트 스키마 파일의 절대 경로다(Docs/Design/BuildTargets 3.14절). 엔진 모듈의 스키마는
+    // SDK의 Sparks/Schema/를 폴더째 읽으므로 비어 있다.
+    public IReadOnlyList<string> PrebuiltBindingSchemas { get; init; } = [];
 
     // 리플렉션 생성 소스(MetaCompiler가 낸 번역 단위)의 경로다(Docs/Design/ReflectionGeneratedSources.ko.md 6.3절). Metadata가 있는 모듈에
     // Rocks.Build.Cli의 MetadataLayout이 <out>/Generated/<Name>/Source/<Name>.module.generated.cpp(모듈의 타입 등록 함수 정의)를 넣는다.

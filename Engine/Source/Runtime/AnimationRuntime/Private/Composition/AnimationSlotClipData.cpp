@@ -7,6 +7,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationSlotClipData.h>
 #include <AnimationRuntime/Composition/AnimationSlotGroups.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>

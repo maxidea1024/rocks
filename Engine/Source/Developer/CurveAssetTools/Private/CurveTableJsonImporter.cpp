@@ -1,6 +1,7 @@
 #include "CurveImportSupport.h"
 #include "CurveTableBuild.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/NumberText.h>
 #include <CurveAssetTools/CurveTableJsonImporter.h>

@@ -1,6 +1,8 @@
 #include "AssetLoaderInternal.h"
 #include "PackageInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // 로더 항목 표에 항목을 덧붙이고 바꾸고 뺀다(AS 22.4절 1 — 에디터 원천의 AddEntries). 준비가 검증과
 // 할당을 모두 끝내고, 확정은 할당 없이 표를 바꾼다.
 namespace rocks {

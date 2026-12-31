@@ -17,7 +17,8 @@ public:
     explicit ClipRetargetSources(Allocator& allocator) noexcept;
 
     // argument의 에셋을 더한다. 에셋이 아니면 폴더로 보고 그 아래의 클립과 컴포지션을 모두
-    // 더한다. 돌려주는 값은 ContinueCommand이거나 종료 코드다. 그때 실패 줄은 이미 썼다.
+    // 더한다. 폴더에도 없으면 옮긴 에셋의 옛 경로로 보고 별칭으로 찾는다. 돌려주는 값은
+    // ContinueCommand이거나 종료 코드다. 그때 실패 줄은 이미 썼다.
     Result<int32> Add(CommandletOutput& output, const EditSession& session,
                       StringView argument) noexcept;
 

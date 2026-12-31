@@ -28,6 +28,7 @@ namespace rocks::render {
 
 class ParticleDrawTable;
 class PolyteRowSource;
+class RenderLightTable;
 class RenderMaterialTable;
 class RenderScene;
 class TerrainPolyteChoice;
@@ -158,6 +159,13 @@ public:
         return invalidations_.View();
     }
 
+    // 아래 둘은 GPU 쪽이 이번 결과를 기록하다가 그리지 못한 것을 알린다. 그 물체들은 다음 Build가
+    // 다시 그리게 한다(9.6절). 다시 하면 그려질 수 있는 것만 알린다. Maps()가 null이면 무동작이다.
+    // draws는 View(number).draws.Draws()의 번호다(차례와 겹침은 상관없다). 오류: 할당 실패.
+    Result<void> ReportUndrawnMeshes(usize number, Span<const uint32> draws) noexcept;
+    // bins는 셰이딩 bin 번호의 오름차순이다(겹쳐도 된다). polyte는 Build에 준 장면의 것이다.
+    void ReportUndrawnBins(const PolyteRowSource& polyte, Span<const uint32> bins) noexcept;
+
     // Renderer::Views()의 화면이 몇 번째 가상 그림자 화면인가다. 아니면 NoVirtualShadow다.
     uint32 NumberOf(usize viewIndex) const noexcept;
     // 장면의 광원 행이 이 화면에서 쓰는 맵 목록의 광원 번호다. 가상 그림자를 쓰지 않으면
@@ -183,7 +191,7 @@ private:
         VirtualShadowSceneState state;
     };
 
-    // 맵 목록의 광원 하나다. 목록의 번호와 차례가 같다.
+    // 화면이 읽는 광원 하나다. 맵 목록의 앞쪽 번호와 차례가 같다. 그 뒤의 쉬는 광원은 여기에 없다.
     struct Light {
         uint32 row = 0;
         // 방향광의 화면 번호다. 지역 광원은 NoVirtualShadow다.
@@ -198,15 +206,19 @@ private:
     struct LocalLight;
 
     Result<void> SelectLocalLights(const VirtualShadowBuildInputs& inputs,
+                                   const VirtualShadowMapList& maps,
                                    Array<LocalLight>& out) const noexcept;
     Result<void> AddLocalLights(const VirtualShadowBuildInputs& inputs,
                                 VirtualShadowMapList& maps) noexcept;
     Result<void> AddDirectionalLights(const VirtualShadowBuildInputs& inputs,
                                       VirtualShadowMapList& maps) noexcept;
+    // 이번에 읽지 않는 광원의 페이지를 잠시 남긴다(9.5절).
+    Result<void> KeepIdleLights(const RenderLightTable& lights, Span<const RenderViewResult> views,
+                                VirtualShadowMapList& maps) const noexcept;
     Result<void> UpdateState(const VirtualShadowBuildInputs& inputs,
+                             const VirtualShadowMapList& maps,
                              VirtualShadowSceneState& state) const noexcept;
-    Result<void> CollectInvalidations(const VirtualShadowBuildInputs& inputs,
-                                      const VirtualShadowMapList& maps,
+    Result<void> CollectInvalidations(WorkerScheduler& scheduler, const VirtualShadowMapList& maps,
                                       const VirtualShadowSceneState& state) noexcept;
     Result<void> CollectDraws(const VirtualShadowBuildInputs& inputs,
                               const VirtualShadowMapList& maps,
@@ -228,6 +240,8 @@ private:
 
     // 이 프레임의 결과다. views_는 자리를 다시 쓰므로 viewCount_개만 유효하다.
     const VirtualShadowMapList* maps_ = nullptr;
+    // maps_와 같은 장면의 것이다. maps_가 null이면 null이다.
+    VirtualShadowSceneState* state_ = nullptr;
     Array<UniquePtr<VirtualShadowViewFrame>> views_;
     usize viewCount_ = 0;
     Array<Light> lights_;

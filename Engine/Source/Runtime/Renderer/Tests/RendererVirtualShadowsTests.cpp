@@ -302,6 +302,32 @@ TEST(RendererVirtualShadows_MapsLiveWithTheScene) {
     CHECK(bench.Virtual().Maps() == nullptr && bench.Virtual().ViewCount() == 0u);
 }
 
+// 그리지 못한 묶음을 알리면 그 묶음을 쓰는 물체의 페이지를 다음 프레임이 버린다.
+TEST(RendererVirtualShadows_UndrawnMeshesAreDrawnAgain) {
+    SystemAllocator allocator;
+    Bench bench(allocator);
+    REQUIRE(bench.surface.ready && bench.Start() && bench.Frame());
+    RendererVirtualShadows& shadows = bench.renderer.VirtualShadows();
+    REQUIRE(shadows.ViewCount() == 1u && shadows.Invalidations().IsEmpty());
+    const usize count = shadows.View(0).draws.Draws().Size();
+    REQUIRE(count != 0);
+    REQUIRE(shadows.ReportUndrawnMeshes(0, {}));
+    REQUIRE(bench.Frame() && shadows.Invalidations().IsEmpty());
+
+    Array<uint32> draws(allocator);
+    for (uint32 draw = 0; draw < count; ++draw) {
+        REQUIRE(draws.TryPushBack(draw));
+    }
+
+    REQUIRE(shadows.ReportUndrawnMeshes(0, draws.View()));
+    REQUIRE(bench.Frame() && !shadows.Invalidations().IsEmpty());
+    REQUIRE(bench.Frame() && shadows.Invalidations().IsEmpty());
+
+    // 결과가 없으면 무동작이다.
+    REQUIRE(bench.renderer.RemoveScene(Scene));
+    CHECK(shadows.ReportUndrawnMeshes(0, draws.View()));
+}
+
 // 어느 할당이 실패해도 결과는 비거나 온전하고, 다음 프레임은 다시 된다.
 TEST(RendererVirtualShadows_AllocationFailure) {
     for (uint64 attempt = 1;; ++attempt) {

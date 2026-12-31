@@ -6,6 +6,7 @@
 
 #include <AssetCooker/CookArtifacts.h>
 #include <AssetDatabase/DerivedAssetResolve.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Base/InitializerList.h>
 

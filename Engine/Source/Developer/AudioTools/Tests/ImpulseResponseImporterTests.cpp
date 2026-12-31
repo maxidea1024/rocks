@@ -1,6 +1,7 @@
 #include "Mp3TestFixtures.h"
 #include "SoundClipImportTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AudioAssets/ImpulseResponse.generated.h>
 #include <AudioTools/ImpulseResponseImporter.h>
 #include <AudioTools/SoundClipImporter.h>

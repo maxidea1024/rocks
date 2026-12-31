@@ -8,6 +8,7 @@ namespace rocks::ignis {
 namespace BakeWorkerArguments_cpp {
 
 constexpr StringView TestHooksOption = "--test-hooks";
+constexpr StringView PreviewOption = "--preview";
 constexpr StringView PrintVersionOption = "--print-version";
 // MiB를 byte로 바꿔도 넘치지 않는 상한이다.
 constexpr uint64 MaxBudgetMiB = NumericLimits<uint64>::Max() >> 20;
@@ -46,6 +47,14 @@ bool ReadHook(StringView argument, BakeRunHooks& hooks) noexcept {
 
     if (ReadValue(argument, "--test-exit-after", value)) {
         return ReadCount(value, hooks.exitAfterUnits);
+    }
+
+    if (ReadValue(argument, "--test-wait-priority-after-previews", value)) {
+        return ReadCount(value, hooks.waitForPriorityAfterPreviews);
+    }
+
+    if (ReadValue(argument, "--test-fail-preview-write", value)) {
+        return ReadCount(value, hooks.failPreviewWrite);
     }
 
     return ReadValue(argument, "--test-hang-after", value) &&
@@ -91,6 +100,11 @@ bool ReadArgument(StringView argument, bool allowsHooks, BakeWorkerArguments& ou
 
     if (argument == PrintVersionOption) {
         out.printsVersion = true;
+        return true;
+    }
+
+    if (argument == PreviewOption) {
+        out.showsPreview = true;
         return true;
     }
 

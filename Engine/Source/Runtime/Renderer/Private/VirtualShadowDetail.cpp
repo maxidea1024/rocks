@@ -29,8 +29,9 @@ double Width(const RenderView& view) noexcept {
 double VirtualShadowSettingBias(const VirtualShadowResolutionBias& bias, double movement,
                                 float shadowResolutionScale) noexcept {
     const double alpha = math::Clamp(movement, 0.0, 1.0);
-    return math::Lerp(static_cast<double>(bias.still), static_cast<double>(bias.moving), alpha) -
-           ClampedLog2(shadowResolutionScale);
+    const double still = static_cast<double>(bias.still);
+    const double moving = math::Max(still, static_cast<double>(bias.moving));
+    return math::Lerp(still, moving, alpha) - ClampedLog2(shadowResolutionScale);
 }
 
 double VirtualShadowScreenBias(const RenderView& view) noexcept {

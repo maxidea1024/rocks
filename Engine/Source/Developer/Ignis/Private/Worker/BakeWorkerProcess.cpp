@@ -48,6 +48,9 @@ ErrorCode BakeWorkerProcess::Run() noexcept {
     readerDesc.cancel = desc_.cancel;
     readerDesc.stallLimitMilliseconds = desc_.stallLimitMilliseconds;
     readerDesc.cancelGraceMilliseconds = desc_.cancelGraceMilliseconds;
+    readerDesc.extension = desc_.extension;
+    readerDesc.extensionContext = desc_.extensionContext;
+    readerDesc.control = desc_.control;
     ChildProgressReader reader(allocator_, readerDesc);
     auto exit = reader.Run(process);
     if (!exit) {
@@ -91,6 +94,13 @@ ErrorCode BakeWorkerProcess::BuildArguments() noexcept {
     };
     for (Result<String>& text : fixed) {
         if (const ErrorCode error = add(static_cast<Result<String>&&>(text));
+            error != ErrorCode::None) {
+            return error;
+        }
+    }
+
+    if (desc_.preview) {
+        if (const ErrorCode error = add(TryFormat(allocator_, "--preview"));
             error != ErrorCode::None) {
             return error;
         }

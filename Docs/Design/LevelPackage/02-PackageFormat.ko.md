@@ -116,7 +116,7 @@ graph v2 한도(ObjectFoundations 5.6절)는 호출자 옵션이다. 레벨 본�
 | `maxTotalFields` | 16,777,216 | `MaxLevelTotalFields` |
 | `maxTotalElements` | 67,108,864 | `MaxLevelTotalElements` |
 | `maxBytes` | 1 GiB | `MaxLevelBodyBytes` |
-| `maxValueBytes` | 64 MiB | 일반 값 상한 그대로 |
+| `maxValueBytes` | 256 MiB | `MaxLevelValueBytes`. 인스턴스 수백만 개의 배열 하나를 담는다([PackedStructArray](../PackedStructArray.ko.md) 5절). 이관 보관 한도도 이 값이다 |
 | `maxWork` | 8 × (fields + elements + bytes) | 기존 식 |
 
 - 본문은 bulk라 비-Bulk 섹션 64 MiB 상한을 받지 않는다. 패키지 파일 상한(64 GiB)은 그대로다.

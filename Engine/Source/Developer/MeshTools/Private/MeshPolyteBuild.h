@@ -64,8 +64,10 @@ struct MeshPolyteBuild {
     bool keptSmallParts = false;
     // 삼각형의 상한 때문에 설정보다 더 줄인 대체 메시의 삼각형 수다. 상한에 걸리지 않았으면 0이다.
     uint32 limitedFallbackTriangles = 0;
+    // 줄인 대체 메시에 삼각형이 하나도 남지 않아 원본을 LOD 0으로 쓴다. 쿠킹이 경고한다.
+    bool lostFallback = false;
     // 참이면 fallback이 LOD 0을 대신한다. 거짓이면 스킨 메시이거나, 설정이 줄이지 않고 밀지도 않은
-    // 메시다.
+    // 메시이거나, lostFallback이다.
     bool hasFallback = false;
     // fallback이 원본의 표면에서 벗어난 크기(cm)다. 줄이지 않았으면 0이다.
     float fallbackError = 0.0f;

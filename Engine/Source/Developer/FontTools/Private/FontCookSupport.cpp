@@ -1,5 +1,6 @@
 #include "FontCookSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <TargetProfiles/TargetProfile.h>
 
 namespace rocks::font_cook {

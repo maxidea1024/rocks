@@ -80,11 +80,21 @@ public:
 
     // 컴포넌트를 만들어 붙이고 겹치지 않는 이름을 준 뒤 `[actor, 새 컴포넌트]`를
     // 고른다(target.selects). 결과의 created가 새 컴포넌트다. 루트가 없는 Actor면 새
-    // SceneComponent가 루트가 된다. 거부: 살아 있는 Actor가 아님 InvalidTarget, 이름·메시를 쓸 수
-    // 없음 InvalidValue·UnknownField, 구조 명령의 거부(클래스 기본값이 Static인 것을 움직이는
-    // 부모에 붙일 수 없다 — 더하기 목록에는 없다).
+    // SceneComponent가 루트가 된다. 움직이는 부모에 붙으면 새것도 Movable, Stationary 부모에 붙는
+    // Static이면 Stationary가 된다(UE와 같다). 거부: 살아 있는 Actor가 아님 InvalidTarget,
+    // 이름·메시를 쓸 수 없음 InvalidValue·UnknownField, 구조 명령의 거부.
     static CommandResult Add(const ComponentEditTarget& target, uint64 revision,
                              const ComponentAddRequest& request) noexcept;
+
+    // Add와 같은 일을 부르는 쪽이 연 Transaction(header.transactionId) 안에서 한다. 선택은 바꾸지
+    // 않는다(target.selects를 보지 않는다). 여러 편집을 되돌리기 하나로 묶을 때 쓴다. 실패하면
+    // 하던 것이 남아 있으므로 부르는 쪽이 Transaction을 취소한다. 거부는 Add와 같다.
+    //
+    // 사용 예:
+    //   const CommandResult added = ComponentActions::AddWithin(
+    //       target, header, {.actor = actor, .type = lightType, .name = "Lamp"});
+    static CommandResult AddWithin(const ComponentEditTarget& target, const CommandHeader& header,
+                                   const ComponentAddRequest& request) noexcept;
 
     // 트리에 보이고 이름 겹침을 볼 때 쓰는 이름이다. 선언 컴포넌트는 필드 이름이고, 더한 것은
     // label, 비면 타입 도구 이름에서 끝의 "Component"를 뺀 것이다(UE처럼 옮기지 않는 이름).

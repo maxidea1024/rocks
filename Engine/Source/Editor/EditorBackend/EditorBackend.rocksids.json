@@ -45,6 +45,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::showPreview",
+      "id": "671a5af8c02c4aad8d613400f34e6f3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::showProgressBars",
+      "id": "1149410ab9524d00bbea25fe88124032",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::LightingBuildUserSettings::showUnbuiltMessage",
       "id": "df9f9649cc0d4e5d979473708e76d502",
       "aliases": [],

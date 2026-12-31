@@ -97,14 +97,16 @@ struct Bench {
     }
 
     // 물체 셋과 해 하나를 더한다.
-    bool Start() noexcept {
+    // indexBuffer가 null이 아니면 메시가 그것을 쓴다.
+    bool Start(RenderHandle indexBuffer = {}) noexcept {
         RenderVertexStreamDesc stream;
         stream.buffer = RenderBufferRef{Buffer().slot};
         stream.stride = 12;
         const RenderMeshSection section{0, 36};
         RenderMeshDesc mesh;
         mesh.streams = Span<const RenderVertexStreamDesc>(&stream, 1);
-        mesh.indices.buffer = RenderBufferRef{Buffer().slot};
+        mesh.indices.buffer =
+            RenderBufferRef{indexBuffer.IsNull() ? Buffer().slot : indexBuffer.slot};
         mesh.sections = Span<const RenderMeshSection>(&section, 1);
         mesh.texCoordCount = 2;
         mesh.vertexCount = 24;
@@ -181,14 +183,19 @@ struct Bench {
     }
 
     RenderHandle Buffer() noexcept {
+        auto reserved = graphs.handles.Reserve(RenderResourceKind::Buffer);
+        Bind(reserved.Value());
+        return reserved.Value();
+    }
+
+    // 기다리던 버퍼가 올라왔다.
+    void Bind(RenderHandle handle) noexcept {
         const uint8 zeros[4096] = {};
         graphics::BufferDesc desc;
         desc.size = sizeof(zeros);
         desc.usage = graphics::BufferUsage::Vertex | graphics::BufferUsage::Index;
         auto created = graphs.device.CreateBuffer(desc, zeros);
-        auto reserved = graphs.handles.Reserve(RenderResourceKind::Buffer);
-        (void)graphs.handles.BindBuffer(reserved.Value(), created.Value());
-        return reserved.Value();
+        (void)graphs.handles.BindBuffer(handle, created.Value());
     }
 
     testing::GraphBench graphs;
@@ -432,6 +439,110 @@ TEST(RendererVirtualShadowsGpu_ChecksTheOrderAndReleasesIdleScenes) {
     const usize released = retired.Size();
     shadows.Release(bench.graphs.device, retired);
     CHECK(retired.Size() == released);
+}
+
+// 버퍼를 기다리느라 그리지 못한 물체는, 버퍼가 온 뒤 한 번 그릴 때까지 프레임마다 페이지를 버린다.
+TEST(RendererGpuVirtualShadow_PendingMeshesAreDrawnWhenTheyArrive) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.opened);
+    auto waiting = bench.graphs.handles.Reserve(RenderResourceKind::Buffer);
+    REQUIRE(waiting && bench.Start(waiting.Value()));
+    constexpr StringView Invalidate = "Renderer.VirtualShadowInvalidate";
+    constexpr StringView Meshes = "Renderer.VirtualShadowMeshes";
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(bench.Frame());
+        CHECK(bench.Count(Invalidate) == 1 && bench.Count(Meshes) == 0);
+    }
+
+    bench.Bind(waiting.Value());
+    REQUIRE(bench.Frame());
+    CHECK(bench.Count(Invalidate) == 1 && bench.Count(Meshes) == 1);
+    REQUIRE(bench.Frame());
+    CHECK(bench.Count(Invalidate) == 0 && bench.Count(Meshes) == 1);
+}
+
+// 읽지 못한 버퍼는 기다려도 오지 않는다. 매 프레임 헛되이 다시 그리지 않는다.
+TEST(RendererGpuVirtualShadow_FailedMeshesAreLeftOut) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.opened);
+    auto failed = bench.graphs.handles.Reserve(RenderResourceKind::Buffer);
+    REQUIRE(failed && bench.graphs.handles.MarkFailed(failed.Value(), ErrorCode::IoError));
+    REQUIRE(bench.Start(failed.Value()) && bench.Frame() && bench.Frame());
+    CHECK(bench.Count("Renderer.VirtualShadowInvalidate") == 0);
+    CHECK(bench.Count("Renderer.VirtualShadowMeshes") == 0);
+}
+
+// 실행할 때 묶지 못한 그리기가 있던 프레임의 다음에는 모든 페이지를 버린다. 앞쪽 pass가 읽는 지난
+// 표는 그대로다.
+TEST(RendererVirtualShadowsGpu_FailedDrawsDiscardEveryPage) {
+    HeapBench heap;
+    REQUIRE(heap.bench.Get() != nullptr);
+    Bench& bench = *heap.bench;
+    REQUIRE(bench.opened && bench.Start());
+    LightGridPipelines scans;
+    REQUIRE(PrepareLightGridPipelines(bench.shaders.set, bench.cache, scans));
+    RendererVirtualShadowsGpu shadows(bench.graphs.allocator);
+    REQUIRE(shadows.Open(bench.shaders.set, bench.slots));
+    Array<RenderHandle> retired(bench.graphs.allocator);
+    ConstantBlock sceneConstants(bench.graphs.allocator,
+                                 shader::ShaderParameterLayoutOf<SceneConstants>(),
+                                 ConstantBlockLifetime::PerFrame);
+    uint32* failures = nullptr;
+    // 바뀐 물체의 페이지만 버렸는가(무효화 pass가 있었는가)다.
+    bool found = false;
+    // 물체 하나를 옮기며 프레임 하나를 돈다.
+    const auto run = [&](uint64 number) noexcept {
+        RenderInstanceTransform moved;
+        moved.id = RenderInstanceId{SlotHandle{1, 1}};
+        moved.localToWorld =
+            Mat4d::Translation(Vec3d(1000.0, static_cast<double>(number % 100), 0.0));
+        SceneChangeList changes;
+        changes.transforms = Span<const RenderInstanceTransform>(&moved, 1);
+        REQUIRE(bench.Frame(changes) && !bench.renderer.VirtualShadows().Invalidations().IsEmpty());
+        RenderGraph graph(bench.graphs.Next());
+        SceneGpuFrame frame{bench.graphs.device,
+                            bench.graphs.handles,
+                            graph,
+                            bench.cache,
+                            bench.shaders.set,
+                            retired,
+                            number};
+        VirtualShadowFrameInputs inputs;
+        inputs.scene = Scene;
+        inputs.scans = &scans;
+        inputs.shadows = &bench.renderer.VirtualShadows();
+        REQUIRE(shadows.BeginFrame(frame, inputs));
+        CHECK(shadows.PreviousReads().pages.IsNull() == (number == 1000));
+        VirtualShadowViewInputs view;
+        view.sceneConstants = &sceneConstants;
+        view.view = &bench.renderer.Views()[0];
+        const auto target = shadows.BeginView(frame, view);
+        REQUIRE(target && target.Value().failures != nullptr);
+        failures = target.Value().failures;
+        CHECK(*failures == 0);
+        REQUIRE(shadows.EndView(frame));
+        found = false;
+        for (uint32 index = 0; index < graph.PassCount(); ++index) {
+            found = found || graph.PassName(GraphPass{index}) ==
+                                 StringView("Renderer.VirtualShadowInvalidate");
+        }
+
+        REQUIRE(graph.Execute());
+    };
+    run(1000);
+    CHECK(!found);
+    run(1001);
+    CHECK(found);
+    *failures = 3;
+    run(1002);
+    CHECK(!found);
+    run(1003);
+    CHECK(found);
+    shadows.Release(bench.graphs.device, retired);
 }
 
 // 지난 프레임의 표는 바로 앞 프레임을 끝까지 그렸을 때만 있다(8.4절).

@@ -146,6 +146,9 @@ struct CookProjectRequest {
     // byte와 무관하다(너겟 키에 넣지 않는다).
     WorkerScheduler* scheduler = nullptr;
     Allocator* scratch = nullptr;
+    // 비에셋 산출물 단계가 띄우는 워커 프로세스 수다(셰이더 컴파일 워커). 0이면 단계의 기본값이다.
+    // 결과 byte와 무관하다.
+    uint32 workerProcesses = 0;
     // 기존 매니페스트 크기 상한이다(넘으면 깨진 것으로 본다 — 시험이 낮춘다).
     uint64 manifestLimitBytes = CookedManifestMaxFileBytes;
     // 비에셋 산출물 단계 표다(null이면 빈 표 — asset-cook은 CookArtifactStages()). 셰이더 있는

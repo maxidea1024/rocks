@@ -1,4 +1,5 @@
 #include <Animation/Tests/BlendTestSupport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <AnimationTools/AnimationBlendImport.h>
 #include <Base/Compiler.h>

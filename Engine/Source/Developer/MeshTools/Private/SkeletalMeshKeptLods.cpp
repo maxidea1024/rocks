@@ -1,6 +1,7 @@
 #include "SkeletalMeshKeptLods.h"
 
 #include <Animation/BoneHierarchy.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Material/Material.generated.h>
 #include <Material/MaterialBase.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>

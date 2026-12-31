@@ -1,6 +1,7 @@
 // 지형 component 쿠킹 시험이다(Docs/Design/Terrain 9.7.3절 TN12a2): 쿠킹한 렌더 데이터 = 에디터의
 // 렌더 데이터(텍스처 나눠 쓰기를 뺀 값), subsection 넷과 weightmap 여러 장의 texel 값, 같은 입력에
 // 같은 byte, 읽기 hook, 병합이 남은 component와 손상의 거부, 화면 없는 대상, 키와 이름 경고.
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA

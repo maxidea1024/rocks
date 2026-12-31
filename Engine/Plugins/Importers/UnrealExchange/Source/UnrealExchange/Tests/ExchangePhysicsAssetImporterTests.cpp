@@ -1,6 +1,7 @@
 #include "ExchangePhysicsAssetTestSupport.h"
 
 #include <AssetDatabase/AssetImporter.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/BulkStore.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>

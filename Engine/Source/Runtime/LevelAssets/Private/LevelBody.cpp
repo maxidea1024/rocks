@@ -76,7 +76,7 @@ Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, Type
                              const ObjectAccessContext& access, ObjectHandle level,
                              LevelSaveConfig config, LevelBodyEncodeResult& out,
                              WorldBodyRewrite rewrite, Array<LevelExpandedReference>* references,
-                             StringView profileId) noexcept {
+                             StringView profileId, bool packStructArrays) noexcept {
     out.bytes.Clear();
     out.softUses.Clear();
     out.classUses.Clear();
@@ -192,6 +192,7 @@ Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, Type
     options.rewrite = rewrite;
     options.hooks = &hooks;
     options.profileId = profileId;
+    options.packStructArrays = packStructArrays;
     WorldBodyEncodeResult encoded(allocator);
     const ObjectHandle roots[] = {level};
     if (auto made = EncodeWorldBody(allocator, objects, types, access, roots, options, encoded);

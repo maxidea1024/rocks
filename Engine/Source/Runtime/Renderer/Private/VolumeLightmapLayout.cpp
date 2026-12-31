@@ -22,18 +22,16 @@ uint32 VolumeLightmapLayout::IndirectionDepth() const noexcept {
     const IntVec3 layer = LayerSize();
     const uint64 slice = static_cast<uint64>(layer.x) * static_cast<uint64>(layer.y);
     return slice == 0 ? 0
-                      : static_cast<uint32>(volume_lightmap_layout_cpp::DivideRoundingUp(
-                            IndirectionCells(), slice));
+                      : static_cast<uint32>(
+                            volume_lightmap_layout_cpp::DivideRoundingUp(indirectionCells, slice));
 }
 
 Result<VolumeLightmapLayout> GrowVolumeLightmapLayout(const VolumeLightmapLayout& current,
-                                                      uint32 brickSize,
-                                                      const IntVec3& indirectionDimensions,
+                                                      uint32 brickSize, uint64 indirectionCells,
                                                       uint32 requiredBricks,
                                                       uint32 textureSize3D) noexcept {
     using namespace volume_lightmap_layout_cpp;
-    if (brickSize == 0 || requiredBricks == 0 || indirectionDimensions.x <= 0 ||
-        indirectionDimensions.y <= 0 || indirectionDimensions.z <= 0) {
+    if (brickSize == 0 || requiredBricks == 0 || indirectionCells == 0) {
         return Result<VolumeLightmapLayout>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -47,14 +45,11 @@ Result<VolumeLightmapLayout> GrowVolumeLightmapLayout(const VolumeLightmapLayout
                                             : static_cast<uint32>(current.bricks.x);
     const uint32 firstY = current.IsEmpty() ? math::Min(InitialBricksPerAxis, axisLimit)
                                             : static_cast<uint32>(current.bricks.y);
-    const uint64 cells = static_cast<uint64>(indirectionDimensions.x) *
-                         static_cast<uint64>(indirectionDimensions.y) *
-                         static_cast<uint64>(indirectionDimensions.z);
     uint32 bricksX = firstX;
     uint32 bricksY = firstY;
     for (;;) {
         const uint64 slice = static_cast<uint64>(bricksX * padded) * (bricksY * padded);
-        const uint64 indirectionDepth = DivideRoundingUp(cells, slice);
+        const uint64 indirectionDepth = DivideRoundingUp(indirectionCells, slice);
         const uint32 depthLimit =
             indirectionDepth >= textureSize3D
                 ? 0
@@ -78,7 +73,7 @@ Result<VolumeLightmapLayout> GrowVolumeLightmapLayout(const VolumeLightmapLayout
             layout.brickSize = brickSize;
             layout.bricks = IntVec3(static_cast<int32>(bricksX), static_cast<int32>(bricksY),
                                     static_cast<int32>(math::Min(depth, depthLimit)));
-            layout.indirectionDimensions = indirectionDimensions;
+            layout.indirectionCells = indirectionCells;
             return Result<VolumeLightmapLayout>::Success(layout);
         }
 

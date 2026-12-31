@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Platform/Process.h>
 #include <Platform/Sync.h>
+#include <ShaderCompiler/ShaderWorkerCompletions.h>
 #include <ShaderCompiler/ShaderWorkerQueue.h>
 #include <ShaderCompilerCommon/ShaderWorkerProtocol.h>
 
@@ -133,7 +134,11 @@ struct ShaderWorkerTicket {
     // 이 묶음의 취소다(기본은 취소될 수 없는 token).
     CancelToken cancel;
     platform::ManualResetEvent done;
-    // 큐가 기다리는 묶음을 잇는 자리다(ShaderWorkerQueue만 쓴다).
+    // 끝난 순서대로 받을 때 쓰는 목록이다(선택 — null이면 done만 켠다). ticket이 끝날 때까지 살아
+    // 있어야 한다.
+    ShaderWorkerCompletions* completions = nullptr;
+    // 묶음을 잇는 자리다. 기다릴 때는 ShaderWorkerQueue, 끝난 뒤에는 ShaderWorkerCompletions가
+    // 쓴다.
     ShaderWorkerTicket* next = nullptr;
 };
 

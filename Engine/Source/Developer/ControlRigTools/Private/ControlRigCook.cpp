@@ -4,6 +4,7 @@
 #include "ControlRigToolsLog.h"
 
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/ControlRig.h>
 #include <ControlRig/ControlRigModuleRigs.h>

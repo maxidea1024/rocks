@@ -5,6 +5,7 @@
 #include <AnimationGraphTools/AnimationGraphAssetCompiler.h>
 #include <AnimationGraphTools/AnimationGraphReferences.h>
 #include <AssetCooker/CookProcessor.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <NodeGraph/GraphMigration.h>
 

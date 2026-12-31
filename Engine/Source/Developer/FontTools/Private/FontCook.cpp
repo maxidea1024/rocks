@@ -1,6 +1,7 @@
 #include "FontCookSupport.h"
 #include "FontToolsLog.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Font/Font.generated.h>
 #include <Font/FontValidation.h>
 #include <FontTools/FontCook.h>

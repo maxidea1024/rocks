@@ -65,8 +65,9 @@ public:
     }
 
     // +X쪽 절반이 막힌 상자 안에 든 판이다. 상자 안의 표본은 뒷면만 만나 무효다. 라이트맵 UV는
-    // 할당의 아래쪽(V가 작은) 절반만 쓴다.
-    void AddHalfBuriedPlate(const Vec3& center, float halfSize, uint32 resolution) noexcept {
+    // 할당의 아래쪽(V가 작은) 절반만 쓴다. cover는 판의 반지름에 대한 상자의 반지름이다.
+    void AddHalfBuriedPlate(const Vec3& center, float halfSize, uint32 resolution,
+                            float cover = 1.05f) noexcept {
         AddPlate(center, halfSize, resolution, false);
         BakeScene& scene = builder_.Scene();
         const BakeInstance& plate = scene.instances[scene.instances.Size() - 1];
@@ -75,7 +76,7 @@ public:
         }
 
         // 크기가 음수면 면이 바깥을 본다.
-        builder_.AddRoom(center + Vec3::UnitX() * halfSize, -halfSize * 1.05f, wallMaterial_);
+        builder_.AddRoom(center + Vec3::UnitX() * halfSize, -halfSize * cover, wallMaterial_);
     }
 
     // 판들과 광원 사이를 유리 layers겹으로 덮는다. 투과 층 상한(8)을 넘기면 광선마다 넘친 것으로
@@ -106,6 +107,12 @@ public:
         if (channels) {
             scene.shadowChannels = static_cast<Array<int32>&&>(channels.Value());
         }
+    }
+
+    // 하늘을 Stationary로 두어 라이트맵에 하늘 가림 층이 생긴다. 방이 막혀 있어 빛은 닿지 않는다.
+    void SetStationarySky() noexcept {
+        (void)builder_.SetUniformSky(LinearColor(0.5f, 0.75f, 1.0f, 1.0f),
+                                     BakeLightMobility::Stationary);
     }
 
     // 판과 광원 사이를 반쯤 덮는 불투명한 판이다. 유리는 정적 그림자를 만들지 않는다.

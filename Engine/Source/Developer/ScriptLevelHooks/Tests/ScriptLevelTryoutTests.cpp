@@ -1,5 +1,6 @@
 #include "ScriptLevelTryoutScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>

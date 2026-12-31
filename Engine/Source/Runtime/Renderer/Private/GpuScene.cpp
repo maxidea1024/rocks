@@ -366,18 +366,20 @@ void PackGpuSceneUnbuiltLightmapRow(const RenderUnbuiltLightmapDesc& lightmap,
                                        0.0f};
 }
 
-void PackGpuSceneVolumeLightmapRow(const Box<double>& bounds, const VolumeLightmapLayout& layout,
+void PackGpuSceneVolumeLightmapRow(const VolumeLightmapGrid& grid,
+                                   const VolumeLightmapLayout& layout,
                                    shader::ShaderFloat4* out) noexcept {
     for (uint32 float4 = 0; float4 < GpuSceneInstanceFloat4Count; ++float4) {
         out[float4] = {};
     }
 
+    const Box<double>& bounds = grid.bounds;
     const Vec3d high = GpuScenePositionHigh(bounds.min);
     out[GpuSceneVolumeLightmapOriginHighFloat4] =
         GpuScenePositionFloat4(high, static_cast<float>(GpuSceneInstanceFlagFree));
     out[GpuSceneVolumeLightmapOriginLowFloat4] =
         GpuScenePositionFloat4(bounds.min - high, static_cast<float>(layout.brickSize));
-    const IntVec3& cells = layout.indirectionDimensions;
+    const IntVec3& cells = grid.dimensions;
     const Vec3d size = bounds.max - bounds.min;
     out[GpuSceneVolumeLightmapCellsFloat4] = {
         static_cast<float>(cells.x / size.x), static_cast<float>(cells.y / size.y),

@@ -136,6 +136,10 @@
       "source": "Scale of the light function projection. X and Y are perpendicular to the light direction, Z is along it.",
       "context": "rocks::LightComponent::lightFunctionScale_ Help"
     },
+    "03a90947-2c84-e5cb-9432-31e7e448361b": {
+      "source": "Name of the game's filter that chooses which connections receive the actor.",
+      "context": "rocks::ActorReplication::filterName Help"
+    },
     "03d4c75a-9ef0-75f9-0324-5e68efc8fb27": {
       "source": "Agent radius in cm (-1 = unknown).",
       "context": "rocks::NavAgentProperties::radius Help"
@@ -211,6 +215,10 @@
     "05e2e197-079c-ddd3-b033-98a9fe7ae9a3": {
       "source": "Use the emissive of the material as a light source in the bake.",
       "context": "rocks::LightBakePrimitiveSettings::useEmissiveForStaticLighting Help"
+    },
+    "063302a9-ada3-6ab6-ae52-1f884ffc48c0": {
+      "source": "Navigation agents and navmesh generation of this map.",
+      "context": "rocks::WorldSettings::navigation Help"
     },
     "06354bad-52c2-a1d9-8d06-ccfdf5f438dc": {
       "source": "Primitive Component",
@@ -359,6 +367,10 @@
     "0ab5cf6f-5031-5843-7555-6a61b6e9bdac": {
       "source": "Filmback Presets",
       "context": "rocks::CinematicCameraSettings::filmbackPresets DisplayName"
+    },
+    "0ac284da-aff9-c106-d044-38483b9b8839": {
+      "source": "Keeps the navmesh unchanged while the game runs, whatever the project runtime generation is.",
+      "context": "rocks::WorldNavigationSettings::strictlyStatic Help"
     },
     "0acd2666-dbb0-ab8c-89ab-b58b16b9c3a7": {
       "source": "Override Histogram Log Max",
@@ -595,6 +607,10 @@
     "12786336-752b-1b1c-f4b2-9f3256fdfa9c": {
       "source": "Identity of the parent folder. Zero is the top of the level.",
       "context": "rocks::LevelFolder::parent Help"
+    },
+    "128a8b9b-54f2-3618-e49f-29728ee56810": {
+      "source": "Fewer Updates Far Away",
+      "context": "rocks::ActorReplication::distanceInterval DisplayName"
     },
     "129477e3-eae0-a31a-f280-b9d8e89d89e4": {
       "source": "Use Emissive for Static Lighting",
@@ -1480,6 +1496,10 @@
       "source": "Chromatic Aberration",
       "context": "Category Lens|Chromatic Aberration"
     },
+    "2b1f50c1-2d48-2731-05df-1c4a0534cf41": {
+      "source": "Strictly Static",
+      "context": "rocks::WorldNavigationSettings::strictlyStatic DisplayName"
+    },
     "2b43118e-bad8-7c27-aca0-a871fa1c3b21": {
       "source": "Id",
       "context": "rocks::LevelFolder::id DisplayName"
@@ -1644,6 +1664,10 @@
       "source": "Default",
       "context": "rocks::RendererStencilMask::Default DisplayName"
     },
+    "2fef9f31-7330-d117-9400-99269c0282df": {
+      "source": "Names of the project navigation agents this map uses. Empty uses all of them.",
+      "context": "rocks::WorldNavigationSettings::supportedAgents Help"
+    },
     "306b18a4-2e29-915c-6c06-e6f257be0292": {
       "source": "1 traces a single reflection ray, so mirrors inside mirrors stay dark. Needs hardware ray tracing with hit lighting.",
       "context": "rocks::PostProcessSettings::radiaReflectionMaxBounces Help"
@@ -1663,6 +1687,10 @@
     "30ef1718-a7dc-ea6f-75b6-403b67e1d801": {
       "source": "Reflection Source Type",
       "context": "rocks::ReflectionCaptureComponent::sourceType_ DisplayName"
+    },
+    "3122031f-a6e1-1f6f-d060-fea966afb4bf": {
+      "source": "Value that the game's filter receives together with the actor, such as a team number.",
+      "context": "rocks::ActorReplication::filterData Help"
     },
     "31246701-7243-ce18-b595-49f23a42b984": {
       "source": "Spring Stiffness",
@@ -2289,7 +2317,7 @@
       "context": "rocks::PostProcessAssets::overrideLensFlareBokehShape DisplayName"
     },
     "424c64d4-bf75-c786-3307-1ba49e672b9a": {
-      "source": "Fewest server ticks between two updates of the actor.",
+      "source": "Average number of server ticks between two updates of the actor.",
       "context": "rocks::ActorReplication::minInterval Help"
     },
     "426cdd71-574f-9f33-d049-9ae2876cb6ae": {
@@ -2435,6 +2463,10 @@
     "46b9322c-75e2-b28c-9bc5-00e70d5610f7": {
       "source": "Horizontal size of the filmback or digital sensor, in mm.",
       "context": "rocks::CameraFilmbackSettings::sensorWidth Help"
+    },
+    "46cf1c26-7e35-5059-4841-ac35806c402e": {
+      "source": "Require Loaded Cell",
+      "context": "rocks::ActorReplication::requireLoadedCell DisplayName"
     },
     "4725f8bd-db1f-da1e-59cf-bc52d8af48eb": {
       "source": "Histogram share of dark pixels ignored when metering.",
@@ -3072,10 +3104,6 @@
       "source": "Blend toward ignoring the camera exposure.",
       "context": "rocks::LocalLightComponent::inverseExposureBlend_ Help"
     },
-    "5b370ef1-fdc1-0224-bd0e-d2dc633951cc": {
-      "source": "Points",
-      "context": "Category Points"
-    },
     "5b997e0e-a4e8-d6c1-730b-2678d45468c0": {
       "source": "Ignore Radial Impulse",
       "context": "rocks::PrimitiveComponent::ignoreRadialImpulse_ DisplayName"
@@ -3192,6 +3220,10 @@
       "source": "Saturation",
       "context": "rocks::PostProcessSettings::colorSaturationHighlights DisplayName"
     },
+    "5ea8191a-af5d-a51f-7e2e-0b4abf980582": {
+      "source": "World Navigation Settings",
+      "context": "rocks::WorldNavigationSettings DisplayName"
+    },
     "5f09457f-588b-dbba-77b1-62afacfb6f15": {
       "source": "Destroyed",
       "context": "rocks::ComponentPhysicsStateChange::Destroyed DisplayName"
@@ -3215,6 +3247,14 @@
     "5f7625d1-4675-133f-3ce0-bf241e6ac023": {
       "source": "Override Bloom Convolution Pre Filter Max",
       "context": "rocks::PostProcessSettings::overrideBloomConvolutionPreFilterMax DisplayName"
+    },
+    "5fb3056f-129b-9e8a-eb98-7797efd4e455": {
+      "source": "Lets behavior trees, blackboards, perception and environment queries run in this map.",
+      "context": "rocks::WorldSettings::enableAiSystem Help"
+    },
+    "5fc8833c-fd86-34f5-35cf-19e988e66ad3": {
+      "source": "Updates the actor less often for players that are far from it. Turn it off for projectiles.",
+      "context": "rocks::ActorReplication::distanceInterval Help"
     },
     "5fd1ce0e-7228-86c6-3ba3-4db07c3453e3": {
       "source": "Indirect Lighting Color",
@@ -3691,6 +3731,10 @@
     "6cfa365f-767e-5061-aef2-fcbf32eac634": {
       "source": "Directional Inscattering Color",
       "context": "rocks::HeightFogSettings::directionalInscatteringLuminance DisplayName"
+    },
+    "6d3a48df-d1fd-1994-210d-220bf9f9b64e": {
+      "source": "Supported Agents",
+      "context": "rocks::WorldNavigationSettings::supportedAgents DisplayName"
     },
     "6d5dffec-d73a-9529-14c3-2cb5eef2e8a7": {
       "source": "Source Texture Scale",
@@ -4208,6 +4252,10 @@
       "source": "Radia",
       "context": "rocks::ReflectionMethod::Radia DisplayName"
     },
+    "7db4c3dd-d9ff-3fcf-3d48-5fd9ed7fa3e7": {
+      "source": "Create On Client",
+      "context": "rocks::WorldNavigationSettings::createOnClient DisplayName"
+    },
     "7dd524a2-9e1a-20ee-1540-76204e3519bb": {
       "source": "Override Local Exposure Blurred Luminance Blend",
       "context": "rocks::PostProcessSettings::overrideLocalExposureBlurredLuminanceBlend DisplayName"
@@ -4319,6 +4367,10 @@
     "7fbcf351-bf9c-bec4-c8e3-e13bdf7e29ae": {
       "source": "Lightmap Type",
       "context": "rocks::LightmapType DisplayName"
+    },
+    "7fbe06d1-c2c3-9678-f889-e0085ec6441b": {
+      "source": "Filter Data",
+      "context": "rocks::ActorReplication::filterData DisplayName"
     },
     "7ff8005c-e39f-ab01-e38a-1ad82f682ac1": {
       "source": "Stop when the component leaves the world bounds.",
@@ -4616,6 +4668,10 @@
       "source": "Contribute to distance field lighting and shadows.",
       "context": "rocks::PrimitiveComponent::affectDistanceFieldLighting_ Help"
     },
+    "88f58cc4-e02b-1da7-3d3e-27910e2d7437": {
+      "source": "Builds or loads a navmesh for this map.",
+      "context": "rocks::WorldNavigationSettings::enabled Help"
+    },
     "89028a43-65a2-6b33-2e50-ebc7f498bbc1": {
       "source": "Update the navigation agent size from the owner collision.",
       "context": "rocks::NavMovementProperties::updateNavAgentWithOwnersCollision Help"
@@ -4667,6 +4723,10 @@
     "8a19e4c2-d151-dca3-d08b-bc448de55a8f": {
       "source": "Default Ambient Zone",
       "context": "rocks::WorldSettings::defaultAmbientZone DisplayName"
+    },
+    "8a36e0b3-c982-387f-26c6-c0a1805446ad": {
+      "source": "Sends the actor only to players whose game has loaded the streaming cell under it.",
+      "context": "rocks::ActorReplication::requireLoadedCell Help"
     },
     "8a484e7f-6271-47bd-0e50-df9c5a7861d2": {
       "source": "Intensity",
@@ -5056,6 +5116,10 @@
       "source": "Light Function",
       "context": "Category Light Function"
     },
+    "94dde396-8b58-0534-d70f-05fce608b5fe": {
+      "source": "IRoot Motion Modifier",
+      "context": "rocks::IRootMotionModifier DisplayName"
+    },
     "94f66516-5b56-1a55-e0a2-eae16af4eacf": {
       "source": "Render the clouds in real time sky captures.",
       "context": "rocks::VolumetricCloudComponent::visibleInRealTimeSkyCaptures_ Help"
@@ -5335,6 +5399,10 @@
     "9dee4346-5587-60df-d6d2-2585de0424cb": {
       "source": "Crop Presets",
       "context": "rocks::CinematicCameraSettings::cropPresets DisplayName"
+    },
+    "9e883b71-0194-40cc-bda5-d014c17ea1c0": {
+      "source": "Enable AI System",
+      "context": "rocks::WorldSettings::enableAiSystem DisplayName"
     },
     "9ea10321-20e2-8e38-0697-3545ba4de25a": {
       "source": "Root Component",
@@ -5671,6 +5739,10 @@
     "a78e3329-d5a6-3454-772f-ba96f8b6f129": {
       "source": "Minimum Focus Distance",
       "context": "rocks::CameraLensSettings::minimumFocusDistance DisplayName"
+    },
+    "a79f4720-3341-3bc3-07e9-f1517cfc349c": {
+      "source": "Lets network clients have navigation in this map when the project allows client side navigation.",
+      "context": "rocks::WorldNavigationSettings::createOnClient Help"
     },
     "a7a94dba-03f1-18da-5856-24e334b34d85": {
       "source": "Force Strength",
@@ -6223,6 +6295,10 @@
     "b818c409-dbfd-37ab-d1c7-8c8b34ba2b84": {
       "source": "Capture Emissive Only",
       "context": "rocks::SkyLightComponent::captureEmissiveOnly_ DisplayName"
+    },
+    "b82184f7-ad0e-d559-aeda-168c0b71d2ef": {
+      "source": "Agent used by queries that give neither a size nor an agent name, and by crowds.",
+      "context": "rocks::WorldNavigationSettings::defaultAgent Help"
     },
     "b824eb4c-4944-f46e-6774-3bd8803456ce": {
       "source": "Override Color Correction Shadows Max",
@@ -7076,6 +7152,10 @@
       "source": "Allowed Mip Level Min",
       "context": "rocks::VolumeLightmapDensityVolumeComponent::allowedMipLevelMin_ DisplayName"
     },
+    "d10603d7-fd70-6b78-6aa7-b64322a25429": {
+      "source": "Default Agent",
+      "context": "rocks::WorldNavigationSettings::defaultAgent DisplayName"
+    },
     "d11cb418-9ede-136b-0fa0-7e2551a34eb3": {
       "source": "Distance Fadeout Fraction",
       "context": "rocks::DirectionalLightComponent::shadowDistanceFadeoutFraction_ DisplayName"
@@ -7896,6 +7976,10 @@
       "source": "Override Bloom 4Tint",
       "context": "rocks::PostProcessSettings::overrideBloom4Tint DisplayName"
     },
+    "e73cf618-3dcc-8f9a-81c3-077e6a07d344": {
+      "source": "Enable Navigation",
+      "context": "rocks::WorldNavigationSettings::enabled DisplayName"
+    },
     "e7800d99-643f-1f13-2707-b0e0da090e96": {
       "source": "Group 1",
       "context": "rocks::NavAvoidanceMask::Group1 DisplayName"
@@ -7903,6 +7987,10 @@
     "e7a93a07-794b-7d39-9913-61aa877c8e50": {
       "source": "Override Screen Space Reflection Intensity",
       "context": "rocks::PostProcessSettings::overrideScreenSpaceReflectionIntensity DisplayName"
+    },
+    "e80fe441-dd54-5f05-fdcf-90edd9d2aae2": {
+      "source": "Navigation",
+      "context": "rocks::WorldSettings::navigation DisplayName"
     },
     "e82c9e1d-8ad9-f0dd-4308-d5cf0970f497": {
       "source": "Fog Cutoff Distance",
@@ -8211,6 +8299,10 @@
     "f143d395-1691-5d93-a884-c280bf7c443d": {
       "source": "Current Camera Settings",
       "context": "Category Current Camera Settings"
+    },
+    "f149f2b3-7cab-e161-ebcd-4a817cb11540": {
+      "source": "Filter Name",
+      "context": "rocks::ActorReplication::filterName DisplayName"
     },
     "f17e50e9-f096-e46d-fe9c-1c1203c89527": {
       "source": "Tracking Focus Settings",

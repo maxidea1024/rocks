@@ -87,7 +87,9 @@ public static class MetadataRunner
         List<MetadataModule> runs = order.Where(metadata.ContainsKey).Select(name => metadata[name]).ToList();
         List<NativeModuleInput> imported = order.Select(name => byName[name]).Where(module => module.ImportedMetadata is not null).ToList();
         // host가 정의하는 Sparks 선언 파일은 리플렉션이 없는 모듈에도 있으므로 생성할 모듈이 없어도 싣는다.
-        HostBindingSchemas.Publish(context, order.Select(name => byName[name]));
+        // 설치 SDK의 켠 플러그인 모듈은 실행 파일이 참조하지 않아도(Editor 타깃) schema가 필요하다.
+        HostBindingSchemas.Publish(context, order.Select(name => byName[name])
+            .Concat(plan.Modules.Where(module => module.PrebuiltBindingSchemas.Count != 0)), plan.Generated.Select(module => module.Name));
         if (runs.Count == 0)
         {
             return 0;
@@ -581,12 +583,12 @@ public static class MetadataRunner
     // 메타 action key(Docs/Design/BuildReuse 2.3절)다. arguments는 응답 파일의 인자(도구 경로 제외)다.
     // produced는 이번 메타 단계가 나중에 쓰는 출력 루트다 — 그 이름 목록은 단계 안에서 바뀌므로 key에 넣지 않는다(그 아래 연 파일은 의존 기록이
     // 직접 해시한다).
-    // 모듈 폴더(저장소 루트 기준)가 Core/·Engine/ 아래이고 시험 fixture 모듈(<이름>TestFixtures)이 아닌지다.
+    // 모듈 폴더(저장소 루트 기준)가 Core/·Engine/ 아래이고 시험 전용 모듈(TestOnly — Docs/Design/BuildTargets 3.3절 BD62)이 아닌지다.
     internal static bool IsEngineModule(NativeModuleInput module)
     {
         string directory = (module.ModuleDirectory ?? "").Replace('\\', '/').TrimStart('/');
         return (directory.StartsWith("Core/", StringComparison.Ordinal) || directory.StartsWith("Engine/", StringComparison.Ordinal)) &&
-            !module.Name.EndsWith("TestFixtures", StringComparison.Ordinal);
+            !module.TestOnly;
     }
 
     private static IReadOnlyList<StepKeyPart> ReflectionKey(MetadataSession session, MetadataModule run, IReadOnlyList<string> arguments, string stage,

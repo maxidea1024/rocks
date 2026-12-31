@@ -8,6 +8,7 @@
 #include <Core/Algorithms.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
+#include <Serialization/PackedRecordLayout.h>
 
 // TypeRegistry struct 등록(RegisterStruct)과 클래스·struct 필드의 값 타입 레코드 해석
 // (ResolveValueTypes — Enum·Struct 대상과 Map 키 enum의 native 대조·WorldOnly 소유자·Optional
@@ -43,6 +44,63 @@ const void* StructThunkType(const void* context, Guid fieldId, bool key) noexcep
     }
 
     return nullptr;
+}
+
+// 묶음 배열의 원소가 될 수 없는 멤버 플래그다. 저장마다 구성이 달라지기 때문이다.
+constexpr uint32 PackedExcludedFlags = static_cast<uint32>(FieldFlags::Transient) |
+                                       static_cast<uint32>(FieldFlags::EditorOnly) |
+                                       static_cast<uint32>(FieldFlags::DuplicateTransient) |
+                                       static_cast<uint32>(FieldFlags::NonTryoutDuplicateTransient);
+
+bool IsPackedLeafKind(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::Bool:
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Enum:
+    case ValueKind::Float32:
+    case ValueKind::Float64:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Packed 배열의 원소 struct 조건이다(Docs/Design/PackedStructArray.ko.md 2.2절 — MetaCompiler와
+// 같은 규칙): 멤버가 하나 이상이고 모두 숫자이거나 같은 조건의 struct다. nodes는 지금까지의 구성
+// 노드 수다.
+template <class RecordType>
+bool FitsPackedArray(const RecordType& structure, uint32 depth, uint32& nodes) noexcept {
+    const Span<const FieldSchema> fields = structure.schema.fields;
+    // 에디터 데이터 없는 빌드의 schema에는 EditorOnly 멤버가 없고 ID 목록만 있다.
+    if (depth > MaxPackedRecordDepth || fields.IsEmpty() ||
+        !structure.schema.editorOnlyFieldIds.IsEmpty()) {
+        return false;
+    }
+
+    for (usize index = 0; index < fields.Size(); ++index) {
+        const FieldSchema& field = fields[index];
+        if ((field.flags & PackedExcludedFlags) != 0 || ++nodes > MaxPackedRecordNodes) {
+            return false;
+        }
+
+        if (field.value.kind == ValueKind::Struct) {
+            const RecordType* member = structure.fieldTypes[index];
+            if (member == nullptr || !FitsPackedArray(*member, depth + 1, nodes)) {
+                return false;
+            }
+        } else if (!IsPackedLeafKind(field.value.kind)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -143,6 +201,11 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
                 return Result<void>::Failure(ErrorCode::TypeMismatch);
             }
 
+            // 자기 자신의 배열을 담은 struct는 숫자만 담은 것이 아니다.
+            if (HasFlag(field.flags, FieldFlags::Packed)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
             continue;
         }
 
@@ -175,6 +238,11 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
         // 블록이 owner 저장소 밖이라 Registry가 그 컨테이너의 변경을 거부한다 — 5.6절 결정 15).
         if (field.value.kind == ValueKind::Array && target->containsStrongReference &&
             target->containsReferenceArray) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        uint32 packedNodes = 0;
+        if (HasFlag(field.flags, FieldFlags::Packed) && !FitsPackedArray(*target, 1, packedNodes)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

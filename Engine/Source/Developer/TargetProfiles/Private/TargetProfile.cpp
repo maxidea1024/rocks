@@ -1,5 +1,6 @@
 #include <TargetProfiles/TargetProfile.generated.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Core/FileError.h>
 #include <Core/FileRead.h>

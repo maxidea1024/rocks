@@ -1,5 +1,6 @@
 #include "TextureImportTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Memory/SystemAllocator.h>

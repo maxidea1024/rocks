@@ -1,5 +1,6 @@
 #include "ExchangeTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/FileError.h>
 #include <TestSupport/Test.h>
 

@@ -1,5 +1,6 @@
 #include "ExchangeImporterCommon.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <MeshTools/StaticMeshImport.h>
 #include <UnrealExchange/ExchangeStaticMesh.h>

@@ -8,6 +8,7 @@
 #include <AbilityCues/AbilityCueTemplate.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/Array.h>
 #include <Object/ObjectRegistry.h>

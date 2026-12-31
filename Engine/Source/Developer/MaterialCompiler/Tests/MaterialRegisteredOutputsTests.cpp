@@ -723,7 +723,9 @@ TEST(MaterialRegisteredOutputs_PhysicalInsideFunctions) {
     MaterialTranslation two(env.allocator);
     REQUIRE(translate(true, two));
     CHECK(!two.succeeded);
-    CHECK(HasMessage(two, "The material can contain only one Physical Output node"));
+    // 함수 안의 진단은 호출 경로와 노드 종류로 시작한다.
+    CHECK(HasMessage(two, "(Function Second) (Node Test.PhysicalOutput) The material can contain "
+                          "only one Physical Output node"));
 }
 
 // 정의와 출력의 짝이 맞지 않으면 등록하지 않는다.

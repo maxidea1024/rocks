@@ -4,6 +4,7 @@
 #include "EditorPackageSetTestSupport.h"
 
 #include <AssetDatabase/AssetService.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/PackageReader.h>

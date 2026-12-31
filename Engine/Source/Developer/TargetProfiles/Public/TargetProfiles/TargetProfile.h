@@ -293,6 +293,11 @@ struct TargetProfile {
     // ControlRig 9.11절). 배포할 게임의 프로필에서 끄면 그 노드와 그 노드만 쓰던 계산이 빠진다.
     // 나머지 결과는 같다.
     ROCKS_PROPERTY() bool controlRigDebugNodes = true;
+    // Plume 렌더러의 enabled binding이 static 거짓으로 풀리면 그 렌더러를 쿠킹 패키지에서 뺀다
+    // (Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.4절 — UE CVar
+    // fx.Niagara.Renderer.CookOutStaticEnabledBinding). 끄면 그런 렌더러도 남고(실행 중 binding
+    // 읽기가 끈다) 그 렌더러만 쓰던 머티리얼도 쿠킹한다. enabled가 거짓인 렌더러는 늘 뺀다.
+    ROCKS_PROPERTY() bool plumeCookOutStaticDisabledRenderers = true;
 };
 
 // group의 그룹 값이다(표에 없으면 기본값).
@@ -395,7 +400,7 @@ enum class TargetProfileField : uint8 {
 
 struct TargetProfileFailure {
     // InvalidSetting(거부)이거나 None(읽기·할당 오류 — error).
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     ErrorCode error = ErrorCode::None;
     TargetProfileFile file = TargetProfileFile::None;
     TargetProfileField field = TargetProfileField::None;

@@ -125,6 +125,7 @@ public:
     }
 
     Result<void> Run(const CookArtifactRequest& request, CookArtifactSink& sink) noexcept override {
+        workerProcesses = request.workerProcesses;
         const TargetProfile& profile = *request.profile;
         for (const String& backend : profile.graphicsBackends) {
             const ShaderFormatList* list = profile.shaderFormats.Find(backend);
@@ -181,6 +182,8 @@ public:
     }
 
     bool badFormat = false;
+    // 마지막 Run이 받은 워커 프로세스 수다.
+    uint32 workerProcesses = 0;
 };
 
 // 프로세스 단계 표 등록 구간이다(다른 시험으로 새지 않게 소멸에서 해제한다).
@@ -288,6 +291,12 @@ TEST(AssetCookCommand_CooksAndReuses) {
 
     CHECK(cook.Cook() == 0);
     CHECK(cook.run.Out("asset-cook: Windows published targets 2 cooked 0 reused 2 bytes 0\n"));
+    CHECK(cook.stage.workerProcesses == 0);
+
+    // 워커 수는 셰이더 단계까지 가고 결과를 바꾸지 않는다(모두 재사용).
+    CHECK(cook.Cook({"--workers=2"}) == 0);
+    CHECK(cook.run.Out("asset-cook: Windows published targets 2 cooked 0 reused 2 bytes 0\n") &&
+          cook.stage.workerProcesses == 2);
 
     CHECK(cook.Cook({"--verify-nuggets"}) == 0);
     CHECK(cook.run.Out("published targets 2 cooked 2 reused 0 bytes "));
@@ -1248,6 +1257,11 @@ TEST(AssetCookCommand_Usage) {
     CHECK(usage({"--profile=Windows", "--verify-nuggets-source=local"}));
     CHECK(usage({"--profile=Windows", "--verify-nuggets", "--verify-nuggets-source=other"}));
     CHECK(usage({"--profile=Windows", "--wait=abc"}));
+    CHECK(usage({"--profile=Windows", "--workers="}));
+    CHECK(usage({"--profile=Windows", "--workers=0"}));
+    CHECK(usage({"--profile=Windows", "--workers=-1"}));
+    CHECK(usage({"--profile=Windows", "--workers=two"}));
+    CHECK(usage({"--profile=Windows", "--workers=2", "--workers=3"}));
     CHECK(usage({"--profile=Windows", "--force"}));
     CHECK(usage({"--profile=Windows", ""}));
     CHECK(usage({"--help", "--profile=Windows"}));

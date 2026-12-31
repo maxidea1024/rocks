@@ -60,13 +60,13 @@ Result<bool> KeepsSettings(AssetImportContext& context, ObjectHandle output,
 
     auto borrowed = context.Registry().template Resolve<T>(context.Access(), output);
     if (!borrowed) {
-        (void)context.Fail(AssetDiagnosticCode::None, borrowed.Error(), 0);
+        (void)context.Fail(AssetDiagnosticCode{}, borrowed.Error(), 0);
         return Result<bool>::Failure(borrowed.Error());
     }
 
     auto value = borrowed.Value().Get();
     if (!value) {
-        (void)context.Fail(AssetDiagnosticCode::None, value.Error(), 0);
+        (void)context.Fail(AssetDiagnosticCode{}, value.Error(), 0);
         return Result<bool>::Failure(value.Error());
     }
 

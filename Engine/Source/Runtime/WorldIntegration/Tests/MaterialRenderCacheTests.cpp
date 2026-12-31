@@ -1206,8 +1206,9 @@ TEST(WorldIntegration_MaterialRenderCachePolyteOverride) {
         });
         return added && assigned;
     };
-    REQUIRE(add(RootMaterial, MaskedMaterial) && add(MaskedMaterial, MaskedInstance));
+    REQUIRE(add(RootMaterial, MaskedMaterial));
     REQUIRE(rig.AddPlainInstance(OverrideInstance, RootMaterial));
+    REQUIRE(add(MaskedMaterial, MaskedInstance));
     REQUIRE(rig.AddPlainInstance(MaskedInstance, MaskedMaterial));
     REQUIRE(rig.AddBlendMaterial(TranslucentMaterial, BlendMode::Translucent));
     REQUIRE(rig.Start());

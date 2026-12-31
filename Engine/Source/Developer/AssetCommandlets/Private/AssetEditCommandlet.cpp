@@ -1,5 +1,6 @@
 #include <AssetCommandlets/AssetEditCommandlet.h>
 #include <AssetCommandlets/AssetCommandletSupport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <Core/Containers/Array.h>
 #include <ReflectionText/TextAssignments.h>

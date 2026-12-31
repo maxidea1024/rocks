@@ -94,7 +94,15 @@ Result<void> CpuBackend::Prepare(const BakeScene& scene, const CancelToken& canc
 
     ErrorCode error = ErrorCode::None;
     RunDeterministicBody([&]() noexcept { error = PrepareTables(scene, cancel); });
-    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+    if (error != ErrorCode::None) {
+        // 부르는 쪽이 메모리를 비우고 다시 준비할 수 있게 한다.
+        rays_.Reset();
+        lighting_.Reset();
+        trace_.Reset();
+        return Result<void>::Failure(error);
+    }
+
+    return Result<void>::Success();
 }
 
 ErrorCode CpuBackend::PrepareTables(const BakeScene& scene, const CancelToken& cancel) noexcept {
@@ -178,9 +186,21 @@ ErrorCode CpuBackend::AccumulateRows(BakeRowRange rows, uint32 firstSample, uint
                 const uint32 seed =
                     BakeTexelSeed(scene.settings.seed, instance.key, instance.subIndex,
                                   instance.lod, seedTexel, hemisphere);
-                // 표본을 이어 더해도 같은 점을 쓰도록 부를 때마다 다시 고른다.
-                job.open = FindOpenTexelPoints(trace_.Value(), rays_.Value(), job.points,
-                                               job.component, job.lod, isFlipped, seed);
+                // 표본을 이어 더해도 같은 점을 쓴다. 남긴 것이 없으면 다시 고르고, seed가 같아 답도
+                // 같다.
+                uint8* const kept =
+                    data.openPoints.IsEmpty()
+                        ? nullptr
+                        : &data.openPoints[static_cast<usize>(texel) * data.hemispheres +
+                                           hemisphere];
+                job.open = kept != nullptr && *kept != 0
+                               ? UnpackBakeOpenPoints(*kept)
+                               : FindOpenTexelPoints(trace_.Value(), rays_.Value(), job.points,
+                                                     job.component, job.lod, isFlipped, seed);
+                if (kept != nullptr) {
+                    *kept = PackBakeOpenPoints(job.open);
+                }
+
                 data.overflowRays[row] += job.Run(seed, isFlipped, data.At(texel, hemisphere));
             }
 

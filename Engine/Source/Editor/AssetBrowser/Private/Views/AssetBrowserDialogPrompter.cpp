@@ -9,6 +9,7 @@
 #include <AssetDatabase/AssetImportPreview.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorFramework/Import/ImportReport.h>
 #include <Localization/Loc.h>

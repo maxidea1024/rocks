@@ -4,6 +4,7 @@
 
 #include <AssetDatabase/AssetImportPreview.h>
 #include <AssetDatabase/AssetImporter.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Import/ImportProgress.h>

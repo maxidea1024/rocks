@@ -1,5 +1,7 @@
 #include "LightingCookFail.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 namespace rocks::static_lighting_cook {
 
 Result<void> LightingCookFail(CookContext& context, AssetDiagnosticCode code, ErrorCode error,

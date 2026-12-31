@@ -1,5 +1,6 @@
 #include "CookProjectTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Task/WorkerScheduler.h>
 #include <Platform/File.h>
 #include <TestSupport/NFailAllocator.h>

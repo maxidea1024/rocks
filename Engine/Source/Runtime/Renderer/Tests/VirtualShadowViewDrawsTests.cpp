@@ -466,6 +466,30 @@ TEST(VirtualShadowSceneState_TerrainChanges) {
     CHECK(state.Changes()[0].center == adds[0].desc.bounds.origin);
 }
 
+// 그리지 못한 지형은 다음 갱신에 상자를 한 번 낸다. 늘 흔들리는 지형과 모르는 행은 적지 않는다.
+TEST(VirtualShadowSceneState_UndrawnTerrain) {
+    ViewDrawsBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId plain[] = {DrawMaterialId};
+    const RenderMaterialId limited[] = {LimitedId};
+    RenderTerrainAdd adds[] = {TerrainOf(0, plain), TerrainOf(1, plain), TerrainOf(2, limited)};
+    REQUIRE(bench.AddTerrains(adds));
+    TerrainStateBench states(bench);
+    VirtualShadowSceneState& state = states.state;
+    REQUIRE(states.Update() && states.Update() && state.Changes().IsEmpty());
+    for (uint32 step = 0; step < 2; ++step) {
+        state.ReportUndrawnTerrain(1);
+        REQUIRE(states.Update() && state.Changes().Size() == 1);
+        CHECK(state.Changes()[0].center == adds[1].desc.bounds.origin);
+        CHECK(state.Changes()[0].touchesStatic);
+    }
+
+    REQUIRE(states.Update() && state.Changes().IsEmpty());
+    state.ReportUndrawnTerrain(2);
+    state.ReportUndrawnTerrain(3);
+    REQUIRE(states.Update() && state.Changes().IsEmpty());
+}
+
 // 머티리얼이 흔드는 지형은 늘 동적 층이다. 상자가 최대 변위만큼 넓고, 상자가 그대로면 알릴 것이
 // 없다.
 TEST(VirtualShadowSceneState_TerrainWorldOffsets) {

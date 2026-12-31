@@ -1,5 +1,6 @@
 #include <StaticLightingCook/LevelLightingDataCook.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>

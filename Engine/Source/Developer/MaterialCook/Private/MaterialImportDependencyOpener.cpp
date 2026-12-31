@@ -2,6 +2,8 @@
 
 #include <MaterialCook/MaterialImportDependencyOpener.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // 머티리얼 임포터의 의존 열기다(Docs/Design/MaterialSystem 6.12절 개정 56).
 namespace rocks {
 

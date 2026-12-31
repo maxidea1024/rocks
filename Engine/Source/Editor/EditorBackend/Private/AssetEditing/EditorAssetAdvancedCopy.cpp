@@ -1,5 +1,6 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Base/Guid.h>
 #include <Core/Diagnostics/Log.h>

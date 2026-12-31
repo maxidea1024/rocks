@@ -308,10 +308,6 @@
       "source": "Checkerboard",
       "context": "rocks::editor::MaterialPreviewBackground::Checkerboard DisplayName"
     },
-    "7feb6c5c-7675-11ed-710f-bede642b0896": {
-      "source": "Function",
-      "context": "Category Function"
-    },
     "7fec4b65-91e3-aaab-bc02-7bb0d20b5e88": {
       "source": "Nodes",
       "context": "rocks::editor::MaterialFavoriteSettings::nodes DisplayName"

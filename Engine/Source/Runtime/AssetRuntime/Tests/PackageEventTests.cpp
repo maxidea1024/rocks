@@ -1,6 +1,7 @@
 #include "AssetTestSupport.h"
 #include "PackageEditing.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ReflectionTestFixtures/EventFixture.generated.h>
 #include <ReflectionTestFixtures/FunctionFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>

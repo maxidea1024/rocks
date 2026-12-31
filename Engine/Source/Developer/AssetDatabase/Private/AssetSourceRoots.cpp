@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/FileError.h>
 #include <Core/Text/Json.h>

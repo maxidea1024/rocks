@@ -1,5 +1,6 @@
 #include "StaticMeshCookAssembly.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 
 #include "MeshCookCommon.h"

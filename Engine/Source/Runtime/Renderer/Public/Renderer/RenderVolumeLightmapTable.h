@@ -21,6 +21,11 @@ namespace rocks::render {
 // 볼륨은 받은 뒤 여러 프레임에 걸쳐 올라가고(Uploading), 다 올라가면 Ready를 게시한다. 테이블은
 // 스스로 켜지 않는다. 게임 lane이 RenderVolumeLightmapUse로 켠다(결정 RL14).
 //
+// 굽는 중의 미리보기 바탕(RenderVolumeLightmapDesc::isPreview)은 게시된 바탕과 함께 올라 있을 수
+// 있다. 켜져 있는 동안 화면은 그것만 쓴다. 게시된 바탕과 조각의 켜기·끄기는 기록만 하고, 미리보기를
+// 끄면 기록대로 돌아온다(Docs/Design/Ignis 14.20.6절).
+// 게시된 볼륨이 들 자리가 없으면 미리보기를 먼저 거부한다.
+//
 // 잘못된 자료와 한도를 넘는 볼륨은 Rejected로 남는다. id는 살아 있으므로 제거를 받는다. 죽은 id와
 // 오래된 generation처럼 id 자체가 틀린 명령은 Error 로그 뒤 무시하고 센다.
 //
@@ -64,9 +69,9 @@ public:
     // 바탕이 켜져 있는가다. 거짓이면 볼륨 정책으로 그리지 않는다.
     bool IsEnabled() const noexcept;
 
-    // 켜진 바탕의 범위다(IsEnabled일 때만 뜻이 있다).
-    const Box<double>& Bounds() const noexcept {
-        return bounds_;
+    // 화면이 쓰는 바탕의 격자다(IsEnabled일 때만 뜻이 있다).
+    const VolumeLightmapGrid& Grid() const noexcept {
+        return grid_;
     }
 
     // 지금 계획한 배치다(볼륨이 없으면 빈 배치).
@@ -99,7 +104,8 @@ public:
 
     uint32 PendingBrickCount() const noexcept;
 
-    // 켜진 조각의 수와, 그 가운데 스트리밍 셀의 조각 수다(통계).
+    // 켜진 조각의 수와, 그 가운데 스트리밍 셀의 조각 수다(통계). 미리보기가 켜져 화면이 쓰지 않는
+    // 동안에도 센다.
     uint32 UsedPartCount() const noexcept {
         return static_cast<uint32>(usedParts_.Size());
     }
@@ -123,7 +129,9 @@ private:
 
         uint32 generation = 0;
         bool alive = false;
+        // 게시된 바탕이나 미리보기 바탕이다.
         bool isBase = false;
+        bool isPreview = false;
         // 스트리밍 셀의 조각인가다(RenderVolumeLightmapDesc::isCell).
         bool isCell = false;
         bool isUsed = false;
@@ -131,8 +139,7 @@ private:
         bool isPlaced = false;
         RenderVolumeLightmapState state = RenderVolumeLightmapState::Rejected;
         RenderVolumeLightmapStatus* status = nullptr;
-        Box<double> bounds;
-        IntVec3 indirectionDimensions;
+        VolumeLightmapGrid grid;
         uint32 brickSize = 0;
         uint32 brickCount = 0;
         uint32 uploadedBricks = 0;
@@ -154,15 +161,26 @@ private:
     void Add(const RenderVolumeLightmapAdd& add) noexcept;
     void Use(const RenderVolumeLightmapUse& use) noexcept;
     void Reject(uint32 row, ErrorCode error, const char* reason) noexcept;
+    // 자리를 가진 미리보기를 모두 거부한다. 하나라도 있었으면 참이다.
+    bool RejectPlacedPreviews() noexcept;
     void ReleaseSlots(Row& row) noexcept;
     // 켜거나 끈 볼륨을 목록과 고칠 칸에 반영한다. 끄기는 행의 칸과 자리를 비우기 전에 부른다.
     void StartUsing(uint32 row) noexcept;
     void StopUsing(uint32 row) noexcept;
     void StopUploading(uint32 row) noexcept;
     void MarkPartCells(const Row& row) noexcept;
+    // 화면이 쓰는 바탕의 행이다(없으면 NoRow). 켜진 미리보기가 게시된 바탕보다 먼저다.
+    uint32 ShownBase() const noexcept;
+    // 바탕을 켜거나 끈 뒤에 부른다. previous는 바꾸기 전의 ShownBase다. 그대로면 할 일이 없다.
+    void FollowShownBase(uint32 previous) noexcept;
+    // 쓰고 있는 가장 뒤의 자리 다음 번호다.
+    uint32 UsedSlotEnd() const noexcept;
     // 거부되지 않은 조각의 수다.
     uint32 AcceptedParts() const noexcept;
     Result<void> CopyBricks(Row& row, const RenderVolumeLightmapDesc& desc) noexcept;
+    // volume까지 드는 배치를 next에 준다. 들지 않으면 error를 채우고 까닭을 돌려준다.
+    const char* FindLayout(const Row& volume, const VolumeLightmapUploadLimits& limits,
+                           VolumeLightmapLayout& next, ErrorCode& error) const noexcept;
     Result<void> Place(uint32 row, const VolumeLightmapUploadLimits& limits) noexcept;
     // 합친 색인을 지금 상태로 맞추고 올릴 것을 out에 담는다.
     Result<void> UpdateIndirection(VolumeLightmapUploadPlan& out) noexcept;
@@ -190,9 +208,11 @@ private:
     VolumeLightmapLayout layout_;
     // GPU 텍스처에 마지막으로 기록한 배치다.
     VolumeLightmapLayout residentLayout_;
-    Box<double> bounds_;
-    // 거부되지 않은 바탕의 행이다(없으면 NoRow).
+    VolumeLightmapGrid grid_;
+    // 거부되지 않은 게시된 바탕의 행이다(없으면 NoRow).
     uint32 baseRow_;
+    // 켜진 미리보기 바탕의 행이다(없으면 NoRow).
+    uint32 previewRow_;
     uint32 usedSlotCount_ = 0;
     uint64 contractViolations_ = 0;
     // 벽돌 목록이 합친 색인보다 오래됐는가다.

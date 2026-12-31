@@ -1,13 +1,17 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
+#include <Object/PropertyBag.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <PrefabEditor/PrefabOverrideRevert.h>
 #include <TestSupport/Test.h>
 #include <World/Component.generated.h>
+#include <WorldTestFixtures/PrefabRangeFixture.generated.h>
 #include "PrefabOverrideTestScene.h"
 
 // 원형 값으로 되돌리기 시험이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.8.2절 PF4f): 단일 값·
 // 비Atomic struct 통째·배열 통째·Map key 쓰기·지우기·참조(원형 노드 → 인스턴스 handle, 지운 노드
 // → null)·SoftEntityId(파생 ID, 지운 Actor는 빈 값)·명시 표지 지움·되돌린 뒤 빈 수집, setter
-// ReadOnly 필드, 구조·spawn 단위 거부(아무것도 쓰지 않음).
+// ReadOnly 필드, 구조·spawn 단위 거부(아무것도 쓰지 않음), PropertyBag 필드의 수집·적용·되돌리기
+// 왕복(리플렉션 B9n5).
 namespace rocks::prefab_override_test::revert_file {
 
 namespace {
@@ -29,6 +33,16 @@ constexpr int32 RevertAddedScore = 30;
 constexpr double RevertInstanceHeight = 250.0;
 // 인스턴스가 SoftEntityId에 넣은 임의 값이다.
 constexpr Guid RevertStrayEntity{0x52565445, 7};
+// 묶음 서술 id와 값이다.
+constexpr Guid RevertBagCountId{0x52564247, 1};
+constexpr Guid RevertBagLabelId{0x52564247, 2};
+constexpr Guid RevertBagNumbersId{0x52564247, 3};
+constexpr Guid RevertBagEntityId{0x52564247, 4};
+constexpr Guid RevertBagTargetId{0x52564247, 5};
+constexpr Guid RevertBagExtraId{0x52564247, 6};
+constexpr const char* RevertBagLabel = "authored label";
+// 검증 hook struct를 담은 Component의 NodeGuid다.
+constexpr Guid RevertRangeNode{0x52564e47, 1};
 
 // archetype의 node 원형 노드 위치다(없으면 Fatal 대신 CHECK 실패 + 0).
 usize IndexOf(const PrefabArchetype& archetype, const Guid& node) noexcept {
@@ -68,6 +82,74 @@ struct Reverting {
     PrefabExplicitOverrides* explicitOverrides = nullptr;
     AssetDiagnostic failure;
 };
+
+// 서술 하나를 목록 끝에 넣는다.
+void PushBagDesc(Array<PropertyBagPropertyDesc>& descs, Allocator& allocator, Guid id,
+                 StringView name, PropertyBagPropertyType type, TypeId typeId = TypeId{},
+                 PropertyBagContainerType container = PropertyBagContainerType::None) noexcept {
+    PropertyBagPropertyDesc desc(allocator);
+    desc.id = id;
+    desc.valueType = type;
+    desc.valueTypeId = typeId;
+    desc.container = container;
+    REQUIRE(desc.name.TryAssign(name));
+    REQUIRE(descs.TryPushBack(Move(desc)));
+}
+
+// 원형 묶음을 채운다: 수·문자열·배열과 pointer 노드를 가리키는 SoftEntityId·weak Object다.
+void FillAuthoredBag(TypeRegistry& types, Allocator& allocator, PropertyBag& bag,
+                     ObjectHandle pointer, Guid pointerNode) noexcept {
+    Array<PropertyBagPropertyDesc> descs(allocator);
+    PushBagDesc(descs, allocator, RevertBagCountId, "Count", PropertyBagPropertyType::Int32);
+    PushBagDesc(descs, allocator, RevertBagLabelId, "Label", PropertyBagPropertyType::String);
+    PushBagDesc(descs, allocator, RevertBagNumbersId, "Numbers", PropertyBagPropertyType::Int32,
+                TypeId{}, PropertyBagContainerType::Array);
+    PushBagDesc(descs, allocator, RevertBagEntityId, "Entity", PropertyBagPropertyType::Struct,
+                GeneratedType<SoftEntityId>::Id());
+    PushBagDesc(descs, allocator, RevertBagTargetId, "Target", PropertyBagPropertyType::Object,
+                GeneratedType<Actor>::Id());
+    REQUIRE(bag.AddProperties(types, allocator, descs.View()));
+    REQUIRE(bag.SetInt64("Count", RevertArchetypeValue));
+    REQUIRE(bag.SetString("Label", RevertBagLabel));
+    auto numbers = bag.GetMutableArray("Numbers");
+    REQUIRE(numbers);
+    const int32 authored[] = {RevertFirstNumber, RevertSecondNumber};
+    for (const int32 number : authored) {
+        FieldValue value(allocator);
+        value.kind = ValueKind::Int32;
+        value.signedInteger = number;
+        REQUIRE(numbers.Value().AddValue(value));
+    }
+
+    SoftEntityId entity(allocator);
+    entity.entity = pointerNode;
+    REQUIRE(bag.SetStruct("Entity", GeneratedType<SoftEntityId>::Id(), &entity));
+    FieldValue target(allocator);
+    target.kind = ValueKind::WeakObjectReference;
+    target.reference = pointer;
+    REQUIRE(bag.SetValue("Target", target));
+}
+
+// bag이 원형 묶음의 이 인스턴스 값인지 본다(SoftEntityId·Object는 이 인스턴스의 pointer).
+void CheckAuthoredBag(Allocator& allocator, const PropertyBag& bag, ObjectHandle pointer,
+                      Guid pointerEntity) noexcept {
+    auto count = bag.GetInt64("Count");
+    REQUIRE(count);
+    CHECK(count.Value() == RevertArchetypeValue);
+    auto label = bag.GetString("Label");
+    REQUIRE(label);
+    CHECK(label.Value() == StringView(RevertBagLabel));
+    auto numbers = bag.GetArray("Numbers");
+    REQUIRE(numbers);
+    CHECK(numbers.Value().Num() == 2);
+    auto entity = bag.GetStruct("Entity", GeneratedType<SoftEntityId>::Id());
+    REQUIRE(entity);
+    CHECK(static_cast<const SoftEntityId*>(entity.Value())->entity == pointerEntity);
+    FieldValue target(allocator);
+    REQUIRE(bag.GetValue("Target", target));
+    CHECK(target.reference == pointer);
+    CHECK(!bag.GetInt64("Extra"));
+}
 
 } // namespace
 
@@ -265,6 +347,150 @@ TEST(PrefabOverride_RevertReferenceToRemovedNodeIsNull) {
     REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
     CHECK(set.removed.Size() == 1);
     CHECK(set.values.IsEmpty());
+}
+
+// PropertyBag 필드(리플렉션 B9n5)의 왕복: 인스턴스가 서술과 값을 바꾼 묶음은 필드 하나로 수집되고,
+// 그 집합으로 spawn한 다른 인스턴스는 바꾼 묶음을 받는다. 두 인스턴스 모두 되돌리면 원형의 서술과
+// 값(배열, 파생 Entity, 이 인스턴스의 노드 handle)이고 빈 집합으로 수집된다.
+TEST(PrefabOverride_PropertyBagRoundTrip) {
+    using world_fixture::PrefabSoftActor;
+    CollectScene scene(109);
+    REQUIRE(scene.ready);
+    const ObjectHandle pointer = scene.Author<world_fixture::SaveActor>();
+    const ObjectHandle holder = scene.Author<PrefabSoftActor>();
+    const Guid pointerNode = scene.NodeOf(pointer);
+    const Guid holderNode = scene.NodeOf(holder);
+    REQUIRE(scene.source->With<PrefabSoftActor>(holder, [&](PrefabSoftActor& value) noexcept {
+        // Required 필드가 비면 원형 본문 저장이 거부된다.
+        REQUIRE(value.required.TryAssign(CollectAsset, ""));
+        FillAuthoredBag(scene.types, scene.source->Objects().ObjectAllocator(), value.lazyBag,
+                        pointer, pointerNode);
+    }));
+    const ObjectHandle roots[] = {pointer, holder};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const usize holderIndex = IndexOf(*archetype, holderNode);
+    const usize pointerIndex = IndexOf(*archetype, pointerNode);
+    const auto checkAuthored = [&](const PrefabSpawnResult& instance,
+                                   Span<const ObjectHandle> handles) noexcept {
+        REQUIRE(scene.target->With<PrefabSoftActor>(
+            handles[holderIndex], [&](PrefabSoftActor& value) noexcept {
+                CheckAuthoredBag(scene.allocator, value.lazyBag, handles[pointerIndex],
+                                 DerivePrefabEntityId(instance.instanceGuid, pointerNode));
+            }));
+        PrefabOverrideSet none(scene.allocator);
+        REQUIRE(scene.Collect(*archetype, instance, handles, none));
+        ExpectEmpty(none, *archetype);
+    };
+    checkAuthored(spawned.Value(), nodes.View());
+
+    // 인스턴스가 서술을 바꾼다(Count 값, Extra 더하기, 나머지 지우기).
+    REQUIRE(scene.target->With<PrefabSoftActor>(
+        nodes[holderIndex], [&](PrefabSoftActor& value) noexcept {
+            Allocator& storage = scene.target->Objects().ObjectAllocator();
+            Array<PropertyBagPropertyDesc> descs(scene.allocator);
+            PushBagDesc(descs, scene.allocator, RevertBagCountId, "Count",
+                        PropertyBagPropertyType::Int32);
+            PushBagDesc(descs, scene.allocator, RevertBagExtraId, "Extra",
+                        PropertyBagPropertyType::Int32);
+            value.lazyBag.Reset();
+            REQUIRE(value.lazyBag.AddProperties(scene.types, storage, descs.View()));
+            REQUIRE(value.lazyBag.SetInt64("Count", RevertInstanceValue));
+            REQUIRE(value.lazyBag.SetInt64("Extra", RevertInstanceNumber));
+        }));
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
+    REQUIRE(set.values.Size() == 1);
+    CHECK(set.keys.IsEmpty() && set.added.IsEmpty() && set.removed.IsEmpty());
+    const PathStep bagSteps[] = {{FieldOf<PrefabSoftActor>("lazyBag")}};
+    const Guid bagPath[] = {bagSteps[0].fieldId};
+    CHECK(SameGuids(set.values[0].path, bagPath));
+
+    // 수집한 집합을 다른 인스턴스에 적용한다.
+    Array<ObjectHandle> otherNodes(scene.allocator);
+    auto other = scene.Spawn(archetype, otherNodes, &set);
+    REQUIRE(other);
+    CHECK(scene.spawnIssues.IsEmpty());
+    REQUIRE(scene.target->With<PrefabSoftActor>(otherNodes[holderIndex],
+                                                [&](PrefabSoftActor& value) noexcept {
+                                                    auto count = value.lazyBag.GetInt64("Count");
+                                                    auto extra = value.lazyBag.GetInt64("Extra");
+                                                    REQUIRE(count && extra);
+                                                    CHECK(count.Value() == RevertInstanceValue);
+                                                    CHECK(extra.Value() == RevertInstanceNumber);
+                                                    CHECK(!value.lazyBag.GetString("Label"));
+                                                }));
+
+    // 두 인스턴스를 되돌린다.
+    const auto revertBag = [&](const PrefabSpawnResult& instance,
+                               Span<const ObjectHandle> handles) noexcept {
+        Reverting revert;
+        revert.scene = &scene;
+        revert.archetype = archetype.Get();
+        revert.instance = instance.instanceGuid;
+        revert.nodes = handles;
+        REQUIRE(revert.Run(handles[holderIndex], bagSteps));
+        CHECK(revert.failure.code == AssetDiagnosticCode::None);
+        checkAuthored(instance, handles);
+    };
+    revertBag(spawned.Value(), nodes.View());
+    revertBag(other.Value(), otherNodes.View());
+    CHECK(scene.issues.IsEmpty());
+}
+
+// 두 멤버를 함께 검증하는 struct(low ≤ high)를 통째로 되돌린다(리플렉션 B9n6 — 전에는 low를 먼저
+// 쓴 {5,2}가 거부돼 되돌리지 못했다). 멤버 하나만 되돌려 결과가 규칙을 어기면 거부하고 값은
+// 그대로다.
+TEST(PrefabOverride_RevertValidatedStruct) {
+    using world_fixture::PrefabRange;
+    using world_fixture::PrefabRangeComponent;
+    CollectScene scene(110);
+    REQUIRE(scene.ready);
+    const ObjectHandle owner = scene.Author<world_fixture::SaveActor>();
+    auto authored = scene.source->AddComponent<PrefabRangeComponent>(owner);
+    REQUIRE(authored);
+    const auto setRange = [](World& world, ObjectHandle component, int32 low, int32 high) noexcept {
+        REQUIRE(
+            world.With<PrefabRangeComponent>(component, [&](PrefabRangeComponent& value) noexcept {
+                value.range.low = low;
+                value.range.high = high;
+            }));
+    };
+    setRange(*scene.source, authored.Value(), 5, 10);
+    const GuidTable guids{{authored.Value(), {}}, {RevertRangeNode, {}}};
+    const ObjectHandle roots[] = {owner};
+    auto archetype = scene.Make(roots, guids.Guids());
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle component = nodes[IndexOf(*archetype, RevertRangeNode)];
+    const auto expect = [&](int32 low, int32 high) noexcept {
+        REQUIRE(scene.target->With<PrefabRangeComponent>(
+            component, [&](PrefabRangeComponent& value) noexcept {
+                CHECK(value.range.low == low && value.range.high == high);
+            }));
+    };
+    setRange(*scene.target, component, 1, 2);
+    Reverting revert;
+    revert.scene = &scene;
+    revert.archetype = archetype.Get();
+    revert.instance = spawned.Value().instanceGuid;
+    revert.nodes = nodes.View();
+    const Guid rangeField = FieldOf<PrefabRangeComponent>("range");
+    const PathStep lowSteps[] = {{rangeField}, {FieldOf<PrefabRange>("low")}};
+    auto rejected = revert.Run(component, lowSteps);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    expect(1, 2);
+    const PathStep rangeSteps[] = {{rangeField}};
+    REQUIRE(revert.Run(component, rangeSteps));
+    expect(5, 10);
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
+    ExpectEmpty(set, *archetype);
 }
 
 // setter 있는 ReadOnly 필드(Component enabled)는 setter로 되돌린다.

@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Animation/ClipSource.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Endian.h>
 #include <Core/Math/MathUtility.h>
 

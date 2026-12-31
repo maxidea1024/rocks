@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Core/Math/Float16.h>

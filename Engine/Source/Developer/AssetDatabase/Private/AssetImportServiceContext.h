@@ -10,6 +10,7 @@
 #include "EditorPackageReferences.h"
 
 #include <AssetDatabase/AssetService.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/Log.h>

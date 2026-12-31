@@ -319,6 +319,45 @@ TEST(VirtualShadowMeshReference_SkipsCachedPages) {
     CHECK(bench.items.Size() == moving && countIn(VirtualShadowPoolDynamicLayer, true) == moving);
 }
 
+// 쉬지 않고 바뀌는 광원의 맵에서는 멈춘 물체도 읽는 층에 그리고, 정적 층에는 아무것도 없다. 덮는
+// 자리는 그대로다.
+TEST(VirtualShadowMeshReference_UncachedMapsDrawOneLayer) {
+    ReferenceBench cached;
+    REQUIRE(cached.ready && cached.MarkAll(true) && cached.RunPages() && cached.BuildDraws() &&
+            cached.Build());
+    ReferenceBench bench;
+    REQUIRE(bench.ready);
+    for (uint32 change = 0; change < VirtualShadowUncachedChanges; ++change) {
+        REQUIRE(bench.lights.Build(true));
+    }
+
+    REQUIRE(bench.MarkAll(true) && bench.RunPages() && bench.BuildDraws() && bench.Build());
+    const auto countAt = [](const ReferenceBench& from, uint32 mip) noexcept {
+        uint32 count = 0;
+        for (const VirtualShadowMeshReferenceItem& item : from.items) {
+            count += PagesOf(item.window).mip == mip ? 1u : 0u;
+        }
+
+        return count;
+    };
+    for (const VirtualShadowMeshReferenceItem& item : bench.items) {
+        CHECK(PagesOf(item.window).layer == VirtualShadowPoolDynamicLayer);
+    }
+
+    for (const uint32 entry : bench.pages.Table()) {
+        CHECK((entry & VirtualShadowTableDrawStatic) == 0);
+    }
+
+    // 성긴 mip에서는 texel 하나보다 작은 물체를 뺄 수 있다.
+    CHECK(countAt(bench, 0) == countAt(cached, 0) && countAt(bench, 0) != 0);
+    CHECK(countAt(bench, VirtualShadowMipCount - 1) <= countAt(cached, VirtualShadowMipCount - 1));
+    for (const VirtualShadowPageReference::InitPage& page : bench.pages.InitPages()) {
+        CHECK(page.mode == VirtualShadowInitDynamic);
+    }
+
+    CHECK(!bench.pages.InitPages().IsEmpty());
+}
+
 // 거친 페이지에서는 작은 물체를 뺀다. 화소가 읽는 페이지에서는 빼지 않는다.
 TEST(VirtualShadowMeshReference_DropsSmallCastersOnCoarsePages) {
     ReferenceBench detailed;

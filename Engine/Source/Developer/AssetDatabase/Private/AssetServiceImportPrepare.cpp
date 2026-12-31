@@ -5,6 +5,7 @@
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/FileError.h>
 #include <Core/Text/Path.h>
 

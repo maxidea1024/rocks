@@ -288,10 +288,12 @@ TEST(WorldIntegration_SurfaceTraceSkipsWhatIsNotDrawn) {
     CHECK(trace.Send() == 1);
 }
 
-// 끝내 준비하지 못한 메시는 화면에 없으므로 기다리지 않고 건너뛴다.
+// 끝내 준비하지 못한 메시는 화면에 없으므로 기다리지 않고 건너뛴다. 장치 버퍼만 만들지 못한 메시는
+// 기술이 있어 장면에 들어가고, 렌더러가 답한다.
 TEST(WorldIntegration_SurfaceTraceSkipsFailedMeshes) {
     TraceRig trace;
-    trace.rig.resources.meshFailed = true;
+    trace.rig.resources.waitingLod = 0;
+    trace.rig.resources.waitingLodFailed = true;
     REQUIRE(trace.Begin());
     REQUIRE(trace.Send() == 0);
     CHECK(trace.Refusal() == ErrorCode::Unsupported);

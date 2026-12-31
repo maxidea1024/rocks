@@ -1,5 +1,6 @@
 #include "PrefabInstanceRespawn.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/FieldCodecHooks.h>

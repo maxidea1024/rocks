@@ -1,5 +1,6 @@
 #include <MeshTools/Clothing/ClothSectionExtract.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/Color.h>

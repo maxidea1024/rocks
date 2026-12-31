@@ -271,7 +271,23 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
     // 닫힌 자리다(UE 기본 배치의 ClosedTab — 20.12절 STD168). 없으면 열 때 새 창이다.
     if (!entry.extension.openOnRegister) {
         const PanelPlacement& closedPlace = entry.extension.placement;
-        if (!closedPlace.relativeTo.IsEmpty()) {
+        if (closedPlace.edge) {
+            if (auto declared =
+                    panels_->SetClosedEdge(panel.id, closedPlace.side, closedPlace.share);
+                !declared) {
+                Log::Warning(LogEditorFramework,
+                             "Panel extension '{Panel}' has no closed place at the edge of the "
+                             "dock area ({Error}); it opens in a new window",
+                             panel.id, ErrorCodeName(declared.Error()));
+            }
+        } else if (closedPlace.relativeTo.IsEmpty()) {
+            if (closedPlace.side != ui::DockSide::Center) {
+                Log::Warning(LogEditorFramework,
+                             "Panel extension '{Panel}' names a side but no panel or edge to "
+                             "dock to; it opens in a new window",
+                             panel.id);
+            }
+        } else {
             if (auto declared = panels_->SetClosedPlace(panel.id, closedPlace.relativeTo,
                                                         closedPlace.side, closedPlace.share);
                 !declared) {
@@ -948,6 +964,10 @@ ShellExtensions::RegisterActiveViewport(ActiveViewportExtension&& extension) noe
 ui::UiTextureId ShellExtensions::ActiveViewportTarget() const noexcept {
     return activeViewport_.renderTarget.IsBound() ? activeViewport_.renderTarget.Execute()
                                                   : ui::NoUiTexture;
+}
+
+bool ShellExtensions::ReadActiveViewportCamera(render::ViewDesc& view) const noexcept {
+    return activeViewport_.camera.IsBound() && activeViewport_.camera.Execute(view);
 }
 
 void ShellExtensions::Release(uint64 handle) noexcept {

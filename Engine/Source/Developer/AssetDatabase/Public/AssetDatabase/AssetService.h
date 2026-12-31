@@ -192,7 +192,7 @@ struct AssetImportSourceStatus {
     String path;
     // None(current — 크기·SHA-256이 기록과 같다), SourceChanged, MissingSource(파일 없음·모르는
     // 루트), InvalidSource(위치 규칙 위반·읽기 IO 오류 — error에 그 오류)다.
-    AssetDiagnosticCode state = AssetDiagnosticCode::None;
+    AssetDiagnosticCode state{};
     ErrorCode error = ErrorCode::None;
 };
 
@@ -220,7 +220,7 @@ struct AssetImportStatus {
     Guid importerId{};
     String importerName;
     uint32 importerVersion = 0;
-    AssetDiagnosticCode importer = AssetDiagnosticCode::None;
+    AssetDiagnosticCode importer{};
     // 기록 원본마다다(기록 순서). 도구가 만든 에셋이면 비고 importer는 None이다.
     Array<AssetImportSourceStatus> sources;
 
@@ -869,14 +869,19 @@ public:
                            AssetDiagnostic* failure = nullptr) noexcept;
 
     // path의 색인 항목이다. 그 경로에 에셋이 없으면 별칭으로 찾으므로, 옮기거나 이름을 바꾼 에셋의
-    // 옛 경로도 된다. 설정에 적힌 경로를 읽을 때 쓴다. 패키지를 열지 않는다. 항목 포인터는 색인이
-    // 바뀌기 전까지 유효하다. 오류: 어느 쪽에도 없으면 NotFound, 색인의 그 밖의 오류
-    // (AssetIndex::FindByPath), 별칭을 읽지 못한 오류(Aliases).
+    // 옛 경로도 된다. 설정이나 명령의 인수에 적힌 경로를 읽을 때 쓴다. 패키지를 열지 않는다. 항목
+    // 포인터는 색인이 바뀌기 전까지 유효하다. warnings가 있으면 별칭으로 푼 경고 AliasResolved나
+    // 별칭 표를 읽지 못한 경고 AliasTableUnreadable을 붙이고, failure가 있으면 그 표의 진단을 둔다
+    // (다른 실패에서는 건드리지 않는다). 오류: 어느 쪽에도 없거나 별칭의 대상이 색인에 없으면
+    // NotFound, 색인의 그 밖의 오류(AssetIndex::FindByPath), 별칭을 읽지 못한 오류(Aliases), 경고를
+    // 붙이지 못한 할당 실패.
     //
     // 사용 예:
     //   auto path = ParseLogicalPath(allocator, settings.defaultLayerInfoObject.View());
     //   auto entry = path ? service.FindEntry(path.Value()) : ...;
-    Result<const AssetIndexEntry*> FindEntry(const LogicalPath& path) noexcept;
+    Result<const AssetIndexEntry*> FindEntry(const LogicalPath& path,
+                                             Array<EditorWarning>* warnings = nullptr,
+                                             AssetDiagnostic* failure = nullptr) noexcept;
 
     // mount의 별칭 표다(처음 부를 때 packages.files에서 읽는다 — 7.1절 17 A2e1, 실패하면 다음
     // 호출이 다시 읽는다). `/Game`은 프로젝트 Config, `/Engine`은 엔진 Config의

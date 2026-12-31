@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetTypeHookSetRegistry.h>
 #include <AssetDatabase/ProjectPluginMounts.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/FileError.h>
 #include <Core/Math/MathUtility.h>
@@ -595,10 +596,26 @@ bool ResolveAssetArgument(CommandletOutput& output, Allocator& allocator, String
         return false;
     }
 
-    auto entry = session.service->Index().FindByPath(path.Value());
+    // 옮기거나 이름을 바꾼 에셋의 옛 경로는 별칭으로 풀고 경고 줄을 쓴다(AssetSystem 7.1-17 A2e1).
+    Array<EditorWarning> warnings(allocator);
+    AssetDiagnostic aliasTable;
+    auto entry = session.service->FindEntry(path.Value(), &warnings, &aliasTable);
+    if (!entry && entry.Error() == ErrorCode::OutOfMemory) {
+        failure = Result<int32>::Failure(entry.Error());
+        return false;
+    }
+
+    if (auto warned = WriteWarnings(output, allocator, command, warnings); !warned) {
+        failure = Move(warned);
+        return false;
+    }
+
     if (!entry) {
-        failure = Fail(output, allocator, command, 1, "{}: {}: no package",
-                       ErrorCodeName(entry.Error()), argument);
+        failure = aliasTable.code != AssetDiagnosticCode::None
+                      ? Fail(output, allocator, command, 1, "{}: {}: the alias table is unreadable",
+                             AssetDiagnosticName(aliasTable.code), argument)
+                      : Fail(output, allocator, command, 1, "{}: {}: no package",
+                             ErrorCodeName(entry.Error()), argument);
         return false;
     }
 

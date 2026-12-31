@@ -1,5 +1,6 @@
 #include "CompositionTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <TestSupport/NFailAllocator.h>
 

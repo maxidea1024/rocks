@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/WeightedAliasTable.h>
 #include <Core/Memory/SystemAllocator.h>

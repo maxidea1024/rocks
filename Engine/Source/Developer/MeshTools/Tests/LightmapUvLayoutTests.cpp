@@ -3,6 +3,9 @@
 #include "../Private/LightmapUvLayout.h"
 #include "LightmapUvTestSupport.h"
 
+#include <Base/NumericLimits.h>
+#include <Core/Math/Float16.h>
+#include <MeshTools/LightmapUvTexels.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Task/WorkerScheduler.h>
 
@@ -178,7 +181,30 @@ uint32 CountGroupOverlaps(const LayoutMesh& mesh, const LightmapUvLayoutResult& 
     return lightmap_uv_test::CountGroupOverlaps(uv, mesh.groups.View());
 }
 
-// 모든 메시가 지켜야 하는 것: 성공, [0, 1] 안, 두 번 돌려 bit 같음, 다른 묶음끼리 겹침 없음.
+// 결과를 해상도 resolution의 라이트맵에 놓았을 때 잘못된 texel의 수다. half면 half UV로 반올림한
+// 값을 본다(쿠킹한 메시의 기본 형식).
+uint32 CountBadTexels(const LayoutMesh& mesh, const LightmapUvLayoutResult& result,
+                      uint32 resolution, bool half) noexcept {
+    SystemAllocator allocator;
+    Array<Vec2> uvs(allocator);
+    Array<uint32> indices(allocator);
+    for (const Vec2& uv : result.texCoords) {
+        const Vec2 rounded(Float16::FromFloat(uv.x).ToFloat(), Float16::FromFloat(uv.y).ToFloat());
+        if (!indices.TryPushBack(static_cast<uint32>(uvs.Size())) ||
+            !uvs.TryPushBack(half ? rounded : uv)) {
+            return NumericLimits<uint32>::Max();
+        }
+    }
+
+    LightmapUvTexels found(allocator);
+    return FindLightmapUvTexels({mesh.positions.View(), uvs.View(), indices.View()}, resolution,
+                                found)
+               ? found.overlappingCount + found.crowdedCount
+               : NumericLimits<uint32>::Max();
+}
+
+// 모든 메시가 지켜야 하는 것: 성공, [0, 1] 안, 두 번 돌려 bit 같음, 다른 묶음끼리 겹침 없음, 배치한
+// 해상도에서 겹치거나 여백이 모자란 texel 없음(14.19.7절).
 void CheckLayout(const LayoutMesh& mesh, uint32 expectedCharts) noexcept {
     SystemAllocator allocator;
     LightmapUvLayoutResult first(allocator);
@@ -193,6 +219,8 @@ void CheckLayout(const LayoutMesh& mesh, uint32 expectedCharts) noexcept {
     CHECK(InUnitSquare(first));
     CHECK(SameBits(first, second));
     CHECK(CountGroupOverlaps(mesh, first) == 0);
+    CHECK(CountBadTexels(mesh, first, Resolution, false) == 0);
+    CHECK(CountBadTexels(mesh, first, Resolution, true) == 0);
 }
 
 // 평면 사각형 하나는 chart 하나다.
@@ -226,6 +254,28 @@ TEST(LightmapUvLayout_BoxIslands) {
 
     REQUIRE(BuildOverlaps(mesh));
     CheckLayout(mesh, 6);
+
+    // 배치한 것보다 성긴 라이트맵에서는 섬 사이가 한 texel도 안 된다.
+    LightmapUvLayoutResult result(allocator);
+    REQUIRE(Layout(mesh, Resolution, result));
+    CHECK(CountBadTexels(mesh, result, Resolution / 4, false) > 0);
+}
+
+// 폭이 1/32 texel보다 좁은 섬은 래스터에 칠해지지 않아 자리를 받지 못하고 (0, 0)에 놓인다(UE와
+// 같다). 다른 섬과 함께 읽는 texel이 표시된다.
+TEST(LightmapUvLayout_SliverIslandShowsBadTexels) {
+    SystemAllocator allocator;
+    LayoutMesh mesh(allocator);
+    REQUIRE(AddPlaneQuad(mesh, 0, 0, 100, 100, Vec2(0, 0), 0));
+    const Vec3 points[4] = {Vec3(200, 0, 0), Vec3(300, 0, 0), Vec3(300, 0.005f, 0),
+                            Vec3(200, 0.005f, 0)};
+    const Vec2 uvs[4] = {Vec2(3, 0), Vec2(4, 0), Vec2(4, 0.00005f), Vec2(3, 0.00005f)};
+    REQUIRE(AddQuad(mesh, points, uvs, Vec3(0, 0, 1), 1));
+    REQUIRE(BuildOverlaps(mesh));
+    LightmapUvLayoutResult result(allocator);
+    REQUIRE(Layout(mesh, Resolution, result));
+    CHECK(result.chartCount == 2);
+    CHECK(CountBadTexels(mesh, result, Resolution, false) > 0);
 }
 
 // 원본 UV가 모두 같은 사각형인 떨어진 면 넷은 chart 넷으로 겹치지 않게 놓인다.

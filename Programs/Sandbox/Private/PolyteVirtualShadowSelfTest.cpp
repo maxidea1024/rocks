@@ -34,7 +34,7 @@ namespace {
 
 using shader::ShaderFloat4;
 
-constexpr uint32 ShadowFrames = 4;
+constexpr uint32 ShadowFrames = VirtualShadowTestStage::MinFrames;
 // voxel의 구멍은 이만큼에 하나보다 드물다.
 constexpr uint32 HoleShare = 50;
 
@@ -94,6 +94,8 @@ private:
     PolyteShadowSphere spheres_[ShadowInstanceCount];
     Array<render::VirtualShadowCaster> casters_[VirtualShadowTestLightCount];
     PolyteShadowTally total_;
+    // 자원을 묶지 못해 건너뛴 그리기 수다.
+    uint32 drawFailures_ = 0;
 };
 
 bool PolyteVirtualShadowRun::Open(render::ShaderSet& shaders, PolyteTestMesh& triangles,
@@ -189,6 +191,7 @@ bool PolyteVirtualShadowRun::AddPasses(const render::SceneGpuFrame& frame) noexc
     draws.poolPages = VirtualShadowTestStage::PoolPages;
     draws.lights = Span<const render::PolyteVirtualShadowLight>(lights);
     draws.bindings = &stage_.Bindings();
+    draws.failures = &drawFailures_;
     return test_.Check(shadows_.AddDraws(frame, settings, draws).IsOk(),
                        "the shadow draws are recorded") &&
            stage_.EndPages(frame);
@@ -197,6 +200,7 @@ bool PolyteVirtualShadowRun::AddPasses(const render::SceneGpuFrame& frame) noexc
 void PolyteVirtualShadowRun::Compare() noexcept {
     PolyteShadowTally tally;
     stage_.Compare(Span<const PolyteShadowSphere>(spheres_), tally);
+    (void)test_.Check(drawFailures_ == 0, "each draw binds its resources");
     (void)test_.Check(tally.holes * HoleShare <= tally.voxels, "the voxels have few holes");
     total_.covered += tally.covered;
     total_.coveredStatic += tally.coveredStatic;

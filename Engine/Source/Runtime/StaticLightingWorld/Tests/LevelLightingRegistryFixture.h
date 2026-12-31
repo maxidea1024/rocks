@@ -745,7 +745,8 @@ struct RegistryScene {
             };
         }
 
-        auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+        Allocator& used = worldAllocator != nullptr ? *worldAllocator : env.allocator;
+        auto made = UniquePtr<World>::TryMake(env.allocator, used, env.types, desc);
         if (!made || !made.Value()->Initialize()) {
             return {};
         }
@@ -1009,6 +1010,8 @@ struct RegistryScene {
     // author와 대상 World의 종류다. 게임 World는 만든 뒤 Static 컴포넌트를 고치지 못하므로 편집하는
     // 시험은 Editor로 둔다(MakeAuthor 앞).
     WorldKind worldKind = WorldKind::Game;
+    // MakeWorld 앞에 정하면 대상 World가 이것으로 할당한다. 장면보다 오래 산다.
+    Allocator* worldAllocator = nullptr;
     UniquePtr<World> author;
     UniquePtr<World> world;
     LevelLightingRegistry* registry = nullptr;

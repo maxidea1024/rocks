@@ -261,6 +261,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     if (terrain.overLimit) {
         outcome.incomplete = true;
         outcome.pending = true;
+        outcome.retryable = true;
         return Result<bool>::Success(false);
     }
 
@@ -268,6 +269,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         item.row < terrain.recordOfRow.Size() ? terrain.recordOfRow[item.row] : NoTerrainRecord;
     if (record == NoTerrainRecord || !table.IsRowAlive(item.row)) {
         outcome.incomplete = true;
+        outcome.retryable = true;
         return Result<bool>::Success(false);
     }
 
@@ -348,6 +350,8 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             outcome.translucencyVolumeMarkMissing || choice.translucencyVolumeMarkMissing;
         if (choice.shaders == nullptr) {
             outcome.incomplete = true;
+            outcome.retryable = outcome.retryable ||
+                                (chosen.passes == nullptr && IsMaterialRetryable(item.material));
             return Result<bool>::Success(false);
         }
 
@@ -363,6 +367,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         heightmapState ? heightmapState.Value() : RenderResourceState::Failed;
     if (request.skipUnready && state != RenderResourceState::Ready) {
         outcome.incomplete = true;
+        outcome.retryable = outcome.retryable || state == RenderResourceState::Pending;
         return Result<bool>::Success(false);
     }
 
@@ -376,6 +381,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             ReportTerrainRecordFailure(*frame.buffers, item.row, TerrainRecordStep::HeightmapImport,
                                        "heightmap import", imported.Error(), StringView());
             outcome.incomplete = true;
+            outcome.retryable = true;
             return Result<bool>::Success(false);
         }
 
@@ -384,6 +390,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         if (state == RenderResourceState::Pending) {
             outcome.pending = true;
             outcome.incomplete = true;
+            outcome.retryable = true;
         }
 
         auto black = TerrainFallbackHeightmap(frame);
@@ -430,6 +437,9 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
                 *frame.buffers, item.row, TerrainRecordStep::GeometryState, "shared geometry state",
                 geometryState ? ErrorCode::DependencyFailed : geometryState.Error(), StringView());
             outcome.incomplete = true;
+            outcome.retryable =
+                outcome.retryable ||
+                (geometryState && geometryState.Value() == RenderResourceState::Pending);
             return Result<bool>::Success(false);
         }
     }
@@ -443,6 +453,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
                                    "shared geometry import",
                                    !vertices ? vertices.Error() : indices.Error(), StringView());
         outcome.incomplete = true;
+        outcome.retryable = true;
         return Result<bool>::Success(false);
     }
 
@@ -471,6 +482,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             *frame.buffers, item.row, TerrainRecordStep::Pipeline, "pipeline", pipeline.Error(),
             pipeline.Error() == ErrorCode::DependencyFailed ? device.LastError() : StringView());
         outcome.incomplete = true;
+        outcome.retryable = true;
         return Result<bool>::Success(false);
     }
 
@@ -501,6 +513,7 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             ReportTerrainRecordFailure(*frame.buffers, item.row, TerrainRecordStep::Material, step,
                                        made.Error(), StringView());
             outcome.incomplete = true;
+            outcome.retryable = true;
             return Result<bool>::Success(false);
         }
 

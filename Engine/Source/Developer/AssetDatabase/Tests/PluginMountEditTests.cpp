@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/AssetSourceRoots.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 
 // 플러그인 콘텐츠의 편집 시험이다(Docs/Design/AssetSystem 4.8절 4·5·7): 저장의 참조 방향, 프로젝트

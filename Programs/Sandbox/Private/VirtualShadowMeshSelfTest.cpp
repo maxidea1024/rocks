@@ -56,7 +56,7 @@ TraceScopeName DrawPassName("SelfTest.VirtualShadowMeshes");
 
 // 깊이까지 견주는 프레임과, 목록이 넘친 뒤 용량이 느는 것을 기다리는 프레임이다. 센 수는 몇 프레임
 // 뒤에 온다.
-constexpr uint32 DrawFrames = 4;
+constexpr uint32 DrawFrames = VirtualShadowTestStage::MinFrames;
 constexpr uint32 GrowthFrames = 5;
 // 한 프레임에 꼭 나오는 항목보다 작은 용량이다.
 constexpr uint32 SmallCapacity = 16;

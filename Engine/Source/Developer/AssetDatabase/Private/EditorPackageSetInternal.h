@@ -30,7 +30,7 @@ inline AssetDiagnostic EditorDiagnostic(AssetDiagnosticCode code, ErrorCode erro
 inline Result<void> EditorComplete(AssetDiagnostic& diagnostic, ErrorCode error,
                                    AssetId asset) noexcept {
     if (diagnostic.error == ErrorCode::None) {
-        diagnostic.code = AssetDiagnosticCode::None;
+        diagnostic.code = AssetDiagnosticCode{};
         diagnostic.error = error;
     }
 

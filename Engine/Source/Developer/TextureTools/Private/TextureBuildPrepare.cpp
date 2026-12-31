@@ -1,5 +1,6 @@
 #include <TextureTools/TextureBuildPrepare.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/NamePool.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 #include <GraphicsTypes/GraphicsPlatform.h>

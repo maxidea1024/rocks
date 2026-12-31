@@ -9,6 +9,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <AnimationTools/SkeletonImport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <MeshTools/StaticMeshImport.h>
 #include <Object/ObjectRegistry.h>
 #include <ReflectionText/TextJson.h>

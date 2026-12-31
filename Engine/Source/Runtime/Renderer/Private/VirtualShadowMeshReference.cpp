@@ -244,7 +244,8 @@ private:
                         const Projected& box) noexcept;
     PageRect DrawRect(uint32 number, uint32 mip) const noexcept;
     bool HasDetail(const VirtualShadowMap& map, uint32 mip, const PageRect& rect) const noexcept;
-    Answer DrawsSize(const Projected& box, uint32 mip, bool detail, bool still) const noexcept;
+    Answer DrawsSize(const VirtualShadowMap& map, const Projected& box, uint32 mip, bool detail,
+                     bool still) const noexcept;
     Result<void> AddWindows(const VirtualShadowMap& map, uint32 mip, const PageRect& rect,
                             bool still) noexcept;
 
@@ -336,14 +337,18 @@ bool Builder::HasDetail(const VirtualShadowMap& map, uint32 mip,
     return false;
 }
 
-Answer Builder::DrawsSize(const Projected& box, uint32 mip, bool detail,
-                          bool still) const noexcept {
-    // 지금의 맵은 모두 정적 층을 가지므로 texel 하나보다 작은 물체도 빼지 않는다.
+Answer Builder::DrawsSize(const VirtualShadowMap& map, const Projected& box, uint32 mip,
+                          bool detail, bool still) const noexcept {
     Answer answer;
     const double coarse = still ? CoarseStaticRadius : CoarseDynamicRadius;
     const double radius = box.radius / static_cast<double>(1u << mip);
     const double slack = inputs_.relativeTolerance * radius;
     answer.Require(detail || radius + slack >= coarse, detail || radius - slack >= coarse);
+    // 캐시하는 맵에서는 texel 하나보다 작은 물체도 빼지 않는다.
+    if (!map.usesStaticLayer) {
+        answer.Require((radius + slack) * 2.0 >= 1.0, (radius - slack) * 2.0 >= 1.0);
+    }
+
     return answer;
 }
 
@@ -411,7 +416,9 @@ Result<void> Builder::AddWindows(const VirtualShadowMap& map, uint32 mip, const 
 Result<void> Builder::AddMip(const VirtualShadowMeshCandidate& candidate, uint32 number, uint32 mip,
                              const Projected& box) noexcept {
     const VirtualShadowMap& map = inputs_.maps[number];
-    const bool still = (candidate.row & polyte_layout::PolyteDrawsStatic) != 0;
+    // 정적 층을 쓰지 않는 맵은 모두 읽는 층에 그린다.
+    const bool still =
+        map.usesStaticLayer && (candidate.row & polyte_layout::PolyteDrawsStatic) != 0;
     FuzzyRect fuzzy;
     const Answer covered = CoverTexels(box, mip, inputs_.texelTolerance, fuzzy);
     if (!covered.possible) {
@@ -444,7 +451,7 @@ Result<void> Builder::AddMip(const VirtualShadowMeshCandidate& candidate, uint32
             continue;
         }
 
-        const Answer sized = DrawsSize(box, mip, HasDetail(map, mip, rect), still);
+        const Answer sized = DrawsSize(map, box, mip, HasDetail(map, mip, rect), still);
         if (!sized.possible) {
             continue;
         }

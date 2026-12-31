@@ -92,10 +92,6 @@
       "source": "Roll",
       "context": "rocks::core_type_bindings::RotatorBinding::roll DisplayName"
     },
-    "26544da5-4f50-90e1-e5a6-0255b02d29d2": {
-      "source": "Transform",
-      "context": "Category Transform"
-    },
     "2856db10-eec9-b81a-26bd-1a2b8aa6f449": {
       "source": "Scale",
       "context": "rocks::core_type_bindings::TransformBinding::scale DisplayName"

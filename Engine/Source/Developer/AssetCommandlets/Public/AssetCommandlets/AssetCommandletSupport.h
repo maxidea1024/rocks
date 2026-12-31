@@ -314,7 +314,8 @@ WriteFailure(CommandletOutput& output, Allocator& allocator, StringView command,
              ErrorCode error) noexcept;
 
 // 에셋을 가리키는 인수(논리 경로나 AssetId)의 패키지 id를 id에 둔다. 경로는 세션의 색인에서
-// 찾는다. AssetId는 색인에 있는지 보지 않는다(여는 쪽이 NotFound를 낸다). 거짓이면 `<명령>:
+// 찾고, 없으면 별칭으로 찾아 경고 줄(AliasResolved)을 쓴다. 그래서 옮긴 에셋의 옛 경로도 된다.
+// AssetId는 색인에 있는지 보지 않는다(여는 쪽이 NotFound를 낸다). 거짓이면 `<명령>:
 // <코드>: <argument>: <이유>` 줄을 쓰고 failure에 종료 코드 1을 두었다(할당·출력 쓰기 실패는 그
 // 오류).
 //

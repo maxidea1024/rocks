@@ -1,4 +1,5 @@
 #include "PrefabOverrideOrder.h"
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Meta/PropertyPathSchema.h>
@@ -50,6 +51,9 @@ bool KnownOverrideWire(uint32 wire) noexcept {
     case WireType::Text:
     case WireType::PropertyBag:
         return true;
+    // 덮어쓴 값은 묶어 저장하지 않는다(Docs/Design/PackedStructArray.ko.md 6.2절).
+    case WireType::PackedRecords:
+        return false;
     }
 
     return false;

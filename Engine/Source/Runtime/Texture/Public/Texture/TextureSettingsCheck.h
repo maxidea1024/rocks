@@ -16,7 +16,7 @@ struct ObjectAccessContext;
 // 판정 이슈 하나다: 진단 코드(UnsupportedSetting·InvalidSetting)와 그 설정 경로(Texture 스키마 —
 // 최상위 필드 또는 struct 멤버).
 struct TextureSettingIssue {
-    AssetDiagnosticCode code = AssetDiagnosticCode::UnsupportedSetting;
+    AssetDiagnosticCode code{};
     PropertyPathBuffer path;
 };
 

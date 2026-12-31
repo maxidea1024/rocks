@@ -11,4 +11,7 @@ public sealed class NvidiaDlssUpscaler : PluginModuleRules
 
     protected override string[] PrivateDependencies =>
         ["Renderer", "RenderGraph", "RenderBase", "Graphics", "ModuleLoader", "Config", "Core", "NvidiaDlss", "VulkanHeaders"];
+
+    protected override string? SdkExclusionReason(BuildContext context) =>
+        "it needs nvngx_dlss.dll next to the executable, and the installed SDK has no packaging rule for such files";
 }

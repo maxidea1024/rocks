@@ -3,6 +3,7 @@
 #include "ExchangeFieldReader.h"
 #include "ExchangeMeshCommon.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/Transform.h>
 #include <UnrealExchange/ExchangeControlRig.h>

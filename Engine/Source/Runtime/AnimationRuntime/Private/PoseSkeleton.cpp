@@ -1,4 +1,5 @@
 #include <Animation/SkeletonMerge.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 

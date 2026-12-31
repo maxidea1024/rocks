@@ -1,5 +1,7 @@
 #include "PrefabResolveTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+
 // 기준·중첩 걷기 시험이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.13절 PF6b): 해석 키의
 // 기준·중첩 반영, 순환·깊이·노드 한도의 점진 판정(처음 만남·완료 표·키 메모 경로), 없음·손상
 // 진단, 키 메모의 구성·저장·Forget 무효화, 입력 모으기(대각선 공유 한 번·캐시 적중·기억한 실패).

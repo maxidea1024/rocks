@@ -280,8 +280,8 @@ public:
     // 없으면 0과 참이다.
     // - SettlingTextures: 새로 쓰기 시작한 뒤 아직 다 올라오지 않은 텍스처의 수다. 장면이 움직여도
     //   0이 된다.
-    // - AreTexturesSettled: 지금 카메라에 필요한 mip이 모두 올라왔는가다. 어느 뷰포트든 움직이는
-    //   것이 있으면 끝내 참이 되지 않을 수 있으므로 상한을 둔다.
+    // - AreTexturesSettled: 지금 카메라에 필요한 mip과 뷰포트 아이콘의 텍스처가 모두 올라왔는가다.
+    //   어느 뷰포트든 움직이는 것이 있으면 끝내 참이 되지 않을 수 있으므로 상한을 둔다.
     uint32 SettlingTextures() const noexcept;
     bool AreTexturesSettled() const noexcept;
 
@@ -319,9 +319,10 @@ private:
     // 거둔 통지를 캐시에 나누고 텍스처 캐시 → 장면 캐시 → 연결 순으로 올린다(연결이 없으면
     // 무동작).
     void UpdateConnection() noexcept;
-    // 방금 만든 packet에서 텍스처 기다림이 끝난 장면을 다시 그리게 한다. 미룬 첫 반사 캡처와 sky
-    // 캡처가 Realtime을 끈 viewport에도 나온다(Docs/Design/TextureStreaming 5.7.7절).
-    void RedrawAfterTextureWait() noexcept;
+    // 방금 만든 packet에서 텍스처 기다림이 끝났거나 텍스처의 내용만 바뀐 장면을 다시 그리게 한다.
+    // 미룬 첫 반사 캡처와 sky 캡처와, 굽는 중에 나아지는 라이트맵이 Realtime을 끈 viewport에도
+    // 나온다 (Docs/Design/TextureStreaming 5.7.7절, Ignis 14.20.8절).
+    void RedrawChangedTextures() noexcept;
     // 이번 프레임에 연결 packet을 만들 일이 있는가다(World가 있거나 남은 제거·놓기가 있다 — 준비된
     // 연결만).
     bool HasConnectionWork() const noexcept;

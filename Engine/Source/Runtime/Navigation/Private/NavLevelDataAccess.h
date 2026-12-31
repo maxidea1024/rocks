@@ -5,8 +5,10 @@
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
+#include <Navigation/NavLevelData.h>
 #include <Navigation/NavTileCoord.h>
 #include <Object/AssetId.h>
+#include <World/LevelTransform.h>
 #include <World/World.h>
 #include <string.h>
 
@@ -29,6 +31,24 @@ inline int32 CellIndexOf(World& world, ObjectHandle level) noexcept {
 // 스트리밍 셀로 편입한 Level인지다.
 inline bool IsCellLevel(World& world, ObjectHandle level) noexcept {
     return CellIndexOf(world, level) != NoStreamingCell;
+}
+
+// 레벨 Transform으로 옮겨 놓은 Level인지다(Docs/Design/Prefab 16.42절 T6). 저장한 tile은 레벨
+// 좌표의 축 정렬 격자라 옮긴 레벨에는 붙일 수 없다.
+inline bool IsMovedLevel(World& world, ObjectHandle level) noexcept {
+    Result<Transform> transform = world.GetLevelTransform(level);
+    return transform && !IsIdentityLevelTransform(transform.Value());
+}
+
+// 걷는 영역 없음 표지인지다. 모든 agent의 상자가 0이다(5.4절 — 경계 volume 없는 레벨).
+inline bool HasNoArea(Span<const NavLevelAgent> agents) noexcept {
+    for (const NavLevelAgent& agent : agents) {
+        if (!agent.boxes.IsEmpty()) {
+            return false;
+        }
+    }
+
+    return !agents.IsEmpty();
 }
 
 // agent 이름 글자를 use(StringView)에 넘긴다. names는 이름을 담은 pool이다

@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <PrefabEditor/PrefabApplyLayers.h>
 #include <PrefabEditor/PrefabApplyPlan.h>

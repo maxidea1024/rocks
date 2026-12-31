@@ -24,9 +24,8 @@ namespace rocks {
 
 // 진단 없는 실패도 failure의 error·asset을 채운다(앞 단계가 채운 진단은 그대로 둔다). 할당 실패는
 // 진단 코드를 두지 않는다.
-Result<PrefabInstanceId>
-PrefabEditFail(AssetDiagnostic* failure, ErrorCode error, AssetId asset,
-               AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept;
+Result<PrefabInstanceId> PrefabEditFail(AssetDiagnostic* failure, ErrorCode error, AssetId asset,
+                                        AssetDiagnosticCode code = {}) noexcept;
 
 // 진단 하나를 issues 끝에 더한다(칸을 늘리지 못하면 Warning 로그 — 편집 결과는 그대로다).
 void PushPrefabEditIssue(Array<PrefabOverrideIssue>& issues, AssetDiagnosticCode code,

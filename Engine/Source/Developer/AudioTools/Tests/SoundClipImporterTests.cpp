@@ -5,6 +5,7 @@
 #include "SourceAudioReference.h"
 #include "VorbisTestFixtures.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AudioTools/SoundClipImporter.h>
 #include <AudioTools/SourceAudio.h>

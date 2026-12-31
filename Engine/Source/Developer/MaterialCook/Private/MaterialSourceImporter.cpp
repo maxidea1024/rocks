@@ -1,6 +1,7 @@
 #include "MaterialCookLog.h"
 
 #include <AssetCooker/CookProcessor.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringView.h>
 #include <Material/Material.generated.h>

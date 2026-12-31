@@ -175,6 +175,7 @@ internal static partial class MetaTests
             EventValue("ROCKS_PROPERTY(ScriptReadOnly, Params = \"amount\") rocks::Event<rocks::int32> changed;", "changed(allocator)"),
             EventValue("ROCKS_PROPERTY(ScriptWritable, Params = \"amount\") rocks::Event<rocks::int32> changed;", "changed(allocator)"),
             EventValue("ROCKS_PROPERTY(TextMapMergeByKey, Params = \"amount\") rocks::Event<rocks::int32> changed;", "changed(allocator)"),
+            EventValue("ROCKS_PROPERTY(Packed, Params = \"amount\") rocks::Event<rocks::int32> changed;", "changed(allocator)"),
             EventValue("ROCKS_PROPERTY(AssetBundles = \"Ui\", Params = \"amount\") rocks::Event<rocks::int32> changed;", "changed(allocator)"),
             EventValue("ROCKS_PROPERTY(UserConfig, Params = \"amount\") rocks::Event<rocks::int32> changed;", "changed(allocator)")],
             "RMC2805", "Event field");

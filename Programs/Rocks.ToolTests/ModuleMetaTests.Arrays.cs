@@ -127,7 +127,7 @@ internal static partial class ModuleMetaTests
                 ("scalarElementType", "RMC1000", "unexpected or missing properties: type", parent => FieldNode(parent, "modes")["element"] = Element("Int32", "")),
                 ("elementExtraKey", "RMC1000", "unexpected or missing properties: extra", parent => FieldNode(parent, "plains")["element"]!["extra"] = 1),
                 ("zeroMaxElements", "RMC1000", "maxElements 0 of an array field", parent => FieldNode(parent, "plains")["maxElements"] = 0),
-                ("largeMaxElements", "RMC1000", "maxElements 1048577 of an array field", parent => FieldNode(parent, "plains")["maxElements"] = 1048577),
+                ("largeMaxElements", "RMC1000", "maxElements 16777217 of an array field", parent => FieldNode(parent, "plains")["maxElements"] = 16777217),
                 ("referenceArrayAsValue", "RMC1000", "fieldKind and value kind disagree", parent => FieldNode(parent, "links")["fieldKind"] = "Value"),
                 ("structArrayAsReference", "RMC1000", "fieldKind and value kind disagree", parent => FieldNode(parent, "slots")["fieldKind"] = "ObjectReference"),
                 ("requiredScalarArray", "RMC1000", "Required on a field that is not an object, soft object or class reference or an array of them", parent => FieldNode(parent, "modes")["flags"] = new System.Text.Json.Nodes.JsonArray("Required")),

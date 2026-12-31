@@ -72,6 +72,10 @@
       "source": "Body Types",
       "context": "rocks::PrefabAsset::bodyTypes DisplayName"
     },
+    "41bbbe8a-49fb-834a-280c-d9782ce7a312": {
+      "source": "Key",
+      "context": "rocks::PrefabRecordTag::key DisplayName"
+    },
     "4a2cf041-6176-2466-06db-0adac333c853": {
       "source": "Base Revision",
       "context": "rocks::PrefabPlacement::baseRevision DisplayName"
@@ -324,6 +328,10 @@
       "source": "Body",
       "context": "rocks::PrefabAsset::body DisplayName"
     },
+    "bf92306a-51c8-35f8-f35e-e615032cf5d0": {
+      "source": "Record Tags",
+      "context": "rocks::PrefabAsset::recordTags DisplayName"
+    },
     "bfe8c8d4-9822-6d5f-f852-925ca4421c7b": {
       "source": "Prefab",
       "context": "rocks::PrefabAddedNode::prefab DisplayName"
@@ -375,6 +383,10 @@
     "db3d6f0d-edb0-3d87-1a5d-133e4b1619a6": {
       "source": "Schema Version",
       "context": "rocks::PrefabAddedNode::schemaVersion DisplayName"
+    },
+    "dc6f651e-f7ec-bfe5-aeda-ef84625b612f": {
+      "source": "Prefab Record Tag",
+      "context": "rocks::PrefabRecordTag DisplayName"
     },
     "de351d46-a64d-f3ae-00b3-9f2986315da6": {
       "source": "Prefab Cooked Alias",
@@ -435,6 +447,10 @@
     "facaa875-1cb5-d97f-1579-cb944909c9ff": {
       "source": "Referrer",
       "context": "rocks::PrefabCrossReference::referrer DisplayName"
+    },
+    "fb3cf6a4-035e-6d16-bcab-d35180cd3c14": {
+      "source": "Value",
+      "context": "rocks::PrefabRecordTag::value DisplayName"
     },
     "fb501487-67a3-d09a-5f69-ca4306d3381f": {
       "source": "To",

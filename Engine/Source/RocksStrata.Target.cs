@@ -21,6 +21,10 @@ public sealed class RocksStrataTarget : TargetRules
     public override IReadOnlyList<PluginReference> Plugins =>
         [new("UnrealExchange", true), new("UiInventorySample", true), new("UiConversationSample", true), new("RenderTrace", true)];
 
+    // The Editor variant of the installed SDK is this target, so it builds every engine plugin. A project can then enable a plugin that is off here
+    // (Docs/Design/BuildTargets section 3.14).
+    public override bool CarryAllEnginePlugins => true;
+
     // The development shader provider starts ShaderCompileWorker (Docs/Design/ShaderSystem section 16.1 SSD19). The worker is built before the
     // editor with its own rules and output (Docs/Design/BuildTargets section 3.11); the editor finds it in the sibling output. SparksCli is the
     // Sparks compiler that the script save path runs (Docs/Design/ScriptRuntime/33-EI6d.ko.md section 32.89 f3-D2).

@@ -180,10 +180,6 @@
       "source": "Input Mapping",
       "context": "rocks::ui::Screen::inputMapping_ DisplayName"
     },
-    "4dcfe7a2-4ff7-3ca9-4cff-069f12fc5cb0": {
-      "source": "Control",
-      "context": "Category Control"
-    },
     "5812e280-6286-b78f-dc12-a0d55d7a93b8": {
       "source": "Gamepad",
       "context": "rocks::ui::ScreenInputDevice::Gamepad DisplayName"

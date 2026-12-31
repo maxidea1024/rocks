@@ -98,6 +98,10 @@ Result<void> AppendVirtualShadowCoarseMarks(const VirtualShadowMapList& maps, ui
     const uint32 half = poolPages < VirtualShadowWideCoarsePoolPages ? 1 : 2;
     for (uint32 index = 0; index < list.Size(); ++index) {
         const VirtualShadowMap& map = list[index];
+        if (map.idle) {
+            continue;
+        }
+
         VirtualShadowPageMark mark;
         mark.map = index;
         if (map.clipmap) {

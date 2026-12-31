@@ -2,6 +2,7 @@
 
 #include "LiveCountingAllocator.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/Array.h>
 #include <Core/Hash/Crc32.h>
 #include <ImageCodec/ImageDecode.h>

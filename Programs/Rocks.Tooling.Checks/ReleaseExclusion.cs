@@ -32,7 +32,8 @@ public sealed record ReleaseExclusionResult(IReadOnlyList<CheckFailure> Failures
 /// <item><c>release-editor-module</c>: 도달 집합에 Editor 모듈이 있다(Release가 아닌 구성은 빌드 입력의 type 검사가 막는다).</item>
 /// <item><c>release-shader-compiler</c>: 도달 모듈의 시스템 라이브러리·prebuilt 라이브러리·링크 인자에 d3dcompiler·dxcompiler가 있다.</item>
 /// <item><c>release-windows-opengl</c>: Windows 대상이 OpenGLGraphics에 닿는다(GLES31_PC는 개발용 미리보기, UE와 같다). Android는 GLES
-/// backend로 링크한다.</item>
+/// backend로 링크한다. 설치 SDK로 내보내는 타깃(<see cref="TargetRules.BuildAllRuntimeModules"/>)은 실행 파일이 없어 보지 않는다. 그 SDK로 짓는 게임은
+/// 게임 계획이 같은 검사를 한다(<see cref="ReleaseModuleRules"/>).</item>
 /// </list>
 /// Program 타깃(도구·시험·워커)은 대상이 아니다(UE도 Program 타깃은 Shipping에서도 Developer 모듈을 쓴다).
 /// </summary>
@@ -51,9 +52,9 @@ public static class ReleaseExclusion
     ];
 
     // 셰이더 컴파일러 라이브러리 이름 조각이다(대소문자 무시).
-    private static readonly string[] ShaderCompilerLibraries = ["d3dcompiler", "dxcompiler"];
+    private const string WindowsOpenGLRule = "release-windows-opengl";
 
-    private const string OpenGLModule = "OpenGLGraphics";
+    private static readonly string[] ShaderCompilerLibraries = ["d3dcompiler", "dxcompiler"];
 
     /// <summary>
     /// 저장소 규칙 어셈블리(<c>out/dotnet/bin/Rocks.Engine.Rules/Debug/net10.0/Rocks.Engine.Rules.dll</c>)의 기본 경로다.
@@ -93,8 +94,7 @@ public static class ReleaseExclusion
                 // 오류(끈 플러그인·빠진 모듈 사용)도 이 타깃의 Release 빌드를 막으므로 정책 실패로 알린다.
                 try
                 {
-                    var set = DescriptorModuleSet.Resolve(DescriptorOwner.ForEngine(target.Name, target.Plugins, root) with { AllowEnginePluginsEnabledByDefault = target.AllowEnginePluginsEnabledByDefault }, rules.Plugins, platform,
-                        NativeConfiguration.Release, target.Kind);
+                    DescriptorModuleSet set = EngineTargetPlugins.Resolve(target, rules.Modules, rules.Plugins, root, platform, NativeConfiguration.Release);
                     set.Apply(rules.Modules, target.Modules);
                     targets.Add((target.Name, [.. target.Modules, .. set.IncludedPluginModules]));
                 }
@@ -104,7 +104,9 @@ public static class ReleaseExclusion
                 }
             }
 
-            violations.AddRange(Analyze(rules.Modules, DeveloperModules(rules.Modules), targets, platform));
+            HashSet<string> libraries = [.. rules.Targets.Where(target => target.BuildAllRuntimeModules).Select(target => target.Name)];
+            violations.AddRange(Analyze(rules.Modules, DeveloperModules(rules.Modules), targets, platform)
+                .Where(violation => violation.Rule != WindowsOpenGLRule || !libraries.Contains(violation.Target)));
         }
 
         ReleaseExclusionResult result = Apply(violations, KnownExceptions);
@@ -202,9 +204,9 @@ public static class ReleaseExclusion
                     }
                 }
 
-                if (platform == NativePlatform.Windows && name == OpenGLModule)
+                if (ReleaseModuleRules.Rejects(platform, name))
                 {
-                    violations.Add(new("release-windows-opengl", platform, target, name, OpenGLModule));
+                    violations.Add(new(WindowsOpenGLRule, platform, target, name, name));
                 }
             }
         }

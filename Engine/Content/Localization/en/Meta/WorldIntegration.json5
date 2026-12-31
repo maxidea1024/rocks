@@ -144,6 +144,10 @@
       "source": "Overridden Light Map Res",
       "context": "rocks::StaticMeshComponent::overriddenLightMapRes_ DisplayName"
     },
+    "116562ff-c38e-bb87-7508-bc380039d98f": {
+      "source": "Default Blend Mode",
+      "context": "rocks::AnimationAttributeSettings::defaultBlendMode DisplayName"
+    },
     "128d647a-8908-07fc-60eb-dee7071e8483": {
       "source": "Instancing Random Seed",
       "context": "rocks::InstancedStaticMeshComponent::instancingRandomSeed_ DisplayName"
@@ -368,6 +372,10 @@
       "source": "Physics Asset Override",
       "context": "rocks::SkinnedMeshComponent::physicsAssetOverride_ DisplayName"
     },
+    "36a2a44f-0fbb-bde0-7a4d-38a9b28fd7aa": {
+      "source": "Name of the animation attribute, on any bone.",
+      "context": "rocks::AnimationAttributeBlendModeSetup::name Help"
+    },
     "36e236e9-8743-c2ed-d059-7d243fd2d637": {
       "source": "Components to Sync",
       "context": "rocks::LodSyncComponent::componentsToSync_ DisplayName"
@@ -472,10 +480,6 @@
       "source": "Skeletal Mesh Component",
       "context": "rocks::PhysicalAnimationComponent::skeletalMeshComponent_ DisplayName"
     },
-    "42832b23-86d4-0cc5-2f1a-e97f012fff3d": {
-      "source": "Texture Streaming",
-      "context": "Category Texture Streaming"
-    },
     "42c5dad4-a012-6f1d-f79d-ca44423a7229": {
       "source": "Spline Params",
       "context": "rocks::SplineMeshComponent::splineParams_ DisplayName"
@@ -511,6 +515,10 @@
     "46c678ce-c142-58ff-d267-c44d3308f3ca": {
       "source": "Event Key Reached",
       "context": "rocks::TimelineComponent::eventKeyReached DisplayName"
+    },
+    "478366d9-e19d-1299-ed8e-1debf9b5bbf9": {
+      "source": "Animation Attribute Blend Mode",
+      "context": "rocks::AnimationAttributeBlendModeSetup DisplayName"
     },
     "4792d9da-dde9-bb37-17db-1dfb43331673": {
       "source": "Paused",
@@ -555,6 +563,10 @@
     "4fd3faab-ead9-8ad6-e830-ef2e084bc144": {
       "source": "Num Custom Data Floats",
       "context": "rocks::InstancedStaticMeshComponent::numCustomDataFloats_ DisplayName"
+    },
+    "502c0ec3-eee7-5e29-0463-0f4795af31aa": {
+      "source": "Animation Attributes",
+      "context": "rocks::AnimationAttributeSettings DisplayName"
     },
     "508e3485-da5e-22ed-def1-14242d59b55d": {
       "source": "Width divided by height.",
@@ -636,6 +648,10 @@
       "source": "Spline Mesh Axis",
       "context": "rocks::SplineMeshAxis DisplayName"
     },
+    "59e648ec-f942-8aab-d5cd-026b0fb7cd65": {
+      "source": "Blend Modes",
+      "context": "rocks::AnimationAttributeSettings::blendModes DisplayName"
+    },
     "5c0c02ab-7fdb-1a4d-ed44-e213612936d5": {
       "source": "Ignore Leader Pose Component LOD",
       "context": "rocks::SkinnedMeshComponent::ignoreLeaderPoseComponentLod_ DisplayName"
@@ -716,6 +732,10 @@
       "source": "Disable Cloth Simulation",
       "context": "rocks::SkeletalMeshComponent::disableClothSimulation_ DisplayName"
     },
+    "64e45f7e-6c23-916b-147c-f1d9bce77204": {
+      "source": "How the attribute is combined when poses are blended.",
+      "context": "rocks::AnimationAttributeBlendModeSetup::mode Help"
+    },
     "656cc812-55ac-a8a4-7997-f463f2a8a96d": {
       "source": "LOD to draw plus one. Zero picks the LOD by screen size.",
       "context": "rocks::StaticMeshComponent::forcedLodModel_ Help"
@@ -755,6 +775,10 @@
     "6905f2f9-f872-9506-3bc8-bd1d6cf6983a": {
       "source": "Play Rate",
       "context": "rocks::AnimationCompositionScriptStatus::playRate DisplayName"
+    },
+    "69e28317-b40e-fcef-3e88-f7023918f3ef": {
+      "source": "Mode",
+      "context": "rocks::AnimationAttributeBlendModeSetup::mode DisplayName"
     },
     "6b0d8bf2-438f-8812-8c00-5ed0b6c34d08": {
       "source": "Virtual Texture",
@@ -1484,6 +1508,10 @@
       "source": "Override Min LOD",
       "context": "rocks::StaticMeshComponent::overrideMinLod_ DisplayName"
     },
+    "d65045d5-ab97-30e7-ce9a-dfa921fcdaf8": {
+      "source": "Attributes that are combined differently. Integers that are used as numbers of something usually need Override.",
+      "context": "rocks::AnimationAttributeSettings::blendModes Help"
+    },
     "d678b001-20b4-b2c9-0a25-43d5add08151": {
       "source": "Timeline",
       "context": "rocks::TimelineComponent DisplayName"
@@ -1560,6 +1588,10 @@
       "source": "Expand Bounds",
       "context": "rocks::VirtualTextureVolumeComponent::expandBounds_ DisplayName"
     },
+    "e2a5fcea-7f35-4d34-625c-b426d1efddde": {
+      "source": "Name",
+      "context": "rocks::AnimationAttributeBlendModeSetup::name DisplayName"
+    },
     "e4eb0f03-2e42-ac81-02fd-2edf1b6a4941": {
       "source": "Screen Size",
       "context": "rocks::BillboardComponent::screenSize_ DisplayName"
@@ -1611,6 +1643,10 @@
     "ebbb5125-c3bc-a706-7377-ba1c2543c51d": {
       "source": "Number of custom float values per instance.",
       "context": "rocks::InstancedStaticMeshComponent::numCustomDataFloats_ Help"
+    },
+    "ebf0a12c-c92d-e3b7-ade0-445310768fd7": {
+      "source": "Animation Attributes",
+      "context": "Category Animation Attributes"
     },
     "ed71ec61-c7cf-0bd6-1840-bf87c5548bb2": {
       "source": "Last Key Frame",
@@ -1739,6 +1775,10 @@
     "fd434f79-f634-1c4f-0f22-2e2340d17957": {
       "source": "Skeletal Mesh Clip Event",
       "context": "rocks::SkeletalMeshClipEvent DisplayName"
+    },
+    "fd8a3f94-b949-2c0a-6408-27583ecc2438": {
+      "source": "How attributes that are not listed are combined when poses are blended.",
+      "context": "rocks::AnimationAttributeSettings::defaultBlendMode Help"
     },
     "fdd0d5a5-c7b3-0dbd-0290-7886d584f3d1": {
       "source": "Timeline Float Track",

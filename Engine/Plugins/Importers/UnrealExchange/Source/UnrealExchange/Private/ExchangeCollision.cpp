@@ -1,5 +1,6 @@
 #include "ExchangeCollision.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/String.h>
 
 // 충돌 덤프 읽기다(Docs/Design/UnrealExchange 5.5절 9번·22.2절).

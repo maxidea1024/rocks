@@ -11,10 +11,10 @@ constexpr double DirectionalScale = 100.0;
 constexpr double DirectionalBias = 0.01;
 constexpr double MinimumDistance = 1e-3;
 
-IntVec3 FirstCellOf(const VolumeLightmapLayout& layout,
+IntVec3 FirstCellOf(const VolumeLightmapGrid& grid,
                     const VolumeLightmapSampleBrick& brick) noexcept {
-    const uint32 countX = static_cast<uint32>(layout.indirectionDimensions.x);
-    const uint32 countY = static_cast<uint32>(layout.indirectionDimensions.y);
+    const uint32 countX = static_cast<uint32>(grid.dimensions.x);
+    const uint32 countY = static_cast<uint32>(grid.dimensions.y);
     return IntVec3(static_cast<int32>(brick.cell % countX),
                    static_cast<int32>(brick.cell / countX % countY),
                    static_cast<int32>(brick.cell / countX / countY));
@@ -22,17 +22,18 @@ IntVec3 FirstCellOf(const VolumeLightmapLayout& layout,
 
 } // namespace volume_lightmap_samples_cpp
 
-bool ShowsVolumeLightmapSample(Span<const uint32> indirection, const VolumeLightmapLayout& layout,
+bool ShowsVolumeLightmapSample(Span<const uint32> indirection, const VolumeLightmapGrid& grid,
+                               const VolumeLightmapLayout& layout,
                                const VolumeLightmapSampleBrick& brick,
                                const IntVec3& sample) noexcept {
     using namespace volume_lightmap_samples_cpp;
     const int32 cells = static_cast<int32>(brick.Cells());
     const int32 brickSize = static_cast<int32>(layout.brickSize);
-    const IntVec3 first = FirstCellOf(layout, brick);
+    const IntVec3 first = FirstCellOf(grid, brick);
     const IntVec3 cell(first.x + sample.x * cells / brickSize,
                        first.y + sample.y * cells / brickSize,
                        first.z + sample.z * cells / brickSize);
-    const IntVec3& dimensions = layout.indirectionDimensions;
+    const IntVec3& dimensions = grid.dimensions;
     if (cell.x >= dimensions.x || cell.y >= dimensions.y || cell.z >= dimensions.z) {
         return false;
     }
@@ -44,16 +45,16 @@ bool ShowsVolumeLightmapSample(Span<const uint32> indirection, const VolumeLight
     return indirection[index] == brick.entry;
 }
 
-VolumeLightmapSampleSphere
-ReferenceVolumeLightmapSampleSphere(const Box<double>& bounds, const VolumeLightmapLayout& layout,
-                                    const VolumeLightmapSampleBrick& brick, const IntVec3& sample,
-                                    const VolumeLightmapSampleView& view,
-                                    const VolumeLightmapSampleSettings& settings) noexcept {
+VolumeLightmapSampleSphere ReferenceVolumeLightmapSampleSphere(
+    const VolumeLightmapGrid& grid, const VolumeLightmapLayout& layout,
+    const VolumeLightmapSampleBrick& brick, const IntVec3& sample,
+    const VolumeLightmapSampleView& view, const VolumeLightmapSampleSettings& settings) noexcept {
     using namespace volume_lightmap_samples_cpp;
-    const IntVec3& dimensions = layout.indirectionDimensions;
+    const IntVec3& dimensions = grid.dimensions;
+    const Box<double>& bounds = grid.bounds;
     const Vec3d size = bounds.max - bounds.min;
     const Vec3d cellSize(size.x / dimensions.x, size.y / dimensions.y, size.z / dimensions.z);
-    const IntVec3 first = FirstCellOf(layout, brick);
+    const IntVec3 first = FirstCellOf(grid, brick);
     const double cells = brick.Cells();
     const double step = cells / layout.brickSize;
     VolumeLightmapSampleSphere sphere;

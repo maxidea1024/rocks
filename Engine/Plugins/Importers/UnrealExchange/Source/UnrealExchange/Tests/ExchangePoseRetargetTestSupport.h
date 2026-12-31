@@ -4,6 +4,7 @@
 #include "ExchangeImportTestSupport.h"
 #include "ExchangeMeshTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <IkRig/IkRig.generated.h>
 #include <PoseRetarget/PoseRetarget.generated.h>
 #include <UnrealExchange/ExchangePoseRetarget.h>

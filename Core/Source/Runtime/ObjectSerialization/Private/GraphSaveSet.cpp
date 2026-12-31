@@ -343,7 +343,8 @@ Result<Array<uint8>> WriteGraph(Allocator& allocator, const Array<SaveNode>& nod
     const StringView names = context.Names();
     ArchiveWriter output(allocator, budget.Archive(true));
     auto written = output.WriteRaw(Magic);
-    const uint32 header[] = {FormatVersion, flags, static_cast<uint32>(nodes.Size()),
+    const uint32 header[] = {context.HasPackedArrays() ? PackedFormatVersion : FormatVersion, flags,
+                             static_cast<uint32>(nodes.Size()),
                              static_cast<uint32>(context.Externals().Size())};
     for (uint32 value : header) {
         if (written) {
