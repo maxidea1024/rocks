@@ -81,7 +81,9 @@
 
 ## 2.5 절차 배치
 
-`FoliageSpawner`(타입 목록, `randomSeed` 42, `tileSize` 10000, `numUniqueTiles` 10, `minimumQuadTreeSize` 100)와 `FoliageVolume`으로 숲을 채운다.
+구현할 수 있게 푼 것은 [13장](13-Fl5Details.ko.md)이다.
+
+`FoliageSpawner`(타입 목록, `randomSeed` 42, `tileSize` 10000, `numUniqueTiles` 10)와 `FoliageVolume`으로 숲을 채운다.
 
 모의는 정사각형 타일에서 식물이 퍼지는 것을 흉내 낸다(`FR/Private/ProceduralFoliageTile.cpp`).
 
@@ -90,7 +92,7 @@
 3. 겹치면 진 쪽을 없앤다. `collisionRadius`가 겹치거나, `shadeRadius` 안의 그늘에서 못 자라는 타입이면 진다. 누가 이기는지는 `overlapPriority`와 나이가 정한다.
 4. 그늘에서 싹트는 타입은 그 뒤에 따로 돈다.
 5. 서로 다른 타일 몇 장을 섞어 볼륨을 덮고, 타일 경계에서 겹침을 다시 푼다.
-6. 결과 자리마다 땅으로 광선을 쏘고 2.3절 4단계로 거른다. `radius`는 보지 않는다. 모의가 이미 간격을 정했기 때문이다. 크기는 나이에서, 회전은 타일의 난수에서, `zOffset`은 자리로 만든 난수에서 얻는다.
+6. 결과 자리마다 땅으로 광선을 쏘고 2.3절 4단계로 거른다. `radius`는 보지 않는다. 모의가 이미 간격을 정했기 때문이다. 크기는 나이에서, 회전은 타일의 난수에서, `zOffset`은 식물마다의 난수에서 얻는다.
 
 타일이 겹치는 폭(`tileOverlap`), 처음 씨앗의 흔들림(`maxInitialSeedOffset`), 타입마다의 `distributionSeed`, 볼륨의 면 종류 필터도 넣는다.
 
