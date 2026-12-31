@@ -73,7 +73,10 @@ UT4f2가 올리는 것은 종류 둘과 `FontFaceEditor`, 그 명령 셋과 메�
 | Page Details | Prebaked | 오른쪽 아래 절반 |
 
 - 맞지 않는 탭은 등록하지 않는다. 그래서 Window 메뉴에도 없다. 배치는 종류마다 따로 저장한다(`AssetEditorContent::layoutVariant` — "Prebaked"와 빈 값). UE처럼 한 배치에 담으면 종류가 다른 글꼴을 닫을 때마다 다른 쪽 탭의 자리를 잃는다.
-- **열려 있는 동안 종류가 바뀌면**(17.6절, 그것의 undo·redo) 창의 내용을 다시 만든다(FD46). `layoutVariant`는 창을 만들 때 정해지므로 셸에 계약을 더한다: `AssetEditorArgs`에 다시 만들기를 청하는 함수를 둔다. 셸은 **다음 프레임**에 지금 배치를 옛 variant로 저장하고, 내용의 release를 부르고, 같은 문서로 공장을 다시 불러 새 variant의 배치를 되살린다. 문서, undo 기록, 창의 자리와 크기는 그대로다. 다음 프레임인 까닭은 청하는 코드가 버릴 Element의 처리기 안이기 때문이다. 다시 만들기가 실패하면 창을 닫고 알림을 보인다. 저장하지 않은 편집은 문서에 남는다.
+- **열려 있는 동안 종류가 바뀌면**(17.6절, 그것의 undo·redo) 창의 내용을 다시 만든다(FD46). `layoutVariant`는 창을 만들 때 정해지므로 창 서비스에 `AssetEditorWindow::RequestContentRebuild()`를 더한다(공장 인자 `AssetEditorArgs::window`로 받는다). 셸은 **다음 프레임 갱신**에 치던 칸을 확정하고, 지금 배치를 옛 variant로 저장하고, 내용의 release를 부르고, 같은 문서로 공장을 다시 불러 새 variant의 배치를 되살린다. 문서, undo 기록, 창의 자리와 크기, 상태 표시줄, 서랍은 그대로다. 다음 프레임인 까닭은 청하는 코드가 버릴 Element의 처리기 안이기 때문이다.
+  - 띄운 탭의 창은 먼저 빠지고, 새 variant의 배치에 떠 있는 창이 있으면 그것이 다시 열린다. 열린 그래프 편집과 값 끌기는 취소된다(닫기와 같다).
+  - 닫기나 저장을 묻는 동안에는 답을 기다린다. 물음의 주인이 버릴 내용이기 때문이다. 창이 닫히면 요청도 사라진다.
+  - 다시 만들기가 실패하면 문서를 닫고 창을 닫으며 오류 창을 보인다. 저장하지 않은 편집은 패키지에 남아 다시 열면 보인다.
 - 툴바: 공통 묶음(Save·Browse) 다음에 On Demand는 Reimport 없음, Prebaked는 `Reimport`·`Bake Settings…` | `Update`·`Update All`·`Export`·`Export All`이다. Background·Foreground는 두 종류 모두에 있고 누르면 색 고르기 팝업이 열린다. Asset 메뉴에도 같은 명령이 있다.
 - 문서의 revision이 바뀌면(편집, undo, redo) 패널·Preview·검사 결과를 다시 맞춘다. 이 창의 글꼴이 쓰는 FontFace 문서가 바뀌어도 Preview와 검사를 다시 맞춘다(FontFace 창에서 hinting을 고치면 Font 창의 글자가 바로 바뀐다). Prebaked는 페이지 `Texture2D`도 본다. 변경은 공유 기록부의 통지에 든 패키지 목록으로 안다. 패키지가 하나라도 겹치면 통지 하나에 한 번만 다시 맞춘다.
 - **저장.** Prebaked의 페이지는 별도 패키지다. 이 창의 Save는 고친 페이지도 함께 저장하고, 닫기 물음도 페이지를 함께 센다. 페이지만 남겨 두면 글꼴과 페이지가 어긋난 채 디스크에 남는다. 셸 계약에 "딸린 패키지"의 목록을 주는 함수를 더한다.

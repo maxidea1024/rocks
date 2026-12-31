@@ -140,6 +140,9 @@
     "AssetWindow.Error.Open": {
       "source": "The asset could not be opened ({Error}, {Diagnostic})."
     },
+    "AssetWindow.Error.Rebuild": {
+      "source": "The asset window could not be updated and was closed ({Error}). Your changes are kept. Open the asset again to continue."
+    },
     "AssetWindow.Error.Save": {
       "source": "The asset could not be saved ({Error}, {Diagnostic})."
     },

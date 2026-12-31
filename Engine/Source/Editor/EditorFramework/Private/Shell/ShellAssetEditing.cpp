@@ -227,7 +227,7 @@ void ShellAssetEditing::ReportAlsoSaved(AssetId id, Span<const AssetId> also, bo
     (void)notifications_->Add(Move(info));
 }
 
-Result<void> ShellAssetEditing::CloseDocument(AssetDocument& document) noexcept {
+Result<void> ShellAssetEditing::CancelInteractions(const AssetDocument& document) noexcept {
     if (graphCommands_) {
         // 열린 bracket(노드 끌기 등)이 남은 문서를 닫으면 GraphCommands를 부술 때 Fatal이다.
         if (auto canceled = graphCommands_->CancelDocumentInteractions(document.Id()); !canceled) {
@@ -235,9 +235,17 @@ Result<void> ShellAssetEditing::CloseDocument(AssetDocument& document) noexcept 
         }
     }
 
-    // 슬라이더 등을 끄는 도중 창이 닫히면 끌기를 끝낼 화면이 없다. 시작 값으로 되돌리고 닫는다.
+    // 슬라이더 등을 끄는 도중 화면이 없어지면 끌기를 끝낼 곳이 없다. 시작 값으로 되돌린다.
     if (auto canceled = Commands().CancelDocumentDrags(document.Id()); !canceled) {
         return Result<void>::Failure(canceled.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ShellAssetEditing::CloseDocument(AssetDocument& document) noexcept {
+    if (auto canceled = CancelInteractions(document); !canceled) {
+        return canceled;
     }
 
     return editing_.CloseDocument(document);
