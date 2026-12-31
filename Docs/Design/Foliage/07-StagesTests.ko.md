@@ -13,8 +13,8 @@
 | FL0c | 엔진(렌더 세션) | 플러그인 셰이더: 폴더 걸기, 타입 모으기, 프로젝트가 켠 것만 쿠킹 | — |
 | FL0d | 엔진(빌드, Sparks 세션) | 설치 SDK의 Game과 Server가 엔진 런타임을 싣고 엔진 플러그인을 켬. 그 뒤 새 프로젝트 틀에 `Foliage`를 적음 | — |
 | FL0e | 엔진 | 플러그인이 없는 레벨: 알림, 정리 명령, 쿠킹 대조 | — |
-| FL1 | Foliage | `Foliage` 플러그인의 틀과 타깃 등록, 식생 타입, 칸 액터, 편집 자료의 저장, 식생 컴포넌트, 밀도 배율, 쿠킹, 스트리밍. FL1a–FL1d로 나눈다([8장](08-Fl1Details.ko.md)) | FL0b, FL0e |
-| FL2 | Foliage | 칠하기, 지우기, 채우기, 다시 적용의 계산(`FoliageTools`) | FL1 |
+| FL1 | Foliage | `Foliage` 플러그인의 틀과 타깃 등록, 식생 타입, 칸 액터, 편집 자료의 저장, 식생 컴포넌트, 밀도 배율, 쿠킹, 스트리밍. FL1a–FL1e로 나눈다([8장](08-Fl1Details.ko.md)) | FL0b, FL0e |
+| FL2 | Foliage | 칠하기, 지우기, 채우기, 다시 적용의 계산(`FoliageTools`), 액터 식생(`FoliageTypeActor`: 저장되는 보통 액터를 놓고, 칸이 `SoftEntityId` 표로 가리킨다) | FL1 |
 | FL3 | Foliage | 식생 모드: 도구, 팔레트, 고르기, 되돌리기 단계 | FL0a, FL2 |
 | FL4 | Foliage | 바닥 따라가기: 액터 이동, 지형 높이 변경, 칸 옮기기 | FL2, 지형 `OnHeightsChanged` |
 | FL5 | Foliage | 절차 배치: 모의, 볼륨, 막는 볼륨 | FL2 |
@@ -27,8 +27,9 @@
 | FL12 | 엔진 | `InstancedSkinnedMeshComponent`, `SkinnedInstancePoseSource`, 제공자 등록부, 머티리얼 usage, velocity, 그림자, 광선 장면과 Radia, `WindSourceComponent`(카탈로그 CM11) | 렌더 세션과 나눔. 그림자와 광선의 방침(5.5절)을 먼저 합의 |
 | FL13 | FoliageWind, Foliage, PlantGraph | 본 바람, 스킨 메시 식생 타입, 바람 자료 내보내기 | FL0c, FL12, FL3 |
 | FL14 | PlantGraph | 조립 메시로 내보내기, 숲 장면(가까운 나무가 자기에게 드리우는 그림자의 얼룩도 확인), 측정 | FL9, FL13, Polyte PY15f, 인스턴스 LOD |
+| FL15 | 엔진(Ignis와 나눔), Foliage | 굽기: 식생이 가리고 볼륨 라이트맵을 받음, 그다음 인스턴스마다의 표면 라이트맵(8.9절) | FL1 |
 
-권하는 차례는 FL0a·FL0b·FL0e → FL1–FL3 → FL7–FL10 → FL12 → FL13 → FL14이고, FL4, FL5, FL6, FL11은 사이에 넣는다. FL0d는 FL1과 함께 설계를 시작한다. 칠하기는 이미 있는 메시로 바로 쓸 수 있어 먼저 한다. FL12가 가장 큰 단계라 시작할 때 다시 나눈다.
+권하는 차례는 FL0a·FL0b·FL0e → FL1–FL3 → FL7–FL10 → FL12 → FL13 → FL14이고, FL4, FL5, FL6, FL11, FL15는 사이에 넣는다. FL0d는 FL1과 함께 설계를 시작한다. 칠하기는 이미 있는 메시로 바로 쓸 수 있어 먼저 한다. FL12가 가장 큰 단계라 시작할 때 다시 나눈다.
 
 UE 교환(`FoliageType`, 칸 액터의 인스턴스, 바람 자료)과 Sparks에 내놓는 API는 각 단계가 끝난 뒤 맡은 문서에 단계를 더한다.
 

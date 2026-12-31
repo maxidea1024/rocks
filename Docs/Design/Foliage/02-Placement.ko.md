@@ -12,7 +12,7 @@
 | 놓기 | `zOffset`(0–0), `alignToNormal`(켬), `averageNormal`(끔), `averageNormalSingleComponent`(켬), `averageNormalSampleCount`(10), `alignMaxAngle`(0), `randomYaw`(켬), `randomPitchAngle`(0) |
 | 놓을 수 있는 곳 | `groundSlopeAngle`(0–45도), `height`(−262144–262144), `terrainLayers`, `minimumLayerWeight`(0.5), `exclusionTerrainLayers`, `minimumExclusionLayerWeight`, `collisionWithWorld`(끔), `collisionScale`(0.9, 0.9, 0.9), 정점 색 마스크 |
 | 그리기 | `mobility`(Static), `cullDistance`(0–0), 그림자, 라이트맵, 거리장, 데칼, 조명 채널, custom depth, WPO 거리, 가상 텍스처, 반투명 순서 |
-| 물리 | `bodyInstance`(NoCollision), `customNavigableGeometry` |
+| 물리 | `bodySettings`(NoCollision), `customNavigableGeometry` |
 | 품질 | `enableDensityScaling`(끔), `enableCullDistanceScaling`(끔), `enableDiscardOnLoad`(끔) |
 | 절차 배치 | 2.5절 |
 | 다시 적용 | 항목마다의 `reapply…`와 `densityAdjustmentFactor`(1) |
@@ -34,10 +34,10 @@
 |---|---|
 | 자리, 회전, 크기 | 실린다(쿠킹 결과) |
 | 밀도 순위(1 byte) | `enableDensityScaling`인 타입만 |
-| 식생 번호(칸 안에서 겹치지 않고 저장되는 번호), `zOffset`, 깃발, 바닥 참조, 만든 볼륨의 Guid | 편집기만 |
+| 식생 번호(칸 안에서 겹치지 않고 저장되는 번호), `zOffset`, 깃발, 바닥 번호, 만든 볼륨의 번호(FL5) | 편집기만 |
 
 - **식생 번호**를 따로 두는 까닭: 인스턴스 컴포넌트의 안정 번호는 실행 중에만 살아 있고, 다시 채우거나 되돌리면 모두 무효다(엔진 런타임 43.11절). 고르기, 되돌리기, 밀도 순위는 저장되는 식생 번호를 쓴다.
-- **바닥 참조**를 기억하는 까닭: 바위를 옮기면 그 위의 풀도 따라 옮긴다(UE `FFoliageInstanceBaseCache`). 레벨 본문은 다른 레벨의 객체를 `SoftEntityId`로만 가리킬 수 있으므로(레벨 패키지 2장) `SoftEntityId`와 컴포넌트 경로로 적는다. 편집기에만 있으므로 스트리밍이 바닥과 식생을 한 묶음으로 만들지 않는다.
+- **바닥 참조**를 기억하는 까닭: 바위를 옮기면 그 위의 풀도 따라 옮긴다(UE `FFoliageInstanceBaseCache`). 레벨 본문은 다른 레벨의 객체를 `SoftEntityId`로만 가리킬 수 있으므로(레벨 패키지 2장) `SoftEntityId`와 컴포넌트 경로와 마지막 변환으로 적는다. 바닥, 볼륨, 액터 식생의 액터는 리플렉션 표에 두고 인스턴스는 그 번호만 적는다. 레벨을 복제할 때 리플렉션 필드의 번호만 바뀌고 인스턴스 자료의 byte는 그대로 옮겨지기 때문이다. 편집기에만 있으므로 스트리밍이 바닥과 식생을 한 묶음으로 만들지 않는다.
 - **컴포넌트**는 저장하지 않고 편집 자료나 쿠킹 결과로 채운다. 타입마다 하나 이상이고, 65,536개나 `65,536 ÷ 인스턴스의 custom data 수`를 넘으면 나눈다. 장면 전체의 한도는 2,097,152개다(`GpuScene.h`). 넘을 것 같으면 쿠킹이 레벨의 합을 알린다.
 - **순서.** 쿠킹이 Morton 순서로 정렬해 가까운 인스턴스를 붙인다. 편집하는 동안에는 순서를 바꾸지 않는다.
 - **되돌리기**는 바뀐 인스턴스만 담은 전용 단계(`StructuralStep`)다. 지형의 `TerrainRectChangeStep`과 같은 방식이다.
@@ -96,7 +96,7 @@ UE는 `zOffset`의 난수를 자리로 만들려 하지만 자리를 넣기 전�
 
 **UE와 다른 점(FLD5).** UE는 겹침을 푸는 차례가 `TSet`의 순회 차례라, 엔진의 자료 구조가 바뀌면 결과가 달라질 수 있다고 주석에 적었다(`HandleOverlaps`). Rocks는 인스턴스를 만든 차례의 번호로 돈다. 같은 seed는 언제나, 어느 플랫폼에서나 같은 숲이다.
 
-다시 뿌리면 그 볼륨이 만든 인스턴스만 바꾼다. 손으로 칠한 것은 그대로다. 만든 볼륨의 Guid로 구별한다.
+다시 뿌리면 그 볼륨이 만든 인스턴스만 바꾼다. 손으로 칠한 것은 그대로다. 만든 볼륨의 번호로 구별한다(2.2절).
 
 ## 2.6 닿으면 휘는 식생
 
