@@ -112,6 +112,7 @@ public:
 6. **접근 이름.** 칸은 "Skeleton: SK_Hero"처럼 종류와 에셋 이름이다.
 7. **칸 요소는 종류마다 하나를 두고 고쳐 쓴다.** 한 칸의 이름이나 후보가 바뀌어도 다른 칸의 열린 메뉴가 닫히지 않는다.
 8. **모양.** UiCore의 스타일 셋(`SegmentedCombo.ButtonOnly`, `.Left`, `.Right`)을 쓴다. UE의 `SegmentedCombobox` 셋에 해당한다. 화살표 단추의 위아래 여백은 0으로 두어 높이를 여는 단추와 맞춘다. 저장 안 됨 표시는 `Common/UnsavedBadge` 아이콘이다.
+9. **스킨 메시 창.** 줄은 `MeshEditorWindow`가 만들고 쥔다. 창의 Release가 문서를 놓기 전에 줄을 먼저 비운다. 스켈레톤과 물리 에셋은 창이 연 메시 객체에서 프레임마다 읽는다. 기록(`SkeletonView` 모듈), 종류 등록부, 에셋 세션 가운데 하나라도 없으면 줄 없이 창이 열린다. 모듈이 없으면 시작할 때 Warning을 한 번 남긴다. 정적 메시 창에는 줄이 없다.
 
 ## 20.5 요청
 
@@ -129,4 +130,5 @@ public:
 - 종류: 셸의 `PhysicsAsset` 줄(열 수 있고 만들 수 없음), 모듈 api로 두 번 얻은 기록이 같은 객체.
 - 줄: 눌린 칸, dirty의 켜짐과 꺼짐, 화살표의 있고 없음, 누르기가 연 에셋, 창의 에셋을 누름, 메뉴의 두 묶음, 고르기, 빈 고르기, 두 번 눌러 확정, 연 뒤의 기록, 열 수 없는 종류의 칸이 없음, release 뒤.
 - 창 틀: `toolBarEnd`의 자리와 폭, 읽기 전용 표시와의 순서, 툴바를 다시 지은 뒤, release 뒤, 여는 도중 실패, 좁은 창에서 툴바가 넘침 메뉴로 들어감.
-- self-test 캡처: `SkeletalMeshRelatedAssets.ppm`.
+- 스킨 메시 창: 저장하지 않은 스켈레톤과 물리 에셋을 바로 따름, 스켈레톤을 비움, 기록이나 종류 등록부가 없는 창, 정적 메시 창, 등록이 만든 내용의 `toolBarEnd`, 창을 놓은 뒤.
+- self-test 캡처: `SkeletalMeshRelatedAssets.ppm`(스켈레톤을 고쳐 저장 안 됨 표시가 있는 줄), `SkeletalMeshRelatedAssetsMenu.ppm`(펼친 메뉴). 셸 self-test가 스킨 메시의 사본을 옆에 만들어 후보를 둘로 한다.

@@ -23,6 +23,7 @@ class EditorPreviewViewport;
 class EditorViewportModuleApi;
 class MaterialParameterEditor;
 class MenuRegistry;
+class RelatedAssetHistory;
 class ShellExtensions;
 
 // 메시 편집기 모듈의 셸 등록이다(Docs/Design/MeshEditor 6.4–6.6절 MX1): 명령 셋 둘
@@ -55,6 +56,8 @@ public:
         MeshSettingsServices settingsServices{};
         // 에셋을 만들지 못했다고 알릴 곳이다(없으면 로그만 남는다).
         EditorNotifications* notifications = nullptr;
+        // 연 에셋의 기록이다(없으면 관련 에셋 줄이 없다 — 20장).
+        RelatedAssetHistory* relatedAssets = nullptr;
     };
 
     explicit MeshEditorRegistration(Allocator& allocator) noexcept;
@@ -116,6 +119,7 @@ private:
     EditorViewportModuleApi* viewports_ = nullptr;
     MaterialParameterEditor* materialParameters_ = nullptr;
     MeshSettingsServices settingsServices_{};
+    RelatedAssetHistory* relatedAssets_ = nullptr;
     // 창들이 함께 쓴다(창을 모두 놓은 뒤 멈춘다).
     CollisionWorker collisionWorker_;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, 6.6절 3).

@@ -3903,6 +3903,13 @@ void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
         assets.Session().Import(source.View(), SkeletalMeshPreviewSelfTestPath, report).IsOk();
     expect(imported, "the skinned mesh is imported into the self-test project");
     if (imported) {
+        // 같은 스켈레톤을 쓰는 메시가 둘이면 관련 에셋 줄에 고르는 메뉴가 있다(MeshEditor 20.4절).
+        AssetOperationReport sibling(allocator);
+        expect(
+            assets.Session()
+                .Copy(SkeletalMeshPreviewSelfTestPath, StaticMeshPreviewSelfTestDirectory, sibling)
+                .IsOk(),
+            "the skinned mesh is copied beside itself");
         check(SkeletalMeshPreviewSelfTestPath);
         expect(RunAnimationGraphSelfTest(allocator, windows, assets, kinds, *assetEditors,
                                          extensions, report.id),
