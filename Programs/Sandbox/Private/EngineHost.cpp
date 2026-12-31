@@ -2289,8 +2289,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // World(엔진)보다 먼저 선언해 오래 산다. capture를 스스로 요청한다.
     UniquePtr<SourceShowcase> sourceShowcase;
     if (IsSourceShowcase(options.showcase)) {
-        auto made = CreateSourceShowcase(allocator, options.showcase, *editorSource.Packages(),
-                                         options.capturePath);
+        auto made = CreateSourceShowcase(
+            allocator, options.showcase, *editorSource.Packages(), options.capturePath,
+            options.showcaseTour ? Optional<double>(static_cast<double>(options.showcaseTourStart))
+                                 : Optional<double>());
         if (!made) {
             Log::Error(LogSandboxHost, "The showcase could not be created: {Error}",
                        ErrorCodeName(made.Error()));

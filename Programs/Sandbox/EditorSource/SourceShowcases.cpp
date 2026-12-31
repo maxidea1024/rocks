@@ -26,10 +26,9 @@ Result<UniquePtr<SourceShowcase>> AsSourceShowcase(Result<UniquePtr<T>>&& made) 
 
 } // namespace
 
-Result<UniquePtr<SourceShowcase>> CreateSourceShowcase(Allocator& allocator,
-                                                       SandboxShowcase showcase,
-                                                       EditorPackageSet& packages,
-                                                       const char* capturePath) noexcept {
+Result<UniquePtr<SourceShowcase>>
+CreateSourceShowcase(Allocator& allocator, SandboxShowcase showcase, EditorPackageSet& packages,
+                     const char* capturePath, Optional<double> tourStart) noexcept {
     switch (showcase) {
     case SandboxShowcase::TerrainHoles:
         return AsSourceShowcase(UniquePtr<TerrainHolesShowcase>::TryMake(
@@ -41,8 +40,8 @@ Result<UniquePtr<SourceShowcase>> CreateSourceShowcase(Allocator& allocator,
         return AsSourceShowcase(UniquePtr<TerrainDisplayShowcase>::TryMake(allocator, allocator,
                                                                            packages, capturePath));
     case SandboxShowcase::SkyCarrierValley:
-        return AsSourceShowcase(
-            UniquePtr<ValleyShowcase>::TryMake(allocator, allocator, packages, capturePath));
+        return AsSourceShowcase(UniquePtr<ValleyShowcase>::TryMake(allocator, allocator, packages,
+                                                                   capturePath, tourStart));
     case SandboxShowcase::None:
     case SandboxShowcase::Materials:
     case SandboxShowcase::SkyCarrier:

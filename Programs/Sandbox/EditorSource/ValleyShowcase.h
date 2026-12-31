@@ -9,6 +9,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -43,7 +44,7 @@ class ValleyShowcase final : public SourceShowcase {
 public:
     // allocator, packages, capturePath는 이 객체보다 오래 산다.
     ValleyShowcase(rocks::Allocator& allocator, rocks::EditorPackageSet& packages,
-                   const char* capturePath) noexcept;
+                   const char* capturePath, rocks::Optional<double> tourStart) noexcept;
 
     rocks::Result<void> Populate(rocks::World& world) noexcept override;
     bool Update(const SourceShowcaseFrame& frame) noexcept override;
@@ -71,6 +72,10 @@ private:
     // 보기만 할 때의 해, 하늘, 구름, 화면 효과다(SkyCarrierSky.h).
     rocks::Result<void> SpawnSurroundings(rocks::World& world) noexcept;
     rocks::Result<void> SpawnCameras(rocks::World& world) noexcept;
+    // look번째 컷의 빛과 색으로 바꾼다.
+    rocks::Result<void> SetLook(rocks::World& world, rocks::uint32 look) noexcept;
+    // 첫 카메라로 활공의 경로를 따라간다. 경로의 끝에 닿았거나 이어 갈 수 없으면 참이다.
+    bool Fly(const SourceShowcaseFrame& frame) noexcept;
     bool Fail(const char* what, rocks::ErrorCode error) noexcept;
 
     rocks::Allocator& allocator_;
@@ -92,6 +97,12 @@ private:
     rocks::usize shot_ = 0;
     // 지금 카메라로 바꾼 프레임이다(0이면 아직 바꾸지 않았다).
     rocks::uint64 viewFrame_ = 0;
+    // 따라 날 때의 시작 시각과 지금 시각(활공의 초), 지금 컷이다.
+    rocks::Optional<double> tourStart_;
+    double flown_ = 0.0;
+    double worldSeconds_ = 0.0;
+    rocks::uint32 cut_ = 0;
+    bool flying_ = false;
     bool surrounded_ = false;
     bool captureRequested_ = false;
     bool captured_ = false;

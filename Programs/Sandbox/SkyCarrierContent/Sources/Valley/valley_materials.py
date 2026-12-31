@@ -260,14 +260,27 @@ def m_far(g):
     return "mountains on the horizon", {}
 
 
+# Four places belong to the glide (SkyCarrierGlidePath.h, metres from the middle of the valley): the lid it comes down through (Cloud),
+# the one it climbs into (the end of Climb), the walls it flies between (Canyon) and the white at the very end. The last three are only
+# there for the camera that is close to them. The camera of Climb looks back, so its lid must not lie between it and the horizon before
+# the last moments: thin air at that distance is finer than the step of the ray march and breaks into dots.
 HEAPS = """
-float2 door[2] = {float2(-2900.0, -1050.0), float2(2150.0, -220.0)};
-float down = (1.0 - smoothstep(500.0, 1100.0, length(at - door[0])));
-float out_ = (1.0 - smoothstep(350.0, 900.0, length(at - door[1]))) * (1.0 - smoothstep(1000.0, 1400.0, length(eye - door[1])));
-float lid = max(down, out_);
+const float2 door[3] = {float2(-2900.0, -1050.0), float2(2148.0, -229.0), float2(3771.0, 79.0)};
+const float high_ = step(1400.0, eye.z);
+const float down = 1.0 - smoothstep(500.0, 1100.0, length(at - door[0]));
+const float close_ = 1.0 - smoothstep(60.0, 300.0, length(eye.xy - door[1]));
+const float out_ = (1.0 - smoothstep(350.0, 900.0, length(at - door[1]))) * close_ * close_ * (1.0 - high_);
+const float white = (1.0 - smoothstep(350.0, 800.0, length(at - door[2]))) * (1.0 - smoothstep(60.0, 420.0, length(eye.xy - door[2]))) * high_;
+float lid = max(max(down, out_), white);
+const float2 way = float2(0.949, 0.314);
+const float2 on = at - float2(1915.0, -535.0);
+const float aside = abs(on.x * way.y - on.y * way.x);
+const float run = dot(on, way);
+const float wall = smoothstep(140.0, 380.0, aside) * (1.0 - smoothstep(900.0, 1700.0, aside)) * smoothstep(-300.0, 200.0, run) * (1.0 - smoothstep(3200.0, 4200.0, run)) *
+                   high_ * (1.0 - smoothstep(2400.0, 2800.0, length(eye.xy - float2(1915.0, -535.0))));
 float2 off = at - float2(2900.0, 3700.0);
 float open = 1.0 - smoothstep(1300.0, 3300.0, length(float2(off.x * 0.788 - off.y * 0.615, (off.x * 0.615 + off.y * 0.788) * 0.6)));
-float cover = max(saturate((weather * 0.62 + wide * 0.38 - clear) * 3.2) * (1.0 - open), lid);
+float cover = max(max(saturate((weather * 0.62 + wide * 0.38 - clear) * 3.2) * (1.0 - open), wall * saturate(0.55 + 1.6 * (weather - 0.4))), lid);
 // The underside of the lid hangs in lumps: a flat one is a straight white band across the picture. The large lumps alone hang down
 // like walls with square corners, so small ones break their edges.
 float up = (z - base + 270.0 * out_ + lid * (420.0 * (lump - 0.5) + 160.0 * (bits - 0.5))) / lerp(low, high, cover);
@@ -289,7 +302,7 @@ def m_clouds(g):
     """Fair weather over the valley: cumulus with flat bases and round heads, and a few torn shreds that drift past the ridges.
     Metres above the sea. A volume of noise is cut by a cover that shrinks with height, so the heads are round on every side (a
     height field would draw its map out into pillars). The heaps close, and hang lower, where the glide comes down out of the clouds
-    and where it leaves into them, but only while the camera is there: from afar such a lid is a smooth loaf. Between the sun and the valley they stay open, or their shadows would put out the whole scene."""
+    and where it leaves into them, and stand up on both sides of its last cut, but only while the camera is there: from afar such a lid is a smooth loaf. Between the sun and the valley they stay open, or their shadows would put out the whole scene."""
     def sample(name, at, kind="VolumeTexture"):
         node = g.add("Material.TextureSample", "TextureSampleProperties",
                      {"texture": {"assetId": asset_id(name), "expectedClass": kind}, "samplerType": "Masks", "samplerSource": "FromTextureAsset",
@@ -309,7 +322,7 @@ def m_clouds(g):
     heads = sample("TV_CloudErosion", g.mul(p, 1 / 900))
     puffs = sample("TV_CloudErosion", g.mul(p, 1 / 250))
     # x: how much of the noise it takes to be cloud here, y: height in the heap from 0 to 1, z: how much of the lid of the glide is here.
-    heap = g.custom("cover of the heaps", HEAPS, "Float3", at=ground, eye=g.mul(g.mask(eye, "rg"), .01), z=z, weather=weather, wide=wide, lump=heads, bits=puffs, clear=g.scalar_param("Clear", .50),
+    heap = g.custom("cover of the heaps", HEAPS, "Float3", at=ground, eye=g.mul(eye, .01), z=z, weather=weather, wide=wide, lump=heads, bits=puffs, clear=g.scalar_param("Clear", .50),
                     base=g.scalar_param("HeapBase", 1180.0), low=g.scalar_param("HeapLow", 260.0), high=g.scalar_param("HeapHigh", 900.0))
     need, up, lid = g.mask(heap, "r"), g.mask(heap, "g"), g.mask(heap, "b")
     body = g.sub(shape, need)

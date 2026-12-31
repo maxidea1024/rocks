@@ -132,7 +132,9 @@
 //                                  Design/SkyCarrierGlide.ko.md — 받는 인자는 terrain-holes와
 //                                  같다).
 //                                  --capture를 주면 활공 경로와 물가의 화면을 그 이름 뒤에 번호를
-//                                  붙여 남기고 스스로 끝낸다.
+//                                  붙여 남기고 스스로 끝낸다. --capture 없이
+//                                  --showcase-tour [--showcase-tour-start <초>]를 주면 셰이더가 다
+//                                  준비된 뒤 카메라가 활공의 경로를 끝까지 따라 난다.
 //                                  사용자가 주지 않았으면 --set=render.screen_percentage=100을
 //                                  넣는다(픽셀의 색을 계산과 견준다).
 //                                  --window-size <W>x<H>는 창의 client 영역 크기(픽셀)다(기본
@@ -1200,10 +1202,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 설정으로 더한다(쇼케이스 에셋이 그 쿠킹에 있다 — MaterialSystem 20.2절).
     rocks::SystemAllocator showcaseAllocator;
     rocks::String showcaseCookedRoot(showcaseAllocator);
-    // 자동 투어는 쇼케이스 맵에만 있다(20.12절).
+    // 자동 투어는 쇼케이스 맵에만 있다(20.12절). 골짜기에서는 카메라가 활공의 경로를 따라 난다.
     const bool demo = sandbox::IsDemoShowcase(options.showcase);
     if ((options.showcaseTour && options.showcase != sandbox::SandboxShowcase::Materials &&
-         !demo) ||
+         options.showcase != sandbox::SandboxShowcase::SkyCarrierValley && !demo) ||
         ((options.showcaseTourStart != 0 || options.showcaseWaitStart) && !options.showcaseTour)) {
         return Usage();
     }

@@ -28,6 +28,8 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <Gameplay/Camera/CameraDirector.generated.h>
+#include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Terrain/Actors/Terrain.generated.h>
@@ -241,9 +243,9 @@ Result<void> SpawnInstances(World& world, AssetId mesh, const PlantRule& rule,
 } // namespace
 
 ValleyShowcase::ValleyShowcase(Allocator& allocator, EditorPackageSet& packages,
-                               const char* capturePath) noexcept
+                               const char* capturePath, Optional<double> tourStart) noexcept
     : allocator_(allocator), packages_(packages), capturePath_(capturePath), supply_(allocator),
-      materials_(allocator), cameras_(allocator) {
+      materials_(allocator), cameras_(allocator), tourStart_(tourStart) {
 }
 
 Result<void> ValleyShowcase::Populate(World& world) noexcept {
@@ -777,6 +779,76 @@ bool ValleyShowcase::Fail(const char* what, ErrorCode error) noexcept {
     return true;
 }
 
+Result<void> ValleyShowcase::SetLook(World& world, uint32 look) noexcept {
+    const ObjectHandle fogs[] = {fog_};
+    return SetSkyCarrierGlideLook(world, sky_, fogs, look);
+}
+
+bool ValleyShowcase::Fly(const SourceShowcaseFrame& frame) noexcept {
+    const double now = frame.world.Clock().GameTimeSeconds();
+    if (!flying_) {
+        // 시작하는 자리에서 셰이더와 화면이 가라앉기를 기다린다.
+        flown_ = math::Clamp(tourStart_.Value(), 0.0, SkyCarrierGlideSeconds);
+    } else {
+        flown_ += now - worldSeconds_;
+    }
+
+    worldSeconds_ = now;
+    if (flown_ >= SkyCarrierGlideSeconds) {
+        Log::Info(LogValley, "The flight ended at frame {Frame}", frame.number);
+        return true;
+    }
+
+    const uint32 cut = SkyCarrierGlideCutAt(flown_);
+    if (cut != cut_) {
+        cut_ = cut;
+        if (auto lit = SetLook(frame.world, cut); !lit) {
+            return Fail("change its light", lit.Error());
+        }
+
+        auto director =
+            frame.world.With<PlayerController>(frame.player, [](PlayerController& value) noexcept {
+                return value.CameraDirectorHandle();
+            });
+        if (director) {
+            (void)frame.world.With<CameraDirector>(
+                director.Value(),
+                [](CameraDirector& value) noexcept { value.SetCameraCutThisFrame(); });
+        }
+    }
+
+    const ShowcaseTourPose pose = SkyCarrierGlideCameraAt(flown_);
+    auto moved = frame.world.With<Actor>(
+        cameras_[0], [](Actor& value) noexcept { return value.RootComponent(); });
+    if (!moved) {
+        return Fail("move its camera", moved.Error());
+    }
+
+    auto set = frame.world.With<CameraComponent>(
+        moved.Value(), [&pose](CameraComponent& value) noexcept -> Result<void> {
+            Transform at = Transform::Identity();
+            at.translation = pose.location;
+            at.rotation = pose.rotation.ToQuaternion();
+            if (auto placed = value.SetRelativeTransform(at); !placed) {
+                return placed;
+            }
+
+            return value.SetFieldOfView(static_cast<float>(pose.fieldOfView));
+        });
+    if (!set) {
+        return Fail("move its camera", set.Error());
+    }
+
+    if (!flying_ && supply_.IsSettled() &&
+        frame.number >= math::Max(supply_.SettledFrame(), viewFrame_) + SettleFrames) {
+        flying_ = true;
+        Log::Info(LogValley, "The flight starts at frame {Frame}, {Seconds} s into the glide",
+                  frame.number, flown_);
+    }
+
+    return false;
+}
+
 bool ValleyShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
     if (failed_ || (surrounded_ && shot_ == cameras_.Size())) {
         return true;
@@ -836,11 +908,9 @@ bool ValleyShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
 
         // 활공의 카메라가 앞에, 컷마다 같은 수로 있다.
         const usize cut = shot_ / (sizeof(CutShares) / sizeof(CutShares[0]));
-        const ObjectHandle fogs[] = {fog_};
         if (auto lit =
-                SetSkyCarrierGlideLook(frame.world, sky_, fogs,
-                                       cut < SkyCarrierGlideCutCount ? static_cast<uint32>(cut)
-                                                                     : SkyCarrierGlideRoamingLook);
+                SetLook(frame.world, cut < SkyCarrierGlideCutCount ? static_cast<uint32>(cut)
+                                                                   : SkyCarrierGlideRoamingLook);
             !lit) {
             return Fail("change its light", lit.Error());
         }
@@ -848,6 +918,10 @@ bool ValleyShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
         viewFrame_ = frame.number;
         wait_.Restart();
         return false;
+    }
+
+    if (capturePath_ == nullptr && tourStart_) {
+        return Fly(frame);
     }
 
     // 화면을 찍지 않으면 첫 카메라에 머문다.
