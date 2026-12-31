@@ -52,8 +52,8 @@ struct LitRenderRig {
     }
 
     bool Connect(bool highQuality = true) noexcept {
-        auto made =
-            UniquePtr<RenderSceneConnection>::TryMake(allocator, allocator, resources, lane);
+        Allocator& used = connectionAllocator != nullptr ? *connectionAllocator : allocator;
+        auto made = UniquePtr<RenderSceneConnection>::TryMake(allocator, used, resources, lane);
         if (!laneStarted || !made || !made.Value()->Start()) {
             return false;
         }
@@ -118,6 +118,8 @@ struct LitRenderRig {
     }
 
     SystemAllocator allocator;
+    // Connect 앞에 정하면 연결이 이것으로 할당한다. 장면보다 오래 산다.
+    Allocator* connectionAllocator = nullptr;
     WorldSubsystemType render = RenderSceneSubsystem::Type();
     RenderSceneSubsystem* subsystem = nullptr;
     render::testing::RecordingDevice device{allocator};

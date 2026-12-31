@@ -12,6 +12,7 @@
 #include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
 #include <WorldIntegration/Rendering/RenderSceneLightLighting.h>
+#include <WorldIntegration/Rendering/RenderSceneLightmapPreview.h>
 #include <WorldIntegration/Rendering/RenderSceneVolumeLightmaps.h>
 
 namespace rocks {
@@ -23,6 +24,7 @@ struct SceneChangeList;
 class LevelLightingRegistry;
 class RenderSceneConnection;
 class World;
+struct LightBakeKey;
 struct LightingAtlasTextures;
 
 // RenderSceneStaticLighting::Prepare가 알리는 바뀜이다.
@@ -49,6 +51,11 @@ struct RenderSceneLightingChange {
 //
 // 주 Level의 자료는 볼륨 라이트맵의 바탕이 정해진 뒤에 쓴다(RS7e4). 볼륨이 켜지는 packet과 Static
 // 광원이 빠지는 packet이 같아야 이동 물체의 간접광이 비거나 겹치지 않는다.
+//
+// 굽는 중의 미리보기(LevelLightingRegistry::BeginPreview — Docs/Design/Ignis 14.20.6절)가 켜지면
+// World 전체가 한 packet에서 그것으로 바뀐다. 굽는 장면의 Static 광원은 라이트맵에만 있는 것으로
+// 답하고, Stationary 광원은 모두 동적 그림자로 답한다(미리보기에는 구운 그림자가 없다). 게시된
+// 자료는 그동안 뒤에서 준비된다. 고품질 라이트맵을 읽지 않는 연결은 미리보기를 보이지 않는다.
 //
 // RenderSceneSubsystem이 하나씩 갖는다. 등록부가 없는 World는 늘 굽지 않은 것으로 답한다.
 //
@@ -80,8 +87,9 @@ public:
         volumes_.Commit(accepted, connection);
     }
 
-    // 모두 놓는다(연결을 떼기 전).
-    void Clear(RenderSceneConnection& connection) noexcept;
+    // 모두 놓는다(연결을 떼기 전). world는 Prepare에 준 것이고, 이미 없으면 null이다. 끝난 굽기의
+    // 미리보기를 보이던 중이면 그것도 끝낸다.
+    void Clear(World* world, RenderSceneConnection& connection) noexcept;
 
     // 마지막 Prepare가 몫을 쓰기 시작한 스트리밍 셀인가다.
     bool IsReadyCell(ObjectHandle level) const noexcept;
@@ -102,6 +110,10 @@ public:
     // 쓰는 구운 결과 가운데 저품질 라이트맵으로 읽는 것이 있는가다. 저품질 라이트맵은 Stationary
     // sky light도 담는다.
     bool UsesLowQualityLightmaps() const noexcept;
+
+    // lighting이 굽는 중의 미리보기에서 나왔는가다. 그 atlas는 미리보기를 끄면 바로 사라지므로,
+    // 파괴 대기 Level의 물체도 다시 물어야 한다.
+    static bool IsPreviewed(const RenderSceneInstanceLighting& lighting) noexcept;
 
     // 준비를 기다리는 atlas 수다.
     uint32 PendingAtlases() const noexcept;
@@ -168,7 +180,21 @@ private:
     // 지금 쓰는 자료인가다. 준비되었고, 지난 자료가 아니고, 셀의 몫이면 주 Level의 자료도
     // 준비되었다.
     bool IsUsed(const Data& data) const noexcept;
+    // 굽는 중인 Level의 자료라 화면에는 미리보기가 대신 있는가다.
+    bool IsHiddenByPreview(const Data& data) const noexcept;
     const Data* FindUsed(uint64 serial) const noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 미리보기를 켜고 끄고 change에 적는다. 게시한 판이 모두 정해진 미리보기는 끝낸다. 켜지거나
+    // 꺼졌으면 참이다.
+    bool PreparePreview(World& world, LevelLightingRegistry* registry,
+                        RenderSceneConnection& connection,
+                        RenderSceneLightingChange& change) noexcept;
+    // 미리보기를 끝내며 게시한 판의 텍스처와 볼륨이 모두 정해졌는가다.
+    bool IsPublishSettled(const LevelLightingRegistry& registry) const noexcept;
+    // source의 항목에 닿는 광원 light가 지금 동적으로 그려지지 않는가다(FindLight와 같은 규칙).
+    bool IsLightBaked(World& world, LevelLightingRegistry& registry, const LightmapPreview& source,
+                      const LightBakeKey& light) const noexcept;
+#endif
     // data_의 자리를 다시 적는다. 용량은 Acquire가 잡아 두었다.
     void IndexData() noexcept;
 
@@ -177,6 +203,9 @@ private:
     // 등록 번호로 data_의 자리를 찾는다.
     HashMap<uint64, uint32> dataNumbers_;
     RenderSceneVolumeLightmaps volumes_;
+#if ROCKS_WITH_EDITOR_DATA
+    RenderSceneLightmapPreview preview_;
+#endif
     // 마지막 Prepare가 쓰기 시작한 셀이다.
     Array<ObjectHandle> readyCells_;
     uint64 revision_ = 0;

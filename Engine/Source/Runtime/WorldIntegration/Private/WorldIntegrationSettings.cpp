@@ -1,5 +1,6 @@
 #include <Config/ConfigContext.h>
 #include <WorldIntegration/Components/PoseUpdateRateParameters.h>
+#include <WorldIntegration/Rendering/LightmapPreviewLimits.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 
 #include "Components/SkeletalMeshClothSettings.h"
@@ -7,6 +8,7 @@
 #include "Physics/RagdollSettings.h"
 #include "PoseUpdateRateSettings.h"
 #include "RenderLodSettings.h"
+#include "Rendering/LightmapPreviewSettings.h"
 #include "Rendering/PostProcessDefaultSettings.h"
 #include "Rendering/ShadowSettings.h"
 #include "Rendering/SparseVolumeStreamingSettings.h"
@@ -142,6 +144,36 @@ constinit CVar<bool> ForceSingleSampleStationaryVar =
               "map (UE r.Shadow.ForceSingleSampleShadowingFromStationary).");
 
 } // namespace shadow_settings
+
+#if ROCKS_WITH_EDITOR_DATA
+
+namespace lightmap_preview_settings {
+
+constinit CVar<int32> MaximumMebibytesVar =
+    cvar::Var("render.lightmap_preview.max_mib", DefaultMaximumMebibytes)
+        .Help("Largest size in MiB of the lightmaps shown while a bake is running, in system "
+              "memory and again in video memory; a larger bake runs without the preview.")
+        .Range(1, 65536);
+
+constinit CVar<int32> UploadKibibytesVar =
+    cvar::Var("render.lightmap_preview.upload_kib", DefaultUploadKibibytes)
+        .Help("KiB of preview lightmaps uploaded to textures per frame while a bake is running.")
+        .Range(64, 1048576);
+
+uint64 UploadBytes() noexcept {
+    const int32 value = CanReadSettings() ? UploadKibibytesVar.Get() : DefaultUploadKibibytes;
+    return static_cast<uint64>(value) << 10;
+}
+
+} // namespace lightmap_preview_settings
+
+uint64 MaximumLightmapPreviewBytes() noexcept {
+    using namespace lightmap_preview_settings;
+    const int32 value = CanReadSettings() ? MaximumMebibytesVar.Get() : DefaultMaximumMebibytes;
+    return static_cast<uint64>(value) << 20;
+}
+
+#endif
 
 namespace sparse_volume_streaming_settings {
 
@@ -345,6 +377,14 @@ Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) no
         !region && region.Error() != ErrorCode::AlreadyExists) {
         return region;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto registered = context.Register(lightmap_preview_settings::MaximumMebibytesVar,
+                                           lightmap_preview_settings::UploadKibibytesVar);
+        !registered) {
+        return registered;
+    }
+#endif
 
     return context.Register(
         skinned_mesh_settings::LodBiasVar, skinned_mesh_settings::MorphTargetMaxBlendWeightVar,

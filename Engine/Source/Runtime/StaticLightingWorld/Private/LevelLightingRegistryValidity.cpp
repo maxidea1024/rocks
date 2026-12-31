@@ -89,6 +89,7 @@ Result<void> LevelLightingRegistry::UpdateValidity() noexcept {
         UpdateLightAnswers(*provider);
     }
 
+    UpdatePreviewPublishes();
     NotifyValidity();
 #endif
     return Result<void>::Success();
