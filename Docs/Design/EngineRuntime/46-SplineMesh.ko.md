@@ -107,7 +107,7 @@ Release는 실행 중 convex 껍질과 메시 삼각형 형상을 만들지 않�
 **행을 만드는 컴포넌트.** 이 컴포넌트에는 편집 소스가 없으므로 편집 행 없이 쿠킹하는 쿠커를 쓴다(`LevelComponentDataCooker::CooksWithoutEditData`, 레벨 패키지 7.4절). 빈 편집 데이터를 저장하게 하지 않는다(ERD239). 다음은 행이 없다.
 - 메시가 없다(에셋 안의 다른 객체를 가리키는 참조도 컴포넌트가 읽지 않으므로 같다).
 - `neverNeedsCookedCollisionData`가 켜져 있다.
-- 충돌이 꺼져 있다: 실효 profile이 `NoCollision`이거나, `Custom`이고 충돌 켬이 `NoCollision`이다. `useDefaultCollision`이면 메시의 기본 충돌 값으로 같은 판정을 한다. `alwaysCreatePhysicsState`가 켜져 있으면 충돌이 꺼져 있어도 행을 만든다. 프로젝트가 정한 다른 profile은 켜진 것으로 본다.
+- 충돌이 꺼져 있다: 실효 profile이 `NoCollision`이거나, `Custom`이고 충돌 켬이 `NoCollision`이다. `useDefaultCollision`이면 메시의 기본 충돌 값으로 같은 판정을 한다. `alwaysCreatePhysicsState`가 켜져 있거나 navmesh에 늘 형상을 내면(`navigationGeometryExport`가 `Always`이고 `canEverAffectNavigation`이 참, Navigation 13.4절) 충돌이 꺼져 있어도 행을 만든다. 프로젝트가 정한 다른 profile은 켜진 것으로 본다.
 - 휜 뒤 껍질이 될 원소도 삼각형도 없다. 구와 캡슐은 실행 중에 휜다.
 
 **쿠커** `SplineMeshCollisionCooker`(Developer 모듈 `MeshComponentCook`).
