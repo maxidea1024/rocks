@@ -68,6 +68,10 @@ inline constexpr StringView MajorDockTabStyleName = "Docking.MajorTab";
 inline constexpr StringView WindowStyleName = "Window";
 inline constexpr StringView SearchBoxStyleName = "SearchBox";
 inline constexpr StringView SegmentedControlStyleName = "SegmentedControl";
+// 단추와 좁은 메뉴 단추를 붙인 칸이다(메뉴가 없으면 Solo 하나, 있으면 Left와 Right).
+inline constexpr StringView SegmentedComboSoloStyleName = "SegmentedCombo.ButtonOnly";
+inline constexpr StringView SegmentedComboLeftStyleName = "SegmentedCombo.Left";
+inline constexpr StringView SegmentedComboRightStyleName = "SegmentedCombo.Right";
 
 // UE 5.8 에디터 핵심 스타일(14장)의 상수와 기본 스타일이다. 위젯은 스타일을 따로 받지 않으면 이
 // 값을 쓴다. 여백·반경 상수는 기본 단계(DefaultStyleMetrics — 42장)에서의 값(UE 값)이다. 등록된
@@ -225,6 +229,22 @@ ROCKS_UICORE_API const ComboButtonStyle& DefaultSimpleComboButtonStyle() noexcep
 ROCKS_UICORE_API const ComboBoxStyle& DefaultComboBoxStyle() noexcept;
 // 테두리 없는 콤보 상자다(UE "SimpleComboBox" — 행 여백 (8, 2)).
 ROCKS_UICORE_API const ComboBoxStyle& DefaultSimpleComboBoxStyle() noexcept;
+
+// 단추에 좁은 메뉴 단추를 붙인 칸의 모양이다(UE "SegmentedCombo.*" — StarshipCoreStyle.cpp
+// 1777–1815행). 누르면 바로 하는 일과, 같은 종류에서 고르는 메뉴를 한 칸에 둘 때 쓴다. 메뉴가 없는
+// 칸은 네 모서리가 둥근 Solo, 있는 칸은 왼쪽만 둥근 Left와 오른쪽만 둥근 Right를 붙이고 사이에 1
+// 두께의 구분선을 둔다. 토글의 여백은 0이라 내용이 자기 여백을 정한다.
+//
+// 사용 예:
+//   (void)toggle->SetThemeCheckBoxStyle(SegmentedComboLeftStyleName,
+//                                       DefaultSegmentedComboLeftStyle);
+//   (void)menu->SetThemeComboStyle(SegmentedComboRightStyleName,
+//                                  DefaultSegmentedComboRightStyle);
+ROCKS_UICORE_API const CheckBoxStyle& DefaultSegmentedComboSoloStyle() noexcept;
+ROCKS_UICORE_API const CheckBoxStyle& DefaultSegmentedComboLeftStyle() noexcept;
+ROCKS_UICORE_API const ComboBoxStyle& DefaultSegmentedComboRightStyle() noexcept;
+// Right의 화살표 양옆 여백이다(UE SAssetFamilyShortcutBar ContentPadding (7, 0)).
+inline constexpr float SegmentedComboArrowInset = 7.0f;
 // 콤보 펼침 목록 행 스타일이다(UE "ComboBox.Row" — 1620–1640행: 바탕 없음·올림 Color(Primary),
 // 선택 행 바탕 없음·올림 Primary, 초점 선택 RB(Transparent, 4, Select, 1), 글자 White).
 ROCKS_UICORE_API const TableRowStyle& DefaultComboBoxRowStyle() noexcept;
