@@ -955,12 +955,19 @@ bool NavigationWorldSubsystem::StackLevelTiles(ObjectHandle level, usize agent,
             return false;
         }
 
-        // 떼어 낸 tile은 지금 맨 위 항목의 byte다(쌓기가 없으면 형상 빌드 tile).
-        if (!taken.Value().IsEmpty()) {
-            if (layers.IsEmpty()) {
-                (void)layers.TryPushBack(navigation::NavTileLayer{ObjectHandle{}, NavTileData()});
-            }
+        // 떼어 낸 tile은 지금 맨 위 항목의 byte다(쌓기가 없으면 형상 빌드 tile). 실행 중에 통째로
+        // 비운 좌표도 남긴다. 위 레벨을 뗄 때 되돌려 다시 지을 좌표다.
+        if (layers.IsEmpty() &&
+            (!taken.Value().IsEmpty() ||
+             (agentState.hasBase &&
+              navigation::InBoundsTiles(
+                  agentState.baseBounds.View(), navMesh.Origin(),
+                  static_cast<double>(NavMeshInternal::StateOf(navMesh)->plan.tileWidth),
+                  coord)))) {
+            (void)layers.TryPushBack(navigation::NavTileLayer{ObjectHandle{}, NavTileData()});
+        }
 
+        if (!layers.IsEmpty()) {
             layers[layers.Size() - 1].tile = Move(taken.Value());
         }
 
@@ -1058,8 +1065,9 @@ bool NavigationWorldSubsystem::DetachLevelTiles(ObjectHandle level, bool cell,
                 restored = false;
             }
 
-            // 떼는 동안 걸러 낸 바뀜이 있었을 수 있다. 경계 밖이면 짓기 직전에 빠진다.
-            if (!returns) {
+            // 떼는 동안 걸러 낸 바뀜이 있었을 수 있다. 남은 레벨이 저장할 때 비어 있던 좌표도 그
+            // 뒤 막은 것이 사라졌을 수 있다. 경계 밖이면 짓기 직전에 빠진다.
+            if (!returns || (!cell && !levelData_->levels.IsEmpty())) {
                 QueueRestoredTile(part.agent, coord);
             }
 
