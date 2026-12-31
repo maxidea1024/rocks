@@ -1,10 +1,10 @@
 #include <Base/Compiler.h>
 
 #include <AssetRuntime/OutermostPackage.h>
-#include <MaterialSchema/VertexInputUsage.h>
 #include <Core/Algorithms.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <MaterialSchema/VertexInputUsage.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Plume/PlumeEmitter.generated.h>

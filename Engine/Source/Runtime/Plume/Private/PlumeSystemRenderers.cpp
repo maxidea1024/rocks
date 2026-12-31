@@ -15,11 +15,19 @@ namespace rocks {
 
 namespace {
 
-// 이미터 사본의 고른 판 렌더러를 out에 더한다.
+// 켜진 slot 하나다(시스템 Borrow를 놓은 뒤 쓴다).
+struct EnabledSlot {
+    uint32 index = 0;
+    ObjectHandle emitter{};
+    Guid emitterVersion{};
+};
+
+// 이미터 사본의 고른 판 렌더러를 out에 더한다. 열 수 없는 판 칸은 고른 판일 수 없어 건너뛴다(시스템
+// 처리기의 이미터 검사와 같다 — 고른 판이 없으면 컴파일이 NotFound로 알린다).
 Result<void> AddSlotRenderers(ObjectRegistry& registry, const ObjectAccessContext& access,
-                              const PlumeEmitterSlot& slot, uint32 slotIndex,
+                              const EnabledSlot& slot,
                               Array<PlumeSystemRendererEntry>& out) noexcept {
-    auto borrowedEmitter = registry.Resolve<PlumeEmitter>(access, slot.emitter.Handle());
+    auto borrowedEmitter = registry.Resolve<PlumeEmitter>(access, slot.emitter);
     if (!borrowedEmitter) {
         return Result<void>::Failure(borrowedEmitter.Error());
     }
@@ -30,35 +38,28 @@ Result<void> AddSlotRenderers(ObjectRegistry& registry, const ObjectAccessContex
     }
 
     const PlumeEmitter& emitter = *readEmitter.Value();
-    const Guid wanted = PlumeSlotEmitterVersionId(slot, emitter);
+    const Guid wanted =
+        slot.emitterVersion == Guid{} ? emitter.exposedVersion : slot.emitterVersion;
     for (usize index = 0; index < emitter.versions.Size(); ++index) {
-        const ObjectHandle version = emitter.versions[index];
-        if (version.IsNull()) {
-            continue;
-        }
-
-        auto borrowedVersion = registry.Resolve<PlumeEmitterVersion>(access, version);
+        auto borrowedVersion =
+            registry.Resolve<PlumeEmitterVersion>(access, emitter.versions[index]);
         if (!borrowedVersion) {
-            return Result<void>::Failure(borrowedVersion.Error());
+            continue;
         }
 
         auto readVersion = borrowedVersion.Value().Get();
-        if (!readVersion) {
-            return Result<void>::Failure(readVersion.Error());
-        }
-
-        const PlumeEmitterVersion& data = *readVersion.Value();
-        if (data.version.id != wanted) {
+        if (!readVersion || readVersion.Value()->version.id != wanted) {
             continue;
         }
 
+        const PlumeEmitterVersion& data = *readVersion.Value();
         for (usize item = 0; item < data.renderers.Size(); ++item) {
             const ObjectHandle renderer = data.renderers[item];
             if (renderer.IsNull()) {
                 continue;
             }
 
-            const PlumeSystemRendererEntry entry{slotIndex, static_cast<uint32>(item), renderer};
+            const PlumeSystemRendererEntry entry{slot.index, static_cast<uint32>(item), renderer};
             if (auto pushed = out.TryPushBack(entry); !pushed) {
                 return pushed;
             }
@@ -84,26 +85,37 @@ Result<void> CollectPlumeSystemRenderers(ObjectRegistry& registry,
         return Result<void>::Failure(self.Error());
     }
 
-    auto borrowed = registry.Resolve<PlumeSystem>(access, system);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    auto read = borrowed.Value().Get();
-    if (!read) {
-        return Result<void>::Failure(read.Error());
-    }
-
-    const PlumeSystem& value = *read.Value();
-    for (usize index = 0; index < value.emitters.Size(); ++index) {
-        const PlumeEmitterSlot& slot = value.emitters[index];
-        const ObjectHandle emitter = slot.emitter.Handle();
-        if (!slot.enabled || emitter.IsNull()) {
-            continue;
+    // 시스템 Borrow는 slot을 모으는 동안만 쥔다(이미터·판을 여는 동안 쥐지 않는다).
+    Array<EnabledSlot> slots(out.GetAllocator());
+    {
+        auto borrowed = registry.Resolve<PlumeSystem>(access, system);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
         }
 
+        auto read = borrowed.Value().Get();
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        const PlumeSystem& value = *read.Value();
+        for (usize index = 0; index < value.emitters.Size(); ++index) {
+            const PlumeEmitterSlot& slot = value.emitters[index];
+            if (!slot.enabled || slot.emitter.Handle().IsNull()) {
+                continue;
+            }
+
+            const EnabledSlot entry{static_cast<uint32>(index), slot.emitter.Handle(),
+                                    slot.emitterVersion};
+            if (auto pushed = slots.TryPushBack(entry); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    for (const EnabledSlot& slot : slots) {
         // 시스템 패키지 안 사본만 본다(시스템 처리기가 굽는 범위 — 10.13.4절).
-        auto outermost = registry.GetOutermost(access, emitter);
+        auto outermost = registry.GetOutermost(access, slot.emitter);
         if (!outermost) {
             return Result<void>::Failure(outermost.Error());
         }
@@ -112,8 +124,7 @@ Result<void> CollectPlumeSystemRenderers(ObjectRegistry& registry,
             continue;
         }
 
-        if (auto added = AddSlotRenderers(registry, access, slot, static_cast<uint32>(index), out);
-            !added) {
+        if (auto added = AddSlotRenderers(registry, access, slot, out); !added) {
             return added;
         }
     }

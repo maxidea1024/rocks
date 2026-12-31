@@ -2,12 +2,23 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../../AssetDatabase/Tests/MemoryFileSystem.h"
 #include "PlumeSystemCookTestScene.h"
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetRuntime/PackageTags.h>
+#include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Material/Material.generated.h>
+#include <Material/MaterialBase.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialModule.h>
+#include <MaterialCook/MaterialUsageDerivation.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Plume/PlumeEmitterSlot.h>
+#include <Plume/PlumeMeshRendererProperties.generated.h>
+#include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererProperties.h>
 #include <Plume/PlumeSpriteRendererProperties.generated.h>
@@ -20,7 +31,7 @@
 // 10.19-Pu6dMaterialContract.ko.md 10.19.3·10.19.6절): 쿠킹 범위 렌더러 목록(켜진 slot·시스템
 // 패키지 안 사본·고른 판·렌더러 번호), 시스템 태그 hook의 VertexInputType=PlumeSprite(켜진
 // Sprite만, 꺼진 렌더러·꺼진 slot·따로 패키지 이미터·고르지 않은 판은 없음), 머티리얼 정점 입력
-// 판정(선언).
+// 판정(선언·색인 유도), 저장한 시스템 태그가 색인을 거쳐 렌더러 머티리얼의 유도 목록에 닿음.
 namespace rocks::plume_material_contract_test {
 
 using namespace rocks::plume_system_cook_test;
@@ -29,6 +40,8 @@ namespace {
 
 // 고르지 않는 이미터 판 id다.
 constexpr uint64 ContractOtherVersionLow = 0x7701;
+// 렌더러 머티리얼 패키지 id다.
+constexpr uint64 ContractMaterialLow = 0x7703;
 
 // version에 Sprite 렌더러를 더한다.
 ObjectHandle AddSprite(SystemCookScene& scene, ObjectHandle version, StringView name) noexcept {
@@ -71,6 +84,28 @@ usize SpriteTagCount(Span<const PackageTag> tags) noexcept {
     }
 
     return count;
+}
+
+// 패키지를 에디터 패키지로 써 files에 더한다(tags는 저장 태그 hook이 낸 것).
+bool AddPackageFile(SystemCookScene& scene, asset_database_test::MemoryFileSystem& files,
+                    StringView name, ObjectHandle package, Span<const PackageTag> tags) noexcept {
+    Array<PackageTagInput> inputs(scene.env.allocator);
+    for (const PackageTag& tag : tags) {
+        if (!inputs.TryPushBack(PackageTagInput{tag.key.View(), tag.value.View()})) {
+            return false;
+        }
+    }
+
+    auto encoded = WritePackageTags(scene.env.allocator, inputs.View());
+    if (!encoded) {
+        return false;
+    }
+
+    PackageWriteOptions options = asset_test::EditorOptions();
+    options.tags = encoded.Value().View();
+    const Array<uint8> bytes =
+        asset_test::Write(scene.env.allocator, scene.Objects(), package, options);
+    return !bytes.IsEmpty() && files.AddFile(name, bytes.View());
 }
 
 } // namespace
@@ -157,6 +192,80 @@ TEST(PlumeMaterialContract_SpriteUsageTag) {
     CHECK(SpriteTagCount(SystemTags(scene).View()) == 1);
 }
 
+TEST(PlumeMaterialContract_NonSpriteNoTag) {
+    SystemCookScene scene;
+    REQUIRE(scene.ready);
+    SystemCookShape shape;
+    shape.callScript = false;
+    scene.Build(shape);
+
+    // 켜진 렌더러가 Sprite가 아니면 PlumeSprite 태그가 없다.
+    const ObjectHandle mesh =
+        scene.NewInner<PlumeMeshRendererProperties>(scene.emitterVersion, "Mesh");
+    scene.AddRef(scene.emitterVersion, &PlumeEmitterVersion::renderers, mesh);
+    CHECK(SpriteTagCount(SystemTags(scene).View()) == 0);
+
+    // Sprite를 더하면 생긴다.
+    (void)AddSprite(scene, scene.emitterVersion, "On");
+    CHECK(SpriteTagCount(SystemTags(scene).View()) == 1);
+}
+
+// 시스템 패키지를 태그와 함께 저장하면 렌더러 머티리얼의 유도 목록에 PlumeSprite가 있고, 선언 없는
+// 머티리얼도 색인을 주면 정점 입력 판정이 참이다(유도만). 꺼진 Sprite만 있으면 없다.
+TEST(PlumeMaterialContract_UsageReachesDerivation) {
+    SystemCookScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(RegisterMaterialTypes(scene.env.modules));
+    SystemCookShape shape;
+    shape.callScript = false;
+    scene.Build(shape);
+    RootRef<Package> materialPackage;
+    const AssetId materialId = SystemCookId(ContractMaterialLow);
+    const ObjectHandle material =
+        scene.NewRepresentative(materialId, TypeIdOf<Material>(), materialPackage);
+    const ObjectHandle sprite = AddSprite(scene, scene.emitterVersion, "Sprite");
+    REQUIRE(scene.Objects().SetReference(scene.Access(), sprite,
+                                         scene.At<PlumeSpriteRendererProperties>(sprite).material,
+                                         material));
+
+    Allocator& allocator = scene.env.allocator;
+    const auto derive = [&](bool spriteEnabled, Array<String>& derived) noexcept {
+        scene.At<PlumeSpriteRendererProperties>(sprite).enabled = spriteEnabled;
+        ProjectLayout layout(allocator);
+        if (!layout.Initialize(asset_database_test::MemoryRoot, StringView())) {
+            return false;
+        }
+
+        asset_database_test::MemoryFileSystem files(allocator,
+                                                    layout.ContentDirectory(AssetMount::Game));
+        AssetIndex index(allocator, layout);
+        const Array<PackageTag> tags = SystemTags(scene);
+        if (!files.Ready() ||
+            !AddPackageFile(scene, files, "Material.rasset", materialPackage.Handle(), {}) ||
+            !AddPackageFile(scene, files, "System.rasset", scene.systemPackage.Handle(),
+                            tags.View()) ||
+            !index.Rebuild(files, PackageReadOptions{}) ||
+            !DeriveMaterialVertexInputs(index, materialId, derived)) {
+            return false;
+        }
+
+        // 선언 없는 머티리얼의 판정은 색인 유도를 따른다.
+        auto has =
+            PlumeMaterialHasVertexInput(scene.env.names, scene.At<Material>(material), &index,
+                                        materialId, material::PlumeSpriteVertexInputName);
+        return has && has.Value() == spriteEnabled;
+    };
+
+    Array<String> derived(allocator);
+    REQUIRE(derive(true, derived));
+    REQUIRE(derived.Size() == 1);
+    CHECK(derived[0].View() == material::PlumeSpriteVertexInputName);
+
+    derived.Clear();
+    REQUIRE(derive(false, derived));
+    CHECK(derived.IsEmpty());
+}
+
 TEST(PlumeMaterialContract_SeparateEmitterNoTag) {
     SystemCookScene scene;
     REQUIRE(scene.ready);
@@ -185,7 +294,7 @@ TEST(PlumeMaterialContract_MaterialHasVertexInput) {
     Material material(scene.env.allocator);
     const AssetId asset = SystemCookId(0x7702);
 
-    // 선언이 없으면 없다(색인 없음 — 선언만 본다).
+    // 선언이 없으면 없다(색인 없음 — 선언만 본다, 색인 유도는 UsageReachesDerivation).
     auto none = PlumeMaterialHasVertexInput(scene.env.names, material, nullptr, asset,
                                             material::PlumeSpriteVertexInputName);
     REQUIRE(none);
