@@ -1,6 +1,6 @@
 # Clang 버전 지원 설계
 
-기준일: 2026-12-30, 개정 14. Clang 22가 JSON AST에서 `ElaboratedType`을 없애, MetaCompiler가 읽던 타입 철자가 바뀌었다. 이 문서는 두 가지를 정한다.
+기준일: 2027-01-01, 개정 15. Clang 22가 JSON AST에서 `ElaboratedType`을 없애, MetaCompiler가 읽던 타입 철자가 바뀌었다. 이 문서는 두 가지를 정한다.
 - **정규 형식 탐침**: MetaCompiler가 타입 철자를 첫 실행 JSON의 `qualType`·`desugaredQualType`에서 읽지 않고, Clang이 출력한 정규 형식(완전 한정 철자)으로 읽게 한다. 그러면 Clang 21과 22의 AST 모양 차이가 철자에 닿지 않는다.
 - **도구 모음 버전 정책**: 검증한 LLVM 버전, `ROCKS_MSVC_TOOLSET`, `Build/InstallLlvm.ps1`, CI, 그리고 MSVC 14.44 고정을 언제 푸는지.
 
@@ -497,3 +497,4 @@ UE와 다르게 정한 점:
 | 12(리뷰 반영) | 2026-11-21 | 설치 마법사 리뷰 반영. (가) STL1000 조건은 `#error STL1000`과 `_EMIT_STL_ERROR(STL1000, …)` 두 형식을 받는다(14.44·14.52 실제 헤더는 뒤 형식이라 지금까지 조건을 못 찾았다, 6.2절). (나) Visual Studio 17.8·MSVC 14.38.33130 하한을 `Build/Toolchain.json` `visualStudio`에 두고 Rocks.Build(vswhere `-version`·`VCToolsVersion` 확인)와 설치 마법사가 함께 읽는다(UE 5.8 `Windows_SDK.json`과 같은 값, 6.2절). (다) clang-format wheel(플랫폼별 URL·SHA-256)과 macOS·Linux .NET SDK 압축 파일(URL·SHA-512)을 `Build/Toolchain.json`으로 옮겨 `InstallFormatter.ps1`과 `Setup.sh`가 같은 출처를 쓴다(6.1절 표 밖의 설치 원본) |
 | 13(수정) | 2026-12-18 | shadow 메타에서 `SkeletalMeshComponent::bodyOverrideSource_`(`HashMap<Name, int32>`)가 RMC2205 cannot verify로 거부됐다. 원인은 Clang 22가 명시적 특수화 `Hash<Name>`·`Hash<Guid>`를 쓴 인자 그대로 내는 것이다. 4.4절에 명시적 특수화 철자 다시 쓰기를 더했다(첫 실행 색인의 두 테이블, 이름 부분은 쓴 철자에서·인자는 쓴 인자 수만큼, 레코드 철자·base·탐침 답). 리뷰(명시적 인스턴스화·특수화 안 멤버 템플릿의 이름, 기본 인자 펼침, 익명 이름공간, 포인터 안 특수화, 갈리는 철자)를 반영했다 |
 | 14(수정) | 2026-12-30 | 개정 6 (자)의 교체를 빌드 액션의 출력에만 써서, 증거·보고 파일을 쓰는 `AtomicFile`은 백신·인덱서가 대상을 열고 있을 때 여전히 경로 없는 "Access to the path is denied"로 실패했다(계획 여러 개를 함께 돌리던 중 `TextureCodecCompare`의 `build-evidence.json`에서 한 번). `FileReplace`를 Rocks.Tooling.Common으로 옮겨 `AtomicFile`·증분 기록·컴파일 DB·MetaCompiler의 셰이더 파라미터 출력이 함께 쓴다. |
+| 15(수정) | 2027-01-01 | 컴파일 DB(`compile_commands.json`)를 다른 프로세스가 삭제 공유 없이 읽는 동안에는 개정 6 (자)의 교체도 공유 위반(Win32 오류 32)으로 실패해 빌드 전체가 멈췄다. 컴파일 DB는 IDE와 문법 검사가 흔히 읽는 파일이므로, 이 파일을 쓸 때만 공유 위반을 100ms 간격으로 모두 20번까지 시도한다(`SharingRetry`, Rocks.Tooling.Common). 그래도 안 되면 파일 이름과 횟수를 밝힌 오류로 실패하고 옛 내용은 남는다. 다른 오류는 바로 실패한다. 이를 가리도록 `FileReplace`의 오류가 원인의 HResult를 지닌다. 빌드 액션의 출력과 증거·보고 파일은 전처럼 재시도하지 않는다. 시험은 `ExecutorCleanupTests`가 파일을 잡고 있는 프로그램을 흉내 내어 본다. |
