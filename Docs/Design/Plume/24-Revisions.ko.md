@@ -300,3 +300,4 @@
 - [24.188 PU7e3 Ribbon 묶음 구현](24-Revisions/24.188-Pu7e3RibbonBatches.ko.md)
 - [24.189 PU7e4a 메시 정보 보강·메시 에셋 찾기](24-Revisions/24.189-Pu7e4aMeshInfo.ko.md)
 - [24.190 PU7e4b Mesh 렌더러 상태·메시 목록 풀이·자원 묶음](24-Revisions/24.190-Pu7e4bMeshResources.ko.md)
+- [24.191 PU7e5a Ribbon·Mesh 사용 대상 태그·Ribbon static bool·정적 값 새로 고침 확장](24-Revisions/24.191-Pu7e5aRibbonMeshContract.ko.md)

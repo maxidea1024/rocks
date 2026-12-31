@@ -28,9 +28,14 @@
 #include <Plume/PlumeCompiledStaticVariable.h>
 #include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeMaterialStaticBoolParameter.h>
+#include <Plume/PlumeMeshRendererProperties.generated.h>
+#include <Plume/PlumeMeshRendererProperties.h>
+#include <Plume/PlumeRendererMaterialAccess.h>
 #include <Plume/PlumeRendererMaterialParameters.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererProperties.h>
+#include <Plume/PlumeRibbonRendererProperties.generated.h>
+#include <Plume/PlumeRibbonRendererProperties.h>
 #include <Plume/PlumeSpriteRendererProperties.generated.h>
 #include <Plume/PlumeSpriteRendererProperties.h>
 #include <PlumeCook/PlumeRefreshRendererStaticValues.h>
@@ -59,6 +64,19 @@ void SwitchValue(Array<PlumeStaticSwitchValue>& values, StringView name, bool va
     Need(item.name.TryAssign(name).IsOk(), "name was not assigned");
     item.value = value;
     Need(values.TryPushBack(Move(item)).IsOk(), "value was not added");
+}
+
+// version에 Ribbon 렌더러를 더하고 material을 건다.
+ObjectHandle SwitchRibbon(SystemCookScene& scene, StringView name, ObjectHandle material) noexcept {
+    const ObjectHandle made =
+        scene.NewInner<PlumeRibbonRendererProperties>(scene.emitterVersion, name);
+    scene.AddRef(scene.emitterVersion, &PlumeEmitterVersion::renderers, made);
+    Need(scene.Objects()
+             .SetReference(scene.Access(), made,
+                           scene.At<PlumeRibbonRendererProperties>(made).material, material)
+             .IsOk(),
+         "material was not set");
+    return made;
 }
 
 // version에 Sprite 렌더러를 더하고 material을 건다(null이면 걸지 않는다).
@@ -92,9 +110,10 @@ void SwitchBinding(SystemCookScene& scene, ObjectHandle sprite, StringView param
 
     binding.staticValue = constant;
     binding.resolvedStaticValue = resolved;
-    Need(scene.At<PlumeSpriteRendererProperties>(sprite)
-             .materialParameters.staticBoolParameters.TryPushBack(binding)
-             .IsOk(),
+    // Sprite·Ribbon·Mesh 모두 머티리얼 매개변수 목록이 있다.
+    PlumeRendererMaterialParameters* parameters =
+        PlumeRendererMaterialParametersOf(scene.At<PlumeRendererProperties>(sprite));
+    Need(parameters != nullptr && parameters->staticBoolParameters.TryPushBack(binding).IsOk(),
          "binding was not added");
 }
 
@@ -123,10 +142,9 @@ Result<void> SwitchTags(SystemCookScene& scene, Array<DerivedAssetRecipe>& recip
     return Result<void>::Success();
 }
 
-void SwitchMarker(SystemCookScene& scene) noexcept {
+void SwitchMarker(SystemCookScene& scene, StringView value = PlumeCookOutVersionValue) noexcept {
     PackageTag tag(scene.env.allocator);
-    Need(tag.key.TryAssign(PlumeCookOutVersionTagKey).IsOk() &&
-             tag.value.TryAssign(PlumeCookOutVersionValue).IsOk() &&
+    Need(tag.key.TryAssign(PlumeCookOutVersionTagKey).IsOk() && tag.value.TryAssign(value).IsOk() &&
              scene.entry.tags.TryPushBack(Move(tag)).IsOk(),
          "marker was not added");
 }
@@ -319,6 +337,9 @@ TEST(PlumeStaticSwitch_CookSwapsMaterial) {
     CHECK(SwitchHardCount(scene.env.allocator, out.sink.Bytes(), derived) == 1);
     CHECK(SwitchHardCount(scene.env.allocator, out.sink.Bytes(), fixture.materialId) == 0);
     CHECK(scene.At<PlumeSpriteRendererProperties>(sprite).material.Handle() == fixture.material);
+    // 쿠킹 동안 비운 static bool binding이 편집 값으로 돌아왔다.
+    CHECK(scene.At<PlumeSpriteRendererProperties>(sprite)
+              .materialParameters.staticBoolParameters.Size() == 2);
 }
 
 // 변수 모드 저장 칸이 컴파일 값과 다르거나 한쪽만 비면 Error(detail = slot << 32 | 렌더러 번호 —
@@ -520,6 +541,104 @@ TEST(PlumeStaticSwitch_RefreshValues) {
     REQUIRE(PlumeRefreshRendererStaticValues(scene.Objects(), scene.Access(), scene.system,
                                              compiled, true, changes));
     CHECK(changes.IsEmpty());
+}
+
+// PU7e5a(10.21.6절): Ribbon은 Sprite와 같은 길이다 — 저장 태그가 PlumeRibbon 레시피를 선언하고,
+// 쿠킹이 그 파생 instance로 material을 바꾼 뒤 편집 객체를 되돌린다. Mesh의 static bool은 아직
+// 레시피를 내지 않는다(PU7e5b).
+TEST(PlumeStaticSwitch_RibbonDeclaresAndSwaps) {
+    SwitchCookScene fixture;
+    REQUIRE(fixture.ready);
+    SystemCookScene& scene = fixture.scene;
+    const ObjectHandle ribbon = SwitchRibbon(scene, "Ribbon", fixture.material);
+    SwitchBinding(scene, ribbon, "Flag", Optional<bool>(true));
+    const ObjectHandle mesh =
+        scene.NewInner<PlumeMeshRendererProperties>(scene.emitterVersion, "Mesh");
+    scene.AddRef(scene.emitterVersion, &PlumeEmitterVersion::renderers, mesh);
+    SwitchBinding(scene, mesh, "Other", Optional<bool>(true));
+
+    Array<DerivedAssetRecipe> recipes(scene.env.allocator);
+    REQUIRE(SwitchTags(scene, recipes));
+    REQUIRE(recipes.Size() == 1);
+    CHECK(recipes[0].source == fixture.materialId);
+    CHECK(recipes[0].value.View() == "PlumeRibbon|Flag=1");
+
+    SwitchMarker(scene);
+    const AssetId derived = fixture.Derived("PlumeRibbon|Flag=1");
+    SystemCookOut out(scene.env.allocator);
+    const AssetId declared[] = {derived};
+    REQUIRE(fixture.Cook(out, declared));
+    CHECK(SwitchHardCount(scene.env.allocator, out.sink.Bytes(), derived) == 1);
+    CHECK(SwitchHardCount(scene.env.allocator, out.sink.Bytes(), fixture.materialId) == 0);
+    CHECK(scene.At<PlumeRibbonRendererProperties>(ribbon).material.Handle() == fixture.material);
+}
+
+// PU7e5a: 판 1 표지(Ribbon 레시피 선언 전)로 저장한 시스템의 Ribbon은 바꾸지 않고 쿠킹이 성공한다
+// (Warning — 다시 저장하면 선언된다). Sprite는 판 1에서도 바뀐다. 표지 판 읽기는 "1"·"2"만 안다.
+TEST(PlumeStaticSwitch_RibbonNeedsMarkerTwo) {
+    CHECK(PlumeCookOutTagVersion("1") == 1);
+    CHECK(PlumeCookOutTagVersion("2") == 2);
+    CHECK(PlumeCookOutTagVersion("3") == 0);
+    CHECK(PlumeCookOutTagVersion("") == 0);
+
+    SwitchCookScene fixture;
+    REQUIRE(fixture.ready);
+    SystemCookScene& scene = fixture.scene;
+    const ObjectHandle ribbon = SwitchRibbon(scene, "Ribbon", fixture.material);
+    SwitchBinding(scene, ribbon, "Flag", Optional<bool>(true));
+    SwitchMarker(scene, "1");
+    SystemCookOut out(scene.env.allocator);
+    REQUIRE(fixture.Cook(out, {}));
+    CHECK(SwitchHardCount(scene.env.allocator, out.sink.Bytes(), fixture.materialId) == 1);
+    CHECK(scene.At<PlumeRibbonRendererProperties>(ribbon).material.Handle() == fixture.material);
+
+    // 같은 판 1에서 Sprite는 선언된 레시피로 바뀐다.
+    SwitchCookScene spriteFixture;
+    REQUIRE(spriteFixture.ready);
+    SystemCookScene& spriteScene = spriteFixture.scene;
+    const ObjectHandle sprite = SwitchSprite(spriteScene, "Sprite", spriteFixture.material);
+    SwitchBinding(spriteScene, sprite, "Flag", Optional<bool>(true));
+    SwitchMarker(spriteScene, "1");
+    const AssetId derived = spriteFixture.Derived("PlumeSprite|Flag=1");
+    SystemCookOut spriteOut(spriteScene.env.allocator);
+    const AssetId declared[] = {derived};
+    REQUIRE(spriteFixture.Cook(spriteOut, declared));
+    CHECK(SwitchHardCount(spriteScene.env.allocator, spriteOut.sink.Bytes(), derived) == 1);
+}
+
+// PU7e5a: 저장 칸 다시 고치기는 Ribbon·Mesh의 변수 모드 binding도 채운다.
+TEST(PlumeStaticSwitch_RefreshRibbonMesh) {
+    SwitchCookScene fixture;
+    REQUIRE(fixture.ready);
+    SystemCookScene& scene = fixture.scene;
+    const ObjectHandle ribbon = SwitchRibbon(scene, "Ribbon", fixture.material);
+    SwitchBinding(scene, ribbon, "Lit", Optional<bool>(), "Emitter.Show");
+    const ObjectHandle mesh =
+        scene.NewInner<PlumeMeshRendererProperties>(scene.emitterVersion, "Mesh");
+    scene.AddRef(scene.emitterVersion, &PlumeEmitterVersion::renderers, mesh);
+    SwitchBinding(scene, mesh, "Lit", Optional<bool>(), "Emitter.Show");
+
+    SystemCookOut out(scene.env.allocator);
+    CookContext context = scene.Context(out, &fixture.opener, ObjectHandle{}, AssetId{});
+    Array<uint8> format(scene.env.allocator);
+    REQUIRE(scene.processor.Compile(context, format));
+    PlumeCompiledSystemData compiled;
+    REQUIRE(ReadPlumeCompiledSystemData(format.View(), compiled));
+
+    Array<PlumeRendererStaticValueChange> changes(scene.env.allocator);
+    REQUIRE(PlumeRefreshRendererStaticValues(scene.Objects(), scene.Access(), scene.system,
+                                             compiled, true, changes));
+    REQUIRE(changes.Size() == 2);
+    CHECK(changes[0].handle == ribbon);
+    CHECK(changes[0].after == Optional<bool>(true));
+    CHECK(changes[1].handle == mesh);
+    CHECK(changes[1].after == Optional<bool>(true));
+    CHECK(scene.At<PlumeRibbonRendererProperties>(ribbon)
+              .materialParameters.staticBoolParameters[0]
+              .resolvedStaticValue == Optional<bool>(true));
+    CHECK(scene.At<PlumeMeshRendererProperties>(mesh)
+              .materialParameters.staticBoolParameters[0]
+              .resolvedStaticValue == Optional<bool>(true));
 }
 
 } // namespace rocks::plume_static_switch_cook_test

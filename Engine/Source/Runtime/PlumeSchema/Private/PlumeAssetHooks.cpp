@@ -15,6 +15,7 @@
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
 #include <Plume/PlumeRendererProperties.generated.h>
+#include <Plume/PlumeRendererMaterialAccess.h>
 #include <Plume/PlumeRendererMaterialParameters.h>
 #include <Plume/PlumeRendererProperties.h>
 #include <Plume/PlumeScript.generated.h>
@@ -313,9 +314,6 @@ Result<void> CallBuildDependencies(const AssetTypeHookContext& context,
     return Result<void>::Success();
 }
 
-// 시스템 태그다(Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.3절 PU6d1):
-// 쿠킹 범위(CollectPlumeSystemRenderers)에 켜진 Sprite 렌더러가 있으면 머티리얼 사용 대상 유도
-// 태그 VertexInputType=PlumeSprite를 한 번 낸다(PUD443).
 // all에 있고 kept에 없는 id를 key 값으로 낸다(두 목록 모두 GuidLess 순).
 Result<void> AddDroppedAssets(AssetTagSink& sink, StringView key, Span<const AssetId> all,
                               Span<const AssetId> kept) noexcept {
@@ -337,16 +335,17 @@ Result<void> AddDroppedAssets(AssetTagSink& sink, StringView key, Span<const Ass
     return Result<void>::Success();
 }
 
-// 쿠킹에 남는 Sprite 렌더러의 static bool 머티리얼 레시피를 낸다(Docs/Design/Plume/10-Renderers/
-// 10.19-Pu6dMaterialContract.ko.md 10.19.5절 "선언"): material이 비지 않았고 User binding이 없고
-// 저장 값 목록이 비지 않을 때만이다. 같은 레시피는 sink가 하나로 합친다. 레시피에 쓸 수 없는
-// 이름이면 Error 로그 뒤 InvalidArgument로 저장을 거부한다.
+// 쿠킹에 남는 Sprite·Ribbon 렌더러의 static bool 머티리얼 레시피를 낸다(Docs/Design/Plume/
+// 10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.5절 "선언", Ribbon은 10.21.6절 — 정점 입력만
+// 다르다): material이 비지 않았고 User binding이 없고 저장 값 목록이 비지 않을 때만이다. 같은
+// 레시피는 sink가 하나로 합친다. 레시피에 쓸 수 없는 이름이면 Error 로그 뒤 InvalidArgument로
+// 저장을 거부한다.
 Result<void> DeclareStaticSwitchMaterial(const AssetTypeHookContext& context, AssetTagSink& sink,
                                          const PlumeSystemRendererEntry& entry,
-                                         const PlumeSpriteRendererProperties& sprite) noexcept {
-    const ObjectHandle material = sprite.material.Handle();
-    const PlumeRendererMaterialParameters& parameters = sprite.materialParameters;
-    if (material.IsNull() || !sprite.materialUserParamBinding.name.IsNone() ||
+                                         const PlumeSingleMaterialFields& fields) noexcept {
+    const ObjectHandle material = fields.material->Handle();
+    const PlumeRendererMaterialParameters& parameters = *fields.parameters;
+    if (material.IsNull() || !fields.userBinding->name.IsNone() ||
         parameters.staticBoolParameters.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -387,9 +386,9 @@ Result<void> DeclareStaticSwitchMaterial(const AssetTypeHookContext& context, As
     }
 
     String value(scratch);
-    if (auto encoded = EncodePlumeStaticSwitchRecipe(material::PlumeSpriteVertexInputName,
-                                                     values.View(), value);
-        !encoded) {
+    const StringView vertexInput =
+        fields.ribbon ? material::PlumeRibbonVertexInputName : material::PlumeSpriteVertexInputName;
+    if (auto encoded = EncodePlumeStaticSwitchRecipe(vertexInput, values.View(), value); !encoded) {
         return encoded;
     }
 
@@ -401,14 +400,18 @@ struct SystemTagRenderer {
     ObjectHandle handle{};
     bool enabled = true;
     bool sprite = false;
+    bool ribbon = false;
+    bool mesh = false;
     // enabledBinding이 묶였고 저장 칸 resolvedStaticEnabled가 거짓이다(10.19.4.4절).
     bool staticFalse = false;
 };
 
 // 시스템 태그다(Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.3절·
 // 10.19.4.2절). 범위는 CollectPlumeSystemRenderers(쿠킹 처리기와 같다).
-// - VertexInputType=PlumeSprite: 켜진 Sprite 렌더러가 하나라도 있으면 한 번(프로파일 설정을 모르는
-//   저장 때라, 설정이 거짓이어도 남는 렌더러 기준 — 덜 빼는 쪽).
+// - VertexInputType=PlumeSprite·PlumeRibbon: 켜진 Sprite·Ribbon 렌더러가 하나라도 있으면 종류마다
+//   한 번(프로파일 설정을 모르는 저장 때라, 설정이 거짓이어도 남는 렌더러 기준 — 덜 빼는 쪽).
+// - MeshVertexInputType=PlumeMesh: 켜진 Mesh 렌더러가 하나라도 있으면 한 번(10.21.6절 — 시스템이
+//   Hard로 참조하는 메시의 슬롯 머티리얼과 머티리얼 모두가 사용 대상, MaterialCook 유도).
 // - PlumeCookOutDisabled·PlumeCookOutStatic: 빠지는 렌더러만 참조하는 Hard 의존 id(쿠킹 구성 —
 //   CollectPackageHardDependencies를 제외 없이·제외해 부른 차이).
 // - PlumeCookOutVersion: 늘 낸다.
@@ -428,6 +431,8 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
     Array<ObjectHandle> disabled(scratch);
     Array<ObjectHandle> staticDisabled(scratch);
     bool sprite = false;
+    bool ribbon = false;
+    bool mesh = false;
     for (const PlumeSystemRendererEntry& entry : renderers) {
         SystemTagRenderer renderer;
         renderer.handle = entry.handle;
@@ -435,21 +440,27 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
             context, entry.handle, [&](const PlumeRendererProperties& properties) noexcept {
                 renderer.enabled = properties.enabled;
                 renderer.sprite = properties.AsSprite() != nullptr;
+                renderer.ribbon = properties.AsRibbon() != nullptr;
+                renderer.mesh = properties.AsMesh() != nullptr;
                 renderer.staticFalse = !properties.enabledBinding.rootName.IsEmpty() &&
                                        properties.resolvedStaticEnabled.HasValue() &&
                                        !properties.resolvedStaticEnabled.Value();
                 // 레시피는 프로파일 설정이 참인 쪽(조건 2 렌더러가 빠지는 쪽)으로만 낸다(PUD449).
-                if (!renderer.enabled || renderer.staticFalse || !renderer.sprite) {
+                PlumeSingleMaterialFields fields;
+                if (!renderer.enabled || renderer.staticFalse ||
+                    !PlumeSingleMaterialOf(properties, fields)) {
                     return Result<void>::Success();
                 }
 
-                return DeclareStaticSwitchMaterial(context, sink, entry, *properties.AsSprite());
+                return DeclareStaticSwitchMaterial(context, sink, entry, fields);
             });
         if (!read) {
             return read;
         }
 
         sprite = sprite || (renderer.enabled && renderer.sprite);
+        ribbon = ribbon || (renderer.enabled && renderer.ribbon);
+        mesh = mesh || (renderer.enabled && renderer.mesh);
         if (!renderer.enabled) {
             if (auto pushed = disabled.TryPushBack(renderer.handle); !pushed) {
                 return pushed;
@@ -466,6 +477,22 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
     if (sprite) {
         if (auto added =
                 sink.Add(material::VertexInputTypeTagKey, material::PlumeSpriteVertexInputName);
+            !added) {
+            return added;
+        }
+    }
+
+    if (ribbon) {
+        if (auto added =
+                sink.Add(material::VertexInputTypeTagKey, material::PlumeRibbonVertexInputName);
+            !added) {
+            return added;
+        }
+    }
+
+    if (mesh) {
+        if (auto added =
+                sink.Add(material::MeshVertexInputTypeTagKey, material::PlumeMeshVertexInputName);
             !added) {
             return added;
         }

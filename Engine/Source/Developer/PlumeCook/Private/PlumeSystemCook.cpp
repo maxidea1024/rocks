@@ -1114,7 +1114,7 @@ CookDependencyRule PlumeSystemCookProcessor::ClassifyCookDependency(
     for (const PackageTag& tag : entry.tags) {
         const StringView tagKey = tag.key.View();
         if (tagKey == PlumeCookOutVersionTagKey) {
-            marker = marker || tag.value.View() == PlumeCookOutVersionValue;
+            marker = marker || PlumeCookOutTagVersion(tag.value.View()) != 0;
             continue;
         }
 

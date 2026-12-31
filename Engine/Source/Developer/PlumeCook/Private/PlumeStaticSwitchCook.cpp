@@ -20,18 +20,17 @@
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/PlumeMaterialStaticBoolParameter.h>
+#include <Plume/PlumeRendererMaterialAccess.h>
 #include <Plume/PlumeRendererMaterialParameters.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererProperties.h>
-#include <Plume/PlumeSpriteRendererProperties.generated.h>
-#include <Plume/PlumeSpriteRendererProperties.h>
 #include <Plume/PlumeSystemRenderers.h>
 #include <PlumeSchema/PlumeSavedStaticSwitches.h>
 #include <PlumeSchema/PlumeStaticSwitchRecipe.h>
 #include <TargetProfiles/TargetProfile.h>
 
 // 시스템 쿠킹의 static bool 머티리얼 교체다(Docs/Design/Plume/10-Renderers/
-// 10.19-Pu6dMaterialContract.ko.md 10.19.5절).
+// 10.19-Pu6dMaterialContract.ko.md 10.19.5절, Ribbon은 10.21-Pu7eRenderConnection.ko.md 10.21.6절).
 namespace rocks {
 
 namespace {
@@ -89,7 +88,7 @@ bool StaticSwitchHasDerived(const CookContext& context, AssetId id) noexcept {
 
 // 렌더러 하나의 읽은 값이다(빌림 밖에서 쓴다).
 struct StaticSwitchRenderer {
-    bool sprite = false;
+    bool ribbon = false;
     bool staticFalse = false;
     bool userBinding = false;
     ObjectHandle material{};
@@ -119,7 +118,7 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
     registry_ = context.registry;
     access_ = context.access;
     jobs_.Clear();
-    const bool marker = PlumeHasCookOutMarker(context.entry);
+    const uint32 markerVersion = PlumeCookOutMarkerVersion(context.entry);
     const bool setting = context.profile->plumeCookOutStaticDisabledRenderers;
     const AssetId asset = StaticSwitchAsset(context);
     Array<Name> slotNames(*allocator_);
@@ -169,6 +168,7 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
         usize bad = 0;
         uint64 staleDetail = 0;
         bool stale = false;
+        bool declared = false;
         bool applies = false;
         Result<void> made = Result<void>::Success();
         {
@@ -180,17 +180,18 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
             }
 
             const PlumeRendererProperties& properties = *value.Value();
-            const PlumeSpriteRendererProperties* sprite = properties.AsSprite();
-            if (sprite == nullptr || sprite->materialParameters.staticBoolParameters.IsEmpty()) {
+            PlumeSingleMaterialFields fields;
+            if (!PlumeSingleMaterialOf(properties, fields) ||
+                fields.parameters->staticBoolParameters.IsEmpty()) {
                 continue;
             }
 
-            renderer.sprite = true;
+            renderer.ribbon = fields.ribbon;
             renderer.staticFalse = !properties.enabledBinding.rootName.IsEmpty() &&
                                    properties.resolvedStaticEnabled.HasValue() &&
                                    !properties.resolvedStaticEnabled.Value();
-            renderer.userBinding = !sprite->materialUserParamBinding.name.IsNone();
-            renderer.material = sprite->material.Handle();
+            renderer.userBinding = !fields.userBinding->name.IsNone();
+            renderer.material = fields.material->Handle();
             if (renderer.userBinding) {
                 Log::Warning(LogPlumeCook,
                              "Plume system cook of {Asset}: renderer {Renderer} of emitter "
@@ -200,10 +201,11 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
                 continue;
             }
 
-            // 이 쿠킹이 렌더러를 실제로 바꾸는가다(표지 태그와 머티리얼이 있어야 레시피를 쓴다).
-            // 바꾸지 않으면 낡은 값·쓸 수 없는 이름은 결과를 바꾸지 않으므로 Warning이다(10.19.4절
-            // 빼기 판정과 같은 규칙).
-            applies = marker && !renderer.material.IsNull();
+            // 이 쿠킹이 렌더러를 실제로 바꾸는가다(그 종류의 레시피를 선언한 표지 판과 머티리얼이
+            // 있어야 레시피를 쓴다 — Ribbon은 판 2부터). 바꾸지 않으면 낡은 값·쓸 수 없는 이름은
+            // 결과를 바꾸지 않으므로 Warning이다(10.19.4절 빼기 판정과 같은 규칙).
+            declared = markerVersion >= (renderer.ribbon ? PlumeCookOutRibbonRecipeVersion : 1u);
+            applies = declared && !renderer.material.IsNull();
             if (conflict) {
                 Log::Warning(LogPlumeCook,
                              "Plume system cook of {Asset}: renderer {Renderer} of emitter "
@@ -212,7 +214,7 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
                              asset, entry.renderer, emitterName);
             }
 
-            const auto& bindings = sprite->materialParameters.staticBoolParameters;
+            const auto& bindings = fields.parameters->staticBoolParameters;
             for (usize index = 0; index < bindings.Size(); ++index) {
                 const PlumeMaterialStaticBoolParameter& binding = bindings[index];
                 const bool constant = binding.staticValue.HasValue();
@@ -305,11 +307,12 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
             continue;
         }
 
-        if (!marker) {
+        if (!declared) {
             Log::Warning(LogPlumeCook,
                          "Plume system cook of {Asset}: renderer {Renderer} of emitter {Emitter} "
                          "has static bool bindings but the asset was saved before static switch "
-                         "materials; they are not applied until the asset is re-saved",
+                         "materials for this renderer kind; they are not applied until the asset "
+                         "is re-saved",
                          asset, entry.renderer, emitterName);
             continue;
         }
@@ -324,8 +327,9 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
         }
 
         String recipe(*allocator_);
-        if (auto encoded = EncodePlumeStaticSwitchRecipe(material::PlumeSpriteVertexInputName,
-                                                         values.View(), recipe);
+        const StringView vertexInput = renderer.ribbon ? material::PlumeRibbonVertexInputName
+                                                       : material::PlumeSpriteVertexInputName;
+        if (auto encoded = EncodePlumeStaticSwitchRecipe(vertexInput, values.View(), recipe);
             !encoded) {
             return StaticSwitchFail(context, AssetDiagnosticCode::None, encoded.Error());
         }
@@ -367,10 +371,10 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
                                     instance.Error(), 0, id.Value());
         }
 
-        PlumeStaticSwitchCookJob job;
+        PlumeStaticSwitchCookJob job(*allocator_);
         job.renderer = entry.handle;
         job.material = instance.Value();
-        if (auto pushed = jobs_.TryPushBack(job); !pushed) {
+        if (auto pushed = jobs_.TryPushBack(Move(job)); !pushed) {
             return StaticSwitchFail(context, AssetDiagnosticCode::None, pushed.Error());
         }
     }
@@ -387,22 +391,31 @@ Result<void> PlumeStaticSwitchCook::Collect(const CookContext& context, ObjectHa
 
 Result<void> PlumeStaticSwitchCook::SwapOne(PlumeStaticSwitchCookJob& job) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
-    auto borrowed =
-        registry_->ResolveForWrite<PlumeSpriteRendererProperties>(access_, job.renderer);
+    auto borrowed = registry_->ResolveForWrite<PlumeRendererProperties>(access_, job.renderer);
     auto value = borrowed ? borrowed.Value().Get()
-                          : Result<PlumeSpriteRendererProperties*>::Failure(borrowed.Error());
+                          : Result<PlumeRendererProperties*>::Failure(borrowed.Error());
     if (!value) {
         return Result<void>::Failure(value.Error());
     }
 
-    PlumeSpriteRendererProperties& sprite = *value.Value();
-    const ObjectHandle held = sprite.material.Handle();
-    if (auto set = registry_->SetReference(access_, job.renderer, sprite.material, job.material);
-        !set) {
+    // 모으기가 Sprite·Ribbon만 job으로 만든다.
+    ObjectRef<MaterialBase>* material = PlumeSingleMaterialRefOf(*value.Value());
+    PlumeRendererMaterialParameters* parameters = PlumeRendererMaterialParametersOf(*value.Value());
+    if (material == nullptr || parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const ObjectHandle held = material->Handle();
+    if (auto set = registry_->SetReference(access_, job.renderer, *material, job.material); !set) {
         return set;
     }
 
     job.material = held;
+    // 쿠킹 값에서는 적용한 static bool binding을 비운다(실행 중 "적용되지 않음" 경고는 바꾸지 못한
+    // 렌더러에만 — 10.21.6절). 되돌리면 편집 값이 돌아온다.
+    Array<PlumeMaterialStaticBoolParameter> bindings = Move(parameters->staticBoolParameters);
+    parameters->staticBoolParameters = Move(job.bindings);
+    job.bindings = Move(bindings);
     job.exchanged = !job.exchanged;
     return Result<void>::Success();
 #else
