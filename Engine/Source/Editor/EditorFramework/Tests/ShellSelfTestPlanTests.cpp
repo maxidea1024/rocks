@@ -37,10 +37,6 @@ bool Fails(const ShellSelfTestOptions& options, bool scratch = true) {
     return !plan && plan.Error() == ErrorCode::InvalidArgument;
 }
 
-} // namespace shell_self_test_plan_tests
-
-using namespace shell_self_test_plan_tests;
-
 TEST(ShellSelfTestPlan_ChoosesEverythingWithoutOptions) {
     const ShellSelfTestPlan all = MustMake({});
     CHECK(all.ChosenCount() == 7);
@@ -253,3 +249,5 @@ TEST(ShellOutputFolder_NamesEveryFolderUnderTheChosenOne) {
     REQUIRE(SetShellOutputFolder({}));
     CHECK(ShellOutputFolder() == DefaultShellOutputFolder);
 }
+
+} // namespace shell_self_test_plan_tests

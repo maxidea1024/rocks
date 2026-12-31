@@ -1,5 +1,5 @@
-// 미리 심은 grass의 메시와 머티리얼까지 보는 시험이다(Docs/Design/Terrain 6.8.8절 시험 5, 6, 10): 실제
-// 렌더 장면 subsystem과 가짜 렌더 자원 위에서 돈다.
+// 미리 심은 grass의 메시와 머티리얼까지 보는 시험이다(Docs/Design/Terrain 6.8.8절 시험 5, 6, 10):
+// 실제 렌더 장면 subsystem과 가짜 렌더 자원 위에서 돈다.
 #include <Base/InitializerList.h>
 #include <Material/EngineMaterialIds.h>
 #include <Terrain/Grass/TerrainGrassHold.h>
