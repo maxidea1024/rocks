@@ -44,6 +44,7 @@
 
 #include "IdleMovableCommands.h"
 #include "RenderLightReader.h"
+#include "RenderMaterialHoldList.h"
 #include "ShadowSettings.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::RenderSceneSubsystem)
@@ -344,6 +345,12 @@ void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
     // World를 닫는 중이라 남은 그리기의 done을 부르지 않는다.
     renderTargets_.Drawing().Detach(false);
     (void)AttachConnection(nullptr);
+    if (materialHolds_) {
+        // 남은 핸들은 이제 빈다.
+        materialHolds_->Close();
+        materialHolds_.Reset();
+    }
+
     ClearWorldScenes(world);
 }
 
@@ -416,6 +423,9 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
 
         staticLighting_.Clear(world_, *connection_);
         renderTargets_.Drawing().Detach(true);
+        if (materialHolds_) {
+            materialHolds_->Detach(*connection_);
+        }
 
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
@@ -459,6 +469,10 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     }
 
     connection_ = connection;
+    if (materialHolds_) {
+        materialHolds_->Attach();
+    }
+
     renderTargets_.Drawing().Attach(*connection, runtimeMaterials_, world_);
     ++connectionSerial_;
     scene_ = added.Value();
@@ -1386,6 +1400,10 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         return Result<void>::Success();
     }
 
+    if (materialHolds_) {
+        materialHolds_->Acquire(*connection_);
+    }
+
     // 사라진 컴포넌트의 선택 표시를 지운다(49.5절 SP-RN2b — handle generation이 달라 새 객체와
     // 섞이지 않지만 테이블이 자라지 않게).
     if (!editorSelections_.IsEmpty()) {
@@ -1565,6 +1583,11 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     PrepareLightTextures();
     PrepareSparseVolumes();
     postProcessAssets_.Prepare(*world_, *connection_);
+    // 이번 프레임의 새 사용자가 모두 잡은 뒤에 놓는다(Docs/Design/MaterialHold 4.1절).
+    if (materialHolds_) {
+        materialHolds_->FinishPrepare(*connection_, polyteUse_.usesOverrides);
+    }
+
     return Result<void>::Success();
 }
 
@@ -2581,6 +2604,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.texturesSettling = WaitsForTextures(out.pendingLoads);
     textureWaitEnded_ = textureWaitEnded_ || (texturesSettling_ && !out.texturesSettling);
     texturesSettling_ = out.texturesSettling;
+    if (materialHolds_ && connection_ != nullptr) {
+        materialHolds_->Judge(*connection_);
+    }
+
     return Result<void>::Success();
 }
 

@@ -23,12 +23,7 @@ constexpr LogCategory LogPolyteOverride{"WorldIntegration.PolyteOverride"};
 
 SceneMaterialRef
 RenderSceneSubsystem::PolyteOverrideOf(const SceneMaterialRef& material) const noexcept {
-    MaterialRenderInfo info;
-    const bool isReady = polyteUse_.usesOverrides && !material.IsNull() &&
-                         connection_->FindMaterial(material, info) &&
-                         info.state == MaterialRenderState::Ready;
-    return isReady && !info.polyteOverride.IsNull() ? SceneMaterialRef(info.polyteOverride)
-                                                    : SceneMaterialRef{};
+    return polyteUse_.usesOverrides ? connection_->PolyteOverrideOf(material) : SceneMaterialRef{};
 }
 
 SceneMaterialRef

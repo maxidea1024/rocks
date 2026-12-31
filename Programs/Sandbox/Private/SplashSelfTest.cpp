@@ -1,5 +1,7 @@
 #include "SplashSelfTest.h"
 
+#include "FirstScreenGate.h"
+
 #include <Core/Error.h>
 #include <HostConfig/HostSettings.h>
 #include <Platform/Thread.h>
@@ -49,9 +51,40 @@ int Fail(const char* reason, uint32 round) noexcept {
     return FailExitCode;
 }
 
+// 첫 화면 판정이다(9.4절): 읽는 프레임이 끼면 다시 세고, 넘치게 이어지면 준비이며, 읽기가 끝나지
+// 않아도 상한에서 끝난다. 끝난 판정은 바뀌지 않는다. 시각은 시험이 준다.
+bool CheckFirstScreenGate() noexcept {
+    using State = FirstScreenGate::State;
+    constexpr uint64 Frames = 2;
+    constexpr uint64 MaxWait = 100;
+    FirstScreenGate ready(Frames, MaxWait);
+    const bool counted =
+        ready.Update(true, 1) == State::Waiting && ready.Update(true, 2) == State::Waiting &&
+        ready.Update(false, 3) == State::Waiting && ready.Update(true, 4) == State::Waiting &&
+        ready.Update(true, 5) == State::Waiting && ready.Update(true, 6) == State::Ready &&
+        ready.Update(false, 1000) == State::Ready;
+    // 시계가 0에서 시작해도 첫 호출이 기준이다.
+    FirstScreenGate stuck(Frames, MaxWait);
+    const bool bounded = stuck.Update(false, 0) == State::Waiting &&
+                         stuck.Update(false, MaxWait - 1) == State::Waiting &&
+                         stuck.Update(false, MaxWait) == State::TimedOut &&
+                         stuck.Update(true, MaxWait + 1) == State::TimedOut;
+    // 상한이 지난 프레임이라도 그 프레임에 준비됐으면 준비다.
+    FirstScreenGate late(0, MaxWait);
+    const bool preferred =
+        late.Update(false, 7) == State::Waiting && late.Update(true, 7 + MaxWait) == State::Ready;
+    return counted && bounded && preferred;
+}
+
 } // namespace
 
 int RunSplashSelfTest(Allocator& allocator) noexcept {
+    if (!CheckFirstScreenGate()) {
+        printf("  [FAIL] splash: the first screen gate\n");
+        return FailExitCode;
+    }
+
+    printf("  [PASS] splash: the first screen gate\n");
     if (platform::QueryDesktopSessionState() == platform::DesktopSessionState::Disconnected) {
         return NotRun("the desktop session is disconnected");
     }
