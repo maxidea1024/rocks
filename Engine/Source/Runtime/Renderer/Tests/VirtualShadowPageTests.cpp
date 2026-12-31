@@ -5,6 +5,7 @@
 #include <Platform/Memory.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/VirtualShadowMapData.h>
+#include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowPageReference.h>
 #include <Renderer/VirtualShadowPageRun.h>
@@ -144,6 +145,9 @@ TEST(VirtualShadowMapList_LaysOutMaps) {
     CHECK(maps.AddClipmap(3, 0, 1, Sun(), Vec3d()).Error() == ErrorCode::InvalidArgument);
     CHECK(maps.MapCount(lamp.Value()) == 6 && maps.MapCount(far.Value()) == 1);
     CHECK(maps.MapCount(sun.Value()) == 3 && maps.FirstMap(sun.Value()) == 7);
+    // 읽는 셰이더는 표의 뒤에 붙은 맵 자료를 같은 식(번호 × 맵의 word 수)으로 찾는다.
+    CHECK(maps.FirstReadMap(sun.Value()) * VirtualShadowMapWords ==
+          maps.Blocks().Size() * VirtualShadowBlockCells + 7 * VirtualShadowMapWords);
     CHECK(maps.Maps().Size() == 10 && maps.Remaps().IsEmpty() && maps.LoweredLights() == 0);
     uint32 table = 0;
     uint32 words = 10 * VirtualShadowMapRectWords;
@@ -192,7 +196,7 @@ TEST(VirtualShadowMapData_MatchesTheProjection) {
     for (usize number = 0; number < maps.Maps().Size(); ++number) {
         const VirtualShadowMap& map = maps.Maps()[number];
         uint32 words[VirtualShadowMapWords];
-        EncodeVirtualShadowMap(map, camera, words);
+        EncodeVirtualShadowMap(map, VirtualShadowScreen{camera}, words);
         for (const Vec3d& offset : offsets) {
             const double local[4] = {offset.x - toFloat(words[VirtualShadowMapOrigin]),
                                      offset.y - toFloat(words[VirtualShadowMapOrigin + 1]),

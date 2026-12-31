@@ -62,8 +62,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       meshes_(allocator), lightmapAtlases_(allocator), subsurfaceProfiles_(allocator),
       toonProfiles_(allocator), specularProfiles_(allocator), materials_(allocator),
       sparseVolumeTextures_(allocator), sparseVolumeTextureStreaming_(allocator),
-      distanceFields_(allocator), polyte_(allocator), radia_(allocator), rayScenes_(allocator),
-      radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
+      distanceFields_(allocator), polyte_(allocator), virtualShadows_(allocator), radia_(allocator),
+      rayScenes_(allocator), radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
       terrainGrassMaps_(allocator), targetDrawRequests_(allocator),
       editorPickInstanceIds_(allocator), editorSelectedRows_(allocator), editorPickRows_(allocator),
@@ -174,6 +174,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     particleSettings_ = settings.particles;
     distanceFields_.SetSettings(settings.distanceFields);
     polyte_.SetSettings(settings.polyte);
+    virtualShadows_.SetSettings(settings.virtualShadows);
     radia_.SetSettings(settings.radia);
     rayScenes_.SetSettings(settings.rayScene);
     rayShadows_ = settings.rayShadows;
@@ -263,6 +264,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         }
     };
     viewCount_ = 0;
+    virtualShadows_.ClearFrame();
     instanceIndices_.Clear();
     instanceCandidates_.Clear();
     editorPicks_.Clear();
@@ -749,6 +751,7 @@ Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
             radia_.RemoveScene(id);
             rayScenes_.RemoveScene(id);
             polyte_.RemoveScene(id);
+            virtualShadows_.RemoveScene(id);
             terrainPolyte_.RemoveScene(id);
             (void)gpuScenes_.TryRemoveAt(index);
             usize kept = 0;

@@ -67,6 +67,12 @@ struct alignas(16) VirtualShadowRequestParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowFlags;
 };
 
+// 그 상수다(16 byte). x가 0이 아니면 거친 페이지만 두는 맵의 페이지도 요청한다.
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowRequestRoot", RootConstants)
+struct alignas(16) VirtualShadowRequestConstants {
+    shader::ShaderUint4 virtualShadowRequest;
+};
+
 // 보통 메시를 페이지에 나눠 놓는 CS들의 자원이다(5.5절). 버퍼의 배치는
 // Shared/VirtualShadowMeshLayout.h다. CS마다 저마다 일부만 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowMeshResources")

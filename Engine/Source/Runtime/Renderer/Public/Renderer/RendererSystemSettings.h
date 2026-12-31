@@ -30,6 +30,7 @@
 #include <Renderer/SpecularProfileAtlas.h>
 #include <Renderer/ToonProfileAtlas.h>
 #include <Renderer/TranslucencyLightingVolume.h>
+#include <Renderer/VirtualShadowSettings.h>
 #include <Renderer/VirtualTextureSettings.h>
 #include <Renderer/VolumeLightmapSamples.h>
 #include <Renderer/VolumeLightmapUploadPlan.h>
@@ -119,6 +120,9 @@ struct RendererSystemSettings {
     DistanceFieldSettings distanceFields;
     // render.polyte.*다(Docs/Design/Polyte).
     PolyteSettings polyte;
+    // 가상 그림자(Docs/Design/VirtualShadows 7.3절)다. 콘솔 변수는 캐시와 무효화까지 끝난 뒤에
+    // 둔다. 그때까지는 꺼져 있다.
+    VirtualShadowSettings virtualShadows;
     // render.radia.*다(37.5f절).
     RadiaSettings radia;
     // render.ray_scene.*다(Docs/Design/RayScene 4.5절).

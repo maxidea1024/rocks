@@ -27,6 +27,9 @@ VirtualShadowSettings ClampVirtualShadowSettings(const VirtualShadowSettings& se
         math::Clamp(settings.lastClipmapLevel, out.firstClipmapLevel, VirtualShadowMaxClipmapLevel);
     out.directionalBias = ClampBias(settings.directionalBias);
     out.localBias = ClampBias(settings.localBias);
+    out.normalBias = math::IsFinite(settings.normalBias)
+                         ? math::Clamp(settings.normalBias, 0.0f, VirtualShadowMaxNormalBias)
+                         : 0.0f;
     return out;
 }
 

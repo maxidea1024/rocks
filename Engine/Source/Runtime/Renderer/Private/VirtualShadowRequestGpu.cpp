@@ -31,7 +31,7 @@ graphics::PipelineBindingNames BindingNames() noexcept {
 }
 
 bool HasInputs(const VirtualShadowRequestInputs& inputs) noexcept {
-    return inputs.bindings != nullptr && !inputs.pages.maps.IsNull() &&
+    return inputs.bindings != nullptr && !inputs.pages.table.IsNull() &&
            !inputs.pages.requests.IsNull() && !inputs.pages.flags.IsNull() &&
            !inputs.lightData.IsNull() && !inputs.lightGrid.IsNull() && !inputs.depth.IsNull() &&
            !inputs.gbufferA.IsNull() && !inputs.gbufferB.IsNull() && inputs.renderSize.x > 0 &&
@@ -83,7 +83,8 @@ Result<void> AddVirtualShadowRequestPass(RenderGraph& graph, PipelineCache& cach
     }
 
     radia_lighting::GraphViews views(graph);
-    parameters->virtualShadowMaps.view = inputs.pages.maps;
+    // 광원 데이터의 맵 번호가 읽는 쪽의 것이므로 표의 끝에 있는 맵 자료를 읽는다.
+    parameters->virtualShadowMaps.view = views.Read(inputs.pages.table);
     parameters->virtualShadowLightData.view = inputs.lightData;
     parameters->virtualShadowLightGrid.view = inputs.lightGrid;
     parameters->sceneDepth.texture = inputs.depth;
@@ -95,14 +96,15 @@ Result<void> AddVirtualShadowRequestPass(RenderGraph& graph, PipelineCache& cach
         return status;
     }
 
+    VirtualShadowRequestConstants constants{};
+    constants.virtualShadowRequest.x = inputs.includeCoarseOnly ? 1 : 0;
     constexpr int32 Stride = virtual_shadow_request_gpu::RequestStride;
     const IntVec2 threads{(inputs.renderSize.x + Stride - 1) / Stride,
                           (inputs.renderSize.y + Stride - 1) / Stride};
     return engine_compute::AddSharedDispatch(
         graph, cache, shaders, opened.pass.entry, *opened.pass.map,
-        virtual_shadow_request_gpu::BindingNames(), parameters, engine_compute::NoConstants{},
-        *inputs.bindings, opened.slots, post_pass::GroupsOf(threads),
-        virtual_shadow_request_gpu::RequestPassName);
+        virtual_shadow_request_gpu::BindingNames(), parameters, constants, *inputs.bindings,
+        opened.slots, post_pass::GroupsOf(threads), virtual_shadow_request_gpu::RequestPassName);
 }
 
 } // namespace rocks::render

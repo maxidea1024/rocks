@@ -16,7 +16,7 @@
 // lane에서만 부른다.
 //
 // 사용 예(GBuffer 뒤, 화면마다):
-//   auto pages = virtualShadowPages.BeginView(frame, view, camera);
+//   auto pages = virtualShadowPages.BeginView(frame, view, screen);
 //   VirtualShadowRequestInputs inputs;
 //   inputs.pages = pages.Value();
 //   ... // View 상수, GBuffer, 광원 데이터, light grid, 그리는 크기
@@ -47,6 +47,9 @@ struct VirtualShadowRequestInputs {
     GraphTexture gbufferA;
     GraphTexture gbufferB;
     IntVec2 renderSize{0, 0};
+    // 광선 추적 광원(VirtualShadowMapList::SetCoarseOnly)의 페이지도 화소로 요청한다. 광선 장면이
+    // 준비되지 않아 화면이 그림자 맵을 읽는 프레임이다(8.5절).
+    bool includeCoarseOnly = false;
 };
 
 // 셰이더를 연다. 오류: 이 장치의 셰이더 집합에 없으면 NotFound, 장치가 받지 않으면

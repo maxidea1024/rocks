@@ -9,6 +9,7 @@
 #include <Renderer/RendererLog.h>
 #include <Renderer/VirtualShadowMapData.h>
 #include <Renderer/VirtualShadowMapList.h>
+#include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowSettings.h>
 #include <RendererShaders/VirtualShadowShaderParameters.h>
 #include <RendererShaders/VirtualShadowShaderParameters.shaderparams.h>
@@ -29,6 +30,7 @@ namespace layout = virtual_shadow_layout;
 
 TraceScopeName ClearTablePassName("Renderer.VirtualShadowClearTable");
 TraceScopeName ClearRunPassName("Renderer.VirtualShadowClearRun");
+TraceScopeName CopyMapsPassName("Renderer.VirtualShadowCopyMaps");
 TraceScopeName ClearBoardPassName("Renderer.VirtualShadowClearStats");
 TraceScopeName MarkPassName("Renderer.VirtualShadowMarkPages");
 TraceScopeName UpdatePassName("Renderer.VirtualShadowUpdatePages");
@@ -119,24 +121,56 @@ private:
     Result<void> status_ = Result<void>::Success();
 };
 
-Result<GraphBufferView> UploadMaps(RenderGraph& graph, const VirtualShadowMapList& maps,
-                                   const Vec3d& camera) noexcept {
+Result<GraphBuffer> UploadMaps(RenderGraph& graph, const VirtualShadowMapList& maps,
+                               const VirtualShadowScreen& screen) noexcept {
     const Span<const VirtualShadowMap> list = maps.Maps();
     auto words = graph.Arena().TryNewArray<uint32>(list.Size() * layout::VirtualShadowMapWords);
     if (!words) {
-        return Result<GraphBufferView>::Failure(words.Error());
+        return Result<GraphBuffer>::Failure(words.Error());
     }
 
     for (usize number = 0; number < list.Size(); ++number) {
-        EncodeVirtualShadowMap(list[number], camera,
+        EncodeVirtualShadowMap(list[number], screen,
                                words.Value().Slice(number * layout::VirtualShadowMapWords,
                                                    layout::VirtualShadowMapWords));
     }
 
-    return engine_compute::UploadRawBuffer(
-        graph,
-        engine_compute::BytesOf(Span<const uint32>(words.Value().Data(), words.Value().Size())),
-        "VirtualShadowMaps");
+    const Span<const uint8> bytes =
+        engine_compute::BytesOf(Span<const uint32>(words.Value().Data(), words.Value().Size()));
+    graphics::BufferDesc desc;
+    desc.size = bytes.Size();
+    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw;
+    auto buffer = graph.CreateBuffer(desc, "VirtualShadowMaps");
+    if (!buffer) {
+        return buffer;
+    }
+
+    if (auto uploaded = graph.UploadBuffer(buffer.Value(), bytes); !uploaded) {
+        return Result<GraphBuffer>::Failure(uploaded.Error());
+    }
+
+    return buffer;
+}
+
+// 이 화면의 맵 자료를 표의 끝에 놓는다(8.3절).
+Result<void> CopyMaps(RenderGraph& graph, GraphBuffer maps, GraphBuffer table, uint64 tableBytes,
+                      uint64 mapBytes) noexcept {
+    GraphPassAccesses accesses(graph);
+    accesses.Buffer(maps, graphics::ResourceAccess::CopySource)
+        .Buffer(table, graphics::ResourceAccess::CopyDestination);
+    auto copied =
+        graph.AddPass(CopyMapsPassName, GraphPassKind::Copy, GraphPassFlags::None, accesses,
+                      [maps, table, tableBytes, mapBytes](GraphPassContext& pass) noexcept {
+                          auto result = pass.Commands().CopyBuffer(pass.Buffer(table), tableBytes,
+                                                                   pass.Buffer(maps), 0, mapBytes);
+                          if (!result) {
+                              Log::Error(LogRenderer,
+                                         "The virtual shadow map data could not be copied "
+                                         "({Error}); virtual shadows are wrong in this view",
+                                         ErrorCodeName(result.Error()));
+                          }
+                      });
+    return copied ? Result<void>::Success() : Result<void>::Failure(copied.Error());
 }
 
 Result<GraphBufferView> UploadRemaps(RenderGraph& graph,
@@ -373,7 +407,9 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
                                                   "VirtualShadowBlocks");
     auto remaps = UploadRemaps(graph, maps.Remaps());
     auto table = radia_lighting::CreateRawBuffer(
-        graph, uint64{maps.Blocks().Size()} * layout::VirtualShadowBlockCells,
+        graph,
+        uint64{maps.Blocks().Size()} * layout::VirtualShadowBlockCells +
+            uint64{maps.Maps().Size()} * layout::VirtualShadowMapWords,
         "VirtualShadowTable");
     if (!blocks || !remaps || !table) {
         return Result<void>::Failure(!blocks   ? blocks.Error()
@@ -396,9 +432,9 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
                                        "Virtual shadow page table");
 }
 
-Result<VirtualShadowPageBuffers> VirtualShadowPagesGpu::BeginView(const SceneGpuFrame& frame,
-                                                                  uint32 view,
-                                                                  const Vec3d& camera) noexcept {
+Result<VirtualShadowPageBuffers>
+VirtualShadowPagesGpu::BeginView(const SceneGpuFrame& frame, uint32 view,
+                                 const VirtualShadowScreen& screen) noexcept {
     using namespace virtual_shadow_pages_gpu;
     using Out = Result<VirtualShadowPageBuffers>;
     if (step_ != Step::Frame || runIndex_ >= inputs_.viewCount) {
@@ -407,7 +443,7 @@ Result<VirtualShadowPageBuffers> VirtualShadowPagesGpu::BeginView(const SceneGpu
 
     RenderGraph& graph = frame.graph;
     const uint64 cells = uint64{inputs_.maps->Blocks().Size()} * layout::VirtualShadowBlockCells;
-    auto maps = UploadMaps(graph, *inputs_.maps, camera);
+    auto maps = UploadMaps(graph, *inputs_.maps, screen);
     auto requests = radia_lighting::CreateRawBuffer(graph, cells, "VirtualShadowRequests");
     auto flags =
         radia_lighting::CreateRawBuffer(graph, inputs_.maps->FlagWords(), "VirtualShadowFlags");
@@ -425,7 +461,21 @@ Result<VirtualShadowPageBuffers> VirtualShadowPagesGpu::BeginView(const SceneGpu
 
     run_ = Run{};
     run_.view = view;
-    run_.maps = maps.Value();
+    graphics::BufferViewDesc mapsDesc;
+    mapsDesc.kind = graphics::BufferViewKind::Raw;
+    auto mapsView = graph.CreateBufferView(maps.Value(), mapsDesc);
+    if (!mapsView) {
+        return Out::Failure(mapsView.Error());
+    }
+
+    if (auto copied = CopyMaps(graph, maps.Value(), table_, cells * sizeof(uint32),
+                               uint64{inputs_.maps->Maps().Size()} * layout::VirtualShadowMapWords *
+                                   sizeof(uint32));
+        !copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    run_.maps = mapsView.Value();
     run_.requests = requests.Value();
     run_.flags = flags.Value();
     run_.state = state.Value();

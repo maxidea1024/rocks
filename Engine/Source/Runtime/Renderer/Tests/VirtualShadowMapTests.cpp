@@ -587,19 +587,23 @@ TEST(VirtualShadowSettings_Clamp) {
     low.lastClipmapLevel = -5;
     low.directionalBias = {-9.0f, 9.0f};
     low.localBias = {platform::PlatformMath::QuietNaN<float>(), 1.0f};
+    low.normalBias = -1.0f;
     low = ClampVirtualShadowSettings(low);
     CHECK(low.maxPages == VirtualShadowMinPages);
     CHECK(low.firstClipmapLevel == 0 && low.lastClipmapLevel == 0);
     CHECK((low.directionalBias == VirtualShadowResolutionBias{-4.0f, 4.0f}));
     CHECK((low.localBias == VirtualShadowResolutionBias{0.0f, 1.0f}));
+    CHECK(low.normalBias == 0.0f);
     VirtualShadowSettings high;
     high.maxPages = 1u << 20;
     high.firstClipmapLevel = 40;
     high.lastClipmapLevel = 50;
+    high.normalBias = 1.0e6f;
     high = ClampVirtualShadowSettings(high);
     CHECK(high.maxPages == VirtualShadowMaxPages);
     CHECK(high.firstClipmapLevel == VirtualShadowMaxClipmapLevel);
     CHECK(high.lastClipmapLevel == VirtualShadowMaxClipmapLevel);
+    CHECK(high.normalBias == VirtualShadowMaxNormalBias);
 }
 
 } // namespace virtual_shadow_map_tests_file

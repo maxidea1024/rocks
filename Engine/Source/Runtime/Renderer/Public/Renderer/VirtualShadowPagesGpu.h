@@ -3,7 +3,6 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderBase/RenderHandle.h>
@@ -22,6 +21,7 @@ namespace rocks::render {
 class ShaderSet;
 class VirtualShadowMapList;
 struct LightGridPipelines;
+struct VirtualShadowScreen;
 struct VirtualShadowPageConstants;
 struct VirtualShadowPageParameters;
 
@@ -59,7 +59,9 @@ struct VirtualShadowPageBuffers {
     // 요청과 받는 곳 mask다. BeginView와 FinishView 사이의 pass가 여기에 적는다.
     GraphBuffer requests;
     GraphBuffer flags;
-    // 페이지 표, 페이지 기록, 깊이의 풀이다. 표는 이 프레임의 화면들이 함께 쓴다.
+    // 페이지 표, 페이지 기록, 깊이의 풀이다. 표는 이 프레임의 화면들이 함께 쓴다. 표의 끝에는 이
+    // 화면의 맵 자료가 이어져 있다. 그림자를 읽는 셰이더는 표 하나와 풀만 묶고
+    // VirtualShadowMapList::FirstReadMap의 번호를 쓴다(8.3절).
     GraphBuffer table;
     GraphBuffer records;
     GraphTexture depths;
@@ -73,7 +75,7 @@ struct VirtualShadowPageBuffers {
 //   pages.RequestReadback(frame);                 // 그래프 기록 전
 //   if (auto begun = pages.BeginFrame(frame, inputs); !begun) { ... }
 //   for (화면마다) {
-//       auto buffers = pages.BeginView(frame, view, cameraLocation);
+//       auto buffers = pages.BeginView(frame, view, VirtualShadowScreenOf(renderView, bias));
 //       ... buffers.requests에 요청을 적는 pass들 ...
 //       auto done = pages.FinishView(frame, coarseMarks);
 //       ... 표를 읽고 그리는 pass들 ...
@@ -112,7 +114,7 @@ public:
     // 화면 하나의 요청을 받을 준비를 한다. view는 맵 목록에 준 화면 번호다. 번호가 작은 화면부터
     // 부른다.
     ROCKS_RENDERER_API Result<VirtualShadowPageBuffers>
-    BeginView(const SceneGpuFrame& frame, uint32 view, const Vec3d& camera) noexcept;
+    BeginView(const SceneGpuFrame& frame, uint32 view, const VirtualShadowScreen& screen) noexcept;
 
     // marks와 앞서 적은 요청으로 페이지를 주고, 표를 만들고, 새로 그릴 페이지를 초기화한다.
     ROCKS_RENDERER_API Result<void> FinishView(const SceneGpuFrame& frame,

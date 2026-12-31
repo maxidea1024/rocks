@@ -20,7 +20,8 @@ inline constexpr shader::ShaderParameterLayout PageLayouts[] = {
     shader::ShaderParameterLayoutOf<VirtualShadowPageConstants>()};
 inline constexpr shader::ShaderParameterLayout RequestLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
-    shader::ShaderParameterLayoutOf<VirtualShadowRequestParameters>()};
+    shader::ShaderParameterLayoutOf<VirtualShadowRequestParameters>(),
+    shader::ShaderParameterLayoutOf<VirtualShadowRequestConstants>()};
 
 inline constexpr shader::ShaderParameterLayout MeshLayouts[] = {
     shader::ShaderParameterLayoutOf<VirtualShadowMeshParameters>(),

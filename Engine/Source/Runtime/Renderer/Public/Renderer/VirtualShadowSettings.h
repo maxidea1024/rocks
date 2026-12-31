@@ -17,6 +17,7 @@ inline constexpr uint32 VirtualShadowMinPages = 512;
 inline constexpr uint32 VirtualShadowMaxPages = 16384;
 inline constexpr int32 VirtualShadowMaxClipmapLevel = 30;
 inline constexpr float VirtualShadowMaxResolutionBias = 4.0f;
+inline constexpr float VirtualShadowMaxNormalBias = 100.0f;
 
 // 가상 그림자의 설정이다(Docs/Design/VirtualShadows 7.3절 — CVar render.virtual_shadows.*).
 struct VirtualShadowSettings {
@@ -28,6 +29,9 @@ struct VirtualShadowSettings {
     int32 lastClipmapLevel = 22;
     VirtualShadowResolutionBias directionalBias;
     VirtualShadowResolutionBias localBias{0.0f, 1.0f};
+    // 읽는 점을 면의 법선 쪽으로 미는 정도다. 1이면 그 거리에서 보이는 화면 반폭의 1/1000이다. 크면
+    // 닿은 곳의 그림자가 뜨고, 작으면 면이 자기 그림자로 얼룩진다.
+    float normalBias = 0.5f;
 
     bool operator==(const VirtualShadowSettings&) const noexcept = default;
 };

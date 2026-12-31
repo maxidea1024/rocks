@@ -23,6 +23,7 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowPagesGpu.h>
@@ -110,6 +111,11 @@ private:
     bool BuildView() noexcept;
     void BuildLights() noexcept;
     bool BuildMaps() noexcept;
+    // 광선 장면이 준비되지 않은 프레임을 흉내 내는 판이다.
+    bool IncludesCoarseOnly() const noexcept {
+        return round_ % 4 == 1;
+    }
+
     void BuildScene() noexcept;
     void ExpectPixel(IntVec2 pixel, const render::GBufferTexels& texels, float depth) noexcept;
     bool CommitView() noexcept;
@@ -306,7 +312,9 @@ bool RequestTest::BuildMaps() noexcept {
     ok = ok && maps_.Finish().IsOk();
     // 지금까지 firstMap에는 목록의 번호가 들어 있다.
     for (uint32 index = 0; ok && index < LightCount; ++index) {
-        lights_[index].firstMap = index == AtlasOnly ? 0 : maps_.FirstMap(lights_[index].firstMap);
+        const uint32 light = lights_[index].firstMap;
+        lights_[index].firstMap = index == AtlasOnly ? 0 : maps_.FirstMap(light);
+        lights_[index].firstReadMap = index == AtlasOnly ? 0 : maps_.FirstReadMap(light);
     }
 
     return Check(ok, "the map list is built");
@@ -449,8 +457,9 @@ bool RequestTest::AddRequest(render::RenderGraph& graph,
         render::PackForwardLightData(lights_[index].desc, view_.cameraLocation, cells, true);
         // atlas를 쓰는 광원의 칸은 view의 수다.
         cells[render::ForwardLightShadowRow].y =
-            index == AtlasOnly ? 1.0f
-                               : render::ForwardLightVirtualShadowValue(lights_[index].firstMap);
+            index == AtlasOnly
+                ? 1.0f
+                : render::ForwardLightVirtualShadowValue(lights_[index].firstReadMap);
     }
 
     // 셀 하나의 머리(시작, 수)와 목록이다. 짝수 판은 목록이 넘친 셀이라 모든 local 광원을 읽는다.
@@ -486,6 +495,7 @@ bool RequestTest::AddRequest(render::RenderGraph& graph,
     inputs.gbufferA = gbufferA.Value();
     inputs.gbufferB = gbufferB.Value();
     inputs.renderSize = ViewSize;
+    inputs.includeCoarseOnly = IncludesCoarseOnly();
     return render::AddVirtualShadowRequestPass(graph, cache_, shaders_, request_, inputs).IsOk();
 }
 
@@ -510,7 +520,7 @@ bool RequestTest::Record() noexcept {
         return false;
     }
 
-    auto buffers = pages_.BeginView(frame, 0, view_.cameraLocation);
+    auto buffers = pages_.BeginView(frame, 0, render::VirtualShadowScreenOf(view_, 0.5f));
     if (!Check(buffers.IsOk(), "the view begins") ||
         !Check(AddRequest(graph, buffers.Value()), "the request pass is added")) {
         return false;
@@ -607,8 +617,11 @@ void RequestTest::RunRound() noexcept {
     }
 
     const bool orthographic = view_.projection == render::ViewProjection::Orthographic;
-    ok = ok && Check(expected_.Begin(maps_, view_.cameraLocation, orthographic).IsOk(),
-                     "the expected requests allocate");
+    ok =
+        ok &&
+        Check(
+            expected_.Begin(maps_, view_.cameraLocation, orthographic, IncludesCoarseOnly()).IsOk(),
+            "the expected requests allocate");
     if (ok) {
         BuildScene();
         if (CommitView() && Record()) {

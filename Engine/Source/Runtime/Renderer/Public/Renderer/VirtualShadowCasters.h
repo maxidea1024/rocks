@@ -99,6 +99,11 @@ public:
         return polyteCasters_.View();
     }
 
+    // 그 인스턴스들의 장면 행이다(오름차순). 인스턴스가 하나도 닿지 않는 행은 없다.
+    Span<const uint32> PolyteRows() const noexcept {
+        return polyteRows_.View();
+    }
+
     // 보통 메시로 그리는 장면 행이다(오름차순). 인스턴스가 하나도 닿지 않는 행은 없다.
     Span<const VirtualShadowMeshRow> MeshRows() const noexcept {
         return meshRows_.View();
@@ -137,6 +142,7 @@ private:
     VisibleInstances chunks_;
     // chunks_.chunks와 나란한 맵의 bit다.
     Array<uint32> chunkMaps_;
+    Array<uint32> polyteRows_;
     Array<VirtualShadowCaster> polyteCasters_;
     Array<VirtualShadowMeshRow> meshRows_;
     Array<VirtualShadowCaster> meshCasters_;

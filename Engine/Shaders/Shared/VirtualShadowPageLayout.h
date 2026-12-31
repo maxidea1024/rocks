@@ -16,8 +16,8 @@ namespace rocks::render::virtual_shadow_layout {
 // 맵, 뷰, 버퍼 자리가 없다는 뜻이다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowNone = ~0u;
 
-// ---- 맵 자료(2.4절): 맵마다 32칸 ----
-ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapWords = 32u;
+// ---- 맵 자료(2.4절): 맵마다 64칸 ----
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapWords = 64u;
 // 원점에서 잰 위치 → clip(행 벡터 × 행렬, 행부터 16칸)과, 카메라에서 잰 원점(3칸)이다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapClipRows = 0u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapOrigin = 16u;
@@ -39,6 +39,10 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapView = 29u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapTexelSize = 30u;
 // 화소 하나가 켜는 받는 곳 mask의 반지름(float, texel)이다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapMaskRadius = 31u;
+// 이 화면의 화소 하나의 폭과, 읽는 점을 법선 쪽으로 미는 거리(float, cm)다. 원근 화면은 앞의 것이 화면 깊이 1 cm,
+// 뒤의 것이 카메라 거리 1 cm마다의 값이다. 모든 맵이 같은 값을 갖는다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapPixelSize = 32u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapNormalBias = 33u;
 
 // 맵의 플래그다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapClipmap = 1u << 0u;
@@ -46,6 +50,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapClipmap = 1u << 0u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapStaticLayer = 1u << 1u;
 // 화면 화소로 페이지를 요청하지 않는다. 거친 페이지만 둔다(광선 추적 광원 — 3.4절).
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapCoarseOnly = 1u << 2u;
+// 이 화면이 직교 투영이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapOrthographicView = 1u << 3u;
 
 // ---- 표의 묶음: 64칸은 한 맵의 것이다 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowBlockCells = 64u;

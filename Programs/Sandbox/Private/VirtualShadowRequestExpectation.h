@@ -28,6 +28,8 @@ struct VirtualShadowRequestLight {
     rocks::render::RenderLightDesc desc;
     // 맵 목록의 첫 맵 번호다. shadowed가 거짓이면 쓰지 않는다.
     rocks::uint32 firstMap = 0;
+    // 셰이더가 광원 데이터에서 읽는 번호다(VirtualShadowMapList::FirstReadMap).
+    rocks::uint32 firstReadMap = 0;
     bool shadowed = false;
 };
 
@@ -53,9 +55,11 @@ public:
 
     explicit VirtualShadowRequestExpectation(rocks::Allocator& allocator) noexcept;
 
-    // maps는 CompareMask까지 살아 있어야 한다. 오류: OutOfMemory.
+    // maps는 CompareMask까지 살아 있어야 한다. includeCoarseOnly는
+    // VirtualShadowRequestInputs::includeCoarseOnly다. 오류: OutOfMemory.
     rocks::Result<void> Begin(const rocks::render::VirtualShadowMapList& maps,
-                              const rocks::Vec3d& camera, bool orthographic) noexcept;
+                              const rocks::Vec3d& camera, bool orthographic,
+                              bool includeCoarseOnly) noexcept;
 
     void Add(const VirtualShadowRequestPixel& pixel,
              const VirtualShadowRequestLight& light) noexcept;
@@ -112,6 +116,7 @@ private:
     const rocks::render::VirtualShadowMapList* maps_ = nullptr;
     rocks::Vec3d camera_;
     bool orthographic_ = false;
+    bool includeCoarseOnly_ = false;
     Place places_[MaxPlaces];
     rocks::uint32 placeCount_ = 0;
     // 칸마다의 bit다: 0 = 꼭 있어야 한다, 1 = 있어도 된다.

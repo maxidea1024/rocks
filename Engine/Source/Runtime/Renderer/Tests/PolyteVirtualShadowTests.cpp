@@ -16,6 +16,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/VirtualShadowCasters.h>
 #include <Renderer/VirtualShadowMapData.h>
+#include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <Shared/PolyteCullLayout.h>
@@ -228,7 +229,7 @@ TEST(PolyteVirtualShadowView_MaterialViewComesFromTheMap) {
         sawClipmap = sawClipmap || map.clipmap;
         sawPerspective = sawPerspective || !map.clipmap;
         uint32 words[VirtualShadowMapWords] = {};
-        EncodeVirtualShadowMap(map, Vec3d(100.0, -200.0, 300.0), words);
+        EncodeVirtualShadowMap(map, VirtualShadowScreen{Vec3d(100.0, -200.0, 300.0)}, words);
         const auto columnOf = [&words](uint32 column) noexcept {
             const uint32 first = VirtualShadowMapClipRows + column;
             return Vec3d(platform::BitCast<float>(words[first]),

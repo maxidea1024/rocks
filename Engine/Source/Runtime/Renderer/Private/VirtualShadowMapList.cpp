@@ -345,4 +345,11 @@ uint32 VirtualShadowMapList::MapCount(uint32 light) const noexcept {
     return lights_[light].mapCount;
 }
 
+uint32 VirtualShadowMapList::FirstReadMap(uint32 light) const noexcept {
+    using namespace virtual_shadow_layout;
+    static_assert(VirtualShadowBlockCells % VirtualShadowMapWords == 0);
+    return static_cast<uint32>(blocks_.Size()) * (VirtualShadowBlockCells / VirtualShadowMapWords) +
+           lights_[light].firstMap;
+}
+
 } // namespace rocks::render

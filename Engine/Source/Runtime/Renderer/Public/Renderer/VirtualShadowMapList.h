@@ -109,6 +109,13 @@ public:
     // 하나가 이어진다.
     ROCKS_RENDERER_API uint32 FirstMap(uint32 light) const noexcept;
     ROCKS_RENDERER_API uint32 MapCount(uint32 light) const noexcept;
+    // 그림자를 읽는 셰이더에 주는 첫 맵 번호다. 그 셰이더들은 맵 자료를 페이지 표의 끝에서 읽으므로
+    // (Docs/Design/VirtualShadows 8.3절) 번호가 표의 크기만큼 뒤에서 시작한다. 페이지를 관리하고
+    // 그리는 pass에는 FirstMap을 쓴다.
+    //
+    // 사용 예:
+    //   cells[ForwardLightShadowRow].y = ForwardLightVirtualShadowValue(maps.FirstReadMap(light));
+    ROCKS_RENDERER_API uint32 FirstReadMap(uint32 light) const noexcept;
 
     Span<const VirtualShadowMap> Maps() const noexcept {
         return maps_.View();

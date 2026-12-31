@@ -77,7 +77,7 @@ inline constexpr uint32 ForwardLightShadowRow = 6;
 // 한다.
 //
 // 사용 예:
-//   cells[ForwardLightShadowRow].y = ForwardLightVirtualShadowValue(maps.FirstMap(light));
+//   cells[ForwardLightShadowRow].y = ForwardLightVirtualShadowValue(maps.FirstReadMap(light));
 constexpr float ForwardLightVirtualShadowValue(uint32 firstMap) noexcept {
     return -static_cast<float>(firstMap + 1);
 }

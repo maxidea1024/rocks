@@ -52,11 +52,12 @@ VirtualShadowRequestExpectation::VirtualShadowRequestExpectation(Allocator& allo
 }
 
 Result<void> VirtualShadowRequestExpectation::Begin(const VirtualShadowMapList& maps,
-                                                    const Vec3d& camera,
-                                                    bool orthographic) noexcept {
+                                                    const Vec3d& camera, bool orthographic,
+                                                    bool includeCoarseOnly) noexcept {
     maps_ = &maps;
     camera_ = camera;
     orthographic_ = orthographic;
+    includeCoarseOnly_ = includeCoarseOnly;
     requests_.Clear();
     mask_.Clear();
     if (auto sized = requests_.TryResize(maps.Blocks().Size() * VirtualShadowBlockCells); !sized) {
@@ -315,8 +316,10 @@ void VirtualShadowRequestExpectation::MarkMask(const Place& place, bool transmis
 void VirtualShadowRequestExpectation::Add(const VirtualShadowRequestPixel& pixel,
                                           const VirtualShadowRequestLight& light) noexcept {
     using namespace virtual_shadow_request_expectation;
-    if (!light.shadowed || maps_->Maps()[light.firstMap].coarseOnly ||
-        IsModel(pixel.shadingModel, ShadingModel::Unlit)) {
+    // 여러 겹 화소는 광선 추적 광원의 페이지도 요청한다.
+    const bool skipsLight = light.shadowed && maps_->Maps()[light.firstMap].coarseOnly &&
+                            !includeCoarseOnly_ && !pixel.layered;
+    if (!light.shadowed || skipsLight || IsModel(pixel.shadingModel, ShadingModel::Unlit)) {
         return;
     }
 

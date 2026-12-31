@@ -9,6 +9,7 @@
 #include <Core/Move.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowCasters.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -203,7 +204,7 @@ VirtualShadowTestStage::AddPages(const render::SceneGpuFrame& frame) noexcept {
         return nullptr;
     }
 
-    auto buffers = pages_.BeginView(frame, 0, view_.cameraLocation);
+    auto buffers = pages_.BeginView(frame, 0, render::VirtualShadowScreenOf(view_, 0.5f));
     if (!test_.Check(buffers.IsOk() && pages_.FinishView(frame, marks_.View()).IsOk(),
                      "the pages are given")) {
         return nullptr;

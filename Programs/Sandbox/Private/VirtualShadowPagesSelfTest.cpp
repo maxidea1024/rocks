@@ -16,6 +16,7 @@
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowPageReference.h>
 #include <Renderer/VirtualShadowPageRun.h>
@@ -308,7 +309,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     render::GraphBuffer table;
     for (uint32 view = 0; view < viewCount_; ++view) {
         ViewMarks& target = views_[view];
-        auto buffers = pages_.BeginView(frame, view, camera_);
+        auto buffers = pages_.BeginView(frame, view, render::VirtualShadowScreen{camera_});
         if (!Check(buffers.IsOk(), "the view begins")) {
             return false;
         }

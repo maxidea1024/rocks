@@ -58,8 +58,9 @@ uint32 VirtualShadowMapsTouching(Span<const VirtualShadowMap> maps, const Vec3d&
 VirtualShadowCasters::VirtualShadowCasters(Allocator& allocator, const RenderScene& scene,
                                            const PolyteRowSource& polyte) noexcept
     : allocator_(&allocator), scene_(&scene), source_(&polyte), rows_(allocator),
-      groupRows_(allocator), chunks_(allocator), chunkMaps_(allocator), polyteCasters_(allocator),
-      meshRows_(allocator), meshCasters_(allocator), terrainRows_(allocator) {
+      groupRows_(allocator), chunks_(allocator), chunkMaps_(allocator), polyteRows_(allocator),
+      polyteCasters_(allocator), meshRows_(allocator), meshCasters_(allocator),
+      terrainRows_(allocator) {
 }
 
 Result<void> VirtualShadowCasters::SelectRows(Span<const VirtualShadowMap> maps,
@@ -134,8 +135,8 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
         return static_cast<uint32>(out.Size() - first);
     };
     if (entry.polyte) {
-        append(InstanceFacing::Any);
-        return Result<void>::Success();
+        return append(InstanceFacing::Any) == 0 ? Result<void>::Success()
+                                                : polyteRows_.TryPushBack(row);
     }
 
     VirtualShadowMeshRow mesh;
@@ -188,6 +189,7 @@ Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
                                            WorkerScheduler& scheduler) noexcept {
     rows_.Clear();
     groupRows_.Clear();
+    polyteRows_.Clear();
     polyteCasters_.Clear();
     meshRows_.Clear();
     meshCasters_.Clear();
@@ -207,6 +209,7 @@ Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
     }
 
     if (!status) {
+        polyteRows_.Clear();
         polyteCasters_.Clear();
         meshRows_.Clear();
         meshCasters_.Clear();

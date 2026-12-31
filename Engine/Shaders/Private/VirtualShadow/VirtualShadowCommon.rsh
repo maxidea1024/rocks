@@ -112,11 +112,14 @@ uint VirtualShadowLocalMip(uint map, uint firstMip, float lightDepth, float pixe
     return (uint)clamp((int)floor(mip), (int)firstMip, (int)VirtualShadowMipCount - 1);
 }
 
-// 광원의 첫 맵 번호 firstMap에서 점이 읽는 자리를 고른다. lightKind는 ForwardLightKind*다.
-VirtualShadowPlace FindVirtualShadowPlace(uint firstMap, uint lightKind, float3 position, float pixelSize,
-                                          bool orthographicView) {
+// 광원의 첫 맵 번호 firstMap에서 점이 읽는 자리를 고른다. lightKind는 ForwardLightKind*, viewDepth는 그 점의 화면
+// 깊이(cm)다.
+VirtualShadowPlace FindVirtualShadowPlace(uint firstMap, uint lightKind, float3 position, float viewDepth) {
     const VirtualShadowPageMap first = LoadVirtualShadowMap(firstMap);
     const bool clipmap = (first.flags & VirtualShadowMapClipmap) != 0u;
+    const bool orthographicView = (first.flags & VirtualShadowMapOrthographicView) != 0u;
+    const float pixelSize =
+        LoadVirtualShadowMapFloat(firstMap, VirtualShadowMapPixelSize) * (orthographicView ? 1.0 : viewDepth);
     VirtualShadowPlace place;
     place.map = firstMap;
     if (clipmap) {

@@ -13,6 +13,7 @@
 #include <Renderer/VirtualShadowCoarsePages.h>
 #include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowMapData.h>
+#include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <Shared/VirtualShadowPageLayout.h>
@@ -286,7 +287,7 @@ TEST(VirtualShadowRequest_WideSunHasNoMask) {
         for (const VirtualShadowMap& map : maps.Maps()) {
             CHECK((map.mask == VirtualShadowNone) == (wide != 0));
             uint32 data[VirtualShadowMapWords];
-            EncodeVirtualShadowMap(map, Vec3d(), data);
+            EncodeVirtualShadowMap(map, VirtualShadowScreen{Vec3d()}, data);
             CHECK(data[VirtualShadowMapMask] == map.mask);
             CHECK(platform::BitCast<float>(data[VirtualShadowMapMaskRadius]) ==
                   static_cast<float>(VirtualShadowMaskRadius(sun)));
@@ -316,7 +317,7 @@ TEST(VirtualShadowRequest_CoarseOnlyLights) {
         REQUIRE(maps.Finish());
         for (const VirtualShadowMap& map : maps.Maps()) {
             uint32 data[VirtualShadowMapWords];
-            EncodeVirtualShadowMap(map, Vec3d(), data);
+            EncodeVirtualShadowMap(map, VirtualShadowScreen{Vec3d()}, data);
             CHECK(((data[VirtualShadowMapFlags] & VirtualShadowMapCoarseOnly) != 0) ==
                   (map.clipmap && frame == 0));
         }
@@ -334,12 +335,51 @@ TEST(VirtualShadowRequest_TexelSizeInTheMapData) {
     REQUIRE(maps.Finish());
     for (const VirtualShadowMap& map : maps.Maps()) {
         uint32 data[VirtualShadowMapWords];
-        EncodeVirtualShadowMap(map, Vec3d(), data);
+        EncodeVirtualShadowMap(map, VirtualShadowScreen{Vec3d()}, data);
         const double texel = platform::BitCast<float>(data[VirtualShadowMapTexelSize]);
         const double depth = 250.0;
         const double expected = VirtualShadowTexelSize(map.projection, depth);
         CHECK(math::Abs((map.clipmap ? texel : texel * depth) - expected) <= expected * 1.0e-6);
     }
+}
+
+// 맵 자료에 화면의 값이 들어 있다. 화소의 폭은 화면의 식과 같고, 법선 치우침은 화면 반폭에
+// 비례한다.
+TEST(VirtualShadowRequest_ScreenInTheMapData) {
+    SystemAllocator allocator;
+    RandomStream random(7);
+    uint32 orthographicViews = 0;
+    for (uint32 trial = 0; trial < 24; ++trial) {
+        const RenderView view = RandomView(random);
+        const bool orthographic = view.projection == ViewProjection::Orthographic;
+        orthographicViews += orthographic ? 1 : 0;
+        VirtualShadowMapList maps(allocator);
+        maps.Begin(VirtualShadowSettings{});
+        REQUIRE(maps.AddLocalLight(1, RandomLocalLight(random), 3.0, 10.0));
+        REQUIRE(maps.AddClipmap(SunKey, 0, 1, Sun(), view.cameraLocation));
+        REQUIRE(maps.Finish());
+        const VirtualShadowScreen screen = VirtualShadowScreenOf(view, 0.5f);
+        CHECK(screen.camera == view.cameraLocation);
+        const double depth = 700.0;
+        const double pixel = VirtualShadowPixelSize(view, depth);
+        // 화면의 폭을 화소 크기로 다시 구한다.
+        const double halfWidth = pixel * view.renderSize.x * 0.5;
+        for (const VirtualShadowMap& map : maps.Maps()) {
+            uint32 data[VirtualShadowMapWords];
+            EncodeVirtualShadowMap(map, screen, data);
+            CHECK(((data[VirtualShadowMapFlags] & VirtualShadowMapOrthographicView) != 0) ==
+                  orthographic);
+            const double scale = orthographic ? 1.0 : depth;
+            const double storedPixel =
+                platform::BitCast<float>(data[VirtualShadowMapPixelSize]) * scale;
+            const double storedBias =
+                platform::BitCast<float>(data[VirtualShadowMapNormalBias]) * scale;
+            CHECK(math::Abs(storedPixel - pixel) <= pixel * 1.0e-6);
+            CHECK(math::Abs(storedBias - halfWidth * 0.0005) <= halfWidth * 1.0e-9);
+        }
+    }
+
+    CHECK(orthographicViews > 0 && orthographicViews < 24);
 }
 
 // 광원 자료의 한 칸이 그림자 view의 수와 맵 번호를 함께 담는다. 음수면 맵 번호 + 1이다.

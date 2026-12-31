@@ -4,6 +4,7 @@
 #include <Platform/Memory.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowProjection.h>
+#include <Renderer/VirtualShadowScreen.h>
 #include <Shared/VirtualShadowPageLayout.h>
 
 namespace rocks::render {
@@ -16,7 +17,7 @@ uint32 FloatWord(double value) noexcept {
 
 } // namespace virtual_shadow_map_data
 
-void EncodeVirtualShadowMap(const VirtualShadowMap& map, const Vec3d& camera,
+void EncodeVirtualShadowMap(const VirtualShadowMap& map, const VirtualShadowScreen& screen,
                             Span<uint32> out) noexcept {
     using namespace virtual_shadow_layout;
     using virtual_shadow_map_data::FloatWord;
@@ -32,13 +33,14 @@ void EncodeVirtualShadowMap(const VirtualShadowMap& map, const Vec3d& camera,
     }
 
     // double로 뺀 뒤 줄인다.
-    const Vec3d origin = map.projection.origin - camera;
+    const Vec3d origin = map.projection.origin - screen.camera;
     out[VirtualShadowMapOrigin] = FloatWord(origin.x);
     out[VirtualShadowMapOrigin + 1] = FloatWord(origin.y);
     out[VirtualShadowMapOrigin + 2] = FloatWord(origin.z);
     out[VirtualShadowMapFlags] = VirtualShadowMapStaticLayer |
                                  (map.clipmap ? VirtualShadowMapClipmap : 0u) |
-                                 (map.coarseOnly ? VirtualShadowMapCoarseOnly : 0u);
+                                 (map.coarseOnly ? VirtualShadowMapCoarseOnly : 0u) |
+                                 (screen.orthographic ? VirtualShadowMapOrthographicView : 0u);
     out[VirtualShadowMapTable] = map.table;
     out[VirtualShadowMapPageFlags] = map.pageFlags;
     out[VirtualShadowMapMask] = map.mask;
@@ -51,6 +53,8 @@ void EncodeVirtualShadowMap(const VirtualShadowMap& map, const Vec3d& camera,
     out[VirtualShadowMapView] = map.view;
     out[VirtualShadowMapTexelSize] = FloatWord(VirtualShadowTexelSize(map.projection, 1.0));
     out[VirtualShadowMapMaskRadius] = FloatWord(map.maskRadius);
+    out[VirtualShadowMapPixelSize] = FloatWord(screen.pixelSize);
+    out[VirtualShadowMapNormalBias] = FloatWord(screen.normalBias);
 }
 
 } // namespace rocks::render

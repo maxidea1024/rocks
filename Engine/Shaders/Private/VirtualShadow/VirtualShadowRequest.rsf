@@ -3,6 +3,7 @@
 // 이웃까지 표시하고, 받는 곳 mask를 쓰는 맵이면 화소 둘레의 칸을 켠다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowRequestConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VirtualShadowRequestParameters.rsh"
 #define DIRECT_LIGHTING_LIGHT_GRID virtualShadowLightGrid
 #define VIRTUAL_SHADOW_LIGHT_DATA virtualShadowLightData
@@ -116,14 +117,13 @@ void VirtualShadowRequestCompute(uint3 threadId : SV_DispatchThreadID) {
     const float4 homogeneous = mul(float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0), clipToTranslatedWorld);
     const float3 position = homogeneous.xyz / homogeneous.w;
     const float viewDepth = mul(float4(position, 1.0), translatedWorldToView).z;
-    const bool orthographic = viewToClip._44 >= 1.0;
-    const float pixelSize = 2.0 / (viewToClip._11 * renderSize.x) * (orthographic ? 1.0 : viewDepth);
     const float2 side = float2(threadId.xy & 1u) * 2.0 - 1.0;
     VirtualShadowReceiver receiver;
     receiver.position = position;
     receiver.normal = normalize(gbufferA.Load(pixel).xyz * 2.0 - 1.0);
     receiver.packedModel = packedModel;
 
+    const bool includeCoarseOnly = VirtualShadowRequestRoot.virtualShadowRequest.x != 0u || IsGBufferLayeredPixel(packedModel);
     const uint directionalCount = forwardLightCounts.x;
     ForwardLightCell cell = (ForwardLightCell)0;
     if (forwardLightCounts.y > 0u) {
@@ -140,12 +140,13 @@ void VirtualShadowRequestCompute(uint3 threadId : SV_DispatchThreadID) {
         }
 
         const uint firstMap = light.map - 1u;
-        if ((LoadVirtualShadowMap(firstMap).flags & VirtualShadowMapCoarseOnly) != 0u) {
+        // 광선 추적 광원은 화면의 마스크를 읽는다. 여러 겹 화소는 그때도 투과의 두께를 그림자 맵에서 읽는다.
+        if (!includeCoarseOnly && (LoadVirtualShadowMap(firstMap).flags & VirtualShadowMapCoarseOnly) != 0u) {
             continue;
         }
 
         const VirtualShadowPlace place =
-            FindVirtualShadowPlace(firstMap, light.kind, position, pixelSize, orthographic);
+            FindVirtualShadowPlace(firstMap, light.kind, position, viewDepth);
         if (place.inside) {
             RequestVirtualShadowPages(place, side, IsVirtualShadowTransmissive(light, packedModel));
         }

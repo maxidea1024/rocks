@@ -161,7 +161,7 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
         const RenderLightDesc& light = lights.Desc(*directionalRow);
         const LightShadowRule rule = ResolveLightShadowRule(light, shadowSettings_.unbuilt,
                                                             views[viewIndex].readsStaticShadows);
-        if (!rule.isDynamic) {
+        if (!rule.isDynamic || virtualShadows_.Reads(viewIndex, rule)) {
             continue;
         }
 
@@ -198,7 +198,7 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
             const RenderLightDesc& desc = lights.Desc(row);
             const LightShadowRule rule =
                 ResolveLightShadowRule(desc, shadowSettings_.unbuilt, view.readsStaticShadows);
-            if (!rule.isDynamic) {
+            if (!rule.isDynamic || virtualShadows_.Reads(viewIndex, rule)) {
                 continue;
             }
 
@@ -315,6 +315,36 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
     return shadows_.groups.TryPushBack(group);
 }
 
+Result<void> Renderer::BuildVirtualShadows(const RenderScene& scene, const PolyteRowSource& polyte,
+                                           Span<const uint32> casterRows, usize screenViews,
+                                           const uint32* directionalRow) noexcept {
+    if (!virtualShadows_.HasReaders()) {
+        return Result<void>::Success();
+    }
+
+    // 지형을 대신하는 메시는 이번에 대신하는 것만 넘긴다.
+    Array<uint32> rows(*allocator_);
+    if (auto copied = rows.TryAppend(casterRows); !copied) {
+        return copied;
+    }
+
+    terrainPolyte_.FilterInstances(scene, terrainSettings_.allowShadows, rows);
+    VirtualShadowBuildInputs inputs;
+    inputs.scene = &scene;
+    inputs.polyte = &polyte;
+    inputs.views = Views();
+    inputs.screenViews = screenViews;
+    inputs.directionalRow = directionalRow;
+    inputs.casterRows = rows.View();
+    inputs.shadows = &shadowSettings_;
+    inputs.terrain = terrainSettings_.allowShadows;
+    inputs.terrainPolyte = &terrainPolyte_;
+    inputs.materials = &materials_;
+    inputs.particles = &particles_;
+    inputs.scheduler = scheduler_;
+    return virtualShadows_.Build(inputs);
+}
+
 Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept {
     shadows_.views.Clear();
     shadows_.batches.Clear();
@@ -358,6 +388,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     usize firstCapture = 0;
     while (firstCapture < viewCount_ && !views_[firstCapture].reflectionCapture) {
         views_[firstCapture++].shadowGroup = 0;
+    }
+
+    if (auto begun = virtualShadows_.BeginFrame(views, enabled ? firstCapture : 0); !begun) {
+        return begun;
     }
 
     const usize captureGroups = viewCount_ - firstCapture;
@@ -424,6 +458,12 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                 return pushed;
             }
         }
+    }
+
+    if (auto built = BuildVirtualShadows(scene, polyteRows, candidates.View(), firstCapture,
+                                         hasDirectional ? &chosen : nullptr);
+        !built) {
+        return built;
     }
 
     uint32 pointRow = 0;
@@ -672,6 +712,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             float fade = 1.0f;
             const LightShadowRule rule =
                 ResolveLightShadowRule(desc, shadowSettings_.unbuilt, result.readsStaticShadows);
+            // 가상 그림자로 읽는 광원은 맵 번호를 적는다(Docs/Design/VirtualShadows 8.2절). atlas의
+            // view는 자기에게만 드리우는 물체별 그림자뿐이다.
+            const uint32 virtualLight = virtualShadows_.LightOf(row, viewIndex);
+            const bool isVirtual = virtualLight != NoVirtualShadow;
             for (const ShadowViewSetup& setup : groupShadows) {
                 // VoxelSun은 voxel 주입만 읽는다(36.6e절 BW5e — 화면 조명 칸에 넣지 않는다).
                 // 다른 view만 쓰는 그림자도 넣지 않는다.
@@ -680,7 +724,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     setup.kind != ShadowViewKind::VoxelSun &&
                     (setup.kind != ShadowViewKind::Cascade || setup.viewIndex == viewIndex) &&
                     (setup.kind != ShadowViewKind::Object || !setup.forMaskedViews ||
-                     rule.usesMask);
+                     rule.usesMask) &&
+                    (!isVirtual || setup.selfShadowOnly);
                 if (!mine) {
                     continue;
                 }
@@ -764,9 +809,15 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                 }
             }
 
-            grid.forwardLightData[slot * ForwardLightFloat4Count + 6] =
-                shader::ShaderFloat4{static_cast<float>(base), static_cast<float>(count), fade,
-                                     desc.shadowSharpen * 7.0f + 1.0f};
+            float shadowMaps = static_cast<float>(count);
+            if (isVirtual) {
+                shadowMaps = ForwardLightVirtualShadowValue(
+                    virtualShadows_.Maps()->FirstReadMap(virtualLight));
+                fade = virtualShadows_.FadeOf(virtualLight);
+            }
+
+            grid.forwardLightData[slot * ForwardLightFloat4Count + 6] = shader::ShaderFloat4{
+                static_cast<float>(base), shadowMaps, fade, desc.shadowSharpen * 7.0f + 1.0f};
             return Result<void>::Success();
         };
 

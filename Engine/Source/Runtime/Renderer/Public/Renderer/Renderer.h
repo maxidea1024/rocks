@@ -45,6 +45,7 @@
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RendererDistanceFields.h>
 #include <Renderer/RendererPolyte.h>
+#include <Renderer/RendererVirtualShadows.h>
 #include <Renderer/RadiaCaptureDraws.h>
 #include <Renderer/RadiaLightingUpdate.h>
 #include <Renderer/RendererRadia.h>
@@ -930,6 +931,19 @@ public:
         return polyte_;
     }
 
+    // 가상 그림자(Docs/Design/VirtualShadows 8장)다. 장치 능력은 RendererLaneScenes가 준다.
+    void SetVirtualShadowCaps(const VirtualShadowCaps& caps) noexcept {
+        virtualShadows_.SetCaps(caps);
+    }
+
+    RendererVirtualShadows& VirtualShadows() noexcept {
+        return virtualShadows_;
+    }
+
+    const RendererVirtualShadows& VirtualShadows() const noexcept {
+        return virtualShadows_;
+    }
+
     // Radia 장면(37.5f절)이다.
     RendererRadia& Radia() noexcept {
         return radia_;
@@ -1344,6 +1358,12 @@ private:
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // 가상 그림자로 읽는 광원의 맵과 그 그림자에 그릴 물체를 고른다(VirtualShadows 8.2절). 읽을
+    // 화면이 없으면 아무 일도 하지 않는다. casterRows는 그림자를 드리우는 행, screenViews는 capture
+    // 앞의 화면 수, directionalRow는 그림자 directional의 행(없으면 null)이다. 오류: 할당 실패.
+    Result<void> BuildVirtualShadows(const RenderScene& scene, const PolyteRowSource& polyte,
+                                     Span<const uint32> casterRows, usize screenViews,
+                                     const uint32* directionalRow) noexcept;
     // view 결과 [firstView, firstView + viewCount)이 같이 쓰는 그림자 묶음 하나의 그림자 view를
     // 만들고 atlas에 놓는다(53.3절). directionalRow는 그림자 directional의 행(없으면 null)이다.
     // 오류: 할당 실패.
@@ -1469,6 +1489,7 @@ private:
     // 거리장 스트리밍과 장면마다의 객체 표다(37.5b절).
     RendererDistanceFields distanceFields_;
     RendererPolyte polyte_;
+    RendererVirtualShadows virtualShadows_;
     // 장면마다의 카드와 surface cache다(37.5f절).
     RendererRadia radia_;
     RendererRayScenes rayScenes_;

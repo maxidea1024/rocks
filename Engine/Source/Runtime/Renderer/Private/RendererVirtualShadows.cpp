@@ -1,0 +1,504 @@
+#include <Renderer/RendererVirtualShadows.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <Renderer/InstanceVisibility.h>
+#include <Renderer/LightShadowRule.h>
+#include <Renderer/PolyteRowSource.h>
+#include <Renderer/RayShadowLights.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererLog.h>
+#include <Renderer/ShadowSetup.h>
+#include <Renderer/VirtualShadowCoarsePages.h>
+#include <Renderer/VirtualShadowDetail.h>
+
+namespace rocks::render {
+
+namespace renderer_virtual_shadows {
+
+// 화면의 bit를 uint32 하나에 담는다. 이보다 많은 화면은 atlas를 읽는다.
+constexpr usize MaxViews = 32;
+
+// 풀에 그리지 않는 물체다. 자기에게만 드리우는 그림자는 받는 화소마다 답이 다르다(6.5절).
+constexpr uint32 ExcludedFlags = RenderInstanceSelfShadowOnly;
+
+uint64 KeyOf(SlotHandle slot) noexcept {
+    return (uint64{slot.generation} << 32) | slot.index;
+}
+
+} // namespace renderer_virtual_shadows
+
+// 화면들이 가상 그림자로 읽는 지역 광원 하나다.
+struct RendererVirtualShadows::LocalLight {
+    uint32 row = 0;
+    uint32 readers = 0;
+    // 광선 추적 마스크를 읽는 화면이다.
+    uint32 tracing = 0;
+    // 화면들 가운데 가장 큰 화면 반지름(픽셀), 가장 또렷한 mip, 가장 가까운 거리(cm)다.
+    double screenRadius = 0.0;
+    double finestMip = NumericLimits<double>::Max();
+    double distance = NumericLimits<double>::Max();
+};
+
+RendererVirtualShadows::RendererVirtualShadows(Allocator& allocator) noexcept
+    : allocator_(&allocator), scenes_(allocator), readers_(allocator), views_(allocator),
+      lights_(allocator), polyteCasters_(allocator) {
+}
+
+void RendererVirtualShadows::SetSettings(const VirtualShadowSettings& settings) noexcept {
+    const VirtualShadowSettings clamped = ClampVirtualShadowSettings(settings);
+    if (clamped == settings_) {
+        return;
+    }
+
+    settings_ = clamped;
+    unavailable_ = false;
+}
+
+void RendererVirtualShadows::SetCaps(const VirtualShadowCaps& caps) noexcept {
+    caps_ = caps;
+}
+
+void RendererVirtualShadows::MarkUnavailable(const char* reason) noexcept {
+    if (!unavailable_) {
+        unavailable_ = true;
+        Log::Error(LogRenderer,
+                   "Virtual shadow maps cannot be drawn ({Reason}); the shadow atlas is used until "
+                   "the engine shaders are opened again or the settings change",
+                   reason);
+    }
+}
+
+Result<void> RendererVirtualShadows::BeginFrame(Span<const RenderViewResult> views,
+                                                usize screenViews) noexcept {
+    ClearFrame();
+    if (settings_.enabled && !caps_.supported && !unsupportedReported_) {
+        unsupportedReported_ = true;
+        Log::Info(LogRenderer, "Virtual shadow maps need a device with 64-bit image atomics and "
+                               "passes without targets (D3D12 or Vulkan); the shadow atlas is used "
+                               "(reported once)");
+    }
+
+    if (!IsUsable()) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = 0; index < screenViews; ++index) {
+        const RenderViewResult& view = views[index];
+        // 광선 그림자를 읽을 수 있는 화면의 조건(Deferred, 직접광, 보기 모드와 경로 추적이 아님)과
+        // 같다.
+        if (readers_.Size() == renderer_virtual_shadows::MaxViews || view.reflectionCapture ||
+            view.skyLightCapture || !ViewReadsRayShadows(view.view)) {
+            continue;
+        }
+
+        if (auto pushed = readers_.TryPushBack(static_cast<uint32>(index)); !pushed) {
+            readers_.Clear();
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool RendererVirtualShadows::Reads(usize viewIndex, const LightShadowRule& rule) const noexcept {
+    return rule.isDynamic && !rule.usesMask && NumberOf(viewIndex) != NoVirtualShadow;
+}
+
+uint32 RendererVirtualShadows::NumberOf(usize viewIndex) const noexcept {
+    for (usize number = 0; number < readers_.Size(); ++number) {
+        if (readers_[number] == viewIndex) {
+            return static_cast<uint32>(number);
+        }
+    }
+
+    return NoVirtualShadow;
+}
+
+uint32 RendererVirtualShadows::LightOf(uint32 lightRow, usize viewIndex) const noexcept {
+    const uint32 number = NumberOf(viewIndex);
+    if (number == NoVirtualShadow) {
+        return NoVirtualShadow;
+    }
+
+    for (usize index = 0; index < lights_.Size(); ++index) {
+        if (lights_[index].row == lightRow && ((lights_[index].readers >> number) & 1u) != 0) {
+            return static_cast<uint32>(index);
+        }
+    }
+
+    return NoVirtualShadow;
+}
+
+float RendererVirtualShadows::FadeOf(uint32 light) const noexcept {
+    return lights_[light].fade;
+}
+
+void RendererVirtualShadows::ClearFrame() noexcept {
+    readers_.Clear();
+    maps_ = nullptr;
+    viewCount_ = 0;
+    lights_.Clear();
+    polyteCasters_.Clear();
+}
+
+void RendererVirtualShadows::RemoveScene(RenderSceneId scene) noexcept {
+    for (usize index = 0; index < scenes_.Size(); ++index) {
+        if (scenes_[index]->scene == scene) {
+            ClearFrame();
+            (void)scenes_.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+Result<VirtualShadowMapList*> RendererVirtualShadows::MapsFor(RenderSceneId scene) noexcept {
+    for (UniquePtr<SceneMaps>& entry : scenes_) {
+        if (entry->scene == scene) {
+            return Result<VirtualShadowMapList*>::Success(&entry->maps);
+        }
+    }
+
+    auto created = UniquePtr<SceneMaps>::TryMake(*allocator_, *allocator_, scene);
+    if (!created) {
+        return Result<VirtualShadowMapList*>::Failure(created.Error());
+    }
+
+    if (auto pushed = scenes_.TryPushBack(Move(created.Value())); !pushed) {
+        return Result<VirtualShadowMapList*>::Failure(pushed.Error());
+    }
+
+    return Result<VirtualShadowMapList*>::Success(&scenes_.Last()->maps);
+}
+
+bool RendererVirtualShadows::TracesRays(const RenderViewResult& view,
+                                        RenderLightId light) noexcept {
+    for (const RayShadowLight& traced : view.rayShadows) {
+        if (traced.id == light) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> RendererVirtualShadows::SelectLocalLights(const VirtualShadowBuildInputs& inputs,
+                                                       Array<LocalLight>& out) const noexcept {
+    const RenderLightTable& table = inputs.scene->Lights();
+    for (usize number = 0; number < readers_.Size(); ++number) {
+        const RenderViewResult& view = inputs.views[readers_[number]];
+        // light grid에 들지 못한 광원은 화면이 읽지 않는다.
+        for (uint32 index = 0; index < view.lightGrid.localCount; ++index) {
+            const uint32 row = view.lights.local[index];
+            const RenderLightDesc& desc = table.Desc(row);
+            const LightShadowRule rule =
+                ResolveLightShadowRule(desc, inputs.shadows->unbuilt, view.readsStaticShadows);
+            if (!Reads(readers_[number], rule)) {
+                continue;
+            }
+
+            LocalLight* found = nullptr;
+            for (LocalLight& light : out) {
+                found = light.row == row ? &light : found;
+            }
+
+            if (found == nullptr) {
+                auto pushed = out.TryEmplaceBack(LocalLight{});
+                if (!pushed) {
+                    return Result<void>::Failure(pushed.Error());
+                }
+
+                found = pushed.Value();
+                found->row = row;
+            }
+
+            const double bias =
+                VirtualShadowSettingBias(settings_.localBias, 0.0, desc.shadowResolutionScale);
+            const uint32 bit = 1u << number;
+            found->readers |= bit;
+            found->tracing |= TracesRays(view, table.IdOf(row)) ? bit : 0u;
+            found->screenRadius =
+                math::Max(found->screenRadius, LocalLightScreenRadius(view.view, desc));
+            found->finestMip =
+                math::Min(found->finestMip, VirtualShadowFinestMip(view.view, desc, bias));
+            found->distance =
+                math::Min(found->distance, (desc.position - view.view.cameraLocation).Length());
+        }
+    }
+
+    // 화면마다의 목록은 크기 차례라 프레임마다 바뀐다. 맵의 자리가 바뀌지 않게 장면의 행 차례로
+    // 한다.
+    out.Sort([](const LocalLight& left, const LocalLight& right) noexcept {
+        return left.row < right.row;
+    });
+    return Result<void>::Success();
+}
+
+Result<void> RendererVirtualShadows::AddLocalLights(const VirtualShadowBuildInputs& inputs,
+                                                    VirtualShadowMapList& maps) noexcept {
+    Array<LocalLight> locals(*allocator_);
+    if (auto selected = SelectLocalLights(inputs, locals); !selected) {
+        return selected;
+    }
+
+    const RenderLightTable& table = inputs.scene->Lights();
+    const ShadowSettings& shadows = *inputs.shadows;
+    for (const LocalLight& local : locals) {
+        const RenderLightDesc& desc = table.Desc(local.row);
+        const double texelsPerPixel = desc.kind == RenderLightKind::Spot
+                                          ? shadows.texelsPerPixelSpot
+                                          : shadows.texelsPerPixelPoint;
+        // 화면에서 작은 광원은 atlas와 같은 크기에서 그림자가 옅어지다 사라진다.
+        const LocalShadowResolution resolution = ComputeLocalShadowResolution(
+            local.screenRadius * texelsPerPixel, desc.shadowResolutionScale, shadows);
+        if (resolution.innerResolution == 0) {
+            continue;
+        }
+
+        const auto added =
+            maps.AddLocalLight(renderer_virtual_shadows::KeyOf(table.IdOf(local.row).slot), desc,
+                               local.finestMip, local.distance);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        maps.SetDetailBias(added.Value(), VirtualShadowSettingBias(settings_.localBias, 0.0,
+                                                                   desc.shadowResolutionScale));
+        // 맵은 화면들이 함께 쓰므로 한 화면이라도 화소에서 읽으면 화소로 요청한다.
+        if (local.tracing == local.readers) {
+            maps.SetCoarseOnly(added.Value());
+        }
+
+        Light light;
+        light.row = local.row;
+        light.readers = local.readers;
+        light.fade = resolution.fadeAlpha;
+        if (auto pushed = lights_.TryPushBack(light); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RendererVirtualShadows::AddDirectionalLights(const VirtualShadowBuildInputs& inputs,
+                                                          VirtualShadowMapList& maps) noexcept {
+    if (inputs.directionalRow == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const uint32 row = *inputs.directionalRow;
+    const RenderLightTable& table = inputs.scene->Lights();
+    const RenderLightDesc& desc = table.Desc(row);
+    for (usize number = 0; number < readers_.Size(); ++number) {
+        const RenderViewResult& view = inputs.views[readers_[number]];
+        const LightShadowRule rule =
+            ResolveLightShadowRule(desc, inputs.shadows->unbuilt, view.readsStaticShadows);
+        if (!Reads(readers_[number], rule)) {
+            continue;
+        }
+
+        const auto added = maps.AddClipmap(
+            renderer_virtual_shadows::KeyOf(table.IdOf(row).slot), static_cast<uint32>(number),
+            renderer_virtual_shadows::KeyOf(view.view.id.slot), desc, view.view.cameraLocation);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        const double setting =
+            VirtualShadowSettingBias(settings_.directionalBias, 0.0, desc.shadowResolutionScale);
+        const double screen = VirtualShadowScreenBias(view.view);
+        maps.SetDetailBias(added.Value(), view.view.projection == ViewProjection::Orthographic
+                                              ? setting + screen
+                                              : VirtualShadowClipmapBias(setting, screen, 0.0));
+        if (TracesRays(view, table.IdOf(row))) {
+            maps.SetCoarseOnly(added.Value());
+        }
+
+        Light light;
+        light.row = row;
+        light.view = static_cast<uint32>(number);
+        light.readers = 1u << number;
+        if (auto pushed = lights_.TryPushBack(light); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs& inputs,
+                                                  const VirtualShadowMapList& maps) noexcept {
+    const RenderScene& scene = *inputs.scene;
+    const PolyteRowSource& polyte = *inputs.polyte;
+    const Span<const RenderViewResult> screens = inputs.views.Slice(0, inputs.screenViews);
+    VirtualShadowCasters casters(*allocator_, scene, polyte);
+    // 화면마다의 bin 집합이다.
+    Array<PolyteBinSet> bins(*allocator_);
+    for (usize number = 0; polyte.IsActive() && number < readers_.Size(); ++number) {
+        auto made = bins.TryEmplaceBack(*allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto reset = made.Value()->Reset(polyte.Bins()); !reset) {
+            return reset;
+        }
+    }
+
+    const auto distanceViewsOf = [&](const Light& light) noexcept {
+        return light.view != NoVirtualShadow ? inputs.views.Slice(readers_[light.view], 1)
+                                             : screens;
+    };
+    for (uint32 index = 0; index < lights_.Size(); ++index) {
+        Light& light = lights_[index];
+        VirtualShadowCasterRules rules;
+        rules.excludedFlags = renderer_virtual_shadows::ExcludedFlags;
+        rules.unbuilt =
+            ResolveLightShadowRule(scene.Lights().Desc(light.row), inputs.shadows->unbuilt, true)
+                .unbuiltCasters;
+        rules.distanceViews = distanceViewsOf(light);
+        rules.terrain = inputs.terrain;
+        rules.terrainPolyte = inputs.terrainPolyte;
+        if (auto collected =
+                casters.Collect(maps.Maps().Slice(maps.FirstMap(index), maps.MapCount(index)),
+                                rules, inputs.casterRows, *inputs.scheduler);
+            !collected) {
+            return collected;
+        }
+
+        light.casters = {static_cast<uint32>(polyteCasters_.Size()),
+                         static_cast<uint32>(casters.Polyte().Size())};
+        if (auto appended = polyteCasters_.TryAppend(casters.Polyte()); !appended) {
+            return appended;
+        }
+
+        const uint32 contextView = light.view != NoVirtualShadow ? readers_[light.view] : 0u;
+        const Span<const RenderViewResult> cameras =
+            ShadowInstanceDistanceViews(rules.distanceViews);
+        // 지역 광원의 페이지는 화면마다 새로 받으므로 읽는 화면마다 그린다. 앞 화면이 그린 페이지는
+        // GPU가 바로 거른다.
+        for (usize number = 0; number < readers_.Size(); ++number) {
+            if (((light.readers >> number) & 1u) == 0) {
+                continue;
+            }
+
+            if (auto added =
+                    views_[number]->draws.AddLight(maps, index, contextView, cameras, casters);
+                !added) {
+                return added;
+            }
+
+            for (const uint32 row : casters.PolyteRows()) {
+                bins[number].Add(polyte.BinsOf(row));
+            }
+        }
+    }
+
+    // 물체의 배열은 다 자란 뒤에야 자리가 정해진다.
+    for (usize number = 0; number < readers_.Size(); ++number) {
+        VirtualShadowViewFrame& view = *views_[number];
+        for (uint32 index = 0; index < lights_.Size(); ++index) {
+            const Light& light = lights_[index];
+            if (((light.readers >> number) & 1u) == 0 || light.casters.count == 0) {
+                continue;
+            }
+
+            PolyteVirtualShadowLight drawn;
+            drawn.light = index;
+            drawn.cameras = ShadowInstanceDistanceViews(distanceViewsOf(light));
+            drawn.casters = polyteCasters_.View().Slice(light.casters.first, light.casters.count);
+            if (auto pushed = view.polyteLights.TryPushBack(drawn); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (polyte.IsActive()) {
+            if (auto added = bins[number].AppendTo(polyte.Bins(), view.polyteBins); !added) {
+                return added;
+            }
+        }
+
+        if (auto finished = view.draws.Finish(
+                scene, VirtualShadowViewSources{inputs.views, inputs.materials, inputs.particles});
+            !finished) {
+            return finished;
+        }
+
+        if (auto marked = AppendVirtualShadowCoarseMarks(maps, static_cast<uint32>(number),
+                                                         inputs.views[view.viewIndex].view,
+                                                         settings_.maxPages, view.marks);
+            !marked) {
+            return marked;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& inputs) noexcept {
+    auto found = MapsFor(inputs.scene->Id());
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    VirtualShadowMapList& maps = *found.Value();
+    maps.Begin(settings_);
+    Result<void> status = AddLocalLights(inputs, maps);
+    if (status) {
+        status = AddDirectionalLights(inputs, maps);
+    }
+
+    if (status) {
+        status = maps.Finish();
+    }
+
+    if (!status || lights_.IsEmpty()) {
+        return status;
+    }
+
+    while (views_.Size() < readers_.Size()) {
+        auto made = UniquePtr<VirtualShadowViewFrame>::TryMake(*allocator_, *allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto pushed = views_.TryPushBack(Move(made.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    for (usize number = 0; number < readers_.Size(); ++number) {
+        VirtualShadowViewFrame& view = *views_[number];
+        view.viewIndex = readers_[number];
+        view.draws.Begin(inputs.views[view.viewIndex].view.cameraLocation);
+        view.polyteLights.Clear();
+        view.polyteBins.Clear();
+        view.marks.Clear();
+    }
+
+    if (auto collected = CollectDraws(inputs, maps); !collected) {
+        return collected;
+    }
+
+    maps_ = &maps;
+    viewCount_ = readers_.Size();
+    return Result<void>::Success();
+}
+
+Result<void> RendererVirtualShadows::Build(const VirtualShadowBuildInputs& inputs) noexcept {
+    if (readers_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Result<void> built = BuildFrame(inputs);
+    if (!built) {
+        ClearFrame();
+    }
+
+    return built;
+}
+
+} // namespace rocks::render
