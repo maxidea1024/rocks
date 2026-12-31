@@ -1712,7 +1712,10 @@ void NetServerReplication::EndUntouched(Slot& slot, NetTouch why) noexcept {
 }
 
 void NetServerReplication::NoteAudience(uint32 index) noexcept {
-    audienceChanged_[index / WordBits] |= uint64{1} << (index % WordBits);
+    const usize word = index / WordBits;
+    audienceChanged_[word] |= uint64{1} << (index % WordBits);
+    // 다 꺼내기 전에 지나간 자리를 다시 켤 수 있다.
+    audienceNext_ = word < audienceNext_ ? word : audienceNext_;
     hasAudienceChanged_ = true;
     ++audienceMarks_;
 }

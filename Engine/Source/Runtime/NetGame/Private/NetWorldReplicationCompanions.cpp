@@ -5,6 +5,7 @@
 #include "NetWorldErrors.h"
 #include "NetWorldScene.h"
 
+#include <Core/Assert.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
@@ -422,7 +423,6 @@ void NetWorldReplication::FollowAudiences() noexcept {
             }
 
             const bool isCompanion = replication_.IsCompanion(object);
-
             auto changed = isCompanion ? FollowAudience(entry.actor, object)
                                        : Result<bool>::Success(NoteFollowed(
                                              interestSource_.FollowRoot(entry.actor, object)));

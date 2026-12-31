@@ -1135,6 +1135,23 @@ TEST(ActorRegeneration_RemapsNativeHandles) {
     REQUIRE(world.Shutdown());
 }
 
+// 꺼낸 이동에는 이미 없어진 것이 남아 있을 수 있다. 그것을 뺀다.
+void DropGone(World& world, Array<MovedActor>& moved) noexcept {
+    for (usize index = moved.Size(); index-- != 0;) {
+        if (!world.HasActor(moved[index].actor)) {
+            CHECK(moved.TryRemoveAt(index));
+        }
+    }
+}
+
+void DropGone(World& world, Array<MovedComponent>& moved) noexcept {
+    for (usize index = moved.Size(); index-- != 0;) {
+        if (world.GetOwningActor(moved[index].component).IsNull()) {
+            CHECK(moved.TryRemoveAt(index));
+        }
+    }
+}
+
 struct RegenNotices {
     static void Hear(void* context, World&, const ActorNotice& notice) noexcept {
         auto& self = *static_cast<RegenNotices*>(context);
@@ -1219,6 +1236,7 @@ TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
             root, [](SceneComponent& value) noexcept { return value.IsMovedByServer(); });
         CHECK(held && held.Value() == !released);
         REQUIRE(world.TakeMovedActors(moved));
+        DropGone(world, moved);
         REQUIRE(moved.Size() == 1);
         CHECK(moved[0].actor == fresh.Value());
         auto link = world.With<Actor>(follower.Value(),
@@ -1318,6 +1336,7 @@ TEST(ActorRegeneration_ReceivedComponentsKeepTheirMarks) {
         });
         CHECK(held && held.Value() == !released);
         REQUIRE(world.TakeMovedComponents(moved));
+        DropGone(world, moved);
         CHECK(moved.Size() == 1 && moved[0].component == fresh.Value() &&
               moved[0].actor == owner.Value());
         REQUIRE(world.TakeRerootedActors(rerooted));

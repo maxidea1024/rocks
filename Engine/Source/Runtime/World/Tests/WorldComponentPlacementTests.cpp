@@ -303,8 +303,16 @@ struct ComponentMoves {
         : owner(fixture), list(fixture.system) {
     }
 
+    // 이미 없어진 것도 나올 수 있다. 그것은 뺀다.
     usize Take() noexcept {
-        CHECK(owner.world->TakeMovedComponents(list));
+        Array<MovedComponent> taken(owner.system);
+        CHECK(owner.world->TakeMovedComponents(taken));
+        list.Clear();
+        for (const MovedComponent& moved : taken) {
+            CHECK(
+                (owner.world->GetOwningActor(moved.component).IsNull() || list.TryPushBack(moved)));
+        }
+
         return list.Size();
     }
 
@@ -778,6 +786,85 @@ TEST(WorldComponentPlacement_TeleportsAreMarked) {
     CHECK(moves.Only(box));
 }
 
+// 자리만 바뀐 것과, 붙은 곳이나 상태를 다시 읽어야 하는 것을 가른다. 섞이면 뒤의 것이다.
+TEST(WorldComponentPlacement_RelinkedMovesAreToldApart) {
+    ComponentWorld fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    ComponentMoves moves(fixture);
+    const ObjectHandle actor = fixture.Spawn();
+    const ObjectHandle other = fixture.Spawn();
+    const ObjectHandle middle = fixture.AddPart(actor, Vec3d());
+    const ObjectHandle part = fixture.AddPart(actor, Vec3d());
+    fixture.Attach(part, middle);
+    REQUIRE(world.TrackComponentTransform(part, ComponentTransformTracking::WithParent));
+    double x = 0.0;
+    const auto move = [&](ObjectHandle scene) noexcept {
+        x += 1.0;
+        fixture.MoveTo(scene, Vec3d(x, 0.0, 0.0));
+    };
+    const auto is = [&](bool relinked) noexcept {
+        const bool same = moves.Only(part) && moves.list[0].isRelinked == relinked;
+        (void)fixture.LocationOf(part);
+        return same;
+    };
+    (void)fixture.LocationOf(part);
+    REQUIRE(moves.Take() == 0);
+    move(part);
+    CHECK(is(false));
+    move(middle);
+    CHECK(is(false));
+    const auto relinks = [&](ObjectHandle scene, auto&& change) noexcept {
+        move(part);
+        CHECK(fixture.On(scene, change));
+        move(part);
+        CHECK(is(true));
+        move(part);
+        CHECK(is(false));
+    };
+    relinks(part,
+            [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(fixture.Root(other))); });
+    relinks(part, [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(middle)); });
+    relinks(part, [&](SceneComponent& scene) noexcept {
+        CHECK(scene.AttachTo(middle, AttachmentRules::KeepRelativeTransform(), "hand"));
+    });
+    relinks(part,
+            [](SceneComponent& scene) noexcept { CHECK(scene.SetAbsolute(true, false, false)); });
+    relinks(part,
+            [](SceneComponent& scene) noexcept { CHECK(scene.SetAbsolute(false, false, false)); });
+    relinks(middle,
+            [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(fixture.Root(other))); });
+    relinks(middle,
+            [](SceneComponent& scene) noexcept { CHECK(scene.SetAbsolute(true, false, false)); });
+    relinks(part, [](SceneComponent& scene) noexcept { scene.SetVisibility(false); });
+    relinks(part, [](SceneComponent& scene) noexcept { CHECK(scene.SetEnabled(false)); });
+    relinks(part, [](SceneComponent& scene) noexcept { CHECK(scene.Detach()); });
+    relinks(part, [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(middle)); });
+    // 필드 경로로 쓴 절대 플래그도 그렇다. 그 효과는 미뤄 두었다가 낸다.
+    CHECK(fixture.Edit(part, "absoluteScale", true));
+    world.FlushDeferredEditEffects();
+    CHECK(is(true));
+
+    // 부모가 없어져 옮겨 붙은 것이다.
+    move(part);
+    REQUIRE(world.DestroyComponent(middle) && fixture.Frames(1));
+    CHECK(is(true));
+    move(part);
+    CHECK(is(false));
+
+    // 꺼낸 것을 되돌려 적으면 그대로다.
+    world.MarkComponentMoved(moves.list[0]);
+    CHECK(is(false));
+    world.MarkComponentMoved(MovedComponent{.component = part, .teleported = true});
+    world.MarkComponentMoved(MovedComponent{.component = part, .isRelinked = true});
+    CHECK((moves.Only(part, true) && moves.list[0].isRelinked));
+    const uint64 before = world.MoveMarks();
+    world.MarkComponentMoved(part);
+    world.MarkComponentMoved(part);
+    world.MarkComponentMoved(actor);
+    CHECK(world.MoveMarks() == before + 2);
+}
+
 // 목록에 넣을 메모리가 없어도 순간이동까지 남는다. 꺼낼 메모리가 없으면 그대로 있다.
 TEST(WorldComponentPlacement_MarksSurviveMemoryFailure) {
     ComponentWorld fixture;
@@ -794,8 +881,10 @@ TEST(WorldComponentPlacement_MarksSurviveMemoryFailure) {
 
     fixture.failing.FailFromAttempt(1);
     for (uint32 index = 0; index < Count; ++index) {
-        world.MarkComponentMoved(parts[index], index % 2 == 1);
-        world.MarkComponentMoved(parts[index]);
+        world.MarkComponentMoved(
+            MovedComponent{.component = parts[index], .teleported = index % 2 == 1});
+        world.MarkComponentMoved(
+            MovedComponent{.component = parts[index], .isRelinked = index % 3 == 0});
     }
 
     Array<MovedComponent> starved(fixture.failing);
@@ -805,7 +894,9 @@ TEST(WorldComponentPlacement_MarksSurviveMemoryFailure) {
     for (uint32 index = 0; index < Count; ++index) {
         CHECK(moves.Has(parts[index]));
         for (const MovedComponent& moved : moves.list) {
-            CHECK((moved.component != parts[index] || moved.teleported == (index % 2 == 1)));
+            CHECK((moved.component != parts[index] ||
+                   (moved.teleported == (index % 2 == 1) && moved.isRelinked == (index % 3 == 0) &&
+                    moved.actor == actor)));
         }
     }
 

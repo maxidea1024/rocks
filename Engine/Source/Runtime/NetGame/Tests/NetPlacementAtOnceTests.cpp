@@ -54,6 +54,11 @@ struct Side {
             REQUIRE(bed.server.SetReplicated(actor, true));
             REQUIRE(actors.TryPushBack(actor));
         }
+
+        auto added = bed.server.Server().AddGroup("Red");
+        REQUIRE(added);
+        group = added.Value();
+        REQUIRE(bed.server.Server().SetGroupMember(group, bed.here, true));
     }
 
     World& Of() noexcept {
@@ -89,6 +94,7 @@ struct Side {
 
     RangeBed bed;
     Array<ObjectHandle> actors;
+    NetGroupId group;
     uint64 packets = 0;
 };
 
@@ -106,7 +112,7 @@ struct Step {
 Step PickStep(RandomStream& random) noexcept {
     const auto pick = [&random](uint32 count) noexcept { return random.NextUInt32Below(count); };
     Step step;
-    step.kind = pick(24);
+    step.kind = pick(34);
     step.actor = pick(ActorCount);
     step.other = pick(ActorCount);
     step.place = Vec3d(pick(4'000) + 0.25, pick(4'000), pick(50));
@@ -190,6 +196,51 @@ void Apply(Side& side, const Step& step) noexcept {
         (void)side.bed.server.SetFilter(actor,
                                         step.on ? NetFilterKind::Spatial : NetFilterKind::Always);
         break;
+    // Actor의 설정을 거치지 않고 받는 연결을 바꾼다. 거기에 붙은 것은 가만히 있어도 바뀐다.
+    case 17:
+        (void)side.bed.server.Server().SetObjectGroup(side.bed.server.Find(actor),
+                                                      step.on ? side.group : NetGroupId{});
+        break;
+    case 18:
+        (void)side.bed.server.Server().SetObjectFilterData(side.bed.server.Find(actor),
+                                                           step.on ? 1 : 0);
+        break;
+    case 19:
+        (void)side.bed.server.Server().SetOwner(side.bed.server.Find(actor), step.on ? 0
+                                                                             : step.more
+                                                                                 ? side.bed.here
+                                                                                 : side.bed.there);
+        break;
+    case 20:
+    case 21:
+        (void)side.bed.server.Server().SetFilter(side.bed.server.Find(actor),
+                                                 step.kind == 20 ? NetObjectFilter::Custom
+                                                 : step.on       ? NetObjectFilter::OwnerOnly
+                                                                 : NetObjectFilter::Spatial,
+                                                 step.more);
+        break;
+    case 22:
+    case 23:
+        FlagComponent(world, step.more ? MountOf(world, actor) : ArmOf(world, actor), step.on);
+        break;
+    case 24:
+    case 25:
+        MoveComponent(world, step.more ? MountOf(world, actor) : ArmOf(world, actor), step.place);
+        break;
+    case 26:
+        Change(world, step.more ? MountOf(world, actor) : ArmOf(world, actor),
+               [&](SceneComponent& scene) noexcept {
+                   return scene.AttachTo(step.on ? RootOf(world, other) : BaseOf(world, actor),
+                                         AttachmentRules::KeepRelativeTransform());
+               });
+        break;
+    case 27:
+        // 다른 Actor 아래에서, 루트 앞에 있는 component의 플래그다.
+        Change(world, step.more ? BaseOf(world, actor) : ArmOf(world, actor),
+               [&](SceneComponent& scene) noexcept {
+                   return scene.SetAbsolute(step.on, false, false);
+               });
+        break;
     default:
         if (!root.IsNull()) {
             MoveActor(world, actor, step.place);
@@ -271,6 +322,35 @@ void Print(Side& side, uint32 number) noexcept {
            interest.HasPlace(index) ? 1U : 0U, place.x, place.y, place.z);
 }
 
+// 움직이지 않은 것도 패스마다 모두 다시 정하게 한다. 이것과 다르면 다시 정하라고 적는 곳이 빠진
+// 것이다.
+void RecheckAll(Side& side) noexcept {
+    for (const ObjectHandle actor : side.actors) {
+        side.Of().MarkActorMoved(actor);
+        for (const ObjectHandle part :
+             {ArmOf(side.Of(), actor), MountOf(side.Of(), actor), BaseOf(side.Of(), actor)}) {
+            side.Of().MarkComponentMoved(part);
+        }
+    }
+}
+
+// 다시 정한 것과 붙은 곳과 묶음과 판정이 같은지다. 거리에 쓰는 자리는 스스로 움직일 때만 맞추면
+// 되는 것이 있어 견주지 않는다.
+bool HasSameLinks(Side& left, Side& right, uint32 number) noexcept {
+    Values one = ValuesOf(left.bed.server, left.actors[number]);
+    Values two = ValuesOf(right.bed.server, right.actors[number]);
+    const Owner first = TakeOwner(left, one.placement);
+    const Owner second = TakeOwner(right, two.placement);
+    const NetObjectId id = left.bed.server.Find(left.actors[number]);
+    const NetServerReplication& marked = left.bed.server.Server();
+    const NetServerReplication& whole = right.bed.server.Server();
+    return right.bed.server.Find(right.actors[number]).Index() == id.Index() && first == second &&
+           one.placement == two.placement && one.velocity == two.velocity &&
+           marked.Interest().RootOf(id.Index()) == whole.Interest().RootOf(id.Index()) &&
+           marked.JudgeOf(id).Index() ==
+               whole.JudgeOf(right.bed.server.Find(right.actors[number])).Index();
+}
+
 } // namespace
 
 TEST(NetPlacementAtOnce_WritesWhatTheStepsWrite) {
@@ -330,6 +410,37 @@ TEST(NetPlacementAtOnce_WritesWhatTheStepsWrite) {
     CHECK((atOnce > 1'000 && skipped > 1'000 && bytes > 10'000));
 }
 
+// 바뀐 것만 다시 정한 결과는 모두 다시 정한 것과 같다.
+TEST(NetPlacementAtOnce_NothingIsLeftBehind) {
+    for (uint32 seed = 101; seed <= 124; ++seed) {
+        RandomStream random(seed);
+        Side marked(true);
+        Side whole(false);
+        bool same = true;
+        for (uint32 pass = 0; pass < 120 && same; ++pass) {
+            for (uint32 count = random.NextUInt32Below(4); count != 0; --count) {
+                const Step step = PickStep(random);
+                Apply(marked, step);
+                Apply(whole, step);
+            }
+
+            RecheckAll(whole);
+            marked.Pass();
+            whole.Pass();
+            for (uint32 number = 0; number < ActorCount; ++number) {
+                if (!HasSameLinks(marked, whole, number)) {
+                    printf("  seed %u pass %u: actor %u differs\n", seed, pass, number);
+                    Print(marked, number);
+                    Print(whole, number);
+                    same = false;
+                }
+            }
+        }
+
+        CHECK(same);
+    }
+}
+
 // 처음 놓는 것, 붙은 것, 순간이동은 한 단계씩 쓴다. 떼면 돌아온다.
 TEST(NetPlacementAtOnce_OnlyPlainMovesGoThisWay) {
     RangeBed bed;
@@ -364,9 +475,9 @@ TEST(NetPlacementAtOnce_OnlyPlainMovesGoThisWay) {
     CHECK(wrote(loose) == 1);
 }
 
-// 묶음을 다시 찾지 않는 것은 부모 없이 움직이기만 한 것이다. 속도를 바꾸는 것과 속도 때문에 다시
-// 읽는 것도 그렇다. 붙은 것과 막 뗀 것은 다시 찾는다.
-TEST(NetPlacementAtOnce_LooseMoversKeepTheirGroup) {
+// 움직이기만 한 것은 묶음을 다시 찾지 않는다. 붙은 채로 움직인 것도, 속도를 바꾼 것과 속도 때문에
+// 다시 읽는 것도 그렇다. 막 붙었거나 막 뗀 것은 다시 찾는다.
+TEST(NetPlacementAtOnce_PlainMovesKeepTheirGroup) {
     RangeBed bed;
     const ObjectHandle mover = bed.Spawn(0.0);
     const ObjectHandle other = bed.Spawn(100.0);
@@ -413,7 +524,7 @@ TEST(NetPlacementAtOnce_LooseMoversKeepTheirGroup) {
         AttachActor(bed.world, actor, RootOf(bed.world, actor == mover ? other : lead));
         CHECK(skipped() == 0);
         MoveActor(bed.world, actor, Vec3d(20.0, 0.0, 0.0));
-        CHECK(skipped() == 0);
+        CHECK(skipped() == 1); // 붙은 채로 움직였다
         DetachActor(bed.world, actor);
         CHECK(skipped() == 0);
         MoveActor(bed.world, actor, Vec3d(30.0, 0.0, 0.0));
