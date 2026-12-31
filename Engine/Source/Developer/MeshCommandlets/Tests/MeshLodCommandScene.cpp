@@ -203,7 +203,7 @@ bool MeshLodCommandScene::Read(StringView path, uint32 lod, SavedMesh& out) noex
     return done;
 }
 
-bool MeshLodCommandScene::ReadBytes(StringView file, String& out) noexcept {
+bool MeshLodCommandScene::ReadBytes(StringView file, Array<uint8>& out) noexcept {
     auto path = TryFormat(allocator, "{}/Content/{}", project.root.Root(), file);
     platform::File opened;
     uint64 size = 0;
@@ -214,10 +214,8 @@ bool MeshLodCommandScene::ReadBytes(StringView file, String& out) noexcept {
         return false;
     }
 
-    Array<char> bytes(allocator);
-    return bytes.TryResize(static_cast<usize>(size)) &&
-           opened.ReadExact(bytes.Data(), bytes.Size()).status &&
-           out.TryAssign(StringView(bytes.Data(), bytes.Size()));
+    return size != 0 && out.TryResize(static_cast<usize>(size)) &&
+           opened.ReadExact(out.Data(), out.Size()).status;
 }
 
 bool MeshLodCommandScene::HasOutput(StringView text) const noexcept {

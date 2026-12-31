@@ -64,7 +64,7 @@ public:
     // 디스크의 메시를 새로 열어 LOD lod의 값을 읽는다.
     bool Read(StringView path, uint32 lod, SavedMesh& out) noexcept;
     // Content의 파일 byte다.
-    bool ReadBytes(StringView file, String& out) noexcept;
+    bool ReadBytes(StringView file, Array<uint8>& out) noexcept;
 
     bool HasOutput(StringView text) const noexcept;
     bool HasError(StringView text) const noexcept;
