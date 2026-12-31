@@ -82,9 +82,11 @@ Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
         return Result<void>::Failure(present.Error());
     }
 
+    // 그 타입의 결과를 바꾸지 않는 비트는 쿠킹하지 않는다(ShaderSystem 16.7절 SSD112).
     const uint32 permutation =
-        (clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u) |
-        (irisNormal ? DeferredLightingIrisNormal : 0u) | typePermutation;
+        ((clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u) |
+         (irisNormal ? DeferredLightingIrisNormal : 0u) | typePermutation) &
+        DeferredLightingPermutationMask(type);
     auto pixel = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
     if (!pixel) {
         Log::Error(

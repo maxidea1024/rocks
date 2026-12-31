@@ -3804,4 +3804,47 @@ TEST(RendererShaders_MeshPassSystemTextures) {
     }
 }
 
+// 결과가 같은 퍼뮤테이션은 컴파일하지 않고, 렌더러가 찾는 id는 늘 남긴 퍼뮤테이션이다(ShaderSystem
+// 16.7절 SSD112). 찾는 id는 OpenDeferredLighting과 같은 함수로 만든다.
+TEST(RendererShaders_LightingPermutationsKeepOnlyDistinctResults) {
+    struct Expected {
+        shader::ShaderTypeName type;
+        // 그 타입에만 있는 비트다(없으면 0).
+        uint32 typeBit;
+        uint32 kept;
+    };
+
+    const Expected expectations[] = {
+        {render::DeferredLightingPixelType, 0, 4},
+        {render::ReflectionEnvironmentPixelType, 0, 4},
+        {render::DeferredDefaultLitPixelType, 0, 1},
+        {render::DeferredToonLightingPixelType, render::DeferredToonUnifiedDiffuse, 2},
+        {render::ReflectionEnvironmentToonPixelType, render::ReflectionEnvironmentToonQuantization,
+         2},
+        {render::LayeredClosureLightingPixelType, 0, 2},
+        {render::LayeredClosureReflectionPixelType, 0, 2}};
+    const shader::ShaderFormatFacts format;
+    for (const Expected& expected : expectations) {
+        const shader::ShaderTypeDesc* type = FindType(expected.type.name);
+        REQUIRE(type != nullptr);
+        const auto compiles = [&](uint32 id) noexcept {
+            return type->shouldCompile == nullptr ||
+                   type->shouldCompile(shader::NoVertexInputType, id, format);
+        };
+        const uint32 count = 1u << type->permutation.dimensions.Size();
+        uint32 kept = 0;
+        for (uint32 id = 0; id < count; ++id) {
+            kept += compiles(id) ? 1u : 0u;
+        }
+
+        CHECK(kept == expected.kept);
+        // 설정 네 조합과 타입 비트 둘의 어느 요청도 컴파일한 id로 간다. 뜻 있는 비트는 그대로다.
+        const uint32 mask = render::DeferredLightingPermutationMask(expected.type);
+        for (uint32 id = 0; id < count; ++id) {
+            CHECK(compiles(id & mask));
+            CHECK((id & mask & expected.typeBit) == (id & expected.typeBit));
+        }
+    }
+}
+
 } // namespace renderer_shader_types_tests_file

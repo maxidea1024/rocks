@@ -1563,10 +1563,24 @@ MakeDeferredLightingPixel(shader::ShaderTypeName name,
     return desc;
 }
 
+// Mask 밖의 비트를 켠 퍼뮤테이션은 결과가 같아 컴파일하지 않는다(ShaderSystem 16.7절 SSD112).
+template <uint32 Mask>
+bool KeepsLightingPermutation(shader::VertexInputTypeId, uint32 permutationId,
+                              const shader::ShaderFormatFacts&) noexcept {
+    return (permutationId & ~Mask) == 0;
+}
+
+template <uint32 Mask>
+constexpr shader::ShaderTypeDesc WithLightingPermutations(shader::ShaderTypeDesc desc) noexcept {
+    desc.shouldCompile = &KeepsLightingPermutation<Mask>;
+    return desc;
+}
+
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc =
     MakeDeferredLightingPixel(DeferredLightingPixelType);
 constexpr shader::ShaderTypeDesc DeferredDefaultLitPixelDesc =
-    MakeDeferredLightingPixel(DeferredDefaultLitPixelType);
+    WithLightingPermutations<DeferredLightingPermutationMask(DeferredDefaultLitPixelType)>(
+        MakeDeferredLightingPixel(DeferredDefaultLitPixelType));
 // Toon 픽셀의 조명·반사 PS(ToonShading 6.5절)다.
 constexpr shader::ShaderTypeDesc
 MakeDeferredToonPixel(shader::ShaderTypeName name,
@@ -1577,9 +1591,12 @@ MakeDeferredToonPixel(shader::ShaderTypeName name,
 }
 
 constexpr shader::ShaderTypeDesc DeferredToonLightingPixelDesc =
-    MakeDeferredToonPixel(DeferredToonLightingPixelType, DeferredToonLightingDimensions);
+    WithLightingPermutations<DeferredLightingPermutationMask(DeferredToonLightingPixelType)>(
+        MakeDeferredToonPixel(DeferredToonLightingPixelType, DeferredToonLightingDimensions));
 constexpr shader::ShaderTypeDesc ReflectionEnvironmentToonPixelDesc =
-    MakeDeferredToonPixel(ReflectionEnvironmentToonPixelType, ReflectionEnvironmentToonDimensions);
+    WithLightingPermutations<DeferredLightingPermutationMask(ReflectionEnvironmentToonPixelType)>(
+        MakeDeferredToonPixel(ReflectionEnvironmentToonPixelType,
+                              ReflectionEnvironmentToonDimensions));
 // screen-space 반사 PS(34.2절 RS10b — Deferred만, 품질 퍼뮤테이션 1–4)다.
 constexpr shader::ShaderParameterLayout ScreenSpaceReflectionLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -3308,9 +3325,11 @@ MakeLayeredClosureLightingPixel(shader::ShaderTypeName name) noexcept {
 }
 
 constexpr shader::ShaderTypeDesc LayeredClosureLightingPixelDesc =
-    MakeLayeredClosureLightingPixel(LayeredClosureLightingPixelType);
+    WithLightingPermutations<DeferredLightingPermutationMask(LayeredClosureLightingPixelType)>(
+        MakeLayeredClosureLightingPixel(LayeredClosureLightingPixelType));
 constexpr shader::ShaderTypeDesc LayeredClosureReflectionPixelDesc =
-    MakeLayeredClosureLightingPixel(LayeredClosureReflectionPixelType);
+    WithLightingPermutations<DeferredLightingPermutationMask(LayeredClosureReflectionPixelType)>(
+        MakeLayeredClosureLightingPixel(LayeredClosureReflectionPixelType));
 
 // 겉층의 거친 굴절을 흐리는 PS(LayeredSurface 11.2절 — DeferredLayered만)다.
 constexpr shader::ShaderParameterLayout LayeredRoughRefractionLayouts[] = {
