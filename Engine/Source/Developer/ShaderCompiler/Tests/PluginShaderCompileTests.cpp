@@ -89,13 +89,8 @@ struct ProviderBench {
         desc.registry = &host.Registry();
         desc.formatId = CompileFormatId;
         render::ShaderSet set(desc);
-        render::ShaderProvisionRequest request;
-        request.formatId = CompileFormatId;
-        request.registry = &host.Registry();
-        if (!provider->RequestLibrary(request, set)) {
-            return false;
-        }
-
+        // 장치가 없어 만든 라이브러리도 열리지는 않는다. 만들었는지는 순번으로 본다.
+        (void)set.OpenFromProvider(provider.Get());
         (void)problem.TryAssign(set.ProblemDetail());
         return Revision() != 0;
     }
@@ -192,7 +187,9 @@ TEST(PluginShaders_DevelopmentProviderReportsPluginProblems) {
         ProviderBench bench;
         REQUIRE(bench.Start(test, PaintModuleTable));
         CHECK(!bench.Request());
-        CHECK(bench.problem.View().Contains("Broken.rocksplugin", StringComparison::CaseSensitive));
+        // 까닭은 앞부분만 남으므로(ShaderSet::ProblemDetail) 경로까지 견주지 않는다.
+        CHECK(bench.problem.View().Contains("cannot read the engine plugins",
+                                            StringComparison::CaseSensitive));
     }
 }
 

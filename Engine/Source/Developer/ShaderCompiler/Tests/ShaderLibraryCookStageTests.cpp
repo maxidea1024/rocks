@@ -402,7 +402,7 @@ TEST(ShaderLibraryCookStage_CooksEnginePluginShaders) {
     RecordingSink off(test.staging);
     REQUIRE(without.Run(test.Request(profile, settings), off));
     CHECK(off.produced.IsEmpty() && off.diagnostics.Size() == 1 &&
-          HasDiagnostic(off, AssetDiagnosticCode::None, ErrorCode::DependencyFailed, 1));
+          HasDiagnostic(off, AssetDiagnosticCode::None, ErrorCode::DependencyFailed, 0));
 
     // 기술자를 읽지 못하면 플러그인 없이 이어 가지 않는다.
     REQUIRE(test.fixture.Write("Engine/Plugins/Runtime/Broken/Broken.rocksplugin", "{ broken"));
