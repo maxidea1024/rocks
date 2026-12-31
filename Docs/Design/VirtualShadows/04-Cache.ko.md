@@ -18,7 +18,7 @@
 
 WPO가 거리로 꺼지는 물체는 clipmap 단계마다 다르다. 단계 `L`에서 `2^(ceil(L − 3 − 해상도 bias))` cm가 끄는 거리보다 크면 WPO 없이 정적으로 그린다(UE `WPODistanceDisableThreshold`). 상자는 늘 WPO만큼 넓힌 것을 쓴다. 다시 흔들리기 시작할 때 무효화할 자리가 그 넓이이기 때문이다. 단계마다 층이 다르므로, 정적 층에 둘 수 있는 물체면 무효화는 늘 두 층이다. 100프레임을 쉬지 않은 물체는 어느 단계에서도 동적이다. "늘 평가" 머티리얼(`alwaysEvaluatesWpo`)의 섹션이 하나라도 있으면 거리로 꺼지지 않으므로 늘 동적이다(UE `AnyMaterialAlwaysEvaluatesWorldPositionOffset`).
 
-컴포넌트가 바꾸는 `shadowCacheBehavior`(UE `ShadowCacheInvalidationBehavior`: `Auto`, `Always`, `Rigid`, `Static`)는 VS8에서 더한다. 그 전에는 모두 `Auto`, 곧 위의 규칙이다.
+컴포넌트가 바꾸는 `shadowCacheBehavior`(UE `ShadowCacheInvalidationBehavior`: `Auto`, `Always`, `Rigid`, `Static`)의 규칙은 [13.3절](13-PressureQuality.ko.md)에 있다. 이 장의 규칙은 기본인 `Auto`의 것이다.
 
 ## 4.2 광원의 캐시 항목
 

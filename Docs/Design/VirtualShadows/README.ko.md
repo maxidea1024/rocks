@@ -18,6 +18,7 @@
 | [10. 화면 마스크의 구현](10-ScreenMask.ko.md) | 그림자 맵 안의 광선, 난수, 두 CS, 조명에 잇기, 실패, VS7의 나누기(VS7) |
 | [11. 막는 물체 가림](11-Occlusion.ko.md) | 페이지마다의 HZB, 두 단계 고르기, 상태와 여유(VS7e) |
 | [12. Polyte의 소프트웨어 래스터](12-SoftwareRaster.ko.md) | 고르기, 목록, 셰이더, pass(VS7f) |
+| [13. 풀의 압박, 캐시 방식, 품질](13-PressureQuality.ko.md) | 전역 bias, `shadowCacheBehavior`, 작은 광원, 품질 묶음, 보기 모드(VS8) |
 
 근거의 줄임말: `VSM/` = `Engine/Source/Runtime/Renderer/Private/VirtualShadowMaps/`, `VSS/` = `Engine/Shaders/Private/VirtualShadowMaps/`, `NS/` = `Engine/Shaders/Private/Nanite/`(UE 5.8).
 
@@ -61,3 +62,4 @@
 | 36 | 2027-01-01 | VS7e2(Polyte의 두 단계)를 구현함. 5.4절에 차례를, 11.4절에 미룰 자리의 상수를 적음. 35는 다른 브랜치가 씀 |
 | 37 | 2027-01-01 | VS7e3: 보통 메시의 가림, 설정 `occlusion`(기본 켬), 버린 수의 통계, 장면 VC의 막이가 사라지는 사건(9.9절). 5.5절과 11.5·11.7절을 구현에 맞춤 |
 | 38 | 2027-01-01 | VS7f의 설계(12장): 메인 화면과 같은 한계로 가르기, 목록의 고정 기능 칸은 하드웨어 항목만, `render.polyte.compute_raster`, 전부터 있던 결함(셰이더가 없는 변위 섹션이 그림자를 드리우지 않음)을 고침. VS7f의 구현: `PolyteVirtualShadowRasterCompute`, 그리는 설정이 바뀌면 모두 다시 그림(9.9절), 방식마다 견주는 자기 시험(12.5절) |
+| 39 | 2027-01-01 | VS8의 설계(13장): 전역 bias의 식(되돌려받은 bias에 절반의 log2를 더함)과 되튐 막기, 캐시 방식 넷의 층과 무효화, 작은 광원은 물체의 변화만 미루고 광원이 바뀌면 바로 그림, 품질 묶음 `quality.shadow`, 보기 모드 둘. 2.3·3.7·4.1·7.1절을 여기에 맞춤 |
