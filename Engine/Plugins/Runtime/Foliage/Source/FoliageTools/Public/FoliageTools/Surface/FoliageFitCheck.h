@@ -33,8 +33,9 @@ struct FoliageFitPose {
     float zOffset = 0.0f;
     // 법선에 맞춰 기울인 식생인지다.
     bool alignToNormal = false;
-    // 이미 놓인 식생을 다시 볼 때 그 자신이다.
+    // 이미 놓인 식생을 다시 볼 때 그 자신이다. 액터 식생이면 selfActor다.
     FoliageSurfaceItem self;
+    ObjectHandle selfActor;
 };
 
 // 밑동의 네 귀퉁이 아래에 같은 바닥이 있는지다. 거짓이면 낭떠러지 끝이라 밑동이 허공에 뜬다.
@@ -45,7 +46,7 @@ ROCKS_FOLIAGETOOLS_API Result<bool> IsFoliageSupported(FoliageSurfaceTracer& tra
                                                        const FoliageFitPose& pose) noexcept;
 
 // 띄운 자리에서 메시의 상자가 WorldStatic 물체에 막히지 않는지다. 바닥의 Actor와 닿은 식생과
-// 자신은 보지 않는다. 오류: 할당 실패.
+// 자신과 편집기에서 숨긴 Actor는 보지 않는다. 오류: 할당 실패.
 ROCKS_FOLIAGETOOLS_API Result<bool> IsFoliageClear(FoliageSurfaceTracer& tracer,
                                                    const FoliageSurfaceHit& surface,
                                                    const FoliageFitShape& shape,

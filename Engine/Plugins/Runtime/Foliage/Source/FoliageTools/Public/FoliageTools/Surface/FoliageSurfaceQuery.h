@@ -17,7 +17,7 @@ struct FoliageSurfaceQuery {
     const FoliageSurfaceFilter* filter = nullptr;
     // 지금 다루는 식생 자신이다.
     FoliageSurfaceItem self;
-    // 보지 않을 Actor다. 액터 식생을 놓을 때 같은 종류의 액터 모두를 준다.
+    // 보지 않을 Actor다. 이미 놓은 액터 식생을 다시 볼 때 그 Actor를 준다.
     Span<const ObjectHandle> ignoredActors;
 };
 

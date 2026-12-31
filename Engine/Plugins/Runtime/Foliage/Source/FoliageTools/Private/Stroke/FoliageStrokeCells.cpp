@@ -104,22 +104,6 @@ Result<ObjectHandle> FoliageStroke::State::CellAt(ObjectHandle level,
     return component;
 }
 
-Result<uint32> FoliageStroke::State::BaseNumber(ObjectHandle cell, ObjectHandle level,
-                                                const FoliageSurfaceBase& base) noexcept {
-    if (base.component.IsNull()) {
-        return Result<uint32>::Success(FoliageInstance::NoBase);
-    }
-
-    auto ref = MakeFoliageBaseRef(world, base, level);
-    if (!ref) {
-        return Result<uint32>::Failure(ref.Error());
-    }
-
-    return world.With<FoliageCellComponent>(cell, [&ref](FoliageCellComponent& component) noexcept {
-        return component.FindOrAddBase(ref.Value());
-    });
-}
-
 Result<ObjectHandle> FoliageStroke::State::BaseOf(const FoliageInstanceKey& key) noexcept {
     using Out = Result<ObjectHandle>;
     EntityRef entity(FoliageAllocator());

@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Surface/FoliageGroundSegment.h"
 #include "FoliageStrokeState.h"
 
 #include <Core/Math/MathUtility.h>
@@ -20,19 +21,15 @@ namespace rocks {
 
 namespace {
 
-// 이미 놓은 식생의 바닥을 찾는 광선의 반 길이(cm)다(UE).
-constexpr double FoliageReapplyReach = 16.0;
 constexpr double FoliageReapplyPadding = 1.0;
 
 Transform FoliageCellPose(const FoliageInstance& instance) noexcept {
     return Transform(Quatd(instance.rotation), Vec3d(instance.position), Vec3d(instance.scale));
 }
 
-FoliageTraceSegment FoliageGroundSegment(const Vec3d& ground, const Vec3d& up) noexcept {
-    FoliageTraceSegment segment;
-    segment.start = ground + up * FoliageReapplyReach;
-    segment.end = ground - up * FoliageReapplyReach;
-    return segment;
+// 질의에서 뺄 Actor다. null이면 빈 목록이다.
+Span<const ObjectHandle> OneFoliageActor(const ObjectHandle& actor) noexcept {
+    return Span<const ObjectHandle>(&actor, actor.IsNull() ? 0 : 1);
 }
 
 } // namespace
@@ -183,6 +180,8 @@ FoliageStroke::State::ReadTarget(const FoliageInstanceKey& key) noexcept {
             target.self.component = shown->component;
             target.self.item = shown->index;
         }
+
+        target.selfActor = foliage->FindActor(key.cell, key.block, key.id);
     }
 
     return Result<ReapplyTarget>::Success(target);
@@ -250,6 +249,7 @@ FoliageStroke::State::ReapplySurface(const FoliagePaintType& type, ReapplyTarget
     FoliageSurfaceQuery query;
     query.segment = FoliageGroundSegment(target.worldGround, up);
     query.self = target.self;
+    query.ignoredActors = OneFoliageActor(target.selfActor);
     auto traced = tracer.Trace(query);
     if (!traced) {
         return Out::Failure(traced.Error());
@@ -361,6 +361,7 @@ Result<bool> FoliageStroke::State::StillFits(const FoliagePaintType& type,
     FoliageSurfaceQuery query;
     query.segment = FoliageGroundSegment(target.worldGround, Vec3d(0.0, 0.0, 1.0));
     query.self = target.self;
+    query.ignoredActors = OneFoliageActor(target.selfActor);
     auto traced = tracer.Trace(query);
     if (!traced) {
         return Out::Failure(traced.Error());
@@ -379,6 +380,7 @@ Result<bool> FoliageStroke::State::StillFits(const FoliagePaintType& type,
     pose.zOffset = target.after.zOffset;
     pose.alignToNormal = (target.after.flags & FoliageInstance::AlignToNormal) != 0;
     pose.self = target.self;
+    pose.selfActor = target.selfActor;
     auto supported = IsFoliageSupported(tracer, hit, type.Shape(), pose);
     if (!supported || !supported.Value()) {
         return supported;

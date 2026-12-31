@@ -13,6 +13,33 @@
 
 namespace rocks {
 
+namespace {
+
+// 이미 지운 Actor면 아무 일도 하지 않는다.
+void ListFoliageActor(World& world, ObjectHandle actor, bool listed) noexcept {
+    (void)world.With<Actor>(actor,
+                            [listed](Actor& value) noexcept { value.SetListedInOutliner(listed); });
+}
+
+} // namespace
+
+Result<void> FoliageActorLinks::Hold(ObjectHandle actor) noexcept {
+    if (bool* known = held_.Find(actor)) {
+        *known = false;
+        return Result<void>::Success();
+    }
+
+    auto added = held_.Insert(actor, false);
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+void FoliageActorLinks::Release(ObjectHandle actor) noexcept {
+    if (bool* known = held_.Find(actor)) {
+        *known = true;
+        isStale_ = true;
+    }
+}
+
 Result<void> FoliageActorLinks::ReadRows(World& world, const FoliageDisplayCell& cell) noexcept {
     rows_.Clear();
     return world.With<FoliageCellComponent>(
@@ -77,19 +104,24 @@ void FoliageActorLinks::Sync(World& world,
     }
 
     for (const auto& entry : places) {
-        (void)world.With<Actor>(entry.key,
-                                [](Actor& actor) noexcept { actor.SetListedInOutliner(false); });
+        ListFoliageActor(world, entry.key, false);
     }
 
     for (const auto& entry : places_) {
-        if (places.Find(entry.key) == nullptr) {
-            // 식생에서 뺀 Actor다. 이미 지웠으면 없다.
-            (void)world.With<Actor>(entry.key,
-                                    [](Actor& actor) noexcept { actor.SetListedInOutliner(true); });
+        if (places.Find(entry.key) == nullptr && held_.Find(entry.key) == nullptr) {
+            // 식생에서 뺀 Actor다.
+            ListFoliageActor(world, entry.key, true);
         }
     }
 
     places_ = Move(places);
+    (void)held_.EraseIf([&](const ObjectHandle& actor, const bool& isReleased) noexcept {
+        if (isReleased && places_.Find(actor) == nullptr) {
+            ListFoliageActor(world, actor, true);
+        }
+
+        return isReleased;
+    });
     seenActors_ = actors;
     seenRevision_ = revision;
     isStale_ = false;

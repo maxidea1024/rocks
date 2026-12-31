@@ -3,12 +3,14 @@
 #include <FoliageTools/Surface/FoliageFitCheck.h>
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
+#include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <Foliage/FoliageAllocator.h>
 #include <FoliageTools/Surface/FoliageSurfaceTracer.h>
 #include <World/Component.generated.h>
@@ -55,6 +57,8 @@ Result<bool> IsFoliageSupported(FoliageSurfaceTracer& tracer, const FoliageSurfa
         query.segment.start = pose.ground + corner * scale;
         query.segment.end = query.segment.start - up * depth;
         query.self = pose.self;
+        query.ignoredActors =
+            Span<const ObjectHandle>(&pose.selfActor, pose.selfActor.IsNull() ? 0 : 1);
         auto found = tracer.Trace(query);
         if (!found) {
             return Result<bool>::Failure(found.Error());
@@ -81,17 +85,29 @@ Result<bool> IsFoliageClear(FoliageSurfaceTracer& tracer, const FoliageSurfaceHi
     const Vec3d half =
         FoliageAbsolute(shape.bounds.boxExtent * Vec3d(pose.scale) * shape.collisionScale);
     World& world = tracer.GetWorld();
-    ObjectHandle ground[1] = {surface.actor};
+    ObjectHandle ground = surface.actor;
     if (surface.kind == FoliageSurfaceKind::Foliage) {
         // 닿은 식생의 Actor는 칸의 식생을 모두 담는다. 바닥의 Actor를 빼고 닿은 것은 아래에서
-        // 하나만 뺀다.
+        // 하나만 뺀다. 액터 식생이면 그 Actor를 통째로 뺀다.
         auto owner = world.With<Component>(
             surface.base.component, [](const Component& base) noexcept { return base.GetOwner(); });
-        ground[0] = owner ? owner.Value() : ObjectHandle{};
+        ground = owner ? owner.Value() : ObjectHandle{};
+    }
+
+    const auto* foliage = world.GetSubsystem<FoliageWorldSubsystem>();
+    const bool isOnActor = surface.kind == FoliageSurfaceKind::Foliage && foliage != nullptr &&
+                           foliage->FindActorInstance(surface.actor).HasValue();
+    ObjectHandle ignored[3];
+    usize ignoredCount = 0;
+    for (const ObjectHandle actor :
+         {ground, pose.selfActor, isOnActor ? surface.actor : ObjectHandle{}}) {
+        if (!actor.IsNull()) {
+            ignored[ignoredCount++] = actor;
+        }
     }
 
     QueryParams params;
-    params.ignoreActors = Span<const ObjectHandle>(ground, ground[0].IsNull() ? 0 : 1);
+    params.ignoreActors = Span<const ObjectHandle>(ignored, ignoredCount);
     params.ignoreTouches = true;
     Array<OverlapResult> overlaps(FoliageAllocator());
     auto found =
@@ -103,10 +119,11 @@ Result<bool> IsFoliageClear(FoliageSurfaceTracer& tracer, const FoliageSurfaceHi
 
     for (const OverlapResult& overlap : overlaps) {
         const FoliageSurfaceItem item{overlap.component, overlap.item};
-        const bool ignored =
+        const bool isIgnored =
             (!pose.self.component.IsNull() && item == pose.self) ||
             (surface.kind == FoliageSurfaceKind::Foliage && item == surface.surface);
-        if (overlap.blockingHit && !ignored) {
+        if (overlap.blockingHit && !isIgnored &&
+            !world.IsActorTemporarilyHiddenInEditor(overlap.actor)) {
             return Result<bool>::Success(false);
         }
     }

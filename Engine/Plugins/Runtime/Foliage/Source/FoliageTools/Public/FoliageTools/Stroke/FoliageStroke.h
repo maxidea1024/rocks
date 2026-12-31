@@ -97,7 +97,7 @@ public:
                                               ObjectHandle actor) noexcept;
 
     // 기록하고 끝낸다. 바뀐 것이 있으면 참이다. 바뀐 것이 없으면 sink에 기록하지 않는다. 오류(모두
-    // 되돌리고 끝난다): sink의 Prepare 오류.
+    // 되돌리고 끝난다): sink의 Prepare, SpawnActors, DestroyActors 오류.
     Result<bool> Finish() noexcept;
 
     // 바꾼 것을 모두 되돌리고 끝낸다. 끝난 획이면 아무것도 하지 않는다.

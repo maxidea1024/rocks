@@ -53,6 +53,18 @@ public:
         return Result<void>::Success();
     }
 
+    Result<void> SpawnActors(World& world, Span<const FoliageActorSpawn> spawns) noexcept override {
+        ++actorSpawns;
+        return canSpawnActors ? FoliageDirectSink::SpawnActors(world, spawns)
+                              : Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Result<void> DestroyActors(World& world, Span<const ObjectHandle> actors) noexcept override {
+        ++actorDestroys;
+        return canDestroyActors ? FoliageDirectSink::DestroyActors(world, actors)
+                                : Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     void Record(World&) noexcept override {
         ++recorded;
     }
@@ -60,8 +72,12 @@ public:
     bool isOpen = true;
     bool canEdit = true;
     bool canPrepare = true;
+    bool canSpawnActors = true;
+    bool canDestroyActors = true;
     int32 spawned = 0;
     int32 recorded = 0;
+    int32 actorSpawns = 0;
+    int32 actorDestroys = 0;
     Array<FoliageBlockChange> changes{FoliageAllocator()};
 };
 

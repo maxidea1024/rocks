@@ -235,7 +235,17 @@ UE의 결함 가운데 고치는 것:
 
 **획.** 액터를 만들고 지우는 기록은 되돌릴 때마다 전체 GC를 한 번 부른다(`SpawnActorsRecorded`). 찍을 때마다 단계를 남기면 긴 획의 되돌리기가 멈춘다. 그래서 획 동안에는 저장하지 않는 미리보기 액터(`SpawnParams::editorPreview`)를 보이고, 지울 액터는 잠시 숨기고, `Finish`가 한 번에 만들고 지운다. `Cancel`은 미리보기를 없애고 숨긴 것을 보인다. 사용자가 이미 숨겨 둔 액터는 적어 두고 보이지 않는다.
 
-**따라 하기.** `ApplyFoliageChange`가 인스턴스를 바꿀 때 액터의 변환도 맞춘다. 그래서 액터의 이동을 따로 기록하지 않는다. 타입의 `actorClass`가 바뀌거나 표의 액터가 없으면 `RespawnFoliageActors(world, type, sink)`가 다시 만든다. 레벨을 닫아 둔 동안 바뀐 것도 액터의 클래스를 타입과 견주어 안다. UE의 `UpdateGuid`는 필요 없다. 부르는 때는 FL3이 정한다.
+- **번호.** 놓을 액터의 `entityGuid`는 `Finish`가 만들기 전에 정한다(`SpawnParams::entityGuid`). 그래서 `FoliageBlockChange`가 액터의 줄(`actorsBefore`, `actorsAfter`)까지 담아 한 번에 기록되고, 되돌리기 단계가 액터를 만드는 단계와 서로를 기다리지 않는다.
+- **차례.** 미리보기를 없애고 숨긴 액터를 처음 자리에 보인다. 그다음 `Prepare`, `SpawnActors`, `DestroyActors`, `Record`다. 처음 자리로 돌려놓고 지워야 삭제를 되돌렸을 때 그 자리에 살아난다. 지우기를 마지막에 두면 실패했을 때 되살릴 것이 없다. 실패하면 `Discard`가 만든 액터를 지우고 `Prepare`한 것을 버린다. 이 차례는 `FoliageTools`가 지키고, sink는 단계마다의 일만 한다.
+- **목록.** 지운 식생은 칸의 표에서 바로 빠지므로, 그냥 두면 숨긴 액터가 획이 끝나기 전에 Outliner에 나온다. 획이 잡고 있는 동안은 나오지 않게 한다(`FoliageWorldSubsystem::HoldActor`, `ReleaseActor`).
+- **면 찾기.** 미리보기 액터는 면이 되지 않는다. 저장되지 않아 바닥이 될 수 없기 때문이다. 식생으로 놓은 액터의 컴포넌트는 종류가 식생이다. 겹침 검사(`collisionWithWorld`)는 미리보기에 막히고, 편집기에서 숨긴 액터에는 막히지 않는다. 다시 적용할 때는 그 액터 자신을 질의에서 뺀다.
+- **격자와 층.** 액터는 칸 액터의 스트리밍 격자와 월드 층을 물려받는다(`PrepareFoliageActor`).
+
+**따라 하기.** `ApplyFoliageChange`가 인스턴스를 바꿀 때 액터의 변환도 맞춘다. 그래서 액터의 이동을 따로 기록하지 않는다. 타입의 `actorClass`가 바뀌거나 표의 액터가 없으면 `RespawnFoliageActors(world, type, source, sink)`가 다시 만든다(`source`는 편집하는 타입 에셋이다). 레벨을 닫아 둔 동안 바뀐 것도 액터의 클래스를 타입과 견주어 안다. UE의 `UpdateGuid`는 필요 없다. 부르는 때는 FL3이 정한다. `attachToBase`를 끈 타입이면 놓인 인스턴스의 바닥도 이때 지운다.
+
+**모양 재기.** 낭떠러지와 겹침 검사와 평균 법선에 액터의 크기가 필요하다. `FoliageActorProbe`가 숨긴 미리보기 액터 하나를 만들어 뿌리 아래 컴포넌트의 경계를 합친다. 편집 전용이거나 게임에서 숨기는 컴포넌트는 뺀다. 밑동은 그 상자의 바닥이다(UE `UFoliageType_Actor::UpdateBounds`와 같다). 메시를 다 읽기 전에는 크기를 모르므로 `NotReady`를 주고, 팔레트가 다시 묻는다. UE는 메시를 함께 읽어 두므로 기다릴 일이 없다. 잰 모양은 `FoliagePaintType::CaptureActor`에 넘긴다.
+
+**넣기와 빼기.** `IncludeFoliageActors`는 클래스가 타입의 것과 같은 액터만 받는다. 파생 클래스는 받지 않는다(UE와 같다). 액터는 그대로 두고 그 자리로 인스턴스를 만들며, 칸은 액터의 Level과 격자와 층을 따른다. `attachToBase`가 켜져 있으면 아래의 바닥을 찾는다. `ExcludeFoliageActors`는 인스턴스만 지운다. 둘 다 액터를 만들거나 지우지 않는다. 어느 것을 넣고 뺄지(현재 레벨, 모든 레벨)는 부르는 쪽이 고른다.
 
 **`staticMeshOnly`(FL2f).** 액터 대신 그 액터의 정적 메시를 인스턴스로 그린다. 저장하지 않는 World에 액터를 하나 만들어 정적 메시 컴포넌트마다의 메시, 재질, 루트에 대한 변환을 뽑는다. 편집기에서는 표시가 이 목록으로 묶음마다 컴포넌트를 여럿 만들고, 쿠킹은 같은 목록을 칸 데이터가 아니라 타입 에셋의 쿠킹 결과에 넣는다. 액터 클래스의 스크립트가 바뀌면 다시 쿠킹되어야 한다. 액터 안의 인스턴스 컴포넌트는 인스턴스마다 펼친다. 그림자, 충돌, 거리 같은 그리기 값은 컴포넌트가 아니라 식생 타입의 것이다. 값을 켜고 끄면 놓인 것을 액터에서 인스턴스로, 다시 액터로 바꾼다. UE `StaticMeshOnlyComponentClass`는 8.3절의 `ComponentClass`와 같은 까닭으로 넣지 않는다.
 

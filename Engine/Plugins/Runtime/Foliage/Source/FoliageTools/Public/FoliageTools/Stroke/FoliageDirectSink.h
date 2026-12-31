@@ -18,8 +18,10 @@ public:
     Result<void> CheckRecording() noexcept override;
     bool CanEdit(World& world, ObjectHandle level) noexcept override;
     Result<ObjectHandle> SpawnCell(World& world, const FoliageCellKey& key) noexcept override;
-    void DiscardCells(World& world, Span<const ObjectHandle> actors) noexcept override;
+    void Discard(World& world, Span<const ObjectHandle> actors) noexcept override;
     Result<void> Prepare(World& world, Array<FoliageBlockChange>&& changes) noexcept override;
+    Result<void> SpawnActors(World& world, Span<const FoliageActorSpawn> spawns) noexcept override;
+    Result<void> DestroyActors(World& world, Span<const ObjectHandle> actors) noexcept override;
     void Record(World& world) noexcept override;
 };
 

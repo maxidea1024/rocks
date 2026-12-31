@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
@@ -85,6 +86,14 @@ public:
     // 위의 반대다: 식생으로 놓은 Actor다. Actor 타입(FoliageTypeActor)의 식생이 아니거나 그 Actor가
     // World에 없으면 null이다. Tick을 기다리지 않는다.
     ObjectHandle FindActor(ObjectHandle cell, uint32 block, uint32 id) const noexcept;
+
+    // 칸의 표에서 뺀 Actor는 다음 Tick에 Outliner로 돌아간다. 표에서 먼저 빼고 나중에 지우는
+    // 도구는 그사이 Actor를 잡아 둔다. 놓은 뒤에도 있고 표에 없으면 돌아간다. 편집 World에서만
+    // 뜻이 있다. HoldActor의 오류: 초기화 전 NotReady, 할당 실패.
+    //
+    // 예: 지우개가 숨긴 Actor를 획이 끝날 때까지 잡아 둔다.
+    Result<void> HoldActor(ObjectHandle actor) noexcept;
+    void ReleaseActor(ObjectHandle actor) noexcept;
 #endif
 
     // 게임에서 식생 하나를 없앤다. 콘솔 변수로 밀도를 바꿔도 돌아오지 않고, 칸이 내려갔다 올라오면

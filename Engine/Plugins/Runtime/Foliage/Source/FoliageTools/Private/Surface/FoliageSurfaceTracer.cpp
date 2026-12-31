@@ -112,6 +112,12 @@ bool IsFoliageSurfaceTranslucent(World& world, ObjectHandle component) noexcept 
     return translucent;
 }
 
+// 식생으로 놓은 Actor인지다.
+bool IsFoliageActor(World& world, ObjectHandle actor) noexcept {
+    const auto* foliage = world.GetSubsystem<FoliageWorldSubsystem>();
+    return foliage != nullptr && foliage->FindActorInstance(actor).HasValue();
+}
+
 bool IsFoliageObjectSaved(World& world, ObjectHandle object) noexcept {
     auto origin = world.Objects().GetOrigin(world.Access(), object);
     return origin && origin.Value() != ObjectOrigin::Runtime;
@@ -329,9 +335,12 @@ FoliageSurfaceTracer::Surface FoliageSurfaceTracer::Classify(ObjectHandle compon
                    collision.Value().responses.Get(CollisionChannel::WorldStatic) ==
                        CollisionResponse::Block;
         });
+    // 미리보기 Actor는 저장되지 않아 바닥이 될 수 없다. 획이 놓은 액터 식생도 끝날 때까지 이것이다.
     surface.rejected = !blocks || !blocks.Value() || IsFoliageObject<Volume>(world, actor) ||
-                       world.IsActorTemporarilyHiddenInEditor(actor);
-    surface.kind = FoliageKindOf(world, component);
+                       world.IsActorTemporarilyHiddenInEditor(actor) ||
+                       world.IsEditorPreviewActor(actor);
+    surface.kind = IsFoliageActor(world, actor) ? FoliageSurfaceKind::Foliage
+                                                : FoliageKindOf(world, component);
     surface.translucent =
         (surface.kind == FoliageSurfaceKind::Mesh || surface.kind == FoliageSurfaceKind::Foliage) &&
         IsFoliageSurfaceTranslucent(world, component);

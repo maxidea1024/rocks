@@ -11,9 +11,11 @@
 #include <FoliageTools/Surface/FoliageFitCheck.h>
 #include <FoliageTools/Surface/FoliageNormalSampling.h>
 #include <Object/SoftObjectRef.h>
+#include <Meta/TypeSchema.h>
 
 namespace rocks {
 
+class FoliageTypeActor;
 class World;
 
 // 칠할 식생 한 종류다(Docs/Design/Foliage 9.7절). 타입 에셋과 그 메시에서 놓는 데 필요한 값을 모두
@@ -36,6 +38,19 @@ public:
     // 할당 실패.
     static Result<FoliagePaintType> Capture(World& world, const SoftObjectRef<FoliageType>& type,
                                             const FoliageType& source) noexcept;
+
+    // Actor를 놓는 종류다. shape는 FoliageActorProbe가 잰 Actor의 모양이다. 오류: 빈 참조
+    // InvalidArgument, 빈 클래스나 등록되지 않은 클래스(ClassRef::Resolve의 오류),
+    // FoliagePlacementRules::Capture의 오류, 할당 실패.
+    //
+    // 사용 예:
+    //   auto shape = probe.Measure();
+    //   if (!shape) { return; } // NotReady면 다음에 다시 묻는다
+    //   auto bush = FoliagePaintType::CaptureActor(world, bushRef, *bushAsset, shape.Value());
+    static Result<FoliagePaintType> CaptureActor(World& world,
+                                                 const SoftObjectRef<FoliageType>& type,
+                                                 const FoliageTypeActor& source,
+                                                 const FoliageFitShape& shape) noexcept;
 
     FoliagePaintType(FoliagePaintType&&) noexcept = default;
     FoliagePaintType& operator=(FoliagePaintType&&) noexcept = default;
@@ -73,7 +88,22 @@ public:
         return normalSampling_;
     }
 
+    // 놓을 Actor의 클래스다. Actor를 놓지 않는 종류면 0이다.
+    TypeId ActorClass() const noexcept {
+        return actorClass_;
+    }
+
+    // 놓은 식생이 바닥을 기억하는지다(FoliageTypeActor::attachToBase).
+    bool KeepsBase() const noexcept {
+        return keepsBase_;
+    }
+
 private:
+    // 모양 말고 모두 옮긴다.
+    static Result<FoliagePaintType> CaptureRules(const SoftObjectRef<FoliageType>& type,
+                                                 const FoliageType& source) noexcept;
+    void SetShape(const FoliageFitShape& shape, const FoliageType& source) noexcept;
+
     explicit FoliagePaintType(FoliagePlacementRules&& rules) noexcept;
 
     SoftObjectRef<FoliageType> type_;
@@ -83,6 +113,8 @@ private:
     FoliageNormalSampling normalSampling_;
     bool checksCollision_ = false;
     bool averagesNormal_ = false;
+    TypeId actorClass_{};
+    bool keepsBase_ = true;
 };
 
 } // namespace rocks

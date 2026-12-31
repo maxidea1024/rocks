@@ -148,8 +148,9 @@ struct FoliageStroke::State {
         // 땅에 닿는 자리다. ground는 칸 공간, worldGround는 월드다.
         Vec3d ground{};
         Vec3d worldGround{};
-        // 식생 자신이다. 질의에서 뺀다.
+        // 식생 자신이다. 질의에서 뺀다. 액터 식생이면 selfActor다.
         FoliageSurfaceItem self;
+        ObjectHandle selfActor;
         // 회전이 바뀌어 법선에 다시 맞춰야 하는지다.
         bool realigns = false;
     };
@@ -188,9 +189,6 @@ struct FoliageStroke::State {
     ObjectHandle LevelFor(const FoliageSurfaceHit& hit) const noexcept;
     // position을 받는 칸의 FoliageCellComponent다. 없으면 만든다.
     Result<ObjectHandle> CellAt(ObjectHandle level, const Vec3d& position) noexcept;
-    // base를 칸의 바닥 표에 넣고 번호를 준다. 바닥이 없으면 FoliageInstance::NoBase다.
-    Result<uint32> BaseNumber(ObjectHandle cell, ObjectHandle level,
-                              const FoliageSurfaceBase& base) noexcept;
     // 식생이 놓인 바닥의 컴포넌트다. 바닥이 없거나 찾지 못하면 null이다.
     Result<ObjectHandle> BaseOf(const FoliageInstanceKey& key) noexcept;
 

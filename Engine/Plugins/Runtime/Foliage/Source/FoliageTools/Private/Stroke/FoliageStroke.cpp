@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "FoliageCommit.h"
 #include "FoliageStrokeState.h"
 
 #include <Core/Math/MathUtility.h>
@@ -33,7 +34,7 @@ FoliageStroke::State::State(World& ownerWorld, FoliageChangeSink& changeSink,
 void FoliageStroke::State::Revert() noexcept {
     edits.Revert();
     if (!spawnedCells.IsEmpty()) {
-        sink.DiscardCells(world, spawnedCells.View());
+        sink.Discard(world, spawnedCells.View());
     }
 }
 
@@ -146,24 +147,23 @@ Result<bool> FoliageStroke::Finish() noexcept {
         return Out::Failure(open.Error());
     }
 
-    Array<FoliageBlockChange> changes(FoliageAllocator());
-    auto prepared = state_->edits.BuildChanges(changes);
-    if (prepared && changes.IsEmpty()) {
+    FoliageCommit commit;
+    auto committed = state_->edits.BuildCommit(commit);
+    if (committed && commit.changes.IsEmpty()) {
         // 새로 만든 칸이 있으면 비어 있다. 함께 지운다.
         Cancel();
         return Out::Success(false);
     }
 
-    if (prepared) {
-        prepared = state_->sink.Prepare(state_->world, Move(changes));
+    if (committed) {
+        committed = CommitFoliage(state_->world, state_->sink, Move(commit));
     }
 
-    if (!prepared) {
+    if (!committed) {
         Cancel();
-        return Out::Failure(prepared.Error());
+        return Out::Failure(committed.Error());
     }
 
-    state_->sink.Record(state_->world);
     state_.Reset();
     return Out::Success(true);
 }

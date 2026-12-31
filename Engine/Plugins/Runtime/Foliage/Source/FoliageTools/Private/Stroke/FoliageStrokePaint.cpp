@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Surface/FoliageBaseNumber.h"
 #include "FoliageStrokeState.h"
 
 #include <Core/Math/MathUtility.h>
@@ -370,7 +371,8 @@ Result<void> FoliageStroke::State::PlaceCandidate(const FoliagePaintType& type,
     }
 
     instance.position = Vector3<float>(position - origin.Value());
-    auto base = BaseNumber(cell.Value(), candidate.level, candidate.hit.base);
+    auto base = FindOrAddFoliageBase(world, cell.Value(), candidate.level,
+                                     type.KeepsBase() ? candidate.hit.base : FoliageSurfaceBase{});
     if (!base) {
         return Result<void>::Failure(base.Error());
     }
@@ -411,7 +413,9 @@ Result<void> FoliageStroke::State::Place(const FoliagePaintType& type,
             return Result<void>::Failure(block.Error());
         }
 
-        if (auto added = edits.Add(group.cell, block.Value(), group.instances.View()); !added) {
+        if (auto added =
+                edits.Add(group.cell, block.Value(), group.instances.View(), type.ActorClass());
+            !added) {
             return added;
         }
 

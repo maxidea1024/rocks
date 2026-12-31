@@ -44,6 +44,10 @@ public:
     // 다시 한다.
     void Sync(World& world, Span<const UniquePtr<FoliageDisplayCell>> cells) noexcept;
 
+    // 표에서 빠져도 Release까지 Outliner에 나오지 않게 한다. 오류: 할당 실패.
+    Result<void> Hold(ObjectHandle actor) noexcept;
+    void Release(ObjectHandle actor) noexcept;
+
     // actor로 놓은 식생이다. 아니면 null이다.
     const Place* Find(ObjectHandle actor) const noexcept {
         return places_.Find(actor);
@@ -59,6 +63,8 @@ private:
     Result<void> ReadRows(World& world, const FoliageDisplayCell& cell) noexcept;
 
     HashMap<ObjectHandle, Place> places_{FoliageAllocator()};
+    // 잡고 있는 Actor와, 놓아서 다음 Sync가 뺄 것인지다.
+    HashMap<ObjectHandle, bool> held_{FoliageAllocator()};
     Array<Row> rows_{FoliageAllocator()};
     uint64 seenActors_ = 0;
     uint64 seenRevision_ = 0;

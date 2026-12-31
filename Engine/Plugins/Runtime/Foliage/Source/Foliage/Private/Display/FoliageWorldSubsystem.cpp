@@ -1,4 +1,5 @@
 // 식생의 World subsystem(Docs/Design/Foliage 8.5절).
+#include <Base/Compiler.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -94,6 +95,16 @@ FoliageWorldSubsystem::FindActorInstance(ObjectHandle actor) const noexcept {
 ObjectHandle FoliageWorldSubsystem::FindActor(ObjectHandle cell, uint32 block,
                                               uint32 id) const noexcept {
     return state_ ? state_->FindActor(cell, block, id) : ObjectHandle{};
+}
+
+Result<void> FoliageWorldSubsystem::HoldActor(ObjectHandle actor) noexcept {
+    return state_ ? state_->actorLinks.Hold(actor) : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void FoliageWorldSubsystem::ReleaseActor(ObjectHandle actor) noexcept {
+    if (state_) {
+        state_->actorLinks.Release(actor);
+    }
 }
 #endif
 

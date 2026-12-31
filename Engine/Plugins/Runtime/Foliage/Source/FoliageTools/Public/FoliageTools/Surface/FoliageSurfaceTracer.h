@@ -52,6 +52,11 @@ public:
     Result<Optional<FoliageSurfaceHit>> Trace(const FoliageSurfaceQuery& query,
                                               FoliageSurfaceVisitor* visitor = nullptr) noexcept;
 
+    // 컴포넌트마다 기억한 답을 버린다. Actor를 숨기거나 보인 뒤에 부른다.
+    void ForgetSurfaces() noexcept {
+        surfaces_.Clear();
+    }
+
     // component의 종류다. 놓을 수 없는 면이어도 답한다. 오류: 할당 실패.
     Result<FoliageSurfaceKind> KindOf(ObjectHandle component) noexcept;
 

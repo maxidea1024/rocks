@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <FoliageTools/Actors/FoliageActorSpawn.h>
 #include <FoliageTools/Stroke/FoliageBlockChange.h>
 #include <Object/ObjectHandle.h>
 
@@ -19,8 +20,9 @@ struct FoliageCellKey;
 // Transaction에 되돌리기 단계를 쌓는 sink를, 명령과 시험은 FoliageDirectSink를 넘긴다. 그래서
 // FoliageTools가 Editor 모듈에 의존하지 않는다.
 //
-// 획은 인스턴스를 바로 고치고, 기록은 끝날 때 한 번 한다. 차례는 Prepare, Record다. Prepare가
-// 실패하면 획이 고친 것을 스스로 되돌리므로, 기록 없이 바뀐 것이 남지 않는다.
+// 획은 인스턴스를 바로 고치고, 기록은 끝날 때 한 번 한다. 차례는 Prepare, SpawnActors,
+// DestroyActors, Record다. 가운데 둘은 액터 식생(FoliageTypeActor)에만 있다. 하나라도 실패하면
+// Discard를 부르고 획이 고친 것을 스스로 되돌리므로, 기록 없이 바뀐 것이 남지 않는다.
 //
 // 수명: 획이 사는 동안 빌린다. 스레드: World의 게임 스레드 전용이다.
 class ROCKS_FOLIAGETOOLS_API FoliageChangeSink {
@@ -38,12 +40,22 @@ public:
     // 생성을 기록한다. 오류: SpawnFoliageCell의 오류.
     virtual Result<ObjectHandle> SpawnCell(World& world, const FoliageCellKey& key) noexcept = 0;
 
-    // 취소한 획이 SpawnCell로 만든 칸을 지운다. 이미 없는 칸은 건너뛴다.
-    virtual void DiscardCells(World& world, Span<const ObjectHandle> actors) noexcept = 0;
+    // 취소한 획이 SpawnCell과 SpawnActors로 만든 actors를 지우고, Prepare한 것이 있으면 버린다.
+    // 이미 없는 Actor는 건너뛴다. actors가 비어 있어도 부른다.
+    virtual void Discard(World& world, Span<const ObjectHandle> actors) noexcept = 0;
 
     // 끝난 획의 기록을 넘긴다. 뒤의 Record가 실패할 수 없도록 여기서 단계를 다 만들고 자리를
     // 잡는다. 인스턴스는 이미 after의 상태다. 오류를 주면 아무것도 기록하지 않아야 한다.
     virtual Result<void> Prepare(World& world, Array<FoliageBlockChange>&& changes) noexcept = 0;
+
+    // spawns의 Actor를 모두 만든다(PrepareFoliageActor를 거친다). 칸의 표는 이미 그 entityGuid를
+    // 가리킨다. 오류를 주면 하나도 남기지 않아야 한다. 되돌리기가 있는 sink는 한 단계로 기록한다.
+    virtual Result<void> SpawnActors(World& world,
+                                     Span<const FoliageActorSpawn> spawns) noexcept = 0;
+
+    // 칸의 표에서 이미 뺀 actors를 지운다. 오류를 주면 하나도 지우지 않아야 한다. 되돌리기가 있는
+    // sink는 한 단계로 기록해, 되돌리면 같은 handle로 살아나게 한다.
+    virtual Result<void> DestroyActors(World& world, Span<const ObjectHandle> actors) noexcept = 0;
 
     // Prepare한 것을 기록한다.
     virtual void Record(World& world) noexcept = 0;

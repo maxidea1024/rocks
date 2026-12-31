@@ -219,6 +219,8 @@ Result<void> FoliageStroke::State::RemoveAll(Span<const FoliageInstanceKey> keys
         first = last;
     }
 
+    // 숨긴 Actor는 이제 면이 아니다.
+    tracer.ForgetSurfaces();
     return Result<void>::Success();
 }
 

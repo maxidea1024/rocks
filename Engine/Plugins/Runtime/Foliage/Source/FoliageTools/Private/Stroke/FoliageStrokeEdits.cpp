@@ -2,10 +2,13 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Actors/FoliageActorPlace.h"
+#include "FoliageCommit.h"
 #include "FoliageStrokeEdits.h"
 
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Move.h>
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
@@ -19,11 +22,36 @@ namespace {
 
 constexpr LogCategory LogFoliageStroke{"FoliageStroke"};
 
-void SortFoliageById(Array<FoliageInstance>& instances) noexcept {
-    algo::Sort(instances.View(),
-               [](const FoliageInstance& left, const FoliageInstance& right) noexcept {
-                   return left.id < right.id;
-               });
+template <class Value>
+void SortFoliageById(Array<Value>& values) noexcept {
+    algo::Sort(values.View(),
+               [](const Value& left, const Value& right) noexcept { return left.id < right.id; });
+}
+
+// 묶음에서 지울 식생의 Actor를 known에 적고 actors에 담는다.
+Result<void> NoteRemovedActors(const FoliageCellComponent& component, uint32 block,
+                               Span<const uint32> ids, HashMap<uint32, Guid>& known,
+                               Array<Guid>& actors) noexcept {
+    if (component.Actors().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    for (const uint32 id : ids) {
+        const Guid actor = component.FindActor(block, id);
+        if (actor == Guid{}) {
+            continue;
+        }
+
+        if (auto pushed = actors.TryPushBack(actor); !pushed) {
+            return pushed;
+        }
+
+        if (auto added = known.Insert(id, actor); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 둘 다에 같은 값으로 있는 식생을 뺀다. 둘 다 식생 번호 순이다.
@@ -56,7 +84,7 @@ void DropUnchangedFoliage(Array<FoliageInstance>& before, Array<FoliageInstance>
 } // namespace
 
 FoliageStrokeEdits::FoliageStrokeEdits(World& world, FoliageInstanceSearch& search) noexcept
-    : world_(&world), search_(&search) {
+    : world_(&world), search_(&search), actors_(world) {
 }
 
 FoliageStrokeEdits::Edit* FoliageStrokeEdits::FindKnown(ObjectHandle cell,
@@ -93,7 +121,7 @@ Result<FoliageStrokeEdits::Edit*> FoliageStrokeEdits::FindEdit(ObjectHandle cell
 }
 
 Result<void> FoliageStrokeEdits::Add(ObjectHandle cell, uint32 block,
-                                     Span<FoliageInstance> instances) noexcept {
+                                     Span<FoliageInstance> instances, TypeId actorClass) noexcept {
     auto edit = FindEdit(cell, block);
     if (!edit) {
         return Result<void>::Failure(edit.Error());
@@ -125,7 +153,12 @@ Result<void> FoliageStrokeEdits::Add(ObjectHandle cell, uint32 block,
     }
 
     search_->NoteChange(cell, block, before, after, {}, instances);
-    return Result<void>::Success();
+    if (actorClass == TypeId{}) {
+        return Result<void>::Success();
+    }
+
+    edit.Value()->actorClass = actorClass;
+    return actors_.Show(cell, block, actorClass, instances);
 }
 
 Result<void> FoliageStrokeEdits::Remove(ObjectHandle cell, uint32 block,
@@ -146,6 +179,8 @@ Result<void> FoliageStrokeEdits::Remove(ObjectHandle cell, uint32 block,
         return reserved;
     }
 
+    Array<Guid> actors(FoliageAllocator());
+
     uint64 before = 0;
     uint64 after = 0;
     auto changed = world_->With<FoliageCellComponent>(
@@ -162,6 +197,12 @@ Result<void> FoliageStrokeEdits::Remove(ObjectHandle cell, uint32 block,
                 }
             }
 
+            if (auto noted =
+                    NoteRemovedActors(component, block, ids, changes.removedActors, actors);
+                !noted) {
+                return noted;
+            }
+
             before = current.revision;
             auto result = component.RemoveInstances(block, ids);
             after = component.BlockRevision(block);
@@ -173,12 +214,25 @@ Result<void> FoliageStrokeEdits::Remove(ObjectHandle cell, uint32 block,
 
     for (const FoliageInstance& instance : removed) {
         // 획이 더한 것이면 처음 값이 없다. 이미 고친 것이면 처음 값이 남아 있다.
-        if (!changes.added.Erase(instance.id)) {
+        if (changes.added.Erase(instance.id)) {
+            actors_.Drop(FoliageInstanceKey{cell, block, instance.id});
+        } else {
             (void)changes.originals.Insert(instance.id, instance);
         }
     }
 
     search_->NoteChange(cell, block, before, after, removed.View(), {});
+    for (const Guid& entity : actors) {
+        const ObjectHandle actor = ResolveFoliageActor(*world_, cell, entity);
+        if (actor.IsNull()) {
+            continue;
+        }
+
+        if (auto hidden = actors_.Hide(actor); !hidden) {
+            return hidden;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -196,6 +250,8 @@ Result<void> FoliageStrokeEdits::Set(ObjectHandle cell, uint32 block,
 
     const Span<const FoliageInstance> one(&instance, 1);
     FoliageInstance old;
+    Guid entity{};
+    Transform place;
     uint64 before = 0;
     uint64 after = 0;
     auto changed = world_->With<FoliageCellComponent>(
@@ -211,6 +267,8 @@ Result<void> FoliageStrokeEdits::Set(ObjectHandle cell, uint32 block,
             }
 
             old = current.instances[at];
+            entity = component.FindActor(block, instance.id);
+            place = component.WorldTransformOrComponents();
             before = current.revision;
             auto result = component.SetInstances(block, one);
             after = component.BlockRevision(block);
@@ -226,7 +284,10 @@ Result<void> FoliageStrokeEdits::Set(ObjectHandle cell, uint32 block,
     }
 
     search_->NoteChange(cell, block, before, after, Span<const FoliageInstance>(&old, 1), one);
-    return Result<void>::Success();
+    const ObjectHandle actor = ResolveFoliageActor(*world_, cell, entity);
+    return actor.IsNull()
+               ? Result<void>::Success()
+               : MoveFoliageActor(*world_, actor, FoliageActorTransform(place, instance));
 }
 
 bool FoliageStrokeEdits::IsAdded(const FoliageInstanceKey& key) const noexcept {
@@ -277,6 +338,15 @@ Result<void> FoliageStrokeEdits::BuildChange(const Edit& edit,
         return reserved;
     }
 
+    if (auto reserved = out.actorsBefore.TryReserve(edit.removedActors.Count()); !reserved) {
+        return reserved;
+    }
+
+    const usize newActors = edit.actorClass == TypeId{} ? 0 : edit.added.Count();
+    if (auto reserved = out.actorsAfter.TryReserve(newActors); !reserved) {
+        return reserved;
+    }
+
     const bool isAlive =
         world_
             ->With<FoliageCellComponent>(
@@ -297,7 +367,19 @@ Result<void> FoliageStrokeEdits::BuildChange(const Edit& edit,
                         (void)out.before.TryPushBack(value);
                         keep(id);
                     });
-                    edit.added.ForEach([&](uint32 id) noexcept { keep(id); });
+                    edit.added.ForEach([&](uint32 id) noexcept {
+                        keep(id);
+                        const Guid actor = component.FindActor(edit.block, id);
+                        if (!(actor == Guid{})) {
+                            (void)out.actorsAfter.TryPushBack(FoliageInstanceActor{id, actor});
+                        }
+                    });
+                    edit.removedActors.ForEach([&](uint32 id, const Guid& actor) noexcept {
+                        // 지우다 실패한 식생은 줄도 그대로다.
+                        if (current.Find(id) == current.instances.Size()) {
+                            (void)out.actorsBefore.TryPushBack(FoliageInstanceActor{id, actor});
+                        }
+                    });
                 })
             .IsOk();
     if (!isAlive) {
@@ -306,12 +388,56 @@ Result<void> FoliageStrokeEdits::BuildChange(const Edit& edit,
 
     SortFoliageById(out.before);
     SortFoliageById(out.after);
+    SortFoliageById(out.actorsBefore);
+    SortFoliageById(out.actorsAfter);
     DropUnchangedFoliage(out.before, out.after);
     return Result<void>::Success();
 }
 
-Result<void> FoliageStrokeEdits::BuildChanges(Array<FoliageBlockChange>& out) const noexcept {
+Result<void> FoliageStrokeEdits::AssignActors(const Edit& edit) noexcept {
+    if (edit.actorClass == TypeId{} || edit.added.Count() == 0) {
+        return Result<void>::Success();
+    }
+
+    Array<FoliageInstanceActor> rows(FoliageAllocator());
+    if (auto reserved = rows.TryReserve(edit.added.Count()); !reserved) {
+        return reserved;
+    }
+
+    auto made = Result<void>::Success();
+    edit.added.ForEach([&](uint32 id) noexcept {
+        auto entity = TryNewGuid();
+        if (!entity) {
+            made = Result<void>::Failure(entity.Error());
+            return;
+        }
+
+        (void)rows.TryPushBack(FoliageInstanceActor{id, entity.Value()});
+    });
+    if (!made) {
+        return made;
+    }
+
+    SortFoliageById(rows);
+    // 그사이 없어진 칸이면 기록할 것도 없다.
+    auto set = world_->With<FoliageCellComponent>(
+        edit.cell, [&](FoliageCellComponent& component) noexcept {
+            made = component.SetActors(edit.block, rows.View());
+        });
+    if (!set) {
+        return Result<void>::Success();
+    }
+
+    return made;
+}
+
+Result<void> FoliageStrokeEdits::BuildCommit(FoliageCommit& out) noexcept {
+    actors_.Restore();
     for (const UniquePtr<Edit>& edit : edits_) {
+        if (auto assigned = AssignActors(*edit); !assigned) {
+            return assigned;
+        }
+
         FoliageBlockChange change;
         if (auto built = BuildChange(*edit, change); !built) {
             return built;
@@ -321,7 +447,11 @@ Result<void> FoliageStrokeEdits::BuildChanges(Array<FoliageBlockChange>& out) co
             continue;
         }
 
-        if (auto pushed = out.TryPushBack(Move(change)); !pushed) {
+        if (auto placed = AddFoliageActors(*world_, change, edit->actorClass, out); !placed) {
+            return placed;
+        }
+
+        if (auto pushed = out.changes.TryPushBack(Move(change)); !pushed) {
             return pushed;
         }
     }
@@ -330,6 +460,7 @@ Result<void> FoliageStrokeEdits::BuildChanges(Array<FoliageBlockChange>& out) co
 }
 
 void FoliageStrokeEdits::Revert() noexcept {
+    actors_.Restore();
     for (const UniquePtr<Edit>& edit : edits_) {
         FoliageBlockChange change;
         auto reverted = BuildChange(*edit, change);
