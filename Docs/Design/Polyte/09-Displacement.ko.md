@@ -203,7 +203,7 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 - **대체 메시가 뒤 단계의 LOD 0이다**(PYD67). 앞 LOD를 줄여 만드는 LOD는 민 대체 메시를 줄이고, complex 충돌이 LOD 0을 쓰면 민 대체 메시의 삼각형을 쓴다. 자기 원본을 가진 LOD는 밀지 않는다. 이때 LOD 너겟의 키에도 9.8의 입력이 들어간다. 밀지 않는 메시는 지금처럼 원래 LOD 0에서 만든다.
 - Polyte를 만들 수 없는 메시(3.6절의 경고)는 밀지 않은 모양으로 남고 `PolyteDisplacement`(setting 3)로 알린다.
 - 메시의 bounds는 민 메시의 것과 합친다. 쿠킹하지 않은 메시의 bounds를 답하는 곳(`StaticMeshBoundsHook`)은 텍스처를 읽지 않으므로 밀기 전의 것이다. 거리장과 카드는 밀기 전 메시에서 만든다(UE와 같다).
-- **다른 에셋의 쿠킹이 이 메시를 만들 때도 충돌은 민 모양이다**(PYD94). `complexCollisionMesh`로 가리킨 메시와 스플라인으로 휘는 메시([엔진 런타임](../EngineRuntime/46-SplineMesh.ko.md) 46.6절)는 그 메시를 쿠킹한 LOD에서 삼각형을 얻는다. UE는 그 메시의 렌더 데이터를 쓴다(`UStaticMesh::GetPhysicsTriMeshDataCheckComplex`, `USplineMeshComponent::GetPhysicsTriMeshData`).
+- **다른 에셋의 쿠킹이 이 메시를 만들 때도 충돌은 민 모양이다**(PYD95). `complexCollisionMesh`로 가리킨 메시와 스플라인으로 휘는 메시([엔진 런타임](../EngineRuntime/46-SplineMesh.ko.md) 46.6절)는 그 메시를 쿠킹한 LOD에서 삼각형을 얻는다. UE는 그 메시의 렌더 데이터를 쓴다(`UStaticMesh::GetPhysicsTriMeshDataCheckComplex`, `USplineMeshComponent::GetPhysicsTriMeshData`).
   - 만드는 길은 `StaticMeshCookReference`의 `ReferencedMeshLod` 하나다. `Collision`(충돌 LOD), `Cooked`(쿠킹한 LOD 0과 그 상자), `Bounds`(그 상자만)는 밀고, `First`(거리장 대체 메시, 그리고 스스로 미는 굽기의 가리개)와 `Own`(Polyte가 스스로 미는 입력)은 밀지 않는다. 쿠킹하지 않고 상자를 구하는 `BuildStaticMeshBounds`는 `Bounds`를 쓴다.
   - `Collision`과 `Cooked`는 밀지 않는 메시도 라이트맵 UV까지 만든다. 그 이음매가 정점을 나눠 축소의 결과와 삼각형 순서를 바꾸는데, 배포판의 스플라인 충돌은 메시의 모서리 UV를 삼각형 번호로 찾으므로([물리 재질 마스크](../PhysicsModule/14-MaterialMasks.ko.md) 14.6절) 쿠킹한 메시와 순서까지 같아야 한다. `Bounds`는 미는 메시만 만든다(`displacementUvChannel`이 만든 라이트맵 UV일 수 있다).
   - 같은 까닭으로 메시 자신의 쿠킹도 민 대체 메시의 충돌 삼각형을 그리는 대체 메시와 같은 순서로 굽는다.
