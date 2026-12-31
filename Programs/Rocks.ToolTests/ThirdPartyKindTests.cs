@@ -260,7 +260,7 @@ internal static class ThirdPartyKindTests
             });
             NoFailures(PolicyChecks.ThirdParty(fixture.Root));
             Verify.That(ThirdPartyManifest.Read(fixture.FilePath(BinaryLibrary)).Binary!.Host("windows-x64").Files[0] is
-                { Path: "redist/Fake/fake.dll", Role: ThirdPartyFileRole.Redist }, "redist file of a built binary was not read");
+            { Path: "redist/Fake/fake.dll", Role: ThirdPartyFileRole.Redist }, "redist file of a built binary was not read");
         }
 
         // 정책 음성 대조(파일).
