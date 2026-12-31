@@ -24,6 +24,8 @@
 #include <World/Environment/VolumetricCloudComponent.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponent.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/Lights/PointLight.h>
 #include <World/Lights/PointLightComponent.generated.h>
@@ -86,6 +88,7 @@ public:
     }
 
     void NotifyVisualizersChanged() noexcept override {
+        ++notified;
     }
 
     uint32 Live(RenderVisualizerKind kind) const noexcept {
@@ -113,6 +116,7 @@ public:
     uint32 count = 0;
     // 지금까지 만든 상자 항목 수다(지운 것 포함).
     uint32 boxesAdded = 0;
+    uint32 notified = 0;
     bool failSprites = false;
 };
 
@@ -388,6 +392,61 @@ TEST(EditorSprite_ArrowColors) {
     auto trigger = world.SpawnActor<TriggerBox>();
     REQUIRE(trigger);
     CHECK(!color(fixture.Root(trigger.Value())).HasValue());
+    REQUIRE(world.Shutdown());
+}
+
+// 그림자 채널을 받지 못한 광원은 X 그림이고 라이트 색을 띠지 않는다. 화살표와 항목은 그대로고,
+// 값이 바뀔 때만 알린다. 끄면 종류의 그림과 라이트 색으로 돌아온다.
+TEST(EditorSprite_LightWithoutShadowChannel) {
+    SpriteFixture fixture;
+    REQUIRE(fixture.world);
+    World& world = *fixture.world;
+    auto actor = world.SpawnActor<PlainActor>();
+    REQUIRE(actor);
+    auto spot = world.AddComponent<SpotLightComponent>(actor.Value());
+    REQUIRE(spot);
+    constexpr Color Sky(40, 160, 255, 255);
+    REQUIRE(world.With<SpotLightComponent>(spot.Value(), [&](SpotLightComponent& value) noexcept {
+        return value.SetLightColor(Sky);
+    }));
+    const auto mark = [&](bool missing) noexcept {
+        return world
+            .With<LightComponent>(spot.Value(),
+                                  [missing](LightComponent& value) noexcept {
+                                      value.SetEditorShadowChannelMissing(missing);
+                                      return value.IsEditorShadowChannelMissing();
+                                  })
+            .Value();
+    };
+    const auto tint = [&]() noexcept {
+        return world
+            .With<SceneComponent>(
+                spot.Value(),
+                [](SceneComponent& value) noexcept { return value.EditorSpriteTint(); })
+            .Value();
+    };
+    const auto arrow = [&]() noexcept {
+        return world
+            .With<SceneComponent>(
+                spot.Value(),
+                [](SceneComponent& value) noexcept { return value.DisplayedEditorArrowColor(); })
+            .Value();
+    };
+    const Color lit = Sky.ReinterpretAsLinear().ToSRGB();
+    const uint32 entries = fixture.scene.count;
+    const uint32 before = fixture.scene.notified;
+    CHECK(!mark(false) && fixture.scene.notified == before);
+    CHECK((fixture.Sprite(spot.Value()) == editor_sprites::SpotLight && tint() == lit));
+
+    CHECK(mark(true) && fixture.scene.notified == before + 1);
+    CHECK(mark(true) && fixture.scene.notified == before + 1);
+    CHECK((fixture.Sprite(spot.Value()) == editor_sprites::LightNoShadowChannel &&
+           tint() == Color::White()));
+    CHECK(arrow().HasValue() && arrow().Value() == Sky);
+
+    CHECK(!mark(false) && fixture.scene.notified == before + 2);
+    CHECK((fixture.Sprite(spot.Value()) == editor_sprites::SpotLight && tint() == lit));
+    CHECK(fixture.scene.count == entries);
     REQUIRE(world.Shutdown());
 }
 

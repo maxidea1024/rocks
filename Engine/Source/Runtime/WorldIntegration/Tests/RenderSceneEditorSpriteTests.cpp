@@ -12,6 +12,8 @@
 #include <World/Editor/EditorSpriteIds.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponent.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/Lights/PointLight.h>
 #include <World/Lights/PointLightComponent.generated.h>
@@ -266,6 +268,113 @@ TEST(EditorSprite_RenderSceneDrawsLightIcon) {
         root.Value(), [](SceneComponent& value) noexcept { value.SetVisibility(false); }));
     REQUIRE(sprites.Frame(count, sprite));
     CHECK(count == 0 && sprites.icon->users == 1);
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+}
+
+// 그림이 바뀌면 새 텍스처가 올라올 때까지 앞 그림을 그리고, 요소 id는 그대로다. 처음 읽는
+// 텍스처와 바꾸는 텍스처 모두 다 올라온 뒤 한 번만 다시 그리게 한다.
+TEST(EditorSprite_RenderSceneReplacesPicture) {
+    EditorSpriteRig sprites;
+    REQUIRE(sprites.Begin() && sprites.Attach());
+    World& world = *sprites.rig.secondWorld;
+    auto light = world.SpawnActor<PointLight>();
+    REQUIRE(light);
+    auto root = world.With<Actor>(light.Value(),
+                                  [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(root);
+    const auto mark = [&](bool missing) noexcept {
+        return world.With<LightComponent>(root.Value(), [missing](LightComponent& value) noexcept {
+            value.SetEditorShadowChannelMissing(missing);
+        });
+    };
+    FakeResources::Entry& crossed =
+        sprites.rig.resources.Ensure(editor_sprites::LightNoShadowChannel);
+    crossed.textureState = TextureRenderState::Loading;
+    crossed.dimension = graphics::TextureDimension::Texture2D;
+    crossed.textureWidth = SpriteTexels;
+    crossed.textureHeight = SpriteTexels;
+    const SlotHandle iconSlot = sprites.rig.resources.TextureSlot(editor_sprites::PointLight);
+    const SlotHandle crossedSlot =
+        sprites.rig.resources.TextureSlot(editor_sprites::LightNoShadowChannel);
+
+    // 처음 읽는 동안에는 그림이 없고, 화면은 쉬지 않는다.
+    uint32 count = 0;
+    render::RenderSimpleSprite sprite;
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && sprites.scene->IsWaitingForVisualizerTextures());
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    sprites.icon->textureState = TextureRenderState::Ready;
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->IsWaitingForVisualizerTextures());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.texture.slot == iconSlot);
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    const uint32 element = sprite.hitProxy;
+
+    // 새 그림을 읽는 동안 앞 그림이다. 색은 바로 바뀐다.
+    REQUIRE(mark(true));
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.texture.slot == iconSlot && crossed.users == 1);
+    CHECK(sprites.scene->IsWaitingForVisualizerTextures() &&
+          !sprites.scene->TakeVisualizersChanged());
+
+    // 기다리는 동안 되돌리면 새 텍스처를 놓는다.
+    REQUIRE(mark(false));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.texture.slot == iconSlot);
+    (void)sprites.scene->TakeVisualizersChanged();
+    CHECK(!sprites.scene->IsWaitingForVisualizerTextures());
+    REQUIRE(sprites.rig.Settle());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(crossed.users == 0 && sprites.icon->users == 1);
+
+    // 다 올라오면 새 그림이고 앞 텍스처를 놓는다.
+    REQUIRE(mark(true));
+    REQUIRE(sprites.Frame(count, sprite));
+    (void)sprites.scene->TakeVisualizersChanged();
+    crossed.textureState = TextureRenderState::Ready;
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.texture.slot == crossedSlot && sprite.hitProxy == element);
+    CHECK(sprite.color == render::RenderSimpleColor(255, 255, 255));
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    REQUIRE(sprites.rig.Settle());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(crossed.users == 1 && sprites.icon->users == 0);
+
+    // 바꿀 그림을 읽지 못하면 그리지 않는다. 끝난 것은 한 번 알린다.
+    sprites.icon->textureState = TextureRenderState::Loading;
+    REQUIRE(mark(false));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && sprite.texture.slot == crossedSlot);
+    (void)sprites.scene->TakeVisualizersChanged();
+    sprites.icon->textureState = TextureRenderState::Failed;
+    // 이번에는 그리는 쪽이 먼저 본다. 그래도 같은 장면의 다른 화면에 알린다.
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && sprites.scene->IsWaitingForVisualizerTextures());
+    CHECK(sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->TakeVisualizersChanged());
+    CHECK(!sprites.scene->IsWaitingForVisualizerTextures());
+
+    // 지우면 두 텍스처를 모두 놓는다.
+    crossed.textureState = TextureRenderState::Ready;
+    sprites.icon->textureState = TextureRenderState::Ready;
+    REQUIRE(sprites.Frame(count, sprite));
+    crossed.textureState = TextureRenderState::Loading;
+    REQUIRE(mark(true));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 1 && crossed.users == 1 && sprites.icon->users == 1);
+    REQUIRE(world.DestroyActor(light.Value()));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0);
+    (void)sprites.scene->TakeVisualizersChanged();
+    CHECK(!sprites.scene->IsWaitingForVisualizerTextures());
+    REQUIRE(sprites.rig.Settle());
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(crossed.users == 0 && sprites.icon->users == 0);
     REQUIRE(sprites.scene->AttachConnection(nullptr));
 }
 

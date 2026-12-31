@@ -312,6 +312,24 @@ TEST(PreviewStationaryLight_ListedLightsMatchTheWorld) {
     REQUIRE(AssignPreviewShadowChannels(world, listed.View(), some));
     CHECK(AreSame(all, some));
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 끌어 놓기의 미리보기 Actor는 굽지 않으므로 두 형태 모두 뺀다.
+    SpawnParams dropped = SpawnParams::At(
+        Transform(Quatd::Identity(), Vec3d(15.0, 0.0, 0.0), Vec3d::One()), fixture.scene.level);
+    dropped.editorPreview = true;
+    auto preview = world.SpawnActor<PointLight>(dropped);
+    REQUIRE(preview);
+    auto previewLight = ignis_test::detail::LightComponentOf(world, preview.Value());
+    REQUIRE(previewLight);
+    REQUIRE(fixture.Edit<SceneComponent>(previewLight.Value(), [](SceneComponent& light) noexcept {
+        light.SetMobility(ComponentMobility::Stationary);
+    }));
+    REQUIRE(listed.TryPushBack(previewLight.Value()));
+    REQUIRE(AssignPreviewShadowChannels(world, all));
+    REQUIRE(AssignPreviewShadowChannels(world, listed.View(), some));
+    CHECK(all.Size() == LightCount - 2 && AreSame(all, some));
+#endif
+
     // 파괴를 요청한 Level의 광원은 하나도 없다.
     REQUIRE(world.DestroyLevel(fixture.scene.level));
     REQUIRE(AssignPreviewShadowChannels(world, all));

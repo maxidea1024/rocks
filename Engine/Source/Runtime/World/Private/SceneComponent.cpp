@@ -845,6 +845,10 @@ bool SceneComponent::IsVisible() const noexcept {
 
 #if ROCKS_WITH_EDITOR_DATA
 AssetId SceneComponent::DisplayedEditorSprite() const noexcept {
+    if (const AssetId replaced = EditorSpriteOverride(); !replaced.IsNull()) {
+        return replaced;
+    }
+
     const AssetId own = EditorSprite();
     if (!own.IsNull() || !HasWorld()) {
         return own;

@@ -102,6 +102,16 @@ bool IsInLiveLevel(const World& world, ObjectHandle actor) noexcept {
     return pending && !pending.Value();
 }
 
+// 끌어 놓기의 미리보기 Actor인지다. 굽기처럼 뺀다(World::ForEachActor는 넘기지 않는다).
+bool IsPreviewActor([[maybe_unused]] const World& world,
+                    [[maybe_unused]] ObjectHandle actor) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return world.IsEditorPreviewActor(actor);
+#else
+    return false;
+#endif
+}
+
 // World의 모든 Actor에서 후보를 모은다.
 Result<void> CollectWorldLights(World& world, Allocator& allocator,
                                 Array<Candidate>& candidates) noexcept {
@@ -142,7 +152,8 @@ Result<void> CollectListedLights(World& world, Allocator& allocator,
     for (const ObjectHandle component : components) {
         const ObjectHandle actor = world.GetOwningActor(component);
         if (actor.IsNull() || seen.Contains(component) || world.IsPendingDestroy(actor) ||
-            world.IsTransientActor(actor) || !IsInLiveLevel(world, actor)) {
+            world.IsTransientActor(actor) || IsPreviewActor(world, actor) ||
+            !IsInLiveLevel(world, actor)) {
             continue;
         }
 
