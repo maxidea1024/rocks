@@ -31,6 +31,14 @@ namespace rocks::editor {
 namespace {
 
 constexpr TextLiteral ReimportTitleText = Loc("AssetWindow.Reimport.Title", "Reimport ''{Name}''");
+// 기록 없는 에셋에 처음 넣을 때의 글이다.
+constexpr TextLiteral ImportTitleText = Loc("AssetWindow.Import.Title", "Import ''{Name}''");
+constexpr TextLiteral ImportFailedTitleText = Loc("AssetWindow.Import.FailedTitle", "Import");
+constexpr TextLiteral ImportFailedText =
+    Loc("AssetWindow.Import.Failed", "''{Name}'' could not be imported: {Reason}.");
+constexpr TextLiteral ImportedFromText =
+    Loc("AssetWindow.Import.SucceededFrom",
+        "Successfully Imported: {Name} ({Type}) from file ({File})");
 constexpr TextLiteral ReimportMissingTitleText =
     Loc("AssetWindow.Reimport.MissingTitle", "Reimport ''{Name}'': ''{File}'' was not found");
 // 타입을 알 수 없는 에셋의 종류 이름이다.
@@ -126,6 +134,12 @@ bool ShellAssetReimport::OwnsRecord(const EditorPackageInfo& info) const noexcep
     return owned_;
 }
 
+bool ShellAssetReimport::CanFill(const EditorPackageInfo& info) const noexcept {
+    const AssetImporterTable* importers = editing_.Assets().Importers();
+    return info.importRecord.IsEmpty() && importers != nullptr &&
+           importers->FindFiller(type_) != nullptr;
+}
+
 bool ShellAssetReimport::CanReimport() const noexcept {
     if (released_ || IsBusy() || !editing_.IsStarted() || !editing_.Assets().CanImport()) {
         return false;
@@ -134,7 +148,7 @@ bool ShellAssetReimport::CanReimport() const noexcept {
     const EditorPackageInfo* info = editing_.Assets().Packages().Find(id_);
     const AssetDocument* document = editing_.Editing().FindDocument(id_);
     return info != nullptr && document != nullptr && !info->readOnly && !info->writeProtected &&
-           !document->IsReadOnly() && OwnsRecord(*info);
+           !document->IsReadOnly() && (OwnsRecord(*info) || CanFill(*info));
 }
 
 const AssetImportSourceStatus*
@@ -201,6 +215,18 @@ Result<void> ShellAssetReimport::Request(AssetReimportMode mode, DoneCallback&& 
     }
 
     done_ = Move(done);
+    // 처음 넣는 에셋에는 다시 읽을 원본이 없다.
+    const EditorPackageInfo* info = editing_.Assets().Packages().Find(id_);
+    firstImport_ = info != nullptr && CanFill(*info);
+    if (firstImport_) {
+        if (!AskFile(StringView(),
+                     Text::Format(ImportTitleText, {{"Name", Text::FromValue(AssetName())}}))) {
+            Finish(false);
+        }
+
+        return Result<void>::Success();
+    }
+
     AssetOperationReport report(allocator_);
     AssetImportStatus status(allocator_);
     if (auto shown = editing_.Assets().ReimportStatus(editing_.PathOf(id_), status, report);
@@ -224,7 +250,13 @@ Result<void> ShellAssetReimport::Request(AssetReimportMode mode, DoneCallback&& 
             source != nullptr ? DirectoryOf(source->path.View()) : StringView();
         const StringView fileName =
             source != nullptr ? LeafOf(source->relative.View()) : StringView();
-        if (!AskFile(directory, fileName, mode == AssetReimportMode::Recorded)) {
+        const Text name = Text::FromValue(AssetName());
+        const Text title =
+            mode == AssetReimportMode::Recorded
+                ? Text::Format(ReimportMissingTitleText,
+                               {{"Name", name.Clone()}, {"File", Text::FromValue(fileName)}})
+                : Text::Format(ReimportTitleText, {{"Name", name.Clone()}});
+        if (!AskFile(directory, title)) {
             Finish(false);
         }
 
@@ -264,19 +296,15 @@ Result<void> ShellAssetReimport::SourceFile(String& out, bool& exists) const noe
     return out.TryAssign(located ? source->path.View() : source->relative.View());
 }
 
-bool ShellAssetReimport::AskFile(StringView directory, StringView fileName, bool missing) noexcept {
+bool ShellAssetReimport::AskFile(StringView directory, const Text& title) noexcept {
     const SharedPtr<ui::Element> element = element_.Lock();
     if (!element) {
         ShowFailure(ImportFailureReasonText(ErrorCode::NotReady, AssetDiagnosticCode::None));
         return false;
     }
 
-    const Text name = Text::FromValue(AssetName());
     ImportFileDialogRequest request;
-    request.title =
-        missing ? Text::Format(ReimportMissingTitleText,
-                               {{"Name", name.Clone()}, {"File", Text::FromValue(fileName)}})
-                : Text::Format(ReimportTitleText, {{"Name", name.Clone()}});
+    request.title = title.Clone();
     request.directory = directory;
     request.outputType = type_;
     if (auto opened = ImportFileDialog::Open(dialog_, *element, Move(request)); !opened) {
@@ -411,7 +439,7 @@ void ShellAssetReimport::NotifySuccess(usize warnings) noexcept {
         notice.text =
             status.sources.Size() == 1
                 ? Text::Format(
-                      ReimportedFromText,
+                      Text(firstImport_ ? ImportedFromText : ReimportedFromText),
                       {{"Name", name.Clone()}, {"Type", type.Clone()}, {"File", file.Clone()}})
                 : Text::Format(ReimportedMultipleText,
                                {{"Name", name.Clone()},
@@ -441,8 +469,8 @@ void ShellAssetReimport::ShowFailure(const Text& reason) noexcept {
     }
 
     (void)showError_.ExecuteIfBound(
-        *element, ReimportFailedTitleText,
-        Text::Format(ReimportFailedText,
+        *element, Text(firstImport_ ? ImportFailedTitleText : ReimportFailedTitleText),
+        Text::Format(Text(firstImport_ ? ImportFailedText : ReimportFailedText),
                      {{"Name", Text::FromValue(AssetName())}, {"Reason", reason.Clone()}}));
 }
 
