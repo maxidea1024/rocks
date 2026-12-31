@@ -86,6 +86,7 @@ struct NavEditorState {
         buildRequested = false;
         startRequested = false;
         incomplete = false;
+        failed = false;
         cancelled = false;
         staleSettings = false;
         for (NavEditorAgentBuild& agent : agents) {
@@ -114,6 +115,9 @@ struct NavEditorState {
     usize adoptedWaiting = 0;
     // 여는 창이 열려 있다. tile을 내지 않고 저장본을 내보내지 않는다.
     bool opening = false;
+    // 창이 닫힐 때 link 표를 채우지 못했다. 전체 짓기가 채운다. 그 앞에는 link가 있는 tile을 다시
+    // 지어 저장할 수 없다.
+    bool linksMissing = false;
     // navigation을 끈 맵으로 열었다. 켜면 그때 처음 상태를 정한다.
     bool openedOff = false;
     // id가 겹쳐 새 id를 받은 smart link다. 저장한 tile은 옛 id를 담고 있다.
@@ -126,6 +130,8 @@ struct NavEditorState {
     bool storedOutdated = false;
     // 전체 짓기를 그만두었다. 그 뒤 전체 짓기가 끝나야 풀린다.
     bool cancelled = false;
+    // 마지막 전체 짓기가 켜진 agent를 다 짓지 못했다(입력 오류). 저절로 되풀이하지 않는다.
+    bool failed = false;
 
     // agent 번호마다 하나다.
     Array<NavEditorAgentBuild> agents;

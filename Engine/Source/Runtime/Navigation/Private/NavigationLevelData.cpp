@@ -192,6 +192,13 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
             return Result<uint32>::Failure(ErrorCode::NotReady);
         }
 
+#if ROCKS_WITH_EDITOR_DATA
+        // 빼고 다시 짓는 tile의 link를 모른다.
+        if (editor_ && editor_->linksMissing) {
+            return Result<uint32>::Failure(ErrorCode::NotReady);
+        }
+#endif
+
         // 색인으로 고르기 전에 대기 중인 인스턴스 메시를 넣는다(13.3절).
         if (!ProcessPendingInstances(false)) {
             return Result<uint32>::Failure(ErrorCode::OutOfMemory);
@@ -306,6 +313,11 @@ Result<uint32>
 NavigationWorldSubsystem::CountUnfinishedTiles(usize agent, Span<const Box<double>> boxes,
                                                Span<const NavTileCoord> rebuilt) const noexcept {
     const NavMesh& navMesh = navMeshes_[agent];
+    bool replacing = false;
+#if ROCKS_WITH_EDITOR_DATA
+    // 옆에 짓는 navmesh가 이 navmesh를 통째로 바꾼다. 대기 좌표는 옆의 것이다.
+    replacing = editor_ && editor_->agents[agent].atSide;
+#endif
     const double tileWidth = static_cast<double>(NavMeshInternal::StateOf(navMesh)->plan.tileWidth);
     Array<NavTileCoord> coords(NavigationAllocator());
     for (const Box<double>& box : boxes) {
@@ -330,7 +342,9 @@ NavigationWorldSubsystem::CountUnfinishedTiles(usize agent, Span<const Box<doubl
             continue;
         }
 
-        count += IsTilePending(agent, coords[i]) || IsTileBuilding(agent, coords[i]) ? 1u : 0u;
+        const bool unfinished =
+            replacing || IsTilePending(agent, coords[i]) || IsTileBuilding(agent, coords[i]);
+        count += unfinished ? 1u : 0u;
     }
 
     return Result<uint32>::Success(count);

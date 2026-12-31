@@ -14,6 +14,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <DetourNavMesh.h>
 #include <Navigation/NavGeometry.h>
 #include <Navigation/NavGeometryExport.h>
 #include <Navigation/NavMeshBuilder.h>
@@ -41,16 +42,55 @@ bool HasSameLayout(const NavMesh& current, const NavMesh& fresh) noexcept {
            a->plan.maxHeight == b->plan.maxHeight && a->tilePoolSize == b->tilePoolSize;
 }
 
-// 모든 좌표를 대기에 넣고 전체 짓기의 몫으로 적는다. 이미 대기 중이던 좌표는 편집의 것이기도 하다.
+// 전체 짓기의 좌표 가운데 편집이 바꾸지 않은 것을 대기에서 뺀다.
+void DropUneditedTiles(navigation::NavPendingTiles& pending,
+                       const NavEditorAgentBuild& build) noexcept {
+    // 옆의 navmesh에 지을 좌표는 앞의 것과 자리가 다르다.
+    if (build.atSide) {
+        pending.Clear();
+        return;
+    }
+
+    for (auto [key, edited] : build.tiles) {
+        if (!edited) {
+            (void)pending.queued.Erase(key);
+        }
+    }
+
+    pending.DropUnqueued();
+}
+
+// navmesh가 가진 tile의 좌표를 더한다. 경계 밖에 남은 것도 든다.
+bool AppendExistingTiles(const NavMesh& navMesh, Array<NavTileCoord>& out) noexcept {
+    const dtNavMesh& mesh = *NavMeshInternal::StateOf(navMesh)->mesh;
+    for (int slot = 0; slot < mesh.getMaxTiles(); ++slot) {
+        const dtMeshTile* tile = mesh.getTile(slot);
+        if (tile != nullptr && tile->header != nullptr &&
+            !out.TryPushBack(NavTileCoord{tile->header->x, tile->header->y})) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 모든 좌표를 대기에 넣고 전체 짓기의 몫으로 적는다. 이미 대기 중인 좌표는 편집의 것이기도 하고,
+// coords에 없어도 이 짓기가 짓는다.
 bool EnqueueFullBuild(navigation::NavPendingTiles& pending, Span<const NavTileCoord> coords,
                       HashMap<uint64, bool>& tiles) noexcept {
+    for (const navigation::NavPendingTile& waiting : pending.queue) {
+        if (!tiles.Insert(navigation::PendingTileKey(waiting.coord), true)) {
+            return false;
+        }
+    }
+
     for (const NavTileCoord coord : coords) {
         const uint64 key = navigation::PendingTileKey(coord);
         if (tiles.Contains(key)) {
             continue;
         }
 
-        if (!tiles.Insert(key, pending.queued.Contains(key)) || !pending.Enqueue(coord)) {
+        if (!tiles.Insert(key, false) || !pending.Enqueue(coord)) {
             return false;
         }
     }
@@ -83,32 +123,23 @@ void NavigationWorldSubsystem::CancelBuild() noexcept {
     NavEditorState& editor = *editor_;
     editor.buildRequested = false;
     editor.startRequested = false;
-    if (!editor.building) {
+    // 쓸 수 있는 navmesh가 처음부터 없었다. 시작했다가 형상이 오기를 다시 기다리는 중이어도
+    // 그만두어야 한다.
+    const bool isFirstBuild = built_ && (editor.neverBuilt || editor.unusable);
+    if (!editor.building && !isFirstBuild) {
         return;
     }
 
     for (usize agent = 0; agent < editor.agents.Size(); ++agent) {
-        navigation::NavPendingTiles& pending = dynamic_->pending[agent];
-        // 옆의 navmesh에 지을 좌표는 앞의 것과 자리가 다르다.
-        if (editor.agents[agent].atSide) {
-            pending.Clear();
-            continue;
-        }
-
-        for (auto [key, edited] : editor.agents[agent].tiles) {
-            if (!edited) {
-                (void)pending.queued.Erase(key);
-            }
-        }
-
-        pending.DropUnqueued();
+        DropUneditedTiles(dynamic_->pending[agent], editor.agents[agent]);
     }
 
     editor.DropBuild();
     editor.cancelled = true;
-    // 쓸 수 있는 navmesh가 처음부터 없었다. 요청하기 전으로 돌아가 편집을 따라가지 않는다.
-    if (editor.neverBuilt || editor.unusable) {
+    if (isFirstBuild) {
+        // 요청하기 전으로 돌아가 편집을 따라가지 않는다.
         StopFollowingChanges();
+        fullRebuildRequested_ = false;
         built_ = false;
     }
 
@@ -160,8 +191,9 @@ bool NavigationWorldSubsystem::FinishBuild(uint32 milliseconds) noexcept {
             break;
         }
 
+        // 낸 작업이 있어도 나아간 것으로 보지 않는다. 메모리가 모자란 작업은 되풀이해 낸다.
         const uint64 now = tileRebuildCount_ + buildCount_;
-        stalled = RunningTileJobCount() == 0 && now == progress ? stalled + 1 : 0;
+        stalled = now == progress ? stalled + 1 : 0;
         progress = now;
         WaitForTileJobs();
     }
@@ -235,6 +267,10 @@ void NavigationWorldSubsystem::UpdateEditorNavMeshes(double seconds) noexcept {
     }
 
     const bool allowed = !editor.paused && (editor.autoUpdate || editor.buildRequested);
+    if (editor.startRequested && allowed) {
+        QueueEditedTiles();
+    }
+
     const bool started =
         (fullRebuildRequested_ || editor.startRequested) && allowed && StartFullBuild();
     if (fullRebuildRequested_ && !started) {
@@ -282,6 +318,22 @@ void NavigationWorldSubsystem::UpdateEditorNavMeshes(double seconds) noexcept {
     }
 
     state.index.Maintain();
+}
+
+void NavigationWorldSubsystem::QueueEditedTiles() noexcept {
+    if (!built_ || !dynamic_->index.IsActive() || fullRebuildRequested_) {
+        return;
+    }
+
+    ProjectPendingLinks();
+    ProcessPendingRelevant();
+    if (!ProcessPendingInstances(false) || fullRebuildRequested_) {
+        return;
+    }
+
+    SwapSideNavMeshes();
+    QueueDirtyTiles();
+    SwapSideNavMeshes();
 }
 
 void NavigationWorldSubsystem::UpdateEditorTiles() noexcept {
@@ -417,6 +469,22 @@ Result<void> NavigationWorldSubsystem::QueueFullBuild(bool& ready) noexcept {
         return linked;
     }
 
+    // 도는 짓기의 좌표는 새 짓기가 다시 넣는다. 편집이 바꾼 좌표는 새 짓기를 취소해도 남아야 하고,
+    // 그 가운데 짓는 중인 것은 옛 형상을 담고 있어 다시 대기에 넣는다.
+    for (usize agent = 0; agent < agents_.Size(); ++agent) {
+        navigation::NavPendingTiles& pending = state.pending[agent];
+        NavEditorAgentBuild& build = editor.agents[agent];
+        DropUneditedTiles(pending, build);
+        for (const UniquePtr<navigation::NavTileJob>& job : state.jobs) {
+            const uint64 key = navigation::PendingTileKey(job->coord);
+            const bool* edited = build.tiles.Find(key);
+            if (job->agent == agent && !build.atSide && (edited == nullptr || *edited) &&
+                !pending.Enqueue(job->coord)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
     editor.DropBuild();
     editor.Forget();
     if (Result<void> filled = FillEditorIndex(); !filled) {
@@ -424,6 +492,7 @@ Result<void> NavigationWorldSubsystem::QueueFullBuild(bool& ready) noexcept {
         return filled;
     }
 
+    editor.linksMissing = false;
     ClearTileContexts();
     Array<NavTileCoord> coords(NavigationAllocator());
     for (usize agent = 0; agent < agents_.Size(); ++agent) {
@@ -440,13 +509,7 @@ Result<void> NavigationWorldSubsystem::QueueFullBuild(bool& ready) noexcept {
         const bool failed = !fresh[agent].IsValid();
         bool atSide = !failed && !HasSameLayout(navMeshes_[agent], fresh[agent]);
         if (!failed && !atSide) {
-            // 줄어든 경계에서 빠진 자리도 짓는다(빈 tile로 지워진다).
-            Result<void> changed =
-                NavMeshBuilder::BoundsChangedTiles(navMeshes_[agent], bounds.View(), coords);
-            if (changed) {
-                changed = NavMeshBuilder::UpdateBounds(navMeshes_[agent], bounds.View());
-            }
-
+            Result<void> changed = NavMeshBuilder::UpdateBounds(navMeshes_[agent], bounds.View());
             if (!changed && changed.Error() == ErrorCode::OutOfMemory) {
                 return changed;
             }
@@ -455,7 +518,6 @@ Result<void> NavigationWorldSubsystem::QueueFullBuild(bool& ready) noexcept {
         }
 
         if (atSide) {
-            coords.Clear();
             pending.Clear();
             build.side = Move(fresh[agent]);
             build.atSide = true;
@@ -463,6 +525,12 @@ Result<void> NavigationWorldSubsystem::QueueFullBuild(bool& ready) noexcept {
             // 앞서 낸 작업은 옛 형상을 담고 있다. 끝나면 버리고 다시 짓는다.
             for (UniquePtr<navigation::NavTileJob>& job : state.jobs) {
                 job->stale = job->stale || job->agent == agent;
+            }
+
+            // 줄어든 경계 밖의 tile도 짓는다(빈 tile로 지워진다). 앞에 그만둔 짓기가 남긴 것도
+            // 있다.
+            if (!AppendExistingTiles(navMeshes_[agent], coords)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         } else {
             pending.Clear();
@@ -514,6 +582,7 @@ void NavigationWorldSubsystem::FinishFullBuildIfDone() noexcept {
     editor.building = false;
     editor.buildRequested = false;
     editor.redraw = true;
+    editor.failed = editor.incomplete;
     if (!editor.incomplete) {
         editor.neverBuilt = false;
         editor.unusable = false;
@@ -620,6 +689,7 @@ NavigationBuildStatus NavigationWorldSubsystem::BuildStatus() const noexcept {
     status.storedOutdated = editor_->storedOutdated || editor_->staleSettings;
     status.cancelled = editor_->cancelled;
     status.building = editor_->buildRequested;
+    status.incomplete = editor_->failed;
     if (built_) {
         status.remainingTiles = static_cast<uint32>(UnbuiltTileCount());
         status.pending = HasUnbuiltChanges();

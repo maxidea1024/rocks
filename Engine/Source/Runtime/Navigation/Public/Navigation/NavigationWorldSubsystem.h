@@ -646,6 +646,9 @@ private:
     // 모인 바뀜을 좌표로 바꾸고 tile을 내고 거둔다. 전체 짓기도 이 길로 나눠 한다.
     void UpdateEditorNavMeshes(double seconds) noexcept;
     void UpdateEditorTiles() noexcept;
+    // 시작하는 짓기가 색인을 다시 채우며 잊을 편집을 좌표로 바꾼다. 짓기를 취소해도 그 편집이
+    // 남는다.
+    void QueueEditedTiles() noexcept;
     // 전체 짓기를 시작한다. 형상을 기다려야 하거나 실패하면 거짓이고 다음에 다시 한다.
     bool StartFullBuild() noexcept;
     // 모든 좌표를 대기에 넣는다. 원점이나 tile 자리가 바뀌는 agent는 옆에 짓게 한다. ready는 형상이

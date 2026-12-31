@@ -29,12 +29,15 @@ struct NavigationBuildStatus {
     bool pending = false;
     // 충돌 형상이 아직 오지 않은 컴포넌트가 있다.
     bool waitingForGeometry = false;
+    // 마지막 전체 짓기가 일부 agent의 navmesh를 짓지 못했다(경계가 너무 높은 등 — 까닭은 로그에
+    // 있다). 그 agent는 앞의 navmesh를 쓴다.
+    bool incomplete = false;
     // RequestBuild로 요청한 짓기가 돌고 있다.
     bool building = false;
 
     // 전체를 다시 지어야 풀리는 상태인지다. 일부 tile만 새로 지어서는 풀리지 않는다.
     bool NeedsFullBuild() const noexcept {
-        return neverBuilt || unusable || storedOutdated || cancelled;
+        return neverBuilt || unusable || storedOutdated || cancelled || incomplete;
     }
 
     // navmesh가 지금 레벨과 다를 수 있는지다.

@@ -1682,8 +1682,15 @@ void NavigationWorldSubsystem::HarvestTileJobs() noexcept {
             const uint64 key = navigation::PendingTileKey(job->coord);
             (void)pending.building.Erase(key);
             bool requeue = false;
-            if (activeTiles_ && !pending.active.Contains(key)) {
-                // 활성 집합에서 빠진 좌표다(4.10절 NV4c — 결과를 버린다, 차이 23).
+            bool replaced = false;
+#if ROCKS_WITH_EDITOR_DATA
+            // 편집 World는 옆에 지은 navmesh로 바꾼다(15.5절). 바꾼 navmesh에서는 같은 좌표가 다른
+            // 자리이므로 다시 넣지 않는다.
+            replaced = editor_ && job->context.BuildSerial() != navMesh.BuildSerial();
+#endif
+            if (replaced || (activeTiles_ && !pending.active.Contains(key))) {
+                // 바꾼 navmesh의 좌표이거나 활성 집합에서 빠진 좌표다(4.10절 NV4c — 결과를 버린다,
+                // 차이 23).
             } else if (taskState != WorkerTaskState::Succeeded) {
                 // body 없이 끝남(scheduler Cancel 정지 등) — 다시 낸다.
                 Log::Warning(navigation::LogNavigation,

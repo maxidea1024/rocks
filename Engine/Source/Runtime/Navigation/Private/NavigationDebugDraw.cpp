@@ -8,6 +8,7 @@
 #include "NavDebugInformation.h"
 #include "NavDebugLabels.h"
 #include "NavDynamicState.h"
+#include "NavEditorState.h"
 #include "NavLinkDefinitionDraw.h"
 #include "NavigationLog.h"
 
@@ -66,9 +67,16 @@ void NavigationWorldSubsystem::DrawDebug(const DebugDrawView& view, LineBatcher&
             continue;
         }
 
-        if (Result<void> drawn = navigation::DrawNavMesh(
-                navMeshes_[agent], config.options, RebuildingTilesOf(dynamic_.Get(), config, agent),
-                view.location, out);
+        bool showsRebuilding = true;
+#if ROCKS_WITH_EDITOR_DATA
+        // 옆에 짓는 navmesh의 좌표다(15.5절). 보이는 navmesh에서는 다른 자리다.
+        showsRebuilding = !editor_ || !editor_->agents[agent].atSide;
+#endif
+        const navigation::NavRebuildingTiles rebuilding =
+            showsRebuilding ? RebuildingTilesOf(dynamic_.Get(), config, agent)
+                            : navigation::NavRebuildingTiles();
+        if (Result<void> drawn = navigation::DrawNavMesh(navMeshes_[agent], config.options,
+                                                         rebuilding, view.location, out);
             !drawn) {
             ReportDebugFailure("navmesh", drawn.Error());
         }

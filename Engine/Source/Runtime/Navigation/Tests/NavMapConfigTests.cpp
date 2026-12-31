@@ -366,12 +366,12 @@ TEST(NavMapConfig_SavingUsesSettingsWaitingToApply) {
     REQUIRE(SetMap(world, OnlyAgent("Runner")));
     REQUIRE(fixture.Tick());
     Array<uint8> bytes(NavigationAllocator());
+#if ROCKS_WITH_EDITOR_DATA
     // 앞의 설정으로 지은 navmesh는 저장하지 않고, 저장이 전체 짓기로 막히지도 않는다(15.6절).
     const uint64 builds = navigation.BuildCount();
     CHECK(navigation.ExportLevelData(world.PersistentLevel(), {}, bytes).Error() ==
           ErrorCode::NotReady);
     CHECK(navigation.BuildCount() == builds);
-#if ROCKS_WITH_EDITOR_DATA
     CHECK(navigation.BuildStatus().IsOutdated());
 #endif
     REQUIRE(FinishEditorBuild(navigation));

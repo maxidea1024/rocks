@@ -436,7 +436,8 @@ bool NavigationWorldSubsystem::UpdateOpening() noexcept {
     }
 
     editor.opening = false;
-    if (dynamic_->index.IsActive() && !fullRebuildRequested_) {
+    editor.linksMissing = !dynamic_->index.IsActive() || fullRebuildRequested_;
+    if (!editor.linksMissing) {
         CloseOpening();
     }
 
@@ -511,6 +512,7 @@ void NavigationWorldSubsystem::CloseOpening() noexcept {
         return RefreshExcludedTiles();
     };
     if (Result<void> closed = close(); !closed) {
+        editor.linksMissing = true;
         RequestFullRebuild("opened level", closed.Error());
     }
 
@@ -688,6 +690,8 @@ void NavigationWorldSubsystem::FinishEditorBuild(Span<const ObjectHandle> compon
     NavEditorState& editor = *editor_;
     editor.Forget();
     editor.openedOff = false;
+    editor.linksMissing = false;
+    editor.failed = !complete;
     (void)NoteWaitingComponents(components);
     editor.buildRequested = false;
     editor.startRequested = false;

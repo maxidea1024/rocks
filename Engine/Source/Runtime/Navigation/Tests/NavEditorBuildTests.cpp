@@ -70,6 +70,66 @@ NavigationBuildStatus StatusOf(EditorLevel& editor) noexcept {
     return editor.Navigation().BuildStatus();
 }
 
+// 떨어진 경계 volume 셋이다. 가운데 것을 움직여도 합친 상자는 그대로라 tile 자리가 바뀌지 않는다.
+struct BoundsIslands {
+    // 넓은 바닥 위에 놓는다(EditorLevel::Open의 build).
+    bool Add(EditorLevel& editor) noexcept {
+        if (!editor.fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ),
+                                   Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ), editor.level)) {
+            return false;
+        }
+
+        for (const Vec3d& center : {SouthWest, NorthEast, Vec3d::Zero()}) {
+            auto volume = editor.fixture.world->SpawnActor<NavMeshBoundsVolume>(
+                SpawnParams::At(Transform(Quatd::Identity(), center, IslandScale), editor.level));
+            if (!volume) {
+                return false;
+            }
+
+            middle = volume.Value();
+        }
+
+        return true;
+    }
+
+    // 저장본으로 연다.
+    bool Open(EditorLevel& editor) noexcept {
+        const auto build = [this](EditorLevel& target) noexcept { return Add(target); };
+        const Array<uint8> stored = SavedLevel(build);
+        return editor.ready && !stored.IsEmpty() && editor.Open(stored.View(), build) &&
+               Rest(editor) && editor.IsUntouched();
+    }
+
+    // 가운데 것을 비어 있던 구석으로 옮긴다.
+    bool MoveMiddle(EditorLevel& editor) noexcept {
+        World& world = *editor.fixture.world;
+        auto box =
+            world.With<NavMeshBoundsVolume>(middle, [](NavMeshBoundsVolume& volume) noexcept {
+                return volume.BoundsComponentHandle();
+            });
+        if (!box) {
+            return false;
+        }
+
+        auto moved = world.With<BoxComponent>(box.Value(), [](BoxComponent& value) noexcept {
+            value.SetMobility(ComponentMobility::Movable);
+            return value.SetRelativeLocation(NorthWest).IsOk();
+        });
+        return moved && moved.Value();
+    }
+
+    static inline const Vec3d IslandScale{5.0, 5.0, 3.0};
+    ObjectHandle middle;
+};
+
+// 지금 navmesh의 tile이 처음부터 지은 것과 모두 같은지다. MatchesRebuild와 달리 저장본에 들지 않는
+// 경계 밖의 tile도 본다. 끝나면 navmesh는 새로 지은 것이다.
+bool TilesMatchRebuild(EditorLevel& editor) noexcept {
+    const Array<uint8> followed = TileBytes(editor.Navigation().AgentNavMesh(0));
+    return editor.Navigation().Rebuild().IsOk() &&
+           SameBytes(followed, TileBytes(editor.Navigation().AgentNavMesh(0)));
+}
+
 } // namespace
 
 TEST(NavEditorBuild_RequestedBuildIsSpreadOverFrames) {
@@ -241,6 +301,131 @@ TEST(NavEditorBuild_CancelledFirstBuildLeavesNothing) {
     CHECK(!StatusOf(editor).IsOutdated());
     CHECK(HasFloorAt(editor.Navigation(), SouthWest));
     CHECK(editor.MatchesRebuild());
+}
+
+TEST(NavEditorBuild_FirstBuildIsCancelledWhileItWaits) {
+    EditorLevel editor;
+    REQUIRE(OpenUnbuilt(editor));
+    NavigationWorldSubsystem& navigation = editor.Navigation();
+    REQUIRE(navigation.RequestBuild());
+    REQUIRE(editor.fixture.Tick());
+    // 짓던 것을 버리고 처음부터 다시 지어야 하는데 멈춰 있어 시작하지 못한다.
+    REQUIRE(AddLowerBounds(editor));
+    navigation.SetBuildPaused(true);
+    for (int i = 0; i < RestTicks && StatusOf(editor).remainingTiles != 0u; ++i) {
+        REQUIRE(editor.fixture.Tick());
+    }
+
+    REQUIRE(StatusOf(editor).remainingTiles == 0u);
+    CHECK(StatusOf(editor).building);
+    navigation.CancelBuild();
+    CHECK(StatusOf(editor).cancelled);
+    CHECK(StatusOf(editor).neverBuilt);
+    CHECK(editor.ExportError() == ErrorCode::NotReady);
+
+    // 멈춤이 풀려도 그만둔 짓기가 저절로 돌지 않는다.
+    const uint64 tiles = navigation.TileRebuildCount();
+    navigation.SetBuildPaused(false);
+    REQUIRE(Rest(editor));
+    CHECK(navigation.TileRebuildCount() == tiles);
+    CHECK(navigation.BuildCount() == 0u);
+
+    REQUIRE(navigation.RequestBuild());
+    REQUIRE(Rest(editor));
+    CHECK(!StatusOf(editor).IsOutdated());
+    CHECK(editor.MatchesRebuild());
+}
+
+TEST(NavEditorBuild_CancelKeepsTheEditBeforeTheBuild) {
+    const Array<uint8> stored = SavedLevel(&AddScene);
+    REQUIRE(!stored.IsEmpty());
+    EditorLevel editor;
+    REQUIRE(OpenArrived(editor, stored));
+    // 옮긴 그 프레임에 요청하면 짓기가 시작하면서 색인을 다시 채운다.
+    REQUIRE(editor.MoveTo(editor.first, MovedTo));
+    REQUIRE(editor.Navigation().RequestBuild());
+    REQUIRE(editor.fixture.Tick());
+    REQUIRE(StatusOf(editor).remainingTiles > 0u);
+    // 다시 요청해도 앞 짓기의 좌표를 편집의 것으로 보지 않는다.
+    REQUIRE(editor.Navigation().RequestBuild());
+    REQUIRE(editor.fixture.Tick());
+    editor.Navigation().CancelBuild();
+    REQUIRE(Rest(editor));
+    CHECK(editor.Navigation().BuildCount() == 0u);
+    CHECK(editor.Navigation().TileRebuildCount() <
+          static_cast<uint64>(editor.Navigation().AgentNavMesh(0).TileCount()));
+    CHECK(HasFloorAt(editor.Navigation(), SouthWest));
+    CHECK(!HasFloorAt(editor.Navigation(), MovedTo));
+    CHECK(!StatusOf(editor).pending);
+}
+
+TEST(NavEditorBuild_BoundsMovedWithoutAutoUpdate) {
+    BoundsIslands islands;
+    EditorLevel editor;
+    REQUIRE(islands.Open(editor));
+    NavigationWorldSubsystem& navigation = editor.Navigation();
+    navigation.SetAutoUpdate(false);
+    REQUIRE(islands.MoveMiddle(editor));
+    REQUIRE(editor.fixture.Tick());
+    CHECK(StatusOf(editor).pending);
+    CHECK(HasFloorAt(navigation, Vec3d::Zero()));
+
+    // 경계 밖이 된 자리도 이 짓기의 몫이다.
+    REQUIRE(navigation.RequestBuild());
+    REQUIRE(Rest(editor));
+    CHECK(!StatusOf(editor).IsOutdated());
+    CHECK(!HasFloorAt(navigation, Vec3d::Zero()));
+    CHECK(HasFloorAt(navigation, NorthWest));
+    CHECK(TilesMatchRebuild(editor));
+}
+
+TEST(NavEditorBuild_CancelledBoundsMoveIsRebuilt) {
+    BoundsIslands islands;
+    EditorLevel editor;
+    REQUIRE(islands.Open(editor));
+    NavigationWorldSubsystem& navigation = editor.Navigation();
+    navigation.SetAutoUpdate(false);
+    REQUIRE(islands.MoveMiddle(editor));
+    REQUIRE(navigation.RequestBuild());
+    REQUIRE(editor.fixture.Tick());
+    navigation.CancelBuild();
+    CHECK(StatusOf(editor).cancelled);
+    REQUIRE(Rest(editor));
+
+    REQUIRE(navigation.RequestBuild());
+    REQUIRE(Rest(editor));
+    CHECK(!StatusOf(editor).IsOutdated());
+    CHECK(!HasFloorAt(navigation, Vec3d::Zero()));
+    CHECK(HasFloorAt(navigation, NorthWest));
+    CHECK(TilesMatchRebuild(editor));
+}
+
+TEST(NavEditorBuild_FailedBuildStaysOutdated) {
+    const Array<uint8> stored = SavedLevel(&AddScene);
+    REQUIRE(!stored.IsEmpty());
+    EditorLevel editor;
+    REQUIRE(OpenArrived(editor, stored));
+    NavigationWorldSubsystem& navigation = editor.Navigation();
+    // navmesh가 담을 수 있는 높이보다 높은 경계다.
+    auto tall = editor.fixture.world->SpawnActor<NavMeshBoundsVolume>(SpawnParams::At(
+        Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d(5.0, 5.0, 2000.0)), editor.level));
+    REQUIRE(tall);
+    REQUIRE(navigation.FinishBuild(NoTimeLimit));
+    CHECK(navigation.BuildCount() == 1u);
+    CHECK(StatusOf(editor).incomplete);
+    CHECK(StatusOf(editor).IsOutdated());
+    CHECK(!StatusOf(editor).pending);
+    // 앞의 navmesh를 쓰고, 저절로 되풀이하지 않는다.
+    CHECK(HasFloorAt(navigation, Vec3d::Zero()));
+    REQUIRE(Rest(editor));
+    CHECK(navigation.BuildCount() == 1u);
+
+    REQUIRE(editor.fixture.world->DestroyActor(tall.Value()));
+    REQUIRE(editor.fixture.TickAfterDestroy());
+    REQUIRE(navigation.RequestBuild());
+    REQUIRE(Rest(editor));
+    CHECK(!StatusOf(editor).IsOutdated());
+    CHECK(SameBytes(editor.Exported(), stored));
 }
 
 TEST(NavEditorBuild_AutoUpdateOffRemembersTheTiles) {
