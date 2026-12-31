@@ -97,6 +97,7 @@ internal static class PolicyCommand
             () => new(PolicyChecks.PlacementNewHeaders(root)),
             () => new(PolicyChecks.PublicHeaderStaticStorage(root)),
             () => new(PolicyChecks.PublicHeaderTypeTags(root)),
+            () => new(PolicyChecks.DiagnosticCodeList(root)),
             () => new(PolicyChecks.ModuleApiMacros(root)),
             () => new(PolicyChecks.TargetMacros(root)),
             () => new(PolicyChecks.TargetIntrinsics(root)),

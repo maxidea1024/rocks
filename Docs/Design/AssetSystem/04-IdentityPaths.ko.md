@@ -58,7 +58,7 @@
 | `PrefabCycle`(기준·중첩 사슬이 자기에게 돌아옴), `PrefabDepthExceeded`(기준 사슬 길이 `MaxPrefabBaseDepth`·중첩 깊이 `MaxPrefabNestingDepth` 초과), `PrefabMissingBase`·`PrefabMissingNested`(기준·중첩 prefab이 없음), `PrefabCrossReferenceLimit`(본문에서 중첩 노드로 가는 참조 행이 `MaxPrefabCrossReferences` 초과) | 프리팹 variant·중첩([Prefab](../Prefab/12-Pf6NestingVariant.ko.md) 15.3절 — PF6a에서 `AssetDiagnosticCode`에 등록, 2026-12-10. 모두 오류 — 순환은 편집 `InvalidArgument`·로드 `CorruptData`(`CorruptPackage`), 한도 `CapacityExceeded`, 없음 `MissingDependency`) |
 | `PrefabAddedNodeAbsorbed`(Apply로 원형에 들어간 추가 노드를 그 원형 노드로 흡수 — 같은 NodeGuid·Outer·타입), `PrefabAddedNodeAddressChanged`(흡수로 Actor 노드 Entity가 바뀌어 다른 Level·세이브 참조를 고칠 수 없음 — 비Actor 노드는 SoftEntityId가 소유 Actor와 이름으로 가리켜 내지 않는다), `PrefabApplySkipped`(Apply가 고른 항목을 옮기지 못하고 건너뜀) | 프리팹 Apply([Prefab](../Prefab/17-Pf7cApply.ko.md) 16.28.7절·16.29절 — PF7c1에서 `AssetDiagnosticCode`에 등록, 2026-12-11. 모두 경고 — spawn·펼치기·Apply는 성공하고 진단만 남긴다. 중첩 층 흡수의 쿡 거부는 PF8) |
 
-#### 4.6.1 진단 코드 헤더 나누기(개정 74 — 설계, 구현 전)
+#### 4.6.1 진단 코드 헤더 나누기(개정 74 — 구현, 빌드 전)
 
 **문제.** `AssetDiagnostic.h` 하나에 코드 목록(`enum class AssetDiagnosticCode`)과 진단 struct가 함께 있다. 공개·내부 헤더 83개가 이 헤더를 include하므로, 목록 끝에 코드 하나를 더해도 목록을 쓰지 않는 파일까지 다시 컴파일된다. 2026-12-31까지 14일 동안 커밋 88개가 이 헤더를 고쳤다.
 
@@ -71,7 +71,7 @@
 
 **규칙**
 
-1. 공개 헤더는 `AssetDiagnosticCode.h`를 include하지 않고 코드의 이름도 쓰지 않는다. 예외는 없다. 공개 헤더 하나만 어겨도 그 헤더를 읽는 모든 파일이 다시 목록에 묶인다(아래 표의 "나누기만").
+1. 공개 헤더는 `AssetDiagnosticCode.h`를 include하지 않고 코드의 이름도 쓰지 않는다. 목록 헤더 자신만 예외다. 공개 헤더 하나만 어겨도 그 헤더를 읽는 모든 파일이 다시 목록에 묶인다(아래 표의 "나누기만").
 2. 헤더에서 "진단 없음"은 `{}`로 쓴다: `AssetDiagnosticCode code{};`, 인자 기본값 `AssetDiagnosticCode code = {}`, 비교 `code == AssetDiagnosticCode{}`. 이름을 이미 쓰는 `Private`·`Tests` 헤더와 `.cpp`는 `AssetDiagnosticCode::None`을 그대로 쓴다.
 3. 0이 `None`임은 `AssetDiagnosticCode.h`의 목록 바로 뒤에서 단언한다: `static_assert(AssetDiagnosticCode{} == AssetDiagnosticCode::None);`. 밑 타입이 전방 선언과 다르면 두 헤더를 함께 읽는 파일에서 컴파일 오류가 난다.
 4. 코드의 이름을 쓰는 파일은 `AssetDiagnosticCode.h`를 직접 include한다. 유니티 묶음에서는 이웃 파일의 include가 빠진 것을 가리므로 정책 검사로 본다(아래).
@@ -79,27 +79,27 @@
 **목록 말고 손볼 곳**
 
 - `FailAsset`은 코드를 인자로만 받으므로 본문은 그대로다.
-- `AssetIndexDiagnosticIsWarning`(`AssetIndex.h`)과 `IsPrefabCookedRejectedIssue`(`PrefabOverrideIssue.h`)는 본문에서 이름을 쓴다. 선언만 남기고 본문을 `.cpp`로 옮긴다. `constexpr`로 부르는 곳은 없다.
+- `AssetIndexDiagnosticIsWarning`(`AssetIndex.h`)과 `IsPrefabCookedRejectedIssue`(`PrefabOverrideIssue.h`)는 본문에서 이름을 쓴다. 선언만 남기고 본문을 `.cpp`로 옮긴다. 다른 모듈이 부르므로 모듈의 API 매크로를 붙인다. `constexpr`로 부르는 곳은 없다.
 - 이름 붙은 기본값 셋을 `{}`로 바꾼다: `ExchangeSettingWarning::code`, `TextureSettingIssue::code`(둘 다 `UnsupportedSetting`), `ImageDecodeWarning::code`(`NonSrgbSource`).
-- **`ExchangeSettingWarning`의 기본값에 기대는 곳이 둘 있다**: `ExchangeSettings.cpp`의 경고 추가 함수와 `UnrealMaterialFunctionInstanceImporter.cpp`의 모르는 키 경고다. 기본값만 바꾸면 컴파일은 되고 경고 코드만 `None`이 된다. 두 곳이 `UnsupportedSetting`을 직접 넣게 고친다. 나머지 두 struct는 만드는 곳이 모두 코드를 넣는다.
-- 시험 도우미 `ManifestTestSupport.h`와 `AssetImportTestSupport.h`는 이름을 쓰는 함수의 본문을 `.cpp`로 옮긴다. 두 헤더가 시험 파일 여럿을 목록에 묶는다.
-- `AssetDiagnosticName`과 `AssetDiagnosticIsWarning`의 본문은 `PackageReader.cpp`에서 새 `AssetDiagnostic.cpp`로 옮긴다. 코드를 더할 때 패키지 reader가 다시 컴파일되지 않는다.
+- **`ExchangeSettingWarning`의 기본값에 기대는 곳이 셋 있다**: `ExchangeSettings.cpp`의 경고 추가 함수, `UnrealMaterialFunctionInstanceImporter.cpp`의 모르는 키 경고, 시험 `ExchangeMaterialSettingsTests.cpp`의 그래프 경고다. 기본값만 바꾸면 컴파일은 된다. 그런데 앞의 둘은 `Warn`이 경고가 아닌 코드를 거절해 임포트가 `InvalidArgument`로 실패하고, 시험은 통과하면서 보려던 것을 보지 못한다. 세 곳이 `UnsupportedSetting`을 직접 넣는다. 나머지 두 struct는 만드는 곳이 모두 코드를 넣는다. 공개 헤더에서 `None`이 아닌 기본값은 이 셋뿐이다.
+- 시험 도우미 `ManifestTestSupport.h`는 이름을 쓰는 함수의 본문을 `.cpp`로 옮긴다. 시험 파일 여럿을 목록에 묶고 있었다. `AssetImportTestSupport.h`는 옮기지 않는다. 이름을 쓰는 것이 가상 함수라 이 헤더를 쓰는 EditorTests도 새 `.cpp`를 담아야 하는데, 줄어드는 것은 9개쯤이다.
+- `AssetDiagnosticName`과 `AssetDiagnosticIsWarning`의 본문은 `PackageReader.cpp`에서 새 `AssetDiagnostic.cpp`로 옮긴다. 패키지 reader와 상관없는 이름 테이블이기 때문이다.
 
-**그대로인 것.** 이 enum은 리플렉션 타입이 아니다(`ROCKS_ENUM`이 없고, 도구와 stable ID 파일에도 이름이 없다). 그래서 MetaCompiler와 생성 코드는 바뀌지 않는다. 메시 너겟 헤더는 경고를 번호로 저장한다. 값과 순서를 바꾸지 않으므로 너겟과 쿠킹 결과도 그대로다. 새 코드는 지금처럼 목록 맨 끝에만 더한다.
+**그대로인 것.** 이 enum은 리플렉션 타입이 아니다(`ROCKS_ENUM`이 없고, 도구와 stable ID 파일에도 이름이 없다). 그래서 MetaCompiler와 생성 코드는 바뀌지 않는다. 메시 너겟 헤더는 경고를 번호로 저장하고, Ignis 진단은 `detail`에 번호를 싣는다. 값과 순서를 바꾸지 않으므로 너겟과 쿠킹 결과도 그대로다. 새 코드는 지금처럼 목록 맨 끝에만 더한다.
 
-**효과.** 코드 하나를 더할 때 다시 컴파일되는 컴파일 단위의 수다. 2026-12-31의 빌드 셋이 남긴 의존 기록(`.obj.deps`)에서 셌다. "뒤"의 수는 코드의 이름을 쓰는 파일을 읽는 단위를 센 추정이고, 빌드로 잰 값이 아니다. 유니티 묶음은 한 단위로 센다.
+**효과.** 코드 하나를 더할 때 다시 컴파일되는 컴파일 단위의 수다. 2026-12-31의 빌드 셋이 남긴 의존 기록(`.obj.deps`)에서 셌다. "뒤"의 수는 바꾼 코드에서 목록 헤더를 include하는 파일을 읽는 단위를 센 것이고, 빌드로 잰 값이 아니다. 유니티 묶음은 한 단위로 센다. "나누기만"은 공개 헤더 다섯이 이름을 그대로 쓸 때의 추정이다.
 
-| 빌드 | 전체 단위 | 지금 | 나누기만 | 공개 헤더 정리 | 시험 도우미까지 |
-|---|---|---|---|---|---|
-| EditorTests Debug | 4,720 | 1,480 | 809 | 134 | 116 |
-| EngineTests Debug | 3,942 | 969 | 451 | 361 | 288 |
-| RocksStrata Development | 3,936 | 1,177 | 752 | 119 | 119 |
+| 빌드 | 전체 단위 | 앞 | 나누기만 | 뒤 |
+|---|---|---|---|---|
+| EditorTests Debug | 4,720 | 1,480 | 809 | 125 |
+| EngineTests Debug | 3,942 | 969 | 451 | 298 |
+| RocksStrata Development | 3,936 | 1,177 | 752 | 120 |
 
-**정책 검사.** `PolicyChecks`에 하나를 더한다: `Public` 폴더의 헤더가 `AssetDiagnosticCode.h`를 include하거나 주석 밖에서 `AssetDiagnosticCode::<이름>`을 쓰면 실패, 그 밖의 파일이 이름을 쓰면서(별칭 `using C = AssetDiagnosticCode` 포함) `AssetDiagnosticCode.h`를 직접 include하지 않으면 실패. 별칭을 헤더에서 받아 쓰는 시험(`CookTestSupport.h`)은 그 헤더의 include로 충분하다.
+**정책 검사** `diagnostic-code-list`(`PolicyChecks.DiagnosticCodes.cs`). 목록 헤더 자신을 뺀 공개 헤더가 목록을 include하거나(꺾쇠와 따옴표 모두) 주석·문자열 밖에서 코드의 이름, 별칭(`using C = AssetDiagnosticCode`), `using enum`을 쓰면 실패다. 그 밖의 파일은 이 셋 가운데 하나를 쓰면서 `<AssetRuntime/AssetDiagnosticCode.h>`를 직접 include하지 않으면 실패다. 별칭을 헤더에서 받아 쓰는 시험은 그 헤더의 include로 충분하다. 공개 헤더가 내부 헤더를 거쳐 목록을 끌어오는 길은 보지 않는다(지금은 없다).
 
-**시험.** 이름 테이블 시험 `AssetPackage_DiagnosticNames`가 목록과 이름을 그대로 지킨다. 기본값에 기대던 두 곳은 경고 코드가 `UnsupportedSetting`인지 보는 시험이 있는지 확인하고, 없으면 더한다. 정책 검사는 어기는 예와 지키는 예를 시험한다. 구현 뒤 코드 하나를 더한 계획(plan)으로 위 표의 수를 다시 센다.
+**시험.** 이름 테이블 시험 `AssetPackage_DiagnosticNames`가 목록과 이름을 그대로 지킨다. 기본값에 기대던 두 곳의 경고 코드는 `ExchangeSettingsTests.cpp`와, 모르는 키를 가진 fixture `MFI_UnknownKey`를 임포트하는 `UnrealExchangeMaterial_FunctionInstance`가 본다. 정책 검사는 `Policy.DiagnosticCodeListStaysOutOfPublicHeaders`가 어기는 예와 지키는 예를 본다. 빌드한 뒤 코드 하나를 더한 계획(plan)으로 위 표의 수를 다시 센다.
 
-**순서.** 많은 `.cpp`에 include 한 줄이 늘어 다른 작업과 겹치므로, 일반 묶음이 push된 바로 뒤에 한 번에 넣는다. include 줄은 스크립트로 넣고, 그 시점의 트렁크에서 대상 파일을 다시 찾는다(2026-12-31 기준 `.cpp` 약 660개).
+**다른 브랜치에 맞추기.** include 줄과 헤더의 `{}`는 스크립트로 넣었다. 다른 브랜치는 트렁크를 합친 뒤 같은 스크립트를 돌린다(여러 번 돌려도 결과가 같다). 코드를 더한 브랜치는 `AssetDiagnostic.h`에서 충돌하므로 트렁크의 파일을 고르고 새 코드를 `AssetDiagnosticCode.h`의 목록 끝에 옮긴다.
 
 ### 4.7 엔진 콘텐츠 마운트 `/Engine`(설계 — 2026-11-29, EC1a·EC1b)
 
