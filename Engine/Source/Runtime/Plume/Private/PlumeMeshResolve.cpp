@@ -195,6 +195,32 @@ Result<void> ResolveOverrides(const PlumeMeshResolveInput& input, const PlumeMes
     return Result<void>::Success();
 }
 
+// LOD 구간의 화면 크기를 entry에 복사한다(10.21-Pu7eRenderConnection.ko.md 10.21.5절). lookup이
+// 계약(Found면 LOD마다 값)을 어기면 Fatal이다. 오류: OutOfMemory.
+Result<void> ResolveLodValues(const PlumeMeshRenderInfo& info, const MeshLodRange& range,
+                              PlumeMeshEntry& entry) noexcept {
+    if (info.lodScreenSizes.Size() != static_cast<usize>(info.lodCount)) {
+        platform::Fatal("Plume mesh render info lookup returned LOD screen sizes that do not match "
+                        "its LOD count");
+    }
+
+    if (range.count <= 0) {
+        return Result<void>::Success();
+    }
+
+    const usize first = static_cast<usize>(range.first);
+    const usize count = static_cast<usize>(range.count);
+    if (auto reserved = entry.screenSizes.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    for (usize lod = first; lod < first + count; ++lod) {
+        (void)entry.screenSizes.TryPushBack(info.lodScreenSizes[lod]);
+    }
+
+    return Result<void>::Success();
+}
+
 // 원소 element를 풀어 out에 더한다(메시가 풀리지 않으면 더하지 않는다). 오류: lookup 오류,
 // OutOfMemory.
 Result<void> ResolveEntry(const PlumeMeshResolveInput& input, usize element,
@@ -223,6 +249,10 @@ Result<void> ResolveEntry(const PlumeMeshResolveInput& input, usize element,
     }
 
     const MeshLodRange range = ResolveLodRange(source, info);
+    if (auto copied = ResolveLodValues(info, range, entry); !copied) {
+        return copied;
+    }
+
     entry.sourceIndex = static_cast<int32>(element);
     entry.mesh = picked.Value();
     entry.lodSelection = range.selection;

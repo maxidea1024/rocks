@@ -298,3 +298,4 @@
 - [24.186 PU7e 설계](24-Revisions/24.186-Pu7eDesign.ko.md)
 - [24.187 PU7e2 입자 행 자원 묶음 구현](24-Revisions/24.187-Pu7e2ResourceGroups.ko.md)
 - [24.188 PU7e3 Ribbon 묶음 구현](24-Revisions/24.188-Pu7e3RibbonBatches.ko.md)
+- [24.189 PU7e4a 메시 정보 보강·메시 에셋 찾기](24-Revisions/24.189-Pu7e4aMeshInfo.ko.md)

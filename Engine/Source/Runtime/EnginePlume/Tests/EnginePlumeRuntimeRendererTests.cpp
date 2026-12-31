@@ -785,7 +785,8 @@ TEST(EnginePlume_RuntimeDataMeshSettings) {
 }
 
 // Registry 메시 그리기 정보 찾기: null·StaticMesh 아님은 NotFound, LOD 없음은 NoRenderData, 있으면
-// LOD 수·minLod·섹션이 쓰는 슬롯(슬롯 밖 번호는 빈 머티리얼)이다. IsMaterial은 머티리얼만 참이다.
+// LOD 수·minLod·섹션이 쓰는 슬롯(슬롯 밖 번호는 빈 머티리얼)·LOD마다 화면 크기(10.21.5절)다.
+// IsMaterial은 머티리얼만 참이다.
 TEST(EnginePlume_RegistryMeshRenderInfoLookup) {
     MeshRendererScene scene;
     REQUIRE(scene.ready);
@@ -812,6 +813,8 @@ TEST(EnginePlume_RegistryMeshRenderInfoLookup) {
     REQUIRE(mesh.renderData.lods[0].sections.TryPushBack(section));
     section.materialIndex = FarSlot;
     REQUIRE(mesh.renderData.lods[1].sections.TryPushBack(section));
+    mesh.renderData.lods[0].screenSize = 1.0f;
+    mesh.renderData.lods[1].screenSize = 0.25f;
     mesh.minLod.defaultValue = InfoMinLod;
     const bool slotted =
         asset_test::WithBorrow<StaticMesh>(registry, scene.mesh, [&](StaticMesh& owner) {
@@ -832,11 +835,21 @@ TEST(EnginePlume_RegistryMeshRenderInfoLookup) {
     REQUIRE(found.Value() == PlumeMeshRenderInfoStatus::Found);
     CHECK(info.lodCount == 2);
     CHECK(info.minLod == InfoMinLod);
+    REQUIRE(info.lodScreenSizes.Size() == 2);
+    CHECK(info.lodScreenSizes[0] == 1.0f);
+    CHECK(info.lodScreenSizes[1] == 0.25f);
     REQUIRE(info.slots.Size() == FarSlot + 1);
     CHECK(info.slots[0].used && info.slots[0].material == material);
     CHECK(!info.slots[1].used && info.slots[1].material.IsNull());
     // 번호 2는 메시 슬롯(두 개) 밖이라 기본 머티리얼(빈 handle)이다.
     CHECK(info.slots[FarSlot].used && info.slots[FarSlot].material.IsNull());
+
+    // 찾지 못하면 앞 값을 지운다.
+    found = lookup.Find(ObjectHandle{}, info);
+    REQUIRE(found);
+    CHECK(info.lodCount == 0);
+    CHECK(info.slots.IsEmpty());
+    CHECK(info.lodScreenSizes.IsEmpty());
 
     CHECK(lookup.IsMaterial(material));
     CHECK(!lookup.IsMaterial(scene.mesh));

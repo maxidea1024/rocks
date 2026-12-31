@@ -1,9 +1,12 @@
 #pragma once
 
+#include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
+
+class AssetLease;
 
 // 장면 표현이 렌더러의 머티리얼·텍스처 객체 handle을 렌더 장면이 받는 에셋 id로 바꾸는 길이다
 // (Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.6절 "PU6c4 구현 모양"). 기본
@@ -26,6 +29,17 @@ public:
 
     // object가 텍스처(Texture 파생 — render target 포함) 객체면 그 에셋 id다. 그 밖은 null id다.
     virtual AssetId TextureAsset(ObjectHandle object) const noexcept = 0;
+    // object가 정적 메시(StaticMesh 파생) 객체면 그 에셋 id다. 그 밖은 null id다(10.21-
+    // Pu7eRenderConnection.ko.md 10.21.5절 — 입자 행 메시 칸 키).
+    virtual AssetId MeshAsset(ObjectHandle object) const noexcept = 0;
+    // 상주한 메시 에셋 asset의 lease다(AssetManager::AcquireResidentLease — 시스템이 Hard로 참조해
+    // 상주). 에셋 매니저가 없는 World면 빈 lease(IsValid 거짓 — 렌더 캐시가 에셋 id로 스스로
+    // 요청한다)로 성공한다. 오류: 매니저의 오류 그대로(NotReady·NotFound·OutOfMemory 등 — 부르는
+    // 쪽이 OutOfMemory 밖은 메시마다 Warning 한 번 뒤 빈 lease로 쓴다).
+    //
+    // 사용 예:
+    //   auto lease = lookup.AcquireMeshLease(lookup.MeshAsset(entry.mesh));
+    virtual Result<AssetLease> AcquireMeshLease(AssetId asset) const noexcept = 0;
 };
 
 } // namespace rocks

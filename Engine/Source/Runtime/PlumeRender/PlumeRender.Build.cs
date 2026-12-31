@@ -25,7 +25,8 @@ public sealed class PlumeRender : EngineModuleRules
     // ModuleLoader: the module start context that finds the World subsystem catalog. Sprite materials (section 10.18.6): AssetRuntime,
     // ObjectRuntime, EngineAssets, Material and Texture map a renderer material or texture object to its asset id through the World asset
     // manager registry; MaterialSchema reads the material parameter table and shader traits (effective blend, texture slot kinds);
-    // GraphicsTypes compares the override texture dimension.
+    // GraphicsTypes compares the override texture dimension. Mesh: the particle mesh slots map a static mesh object to its asset id
+    // (section 10.21.5).
     protected override string[] PrivateDependencies =>
-        ["ModuleLoader", "AssetRuntime", "ObjectRuntime", "EngineAssets", "Material", "Texture", "MaterialSchema", "GraphicsTypes"];
+        ["ModuleLoader", "AssetRuntime", "ObjectRuntime", "EngineAssets", "Material", "Mesh", "Texture", "MaterialSchema", "GraphicsTypes"];
 }

@@ -1,5 +1,6 @@
 #include "PlumeSpriteBatchSupport.h"
 
+#include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/InitializerList.h>
 #include <Object/ObjectRegistry.h>
@@ -86,6 +87,15 @@ struct SpriteMaterialLookup final : PlumeRenderAssetLookup {
 
     AssetId TextureAsset(ObjectHandle object) const noexcept override {
         return object == MaskTexture ? SpriteMask : AssetId();
+    }
+
+    // Sprite 시험은 메시를 쓰지 않는다.
+    AssetId MeshAsset(ObjectHandle) const noexcept override {
+        return AssetId();
+    }
+
+    Result<AssetLease> AcquireMeshLease(AssetId) const noexcept override {
+        return Result<AssetLease>::Success(AssetLease());
     }
 };
 

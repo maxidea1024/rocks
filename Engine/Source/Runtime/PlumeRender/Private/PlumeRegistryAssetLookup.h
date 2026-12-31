@@ -19,6 +19,8 @@ public:
 
     AssetId MaterialAsset(ObjectHandle object) const noexcept override;
     AssetId TextureAsset(ObjectHandle object) const noexcept override;
+    AssetId MeshAsset(ObjectHandle object) const noexcept override;
+    Result<AssetLease> AcquireMeshLease(AssetId asset) const noexcept override;
 
 private:
     World& world_;

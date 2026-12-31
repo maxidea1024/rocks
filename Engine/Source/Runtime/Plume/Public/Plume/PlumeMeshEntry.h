@@ -19,15 +19,17 @@ namespace rocks {
 // - perParticleOpenEnds: PerParticle이면 참이다(첫 LOD 위 경계·마지막 LOD 아래 경계 없음 — PU7e가
 //   화면 크기에 반영).
 // - lodDistanceFactor: Fixed가 아닐 때만 뜻이 있다.
+// - screenSizes: LOD 구간 [firstLod, firstLod + lodCount)마다 화면 크기다(lodCount개).
 // - materials: 메시 슬롯마다 머티리얼이다(덮어쓰기 적용 뒤 — 빈 handle은 기본 Surface 머티리얼).
 // 나머지는 설정 원소의 같은 이름 필드다.
 //
 // 사용 예:
 //   for (const PlumeMeshEntry& entry : entries) { draw(entry.mesh, entry.firstLod); }
 //
-// 수명: materials는 allocator에서 빌린다.
+// 수명: 배열은 allocator에서 빌린다.
 struct PlumeMeshEntry {
-    explicit PlumeMeshEntry(Allocator& allocator) noexcept : materials(allocator) {
+    explicit PlumeMeshEntry(Allocator& allocator) noexcept
+        : screenSizes(allocator), materials(allocator) {
     }
 
     int32 sourceIndex = 0;
@@ -41,6 +43,7 @@ struct PlumeMeshEntry {
     Quat rotation = Quat::Identity();
     Vec3 pivotOffset = Vec3(0.0f, 0.0f, 0.0f);
     PlumeMeshPivotOffsetSpace pivotOffsetSpace = PlumeMeshPivotOffsetSpace::Mesh;
+    Array<float> screenSizes;
     Array<ObjectHandle> materials;
 };
 
